@@ -242,7 +242,10 @@ there before later ticks pay for them. The check confirms, one Lin instruction a
 each step pays for its machine instructions out of the potential and the weight of its tick. The
 compiler computes the potential with an untrusted fixed-point iteration, then checks it, and
 refuses the program if the check fails. A proof shows that a potential that passes the check
-bounds the instructions of every reactor step by that step's share of the source bound.
+bounds the instructions of every reactor step by that step's share of the source bound. The share
+is the steps that the source semantics takes in that step, which are at most its static bound.
+For the compiler without Core passes, a bound on those steps is therefore a bound on the machine's
+instructions in the step.
 
 The stack bound needs no check. The frame model `φ` of a target gives the bytes of stack that a
 call with a given number of frame slots occupies. The source bound charges each activation the

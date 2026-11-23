@@ -82,8 +82,8 @@ theorem select_lower_sound {k c : Nat} {mb : Sel.Flags} (hk : KC k c) (p : Progr
 linearized with its data region, refined in lock-step by `P'` and selected, and whose selected
 code passes the budget check. From any `Init` state and for every oracle, there are monotone
 machine times `marks k` with `marks 0 = 0`, at which the machine's trace is the source trace
-after reactor step `k`, and at most `p.stepCost k ω κ` machine instructions run between
-`marks k` and `marks (k + 1)`. -/
+after reactor step `k`, and at most `p.stepSteps ω κ k` machine instructions run between
+`marks k` and `marks (k + 1)`, the steps the source semantics takes in that reactor step. -/
 theorem select_lower_cost {k c : Nat} {mb : Sel.Flags} (hk : KC k c) {κ : CostModel} (p : Program) (fp : Flat.Prog)
     (hl : Flat.lower p = .ok fp) (hH : Flat.MemHyp p) {P' : Lin.Prog}
     {kL cL : Nat} (L : RegAlloc.Lock (Lin.linearize fp p.memBytes) P' kL cL) {A : Asm.Prog arch}
@@ -93,7 +93,7 @@ theorem select_lower_cost {k c : Nat} {mb : Sel.Flags} (hk : KC k c) {κ : CostM
     ∃ marks : Nat → Nat, marks 0 = 0 ∧ ∀ k, marks k ≤ marks (k + 1) ∧
       M.traceAt ω (m₀, 0) (marks (k + 1)) = p.events ω k ∧
       M.clockAt ω (m₀, 0) (marks (k + 1)) - M.clockAt ω (m₀, 0) (marks k) ≤
-        p.stepCost k ω κ :=
+        p.stepSteps ω κ k :=
   Sel.select_lower_cost (S' := pkg k c mb _ A σ lo N) hl hH L
     (pkg_laws hk hsel (L.wf (Lin.lower_linearize_wf hl p.memBytes)) hI.bound) hb hI ω
 

@@ -1,6 +1,7 @@
 import Millipede.Target.X64.Pipeline
 import Millipede.Compile.LowerOf
 import Millipede.RegAlloc.Sound
+import Millipede.Top.PathBound
 
 /-!
 # Soundness of the compiler
@@ -30,7 +31,8 @@ def Program.Lawful (p : Program) : Prop := p.init.Lawful ∧ p.step.Lawful
 writer produced to the image's initial state. `run` says that for an image the backend produced
 from a lowered program `p` that meets the hypotheses of the memory refinement, the machine from
 the image's initial state never gets stuck, has the source trace, keeps its stack within the Lin
-bound, and runs each reactor step within `p.stepCost k ω κ`. It holds for every list of objects of
+bound, and runs each reactor step within the steps `p.stepSteps ω κ k` that the source semantics
+takes in it. It holds for every list of objects of
 the selected program, which covers the one object of the whole program and the objects of a
 split. -/
 structure Backend.Laws (B : Backend) : Prop where
@@ -45,7 +47,7 @@ structure Backend.Laws (B : Backend) : Prop where
     ∀ ω : Oracle, let m := Machine.run B.target (img.init B.target.abi) ω
       m.NeverStuck ∧ TraceEq m.trace (p.events ω) ∧
       m.StackWithin ((Lin.linearize fp p.memBytes).stackBytes B.target.φ) ∧
-      m.StepsWithin (p.events ω) (fun k => p.stepCost k ω B.target.κ)
+      m.StepsWithin (p.events ω) (fun k => p.stepSteps ω B.target.κ k)
 
 namespace Compile
 
@@ -159,7 +161,8 @@ theorem Compile.sound_of_objects {B : Backend} (hB : B.Laws) {p q : Program}
   refine ⟨h1, Opt.Sim.events hq ω ▸ h2,
     Machine.Exec.StackWithin.mono h3 (Nat.le_trans hst (Opt.Sim.stackBytes_le hq)), ?_⟩
   rw [← Opt.Sim.events hq ω]
-  exact h4.mono fun k => Opt.Sim.stepCost_le hq k ω
+  exact h4.mono fun k => Nat.le_trans (q.stepSteps_le_stepCost ω B.target.κ k)
+    (Opt.Sim.stepCost_le hq k ω)
 
 /-- `compile_sound` for every lawful backend. If `B` is the backend registered for its target
 under options `o`, then `CompileSound.Statement (compileWith o) B.target` holds, for every
@@ -171,6 +174,28 @@ theorem compileWith_sound_of_backend (o : Compile.Options) (B : Backend) (hB : B
   rw [hreg] at hB'; cases hB'
   obtain ⟨fp, A, obj, img, hm, hl, hA, hbud, ho, hk, hw⟩ := Compile.bytesOf_spec h
   exact Compile.sound_of_objects hB hq hs hm hl hA hbud (Asm.objectsOf_assemble ho) hk hw
+
+/-- `CompilePath.Statement` for every lawful backend under options that enable no Core pass. The
+image's instructions in reactor step `k` stay within the steps the source semantics takes in that
+step, by `Backend.Laws.run`, and so within any bound on those steps. -/
+theorem compileWith_path_of_backend (o : Compile.Options) (B : Backend) (hB : B.Laws)
+    (hreg : Backend.of? B.target o = some B) (hno : o.opt.passes = []) :
+    CompilePath.Statement (compileWith o) B.target := by
+  intro p b Bd hc hs hBd
+  unfold compileWith at hc
+  cases hr : compileRun o p B.target with
+  | error => rw [hr] at hc; cases hc
+  | ok r =>
+    rw [hr] at hc; cases hc
+    obtain ⟨bs, c⟩ := r
+    have h := Compile.compileRun_noOpt hreg hno hr
+    obtain ⟨fp, A, obj, img, hm, hl, hA, hbud, ho, hk, hw⟩ := Compile.bytesOf_spec h
+    have hL := checks_lawful hm
+    simp only [Compile.checks, Bool.and_eq_true] at hm
+    have hH : Flat.MemHyp p := Flat.MemHyp.of_checks hl hm.2 hL hs
+    refine ⟨_, hB.load_write img _ hw, fun ω => ?_⟩
+    obtain ⟨-, -, -, h4⟩ := hB.run hl hH hA hbud (Asm.objectsOf_assemble ho) hk ω
+    exact h4.mono fun k => hBd ω k
 
 /-- `compile_sound_of_backend` at the default options. -/
 theorem compile_sound_of_backend (B : Backend) (hB : B.Laws) (hreg : Backend.of? B.target = some B) :

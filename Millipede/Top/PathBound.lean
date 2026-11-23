@@ -9,7 +9,8 @@ dearer arm. The steps that the source semantics actually takes in step `k`, `p.s
 can be far fewer, and a bound `B` on them can be proved from contracts on the costs of the
 functions that the step calls (Millipede/Core/CostContract.lean). `CompilePath.Statement` says
 that such a bound carries to the machine: the image of a program whose steps stay within `B`
-executes at most `B k` instructions in reactor step `k`.
+executes at most `B k` instructions in reactor step `k`. `compileWith_path_noOpt` proves it for
+the compiler without Core passes, on both targets.
 -/
 
 namespace Millipede

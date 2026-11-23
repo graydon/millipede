@@ -108,7 +108,8 @@ theorem x64_sound_of_parts {p : Program} {fp : Flat.Prog} {k c : Nat} {P' : Lin.
   refine ⟨_, (Elf.x64Linux_laws X64.linux).load_write img _ hw, fun ω => ?_⟩
   obtain ⟨σ, lo, N0, hI⟩ := X64.init_of_link hA ho hk'
   obtain ⟨h1, h2, h3⟩ := X64.select_lower_sound hk p fp hl hH L hA hI ω
-  refine ⟨h1, h2, ?_, X64.select_lower_cost hk p fp hl hH L hA hb hI ω⟩
+  refine ⟨h1, h2, ?_, Machine.Exec.StepsWithin.mono (X64.select_lower_cost hk p fp hl hH L hA hb hI ω)
+    fun k => p.stepSteps_le_stepCost ω _ k⟩
   refine Machine.Exec.StackWithin.mono (fun n s hn => ?_) hst
   obtain ⟨t, ht, rfl⟩ := Option.map_eq_some_iff.mp hn
   show ((img.init X64.linux).regs.gpr .rsp - t.1.regs.gpr .rsp).toNat ≤ _
@@ -144,7 +145,9 @@ theorem a64_sound_of_parts {p : Program} {fp : Flat.Prog} {k c : Nat} {P' : Lin.
       (entry_ok k c mb hk _ A σ lo N0 hA hI.bound)
   obtain ⟨h1, h2, h3⟩ := Sel.select_lower_sound (S' := pkg k c mb _ A σ lo N0) A64.κ A64.laws hl hH
     L hlaws hI' ω
-  refine ⟨h1, h2, ?_, Sel.select_lower_cost (S' := pkg k c mb _ A σ lo N0) hl hH L hlaws hb hI' ω⟩
+  refine ⟨h1, h2, ?_, Machine.Exec.StepsWithin.mono
+    (Sel.select_lower_cost (S' := pkg k c mb _ A σ lo N0) hl hH L hlaws hb hI' ω)
+    fun k => p.stepSteps_le_stepCost ω _ k⟩
   refine Machine.Exec.StackWithin.mono (fun n s hn => ?_) hst
   obtain ⟨t, ht, rfl⟩ := Option.map_eq_some_iff.mp hn
   show ((img.init A64.linux).regs.x 31 - t.1.regs.x 31).toNat ≤ _

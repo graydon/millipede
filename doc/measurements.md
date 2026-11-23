@@ -50,7 +50,8 @@ five `put`s of 32-byte values and five `get`s):
 
 The HTTP server of Examples/Httpd, on three pipelined requests of 18 headers each: `p.stackBytes`
 2,600 / 2,656 against a stack of 424 / 496 and a request of 456 / 512; step bound 27,228,940,954 /
-26,380,569,755 against a largest step of 85,335 / 87,793.
+26,380,569,755 against a largest step of 85,335 / 87,793, in which the
+source takes 1,474,266 steps under `X64.κ`.
 
 What separates the bounds from the runs: every loop is charged its full count (`upper`'s write
 loop 64 times, run once), a branch its dearer arm, and each

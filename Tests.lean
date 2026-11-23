@@ -105,6 +105,9 @@ import Tests.LabelsEndorse
 import Tests.FormatRead
 import Tests.FormatLong
 import Tests.FormatPtSrv
+import Tests.StackRatio
+import Tests.Host
+import Tests.PathBound
 import Tests.Sep.A
 import Tests.Sep.B
 import Tests.Sep.C

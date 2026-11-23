@@ -41,7 +41,8 @@ is finite because there is no recursion. Each frame is charged 16 scratch slots,
 binder of at most four words takes that many frame slots, binders in sequence share them, and
 intermediate results and larger values take none.
 
-`Exp.CostWithin e κ hb C` says that every run of `e` from an environment `env` takes at most
+The reactor semantics counts the steps of the path a step takes, `p.stepSteps ω κ k`, and
+`p.stepCost` bounds them. `Exp.CostWithin e κ hb C` says that every run of `e` from an environment `env` takes at most
 `C env` steps, and a call is charged its callee's contract at its arguments. The static cost is
 such a contract, and a function may be given a smaller one that depends on its arguments.
 

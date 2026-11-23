@@ -63,6 +63,11 @@ def stepSteps (p : Program) (ω : Oracle) (κ : CostModel) : Nat → Nat
   | 0 => (p.init.exec ω κ .copy .nil World.init).steps
   | k + 1 => (p.step.exec ω κ p.stepHb (.cons (p.run ω k).1 .nil) (p.run ω k).2).steps
 
+/-- The steps that a reactor step takes are at most its static bound. -/
+theorem stepSteps_le_stepCost (p : Program) (ω : Oracle) (κ : CostModel) (k : Nat) :
+    p.stepSteps ω κ k ≤ p.stepCost k ω κ := by
+  cases k <;> exact Exp.exec_steps_le _ _ _ _ _
+
 /-- The root's type. -/
 abbrev Root (p : Program) : Ty := p.State
 

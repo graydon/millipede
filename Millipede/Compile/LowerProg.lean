@@ -122,7 +122,7 @@ def MReactorRel (p : Program) (ω : Oracle) : Nat → State → Prop
 theorem mreactor_step (p : Program) (ω : Oracle) (κ : CostModel) (hH : MemHyp p)
     (hmem : p.memBytes < UInt64.size) (k : Nat) (t : State) (hR : MReactorRel p ω k t) :
     ∃ t', ReachL κ ω p.memBytes (next κ ω t) t' ∧ MReactorRel p ω (k + 1) t' ∧
-      t'.clock ≤ t.clock + p.stepCost k ω κ := by
+      t'.clock ≤ t.clock + p.stepSteps ω κ k := by
   have hmb : p.State.size + max p.init.memNeed (p.stepTmp + p.step.memNeed) < UInt64.size := hmem
   have hmi := Nat.le_max_left p.init.memNeed (p.stepTmp + p.step.memNeed)
   cases k with
@@ -137,8 +137,8 @@ theorem mreactor_step (p : Program) (ω : Oracle) (κ : CostModel) (hH : MemHyp 
     rw [Tl.hb_none] at hS
     obtain ⟨s₁, hr₁, hw₁, hc₁, h4⟩ := hS
     have hwr : (p.init.exec ω κ .copy .nil World.init).world = (p.run ω 0).2 := Exp.exec_world _ _ _ _ _
-    have hcost : (p.init.exec ω κ .copy .nil World.init).steps ≤ p.stepCost 0 ω κ :=
-      Exp.exec_steps_le _ _ _ _ _
+    have hcost : (p.init.exec ω κ .copy .nil World.init).steps ≤ p.stepSteps ω κ 0 :=
+      Nat.le_refl _
     have hr₀ : ReachL κ ω p.memBytes (next κ ω (lowerProg p).init) s₁ := by
       rw [next_run rfl]; simp only [lowerProg, Prog.init, exec1]; exact hr₁
     cases hh : (p.init.exec ω κ .copy .nil World.init).world.halted with
@@ -179,7 +179,7 @@ theorem mreactor_step (p : Program) (ω : Oracle) (κ : CostModel) (hH : MemHyp 
       have hwr : (p.step.exec ω κ p.stepHb (.cons (p.run ω j).1 .nil) (p.run ω j).2).world =
           (p.run ω (j + 1)).2 := Exp.exec_world _ _ _ _ _
       have hcost : (p.step.exec ω κ p.stepHb (.cons (p.run ω j).1 .nil) (p.run ω j).2).steps ≤
-          p.stepCost (j + 1) ω κ := Exp.exec_steps_le _ _ _ _ _
+          p.stepSteps ω κ (j + 1) := Nat.le_refl _
       have hr₀ : ReachL κ ω p.memBytes (next κ ω ⟨memLoop p, [], f, m, (p.run ω j).2, c⟩) s₁ := by
         have h10 : ((1 : UInt64) = 0) = False := by decide
         rw [next_run hh]; simp only [exec1]
@@ -224,7 +224,7 @@ def lowerSim (p : Program) (ω : Oracle) (κ : CostModel) (hH : MemHyp p)
     obtain ⟨t', ⟨n, hn, _⟩, hR', hc⟩ := mreactor_step p ω κ hH hmem k t hR
     refine ⟨(), t', n + 1, ?_, hR', Or.inl (Nat.succ_pos _), ?_⟩
     · rw [run_eq]; exact congrArg some hn
-    · show t'.clock + 1 * p.costPrefix ω κ k ≤ t.clock + 1 * (p.costPrefix ω κ k + p.stepCost k ω κ)
+    · show t'.clock + 1 * p.costPrefix ω κ k ≤ t.clock + 1 * (p.costPrefix ω κ k + p.stepSteps ω κ k)
       omega
 
 /-- The correctness of `lower`, in the form the pipeline composes. If `lower p = .ok fp` and the

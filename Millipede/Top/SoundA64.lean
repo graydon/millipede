@@ -118,4 +118,13 @@ theorem compileWith_sound (o : Compile.Options) :
   ⟨compileWith_sound_of_backend o (x64Backend o) (x64Backend_laws o) rfl,
     compileWith_sound_of_backend o (a64Backend o) (a64Backend_laws o) rfl⟩
 
+/-- A bound on the steps that the source semantics takes in each reactor step bounds the
+instructions of each reactor step of the image that the compiler without Core passes writes, for
+x64 and arm64 Linux. -/
+theorem compileWith_path_noOpt (o : Compile.Options) (hno : o.opt.passes = []) :
+    CompilePath.Statement (compileWith o) x64Linux ∧
+      CompilePath.Statement (compileWith o) arm64Linux :=
+  ⟨compileWith_path_of_backend o (x64Backend o) (x64Backend_laws o) rfl hno,
+    compileWith_path_of_backend o (a64Backend o) (a64Backend_laws o) rfl hno⟩
+
 end Millipede

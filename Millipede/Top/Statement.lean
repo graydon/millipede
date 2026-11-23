@@ -30,7 +30,8 @@ target's cost model.
 
 The proof works with `Program.sem p ω κ`, the source semantics at the level of reactor steps, as a
 `Sem` whose state `k` is the number of reactor steps done, with `init` as step 0. Its trace is
-`p.events ω (k-1)` and its clock is the sum of the static step bounds. The passes' simulations
+`p.events ω (k-1)` and its clock is the sum of the steps that the source semantics takes in the
+reactor steps done, which each stay within the static step bound. The passes' simulations
 compose with `FwdSim.comp`, and `Top/Sound.lean` assembles them.
 -/
 
@@ -59,10 +60,10 @@ def traceAfter (p : Program) (ω : Oracle) : Nat → List Event
   | 0 => []
   | k + 1 => p.events ω k
 
-/-- The sum of the static bounds of reactor steps `0..k-1`. -/
+/-- The sum of the steps that the source semantics takes in reactor steps `0..k-1`. -/
 def costPrefix (p : Program) (ω : Oracle) (κ : CostModel) : Nat → Nat
   | 0 => 0
-  | k + 1 => costPrefix p ω κ k + p.stepCost k ω κ
+  | k + 1 => costPrefix p ω κ k + p.stepSteps ω κ k
 
 /-- The reactor as a `Sem`, for a fixed oracle `ω` and cost model `κ`. Its state `k` is the number
 of reactor steps done, and one step runs the next reactor step. It never gets stuck, and after

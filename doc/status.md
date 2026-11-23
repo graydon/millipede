@@ -30,6 +30,7 @@ proof burden are in [measurements.md](measurements.md).
 | `compile` accepts `revchunks` with the default options | open: `CompileAccepts.Statement`; `#guard` | Millipede/Top/Accept.lean; Tests/Witness.lean |
 | the whole pipeline agrees with the source on the model | tested | Tests/Top.lean (`agrees`, `eventsInBudget`) |
 | instruction and stack bounds against runs under qemu, both targets | tested; step bounds 3.2 to 26 times the largest step of the registered programs, the image's stack request 1.0 to 1.5 times the stack used; `p.stackBytes` within 3 times the stack of a run without register allocation | scripts/bound-check.sh (`--selftest`), scripts/step-measure.py; doc/measurements.md, Tests/StackRatio.lean |
+| instructions of a reactor step within the source's steps in it, for the compiler without Core passes, both targets | proved; tested with a seeded bound | `compileWith_path_noOpt` (Millipede/Top/SoundA64.lean), `Program.stepSteps_le_stepCost`; Tests/PathBound.lean |
 | the machine's stack within the size the image asks for, which is at most `p.stackBytes` | proved, no hypotheses, both targets | `compile_stack_tight`, `compile_stack_tight_arm64` (Millipede/Top/StackTight.lean) |
 | the driver compiles only programs with a proof of `p.Safe` | built | `Entry` (Millipede/Top/Driver.lean), `#mp_compile`, `#mp_emit` (Millipede/Meta/Emit.lean); Tests/Driver.lean, Tests/UnitFile.lean |
 

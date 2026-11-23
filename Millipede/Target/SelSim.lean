@@ -697,8 +697,9 @@ theorem select_lower_sound (κ : CostModel) (hl : A.isa.Laws) (hlow : Flat.lower
 linearized with its data region, refined by `P'` and selected, and whose selected
 code passes the budget check `budgetOk counts κ P' N`. From any `Init` state and for every
 oracle, there are monotone machine times `marks k` with `marks 0 = 0`, at which the machine's
-trace is the source trace after reactor step `k`, and at most `p.stepCost k ω κ` machine
-instructions run between `marks k` and `marks (k + 1)`. -/
+trace is the source trace after reactor step `k`, and at most `p.stepSteps ω κ k` machine
+instructions run between `marks k` and `marks (k + 1)`, which are the steps the source semantics
+takes in that reactor step and so at most its static bound `p.stepCost k ω κ`. -/
 theorem select_lower_cost {κ : CostModel} (hlow : Flat.lower p = .ok fp) (hH : Flat.MemHyp p)
     (L : Lock (Lin.linearize fp p.memBytes) P' kL cL)
     (hS : S'.Laws) {N : Cert} (hb : budgetOk S'.counts κ P' N = true)
@@ -706,7 +707,7 @@ theorem select_lower_cost {κ : CostModel} (hlow : Flat.lower p = .ok fp) (hH : 
     ∃ marks : Nat → Nat, marks 0 = 0 ∧ ∀ k, marks k ≤ marks (k + 1) ∧
       (M abi).traceAt ω (m₀, 0) (marks (k + 1)) = p.events ω k ∧
       (M abi).clockAt ω (m₀, 0) (marks (k + 1)) - (M abi).clockAt ω (m₀, 0) (marks k) ≤
-        p.stepCost k ω κ := by
+        p.stepSteps ω κ k := by
   have hmem : p.memBytes < UInt64.size := by
     unfold Flat.lower at hlow
     split at hlow
@@ -790,8 +791,8 @@ theorem select_lower_cost {κ : CostModel} (hlow : Flat.lower p = .ok fp) (hH : 
     rw [hfac] at hc
     simp only [Sem.clockAt, hxk, hxk1]
     show (f (k + 1)).1.2.1.2 - (f k).1.2.1.2 ≤ _
-    have hcp : p.costPrefix ω κ (k + 1) = p.costPrefix ω κ k + p.stepCost k ω κ := rfl
-    have hL : Lc (μ (k + 1)) ≤ Lc (μ k) + p.stepCost k ω κ := by
+    have hcp : p.costPrefix ω κ (k + 1) = p.costPrefix ω κ k + p.stepSteps ω κ k := rfl
+    have hL : Lc (μ (k + 1)) ≤ Lc (μ k) + p.stepSteps ω κ k := by
       simp only [Lc]; omega
     omega
 
