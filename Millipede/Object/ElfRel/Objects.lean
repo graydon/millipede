@@ -37,10 +37,10 @@ theorem objOf_link (B : Backend) (p : Program) (obj : Obj) (cfg : Link.Config)
     (h : objOf B p = .ok (obj, cfg)) :
     bytesOf B p = (Link.link cfg [obj]).bind B.target.fmt.write := by
   unfold objOf at h
-  unfold bytesOf backendOf
+  unfold bytesOf lowerAt backOf backendOf
   cases hc : checks p <;> cases hl : Flat.lower p <;>
     simp only [hc, hl, ite_true, ite_false, bind, Except.bind, throw,
-      throwThe, MonadExceptOf.throw, reduceCtorEq] at h ⊢
+      throwThe, MonadExceptOf.throw, reduceCtorEq, pure, Except.pure] at h ⊢
   rename_i fp
   cases hs : B.select (B.prep (Lin.linearize fp p.memBytes)) <;> simp only [hs, reduceCtorEq] at h ⊢
   cases hb : B.budgetOk (B.prep (Lin.linearize fp p.memBytes)) <;>
@@ -49,38 +49,6 @@ theorem objOf_link (B : Backend) (p : Program) (obj : Obj) (cfg : Link.Config)
   cases ha : B.assemble A <;> simp only [ha, reduceCtorEq, pure, Except.pure] at h ⊢
   cases h
   rfl
-
-/-- The bytes of the program that `compileRun` chose are those of the pipeline on that
-program. -/
-theorem firstOk_bytesOf (B : Backend) (κ : CostModel) (φ : FrameModel) (p : Program) :
-    ∀ (cs : List Opt.Config) (e : String) {bs : List UInt8} {c : Opt.Config},
-      firstOk B κ φ p cs (.error e) = .ok (bs, c) → bytesOf B (c.optimize κ φ p) = .ok bs
-  | [], _, _, _, h => by cases h
-  | c' :: cs, _, bs, c, h => by
-    simp only [firstOk] at h
-    split at h
-    · cases h; assumption
-    · exact firstOk_bytesOf B κ φ p cs _ h
-
-theorem compileRun_bytesOf {o : Options} {p : Program} {t : Target} {B : Backend}
-    {bs : ByteArray} {c : Opt.Config} (hB : Backend.of? t o = some B)
-    (h : compileRun o p t = .ok (bs, c)) :
-    bytesOf B (c.optimize t.κ t.φ p) = .ok bs.data.toList := by
-  unfold compileRun at h
-  rw [hB] at h
-  dsimp only at h
-  split at h
-  · cases hb : bytesOf B p <;> rw [hb] at h <;> cases h
-    rw [Opt.Config.optimize_none, hb]
-  · split at h
-    · rename_i bs' hb; cases h; exact hb
-    · split at h
-      · cases hf : firstOk B t.κ t.φ p o.opt.prefixes (.error _) with
-        | error => rw [hf] at h; cases h
-        | ok r =>
-          rw [hf] at h; cases h
-          exact firstOk_bytesOf B t.κ t.φ p _ _ hf
-      · cases h
 
 /-- The object of `p` for target `t` with options `o` and its linker settings, assembled from
 the program that `compileRun o p t` compiles. -/

@@ -154,7 +154,7 @@ inductive Stmt where
   | ext (sym : String) (noreturn : Bool) (x : Nat) (args : List ExtArg)
   /-- Pays for one Core construct. -/
   | tick (t : Tick)
-deriving Repr, Inhabited
+deriving Repr, Inhabited, DecidableEq
 
 /-- A frame has one word per slot. It is unbounded, and the lowering bounds the slots it uses. -/
 abbrev Frame := Nat → UInt64
@@ -355,7 +355,7 @@ main frame's declared size in words, and the lowering guarantees that `main` sta
 structure Prog where
   main : Stmt
   frame : Nat
-deriving Repr
+deriving Repr, DecidableEq
 
 /-- The initial state of a program. -/
 def Prog.init (p : Prog) : State :=

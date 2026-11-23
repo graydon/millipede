@@ -183,8 +183,9 @@ scripts/bound-check.sh compares the instruction and stack bounds of two register
 their runs under `qemu-x86_64` and `qemu-aarch64`, which execute the bytes independently of the
 models.
 
-Every compiled image comes with an assumption ledger, a text file that `mpc` writes next to the
-image as `<file>.ledger.txt`. It names the program and its extern calls, the target and its
+Every compiled image comes with an assumption ledger, a text file that `mpc` and `#mp_compile` write next
+to the image as `<file>.ledger.txt`. `mpc` cannot check a proof, so it trusts that a unit file was
+written by `#mp_emit`, which requires the program's safety proof. It names the program and its extern calls, the target and its
 models, the theorem that covers the bytes, the stack and instruction bounds as numbers, and the
 trusted parts with the evidence for each. Tests/Ledger.lean checks that every script and test
 file the ledger names exists, and that the ledger of each target names that target's

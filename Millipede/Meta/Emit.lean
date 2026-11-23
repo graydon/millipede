@@ -2,9 +2,10 @@ import Lean
 import Millipede.Meta.Program
 import Millipede.Meta.Audit
 import Millipede.Top.Driver
+import Millipede.Top.Sound
 
 /-!
-# `#mp_compile` and `mp_entry%`
+# `#mp_compile`, `#mp_emit` and `mp_entry%`
 
 The driver refuses to compile a program without a proof of its safety `p.safe`.
 
@@ -17,6 +18,14 @@ the missing theorem, and for an `mp program` also the obligations of `init` and 
 invariant goals that are open. `set_option mp.regalloc false` compiles with register allocation
 off, and `set_option mp.opt.<pass> false`, for the passes `inline`, `fold`, `dce` and `strength`,
 switches a Core pass off. Every pass is on by default.
+
+`#mp_emit p "file"` runs the frontend on a program with a proof `p.safe` and writes its unit file
+for every target, which `lake exe mpc file -o out` compiles to the bytes and the ledger that
+`#mp_compile p "out"` writes. A third argument names the one target to write the unit for. It
+refuses a program without `p.safe` as `#mp_compile` does, and it refuses, writing nothing, a
+program that the frontend refuses for a target. The options `mp.regalloc` and `mp.opt.<pass>`
+act as for `#mp_compile`, and the unit holds the program optimised by the passes left on and by
+each shorter prefix of them, which are the fallbacks the backend tries.
 
 `mp_entry% "name" "description" p` is the term `Entry.mk "name" "description" p p.safe "p.safe"`
 of `Examples.registry`, with the same refusal.
@@ -115,22 +124,44 @@ register_option mp.regalloc : Bool := {
 describes. -/
 syntax (name := mpCompile) "#mp_compile " ident ppSpace str (ppSpace str)? : command
 
-@[command_elab mpCompile] def elabMpCompile : CommandElab := fun stx => liftTermElabM do
+/-- `#mp_emit p "file"` writes the unit file of a program with a proof of its safety, as the module
+doc describes. -/
+syntax (name := mpEmit) "#mp_emit " ident ppSpace str (ppSpace str)? : command
+
+/-- What `#mp_compile` and `#mp_emit` elaborate from `p "out" "T"?`: the program's name, the output
+path, the driver entry, the targets as terms (the named one, or every target when the name is
+absent) and the options. -/
+def emitArgs (stx : Syntax) (all : Bool) : TermElabM (Name × String × Expr × List Expr × Expr) := do
   let p ← realizeGlobalConstNoOverloadWithInfo stx[1]
   let out := stx[2].isStrLit?.getD ""
   let tname := if stx[3].isNone then none else stx[3][0].isStrLit?
-  let some tc := (targets.zip [``x64Linux, ``arm64Linux]).find? (·.1.name == tname.getD "x64-linux")
-    | throwErrorAt stx[3] "unknown target '{tname.getD ""}' (known: \
-        {", ".intercalate (targets.map (·.name))})"
+  let known := targets.zip [``x64Linux, ``arm64Linux]
+  let ts ← match tname with
+    | none => pure (if all then known.map (·.2) else [``x64Linux])
+    | some n => match known.find? (·.1.name == n) with
+      | some tc => pure [tc.2]
+      | none => throwErrorAt stx[3] "unknown target '{n}' (known: \
+          {", ".intercalate (targets.map (·.name))})"
   let desc := ((← findDocString? (← getEnv) p).getD "").splitOn "\n" |>.head!
   let e ← withRef stx[1] (mkEntry p p.toString desc)
-  let t := Lean.mkConst tc.2
   let ra := mp.regalloc.get (← getOptions)
   let opt := mkApp2 (mkConst ``Opt.Config.mk) (toExpr Opt.Config.all.rounds)
     (toExpr (optOn (← getOptions)))
   let o := mkApp2 (mkConst ``emitOptions) (toExpr ra) opt
+  return (p, out, e, ts.map mkConst, o)
+
+@[command_elab mpCompile] def elabMpCompile : CommandElab := fun stx => liftTermElabM do
+  let (p, out, e, ts, o) ← emitArgs stx false
+  let t := ts.headD (mkConst ``x64Linux)
   match ← (← evalEmit (mkApp4 (mkConst ``Entry.emit) e (toExpr out) t o) : IO _) with
   | .ok n => logInfo m!"wrote {out} ({n} bytes) and {out}.ledger.txt; safety: `{p ++ `safe}`"
+  | .error err => throwError "compile refused `{p}`: {err}"
+
+@[command_elab mpEmit] def elabMpEmit : CommandElab := fun stx => liftTermElabM do
+  let (p, out, e, ts, o) ← emitArgs stx true
+  let tl ← mkListLit (mkConst ``Target) ts
+  match ← (← evalEmit (mkApp4 (mkConst ``Entry.writeUnit) e (toExpr out) tl o) : IO _) with
+  | .ok n => logInfo m!"wrote the unit file {out} ({n} bytes); safety: `{p ++ `safe}`"
   | .error err => throwError "compile refused `{p}`: {err}"
 
 end Millipede.Meta

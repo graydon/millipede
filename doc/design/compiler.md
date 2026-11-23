@@ -30,6 +30,14 @@ share everything before it. The backends of x64 Linux and arm64 Linux differ in 
 registers that register allocation may use, in instruction selection, the budget check, the
 assembler and the linker settings.
 
+The compiler is split at the same place into a frontend and a backend. The frontend runs the
+checks, the Core passes and `lower`, and it gives the Flat program of each configuration of
+passes that the compiler may try. The backend compiles the first of these that it accepts. A
+compilation unit holds the Flat programs as plain data, with one section per target because the
+Core passes weigh their rewrites with the target's cost model. `#mp_emit` writes a unit to a
+file, and `mpc`, which does not load the frontend, compiles the file to the bytes that `compile`
+gives.
+
 ## Representations and passes
 
 A program takes the following forms on its way from the source to the linked image. Each form
@@ -237,7 +245,8 @@ transformations, vectorisation and profile-guided optimisation are not planned. 
 
 | item | location |
 |---|---|
-| `compile`, `compileWith`, `Backend`, the two backends | Millipede/Top/Compile.lean |
+| `compile`, `compileWith`, `Compile.front`, `Compile.back`, `Backend`, the two backends | Millipede/Top/Compile.lean |
+| the compilation unit and its file, `UnitFile.read_write` | Millipede/Compile/Unit.lean, UnitFile.lean |
 | composition, `compile_sound_of_backend`, `Backend.Laws` | Millipede/Top/Sound.lean |
 | `Sem`, `FwdSim`, `TraceEq` | Millipede/Compile/Sem.lean |
 | Core passes, `Opt.Pass`, `Program.Sim` | Millipede/Opt/ |

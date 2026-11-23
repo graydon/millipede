@@ -1,50 +1,67 @@
-import Millipede
+import Millipede.Top.Driver
 
 /-!
-# `mpc`, the Millipede compiler driver
+# `mpc`, the Millipede compiler backend
 
-`lake exe mpc [--no-regalloc] [--no-membase] [--no-idops] [--target T] [--no-opt | --no-opt-<pass> …] <instance> -o <file>`
-compiles a program registered in `Examples.registry` for the target `T` with `compile`. It writes
-the ELF file, made executable, and the assumption ledger `<file>.ledger.txt` next to it. The
-target is `x64-linux` by default or `arm64-linux`, the environment variable `MP_TARGET` gives the
-default, and any other name is refused. Every instance carries the proof of its safety, the
-premise of `compile_sound`, and the ledger names it. A program outside the registry is compiled
-with `#mp_compile p "out"`. `lake exe mpc --list` lists the instances.
+`lake exe mpc [--no-regalloc] [--no-membase] [--no-idops] [--target T] [--no-opt | --no-opt-<pass> …] <unit> -o <file>`
+reads a unit file, which `#mp_emit` writes for a program with a proof of its safety, and compiles
+it for the target `T` with the backend. It writes the ELF file, made executable, and the assumption
+ledger `<file>.ledger.txt` next to it. The target is `x64-linux` by default or `arm64-linux`, the
+environment variable `MP_TARGET` gives the default, and any other name is refused. `<unit>` is a
+path to a unit file or the name of one in the unit directory, which is `.lake/units` unless the
+environment variable `MP_UNITS` names another, and `lake exe mpc --list` lists the units there.
+`scripts/units.sh` writes the units of the programs of `Examples.registry` to `.lake/units`.
 
-The Core passes are on unless `MP_OPT` or the flags say otherwise. `--no-opt` switches every pass
-off and `--no-opt-<pass>` one pass, and `--no-regalloc` turns the validated register allocation
-off. `--no-membase` and `--no-idops` turn off two backend improvements (`Compile.Options`).
-`compileWith_sound` covers every setting.
+A unit holds the programs that the frontend lowered for the configuration of Core passes it was
+made with and for its fallbacks, which are the shorter prefixes of those passes. `MP_OPT`,
+`--no-opt` and `--no-opt-<pass>` choose the configuration whose program is compiled, and a
+configuration the unit holds no program for is refused. `--no-regalloc` turns the validated
+register allocation off, and `--no-membase` and `--no-idops` turn off two backend improvements
+(`Compile.Options`). `compileWith_sound` covers every setting.
 -/
 
 open Millipede
 
+/-- The directory of units that a bare name refers to. -/
+def unitDir : IO System.FilePath := do
+  return (← IO.getEnv "MP_UNITS").getD ".lake/units"
+
 /-- The help text. -/
 def usage : String :=
-  "usage: mpc [--no-regalloc] [--no-membase] [--no-idops] [--target T] [--no-opt | --no-opt-<pass> ...] <instance> -o <file>\n       mpc --list\n" ++
+  "usage: mpc [--no-regalloc] [--no-membase] [--no-idops] [--target T] [--no-opt | --no-opt-<pass> ...] <unit> -o <file>\n       mpc --list\n" ++
+    "<unit>: a unit file written by #mp_emit, or the name of one in .lake/units (or $MP_UNITS)\n" ++
     "passes: " ++ ", ".intercalate Opt.names ++ "\n" ++
     "targets: " ++ ", ".intercalate (targets.map (·.name)) ++
-    " (default x64-linux, or the environment variable MP_TARGET; any other name is refused)\n" ++
-    "instances: " ++ ", ".intercalate (Examples.registry.map (·.name))
+    " (default x64-linux, or the environment variable MP_TARGET; any other name is refused)"
 
-/-- Compile instance `name` to `out` and write the ledger next to it. -/
-def build (target : Option String) (name out : String) (o : Compile.Options := {}) :
+/-- The unit file that the argument `u` names: `u` itself when it is a file, and otherwise the
+file `u.mpu` of the unit directory. -/
+def unitPath (u : String) : IO System.FilePath := do
+  if ← System.FilePath.pathExists u then return u
+  return (← unitDir) / (u ++ ".mpu")
+
+/-- Compile the unit that `u` names to `out` and write the ledger next to it. -/
+def build (target : Option String) (u out : String) (o : Compile.Options := {}) :
     IO UInt32 := do
   let env ← IO.getEnv "MP_TARGET"
   match Target.ofOption (target <|> env) with
   | .error err => IO.eprintln s!"mpc: {err}\n{usage}"; return 2
   | .ok t =>
-  match Examples.registry.find? (·.name == name) with
-  | none =>
-    IO.eprintln s!"mpc: unknown instance '{name}'\n{usage}"
+  let path ← unitPath u
+  unless ← path.pathExists do
+    IO.eprintln s!"mpc: no unit file {path} (scripts/units.sh writes the units of the registry)\n{usage}"
     return 2
-  | some e =>
-    match ← e.emit out t o with
+  match ← CompUnit.readFile path with
+  | .error err =>
+    IO.eprintln s!"mpc: {path}: {err}"
+    return 1
+  | .ok cu =>
+    match ← cu.emit id out t o with
     | .error err =>
       IO.eprintln s!"mpc: {err}"
       return 1
     | .ok size =>
-      IO.println s!"mpc: wrote {out} ({size} bytes, {t.name}) and {out}.ledger.txt (safety: {e.safeThm})"
+      IO.println s!"mpc: wrote {out} ({size} bytes, {t.name}) and {out}.ledger.txt (safety: {cu.safeThm})"
       return 0
 
 /-- Apply the optimisation flags `--no-opt` and `--no-opt-<pass>` to `o`, and return the other
@@ -59,6 +76,19 @@ def optFlags (o : Opt.Config) : List String → Except String (Opt.Config × Lis
       else .error s!"unknown optimisation pass '{n}' (known: {", ".intercalate Opt.names})"
     else (optFlags o as).map fun (o', r) => (o', a :: r)
 
+/-- Lists the units of the unit directory, one line each with the name and the description. -/
+def list : IO UInt32 := do
+  let dir ← unitDir
+  unless ← dir.pathExists do
+    IO.eprintln s!"mpc: no unit directory {dir} (scripts/units.sh writes the units of the registry)"
+    return 2
+  let files := ((← dir.readDir).map (·.path)).filter (·.extension == some "mpu")
+  for f in files.qsort (·.toString < ·.toString) do
+    match ← CompUnit.readFile f with
+    | .ok cu => IO.println s!"{f.fileStem.getD cu.name}\t{cu.desc}"
+    | .error err => IO.eprintln s!"mpc: {f}: {err}"
+  return 0
+
 def main (args0 : List String) : IO UInt32 := do
   let (opt, args) ← match optFlags (← Opt.Config.fromEnv) args0 with
     | .ok r => pure r
@@ -71,10 +101,7 @@ def main (args0 : List String) : IO UInt32 := do
                                idOps := !args.contains "--no-idops", opt }
   let build := fun t n out => build t n out o
   match args.filter (fun a => a != "--no-regalloc" && a != "--no-membase" && a != "--no-idops") with
-  | ["--list"] =>
-    for e in Examples.registry do
-      IO.println s!"{e.name}\t{e.desc}"
-    return 0
+  | ["--list"] => list
   | [name, "-o", out] => build none name out
   | ["-o", out, name] => build none name out
   | ["--target", t, name, "-o", out] => build (some t) name out

@@ -55,12 +55,16 @@ theorem bytesOf_spec {B : Backend} {p : Program} {bs : List UInt8} (h : bytesOf 
       B.assemble A = .ok obj ∧
       Link.link (B.linkConfig (B.prep (Lin.linearize fp p.memBytes))) [obj] = .ok img ∧
       B.target.fmt.write img = .ok bs := by
-  unfold bytesOf at h
+  unfold bytesOf lowerAt at h
   cases hm : checks p with
   | false => simp [hm] at h; cases h
   | true =>
     simp only [hm, Bool.true_eq_false, ↓reduceIte] at h
-    obtain ⟨fp, hl, h⟩ := Link.bind_ok h
+    cases hl : Flat.lower p with
+    | error => simp [hl] at h; cases h
+    | ok fp =>
+    simp only [hl, bind, Except.bind, pure, Except.pure] at h
+    unfold backOf at h
     obtain ⟨img, hb, hw⟩ := Link.bind_ok h
     unfold backendOf at hb
     obtain ⟨A, hA, hb⟩ := Link.bind_ok hb
@@ -69,17 +73,7 @@ theorem bytesOf_spec {B : Backend} {p : Program} {bs : List UInt8} (h : bytesOf 
     | true =>
       simp only [hbud, Bool.true_eq_false, ↓reduceIte] at hb
       obtain ⟨obj, ho, hk⟩ := Link.bind_ok hb
-      exact ⟨fp, A, obj, img, rfl, hl, hA, hbud, ho, hk, hw⟩
-
-theorem firstOk_spec {B : Backend} {κ : CostModel} {φ : FrameModel} {p : Program}
-    {bs : List UInt8} {c : Opt.Config} :
-    ∀ {cs : List Opt.Config} {e : String}, firstOk B κ φ p cs (.error e) = .ok (bs, c) →
-      bytesOf B (c.optimize κ φ p) = .ok bs
-  | [], _, h => by cases h
-  | c' :: cs, _, h => by
-    unfold firstOk at h; split at h
-    · rename_i hq; cases h; exact hq
-    · exact firstOk_spec h
+      exact ⟨fp, A, obj, img, rfl, rfl, hA, hbud, ho, hk, hw⟩
 
 /-- What a successful `compileWith o` did, which is the pipeline of the backend registered for `t`
 under `o`, run either on the source or on the result of the Core passes. -/
@@ -87,32 +81,22 @@ theorem compile_spec {o : Options} {p : Program} {t : Target} {b : ByteArray}
     (h : compileWith o p t = .ok b) :
     ∃ B, Backend.of? t o = some B ∧ checks p = true ∧ ∃ q, q.Sim t.κ t.φ p ∧
       bytesOf B q = .ok b.data.toList := by
-  unfold compileWith compileRun at h
-  split at h
-  · rename_i B hB
-    refine ⟨B, hB, ?_⟩
-    split at h
-    · cases hb : bytesOf B p with
-      | error e => rw [hb] at h; cases h
-      | ok bs =>
-        rw [hb] at h; cases h
+  unfold compileWith at h
+  cases hr : compileRun o p t with
+  | error => rw [hr] at h; cases h
+  | ok r =>
+    rw [hr] at h; cases h
+    obtain ⟨bs, c⟩ := r
+    cases hB : Backend.of? t o with
+    | none => simp [compileRun, back, hB] at hr
+    | some B =>
+      obtain ⟨hb, hc⟩ := compileRun_spec hB hr
+      refine ⟨B, rfl, ?_, _, c.optimize_sim t.κ t.φ p, hb⟩
+      rcases hc with hc | rfl
+      · exact hc
+      · rw [Opt.Config.optimize_none] at hb
         obtain ⟨-, -, -, -, hm, -⟩ := bytesOf_spec hb
-        exact ⟨hm, p, Opt.Sim.refl p, by rw [hb]⟩
-    · rename_i hc
-      simp only [Bool.or_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true, not_or] at hc
-      split at h
-      · rename_i bs hq
-        cases h; exact ⟨by simpa using hc.2, _, o.opt.optimize_sim t.κ t.φ p, hq⟩
-      · split at h
-        · rename_i e _ _
-          cases hf : firstOk B t.κ t.φ p o.opt.prefixes (.error e) with
-          | error => rw [hf] at h; cases h
-          | ok r =>
-            obtain ⟨bs, c⟩ := r
-            rw [hf] at h; cases h
-            exact ⟨by simpa using hc.2, _, c.optimize_sim t.κ t.φ p, firstOk_spec hf⟩
-        · cases h
-  · cases h
+        exact hm
 
 end Compile
 

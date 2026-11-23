@@ -1,4 +1,4 @@
-import Millipede.Top.Sound
+import Millipede.Top.Compile
 
 /-!
 # The assumption ledger
@@ -41,9 +41,12 @@ def Exp.externs : {Γ : List Ty} → {t : Ty} → Exp Γ t → List String
 def dedup (xs : List String) : List String :=
   xs.foldl (fun acc x => if acc.contains x then acc else acc ++ [x]) []
 
-/-- The open claims that the theorem covering the bytes of `p` depends on. There are none, because
-`compile_sound` covers every image `compile` produces without hypotheses. -/
-def openClaims (_p : Program) : List (String × String) := []
+/-- The extern symbols that a program calls, each once. -/
+def Program.externs (p : Program) : List String := dedup (p.init.externs ++ p.step.externs)
+
+/-- The open claims that the theorem covering the bytes of a program depends on. There are none,
+because `compile_sound` covers every image `compile` produces without hypotheses. -/
+def openClaims : List (String × String) := []
 
 /-- What the ledger says about a target. It names the theorem that covers the target's images and
 whether that theorem has hypotheses, the target's models, the frame and cost models, the
@@ -144,21 +147,39 @@ def backendText (t : Target) (o : Compile.Options) : String :=
       else s!"select (X64.select {k} {c}; if it refuses, allocation again with {k} and no caller-saved register locations, then X64.select {k} {c}, X64.select {k} 0 or slot locations)"
     alloc ++ sel
 
-/-- The ledger for program `p`, the instance `name` described by `desc`, compiled for `t` to
-`size` bytes. `safeThm` names the proof of `p.Safe` that the driver checked, `o` gives the
+/-- What the ledger says about the program, computed from the source by `Ledger.Facts.of`: its
+extern symbols, its static memory, its stack bound and the instructions of its reactor steps 0
+and 1 under the target's models. -/
+structure Ledger.Facts where
+  externs : List String
+  memBytes : Nat
+  stack : Nat
+  cost0 : Nat
+  cost1 : Nat
+
+/-- The ledger's facts about `p` for target `t`, with the instructions counted for the oracle
+answering 0. -/
+def Ledger.Facts.of (p : Program) (t : Target) : Ledger.Facts :=
+  let L := LedgerTarget.of t
+  let ω0 : Oracle := ⟨fun _ _ => ⟨0, []⟩⟩
+  { externs := p.externs, memBytes := p.memBytes,
+    stack := p.stackBytes L.phi, cost0 := p.stepCost 0 ω0 L.kappa,
+    cost1 := p.stepCost 1 ω0 L.kappa }
+
+/-- The ledger for the instance `name` described by `desc`, with the facts `f`, compiled for `t`
+to `size` bytes. `safeThm` names the proof of `p.Safe` that the driver checked, `o` gives the
 compiler's options, and `opt` the Core passes that ran. -/
-def ledger (name desc : String) (p : Program) (size : Nat) (safeThm : String := "")
+def ledgerOf (name desc : String) (f : Ledger.Facts) (size : Nat) (safeThm : String := "")
     (t : Target := x64Linux) (o : Compile.Options := {}) (opt : String := "none") : String :=
   let L := LedgerTarget.of t
   let dflt := o.regalloc && o.regs == ({} : Compile.Options).regs && o.opt == Opt.Config.all
   let L := if dflt then L else { L with thm := "Millipede.compileWith_sound" }
   let comp := if dflt then "compile"
     else s!"(compileWith \{ regalloc := {o.regalloc}, regs := {o.regs}, opt := {o.opt.on} })"
-  let ext := dedup (p.init.externs ++ p.step.externs)
+  let ext := f.externs
   let κ := L.kappa
-  let ω0 : Oracle := ⟨fun _ _ => ⟨0, []⟩⟩
   let costLines : List String := [
-    s!"  - instructions: reactor step 0 (init) <= {p.stepCost 0 ω0 κ}, every later step <= {p.stepCost 1 ω0 κ}",
+    s!"  - instructions: reactor step 0 (init) <= {f.cost0}, every later step <= {f.cost1}",
     s!"    (for the oracle answering 0; the bound p.stepCost k omega {L.kappaName} is per oracle)",
     s!"    (cost model {L.kappaName}: atom {κ.atom}, let {κ.let_}, ite {κ.ite}, prim {κ.prim}, div {κ.div}, loop {κ.loop}, iter {κ.iter}, call {κ.call}, ctor {κ.ctor}, match {κ.match_}, ext {κ.ext}, word {κ.word}, place {κ.place}, mem {κ.mem})",
     s!"  (compile checked the instruction budget of the selected code against {L.kappaName}.)"]
@@ -166,7 +187,7 @@ def ledger (name desc : String) (p : Program) (size : Nat) (safeThm : String := 
       "pipeline  : values in byte memory, root in static storage mp_mem: lower, linearize,",
       s!"            {backendText t o},",
       "            budget check, assemble, link, ELF write;",
-      s!"            static data region {p.memBytes} bytes",
+      s!"            static data region {f.memBytes} bytes",
       "",
       "== What is proved about these bytes ==",
       (if L.proved then s!"{L.thm} (no hypotheses): the full statement CompileSound.Statement {comp}"
@@ -175,7 +196,7 @@ def ledger (name desc : String) (p : Program) (size : Nat) (safeThm : String := 
       "  and split of the program carries a certificate that it agrees with the byte layout, which compile",
       "  checked (Exp.certified; Millipede.compile_lawful). With the program's safety, the bytes load, and",
       "  for every oracle the machine never gets stuck, its event trace equals the source trace p.events,",
-      s!"  {L.sp} stays within p.stackBytes {L.phiName} = {p.stackBytes L.phi} bytes below its start, and:"] ++
+      s!"  {L.sp} stays within p.stackBytes {L.phiName} = {f.stack} bytes below its start, and:"] ++
       costLines ++ [
       "  compile also checked (decidably): the lowered fragment (Exp.memOk; references are pointers,",
       "  justified by the borrow checker Program.wf, which implies the block rule), the certificates of",
@@ -193,7 +214,7 @@ def ledger (name desc : String) (p : Program) (size : Nat) (safeThm : String := 
     thm ++ [
     "",
     "== Open claims (doc/open-claims.md) =="] ++
-    (if (openClaims p).isEmpty then ["none"] else (openClaims p).map (fun (n, d) => s!"- {n}: {d}")) ++ [
+    (if openClaims.isEmpty then ["none"] else openClaims.map (fun (n, d) => s!"- {n}: {d}")) ++ [
     "",
     "== Trusted ==",
     s!"- Lean kernel. bv_decide is used only in {L.trustedEnc}; #audit refuses it in any other module and",
@@ -212,5 +233,11 @@ def ledger (name desc : String) (p : Program) (size : Nat) (safeThm : String := 
     "linearize, the register-allocation checker (the allocator itself is untrusted: a proposal the checker",
     "refuses is not used), select, assemble, link, the ELF writer, the arena library (Millipede/Lib)."]
   "\n".intercalate lines ++ "\n"
+
+/-- The ledger for program `p`, the instance `name` described by `desc`, compiled for `t` to
+`size` bytes, as `ledgerOf` renders it with the facts of `p`. -/
+def ledger (name desc : String) (p : Program) (size : Nat) (safeThm : String := "")
+    (t : Target := x64Linux) (o : Compile.Options := {}) (opt : String := "none") : String :=
+  ledgerOf name desc (Ledger.Facts.of p t) size safeThm t o opt
 
 end Millipede

@@ -28,7 +28,7 @@ The rest of the repository is laid out as follows.
 
 | path | contents |
 |---|---|
-| `Mpc.lean` | the compiler driver `mpc` |
+| `Mpc.lean` | the compiler backend `mpc`, which compiles unit files |
 | `Tests/` | test modules, the differential harnesses in `Tests/Differential/`, and the co-simulation generators |
 | `scripts/` | the gate, the script-level tests, measurement and inspection tools |
 | `doc/` | the design, the reference, the guides, status, roadmap, measurements and history |
@@ -55,10 +55,12 @@ messages without a full build.
 
 ## Compiling a program
 
-The driver compiles a registered program to an ELF file and writes the assumption ledger next to
-it. These commands list the programs and compile one for each target.
+`scripts/units.sh` writes the unit file of each registered program to `.lake/units`, and `mpc`
+compiles a unit to an ELF file and writes the assumption ledger next to it. These commands write
+the units, list them and compile one for each target.
 
 ```
+scripts/units.sh
 lake exe mpc --list
 lake exe mpc revchunks -o revchunks
 lake exe mpc --target arm64-linux revchunks -o revchunks-arm64
@@ -67,4 +69,5 @@ lake exe mpc --target arm64-linux revchunks -o revchunks-arm64
 The target is x64 Linux unless `--target` or the environment variable `MP_TARGET` names
 `arm64-linux`. The option `--no-regalloc` turns register allocation off, and `--no-opt` turns the
 Core passes off. A program that is not registered is compiled from Lean with
-`#mp_compile p "out"`, which requires a proof of the program's safety.
+`#mp_compile p "out"`, or written as a unit file with `#mp_emit p "file"` and compiled with
+`lake exe mpc file -o out`. Both commands require a proof of the program's safety.

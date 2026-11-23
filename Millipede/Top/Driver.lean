@@ -1,14 +1,20 @@
 import Millipede.Top.Ledger
+import Millipede.Compile.UnitFile
 
 /-!
 # The driver's entries
 
 `compile_sound` takes `p.Safe` as a premise, so the image of a program whose obligations are not
 proved carries no guarantee. The driver therefore compiles only an `Entry`, which cannot be built
-without that proof, and the ledger it writes names the theorem. `lake exe mpc` compiles the entries
-of `Examples.registry`, and `#mp_compile p "out"` builds the entry of any program whose `p.safe` is
-proved and writes the same files. Both refuse a program without `p.safe` and name what is
-missing.
+without that proof, and the ledger it writes names the theorem. `#mp_compile p "out"` builds the
+entry of any program whose `p.safe` is proved and writes the image and the ledger, and it refuses
+a program without `p.safe` and names what is missing.
+
+The frontend makes the compilation unit of an entry, which holds its name, description and safety
+theorem with the lowered programs, and `Entry.writeUnit` writes it to a file. The backend compiles
+a unit and writes the same image and ledger as `#mp_compile`, whether the unit comes from a file,
+as in `lake exe mpc`, or from the frontend in the same process. `Entry.unitOf_compile` proves that
+the backend on an entry's unit gives the bytes of `compileRun`.
 -/
 
 namespace Millipede
@@ -16,7 +22,7 @@ namespace Millipede
 /-- A program that the driver may compile, with the proof of `prog.Safe` that `compile_sound`
 needs as its premise. -/
 structure Entry where
-  /-- the name of the image, used by `mpc NAME` and the ledger -/
+  /-- the name of the image, used by the ledger and by `mpc NAME` for a unit of the registry -/
   name : String
   /-- one line for the ledger -/
   desc : String
@@ -42,15 +48,71 @@ def Opt.Config.fromEnv : IO Opt.Config := do
     | .ok o => return o
     | .error e => throw (IO.userError e)
 
-/-- Compiles the entry for `t` with options `o`, which by default run every Core pass and register
+/-- The unit of entry `e` for the targets `ts`, made by the frontend under options `o`. Each
+section's code is `Compile.front o e.prog t`, whose candidates are lowered when first used, and
+its stack bound and reactor-step costs are those of the source under the target's models. -/
+def Entry.unitOf (e : Entry) (o : Compile.Options) (ts : List Target) :
+    UnitOf (Thunk (Except String Compile.Lowered)) where
+  name := e.name
+  desc := e.desc
+  safeThm := e.safeThm
+  externs := e.prog.externs
+  memBytes := e.prog.memBytes
+  opt := o.opt
+  secs := ts.map fun t =>
+    let f := Ledger.Facts.of e.prog t
+    { target := t.name, stack := f.stack, cost0 := f.cost0, cost1 := f.cost1,
+      code := Compile.front o e.prog t }
+
+/-- The candidates of section `s` of `u` that the backend tries under options `o`. They are all of
+the section's when `o` asks for the passes the unit was made with, and otherwise those from the
+candidate whose configuration is `o.opt` on, so that a unit made with every pass and the fallback
+also serves `o.opt` with every pass off. -/
+def UnitOf.codeFor {β : Type} (u : UnitOf β) (s : UnitSec β) (o : Compile.Options) :
+    Compile.Code β :=
+  if o.opt.on == u.opt.on && o.opt.rounds == u.opt.rounds then s.code
+  else ⟨s.code.cands.dropWhile fun x => !(x.1.on == o.opt.on && x.1.rounds == o.opt.rounds),
+    s.code.wrap⟩
+
+/-- The backend on unit `u` for target `t` under options `o`, which returns the image and the
+configuration of Core passes of the candidate it compiled. It refuses a target the unit has no
+section for and passes the unit has no candidate for. -/
+def UnitOf.compile {β : Type} (get : β → Except String Compile.Lowered) (o : Compile.Options)
+    (t : Target) (u : UnitOf β) : Except String (ByteArray × Opt.Config) :=
+  match u.sec? t.name with
+  | none => .error s!"compile: the unit {u.name} holds no program for the target {t.name}"
+  | some s =>
+    let c := u.codeFor s o
+    if c.cands.isEmpty then
+      .error s!"compile: the unit {u.name} holds no program optimised by {o.opt.describe}"
+    else Compile.back o t get c
+
+/-- The unit of an entry for one target, compiled by the backend, gives the bytes of `compileRun`,
+so a unit file made by the frontend and compiled by the backend gives the bytes of `compile`. -/
+theorem Entry.unitOf_compile (e : Entry) (o : Compile.Options) (t : Target) :
+    (e.unitOf o [t]).force.compile id o t = compileRun o e.prog t := by
+  have hne : (Compile.front o e.prog t).cands.isEmpty = false := by
+    unfold Compile.front; split <;> rfl
+  simp only [UnitOf.compile, UnitOf.force, Entry.unitOf, UnitOf.sec?, UnitOf.codeFor,
+    List.map_cons, List.map_nil, List.find?_cons, beq_self_eq_true, List.find?_nil,
+    Bool.and_self, if_true]
+  simp only [Compile.Code.force, List.isEmpty_map, hne, Bool.false_eq_true, if_false]
+  exact Compile.back_force o t id _
+
+/-- The facts of section `s` of `u` that the ledger prints. -/
+def UnitOf.facts {β : Type} (u : UnitOf β) (s : UnitSec β) : Ledger.Facts :=
+  ⟨u.externs, u.memBytes, s.stack, s.cost0, s.cost1⟩
+
+/-- Compiles unit `u` for `t` with options `o`, which by default run every Core pass and register
 allocation. It writes the executable ELF file to `out` and the assumption ledger for `t` to
-`out.ledger.txt`, naming `e.safeThm`, the passes that ran, and whether `compileRun` fell back to a
-shorter prefix of them. It returns the image's size, or `compile`'s error. -/
-def Entry.emit (e : Entry) (out : String) (t : Target := x64Linux) (o : Compile.Options := {}) :
-    IO (Except String Nat) := do
-  match compileRun o e.prog t with
-  | .error err => return .error err
-  | .ok (b, c) =>
+`out.ledger.txt`, naming the unit's safety theorem, the passes that ran, and whether the backend
+fell back to a shorter prefix of them. It returns the image's size, or the refusal. -/
+def UnitOf.emit {β : Type} (get : β → Except String Compile.Lowered) (u : UnitOf β) (out : String)
+    (t : Target := x64Linux) (o : Compile.Options := {}) : IO (Except String Nat) := do
+  match u.compile get o t, u.sec? t.name with
+  | .error err, _ => return .error err
+  | .ok _, none => return .error s!"compile: the unit {u.name} holds no program for the target {t.name}"
+  | .ok (b, c), some s =>
     let opt := if c.on == o.opt.on || o.opt.passes.isEmpty then c.describe
       else s!"{c.describe}: FALLBACK (the program optimised by {o.opt.describe} was refused)"
     IO.FS.writeBinFile out b
@@ -58,7 +120,31 @@ def Entry.emit (e : Entry) (out : String) (t : Target := x64Linux) (o : Compile.
       { user := { read := true, write := true, execution := true },
         group := { read := true, execution := true },
         other := { read := true, execution := true } }
-    IO.FS.writeFile (out ++ ".ledger.txt") (ledger e.name e.desc e.prog b.size e.safeThm t o opt)
+    IO.FS.writeFile (out ++ ".ledger.txt") (ledgerOf u.name u.desc (u.facts s) b.size u.safeThm t o opt)
     return .ok b.size
+
+/-- Compiles the entry for `t` with options `o` through its unit, as `UnitOf.emit` describes. -/
+def Entry.emit (e : Entry) (out : String) (t : Target := x64Linux) (o : Compile.Options := {}) :
+    IO (Except String Nat) :=
+  (e.unitOf o [t]).emit Thunk.get out t o
+
+/-- Writes the unit file of entry `e` for the targets `ts` under options `o`, with every candidate
+lowered. It refuses, and writes nothing, when the frontend refuses every candidate of a section,
+and otherwise returns the file's size. -/
+def Entry.writeUnit (e : Entry) (path : String) (ts : List Target := targets)
+    (o : Compile.Options := {}) : IO (Except String Nat) := do
+  let u := (e.unitOf o ts).force
+  for s in u.secs do
+    if s.code.cands.all (·.2.toBool == false) then
+      match s.code.cands.getLast? with
+      | some (_, .error err) => return .error err
+      | _ => return .error s!"compile: no program for the target {s.target}"
+  let b := UnitFile.writeBytes u
+  IO.FS.writeBinFile path b
+  return .ok b.size
+
+/-- Reads the unit file `path`. -/
+def CompUnit.readFile (path : System.FilePath) : IO (Except String CompUnit) :=
+  return UnitFile.readBytes (← IO.FS.readBinFile path)
 
 end Millipede

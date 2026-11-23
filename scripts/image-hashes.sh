@@ -12,6 +12,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 JOBS="${JOBS:-8}"
 lake build differential mpc >/dev/null
+scripts/units.sh >/dev/null
 EXE=.lake/build/bin/differential
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT

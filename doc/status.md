@@ -31,7 +31,7 @@ proof burden are in [measurements.md](measurements.md).
 | the whole pipeline agrees with the source on the model | tested | Tests/Top.lean (`agrees`, `eventsInBudget`) |
 | instruction and stack bounds against runs under qemu, both targets | tested; step bounds 1.7 to 8.6 times the largest step of the registered programs (11 to 17 for `upper` and `kvsrv`), the image's stack request 1.0 to 1.5 times the stack used | scripts/bound-check.sh (`--selftest`), scripts/step-measure.py; doc/measurements.md |
 | the machine's stack within the size the image asks for, which is at most `p.stackBytes` | proved, no hypotheses, both targets | `compile_stack_tight`, `compile_stack_tight_arm64` (Millipede/Top/StackTight.lean) |
-| the driver compiles only programs with a proof of `p.Safe` | built | `Entry` (Millipede/Top/Driver.lean), `#mp_compile` (Millipede/Meta/Emit.lean); Tests/Driver.lean |
+| the driver compiles only programs with a proof of `p.Safe` | built | `Entry` (Millipede/Top/Driver.lean), `#mp_compile`, `#mp_emit` (Millipede/Meta/Emit.lean); Tests/Driver.lean, Tests/UnitFile.lean |
 
 ## Surface language and elaborator
 
@@ -119,6 +119,7 @@ proof burden are in [measurements.md](measurements.md).
 | `link` | proved | `Asm.link_assemble`, `X64.init_of_link` (Millipede/Object/LinkProof.lean, Millipede/Target/X64/Pipeline.lean); Tests/Link.lean |
 | ELF writer and loader model | proved (writer); loader trusted | `Elf.load_write`, `Elf.x64Linux_laws` (Millipede/Object/Elf/Laws.lean); Tests/Elf.lean, scripts/elf-check.sh |
 | PE32+ writer and loader model for x64 Windows, used by no target | proved (writer); loader trusted; never run on Windows | `Pe.load_write`, `Pe.loadWith_write`, `Pe.iatSlots`, `Pe.win64_laws` (Millipede/Object/Pe/Laws.lean); Tests/Pe.lean, scripts/pe-check.sh |
+| the split after `lower` into a frontend that makes a compilation unit and a backend that compiles one, through a unit file | proved | `Entry.unitOf_compile` (Millipede/Top/Driver.lean), `UnitFile.read_write` (Millipede/Compile/UnitFile.lean); scripts/unit-check.sh, Tests/UnitFile.lean |
 | Core passes `inline`, `fold`, `dce`, `strength` | proved (meaning and safety kept); cost and stack bounds checked per program; every program of the suites compiles with every pass | `Opt.Pass.apply_sim`, `Opt.Config.optimize_sim`, `Exp.subst_denote` (Millipede/Opt/); Tests/Opt.lean, scripts/opt-compare.sh; gains in measurements.md |
 | register allocation, Lin → Lin | proved; on by default on both targets, off with `mpc --no-regalloc` | the lock-step refinement that the definitions `RegAlloc.lockOfCheck` and `RegAlloc.allocOrId_lock` build (Millipede/RegAlloc/Sound.lean); Tests/RegAlloc.lean (seeded allocator bugs); both differential suites with allocation on and off |
 | register locations: 6 preserved by default, `x19 …` on arm64, `rbx rbp r12 … r15` on x64, saved through the callee's frame, and caller-saved ones for values live across no instruction that destroys them, 14 on arm64 (`x4…x7, x10…x14`, `x8` and `x0…x3`; an extern call destroys `x8`, `x0…x2`) and 6 on x64 (`r8 r9 r10 rdi rsi rdx`; an extern call destroys `rdi rsi rdx`, a division `rdx`, a remainder `rdi rsi rdx`), with arguments, `ret`'s operands, call results and the arguments of a buffer `write`/`read` each by a parallel move (`Sel.PMove.seq_run`, `Sel.Ops.ExtLaws.run_seq`, `A64Reg.run_retR`, `X64.run_retW`), so an operand or result may sit in any argument or result register, the allocator trying that register first and the clobber check `Live.clobOk`, with no frame word (`Sel.frameW`; allocated frames checked in words, `RegAlloc.frameOk`; the linked stack bound is `P.stackBytes (φ.words k c)` ≤ `P.stackBytes φ`, `Lock.stackBytes`); a call saves only the registers live after it and writes only the callee locations live at its entry; a move of a location to itself has no code; arm64 `add`/`sub` immediates and zero stores from `xzr` | proved | the self-simulation that the definition `RegAlloc.Live.flex` builds, `Sel.StepOkAt`; `A64Reg.cases`, `A64Reg.entry_ok`, `a64Backend_laws`; `X64.cases`, `X64.sim_entry`, `X64.pkg_laws` (Millipede/Target/X64/SelectCall.lean), `x64Backend_laws`; register-selector mutants in both differential self-tests (`xreg-slot-move`, `xreg-last-arg`, `areg-slot-move`, `areg-last-arg`, `areg-imm`, `areg-zero-store`, `xreg-clobber`, `xreg-div-clobber`, `xreg-sys-clobber`, `xreg-res-clobber`, `areg-clobber`, `areg-sys-clobber`, `areg-res-clobber`, `xreg-pmove`, `areg-pmove` among them); swapped `ret` and permuted `write` in Tests/RegAlloc.lean; Tests/A64Frames.lean, Tests/X64Frames.lean; Tests/Select.lean |
@@ -160,7 +161,7 @@ proof burden are in [measurements.md](measurements.md).
 | key-value server `kvsrv` | proved: safe; `handle` answers a request as `kvStep` does; run on both targets against an independent reference | `kvsrv.safe`, `handle.spec` (Tests/FormatKVSrv.lean); scripts/format-check.sh (`--selftest`) |
 | the server refines an abstract key-value store | proved for every oracle and carried to the bytes: the trace is the reads, a `write` of each response of the abstract store (a map of at most 4 keys) to the requests decoded by `Fmt.parse reqFmt`, then `exit 0`, or `exit 1` at the first malformed request; the four slots refine the map; a get after a put answers the value put; one server, one machine, one-sided | `kvsrv_events`, `kvServe_refines`, `kvsrv_answers`, `kvsrv_put_get` (Tests/KVRefine.lean); the machine in Tests/KVSpec.lean; scripts/format-check.sh compares `kvTrace` with the Python reference |
 | code derived from a description; validators, field readers and the leaves for repetitions, fixed byte strings and constants in Millipede | planned | doc/open-claims.md |
-| registered programs (`mpc --list`) | run under qemu and natively on arm64; `Safe` proved for every entry (the registry cannot hold one without it) | `Examples.registry` (Millipede/Top/Examples.lean); scripts/mpc-check.sh (`--selftest`) |
+| registered programs (`mpc --list`, from the unit files that scripts/units.sh writes) | run under qemu and natively on arm64; `Safe` proved for every entry (the registry cannot hold one without it) | `Examples.registry` (Millipede/Top/Examples.lean); scripts/mpc-check.sh (`--selftest`) |
 
 ## Tests and mutants
 
@@ -171,6 +172,7 @@ proof burden are in [measurements.md](measurements.md).
 | scripts/cosim.sh | ISA model vs qemu, every addressing form of the selector, a new seed each run | `--selftest`: seeded encoder bugs and model bugs (carry after `sub`, shift count mask, `div` remainder) |
 | scripts/bound-check.sh | proved instruction and stack bounds vs runs under qemu, both targets | `--selftest`: instruction bounds divided by 16 and stack bounds by 2 must both fail |
 | scripts/mpc-check.sh | every `mpc` instance under qemu, ledger written | `--selftest` |
+| scripts/unit-check.sh | `mpc` on the unit file of every registered program gives the bytes of `compile` in process, on both targets; a program outside the registry compiled from its unit file and run | `--selftest`: five malformed unit files refused; a unit with one immediate changed gives other bytes |
 | scripts/layout-check.sh | layouts vs gcc | `--selftest` |
 | scripts/elf-check.sh, scripts/x64-encode-check.sh | ELF files, encoder | corrupted files (elf-check); no `--selftest` |
 | scripts/differential-a64.sh | the differential suite compiled for arm64, run natively; cost regression | `--selftest`: arm64 selection mutants (`a64Mutants`); a mutant whose generation fails is an error |
@@ -192,7 +194,7 @@ proof burden are in [measurements.md](measurements.md).
 |---|---|---|
 | `#audit`, `#audit_ledger` | tested, with seeded axioms | Millipede/Meta/Audit.lean; Tests/Audit.lean |
 | scripts/audit.sh (`.Statement` ledger) | in the gate | scripts/check.sh |
-| `mpc` driver and assumption ledger | tested | Mpc.lean, Millipede/Top/Ledger.lean; scripts/mpc-check.sh |
+| `mpc`, the backend executable, which compiles unit files, and the assumption ledger | tested | Mpc.lean, Millipede/Top/Ledger.lean; scripts/mpc-check.sh, scripts/unit-check.sh |
 | proof-burden classifier | shared by `#mp_report` and the script | Millipede/Meta/Burden.lean; scripts/proof-burden.sh |
 | measurements | scripts | scripts/measure.sh, scripts/kappa.lean |
 | `scripts/leanq` | tool | scripts/leanq.py |

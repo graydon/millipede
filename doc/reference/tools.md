@@ -1,7 +1,7 @@
 # Tools
 
 This part of the reference describes the commands that report on a program, compile it and audit
-the proofs it rests on, together with the compiler driver `mpc`.
+the proofs it rests on, together with the compiler backend `mpc`.
 
 | form | does |
 |---|---|
@@ -9,10 +9,11 @@ the proofs it rests on, together with the compiler driver `mpc`.
 | `#mp_analyse f` | prints what the analyser certified for `f` |
 | `#mp_report X` | prints a program's figures and how each proof was made |
 | `#mp_compile p "out"`, `#mp_compile p "out" "arm64-linux"` | compiles a program to an ELF file |
-| `mp_entry% "name" "desc" p` | a registry entry for `mpc` |
+| `#mp_emit p "file"`, `#mp_emit p "file" "arm64-linux"` | writes a program's unit file |
+| `mp_entry% "name" "desc" p` | a registry entry, whose unit `mpc NAME` compiles |
 | `#audit`, `#audit X` | checks the axioms that theorems depend on |
 | `#audit_ledger` | prints the skeleton of the assumption ledger |
-| `lake exe mpc NAME -o FILE` | compiles a program of the registry |
+| `lake exe mpc UNIT -o FILE` | compiles a unit file to an ELF file |
 
 ## #mp_cost
 
@@ -84,9 +85,19 @@ optimisation pass of that name on or off, and all four are on by default. The op
 `mp.regalloc`, also on by default, controls register allocation before instruction selection. The
 correctness theorem covers every setting of these options.
 
+## #mp_emit
+
+A unit file holds a program after the compiler's checks, Core passes and lowering, as plain data
+that the backend `mpc` compiles without Lean. `#mp_emit p "file"` writes the unit file of the
+program `p` for both targets, and `lake exe mpc file -o out` then writes the ELF file and ledger
+that `#mp_compile p "out"` writes. A third argument names the one target to write. The command
+refuses a program the way `#mp_compile` does, and the options `mp.opt.inline` to `mp.regalloc`
+act as they do there. The file holds the program optimised by the passes left on and by each
+shorter prefix of them, so that `mpc` can fall back to fewer passes.
+
 ## mp_entry%
 
-`mp_entry% "name" "description" p` is a term that makes an entry of the registry of `mpc` from the
+`mp_entry% "name" "description" p` is a term that makes an entry of the registry from the
 program `p` and its proof `p.safe`. It refuses a program the way `#mp_compile` does. The registry
 is `Examples.registry` in `Millipede/Top/Examples.lean`:
 
@@ -96,11 +107,12 @@ mp_entry% "exit42" "exit(42)" exit42
 
 ## mpc
 
-`lake exe mpc NAME -o FILE` compiles the registered program `NAME` and writes the ELF file and its
-ledger, and `lake exe mpc --list` lists the registered programs. `--target T` selects the target,
-whose default is `x64-linux` or the value of the environment variable `MP_TARGET`.
-`--no-opt` switches every Core pass off, `--no-opt-PASS` one of them, and `--no-regalloc` turns
-register allocation off. The variable `MP_OPT` also selects passes.
+`lake exe mpc UNIT -o FILE` compiles a unit file and writes the ELF file and its ledger. `UNIT`
+is a path, or the name of a unit in `.lake/units`, which `scripts/units.sh` fills with the units
+of the registry and `lake exe mpc --list` lists. `--target T` selects the target, whose default
+is `x64-linux` or the value of the environment variable `MP_TARGET`. `--no-opt` and
+`--no-opt-PASS` choose a configuration of Core passes whose program the unit holds, and
+`--no-regalloc` turns register allocation off. The variable `MP_OPT` also selects passes.
 
 ## #audit
 

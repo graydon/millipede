@@ -10,6 +10,7 @@ import Millipede.Opt.Config
 import Millipede.RegAlloc.Alloc
 import Millipede.RegAlloc.A64Reg
 import Millipede.RegAlloc.IdOps
+import Millipede.Compile.Unit
 
 /-!
 # The compiler, its backends and targets
@@ -27,6 +28,12 @@ of the source program. `Flat.lower` places values in byte memory, except small v
 never borrowed, which live in frame slots. The root lives in static storage, at Lin address 0,
 and each reactor step runs on it. Every pass that can refuse returns `Except String`, and
 `compile` returns the first refusal and never emits anything else.
+
+The compiler is split after lowering into a frontend and a backend. `Compile.front o p t` runs the
+checks, the Core passes and `lower`, and gives the candidates of a `Compile.Code`, each the Flat
+program of one configuration of Core passes, and `Compile.back o t` compiles the first candidate
+that the backend accepts. `compileRun` is the second applied to the first, and a compilation
+unit, which holds the candidates as data, carries them from one to the other through a file.
 
 The passes after lowering form a `Backend`, which bundles the Lin passes before selection,
 instruction selection, the budget check, the assembler and the linker settings, while the ELF
@@ -179,13 +186,21 @@ def backendOf (B : Backend) (fp : Flat.Prog) (M : Nat) : Except String Image := 
   let obj ← B.assemble A
   Link.link (B.linkConfig P) [obj]
 
-/-- The pipeline of backend `B` up to the file contents. -/
-def bytesOf (B : Backend) (p : Program) : Except String (List UInt8) := do
+/-- The frontend's pipeline for one program: the checks before lowering, then `lower`. -/
+def lowerAt (p : Program) : Except String Lowered := do
   if checks p = false then
     throw "compile: a term the borrow checker rejects, or a lens, constructor or split without a certificate of its law"
   let fp ← Flat.lower p
-  let img ← backendOf B fp p.memBytes
+  pure ⟨fp, p.memBytes⟩
+
+/-- The backend's pipeline for one lowered program, from `backendOf` up to the file contents. -/
+def backOf (B : Backend) (l : Lowered) : Except String (List UInt8) := do
+  let img ← backendOf B l.flat l.memBytes
   B.target.fmt.write img
+
+/-- The pipeline of backend `B` up to the file contents. -/
+def bytesOf (B : Backend) (p : Program) : Except String (List UInt8) :=
+  (lowerAt p).bind (backOf B)
 
 end Compile
 
@@ -271,37 +286,55 @@ def Target.ofOption (v : Option String) : Except String Target :=
     | some t => .ok t
     | none => .error s!"unknown target '{n}' (known: {", ".intercalate (targets.map (·.name))})"
 
-/-- The pipeline of backend `B` on `p` optimised by the first of the configurations `cs` whose
-program it accepts, together with that configuration. It returns `e` when none is accepted. -/
-def Compile.firstOk (B : Backend) (κ : CostModel) (φ : FrameModel) (p : Program) :
-    List Opt.Config → Except String (List UInt8 × Opt.Config) →
+/-- The backend's pipeline on the first of the candidates `cs` whose lowered program, given by
+`get`, it accepts, with that candidate's configuration. It returns `e` when there is no candidate
+and the last refusal when it accepts none. -/
+def Compile.runCands {β : Type} (get : β → Except String Compile.Lowered) (B : Backend) :
+    List (Opt.Config × β) → Except String (List UInt8 × Opt.Config) →
     Except String (List UInt8 × Opt.Config)
   | [], e => e
-  | c :: cs, _ => match Compile.bytesOf B (c.optimize κ φ p) with
+  | (c, l) :: cs, _ => match (get l).bind (Compile.backOf B) with
     | .ok bs => .ok (bs, c)
-    | .error e => Compile.firstOk B κ φ p cs (.error e)
+    | .error e => Compile.runCands get B cs (.error e)
 
-/-- The compiler with options `o`, which returns the image and the configuration of Core passes
-whose program was compiled. It runs the Core passes that `o` enables and then the backend
-registered for `t`, and it refuses any other target. When the pipeline refuses the optimised
-program, it tries the program optimised by ever shorter prefixes of the enabled passes, down to
-the source program, so a pass never makes an accepted program refused. With `o.fallback` off it
-reports the refusal instead. The source must pass the checks before lowering whether or not it is
-optimised, and with every pass off this is the unoptimised compiler. -/
-def compileRun (o : Compile.Options) (p : Program) (t : Target) :
+/-- The frontend of the compiler with options `o` for target `t`, which gives the candidates that
+the backend tries in turn. When `o` enables no pass, or the source fails the checks before
+lowering, the one candidate is the source. Otherwise the first candidate is the program optimised
+by the passes of `o`, followed when `o.fallback` holds by the program optimised by ever shorter
+prefixes of them, down to the source. A refusal of the optimised program is reported as such when
+there is no fallback. Each candidate is lowered when the backend first asks for it. -/
+def Compile.front (o : Compile.Options) (p : Program) (t : Target) :
+    Compile.Code (Thunk (Except String Compile.Lowered)) :=
+  if o.opt.passes.isEmpty || !Compile.checks p then
+    ⟨[(Opt.Config.none, ⟨fun _ => Compile.lowerAt p⟩)], false⟩
+  else
+    ⟨(o.opt :: if o.fallback then o.opt.prefixes else []).map
+      fun c => (c, ⟨fun _ => Compile.lowerAt (c.optimize t.κ t.φ p)⟩), !o.fallback⟩
+
+/-- The backend of the compiler with options `o` for target `t`: the backend registered for `t`
+runs on the candidates of `c`, and every other target is refused. It returns the image and the
+configuration of Core passes of the candidate it compiled. -/
+def Compile.back {β : Type} (o : Compile.Options) (t : Target)
+    (get : β → Except String Compile.Lowered) (c : Compile.Code β) :
     Except String (ByteArray × Opt.Config) :=
   match Backend.of? t o with
   | some B =>
-    if o.opt.passes.isEmpty || !Compile.checks p then
-      (Compile.bytesOf B p).map fun bs => (⟨bs.toArray⟩, Opt.Config.none)
-    else
-    match Compile.bytesOf B (o.opt.optimize t.κ t.φ p) with
-    | .ok bs => .ok (⟨bs.toArray⟩, o.opt)
-    | .error e =>
-      if o.fallback then
-        (Compile.firstOk B t.κ t.φ p o.opt.prefixes (.error e)).map fun (bs, c) => (⟨bs.toArray⟩, c)
-      else .error ("compile: the optimised program is refused: " ++ e)
+    match Compile.runCands get B c.cands (.error "compile: no program to compile") with
+    | .ok (bs, c') => .ok (⟨bs.toArray⟩, c')
+    | .error e => .error (if c.wrap then "compile: the optimised program is refused: " ++ e else e)
   | none => .error ("compile: unsupported target " ++ t.name)
+
+/-- The compiler with options `o`, which returns the image and the configuration of Core passes
+whose program was compiled. It is the backend applied to the frontend's candidates, so it runs the
+Core passes that `o` enables and then the backend registered for `t`, and it refuses any other
+target. When the pipeline refuses the optimised program, it tries the program optimised by ever
+shorter prefixes of the enabled passes, down to the source program, so a pass never makes an
+accepted program refused. With `o.fallback` off it reports the refusal instead. The source must
+pass the checks before lowering whether or not it is optimised, and with every pass off this is
+the unoptimised compiler. -/
+def compileRun (o : Compile.Options) (p : Program) (t : Target) :
+    Except String (ByteArray × Opt.Config) :=
+  Compile.back o t Thunk.get (Compile.front o p t)
 
 /-- The compiler with options `o`, which returns the image of `compileRun`. -/
 def compileWith (o : Compile.Options) (p : Program) (t : Target) : Except String ByteArray :=
@@ -309,5 +342,72 @@ def compileWith (o : Compile.Options) (p : Program) (t : Target) : Except String
 
 /-- The compiler with the default options, which run every Core pass and register allocation. -/
 def compile (p : Program) (t : Target) : Except String ByteArray := compileWith {} p t
+
+namespace Compile
+
+theorem runCands_ok {β : Type} {get : β → Except String Lowered} {B : Backend}
+    {bs : List UInt8} {c : Opt.Config} :
+    ∀ {cs : List (Opt.Config × β)} {e : String}, runCands get B cs (.error e) = .ok (bs, c) →
+      ∃ l, (c, l) ∈ cs ∧ (get l).bind (backOf B) = .ok bs
+  | [], _, h => by cases h
+  | (c', l) :: cs, _, h => by
+    unfold runCands at h; split at h
+    · rename_i hq; cases h; exact ⟨l, List.mem_cons_self, hq⟩
+    · obtain ⟨l', hm, hl⟩ := runCands_ok h
+      exact ⟨l', List.mem_cons_of_mem _ hm, hl⟩
+
+/-- Every candidate of the frontend is the source optimised by its configuration, and the source
+passes the checks before lowering unless the candidate is the source itself. -/
+theorem front_mem {o : Options} {p : Program} {t : Target} {c : Opt.Config}
+    {l : Thunk (Except String Lowered)} (h : (c, l) ∈ (front o p t).cands) :
+    l.get = lowerAt (c.optimize t.κ t.φ p) ∧ (checks p = true ∨ c = Opt.Config.none) := by
+  unfold front at h
+  split at h
+  · simp only [List.mem_singleton, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨by rw [Opt.Config.optimize_none]; rfl, .inr rfl⟩
+  · rename_i hc
+    simp only [List.mem_map, Prod.mk.injEq] at h
+    obtain ⟨c', -, rfl, rfl⟩ := h
+    simp only [Bool.or_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true, not_or] at hc
+    exact ⟨rfl, .inl (by simpa using hc.2)⟩
+
+/-- What a successful `compileRun` compiled: the pipeline of the backend registered for `t` on
+the source optimised by the configuration it returns. -/
+theorem compileRun_spec {o : Options} {p : Program} {t : Target} {B : Backend}
+    {bs : ByteArray} {c : Opt.Config} (hB : Backend.of? t o = some B)
+    (h : compileRun o p t = .ok (bs, c)) :
+    bytesOf B (c.optimize t.κ t.φ p) = .ok bs.data.toList ∧
+      (checks p = true ∨ c = Opt.Config.none) := by
+  unfold compileRun back at h
+  rw [hB] at h
+  dsimp only at h
+  split at h
+  · rename_i bs' c' hr
+    cases h
+    obtain ⟨l, hm, hl⟩ := runCands_ok hr
+    obtain ⟨hg, hc⟩ := front_mem hm
+    rw [hg] at hl
+    exact ⟨by simpa [bytesOf] using hl, hc⟩
+  · cases h
+
+theorem compileRun_bytesOf {o : Options} {p : Program} {t : Target} {B : Backend}
+    {bs : ByteArray} {c : Opt.Config} (hB : Backend.of? t o = some B)
+    (h : compileRun o p t = .ok (bs, c)) :
+    bytesOf B (c.optimize t.κ t.φ p) = .ok bs.data.toList :=
+  (compileRun_spec hB h).1
+
+/-- The backend on forced candidates is the backend on the candidates it forces. -/
+theorem back_force {α : Type} (o : Options) (t : Target) (get : α → Except String Lowered)
+    (c : Code (Thunk α)) : back o t get c.force = back o t (fun l => get l.get) c := by
+  suffices h : ∀ (cs : List (Opt.Config × Thunk α)) B e,
+      runCands get B (cs.map fun x => (x.1, x.2.get)) e = runCands (fun l => get l.get) B cs e by
+    unfold back Code.force; simp only [h]
+  intro cs B e
+  induction cs generalizing e with
+  | nil => rfl
+  | cons x cs ih => obtain ⟨c, l⟩ := x; simp only [List.map_cons, runCands, ih]
+
+end Compile
 
 end Millipede

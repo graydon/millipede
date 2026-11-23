@@ -30,6 +30,7 @@ QX64="${QEMU:-$HOME/tools/bin/qemu-x86_64}"
 QA64="${QCOUNT:-$HOME/tools/bin/qemu-aarch64}"
 command -v "$QA64" >/dev/null || QA64=qemu-aarch64
 lake build mpc differential >/dev/null
+scripts/units.sh >/dev/null
 MPC=.lake/build/bin/mpc
 EXE=.lake/build/bin/differential
 tmp="$(mktemp -d)"

@@ -34,6 +34,7 @@ text() {  # elf -> "text=<bytes> bytes  insns=<n>  stack=<bytes>"
   echo "text=$((sz)) bytes  insns=$n  stack=$(( $(readelf -lW "$f" | awk '$1=="GNU_STACK" {print $6}') ))"
 }
 echo "## (a) mpc instances: text segment bytes / instruction lines"
+scripts/units.sh >/dev/null
 for i in exit42 hello sum ticks readcount pooltally revchunks; do
   lake exe mpc $( [ "${MP_REGALLOC:-}" = 0 ] && echo --no-regalloc ) "$i" -o "$tmp/$i" >/dev/null 2>&1
   printf '%-12s %s\n' "$i" "$(text "$tmp/$i")"

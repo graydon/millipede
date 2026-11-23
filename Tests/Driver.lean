@@ -7,7 +7,8 @@ import Millipede.Meta.Emit
 The compiler's soundness theorem takes `p.Safe` as a premise, so the driver refuses a program
 whose `p.safe` is not proved. `#mp_compile` and `mp_entry%`, which fills the registry of `mpc`,
 name the missing theorem, and an `Entry` cannot be built without the proof. A program with
-`p.safe` compiles to the bytes that `mpc` writes for it.
+`p.safe` compiles to the bytes that `Entry.emit`, the driver's path through the entry's unit,
+writes for it.
 
 The refused programs are one with no safety proof, two whose step or invariant has open goals,
 one whose `safe` is the incomplete-proof marker and one whose `safe` rests on a user axiom. Each
@@ -138,7 +139,7 @@ example : Entry := mp_entry% "axed" "" axed
 #guard_msgs in
 #eval show IO Bool from do
   let a ← IO.FS.readBinFile ".lake/test-driver-pooltally"
-  -- what `lake exe mpc pooltally -o FILE` runs
+  -- the backend on the entry's unit, as `lake exe mpc pooltally -o FILE` runs it from the file
   let some e := Examples.registry.find? (·.name == "pooltally") | return false
   let .ok _ ← e.emit ".lake/test-driver-mpc-pooltally" | return false
   let b ← IO.FS.readBinFile ".lake/test-driver-mpc-pooltally"

@@ -31,6 +31,8 @@ This file defines the small reactors that the `mpc` driver compiles with
 
 `Examples.registry` lists the driver's entries, each with a name, a description, the program and
 the proof of its safety, so a program without a proof of safety cannot be registered.
+`Examples.writeUnits dir` writes the unit file of each entry to `dir`, where `mpc` finds it by the
+entry's name.
 -/
 
 namespace Millipede.Examples
@@ -284,5 +286,14 @@ def registry : List Entry :=
    mp_entry% "revchunks" "reactor with a byte buffer: reads up to 16 bytes into it (read into a slice), reverses them in place through a slice passed to a helper loop, writes them (write of a slice); exit 0 at end of input" revProg,
    mp_entry% "reqspool" "reactor, a client of the allocator interface over the bitmap pool (Reqs Pool8.impl): per input byte c serves (c, c+1, c+2) in a fresh arena; exit status = sum of (3c + 3) mod 256" ReqsPool.prog,
    mp_entry% "reqsbump" "the same client over the bump arena (Reqs Bump8.impl): same behaviour" ReqsBump.prog]
+
+/-- Writes the unit file `dir/NAME.mpu` of every entry of the registry, for every target, made by
+the frontend with every Core pass and the fallback. -/
+def writeUnits (dir : System.FilePath) : IO Unit := do
+  IO.FS.createDirAll dir
+  for e in registry do
+    match ← e.writeUnit (dir / (e.name ++ ".mpu")).toString with
+    | .ok _ => pure ()
+    | .error err => throw (IO.userError s!"{e.name}: {err}")
 
 end Millipede.Examples

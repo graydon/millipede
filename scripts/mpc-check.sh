@@ -19,6 +19,7 @@ QEMU="${QEMU:-$HOME/tools/bin/qemu-x86_64}"
 ARCH="X86-64"; LEDGER="Millipede.compile_sound (no hypotheses)"
 if [ "${MP_TARGET:-}" = arm64-linux ]; then QEMU="env"; ARCH="AArch64"; LEDGER="Millipede.compile_sound_arm64 (no hypotheses)"; fi
 lake build mpc >/dev/null
+scripts/units.sh >/dev/null
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 fail=0
