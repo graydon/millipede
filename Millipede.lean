@@ -187,3 +187,7 @@ import Millipede.Compile.UnitFile
 import Millipede.Top.Refine
 import Millipede.Format.Nested
 import Millipede.Compile.LinearizeFast
+import Millipede.Flow.Label
+import Millipede.Flow.Sound
+import Millipede.Flow.CT
+import Millipede.Meta.Label

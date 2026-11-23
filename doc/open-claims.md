@@ -52,6 +52,12 @@ Surface and tooling:
 - Flat, and so a unit file, holds a copy of a callee's body at every call site, and `compile`
   looks a callee up in a list at every call, so its time grows faster than the number of functions
   above a few thousand.
+- Information-flow labels follow the fields of one structure type in each check, and every other
+  value is labelled whole or by pair components. An `if` statement that hands back the root raises
+  every field by the label of its condition. There is no `declassify`.
+- Constant time is a statement about the source: nothing relates the steps of `Exp.exec` to the
+  instructions or memory accesses of the compiled code, the refusal of secret indices and divisors
+  has no theorem, and `mp flow program` has no constant-time mode.
 - Images pad their headers and each text and read-only segment to a page in the file, 64 KiB on
   arm64 and 4 KiB on x64: the loader model needs page-aligned file offsets and segment addresses,
   and a layout with segments inside pages, as `ld`'s, needs a model whose mapped pages hold the

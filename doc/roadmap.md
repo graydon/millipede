@@ -68,7 +68,10 @@ writer are generated this way. A key-value server is proved to refine an abstrac
 the peer: its trace is the reads, a write of the store's response to each request decoded by the
 model's parser, and the exit, and this is carried to the compiled bytes (Tests/KVRefine.lean).
 That part of the exit test is met, and machines are a Lean type with a refinement theorem proved
-once, of which the server's refinement is an instance. Information-flow labels are not built.
+once, of which the server's refinement is an instance. Information-flow labels are built: the
+flow judgment is proved noninterferent once, and the server's step checks with its input buffer
+untrusted and its store trusted, so bytes read reach the store and the trusted sinks only through
+the generated parser (Tests/LabelsKV.lean). A constant-time mode is proved at the source.
 What remains for formats is a reader of one field in place, constants and ignored runs longer than eight
 bytes, a step bound of generated code in terms of the description, and a theorem about the trace
 of a program built on generated code.

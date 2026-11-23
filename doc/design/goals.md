@@ -119,12 +119,9 @@ The project leaves these out:
 
 ## Planned
 
-The design includes further features that are not built. Information-flow labels with a
-noninterference theorem, and a constant-time mode, would control what a program reveals about
-secret data. Parsers and writers are written by hand against a format description and proved
-to agree with it, and a command would derive them from the description with their proofs. The
-key-value server's refinement of an abstract store is proved for that one program, and a general
-type of protocol machines, with a refinement theorem proved once for all of them, is planned.
+The design includes further features that are not built. A constant-time
+statement about the compiled code and a `declassify` primitive would extend the labels of
+[security.md](security.md) beyond the source.
 The design also calls for a list of allowed system calls derived from a program's externs, and
 for an exercise in which agents given the ledger, the models and the binaries try to produce
 behaviour that the theorem forbids. See [world.md](world.md),

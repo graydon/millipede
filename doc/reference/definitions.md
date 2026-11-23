@@ -334,6 +334,25 @@ writing it gives bytes that parse back to it. The contracts relate the code to t
 and `T.toVal`; that these are what the description's text says is checked by tests that compare
 them with terms written by hand.
 
+## Information flow
+
+`mp flow f under pol (x : ℓ) … {r : f₁ := ℓ₁, …} returns ℓ` checks the flows of the `mp def` `f`
+under the policy `pol : Flow.Policy L`, which labels the externs by symbol and names the
+endorsers. Each parameter gets a label, the length of a slice parameter takes the label of its
+slice, and one structure parameter may be labelled field by field. A `&mut` parameter must end
+at most at its declared label, and `returns ℓ` bounds the result. With `constant_time b` after
+the policy, every test, `match`, loop condition, index and divisor must also be at most `b`.
+`mp flow program p under pol {root : …}` checks a program's `init` and `step`. The key-value
+server's step is checked this way in `Tests/LabelsKV.lean`:
+
+```lean
+mp flow srvStep under kvPol {r : inb := .untrusted, inLen := .trusted, pos := .trusted,
+  eof := .trusted, tab := .trusted, req := .trusted, resp := .trusted, out := .trusted}
+```
+
+The option `mp.flow.seedBug` exists for the checker's own tests, and `1` makes it forget to raise
+the result of an `if` by the label of its condition, which the kernel then rejects.
+
 ## Programs
 
 A program consists of a value called the root and two functions. `init` returns the root, and

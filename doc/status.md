@@ -216,6 +216,18 @@ proof burden are in [measurements.md](measurements.md).
 | a program with tokens and a handle, compiled for both targets | tested (traces by `#guard`; run by hand) | Tests/Log.lean (`logProg`) |
 | classes finer than a symbol, attenuation, typestate transitions to a sum of states | not built | doc/open-claims.md "Not built", Surface and tooling |
 
+## Information flow
+
+| feature | state | evidence |
+|---|---|---|
+| flow judgment `Flows` on Core terms: labels that follow pairs and the fields of one root type, extern sinks and sources by symbol, endorsers | proved once: noninterference for every derivation and every pair of oracles that agree for the observer, unless the endorsers return different values | `Flows.sound`, `Flows.ni`, `Flows.confined` (Millipede/Flow/Sound.lean) |
+| noninterference of a program after every step | proved once | `Program.flow_sound`, `Program.flow_ni` (Millipede/Flow/Sound.lean) |
+| constant time at the source: equal step counts of `Exp.exec` when every test is at most a public label | proved once, about the source only | `Flows.steps` (Millipede/Flow/CT.lean) |
+| `mp flow`, `mp flow program`: derivations built by the checker and checked by the kernel; only `mp format` parsers and validators endorse | per definition | Millipede/Meta/Label.lean; Tests/Labels.lean (rejections, a seeded checker hole that the kernel rejects, `pick_leaks`) |
+| the key-value server: bytes read reach the store and the trusted sinks only through `KReq.parseAt` | proved for `handle`, the unchanged `srvStep` and the program | `handle.flow_sound`, `srvStep.flow_sound`, `kvsrv.flow_sound` (Tests/LabelsKV.lean) |
+| refusal of secret indices and divisors in constant-time mode | checked by the checker, no theorem | Tests/Labels.lean |
+| `declassify`, constant time of compiled code, labels by field on more than one type | not built | doc/open-claims.md "Not built" |
+
 ## Discrepancies
 
 Differences of substance between the design and the code are listed in

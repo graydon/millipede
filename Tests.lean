@@ -88,3 +88,5 @@ import Tests.EnsuresEvents
 import Tests.UnitFile
 import Tests.MachineEcho
 import Tests.Differential.ShareFuncs
+import Tests.Labels
+import Tests.LabelsKV

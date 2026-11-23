@@ -34,6 +34,7 @@ The following table lists every command, tactic and attribute, with the part tha
 | `mp capability`, `for` | [definitions.md](definitions.md) |
 | `mp program`, `invariant` | [definitions.md](definitions.md) |
 | `deriving Data` | [definitions.md](definitions.md) |
+| `mp flow`, `under`, `constant_time`, `returns`, `mp flow program` | [definitions.md](definitions.md) |
 | `mp format`, `uint`, `lbytes`, `bytes`, `const`, `skip`, `union`, `array`, `sized` | [definitions.md](definitions.md) |
 | `mp dimension`, `mp unit` | [definitions.md](definitions.md) |
 | `mp interface`, `op`, `mp implementation` | [definitions.md](definitions.md) |
@@ -61,6 +62,7 @@ An option is set for one definition with `set_option … in`, or for the rest of
 | `mp.selftest.doMutant` | `""` | [proofs.md](proofs.md) |
 | `mp.selftest.badProof` | `""` | [proofs.md](proofs.md) |
 | `mp.format.seedBug` | `0` | [proofs.md](proofs.md) |
+| `mp.flow.seedBug` | `0` | [definitions.md](definitions.md) |
 | `mp.opt.inline`, `mp.opt.fold`, `mp.opt.dce`, `mp.opt.strength` | `true` | [tools.md](tools.md) |
 | `mp.regalloc` | `true` | [tools.md](tools.md) |
 
