@@ -57,9 +57,12 @@ Surface and tooling:
   with the number of functions; `hoist` then shares the copies. `compile` also looks a callee up
   in a list at every call, so its time grows faster than the number of functions above a few
   thousand.
-- Information-flow labels follow the fields of one structure type in each check, and every other
-  value is labelled whole or by pair components. An `if` statement that hands back the root raises
-  every field by the label of its condition. There is no `declassify`.
+- Information-flow labels follow the fields of one structure type in each check. A parameter of a
+  second structure with labelled fields gets the join of their labels, and a labelled structure
+  inside another is not read. There is no label polymorphism, a generic definition cannot have
+  labels, and a call of a function checked at another root or under another policy checks the
+  callee's body again. An `if` statement that hands back the root raises every field by the label
+  of its condition. There is no `declassify`.
 - Constant time is a statement about the source: nothing relates the steps of `Exp.exec` to the
   instructions or memory accesses of the compiled code, the refusal of secret indices and divisors
   has no theorem, and `mp flow program` has no constant-time mode.
@@ -103,7 +106,6 @@ Contracts and quantities:
   
 - `exactTo` and `cmp` across scales are not built.
   
-- A derived structure cannot have a field of type `Q u`. Same link.
 - The casts `KiB n` and `q.val` are not listed by `#mp_report`, a unit cannot have a scale given
   by a size parameter, and the only carrier is `U64`. Same link.
 - The listing of wrapping operators covers indices and slice bounds only, not loop bounds,

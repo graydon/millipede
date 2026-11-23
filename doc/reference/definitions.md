@@ -364,8 +364,17 @@ mp flow srvStep under kvPol {r : inb := .untrusted, inLen := .trusted, pos := .t
   eof := .trusted, tab := .trusted, req := .trusted, resp := .trusted, out := .trusted}
 ```
 
-The option `mp.flow.seedBug` exists for the checker's own tests, and `1` makes it forget to raise
-the result of an `if` by the label of its condition, which the kernel then rejects.
+`mp policy pol`, optionally with `constant_time b`, puts a policy in force for the rest of the
+section, and each later `mp def` is checked as it is defined. A parameter or result of type
+`Sec ℓ T` has label `ℓ`, a parameter whose structure has fields of type `Sec ℓ T` is labelled
+field by field, and everything else has the least label. A call whose argument is above the
+declared label of its parameter is an error at that argument. `mp program` under a policy checks
+the program with its root labelled as its structure declares, and the key-value server in
+`Tests/LabelsKVSec.lean` declares `inb : Sec .untrusted (Arr UInt8 256)` in its root.
+
+The option `mp.flow.seedBug` exists for the checker's own tests. `1` makes it forget to raise
+the result of an `if` by the label of its condition, and `2` makes it cite a callee's derivation
+under a context label above the callee's, and the kernel rejects both.
 
 ## Programs
 

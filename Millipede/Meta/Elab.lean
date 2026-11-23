@@ -350,6 +350,9 @@ def tupleE (resTy : STy) (a : SAtom) (ms : List (Name × STy)) (folded := false)
 partial def elabTy (stx : Syntax) : M STy := do
   match stx with
   | `(($t)) => elabTy t
+  -- [flow labels] `Sec ℓ T` is `T` labelled `ℓ`: the label is read by the flow checker of
+  -- Millipede/Meta/Label.lean and erased here.
+  | `(Sec $_ $t) => elabTy t
   | `(UInt64) | `(U64) => return .u64
   | `(Bool) => return .bool
   | `(Unit) => return .unit

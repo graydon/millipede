@@ -96,6 +96,9 @@ import Tests.LabelsKV
 import Tests.LongBodies
 import Tests.Hoist
 import Tests.CheckScale
+import Tests.LabelsSig
+import Tests.LabelsChain
+import Tests.LabelsKVSec
 import Tests.FormatRead
 import Tests.FormatLong
 import Tests.FormatPtSrv

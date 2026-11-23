@@ -10,11 +10,15 @@ A label marks how secret or how untrusted a value is. The labels form a lattice 
 chooses, and the two built are integrity, with `trusted` below `untrusted`, and confidentiality,
 with `pub` below `secret`. A policy gives each extern symbol the label of its sink, which bounds
 the arguments and the context of a call, and the labels of its result and of the bytes it writes,
-which mark the sources of data. The command `mp flow` declares the labels of a function's
-parameters, and one structure parameter, such as a program's root, may be labelled field by field.
+which mark the sources of data. A function declares its labels in its
+signature, where `Sec ℓ T` is a `T` labelled `ℓ` and anything unlabelled has the least label, and
+a structure declares the labels of its fields in the same way. `mp policy` puts a policy in force
+for a section, and each `mp def` under it is checked as it is defined. `mp flow` checks existing
+unlabelled code under a policy.
 
-The checker walks the Core term of a function and of its callees and builds a derivation of the
-flow judgment, which the kernel checks, so the checker is not trusted. The rules join the labels
+The checker walks the Core term of a function and builds a derivation of the flow judgment, which
+the kernel checks, so the checker is not trusted. A call of a function checked with labels cites
+the callee's derivation at its declared labels, so a check costs the same at any depth of calls. The rules join the labels
 of an operation's operands and raise the result of a test by the label of its condition. They
 keep the components of a pair and the fields of the root apart, and they allow an extern call only
 when its arguments and every test around it are at most its sink.

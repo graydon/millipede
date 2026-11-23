@@ -34,7 +34,7 @@ The following table lists every command, tactic and attribute, with the part tha
 | `mp capability`, `for` | [definitions.md](definitions.md) |
 | `mp program`, `invariant` | [definitions.md](definitions.md) |
 | `deriving Data` | [definitions.md](definitions.md) |
-| `mp flow`, `under`, `constant_time`, `returns`, `mp flow program` | [definitions.md](definitions.md) |
+| `mp flow`, `under`, `constant_time`, `returns`, `mp flow program`, `mp policy`, `Sec` | [definitions.md](definitions.md) |
 | `mp format`, `mp format read`, `mp format steps`, `uint`, `lbytes`, `bytes`, `const`, `skip`, `union`, `array`, `sized` | [definitions.md](definitions.md) |
 | `mp dimension`, `mp unit` | [definitions.md](definitions.md) |
 | `mp interface`, `op`, `mp implementation` | [definitions.md](definitions.md) |

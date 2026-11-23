@@ -60,6 +60,11 @@ with more than one field, whose fields belong in a structure, a recursive type, 
 `structure`.
 -/
 
+/-- A count of a unit is laid out as the `UInt64` it erases to, so a structure may have a field of
+type `Q u`. -/
+instance Millipede.Q.instData (u : Millipede.QUnit) : Millipede.Data (Millipede.Q u) :=
+  inferInstanceAs (Millipede.Data UInt64)
+
 namespace Millipede.Meta.Derive
 
 open Lean Elab Command Term Meta

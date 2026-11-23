@@ -233,6 +233,8 @@ proof burden are in [measurements.md](measurements.md).
 | constant time at the source: equal step counts of `Exp.exec` when every test is at most a public label | proved once, about the source only | `Flows.steps` (Millipede/Flow/CT.lean) |
 | `mp flow`, `mp flow program`: derivations built by the checker and checked by the kernel; only `mp format` parsers and validators endorse | per definition | Millipede/Meta/Label.lean; Tests/Labels.lean (rejections, a seeded checker hole that the kernel rejects, `pick_leaks`) |
 | the key-value server: bytes read reach the store and the trusted sinks only through `KReq.parseAt` | proved for `handle`, the unchanged `srvStep` and the program | `handle.flow_sound`, `srvStep.flow_sound`, `kvsrv.flow_sound` (Tests/LabelsKV.lean) |
+| labels in signatures and structure fields (`Sec ℓ T`, `mp policy`), checked as each `mp def` is defined; a call cites the callee's derivation | per definition; the call rule derived once | `Flows.mono`, `Flows.callAt`, `Flows.callRefAt` (Millipede/Flow/Modular.lean); Tests/LabelsSig.lean (rejections, seeded hole), Tests/LabelsChain.lean |
+| the key-value server with its labels in its types | proved for every function and the program | `kvsrv.flow_sound` (Tests/LabelsKVSec.lean) |
 | refusal of secret indices and divisors in constant-time mode | checked by the checker, no theorem | Tests/Labels.lean |
 | `declassify`, constant time of compiled code, labels by field on more than one type | not built | doc/open-claims.md "Not built" |
 

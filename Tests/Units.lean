@@ -11,7 +11,8 @@ compiled image, compared byte for byte, which shows that units are erased. A siz
 in pages, KiB and bytes drives accesses to a 16 KiB arena, and the verified analyser certifies
 all its obligations, while its specifications are stated in base units. Rejection tests pin
 the messages for mixing units of one or of two dimensions, passing the wrong unit, using a bare
-numeral as a quantity and rounding with `.to`.
+numeral as a quantity and rounding with `.to`. A structure may have a field of type `Q u`, which a
+function reads and writes as a quantity.
 
 Seeded bugs were tried once by hand and reverted. With the ratio of `.to` inverted, the normal
 forms and `regionBytes_spec` fail, and with `.toFloor` and `.toCeil` swapped, `ceilK_spec` and
@@ -254,5 +255,26 @@ mp def bad12 (a : Q ms) (b : Q ns) : Bool := a == b
 /-- error: `<<<` is not defined on quantities (Q byte, UInt64); go through `.val` -/
 #guard_msgs in
 mp def bad13 (a : Q byte) : Q byte := a <<< 2
+
+/-! ## Quantities in structures -/
+
+/-- A buffer's size in KiB and its count of uses, as a structure with a quantity field. -/
+structure Sized where
+  size : Q KiB
+  uses : UInt64
+deriving Data
+
+/-- Grows the size by `d` and gives the new size in bytes. -/
+mp def grow (w : &mut Sized) (d : Q KiB) : Q byte := do
+  w.size := w.size + d
+  w.size.to byte
+
+example := @grow.safe
+example : grow.exp.total = true := rfl
+
+/-- error: type mismatch: expected Q KiB, but this has type UInt64: a UInt64 is not a quantity; write `KiB n` for a count of KiB -/
+#guard_msgs in
+mp def badField (w : &mut Sized) : Unit := do
+  w.size := w.uses
 
 end Millipede.Tests.Units
