@@ -1,0 +1,256 @@
+import Millipede.Compile.LowerTab
+
+/-!
+# The table lowering is `hoist` of the inline lowering
+
+`Sim T m s` says that the table lowering step `m` does what hoisting the Flat statement `s` does,
+from every state whose memo is right. A memo entry for key `k` is right for a list of functions
+`fs` when hoisting the lowering of `k`'s callee against `fs` adds nothing and finds its function
+at the entry's index. Hoisting only extends `fs`, and an entry stays right when `fs` grows, so
+every combinator of the table lowering keeps the memo right. `lowerT_sim` proves by induction on
+the term that `lowerT` simulates `lowerM` when the term and the table satisfy `Exp.Coh` and
+`FnTable.Coh`, and `hoistTab_eq` concludes that `hoistTab T p` is `hoist (lowerProg p)`.
+-/
+
+namespace Millipede.Flat.LT
+
+open Tab
+
+/-- The memo entry of key `k` at index `g` is right for the functions `fs`. -/
+def KeyOk (T : FnTable) (k : CallKey) (g : Nat) (fs : List Tab.Fn) : Prop :=
+  ∀ f, T.get? k.name = some f →
+    (hoistS (lowerM f.body k.tm k.ρ k.n k.d) fs).2 = fs ∧
+    findFn ⟨k.name, k.fr, (hoistS (lowerM f.body k.tm k.ρ k.n k.d) fs).1, k.ret⟩ fs = some g
+
+theorem KeyOk.mono {T : FnTable} {k : CallKey} {g : Nat} {fs fs' : List Tab.Fn} (h : KeyOk T k g fs)
+    (hp : fs <+: fs') : KeyOk T k g fs' := by
+  intro f hf
+  obtain ⟨h1, h2⟩ := h f hf
+  have hq : (hoistS (lowerM f.body k.tm k.ρ k.n k.d) fs).2 <+: fs' := by rw [h1]; exact hp
+  rw [hoistS_ext _ hp hq]
+  exact ⟨rfl, findFn_prefix _ h2 hp⟩
+
+/-- The state's index of functions is right and so is every memo entry. -/
+def Inv (T : FnTable) (st : LSt) : Prop :=
+  st.t.Good ∧ ∀ k g, st.memo[k]? = some g → KeyOk T k g st.t.fns.toList
+
+theorem Inv.grow {T : FnTable} {st : LSt} {t : FnTab} (h : Inv T st) (hg : t.Good)
+    (hp : st.t.fns.toList <+: t.fns.toList) : Inv T { st with t := t } :=
+  ⟨hg, fun k g hk => (h.2 k g hk).mono hp⟩
+
+/-- The table lowering step `m` hoists the Flat statement `s`. -/
+def Sim (T : FnTable) (m : LM) (s : Flat.Stmt) : Prop :=
+  ∀ st, Inv T st → (m st).1 = (hoistS s st.t.fns.toList).1 ∧
+    (m st).2.t.fns.toList = (hoistS s st.t.fns.toList).2 ∧ Inv T (m st).2
+
+theorem emit_sim (T : FnTable) (s : Flat.Stmt) : Sim T (emitM s) s := by
+  intro st h
+  obtain ⟨h1, h2, h3⟩ := hoistT_spec s st.t h.1
+  refine ⟨h1, h2, h.grow h3 ?_⟩
+  rw [h2]; exact hoistS_prefix _ _
+
+theorem seq_sim {T : FnTable} {a b : LM} {A B : Flat.Stmt} (ha : Sim T a A) (hb : Sim T b B) :
+    Sim T (seqM a b) (.seq A B) := by
+  intro st h
+  obtain ⟨a1, a2, a3⟩ := ha st h
+  obtain ⟨b1, b2, b3⟩ := hb _ a3
+  simp only [seqM, hoistS]
+  rw [a1, b1, b2, a2]; exact ⟨rfl, rfl, b3⟩
+
+theorem ite_sim {T : FnTable} {c : Operand} {a b : LM} {A B : Flat.Stmt} (ha : Sim T a A)
+    (hb : Sim T b B) : Sim T (iteM c a b) (.ite c A B) := by
+  intro st h
+  obtain ⟨a1, a2, a3⟩ := ha st h
+  obtain ⟨b1, b2, b3⟩ := hb _ a3
+  simp only [iteM, hoistS]
+  rw [a1, b1, b2, a2]; exact ⟨rfl, rfl, b3⟩
+
+theorem while_sim {T : FnTable} {c : Operand} {a b : LM} {A B : Flat.Stmt} (ha : Sim T a A)
+    (hb : Sim T b B) : Sim T (whileM a c b) (.while A c B) := by
+  intro st h
+  obtain ⟨a1, a2, a3⟩ := ha st h
+  obtain ⟨b1, b2, b3⟩ := hb _ a3
+  simp only [whileM, hoistS]
+  rw [a1, b1, b2, a2]; exact ⟨rfl, rfl, b3⟩
+
+theorem if_sim {T : FnTable} {c : Prop} [Decidable c] {a b : LM} {A B : Flat.Stmt}
+    (ha : c → Sim T a A) (hb : ¬c → Sim T b B) :
+    Sim T (if c then a else b) (if c then A else B) := by
+  by_cases hc : c
+  · simp only [hc, ite_true]; exact ha hc
+  · simp only [hc, ite_false]; exact hb hc
+
+theorem memArm_sim {T : FnTable} (sb : Bool) (p : Ty) (K b o n' : Nat) {rest : Loc → LM}
+    {restF : Loc → Flat.Stmt} (h : ∀ l, Sim T (rest l) (restF l)) :
+    Sim T (memArmM sb p K b o n' rest) (memArm sb p K b o n' restF) := by
+  unfold memArmM memArm
+  exact if_sim (fun _ => seq_sim (emit_sim _ _) (h _)) (fun _ => seq_sim (emit_sim _ _) (h _))
+
+theorem slotArm_sim {T : FnTable} (sb : Bool) (p : Ty) (K src cnt n' : Nat) {rest : Loc → LM}
+    {restF : Loc → Flat.Stmt} (h : ∀ l, Sim T (rest l) (restF l)) :
+    Sim T (slotArmM sb p K src cnt n' rest) (slotArm sb p K src cnt n' restF) := by
+  unfold slotArmM slotArm
+  exact if_sim (fun _ => seq_sim (emit_sim _ _) (h _)) (fun _ => seq_sim (emit_sim _ _) (h _))
+
+/-- `addKeyM` adds the function of key `k` as `addFn` does after hoisting its body. -/
+theorem addKey_spec {T : FnTable} {k : CallKey} {b : LM} {B : Flat.Stmt} (hb : Sim T b B)
+    {st : LSt} (h : Inv T st) :
+    let rb := hoistS B st.t.fns.toList
+    let r := addFn ⟨k.name, k.fr, rb.1, k.ret⟩ rb.2
+    (addKeyM k b st).1 = r.1 ∧ (addKeyM k b st).2.t.fns.toList = r.2 ∧
+      (addKeyM k b st).2.memo = (b st).2.memo ∧ Inv T (addKeyM k b st).2 := by
+  obtain ⟨b1, b2, b3⟩ := hb st h
+  obtain ⟨c1, c2, c3⟩ := addFnT_spec ⟨k.name, k.fr, (b st).1, k.ret⟩ (b st).2.t b3.1
+  refine ⟨?_, ?_, rfl, b3.grow c3 ?_⟩
+  · show (addFnT _ _).1 = _; rw [c1, b1, b2]
+  · show (addFnT _ _).2.fns.toList = _; rw [c2, b1, b2]
+  · show _ <+: (addFnT _ _).2.fns.toList; rw [c2]; exact addFn_prefix _ _
+
+/-- A call through the memo hoists the inline call, when the callee of key `k` lowers to `B`. -/
+theorem call_sim {T : FnTable} {k : CallKey} {b : LM} {B : Flat.Stmt} (hb : Sim T b B)
+    (hB : ∀ f, T.get? k.name = some f → lowerM f.body k.tm k.ρ k.n k.d = B)
+    (args : List Operand) (dst : Nat) :
+    Sim T (callM T k b args dst) (.call k.name k.fr B k.ret args dst) := by
+  intro st h
+  obtain ⟨a1, a2, a3, a4⟩ := addKey_spec (k := k) hb h
+  simp only [callM, hoistS]
+  split
+  · exact ⟨by rw [a1], a2, a4⟩
+  · rename_i f hf
+    split
+    · rename_i g hg
+      obtain ⟨k1, k2⟩ := h.2 k g hg f hf
+      rw [hB f hf] at k1 k2
+      rw [k1, addFn_of_findFn k2]
+      exact ⟨rfl, rfl, h⟩
+    · refine ⟨by rw [a1], a2, a4.1, fun k' g hk => ?_⟩
+      simp only [Std.HashMap.getElem?_insert, beq_iff_eq] at hk
+      split at hk
+      · rename_i he
+        cases hk; subst he
+        intro f' hf'
+        rw [hf] at hf'; cases hf'
+        rw [hB f hf, a2, a1]
+        have hp := addFn_prefix ⟨k.name, k.fr, (hoistS B st.t.fns.toList).1, k.ret⟩
+          (hoistS B st.t.fns.toList).2
+        rw [hoistS_ext B ((hoistS_prefix _ _).trans hp) hp]
+        exact ⟨rfl, findFn_addFn _ _⟩
+      · exact (a4.2 k' g (a3 ▸ hk)).mono (List.prefix_refl _)
+
+/-- The table lowering of a term hoists its inline lowering. -/
+theorem lowerT_sim (T : FnTable) (hT : T.Coh) : ∀ {Γ : List Ty} {t : Ty} (e : Exp Γ t),
+    e.Coh T → ∀ (tm : Tl) (ρ : List Loc) (n d : Nat), Sim T (lowerT T e tm ρ n d) (lowerM e tm ρ n d) := by
+  intro Γ t e
+  induction e with
+  | atom | prim | ok | err | ext | mk | read | guard =>
+    intro _ tm ρ n d; simp only [lowerT]; exact emit_sim _ _
+  | let_ e₁ e₂ ih₁ ih₂ =>
+    intro h tm ρ n d; simp only [lowerT, lowerM]
+    exact if_sim (fun _ => seq_sim (emit_sim _ _) (seq_sim (if_sim (fun _ => ih₁ h.1 _ _ _ _)
+        (fun _ => seq_sim (ih₁ h.1 _ _ _ _) (emit_sim _ _))) (ih₂ h.2 _ _ _ _)))
+      (fun _ => seq_sim (emit_sim _ _) (seq_sim (ih₁ h.1 _ _ _ _) (ih₂ h.2 _ _ _ _)))
+  | ite c e₁ e₂ ih₁ ih₂ =>
+    intro h tm ρ n d; simp only [lowerT, lowerM]
+    exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (ite_sim (ih₁ h.1 _ _ _ _) (ih₂ h.2 _ _ _ _)))
+  | call name body args ih =>
+    intro h tm ρ n d; simp only [lowerT, lowerM]
+    have hc : body.Coh T := by
+      simp only [Exp.Coh] at h
+      split at h
+      · rename_i f hf; subst h; exact hT _ _ hf
+      · exact h
+    have hB : ∀ tm' ρ' n' d', ∀ f, T.get? name = some f → lowerM f.body tm' ρ' n' d' = lowerM body tm' ρ' n' d' := by
+      intro tm' ρ' n' d' f hf
+      simp only [Exp.Coh, hf] at h
+      subst h; rfl
+    refine seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _)
+      (if_sim (fun _ => seq_sim ?_ (emit_sim _ _)) (fun _ => seq_sim ?_ (emit_sim _ _)))))
+    · exact call_sim (ih hc _ _ _ _) (hB _ _ _ _) _ _
+    · exact call_sim (ih hc _ _ _ _) (hB _ _ _ _) _ _
+  | match_ s eE eO ihE ihO =>
+    intro h tm ρ n d; simp only [lowerT, lowerM]
+    split <;> rename_i hk <;> simp only [hk]
+    · exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (ite_sim
+        (slotArm_sim _ _ _ _ _ _ fun _ => ihO h.2 _ _ _ _) (slotArm_sim _ _ _ _ _ _ fun _ => ihE h.1 _ _ _ _)))
+    · exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (ite_sim
+        (memArm_sim _ _ _ _ _ _ fun _ => ihO h.2 _ _ _ _) (memArm_sim _ _ _ _ _ _ fun _ => ihE h.1 _ _ _ _))))
+  | extMut sig args k ih =>
+    intro h tm ρ n d; simp only [lowerT, lowerM]
+    exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (if_sim
+      (fun _ => seq_sim (emit_sim _ _) (ih h _ _ _ _))
+      (fun _ => seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (ih h _ _ _ _)))))
+  | assign p a k ih =>
+    intro h tm ρ n d; simp only [lowerT, lowerM]
+    split <;> rename_i hk <;> simp only [hk]
+    · exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (ih h _ _ _ _))
+    · split <;> rename_i hk <;> simp only [hk]
+      · exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (ih h _ _ _ _))
+      · exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (ih h _ _ _ _)))
+  | case s sp eP eQ ihP ihQ =>
+    intro h tm ρ n d; simp only [lowerT, lowerM]
+    split <;> rename_i hk <;> simp only [hk]
+    · exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (ite_sim
+        (slotArm_sim _ _ _ _ _ _ fun _ => ihP h.1 _ _ _ _) (slotArm_sim _ _ _ _ _ _ fun _ => ihQ h.2 _ _ _ _))))
+    · exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _)
+        (seq_sim (emit_sim _ _) (ite_sim (memArm_sim _ _ _ _ _ _ fun _ => ihP h.1 _ _ _ _)
+          (seq_sim (emit_sim _ _) (ihQ h.2 _ _ _ _))))))
+  | put p i a k ih =>
+    intro h tm ρ n d; simp only [lowerT, lowerM]
+    exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _)
+      (seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (ih h _ _ _ _)))))
+  | take p i k ih =>
+    intro h tm ρ n d; simp only [lowerT, lowerM]
+    exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _)
+      (memArm_sim _ _ _ _ _ _ fun _ => ih h _ _ _ _)))
+  | borrowShr p body k ihb ihk =>
+    intro h tm ρ n d; simp only [lowerT, lowerM]
+    exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _)
+      (seq_sim (ihb h.1 _ _ _ _) (ihk h.2 _ _ _ _))))
+  | borrowMut p body k ihb ihk =>
+    intro h tm ρ n d; simp only [lowerT, lowerM]
+    exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _)
+      (seq_sim (ihb h.1 _ _ _ _) (ihk h.2 _ _ _ _))))
+  | callRef name req body args k ihb ihk =>
+    intro h tm ρ n d; simp only [lowerT, lowerM]
+    have hc : body.Coh T := by
+      have h1 := h.1
+      split at h1
+      · rename_i f hf; subst h1; exact hT _ _ hf
+      · exact h1
+    have hB : ∀ tm' ρ' n' d', ∀ f, T.get? name = some f → lowerM f.body tm' ρ' n' d' = lowerM body tm' ρ' n' d' := by
+      intro tm' ρ' n' d' f hf
+      have h1 := h.1
+      simp only [hf] at h1
+      subst h1; rfl
+    exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _)
+      (seq_sim (call_sim (ihb hc _ _ _ _) (hB _ _ _ _) _ _) (ihk h.2 _ _ _ _))))
+  | loop N cs init c body k ihc ihb ihk =>
+    intro h tm ρ n d; simp only [lowerT, lowerM]
+    exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim
+      (while_sim (seq_sim (emit_sim _ _) (ite_sim (seq_sim (emit_sim _ _) (seq_sim (ihc h.1 _ _ _ _)
+        (seq_sim (emit_sim _ _) (emit_sim _ _)))) (emit_sim _ _)))
+        (seq_sim (emit_sim _ _) (seq_sim (ihb h.2.1 _ _ _ _) (emit_sim _ _))))
+      (ihk h.2.2 _ _ _ _))))
+
+end LT
+
+open Tab _root_.Millipede.Flat.LT
+
+/-- The table lowering of a program whose terms and table satisfy `Exp.Coh` and `FnTable.Coh` is
+`hoist` of its inline lowering, names included. -/
+theorem hoistTab_eq (T : FnTable) (p : Program) (h : p.Coh T) :
+    hoistTab T p = hoist (lowerProg p) := by
+  obtain ⟨hT, hi, hs⟩ := h
+  have hstep : Sim T (stepCodeT T p) (stepCode p) := by
+    unfold stepCodeT stepCode
+    exact if_sim (fun _ => lowerT_sim T hT _ hs _ _ _ _)
+      (fun _ => seq_sim (lowerT_sim T hT _ hs _ _ _ _) (emit_sim _ _))
+  have hm : Sim T (mainT T p) (lowerProg p).main :=
+    seq_sim (lowerT_sim T hT _ hi _ _ _ _) (while_sim (emit_sim _ _) hstep)
+  have h0 : Inv T ⟨⟨#[], ∅⟩, ∅⟩ :=
+    ⟨fun fn => by simp [findFn], fun k g hk => by simp at hk⟩
+  obtain ⟨m1, m2, -⟩ := hm _ h0
+  simp only [hoistTab, hoist, Tab.nameFnsM_eq _ [] ∅ (fun n => by simp)]
+  rw [m1, m2]; rfl
+
+end Millipede.Flat

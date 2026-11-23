@@ -76,6 +76,13 @@ table to Lin. Structured control becomes labels and jumps, and each function of 
 a Lin function with a fixed frame size. A callee always has a smaller
 index than its caller, so a Lin program has no recursion, and its stack depth has a static bound.
 
+A program made by `mp program` comes with a table of its named functions and a proof that every
+call site of a name in the table carries the table's body. The frontend lowers a call to such a
+function by looking up its key, which is the callee's name with the tail mode, parameter
+locations, watermark, frame and return operands of the site, and lowers the body only for a new
+key. The result is the table that `hoist` makes, so a callee reached along many call paths is
+lowered once.
+
 Register allocation rewrites a Lin program into another Lin program in which each frame slot is
 replaced by a location. The first `k` locations of each frame are machine registers and the rest
 are frame slots. An allocator proposes the rewrite, and a checker validates it one instruction at

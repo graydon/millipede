@@ -197,6 +197,10 @@ import Millipede.Flow.Sound
 import Millipede.Flow.CT
 import Millipede.Meta.Label
 import Millipede.Compile.Hoist
+import Millipede.Compile.LowerTab
+import Millipede.Compile.LowerTabProof
+import Millipede.Compile.LowerTabFold
+import Millipede.Top.LedgerTab
 import Millipede.Flow.Modular
 import Millipede.Core.Sec
 import Millipede.Format.Field

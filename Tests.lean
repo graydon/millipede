@@ -97,6 +97,7 @@ import Tests.LongBodies
 import Tests.Hoist
 import Tests.Scale
 import Tests.CheckScale
+import Tests.LowerTab
 import Tests.LabelsSig
 import Tests.LabelsChain
 import Tests.LabelsKVSec

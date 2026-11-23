@@ -12,6 +12,7 @@ import Millipede.RegAlloc.A64Reg
 import Millipede.RegAlloc.IdOps
 import Millipede.RegAlloc.Branch
 import Millipede.Compile.Unit
+import Millipede.Compile.LowerTabFold
 
 /-!
 # The compiler, its backends and targets
@@ -264,6 +265,10 @@ def backendOf (B : Backend) (tp : Flat.Tab.Prog) (M : Nat) : Except String Image
   let obj ← B.assemble A
   Link.link (B.linkConfig P) [obj]
 
+/-- The refusal of a program that fails the checks before lowering. -/
+def checksMsg : String :=
+  "compile: a term the borrow checker rejects, or a lens, constructor or split without a certificate of its law"
+
 /-- `backendOf` through `B.run`, which is what the compiled code runs. -/
 def backendOfFast (B : Backend) (tp : Flat.Tab.Prog) (M : Nat) : Except String Image := do
   let (A, ok, cfg) ← B.run (Lin.linearizeTab tp M)
@@ -279,10 +284,26 @@ def backendOfFast (B : Backend) (tp : Flat.Tab.Prog) (M : Nat) : Except String I
 /-- The frontend's pipeline for one program: the checks before lowering, then `lower`, whose
 callees are hoisted into a table. -/
 def lowerAt (p : Program) : Except String Lowered := do
-  if checks p = false then
-    throw "compile: a term the borrow checker rejects, or a lens, constructor or split without a certificate of its law"
+  if checks p = false then throw checksMsg
   let fp ← Flat.lower p
   pure ⟨Flat.hoist fp, p.memBytes⟩
+
+/-- `checks` with each callee of the table visited once. -/
+def checksT {p : Program} (tb : Table p) : Bool := Flat.certifiedP tb.T p
+
+theorem checksT_eq {p : Program} (tb : Table p) : checksT tb = checks p := by
+  simp only [checksT, checks, Flat.certifiedP_eq tb.coh, tb.wf, Bool.and_true]
+
+/-- `lowerAt` with each named function of the table lowered once. -/
+def lowerAtT {p : Program} (tb : Table p) : Except String Lowered := do
+  if checksT tb = false then throw checksMsg
+  let tp ← Flat.lowerTab tb.T p
+  pure ⟨tp, Flat.memBytesT tb.T p⟩
+
+theorem lowerAtT_eq {p : Program} (tb : Table p) : lowerAtT tb = lowerAt p := by
+  unfold lowerAtT lowerAt
+  rw [checksT_eq, Flat.lowerTab_eq tb.coh, Flat.memBytesT_eq tb.coh]
+  cases Flat.lower p <;> rfl
 
 /-- The backend's pipeline for one lowered program, from `backendOf` up to the file contents. -/
 def backOf (B : Backend) (l : Lowered) : Except String (List UInt8) := do
@@ -439,6 +460,29 @@ def Compile.front (o : Compile.Options) (p : Program) (t : Target) :
   else
     ⟨(o.opt :: if o.fallback then o.opt.prefixes else []).map
       fun c => (c, ⟨fun _ => Compile.lowerAt (c.optimize t.κ t.φ p)⟩), !o.fallback⟩
+
+/-- `Compile.front` for a program with a table, in which a candidate without Core passes is
+lowered by `lowerAtT`. -/
+def Compile.frontT (o : Compile.Options) {p : Program} (t : Target) (tb : Compile.Table p) :
+    Compile.Code (Thunk (Except String Compile.Lowered)) :=
+  if o.opt.passes.isEmpty || !Compile.checksT tb then
+    ⟨[(Opt.Config.none, ⟨fun _ => Compile.lowerAtT tb⟩)], false⟩
+  else
+    ⟨(o.opt :: if o.fallback then o.opt.prefixes else []).map
+      fun c => (c, ⟨fun _ => if c.passes.isEmpty then Compile.lowerAtT tb
+        else Compile.lowerAt (c.optimize t.κ t.φ p)⟩), !o.fallback⟩
+
+theorem Compile.frontT_eq (o : Compile.Options) {p : Program} (t : Target) (tb : Compile.Table p) :
+    Compile.frontT o t tb = Compile.front o p t := by
+  unfold Compile.frontT Compile.front
+  simp only [Compile.checksT_eq, Compile.lowerAtT_eq]
+  split
+  · rfl
+  · congr 1
+    refine List.map_congr_left fun c _ => ?_
+    split
+    · rename_i hc; simp [Opt.Config.optimize, hc]
+    · rfl
 
 /-- The backend of the compiler with options `o` for target `t`: the backend registered for `t`
 runs on the candidates of `c`, and every other target is refused. It returns the image and the

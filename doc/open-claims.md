@@ -53,8 +53,11 @@ Surface and tooling:
   field does not read a union's tag or an element of a repetition. The step bounds of
   `mp format steps` count steps under `CostModel.ones` and hold only when each byte string and
   repetition has as many cells as its bound.
-- `lower` lowers a callee's body at every call site, so its time grows with the call tree and not
-  with the number of functions; `hoist` then shares the copies.
+- A program without a table of named functions, which is one not made by `mp program`, a generic
+  program or a candidate changed by the Core passes, is lowered with each callee's body at every
+  call site, so its frontend's time grows with the call tree. The Core passes enter a callee's
+  body at every call site too. Generic definitions whose instances share a name are lowered at
+  each call site.
 - Information-flow labels follow the fields of one structure type in each check. A parameter of a
   second structure with labelled fields gets the join of their labels, and a labelled structure
   inside another is not read. There is no label polymorphism, a generic definition cannot have

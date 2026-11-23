@@ -1,4 +1,4 @@
-import Millipede.Top.Ledger
+import Millipede.Top.LedgerTab
 import Millipede.Compile.UnitFile
 
 /-!
@@ -31,6 +31,9 @@ structure Entry where
   safe : prog.Safe
   /-- the name of the theorem that `safe` cites, which the ledger shows -/
   safeThm : String
+  /-- the table of the program's named functions, with which the frontend lowers each of them
+  once; without it, a callee is lowered at each of its call sites and the copies are hoisted -/
+  tab : Option (Compile.Table prog) := none
 
 /-- A program whose `init` is safe and whose `step` is safe from every root and world is `Safe`.
 This serves programs without an invariant, such as `Examples.sum`. -/
@@ -48,21 +51,68 @@ def Opt.Config.fromEnv : IO Opt.Config := do
     | .ok o => return o
     | .error e => throw (IO.userError e)
 
+/-- The frontend on the entry's program, with its table when it has one. -/
+def Entry.front (e : Entry) (o : Compile.Options) (t : Target) :
+    Compile.Code (Thunk (Except String Compile.Lowered)) :=
+  match e.tab with
+  | some tb => Compile.frontT o t tb
+  | none => Compile.front o e.prog t
+
+theorem Entry.front_eq (e : Entry) (o : Compile.Options) (t : Target) :
+    e.front o t = Compile.front o e.prog t := by
+  unfold Entry.front; split
+  · exact Compile.frontT_eq o t _
+  · rfl
+
+/-- The static memory of the entry's program, computed with its table when it has one. -/
+def Entry.memBytes (e : Entry) : Nat :=
+  match e.tab with
+  | some tb => Flat.memBytesT tb.T e.prog
+  | none => e.prog.memBytes
+
+/-- The ledger's facts of the entry's program for target `t`, computed with its table when it
+has one. -/
+def Entry.facts (e : Entry) (t : Target) : Ledger.Facts :=
+  match e.tab with
+  | some tb => Ledger.Facts.ofT tb.T e.prog t
+  | none => Ledger.Facts.of e.prog t
+
+/-- The extern symbols of the entry's program, computed with its table when it has one. -/
+def Entry.externs (e : Entry) : List String :=
+  match e.tab with
+  | some tb => e.prog.externsT tb.T
+  | none => e.prog.externs
+
+theorem Entry.externs_eq (e : Entry) : e.externs = e.prog.externs := by
+  unfold Entry.externs; split
+  · rename_i tb _; exact Program.externsT_eq tb.coh
+  · rfl
+
+theorem Entry.memBytes_eq (e : Entry) : e.memBytes = e.prog.memBytes := by
+  unfold Entry.memBytes; split
+  · rename_i tb _; exact Flat.memBytesT_eq tb.coh
+  · rfl
+
+theorem Entry.facts_eq (e : Entry) (t : Target) : e.facts t = Ledger.Facts.of e.prog t := by
+  unfold Entry.facts; split
+  · rename_i tb _; exact Ledger.Facts.ofT_eq tb.coh t
+  · rfl
+
 /-- The unit of entry `e` for the targets `ts`, made by the frontend under options `o`. Each
-section's code is `Compile.front o e.prog t`, whose candidates are lowered when first used, and
+section's code is `Compile.front o e.prog t`, run with the entry's table when it has one, whose candidates are lowered when first used, and
 its stack bound and reactor-step costs are those of the source under the target's models. -/
 def Entry.unitOf (e : Entry) (o : Compile.Options) (ts : List Target) :
     UnitOf (Thunk (Except String Compile.Lowered)) where
   name := e.name
   desc := e.desc
   safeThm := e.safeThm
-  externs := e.prog.externs
-  memBytes := e.prog.memBytes
+  externs := e.externs
+  memBytes := e.memBytes
   opt := o.opt
   secs := ts.map fun t =>
-    let f := Ledger.Facts.of e.prog t
+    let f := e.facts t
     { target := t.name, stack := f.stack, cost0 := f.cost0, cost1 := f.cost1,
-      code := Compile.front o e.prog t }
+      code := e.front o t }
 
 /-- The candidates of section `s` of `u` that the backend tries under options `o`. They are all of
 the section's when `o` asks for the passes the unit was made with, and otherwise those from the
@@ -93,10 +143,10 @@ theorem Entry.unitOf_compile (e : Entry) (o : Compile.Options) (t : Target) :
     (e.unitOf o [t]).force.compile id o t = compileRun o e.prog t := by
   have hne : (Compile.front o e.prog t).cands.isEmpty = false := by
     unfold Compile.front; split <;> rfl
-  simp only [UnitOf.compile, UnitOf.force, Entry.unitOf, UnitOf.sec?, UnitOf.codeFor,
+  simp only [Entry.front_eq, UnitOf.compile, UnitOf.force, Entry.unitOf, UnitOf.sec?, UnitOf.codeFor,
     List.map_cons, List.map_nil, List.find?_cons, beq_self_eq_true, List.find?_nil,
-    Bool.and_self, if_true]
-  simp only [Compile.Code.force, List.isEmpty_map, hne, Bool.false_eq_true, if_false]
+    Bool.and_self, ite_true]
+  simp only [Compile.Code.force, List.isEmpty_map, hne, Bool.false_eq_true, ite_false]
   exact Compile.back_force o t id _
 
 /-- The facts of section `s` of `u` that the ledger prints. -/

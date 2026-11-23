@@ -3246,6 +3246,164 @@ def andProof (ps : Array Expr) : MetaM Expr := do
     t := mkApp2 (mkConst ``And) tq t
   return p
 
+/-- The call sites of an emitted Core term, each as the `FnDef` term of the function it calls, in
+the order of `Exp.calls`, or `none` for a term of a form the walk does not know. -/
+partial def siteCalls (e : Expr) (acc : Array Expr := #[]) : Option (Array Expr) := do
+  let args := e.getAppArgs
+  match e.getAppFn.constName? with
+  | some ``Exp.atom | some ``Exp.prim | some ``Exp.ok | some ``Exp.err | some ``Exp.ext
+  | some ``Exp.mk | some ``Exp.read | some ``Exp.guard => pure acc
+  | some ``Exp.let_ | some ``Exp.ite => siteCalls args[4]! (← siteCalls args[3]! acc)
+  | some ``Exp.call => pure (acc.push (mkApp4 (mkConst ``FnDef.mk) args[3]! args[1]! args[2]! args[4]!))
+  | some ``Exp.match_ => siteCalls args[6]! (← siteCalls args[5]! acc)
+  | some ``Exp.extMut => siteCalls args[4]! acc
+  | some ``Exp.assign => siteCalls args[5]! acc
+  | some ``Exp.case => siteCalls args[8]! (← siteCalls args[7]! acc)
+  | some ``Exp.put | some ``Exp.take => siteCalls args[7]! acc
+  | some ``Exp.borrowShr | some ``Exp.borrowMut =>
+    siteCalls args[6]! (← siteCalls args[5]! acc)
+  | some ``Exp.callRef =>
+    siteCalls args[9]! (acc.push (mkApp4 (mkConst ``FnDef.mk) args[5]! args[1]!
+      (mkApp2 (mkConst ``Ty.pair) args[3]! (mkApp (mkConst ``Ty.tup) args[2]!)) args[7]!))
+  | some ``Exp.loop => siteCalls args[9]! (← siteCalls args[8]! (← siteCalls args[7]! acc))
+  | _ => none
+
+/-- The Core term that a callee's body `g.exp a…` stands for: the value of `g.exp` applied to
+the arguments. -/
+def bodyValue (b : Expr) : MetaM (Option Expr) := do
+  let some c := b.getAppFn.constName? | return none
+  let some v := ((← getEnv).find? c).bind (·.value?) | return none
+  return some (v.beta b.getAppArgs)
+
+/-- The call sites of a Core term as `siteCalls` gives them, where a term that is a constant
+such as `f.exp` is first replaced by its value. -/
+def termCalls (e : Expr) : MetaM (Option (Array Expr)) := do
+  match siteCalls e with
+  | some fs => return some fs
+  | none =>
+    let some v ← bodyValue e | return none
+    return siteCalls v
+
+/-- The functions that the terms `es` reach through call sites, as `FnDef` terms in the order they
+are first reached, with the call site's name of each and the names that two different bodies
+carry. It is `none` when a term or a body has a form the walk does not know. -/
+partial def reachedFns (es : Array Expr) : MetaM (Option (Array (String × Expr) × Std.HashSet String)) := do
+  let mut seen : Std.HashMap String Expr := {}
+  let mut order : Array (String × Expr) := #[]
+  let mut clash : Std.HashSet String := {}
+  -- The bodies walked so far, so that a body reached again is not walked again.
+  let mut walked : Std.HashSet Expr := {}
+  let mut work : List Expr := []
+  for e in es.reverse do
+    let some fs ← termCalls e | return none
+    work := fs.toList ++ work
+  while true do
+    match work with
+    | [] => break
+    | fd :: rest =>
+      work := rest
+      let .lit (.strVal n) := fd.getArg! 0 | return none
+      match seen[n]? with
+      | some fd' => if fd' != fd then clash := clash.insert n
+      | none =>
+        seen := seen.insert n fd
+        order := order.push (n, fd)
+      -- A body under a name that another body also carries is lowered at its sites, so the call
+      -- sites inside it are walked too.
+      unless walked.contains fd do
+        walked := walked.insert fd
+        let some v ← bodyValue (fd.getArg! 3) | return none
+        let some fs := siteCalls v | return none
+        work := fs.toList ++ work
+  return some (order, clash)
+
+/-- The proof of `T.CallsOk e.calls` for a term `e` whose value is `v`: a site whose name is in
+the table carries the table's function, by `rfl`, and the body of a site whose name is not is
+coherent by this proof for the body. The names in `clash` are the ones not in the table. -/
+partial def callsOkProof (T : Expr) (hs : Expr) (idx : Std.HashMap String Nat)
+    (clash : Std.HashSet String) (v : Expr) : MetaM (Option Expr) := do
+  let some fs ← termCalls v | return none
+  let mut prfs : Array Expr := #[]
+  for fd in fs do
+    let .lit (.strVal n) := fd.getArg! 0 | return none
+    let get := mkApp2 (mkConst ``FnTable.get?) T (fd.getArg! 0)
+    let A ← mkEq get (← mkAppM ``Option.some #[fd])
+    let B := mkAnd (← mkEq get (← mkAppOptM ``Option.none #[mkConst ``FnDef]))
+      (mkApp4 (mkConst ``Exp.Coh) T (fd.getArg! 1) (fd.getArg! 2) (fd.getArg! 3))
+    if clash.contains n then
+      let some bv ← bodyValue (fd.getArg! 3) | return none
+      let some hb ← callsOkProof T hs idx clash bv | return none
+      let hcoh := mkAppN (mkConst ``Exp.coh_of_calls) #[T, fd.getArg! 1, fd.getArg! 2, fd.getArg! 3, hb]
+      let hnone ← mkEqRefl (← mkAppOptM ``Option.none #[mkConst ``FnDef])
+      prfs := prfs.push (mkApp3 (mkConst ``Or.inr) A B (mkApp4 (mkConst ``And.intro)
+        B.appFn!.appArg! B.appArg! hnone hcoh))
+    else
+      let some i := idx[n]? | return none
+      -- The function at index `i` of the sorted table, found by `T[i]?`, which the kernel
+      -- evaluates without comparing names.
+      prfs := prfs.push (mkApp3 (mkConst ``Or.inl) A B (mkAppN (mkConst ``FnTable.get?_of_index)
+        #[T, hs, mkNatLit i, fd, ← mkEqRefl (← mkAppM ``Option.some #[fd])]))
+  some <$> andProof prfs
+
+register_option mp.fnTable : Bool := {
+  defValue := true
+  descr := "`mp program` builds the table of the program's named functions (`p.fnTable`, `p.coh`, \
+    `p.table`), with which the frontend lowers each of them once"
+}
+
+/-- The table of a program's named functions, `p.fnTable`, the theorem `p.coh` that its call
+sites agree with it, and `p.table`, which bundles them with `p.wf_eq` for the frontend. The table holds every function that `init` and `step` reach, except the
+generic definitions whose instances at different arguments share a call site's name: those are
+lowered at each call site, and a message names them. Nothing is added when a term has a form the
+walk does not know. -/
+def addProgramTable (declName : Name) (initE stepE : Expr) : TermElabM Unit := do
+  unless mp.fnTable.get (← getOptions) do return
+  let some (fns, clash) ← reachedFns #[initE, stepE] | return
+  -- The table is sorted by name, so that the kernel finds a function by its index.
+  let sorted := (fns.filter fun (n, _) => !clash.contains n).qsort (fun a b => a.1 < b.1)
+  let entries := sorted.map (·.2)
+  let idx : Std.HashMap String Nat := sorted.zipIdx.foldl (fun m ((n, _), i) => m.insert n i) {}
+  let tName := declName ++ `fnTable
+  addDef tName (mkConst ``FnTable) (← mkListLit (mkConst ``FnDef) entries.toList)
+  addDocStringCore tName "The named functions of the program, each of which the frontend lowers \
+    once (generated by `mp program`)."
+  let T := Lean.mkConst tName
+  let (_, hs) ← decideProof (mkApp (mkConst ``FnTable.Sorted) T)
+  let mut alls : Array Expr := #[]
+  for fd in entries do
+    let some bv ← bodyValue (fd.getArg! 3) | return
+    let some h ← callsOkProof T hs idx clash bv | return
+    alls := alls.push (mkAppN (mkConst ``Exp.coh_of_calls) #[T, fd.getArg! 1, fd.getArg! 2,
+      fd.getArg! 3, h])
+  let hAll := mkApp2 (mkConst ``FnTable.coh_of_all) T (← andProof alls)
+  let some hi ← callsOkProof T hs idx clash initE | return
+  let some hs' ← callsOkProof T hs idx clash stepE | return
+  let nil := mkApp (mkConst ``List.nil [1]) (mkConst ``Ty)
+  let P := Lean.mkConst declName
+  let initCoh := mkAppN (mkConst ``Exp.coh_of_calls) #[T, nil,
+    mkApp (mkConst ``Program.State) P, initE, hi]
+  let stepCoh := mkAppN (mkConst ``Exp.coh_of_calls) #[T,
+    mkApp3 (mkConst ``List.cons [1]) (mkConst ``Ty) (mkApp (mkConst ``Program.State) P) nil,
+    mkApp (mkConst ``Program.State) P, stepE, hs']
+  let stmt := mkApp2 (mkConst ``Program.Coh) P T
+  let iAnd := mkApp2 (mkConst ``And) (mkApp4 (mkConst ``Exp.Coh) T nil (mkApp (mkConst ``Program.State) P) (mkApp (mkConst ``Program.init) P))
+    (mkApp4 (mkConst ``Exp.Coh) T (mkApp3 (mkConst ``List.cons [1]) (mkConst ``Ty) (mkApp (mkConst ``Program.State) P) nil) (mkApp (mkConst ``Program.State) P) (mkApp (mkConst ``Program.step) P))
+  let prf := mkApp4 (mkConst ``And.intro) (mkApp (mkConst ``FnTable.Coh) T) iAnd hAll
+    (mkApp4 (mkConst ``And.intro) iAnd.appFn!.appArg! iAnd.appArg! initCoh stepCoh)
+  -- A program the walk got wrong keeps the inline lowering: without `p.coh` there is no
+  -- `p.table`.
+  try addThm (declName ++ `coh) stmt prf catch _ => return
+  addDocStringCore (declName ++ `coh) "The call sites of the program and of its named functions \
+    carry the bodies of `fnTable` (generated by `mp program`)."
+  let tabName := declName ++ `table
+  addDef tabName (mkApp (mkConst ``Compile.Table) P) (mkAppN (mkConst ``Compile.Table.mk)
+    #[P, T, Lean.mkConst (declName ++ `coh), Lean.mkConst (declName ++ `wf_eq)])
+  addDocStringCore tabName "The table of the program's named functions with its proofs, which the \
+    driver's entry passes to the frontend (generated by `mp program`)."
+  unless clash.isEmpty do
+    logInfo m!"the functions {clash.toList} are generic definitions whose instances share a call \
+      site's name, so the frontend lowers them at each call site"
+
 /-- The proof of `Sites.All Site.Ok` for the call sites of `e`, from the theorem `thm` of each
 callee, or `none` when a callee has none. Each callee body is a constant `g.exp`, whose theorem
 `g.thm` takes the same arguments. -/
@@ -4575,6 +4733,7 @@ def mpProgramBase (stx : Syntax) : TermElabM (Name × FnInfo × FnInfo) := do
       pure r
   addThm (declName ++ `wf_eq) wfProp wfPrf
   addDocStringCore (declName ++ `wf_eq) "The program passes the checker (kernel `decide`)."
+  addProgramTable declName initE stepE
   -- The capability classes that `init` is not granted, whose externs no trace contains.
   let what := m!"the program `{nameStx.getId}`"
   let nc (Γ e : Expr) : MetaM (Option (Expr × Expr)) := do

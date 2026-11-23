@@ -352,6 +352,52 @@ theorem nameFnsM_eq : ∀ (fs : List Fn) (seen : List String) (m : Std.HashMap S
     simp only [Std.HashMap.getD_insert, List.count_cons, beq_iff_eq, h n]
     split <;> simp_all
 
+/-! ## Hoisting against a longer table
+
+Hoisting a statement against a table that already holds every function the statement adds gives
+the same statement and leaves the table as it is. The table lowering relies on this to reuse a
+callee's index without lowering it again. -/
+
+/-- The first index of a function stays its first index when the table is extended. -/
+theorem findFn_prefix (fn : Fn) : ∀ {L L' : List Fn} {g : Nat}, findFn fn L = some g → L <+: L' →
+    findFn fn L' = some g
+  | [], _, _, h, _ => by cases h
+  | f :: L, L', g, h, ⟨M, hM⟩ => by
+    subst hM
+    simp only [findFn, List.cons_append] at h ⊢
+    by_cases hf : f = fn
+    · simpa [hf] using h
+    · simp only [hf, ite_false] at h ⊢
+      obtain ⟨g', hg', rfl⟩ := Option.map_eq_some_iff.1 h
+      rw [findFn_prefix fn hg' (List.prefix_append L M)]; rfl
+
+/-- After `addFn`, the function is found first at the index `addFn` gave. -/
+theorem findFn_addFn (fn : Fn) (fs : List Fn) : findFn fn (addFn fn fs).2 = some (addFn fn fs).1 := by
+  unfold addFn
+  split
+  · assumption
+  · rename_i h; simp [findFn_append, h]
+
+theorem addFn_of_findFn {fn : Fn} {fs : List Fn} {g : Nat} (h : findFn fn fs = some g) :
+    addFn fn fs = (g, fs) := by
+  simp [addFn, h]
+
+/-- Hoisting against a table that extends both the starting table and the table that hoisting
+made gives the same statement and adds nothing. -/
+theorem hoistS_ext : ∀ (s : Flat.Stmt) {fs fs' : List Fn}, fs <+: fs' → (hoistS s fs).2 <+: fs' →
+    hoistS s fs' = ((hoistS s fs).1, fs')
+  | .seq a b, fs, fs', h1, h2 | .ite _ a b, fs, fs', h1, h2 | .while a _ b, fs, fs', h1, h2 => by
+    have ha := hoistS_ext a h1 ((hoistS_prefix b _).trans h2)
+    have hb := hoistS_ext b ((hoistS_prefix b _).trans h2) h2
+    simp only [hoistS, ha, hb]
+  | .call name fr body ret args d, fs, fs', h1, h2 => by
+    have hp : (hoistS body fs).2 <+: fs' := (addFn_prefix _ _).trans h2
+    have hb := hoistS_ext body h1 hp
+    simp only [hoistS] at h2 ⊢
+    rw [hb, addFn_of_findFn (findFn_prefix _ (findFn_addFn _ _) h2)]
+  | .skip, _, _, _, _ | .mov .., _, _, _, _ | .bin .., _, _, _, _ | .load .., _, _, _, _
+  | .store .., _, _, _, _ | .ext .., _, _, _, _ | .tick _, _, _, _, _ => rfl
+
 end Tab
 
 /-- `hoist` on a table, with the names counted in a hash map. -/

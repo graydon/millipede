@@ -27,8 +27,9 @@ program that the frontend refuses for a target. The options `mp.regalloc` and `m
 act as for `#mp_compile`, and the unit holds the program optimised by the passes left on and by
 each shorter prefix of them, which are the fallbacks the backend tries.
 
-`mp_entry% "name" "description" p` is the term `Entry.mk "name" "description" p p.safe "p.safe"`
-of `Examples.registry`, with the same refusal.
+`mp_entry% "name" "description" p` is the term `Entry.mk "name" "description" p p.safe "p.safe" tab`
+of `Examples.registry`, with the same refusal, where `tab` is the program's table of named
+functions when `mp program` made one.
 
 The kernel checks the proof when the entry is built. `p.safe` must have the type `p.Safe`, and
 its axioms must pass the classifier of `#audit`, so a `p.safe` that is incomplete, or has
@@ -89,8 +90,12 @@ def mkEntry (p : Name) (name desc : String) : MetaM Expr := do
   unless env.contains thm do
     throwError "refused: `{thm}` is not proved. `compile_sound` needs `{p}.Safe`, so an image of \
       `{p}` would carry no guarantee.{← safeMissingWhy p}"
+  -- The table of an `mp program`'s named functions, with which the frontend lowers each once.
+  let tabTy := mkApp (mkConst ``Compile.Table) (mkConst p)
+  let tab ← if env.contains (p ++ `table) then mkAppOptM ``Option.some #[tabTy, mkConst (p ++ `table)]
+    else mkAppOptM ``Option.none #[tabTy]
   let e := mkAppN (mkConst ``Entry.mk) #[toExpr name, toExpr desc, mkConst p, mkConst thm,
-    toExpr thm.toString]
+    toExpr thm.toString, tab]
   try check e catch _ =>
     throwError "refused: `{thm}` is not a proof of `{p}.Safe`"
   let bad ← Audit.rejectedAxioms thm
