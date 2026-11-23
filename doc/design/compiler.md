@@ -88,7 +88,7 @@ allocator first tries, for a value, the register in which its next use or its de
 it: the result register of a `ret` or a call, or the argument register of a system call. `k` is 6
 on arm64 and 5 on x64, where `r15` holds the data region's address, and `c` is 6 on x64 and 14 on
 arm64 by default (`Compile.Options.regs`, `cregs`). Two values that copies make equal may share a
-location, so the copies that the lowering emits select to no code (`Options.copies`);
+location, so the copies that the lowering emits select to no code (`Compile.Options.copies`);
 the option `mpc --no-regalloc` turns the pass off. Before it, `RegAlloc.idOps` rewrites an
 operation by a right identity (`bor` by 0, `mul` by 1, …) to a move, which steps exactly alike
 (`step_idOps`, `Lock.pre`), so the lowering's `bor x, x, 0` and `mul i, i, 1` select to no code.
