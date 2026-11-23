@@ -294,7 +294,7 @@ def useBump : Exp [PT] .u64 :=
 theorem useBump_denote (ω : Oracle) (w : World) (p : Pt) :
     useBump.denote ω (.cons p .nil) w = (p.x + 1 + p.y, w) := rfl
 
-example : bumpX.wf [.mut] = true := by decide
+example : bumpX.wf [.mut] [false] = true := by decide
 example : useBump.wf = true := by decide
 /-- `bumpX` has no partial operation, so it is safe under its trivial precondition. -/
 theorem bumpX_safe : bumpX.Safe := fun ω env w _ => Exp.safe_of_total ω _ (by decide) env w
@@ -595,8 +595,8 @@ def addTo : FnRef [.u64, .u64] [.u64] .unit where
     (.assign (.var (.there .here)) v0
       (.mk (tupC [.unit, .u64]) (.cons (.lit ()) (.cons v1 .nil))))
 
-example : swap2.wf [.mut, .mut] = true := by decide
-example : addTo.wf [.mut, .shr] = true := by decide
+example : swap2.wf [.mut, .mut] [false, false] = true := by decide
+example : addTo.wf [.mut, .shr] [false, false] = true := by decide
 
 /-- Disjoint fields can be borrowed together, so `swap2(&mut p.x, &mut p.y)` is accepted. -/
 def swapFields : Exp [PT] PT :=

@@ -173,7 +173,7 @@ mp def bump (p : &mut Pt) : Unit := do
 
 /-- A `mut` parameter becomes an extra result, so `bump p` returns `()` and the final `p`. -/
 example : bump = fun p => pure ((), { x := p.x + 1, y := p.y }, ()) := rfl
-example : bump.fnRef.wf [.mut] = true := bump.wf
+example : bump.fnRef.wf [.mut] [false] = true := bump.wf
 
 -- The cost of a function with a `mut` parameter includes building the tuple that returns it.
 /-- info: cost bump ≤ κ.ctor + 2 * κ.let_ + 2 * κ.mem + 2 * κ.place + κ.prim + 2 * κ.word -/

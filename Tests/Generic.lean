@@ -65,7 +65,7 @@ example : (T : Type) → [inst : Data T] → [Data.Copy T] → [Inhabited T] →
     Exp [Ty.u64, Ty.arr (@Ty.mk T inst) n] (Ty.pair (@Ty.mk T inst) (Ty.tup [])) := @get.exp
 /-- The borrow check holds once for every copyable `T` and every `n`. -/
 example : ∀ (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat),
-    (get.fnRef T n).wf [.own, .shr] = true := @get.wf
+    (get.fnRef T n).wf [.own, .shr] [false, false] = true := @get.wf
 /-- The obligations are discharged once, from `i < n`, for every `n`. -/
 example : ∀ (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat) (ω : Oracle) (w : World)
     (a : Vector T n) (i : UInt64), i.toNat < n →
@@ -80,7 +80,7 @@ example : ∀ (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat) (a : Vec
 only `n`. -/
 example : (n : Nat) → UInt64 → Id UInt64 := count
 /-- An instance is an application, and at a closed instance the borrow check can also be decided. -/
-example : (get.fnRef UInt64 8).wf [.own, .shr] = true := by decide
+example : (get.fnRef UInt64 8).wf [.own, .shr] [false, false] = true := by decide
 example : (count 5 3).run = 4 + 6 + 3 := by decide
 example : (count 5 9).run = 4 + 6 + 5 := by decide
 

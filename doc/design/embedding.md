@@ -103,7 +103,9 @@ world as `Exp.denote` and takes at most `Exp.cost` steps. Cost is charged by the
 construct, so the count does not depend on annotations placed by hand. In the same way
 `Exp.stackUse_le` bounds the stack a run uses by `Exp.stack`, computed from the term.
 
-The checker of linearity and borrowing is a function on terms, `Exp.wf`, and each function's
-`f.wf` is proved by evaluation in the kernel. The compiler checks it again on the whole program,
+The checker of linearity and borrowing is a function on terms, `Exp.wf`. Each function's `f.wf`
+is proved by evaluating in the kernel a second checker, `Exp.chk`, on the function's own term,
+with each callee's `wf` theorem standing for the callee's body, and `Exp.chk_sound` relates the
+two. The compiler checks it again on the whole program,
 and its correctness theorem relies on it, so the theorem holds for every program that the
 checker accepts.

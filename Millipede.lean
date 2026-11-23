@@ -13,6 +13,9 @@ import Millipede.Core.Wf
 import Millipede.Core.Safe
 import Millipede.Core.Checked
 import Millipede.Core.WfSound
+import Millipede.Core.WfFast
+import Millipede.Core.WfFastSound
+import Millipede.Core.SiteFacts
 import Millipede.Core.Program
 import Millipede.Compile.Sem
 import Millipede.Target.Machine

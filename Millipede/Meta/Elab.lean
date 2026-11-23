@@ -6,6 +6,7 @@ import Millipede.Meta.Units
 import Millipede.Meta.Overflow
 import Millipede.Meta.Analyse
 import Millipede.Meta.Cap
+import Millipede.Core.SiteFacts
 
 /-!
 # The `mp def` elaborator
@@ -48,7 +49,12 @@ The fourth stage generates the following declarations.
   otherwise, and its `&mut` parameters are extra results.
 - `f.exp_run` or `f.exp_denoteM`, and `f.exp_denote`, the equations between the meaning of
   `f.exp` and `f`.
-- `f.wf`, proved by `decide`.
+- `f.wf`, proved by kernel evaluation of the fast checker `Exp.chk` on `f.exp` and by the `wf`
+  theorems of the callees at its call sites.
+- `f.isPure` when the term calls no extern and `f` is generated, `f.total` when the term has no
+  partial operation, and
+  `f.syms`, which lists the extern symbols it can call. Each is proved from the term without its
+  callees' bodies and from the callees' theorems of the same name, which is what a caller cites.
 - `f.safe`, which says that the term's obligations hold under the precondition, and `f.Safe`, the
   form that callers cite. The verified analyser of `Millipede.Meta.Analyse` is tried first and the
   tactic `mp_safe` after it, and when both fail the goal is left as `f.SafeGoal` for `mp prove`.
@@ -3207,6 +3213,129 @@ def genericWf (prop prf : Expr) (gvs : Array Expr) : MetaM (Option Expr) := do
     p := mkApp (← mkEqNDRec motive atCopy h) c
   return some p
 
+/-- The callee bodies at the call sites of an emitted Core term, in the order of `Exp.sites`, or
+`none` for a term of a form the walk does not know. -/
+partial def siteBodies (e : Expr) (acc : Array Expr := #[]) : Option (Array Expr) := do
+  let args := e.getAppArgs
+  match e.getAppFn.constName? with
+  | some ``Exp.atom | some ``Exp.prim | some ``Exp.ok | some ``Exp.err | some ``Exp.ext
+  | some ``Exp.mk | some ``Exp.read | some ``Exp.guard => pure acc
+  | some ``Exp.let_ | some ``Exp.ite => siteBodies args[4]! (← siteBodies args[3]! acc)
+  | some ``Exp.call => pure (acc.push args[4]!)
+  | some ``Exp.match_ => siteBodies args[6]! (← siteBodies args[5]! acc)
+  | some ``Exp.extMut => siteBodies args[4]! acc
+  | some ``Exp.assign => siteBodies args[5]! acc
+  | some ``Exp.case => siteBodies args[8]! (← siteBodies args[7]! acc)
+  | some ``Exp.put | some ``Exp.take => siteBodies args[7]! acc
+  | some ``Exp.borrowShr | some ``Exp.borrowMut =>
+    siteBodies args[6]! (← siteBodies args[5]! acc)
+  | some ``Exp.callRef => siteBodies args[9]! (acc.push args[7]!)
+  | some ``Exp.loop => siteBodies args[9]! (← siteBodies args[8]! (← siteBodies args[7]! acc))
+  | _ => none
+
+/-- The proof of the conjunction of `ps`, ending in `True`, which is how `Sites.All` unfolds. -/
+def andProof (ps : Array Expr) : MetaM Expr := do
+  let mut p := Lean.mkConst ``True.intro
+  let mut t := Lean.mkConst ``True
+  for q in ps.reverse do
+    let tq ← inferType q
+    p := mkApp4 (mkConst ``And.intro) tq t q p
+    t := mkApp2 (mkConst ``And) tq t
+  return p
+
+/-- The proof of `Sites.All Site.Ok` for the call sites of `e`, from the theorem `thm` of each
+callee, or `none` when a callee has none. Each callee body is a constant `g.exp`, whose theorem
+`g.thm` takes the same arguments. -/
+def sitesProof (e : Expr) (thm : Name) : MetaM (Option Expr) := do
+  let some bs := siteBodies e | return none
+  let env ← getEnv
+  let some prfs := bs.mapM (fun b => do
+      let n ← b.getAppFn.constName?
+      guard (n.isStr && n.getString! == "exp" && env.contains (n.getPrefix ++ thm))
+      pure (mkAppN (mkConst (n.getPrefix ++ thm)) b.getAppArgs))
+    | return none
+  some <$> andProof prfs
+
+/-- The strings of a list literal. -/
+partial def strList? (e : Expr) : Option (List String) :=
+  if e.isAppOfArity ``List.cons 3 then
+    match e.appFn!.appArg! with
+    | .lit (.strVal s) => (s :: ·) <$> strList? e.appArg!
+    | _ => none
+  else if e.isAppOfArity ``List.nil 1 then some [] else none
+
+/-- The kernel's weak head normal form of a closed term, which evaluates with the kernel's
+arithmetic and without the elaborator's recursion bound, or the term itself when the kernel
+fails. -/
+def kernelWhnf (e : Expr) : MetaM Expr := do
+  match Kernel.whnf (← getEnv) {} e with
+  | .ok v => pure v
+  | .error _ => pure e
+
+/-- The strings of a closed list term, evaluated by the kernel. -/
+partial def kernelStrList (e : Expr) (fuel : Nat := 100000) : MetaM (Option (List String)) := do
+  if fuel == 0 then return none
+  let v ← kernelWhnf e
+  if v.isAppOfArity ``List.cons 3 then
+    let .lit (.strVal s) ← kernelWhnf v.appFn!.appArg! | return none
+    return (s :: ·) <$> (← kernelStrList v.appArg! (fuel - 1))
+  else if v.isAppOfArity ``List.nil 1 then return some []
+  else return none
+
+/-- `L.contains`, as a function on strings. -/
+def containsFn (L : List String) : MetaM Expr := mkAppM ``List.contains #[toExpr L]
+
+/-- The statement that every extern symbol of `e` is in `L`. -/
+def symsStmt (Γ t e : Expr) (L : List String) : MetaM Expr := do
+  mkEq (mkApp3 (Lean.mkConst ``List.all [0]) (Lean.mkConst ``String)
+    (mkApp3 (Lean.mkConst ``Exp.syms) Γ t e) (← containsFn L)) (Lean.mkConst ``Bool.true)
+
+/-- A list `L` without repeats of the extern symbols that `e` can call, callees included, and the
+proof of `symsStmt Γ t e L`, where `e` is the term or a constant whose value is `v`. The kernel
+decides the symbols outside the callees, and each call site takes the callee's `syms` theorem. It
+is `none` when a callee has none. -/
+def symsProof (Γ t e : Expr) (v : Expr := e) : MetaM (Option (List String × Expr)) := do
+  let some bs := siteBodies v | return none
+  let env ← getEnv
+  let mut calls : Array (Expr × Expr × Expr × List String) := #[]
+  for b in bs do
+    let some n := b.getAppFn.constName? | return none
+    let thm := n.getPrefix ++ `syms
+    unless n.isStr && n.getString! == "exp" && env.contains thm do return none
+    let p := mkAppN (Lean.mkConst thm) b.getAppArgs
+    let some (_, lhs, _) := (← instantiateMVars (← inferType p)).eq? | return none
+    let lg := lhs.appArg!.appArg!
+    let some Lg := strList? lg | return none
+    calls := calls.push (p, lhs.appFn!.appArg!, lg, Lg)
+  let some ownL ← kernelStrList (mkApp3 (Lean.mkConst ``Exp.symsS) Γ t e) | return none
+  let L := (ownL ++ calls.toList.flatMap (·.2.2.2)).eraseDups
+  let cL ← containsFn L
+  let all (l : Expr) := mkApp3 (Lean.mkConst ``List.all [0]) (Lean.mkConst ``String) l cL
+  let (_, h) ← decideProof (all (mkApp3 (Lean.mkConst ``Exp.symsS) Γ t e))
+  let sites ← calls.mapM fun (p, l, lg, _) => do
+    let (_, hL) ← decideProof (all lg)
+    pure (mkAppN (Lean.mkConst ``syms_all_mono) #[l, lg, toExpr L, p, hL])
+  let hS ← andProof sites
+  return some (L, mkAppN (Lean.mkConst ``Exp.syms_sub_of_sites)
+    #[Γ, t, toExpr L, e, mkApp (Lean.mkConst ``List.nil [0]) (Lean.mkConst ``Bool), h, hS])
+
+/-- The statement `e.NoCalls S` and its proof from `symsStmt Γ t e L`, for the symbols `S` of
+the capability classes outside `held`, as `noCallsProof` gives them. -/
+def noCallsOfSyms (what : MessageData) (ref : Syntax) (Γ t e : Expr) (held : List String)
+    (L : List String) (symsPrf : Expr) : MetaM (Option (Expr × Expr)) := do
+  let some (S, Sv) ← forbiddenSyms held | return none
+  if let some s := L.find? Sv.contains then
+    let some c ← classOfSym held s | throwErrorAt ref "{what} calls `{s}` without its capability"
+    throwErrorAt ref "{what} calls the extern symbol \"{s}\", which needs the capability \
+      `{c.declName}`, but holds no `{c.declName}` token: take one as a parameter, such as \
+      `(c : &{c.declName})`"
+  let notIn ← withLocalDeclD `s (Lean.mkConst ``String) fun s => do
+    mkLambdaFVars #[s] (mkApp (Lean.mkConst ``not) (← mkAppM ``List.contains #[S, s]))
+  let (_, hL) ← decideProof (mkApp3 (Lean.mkConst ``List.all [0]) (Lean.mkConst ``String)
+    (toExpr L) notIn)
+  return some (mkApp4 (Lean.mkConst ``Exp.NoCalls) Γ t e S,
+    mkAppN (Lean.mkConst ``Exp.noCalls_of_sub) #[Γ, t, e, S, toExpr L, symsPrf, hL])
+
 /-- A proof of `b = true` by kernel evaluation, after checking it with `whnf`. -/
 def decideTrue (b : Expr) : MetaM (Option (Expr × Expr)) := do
   let v ← withTransparency .all <| whnf b
@@ -3882,8 +4011,19 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
   if gvs.isEmpty then
     let held := (← params.toList.mapM fun (_, t, _, _) => tokenClasses t).flatten ++
       (← grantRef.get)
-    if let some (ty, prf) ← noCallsProof m!"`{short}`" nameStx Γ info0.expTyExpr
-        (mkConst expName) held then
+    -- The extern symbols that `short` can call, as `f.syms`, which callers use in place of the
+    -- body.
+    let syms? ← symsProof Γ info0.expTyExpr (mkConst expName) expVal
+    if let some (L, prf) := syms? then
+      addThm (declName ++ `syms) (← symsStmt Γ info0.expTyExpr (mkConst expName) L) prf
+      addDocStringCore (declName ++ `syms) s!"The extern symbols `{short}` can call, callees \
+        included (generated by `mp def`)."
+    let what := m!"`{short}`"
+    let (eE, sE) := (Lean.mkConst expName, Lean.mkConst (declName ++ `syms))
+    let nc ← match syms? with
+      | some (L, _) => noCallsOfSyms what nameStx Γ info0.expTyExpr eE held L sE
+      | none => noCallsProof what nameStx Γ info0.expTyExpr eE held
+    if let some (ty, prf) := nc then
       addThm (declName ++ `noCalls) ty prf
       addDocStringCore (declName ++ `noCalls) s!"No run of `{short}` calls an extern symbol of a \
         capability class it holds no token of (generated by `mp def`)."
@@ -3940,7 +4080,11 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
         for callers and proofs."
       let msE := modes.foldr (fun m acc => mkApp3 (mkConst ``List.cons [0]) (mkConst ``Mode)
         m.toExpr acc) (mkApp (mkConst ``List.nil [0]) (mkConst ``Mode))
-      pure (fnRefName, mkApp5 (mkConst ``FnRef.wf) Γ (tyList os) ret.toTy (gcn fnRefName) msE)
+      -- A slice parameter is a view binder, since every caller passes a view place for it.
+      let vsE := toExpr (params.toList.reverse.map fun (_, t, m, _) =>
+        m != PMode.own && t matches .slice _ _)
+      pure (fnRefName, mkAppN (mkConst ``FnRef.wf) #[Γ, tyList os, ret.toTy, gcn fnRefName, msE,
+        vsE])
     else do
       let fnName := declName ++ `fn
       addDef fnName (mkApp2 (mkConst ``Fn) Γ ret.toTy)
@@ -3951,9 +4095,24 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
   -- Checked only by the kernel, in the background, since theorems are checked asynchronously.
   -- The elaborator's own checks make a rejection an internal error, so a `whnf` pre-check would
   -- only add the cost of a second evaluation.
+  -- The kernel evaluates the fast checker `Exp.chk` on the body alone, and each call site takes
+  -- the callee's `wf` theorem.
   let (wfProp, wfPrf) ← decideProof wfLhs
   let wfName := declName ++ `wf
-  if gvs.isEmpty then addThm wfName wfProp wfPrf
+  if gvs.isEmpty then
+    match ← sitesProof expVal `wf with
+    | some hS =>
+      let fast ← if isRef then do
+          let args := wfLhs.getAppArgs
+          let st := mkApp3 (mkConst ``fRef) Γ args[4]! args[5]!
+          let (_, h) ← decideProof (mkApp4 (mkConst ``Exp.chkBody) Γ info0.expTyExpr (gcn expName) st)
+          pure (mkAppN (mkConst ``FnRef.wf_of_chk) (args ++ #[h, hS]))
+        else do
+          let (_, h) ← decideProof (mkApp4 (mkConst ``Exp.chkBody) Γ info0.expTyExpr (gcn expName)
+            (mkApp (mkConst ``St.ofCtx) Γ))
+          pure (mkAppN (mkConst ``Fn.wf_of_chk) #[Γ, ret.toTy, gcn bundleName, h, hS])
+      addThm wfName wfProp fast
+    | none => addThm wfName wfProp wfPrf
   else if let some prf ← genericWf wfProp wfPrf gvs then addThm wfName wfProp prf
   addDocStringCore wfName s!"`{short}` passes the linearity and borrow checker (kernel `decide`)."
   -- The simp-normal form.
@@ -4012,9 +4171,18 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
       do
         let isPureEq ← mkEq (mkApp3 (mkConst ``Exp.isPure) Γ expT (gcn expName))
           (mkConst ``Bool.true)
-        let pureNow ← withTransparency .all <|
-          whnf (mkApp3 (mkConst ``Exp.isPure) Γ expT (gcn expName))
-        let isPurePrf ← if gvs.isEmpty || pureNow.isConstOf ``Bool.true then
+        let nilB := mkApp (mkConst ``List.nil [0]) (mkConst ``Bool)
+        -- The kernel evaluates the shallow fold on the body alone, and each call site takes the
+        -- callee's `isPure` theorem.
+        let sitesPure? ← if gvs.isEmpty then sitesProof expVal `isPure else pure none
+        let pureNow ← if gvs.isEmpty then pure (Lean.mkConst ``Bool.false) else
+          withTransparency .all <| whnf (mkApp3 (mkConst ``Exp.isPure) Γ expT (gcn expName))
+        let isPurePrf ← if let some hS := sitesPure? then do
+            let (_, h) ← decideProof (mkApp3 (mkConst ``Exp.isPureS) Γ expT (gcn expName))
+            addThm (declName ++ `isPure) isPureEq
+              (mkAppN (mkConst ``Exp.isPure_of_sites) #[Γ, expT, gcn expName, nilB, h, hS])
+            pure (Lean.mkConst (declName ++ `isPure))
+          else if gvs.isEmpty || pureNow.isConstOf ``Bool.true then
             mkExpectedTypeHint (mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool)
               (mkConst ``Bool.true)) isPureEq
           else do
@@ -4068,10 +4236,29 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
   addDef goalName (mkSort .zero) goalTy (compile := false)
   addDocStringCore goalName s!"The obligations of `{short}` (doc/design/obligations.md), under its \
     `requires`."
+  -- Without generic variables, the kernel evaluates the shallow fold on the body alone and each
+  -- call site takes the callee's `total` theorem. A callee without one is not total.
+  let totalEq? : Option Expr ← if gvs.isEmpty then do
+      match ← sitesProof expVal `total with
+      | none => pure none
+      | some hS =>
+        let b := mkApp3 (Lean.mkConst ``Exp.totalS) Γ expX (gcn expName)
+        if (← kernelWhnf b).isConstOf ``Bool.true then do
+          let (_, h) ← decideProof b
+          let totalEq ← mkEq (mkApp3 (Lean.mkConst ``Exp.total) Γ expX (gcn expName))
+            (Lean.mkConst ``Bool.true)
+          addThm (declName ++ `total) totalEq (mkAppN (Lean.mkConst ``Exp.total_of_sites)
+            #[Γ, expX, gcn expName, mkApp (Lean.mkConst ``List.nil [0]) (Lean.mkConst ``Bool), h,
+              hS])
+          addDocStringCore (declName ++ `total) s!"`{short}` has no partial operation, callees \
+            included (generated by `mp def`)."
+          pure (some (Lean.mkConst (declName ++ `total)))
+        else pure none
+    else pure ((·.2) <$> (← decideTrue (mkApp3 (mkConst ``Exp.total) Γ expX (gcn expName))))
   let totalPrf? ← do
-    match ← decideTrue (mkApp3 (mkConst ``Exp.total) Γ expX (gcn expName)) with
+    match totalEq? with
     | none => pure none
-    | some (_, tp) =>
+    | some tp =>
       some <$> forallTelescope goalTy fun ys _ => do
         let ω := ys[0]!; let w := ys[1]!
         let pxs := ys.extract 2 (2 + params.size)
@@ -4362,14 +4549,37 @@ def mpProgramBase (stx : Syntax) : TermElabM (Name × FnInfo × FnInfo) := do
   addDocString' declName Syntax.missing doc?
   -- For a generic program `Program.wf` is decided at each instance, when `compile` checks it.
   unless (← genVarsRef.get).isEmpty do return (declName, fi, fs)
-  let some (wfProp, wfPrf) ← decideTrue (mkApp (mkConst ``Program.wf) (mkConst declName))
-    | throwErrorAt nameStx "the program does not pass the checker (`Program.wf`)"
+  -- `init` and `step` pass the checker by the `wf` theorems of their functions, and the kernel
+  -- evaluates the fast checker on the calls that wrap them.
+  let P := Lean.mkConst declName
+  let fast? : Option Expr ← do
+    let some hSs ← sitesProof stepE `wf | pure none
+    let hi? ← if fi.isRef then do
+        let some hSi ← sitesProof initE `wf | pure none
+        let (_, h) ← decideProof (mkApp3 (mkConst ``Exp.chkWf) nil T.toTy initE)
+        pure (some (mkApp5 (mkConst ``Exp.wf_of_chk) nil T.toTy initE h hSi))
+      else if (← getEnv).contains (fi.declName ++ `wf) then
+        pure (some (mkApp4 (mkConst ``Exp.wf_of_checkBody) nil T.toTy initE (fi.const `wf)))
+      else pure none
+    let some hi := hi? | pure none
+    let (_, hs) ← decideProof (mkApp (mkConst ``Program.stepChk) P)
+    pure (some (mkApp4 (mkConst ``Program.wf_of_chk) P hi hs hSs))
+  let (wfProp, wfPrf) ← match fast? with
+    | some prf => pure ((← mkEq (mkApp (mkConst ``Program.wf) P) (mkConst ``Bool.true)), prf)
+    | none =>
+      let some r ← decideTrue (mkApp (mkConst ``Program.wf) P)
+        | throwErrorAt nameStx "the program does not pass the checker (`Program.wf`)"
+      pure r
   addThm (declName ++ `wf_eq) wfProp wfPrf
   addDocStringCore (declName ++ `wf_eq) "The program passes the checker (kernel `decide`)."
   -- The capability classes that `init` is not granted, whose externs no trace contains.
   let what := m!"the program `{nameStx.getId}`"
-  if let some (tyI, hi) ← noCallsProof what nameStx nil T.toTy initE granted then
-    let some (_, hs) ← noCallsProof what nameStx one T.toTy stepE granted
+  let nc (Γ e : Expr) : MetaM (Option (Expr × Expr)) := do
+    match ← symsProof Γ T.toTy e with
+    | some (L, prf) => noCallsOfSyms what nameStx Γ T.toTy e granted L prf
+    | none => noCallsProof what nameStx Γ T.toTy e granted
+  if let some (tyI, hi) ← nc nil initE then
+    let some (_, hs) ← nc one stepE
       | throwError "internal error: capability classes"
     let S := tyI.appArg!
     let P := Lean.mkConst declName

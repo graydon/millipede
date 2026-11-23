@@ -41,7 +41,7 @@ example : ∀ (p : Pool100) (v : Cell2), p.Inv ∧ p.live.toNat < 100 →
 example : (Pool.alloc!.fnRef Cell2 100 2 h100 h100n).Safe := Pool.alloc!.Safe _ _ _ _ _
 example : (Bump.alloc!.fnRef UInt8 16 (by decide)).Safe := Bump.alloc!.Safe _ _ _
 /-- At a closed instance the borrow checker is also decided. -/
-example : (Pool.alloc.fnRef Cell2 100 2 h100 h100n).wf [.mut, .own] = true := by decide
+example : (Pool.alloc.fnRef Cell2 100 2 h100 h100n).wf [.mut, .own] [false, false] = true := by decide
 
 /-! ## Instances in another file -/
 

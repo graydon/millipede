@@ -17,7 +17,10 @@ parameter or a precondition, and some names exist only for such functions.
 | `f.exp_denote` | the equation between the meaning of `f.exp` and `f` |
 | `f.fn`, `f.fnRef` | the bundle that callers use, for a plain and a reference function |
 | `f.req` | the precondition as a predicate on the parameters, for a reference function |
-| `f.wf` | the proof that the term passes the checker, by `decide` |
+| `f.wf` | the proof that the term passes the checker, by kernel evaluation of the fast checker `Exp.chk` on the term and the callees' `wf` theorems |
+| `f.isPure` | the proof that the term calls no extern, callees included, when it calls none |
+| `f.total` | the proof that the term has no partial operation, callees included, when it has none |
+| `f.syms` | the proof that every extern symbol the term can call is in the listed symbols |
 | `f.SafeGoal` | the statement of the obligations under the precondition |
 | `f.safe` | the proof of `f.SafeGoal` |
 | `f.Safe`, `f.Safe'` | safety of the bundle, and the form that callers' proofs use |

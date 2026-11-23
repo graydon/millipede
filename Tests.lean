@@ -95,3 +95,4 @@ import Tests.Labels
 import Tests.LabelsKV
 import Tests.LongBodies
 import Tests.Hoist
+import Tests.CheckScale

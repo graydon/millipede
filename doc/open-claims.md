@@ -39,11 +39,9 @@ for each arena value.
 Each of the following is described in the design or a plan and does not exist in the code.
 
 Surface and tooling:
-- The kernel's check of `f.wf` evaluates the borrow checker, which visits every variable in scope
-  at each `let` and at each join, so its cost grows as the number of constructs times the number
-  of variables in scope. A loop body of eighty jumping statements takes about a minute and 8 GB.
-  The check of the normal-form equation grows as the size of the body times its depth, and takes
-  about 20 s at eighty jumping statements (Tests/LongBodies.lean has 32).
+- The kernel's check of a function's normal-form equation grows as the size of the body times its
+  depth, and takes about 20 s at eighty jumping statements (Tests/LongBodies.lean has 32). A
+  generic definition's `wf` is still decided by the first checker for each instance.
 - The commands `#mp_asm` and `#mp_bytes` do not exist.
 - The `Usage` record of the design is not built: `Exp.exec` returns a value, a world and steps; frame depth is the static `Exp.stack`.
 - There is no configuration for continuous integration, and `scripts/check.sh` is run by hand.

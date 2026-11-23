@@ -358,10 +358,16 @@ parameter. -/
 def Fn.wf {ps : List Ty} {r : Ty} (f : Fn ps r) : Bool :=
   checkBody f.body.check (initCtx ps)
 
-/-- A function with reference parameters is well formed for the argument modes `ms`, one per
-parameter. -/
-def FnRef.wf {ps os : List Ty} {r : Ty} (f : FnRef ps os r) (ms : List Mode) : Bool :=
-  checkBody f.body.check
-    ((ps.zip ms).map fun (t, m) => BS.fresh m t.linear)
+/-- The binders a callee is checked with, for parameter types `ps`, argument modes `ms` and
+flags `vs` that say which arguments are slice views. -/
+def refBinders : List Ty → List Mode → List Bool → List BS
+  | t :: ts, m :: ms, v :: vs => { BS.fresh m t.linear with view := v } :: refBinders ts ms vs
+  | _, _, _ => []
+
+/-- A function with reference parameters is well formed for the argument modes `ms` and the
+slice-view flags `vs`, one of each per parameter. -/
+def FnRef.wf {ps os : List Ty} {r : Ty} (f : FnRef ps os r) (ms : List Mode) (vs : List Bool) :
+    Bool :=
+  checkBody f.body.check (refBinders ps ms vs)
 
 end Millipede
