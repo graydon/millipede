@@ -64,6 +64,12 @@ Surface and tooling:
   labels, and a call of a function checked at another root or under another policy checks the
   callee's body again. An `if` statement that hands back the root raises every field by the label
   of its condition. There is no `declassify`.
+- The HTTP server in Examples/Httpd/ has no refinement theorem: its responder and router have no
+  contracts about content, and a root invariant cannot be carried across a callee whose contract
+  is about events. Its proved stack bound is 4,000 times the stack it uses and its proved step
+  bound 100,000 times the steps it takes.
+- Only a parser that `mp format` generates can endorse, and `mp format` describes no delimited
+  text, so the flow check of a server of a text protocol with a parser proved by hand is rejected.
 - Constant time is a statement about the source: nothing relates the steps of `Exp.exec` to the
   instructions or memory accesses of the compiled code, the refusal of secret indices and divisors
   has no theorem, and `mp flow program` has no constant-time mode.

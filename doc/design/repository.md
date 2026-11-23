@@ -30,6 +30,7 @@ The rest of the repository is laid out as follows.
 |---|---|
 | `Mpc.lean` | the compiler backend `mpc`, which compiles unit files |
 | `Tests/` | test modules, the differential harnesses in `Tests/Differential/`, and the co-simulation generators |
+| `Examples/` | programs of several modules; `Examples/Httpd/` is an HTTP server |
 | `scripts/` | the gate, the script-level tests, measurement and inspection tools |
 | `doc/` | the design, the reference, the guides, status, roadmap, measurements and history |
 | `scratch/` | experiments, ignored by git |
