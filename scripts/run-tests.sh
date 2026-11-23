@@ -52,8 +52,10 @@ stages=(
   "scripts/unit-check.sh --selftest"
   "scripts/scale-check.sh"   # 12,000 functions compiled by mpc within a bound on CPU time, both targets
   "scripts/scale-check.sh --selftest"
+  "scripts/modules-check.sh"   # a program of three modules compiled one at a time, rebuilt after edits, both targets
+  "scripts/modules-check.sh --selftest"
 )
-lake build differential cosim a64cosim mpc Tests.Elf Tests.X64 Tests.A64 Tests.Layout Tests.A64Obj Tests.Pe Tests.MachO Tests.FormatKVSrv Tests.ElfRelEmit Tests.UnitFile Tests.SplitEmit Tests.Scale >/dev/null
+lake build differential cosim a64cosim mpc Tests.Elf Tests.X64 Tests.A64 Tests.Layout Tests.A64Obj Tests.Pe Tests.MachO Tests.FormatKVSrv Tests.ElfRelEmit Tests.UnitFile Tests.SplitEmit Tests.Scale Tests.Sep.C >/dev/null
 scripts/units.sh >/dev/null
 logs="$(mktemp -d)"
 trap 'rm -rf "$logs"' EXIT

@@ -3,6 +3,7 @@ import Millipede.Meta.Program
 import Millipede.Meta.Audit
 import Millipede.Top.Driver
 import Millipede.Top.Sound
+import Millipede.Top.Modules
 
 /-!
 # `#mp_compile`, `#mp_emit` and `mp_entry%`
@@ -26,6 +27,14 @@ refuses a program without `p.safe` as `#mp_compile` does, and it refuses, writin
 program that the frontend refuses for a target. The options `mp.regalloc` and `mp.opt.<pass>`
 act as for `#mp_compile`, and the unit holds the program optimised by the passes left on and by
 each shorter prefix of them, which are the fallbacks the backend tries.
+
+`#mp_emit_modules p "dir"` writes the program's module units to the directory `dir`, one file
+for each Lean module that declares a function of the program and one for the program's own
+module, with the list `modules.txt` of the modules in the order of compilation. A function belongs
+to the module that declares it, and a function of the table named `n#k` to the module of `n`.
+`scripts/modules.sh` compiles the units with `mpc --module`, each against the signature files of
+the modules it calls into, and links the objects with `mpc --link`. It refuses a program as
+`#mp_emit` does, and the units hold the program without Core passes.
 
 `mp_entry% "name" "description" p` is the term `Entry.mk "name" "description" p p.safe "p.safe" tab`
 of `Examples.registry`, with the same refusal, where `tab` is the program's table of named
@@ -167,6 +176,30 @@ def emitArgs (stx : Syntax) (all : Bool) : TermElabM (Name × String × Expr × 
   let tl ← mkListLit (mkConst ``Target) ts
   match ← (← evalEmit (mkApp4 (mkConst ``Entry.writeUnit) e (toExpr out) tl o) : IO _) with
   | .ok n => logInfo m!"wrote the unit file {out} ({n} bytes); safety: `{p ++ `safe}`"
+  | .error err => throwError "compile refused `{p}`: {err}"
+
+/-- `#mp_emit_modules p "dir"` writes the module units of a program with a proof of its safety,
+as the module doc describes. -/
+syntax (name := mpEmitModules) "#mp_emit_modules " ident ppSpace str : command
+
+private unsafe def evalNamesUnsafe (e : Expr) : TermElabM (List String) :=
+  evalExpr (List String) (mkApp (mkConst ``List [0]) (mkConst ``String)) e
+
+@[implemented_by evalNamesUnsafe]
+private opaque evalNames (e : Expr) : TermElabM (List String)
+
+@[command_elab mpEmitModules] def elabMpEmitModules : CommandElab := fun stx => liftTermElabM do
+  let p ← realizeGlobalConstNoOverloadWithInfo stx[1]
+  let out := stx[2].isStrLit?.getD ""
+  let desc := ((← findDocString? (← getEnv) p).getD "").splitOn "\n" |>.head!
+  let e ← withRef stx[1] (mkEntry p p.toString desc)
+  let names ← evalNames (mkApp (mkConst ``Entry.tableNames) e)
+  let env ← getEnv
+  let modOf := fun (n : String) => (Audit.declModule env ((n.splitOn "#").headD n).toName).toString
+  let top := (Audit.declModule env p).toString
+  let mods := names.map fun n => (n, modOf n)
+  match ← (← evalEmit (mkApp4 (mkConst ``Entry.writeModules) e (toExpr mods) (toExpr top) (toExpr out)) : IO _) with
+  | .ok n => logInfo m!"wrote {n} module units to {out}; safety: `{p ++ `safe}`"
   | .error err => throwError "compile refused `{p}`: {err}"
 
 end Millipede.Meta

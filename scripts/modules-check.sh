@@ -1,0 +1,217 @@
+#!/usr/bin/env bash
+# Module compilation of the three-module program of Tests/Sep/ (A, called by B, both called by
+# the program in C), on both targets. The script copies the three Lean files into a scratch
+# directory, builds them there with `lean`, writes the module units with `#mp_emit_modules` and
+# compiles and links them with scripts/modules.sh. It checks that
+#   (a) the linked image exits with the status that #mp_compile's whole-program image gives and
+#       that Lean computes;
+#   (b) after an edit of C's body, only C is compiled again, and A's and B's objects keep their
+#       bytes;
+#   (c) after an edit of C that gives its step a local array in memory, which changes its frame
+#       and the memory its callees run above, only C is compiled again, and A's and B's objects
+#       keep their bytes;
+#   (d) after a new function in A that C calls, only A and C are compiled again, and B's object
+#       keeps its bytes;
+#   (e) after an edit of A's body that keeps its signature, only A is compiled again, and B's and
+#       C's objects keep their bytes;
+#   (f) after an edit of A's body that changes the recorded bound of `mix`, A, B and C are all
+#       compiled again;
+#   (g) B's object from before (f), linked with the others, is refused at link.
+# With --selftest it shows the checks have teeth: linking after an edit beyond the slack with the
+# old objects of B and C is refused, a truncated object is refused, and a wrong expected status
+# fails the comparison.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+source scripts/host.sh
+export PATH="$HOME/tools/bin:$PATH"
+selftest=0
+[ "${1:-}" = "--selftest" ] && selftest=1
+lake build mpc Tests.Sep.C >/dev/null
+lp="$(lake env printenv LEAN_PATH)"
+lean="$(lake env which lean)"
+T="$(mktemp -d)"
+trap 'rm -rf "$T"' EXIT
+mkdir -p "$T/Tests/Sep"
+cp Tests/Sep/A.lean Tests/Sep/B.lean Tests/Sep/C.lean "$T/Tests/Sep/"
+fail() { echo "modules-check: FAIL: $*"; exit 1; }
+
+# runs the image $1 of target $2 on this host, natively or under qemu, and prints its exit status
+runImg() {
+  local rc=0
+  case "$2" in
+    x64-linux) $RUN_X64 "$1" </dev/null || rc=$? ;;
+    arm64-linux) $RUN_A64 "$1" </dev/null || rc=$? ;;
+  esac
+  echo "$rc"
+}
+
+# builds the copies of the modules named in "$@", in order, and writes the units and the
+# whole-program images
+leanBuild() {
+  for m in "$@"; do
+    LEAN_PATH="$T:$lp" "$lean" -R "$T" -o "$T/Tests/Sep/$m.olean" "$T/Tests/Sep/$m.lean" >/dev/null
+  done
+  rm -rf "$T/units"
+  cat > "$T/emit.lean" <<EOF
+import Tests.Sep.C
+#mp_emit_modules Millipede.Tests.Sep.C.prog "$T/units"
+#mp_compile Millipede.Tests.Sep.C.prog "$T/whole-x64-linux"
+#mp_compile Millipede.Tests.Sep.C.prog "$T/whole-arm64-linux" "arm64-linux"
+EOF
+  LEAN_PATH="$T:$lp" "$lean" "$T/emit.lean" >/dev/null
+}
+
+# compiles for target $1 into $T/prog-$1 and prints the modules that were compiled
+build() {
+  scripts/modules.sh --target "$1" "$T/units" "$T/build" "$T/prog-$1" > "$T/log-$1"
+  grep ' compiled$' "$T/log-$1" | awk '{print $2}' | sort | tr '\n' ' '
+}
+
+# checks that both targets' images and the whole-program images exit with status $1
+checkRun() {
+  for t in x64-linux arm64-linux; do
+    local got whole
+    got="$(runImg "$T/prog-$t" "$t")"
+    whole="$(runImg "$T/whole-$t" "$t")"
+    [ "$got" = "$1" ] || fail "$t: the linked image exits with $got, expected $1"
+    [ "$whole" = "$1" ] || fail "$t: the whole-program image exits with $whole, expected $1"
+  done
+}
+
+sums() { (cd "$T/build/$1" && sha256sum ./*.mpo); }
+sumOf() { sha256sum "$T/build/$1/$2.mpo" | cut -d' ' -f1; }
+
+# after a rebuild on both targets, checks that exactly the modules "$2" were compiled and that the
+# objects of the modules "$3" kept the bytes recorded in sums-$1-T; $1 names the check
+rebuild() {
+  for t in x64-linux arm64-linux; do
+    local got
+    got="$(build "$t")"
+    [ "$got" = "$2" ] || fail "($1) $t: compiled '$got', expected '$2'"
+    for m in $3; do
+      grep -q "$(sumOf "$t" "$m")" "$T/sums-$1-$t" || fail "($1) $t: the object of $m changed"
+    done
+  done
+}
+record() { for t in x64-linux arm64-linux; do sums "$t" > "$T/sums-$1-$t"; done; }
+
+# edits file $1 of the copies, replacing the line $2 by the lines $3, and checks the edit applied
+edit() {
+  local f="$T/Tests/Sep/$1.lean"
+  python3 -I - "$f" "$2" "$3" <<'EOF'
+import sys
+f, old, new = sys.argv[1:]
+s = open(f).read()
+assert old in s, "edit: no line " + old
+open(f, "w").write(s.replace(old, new, 1))
+EOF
+}
+
+leanBuild A B C
+for t in x64-linux arm64-linux; do
+  got="$(build "$t")"
+  [ "$got" = "Tests.Sep.A Tests.Sep.B Tests.Sep.C " ] || fail "$t: first build compiled '$got'"
+done
+
+if [ "$selftest" = 1 ]; then
+  # a wrong expected status must fail the comparison
+  if (checkRun 32) >/dev/null 2>&1; then fail "selftest: a wrong status was not caught"; fi
+  # a truncated object must be refused
+  cp "$T/build/x64-linux/Tests.Sep.B.mpo" "$T/b.mpo"
+  cp "$T/build/x64-linux/Tests.Sep.C.mpo" "$T/c.mpo"
+  head -c 100 "$T/b.mpo" > "$T/build/x64-linux/Tests.Sep.B.mpo"
+  if .lake/build/bin/mpc --target x64-linux --link "$T/build/x64-linux/"Tests.Sep.{A,B,C}.mpo \
+      -o "$T/bad" >/dev/null 2>&1; then
+    fail "selftest: a truncated object was linked"
+  fi
+  # after an edit beyond the slack, linking the objects that were not compiled again is refused
+  edit A 'mp def mix (x : UInt64) : UInt64 := x * 3 + 7' \
+    'mp def mix (x : UInt64) : UInt64 := ((((x * 3 + 7) * 5 + 1) * 7 + 2) * 11 + 3) * 13 + 4'
+  leanBuild A B C
+  rm -rf "$T/build"
+  scripts/modules.sh --target x64-linux "$T/units" "$T/build" "$T/prog-x64-linux" >/dev/null
+  cp "$T/b.mpo" "$T/build/x64-linux/Tests.Sep.B.mpo"
+  cp "$T/c.mpo" "$T/build/x64-linux/Tests.Sep.C.mpo"
+  if .lake/build/bin/mpc --target x64-linux --link "$T/build/x64-linux/"Tests.Sep.{A,B,C}.mpo \
+      -o "$T/bad" >/dev/null 2>&1; then
+    fail "selftest: an object compiled against an old signature was linked"
+  fi
+  echo "modules-check --selftest: OK (wrong status caught, truncated object refused, stale object refused)"
+  exit 0
+fi
+
+# (a)
+checkRun 31
+echo "modules-check: (a) linked images exit 31 on both targets, as the whole-program images"
+
+# (b) an edit of the client's body
+record b
+edit C '  if r == 10 then' '  if r == 9 then'
+leanBuild C
+rebuild b "Tests.Sep.C " "Tests.Sep.A Tests.Sep.B"
+checkRun 10
+echo "modules-check: (b) after an edit of C only C is compiled; A's and B's objects keep their bytes"
+
+# (c) an edit of the client that changes its frame and the memory its callees run above
+record c
+edit C '  r := r + 1' '  let mut a : Arr UInt64 8 := Vector.replicate 8 0
+  a[3] := r + 1
+  r := a[3]'
+leanBuild C
+rebuild c "Tests.Sep.C " "Tests.Sep.A Tests.Sep.B"
+checkRun 10
+echo "modules-check: (c) after C gets a local array only C is compiled; A's and B's objects keep their bytes"
+
+# (d) a new function in A, which C calls
+record d
+edit A 'end Millipede.Tests.Sep.A' '/-- A new function. -/
+mp def extra (x : UInt64) : UInt64 := x + 100
+
+end Millipede.Tests.Sep.A'
+edit C '    let v := B.blend r + A.mix 2' '    let v := B.blend r + A.mix 2 + A.extra 0'
+leanBuild A B C
+rebuild d "Tests.Sep.A Tests.Sep.C " "Tests.Sep.B"
+checkRun 110
+echo "modules-check: (d) after a new function in A that C calls only A and C are compiled; B's object keeps its bytes"
+
+# (e) an edit of A's body within the slack
+record e
+for t in x64-linux arm64-linux; do cp "$T/build/$t/Tests.Sep.A.sig" "$T/a-$t.sig"; done
+edit A 'mp def mix (x : UInt64) : UInt64 := x * 3 + 7' 'mp def mix (x : UInt64) : UInt64 := x * 3 + 8'
+leanBuild A B C
+rebuild e "Tests.Sep.A " "Tests.Sep.B Tests.Sep.C"
+for t in x64-linux arm64-linux; do
+  cmp -s "$T/a-$t.sig" "$T/build/$t/Tests.Sep.A.sig" || fail "(e) $t: A's signatures changed"
+  grep -q "$(sumOf "$t" Tests.Sep.A)" "$T/sums-e-$t" && fail "(e) $t: A's object did not change"
+done
+checkRun 118
+echo "modules-check: (e) after an edit of A within the slack only A is compiled; B's and C's objects keep their bytes"
+
+# (f) an edit of A's body beyond the slack
+for t in x64-linux arm64-linux; do cp "$T/build/$t/Tests.Sep.B.mpo" "$T/b-old-$t.mpo"; done
+edit A 'mp def mix (x : UInt64) : UInt64 := x * 3 + 8' \
+  'mp def mix (x : UInt64) : UInt64 := ((((x * 3 + 8) * 5 + 1) * 7 + 2) * 11 + 3) * 13 + 4'
+leanBuild A B C
+cat > "$T/expect.lean" <<'EOF'
+def mix (x : UInt64) : UInt64 := ((((x * 3 + 8) * 5 + 1) * 7 + 2) * 11 + 3) * 13 + 4
+def twist (x y : UInt64) : UInt64 := mix x + mix y * 5
+def main : IO Unit := IO.println ((twist 9 10 + mix 9 + mix 2 + 100) % 256)
+EOF
+expect="$("$lean" --run "$T/expect.lean")"
+for t in x64-linux arm64-linux; do
+  got="$(build "$t")"
+  [ "$got" = "Tests.Sep.A Tests.Sep.B Tests.Sep.C " ] || fail "(f) $t: compiled '$got', expected all three"
+done
+checkRun "$expect"
+echo "modules-check: (f) after an edit of A beyond the slack A, B and C are compiled; images exit $expect"
+
+# (g) a stale object
+for t in x64-linux arm64-linux; do
+  cp "$T/b-old-$t.mpo" "$T/build/$t/Tests.Sep.B.mpo"
+  if out="$(.lake/build/bin/mpc --target "$t" --link "$T/build/$t/"Tests.Sep.{A,B,C}.mpo -o "$T/stale" 2>&1)"; then
+    fail "(g) $t: B's object from before the edit was linked"
+  fi
+  echo "$out" | grep -q "no longer exports" || fail "(g) $t: refused for another reason: $out"
+done
+echo "modules-check: (g) B's object compiled against A's old signature is refused at link"
+echo "modules-check: OK"

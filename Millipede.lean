@@ -207,3 +207,7 @@ import Millipede.Format.Field
 import Millipede.Format.Cost
 import Millipede.Format.Serve
 import Millipede.Format.ServeCode
+import Millipede.Object.Module
+import Millipede.Object.ModuleFile
+import Millipede.Top.Modules
+import Millipede.Object.ModuleProof

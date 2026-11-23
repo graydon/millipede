@@ -144,3 +144,7 @@ The command `#mp_report` shows, for a generic function, what is proved once, and
 the figures of each function at the program's arguments. The verified analyser and the figures
 for stack, cost and footprint exist only for closed definitions. The limits of generic code are
 listed in [../open-claims.md](../open-claims.md).
+
+A program's functions are compiled module by module when it is emitted with `#mp_emit_modules`,
+which writes one unit for each Lean module that declares a function of the program. A module
+whose functions and imported signatures are unchanged keeps its object and is relinked.

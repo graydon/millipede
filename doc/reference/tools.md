@@ -10,6 +10,8 @@ the proofs it rests on, together with the compiler backend `mpc`.
 | `#mp_report X` | prints a program's figures and how each proof was made |
 | `#mp_compile p "out"`, `#mp_compile p "out" "arm64-linux"` | compiles a program to an ELF file |
 | `#mp_emit p "file"`, `#mp_emit p "file" "arm64-linux"` | writes a program's unit file |
+| `#mp_emit_modules p "dir"` | writes a program's module units |
+| `lake exe mpc --module UNIT --sigs DIR -o OBJ`, `mpc --link OBJ… -o FILE` | compiles one module unit, links module objects |
 | `mp_entry% "name" "desc" p` | a registry entry, whose unit `mpc NAME` compiles |
 | `#audit`, `#audit X` | checks the axioms that theorems depend on |
 | `#audit_ledger` | prints the skeleton of the assumption ledger |
@@ -94,6 +96,17 @@ that `#mp_compile p "out"` writes. A third argument names the one target to writ
 refuses a program the way `#mp_compile` does, and the options `mp.opt.inline` to `mp.regalloc`
 act as they do there. The file holds the program optimised by the passes left on and by each
 shorter prefix of them, so that `mpc` can fall back to fewer passes.
+
+## #mp_emit_modules
+
+`#mp_emit_modules p "dir"` writes one module unit `dir/M.mpm` for each Lean module `M` that
+declares a function of `p`, and `dir/modules.txt`, which lists the modules in the order of
+compilation, each followed by the modules it calls into. The units hold the program without Core
+passes. `mpc --module` compiles one unit against the signature files of the modules it calls into
+and writes the object and the module's own signature file, `mpc --imports` prints the signatures
+a unit imports, and `mpc --link` links the objects and writes the ELF file and its ledger.
+`scripts/modules.sh UNITDIR BUILDDIR OUT` compiles only the modules whose unit or imported
+signatures changed, and relinks.
 
 ## mp_entry%
 

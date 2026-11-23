@@ -105,3 +105,6 @@ import Tests.FormatRead
 import Tests.FormatLong
 import Tests.FormatPtSrv
 import Tests.Host
+import Tests.Sep.A
+import Tests.Sep.B
+import Tests.Sep.C

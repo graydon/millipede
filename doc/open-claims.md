@@ -13,6 +13,7 @@ a theorem proves it or when it is listed here.
   `revchunks`: the kernel does not finish the budget potential `Sel.potential` (20 minutes).
   Checked by `#guard` in Tests/Witness.lean.
 - `Exp.cost_le_ones.Statement` — Millipede/Format/Cost.lean — that the static cost under a cost model is at most its largest constant times the cost under `CostModel.ones`, which would carry the step bounds of `mp format steps` to every cost model: the induction over `Exp` needs a monotonicity lemma for each of its 21 constructors, which is not written.
+- `Mod.compileModular_sound.Statement` — Millipede/Object/ModuleProof.lean — that the compiler which compiles a program module by module and links the objects (`compileModular`) is sound on both targets: each pass of a module's compile is not yet proved to agree with the whole-program backend on the functions the modules make together. Tested by scripts/modules-check.sh.
 
 ## Still refused by `compile` (open)
 

@@ -1,4 +1,4 @@
-import Millipede.Top.Driver
+import Millipede.Top.Modules
 
 /-!
 # `mpc`, the Millipede compiler backend
@@ -18,6 +18,17 @@ made with and for its fallbacks, which are the shorter prefixes of those passes.
 configuration the unit holds no program for is refused. `--no-regalloc` turns the validated
 register allocation off, and `--no-membase`, `--no-idops`, `--no-copies`, `--no-jumps` and
 `--no-branches` each turn off one backend improvement (`Compile.Options`). `compileWith_sound` covers every setting.
+
+`lake exe mpc --module UNIT --sigs DIR -o OBJ` compiles one module unit, which `#mp_emit_modules`
+writes, to the module object file `OBJ`, and writes the signatures of its functions to the
+signature file `NAME.sig` in the directory of `OBJ`, where `NAME` is the module's name. It reads
+the signatures of the functions the module calls from the files `DEP.sig` in `DIR`, one for each
+module it calls into. `lake exe mpc --imports UNIT --sigs DIR` writes to the standard output the
+signatures that the unit imports, which are all that its compile reads of other modules. `lake exe mpc --link OBJ… -o FILE` links module objects into the ELF file
+`FILE` and writes the ledger next to it. It refuses objects compiled for another target or with
+other options, and an object compiled against a signature that the module defining the function
+no longer exports. The target and the backend options act as for a unit, and the Core passes do
+not run on modules.
 -/
 
 open Millipede
@@ -28,7 +39,7 @@ def unitDir : IO System.FilePath := do
 
 /-- The help text. -/
 def usage : String :=
-  "usage: mpc [--no-regalloc] [--no-membase] [--no-idops] [--no-copies] [--no-jumps] [--no-branches] [--target T] [--no-opt | --no-opt-<pass> ...] <unit> -o <file>\n       mpc --list\n" ++
+  "usage: mpc [--no-regalloc] [--no-membase] [--no-idops] [--no-copies] [--no-jumps] [--no-branches] [--target T] [--no-opt | --no-opt-<pass> ...] <unit> -o <file>\n       mpc --list\n       mpc [--target T] --module <unit> --sigs <dir> -o <obj>\n       mpc [--target T] --link <obj>... -o <file>\n       mpc --imports <unit> --sigs <dir>\n" ++
     "<unit>: a unit file written by #mp_emit, or the name of one in .lake/units (or $MP_UNITS)\n" ++
     "passes: " ++ ", ".intercalate Opt.names ++ "\n" ++
     "targets: " ++ ", ".intercalate (targets.map (·.name)) ++
@@ -63,6 +74,96 @@ def build (target : Option String) (u out : String) (o : Compile.Options := {}) 
     | .ok size =>
       IO.println s!"mpc: wrote {out} ({size} bytes, {t.name}) and {out}.ledger.txt (safety: {cu.safeThm})"
       return 0
+
+/-- The target named by the option `target` or by `MP_TARGET`. -/
+def targetName (target : Option String) : IO (Option String) := do
+  return target <|> (← IO.getEnv "MP_TARGET")
+
+/-- Compiles module `s` for the target named `tn` with the signatures `sigs`. -/
+def compileMod (tn : Option String) (o : Compile.Options) (s : Mod.Src) (sigs : String → Option Mod.Sig) :
+    Except String Mod.Out :=
+  match Target.ofOption tn with
+  | .error e => .error e
+  | .ok t => match Mod.Tgt.of? t (Mod.options o) with
+    | some T => Mod.compile T (Mod.options o) s sigs
+    | none => .error s!"no module backend for {t.name}"
+
+/-- Links the modules `ms` for the target named `tn`, giving the file's bytes and its ledger. -/
+def linkMods (tn : Option String) (o : Compile.Options) (ms : List Mod.Out) :
+    Except String (List UInt8 × String × String) :=
+  match Target.ofOption tn with
+  | .error e => .error e
+  | .ok t => match Mod.Tgt.of? t (Mod.options o) with
+    | some T => (Mod.link T ms).map fun bs => (bs, Mod.ledger ms t bs.length, t.name)
+    | none => .error s!"no module backend for {t.name}"
+
+/-- Reads a file with the reader `rd`, or the refusal naming the file. -/
+def readWith {α : Type} (rd : List UInt8 → Except String α) (path : System.FilePath) :
+    IO (Except String α) := do
+  unless ← path.pathExists do return .error s!"{path}: no such file"
+  return (rd (← IO.FS.readBinFile path).data.toList).mapError (s!"{path}: " ++ ·)
+
+/-- The module unit `u` and the signatures of the modules it imports from, read from the signature
+files in `sigs`. -/
+def readUnit (u sigs : String) : IO (Except String (Mod.Src × Std.HashMap String Mod.Sig)) := do
+  match ← readWith ModuleFile.read u with
+  | .error err => return .error err
+  | .ok s =>
+  let mut tbl : Std.HashMap String Mod.Sig := {}
+  for d in s.deps do
+    match ← readWith ModuleFile.readSigs (System.FilePath.mk sigs / (d ++ ".sig")) with
+    | .error err => return .error err
+    | .ok ss => tbl := ss.foldl (fun h sg => h.insert sg.name sg) tbl
+  return .ok (s, tbl)
+
+/-- Writes to the standard output the signature file of the signatures that the module unit `u`
+imports, which are what its compile reads of other modules, so that a script can tell whether the
+module must be compiled again. -/
+def printImports (u sigs : String) : IO UInt32 := do
+  match ← readUnit u sigs with
+  | .error err => IO.eprintln s!"mpc: {err}"; return 1
+  | .ok (s, tbl) =>
+    match s.imports.mapM (tbl[·]?) with
+    | none => IO.eprintln s!"mpc: {u}: a signature it imports is missing"; return 1
+    | some ss =>
+      (← IO.getStdout).write ⟨(ModuleFile.writeSigs ss).toArray⟩
+      return 0
+
+/-- Compiles the module unit `u` against the signature files in `sigs` to the object `out`. -/
+def buildModule (target : Option String) (u sigs out : String) (o : Compile.Options) : IO UInt32 := do
+  let tn ← targetName target
+  match ← readUnit u sigs with
+  | .error err => IO.eprintln s!"mpc: {err}"; return 1
+  | .ok (s, tbl) =>
+  match compileMod tn o s (tbl[·]?) with
+  | .error err => IO.eprintln s!"mpc: {err}"; return 1
+  | .ok m =>
+    IO.FS.writeBinFile out ⟨(ModuleFile.writeOut m).toArray⟩
+    let dir := (System.FilePath.mk out).parent.getD "."
+    IO.FS.writeBinFile (dir / (s.name ++ ".sig")) ⟨(ModuleFile.writeSigs m.exports).toArray⟩
+    IO.println s!"mpc: compiled module {s.name} ({m.exports.length} functions) to {out}"
+    return 0
+
+/-- Links the module objects `objs` into the ELF file `out`, with its ledger. -/
+def linkModules (target : Option String) (objs : List String) (out : String) (o : Compile.Options) :
+    IO UInt32 := do
+  let tn ← targetName target
+  let mut ms : Array Mod.Out := #[]
+  for f in objs do
+    match ← readWith ModuleFile.readOut f with
+    | .error err => IO.eprintln s!"mpc: {err}"; return 1
+    | .ok m => ms := ms.push m
+  match linkMods tn o ms.toList with
+  | .error err => IO.eprintln s!"mpc: {err}"; return 1
+  | .ok (bs, ledger, tname) =>
+    IO.FS.writeBinFile out ⟨bs.toArray⟩
+    IO.setAccessRights out
+      { user := { read := true, write := true, execution := true },
+        group := { read := true, execution := true },
+        other := { read := true, execution := true } }
+    IO.FS.writeFile (out ++ ".ledger.txt") ledger
+    IO.println s!"mpc: linked {ms.size} modules to {out} ({bs.length} bytes, {tname})"
+    return 0
 
 /-- Apply the optimisation flags `--no-opt` and `--no-opt-<pass>` to `o`, and return the other
 arguments. -/
@@ -110,6 +211,16 @@ def main (args0 : List String) : IO UInt32 := do
   let build := fun t n out => build t n out o
   match args.filter (fun a => !flags.contains a) with
   | ["--list"] => list
+  | ["--module", u, "--sigs", d, "-o", out] => buildModule none u d out o
+  | ["--imports", u, "--sigs", d] => printImports u d
+  | ["--target", t, "--module", u, "--sigs", d, "-o", out] => buildModule (some t) u d out o
+  | "--link" :: rest | "--target" :: _ :: "--link" :: rest =>
+    let t := match args.filter (fun a => !flags.contains a) with
+      | "--target" :: t :: _ => some t
+      | _ => none
+    match rest.reverse with
+    | out :: "-o" :: objs => linkModules t objs.reverse out o
+    | _ => IO.eprintln usage; return 2
   | [name, "-o", out] => build none name out
   | ["-o", out, name] => build none name out
   | ["--target", t, name, "-o", out] => build (some t) name out

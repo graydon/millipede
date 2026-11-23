@@ -1,0 +1,567 @@
+import Millipede.Top.Compile
+import Std.Data.HashMap
+
+/-!
+# Modules compiled one at a time
+
+A program's functions can be grouped into modules, each compiled to its own object from its own
+functions and from the signatures of the functions it calls in other modules. The objects are then
+linked, so a module whose functions and imported signatures are unchanged is relinked and not
+compiled again.
+
+A module numbers its functions by itself. The functions it imports come first, in the order of
+their names, and its own functions follow in an order fixed by its own code, in which every
+function comes after the functions it calls. A call into another module therefore names the
+callee's position among the imports, and the object refers to the callee by the callee's table
+name, which is its symbol. A function's numbers in other modules do not enter a module's compile.
+
+The backend reads of a callee only what its signature `Sig` records. These are the callee's table
+name, the number of words it returns, its frame before and after register allocation, the map
+from its parameters to their locations at its entry, the locations live at its entry, and a bound
+on the instructions that may run from its entry before its own ticks pay for them, which the
+budget check of every caller adds at the call. The bound is recorded rounded up by `slack`, so
+that a small change in the callee's body keeps the recorded value, and the module that defines the
+function checks that its exact value is at most the recorded one. A function's signature depends
+only on its own body and its callees' signatures, so every caller calls the same body with the
+same convention. The module's compile also needs the options of the backend.
+
+`compile` runs the backend on one module. Each pass that the whole-program backend runs on every
+function, it runs on the module's functions. A pass that looks at a callee looks it up in a view,
+which is a Lin program whose first functions are stubs with the frame and returned words of the
+imports' signatures. The checks of the whole-program backend are conjunctions of a check of each
+function, so the module runs the check of each of its own functions, with the callee's facts taken
+from its signature, and refuses when one fails. The module records the signatures of its own
+functions as its exports.
+
+`link` takes the modules' objects in any order. It refuses two modules that export one name, an
+import that no module exports, a signature a module was compiled against that differs from the one
+its module exports, modules that import from one another in a cycle, a number of entry functions
+other than one, and modules compiled for another target or with other options. It orders the
+modules so that each comes after those it imports from, computes the stack bound from the frames
+and calls of every function, which needs no recompiling, links the objects with Millipede's linker
+and writes the executable.
+-/
+
+namespace Millipede.Mod
+
+open Lin (Instr)
+open RegAlloc (LocMap LiveSets)
+
+/-- The backend signature of a function, which is what a caller in another module reads of it.
+`frame0` is its frame before register allocation and `frame` after it, `entry` the locations of
+its parameters at its entry, `live` the locations live at its entry, and `pot` the recorded bound
+on the instructions that run from its entry before its ticks pay for them, rounded up by `slack`,
+or `none` when its entry is never reached. -/
+structure Sig where
+  name : String
+  rets : Nat
+  frame0 : Nat
+  frame : Nat
+  entry : List (Nat × Nat)
+  live : List Nat
+  pot : Option Int
+deriving Repr, DecidableEq, Inhabited
+
+/-- The step of the grid on which `slack` rounds a value of magnitude `a`: 8, or an eighth of a
+power of two near `a`. -/
+def slackStep (a : Nat) : Nat := max 8 (2 ^ (Nat.log2 a - 3))
+
+/-- The value `v` rounded up to the grid of `slackStep`, which is at least `v` and exceeds it by
+less than a step, so a change of `v` that stays below the next grid point keeps the result. -/
+def slack (v : Int) : Int :=
+  let s : Int := slackStep v.natAbs
+  Int.neg ((-v) / s) * s
+
+theorem le_slack (v : Int) : v ≤ slack v := by
+  unfold slack
+  have hs : (0 : Int) < slackStep v.natAbs := by
+    unfold slackStep; have := Nat.le_max_left 8 (2 ^ (Nat.log2 v.natAbs - 3)); omega
+  generalize (slackStep v.natAbs : Int) = s at hs ⊢
+  have h1 := Int.emod_add_ediv_mul (-v) s
+  have h2 := Int.emod_nonneg (-v) (Int.ne_of_gt hs)
+  have h3 := Int.emod_lt_of_pos (-v) hs
+  have h4 : Int.neg (-v / s) * s = -(-v / s * s) := Int.neg_mul _ _
+  rw [h4]
+  omega
+
+/-- What the assumption ledger of a linked program prints: the program's description, its safety
+theorem, its externs, and for each target the source's stack bound and the bounds on the
+instructions of reactor step 0 and of every later step. -/
+structure Info where
+  desc : String
+  safeThm : String
+  externs : List String
+  facts : List (String × Nat × Nat × Nat)
+deriving Repr, Inhabited, DecidableEq
+
+/-- A module of a program as the frontend writes it: the program's and the module's names, its
+functions in table form, the table names of the functions outside the module that they call, in
+the order of their names, and the modules the imports belong to. A call names import `g` by `g`
+and the module's own function `j` by the number of imports plus `j`. The module that holds the
+entry function has `top`, which gives the main statement, its frame and the size of the data
+region, and `info`; the entry function then comes after the module's other functions. -/
+structure Src where
+  prog : String
+  name : String
+  fns : List Flat.Tab.Fn
+  imports : List String
+  deps : List String
+  top : Option (Flat.Tab.Stmt × Nat × Nat)
+  info : Option Info
+deriving Repr, Inhabited, DecidableEq
+
+/-- The symbol of the entry function. -/
+def entrySym : String := "mp_main"
+
+/-- The Lin functions of the module, in order: each function of the table linearized, and the
+entry function last in the module that holds it, as `Lin.linearizeTab` makes them. -/
+def Src.lin (s : Src) : List Lin.Fn :=
+  s.fns.map Lin.linFn ++
+    match s.top with
+    | some (m, fr, _) => [⟨entrySym, fr, Lin.linT m 0 ++ [.jmp m.len], []⟩]
+    | none => []
+
+/-- A compiled module: its object and what the linker and the compiles of other modules read.
+`mem` is the data region's size in the module that holds the entry, `imports` the signatures it
+was compiled against, `exports` those of its own functions, in order, and `calls` the table names
+of the callees of each of its functions. `opts` names the target and the backend options. -/
+structure Out where
+  prog : String
+  name : String
+  opts : String
+  mem : Option Nat
+  imports : List Sig
+  exports : List Sig
+  calls : List (List String)
+  obj : Obj
+  info : Option Info
+deriving Repr, Inhabited
+
+/-! ## Views -/
+
+/-- The stub of signature `s` in a view: a function without code with the frame `fr` and `s.rets`
+returned words. Only the frame and the number of returned words of a callee are read through a
+view. -/
+def stubOf (fr : Nat) (s : Sig) : Lin.Fn := ⟨s.name, fr, [], List.replicate s.rets (.imm 0)⟩
+
+/-- A view of the program for a module with `base` imports: function `g < base` is the stub
+`stub g`, and the module's functions `own` follow. Its entry is its last function, which is
+the program's entry when the module holds it. -/
+def view (base : Nat) (stub : Nat → Lin.Fn) (own : List Lin.Fn) : Lin.Prog :=
+  { funs := (List.range base).map stub ++ own, main := base + own.length - 1, mem := 0 }
+
+/-- The stub of function `g` of a view, from the signatures `sigs`, with the frame `fr`. -/
+def stubAt (sigs : Nat → Option Sig) (fr : Sig → Nat) (g : Nat) : Lin.Fn :=
+  match sigs g with
+  | some s => stubOf (fr s) s
+  | none => ⟨"", 0, [], []⟩
+
+/-! ## The target -/
+
+/-- What a module's compile needs of a target's backend at its register locations: the
+selector and the instruction counts, each from the live sets, with versions that read arrays
+built once for a view, the register classes, the cost model, and the linker settings. -/
+structure Tgt where
+  target : Target
+  arch : Asm.Arch
+  asm : Asm.Assembler arch
+  /-- the preserved and caller-saved register locations -/
+  k : Nat
+  c : Nat
+  cls : RegAlloc.Alloc.Classes
+  cls0 : RegAlloc.Alloc.Classes
+  /-- whether the backend selects at `(k, c)` at all -/
+  guard : Bool
+  /-- the largest frame the module's compile accepts -/
+  maxFrame : Nat
+  selector : Option LiveSets → Sel.Selector arch
+  /-- `selector`, reading a view from the arrays of its tick prefixes, functions, frames and
+  returned words, which the caller builds once -/
+  selFast : Option LiveSets → Array (Array Nat) → Array Lin.Fn → Array Nat → Array Nat →
+    Sel.Selector arch
+  counts : Option LiveSets → Sel.Counts
+  /-- `counts.ins`, reading view `V` from the arrays of its tick prefixes, frames and returned
+  words -/
+  insFast : Option LiveSets → Array (Array Nat) → Array Nat → Array Nat → Lin.Prog → Sel.InsCount
+  κ : CostModel
+  linkCfg : String → Nat → Link.Config
+  /-- a description of the target and options, which `link` compares -/
+  opts : String
+
+/-- The x64 backend's part of a module compile under options `o`. -/
+def x64Tgt (o : Compile.Options) : Tgt :=
+  let k := Compile.x64K o
+  let c := Compile.x64C o
+  { target := x64Linux, arch := X64.arch, asm := X64.asm, k, c,
+    cls := X64.cls k c, cls0 := X64.cls k 0,
+    guard := !(o.sel.memBase && decide (X64.maxK ≤ k)),
+    maxFrame := 2 ^ 24,
+    selector := fun lvo => X64.selector k c o.sel lvo
+    selFast := fun lvo T fs frs rls =>
+      { X64.selector k c o.sel lvo with instr := fun P => X64.selInstrArr k c o.sel lvo T fs frs rls P }
+    counts := fun lvo => X64.counts k c o.sel lvo
+    insFast := fun lvo T frs rls V => X64.instrsArr k c o.sel lvo T frs rls V
+    κ := X64.κ
+    linkCfg := Link.Config.x64Linux
+    opts := s!"x64-linux k={k} c={c} membase={o.memBase} idops={o.idOps} copies={o.copies} jumps={o.jumps} branches={o.branches} regalloc={o.regalloc}" }
+
+/-- The arm64 backend's part of a module compile under options `o`. A module refuses a frame of
+more than 4096 slots, so that no function of the linked program has one and the arm64 return
+sequence is the short one in every module. -/
+def a64Tgt (o : Compile.Options) : Tgt :=
+  let k := Compile.a64K o
+  let c := Compile.a64C o
+  { target := arm64Linux, arch := A64.arch, asm := A64.asm, k, c,
+    cls := RegAlloc.A64Reg.cls k c, cls0 := RegAlloc.A64Reg.cls k 0,
+    guard := true,
+    maxFrame := 4096,
+    selector := fun lvo => RegAlloc.A64Reg.selector k c o.sel lvo
+    selFast := fun lvo T fs frs rls =>
+      { RegAlloc.A64Reg.selector k c o.sel lvo with
+        instr := fun P => RegAlloc.A64Reg.selInstrArr k c o.sel lvo false T fs frs rls P }
+    counts := fun lvo => RegAlloc.A64Reg.counts k c o.sel lvo
+    insFast := fun lvo T frs rls V => RegAlloc.A64Reg.instrsArr k c o.sel lvo false T frs rls V
+    κ := A64.κ
+    linkCfg := Link.Config.a64Linux
+    opts := s!"arm64-linux k={k} c={c} membase={o.memBase} idops={o.idOps} copies={o.copies} jumps={o.jumps} branches={o.branches} regalloc={o.regalloc}" }
+
+/-- The module backend of target `t` under options `o`. -/
+def Tgt.of? (t : Target) (o : Compile.Options) : Option Tgt :=
+  if t.name == x64Linux.name then some (x64Tgt o)
+  else if t.name == arm64Linux.name then some (a64Tgt o)
+  else none
+
+/-! ## The checks of one function
+
+Each check of the whole-program backend is a conjunction over the functions of a check of one
+function. These are those checks, for function `i` of a view. -/
+
+/-- `RegAlloc.wfCheck`'s check of function `i`, whose callees are looked up by `fa`. -/
+def wfFn (fa : Nat → Option Lin.Fn) (i : Nat) (fn : Lin.Fn) : Bool :=
+  RegAlloc.opsBelow fn.ret fn.frame && fn.code.all (RegAlloc.instrWf fa i fn.frame fn.code.length)
+
+/-- `Live.clobOk`'s check of function `i`. -/
+def clobFn (kill : Instr → Nat → Bool) (lv : LiveSets) (rl : Nat → Nat) (P : Lin.Prog) (i : Nat)
+    (fn : Lin.Fn) : Bool :=
+  RegAlloc.all2 (fun pc ins _ =>
+    (RegAlloc.liveAt lv i (pc + 1)).all fun x => !kill ins x || RegAlloc.Live.defsBy rl P ins x)
+    0 fn.code fn.code
+
+/-- The live sets of one function at every position, as `Live.compute` computes them, where
+`entry g` is the live set at the entry of function `g` and `rl g` its number of returned words. -/
+def liveRow (rl : Nat → Nat) (entry : Nat → List Nat) (fn : Lin.Fn) : Array (List Nat) :=
+  let code := fn.code.toArray
+  RegAlloc.Alloc.liveness ((Array.range code.size).map fun pc =>
+    RegAlloc.Alloc.info rl fn entry pc code[pc]!)
+
+/-! ## The passes of one module -/
+
+/-- Allocates the functions `own`, numbered from `base`, with the classes `cl`, as
+`Alloc.allocate` does, where the callees below `base` have the entry maps `imp`. -/
+def allocOwn (rl : Nat → Nat) (cl : RegAlloc.Alloc.Classes) (base : Nat) (imp : Nat → LocMap)
+    (own : List Lin.Fn) : Array RegAlloc.Alloc.FnRes := Id.run do
+  let mut res : Array RegAlloc.Alloc.FnRes := #[]
+  for fn in own do
+    let entryMaps := fun g => if g < base then imp g else
+      ((res[g - base]?).map fun r => r.maps.getD 0 []).getD []
+    let entryLive := fun g => (entryMaps g).map (·.1)
+    let rh := RegAlloc.Alloc.allocFn rl cl false fn entryLive entryMaps
+    let rn := RegAlloc.Alloc.allocFn rl { cl with resReg := fun _ => none, argReg := fun _ => none }
+      false fn entryLive entryMaps
+    let r := if cl.c != 0 && Sel.frameW cl.k cl.c rn.fn.frame < Sel.frameW cl.k cl.c rh.fn.frame
+      then rn else rh
+    res := res.push (if r.fallback && cl.c != 0 then
+      RegAlloc.Alloc.allocFn rl cl true fn entryLive entryMaps else r)
+  return res
+
+/-- The live sets of the functions `own`, numbered from `base`, appended to `acc`, which holds
+the live sets of every function below. -/
+def liveOwn (rl : Nat → Nat) (acc : LiveSets) : List Lin.Fn → LiveSets
+  | [] => acc
+  | fn :: fs => liveOwn rl (acc.push (liveRow rl (fun g => (acc.getD g #[]).getD 0 []) fn)) fs
+
+/-- One sweep of the potential over the module's functions from `base`, until nothing changes, at
+most `fuel` times. -/
+def potIter (ins : Sel.InsCount) (rl : Nat → Nat) (κ : CostModel) (base : Nat) (own : List Lin.Fn) :
+    Nat → Sel.Table → Sel.Table
+  | 0, T => T
+  | fuel + 1, T =>
+    let T' := Sel.sweep ins rl κ base own T
+    if T' == T then T else potIter ins rl κ base own fuel T'
+
+/-- The result of the passes before assembly on one module: the functions after each pass, the
+maps of the allocation, the facts of the branch pass, the live sets and the potentials, all
+indexed by the function's number in the program. -/
+structure Passes where
+  /-- after the identity operations -/
+  f1 : List Lin.Fn
+  /-- after the branch pass -/
+  q : List Lin.Fn
+  /-- after allocation -/
+  p : List Lin.Fn
+  fs : Array (Array (List RegAlloc.Branch.Fact))
+  maps : Array (Array LocMap)
+  lv : LiveSets
+  pot : Sel.Table
+
+/-- Whether option `o` runs the branch pass, which it does only with allocation. -/
+def branchesOn (o : Compile.Options) : Bool := o.branches && o.regalloc
+
+/-- The branch pass on the module's functions, all or none, with the facts of each function: the
+rewritten functions when each passes the checker's check of one function, and otherwise the
+functions unchanged with no facts. -/
+def branchOwn (base : Nat) (own : List Lin.Fn) :
+    List Lin.Fn × Array (Array (List RegAlloc.Branch.Fact)) :=
+  let rs := own.map RegAlloc.Branch.rwFn
+  let fsR := (Array.replicate base #[]) ++ (rs.map (·.2)).toArray
+  let q := rs.map (·.1)
+  if RegAlloc.all2 (fun j fn fn' => RegAlloc.Branch.fnOk fsR (base + j) fn fn') 0 own q then (q, fsR)
+  else (own, Array.replicate (base + own.length) #[])
+
+/-- The live sets of the view `V'` and its own functions `p`, from `base`: the imports' entries
+from their signatures, and the module's computed. -/
+def liveOf (sigs : Nat → Option Sig) (base : Nat) (rl : Nat → Nat) (p : List Lin.Fn) : LiveSets :=
+  liveOwn rl ((Array.range base).map fun g => match sigs g with
+    | some s => #[s.live]
+    | none => #[]) p
+
+/-- The maps of an allocation of the module's functions `rs`, from `base`, with the imports' entry
+maps from their signatures. -/
+def mapsOf (sigs : Nat → Option Sig) (base : Nat) (rs : Array RegAlloc.Alloc.FnRes) :
+    Array (Array LocMap) :=
+  ((Array.range base).map fun g => match sigs g with
+    | some s => #[s.entry]
+    | none => #[]) ++ rs.map (·.maps)
+
+/-- The checks of the allocation of the module's functions from `q` to `p` with maps `maps`: the
+check of each function, the frame check, the live sets' check against the module's own code, the
+well-formedness of the allocated functions, the clobber check and the frame limit. -/
+def allocOk (T : Tgt) (sigs : Nat → Option Sig) (base : Nat) (q p : List Lin.Fn)
+    (maps : Array (Array LocMap)) (lv : LiveSets) : Bool :=
+  let V := view base (stubAt sigs (·.frame0)) q
+  let V' := view base (stubAt sigs (·.frame)) p
+  let rl := Lin.natAt V.retLens
+  let rl' := Lin.natAt V'.retLens
+  let arr := V'.funs.toArray
+  let fa := fun g => arr[g]?
+  let lmaps := RegAlloc.idMaps lv
+  RegAlloc.all2 (fun j fn fn' => RegAlloc.fnOk rl maps (base + j) fn fn' &&
+      decide (Sel.frameW T.k T.c fn'.frame ≤ fn.frame) &&
+      RegAlloc.fnOk rl' lmaps (base + j) fn' fn' &&
+      wfFn fa (base + j) fn' &&
+      (T.c == 0 || clobFn T.cls.across lv rl' V' (base + j) fn') &&
+      decide (fn'.frame ≤ T.maxFrame)) 0 q p
+
+/-- The passes of the backend on one module, up to the budget's potentials, with the module's
+functions `own` before any pass. Allocation is tried with the classes `T.cls` and then `T.cls0`,
+and the module is refused when the checks fail for both. -/
+def passes (T : Tgt) (o : Compile.Options) (sigs : Nat → Option Sig) (base : Nat)
+    (own : List Lin.Fn) : Except String Passes := do
+  let f1 := if o.idOps then own.map RegAlloc.idOpsFn else own
+  let (q, fs) := if branchesOn o then branchOwn base f1
+    else (f1, Array.replicate (base + f1.length) #[])
+  let V := view base (stubAt sigs (·.frame0)) q
+  let rl := Lin.natAt V.retLens
+  let arr := V.funs.toArray
+  let fa := fun g => arr[g]?
+  unless RegAlloc.all2 (fun j fn fn' => (!branchesOn o || RegAlloc.Branch.fnOk fs (base + j) fn fn') &&
+      wfFn fa (base + j) fn') 0 f1 q do
+    throw s!"module: the branch pass or the well-formedness check refuses a function"
+  let imp := fun g => match sigs g with | some s => s.entry | none => []
+  let attempt := fun (cl : RegAlloc.Alloc.Classes) =>
+    let rs := if o.regalloc then allocOwn rl { cl with callerFirst := o.callerFirst, copies := o.copies } base imp q
+      else (q.map fun fn => ⟨fn, #[], 0, 0, true⟩ : List RegAlloc.Alloc.FnRes).toArray
+    let p := rs.toList.map (·.fn)
+    let V' := view base (stubAt sigs (·.frame)) p
+    let lv := liveOf sigs base (Lin.natAt V'.retLens) p
+    let maps := if o.regalloc then mapsOf sigs base rs else RegAlloc.idMaps lv
+    (p, maps, lv, allocOk T sigs base q p maps lv)
+  let (p, maps, lv, ok) := attempt T.cls
+  let (p, maps, lv) ← if ok then pure (p, maps, lv) else
+    let (p, maps, lv, ok) := attempt T.cls0
+    if ok then pure (p, maps, lv)
+    else throw s!"module: the allocation of a function fails its check"
+  let V' := view base (stubAt sigs (·.frame)) p
+  let rl' := Lin.natAt V'.retLens
+  let tk := Sel.ticksOf V'
+  let frs := V'.frames
+  let rls := V'.retLens
+  let C := T.insFast (some lv) tk frs rls V'
+  let T0 : Sel.Table := ((Array.range base).map fun g => match sigs g with
+      | some s => #[s.pot]
+      | none => #[]) ++ (p.map fun fn => Array.replicate fn.code.length none).toArray
+  let pot := potIter C rl' T.κ base p (p.length + 64) T0
+  pure { f1, q, p, fs, maps, lv, pot }
+
+/-- The signatures that the module `s` imports, looked up by name in `sigs`, or the refusal
+naming one that is missing. -/
+def importSigs (s : Src) (sigs : String → Option Sig) : Except String (List Sig) :=
+  s.imports.mapM fun n => match sigs n with
+    | some sg => if sg.name == n then pure sg
+      else throw s!"module {s.name}: the signature of {n} does not match"
+    | none => throw s!"module {s.name}: no signature for {n}"
+
+/-! ## Names in objects
+
+Selection names function number `i` of a view by `Sel.fnSym i` and the constant buffer of the
+extern call at position `pc` by `Sel.dataSym i pc`. A module's object names every function by its
+table name instead and every buffer by the module's name with its function's own number, so the
+names of an object depend only on the module. -/
+
+/-- The object `o` with every symbol and every relocation's symbol renamed by `f`. -/
+def _root_.Millipede.Obj.rename (f : String → String) (o : Obj) : Obj :=
+  { o with symbols := o.symbols.map fun s => { s with name := f s.name },
+           relocs := o.relocs.map fun r => { r with sym := f r.sym } }
+
+/-- Renaming the names of `o` by `f` and then by `g` gives them back. -/
+def renameOk (f g : String → String) (o : Obj) : Bool :=
+  o.symbols.all (fun s => g (f s.name) == s.name) && o.relocs.all (fun r => g (f r.sym) == r.sym)
+
+theorem rename_rename {f g : String → String} {o : Obj} (h : renameOk f g o = true) :
+    (o.rename f).rename g = o := by
+  obtain ⟨sec, syms, rels⟩ := o
+  simp only [renameOk, Bool.and_eq_true, List.all_eq_true, beq_iff_eq] at h
+  simp only [Obj.rename, List.map_map, Obj.mk.injEq, true_and]
+  constructor
+  · conv => rhs; rw [← List.map_id syms]
+    exact List.map_congr_left fun s hs => by simp [h.1 s hs]
+  · conv => rhs; rw [← List.map_id rels]
+    exact List.map_congr_left fun r hr => by simp [h.2 r hr]
+
+/-- The renaming by the map `m`, which keeps a name it does not map. -/
+def byMap (m : Std.HashMap String String) (n : String) : String := m.getD n n
+
+/-- The map from the names that selection gives to the names of the object: function `g` of the
+view to `names[g]`, and the buffer `Sel.dataSym (base + j) pc` to `mod$d<j>_<pc>`. -/
+def fwdMap (mod : String) (base : Nat) (names : Array String) (data : List String) :
+    Std.HashMap String String :=
+  let m := (names.toList.zipIdx).foldl (fun m (n, g) => m.insert (Sel.fnSym g) n) {}
+  data.foldl (fun m d => match (d.drop 4).toString.splitOn "_" with
+    | [i, pc] => m.insert d s!"{mod}$d{i.toNat! - base}_{pc}"
+    | _ => m) m
+
+/-- The inverse of `m` on its values. -/
+def invMap (m : Std.HashMap String String) : Std.HashMap String String :=
+  m.fold (fun r k v => r.insert v k) {}
+
+/-- The callees of a function. -/
+def callees (fn : Lin.Fn) : List Nat :=
+  fn.code.filterMap fun | .call g _ _ => some g | _ => none
+
+/-- The map of a list of pairs, in which a later pair wins. -/
+def mapOfList {β : Type} (l : List (String × β)) : Std.HashMap String β :=
+  l.foldl (fun m (k, v) => m.insert k v) {}
+
+/-- Compiles module `s` for the target `T` under options `o`, with the signatures `sigs` of the
+functions it imports. It runs the backend's passes on the module's functions, selects and
+assembles them into one object that exports every function of the module, checks the budget of
+each function against the recorded bounds of its callees, and records the exports. -/
+def compile (T : Tgt) (o : Compile.Options) (s : Src) (sigs : String → Option Sig) :
+    Except String Out := do
+  unless T.guard do throw "module: the backend does not select at these register locations"
+  let imps ← importSigs s sigs
+  let own := s.lin
+  if own.isEmpty then throw s!"module {s.name}: no functions"
+  let base := imps.length
+  -- only the signatures of the imports are read, by their number in the view
+  let impA := imps.toArray
+  let sigs := fun g => impA[g]?
+  let ps ← passes T o sigs base own
+  let V' := view base (stubAt sigs (·.frame)) ps.p
+  let lvo := some ps.lv
+  let tk := Sel.ticksOf V'
+  let fsA := V'.funs.toArray
+  let frs := V'.frames
+  let rls := V'.retLens
+  let D := T.selFast lvo tk fsA frs rls
+  -- selection
+  let sel ← (ps.p.zipIdx base).mapM fun (fn, i) => Sel.selFn D V' i fn
+  -- the budget
+  let C := T.insFast lvo tk frs rls V'
+  let rl' := Lin.natAt V'.retLens
+  let N := ps.pot.get
+  unless Sel.funsOk C rl' T.κ N base ps.p do
+    throw s!"module {s.name}: the selected code needs more instructions per reactor step than the cost model charges"
+  if s.top.isSome then
+    unless (match N V'.main 0 with
+        | some v => decide (((T.counts lvo).entry V' : Int) + v ≤ 0)
+        | none => false) do
+      throw s!"module {s.name}: the entry's code exceeds the cost model"
+  let exps := (ps.q.zip ps.p).zipIdx base |>.map fun ((fq, fp), i) =>
+    { name := fp.name, rets := fp.ret.length, frame0 := fq.frame, frame := fp.frame,
+      entry := RegAlloc.mapOf ps.maps i 0, live := RegAlloc.liveAt ps.lv i 0,
+      pot := (N i 0).map slack : Sig }
+  let part : Asm.Prog T.arch :=
+    { funs := sel.map (·.1), data := sel.flatMap (·.2), main := 0,
+      bss := match s.top with | some (_, _, M) => [(Sel.memSym, M)] | none => [] }
+  let ex := sel.map (·.1.name) ++ if s.top.isSome then [Sel.memSym] else []
+  let obj ← Asm.assembleObj T.asm ex part
+  let names := (imps.map (·.name) ++ exps.map (·.name)).toArray
+  let fm := fwdMap s.name base names (part.data.map (·.1))
+  let fwd := byMap fm
+  let back := byMap (invMap fm)
+  unless renameOk fwd back obj do
+    throw s!"module {s.name}: two functions or buffers would get one name"
+  let nameAt := fun g => names[g]?.getD ""
+  pure { prog := s.prog, name := s.name, opts := T.opts,
+         mem := s.top.map fun (_, _, M) => M,
+         imports := imps, exports := exps, calls := ps.p.map fun fn => (callees fn).map nameAt,
+         obj := obj.rename fwd, info := s.info }
+
+/-! ## Linking -/
+
+/-- The stack bound of the linked program in bytes under the frame model `φ`: the needs of the
+functions whose frames and callees `fc` gives, at the entry `main`. -/
+def stackOf (φ : FrameModel) (fc : List (Nat × List Nat)) (main : Nat) : Nat :=
+  (Lin.needs φ (fc.map fun (fr, cs) => (⟨"", fr, cs.map (.call · [] 0), []⟩ : Lin.Fn))).getD main 0
+
+/-- The modules of `ms` in an order in which each comes after the modules it imports from, where
+`owner n` is the module that exports the name `n`, or `none` when they import from one another in
+a cycle. -/
+def orderMods (ms : Array Out) (owner : String → Option Nat) : Option (List Nat) :=
+  let deps := ms.map fun m => (m.imports.filterMap fun s => owner s.name).eraseDups
+  go ms.size (List.range ms.size) [] deps
+where
+  go : Nat → List Nat → List Nat → Array (List Nat) → Option (List Nat)
+    | _, [], acc, _ => some acc.reverse
+    | 0, _, _, _ => none
+    | fuel + 1, rest, acc, deps =>
+      match rest.find? fun i => (deps[i]?.getD []).all (acc.contains ·) with
+      | some i => go fuel (rest.erase i) (i :: acc) deps
+      | none => none
+
+/-- Links the compiled modules `ms` for target `T`, as the module documentation describes, and
+returns the image. -/
+def linkImage (T : Tgt) (ms : List Out) : Except String Image := do
+  let msA := ms.toArray
+  let some first := ms.head? | throw "link: no modules"
+  unless (ms.all fun m => m.opts == T.opts && m.prog == first.prog && m.exports.length == m.calls.length) do
+    throw "link: modules of different programs, or compiled with other options"
+  unless (ms.filter (·.mem.isSome)).length == 1 do
+    throw "link: not exactly one module holds the entry function"
+  let expList := (ms.zipIdx).flatMap fun (m, i) => m.exports.map fun s => (s.name, (i, s))
+  let exps := mapOfList expList
+  unless exps.size == expList.length do throw "link: two modules export one name"
+  for m in ms do
+    for s in m.imports do
+      match exps[s.name]? with
+      | none => throw s!"link: no module exports {s.name}, which {m.name} imports"
+      | some (_, s') => unless s' == s do
+        throw s!"link: {m.name} was compiled against a signature of {s.name} that its module no longer exports"
+  let some ord := orderMods msA fun n => (exps[n]?).map (·.1)
+    | throw "link: the modules import from one another in a cycle"
+  let oms := ord.map fun i => msA[i]!
+  -- the functions in the order of the modules, and their numbers in the linked program
+  let fns := oms.flatMap fun m => m.exports.zip m.calls
+  let idx := mapOfList ((fns.map (·.1.name)).zipIdx)
+  let fc := fns.map fun (s, cs) => (s.frame, cs.map fun n => idx.getD n 0)
+  let some main := idx[entrySym]? | throw "link: no entry function"
+  let stack := stackOf (T.target.φ.words T.k T.c) fc main
+  Link.link (T.linkCfg entrySym stack) (oms.map (·.obj))
+
+/-- Links the compiled modules and writes the executable file. -/
+def link (T : Tgt) (ms : List Out) : Except String (List UInt8) := do
+  let img ← linkImage T ms
+  T.target.fmt.write img
+
+end Millipede.Mod

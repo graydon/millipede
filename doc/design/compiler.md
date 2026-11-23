@@ -83,6 +83,15 @@ locations, watermark, frame and return operands of the site, and lowers the body
 key. The result is the table that `hoist` makes, so a callee reached along many call paths is
 lowered once.
 
+A program can also be compiled module by module. Each Lean module that declares functions of the
+program becomes a module unit, and its backend compile reads only the signatures of the functions
+it calls in other modules. A signature holds the number of words returned, the frames before and
+after register allocation, the parameters' locations, the locations live at entry, and a bound on
+the instructions that run from the entry, which is recorded rounded up so that a small change of
+the callee keeps it. A module numbers its own functions and names other modules' functions by
+symbol, so its object depends only on its own functions and the signatures it imports, and the
+linker checks that every module was compiled against the signatures the others export.
+
 Register allocation rewrites a Lin program into another Lin program in which each frame slot is
 replaced by a location. The first `k` locations of each frame are machine registers and the rest
 are frame slots. An allocator proposes the rewrite, and a checker validates it one instruction at
