@@ -26,9 +26,6 @@ The Core passes and register allocation, with six preserved register locations o
 on x64 and caller-saved ones for values live across no call, are built, and their gains are
 recorded in [measurements.md](measurements.md). The following remain:
 
-- fusing a comparison with the branch that uses it, together with threading a jump through the
-  test where two branches join, which is where loop conditions spend their instructions;
-- using a constant as an operand directly and dropping a definition that is then dead;
 - keeping slice headers, byte temporaries and the binders of borrows out of memory;
 - on arm64, an access to a field without a separate addition of its offset;
 - bit-field instructions for fields smaller than a word;

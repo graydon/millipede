@@ -14,13 +14,12 @@ The fixups and the instructions that carry them are the following:
 | fixup | instructions |
 |---|---|
 | `branch26` | `b`, `bl` |
-| `cond19` | `cbz`, `cbnz` |
+| `cond19` | `cbz`, `cbnz`, `b.cond` |
 | `adr21` | `adr` |
 | `page21` | `adrp` |
 | `lo12 0` | the 64-bit, unshifted `add xd, xn, #imm` |
 
-Selection uses neither `b.cond` nor the scaled `lo12` forms of loads and stores, so they are not
-fixable. The word assembler refuses a `page21` or `lo12` fixup to a local label, and selection
+Selection does not use the scaled `lo12` forms of loads and stores, so they are not fixable. The word assembler refuses a `page21` or `lo12` fixup to a local label, and selection
 uses those fixups only for symbols. From `W_laws`, the proof that `W` is lawful, come the
 symbolic layer `arch` and the assembler `asm` with its laws.
 
@@ -38,6 +37,7 @@ namespace Millipede.A64
 def fixable : Fixup → Instr → Bool
   | .branch26, .b _ imm => imm == 0
   | .cond19, .cbz _ _ _ imm => imm == 0
+  | .cond19, .bcond _ imm => imm == 0
   | .adr21, .adr false _ imm => imm == 0
   | .page21, .adr true _ imm => imm == 0
   | .lo12 0, .addImm true false false _ _ imm false => imm == 0
@@ -84,6 +84,25 @@ theorem enc_cbz (sf nz : Bool) (t : Reg) (imm : BitVec 19) :
 theorem enc_cbz0 (sf nz : Bool) (t : Reg) : (encode (.cbz sf nz t 0)).toNat / 2 ^ 5 % 2 ^ 19 = 0 := by
   have h : (encode (.cbz sf nz t 0) >>> 5) &&& 0x7FFFF#32 = 0 := by
     cases sf <;> cases nz <;> simp [encode, fld, bit] <;> bv_decide
+  have := congrArg BitVec.toNat h
+  rw [BitVec.toNat_and, BitVec.toNat_ushiftRight] at this
+  have e : (0x7FFFF#32).toNat = 2 ^ 19 - 1 := rfl
+  rw [e, Nat.and_two_pow_sub_one_eq_mod, Nat.shiftRight_eq_div_pow] at this
+  simpa using this
+
+theorem enc_bcond (c : Cond) (imm : BitVec 19) :
+    (encode (.bcond c imm)).toNat = (encode (.bcond c 0)).toNat + imm.toNat * 2 ^ 5 := by
+  have : encode (.bcond c imm) = encode (.bcond c 0) + (imm.setWidth 32 <<< 5) := by
+    cases c <;> simp [encode, fld, Cond.bits] <;> bv_decide
+  have hz : encode (.bcond c 0) &&& (imm.setWidth 32 <<< 5) = 0#32 := by
+    cases c <;> simp [encode, fld, Cond.bits] <;> bv_decide
+  rw [this, BitVec.toNat_add_of_and_eq_zero hz, BitVec.toNat_shiftLeft]
+  have := imm.isLt
+  simp [Nat.shiftLeft_eq]; omega
+
+theorem enc_bcond0 (c : Cond) : (encode (.bcond c 0)).toNat / 2 ^ 5 % 2 ^ 19 = 0 := by
+  have h : (encode (.bcond c 0) >>> 5) &&& 0x7FFFF#32 = 0 := by
+    cases c <;> simp [encode, fld, Cond.bits] <;> bv_decide
   have := congrArg BitVec.toNat h
   rw [BitVec.toNat_and, BitVec.toNat_ushiftRight] at this
   have e : (0x7FFFF#32).toNat = 2 ^ 19 - 1 := rfl
@@ -155,6 +174,11 @@ theorem insert_cbz (sf nz : Bool) (t : Reg) (v : Nat) :
       (encode (.cbz sf nz t (BitVec.ofNat 19 v))).toNat := by
   rw [Fixup.insert, setBits_zero (enc_cbz0 sf nz t), enc_cbz sf nz t (BitVec.ofNat 19 v)]; simp
 
+theorem insert_bcond (c : Cond) (v : Nat) :
+    Fixup.insert .cond19 (encode (.bcond c 0)).toNat v =
+      (encode (.bcond c (BitVec.ofNat 19 v))).toNat := by
+  rw [Fixup.insert, setBits_zero (enc_bcond0 c), enc_bcond c (BitVec.ofNat 19 v)]; simp
+
 /-- Inserting `v` into the split field of `adr` or `adrp` gives the instruction with that field,
 and `adr21` and `page21` insert alike. -/
 theorem insert_adr21 (page : Bool) (d : Reg) (v : Nat) :
@@ -196,6 +220,8 @@ theorem fix_insert {k : Fixup} {i : Instr} (h : fixable k i = true) (v : Nat) :
     exact ⟨_, rfl, insert_b link v⟩
   · rename_i sf nz t imm; simp only [beq_iff_eq] at h; subst h
     exact ⟨_, rfl, insert_cbz sf nz t v⟩
+  · rename_i c imm; simp only [beq_iff_eq] at h; subst h
+    exact ⟨_, rfl, insert_bcond c v⟩
   · rename_i d imm; simp only [beq_iff_eq] at h; subst h
     exact ⟨_, rfl, insert_adr d v⟩
   · rename_i d imm; simp only [beq_iff_eq] at h; subst h
@@ -361,6 +387,15 @@ theorem resolve_cbz {sf nz : Bool} {x : Reg} {i' : Instr} {ρ : Asm.Ref → Opti
     ∃ t imm, ρ r = some t ∧ i' = .cbz sf nz x imm ∧ a + (sext imm <<< 2) = t := by
   obtain ⟨t, v, ht, hv, -, hd⟩ := resolve_fix h
   rw [insert_cbz, ofWord_encode rfl] at hd
+  cases hd
+  exact ⟨t, _, ht, rfl, words_reach (by omega) hv rfl⟩
+
+/-- A resolved `b.cond` to `r` branches to `r`'s address. -/
+theorem resolve_bcond {c : Cond} {i' : Instr} {ρ : Asm.Ref → Option UInt64}
+    {a : UInt64} {r : Asm.Ref} (h : Asm.WSI.resolve W ρ a (.fix .cond19 (.bcond c 0) r) = some i') :
+    ∃ t imm, ρ r = some t ∧ i' = .bcond c imm ∧ a + (sext imm <<< 2) = t := by
+  obtain ⟨t, v, ht, hv, -, hd⟩ := resolve_fix h
+  rw [insert_bcond, ofWord_encode rfl] at hd
   cases hd
   exact ⟨t, _, ht, rfl, words_reach (by omega) hv rfl⟩
 

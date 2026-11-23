@@ -140,6 +140,13 @@ def smallBytes : Except String (List UInt8) := do
 #guard (assemble A64.asm { small with
     funs := [{ name := "_start", entry := [], blocks := [[.fix .cond19 (.cbz true false 0 0) (.label 2)],
       List.replicate (2 ^ 18 - 2) (.op (.ret 30))] }] }).toBool == true
+-- the same for a `b.cond`, which carries the same 19-bit field
+#guard (assemble A64.asm { small with
+    funs := [{ name := "_start", entry := [], blocks := [[.fix .cond19 (.bcond .cs 0) (.label 2)],
+      List.replicate (2 ^ 18) (.op (.ret 30))] }] }).toBool == false
+#guard (assemble A64.asm { small with
+    funs := [{ name := "_start", entry := [], blocks := [[.fix .cond19 (.bcond .cs 0) (.label 2)],
+      List.replicate (2 ^ 18 - 2) (.op (.ret 30))] }] }).toBool == true
 -- an `ldr :lo12:` cannot carry a fixup on arm64, since selection uses `add :lo12:`, and neither
 -- can a template whose field is not zero
 #guard (assemble A64.asm { small with

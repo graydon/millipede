@@ -36,6 +36,7 @@ def instrs (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : Li
     (ldTo k c .rdi a ++ rdPre (x - c) ++ [Instr.syscall] ++ rdFix (x - c) ++ stTo k c x .rcx).length
   | .jmp l => if mb.jumps && Sel.jumpSilent fn.code pc l then 0 else 1
   | .jz o l => if mb.jumps && Sel.jumpSilent fn.code pc l then 0 else (src k c .rax o).1.length + 2
+  | .jcmp cs l => if mb.jumps && Sel.jumpSilent fn.code pc l then 0 else ((jcmpIs k c l cs).getD []).length
   | ins => match selInstr k c mb none P 0 0 fn ins with
     | .ok (b, _) => b.length
     | .error _ => 0

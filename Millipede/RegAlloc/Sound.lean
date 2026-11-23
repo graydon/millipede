@@ -171,6 +171,29 @@ theorem defOk_agree {M M₁ : LocMap} {f g : Frame} {x x' : Nat} {keep : Nat →
       · rw [h2, Frame.set_same, ← hk _ h3, h2]; exact hA p this.1 ▸ (by rw [h2])
     · rw [Frame.set_ne _ _ h2]; exact hA p this.1
 
+theorem nopOk_agree {M M₁ : LocMap} {f g : Frame} {x : Nat} (v : UInt64) (hA : Agree M f g)
+    (h : nopOk M M₁ x = true) : Agree M₁ (f.set x v) g := by
+  simp only [nopOk, List.all_eq_true, Bool.and_eq_true, bne_iff_ne, ne_eq, decide_eq_true_eq] at h
+  intro p hp
+  rw [Frame.set_ne _ _ (h p hp).1]; exact hA p (h p hp).2
+
+/-- A move of a location to itself leaves the frame unchanged. -/
+theorem _root_.Millipede.Flat.Frame.set_self (g : Frame) (x : Nat) : g.set x (g x) = g := by
+  funext y; by_cases h : y = x
+  · subst h; simp
+  · rw [Frame.set_ne _ _ h]
+
+theorem cmpsOk_holds {M : LocMap} {f g : Frame} (hA : Agree M f g) :
+    ∀ {cs cs' : List Lin.Cmp}, cmpsOk M cs cs' = true →
+      cs'.all (Lin.Cmp.holds g) = cs.all (Lin.Cmp.holds f)
+  | [], [], _ => rfl
+  | c :: cs, c' :: cs', h => by
+    simp only [cmpsOk, Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨⟨⟨ho, ha⟩, hb⟩, hr⟩ := h
+    simp [Lin.Cmp.holds, opOk_eval hA ha, opOk_eval hA hb, ho, cmpsOk_holds hA hr]
+  | [], _ :: _, h => by simp [cmpsOk] at h
+  | _ :: _, [], h => by simp [cmpsOk] at h
+
 theorem resOk_agree {M M₁ : LocMap} {f g : Frame} {d d' n : Nat} (hA : Agree M f g)
     (h : resOk M M₁ d d' n = true) (vs : List UInt64) (hl : vs.length = n) :
     Agree M₁ (f.writes d vs) (g.writes d' vs) := by
@@ -333,9 +356,19 @@ theorem step_sim (hc : Checked P P' maps) {κ : CostModel} {ω : Oracle} {s t s'
   case mov.mov x a x' a' =>
     subst hex
     refine ⟨_, rfl, rfl, rfl, rfl, rfl, rfl, ?_, hS⟩
-    simp only [opOk_eval hA hins.1]
-    exact defOk_agree hA hins.2 fun l hl => by
-      simp only [beq_iff_eq] at hl; rw [← opOk_eval hA hins.1, hl]; rfl
+    simp only [Bool.or_eq_true, Bool.and_eq_true] at hins
+    rcases hins with hins | ⟨ha, hn⟩
+    · simp only [opOk_eval hA hins.1]
+      exact defOk_agree hA hins.2 fun l hl => by
+        simp only [beq_iff_eq] at hl; rw [← opOk_eval hA hins.1, hl]; rfl
+    · simp only [beq_iff_eq] at ha; subst ha
+      simp only [Operand.eval, Frame.set_self]; exact nopOk_agree _ hA hn
+  case bin.mov op x a b x' a' =>
+    subst hex
+    obtain ⟨ha, hn⟩ := hins
+    subst ha
+    refine ⟨_, rfl, rfl, rfl, rfl, rfl, rfl, ?_, hS⟩
+    simp only [Operand.eval, Frame.set_self]; exact nopOk_agree _ hA hn
   case bin.bin op x a b op' x' a' b' =>
     subst hex
     refine ⟨_, rfl, rfl, rfl, rfl, rfl, rfl, ?_, hS⟩
@@ -363,6 +396,14 @@ theorem step_sim (hc : Checked P P' maps) {κ : CostModel} {ω : Oracle} {s t s'
     split
     · exact sub_agree hA h1
     · exact sub_agree hA h2
+  case jcmp.jcmp cs l cs' l' =>
+    subst hex
+    obtain ⟨⟨⟨hl, hcc⟩, h1⟩, h2⟩ := hins
+    subst hl
+    refine ⟨_, rfl, rfl, by simp only [cmpsOk_holds hA hcc], rfl, rfl, rfl, ?_, hS⟩
+    split
+    · exact sub_agree hA h2
+    · exact sub_agree hA h1
   case call.call g args d g' args' d' =>
     subst hex
     obtain ⟨⟨hg, ha⟩, hr⟩ := hins
@@ -474,6 +515,7 @@ theorem instrWf_sound {Q : Prog} {i fr len : Nat} {ins : Instr} (h : instrWf Q i
   case store => exact opsBelow_sound h
   case jmp => exact h
   case jz => exact ⟨opsBelow_sound h.1, h.2⟩
+  case jcmp => exact ⟨opsBelow_sound h.1, h.2⟩
   case call g args d =>
     obtain ⟨⟨hg, ha⟩, hr⟩ := h
     refine ⟨hg, opsBelow_sound ha, ?_⟩
@@ -526,15 +568,15 @@ theorem rel_boundary (hc : Checked P P' maps) {s t : Lin.State} (hR : Rel P maps
 /-- An allocation that the checker accepts is a lock-step refinement of the source, whose stack
 bound in the words of `(k, c)` is no larger when the frame check at `(k, c)` accepts it. -/
 def lockOfCheck {k c : Nat} (h : check P P' maps = true) (hF : frameOk k c P P' = true) :
-    Lock P P' k c where
-  R := Rel P maps
-  init := rel_init (checked_of h)
-  step hR hs := step_sim (checked_of h) hR hs
-  world h := h.world
-  clock h := h.clock
-  boundary hR hs hb := rel_boundary (checked_of h) hR hs hb
-  stackBytes := check_stackBytes h hF
-  wf _ := check_wf h
+    Lock P P' k c := LockStep.lock
+  { R := Rel P maps
+    init := rel_init (checked_of h)
+    step := fun hR hs => step_sim (checked_of h) hR hs
+    world := fun h => h.world
+    clock := fun h => h.clock
+    boundary := fun hR hs hb => rel_boundary (checked_of h) hR hs hb
+    stackBytes := check_stackBytes h hF
+    wf := fun _ => check_wf h }
 
 /-- The allocation pass is a lock-step refinement, whose stack bound is no larger in the frame
 words of its classes. Its result is the checked allocation, or the source itself when the checker

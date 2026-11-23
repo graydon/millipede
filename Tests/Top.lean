@@ -104,14 +104,14 @@ def κ0 : CostModel := ⟨0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0⟩
 #guard (runCompiled ω0 Examples.sum 20000).map (·.1) = some [⟨"exit", [45], [], 0, []⟩]
 #guard (runCompiled ωc Examples.ticks 20000).map (fun r => r.1.length) = some 5
 -- The instruction count at each event of `ticks`, which writes once per step and then exits.
-#guard (runCompiled ωc Examples.ticks 20000).map (fun r => r.2.2.2.2) = some [12, 37, 62, 87, 100]
+#guard (runCompiled ωc Examples.ticks 20000).map (fun r => r.2.2.2.2) = some [12, 32, 52, 72, 81]
 
 #guard (runCompiledOn arm64Linux ω0 Examples.exit42 1000).map (·.1) = some [⟨"exit", [42], [], 0, []⟩]
 #guard (runCompiledOn arm64Linux ω0 Examples.sum 20000).map (·.1) = some [⟨"exit", [45], [], 0, []⟩]
 #guard (runCompiledOn arm64Linux ωc Examples.ticks 20000).map (fun r => r.1.length) = some 5
 
 -- A partial run sees a prefix of the source trace.
-#guard (runCompiled ωc Examples.ticks 33).map (·.1) = some (Examples.ticks.events ωc 1)
+#guard (runCompiled ωc Examples.ticks 28).map (·.1) = some (Examples.ticks.events ωc 1)
 
 /-! ## Refusals -/
 

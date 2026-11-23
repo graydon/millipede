@@ -123,6 +123,7 @@ structure Cases (D : Selector A) : Prop where
   store : StepOkAt abi C P AP σ lo N F cnt fun i => ∃ w a off b, i = .store w a off b
   jmp : StepOkAt abi C P AP σ lo N F cnt fun i => ∃ l, i = .jmp l
   jz : StepOkAt abi C P AP σ lo N F cnt fun i => ∃ o l, i = .jz o l
+  jcmp : StepOkAt abi C P AP σ lo N F cnt fun i => ∃ cs l, i = .jcmp cs l
   call : StepOkAt abi C P AP σ lo N F cnt fun i => ∃ g args d, i = .call g args d
   ret : StepOkAt abi C P AP σ lo N F cnt fun i => i = .ret
   exit : StepOkAt abi C P AP σ lo N F cnt fun i => ∃ x o, i = .ext "exit" true x [.word o]
@@ -236,6 +237,7 @@ theorem Cases.step {asm : Asm.Assembler A} (hl : asm.Laws) {D : Selector A}
   | store w o off o' => exact mono h.store ⟨w, o, off, o', rfl⟩
   | jmp l => exact mono h.jmp ⟨l, rfl⟩
   | jz o l => exact mono h.jz ⟨o, l, rfl⟩
+  | jcmp cs l => exact mono h.jcmp ⟨cs, l, rfl⟩
   | call g args d => exact mono h.call ⟨g, args, d, rfl⟩
   | ret => exact mono h.ret rfl
   | ext sym nr x args =>
@@ -272,10 +274,10 @@ theorem silentHead_of {code : List Lin.Instr} {q : Nat} {ins : Lin.Instr} (hc : 
 
 /-- A silent jump at `q` is silent in the sense of `jumpSilent`. -/
 theorem jumpSilent_of {code : List Lin.Instr} {q l : Nat} {ins : Lin.Instr} (hc : code[q]? = some ins)
-    (h : silentAt code q = true) (hj : ins = .jmp l ∨ ∃ o, ins = .jz o l) :
+    (h : silentAt code q = true) (hj : IsJump ins l) :
     jumpSilent code q l = true := by
   have := silentHead_of hc h
-  rcases hj with rfl | ⟨o, rfl⟩ <;> simpa [silentHead, jumpSilent] using this
+  rcases hj with rfl | ⟨o, rfl⟩ | ⟨cs, rfl⟩ <;> simpa [silentHead, jumpSilent] using this
 
 /-- When every silent instruction has an empty block, the label of a position inside the run of
 silent instructions from `p` is the label of `p`. -/
@@ -306,7 +308,7 @@ theorem silent_jump {asm : Asm.Assembler A} (hl : asm.Laws) {D : Selector A}
     {ω : Oracle} {κ : CostModel} {s s' : Lin.State} {m : MState A.isa.Regs} {c : Nat}
     {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64} {j : Nat} {ins : Lin.Instr} {l : Nat}
     (hM : MatchAt C P AP σ lo N s m fn f a j) (hi : fn.code[s.pc]? = some ins)
-    (hj : ins = .jmp l ∨ ∃ o, ins = .jz o l) (hsl : jumpSilent fn.code s.pc l = true)
+    (hj : IsJump ins l) (hsl : jumpSilent fn.code s.pc l = true)
     (hs : Lin.step κ P ω s = some s') :
     (M abi).run ω (m, c) 0 = some (m, c + 0) ∧
       (∃ s'', F.R s' s'' ∧ ∃ fn f a j, MatchAt C P AP σ lo N s'' m fn f a j) ∧
@@ -314,9 +316,11 @@ theorem silent_jump {asm : Asm.Assembler A} (hl : asm.Laws) {D : Selector A}
   obtain ⟨rfl, -⟩ := step_getD hM hi hs
   obtain ⟨t, ht, hte⟩ : ∃ t, (t = l ∨ t = s.pc + 1) ∧
       (Lin.exec κ ω fn ins s).getD s = { s with pc := t } := by
-    rcases hj with rfl | ⟨o, rfl⟩
+    rcases hj with rfl | ⟨o, rfl⟩ | ⟨cs, rfl⟩
     · exact ⟨l, Or.inl rfl, rfl⟩
     · refine ⟨if o.eval s.frame = 0 then l else s.pc + 1, ?_, rfl⟩
+      split <;> simp
+    · refine ⟨if cs.all (Lin.Cmp.holds s.frame) then s.pc + 1 else l, ?_, rfl⟩
       split <;> simp
   rw [hte]
   obtain ⟨hlt, hle, hdec⟩ := jumpSilent_lt hi hj hsl ht

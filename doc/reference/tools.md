@@ -112,8 +112,8 @@ is a path, or the name of a unit in `.lake/units`, which `scripts/units.sh` fill
 of the registry and `lake exe mpc --list` lists. `--target T` selects the target, whose default
 is `x64-linux` or the value of the environment variable `MP_TARGET`. `--no-opt` and
 `--no-opt-PASS` choose a configuration of Core passes whose program the unit holds, and
-`--no-regalloc` turns register allocation off. `--no-membase`, `--no-idops`, `--no-copies` and
-`--no-jumps` each turn off one backend improvement. The variable `MP_OPT` also selects passes.
+`--no-regalloc` turns register allocation off. `--no-membase`, `--no-idops`, `--no-copies`,
+`--no-jumps` and `--no-branches` each turn off one backend improvement. The variable `MP_OPT` also selects passes.
 
 ## #audit
 

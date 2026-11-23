@@ -10,6 +10,7 @@ import Millipede.Opt.Config
 import Millipede.RegAlloc.Alloc
 import Millipede.RegAlloc.A64Reg
 import Millipede.RegAlloc.IdOps
+import Millipede.RegAlloc.Branch
 import Millipede.Compile.Unit
 
 /-!
@@ -140,6 +141,11 @@ structure Options where
   the jumps around an empty branch, as no code (`Sel.jumpSilent`); when `false`, every jump is
   selected as a jump, as before -/
   jumps : Bool := true
+  /-- with allocation on, branch on the comparisons a condition was computed from and use the
+  constants a slot is known to hold as operands (`RegAlloc.Branch.branches`), so that the
+  allocator drops the definitions that only fed them; when `false`, a condition is computed into a
+  slot and tested, as before -/
+  branches : Bool := true
   /-- the Core passes, all of them by default -/
   opt : Opt.Config := Opt.Config.all
   /-- fall back to fewer passes when the pipeline refuses the optimised program; when `false`, the
@@ -161,11 +167,16 @@ def prepA (o : Options) (cl cl0 : RegAlloc.Alloc.Classes) (ok : Lin.Prog → Boo
     if cl.c == 0 || ok P1 then P1 else RegAlloc.Alloc.allocOrId { cl0 with callerFirst := o.callerFirst, copies := o.copies } P
   else P
 
-/-- The Lin passes of the options: the identity operations as moves (`Options.idOps`), then
-`prepA`. -/
+/-- The Lin passes before the allocation: the identity operations as moves (`Options.idOps`),
+then, with allocation on, the branches on comparisons (`Options.branches`). -/
+def pre (o : Options) (P : Lin.Prog) : Lin.Prog :=
+  let P := if o.idOps then RegAlloc.idOps P else P
+  if o.branches && o.regalloc then RegAlloc.Branch.branches P else P
+
+/-- The Lin passes of the options: `pre`, then `prepA`. -/
 def prep (o : Options) (cl cl0 : RegAlloc.Alloc.Classes) (ok : Lin.Prog → Bool) (P : Lin.Prog) :
     Lin.Prog :=
-  prepA o cl cl0 ok (if o.idOps then RegAlloc.idOps P else P)
+  prepA o cl cl0 ok (pre o P)
 
 /-- The linker settings for a selected x64 Lin program, which enter at `main`'s symbol and reserve
 the static stack bound. -/

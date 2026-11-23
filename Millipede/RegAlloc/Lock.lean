@@ -1,15 +1,17 @@
 import Millipede.Compile.Lin
 
 /-!
-# Lock-step refinements of Lin programs
+# Refinements of Lin programs
 
-A lock-step refinement `Lock P P' k c` is a relation of Lin states under which `P'` takes one step
-for each step of `P` with the same world and clock. It also preserves the reactor boundary, makes
-the stack bound no larger when `P'`'s frames are counted in the words of a selection with `k`
-preserved and `c` caller-saved register locations (`Sel.frameW`, a caller-saved location has no
-word), and keeps well-formedness. The Lin-to-Lin passes before selection, which are the checked
-register allocation and the identity, are lock-step refinements, and the shared proof of
-selection takes one as a parameter.
+A refinement `Lock P P' k c` is a relation of Lin states under which `P'` takes at most one step
+for each step of `P`, with the same world and clock. The relation carries an index, which must
+decrease on a step of `P` that `P'` matches with none, so `P'` cannot fall behind forever; a
+lock-step refinement (`LockStep`), in which `P'` always takes one step, has the index `Unit`. A
+refinement also preserves the reactor boundary, makes the stack bound no larger when `P'`'s frames
+are counted in the words of a selection with `k` preserved and `c` caller-saved register locations
+(`Sel.frameW`, a caller-saved location has no word), and keeps well-formedness. The Lin-to-Lin
+passes before selection are refinements, and the shared proof of selection takes one as a
+parameter.
 -/
 
 namespace Millipede.Sel
@@ -92,15 +94,33 @@ namespace Millipede.RegAlloc
 
 open Lin (Prog)
 
-/-! ## Lock-step refinements -/
+/-! ## Refinements -/
 
-/-- A lock-step refinement of Lin program `P` by `P'`. It is a relation of states that holds
-initially and is preserved by every step, one target step per source step, with equal worlds and
-clocks. It maps a reactor-step boundary, which is the reactor loop's `jz` on a non-zero constant
-with an empty stack, to one, and keeps well-formedness. It makes the stack bound no larger when
-`P'`'s frames are counted in the words of a selection with `k` preserved and `c` caller-saved
-register locations (`Sel.frameW`). -/
+/-- A refinement of Lin program `P` by `P'`. It is an indexed relation of states that holds
+initially and is preserved by every step, which `P'` matches with one step or, when the index
+decreases, with none, with equal worlds and clocks. It maps a reactor-step boundary, which is the
+reactor loop's `jz` on a non-zero constant with an empty stack, to one, and keeps
+well-formedness. It makes the stack bound no larger when `P'`'s frames are counted in the words of
+a selection with `k` preserved and `c` caller-saved register locations (`Sel.frameW`). -/
 structure Lock (P P' : Prog) (k c : Nat) where
+  Idx : Type
+  lt : Idx → Idx → Prop
+  ltWf : WellFounded lt
+  R : Idx → Lin.State → Lin.State → Prop
+  init : ∃ i, R i P.init P'.init
+  step : ∀ {κ ω i s t s'}, R i s t → Lin.step κ P ω s = some s' →
+    (∃ j t', Lin.step κ P' ω t = some t' ∧ R j s' t') ∨ (∃ j, lt j i ∧ R j s' t)
+  world : ∀ {i s t}, R i s t → t.world = s.world
+  clock : ∀ {i s t}, R i s t → t.clock = s.clock
+  boundary : ∀ {i s t}, R i s t → s.stack = [] →
+    (∃ fn l, P.funs[s.fn]? = some fn ∧ fn.code[s.pc]? = some (.jz (.imm 1) l)) →
+    t.stack = [] ∧ ∃ fn l, P'.funs[t.fn]? = some fn ∧ fn.code[t.pc]? = some (.jz (.imm 1) l)
+  stackBytes : ∀ φ, P'.stackBytes (φ.words k c) ≤ P.stackBytes φ
+  wf : P.Wf → P'.Wf
+
+/-- A lock-step refinement: a relation under which `P'` takes one step for each step of `P`, with
+the other laws of `Lock`. -/
+structure LockStep (P P' : Prog) (k c : Nat) where
   R : Lin.State → Lin.State → Prop
   init : R P.init P'.init
   step : ∀ {κ ω s t s'}, R s t → Lin.step κ P ω s = some s' →
@@ -112,6 +132,20 @@ structure Lock (P P' : Prog) (k c : Nat) where
     t.stack = [] ∧ ∃ fn l, P'.funs[t.fn]? = some fn ∧ fn.code[t.pc]? = some (.jz (.imm 1) l)
   stackBytes : ∀ φ, P'.stackBytes (φ.words k c) ≤ P.stackBytes φ
   wf : P.Wf → P'.Wf
+
+/-- A lock-step refinement is a refinement with the index `Unit`. -/
+def LockStep.lock {P P' : Prog} {k c : Nat} (L : LockStep P P' k c) : Lock P P' k c where
+  Idx := Unit
+  lt _ _ := False
+  ltWf := ⟨fun _ => ⟨_, fun _ h => h.elim⟩⟩
+  R _ := L.R
+  init := ⟨(), L.init⟩
+  step h hs := let ⟨t', ht, hR⟩ := L.step h hs; .inl ⟨(), t', ht, hR⟩
+  world := L.world
+  clock := L.clock
+  boundary := L.boundary
+  stackBytes := L.stackBytes
+  wf := L.wf
 
 /-- A self-simulation of `P` up to dead locations, which is a reflexive and transitive relation of
 the states of `P` under which `P` steps in lock-step and which keeps the function, position and
@@ -130,20 +164,23 @@ namespace Lock
 variable {Q Q' : Prog} {k c : Nat} (L : Lock Q Q' k c)
 
 /-- The identity refinement. -/
-def id (Q : Prog) (k c : Nat) : Lock Q Q k c where
-  R := Eq
-  init := rfl
-  step {_ _ _ _ _} h hs := ⟨_, h ▸ hs, rfl⟩
-  world h := h ▸ rfl
-  clock h := h ▸ rfl
-  boundary h h1 h2 := h ▸ ⟨h1, h2⟩
-  stackBytes φ := Sel.stackBytes_words_le φ k c Q
-  wf h := h
+def id (Q : Prog) (k c : Nat) : Lock Q Q k c := LockStep.lock
+  { R := Eq
+    init := rfl
+    step := fun h hs => ⟨_, h ▸ hs, rfl⟩
+    world := fun h => h ▸ rfl
+    clock := fun h => h ▸ rfl
+    boundary := fun h h1 h2 => h ▸ ⟨h1, h2⟩
+    stackBytes := fun φ => Sel.stackBytes_words_le φ k c Q
+    wf := fun h => h }
 
 /-- A refinement whose frames fit in the words of `(k, c)` fits in those of any `(k', c')` that
 give no frame more words. -/
 def weaken (L : Lock Q Q' k c) {k' c' : Nat} (h : ∀ F, Sel.frameW k' c' F ≤ Sel.frameW k c F) :
     Lock Q Q' k' c' where
+  Idx := L.Idx
+  lt := L.lt
+  ltWf := L.ltWf
   R := L.R
   init := L.init
   step := L.step
@@ -158,42 +195,61 @@ def weaken (L : Lock Q Q' k c) {k' c' : Nat} (h : ∀ F, Sel.frameW k' c' F ≤ 
 def anyKC {k₀ : Nat} (L : Lock Q Q' k₀ 0) (k c : Nat) : Lock Q Q' k c :=
   weaken L fun F => by simp only [Sel.frameW_zero]; exact Sel.frameW_le k c F
 
-/-- Related states stay related along runs, in which the target takes exactly as many steps. -/
-theorem run {κ : CostModel} {ω : Oracle} :
-    ∀ (n : Nat) {s t s' : Lin.State}, L.R s t → (Lin.sem κ Q).run ω s n = some s' →
-      ∃ t', (Lin.sem κ Q').run ω t n = some t' ∧ L.R s' t'
-  | 0, _, _, _, hR, h => by cases h; exact ⟨_, rfl, hR⟩
-  | n + 1, s, t, s', hR, h => by
-    rw [Sem.run_succ] at h
-    cases hs : Lin.step κ Q ω s with
-    | none => simp [hs] at h
-    | some s₁ =>
-      simp only [hs, Option.bind_some] at h
-      obtain ⟨t₁, ht, hR₁⟩ := L.step hR hs
-      obtain ⟨t', h', hR'⟩ := run n hR₁ h
-      exact ⟨t', by rw [Sem.run_succ]; show (Lin.step κ Q' ω t).bind _ = _; rw [ht]; exact h', hR'⟩
+/-- A refinement counted in whole frames (`(0, 0)`), followed by another, is one: the first pass
+changes no frame, so the second's stack bound in the words of `(k, c)` bounds the composition's.
+The index is the second's index, then the first's: when the first's target steps and the second
+matches it with none, the second's index decreases, and when the first's target does not step,
+the second does not either and the first's index decreases. -/
+def trans {Q'' : Prog} (L₁ : Lock Q Q' 0 0) (L₂ : Lock Q' Q'' k c) : Lock Q Q'' k c where
+  Idx := L₂.Idx × L₁.Idx
+  lt := Prod.Lex L₂.lt L₁.lt
+  ltWf := (Prod.lex ⟨_, L₂.ltWf⟩ ⟨_, L₁.ltWf⟩).wf
+  R i s u := ∃ t, L₁.R i.2 s t ∧ L₂.R i.1 t u
+  init := let ⟨i₁, h₁⟩ := L₁.init; let ⟨i₂, h₂⟩ := L₂.init; ⟨(i₂, i₁), _, h₁, h₂⟩
+  step {_ _ i _ _ _} h hs := by
+    obtain ⟨t, h₁, h₂⟩ := h
+    rcases L₁.step h₁ hs with ⟨j₁, t', ht, h₁'⟩ | ⟨j₁, hlt, h₁'⟩
+    · rcases L₂.step h₂ ht with ⟨j₂, u', hu, h₂'⟩ | ⟨j₂, hlt, h₂'⟩
+      · exact .inl ⟨(j₂, j₁), u', hu, t', h₁', h₂'⟩
+      · exact .inr ⟨(j₂, j₁), Prod.Lex.left _ _ hlt, t', h₁', h₂'⟩
+    · exact .inr ⟨(i.1, j₁), Prod.Lex.right _ hlt, t, h₁', h₂⟩
+  world h := by obtain ⟨t, h₁, h₂⟩ := h; rw [L₂.world h₂, L₁.world h₁]
+  clock h := by obtain ⟨t, h₁, h₂⟩ := h; rw [L₂.clock h₂, L₁.clock h₁]
+  boundary h h1 h2 := by
+    obtain ⟨t, h₁, h₂⟩ := h
+    obtain ⟨ht1, ht2⟩ := L₁.boundary h₁ h1 h2
+    exact L₂.boundary h₂ ht1 ht2
+  stackBytes φ := by
+    have h := L₁.stackBytes φ
+    rw [show φ.words 0 0 = φ from FrameModel.words_zero φ 0] at h
+    exact Nat.le_trans (L₂.stackBytes φ) h
+  wf h := L₂.wf (L₁.wf h)
 
-/-- The refinement as a forward simulation with factor `1`, one step for each step. -/
+/-- The refinement as a forward simulation with factor `1`: one target step for each step, or
+none while the index decreases. -/
 def sim (κ : CostModel) (ω : Oracle) : FwdSim (Lin.sem κ Q) (Lin.sem κ Q') ω where
-  Idx := Unit
-  lt _ _ := False
-  wf := ⟨fun _ => ⟨_, fun _ h => h.elim⟩⟩
-  R _ s t := L.R s t
+  Idx := L.Idx
+  lt := L.lt
+  wf := L.ltWf
+  R := L.R
   factor := 1
   events_eq {_ s t} h := by show s.world.events = t.world.events; rw [L.world h]
   step {_ s t s'} hR hs := by
-    obtain ⟨t', ht, hR'⟩ := L.step hR hs
-    refine ⟨(), t', 1, Sem.run_one ht, hR', Or.inl Nat.one_pos, ?_⟩
-    show t'.clock + 1 * s.clock ≤ t.clock + 1 * s'.clock
-    rw [L.clock hR', L.clock hR]; omega
+    rcases L.step hR hs with ⟨j, t', ht, hR'⟩ | ⟨j, hlt, hR'⟩
+    · refine ⟨j, t', 1, Sem.run_one ht, hR', Or.inl Nat.one_pos, ?_⟩
+      show t'.clock + 1 * s.clock ≤ t.clock + 1 * s'.clock
+      rw [L.clock hR', L.clock hR]; omega
+    · refine ⟨j, t, 0, rfl, hR', Or.inr hlt, ?_⟩
+      show t.clock + 1 * s.clock ≤ t.clock + 1 * s'.clock
+      rw [← L.clock hR', ← L.clock hR]; omega
 
 theorem neverStuck (L : Lock Q Q' k c) (κ : CostModel) (ω : Oracle) (hs : (Lin.sem κ Q).NeverStuck ω Q.init) :
     (Lin.sem κ Q').NeverStuck ω Q'.init :=
-  (L.sim κ ω).neverStuck (i := ()) L.init hs
+  (L.sim κ ω).neverStuck (i := L.init.choose) L.init.choose_spec hs
 
 theorem traceEq (L : Lock Q Q' k c) (κ : CostModel) (ω : Oracle) (hs : (Lin.sem κ Q).NeverStuck ω Q.init) :
     TraceEq ((Lin.sem κ Q).traceAt ω Q.init) ((Lin.sem κ Q').traceAt ω Q'.init) :=
-  (L.sim κ ω).traceEq (Lin.sem_mono κ Q') (i := ()) L.init hs
+  (L.sim κ ω).traceEq (Lin.sem_mono κ Q') (i := L.init.choose) L.init.choose_spec hs
 
 end Lock
 

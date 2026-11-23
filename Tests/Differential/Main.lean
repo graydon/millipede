@@ -152,7 +152,8 @@ allocator try them first / last for every value (`Compile.Options.callerFirst`; 
 the values live across no call; unset: last, the default). `MP_OPT` selects
 the Core passes. `MP_MEMBASE=0` turns `Compile.Options.memBase` off, so that every data access
 computes its full address, `MP_IDOPS=0` turns `Compile.Options.idOps` off, and `MP_COPIES=0` turns
-`Compile.Options.copies` off, and `MP_JUMPS=0` turns `Compile.Options.jumps` off. When
+`Compile.Options.copies` off, `MP_JUMPS=0` turns `Compile.Options.jumps` off, and `MP_BRANCHES=0`
+turns `Compile.Options.branches` off. When
 `MP_OPT_STRICT` is set, a refused optimised program is an error instead of falling back to fewer
 passes. -/
 def envOpts : IO Compile.Options := do
@@ -171,6 +172,7 @@ def envOpts : IO Compile.Options := do
            idOps := (← IO.getEnv "MP_IDOPS") != some "0",
            copies := (← IO.getEnv "MP_COPIES") != some "0",
            jumps := (← IO.getEnv "MP_JUMPS") != some "0",
+           branches := (← IO.getEnv "MP_BRANCHES") != some "0",
            opt := ← Opt.Config.fromEnv,
            fallback := (← IO.getEnv "MP_OPT_STRICT").isNone }
 

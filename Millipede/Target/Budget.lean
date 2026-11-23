@@ -64,7 +64,8 @@ def instrOk (κ : CostModel) (P : Lin.Prog) (N : Cert) (i pc : Nat) (fn : Lin.Fn
   | .jz (.imm u) l =>
     if u = 0 then succOk N i l v (C.ins P i pc fn ins)
     else succOk N i (pc + 1) v (C.ins P i pc fn ins) && decide (v = 0)
-  | .jz (.slot _) l => succOk N i (pc + 1) v (C.ins P i pc fn ins) && succOk N i l v (C.ins P i pc fn ins)
+  | .jz (.slot _) l | .jcmp _ l =>
+    succOk N i (pc + 1) v (C.ins P i pc fn ins) && succOk N i l v (C.ins P i pc fn ins)
   | .call g _ _ =>
     match N g 0, N i (pc + 1) with
     | some e, some w =>
@@ -129,7 +130,7 @@ def need (κ : CostModel) (P : Lin.Prog) (T : Table) (i pc : Nat) (fn : Lin.Fn)
   | .jmp l => addI (C.ins P i pc fn ins) (T.get i l)
   | .jz (.imm u) l =>
     if u = 0 then addI (C.ins P i pc fn ins) (T.get i l) else addI (C.ins P i pc fn ins) (T.get i (pc + 1))
-  | .jz (.slot _) l =>
+  | .jz (.slot _) l | .jcmp _ l =>
     maxI (addI (C.ins P i pc fn ins) (T.get i (pc + 1))) (addI (C.ins P i pc fn ins) (T.get i l))
   | .call g _ _ =>
     match T.get g 0, T.get i (pc + 1) with

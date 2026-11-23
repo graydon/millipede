@@ -1600,6 +1600,7 @@ theorem cases (hk : k ≤ 10 ∧ c ≤ 14) (hsel : select k c P mb = .ok A) (hwf
     fun _ _ _ _ ⟨_, _, _, _, h⟩ => by subst h; rfl
   jmp := simJmp (lvo := Live.of P) hsel hwf
   jz := simJz (lvo := Live.of P) hsel hwf
+  jcmp := simJcmp (lvo := Live.of P) hsel hwf
   call := simCall hk hsel hwf hB
   ret := (simRet hk hsel hwf).of_eq fun _ _ _ _ h => by subst h; rfl
   exit := ((Sel.Ops.sim_exit (selOps_laws (lvo := Live.of P) hk) (selOps_ext (lvo := Live.of P) hk) A64.asm_laws A64.laws (select_ok hsel) hwf).step.at

@@ -239,6 +239,15 @@ theorem resolveAt_append {ρ : Asm.Ref → Option UInt64} : ∀ (xs ys : List A.
       simp only [Asm.seqSize, UInt64.ofNat_add, UInt64.add_assoc]]
     exact h₄
 
+/-- Resolving keeps the number of instructions. -/
+theorem resolveAt_length {ρ : Asm.Ref → Option UInt64} :
+    ∀ {p : UInt64} {b : List A.SInstr} {ins : List A.isa.Instr},
+      Asm.resolveAt A ρ p b = some ins → ins.length = b.length
+  | _, [], _, h => by cases h; rfl
+  | _, _ :: _, _, h => by
+    obtain ⟨_, _, -, h₂, rfl⟩ := Asm.resolveAt_cons_inv h
+    simp [resolveAt_length h₂]
+
 theorem encodeAll_append {isa : Isa} : ∀ (xs ys : List isa.Instr) (code : List UInt8),
     Asm.encodeAll isa (xs ++ ys) = some code →
     ∃ c₁ c₂, code = c₁ ++ c₂ ∧ Asm.encodeAll isa xs = some c₁ ∧ Asm.encodeAll isa ys = some c₂

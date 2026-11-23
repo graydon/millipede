@@ -60,6 +60,7 @@ def silentHead : Lin.Instr → Nat → Nat → Bool
   | .mov x (.slot y), _, _ => x == y
   | .jmp l, p, r => decide (p < l ∧ l ≤ p + 1 + r)
   | .jz _ l, p, r => decide (p < l ∧ l ≤ p + 1 + r)
+  | .jcmp _ l, p, r => decide (p < l ∧ l ≤ p + 1 + r)
   | _, _, _ => false
 
 /-- The number of silent instructions at the start of the code list `is`, which starts at position
@@ -153,16 +154,20 @@ theorem tickPrefix_drop (code : List Lin.Instr) (p : Nat) :
         simp [tickPrefix] at ih; omega
     · simp [hh] at hpos
 
+/-- Instruction `i` is a jump to `l`: `jmp l`, `jz o l` or `jcmp cs l`. -/
+abbrev IsJump (i : Lin.Instr) (l : Nat) : Prop :=
+  i = .jmp l ∨ (∃ o, i = .jz o l) ∨ ∃ cs, i = .jcmp cs l
+
 /-- A silent jump from `p` to `l` or to `p + 1` lands inside the run of silent instructions from
 `p`, at a position with a smaller run. -/
 theorem jumpSilent_lt {code : List Lin.Instr} {p l t : Nat} {i : Lin.Instr} (hc : code[p]? = some i)
-    (hj : i = .jmp l ∨ ∃ o, i = .jz o l) (hs : jumpSilent code p l = true) (ht : t = l ∨ t = p + 1) :
+    (hj : IsJump i l) (hs : jumpSilent code p l = true) (ht : t = l ∨ t = p + 1) :
     p < t ∧ t ≤ p + tickPrefix (code.drop p) p ∧
       tickPrefix (code.drop t) t < tickPrefix (code.drop p) p := by
   simp only [jumpSilent, decide_eq_true_eq] at hs
   have hr : tickPrefix (code.drop p) p = tickPrefix (code.drop (p + 1)) (p + 1) + 1 := by
     rw [drop_cons hc]
-    rcases hj with rfl | ⟨o, rfl⟩ <;> simp [tickPrefix, silentHead, hs]
+    rcases hj with rfl | ⟨o, rfl⟩ | ⟨cs, rfl⟩ <;> simp [tickPrefix, silentHead, hs]
   obtain ⟨e, -⟩ := tickPrefix_drop code p (t - p) (by omega)
   rw [show p + (t - p) = t by omega] at e
   omega
@@ -630,7 +635,7 @@ variable {p : Program} {fp : Flat.Prog} {P' : Lin.Prog} {S' : SimPkg abi P'} {kL
 open RegAlloc (Lock)
 
 /-- The machine running the selected code of a lowered program never gets stuck, produces the
-source program's events, and keeps the stack bound. `P'` is any lock-step refinement `L` of the
+source program's events, and keeps the stack bound. `P'` is any refinement `L` of the
 linearized program, such as the checked register allocation or `Lock.id`, and the machine
 starts from an `Init` state of a selection package for `P'`. -/
 theorem select_lower_sound (κ : CostModel) (hl : A.isa.Laws) (hlow : Flat.lower p = .ok fp)
@@ -646,7 +651,7 @@ theorem select_lower_sound (κ : CostModel) (hl : A.isa.Laws) (hlow : Flat.lower
     fun n t h => select_stack hS hI ω κ hns' n t h⟩
 
 /-- A bound on the machine instructions of each reactor step. Take a program that is lowered,
-linearized with its data region, refined in lock-step by `P'` and selected, and whose selected
+linearized with its data region, refined by `P'` and selected, and whose selected
 code passes the budget check `budgetOk counts κ P' N`. From any `Init` state and for every
 oracle, there are monotone machine times `marks k` with `marks 0 = 0`, at which the machine's
 trace is the source trace after reactor step `k`, and at most `p.stepCost k ω κ` machine
@@ -672,9 +677,9 @@ theorem select_lower_cost {κ : CostModel} (hlow : Flat.lower p = .ok fp) (hH : 
   -- the reactor is simulated by the selected Lin program with factor 1
   let sim := ((Flat.lowerSim p ω κ hH hmem).comp
     (Lin.linearize_sim fp p.memBytes ω κ (Lin.lowerInBounds p fp hlow hH κ ω))).comp (L.sim κ ω)
-  have hR0 : sim.R ((), (Lin.measure fp.init, ())) (0 : Nat) P'.init :=
+  have hR0 : sim.R (L.init.choose, (Lin.measure fp.init, ())) (0 : Nat) P'.init :=
     ⟨_, ⟨fp.init, show fp.init = (Flat.lowerProg p).init by rw [hfp], rfl,
-      Lin.rel_init fp p.memBytes, Flat.Reach.refl _⟩, L.init⟩
+      Lin.rel_init fp p.memBytes, Flat.Reach.refl _⟩, L.init.choose_spec⟩
   obtain ⟨μ, hμ0, hμ⟩ := sim.schedule hR0 (p.sem_neverStuck ω κ ω 0)
   obtain ⟨⟨v0, hv0, hle0⟩, -⟩ := budgetOk_spec hb
   let Lc := fun n => (Lin.sem κ P').clockAt ω P'.init n

@@ -13,6 +13,8 @@ Every temporary lives in a frame slot, and there are no registers.
 The instructions behave as follows:
 
 - `jmp l` and `jz c l` set the program counter to `l`, an index into the current function's code.
+- `jcmp cs l` jumps to `l` unless every comparison of `cs` holds, which is how a condition used
+  only by a branch is tested without its 0/1 value.
 - `call f args dst` evaluates the argument words in the caller's frame, pushes an activation record
   holding the caller, the return position, the caller's frame and `dst`, and enters `f` at position
   `0` with a fresh frame that holds the arguments in slots `0, 1, …` and zeros elsewhere. `ret` pops
@@ -45,6 +47,24 @@ namespace Millipede.Lin
 
 open Flat (Operand BinOp Width Tick ExtArg Frame Heap)
 
+/-- A comparison `op a b`, which holds when the operation's value is not 0. A selector accepts
+only `eq`, `ne`, `ult` and `ule`. -/
+structure Cmp where
+  op : BinOp
+  a : Operand
+  b : Operand
+deriving DecidableEq, Repr
+
+/-- Whether comparison `c` holds in frame `f`. -/
+def Cmp.holds (f : Frame) (c : Cmp) : Bool := c.op.eval (c.a.eval f) (c.b.eval f) != 0
+
+/-- Whether a selector compares the operands of `c` the other way round, which it does when only
+the first is an immediate, so that the immediate is the instruction's operand. -/
+def Cmp.swap (c : Cmp) : Bool :=
+  match c.a, c.b with
+  | .imm _, .slot _ => true
+  | _, _ => false
+
 /-- Lin instructions. -/
 inductive Instr where
   /-- `x := a`. -/
@@ -59,6 +79,8 @@ inductive Instr where
   | jmp (l : Nat)
   /-- `pc := l` when `c = 0`, and otherwise falls through. -/
   | jz (c : Operand) (l : Nat)
+  /-- `pc := l` unless every comparison of `cs` holds, and otherwise falls through. -/
+  | jcmp (cs : List Cmp) (l : Nat)
   /-- Calls function number `f` with the argument words `args`, and its results go to
   `dst, dst+1, …`. -/
   | call (f : Nat) (args : List Operand) (dst : Nat)
@@ -144,6 +166,7 @@ def exec (κ : CostModel) (ω : Oracle) (fn : Fn) (i : Instr) (s : State) : Opti
     some { s with pc := s.pc + 1, mem := s.mem.store w (a.eval s.frame + off) (b.eval s.frame) }
   | .jmp l => some { s with pc := l }
   | .jz c l => some { s with pc := if c.eval s.frame = 0 then l else s.pc + 1 }
+  | .jcmp cs l => some { s with pc := if cs.all (Cmp.holds s.frame) then s.pc + 1 else l }
   | .call f args d =>
     some { s with fn := f, pc := 0, frame := Frame.ofList (args.map (Operand.eval s.frame)),
                   stack := ⟨s.fn, s.pc + 1, s.frame, d⟩ :: s.stack }
@@ -443,6 +466,11 @@ theorem callMax_append (acc : List Nat) :
 /-- The operands mention only slots `< n`. -/
 def OpsBelow (ops : List Operand) (n : Nat) : Prop := ∀ x, Operand.slot x ∈ ops → x < n
 
+/-- The operands of a list of comparisons, in order. -/
+def Cmp.ops : List Cmp → List Operand
+  | [] => []
+  | c :: cs => c.a :: c.b :: Cmp.ops cs
+
 /-- Well-formedness of instruction `ins` in function number `i` of `P`, whose frame has `fr` slots
 and whose code has `len` instructions. -/
 def Instr.Wf (P : Prog) (i fr len : Nat) : Instr → Prop
@@ -452,6 +480,7 @@ def Instr.Wf (P : Prog) (i fr len : Nat) : Instr → Prop
   | .store _ a _ b => OpsBelow [a, b] fr
   | .jmp l => l < len
   | .jz c l => OpsBelow [c] fr ∧ l < len
+  | .jcmp cs l => OpsBelow (Cmp.ops cs) fr ∧ l < len
   | .call g args d => g < i ∧ OpsBelow args fr ∧
       ∃ gf, P.funs[g]? = some gf ∧ args.length ≤ gf.frame ∧ d + gf.ret.length ≤ fr
   | .ret => True

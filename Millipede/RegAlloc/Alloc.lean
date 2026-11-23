@@ -11,7 +11,10 @@ The allocator handles one function at a time in index order, because a call site
 entry map of its callee. For each function it takes the following steps:
 
 1. It computes the live slots of each position by backward iteration to a fixed point. A call
-   uses only the argument positions that are live at the callee's entry.
+   uses only the argument positions that are live at the callee's entry. A move of a slot to
+   itself neither uses nor defines it. A move or binary operation whose destination is dead
+   after it becomes such a move, and the liveness is computed again until no more change, so a
+   chain of definitions that only feed each other disappears.
 2. It joins the live points `(pc, y)` and the definitions `(pc, x)` along control flow into webs
    with union-find. Every web gets one location for its whole life, so no move is ever inserted
    and code positions do not change.
@@ -88,12 +91,13 @@ def toSet (l : List Nat) : List Nat := l.foldl (fun acc x => uni [x] acc) []
 slots live at the entry of function `g`. -/
 def info (P : Prog) (fn : Lin.Fn) (entry : Nat → List Nat) (pc : Nat) :
     Instr → List Nat × List Nat × List Nat
-  | .mov x a => (opSlots a, [x], [pc + 1])
+  | .mov x a => if a == .slot x then ([], [], [pc + 1]) else (opSlots a, [x], [pc + 1])
   | .bin _ x a b => (opSlots a ++ opSlots b, [x], [pc + 1])
   | .load _ x a _ => (opSlots a, [x], [pc + 1])
   | .store _ a _ b => (opSlots a ++ opSlots b, [], [pc + 1])
   | .jmp l => ([], [], [l])
   | .jz c l => (opSlots c, [], [pc + 1, l])
+  | .jcmp cs l => ((Lin.Cmp.ops cs).flatMap opSlots, [], [pc + 1, l])
   | .call g args d => ((entry g).flatMap (fun y => opSlots (args.getD y (.imm 0))),
       (List.range (retLen P g)).map (d + ·), [pc + 1])
   | .ret => (fn.ret.flatMap opSlots, [], [])
@@ -164,11 +168,14 @@ def rewrite (P : Prog) (fn : Lin.Fn) (frame : Nat) (maps : Array LocMap)
     (defLoc : Nat → Nat → Nat) (entryMaps : Nat → LocMap) (retPc : Nat) : Lin.Fn :=
   let M := fun pc => maps.getD pc []
   let code := (fn.code.zipIdx).map fun (i, pc) => match i with
-    | .mov x a => .mov (defLoc pc x) (ren (M pc) a)
+    | .mov x a =>
+      if a == .slot x then (let l := (lookup (M pc) x).getD 0; .mov l (.slot l))
+      else .mov (defLoc pc x) (ren (M pc) a)
     | .bin op x a b => .bin op (defLoc pc x) (ren (M pc) a) (ren (M pc) b)
     | .load w x a off => .load w (defLoc pc x) (ren (M pc) a) off
     | .store w a off b => .store w (ren (M pc) a) off (ren (M pc) b)
     | .jz c l => .jz (ren (M pc) c) l
+    | .jcmp cs l => .jcmp (cs.map fun c => { c with a := ren (M pc) c.a, b := ren (M pc) c.b }) l
     | .call g args d =>
       let E := entryMaps g
       let len := E.foldl (fun m p => max m (p.2 + 1)) 0
@@ -217,10 +224,26 @@ def allocFn (P : Prog) (cl : Classes) (noC : Bool) (fn : Lin.Fn) (entryLive : Na
     (entryMaps : Nat → LocMap) : FnRes := Id.run do
   let k := cl.k
   let K := cl.k + cl.c
-  let code := fn.code.toArray
-  let n := code.size
-  let infos := (Array.range n).map fun pc => info P fn entryLive pc code[pc]!
-  let live := liveness infos
+  let n := fn.code.length
+  -- Dead definitions become moves of slot 0 to itself, until none is left.
+  let nop : Instr := .mov 0 (.slot 0)
+  let mut code := fn.code.toArray
+  let mut infos := (Array.range n).map fun pc => info P fn entryLive pc code[pc]!
+  let mut live := liveness infos
+  for _ in [0:n + 1] do
+    let mut changed := false
+    for pc in [0:n] do
+      let dead : Bool := match code[pc]! with
+        | .mov x a => a != .slot x && !(live.getD (pc + 1) []).contains x
+        | .bin _ x _ _ => !(live.getD (pc + 1) []).contains x
+        | _ => false
+      if dead then
+        code := code.set! pc nop
+        infos := infos.set! pc (info P fn entryLive pc nop)
+        changed := true
+    if !changed then break
+    live := liveness infos
+  let fn := { fn with code := code.toList }
   -- The identity allocation, which is always valid, keeps every slot in itself.
   let idMaps := live.map fun l => l.map fun y => (y, y)
   let retPcs := (List.range n).filter fun pc => match code[pc]! with | .ret => true | _ => false
@@ -281,7 +304,8 @@ def allocFn (P : Prog) (cl : Classes) (noC : Bool) (fn : Lin.Fn) (entryLive : Na
   -- The loop depth of a position counts the back edges `l ≤ pc` around it.
   let mut depth : Array Nat := Array.replicate n 0
   for pc in [0:n] do
-    let l? := match code[pc]! with | .jmp l => some l | .jz _ l => some l | _ => none
+    let l? := match code[pc]! with
+      | .jmp l => some l | .jz _ l => some l | .jcmp _ l => some l | _ => none
     if let some l := l? then
       if l ≤ pc then
         for q in [l:pc + 1] do depth := depth.set! q (depth[q]! + 1)
@@ -291,7 +315,7 @@ def allocFn (P : Prog) (cl : Classes) (noC : Bool) (fn : Lin.Fn) (entryLive : Na
   let mut isTarget : Array Bool := Array.replicate (n + 1) false
   for pc in [0:n] do
     match code[pc]! with
-    | .jmp l | .jz _ l => isTarget := isTarget.set! l true
+    | .jmp l | .jz _ l | .jcmp _ l => isTarget := isTarget.set! l true
     | _ => pure ()
   let mut valOf : Array Nat := Array.range fn.frame
   let mut fresh := fn.frame
@@ -428,7 +452,9 @@ def allocFn (P : Prog) (cl : Classes) (noC : Bool) (fn : Lin.Fn) (entryLive : Na
   let maps : Array LocMap := (Array.range n).map fun pc =>
     (nodeOf.getD pc []).reverse.map fun (y, nd) => (y, colOf nd)
   let defLoc := fun pc x => match dnode pc x with | some d => colOf d | none => 0
-  let used := (List.range cnt).foldl (fun m x => max m (colOf x + 1)) 0
+  -- A move of a slot to itself whose slot is dead becomes a move of location 0 to itself.
+  let selfMove := code.any fun i => match i with | .mov x a => a == .slot x | _ => false
+  let used := (List.range cnt).foldl (fun m x => max m (colOf x + 1)) (if selfMove then 1 else 0)
   -- A call writes its results at `d', …` even when they are dead, so the frame covers them.
   let frame := (List.range n).foldl (fun m pc => match code[pc]! with
     | .call g _ d => if retLen P g = 0 then m else max m (defLoc pc d + retLen P g)

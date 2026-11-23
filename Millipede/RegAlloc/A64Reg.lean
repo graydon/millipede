@@ -143,6 +143,42 @@ def binOps (k c : Nat) (op : BinOp) (d n : Reg) : Operand → List Instr
   | .imm w => (binImm op d n w).getD ((src k c 17 (.imm w)).1 ++ binR d n (src k c 17 (.imm w)).2 op)
   | o => (src k c 17 o).1 ++ binR d n (src k c 17 o).2 op
 
+/-- The condition under which `n op m` holds after `cmp n, m`, for the comparisons `eq`, `ne`,
+`ult` and `ule`, and under which `m op n` holds when `swap`. -/
+def brCond (swap : Bool) : BinOp → Option Cond
+  | .eq => some .eq
+  | .ne => some .ne
+  | .ult => some (if swap then .hi else .cc)
+  | .ule => some (if swap then .cs else .ls)
+  | _ => none
+
+/-- `cmp r, m` with `m` in some register, loaded into `x17` unless it is in a register location. -/
+def cmpReg (k c : Nat) (r : Reg) (o : Operand) : List Instr :=
+  (src k c 17 o).1 ++ [.addReg true true true 31 r (src k c 17 o).2]
+
+/-- `cmp r, m`: an immediate below 4096 directly, any other operand in some register. -/
+def cmpWith (k c : Nat) (r : Reg) : Operand → List Instr
+  | .imm w =>
+    if w.toNat < 4096 then [.addImm true true true 31 r (BitVec.ofNat 12 w.toNat) false]
+    else cmpReg k c r (.imm w)
+  | o => cmpReg k c r o
+
+/-- The code of comparison `q` and the condition that holds after it exactly when `q` holds. It
+compares `a` with `b`, or `b` with `a` when only `a` is an immediate, so that the immediate is the
+instruction's operand. -/
+def cmpIs (k c : Nat) (q : Lin.Cmp) : Option (List Instr × Cond) :=
+  let swap := Lin.Cmp.swap q
+  let n := if swap then q.b else q.a
+  let m := if swap then q.a else q.b
+  (brCond swap q.op).map fun cc => ((src k c 16 n).1 ++ cmpWith k c (src k c 16 n).2 m, cc)
+
+/-- The code of the comparisons `qs` of a `jcmp` to `l`: each comparison and a `b.cond` to `l`
+when it fails. -/
+def jcmpIs (k c l : Nat) : List Lin.Cmp → Option (List SI)
+  | [] => some []
+  | q :: qs => (cmpIs k c q).bind fun (is, cc) =>
+    (jcmpIs k c l qs).map fun rest => ops is ++ [.fix .cond19 (.bcond cc.invert 0) (.label l)] ++ rest
+
 /-- The store of a zero to `ad`, from `xzr`. -/
 def stImm (w : Flat.Width) (ad : Addr) (v : UInt64) : Option (List Instr) :=
   if v = 0 then some [.str (size w) 31 ad] else none
@@ -325,6 +361,11 @@ def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (P : Lin.Prog)
     if mb.jumps && Sel.jumpSilent fn.code pc l then .ok ([], []) else
     let (cc, rc) := src k c 16 o
     .ok (ops cc ++ [.fix .cond19 (.cbz true false rc 0) (.label l)], [])
+  | .jcmp cs l =>
+    if mb.jumps && Sel.jumpSilent fn.code pc l then .ok ([], []) else
+    match cs, jcmpIs k c l cs with
+    | _ :: _, some b => .ok (b, [])
+    | _, _ => .error "select: a branch on no comparison or on an operation that is not one"
   | .call g args d =>
     match P.funs[g]? with
     | none => .error "select: call to a missing function"
@@ -420,6 +461,7 @@ def instrs (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (P : Lin.Prog) (
       [Instr.addImm true true true 31 0 1 false, Instr.csel .csinv true 16 16 31 .eq]) ++ stTo k c x 16).length
   | .jmp l => if mb.jumps && Sel.jumpSilent fn.code pc l then 0 else 1
   | .jz o l => if mb.jumps && Sel.jumpSilent fn.code pc l then 0 else (src k c 16 o).1.length + 1
+  | .jcmp cs l => if mb.jumps && Sel.jumpSilent fn.code pc l then 0 else ((jcmpIs k c l cs).getD []).length
   | ins => match selInstr k c mb none P 0 0 fn ins with | .ok (b, _) => b.length | .error _ => 0
 
 /-- The counts at the live sets `lvo`, which the caller computes once as `Live.of P`. -/

@@ -150,6 +150,7 @@ import Millipede.RegAlloc.A64RegSound
 import Millipede.RegAlloc.A64RegCall
 import Millipede.RegAlloc.Live
 import Millipede.RegAlloc.IdOps
+import Millipede.RegAlloc.Branch
 import Millipede.Core.Effects
 import Millipede.Lib.Cap
 import Millipede.Meta.Cap

@@ -109,7 +109,14 @@ function with one, under the options that the environment selects. The mutants a
   data region's address;
 * `areg-jump-fall` selects every forward jump over code that is not silent as nothing
   (`fallJumps`), so that the code falls into what the jump skipped;
-* `areg-cmp-imm` compares with an immediate one too large (`cmp n, #imm`, `A64Reg.binImm`).
+* `areg-cmp-imm` compares with an immediate one too large (`cmp n, #imm`, `A64Reg.binImm`);
+* `ajcmp-cond` branches on the condition of a comparison instead of its opposite, so that a
+  `jcmp` jumps exactly when it should fall through;
+* `ajcmp-signed` branches on signed conditions for unsigned ones (`b.ge`/`b.gt`/`b.lt`/`b.le` for
+  `b.hs`/`b.hi`/`b.lo`/`b.ls`);
+* `abr-drop` leaves out the last comparison of every `jcmp` of two or more (`dropCmp`);
+* `abr-thread` threads every `jmp` and the taken edge of every `jcmp` through the jump at its
+  target, whether that jump is taken or not (`threadAll`).
 -/
 
 /-- The Lin program with every forward jump over code that is not silent replaced by a jump to the
@@ -120,6 +127,25 @@ def fallJumps (P : Lin.Prog) : Lin.Prog :=
   { P with funs := P.funs.map fun fn => { fn with code := fn.code.zipIdx.map fun
     | (.jmp l, pc) => if pc + 1 < l && !Sel.jumpSilent fn.code pc l then .jmp (pc + 1) else .jmp l
     | (i, _) => i } }
+
+/-- The Lin program with the last comparison of every `jcmp` of two or more left out, as a
+pass that made a conjunction's condition from one side only would (`abr-drop`, `xbr-drop`). -/
+def dropCmp (P : Lin.Prog) : Lin.Prog :=
+  { P with funs := P.funs.map fun fn => { fn with code := fn.code.map fun
+    | .jcmp (c :: cs) l => .jcmp (c :: cs.dropLast) l
+    | i => i } }
+
+/-- The Lin program with every `jmp` and the taken edge of every `jcmp` threaded through the
+`jcmp` or `jz` at its target, as a pass that threaded a jump without knowing that the second jump
+is taken would (`abr-thread`, `xbr-thread`). -/
+def threadAll (P : Lin.Prog) : Lin.Prog :=
+  let thr (code : List Lin.Instr) (l : Nat) : Nat := match code[l]? with
+    | some (.jcmp _ l₂) | some (.jz (.slot _) l₂) => l₂
+    | _ => l
+  { P with funs := P.funs.map fun fn => { fn with code := fn.code.map fun
+    | .jcmp cs l => .jcmp cs (thr fn.code l)
+    | .jmp l => .jmp (thr fn.code l)
+    | i => i } }
 
 /-- Rename the registers of an instruction. -/
 def mapReg (f : Reg → Reg) : Instr → Instr
@@ -243,7 +269,18 @@ def aregMutants : List ARegMutant := [
   ⟨"areg-jump-fall", ["addClamp", "cmps", "clamp3"], id⟩,
   ⟨"areg-cmp-imm", ["arith", "cmps", "lcg"], perInstr fun
     | .addImm true true true 31 n imm false => [.addImm true true true 31 n (imm + 1) false]
-    | i => [i]⟩]
+    | i => [i]⟩,
+  ⟨"ajcmp-cond", ["cmps", "collatz", "rangeSum"], fun is => is.map fun
+    | .fix k (.bcond c imm) r => .fix k (.bcond c.invert imm) r
+    | i => i⟩,
+  ⟨"ajcmp-signed", ["cmps", "minmax", "rangeSum"], fun is => is.map fun
+    | .fix k (.bcond .cs imm) r => .fix k (.bcond .ge imm) r
+    | .fix k (.bcond .hi imm) r => .fix k (.bcond .gt imm) r
+    | .fix k (.bcond .cc imm) r => .fix k (.bcond .lt imm) r
+    | .fix k (.bcond .ls imm) r => .fix k (.bcond .le imm) r
+    | i => i⟩,
+  ⟨"abr-drop", ["rangeSum", "bTok", "cmps"], id⟩,
+  ⟨"abr-thread", ["rangeSum", "collatz", "nest"], id⟩]
 
 /-- The arm64 pipeline with a mutation of the selected program. -/
 def compileA64Mut (m : A64Mutant) (p : Program) (o : Compile.Options := {}) :
@@ -282,6 +319,8 @@ def compileARegMut (o : Compile.Options) (m : ARegMutant) (p : Program) : Except
     -- the slot-move mutant runs with preserved locations only and without shared locations for
     -- copies, where these functions move values between slots
     compileA64Rw m.block p (if m.name == "areg-slot-move" then { o with cregs := some 0, copies := false } else o)
-      (if m.name == "areg-jump-fall" then fallJumps else id)
+      (if m.name == "areg-jump-fall" then fallJumps
+       else if m.name == "abr-drop" then dropCmp
+       else if m.name == "abr-thread" then threadAll else id)
 
 end Millipede.Tests.Differential

@@ -177,7 +177,7 @@ theorem compile_sound_of_backend (B : Backend) (hB : B.Laws) (hreg : Backend.of?
     CompileSound.Statement compile B.target :=
   compileWith_sound_of_backend {} B hB hreg
 
-/-- The Lin pass of the options is a lock-step refinement, since it is either a checked
+/-- The Lin pass of the options is a refinement, since it is either a checked
 allocation or the identity, whose stack bound is no larger in the frame words of the selection
 `kcU` chooses for its result. This needs that the selection is at `(cl.k, cl.c)` whenever `ok`
 accepts, and that `cl0` has no caller-saved locations: its frames, checked in locations, fit
@@ -206,19 +206,26 @@ def Compile.prepA_lock (o : Compile.Options) (cl cl0 : RegAlloc.Alloc.Classes) (
     · exact any { cl0 with callerFirst := o.callerFirst, copies := o.copies } h0 _ _
   · exact RegAlloc.Lock.id P _ _
 
-/-- The Lin passes of the options are a lock-step refinement: `prepA_lock`, preceded by the
-identity operations as moves (`RegAlloc.Lock.pre`) when `o.idOps`. -/
+/-- The Lin passes before the allocation are a refinement counted in whole frames:
+the identity operations as moves (`RegAlloc.Lock.idOps`) when `o.idOps`, then the branches on
+comparisons (`RegAlloc.Branch.lock`) when `o.branches` and `o.regalloc`. -/
+def Compile.pre_lock (o : Compile.Options) (P : Lin.Prog) : RegAlloc.Lock P (Compile.pre o P) 0 0 :=
+  let L₁ : RegAlloc.Lock P (if o.idOps then RegAlloc.idOps P else P) 0 0 :=
+    if h : o.idOps then by simp only [h, ite_true]; exact RegAlloc.Lock.idOps P
+    else by simp only [h]; exact RegAlloc.Lock.id P 0 0
+  if h : o.branches && o.regalloc then by
+    unfold Compile.pre; simp only [h, ite_true]; exact L₁.trans (RegAlloc.Branch.lock _)
+  else by unfold Compile.pre; simp only [h]; exact L₁
+
+/-- The Lin passes of the options are a refinement: `pre_lock`, then `prepA_lock`. -/
 def Compile.prep_lock (o : Compile.Options) (cl cl0 : RegAlloc.Alloc.Classes) (ok : Lin.Prog → Bool)
     (kcU : Lin.Prog → Nat × Nat) (hkc : ∀ Q, ok Q = true → kcU Q = (cl.k, cl.c)) (h0 : cl0.c = 0)
     (P : Lin.Prog) :
     RegAlloc.Lock P (Compile.prep o cl cl0 ok P) (kcU (Compile.prep o cl cl0 ok P)).1
-      (kcU (Compile.prep o cl cl0 ok P)).2 := by
-  unfold Compile.prep
-  split
-  · exact RegAlloc.Lock.pre (Compile.prepA_lock o cl cl0 ok kcU hkc h0 _)
-  · exact Compile.prepA_lock o cl cl0 ok kcU hkc h0 P
+      (kcU (Compile.prep o cl cl0 ok P)).2 :=
+  (Compile.pre_lock o P).trans (Compile.prepA_lock o cl cl0 ok kcU hkc h0 (Compile.pre o P))
 
-/-- The Lin pass of the x64 backend, as a lock-step refinement at the register locations the
+/-- The Lin pass of the x64 backend, as a refinement at the register locations the
 selection uses. -/
 def Compile.x64Prep_lock (o : Compile.Options) (P : Lin.Prog) :
     RegAlloc.Lock P (Compile.x64Prep o P)

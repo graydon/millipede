@@ -27,6 +27,10 @@ the following:
 * the remaining fields of each instruction are equal, the returned operands are related by the map
   at each `ret`, and `P'` is well formed.
 
+A move or binary operation whose destination no successor's map holds may become a move of a
+location to itself, which changes nothing, so the allocator drops a definition whose value is never
+used and the selector emits no code for it.
+
 The stack is checked apart, by `frameOk k c`: each target frame, counted in the words of a
 selection with `k` preserved and `c` caller-saved register locations (`Sel.frameW`), is no
 larger than the source frame. A register location may thus raise a frame's number of locations
@@ -70,6 +74,13 @@ def extOk (M : LocMap) : ExtArg → ExtArg → Bool
   | .outMem a c, .outMem a' c' => opOk M a a' && opOk M c c'
   | _, _ => false
 
+/-- Whether a target list of comparisons stands for a source one, with the same operations and
+operands that `opOk` relates. -/
+def cmpsOk (M : LocMap) : List Lin.Cmp → List Lin.Cmp → Bool
+  | [], [] => true
+  | c :: cs, c' :: cs' => c.op == c'.op && opOk M c.a c'.a && opOk M c.b c'.b && cmpsOk M cs cs'
+  | _, _ => false
+
 /-- `extOk` pointwise on two lists. -/
 def extsOk (M : LocMap) : List ExtArg → List ExtArg → Bool
   | [], [] => true
@@ -85,6 +96,10 @@ says that the target instruction writes `x'` with the value already there, as a 
 does. -/
 def defOk (M M₁ : LocMap) (x x' : Nat) (keep : Nat → Bool) : Bool :=
   M₁.all fun p => if p.1 = x then p.2 == x' else decide (p ∈ M) && (p.2 != x' || keep p.2)
+
+/-- The entries of `M₁` after a source instruction that defines slot `x` and whose target changes
+no location: every entry is carried from `M`, and none is for `x`. -/
+def nopOk (M M₁ : LocMap) (x : Nat) : Bool := M₁.all fun p => p.1 != x && decide (p ∈ M)
 
 /-- The entries after a call that writes its `n` results to `d, …`, and in the target to
 `d', …`. -/
@@ -105,11 +120,13 @@ def retLen (P : Prog) (g : Nat) : Nat := ((P.funs[g]?).map fun f => f.ret.length
 def instrOk (P : Prog) (maps : Array (Array LocMap)) (i pc : Nat) (ret ret' : List Operand) :
     Instr → Instr → Bool
   | .mov x a, .mov x' a' =>
-    opOk (mapOf maps i pc) a a' &&
-      defOk (mapOf maps i pc) (mapOf maps i (pc + 1)) x x' (fun l => a' == .slot l)
+    (opOk (mapOf maps i pc) a a' &&
+      defOk (mapOf maps i pc) (mapOf maps i (pc + 1)) x x' (fun l => a' == .slot l)) ||
+    (a' == .slot x' && nopOk (mapOf maps i pc) (mapOf maps i (pc + 1)) x)
   | .bin op x a b, .bin op' x' a' b' =>
     op == op' && opOk (mapOf maps i pc) a a' && opOk (mapOf maps i pc) b b' &&
       defOk (mapOf maps i pc) (mapOf maps i (pc + 1)) x x' (fun _ => false)
+  | .bin _ x _ _, .mov x' a' => a' == .slot x' && nopOk (mapOf maps i pc) (mapOf maps i (pc + 1)) x
   | .load w x a off, .load w' x' a' off' =>
     w == w' && off == off' && opOk (mapOf maps i pc) a a' &&
       defOk (mapOf maps i pc) (mapOf maps i (pc + 1)) x x' (fun _ => false)
@@ -119,6 +136,9 @@ def instrOk (P : Prog) (maps : Array (Array LocMap)) (i pc : Nat) (ret ret' : Li
   | .jmp l, .jmp l' => l == l' && sub (mapOf maps i l) (mapOf maps i pc)
   | .jz c l, .jz c' l' =>
     l == l' && opOk (mapOf maps i pc) c c' && sub (mapOf maps i l) (mapOf maps i pc) &&
+      sub (mapOf maps i (pc + 1)) (mapOf maps i pc)
+  | .jcmp cs l, .jcmp cs' l' =>
+    l == l' && cmpsOk (mapOf maps i pc) cs cs' && sub (mapOf maps i l) (mapOf maps i pc) &&
       sub (mapOf maps i (pc + 1)) (mapOf maps i pc)
   | .call g args d, .call g' args' d' =>
     g == g' && argsOk (mapOf maps i pc) (mapOf maps g 0) args args' &&
@@ -156,6 +176,7 @@ def instrWf (P : Prog) (i fr len : Nat) : Instr → Bool
   | .store _ a _ b => opsBelow [a, b] fr
   | .jmp l => decide (l < len)
   | .jz c l => opsBelow [c] fr && decide (l < len)
+  | .jcmp cs l => opsBelow (Lin.Cmp.ops cs) fr && decide (l < len)
   | .call g args d => decide (g < i) && opsBelow args fr &&
       match P.funs[g]? with
       | some gf => decide (args.length ≤ gf.frame) && decide (d + gf.ret.length ≤ fr)

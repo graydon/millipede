@@ -50,7 +50,14 @@ requires each run to fail. The mutants are these:
 * `xmem-index` puts `rax` in place of the index register of every data load and word store, as
   a selector that named the wrong register for the address would;
 * `xreg-jump-fall` selects every forward jump over code that is not silent as nothing
-  (`fallJumps`), so that the code falls into what the jump skipped.
+  (`fallJumps`), so that the code falls into what the jump skipped;
+* `xjcmp-cond` jumps on the condition of a comparison instead of its opposite, so that a `jcmp`
+  jumps exactly when it should fall through;
+* `xjcmp-signed` jumps on signed conditions for unsigned ones (`jge`/`jg`/`jl`/`jle` for
+  `jae`/`ja`/`jb`/`jbe`);
+* `xbr-drop` leaves out the last comparison of every `jcmp` of two or more (`dropCmp`);
+* `xbr-thread` threads every `jmp` and the taken edge of every `jcmp` through the jump at its
+  target, whether that jump is taken or not (`threadAll`).
 
 A location in `r11`, which `syscall` clobbers on hardware, is not tested here, because
 `qemu-x86_64` does not clobber it.
@@ -225,7 +232,18 @@ def xregMutants : List XRegMutant := [
     | .setcc .b d => [.setcc .l d]
     | .setcc .be d => [.setcc .le d]
     | i => [i]⟩,
-  ⟨"xreg-jump-fall", ["addClamp", "cmps", "clamp3"], id⟩]
+  ⟨"xreg-jump-fall", ["addClamp", "cmps", "clamp3"], id⟩,
+  ⟨"xjcmp-cond", ["cmps", "collatz", "rangeSum"], fun is => is.map fun
+    | .jcc c r => if c == .e then .jcc c r else .jcc c.not r
+    | i => i⟩,
+  ⟨"xjcmp-signed", ["cmps", "minmax", "rangeSum"], fun is => is.map fun
+    | .jcc .ae r => .jcc .ge r
+    | .jcc .a r => .jcc .g r
+    | .jcc .b r => .jcc .l r
+    | .jcc .be r => .jcc .le r
+    | i => i⟩,
+  ⟨"xbr-drop", ["rangeSum", "bTok", "cmps"], id⟩,
+  ⟨"xbr-thread", ["rangeSum", "collatz", "nest"], id⟩]
 
 /-- The Lin program with every `band x, a, 0xFF` taken for an identity operation (`xidop-trunc`). -/
 def xIdopTrunc (P : Lin.Prog) : Lin.Prog :=
@@ -254,6 +272,8 @@ def compileXRegMut (o : Compile.Options) (m : XRegMutant) (p : Program) :
       let P := Compile.x64Prep o (Lin.linearize fp p.memBytes)
       let P := if m.name == "xidop-trunc" then xIdopTrunc P else P
       let P := if m.name == "xreg-jump-fall" then fallJumps P else P
+      let P := if m.name == "xbr-drop" then dropCmp P else P
+      let P := if m.name == "xbr-thread" then threadAll P else P
       pure (P, ← X64.selectFb k c P o.sel)
   let A' : Asm.Prog X64.arch := { A with funs := A.funs.map fun f =>
     { f with entry := m.block f.entry, blocks := f.blocks.map m.block } }

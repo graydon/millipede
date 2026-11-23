@@ -91,7 +91,15 @@ arm64 by default (`Compile.Options.regs`, `cregs`). Two values that copies make 
 location, so the copies that the lowering emits select to no code (`Compile.Options.copies`);
 the option `mpc --no-regalloc` turns the pass off. Before it, `RegAlloc.idOps` rewrites an
 operation by a right identity (`bor` by 0, `mul` by 1, …) to a move, which steps exactly alike
-(`step_idOps`, `Lock.pre`), so the lowering's `bor x, x, 0` and `mul i, i, 1` select to no code.
+(`step_idOps`, `Lock.idOps`), so the lowering's `bor x, x, 0` and `mul i, i, 1` select to no code.
+
+The branch pass runs next. A test of a slot that holds a condition becomes `jcmp`, a branch on
+the comparisons the condition was computed from. A slot known to hold a constant is replaced by
+the constant where it is an operand, and a jump whose target is a jump sure to be taken goes to
+that jump's target. A checker validates what the pass knows at each position, as it validates an
+allocation, and the allocator then drops every move or operation whose value is never used. A
+loop test such as `i < 64 && i < len` therefore selects to compares and conditional jumps
+(`Options.branches`, `mpc --no-branches`).
 
 `select` translates Lin to Asm. Each Lin instruction becomes a fixed block of machine
 instructions. An operand in a register location is used in place, and any other operand is
@@ -141,7 +149,8 @@ needed.
 Each simulation also relates the work counters, which is how the instruction bound reaches the
 machine. Flat and Lin count work in ticks, one per Core construct, weighted by the cost model, so
 the Flat counter equals the step count of Core's instrumented semantics exactly. Lin and the
-register-allocated Lin run in lock-step, with equal counters at every step.
+register-allocated Lin run in lock-step, with equal counters at every step. Where the branch pass
+threaded a jump, the source takes the skipped jumps while the rewritten program waits.
 
 The proof of each stage is as follows:
 
@@ -157,6 +166,9 @@ The proof of each stage is as follows:
 - `linearize` is a forward simulation in which Flat and Lin states have equal frames, memory,
   worlds and counters.
 - An allocation that the checker accepts runs in lock-step with the program it came from.
+- A rewrite of the branch pass that its checker accepts refines the program it came from. The
+  two step alike wherever the checked facts hold, and after a threaded jump the source takes the
+  jumps it skipped alone, which a decreasing index counts.
 - The same checker validates the live sets of the allocated program: run on the program against
   itself, with each position's map pairing every live location with itself, it accepts exactly
   when the sets are consistent with the code. The accepted check gives a lock-step simulation of

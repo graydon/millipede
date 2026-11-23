@@ -377,6 +377,25 @@ def refHpCall (a : List UInt64) : UInt64 :=
   let w3 := ac t4 v7
   w1 + w2 + w3 + t1 + t2 + t3 + t4 + v1 + v2 + v3 + v4 + v5 + v6 + v7 + v8
 
+/-- A loop with a test that ends it early and a range test of a byte, whose conditions the
+compiled code tests by branches on the comparisons (`Compile.Options.branches`). -/
+mp def rangeSum (x y : UInt64) : UInt64 := do
+  let mut acc : UInt64 := 0
+  for i in 0...64 do
+    if i >= (y &&& 63) then break
+    let c := (x >>> ((i &&& 7) * 8)) &&& 255
+    if c >= 97 && c <= 122 then
+      acc := acc + c * i
+    else ()
+  acc
+
+def refRangeSum (a : List UInt64) : UInt64 :=
+  let x := a[0]!.toNat
+  let n := a[1]!.toNat % 64
+  UInt64.ofNat ((List.range n).foldl (fun acc i =>
+    let c := x / 2 ^ (8 * (i % 8)) % 256
+    if 97 ≤ c ∧ c ≤ 122 then acc + c * i else acc) 0)
+
 /-- The scalar differential functions. -/
 def funcs : List TestFn :=
   [tf2 "addClamp" addClamp.exp (fun a => (addClamp a[0]! a[1]!).run) refAddClamp,
@@ -397,6 +416,7 @@ def funcs : List TestFn :=
    tf1 "nest" nest.exp (fun a => (nest a[0]!).run) refNest,
    tf3 "minmax" minmax.exp (fun a => (minmax a[0]! a[1]! a[2]!).run) refMinmax,
    tf3 "hpLeaf" hpLeaf.exp (fun a => (hpLeaf a[0]! a[1]! a[2]!).run) refHpLeaf,
-   tf3 "hpCall" hpCall.exp (fun a => (hpCall a[0]! a[1]! a[2]!).run) refHpCall]
+   tf3 "hpCall" hpCall.exp (fun a => (hpCall a[0]! a[1]! a[2]!).run) refHpCall,
+   tf2 "rangeSum" rangeSum.exp (fun a => (rangeSum a[0]! a[1]!).run) refRangeSum]
 
 end Millipede.Tests.Differential

@@ -18,7 +18,8 @@
 # are of three kinds.
 #  * Byte patches of the generated ELFs, which have the effect of a code-generation bug without
 #    rebuilding the compiler: `setb r8` becomes `setbe r8` (an unsigned less-than becomes
-#    less-or-equal), `div rcx` becomes `idiv rcx` (unsigned division becomes signed), and
+#    less-or-equal), `jae` becomes `ja` (a branch on an unsigned less-than taken one value too
+#    late), `div rcx` becomes `idiv rcx` (unsigned division becomes signed), and
 #    `shl r64,cl` becomes `shr r64,cl`. The qemu run of the affected functions must fail for
 #    each patch.
 #  * Pipeline mutants (Tests/Differential/Mutants.lean). The pipeline is run pass by pass with a
@@ -199,7 +200,9 @@ if [ "$selftest" = 1 ]; then
   if io_drive "$tmp/io/io.elf" "$tmp/io/wrong.script" >/dev/null 2>&1; then
     echo "selftest: I/O driver accepts a wrong expectation"; ok=1
   else echo "selftest: I/O driver rejects a wrong expectation"; fi
-  # `setb r8` on any register, the result's location register or `al`, becomes `setbe`; `div rcx`
+  # `setb r8` on any register, the result's location register or `al`, becomes `setbe`; `jae`
+  # becomes `ja` in `addClamp`, whose test is a branch on the comparison when allocation is on and
+  # a `setb` when it is off; `div rcx`
   # becomes `idiv rcx`; `shl r64, cl` becomes `shr` on `rax` or a location register `rbx rbp r12 …`
   # or `r8 r9 r10`
   setb="$(for m in c0 c1 c2 c3 c4 c5 c6 c7; do printf '0f92%s,' $m; done | sed 's/,$//')"
@@ -207,7 +210,8 @@ if [ "$selftest" = 1 ]; then
   shl="48d3e0,48d3e3,48d3e5,49d3e0,49d3e1,49d3e2,49d3e4,49d3e5,49d3e6,49d3e7"
   shr="48d3e8,48d3eb,48d3ed,49d3e8,49d3e9,49d3ea,49d3ec,49d3ed,49d3ee,49d3ef"
   catches cmps "$setb" "$setbe" || ok=1
-  catches addClamp "$setb" "$setbe" || ok=1
+  if [ "${MP_REGALLOC:-}" = 0 ]; then catches addClamp "$setb" "$setbe" || ok=1
+  else catches addClamp 0f83 0f87 || ok=1; fi
   catches divmod 48f7f1 48f7f9 || ok=1
   # the guard against compile-time evaluation fails on an image without a division
   rm -rf "$tmp/g"; mkdir "$tmp/g"; cp "$tmp"/*.0.elf "$tmp/g/"; cp "$tmp/g/addClamp.0.elf" "$tmp/g/divmod.0.elf"

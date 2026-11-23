@@ -12,8 +12,8 @@ and any other identity operation becomes a copy.
 The rewritten instruction executes exactly as the original (`exec_idOp`), and the pass changes no
 frame, call, return operand or jump, so the program steps exactly as the original from every
 state (`step_idOps`), its stack bound is the same under every frame model (`stackBytes_idOps`),
-and it is a lock-step refinement whose relation is equality. `Lock.pre` puts it in front of any
-other lock-step refinement, which is how `Compile.prep` runs it before the allocation.
+and it is a lock-step refinement whose relation is equality (`Lock.idOps`), which `Lock.trans`
+puts in front of the allocation.
 -/
 
 namespace Millipede.RegAlloc
@@ -127,19 +127,18 @@ theorem wf_idOps {P : Prog} (h : P.Wf) : (idOps P).Wf := by
   obtain ⟨ins₀, hm, rfl⟩ := hins
   simpa [idOpsFn] using wf_idOp (hc ins₀ hm)
 
-/-- A lock-step refinement of `idOps P` is one of `P`: the two programs step alike, start alike,
-and have the same stack bound and reactor boundaries. -/
-def Lock.pre {P P' : Prog} {k c : Nat} (L : Lock (idOps P) P' k c) : Lock P P' k c where
-  R := L.R
-  init := L.init
-  step {κ ω s t s'} h hs := L.step h (by rw [step_idOps]; exact hs)
-  world := L.world
-  clock := L.clock
-  boundary {s t} h h1 h2 := by
-    refine L.boundary h h1 ?_
-    obtain ⟨fn, l, hf, hc⟩ := h2
-    exact ⟨idOpsFn fn, l, by simp [idOps, hf], by simp [idOpsFn, hc, idOp]⟩
-  stackBytes φ := by rw [← stackBytes_idOps φ P]; exact L.stackBytes φ
-  wf h := L.wf (wf_idOps h)
+/-- The rewrite is a lock-step refinement whose relation is equality, counted in whole frames. -/
+def Lock.idOps (P : Prog) : Lock P (idOps P) 0 0 := LockStep.lock
+  { R := Eq
+    init := rfl
+    step := fun h hs => ⟨_, h ▸ (step_idOps _ P _ _).trans hs, rfl⟩
+    world := fun h => h ▸ rfl
+    clock := fun h => h ▸ rfl
+    boundary := fun {s t} h h1 h2 => by
+      subst h
+      obtain ⟨fn, l, hf, hc⟩ := h2
+      exact ⟨h1, idOpsFn fn, l, by simp [RegAlloc.idOps, hf], by simp [idOpsFn, hc, idOp]⟩
+    stackBytes := fun φ => by rw [FrameModel.words_zero, stackBytes_idOps]; exact Nat.le_refl _
+    wf := wf_idOps }
 
 end Millipede.RegAlloc
