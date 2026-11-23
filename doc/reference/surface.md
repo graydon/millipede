@@ -41,6 +41,7 @@ The following table lists every command, tactic and attribute, with the part tha
 | `let`, `let mut`, `:=`, `if`, `match`, `for`, `break`, `continue`, `return` | [statements.md](statements.md) |
 | `&`, `&mut`, `a[lo..hi]`, `[T; n]`, `+!`, `-!`, `*!`, `+?`, `-?`, `*?` | [expressions.md](expressions.md) |
 | `mp prove` | [proofs.md](proofs.md) |
+| `mp cost f ≤ C := proof`, `mp_cost_static` | [../design/resources.md](../design/resources.md) |
 | `mp_auto`, `mp_safe`, `mp_inst_posts`, `mp_vcgen_post` | [proofs.md](proofs.md) |
 | `mp_safe_setup`, `mp_loop_split`, `mp_loop_inv`, `mp_loop_lift`, `mp_check_terms` | [proofs.md](proofs.md) |
 | `fmt_close`, `fmt_safe`, `fmt_parsed`, `fmt_written`, `fmt_checked`, `fmt_field`, `fmt_skipped`, `fmt_full`, `fmt_pre`, `fmt_norm`, `fmt_split`, `fmt_mp`, `fmt_le`, `fmt_junk` | [proofs.md](proofs.md) |

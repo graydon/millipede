@@ -45,6 +45,9 @@ The reactor semantics counts the steps of the path a step takes, `p.stepSteps ω
 `p.stepCost` bounds them. `Exp.CostWithin e κ hb C` says that every run of `e` from an environment `env` takes at most
 `C env` steps, and a call is charged its callee's contract at its arguments. The static cost is
 such a contract, and a function may be given a smaller one that depends on its arguments.
+`mp cost f ≤ C := proof` proves the cost contract `f.cost`, in which `C` may mention the
+parameters of `f`, the cost model and `result`, and a caller cites it for the steps of a call.
+`scan` of the HTTP server has one, by the bytes from `lo` to `hi`.
 
 Theorems about the source hold for every cost model and every frame model. Each target supplies
 its own `κ` and `φ`, which turn steps into machine instructions and frames into bytes. For the

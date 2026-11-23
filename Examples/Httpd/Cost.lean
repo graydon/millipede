@@ -1,5 +1,5 @@
 import Examples.Httpd.Server
-import Millipede.Core.CostContract
+import Millipede.Meta.Cost
 import Millipede.Top.Compile
 
 /-!
@@ -54,6 +54,11 @@ theorem scan.costWithin (N : Nat) (hN : N < 2 ^ 64) (κ : CostModel) (ω : Oracl
     cases d
     · simp at hP; omega
     · simp [Exp.denote, Carry.set, Args.denote, Prim.denote, Atom.denote]
+
+/-- `scan`'s cost contract: a run searches at most the bytes from `lo` to `hi`. -/
+mp cost scan ≤ ((scan.exp N hN).withCount (hi.toNat - lo.toNat + 2)).cost κ .copy := by
+  intro N hN κ ω w s sl lo hi k want h
+  exact scan.costWithin N hN κ ω want k hi lo _ w (by simp [scan.req] at h; omega)
 
 /-- The server's reactor steps each take at most 100,000,000 steps of the source semantics under
 `X64.κ`, for every oracle. The static bound `httpd.stepCost` is 27,228,940,954. -/
