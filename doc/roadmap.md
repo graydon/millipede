@@ -69,9 +69,11 @@ once, of which the server's refinement is an instance. Information-flow labels a
 flow judgment is proved noninterferent once, and the server's step checks with its input buffer
 untrusted and its store trusted, so bytes read reach the store and the trusted sinks only through
 the generated parser (Tests/LabelsKV.lean). A constant-time mode is proved at the source.
-What remains for formats is a reader of one field in place, constants and ignored runs longer than eight
-bytes, a step bound of generated code in terms of the description, and a theorem about the trace
-of a program built on generated code.
+A reader of one field in place, constants and ignored runs of any length, and step bounds of
+generated code from the description are built. A theorem proved once gives the trace of a server
+over generated formats from the contracts of its step and handler (Tests/FormatPtSrv.lean). What
+remains for formats is to carry the step bounds to every cost model and to state the key-value
+server's refinement through that theorem.
 
 ## Phase 7: global types and relational proofs
 

@@ -12,6 +12,7 @@ a theorem proves it or when it is listed here.
 - `CompileAccepts.Statement` — Millipede/Top/Accept.lean — that the default `compile` accepts
   `revchunks`: the kernel does not finish the budget potential `Sel.potential` (20 minutes).
   Checked by `#guard` in Tests/Witness.lean.
+- `Exp.cost_le_ones.Statement` — Millipede/Format/Cost.lean — that the static cost under a cost model is at most its largest constant times the cost under `CostModel.ones`, which would carry the step bounds of `mp format steps` to every cost model: the induction over `Exp` needs a monotonicity lemma for each of its 21 constructors, which is not written.
 
 ## Still refused by `compile` (open)
 
@@ -48,7 +49,10 @@ Surface and tooling:
 - The code uses plain imports, not Lean's `module` system, which CLAUDE.md allows.
 - `inline` definitions with block parameters are not built, because no client needed one.
 - Contracts about events: `p.reach` is not derived for an effectful `init` whose contract is not about events; a root invariant of a program whose `step` has a contract about events is proved from the step's body (`kvsrv.inv_step`), since the contract says nothing of a run after `exit`.
-- Formats have no reader of one field in place, no constants or ignored runs over eight bytes, and no step bound in terms of the description; `mp format`'s step from the text to the description and `T.toVal` is trusted, and a program over generated code has no trace theorem. 
+- `mp format`'s step from the text to the description and `T.toVal` is trusted. A reader of one
+  field does not read a union's tag or an element of a repetition. The step bounds of
+  `mp format steps` count steps under `CostModel.ones` and hold only when each byte string and
+  repetition has as many cells as its bound.
 - `lower` lowers a callee's body at every call site, so its time grows with the call tree and not
   with the number of functions; `hoist` then shares the copies. `compile` also looks a callee up
   in a list at every call, so its time grows faster than the number of functions above a few
@@ -169,3 +173,6 @@ The following duplication is kept on purpose.
 - `IfaceOp.declare` in `Meta/Iface.lean` defines an interface operation's `req` from the
   structure's `_req` field, beside the one `mp def` defines from its `requires` clause.
 - `scripts/differential.sh` and `scripts/differential-a64.sh` share only `scripts/difflib.sh`.
+- The key-value server keeps its own machine, trace, simulation and read loop in
+  Tests/KVSpec.lean, Tests/KVRefine.lean and Tests/FormatKVSrv.lean, which repeat those of
+  Millipede/Format/Serve.lean, because its machine is stated over the abstract store.

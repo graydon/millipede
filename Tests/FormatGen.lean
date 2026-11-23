@@ -110,4 +110,16 @@ def sampleCanon : List UInt8 := sample.set 3 0
 #guard batchFmt.parse (sample.set 8 5) == none
 #guard batchFmt.check (sample.set 8 3) == none
 
+/-! ## Step bounds
+
+The static cost of the code of every structure, under the cost model that charges one for each
+construct, is within the bounds of its description, checked by the kernel. -/
+
+mp format steps Item
+mp format steps Hdr
+mp format steps Note
+mp format steps Batch
+
+example := @Batch.parseAt.steps
+
 end Millipede.Tests.FormatGen

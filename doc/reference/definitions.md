@@ -289,8 +289,8 @@ record. The forms of `d` are the following; `big` and `little` are the byte orde
 | `uint k big` | an unsigned integer of `1 ≤ k ≤ 8` bytes | `UInt64` |
 | `lbytes k big max` | a length of `k ≤ 8` bytes, at most `max`, then that many bytes | `LBytes M`, `max ≤ M` |
 | `bytes n` | `n` bytes | `Arr UInt8 n` |
-| `const [b, …]` | the bytes given, 1 to 8 of them | none: `_ : const […]` |
-| `skip n` | `n ≤ 8` bytes, ignored when read and written as zeros | none: `_ : skip n` |
+| `const [b, …]` | the bytes given, at least one | none: `_ : const […]` |
+| `skip n` | `n` bytes, ignored when read and written as zeros | none: `_ : skip n` |
 | `union k big \| t => (…) \| …` | a tag of `k ≤ 8` bytes, then the record of the arm with that tag | the tag: `UInt64` |
 | `array k big max S` | a count of `k ≤ 8` bytes, at most `max`, then that many values of `S` | `Seq S M`, `max ≤ M` |
 | `sized k big max S` | a length of `k ≤ 8` bytes, at most `max`, then that many bytes, which hold exactly one value of the structure `S`; `max` holds every value of `S` and fits in `k` bytes | `S` |
@@ -333,6 +333,20 @@ back to the value. A value that a parser returned is within `T.Bound` and is a v
 writing it gives bytes that parse back to it. The contracts relate the code to the generated `f`
 and `T.toVal`; that these are what the description's text says is checked by tests that compare
 them with terms written by hand.
+
+`mp format read T x.y` generates the reader of the field `x.y` of `T`, where `x` names a field of
+`T` and `y` a field of the structure in `x`. It defines
+`T.read_x_y (s : &[U8; N]) (pos : &mut UInt64) (out : &mut τ) : Bool`, with `τ` the field's type.
+Its contract says that whenever `Fmt.parse` accepts the bytes from `pos`, the result is true
+exactly when the parsed value has that field, and `out` then holds it. A union's tag and the
+elements of a repetition have no reader. `Tests/FormatRead.lean` reads the key of a request with
+`mp format read KReq key`.
+
+`mp format steps T` states `T.parseAt.steps`, `T.writeAt.steps` and `T.validAt.steps`, which bound
+the static cost of each function under `CostModel.ones` by 16 more than `Fmt.parseSteps`,
+`Fmt.writeSteps` or `Fmt.checkSteps` of the description. The kernel checks each by evaluation,
+and the command stops when one does not hold, which happens when a byte string or a repetition of
+`T` has more cells than its bound.
 
 ## Information flow
 

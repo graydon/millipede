@@ -4,6 +4,9 @@ import Millipede.Format.Code
 import Millipede.Format.Seq
 import Millipede.Format.Leaves
 import Millipede.Format.Nested
+import Millipede.Format.Field
+import Millipede.Format.Cost
+import Millipede.Meta.Sem
 
 namespace Millipede.Meta.Format
 
@@ -35,15 +38,15 @@ elab "fmt_is " c:ident : tactic => withMainContext do
 end Millipede.Meta.Format
 
 /-- Normalise the hypotheses of a verification condition of generated format code: tuple
-projections, the leaves' widths and byte orders, the results of calls that the code tested, and
-word equalities as equalities of naturals. -/
+projections, the leaves' widths and byte orders, the bytes of constants, the results of calls that
+the code tested, and word equalities as equalities of naturals. -/
 macro "fmt_norm" : tactic => `(tactic| (
   (try dsimp only at *)
   (try simp only [UInt64.reduceToNat, Millipede.Format.endian, ite_true, ite_false,
     Bool.false_eq_true, Bool.not_eq_false, Bool.not_eq_true, Bool.not_eq_true', Bool.not_eq_false',
     eq_self_iff_true, true_implies, false_implies, implies_true, beq_iff_eq,
     decide_eq_true_eq, decide_eq_false_iff_not, UInt64.lt_iff_toNat_lt, UInt64.le_iff_toNat_le, Nat.not_lt,
-    UInt64.sub_zero] at *)
+    UInt64.sub_zero, Vector.toList_mk] at *)
   (try subst_vars)
   (try simp only [← UInt64.toNat_inj, UInt64.reduceToNat, eq_self_iff_true, true_implies,
     false_implies, implies_true, Bool.false_eq_true] at *)
@@ -144,6 +147,56 @@ macro_rules
     | (rw [Millipede.Format.WrittenT.arm_eq]; split <;> rename_i hArm <;>
         first | (exfalso; omega) | ((try simp only [hArm, ↓reduceIte]) <;> fmt_written)); fmt_junk)
 
+/-- Prove `SkippedT f t B p ok p'` by walking the description `f`: a description of fixed width by
+a check of room, a nested message by its length, and anything else by its validator. -/
+syntax "fmt_skipped" : tactic
+macro_rules
+  | `(tactic| fmt_skipped) => `(tactic| first
+    | with_reducible assumption
+    | ((with_reducible apply Millipede.Format.SkippedT.noArm))
+    | ((with_reducible apply Millipede.Format.SkippedT.unit); fmt_le)
+    | ((with_reducible apply Millipede.Format.SkippedT.of_fixed);
+        (case h => with_reducible assumption); (case hf => rfl))
+    | ((with_reducible apply Millipede.Format.Skipped.sized);
+        (case hl => with_reducible assumption); (case hp => fmt_le))
+    | ((with_reducible apply Millipede.Format.Skipped.sized_stop);
+        (case hl => with_reducible assumption); fmt_junk)
+    | ((with_reducible apply Millipede.Format.Skipped.pair_cont);
+        (case ha => fmt_skipped); (case hb => fmt_skipped))
+    | ((with_reducible apply Millipede.Format.Skipped.pair_stop); (case ha => fmt_skipped); fmt_junk)
+    | ((with_reducible apply Millipede.Format.Skipped.union_cont);
+        (case ht => with_reducible assumption); (case ha => fmt_skipped))
+    | ((with_reducible apply Millipede.Format.Skipped.union_stop);
+        (case ht => with_reducible assumption); fmt_junk)
+    | (rw [Millipede.Format.SkippedT.arm_eq]; split <;> rename_i hArm <;>
+        first | (exfalso; omega) | ((try simp only [hArm, ↓reduceIte]) <;> fmt_skipped)); fmt_junk
+    | ((with_reducible apply Millipede.Format.SkippedT.of_checked); fmt_checked))
+
+/-- Prove `FieldAtT f t q B p ok w` by walking the description `f` and the path `q`, from the
+skippers' and the leaf parsers' contracts. -/
+syntax "fmt_field" : tactic
+macro_rules
+  | `(tactic| fmt_field) => `(tactic| first
+    | with_reducible assumption
+    | ((with_reducible apply Millipede.Format.FieldAtT.none))
+    | ((with_reducible apply Millipede.Format.FieldAtT.noArm))
+    | ((with_reducible apply Millipede.Format.FieldAtT.of_parsed); fmt_parsed)
+    | ((with_reducible apply Millipede.Format.FieldAt.fst); fmt_field)
+    | ((with_reducible apply Millipede.Format.FieldAt.snd_cont);
+        (case ha => fmt_skipped); (case hb => fmt_field))
+    | ((with_reducible apply Millipede.Format.FieldAt.snd_stop); (case ha => fmt_skipped); fmt_junk)
+    | ((with_reducible apply Millipede.Format.FieldAt.union_cont);
+        (case ht => with_reducible assumption); (case ha => fmt_field))
+    | ((with_reducible apply Millipede.Format.FieldAt.union_stop);
+        (case ht => with_reducible assumption); fmt_junk)
+    | ((with_reducible apply Millipede.Format.FieldAt.sized_cont);
+        (case hl => with_reducible assumption); (case hi => with_reducible assumption);
+        (case hB => fmt_nested))
+    | ((with_reducible apply Millipede.Format.FieldAt.sized_stop);
+        (case hl => with_reducible assumption); fmt_junk)
+    | (rw [Millipede.Format.FieldAtT.arm_eq]; split <;> rename_i hArm <;>
+        first | (exfalso; omega) | ((try simp only [hArm, ↓reduceIte]) <;> fmt_field)); fmt_junk)
+
 /-- Prove that a cell of the sub-slice `s[0..fin]` is full, from the full cells of `s`. -/
 macro "fmt_sview_full" : tactic => `(tactic| (
   simp only [Millipede.sview_isFull, Nat.zero_add, Bool.and_eq_true, decide_eq_true_eq]
@@ -184,6 +237,7 @@ macro_rules
     | (fmt_is Millipede.Format.ParsedT; fmt_parsed)
     | (fmt_is Millipede.Format.CheckedT; fmt_checked)
     | (fmt_is Millipede.Format.WrittenT; fmt_written)
+    | (fmt_is Millipede.Format.FieldAtT; fmt_field)
     | exact True.intro
     | omega
     | fmt_full

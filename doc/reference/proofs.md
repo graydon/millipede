@@ -227,6 +227,8 @@ the same calling convention.
 | `fmt_close` | closes a verification condition: a contract by `fmt_parsed`, `fmt_checked` or `fmt_written`, a bound by `omega`, full cells by `fmt_full`, splitting `∧` and introducing `→` |
 | `fmt_parsed` | proves `ParsedT f t B p ok p' v` by walking `f`: `Parsed.pair_cont`, `pair_stop`, `union_cont`, `union_stop`, `array`, `array_stop`, `array_big`, `sized_cont`, `sized_early`, `sized_inner_stop`, `sized_stop`, `ParsedT.arm_eq` (the branch the code did not take is closed by `omega`), `ParsedT.unit`, `ParsedT.noArm`, and a leaf's contract from the hypotheses |
 | `fmt_checked` | the same for a validator's `CheckedT`, with the `Checked.*` lemmas |
+| `fmt_field` | proves a reader's `FieldAtT` by walking the description and the path, with the `FieldAt.*` lemmas |
+| `fmt_skipped` | proves `SkippedT`: a description of fixed width by a check of room, a nested message by its length, records and unions by their parts, anything else by its validator |
 | `fmt_written` | the same for a writer's `WrittenT`, with `Written.pair`, `union`, `array`, `WrittenT.arm_eq`, `unit`, `noArm` |
 | `fmt_full` | proves that a buffer's cells are full after writers, through their contracts |
 | `fmt_pre` | closes a callee's `requires`: bounds and full cells |
@@ -240,8 +242,10 @@ the same calling convention.
 
 The option `mp.format.seedBug` (default `0`) exists for the generator's own tests: `1` makes the
 parser read its first integer in the other byte order, `2` gives each arm of the first union
-the code of the next arm, and `3` accepts a nested message whose value ends before its bytes do.
-Each makes the parser's contract proof fail, and the command stops
+the code of the next arm, `3` accepts a nested message whose value ends before its bytes do, `4` makes a reader of
+one field skip one byte too few, `5` compares the last byte of a constant with the wrong value,
+and `6` checks a parser's step bound against half the description's bound. Each makes a contract
+proof or a step bound fail, and the command stops
 (`Tests/FormatGenFail.lean`).
 
 ## Attributes

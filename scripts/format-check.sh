@@ -21,16 +21,27 @@
 # a second Python reference; `--selftest` requires four wrong batch references (the padding byte
 # echoed, a count of 4 accepted, a code of 4 bytes, a nested note whose length leaves bytes after
 # the note accepted) to disagree with both binaries.
+# Last it runs the point server of Tests/FormatPtSrv.lean, whose request holds a point nested with
+# a length prefix, on 8 written and 30 generated inputs on both targets against a third Python
+# reference; `--selftest` requires three wrong references (coordinates read little-endian, a
+# nested point with a length of 5 and a byte after it accepted, a reset that keeps the sums) to
+# disagree with both binaries.
+#   request  = seq:u8 op:u8 (op 1: len:u8 (<= 4), then exactly len bytes holding x:u16be y:u16be;
+#              op 2: nothing)
+#   response = seq:u8 sx:u32be sy:u32be, the sums of the points added since the last reset
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$HOME/tools/bin:$PATH"
 QEMU="${QEMU:-$HOME/tools/bin/qemu-x86_64}"
-lake build Tests.FormatKVSrv Tests.KVRefine Tests.FormatGenProg >/dev/null
+lake build Tests.FormatKVSrv Tests.KVRefine Tests.FormatGenProg Tests.FormatPtSrv >/dev/null
 if [ ! -x .lake/kvsrv-x64 ] || [ ! -x .lake/kvsrv-a64 ]; then
   lake env lean Tests/FormatKVSrv.lean >/dev/null
 fi
 if [ ! -x .lake/batch-x64 ] || [ ! -x .lake/batch-a64 ]; then
   lake env lean Tests/FormatGenProg.lean >/dev/null
+fi
+if [ ! -x .lake/ptsrv-x64 ] || [ ! -x .lake/ptsrv-a64 ]; then
+  lake env lean Tests/FormatPtSrv.lean >/dev/null
 fi
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
@@ -244,7 +255,80 @@ brun() {  # brun <image> <input> <reference flag>
 for img in x64 a64; do
   for in in $binputs; do brun "$img" "$in" "" || fail=1; n=$((n + 1)); done
 done
+# The point server of Tests/FormatPtSrv.lean.
+cat > "$tmp/pref.py" <<'EOF'
+import sys
+data = open(sys.argv[1], "rb").read()[:256]
+mut = sys.argv[3] if len(sys.argv) > 3 else ""   # the selftest's wrong references
+out, pos, code, sx, sy = bytearray(), 0, 0, 0, 0
+def u16(b): return b[0] | b[1] << 8 if mut == "le" else b[0] << 8 | b[1]
+while pos < len(data):
+    if pos + 2 > len(data): code = 1; break
+    seq, op = data[pos], data[pos + 1]
+    if op == 1:
+        p = pos + 2
+        if p + 1 > len(data): code = 1; break
+        n = data[p]
+        if n > (5 if mut == "slack" else 4) or p + 1 + n > len(data): code = 1; break
+        if n < 4: code = 1; break
+        x, y = u16(data[p + 1:p + 3]), u16(data[p + 3:p + 5])
+        sx, sy, pos = (sx + x) % 2 ** 32, (sy + y) % 2 ** 32, p + 1 + n
+    elif op == 2:
+        if mut != "noreset": sx = sy = 0
+        pos += 2
+    else: code = 1; break
+    out += bytes([seq]) + sx.to_bytes(4, "big") + sy.to_bytes(4, "big")
+open(sys.argv[2], "wb").write(bytes(out))
+print(code)
+EOF
+cat > "$tmp/pgen.py" <<'EOF'
+import random, sys
+rnd = random.Random(int(sys.argv[2]))
+out = bytearray()
+for _ in range(rnd.randrange(1, 40)):
+    if rnd.randrange(5) == 0: out += bytes([rnd.randrange(256), 2])
+    else: out += bytes([rnd.randrange(256), 1, 4] + [rnd.randrange(256) for _ in range(4)])
+end = rnd.randrange(7)   # sometimes end in a malformed request
+if end == 1: out += bytes([9, 3])
+elif end == 2: out += bytes([9, 1, 5, 0, 1, 0, 2, 7])   # a byte after the point
+elif end == 3: out += bytes([9, 1, 3, 0, 1, 0])          # a point cut short
+elif end == 4: out = out[:rnd.randrange(len(out) + 1)]
+open(sys.argv[1], "wb").write(bytes(out))
+EOF
+pmk() { python3 -c "import sys; sys.stdout.buffer.write(bytes.fromhex(sys.argv[1]))" "$2" > "$tmp/$1"; }
+pmk p-empty ""
+pmk p-one "07 01 04 0001 0002"
+pmk p-sum "01 01 04 0100 0200  02 01 04 ffff 0001  03 01 04 0010 0010"
+pmk p-reset "01 01 04 0005 0006  02 02  03 01 04 0001 0001"
+pmk p-badop "01 01 04 0005 0006  02 07"
+pmk p-slack "01 01 05 0005 0006 09"
+pmk p-short "01 01 03 0005 00"
+pmk p-trunc "01 01 04 0005"
+pinputs="p-empty p-one p-sum p-reset p-badop p-slack p-short p-trunc"
+for i in $(seq 1 30); do python3 "$tmp/pgen.py" "$tmp/pgen$i" "$i"; pinputs="$pinputs pgen$i"; done
+prun() {  # prun <image> <input> <reference flag>
+  local img="$1" in="$2" flag="$3" want rc=0
+  want="$(python3 "$tmp/pref.py" "$tmp/$in" "$tmp/$in.want" $flag)"
+  if [ "$img" = x64 ]; then "$QEMU" .lake/ptsrv-x64 < "$tmp/$in" > "$tmp/$in.got" || rc=$?
+  else .lake/ptsrv-a64 < "$tmp/$in" > "$tmp/$in.got" || rc=$?; fi
+  if [ "$rc" != "$want" ]; then echo "format-check: ptsrv $img < $in: exit $rc, expected $want"; return 1; fi
+  if ! cmp -s "$tmp/$in.got" "$tmp/$in.want"; then echo "format-check: ptsrv $img < $in: wrong output"; return 1; fi
+}
+for img in x64 a64; do
+  for in in $pinputs; do prun "$img" "$in" "" || fail=1; n=$((n + 1)); done
+done
 if [ "$mode" = "--selftest" ]; then
+  for img in x64 a64; do
+    for m in le slack noreset; do
+      caught=""
+      for in in $pinputs; do
+        if ! prun "$img" "$in" "$m" >/dev/null; then caught="$in"; break; fi
+      done
+      if [ -z "$caught" ]; then
+        echo "format-check: selftest: the wrong point reference $m was accepted ($img)"; fail=1
+      else echo "format-check: selftest: the wrong point reference $m is caught by $caught ($img)"; fi
+    done
+  done
   for img in x64 a64; do
     for m in le lenmax wrongarm; do
       caught=""
@@ -270,4 +354,4 @@ if [ "$mode" = "--selftest" ]; then
   [ "$fail" = 0 ] && echo "format-check: selftest OK"
 fi
 if [ "$fail" != 0 ]; then echo "format-check: FAILED"; exit 1; fi
-echo "format-check: $n runs (both binaries of both programs, and kvTrace) agree with the references"
+echo "format-check: $n runs (both binaries of the three programs, and kvTrace) agree with the references"

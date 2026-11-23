@@ -69,7 +69,7 @@ A description is canonical unless it contains ignored bytes, which may hold anyt
 
 Millipede code over byte slices parses, writes and checks every leaf form: integers of one to
 eight bytes, byte strings of a fixed length or with a length prefix, and constants and ignored
-bytes of at most eight bytes. A parser takes the position by `&mut` and returns true exactly when
+bytes of any length. A parser takes the position by `&mut` and returns true exactly when
 the model's parser accepts the bytes from the position, and then its contract gives the position
 after the value and the value. A writer writes exactly the model's bytes at the position and
 leaves every other byte of the buffer unchanged. A validator returns true exactly when the model's
@@ -104,5 +104,20 @@ server is proved to refine an abstract key-value store: for every oracle its tra
 write of the store's response to each request that `Fmt.parse` decodes from the input, and the
 exit, with status 1 at the first malformed request (Tests/KVRefine.lean).
 
-The parts of the plan that are not built, among them a reader of one field in place are listed in
-[../open-claims.md](../open-claims.md).
+A reader of one field reads a field from the bytes of a message without reading the rest. The
+command `mp format read T x.y` generates `T.read_x_y`, which skips the fields before the field and
+then reads it. A field of fixed width is skipped by a check of room, and a nested message or a
+byte string by its length. The reader's contract says that whenever `Fmt.parse` accepts the bytes,
+the field it read is the part of the parsed value at the field's path.
+
+The cost of handling a message is bounded from its description. `Fmt.parseSteps`,
+`Fmt.writeSteps` and `Fmt.checkSteps` bound the static cost of the generated parser, writer and
+validator under the cost model that charges one for each construct, and `mp format steps T` checks
+the bounds of the code of `T` in the kernel.
+
+A server built on generated code gets its trace from a theorem proved once. Its protocol gives,
+for its state and the input left, the bytes of the response and the input after the request, and
+its machine reads the input and then writes one response for each request. A program whose step
+meets `Serve.StepSpec` refines the machine for every oracle, and the handler's contract follows
+from those of the generated parser and writer, so a new server proves only its own handler. What
+is not built is listed in [../open-claims.md](../open-claims.md).

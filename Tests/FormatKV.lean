@@ -75,4 +75,13 @@ theorem respFmt_canonical : respFmt.canonical = true := rfl
 example {bs bs' : List UInt8} {v : Val} {r : List UInt8} (h : reqFmt.parse bs = some (v, r))
     (h' : reqFmt.parse bs' = some (v, r)) : bs = bs' := Fmt.parse_injective reqFmt_canonical h h'
 
+-- The static cost of the generated code, under the cost model that charges one for each
+-- construct, is within the bounds of the descriptions (`Fmt.parseSteps`, `Fmt.writeSteps`,
+-- `Fmt.checkSteps`), checked by the kernel.
+mp format steps KReq
+mp format steps KResp
+
+example : 16 + reqFmt.parseSteps = 1584 := rfl
+example := @KResp.writeAt.steps
+
 end Millipede.Tests.FormatKV

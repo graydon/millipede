@@ -6,8 +6,9 @@ import Millipede.Meta.FormatGen
 A description that disagrees with its structure is rejected before anything is generated, and a
 generator that emits wrong code (the test-only option `mp.format.seedBug`) makes the contract
 proof fail, which stops the command. The seeded bugs read an integer in the wrong byte order,
-swap the code of two union arms, and accept a nested message whose value ends before its bytes
-do.
+swap the code of two union arms, accept a nested message whose value ends before its bytes do,
+make a reader of one field skip one byte too few, compare the last byte of a constant of 16
+bytes with another value, and check a parser's step bound against half the description's bound.
 -/
 
 namespace Millipede.Tests.FormatGenFail
@@ -126,5 +127,63 @@ mp format o2 for Outer := (inner : sized 1 big 6 Inner)
 
 -- Without a seeded bug the same description is accepted.
 mp format o3 for Outer := (inner : sized 1 big 6 Inner)
+
+-- The seeded bug 4: the reader of `name` skips one byte of the two-byte id.
+/--
+error: mp format: the proof of the reader's contract `Millipede.Tests.FormatGenFail.R.read_name.spec` failed, so the description is not accepted (no step of the walk over the description proves this goal)
+-/
+#guard_msgs in
+set_option mp.format.seedBug 4 in
+mp format read R name
+
+-- Without a seeded bug the same reader is accepted.
+mp format read R name
+
+structure M where
+  v : UInt64
+deriving Data
+
+-- A constant has at least one byte.
+/-- error: mp format: a `const` has at least one byte -/
+#guard_msgs in
+mp format m0 for M := (_ : const [], v : uint 1 big)
+
+-- The seeded bug 5: the parser compares the last byte of the constant with the next value.
+/--
+error: mp format: the proof of the parser's contract `Millipede.Tests.FormatGenFail.M.parseAt.spec` failed, so the description is not accepted (no step of the walk over the description proves this goal)
+-/
+#guard_msgs in
+set_option mp.format.seedBug 5 in
+mp format m1 for M :=
+  (_ : const [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16], v : uint 1 big)
+
+-- Without a seeded bug the same description is accepted.
+mp format m2 for M :=
+  (_ : const [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16], v : uint 1 big)
+
+-- The seeded bug 6: the parser's step bound is checked against half the description's bound.
+/--
+error: mp format steps: the static cost of `Millipede.Tests.FormatGenFail.R.parseAt` exceeds the bound that the description gives; the bound holds when each byte string and repetition has as many cells as its bound
+-/
+#guard_msgs in
+set_option mp.format.seedBug 6 in
+mp format steps R
+
+-- Without a seeded bug the bounds hold.
+mp format steps R
+
+structure W where
+  name : LBytes 8
+deriving Data
+
+mp format w1 for W := (name : lbytes 1 big 4)
+
+-- A byte string with more cells than its bound: the loops of the code run over the cells, so the
+-- description's bound does not hold.
+/--
+error: mp format steps: the static cost of `Millipede.Tests.FormatGenFail.W.parseAt` exceeds the bound that the description gives; the bound holds when each byte string and repetition has as many cells as its bound
+-/
+#guard_msgs in
+mp format steps W
 
 end Millipede.Tests.FormatGenFail

@@ -16,6 +16,10 @@ call.
 | `Millipede.Lib.Cap` | `Cap c`, the token of the capability class `c`, and `Cap.drop` |
 | `Millipede.Format.Model` | format descriptions `Fmt`, their values `Val`, and `parse`, `write`, `check` |
 | `Millipede.Format.Code` | parsers and writers of the leaves of a description, over byte slices |
+| `Millipede.Format.Field` | paths into values, and skippers and readers of one field |
+| `Millipede.Format.Cost` | the step bounds `Fmt.parseSteps`, `writeSteps`, `checkSteps` |
+| `Millipede.Format.Serve` | servers over formats: protocols, their machines and traces, `refines_events` |
+| `Millipede.Format.ServeCode` | the read loop `fill` that servers over formats share |
 
 ## Pools
 
@@ -185,6 +189,9 @@ v`.
 | `writeLBytes (&mut d) (&mut pos) k big (&b)` | `lbytes k _ _` from `LBytes M` | `Written` |
 | `parseLen (&s) (&mut pos) k big max (&mut fin)` | the length of `sized k _ max _` | `LenParsed`: the position after the length and the end `fin` of the nested bytes |
 | `writeLen (&mut d) start k big fin` | the length of `sized k _ _ _` | writes the length of the bytes from `start + k` to `fin` at `start` |
+| `parseConstArr (&s) (&mut pos) (&c)` | `const c.toList`, with `c : Arr UInt8 K` | `Parsed` |
+| `writeConstArr (&mut d) (&mut pos) (&c)` | `const c.toList` | `Written` |
+| `writeZeros (K := n) (&mut d) (&mut pos)` | `skip n` | `Written` |
 
 A record or a union is parsed by a sequence of calls, one per field, that stops at the first that
 fails, and its contract is proved from the fields' contracts by `Parsed.pair_cont`,

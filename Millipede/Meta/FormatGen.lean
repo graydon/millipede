@@ -125,12 +125,14 @@ syntax (name := fmtSafe) "fmt_safe" " [" ident,* "]" : tactic
     | (set_option linter.unusedSimpArgs false in
         simp_all [UInt64.toNat_ofNat', Nat.mod_eq_of_lt, $defs,*]; done))))
 
-/-- What the generator records of a structure with a format: the name of its description and the
-description's `maxSize`. -/
+/-- What the generator records of a structure with a format: the name of its description, the
+description's `maxSize`, and its width when every value has the same number of bytes
+(`Fmt.fixedSize`). -/
 structure FmtInfo where
   struct : Name
   fmtName : Name
   maxSize : Nat
+  fixed : Option Nat := none
 deriving Inhabited
 
 /-- The structures with a format, so that a later format can contain them. -/
@@ -144,7 +146,9 @@ register_option mp.format.seedBug : Nat := {
   defValue := 0
   descr := "test only: `mp format` emits a wrong parser, to show that its contract proof then \
     fails: 1 reads the first integer in the other byte order, 2 gives each arm of the first union \
-    the code of the next arm, 3 accepts a nested message whose value ends before its bytes do"
+    the code of the next arm, 3 accepts a nested message whose value ends before its bytes do, \
+    4 makes a reader of one field skip one byte too few of the first field of fixed width, \
+    5 compares the last byte of each constant with the next byte value"
 }
 
 /-- A leaf of a description. -/
@@ -154,8 +158,8 @@ inductive Leaf where
   | unit
   | bytes (n : Nat)
   | skip (n : Nat)
-  /-- The constant whose `k` big-endian bytes are those of `v`. -/
-  | const (k v : Nat)
+  /-- The constant of the bytes `bs`. -/
+  | const (bs : List Nat)
 deriving Inhabited, BEq
 
 /-- A node of a description, with the field of the structure it fills. -/
@@ -172,6 +176,14 @@ inductive Node where
   field `fld`. -/
   | sized (fld : Name) (k : Nat) (big : Bool) (max : Nat) (S : Name) (info : FmtInfo)
 deriving Inhabited
+
+/-- The nodes of the description of each structure with a format, so that a reader of one of its
+fields can be generated later. -/
+initialize formatNodesExt : SimplePersistentEnvExtension (Name × List Node) (NameMap (List Node)) ←
+  registerSimplePersistentEnvExtension {
+    addEntryFn := fun m (n, ns) => m.insert n ns
+    addImportedFn := fun as => as.foldl (fun m a => a.foldl (fun m (n, ns) => m.insert n ns) m) {}
+  }
 
 /-! ### Syntax -/
 
@@ -196,9 +208,9 @@ the structure `S`. -/
 syntax (name := fmtSized) &"sized " num ident num ident : mpFmt
 /-- `n` bytes, held in an `Arr UInt8 n`. -/
 syntax (name := fmtBytes) &"bytes " num : mpFmt
-/-- `n ≤ 8` ignored bytes, written as zeros; they fill no field. -/
+/-- `n` ignored bytes, written as zeros; they fill no field. -/
 syntax (name := fmtSkip) &"skip " num : mpFmt
-/-- The bytes given, at most 8, which must be present; they fill no field. -/
+/-- The bytes given, at least one, which must be present; they fill no field. -/
 syntax (name := fmtConst) &"const " "[" num,* "]" : mpFmt
 /-- A named description (a leaf `Fmt`), or a structure that has a format. -/
 syntax (name := fmtName) ident : mpFmt
@@ -208,6 +220,16 @@ syntax (name := fmtName) ident : mpFmt
 contracts proved. -/
 syntax (name := mpFormat) (docComment)? mpKw &"format " ident &" for " ident " := " mpFmtRec :
   command
+
+/-- `mp format steps T` checks in the kernel that the static cost of the parser, writer and
+validator of the structure `T` with a format `f` is within the bounds that `f` gives
+(`Fmt.parseSteps`, `Fmt.writeSteps`, `Fmt.checkSteps`), and states each as a theorem. -/
+syntax (name := mpFormatSteps) mpKw &"format " &"steps " ident : command
+
+/-- `mp format read T x.y` defines the reader `T.read_x_y` of the field `x.y` of a structure `T`
+with a format, which reads that field from the bytes of a message without reading the rest, with
+its contract proved. -/
+syntax (name := mpFormatRead) mpKw &"format " &"read " ident ident : command
 
 /-! ### From syntax to nodes -/
 
@@ -256,7 +278,7 @@ def leafText : Leaf → String
   | .unit => ".unit"
   | .bytes n => s!"(.bytes {n})"
   | .skip n => s!"(.skip {n})"
-  | .const k v => s!"(.const (Millipede.Format.encUint {k} .big {v}))"
+  | .const bs => s!"(.const {bs})"
 
 mutual
 /-- The node of a field. -/
@@ -284,17 +306,16 @@ partial def nodeOf (fld : Syntax) : CommandElabM Node := do
   | ``fmtSkip =>
     if let some x := nm? then
       throwErrorAt fld[0] "mp format: `skip` fills no field; write `_ : skip {k}`, not `{x}`"
-    unless k ≤ 8 do throwErrorAt d "mp format: `skip {k}`: at most 8 ignored bytes"
+    unless k < 2 ^ 64 do throwErrorAt d "mp format: `skip {k}`: fewer than 2 ^ 64 ignored bytes"
     let l := Leaf.skip k
     return .leaf none l (leafText l)
   | ``fmtConst =>
     if let some x := nm? then
       throwErrorAt fld[0] "mp format: `const` fills no field; write `_ : const […]`, not `{x}`"
     let bs := d[2].getSepArgs.toList.map (·.isNatLit?.getD 0)
-    unless 1 ≤ bs.length ∧ bs.length ≤ 8 do
-      throwErrorAt d "mp format: a `const` has 1 to 8 bytes"
+    unless 1 ≤ bs.length do throwErrorAt d "mp format: a `const` has at least one byte"
     if bs.any (· ≥ 256) then throwErrorAt d "mp format: a `const` byte is below 256"
-    let l := Leaf.const bs.length (bs.foldl (fun a b => a * 256 + b) 0)
+    let l := Leaf.const bs
     return .leaf none l (leafText l)
   | ``fmtArray =>
     let id := d[4]
@@ -479,7 +500,7 @@ partial def maxSizeOf : List Node → Nat
     | .leaf _ .unit _ => 0
     | .leaf _ (.bytes n) _ => n
     | .leaf _ (.skip n) _ => n
-    | .leaf _ (.const k _) _ => k
+    | .leaf _ (.const bs) _ => bs.length
     | .sub _ _ i => i.maxSize
     | .array _ k _ m _ i => k + m * i.maxSize
     | .sized _ k _ m _ _ => k + m
@@ -537,6 +558,10 @@ partial def boundsOf : List Node → List String
       | bs => some s!"(r.{x} = {t} → {" ∧ ".intercalate bs})"
     | _ => []) ++ boundsOf r
 
+/-- The statement that binds the constant of the bytes `bs` to `cst`. -/
+def constArr (ind : String) (bs : List Nat) : String :=
+  s!"{ind}let cst : Arr UInt8 {bs.length} := #v{bs}"
+
 /-- The statements of the parser of a record, then of `rest`. The state counts the unions, to
 name their tags, and records whether an integer was read, for the seeded bug 1. -/
 partial def parseStmts (seed : Nat) (ind : String) : List Node → StateM (Nat × Bool) (List String)
@@ -558,8 +583,11 @@ partial def parseStmts (seed : Nat) (ind : String) : List Node → StateM (Nat �
       return call s!"parseBytes (&s) (&mut pos) {n} (&mut out.{x})" ++ (← parseStmts seed ind rest)
     | .leaf _ (.skip n) _ =>
       return call s!"skipBytes (&s) (&mut pos) {n}" ++ (← parseStmts seed ind rest)
-    | .leaf _ (.const k v) _ =>
-      return call s!"parseConst (&s) (&mut pos) {k} {v}" ++ (← parseStmts seed ind rest)
+    | .leaf _ (.const bs) _ =>
+      -- The seeded bug 5 compares the last byte of a constant with the next byte value.
+      let bs := if seed == 5 then bs.dropLast ++ [(bs.getLastD 0 + 1) % 256] else bs
+      return constArr ind bs :: call s!"parseConstArr (&s) (&mut pos) (&cst)" ++
+        (← parseStmts seed ind rest)
     | .leaf _ _ _ => parseStmts seed ind rest
     | .sub x S _ =>
       return call s!"{S}.parseAt (&s) (&mut pos) (&mut out.{x})" ++ (← parseStmts seed ind rest)
@@ -610,8 +638,9 @@ partial def validStmts (ind : String) : List Node → StateM Nat (List String)
       return call s!"checkBytes (&s) (&mut pos) {n}" ++ (← validStmts ind rest)
     | .leaf _ (.skip n) _ =>
       return call s!"skipBytes (&s) (&mut pos) {n}" ++ (← validStmts ind rest)
-    | .leaf _ (.const k v) _ =>
-      return call s!"parseConst (&s) (&mut pos) {k} {v}" ++ (← validStmts ind rest)
+    | .leaf _ (.const bs) _ =>
+      return constArr ind bs :: call s!"parseConstArr (&s) (&mut pos) (&cst)" ++
+        (← validStmts ind rest)
     | .sub _ S _ => return call s!"{S}.validAt (&s) (&mut pos)" ++ (← validStmts ind rest)
     | .array _ k b m S _ =>
       let c ← get
@@ -655,9 +684,10 @@ partial def writeStmts (ind : String) : List Node → StateM Nat (List String)
     | .leaf (some x) (.bytes n) _ =>
       return s!"{ind}writeBytes (&mut d) (&mut pos) {n} (&v.{x})" :: (← writeStmts ind rest)
     | .leaf _ (.skip n) _ =>
-      return s!"{ind}writeSkip (&mut d) (&mut pos) {n}" :: (← writeStmts ind rest)
-    | .leaf _ (.const k v) _ =>
-      return s!"{ind}writeConst (&mut d) (&mut pos) {k} {v}" :: (← writeStmts ind rest)
+      return s!"{ind}writeZeros (K := {n}) (&mut d) (&mut pos)" :: (← writeStmts ind rest)
+    | .leaf _ (.const bs) _ =>
+      return constArr ind bs :: s!"{ind}writeConstArr (&mut d) (&mut pos) (&cst)" ::
+        (← writeStmts ind rest)
     | .leaf _ _ _ => writeStmts ind rest
     | .sub x S _ =>
       return s!"{ind}{S}.writeAt (&mut d) (&mut pos) (&v.{x})" :: (← writeStmts ind rest)
@@ -750,7 +780,7 @@ def sizedText (S Sd F : Name) (sz k : Nat) (big : Bool) (m : Nat) : List (String
       ensures Written (.sized {k} {e} {m} {F}) d d' pos pos' v.toVal ∧\n      \
         pos'.toNat ≤ pos.toNat + {k + sz} : Unit := do\n  \
     let start := pos\n  \
-    writeSkip (&mut d) (&mut pos) {k}\n  \
+    writeZeros (K := {k}) (&mut d) (&mut pos)\n  \
     {S}.writeAt (&mut d) (&mut pos) (&v)\n  \
     writeLen (&mut d) start {k} {big} pos"),
    (s!"the proof of the nested writer's contract `{S}.{w}.spec`", preamble ++
@@ -931,6 +961,180 @@ def validItemsText (S Sd F : Name) (m : Nat) : List (String × String) :=
   · fun _ _ (good, p, _) => good = true → p.toNat ≤ s.len.toNat"),
    ("the section of the generated code", "end")]
 
+/-! ### Readers of one field -/
+
+/-- The width of a node when every value of it has the same number of bytes. -/
+def nodeFixed : Node → Option Nat
+  | .leaf _ (.uint k _) _ => some k
+  | .leaf _ (.bytes n) _ => some n
+  | .leaf _ (.skip n) _ => some n
+  | .leaf _ (.const bs) _ => some bs.length
+  | .leaf _ .unit _ => some 0
+  | .sub _ _ i => i.fixed
+  | _ => none
+
+/-- The width of a record when every value of it has the same number of bytes, as
+`Fmt.fixedSize` computes it. -/
+def fixedOf (ns : List Node) : Option Nat :=
+  ns.foldr (fun n acc => do let a ← nodeFixed n; let b ← acc; pure (a + b)) (some 0)
+
+mutual
+/-- The path to the field `tgt` in a record of the nodes `ns`, as the text of a `Path`, or `none`
+when the record does not have the field. `sub` gives the nodes of a structure with a format. -/
+partial def pathRec (sub : Name → List Node) (tgt : List Name) : List Node → Option String
+  | [] => none
+  | [n] => pathNode sub tgt n
+  | n :: r => match pathNode sub tgt n with
+    | some p => some s!"(.fst {p})"
+    | none => (pathRec sub tgt r).map (s!"(.snd {·})")
+/-- The path to the field `tgt` in a node. -/
+partial def pathNode (sub : Name → List Node) (tgt : List Name) : Node → Option String
+  | .leaf (some x) _ _ => if tgt == [x] then some ".here" else none
+  | .sub x S _ | .sized x _ _ _ S _ =>
+    if tgt.head? == some x then
+      if tgt.length == 1 then some ".here" else pathRec sub tgt.tail (sub S)
+    else none
+  | .union _ _ _ arms =>
+    let ps := arms.map fun (t, ns) => (t, pathRec sub tgt ns)
+    if ps.all (·.2.isNone) then none else
+      some s!"(.body {ps.foldr (fun (t, p) acc => s!"(.arm {t} {p.getD ".none"} {acc})") ".none"})"
+  | _ => none
+end
+
+/-- The name of the reader of the field `tgt`. -/
+def readerName (tgt : List Name) : String :=
+  "read_" ++ "_".intercalate (tgt.map (·.toString))
+
+/-- The statements that skip one node, which is not a union. The state counts the locals. -/
+def skipStmts (ind : String) (n : Node) : StateM Nat (List String) := do
+  let call (c : String) : List String :=
+    [s!"{ind}let ok := {c}", s!"{ind}if !ok then return false"]
+  match nodeFixed n with
+  | some 0 => return []
+  | some w => return call s!"checkBytes (&s) (&mut pos) {w}"
+  | none =>
+  match n with
+  | .leaf _ (.lbytes k b m) _ => return call s!"checkLBytes (&s) (&mut pos) {k} {b} {m}"
+  | .sub _ S _ => return call s!"{S}.validAt (&s) (&mut pos)"
+  | .sized _ k b m _ _ =>
+    let c ← get
+    set (c + 1)
+    let e := s!"fin{c}"
+    return [s!"{ind}let mut {e} : UInt64 := 0"] ++
+      call s!"parseLen (&s) (&mut pos) {k} {b} {m} (&mut {e})" ++ [s!"{ind}pos := {e}"]
+  | .array _ k b m S _ =>
+    let c ← get
+    set (c + 1)
+    let cn := s!"count{c}"
+    return [s!"{ind}let mut {cn} : UInt64 := 0"] ++
+      call s!"parseUint (&s) (&mut pos) {k} {b} (&mut {cn})" ++
+      [s!"{ind}if {cn} > {m} then return false"] ++
+      call s!"{S}.validItems_{m} (&s) (&mut pos) {cn}"
+  | _ => return []
+
+/-- The statements of the reader of the field `tgt` in a record of the nodes `ns`, then of the
+nodes after it. The fields before the field are skipped, and the reader returns as soon as it has
+read the field. The state counts the locals and records whether a field of fixed width was
+skipped, for the seeded bug 4, which skips one byte too few of the first. -/
+partial def readStmts (sub : Name → List Node) (seed : Nat) (ind : String) (tgt : List Name) :
+    List Node → StateM (Nat × Bool) (List String)
+  | [] => pure [ind ++ "return false"]
+  | n :: rest => do
+    let call (c : String) : List String := [s!"{ind}let ok := {c}", s!"{ind}return ok"]
+    let fresh : StateM (Nat × Bool) Nat := modifyGet fun (c, b) => (c, (c + 1, b))
+    let union (k : Nat) (b : Bool) (bodies : List (Nat × List String)) : StateM (Nat × Bool) (List String) := do
+      let t := s!"tag{← fresh}"
+      return [s!"{ind}let mut {t} : UInt64 := 0",
+        s!"{ind}let ok := parseUint (&s) (&mut pos) {k} {b} (&mut {t})",
+        s!"{ind}if !ok then return false"] ++
+        bodies.flatMap (fun (tg, body) => s!"{ind}if {t} == {tg} then" :: body) ++
+        [s!"{ind}return false"]
+    match pathNode sub tgt n with
+    | some _ =>
+      match n with
+      | .leaf _ (.uint k b) _ => return call s!"parseUint (&s) (&mut pos) {k} {b} (&mut out)"
+      | .leaf _ (.lbytes k b m) _ =>
+        return call s!"parseLBytes (&s) (&mut pos) {k} {b} {m} (&mut out)"
+      | .leaf _ (.bytes w) _ => return call s!"parseBytes (&s) (&mut pos) {w} (&mut out)"
+      | .sub _ S _ =>
+        if tgt.length == 1 then return call s!"{S}.parseAt (&s) (&mut pos) (&mut out)"
+        return call s!"{S}.{readerName tgt.tail} (&s) (&mut pos) (&mut out)"
+      | .sized _ k b m S _ =>
+        let e := s!"fin{← fresh}"
+        let len := [s!"{ind}let mut {e} : UInt64 := 0",
+          s!"{ind}let ok := parseLen (&s) (&mut pos) {k} {b} {m} (&mut {e})",
+          s!"{ind}if !ok then return false"]
+        if tgt.length == 1 then
+          return len ++ [s!"{ind}let ok := {S}.parseAt (&s[0..{e}]) (&mut pos) (&mut out)",
+            s!"{ind}if !ok then return false", s!"{ind}if pos != {e} then return false",
+            s!"{ind}return true"]
+        return len ++ call s!"{S}.{readerName tgt.tail} (&s[0..{e}]) (&mut pos) (&mut out)"
+      | .union _ k b arms =>
+        let bodies ← arms.mapM fun (tg, ns) => do
+          if (pathRec sub tgt ns).isSome then
+            return (tg, ← readStmts sub seed (ind ++ "  ") tgt ns)
+          else return (tg, [ind ++ "  return false"])
+        union k b bodies
+      | _ => pure [ind ++ "return false"]
+    | none =>
+      match n with
+      | .union _ k b arms =>
+        let bodies ← arms.mapM fun (tg, ns) => do
+          return (tg, ← readStmts sub seed (ind ++ "  ") tgt (ns ++ rest))
+        union k b bodies
+      | _ =>
+        let (c, seeded) ← get
+        let skip ← match nodeFixed n with
+          | some w =>
+            if seed == 4 && !seeded && w > 0 then
+              set (c, true)
+              pure [s!"{ind}let ok := checkBytes (&s) (&mut pos) {w - 1}",
+                s!"{ind}if !ok then return false"]
+            else pure ((skipStmts ind n).run' c).run
+          | none => do
+            let (l, c') := ((skipStmts ind n).run c).run
+            set (c', seeded)
+            pure l
+        return skip ++ (← readStmts sub seed ind tgt rest)
+
+/-- The value of a reader's output `out'` in the model, by the kind of the field. -/
+partial def readVal (sub : Name → List Node) (tgt : List Name) : List Node → Option String
+  | [] => none
+  | n :: rest => match pathNode sub tgt n with
+    | none => readVal sub tgt rest
+    | some _ => match n with
+      | .leaf _ (.uint _ _) _ => some "(.num out'.toNat)"
+      | .leaf _ (.lbytes _ _ _) _ => some "out'.toVal"
+      | .leaf _ (.bytes w) _ => some s!"(.bytes (out'.toList.take {w}))"
+      | .sub _ S _ | .sized _ _ _ _ S _ =>
+        if tgt.length == 1 then some "out'.toVal" else readVal sub tgt.tail (sub S)
+      | .union _ _ _ arms => arms.findSome? fun (_, ns) => readVal sub tgt ns
+      | _ => none
+
+/-- The reader `T.read_…` of the field `tgt` of a structure `T` with the format `F`, whose output
+has the type `ty`, with the proofs of its contract and obligations. -/
+def readerText (T Tdecl F : Name) (tgt : List Name) (ty path val : String) (body : List String)
+    (unfold : List String) : List (String × String) :=
+  let r := readerName tgt
+  let fld := ".".intercalate (tgt.map (·.toString))
+  [("the section of the generated code", "section"),
+   ("the section of the generated code", "variable (fmtN : Nat) (fmtHN : fmtN < 2 ^ 64)"),
+   ("the section of the generated code", "include fmtHN"),
+   (s!"the reader `{T}.{r}`", preamble ++
+    s!"set_option mp.autoSafe false in\nset_option mp.autoSpec false in\n\
+    /-- Read the field `{fld}` of a `{T}` at `pos`, without reading the fields after it. -/\n\
+    mp def {Tdecl}.{r} (s : &[UInt8; fmtN]) (pos : &mut UInt64) (out : &mut {ty})\n    \
+      requires pos.toNat ≤ s.len.toNat\n    \
+      ensures FieldAt {F} {path} (Slots.bytes s s.len.toNat) pos result {val} : Bool := do\n" ++
+    "\n".intercalate body),
+   (s!"the proof of the reader's contract `{T}.{r}.spec`", preamble ++
+    s!"mp prove {Tdecl}.{r}.spec := by\n  intros\n  vcgen [{T}.{r}]\n  \
+      all_goals fmt_norm\n  all_goals try simp only [{", ".intercalate unfold}, ← UInt64.toNat_inj, UInt64.reduceToNat]\n  \
+      all_goals fmt_close"),
+   (s!"the proof of the reader's obligations `{T}.{r}.safe`", preamble ++
+    s!"set_option maxHeartbeats 8000000 in\nmp prove {Tdecl}.{r}.safe := by\n  fmt_safe [{F}]"),
+   ("the section of the generated code", "end")]
+
 /-- The generated commands' text, by what each defines. -/
 def genText (T Tdecl fName fFull : Name) (ns : List Node) (seed : Nat) (doc : String) :
     List (String × String) :=
@@ -1056,6 +1260,113 @@ def genText (T Tdecl fName fFull : Name) (ns : List Node) (seed : Nat) (doc : St
     setEnv env0
     modify fun st => { st with scopes := scopes0 }
     throw e
-  modifyEnv (formatExt.addEntry · { struct := T, fmtName := fFull, maxSize := maxSizeOf ns })
+  let info : FmtInfo := { struct := T, fmtName := fFull, maxSize := maxSizeOf ns, fixed := fixedOf ns }
+  modifyEnv (formatExt.addEntry · info)
+  modifyEnv (formatNodesExt.addEntry · (T, ns))
+
+/-- The structure with a format in the field `x` of a record, in its unions' arms too. -/
+partial def structOf (x : Name) : List Node → Option Name
+  | [] => none
+  | .sub y S _ :: r | .sized y _ _ _ S _ :: r => if x == y then some S else structOf x r
+  | .union _ _ _ arms :: r => (arms.findSome? fun (_, ns) => structOf x ns).orElse fun _ => structOf x r
+  | _ :: r => structOf x r
+
+/-- Define the reader of the field `tgt` of the structure `T` with a format, after the readers of
+the nested structures it calls. -/
+partial def genReader (ref : Syntax) (T : Name) (tgt : List Name) : CommandElabM Unit := do
+  let env ← getEnv
+  if env.contains (T ++ Name.mkSimple (readerName tgt)) then return
+  let some i := (formatExt.getState env).find? T
+    | throwErrorAt ref "mp format read: `{T}` has no format; give it one with `mp format … for {T}`"
+  let some ns := (formatNodesExt.getState env).find? T
+    | throwErrorAt ref "mp format read: the description of `{T}` is not recorded"
+  let sub (S : Name) : List Node := ((formatNodesExt.getState env).find? S).getD []
+  let fld := ".".intercalate (tgt.map (·.toString))
+  let some path := pathRec sub tgt ns
+    | throwErrorAt ref "mp format read: `{T}` has no field `{fld}` that a reader can read; a \
+        field is read when it is an integer, a byte string or a structure, outside repetitions"
+  let some val := readVal sub tgt ns
+    | throwErrorAt ref "mp format read: the field `{fld}` of `{T}` is a union's tag or a \
+        repetition, which a reader does not read"
+  -- The reader of the nested structure on the path comes first.
+  if let x :: tl@(_ :: _) := tgt then
+    if let some S := structOf x ns then genReader ref S tl
+  -- The type of the field, in the structure that holds it.
+  let mut holder := T
+  let mut r := tgt
+  let mut cur := ns
+  while r.length > 1 do
+    let some S := structOf r.head! cur | break
+    holder := S
+    r := r.tail
+    cur := sub S
+  let fs ← fieldsOf holder
+  let some (_, ty) := fs.find? (·.1 == r.head!)
+    | throwErrorAt ref "mp format read: `{holder}` has no field `{r.head!}`"
+  let tyS := toString (← liftTermElabM (ppExpr ty))
+  let seed := mp.format.seedBug.get (← getOptions)
+  let body := ((readStmts sub seed "  " tgt ns).run' (0, false)).run
+  let curNs ← getCurrNamespace
+  let Tdecl := if curNs.isPrefixOf T then T.replacePrefix curNs .anonymous else `_root_ ++ T
+  let unfold := [s!"{i.fmtName}"] ++ (leafNames ns).eraseDups
+  let cmds := readerText T Tdecl i.fmtName tgt tyS path val body unfold
+  let env0 ← getEnv
+  let scopes0 := (← get).scopes
+  try
+    for (what, src) in cmds do
+      runGen ref what src
+  catch e =>
+    setEnv env0
+    modify fun st => { st with scopes := scopes0 }
+    throw e
+
+/-- State and check the step bound of one generated function `fn` of the format `F`: for every
+buffer bound `N`, its static cost under `CostModel.ones` is at most `16 + bnd F`, which the
+kernel checks by evaluation. The seeded bug 6 checks the parser against half its bound. -/
+def stepTheorem (ref : Syntax) (fn F bnd : Name) (half : Bool) : CommandElabM Unit := do
+  let thm := fn ++ `steps
+  let rhs := if half then s!"(16 + {bnd} {F}) / 2" else s!"16 + {bnd} {F}"
+  let src := s!"∀ (N : Nat) (h : N < 2 ^ 64), Millipede.Exp.cost Millipede.CostModel.ones \
+    Millipede.Hb.split ({fn}.exp N h) ≤ {rhs}"
+  let stx ← match Parser.runParserCategory (← getEnv) `term src "<mp format steps>" with
+    | .ok s => pure s
+    | .error e => throwErrorAt ref "mp format steps: internal error: {e}"
+  liftTermElabM do
+    let ty ← Term.elabTerm stx (some (mkSort .zero))
+    Term.synthesizeSyntheticMVarsNoPostponing
+    let ty ← instantiateMVars ty
+    let pf ← forallTelescope ty fun xs body => do
+      let lhs := body.appFn!.appArg!
+      let rhs := body.appArg!
+      let refl := mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) (mkConst ``Bool.true)
+      mkLambdaFVars xs (mkApp3 (mkConst ``Nat.le_of_ble_eq_true) lhs rhs refl)
+    -- The kernel checks the theorem before the command ends, so that a bound that does not hold
+    -- stops the command with its own message.
+    try
+      withOptions (Elab.async.set · false) do
+        addDecl (.thmDecl { name := thm, levelParams := [], type := ty, value := pf })
+    catch _ =>
+      throwErrorAt ref "mp format steps: the static cost of `{fn}` exceeds the bound that the \
+        description gives; the bound holds when each byte string and repetition has as many \
+        cells as its bound"
+
+@[command_elab mpFormatSteps] def elabMpFormatSteps : CommandElab := fun stx => do
+  let T ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo stx[3]
+  let some i := (formatExt.getState (← getEnv)).find? T
+    | throwErrorAt stx[3] "mp format steps: `{T}` has no format; give it one with `mp format … for {T}`"
+  let half := mp.format.seedBug.get (← getOptions) == 6
+  -- A bound that does not hold leaves none of the theorems.
+  let env0 ← getEnv
+  try
+    stepTheorem stx (T ++ `parseAt) i.fmtName ``Millipede.Format.Fmt.parseSteps half
+    stepTheorem stx (T ++ `writeAt) i.fmtName ``Millipede.Format.Fmt.writeSteps false
+    stepTheorem stx (T ++ `validAt) i.fmtName ``Millipede.Format.Fmt.checkSteps false
+  catch e =>
+    setEnv env0
+    throw e
+
+@[command_elab mpFormatRead] def elabMpFormatRead : CommandElab := fun stx => do
+  let T ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo stx[3]
+  genReader stx T stx[4].getId.components
 
 end Millipede.Meta.Format

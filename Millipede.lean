@@ -197,3 +197,7 @@ import Millipede.Flow.Sound
 import Millipede.Flow.CT
 import Millipede.Meta.Label
 import Millipede.Compile.Hoist
+import Millipede.Format.Field
+import Millipede.Format.Cost
+import Millipede.Format.Serve
+import Millipede.Format.ServeCode

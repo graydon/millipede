@@ -35,7 +35,7 @@ The following table lists every command, tactic and attribute, with the part tha
 | `mp program`, `invariant` | [definitions.md](definitions.md) |
 | `deriving Data` | [definitions.md](definitions.md) |
 | `mp flow`, `under`, `constant_time`, `returns`, `mp flow program` | [definitions.md](definitions.md) |
-| `mp format`, `uint`, `lbytes`, `bytes`, `const`, `skip`, `union`, `array`, `sized` | [definitions.md](definitions.md) |
+| `mp format`, `mp format read`, `mp format steps`, `uint`, `lbytes`, `bytes`, `const`, `skip`, `union`, `array`, `sized` | [definitions.md](definitions.md) |
 | `mp dimension`, `mp unit` | [definitions.md](definitions.md) |
 | `mp interface`, `op`, `mp implementation` | [definitions.md](definitions.md) |
 | `let`, `let mut`, `:=`, `if`, `match`, `for`, `break`, `continue`, `return` | [statements.md](statements.md) |
@@ -43,7 +43,7 @@ The following table lists every command, tactic and attribute, with the part tha
 | `mp prove` | [proofs.md](proofs.md) |
 | `mp_auto`, `mp_safe`, `mp_inst_posts`, `mp_vcgen_post` | [proofs.md](proofs.md) |
 | `mp_safe_setup`, `mp_loop_split`, `mp_loop_inv`, `mp_loop_lift`, `mp_check_terms` | [proofs.md](proofs.md) |
-| `fmt_close`, `fmt_safe`, `fmt_parsed`, `fmt_written`, `fmt_checked`, `fmt_full`, `fmt_pre`, `fmt_norm`, `fmt_split`, `fmt_mp`, `fmt_le`, `fmt_junk` | [proofs.md](proofs.md) |
+| `fmt_close`, `fmt_safe`, `fmt_parsed`, `fmt_written`, `fmt_checked`, `fmt_field`, `fmt_skipped`, `fmt_full`, `fmt_pre`, `fmt_norm`, `fmt_split`, `fmt_mp`, `fmt_le`, `fmt_junk` | [proofs.md](proofs.md) |
 | `@[mp_auto]`, `@[mp_auto_fwd]`, `@[spec]` | [proofs.md](proofs.md) |
 | `#mp_cost`, `#mp_analyse`, `#mp_report` | [tools.md](tools.md) |
 | `#mp_compile`, `#mp_emit`, `mp_entry%`, `mpc` | [tools.md](tools.md) |

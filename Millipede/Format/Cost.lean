@@ -1,0 +1,92 @@
+import Millipede.Format.Model
+import Millipede.Meta.Sem
+
+/-!
+# Format descriptions: step bounds
+
+A bound on the steps of the code that `mp format` generates for a description, computed from the
+description alone. The steps are counted by the static cost `Exp.cost` under the cost model that
+charges one for each construct (`CostModel.ones`), which bounds the steps of every run of the
+code. `Fmt.parseSteps`, `Fmt.writeSteps` and `Fmt.checkSteps` bound the generated parser, writer
+and validator. Each leaf is charged the cost of its code with its call, a record the sum of its
+fields, a union its tag, one test for each arm and its largest arm, and a repetition or a byte
+string as many iterations as its bound.
+
+The bounds hold when each byte string and repetition of the structure has as many cells as its
+bound in the description, because the loops of the code run over the cells. The command
+`mp format steps T` checks the bounds of the code of `T` in the kernel and states them as
+theorems.
+
+A bound under `CostModel.ones` gives one under every cost model, scaled by the model's largest
+constant, by `Exp.cost_le_ones.Statement`, which is not proved.
+-/
+
+namespace Millipede.Format
+
+namespace Fmt
+
+/-- A bound on the steps of the generated parser of a description. -/
+def parseSteps : Fmt → Nat
+  | uint _ _ => 224
+  | bytes n => 40 + 12 * n
+  | const l => 40 + 26 * l.length
+  | skip _ => 32
+  | unit => 0
+  | pair a b => parseSteps a + parseSteps b + 16
+  | lbytes _ _ m => 240 + 12 * m
+  | array _ _ m f => 248 + m * (parseSteps f + 16)
+  | sized _ _ _ f => 256 + parseSteps f
+  | union _ _ arms => 240 + parseSteps arms
+  | arm _ f rest => 8 + max (parseSteps f) (parseSteps rest)
+  | noArm => 8
+
+/-- A bound on the steps of the generated writer of a description. -/
+def writeSteps : Fmt → Nat
+  | uint _ _ => 208
+  | bytes n => 32 + 12 * n
+  | const l => 32 + 14 * l.length
+  | skip n => 24 + 10 * n
+  | unit => 0
+  | pair a b => writeSteps a + writeSteps b + 16
+  | lbytes _ _ m => 224 + 12 * m
+  | array _ _ m f => 224 + m * (writeSteps f + 16)
+  | sized _ _ _ f => 240 + writeSteps f
+  | union _ _ arms => 224 + writeSteps arms
+  | arm _ f rest => 8 + max (writeSteps f) (writeSteps rest)
+  | noArm => 8
+
+/-- A bound on the steps of the generated validator of a description. -/
+def checkSteps : Fmt → Nat
+  | uint _ _ => 32
+  | bytes _ => 32
+  | const l => 40 + 26 * l.length
+  | skip _ => 32
+  | unit => 0
+  | pair a b => checkSteps a + checkSteps b + 16
+  | lbytes _ _ _ => 232
+  | array _ _ m f => 240 + m * (checkSteps f + 16)
+  | sized _ _ _ f => 248 + checkSteps f
+  | union _ _ arms => 248 + checkSteps arms
+  | arm _ f rest => 8 + max (checkSteps f) (checkSteps rest)
+  | noArm => 8
+
+end Fmt
+
+end Millipede.Format
+
+namespace Millipede
+
+/-- Every constant of the cost model `κ` is at most `M`. -/
+def CostModel.AtMost (κ : CostModel) (M : Nat) : Prop :=
+  κ.atom ≤ M ∧ κ.let_ ≤ M ∧ κ.ite ≤ M ∧ κ.prim ≤ M ∧ κ.div ≤ M ∧ κ.loop ≤ M ∧ κ.iter ≤ M ∧
+    κ.call ≤ M ∧ κ.ctor ≤ M ∧ κ.match_ ≤ M ∧ κ.ext ≤ M ∧ κ.word ≤ M ∧ κ.place ≤ M ∧ κ.mem ≤ M ∧
+    κ.ref ≤ M
+
+/-- The static cost under a cost model whose constants are at most `M` is at most `M` times the
+cost under `CostModel.ones`, since the cost is a sum of constants with counts that do not depend
+on the model. -/
+def Exp.cost_le_ones.Statement : Prop :=
+  ∀ (κ : CostModel) (M : Nat), κ.AtMost M → ∀ {Γ : List Ty} {t : Ty} (hb : Hb) (e : Exp Γ t),
+    e.cost κ hb ≤ e.cost CostModel.ones hb * M
+
+end Millipede

@@ -2,6 +2,7 @@ import Tests.FormatKV
 import Tests.KVSpec
 import Millipede.Meta.Emit
 import Millipede.Meta.Report
+import Millipede.Format.Serve
 
 /-!
 # A key-value server over the formats of Tests/FormatKV.lean
@@ -589,18 +590,6 @@ mp prove fill.spec := by
   all_goals generalize ω.answer history (KV.readCall inLen.toNat) = a at *
   all_goals exact ⟨_, rfl, rfl, trivial, by grind, by grind, ReadStep.of_vwrite hl (by grind) (by grind)⟩
 
-theorem drop_eq_of_length {B pre rest : List UInt8} {p p' : Nat} (hB : B.drop p = pre ++ rest)
-    (hp : p' + rest.length = B.length) : B.drop p' = rest := by
-  have hr : B.drop (p + pre.length) = rest := by
-    rw [← List.drop_drop, hB, List.drop_left]
-  have hl := congrArg List.length hB
-  simp only [List.length_drop, List.length_append] at hl
-  by_cases h : p ≤ B.length
-  · rw [show p' = p + pre.length by omega, hr]
-  · have : rest = [] := List.eq_nil_of_length_eq_zero (by omega)
-    subst this
-    simp at hp; simp [List.drop_eq_nil_of_le, hp]
-
 /-- The input left: the bytes read so far after the position of the next request. -/
 def inp (s : Srv) : List UInt8 := (s.inb.toList.take s.inLen.toNat).drop s.pos.toNat
 
@@ -712,7 +701,7 @@ mp prove srvStep.spec := by
         obtain ⟨-, rfl, rfl⟩ := hk
         refine ⟨?_, by trivial, by trivial, by trivial, ?_⟩
         · rw [vrange, List.drop_zero, hn, vunview_take hw (by omega) (by decide)]; rfl
-        · exact drop_eq_of_length (Fmt.parse_canonical reqFmt_canonical hp) (by simpa using hrest)
+        · exact Serve.drop_eq_of_length (Fmt.parse_canonical reqFmt_canonical hp) (by simpa using hrest)
 
 /-- An empty byte string. -/
 mp def LBytes.empty16 : LBytes 16 := { len := 0, data := Vector.replicate 16 0 }
