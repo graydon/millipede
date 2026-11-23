@@ -41,7 +41,8 @@ against the signature files of the modules it calls into, and links the objects 
 
 `mp_entry% "name" "description" p` is the term `Entry.mk "name" "description" p p.safe "p.safe" tab`
 of `Examples.registry`, with the same refusal, where `tab` is the program's table of named
-functions when `mp program` made one.
+functions. `mp program` makes the table of a program without generic parameters, and the entry
+makes it for a program constant that has none, such as an instance of a generic `mp program`.
 
 The kernel checks the proof when the entry is built. `p.safe` must have the type `p.Safe`, and
 its axioms must pass the classifier of `#audit`, so a `p.safe` that is incomplete, or has
@@ -118,11 +119,22 @@ def mkEntry (p : Name) (name desc : String) : MetaM Expr := do
       ledger would claim a safety proof that does not exist"
   return e
 
+/-- Builds the table of the program constant `p` when it has none, as for an instance of a generic
+`mp program`, from the value of `p` with the instance's arguments substituted. -/
+def addTableOf (p : Name) : TermElabM Unit := do
+  if (← getEnv).contains (p ++ `table) then return
+  let some ci := (← getEnv).find? p | return
+  unless ci.type.isConstOf ``Program do return
+  let v ← whnf (mkConst p (ci.levelParams.map mkLevelParam))
+  unless v.isAppOfArity ``Program.mk 3 do return
+  addProgramTable p v.appFn!.appArg! v.appArg!
+
 /-- `mp_entry% "name" "description" p` builds a driver entry, as the module doc describes. -/
 syntax (name := mpEntry) "mp_entry% " str ppSpace str ppSpace ident : term
 
 @[term_elab mpEntry] def elabMpEntry : TermElab := fun stx _ => do
   let p ← realizeGlobalConstNoOverloadWithInfo stx[3]
+  addTableOf p
   mkEntry p (stx[1].isStrLit?.getD "") (stx[2].isStrLit?.getD "")
 
 private unsafe def evalEmitUnsafe (e : Expr) : TermElabM (IO (Except String Nat)) :=
@@ -160,6 +172,7 @@ def emitArgs (stx : Syntax) (all : Bool) : TermElabM (Name × String × Expr × 
       | none => throwErrorAt stx[3] "unknown target '{n}' (known: \
           {", ".intercalate (targets.map (·.name))})"
   let desc := ((← findDocString? (← getEnv) p).getD "").splitOn "\n" |>.head!
+  addTableOf p
   let e ← withRef stx[1] (mkEntry p p.toString desc)
   let ra := mp.regalloc.get (← getOptions)
   let opt := mkApp2 (mkConst ``Opt.Config.mk) (toExpr Opt.Config.all.rounds)

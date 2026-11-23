@@ -81,7 +81,13 @@ call site of a name in the table carries the table's body. The frontend lowers a
 function by looking up its key, which is the callee's name with the tail mode, parameter
 locations, watermark, frame and return operands of the site, and lowers the body only for a new
 key. The result is the table that `hoist` makes, so a callee reached along many call paths is
-lowered once.
+lowered once. The Core passes run on such a program through the same table: each pass rewrites
+every function of the table once, and the rewritten program is lowered from the table of
+rewritten bodies.
+
+Whether a binder lives in frame slots depends on how its whole scope uses it. The frontend finds
+the answer for every binder of a function in one pass, so the lowering takes time linear in the
+function's size.
 
 A program can also be compiled module by module. Each Lean module that declares functions of the
 program becomes a module unit, and its backend compile reads only the signatures of the functions

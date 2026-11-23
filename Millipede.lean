@@ -198,9 +198,17 @@ import Millipede.Flow.CT
 import Millipede.Meta.Label
 import Millipede.Meta.Endorse
 import Millipede.Compile.Hoist
+import Millipede.Compile.SlotBind
 import Millipede.Compile.LowerTab
 import Millipede.Compile.LowerTabProof
 import Millipede.Compile.LowerTabFold
+import Millipede.Compile.CostTab
+import Millipede.Compile.WfTab
+import Millipede.Opt.Calls
+import Millipede.Opt.Memo
+import Millipede.Opt.TabPass
+import Millipede.Opt.TabInline
+import Millipede.Opt.TabOpt
 import Millipede.Top.LedgerTab
 import Millipede.Flow.Modular
 import Millipede.Core.Sec

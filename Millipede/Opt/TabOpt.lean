@@ -1,0 +1,384 @@
+import Millipede.Opt.TabInline
+
+/-!
+# The optimiser over a table
+
+`Config.optimizeT` runs the passes of a configuration as `Config.optimize` does, on a program in a
+sorted, closed table, and visits each function of the table once per pass. Its state is a program
+in a table with its bounds, a program after `inline` that waits for `fold`, or a plain program. A
+pass that cannot be done through the table, such as a pass other than `fold` after `inline`, or
+`inline` whose call sites are not good, turns the state into the plain program, on which the
+remaining passes run as in `Config.optimize`. `Config.optimizeT_prog` proves that the program of
+the final state is `Config.optimize`'s.
+-/
+
+namespace Millipede.Opt
+
+open Millipede
+
+/-! ## The passes with their table forms -/
+
+/-- How a pass is applied to a program in a table: by its sweeps, as `fold`, or as `inline`. -/
+inductive PassKind where
+  | sweeps (l : List Sweep)
+  | fold
+  | inline
+
+/-- What a pass of kind `k` does to a term. -/
+def PassKind.run : PassKind → {Γ : List Ty} → {t : Ty} → Exp Γ t → Exp Γ t
+  | .sweeps l, _, _, e => Sweep.runs l e
+  | .fold, _, _, e => foldPass.run e
+  | .inline, _, _, e => e.bu inlineRule
+
+/-- A registered pass with the way it is applied to a program in a table. -/
+structure PassT where
+  pass : Pass
+  kind : PassKind
+  hrun : ∀ {Γ : List Ty} {t : Ty} (e : Exp Γ t), pass.run e = kind.run e
+
+/-- The registry of passes with their table forms. -/
+def registryT : List PassT :=
+  [⟨inlinePass, .inline, fun _ => rfl⟩, ⟨foldPass, .fold, fun _ => rfl⟩,
+   ⟨dcePass, .sweeps [dceSweep], fun _ => rfl⟩, ⟨strengthPass, .sweeps [strengthSweep], fun _ => rfl⟩]
+
+theorem registryT_pass : registryT.map (·.pass) = registry := rfl
+
+/-- The passes of a configuration with their table forms. -/
+def Config.passesT (o : Config) : List PassT := registryT.filter (o.on.contains ·.pass.name)
+
+theorem Config.passesT_map (o : Config) : o.passesT.map (·.pass) = o.passes := by
+  simp only [Config.passesT, Config.passes, ← registryT_pass, List.filter_map]
+  rfl
+
+/-! ## A program after `inline` -/
+
+/-- The program `q` after `inline`. -/
+abbrev inlProg (q : Program) : Program := inlinePass.onProg q
+
+/-- A program in a table after `inline`, with what `fold` needs next: the memo of `inline`, `init`
+and `step` after `inline` with their call sites folded by `F3`, which are in `T1`, the proof that
+the call sites of every function of the table are good after `inline`, and the bounds of the
+inlined program. -/
+structure InlProg (κ : CostModel) (φ : FrameModel) where
+  tp : TabProg
+  M : Memo tp.T (IV.Rel κ φ tp.T)
+  ji : {x : Exp [] tp.q.State // x = (tp.q.init.bu inlineRule).mapCalls F3}
+  js : {x : Exp [tp.q.State] tp.q.State // x = (tp.q.step.bu inlineRule).mapCalls F3}
+  hi : ji.1.InT (T1 tp.T)
+  hs : js.1.InT (T1 tp.T)
+  good : ∀ n f, tp.T.get? n = some f → ((BI f.body).mapCalls F3).InT (T1 tp.T)
+  b : {b : Nat × Nat × Nat // b = (inlProg tp.q).bounds κ φ}
+
+/-- `T1` as a list, with each body from the memo. -/
+def InlProg.table {κ : CostModel} {φ : FrameModel} (ip : InlProg κ φ) :
+    {T' : FnTable // T' = T1 ip.tp.T} :=
+  let L : ILook κ φ ip.tp.T := ⟨ip.M.look, ip.M.look_sound⟩
+  ⟨ip.tp.T.attach.map fun f =>
+      ⟨f.1.name, f.1.ps, f.1.r, (L.t1 f.1.name f.1.body (FnTable.get?_of_mem ip.tp.T ip.tp.sorted f.1 f.2)).1⟩, by
+    simp only [T1, FnTable.mapDefs]
+    conv => rhs; rw [← List.attach_map_subtype_val ip.tp.T]
+    rw [List.map_map]
+    refine List.map_congr_left fun f _ => ?_
+    simp only [Function.comp_apply, (ILook.t1 _ _ _ _).2]
+    rfl⟩
+
+theorem T1_closed {T : FnTable}
+    (good : ∀ n f, T.get? n = some f → ((BI f.body).mapCalls F3).InT (T1 T)) : (T1 T).Closed := by
+  intro n f' hf'
+  rw [T1, FnTable.get?_mapDefs, Option.map_eq_some_iff] at hf'
+  obtain ⟨f, hf, rfl⟩ := hf'
+  intro g hg
+  rw [FnDef.map, ← foldNC_j] at hg
+  exact good n f hf g (foldNC_calls _ g hg)
+
+/-- The program after `inline` and `fold`, in `T1`. -/
+def InlProg.fold {κ : CostModel} {φ : FrameModel} (ip : InlProg κ φ) :
+    {tp : TabProg // tp.q = foldPass.onProg (inlProg ip.tp.q)} :=
+  let T' := ip.table
+  ⟨{ q := { ip.tp.q with init := foldNC ip.ji.1, step := foldNC ip.js.1 }
+     T := T'.1
+     sorted := by rw [T'.2, T1, FnTable.sorted_mapDefs]; exact ip.tp.sorted
+     closed := by rw [T'.2]; exact T1_closed ip.good
+     hi := by rw [T'.2]; exact fun g hg => ip.hi g (foldNC_calls _ g hg)
+     hs := by rw [T'.2]; exact fun g hg => ip.hs g (foldNC_calls _ g hg) }, by
+    simp only [ip.ji.2, ip.js.2, foldNC_j, Pass.onProg]; rfl⟩
+
+/-- The program after `inline` in the table of bodies after `inline`, when no call site is inside
+an inlined body, so that the program has one body under each name. -/
+def InlProg.tab0 {κ : CostModel} {φ : FrameModel} (ip : InlProg κ φ) :
+    Option {tp : TabProg // tp.q = inlProg ip.tp.q} :=
+  let L : ILook κ φ ip.tp.T := ⟨ip.M.look, ip.M.look_sound⟩
+  let bi := L.bt ip.tp.q.init ip.tp.hi
+  let bs := L.bt ip.tp.q.step ip.tp.hs
+  if hg : (ip.tp.T.all fun f => (ip.M.1[f.name]?).any (·.ok0)) && bi.1.2 && bs.1.2 then
+    have hg' := hg
+    let T' : {T' : FnTable // T' = ip.tp.T.mapDefs BI} :=
+      ⟨ip.tp.T.attach.map fun f =>
+        ⟨f.1.name, f.1.ps, f.1.r, (L.b1 f.1.name f.1.body (FnTable.get?_of_mem ip.tp.T ip.tp.sorted f.1 f.2)).1⟩, by
+        simp only [FnTable.mapDefs]
+        conv => rhs; rw [← List.attach_map_subtype_val ip.tp.T]
+        rw [List.map_map]
+        refine List.map_congr_left fun f _ => ?_
+        simp only [Function.comp_apply, (ILook.b1 _ _ _ _).2]
+        rfl⟩
+    some ⟨{ q := { ip.tp.q with init := bi.1.1, step := bs.1.1 }
+            T := T'.1
+            sorted := by rw [T'.2, FnTable.sorted_mapDefs]; exact ip.tp.sorted
+            closed := by
+              rw [T'.2]
+              intro n f' hf'
+              rw [FnTable.get?_mapDefs, Option.map_eq_some_iff] at hf'
+              obtain ⟨f, hf, rfl⟩ := hf'
+              simp only [Bool.and_eq_true, List.all_eq_true] at hg
+              have hm := hg.1.1 f (List.mem_of_find?_eq_some hf)
+              have hn := FnTable.get?_self hf
+              cases hv : ip.M.1[f.name]? with
+              | none => simp [hv] at hm
+              | some v =>
+                simp only [hv, Option.any_some] at hm
+                exact (ip.M.2 _ v hv f hn).ok0 hm
+            hi := by
+              rw [T'.2]; simp only [Bool.and_eq_true] at hg'; exact bi.2.2 hg'.1.2
+            hs := by
+              rw [T'.2]; simp only [Bool.and_eq_true] at hg'; exact bs.2.2 hg'.2 }, by
+      simp only [bi.2.1, bs.2.1, inlProg, Pass.onProg]; rfl⟩
+  else none
+
+/-! ## The optimiser's state -/
+
+/-- The state of the optimiser: a program in a table with its bounds, a program after `inline`
+that waits for `fold`, or a plain program. -/
+inductive OptSt (κ : CostModel) (φ : FrameModel) where
+  | tab (tp : TabProg) (b : {b : Nat × Nat × Nat // b = tp.q.bounds κ φ})
+  | inl (ip : InlProg κ φ)
+  | plain (q : Program)
+
+namespace OptSt
+
+variable {κ : CostModel} {φ : FrameModel}
+
+/-- The program the state stands for. -/
+def prog : OptSt κ φ → Program
+  | .tab tp _ => tp.q
+  | .inl ip => inlProg ip.tp.q
+  | .plain q => q
+
+/-- Whether bounds `b` are within bounds `b₀`, as `Program.Within` compares them. -/
+def withinB (b b₀ : Nat × Nat × Nat) : Bool :=
+  decide (b.1 ≤ b₀.1) && decide (b.2.1 ≤ b₀.2.1) && decide (b.2.2 ≤ b₀.2.2)
+
+theorem withinB_eq (q p : Program) : withinB (q.bounds κ φ) (p.bounds κ φ) = q.Within κ φ p := rfl
+
+/-- A pass with sweeps `l` applied under the resource guard to a program in a table. -/
+def sweepStep (l : List Sweep) (tp : TabProg) (b : {b : Nat × Nat × Nat // b = tp.q.bounds κ φ}) :
+    OptSt κ φ :=
+  let tp' := tp.sweeps l
+  let b' := tp'.1.bounds κ φ
+  if withinB b'.1 b.1 then .tab tp'.1 b' else .tab tp b
+
+theorem sweepStep_prog (P : Pass) (l : List Sweep)
+    (hP : ∀ {Γ : List Ty} {t : Ty} (e : Exp Γ t), P.run e = Sweep.runs l e) (tp : TabProg)
+    (b : {b : Nat × Nat × Nat // b = tp.q.bounds κ φ}) :
+    (sweepStep l tp b).prog = P.apply κ φ tp.q := by
+  have hq : (tp.sweeps l).1.q = P.onProg tp.q := by
+    rw [(tp.sweeps l).2]; simp only [Pass.onProg, hP]
+  have hw : withinB ((tp.sweeps l).1.bounds κ φ).1 b.1 = (P.onProg tp.q).Within κ φ tp.q := by
+    rw [((tp.sweeps l).1.bounds κ φ).2, b.2, hq, withinB_eq]
+  simp only [sweepStep, Pass.apply]
+  split <;> rename_i h <;> simp only [prog, hq, ← hw, h, ite_true, Bool.false_eq_true, ite_false]
+
+/-- The state after `inline` on a program in a table, from the memo of `inline`, `init` and `step`
+after `inline` with their call sites folded by `F3`, and the inlined program's bounds `b₁`. When
+`b₁` is within the program's bounds and every call site is good, the state waits for `fold`. -/
+def inlNext (tp : TabProg) (b : {b : Nat × Nat × Nat // b = tp.q.bounds κ φ})
+    (M : Memo tp.T (IV.Rel κ φ tp.T)) (ji : Built (T1 tp.T) ((tp.q.init.bu inlineRule).mapCalls F3))
+    (js : Built (T1 tp.T) ((tp.q.step.bu inlineRule).mapCalls F3))
+    (b₁ : {b : Nat × Nat × Nat // b = (inlProg tp.q).bounds κ φ}) : OptSt κ φ :=
+  if withinB b₁.1 b.1 then
+    if hg : (tp.T.all fun f => (M.1[f.name]?).any (·.ok)) && ji.1.2 && js.1.2 then
+      have hg' := hg
+      .inl ⟨tp, M, ⟨ji.1.1, ji.2.1⟩, ⟨js.1.1, js.2.1⟩,
+        ji.2.2 (by simp only [Bool.and_eq_true] at hg'; exact hg'.1.2),
+        js.2.2 (by simp only [Bool.and_eq_true] at hg'; exact hg'.2), fun n f hf => by
+          simp only [Bool.and_eq_true, List.all_eq_true] at hg
+          have hm := hg.1.1 f (List.mem_of_find?_eq_some hf)
+          have hn := FnTable.get?_self hf
+          cases hv : M.1[f.name]? with
+          | none => simp [hv] at hm
+          | some v =>
+            simp only [hv, Option.any_some] at hm
+            exact (M.2 _ v hv f hn).ok hm, b₁⟩
+    else .plain (inlProg tp.q)
+  else .tab tp b
+
+theorem inlNext_prog (tp : TabProg) (b : {b : Nat × Nat × Nat // b = tp.q.bounds κ φ})
+    (M : Memo tp.T (IV.Rel κ φ tp.T)) (ji : Built (T1 tp.T) ((tp.q.init.bu inlineRule).mapCalls F3))
+    (js : Built (T1 tp.T) ((tp.q.step.bu inlineRule).mapCalls F3))
+    (b₁ : {b : Nat × Nat × Nat // b = (inlProg tp.q).bounds κ φ}) :
+    (inlNext tp b M ji js b₁).prog = inlinePass.apply κ φ tp.q := by
+  have hw : withinB b₁.1 b.1 = (inlProg tp.q).Within κ φ tp.q := by rw [b₁.2, b.2]; rfl
+  unfold inlNext
+  rw [hw]
+  simp only [Pass.apply]
+  split
+  · split <;> rfl
+  · rfl
+
+/-- The bounds of a program after `inline`, from the memo of `inline`. -/
+def inlBounds (tp : TabProg) (L : ILook κ φ tp.T)
+    (ji : Built (T1 tp.T) ((tp.q.init.bu inlineRule).mapCalls F3))
+    (js : Built (T1 tp.T) ((tp.q.step.bu inlineRule).mapCalls F3)) :
+    {b : Nat × Nat × Nat // b = (inlProg tp.q).bounds κ φ} :=
+  let hb : Hb := if js.1.1.tailVar 0 then .whole 0 else .copy
+  let ci := L.cost .copy tp.q.init tp.hi
+  let cs := L.cost hb tp.q.step tp.hs
+  let si := L.stack tp.q.init tp.hi
+  let ss := L.stack tp.q.step tp.hs
+  ⟨(ci.1, cs.1, φ.frame (frameWords (max ji.1.1.slotWords js.1.1.slotWords)) + max si.1 ss.1), by
+    have hhb : hb = (inlProg tp.q).stepHb := by
+      simp only [hb, js.2.1, Exp.tailVar_mapCalls, Program.stepHb, inlProg, Pass.onProg]; rfl
+    simp only [Program.bounds, ci.2, cs.2, si.2, ss.2, ji.2.1, js.2.1, Exp.slotWords_mapCalls,
+      hhb, Program.stackBytes]
+    rfl⟩
+
+/-- `inline` applied under the resource guard to a program in a table. -/
+def inlStep (tp : TabProg) (b : {b : Nat × Nat × Nat // b = tp.q.bounds κ φ}) : OptSt κ φ :=
+  let M := Memo.build tp.closed (imaker κ φ tp.closed)
+  let L : ILook κ φ tp.T := ⟨M.look, M.look_sound⟩
+  let ji := L.jt tp.q.init tp.hi
+  let js := L.jt tp.q.step tp.hs
+  inlNext tp b M ji js (inlBounds tp L ji js)
+
+theorem inlStep_prog (tp : TabProg) (b : {b : Nat × Nat × Nat // b = tp.q.bounds κ φ}) :
+    (inlStep tp b).prog = inlinePass.apply κ φ tp.q := inlNext_prog ..
+
+/-- `fold` applied under the resource guard to a program after `inline`. -/
+def foldStep (ip : InlProg κ φ) : OptSt κ φ :=
+  let tp := ip.fold
+  let b := tp.1.bounds κ φ
+  if withinB b.1 ip.b.1 then .tab tp.1 b else .plain (inlProg ip.tp.q)
+
+theorem foldStep_prog (ip : InlProg κ φ) :
+    (foldStep ip).prog = foldPass.apply κ φ (inlProg ip.tp.q) := by
+  have hw : withinB (ip.fold.1.bounds κ φ).1 ip.b.1 =
+      (foldPass.onProg (inlProg ip.tp.q)).Within κ φ (inlProg ip.tp.q) := by
+    rw [(ip.fold.1.bounds κ φ).2, ip.b.2, ip.fold.2]; rfl
+  unfold foldStep
+  simp only [Pass.apply]
+  rw [← hw]
+  split <;> simp only [prog, ip.fold.2]
+
+/-- One pass applied under the resource guard to a program in a table. -/
+def stepTab (P : PassT) (tp : TabProg) (b : {b : Nat × Nat × Nat // b = tp.q.bounds κ φ}) :
+    OptSt κ φ :=
+  match P.kind with
+  | .sweeps l => sweepStep l tp b
+  | .fold => sweepStep [foldSweep, foldSweep, foldSweep] tp b
+  | .inline => inlStep tp b
+
+theorem stepTab_prog (P : PassT) (tp : TabProg) (b : {b : Nat × Nat × Nat // b = tp.q.bounds κ φ}) :
+    (stepTab P tp b).prog = P.pass.apply κ φ tp.q := by
+  obtain ⟨pass, kind, hrun⟩ := P
+  cases kind with
+  | sweeps l => exact sweepStep_prog pass l hrun tp b
+  | fold => exact sweepStep_prog pass _ (fun e => (hrun e).trans (foldPass_run e)) tp b
+  | inline =>
+    show (inlStep tp b).prog = _
+    rw [inlStep_prog]
+    simp only [Pass.apply, Pass.onProg, hrun]; rfl
+
+/-- One pass applied under the resource guard. After `inline`, `fold` gives a program in a table
+again, and so does any pass when no call site is inside an inlined body. -/
+def step (P : PassT) : OptSt κ φ → OptSt κ φ
+  | .plain q => .plain (P.pass.apply κ φ q)
+  | .tab tp b => stepTab P tp b
+  | .inl ip =>
+    match P.kind with
+    | .fold => foldStep ip
+    | _ => match ip.tab0 with
+      | some tp => stepTab P tp.1 ⟨ip.b.1, by rw [ip.b.2, tp.2]⟩
+      | none => .plain (P.pass.apply κ φ (inlProg ip.tp.q))
+
+theorem step_prog (P : PassT) (s : OptSt κ φ) : (step P s).prog = P.pass.apply κ φ s.prog := by
+  cases s with
+  | plain q => rfl
+  | tab tp b => exact stepTab_prog P tp b
+  | inl ip =>
+    obtain ⟨pass, kind, hrun⟩ := P
+    have hother : (match ip.tab0 with
+        | some tp => stepTab ⟨pass, kind, hrun⟩ tp.1 ⟨ip.b.1, by rw [ip.b.2, tp.2]⟩
+        | none => .plain (pass.apply κ φ (inlProg ip.tp.q))).prog =
+        pass.apply κ φ (inlProg ip.tp.q) := by
+      split
+      · rename_i tp _; rw [stepTab_prog, tp.2]
+      · rfl
+    cases kind with
+    | fold =>
+      show (foldStep ip).prog = _
+      rw [foldStep_prog]
+      simp only [Pass.apply, Pass.onProg, hrun]; rfl
+    | sweeps l => exact hother
+    | inline => exact hother
+
+/-- `applyAll` on the state. -/
+def applyAll : List PassT → OptSt κ φ → OptSt κ φ
+  | [], s => s
+  | P :: Ps, s => applyAll Ps (step P s)
+
+theorem applyAll_prog : ∀ (Ps : List PassT) (s : OptSt κ φ),
+    (applyAll Ps s).prog = Opt.applyAll κ φ (Ps.map (·.pass)) s.prog
+  | [], _ => rfl
+  | P :: Ps, s => by
+    simp only [applyAll, List.map_cons, Opt.applyAll, applyAll_prog Ps, step_prog]
+
+/-- `rounds` on the state. -/
+def rounds (Ps : List PassT) : Nat → OptSt κ φ → OptSt κ φ
+  | 0, s => s
+  | n + 1, s => rounds Ps n (applyAll Ps s)
+
+theorem rounds_prog (Ps : List PassT) : ∀ (n : Nat) (s : OptSt κ φ),
+    (rounds Ps n s).prog = Opt.rounds κ φ (Ps.map (·.pass)) n s.prog
+  | 0, _ => rfl
+  | n + 1, s => by simp only [rounds, Opt.rounds, rounds_prog Ps n, applyAll_prog]
+
+/-- The state of a program in a table, or of the plain program when it is not in a sorted, closed
+table. -/
+def start (κ : CostModel) (φ : FrameModel) (p : Program) (T : FnTable) (h : p.Coh T) :
+    OptSt κ φ :=
+  let ix := T.index
+  if hs : T.Sorted = true then
+    if hc : (T.all fun f => f.body.allIn ix) = true then
+      if hi : p.init.allIn ix = true then
+        if hst : p.step.allIn ix = true then
+          let closed : T.Closed := fun n f hf =>
+            Exp.inT_of_allIn f.body (h.1 n f hf)
+              (List.all_eq_true.1 hc f (List.mem_of_find?_eq_some hf))
+          let tp : TabProg := ⟨p, T, hs, closed, Exp.inT_of_allIn _ h.2.1 hi,
+            Exp.inT_of_allIn _ h.2.2 hst⟩
+          .tab tp (tp.bounds κ φ)
+        else .plain p
+      else .plain p
+    else .plain p
+  else .plain p
+
+theorem start_prog (κ : CostModel) (φ : FrameModel) (p : Program) (T : FnTable)
+    (h : p.Coh T) : (start κ φ p T h).prog = p := by
+  unfold start; simp only; repeat (first | rfl | split)
+
+end OptSt
+
+/-- `Config.optimize` for a program with a table, which applies the passes to each function of the
+table once while the program stays in a table. -/
+def Config.optimizeT (o : Config) (κ : CostModel) (φ : FrameModel) (p : Program) (T : FnTable)
+    (h : p.Coh T) : OptSt κ φ :=
+  if o.passes.isEmpty then OptSt.start κ φ p T h
+  else OptSt.rounds o.passesT o.rounds (OptSt.start κ φ p T h)
+
+theorem Config.optimizeT_prog (o : Config) (κ : CostModel) (φ : FrameModel) (p : Program)
+    (T : FnTable) (h : p.Coh T) : (o.optimizeT κ φ p T h).prog = o.optimize κ φ p := by
+  unfold Config.optimizeT Config.optimize
+  split
+  · exact OptSt.start_prog κ φ p T h
+  · rw [OptSt.rounds_prog, OptSt.start_prog, Config.passesT_map]
+
+end Millipede.Opt

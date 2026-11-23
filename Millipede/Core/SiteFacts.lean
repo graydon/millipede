@@ -280,6 +280,12 @@ theorem FnTable.get?_of_index (T : FnTable) (h : T.Sorted = true) (i : Nat) (f :
       rw [List.find?_cons, hb]
       exact ih hm (List.Pairwise.of_cons hp)
 
+/-- In a sorted table, every function is the one its name finds. -/
+theorem FnTable.get?_of_mem (T : FnTable) (h : T.Sorted = true) (f : FnDef) (hf : f ∈ T) :
+    T.get? f.name = some f := by
+  obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hf
+  exact FnTable.get?_of_index T h i f hi
+
 /-- Every function of a list is coherent with the table, as a chain of conjunctions. -/
 def FnTable.AllCoh (T : FnTable) : FnTable → Prop
   | [] => True
@@ -300,12 +306,9 @@ theorem FnTable.coh_of_all (T : FnTable) (h : T.AllCoh T) : T.Coh := by
 
 
 /-- What the compiler's frontend is given to lower each named function of a program once: the
-table of the functions, the proof that the program's call sites agree with it, and the proof that
-the program passes the borrow checker, which `mp program` derives from its functions'
-theorems. -/
+table of the functions and the proof that the program's call sites agree with it. -/
 structure Compile.Table (p : Program) where
   T : FnTable
   coh : p.Coh T
-  wf : p.wf = true
 
 end Millipede

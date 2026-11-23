@@ -98,6 +98,7 @@ import Tests.Hoist
 import Tests.Scale
 import Tests.CheckScale
 import Tests.LowerTab
+import Tests.SlotBind
 import Tests.LabelsSig
 import Tests.LabelsChain
 import Tests.LabelsKVSec

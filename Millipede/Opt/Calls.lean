@@ -1,0 +1,323 @@
+import Millipede.Opt.Config
+import Millipede.Core.SiteFacts
+
+/-!
+# A rewrite split at the call sites
+
+`Exp.bu R e` enters the body of every callee at every call site, so its time grows with the call
+tree. This file splits it in two. `Exp.buNC R e` applies the rule at every node of `e` without
+entering a callee's body, and `Exp.mapCalls g e` replaces the body `b` of each call site of `e` by
+`g b`, again without entering bodies. When the rule reads nothing of a callee's body, `bu_eq`
+proves that `e.bu R` is `(e.buNC R).mapCalls (·.bu R)`, so the rewritten body of a callee can be
+computed once and put at each of its sites.
+
+The rules of `fold` and `strength` read nothing of a callee's body. The rule of `dce` reads whether
+a callee is pure, which `Exp.pureN` takes from a function of the callee's name, and `bu_eq_of`
+covers it when that function is right at the term's call sites. A rule may drop or move call
+sites but never makes one, which `Exp.calls` states.
+-/
+
+namespace Millipede
+
+open Opt
+
+/-- A rewrite of callee bodies, which keeps the parameter and result types. -/
+abbrev BodyMap := ∀ {ps : List Ty} {r : Ty}, Exp ps r → Exp ps r
+
+/-- A rewrite of terms in every context. -/
+abbrev TermMap := ∀ {Γ : List Ty} {t : Ty}, Exp Γ t → Exp Γ t
+
+/-- Replaces the body `b` of each call site by `g b`, without entering bodies. -/
+def Exp.mapCalls (g : BodyMap) : {Γ : List Ty} → {t : Ty} → Exp Γ t → Exp Γ t
+  | _, _, .atom a => .atom a
+  | _, _, .let_ e₁ e₂ => .let_ (e₁.mapCalls g) (e₂.mapCalls g)
+  | _, _, .ite c e₁ e₂ => .ite c (e₁.mapCalls g) (e₂.mapCalls g)
+  | _, _, .prim p args => .prim p args
+  | _, _, .call n body args => .call n (g body) args
+  | _, _, .ok a => .ok a
+  | _, _, .err a => .err a
+  | _, _, .match_ s eE eO => .match_ s (eE.mapCalls g) (eO.mapCalls g)
+  | _, _, .ext sig args => .ext sig args
+  | _, _, .extMut sig args k => .extMut sig args (k.mapCalls g)
+  | _, _, .mk c args => .mk c args
+  | _, _, .read p => .read p
+  | _, _, .assign p a k => .assign p a (k.mapCalls g)
+  | _, _, .case s sp eP eQ => .case s sp (eP.mapCalls g) (eQ.mapCalls g)
+  | _, _, .put p i a k => .put p i a (k.mapCalls g)
+  | _, _, .take (dflt := _) p i k => .take p i (k.mapCalls g)
+  | _, _, .borrowShr p b k => .borrowShr p (b.mapCalls g) (k.mapCalls g)
+  | _, _, .borrowMut p b k => .borrowMut p (b.mapCalls g) (k.mapCalls g)
+  | _, _, .callRef n req b args k => .callRef n req (g b) args (k.mapCalls g)
+  | _, _, .guard g' => .guard g'
+  | _, _, .loop n cs init c b k => .loop n cs init (c.mapCalls g) (b.mapCalls g) (k.mapCalls g)
+
+/-- `Exp.bu f` without entering the bodies of callees. -/
+def Exp.buNC (f : TermMap) : {Γ : List Ty} → {t : Ty} → Exp Γ t → Exp Γ t
+  | _, _, .atom a => f (.atom a)
+  | _, _, .let_ e₁ e₂ => f (.let_ (e₁.buNC f) (e₂.buNC f))
+  | _, _, .ite c e₁ e₂ => f (.ite c (e₁.buNC f) (e₂.buNC f))
+  | _, _, .prim p args => f (.prim p args)
+  | _, _, .call n body args => f (.call n body args)
+  | _, _, .ok a => f (.ok a)
+  | _, _, .err a => f (.err a)
+  | _, _, .match_ s eE eO => f (.match_ s (eE.buNC f) (eO.buNC f))
+  | _, _, .ext sig args => f (.ext sig args)
+  | _, _, .extMut sig args k => f (.extMut sig args (k.buNC f))
+  | _, _, .mk c args => f (.mk c args)
+  | _, _, .read p => f (.read p)
+  | _, _, .assign p a k => f (.assign p a (k.buNC f))
+  | _, _, .case s sp eP eQ => f (.case s sp (eP.buNC f) (eQ.buNC f))
+  | _, _, .put p i a k => f (.put p i a (k.buNC f))
+  | _, _, .take (dflt := _) p i k => f (.take p i (k.buNC f))
+  | _, _, .borrowShr p b k => f (.borrowShr p (b.buNC f) (k.buNC f))
+  | _, _, .borrowMut p b k => f (.borrowMut p (b.buNC f) (k.buNC f))
+  | _, _, .callRef n req b args k => f (.callRef n req b args (k.buNC f))
+  | _, _, .guard g => f (.guard g)
+  | _, _, .loop n cs init c b k => f (.loop n cs init (c.buNC f) (b.buNC f) (k.buNC f))
+
+/-- A call site with its body rewritten by `g`. -/
+def FnDef.map (g : BodyMap) (f : FnDef) : FnDef := ⟨f.name, f.ps, f.r, g f.body⟩
+
+@[simp] theorem FnDef.map_name (g : BodyMap) (f : FnDef) : (f.map g).name = f.name := rfl
+
+theorem Exp.mapCalls_mapCalls (g h : BodyMap) {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
+    (e.mapCalls g).mapCalls h = e.mapCalls (fun b => h (g b)) := by
+  induction e <;> simp only [Exp.mapCalls, *]
+
+theorem Exp.calls_mapCalls (g : BodyMap) {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
+    (e.mapCalls g).calls = e.calls.map (FnDef.map g) := by
+  induction e <;> simp only [Exp.mapCalls, Exp.calls, List.map_append, List.map_cons,
+    List.map_nil, FnDef.map, *]
+
+/-- A rule that never makes a call site: every site of its result is a site of its input. -/
+def KeepsCalls (R : TermMap) : Prop :=
+  ∀ {Γ : List Ty} {t : Ty} (e : Exp Γ t), ∀ f ∈ (R e).calls, f ∈ e.calls
+
+theorem Exp.calls_buNC {R : TermMap} (hR : KeepsCalls R) {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
+    ∀ f ∈ (e.buNC R).calls, f ∈ e.calls := by
+  induction e <;> intro f hf <;> have := hR _ f hf <;>
+    simp only [Exp.calls, List.mem_append, List.mem_cons] at this ⊢ <;> grind
+
+/-- `bu` is `buNC` followed by the rewritten bodies at the call sites, for a rule `R` that agrees
+at every node, after the bodies are rewritten, with a rule `Rn` that reads no body. The agreement
+may depend on a property `P` of the call sites. -/
+theorem Exp.bu_eq_of (R Rn : TermMap) (P : FnDef → Prop) (hRn : KeepsCalls Rn)
+    (hR : ∀ {Γ : List Ty} {t : Ty} (x : Exp Γ t), (∀ f ∈ x.calls, P f) →
+      R (x.mapCalls (·.bu R)) = (Rn x).mapCalls (·.bu R))
+    {Γ : List Ty} {t : Ty} (e : Exp Γ t) (he : ∀ f ∈ e.calls, P f) :
+    e.bu R = (e.buNC Rn).mapCalls (·.bu R) := by
+  have hR' : ∀ {Γ : List Ty} {t : Ty} (x y : Exp Γ t), y = x.mapCalls (·.bu R) →
+      (∀ f ∈ x.calls, P f) → R y = (Rn x).mapCalls (·.bu R) := fun x _ h hp => h ▸ hR x hp
+  induction e with
+  | call n b args =>
+    simp only [Exp.bu, Exp.buNC]
+    exact hR' _ _ rfl he
+  | callRef n req b args k _ ih =>
+    simp only [Exp.calls, List.mem_cons] at he
+    simp only [Exp.bu, Exp.buNC]
+    rw [ih (fun f hf => he f (.inr hf))]
+    refine hR' _ _ rfl fun f hf => ?_
+    simp only [Exp.calls, List.mem_cons] at hf
+    rcases hf with rfl | hf
+    · exact he _ (.inl rfl)
+    · exact he f (.inr (Exp.calls_buNC hRn k f hf))
+  | let_ _ _ ih₁ ih₂ | ite _ _ _ ih₁ ih₂ | match_ _ _ _ ih₁ ih₂ | case _ _ _ _ ih₁ ih₂
+  | borrowShr _ _ _ ih₁ ih₂ | borrowMut _ _ _ ih₁ ih₂ =>
+    simp only [Exp.calls, List.mem_append] at he
+    simp only [Exp.bu, Exp.buNC]
+    rw [ih₁ fun f hf => he f (.inl hf), ih₂ fun f hf => he f (.inr hf)]
+    refine hR' _ _ rfl fun f hf => ?_
+    simp only [Exp.calls, List.mem_append] at hf
+    rcases hf with hf | hf
+    · exact he f (.inl (Exp.calls_buNC hRn _ f hf))
+    · exact he f (.inr (Exp.calls_buNC hRn _ f hf))
+  | extMut _ _ _ ih | assign _ _ _ ih | put _ _ _ _ ih | take _ _ _ ih =>
+    simp only [Exp.calls] at he
+    simp only [Exp.bu, Exp.buNC]
+    rw [ih he]
+    exact hR' _ _ rfl fun f hf => he f (Exp.calls_buNC hRn _ f hf)
+  | loop N cs init c b k ihc ihb ihk =>
+    simp only [Exp.calls, List.mem_append] at he
+    simp only [Exp.bu, Exp.buNC]
+    rw [ihc fun f hf => he f (.inl (.inl hf)), ihb fun f hf => he f (.inl (.inr hf)),
+      ihk fun f hf => he f (.inr hf)]
+    refine hR' _ _ rfl fun f hf => ?_
+    simp only [Exp.calls, List.mem_append] at hf
+    rcases hf with (hf | hf) | hf
+    · exact he f (.inl (.inl (Exp.calls_buNC hRn _ f hf)))
+    · exact he f (.inl (.inr (Exp.calls_buNC hRn _ f hf)))
+    · exact he f (.inr (Exp.calls_buNC hRn _ f hf))
+  | atom | prim | ok | err | ext | mk | read | guard => exact hR' _ _ rfl he
+
+/-! ## The rules of the passes read no body -/
+
+theorem Exp.subst_mapCalls (g : BodyMap) {Γ Δ : List Ty} {t : Ty} (σ : Sub Γ Δ) (e : Exp Γ t) :
+    (e.mapCalls g).subst σ = (e.subst σ).map (·.mapCalls g) := by
+  induction e generalizing Δ <;> simp only [Exp.mapCalls, Exp.subst, *] <;>
+    simp [Option.bind_map, Option.map_bind, Function.comp_def, Exp.mapCalls]
+
+theorem Exp.calls_subst {Γ Δ : List Ty} {t : Ty} (σ : Sub Γ Δ) (e : Exp Γ t) {e' : Exp Δ t}
+    (h : e.subst σ = some e') : e'.calls = e.calls := by
+  induction e generalizing Δ <;>
+    simp only [Exp.subst, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h <;>
+    grind [Exp.calls]
+
+theorem Exp.litVal?_mapCalls (g : BodyMap) {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
+    (e.mapCalls g).litVal? = e.litVal? := by
+  cases e <;> try rfl
+  all_goals rename_i a; cases a <;> rfl
+
+theorem instOr_mapCalls (g : BodyMap) {Γ : List Ty} {s t : Ty} (v : s.carrier) (k : Exp (s :: Γ) t) :
+    instOr v (k.mapCalls g) = (instOr v k).mapCalls g := by
+  unfold instOr
+  rw [Exp.subst_mapCalls]
+  cases k.subst _ <;> rfl
+
+theorem foldRule_mapCalls (g : BodyMap) {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
+    foldRule (e.mapCalls g) = (foldRule e).mapCalls g := by
+  cases e with
+  | let_ e₁ e₂ =>
+    simp only [Exp.mapCalls, foldRule, Exp.litVal?_mapCalls]
+    cases e₁.litVal? <;> simp only [Exp.mapCalls, instOr_mapCalls]
+  | ite c e₁ e₂ =>
+    cases c with
+    | var => rfl
+    | lit b => cases b <;> rfl
+  | match_ s eE eO =>
+    cases s with
+    | var => rfl
+    | lit r => cases r <;> simp only [Exp.mapCalls, foldRule, instOr_mapCalls]
+  | case s sp eP eQ =>
+    cases s with
+    | var => rfl
+    | lit v => simp only [Exp.mapCalls, foldRule]; split <;> simp only [instOr_mapCalls]
+  | _ => rfl
+
+theorem instOr_calls {Γ : List Ty} {s t : Ty} (v : s.carrier) (k : Exp (s :: Γ) t) :
+    (instOr v k).calls = k.calls := by
+  unfold instOr
+  cases h : k.subst _ with
+  | none => simp [Exp.calls]
+  | some k' => exact Exp.calls_subst _ k h
+
+theorem foldRule_keeps : KeepsCalls foldRule := by
+  intro Γ t e f hf
+  cases e with
+  | let_ e₁ e₂ =>
+    simp only [foldRule] at hf
+    split at hf <;> simp_all [Exp.calls, instOr_calls]
+  | ite c e₁ e₂ =>
+    cases c with
+    | var => exact hf
+    | lit b => cases b <;> simp_all [foldRule, Exp.calls]
+  | match_ s eE eO =>
+    cases s with
+    | var => exact hf
+    | lit r => cases r <;> simp_all [foldRule, Exp.calls, instOr_calls]
+  | case s sp eP eQ =>
+    cases s with
+    | var => exact hf
+    | lit v =>
+      simp only [foldRule] at hf
+      split at hf <;> simp_all [Exp.calls, instOr_calls]
+  | _ => exact hf
+
+theorem strengthPrim_mapCalls (g : BodyMap) {Γ ps : List Ty} {r : Ty} (p : Prim ps r)
+    (args : Args Γ ps) : (strengthPrim p args).mapCalls g = strengthPrim p args := by
+  unfold strengthPrim; split <;> (try split) <;> rfl
+
+theorem strengthPrim_calls {Γ ps : List Ty} {r : Ty} (p : Prim ps r) (args : Args Γ ps) :
+    (strengthPrim p args).calls = [] := by
+  unfold strengthPrim; split <;> (try split) <;> rfl
+
+theorem strengthRule_mapCalls (g : BodyMap) {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
+    strengthRule (e.mapCalls g) = (strengthRule e).mapCalls g := by
+  cases e <;> try rfl
+  exact (strengthPrim_mapCalls g _ _).symm
+
+theorem strengthRule_keeps : KeepsCalls strengthRule := by
+  intro Γ t e f hf
+  cases e <;> try exact hf
+  simp [strengthRule, strengthPrim_calls] at hf
+
+/-- `Exp.pure` with the purity of each callee's body given by a function of its name. -/
+def Exp.pureN (w : String → Bool) : {Γ : List Ty} → {t : Ty} → Exp Γ t → Bool
+  | _, _, .atom (t := t) _ => !t.linear
+  | _, _, .prim _ _ => true
+  | _, _, .mk (ps := ps) (t := t) _ _ => !t.linear && ps.all (!·.linear)
+  | _, _, .read (t := t) _ => !t.linear
+  | _, _, .let_ (s := s) e₁ e₂ => !s.linear && e₁.pureN w && e₂.pureN w
+  | _, _, .ite _ e₁ e₂ => e₁.pureN w && e₂.pureN w
+  | _, _, .call (ps := ps) (r := r) n _ _ => !r.linear && ps.all (!·.linear) && w n
+  | _, _, .case (t := t) _ _ eP eQ => !t.linear && eP.pureN w && eQ.pureN w
+  | _, _, _ => false
+
+theorem Exp.pure_mapCalls (g : BodyMap) (w : String → Bool) {Γ : List Ty} {t : Ty} (e : Exp Γ t)
+    (h : ∀ f ∈ e.calls, w f.name = (g f.body).pure) : (e.mapCalls g).pure = e.pureN w := by
+  induction e <;> simp only [Exp.calls, List.mem_append, List.mem_cons, List.mem_nil_iff,
+    or_false] at h <;> simp only [Exp.mapCalls, Exp.pure, Exp.pureN] <;> grind
+
+/-- The `dce` rule with the purity of callees given by a function of their names. -/
+def dceRuleN (w : String → Bool) : {Γ : List Ty} → {t : Ty} → Exp Γ t → Exp Γ t
+  | _, _, .let_ e₁ e₂ =>
+    if e₁.pureN w then (e₂.subst (Sub.under none)).getD (.let_ e₁ e₂) else .let_ e₁ e₂
+  | _, _, e => e
+
+theorem dceRuleN_keeps (w : String → Bool) : KeepsCalls (dceRuleN w) := by
+  intro Γ t e f hf
+  cases e <;> try exact hf
+  rename_i e₁ e₂
+  simp only [dceRuleN] at hf
+  split at hf
+  · cases h : e₂.subst (Sub.under none) with
+    | none => simp_all
+    | some k => simp only [h, Option.getD_some, Exp.calls_subst _ _ h] at hf; simp [Exp.calls, hf]
+  · exact hf
+
+theorem dceRule_mapCalls (g : BodyMap) (w : String → Bool) {Γ : List Ty} {t : Ty} (e : Exp Γ t)
+    (h : ∀ f ∈ e.calls, w f.name = (g f.body).pure) :
+    dceRule (e.mapCalls g) = (dceRuleN w e).mapCalls g := by
+  cases e <;> try rfl
+  rename_i e₁ e₂
+  simp only [Exp.calls, List.mem_append] at h
+  simp only [Exp.mapCalls, dceRule, dceRuleN, Exp.pure_mapCalls g w e₁ fun f hf => h f (.inl hf)]
+  split
+  · rw [Exp.subst_mapCalls]; cases e₂.subst _ <;> rfl
+  · rfl
+
+/-! ## More facts about `mapCalls` -/
+
+theorem Exp.buNC_mapCalls (g : BodyMap) {R : TermMap}
+    (hR : ∀ {Γ : List Ty} {t : Ty} (x : Exp Γ t), R (x.mapCalls g) = (R x).mapCalls g)
+    {Γ : List Ty} {t : Ty} (e : Exp Γ t) : (e.mapCalls g).buNC R = (e.buNC R).mapCalls g := by
+  have hR' : ∀ {Γ : List Ty} {t : Ty} (x y : Exp Γ t), y = x.mapCalls g → R y = (R x).mapCalls g :=
+    fun x _ h => h ▸ hR x
+  induction e <;> simp only [Exp.mapCalls, Exp.buNC, *] <;> exact hR' _ _ rfl
+
+theorem Exp.mapCalls_congr {g₁ g₂ : BodyMap} {Γ : List Ty} {t : Ty} (e : Exp Γ t)
+    (h : ∀ f ∈ e.calls, f.map g₁ = f.map g₂) : e.mapCalls g₁ = e.mapCalls g₂ := by
+  induction e <;> simp only [Exp.calls, List.mem_append, List.mem_cons, List.mem_nil_iff,
+    or_false] at h <;> simp only [Exp.mapCalls]
+  case call n b args =>
+    have := h _ rfl
+    simp only [FnDef.map, FnDef.mk.injEq, heq_eq_eq, true_and] at this
+    rw [this]
+  case callRef n req b args k _ ihk =>
+    have := h _ (.inl rfl)
+    simp only [FnDef.map, FnDef.mk.injEq, heq_eq_eq, true_and] at this
+    rw [this, ihk fun f hf => h f (.inr hf)]
+  all_goals grind
+
+theorem Exp.mapCalls_self {Γ : List Ty} {t : Ty} (e : Exp Γ t) : e.mapCalls (fun b => b) = e := by
+  induction e <;> simp only [Exp.mapCalls, *]
+
+theorem Exp.slotWords_mapCalls (g : BodyMap) {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
+    (e.mapCalls g).slotWords = e.slotWords := by
+  induction e <;> simp only [Exp.mapCalls, Exp.slotWords, *]
+
+theorem Exp.tailVar_mapCalls (g : BodyMap) {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
+    ∀ x, (e.mapCalls g).tailVar x = e.tailVar x := by
+  induction e <;> intro x <;> simp only [Exp.mapCalls, Exp.tailVar, *]
+  all_goals rename_i a; cases a <;> rfl
+
+end Millipede

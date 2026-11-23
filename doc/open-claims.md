@@ -58,11 +58,14 @@ Surface and tooling:
   field does not read a union's tag or an element of a repetition. The step bounds of
   `mp format steps` count steps under `CostModel.ones` and hold only when each byte string and
   repetition has as many cells as its bound.
-- A program without a table of named functions, which is one not made by `mp program`, a generic
-  program or a candidate changed by the Core passes, is lowered with each callee's body at every
-  call site, so its frontend's time grows with the call tree. The Core passes enter a callee's
-  body at every call site too. Generic definitions whose instances share a name are lowered at
-  each call site.
+- A program without a table of named functions, which is one not made by `mp program` or
+  `mp_entry%`, is lowered and optimised with each callee's body at every call site, so its
+  frontend's time grows with the call tree. Generic definitions whose instances share a call
+  site's name are left out of the table and lowered at each call site, and the Core passes then
+  run on such a program at every call site. After `inline` without a following `fold`, a program
+  in which `fold` would change the call sites of an inlined body is lowered at each call site. The
+  kernel check of `p.coh` grows linearly in the number of functions, about 17 ms each, most of it
+  in the string comparisons of `FnTable.Sorted`.
 - A function with reference parameters is lowered once for each kind of argument its callers pass,
   which is a place, a slice or a pair of places, and a generic function only at the instances the
   program reaches, so a client that changes those recompiles the module that defines the function.
