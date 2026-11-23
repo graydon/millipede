@@ -131,7 +131,7 @@ open Millipede.Flat Millipede.Lin Millipede.X64 Millipede.Tests.Core Millipede.T
 allocates, selects, checks the budget, assembles and links. -/
 def memImage (p : Program) : Option Image := do
   let fp ← (lower p).toOption
-  (Compile.backendOf x64Backend fp p.memBytes).toOption
+  (Compile.backendOf x64Backend (Flat.hoist fp) p.memBytes).toOption
 
 /-- The events of a program's image run for `fuel` machine steps. -/
 def memEvents (ω : Oracle) (p : Program) (fuel : Nat) : Option (List Event) := do
@@ -267,7 +267,7 @@ def cfgA (entry : String := "main") : Config := Config.a64Linux entry 4096
 /-- The arm64 backend's image of a Core program. -/
 def memImageA (p : Program) : Option Image := do
   let fp ← (lower p).toOption
-  (Compile.backendOf a64Backend fp p.memBytes).toOption
+  (Compile.backendOf a64Backend (Flat.hoist fp) p.memBytes).toOption
 
 #guard (memImageA ptCount).map (fun img => img.segments.map (·.perm)) ==
   some [Perm.rx, Perm.r_, Perm.rw]

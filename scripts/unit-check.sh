@@ -38,8 +38,8 @@ if [ "$mode" = --selftest ]; then
   head -c -1 "$u" > "$tmp/trunc.mpu";                  refused "$tmp/trunc.mpu" "a truncated unit"
   { cat "$u"; printf '\0'; } > "$tmp/trail.mpu";        refused "$tmp/trail.mpu" "a unit with a trailing byte"
   { printf 'X'; tail -c +2 "$u"; } > "$tmp/magic.mpu"; refused "$tmp/magic.mpu" "a unit with another header"
-  { head -c 4 "$u"; printf '\2'; tail -c +6 "$u"; } > "$tmp/version.mpu"
-  refused "$tmp/version.mpu" "a unit of version 2"
+  { head -c 4 "$u"; printf '\3'; tail -c +6 "$u"; } > "$tmp/version.mpu"
+  refused "$tmp/version.mpu" "a unit of version 3"
   : > "$tmp/empty.mpu";                                 refused "$tmp/empty.mpu" "an empty file"
   for t in $targets; do
     "$MPC" --target "$t" "$tmp/seeded/exit42.mpu" -o "$tmp/seeded-$t" > /dev/null ||

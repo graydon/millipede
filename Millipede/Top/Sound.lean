@@ -67,6 +67,7 @@ theorem bytesOf_spec {B : Backend} {p : Program} {bs : List UInt8} (h : bytesOf 
     unfold backOf at h
     obtain ⟨img, hb, hw⟩ := Link.bind_ok h
     unfold backendOf at hb
+    rw [Lin.linearizeTab_hoist] at hb
     obtain ⟨A, hA, hb⟩ := Link.bind_ok hb
     cases hbud : B.budgetOk (B.prep (Lin.linearize fp p.memBytes)) with
     | false => simp [hbud] at hb; cases hb

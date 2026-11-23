@@ -7,9 +7,10 @@ import Tests.Differential.GenericFuncs
 from `shM2` twice and from `shTop` once, so the helper is reached along eight call paths. The
 linearized program has one function for each of `shH`, `shM1`, `shM2`, the two instances of
 `gTri` and the harness's function for `shTop`, which the guards below check. The instances
-`gTri (n := 4)` and `gTri (n := 9)` share their name and differ only in the loop bound, so a
-compiler that shared functions by name would run one of them twice. The mutant `lin-share-name`
-of `Mutants.lean` does that, and the harness of `shTop` must fail under it.
+`gTri (n := 4)` and `gTri (n := 9)` share their callee name and differ only in the loop bound, so
+the table names them `gTri` and `gTri#1`, and a compiler that shared functions by callee name
+would run one of them twice. The mutant `lin-share-name` of `Mutants.lean` does that, and the
+harness of `shTop` must fail under it.
 -/
 
 namespace Millipede.Tests.Differential
@@ -47,15 +48,17 @@ def shTopFns : List String :=
   | .ok fp => (Lin.linearize fp p.memBytes).funs.map (·.name)
   | .error _ => []
 
-/-- The number of Lin functions named `n` in the harness of `shTop`. -/
-def shTopCount (n : String) : Nat := (shTopFns.filter (· == n)).length
+/-- The number of Lin functions with callee name `n` in the harness of `shTop`. -/
+def shTopCount (n : String) : Nat := (shTopFns.filter (calleeName · == n)).length
 
 -- one function per distinct callee: the helpers once each, `gTri` once per instance
 #guard shTopCount (``shH).toString = 1 ∧ shTopCount (``shM1).toString = 1 ∧
   shTopCount (``shM2).toString = 1 ∧ shTopCount "shTop" = 1 ∧
   shTopCount (``gTri).toString = 2
--- the harness's own helpers are shared too, so no name occurs more often than `gTri`
-#guard shTopFns.all fun n => shTopCount n ≤ 2
+-- the harness's own helpers are shared too, so no callee name occurs more often than `gTri`
+#guard shTopFns.all fun n => shTopCount (calleeName n) ≤ 2
+-- the functions have distinct names
+#guard shTopFns.eraseDups.length = shTopFns.length
 
 #guard [(0, 0), (1, 2), (5, 3), (7, 11), (100, 9), (2 ^ 63, 3), (0xdeadbeef, 0x1234)].all
   fun (x, y) => shareFuncs.all fun f =>

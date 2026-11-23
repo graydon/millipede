@@ -1,6 +1,6 @@
 import Millipede.Top.Statement
 import Millipede.Compile.LowerLawful
-import Millipede.Compile.LinearizeFast
+import Millipede.Compile.Hoist
 import Millipede.Compile.AssembleProof
 import Millipede.Target.X64.Budget
 import Millipede.Object.Link
@@ -18,9 +18,10 @@ import Millipede.Compile.Unit
 `compile p t` runs one pipeline for every program:
 
 ```
-Program --checks--> --lower--> Flat.Prog --linearize (data region [0, memBytes))--> Lin.Prog
-        --allocate (validated)--> Lin.Prog --select--> Asm.Prog (bss mp_mem) --budget check-->
-        --assemble--> Obj --link--> Image --write (ELF)--> bytes
+Program --checks--> --lower--> Flat.Prog --hoist--> Flat.Tab.Prog
+        --linearize (data region [0, memBytes))--> Lin.Prog --allocate (validated)--> Lin.Prog
+        --select--> Asm.Prog (bss mp_mem) --budget check--> --assemble--> Obj --link--> Image
+        --write (ELF)--> bytes
 ```
 
 Before lowering, the Core passes of `o.opt` rewrite the program, and the soundness theorem speaks
@@ -187,26 +188,27 @@ checker. -/
 def checks (p : Program) : Bool :=
   p.init.certified && p.step.certified && p.wf
 
-/-- The pipeline of backend `B` from a Flat program with `M` bytes of static memory up to the
-linked image. It linearizes, runs `B.prep` and `B.select`, checks the instruction budget,
-assembles and links. -/
-def backendOf (B : Backend) (fp : Flat.Prog) (M : Nat) : Except String Image := do
-  let P := B.prep (Lin.linearize fp M)
+/-- The pipeline of backend `B` from a Flat program in table form with `M` bytes of static memory
+up to the linked image. It linearizes, runs `B.prep` and `B.select`, checks the instruction
+budget, assembles and links. -/
+def backendOf (B : Backend) (tp : Flat.Tab.Prog) (M : Nat) : Except String Image := do
+  let P := B.prep (Lin.linearizeTab tp M)
   let A ← B.select P
   if B.budgetOk P = false then throw B.budgetMsg
   let obj ← B.assemble A
   Link.link (B.linkConfig P) [obj]
 
-/-- The frontend's pipeline for one program: the checks before lowering, then `lower`. -/
+/-- The frontend's pipeline for one program: the checks before lowering, then `lower`, whose
+callees are hoisted into a table. -/
 def lowerAt (p : Program) : Except String Lowered := do
   if checks p = false then
     throw "compile: a term the borrow checker rejects, or a lens, constructor or split without a certificate of its law"
   let fp ← Flat.lower p
-  pure ⟨fp, p.memBytes⟩
+  pure ⟨Flat.hoist fp, p.memBytes⟩
 
 /-- The backend's pipeline for one lowered program, from `backendOf` up to the file contents. -/
 def backOf (B : Backend) (l : Lowered) : Except String (List UInt8) := do
-  let img ← backendOf B l.flat l.memBytes
+  let img ← backendOf B l.tab l.memBytes
   B.target.fmt.write img
 
 /-- The pipeline of backend `B` up to the file contents. -/

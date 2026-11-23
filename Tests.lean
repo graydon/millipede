@@ -91,3 +91,4 @@ import Tests.Differential.ShareFuncs
 import Tests.Labels
 import Tests.LabelsKV
 import Tests.LongBodies
+import Tests.Hoist

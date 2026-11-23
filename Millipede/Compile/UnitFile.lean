@@ -5,7 +5,7 @@ import Millipede.Compile.Unit
 
 `UnitFile.write u` encodes a compilation unit as bytes, and `UnitFile.read` decodes them, refusing
 with a message every input that is not the encoding of a unit. A file starts with the four bytes
-`MPU\0` and the format's version, which is 1, and holds the unit's fields in the order of their
+`MPU\0` and the format's version, which is 2, and holds the unit's fields in the order of their
 declarations with nothing after them.
 
 Every field is a sequence of bytes built from five encodings. A natural number is written in
@@ -13,7 +13,9 @@ LEB128, seven bits per byte with the high bit set on every byte but the last. A 
 number it denotes, and the reader refuses one of 2^64 or more. A string is the length of its UTF-8
 encoding followed by those bytes, which must be valid UTF-8. A list is its length followed by its
 items. A constructor of an inductive type is a number, its tag, followed by its arguments. A
-statement is nested at most as deep as the number written before it, which bounds the reader's
+lowered program is written in table form, as its functions, each a name, a frame size, a body and
+the return operands, followed by the main statement and the main frame's size, so a callee's body
+is written once however many calls name it. A statement is nested at most as deep as the number written before it, which bounds the reader's
 recursion. A later version adds fields, and the reader refuses a version it does not know.
 
 `UnitFile.read_write` proves that reading what `write` wrote gives back the unit.
@@ -144,7 +146,7 @@ theorem decStr_encStr (s : String) (r : List UInt8) : decStr (encStr s r) = .ok 
     simp [s.isValidUTF8]; rfl
   simp only [decStr, encStr, Dec.bind, decList_encList _ hb, hs, Dec.pure]
 
-/-! ## Flat programs -/
+/-! ## Flat programs in table form -/
 
 /-- An operand. -/
 def encOperand : Operand → List UInt8 → List UInt8
@@ -261,15 +263,14 @@ theorem decWidth_encWidth (w : Flat.Width) (r : List UInt8) : decWidth (encWidth
   cases w <;> simp [decWidth, encWidth, Dec.bind, decNat_encNat, Dec.pure]
 
 /-- The nesting depth of a statement, which is 1 for a statement without sub-statements. -/
-def depth : Stmt → Nat
+def depth : Tab.Stmt → Nat
   | .seq a b => max (depth a) (depth b) + 1
   | .ite _ a b => max (depth a) (depth b) + 1
   | .while a _ b => max (depth a) (depth b) + 1
-  | .call _ _ b _ _ _ => depth b + 1
   | _ => 1
 
 /-- A statement. -/
-def encStmt : Stmt → List UInt8 → List UInt8
+def encStmt : Tab.Stmt → List UInt8 → List UInt8
   | .skip, r => encNat 0 r
   | .seq a b, r => encNat 1 (encStmt a (encStmt b r))
   | .mov x a, r => encNat 2 (encNat x (encOperand a r))
@@ -278,14 +279,12 @@ def encStmt : Stmt → List UInt8 → List UInt8
   | .store w a off b, r => encNat 5 (encWidth w (encOperand a (encU64 off (encOperand b r))))
   | .ite c a b, r => encNat 6 (encOperand c (encStmt a (encStmt b r)))
   | .while a c b, r => encNat 7 (encStmt a (encOperand c (encStmt b r)))
-  | .call n fr b ret args dst, r =>
-    encNat 8 (encStr n (encNat fr (encStmt b (encList encOperand ret
-      (encList encOperand args (encNat dst r))))))
+  | .call g args dst, r => encNat 8 (encNat g (encList encOperand args (encNat dst r)))
   | .ext sym nr x args, r => encNat 9 (encStr sym (encBool nr (encNat x (encList encExtArg args r))))
   | .tick t, r => encNat 10 (encTick t r)
 
 /-- Reads a statement nested at most `f` deep. -/
-def decStmt : Nat → Dec Stmt
+def decStmt : Nat → Dec Tab.Stmt
   | 0 => Dec.fail "a statement nested deeper than its file says"
   | f + 1 => Dec.bind decNat fun
     | 0 => Dec.pure .skip
@@ -301,15 +300,14 @@ def decStmt : Nat → Dec Stmt
       Dec.bind (decStmt f) fun b => Dec.pure (.ite c a b)
     | 7 => Dec.bind (decStmt f) fun a => Dec.bind decOperand fun c =>
       Dec.bind (decStmt f) fun b => Dec.pure (.while a c b)
-    | 8 => Dec.bind decStr fun n => Dec.bind decNat fun fr => Dec.bind (decStmt f) fun b =>
-      Dec.bind (decList decOperand) fun ret => Dec.bind (decList decOperand) fun args =>
-      Dec.bind decNat fun dst => Dec.pure (.call n fr b ret args dst)
+    | 8 => Dec.bind decNat fun g => Dec.bind (decList decOperand) fun args =>
+      Dec.bind decNat fun dst => Dec.pure (.call g args dst)
     | 9 => Dec.bind decStr fun sym => Dec.bind decBool fun nr => Dec.bind decNat fun x =>
       Dec.bind (decList decExtArg) fun args => Dec.pure (.ext sym nr x args)
     | 10 => Dec.bind decTick fun t => Dec.pure (.tick t)
     | _ => Dec.fail "bad statement"
 
-theorem decStmt_encStmt (s : Stmt) :
+theorem decStmt_encStmt (s : Tab.Stmt) :
     ∀ (f : Nat) (r : List UInt8), depth s ≤ f → decStmt f (encStmt s r) = .ok (s, r) := by
   have ho : ∀ xs : List Operand, ∀ x ∈ xs, ∀ r, decOperand (encOperand x r) = .ok (x, r) :=
     fun _ x _ r => decOperand_encOperand x r
@@ -336,13 +334,11 @@ theorem decStmt_encStmt (s : Stmt) :
       simp only [depth, Nat.add_le_add_iff_right, Nat.max_le] at h
       simp [decStmt, encStmt, Dec.bind, decNat_encNat, decOperand_encOperand, iha f _ h.1,
         ihb f _ h.2, Dec.pure]
-  | call n fr b ret args dst ih =>
+  | call g args dst =>
     intro f r h; cases f with
     | zero => simp [depth] at h
     | succ f =>
-      simp only [depth, Nat.add_le_add_iff_right] at h
-      simp [decStmt, encStmt, Dec.bind, decNat_encNat, decStr_encStr, ih f _ h,
-        decList_encList _ (ho _), Dec.pure]
+      simp [decStmt, encStmt, Dec.bind, decNat_encNat, decList_encList _ (ho _), Dec.pure]
   | ext sym nr x args =>
     intro f r h; cases f with
     | zero => simp [depth] at h
@@ -357,13 +353,39 @@ theorem decStmt_encStmt (s : Stmt) :
         decWidth_encWidth, decBinOp_enc, decTick_encTick, Dec.pure]
 
 /-- A statement, after the depth that bounds the reader's recursion. -/
-def encTop (s : Stmt) (r : List UInt8) : List UInt8 := encNat (depth s) (encStmt s r)
+def encTop (s : Tab.Stmt) (r : List UInt8) : List UInt8 := encNat (depth s) (encStmt s r)
 
 /-- Reads a statement with the depth before it. -/
-def decTop : Dec Stmt := Dec.bind decNat decStmt
+def decTop : Dec Tab.Stmt := Dec.bind decNat decStmt
 
-theorem decTop_encTop (s : Stmt) (r : List UInt8) : decTop (encTop s r) = .ok (s, r) := by
+theorem decTop_encTop (s : Tab.Stmt) (r : List UInt8) : decTop (encTop s r) = .ok (s, r) := by
   simp [decTop, encTop, Dec.bind, decNat_encNat, decStmt_encStmt s _ r (Nat.le_refl _)]
+
+/-- A function of the table: its name, frame, body and return operands. -/
+def encFn (fn : Tab.Fn) (r : List UInt8) : List UInt8 :=
+  encStr fn.name (encNat fn.frame (encTop fn.body (encList encOperand fn.ret r)))
+
+/-- Reads a function of the table. -/
+def decFn : Dec Tab.Fn :=
+  Dec.bind decStr fun name => Dec.bind decNat fun frame => Dec.bind decTop fun body =>
+  Dec.bind (decList decOperand) fun ret => Dec.pure { name, frame, body, ret }
+
+theorem decFn_encFn (fn : Tab.Fn) (r : List UInt8) : decFn (encFn fn r) = .ok (fn, r) := by
+  simp [decFn, encFn, Dec.bind, decStr_encStr, decNat_encNat, decTop_encTop,
+    decList_encList _ (fun x _ r => decOperand_encOperand x r), Dec.pure]
+
+/-- A program in table form: its functions, its main statement and its main frame's size. -/
+def encTab (tp : Tab.Prog) (r : List UInt8) : List UInt8 :=
+  encList encFn tp.funs (encTop tp.main (encNat tp.frame r))
+
+/-- Reads a program in table form. -/
+def decTab : Dec Tab.Prog :=
+  Dec.bind (decList decFn) fun funs => Dec.bind decTop fun main => Dec.bind decNat fun frame =>
+  Dec.pure { funs, main, frame }
+
+theorem decTab_encTab (tp : Tab.Prog) (r : List UInt8) : decTab (encTab tp r) = .ok (tp, r) := by
+  simp [decTab, encTab, Dec.bind, decList_encList _ (fun x _ r => decFn_encFn x r), decTop_encTop,
+    decNat_encNat, Dec.pure]
 
 /-! ## Units -/
 
@@ -383,19 +405,18 @@ theorem decConfig_encConfig (c : Opt.Config) (r : List UInt8) :
 /-- A lowered program, or the frontend's refusal of it. -/
 def encLowered : Except String Lowered → List UInt8 → List UInt8
   | .error e, r => encNat 0 (encStr e r)
-  | .ok l, r => encNat 1 (encTop l.flat.main (encNat l.flat.frame (encNat l.memBytes r)))
+  | .ok l, r => encNat 1 (encTab l.tab (encNat l.memBytes r))
 
 /-- Reads a lowered program or a refusal. -/
 def decLowered : Dec (Except String Lowered) := Dec.bind decNat fun
   | 0 => Dec.bind decStr fun e => Dec.pure (.error e)
-  | 1 => Dec.bind decTop fun main => Dec.bind decNat fun frame => Dec.bind decNat fun m =>
-    Dec.pure (.ok ⟨⟨main, frame⟩, m⟩)
+  | 1 => Dec.bind decTab fun tab => Dec.bind decNat fun m => Dec.pure (.ok ⟨tab, m⟩)
   | _ => Dec.fail "bad candidate"
 
 theorem decLowered_encLowered (l : Except String Lowered) (r : List UInt8) :
     decLowered (encLowered l r) = .ok (l, r) := by
   cases l <;> simp [decLowered, encLowered, Dec.bind, decNat_encNat, decStr_encStr,
-    decTop_encTop, Dec.pure]
+    decTab_encTab, Dec.pure]
 
 /-- A candidate. -/
 def encCand (x : Opt.Config × Except String Lowered) (r : List UInt8) : List UInt8 :=
@@ -446,7 +467,7 @@ theorem decUnit_encUnit (u : CompUnit) (r : List UInt8) : decUnit (encUnit u r) 
 def magic : List UInt8 := [0x4D, 0x50, 0x55, 0x00]
 
 /-- The version of the format that `write` writes and `read` reads. -/
-def version : Nat := 1
+def version : Nat := 2
 
 /-- The unit file of `u`. -/
 def write (u : CompUnit) : List UInt8 := magic ++ encNat version (encUnit u [])

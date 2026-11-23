@@ -97,8 +97,8 @@ def file : List UInt8 := match units with
 #guard refusal (0x7F :: file.drop 1) == "unit file: not a unit file (no MPU header)"
 #guard refusal file.dropLast == "unit file: truncated"
 #guard refusal (file ++ [0]) == "unit file: bytes after the unit"
-#guard refusal (UnitFile.magic ++ [2] ++ file.drop 5) ==
-  "unit file: version 2, but this compiler reads version 1"
+#guard refusal (UnitFile.magic ++ [3] ++ file.drop 5) ==
+  "unit file: version 3, but this compiler reads version 2"
 -- the name `exit42` is the first field: its first byte made invalid UTF-8
 #guard refusal (file.take 6 ++ [0xFF] ++ file.drop 7) == "unit file: a string that is not UTF-8"
 -- a word of 2^64 is refused

@@ -1,4 +1,4 @@
-import Millipede.Compile.Flat
+import Millipede.Compile.Hoist
 import Millipede.Opt.Config
 
 /-!
@@ -16,7 +16,7 @@ can differ between targets. A section holds the source program's stack bound and
 costs under that target's models and the candidates of the section's `Code`.
 
 A candidate is a configuration of Core passes with the Flat program lowered from the source
-optimised by it, or the frontend's refusal of that program. The backend compiles the first
+optimised by it, in the table form of `Flat.hoist`, or the frontend's refusal of that program. The backend compiles the first
 candidate it accepts, so the candidates after the first are the fallbacks to fewer passes, in
 the order the compiler tries them.
 -/
@@ -26,10 +26,10 @@ namespace Millipede.Compile
 deriving instance DecidableEq for Opt.Config
 deriving instance DecidableEq for Except
 
-/-- A lowered program: the Flat program and the bytes of static memory, the data region that
-linearization places at address 0. -/
+/-- A lowered program: the Flat program in table form, with each distinct callee once, and the
+bytes of static memory, the data region that linearization places at address 0. -/
 structure Lowered where
-  flat : Flat.Prog
+  tab : Flat.Tab.Prog
   memBytes : Nat
 deriving Repr, DecidableEq
 

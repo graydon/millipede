@@ -35,8 +35,8 @@ The mutants act on three of the intermediate programs:
   for a fill with a literal, `loop-copy-short` for a copied argument. `aliasFor` names `bFill`
   and `bCopy` of `ByteFuncs.lean`.
 * On the Lin program, unsigned `<` becomes `≤`, and byte and word stores are swapped.
-  `lin-share-name` redirects every call to the first function with the callee's name, frame and
-  code length, as a compiler would that shared functions by too weak a test of equality.
+  `lin-share-name` redirects every call to the first function with the callee's callee name
+  (its name up to the first `#`), frame and code length, as a compiler would that shared functions by too weak a test of equality.
   `aliasFor` names `shTop` of `ShareFuncs.lean`, which calls two instances of `gTri` that differ
   only in their loop bound.
 * On the Asm program, `setb` becomes `setbe`, `movzx` byte loads become word loads, byte and word
@@ -596,8 +596,8 @@ def Mutant.lin (m : Mutant) (P : Lin.Prog) : Lin.Prog :=
       | i => i) P
   | .linShareName =>
     let first := fun (g : Nat) => match P.funs[g]? with
-      | some f => (P.funs.findIdx? fun f' =>
-          f'.name == f.name && f'.frame == f.frame && f'.code.length == f.code.length).getD g
+      | some f => (P.funs.findIdx? fun f' => calleeName f'.name == calleeName f.name &&
+          f'.frame == f.frame && f'.code.length == f.code.length).getD g
       | _ => g
     mapLin (fun
       | .call g args d => .call (first g) args d

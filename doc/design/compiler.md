@@ -32,7 +32,7 @@ assembler and the linker settings.
 
 The compiler is split at the same place into a frontend and a backend. The frontend runs the
 checks, the Core passes and `lower`, and it gives the Flat program of each configuration of
-passes that the compiler may try. The backend compiles the first of these that it accepts. A
+passes that the compiler may try, as a table of functions. The backend compiles the first of these that it accepts. A
 compilation unit holds the Flat programs as plain data, with one section per target because the
 Core passes weigh their rewrites with the target's cost model. `#mp_emit` writes a unit to a
 file, and `mpc`, which does not load the frontend, compiles the file to the bytes that `compile`
@@ -68,10 +68,12 @@ store per word. Each iteration of such a loop charges the tick `words`, and the 
 tick charges the rest of its cost, so the clock still equals Core's step count. `lower` refuses the
 constructs it cannot lower, each with a message naming the construct.
 
-`linearize` translates Flat to Lin. Structured control becomes labels and jumps, and the callee of
-each call becomes a function with a fixed frame size. Calls whose callees compile to equal
-functions share one function, so a function called from many sites has one body that every caller
-enters. A callee always has a smaller
+`hoist` turns a Flat program, which carries a callee's code at every call site, into a table with
+one function for each distinct callee, in which a call names a function of the table. Two calls
+share a function when their callees have the same name, frame, body and return operands, so a
+function called from many sites has one body that every caller enters. `linearize` translates the
+table to Lin. Structured control becomes labels and jumps, and each function of the table becomes
+a Lin function with a fixed frame size. A callee always has a smaller
 index than its caller, so a Lin program has no recursion, and its stack depth has a static bound.
 
 Register allocation rewrites a Lin program into another Lin program in which each frame slot is
