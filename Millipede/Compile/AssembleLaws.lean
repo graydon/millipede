@@ -14,12 +14,13 @@ facts about one instruction:
   assignment `σ` that agree with the local labels the assembler was given, the instruction's bytes
   are the encoding of the instruction resolved at its address.
 
-From these laws `assemble_text` follows for every program. If `assemble asm P = .ok obj`, the
-`.text` section is placed at `base` without wrapping around the address space, and the relocations
-apply, then for every function `f` of `P` the patched section contains, at `f`'s offset, exactly
-`f.bytes σ (base + offset)`, the encoding of `f`'s code resolved at its address. This is what
-`Asm.Prog.Loaded` asks of a loaded program. Decoding the patched section at any instruction of
-`f`, and in particular at any local label, therefore yields that instruction, resolved.
+From these laws `assembleObj_text` follows for every program. If `assembleObj asm ex P = .ok obj`,
+the `.text` section is placed at `base` without wrapping around the address space, and the
+relocations apply, then for every function `f` of `P` the patched section contains, at `f`'s
+offset, exactly `f.bytes σ (base + offset)`, the encoding of `f`'s code resolved at its address.
+This is what `Asm.Prog.Loaded` asks of a loaded program. Decoding the patched section at any
+instruction of `f`, and in particular at any local label, therefore yields that instruction,
+resolved.
 
 See doc/design/compiler.md.
 -/
@@ -183,12 +184,12 @@ theorem asmSeq_cons_inv {lab : Nat → Option Nat} {off : Nat} {i : A.SInstr} {i
   cases h; exact ⟨_, _, _, _, ‹_›, ‹_›, rfl, rfl⟩
 
 /-- Inversion for `asmFns` on a non-empty list. -/
-theorem asmFns_cons_inv {off : Nat} {f : Fn A} {fs : List (Fn A)}
+theorem asmFns_cons_inv {ex : List String} {off : Nat} {f : Fn A} {fs : List (Fn A)}
     {bs : List UInt8} {rs : List Reloc} {ss : List Symbol}
-    (h : asmFns asm off (f :: fs) = .ok (bs, rs, ss)) :
+    (h : asmFns asm ex off (f :: fs) = .ok (bs, rs, ss)) :
     ∃ bf rf bs' rs' ss', asmSeq asm (fnLabels f off) off f.code = .ok (bf, rf) ∧
-      asmFns asm (off + bf.length) fs = .ok (bs', rs', ss') ∧ bs = bf ++ bs' ∧ rs = rf ++ rs' ∧
-      ss = ⟨f.name, textSec, off, true⟩ :: ss' := by
+      asmFns asm ex (off + bf.length) fs = .ok (bs', rs', ss') ∧ bs = bf ++ bs' ∧
+      rs = rf ++ rs' ∧ ss = ⟨f.name, textSec, off, ex.contains f.name⟩ :: ss' := by
   simp only [asmFns, bind, Except.bind] at h
   split at h
   · cases h
@@ -215,8 +216,8 @@ theorem asmSeq_relocs (hl : asm.Laws) {lab : Nat → Option Nat} : ∀ (is : Lis
     · exact hl.sec _ _ _ _ _ hp r hr
     · exact asmSeq_relocs hl is _ _ _ hq r hr
 
-theorem asmFns_relocs (hl : asm.Laws) : ∀ (fs : List (Fn A)) (off : Nat) (bs : List UInt8)
-    (rs : List Reloc) (ss : List Symbol), asmFns asm off fs = .ok (bs, rs, ss) →
+theorem asmFns_relocs (hl : asm.Laws) {ex : List String} : ∀ (fs : List (Fn A)) (off : Nat)
+    (bs : List UInt8) (rs : List Reloc) (ss : List Symbol), asmFns asm ex off fs = .ok (bs, rs, ss) →
     ∀ r ∈ rs, r.sec = textSec
   | [], _, _, _, _, h => by cases h; simp
   | f :: fs, off, bs, rs, ss, h => by
@@ -290,14 +291,14 @@ theorem resolveAt_split (hl : asm.Laws) {ρ : Ref → Option UInt64} :
         hl.resolve_size _ _ _ _ _ h₁ he]
 
 /-- After the relocations, each function's bytes are its resolved code. -/
-theorem asmFns_spec (hl : asm.Laws) {σ : String → Option UInt64} {base : UInt64} {N : Nat}
-    (hw : base.toNat + N < 2 ^ 64) :
+theorem asmFns_spec (hl : asm.Laws) {ex : List String} {σ : String → Option UInt64}
+    {base : UInt64} {N : Nat} (hw : base.toNat + N < 2 ^ 64) :
     ∀ (fs : List (Fn A)) (off : Nat) (bs : List UInt8) (rs : List Reloc)
-      (ss : List Symbol), asmFns asm off fs = .ok (bs, rs, ss) →
+      (ss : List Symbol), asmFns asm ex off fs = .ok (bs, rs, ss) →
       ∀ (pre post X : List UInt8), pre.length = off → off + bs.length ≤ N →
       applyRelocs σ base textSec rs (pre ++ bs ++ post) = some X →
       (∃ C, X = pre ++ C ++ post ∧ C.length = bs.length) ∧
-      ∀ f ∈ fs, ∃ o code, (⟨f.name, textSec, o, true⟩ : Symbol) ∈ ss ∧
+      ∀ f ∈ fs, ∃ o code, (⟨f.name, textSec, o, ex.contains f.name⟩ : Symbol) ∈ ss ∧
         f.bytes σ (base + UInt64.ofNat o) = some code ∧ code <+: X.drop o
   | [], off, bs, rs, ss, h, pre, post, X, _, _, hX => by
     cases h
@@ -337,14 +338,17 @@ theorem asmFns_spec (hl : asm.Laws) {σ : String → Option UInt64} {base : UInt
 
 /-! ## The whole object -/
 
-/-- Inversion for `assemble`. The object is built from the assembled functions, data and bss, and
-the sections fit. -/
-theorem assemble_inv {P : Prog A} {obj : Obj} (h : assemble asm P = .ok obj) :
-    ∃ text relocs fsyms, asmFns asm 0 P.funs = .ok (text, relocs, fsyms) ∧ text.length < 2 ^ 31 ∧
-      obj = ⟨[⟨".text", .text, 16, text, 0⟩, ⟨".rodata", .rodata, 8, (asmData 0 P.data).1, 0⟩,
-        ⟨".bss", .bss, 16, [], (asmBss 0 P.bss).1⟩],
-        fsyms ++ (asmData 0 P.data).2 ++ (asmBss 0 P.bss).2, relocs⟩ := by
-  simp only [assemble, bind, Except.bind] at h
+/-- Inversion for `assembleObj`. The object is built from the assembled functions, data and bss,
+and the sections fit. -/
+theorem assembleObj_inv {ex : List String} {P : Prog A} {obj : Obj}
+    (h : assembleObj asm ex P = .ok obj) :
+    ∃ text relocs fsyms, asmFns asm ex 0 P.funs = .ok (text, relocs, fsyms) ∧
+      text.length < 2 ^ 31 ∧
+      obj = ⟨[⟨".text", .text, asm.align, text, 0⟩,
+        ⟨".rodata", .rodata, 8, (asmData ex 0 P.data).1, 0⟩,
+        ⟨".bss", .bss, 16, [], (asmBss ex 0 P.bss).1⟩],
+        fsyms ++ (asmData ex 0 P.data).2 ++ (asmBss ex 0 P.bss).2, relocs⟩ := by
+  simp only [assembleObj, bind, Except.bind] at h
   split at h
   · cases h
   rename_i q hq
@@ -355,17 +359,31 @@ theorem assemble_inv {P : Prog A} {obj : Obj} (h : assemble asm P = .ok obj) :
     · cases h
   · cases h
 
+/-- The symbols of an assembled object have distinct names. -/
+theorem assembleObj_names {ex : List String} {P : Prog A} {obj : Obj}
+    (h : assembleObj asm ex P = .ok obj) : (obj.symbols.map (·.name)).Nodup := by
+  simp only [assembleObj, bind, Except.bind] at h
+  split at h
+  · cases h
+  simp only [pure, Except.pure] at h
+  split at h
+  · split at h
+    · cases h; assumption
+    · cases h
+  · cases h
+
 /-- The assembler law. For any placement `base` of `.text` that does not wrap around the address
 space and any symbol assignment `σ`, once the relocations are applied, the bytes at each
 function's symbol are exactly that function's code resolved at that address. -/
-theorem assemble_text (hl : asm.Laws) {P : Prog A} {obj : Obj} (h : assemble asm P = .ok obj) :
-    ∃ text, obj.sections[textSec]? = some ⟨".text", .text, 16, text, 0⟩ ∧ text.length < 2 ^ 31 ∧
+theorem assembleObj_text (hl : asm.Laws) {ex : List String} {P : Prog A} {obj : Obj}
+    (h : assembleObj asm ex P = .ok obj) :
+    ∃ text, obj.sections[textSec]? = some ⟨".text", .text, asm.align, text, 0⟩ ∧ text.length < 2 ^ 31 ∧
       ∀ (σ : String → Option UInt64) (base : UInt64) (X : List UInt8),
         base.toNat + text.length < 2 ^ 64 → applyRelocs σ base textSec obj.relocs text = some X →
         X.length = text.length ∧
-        ∀ f ∈ P.funs, ∃ o code, (⟨f.name, textSec, o, true⟩ : Symbol) ∈ obj.symbols ∧
+        ∀ f ∈ P.funs, ∃ o code, (⟨f.name, textSec, o, ex.contains f.name⟩ : Symbol) ∈ obj.symbols ∧
           f.bytes σ (base + UInt64.ofNat o) = some code ∧ code <+: X.drop o := by
-  obtain ⟨text, relocs, fsyms, hq, hlen, rfl⟩ := assemble_inv h
+  obtain ⟨text, relocs, fsyms, hq, hlen, rfl⟩ := assembleObj_inv h
   refine ⟨text, rfl, hlen, fun σ base X hw hX => ?_⟩
   obtain ⟨⟨C, hC, hCl⟩, hf⟩ := asmFns_spec hl hw P.funs 0 text relocs fsyms hq [] [] X rfl
     (by omega) (by simpa using hX)
@@ -375,16 +393,17 @@ theorem assemble_text (hl : asm.Laws) {P : Prog A} {obj : Obj} (h : assemble asm
 
 /-- After relocation, decoding `.text` at the offset from `f`'s symbol of instruction `k` of `f`
 yields that instruction, resolved at its address. -/
-theorem assemble_decode (hl : asm.Laws) {P : Prog A} {obj : Obj} (h : assemble asm P = .ok obj) :
-    ∃ text, obj.sections[textSec]? = some ⟨".text", .text, 16, text, 0⟩ ∧
+theorem assembleObj_decode (hl : asm.Laws) {ex : List String} {P : Prog A} {obj : Obj}
+    (h : assembleObj asm ex P = .ok obj) :
+    ∃ text, obj.sections[textSec]? = some ⟨".text", .text, asm.align, text, 0⟩ ∧
       ∀ (σ : String → Option UInt64) (base : UInt64) (X : List UInt8),
         base.toNat + text.length < 2 ^ 64 → applyRelocs σ base textSec obj.relocs text = some X →
         ∀ f ∈ P.funs, ∃ (o : Nat) (ins : List A.isa.Instr),
-          (⟨f.name, textSec, o, true⟩ : Symbol) ∈ obj.symbols ∧
+          (⟨f.name, textSec, o, ex.contains f.name⟩ : Symbol) ∈ obj.symbols ∧
           f.resolve σ (base + UInt64.ofNat o) = some ins ∧ ins.length = f.code.length ∧
           ∀ k (hk : k < ins.length), ∃ e, A.isa.encode ins[k] = some e ∧
             A.isa.decode (X.drop (o + seqSize A (f.code.take k))) = some (ins[k], e.length) := by
-  obtain ⟨text, hsec, _, hlaw⟩ := assemble_text hl h
+  obtain ⟨text, hsec, _, hlaw⟩ := assembleObj_text hl h
   refine ⟨text, hsec, fun σ base X hw hX f hf => ?_⟩
   obtain ⟨o, code, hs, hb, hp⟩ := (hlaw σ base X hw hX).2 f hf
   simp only [Fn.bytes] at hb
@@ -399,5 +418,89 @@ theorem assemble_decode (hl : asm.Laws) {P : Prog A} {obj : Obj} (h : assemble a
     rw [← hpre, ← List.drop_drop, ← ht]
     simp only [List.append_assoc, List.drop_left]
     exact hl.isa.decode_encode _ _ _ he
+
+/-! ## The objects of a program -/
+
+/-- Object `o`, number `j` of `objs`, is the part `Q` of a program assembled with some exports. -/
+def PartObj (asm : Assembler A) (objs : List Obj) (Q : Prog A) (j : Nat) (o : Obj) : Prop :=
+  objs[j]? = some o ∧ ∃ ex, assembleObj asm ex Q = .ok o
+
+/-- `objs` are objects of `P` when every function, data item and region of `P` belongs to a part
+of `P` from which one of the objects is assembled, and no name is defined twice across the
+objects. The object of `assemble` and the objects of `assembleSplit` are objects of their
+program. -/
+structure ObjectsOf (asm : Assembler A) (P : Prog A) (objs : List Obj) : Prop where
+  funs : ∀ f ∈ P.funs, ∃ Q j o, PartObj asm objs Q j o ∧ f ∈ Q.funs
+  data : ∀ d ∈ P.data, ∃ Q j o, PartObj asm objs Q j o ∧ d ∈ Q.data
+  bss : ∀ b ∈ P.bss, ∃ Q j o, PartObj asm objs Q j o ∧ b ∈ Q.bss
+  names : (objs.flatMap fun o => o.symbols.map (·.name)).Nodup
+
+/-- The object of a whole program is an object of it. -/
+theorem objectsOf_assemble {P : Prog A} {obj : Obj} (h : assemble asm P = .ok obj) :
+    ObjectsOf asm P [obj] := by
+  have hp : PartObj asm [obj] P 0 obj := ⟨rfl, _, h⟩
+  exact ⟨fun f hf => ⟨P, 0, obj, hp, hf⟩, fun d hd => ⟨P, 0, obj, hp, hd⟩,
+    fun b hb => ⟨P, 0, obj, hp, hb⟩, by simpa using assembleObj_names h⟩
+
+theorem assembleParts_get {ex : List String} : ∀ {Qs : List (Prog A)} {os : List Obj},
+    assembleParts asm ex Qs = .ok os → ∀ {k : Nat} {Q : Prog A}, Qs[k]? = some Q →
+      ∃ o, os[k]? = some o ∧ assembleObj asm ex Q = .ok o
+  | [], _, _, _, _, hQ => by simp at hQ
+  | Q' :: Qs, os, h, k, Q, hQ => by
+    simp only [assembleParts, bind, Except.bind] at h
+    split at h
+    · cases h
+    rename_i o ho
+    split at h
+    · cases h
+    rename_i os' hos
+    cases h
+    cases k with
+    | zero => simp at hQ; subst hQ; exact ⟨o, rfl, ho⟩
+    | succ k => simpa using assembleParts_get hos (by simpa using hQ)
+
+theorem mem_groupFns {grp : Nat → Nat} {k : Nat} : ∀ {i m : Nat} {fs : List (Fn A)} {f : Fn A},
+    fs[m]? = some f → grp (i + m) = k → f ∈ groupFns grp k i fs
+  | _, _, [], _, h, _ => by simp at h
+  | i, 0, g :: fs, f, h, hk => by
+    simp at h; subst h; simp [groupFns, show grp i = k from hk]
+  | i, m + 1, g :: fs, f, h, hk => by
+    have := mem_groupFns (grp := grp) (k := k) (i := i + 1) (m := m) (fs := fs)
+      (by simpa using h) (show grp (i + 1 + m) = k by rw [← hk]; congr 1; omega)
+    simp only [groupFns]; split <;> simp [this]
+
+/-- The objects of a split program are objects of it. -/
+theorem objectsOf_assembleSplit {P : Prog A} {n : Nat} {grp : Nat → Nat} {objs : List Obj}
+    (h : assembleSplit asm P n grp = .ok objs) : ObjectsOf asm P objs := by
+  simp only [assembleSplit, bind, Except.bind] at h
+  split at h
+  · rename_i hc
+    simp only [List.all_eq_true, List.mem_range, decide_eq_true_eq] at hc
+    split at h
+    · cases h
+    split at h
+    · cases h
+    rename_i hos
+    simp only [pure, Except.pure] at h
+    split at h
+    · rename_i hn
+      cases h
+      have part : ∀ k, k < n → ∃ o, PartObj asm objs (P.part grp n k) k o := fun k hk => by
+        obtain ⟨o, ho, ha⟩ := assembleParts_get hos (Q := P.part grp n k) (k := k)
+          (by simp [hk])
+        exact ⟨o, ho, _, ha⟩
+      have last := part (n - 1) (by omega)
+      have hlast : n - 1 + 1 = n := by omega
+      refine ⟨fun f hf => ?_, fun d hd => ?_, fun b hb => ?_, hn⟩
+      · obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hf
+        have hil : i < P.funs.length := (List.getElem?_eq_some_iff.1 hi).1
+        obtain ⟨o, ho⟩ := part (grp i) (hc.2 i hil)
+        exact ⟨_, _, o, ho, mem_groupFns (k := grp i) (i := 0) hi (by simp)⟩
+      · obtain ⟨o, ho⟩ := last
+        exact ⟨_, _, o, ho, by simp [Prog.part, hlast, hd]⟩
+      · obtain ⟨o, ho⟩ := last
+        exact ⟨_, _, o, ho, by simp [Prog.part, hlast, hb]⟩
+    · cases h
+  · cases h
 
 end Millipede.Asm

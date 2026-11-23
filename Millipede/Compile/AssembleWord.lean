@@ -112,6 +112,7 @@ def wordSI (lab : Nat → Option Nat) (off : Nat) :
 /-- The assembler of a word ISA. -/
 def wordAsm : Assembler (wordArch W) where
   asmSI := wordSI W
+  align := 4
 
 /-! ## Laws -/
 

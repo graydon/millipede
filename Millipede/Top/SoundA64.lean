@@ -23,9 +23,9 @@ open Sel (wa)
 `A64.Init`. Function symbols are 4-aligned because every instruction is 4 bytes, the bottom of the
 stack region is 16-byte aligned, and its size is a multiple of 64 KiB, so its number of words is
 even. -/
-theorem init_of_link {k c : Nat} {P : Lin.Prog} {A : Asm.Prog arch} {obj : Obj} {img : Image}
-    {D : Sel.Selector arch} (hs : Sel.select D P = .ok A) (ha : Asm.assemble asm A = .ok obj)
-    (hk : Link.link (Compile.linkConfigA64W k c P) [obj] = .ok img) :
+theorem init_of_link {k c : Nat} {P : Lin.Prog} {A : Asm.Prog arch} {objs : List Obj}
+    {img : Image} {D : Sel.Selector arch} (hs : Sel.select D P = .ok A)
+    (ha : Asm.ObjectsOf asm A objs) (hk : Link.link (Compile.linkConfigA64W k c P) objs = .ok img) :
     ∃ σ lo N, Init P A σ lo N k c (img.init linux) := by
   have st := Sel.link_start asm_laws ha hk linux rfl rfl (show 3 ≤ 16 by decide)
     (show Abi.a64LinuxStackTop.toNat ≤ 2 ^ 47 by decide)
@@ -39,7 +39,8 @@ theorem init_of_link {k c : Nat} {P : Lin.Prog} {A : Asm.Prog arch} {obj : Obj} 
     obtain ⟨f, hf, hsf⟩ := hfk P.main fn hfn
     exact ⟨f, hf, st.entry f (List.mem_of_getElem? hf) hsf.name⟩
   · -- function symbols are 4-aligned
-    have := Asm.link_fn_dvd asm_laws (k := 4) (fun _ => Nat.dvd_refl 4) (by decide) ha hk f hf a h
+    have := Asm.link_fn_dvd asm_laws (k := 4) (fun _ => Nat.dvd_refl 4) (Nat.dvd_refl 4)
+      (by decide) (by decide) ha hk f hf a h
     apply UInt64.toNat_inj.mp
     simp only [UInt64.toNat_mod]
     exact Nat.mod_eq_zero_of_dvd this
@@ -76,7 +77,7 @@ location registers are zero, and the simulation and cost of the selected code at
 locations actually used. -/
 theorem a64Backend_laws (o : Compile.Options) : (a64Backend o).Laws where
   load_write img bs hw := (Elf.a64Linux_laws A64.linux).load_write img bs hw
-  run {p fp A obj img} hl hH hA hbud ho hlk ω := by
+  run {p fp A objs img} hl hH hA hbud ho hlk ω := by
     let L := Compile.a64Prep_lock o (Lin.linearize fp p.memBytes)
     let kc := kcUsed (Compile.a64K o) (Compile.a64C o) (Compile.a64Prep o (Lin.linearize fp p.memBytes)) o.sel
     have hk : kc.1 ≤ 10 ∧ kc.2 ≤ 14 := by

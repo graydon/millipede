@@ -14,12 +14,16 @@ memory. `link_symbol` says that each symbol resolves to its section's address pl
 segments are page-aligned, non-empty, in address order on disjoint pages, below the stack, and
 never both writable and executable, so the initial memory is W^X by `link_wxorx`.
 
+When no name is defined twice across the objects, `defAddr` gives each name the address of its
+one definition, and `resolve_defAddr` says that every object's references resolve to it, whichever
+object defines the name and whether the symbol is local or global.
+
 The second part composes the linker with an assembler that satisfies `Asm.Assembler.Laws`, for
-every architecture. `link_assemble` says that linking the object of `assemble asm P` gives an
-initial state in which `P` is loaded, the memory is W^X, and the function named `cfg.entry` sits
-at the entry address. `link_assemble_bss` says
-that each zero-initialised region of `P` sits at its symbol, readable, writable and zero, and
-ends at or below the linker's stack limit. The last section gives the x64 instances.
+every architecture and any objects of a program `P`, which are the object of the whole program or
+the objects of a split. `link_objects` says that linking them gives an initial state in which `P`
+is loaded under `defAddr`, the memory is W^X, and the function named `cfg.entry` sits at the entry
+address. `link_objects_bss` says that each zero-initialised region of `P` sits at its symbol,
+readable, writable and zero, and ends at or below the linker's stack limit.
 -/
 
 namespace Millipede.Link
@@ -641,21 +645,23 @@ theorem find_name {l : List Symbol} {sym : Symbol} (hn : (l.map (·.name)).Nodup
     (hm : sym ∈ l) : l.find? (fun s => s.name == sym.name) = some sym :=
   find?_unique hm (by simp) fun y hy hp => inj_of_nodup_map hn hy hm (by simpa using hp)
 
-theorem mem_globalNames {objs : List Obj} {k : Nat} {o : Obj} {s : Symbol}
-    (ho : objs[k]? = some o) (hs : s ∈ o.symbols) (hg : s.global = true) :
-    s.name ∈ globalNames objs := by
-  simp only [globalNames, List.mem_flatMap, List.mem_map, List.mem_filter]
+theorem mem_symNames {p : Symbol → Bool} {objs : List Obj} {k : Nat} {o : Obj} {s : Symbol}
+    (ho : objs[k]? = some o) (hs : s ∈ o.symbols) (hg : p s = true) :
+    s.name ∈ symNames p objs := by
+  simp only [symNames, List.mem_flatMap, List.mem_map, List.mem_filter]
   exact ⟨o, List.mem_of_getElem? ho, s, ⟨hs, hg⟩, rfl⟩
 
-theorem globalSym_spec : ∀ {objs : List Obj}, (globalNames objs).Nodup →
+/-- When the names of the symbols that satisfy `p` are distinct, the search for a symbol that
+satisfies `p` and has the name of `sym` finds `sym`. -/
+theorem findSym_spec {p : Symbol → Bool} : ∀ {objs : List Obj}, (symNames p objs).Nodup →
     ∀ {j0 k : Nat} {o : Obj} {sym : Symbol}, objs[k]? = some o → sym ∈ o.symbols →
-      sym.global = true → globalSym sym.name j0 objs = some (j0 + k, sym)
+      p sym = true → findSym (fun s => p s && s.name == sym.name) j0 objs = some (j0 + k, sym)
   | [], _, _, _, _, _, ho, _, _ => by simp at ho
   | o' :: os, hn, j0, k, o, sym, ho, hs, hg => by
-    have hn' : (((o'.symbols.filter (·.global)).map (·.name)) ++ globalNames os).Nodup := by
-      simpa [globalNames] using hn
+    have hn' : (((o'.symbols.filter p).map (·.name)) ++ symNames p os).Nodup := by
+      simpa [symNames] using hn
     rw [List.nodup_append] at hn'
-    simp only [globalSym]
+    simp only [findSym]
     cases k with
     | zero =>
       simp at ho; subst ho
@@ -666,29 +672,70 @@ theorem globalSym_spec : ∀ {objs : List Obj}, (globalNames objs).Nodup →
       simp
     | succ k =>
       have ho' : os[k]? = some o := by simpa using ho
-      have hnone : o'.symbols.find? (fun s => s.global && s.name == sym.name) = none := by
+      have hnone : o'.symbols.find? (fun s => p s && s.name == sym.name) = none := by
         rw [List.find?_eq_none]
         intro y hy hp
         simp only [Bool.and_eq_true, beq_iff_eq] at hp
         exact hn'.2.2 y.name (List.mem_map.2 ⟨y, List.mem_filter.2 ⟨hy, hp.1⟩, rfl⟩) sym.name
-          (mem_globalNames ho' hs hg) hp.2
-      rw [hnone, globalSym_spec hn'.2.1 ho' hs hg, show j0 + 1 + k = j0 + (k + 1) by omega]
+          (mem_symNames ho' hs hg) hp.2
+      rw [hnone, findSym_spec hn'.2.1 ho' hs hg, show j0 + 1 + k = j0 + (k + 1) by omega]
 
-theorem globalSym_mem {n : String} : ∀ {objs : List Obj} {j0 j : Nat} {s : Symbol},
-    globalSym n j0 objs = some (j, s) →
-    j0 ≤ j ∧ ∃ o, objs[j - j0]? = some o ∧ s ∈ o.symbols ∧ s.global = true ∧ s.name = n
-  | [], _, _, _, h => by simp [globalSym] at h
+theorem findSym_mem {p : Symbol → Bool} : ∀ {objs : List Obj} {j0 j : Nat} {s : Symbol},
+    findSym p j0 objs = some (j, s) →
+    j0 ≤ j ∧ ∃ o, objs[j - j0]? = some o ∧ s ∈ o.symbols ∧ p s = true
+  | [], _, _, _, h => by simp [findSym] at h
   | o :: os, j0, j, s, h => by
-    simp only [globalSym] at h
+    simp only [findSym] at h
     split at h
     · rename_i y hy
       cases h
-      have := List.find?_some hy
-      simp only [Bool.and_eq_true, beq_iff_eq] at this
-      exact ⟨Nat.le_refl _, o, by simp, List.mem_of_find?_eq_some hy, this.1, this.2⟩
-    · obtain ⟨h1, o', h2, h3⟩ := globalSym_mem h
+      exact ⟨Nat.le_refl _, o, by simp, List.mem_of_find?_eq_some hy, List.find?_some hy⟩
+    · obtain ⟨h1, o', h2, h3⟩ := findSym_mem h
       refine ⟨by omega, o', ?_, h3⟩
       rw [show j - j0 = (j - (j0 + 1)) + 1 by omega]; simpa using h2
+
+theorem globalSym_spec {objs : List Obj} (hn : (globalNames objs).Nodup) {j0 k : Nat} {o : Obj}
+    {sym : Symbol} (ho : objs[k]? = some o) (hs : sym ∈ o.symbols) (hg : sym.global = true) :
+    globalSym sym.name j0 objs = some (j0 + k, sym) :=
+  findSym_spec hn ho hs hg
+
+theorem globalSym_mem {n : String} {objs : List Obj} {j0 j : Nat} {s : Symbol}
+    (h : globalSym n j0 objs = some (j, s)) :
+    j0 ≤ j ∧ ∃ o, objs[j - j0]? = some o ∧ s ∈ o.symbols ∧ s.global = true ∧ s.name = n := by
+  obtain ⟨h1, o, h2, h3, h4⟩ := findSym_mem h
+  simp only [Bool.and_eq_true, beq_iff_eq] at h4
+  exact ⟨h1, o, h2, h3, h4⟩
+
+/-- When no name is defined twice across the objects, `defAddr` gives a symbol's address. -/
+theorem defAddr_sym {L : Layout} {objs : List Obj}
+    (hn : (objs.flatMap fun o => o.symbols.map (·.name)).Nodup) {k : Nat} {o : Obj} {sym : Symbol}
+    (ho : objs[k]? = some o) (hs : sym ∈ o.symbols) :
+    defAddr L objs sym.name = (symAddr L k sym).map UInt64.ofNat := by
+  have e : ∀ o : Obj, o.symbols.filter (fun _ => true) = o.symbols := fun o =>
+    List.filter_eq_self.2 fun _ _ => rfl
+  have hn' : (symNames (fun _ => true) objs).Nodup := by simpa [symNames, e] using hn
+  have h := findSym_spec (j0 := 0) hn' ho hs rfl
+  simp only [Bool.true_and, Nat.zero_add] at h
+  simp [defAddr, h]
+
+/-- When no name is defined twice across the objects, a reference from any object resolves to the
+symbol's definition in whichever object defines it, which is `defAddr`. -/
+theorem resolve_defAddr {L : Layout} {objs : List Obj}
+    (hn : (objs.flatMap fun o => o.symbols.map (·.name)).Nodup) {j : Nat} {n : String}
+    {a : UInt64} (h : resolve L objs j n = some a) : defAddr L objs n = some a := by
+  unfold resolve at h
+  split at h
+  · rename_i s hs
+    obtain ⟨o, ho, hf⟩ := Option.bind_eq_some_iff.1 hs
+    have hname : s.name = n := by simpa using List.find?_some hf
+    rw [← hname, defAddr_sym hn ho (List.mem_of_find?_eq_some hf)]; exact h
+  · unfold globalAddr at h
+    split at h
+    · rename_i k s hg
+      obtain ⟨-, o, ho, hs, -, hname⟩ := globalSym_mem hg
+      rw [Nat.sub_zero] at ho
+      rw [← hname, defAddr_sym hn ho hs]; exact h
+    · cases h
 
 /-- After a successful link, every symbol of object `j` resolves, for references from object `j`,
 to its section's address plus its offset. A global symbol resolves to the same address from every
@@ -811,7 +858,7 @@ theorem secAddr_align {cfg : Config} {objs : List Obj} {j i : Nat} {o : Obj} {s 
 
 end Millipede.Link
 
-/-! ## Linking an assembled program loads it (every architecture) -/
+/-! ## Linking the objects of a program loads it (every architecture) -/
 
 namespace Millipede.Asm
 open Millipede.Link
@@ -819,72 +866,82 @@ open Millipede.Link
 variable {A : Arch} {asm : Assembler A}
 
 /-- Each data item sits in `.rodata` at its symbol's offset. -/
-theorem asmData_spec : ∀ (ds : List (String × List UInt8)) (off : Nat),
-    ∀ d ∈ ds, ∃ o, (⟨d.1, rodataSec, o, false⟩ : Symbol) ∈ (asmData off ds).2 ∧ off ≤ o ∧
-      ∀ k, k < d.2.length → (asmData off ds).1[o - off + k]? = d.2[k]?
+theorem asmData_spec {ex : List String} : ∀ (ds : List (String × List UInt8)) (off : Nat),
+    ∀ d ∈ ds, ∃ o, (⟨d.1, rodataSec, o, ex.contains d.1⟩ : Symbol) ∈ (asmData ex off ds).2 ∧
+      off ≤ o ∧ ∀ k, k < d.2.length → (asmData ex off ds).1[o - off + k]? = d.2[k]?
   | [], _, _, h => by simp at h
   | d' :: ds, off, d, h => by
     rcases List.mem_cons.1 h with rfl | h
     · refine ⟨off, by simp [asmData], Nat.le_refl _, fun k hk => ?_⟩
       simp only [asmData, Nat.sub_self, Nat.zero_add]
       rw [List.getElem?_append_left hk]
-    · obtain ⟨o, hs, ho, hk⟩ := asmData_spec ds (off + d'.2.length) d h
-      refine ⟨o, by simp [asmData, hs], by omega, fun k hkl => ?_⟩
+    · obtain ⟨o, hs, ho, hk⟩ := asmData_spec (ex := ex) ds (off + d'.2.length) d h
+      refine ⟨o, by simp only [asmData]; exact List.mem_cons_of_mem _ hs, by omega,
+        fun k hkl => ?_⟩
       simp only [asmData]
       rw [List.getElem?_append_right (by omega), ← hk k hkl]
       congr 1; omega
-
-theorem codeAt_append' (m : Memory) : ∀ (xs ys : List UInt8) (a : UInt64),
-    m.CodeAt a (xs ++ ys) → m.CodeAt a xs ∧ m.CodeAt (a + UInt64.ofNat xs.length) ys
-  | [], ys, a, h => ⟨trivial, by simpa using h⟩
-  | x :: xs, ys, a, ⟨h1, h2, h3⟩ => by
-    obtain ⟨c1, c2⟩ := codeAt_append' m xs ys (a + 1) h3
-    refine ⟨⟨h1, h2, c1⟩, ?_⟩
-    rw [show a + UInt64.ofNat (x :: xs).length = a + 1 + UInt64.ofNat xs.length by
-      simp [UInt64.ofNat_add, UInt64.add_assoc, UInt64.add_comm 1]]
-    exact c2
-
-/-- The shape of an assembled object. -/
-theorem assemble_shape {P : Prog A} {obj : Obj} (h : assemble asm P = .ok obj) :
-    ∃ text relocs fsyms, asmFns asm 0 P.funs = .ok (text, relocs, fsyms) ∧
-      obj = ⟨[⟨".text", .text, 16, text, 0⟩, ⟨".rodata", .rodata, 8, (asmData 0 P.data).1, 0⟩,
-        ⟨".bss", .bss, 16, [], (asmBss 0 P.bss).1⟩],
-        fsyms ++ (asmData 0 P.data).2 ++ (asmBss 0 P.bss).2, relocs⟩ := by
-  obtain ⟨text, relocs, fsyms, hq, -, rfl⟩ := assemble_inv h
-  exact ⟨text, relocs, fsyms, hq, rfl⟩
 
 theorem ofNat_add_add (A o k : Nat) :
     UInt64.ofNat (A + o) + UInt64.ofNat k = UInt64.ofNat A + UInt64.ofNat (o + k) := by
   simp [UInt64.ofNat_add, UInt64.add_assoc]
 
-/-- Linking an assembled program loads it. If `assemble P = .ok obj` and
-`link cfg [obj] = .ok img`, then in the initial state `img.init abi`, for an ABI with the linker's
-page size and stack top, `P` is loaded under the linker's symbol resolution `σ`. Every function's
-resolved code sits executable at its symbol, and every data item sits readable and not writable
-at its symbol. The memory is W^X, and a function named `cfg.entry` is where execution starts. -/
-theorem link_assemble (hl : asm.Laws) {P : Prog A} {obj : Obj} (hA : assemble asm P = .ok obj)
-    {cfg : Config} {img : Image} (hL : link cfg [obj] = .ok img) (abi : Abi A.isa)
+/-- Relocations applied under a symbol assignment that extends `σ` give the same bytes. -/
+theorem applyRelocs_mono {σ σ' : String → Option UInt64}
+    (hσ : ∀ n a, σ n = some a → σ' n = some a) (base : UInt64) (sec : Nat) :
+    ∀ (rs : List Reloc) (bs X : List UInt8), applyRelocs σ base sec rs bs = some X →
+      applyRelocs σ' base sec rs bs = some X
+  | [], _, _, h => h
+  | r :: rs, bs, X, h => by
+    simp only [applyRelocs] at h ⊢
+    split at h
+    · rename_i hsec
+      simp only [hsec, ↓reduceIte]
+      cases hr : σ r.sym with
+      | none => rw [hr] at h; cases h
+      | some S =>
+        rw [hr] at h
+        rw [hσ _ _ hr]
+        dsimp only at h ⊢
+        split at h
+        · cases h
+        · exact applyRelocs_mono hσ base sec rs _ X h
+    · rename_i hsec
+      simp only [hsec, ↓reduceIte]
+      exact applyRelocs_mono hσ base sec rs bs X h
+
+/-- Linking objects of a program loads it. If `objs` are objects of `P` and
+`link cfg objs = .ok img`, then in the initial state `img.init abi`, for an ABI with the linker's
+page size and stack top, `P` is loaded under the symbol assignment `defAddr`, which gives each name
+the address of its one definition. Every function's code, with its calls and data references
+resolved by that assignment whatever object defines their targets, sits executable at its symbol,
+and every data item sits readable and not writable at its symbol. The memory is W^X, and a
+function named `cfg.entry` is where execution starts. -/
+theorem link_objects (hl : asm.Laws) {P : Prog A} {objs : List Obj} (hO : ObjectsOf asm P objs)
+    {cfg : Config} {img : Image} (hL : link cfg objs = .ok img) (abi : Abi A.isa)
     (hpb : abi.pageBits = cfg.pageBits) (hst : abi.stackTop = cfg.stackTop) :
-    P.Loaded (resolve (layout cfg [obj]) [obj] 0) (img.init abi).mem ∧
+    P.Loaded (defAddr (layout cfg objs) objs) (img.init abi).mem ∧
       (img.init abi).mem.WxorX ∧
       ∀ f ∈ P.funs, f.name = cfg.entry →
-        resolve (layout cfg [obj]) [obj] 0 f.name = some img.entry := by
-  let σ := resolve (layout cfg [obj]) [obj] 0
-  obtain ⟨text, relocs, fsyms, hfns, hobj⟩ := assemble_shape hA
-  have ho : [obj][0]? = some obj := rfl
+        defAddr (layout cfg objs) objs f.name = some img.entry := by
+  let σ := defAddr (layout cfg objs) objs
+  have hres : ∀ j n a, resolve (layout cfg objs) objs j n = some a → σ n = some a :=
+    fun _ _ _ h => resolve_defAddr hO.names h
   refine ⟨⟨?_, ?_⟩, link_wxorx abi hL hpb hst, ?_⟩
   · -- functions
-    obtain ⟨text', hsec, _, hlaw⟩ := assemble_text hl hA
+    intro f hf
+    obtain ⟨Q, j, obj, ⟨ho, ex, hA⟩, hfQ⟩ := hO.funs f hf
+    obtain ⟨text', hsec, _, hlaw⟩ := assembleObj_text hl hA
     obtain ⟨A, X, hA0, hb, hX, hXl, hk⟩ := link_init_byte abi hL hpb hst ho hsec
     dsimp only at hXl
     have hb' : A + text'.length < 2 ^ 64 := by simpa [Section.size] using hb
     have hw : (UInt64.ofNat A).toNat + text'.length < 2 ^ 64 := by
       simp [UInt64.toNat_ofNat']; omega
-    intro f hf
-    obtain ⟨o, code, hsym, hcode, hpre⟩ := (hlaw σ _ X hw hX).2 f hf
-    obtain ⟨A', hA', hres, -⟩ := link_symbol hL ho hsym
+    obtain ⟨o, code, hsym, hcode, hpre⟩ :=
+      (hlaw σ _ X hw (applyRelocs_mono (hres j) _ _ _ _ _ hX)).2 f hfQ
+    obtain ⟨A', hA', hr, -⟩ := link_symbol hL ho hsym
     rw [hA0] at hA'; cases hA'
-    refine ⟨UInt64.ofNat (A + o), code, hres, by rw [UInt64.ofNat_add]; exact hcode, ?_⟩
+    refine ⟨UInt64.ofNat (A + o), code, hres _ _ _ hr, by rw [UInt64.ofNat_add]; exact hcode, ?_⟩
     obtain ⟨t, ht⟩ := hpre
     apply codeAt_of
     intro k hkc
@@ -900,8 +957,10 @@ theorem link_assemble (hl : asm.Laws) {P : Prog A} {obj : Obj} (hA : assemble as
     exact (Option.some.inj this).symm
   · -- data
     intro d hd
+    obtain ⟨Q, j, obj, ⟨ho, ex, hA⟩, hdQ⟩ := hO.data d hd
+    obtain ⟨text, relocs, fsyms, hfns, -, hobj⟩ := assembleObj_inv hA
     have hsec : obj.sections[rodataSec]? =
-        some ⟨".rodata", .rodata, 8, (asmData 0 P.data).1, 0⟩ := by rw [hobj]; rfl
+        some ⟨".rodata", .rodata, 8, (asmData ex 0 Q.data).1, 0⟩ := by rw [hobj]; rfl
     obtain ⟨A, X, hA1, hb, hX, hXl, hk⟩ := link_init_byte abi hL hpb hst ho hsec
     have hrel : ∀ r ∈ obj.relocs, r.sec ≠ rodataSec := by
       intro r hr
@@ -909,18 +968,18 @@ theorem link_assemble (hl : asm.Laws) {P : Prog A} {obj : Obj} (hA : assemble as
       rw [asmFns_relocs hl _ _ _ _ _ hfns r hr]; decide
     rw [applyRelocs_other _ _ _ _ _ hrel] at hX
     cases hX
-    obtain ⟨o, hsym, -, hdat⟩ := asmData_spec P.data 0 d hd
-    have hsym' : (⟨d.1, rodataSec, o, false⟩ : Symbol) ∈ obj.symbols := by
+    obtain ⟨o, hsym, -, hdat⟩ := asmData_spec (ex := ex) Q.data 0 d hdQ
+    have hsym' : (⟨d.1, rodataSec, o, ex.contains d.1⟩ : Symbol) ∈ obj.symbols := by
       rw [hobj]; exact List.mem_append_left _ (List.mem_append_right _ hsym)
-    obtain ⟨A', hA', hres, -⟩ := link_symbol hL ho hsym'
+    obtain ⟨A', hA', hr, -⟩ := link_symbol hL ho hsym'
     rw [hA1] at hA'; cases hA'
-    have hin : ∀ k, k < d.2.length → o + k < (asmData 0 P.data).1.length := by
+    have hin : ∀ k, k < d.2.length → o + k < (asmData ex 0 Q.data).1.length := by
       intro k hk'
       have := hdat k hk'
       rw [List.getElem?_eq_getElem hk', Nat.sub_zero] at this
       exact (List.getElem?_eq_some_iff.1 this).1
     dsimp only at hXl
-    refine ⟨UInt64.ofNat (A + o), hres, ?_, fun i hi => ?_⟩
+    refine ⟨UInt64.ofNat (A + o), hres _ _ _ hr, ?_, fun i hi => ?_⟩
     · apply read_of
       intro k hkd
       have := hin k hkd
@@ -936,22 +995,18 @@ theorem link_assemble (hl : asm.Laws) {P : Prog A} {obj : Obj} (hA : assemble as
       obtain ⟨-, h2⟩ := hk (o + i) (by omega)
       rw [ofNat_add_add]
       simp only [Memory.writable, h2]; rfl
-  · intro f hf hn
-    obtain ⟨j, o, sym, hj, -, -, -, -, hr⟩ := link_entry hL
-    have hj0 : j = 0 := by
-      rcases Nat.eq_zero_or_pos j with h | h
-      · exact h
-      · rw [List.getElem?_eq_none (by simp; omega)] at hj; cases hj
-    subst hj0
-    rw [hn]; exact hr
+  · intro f _ hn
+    obtain ⟨j, -, -, -, -, -, -, -, hr⟩ := link_entry hL
+    rw [hn]; exact hres _ _ _ hr
 
 /-- Each zero-initialised region sits in `.bss` at its symbol's offset, inside the section. -/
-theorem asmBss_spec : ∀ (bs : List (String × Nat)) (off : Nat),
-    off ≤ (asmBss off bs).1 ∧ ∀ b ∈ bs, ∃ o, (⟨b.1, bssSec, o, false⟩ : Symbol) ∈ (asmBss off bs).2 ∧
-      o + b.2 ≤ (asmBss off bs).1
+theorem asmBss_spec {ex : List String} : ∀ (bs : List (String × Nat)) (off : Nat),
+    off ≤ (asmBss ex off bs).1 ∧ ∀ b ∈ bs, ∃ o,
+      (⟨b.1, bssSec, o, ex.contains b.1⟩ : Symbol) ∈ (asmBss ex off bs).2 ∧
+      o + b.2 ≤ (asmBss ex off bs).1
   | [], off => ⟨Nat.le_refl _, fun _ h => by simp at h⟩
   | b' :: bs, off => by
-    have ih := asmBss_spec bs ((off + 15) / 16 * 16 + b'.2)
+    have ih := asmBss_spec (ex := ex) bs ((off + 15) / 16 * 16 + b'.2)
     have hr : off ≤ (off + 15) / 16 * 16 := by
       have := Nat.div_add_mod (off + 15) 16
       have := Nat.mod_lt (off + 15) (show 0 < 16 by decide)
@@ -960,41 +1015,46 @@ theorem asmBss_spec : ∀ (bs : List (String × Nat)) (off : Nat),
     rcases List.mem_cons.1 hb with rfl | hb
     · exact ⟨(off + 15) / 16 * 16, by simp [asmBss], by simp only [asmBss]; omega⟩
     · obtain ⟨o, hs, ho⟩ := ih.2 b hb
-      exact ⟨o, by simp [asmBss, hs], by simpa [asmBss] using ho⟩
+      exact ⟨o, by simp only [asmBss]; exact List.mem_cons_of_mem _ hs, by simpa [asmBss] using ho⟩
 
-/-- After `assemble` and `link`, in the initial state of the image, each region of `P.bss` sits at
-its symbol, readable, writable and zero, and ends at or below the linker's stack limit, which is
-below the stack. -/
-theorem link_assemble_bss {P : Prog A} {obj : Obj} (hA : assemble asm P = .ok obj)
-    {cfg : Config} {img : Image} (hL : link cfg [obj] = .ok img) (abi : Abi A.isa)
+/-- After linking objects of `P`, in the initial state of the image, each region of `P.bss` sits
+at its symbol under `defAddr`, readable, writable and zero, and ends at or below the linker's
+stack limit, which is below the stack. -/
+theorem link_objects_bss {P : Prog A} {objs : List Obj} (hO : ObjectsOf asm P objs)
+    {cfg : Config} {img : Image} (hL : link cfg objs = .ok img) (abi : Abi A.isa)
     (hpb : abi.pageBits = cfg.pageBits) (hst : abi.stackTop = cfg.stackTop) :
-    P.BssAt (resolve (layout cfg [obj]) [obj] 0) (img.init abi).mem ∧
-      ∀ b ∈ P.bss, ∀ D, resolve (layout cfg [obj]) [obj] 0 b.1 = some D →
+    P.BssAt (defAddr (layout cfg objs) objs) (img.init abi).mem ∧
+      ∀ b ∈ P.bss, ∀ D, defAddr (layout cfg objs) objs b.1 = some D →
         D.toNat + b.2 ≤ limit cfg := by
-  obtain ⟨text, relocs, fsyms, hfns, hobj⟩ := assemble_shape hA
-  have ho : [obj][0]? = some obj := rfl
-  have hsec : obj.sections[bssSec]? = some ⟨".bss", .bss, 16, [], (asmBss 0 P.bss).1⟩ := by
-    rw [hobj]; rfl
-  obtain ⟨A, X, hA2, hb, hX, hXl, hk⟩ := link_section hL ho hsec
-  have hX0 : X = [] := List.eq_nil_of_length_eq_zero hXl
-  subst hX0
   have h64 := cfg.stackTop.toNat_lt
   have hl := limit_le cfg
-  have hspec := asmBss_spec P.bss 0
-  have key : ∀ b ∈ P.bss, ∃ o, resolve (layout cfg [obj]) [obj] 0 b.1 =
-      some (UInt64.ofNat (A + o)) ∧ o + b.2 ≤ (asmBss 0 P.bss).1 := by
+  have key : ∀ b ∈ P.bss, ∃ A o, defAddr (layout cfg objs) objs b.1 =
+      some (UInt64.ofNat (A + o)) ∧ A + (o + b.2) ≤ limit cfg ∧
+      ∀ i, i < b.2 → img.byteAt (UInt64.ofNat (A + (o + i))) = 0 ∧
+        img.pagePerm cfg.pageBits cfg.stackTop ((A + (o + i)) / 2 ^ cfg.pageBits) = Perm.rw := by
     intro b hb
-    obtain ⟨o, hs, hle⟩ := hspec.2 b hb
-    have hsym : (⟨b.1, bssSec, o, false⟩ : Symbol) ∈ obj.symbols := by
+    obtain ⟨Q, j, obj, ⟨ho, ex, hA⟩, hbQ⟩ := hO.bss b hb
+    obtain ⟨text, relocs, fsyms, hfns, -, hobj⟩ := assembleObj_inv hA
+    have hsec : obj.sections[bssSec]? =
+        some ⟨".bss", .bss, 16, [], (asmBss ex 0 Q.bss).1⟩ := by rw [hobj]; rfl
+    obtain ⟨A, X, hA2, hbd, hX, hXl, hk⟩ := link_section hL ho hsec
+    have hX0 : X = [] := List.eq_nil_of_length_eq_zero hXl
+    subst hX0
+    obtain ⟨o, hs, hle⟩ := (asmBss_spec (ex := ex) Q.bss 0).2 b hbQ
+    have hsym : (⟨b.1, bssSec, o, ex.contains b.1⟩ : Symbol) ∈ obj.symbols := by
       rw [hobj]; exact List.mem_append_right _ hs
-    obtain ⟨A', hA', hres, -⟩ := link_symbol hL ho hsym
+    obtain ⟨A', hA', hr, -⟩ := link_symbol hL ho hsym
     rw [hA2] at hA'; cases hA'
-    exact ⟨o, hres, hle⟩
-  simp only [Section.size, List.length_nil, Nat.zero_add] at hb hk
-  refine ⟨fun b hb' => ?_, fun b hb' D hD => ?_⟩
-  · obtain ⟨o, hres, hle⟩ := key b hb'
-    refine ⟨_, hres, fun i hi => ?_⟩
+    simp only [Section.size, List.length_nil, Nat.zero_add] at hbd hk
+    refine ⟨A, o, resolve_defAddr hO.names hr, by omega, fun i hi => ?_⟩
     obtain ⟨h1, h2⟩ := hk (o + i) (by omega)
+    simp only [List.nil_append, List.getElem?_replicate] at h1
+    rw [ite_eq_left_of_eq_true _ _ (eq_true (by omega))] at h1
+    exact ⟨(Option.some.inj h1).symm, h2⟩
+  refine ⟨fun b hb' => ?_, fun b hb' D hD => ?_⟩
+  · obtain ⟨A, o, hres, hle, hz⟩ := key b hb'
+    refine ⟨_, hres, fun i hi => ?_⟩
+    obtain ⟨h1, h2⟩ := hz i hi
     have hak : (UInt64.ofNat (A + (o + i))).toNat = A + (o + i) := by
       simp [UInt64.toNat_ofNat']; omega
     have e : UInt64.ofNat (A + o) + UInt64.ofNat i = UInt64.ofNat (A + (o + i)) := by
@@ -1003,12 +1063,9 @@ theorem link_assemble_bss {P : Prog A} {obj : Obj} (hA : assemble asm P = .ok ob
       simp only [Image.init, Image.mem, Memory.permAt, Memory.page, hak, hpb, hst]
       exact h2
     rw [e]
-    refine ⟨by simp only [Memory.readable, hperm]; rfl, by simp only [Memory.writable, hperm]; rfl,
-      ?_⟩
-    simp only [List.nil_append, List.getElem?_replicate] at h1
-    rw [ite_eq_left_of_eq_true _ _ (eq_true (by omega))] at h1
-    exact (Option.some.inj h1).symm
-  · obtain ⟨o, hres, hle⟩ := key b hb'
+    exact ⟨by simp only [Memory.readable, hperm]; rfl, by simp only [Memory.writable, hperm]; rfl,
+      h1⟩
+  · obtain ⟨A, o, hres, hle, -⟩ := key b hb'
     rw [hres] at hD; cases hD
     simp [UInt64.toNat_ofNat']; omega
 
@@ -1018,10 +1075,10 @@ theorem seqSize_dvd {k : Nat} (hk : ∀ i, k ∣ A.size i) : ∀ is : List A.SIn
 
 /-- With every instruction size a multiple of `k`, `asmFns` from an offset that is a multiple
 of `k` puts every function's symbol at a multiple of `k`. -/
-theorem asmFns_dvd (hl : asm.Laws) {k : Nat} (hk : ∀ i, k ∣ A.size i) :
+theorem asmFns_dvd (hl : asm.Laws) {ex : List String} {k : Nat} (hk : ∀ i, k ∣ A.size i) :
     ∀ (fs : List (Fn A)) (off : Nat) (bs : List UInt8) (rs : List Reloc) (ss : List Symbol),
-      asmFns asm off fs = .ok (bs, rs, ss) → k ∣ off →
-      ∀ f ∈ fs, ∃ o, (⟨f.name, textSec, o, true⟩ : Symbol) ∈ ss ∧ k ∣ o
+      asmFns asm ex off fs = .ok (bs, rs, ss) → k ∣ off →
+      ∀ f ∈ fs, ∃ o, (⟨f.name, textSec, o, ex.contains f.name⟩ : Symbol) ∈ ss ∧ k ∣ o
   | [], _, _, _, _, _, _, f, hf => by simp at hf
   | g :: fs, off, bs, rs, ss, h, hoff, f, hf => by
     obtain ⟨bf, rf, bs', rs', ss', hp, hq, -, -, rfl⟩ := asmFns_cons_inv h
@@ -1033,49 +1090,24 @@ theorem asmFns_dvd (hl : asm.Laws) {k : Nat} (hk : ∀ i, k ∣ A.size i) :
       exact ⟨o, List.mem_cons_of_mem _ hs, ho⟩
 
 /-- Function symbols are aligned. If every instruction's size is a multiple of `k`, and `k` divides
-16, the alignment of `.text`, the linker places every function of an assembled program at a
-multiple of `k`. -/
-theorem link_fn_dvd (hl : asm.Laws) {k : Nat} (hk : ∀ i, k ∣ A.size i) (h16 : k ∣ 16)
-    {P : Prog A} {obj : Obj} (hA : assemble asm P = .ok obj) {cfg : Config} {img : Image}
-    (hL : link cfg [obj] = .ok img) :
-    ∀ f ∈ P.funs, ∀ a, resolve (layout cfg [obj]) [obj] 0 f.name = some a → k ∣ a.toNat := by
+both 16 and the alignment `asm.align` of `.text`, the linker places every function of objects of a
+program at a multiple of `k`. -/
+theorem link_fn_dvd (hl : asm.Laws) {k : Nat} (hk : ∀ i, k ∣ A.size i) (hka : k ∣ asm.align)
+    (h0 : 0 < asm.align) (h16 : k ∣ 16) {P : Prog A} {objs : List Obj}
+    (hO : ObjectsOf asm P objs) {cfg : Config} {img : Image} (hL : link cfg objs = .ok img) :
+    ∀ f ∈ P.funs, ∀ a, defAddr (layout cfg objs) objs f.name = some a → k ∣ a.toNat := by
   intro f hf a ha
-  obtain ⟨text, relocs, fsyms, hq, -, hobj⟩ := assemble_inv hA
-  obtain ⟨o, hs, hko⟩ := asmFns_dvd hl hk _ 0 _ _ _ hq (Nat.dvd_zero k) f hf
-  have hsym : (⟨f.name, textSec, o, true⟩ : Symbol) ∈ obj.symbols := by
+  obtain ⟨Q, j, obj, ⟨ho, ex, hA⟩, hfQ⟩ := hO.funs f hf
+  obtain ⟨text, relocs, fsyms, hq, -, hobj⟩ := assembleObj_inv hA
+  obtain ⟨o, hs, hko⟩ := asmFns_dvd hl hk _ 0 _ _ _ hq (Nat.dvd_zero k) f hfQ
+  have hsym : (⟨f.name, textSec, o, ex.contains f.name⟩ : Symbol) ∈ obj.symbols := by
     rw [hobj]; exact List.mem_append_left _ (List.mem_append_left _ hs)
-  have hsec : obj.sections[textSec]? = some ⟨".text", .text, 16, text, 0⟩ := by rw [hobj]; rfl
-  have ho : [obj][0]? = some obj := rfl
+  have hsec : obj.sections[textSec]? = some ⟨".text", .text, asm.align, text, 0⟩ := by
+    rw [hobj]; rfl
   obtain ⟨T, hT, hres, -⟩ := link_symbol hL ho hsym
-  have hal := secAddr_align ho hsec hT (Nat.zero_lt_succ 15)
-  rw [hres] at ha; cases ha
+  have hal := secAddr_align ho hsec hT h0
+  rw [resolve_defAddr hO.names hres] at ha; cases ha
   rw [UInt64.toNat_ofNat', Nat.dvd_mod_iff (Nat.dvd_trans h16 (by decide))]
-  exact Nat.dvd_add (Nat.dvd_trans h16 (Nat.dvd_of_mod_eq_zero hal)) hko
+  exact Nat.dvd_add (Nat.dvd_trans hka (Nat.dvd_of_mod_eq_zero hal)) hko
 
 end Millipede.Asm
-
-/-! ## x64 -/
-
-namespace Millipede.X64
-open Millipede.Link
-
-/-- `Asm.link_assemble` for x64. -/
-theorem link_assemble {P : Asm.Prog arch} {obj : Obj} (hA : assemble P = .ok obj)
-    {cfg : Config} {img : Image} (hL : link cfg [obj] = .ok img) (abi : Abi isa)
-    (hpb : abi.pageBits = cfg.pageBits) (hst : abi.stackTop = cfg.stackTop) :
-    P.Loaded (resolve (layout cfg [obj]) [obj] 0) (img.init abi).mem ∧
-      (img.init abi).mem.WxorX ∧
-      ∀ f ∈ P.funs, f.name = cfg.entry →
-        resolve (layout cfg [obj]) [obj] 0 f.name = some img.entry :=
-  Asm.link_assemble asmLaws hA hL abi hpb hst
-
-/-- `Asm.link_assemble_bss` for x64. -/
-theorem link_assemble_bss {P : Asm.Prog arch} {obj : Obj} (hA : assemble P = .ok obj)
-    {cfg : Config} {img : Image} (hL : link cfg [obj] = .ok img) (abi : Abi isa)
-    (hpb : abi.pageBits = cfg.pageBits) (hst : abi.stackTop = cfg.stackTop) :
-    P.BssAt (resolve (layout cfg [obj]) [obj] 0) (img.init abi).mem ∧
-      ∀ b ∈ P.bss, ∀ D, resolve (layout cfg [obj]) [obj] 0 b.1 = some D →
-        D.toNat + b.2 ≤ limit cfg :=
-  Asm.link_assemble_bss hA hL abi hpb hst
-
-end Millipede.X64

@@ -734,7 +734,7 @@ records, and good files ran on a Mac. ELF relocatable objects, for both ISAs, re
 object written, and a program's object links to the same image as its executable. System linkers
 link these objects in tests, and no theorem covers a program they link.
 
-Where this lives: `Millipede/Compile/`: Assemble, AssembleLaws (`Asm.assemble_text`),
+Where this lives: `Millipede/Compile/`: Assemble, AssembleLaws (`Asm.assembleObj_text`),
 AssembleProof, AssembleWord; `Millipede/Object/`: Link, LinkProof, `Elf/` (`Elf.load_write`), `Pe/`
 (`Pe.load_write`), `MachO/` (`MachO.load_write`), `ElfRel/` (`ElfRel.read_write`,
 `Compile.objLink_compileRun`); `Millipede/Target/SelInit.lean`.

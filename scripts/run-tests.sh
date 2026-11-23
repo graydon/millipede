@@ -46,10 +46,12 @@ stages=(
   "scripts/pe-check.sh --selftest"   # PE32+ writer and loader model: llvm tools, lld-link, wine
   "scripts/macho-check.sh --selftest"   # Mach-O writer and loader model against LLVM tools (doc/phases/p5-macho.md)
   "scripts/elfrel-check.sh --selftest"   # ELF relocatable objects: tools, system linkers, C (doc/phases/p5-elfrel.md)
+  "scripts/split-check.sh"   # programs split over objects: Millipede's linker, GNU ld, ld.lld, both targets
+  "scripts/split-check.sh --selftest"
   "scripts/unit-check.sh"   # unit files compiled by mpc against compile in process, both targets
   "scripts/unit-check.sh --selftest"
 )
-lake build differential cosim a64cosim mpc Tests.Elf Tests.X64 Tests.A64 Tests.Layout Tests.A64Obj Tests.Pe Tests.MachO Tests.FormatKVSrv Tests.ElfRelEmit Tests.UnitFile >/dev/null
+lake build differential cosim a64cosim mpc Tests.Elf Tests.X64 Tests.A64 Tests.Layout Tests.A64Obj Tests.Pe Tests.MachO Tests.FormatKVSrv Tests.ElfRelEmit Tests.UnitFile Tests.SplitEmit >/dev/null
 scripts/units.sh >/dev/null
 logs="$(mktemp -d)"
 trap 'rm -rf "$logs"' EXIT

@@ -117,8 +117,11 @@ and stack bounds below.
 `assemble` encodes the instructions into a `.text` section and the constant data into a
 `.rodata` section, and records the static data region as a `.bss` section. It resolves the jumps
 inside a function itself and leaves a relocation for every reference to another function or to
-data. `link` places the sections at addresses, resolves the symbols, applies the relocations, and
-sets the entry point and the stack size. `write` serialises the image as a static ELF file.
+data. Each function and data item gets a symbol, which is global when the object exports its name
+and local otherwise, and the object of a whole program exports only its entry function. `link`
+takes a list of objects, places their sections at addresses, resolves each name first among the
+symbols of the object that refers to it and then among the global symbols of all objects, applies
+the relocations, and sets the entry point and the stack size. `write` serialises the image as a static ELF file.
 
 ## Proof method
 

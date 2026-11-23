@@ -84,9 +84,10 @@ def arm64Linux : Target where
 
 /-- A backend, which is what `compile` runs for one target after lowering. It holds the passes
 before selection, instruction selection into an assembly program of its symbolic layer `arch`,
-the budget check at the target's cost model with its refusal message, the assembler and the
-linker settings, all applied to the program that `prep` made of the linearized one. The ELF
-writer is the target's `fmt.write`, and `Backend.Laws` is what a backend proves. -/
+the budget check at the target's cost model with its refusal message, the architecture's part of
+the assembler and the linker settings, all applied to the program that `prep` made of the
+linearized one. The ELF writer is the target's `fmt.write`, and `Backend.Laws` is what a backend
+proves. -/
 structure Backend where
   target : Target
   arch : Asm.Arch
@@ -96,8 +97,12 @@ structure Backend where
   /-- the budget check of the selected code at `target.κ` -/
   budgetOk : Lin.Prog → Bool
   budgetMsg : String
-  assemble : Asm.Prog arch → Except String Obj
+  asm : Asm.Assembler arch
   linkConfig : Lin.Prog → Link.Config
+
+/-- The assembler of backend `B`, which assembles a whole program into one object. -/
+abbrev Backend.assemble (B : Backend) (A : Asm.Prog B.arch) : Except String Obj :=
+  Asm.assemble B.asm A
 
 namespace Compile
 
@@ -236,7 +241,7 @@ def Compile.x64Prep (o : Compile.Options) : Lin.Prog → Lin.Prog :=
 /-- The x64 backend, which allocates with `x64K o` preserved and `x64C o` caller-saved register
 locations, selects with `X64.selectFb`, which falls back to preserved locations only and then to
 slot locations when the register selector refuses, checks its budget at `X64.κ`, and assembles
-with `X64.assemble`. -/
+with `X64.asm`. -/
 def x64Backend (o : Compile.Options := {}) : Backend where
   target := x64Linux
   arch := X64.arch
@@ -244,7 +249,7 @@ def x64Backend (o : Compile.Options := {}) : Backend where
   select P := X64.selectFb (Compile.x64K o) (Compile.x64C o) P o.sel
   budgetOk P := X64.budgetOk (Compile.x64K o) (Compile.x64C o) X64.κ P o.sel
   budgetMsg := "compile: the selected code needs more instructions per reactor step than the cost model X64.κ charges"
-  assemble := X64.assemble
+  asm := X64.asm
   linkConfig P := Compile.linkConfigW (X64.kcUsed (Compile.x64K o) (Compile.x64C o) P o.sel).1
     (X64.kcUsed (Compile.x64K o) (Compile.x64C o) P o.sel).2 P
 
@@ -274,7 +279,7 @@ def a64Backend (o : Compile.Options := {}) : Backend where
   select P := RegAlloc.A64Reg.selectFb (Compile.a64K o) (Compile.a64C o) P o.sel
   budgetOk P := RegAlloc.A64Reg.budgetOk (Compile.a64K o) (Compile.a64C o) P o.sel
   budgetMsg := "compile: the selected code needs more instructions per reactor step than the cost model A64.κ charges"
-  assemble := Asm.assemble A64.asm
+  asm := A64.asm
   linkConfig P := Compile.linkConfigA64W (RegAlloc.A64Reg.kcUsed (Compile.a64K o) (Compile.a64C o) P o.sel).1
     (RegAlloc.A64Reg.kcUsed (Compile.a64K o) (Compile.a64C o) P o.sel).2 P
 

@@ -997,7 +997,7 @@ theorem layout_norm (cfg : Link.Config) (objs : List Obj) :
 
 theorem globalNames_norm (objs : List Obj) :
     Link.globalNames (objs.map Obj.norm) = Link.globalNames objs := by
-  rw [Link.globalNames, Link.globalNames, List.flatMap_map]
+  rw [Link.globalNames, Link.globalNames, Link.symNames, Link.symNames, List.flatMap_map]
   congr 1; funext o
   simp only [Obj.norm, globals_defSyms]
 
@@ -1010,7 +1010,9 @@ theorem globalSym_norm (n : String) : ∀ (j : Nat) (objs : List Obj),
       have := congrArg (List.find? (fun s => s.name == n)) (globals_defSyms o)
       simp only [List.find?_filter] at this
       exact this
-    simp only [List.map_cons, Link.globalSym, Obj.norm, this, globalSym_norm n (j + 1) os]
+    have ih := globalSym_norm n (j + 1) os
+    simp only [Link.globalSym] at ih ⊢
+    simp only [List.map_cons, Link.findSym, Obj.norm, this, ih]
 
 theorem globalAddr_norm (L : Link.Layout) (objs : List Obj) (n : String) :
     Link.globalAddr L (objs.map Obj.norm) n = Link.globalAddr L objs n := by

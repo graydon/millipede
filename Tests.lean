@@ -85,6 +85,9 @@ import Tests.FormatGen
 import Tests.FormatGenFail
 import Tests.FormatGenProg
 import Tests.EnsuresEvents
+import Tests.SplitSeed
+import Tests.Split
+import Tests.SplitEmit
 import Tests.UnitFile
 import Tests.MachineEcho
 import Tests.Differential.ShareFuncs

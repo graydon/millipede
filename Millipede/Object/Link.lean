@@ -143,13 +143,18 @@ def secAddr (L : Layout) (j i : Nat) : Option Nat :=
 def symAddr (L : Layout) (j : Nat) (s : Symbol) : Option Nat :=
   (secAddr L j s.sec).map (· + s.offset)
 
-/-- The first global symbol named `n` among the objects numbered from `j`. -/
-def globalSym (n : String) : Nat → List Obj → Option (Nat × Symbol)
+/-- The first symbol that satisfies `p` among the objects numbered from `j`, with the number of
+its object. -/
+def findSym (p : Symbol → Bool) : Nat → List Obj → Option (Nat × Symbol)
   | _, [] => none
   | j, o :: os =>
-    match o.symbols.find? (fun s => s.global && s.name == n) with
+    match o.symbols.find? p with
     | some s => some (j, s)
-    | none => globalSym n (j + 1) os
+    | none => findSym p (j + 1) os
+
+/-- The first global symbol named `n` among the objects numbered from `j`. -/
+def globalSym (n : String) (j : Nat) (objs : List Obj) : Option (Nat × Symbol) :=
+  findSym (fun s => s.global && s.name == n) j objs
 
 /-- The address of the global symbol `n`. -/
 def globalAddr (L : Layout) (objs : List Obj) (n : String) : Option UInt64 :=
@@ -164,6 +169,12 @@ def resolve (L : Layout) (objs : List Obj) (j : Nat) (n : String) : Option UInt6
   | some s => (symAddr L j s).map UInt64.ofNat
   | none => globalAddr L objs n
 
+/-- The address of the first symbol named `n` in any object, local or global. When no name is
+defined twice, every object's references resolve to it. -/
+def defAddr (L : Layout) (objs : List Obj) (n : String) : Option UInt64 :=
+  match findSym (fun s => s.name == n) 0 objs with
+  | some (j, s) => (symAddr L j s).map UInt64.ofNat
+  | none => none
 /-! ### Symbol tables
 
 `resolve` scans the symbols of the objects for each reference. The compiled linker instead builds,
@@ -192,12 +203,12 @@ def globalTable : Nat → List Obj → Std.HashMap String (Nat × Symbol)
 
 theorem globalTable_get (n : String) :
     ∀ (j : Nat) (objs : List Obj), (globalTable j objs)[n]? = globalSym n j objs
-  | _, [] => by simp [globalTable, globalSym]
+  | _, [] => by simp [globalTable, globalSym, findSym]
   | j, o :: os => by
     have hp : (fun a : Symbol => decide (a.global = true ∧ (a.name == n) = true)) =
         fun s => s.global && s.name == n := by funext a; simp only [Bool.decide_and, Bool.decide_eq_true]
     simp only [globalTable, globalSym, symTable_get, globalTable_get n (j + 1) os, List.find?_filter,
-      hp]
+      hp, findSym]
     cases o.symbols.find? (fun s => s.global && s.name == n) <;> rfl
 
 /-- The symbols of object `j`, each name mapped to its first symbol. -/
@@ -401,9 +412,12 @@ def allRelocsOk (L : Layout) (objs : List Obj) : Nat → List Obj → Bool
   | _, [] => true
   | j, o :: os => relocsOk L objs j o && allRelocsOk L objs (j + 1) os
 
+/-- The names of the symbols of the objects that satisfy `p`. -/
+def symNames (p : Symbol → Bool) (objs : List Obj) : List String :=
+  objs.flatMap fun o => (o.symbols.filter p).map (·.name)
+
 /-- All global symbol names of the objects. -/
-def globalNames (objs : List Obj) : List String :=
-  objs.flatMap fun o => (o.symbols.filter (·.global)).map (·.name)
+def globalNames (objs : List Obj) : List String := symNames (·.global) objs
 
 /-- The linker. -/
 def link (cfg : Config) (objs : List Obj) : Except String Image := do

@@ -31,9 +31,9 @@ attribute [local reducible] isa
 
 /-- The initial state of a linked image satisfies `Init` for the Lin program, the Asm program
 and the linker's symbol map, with the stack region formed by the image's stack pages. -/
-theorem init_of_link {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog arch} {obj : Obj} {img : Image}
-    (hs : select k c P mb = .ok A) (ha : assemble A = .ok obj)
-    (hk : Link.link (Compile.linkConfigW k c P) [obj] = .ok img) :
+theorem init_of_link {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog arch}
+    {objs : List Obj} {img : Image} (hs : select k c P mb = .ok A) (ha : Asm.ObjectsOf asm A objs)
+    (hk : Link.link (Compile.linkConfigW k c P) objs = .ok img) :
     ∃ σ lo N, Init k c P A σ lo N (img.init linux) := by
   have st := Sel.link_start asmLaws ha hk linux rfl rfl (show 3 ≤ 12 by decide)
     (show (0x7ffffffff000 : UInt64).toNat ≤ 2 ^ 47 by decide)

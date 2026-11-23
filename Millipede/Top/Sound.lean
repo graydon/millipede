@@ -30,16 +30,18 @@ def Program.Lawful (p : Program) : Prop := p.init.Lawful ∧ p.step.Lawful
 writer produced to the image's initial state. `run` says that for an image the backend produced
 from a lowered program `p` that meets the hypotheses of the memory refinement, the machine from
 the image's initial state never gets stuck, has the source trace, keeps its stack within the Lin
-bound, and runs each reactor step within `p.stepCost k ω κ`. -/
+bound, and runs each reactor step within `p.stepCost k ω κ`. It holds for every list of objects of
+the selected program, which covers the one object of the whole program and the objects of a
+split. -/
 structure Backend.Laws (B : Backend) : Prop where
   load_write : ∀ img bs, B.target.fmt.write img = .ok bs →
     B.target.fmt.load bs = some (img.init B.target.abi)
-  run : ∀ {p : Program} {fp : Flat.Prog} {A : Asm.Prog B.arch} {obj : Obj} {img : Image},
+  run : ∀ {p : Program} {fp : Flat.Prog} {A : Asm.Prog B.arch} {objs : List Obj} {img : Image},
     Flat.lower p = .ok fp → Flat.MemHyp p →
     B.select (B.prep (Lin.linearize fp p.memBytes)) = .ok A →
     B.budgetOk (B.prep (Lin.linearize fp p.memBytes)) = true →
-    B.assemble A = .ok obj →
-    Link.link (B.linkConfig (B.prep (Lin.linearize fp p.memBytes))) [obj] = .ok img →
+    Asm.ObjectsOf B.asm A objs →
+    Link.link (B.linkConfig (B.prep (Lin.linearize fp p.memBytes))) objs = .ok img →
     ∀ ω : Oracle, let m := Machine.run B.target (img.init B.target.abi) ω
       m.NeverStuck ∧ TraceEq m.trace (p.events ω) ∧
       m.StackWithin ((Lin.linearize fp p.memBytes).stackBytes B.target.φ) ∧
@@ -130,6 +132,35 @@ theorem Machine.Exec.StepsWithin.mono {t : Target} {m : Machine.Exec t} {ev : Na
   obtain ⟨marks, h0, h⟩ := h
   exact ⟨marks, h0, fun k => ⟨(h k).1, (h k).2.1, Nat.le_trans (h k).2.2 (hab k)⟩⟩
 
+/-- The composition behind `compile_sound`. Let `q` be a program that the Core passes made of
+`p` and that passes the checks, and let the passes of a lawful backend take it to the selected
+program `A`. Then any objects of `A` that link to an image the writer turns into `bs` give the
+conclusions of `compile_sound` for `p`, whether they are the one object of the whole program or
+the objects of a split. -/
+theorem Compile.sound_of_objects {B : Backend} (hB : B.Laws) {p q : Program}
+    (hq : q.Sim B.target.κ B.target.φ p) (hs : p.Safe) {fp : Flat.Prog} {A : Asm.Prog B.arch}
+    {objs : List Obj} {img : Image} {bs : List UInt8} (hm : checks q = true)
+    (hl : Flat.lower q = .ok fp)
+    (hA : B.select (B.prep (Lin.linearize fp q.memBytes)) = .ok A)
+    (hbud : B.budgetOk (B.prep (Lin.linearize fp q.memBytes)) = true)
+    (ho : Asm.ObjectsOf B.asm A objs)
+    (hk : Link.link (B.linkConfig (B.prep (Lin.linearize fp q.memBytes))) objs = .ok img)
+    (hw : B.target.fmt.write img = .ok bs) :
+    ∃ s₀, B.target.fmt.load bs = some s₀ ∧ ∀ ω : Oracle,
+      let m := Machine.run B.target s₀ ω
+      m.NeverStuck ∧ TraceEq m.trace (p.events ω) ∧ m.StackWithin (p.stackBytes B.target.φ) ∧
+        m.StepsWithin (p.events ω) (fun k => p.stepCost k ω B.target.κ) := by
+  have hL := checks_lawful hm
+  simp only [checks, Bool.and_eq_true] at hm
+  have hH : Flat.MemHyp q := Flat.MemHyp.of_checks hl hm.2 hL (Opt.Sim.safe hq hs)
+  have hst := Lin.lower_linearize_stackBytes_le B.target.φ hl q.memBytes
+  refine ⟨_, hB.load_write img _ hw, fun ω => ?_⟩
+  obtain ⟨h1, h2, h3, h4⟩ := hB.run hl hH hA hbud ho hk ω
+  refine ⟨h1, Opt.Sim.events hq ω ▸ h2,
+    Machine.Exec.StackWithin.mono h3 (Nat.le_trans hst (Opt.Sim.stackBytes_le hq)), ?_⟩
+  rw [← Opt.Sim.events hq ω]
+  exact h4.mono fun k => Opt.Sim.stepCost_le hq k ω
+
 /-- `compile_sound` for every lawful backend. If `B` is the backend registered for its target
 under options `o`, then `CompileSound.Statement (compileWith o) B.target` holds, for every
 configuration of the Core passes and of register allocation, with or without the fallback. -/
@@ -139,16 +170,7 @@ theorem compileWith_sound_of_backend (o : Compile.Options) (B : Backend) (hB : B
   obtain ⟨B', hB', -, q, hq, h⟩ := Compile.compile_spec hc
   rw [hreg] at hB'; cases hB'
   obtain ⟨fp, A, obj, img, hm, hl, hA, hbud, ho, hk, hw⟩ := Compile.bytesOf_spec h
-  have hL := checks_lawful hm
-  simp only [Compile.checks, Bool.and_eq_true] at hm
-  have hH : Flat.MemHyp q := Flat.MemHyp.of_checks hl hm.2 hL (Opt.Sim.safe hq hs)
-  have hst := Lin.lower_linearize_stackBytes_le B.target.φ hl q.memBytes
-  refine ⟨_, hB.load_write img _ hw, fun ω => ?_⟩
-  obtain ⟨h1, h2, h3, h4⟩ := hB.run hl hH hA hbud ho hk ω
-  refine ⟨h1, Opt.Sim.events hq ω ▸ h2,
-    Machine.Exec.StackWithin.mono h3 (Nat.le_trans hst (Opt.Sim.stackBytes_le hq)), ?_⟩
-  rw [← Opt.Sim.events hq ω]
-  exact h4.mono fun k => Opt.Sim.stepCost_le hq k ω
+  exact Compile.sound_of_objects hB hq hs hm hl hA hbud (Asm.objectsOf_assemble ho) hk hw
 
 /-- `compile_sound_of_backend` at the default options. -/
 theorem compile_sound_of_backend (B : Backend) (hB : B.Laws) (hreg : Backend.of? B.target = some B) :
@@ -210,7 +232,7 @@ selected code at the register locations actually used, composed with the allocat
 refinement. -/
 theorem x64Backend_laws (o : Compile.Options) : (x64Backend o).Laws where
   load_write img bs hw := (Elf.x64Linux_laws X64.linux).load_write img bs hw
-  run {p fp A obj img} hl hH hA hbud ho hk ω := by
+  run {p fp A objs img} hl hH hA hbud ho hk ω := by
     let L := Compile.x64Prep_lock o (Lin.linearize fp p.memBytes)
     have hkc : X64.KC (X64.kcUsed (Compile.x64K o) (Compile.x64C o)
         (Compile.x64Prep o (Lin.linearize fp p.memBytes)) o.sel).1

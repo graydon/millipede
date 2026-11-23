@@ -23,6 +23,7 @@ import Tests.Differential.A64Mutants
 import Tests.Differential.X64RegMutants
 import Tests.Differential.LoaderA64
 import Millipede.RegAlloc.Compile
+import Tests.SplitSeed
 
 /-!
 # The differential test generator
@@ -42,7 +43,7 @@ stops the run.
 The main commands are these:
 * `differential list` prints the names of all the functions.
 * `differential gen <dir> <name> [limit]` compiles the test program of one function for the
-  target that `MP_TARGET` selects. It writes `<dir>/<name>.0.elf`, the input file
+  target that `MP_TARGET` selects, split over objects when `MP_SPLIT` is set. It writes `<dir>/<name>.0.elf`, the input file
   `<dir>/<name>.0.in` and `<dir>/<name>.cases` with the line `0 <cases> stdin`.
 * `differential show <name> <index>` prints the inputs and the expected value of one case.
 * `differential refuse` checks that every program outside the fragment the pipeline accepts is
@@ -256,7 +257,11 @@ def main (args : List String) : IO UInt32 := do
       IO.FS.createDirAll dir
       let a64 ← envA64
       let o ← envOpts
-      let comp := fun p => compileWith o p (if a64 then arm64Linux else x64Linux)
+      let t := if a64 then arm64Linux else x64Linux
+      -- `MP_SPLIT=n:seed` splits the functions over objects (Tests/SplitSeed.lean)
+      let comp := match ← Split.Split.fromEnv with
+        | some sp => fun p => Split.compileSp o sp p t
+        | none => fun p => compileWith o p t
       let ok ← genHarness comp dir limit f f.step
       return if ok then 0 else 1
   | ["fires"] =>

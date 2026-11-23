@@ -67,7 +67,7 @@ theorem x64Backend_stackLaw (o : Compile.Options) : (x64Backend o).StackLaw := b
     have e1 : Compile.x64K o ≤ X64.maxK := by unfold Compile.x64K; split <;> (try split) <;> omega
     have e2 : Compile.x64C o ≤ X64.maxC := by unfold Compile.x64C; split <;> omega
     exact ⟨Nat.le_trans h1 e1, Nat.le_trans h2 e2⟩
-  obtain ⟨σ, lo, N, hI⟩ := X64.init_of_link hA ho hk
+  obtain ⟨σ, lo, N, hI⟩ := X64.init_of_link hA (Asm.objectsOf_assemble ho) hk
   have hsz : img.stackSize = (Compile.x64Prep o (Lin.linearize fp p.memBytes)).stackBytes
       (X64.φ.words _ _) := Sel.link_stackSize hk
   refine ⟨hsz ▸ L.stackBytes _, fun ω => ?_⟩
@@ -92,7 +92,7 @@ theorem a64Backend_stackLaw (o : Compile.Options) : (a64Backend o).StackLaw := b
     have e2 : Compile.a64C o ≤ 14 := by unfold Compile.a64C; split <;> omega
     exact ⟨Nat.le_trans h1 e1, Nat.le_trans h2 e2⟩
   have hA' := select_ok (k := kc.1) (c := kc.2) (mb := o.sel) hA
-  obtain ⟨σ, lo, N, hI⟩ := A64.init_of_link hA' ho hlk
+  obtain ⟨σ, lo, N, hI⟩ := A64.init_of_link hA' (Asm.objectsOf_assemble ho) hlk
   have hwf := L.wf (Lin.lower_linearize_wf hl p.memBytes)
   have hI' : Init kc.1 kc.2 _ A σ lo N (img.init A64.linux) := ⟨hI, fun x hx => init_zero img hk hx⟩
   have hlaws : (pkg kc.1 kc.2 o.sel _ A σ lo N).Laws :=

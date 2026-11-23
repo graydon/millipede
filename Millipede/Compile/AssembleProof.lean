@@ -254,6 +254,7 @@ end
 /-- The x64 part of the assembler, which gives an instruction's encoding and its relocations. -/
 def asm : Asm.Assembler arch where
   asmSI lab off si := (asmSI lab off si).map fun r => (encode r.1, r.2)
+  align := 1
 
 /-- The x64 assembler. -/
 abbrev assemble (P : Asm.Prog arch) : Except String Obj := Asm.assemble asm P

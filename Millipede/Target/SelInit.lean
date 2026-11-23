@@ -11,8 +11,8 @@ of the link configuration, which are the ABI's.
 No segment of a valid image reaches its limit or beyond. So the stack region, the
 `2^(pb-3) · stackPages cfg` words from the linker's limit up to `T`, is readable, writable and
 zero, its top address is `T`, and it holds the configured stack size (`link_stack`). For any
-assembler with laws, `link_start` adds that the program is loaded in W^X memory under the
-linker's resolution, the entry function is at the image's entry, the zero-initialised regions
+assembler with laws and any objects of a program, `link_start` adds that the program is loaded in
+W^X memory under the assignment of each name to its one definition, the entry function is at the image's entry, the zero-initialised regions
 are in place below the stack region, and the region's base is page-aligned. Each ISA adds its
 entry registers and its own alignment facts.
 -/
@@ -161,18 +161,18 @@ structure LinkStart (abi : Abi A.isa) (cfg : Link.Config) (img : Image) (AP : As
   bss : AP.BssAt σ (img.init abi).mem
   below : ∀ b ∈ AP.bss, ∀ D, σ b.1 = some D → D.toNat + b.2 ≤ lo
 
-/-- Linking one object assembled by an assembler with laws gives a `LinkStart` at the linker's
-resolution, its limit and `stackWords`, for a page size of at least 8 bytes and a stack top at
-or below `2^47`. -/
-theorem link_start {asm : Asm.Assembler A} (hl : asm.Laws) {AP : Asm.Prog A} {obj : Obj}
-    (hA : Asm.assemble asm AP = .ok obj) {cfg : Link.Config} {img : Image}
-    (hk : Link.link cfg [obj] = .ok img) (abi : Abi A.isa) (hpb : abi.pageBits = cfg.pageBits)
+/-- Linking objects of a program, assembled by an assembler with laws, gives a `LinkStart` at the
+symbol assignment `Link.defAddr`, the linker's limit and `stackWords`, for a page size of at least
+8 bytes and a stack top at or below `2^47`. -/
+theorem link_start {asm : Asm.Assembler A} (hl : asm.Laws) {AP : Asm.Prog A} {objs : List Obj}
+    (hA : Asm.ObjectsOf asm AP objs) {cfg : Link.Config} {img : Image}
+    (hk : Link.link cfg objs = .ok img) (abi : Abi A.isa) (hpb : abi.pageBits = cfg.pageBits)
     (hst : abi.stackTop = cfg.stackTop) (h3 : 3 ≤ cfg.pageBits)
     (h47 : cfg.stackTop.toNat ≤ 2 ^ 47) :
-    LinkStart abi cfg img AP (Link.resolve (Link.layout cfg [obj]) [obj] 0) (Link.limit cfg)
+    LinkStart abi cfg img AP (Link.defAddr (Link.layout cfg objs) objs) (Link.limit cfg)
       (stackWords cfg) := by
-  obtain ⟨hloaded, hwx, hentry⟩ := Asm.link_assemble hl hA hk abi hpb hst
-  obtain ⟨hbss, hbelow⟩ := Asm.link_assemble_bss hA hk abi hpb hst
+  obtain ⟨hloaded, hwx, hentry⟩ := Asm.link_objects hl hA hk abi hpb hst
+  obtain ⟨hbss, hbelow⟩ := Asm.link_objects_bss hA hk abi hpb hst
   obtain ⟨hR, hzero, htop, hsz⟩ := link_stack abi hk hpb hst h3 h47
   exact ⟨rfl, hwx, hloaded, hentry, hR, hzero, by rw [htop, hst], hsz,
     by rw [hpb]; exact Nat.mul_mod_left _ _, by rw [hpb]; rfl, hbss, hbelow⟩
