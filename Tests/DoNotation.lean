@@ -162,9 +162,7 @@ run_cmd do
 /-- Six statement `if`s in a loop, each with two branches that go on and one that jumps with
 `continue`. Each is joined once with a flag that records the jump, so the Core term is linear in
 the number of statements; copying the rest of the block into the two branches that go on instead
-would give 2⁶ copies of the last statement. Six are enough to tell the two apart: the kernel's
-check of the normal-form equation `sixJumps.exp_run` grows about as the cube of the number of
-statements (doc/phases/auto-speed.md), and twelve took 40 s to several minutes and 8 GB. -/
+would give 2⁶ copies of the last statement, and six are enough to tell the two apart. -/
 mp def sixJumps (x : UInt64) : UInt64 := do
   let mut s := 0
   let mut t := 0

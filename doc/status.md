@@ -38,6 +38,7 @@ proof burden are in [measurements.md](measurements.md).
 | feature | state | evidence |
 |---|---|---|
 | `mp def`: Core term, normal form `f`, `f.exp_denote` | proved per definition (kernel) | Millipede/Meta/Elab.lean; Tests/MpDef.lean, Tests/MpDef2.lean |
+| `mp def` on long bodies: a loop of 32 statements, 24 of them `continue`, `break` or `return`, within a quarter of the default heartbeats | tested; a seeded return to definitional steps fails | Tests/LongBodies.lean |
 | bodies in Lean's `do` notation, `mp program` | proved per definition | Millipede/Meta/Syntax.lean, Millipede/Meta/Program.lean; Tests/DoNotation.lean |
 | linearity and borrow check with source positions | tested; the kernel re-checks `f.wf` by `decide` | Millipede/Meta/ANF.lean; Tests/MpDef2.lean |
 | `deriving Data` (structs, enums, certified lenses, constructors, splits) | proved per type | Millipede/Meta/Derive.lean; Tests/Derive.lean, Tests/Layout.lean, scripts/layout-check.sh |

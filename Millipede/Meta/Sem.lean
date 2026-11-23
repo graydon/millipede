@@ -428,6 +428,94 @@ theorem Exp.denoteM_prim (ω : Oracle) {Γ ps : List Ty} {r : Ty} (p : Prim ps r
     (args : Args Γ ps) (env : Env Γ) :
     (Exp.prim p args).denoteM ω env = pure (p.denote (args.denote env)) := rfl
 
+/-! ### The primitives on argument lists
+
+These are the equations of `Prim.denote`, one per primitive, at an argument list of the form
+`.cons x (.cons y .nil)` that `Args.denote` unfolds to. The normal form of `mp def` uses them
+because `simp` finds the one that applies by its primitive, while unfolding `Prim.denote` tries
+the match equations one after another. -/
+
+theorem Prim.denote_add (x y : UInt64) :
+    Prim.denote .add (.cons x (.cons y .nil)) = x + y := rfl
+
+theorem Prim.denote_sub (x y : UInt64) :
+    Prim.denote .sub (.cons x (.cons y .nil)) = x - y := rfl
+
+theorem Prim.denote_mul (x y : UInt64) :
+    Prim.denote .mul (.cons x (.cons y .nil)) = x * y := rfl
+
+theorem Prim.denote_udiv (x y : UInt64) :
+    Prim.denote .udiv (.cons x (.cons y .nil)) = x / y := rfl
+
+theorem Prim.denote_umod (x y : UInt64) :
+    Prim.denote .umod (.cons x (.cons y .nil)) = x % y := rfl
+
+theorem Prim.denote_band (x y : UInt64) :
+    Prim.denote .band (.cons x (.cons y .nil)) = x &&& y := rfl
+
+theorem Prim.denote_bor (x y : UInt64) :
+    Prim.denote .bor (.cons x (.cons y .nil)) = x ||| y := rfl
+
+theorem Prim.denote_bxor (x y : UInt64) :
+    Prim.denote .bxor (.cons x (.cons y .nil)) = x ^^^ y := rfl
+
+theorem Prim.denote_shl (x y : UInt64) :
+    Prim.denote .shl (.cons x (.cons y .nil)) = x <<< y := rfl
+
+theorem Prim.denote_shr (x y : UInt64) :
+    Prim.denote .shr (.cons x (.cons y .nil)) = x >>> y := rfl
+
+theorem Prim.denote_eq (x y : UInt64) :
+    Prim.denote .eq (.cons x (.cons y .nil)) = decide (x = y) := rfl
+
+theorem Prim.denote_ne (x y : UInt64) :
+    Prim.denote .ne (.cons x (.cons y .nil)) = decide (x ≠ y) := rfl
+
+theorem Prim.denote_ult (x y : UInt64) :
+    Prim.denote .ult (.cons x (.cons y .nil)) = decide (x < y) := rfl
+
+theorem Prim.denote_ule (x y : UInt64) :
+    Prim.denote .ule (.cons x (.cons y .nil)) = decide (x ≤ y) := rfl
+
+theorem Prim.denote_ugt (x y : UInt64) :
+    Prim.denote .ugt (.cons x (.cons y .nil)) = decide (y < x) := rfl
+
+theorem Prim.denote_uge (x y : UInt64) :
+    Prim.denote .uge (.cons x (.cons y .nil)) = decide (y ≤ x) := rfl
+
+theorem Prim.denote_addNuw (x y : UInt64) :
+    Prim.denote .addNuw (.cons x (.cons y .nil)) = x + y := rfl
+
+theorem Prim.denote_subNuw (x y : UInt64) :
+    Prim.denote .subNuw (.cons x (.cons y .nil)) = x - y := rfl
+
+theorem Prim.denote_mulNuw (x y : UInt64) :
+    Prim.denote .mulNuw (.cons x (.cons y .nil)) = x * y := rfl
+
+theorem Prim.denote_bnot (x : UInt64) :
+    Prim.denote .bnot (.cons x .nil) = ~~~x := rfl
+
+theorem Prim.denote_not (x : Bool) :
+    Prim.denote .not (.cons x .nil) = !x := rfl
+
+theorem Prim.denote_zext8 (x : UInt8) :
+    Prim.denote .zext8 (.cons x .nil) = x.toUInt64 := rfl
+
+theorem Prim.denote_trunc8 (x : UInt64) :
+    Prim.denote .trunc8 (.cons x .nil) = x.toUInt8 := rfl
+
+theorem Prim.denote_trunc8Nuw (x : UInt64) :
+    Prim.denote .trunc8Nuw (.cons x .nil) = x.toUInt8 := rfl
+
+theorem Prim.denote_and (x y : Bool) :
+    Prim.denote .and (.cons x (.cons y .nil)) = (x && y) := rfl
+
+theorem Prim.denote_or (x y : Bool) :
+    Prim.denote .or (.cons x (.cons y .nil)) = (x || y) := rfl
+
+theorem Prim.denote_beq (x y : Bool) :
+    Prim.denote .beq (.cons x (.cons y .nil)) = (x == y) := rfl
+
 theorem loopDenote_forIn {σ : Type} (cond : UInt64 → σ → StateM World Bool)
     (body : UInt64 → σ → StateM World σ) :
     ∀ n i acc, (fun w => loopDenote (fun j a w => cond j a w) (fun j a w => body j a w)

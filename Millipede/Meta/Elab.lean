@@ -68,7 +68,9 @@ The normal form is computed by `simp` with the fixed lemma set of `Millipede.Met
 synthesised again and a second pass proves the two forms equal. Finally the carriers of tuple
 types are expanded to nested products, so that `vcgen` and `simp` can use a callee's specification
 at its declared type. The normal form is computed with every loop bound and callee abstracted
-(`normalFormOfExp`), so that the kernel's check of the equation does not evaluate a loop.
+(`normalFormOfExp`), so that the kernel's check of the equation does not evaluate a loop. The
+rewrite of a construct that has a continuation, such as a `let`, is a step of the proof, so the
+kernel checks the equation without evaluating the meaning of the continuation at each step.
 
 An owned or `&mut` parameter of linear type is used exactly once, while a `&` parameter of linear
 type is never moved and so is not counted.
@@ -2546,14 +2548,19 @@ end
 
 /-! ## Emission of the de Bruijn term -/
 
-/-- `Mem t Γ` for position `k` of `ctx`. -/
-def memExpr : List STy → Nat → Expr
-  | t :: rest, 0 => mkApp2 (mkConst ``Mem.here) t.toTy (tyList rest)
-  | s :: rest, k + 1 =>
-    match rest[k]? with
-    | some t => mkApp4 (mkConst ``Mem.there) t.toTy s.toTy (tyList rest) (memExpr rest k)
-    | none => default
-  | [], _ => default
+/-- `Mem t Γ` for position `k` of `ctx`. The context below each `Mem.there` is the one below the
+next, with one more type in front, so the term is built from the bottom in time linear in `k`. -/
+def memExpr (ts : List STy) (k : Nat) : Expr := Id.run do
+  let some t := ts[k]? | return default
+  let tE := t.toTy
+  -- At position `j` the context below the head is `ts.drop (j + 1)`.
+  let mut below := tyList (ts.drop (k + 1))
+  let mut m := mkApp2 (mkConst ``Mem.here) tE below
+  below := mkApp3 (mkConst ``List.cons [1]) (mkConst ``Ty) tE below
+  for s in (ts.take k).reverse do
+    m := mkApp4 (mkConst ``Mem.there) tE s.toTy below m
+    below := mkApp3 (mkConst ``List.cons [1]) (mkConst ``Ty) s.toTy below
+  return m
 
 /-- The types of a context. -/
 def Ctx.tys (ctx : Ctx) : List STy := ctx.map (·.ty)
@@ -2846,11 +2853,19 @@ def commonLemmas : List Name :=
    -- Bytes computed through words with `zext8` and `trunc8` read back as byte operations.
    ``UInt8.toUInt8_toUInt64, ``UInt64.toUInt8_add, ``UInt64.toUInt8_sub, ``UInt64.toUInt8_mul,
    ``UInt64.toUInt8_and, ``UInt64.toUInt8_or, ``UInt64.toUInt8_xor, ``trunc8_div, ``trunc8_mod,
-   ``UInt8.toUInt64_inj, ``UInt8.toUInt64_lt, ``UInt8.toUInt64_le]
+   ``UInt8.toUInt64_inj, ``UInt8.toUInt64_lt, ``UInt8.toUInt64_le,
+   -- One equation per primitive.
+   ``Prim.denote_add, ``Prim.denote_sub, ``Prim.denote_mul, ``Prim.denote_udiv,
+   ``Prim.denote_umod, ``Prim.denote_band, ``Prim.denote_bor, ``Prim.denote_bxor,
+   ``Prim.denote_shl, ``Prim.denote_shr, ``Prim.denote_eq, ``Prim.denote_ne, ``Prim.denote_ult,
+   ``Prim.denote_ule, ``Prim.denote_ugt, ``Prim.denote_uge, ``Prim.denote_addNuw,
+   ``Prim.denote_subNuw, ``Prim.denote_mulNuw, ``Prim.denote_bnot, ``Prim.denote_not,
+   ``Prim.denote_zext8, ``Prim.denote_trunc8, ``Prim.denote_trunc8Nuw, ``Prim.denote_and,
+   ``Prim.denote_or, ``Prim.denote_beq]
 
 /-- Definitions the normal-form simp set unfolds. -/
 def commonUnfolds : List Name :=
-  [``Atom.denote, ``Args.denote, ``Prim.denote, ``ExtSig.call, ``EArgs.words, ``EArgs.bytesIn, ``EArgs.outCaps,
+  [``Atom.denote, ``Args.denote, ``ExtSig.call, ``EArgs.words, ``EArgs.bytesIn, ``EArgs.outCaps,
    ``EArgs.fill, ``List.headD, ``List.tail,
    ``Buf.denote, ``Place.get, ``Place.set, ``Place.check, ``RArgs.denote, ``RArgs.writeBack,
    ``Guard.denote, ``Lens.fst, ``Lens.snd, ``Ctor.pairMk, ``Ctor.tupMk, ``Ctor.vec, ``Ctor.fill,
@@ -2872,20 +2887,90 @@ def denoteMLemmas : List Name :=
    ``Exp.denoteM_borrowShr, ``Exp.denoteM_borrowMut, ``Exp.denoteM_callRef,
    ``Exp.denoteM_guard, ``Exp.denoteM_loop, ``Exp.denoteM_loop_nil]
 
-/-- Run `simp` with the given lemmas, the local hypotheses `hyps`, the definitions to unfold and
-the default simprocs. -/
+/-- `Env.get env m` with as many leading `Env.cons` of `env` dropped as `m` has `Mem.there`, which
+is the value at `m` when `m` ends in `Mem.here` within them. One step of this procedure does what
+`Env.get_there` does in as many steps as the variable's depth. -/
+dsimproc_decl envGetReduce (Env.get _ _) := fun e => do
+  unless e.isAppOfArity ``Env.get 4 do return .continue
+  let t := e.getArg! 0
+  let mut (Γ, env, m) := (e.getArg! 1, e.getArg! 2, e.getArg! 3)
+  let mut steps := 0
+  while env.isAppOfArity ``Env.cons 4 do
+    if m.isAppOfArity ``Mem.here 2 then return .visit (env.getArg! 2)
+    unless m.isAppOfArity ``Mem.there 4 do break
+    (Γ, env, m) := (env.getArg! 1, env.getArg! 3, m.getArg! 3)
+    steps := steps + 1
+  if steps == 0 then return .continue
+  return .visit (mkApp4 (mkConst ``Env.get) t Γ env m)
+
+/-- `Env.set env m v` with the leading `Env.cons` of `env` down to the binder at `m` rebuilt
+around the new value, which is what `Env.set_there` and `Env.set_here` do in as many steps as the
+variable's depth. -/
+dsimproc_decl envSetReduce (Env.set _ _ _) := fun e => do
+  unless e.isAppOfArity ``Env.set 5 do return .continue
+  let t := e.getArg! 0
+  let v := e.getArg! 4
+  let mut (Γ, env, m) := (e.getArg! 1, e.getArg! 2, e.getArg! 3)
+  -- The `Env.cons` passed on the way down, outermost first.
+  let mut path : Array Expr := #[]
+  let mut done := false
+  while env.isAppOfArity ``Env.cons 4 do
+    if m.isAppOfArity ``Mem.here 2 then
+      env := mkApp4 (mkConst ``Env.cons) (env.getArg! 0) (env.getArg! 1) v (env.getArg! 3)
+      done := true
+      break
+    unless m.isAppOfArity ``Mem.there 4 do break
+    path := path.push env
+    (Γ, env, m) := (env.getArg! 1, env.getArg! 3, m.getArg! 3)
+  if path.isEmpty && !done then return .continue
+  let mut r := if done then env else mkApp5 (mkConst ``Env.set) t Γ env m v
+  for c in path.reverse do
+    r := mkApp4 (mkConst ``Env.cons) (c.getArg! 0) (c.getArg! 1) (c.getArg! 2) r
+  return .visit r
+
+/-- The lemmas about a construct of `Exp` with a continuation, a subterm that runs after it, which
+the normal form uses as rewrites even where they hold by `rfl`. -/
+def rewriteLemmas : List Name :=
+  [``Exp.run_let, ``Exp.run_assign, ``Exp.run_put, ``Exp.run_take, ``Exp.run_borrowShr,
+   ``Exp.run_borrowMut, ``Exp.run_callRef, ``Exp.denoteM_let, ``Exp.denoteM_assign,
+   ``Exp.denoteM_put, ``Exp.denoteM_take, ``Exp.denoteM_borrowShr, ``Exp.denoteM_borrowMut,
+   ``Exp.denoteM_callRef, ``Exp.denoteM_extMut]
+
+/-- Run `x` with a bound on the depth of recursion that a long function body does not reach.
+`simp` and `whnf` recurse through a term to a depth that grows with its nesting, so a loop body of
+a dozen statements that jump goes deeper than Lean's default bound of 512, and one of eighty
+deeper than 100000. The bound is set as the option, since `withOptions` sets the context's bound
+again from the option. -/
+def withDeepRecursion {m : Type → Type} {α : Type} [MonadWithOptions m] (x : m α) : m α :=
+  withOptions (fun o => maxRecDepth.set o (max (maxRecDepth.get o) 1000000)) x
+
+/-- Run `simp` with the given lemmas, the local hypotheses `hyps`, the definitions to unfold, the
+default simprocs and the two that look up and update environments.
+
+A lemma of `rewriteLemmas`, such as `Exp.run_let`, enters the proof as a rewrite even when it
+holds by `rfl`. As a definitional step it would leave the kernel to show that the two sides agree,
+which it does by evaluating `Exp.eval` on the continuation each time, at a cost that grows as the
+cube of the size of the term. The other lemmas about constructs of `Exp` stay definitional steps,
+which the kernel checks by unfolding one construct, and the normal form depends on which steps are
+definitional. The number of steps grows with the size of the term, so it is bounded by the
+heartbeat limit and not by `simp`'s own limit on steps. -/
 def simpWith (e : Expr) (lemmas unfolds : List Name) (hyps : Array Expr := #[]) :
     MetaM Simp.Result := do
   let mut thms : SimpTheorems := {}
   for h in hyps do thms ← thms.add (.fvar h.fvarId!) #[] h
   -- A loop carrying nothing gets its own lemma, `forIn` over the accumulator alone.
   for n in lemmas do
-    thms ← thms.addConst n (prio := if n == ``Exp.run_loop_nil || n == ``Exp.denoteM_loop_nil
-      then 2000 else eval_prio default)
+    let prio := if n == ``Exp.run_loop_nil || n == ``Exp.denoteM_loop_nil
+      then 2000 else eval_prio default
+    for t in ← mkSimpTheoremFromConst n (prio := prio) do
+      thms := thms.addSimpTheorem
+        (if rewriteLemmas.contains n then { t with rfl := false, backwardRfl := false } else t)
   for n in unfolds do thms ← thms.addDeclToUnfold n
-  let ctx ← Simp.mkContext (config := {}) (simpTheorems := #[thms])
+  let ctx ← Simp.mkContext (config := { maxSteps := 1000000000 }) (simpTheorems := #[thms])
     (congrTheorems := ← getSimpCongrTheorems)
-  let (r, _) ← simp e ctx (simprocs := #[← Simp.getSimprocs])
+  let procs ← (← Simp.getSimprocs).add ``envGetReduce (post := false)
+  let procs ← procs.add ``envSetReduce (post := false)
+  let (r, _) ← withDeepRecursion (simp e ctx (simprocs := #[procs]))
   return r
 
 /-- Synthesise the `Decidable` instance of every `if` and `dite` again. Simp does not rewrite
@@ -3006,8 +3091,9 @@ def normalFormOfExp (e : Expr) (callees : Array CalleeEq) (lhsOf stmtOf : Expr �
     -- the bounds and callees are still opaque.
     let prf ← mkExpectedTypeHint (← instantiateMVars prf) (← mkEq (stmtOf e') nf)
     let nf := nf.replaceFVars (ns ++ news) (bs ++ olds)
-    return (nf, mkAppN (← mkLambdaFVars (ns ++ news ++ gHs) prf)
-      (bs ++ olds ++ callees.map (·.eq)))
+    -- One copy of each repeated subterm, which the kernel then checks once.
+    let prf := ShareCommon.shareCommon' (← mkLambdaFVars (ns ++ news ++ gHs) prf)
+    return (nf, mkAppN prf (bs ++ olds ++ callees.map (·.eq)))
 
 /-! ## Declarations -/
 
@@ -3745,6 +3831,7 @@ def pairHint (stx : Syntax) (left : String) : String :=
 
 /-- Elaborate `mp def`. -/
 def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
+  withDeepRecursion do
   let doc? : Option (TSyntax ``Parser.Command.docComment) :=
     if stx[0].getNumArgs == 1 then some ⟨stx[0][0]⟩ else none
   let nameStx := stx[3]
@@ -3783,6 +3870,9 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
   let expSTy := info0.expTy
   loopNamesRef.set #[]
   let (expVal, _) ← emit ctx body
+  -- One copy of each repeated subterm, such as the context `Γ` that every node of a depth carries,
+  -- so that the kernel and `simp` compare them by pointer.
+  let expVal := ShareCommon.shareCommon' expVal
   modifyEnv (loopNamesExt.addEntry · (declName, ← loopNamesRef.get))
   let expName := declName ++ `exp
   let expTy := mkApp2 (mkConst ``Exp) Γ info0.expTyExpr
