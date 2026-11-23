@@ -52,8 +52,6 @@ stages=(
   "scripts/unit-check.sh --selftest"
   "scripts/scale-check.sh"   # 12,000 functions compiled by mpc within a bound on CPU time, both targets
   "scripts/scale-check.sh --selftest"
-  "scripts/httpd-check.sh"   # the HTTP server of Examples/Httpd against a reference, both targets
-  "scripts/httpd-check.sh --selftest"
 )
 lake build differential cosim a64cosim mpc Tests.Elf Tests.X64 Tests.A64 Tests.Layout Tests.A64Obj Tests.Pe Tests.MachO Tests.FormatKVSrv Tests.ElfRelEmit Tests.UnitFile Tests.SplitEmit Tests.Scale >/dev/null
 scripts/units.sh >/dev/null
@@ -75,3 +73,10 @@ for k in "${!stages[@]}"; do
   [ "$rc" = 0 ] || fail=1
 done
 if [ "$fail" != 0 ]; then echo "run-tests: a stage failed"; exit 1; fi
+# The HTTP server of Examples/Httpd against a reference, on both targets. Its build is the longest
+# of the stages, so it runs last, after every other stage has passed.
+for st in "scripts/httpd-check.sh" "scripts/httpd-check.sh --selftest"; do
+  s=$(date +%s); rc=0; $st || rc=$?
+  echo "== $st ($(( $(date +%s) - s ))s, exit $rc)"
+  [ "$rc" = 0 ] || { echo "run-tests: a stage failed"; exit 1; }
+done

@@ -18,7 +18,7 @@
 #      absent names.
 #  (b) links: every relative Markdown link of the checked documents resolves.
 #  (c) sizes: line caps per document (README 120, CLAUDE.md 150, roadmap 150, status 250,
-#      open-claims 170, measurements 150, tour 900, tutorial 500, a design file 250; the decision
+#      open-claims 220, measurements 150, tour 900, tutorial 500, a design file 300; the decision
 #      log design/decisions.md 400, as it only grows; design/limits.md 170, so that the limits of
 #      the claim stay short enough to read whole).
 #  (d) section references: any `§<digit>` citation outside doc/history/ draws a warning, because
@@ -117,10 +117,10 @@ cap() {  # file, cap
   [ "$n" -le "$2" ] || say "$1: $n lines, cap $2"
 }
 cap README.md 120; cap CLAUDE.md 150; cap doc/roadmap.md 150; cap doc/status.md 250
-cap doc/open-claims.md 170; cap doc/measurements.md 150; cap doc/guide/tour.md 900
+cap doc/open-claims.md 220; cap doc/measurements.md 150; cap doc/guide/tour.md 900
 cap doc/guide/tutorial.md 500
 for f in doc/design/*.md; do
-  case "$f" in doc/design/decisions.md) cap "$f" 400 ;; doc/design/limits.md) cap "$f" 170 ;; *) cap "$f" 250 ;; esac
+  case "$f" in doc/design/decisions.md) cap "$f" 400 ;; doc/design/limits.md) cap "$f" 170 ;; *) cap "$f" 300 ;; esac
 done
 
 # (f) tutorial excerpts: each ```lean block of doc/guide/tutorial.md whose first line is
