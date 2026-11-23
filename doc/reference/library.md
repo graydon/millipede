@@ -141,6 +141,7 @@ Its forms are the following.
 | `pair a b` | `a`, then `b`; a record is a nest of pairs |
 | `lbytes k e max` | a length of `k` bytes, at most `max`, then that many bytes |
 | `array k e max f` | a count of `k` bytes, at most `max`, then that many values of `f` |
+| `sized k e max f` | a length of `k` bytes, at most `max`, then that many bytes, which hold exactly one value of `f` |
 | `union k e arms` | a tag of `k` bytes, then the format of the first arm with that tag |
 | `arm t f rest`, `noArm` | the arms of a union: `f` for tag `t`, else `rest` |
 
@@ -182,6 +183,8 @@ v`.
 | `writeUint (&mut d) (&mut pos) k big v` | `uint k _` | `Written` |
 | `parseLBytes (&s) (&mut pos) k big max (&mut b)` | `lbytes k _ max` into `LBytes M` | `Parsed`, and `b.len ≤ max` when it returns true |
 | `writeLBytes (&mut d) (&mut pos) k big (&b)` | `lbytes k _ _` from `LBytes M` | `Written` |
+| `parseLen (&s) (&mut pos) k big max (&mut fin)` | the length of `sized k _ max _` | `LenParsed`: the position after the length and the end `fin` of the nested bytes |
+| `writeLen (&mut d) start k big fin` | the length of `sized k _ _ _` | writes the length of the bytes from `start + k` to `fin` at `start` |
 
 A record or a union is parsed by a sequence of calls, one per field, that stops at the first that
 fails, and its contract is proved from the fields' contracts by `Parsed.pair_cont`,

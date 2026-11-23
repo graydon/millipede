@@ -47,9 +47,8 @@ Surface and tooling:
 - There is no configuration for continuous integration, and `scripts/check.sh` is run by hand.
 - The code uses plain imports, not Lean's `module` system, which CLAUDE.md allows.
 - `inline` definitions with block parameters are not built, because no client needed one.
-- Machines have no Lean type or general refinement theorem; `kvsrv` alone is proved (Tests/KVRefine.lean).
 - Contracts about events: `p.reach` is not derived for an effectful `init` whose contract is not about events; a root invariant of a program whose `step` has a contract about events is proved from the step's body (`kvsrv.inv_step`), since the contract says nothing of a run after `exit`.
-- Formats have no length-prefixed nested message, no reader of one field in place, no constants or ignored runs over eight bytes, and no step bound in terms of the description; `mp format`'s step from the text to the description and `T.toVal` is trusted, and a program over generated code has no trace theorem. 
+- Formats have no reader of one field in place, no constants or ignored runs over eight bytes, and no step bound in terms of the description; `mp format`'s step from the text to the description and `T.toVal` is trusted, and a program over generated code has no trace theorem. 
 - Images pad their headers and each text and read-only segment to a page in the file, 64 KiB on
   arm64 and 4 KiB on x64: the loader model needs page-aligned file offsets and segment addresses,
   and a layout with segments inside pages, as `ld`'s, needs a model whose mapped pages hold the

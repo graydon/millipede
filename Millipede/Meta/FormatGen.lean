@@ -144,7 +144,7 @@ register_option mp.format.seedBug : Nat := {
   defValue := 0
   descr := "test only: `mp format` emits a wrong parser, to show that its contract proof then \
     fails: 1 reads the first integer in the other byte order, 2 gives each arm of the first union \
-    the code of the next arm"
+    the code of the next arm, 3 accepts a nested message whose value ends before its bytes do"
 }
 
 /-- A leaf of a description. -/
@@ -168,6 +168,9 @@ inductive Node where
   | union (fld : Name) (k : Nat) (big : Bool) (arms : List (Nat × List Node))
   /-- A repetition of the structure `S`, which has a format, in the field `fld : Seq S M`. -/
   | array (fld : Name) (k : Nat) (big : Bool) (max : Nat) (S : Name) (info : FmtInfo)
+  /-- A nested message of the structure `S`, which has a format, with a length prefix, in the
+  field `fld`. -/
+  | sized (fld : Name) (k : Nat) (big : Bool) (max : Nat) (S : Name) (info : FmtInfo)
 deriving Inhabited
 
 /-! ### Syntax -/
@@ -188,6 +191,9 @@ syntax (name := fmtLBytes) &"lbytes " num ident num : mpFmt
 syntax (name := fmtUnion) &"union " num ident mpFmtArm+ : mpFmt
 /-- A count of `k` bytes, at most `max`, then that many values of the structure `S`. -/
 syntax (name := fmtArray) &"array " num ident num ident : mpFmt
+/-- A length of `k` bytes, at most `max`, then that many bytes, which hold exactly one value of
+the structure `S`. -/
+syntax (name := fmtSized) &"sized " num ident num ident : mpFmt
 /-- `n` bytes, held in an `Arr UInt8 n`. -/
 syntax (name := fmtBytes) &"bytes " num : mpFmt
 /-- `n ≤ 8` ignored bytes, written as zeros; they fill no field. -/
@@ -297,6 +303,12 @@ partial def nodeOf (fld : Syntax) : CommandElabM Node := do
       | throwErrorAt id "mp format: the elements of an `array` are a structure with a format; \
           `{c}` has none"
     return .array (← need "an array") k (← endianOf d[2]) (d[3].isNatLit?.getD 0) c i
+  | ``fmtSized =>
+    let id := d[4]
+    let c ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo id
+    let some i := (formatExt.getState (← getEnv)).find? c
+      | throwErrorAt id "mp format: a nested message is a structure with a format; `{c}` has none"
+    return .sized (← need "a nested message") k (← endianOf d[2]) (d[3].isNatLit?.getD 0) c i
   | ``fmtName =>
     let id := d[0]
     let env ← getEnv
@@ -401,6 +413,15 @@ partial def checkNodes (ref : Syntax) (T : Name) (fs : List (Name × Expr)) :
         throwErrorAt ref "mp format: the elements of `{x}` need `Inhabited {S}` (add `deriving \
           Inhabited` to `{S}`)"
       use x
+    | .sized x k _ m S i =>
+      unless 1 ≤ k ∧ k ≤ 8 do
+        throwErrorAt ref "mp format: `sized {k}` for `{x}`: a length has 1 to 8 bytes"
+      unless i.maxSize ≤ m ∧ m < 256 ^ k do
+        throwErrorAt ref "mp format: `sized {k} _ {m} {S}` for `{x}`: the bound {m} must hold \
+          every value of `{S}`, at most {i.maxSize} bytes, and fit in {k} byte(s)"
+      checkField ref T fs x s!"`sized {k} _ {m} {S}`" fun ty => pure <|
+        if ty.isConstOf S then none else some s!"the description reads a `{S}`"
+      use x
     | .union x k _ arms =>
       unless 1 ≤ k ∧ k ≤ 8 do
         throwErrorAt ref "mp format: `union {k}` for `{x}`: a tag has 1 to 8 bytes"
@@ -428,6 +449,7 @@ partial def usedFields : List Node → List Name
   | .leaf none _ _ :: r => usedFields r
   | .sub x _ _ :: r => x :: usedFields r
   | .array x _ _ _ _ _ :: r => x :: usedFields r
+  | .sized x _ _ _ _ _ :: r => x :: usedFields r
   | .union x _ _ arms :: r => x :: (arms.flatMap (usedFields ·.2) ++ usedFields r)
 
 /-- The structures with a format that a description contains. -/
@@ -435,6 +457,7 @@ partial def subsOf : List Node → List FmtInfo
   | [] => []
   | .sub _ _ i :: r => i :: subsOf r
   | .array _ _ _ _ _ i :: r => i :: subsOf r
+  | .sized _ _ _ _ _ i :: r => i :: subsOf r
   | .union _ _ _ arms :: r => arms.flatMap (subsOf ·.2) ++ subsOf r
   | _ :: r => subsOf r
 
@@ -459,6 +482,7 @@ partial def maxSizeOf : List Node → Nat
     | .leaf _ (.const k _) _ => k
     | .sub _ _ i => i.maxSize
     | .array _ k _ m _ i => k + m * i.maxSize
+    | .sized _ k _ m _ _ => k + m
     | .union _ k _ arms => k + arms.foldr (fun a m => max (maxSizeOf a.2) m) 0) + maxSizeOf r
 
 mutual
@@ -472,6 +496,7 @@ partial def nodeFmt : Node → String
   | .leaf _ _ t => t
   | .sub _ _ i => s!"{i.fmtName}"
   | .array _ k b m _ i => s!"(.array {k} {if b then ".big" else ".little"} {m} {i.fmtName})"
+  | .sized _ k b m _ i => s!"(.sized {k} {if b then ".big" else ".little"} {m} {i.fmtName})"
   | .union _ k b arms =>
     let a := arms.foldr (fun (t, ns) acc => s!"(.arm {t} {fmtText ns} {acc})") ".noArm"
     s!"(.union {k} {if b then ".big" else ".little"} {a})"
@@ -491,6 +516,7 @@ partial def nodeVal : Node → String
   | .leaf _ _ _ => ".unit"
   | .sub x S _ => s!"({S}.toVal r.{x})"
   | .array x _ _ _ S _ => s!"(Millipede.Format.Seq.toValWith {S}.toVal r.{x})"
+  | .sized x _ _ _ S _ => s!"({S}.toVal r.{x})"
   | .union x _ _ arms =>
     let a := arms.foldr (fun (t, ns) acc => s!"if r.{x}.toNat = {t} then {valText ns} else {acc}")
       ".unit"
@@ -503,6 +529,7 @@ partial def boundsOf : List Node → List String
   | n :: r => (match n with
     | .leaf (some x) (.lbytes _ _ m) _ => [s!"r.{x}.len.toNat ≤ {m}"]
     | .sub x S _ => [s!"{S}.Bound r.{x}"]
+    | .sized x _ _ _ S _ => [s!"{S}.Bound r.{x}"]
     | .array x _ _ m S _ => [s!"Millipede.Format.Seq.Bound {S}.Bound {m} r.{x}"]
     | .union x _ _ arms => arms.filterMap fun (t, ns) =>
       match boundsOf ns with
@@ -544,6 +571,16 @@ partial def parseStmts (seed : Nat) (ind : String) : List Node → StateM (Nat �
         [s!"{ind}let {n} := out.{x}.len", s!"{ind}if {n} > {m} then return false"] ++
         call s!"{S}.parseItems (&s) (&mut pos) {n} (&mut out.{x}.data)" ++
         (← parseStmts seed ind rest)
+    | .sized x k b m S _ =>
+      let (c, used) ← get
+      set (c + 1, used)
+      let e := s!"fin{c}"
+      -- The seeded bug 3 accepts a nested value that ends before the nested bytes.
+      let stop := if seed == 3 then [] else [s!"{ind}if pos != {e} then return false"]
+      return [s!"{ind}let mut {e} : UInt64 := 0"] ++
+        call s!"parseLen (&s) (&mut pos) {k} {b} {m} (&mut {e})" ++
+        call s!"{S}.parseAt (&s[0..{e}]) (&mut pos) (&mut out.{x})" ++ stop ++
+        (← parseStmts seed ind rest)
     | .union x k b arms =>
       let (c, used) ← get
       set (c + 1, used)
@@ -584,6 +621,14 @@ partial def validStmts (ind : String) : List Node → StateM Nat (List String)
         call s!"parseUint (&s) (&mut pos) {k} {b} (&mut {n})" ++
         [s!"{ind}if {n} > {m} then return false"] ++
         call s!"{S}.validItems_{m} (&s) (&mut pos) {n}" ++ (← validStmts ind rest)
+    | .sized _ k b m S _ =>
+      let c ← get
+      set (c + 1)
+      let e := s!"fin{c}"
+      return [s!"{ind}let mut {e} : UInt64 := 0"] ++
+        call s!"parseLen (&s) (&mut pos) {k} {b} {m} (&mut {e})" ++
+        call s!"{S}.validAt (&s[0..{e}]) (&mut pos)" ++
+        [s!"{ind}if pos != {e} then return false"] ++ (← validStmts ind rest)
     | .union _ k b arms =>
       let c ← get
       set (c + 1)
@@ -593,6 +638,10 @@ partial def validStmts (ind : String) : List Node → StateM Nat (List String)
         s!"{ind}if {t} == {tg} then" :: body
       return [s!"{ind}let mut {t} : UInt64 := 0"] ++
         call s!"parseUint (&s) (&mut pos) {k} {b} (&mut {t})" ++ arms ++ [s!"{ind}return false"]
+
+/-- The name of the writer of a nested message with a length of `k` bytes, at most `m`. -/
+def sizedWriterName (k : Nat) (big : Bool) (m : Nat) : String :=
+  s!"writeSized_{k}_{if big then "big" else "little"}_{m}"
 
 /-- The statements of the writer of a record, then of `rest`. The state counts the unions. -/
 partial def writeStmts (ind : String) : List Node → StateM Nat (List String)
@@ -615,6 +664,9 @@ partial def writeStmts (ind : String) : List Node → StateM Nat (List String)
     | .array x k b _ S _ =>
       return [s!"{ind}writeUint (&mut d) (&mut pos) {k} {b} v.{x}.len",
         s!"{ind}{S}.writeItems (&mut d) (&mut pos) v.{x}.len (&v.{x}.data)"] ++
+        (← writeStmts ind rest)
+    | .sized x k b m S _ =>
+      return s!"{ind}{S}.{sizedWriterName k b m} (&mut d) (&mut pos) (&v.{x})" ::
         (← writeStmts ind rest)
     | .union x k b arms =>
       let c ← get
@@ -672,6 +724,42 @@ partial def arraysOf : List Node → List (Name × FmtInfo × Nat)
   | .array _ _ _ m S i :: r => (S, i, m) :: arraysOf r
   | .union _ _ _ arms :: r => arms.flatMap (arraysOf ·.2) ++ arraysOf r
   | _ :: r => arraysOf r
+
+/-- The nested messages in a description: the structure, its format, the width and byte order of
+the length, and the bound. -/
+partial def sizedOf : List Node → List (Name × FmtInfo × Nat × Bool × Nat)
+  | [] => []
+  | .sized _ k b m S i :: r => (S, i, k, b, m) :: sizedOf r
+  | .union _ _ _ arms :: r => arms.flatMap (sizedOf ·.2) ++ sizedOf r
+  | _ :: r => sizedOf r
+
+/-- The writer of a structure `S` with the format `F` of at most `sz` bytes, nested with a length
+of `k` bytes, at most `m`: zeros for the length, the value, then its length over the zeros. It is
+a function of its own, so that the writer of the enclosing record makes one call for it. -/
+def sizedText (S Sd F : Name) (sz k : Nat) (big : Bool) (m : Nat) : List (String × String) :=
+  let w := sizedWriterName k big m
+  let e := if big then ".big" else ".little"
+  [("the section of the generated code", "section"),
+   ("the section of the generated code", "variable (fmtN : Nat) (fmtHN : fmtN < 2 ^ 64)"),
+   ("the section of the generated code", "include fmtHN"),
+   (s!"the nested writer `{S}.{w}`", preamble ++
+    s!"set_option mp.autoSafe false in\nset_option mp.autoSpec false in\n\
+    /-- Write a `{S}` nested with a length of {k} bytes, at most {m}, at `pos`. -/\n\
+    mp def {Sd}.{w} (d : &mut [UInt8; fmtN]) (pos : &mut UInt64) (v : &{S})\n    \
+      requires pos.toNat + {k + sz} ≤ d.len.toNat ∧ {S}.Bound v\n    \
+      ensures Written (.sized {k} {e} {m} {F}) d d' pos pos' v.toVal ∧\n      \
+        pos'.toNat ≤ pos.toNat + {k + sz} : Unit := do\n  \
+    let start := pos\n  \
+    writeSkip (&mut d) (&mut pos) {k}\n  \
+    {S}.writeAt (&mut d) (&mut pos) (&v)\n  \
+    writeLen (&mut d) start {k} {big} pos"),
+   (s!"the proof of the nested writer's contract `{S}.{w}.spec`", preamble ++
+    s!"mp prove {Sd}.{w}.spec := by\n  intros\n  vcgen [{S}.{w}]\n  \
+      all_goals fmt_norm\n  all_goals try simp only [{F}_maxSize] at *\n  \
+      all_goals fmt_split\n  all_goals fmt_close"),
+   (s!"the proof of the nested writer's obligations `{S}.{w}.safe`", preamble ++
+    s!"mp prove {Sd}.{w}.safe := by\n  fmt_safe [{F}_maxSize]"),
+   ("the section of the generated code", "end")]
 
 /-- The element loops of a structure `S` with the format `F` of at most `sz` bytes: a parser and a
 writer over `Arr S M` for every `M`, proved once with the invariants `ItemsInv` and `WItemsInv`. -/
@@ -952,6 +1040,10 @@ def genText (T Tdecl fName fFull : Name) (ns : List Node) (seed : Nat) (doc : St
     let vn := S ++ Name.mkSimple s!"validItems_{m}"
     unless env.contains vn || pre.any (·.1.endsWith s!"`{vn}`") do
       pre := pre ++ validItemsText S (declOf S) i.fmtName m
+  for (S, i, k, b, m) in sizedOf ns do
+    let wn := S ++ Name.mkSimple (sizedWriterName k b m)
+    unless (← getEnv).contains wn || pre.any (·.1.endsWith s!"`{wn}`") do
+      pre := pre ++ sizedText S (declOf S) i.fmtName i.maxSize k b m
   let cmds := pre ++ genText T Tdecl fName fFull ns seed doc
   -- When a generated command fails, the environment and the scopes are those before the
   -- command, so that nothing of a rejected description is left.

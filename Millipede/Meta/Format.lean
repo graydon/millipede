@@ -3,6 +3,7 @@ import Millipede.Meta.MpDef
 import Millipede.Format.Code
 import Millipede.Format.Seq
 import Millipede.Format.Leaves
+import Millipede.Format.Nested
 
 namespace Millipede.Meta.Format
 
@@ -41,7 +42,8 @@ macro "fmt_norm" : tactic => `(tactic| (
   (try simp only [UInt64.reduceToNat, Millipede.Format.endian, ite_true, ite_false,
     Bool.false_eq_true, Bool.not_eq_false, Bool.not_eq_true, Bool.not_eq_true', Bool.not_eq_false',
     eq_self_iff_true, true_implies, false_implies, implies_true, beq_iff_eq,
-    decide_eq_true_eq, decide_eq_false_iff_not, UInt64.lt_iff_toNat_lt, UInt64.le_iff_toNat_le, Nat.not_lt] at *)
+    decide_eq_true_eq, decide_eq_false_iff_not, UInt64.lt_iff_toNat_lt, UInt64.le_iff_toNat_le, Nat.not_lt,
+    UInt64.sub_zero] at *)
   (try subst_vars)
   (try simp only [← UInt64.toNat_inj, UInt64.reduceToNat, eq_self_iff_true, true_implies,
     false_implies, implies_true, Bool.false_eq_true] at *)
@@ -53,6 +55,10 @@ macro "fmt_le" : tactic => `(tactic| (simp only [Millipede.Format.Slots.bytes_le
 /-- Give each position or value that a walk left open, because no field fixes it, any value. -/
 macro "fmt_junk" : tactic => `(tactic|
   (try (all_goals (first | exact (0 : UInt64) | exact Millipede.Format.Val.unit | exact 0))))
+
+/-- Close `NestedBytes B B' fin`, the bytes of the sub-slice that ends at `fin`. -/
+macro "fmt_nested" : tactic => `(tactic|
+  (apply Millipede.Format.NestedBytes.sview <;> first | omega | (simp only [UInt64.toNat_zero]; omega)))
 
 /-- Prove `ParsedT f t B p ok p' v` by walking the description `f`, from the leaves' contracts in
 the hypotheses and the composition lemmas. -/
@@ -73,6 +79,17 @@ macro_rules
     | ((with_reducible apply Millipede.Format.Parsed.array_stop); (case ht => with_reducible assumption); fmt_junk)
     | ((with_reducible apply Millipede.Format.Parsed.array_big);
         (case ht => with_reducible assumption); (case hc => omega); (case hp => fmt_le))
+    | ((with_reducible apply Millipede.Format.Parsed.sized_cont);
+        (case hl => with_reducible assumption); (case hi => with_reducible assumption);
+        (case hB => fmt_nested); (case heq => omega); (case hp => fmt_le))
+    | ((with_reducible apply Millipede.Format.Parsed.sized_early);
+        (case hl => with_reducible assumption); (case hi => with_reducible assumption);
+        (case hB => fmt_nested); (case hne => omega); (case hp => fmt_le); fmt_junk)
+    | ((with_reducible apply Millipede.Format.Parsed.sized_inner_stop);
+        (case hl => with_reducible assumption); (case hi => with_reducible assumption);
+        (case hB => fmt_nested); fmt_junk)
+    | ((with_reducible apply Millipede.Format.Parsed.sized_stop);
+        (case hl => with_reducible assumption); fmt_junk)
     | (rw [Millipede.Format.ParsedT.arm_eq]; split <;> rename_i hArm <;>
         first | (exfalso; omega) | ((try simp only [hArm, ↓reduceIte]) <;> fmt_parsed)); fmt_junk)
 
@@ -94,6 +111,17 @@ macro_rules
     | ((with_reducible apply Millipede.Format.Checked.array_stop); (case ht => with_reducible assumption); fmt_junk)
     | ((with_reducible apply Millipede.Format.Checked.array_big);
         (case ht => with_reducible assumption); (case hc => omega); (case hp => fmt_le))
+    | ((with_reducible apply Millipede.Format.Checked.sized_cont);
+        (case hl => with_reducible assumption); (case hi => with_reducible assumption);
+        (case hB => fmt_nested); (case heq => omega); (case hp => fmt_le))
+    | ((with_reducible apply Millipede.Format.Checked.sized_early);
+        (case hl => with_reducible assumption); (case hi => with_reducible assumption);
+        (case hB => fmt_nested); (case hne => omega); (case hp => fmt_le); fmt_junk)
+    | ((with_reducible apply Millipede.Format.Checked.sized_inner_stop);
+        (case hl => with_reducible assumption); (case hi => with_reducible assumption);
+        (case hB => fmt_nested); fmt_junk)
+    | ((with_reducible apply Millipede.Format.Checked.sized_stop);
+        (case hl => with_reducible assumption); fmt_junk)
     | (rw [Millipede.Format.CheckedT.arm_eq]; split <;> rename_i hArm <;>
         first | (exfalso; omega) | ((try simp only [hArm, ↓reduceIte]) <;> fmt_checked)); fmt_junk
     | ((with_reducible apply Millipede.Format.CheckedT.of_parsed); with_reducible assumption))
@@ -110,18 +138,32 @@ macro_rules
     | ((with_reducible apply Millipede.Format.Written.union); (case ht => fmt_written); (case ha => fmt_written))
     | ((with_reducible apply Millipede.Format.Written.array);
         (case ht => with_reducible assumption); (case hi => with_reducible assumption); (case hl => (simp; omega)))
+    | ((with_reducible apply Millipede.Format.Written.sized);
+        (case h0 => with_reducible assumption); (case hb => with_reducible assumption);
+        (case hl => with_reducible assumption))
     | (rw [Millipede.Format.WrittenT.arm_eq]; split <;> rename_i hArm <;>
         first | (exfalso; omega) | ((try simp only [hArm, ↓reduceIte]) <;> fmt_written)); fmt_junk)
+
+/-- Prove that a cell of the sub-slice `s[0..fin]` is full, from the full cells of `s`. -/
+macro "fmt_sview_full" : tactic => `(tactic| (
+  simp only [Millipede.sview_isFull, Nat.zero_add, Bool.and_eq_true, decide_eq_true_eq]
+  refine ⟨⟨by omega, by omega⟩, ?_⟩
+  (with_reducible apply Millipede.Format.isFull_of_lt)
+  (case hf => with_reducible assumption)
+  (case hk => omega)))
 
 /-- Prove that the cells of a buffer are full after writers, from the writers' contracts. -/
 syntax "fmt_full" : tactic
 macro_rules
   | `(tactic| fmt_full) => `(tactic| first
     | with_reducible assumption
-    | ((with_reducible apply Millipede.Format.isFull_of_lt); (case hf => with_reducible assumption); (case hk => with_reducible assumption))
+    | ((with_reducible apply Millipede.Format.isFull_of_lt); (case hf => with_reducible assumption); (case hk => first | with_reducible assumption | omega))
     | ((with_reducible apply Millipede.Format.WrittenT.isFull); (case hw => with_reducible assumption); (case hf => fmt_full))
     | ((with_reducible apply Millipede.Format.WrittenT.isFull_forall); (case hw => with_reducible assumption); (case hf => fmt_full))
     | ((with_reducible apply Millipede.Format.WrittenItems.isFull); (case hw => with_reducible assumption); (case hf => fmt_full))
+    | ((with_reducible apply Millipede.Format.Writes.isFull); (case h => with_reducible assumption); (case hj => fmt_full))
+    | fmt_sview_full
+    | (intro _ _; fmt_sview_full)
     | (intro _ _; fmt_full))
 
 /-- Close a goal that is a conjunction of bounds and full cells, as a callee's `requires` is. -/

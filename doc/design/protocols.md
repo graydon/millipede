@@ -53,14 +53,16 @@ Refinement therefore also requires that every reachable state handles every inpu
 may receive. An output that the machine owes after an input must be emitted by the step that
 handles that input. Steps are bounded, so this is a property of one step.
 
-The same mechanism states what a program computes, for example that a server behaves as an
-abstract key-value store. One such refinement is built: the server `kvsrv` of
-Tests/FormatKVSrv.lean against the store of Tests/KVSpec.lean. The relation is between the
-server's root and a configuration that holds the rest of the trace, preserved by each step that
-the contract of the server's step allows (`kvsrv_reach`, an induction over `Program.Reach`), and
-between the server's four slots and the abstract map (`Refines`); the theorem is the equality of
-the trace with the machine's (`kvsrv_events`). It is a theorem about one program; no general refinement relation or machine
-type exists yet. A protocol is a machine whose actions are sending and receiving
+A machine is a value of `AbsMachine`, whose steps are a call that the peer answers and a final
+call such as `exit`. A program refines a machine when a simulation, a relation between the root
+and the machine's state, is established by the contract of `init` and preserved by the contract
+of `step` for every oracle. Each step makes at least one call and at most a fixed number, and
+these calls form a run of the machine. `Program.Simulation.refines` proves once that every trace
+of such a program is a trace of the machine under that oracle, and a whole trace of the machine
+once the program exits, and `Program.Refines.behaviour` carries this to the compiled bytes. The
+server `kvsrv` of Tests/FormatKVSrv.lean refines the machine `kvMachine` of Tests/KVSpec.lean,
+which is deterministic, so the server's trace is the machine's one trace. An echo server refines
+its machine in the same way in Tests/MachineEcho.lean. A protocol is a machine whose actions are sending and receiving
 labelled messages. When the peer is a program outside the proof, every receive has an error
 transition, and the refinement speaks only of the program's own side, which never leaves the
 protocol whatever the peer sends.

@@ -66,9 +66,9 @@ description and proves their contracts against it. The key-value request parser 
 writer are generated this way. A key-value server is proved to refine an abstract key-value store for every behaviour of
 the peer: its trace is the reads, a write of the store's response to each request decoded by the
 model's parser, and the exit, and this is carried to the compiled bytes (Tests/KVRefine.lean).
-That part of the exit test is met. Machines as a general Lean type with a refinement theorem
-proved once, and information-flow labels, are not built. What remains for formats is a length-prefixed
-nested message, a reader of one field in place, constants and ignored runs longer than eight
+That part of the exit test is met, and machines are a Lean type with a refinement theorem proved
+once, of which the server's refinement is an instance. Information-flow labels are not built.
+What remains for formats is a reader of one field in place, constants and ignored runs longer than eight
 bytes, a step bound of generated code in terms of the description, and a theorem about the trace
 of a program built on generated code.
 

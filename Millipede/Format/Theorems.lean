@@ -163,6 +163,11 @@ theorem parseT_writeT (f : Fmt) (t : Nat) (v : Val) (rest : List UInt8) (h : f.o
     simp only [okT, Bool.and_eq_true, decide_eq_true_eq] at h
     simp only [writeT, parseT, List.append_assoc, readUint_encUint _ _ _ _ h.1.2, h.1.1, ite_true]
     exact parseItems_write (fun v r hv => ih 0 v r hv) v rest h.2
+  | sized k e m f ih =>
+    simp only [okT, Bool.and_eq_true, decide_eq_true_eq] at h
+    have hw := ih 0 v [] h.2
+    rw [List.append_nil] at hw
+    simp [writeT, parseT, readUint_encUint _ _ _ _ h.1.2, h.1.1, List.take_left', List.drop_left', hw]
   | union k e arms ih =>
     cases v <;> simp_all [okT, writeT, parseT, readUint_encUint]
   | arm tag f rest' ihf ihr =>
@@ -189,6 +194,10 @@ theorem writeT_length_le (f : Fmt) (t : Nat) (v : Val) (h : f.okT t v = true) :
     have := iha _ _ h.1; have := ihb _ _ h.2; omega
   | union k e arms ih =>
     cases v <;> simp_all [okT, writeT, maxSize]
+  | sized k e m f ih =>
+    simp only [okT, Bool.and_eq_true, decide_eq_true_eq] at h
+    simp only [writeT, maxSize, List.length_append, encUint_length]
+    omega
   | noArm => simp [okT] at h
   | _ => cases v <;> simp_all [okT, writeT, maxSize]
 
@@ -262,6 +271,23 @@ theorem parseT_sound (f : Fmt) (t : Nat) (bs : List UInt8) (v : Val) (r : List U
     subst hcnt
     refine ⟨by simp [okT, hall, hk, hcm], encUint k e v.count ++ pre, by simp,
       by simp [writeT, hl], fun hc => by simp [writeT, hcan (by simpa [canonical] using hc)]⟩
+  | sized k e m f ih =>
+    simp only [parseT] at h
+    split at h; · cases h
+    rename_i n r₁ hr
+    split at h; rotate_left; · cases h
+    rename_i hn
+    split at h <;> (try cases h)
+    rename_i hp
+    obtain ⟨hk, rfl⟩ := readUint_some hr
+    obtain ⟨ho, pre, he, hl, hc⟩ := ih _ _ _ _ hp
+    rw [List.append_nil] at he
+    have hlen : (f.writeT 0 v).length = n := by
+      rw [← hl, ← he, List.length_take]; omega
+    refine ⟨by simp [okT, ho, hlen, hn.1, hk], encUint k e n ++ r₁.take n, by simp,
+      by simp [writeT, hlen]; omega, fun hc' => ?_⟩
+    simp only [canonical] at hc'
+    simp [writeT, hlen, he, hc hc']
   | union k e arms ih =>
     simp only [parseT] at h
     split at h; · cases h
@@ -307,6 +333,16 @@ theorem checkT_eq (f : Fmt) (t : Nat) (bs : List UInt8) :
     cases readUint k e bs with
     | none => rfl
     | some x => simp only; split <;> simp [checkItems_eq (fun bs => ih 0 bs)]
+  | sized k e m f ih =>
+    simp only [checkT, parseT, ih]
+    cases readUint k e bs with
+    | none => rfl
+    | some x =>
+      simp only
+      cases hp : parseT f 0 (x.2.take x.1) with
+      | none => simp
+      | some y =>
+        obtain ⟨v, _ | ⟨b, r⟩⟩ := y <;> split <;> simp_all
   | union k e arms ih =>
     simp only [checkT, parseT]
     cases readUint k e bs with

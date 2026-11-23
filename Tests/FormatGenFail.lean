@@ -5,7 +5,9 @@ import Millipede.Meta.FormatGen
 
 A description that disagrees with its structure is rejected before anything is generated, and a
 generator that emits wrong code (the test-only option `mp.format.seedBug`) makes the contract
-proof fail, which stops the command.
+proof fail, which stops the command. The seeded bugs read an integer in the wrong byte order,
+swap the code of two union arms, and accept a nested message whose value ends before its bytes
+do.
 -/
 
 namespace Millipede.Tests.FormatGenFail
@@ -95,5 +97,34 @@ mp format r10 for R :=
 -- Without a seeded bug the same description is accepted.
 mp format r11 for R :=
   (id : uint 2 big, tag : union 1 big | 0 => (name : lbytes 1 big 8) | 1 => ())
+
+structure Inner where
+  a : UInt64
+  name : LBytes 4
+deriving Data
+
+mp format innerFmt for Inner := (a : uint 1 big, name : lbytes 1 big 4)
+
+structure Outer where
+  inner : Inner
+deriving Data
+
+-- A nested message whose bound does not hold every value of its structure.
+/--
+error: mp format: `sized 1 _ 5 Millipede.Tests.FormatGenFail.Inner` for `inner`: the bound 5 must hold every value of `Millipede.Tests.FormatGenFail.Inner`, at most 6 bytes, and fit in 1 byte(s)
+-/
+#guard_msgs in
+mp format o1 for Outer := (inner : sized 1 big 5 Inner)
+
+-- The seeded bug 3: a nested value that ends before the nested bytes is accepted.
+/--
+error: mp format: the proof of the parser's contract `Millipede.Tests.FormatGenFail.Outer.parseAt.spec` failed, so the description is not accepted (no step of the walk over the description proves this goal)
+-/
+#guard_msgs in
+set_option mp.format.seedBug 3 in
+mp format o2 for Outer := (inner : sized 1 big 6 Inner)
+
+-- Without a seeded bug the same description is accepted.
+mp format o3 for Outer := (inner : sized 1 big 6 Inner)
 
 end Millipede.Tests.FormatGenFail

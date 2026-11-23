@@ -30,7 +30,7 @@ bytes at the start of `out`, 0 when no batch is at `pos`, and 1 when the parser 
 that the validator rejects. -/
 mp def echoOne (s : &[UInt8; 256]) (pos : &mut UInt64) (b : &mut Batch) (out : &mut [UInt8; 64])
     requires pos.toNat ≤ s.len.toNat ∧ batchFmt.maxSize ≤ out.len.toNat
-    ensures result.toNat ≤ 51 ∧ (result ≠ 0 → pos'.toNat ≤ s.len.toNat) : UInt64 := do
+    ensures result.toNat ≤ 58 ∧ (result ≠ 0 → pos'.toNat ≤ s.len.toNat) : UInt64 := do
   let mut q := pos
   let v := Batch.validAt (&s) (&mut q)
   let ok := Batch.parseAt (&s) (&mut pos) (&mut b)
@@ -137,11 +137,18 @@ mp def LBytes.empty8 : LBytes 8 := { len := 0, data := Vector.replicate 8 0 }
 /-- An empty header. -/
 mp def hdr0 : Hdr := { ver := 0, sender := Vector.replicate 4 0 }
 
+/-- An empty text. -/
+mp def LBytes.empty4 : LBytes 4 := { len := 0, data := Vector.replicate 4 0 }
+
+/-- An empty note. -/
+mp def note0 : Note := { mood := 0, text := LBytes.empty4 }
+
 /-- An empty item. -/
 mp def item0 : Item := { kind := 0, num := 0, code := 0, name := LBytes.empty8 }
 
 /-- An empty batch. -/
-mp def batch0 : Batch := { hdr := hdr0, items := { len := 0, data := Vector.replicate 3 item0 } }
+mp def batch0 : Batch :=
+  { hdr := hdr0, note := note0, items := { len := 0, data := Vector.replicate 3 item0 } }
 
 set_option mp.autoSpec false in
 /-- The initial root. -/
@@ -151,10 +158,11 @@ mp def bInit ensures BInv result : BRoot :=
     out := Vector.replicate 64 0 }
 
 mp prove bInit.spec := by
-  vcgen [bInit, LBytes.empty8, hdr0, item0, batch0]
+  vcgen [bInit, LBytes.empty8, LBytes.empty4, hdr0, note0, item0, batch0]
   simp only [BInv]
   exact ⟨by decide, by decide⟩
-
+set_option maxRecDepth 8192 in
+set_option maxHeartbeats 800000 in
 set_option maxRecDepth 8192 in
 mp program batchEcho (root : BRoot) init bInit step bStep invariant BInv
 example : batchEcho.Safe := batchEcho.safe

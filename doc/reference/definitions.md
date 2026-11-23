@@ -293,6 +293,7 @@ record. The forms of `d` are the following; `big` and `little` are the byte orde
 | `skip n` | `n ≤ 8` bytes, ignored when read and written as zeros | none: `_ : skip n` |
 | `union k big \| t => (…) \| …` | a tag of `k ≤ 8` bytes, then the record of the arm with that tag | the tag: `UInt64` |
 | `array k big max S` | a count of `k ≤ 8` bytes, at most `max`, then that many values of `S` | `Seq S M`, `max ≤ M` |
+| `sized k big max S` | a length of `k ≤ 8` bytes, at most `max`, then that many bytes, which hold exactly one value of the structure `S`; `max` holds every value of `S` and fits in `k` bytes | `S` |
 | `S` | a value of the structure `S`, which has a format | `S` |
 | `g` | the leaf description `g : Fmt`, such as `keyFmt := .lbytes 1 .big 16` | as for its form |
 

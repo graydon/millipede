@@ -1,5 +1,6 @@
 import Tests.FormatKV
 import Millipede.Top.Behaviour
+import Millipede.Top.Refine
 
 /-!
 # The key-value server's specification
@@ -28,6 +29,9 @@ is the one given here, for every oracle, and carries that to the compiled bytes.
   are what the buffer held before: zeros, or bytes an earlier reply delivered beyond its count.
 * `kvTrace ω` is the whole trace: the reads, then one `write(1, …)` of each response, then
   `exit` with the status.
+* `kvMachine` is the same server as an abstract machine (Millipede/Top/Refine.lean), which reads
+  into its buffer and then answers the requests one call at a time. Under each oracle its whole
+  trace is `kvTrace` (`kvTrace_complete`).
 
 A `write` event records the bytes the server asked to write and the count the oracle returned.
 The server does not look at that count, so after a short write the bytes not written are lost,
@@ -398,5 +402,136 @@ theorem answers_encode_bad (qs : List (Nat × Req)) (hok : ∀ x ∈ qs, x.2.Ok 
     ⟨_, (Nat.succ_pred_eq_of_pos (by have := encode_length qs; simp; omega)).symm⟩
   rw [hn]
   simp [answersN, hp]
+
+/-! ## The machine
+
+`kvMachine` makes one call in each state. While reading it asks for the rest of the buffer, and
+the reply decides, as in `readsN`, whether it reads on or starts to serve the input. While serving
+it answers the request at the front of the input left as `answersN` does: a write of the
+response, `exit(0)` at the end of the input or `exit(1)` when no request parses. -/
+
+/-- The state of the abstract server: reading, with the buffer and the number of bytes of input
+in it, or serving the input left from the store. -/
+inductive Phase where
+  | reading (buf : List UInt8) (len : Nat)
+  | serving (m : Store) (inp : List UInt8)
+
+/-- The call `exit(code)`. -/
+def exitCall (code : UInt64) : Call := ⟨"exit", [code], [], []⟩
+
+/-- The request at the front of `inp`, with its id and the bytes after it, when one parses. -/
+def nextReq (inp : List UInt8) : Option (Nat × Req × List UInt8) :=
+  match reqFmt.parse inp with
+  | none => none
+  | some (v, rest) => (Req.ofVal v).map fun (id, q) => (id, q, rest)
+
+/-- The call the server makes in each state, and whether it is final. -/
+def kvNext : Phase → Option (Call × Bool)
+  | .reading _ len => some (readCall len, false)
+  | .serving m inp =>
+    if inp = [] then some (exitCall 0, true)
+    else match nextReq inp with
+      | none => some (exitCall 1, true)
+      | some (id, q, _) => some (writeCall ((m.apply q).2.bytes id), false)
+
+/-- The state after the reply `r` to the call of `kvNext`. -/
+def kvAfter : Phase → Reply → Phase
+  | .reading buf len, r =>
+    let buf' := Flat.splice buf len ((fitOut [256 - len] r.bytesOut).headD [])
+    if r.result.toNat = 0 ∨ 256 - len < r.result.toNat then .serving [] (buf.take len)
+    else if len + r.result.toNat = 256 then .serving [] (buf'.take 256)
+    else .reading buf' (len + r.result.toNat)
+  | .serving m inp, _ => match nextReq inp with
+    | none => .serving m inp
+    | some (_, q, rest) => .serving (m.apply q).1 rest
+
+/-- The key-value server as an abstract machine. It starts reading into 256 zero bytes. -/
+def kvMachine : AbsMachine := AbsMachine.ofFn (.reading (List.replicate 256 0) 0) kvNext kvAfter
+
+theorem kvMachine_det : kvMachine.Det := AbsMachine.ofFn_det _ _ _
+
+theorem exitEvent_eq (code : UInt64) : Examples.exitEvent code = stopEvent (exitCall code) := rfl
+
+/-- The read phase is a run of the machine from a reading state to serving the input. -/
+theorem readsN_runs (ω : Oracle) (f : Nat) (h : List Event) (buf : List UInt8) (len : Nat)
+    (hf : 256 - len < f) :
+    ∃ as, kvMachine.Runs (.reading buf len) as (.serving [] (readsN ω f h buf len).2) ∧
+      ω.Agrees h as ∧ (readsN ω f h buf len).1 = h ++ callEvents as := by
+  induction f generalizing h buf len with
+  | zero => omega
+  | succ f ih =>
+    have hc : kvMachine.call (.reading buf len) (readCall len) (ω.answer h (readCall len))
+        (kvAfter (.reading buf len) (ω.answer h (readCall len))) := ⟨rfl, rfl⟩
+    simp only [readsN]
+    split
+    · refine ⟨[(readCall len, ω.answer h (readCall len))], .cons hc ?_, ⟨rfl, trivial⟩, rfl⟩
+      simp only [kvAfter, *, ↓reduceIte]; exact .nil _
+    split
+    · refine ⟨[(readCall len, ω.answer h (readCall len))], .cons hc ?_, ⟨rfl, trivial⟩, rfl⟩
+      simp only [kvAfter, *, ↓reduceIte]; exact .nil _
+    obtain ⟨as, hr, ha, he⟩ := ih (h ++ _) _ (len + (ω.answer h (readCall len)).result.toNat)
+      (by omega)
+    refine ⟨_, .cons hc (by simp only [kvAfter, *, ↓reduceIte]; exact hr), ⟨rfl, ha⟩, ?_⟩
+    rw [he]; simp
+
+/-- The answer to the request at the front of non-empty bytes, by `nextReq`. -/
+theorem answersN_succ (n : Nat) (m : Store) {bs : List UInt8} (hb : bs ≠ []) :
+    answersN (n + 1) m bs = match nextReq bs with
+      | none => ([], 1)
+      | some (id, q, rest) => ((m.apply q).2.bytes id :: (answersN n (m.apply q).1 rest).1,
+          (answersN n (m.apply q).1 rest).2) := by
+  obtain ⟨b, bs, rfl⟩ := List.exists_cons_of_ne_nil hb
+  simp only [answersN, nextReq]
+  split <;> (try split) <;> simp_all
+
+theorem nextReq_rest {inp rest : List UInt8} {id : Nat} {q : Req}
+    (h : nextReq inp = some (id, q, rest)) : rest.length < inp.length := by
+  simp only [nextReq] at h
+  split at h <;> simp only [Option.map_eq_some_iff, reduceCtorEq] at h
+  obtain ⟨id', q', hq, -, -, rfl⟩ := h
+  rename_i hp
+  obtain ⟨id'', q'', -, rfl⟩ := Req.ofVal_of_ok (Fmt.parse_sound hp).1
+  have := Fmt.parse_consumed hp
+  have := List.length_pos_iff.mpr (Req.bytes_ne_nil id'' q'')
+  simp only [Req.bytes] at this
+  omega
+
+/-- The serving phase is a run of the machine from serving the input to a final call: a write of
+each response and the exit. -/
+theorem answersN_runs (ω : Oracle) (f : Nat) (m : Store) (bs : List UInt8) (h : List Event)
+    (hf : bs.length ≤ f) :
+    ∃ as σ c, kvMachine.Runs (.serving m bs) as σ ∧ ω.Agrees h as ∧ kvMachine.stop σ c ∧
+      writes ω h (answersN f m bs).1 ++ [Examples.exitEvent (answersN f m bs).2] =
+        callEvents as ++ [stopEvent c] := by
+  induction f generalizing m bs h with
+  | zero =>
+    obtain rfl : bs = [] := List.eq_nil_of_length_eq_zero (by omega)
+    exact ⟨[], _, _, .nil _, trivial, rfl, rfl⟩
+  | succ f ih =>
+    by_cases hb : bs = []
+    · subst hb; exact ⟨[], _, _, .nil _, trivial, rfl, rfl⟩
+    rw [answersN_succ f m hb]
+    cases hn : nextReq bs with
+    | none =>
+      exact ⟨[], _, exitCall 1, .nil _, trivial, by simp [kvMachine, AbsMachine.ofFn, kvNext, hb, hn], rfl⟩
+    | some x =>
+      obtain ⟨id, q, rest⟩ := x
+      have hc : kvMachine.call (.serving m bs) (writeCall ((m.apply q).2.bytes id))
+          (ω.answer h (writeCall ((m.apply q).2.bytes id))) (.serving (m.apply q).1 rest) :=
+        ⟨by simp [kvNext, hb, hn], by simp [kvAfter, hn]⟩
+      obtain ⟨as, σ, c, hr, ha, hs, he⟩ :=
+        ih (m.apply q).1 rest (h ++ _) (by have := nextReq_rest hn; omega)
+      exact ⟨_, σ, c, .cons hc hr, ⟨rfl, ha⟩, hs, by simp [writes, he]⟩
+
+/-- Under every oracle the whole trace of `kvMachine` is `kvTrace`. -/
+theorem kvTrace_complete (ω : Oracle) : kvMachine.Complete ω (kvTrace ω) := by
+  obtain ⟨as, hr, ha, he⟩ := readsN_runs ω 257 [] (List.replicate 256 0) 0 (by decide)
+  obtain ⟨bs, σ, c, hr', ha', hs, he'⟩ :=
+    answersN_runs ω (reads ω).2.length [] (reads ω).2 (reads ω).1 (Nat.le_refl _)
+  refine ⟨as ++ bs, σ, c, hr.append hr', (ω.agrees_append _ _ _).mpr ⟨ha, ?_⟩, hs, ?_⟩
+  · have he0 : (reads ω).1 = callEvents as := by rw [List.nil_append] at he; exact he
+    rw [List.nil_append, ← he0]; exact ha'
+  · have he0 : (reads ω).1 = callEvents as := by rw [List.nil_append] at he; exact he
+    rw [kvTrace, answers, List.append_assoc, he', he0, callEvents_append, List.append_assoc]
 
 end Millipede.Tests.KV

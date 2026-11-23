@@ -37,7 +37,8 @@ writer are given by the description. A
 format description is a Lean value of the inductive type `Fmt`. It is built from unsigned
 integers of a fixed width and byte order, byte strings of a fixed length, constants, ignored
 bytes, records as nested pairs, byte strings and repetitions with a length or count prefix and a
-static bound, and tagged unions. The arms of a union are tried in order, so with two arms of the
+static bound, nested messages with a length prefix whose bytes hold exactly one value, and tagged
+unions. The arms of a union are tried in order, so with two arms of the
 same tag the first one is used for parsing and writing alike. The values of every description
 are those of one inductive type `Val`, and a Millipede data type is related to a description by an
 abstraction function into `Val`.
@@ -95,6 +96,6 @@ server is proved to refine an abstract key-value store: for every oracle its tra
 write of the store's response to each request that `Fmt.parse` decodes from the input, and the
 exit, with status 1 at the first malformed request (Tests/KVRefine.lean).
 
-The parts of the plan that are not built, among them a length-prefixed nested message, a reader
-of one field in place, and the labelling of parsed data as trusted, are listed in
+The parts of the plan that are not built, among them a reader of one field in place and the
+labelling of parsed data as trusted, are listed in
 [../open-claims.md](../open-claims.md).

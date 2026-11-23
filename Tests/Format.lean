@@ -5,14 +5,17 @@ import Millipede.Format.Theorems
 
 Runs of `Fmt.parse`, `Fmt.write` and `Fmt.check` (Millipede/Format/Model.lean) on a description
 with every form: both byte orders, a fixed array, a constant, ignored bytes, a length-prefixed
-string, a bounded repetition and a tagged union. The checks are by `#guard` (compiled evaluation)
+string, a bounded repetition and a tagged union, and on a nested message with a length prefix.
+The checks are by `#guard` (compiled evaluation)
 and by `decide` (kernel reduction, so the definitions reduce in proofs). Malformed inputs are
 rejected: a short input, a length over its bound, a count over its bound, an unknown tag, a wrong
-constant.
+constant, and a nested length that does not end where the nested value ends.
 
 Teeth: `swapped` is the description with one byte order flipped, a seeded bug, and the checks
 show that it reads the sample differently; `lbytesOff` is a parser with an off-by-one length bound
-(`n < max` for `n ≤ max`), and the check that it agrees with `Fmt.parse` on the samples fails.
+(`n < max` for `n ≤ max`), and the check that it agrees with `Fmt.parse` on the samples fails;
+`sizedLoose` is a nested-message parser that accepts bytes left after the nested value, and it
+disagrees with `Fmt.parse` on such an input.
 -/
 
 namespace Millipede.Tests.Format
@@ -81,6 +84,39 @@ def v2 : Val := match v0 with
     .pair a (.pair b (.pair c (.pair d (.pair e (.pair (.bytes [1, 2, 3, 4, 5]) r)))))
   | v => v)
 
+/-! ## A nested message
+
+`env` carries a header byte and then `inner` with a length prefix of one byte, at most 6 bytes.
+The bytes of the nested message must hold exactly one value of `inner`: a length that cuts the
+value short, or that leaves bytes after it, is rejected. -/
+
+/-- A two-byte id and a name of at most 3 bytes. -/
+def inner : Fmt := .pair (.uint 2 .big) (.lbytes 1 .big 3)
+
+/-- A header byte, then `inner` nested with a one-byte length. -/
+def env : Fmt := .pair (.uint 1 .big) (.sized 1 .big 6 inner)
+
+/-- A value of `env`. -/
+def ve : Val := .pair (.num 9) (.pair (.num 0x0102) (.bytes [65, 66]))
+
+/-- The bytes of `ve`: the header, the length 5, the id and the name. -/
+def be : List UInt8 := [9, 5, 0x01, 0x02, 2, 65, 66]
+
+#guard env.ok ve
+#guard env.write ve == be
+#guard env.parse (be ++ [7]) == some (ve, [7])
+#guard env.check (be ++ [7]) == some [7]
+#guard env.maxSize == 1 + 1 + 6
+#guard env.canonical
+example : env.parse be = some (ve, []) := by decide
+example : env.write ve = be := by decide
+-- a length that cuts the value short, one that leaves a byte after it, and one above the bound
+#guard env.parse (be.set 1 4) == none && !env.valid (be.set 1 4)
+#guard env.parse ([9, 6] ++ be.drop 2 ++ [0]) == none && !env.valid ([9, 6] ++ be.drop 2 ++ [0])
+#guard env.parse ([9, 7] ++ be.drop 2 ++ [0, 0]) == none
+-- a value whose nested bytes exceed the bound is not a value of `env`
+#guard !(Fmt.sized 1 .big 4 inner).ok (.pair (.num 1) (.bytes [65, 66, 67]))
+
 /-! ## Seeded bugs -/
 
 /-- `msg` with the id read little-endian. -/
@@ -105,5 +141,17 @@ def lsamples : List (List UInt8) := (List.range 6).map fun n => UInt8.ofNat n ::
    | n :: r => if n.toNat ≤ 4 ∧ n.toNat ≤ r.length then some (.bytes (r.take n.toNat), r.drop n.toNat)
      else none
    | [] => none)
+
+/-- A hand-written parser of `sized 1 big 6 inner` that accepts bytes left after the nested
+value. -/
+def sizedLoose (bs : List UInt8) : Option (Val × List UInt8) :=
+  match bs with
+  | n :: r => if n.toNat ≤ 6 ∧ n.toNat ≤ r.length then
+      (inner.parse (r.take n.toNat)).map fun (v, _) => (v, r.drop n.toNat)
+    else none
+  | [] => none
+
+#guard sizedLoose (be.drop 1) == (Fmt.sized 1 .big 6 inner).parse (be.drop 1)
+#guard sizedLoose ([6] ++ be.drop 2 ++ [0]) != (Fmt.sized 1 .big 6 inner).parse ([6] ++ be.drop 2 ++ [0])
 
 end Millipede.Tests.Format

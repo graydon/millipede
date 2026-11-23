@@ -86,3 +86,4 @@ import Tests.FormatGenFail
 import Tests.FormatGenProg
 import Tests.EnsuresEvents
 import Tests.UnitFile
+import Tests.MachineEcho

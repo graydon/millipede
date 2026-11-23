@@ -17,8 +17,9 @@ encoding. The theorems that relate the three functions are in `Millipede/Format/
 The forms are fixed-width unsigned integers of either byte order (`uint k e`, `k` bytes), byte
 arrays of a fixed length (`bytes n`), constants (`const l`), ignored bytes (`skip n`), the empty
 record (`unit`), records as nested pairs (`pair a b`), byte strings with a length prefix and a
-static bound (`lbytes k e max`), bounded repetitions with a count prefix (`array k e max f`), and
-tagged unions (`union k e arms`). The arms of a union are a chain `arm t f (arm t' f' … noArm)`:
+static bound (`lbytes k e max`), bounded repetitions with a count prefix (`array k e max f`),
+nested messages with a length prefix (`sized k e max f`), whose bytes hold exactly one value of
+`f`, and tagged unions (`union k e arms`). The arms of a union are a chain `arm t f (arm t' f' … noArm)`:
 the union reads a tag of `k` bytes and then the format of the first arm with that tag, so when two
 arms have the same tag the second is never used, in parsing, writing or `ok`.
 
@@ -54,6 +55,9 @@ inductive Fmt where
   | lbytes (k : Nat) (e : Endian) (max : Nat)
   /-- A count of `k` bytes in byte order `e`, at most `max`, then that many values of `f`. -/
   | array (k : Nat) (e : Endian) (max : Nat) (f : Fmt)
+  /-- A length of `k` bytes in byte order `e`, at most `max`, then that many bytes, which hold
+  exactly one value of `f`. -/
+  | sized (k : Nat) (e : Endian) (max : Nat) (f : Fmt)
   /-- A tag of `k` bytes in byte order `e`, then the format of the first arm with that tag. -/
   | union (k : Nat) (e : Endian) (arms : Fmt)
   /-- An arm of a union: the format `f` for tag `tag`, else the arms `rest`. -/
@@ -138,6 +142,20 @@ def checkItems (p : List UInt8 → Option (List UInt8)) : Nat → List UInt8 →
 
 namespace Fmt
 
+/-- The bytes of `v` (in an arm chain, for the selected tag `t`). -/
+def writeT : Fmt → Nat → Val → List UInt8
+  | uint k e, _, .num n => encUint k e n
+  | bytes _, _, .bytes l => l
+  | const l, _, _ => l
+  | skip n, _, _ => List.replicate n 0
+  | pair a b, _, .pair v w => writeT a 0 v ++ writeT b 0 w
+  | lbytes k e _, _, .bytes l => encUint k e l.length ++ l
+  | array k e _ f, _, v => encUint k e v.count ++ v.writeItems (writeT f 0)
+  | sized k e _ f, _, v => encUint k e (writeT f 0 v).length ++ writeT f 0 v
+  | union k e arms, _, .tag t v => encUint k e t ++ writeT arms t v
+  | arm tag f rest, t, v => if t = tag then writeT f 0 v else writeT rest t v
+  | _, _, _ => []
+
 /-- `v` is a value of `f` (in an arm chain, for the selected tag `t`). -/
 def okT : Fmt → Nat → Val → Bool
   | uint k _, _, .num n => decide (n < 256 ^ k)
@@ -148,22 +166,11 @@ def okT : Fmt → Nat → Val → Bool
   | pair a b, _, .pair v w => okT a 0 v && okT b 0 w
   | lbytes k _ m, _, .bytes l => decide (l.length ≤ m ∧ l.length < 256 ^ k)
   | array k _ m f, _, v => decide (v.count ≤ m ∧ v.count < 256 ^ k) && v.allItems (okT f 0)
+  | sized k _ m f, _, v =>
+    decide ((writeT f 0 v).length ≤ m ∧ (writeT f 0 v).length < 256 ^ k) && okT f 0 v
   | union k _ arms, _, .tag t v => decide (t < 256 ^ k) && okT arms t v
   | arm tag f rest, t, v => if t = tag then okT f 0 v else okT rest t v
   | _, _, _ => false
-
-/-- The bytes of `v` (in an arm chain, for the selected tag `t`). -/
-def writeT : Fmt → Nat → Val → List UInt8
-  | uint k e, _, .num n => encUint k e n
-  | bytes _, _, .bytes l => l
-  | const l, _, _ => l
-  | skip n, _, _ => List.replicate n 0
-  | pair a b, _, .pair v w => writeT a 0 v ++ writeT b 0 w
-  | lbytes k e _, _, .bytes l => encUint k e l.length ++ l
-  | array k e _ f, _, v => encUint k e v.count ++ v.writeItems (writeT f 0)
-  | union k e arms, _, .tag t v => encUint k e t ++ writeT arms t v
-  | arm tag f rest, t, v => if t = tag then writeT f 0 v else writeT rest t v
-  | _, _, _ => []
 
 /-- Read a value from the front of `bs` (in an arm chain, for the selected tag `t`). -/
 def parseT : Fmt → Nat → List UInt8 → Option (Val × List UInt8)
@@ -183,6 +190,13 @@ def parseT : Fmt → Nat → List UInt8 → Option (Val × List UInt8)
   | array k e m f, _, bs => match readUint k e bs with
     | none => none
     | some (c, r) => if c ≤ m then parseItems (parseT f 0) c r else none
+  | sized k e m f, _, bs => match readUint k e bs with
+    | none => none
+    | some (n, r) => if n ≤ m ∧ n ≤ r.length then
+        match parseT f 0 (r.take n) with
+        | some (v, []) => some (v, r.drop n)
+        | _ => none
+      else none
   | union k e arms, _, bs => match readUint k e bs with
     | none => none
     | some (t, r) => (parseT arms t r).map fun (v, r') => (.tag t v, r')
@@ -206,6 +220,10 @@ def checkT : Fmt → Nat → List UInt8 → Option (List UInt8)
   | array k e m f, _, bs => match readUint k e bs with
     | none => none
     | some (c, r) => if c ≤ m then checkItems (checkT f 0) c r else none
+  | sized k e m f, _, bs => match readUint k e bs with
+    | none => none
+    | some (n, r) =>
+      if n ≤ m ∧ n ≤ r.length ∧ checkT f 0 (r.take n) = some [] then some (r.drop n) else none
   | union k e arms, _, bs => match readUint k e bs with
     | none => none
     | some (t, r) => checkT arms t r
@@ -222,6 +240,7 @@ def maxSize : Fmt → Nat
   | pair a b => maxSize a + maxSize b
   | lbytes k _ m => k + m
   | array k _ m f => k + m * maxSize f
+  | sized k _ m _ => k + m
   | union k _ arms => k + maxSize arms
   | arm _ f rest => max (maxSize f) (maxSize rest)
   | noArm => 0
@@ -232,6 +251,7 @@ def canonical : Fmt → Bool
   | skip _ => false
   | pair a b => canonical a && canonical b
   | array _ _ _ f => canonical f
+  | sized _ _ _ f => canonical f
   | union _ _ arms => canonical arms
   | arm _ f rest => canonical f && canonical rest
   | _ => true

@@ -225,7 +225,7 @@ the same calling convention.
 | tactic | does |
 |---|---|
 | `fmt_close` | closes a verification condition: a contract by `fmt_parsed`, `fmt_checked` or `fmt_written`, a bound by `omega`, full cells by `fmt_full`, splitting `∧` and introducing `→` |
-| `fmt_parsed` | proves `ParsedT f t B p ok p' v` by walking `f`: `Parsed.pair_cont`, `pair_stop`, `union_cont`, `union_stop`, `array`, `array_stop`, `array_big`, `ParsedT.arm_eq` (the branch the code did not take is closed by `omega`), `ParsedT.unit`, `ParsedT.noArm`, and a leaf's contract from the hypotheses |
+| `fmt_parsed` | proves `ParsedT f t B p ok p' v` by walking `f`: `Parsed.pair_cont`, `pair_stop`, `union_cont`, `union_stop`, `array`, `array_stop`, `array_big`, `sized_cont`, `sized_early`, `sized_inner_stop`, `sized_stop`, `ParsedT.arm_eq` (the branch the code did not take is closed by `omega`), `ParsedT.unit`, `ParsedT.noArm`, and a leaf's contract from the hypotheses |
 | `fmt_checked` | the same for a validator's `CheckedT`, with the `Checked.*` lemmas |
 | `fmt_written` | the same for a writer's `WrittenT`, with `Written.pair`, `union`, `array`, `WrittenT.arm_eq`, `unit`, `noArm` |
 | `fmt_full` | proves that a buffer's cells are full after writers, through their contracts |
@@ -239,8 +239,9 @@ the same calling convention.
 | `fmt_safe [defs]` | proves `f.safe`: splits the obligations as `mp_safe` does, adds the callees' contracts with `mp_inst_posts keep`, leaving their premises for `fmt_mp`, then unfolds `defs`, chains through the contracts with `fmt_mp`, and closes with `fmt_close` |
 
 The option `mp.format.seedBug` (default `0`) exists for the generator's own tests: `1` makes the
-parser read its first integer in the other byte order, and `2` gives each arm of the first union
-the code of the next arm. Either makes the parser's contract proof fail, and the command stops
+parser read its first integer in the other byte order, `2` gives each arm of the first union
+the code of the next arm, and `3` accepts a nested message whose value ends before its bytes do.
+Each makes the parser's contract proof fail, and the command stops
 (`Tests/FormatGenFail.lean`).
 
 ## Attributes
