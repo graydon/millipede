@@ -39,19 +39,49 @@ open Flat (Operand)
 
 /-! ## Ticks -/
 
-/-- The number of silent instructions at the start of a code list, which is the measure of
-stuttering steps. The silent instructions are `tick`s and moves of a location to itself, whose
-code is empty when the location is a register. -/
-def tickPrefix : List Lin.Instr → Nat
-  | .tick _ :: is => tickPrefix is + 1
-  | .mov x (.slot y) :: is => if x = y then tickPrefix is + 1 else 0
-  | _ => 0
+/-- The selection options that `compile` exposes. -/
+structure Flags where
+  /-- keep the data region's address in a base register (`Compile.Options.memBase`) -/
+  memBase : Bool := true
+  /-- select a jump whose target the code reaches by falling through silent instructions as no
+  code (`Compile.Options.jumps`) -/
+  jumps : Bool := true
+deriving DecidableEq, Repr
+
+/-- The code that depends only on the data region's addressing takes the flags as their
+`memBase` option. -/
+instance : CoeOut Flags Bool := ⟨Flags.memBase⟩
+
+/-- Whether instruction `i` at position `p` is silent, given that `r` silent instructions follow
+it. A `tick` and a move of a location to itself are silent, and so is a jump forward to a position
+at most `r` past the next one, which falling through the silent instructions after it reaches. -/
+def silentHead : Lin.Instr → Nat → Nat → Bool
+  | .tick _, _, _ => true
+  | .mov x (.slot y), _, _ => x == y
+  | .jmp l, p, r => decide (p < l ∧ l ≤ p + 1 + r)
+  | .jz _ l, p, r => decide (p < l ∧ l ≤ p + 1 + r)
+  | _, _, _ => false
+
+/-- The number of silent instructions at the start of the code list `is`, which starts at position
+`p` of its function. It is the measure of stuttering steps. -/
+def tickPrefix : List Lin.Instr → Nat → Nat
+  | [], _ => 0
+  | i :: is, p => if silentHead i p (tickPrefix is (p + 1)) then tickPrefix is (p + 1) + 1 else 0
+
+/-- Whether the instruction at position `p` of `code` is silent. -/
+def silentAt (code : List Lin.Instr) (p : Nat) : Bool := 0 < tickPrefix (code.drop p) p
+
+/-- Whether a jump at position `p` of `code` to `l` is silent: `l` lies after `p` and at most at the
+end of the silent instructions after `p`, so that the code of position `p + 1` falls through to
+the code of `l` when those instructions have none. -/
+def jumpSilent (code : List Lin.Instr) (p l : Nat) : Bool :=
+  decide (p < l ∧ l ≤ p + 1 + tickPrefix (code.drop (p + 1)) (p + 1))
 
 /-- The number of consecutive silent instructions from the running position, each of which may
 take no machine step. -/
 def ticksAt (P : Lin.Prog) (s : Lin.State) : Nat :=
   match P.funs[s.fn]? with
-  | some fn => tickPrefix (fn.code.drop s.pc)
+  | some fn => tickPrefix (fn.code.drop s.pc) s.pc
   | none => 0
 
 theorem pc_lt {fn : Lin.Fn} {pc : Nat} {ins : Lin.Instr} (h : fn.code[pc]? = some ins) :
@@ -68,7 +98,7 @@ theorem ticksAt_tick {P : Lin.Prog} {κ : CostModel} {ω : Oracle} {s : Lin.Stat
     rw [List.drop_eq_getElem_cons (pc_lt hi)]
     simp only [List.getElem?_eq_getElem (pc_lt hi), Option.some.injEq] at hi
     rw [hi]
-  simp [ticksAt, Lin.exec, hf, hd, tickPrefix]
+  simp [ticksAt, Lin.exec, hf, hd, tickPrefix, silentHead]
 
 /-- A move of a location to itself decreases `ticksAt`. -/
 theorem ticksAt_self {P : Lin.Prog} {κ : CostModel} {ω : Oracle} {s : Lin.State} {fn : Lin.Fn}
@@ -78,9 +108,64 @@ theorem ticksAt_self {P : Lin.Prog} {κ : CostModel} {ω : Oracle} {s : Lin.Stat
     rw [List.drop_eq_getElem_cons (pc_lt hi)]
     simp only [List.getElem?_eq_getElem (pc_lt hi), Option.some.injEq] at hi
     rw [hi]
-  simp [ticksAt, Lin.exec, hf, hd, tickPrefix]
+  simp [ticksAt, Lin.exec, hf, hd, tickPrefix, silentHead]
 
-/-- A Lin step from a running state fetches and executes an instruction. -/
+/-- The code from position `p` is the instruction there followed by the code from `p + 1`. -/
+theorem drop_cons {code : List Lin.Instr} {p : Nat} {i : Lin.Instr} (h : code[p]? = some i) :
+    code.drop p = i :: code.drop (p + 1) := by
+  rw [List.drop_eq_getElem_cons (by
+    rcases Nat.lt_or_ge p code.length with h' | h'
+    · exact h'
+    · simp [List.getElem?_eq_none h'] at h)]
+  simp only [List.getElem?_eq_getElem (by
+    rcases Nat.lt_or_ge p code.length with h' | h'
+    · exact h'
+    · simp [List.getElem?_eq_none h'] at h), Option.some.injEq] at h
+  rw [h]
+
+/-- Inside a run of `r` silent instructions from `p`, the run from `p + d` has `r - d` of them,
+and each position before its end holds an instruction. -/
+theorem tickPrefix_drop (code : List Lin.Instr) (p : Nat) :
+    ∀ d, d ≤ tickPrefix (code.drop p) p →
+      tickPrefix (code.drop (p + d)) (p + d) = tickPrefix (code.drop p) p - d ∧
+      (d < tickPrefix (code.drop p) p → ∃ i, code[p + d]? = some i)
+  | 0, _ => by
+    refine ⟨by simp, fun h => ?_⟩
+    cases hc : code[p]? with
+    | some i => exact ⟨i, by simpa using hc⟩
+    | none =>
+      rw [List.drop_eq_nil_of_le (by simpa [List.getElem?_eq_none_iff] using hc)] at h
+      simp [tickPrefix] at h
+  | d + 1, hd => by
+    obtain ⟨ih, hi⟩ := tickPrefix_drop code p d (by omega)
+    obtain ⟨i, hc⟩ := hi (by omega)
+    have hsplit := drop_cons hc
+    have hpos : 0 < tickPrefix (code.drop (p + d)) (p + d) := by omega
+    rw [hsplit] at hpos ih
+    simp only [tickPrefix] at hpos ih
+    by_cases hh : silentHead i (p + d) (tickPrefix (code.drop (p + d + 1)) (p + d + 1)) = true
+    · simp only [hh, ite_true] at ih
+      refine ⟨by rw [← Nat.add_assoc]; omega, fun h => ?_⟩
+      cases hc' : code[p + (d + 1)]? with
+      | some i' => exact ⟨i', rfl⟩
+      | none =>
+        rw [List.drop_eq_nil_of_le (by simpa [List.getElem?_eq_none_iff, Nat.add_assoc] using hc')] at ih
+        simp [tickPrefix] at ih; omega
+    · simp [hh] at hpos
+
+/-- A silent jump from `p` to `l` or to `p + 1` lands inside the run of silent instructions from
+`p`, at a position with a smaller run. -/
+theorem jumpSilent_lt {code : List Lin.Instr} {p l t : Nat} {i : Lin.Instr} (hc : code[p]? = some i)
+    (hj : i = .jmp l ∨ ∃ o, i = .jz o l) (hs : jumpSilent code p l = true) (ht : t = l ∨ t = p + 1) :
+    p < t ∧ t ≤ p + tickPrefix (code.drop p) p ∧
+      tickPrefix (code.drop t) t < tickPrefix (code.drop p) p := by
+  simp only [jumpSilent, decide_eq_true_eq] at hs
+  have hr : tickPrefix (code.drop p) p = tickPrefix (code.drop (p + 1)) (p + 1) + 1 := by
+    rw [drop_cons hc]
+    rcases hj with rfl | ⟨o, rfl⟩ <;> simp [tickPrefix, silentHead, hs]
+  obtain ⟨e, -⟩ := tickPrefix_drop code p (t - p) (by omega)
+  rw [show p + (t - p) = t by omega] at e
+  omega
 theorem step_fetch_inv {κ : CostModel} {P : Lin.Prog} {ω : Oracle} {s s' : Lin.State}
     {fn : Lin.Fn} (hh : s.world.halted = false) (hf : P.funs[s.fn]? = some fn)
     (hs : Lin.step κ P ω s = some s') :

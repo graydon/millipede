@@ -73,8 +73,11 @@ def contains (s pat : String) : Bool := (s.splitOn pat).length > 1
   "no register allocation" &&
   contains (ledger "e" "" Examples.exit42 0 "" arm64Linux { regalloc := false }) "A64Reg.select 0"
 #guard contains (ledger "e" "" Examples.exit42 0 "" arm64Linux { regs := some 0 }) "regs := (some 0)"
-#guard contains (text x64Linux) s!"validated register allocation with {X64.maxK} register locations rbx rbp r12 r13 r14 r15"
-#guard contains (text x64Linux) s!"select (X64.select {X64.maxK}"
+-- With `Options.memBase`, `r15` holds the data region's address and is no location's register.
+#guard contains (text x64Linux) s!"validated register allocation with {X64.maxK - 1} register locations rbx rbp r12 r13 r14"
+#guard contains (text x64Linux) s!"select (X64.select {X64.maxK - 1}"
+#guard contains (ledger "e" "" Examples.exit42 0 "" x64Linux { memBase := false })
+  s!"validated register allocation with {X64.maxK} register locations rbx rbp r12 r13 r14 r15"
 #guard contains (ledger "e" "" Examples.exit42 0 "" x64Linux { regs := some 0 })
   "validated register allocation with 0 register locations"
 #guard contains (ledger "e" "" Examples.exit42 0 "" x64Linux { regalloc := false }) "X64.select 0"

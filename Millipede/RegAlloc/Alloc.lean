@@ -15,9 +15,12 @@ entry map of its callee. For each function it takes the following steps:
 2. It joins the live points `(pc, y)` and the definitions `(pc, x)` along control flow into webs
    with union-find. Every web gets one location for its whole life, so no move is ever inserted
    and code positions do not change.
-3. Two webs interfere when they are live at the same point, or when one is defined at a position
-   that the other is carried across. The source of a move is exempt, so that it may share the
-   location of the move's destination.
+3. Two webs interfere when one is defined at a position that the other is carried across, or when
+   both are live at the function's entry. Two webs live at the same point without such a
+   definition hold the same value there, so they may share a location. A move `x := y` gives `x`
+   the value of `y`, and a web that holds the value of `y` at the move, as straight-line moves
+   before it show, is exempt from interfering with the definition of `x`, so that a chain of
+   copies collapses into one location.
 4. It colours the webs greedily by weight, counting uses and definitions eight times over for
    each enclosing loop up to three, and prefers the colour of a move's other end. Locations
    `0 … k-1` are the preserved register locations and `k … k+c-1` the caller-saved ones, which
@@ -195,6 +198,9 @@ structure Classes where
   c : Nat := 0
   kill : Instr → List Nat × List Nat := fun _ => ([], [])
   callerFirst : Option Bool := none
+  /-- Whether values that hold the same value may share a location (step 3 above); when `false`,
+  any two webs live at the same point interfere. -/
+  copies : Bool := true
   /-- The caller-saved register, by index, that holds the `i`-th returned word, if any. -/
   resReg : Nat → Option Nat := fun _ => none
   /-- The caller-saved register, by index, that holds the `i`-th system-call argument, if any. -/
@@ -279,6 +285,35 @@ def allocFn (P : Prog) (cl : Classes) (noC : Bool) (fn : Lin.Fn) (entryLive : Na
     if let some l := l? then
       if l ≤ pc then
         for q in [l:pc + 1] do depth := depth.set! q (depth[q]! + 1)
+  -- Slots that hold the same value: within straight-line code, a move `x := y` gives `x` the
+  -- value of `y`, and any other definition a new value. The values are forgotten at every jump
+  -- target and after every call, so equal values are known only from moves earlier in a block.
+  let mut isTarget : Array Bool := Array.replicate (n + 1) false
+  for pc in [0:n] do
+    match code[pc]! with
+    | .jmp l | .jz _ l => isTarget := isTarget.set! l true
+    | _ => pure ()
+  let mut valOf : Array Nat := Array.range fn.frame
+  let mut fresh := fn.frame
+  let mut valBefore : Array (Array Nat) := Array.replicate n #[]
+  for pc in [0:n] do
+    if isTarget[pc]! then
+      valOf := (Array.range fn.frame).map (· + fresh)
+      fresh := fresh + fn.frame
+    valBefore := valBefore.set! pc valOf
+    match code[pc]! with
+    | .mov x (.slot y) => valOf := valOf.set! x (valOf.getD y fresh); fresh := fresh + 1
+    | .call .. =>
+      valOf := (Array.range fn.frame).map (· + fresh)
+      fresh := fresh + fn.frame
+    | _ =>
+      for x in (infos[pc]!).2.1 do
+        valOf := valOf.set! x fresh
+        fresh := fresh + 1
+  -- Whether slot `z` holds the value of operand slot `y` before position `pc`.
+  let same := fun (pc y z : Nat) =>
+    let v := valBefore.getD pc #[]
+    y == z || (cl.copies && v.size > max y z && v[y]! == v[z]!)
   for pc in [0:n] do
     let w := 8 ^ (min (depth[pc]!) 3)
     let (us, ds, ss) := infos[pc]!
@@ -286,8 +321,9 @@ def allocFn (P : Prog) (cl : Classes) (noC : Bool) (fn : Lin.Fn) (entryLive : Na
     let (cross, inn) := cl.kill code[pc]!
     for a in here do
       if !inn.isEmpty then forbid := forbid.set! a (inn ++ forbid[a]!)
-      for b in here do
-        if a != b then adj := adj.modify a (uni [b] ·)
+      if pc == 0 || !cl.copies then
+        for b in here do
+          if a != b then adj := adj.modify a (uni [b] ·)
     if !cross.isEmpty then
       for s in ss do
         for y in live.getD s [] do
@@ -322,7 +358,10 @@ def allocFn (P : Prog) (cl : Classes) (noC : Bool) (fn : Lin.Fn) (entryLive : Na
         if isReadOut code[pc]! then noReg := noReg.set! r true
         for s in ss do
           for y in live.getD s [] do
-            if !ds.contains y && coal != some (x, y) then
+            let copy := match coal with
+              | some (_, a) => same pc a y
+              | none => false
+            if !ds.contains y && !copy then
               if let some b := node s y then
                 let rb := root b
                 if rb != r then

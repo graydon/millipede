@@ -147,14 +147,13 @@ checker and tested, and no theorem states them.
 ## Code size and speed
 
 The compiler favours code that is simple to prove over code that is small or fast. Against
-`gcc -O2` on the audit's filter `upper`, its code is 1.9 KB on x64 and 1.1 KB on arm64 against
-gcc's 0.24 KB, and it executes 4.5 (x64) and 3.5 (arm64) times as many instructions, 43 and 34
+`gcc -O2` on the audit's filter `upper`, its code is 1.5 KB on x64 and 1.0 KB on arm64 against
+gcc's 0.24 KB, and it executes 3.2 (x64) and 2.6 (arm64) times as many instructions, 31 and 25
 per byte against gcc's 9.5. The loop's condition, `i < 64 && i < len`, materialises each
 comparison as 0 or 1 and tests it again where the two branches join, which a fused
 compare-and-branch would not remove. A load or
-store of the data region is two instructions on x64, which compute the region's address once
-per access (`lea r11, [rip + mp_mem]`, then `[r11 + a + off]` with the Lin address as the index),
-and one or two on arm64, which keeps the address in `x29` for the whole run. A constructor of 64 bytes or more that fills an
+store of the data region is one instruction on x64, through `r15`, which every entry sets, and
+one or two on arm64, which keeps the address in `x29`. A constructor of 64 bytes or more that fills an
 array with a literal, or takes a large variable from memory, is written by a loop, so the variant
 of the filter with a 64 KiB buffer has almost the same code as the 64-byte one (2.9 against
 2.8 KB on x64) instead of 3.3 MB. Images pad each segment to a page in the file: arm64 files are

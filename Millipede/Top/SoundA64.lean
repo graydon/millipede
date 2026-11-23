@@ -66,8 +66,8 @@ end A64
 selection uses. -/
 def Compile.a64Prep_lock (o : Compile.Options) (P : Lin.Prog) :
     RegAlloc.Lock P (Compile.a64Prep o P)
-      (RegAlloc.A64Reg.kcUsed (Compile.a64K o) (Compile.a64C o) (Compile.a64Prep o P) o.memBase).1
-      (RegAlloc.A64Reg.kcUsed (Compile.a64K o) (Compile.a64C o) (Compile.a64Prep o P) o.memBase).2 :=
+      (RegAlloc.A64Reg.kcUsed (Compile.a64K o) (Compile.a64C o) (Compile.a64Prep o P) o.sel).1
+      (RegAlloc.A64Reg.kcUsed (Compile.a64K o) (Compile.a64C o) (Compile.a64Prep o P) o.sel).2 :=
   Compile.prep_lock o _ _ _ _ (fun _ h => RegAlloc.A64Reg.kcUsed_of_ok h) rfl P
 
 open RegAlloc.A64Reg in
@@ -78,25 +78,25 @@ theorem a64Backend_laws (o : Compile.Options) : (a64Backend o).Laws where
   load_write img bs hw := (Elf.a64Linux_laws A64.linux).load_write img bs hw
   run {p fp A obj img} hl hH hA hbud ho hlk ω := by
     let L := Compile.a64Prep_lock o (Lin.linearize fp p.memBytes)
-    let kc := kcUsed (Compile.a64K o) (Compile.a64C o) (Compile.a64Prep o (Lin.linearize fp p.memBytes)) o.memBase
+    let kc := kcUsed (Compile.a64K o) (Compile.a64C o) (Compile.a64Prep o (Lin.linearize fp p.memBytes)) o.sel
     have hk : kc.1 ≤ 10 ∧ kc.2 ≤ 14 := by
       obtain ⟨h1, h2⟩ := kcUsed_le (Compile.a64K o) (Compile.a64C o)
-        (Compile.a64Prep o (Lin.linearize fp p.memBytes)) o.memBase
+        (Compile.a64Prep o (Lin.linearize fp p.memBytes)) o.sel
       have e1 : Compile.a64K o ≤ 10 := by unfold Compile.a64K; split <;> omega
       have e2 : Compile.a64C o ≤ 14 := by unfold Compile.a64C; split <;> omega
       exact ⟨Nat.le_trans h1 e1, Nat.le_trans h2 e2⟩
-    have hA' := select_ok (k := kc.1) (c := kc.2) (mb := o.memBase) hA
+    have hA' := select_ok (k := kc.1) (c := kc.2) (mb := o.sel) hA
     obtain ⟨σ, lo, N, hI⟩ := A64.init_of_link hA' ho hlk
     have hwf := L.wf (Lin.lower_linearize_wf hl p.memBytes)
     have hI' : Init kc.1 kc.2 _ A σ lo N (img.init A64.linux) := ⟨hI, fun x hx => init_zero img hk hx⟩
-    have hlaws : (pkg kc.1 kc.2 o.memBase _ A σ lo N).Laws :=
+    have hlaws : (pkg kc.1 kc.2 o.sel _ A σ lo N).Laws :=
       Sel.pkg_laws A64.asm_laws hA' hwf (cases hk hA hwf hI.bound) (fun _ h => h.1.world)
         (fun _ h => by
           show (Sel.wa lo N - (_ : A64.State).regs.x 31).toNat ≤ _; rw [h.1.sp]; simp)
-        (by simp only [counts, A64.entryLen, A64.entryIs, List.length_cons]; omega) (entry_ok kc.1 kc.2 o.memBase hk _ A σ lo N hA hI.bound)
-    obtain ⟨h1, h2, h3⟩ := Sel.select_lower_sound (S' := pkg kc.1 kc.2 o.memBase _ A σ lo N) A64.κ A64.laws hl hH
+        (by simp only [counts, A64.entryLen, A64.entryIs, List.length_cons]; omega) (entry_ok kc.1 kc.2 o.sel hk _ A σ lo N hA hI.bound)
+    obtain ⟨h1, h2, h3⟩ := Sel.select_lower_sound (S' := pkg kc.1 kc.2 o.sel _ A σ lo N) A64.κ A64.laws hl hH
       L hlaws hI' ω
-    refine ⟨h1, h2, ?_, Sel.select_lower_cost (S' := pkg kc.1 kc.2 o.memBase _ A σ lo N) hl hH L hlaws hbud hI' ω⟩
+    refine ⟨h1, h2, ?_, Sel.select_lower_cost (S' := pkg kc.1 kc.2 o.sel _ A σ lo N) hl hH L hlaws hbud hI' ω⟩
     intro n s hn
     obtain ⟨t, ht, rfl⟩ := Option.map_eq_some_iff.mp hn
     show ((img.init A64.linux).regs.x 31 - t.1.regs.x 31).toNat ≤ _

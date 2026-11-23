@@ -149,7 +149,8 @@ register locations (at most 3 on x64 and 9 on arm64), and `MP_S4ORDER=caller` / 
 allocator try them first / last for every value (`Compile.Options.callerFirst`; `web`: first for
 the values live across no call; unset: last, the default). `MP_OPT` selects
 the Core passes. `MP_MEMBASE=0` turns `Compile.Options.memBase` off, so that every data access
-computes its full address. When
+computes its full address, `MP_IDOPS=0` turns `Compile.Options.idOps` off, and `MP_COPIES=0` turns
+`Compile.Options.copies` off, and `MP_JUMPS=0` turns `Compile.Options.jumps` off. When
 `MP_OPT_STRICT` is set, a refused optimised program is an error instead of falling back to fewer
 passes. -/
 def envOpts : IO Compile.Options := do
@@ -166,6 +167,8 @@ def envOpts : IO Compile.Options := do
   return { regalloc := ra != some "0", regs, cregs := (← IO.getEnv "MP_CREGS").bind String.toNat?,
            callerFirst, memBase := (← IO.getEnv "MP_MEMBASE") != some "0",
            idOps := (← IO.getEnv "MP_IDOPS") != some "0",
+           copies := (← IO.getEnv "MP_COPIES") != some "0",
+           jumps := (← IO.getEnv "MP_JUMPS") != some "0",
            opt := ← Opt.Config.fromEnv,
            fallback := (← IO.getEnv "MP_OPT_STRICT").isNone }
 

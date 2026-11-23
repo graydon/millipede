@@ -89,10 +89,10 @@ def countsOf (κ0 : CostModel) : List (String × Lin.Prog × Sel.Counts) :=
   (lins κ0).map fun (n, P, o) =>
     let lvo := RegAlloc.Live.of P
     (n, P, if a64 then
-        let kc := RegAlloc.A64Reg.kcUsed (Compile.a64K o) (Compile.a64C o) P o.memBase
-        RegAlloc.A64Reg.counts kc.1 kc.2 o.memBase lvo
-      else let kx := X64.kcUsed (Compile.x64K o) (Compile.x64C o) P o.memBase
-        X64.counts kx.1 kx.2 o.memBase lvo)
+        let kc := RegAlloc.A64Reg.kcUsed (Compile.a64K o) (Compile.a64C o) P o.sel
+        RegAlloc.A64Reg.counts kc.1 kc.2 o.sel lvo
+      else let kx := X64.kcUsed (Compile.x64K o) (Compile.x64C o) P o.sel
+        X64.counts kx.1 kx.2 o.sel lvo)
 
 /-- The programs of the search, optimised at the installed weights. -/
 def withCounts : List (String × Lin.Prog × Sel.Counts) := countsOf installed

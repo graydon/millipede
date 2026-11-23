@@ -20,7 +20,7 @@ def Init (k c : Nat) (P : Lin.Prog) (A : Asm.Prog A64.arch) (σ : String → Opt
   A64.Init P A σ lo N k c m ∧ ∀ x, x < k + c → m.regs.x (loc k x) = 0
 
 /-- The simulation package of the register selector. -/
-abbrev pkg (k c : Nat) (mb : Bool) (P : Lin.Prog) (A : Asm.Prog A64.arch) (σ : String → Option UInt64)
+abbrev pkg (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (A : Asm.Prog A64.arch) (σ : String → Option UInt64)
     (lo N : Nat) : Sel.SimPkg (A := A64.arch) A64.linux P :=
   Sel.pkg A64.linux (conv k c mb) P A σ lo N (Live.flex P) (Init k c P A σ lo N) (counts k c mb (Live.of P))
 
@@ -33,7 +33,7 @@ theorem init_zero (img : Image) {k c x : Nat} (hk : k ≤ 10 ∧ c ≤ 14) (hx :
 
 /-- `main`'s entry sequence establishes the relation with register locations, because `main`'s
 register locations start zero and the loader zeroes its frame words. -/
-theorem entry_ok (k c : Nat) (mb : Bool) (hk : k ≤ 10 ∧ c ≤ 14) (P : Lin.Prog) (A : Asm.Prog A64.arch)
+theorem entry_ok (k c : Nat) (mb : Sel.Flags) (hk : k ≤ 10 ∧ c ≤ 14) (P : Lin.Prog) (A : Asm.Prog A64.arch)
     (σ : String → Option UInt64) (lo N : Nat) (hsel : select k c P mb = .ok A)
     (hB : P.stackBytes (A64.φ.words k c) ≤ 8 * N) (ω : Oracle) (m₀ : State) (cy : Nat)
     (hI0 : Init k c P A σ lo N m₀) :
@@ -82,7 +82,8 @@ theorem entry_ok (k c : Nat) (mb : Bool) (hk : k ≤ 10 ∧ c ≤ 14) (P : Lin.P
       hI.aligned, fun hmb D hD => by rw [h29, if_pos hmb]; rw [hDm] at hD; exact Option.some.inj hD⟩
     · show t.regs.pc = m₀.regs.pc + UInt64.ofNat (f.labelOff 0)
       rw [hpc, hlen, Asm.Fn.labelOff, hsf.entry]
-      cases mb <;> simp [Asm.blocksOff, selector, A64.seqSize_si, A64.ops, List.length_map,
+      obtain ⟨b, _⟩ := mb
+      cases b <;> simp [Asm.blocksOff, selector, A64.seqSize_si, A64.ops, List.length_map,
         A64.symAddr, hW] <;> omega
     · show _ ∧ _
       rw [show Sel.calleeFrame P P.init.fn = fn.frame from Sel.calleeFrame_eq hfn]

@@ -26,7 +26,8 @@ SF and OF. Its instructions are 64-bit moves, loads and stores, byte loads and s
 `add`, `sub`, `and`, `or`, `xor`, `cmp`, `imul`, `div`, shifts by `cl`, `setcc`, `movzx`, the
 conditional and unconditional jumps, `call`, `ret`, `push`, `pop` and `syscall`. A memory operand
 is a base, optionally plus an index (scale 1), with a 32-bit displacement, or relative to `rip`;
-a data access is `lea r11, [rip + mp_mem]` then `[r11 + a + off]`. Stores of immediates
+a data access is `[r15 + a + off]`, and every function's entry puts the data region's address
+into `r15` by `lea r15, [rip + mp_mem]`. Stores of immediates
 (`mov qword [m], imm32`, `mov byte [m], imm8`) and `op r, imm32` take sign-extended 32-bit values. `div` faults when
 the divisor is zero, and an access to a non-canonical address faults. Where Intel leaves a flag
 undefined the model makes a fixed choice, and compiled code never reads such a flag.
@@ -87,7 +88,7 @@ locations. x64 returns up to eight words in `rax`, `rcx`, `rdx`, `rsi`, `rdi`, `
 `r10`. arm64 returns up to fourteen in `x0` to `x13`.
 
 A register location is a frame slot that register allocation has placed in a machine register.
-The preserved ones are `rbx`, `rbp` and `r12` to `r15` on x64 and `x19` to `x28` on arm64, which
+The preserved ones are `rbx`, `rbp` and `r12` to `r14` on x64 and `x19` to `x28` on arm64, which
 nothing else uses, and they are saved through the callee's frame. The caller-saved ones are
 `r8`, `r9`, `r10`, `rdi`, `rsi` and `rdx` on x64 and `x4` to `x7`, `x10` to `x14`, `x8` and `x3`
 `x0` to `x3` on arm64. A call destroys them all; an extern call destroys `rdi rsi rdx` on x64 (its

@@ -647,7 +647,7 @@ register location is used in place, and any other goes through a scratch registe
 frame word. Lin's data region becomes a zero-initialised region called `mp_mem`, externs
 become Linux system calls, and every reference to code or data is relative to the program counter.
 
-The register locations are `rbx`, `rbp` and `r12` to `r15` on x64, and `x19` onwards on arm64, and
+The register locations are `rbx`, `rbp` and `r12` to `r14` on x64, and `x19` onwards on arm64, and
 nothing else in the selected code writes them. Before a call, the caller saves each register that
 the callee may use and that holds a value live after the call, into the callee's frame word of the
 same number, which the callee leaves unused. The callee's return restores them from its own frame.

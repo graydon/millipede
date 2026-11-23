@@ -156,7 +156,7 @@ info: program Millipede.Examples.ReqsBump.prog
   stack           ≤ 5792 bytes (X64.φ)
   steps           init ≤ 1217, each step ≤ 4307 instructions (X64.κ)
                   (a bound, not a measurement: the Core term's cost under the cost model X64.κ, which compile checks the selected code against; on the oracle answering 0 the source semantics charges init 1217, step 1 278)
-  code            12288 bytes (x64 Linux ELF)
+  code            8192 bytes (x64 Linux ELF)
   arm64           stack ≤ 5808 bytes (A64.φ), each step ≤ 3985 instructions (A64.κ); code 131072 bytes (arm64 Linux ELF)
 functions (stack ≤ bytes under X64.φ / A64.φ, per target; obligations; contract)
   Millipede.Examples.Reqs.init: stack x64 864, arm64 864; obligations automatic (proved once); contract automatic

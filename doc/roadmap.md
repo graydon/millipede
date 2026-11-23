@@ -22,14 +22,15 @@ pass enabled. The instruction counts of the differential suite drop by a measure
 pass can be turned off, so that the differential tests can compare optimised and unoptimised
 binaries.
 
-The Core passes and register allocation with six preserved register locations on each target, and
-caller-saved ones (3 on x64, 9 on arm64) for values live across no call, are built,
-and their gains are recorded in [measurements.md](measurements.md). The following remain:
+The Core passes and register allocation, with six preserved register locations on arm64 and five
+on x64 and caller-saved ones for values live across no call, are built, and their gains are
+recorded in [measurements.md](measurements.md). The following remain:
 
-- on x64, a store of an immediate (`mov qword/byte [m], imm`), which needs two new instruction
-  forms and measures 2.9% fewer static instructions and 5.8% fewer executed (`s:ops6`); the other
-  immediate and memory-operand forms measure below 2% and are not planned;
-- fusing a comparison with the branch that uses it;
+- fusing a comparison with the branch that uses it, together with threading a jump through the
+  test where two branches join, which is where loop conditions spend their instructions;
+- using a constant as an operand directly and dropping a definition that is then dead;
+- keeping slice headers, byte temporaries and the binders of borrows out of memory;
+- on arm64, an access to a field without a separate addition of its offset;
 - bit-field instructions for fields smaller than a word;
 - constant propagation and check elimination driven by the analyser, which wait until the
   analyser's loop condition can be decided ([open-claims.md](open-claims.md)).

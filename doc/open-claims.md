@@ -53,8 +53,6 @@ Surface and tooling:
   arm64 and 4 KiB on x64: the loader model needs page-aligned file offsets and segment addresses,
   and a layout with segments inside pages, as `ld`'s, needs a model whose mapped pages hold the
   file's neighbouring bytes. 
-- Loads and stores compute the data region's address for every access (five or six instructions
-  each); seven tenths of the code are such accesses. 
 - Only constructors of 64 bytes or more with one large argument in memory, or a fill with a
   literal whose element divides 8 bytes, are written by loops; a literal atom, a second large
   argument and other copies are one store per word, and the root's zeros are stored by `init`

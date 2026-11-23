@@ -48,7 +48,8 @@ at most 5 with caller-saved locations, so that no return register is a location'
 `preg x` for `x < min k F` from its frame words, and runs `add rsp, 8F; ret`. Back in the caller,
 the block copies or stores the returned words into their locations. So the location registers
 are saved through the callee's frame words, and frames do not grow. Selected code writes
-`rbx rbp r12 … r15` only as locations, while `syscall` overwrites `rax`, `rcx` and `r11`, division
+`rbx rbp r12 … r15` only as locations, except that every entry puts `&mp_mem` into `r15` when it
+is no location's, while `syscall` overwrites `rax`, `rcx` and `r11`, division
 uses `rax` and `rdx`, and shifts read `cl`, none of which is a location's register. Nothing but
 a call writes `r8 r9 r10` while they are locations.
 
@@ -83,20 +84,20 @@ and the result in `rax`. It produces exactly the `Call` records that Lin and the
 
 A Lin program's data region of `M` bytes becomes a zero-initialised writable region `mp_mem` of
 `M` bytes, and Lin address `x` is machine address `mp_mem + x`. With the option `mb`
-(`Options.memBase`) and `off < 2^31`, a `load w x a off` puts `&mp_mem` into `r11` by
-`lea r11, [rip + mp_mem]` (after `rax := a` when `a` is in no register) and runs
-`mov d, [r11 + a + off]` or `movzx d, byte [r11 + a + off]` into the result's register (`memX`,
-`memM`), a SIB operand with `a`'s register as the index.
-Otherwise it computes `rax := a + off + &mp_mem` with the operand, `movabs rcx, off`, `add`,
-`lea rcx, [rip + mp_mem]` and `add`, and accesses `[rax]` (`memAddrR`). A `store w a off b`
-computes the same address and stores `b` or its low byte from its register. `r11` is written by
-no other block between instructions; it is the temporary of parallel moves inside a block and
-`syscall` destroys it.
+(`Options.memBase`) every function's entry puts `&mp_mem` into `r15` by
+`lea r15, [rip + mp_mem]`, `r15` is then no location's register, so at most five preserved
+locations remain, and no other code writes it. For `off < 2^31` a `load w x a off` then runs
+`mov d, [r15 + a + off]` or `movzx d, byte [r15 + a + off]` into the result's register, after
+`rax := a` when `a` is in no register (`memX`, `memM`), a SIB operand with `a`'s register as the
+index. Otherwise it computes `rax := a + off + &mp_mem` with the operand, `movabs rcx, off`,
+`add`, `lea rcx, [rip + mp_mem]` and `add`, and accesses `[rax]` (`memAddrR`). A
+`store w a off b` computes the same address and stores `b` or its low byte from its register.
 
 ## Refusals
 
 `select` refuses with an error a Lin `load` or `store` without a data region, an unknown extern,
-a frame of `2^24` words or more, more than 8 returned words, a constant buffer of `2^32` bytes or
+a frame of `2^24` words or more, more than 8 returned words, six preserved locations with the
+option `mb`, a constant buffer of `2^32` bytes or
 more, a call to a missing function, a call with more arguments than the callee's frame, `k > 6`,
 `c > 3`, more than 5 returned words with `c > 0`, a caller-saved location live across a call, and
 a one-byte `read` into a register location. On a refusal `selectFb` selects again with `(k, 0)` and
@@ -429,12 +430,14 @@ def memAddrR (k c : Nat) (mb : Bool) (a : Operand) (off : UInt64) : List SI :=
 and `off` below `2^31`, so that it is its own sign extension as a 32-bit displacement. -/
 def disp (mb : Bool) (off : UInt64) : Bool := mb && decide (off.toNat < 2 ^ 31)
 
-/-- The address code of a `load` or `store` of `a + off`. With the displacement form it puts
-`&mp_mem` into `r11` by `rax := a` (nothing for a register location) and `lea r11, [rip +
-mp_mem]`, and the access is `[r11 + a + off]` (`memM`); otherwise it is `memAddrR`, and the
-access is `[rax]`. -/
+/-- The register that holds `&mp_mem` with the option `mb`. -/
+abbrev baseR : Reg := .r15
+
+/-- The address code of a `load` or `store` of `a + off`. With the displacement form it is
+`rax := a`, nothing for a register location, and the access is `[r15 + a + off]` (`memM`);
+otherwise it is `memAddrR`, and the access is `[rax]`. -/
 def memX (k c : Nat) (mb : Bool) (a : Operand) (off : UInt64) : List SI :=
-  if disp mb off then ops (src k c .rax a).1 ++ [.lea .r11 (.sym memSym)]
+  if disp mb off then ops (src k c .rax a).1
   else memAddrR k c mb a off
 
 /-- The register that holds the Lin address `a` of a data access after `memX`: `a`'s register,
@@ -449,10 +452,10 @@ theorem ixR_ne_rsp (k c : Nat) (a : Operand) : ixR k c a ≠ .rsp := by
     · unfold loc preg creg; split <;> split <;> decide
     · exact nofun
 
-/-- The memory operand of a `load` or `store` of `a + off` after `memX`: `[r11 + a + off]` with
+/-- The memory operand of a `load` or `store` of `a + off` after `memX`: `[r15 + a + off]` with
 the displacement form, else `[rax]`. -/
 def memM (k c : Nat) (mb : Bool) (a : Operand) (off : UInt64) : Mem :=
-  if disp mb off then .sib .r11 ⟨ixR k c a, ixR_ne_rsp k c a⟩ (UInt32.ofNat off.toNat)
+  if disp mb off then .sib baseR ⟨ixR k c a, ixR_ne_rsp k c a⟩ (UInt32.ofNat off.toNat)
   else .base .rax 0
 
 /-- The immediate form of a store of `v` of width `w` to `a + off` after `memX`, with the option
@@ -635,7 +638,7 @@ def fixRegs : List Reg := [.rdi, .rsi, .rdx]
 /-- The block of one Lin instruction at position `pc` of function number `i`, whose code is
 `fn`, with `k` preserved and `c` caller-saved register locations, together with the data
 items it needs. -/
-def selInstr (k c : Nat) (mb : Bool) (lvo : Option RegAlloc.LiveSets) (P : Lin.Prog) (i pc : Nat) (fn : Lin.Fn) :
+def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : Lin.Prog) (i pc : Nat) (fn : Lin.Fn) :
     Lin.Instr → Except String (List SI × List (String × List UInt8))
   | .mov x a =>
     if x < k + c then .ok (ops (ldTo k c (loc k x) a), [])
@@ -648,8 +651,9 @@ def selInstr (k c : Nat) (mb : Bool) (lvo : Option RegAlloc.LiveSets) (P : Lin.P
     .ok (memX k c mb a off ++ ops (ldWR w (dreg k c x) (memM k c mb a off) :: fin k c x (dreg k c x)), [])
   | .store w a off b =>
     .ok (memX k c mb a off ++ ops (storeCode k c mb w a off b), [])
-  | .jmp l => .ok ([.jmp (.label l)], [])
+  | .jmp l => if mb.jumps && Sel.jumpSilent fn.code pc l then .ok ([], []) else .ok ([.jmp (.label l)], [])
   | .jz o l =>
+    if mb.jumps && Sel.jumpSilent fn.code pc l then .ok ([], []) else
     .ok (ops ((src k c .rax o).1 ++ [.aluRI .cmp (src k c .rax o).2 0]) ++ [.jcc .e (.label l)], [])
   | .call g args d =>
     match P.funs[g]? with
@@ -697,13 +701,17 @@ def selInstr (k c : Nat) (mb : Bool) (lvo : Option RegAlloc.LiveSets) (P : Lin.P
 returned words fit the return registers. -/
 def fnOk (fn : Lin.Fn) : Bool := fn.frame < 2 ^ 24 && fn.ret.length ≤ 8
 
+/-- The end of every entry sequence with the option `mb`, which puts `&mp_mem` into `r15`. -/
+def entryBase (mb : Bool) : List SI := if mb then [.lea baseR (.sym memSym)] else []
+
 /-- x64's part of the shared selection driver with `k` preserved and `c` caller-saved register
 locations: the blocks, the entry `sub rsp, 8F`, and the limits on frames and returned words. With
 caller-saved locations a function returns at most five words, in `rax rcx rdx rsi rdi`; the last
 three are also locations' registers, which `retLd` and `retW` handle as parallel moves. -/
-def selector (k c : Nat) (mb : Bool) (lvo : Option RegAlloc.LiveSets) : Sel.Selector arch where
+def selector (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) : Sel.Selector arch where
   instr := selInstr k c mb lvo
-  entry fn := [SI.op (.aluRI .sub .rsp (UInt32.ofNat (8 * Sel.frameW k c fn.frame)))]
+  entry fn := [SI.op (.aluRI .sub .rsp (UInt32.ofNat (8 * Sel.frameW k c fn.frame)))] ++
+    entryBase mb
   fnOk fn := fnOk fn && decide (k ≤ maxK) && decide (c ≤ maxC) && (c == 0 || fn.ret.length ≤ 5)
 
 /-- The register classes of x64 for the allocator. A call destroys every caller-saved register;
@@ -727,8 +735,9 @@ where `k = c = 0` puts every location in a frame slot. The data region becomes t
 zero-initialised writable region `mp_mem`. With caller-saved locations it refuses a program in
 which a location live after a call is a caller-saved one that the call does not define
 (`Live.clobOk`). -/
-def select (k c : Nat) (P : Lin.Prog) (mb : Bool := true) : Except String (Asm.Prog arch) :=
-  if c = 0 ∨ RegAlloc.Live.clobOk (cls k c).across (RegAlloc.Live.of P) P = true then
+def select (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) : Except String (Asm.Prog arch) :=
+  if mb.memBase ∧ maxK ≤ k then .error "select: r15 holds the data region's address"
+  else if c = 0 ∨ RegAlloc.Live.clobOk (cls k c).across (RegAlloc.Live.of P) P = true then
     Sel.select (selector k c mb (RegAlloc.Live.of P)) P
   else .error "select: a caller-saved location is live across a call"
 
@@ -746,7 +755,7 @@ locations the selector refuses a program in which one is live across an instruct
 it, which happens when allocation fell back to the unallocated program; `compile` then allocates
 again without caller-saved locations (`Compile.prep`), and `(k, 0)` refuses only a one-byte `read`
 into a register location, which happens likewise. -/
-def kcUsed (k c : Nat) (P : Lin.Prog) (mb : Bool := true) : Nat × Nat :=
+def kcUsed (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) : Nat × Nat :=
   match select k c P mb with
   | .ok _ => (k, c)
   | .error _ => match select k 0 P mb with
@@ -754,16 +763,16 @@ def kcUsed (k c : Nat) (P : Lin.Prog) (mb : Bool := true) : Nat × Nat :=
     | .error _ => (0, 0)
 
 /-- The x64 selection that `compile` runs, which is `select` at `kcUsed k c P`. -/
-def selectFb (k c : Nat) (P : Lin.Prog) (mb : Bool := true) : Except String (Asm.Prog arch) :=
+def selectFb (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) : Except String (Asm.Prog arch) :=
   select (kcUsed k c P mb).1 (kcUsed k c P mb).2 P mb
 
-theorem kcUsed_le (k c : Nat) (P : Lin.Prog) (mb : Bool) :
+theorem kcUsed_le (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags) :
     (kcUsed k c P mb).1 ≤ k ∧ (kcUsed k c P mb).2 ≤ c := by
   unfold kcUsed; split
   · exact ⟨Nat.le_refl _, Nat.le_refl _⟩
   · split <;> exact ⟨by omega, by omega⟩
 
-theorem kcUsed_of_ok {k c : Nat} {P : Lin.Prog} {mb : Bool} (h : (select k c P mb).isOk = true) :
+theorem kcUsed_of_ok {k c : Nat} {P : Lin.Prog} {mb : Sel.Flags} (h : (select k c P mb).isOk = true) :
     kcUsed k c P mb = (k, c) := by
   unfold kcUsed; split
   · rfl

@@ -259,6 +259,77 @@ theorem Cases.step {asm : Asm.Assembler A} (hl : asm.Laws) {D : Selector A}
     exact ⟨0, m, rfl, Or.inl ⟨_, F.refl _, fn, f, a, j, hM'⟩, fun _ => hd,
       RunAll.zero (spBound_of_keep hM rfl), Nat.zero_le _⟩
 
+/-! ## Silent jumps -/
+
+/-- The instruction at a silent position is silent at its head. -/
+theorem silentHead_of {code : List Lin.Instr} {q : Nat} {ins : Lin.Instr} (hc : code[q]? = some ins)
+    (h : silentAt code q = true) :
+    silentHead ins q (tickPrefix (code.drop (q + 1)) (q + 1)) = true := by
+  simp only [silentAt, drop_cons hc, tickPrefix, decide_eq_true_eq] at h
+  split at h
+  · assumption
+  · omega
+
+/-- A silent jump at `q` is silent in the sense of `jumpSilent`. -/
+theorem jumpSilent_of {code : List Lin.Instr} {q l : Nat} {ins : Lin.Instr} (hc : code[q]? = some ins)
+    (h : silentAt code q = true) (hj : ins = .jmp l ∨ ∃ o, ins = .jz o l) :
+    jumpSilent code q l = true := by
+  have := silentHead_of hc h
+  rcases hj with rfl | ⟨o, rfl⟩ <;> simpa [silentHead, jumpSilent] using this
+
+/-- When every silent instruction has an empty block, the label of a position inside the run of
+silent instructions from `p` is the label of `p`. -/
+theorem labelOff_silent {asm : Asm.Assembler A} (hl : asm.Laws) {D : Selector A}
+    (hsel : select D P = .ok AP)
+    (hD : ∀ i q fn ins b d, fn.code[q]? = some ins → silentAt fn.code q = true →
+      D.instr P i q fn ins = .ok (b, d) → b = [])
+    {s : Lin.State} {m : MState A.isa.Regs} {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64} {j : Nat}
+    (hM : MatchAt C P AP σ lo N s m fn f a j) :
+    ∀ e, e ≤ tickPrefix (fn.code.drop s.pc) s.pc → f.labelOff (s.pc + e) = f.labelOff s.pc
+  | 0, _ => rfl
+  | e + 1, he => by
+    obtain ⟨hr, hi⟩ := tickPrefix_drop fn.code s.pc e (by omega)
+    obtain ⟨i, hc⟩ := hi (by omega)
+    obtain ⟨b, d, hb, hsi, -⟩ := block_at hl hsel hM.loaded hM.hfn hM.hf hM.addr hc
+    have hs : silentAt fn.code (s.pc + e) = true := by simp only [silentAt, hr]; simp; omega
+    obtain rfl := hD _ _ _ _ _ _ hc hs hsi
+    rw [← Nat.add_assoc, labelOff_succ f hb]
+    simpa [Asm.seqSize] using labelOff_silent hl hsel hD hM e (by omega)
+
+/-- A jump that is silent (`jumpSilent`), when the selector gives every silent instruction an
+empty block, takes no machine step: the machine is already at the label of either target, and
+`ticksAt` decreases. -/
+theorem silent_jump {asm : Asm.Assembler A} (hl : asm.Laws) {D : Selector A}
+    (hsel : select D P = .ok AP) (F : RegAlloc.Flex P)
+    (hD : ∀ i q fn ins b d, fn.code[q]? = some ins → silentAt fn.code q = true →
+      D.instr P i q fn ins = .ok (b, d) → b = [])
+    {ω : Oracle} {κ : CostModel} {s s' : Lin.State} {m : MState A.isa.Regs} {c : Nat}
+    {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64} {j : Nat} {ins : Lin.Instr} {l : Nat}
+    (hM : MatchAt C P AP σ lo N s m fn f a j) (hi : fn.code[s.pc]? = some ins)
+    (hj : ins = .jmp l ∨ ∃ o, ins = .jz o l) (hsl : jumpSilent fn.code s.pc l = true)
+    (hs : Lin.step κ P ω s = some s') :
+    (M abi).run ω (m, c) 0 = some (m, c + 0) ∧
+      (∃ s'', F.R s' s'' ∧ ∃ fn f a j, MatchAt C P AP σ lo N s'' m fn f a j) ∧
+      ticksAt P s' < ticksAt P s ∧ RunAll abi ω (SpBound C P lo N) (m, c) 0 := by
+  obtain ⟨rfl, -⟩ := step_getD hM hi hs
+  obtain ⟨t, ht, hte⟩ : ∃ t, (t = l ∨ t = s.pc + 1) ∧
+      (Lin.exec κ ω fn ins s).getD s = { s with pc := t } := by
+    rcases hj with rfl | ⟨o, rfl⟩
+    · exact ⟨l, Or.inl rfl, rfl⟩
+    · refine ⟨if o.eval s.frame = 0 then l else s.pc + 1, ?_, rfl⟩
+      split <;> simp
+  rw [hte]
+  obtain ⟨hlt, hle, hdec⟩ := jumpSilent_lt hi hj hsl ht
+  obtain ⟨-, hex⟩ := tickPrefix_drop fn.code s.pc (tickPrefix (fn.code.drop s.pc) s.pc - 1) (by omega)
+  obtain ⟨i', hc'⟩ := hex (by omega)
+  have hlen := pc_lt (fn := ⟨"", 0, fn.code, []⟩) hc'
+  have hoff := labelOff_silent hl hsel hD hM (t - s.pc) (by omega)
+  rw [show s.pc + (t - s.pc) = t by omega] at hoff
+  refine ⟨rfl, ⟨_, F.refl _, fn, f, a, j, matchAt_keep hM rfl rfl rfl rfl rfl rfl rfl rfl
+    (by show t ≤ _; simp at hlen; omega) (by rw [hM.rip]; show _ = a + UInt64.ofNat (f.labelOff t); rw [hoff])
+    (fun _ _ => rfl) hM.regOk⟩, ?_, RunAll.zero (spBound_of_keep hM rfl)⟩
+  simpa [ticksAt, hM.hfn] using hdec
+
 section Pkg
 variable (abi C P AP σ lo N)
 

@@ -439,7 +439,7 @@ theorem run_retR {k c : Nat} (hk : k ≤ 10 ∧ c ≤ 14) {P : Lin.Prog} {lo N j
 end Run
 
 section Match
-variable {k c : Nat} {mb : Bool} {P : Lin.Prog} {AP : Asm.Prog arch} {σ : String → Option UInt64} {lo N : Nat}
+variable {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {AP : Asm.Prog arch} {σ : String → Option UInt64} {lo N : Nat}
   {s : Lin.State} {m : State} {fn : Lin.Fn} {f : Asm.Fn arch} {a : UInt64} {j : Nat} {ω : Oracle}
 
 theorem emit_plain {k c : Nat} : ∀ (l : List (Place × Place)),
@@ -1306,7 +1306,7 @@ open Millipede.A64 (State Regs Reg Instr runA arch linux isa ldIs fw maxFrame fr
   straight_all)
 
 section Cases
-variable {k c : Nat} {mb : Bool} {P : Lin.Prog} {A : Asm.Prog arch} {σ : String → Option UInt64} {lo N : Nat}
+variable {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog arch} {σ : String → Option UInt64} {lo N : Nat}
 
 theorem callIs_length (k c g g' G : Nat) (args : List Operand) (keep ent : Nat → Bool) :
     (callIs k c g G args keep ent).length = (callIs k c g' G args keep ent).length := by
@@ -1453,10 +1453,11 @@ theorem simRet (hk : k ≤ 10 ∧ c ≤ 14) (hsel : select k c P mb = .ok A) (hw
 
 /-- The encoded size of an entry sequence: the frame set-up and, with `mb`, the two
 instructions that set `x29`. -/
-theorem entry_size (k c : Nat) (mb : Bool) (lvo : Option LiveSets) (fn : Lin.Fn) :
+theorem entry_size (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (fn : Lin.Fn) :
     Asm.seqSize arch ((selector k c mb lvo).entry fn) =
       4 * ((A64.entryIs (Sel.frameW k c fn.frame)).length + if mb then 2 else 0) := by
-  cases mb <;> simp [selector, A64.seqSize_si, A64.ops, A64.symAddr, Asm.seqSize_append] <;> omega
+  obtain ⟨b, _⟩ := mb
+  cases b <;> simp [selector, A64.seqSize_si, A64.ops, A64.symAddr, Asm.seqSize_append] <;> omega
 
 /-- The `call` case: the call block and the callee's entry end in a state related to Lin's state
 at the callee's entry. The related state differs from Lin's in the suspended caller, which reads
@@ -1597,8 +1598,8 @@ theorem cases (hk : k ≤ 10 ∧ c ≤ 14) (hsel : select k c P mb = .ok A) (hwf
   store := ((Sel.Ops.sim_store (selOps_laws (lvo := Live.of P) hk) (selOps_memLaws (lvo := Live.of P) hk)
     A64.asm_laws A64.laws (select_ok hsel) hwf).step.at _).of_eq
     fun _ _ _ _ ⟨_, _, _, _, h⟩ => by subst h; rfl
-  jmp := ((simJmp (lvo := Live.of P) hsel hwf).at _).of_eq fun _ _ _ _ ⟨_, h⟩ => by subst h; rfl
-  jz := ((simJz (lvo := Live.of P) hsel hwf).at _).of_eq fun _ _ _ _ ⟨_, _, h⟩ => by subst h; rfl
+  jmp := simJmp (lvo := Live.of P) hsel hwf
+  jz := simJz (lvo := Live.of P) hsel hwf
   call := simCall hk hsel hwf hB
   ret := (simRet hk hsel hwf).of_eq fun _ _ _ _ h => by subst h; rfl
   exit := ((Sel.Ops.sim_exit (selOps_laws (lvo := Live.of P) hk) (selOps_ext (lvo := Live.of P) hk) A64.asm_laws A64.laws (select_ok hsel) hwf).step.at

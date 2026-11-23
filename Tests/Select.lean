@@ -167,9 +167,9 @@ slot. -/
 def x64Runner (k : Nat) : Runner := ⟨x64Run k, x64Events k⟩
 
 #guard failing (x64Runner 0) == []
--- With 6 register locations, as in `compile`, every location below 6 is a register and the
--- others are frame slots.
-#guard failing (x64Runner 6) == []
+-- With 5 register locations, as in `compile`, where `r15` holds the data region's address, every
+-- location below 5 is a register and the others are frame slots.
+#guard failing (x64Runner 5) == []
 -- A runner that returns the wrong bytes fails.
 #guard failing ⟨fun ω _ _ e env n => (x64Run 0 ω e env n).map fun r => (r.1.map (· + 1), r.2),
   x64Events 0⟩ != []
@@ -198,8 +198,8 @@ def asmAgrees (P : Lin.Prog) (k : Nat := 0) : Bool :=
 #guard asmAgrees (linearize (lowerProg counter) counter.memBytes)
 #guard asmAgrees (linOf clamp3)
 #guard asmAgrees (linOf sumWhile)
-#guard asmAgrees (linearize (lowerProg callProg) callProg.memBytes) 6
-#guard asmAgrees (linOf sumWhile) 6
+#guard asmAgrees (linearize (lowerProg callProg) callProg.memBytes) 5
+#guard asmAgrees (linOf sumWhile) 5
 -- Each call between functions is a relocation, because `assemble` does not know the callee's
 -- address, and so is every reference to the data region `mp_mem`.
 #guard (match select 0 0 (linOf clamp3) with
@@ -211,19 +211,23 @@ def asmAgrees (P : Lin.Prog) (k : Nat := 0) : Bool :=
 /-- The data region becomes the writable region `mp_mem`. -/
 example : (select 0 0 (memProg 16 8)).toOption.map (·.bss) = some [("mp_mem", 16)] := by
   decide +kernel
-/-- A store and a byte load are selected to four instructions each, which put `&mp_mem` into
-`r11` by `lea r11, [rip + mp_mem]` and access `[r11 + a + off]` with `a` in `rax`. -/
+/-- A store and a byte load are selected to three instructions each, which access
+`[r15 + a + off]` with `a` in `rax`, and the entry puts `&mp_mem` into `r15` by
+`lea r15, [rip + mp_mem]`. -/
 example : (select 0 0 (memProg 16 8)).toOption.map (fun A => A.funs.map (·.blocks.map List.length)) =
-    some [[4, 4, 4, 1]] := by decide +kernel
+    some [[3, 3, 3, 1]] := by decide +kernel
 example : (select 0 0 (memProg 16 8)).toOption.map (fun A => A.funs.map (·.blocks.take 1)) =
-    some [[[.op (.movRI .rax 8), .lea .r11 (.sym "mp_mem"),
-      .op (.movRI .rcx 0x1122334455667788), .op (.store (.sib .r11 ⟨.rax, nofun⟩ 0) .rcx)]]] := by
+    some [[[.op (.movRI .rax 8),
+      .op (.movRI .rcx 0x1122334455667788), .op (.store (.sib .r15 ⟨.rax, nofun⟩ 0) .rcx)]]] := by
+  decide +kernel
+example : (select 0 0 (memProg 16 8)).toOption.map (fun A => A.funs.map (·.entry.drop 1)) =
+    some [[.lea .r15 (.sym "mp_mem")]] := by
   decide +kernel
 /-- With `Options.memBase` off, they are seven instructions each, which compute the full address
 into `rax` through `lea rcx, [rip + mp_mem]`. -/
-example : (select 0 0 (memProg 16 8) false).toOption.map
+example : (select 0 0 (memProg 16 8) { memBase := false }).toOption.map
     (fun A => A.funs.map (·.blocks.map List.length)) = some [[7, 7, 7, 1]] := by decide +kernel
-example : (select 0 0 (memProg 16 8) false).toOption.map (fun A => A.funs.map (·.blocks.take 1)) =
+example : (select 0 0 (memProg 16 8) { memBase := false }).toOption.map (fun A => A.funs.map (·.blocks.take 1)) =
     some [[[.op (.movRI .rax 8), .op (.movRI .rcx 0), .op (.aluRR .add .rax .rcx),
       .lea .rcx (.sym "mp_mem"), .op (.aluRR .add .rax .rcx),
       .op (.movRI .rcx 0x1122334455667788), .op (.store (.base .rax 0) .rcx)]]] := by
@@ -257,7 +261,7 @@ example : ((Flat.nextN κ1 ω0 40 membufFlat.init).world.events.map
 (with `add rax, imm32`), set `rsi`, `rdi`, `rdx` and `rax := 1`, run `syscall` and store the
 result. The first block adds an immediate by `add rax, 104`. -/
 example : (select 0 0 (linearize membufFlat 16)).toOption.map
-    (fun A => A.funs.map (·.blocks.map List.length)) = some [[3, 4, 10, 10, 4, 1]] := by
+    (fun A => A.funs.map (·.blocks.map List.length)) = some [[3, 3, 10, 10, 4, 1]] := by
   decide +kernel
 example : (select 0 0 (linearize membufFlat 16)).toOption.map (fun A => A.funs.map (·.blocks.take 1)) =
     some [[[.op (.movRI .rax 0x0a216900), .op (.aluRI .add .rax 104), .op (.store (.base .rsp 8) .rax)]]] := by

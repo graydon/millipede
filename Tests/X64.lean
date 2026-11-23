@@ -272,7 +272,7 @@ def sample : List Instr :=
   (Reg.all.flatMap fun b => [Instr.load .rax (.base b 0x10), .store (.base b 0xFFFFFFF8) .r9,
     .load b (.base .rsp 8), .store (.base .rbp 0) b, .lea b (.base b 0x80000000)]) ++
   (imm32s.flatMap fun d => [Instr.load .r13 (.rip d), .store (.rip d) .rdx, .lea .rdi (.rip d),
-    .load .rcx (.base .r12 d)]) ++
+    .lea .r15 (.rip d), .load .rcx (.base .r12 d)]) ++
   (Reg.all.flatMap fun b => Reg.all.flatMap fun r =>
     [Instr.load8 r (.base b 0x10), .store8 (.base b 0xFFFFFFF8) r]) ++
   (imm32s.flatMap fun d => [Instr.load8 .r9 (.rip d), .store8 (.rip d) .rsi]) ++
@@ -280,11 +280,13 @@ def sample : List Instr :=
     [Instr.load (Reg.all.getD ((b.num + i.1.num) % 16) .rax) (.sib b i 0x10),
       .store8 (.sib b i 0xFFFFFFF8) (Reg.all.getD ((b.num + 3 * i.1.num) % 16) .rax)]) ++
   (imm32s.flatMap fun v => [Instr.storeI (.base .rax 8) v, .storeI (.base .r12 0xFFFFFFF8) v,
-    .storeI (.sib .r11 ⟨.r9, nofun⟩ 16) v, .storeI (.rip 0x100) v,
+    .storeI (.sib .r11 ⟨.r9, nofun⟩ 16) v, .storeI (.sib .r15 ⟨.rax, nofun⟩ 16) v,
+    .store8I (.sib .r15 ⟨.r13, nofun⟩ 8) v.toUInt8, .storeI (.rip 0x100) v,
     .store8I (.base .r13 4) v.toUInt8, .store8I (.sib .rbx ⟨.r12, nofun⟩ 0) v.toUInt8,
     .store8I (.base .rsp 4) v.toUInt8, .store8I (.rip 0x10) v.toUInt8]) ++
   (idxs.flatMap fun i => imm32s.flatMap fun d => [Instr.store (.sib .r11 i d) .rcx,
-    .load8 .rdx (.sib .r11 i d), .lea .rsi (.sib .rbp i d)]) ++
+    .load8 .rdx (.sib .r11 i d), .lea .rsi (.sib .rbp i d), .store (.sib .r15 i d) .r14,
+    .load .r12 (.sib .r15 i d), .store8 (.sib .r15 i d) .rax]) ++
   (Alu.all.flatMap fun op => Reg.all.flatMap fun d =>
     [Instr.aluRR op d (Reg.all.getD ((d.num + 5) % 16) .rax)]) ++
   (Alu.all.flatMap fun op => imm32s.map fun imm => Instr.aluRI op .r10 imm) ++

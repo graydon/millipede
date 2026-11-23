@@ -1,4 +1,5 @@
 import Millipede.Top.Compile
+import Tests.Differential.A64Mutants
 
 /-!
 # x64 register-selector mutants
@@ -35,11 +36,11 @@ requires each run to fail. The mutants are these:
   result delivery (or callee) overwrites it;
 * `xreg-pmove` emits each run of register copies of a block in reverse order, as a parallel move
   sequentialised without regard to which move reads a register another one writes;
-* `xmem-disp` takes 8 from the displacement of every data load `[r11 + a + off]` with `off ≥ 8`
+* `xmem-disp` takes 8 from the displacement of every data load `[r15 + a + off]` with `off ≥ 8`
   (`Options.memBase`), so that it reads the word before, as a selector that put the wrong offset
   into the displacement would;
-* `xmem-base` drops the `lea r11, [rip + mp_mem]` of every data access, so that `r11` holds
-  whatever it held before instead of the region's base;
+* `xmem-base` drops the `lea r15, [rip + mp_mem]` of every entry sequence, so that `r15` never
+  holds the region's base;
 * `xstore-imm` keeps the low 16 bits of a word store's immediate and halves a byte store's,
   as an immediate truncated wrongly;
 * `xcmp-imm` compares with an immediate one too large;
@@ -47,7 +48,9 @@ requires each run to fail. The mutants are these:
 * `xidop-trunc` takes `band x, a, 0xFF` for an identity operation (`RegAlloc.idOps` with a wrong
   `BinOp.rightId`), so that byte arithmetic is no longer truncated;
 * `xmem-index` puts `rax` in place of the index register of every data load and word store, as
-  a selector that named the wrong register for the address would.
+  a selector that named the wrong register for the address would;
+* `xreg-jump-fall` selects every forward jump over code that is not silent as nothing
+  (`fallJumps`), so that the code falls into what the jump skipped.
 
 A location in `r11`, which `syscall` clobbers on hardware, is not tested here, because
 `qemu-x86_64` does not clobber it.
@@ -199,16 +202,16 @@ def xregMutants : List XRegMutant := [
   ⟨"xreg-res-clobber", ["hpCall", "pRet", "sLoop"], id⟩,
   ⟨"xreg-pmove", ["hpCall", "arith", "cmps"], xRevMoves⟩,
   ⟨"xmem-disp", ["mBump", "sRev", "bCopy"], xPerInstr fun
-    | .load d (.sib .r11 x e) => [.load d (.sib .r11 x (if e ≥ 8 then e - 8 else e))]
-    | .load8 d (.sib .r11 x e) => [.load8 d (.sib .r11 x (if e ≥ 8 then e - 8 else e))]
+    | .load d (.sib .r15 x e) => [.load d (.sib .r15 x (if e ≥ 8 then e - 8 else e))]
+    | .load8 d (.sib .r15 x e) => [.load8 d (.sib .r15 x (if e ≥ 8 then e - 8 else e))]
     | i => [i]⟩,
   ⟨"xmem-base", ["mBump", "sRev", "bCopy"], fun is => is.filter fun
-    | .lea .r11 _ => false
+    | .lea .r15 _ => false
     | _ => true⟩,
   ⟨"xmem-index", ["mBump", "sRev", "bCopy"], xPerInstr fun
-    | .load d (.sib .r11 _ e) => [.load d (.sib .r11 ⟨.rax, nofun⟩ e)]
-    | .load8 d (.sib .r11 _ e) => [.load8 d (.sib .r11 ⟨.rax, nofun⟩ e)]
-    | .store (.sib .r11 _ e) r => [.store (.sib .r11 ⟨.rax, nofun⟩ e) r]
+    | .load d (.sib .r15 _ e) => [.load d (.sib .r15 ⟨.rax, nofun⟩ e)]
+    | .load8 d (.sib .r15 _ e) => [.load8 d (.sib .r15 ⟨.rax, nofun⟩ e)]
+    | .store (.sib .r15 _ e) r => [.store (.sib .r15 ⟨.rax, nofun⟩ e) r]
     | i => [i]⟩,
   ⟨"xstore-imm", ["svTok", "bTok", "ovByte"], xPerInstr fun
     | .storeI m v => [.storeI m (v &&& 0xFFFF)]
@@ -221,7 +224,8 @@ def xregMutants : List XRegMutant := [
   ⟨"xcmp-signed", ["arith", "cmps", "lcg"], xPerInstr fun
     | .setcc .b d => [.setcc .l d]
     | .setcc .be d => [.setcc .le d]
-    | i => [i]⟩]
+    | i => [i]⟩,
+  ⟨"xreg-jump-fall", ["addClamp", "cmps", "clamp3"], id⟩]
 
 /-- The Lin program with every `band x, a, 0xFF` taken for an identity operation (`xidop-trunc`). -/
 def xIdopTrunc (P : Lin.Prog) : Lin.Prog :=
@@ -233,9 +237,9 @@ def xIdopTrunc (P : Lin.Prog) : Lin.Prog :=
 register-selector mutant. -/
 def compileXRegMut (o : Compile.Options) (m : XRegMutant) (p : Program) :
     Except String ByteArray := do
-  -- the slot-move mutant runs with preserved locations only, where these functions move between
-  -- slots
-  let o := if m.name == "xreg-slot-move" then { o with cregs := some 0 } else o
+  -- the slot-move mutant runs with preserved locations only and without shared locations for
+  -- copies, where these functions move between slots
+  let o := if m.name == "xreg-slot-move" then { o with cregs := some 0, copies := false } else o
   if Compile.checks p = false then throw "checks"
   let fp ← Flat.lower p
   let k := Compile.x64K o
@@ -245,11 +249,12 @@ def compileXRegMut (o : Compile.Options) (m : XRegMutant) (p : Program) :
     | some (k', c', cl) =>
       let P := Compile.prep { o with callerFirst := some true } cl (X64.cls k' 0) (fun _ => true)
         (Lin.linearize fp p.memBytes)
-      pure (P, ← Sel.select (X64.selector k' c' o.memBase (RegAlloc.Live.of P)) P)
+      pure (P, ← Sel.select (X64.selector k' c' o.sel (RegAlloc.Live.of P)) P)
     | none =>
       let P := Compile.x64Prep o (Lin.linearize fp p.memBytes)
       let P := if m.name == "xidop-trunc" then xIdopTrunc P else P
-      pure (P, ← X64.selectFb k c P o.memBase)
+      let P := if m.name == "xreg-jump-fall" then fallJumps P else P
+      pure (P, ← X64.selectFb k c P o.sel)
   let A' : Asm.Prog X64.arch := { A with funs := A.funs.map fun f =>
     { f with entry := m.block f.entry, blocks := f.blocks.map m.block } }
   let obj ← X64.assemble A'

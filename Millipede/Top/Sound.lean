@@ -176,11 +176,11 @@ def Compile.prepA_lock (o : Compile.Options) (cl cl0 : RegAlloc.Alloc.Classes) (
   · dsimp only
     split
     · rename_i h
-      by_cases hok : ok (RegAlloc.Alloc.allocOrId { cl with callerFirst := o.callerFirst } P) = true
+      by_cases hok : ok (RegAlloc.Alloc.allocOrId { cl with callerFirst := o.callerFirst, copies := o.copies } P) = true
       · rw [hkc _ hok]; exact RegAlloc.allocOrId_lock _ P
       · simp only [hok, Bool.or_false, beq_iff_eq] at h
-        exact any { cl with callerFirst := o.callerFirst } h _ _
-    · exact any { cl0 with callerFirst := o.callerFirst } h0 _ _
+        exact any { cl with callerFirst := o.callerFirst, copies := o.copies } h _ _
+    · exact any { cl0 with callerFirst := o.callerFirst, copies := o.copies } h0 _ _
   · exact RegAlloc.Lock.id P _ _
 
 /-- The Lin passes of the options are a lock-step refinement: `prepA_lock`, preceded by the
@@ -199,8 +199,8 @@ def Compile.prep_lock (o : Compile.Options) (cl cl0 : RegAlloc.Alloc.Classes) (o
 selection uses. -/
 def Compile.x64Prep_lock (o : Compile.Options) (P : Lin.Prog) :
     RegAlloc.Lock P (Compile.x64Prep o P)
-      (X64.kcUsed (Compile.x64K o) (Compile.x64C o) (Compile.x64Prep o P) o.memBase).1
-      (X64.kcUsed (Compile.x64K o) (Compile.x64C o) (Compile.x64Prep o P) o.memBase).2 :=
+      (X64.kcUsed (Compile.x64K o) (Compile.x64C o) (Compile.x64Prep o P) o.sel).1
+      (X64.kcUsed (Compile.x64K o) (Compile.x64C o) (Compile.x64Prep o P) o.sel).2 :=
   Compile.prep_lock o _ _ _ _ (fun _ h => X64.kcUsed_of_ok h) rfl P
 
 /-- The x64 backend's laws, for every setting of the options. They are the ELF round trip, the
@@ -212,12 +212,12 @@ theorem x64Backend_laws (o : Compile.Options) : (x64Backend o).Laws where
   run {p fp A obj img} hl hH hA hbud ho hk ω := by
     let L := Compile.x64Prep_lock o (Lin.linearize fp p.memBytes)
     have hkc : X64.KC (X64.kcUsed (Compile.x64K o) (Compile.x64C o)
-        (Compile.x64Prep o (Lin.linearize fp p.memBytes)) o.memBase).1
+        (Compile.x64Prep o (Lin.linearize fp p.memBytes)) o.sel).1
         (X64.kcUsed (Compile.x64K o) (Compile.x64C o)
-        (Compile.x64Prep o (Lin.linearize fp p.memBytes)) o.memBase).2 := by
+        (Compile.x64Prep o (Lin.linearize fp p.memBytes)) o.sel).2 := by
       obtain ⟨h1, h2⟩ := X64.kcUsed_le (Compile.x64K o) (Compile.x64C o)
-        (Compile.x64Prep o (Lin.linearize fp p.memBytes)) o.memBase
-      have e1 : Compile.x64K o ≤ X64.maxK := by unfold Compile.x64K; split <;> omega
+        (Compile.x64Prep o (Lin.linearize fp p.memBytes)) o.sel
+      have e1 : Compile.x64K o ≤ X64.maxK := by unfold Compile.x64K; split <;> (try split) <;> omega
       have e2 : Compile.x64C o ≤ X64.maxC := by unfold Compile.x64C; split <;> omega
       exact ⟨Nat.le_trans h1 e1, Nat.le_trans h2 e2⟩
     obtain ⟨σ, lo, N, hI⟩ := X64.init_of_link hA ho hk

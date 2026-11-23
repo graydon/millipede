@@ -619,7 +619,7 @@ def imageMut (m : Mutant) (p : Program) (o : Compile.Options := {}) : Except Str
   let fp := { fp with main := m.flat p.memBytes fp.main }
   let P := Lin.linearize fp (p.memBytes + scratchBytes)
   let P := Compile.x64Prep o (m.lin P)
-  let A ← X64.selectFb (Compile.x64K o) (Compile.x64C o) P o.memBase
+  let A ← X64.selectFb (Compile.x64K o) (Compile.x64C o) P o.sel
   let A := m.asm A
   let obj ← X64.assemble A
   Link.link (Compile.linkConfig P) [obj]

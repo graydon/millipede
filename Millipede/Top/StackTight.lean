@@ -60,18 +60,18 @@ theorem x64Backend_stackLaw (o : Compile.Options) : (x64Backend o).StackLaw := b
   intro p fp A obj img hl hH hA ho hk
   let L := Compile.x64Prep_lock o (Lin.linearize fp p.memBytes)
   have hkc : X64.KC (X64.kcUsed (Compile.x64K o) (Compile.x64C o)
-      (Compile.x64Prep o (Lin.linearize fp p.memBytes)) o.memBase).1
-      (X64.kcUsed (Compile.x64K o) (Compile.x64C o) (Compile.x64Prep o (Lin.linearize fp p.memBytes)) o.memBase).2 := by
+      (Compile.x64Prep o (Lin.linearize fp p.memBytes)) o.sel).1
+      (X64.kcUsed (Compile.x64K o) (Compile.x64C o) (Compile.x64Prep o (Lin.linearize fp p.memBytes)) o.sel).2 := by
     obtain ⟨h1, h2⟩ := X64.kcUsed_le (Compile.x64K o) (Compile.x64C o)
-      (Compile.x64Prep o (Lin.linearize fp p.memBytes)) o.memBase
-    have e1 : Compile.x64K o ≤ X64.maxK := by unfold Compile.x64K; split <;> omega
+      (Compile.x64Prep o (Lin.linearize fp p.memBytes)) o.sel
+    have e1 : Compile.x64K o ≤ X64.maxK := by unfold Compile.x64K; split <;> (try split) <;> omega
     have e2 : Compile.x64C o ≤ X64.maxC := by unfold Compile.x64C; split <;> omega
     exact ⟨Nat.le_trans h1 e1, Nat.le_trans h2 e2⟩
   obtain ⟨σ, lo, N, hI⟩ := X64.init_of_link hA ho hk
   have hsz : img.stackSize = (Compile.x64Prep o (Lin.linearize fp p.memBytes)).stackBytes
       (X64.φ.words _ _) := Sel.link_stackSize hk
   refine ⟨hsz ▸ L.stackBytes _, fun ω => ?_⟩
-  obtain ⟨-, -, h3⟩ := Sel.select_lower_sound (S' := X64.pkg _ _ o.memBase _ A σ lo N) X64.κ X64.laws hl hH L
+  obtain ⟨-, -, h3⟩ := Sel.select_lower_sound (S' := X64.pkg _ _ o.sel _ A σ lo N) X64.κ X64.laws hl hH L
     (X64.pkg_laws hkc hA (L.wf (Lin.lower_linearize_wf hl p.memBytes)) hI.bound) hI ω
   intro n s hn
   obtain ⟨t, ht, rfl⟩ := Option.map_eq_some_iff.mp hn
@@ -84,26 +84,26 @@ open RegAlloc.A64Reg in
 theorem a64Backend_stackLaw (o : Compile.Options) : (a64Backend o).StackLaw := by
   intro p fp A obj img hl hH hA ho hlk
   let L := Compile.a64Prep_lock o (Lin.linearize fp p.memBytes)
-  let kc := kcUsed (Compile.a64K o) (Compile.a64C o) (Compile.a64Prep o (Lin.linearize fp p.memBytes)) o.memBase
+  let kc := kcUsed (Compile.a64K o) (Compile.a64C o) (Compile.a64Prep o (Lin.linearize fp p.memBytes)) o.sel
   have hk : kc.1 ≤ 10 ∧ kc.2 ≤ 14 := by
     obtain ⟨h1, h2⟩ := kcUsed_le (Compile.a64K o) (Compile.a64C o)
-      (Compile.a64Prep o (Lin.linearize fp p.memBytes)) o.memBase
+      (Compile.a64Prep o (Lin.linearize fp p.memBytes)) o.sel
     have e1 : Compile.a64K o ≤ 10 := by unfold Compile.a64K; split <;> omega
     have e2 : Compile.a64C o ≤ 14 := by unfold Compile.a64C; split <;> omega
     exact ⟨Nat.le_trans h1 e1, Nat.le_trans h2 e2⟩
-  have hA' := select_ok (k := kc.1) (c := kc.2) (mb := o.memBase) hA
+  have hA' := select_ok (k := kc.1) (c := kc.2) (mb := o.sel) hA
   obtain ⟨σ, lo, N, hI⟩ := A64.init_of_link hA' ho hlk
   have hwf := L.wf (Lin.lower_linearize_wf hl p.memBytes)
   have hI' : Init kc.1 kc.2 _ A σ lo N (img.init A64.linux) := ⟨hI, fun x hx => init_zero img hk hx⟩
-  have hlaws : (pkg kc.1 kc.2 o.memBase _ A σ lo N).Laws :=
+  have hlaws : (pkg kc.1 kc.2 o.sel _ A σ lo N).Laws :=
     Sel.pkg_laws A64.asm_laws hA' hwf (cases hk hA hwf hI.bound) (fun _ h => h.1.world)
       (fun _ h => by
         show (Sel.wa lo N - (_ : A64.State).regs.x 31).toNat ≤ _; rw [h.1.sp]; simp)
-      (by simp only [counts, A64.entryLen, A64.entryIs, List.length_cons]; omega) (entry_ok kc.1 kc.2 o.memBase hk _ A σ lo N hA hI.bound)
+      (by simp only [counts, A64.entryLen, A64.entryIs, List.length_cons]; omega) (entry_ok kc.1 kc.2 o.sel hk _ A σ lo N hA hI.bound)
   have hsz : img.stackSize = (Compile.a64Prep o (Lin.linearize fp p.memBytes)).stackBytes
       (A64.φ.words kc.1 kc.2) := Sel.link_stackSize hlk
   refine ⟨hsz ▸ L.stackBytes _, fun ω => ?_⟩
-  obtain ⟨-, -, h3⟩ := Sel.select_lower_sound (S' := pkg kc.1 kc.2 o.memBase _ A σ lo N) A64.κ A64.laws hl hH
+  obtain ⟨-, -, h3⟩ := Sel.select_lower_sound (S' := pkg kc.1 kc.2 o.sel _ A σ lo N) A64.κ A64.laws hl hH
     L hlaws hI' ω
   intro n s hn
   obtain ⟨t, ht, rfl⟩ := Option.map_eq_some_iff.mp hn

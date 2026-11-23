@@ -204,7 +204,7 @@ open Millipede.Flat Millipede.Lin Millipede.X64 Millipede.Tests.Core Millipede.T
 
 /-- A cost model with lower weights than `X64.κ`. -/
 def κ1 : CostModel :=
-  { X64.κ with word := 2, mem := 2, place := 1, ctor := 2, atom := 2, ite := 2, let_ := 1 }
+  { X64.κ with word := 1, mem := 1, place := 0, ctor := 1, atom := 1, ite := 1, let_ := 0 }
 
 -- `X64.κ` pays for the code `lower` emits, such as word copies charged `κ.word` per word, and the
 -- budget check refuses the lower weights.

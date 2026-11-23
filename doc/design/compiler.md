@@ -82,7 +82,9 @@ caller-saved register only to a value live across no call, and the selector refu
 which a caller-saved location is live after a call that does not define it (`Live.clobOk`). The
 allocator first tries, for a value, the register in which its next use or its definition needs
 it: the result register of a `ret` or a call, or the argument register of a system call. `k` is 6
-on both targets and `c` is 6 on x64 and 14 on arm64 by default (`Compile.Options.regs`, `cregs`);
+on arm64 and 5 on x64, where `r15` holds the data region's address, and `c` is 6 on x64 and 14 on
+arm64 by default (`Compile.Options.regs`, `cregs`). Two values that copies make equal may share a
+location, so the copies that the lowering emits select to no code (`Options.copies`);
 the option `mpc --no-regalloc` turns the pass off. Before it, `RegAlloc.idOps` rewrites an
 operation by a right identity (`bor` by 0, `mul` by 1, …) to a move, which steps exactly alike
 (`step_idOps`, `Lock.pre`), so the lowering's `bor x, x, 0` and `mul i, i, 1` select to no code.
@@ -92,13 +94,16 @@ instructions. An operand in a register location is used in place, and any other 
 loaded into a scratch register. If the selector refuses a program with caller-saved locations, it
 selects it again with preserved ones only, and then with slot locations only. A load or store of the
 data region takes its address code and access form from the ISA (`Sel.Ops.memX`): on x64 the
-region's address once by `lea r11, [rip + mp_mem]` and the access `[r11 + a + off]`, with the
+address kept in `r15`, which every entry sets by `lea r15, [rip + mp_mem]`, and the access
+`[r15 + a + off]`, with the
 Lin address's register as the index and the offset as the displacement, and an immediate stored
 or used as an ALU operand directly when it is a sign-extended 32-bit value (`Sel.Ops.stI`,
 `Sel.Ops.binI`); on arm64 the address kept in `x29`, which every entry sets, with the Lin
 address plus offset as the index (`Options.memBase`; off, every access computes its full address
 into a scratch register). The proof carries the base register as an invariant of the relation
-(`Conv.regOk` in `MatchAt`), kept by every straight-line instruction (`StraightC`).
+(`Conv.regOk` in `MatchAt`), kept by every straight-line instruction (`StraightC`). A forward jump whose target the code
+reaches by falling through ticks, moves of a location to itself and other such jumps is selected
+as no code (`Sel.jumpSilent`, `Options.jumps`).
 
 The budget check counts the machine instructions that the selected code can execute in each
 reactor step and compares them with the cost model of the target. A program whose code would
@@ -222,7 +227,8 @@ registers are used. A caller saves only the registers that are live after the ca
 to a deeper activation, or that it reads back as arguments (`RegAlloc.Live.callKeep`), and it
 writes only the callee's locations that are live at the callee's entry. A move of a location to
 itself is selected as no instructions. On arm64 an addition or subtraction of an immediate below
-4096 uses the immediate form of `add`/`sub`, and a zero is stored from `xzr`; the shared
+4096 uses the immediate form of `add`/`sub`, a comparison with such an immediate uses `cmp n, #imm`,
+and a zero is stored from `xzr`; the shared
 selection layer takes such immediate forms where an ISA has them (the fields `binI` and `stI` of
 `Sel.Ops`). No location is placed in a register that a call or a system call destroys, because
 giving such registers to values that are not live across a call saved less than half a percent

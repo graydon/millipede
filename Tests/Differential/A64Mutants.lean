@@ -58,12 +58,12 @@ def mutSeq (m : A64Mutant) (is : List A64.SI) : List A64.SI :=
 
 /-- The arm64 pipeline with the options `o`, including allocation and the register selector, with
 each block of the selected program rewritten by `rw`. -/
-def compileA64Rw (rw : List A64.SI → List A64.SI) (p : Program) (o : Compile.Options := {}) :
-    Except String ByteArray := do
+def compileA64Rw (rw : List A64.SI → List A64.SI) (p : Program) (o : Compile.Options := {})
+    (lin : Lin.Prog → Lin.Prog := id) : Except String ByteArray := do
   if Compile.checks p = false then throw "checks"
   let fp ← Flat.lower p
-  let P := Compile.a64Prep o (Lin.linearize fp p.memBytes)
-  let A ← RegAlloc.A64Reg.selectFb (Compile.a64K o) (Compile.a64C o) P o.memBase
+  let P := lin (Compile.a64Prep o (Lin.linearize fp p.memBytes))
+  let A ← RegAlloc.A64Reg.selectFb (Compile.a64K o) (Compile.a64C o) P o.sel
   let A' : Asm.Prog A64.arch := { A with funs := A.funs.map fun f =>
     { f with entry := rw f.entry, blocks := f.blocks.map rw } }
   let obj ← Asm.assemble A64.asm A'
@@ -106,8 +106,20 @@ function with one, under the options that the environment selects. The mutants a
 * `amem-base-call` sets `x29` to zero after every `bl`, as a callee that did not keep the data
   region's base would;
 * `amem-no-base` leaves the `adrp x29` of every entry sequence out, so that `x29` never holds the
-  data region's address.
+  data region's address;
+* `areg-jump-fall` selects every forward jump over code that is not silent as nothing
+  (`fallJumps`), so that the code falls into what the jump skipped;
+* `areg-cmp-imm` compares with an immediate one too large (`cmp n, #imm`, `A64Reg.binImm`).
 -/
+
+/-- The Lin program with every forward jump over code that is not silent replaced by a jump to the
+next position, which the selector takes for a silent jump and selects as nothing, so the code
+falls into what the jump skipped, as a selector that took such a jump for a silent one would
+(`areg-jump-fall`, `xreg-jump-fall`). -/
+def fallJumps (P : Lin.Prog) : Lin.Prog :=
+  { P with funs := P.funs.map fun fn => { fn with code := fn.code.zipIdx.map fun
+    | (.jmp l, pc) => if pc + 1 < l && !Sel.jumpSilent fn.code pc l then .jmp (pc + 1) else .jmp l
+    | (i, _) => i } }
 
 /-- Rename the registers of an instruction. -/
 def mapReg (f : Reg → Reg) : Instr → Instr
@@ -227,7 +239,11 @@ def aregMutants : List ARegMutant := [
     | i => [i]⟩,
   ⟨"amem-no-base", ["mBump", "sRev", "bCopy"], fun is => is.filter fun
     | .fix _ (.adr true d _) _ => d != 29
-    | _ => true⟩]
+    | _ => true⟩,
+  ⟨"areg-jump-fall", ["addClamp", "cmps", "clamp3"], id⟩,
+  ⟨"areg-cmp-imm", ["arith", "cmps", "lcg"], perInstr fun
+    | .addImm true true true 31 n imm false => [.addImm true true true 31 n (imm + 1) false]
+    | i => [i]⟩]
 
 /-- The arm64 pipeline with a mutation of the selected program. -/
 def compileA64Mut (m : A64Mutant) (p : Program) (o : Compile.Options := {}) :
@@ -257,14 +273,15 @@ def compileARegMut (o : Compile.Options) (m : ARegMutant) (p : Program) : Except
           | i => cl.kill i }
         else { cl with kill := fun i => ([], (cl.kill i).2) })
       (RegAlloc.A64Reg.cls k 0) (fun _ => true) (Lin.linearize fp p.memBytes)
-    let A ← Sel.select (RegAlloc.A64Reg.selector k c o.memBase (RegAlloc.Live.of P)) P
+    let A ← Sel.select (RegAlloc.A64Reg.selector k c o.sel (RegAlloc.Live.of P)) P
     let obj ← Asm.assemble A64.asm A
     let img ← Link.link (Compile.linkConfigA64 P) [obj]
     let bs ← arm64Linux.fmt.write img
     pure ⟨bs.toArray⟩
   else
-    -- the slot-move mutant runs with preserved locations only, where these functions move
-    -- values between slots
-    compileA64Rw m.block p (if m.name == "areg-slot-move" then { o with cregs := some 0 } else o)
+    -- the slot-move mutant runs with preserved locations only and without shared locations for
+    -- copies, where these functions move values between slots
+    compileA64Rw m.block p (if m.name == "areg-slot-move" then { o with cregs := some 0, copies := false } else o)
+      (if m.name == "areg-jump-fall" then fallJumps else id)
 
 end Millipede.Tests.Differential

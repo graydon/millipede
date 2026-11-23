@@ -117,20 +117,31 @@ structure Options where
   locations first for every value, `some true` the caller-saved ones, and `none` the caller-saved
   ones first exactly for the values live across no call -/
   callerFirst : Option Bool := some false
-  /-- keep the data region's address in a base register and access it with displacement forms
-  (x64: `lea r11, [rip + mp_mem]` once per access and `[r11 + off]`; arm64: `x29`, set at every
-  function's entry, and `[x29, index]`); when `false`, every access computes the full address
-  into a scratch register, as before -/
+  /-- let the allocator give one location to the values that copies make equal
+  (`RegAlloc.Alloc.Classes.copies`), so that the moves between them select to no code; when
+  `false`, two values live at the same point never share a location -/
+  copies : Bool := true
+  /-- keep the data region's address in a base register, set at every function's entry, and access
+  it with displacement forms (x64: `r15`, which is then no location's register, and
+  `[r15 + index + off]`; arm64: `x29` and `[x29, index]`); when `false`, every access computes the
+  full address into a scratch register -/
   memBase : Bool := true
   /-- rewrite the identity operations `op x, a, w` of Lin (`bor` by 0, `mul` by 1, …) to moves
   before the allocation (`RegAlloc.idOps`), so that `bor x, x, 0` and `mul i, i, 1` select to no
   code; when `false`, they are selected as operations, as before -/
   idOps : Bool := true
+  /-- select a jump whose target the code reaches by falling through silent instructions, such as
+  the jumps around an empty branch, as no code (`Sel.jumpSilent`); when `false`, every jump is
+  selected as a jump, as before -/
+  jumps : Bool := true
   /-- the Core passes, all of them by default -/
   opt : Opt.Config := Opt.Config.all
   /-- fall back to fewer passes when the pipeline refuses the optimised program; when `false`, the
   refusal is reported, which the test suites use -/
   fallback : Bool := true
+
+/-- The selection options of the options. -/
+def Options.sel (o : Options) : Sel.Flags := ⟨o.memBase, o.jumps⟩
 
 /-- The Lin pass of the options, which is validated allocation with the register classes `cl`, or
 nothing. The allocation's frames are checked in the words of `cl`'s register locations, which
@@ -140,8 +151,8 @@ frames are checked in locations, as every selection allows. -/
 def prepA (o : Options) (cl cl0 : RegAlloc.Alloc.Classes) (ok : Lin.Prog → Bool) (P : Lin.Prog) :
     Lin.Prog :=
   if o.regalloc then
-    let P1 := RegAlloc.Alloc.allocOrId { cl with callerFirst := o.callerFirst } P
-    if cl.c == 0 || ok P1 then P1 else RegAlloc.Alloc.allocOrId { cl0 with callerFirst := o.callerFirst } P
+    let P1 := RegAlloc.Alloc.allocOrId { cl with callerFirst := o.callerFirst, copies := o.copies } P
+    if cl.c == 0 || ok P1 then P1 else RegAlloc.Alloc.allocOrId { cl0 with callerFirst := o.callerFirst, copies := o.copies } P
   else P
 
 /-- The Lin passes of the options: the identity operations as moves (`Options.idOps`), then
@@ -204,9 +215,11 @@ def bytesOf (B : Backend) (p : Program) : Except String (List UInt8) :=
 
 end Compile
 
-/-- The number of x64 register locations under options `o`, which is 0 with allocation off. -/
+/-- The number of x64 register locations under options `o`, which is 0 with allocation off. With
+`o.memBase`, `r15` holds the data region's address, so at most five preserved locations remain. -/
 def Compile.x64K (o : Compile.Options) : Nat :=
-  if o.regalloc then min (o.regs.getD X64.kDefault) X64.maxK else 0
+  if o.regalloc then min (o.regs.getD X64.kDefault) (if o.memBase then X64.maxK - 1 else X64.maxK)
+  else 0
 
 /-- The caller-saved register locations of x64 under options `o` (none with allocation off). -/
 def Compile.x64C (o : Compile.Options) : Nat :=
@@ -216,7 +229,7 @@ def Compile.x64C (o : Compile.Options) : Nat :=
 the selector refuses that. -/
 def Compile.x64Prep (o : Compile.Options) : Lin.Prog → Lin.Prog :=
   Compile.prep o (X64.cls (Compile.x64K o) (Compile.x64C o)) (X64.cls (Compile.x64K o) 0)
-    (fun Q => (X64.select (Compile.x64K o) (Compile.x64C o) Q o.memBase).isOk)
+    (fun Q => (X64.select (Compile.x64K o) (Compile.x64C o) Q o.sel).isOk)
 
 /-- The x64 backend, which allocates with `x64K o` preserved and `x64C o` caller-saved register
 locations, selects with `X64.selectFb`, which falls back to preserved locations only and then to
@@ -226,12 +239,12 @@ def x64Backend (o : Compile.Options := {}) : Backend where
   target := x64Linux
   arch := X64.arch
   prep := Compile.x64Prep o
-  select P := X64.selectFb (Compile.x64K o) (Compile.x64C o) P o.memBase
-  budgetOk P := X64.budgetOk (Compile.x64K o) (Compile.x64C o) X64.κ P o.memBase
+  select P := X64.selectFb (Compile.x64K o) (Compile.x64C o) P o.sel
+  budgetOk P := X64.budgetOk (Compile.x64K o) (Compile.x64C o) X64.κ P o.sel
   budgetMsg := "compile: the selected code needs more instructions per reactor step than the cost model X64.κ charges"
   assemble := X64.assemble
-  linkConfig P := Compile.linkConfigW (X64.kcUsed (Compile.x64K o) (Compile.x64C o) P o.memBase).1
-    (X64.kcUsed (Compile.x64K o) (Compile.x64C o) P o.memBase).2 P
+  linkConfig P := Compile.linkConfigW (X64.kcUsed (Compile.x64K o) (Compile.x64C o) P o.sel).1
+    (X64.kcUsed (Compile.x64K o) (Compile.x64C o) P o.sel).2 P
 
 /-- The register locations of arm64 under options `o` (none with allocation off). -/
 def Compile.a64K (o : Compile.Options) : Nat :=
@@ -246,7 +259,7 @@ the selector refuses that. -/
 def Compile.a64Prep (o : Compile.Options) : Lin.Prog → Lin.Prog :=
   Compile.prep o (RegAlloc.A64Reg.cls (Compile.a64K o) (Compile.a64C o))
     (RegAlloc.A64Reg.cls (Compile.a64K o) 0)
-    (fun Q => (RegAlloc.A64Reg.select (Compile.a64K o) (Compile.a64C o) Q o.memBase).isOk)
+    (fun Q => (RegAlloc.A64Reg.select (Compile.a64K o) (Compile.a64C o) Q o.sel).isOk)
 
 /-- The arm64 backend, which allocates with `a64K o` preserved and `a64C o` caller-saved register
 locations, selects with `A64Reg.selectFb`, which falls back to preserved locations only and then
@@ -256,12 +269,12 @@ def a64Backend (o : Compile.Options := {}) : Backend where
   target := arm64Linux
   arch := A64.arch
   prep := Compile.a64Prep o
-  select P := RegAlloc.A64Reg.selectFb (Compile.a64K o) (Compile.a64C o) P o.memBase
-  budgetOk P := RegAlloc.A64Reg.budgetOk (Compile.a64K o) (Compile.a64C o) P o.memBase
+  select P := RegAlloc.A64Reg.selectFb (Compile.a64K o) (Compile.a64C o) P o.sel
+  budgetOk P := RegAlloc.A64Reg.budgetOk (Compile.a64K o) (Compile.a64C o) P o.sel
   budgetMsg := "compile: the selected code needs more instructions per reactor step than the cost model A64.κ charges"
   assemble := Asm.assemble A64.asm
-  linkConfig P := Compile.linkConfigA64W (RegAlloc.A64Reg.kcUsed (Compile.a64K o) (Compile.a64C o) P o.memBase).1
-    (RegAlloc.A64Reg.kcUsed (Compile.a64K o) (Compile.a64C o) P o.memBase).2 P
+  linkConfig P := Compile.linkConfigA64W (RegAlloc.A64Reg.kcUsed (Compile.a64K o) (Compile.a64C o) P o.sel).1
+    (RegAlloc.A64Reg.kcUsed (Compile.a64K o) (Compile.a64C o) P o.sel).2 P
 
 /-- The backends, one per target name. -/
 def backends (o : Compile.Options := {}) : List Backend := [x64Backend o, a64Backend o]

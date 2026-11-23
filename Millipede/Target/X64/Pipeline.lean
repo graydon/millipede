@@ -31,7 +31,7 @@ attribute [local reducible] isa
 
 /-- The initial state of a linked image satisfies `Init` for the Lin program, the Asm program
 and the linker's symbol map, with the stack region formed by the image's stack pages. -/
-theorem init_of_link {k c : Nat} {mb : Bool} {P : Lin.Prog} {A : Asm.Prog arch} {obj : Obj} {img : Image}
+theorem init_of_link {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog arch} {obj : Obj} {img : Image}
     (hs : select k c P mb = .ok A) (ha : assemble A = .ok obj)
     (hk : Link.link (Compile.linkConfigW k c P) [obj] = .ok img) :
     ∃ σ lo N, Init k c P A σ lo N (img.init linux) := by
@@ -65,7 +65,7 @@ theorem init_of_link {k c : Nat} {mb : Bool} {P : Lin.Prog} {A : Asm.Prog arch} 
 gets stuck, produces the source program's events and keeps the stack bound. `P'` is any lock-step
 refinement `L` of the linearized program by the Lin passes before selection, whose stack bound is
 no larger in the frame words of `(k, c)`. -/
-theorem select_lower_sound {k c : Nat} {mb : Bool} (hk : KC k c) (p : Program) (fp : Flat.Prog)
+theorem select_lower_sound {k c : Nat} {mb : Sel.Flags} (hk : KC k c) (p : Program) (fp : Flat.Prog)
     (hl : Flat.lower p = .ok fp) (hH : Flat.MemHyp p) {P' : Lin.Prog}
     (L : RegAlloc.Lock (Lin.linearize fp p.memBytes) P' k c) {A : Asm.Prog arch}
     (hsel : select k c P' mb = .ok A)
@@ -84,7 +84,7 @@ code passes the budget check. From any `Init` state and for every oracle, there 
 machine times `marks k` with `marks 0 = 0`, at which the machine's trace is the source trace
 after reactor step `k`, and at most `p.stepCost k ω κ` machine instructions run between
 `marks k` and `marks (k + 1)`. -/
-theorem select_lower_cost {k c : Nat} {mb : Bool} (hk : KC k c) {κ : CostModel} (p : Program) (fp : Flat.Prog)
+theorem select_lower_cost {k c : Nat} {mb : Sel.Flags} (hk : KC k c) {κ : CostModel} (p : Program) (fp : Flat.Prog)
     (hl : Flat.lower p = .ok fp) (hH : Flat.MemHyp p) {P' : Lin.Prog}
     {kL cL : Nat} (L : RegAlloc.Lock (Lin.linearize fp p.memBytes) P' kL cL) {A : Asm.Prog arch}
     (hsel : select k c P' mb = .ok A) {C : Cert} (hb : Sel.budgetOk (counts k c mb (RegAlloc.Live.of P')) κ P' C = true)

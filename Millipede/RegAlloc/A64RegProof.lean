@@ -19,7 +19,7 @@ the cases of `mov`, `bin`, `load`, `store` and the extern calls. This module pro
 
 namespace Millipede.RegAlloc.A64Reg
 
-variable {lvo : Option LiveSets} {mb : Bool}
+variable {lvo : Option LiveSets} {mb : Sel.Flags}
 
 open Flat (Operand BinOp)
 open Millipede.A64 (State Regs Reg Instr runA runA_cons runA_append runA_nil arch linux isa
@@ -195,7 +195,7 @@ end Run
 /-! ## The relation at `conv k c` -/
 
 section Match
-variable {k c : Nat} {mb : Bool} {P : Lin.Prog} {AP : Asm.Prog arch} {σ : String → Option UInt64} {lo N : Nat}
+variable {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {AP : Asm.Prog arch} {σ : String → Option UInt64} {lo N : Nat}
   {s : Lin.State} {m : State} {fn : Lin.Fn} {f : Asm.Fn arch} {a : UInt64} {j : Nat}
 
 theorem pc4 (hM : Sel.MatchAt (conv k c mb) P AP σ lo N s m fn f a j) : m.regs.pc % 4 = 0 := by
@@ -229,7 +229,7 @@ end Match
 /-! ## Operands -/
 
 section Operands
-variable {ω : Oracle} {k c : Nat} {mb : Bool} {P : Lin.Prog} {AP : Asm.Prog arch} {σ : String → Option UInt64}
+variable {ω : Oracle} {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {AP : Asm.Prog arch} {σ : String → Option UInt64}
   {lo N : Nat} {s : Lin.State} {m : State} {fn : Lin.Fn} {f : Asm.Fn arch} {a : UInt64} {j : Nat}
 
 /-- What a slot load needs of a state `t` inside the block of a related state `m` whose frame is
@@ -563,15 +563,23 @@ theorem run_stW_reg (w : Flat.Width) {A : A64.Addr} (hA : A.base ≠ 31) {t : St
 
 theorem binImm_spec {op : BinOp} {d n : Reg} {w : UInt64} {c : List Instr}
     (h : binImm op d n w = some c) : w.toNat < 4096 ∧
-      ∃ sub, op.eval = (if sub then (· - ·) else (· + ·)) ∧
-        c = [.addImm true sub false d n (BitVec.ofNat 12 w.toNat) false] := by
+      ((∃ sub, op.eval = (if sub then (· - ·) else (· + ·)) ∧
+        c = [.addImm true sub false d n (BitVec.ofNat 12 w.toNat) false]) ∨
+      ∃ q, q ≠ .al ∧ q ≠ .nv ∧
+        (∀ x, op.eval x w = if A64.Cond.holds (A64.addSub true true x w).2 q then 1 else 0) ∧
+        c = cmpSetI q d n w) := by
   unfold binImm at h
   split at h
   · refine ⟨‹_›, ?_⟩
-    split at h
-    · cases h; exact ⟨false, rfl, rfl⟩
-    · cases h; exact ⟨true, rfl, rfl⟩
-    · cases h
+    split at h <;> cases h
+    · exact Or.inl ⟨false, rfl, rfl⟩
+    · exact Or.inl ⟨true, rfl, rfl⟩
+    all_goals refine Or.inr ⟨_, by decide, by decide, fun x => ?_, rfl⟩
+    all_goals obtain ⟨h1, h2, h3, h4⟩ := A64.subs_cond x w
+    · rw [h1]; simp [BinOp.eval]
+    · rw [h2]; simp [BinOp.eval]
+    · rw [h3]; simp [BinOp.eval]
+    · rw [h4]; simp [BinOp.eval]
   · cases h
 
 /-- `add`/`sub` of an immediate below 4096 sets `d` to `n op w` and changes no other register. -/
@@ -580,7 +588,18 @@ theorem run_binImm {op : BinOp} {d n : Reg} {w : UInt64} {c : List Instr} (hc : 
     ∃ t', runA ω c t = some t' ∧ t'.mem = t.mem ∧ t'.world = t.world ∧ t'.regs.x 31 = t.regs.x 31 ∧
       t'.regs.pc % 4 = 0 ∧ t'.regs.getZ d = op.eval (t.regs.getZ n) w ∧
       ∀ r, r ≠ d → t'.regs.getZ r = t.regs.getZ r := by
-  obtain ⟨hw, sub, hop, rfl⟩ := binImm_spec hc
+  obtain ⟨hw, ⟨sub, hop, rfl⟩ | ⟨q, hc1, hc2, hop, rfl⟩⟩ := binImm_spec hc
+  rotate_left
+  · have hd' : ¬ d = 31#5 := hd
+    have hd'' : ¬ (31#5 : Reg) = d := fun e => hd' e.symm
+    have hn' : ¬ n = 31#5 := hn
+    have hv : (BitVec.ofNat 12 w.toNat).toNat.toUInt64 <<< (if false = true then 12 else 0) = w := by
+      simp only [Bool.false_eq_true, ite_false, BitVec.toNat_ofNat]
+      rw [Nat.mod_eq_of_lt hw]; simp
+    simp [cmpSetI, A64.runA_cons_eq, hh, ha, A64.aligned_add4, A64.exec, State.goto, hv, hd', hd'',
+      Regs.getZ, hn', Nat.mod_eq_of_lt hw]
+    refine ⟨(A64.cset_val _ _ ⟨hc1, hc2⟩).trans ?_, fun r h1 => by simp [h1]⟩
+    rw [hop]
   have hd' : ¬ d = 31#5 := hd
   have hn' : ¬ n = 31#5 := hn
   have hv : (BitVec.ofNat 12 w.toNat).toNat.toUInt64 <<< (if false = true then 12 else 0) = w := by
@@ -602,10 +621,10 @@ theorem run_binImm {op : BinOp} {d n : Reg} {w : UInt64} {c : List Instr} (hc : 
 theorem binImm_plain {op : BinOp} {d n : Reg} {w : UInt64} {c : List Instr}
     (hc : binImm op d n w = some c) (hd : d ≠ 31 ∧ d ≠ 29) :
     ∀ i ∈ c, plain i = true ∧ (29 : Reg) ∉ i.writes := by
-  obtain ⟨-, sub, -, rfl⟩ := binImm_spec hc
   have hd'' : ¬ (31#5 : Reg) = d := fun e => hd.1 e.symm
   have h29 : ¬ (29#5 : Reg) = d := fun e => hd.2 e.symm
-  simp [plain, Instr.valid, Instr.branches, Instr.isTrap, Instr.writes, hd'', h29]
+  obtain ⟨-, ⟨sub, -, rfl⟩ | ⟨q, -, -, -, rfl⟩⟩ := binImm_spec hc <;>
+    simp [cmpSetI, plain, Instr.valid, Instr.branches, Instr.isTrap, Instr.writes, A64.zw, hd'', h29]
 
 theorem stImm_spec {w : Flat.Width} {ad : A64.Addr} {v : UInt64} {c : List Instr}
     (h : stImm w ad v = some c) : v = 0 ∧ c = [.str (size w) 31 ad] := by
@@ -807,7 +826,10 @@ theorem selOps_laws {k c : Nat} (hk : k ≤ 10 ∧ c ≤ 14) :
     exact ⟨pre, h1, h2, fun i hi => straightC (h3 i hi).1 fun e => hr.2 ((h3 i hi).2 _ e).symm, h4⟩
   straight_binI _ _ _ _ _ _ hc hd := fun i hi => straightC (binImm_plain hc hd i hi).1
     (binImm_plain hc hd i hi).2
-  binI_pos _ _ _ _ c hc := by obtain ⟨-, -, -, rfl⟩ := binImm_spec hc; exact Nat.one_pos
+  binI_pos _ _ _ _ c hc := by
+    obtain ⟨-, ⟨-, -, rfl⟩ | ⟨-, -, -, -, rfl⟩⟩ := binImm_spec hc
+    · exact Nat.one_pos
+    · exact Nat.two_pos
   run_binI {ω} op d n w c t x hc hd hn hx hh ha := by
     obtain ⟨a, rfl⟩ := hn
     obtain ⟨t', h1, h2, h3, h4, h5, h6, h7⟩ := run_binImm (ω := ω) hc hd.1 (src16_ne31 hk a) hh ha
@@ -851,26 +873,27 @@ theorem selOps_memLaws {k c : Nat} (hk : k ≤ 10 ∧ c ≤ 14) :
   cnt_load := cnt_load k c
   cnt_store := cnt_store k c
   run_memX {ω P AP σ lo N s m fn f a j o off Dm L is code} hM hok ho hDm hr hen := by
-    cases mb with
+    obtain ⟨b, jb⟩ := mb
+    cases b with
     | false =>
       have e : (selOps k c false).memX o off = (selOps k c false).memA o off := by
-        rw [memA_eq]; rfl
+        rw [memA_eq (mb := ⟨false, jb⟩)]; rfl
       rw [e] at hr
       obtain ⟨pre, t, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩ :=
-        (selOps_laws (lvo := lvo) (mb := false) hk).run_mem hM hok ho hDm hr hen
+        (selOps_laws (lvo := lvo) (mb := ⟨false, jb⟩) hk).run_mem hM hok ho hDm hr hen
       exact ⟨pre, t, h1, by rw [h2, ← memA_length, memA_eq]; rfl, h3, h4, h5, h6, h7, h8, h9, h10⟩
     | true =>
-      have hO := selOps_laws (lvo := lvo) (mb := true) hk
+      have hO := selOps_laws (lvo := lvo) (mb := ⟨true, jb⟩) hk
       obtain ⟨is', rfl, hr'⟩ := A64.resolveAt_ops_append (L := (memIx k c o off).1) hr
       rw [hO.resolveAt_op] at hr'; cases hr'
       obtain ⟨t, h1, h2, h3, h4, h5, h6, h7, h8⟩ := hO.run_ix (ω := ω) hM hok ho off
       have hB := Sel.runIs_regOk h2 h1 hM.regOk rfl Dm hDm
       refine ⟨_, t, rfl, by simp [selOps, memX, A64.ops]; rfl, ?_, ?_, h3, h4, h5, h6, ?_, h8⟩
-      · rw [memIx_eq (mb := true)]; exact h2
-      · rw [memIx_eq (mb := true)]; exact h1
+      · rw [memIx_eq (mb := ⟨true, jb⟩)]; exact h2
+      · rw [memIx_eq (mb := ⟨true, jb⟩)]; exact h1
       · have e : (selOps k c true).ea t.regs o off =
             Regs.x t.regs 29 + Regs.getZ t.regs (memIx k c o off).2 := rfl
-        rw [e, memIx_eq (mb := true)]
+        rw [e, memIx_eq (mb := ⟨true, jb⟩)]
         erw [hB]; exact congrArg (Dm + ·) h7
   ea_r1 t t' o off h := by
     have hg : ∀ r : Reg, r ≠ 17 → Regs.getZ t' r = Regs.getZ t r := fun r hr => h r hr
@@ -1093,19 +1116,58 @@ theorem selOps_ext {k c : Nat} (hk : k ≤ 10 ∧ c ≤ 14) :
 
 /-! ## Jumps -/
 
+/-- With silent jumps on, every silent instruction is selected to no code: a `tick`, a move of a
+location to itself and a silent jump. -/
+theorem selInstr_silent {k c : Nat} {mb : Sel.Flags} (hj : mb.jumps = true) {P : Lin.Prog}
+    {i q : Nat} {fn : Lin.Fn} {ins : Lin.Instr} {b : List A64.SI} {d : List (String × List UInt8)}
+    (hc : fn.code[q]? = some ins) (hs : Sel.silentAt fn.code q = true)
+    (h : (selector k c mb lvo).instr P i q fn ins = .ok (b, d)) : b = [] := by
+  have hh := Sel.silentHead_of hc hs
+  simp only [selector] at h
+  cases ins with
+  | mov x o =>
+    cases o with
+    | slot y =>
+      simp only [Sel.silentHead, beq_iff_eq] at hh
+      subst hh
+      simp only [selInstr] at h
+      split at h
+      · simp [ldTo, *] at h; obtain ⟨rfl, -⟩ := h; rfl
+      · simp at h; obtain ⟨rfl, -⟩ := h; rfl
+    | imm => simp [Sel.silentHead] at hh
+  | jmp l =>
+    simp only [selInstr, hj, Sel.jumpSilent, Bool.true_and] at h
+    simp only [Sel.silentHead] at hh
+    simp only [hh, ite_true] at h
+    cases h; rfl
+  | jz o l =>
+    simp only [selInstr, hj, Sel.jumpSilent, Bool.true_and] at h
+    simp only [Sel.silentHead] at hh
+    simp only [hh, ite_true] at h
+    cases h; rfl
+  | tick t => simp only [selInstr] at h; cases h; rfl
+  | _ => simp [Sel.silentHead] at hh
+
 section Jumps
-variable {k c : Nat} {mb : Bool} {P : Lin.Prog} {A : Asm.Prog arch} {σ : String → Option UInt64} {lo N : Nat}
+variable {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog arch} {σ : String → Option UInt64} {lo N : Nat}
 
 /-- The `jmp l` case, whose block is one `b`. -/
 theorem simJmp (hsel : select k c P mb = .ok A) (hwf : P.Wf) :
-    Sel.StepOk linux (conv k c mb) P A σ lo N (instrs k c mb lvo P 0 0) fun i => ∃ l, i = .jmp l := by
+    Sel.StepOkAt linux (conv k c mb) P A σ lo N (Live.flex P) (instrs k c mb lvo P)
+      fun i => ∃ l, i = .jmp l := by
   intro ω κ s s' (m : State) cy fn f a j ins hM hi ⟨l, hl⟩ hs
   subst hl
+  by_cases hj : (mb.jumps && Sel.jumpSilent fn.code s.pc l) = true
+  · obtain ⟨hj1, hj2⟩ := Bool.and_eq_true_iff.1 hj
+    obtain ⟨h1, h2, h3, h4⟩ := Sel.silent_jump A64.asm_laws (select_ok hsel) _
+      (fun _ _ _ _ _ _ hc hs h => selInstr_silent hj1 hc hs h) hM hi (Or.inl rfl) hj2 hs
+    exact ⟨0, m, h1, Or.inl h2, fun _ => h3, h4, Nat.zero_le _⟩
+  simp only [Bool.not_eq_true] at hj
   obtain ⟨ins', hi', -, he⟩ := Sel.step_fetch_inv hM.run hM.hfn hs
   rw [hi] at hi'; cases hi'
   obtain ⟨b, hC⟩ := Sel.ctx_of A64.asm_laws (select_ok hsel) hwf hM hi
   obtain ⟨d, hsi, -⟩ := hC.instr
-  simp only [selector, selInstr] at hsi
+  simp only [selector, selInstr, hj, Bool.false_eq_true, ite_false] at hsi
   obtain ⟨rfl, rfl⟩ := hsi
   simp only [Lin.exec, Option.some.injEq] at he
   subst he
@@ -1123,24 +1185,31 @@ theorem simJmp (hsel : select k c P mb = .ok A) (hwf : P.Wf) :
     have h4 := pc4 hM; simp [A64.exec, h4]; rw [hrip, hreach]
   have hst := A64.step_one (c := cy) hM.halted he1
     (by rw [hrip]; exact (Sel.codeAt_append _ _ _ _ hcode).1) hx
-  exact ⟨1, _, Sem.run_one hst, Or.inl ⟨fn, f, a, j, Sel.matchAt_keep hM rfl rfl rfl rfl rfl rfl rfl
-    rfl (by show l ≤ _; omega) rfl (fun _ _ => rfl) (regOk_of_x29 rfl hM.regOk)⟩,
-    fun h => absurd h (by omega),
-    Sel.RunAll.one (Sel.spBound_of_keep hM rfl) hst (Sel.spBound_of_keep hM rfl), by simp [instrs, selInstr]⟩
+  exact ⟨1, _, Sem.run_one hst, Or.inl ⟨_, (Live.flex P).refl _, fn, f, a, j, Sel.matchAt_keep hM
+    rfl rfl rfl rfl rfl rfl rfl rfl (by show l ≤ _; omega) rfl (fun _ _ => rfl)
+    (regOk_of_x29 rfl hM.regOk)⟩, fun h => absurd h (by omega),
+    Sel.RunAll.one (Sel.spBound_of_keep hM rfl) hst (Sel.spBound_of_keep hM rfl), by simp [instrs, hj]⟩
 
 /-- The `jz o l` case, whose block puts the operand into some register and branches with
 `cbz`. -/
 theorem simJz (hsel : select k c P mb = .ok A) (hwf : P.Wf) :
-    Sel.StepOk linux (conv k c mb) P A σ lo N (instrs k c mb lvo P 0 0) fun i => ∃ c l, i = .jz c l := by
+    Sel.StepOkAt linux (conv k c mb) P A σ lo N (Live.flex P) (instrs k c mb lvo P)
+      fun i => ∃ c l, i = .jz c l := by
   intro ω κ s s' (m : State) cy fn f a j ins hM hi ⟨o, l, hx⟩ hs
   subst hx
+  by_cases hj : (mb.jumps && Sel.jumpSilent fn.code s.pc l) = true
+  · obtain ⟨hj1, hj2⟩ := Bool.and_eq_true_iff.1 hj
+    obtain ⟨h1, h2, h3, h4⟩ := Sel.silent_jump A64.asm_laws (select_ok hsel) _
+      (fun _ _ _ _ _ _ hc hs h => selInstr_silent hj1 hc hs h) hM hi (Or.inr ⟨o, rfl⟩) hj2 hs
+    exact ⟨0, m, h1, Or.inl h2, fun _ => h3, h4, Nat.zero_le _⟩
+  simp only [Bool.not_eq_true] at hj
   obtain ⟨ins', hi', -, he⟩ := Sel.step_fetch_inv hM.run hM.hfn hs
   rw [hi] at hi'; cases hi'
   obtain ⟨b, hC⟩ := Sel.ctx_of A64.asm_laws (select_ok hsel) hwf hM hi
   obtain ⟨d, hsi, -⟩ := hC.instr
   obtain ⟨⟨hsm, -⟩, hk, -⟩ := fnOk_iff.1 hC.sel.ok
   have hb : b = A64.ops (src k c 16 o).1 ++ [.fix .cond19 (.cbz true false (src k c 16 o).2 0) (.label l)] := by
-    simp only [selector, selInstr] at hsi
+    simp only [selector, selInstr, hj, Bool.false_eq_true, ite_false] at hsi
     cases hsi; rfl
   subst hb
   simp only [Lin.exec, Option.some.injEq] at he
@@ -1180,10 +1249,10 @@ theorem simJz (hsel : select k c P mb = .ok A) (hwf : P.Wf) :
     by_cases hz : o.eval s.frame = 0 <;> simp [hz, A64.wid]
   have hst := A64.step_one (c := cy + (src k c 16 o).1.length) (by rw [hw1]; exact hM.halted) he3
     (by rw [hpc1', ← hlen]; exact Sel.codeAt_frame hM.wx hF _ _ (Sel.codeAt_append _ _ _ _ hc₂).1) hx
-  have hcnt : instrs k c mb lvo P 0 0 fn (.jz o l) = (src k c 16 o).1.length + 1 := by
-    simp [instrs, selInstr, A64.ops]
+  have hcnt : instrs k c mb lvo P s.fn s.pc fn (.jz o l) = (src k c 16 o).1.length + 1 := by
+    simp [instrs, hj]
   refine ⟨(src k c 16 o).1.length + 1, _, (Sem.run_add_of hrun 1).trans (Sem.run_one hst),
-    Or.inl ⟨fn, f, a, j, Sel.matchAt_keep hM rfl rfl rfl rfl rfl (show t1.mem = m.mem from hm1)
+    Or.inl ⟨_, (Live.flex P).refl _, fn, f, a, j, Sel.matchAt_keep hM rfl rfl rfl rfl rfl (show t1.mem = m.mem from hm1)
       (show t1.world = m.world from hw1) (show t1.regs.x 31 = m.regs.x 31 from hsp1)
       (by show (if o.eval s.frame = 0 then l else s.pc + 1) ≤ fn.code.length; split <;> omega) rfl
       (fun x hx => ?_) (regOk_of_x29 (by
@@ -1191,7 +1260,7 @@ theorem simJz (hsel : select k c P mb = .ok A) (hwf : P.Wf) :
     fun h => absurd h (by omega),
     Sel.RunAll.add (Sel.RunAll.mono (fun _ h => Sel.spBound_of_keep hM h) hall) hrun
       (Sel.RunAll.one (Sel.spBound_of_keep hM hsp1) hst
-        (Sel.spBound_of_keep hM (show t1.regs.x 31 = m.regs.x 31 from hsp1))), hcnt.symm⟩
+        (Sel.spBound_of_keep hM (show t1.regs.x 31 = m.regs.x 31 from hsp1))), Nat.le_of_eq hcnt.symm⟩
   show t1.regs.x (loc k x) = m.regs.x (loc k x)
   have := hk1 (loc k x) (loc_ne hk hx (by decide))
   simp only [A64.getZ_eq, loc_ne31 hk hx, ite_false] at this
