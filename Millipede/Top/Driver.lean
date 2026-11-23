@@ -170,7 +170,8 @@ def UnitOf.emit {β : Type} (get : β → Except String Compile.Lowered) (u : Un
       { user := { read := true, write := true, execution := true },
         group := { read := true, execution := true },
         other := { read := true, execution := true } }
-    IO.FS.writeFile (out ++ ".ledger.txt") (ledgerOf u.name u.desc (u.facts s) b.size u.safeThm t o opt)
+    IO.FS.writeFile (out ++ ".ledger.txt") (ledgerOf u.name u.desc (u.facts s) b.size u.safeThm t o opt
+      (imageStack t b))
     return .ok b.size
 
 /-- Compiles the entry for `t` with options `o` through its unit, as `UnitOf.emit` describes. -/

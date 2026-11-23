@@ -105,23 +105,31 @@ open Lean Elab Command Term Meta
 /-- The evaluated figures of a program. -/
 def programFigures (p : Program) : String :=
   let ω0 : Oracle := ⟨fun _ _ => ⟨0, []⟩⟩
-  let code := match compile p x64Linux with
+  let cx := compile p x64Linux
+  let ca := compile p arm64Linux
+  let code := match cx with
     | .ok b => s!"{b.size} bytes (x64 Linux ELF)"
     | .error e => s!"not compiled: {e}"
-  let codeA := match compile p arm64Linux with
+  let codeA := match ca with
     | .ok b => s!"{b.size} bytes (arm64 Linux ELF)"
     | .error e => s!"not compiled: {e}"
+  -- The image's stack size, which `compile_stack_tight` proves the machine stays within.
+  let img (t : Target) : Except String ByteArray → String
+    | .ok b => match imageStack t b with
+      | some n => s!"{n} bytes (the image's stack size), ≤ "
+      | none => ""
+    | .error _ => ""
   s!"  root            {p.State.size} bytes (static storage)\n" ++
   s!"  footprint       {p.footprint} bytes (root + the larger of init's and step's values)\n" ++
   s!"  data region     {p.memBytes} bytes\n" ++
-  s!"  stack           ≤ {p.stackBytes X64.φ} bytes (X64.φ)\n" ++
+  s!"  stack           ≤ {img x64Linux cx}{p.stackBytes X64.φ} bytes (p.stackBytes X64.φ)\n" ++
   s!"  steps           init ≤ {p.stepCost 0 ω0 X64.κ}, each step ≤ {p.stepCost 1 ω0 X64.κ} \
     instructions (X64.κ)\n" ++
   s!"                  (a bound, not a measurement: the Core term's cost under the cost model \
     X64.κ, which compile checks the selected code against; on the oracle answering 0 the \
     source semantics charges init {p.stepSteps ω0 X64.κ 0}, step 1 {p.stepSteps ω0 X64.κ 1})\n" ++
   s!"  code            {code}\n" ++
-  s!"  arm64           stack ≤ {p.stackBytes A64.φ} bytes (A64.φ), each step ≤ \
+  s!"  arm64           stack ≤ {img arm64Linux ca}{p.stackBytes A64.φ} bytes (p.stackBytes A64.φ), each step ≤ \
     {p.stepCost 1 ω0 A64.κ} instructions (A64.κ); code {codeA}"
 
 private unsafe def evalStringUnsafe (e : Expr) : TermElabM String :=

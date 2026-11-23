@@ -24,19 +24,19 @@ register-allocation setting).
 ## Bounds against measured runs
 
 `BOUND_PROGRAMS="exit42 hello sum ticks readcount pooltally revchunks reqspool reqsbump"
-scripts/bound-check.sh` (2026-11-19) runs each registered program under qemu on a 40-byte input:
-the step bound `p.stepCost` (per target) against the largest step (the most instructions between
-the last events of two consecutive reactor steps), and the deepest stack against `p.stackBytes`
-and the image's request (`PT_GNU_STACK`). In brackets, the ratio at the previous weights.
+scripts/bound-check.sh` (2026-11-23) runs each registered program on a 40-byte input, x64 natively
+and arm64 under qemu: the step bound `p.stepCost` (per target) against the largest step (the most
+instructions between the last events of two consecutive reactor steps), and the deepest stack
+against `p.stackBytes` and the image's request (`PT_GNU_STACK`).
 
-| program | step bound x64 / arm64 | largest step x64 / arm64 | ratio (before) | stack x64 / arm64 | `p.stackBytes` ratio | image's request x64 / arm64 | ratio |
+| program | step bound x64 / arm64 | largest step x64 / arm64 | ratio | stack x64 / arm64 | `p.stackBytes` ratio | image's request x64 / arm64 | ratio |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| ticks | 132 / 127 | 78 / 66 | 1.7 / 1.9 (2.2 / 2.6) | 24 / 32 | 13 / 10 | 32 / 32 | 1.3 / 1.0 |
-| readcount | 132 / 127 | 77 / 59 | 1.7 / 2.2 (2.3 / 2.9) | 56 / 64 | 5.6 / 5.0 | 64 / 64 | 1.1 / 1.0 |
-| pooltally | 6,119 / 5,747 | 1,180 / 959 | 5.2 / 6.0 (5.8 / 7.2) | 232 / 256 | 44 / 52 | 240 / 256 | 1.0 / 1.0 |
-| revchunks | 10,060 / 9,365 | 1,304 / 1,088 | 7.7 / 8.6 (7.4 / 8.9) | 120 / 144 | 50 / 42 | 128 / 144 | 1.1 / 1.0 |
-| reqspool | 17,320 / 16,200 | 2,431 / 2,011 | 7.1 / 8.1 (8.7 / 10.4) | 224 / 240 | 33 / 31 | 232 / 240 | 1.0 / 1.0 |
-| reqsbump | 4,307 / 3,985 | 1,413 / 1,172 | 3.0 / 3.4 (5.4 / 6.4) | 168 / 192 | 34 / 30 | 176 / 192 | 1.0 / 1.0 |
+| ticks | 132 / 127 | 29 / 33 | 4.6 / 3.8 | 16 / 32 | 10 / 5.0 | 24 / 32 | 1.5 / 1.0 |
+| readcount | 132 / 127 | 41 / 34 | 3.2 / 3.7 | 48 / 64 | 3.3 / 2.5 | 56 / 64 | 1.2 / 1.0 |
+| pooltally | 6,119 / 5,747 | 462 / 501 | 13 / 11 | 208 / 256 | 3.9 / 3.3 | 216 / 256 | 1.0 / 1.0 |
+| revchunks | 10,060 / 9,365 | 389 / 442 | 26 / 21 | 112 / 144 | 4.9 / 3.9 | 120 / 144 | 1.1 / 1.0 |
+| reqspool | 17,320 / 16,200 | 819 / 978 | 21 / 17 | 200 / 240 | 4.2 / 3.6 | 208 / 240 | 1.0 / 1.0 |
+| reqsbump | 4,307 / 3,985 | 418 / 544 | 10 / 7.3 | 160 / 192 | 4.1 / 3.5 | 168 / 192 | 1.1 / 1.0 |
 
 `exit42`, `hello` and `sum` finish in `init` (bounds 27, 49, 2,265 against 5, 18, 194 on x64).
 scripts/step-measure.py (most instructions between two `read`s or two `write`s): the audit's
@@ -45,11 +45,15 @@ five `put`s of 32-byte values and five `get`s):
 
 | program | step bound x64 / arm64 (before) | largest step x64 / arm64 | ratio (before) | stack x64 / arm64 | `p.stackBytes` | image's request x64 / arm64 |
 |---|---:|---:|---:|---:|---:|---:|
-| upper | 88,022 / 83,867 (71,004) | 5,946 / 4,908 | 15 / 17 (12 / 14) | 136 / 160 | 25,384 | 144 / 160 |
-| kvsrv | 110,465 / 102,660 (129,703) | 9,810 / 7,849 | 11 / 13 (13 / 17) | 256 / 304 | 321,888 | 264 / 304 |
+| upper | 88,022 / 83,867 (71,004) | 5,946 / 4,908 | 15 / 17 (12 / 14) | 136 / 160 | 536 | 144 / 160 |
+| kvsrv | 110,465 / 102,660 (129,703) | 9,810 / 7,849 | 11 / 13 (13 / 17) | 256 / 304 | 1,192 | 264 / 304 |
+
+The HTTP server of Examples/Httpd, on three pipelined requests of 18 headers each: `p.stackBytes`
+2,600 / 2,656 against a stack of 424 / 496 and a request of 456 / 512; step bound 27,228,940,954 /
+26,380,569,755 against a largest step of 85,335 / 87,793.
 
 What separates the bounds from the runs: every loop is charged its full count (`upper`'s write
-loop 64 times, run once), a branch its dearer arm, a byte array one word per byte, and each
+loop 64 times, run once), a branch its dearer arm, and each
 weight is the worst case of its construct over every register-allocation setting, which for a
 primitive is two operands read through references with allocation off (32 instructions on x64,
 against 4 with both in registers); `upper` runs 1,348 primitives a step.

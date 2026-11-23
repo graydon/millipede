@@ -14,6 +14,8 @@ a theorem proves it or when it is listed here.
   Checked by `#guard` in Tests/Witness.lean.
 - `Exp.cost_le_ones.Statement` — Millipede/Format/Cost.lean — that the static cost under a cost model is at most its largest constant times the cost under `CostModel.ones`, which would carry the step bounds of `mp format steps` to every cost model: the induction over `Exp` needs a monotonicity lemma for each of its 21 constructors, which is not written.
 - `Mod.compileModular_sound.Statement` — Millipede/Object/ModuleProof.lean — that the compiler which compiles a program module by module and links the objects (`compileModular`) is sound on both targets: each pass of a module's compile is not yet proved to agree with the whole-program backend on the functions the modules make together. Tested by scripts/modules-check.sh.
+- `CompilePath.Statement` — Millipede/Top/PathBound.lean — that a bound on the steps of the source's reactor steps bounds the machine's instructions per step: the reactor semantics `Program.sem` and the simulations of the lowering and of selection carry the clock of the static `p.stepCost`, not of the steps taken, and the Core passes compare only static costs, so the optimised program's steps are not related to the source's.
+- `httpd.stepBound.Statement` — Examples/Httpd/Cost.lean — that each reactor step of the server takes at most 100,000,000 steps under `X64.κ`: it needs a cost contract for each function on the path from `step` to `scan` and the sum of the bytes that the scans of one request search, which is about seven times the request; the source semantics takes 1,474,266 steps in the largest step of a request with 18 headers.
 
 ## Still refused by `compile` (open)
 

@@ -245,9 +245,9 @@ example : withinB (.mov 2 (.imm 0)) 3 = true := by decide
 
 `lower` gives every activation the scratch frame `FR = 16` plus a slot for each binder that
 lives in a slot, and Core charges every activation the scratch slots on top of its own slot
-words. The step of `nest` calls `f`, which calls `g`, both with one parameter and almost no
-slots. So the Lin bound is three scratch frames, the step's frame larger by the slot of its
-`let` binder, and Core's bound is above it. -/
+words. The step of `nest` calls `f`, which calls `g`, both with one word parameter and a word
+result. So the Lin bound is three scratch frames, the step's frame larger by the slot of its
+`let` binder and each callee's by its parameter and its result, and Core's bound equals it. -/
 
 /-- `g x = x`. -/
 def nestG : Exp [.u64] .u64 := .atom v0
@@ -268,8 +268,9 @@ def nestStack (φ : FrameModel) : Option Nat :=
 -- scratch slots, its word parameter and its result, which is returned as a word.
 #guard nestStack φ8 == some (φ8.frame (FR + 1) + 2 * φ8.frame (FR + 2))
 #guard (nestStack φ8).all (· ≤ nest.stackBytes φ8)
-#guard nest.stackBytes φ8 == φ8.frame (FR + 2 + nest.step.slotWords) + φ8.frame (FR + 1 + nestF.slotWords) +
-  φ8.frame (FR + 1 + nestG.slotWords)
+#guard nest.stackBytes φ8 == φ8.frame (FR + nest.step.slotWords) + φ8.frame (FR + calleeWords nestF) +
+  φ8.frame (FR + calleeWords nestG)
+#guard nestStack φ8 == some (nest.stackBytes φ8)
 -- The callees' own slot words are far below the scratch frame they run in, so a measure that
 -- charged callees only their own slot words would fall below the Lin bound.
 #guard 2 * φ8.frame (ctxWords [.u64] + nestG.slotWords) + φ8.frame FR < 3 * φ8.frame FR

@@ -37,14 +37,19 @@ mode `whole`; otherwise it is charged as a copy, mode `copy`, like `init`.
 
 A frame model `φ` gives the bytes of stack that a call with `w` frame slots occupies. The stack
 bound of a term is the frame of the term itself plus the deepest chain of calls inside it, which
-is finite because there is no recursion. Each frame is charged 16 scratch slots on top of the
-slots of its values, because the compiler uses that many in every frame.
+is finite because there is no recursion. Each frame is charged 16 scratch slots, because the compiler uses that many in every frame. A
+binder of at most four words takes that many frame slots, binders in sequence share them, and
+intermediate results and larger values take none.
+
+`Exp.CostWithin e κ hb C` says that every run of `e` from an environment `env` takes at most
+`C env` steps, and a call is charged its callee's contract at its arguments. The static cost is
+such a contract, and a function may be given a smaller one that depends on its arguments.
 
 Theorems about the source hold for every cost model and every frame model. Each target supplies
 its own `κ` and `φ`, which turn steps into machine instructions and frames into bytes. For the
 stack, a theorem shows that the compiled code stays within the source bound for every `φ`. The
-source bound charges every value of a frame a stack slot, while the compiled code keeps values in a
-static data region and in registers, and its frames hold only word slots. The compiler therefore
+source bound charges a frame its scratch slots and its small binders, while the compiled code
+also keeps values in registers. The compiler therefore
 computes a second, smaller bound from the selected code and asks the kernel for exactly that much
 stack; `compile_stack_tight` (Millipede/Top/StackTight.lean) shows that the machine stays within
 it and that it is at most the source bound. For

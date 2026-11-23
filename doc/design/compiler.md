@@ -243,7 +243,10 @@ refuses the program if the check fails. A proof shows that a potential that pass
 bounds the instructions of every reactor step by that step's share of the source bound.
 
 The stack bound needs no check. The frame model `φ` of a target gives the bytes of stack that a
-call with a given number of frame slots occupies. A theorem shows, for every frame model, that
+call with a given number of frame slots occupies. The source bound charges each activation the
+scratch slots and a slot for each word of a binder of at most four words, sharing slots between
+binders that are not live together, and nothing for a larger value, which lives in the static
+data region, or for the root, which lives in static storage. A theorem shows, for every frame model, that
 the static stack bound of the Lin program is at most the source bound `p.stackBytes φ`. The
 linker asks for exactly the Lin bound as the stack size, which the ELF writer records in the
 file. `compile_stack_tight` shows that the machine stays within that size, the bound of the

@@ -211,3 +211,5 @@ import Millipede.Object.Module
 import Millipede.Object.ModuleFile
 import Millipede.Top.Modules
 import Millipede.Object.ModuleProof
+import Millipede.Core.CostContract
+import Millipede.Top.PathBound

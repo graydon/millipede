@@ -204,63 +204,46 @@ theorem placeCheck_cb {Γ : List Ty} {t : Ty} (p : Place Γ t) (ρ : List Loc) :
 
 /-! ## Terms -/
 
-/-- The frame slots of a slot-resident type are within its words, which `Ty.slotTy` checks. -/
-theorem slotN_le_words {t : Ty} (h : t.slotTy = true) : t.slotN ≤ t.data.shape.words := by
-  unfold Ty.slotTy at h; simp only [Bool.and_eq_true, decide_eq_true_eq] at h; exact h.2
+/-- The frame slots of a slot-resident type are those that Core charges its binder. -/
+theorem slotN_le_slotW {t : Ty} (h : t.slotTy = true) : t.slotN ≤ t.slotW := by
+  have : t.slotN ≤ 4 := Ty.slotN_le h
+  rcases Ty.slotTy_cases h with ⟨h1, h2, -⟩ | ⟨h1, h2, -⟩ <;>
+    unfold Ty.slotW slotCap <;> unfold Ty.slotN at * <;> split <;> omega
 
-theorem slotTy_words {t : Ty} (h : t.slotTy = true) : 1 ≤ t.data.shape.words :=
-  Nat.le_trans (Ty.slotN_pos h) (slotN_le_words h)
-
-/-- A slot-resident binder's slots are within its words. -/
-theorem slotBind_words {Γ : List Ty} {s t : Ty} {e : Exp (s :: Γ) t} :
-    (if e.slotBind then e.slotNeed + s.slotN else e.slotNeed) ≤ s.data.shape.words + e.slotNeed := by
+/-- A slot-resident binder's slots are within those that Core charges it. -/
+theorem slotBind_slotW {Γ : List Ty} {s t : Ty} {e : Exp (s :: Γ) t} :
+    (if e.slotBind then e.slotNeed + s.slotN else e.slotNeed) ≤ s.slotW + e.slotNeed := by
   split
   · rename_i h
-    have := slotN_le_words (t := s) (by simp only [Exp.slotBind, Bool.and_eq_true] at h; exact h.1.1)
+    have := slotN_le_slotW (t := s) (by simp only [Exp.slotBind, Bool.and_eq_true] at h; exact h.1.1)
     omega
   · omega
-
-/-- A term's slot words include its type's words. -/
-theorem _root_.Millipede.Exp.words_le_slotWords {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
-    t.data.shape.words ≤ e.slotWords := by
-  cases e <;> simp only [Exp.slotWords, Ty.words] <;>
-    first | omega | (have : (Data.shape UInt64).words = 1 := rfl; omega)
-
-/-- A term of a type of at least one word has at least one slot word. -/
-theorem _root_.Millipede.Exp.one_le_slotWords {Γ : List Ty} {t : Ty} (e : Exp Γ t)
-    (ht : 1 ≤ t.data.shape.words) : 1 ≤ e.slotWords := by
-  cases e <;> simp only [Exp.slotWords, Ty.words] at ht ⊢ <;> omega
 
 /-- A term's slot-resident binders need no more frame slots than its slot words. -/
 theorem _root_.Millipede.Exp.slotNeed_le_slotWords {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
     e.slotNeed ≤ e.slotWords := by
   induction e
   case let_ s _ e₁ e₂ ih₁ ih₂ =>
+    have := slotBind_slotW (e := e₂)
     simp only [Exp.slotNeed, Exp.slotWords]
-    split
-    · rename_i h
-      have := slotN_le_words (t := s) (by simp only [Exp.slotBind, Bool.and_eq_true] at h; exact h.1.1)
-      have := e₁.words_le_slotWords
-      exact Nat.max_le.2 ⟨by omega, by omega⟩
-    · omega
+    split <;> simp_all <;> omega
   case loop s _ _ _ _ c body k ihc ihb ihk =>
-    have hc1 : 1 ≤ c.slotWords := c.one_le_slotWords (by decide)
     have hbA : Exp.bodyW c body k = true → Exp.accSlot c body k = true := fun h => by
       simp only [Exp.bodyW, Bool.and_eq_true] at h; exact h.1.1.1.1
-    have hsw : Exp.accSlot c body k = true → s.slotN ≤ s.data.shape.words := fun hA =>
-      slotN_le_words (by simp only [Exp.accSlot, Bool.and_eq_true] at hA; exact hA.1.1.1)
-    simp only [Exp.slotNeed, Exp.slotWords, Ty.words]
+    have hsw : Exp.accSlot c body k = true → s.slotN ≤ s.slotW := fun hA =>
+      slotN_le_slotW (by simp only [Exp.accSlot, Bool.and_eq_true] at hA; exact hA.1.1.1)
+    simp only [Exp.slotNeed, Exp.slotWords]
     cases hA : Exp.accSlot c body k <;> cases hB : Exp.bodyW c body k <;>
       cases Exp.cntSlot c body <;> cases c.Conf (.word FR) <;> simp_all <;> omega
   case match_ ε α _ _ eE eO ihE ihO =>
-    have := slotBind_words (e := eE); have := slotBind_words (e := eO)
+    have := slotBind_slotW (e := eE); have := slotBind_slotW (e := eO)
     simp only [Exp.slotNeed, Exp.slotWords]; omega
   case case t p q _ _ _ eP eQ ihP ihQ =>
-    have := slotBind_words (e := eP); have := slotBind_words (e := eQ)
-    simp only [Exp.slotNeed, Exp.slotWords, Ty.words] at *; omega
+    have := slotBind_slotW (e := eP); have := slotBind_slotW (e := eQ)
+    simp only [Exp.slotNeed, Exp.slotWords] at *; omega
   case take t _ _ _ _ _ k ih =>
-    have := slotBind_words (e := k)
-    simp only [Exp.slotNeed, Exp.slotWords, Ty.words] at *; omega
+    have := slotBind_slotW (e := k)
+    simp only [Exp.slotNeed, Exp.slotWords] at *; omega
   case extMut u sig _ k ih =>
     simp only [Exp.slotNeed, Exp.slotWords]; split <;> omega
   all_goals simp only [Exp.slotNeed, Exp.slotWords]; omega
@@ -268,27 +251,30 @@ theorem _root_.Millipede.Exp.slotNeed_le_slotWords {Γ : List Ty} {t : Ty} (e : 
 /-- A callee's frame, `FR` scratch slots and then its slot-resident binders, is within the slots
 that Core charges its activation. -/
 theorem callee_frame_le {ps : List Ty} {t : Ty} (body : Exp ps t) :
-    φ.frame (FR + body.slotNeed) ≤ φ.frame (frameWords (ctxWords ps + body.slotWords)) :=
-  φ.mono (by have := body.slotNeed_le_slotWords; simp only [frameWords, FR, scratchWords]; omega)
+    φ.frame (FR + body.slotNeed) ≤ φ.frame (frameWords (calleeWords body)) :=
+  φ.mono (by
+    have := body.slotNeed_le_slotWords
+    simp only [calleeWords, frameWords, FR, scratchWords]; omega)
 
-/-- A callee's word parameters take at most its parameters' words. -/
+/-- A callee's word parameters take at most the slots that Core charges its parameters. -/
 theorem slotsIn_paramLocs_le (wp : Nat → Bool) :
     ∀ (ps : List Ty) (o j : Nat), (∀ i, wp (j + i) = true → (ps.getD i .unit).wordTy = true) →
-      slotsIn (paramLocs wp ps o j) ≤ ctxWords ps
+      slotsIn (paramLocs wp ps o j) ≤ ctxSlotW ps
   | [], _, _, _ => by simp [paramLocs, slotsIn]
   | t :: ts, o, j, h => by
     have ih := slotsIn_paramLocs_le wp ts (o + t.size) (j + 1) fun i hi => by
       have := h (i + 1) (by rw [show j + (i + 1) = j + 1 + i by omega]; exact hi)
       simpa using this
-    simp only [paramLocs, slotsIn_cons, ctxWords]
+    simp only [paramLocs, slotsIn_cons, ctxSlotW_cons]
     split
     · rename_i hj
-      have := slotTy_words (t := t) (Ty.wordTy_slotTy (by simpa using h 0 (by simpa using hj)))
+      have ht := Ty.wordTy_slotTy (t := t) (by simpa using h 0 (by simpa using hj))
+      have := Ty.slotN_pos ht; have := slotN_le_slotW ht
       simp; omega
     · simp; omega
 
 theorem wordParams_le {ps : List Ty} {t : Ty} (body : Exp ps t) :
-    slotsIn (paramLocs body.wordParam ps 0 0) ≤ ctxWords ps :=
+    slotsIn (paramLocs body.wordParam ps 0 0) ≤ ctxSlotW ps :=
   slotsIn_paramLocs_le _ ps 0 0 fun i hi => by
     simp only [Exp.wordParam, Nat.zero_add, Bool.and_eq_true] at hi; exact hi.1.2
 
@@ -296,21 +282,21 @@ theorem wordParams_le {ps : List Ty} {t : Ty} (body : Exp ps t) :
 within the slots that Core charges its activation. -/
 theorem callee_frame_le' {ps : List Ty} {t : Ty} (body : Exp ps t) :
     φ.frame (FR + slotsIn (paramLocs body.wordParam ps 0 0) + body.slotNeed) ≤
-      φ.frame (frameWords (ctxWords ps + body.slotWords)) :=
+      φ.frame (frameWords (calleeWords body)) :=
   φ.mono (by
     have := body.slotNeed_le_slotWords; have := wordParams_le body
-    simp only [frameWords, FR, scratchWords]; omega)
+    simp only [calleeWords, frameWords, FR, scratchWords]; omega)
 
 /-- A callee whose body returns words in tail mode `word` declares its result's slots, and stays
-within the slots that Core charges, which include its result's words. -/
+within the slots that Core charges, which include its result's slots. -/
 theorem callee_frame_le_word {ps : List Ty} {t : Ty} (body : Exp ps t) {k : Nat}
     (hw : body.Conf (.word k) = true) :
     φ.frame (FR + slotsIn (paramLocs body.wordParam ps 0 0) + max t.slotN body.slotNeed) ≤
-      φ.frame (frameWords (ctxWords ps + body.slotWords)) :=
+      φ.frame (frameWords (calleeWords body)) :=
   φ.mono (by
     have := body.slotNeed_le_slotWords; have := wordParams_le body
-    have := slotN_le_words (body.slotTy_of_word hw); have := body.words_le_slotWords
-    simp only [frameWords, FR, scratchWords, Ty.words] at *; omega)
+    have := slotN_le_slotW (body.slotTy_of_word hw)
+    simp only [calleeWords, frameWords, FR, scratchWords]; omega)
 
 /-- The loop code of a large constructor makes no call. -/
 theorem mkCode?_callBytes {Γ ps : List Ty} {t : Ty} {c : Ctor ps t} {args : Args Γ ps}
@@ -395,7 +381,7 @@ theorem linearize_stackBytes_le (φ : FrameModel) (p : Program) (M : Nat) :
   rw [linearize_stackBytes]
   have h₁ := Flat.lowerProg_callBytes φ p
   have h₂ : φ.frame (Flat.lowerProg p).frame ≤
-      φ.frame (frameWords (2 * ctxWords [p.State] + max p.init.slotWords p.step.slotWords)) := by
+      φ.frame (frameWords (max p.init.slotWords p.step.slotWords)) := by
     have := p.init.slotNeed_le_slotWords; have := p.step.slotNeed_le_slotWords
     exact φ.mono (by simp only [Flat.lowerProg, frameWords, Flat.FR, scratchWords]; omega)
   simp only [Program.stackBytes]

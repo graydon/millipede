@@ -29,7 +29,7 @@ proof burden are in [measurements.md](measurements.md).
 | `compile` accepts `exit42`, `hello` on both targets, with the default options | proved by kernel evaluation; theorems without hypothesis | `hello_runs`, `exit42_runs` (Millipede/Top/Accept.lean) |
 | `compile` accepts `revchunks` with the default options | open: `CompileAccepts.Statement`; `#guard` | Millipede/Top/Accept.lean; Tests/Witness.lean |
 | the whole pipeline agrees with the source on the model | tested | Tests/Top.lean (`agrees`, `eventsInBudget`) |
-| instruction and stack bounds against runs under qemu, both targets | tested; step bounds 1.7 to 8.6 times the largest step of the registered programs (11 to 17 for `upper` and `kvsrv`), the image's stack request 1.0 to 1.5 times the stack used | scripts/bound-check.sh (`--selftest`), scripts/step-measure.py; doc/measurements.md |
+| instruction and stack bounds against runs under qemu, both targets | tested; step bounds 3.2 to 26 times the largest step of the registered programs, the image's stack request 1.0 to 1.5 times the stack used; `p.stackBytes` within 3 times the stack of a run without register allocation | scripts/bound-check.sh (`--selftest`), scripts/step-measure.py; doc/measurements.md, Tests/StackRatio.lean |
 | the machine's stack within the size the image asks for, which is at most `p.stackBytes` | proved, no hypotheses, both targets | `compile_stack_tight`, `compile_stack_tight_arm64` (Millipede/Top/StackTight.lean) |
 | the driver compiles only programs with a proof of `p.Safe` | built | `Entry` (Millipede/Top/Driver.lean), `#mp_compile`, `#mp_emit` (Millipede/Meta/Emit.lean); Tests/Driver.lean, Tests/UnitFile.lean |
 

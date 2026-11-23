@@ -166,11 +166,28 @@ def Ledger.Facts.of (p : Program) (t : Target) : Ledger.Facts :=
     stack := p.stackBytes L.phi, cost0 := p.stepCost 0 ω0 L.kappa,
     cost1 := p.stepCost 1 ω0 L.kappa }
 
+/-- The stack size that the image `b` compiled for `t` asks for, as the loader model's parser reads
+it from the file. `compile_stack_tight` proves that the machine's stack stays within the stack
+size of the image that `compile` writes. -/
+def imageStack (t : Target) (b : ByteArray) : Option Nat :=
+  if t.name == arm64Linux.name then
+    (Elf.parse Elf.Config.a64Linux A64.linux.pageBits A64.linux.stackTop b.data.toList).map
+      (·.stackSize)
+  else
+    (Elf.parse Elf.Config.x64Linux X64.linux.pageBits X64.linux.stackTop b.data.toList).map
+      (·.stackSize)
+
+/-- The theorem that bounds the stack of an image compiled for `t` by the image's stack size. -/
+def stkThm (t : Target) : String :=
+  if t.name == arm64Linux.name then "Millipede.compile_stack_tight_arm64"
+  else "Millipede.compile_stack_tight"
+
 /-- The ledger for the instance `name` described by `desc`, with the facts `f`, compiled for `t`
-to `size` bytes. `safeThm` names the proof of `p.Safe` that the driver checked, `o` gives the
-compiler's options, and `opt` the Core passes that ran. -/
+to `size` bytes whose image asks for `stk` bytes of stack. `safeThm` names the proof of `p.Safe`
+that the driver checked, `o` gives the compiler's options, and `opt` the Core passes that ran. -/
 def ledgerOf (name desc : String) (f : Ledger.Facts) (size : Nat) (safeThm : String := "")
-    (t : Target := x64Linux) (o : Compile.Options := {}) (opt : String := "none") : String :=
+    (t : Target := x64Linux) (o : Compile.Options := {}) (opt : String := "none")
+    (stk : Option Nat := none) : String :=
   let L := LedgerTarget.of t
   let dflt := o.regalloc && o.regs == ({} : Compile.Options).regs && o.opt == Opt.Config.all
   let L := if dflt then L else { L with thm := "Millipede.compileWith_sound" }
@@ -196,7 +213,11 @@ def ledgerOf (name desc : String) (f : Ledger.Facts) (size : Nat) (safeThm : Str
       "  and split of the program carries a certificate that it agrees with the byte layout, which compile",
       "  checked (Exp.certified; Millipede.compile_lawful). With the program's safety, the bytes load, and",
       "  for every oracle the machine never gets stuck, its event trace equals the source trace p.events,",
-      s!"  {L.sp} stays within p.stackBytes {L.phiName} = {f.stack} bytes below its start, and:"] ++
+      (match stk with
+       | some n =>
+         s!"  {L.sp} stays within the image's stack size of {n} bytes below its start ({if dflt then stkThm t else "Millipede.compileWith_stack_of_backend"}), " ++
+           s!"which is at most p.stackBytes {L.phiName} = {f.stack}, and:"
+       | none => s!"  {L.sp} stays within p.stackBytes {L.phiName} = {f.stack} bytes below its start, and:")] ++
       costLines ++ [
       "  compile also checked (decidably): the lowered fragment (Exp.memOk; references are pointers,",
       "  justified by the borrow checker Program.wf, which implies the block rule), the certificates of",

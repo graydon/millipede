@@ -727,7 +727,7 @@ example : (sumArr 4).footprint = 8 + 8 + 8 := by decide
 /-- The stack of `useBump` beyond its own frame is the frame of `bumpX`, which makes no further
 call, and that frame is charged at least the scratch slots. -/
 example (φ : FrameModel) :
-    useBump.stackBytes φ = φ.frame (frameWords (ctxWords [PT] + bumpX.body.slotWords)) := by
+    useBump.stackBytes φ = φ.frame (frameWords (calleeWords bumpX.body)) := by
   simp [useBump, bumpX, Exp.stackBytes]
 
 end Millipede.Tests.Core

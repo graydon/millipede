@@ -98,8 +98,8 @@ theorem Exp.costT_spec (κ : CostModel) (T : FnTable) (hT : T.Coh) {Γ : List Ty
 def Exp.stackBytesT (φ : FrameModel) (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp Γ t → FM String Nat
   | _, _, .let_ e₁ e₂ => FM.bind2 max (Exp.stackBytesT φ T e₁) (Exp.stackBytesT φ T e₂)
   | _, _, .ite _ e₁ e₂ => FM.bind2 max (Exp.stackBytesT φ T e₁) (Exp.stackBytesT φ T e₂)
-  | _, _, .call (ps := ps) name body _ =>
-    FM.map (φ.frame (frameWords (ctxWords ps + body.slotWords)) + ·)
+  | _, _, .call name body _ =>
+    FM.map (φ.frame (frameWords (calleeWords body)) + ·)
       (FM.callee T name name (Exp.stackBytesT φ T body))
   | _, _, .match_ _ eE eO => FM.bind2 max (Exp.stackBytesT φ T eE) (Exp.stackBytesT φ T eO)
   | _, _, .extMut _ _ k => FM.map id (Exp.stackBytesT φ T k)
@@ -109,8 +109,8 @@ def Exp.stackBytesT (φ : FrameModel) (T : FnTable) : {Γ : List Ty} → {t : Ty
   | _, _, .take (dflt := _) _ _ k => FM.map id (Exp.stackBytesT φ T k)
   | _, _, .borrowShr _ body k => FM.bind2 max (Exp.stackBytesT φ T body) (Exp.stackBytesT φ T k)
   | _, _, .borrowMut _ body k => FM.bind2 max (Exp.stackBytesT φ T body) (Exp.stackBytesT φ T k)
-  | _, _, .callRef (ps := ps) name _ body _ k =>
-    FM.bind2 (fun x y => max (φ.frame (frameWords (ctxWords ps + body.slotWords)) + x) y)
+  | _, _, .callRef name _ body _ k =>
+    FM.bind2 (fun x y => max (φ.frame (frameWords (calleeWords body)) + x) y)
       (FM.callee T name name (Exp.stackBytesT φ T body)) (Exp.stackBytesT φ T k)
   | _, _, .loop _ _ _ c body k =>
     FM.bind3 (fun x y z => max (max x y) z) (Exp.stackBytesT φ T c) (Exp.stackBytesT φ T body)
@@ -124,7 +124,7 @@ theorem Exp.stackBytesT_spec (φ : FrameModel) (T : FnTable) (hT : T.Coh) :
 
 /-- `Program.stackBytes` with each callee of the table visited once. -/
 def Program.stackBytesT (T : FnTable) (p : Program) (φ : FrameModel) : Nat :=
-  φ.frame (frameWords (2 * ctxWords [p.State] + max p.init.slotWords p.step.slotWords)) +
+  φ.frame (frameWords (max p.init.slotWords p.step.slotWords)) +
     FM.run (FM.bind2 max (p.init.stackBytesT φ T) (p.step.stackBytesT φ T))
 
 theorem Program.stackBytesT_eq {T : FnTable} {p : Program} (h : p.Coh T) (φ : FrameModel) :

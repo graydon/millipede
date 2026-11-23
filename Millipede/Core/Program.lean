@@ -83,11 +83,11 @@ theorem safe_of_total (p : Program) (hi : p.init.total = true) (hs : p.step.tota
   fun ω => ⟨Exp.safe_of_total ω _ hi _ _, fun _ => Exp.safe_of_total ω _ hs _ _⟩
 
 /-- The stack bound of a program under frame model `φ`. `init` and `step` run in one main frame,
-which holds the root twice, as the current value and the next one being built, plus the slots of
-the larger of the two bodies. The frames of the calls inside `init` or `step` come on top. Since
-`φ` is monotone, any layout whose main frame has at most this many slots fits. -/
+which holds the slots of the larger of the two bodies, since the root lives in static storage.
+The frames of the calls inside `init` or `step` come on top. Since `φ` is monotone, any layout
+whose main frame has at most this many slots fits. -/
 def stackBytes (p : Program) (φ : FrameModel) : Nat :=
-  φ.frame (frameWords (2 * ctxWords [p.State] + max p.init.slotWords p.step.slotWords)) +
+  φ.frame (frameWords (max p.init.slotWords p.step.slotWords)) +
     max (p.init.stackBytes φ) (p.step.stackBytes φ)
 
 /-- The static memory footprint in bytes, which is the root in static storage plus the larger

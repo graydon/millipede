@@ -8,11 +8,11 @@ instrumented counterpart that follows the path a run actually takes, and a theor
 never exceeds the bound, for every oracle, environment and world.
 
 The stack bound is parameterised by a `FrameModel φ`, which gives the bytes of stack that an
-activation with `w` word slots uses. `Exp.slotWords e` is the number of word slots of a frame
-that runs `e` with every binder and every intermediate result in its own slot, and
-`Exp.stackBytes φ e` is the stack used by the calls inside `e` beyond that frame. `Exp.stack φ e`
-is the frame of `e` together with its calls. Every activation is charged `scratchWords` slots on
-top of its value slots. `Exp.stackUse_le` proves that the stack a run uses stays within
+activation with `w` word slots uses. A value of at most `slotCap` words may live in frame slots,
+and a larger one lives in the static data region. `Exp.slotWords e` is the number of word slots
+of a frame that runs `e` with each small binder in its own slots, and `Exp.stackBytes φ e` is the
+stack used by the calls inside `e` beyond that frame. `Exp.stack φ e` is the frame of `e` together
+with its calls. Every activation is charged `scratchWords` slots on top of its value slots. `Exp.stackUse_le` proves that the stack a run uses stays within
 `Exp.stackBytes`, and the compiler's stack theorem is stated with these definitions.
 
 The footprint `Exp.footprint e` is the bytes of the values bound at once while `e` runs, laid out
@@ -41,37 +41,58 @@ def scratchWords : Nat := 16
 more. -/
 def frameWords (w : Nat) : Nat := scratchWords + w
 
-/-- The word slots a frame needs to run `e` with every binder and every intermediate result in
-its own slot. Callee bodies are excluded, because they run in their own frames. -/
+/-- The most 8-byte words of bytes that a value kept in frame slots may have. A compiler keeps
+a larger value in the static data region, so its binder takes no frame slot. -/
+def slotCap : Nat := 4
+
+/-- The frame slots that a binder of type `t` may take, which are its bytes in 8-byte words when
+there are at most `slotCap` of them, and none otherwise. -/
+def Ty.slotW (t : Ty) : Nat := if t.size ≤ 8 * slotCap then (t.size + 7) / 8 else 0
+
+/-- The frame slots that the binders of a context may take. -/
+def ctxSlotW : List Ty → Nat
+  | [] => 0
+  | t :: ts => t.slotW + ctxSlotW ts
+
+@[simp] theorem ctxSlotW_nil : ctxSlotW [] = 0 := rfl
+@[simp] theorem ctxSlotW_cons (t : Ty) (ts : List Ty) :
+    ctxSlotW (t :: ts) = t.slotW + ctxSlotW ts := rfl
+
+/-- The word slots, beyond the scratch slots, that a frame needs to run `e` when each small
+binder has its own slots. The binders counted are those of a `let`, of the arms of a `match` or
+`case`, of the continuations of `take` and `extMut`, and a loop's accumulator and counter, each
+with `Ty.slotW` slots. Binders in sequence reuse the same slots, so the count is that of the
+deepest chain of nested binders. Intermediate results live in the scratch slots, and every other
+value lives in the static data region. Callee bodies are excluded, because they run in their own
+frames. -/
 def Exp.slotWords : {Γ : List Ty} → {t : Ty} → Exp Γ t → Nat
-  | _, _, .atom (t := t) _ => t.data.shape.words
-  | _, _, .let_ (t := t) e₁ e₂ => t.data.shape.words + e₁.slotWords + e₂.slotWords
-  | _, _, .ite (t := t) _ e₁ e₂ => t.data.shape.words + 1 + e₁.slotWords + e₂.slotWords
-  | _, _, .prim (ps := ps) (r := r) _ _ => r.data.shape.words + ctxWords ps
-  | _, _, .call (ps := ps) (r := r) _ _ _ => r.data.shape.words + ctxWords ps
-  | _, _, .ok (ε := ε) (α := α) _ => (Ty.result ε α).data.shape.words
-  | _, _, .err (ε := ε) (α := α) _ => (Ty.result ε α).data.shape.words
-  | _, _, .match_ (ε := ε) (α := α) (t := t) _ eE eO =>
-    t.data.shape.words + ε.data.shape.words + α.data.shape.words + eE.slotWords + eO.slotWords
-  | _, _, .ext sig _ => 1 + 2 * sig.params.length
-  | _, _, .extMut (u := u) sig _ k => u.words + 1 + 2 * sig.params.length + k.slotWords
-  | _, _, .mk (ps := ps) (t := t) _ _ => t.words + ctxWords ps
-  | _, _, .read (t := t) p => t.words + p.depth
-  | _, _, .assign (t := t) (u := u) p _ k => u.words + t.words + p.depth + k.slotWords
-  | _, _, .case (t := t) (p := pt) (q := qt) (u := u) _ _ eP eQ =>
-    u.words + t.words + pt.words + qt.words + eP.slotWords + eQ.slotWords
-  | _, _, .put (t := t) (u := u) p _ _ k => u.words + t.words + p.depth + 1 + k.slotWords
-  | _, _, .take (t := t) (u := u) (dflt := _) p _ k => u.words + t.words + p.depth + 1 + k.slotWords
-  | _, _, .borrowShr (t := t) (u := u) (v := v) p body k =>
-    v.words + t.words + u.words + p.depth + body.slotWords + k.slotWords
-  | _, _, .borrowMut (t := t) (u := u) (v := v) p body k =>
-    v.words + 2 * t.words + 2 * u.words + p.depth + body.slotWords + k.slotWords
-  | _, _, .callRef (ps := ps) (os := os) (r := r) (u := u) _ _ _ args k =>
-    u.words + ctxWords ps + r.words + ctxWords os + args.depth + k.slotWords
-  | _, _, .guard g => (Ty.result .unit .unit).words + g.depth
-  | _, _, .loop (ts := ts) (s := s) (u := u) _ _ _ c body k =>
-    u.words + 2 * s.data.shape.words + 1 + (Ty.tup ts).words + c.slotWords + body.slotWords +
-      k.slotWords
+  | _, _, .atom _ => 0
+  | _, _, .let_ (s := s) e₁ e₂ => max e₁.slotWords (s.slotW + e₂.slotWords)
+  | _, _, .ite _ e₁ e₂ => max e₁.slotWords e₂.slotWords
+  | _, _, .prim _ _ => 0
+  | _, _, .call _ _ _ => 0
+  | _, _, .ok _ => 0
+  | _, _, .err _ => 0
+  | _, _, .match_ (ε := ε) (α := α) _ eE eO => max (ε.slotW + eE.slotWords) (α.slotW + eO.slotWords)
+  | _, _, .ext _ _ => 0
+  | _, _, .extMut _ _ k => 1 + k.slotWords
+  | _, _, .mk _ _ => 0
+  | _, _, .read _ => 0
+  | _, _, .assign _ _ k => k.slotWords
+  | _, _, .case (p := pt) (q := qt) _ _ eP eQ => max (pt.slotW + eP.slotWords) (qt.slotW + eQ.slotWords)
+  | _, _, .put _ _ _ k => k.slotWords
+  | _, _, .take (t := t) (dflt := _) _ _ k => t.slotW + k.slotWords
+  | _, _, .borrowShr _ body k => max body.slotWords k.slotWords
+  | _, _, .borrowMut _ body k => max body.slotWords k.slotWords
+  | _, _, .callRef _ _ _ _ k => k.slotWords
+  | _, _, .guard _ => 0
+  | _, _, .loop (s := s) _ _ _ c body k =>
+    s.slotW + max (1 + max (max 1 c.slotWords) (max s.slotW body.slotWords)) k.slotWords
+
+/-- The word slots of the frame of a callee with parameters `ps`, result `r` and body `body`:
+its small parameters, and its small result or its binders, whichever needs more. -/
+def calleeWords {ps : List Ty} {r : Ty} (body : Exp ps r) : Nat :=
+  ctxSlotW ps + max r.slotW body.slotWords
 
 /-! ## Stack -/
 
@@ -82,8 +103,8 @@ def Exp.stackBytes (φ : FrameModel) : {Γ : List Ty} → {t : Ty} → Exp Γ t 
   | _, _, .let_ e₁ e₂ => max (e₁.stackBytes φ) (e₂.stackBytes φ)
   | _, _, .ite _ e₁ e₂ => max (e₁.stackBytes φ) (e₂.stackBytes φ)
   | _, _, .prim _ _ => 0
-  | _, _, .call (ps := ps) _ body _ =>
-    φ.frame (frameWords (ctxWords ps + body.slotWords)) + body.stackBytes φ
+  | _, _, .call _ body _ =>
+    φ.frame (frameWords (calleeWords body)) + body.stackBytes φ
   | _, _, .ok _ => 0
   | _, _, .err _ => 0
   | _, _, .match_ _ eE eO => max (eE.stackBytes φ) (eO.stackBytes φ)
@@ -97,15 +118,15 @@ def Exp.stackBytes (φ : FrameModel) : {Γ : List Ty} → {t : Ty} → Exp Γ t 
   | _, _, .take (dflt := _) _ _ k => k.stackBytes φ
   | _, _, .borrowShr _ body k => max (body.stackBytes φ) (k.stackBytes φ)
   | _, _, .borrowMut _ body k => max (body.stackBytes φ) (k.stackBytes φ)
-  | _, _, .callRef (ps := ps) _ _ body _ k =>
-    max (φ.frame (frameWords (ctxWords ps + body.slotWords)) + body.stackBytes φ) (k.stackBytes φ)
+  | _, _, .callRef _ _ body _ k =>
+    max (φ.frame (frameWords (calleeWords body)) + body.stackBytes φ) (k.stackBytes φ)
   | _, _, .guard _ => 0
   | _, _, .loop _ _ _ c body k => max (max (c.stackBytes φ) (body.stackBytes φ)) (k.stackBytes φ)
 
 /-- The static stack measure, which is the frame that runs `e`, holding its context and its
 slots, plus the calls inside it. -/
 def Exp.stack {Γ : List Ty} {t : Ty} (φ : FrameModel) (e : Exp Γ t) : Nat :=
-  φ.frame (frameWords (ctxWords Γ + e.slotWords)) + e.stackBytes φ
+  φ.frame (frameWords (ctxSlotW Γ + e.slotWords)) + e.stackBytes φ
 
 theorem max_le_max' {a b c d : Nat} (h₁ : a ≤ c) (h₂ : b ≤ d) : max a b ≤ max c d := by
   simp only [Nat.max_le]; omega
@@ -151,8 +172,8 @@ def Exp.stackUse (ω : Oracle) (φ : FrameModel) :
     | true => e₁.stackUse ω φ env w
     | false => e₂.stackUse ω φ env w
   | _, _, .prim _ _, _, _ => 0
-  | _, _, .call (ps := ps) _ body args, env, w =>
-    φ.frame (frameWords (ctxWords ps + body.slotWords)) + body.stackUse ω φ (args.denote env) w
+  | _, _, .call _ body args, env, w =>
+    φ.frame (frameWords (calleeWords body)) + body.stackUse ω φ (args.denote env) w
   | _, _, .ok _, _, _ => 0
   | _, _, .err _, _, _ => 0
   | _, _, @Exp.match_ _ ε α _ s eE eO, env, w =>
@@ -187,8 +208,8 @@ def Exp.stackUse (ω : Oracle) (φ : FrameModel) :
       (k.stackUse ω φ (.cons (body.denote ω (.cons (p.get env) env) w).1.1
           (p.set env (body.denote ω (.cons (p.get env) env) w).1.2))
         (body.denote ω (.cons (p.get env) env) w).2)
-  | _, _, .callRef (ps := ps) _ _ body args k, env, w =>
-    max (φ.frame (frameWords (ctxWords ps + body.slotWords)) + body.stackUse ω φ (args.denote env) w)
+  | _, _, .callRef _ _ body args k, env, w =>
+    max (φ.frame (frameWords (calleeWords body)) + body.stackUse ω φ (args.denote env) w)
       (k.stackUse ω φ (.cons (body.denote ω (args.denote env) w).1.1
           (args.writeBack env (body.denote ω (args.denote env) w).1.2))
         (body.denote ω (args.denote env) w).2)
