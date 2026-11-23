@@ -8,8 +8,8 @@ sink. The checker accepts functions whose trusted outputs depend only on trusted
 operations, tests and loops, and a parameter labelled field by field whose untrusted field is
 written. It rejects an operation, a test and a loop bound on untrusted data whose result is
 declared trusted, untrusted bytes written to a trusted sink, an untrusted value written to a
-trusted field, a call of an extern under an untrusted test, and a policy whose endorser is not a
-generated parser.
+trusted field, and a call of an extern under an untrusted test. Endorsements are tested in
+Tests/LabelsEndorse.lean.
 
 In constant-time mode, under the confidentiality policy `cpol`, a comparison that reads every byte
 of a secret key is accepted and gets `ctEq.ct_sound`, while a comparison with an early exit, a
@@ -109,13 +109,6 @@ mp flow setB under pol {s : a := .trusted, b := .untrusted} (v : .untrusted)
 /-- error: field `b` of the parameter `s` has label Integ.untrusted when the function returns, above its declared label Integ.trusted; the data comes from parameter `v` -/
 #guard_msgs in
 mp flow setB under pol {s : a := .untrusted, b := .trusted} (v : .untrusted)
-
-/-! ## Policies -/
-
-/-- error: `Millipede.Tests.Labels.addT` is not a parser or validator that `mp format` generated, so it cannot endorse data -/
-#guard_msgs in
-mp flow addT under { pol with endorse := [("Millipede.Tests.Labels.addT", .trusted)] }
-  (x : .trusted) (y : .trusted)
 
 /-! ## Constant time -/
 

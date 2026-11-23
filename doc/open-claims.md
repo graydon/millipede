@@ -66,13 +66,17 @@ Surface and tooling:
   inside another is not read. There is no label polymorphism, a generic definition cannot have
   labels, and a call of a function checked at another root or under another policy checks the
   callee's body again. An `if` statement that hands back the root raises every field by the label
-  of its condition. There is no `declassify`.
+  of its condition.
 - The HTTP server in Examples/Httpd/ has no refinement theorem: its responder and router have no
   contracts about content, and a root invariant cannot be carried across a callee whose contract
   is about events. Its proved stack bound is 4,000 times the stack it uses and its proved step
   bound 100,000 times the steps it takes.
-- Only a parser that `mp format` generates can endorse, and `mp format` describes no delimited
-  text, so the flow check of a server of a text protocol with a parser proved by hand is rejected.
+- The HTTP server's step does not pass its flow check: its input buffer's `eof` and `len` carry no
+  input byte but lie in a structure labelled untrusted as a whole, because labels follow the
+  fields of one structure type.
+- Whether an endorsement's reason and cited theorem justify trusting its results is not checked.
+  The checker checks that they are given, that the theorem is proved and mentions the endorser or
+  a function it calls, and that the endorsement lowers a label.
 - Constant time is a statement about the source: nothing relates the steps of `Exp.exec` to the
   instructions or memory accesses of the compiled code, the refusal of secret indices and divisors
   has no theorem, and `mp flow program` has no constant-time mode.

@@ -351,8 +351,8 @@ and the command stops when one does not hold, which happens when a byte string o
 ## Information flow
 
 `mp flow f under pol (x : ℓ) … {r : f₁ := ℓ₁, …} returns ℓ` checks the flows of the `mp def` `f`
-under the policy `pol : Flow.Policy L`, which labels the externs by symbol and names the
-endorsers. Each parameter gets a label, the length of a slice parameter takes the label of its
+under the policy `pol : Flow.Policy L`, which labels the externs by symbol and lists the
+endorsements. Each parameter gets a label, the length of a slice parameter takes the label of its
 slice, and one structure parameter may be labelled field by field. A `&mut` parameter must end
 at most at its declared label, and `returns ℓ` bounds the result. With `constant_time b` after
 the policy, every test, `match`, loop condition, index and divisor must also be at most `b`.
@@ -372,9 +372,22 @@ declared label of its parameter is an error at that argument. `mp program` under
 the program with its root labelled as its structure declares, and the key-value server in
 `Tests/LabelsKVSec.lean` declares `inb : Sec .untrusted (Arr UInt8 256)` in its root.
 
-The option `mp.flow.seedBug` exists for the checker's own tests. `1` makes it forget to raise
-the result of an `if` by the label of its condition, and `2` makes it cite a callee's derivation
-under a context label above the callee's, and the kernel rejects both.
+`mp policy p := base endorse f from ℓ to ℓ' because "reason" by thm, …` defines the policy `p`
+with the externs and endorsements of `base` and one endorsement for each clause, by which a call
+of the `mp def` `f` whose arguments have labels at most `ℓ` returns results labelled `ℓ'`. The
+reason is required and the theorems are optional. The command refuses a missing or blank reason,
+an `f` that is not an `mp def`, an endorsement whose `ℓ'` is at least `ℓ`, a second endorsement of
+`f`, and a cited theorem that is not a proposition, depends on `sorryAx`, or mentions neither `f`
+nor a function `f` calls. Every endorsement a policy lists must be declared this way.
+`#mp_endorsements pol` lists each endorsement of `pol` with its labels, reason, theorems, the
+line that declares it and the checks whose derivations use it.
+
+The option `mp.flow.maxHeartbeats` is the heartbeat budget, in thousands, of the check of an
+`mp def` or `mp program` under `mp policy`. The option `mp.flow.seedBug` exists for the checker's
+own tests. `1` makes it forget to raise the result of an `if` by the label of its condition, `2`
+makes it cite a callee's derivation under a context label above the callee's, and `3` makes it
+treat as an endorser every function that any `mp policy` declares one, and the kernel rejects all
+three.
 
 ## Programs
 

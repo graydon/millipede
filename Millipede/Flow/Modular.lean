@@ -55,8 +55,8 @@ theorem Flows.mono (hcap : capLe cap' cap = true) {Γ : List Ty} {t : Ty} {pc : 
     exact fun hp => .ite ha (ok hc) (ih₁ (le_join_mono hp)) (ih₂ (le_join_mono hp)) hr
   | prim ha => exact fun _ => .prim ha
   | call hl ha _ ih => exact fun hp => .call hl ha (ih hp)
-  | callE hl hb ha _ ih =>
-    exact fun hp => .callE hl (Lat.le_trans _ _ _ hp hb) ha (ih hp)
+  | callE hl hb ha hs _ ih =>
+    exact fun hp => .callE hl (Lat.le_trans _ _ _ hp hb) ha hs (ih hp)
   | ok ha => exact fun _ => .ok ha
   | err ha => exact fun _ => .err ha
   | match_ ha hc _ _ hr ih₁ ih₂ =>
@@ -79,8 +79,8 @@ theorem Flows.mono (hcap : capLe cap' cap = true) {Γ : List Ty} {t : Ty} {pc : 
   | borrowShr hr _ _ ih₁ ih₂ => exact fun hp => .borrowShr hr (ih₁ hp) (ih₂ hp)
   | borrowMut hr _ hw _ ih₁ ih₂ => exact fun hp => .borrowMut hr (ih₁ hp) hw (ih₂ hp)
   | callRef hl ha _ hw _ ih₁ ih₂ => exact fun hp => .callRef hl ha (ih₁ hp) hw (ih₂ hp)
-  | callRefE hl hb ha _ hw _ ih₁ ih₂ =>
-    exact fun hp => .callRefE hl (Lat.le_trans _ _ _ hp hb) ha (ih₁ hp) hw (ih₂ hp)
+  | callRefE hl hb ha hs _ hw _ ih₁ ih₂ =>
+    exact fun hp => .callRefE hl (Lat.le_trans _ _ _ hp hb) ha hs (ih₁ hp) hw (ih₂ hp)
   | guard hc => exact fun _ => .guard hc
   | loop hi hcr hle hcw hc _ _ hra hrc _ ihc ihb ihk =>
     exact fun hp => .loop hi hcr hle hcw (ok hc) (ihc (le_join_mono hp)) (ihb (le_join_mono hp))
@@ -93,7 +93,7 @@ labels at most `Λg`, the caller's context label must be at most `pcg`, and the 
 must admit what `capg` admits. -/
 theorem Flows.callAt {Γ ps : List Ty} {t : Ty} {pc pcg : L} {capg : Option L} {Λ : LEnv L T Γ}
     {name : String} {body : Exp ps t} {args : Args Γ ps} {Λg : LEnv L T ps} {r : RL L T t}
-    (hl : pol.endorse.lookup name = none) (ha : ArgsEnv Λ args Λg)
+    (hl : pol.find name = none) (ha : ArgsEnv Λ args Λg)
     (hg : Flows pol capg D pcg Λg body r) (hpc : Lat.le pc pcg = true)
     (hcap : capLe cap capg = true) : Flows pol cap D pc Λ (.call name body args) r :=
   .call hl ha (hg.mono hcap hpc)
@@ -106,7 +106,7 @@ theorem Flows.callRefAt {Γ ps os : List Ty} {t u : Ty} {pc pcg : L} {capg : Opt
     {Λ Λ' : LEnv L T Γ} {name : String} {req : Env ps → Prop} {body : Exp ps (.pair t (.tup os))}
     {args : RArgs Γ ps os} {k : Exp (t :: Γ) u} {Λg : LEnv L T ps} {rr : RL L T t}
     {ro : RL L T (Ty.tup os)} {r : RL L T u}
-    (hl : pol.endorse.lookup name = none) (ha : RArgsEnv D Λ args Λg)
+    (hl : pol.find name = none) (ha : RArgsEnv D Λ args Λg)
     (hg : Flows pol capg D pcg Λg body (.pair rr ro)) (hpc : Lat.le pc pcg = true)
     (hcap : capLe cap capg = true) (hw : RArgsWB D Λ args ro Λ')
     (hk : Flows pol cap D pc (.cons rr Λ') k r) :

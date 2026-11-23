@@ -500,36 +500,22 @@ theorem Outcome.entry (x y : Entry) : Outcome [x] [y] (x = y) := by
   · exact .inl ⟨[], x, y, [], [], h, rfl, rfl⟩
 
 omit [Lat L] in
-theorem lookup_none' {name : String} :
-    ∀ {l : List (String × L)}, l.lookup name = none → (l.map (·.1)).contains name = false
-  | [], _ => rfl
-  | (k, v) :: l, h => by
-    rw [List.lookup_cons] at h
-    cases hk : name == k
-    · rw [hk] at h
-      have := lookup_none' h
-      simp only [List.map_cons, List.contains_cons, this, Bool.or_false]
-      exact hk
-    · rw [hk] at h; cases h
+theorem find_none {pol : Policy L} {name : String} (h : pol.find name = none) :
+    pol.endorsers.contains name = false := by
+  simp only [Policy.find, List.find?_eq_none, beq_iff_eq] at h
+  simp only [Policy.endorsers, List.contains_eq_any_beq, List.any_map, List.any_eq_false,
+    Function.comp_apply, beq_iff_eq]
+  exact fun x hx he => h x hx he.symm
 
 omit [Lat L] in
-theorem lookup_some' {name : String} {ℓ : L} :
-    ∀ {l : List (String × L)}, l.lookup name = some ℓ → (l.map (·.1)).contains name = true
-  | [], h => by cases h
-  | (k, v) :: l, h => by
-    rw [List.lookup_cons] at h
-    simp only [List.map_cons, List.contains_cons, Bool.or_eq_true]
-    cases hk : name == k
-    · rw [hk] at h; exact .inr (lookup_some' h)
-    · exact .inl rfl
-
-omit [Lat L] in
-theorem lookup_none {pol : Policy L} {name : String} (h : pol.endorse.lookup name = none) :
-    pol.endorsers.contains name = false := lookup_none' h
-
-omit [Lat L] in
-theorem lookup_some {pol : Policy L} {name : String} {ℓ : L}
-    (h : pol.endorse.lookup name = some ℓ) : pol.endorsers.contains name = true := lookup_some' h
+theorem find_some {pol : Policy L} {name : String} {en : Endorsement L}
+    (h : pol.find name = some en) : pol.endorsers.contains name = true := by
+  have hm := List.mem_of_find?_eq_some h
+  have he := List.find?_some h
+  simp only [beq_iff_eq] at he
+  simp only [Policy.endorsers, List.contains_eq_any_beq, List.any_map, List.any_eq_true,
+    Function.comp_apply, beq_iff_eq]
+  exact ⟨en, hm, he.symm⟩
 
 /-! ## Confinement -/
 
@@ -584,7 +570,7 @@ theorem Flows.confined {Γ : List Ty} {t : Ty} {pc : L} {Λ : LEnv L T Γ} {e : 
   | call hn _ _ ih =>
     intro ω env w
     obtain ⟨h1, h2⟩ := ih hpc ω _ w
-    exact ⟨h1, by simp only [Exp.elog, h2, lookup_none hn, Bool.false_eq_true, ↓reduceIte,
+    exact ⟨h1, by simp only [Exp.elog, h2, find_none hn, Bool.false_eq_true, ↓reduceIte,
       List.append_nil]⟩
   | callE _ hb => exact absurd (not_lo_of_bot hpc hb) id
   | match_ _ _ _ _ _ ih₁ ih₂ =>
@@ -638,7 +624,7 @@ theorem Flows.confined {Γ : List Ty} {t : Ty} {pc : L} {Λ : LEnv L T Γ} {e : 
     intro ω env w
     obtain ⟨h1, h2⟩ := ih₁ hpc ω _ w
     obtain ⟨h3, h4⟩ := ih₂ hpc ω _ (Exp.denote ω _ _ w).2
-    exact ⟨h1.trans h3, by simp only [Exp.elog, h2, h4, lookup_none hn, Bool.false_eq_true,
+    exact ⟨h1.trans h3, by simp only [Exp.elog, h2, h4, find_none hn, Bool.false_eq_true,
       ↓reduceIte, List.append_nil]⟩
   | callRefE _ hb => exact absurd (not_lo_of_bot hpc hb) id
   | loop _ _ _ _ _ _ _ _ _ _ ihc ihb ihk =>
@@ -813,12 +799,12 @@ theorem Flows.sound (hD : Lawful D) {ω₁ ω₂ : Oracle} (hω : OAgree o pol �
     exact .of _ ⟨fun hl => by simp only [Exp.denote, ha.eq he hl], hw⟩
   | call hn ha _ ih =>
     intro e₁ e₂ w₁ w₂ he hw
-    simp only [Exp.denote, Exp.elog, lookup_none hn, Bool.false_eq_true, ↓reduceIte,
+    simp only [Exp.denote, Exp.elog, find_none hn, Bool.false_eq_true, ↓reduceIte,
       List.append_nil]
     exact ih (ha.agree he) hw
-  | callE hs _ ha _ ih =>
+  | callE hs _ ha _ _ ih =>
     intro e₁ e₂ w₁ w₂ he hw
-    simp only [Exp.denote, Exp.elog, lookup_some hs, ↓reduceIte]
+    simp only [Exp.denote, Exp.elog, find_some hs, ↓reduceIte]
     exact (ih (ha.agree he) hw).bind fun ⟨_, hw'⟩ => (Outcome.entry _ _).mono fun heq =>
       ⟨fun _ => eq_of_heq (Sigma.mk.inj heq).2, hw'⟩
   | ok ha =>
@@ -921,12 +907,12 @@ theorem Flows.sound (hD : Lawful D) {ω₁ ω₂ : Oracle} (hω : OAgree o pol �
       hw).bind fun ⟨hr, hw'⟩ => ih₂ ⟨hr.1, hpw.agree hD he hr.2⟩ hw'
   | callRef hn ha _ hwb _ ih₁ ih₂ =>
     intro e₁ e₂ w₁ w₂ he hw
-    simp only [Exp.denote, Exp.elog, lookup_none hn, Bool.false_eq_true, ↓reduceIte,
+    simp only [Exp.denote, Exp.elog, find_none hn, Bool.false_eq_true, ↓reduceIte,
       List.nil_append]
     exact (ih₁ (ha.agree he) hw).bind fun ⟨hr, hw'⟩ => ih₂ ⟨hr.1, hwb.agree hD he hr.2⟩ hw'
-  | callRefE hs _ ha _ hwb _ ih₁ ih₂ =>
+  | callRefE hs _ ha _ _ hwb _ ih₁ ih₂ =>
     intro e₁ e₂ w₁ w₂ he hw
-    simp only [Exp.denote, Exp.elog, lookup_some hs, ↓reduceIte]
+    simp only [Exp.denote, Exp.elog, find_some hs, ↓reduceIte]
     refine (ih₁ (ha.agree he) hw).bind fun ⟨_, hw'⟩ => (Outcome.entry _ _).bind fun heq => ?_
     have hv := eq_of_heq (Sigma.mk.inj heq).2
     exact ih₂ ⟨fun _ => by rw [hv], hwb.agree hD he fun _ => by rw [hv]⟩ hw'

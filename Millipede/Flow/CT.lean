@@ -133,12 +133,12 @@ theorem Flows.steps (hD : Lawful D) {ω₁ ω₂ : Oracle} (hω : OAgree o pol �
     · exact (ih₁ m he hw).mono fun h => by omega
   | call hn ha _ ih =>
     intro m e₁ e₂ w₁ w₂ he hw
-    simp only [Exp.exec, Exp.elog, lookup_none hn, Bool.false_eq_true, ↓reduceIte,
+    simp only [Exp.exec, Exp.elog, find_none hn, Bool.false_eq_true, ↓reduceIte,
       List.append_nil]
     exact (ih .copy (ha.agree he) hw).mono fun h => by omega
-  | callE hs _ ha _ ih =>
+  | callE hs _ ha _ _ ih =>
     intro m e₁ e₂ w₁ w₂ he hw
-    simp only [Exp.exec, Exp.elog, lookup_some hs, ↓reduceIte]
+    simp only [Exp.exec, Exp.elog, find_some hs, ↓reduceIte]
     exact (ih .copy (ha.agree he) hw).bind fun h => (Outcome.entry _ _).mono fun _ => by omega
   | @match_ _ _ _ _ _ _ s _ _ _ _ hs hcap _ _ _ ih₁ ih₂ =>
     intro m e₁ e₂ w₁ w₂ he hw
@@ -190,13 +190,13 @@ theorem Flows.steps (hD : Lawful D) {ω₁ ω₂ : Oracle} (hω : OAgree o pol �
       (ih₂ m.up (.cons hr.1 (hpw.agree hD he hr.2)) hw').mono fun h => by omega
   | @callRef _ _ os _ _ _ _ _ _ _ _ _ _ _ _ _ _ hn ha hb hwb _ ih₁ ih₂ =>
     intro m e₁ e₂ w₁ w₂ he hw
-    simp only [Exp.exec, Exp.elog, Exp.exec_val, Exp.exec_world, lookup_none hn,
+    simp only [Exp.exec, Exp.elog, Exp.exec_val, Exp.exec_world, find_none hn,
       Bool.false_eq_true, ↓reduceIte, List.nil_append]
     exact ((ih₁ (Hb.of !os.isEmpty) (ha.agree he) hw).and (hb.sound hD hω (ha.agree he) hw)).bind
       fun ⟨hs, hr, hw'⟩ => (ih₂ m.up (.cons hr.1 (hwb.agree hD he hr.2)) hw').mono fun h => by omega
-  | @callRefE _ _ os _ _ _ _ _ _ _ _ _ _ _ _ _ _ hs _ ha hb hwb _ ih₁ ih₂ =>
+  | @callRefE _ _ os _ _ _ _ _ _ _ _ _ _ _ _ _ _ hs _ ha _ hb hwb _ ih₁ ih₂ =>
     intro m e₁ e₂ w₁ w₂ he hw
-    simp only [Exp.exec, Exp.elog, Exp.exec_val, Exp.exec_world, lookup_some hs, ↓reduceIte]
+    simp only [Exp.exec, Exp.elog, Exp.exec_val, Exp.exec_world, find_some hs, ↓reduceIte]
     refine ((ih₁ (Hb.of !os.isEmpty) (ha.agree he) hw).and (hb.sound hD hω (ha.agree he) hw)).bind
       fun ⟨hs, _, hw'⟩ => (Outcome.entry _ _).bind fun heq => ?_
     have hv := eq_of_heq (Sigma.mk.inj heq).2

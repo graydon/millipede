@@ -2,6 +2,7 @@ import Lean
 import Millipede.Meta.MpDef
 import Millipede.Meta.Audit
 import Millipede.Top.Ledger
+import Millipede.Meta.Endorse
 
 /-!
 # `#mp_report`, the figures and proof status of a program or a function
@@ -26,6 +27,11 @@ every obligation, and `[analyser: k of n overflow]` means `k` of the `n` overflo
 with the rest proved by `mp_safe` or by hand. Nothing is shown for a term without overflow
 obligations that the analyser left alone. For a function whose `mp def` stopped with an error it
 says `failed`.
+
+When the program, or the function, was checked under an information-flow policy, the report
+lists every endorsement that the flow derivation uses, with its labels, its reason, the theorems
+it cites, where it is declared and the functions whose bodies call the endorser, and it names the
+policy's endorsements that the derivation does not use.
 
 For a generic `mp def` alone it prints the variables it takes and how its obligations and
 contract were established, once, since numeric figures exist only at a closed instance. What was
@@ -277,6 +283,9 @@ syntax (name := mpReport) "#mp_report " ident : command
       catch _ => pure ""
     let once := if f.nGen > 0 && !isOp then " (proved once)" else ""
     out := out.push s!"  {f.declName}: stack {stack}; obligations {safe}{once}; contract {spec}{wraps}"
+  -- The endorsements that the flow derivation of the program, or of the function, uses.
+  for d in if progs.isEmpty then fns.map (·.1.declName) else progs do
+    out := out ++ (← liftTermElabM (Endorse.reportLines env d)).toArray
   logInfo (String.intercalate "\n" out.toList)
 
 end Millipede.Meta

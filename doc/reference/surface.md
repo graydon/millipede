@@ -34,7 +34,7 @@ The following table lists every command, tactic and attribute, with the part tha
 | `mp capability`, `for` | [definitions.md](definitions.md) |
 | `mp program`, `invariant` | [definitions.md](definitions.md) |
 | `deriving Data` | [definitions.md](definitions.md) |
-| `mp flow`, `under`, `constant_time`, `returns`, `mp flow program`, `mp policy`, `Sec` | [definitions.md](definitions.md) |
+| `mp flow`, `under`, `constant_time`, `returns`, `mp flow program`, `mp policy`, `endorse`, `from`, `to`, `because`, `#mp_endorsements`, `Sec` | [definitions.md](definitions.md) |
 | `mp format`, `mp format read`, `mp format steps`, `uint`, `lbytes`, `bytes`, `const`, `skip`, `union`, `array`, `sized` | [definitions.md](definitions.md) |
 | `mp dimension`, `mp unit` | [definitions.md](definitions.md) |
 | `mp interface`, `op`, `mp implementation` | [definitions.md](definitions.md) |
@@ -55,6 +55,7 @@ An option is set for one definition with `set_option … in`, or for the rest of
 
 | option | default | part |
 |---|---|---|
+| `mp.flow.maxHeartbeats` | `1000000` | [definitions.md](definitions.md) |
 | `mp.autoSafe`, `mp.autoSafe.maxHeartbeats`, `mp.autoSafe.kernelHeartbeats` | `true`, `200000`, `10000` | [proofs.md](proofs.md) |
 | `mp.autoSpec`, `mp.unfoldPreds` | `true` | [proofs.md](proofs.md) |
 | `mp.analyser`, `mp.analyser.trace` | `true`, `false` | [proofs.md](proofs.md) |

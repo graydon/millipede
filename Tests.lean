@@ -101,6 +101,7 @@ import Tests.LowerTab
 import Tests.LabelsSig
 import Tests.LabelsChain
 import Tests.LabelsKVSec
+import Tests.LabelsEndorse
 import Tests.FormatRead
 import Tests.FormatLong
 import Tests.FormatPtSrv

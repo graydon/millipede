@@ -196,6 +196,7 @@ import Millipede.Flow.Label
 import Millipede.Flow.Sound
 import Millipede.Flow.CT
 import Millipede.Meta.Label
+import Millipede.Meta.Endorse
 import Millipede.Compile.Hoist
 import Millipede.Compile.LowerTab
 import Millipede.Compile.LowerTabProof

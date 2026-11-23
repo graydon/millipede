@@ -8,27 +8,35 @@ The policy `kvPol` labels the bytes that `read` delivers untrusted and everythin
 server receives trusted: the count `read` returns, the result of `write`, and the program's own
 constants. Every extern is a trusted sink, so the bytes the server writes and the codes it exits
 with must be trusted. The one endorser is `KReq.parseAt`, the request parser that `mp format`
-generated, whose contract says that a request it accepts is the one `Fmt.parse reqFmt` decodes.
+generated, whose contract `KReq.parseAt.spec`, which the policy cites, says that a request it
+accepts is the one `Fmt.parse reqFmt` decodes.
 
 `handle` checks with its input slice untrusted and its store, request, response and output
 trusted, and the server's own step `srvStep` checks with the root's input buffer `inb` untrusted
 and every other field trusted. `kvsrv.flow_sound` then says that two runs whose oracles agree on
 everything but the bytes read, and whose parsers return the same requests, keep the same store and
-make the same trusted events. Without the endorser the step is rejected, and so are variants of it
-that store an input byte, write input bytes out, test an input byte before writing the store, or
-call the parser only when an input byte says so.
+make the same trusted events. Without the endorser the step is rejected. Tests/LabelsKVSec.lean
+rejects variants of the step that store an input byte, write input bytes out, test an input byte
+before writing the store, or call the parser only when an input byte says so.
 -/
 
 namespace Millipede.Tests.FormatKV
 
 open Millipede Millipede.Flow
 
-/-- The integrity policy of the key-value server. -/
-def kvPol : Policy Integ where
+/-- The labels of the key-value server's externs, with no endorsement: `read` returns a trusted
+count and untrusted bytes, and every extern is a trusted sink. -/
+def rawPol : Policy Integ where
   ext s := match s with
     | "read" => ⟨.trusted, .trusted, .untrusted⟩
     | _ => ⟨.trusted, .trusted, .trusted⟩
-  endorse := [("Millipede.Tests.FormatKV.KReq.parseAt", .trusted)]
+
+/-- The integrity policy of the key-value server. -/
+mp policy kvPol := rawPol
+  endorse KReq.parseAt from .untrusted to .trusted
+    because "it accepts the bytes only when `Fmt.parse reqFmt` decodes a request from them, and \
+      then returns that request, so the bytes reach the server only as a well-formed request"
+    by KReq.parseAt.spec
 
 mp flow handle under kvPol (s : .untrusted) (pos : .trusted) (q : .trusted) (tab : .trusted)
   (resp : .trusted) (out : .trusted) returns .trusted
@@ -54,67 +62,9 @@ example (ω₁ ω₂ : Oracle) (hω : OAgree .trusted kvPol ω₁ ω₂) (n : Na
 
 /-! ## Rejected flows -/
 
-/-- The same policy without the endorser. -/
-def rawPol : Policy Integ := { kvPol with endorse := [] }
-
 /-- error: the extern "exit" is called under a test of data labelled Integ.untrusted, above its sink, which is labelled Integ.trusted; the data comes from field `inb` of `r` -/
 #guard_msgs in
 mp flow srvStep under rawPol {r : inb := .untrusted, inLen := .trusted, pos := .trusted,
-  eof := .trusted, tab := .trusted, req := .trusted, resp := .trusted, out := .trusted}
-
-/-- error: `Millipede.Tests.FormatKV.keyEq` is not a parser or validator that `mp format` generated, so it cannot endorse data -/
-#guard_msgs in
-mp flow srvStep under { kvPol with endorse := [("Millipede.Tests.FormatKV.keyEq", .trusted)] }
-  {r : inb := .untrusted, inLen := .trusted, pos := .trusted, eof := .trusted, tab := .trusted,
-    req := .trusted, resp := .trusted, out := .trusted}
-
-set_option mp.autoSafe false in
-/-- Stores a raw input byte in the store. -/
-mp def badStore (r : &mut Srv) : Unit := do
-  let mut e := r.tab[0]!
-  e.used := r.inb[0]!.toUInt64
-  r.tab[0]! := e
-
-/-- error: field `tab` of the parameter `r` has label Integ.untrusted when the function returns, above its declared label Integ.trusted; the data comes from field `inb` of `r` -/
-#guard_msgs in
-mp flow badStore under kvPol {r : inb := .untrusted, inLen := .trusted, pos := .trusted,
-  eof := .trusted, tab := .trusted, req := .trusted, resp := .trusted, out := .trusted}
-
-set_option mp.autoSafe false in
-/-- Writes the raw input out. -/
-mp def badEcho (r : &mut Srv) : Unit := do
-  let n := r.inLen
-  let _ := kvWrite 1 (&r.inb[0..n])
-
-/-- error: the extern "write" receives data labelled Integ.untrusted at its sink, which is labelled Integ.trusted; the data comes from field `inb` of `r` -/
-#guard_msgs in
-mp flow badEcho under kvPol {r : inb := .untrusted, inLen := .trusted, pos := .trusted,
-  eof := .trusted, tab := .trusted, req := .trusted, resp := .trusted, out := .trusted}
-
-set_option mp.autoSafe false in
-/-- Writes the store only when a raw input byte is 1. -/
-mp def badBranch (r : &mut Srv) : Unit := do
-  if r.inb[0]! == 1 then
-    let mut e := r.tab[0]!
-    e.used := 1
-    r.tab[0]! := e
-
-/-- error: fields `inLen`, `pos`, `eof`, `tab`, `req`, `resp`, `out` of the parameter `r` have labels above their declared labels when the function returns; the first, `inLen`, has label Integ.untrusted and is declared Integ.trusted; the data comes from field `inb` of `r` -/
-#guard_msgs in
-mp flow badBranch under kvPol {r : inb := .untrusted, inLen := .trusted, pos := .trusted,
-  eof := .trusted, tab := .trusted, req := .trusted, resp := .trusted, out := .trusted}
-
-set_option mp.autoSafe false in
-/-- Parses a request only when a raw input byte is 1. -/
-mp def badGate (r : &mut Srv) : Unit := do
-  if r.inb[0]! == 1 then
-    let n := r.inLen
-    let _ := handle (&r.inb[0..n]) (&mut r.pos) (&mut r.req) (&mut r.tab) (&mut r.resp)
-      (&mut r.out[0..64])
-
-/-- error: the endorser `KReq.parseAt` is called under a test of data labelled Integ.untrusted; the data comes from field `inb` of `r`; an endorser may be called only where every test before it is on data labelled Integ.trusted -/
-#guard_msgs in
-mp flow badGate under kvPol {r : inb := .untrusted, inLen := .trusted, pos := .trusted,
   eof := .trusted, tab := .trusted, req := .trusted, resp := .trusted, out := .trusted}
 
 end Millipede.Tests.FormatKV

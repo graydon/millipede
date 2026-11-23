@@ -1,9 +1,10 @@
 import Lean
 import Millipede.Meta.Basic
-import Millipede.Meta.FormatGen
+import Millipede.Meta.MpDef
 import Millipede.Flow.CT
 import Millipede.Flow.Modular
 import Millipede.Core.Sec
+import Millipede.Meta.Endorse
 
 /-!
 # The flow checker and `mp flow`
@@ -11,14 +12,17 @@ import Millipede.Core.Sec
 `mp flow f under pol (x : ℓ) … {r : f₁ := ℓ₁, …}` checks the `mp def` `f` against the flow judgment
 of Millipede/Flow/Label.lean. Each parameter gets a label, and one parameter whose type is a
 structure may instead get a label for each of its fields. The policy `pol : Flow.Policy L` labels
-the externs and names the endorsers, which must be parsers or validators that `mp format`
-generated. A parameter passed by `&mut` must hold, when `f` returns, a value whose label is at
-most the one declared for it, and `returns ℓ` bounds the result in the same way.
+the externs and lists the endorsements, each of which must be declared with its reason by
+`mp policy p := base endorse f from ℓ to ℓ' because "…"`. A parameter passed by `&mut` must hold,
+when `f` returns, a value whose label is at most the one declared for it, and `returns ℓ` bounds
+the result in the same way.
 
 The checker walks the Core term `f.exp`, callees included, computes the label of every value and
 builds a derivation of `Flows pol cap D ⊥ Λ f.exp r`, which the kernel checks. It defines
 `f.flows`, the laws `f.flowLawful` of the fields declared, and `f.flow_sound`, the instance of
-`Flows.sound`. With `constant_time b`, every test, `match`, loop condition, index and divisor must
+`Flows.sound`, whose statement lists the policy's endorsers by name. The checker records which
+endorsements the derivation uses and in which functions' bodies, for `#mp_endorsements` and
+`#mp_report`. With `constant_time b`, every test, `match`, loop condition, index and divisor must
 have a label at most `b`, and `f.ct_sound` is the instance of `Flows.steps`. When the term breaks a
 rule, the checker reports where the flow ends, its label and the sources of the data that reached
 it. A loop's labels are found by iterating the loop's rule until they no longer change.
@@ -67,13 +71,23 @@ structure Cfg where
   dlens : Array Expr
   dtys : Array Expr
   dnames : Array String
-  endorse : List (String × Expr)
+  /-- the endorsements of the policy: the endorser's name, the bound on its arguments' labels and
+  the label of its results -/
+  endorse : List (String × Expr × Expr)
+  /-- the function whose body is being walked, which is where an endorser call is recorded -/
+  site : String := ""
+  /-- the endorsements the derivation uses, each with the function whose body calls the endorser -/
+  uses : IO.Ref (Array (String × String))
+  /-- the label and derivation of each callee's body already walked, by the body, the context
+  label and the labels of the arguments -/
+  memo : IO.Ref (Std.HashMap (Expr × Expr × Expr) (MRL × Expr))
   /-- the ceiling on the labels of tests, as a term of type `Option L` -/
   cap : Expr
   /-- the ceiling itself, in constant-time mode -/
   capB : Option Expr := none
   /-- test only: 1 makes the `ite` rule forget to raise the branches' result by the condition's
-  label, and 2 makes a cited call accept a context label above the callee's -/
+  label, 2 makes a cited call accept a context label above the callee's, and 3 makes the policy's
+  endorsers include every function that any `mp policy` declares an endorser -/
   seedBug : Nat := 0
   /-- When set, a context label above a bound that an extern or endorser puts on it is recorded
   here instead of refused, so that a first run finds the bounds on a function's context label. -/
@@ -838,13 +852,17 @@ def strLit (e : Expr) : MetaM String := do
   | .lit (.strVal s) => return s
   | e => throwError "internal error: not a string{indentExpr e}"
 
-def lookupProof (name : String) (res : Option Expr) : FM Expr := do
+/-- A proof of `pol.find name = res`, where `res` gives the endorsement's two labels, by evaluation
+in the kernel. -/
+def findProof (name : String) (res : Option (Expr × Expr)) : FM Expr := do
   let c ← read
-  let lhs ← mkAppOptM ``List.lookup #[some (mkConst ``String), some c.L, none,
-    some (mkStrLit name), some (mkApp2 (mkConst ``Policy.endorse) c.L c.pol)]
-  let rhs := match res with
-    | some l => mkApp2 (mkConst ``Option.some [0]) c.L l
-    | none => mkApp (mkConst ``Option.none [0]) c.L
+  let lhs ← mkAppM ``Policy.find #[c.pol, mkStrLit name]
+  let enT := mkApp (mkConst ``Endorsement) c.L
+  let rhs ← match res with
+    | some (src, dst) => do
+      pure (mkApp2 (mkConst ``Option.some [0]) enT
+        (← mkAppOptM ``Endorsement.mk #[some c.L, some (mkStrLit name), some src, some dst]))
+    | none => pure (mkApp (mkConst ``Option.none [0]) enT)
   mkExpectedTypeHint (← mkEqRefl rhs) (← mkEq lhs rhs)
 
 /-- The last two components of a declaration name, such as `KReq.parseAt`. -/
@@ -859,6 +877,45 @@ def endorserPc (pc : Lab) (name : String) : FM Unit := do
     return m!"the endorser `{shortName name}` is called under a test of data labelled \
       {← ppLab pc.e}{← srcPhrase pc c.bot}; an endorser may be called only where every test \
       before it is on data labelled {← ppLab c.bot}"
+
+/-- Record that the derivation calls the endorser `name` in the body being walked. -/
+def recordUse (name : String) : FM Unit := do
+  let c ← read
+  c.uses.modify fun us => if us.contains (name, c.site) then us else us.push (name, c.site)
+
+/-- The names of the parameters of the `mp def` named `name`, in the order of the Core context. -/
+def paramNames (name : String) : FM (List String) := do
+  let some (.fn fi) := lookupEntry (← getEnv) name.toName | return []
+  let n := fi.params.size
+  return (List.range n).map fun j => (fi.params[n - 1 - j]!.1).toString
+
+/-- A derivation of `LEnv.AtMost Λ src` for the labels `Λ` of the arguments of a call of the
+endorser `name`, which refuses an argument above the bound `src` that the endorsement declares. -/
+def atMost (Λ : LC) (src : Expr) (name : String) : FM Expr := do
+  let c ← read
+  let pn ← paramNames name
+  for (r, j) in Λ.labs.zipIdx do
+    unless ← leR r (.whole { e := src }) do
+      let what := match pn[j]? with
+        | some x => m!"the argument for parameter `{x}`"
+        | none => m!"an argument"
+      let some a ← flat? r
+        | throwError "the endorser `{shortName name}` is declared for arguments labelled \
+            {← ppLab src}, and {what} has labels above it"
+      throwError "the endorser `{shortName name}` is declared for arguments labelled \
+        {← ppLab src}, and {what} has label {← ppLab a.e}{← srcPhrase a src}"
+  let rec go (tys : List Expr) (labs : List MRL) : FM (LC × Expr) := do
+    match tys, labs with
+    | t :: ts, r :: rs =>
+      let (Λ', h) ← go ts rs
+      let Λ'' ← Λ'.cons t r ""
+      let target := mkAppN (mkConst ``LEnv.AtMost) #[c.L, c.inst, c.T, Λ''.gam, Λ''.env, src]
+      return (Λ'', ← rule ``LEnv.AtMost.cons target #[← leProof t r (.whole { e := src }), h])
+    | _, _ =>
+      let Λ' ← LC.nil
+      let target := mkAppN (mkConst ``LEnv.AtMost) #[c.L, c.inst, c.T, Λ'.gam, Λ'.env, src]
+      return (Λ', ← rule ``LEnv.AtMost.nil target #[])
+  return (← go Λ.tys Λ.labs).2
 
 /-! ## Calls cited from the callee's signature -/
 
@@ -883,6 +940,8 @@ structure FlowSig where
   poly : Bool
   T : Expr
   D : Expr
+  /-- the endorsements `f.flows` uses, each with the function whose body calls the endorser -/
+  uses : Array (String × String) := #[]
 deriving Inhabited
 
 /-- The flow signatures of the functions checked as they are defined. -/
@@ -993,6 +1052,17 @@ partial def expr (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := do
     if let some r := (← read).errNodes then r.modify (·.push e)
     throw ex
 
+/-- The label and derivation of the body of the function `name`, called with the labels `Λ'` under
+the context label `pc`. A body walked once at the same labels in the same check is not walked again,
+since its derivation is the same. -/
+partial def walkBody (pc : Lab) (Λ' : LC) (body : Expr) (name : String) : FM (MRL × Expr) := do
+  let c ← read
+  let key := (body, pc.e, Λ'.env)
+  if let some r := (← c.memo.get)[key]? then return r
+  let r ← withReader ({ · with site := name }) (expr pc Λ' body)
+  c.memo.modify (·.insert key r)
+  return r
+
 /-- The rule of the judgment for the term `e`, by its head constructor. -/
 partial def exprNode (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := do
   let c ← read
@@ -1032,16 +1102,20 @@ partial def exprNode (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := do
     if (c.endorse.lookup name).isNone then
       if let some (g, sig, hg, _, hpc) ← citable? pc body then
         let (_, ha) ← argsTo Λ ps args sig.params sig.pnames g
-        return ← done t sig.result ``Flows.callAt #[← lookupProof name none, ha, hg, hpc,
+        for u in sig.uses do c.uses.modify fun us => if us.contains u then us else us.push u
+        return ← done t sig.result ``Flows.callAt #[← findProof name none, ha, hg, hpc,
           ← capLeProof sig.cap]
     let (Λ', ha) ← argsEnv Λ ps args []
-    let (rb, hb) ← expr pc Λ' body
+    let (rb, hb) ← walkBody pc Λ' body name
     match c.endorse.lookup name with
-    | none => done t rb ``Flows.call #[← lookupProof name none, ha, hb]
-    | some le =>
+    | none => done t rb ``Flows.call #[← findProof name none, ha, hb]
+    | some (src, dst) =>
       endorserPc pc name
-      let l : Lab := { e := le, srcs := [(s!"the result of endorser `{shortName name}`", le)] }
-      done t (.whole l) ``Flows.callE #[← lookupProof name (some le), ← leProofE pc.e c.bot, ha, hb]
+      let hs ← atMost Λ' src name
+      recordUse name
+      let l : Lab := { e := dst, srcs := [(s!"the result of endorser `{shortName name}`", dst)] }
+      done t (.whole l) ``Flows.callE #[← findProof name (some (src, dst)),
+        ← leProofE pc.e c.bot, ha, hs, hb]
   | ``Exp.ok | ``Exp.err =>
     let (ty, a) := if n == ``Exp.ok then (xs[2]!, xs[3]!) else (xs[1]!, xs[3]!)
     let rt := mkApp2 (mkConst ``Ty.result) xs[1]! xs[2]!
@@ -1171,13 +1245,14 @@ partial def exprNode (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := do
     if (c.endorse.lookup name).isNone then
       if let some (g, sig, hg, _, hpc) ← citable? pc body then
         let (_, ha) ← rargsTo Λ ps os args sig.params sig.pnames g
+        for u in sig.uses do c.uses.modify fun us => if us.contains u then us else us.push u
         let .pair _ _ rr ro := sig.result | throwError "internal error: hand-back of `{g}`"
         let (Λ', hw) ← rargsWB Λ ps os args ro
         let (rk, hk) ← expr pc (← Λ'.cons t rr "a call's result") k
-        return ← done u rk ``Flows.callRefAt #[← lookupProof name none, ha, hg, hpc,
+        return ← done u rk ``Flows.callRefAt #[← findProof name none, ha, hg, hpc,
           ← capLeProof sig.cap, hw, hk]
     let (Λb, ha) ← rargsEnv Λ ps os args
-    let (rb, hb) ← expr pc Λb body
+    let (rb, hb) ← walkBody pc Λb body name
     let tupOs := mkApp (mkConst ``Ty.tup) os
     match c.endorse.lookup name with
     | none =>
@@ -1186,14 +1261,16 @@ partial def exprNode (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := do
       let hb' ← subFlows Λb (mkApp2 (mkConst ``Ty.pair) t tupOs) pc body rb rb' hb
       let (Λ', hw) ← rargsWB Λ ps os args ro
       let (rk, hk) ← expr pc (← Λ'.cons t rr "a call's result") k
-      done u rk ``Flows.callRef #[← lookupProof name none, ha, hb', hw, hk]
-    | some le =>
+      done u rk ``Flows.callRef #[← findProof name none, ha, hb', hw, hk]
+    | some (src, dst) =>
       endorserPc pc name
-      let l : Lab := { e := le, srcs := [(s!"the result of endorser `{shortName name}`", le)] }
+      let hs ← atMost Λb src name
+      recordUse name
+      let l : Lab := { e := dst, srcs := [(s!"the result of endorser `{shortName name}`", dst)] }
       let (Λ', hw) ← rargsWB Λ ps os args (.whole l)
       let (rk, hk) ← expr pc (← Λ'.cons t (.whole l) "an endorsed value") k
-      done u rk ``Flows.callRefE #[← lookupProof name (some le), ← leProofE pc.e c.bot, ha, hb,
-        hw, hk]
+      done u rk ``Flows.callRefE #[← findProof name (some (src, dst)), ← leProofE pc.e c.bot, ha,
+        hs, hb, hw, hk]
   | ``Exp.guard =>
     let g ← whnf xs[1]!
     let gx := g.getAppArgs
@@ -1292,11 +1369,24 @@ partial def checkLe (r r' : MRL) (desc : String) (descs : List String) (fields :
 
 /-! ## `mp flow` -/
 
+register_option mp.flow.maxHeartbeats : Nat := {
+  defValue := 1000000
+  descr := "the heartbeats, in thousands, that the flow check of an `mp def` or `mp program` under \
+    `mp policy` may take, apart from those of the rest of the command"
+}
+
+/-- Run the flow check `x` with a heartbeat budget of its own, `mp.flow.maxHeartbeats`. -/
+def withFlowBudget {α : Type} (x : TermElabM α) : TermElabM α := do
+  let n := mp.flow.maxHeartbeats.get (← getOptions)
+  withTheReader Core.Context (fun ctx => { ctx with maxHeartbeats := n * 1000 })
+    (withCurrHeartbeats x)
+
 register_option mp.flow.seedBug : Nat := {
   defValue := 0
   descr := "test only: 1 makes the flow checker forget to raise the result of an `if` by the \
-    label of its condition, and 2 makes it cite a callee's derivation under a context label above \
-    the callee's, so that the kernel rejects the derivation it builds"
+    label of its condition, 2 makes it cite a callee's derivation under a context label above \
+    the callee's, and 3 makes it treat as an endorser every function that any `mp policy` \
+    declares one, so that the kernel rejects the derivation it builds"
 }
 
 declare_syntax_cat flowBinder
@@ -1314,9 +1404,25 @@ syntax (name := mpFlow) (docComment)? mpKw &"flow " ident &" under " term:max
 syntax (name := mpFlowProgram) (docComment)? mpKw &"flow " &"program " ident &" under " term:max
   flowBinder : command
 
-/-- The policy's lattice, its `Lat` instance and its endorsers, checked to be generated parsers or
-validators. -/
-def elabPolicy (stx : Syntax) : TermElabM (Expr × Expr × Expr × List (String × Expr)) := do
+/-- The endorsements that the policy `pol` lists, each as the endorser's name and its two labels,
+normalised. -/
+def policyEndorse (L pol : Expr) : MetaM (List (String × Expr × Expr)) := do
+  let rec go (es : Expr) (fuel : Nat) : MetaM (List (String × Expr × Expr)) := do
+    let es ← whnf es
+    match fuel with
+    | 0 => return []
+    | fuel + 1 =>
+    if es.isAppOfArity ``List.cons 3 then
+      let p ← whnf es.appFn!.appArg!
+      unless p.isAppOfArity ``Endorsement.mk 4 do throwError "internal error: not an endorsement"
+      let xs := p.getAppArgs
+      return (← strLit xs[1]!, ← normL xs[2]!, ← normL xs[3]!) :: (← go es.appArg! fuel)
+    return []
+  go (mkApp2 (mkConst ``Policy.endorse) L pol) 1000
+
+/-- The policy's lattice, its `Lat` instance and its endorsements, each of which must be declared
+by `mp policy … endorse … because`. -/
+def elabPolicy (stx : Syntax) : TermElabM (Expr × Expr × Expr × List (String × Expr × Expr)) := do
   let pol ← instantiateMVars (← Term.elabTerm stx none)
   Term.synthesizeSyntheticMVarsNoPostponing
   let pol ← instantiateMVars pol
@@ -1324,28 +1430,19 @@ def elabPolicy (stx : Syntax) : TermElabM (Expr × Expr × Expr × List (String 
   unless ty.isAppOfArity ``Policy 1 do throwErrorAt stx "expected a `Flow.Policy L`, got{indentExpr ty}"
   let L := ty.appArg!
   let inst ← synthInstance (mkApp (mkConst ``Lat) L)
-  let es ← whnf (mkApp2 (mkConst ``Policy.endorse) L pol)
-  let rec go (es : Expr) (fuel : Nat) : TermElabM (List (String × Expr)) := do
-    let es ← whnf es
-    match fuel with
-    | 0 => return []
-    | fuel + 1 =>
-    if es.isAppOfArity ``List.cons 3 then
-      let p ← whnf es.appFn!.appArg!
-      let name ← strLit p.appFn!.appArg!
-      let l ← normL p.appArg!
-      return (name, l) :: (← go es.appArg! fuel)
-    return []
-  let endorse ← go es 1000
-  let fmts := Millipede.Meta.Format.formatExt.getState (← getEnv)
-  for (name, _) in endorse do
-    let n := name.toName
-    let ok := match n with
-      | .str s x => (x == "parseAt" || x == "validAt") && fmts.contains s
-      | _ => false
-    unless ok do
-      throwErrorAt stx "`{n}` is not a parser or validator that `mp format` generated, so it cannot \
-        endorse data"
+  let endorse ← policyEndorse L pol
+  let env ← getEnv
+  for (name, src, dst) in endorse do
+    if (Endorse.findDecl env name src dst).isNone then
+      throwErrorAt stx "the policy lists `{name}` as an endorser from {← ppExpr src} to \
+        {← ppExpr dst}, but no `mp policy … endorse … because` declares that endorsement"
+  if mp.flow.seedBug.get (← getOptions) == 3 then
+    -- the seeded hole: every declared endorsement over this lattice counts
+    let mut extra := endorse
+    for d in Endorse.endorseDecls.getState env do
+      if extra.any (·.1 == d.fn.toString) then continue
+      if ← isDefEq (← inferType d.src) L then extra := extra ++ [(d.fn.toString, d.src, d.dst)]
+    return (pol, L, inst, extra)
   return (pol, L, inst, endorse)
 
 /-- A field of a structure type `T`: its name, its lens and its type. -/
@@ -1361,6 +1458,12 @@ def structFields (T : Expr) : MetaM (Name × Array (Name × Expr × Expr)) := do
     return (f.name, l, lty.appArg!)
   return (sn, out)
 
+/-- The label written `l`, a term of the lattice `L`, normalised. -/
+def elabLabel (l : Syntax) (L : Expr) : TermElabM Expr := do
+  let e ← Term.elabTermEnsuringType l L
+  Term.synthesizeSyntheticMVarsNoPostponing
+  normL (← instantiateMVars e)
+
 /-- The decomposition of the root into its declared fields, the labels of the fields, and the
 field names. -/
 def partsOf (L T : Expr) (fields : Array (Name × Expr × Expr)) (decl : Array (Syntax × Syntax))
@@ -1372,7 +1475,7 @@ def partsOf (L T : Expr) (fields : Array (Name × Expr × Expr)) (decl : Array (
   for (f, ℓ) in decl do
     let some (fn, l, u) := fields.find? (·.1 == f.getId)
       | throwErrorAt f "`{f.getId}` is not a field of the root"
-    let e ← normL (← Term.elabTermEnsuringType ℓ L)
+    let e ← elabLabel ℓ L
     entries := entries.push (mkApp4 (mkConst ``Sigma.mk [1, 0]) (mkConst ``Ty) lamT u l)
     labs := labs ++ [{ e, srcs := [(s!"field `{fn}` of {what}", e)] }]
     names := names.push fn.toString
@@ -1410,7 +1513,7 @@ def addThmChecked (name : Name) (type value : Expr) (what : MessageData) : MetaM
     throwError "the kernel rejects the flow derivation that the checker built for {what}"
 
 /-- The configuration of a check. -/
-def mkCfg (pol L inst T D : Expr) (endorse : List (String × Expr))
+def mkCfg (pol L inst T D : Expr) (endorse : List (String × Expr × Expr))
     (fields : Array (Name × Expr × Expr)) (names : Array String) (capB : Option Expr := none) :
     MetaM Cfg := do
   let cap := match capB with
@@ -1420,7 +1523,8 @@ def mkCfg (pol L inst T D : Expr) (endorse : List (String × Expr))
   let dl := names.filterMap fun n => (fields.find? (·.1.toString == n)).map (·.2.1)
   let dt := names.filterMap fun n => (fields.find? (·.1.toString == n)).map (·.2.2)
   return { L, inst, pol, T, D, bot, dlens := dl, dtys := dt, dnames := names, endorse, cap, capB,
-           seedBug := mp.flow.seedBug.get (← getOptions) }
+           seedBug := mp.flow.seedBug.get (← getOptions), uses := ← IO.mkRef #[],
+           memo := ← IO.mkRef {} }
 
 /-- The elements of a `List Ty` term. -/
 partial def tyElems (l : Expr) : MetaM (List Expr) := do
@@ -1450,6 +1554,18 @@ def declaredResult (cfg : Cfg) (fi : FnInfo) (short : Name) (t : Expr) (r : MRL)
     return (MRL.pair a b (ret rr) (← tup muts tupTy rt),
       s!"the result of `{short}`" :: muts.map fun m => s!"the parameter `{m}`")
   return (ret r, [s!"the result of `{short}`"])
+
+/-- The type `t` of a flow theorem with the policy's list of endorsers written out, so that the
+statement names them. -/
+def nameEndorsers (cfg : Cfg) (t : Expr) : MetaM Expr := do
+  let lit ← mkListLit (mkConst ``String) (cfg.endorse.map fun (n, _) => mkStrLit n)
+  return t.replace fun e => if e.isAppOf ``Policy.endorsers then some lit else none
+
+/-- Record the endorsements that the check of `decl` used. -/
+def recordFlowUse (cfg : Cfg) (decl : Name) : MetaM Unit := do
+  let u : Endorse.FlowUse :=
+    { decl := decl, pol := cfg.pol, ens := cfg.endorse, uses := ← cfg.uses.get }
+  modifyEnv (Endorse.flowUses.addEntry · u)
 
 /-- Add the theorems of a check of `f`: `f.flows`, the derivation `h` of `ty`; `f.flowLawful`, the
 laws of the decomposition; `f.flow_sound`, the instance of `Flows.sound`; and in constant-time mode
@@ -1483,7 +1599,8 @@ def emitFlowThms (cfg : Cfg) (declName short : Name) (gen : String) (ty h Λenv 
         some cfg.cap, some hD, some ω₁, some ω₂, some hω, none, none, none, some Λenv, some expC,
         none, some flowsC]
       mkLambdaFVars #[o, ω₁, ω₂, hω] v
-  addThmChecked (declName ++ `flow_sound) (← inferType ni) ni m!"`{short}`"
+  addThmChecked (declName ++ `flow_sound) (← nameEndorsers cfg (← inferType ni)) ni m!"`{short}`"
+  recordFlowUse cfg declName
   if let some b := cfg.capB then
     let ct ← withLocalDeclD `o L fun o => do
       withLocalDeclD `ω₁ (mkConst ``Oracle) fun ω₁ => withLocalDeclD `ω₂ (mkConst ``Oracle) fun ω₂ => do
@@ -1495,7 +1612,7 @@ def emitFlowThms (cfg : Cfg) (declName short : Name) (gen : String) (ty h Λenv 
           some hD, some ω₁, some ω₂, some hω, some b, some hob, some κ, none, none, none,
           some Λenv, some expC, none, some flowsC]
         mkLambdaFVars #[o, ω₁, ω₂, hω, hob, κ] v
-    addThmChecked (declName ++ `ct_sound) (← inferType ct) ct m!"`{short}`"
+    addThmChecked (declName ++ `ct_sound) (← nameEndorsers cfg (← inferType ct)) ct m!"`{short}`"
     addDocStringCore (declName ++ `ct_sound) s!"Constant time of `{short}` at the source: two \
       runs from environments and worlds that agree for an observer who sees the public label \
       either receive different values from an endorser or take the same number of steps of \
@@ -1522,7 +1639,7 @@ def emitFlowThms (cfg : Cfg) (declName short : Name) (gen : String) (ty h Λenv 
   for b in stx[7].getArgs do
     if b[0].getAtomVal == "(" then
       let x := b[1].getId
-      let e ← normL (← Term.elabTermEnsuringType b[3] L)
+      let e ← elabLabel b[3] L
       whole := whole.insert x { e, srcs := [(s!"parameter `{x}`", e)] }
     else
       if partsDecl.isSome then throwErrorAt b "only one parameter may be labelled by fields"
@@ -1543,8 +1660,8 @@ def emitFlowThms (cfg : Cfg) (declName short : Name) (gen : String) (ty h Λenv 
     let (D', ls, nm) ← partsOf L T flds fs s!"`{x}`"
     D := D'; partLabs := ls; names := nm
   let capB ← if stx[6].getNumArgs == 0 then pure none else
-    pure (some (← normL (← Term.elabTermEnsuringType stx[6][1] L)))
-  let cfg ← mkCfg pol L inst T D endorse fields names capB
+    pure (some (← elabLabel stx[6][1] L))
+  let cfg := { (← mkCfg pol L inst T D endorse fields names capB) with site := declName.toString }
   let run {α : Type} (m : FM α) : TermElabM α := m.run cfg
   let mut labs : List MRL := []
   let mut descs : List String := []
@@ -1563,7 +1680,7 @@ def emitFlowThms (cfg : Cfg) (declName short : Name) (gen : String) (ty h Λenv 
   let (r, h) ← run (expr bot Λ expC)
   -- the declared bound on what the function hands back
   let declRet ← if stx[8].getNumArgs == 0 then pure none else
-    pure (some (← normL (← Term.elabTermEnsuringType stx[8][1] L)))
+    pure (some (← elabLabel stx[8][1] L))
   let retR (computed : MRL) : MRL := match declRet with
     | some e => .whole { e }
     | none => computed
@@ -1579,6 +1696,7 @@ def emitFlowThms (cfg : Cfg) (declName short : Name) (gen : String) (ty h Λenv 
 and `P.flow_sound`, the instance of `Program.flow_sound`. -/
 def checkProgram (cfg : Cfg) (declName short : Name) (rt : MRL) (what : String)
     (gen : String) : TermElabM Unit := do
+  let cfg := { cfg with site := s!"{declName}.step" }
   let run {α : Type} (m : FM α) : TermElabM α := m.run cfg
   let P := mkConst declName
   let T := cfg.T
@@ -1610,7 +1728,8 @@ def checkProgram (cfg : Cfg) (declName short : Name) (rt : MRL) (what : String)
         some (mkConst (declName ++ `flows_init)), some hri,
         some (mkConst (declName ++ `flows_step)), some hrs, some ω₁, some ω₂, some hω, some n]
       mkLambdaFVars #[o, ω₁, ω₂, hω, n] v
-  addThmChecked (declName ++ `flow_sound) (← inferType ni) ni m!"`{short}`"
+  addThmChecked (declName ++ `flow_sound) (← nameEndorsers cfg (← inferType ni)) ni m!"`{short}`"
+  recordFlowUse cfg declName
   addDocStringCore (declName ++ `flow_sound) s!"Noninterference of the program `{short}` with its \
     root labelled as declared, after every step (generated by `{gen}`)."
 
@@ -1623,7 +1742,7 @@ def checkProgram (cfg : Cfg) (declName short : Name) (rt : MRL) (what : String)
   let b := stx[7]
   let x := b[1].getId
   let (D, rt, names, fields) ← if b[0].getAtomVal == "(" then do
-      let e ← normL (← Term.elabTermEnsuringType b[3] L)
+      let e ← elabLabel b[3] L
       pure (← emptyDecomp T, MRL.whole { e, srcs := [(s!"the root `{x}`", e)] }, #[], #[])
     else do
       let (_, flds) ← structFields T
@@ -1648,7 +1767,7 @@ structure PolicyEntry where
   pol : Expr
   L : Expr
   inst : Expr
-  endorse : List (String × Expr)
+  endorse : List (String × Expr × Expr)
   capB : Option Expr
 deriving Inhabited
 
@@ -1843,7 +1962,8 @@ def checkDef (stx : Syntax) (P : PolicyEntry) : TermElabM Unit := do
         return ({ e, srcs := [(s!"field `{f}` of `{x}`", e)] } : Lab)
       pure (flds, labs, flds.map (·.1.toString))
     | none => pure (#[], [], #[])
-  let cfg ← mkCfg P.pol L P.inst T D P.endorse fields names P.capB
+  let cfg := { (← mkCfg P.pol L P.inst T D P.endorse fields names P.capB) with
+    site := declName.toString }
   let run {α : Type} (m : FM α) : TermElabM α := m.run cfg
   let lab (x : Name) : MRL :=
     if partsPs.contains x then .parts partLabs
@@ -1892,7 +2012,7 @@ def checkDef (stx : Syntax) (P : PolicyEntry) : TermElabM Unit := do
       pure (pcv, expected₀, h₀, #[pcv])
     else
       let cands := [bot] ++ whole.toList.map (·.2.e) ++ partLabs.map (·.e) ++ ret.toList ++
-        P.endorse.map (·.2)
+        P.endorse.map (·.2.2)
       let mut ok : List Lab := []
       for c in cands do
         if ← bounds.allM fun b => run (leB c b) then ok := ok ++ [{ e := c }]
@@ -1912,7 +2032,7 @@ def checkDef (stx : Syntax) (P : PolicyEntry) : TermElabM Unit := do
     pol := P.pol, cap := cfg.cap, pcg := if bounds.isEmpty then none else some pcg,
     params := labs, pnames := (List.range n).map fun j => (fi.params[n - 1 - j]!.1).toString,
     result := src expected, poly, T := if poly then default else T,
-    D := if poly then default else D }))
+    D := if poly then default else D, uses := ← cfg.uses.get }))
 
 /-- The `mp def` or `mp def … ensures` command without its `ensures` clause. -/
 def defBase (stx : Syntax) : Syntax :=
@@ -1931,7 +2051,7 @@ def checkedDef (inner : CommandElab) : CommandElab := fun stx => do
     | throwErrorAt base[3] "a signature with labels needs a policy in force; declare one with \
         `mp policy`"
   inner stx
-  liftTermElabM (checkDef base P)
+  liftTermElabM (withFlowBudget (checkDef base P))
 
 @[command_elab mpDef] def elabMpDefFlow : CommandElab := checkedDef elabMpDef
 
@@ -1942,7 +2062,7 @@ its structure declares, and adds `p.flow_sound`. -/
 @[command_elab mpProgram] def elabMpProgramFlow : CommandElab := fun stx => do
   let some P := policyExt.getState (← getEnv) | throwUnsupportedSyntax
   elabMpProgram stx
-  liftTermElabM do
+  liftTermElabM <| withFlowBudget do
     let declName := (← getCurrNamespace) ++ stx[3].getId
     let T ← whnf (mkApp (mkConst ``Program.State) (mkConst declName))
     let bot ← normL (mkApp2 (mkConst ``Lat.bot) P.L P.inst)
@@ -1962,5 +2082,119 @@ its structure declares, and adds `p.flow_sound`. -/
       { e, srcs := [(s!"field `{f}` of {what}", e)] }
     let cfg ← mkCfg P.pol P.L P.inst T D P.endorse flds (flds.map (·.1.toString)) P.capB
     checkProgram cfg declName stx[3].getId (.parts labs) what "mp program` under `mp policy"
+
+/-! ## Declared endorsements
+
+`mp policy p := base endorse f from ℓ to ℓ' because "…" by thm, …` defines the policy `p`, which
+labels the externs as `base` does and adds to the endorsements of `base` one for each clause. A
+clause makes the `mp def` `f` an endorser: a call of `f` whose arguments have labels at most `ℓ`
+returns results labelled `ℓ'`. The reason is required, and the theorems after `by` are optional.
+
+The command checks what it can check of an endorsement. `f` must be an `mp def`, `ℓ'` must not lie
+above `ℓ`, since an endorsement that lowers nothing is a mistake, the reason must not be empty, and
+each cited theorem must be a proved proposition that does not depend on `sorryAx` and whose
+statement mentions `f` or a function that `f` calls. Whether the theorem and the reason justify
+trusting `f`'s results is the user's to judge, and `#mp_endorsements` and `#mp_report` show them
+wherever the endorsement is used. -/
+
+/-- `endorse f from ℓ to ℓ' because "reason" by thm, …` declares `f` an endorser. -/
+syntax endorseClause := &"endorse " ident " from " term:max &" to " term:max
+  (&" because " str)? (" by " sepBy1(ident, ", "))?
+
+/-- `mp policy p := base endorse f from ℓ to ℓ' because "…" by thm …` defines the policy `p`. -/
+syntax (name := mpPolicyDef) (docComment)? mpKw &"policy " ident " := " term:max endorseClause* :
+  command
+
+/-- The functions that the body of the `mp def` `f` calls, directly or not, with `f` itself. -/
+partial def callees (env : Environment) (f : Name) : NameSet := Id.run do
+  let mut seen : NameSet := {}
+  let mut todo := [f]
+  while !todo.isEmpty do
+    let g :: rest := todo | break
+    todo := rest
+    if seen.contains g then continue
+    seen := seen.insert g
+    let some v := (env.find? (g ++ `exp)).bind (·.value? (allowOpaque := true)) | continue
+    for c in v.getUsedConstants do
+      if c.isStr && c.getString! == "exp" then
+        if let some (.fn _) := lookupEntry env c.getPrefix then todo := todo ++ [c.getPrefix]
+  return seen
+
+/-- Check a theorem cited for the endorsement of `f`. -/
+def checkCited (f : Name) (id : Syntax) : TermElabM Name := do
+  let n ← realizeGlobalConstNoOverloadWithInfo id
+  let ci ← getConstInfo n
+  unless ← isProp ci.type do
+    throwErrorAt id "`{n}` is not a theorem, so it cannot justify the endorsement of `{f}`"
+  if (← collectAxioms n).contains ``sorryAx then
+    throwErrorAt id "`{n}` depends on `sorryAx`, so it cannot justify the endorsement of `{f}`"
+  let fs := callees (← getEnv) f
+  let about := ci.type.getUsedConstants.any fun c =>
+    fs.contains c || (!c.isAnonymous && fs.contains c.getPrefix)
+  unless about do
+    throwErrorAt id "`{n}` is not about `{f}`: its statement mentions neither `{f}` nor a \
+      function that `{f}` calls"
+  return n
+
+@[command_elab mpPolicyDef] def elabMpPolicyDef : CommandElab := fun stx => do
+  let declName := (← getCurrNamespace) ++ stx[3].getId
+  let fileMap ← getFileMap
+  let mainModule := (← getEnv).mainModule
+  liftTermElabM do
+    let (base, L, inst, baseEn) ← elabPolicy stx[5]
+    let mut decls : Array Endorse.EndorseDecl := #[]
+    for cl in stx[6].getArgs do
+      let fnId := cl[1]
+      let fn ← realizeGlobalConstNoOverloadWithInfo fnId
+      let some (.fn _) := lookupEntry (← getEnv) fn
+        | throwErrorAt fnId "`{fn}` is not an `mp def`, so it cannot be an endorser"
+      if decls.any (·.fn == fn) || baseEn.any (·.1 == fn.toString) then
+        throwErrorAt fnId "`{fn}` is already an endorser of this policy"
+      let src ← elabLabel cl[3] L
+      let dst ← elabLabel cl[5] L
+      if (← normL (mkApp4 (mkConst ``Lat.le) L inst src dst)).isConstOf ``Bool.true then
+        throwErrorAt cl[5] "the endorsement of `{fn}` from {← ppExpr src} to {← ppExpr dst} lowers \
+          no label, since {← ppExpr dst} is at least {← ppExpr src}"
+      let reason := if cl[6].getNumArgs == 0 then "" else cl[6][1].isStrLit?.getD ""
+      if reason.trimAscii.toString.isEmpty then
+        throwErrorAt fnId "the endorsement of `{fn}` gives no reason; write `because \"…\"` to say \
+          why its results may be labelled {← ppExpr dst} whatever its arguments are"
+      let thms ← if cl[7].getNumArgs == 0 then pure #[] else
+        cl[7][1].getSepArgs.mapM (checkCited fn)
+      let line := (cl.getPos?.map fun p => (fileMap.toPosition p).line).getD 0
+      let d : Endorse.EndorseDecl :=
+        { policy := declName, fn := fn, src := src, dst := dst,
+          srcS := toString (← ppExpr src), dstS := toString (← ppExpr dst), reason := reason,
+          thms := thms, module := mainModule, line := line }
+      decls := decls.push d
+    let lits ← decls.toList.mapM fun d =>
+      mkAppOptM ``Endorsement.mk #[some L, some (mkStrLit d.fn.toString), some d.src, some d.dst]
+    let added ← mkListLit (mkApp (mkConst ``Endorsement) L) lits
+    let val ← mkAppM ``Policy.mk #[← mkAppM ``Policy.ext #[base],
+      ← mkAppM ``List.append #[← mkAppM ``Policy.endorse #[base], added]]
+    let decl := Declaration.defnDecl
+      (mkDefinitionValEx declName [] (mkApp (mkConst ``Policy) L) val (.regular 0) .safe [declName])
+    addDecl decl
+    compileDecl decl
+    if let some doc := stx[0].getOptional? then
+      addDocStringCore declName (← getDocStringText ⟨doc⟩)
+    for d in decls do modifyEnv (Endorse.endorseDecls.addEntry · d)
+
+/-- `#mp_endorsements pol` lists the endorsements of the policy `pol`: for each its labels, its
+reason, the theorems it cites, where it is declared, and the flow checks whose derivations use it,
+or that none does. -/
+syntax (name := mpEndorsements) "#mp_endorsements " term:max : command
+
+@[command_elab mpEndorsements] def elabMpEndorsements : CommandElab := fun stx => liftTermElabM do
+  let (pol, _, _, ens) ← elabPolicy stx[1]
+  let env ← getEnv
+  let checks := (Endorse.flowUses.getState env).filter (·.pol == pol)
+  let mut out := [s!"policy `{← ppExpr pol}`: {ens.length} endorsement(s)"]
+  for d in Endorse.declsOf env ens do
+    let users := checks.toList.filterMap fun u =>
+      if u.uses.any (·.1 == d.fn.toString) then some s!"`{Endorse.short u.decl.toString}`" else none
+    out := out ++ Endorse.describe d ++ [if users.isEmpty then "  unused: no flow check under \
+      this policy calls it" else s!"  used by the checks of {", ".intercalate users}"]
+  logInfo (String.intercalate "\n" out)
 
 end Millipede.Meta.FlowCheck

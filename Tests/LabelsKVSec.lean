@@ -210,10 +210,6 @@ mp def badFill (r : &mut Srv) : Unit := do
   let mut k := r.inb[0]!.toUInt64
   fill (&mut r.inb) (&mut k) (&mut r.eof)
 
-/-- error: `Millipede.Tests.FormatKVSec.keyEq` is not a parser or validator that `mp format` generated, so it cannot endorse data -/
-#guard_msgs in
-mp policy { kvPol with endorse := [("Millipede.Tests.FormatKVSec.keyEq", .trusted)] }
-
 section
 mp policy rawPol
 

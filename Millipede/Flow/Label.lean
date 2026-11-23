@@ -10,11 +10,12 @@ whose label is at most `o`.
 
 `Flows pol cap D pc Λ e r` is the flow judgment. It says that the Core term `e`, run with labels `Λ` on
 its variables under the context label `pc`, produces a value with label `r`. The policy `pol`
-gives the labels of the extern calls and names the endorsers, the functions whose results are
-trusted whatever their arguments. The judgment's rules join the labels of the operands of an
-operation, raise the context label in the branches of a test and in a loop, and allow an extern
-call only when its arguments and the context label are at most the label of its sink. A call of an
-endorser gives its results the endorser's label, and it is allowed only in the least context.
+gives the labels of the extern calls and lists the endorsements. An endorsement names a function,
+the endorser, and two labels: a call whose arguments are at most the first returns results with the
+second, whatever the arguments' own labels were. The judgment's rules join the labels of the
+operands of an operation, raise the context label in the branches of a test and in a loop, and
+allow an extern call only when its arguments and the context label are at most the label of its
+sink. A call of an endorser is allowed only in the least context.
 With the ceiling `cap = some b`, every test and loop condition must also have a label at most `b`,
 which is the constant-time mode of Millipede/Flow/CT.lean.
 
@@ -26,7 +27,9 @@ updates do not disturb each other (`Lawful`). Every other value has one label fo
 Millipede/Flow/Sound.lean proves the judgment sound: two runs whose inputs and oracles agree on
 what an observer sees produce results and events that agree on what the observer sees, unless the
 endorsers returned different values to the two runs. The endorse log `Exp.elog` records the value
-each endorser call returns, in the order of the calls. The checker that builds derivations of the
+each endorser call returns, in the order of the calls. The theorem does not need the bound on an
+endorser's arguments, which keeps an endorsement from lowering labels it does not name, such as
+the confidentiality of a secret given to an endorser for integrity. The checker that builds derivations of the
 judgment is Millipede/Meta/Label.lean.
 -/
 
@@ -190,15 +193,43 @@ structure ExtLab (L : Type) where
   result : L
   out : L
 
-/-- A policy, which labels the externs by symbol and names the endorsers, each with the label of
-its results. An endorser is named by the declaration name of its `mp def`, as Core calls carry
-it. -/
+/-- An endorsement: a call of the function `fn` whose arguments have labels at most `src` returns
+results labelled `dst`, whatever the labels of the arguments were. An endorsement for integrity
+lowers `untrusted` to `trusted`, and one for confidentiality, a declassification, lowers `secret` to
+`pub`. The function is named by the declaration name of its `mp def`, as Core calls carry it. -/
+structure Endorsement (L : Type) where
+  fn : String
+  src : L
+  dst : L
+
+/-- A policy, which labels the externs by symbol and lists the endorsements. -/
 structure Policy (L : Type) where
   ext : String → ExtLab L
-  endorse : List (String × L)
+  endorse : List (Endorsement L) := []
+
+/-- The endorsement of the function named `name`, if the policy has one. -/
+def Policy.find (pol : Policy L) (name : String) : Option (Endorsement L) :=
+  pol.endorse.find? (·.fn == name)
 
 /-- The names of the endorsers. -/
-def Policy.endorsers (pol : Policy L) : List String := pol.endorse.map (·.1)
+def Policy.endorsers (pol : Policy L) : List String := pol.endorse.map (·.fn)
+
+/-- The product of two lattices, ordered componentwise, which labels a value for integrity and for
+confidentiality at once. -/
+instance {A B : Type} [Lat A] [Lat B] : Lat (A × B) where
+  le a b := Lat.le a.1 b.1 && Lat.le a.2 b.2
+  join a b := (Lat.join a.1 b.1, Lat.join a.2 b.2)
+  bot := (Lat.bot, Lat.bot)
+  le_refl a := by simp [Lat.le_refl]
+  le_trans a b c h₁ h₂ := by
+    simp only [Bool.and_eq_true] at *
+    exact ⟨Lat.le_trans _ _ _ h₁.1 h₂.1, Lat.le_trans _ _ _ h₁.2 h₂.2⟩
+  le_join_l a b := by simp [Lat.le_join_l]
+  le_join_r a b := by simp [Lat.le_join_r]
+  join_le a b c h₁ h₂ := by
+    simp only [Bool.and_eq_true] at *
+    exact ⟨Lat.join_le _ _ _ h₁.1 h₂.1, Lat.join_le _ _ _ h₁.2 h₂.2⟩
+  bot_le a := by simp [Lat.bot_le]
 
 /-! ## The flow judgment -/
 
@@ -229,6 +260,12 @@ inductive RL.Le : {t : Ty} → RL L T t → RL L T t → Prop
       RL.Le (.whole ℓ) r₂ → RL.Le (.whole ℓ) (.pair r₁ r₂)
   | pairWhole {a b : Ty} {ℓ : L} {r₁ : RL L T a} {r₂ : RL L T b} : RL.Le r₁ (.whole ℓ) →
       RL.Le r₂ (.whole ℓ) → RL.Le (.pair r₁ r₂) (.whole ℓ)
+
+/-- `LEnv.AtMost Λ ℓ`: every label of `Λ` is at most `ℓ`. -/
+inductive LEnv.AtMost : {ps : List Ty} → LEnv L T ps → L → Prop
+  | nil {ℓ : L} : LEnv.AtMost .nil ℓ
+  | cons {t : Ty} {ps : List Ty} {r : RL L T t} {Λ : LEnv L T ps} {ℓ : L} :
+      RL.Le r (.whole ℓ) → LEnv.AtMost Λ ℓ → LEnv.AtMost (.cons r Λ) ℓ
 
 /-- `ALab Λ a r`: the atom `a` has label `r`. -/
 inductive ALab {Γ : List Ty} (Λ : LEnv L T Γ) : {t : Ty} → Atom Γ t → RL L T t → Prop
@@ -440,12 +477,12 @@ inductive Flows : {Γ : List Ty} → {t : Ty} → L → LEnv L T Γ → Exp Γ t
       {ℓ : L} : ArgsLe Λ args ℓ → Flows pc Λ (.prim p args) (.whole ℓ)
   | call {Γ ps : List Ty} {t : Ty} {pc : L} {Λ : LEnv L T Γ} {name : String} {body : Exp ps t}
       {args : Args Γ ps} {Λ' : LEnv L T ps} {r : RL L T t} :
-      pol.endorse.lookup name = none → ArgsEnv Λ args Λ' → Flows pc Λ' body r →
+      pol.find name = none → ArgsEnv Λ args Λ' → Flows pc Λ' body r →
       Flows pc Λ (.call name body args) r
   | callE {Γ ps : List Ty} {t : Ty} {pc : L} {Λ : LEnv L T Γ} {name : String} {body : Exp ps t}
-      {args : Args Γ ps} {Λ' : LEnv L T ps} {r : RL L T t} {ℓ : L} :
-      pol.endorse.lookup name = some ℓ → Lat.le pc Lat.bot = true → ArgsEnv Λ args Λ' →
-      Flows pc Λ' body r → Flows pc Λ (.call name body args) (.whole ℓ)
+      {args : Args Γ ps} {Λ' : LEnv L T ps} {r : RL L T t} {en : Endorsement L} :
+      pol.find name = some en → Lat.le pc Lat.bot = true → ArgsEnv Λ args Λ' →
+      Λ'.AtMost en.src → Flows pc Λ' body r → Flows pc Λ (.call name body args) (.whole en.dst)
   | ok {Γ : List Ty} {ε α : Ty} {pc : L} {Λ : LEnv L T Γ} {a : Atom Γ α} {ℓ : L} :
       ALab Λ a (.whole ℓ) → Flows pc Λ (.ok (ε := ε) a) (.whole ℓ)
   | err {Γ : List Ty} {ε α : Ty} {pc : L} {Λ : LEnv L T Γ} {a : Atom Γ ε} {ℓ : L} :
@@ -507,15 +544,16 @@ inductive Flows : {Γ : List Ty} → {t : Ty} → L → LEnv L T Γ → Exp Γ t
   | callRef {Γ ps os : List Ty} {t u : Ty} {pc : L} {Λ Λ' : LEnv L T Γ} {name : String}
       {req : Env ps → Prop} {body : Exp ps (.pair t (.tup os))} {args : RArgs Γ ps os}
       {k : Exp (t :: Γ) u} {Λb : LEnv L T ps} {rr : RL L T t} {ro : RL L T (Ty.tup os)}
-      {r : RL L T u} : pol.endorse.lookup name = none → RArgsEnv D Λ args Λb →
+      {r : RL L T u} : pol.find name = none → RArgsEnv D Λ args Λb →
       Flows pc Λb body (.pair rr ro) → RArgsWB D Λ args ro Λ' → Flows pc (.cons rr Λ') k r →
       Flows pc Λ (.callRef name req body args k) r
   | callRefE {Γ ps os : List Ty} {t u : Ty} {pc : L} {Λ Λ' : LEnv L T Γ} {name : String}
       {req : Env ps → Prop} {body : Exp ps (.pair t (.tup os))} {args : RArgs Γ ps os}
-      {k : Exp (t :: Γ) u} {Λb : LEnv L T ps} {rb : RL L T (.pair t (.tup os))} {ℓ : L}
-      {r : RL L T u} : pol.endorse.lookup name = some ℓ → Lat.le pc Lat.bot = true →
-      RArgsEnv D Λ args Λb → Flows pc Λb body rb → RArgsWB D Λ args (.whole ℓ) Λ' →
-      Flows pc (.cons (.whole ℓ) Λ') k r → Flows pc Λ (.callRef name req body args k) r
+      {k : Exp (t :: Γ) u} {Λb : LEnv L T ps} {rb : RL L T (.pair t (.tup os))}
+      {en : Endorsement L} {r : RL L T u} : pol.find name = some en → Lat.le pc Lat.bot = true →
+      RArgsEnv D Λ args Λb → Λb.AtMost en.src → Flows pc Λb body rb →
+      RArgsWB D Λ args (.whole en.dst) Λ' → Flows pc (.cons (.whole en.dst) Λ') k r →
+      Flows pc Λ (.callRef name req body args k) r
   | guard {Γ : List Ty} {t : Ty} {pc : L} {Λ : LEnv L T Γ} {p : Place Γ t}
       {h : p.checkable = true} {ℓ : L} :
       PCheck D Λ p ℓ → Flows pc Λ (.guard (.valid p h)) (.whole ℓ)

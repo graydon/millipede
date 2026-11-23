@@ -6,35 +6,47 @@ import Millipede.Meta.Label
 
 The policy `httpdPol` labels the bytes that `read` delivers untrusted and everything else the
 server receives trusted, and every extern is a trusted sink, so the bytes the server writes and
-the status it exits with must be trusted.
+the status it exits with must be trusted. It makes `classify` an endorser: `classify` computes the
+decision `Dec` from the untrusted input, and the policy says why its decision may be trusted and
+cites the contracts of the parsers that `classify` calls.
 
 `apply` checks with the input buffer `inb` untrusted and the decision `d`, the output buffer, the
 log buffer, the flag and the counter trusted. So `apply` writes the response and the log line, and
-counts the request, from the decision alone: no byte of the input reaches them except through
-`classify`, which computes the decision from the input with the parsers.
+counts the request, from the decision alone.
 
-The whole step does not check: `classify` computes the decision from the untrusted input, so the
-response the step writes is untrusted too, and the policy can name as an endorser only a parser
-that `mp format` generated, which an HTTP parser is not. The rejection is kept below as a test.
+The whole step does not check, although `classify`'s decision is trusted. The flag `eof` and the
+length `len` of the input buffer are set only from the counts that `read` returns and the lengths
+that `classify` decides, so they carry no byte of the input, but they are fields of the input
+buffer, whose label is untrusted as a whole, since labels follow the fields of one structure type.
+The step tests `eof` before it exits or reads, and `InBuf.fill` passes `read` a length computed
+from `len`, and both are refused. The rejection is kept below as a test.
 -/
 
 namespace Httpd
 
 open Millipede Millipede.Flow
 
-/-- The integrity policy of the server. -/
-def httpdPol : Policy Integ where
+/-- The labels of the server's externs: `read` returns a trusted count and untrusted bytes, and
+every extern is a trusted sink. -/
+def httpdExt : Policy Integ where
   ext s := match s with
     | "read" => ⟨.trusted, .trusted, .untrusted⟩
     | _ => ⟨.trusted, .trusted, .trusted⟩
-  endorse := []
+
+/-- The integrity policy of the server. -/
+mp policy httpdPol := httpdExt
+  endorse classify from .untrusted to .trusted
+    because "the decision answers the request at the front of the input: its request line and \
+      headers are read by `parseReqLine` and `parseHeaders`, which are proved against the \
+      specification's `reqLine` and `hdrs`, and an input they refuse gets a refusal; that the \
+      whole decision agrees with the specification is not proved"
+    by parseReqLine.spec, parseHeaders.spec
 
 mp flow apply under httpdPol (d : .trusted)
   {r : inb := .untrusted, out := .trusted, log := .trusted, closing := .trusted, count := .trusted}
 
-/-- error: the extern "write" receives data labelled Integ.untrusted at its sink, which is labelled Integ.trusted; the data comes from field `inb` of `r` -/
+/-- error: the extern "exit" is called under a test of data labelled Integ.untrusted, above its sink, which is labelled Integ.trusted; the data comes from field `inb` of `r` -/
 #guard_msgs in
-set_option maxHeartbeats 4000000 in
 mp flow stepR under httpdPol
   {r : inb := .untrusted, out := .trusted, log := .trusted, closing := .trusted, count := .trusted}
 
