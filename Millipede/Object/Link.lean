@@ -233,28 +233,6 @@ theorem resolveWith_eq (L : Layout) (objs : List Obj) (j : Nat) :
     Std.HashMap.getElem?_empty, Option.or_none]
   cases objs[j]? <;> simp
 
-/-- `decide l.Nodup` through a hash set of the names seen so far, given the set `s`. -/
-def nodupGo : List String → Std.HashSet String → Bool
-  | [], _ => true
-  | x :: xs, s => !s.contains x && nodupGo xs (s.insert x)
-
-theorem nodupGo_eq : ∀ (l : List String) (s : Std.HashSet String),
-    nodupGo l s = decide (l.Nodup ∧ ∀ x ∈ l, s.contains x = false)
-  | [], s => by simp [nodupGo]
-  | x :: xs, s => by
-    rw [nodupGo, nodupGo_eq xs]
-    cases hx : s.contains x <;> simp [Std.HashSet.contains_insert, List.nodup_cons] <;> grind
-
-/-- The names are pairwise distinct. -/
-def namesNodup (l : List String) : Bool := decide l.Nodup
-
-/-- `namesNodup` through a hash set, which is what the compiled code runs. -/
-def namesNodupFast (l : List String) : Bool := nodupGo l ∅
-
-@[csimp] theorem namesNodup_eq_fast : @namesNodup = @namesNodupFast := by
-  funext l
-  simp [namesNodup, namesNodupFast, nodupGo_eq]
-
 /-! ### Fast evaluation of `applyRelocs` and `relocsOk`
 
 The model patches a list once per relocation, which takes time quadratic in the code size because

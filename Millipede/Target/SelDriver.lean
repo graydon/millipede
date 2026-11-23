@@ -71,6 +71,32 @@ def select (P : Lin.Prog) : Except String (Asm.Prog A) := do
     pure { funs := fs, data := ds, main := P.main, bss := [(memSym, P.mem)] }
   else .error "select: no main function"
 
+/-- Two selectors that give the same blocks for the functions of `P` and agree on entry sequences
+and selectable functions select `P` alike, which lets compiled code select with a selector that
+reads tables built once for `P`. -/
+theorem select_congr {D D' : Selector A} {P : Lin.Prog}
+    (hi : ∀ i fn, P.funs[i]? = some fn → ∀ pc ins, D.instr P i pc fn ins = D'.instr P i pc fn ins)
+    (he : D.entry = D'.entry) (hf : D.fnOk = D'.fnOk) : select D P = select D' P := by
+  have hc : ∀ i fn, (∀ pc ins, D.instr P i pc fn ins = D'.instr P i pc fn ins) →
+      ∀ pc code, selCode D P i fn pc code = selCode D' P i fn pc code := by
+    intro i fn h pc code
+    induction code generalizing pc with
+    | nil => rfl
+    | cons ins rest ih => simp only [selCode, h, ih]
+  have hs : ∀ i fs, (∀ k fn, fs[k]? = some fn → ∀ pc ins,
+      D.instr P (i + k) pc fn ins = D'.instr P (i + k) pc fn ins) →
+      selFns D P i fs = selFns D' P i fs := by
+    intro i fs h
+    induction fs generalizing i with
+    | nil => rfl
+    | cons fn fs ih =>
+      have h0 := hc i fn (h 0 fn rfl)
+      have h1 := ih (i + 1) fun k fn' hk => by
+        rw [show i + 1 + k = i + (k + 1) by omega]; exact h (k + 1) fn' hk
+      simp only [selFns, selFn, he, hf, h0, h1]
+  simp only [select]
+  rw [hs 0 P.funs (fun k fn hk => by rw [Nat.zero_add]; exact hi k fn hk)]
+
 /-! ## The shape of selected code -/
 
 variable {D} {P : Lin.Prog}

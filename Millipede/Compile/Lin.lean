@@ -245,6 +245,31 @@ theorem step_fetch {κ : CostModel} {P : Prog} {ω : Oracle} {s : State} {fn : F
     step κ P ω s = exec κ ω fn i s := by
   simp [step, hw, hf, hi, hm]
 
+/-! ## Tables of functions
+
+A call names its callee by index, so a pass that needs the callee's frame or number of returned
+words at every call looks it up in the list of functions. Compiled passes instead put these
+numbers in an array once, `Prog.frames` and `Prog.retLens`, and read them with `natAt` in
+constant time, while proofs and the kernel see the list lookups, which `@[csimp]` lemmas prove
+equal. -/
+
+/-- Entry `g` of `a`, or 0 when it is missing. -/
+def natAt (a : Array Nat) (g : Nat) : Nat := a[g]?.getD 0
+
+/-- The frame sizes of the functions of `P`, in order. -/
+def Prog.frames (P : Prog) : Array Nat := (P.funs.map (·.frame)).toArray
+
+/-- The numbers of words the functions of `P` return, in order. -/
+def Prog.retLens (P : Prog) : Array Nat := (P.funs.map (·.ret.length)).toArray
+
+@[simp] theorem natAt_frames (P : Prog) (g : Nat) :
+    natAt P.frames g = ((P.funs[g]?).map Fn.frame).getD 0 := by
+  simp [natAt, Prog.frames]
+
+@[simp] theorem natAt_retLens (P : Prog) (g : Nat) :
+    natAt P.retLens g = ((P.funs[g]?).map fun f => f.ret.length).getD 0 := by
+  simp [natAt, Prog.retLens]
+
 /-! ## Stack depth -/
 
 /-- The bytes of stack of one activation of function `f` under `φ`, which is `0` for a missing
@@ -278,6 +303,35 @@ def needsFrom (φ : FrameModel) (acc : List Nat) : List Fn → List Nat
 /-- The stack need of each function, its frame plus the maximum of the callees' needs over its call
 instructions. In a `CallsDown` program the callees have smaller indices. -/
 def needs (φ : FrameModel) (fs : List Fn) : List Nat := needsFrom φ [] fs
+
+/-- `callMax` with the needs in an array. -/
+def callMaxArr (acc : Array Nat) : List Instr → Nat
+  | [] => 0
+  | .call g _ _ :: is => max (acc[g]?.getD 0) (callMaxArr acc is)
+  | _ :: is => callMaxArr acc is
+
+/-- `needsFrom` with the needs in an array, which grows by `push`, so each function costs time
+proportional to its code. -/
+def needsArr (φ : FrameModel) (acc : Array Nat) : List Fn → Array Nat
+  | [] => acc
+  | f :: fs => needsArr φ (acc.push (φ.frame f.frame + callMaxArr acc f.code)) fs
+
+theorem callMaxArr_eq (acc : Array Nat) : ∀ code, callMaxArr acc code = callMax acc.toList code
+  | [] => rfl
+  | i :: is => by
+    cases i <;> simp [callMaxArr, callMax, callMaxArr_eq acc is, List.getD_eq_getElem?_getD]
+
+theorem needsArr_eq (φ : FrameModel) :
+    ∀ (fs : List Fn) (acc : Array Nat), (needsArr φ acc fs).toList = needsFrom φ acc.toList fs
+  | [], _ => rfl
+  | f :: fs, acc => by
+    simp [needsArr, needsFrom, needsArr_eq φ fs, fnNeed, callMaxArr_eq]
+
+/-- `needs` through an array, which is what the compiled code runs. -/
+def needsFast (φ : FrameModel) (fs : List Fn) : List Nat := (needsArr φ #[] fs).toList
+
+@[csimp] theorem needs_eq_fast : @needs = @needsFast := by
+  funext φ fs; simp [needsFast, needs, needsArr_eq]
 
 /-- The static stack bound of a program is the need of `main`, the maximum over call paths of the
 sum of the frames, in bytes under `φ`. -/

@@ -116,8 +116,9 @@ def argsOk (M E : LocMap) (args args' : List Operand) : Bool :=
 def retLen (P : Prog) (g : Nat) : Nat := ((P.funs[g]?).map fun f => f.ret.length).getD 0
 
 /-- The local check of instruction `ins` against its target `ins'` at position `pc` of function
-`i`, whose returned operands are `ret` and in the target `ret'`. -/
-def instrOk (P : Prog) (maps : Array (Array LocMap)) (i pc : Nat) (ret ret' : List Operand) :
+`i`, whose returned operands are `ret` and in the target `ret'`, where function `g` of the source
+returns `rl g` words. -/
+def instrOk (rl : Nat → Nat) (maps : Array (Array LocMap)) (i pc : Nat) (ret ret' : List Operand) :
     Instr → Instr → Bool
   | .mov x a, .mov x' a' =>
     (opOk (mapOf maps i pc) a a' &&
@@ -142,7 +143,7 @@ def instrOk (P : Prog) (maps : Array (Array LocMap)) (i pc : Nat) (ret ret' : Li
       sub (mapOf maps i (pc + 1)) (mapOf maps i pc)
   | .call g args d, .call g' args' d' =>
     g == g' && argsOk (mapOf maps i pc) (mapOf maps g 0) args args' &&
-      resOk (mapOf maps i pc) (mapOf maps i (pc + 1)) d d' (retLen P g)
+      resOk (mapOf maps i pc) (mapOf maps i (pc + 1)) d d' (rl g)
   | .ret, .ret => opsOk (mapOf maps i pc) ret ret'
   | .ext sym nr x args, .ext sym' nr' x' args' =>
     sym == sym' && nr == nr' && extsOk (mapOf maps i pc) args args' &&
@@ -157,10 +158,10 @@ def all2 {α β : Type} (f : Nat → α → β → Bool) : Nat → List α → L
   | _, _, _ => false
 
 /-- The check of one function, which requires the same number of instructions and of returned
-words and every instruction checked. -/
-def fnOk (P : Prog) (maps : Array (Array LocMap)) (i : Nat) (fn fn' : Lin.Fn) : Bool :=
+words and every instruction checked, where function `g` of the source returns `rl g` words. -/
+def fnOk (rl : Nat → Nat) (maps : Array (Array LocMap)) (i : Nat) (fn fn' : Lin.Fn) : Bool :=
   fn.ret.length == fn'.ret.length &&
-    all2 (fun pc ins ins' => instrOk P maps i pc fn.ret fn'.ret ins ins') 0 fn.code fn'.code
+    all2 (fun pc ins ins' => instrOk rl maps i pc fn.ret fn'.ret ins ins') 0 fn.code fn'.code
 
 /-! ## Well-formedness, decided -/
 
@@ -168,8 +169,8 @@ def fnOk (P : Prog) (maps : Array (Array LocMap)) (i : Nat) (fn fn' : Lin.Fn) : 
 def opsBelow (ops : List Operand) (n : Nat) : Bool :=
   ops.all fun o => match o with | .slot x => decide (x < n) | .imm _ => true
 
-/-- `Lin.Instr.Wf`, decided. -/
-def instrWf (P : Prog) (i fr len : Nat) : Instr → Bool
+/-- `Lin.Instr.Wf`, decided, where `fa g` is function `g` of the program. -/
+def instrWf (fa : Nat → Option Lin.Fn) (i fr len : Nat) : Instr → Bool
   | .mov x a => decide (x < fr) && opsBelow [a] fr
   | .bin _ x a b => decide (x < fr) && opsBelow [a, b] fr
   | .load _ x a _ => decide (x < fr) && opsBelow [a] fr
@@ -178,7 +179,7 @@ def instrWf (P : Prog) (i fr len : Nat) : Instr → Bool
   | .jz c l => opsBelow [c] fr && decide (l < len)
   | .jcmp cs l => opsBelow (Lin.Cmp.ops cs) fr && decide (l < len)
   | .call g args d => decide (g < i) && opsBelow args fr &&
-      match P.funs[g]? with
+      match fa g with
       | some gf => decide (args.length ≤ gf.frame) && decide (d + gf.ret.length ≤ fr)
       | none => false
   | .ret => true
@@ -193,12 +194,38 @@ def instrWf (P : Prog) (i fr len : Nat) : Instr → Bool
 def wfCheck (P : Prog) : Bool :=
   decide (P.main < P.funs.length) &&
     all2 (fun i fn _ => opsBelow fn.ret fn.frame &&
-      fn.code.all (instrWf P i fn.frame fn.code.length)) 0 P.funs P.funs
+      fn.code.all (instrWf (P.funs[·]?) i fn.frame fn.code.length)) 0 P.funs P.funs
 
 /-- The checker, which requires the same entry function and data region, every function checked
 against its target, and the target well formed. -/
 def check (P P' : Prog) (maps : Array (Array LocMap)) : Bool :=
-  P'.main == P.main && P'.mem == P.mem && all2 (fnOk P maps) 0 P.funs P'.funs && wfCheck P'
+  P'.main == P.main && P'.mem == P.mem && all2 (fnOk (retLen P) maps) 0 P.funs P'.funs && wfCheck P'
+
+/-! ## Lookups in compiled code
+
+The checks look a callee up in the list of functions at every call. The compiled checker
+instead puts the functions in an array once, and `@[csimp]` lemmas prove it equal. -/
+
+theorem natAt_retLens_eq (P : Prog) : Lin.natAt P.retLens = retLen P := by
+  funext g; simp [retLen]
+
+/-- `wfCheck` with the functions in an array, which is what the compiled code runs. -/
+def wfCheckFast (P : Prog) : Bool :=
+  let fs := P.funs.toArray
+  decide (P.main < P.funs.length) &&
+    all2 (fun i fn _ => opsBelow fn.ret fn.frame &&
+      fn.code.all (instrWf (fs[·]?) i fn.frame fn.code.length)) 0 P.funs P.funs
+
+@[csimp] theorem wfCheck_eq_fast : @wfCheck = @wfCheckFast := by
+  funext P; simp only [wfCheck, wfCheckFast, List.getElem?_toArray]
+
+/-- `check` with the returned words in an array, which is what the compiled code runs. -/
+def checkFast (P P' : Prog) (maps : Array (Array LocMap)) : Bool :=
+  P'.main == P.main && P'.mem == P.mem && all2 (fnOk (Lin.natAt P.retLens) maps) 0 P.funs P'.funs &&
+    wfCheck P'
+
+@[csimp] theorem check_eq_fast : @check = @checkFast := by
+  funext P P' maps; simp only [check, checkFast, natAt_retLens_eq]
 
 /-- The frame check: every frame of `P'`, counted in the words of a selection with `k` preserved
 and `c` caller-saved register locations, is no larger than the frame of `P` it replaces. -/

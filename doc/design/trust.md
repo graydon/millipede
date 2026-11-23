@@ -129,8 +129,10 @@ following parts of the argument are trusted:
   than by the kernel alone;
 - Lean's compiler and runtime, because the bytes come from running `compile` as compiled code,
   while the theorem is about `compile` as a Lean function. The compiled code runs array and
-  hash-map versions of `hoist` and of the linker's symbol resolution, which `@[csimp]` lemmas
-  prove equal to the list definitions;
+  hash-map versions of `hoist`, of the backend's lookups of functions by index, of the allocation
+  checker, of the budget check and of the linker's symbol resolution, and it selects instructions
+  once for the selection, the budget check and the linker settings, all of which `@[csimp]`
+  lemmas prove equal to the list definitions;
 - the models of the two instruction sets, x64 and arm64, each restricted to the instructions
   Millipede emits;
 - the loader models, which say what state a Linux process starts in when it is given an ELF

@@ -85,6 +85,49 @@ def ticksAt (P : Lin.Prog) (s : Lin.State) : Nat :=
   | some fn => tickPrefix (fn.code.drop s.pc) s.pc
   | none => 0
 
+/-! `jumpSilent` computes the tick prefix after the jump, which takes time proportional to the rest
+of the code, at every jump. Compiled selection and counting instead compute the tick prefixes of
+every position of a function in one backward pass and read them from an array. -/
+
+/-- The tick prefixes of the code list `is` starting at position `p`, at each of its positions and
+at its end, so that entry `j` is `tickPrefix (is.drop j) (p + j)`. -/
+def tickPrefixes : List Lin.Instr → Nat → List Nat
+  | [], _ => [0]
+  | i :: is, p =>
+    let r := tickPrefixes is (p + 1)
+    (if silentHead i p (r.headD 0) then r.headD 0 + 1 else 0) :: r
+
+theorem tickPrefixes_get : ∀ (is : List Lin.Instr) (p j : Nat),
+    (tickPrefixes is p)[j]?.getD 0 = tickPrefix (is.drop j) (p + j)
+  | [], _, j => by cases j <;> simp [tickPrefixes, tickPrefix]
+  | i :: is, p, 0 => by
+    have := tickPrefixes_get is (p + 1) 0
+    cases h : tickPrefixes is (p + 1) with
+    | nil => simp [h] at this; simp [tickPrefixes, tickPrefix, h, ← this]
+    | cons t r => simp [h] at this; simp [tickPrefixes, tickPrefix, h, this]
+  | i :: is, p, j + 1 => by
+    simp only [tickPrefixes, List.getElem?_cons_succ, List.drop_succ_cons, tickPrefixes_get is (p + 1) j]
+    rw [show p + 1 + j = p + (j + 1) by omega]
+
+/-- The tick prefixes of every function of `P`, by function and position. -/
+def ticksOf (P : Lin.Prog) : Array (Array Nat) :=
+  (P.funs.map fun fn => (tickPrefixes fn.code 0).toArray).toArray
+
+/-- `jumpSilent` for a jump of function `i`, with the tick prefix read from the table `T`. -/
+def jumpSilentAt (T : Array (Array Nat)) (i p l : Nat) : Bool :=
+  decide (p < l ∧ l ≤ p + 1 + ((T[i]?).bind (·[p + 1]?)).getD 0)
+
+theorem jumpSilentAt_eq {P : Lin.Prog} {i : Nat} {fn : Lin.Fn} (h : P.funs[i]? = some fn)
+    (p l : Nat) : jumpSilentAt (ticksOf P) i p l = jumpSilent fn.code p l := by
+  have := tickPrefixes_get fn.code 0 (p + 1)
+  simp only [Nat.zero_add] at this
+  simp [jumpSilentAt, ticksOf, h, jumpSilent, ← this]
+
+/-- The target of a jump. -/
+def jumpLabel : Lin.Instr → Option Nat
+  | .jmp l | .jz _ l | .jcmp _ l => some l
+  | _ => none
+
 theorem pc_lt {fn : Lin.Fn} {pc : Nat} {ins : Lin.Instr} (h : fn.code[pc]? = some ins) :
     pc < fn.code.length := by
   rcases Nat.lt_or_ge pc fn.code.length with h' | h'
@@ -383,9 +426,9 @@ theorem select_stack (hS : S.Laws) {m₀ : MState A.isa.Regs} (hI : S.Init m₀)
 /-! ## Instructions per reactor step -/
 
 theorem codeOk_spec {C : Counts} {κ : CostModel} {P : Lin.Prog} {N : Cert} {i : Nat} {fn : Lin.Fn} :
-    ∀ (code : List Lin.Instr) (pc0 : Nat), codeOk C κ P N i fn pc0 code = true →
+    ∀ (code : List Lin.Instr) (pc0 : Nat), codeOk (C.ins P) (resLen P) κ N i fn pc0 code = true →
       ∀ k ins, code[k]? = some ins → ∀ v, N i (pc0 + k) = some v →
-        instrOk C κ P N i (pc0 + k) fn v ins = true
+        instrOk (C.ins P) (resLen P) κ N i (pc0 + k) fn v ins = true
   | [], _, _, k, ins, h, _, _ => by simp at h
   | ins' :: rest, pc0, h, k, ins, hk, v, hv => by
     simp only [codeOk, Bool.and_eq_true] at h
@@ -396,8 +439,8 @@ theorem codeOk_spec {C : Counts} {κ : CostModel} {P : Lin.Prog} {N : Cert} {i :
       grind
 
 theorem funsOk_spec {C : Counts} {κ : CostModel} {P : Lin.Prog} {N : Cert} :
-    ∀ (fs : List Lin.Fn) (i0 : Nat), funsOk C κ P N i0 fs = true →
-      ∀ k fn, fs[k]? = some fn → codeOk C κ P N (i0 + k) fn 0 fn.code = true
+    ∀ (fs : List Lin.Fn) (i0 : Nat), funsOk (C.ins P) (resLen P) κ N i0 fs = true →
+      ∀ k fn, fs[k]? = some fn → codeOk (C.ins P) (resLen P) κ N (i0 + k) fn 0 fn.code = true
   | [], _, _, k, fn, hk => by simp at hk
   | f :: fs, i0, h, k, fn, hk => by
     simp only [funsOk, Bool.and_eq_true] at h
@@ -411,7 +454,7 @@ theorem budgetOk_spec {C : Counts} {κ : CostModel} {P : Lin.Prog} {N : Cert}
     (h : budgetOk C κ P N = true) :
     (∃ v, N P.main 0 = some v ∧ (C.entry P : Int) + v ≤ 0) ∧
       ∀ i fn, P.funs[i]? = some fn → ∀ pc ins, fn.code[pc]? = some ins → ∀ v, N i pc = some v →
-        instrOk C κ P N i pc fn v ins = true := by
+        instrOk (C.ins P) (resLen P) κ N i pc fn v ins = true := by
   simp only [budgetOk, Bool.and_eq_true] at h
   refine ⟨?_, fun i fn hf pc ins hi v hv => ?_⟩
   · have h1 := h.1

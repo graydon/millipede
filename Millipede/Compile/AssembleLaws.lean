@@ -368,7 +368,7 @@ theorem assembleObj_names {ex : List String} {P : Prog A} {obj : Obj}
   simp only [pure, Except.pure] at h
   split at h
   · split at h
-    · cases h; assumption
+    · rename_i hn; cases h; simpa [Link.namesNodup] using hn
     · cases h
   · cases h
 

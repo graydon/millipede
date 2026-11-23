@@ -184,11 +184,11 @@ def Taken.fails' (F : List Fact) (cs : List Cmp) : Taken → Bool
   | .none => false
 
 /-- Whether a jump to `l` may go to `l'` instead, on a taken edge `k` with the facts `F`: `l'` is
-`l`, or the instruction of `code` at `l` is a jump sure to be taken, to a position from which `l'`
+`l`, or the instruction `code l` at `l` is a jump sure to be taken, to a position from which `l'`
 is so reached, at most `fuel` jumps deep. -/
-def reaches (code : List Instr) (F : List Fact) (k : Taken) : Nat → Nat → Nat → Bool
+def reaches (code : Nat → Option Instr) (F : List Fact) (k : Taken) : Nat → Nat → Nat → Bool
   | 0, l, l' => l == l'
-  | fuel + 1, l, l' => l == l' || match code[l]? with
+  | fuel + 1, l, l' => l == l' || match code l with
     | some (.jmp l₂) => reaches code F k fuel l₂ l'
     | some (.jz (.slot y) l₂) => k.zeroes F y && reaches code F k fuel l₂ l'
     | some (.jcmp cs l₂) => k.fails' F cs && reaches code F k fuel l₂ l'
@@ -197,11 +197,11 @@ def reaches (code : List Instr) (F : List Fact) (k : Taken) : Nat → Nat → Na
 /-- How many jumps deep a jump may be threaded. -/
 abbrev fuel : Nat := 8
 
-/-- Whether `ins'` is `ins` of the code list `code` rewritten with the facts `F`: the same
+/-- Whether `ins'` is `ins` of the code `code`, by position, rewritten with the facts `F`: the same
 instruction, a binary operation or store with operands replaced by known constants, a `jcmp` with
 comparisons so rewritten, or a `jz` on a slot with a known condition as a `jcmp` on that
 condition, where a jump may go to a position its target reaches by jumps sure to be taken. -/
-def instrRw (code : List Instr) (F : List Fact) (ins ins' : Instr) : Bool :=
+def instrRw (code : Nat → Option Instr) (F : List Fact) (ins ins' : Instr) : Bool :=
   ins == ins' || match ins, ins' with
     | .bin op x a b, .bin op' x' a' b' => op == op' && x == x' && opRw F a a' && opRw F b b'
     | .store w a off b, .store w' a' off' b' => w == w' && a == a' && off == off' && opRw F b b'
@@ -232,8 +232,20 @@ follow. -/
 def fnOk (FS : Array (Array (List Fact))) (i : Nat) (fn fn' : Lin.Fn) : Bool :=
   fn'.name == fn.name && fn'.frame == fn.frame && fn'.ret == fn.ret &&
     (factsOf FS i 0).isEmpty &&
-    all2 (fun pc ins ins' => instrRw fn.code (factsOf FS i pc) ins ins' && succOk FS i pc ins') 0
+    all2 (fun pc ins ins' => instrRw (fn.code[·]?) (factsOf FS i pc) ins ins' && succOk FS i pc ins') 0
       fn.code fn'.code
+
+/-- `fnOk` with the source code in an array, which is what the compiled code runs, since a jump is
+checked by looking up the instructions it may skip. -/
+def fnOkFast (FS : Array (Array (List Fact))) (i : Nat) (fn fn' : Lin.Fn) : Bool :=
+  let code := fn.code.toArray
+  fn'.name == fn.name && fn'.frame == fn.frame && fn'.ret == fn.ret &&
+    (factsOf FS i 0).isEmpty &&
+    all2 (fun pc ins ins' => instrRw (code[·]?) (factsOf FS i pc) ins ins' && succOk FS i pc ins') 0
+      fn.code fn'.code
+
+@[csimp] theorem fnOk_eq_fast : @fnOk = @fnOkFast := by
+  funext FS i fn fn'; simp only [fnOk, fnOkFast, List.getElem?_toArray]
 
 /-- The checker, which requires the same entry function and data region, every function checked
 against its rewrite, and the rewrite well formed. -/
@@ -267,26 +279,60 @@ def edges (F : List Fact) (pc : Nat) (ins : Instr) : List (Nat × List Fact) :=
   | .ret => []
   | ins => [(pc + 1, transfer F ins)]
 
+/-- The positions that the edges out of instruction `ins` at position `pc` reach, which the
+rewrite of an instruction does not change. -/
+def targets (pc : Nat) : Instr → List Nat
+  | .jmp l => [l]
+  | .jz _ l | .jcmp _ l => [l, pc + 1]
+  | .ret => []
+  | _ => [pc + 1]
+
+/-- The facts on arrival at position `q`, met over the edges into it from the positions `ps` in
+order, each with the facts `fin` before it, starting from `acc`. -/
+def arrive (code : Array Instr) (fin : Array (Option (List Fact))) (q : Nat) :
+    List Nat → Option (List Fact) → Option (List Fact)
+  | [], acc => acc
+  | p :: ps, acc =>
+    let acc := match fin[p]! with
+      | none => acc
+      | some F => (edges F p (rwInstr F code[p]!)).foldl (fun acc (t, G) =>
+          if t == q then some (match acc with
+            | none => G
+            | some H => H.filter (G.contains ·)) else acc) acc
+    arrive code fin q ps acc
+
 /-- The facts that hold on every path to each position of `code`, by iteration from the entry,
 where nothing is known: each round meets, at every position, the facts on arrival along each edge
 from a position reached in the round before. `none` stands for a position not reached. Each
-instruction is rewritten with the facts before it. -/
+instruction is rewritten with the facts before it.
+
+A round recomputes only the positions with an edge from a position that the round before changed,
+because the facts at every other position are those of the round before. -/
 def flow (code : Array Instr) : Array (List Fact) := Id.run do
   let n := code.size
   let start : Array (Option (List Fact)) := (Array.replicate (n + 1) none).set! 0 (some [])
+  -- The positions with an edge into each position, in increasing order.
+  let mut preds : Array (List Nat) := Array.replicate (n + 1) []
+  for idx in [0:n] do
+    let pc := n - 1 - idx
+    for q in (targets pc code[pc]!).eraseDups do
+      if q ≤ n then preds := preds.modify q (pc :: ·)
   let mut fin := start
-  for _ in [0:2 * n + 8] do
-    let mut nin := start
-    for h : pc in [0:n] do
-      match fin[pc]! with
-      | none => pure ()
-      | some F =>
-        for (q, G) in edges F pc (rwInstr F code[pc]) do
-          nin := nin.set! q (some (match nin[q]! with
-            | none => G
-            | some H => H.filter (G.contains ·)))
-    if nin == fin then break
-    fin := nin
+  let mut dirty : List Nat := List.range (n + 1)
+  -- The last round in which a position was put among the dirty ones.
+  let mut seen : Array Nat := Array.replicate (n + 1) 0
+  for round in [0:2 * n + 8] do
+    let upd := dirty.filterMap fun q =>
+      let v := arrive code fin q (preds[q]!) (start[q]!)
+      if v == fin[q]! then none else some (q, v)
+    if upd.isEmpty then break
+    fin := upd.foldl (fun a (q, v) => a.set! q v) fin
+    dirty := []
+    for (p, _) in upd do
+      for q in targets p (code[p]?.getD .ret) do
+        if q ≤ n && seen[q]! != round + 1 then
+          seen := seen.set! q (round + 1)
+          dirty := q :: dirty
   return (fin.extract 0 n).map (·.getD [])
 
 /-- The position a jump to `l` reaches on a taken edge `k`, with the facts `F`, by following the
@@ -633,7 +679,7 @@ theorem Taken.fails_spec {F : List Fact} {f : Frame} (hF : Holds F f) {k : Taken
 theorem reaches_hops {P : Prog} {F : List Fact} {k : Taken} {s : Lin.State} {fn : Lin.Fn}
     (hw : s.world.halted = false) (hf : P.funs[s.fn]? = some fn) (hF : Holds F s.frame)
     (hk : k.Means s.frame) :
-    ∀ (n l l' : Nat), reaches fn.code F k n l l' = true →
+    ∀ (n l l' : Nat), reaches (fn.code[·]?) F k n l l' = true →
       ∃ m, Hops P m { s with pc := l } { s with pc := l' }
   | 0, l, l', h => by simp only [reaches, beq_iff_eq] at h; subst h; exact ⟨0, .refl _⟩
   | n + 1, l, l', h => by
@@ -677,7 +723,7 @@ theorem fnOk_spec {i : Nat} {fn fn' : Lin.Fn} (h : fnOk FS i fn fn' = true) :
     fn'.frame = fn.frame ∧ fn'.ret = fn.ret ∧ factsOf FS i 0 = [] ∧
       fn'.code.length = fn.code.length ∧
       ∀ pc ins, fn.code[pc]? = some ins → ∃ ins', fn'.code[pc]? = some ins' ∧
-        instrRw fn.code (factsOf FS i pc) ins ins' = true ∧ succOk FS i pc ins' = true := by
+        instrRw (fn.code[·]?) (factsOf FS i pc) ins ins' = true ∧ succOk FS i pc ins' = true := by
   simp only [fnOk, Bool.and_eq_true, beq_iff_eq, List.isEmpty_iff] at h
   obtain ⟨⟨⟨⟨-, hfr⟩, hr⟩, he⟩, hc⟩ := h
   obtain ⟨hl, hk⟩ := all2_spec hc
@@ -730,7 +776,7 @@ theorem inv_same {s : Lin.State} {fn : Lin.Fn} (hf : P.funs[s.fn]? = some fn) (h
   refine inv_jump hf hI ?_
   cases ins' <;> simp_all [succOk, transfer, dest]
 
-theorem reaches_self (code : List Instr) (F : List Fact) (k : Taken) (l : Nat) :
+theorem reaches_self (code : Nat → Option Instr) (F : List Fact) (k : Taken) (l : Nat) :
     reaches code F k fuel l l = true := by simp [reaches]
 
 /-- From a state in which the facts hold, a step of `P` is matched by a step of `P'` to a state
@@ -792,7 +838,7 @@ theorem step_sync (hc : Checked P P' FS) {κ : CostModel} {ω : Oracle} {s s' : 
       (hrw.elim (fun e => e ▸ reaches_self _ _ _ _) id)
     exact ⟨m, _, Lin.step_fetch hh hf' hi' rfl, hm, inv_jump hf hI (by simpa [succOk] using hsucc)⟩
   case jz.jz c l c' l' =>
-    have hr : reaches fn.code (factsOf FS s.fn s.pc) (Taken.of (.jz c' l')) fuel l l' = true :=
+    have hr : reaches (fn.code[·]?) (factsOf FS s.fn s.pc) (Taken.of (.jz c' l')) fuel l l' = true :=
       hrw.elim (fun e => e.2 ▸ reaches_self _ _ _ _) (·.2)
     have hcc : c' = c := by rcases hrw with ⟨rfl, _⟩ | ⟨rfl, _⟩ <;> rfl
     subst hcc
@@ -829,7 +875,7 @@ theorem step_sync (hc : Checked P P' FS) {κ : CostModel} {ω : Oracle} {s s' : 
       simp only [Flat.eval_slot, hv, ite_true] at hst ⊢
       exact ⟨0, _, hst, .refl _, inv_jump hf hI hsucc.2⟩
   case jcmp.jcmp cs l cs' l' =>
-    have hr : reaches fn.code (factsOf FS s.fn s.pc) (.fails cs') fuel l l' = true :=
+    have hr : reaches (fn.code[·]?) (factsOf FS s.fn s.pc) (.fails cs') fuel l l' = true :=
       hrw.elim (fun e => e.2 ▸ reaches_self _ _ _ _) (·.2)
     have hall : cs'.all (Cmp.holds s.frame) = cs.all (Cmp.holds s.frame) :=
       hrw.elim (fun e => e.1 ▸ rfl) (fun h => cmpsRw_all hF h.1)
@@ -877,7 +923,7 @@ theorem step_sync (hc : Checked P P' FS) {κ : CostModel} {ω : Oracle} {s s' : 
       inv_same hf hI hsucc rfl (by simp) (by simp) (by simp)⟩
 
 /-- The rewrite keeps every call, so the callees' stack needs combine alike. -/
-theorem callMax_rw (acc : List Nat) {F : Nat → List Fact} {code : List Instr}
+theorem callMax_rw (acc : List Nat) {F : Nat → List Fact} {code : Nat → Option Instr}
     {g : Nat → Instr → Bool} :
     ∀ {k : Nat} {c c' : List Instr},
       all2 (fun pc ins ins' => instrRw code (F pc) ins ins' && g pc ins') k c c' = true →

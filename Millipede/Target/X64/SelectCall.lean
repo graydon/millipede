@@ -772,7 +772,7 @@ theorem sim_call (hk : KC k c) (hsel : select k c P mb = .ok A) (hwf : P.Wf)
   obtain ⟨b, hC⟩ := ctx_of asmLaws (select_ok hsel) hwf hM hi
   obtain ⟨hg, hargs, gf, hgf, hal, hdr⟩ := hC.wf
   obtain ⟨dd, hsi, _⟩ := hC.instr
-  simp only [selector, selInstr, hgf, ite_eq_left hal] at hsi
+  simp only [selector, selInstr, callBlock, hgf, ite_eq_left hal] at hsi
   split at hsi
   rotate_left
   · cases hsi
@@ -1316,7 +1316,7 @@ theorem sim_ret (hk : KC k c) (hsel : select k c P mb = .ok A) (hwf : P.Wf) {ω 
     hfc haddr hcall
   obtain ⟨_, -, gf, hgf, hal, hdst⟩ := (hwf.2 act.fn fa hfa).2 _ (List.mem_of_getElem? hcall)
   rw [hM.hfn] at hgf; cases hgf
-  simp only [selector, selInstr, hM.hfn, ite_eq_left hal] at hsic
+  simp only [selector, selInstr, callBlock, hM.hfn, ite_eq_left hal] at hsic
   split at hsic
   rotate_left
   · cases hsic

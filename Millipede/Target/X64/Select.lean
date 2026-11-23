@@ -674,6 +674,18 @@ def retW (k c d n : Nat) : Option (List Instr) :=
 writes, and which carry returned words 4, 3 and 2. -/
 def fixRegs : List Reg := [.rdi, .rsi, .rdx]
 
+/-- The block of a call to function `g`, whose code is `gf?`, with the argument words `args`, the
+results going to the locations from `d` on, and the save set `keep`. -/
+def callBlock (k c : Nat) (lvo : Option RegAlloc.LiveSets) (g : Nat) (args : List Operand) (d : Nat)
+    (keep : Nat → Bool) : Option Lin.Fn → Except String (List SI × List (String × List UInt8))
+  | none => .error "select: call to a missing function"
+  | some gf =>
+    if args.length ≤ gf.frame then
+      match (cSeq k c gf.frame args (RegAlloc.Live.liveIn lvo g 0)).isSome, retW k c d gf.ret.length with
+      | true, some rw => .ok (callIs k c g gf.frame args keep (RegAlloc.Live.liveIn lvo g 0) ++ ops rw, [])
+      | _, _ => .error "select: no sequence for a parallel move of the arguments or results"
+    else .error "select: more arguments than the callee's frame"
+
 /-- The block of one Lin instruction at position `pc` of function number `i`, whose code is
 `fn`, with `k` preserved and `c` caller-saved register locations, together with the data
 items it needs. -/
@@ -699,17 +711,7 @@ def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : 
     match cs, jcmpIs k c l cs with
     | _ :: _, some b => .ok (b, [])
     | _, _ => .error "select: a branch on no comparison or on an operation that is not one"
-  | .call g args d =>
-    match P.funs[g]? with
-    | none => .error "select: call to a missing function"
-    | some gf =>
-      if args.length ≤ gf.frame then
-        match (cSeq k c gf.frame args (RegAlloc.Live.liveIn lvo g 0)).isSome, retW k c d gf.ret.length with
-        | true, some rw =>
-          .ok (callIs k c g gf.frame args (RegAlloc.Live.callKeep lvo P i pc g d args)
-            (RegAlloc.Live.liveIn lvo g 0) ++ ops rw, [])
-        | _, _ => .error "select: no sequence for a parallel move of the arguments or results"
-      else .error "select: more arguments than the callee's frame"
+  | .call g args d => callBlock k c lvo g args d (RegAlloc.Live.callKeep lvo P i pc g d args) P.funs[g]?
   | .ret =>
     match retLd k c fn.ret with
     | none => .error "select: no sequence for the parallel move of the returned words"
@@ -785,6 +787,54 @@ def select (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) : Except String (As
     Sel.select (selector k c mb (RegAlloc.Live.of P)) P
   else .error "select: a caller-saved location is live across a call"
 
+/-! ## Selection in compiled code
+
+`selInstr` looks a callee up in the list of functions at every call and computes the tick prefix
+after every jump. The compiled selector instead reads the callee, its frame, its returned words
+and the tick prefixes from arrays built once per program, and a `@[csimp]` lemma proves the
+selection equal. -/
+
+/-- `selInstr` with the callee of a call and its save set taken from the arrays `fs` of the
+functions, `frs` of their frames and `rls` of their returned words, and whether a jump is silent
+from the tick prefixes `T`. -/
+def selInstrArr (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets)
+    (T : Array (Array Nat)) (fs : Array Lin.Fn) (frs rls : Array Nat) (P : Lin.Prog) (i pc : Nat)
+    (fn : Lin.Fn) : Lin.Instr → Except String (List SI × List (String × List UInt8))
+  | .call g args d => callBlock k c lvo g args d
+      (RegAlloc.Live.keepCall lvo i pc (Lin.natAt frs i) d (Lin.natAt rls g) args) fs[g]?
+  | ins => match Sel.jumpLabel ins with
+    | some l =>
+      if mb.jumps && Sel.jumpSilentAt T i pc l then .ok ([], [])
+      else selInstr k c { mb with jumps := false } lvo P i pc fn ins
+    | none => selInstr k c mb lvo P i pc fn ins
+
+theorem selInstrArr_eq (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) {P : Lin.Prog}
+    {i : Nat} {fn : Lin.Fn} (hfn : P.funs[i]? = some fn) (pc : Nat) (ins : Lin.Instr) :
+    selInstrArr k c mb lvo (Sel.ticksOf P) P.funs.toArray P.frames P.retLens P i pc fn ins =
+      selInstr k c mb lvo P i pc fn ins := by
+  cases ins <;> simp [selInstrArr, selInstr, Sel.jumpLabel, Sel.jumpSilentAt_eq hfn,
+    RegAlloc.Live.callKeep, Sel.calleeFrame, RegAlloc.retLen]
+
+/-- `select` with the selector of `selInstrArr` on arrays built once, which is what the compiled
+code runs. -/
+def selectFast (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) : Except String (Asm.Prog arch) :=
+  if mb.memBase ∧ maxK ≤ k then .error "select: r15 holds the data region's address"
+  else
+    let lvo := RegAlloc.Live.of P
+    if c = 0 ∨ RegAlloc.Live.clobOk (cls k c).across lvo P = true then
+      let T := Sel.ticksOf P
+      let fs := P.funs.toArray
+      let frs := P.frames
+      let rls := P.retLens
+      Sel.select { selector k c mb lvo with instr := fun P => selInstrArr k c mb lvo T fs frs rls P } P
+    else .error "select: a caller-saved location is live across a call"
+
+@[csimp] theorem select_eq_fast : @select = @selectFast := by
+  funext k c P mb
+  simp only [select, selectFast]
+  congr 2
+  exact Sel.select_congr (fun i fn hfn pc ins => (selInstrArr_eq k c mb _ hfn pc ins).symm) rfl rfl
+
 /-- The number of preserved register locations `compile` uses on x64 by default, the one that
 executes the fewest instructions in measurement. -/
 def kDefault : Nat := 6
@@ -809,6 +859,23 @@ def kcUsed (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) : Nat × Nat :=
 /-- The x64 selection that `compile` runs, which is `select` at `kcUsed k c P`. -/
 def selectFb (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) : Except String (Asm.Prog arch) :=
   select (kcUsed k c P mb).1 (kcUsed k c P mb).2 P mb
+
+/-- `selectFb` together with `kcUsed`, with each selection run once. -/
+def selKc (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) : Except String (Asm.Prog arch) × (Nat × Nat) :=
+  match select k c P mb with
+  | .ok A => (.ok A, (k, c))
+  | .error _ => match select k 0 P mb with
+    | .ok A => (.ok A, (k, 0))
+    | .error _ => (select 0 0 P mb, (0, 0))
+
+theorem selKc_eq (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags) :
+    selKc k c P mb = (selectFb k c P mb, kcUsed k c P mb) := by
+  unfold selKc selectFb kcUsed
+  split
+  · rename_i A h; simp [h]
+  · split
+    · rename_i A h; simp [h]
+    · rfl
 
 theorem kcUsed_le (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags) :
     (kcUsed k c P mb).1 ≤ k ∧ (kcUsed k c P mb).2 ≤ c := by

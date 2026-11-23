@@ -54,9 +54,7 @@ Surface and tooling:
   `mp format steps` count steps under `CostModel.ones` and hold only when each byte string and
   repetition has as many cells as its bound.
 - `lower` lowers a callee's body at every call site, so its time grows with the call tree and not
-  with the number of functions; `hoist` then shares the copies. `compile` also looks a callee up
-  in a list at every call, so its time grows faster than the number of functions above a few
-  thousand.
+  with the number of functions; `hoist` then shares the copies.
 - Information-flow labels follow the fields of one structure type in each check. A parameter of a
   second structure with labelled fields gets the join of their labels, and a labelled structure
   inside another is not read. There is no label polymorphism, a generic definition cannot have

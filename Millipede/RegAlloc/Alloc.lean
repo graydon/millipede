@@ -88,8 +88,8 @@ def sortBy {α : Type} (le : α → α → Bool) : Nat → List α → List α
 def toSet (l : List Nat) : List Nat := l.foldl (fun acc x => uni [x] acc) []
 
 /-- The uses, definitions and successors of the instruction at `pc`, where `entry g` gives the
-slots live at the entry of function `g`. -/
-def info (P : Prog) (fn : Lin.Fn) (entry : Nat → List Nat) (pc : Nat) :
+slots live at the entry of function `g` and `rl g` the number of words it returns. -/
+def info (rl : Nat → Nat) (fn : Lin.Fn) (entry : Nat → List Nat) (pc : Nat) :
     Instr → List Nat × List Nat × List Nat
   | .mov x a => if a == .slot x then ([], [], [pc + 1]) else (opSlots a, [x], [pc + 1])
   | .bin _ x a b => (opSlots a ++ opSlots b, [x], [pc + 1])
@@ -99,7 +99,7 @@ def info (P : Prog) (fn : Lin.Fn) (entry : Nat → List Nat) (pc : Nat) :
   | .jz c l => (opSlots c, [], [pc + 1, l])
   | .jcmp cs l => ((Lin.Cmp.ops cs).flatMap opSlots, [], [pc + 1, l])
   | .call g args d => ((entry g).flatMap (fun y => opSlots (args.getD y (.imm 0))),
-      (List.range (retLen P g)).map (d + ·), [pc + 1])
+      (List.range (rl g)).map (d + ·), [pc + 1])
   | .ret => (fn.ret.flatMap opSlots, [], [])
   | .ext _ _ x args => (args.flatMap extSlots, [x], [pc + 1])
   | .tick _ => ([], [], [pc + 1])
@@ -131,9 +131,23 @@ def find (par : Array Nat) (x : Nat) : Nat := Id.run do
     y := p
   return y
 
+/-- Points every node on the path from `x` to its root `r` at `r`, which keeps every node's root. -/
+def compress (par : Array Nat) (x r : Nat) : Array Nat := Id.run do
+  let mut par := par
+  let mut y := x
+  for _ in [0:par.size] do
+    let p := par.getD y y
+    if p == y then break
+    par := par.set! y r
+    y := p
+  return par
+
+/-- Joins the sets of `a` and `b`, with the root of `b`'s set as the root, and shortens the paths
+from `a` and `b`. -/
 def link (par : Array Nat) (a b : Nat) : Array Nat :=
   let ra := find par a
   let rb := find par b
+  let par := compress (compress par a ra) b rb
   if ra == rb then par else par.set! ra rb
 
 def lookup (M : List (Nat × Nat)) (y : Nat) : Option Nat := (M.find? (·.1 == y)).map (·.2)
@@ -163,8 +177,8 @@ structure FnRes where
   fallback : Bool
 
 /-- Rewrite function `fn` given its maps and the location `defLoc pc x` of each definition, where
-`entryMaps g` is the entry map of function `g`. -/
-def rewrite (P : Prog) (fn : Lin.Fn) (frame : Nat) (maps : Array LocMap)
+`entryMaps g` is the entry map of function `g` and `rl g` the number of words it returns. -/
+def rewrite (rl : Nat → Nat) (fn : Lin.Fn) (frame : Nat) (maps : Array LocMap)
     (defLoc : Nat → Nat → Nat) (entryMaps : Nat → LocMap) (retPc : Nat) : Lin.Fn :=
   let M := fun pc => maps.getD pc []
   let code := (fn.code.zipIdx).map fun (i, pc) => match i with
@@ -183,7 +197,7 @@ def rewrite (P : Prog) (fn : Lin.Fn) (frame : Nat) (maps : Array LocMap)
         match E.find? (·.2 == l) with
         | some (y, _) => ren (M pc) (args.getD y (.imm 0))
         | none => .imm 0
-      .call g args' (if retLen P g = 0 then 0 else defLoc pc d)
+      .call g args' (if rl g = 0 then 0 else defLoc pc d)
     | .ext sym nr x args => .ext sym nr (defLoc pc x) (args.map (renExt (M pc)))
     | i => i
   { fn with frame := frame, code := code, ret := fn.ret.map (ren (M retPc)) }
@@ -219,8 +233,8 @@ def Classes.across (cl : Classes) (ins : Instr) (x : Nat) : Bool :=
   decide (cl.k ≤ x) && decide (x < cl.k + cl.c) && (cl.kill ins).1.contains (x - cl.k)
 
 /-- Allocate one function with the register classes `cl`, and with no caller-saved register when
-`noC`. -/
-def allocFn (P : Prog) (cl : Classes) (noC : Bool) (fn : Lin.Fn) (entryLive : Nat → List Nat)
+`noC`, where function `g` returns `rl g` words. -/
+def allocFn (rl : Nat → Nat) (cl : Classes) (noC : Bool) (fn : Lin.Fn) (entryLive : Nat → List Nat)
     (entryMaps : Nat → LocMap) : FnRes := Id.run do
   let k := cl.k
   let K := cl.k + cl.c
@@ -228,7 +242,7 @@ def allocFn (P : Prog) (cl : Classes) (noC : Bool) (fn : Lin.Fn) (entryLive : Na
   -- Dead definitions become moves of slot 0 to itself, until none is left.
   let nop : Instr := .mov 0 (.slot 0)
   let mut code := fn.code.toArray
-  let mut infos := (Array.range n).map fun pc => info P fn entryLive pc code[pc]!
+  let mut infos := (Array.range n).map fun pc => info rl fn entryLive pc code[pc]!
   let mut live := liveness infos
   for _ in [0:n + 1] do
     let mut changed := false
@@ -239,7 +253,7 @@ def allocFn (P : Prog) (cl : Classes) (noC : Bool) (fn : Lin.Fn) (entryLive : Na
         | _ => false
       if dead then
         code := code.set! pc nop
-        infos := infos.set! pc (info P fn entryLive pc nop)
+        infos := infos.set! pc (info rl fn entryLive pc nop)
         changed := true
     if !changed then break
     live := liveness infos
@@ -248,7 +262,7 @@ def allocFn (P : Prog) (cl : Classes) (noC : Bool) (fn : Lin.Fn) (entryLive : Na
   let idMaps := live.map fun l => l.map fun y => (y, y)
   let retPcs := (List.range n).filter fun pc => match code[pc]! with | .ret => true | _ => false
   let identity : FnRes :=
-    ⟨rewrite P fn fn.frame idMaps (fun _ x => x) entryMaps (retPcs.headD 0), idMaps, 0, 0, true⟩
+    ⟨rewrite rl fn fn.frame idMaps (fun _ x => x) entryMaps (retPcs.headD 0), idMaps, 0, 0, true⟩
   -- Number the nodes, live points first and then definitions.
   let mut nodeOf : Array (List (Nat × Nat)) := Array.replicate n []
   let mut defOf : Array (List (Nat × Nat)) := Array.replicate n []
@@ -285,9 +299,13 @@ def allocFn (P : Prog) (cl : Classes) (noC : Bool) (fn : Lin.Fn) (entryLive : Na
           | some a, some b => par := link par a b
           | _, _ => pure ()
   | [] => pure ()
-  let roots : Array Nat := (Array.range cnt).map (find par)
+  let mut roots : Array Nat := Array.range cnt
+  for x in [0:cnt] do
+    let r := find par x
+    par := compress par x r
+    roots := roots.set! x r
   let root := fun x => roots.getD x x
-  -- Interference and weights.
+  -- Interference and weights. A web's list of neighbours may name a neighbour more than once.
   let mut adj : Array (List Nat) := Array.replicate cnt []
   let mut weight : Array Nat := Array.replicate cnt 0
   let mut noReg : Array Bool := Array.replicate cnt false
@@ -317,29 +335,52 @@ def allocFn (P : Prog) (cl : Classes) (noC : Bool) (fn : Lin.Fn) (entryLive : Na
     match code[pc]! with
     | .jmp l | .jz _ l | .jcmp _ l => isTarget := isTarget.set! l true
     | _ => pure ()
-  let mut valOf : Array Nat := Array.range fn.frame
-  let mut fresh := fn.frame
-  let mut valBefore : Array (Array Nat) := Array.replicate n #[]
+  -- The values are numbered as they are made. A reset gives slot `x` the value `base + x`, read
+  -- for every slot not written since, so a reset takes constant time; the values of the slots a
+  -- move's coalescing asks about are kept at the move.
+  let F := fn.frame
+  let mut stamp : Array Nat := Array.replicate F 0
+  let mut stored : Array Nat := Array.replicate F 0
+  let mut epoch := 1
+  let mut base := 0
+  let mut fresh := F
+  let mut valsAt : Array (List (Nat × Nat)) := Array.replicate n []
   for pc in [0:n] do
     if isTarget[pc]! then
-      valOf := (Array.range fn.frame).map (· + fresh)
-      fresh := fresh + fn.frame
-    valBefore := valBefore.set! pc valOf
+      epoch := epoch + 1
+      base := fresh
+      fresh := fresh + F
+    let val := fun (st sto : Array Nat) (ep b x : Nat) => if st[x]! == ep then sto[x]! else b + x
     match code[pc]! with
-    | .mov x (.slot y) => valOf := valOf.set! x (valOf.getD y fresh); fresh := fresh + 1
+    | .mov _ (.slot a) =>
+      let ys := a :: (infos[pc]!).2.2.flatMap fun s => live.getD s []
+      valsAt := valsAt.set! pc (ys.filterMap fun y =>
+        if y < F then some (y, val stamp stored epoch base y) else none)
+    | _ => pure ()
+    match code[pc]! with
+    | .mov x (.slot y) =>
+      let v := if y < F then val stamp stored epoch base y else fresh
+      if x < F then
+        stamp := stamp.set! x epoch
+        stored := stored.set! x v
+      fresh := fresh + 1
     | .call .. =>
-      valOf := (Array.range fn.frame).map (· + fresh)
-      fresh := fresh + fn.frame
+      epoch := epoch + 1
+      base := fresh
+      fresh := fresh + F
     | _ =>
       for x in (infos[pc]!).2.1 do
-        valOf := valOf.set! x fresh
+        if x < F then
+          stamp := stamp.set! x epoch
+          stored := stored.set! x fresh
         fresh := fresh + 1
-  -- Whether slot `z` holds the value of operand slot `y` before position `pc`.
+  -- Whether slot `z` holds the value of operand slot `y` before position `pc`, asked only at a move
+  -- of `y` and for slots live after it.
   let same := fun (pc y z : Nat) =>
-    let v := valBefore.getD pc #[]
-    y == z || (cl.copies && v.size > max y z && v[y]! == v[z]!)
+    let vs := valsAt.getD pc []
+    y == z || (cl.copies && F > max y z && (vs.lookup y).isSome && vs.lookup y == vs.lookup z)
   for pc in [0:n] do
-    let w := 8 ^ (min (depth[pc]!) 3)
+    let w := match depth[pc]! with | 0 => 1 | 1 => 8 | 2 => 64 | _ => 512
     let (us, ds, ss) := infos[pc]!
     let here := (nodeOf.getD pc []).map fun p => root p.2
     let (cross, inn) := cl.kill code[pc]!
@@ -347,7 +388,7 @@ def allocFn (P : Prog) (cl : Classes) (noC : Bool) (fn : Lin.Fn) (entryLive : Na
       if !inn.isEmpty then forbid := forbid.set! a (inn ++ forbid[a]!)
       if pc == 0 || !cl.copies then
         for b in here do
-          if a != b then adj := adj.modify a (uni [b] ·)
+          if a != b then adj := adj.modify a (b :: ·)
     if !cross.isEmpty then
       for s in ss do
         for y in live.getD s [] do
@@ -389,8 +430,8 @@ def allocFn (P : Prog) (cl : Classes) (noC : Bool) (fn : Lin.Fn) (entryLive : Na
               if let some b := node s y then
                 let rb := root b
                 if rb != r then
-                  adj := adj.modify r (uni [rb] ·)
-                  adj := adj.modify rb (uni [r] ·)
+                  adj := adj.modify r (rb :: ·)
+                  adj := adj.modify rb (r :: ·)
         if let some (_, a) := coal then
           if let some b := node pc a then
             pref := pref.set! r (root b :: pref[r]!)
@@ -400,7 +441,7 @@ def allocFn (P : Prog) (cl : Classes) (noC : Bool) (fn : Lin.Fn) (entryLive : Na
   for pc in [0:n] do
     match code[pc]! with
     | .call g _ d =>
-      let m := retLen P g
+      let m := rl g
       if m ≥ 2 then
         groups := ((List.range m).filterMap fun j => (dnode pc (d + j)).map root) :: groups
     | _ => pure ()
@@ -457,16 +498,17 @@ def allocFn (P : Prog) (cl : Classes) (noC : Bool) (fn : Lin.Fn) (entryLive : Na
   let used := (List.range cnt).foldl (fun m x => max m (colOf x + 1)) (if selfMove then 1 else 0)
   -- A call writes its results at `d', …` even when they are dead, so the frame covers them.
   let frame := (List.range n).foldl (fun m pc => match code[pc]! with
-    | .call g _ d => if retLen P g = 0 then m else max m (defLoc pc d + retLen P g)
+    | .call g _ d => if rl g = 0 then m else max m (defLoc pc d + rl g)
     | _ => m) used
   if Sel.frameW k cl.c frame > fn.frame then return identity
-  let fn' := rewrite P fn frame maps defLoc entryMaps (retPcs.headD 0)
+  let fn' := rewrite rl fn frame maps defLoc entryMaps (retPcs.headD 0)
   let rs := rootList.map colOf
   return ⟨fn', maps, (rs.filter (· < K)).length, (rs.filter (· ≥ K)).length, false⟩
 
 /-- Allocate a program with the register classes `cl` in every function. The result is the target
 program, the maps for the checker and the statistics of each function. -/
 def allocate (cl : Classes) (P : Prog) : Prog × Array (Array LocMap) × List FnRes := Id.run do
+  let rl := Lin.natAt P.retLens
   let mut res : Array FnRes := #[]
   for fn in P.funs do
     let entryLive := fun g => ((res[g]?).map fun r => (r.maps.getD 0 []).map (·.1)).getD []
@@ -474,14 +516,14 @@ def allocate (cl : Classes) (P : Prog) : Prog × Array (Array LocMap) × List Fn
     -- The hints put values in caller-saved registers, which can lengthen a frame that would
     -- otherwise hold only preserved locations by the save words of all of them: keep the
     -- allocation without hints when its frame is shorter.
-    let rh := allocFn P cl false fn entryLive entryMaps
-    let rn := allocFn P { cl with resReg := fun _ => none, argReg := fun _ => none } false fn
+    let rh := allocFn rl cl false fn entryLive entryMaps
+    let rn := allocFn rl { cl with resReg := fun _ => none, argReg := fun _ => none } false fn
       entryLive entryMaps
     let r := if cl.c != 0 && Sel.frameW cl.k cl.c rn.fn.frame < Sel.frameW cl.k cl.c rh.fn.frame
       then rn else rh
     -- A function that keeps its slots would have some of them in caller-saved registers, which
     -- the selector refuses when they are live across a call: try it without those first.
-    res := res.push (if r.fallback && cl.c != 0 then allocFn P cl true fn entryLive entryMaps else r)
+    res := res.push (if r.fallback && cl.c != 0 then allocFn rl cl true fn entryLive entryMaps else r)
   let P' : Prog := { P with funs := res.toList.map (·.fn) }
   return (P', res.map (·.maps), res.toList)
 

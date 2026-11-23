@@ -1,4 +1,5 @@
 import Millipede.Target.Machine
+import Std.Data.HashSet
 
 /-!
 # Relocatable objects
@@ -242,5 +243,37 @@ theorem applyRelocs_length (σ : String → Option UInt64) (base : UInt64) (sec 
         · cases h
         · rw [applyRelocs_length σ base sec rs _ X h, patchBytes_length]
     · exact applyRelocs_length σ base sec rs bs X h
+
+/-! ### Distinct names
+
+The assembler and the linker require the names of symbols to be distinct. `namesNodup` decides it
+as the kernel evaluates it, and a `@[csimp]` lemma makes compiled code run it through a hash set,
+in time linear in the number of names. -/
+
+namespace Link
+
+/-- `decide l.Nodup` through a hash set of the names seen so far, given the set `s`. -/
+def nodupGo : List String → Std.HashSet String → Bool
+  | [], _ => true
+  | x :: xs, s => !s.contains x && nodupGo xs (s.insert x)
+
+theorem nodupGo_eq : ∀ (l : List String) (s : Std.HashSet String),
+    nodupGo l s = decide (l.Nodup ∧ ∀ x ∈ l, s.contains x = false)
+  | [], s => by simp [nodupGo]
+  | x :: xs, s => by
+    rw [nodupGo, nodupGo_eq xs]
+    cases hx : s.contains x <;> simp [Std.HashSet.contains_insert, List.nodup_cons] <;> grind
+
+/-- The names are pairwise distinct. -/
+def namesNodup (l : List String) : Bool := decide l.Nodup
+
+/-- `namesNodup` through a hash set, which is what the compiled code runs. -/
+def namesNodupFast (l : List String) : Bool := nodupGo l ∅
+
+@[csimp] theorem namesNodup_eq_fast : @namesNodup = @namesNodupFast := by
+  funext l
+  simp [namesNodup, namesNodupFast, nodupGo_eq]
+
+end Link
 
 end Millipede

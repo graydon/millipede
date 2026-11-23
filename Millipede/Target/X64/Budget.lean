@@ -55,4 +55,46 @@ def budgetOk (k c : Nat) (κ : CostModel) (P : Lin.Prog) (mb : Sel.Flags := {}) 
   let C := counts (kcUsed k c P mb).1 (kcUsed k c P mb).2 mb (RegAlloc.Live.of P)
   Sel.budgetOk C κ P (Sel.potential C κ P).get
 
+/-- `instrs` with the frames and returned words of a call's callee and caller taken from the
+arrays `frs` and `rls`, and whether a jump is silent from the tick prefixes `T`. -/
+def instrsArr (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (T : Array (Array Nat))
+    (frs rls : Array Nat) (P : Lin.Prog) (i pc : Nat) (fn : Lin.Fn) : Lin.Instr → Nat
+  | .call g args d =>
+    (callOps k c (Lin.natAt frs g) args
+      (RegAlloc.Live.keepCall lvo i pc (Lin.natAt frs i) d (Lin.natAt rls g) args)
+      (RegAlloc.Live.liveIn lvo g 0)).length + 2 + (entryBase mb).length
+  | ins => match Sel.jumpLabel ins with
+    | some l =>
+      if mb.jumps && Sel.jumpSilentAt T i pc l then 0 else instrs k c { mb with jumps := false } lvo P i pc fn ins
+    | none => instrs k c mb lvo P i pc fn ins
+
+theorem instrsArr_agree (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : Lin.Prog) :
+    Sel.InsAgree (instrsArr k c mb lvo (Sel.ticksOf P) P.frames P.retLens P) (instrs k c mb lvo P) 0
+      P.funs := by
+  intro i fn hfn pc ins
+  rw [Nat.zero_add]
+  cases ins <;> simp [instrsArr, instrs, Sel.jumpLabel, Sel.jumpSilentAt_eq hfn,
+    RegAlloc.Live.callKeep, Sel.calleeFrame, RegAlloc.retLen]
+
+/-- The budget check at the register locations `kc`, with the counts of `instrsArr` on arrays built
+once. -/
+def budgetAt (kc : Nat × Nat) (κ : CostModel) (P : Lin.Prog) (mb : Sel.Flags := {}) : Bool :=
+  let ins := instrsArr kc.1 kc.2 mb (RegAlloc.Live.of P) (Sel.ticksOf P) P.frames P.retLens P
+  let rl := Lin.natAt P.retLens
+  let N := (Sel.potentialOf ins rl κ P.funs).get
+  (match N P.main 0 with
+   | some v => decide (((1 + (entryBase mb).length : Nat) : Int) + v ≤ 0)
+   | none => false) && Sel.funsOk ins rl κ N 0 P.funs
+
+/-- `budgetOk` through `budgetAt`, which is what the compiled code runs. -/
+def budgetOkFast (k c : Nat) (κ : CostModel) (P : Lin.Prog) (mb : Sel.Flags := {}) : Bool :=
+  budgetAt (kcUsed k c P mb) κ P mb
+
+@[csimp] theorem budgetOk_eq_fast : @budgetOk = @budgetOkFast := by
+  funext k c κ P mb
+  have h := instrsArr_agree (kcUsed k c P mb).1 (kcUsed k c P mb).2 mb (RegAlloc.Live.of P) P
+  simp only [budgetOk, budgetOkFast, budgetAt, Sel.budgetOk, Sel.potential, counts,
+    Sel.natAt_retLens_eq, Sel.potentialOf_congr h, Sel.funsOk_congr h]
+  rfl
+
 end Millipede.X64

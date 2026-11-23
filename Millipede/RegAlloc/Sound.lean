@@ -248,7 +248,7 @@ structure Checked (P P' : Prog) (maps : Array (Array LocMap)) : Prop where
   main : P'.main = P.main
   mem : P'.mem = P.mem
   len : P'.funs.length = P.funs.length
-  fn : ∀ i fn, P.funs[i]? = some fn → ∃ fn', P'.funs[i]? = some fn' ∧ fnOk P maps i fn fn' = true
+  fn : ∀ i fn, P.funs[i]? = some fn → ∃ fn', P'.funs[i]? = some fn' ∧ fnOk (retLen P) maps i fn fn' = true
   wf : wfCheck P' = true
 
 theorem checked_of (h : check P P' maps = true) : Checked P P' maps := by
@@ -257,10 +257,10 @@ theorem checked_of (h : check P P' maps = true) : Checked P P' maps := by
   obtain ⟨hl, hk⟩ := all2_spec hf
   exact ⟨hm, hmem, hl, fun i fn h => by simpa using hk i fn h, hw⟩
 
-theorem fnOk_spec {i : Nat} {fn fn' : Lin.Fn} (h : fnOk P maps i fn fn' = true) :
+theorem fnOk_spec {i : Nat} {fn fn' : Lin.Fn} (h : fnOk (retLen P) maps i fn fn' = true) :
     fn'.ret.length = fn.ret.length ∧ fn'.code.length = fn.code.length ∧
       ∀ pc ins, fn.code[pc]? = some ins → ∃ ins', fn'.code[pc]? = some ins' ∧
-        instrOk P maps i pc fn.ret fn'.ret ins ins' = true := by
+        instrOk (retLen P) maps i pc fn.ret fn'.ret ins ins' = true := by
   simp only [fnOk, Bool.and_eq_true, beq_iff_eq] at h
   obtain ⟨hr, hc⟩ := h
   obtain ⟨hl, hk⟩ := all2_spec hc
@@ -316,7 +316,7 @@ theorem rel_init (hc : Checked P P' maps) : Rel P maps P.init P'.init :=
 /-- The target instruction's memory access is in the data region iff the source's is. -/
 theorem memOk_eq {M : LocMap} {f g : Frame} (hA : Agree M f g) (D : Nat) {i pc : Nat}
     {ret ret' : List Operand} {ins ins' : Instr}
-    (hM : M = mapOf maps i pc) (h : instrOk P maps i pc ret ret' ins ins' = true) :
+    (hM : M = mapOf maps i pc) (h : instrOk (retLen P) maps i pc ret ret' ins ins' = true) :
     ins'.memOk D g = ins.memOk D f := by
   subst hM
   cases ins <;> cases ins' <;> simp only [instrOk, Bool.and_eq_true, beq_iff_eq, Bool.false_eq_true] at h <;>
@@ -449,7 +449,7 @@ theorem callMax_le (acc : List Nat) (B : Nat) :
     exact Nat.max_le.2 ⟨h _ _ _ List.mem_cons_self, ih⟩
 
 /-- Every call of the target code is a call of the same function in the source code. -/
-theorem call_of_target {i : Nat} {fn fn' : Lin.Fn} (h : fnOk P maps i fn fn' = true) {g : Nat}
+theorem call_of_target {i : Nat} {fn fn' : Lin.Fn} (h : fnOk (retLen P) maps i fn fn' = true) {g : Nat}
     {args' : List Operand} {d' : Nat} (hm : Instr.call g args' d' ∈ fn'.code) :
     ∃ args d, Instr.call g args d ∈ fn.code := by
   obtain ⟨-, hl, hk⟩ := fnOk_spec h
@@ -505,7 +505,7 @@ theorem opsBelow_sound {ops : List Operand} {n : Nat} (h : opsBelow ops n = true
   simp only [opsBelow, List.all_eq_true] at h
   simpa using h _ hx
 
-theorem instrWf_sound {Q : Prog} {i fr len : Nat} {ins : Instr} (h : instrWf Q i fr len ins = true) :
+theorem instrWf_sound {Q : Prog} {i fr len : Nat} {ins : Instr} (h : instrWf (Q.funs[·]?) i fr len ins = true) :
     ins.Wf Q i fr len := by
   cases ins <;> simp only [instrWf, Bool.and_eq_true, decide_eq_true_eq] at h <;>
     simp only [Lin.Instr.Wf]

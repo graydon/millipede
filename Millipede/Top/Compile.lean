@@ -39,7 +39,9 @@ unit, which holds the candidates as data, carries them from one to the other thr
 
 The passes after lowering form a `Backend`, which bundles the Lin passes before selection,
 instruction selection, the budget check, the assembler and the linker settings, while the ELF
-writer belongs to the target. `backends o` registers one backend per target, and
+writer belongs to the target. Compiled code runs the Lin passes, the selection, the budget check and
+the linker settings through `Backend.run`, which shares one selection between them, and a
+`@[csimp]` lemma proves the pipeline equal. `backends o` registers one backend per target, and
 `compileWith o p t` runs the backend registered under `t.name` and refuses every other target.
 The Lin pass before selection is validated register allocation. An untrusted allocator renames
 every frame slot to a location of a smaller frame, a checker validates the proposal, and a refused
@@ -100,6 +102,13 @@ structure Backend where
   budgetMsg : String
   asm : Asm.Assembler arch
   linkConfig : Lin.Prog → Link.Config
+  /-- the passes from the linearized program up to the linker settings, `prep` followed by
+  `select`, `budgetOk` and `linkConfig`, at once, which compiled code runs so that they share their
+  work -/
+  run : Lin.Prog → Except String (Asm.Prog arch × Bool × Link.Config) := fun P =>
+    (select (prep P)).map fun A => (A, budgetOk (prep P), linkConfig (prep P))
+  run_eq : ∀ P, run P = (select (prep P)).map fun A => (A, budgetOk (prep P), linkConfig (prep P)) := by
+    intro; rfl
 
 /-- The assembler of backend `B`, which assembles a whole program into one object. -/
 abbrev Backend.assemble (B : Backend) (A : Asm.Prog B.arch) : Except String Obj :=
@@ -178,6 +187,47 @@ def prep (o : Options) (cl cl0 : RegAlloc.Alloc.Classes) (ok : Lin.Prog → Bool
     Lin.Prog :=
   prepA o cl cl0 ok (pre o P)
 
+/-- The passes from a linearized program up to the linker settings, with `prep o cl cl0` as the
+Lin passes, where the selection `sel` that decides between the register classes `cl` and `cl0`
+is also the one compiled when it succeeds: `now Q A` is the result for the program `Q` it selected
+as `A`, and `fin Q` the result for a program `Q` the Lin passes made otherwise. -/
+def runWith {A : Asm.Arch} (o : Options) (cl cl0 : RegAlloc.Alloc.Classes)
+    (sel : Lin.Prog → Except String (Asm.Prog A))
+    (fin : Lin.Prog → Except String (Asm.Prog A × Bool × Link.Config))
+    (now : Lin.Prog → Asm.Prog A → Asm.Prog A × Bool × Link.Config) (P0 : Lin.Prog) :
+    Except String (Asm.Prog A × Bool × Link.Config) :=
+  let Q := pre o P0
+  if o.regalloc then
+    let P1 := RegAlloc.Alloc.allocOrId { cl with callerFirst := o.callerFirst, copies := o.copies } Q
+    if cl.c == 0 then fin P1
+    else match sel P1 with
+      | .ok A => .ok (now P1 A)
+      | .error _ => fin (RegAlloc.Alloc.allocOrId { cl0 with callerFirst := o.callerFirst, copies := o.copies } Q)
+  else fin Q
+
+/-- `runWith` computes `F` of the program the Lin passes make, when `fin` is `F` and `now` agrees
+with `F` on every program `sel` selects. -/
+theorem runWith_eq {A : Asm.Arch} {o : Options} {cl cl0 : RegAlloc.Alloc.Classes}
+    {sel : Lin.Prog → Except String (Asm.Prog A)}
+    {fin F : Lin.Prog → Except String (Asm.Prog A × Bool × Link.Config)}
+    {now : Lin.Prog → Asm.Prog A → Asm.Prog A × Bool × Link.Config} {P0 : Lin.Prog}
+    (hfin : ∀ Q, fin Q = F Q) (hnow : ∀ Q A, sel Q = .ok A → .ok (now Q A) = F Q) :
+    runWith o cl cl0 sel fin now P0 = F (prep o cl cl0 (fun Q => (sel Q).isOk) P0) := by
+  unfold runWith prep prepA
+  dsimp only
+  split
+  · split
+    · rename_i hc; simp only [hc, Bool.true_or, if_true]; exact hfin _
+    · rename_i hc
+      split
+      · rename_i A' hA
+        simp only [hc, hA, Except.isOk, Except.toBool, Bool.false_or, ite_true]
+        exact hnow _ _ hA
+      · rename_i e hA
+        simp only [hc, hA, Except.isOk, Except.toBool, Bool.false_or, Bool.false_eq_true, ite_false]
+        exact hfin _
+  · exact hfin _
+
 /-- The linker settings for a selected x64 Lin program, which enter at `main`'s symbol and reserve
 the static stack bound. -/
 def linkConfig (P : Lin.Prog) : Link.Config :=
@@ -213,6 +263,18 @@ def backendOf (B : Backend) (tp : Flat.Tab.Prog) (M : Nat) : Except String Image
   if B.budgetOk P = false then throw B.budgetMsg
   let obj ← B.assemble A
   Link.link (B.linkConfig P) [obj]
+
+/-- `backendOf` through `B.run`, which is what the compiled code runs. -/
+def backendOfFast (B : Backend) (tp : Flat.Tab.Prog) (M : Nat) : Except String Image := do
+  let (A, ok, cfg) ← B.run (Lin.linearizeTab tp M)
+  if ok = false then throw B.budgetMsg
+  let obj ← B.assemble A
+  Link.link cfg [obj]
+
+@[csimp] theorem backendOf_eq_fast : @backendOf = @backendOfFast := by
+  funext B tp M
+  simp only [backendOf, backendOfFast, B.run_eq]
+  cases B.select (B.prep (Lin.linearizeTab tp M)) <;> rfl
 
 /-- The frontend's pipeline for one program: the checks before lowering, then `lower`, whose
 callees are hoisted into a table. -/
@@ -263,6 +325,23 @@ def x64Backend (o : Compile.Options := {}) : Backend where
   asm := X64.asm
   linkConfig P := Compile.linkConfigW (X64.kcUsed (Compile.x64K o) (Compile.x64C o) P o.sel).1
     (X64.kcUsed (Compile.x64K o) (Compile.x64C o) P o.sel).2 P
+  run := Compile.runWith o (X64.cls (Compile.x64K o) (Compile.x64C o)) (X64.cls (Compile.x64K o) 0)
+    (fun Q => X64.select (Compile.x64K o) (Compile.x64C o) Q o.sel)
+    (fun Q => let (r, kc) := X64.selKc (Compile.x64K o) (Compile.x64C o) Q o.sel
+      r.map fun A => (A, X64.budgetAt kc X64.κ Q o.sel, Compile.linkConfigW kc.1 kc.2 Q))
+    (fun Q A => (A, X64.budgetAt (Compile.x64K o, Compile.x64C o) X64.κ Q o.sel,
+      Compile.linkConfigW (Compile.x64K o) (Compile.x64C o) Q))
+  run_eq P := Compile.runWith_eq
+    (F := fun Q => (X64.selectFb (Compile.x64K o) (Compile.x64C o) Q o.sel).map fun A =>
+      (A, X64.budgetOk (Compile.x64K o) (Compile.x64C o) X64.κ Q o.sel,
+        Compile.linkConfigW (X64.kcUsed (Compile.x64K o) (Compile.x64C o) Q o.sel).1
+          (X64.kcUsed (Compile.x64K o) (Compile.x64C o) Q o.sel).2 Q))
+    (fun Q => by simp only [X64.selKc_eq, X64.budgetOk_eq_fast]; rfl)
+    (fun Q A h => by
+      have hok : (X64.select (Compile.x64K o) (Compile.x64C o) Q o.sel).isOk = true := by
+        rw [h]; rfl
+      simp only [X64.selectFb, X64.kcUsed_of_ok hok, h, X64.budgetOk_eq_fast, X64.budgetOkFast]
+      rfl)
 
 /-- The register locations of arm64 under options `o` (none with allocation off). -/
 def Compile.a64K (o : Compile.Options) : Nat :=
@@ -293,6 +372,25 @@ def a64Backend (o : Compile.Options := {}) : Backend where
   asm := A64.asm
   linkConfig P := Compile.linkConfigA64W (RegAlloc.A64Reg.kcUsed (Compile.a64K o) (Compile.a64C o) P o.sel).1
     (RegAlloc.A64Reg.kcUsed (Compile.a64K o) (Compile.a64C o) P o.sel).2 P
+  run := Compile.runWith o (RegAlloc.A64Reg.cls (Compile.a64K o) (Compile.a64C o))
+    (RegAlloc.A64Reg.cls (Compile.a64K o) 0)
+    (fun Q => RegAlloc.A64Reg.select (Compile.a64K o) (Compile.a64C o) Q o.sel)
+    (fun Q => let (r, kc) := RegAlloc.A64Reg.selKc (Compile.a64K o) (Compile.a64C o) Q o.sel
+      r.map fun A => (A, RegAlloc.A64Reg.budgetAt kc Q o.sel, Compile.linkConfigA64W kc.1 kc.2 Q))
+    (fun Q A => (A, RegAlloc.A64Reg.budgetAt (Compile.a64K o, Compile.a64C o) Q o.sel,
+      Compile.linkConfigA64W (Compile.a64K o) (Compile.a64C o) Q))
+  run_eq P := Compile.runWith_eq
+    (F := fun Q => (RegAlloc.A64Reg.selectFb (Compile.a64K o) (Compile.a64C o) Q o.sel).map fun A =>
+      (A, RegAlloc.A64Reg.budgetOk (Compile.a64K o) (Compile.a64C o) Q o.sel,
+        Compile.linkConfigA64W (RegAlloc.A64Reg.kcUsed (Compile.a64K o) (Compile.a64C o) Q o.sel).1
+          (RegAlloc.A64Reg.kcUsed (Compile.a64K o) (Compile.a64C o) Q o.sel).2 Q))
+    (fun Q => by simp only [RegAlloc.A64Reg.selKc_eq, RegAlloc.A64Reg.budgetOk_eq_fast]; rfl)
+    (fun Q A h => by
+      have hok : (RegAlloc.A64Reg.select (Compile.a64K o) (Compile.a64C o) Q o.sel).isOk = true := by
+        rw [h]; rfl
+      simp only [RegAlloc.A64Reg.selectFb, RegAlloc.A64Reg.kcUsed_of_ok hok, h,
+        RegAlloc.A64Reg.budgetOk_eq_fast, RegAlloc.A64Reg.budgetOkFast]
+      rfl)
 
 /-- The backends, one per target name. -/
 def backends (o : Compile.Options := {}) : List Backend := [x64Backend o, a64Backend o]

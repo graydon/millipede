@@ -80,6 +80,70 @@ def asmFns (ex : List String) : Nat → List (Fn A) →
     let (bs', rs', ss') ← asmFns ex (off + bs.length) fs
     pure (bs ++ bs', rs ++ rs', ⟨f.name, textSec, off, ex.contains f.name⟩ :: ss')
 
+/-! The labels of a function are looked up once for every reference to one, and `labelOff`
+sums the sizes of the blocks before the label. The compiled assembler instead computes the
+offsets of all labels of a function once, in an array, and a `@[csimp]` lemma proves it equal. -/
+
+/-- The offsets of labels `l, l + 1, …` of blocks `bs`, the first at `off`, onto `acc`. -/
+def labelOffs (A : Arch) : List (List A.SInstr) → Nat → Array Nat → Array Nat
+  | [], off, acc => acc.push off
+  | b :: bs, off, acc => labelOffs A bs (off + seqSize A b) (acc.push off)
+
+theorem labelOffs_get (A : Arch) : ∀ (bs : List (List A.SInstr)) (off : Nat) (acc : Array Nat)
+    (l : Nat), (labelOffs A bs off acc)[acc.size + l]? =
+      if l ≤ bs.length then some (off + blocksOff A bs l) else none
+  | [], off, acc, l => by
+    cases l <;> simp [labelOffs, blocksOff]
+  | b :: bs, off, acc, 0 => by
+    have := labelOffs_get A bs (off + seqSize A b) (acc.push off) 0
+    have h2 : ∀ (cs : List (List A.SInstr)) (o : Nat) (a : Array Nat) (k : Nat), k < a.size →
+        (labelOffs A cs o a)[k]? = a[k]? := by
+      intro cs; induction cs with
+      | nil => intro o a k hk; simp [labelOffs, Array.getElem?_push, Nat.ne_of_lt hk]
+      | cons c cs ih =>
+        intro o a k hk
+        rw [labelOffs, ih _ _ _ (by simp; omega)]
+        simp [Array.getElem?_push, Nat.ne_of_lt hk]
+    rw [Nat.add_zero, labelOffs, h2 _ _ _ _ (by simp)]
+    simp [blocksOff]
+  | b :: bs, off, acc, l + 1 => by
+    have := labelOffs_get A bs (off + seqSize A b) (acc.push off) l
+    rw [Array.size_push, show acc.size + 1 + l = acc.size + (l + 1) by omega] at this
+    simp only [labelOffs, this, blocksOff, List.length_cons, Nat.add_le_add_iff_right]
+    split <;> simp only [Option.some.injEq]; omega
+
+/-- `fnLabels` with the offsets of the labels in the array `offs`. -/
+def fnLabelsArr (offs : Array Nat) (off l : Nat) : Option Nat := offs[l]?.map (off + ·)
+
+theorem fnLabelsArr_eq (f : Fn A) (off : Nat) :
+    fnLabelsArr (labelOffs A f.blocks (seqSize A f.entry) #[]) off = fnLabels f off := by
+  funext l
+  have := labelOffs_get A f.blocks (seqSize A f.entry) #[] l
+  simp only [List.size_toArray, List.length_nil, Nat.zero_add] at this
+  simp only [fnLabelsArr, this, fnLabels, Fn.labelOff]
+  split <;> simp only [Option.map_some, Option.map_none]
+
+/-- `asmFns` with the offsets of the labels of each function computed once, which is what the
+compiled code runs. -/
+def asmFnsFast (ex : List String) : Nat → List (Fn A) →
+    Except String (List UInt8 × List Reloc × List Symbol)
+  | _, [] => .ok ([], [], [])
+  | off, f :: fs => do
+    let offs := labelOffs A f.blocks (seqSize A f.entry) #[]
+    let (bs, rs) ← asmSeq asm (fnLabelsArr offs off) off f.code
+    let (bs', rs', ss') ← asmFnsFast ex (off + bs.length) fs
+    pure (bs ++ bs', rs ++ rs', ⟨f.name, textSec, off, ex.contains f.name⟩ :: ss')
+
+theorem asmFnsFast_eq (ex : List String) :
+    ∀ (off : Nat) (fs : List (Fn A)), asmFnsFast asm ex off fs = asmFns asm ex off fs
+  | _, [] => rfl
+  | off, f :: fs => by
+    simp only [asmFnsFast, asmFns, fnLabelsArr_eq]
+    congr; funext x; rw [asmFnsFast_eq]
+
+@[csimp] theorem asmFns_eq_fast : @asmFns = @asmFnsFast := by
+  funext A asm ex off fs; exact (asmFnsFast_eq asm ex off fs).symm
+
 /-- Lays out the data items from section offset `off`, giving bytes and symbols. -/
 def asmData (ex : List String) : Nat → List (String × List UInt8) → List UInt8 × List Symbol
   | _, [] => ([], [])
@@ -104,7 +168,7 @@ def assembleObj (ex : List String) (P : Prog A) : Except String Obj := do
   let (bssSize, bsyms) := asmBss ex 0 P.bss
   let syms := fsyms ++ dsyms ++ bsyms
   if text.length < 2 ^ 31 ∧ rodata.length < 2 ^ 31 then
-    if (syms.map (·.name)).Nodup then
+    if Link.namesNodup (syms.map (·.name)) then
       pure ⟨[⟨".text", .text, asm.align, text, 0⟩, ⟨".rodata", .rodata, 8, rodata, 0⟩,
         ⟨".bss", .bss, 16, [], bssSize⟩], syms, relocs⟩
     else .error "assemble: duplicate symbol"

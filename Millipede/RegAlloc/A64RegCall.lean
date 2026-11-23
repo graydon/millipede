@@ -255,8 +255,8 @@ theorem emitW_k29 {c : Nat} {b : Reg} {bs : Nat} : ∀ (l : List (Place × Place
 
 /-- No instruction of `retR` writes `x29`: its moves write locations' registers and `x16`, and
 its base is `x15`. -/
-theorem retR_k29 {k c : Nat} (hk : k ≤ 10 ∧ c ≤ 14) {P : Lin.Prog} {d n : Nat} {rr : List Instr}
-    (hrr : retR k c P d n = some rr) : ∀ x ∈ rr, (29 : Reg) ∉ x.writes := by
+theorem retR_k29 {k c : Nat} (hk : k ≤ 10 ∧ c ≤ 14) {far : Bool} {d n : Nat} {rr : List Instr}
+    (hrr : retR k c far d n = some rr) : ∀ x ∈ rr, (29 : Reg) ∉ x.writes := by
   simp only [retR, Option.map_eq_some_iff] at hrr
   obtain ⟨l, hseq, rfl⟩ := hrr
   have hdst : ∀ p ∈ l, ∀ r, p.1 = .inl r → r ≠ 29 := fun p hp r e => by
@@ -275,14 +275,14 @@ theorem retR_k29 {k c : Nat} (hk : k ≤ 10 ∧ c ≤ 14) {P : Lin.Prog} {d n : 
 /-- Running `retR`, with the caller's frame at word `j`, puts the returned words `x0, …` into the
 locations `d, …`, a register location by its register and a slot `x` in word `x - c`, as one
 parallel move. It keeps `sp` and every other location. -/
-theorem run_retR {k c : Nat} (hk : k ≤ 10 ∧ c ≤ 14) {P : Lin.Prog} {lo N j F : Nat}
-    (hfar : farProg P = false → F ≤ 4096) (hFm : F < maxFrame) (n d : Nat) {rr : List Instr}
-    (hrr : retR k c P d n = some rr) (t : State)
+theorem run_retR {k c : Nat} (hk : k ≤ 10 ∧ c ≤ 14) {far : Bool} {lo N j F : Nat}
+    (hfar : far = false → F ≤ 4096) (hFm : F < maxFrame) (n d : Nat) {rr : List Instr}
+    (hrr : retR k c far d n = some rr) (t : State)
     (hsp : t.regs.x 31 = Sel.wa lo j) (h16 : t.regs.x 31 % 16 = 0) (hR : Sel.Region t.mem lo N)
     (hd : d + n ≤ F) (hjF : j + Sel.frameW k c F ≤ N) (hn : n ≤ 14)
     (hh : t.world.halted = false) (ha : t.regs.pc % 4 = 0) :
     ∃ t', runA ω rr t = some t' ∧ (∀ x ∈ rr, plain x = true) ∧
-      rr.length ≤ resFuel n + (if farProg P then 1 else 0) ∧ t'.world = t.world ∧
+      rr.length ≤ resFuel n + (if far then 1 else 0) ∧ t'.world = t.world ∧
       Memory.Frame t.mem t'.mem ∧ Sel.LowSame lo t.mem t'.mem ∧ Sel.Region t'.mem lo N ∧
       (∀ q, q < N → Sel.word t'.mem lo q = if j + d ≤ q + c ∧ q + c < j + d + n ∧ k + c ≤ q + c - j
         then t.regs.x (BitVec.ofNat 5 (q + c - j - d)) else Sel.word t.mem lo q) ∧
@@ -1369,7 +1369,7 @@ theorem simRet (hk : k ≤ 10 ∧ c ≤ 14) (hsel : select k c P mb = .ok A) (hw
     hfc hσ hcall
   obtain ⟨-, -, gf, hgf, -, hdst⟩ := (hwf.2 act.fn fa hfa).2 _ (List.mem_of_getElem? hcall)
   rw [hM.hfn] at hgf; cases hgf
-  simp only [selector, selInstr, hM.hfn] at hsic
+  simp only [selector, selInstr, callBlock, hM.hfn] at hsic
   split at hsic
   · split at hsic
     rotate_left
@@ -1385,7 +1385,7 @@ theorem simRet (hk : k ≤ 10 ∧ c ≤ 14) (hsel : select k c P mb = .ok A) (hw
     have haddr4 : addr % 4 = 0 := hM.syms fc (List.mem_of_getElem? hfc) addr hσ
     have hj2 : (j + fw W) % 2 = 0 := by
       have := hM.ok.2.2; have := A64.fw_even W; omega
-    obtain ⟨t5, r5, hpl5, hlen5, hw5, hF5, hl5, hR5, hq5, hp5, hsp5⟩ := run_retR (ω := ω) (P := P) hk
+    obtain ⟨t5, r5, hpl5, hlen5, hw5, hF5, hl5, hR5, hq5, hp5, hsp5⟩ := run_retR (ω := ω) (far := farProg P) hk
       (fun h => A64.farProg_le h hfa) hfsm fn.ret.length act.dst hrR t4 hsp4
       (hsp4 ▸ A64.wa16 hM.ok.2.1 hj2 (by have := hM.region.top; omega)) (hm4 ▸ hM.region) hdst
       hroomc hret (by rw [hw4]; exact hM.halted)
@@ -1475,7 +1475,7 @@ theorem simCall (hk : k ≤ 10 ∧ c ≤ 14) (hsel : select k c P mb = .ok A) (h
   obtain ⟨dd, hsi, -⟩ := hC.instr
   obtain ⟨⟨hsm, -⟩, -⟩ := fnOk_iff.1 hC.sel.ok
   obtain ⟨hg, ho, gf, hgf, hargs, -⟩ := hC.wf
-  simp only [selector, selInstr, hgf] at hsi
+  simp only [selector, selInstr, callBlock, hgf] at hsi
   split at hsi
   rotate_left
   · exact absurd hargs ‹_›

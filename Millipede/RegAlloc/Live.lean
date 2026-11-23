@@ -54,11 +54,12 @@ namespace Live
 /-- The untrusted live sets of a program, from the allocator's liveness of each function in index
 order, since a call uses the argument positions live at its callee's entry. -/
 def compute (P : Prog) : LiveSets := Id.run do
+  let rl := Lin.natAt P.retLens
   let mut res : LiveSets := #[]
   for fn in P.funs do
     let entry := fun g => (res.getD g #[]).getD 0 []
     let code := fn.code.toArray
-    let infos := (Array.range code.size).map fun pc => Alloc.info P fn entry pc code[pc]!
+    let infos := (Array.range code.size).map fun pc => Alloc.info rl fn entry pc code[pc]!
     res := res.push (Alloc.liveness infos)
   return res
 
@@ -105,6 +106,25 @@ def clobOk (kill : Instr → Nat → Bool) (lvo : Option LiveSets) (P : Prog) : 
   | none => false
   | some lv => all2 (fun i fn _ => all2 (fun pc ins _ =>
       (liveAt lv i (pc + 1)).all fun x => !kill ins x || defs P ins x) 0 fn.code fn.code) 0 P.funs P.funs
+
+/-- `defs P`, with the number of words function `g` returns given by `rl g`. -/
+def defsBy (rl : Nat → Nat) (P : Prog) : Instr → Nat → Bool
+  | .call g _ d => fun y => decide (d ≤ y) && decide (y < d + rl g)
+  | ins => defs P ins
+
+theorem defsBy_retLen (P : Prog) : defsBy (retLen P) P = defs P := by
+  funext ins; cases ins <;> rfl
+
+/-- `clobOk` with the returned words in an array, which is what the compiled code runs. -/
+def clobOkFast (kill : Instr → Nat → Bool) (lvo : Option LiveSets) (P : Prog) : Bool :=
+  let rl := Lin.natAt P.retLens
+  match lvo with
+  | none => false
+  | some lv => all2 (fun i fn _ => all2 (fun pc ins _ =>
+      (liveAt lv i (pc + 1)).all fun x => !kill ins x || defsBy rl P ins x) 0 fn.code fn.code) 0 P.funs P.funs
+
+@[csimp] theorem clobOk_eq_fast : @clobOk = @clobOkFast := by
+  funext kill lvo P; simp only [clobOk, clobOkFast, natAt_retLens_eq, defsBy_retLen]
 
 theorem clobOk_spec {kill : Instr → Nat → Bool} {lv : LiveSets} {P : Prog}
     (h : clobOk kill (some lv) P = true) {i pc x : Nat} {fn : Lin.Fn} {ins : Instr}
