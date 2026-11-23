@@ -1,5 +1,6 @@
 import Millipede.Object.ModuleFile
 import Millipede.Top.Driver
+import Millipede.Object.Renumber
 
 /-!
 # A program compiled module by module
@@ -79,14 +80,39 @@ def ownOrder (name : Nat → String) (calls : Nat → List Nat) (fs : List Nat) 
           stack := (c, byName ((calls c).filter inMod.contains)) :: (i, cs) :: rest
   return out.toList
 
+/-- The table name of each function of `fs`, with the instances of one name told apart by their
+contents. The table names the instances of a callee `n` as `n`, `n#1`, … in the order the program
+first calls them, so a function's name could change with the order of calls elsewhere. Each name
+that several functions share before its `#` becomes `n#h`, where `h` is a hash of the function's
+encoding with each call naming the hash of its callee, so it depends only on the function and its
+callees. A single instance keeps its name. It refuses two functions with one new name. -/
+def canonNames (fs : Array Flat.Tab.Fn) : Except String (Array String) := do
+  let baseOf := fun (n : String) => (n.splitOn "#").headD n
+  let counts : Std.HashMap String Nat :=
+    fs.foldl (fun m f => m.insert (baseOf f.name) (m.getD (baseOf f.name) 0 + 1)) {}
+  let mut hs : Array UInt64 := #[]
+  let mut out : Array String := #[]
+  for f in fs do
+    let b := baseOf f.name
+    let body := f.body.mapCalls fun g => (hs[g]?.getD 0).toNat
+    let h := hash (UnitFile.encFn { f with name := b, body } [])
+    hs := hs.push h
+    out := out.push (if counts.getD b 0 > 1 then
+      b ++ "#" ++ String.ofList (Nat.toDigits 16 h.toNat) else f.name)
+  let seen : Std.HashMap String Unit := out.foldl (fun m n => m.insert n ()) {}
+  unless seen.size == out.size do throw "modules: two instances of a function with one hash"
+  return out
+
 /-- Splits the lowered program `l`, named `prog`, into modules, where `modOf n` is the module of
 the function with table name `n` and `top` the module of the program, which holds the entry
 function. -/
 def split (modOf : String → String) (top prog : String) (info : Info) (l : Compile.Lowered) :
     Except String (List Src) := do
   let fs := l.tab.funs.toArray
-  let n := fs.size
   let modArr := fs.map fun f => modOf f.name
+  let names ← canonNames fs
+  let fs := fs.zipWith (fun f nm => { f with name := nm }) names
+  let n := fs.size
   let modAt := fun i => modArr[i]?.getD top
   let nameAt := fun i => (fs[i]?.map (·.name)).getD ""
   let callsAt := fun i => (fs[i]?.map (·.body.calls)).getD []
@@ -137,18 +163,6 @@ where
 
 end Mod
 
-/-- The compiler that compiles program `p` module by module: it lowers the program without Core
-passes, splits it with `modOf` and `top` as `Mod.split` does, compiles each module and links the
-objects. -/
-def compileModular (o : Compile.Options) (modOf : String → String) (top : String) (p : Program)
-    (t : Target) : Except String ByteArray := do
-  let some T := Mod.Tgt.of? t o | throw ("compile: unsupported target " ++ t.name)
-  let l ← Compile.lowerAt p
-  let srcs ← Mod.split modOf top "program" ⟨"", "", [], []⟩ l
-  let outs ← Mod.compileAll T o srcs
-  let bs ← Mod.link T outs
-  pure ⟨bs.toArray⟩
-
 /-! ## The driver -/
 
 /-- The options of a module compile: every default, and no Core pass, since a pass such as
@@ -161,10 +175,39 @@ def Entry.lowered (e : Entry) : Except String Compile.Lowered :=
   | some tb => Compile.lowerAtT tb
   | none => Compile.lowerAt e.prog
 
-/-- The table names of the functions of entry `e`'s lowered program, whose modules the caller
-finds. -/
-def Entry.tableNames (e : Entry) : List String :=
-  match e.lowered with
+/-- The arguments that pass the variables of the context `ps`, in order, into a context `Γ` that
+holds them where `f` says. -/
+def varArgs (Γ : List Ty) : (ps : List Ty) → (∀ {t : Ty}, Mem t ps → Mem t Γ) → Args Γ ps
+  | [], _ => .nil
+  | _ :: ps, f => .cons (.var (f .here)) (varArgs Γ ps fun m => f (.there m))
+
+/-- The lowered program `l` with the functions `extras` added, each as the table lowering makes
+the callee of a call of it, together with the functions it calls. A function already in the table
+is not added again, and one outside the lowered fragment is left out. The added functions are
+called from nowhere in `l`, so the program runs as before; a module that holds them exports them,
+so a client that starts to call one does not compile the module again. `T` is the program's table
+of named functions. -/
+def Mod.withExtras (T : FnTable) (extras : FnTable) (l : Compile.Lowered) : Compile.Lowered :=
+  -- the table's names without their suffixes `#k`, which the lowering below does not give, so
+  -- that a function it lowers again is found; `Mod.split` names the instances apart
+  let st0 : Flat.LSt := ⟨l.tab.funs.foldl (fun t f =>
+    (Flat.Tab.addFnT { f with name := (f.name.splitOn "#").headD f.name } t).2) ⟨#[], ∅⟩, ∅⟩
+  let st := extras.foldl (fun st f =>
+    if f.body.memOk then
+      (Flat.lowerT (T ++ extras) (.call f.name f.body (varArgs f.ps f.ps id)) .none
+        (Flat.paramLocs f.body.wordParam f.ps 0 0) (Flat.ctxSize f.ps) 0 st).2
+    else st) st0
+  { l with tab := { l.tab with funs := st.t.fns.toList } }
+
+/-- The lowered program of entry `e` with the functions `extras` added, as `Mod.withExtras`
+adds them. -/
+def Entry.loweredWith (e : Entry) (extras : FnTable) : Except String Compile.Lowered :=
+  e.lowered.map (Mod.withExtras ((e.tab.map (·.T)).getD []) extras)
+
+/-- The table names of the functions of entry `e`'s lowered program with `extras` added, whose
+modules the caller finds. -/
+def Entry.tableNames (e : Entry) (extras : FnTable := []) : List String :=
+  match e.loweredWith extras with
   | .ok l => l.tab.funs.map (·.name)
   | .error _ => []
 
@@ -205,14 +248,14 @@ def Mod.ledger (ms : List Mod.Out) (t : Target) (size : Nat) : String :=
     "the ledger that #mp_compile writes for the same program and target.",
     ""]
 
-/-- Writes the module units of entry `e` to the directory `dir`, one file `NAME.mpm` for each
-module, where `mods` gives the module of each table name and `top` the module of the program, and
+/-- Writes the module units of entry `e` with the functions `extras` added to the directory `dir`,
+one file `NAME.mpm` for each module, where `mods` gives the module of each table name and `top` the module of the program, and
 the list `modules.txt` of the modules in the order of compilation, each line a module's name
 followed by the modules it calls into. It returns the number of modules. -/
-def Entry.writeModules (e : Entry) (mods : List (String × String)) (top dir : String) :
-    IO (Except String Nat) := do
+def Entry.writeModules (e : Entry) (mods : List (String × String)) (top dir : String)
+    (extras : FnTable := []) : IO (Except String Nat) := do
   let m : Std.HashMap String String := mods.foldl (fun m (n, d) => m.insert n d) {}
-  match e.lowered.bind (Mod.split (m.getD · top) top e.name e.info) with
+  match (e.loweredWith extras).bind (Mod.split (m.getD · top) top e.name e.info) with
   | .error err => return .error err
   | .ok srcs =>
     IO.FS.createDirAll dir
@@ -221,5 +264,48 @@ def Entry.writeModules (e : Entry) (mods : List (String × String)) (top dir : S
     IO.FS.writeFile (System.FilePath.mk dir / "modules.txt")
       (String.join (srcs.map fun s => " ".intercalate (s.name :: s.deps) ++ "\n"))
     return .ok srcs.length
+
+/-! ## The program the modules make together -/
+
+/-- The Lin program that the modules `srcs` make together, in their order: each module's functions
+follow those of the modules before it, a call names its callee's number in this program, the entry
+function comes last, and the data region is the top module's. With it come the numbers of the
+functions by name. -/
+def Mod.combined (srcs : List Src) : Lin.Prog × Std.HashMap String Nat := Id.run do
+  let mut idx : Std.HashMap String Nat := {}
+  let mut off := 0
+  let mut funs : Array Lin.Fn := #[]
+  let mut mem := 0
+  for s in srcs do
+    let own := s.lin
+    let base := s.imports.length
+    let impA := (s.imports.map fun n => idx.getD n 0).toArray
+    let at_ := fun g => if g < base then impA[g]?.getD 0 else off + (g - base)
+    for f in own do
+      idx := idx.insert f.name funs.size
+      funs := funs.push (f.renN at_ f.name)
+    off := funs.size
+    if let some (_, _, M) := s.top then mem := M
+  return ({ funs := funs.toList, main := funs.size - 1, mem }, idx)
+
+/-- The compiler that compiles program `p` module by module, as the driver does: it lowers the
+program without Core passes, adds the functions `extras`, splits it with `modOf` and `top` as
+`Mod.split` does, checks that the program the modules make together renumbers the linearized
+program, compiles each module and links the objects. -/
+def compileModular (o : Compile.Options) (modOf : String → String) (top : String)
+    (extras : FnTable) (p : Program) (t : Target) : Except String ByteArray := do
+  let some T := Mod.Tgt.of? t o | throw ("compile: unsupported target " ++ t.name)
+  let l ← Compile.lowerAt p
+  let le := Mod.withExtras [] extras l
+  let srcs ← Mod.split modOf top "program" ⟨"", "", [], []⟩ le
+  let names ← Mod.canonNames le.tab.funs.toArray
+  let (Q, idx) := Mod.combined srcs
+  let n := l.tab.funs.length
+  let π := fun i => if i < n then idx.getD (names[i]?.getD "") 0 else idx.getD Mod.entrySym 0
+  unless Lin.Renum.check (Lin.linearizeTab l.tab l.memBytes) Q π && RegAlloc.wfCheck Q do
+    throw "modules: the modules' functions do not renumber the program's"
+  let outs ← Mod.compileAll T o srcs
+  let bs ← Mod.link T outs
+  pure ⟨bs.toArray⟩
 
 end Millipede

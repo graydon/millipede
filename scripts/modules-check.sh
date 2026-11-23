@@ -10,20 +10,23 @@
 #   (c) after an edit of C that gives its step a local array in memory, which changes its frame
 #       and the memory its callees run above, only C is compiled again, and A's and B's objects
 #       keep their bytes;
-#   (d) after a new function in A that C calls, only A and C are compiled again, and B's object
-#       keeps its bytes;
-#   (e) after an edit of A's body that keeps its signature, only A is compiled again, and B's and
+#   (d) after an edit of C that calls its instance of the generic `A.addN` before B calls its own,
+#       which changes the order in which the program first calls the two instances, only C is
+#       compiled again, and A's and B's objects keep their bytes;
+#   (e) after a new function in A that nothing calls, only A is compiled again, and after C calls
+#       a function of A that the program did not call before, only C is compiled again; the other
+#       objects keep their bytes;
+#   (f) after an edit of A's body that keeps its signature, only A is compiled again, and B's and
 #       C's objects keep their bytes;
-#   (f) after an edit of A's body that changes the recorded bound of `mix`, A, B and C are all
+#   (g) after an edit of A's body that changes the recorded bound of `mix`, A, B and C are all
 #       compiled again;
-#   (g) B's object from before (f), linked with the others, is refused at link.
+#   (h) B's object from before (g), linked with the others, is refused at link.
 # With --selftest it shows the checks have teeth: linking after an edit beyond the slack with the
 # old objects of B and C is refused, a truncated object is refused, and a wrong expected status
 # fails the comparison.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-source scripts/host.sh
-export PATH="$HOME/tools/bin:$PATH"
+. scripts/host.sh
 selftest=0
 [ "${1:-}" = "--selftest" ] && selftest=1
 lake build mpc Tests.Sep.C >/dev/null
@@ -38,10 +41,7 @@ fail() { echo "modules-check: FAIL: $*"; exit 1; }
 # runs the image $1 of target $2 on this host, natively or under qemu, and prints its exit status
 runImg() {
   local rc=0
-  case "$2" in
-    x64-linux) $RUN_X64 "$1" </dev/null || rc=$? ;;
-    arm64-linux) $RUN_A64 "$1" </dev/null || rc=$? ;;
-  esac
+  if [ "$2" = x64-linux ]; then $RUN_X64 "$1" </dev/null || rc=$?; else $RUN_A64 "$1" </dev/null || rc=$?; fi
   echo "$rc"
 }
 
@@ -58,7 +58,7 @@ import Tests.Sep.C
 #mp_compile Millipede.Tests.Sep.C.prog "$T/whole-x64-linux"
 #mp_compile Millipede.Tests.Sep.C.prog "$T/whole-arm64-linux" "arm64-linux"
 EOF
-  LEAN_PATH="$T:$lp" "$lean" "$T/emit.lean" >/dev/null
+  LEAN_PATH="$T:$lp" "$lean" "$T/emit.lean" > "$T/emit.log" || { cat "$T/emit.log"; fail "the frontend refused the program"; }
 }
 
 # compiles for target $1 into $T/prog-$1 and prints the modules that were compiled
@@ -141,15 +141,15 @@ if [ "$selftest" = 1 ]; then
 fi
 
 # (a)
-checkRun 31
-echo "modules-check: (a) linked images exit 31 on both targets, as the whole-program images"
+checkRun 39
+echo "modules-check: (a) linked images exit 39 on both targets, as the whole-program images"
 
 # (b) an edit of the client's body
 record b
 edit C '  if r == 10 then' '  if r == 9 then'
 leanBuild C
 rebuild b "Tests.Sep.C " "Tests.Sep.A Tests.Sep.B"
-checkRun 10
+checkRun 18
 echo "modules-check: (b) after an edit of C only C is compiled; A's and B's objects keep their bytes"
 
 # (c) an edit of the client that changes its frame and the memory its callees run above
@@ -159,35 +159,49 @@ edit C '  r := r + 1' '  let mut a : Arr UInt64 8 := Vector.replicate 8 0
   r := a[3]'
 leanBuild C
 rebuild c "Tests.Sep.C " "Tests.Sep.A Tests.Sep.B"
-checkRun 10
+checkRun 18
 echo "modules-check: (c) after C gets a local array only C is compiled; A's and B's objects keep their bytes"
 
-# (d) a new function in A, which C calls
+# (d) C calls its instance of a generic function of A before B calls its own
 record d
+edit C '    let v := B.blend r + A.mix 2 + A.addN (n := 5) 0' '    let w := A.addN (n := 5) 0
+    let v := B.blend r + A.mix 2 + w'
+leanBuild C
+rebuild d "Tests.Sep.C " "Tests.Sep.A Tests.Sep.B"
+checkRun 18
+echo "modules-check: (d) after C calls the instances of a generic function in another order only C is compiled; A's and B's objects keep their bytes"
+
+# (e) a new function in A that nothing calls, then a call from C of A's function `extra`, which
+# the program did not call before
+record e
 edit A 'end Millipede.Tests.Sep.A' '/-- A new function. -/
-mp def extra (x : UInt64) : UInt64 := x + 100
+mp def more (x : UInt64) : UInt64 := x + 200
 
 end Millipede.Tests.Sep.A'
-edit C '    let v := B.blend r + A.mix 2' '    let v := B.blend r + A.mix 2 + A.extra 0'
 leanBuild A B C
-rebuild d "Tests.Sep.A Tests.Sep.C " "Tests.Sep.B"
-checkRun 110
-echo "modules-check: (d) after a new function in A that C calls only A and C are compiled; B's object keeps its bytes"
+rebuild e "Tests.Sep.A " "Tests.Sep.B Tests.Sep.C"
+checkRun 18
+record e2
+edit C '    let v := B.blend r + A.mix 2 + w' '    let v := B.blend r + A.mix 2 + w + A.extra 0'
+leanBuild C
+rebuild e2 "Tests.Sep.C " "Tests.Sep.A Tests.Sep.B"
+checkRun 118
+echo "modules-check: (e) after a new function in A only A is compiled, and after C calls a function of A that it did not call before only C is compiled; the other objects keep their bytes"
 
-# (e) an edit of A's body within the slack
-record e
+# (f) an edit of A's body within the slack
+record f
 for t in x64-linux arm64-linux; do cp "$T/build/$t/Tests.Sep.A.sig" "$T/a-$t.sig"; done
 edit A 'mp def mix (x : UInt64) : UInt64 := x * 3 + 7' 'mp def mix (x : UInt64) : UInt64 := x * 3 + 8'
 leanBuild A B C
-rebuild e "Tests.Sep.A " "Tests.Sep.B Tests.Sep.C"
+rebuild f "Tests.Sep.A " "Tests.Sep.B Tests.Sep.C"
 for t in x64-linux arm64-linux; do
-  cmp -s "$T/a-$t.sig" "$T/build/$t/Tests.Sep.A.sig" || fail "(e) $t: A's signatures changed"
-  grep -q "$(sumOf "$t" Tests.Sep.A)" "$T/sums-e-$t" && fail "(e) $t: A's object did not change"
+  cmp -s "$T/a-$t.sig" "$T/build/$t/Tests.Sep.A.sig" || fail "(f) $t: A's signatures changed"
+  grep -q "$(sumOf "$t" Tests.Sep.A)" "$T/sums-f-$t" && fail "(f) $t: A's object did not change"
 done
-checkRun 118
-echo "modules-check: (e) after an edit of A within the slack only A is compiled; B's and C's objects keep their bytes"
+checkRun 126
+echo "modules-check: (f) after an edit of A within the slack only A is compiled; B's and C's objects keep their bytes"
 
-# (f) an edit of A's body beyond the slack
+# (g) an edit of A's body beyond the slack
 for t in x64-linux arm64-linux; do cp "$T/build/$t/Tests.Sep.B.mpo" "$T/b-old-$t.mpo"; done
 edit A 'mp def mix (x : UInt64) : UInt64 := x * 3 + 8' \
   'mp def mix (x : UInt64) : UInt64 := ((((x * 3 + 8) * 5 + 1) * 7 + 2) * 11 + 3) * 13 + 4'
@@ -195,23 +209,23 @@ leanBuild A B C
 cat > "$T/expect.lean" <<'EOF'
 def mix (x : UInt64) : UInt64 := ((((x * 3 + 8) * 5 + 1) * 7 + 2) * 11 + 3) * 13 + 4
 def twist (x y : UInt64) : UInt64 := mix x + mix y * 5
-def main : IO Unit := IO.println ((twist 9 10 + mix 9 + mix 2 + 100) % 256)
+def main : IO Unit := IO.println ((twist 9 10 + mix 9 + 3 + mix 2 + 5 + 100) % 256)
 EOF
 expect="$("$lean" --run "$T/expect.lean")"
 for t in x64-linux arm64-linux; do
   got="$(build "$t")"
-  [ "$got" = "Tests.Sep.A Tests.Sep.B Tests.Sep.C " ] || fail "(f) $t: compiled '$got', expected all three"
+  [ "$got" = "Tests.Sep.A Tests.Sep.B Tests.Sep.C " ] || fail "(g) $t: compiled '$got', expected all three"
 done
 checkRun "$expect"
-echo "modules-check: (f) after an edit of A beyond the slack A, B and C are compiled; images exit $expect"
+echo "modules-check: (g) after an edit of A beyond the slack A, B and C are compiled; images exit $expect"
 
-# (g) a stale object
+# (h) a stale object
 for t in x64-linux arm64-linux; do
   cp "$T/b-old-$t.mpo" "$T/build/$t/Tests.Sep.B.mpo"
   if out="$(.lake/build/bin/mpc --target "$t" --link "$T/build/$t/"Tests.Sep.{A,B,C}.mpo -o "$T/stale" 2>&1)"; then
-    fail "(g) $t: B's object from before the edit was linked"
+    fail "(h) $t: B's object from before the edit was linked"
   fi
-  echo "$out" | grep -q "no longer exports" || fail "(g) $t: refused for another reason: $out"
+  echo "$out" | grep -q "no longer exports" || fail "(h) $t: refused for another reason: $out"
 done
-echo "modules-check: (g) B's object compiled against A's old signature is refused at link"
+echo "modules-check: (h) B's object compiled against A's old signature is refused at link"
 echo "modules-check: OK"

@@ -214,3 +214,6 @@ import Millipede.Top.Modules
 import Millipede.Object.ModuleProof
 import Millipede.Core.CostContract
 import Millipede.Top.PathBound
+import Millipede.Object.Renumber
+import Millipede.Object.ModuleSound
+import Millipede.RegAlloc.ModCongr

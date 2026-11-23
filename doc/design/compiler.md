@@ -90,7 +90,9 @@ after register allocation, the parameters' locations, the locations live at entr
 the instructions that run from the entry, which is recorded rounded up so that a small change of
 the callee keeps it. A module numbers its own functions and names other modules' functions by
 symbol, so its object depends only on its own functions and the signatures it imports, and the
-linker checks that every module was compiled against the signatures the others export.
+linker checks that every module was compiled against the signatures the others export. Before it
+compiles the modules, the compiler checks that the program the modules make together holds each
+function of the linearized program, renumbered, which makes the first a refinement of the second.
 
 Register allocation rewrites a Lin program into another Lin program in which each frame slot is
 replaced by a location. The first `k` locations of each frame are machine registers and the rest

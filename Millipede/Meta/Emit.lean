@@ -32,8 +32,11 @@ each shorter prefix of them, which are the fallbacks the backend tries.
 for each Lean module that declares a function of the program and one for the program's own
 module, with the list `modules.txt` of the modules in the order of compilation. A function belongs
 to the module that declares it, and a function of the table named `n#k` to the module of `n`.
-`scripts/modules.sh` compiles the units with `mpc --module`, each against the signature files of
-the modules it calls into, and links the objects with `mpc --link`. It refuses a program as
+A unit holds, besides the functions the program calls, every closed `mp def` of its module whose
+parameters are values and whose obligations are proved, so that a program that starts to call
+one does not change the unit. `scripts/modules.sh` compiles the units with `mpc --module`, each
+against the signature files of the modules it calls into, and links the objects with
+`mpc --link`. It refuses a program as
 `#mp_emit` does, and the units hold the program without Core passes.
 
 `mp_entry% "name" "description" p` is the term `Entry.mk "name" "description" p p.safe "p.safe" tab`
@@ -188,17 +191,40 @@ private unsafe def evalNamesUnsafe (e : Expr) : TermElabM (List String) :=
 @[implemented_by evalNamesUnsafe]
 private opaque evalNames (e : Expr) : TermElabM (List String)
 
+/-- The functions of the modules `mods` that a module unit holds besides those the program calls:
+every closed `mp def` declared in one of them with value parameters only and a proof of its
+obligations, as `FnDef` terms. -/
+def moduleExtras (mods : List Name) : MetaM (List Expr) := do
+  let env ← getEnv
+  let mut out : Array Expr := #[]
+  for (n, en) in (registry.getState env).toList do
+    let .fn i := en | continue
+    unless i.nGen == 0 && !i.isRef && i.hasSafe do continue
+    unless mods.contains (Audit.declModule env n) do continue
+    let expName := n ++ `exp
+    let some ci := env.find? expName | continue
+    let ty ← whnf ci.type
+    unless ty.isAppOfArity ``Exp 2 do continue
+    let args := ty.getAppArgs
+    out := out.push (mkAppN (mkConst ``FnDef.mk) #[toExpr n.toString, args[0]!, args[1]!,
+      mkConst expName])
+  return out.toList
+
 @[command_elab mpEmitModules] def elabMpEmitModules : CommandElab := fun stx => liftTermElabM do
   let p ← realizeGlobalConstNoOverloadWithInfo stx[1]
   let out := stx[2].isStrLit?.getD ""
   let desc := ((← findDocString? (← getEnv) p).getD "").splitOn "\n" |>.head!
   let e ← withRef stx[1] (mkEntry p p.toString desc)
-  let names ← evalNames (mkApp (mkConst ``Entry.tableNames) e)
   let env ← getEnv
-  let modOf := fun (n : String) => (Audit.declModule env ((n.splitOn "#").headD n).toName).toString
-  let top := (Audit.declModule env p).toString
-  let mods := names.map fun n => (n, modOf n)
-  match ← (← evalEmit (mkApp4 (mkConst ``Entry.writeModules) e (toExpr mods) (toExpr top) (toExpr out)) : IO _) with
+  let baseName := fun (n : String) => ((n.splitOn "#").headD n).toName
+  let top := Audit.declModule env p
+  let names ← evalNames (mkApp2 (mkConst ``Entry.tableNames) e (← mkListLit (mkConst ``FnDef) []))
+  let modsUsed := (names.map fun n => Audit.declModule env (baseName n)).eraseDups ++ [top]
+  let extras ← mkListLit (mkConst ``FnDef) (← moduleExtras modsUsed)
+  let names ← evalNames (mkApp2 (mkConst ``Entry.tableNames) e extras)
+  let mods := names.map fun n => (n, (Audit.declModule env (baseName n)).toString)
+  match ← (← evalEmit (mkAppN (mkConst ``Entry.writeModules)
+      #[e, toExpr mods, toExpr top.toString, toExpr out, extras]) : IO _) with
   | .ok n => logInfo m!"wrote {n} module units to {out}; safety: `{p ++ `safe}`"
   | .error err => throwError "compile refused `{p}`: {err}"
 

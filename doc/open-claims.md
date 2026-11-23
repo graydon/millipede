@@ -13,9 +13,11 @@ a theorem proves it or when it is listed here.
   `revchunks`: the kernel does not finish the budget potential `Sel.potential` (20 minutes).
   Checked by `#guard` in Tests/Witness.lean.
 - `Exp.cost_le_ones.Statement` — Millipede/Format/Cost.lean — that the static cost under a cost model is at most its largest constant times the cost under `CostModel.ones`, which would carry the step bounds of `mp format steps` to every cost model: the induction over `Exp` needs a monotonicity lemma for each of its 21 constructors, which is not written.
-- `Mod.compileModular_sound.Statement` — Millipede/Object/ModuleProof.lean — that the compiler which compiles a program module by module and links the objects (`compileModular`) is sound on both targets: each pass of a module's compile is not yet proved to agree with the whole-program backend on the functions the modules make together. Tested by scripts/modules-check.sh.
 - `CompilePath.Statement` — Millipede/Top/PathBound.lean — that a bound on the steps of the source's reactor steps bounds the machine's instructions per step: the reactor semantics `Program.sem` and the simulations of the lowering and of selection carry the clock of the static `p.stepCost`, not of the steps taken, and the Core passes compare only static costs, so the optimised program's steps are not related to the source's.
 - `httpd.stepBound.Statement` — Examples/Httpd/Cost.lean — that each reactor step of the server takes at most 100,000,000 steps under `X64.κ`: it needs a cost contract for each function on the path from `step` to `scan` and the sum of the bytes that the scans of one request search, which is about seven times the request; the source semantics takes 1,474,266 steps in the largest step of a request with 18 headers.
+- `Mod.compileModular_sound.Statement` — Millipede/Object/ModuleProof.lean — that the compiler which compiles a program module by module, as the driver does (`compileModular`), is sound on both targets; `compileModular_sound_of` derives it from the two statements below. Tested by scripts/modules-check.sh.
+- `Mod.modulesX64.Statement` — Millipede/Object/ModuleSound.lean — that the modules' compiles for x64 are one run of the backend's passes on the program they make together (a refinement by an allocated program whose selection, budget check, objects and link give the linked bytes): the allocation, live-set, clobber, selection and instruction-count checks of a module are not yet carried to that program, nor `Asm.ObjectsOf` through the renaming of an object's symbols.
+- `Mod.modulesA64.Statement` — Millipede/Object/ModuleSound.lean — the same for arm64, blocked likewise.
 
 ## Still refused by `compile` (open)
 
@@ -61,6 +63,11 @@ Surface and tooling:
   call site, so its frontend's time grows with the call tree. The Core passes enter a callee's
   body at every call site too. Generic definitions whose instances share a name are lowered at
   each call site.
+- A function with reference parameters is lowered once for each kind of argument its callers pass,
+  which is a place, a slice or a pair of places, and a generic function only at the instances the
+  program reaches, so a client that changes those recompiles the module that defines the function.
+  The linker keeps every function of an object, so a program linked from modules holds functions
+  it never calls.
 - Information-flow labels follow the fields of one structure type in each check. A parameter of a
   second structure with labelled fields gets the join of their labels, and a labelled structure
   inside another is not read. There is no label polymorphism, a generic definition cannot have

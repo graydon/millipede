@@ -102,7 +102,8 @@ shorter prefix of them, so that `mpc` can fall back to fewer passes.
 `#mp_emit_modules p "dir"` writes one module unit `dir/M.mpm` for each Lean module `M` that
 declares a function of `p`, and `dir/modules.txt`, which lists the modules in the order of
 compilation, each followed by the modules it calls into. The units hold the program without Core
-passes. `mpc --module` compiles one unit against the signature files of the modules it calls into
+passes. A unit holds, besides the functions the program calls, every closed `mp def` of its
+module whose parameters are values and whose obligations are proved. `mpc --module` compiles one unit against the signature files of the modules it calls into
 and writes the object and the module's own signature file, `mpc --imports` prints the signatures
 a unit imports, and `mpc --link` links the objects and writes the ELF file and its ledger.
 `scripts/modules.sh UNITDIR BUILDDIR OUT` compiles only the modules whose unit or imported

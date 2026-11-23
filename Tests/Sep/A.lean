@@ -7,7 +7,8 @@ The program of `Tests/Sep/C.lean` calls into this module directly and through
 `Tests/Sep/B.lean`, and `scripts/modules-check.sh` compiles each of the three to its own object.
 The script edits a copy of `mix` to show that a change of its body that keeps its signature leaves
 the other modules' objects alone, and that a larger change makes the modules that call it compile
-again.
+again. `addN` has an instance for each size, called from B and from C, and the program does not call
+`extra`.
 -/
 
 namespace Millipede.Tests.Sep.A
@@ -17,5 +18,19 @@ mp def mix (x : UInt64) : UInt64 := x * 3 + 7
 
 /-- Two mixed words, combined. -/
 mp def twist (x y : UInt64) : UInt64 := mix x + mix y * 5
+
+/-- A function the program does not call, which the module's unit holds all the same. -/
+mp def extra (x : UInt64) : UInt64 := x + 100
+
+section
+variable (n : Nat)
+
+/-- Adds the size `n`, a generic function whose instances share one name. -/
+mp def addN (x : UInt64) : UInt64 := do
+  let mut c := x
+  for _ in 0...n do
+    c := c + 1
+  c
+end
 
 end Millipede.Tests.Sep.A
