@@ -35,6 +35,10 @@ The mutants act on three of the intermediate programs:
   for a fill with a literal, `loop-copy-short` for a copied argument. `aliasFor` names `bFill`
   and `bCopy` of `ByteFuncs.lean`.
 * On the Lin program, unsigned `<` becomes `≤`, and byte and word stores are swapped.
+  `lin-share-name` redirects every call to the first function with the callee's name, frame and
+  code length, as a compiler would that shared functions by too weak a test of equality.
+  `aliasFor` names `shTop` of `ShareFuncs.lean`, which calls two instances of `gTri` that differ
+  only in their loop bound.
 * On the Asm program, `setb` becomes `setbe`, `movzx` byte loads become word loads, byte and word
   stores are swapped, `shl` becomes `shr` and `sub` becomes `add`.
 -/
@@ -78,7 +82,7 @@ inductive Mutant where
   | loopFillShort | loopCopyShort
   | slotReadOff | slotStale | slotBranch | slotCntStep | slotAccNext | slotReadNarrow
   | slotCarry | slotCallRes | slotArg | slotTag | slotAsgOff | slotChunkNarrow | slotStraddle
-  | linUlt | linStoreWidth
+  | linUlt | linStoreWidth | linShareName
   | selSetb | selMovzx | selStore8 | selShl | selSub
 deriving DecidableEq
 
@@ -98,7 +102,7 @@ def Mutant.name : Mutant → String
   | .slotCallRes => "slot-call-res" | .slotArg => "slot-arg" | .slotTag => "slot-tag"
   | .slotAsgOff => "slot-asg-off" | .slotChunkNarrow => "slot-chunk-narrow"
   | .slotStraddle => "slot-straddle"
-  | .linUlt => "lin-ult" | .linStoreWidth => "lin-store-width"
+  | .linUlt => "lin-ult" | .linStoreWidth => "lin-store-width" | .linShareName => "lin-share-name"
   | .selSetb => "sel-setb" | .selMovzx => "sel-movzx" | .selStore8 => "sel-store8"
   | .selShl => "sel-shl" | .selSub => "sel-sub"
 
@@ -109,7 +113,7 @@ def Mutant.all : List Mutant :=
    .ptrPairAlias, .loopFillShort, .loopCopyShort, .slotReadOff, .slotStale, .slotBranch, .slotCntStep, .slotAccNext,
    .slotReadNarrow, .slotCarry, .slotCallRes, .slotArg, .slotTag, .slotAsgOff,
    .slotChunkNarrow, .slotStraddle, .linUlt,
-   .linStoreWidth, .selSetb, .selMovzx,
+   .linStoreWidth, .linShareName, .selSetb, .selMovzx,
    .selStore8, .selShl, .selSub]
 
 /-- The mutants aimed at references compiled as addresses. The self-test runs them on the pointer
@@ -266,6 +270,7 @@ def aliasFor : Mutant → List String
       "iPairPass", "iPairRev", "svSort", "svRev"]
   | .loopFillShort => ["bFill"]
   | .loopCopyShort => ["bCopy"]
+  | .linShareName => ["shTop"]
   | _ => []
 
 /-- The functions of `SlotFuncs.lean` and `LoopFuncs.lean` that exercise the feature a slot mutant
@@ -588,6 +593,14 @@ def Mutant.lin (m : Mutant) (P : Lin.Prog) : Lin.Prog :=
   | .linStoreWidth => mapLin (fun
       | .store .w8 a off b => .store .w64 a off b
       | .store .w64 a off b => .store .w8 a off b
+      | i => i) P
+  | .linShareName =>
+    let first := fun (g : Nat) => match P.funs[g]? with
+      | some f => (P.funs.findIdx? fun f' =>
+          f'.name == f.name && f'.frame == f.frame && f'.code.length == f.code.length).getD g
+      | _ => g
+    mapLin (fun
+      | .call g args d => .call (first g) args d
       | i => i) P
   | _ => P
 

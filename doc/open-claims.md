@@ -49,6 +49,9 @@ Surface and tooling:
 - `inline` definitions with block parameters are not built, because no client needed one.
 - Contracts about events: `p.reach` is not derived for an effectful `init` whose contract is not about events; a root invariant of a program whose `step` has a contract about events is proved from the step's body (`kvsrv.inv_step`), since the contract says nothing of a run after `exit`.
 - Formats have no reader of one field in place, no constants or ignored runs over eight bytes, and no step bound in terms of the description; `mp format`'s step from the text to the description and `T.toVal` is trusted, and a program over generated code has no trace theorem. 
+- Flat, and so a unit file, holds a copy of a callee's body at every call site, and `compile`
+  looks a callee up in a list at every call, so its time grows faster than the number of functions
+  above a few thousand.
 - Images pad their headers and each text and read-only segment to a page in the file, 64 KiB on
   arm64 and 4 KiB on x64: the loader model needs page-aligned file offsets and segment addresses,
   and a layout with segments inside pages, as `ld`'s, needs a model whose mapped pages hold the

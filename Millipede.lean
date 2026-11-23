@@ -186,3 +186,4 @@ import Millipede.Compile.Unit
 import Millipede.Compile.UnitFile
 import Millipede.Top.Refine
 import Millipede.Format.Nested
+import Millipede.Compile.LinearizeFast

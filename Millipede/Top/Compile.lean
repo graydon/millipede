@@ -1,6 +1,6 @@
 import Millipede.Top.Statement
 import Millipede.Compile.LowerLawful
-import Millipede.Compile.Linearize
+import Millipede.Compile.LinearizeFast
 import Millipede.Compile.AssembleProof
 import Millipede.Target.X64.Budget
 import Millipede.Object.Link

@@ -1052,9 +1052,9 @@ theorem nodup_norm (o : Obj) :
 /-- The order of each object's symbols does not change what `link` does. -/
 theorem link_norm (cfg : Link.Config) (objs : List Obj) :
     Link.link cfg (objs.map Obj.norm) = Link.link cfg objs := by
-  have hall : ((objs.map Obj.norm).all fun o => decide (o.symbols.map (·.name)).Nodup) =
-      objs.all fun o => decide (o.symbols.map (·.name)).Nodup := by
-    simp only [List.all_map, Function.comp_def, nodup_norm]
+  have hall : ((objs.map Obj.norm).all fun o => Link.namesNodup (o.symbols.map (·.name))) =
+      objs.all fun o => Link.namesNodup (o.symbols.map (·.name)) := by
+    simp only [List.all_map, Function.comp_def, Link.namesNodup, nodup_norm]
   have hsec : ((objs.map Obj.norm).all fun o => o.symbols.all (·.sec < o.sections.length)) =
       objs.all fun o => o.symbols.all (·.sec < o.sections.length) := by
     simp only [List.all_map, Function.comp_def]
@@ -1066,8 +1066,8 @@ theorem link_norm (cfg : Link.Config) (objs : List Obj) :
     intro g; simp [Link.groupItems, items_norm]
   unfold Link.link
   rw [hall, hsec, globalNames_norm, layout_norm]
-  by_cases hn : (objs.all fun o => decide ((o.symbols.map (·.name)).Nodup)) = true
-  · have hn' : ∀ o ∈ objs, (o.symbols.map (·.name)).Nodup := by simpa using hn
+  by_cases hn : (objs.all fun o => Link.namesNodup (o.symbols.map (·.name))) = true
+  · have hn' : ∀ o ∈ objs, (o.symbols.map (·.name)).Nodup := by simpa [Link.namesNodup] using hn
     have hr := resolve_norm (Link.layout cfg objs) hn'
     simp only [allRelocsOk_norm _ hr, content_norm _ hr, hg, globalAddr_norm]
   · simp only [Bool.not_eq_true] at hn

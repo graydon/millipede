@@ -68,7 +68,7 @@ inductive Instr where
   | ext (sym : String) (noreturn : Bool) (x : Nat) (args : List ExtArg)
   /-- Pays for one Core construct. -/
   | tick (t : Tick)
-deriving Repr, Inhabited
+deriving Repr, Inhabited, DecidableEq
 
 /-- A Lin function has a name for symbols, a declared frame size in words, code, and the operands
 it returns. -/
@@ -77,7 +77,7 @@ structure Fn where
   frame : Nat
   code : List Instr
   ret : List Operand
-deriving Repr, Inhabited
+deriving Repr, Inhabited, DecidableEq
 
 /-- A Lin program has functions referred to by index, an entry function, and a data region. The
 program's memory is the `mem` bytes at addresses `[0, mem)`, which hold the static storage of

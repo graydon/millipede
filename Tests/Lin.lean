@@ -57,8 +57,8 @@ example : linAgree κ2 ω0 clamp3 (.cons 5 (.cons 7 (.cons 18446744073709551610 
 /-- A wrong expected value is noticed. -/
 example : (linRun κ2 ω0 clamp3 (.cons 1 (.cons 2 (.cons 3 .nil))) 1000).map (·.1) ≠
     some (Data.encodeBytes (7 : UInt64)) := by decide +kernel
-/-- `clamp3` has two call sites, which give two hoisted callees before `main`. -/
-example : (linOf clamp3).funs.length = 3 ∧ (linOf clamp3).main = 2 := by decide +kernel
+/-- `clamp3` has two call sites of the same callee, which share one function before `main`. -/
+example : (linOf clamp3).funs.length = 2 ∧ (linOf clamp3).main = 1 := by decide +kernel
 
 /-! ## Every primitive -/
 
@@ -148,8 +148,9 @@ def maxDepth (κ : CostModel) (ω : Oracle) (φ : FrameModel) (P : Lin.Prog) :
     | none => none
     | some s' => (maxDepth κ ω φ P n s').map (max (s.depth φ P))
 
-/-- Nested calls from `main` to `clamp3` to `clampAdd` give three frames. -/
-example : (linearize (lowerProg callProg) callProg.memBytes).funs.length = 4 := by decide +kernel
+/-- Nested calls from `main` to `clamp3` to `clampAdd` give three frames, and the two calls of
+`clampAdd` share one function. -/
+example : (linearize (lowerProg callProg) callProg.memBytes).funs.length = 3 := by decide +kernel
 /-- The static bound is the main frame plus the frames of the calls it makes, and it is within
 Core's stack measure, which charges every activation at least the scratch slots. -/
 example : (linearize (lowerProg callProg) callProg.memBytes).stackBytes φ8 =

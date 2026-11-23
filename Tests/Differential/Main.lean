@@ -6,6 +6,7 @@ import Tests.Differential.SliceFuncs
 import Tests.Differential.LoopFuncs
 import Tests.Differential.DoFuncs
 import Tests.Differential.GenericFuncs
+import Tests.Differential.ShareFuncs
 import Tests.Differential.PairFuncs
 import Tests.Differential.InPlaceFuncs
 import Tests.Differential.ByteFuncs
@@ -61,7 +62,7 @@ namespace Millipede.Tests.Differential
 open Millipede
 
 /-- Every differential function, the scalar ones first and then those over memory. -/
-def allFuncs : List TestFn := funcs ++ memFuncs ++ ptrFuncs ++ sliceFuncs ++ loopFuncs ++ pairFuncs ++ inPlaceFuncs ++ byteFuncs ++ subViewFuncs ++ slotFuncs ++ unitFuncs ++ overflowFuncs ++ doFuncs ++ genericFuncs
+def allFuncs : List TestFn := funcs ++ memFuncs ++ ptrFuncs ++ sliceFuncs ++ loopFuncs ++ pairFuncs ++ inPlaceFuncs ++ byteFuncs ++ subViewFuncs ++ slotFuncs ++ unitFuncs ++ overflowFuncs ++ doFuncs ++ genericFuncs ++ shareFuncs
 
 /-- Edge values of `U64`. -/
 def edges : List UInt64 :=
@@ -348,7 +349,7 @@ def main (args : List String) : IO UInt32 := do
     return 0
   | ["genmut", dir, mt, name] =>
     -- the harness of a memory function compiled with a seeded bug in one pass
-    match Mutant.ofName mt, (memFuncs ++ ptrFuncs ++ sliceFuncs ++ loopFuncs ++ pairFuncs ++ inPlaceFuncs ++ byteFuncs ++ subViewFuncs ++ slotFuncs ++ overflowFuncs).find? (·.name == name) with
+    match Mutant.ofName mt, (memFuncs ++ ptrFuncs ++ sliceFuncs ++ loopFuncs ++ pairFuncs ++ inPlaceFuncs ++ byteFuncs ++ subViewFuncs ++ slotFuncs ++ overflowFuncs ++ shareFuncs).find? (·.name == name) with
     | some m, some f =>
       IO.FS.createDirAll dir
       let o ← envOpts
@@ -420,7 +421,7 @@ def main (args : List String) : IO UInt32 := do
     let mut c := 0
     for P in lins do
       let (P', maps, _) := RegAlloc.Alloc.allocate { k := 0 } P
-      c := c + P'.funs.length + maps.length
+      c := c + P'.funs.length + maps.size
     let t2 ← IO.monoMsNow
     for P in lins do
       let (P', maps, _) := RegAlloc.Alloc.allocate { k := 0 } P

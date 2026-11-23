@@ -157,16 +157,16 @@ def liveOk (P : Lin.Prog) : Bool :=
 
 /-- A bug that marks every location dead after a call. -/
 def bugAfterCall (P : Lin.Prog) (lv : LiveSets) : LiveSets :=
-  (P.funs.zip lv).map fun (fn, l) => (List.range l.length).map fun pc =>
+  (P.funs.zip lv.toList).toArray.map fun (fn, l) => (Array.range l.size).map fun pc =>
     match fn.code[pc - 1]? with
     | some (Lin.Instr.call ..) => if pc = 0 then l.getD pc [] else []
     | _ => l.getD pc []
 
 /-- A bug that adds, at the target of a jump, a location the jump's set does not hold. -/
 def bugJoin (P : Lin.Prog) (lv : LiveSets) : LiveSets :=
-  (P.funs.zip lv).map fun (fn, l) =>
+  (P.funs.zip lv.toList).toArray.map fun (fn, l) =>
     let fresh := fn.frame
-    (List.range l.length).map fun pc =>
+    (Array.range l.size).map fun pc =>
       if fn.code.any (fun i => match i with | .jmp t => t == pc | _ => false) then
         fresh :: l.getD pc [] else l.getD pc []
 

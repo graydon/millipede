@@ -160,7 +160,8 @@ if [ "$selftest" = 1 ]; then
     # `bTok` loads bytes of a byte slice between non-zero bytes.
     local sub="mBump mEnum mChecked mNested mop mGuarded mSlots mMixed bTok"
     case "$m" in ptr-*|copy-*) sub="$($EXE list-ptr | tr '\n' ' ')" ;; flat-trunc8|flat-zext8) sub="bTok bOps ovByte" ;;
-      slot-*) sub="$($EXE list-slot | tr '\n' ' ') lNest" ;; loop-*) sub="bFill bCopy" ;; esac
+      slot-*) sub="$($EXE list-slot | tr '\n' ' ') lNest" ;; loop-*) sub="bFill bCopy" ;;
+      lin-share-*) sub="shTop" ;; esac
     # shellcheck disable=SC2086
     n="$(mutant_run genmut "$m" "$d" $sub)" || return 1
     if [ "$n" = 0 ]; then echo "selftest: mutant $m NOT caught"; return 1; fi

@@ -1,5 +1,7 @@
 import Millipede.Object.Image
 import Millipede.Object.Obj
+import Std.Data.HashMap
+import Std.Data.HashSet
 
 /-!
 # The linker
@@ -162,6 +164,86 @@ def resolve (L : Layout) (objs : List Obj) (j : Nat) (n : String) : Option UInt6
   | some s => (symAddr L j s).map UInt64.ofNat
   | none => globalAddr L objs n
 
+/-! ### Symbol tables
+
+`resolve` scans the symbols of the objects for each reference. The compiled linker instead builds,
+once per section and once per object, hash maps from names to the first symbol with that name,
+and `resolveWith` looks a reference up in them. `resolveWith_eq` proves the two equal. -/
+
+/-- The symbols `syms` by name, each name mapped to `f` of its first symbol, over the map `m`. -/
+def symTable {β : Type} (f : Symbol → β) (syms : List Symbol) (m : Std.HashMap String β) :
+    Std.HashMap String β :=
+  syms.foldr (fun s m => m.insert s.name (f s)) m
+
+theorem symTable_get {β : Type} (f : Symbol → β) (m : Std.HashMap String β) (n : String) :
+    ∀ syms : List Symbol, (symTable f syms m)[n]? = ((syms.find? (·.name == n)).map f).or m[n]?
+  | [] => by simp [symTable]
+  | s :: ss => by
+    have ih := symTable_get f m n ss
+    simp only [symTable, List.foldr_cons] at ih ⊢
+    rw [Std.HashMap.getElem?_insert, ih, List.find?_cons]
+    cases s.name == n <;> simp
+
+/-- The global symbols of the objects numbered from `j`, each name mapped to its first object
+and symbol. -/
+def globalTable : Nat → List Obj → Std.HashMap String (Nat × Symbol)
+  | _, [] => ∅
+  | j, o :: os => symTable (fun s => (j, s)) (o.symbols.filter (·.global)) (globalTable (j + 1) os)
+
+theorem globalTable_get (n : String) :
+    ∀ (j : Nat) (objs : List Obj), (globalTable j objs)[n]? = globalSym n j objs
+  | _, [] => by simp [globalTable, globalSym]
+  | j, o :: os => by
+    have hp : (fun a : Symbol => decide (a.global = true ∧ (a.name == n) = true)) =
+        fun s => s.global && s.name == n := by funext a; simp only [Bool.decide_and, Bool.decide_eq_true]
+    simp only [globalTable, globalSym, symTable_get, globalTable_get n (j + 1) os, List.find?_filter,
+      hp]
+    cases o.symbols.find? (fun s => s.global && s.name == n) <;> rfl
+
+/-- The symbols of object `j`, each name mapped to its first symbol. -/
+def localTable (objs : List Obj) (j : Nat) : Std.HashMap String Symbol :=
+  symTable id (((objs[j]?).map (·.symbols)).getD []) ∅
+
+/-- Symbol resolution for references from object `j` through the tables `loc` of its own symbols
+and `glob` of the global symbols. -/
+def resolveWith (L : Layout) (j : Nat) (loc : Std.HashMap String Symbol)
+    (glob : Std.HashMap String (Nat × Symbol)) (n : String) : Option UInt64 :=
+  match loc[n]? with
+  | some s => (symAddr L j s).map UInt64.ofNat
+  | none =>
+    match glob[n]? with
+    | some (j', s) => (symAddr L j' s).map UInt64.ofNat
+    | none => none
+
+theorem resolveWith_eq (L : Layout) (objs : List Obj) (j : Nat) :
+    resolveWith L j (localTable objs j) (globalTable 0 objs) = resolve L objs j := by
+  funext n
+  simp only [resolveWith, localTable, resolve, globalAddr, symTable_get, globalTable_get,
+    Std.HashMap.getElem?_empty, Option.or_none]
+  cases objs[j]? <;> simp
+
+/-- `decide l.Nodup` through a hash set of the names seen so far, given the set `s`. -/
+def nodupGo : List String → Std.HashSet String → Bool
+  | [], _ => true
+  | x :: xs, s => !s.contains x && nodupGo xs (s.insert x)
+
+theorem nodupGo_eq : ∀ (l : List String) (s : Std.HashSet String),
+    nodupGo l s = decide (l.Nodup ∧ ∀ x ∈ l, s.contains x = false)
+  | [], s => by simp [nodupGo]
+  | x :: xs, s => by
+    rw [nodupGo, nodupGo_eq xs]
+    cases hx : s.contains x <;> simp [Std.HashSet.contains_insert, List.nodup_cons] <;> grind
+
+/-- The names are pairwise distinct. -/
+def namesNodup (l : List String) : Bool := decide l.Nodup
+
+/-- `namesNodup` through a hash set, which is what the compiled code runs. -/
+def namesNodupFast (l : List String) : Bool := nodupGo l ∅
+
+@[csimp] theorem namesNodup_eq_fast : @namesNodup = @namesNodupFast := by
+  funext l
+  simp [namesNodup, namesNodupFast, nodupGo_eq]
+
 /-! ### Fast evaluation of `applyRelocs` and `relocsOk`
 
 The model patches a list once per relocation, which takes time quadratic in the code size because
@@ -241,6 +323,16 @@ def content (L : Layout) (objs : List Obj) (it : Item) (a : Nat) : Option (List 
   (applyRelocs (resolve L objs it.obj) (UInt64.ofNat a) it.idx it.relocs it.sec.bytes).map
     (· ++ List.replicate it.sec.bssSize 0)
 
+/-- `content` through symbol tables, which is what the compiled code runs. -/
+def contentFast (L : Layout) (objs : List Obj) (it : Item) (a : Nat) : Option (List UInt8) :=
+  let σ := resolveWith L it.obj (localTable objs it.obj) (globalTable 0 objs)
+  (applyRelocs σ (UInt64.ofNat a) it.idx it.relocs it.sec.bytes).map
+    (· ++ List.replicate it.sec.bssSize 0)
+
+@[csimp] theorem content_eq_fast : @content = @contentFast := by
+  funext L objs it a
+  simp only [content, contentFast, resolveWith_eq]
+
 /-- The bytes of a group placed from `cur`, which are the alignment padding and the contents. -/
 def emit (cont : Item → Nat → Option (List UInt8)) : Nat → List Item → Option (List UInt8)
   | _, [] => some []
@@ -288,17 +380,19 @@ def relocsOk (L : Layout) (objs : List Obj) (j : Nat) (o : Obj) : Bool :=
     | none => false
     | some s => r.offset + r.kind.width ≤ s.bytes.length && (resolve L objs j r.sym).isSome
 
-/-- `relocsOk` against precomputed section lengths, which is what the compiled code runs. -/
+/-- `relocsOk` against precomputed section lengths and symbol tables, which is what the compiled
+code runs. -/
 def relocsOkFast (L : Layout) (objs : List Obj) (j : Nat) (o : Obj) : Bool :=
   let lens := (o.sections.map fun s => s.bytes.length).toArray
+  let σ := resolveWith L j (localTable objs j) (globalTable 0 objs)
   o.relocs.all fun r =>
     match lens[r.sec]? with
     | none => false
-    | some n => r.offset + r.kind.width ≤ n && (resolve L objs j r.sym).isSome
+    | some n => r.offset + r.kind.width ≤ n && (σ r.sym).isSome
 
 @[csimp] theorem relocsOk_eq_fast : @relocsOk = @relocsOkFast := by
   funext L objs j o
-  simp only [relocsOk, relocsOkFast, List.getElem?_toArray, List.getElem?_map]
+  simp only [relocsOk, relocsOkFast, List.getElem?_toArray, List.getElem?_map, resolveWith_eq]
   congr; funext r
   cases o.sections[r.sec]? <;> rfl
 
@@ -314,8 +408,8 @@ def globalNames (objs : List Obj) : List String :=
 /-- The linker. -/
 def link (cfg : Config) (objs : List Obj) : Except String Image := do
   let P := 2 ^ cfg.pageBits
-  req (objs.all fun o => decide (o.symbols.map (·.name)).Nodup) "link: duplicate symbol"
-  req (decide (globalNames objs).Nodup) "link: duplicate global symbol"
+  req (objs.all fun o => namesNodup (o.symbols.map (·.name))) "link: duplicate symbol"
+  req (namesNodup (globalNames objs)) "link: duplicate global symbol"
   req (objs.all fun o => o.symbols.all (·.sec < o.sections.length))
     "link: symbol in a missing section"
   let L := layout cfg objs

@@ -129,12 +129,9 @@ theorem Compiled.call {P : Prog} {f pc : Nat} {name : String} {fr : Nat} {body :
       Compiled P g 0 body ∧ CodeAt P g (Stmt.len body) [.ret] := by
   obtain ⟨fs, hp, hc⟩ := h
   simp only [linS] at hp hc
-  obtain ⟨r, hr⟩ := hp
-  have hg : P.funs[(linS body 0 fs).2.length]? =
-      some ⟨name, fr, (linS body 0 fs).1 ++ [.ret], ret⟩ := by
-    rw [← hr]; simp
-  refine ⟨_, _, hc, hg, rfl, ⟨fs, ⟨[_] ++ r, by rw [← hr, List.append_assoc]⟩,
-    ⟨_, hg, [.ret], by simp⟩⟩, ⟨_, hg, [], ?_⟩⟩
+  have hg := getElem?_of_prefix hp (addFn_get ⟨name, fr, (linS body 0 fs).1 ++ [.ret], ret⟩ _)
+  refine ⟨_, _, hc, hg, rfl, ⟨fs, (addFn_prefix _ _).trans hp, ⟨_, hg, [.ret], by simp⟩⟩,
+    ⟨_, hg, [], ?_⟩⟩
   simp only [List.append_nil]
   rw [← linS_length body 0 fs]; exact List.drop_left' rfl
 
@@ -415,6 +412,26 @@ theorem rel_init (fp : Flat.Prog) (M : Nat) : Rel (linearize fp M) fp.init (line
 def DownList (fs : List Fn) : Prop :=
   ∀ (i : Nat) (fn : Fn), fs[i]? = some fn → ∀ g a d, Instr.call g a d ∈ fn.code → g < i
 
+/-- Adding a function whose calls go to functions of `fs` keeps calls going down, and the calls
+of the function go below its index. -/
+theorem addFn_down (fn : Fn) (fs : List Fn) (h : DownList fs)
+    (hc : ∀ g a d, Instr.call g a d ∈ fn.code → g < fs.length) :
+    DownList (addFn fn fs).2 ∧ (∀ g a d, Instr.call g a d ∈ fn.code → g < (addFn fn fs).1) ∧
+      (addFn fn fs).1 < (addFn fn fs).2.length := by
+  rcases addFn_cases fn fs with ⟨h₁, h₂⟩ | ⟨h₁, h₂⟩ <;> rw [h₁]
+  · refine ⟨h, fun g a d hm => h _ fn h₂ g a d hm, ?_⟩
+    exact (List.getElem?_eq_some_iff.1 h₂).1
+  · rw [h₂]
+    refine ⟨fun i f hi g a d hm => ?_, hc, by simp⟩
+    rw [List.getElem?_append] at hi
+    split at hi
+    · exact h i f hi g a d hm
+    · rename_i hlt
+      simp only [List.getElem?_singleton] at hi
+      split at hi
+      · cases hi; have := hc g a d hm; omega
+      · cases hi
+
 /-- Linearizing keeps calls going down, and the code's own calls go to functions it has already
 created. -/
 theorem linS_down : ∀ (s : Stmt) (pc : Nat) (fs : List Fn), DownList fs →
@@ -436,8 +453,13 @@ theorem linS_down : ∀ (s : Stmt) (pc : Nat) (fs : List Fn), DownList fs →
     have := (linS_prefix body (pc + Stmt.len pre + 1) (linS pre pc fs).2).length_le
     grind [linS]
   | .call name fr body ret args d, _, fs, h => by
-    have := linS_down body 0 fs h
-    grind [linS, DownList]
+    have hb := linS_down body 0 fs h
+    have ha := addFn_down ⟨name, fr, (linS body 0 fs).1 ++ [.ret], ret⟩ _ hb.1 (fun g a d hm => by
+      simp only [List.mem_append, List.mem_singleton, reduceCtorEq, or_false] at hm
+      exact hb.2 g a d hm)
+    refine ⟨ha.1, fun g a d hm => ?_⟩
+    simp only [linS, List.mem_singleton, Instr.call.injEq] at hm
+    rw [hm.1]; exact ha.2.2
   | .skip, _, _, h | .mov .., _, _, h | .bin .., _, _, h | .load .., _, _, h | .store .., _, _, h
   | .ext .., _, _, h | .tick _, _, _, h => ⟨h, by simp [linS]⟩
 
@@ -460,38 +482,54 @@ theorem linearize_callsDown (fp : Flat.Prog) (M : Nat) : (linearize fp M).CallsD
 
 /-! ## Frame sizes -/
 
+/-- The callee needs of code whose calls go below `g` are read from the first `g` needs. -/
+theorem callMax_take (acc : List Nat) (g : Nat) :
+    ∀ (code : List Instr), (∀ g' a d, Instr.call g' a d ∈ code → g' < g) →
+      callMax (acc.take g) code = callMax acc code
+  | [], _ => rfl
+  | i :: is, h => by
+    have ih := callMax_take acc g is (fun g' a d hm => h g' a d (List.mem_cons_of_mem _ hm))
+    cases i with
+    | call g' a d =>
+      have := h g' a d List.mem_cons_self
+      simp [callMax, ih, List.getD_eq_getElem?_getD, this]
+    | _ => simpa [callMax] using ih
+
 /-- The callee need of linearized code is the Flat call measure of the statement. -/
-theorem linS_callMax (φ : FrameModel) : ∀ (s : Stmt) (pc : Nat) (fs F : List Fn),
+theorem linS_callMax (φ : FrameModel) : ∀ (s : Stmt) (pc : Nat) (fs F : List Fn), DownList fs →
     (linS s pc fs).2 <+: F → callMax (needs φ F) (linS s pc fs).1 = Stmt.callBytes φ s
-  | .seq a b, pc, fs, F, h => by
+  | .seq a b, pc, fs, F, hd, h => by
     simp only [linS, callMax_append, Stmt.callBytes] at h ⊢
-    rw [linS_callMax φ a pc fs F ((linS_prefix b _ _).trans h), linS_callMax φ b _ _ F h]
-  | .ite c t e, pc, fs, F, h => by
+    rw [linS_callMax φ a pc fs F hd ((linS_prefix b _ _).trans h),
+      linS_callMax φ b _ _ F (linS_down a pc fs hd).1 h]
+  | .ite c t e, pc, fs, F, hd, h => by
     simp only [linS, callMax_append, Stmt.callBytes] at h ⊢
-    rw [linS_callMax φ t _ fs F ((linS_prefix e _ _).trans h), linS_callMax φ e _ _ F h]
+    rw [linS_callMax φ t _ fs F hd ((linS_prefix e _ _).trans h),
+      linS_callMax φ e _ _ F (linS_down t _ fs hd).1 h]
     simp only [callMax]; omega
-  | .while pre c body, pc, fs, F, h => by
+  | .while pre c body, pc, fs, F, hd, h => by
     simp only [linS, callMax_append, Stmt.callBytes] at h ⊢
-    rw [linS_callMax φ pre _ fs F ((linS_prefix body _ _).trans h), linS_callMax φ body _ _ F h]
+    rw [linS_callMax φ pre _ fs F hd ((linS_prefix body _ _).trans h),
+      linS_callMax φ body _ _ F (linS_down pre _ fs hd).1 h]
     simp only [callMax]; omega
-  | .call name fr body ret args d, _, fs, F, h => by
+  | .call name fr body ret args d, _, fs, F, hd, h => by
     simp only [linS, Stmt.callBytes] at h ⊢
-    obtain ⟨r, hr⟩ := h
-    have hg : F[(linS body 0 fs).2.length]? =
-        some ⟨name, fr, (linS body 0 fs).1 ++ [.ret], ret⟩ := by rw [← hr]; simp
-    have ht : F.take (linS body 0 fs).2.length = (linS body 0 fs).2 := by
-      rw [← hr, List.append_assoc]; exact List.take_left' rfl
+    have hb := linS_down body 0 fs hd
+    have ha := addFn_down ⟨name, fr, (linS body 0 fs).1 ++ [.ret], ret⟩ _ hb.1 (fun g a d hm => by
+      simp only [List.mem_append, List.mem_singleton, reduceCtorEq, or_false] at hm
+      exact hb.2 g a d hm)
+    have hg := getElem?_of_prefix h (addFn_get ⟨name, fr, (linS body 0 fs).1 ++ [.ret], ret⟩ _)
     simp only [callMax, List.getD_eq_getElem?_getD, needs_get φ _ _ _ hg, Option.getD_some,
-      fnNeed, ← needs_take, ht, callMax_append,
-      linS_callMax φ body 0 fs _ (List.prefix_refl _)]
+      fnNeed, callMax_take _ _ _ ha.2.1, callMax_append,
+      linS_callMax φ body 0 fs _ hd ((addFn_prefix _ _).trans h)]
     omega
-  | .skip, _, _, _, _ => rfl
-  | .mov .., _, _, _, _ => rfl
-  | .bin .., _, _, _, _ => rfl
-  | .load .., _, _, _, _ => rfl
-  | .store .., _, _, _, _ => rfl
-  | .ext .., _, _, _, _ => rfl
-  | .tick _, _, _, _, _ => rfl
+  | .skip, _, _, _, _, _ => rfl
+  | .mov .., _, _, _, _, _ => rfl
+  | .bin .., _, _, _, _, _ => rfl
+  | .load .., _, _, _, _, _ => rfl
+  | .store .., _, _, _, _, _ => rfl
+  | .ext .., _, _, _, _, _ => rfl
+  | .tick _, _, _, _, _, _ => rfl
 
 /-- The static stack bound of a linearized program is exactly the main frame plus the Flat call
 measure, in which every callee is counted with its declared frame. -/
@@ -505,7 +543,7 @@ theorem linearize_stackBytes (φ : FrameModel) (fp : Flat.Prog) (M : Nat) :
   simp only [Prog.stackBytes, List.getD_eq_getElem?_getD]
   rw [show (linearize fp M).main = (linS fp.main 0 []).2.length from rfl, needs_get φ _ _ _ hg]
   simp only [Option.getD_some, fnNeed, ← needs_take, ht, callMax_append,
-    linS_callMax φ fp.main 0 [] _ (List.prefix_refl _)]
+    linS_callMax φ fp.main 0 [] _ (fun i fn h => by simp at h) (List.prefix_refl _)]
   simp only [callMax]; omega
 
 /-! ## Well-formedness of linearized code -/
@@ -554,16 +592,28 @@ theorem linS_wf (P : Prog) : ∀ (s : Stmt) (pc : Nat) (fs : List Fn) (i fr len 
     grind [Instr.Wf, opsBelow_flat]
   | .call name fr' body ret args d, pc, fs, i, fr, len, hw, hp, hi, hl => by
     obtain ⟨hwb, hret, hargs, hargsb, hdst⟩ := hw
-    change (linS body 0 fs).2 ++ [_] <+: P.funs at hp
-    change ((linS body 0 fs).2 ++ [_]).length ≤ i at hi
-    have hg : P.funs[(linS body 0 fs).2.length]? =
-        some ⟨name, fr', (linS body 0 fs).1 ++ [.ret], ret⟩ := by
-      obtain ⟨r, hr⟩ := hp; rw [← hr]; simp
-    have := linS_wf P body 0 fs (linS body 0 fs).2.length fr' (Stmt.len body + 1) hwb
-      ((List.prefix_append _ _).trans hp) (Nat.le_refl _) (by omega)
-    simp only [linS, List.length_append, List.length_singleton, List.mem_singleton,
-      forall_eq] at *
-    grind [Instr.Wf, Fn.Wf, opsBelow_flat, linS_length]
+    simp only [linS] at hp hi ⊢
+    have hlt := (List.getElem?_eq_some_iff.1
+      (addFn_get ⟨name, fr', (linS body 0 fs).1 ++ [.ret], ret⟩ (linS body 0 fs).2)).1
+    have hg := getElem?_of_prefix hp (addFn_get _ _)
+    have ih := linS_wf P body 0 fs (linS body 0 fs).2.length fr' (Stmt.len body + 1) hwb
+      ((addFn_prefix _ _).trans hp) (Nat.le_refl _) (by omega)
+    refine ⟨fun ins hm => ?_, fun j f hj1 hj2 hjf => ?_⟩
+    · simp only [List.mem_singleton] at hm; subst hm
+      exact ⟨by omega, hargsb, _, hg, hargs, hdst⟩
+    · rcases addFn_cases ⟨name, fr', (linS body 0 fs).1 ++ [.ret], ret⟩ (linS body 0 fs).2 with
+        ⟨h1, _⟩ | ⟨h1, h2⟩
+      · rw [h1] at hj2; exact ih.2 j f hj1 hj2 hjf
+      · rw [h1, List.length_append, List.length_singleton] at hj2
+        rcases Nat.lt_or_ge j (linS body 0 fs).2.length with h' | h'
+        · exact ih.2 j f hj1 h' hjf
+        · obtain rfl : j = (linS body 0 fs).2.length := by omega
+          rw [h2] at hg; rw [hg] at hjf; cases hjf
+          refine ⟨hret, fun ins hm => ?_⟩
+          simp only [List.length_append, List.length_singleton, linS_length]
+          rcases List.mem_append.1 hm with hm | hm
+          · exact ih.1 ins hm
+          · simp only [List.mem_singleton] at hm; subst hm; trivial
 
 /-- A linearized program is well formed when the Flat main statement stays within the declared main
 frame. Its slots, jump targets, callee indices, argument counts and result ranges then all fit the

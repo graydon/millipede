@@ -44,8 +44,9 @@ open Lin (Instr Prog)
 /-- A location map, a list of pairs `(source slot, location)`. -/
 abbrev LocMap := List (Nat × Nat)
 
-/-- The map of function `i` at position `pc`, which is `[]` when absent. -/
-def mapOf (maps : List (List LocMap)) (i pc : Nat) : LocMap := (maps.getD i []).getD pc []
+/-- The map of function `i` at position `pc`, which is `[]` when absent. The maps are held in
+arrays so that a lookup takes constant time. -/
+def mapOf (maps : Array (Array LocMap)) (i pc : Nat) : LocMap := (maps.getD i #[]).getD pc []
 
 /-- Whether a target operand stands for a source operand, as an equal immediate or as the location
 of the slot. -/
@@ -101,7 +102,7 @@ def retLen (P : Prog) (g : Nat) : Nat := ((P.funs[g]?).map fun f => f.ret.length
 
 /-- The local check of instruction `ins` against its target `ins'` at position `pc` of function
 `i`, whose returned operands are `ret` and in the target `ret'`. -/
-def instrOk (P : Prog) (maps : List (List LocMap)) (i pc : Nat) (ret ret' : List Operand) :
+def instrOk (P : Prog) (maps : Array (Array LocMap)) (i pc : Nat) (ret ret' : List Operand) :
     Instr → Instr → Bool
   | .mov x a, .mov x' a' =>
     opOk (mapOf maps i pc) a a' &&
@@ -137,7 +138,7 @@ def all2 {α β : Type} (f : Nat → α → β → Bool) : Nat → List α → L
 
 /-- The check of one function, which requires the same number of instructions and of returned
 words and every instruction checked. -/
-def fnOk (P : Prog) (maps : List (List LocMap)) (i : Nat) (fn fn' : Lin.Fn) : Bool :=
+def fnOk (P : Prog) (maps : Array (Array LocMap)) (i : Nat) (fn fn' : Lin.Fn) : Bool :=
   fn.ret.length == fn'.ret.length &&
     all2 (fun pc ins ins' => instrOk P maps i pc fn.ret fn'.ret ins ins') 0 fn.code fn'.code
 
@@ -175,7 +176,7 @@ def wfCheck (P : Prog) : Bool :=
 
 /-- The checker, which requires the same entry function and data region, every function checked
 against its target, and the target well formed. -/
-def check (P P' : Prog) (maps : List (List LocMap)) : Bool :=
+def check (P P' : Prog) (maps : Array (Array LocMap)) : Bool :=
   P'.main == P.main && P'.mem == P.mem && all2 (fnOk P maps) 0 P.funs P'.funs && wfCheck P'
 
 /-- The frame check: every frame of `P'`, counted in the words of a selection with `k` preserved

@@ -73,7 +73,7 @@ theorem link_ok {cfg : Config} {objs : List Obj} {img : Image} (h : link cfg obj
   obtain ⟨_, h7, h⟩ := bind_ok h
   have e1 := req_ok h1; have e2 := req_ok h2; have e3 := req_ok h3; have e5 := req_ok h5
   have e6 := req_ok h6; have e7 := req_ok h7
-  simp only [List.all_eq_true, decide_eq_true_eq, Bool.and_eq_true, beq_iff_eq] at e1 e2 e3 e5 e6 e7
+  simp only [List.all_eq_true, namesNodup, decide_eq_true_eq, Bool.and_eq_true, beq_iff_eq] at e1 e2 e3 e5 e6 e7
   dsimp only at h
   split at h
   · rename_i T R W hT hR hW

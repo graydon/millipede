@@ -218,10 +218,10 @@ theorem all2_spec {α β : Type} {F : Nat → α → β → Bool} :
   | _, [], _ :: _, h => by simp [all2] at h
   | _, _ :: _, [], h => by simp [all2] at h
 
-variable {P P' : Prog} {maps : List (List LocMap)}
+variable {P P' : Prog} {maps : Array (Array LocMap)}
 
 /-- The parts of an accepted check. -/
-structure Checked (P P' : Prog) (maps : List (List LocMap)) : Prop where
+structure Checked (P P' : Prog) (maps : Array (Array LocMap)) : Prop where
   main : P'.main = P.main
   mem : P'.mem = P.mem
   len : P'.funs.length = P.funs.length

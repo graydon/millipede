@@ -128,7 +128,9 @@ following parts of the argument are trusted:
 - for arm64, the lemmas proved by `bv_decide`, whose proofs are checked by code that Lean compiles rather
   than by the kernel alone;
 - Lean's compiler and runtime, because the bytes come from running `compile` as compiled code,
-  while the theorem is about `compile` as a Lean function;
+  while the theorem is about `compile` as a Lean function. The compiled code runs array and
+  hash-map versions of `linearize` and of the linker's symbol resolution, which `@[csimp]` lemmas
+  prove equal to the list definitions;
 - the models of the two instruction sets, x64 and arm64, each restricted to the instructions
   Millipede emits;
 - the loader models, which say what state a Linux process starts in when it is given an ELF

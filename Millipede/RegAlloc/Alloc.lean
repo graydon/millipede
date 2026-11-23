@@ -152,7 +152,7 @@ def isReadOut : Instr → Bool
 /-- The result of allocating one function. -/
 structure FnRes where
   fn : Lin.Fn
-  maps : List LocMap
+  maps : Array LocMap
   /-- The number of webs in register locations, kept with `inSlots` for statistics only. -/
   inRegs : Nat
   inSlots : Nat
@@ -225,7 +225,7 @@ def allocFn (P : Prog) (cl : Classes) (noC : Bool) (fn : Lin.Fn) (entryLive : Na
   let idMaps := live.map fun l => l.map fun y => (y, y)
   let retPcs := (List.range n).filter fun pc => match code[pc]! with | .ret => true | _ => false
   let identity : FnRes :=
-    ⟨rewrite P fn fn.frame idMaps (fun _ x => x) entryMaps (retPcs.headD 0), idMaps.toList, 0, 0, true⟩
+    ⟨rewrite P fn fn.frame idMaps (fun _ x => x) entryMaps (retPcs.headD 0), idMaps, 0, 0, true⟩
   -- Number the nodes, live points first and then definitions.
   let mut nodeOf : Array (List (Nat × Nat)) := Array.replicate n []
   let mut defOf : Array (List (Nat × Nat)) := Array.replicate n []
@@ -436,15 +436,15 @@ def allocFn (P : Prog) (cl : Classes) (noC : Bool) (fn : Lin.Fn) (entryLive : Na
   if Sel.frameW k cl.c frame > fn.frame then return identity
   let fn' := rewrite P fn frame maps defLoc entryMaps (retPcs.headD 0)
   let rs := rootList.map colOf
-  return ⟨fn', maps.toList, (rs.filter (· < K)).length, (rs.filter (· ≥ K)).length, false⟩
+  return ⟨fn', maps, (rs.filter (· < K)).length, (rs.filter (· ≥ K)).length, false⟩
 
 /-- Allocate a program with the register classes `cl` in every function. The result is the target
 program, the maps for the checker and the statistics of each function. -/
-def allocate (cl : Classes) (P : Prog) : Prog × List (List LocMap) × List FnRes := Id.run do
+def allocate (cl : Classes) (P : Prog) : Prog × Array (Array LocMap) × List FnRes := Id.run do
   let mut res : Array FnRes := #[]
   for fn in P.funs do
-    let entryLive := fun g => ((res[g]?).map fun r => (r.maps.headD []).map (·.1)).getD []
-    let entryMaps := fun g => ((res[g]?).map fun r => r.maps.headD []).getD []
+    let entryLive := fun g => ((res[g]?).map fun r => (r.maps.getD 0 []).map (·.1)).getD []
+    let entryMaps := fun g => ((res[g]?).map fun r => r.maps.getD 0 []).getD []
     -- The hints put values in caller-saved registers, which can lengthen a frame that would
     -- otherwise hold only preserved locations by the save words of all of them: keep the
     -- allocation without hints when its frame is shorter.
@@ -457,7 +457,7 @@ def allocate (cl : Classes) (P : Prog) : Prog × List (List LocMap) × List FnRe
     -- the selector refuses when they are live across a call: try it without those first.
     res := res.push (if r.fallback && cl.c != 0 then allocFn P cl true fn entryLive entryMaps else r)
   let P' : Prog := { P with funs := res.toList.map (·.fn) }
-  return (P', res.toList.map (·.maps), res.toList)
+  return (P', res.map (·.maps), res.toList)
 
 /-- The allocation pass, which returns the allocated program if the checker and the frame check
 at `cl`'s register locations accept it and `P` itself otherwise. -/

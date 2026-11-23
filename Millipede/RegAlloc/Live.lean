@@ -31,20 +31,21 @@ namespace Millipede.RegAlloc
 open Flat (Operand Frame)
 open Lin (Instr Prog)
 
-/-- The live locations of each position of each function. -/
-abbrev LiveSets := List (List (List Nat))
+/-- The live locations of each position of each function, held in arrays so that a lookup takes
+constant time. -/
+abbrev LiveSets := Array (Array (List Nat))
 
 /-- The live set at position `pc` of function `i`, which is `[]` when absent. -/
-def liveAt (lv : LiveSets) (i pc : Nat) : List Nat := (lv.getD i []).getD pc []
+def liveAt (lv : LiveSets) (i pc : Nat) : List Nat := (lv.getD i #[]).getD pc []
 
 /-- The live sets as location maps of the program to itself, with `(x, x)` for each live `x`. -/
-def idMaps (lv : LiveSets) : List (List LocMap) := lv.map (·.map (·.map fun x => (x, x)))
+def idMaps (lv : LiveSets) : Array (Array LocMap) := lv.map (·.map (·.map fun x => (x, x)))
 
 theorem mapOf_idMaps (lv : LiveSets) (i pc : Nat) :
     mapOf (idMaps lv) i pc = (liveAt lv i pc).map fun x => (x, x) := by
-  simp only [mapOf, idMaps, liveAt, List.getD_eq_getElem?_getD, List.getElem?_map]
-  cases lv[i]? <;> simp only [Option.map_none, Option.getD_none, List.getElem?_nil,
-    Option.map_some, Option.getD_some, List.getElem?_map, List.map_nil]
+  simp only [mapOf, idMaps, liveAt, Array.getD_eq_getD_getElem?, Array.getElem?_map]
+  cases lv[i]? <;> simp only [Option.map_none, Option.getD_none, Array.getElem?_empty,
+    Option.map_some, Option.getD_some, Array.getElem?_map, List.map_nil]
   rename_i l
   cases l[pc]? <;> rfl
 
@@ -53,13 +54,13 @@ namespace Live
 /-- The untrusted live sets of a program, from the allocator's liveness of each function in index
 order, since a call uses the argument positions live at its callee's entry. -/
 def compute (P : Prog) : LiveSets := Id.run do
-  let mut res : Array (List (List Nat)) := #[]
+  let mut res : LiveSets := #[]
   for fn in P.funs do
-    let entry := fun g => ((res[g]?).map fun l => l.headD []).getD []
+    let entry := fun g => (res.getD g #[]).getD 0 []
     let code := fn.code.toArray
     let infos := (Array.range code.size).map fun pc => Alloc.info P fn entry pc code[pc]!
-    res := res.push (Alloc.liveness infos).toList
-  return res.toList
+    res := res.push (Alloc.liveness infos)
+  return res
 
 /-- The validated live sets, which are `compute P` if the checker accepts it against `P` itself. -/
 def of (P : Prog) : Option LiveSets :=
