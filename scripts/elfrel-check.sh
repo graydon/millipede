@@ -12,8 +12,8 @@
 #     with one of these names and a suffix, has the type and flags that GNU as gives a section of
 #     that name.
 #  3. System linkers: the objects of `hello`, `sum` and `revchunks` are linked by GNU ld and by
-#     ld.lld for each machine (x86-64 with the cross linker, run under qemu-x86_64; arm64
-#     natively), and each result prints the same output and exits with the same status as the
+#     ld.lld for each machine, run natively on a host of its architecture and under qemu
+#     elsewhere, and each result prints the same output and exits with the same status as the
 #     executable that Millipede's own linker and ELF writer make from the same object.
 #  4. C: a hand-made Millipede-format object that calls `c_add` is linked with a C object that
 #     defines it, and a C object whose `_start` calls the entry of `hello` is linked with that
@@ -24,7 +24,7 @@
 # Exit status 0 means every check passed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export PATH="$HOME/tools/bin:$PATH"
+source scripts/host.sh
 selftest=0
 [ "${1:-}" = "--selftest" ] && selftest=1
 
@@ -36,10 +36,8 @@ trap 'rm -rf "$work" "$src"' EXIT
 fail=0
 note() { echo "elfrel-check: $*"; }
 
-QEMU="$HOME/tools/bin/qemu-x86_64"
-XLD=x86_64-linux-gnu-ld
-XCC=x86_64-linux-gnu-gcc
-for t in readelf llvm-readobj as x86_64-linux-gnu-as ld ld.lld gcc "$XLD" "$XCC" "$QEMU" python3; do
+for t in readelf llvm-readobj "$AS_A64" "$AS_X64" "$LD_A64" "$LD_X64" ld.lld "$CC_A64" "$CC_X64" \
+    $RUN_X64 $RUN_A64 python3; do
   command -v "$t" >/dev/null || { note "FAIL: $t not found"; exit 1; }
 done
 
@@ -199,11 +197,8 @@ CFLAGS="-c -O2 -ffreestanding -fno-pic -fno-stack-protector -fno-asynchronous-un
 # Runs a program with input $2 and prints its output and exit status.
 run() {
   local exe=$1 input=$2 arch=$3 out rc=0
-  if [ "$arch" = x64 ]; then
-    out=$(printf '%s' "$input" | "$QEMU" "$exe" 2>&1 | tr -d '\000'; exit "${PIPESTATUS[1]}") || rc=$?
-  else
-    out=$(printf '%s' "$input" | "$exe" 2>&1 | tr -d '\000'; exit "${PIPESTATUS[1]}") || rc=$?
-  fi
+  local runner="$RUN_A64"; [ "$arch" = x64 ] && runner="$RUN_X64"
+  out=$(printf '%s' "$input" | $runner "$exe" 2>&1 | tr -d '\000'; exit "${PIPESTATUS[1]}") || rc=$?
   printf '%s|exit %s' "$out" "$rc"
 }
 
@@ -245,10 +240,10 @@ check() {
     entry=$(cat "$d/$n.entry")
     exp=$(run "$d/$n.mp" "$(input_of "$n")" "$arch")
     if [ "$arch" = x64 ]; then
-      ldo=$($XLD -static -e "$entry" -o "$d/$n.ld" "$f" 2>&1) || echo "FAIL[ld]: $n: $ldo"
+      ldo=$("$LD_X64" -static -e "$entry" -o "$d/$n.ld" "$f" 2>&1) || echo "FAIL[ld]: $n: $ldo"
       lldo=$(ld.lld -m elf_x86_64 -static -e "$entry" -o "$d/$n.lld" "$f" 2>&1) || echo "FAIL[ld.lld]: $n: $lldo"
     else
-      ldo=$(ld -static -e "$entry" -o "$d/$n.ld" "$f" 2>&1) || echo "FAIL[ld]: $n: $ldo"
+      ldo=$("$LD_A64" -static -e "$entry" -o "$d/$n.ld" "$f" 2>&1) || echo "FAIL[ld]: $n: $ldo"
       lldo=$(ld.lld -static -e "$entry" -o "$d/$n.lld" "$f" 2>&1) || echo "FAIL[ld.lld]: $n: $lldo"
     fi
     [ -n "$ldo" ] && echo "FAIL[ld]: $n: warning: $ldo"
@@ -263,11 +258,11 @@ check() {
     [ -z "$(py undefs "$f")" ] || echo "FAIL[undefs]: $n: undefined symbols $(py undefs "$f")"
   done
   # 4. C: Millipede code calls C
-  gcc $CFLAGS -o "$d/c_add-a64.co" "$src/c_add.c"
-  $XCC $CFLAGS -o "$d/c_add-x64.co" "$src/c_add.c"
-  $XLD -static -e _start -o "$d/c-x64.exe" "$d/c-x64.o" "$d/c_add-x64.co" 2>/dev/null \
+  "$CC_A64" $CFLAGS -o "$d/c_add-a64.co" "$src/c_add.c"
+  "$CC_X64" $CFLAGS -o "$d/c_add-x64.co" "$src/c_add.c"
+  "$LD_X64" -static -e _start -o "$d/c-x64.exe" "$d/c-x64.o" "$d/c_add-x64.co" 2>/dev/null \
     || echo "FAIL[c-calls]: x64 link"
-  ld -static -e _start -o "$d/c-a64.exe" "$d/c-a64.o" "$d/c_add-a64.co" 2>/dev/null \
+  "$LD_A64" -static -e _start -o "$d/c-a64.exe" "$d/c-a64.o" "$d/c_add-a64.co" 2>/dev/null \
     || echo "FAIL[c-calls]: a64 link"
   for arch in x64 a64; do
     [ -x "$d/c-$arch.exe" ] || continue
@@ -280,12 +275,12 @@ check() {
     printf 'extern void %s(void) __attribute__((noreturn));\nvoid _start(void) { %s(); }\n' \
       "$entry" "$entry" > "$d/start-$arch.c"
     if [ "$arch" = x64 ]; then
-      $XCC $CFLAGS -o "$d/start-$arch.co" "$d/start-$arch.c"
-      $XLD -static -e _start -o "$d/start-$arch.exe" "$d/start-$arch.co" "$d/hello-$arch.o" 2>/dev/null \
+      "$CC_X64" $CFLAGS -o "$d/start-$arch.co" "$d/start-$arch.c"
+      "$LD_X64" -static -e _start -o "$d/start-$arch.exe" "$d/start-$arch.co" "$d/hello-$arch.o" 2>/dev/null \
         || echo "FAIL[c-entry]: $arch link"
     else
-      gcc $CFLAGS -o "$d/start-$arch.co" "$d/start-$arch.c"
-      ld -static -e _start -o "$d/start-$arch.exe" "$d/start-$arch.co" "$d/hello-$arch.o" 2>/dev/null \
+      "$CC_A64" $CFLAGS -o "$d/start-$arch.co" "$d/start-$arch.c"
+      "$LD_A64" -static -e _start -o "$d/start-$arch.exe" "$d/start-$arch.co" "$d/hello-$arch.o" 2>/dev/null \
         || echo "FAIL[c-entry]: $arch link"
     fi
     [ -x "$d/start-$arch.exe" ] || continue
@@ -296,8 +291,8 @@ check() {
 
 # The sections that GNU as makes for the standard names, for the flags check.
 printf '.text\n.section .rodata\n.data\n.bss\n' > "$src/std.s"
-as -o "$src/std-a64.o" "$src/std.s"
-x86_64-linux-gnu-as -o "$src/std-x64.o" "$src/std.s"
+"$AS_A64" -o "$src/std-a64.o" "$src/std.s"
+"$AS_X64" -o "$src/std-x64.o" "$src/std.s"
 
 # 1. constants against <elf.h>
 seedarg=(); [ "$selftest" = 1 ] && seedarg=(--seeds)

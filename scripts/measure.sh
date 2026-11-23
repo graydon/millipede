@@ -16,10 +16,9 @@
 #                           counts the executed ones.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export PATH="$HOME/tools/bin:$PATH"
-QEMU="${QEMU:-$HOME/tools/bin/qemu-x86_64}"
-A64=0
-if [ "${MP_TARGET:-}" = arm64-linux ]; then A64=1; QEMU="$(command -v qemu-aarch64)"; fi
+source scripts/host.sh
+A64=0; QEMU="$QEMU_X64"
+if [ "${MP_TARGET:-}" = arm64-linux ]; then A64=1; QEMU="$QEMU_A64"; fi
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 text() {  # elf -> "text=<bytes> bytes  insns=<n>  stack=<bytes>"
@@ -30,7 +29,7 @@ text() {  # elf -> "text=<bytes> bytes  insns=<n>  stack=<bytes>"
   if [ "$A64" = 1 ]; then  # the segment is padded to whole 64 KiB pages: count to the last non-zero word
     n="$(od -An -v -tx4 -w4 "$tmp/seg" | awk '{ i++; if ($1 != "00000000") last = i } END { print last + 0 }')"
     sz=$((4 * n)); else
-  n="$(x64-objdump -D -b binary -mi386:x86-64 "$tmp/seg" | grep -cE '^ +[0-9a-f]+:'$'\t')"; fi
+  n="$("$OBJDUMP_X64" -D -b binary -mi386:x86-64 "$tmp/seg" | grep -cE '^ +[0-9a-f]+:'$'\t')"; fi
   echo "text=$((sz)) bytes  insns=$n  stack=$(( $(readelf -lW "$f" | awk '$1=="GNU_STACK" {print $6}') ))"
 }
 echo "## (a) mpc instances: text segment bytes / instruction lines"

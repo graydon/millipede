@@ -2,16 +2,20 @@
 # Compares the arm64 loader model with the kernel. `differential loader-a64` compiles a program
 # with a data region for arm64Linux, writes the ELF and prints the facts of the model's initial
 # state `img.init A64.linux`, which `A64.Init` uses (Tests/Differential/LoaderA64.lean). This
-# script starts the ELF natively under gdb, stopped before its first instruction (`starti`), and
-# compares those facts with what the kernel gave: pc is the entry; sp is 16-byte aligned; x0 … x30
+# script starts the ELF under gdb, stopped before its first instruction, and compares those facts
+# with what the kernel gave: pc is the entry; sp is 16-byte aligned; x0 … x30
 # are zero; the `fw F` frame words of main below sp are zero; the data region mp_mem is readable,
 # writable and zero; and the page at pc is r-x. The model's sp is not the kernel's stack top,
 # which the compiled code never observes, so only the alignment and the zero memory below sp are
-# compared. Exit status 0 means the model agrees with the kernel on every fact.
+# compared. Exit status 0 means the model agrees with the kernel on every fact. On an arm64 host
+# gdb starts the ELF natively (`starti`); elsewhere qemu-aarch64 loads it, stops at its entry with
+# its gdb stub on a socket, and the loader compared with the model is qemu's emulation of the
+# kernel's.
 #   --selftest: the model with a seeded error (sp 8 bytes lower, entry pc + 4, x0 = 1) must
 #   disagree with the kernel.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/host.sh
 lake build differential >/dev/null
 EXE=.lake/build/bin/differential
 work=$(mktemp -d)
@@ -22,7 +26,7 @@ kernel_facts() {
   local elf=$1 F=$2 mem=$3 msz=$4 cmds="$work/cmds.gdb"
   {
     echo 'set pagination off'
-    echo 'starti'
+    if [ -z "$RUN_A64" ]; then echo 'starti'; else echo "target remote $work/gdb.sock"; fi
     echo 'printf "pc %lu\n", $pc'
     echo 'printf "sp16 %lu\n", (unsigned long)$sp % 16'
     for i in $(seq 0 30); do echo "printf \"x$i %lu\\n\", \$x$i"; done
@@ -32,7 +36,15 @@ kernel_facts() {
     echo 'kill'
   } > "$cmds"
   : > "$work/frame.bin"; : > "$work/mem.bin"
-  gdb -batch -nx -x "$cmds" "$elf" > "$work/gdb.out" 2>&1 || true
+  if [ -z "$RUN_A64" ]; then
+    "$GDB_A64" -batch -nx -x "$cmds" "$elf" > "$work/gdb.out" 2>&1 || true
+  else
+    rm -f "$work/gdb.sock"
+    "$QEMU_A64" -g "$work/gdb.sock" "$elf" > /dev/null 2>&1 & local q=$!
+    for _ in $(seq 100); do [ -S "$work/gdb.sock" ] && break; sleep 0.05; done
+    timeout 60 "$GDB_A64" -batch -nx -x "$cmds" "$elf" > "$work/gdb.out" 2>&1 || true
+    kill "$q" 2>/dev/null || true; wait "$q" 2>/dev/null || true
+  fi
   local pc sp16 xz=1
   pc=$(awk '$1=="pc"{print $2}' "$work/gdb.out")
   sp16=$(awk '$1=="sp16"{print $2}' "$work/gdb.out")

@@ -2,7 +2,7 @@
 # The full gate: builds the library and the tests, runs scripts/run-tests.sh and the audit. Exit status 0 means all passed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export PATH="$HOME/tools/bin:$PATH"
+source scripts/host.sh
 echo "== build ==";  lake build Millipede
 echo "== tests ==";  lake build Tests
 if [ -x scripts/run-tests.sh ]; then scripts/run-tests.sh; fi

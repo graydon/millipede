@@ -19,8 +19,7 @@
 # the differential suite.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export PATH="$HOME/tools/bin:$PATH"
-QEMU="${QEMU:-$HOME/tools/bin/qemu-x86_64}"
+source scripts/host.sh
 if [ $# -ge 3 ]; then file="$1"; expr="$2"; shift 2; fns="$*"
 else
   file=Millipede/Compile/Lower.lean
@@ -40,7 +39,7 @@ for f in $fns; do
   mkdir -p out
   .lake/build/bin/differential gen out "$f" || { echo "srcseed: $f: compile failed (seed caught by the compiler)"; continue; }
   want="$(head -c "$(awk '{print $2}' out/$f.cases)" < /dev/zero | tr '\0' '.')"
-  got="$(timeout 20 "$QEMU" out/$f.0.elf < out/$f.0.in || true)"
+  got="$(timeout 20 $RUN_X64 out/$f.0.elf < out/$f.0.in || true)"
   if [ "$got" = "$want" ]; then echo "srcseed: $f passes with the seeded bug (NOT caught)"; bad=1
   else echo "srcseed: caught the seeded bug in $f"; fi
 done

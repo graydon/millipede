@@ -2,10 +2,10 @@
 # The differential tests for x64. For every test function of Tests/Differential/, `differential
 # gen` builds a program that reads hundreds of edge-biased inputs from standard input, runs the
 # function on each and compares the result with the value of an independent reference, writing
-# `.` for each agreeing case and `X` for each mismatch. It compiles the program to an x64 ELF, and this script
-# runs the ELF under qemu-x86_64. A function passes when stdout is exactly one dot per case and
-# the exit status is 0. The script also runs the cost regression and the lock-step I/O test
-# below. Exit status 0 means everything passed, or in the self-test that every seeded bug was
+# `.` for each agreeing case and `X` for each mismatch. It compiles the program to an x64 ELF,
+# and this script runs the ELF, natively on an x64 host and under qemu-x86_64 elsewhere. A
+# function passes when stdout is exactly one dot per case and the exit status is 0. The script
+# also runs the cost regression and the lock-step I/O test below. Exit status 0 means everything passed, or in the self-test that every seeded bug was
 # caught.
 #
 # The I/O test (Tests/Differential/IoTest.lean, `differential io`) is a program that reads into a
@@ -20,8 +20,8 @@
 #    rebuilding the compiler: `setb r8` becomes `setbe r8` (an unsigned less-than becomes
 #    less-or-equal), `jae` becomes `ja` (a branch on an unsigned less-than taken one value too
 #    late), `div rcx` becomes `idiv rcx` (unsigned division becomes signed), and
-#    `shl r64,cl` becomes `shr r64,cl`. The qemu run of the affected functions must fail for
-#    each patch.
+#    `shl r64,cl` becomes `shr r64,cl`. The run of the affected functions must fail for each
+#    patch.
 #  * Pipeline mutants (Tests/Differential/Mutants.lean). The pipeline is run pass by pass with a
 #    mutation of the Flat, Lin or Asm program between two passes, and the memory functions must
 #    fail for each mutant. The mutants are seed pointer bugs, copies instead of pointers, a loop
@@ -38,8 +38,7 @@
 # denotation disagree".
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export PATH="$HOME/tools/bin:$PATH"
-QEMU="${QEMU:-$HOME/tools/bin/qemu-x86_64}"
+source scripts/host.sh
 JOBS="${JOBS:-8}"
 selftest=0
 [ "${1:-}" = "--selftest" ] && selftest=1
@@ -53,18 +52,19 @@ if [ "${1:-}" != "--selftest" ]; then $EXE refuse >/dev/null || { echo "differen
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 # Shared with scripts/differential-a64.sh: icount, extra and cost_check (instruction counts under
-# qemu, $QCOUNT), io_drive (the lock-step I/O driver, which runs images with $QEMU), run_one (run
+# qemu, $QCOUNT), io_drive (the lock-step I/O driver, which runs images with $RUN), run_one (run
 # the images of one function) and mutant_run (the self-test's mutant loop).
-QCOUNT="$QEMU"
-export QEMU EXE
+RUN="$RUN_X64"
+QCOUNT="$QEMU_X64"
+export RUN EXE
 source scripts/difflib.sh
 # The memory backend's `write` from a memory buffer, a slice given as pointer and length. A
 # hand-built Flat program (`membufFlat` in Tests/Select.lean) computes "hi!\n" in its data region
-# and writes 4 bytes, then 2, from it. Its ELF must print exactly that under qemu.
+# and writes 4 bytes, then 2, from it. Its ELF must print exactly that when run.
 if [ "${1:-}" != "--selftest" ]; then
   $EXE membuf "$tmp/membuf" || { echo "differential: membuf image failed"; exit 1; }
   chmod +x "$tmp/membuf"
-  got="$("$QEMU" "$tmp/membuf" | od -An -tx1 | tr -d ' \n')"
+  got="$($RUN "$tmp/membuf" | od -An -tx1 | tr -d ' \n')"
   [ "$got" = "6869210a6869" ] || { echo "differential: membuf printed $got, expected 6869210a6869"; exit 1; }
 fi
 
@@ -148,7 +148,7 @@ if [ "$selftest" = 1 ]; then
     rm -rf "$tmp/p"; mkdir "$tmp/p"; cp "$tmp/$name".* "$tmp/p/"
     n="$(tmp="$tmp/p" patch_elfs "$name" "$old" "$new")"
     if [ "$n" = 0 ]; then echo "selftest: pattern $old not found in $name"; return 1; fi
-    if bash -c "$(declare -f run_one); QEMU='$QEMU'; EXE='$EXE'; run_one $name '$tmp/p'" >/dev/null 2>&1; then
+    if bash -c "$(declare -f run_one); RUN='$RUN'; EXE='$EXE'; run_one $name '$tmp/p'" >/dev/null 2>&1; then
       echo "selftest: seeded bug ($old -> $new, $n sites) NOT caught in $name"; return 1
     fi
     echo "selftest: caught seeded bug $old -> $new in $name ($n sites)"
@@ -215,7 +215,7 @@ if [ "$selftest" = 1 ]; then
   catches divmod 48f7f1 48f7f9 || ok=1
   # the guard against compile-time evaluation fails on an image without a division
   rm -rf "$tmp/g"; mkdir "$tmp/g"; cp "$tmp"/*.0.elf "$tmp/g/"; cp "$tmp/g/addClamp.0.elf" "$tmp/g/divmod.0.elf"
-  if tmp="$tmp/g" div_guard "x64-objdump -D -b binary -mi386:x86-64" 'i?div' >/dev/null; then
+  if tmp="$tmp/g" div_guard "$OBJDUMP_X64 -D -b binary -mi386:x86-64" 'i?div' >/dev/null; then
     echo "selftest: the division guard accepts an image without a division"; ok=1
   else echo "selftest: the division guard rejects an image without a division"; fi
   catches shifts "$shl" "$shr" || ok=1
@@ -233,7 +233,7 @@ if [ "$selftest" = 1 ]; then
 fi
 # Every test program reads its cases from standard input, so no call is evaluated at compile
 # time. The guard fails if an image of a function that divides by a run-time value has no `div`.
-div_guard "x64-objdump -D -b binary -mi386:x86-64" 'i?div' || exit 1
+div_guard "$OBJDUMP_X64 -D -b binary -mi386:x86-64" 'i?div' || exit 1
 fail=0
 echo "$names" | xargs -P "$JOBS" -I{} bash -c 'run_one {} '"'$tmp'" > "$tmp/results.txt" || fail=1
 sort "$tmp/results.txt"

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# The differential suite on arm64, run natively. Every test function of Tests/Differential
-# (`differential list`) is compiled with `compile … arm64Linux` (`MP_TARGET=arm64-linux
-# differential gen`) and its ELFs run directly. A function passes when its output is exactly one
-# dot per case and its exit status is 0, as in scripts/differential.sh for x64 under qemu.
+# The differential suite on arm64. Every test function of Tests/Differential (`differential list`)
+# is compiled with `compile … arm64Linux` (`MP_TARGET=arm64-linux differential gen`) and its ELFs
+# run, natively on an arm64 host and under qemu-aarch64 elsewhere. A function passes when its
+# output is exactly one dot per case and its exit status is 0, as in scripts/differential.sh.
 #
 # With `--selftest`, each arm64 selection mutant (`a64Mutants` in Tests/Differential/Mutants.lean,
 # a mutation of the selected arm64 Asm program before assembly) must make some function of its
@@ -20,10 +20,10 @@ lake build differential >/dev/null
 EXE=".lake/build/bin/differential"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-QEMU=env                                         # run images natively
-QCOUNT="${QCOUNT:-$HOME/tools/bin/qemu-aarch64}" # count instructions (cost programs)
-command -v "$QCOUNT" >/dev/null || QCOUNT=qemu-aarch64
-export QEMU EXE
+source scripts/host.sh
+RUN="$RUN_A64"        # run images
+QCOUNT="$QEMU_A64"    # count instructions (cost programs)
+export RUN EXE
 source scripts/difflib.sh
 
 if [ "$selftest" = 0 ]; then
@@ -36,13 +36,13 @@ if [ "$selftest" = 0 ]; then
     echo "differential-a64: generation failed for: $(tr '\n' ' ' < "$tmp/gen-failed")"; exit 1
   fi
   # the test programs read their cases at run time, so the images of the dividing functions divide
-  div_guard "objdump -D -b binary -maarch64" '[us]div' || exit 1
+  div_guard "$OBJDUMP_A64 -D -b binary -maarch64" '[us]div' || exit 1
   echo "$names" | xargs -P "$JOBS" -I{} bash -c "run_one {} '$tmp'" > "$tmp/results.txt" || true
   if grep -q '^FAIL' "$tmp/results.txt"; then grep '^FAIL' "$tmp/results.txt"; exit 1; fi
-  echo "differential-a64: $(grep -c '^ok' "$tmp/results.txt") functions pass natively on arm64"
+  echo "differential-a64: $(grep -c '^ok' "$tmp/results.txt") functions pass on arm64${RUN:+ under $RUN}"
   # constructs outside the fragment are refused (never an image)
   MP_TARGET=arm64-linux $EXE refuse >/dev/null || { echo "differential-a64: refusal test failed"; exit 1; }
-  # the lock-step I/O program, natively
+  # the lock-step I/O program
   mkdir -p "$tmp/io" && MP_TARGET=arm64-linux $EXE io "$tmp/io" > /dev/null || { echo "differential-a64: the I/O program failed to compile"; exit 1; }
   io_drive "$tmp/io/io.elf" "$tmp/io/io.script"
   # the cost regression, as for x64: 4 more operations cost the same for a 4-word and a 64-word

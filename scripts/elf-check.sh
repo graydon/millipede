@@ -3,14 +3,14 @@
 #  1. The Lean writer emits hello.elf (mov eax,60; mov edi,42; syscall), a two-segment file and
 #     corrupted variants; the Lean loader model's verdict on each is printed and checked.
 #  2. readelf -h -l accepts the good files and shows the expected headers.
-#  3. qemu-x86_64 runs them and they exit with status 42.
+#  3. They run under qemu-x86_64, and natively on an x64 host, and exit with status 42.
 #  4. qemu refuses the corrupted files it can detect: bad magic, class, machine, phentsize and a
-#     truncated header.
+#     truncated header. The kernel is not asked, because an x64 kernel runs the file with the
+#     32-bit class as an x32 program.
 # Exit status 0 means every check passed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export PATH="$HOME/tools/bin:$PATH"
-QEMU="${QEMU:-$HOME/tools/bin/qemu-x86_64}"
+source scripts/host.sh
 
 lake build Tests.Elf >/dev/null
 
@@ -47,16 +47,18 @@ for f in hello two; do
     bad "$f.elf: readelf warnings"; readelf -h -l "$work/$f.elf" 2>&1 | grep -i 'warning\|error'
   fi
   chmod +x "$work/$f.elf"
-  set +e; "$QEMU" "$work/$f.elf"; rc=$?; set -e
-  if [ "$rc" -eq 42 ]; then note "$f.elf runs under qemu, exit status 42"
-  else bad "$f.elf: exit status $rc under qemu (expected 42)"; fi
+  for run in "$QEMU_X64" $([ -n "$RUN_X64" ] || echo native); do
+    set +e; ${run#native} "$work/$f.elf"; rc=$?; set -e
+    if [ "$rc" -eq 42 ]; then note "$f.elf runs ($run), exit status 42"
+    else bad "$f.elf: exit status $rc ($run, expected 42)"; fi
+  done
 done
 
 # A header cut short is refused by qemu too.
 head -c 40 "$work/hello.elf" > "$work/bad-short-header.elf"
 for n in bad-magic class32 machine-arm64 phentsize short-header; do
   f="$work/bad-$n.elf"; chmod +x "$f"
-  set +e; "$QEMU" "$f" >/dev/null 2>&1; rc=$?; set -e
+  set +e; "$QEMU_X64" "$f" >/dev/null 2>&1; rc=$?; set -e
   if [ "$rc" -ne 0 ] && [ "$rc" -ne 42 ]; then note "qemu refuses bad-$n.elf (status $rc)"
   else bad "qemu ran bad-$n.elf (status $rc)"; fi
 done

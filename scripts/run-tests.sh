@@ -5,7 +5,7 @@
 # printed in order with each stage's wall time, and the script fails if any stage failed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export PATH="$HOME/tools/bin:$PATH"
+source scripts/host.sh
 stages=(
   "scripts/elf-check.sh"
   "scripts/x64-encode-check.sh"

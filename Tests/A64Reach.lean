@@ -1,4 +1,5 @@
 import Millipede.Top.Examples
+import Tests.Host
 
 /-!
 # arm64 data addresses beyond 1 MiB
@@ -6,8 +7,8 @@ import Millipede.Top.Examples
 A data address is formed by `adrp` and `add :lo12:`, which reach ±4 GiB. The program here writes a
 constant buffer of `n` bytes `a`, then `OK\n`, and exits with 0. Its data item lies after the
 code, so the distance from the `write` to the buffer's end grows with `n`. A buffer just under
-1 MiB and one of 2.5 MiB must both compile, and on an aarch64 host run natively and print exactly
-their bytes. `scripts/a64-elf-check.sh` seeds an `adrp` one page off and requires it to be caught.
+1 MiB and one of 2.5 MiB must both compile, run, natively on an arm64 host and under qemu-aarch64
+elsewhere, and print exactly their bytes. `scripts/a64-elf-check.sh` seeds an `adrp` one page off and requires it to be caught.
 -/
 
 namespace Millipede.Tests.A64Reach
@@ -23,7 +24,7 @@ def bigInit (n : Nat) : Exp [] Ty.unit :=
 
 def big (n : Nat) : Program := ⟨Ty.unit, bigInit n, keepUnit.exp⟩
 
-/-- Compile `big n` for arm64, and on an aarch64 host run it and compare its output. -/
+/-- Compile `big n` for arm64, run it and compare its output. -/
 def check (n : Nat) : IO Bool := do
   match compile (big n) arm64Linux with
   | .error e => IO.eprintln s!"{n}: refused: {e}"; return false
@@ -31,8 +32,7 @@ def check (n : Nat) : IO Bool := do
     let f := s!".lake/test-a64reach-{n}"
     IO.FS.writeBinFile f b
     IO.setAccessRights f { user := { read := true, write := true, execution := true } }
-    unless (System.Platform.target.splitOn "aarch64").length > 1 do return true
-    let out ← IO.Process.output { cmd := f }
+    let out ← Host.run .a64 f
     let want := String.ofList (List.replicate n 'a') ++ "OK\n"
     return out.exitCode == 0 && out.stdout == want
 

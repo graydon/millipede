@@ -4,15 +4,15 @@
 # the program's unit file must be byte for byte the image that `compile` gives in process
 # (scripts/unit-check.lean writes both). The program `unitProg` of Tests/UnitFile.lean, which is
 # not in the registry, is compiled from its unit file on both targets, must give the images that
-# `#mp_compile` wrote for it, and is run: under qemu-x86_64 for x64 and natively for arm64.
+# `#mp_compile` wrote for it, and is run on both targets, each natively on a host of its
+# architecture and under qemu elsewhere.
 # `--selftest` requires `mpc` to refuse, with a message, a unit file that is empty, truncated, has
 # a byte after the unit, or has another header or another version, and requires the unit of
 # `exit42` with its immediate 42 replaced by 43 to compile to bytes other than exit42's, which
 # exit with status 43.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export PATH="$HOME/tools/bin:$PATH"
-QEMU="${QEMU:-$HOME/tools/bin/qemu-x86_64}"
+source scripts/host.sh
 mode="${1:-}"
 lake build mpc Millipede Tests.UnitFile >/dev/null
 if [ ! -s .lake/test-unitfile-prog.mpu ] || [ ! -x .lake/test-unitfile-prog-x64 ] ||
@@ -47,9 +47,9 @@ if [ "$mode" = --selftest ]; then
     if cmp -s "$tmp/seeded-$t" "$tmp/refs/exit42.$t"; then
       echo "unit-check selftest: the seeded unit gives exit42's bytes for $t"; fail=1; fi
   done
-  rc=0; "$QEMU" "$tmp/seeded-x64-linux" || rc=$?
+  rc=0; $RUN_X64 "$tmp/seeded-x64-linux" || rc=$?
   [ "$rc" = 43 ] || { echo "unit-check selftest: the seeded x64 image exits $rc, expected 43"; fail=1; }
-  rc=0; "$tmp/seeded-arm64-linux" || rc=$?
+  rc=0; $RUN_A64 "$tmp/seeded-arm64-linux" || rc=$?
   [ "$rc" = 43 ] || { echo "unit-check selftest: the seeded arm64 image exits $rc, expected 43"; fail=1; }
   [ "$fail" = 0 ] &&
     echo "unit-check selftest: OK (5 malformed unit files refused; a changed unit gives other bytes on both targets)"
@@ -80,7 +80,7 @@ cmp -s "$tmp/prog-x64-linux" .lake/test-unitfile-prog-x64 ||
 cmp -s "$tmp/prog-arm64-linux" .lake/test-unitfile-prog-a64 ||
   { echo "unit-check: unitProg arm64: the image differs from #mp_compile's"; fail=1; }
 want="$(printf 'unit\nunit\nunit')"
-for run in "$QEMU $tmp/prog-x64-linux" "$tmp/prog-arm64-linux"; do
+for run in "$RUN_X64 $tmp/prog-x64-linux" "$RUN_A64 $tmp/prog-arm64-linux"; do
   rc=0; got="$($run)" || rc=$?
   [ "$rc" = 17 ] || { echo "unit-check: $run: exit $rc, expected 17"; fail=1; }
   [ "$got" = "$want" ] || { echo "unit-check: $run: output '$got'"; fail=1; }

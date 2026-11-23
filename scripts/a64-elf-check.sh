@@ -6,9 +6,10 @@
 # script then checks that
 #  1. every literal word equals what llvm-mc assembles from the same source line;
 #  2. readelf (AArch64, 64 KiB-aligned PT_LOADs, RW GNU_STACK) and eu-elflint --strict accept it;
-#  3. it runs natively: with input "abc" it prints "hello\n", echoes "abc" through read and write,
-#     prints "far\n" from a function 1.25 MiB away, which needs a bl beyond the reach of
-#     cond19/adr21, and exits with 42, a word it loads through adrp, add :lo12: and ldr;
+#  3. it runs, natively on an arm64 host and under qemu-aarch64 elsewhere: with input "abc" it
+#     prints "hello\n", echoes "abc" through read and write, prints "far\n" from a function
+#     1.25 MiB away, which needs a bl beyond the reach of cond19/adr21, and exits with 42, a
+#     word it loads through adrp, add :lo12: and ldr;
 #  4. the same source assembled by llvm-mc and linked by ld.lld, and by gcc with GNU ld, at the
 #     same section addresses gives a byte-identical .text and the same behaviour;
 #  5. each seeded bug is caught: a wrong e_machine, a misaligned segment, a branch fixup without
@@ -16,6 +17,7 @@
 # Exit status 0 means every check passed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/host.sh
 lake build Tests.A64Obj >/dev/null
 
 work=$(mktemp -d)
@@ -56,14 +58,15 @@ done
 [ "$(grep -c 'LOAD.*0x10000$' <<<"$out")" = 3 ] || bad "echo.elf: expected three PT_LOADs aligned to 64 KiB"
 grep 'GNU_STACK' <<<"$out" | grep -Eq ' RW ' || bad "echo.elf: GNU_STACK is not RW"
 if grep -qi 'warning\|error' <<<"$out"; then bad "echo.elf: readelf warnings"; fi
-if lint=$(eu-elflint --strict "$elf" 2>&1); then note "eu-elflint --strict accepts echo.elf"
+if ! command -v eu-elflint >/dev/null; then note "SKIPPED eu-elflint: not installed (Debian package elfutils)"
+elif lint=$(eu-elflint --strict "$elf" 2>&1); then note "eu-elflint --strict accepts echo.elf"
 else bad "eu-elflint --strict: $lint"; fi
 
 # 3. run it
 run() {  # file -> "status|stdout as hex"
   local rc=0 o
-  o=$(printf 'abc' | "$1" 2>/dev/null | od -An -tx1 | tr -d ' \n') || rc=$?
-  [ "$rc" = 0 ] && rc=$(printf 'abc' | { "$1" >/dev/null 2>&1; echo $?; })
+  o=$(printf 'abc' | $RUN_A64 "$1" 2>/dev/null | od -An -tx1 | tr -d ' \n') || rc=$?
+  [ "$rc" = 0 ] && rc=$(printf 'abc' | { $RUN_A64 "$1" >/dev/null 2>&1; echo $?; })
   echo "$rc|$o"
 }
 want="42|$(printf 'hello\nabcfar\n' | od -An -tx1 | tr -d ' \n')"
@@ -80,13 +83,13 @@ llvm-mc -triple=aarch64 -filetype=obj scripts/a64/echo.s -o "$work/echo.o"
 ld.lld -static -e _start -z max-page-size=65536 --section-start=.text="$(hex "$textBase")" \
   --section-start=.rodata="$(hex "$roBase")" --section-start=.bss="$(hex "$rwBase")" \
   -o "$work/ref-lld.elf" "$work/echo.o"
-gcc -nostdlib -static -Wl,--build-id=none -Wl,-z,max-page-size=65536 -Wl,--section-start=.text="$(hex "$textBase")" \
+"$CC_A64" -nostdlib -static -Wl,--build-id=none -Wl,-z,max-page-size=65536 -Wl,--section-start=.text="$(hex "$textBase")" \
   -Wl,--section-start=.rodata="$(hex "$roBase")" -Wl,--section-start=.bss="$(hex "$rwBase")" \
   -o "$work/ref-gcc.elf" scripts/a64/echo.s
 ourText() { dd if="$1" iflag=skip_bytes,count_bytes skip=$((0x10000)) count="$textLen" bs=65536 status=none; }
 ourText "$elf" > "$work/our.text"
 for r in lld gcc; do
-  objcopy -O binary --only-section=.text "$work/ref-$r.elf" "$work/ref-$r.text"
+  "$OBJCOPY_A64" -O binary --only-section=.text "$work/ref-$r.elf" "$work/ref-$r.text"
   if cmp -s "$work/our.text" "$work/ref-$r.text"; then
     note ".text ($textLen bytes) identical to the $r reference"
   else bad ".text differs from the $r reference"; fi
@@ -135,7 +138,7 @@ for m in machine misaligned branch sysnr adrp; do
   cmp -s "$work/bad.text" "$work/ref-lld.text" || how="$how${how:+; }.text differs from ld.lld"
   case $m in
     machine) readelf -h "$f" | grep -q 'AArch64' || how="$how${how:+; }readelf: not AArch64" ;;
-    misaligned) eu-elflint --strict "$f" >/dev/null 2>&1 || how="$how${how:+; }eu-elflint" ;;
+    misaligned) command -v eu-elflint >/dev/null && { eu-elflint --strict "$f" >/dev/null 2>&1 || how="$how${how:+; }eu-elflint"; } ;;
   esac
   if [ -n "$how" ]; then note "seeded bug $m caught ($how)"
   else bad "seeded bug $m NOT caught"; fi

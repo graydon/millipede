@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Checks the compiler driver end to end. `lake exe mpc <instance> -o <file>` compiles every
-# registered instance, the script runs the ELF under qemu-x86_64, and it compares the exit status
+# registered instance, the script runs the ELF, natively on an x64 host and under qemu-x86_64
+# elsewhere, and it compares the exit status
 # and the output with the source program's meaning. It also checks that the ledger is written
 # next to the file. Exit status 0 means every check passed.
 #
@@ -12,12 +13,11 @@
 # `--selftest` runs the image with a wrong expectation and requires the check to fail.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export PATH="$HOME/tools/bin:$PATH"
-QEMU="${QEMU:-$HOME/tools/bin/qemu-x86_64}"
-# MP_TARGET=arm64-linux compiles for arm64Linux and runs the images natively, because the host is
-# aarch64; the ledger of an arm64 image names Millipede.compile_sound_arm64.
-ARCH="X86-64"; LEDGER="Millipede.compile_sound (no hypotheses)"
-if [ "${MP_TARGET:-}" = arm64-linux ]; then QEMU="env"; ARCH="AArch64"; LEDGER="Millipede.compile_sound_arm64 (no hypotheses)"; fi
+source scripts/host.sh
+# MP_TARGET=arm64-linux compiles for arm64Linux and runs the images with $RUN_A64; the ledger of an
+# arm64 image names Millipede.compile_sound_arm64.
+RUN="$RUN_X64"; ARCH="X86-64"; LEDGER="Millipede.compile_sound (no hypotheses)"
+if [ "${MP_TARGET:-}" = arm64-linux ]; then RUN="$RUN_A64"; ARCH="AArch64"; LEDGER="Millipede.compile_sound_arm64 (no hypotheses)"; fi
 lake build mpc >/dev/null
 scripts/units.sh >/dev/null
 tmp="$(mktemp -d)"
@@ -32,7 +32,7 @@ check() {
   grep -q "^safety    : .*\.safe : p.Safe" "$tmp/$name.ledger.txt" || { echo "mpc-check: $name: ledger lacks the safety theorem"; fail=1; }
   readelf -h "$tmp/$name" | grep -q "$ARCH" || { echo "mpc-check: $name: not an $ARCH ELF"; fail=1; }
   local got rc=0
-  got="$("$QEMU" "$tmp/$name")" || rc=$?
+  got="$($RUN "$tmp/$name")" || rc=$?
   local want
   want="$(printf "$out")"
   if [ "$rc" != "$code" ]; then echo "mpc-check: $name: exit $rc, expected $code"; fail=1; fi
@@ -42,7 +42,7 @@ check() {
 check_in() {
   local name="$1" input="$2" code="$3"
   local rc=0
-  "$QEMU" "$tmp/$name" < "$input" > "$tmp/out" || rc=$?
+  $RUN "$tmp/$name" < "$input" > "$tmp/out" || rc=$?
   if [ "$rc" != "$code" ]; then echo "mpc-check: $name < $(basename "$input"): exit $rc, expected $code"; return 1; fi
   if [ -s "$tmp/out" ]; then echo "mpc-check: $name: unexpected output"; return 1; fi
 }
@@ -84,7 +84,7 @@ for len in 1 7 8 9 64 255 1000 4096; do
   n=$((n + 1))
 done
 # with stdin closed `read` fails; the result is an error and not 1, and the program exits with 0
-rc=0; "$QEMU" "$tmp/pooltally" <&- >/dev/null 2>&1 || rc=$?
+rc=0; $RUN "$tmp/pooltally" <&- >/dev/null 2>&1 || rc=$?
 [ "$rc" = 0 ] || { echo "mpc-check: pooltally with stdin closed: exit $rc, expected 0"; fail=1; }
 # `revchunks` reads its input into a byte buffer (`read` into a mutable slice), reverses each
 # chunk in place through a slice passed to a helper, writes it out (`write` of a slice), and
@@ -96,7 +96,7 @@ grep -A1 "== Open claims" "$tmp/revchunks.ledger.txt" | grep -qx "none" || { ech
 revexp() { python3 -c 'import sys; d=open(sys.argv[1],"rb").read(); sys.stdout.buffer.write(b"".join(d[i:i+16][::-1] for i in range(0,len(d),16)))' "$1"; }
 check_rev() {
   local input="$1" want="$2" rc=0
-  "$QEMU" "$tmp/revchunks" < "$input" > "$tmp/revout" || rc=$?
+  $RUN "$tmp/revchunks" < "$input" > "$tmp/revout" || rc=$?
   if [ "$rc" != 0 ]; then echo "mpc-check: revchunks < $(basename "$input"): exit $rc, expected 0"; return 1; fi
   if ! cmp -s "$tmp/revout" "$want"; then echo "mpc-check: revchunks < $(basename "$input"): wrong output"; return 1; fi
 }
@@ -111,7 +111,7 @@ for len in 1 2 3 4 5 7 8 9 15 16 17 31 33 255 1000 4096; do
   nr=$((nr + 1))
 done
 # with stdin closed `read` fails with a count above 16, and the program exits with status 1 and writes nothing
-rc=0; "$QEMU" "$tmp/revchunks" <&- > "$tmp/revout" 2>/dev/null || rc=$?
+rc=0; $RUN "$tmp/revchunks" <&- > "$tmp/revout" 2>/dev/null || rc=$?
 [ "$rc" = 1 ] || { echo "mpc-check: revchunks with stdin closed: exit $rc, expected 1"; fail=1; }
 [ -s "$tmp/revout" ] && { echo "mpc-check: revchunks with stdin closed: unexpected output"; fail=1; }
 # One client of the allocator interface (`Reqs`, proved once against `Alloc`) is compiled against
@@ -131,7 +131,7 @@ for f in in0 in1 in2 rnd1 rnd7 rnd8 rnd9 rnd64 rnd255 rnd1000 rnd4096; do
   nq=$((nq + 1))
 done
 for impl in reqspool reqsbump; do
-  rc=0; "$QEMU" "$tmp/$impl" <&- >/dev/null 2>&1 || rc=$?
+  rc=0; $RUN "$tmp/$impl" <&- >/dev/null 2>&1 || rc=$?
   [ "$rc" = 0 ] || { echo "mpc-check: $impl with stdin closed: exit $rc, expected 0"; fail=1; }
 done
 if [ "${1:-}" = "--selftest" ]; then

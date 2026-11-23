@@ -104,3 +104,4 @@ import Tests.LabelsKVSec
 import Tests.FormatRead
 import Tests.FormatLong
 import Tests.FormatPtSrv
+import Tests.Host

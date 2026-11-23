@@ -1,4 +1,5 @@
 import Millipede.Top.Compile
+import Tests.Host
 
 /-!
 # The stack of x64 call chains against the proved bound
@@ -63,7 +64,7 @@ def checkProg (tag : String) (P : Lin.Prog) (code : UInt32) (φ : FrameModel := 
     let f := s!".lake/test-x64frames-{tag}"
     IO.FS.writeBinFile f ⟨bs.toArray⟩
     IO.setAccessRights f { user := { read := true, write := true, execution := true } }
-    let qemu := (← IO.getEnv "HOME").getD "" ++ "/tools/bin/qemu-x86_64"
+    let qemu ← Host.qemu .x64
     let log := f ++ ".cpu"
     let q ← IO.Process.output { cmd := qemu, args := #["-one-insn-per-tb", "-d", "cpu,nochain", "-D", log, f] }
     unless q.exitCode == code do IO.eprintln s!"{tag}: qemu exit {q.exitCode}"; return false

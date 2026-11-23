@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Compares the x64 instruction model with qemu. Random instruction sequences from the modelled
-# subset are encoded by Millipede's encoder into harness ELFs that write the register state
-# (registers, flags, scratch memory) with `write`. The dump produced under qemu-x86_64 must equal,
+# Compares the x64 instruction model with an x64 CPU, the host's on an x64 host and qemu-x86_64
+# elsewhere. Random instruction sequences from the modelled subset are encoded by Millipede's
+# encoder into harness ELFs that write the register state (registers, flags, scratch memory) with
+# `write`. The dump produced by running the ELF must equal,
 # byte for byte, the dump of the Lean model (`X64.exec`). Tests/CoSim/Main.lean holds the
 # generator, the coverage and the way undefined flags are avoided.
 #
@@ -19,12 +20,11 @@
 # one of the addressing forms the selector emits.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export PATH="$HOME/tools/bin:$PATH"
-QEMU="${QEMU:-$HOME/tools/bin/qemu-x86_64}"
+source scripts/host.sh
 selftest=0
 [ "${1:-}" = "--selftest" ] && { selftest=1; shift; }
 SEED="${1:-${COSIM_SEED:-$(date +%s)}}"
-echo "cosim: seed $SEED"
+echo "cosim: seed $SEED${RUN_X64:+, under $RUN_X64}"
 CHUNKS="${COSIM_CHUNKS:-12}"
 PER="${COSIM_PER:-200}"
 lake build cosim >/dev/null
@@ -32,19 +32,19 @@ EXE=".lake/build/bin/cosim"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
-# compare <dir> <chunks>: run each ELF under qemu; return 1 on any difference.
+# compare <dir> <chunks>: run each ELF; return 1 on any difference.
 compare() {
   local dir="$1" n="$2" bad=0 k
   for k in $(seq 0 $((n - 1))); do
-    if ! "$QEMU" "$dir/cosim.$k.elf" 2>/dev/null < "$dir/cosim.$k.in" | cmp -s - "$dir/cosim.$k.expect"; then
+    if ! $RUN_X64 "$dir/cosim.$k.elf" 2>/dev/null < "$dir/cosim.$k.in" | cmp -s - "$dir/cosim.$k.expect"; then
       local off
-      off="$("$QEMU" "$dir/cosim.$k.elf" 2>/dev/null < "$dir/cosim.$k.in" | cmp - "$dir/cosim.$k.expect" 2>&1 | sed -n 's/.*differ: byte \([0-9]*\),.*/\1/p')"
+      off="$($RUN_X64 "$dir/cosim.$k.elf" 2>/dev/null < "$dir/cosim.$k.in" | cmp - "$dir/cosim.$k.expect" 2>&1 | sed -n 's/.*differ: byte \([0-9]*\),.*/\1/p')"
       if [ -n "$off" ]; then
         local sq=$(( (off - 1) / 216 )) w=$(( ((off - 1) % 216) / 8 ))
         echo "cosim: chunk $k: sequence $sq differs at dump word $w (0-14 registers, 15-18 flags o b e s, 19-26 slots)"
         [ "$dir" = "$tmp/real" ] && "$EXE" show "$SEED" "$k" "$sq" "$PER" | head -60
       else
-        echo "cosim: chunk $k: output length differs or qemu failed"
+        echo "cosim: chunk $k: output length differs or the run failed"
       fi
       bad=1
     fi
@@ -67,7 +67,7 @@ fi
 
 "$EXE" gen "$tmp/real" "$SEED" "$CHUNKS" "$PER"
 if compare "$tmp/real" "$CHUNKS"; then
-  echo "cosim: OK ($((CHUNKS * PER)) random sequences agree with qemu)"
+  echo "cosim: OK ($((CHUNKS * PER)) random sequences agree with ${RUN_X64:-the CPU})"
 else
   exit 1
 fi

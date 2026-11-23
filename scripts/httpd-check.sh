@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Runs the HTTP/1.1 server of Examples/Httpd on a corpus of request streams, for x64 (under
-# qemu-x86_64) and arm64 (natively), and compares its output, its access log and its exit status
-# byte for byte with a reference written here in Python, independently of the Lean specification.
+# Runs the HTTP/1.1 server of Examples/Httpd on a corpus of request streams, for x64 and arm64,
+# each natively on a host of its architecture and under qemu elsewhere, and compares its output,
+# its access log and its exit status byte for byte with a reference written here in Python,
+# independently of the Lean specification.
 # Building Examples.Httpd.Main writes the unit file .lake/httpd.mpu with `#mp_emit`, and `mpc`
 # compiles it for both targets into .lake/httpd-x64 and .lake/httpd-a64.
 #
@@ -18,7 +19,7 @@
 # the log line, and requires each of them to disagree with both binaries on some stream.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-QEMU="${QEMU:-$HOME/tools/bin/qemu-x86_64}"
+source scripts/host.sh
 mode="${1:-}"
 lake build mpc Examples.Httpd.Main >/dev/null
 if [ ! -f .lake/httpd.mpu ]; then lake env lean Examples/Httpd/Main.lean >/dev/null; fi
@@ -252,7 +253,8 @@ for i in $(seq 1 40); do python3 "$tmp/gen.py" "$tmp/gen$i" "$i"; inputs="$input
 run() {  # run <x64|a64> <input> <file|pipe> <reference flag>; prints a line and returns 1 on a mismatch
   local img="$1" in="$2" how="$3" flag="$4" want rc=0 cmd
   want="$(python3 "$tmp/ref.py" "$tmp/$in" "$tmp/$in.want" "$tmp/$in.wantlog" $flag)"
-  if [ "$img" = x64 ]; then cmd=("$QEMU" .lake/httpd-x64); else cmd=(.lake/httpd-a64); fi
+  # shellcheck disable=SC2206
+  if [ "$img" = x64 ]; then cmd=($RUN_X64 .lake/httpd-x64); else cmd=($RUN_A64 .lake/httpd-a64); fi
   if [ "$how" = file ]; then "${cmd[@]}" < "$tmp/$in" > "$tmp/$in.got" 2> "$tmp/$in.gotlog" || rc=$?
   else
     set +e

@@ -70,7 +70,7 @@ environment gives, and it holds for every oracle. Memory safety, the integrity o
 the resource bounds are consequences of it, so they assume nothing about the input. The theorem
 rests on a trusted base, which is the models of the two instruction sets, of the Linux system
 calls and of the ELF loader, Lean's kernel, and Lean's compiler, which runs `compile`. Tests compare
-each model with qemu, GNU and LLVM tools, and the host's arm64 processor and kernel. No page of
+each model with qemu, GNU and LLVM tools, and the host's x64 processor and kernel. No page of
 an image is both writable and executable, which the proof uses and the Linux kernel also enforces,
 so an error in an instruction-set model cannot make the code change. The images import nothing.
 

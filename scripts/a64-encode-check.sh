@@ -14,7 +14,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 LLVM_MC="${LLVM_MC:-llvm-mc}"
-OBJDUMP="${OBJDUMP:-aarch64-linux-gnu-objdump}"
+source scripts/host.sh
+OBJDUMP="${OBJDUMP:-$OBJDUMP_A64}"
 
 work=$(mktemp -d)
 src=$(mktemp -d)

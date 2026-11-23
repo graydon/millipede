@@ -26,9 +26,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 selftest=0
 [ "${1:-}" = "--selftest" ] && selftest=1
-QX64="${QEMU:-$HOME/tools/bin/qemu-x86_64}"
-QA64="${QCOUNT:-$HOME/tools/bin/qemu-aarch64}"
-command -v "$QA64" >/dev/null || QA64=qemu-aarch64
+source scripts/host.sh
 lake build mpc differential >/dev/null
 scripts/units.sh >/dev/null
 MPC=.lake/build/bin/mpc
@@ -99,7 +97,7 @@ PY
 
 fail=0; passed=0
 for name in ${BOUND_PROGRAMS:-ticks revchunks}; do
-  for t in "x64-linux $QX64 RSP" "arm64-linux $QA64 SP"; do
+  for t in "x64-linux $QEMU_X64 RSP" "arm64-linux $QEMU_A64 SP"; do
     # shellcheck disable=SC2086
     if check "$name" $t; then passed=$((passed + 1)); else fail=1; fi
   done

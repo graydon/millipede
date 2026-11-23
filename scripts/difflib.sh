@@ -1,8 +1,8 @@
-# Functions shared by scripts/differential.sh (x64, under qemu) and scripts/differential-a64.sh
-# (arm64, native). The caller sets $tmp (the image directory), $QEMU (how to run an image: a qemu
-# binary, or `env` to run it natively), $QCOUNT (the qemu that counts executed instructions),
-# $EXE (the `differential` executable) and $JOBS, and exports QEMU and EXE because run_one runs
-# under xargs in a fresh bash.
+# Functions shared by scripts/differential.sh (x64) and scripts/differential-a64.sh (arm64). The
+# caller sets $tmp (the image directory), $RUN (how to run an image: a command prefix, empty to run
+# it natively, from scripts/host.sh), $QCOUNT (the qemu that counts executed instructions), $EXE
+# (the `differential` executable) and $JOBS, and exports RUN and EXE because run_one runs under
+# xargs in a fresh bash.
 # shellcheck shell=bash
 
 # Counts the instructions executed by the cost program `cost.$1.elf`, using qemu's
@@ -45,13 +45,13 @@ cost_check() {  # kind ; require equal for both sizes, up to the allocation's sl
 
 # The lock-step driver of the I/O test: run ELF $1 on script $2 (lines `I <hex>` / `O <hex>`).
 io_drive() {
-  python3 -I - "$QEMU" "$1" "$2" <<'PY'
-import os, subprocess, select, sys, time
-qemu, elf, script = sys.argv[1:4]
+  python3 -I - "$RUN" "$1" "$2" <<'PY'
+import os, shlex, subprocess, select, sys, time
+run, elf, script = sys.argv[1:4]
 lines = open(script).read().split("\n")
 pairs = [(bytes.fromhex(lines[i][2:]), bytes.fromhex(lines[i + 1][2:]))
          for i in range(0, len(lines) - 1, 2)]
-p = subprocess.Popen([qemu, elf], stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
+p = subprocess.Popen(shlex.split(run) + [elf], stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
 def read_exact(n, secs=5.0):
     buf = b""
     end = time.time() + secs
@@ -97,7 +97,7 @@ run_one() {
     rc=0
     local inp=/dev/null
     [ "$mode" = stdin ] && inp="$tmp/$name.$k.in"
-    got="$(timeout "${RUN_TIMEOUT:-20}" "$QEMU" "$tmp/$name.$k.elf" < "$inp")" || rc=$?
+    got="$(timeout "${RUN_TIMEOUT:-20}" $RUN "$tmp/$name.$k.elf" < "$inp")" || rc=$?
     total=$((total + cases))
     case " $modes " in *" $mode "*) ;; *) modes="$modes $mode" ;; esac
     if [ "$rc" != 0 ] || [ "$got" != "$want" ]; then

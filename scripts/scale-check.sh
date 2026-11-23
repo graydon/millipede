@@ -2,15 +2,17 @@
 # Checks that the backend compiles a program of many functions in time linear in their number.
 # Tests/Scale.lean writes the unit file `.lake/test-scale.mpu` of a program of 12,000 distinct
 # functions, a binary tree of calls, and the exit status its image must give. `mpc` compiles the
-# unit on both targets, each compile within `SCALE_BOUND` seconds of CPU time (6 by default, about
-# three times what the compile takes, while a backend whose passes look functions up in lists
-# takes several times the bound), and the images run, under qemu-x86_64 for x64 and natively for
-# arm64, and exit with that status.
+# unit on both targets, each compile within `SCALE_BOUND` seconds of CPU time (11 by default, while
+# a backend whose passes look functions up in lists takes several times the bound), and the images
+# run, each natively on a host of its architecture and under qemu elsewhere, and exit with that
+# status.
 # `--selftest` requires the check to fail with a bound of 0.01 seconds and with a wrong exit status.
+# The default bound is measured on the x86_64 host: a compile takes 2.1 to 2.9 s of CPU time on an
+# idle machine and 5.4 to 7.3 s while the rest of scripts/run-tests.sh runs beside it, which
+# inflates CPU time, and the bound is 1.5 times the largest of these.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export PATH="$HOME/tools/bin:$PATH"
-QEMU="${QEMU:-$HOME/tools/bin/qemu-x86_64}"
+source scripts/host.sh
 mode="${1:-}"
 lake build mpc Tests.Scale >/dev/null
 [ -s .lake/test-scale.mpu ] && [ -s .lake/test-scale.expect ] || lake env lean Tests/Scale.lean >/dev/null
@@ -30,7 +32,7 @@ check() {
     if ! awk -v s="$secs" -v b="$bound" 'BEGIN { exit !(s <= b) }'; then
       echo "scale-check: $t: ${secs}s is over the bound of ${bound}s"; fail=1; fi
   done
-  for run in "$QEMU $tmp/img-x64-linux" "$tmp/img-arm64-linux"; do
+  for run in "$RUN_X64 $tmp/img-x64-linux" "$RUN_A64 $tmp/img-arm64-linux"; do
     [ -x "${run##* }" ] || continue
     rc=0; $run > /dev/null || rc=$?
     [ "$rc" = "$want" ] || { echo "scale-check: $run: exit $rc, expected $want"; fail=1; }
@@ -42,9 +44,9 @@ want="$(cat .lake/test-scale.expect)"
 if [ "$mode" = --selftest ]; then
   fail=0
   if check 0.01 "$want" > "$tmp/out1"; then echo "scale-check selftest: a bound of 0.01s passed"; fail=1; fi
-  if check "${SCALE_BOUND:-6}" "$(( (want + 1) % 256 ))" > "$tmp/out2"; then
+  if check "${SCALE_BOUND:-11}" "$(( (want + 1) % 256 ))" > "$tmp/out2"; then
     echo "scale-check selftest: a wrong exit status passed"; fail=1; fi
   [ "$fail" = 0 ] && echo "scale-check selftest: OK (a tight bound and a wrong exit status are caught)"
   exit "$fail"
 fi
-check "${SCALE_BOUND:-6}" "$want" && echo "scale-check: OK (12,000 functions on both targets within ${SCALE_BOUND:-6}s each)"
+check "${SCALE_BOUND:-11}" "$want" && echo "scale-check: OK (12,000 functions on both targets within ${SCALE_BOUND:-11}s each)"

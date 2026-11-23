@@ -5,7 +5,8 @@
 # defines the data region. For six registered programs on x64 and arm64 and five splits each:
 #  1. Runs: the executable Millipede's linker makes from the split objects, and the executables GNU
 #     ld and ld.lld make from the same `.o` files, print the same output and exit with the same
-#     status as the whole program's executable, on a fixed input (x64 under qemu, arm64 natively).
+#     status as the whole program's executable, on a fixed input, each target natively on a host
+#     of its architecture and under qemu elsewhere.
 #  2. Bytes: for a contiguous split, Millipede's executable equals the whole program's byte for
 #     byte.
 #  3. Symbols: each `.o` file defines as global exactly the symbols the emitter lists, which are
@@ -18,7 +19,7 @@
 # which. Exit status 0 means every check passed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export PATH="$HOME/tools/bin:$PATH"
+source scripts/host.sh
 selftest=0
 [ "${1:-}" = "--selftest" ] && selftest=1
 
@@ -30,9 +31,7 @@ trap 'rm -rf "$work" "$src"' EXIT
 fail=0
 note() { echo "split-check: $*"; }
 
-QEMU="$HOME/tools/bin/qemu-x86_64"
-XLD=x86_64-linux-gnu-ld
-for t in readelf ld ld.lld "$XLD" "$QEMU"; do
+for t in readelf ld.lld "$LD_A64" "$LD_X64" $RUN_X64 $RUN_A64; do
   command -v "$t" >/dev/null || { note "FAIL: $t not found"; exit 1; }
 done
 
@@ -45,11 +44,8 @@ INPUT="split over objects, and linked again"
 # Runs an executable on the input and prints its output and exit status.
 run() {
   local exe=$1 arch=$2 out rc=0
-  if [ "$arch" = x64 ]; then
-    out=$(printf '%s' "$INPUT" | timeout 20 "$QEMU" "$exe" 2>&1 | tr -d '\000'; exit "${PIPESTATUS[1]}") || rc=$?
-  else
-    out=$(printf '%s' "$INPUT" | timeout 20 "$exe" 2>&1 | tr -d '\000'; exit "${PIPESTATUS[1]}") || rc=$?
-  fi
+  local runner="$RUN_A64"; [ "$arch" = x64 ] && runner="$RUN_X64"
+  out=$(printf '%s' "$INPUT" | timeout 20 $runner "$exe" 2>&1 | tr -d '\000'; exit "${PIPESTATUS[1]}") || rc=$?
   printf '%s|exit %s' "$out" "$rc"
 }
 
@@ -75,10 +71,10 @@ check() {
       echo "FAIL[link-mp]: $n: Millipede's linker refused the objects"
     fi
     if [ "$arch" = x64 ]; then
-      $XLD -static -e "$entry" -o "$d/$n.ld" $objs 2>"$d/$n.ld.err" || echo "FAIL[ld]: $n: $(head -c 200 "$d/$n.ld.err")"
+      "$LD_X64" -static -e "$entry" -o "$d/$n.ld" $objs 2>"$d/$n.ld.err" || echo "FAIL[ld]: $n: $(head -c 200 "$d/$n.ld.err")"
       ld.lld -m elf_x86_64 -static -e "$entry" -o "$d/$n.lld" $objs 2>"$d/$n.lld.err" || echo "FAIL[ld.lld]: $n: $(head -c 200 "$d/$n.lld.err")"
     else
-      ld -static -e "$entry" -o "$d/$n.ld" $objs 2>"$d/$n.ld.err" || echo "FAIL[ld]: $n: $(head -c 200 "$d/$n.ld.err")"
+      "$LD_A64" -static -e "$entry" -o "$d/$n.ld" $objs 2>"$d/$n.ld.err" || echo "FAIL[ld]: $n: $(head -c 200 "$d/$n.ld.err")"
       ld.lld -static -e "$entry" -o "$d/$n.lld" $objs 2>"$d/$n.lld.err" || echo "FAIL[ld.lld]: $n: $(head -c 200 "$d/$n.lld.err")"
     fi
     for l in ld lld; do
@@ -124,11 +120,8 @@ if [ "$selftest" = 0 ]; then
         MP_TARGET=$tgt MP_SPLIT=$sp "$EXE" gen "$dd" "$f" 200 >/dev/null 2>"$dd/$f.err" || {
           echo "FAIL[differential]: $f $tgt $sp: $(head -c 200 "$dd/$f.err")"; fail=1; continue; }
         read -r _ cases _ < "$dd/$f.cases"
-        if [ "$tgt" = x64-linux ]; then
-          got=$(timeout 60 "$QEMU" "$dd/$f.0.elf" < "$dd/$f.0.in") || true
-        else
-          got=$(timeout 60 "$dd/$f.0.elf" < "$dd/$f.0.in") || true
-        fi
+        runner="$RUN_A64"; [ "$tgt" = x64-linux ] && runner="$RUN_X64"
+        got=$(timeout 60 $runner "$dd/$f.0.elf" < "$dd/$f.0.in") || true
         want=$(printf '%*s' "$cases" '' | tr ' ' '.')
         [ "$got" = "$want" ] || { echo "FAIL[differential]: $f $tgt $sp: '${got:0:60}'"; fail=1; }
       done

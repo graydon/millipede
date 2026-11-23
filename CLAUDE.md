@@ -142,8 +142,15 @@ faults, before it lands.
    `mp program … invariant I`, not a hand-written induction over `Program.run`.
 
 ## Environment
-- Host is aarch64 Linux. `~/tools/bin/qemu-x86_64` runs x64 Linux ELF binaries;
-  `~/tools/bin/x64-objdump` disassembles x64 (`-D -b binary -mi386:x86-64 file`). `readelf`,
-  `objdump` (arm64), `gcc` (arm64) are installed. `~/tools/bin/uv` / `uvx` run Python tools. No root.
-- Also installed: `gdb`, `gdb-multiarch` (x64 under `qemu-x86_64 -g <port>`), `strace` (x64: `qemu-x86_64
-  -strace`), `/usr/bin/time -v` (peak memory), `bc`, `rg`, `hyperfine`. Packages: ask the owner (host side).
+- Host is x86_64 Linux. x64 ELF binaries run natively; arm64 ones run under `qemu-aarch64`
+  (add `-L /usr/aarch64-linux-gnu` for a dynamically linked one). Instruction counts come from
+  `qemu-x86_64` / `qemu-aarch64 -one-insn-per-tb -d exec,nochain` on both. Scripts take all of
+  this from `scripts/host.sh` (`RUN_X64`, `RUN_A64`, `QEMU_*`, `CC_*`, `AS_*`, `LD_*`, `OBJDUMP_*`).
+- Toolchains: `gcc`/`as`/`ld`/`objdump` (x64, also as `x86_64-linux-gnu-*`) and
+  `aarch64-linux-gnu-{gcc,as,ld,objdump,objcopy}`; disassemble a blob with `objdump -D -b binary
+  -mi386:x86-64` or `aarch64-linux-gnu-objdump -D -b binary -maarch64`. LLVM 19 (`llvm-mc`,
+  `llvm-objdump`, `llvm-readobj`, `llvm-otool-19`, `ld.lld`, `ld64.lld-19`, `lld-link`, `clang`),
+  `wine` (`/usr/lib/wine/wine64`). `~/tools/bin/uv` / `uvx` run Python tools. No root.
+- Also installed: `gdb`, `gdb-multiarch` (arm64 under `qemu-aarch64 -g <port or socket>`), `strace`
+  (arm64: `qemu-aarch64 -strace`), `/usr/bin/time -v` (peak memory), `bc`, `rg`, `hyperfine`, `xxd`.
+  Packages: ask the owner (host side).

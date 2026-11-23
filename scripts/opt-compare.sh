@@ -16,19 +16,18 @@
 # scripts/differential-a64.sh generate the whole suite optimised and strict, and run it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export PATH="$HOME/tools/bin:$PATH"
+source scripts/host.sh
 verbose=0
 [ "${1:-}" = "-v" ] && { verbose=1; shift; }
 sample=0
 [ "${1:-}" = "--sample" ] && { sample=1; shift; }
-A64=0
-QEMU="${QEMU:-$HOME/tools/bin/qemu-x86_64}"
-if [ "${MP_TARGET:-}" = arm64-linux ]; then A64=1; QEMU="$(command -v qemu-aarch64)"; fi
+A64=0; RUN="$RUN_X64"
+if [ "${MP_TARGET:-}" = arm64-linux ]; then A64=1; RUN="$RUN_A64"; fi
 JOBS="${JOBS:-8}"
 OPT="${OPT:-all}"
 lake build differential >/dev/null
 EXE=.lake/build/bin/differential
-export QEMU EXE
+export RUN EXE
 source scripts/difflib.sh
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
@@ -53,7 +52,7 @@ insns() {  # elf -> instruction count of the executable segment
   if [ "$A64" = 1 ]; then
     od -An -v -tx4 -w4 "$f.seg" | awk '{ i++; if ($1 != "00000000") last = i } END { print last + 0 }'
   else
-    x64-objdump -D -b binary -mi386:x86-64 "$f.seg" | grep -cE '^ +[0-9a-f]+:'$'\t'
+    "$OBJDUMP_X64" -D -b binary -mi386:x86-64 "$f.seg" | grep -cE '^ +[0-9a-f]+:'$'\t'
   fi
 }
 fail=0

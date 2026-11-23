@@ -11,7 +11,8 @@
 #        X64_LISTING=file scripts/x64-encode-check.sh   check a saved listing instead
 set -euo pipefail
 cd "$(dirname "$0")/.."
-OBJDUMP="${OBJDUMP:-$HOME/tools/bin/x64-objdump}"
+source scripts/host.sh
+OBJDUMP="${OBJDUMP:-$OBJDUMP_X64}"
 
 work=$(mktemp -d)
 src=$(mktemp -d)

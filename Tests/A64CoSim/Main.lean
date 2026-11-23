@@ -3,10 +3,10 @@ import Millipede.Target.A64.Select
 import Tests.A64
 
 /-!
-# Native co-simulation of the arm64 model
+# Co-simulation of the arm64 model
 
-`lake exe a64cosim` checks the arm64 encoder and execution model against the host CPU, which is
-arm64, so the instructions run natively. For each random case the generator builds a sequence of
+`lake exe a64cosim` checks the arm64 encoder and execution model against an arm64 CPU, the host's
+on an arm64 host and qemu-aarch64 elsewhere. For each random case the generator builds a sequence of
 up to 64 instructions of the subset, with random registers biased towards edge values, random
 flags, and a 512-byte memory window at `DATA = 0x20000000` into which `sp` points. The
 instructions are encoded by the project's own encoder into the case file. The C harness
@@ -22,7 +22,9 @@ loads and stores of every size and addressing mode based on `sp` or on a pointer
 `adr` and `adrp`, forward branches of every kind, `ret` to a label computed by `adr`, and moves of
 `sp` by multiples of 16. About one case in ten ends in a deliberate fault: an access through a
 misaligned `sp` or to an unmapped page, a store to the code page, or a branch to a `pc` that is not
-a multiple of 4. The CPU's signal must then match the model's `none`.
+a multiple of 4. The CPU's signal must then match the model's `none`. qemu does not check the
+alignment of `sp`, so when the environment variable `A64_COSIM_SP_ALIGN` is `0` the generator
+makes only the other three kinds of fault.
 
 About one case in eight ends in system calls instead: one or two `read`s or `write`s of up to 8
 bytes between the window and standard input or output, and possibly `exit` with a code below
@@ -164,10 +166,12 @@ def step (spo : Nat) : G (List Item × Nat) := do
     pure ([.ins (.addImm true sub false 31 31 (BitVec.ofNat 12 delta) false)], target)
   | _ => do pure ([.ins (← alu)], spo)
 
-/-- A deliberate fault of one of the kinds the module documentation lists. -/
-def fault (spo : Nat) : G (List Item) := do
+/-- A deliberate fault of one of the kinds the module documentation lists, without the two kinds
+through a misaligned `sp` unless `spAlign`. -/
+def fault (spAlign : Bool) (spo : Nat) : G (List Item) := do
   let t ← reg
-  match (← next) % 5 with
+  let k ← next
+  match if spAlign then k % 5 else 2 + k % 3 with
   | 0 => pure [.ins (.addImm true false false 31 31 (BitVec.ofNat 12 (1 + (← next).toNat % 15)) false),
       .ins (.ldr (← pick sizes) t (.uimm 31 0))]
   | 1 => pure [.ins (.addImm true true false 31 31 8 false), .ins (.str .x t (.simm 31 0))]
@@ -217,7 +221,7 @@ def sysCall (last : Bool) : G (List Item) := do
     else if k % 2 == 0 then (63, 0, DATA + o.toUInt64) else (64, 1, DATA + o.toUInt64)
   pure (setPtr 8 nr ++ setPtr 0 a0 ++ setPtr 1 a1 ++ setPtr 2 n.toUInt64 ++ [.ins (.svc 0)])
 
-def genCase : G Case := do
+def genCase (spAlign : Bool) : G Case := do
   let spo := 16 * (4 + (← next).toNat % 24)
   let len := 4 + (← next).toNat % 28
   let mut groups : List (List Item) := []
@@ -232,7 +236,7 @@ def genCase : G Case := do
   if sys then
     if ← bool then groups := groups ++ [← sysCall false]
     groups := groups ++ [← sysCall true]
-  else if (← next) % 10 == 0 then groups := groups ++ [← fault s]
+  else if (← next) % 10 == 0 then groups := groups ++ [← fault spAlign s]
   let x ← (List.range 31).mapM fun _ => word
   let nzcv := ((← next) % 16) <<< 28
   let win ← (List.range WIN).mapM fun _ => do pure (← next).toUInt8
@@ -340,7 +344,8 @@ def main (args : List String) : IO UInt32 := do
   match args with
   | ["gen", cases, expect, seed, n] | ["gen", cases, expect, seed, n, _] =>
     let bug := (args.getD 5 "0").toNat!
-    let cs := Id.run ((List.range n.toNat!).mapM (fun _ => genCase) |>.run' seed.toNat!.toUInt64)
+    let spAlign := (← IO.getEnv "A64_COSIM_SP_ALIGN") != some "0"
+    let cs := Id.run ((List.range n.toNat!).mapM (fun _ => genCase spAlign) |>.run' seed.toNat!.toUInt64)
     IO.FS.writeBinFile cases ⟨(cs.flatMap (caseBytes bug)).toArray⟩
     IO.FS.writeBinFile expect ⟨(cs.flatMap (runModel bug)).toArray⟩
     pure 0

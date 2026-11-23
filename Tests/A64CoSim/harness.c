@@ -1,4 +1,4 @@
-// Native arm64 co-simulation harness (doc/design/targets.md, ISA models: co-simulation; doc/design/trust.md, Evidence beyond proofs).
+// arm64 co-simulation harness, run natively or under qemu-aarch64 (doc/design/targets.md, ISA models: co-simulation; doc/design/trust.md, Evidence beyond proofs).
 //
 //   a64cosim-run CASES EXPECT
 //

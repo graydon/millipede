@@ -3,7 +3,7 @@
 Current figures only (the one home of the figures).
 
 How they are produced: `scripts/measure.sh` (static: instruction lines of the executable segment
-of the ELF, by `x64-objdump`; dynamic: instructions executed under `qemu-x86_64
+of the ELF, by objdump; dynamic: instructions executed under `qemu-x86_64
 -one-insn-per-tb -d exec`), `scripts/proof-burden.sh` (the classifier of `#mp_report`,
 Millipede/Meta/Burden.lean), `scripts/census.lean` (safety proofs; usage in its header), and
 `scripts/kappa.lean` (checks and searches the `X64.κ` and `A64.κ` weights). The programs measured are the `mpc` instances

@@ -167,9 +167,9 @@ theorems cannot check.
 | The Lean kernel | it checks every proof | none beyond Lean itself |
 | `bv_decide` | a bit-vector decision procedure that runs compiled code and adds one axiom per use; allowed only in the arm64 encoding modules `A64/Word` and `A64/Decode`, since the x64 ones are proved in the kernel | `#audit` re-runs each checker and refuses the axiom anywhere else |
 | Lean's compiler and runtime | the theorem is about the function `compile`, and the bytes come from running it natively | the differential suites; `Tests/Top.lean` runs the whole pipeline on the machine models and compares with the source |
-| The x64 ISA model | it defines what the CPU does | co-simulation against `qemu-x86_64` on random instruction sequences; the encoder against GNU objdump |
-| The arm64 ISA model | the same | co-simulation natively on the host CPU; the encoder against `llvm-mc` and objdump |
-| The Linux system-call model | it says which registers hold a call's number, arguments and result, and what the kernel may write | every compiled program runs, x64 under qemu and arm64 natively; a lock-step I/O test with short reads |
+| The x64 ISA model | it defines what the CPU does | co-simulation against the host CPU on random instruction sequences; the encoder against GNU objdump |
+| The arm64 ISA model | the same | co-simulation against `qemu-aarch64`; the encoder against `llvm-mc` and objdump |
+| The Linux system-call model | it says which registers hold a call's number, arguments and result, and what the kernel may write | every compiled program runs, x64 natively and arm64 under qemu; a lock-step I/O test with short reads |
 | The ELF loader model | it defines what `execve` does | x64: `readelf` and qemu on good and corrupted files; arm64: `readelf`, `eu-elflint`, the linkers ld.lld and GNU ld, and the model's initial state against the kernel's under gdb |
 | The statement | a wrong statement would make the theorem meaningless | review, and this guide |
 
@@ -853,7 +853,7 @@ source, is slow and is not in the gate.
 
 | Suite | What it does | Evidence for |
 |---|---|---|
-| Differential, `scripts/differential.sh`, `scripts/differential-a64.sh` | runs `mp def` functions on inputs biased to edge cases, read at run time, inside a compiled harness that compares each result with a reference in plain Lean; x64 under qemu, arm64 natively; refusals checked; also run with register allocation off and with slot locations only | native execution of `compile` and of the models, as a whole |
+| Differential, `scripts/differential.sh`, `scripts/differential-a64.sh` | runs `mp def` functions on inputs biased to edge cases, read at run time, inside a compiled harness that compares each result with a reference in plain Lean; x64 natively, arm64 under qemu; refusals checked; also run with register allocation off and with slot locations only | native execution of `compile` and of the models, as a whole |
 | Its self-test | seeded bugs in a pass's output, among them references to a copy of the lender, slot bugs, bugs in the translation of `do` blocks, selection bugs and register-selector bugs | that the suite has teeth |
 | Aliasing, I/O and cost harnesses | the caller reads a lender back after a borrow; a buffer program is fed short reads through pipes; passing a reference must cost the same for any size | that writes reach the lender, `read` under short reads, that references are pointers |
 | Core passes, `scripts/opt-compare.sh` | a sample of programs compiled with the passes on and off, both targets | that the passes keep behaviour |

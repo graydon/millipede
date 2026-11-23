@@ -1,4 +1,4 @@
-// Entry and exit templates of the native arm64 co-simulation harness (see harness.c).
+// Entry and exit templates of the arm64 co-simulation harness (see harness.c).
 // Both are copied into the executable code page, around the instructions under test:
 //
 //   CODE + 0     entry_tmpl  (called from C as void entry(struct ctx *); ends with a `b` to TEST,

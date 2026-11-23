@@ -1,4 +1,5 @@
 import Millipede.Top.Compile
+import Tests.Host
 
 /-!
 # arm64 frames beyond the 12-bit offsets
@@ -8,7 +9,8 @@ slots. In the first program `main` and its callee `f` both have `F` slots. `main
 into its slot `F - 2`, and `f` jumps to the next position, which ends a translation block with
 `sp` at its lowest, computes `x + 1` into its slot `F - 1` and returns it. `main` then exits with
 slot `F - 2`. For `F` of 510, 4,096 and 100,000 words the arm64 backend selects, assembles, links
-and writes the program, and on an aarch64 host it runs natively and exits with 42. A frame of
+and writes the program, which exits with 42 when run, natively on an aarch64 host and under
+qemu-aarch64 elsewhere. A frame of
 `A64.maxFrame` slots is refused. The backend's budget check is not run, because a Lin program
 built by hand carries no source cost.
 
@@ -39,8 +41,6 @@ def build (P : Lin.Prog) : Except String (List UInt8) := do
   let img ← Link.link (a64Backend.linkConfig P) [obj]
   a64Backend.target.fmt.write img
 
-def native : Bool := (System.Platform.target.splitOn "aarch64").length > 1
-
 /-- A hexadecimal number. -/
 def hex (cs : List Char) : Option Nat :=
   cs.foldlM (fun n c => if c.isDigit then some (16 * n + (c.toNat - '0'.toNat))
@@ -68,7 +68,8 @@ def chain (n F : Nat) : Lin.Prog where
   main := n
   mem := 0
 
-/-- Build `P`, run it natively expecting the exit status `code`, and check the measured excursion of
+/-- Build `P`, run it expecting the exit status `code`, natively on an arm64 host and in any case
+under qemu, and check the measured excursion of
 `sp` against the proved bound `P.stackBytes (φ.words k c)` at the register locations used. The
 self-test passes a smaller `φ`. -/
 def checkProg (tag : String) (P : Lin.Prog) (code : UInt32) (φ : FrameModel := A64.φ)
@@ -79,11 +80,11 @@ def checkProg (tag : String) (P : Lin.Prog) (code : UInt32) (φ : FrameModel := 
     let f := s!".lake/test-a64frames-{tag}"
     IO.FS.writeBinFile f ⟨bs.toArray⟩
     IO.setAccessRights f { user := { read := true, write := true, execution := true } }
-    unless native do return true
-    let out ← IO.Process.output { cmd := f }
-    unless out.exitCode == code do IO.eprintln s!"{tag}: exit {out.exitCode}"; return false
+    if Host.native .a64 then
+      let out ← IO.Process.output { cmd := f }
+      unless out.exitCode == code do IO.eprintln s!"{tag}: exit {out.exitCode}"; return false
     let log := f ++ ".cpu"
-    let q ← IO.Process.output { cmd := "qemu-aarch64", args := #["-d", "cpu,nochain", "-D", log, f] }
+    let q ← IO.Process.output { cmd := ← Host.qemu .a64, args := #["-d", "cpu,nochain", "-D", log, f] }
     unless q.exitCode == code do IO.eprintln s!"{tag}: qemu exit {q.exitCode}"; return false
     match spRange (← IO.FS.readFile log) with
     | none => IO.eprintln s!"{tag}: no sp in the log"; return false
@@ -124,10 +125,9 @@ unit since frame sizes round to 16. -/
 def φShort : FrameModel := ⟨fun w => A64.φ.frame (w - 2), fun h => A64.φ.mono (by omega)⟩
 
 /-- With `φShort` the measured excursion of `sp` in the chains of small frames exceeds the bound,
-so the check of `chains` fails. Nothing is run on a host that is not arm64. Frames of 600 slots
+so the check of `chains` fails. Frames of 600 slots
 are rounded to 4 KiB pages, which absorb a two-word error, so they are left out. -/
 def chainsSeeded : IO Bool := do
-  unless native do return true
   return (← [(200, 4), (200, 8)].mapM fun (n, F) => do
     return !(← checkProg s!"seed-{n}-{F}" (chain n F) (UInt32.ofNat (n % 256)) φShort true)).all id
 

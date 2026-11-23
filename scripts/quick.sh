@@ -9,7 +9,7 @@
 # their seeded-bug self-tests, and the audit.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-export PATH="$HOME/tools/bin:$PATH"
+source scripts/host.sh
 quick=(Tests.Core Tests.MpDef Tests.Lower Tests.Lin Tests.Top Tests.X64 Tests.Elf Tests.Layout
   Tests.Contracts Tests.ProgramInv Tests.Lib Tests.Analysis Tests.Units Tests.Tutorial Tests.Driver)
 s=$(date +%s)

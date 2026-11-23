@@ -113,13 +113,14 @@ grows, which the theorem does not cover.
 ## Tests of the trusted models
 
 The models of the two instruction sets, of the system calls and of the loaders are trusted, and
-tests compare them with the real thing. scripts/cosim.sh runs random instruction sequences under
-qemu-x86_64, which is itself a model of x64, since the host is arm64. The sequences use every
+tests compare them with the real thing. scripts/cosim.sh runs random instruction sequences on the
+host's x64 processor. The sequences use every
 addressing form that the selector emits and a new seed on each run, and seeded bugs in the
 encoder and in the model's flags, shift counts and division must each be caught.
-scripts/a64-cosim.sh runs random sequences on the host's arm64 processor, including `read`,
+scripts/a64-cosim.sh runs random sequences under qemu-aarch64, which is itself a model of arm64 and does not check
+the alignment of `sp`, including `read`,
 `write` and `exit` system calls on pipes. The system-call models are also exercised by every
-compiled test program, under qemu for x64 and natively for arm64, but Linux was never made to
+compiled test program, natively for x64 and under qemu for arm64, but Linux was never made to
 return a short write or `EINTR` to them.
 
 A system linker that links Millipede's relocatable objects is trusted, and no theorem covers a

@@ -145,11 +145,11 @@ proof burden are in [measurements.md](measurements.md).
 |---|---|---|
 | x64 ISA model (subset), decoder accepts only canonical encodings | trusted; laws proved | `X64.decode_encode` (Millipede/Target/X64/Laws.lean) |
 | encoder agrees with GNU objdump | tested | scripts/x64-encode-check.sh, Tests/X64.lean |
-| model agrees with qemu-x86_64 on random sequences | tested, with seeded bugs | scripts/cosim.sh (`--selftest`), Tests/CoSim/Main.lean |
+| model agrees with the host's x64 processor on random sequences | tested, with seeded bugs | scripts/cosim.sh (`--selftest`), Tests/CoSim/Main.lean |
 | arm64 ISA model (subset, no indirect branch but `ret`), canonical decoding | trusted; laws proved | `A64.decode_encode` (Millipede/Target/A64/Decode.lean); scripts/a64-encode-check.sh, scripts/a64-cosim.sh |
 | Linux system calls `read`, `write`, `exit` (`X64.linux`, `A64.linux`) | trusted | the ledger text (Millipede/Top/Ledger.lean); scripts/mpc-check.sh, scripts/loader-a64.sh |
 | cost models `X64.κ`, `A64.κ`: per target, each weight a count of the construct's selected code (doc/design/resources.md) | checked per program; no test program refused in any register-allocation setting or pass configuration | `X64.budgetOk`, `A64Reg.budgetOk`; scripts/kappa.lean (`KAPPA=…`) |
-| arm64 Linux target | built; run natively and on the model | `arm64Linux`, `a64Backend` (Millipede/Top/Compile.lean), `A64.init_of_link`; Tests/Top.lean, Tests/A64Reach.lean; `lake exe mpc --target arm64-linux` |
+| arm64 Linux target | built; run under qemu-aarch64 and on the model | `arm64Linux`, `a64Backend` (Millipede/Top/Compile.lean), `A64.init_of_link`; Tests/Top.lean, Tests/A64Reach.lean; `lake exe mpc --target arm64-linux` |
 | other ABIs | not built | [roadmap.md](roadmap.md) |
 
 ## Libraries
@@ -173,7 +173,7 @@ proof burden are in [measurements.md](measurements.md).
 | servers over generated formats | proved once: a program whose step does what `Serve.StepSpec` says refines its protocol's machine, and its trace after `n` steps is the protocol's trace up to `n`, for every oracle | `Serve.refines_events`, `Serve.simulation`, `Serve.Handled.of_contracts` (Millipede/Format/Serve.lean, ServeCode.lean) |
 | point server `ptsrv`, whose request holds a nested message | proved: safe, and its trace for every oracle, with a proof of its handler only; run on both targets against an independent reference | `ptsrv_refines`, `ptsrv_events`, `phandle.spec` (Tests/FormatPtSrv.lean); scripts/format-check.sh (`--selftest`) |
 | HTTP server `httpd`, a reactor of thirteen modules that serves one connection on its standard input and output | proved: safe, with its root invariant; its request-line and header parsers return what their specifications do; run on both targets against an independent reference; no refinement theorem | `Httpd.httpd.safe`, `Httpd.httpd.inv`, `Httpd.parseReqLine.spec`, `Httpd.parseHeaders.spec` (Examples/Httpd/); scripts/httpd-check.sh (`--selftest`: four changed references disagree) |
-| registered programs (`mpc --list`, from the unit files that scripts/units.sh writes) | run under qemu and natively on arm64; `Safe` proved for every entry (the registry cannot hold one without it) | `Examples.registry` (Millipede/Top/Examples.lean); scripts/mpc-check.sh (`--selftest`) |
+| registered programs (`mpc --list`, from the unit files that scripts/units.sh writes) | run natively on x64 and under qemu on arm64; `Safe` proved for every entry (the registry cannot hold one without it) | `Examples.registry` (Millipede/Top/Examples.lean); scripts/mpc-check.sh (`--selftest`) |
 
 ## Tests and mutants
 
@@ -185,19 +185,19 @@ proof burden are in [measurements.md](measurements.md).
 | scripts/bound-check.sh | proved instruction and stack bounds vs runs under qemu, both targets | `--selftest`: instruction bounds divided by 16 and stack bounds by 2 must both fail |
 | scripts/mpc-check.sh | every `mpc` instance under qemu, ledger written | `--selftest` |
 | scripts/unit-check.sh | `mpc` on the unit file of every registered program gives the bytes of `compile` in process, on both targets; a program outside the registry compiled from its unit file and run | `--selftest`: five malformed unit files refused; a unit with one immediate changed gives other bytes |
-| scripts/scale-check.sh | `mpc` compiles a program of 12,000 distinct functions (Tests/Scale.lean) on both targets within 6 s of CPU time each, and the images exit with the status the program computes | `--selftest`: a bound of 0.01 s and a wrong exit status fail |
+| scripts/scale-check.sh | `mpc` compiles a program of 12,000 distinct functions (Tests/Scale.lean) on both targets within 11 s of CPU time each, and the images exit with the status the program computes | `--selftest`: a bound of 0.01 s and a wrong exit status fail |
 | scripts/layout-check.sh | layouts vs gcc | `--selftest` |
 | scripts/elf-check.sh, scripts/x64-encode-check.sh | ELF files, encoder | corrupted files (elf-check); no `--selftest` |
-| scripts/differential-a64.sh | the differential suite compiled for arm64, run natively; cost regression | `--selftest`: arm64 selection mutants (`a64Mutants`); a mutant whose generation fails is an error |
-| scripts/a64-cosim.sh | arm64 ISA model vs this CPU (native harness), with `read`, `write` and `exit` on pipes in a child process; a new seed each run | `--selftest`: seeded model and encoder bugs, a wrong system-call result |
+| scripts/differential-a64.sh | the differential suite compiled for arm64, run under qemu-aarch64; cost regression | `--selftest`: arm64 selection mutants (`a64Mutants`); a mutant whose generation fails is an error |
+| scripts/a64-cosim.sh | arm64 ISA model vs qemu-aarch64, which does not check the alignment of `sp`, with `read`, `write` and `exit` on pipes in a child process; a new seed each run | `--selftest`: seeded model and encoder bugs, a wrong system-call result |
 | scripts/a64-encode-check.sh | arm64 encoder vs llvm-mc and objdump | `--selftest`: seeded encoder bugs |
-| scripts/a64-elf-check.sh | arm64 assemble/link/ELF (Tests/A64Obj.lean) vs readelf, eu-elflint, ld.lld, GNU ld; runs natively | seeded corruptions and fixup bugs (an `adrp` one page off, a branch unscaled, …) |
+| scripts/a64-elf-check.sh | arm64 assemble/link/ELF (Tests/A64Obj.lean) vs readelf, ld.lld, GNU ld, and eu-elflint when it is installed; runs under qemu-aarch64 | seeded corruptions and fixup bugs (an `adrp` one page off, a branch unscaled, …) |
 | scripts/macho-check.sh | Mach-O files and SHA-256 vs sha256sum, llvm-readobj, llvm-otool, llvm-objdump, an independent Python checker and ld64.lld | `--selftest`: a wrong SHA-256 constant, re-signed corruptions, a wrong signature identifier, a wrong hash of the last partial page |
 | scripts/elfrel-check.sh | ELF relocatable objects vs `<elf.h>`, readelf, llvm-readobj, an independent Python reader and GNU as's section flags; three programs linked by GNU ld and ld.lld and run on both machines; links with C | `--selftest`: seven bugs seeded into the written files; Tests/ElfRel.lean: 29 corrupted files |
 | scripts/split-check.sh | six registered programs split over two and three objects in five ways on both targets: Millipede's linker, GNU ld and ld.lld give executables that behave as the whole program's, contiguous splits are byte-equal to it, and each object exports exactly the names others refer to | `--selftest`: a cross-object relocation pointed at the wrong symbol, every symbol made global |
 | scripts/loader-a64.sh | the arm64 loader model's initial state vs the kernel's (gdb) | `--selftest`: a seeded model error |
-| scripts/pe-check.sh | PE32+ files vs llvm-readobj and lld-link's files, disassembly, runs under wine (box64) | `--selftest`: eight bugs seeded into a file; Tests/Pe.lean: 36 corrupted files |
-| `MP_TARGET=arm64-linux scripts/mpc-check.sh` | every `mpc` instance natively on arm64 | `--selftest` |
+| scripts/pe-check.sh | PE32+ files vs llvm-readobj and lld-link's files, disassembly, runs under wine without a display | `--selftest`: eight bugs seeded into a file; Tests/Pe.lean: 36 corrupted files |
+| `MP_TARGET=arm64-linux scripts/mpc-check.sh` | every `mpc` instance on arm64 under qemu-aarch64 | `--selftest` |
 | Tests/Top.lean | compiled images run on each target's machine model: trace, instructions ≤ κ, stack ≤ φ | a zero cost model fails on both targets |
 | Tests/Ledger.lean | each target's ledger names evidence that exists, and `#audit`'s `bv_decide` modules | three guards fail on an earlier arm64 ledger that named no co-simulation |
 | `#guard_msgs` negatives in Tests/*.lean | refusals and failed proofs | each suite's own negatives |

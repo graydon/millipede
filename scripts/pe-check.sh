@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Checks the PE32+ writer and loader model (Millipede/Object/Pe/) against LLVM's tools and runs
-# the files under wine (box64 + amd64 wine64). There is no Windows machine here: wine's loader is
+# the files under amd64 wine64, natively on an x64 host and under box64 elsewhere. There is no
+# Windows machine here: wine's loader is
 # more lenient than Windows', so the structural checks against llvm-readobj and lld-link stay.
 #  1. Tests/Pe.lean `emit` writes ret42.exe, exit42.exe and hello.exe with the Lean writer, the
 #     loader model's description of each (<name>.model), and the corrupted files of
@@ -18,7 +19,7 @@
 #     rip-relative target is named (an import address table slot by its function, other targets
 #     by section and offset).
 #  4. Under wine, ret42.exe and exit42.exe exit with status 42, and hello.exe prints "hello\n" and
-#     exits with 7. Skipped with a note when box64 or wine is missing.
+#     exits with 7. Skipped with a note when wine (or box64, where needed) is missing.
 # With --selftest, each of a set of seeded bugs is patched into a good file (a wrong machine, a
 # call through the wrong address table slot, a writable .rdata, a misspelt import, a different
 # stack reserve, an image base off by a page, a moved entry point, a truncated file) and some
@@ -28,6 +29,7 @@
 # Exit status 0 means every check passed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/host.sh
 selftest=0
 [ "${1:-}" = --selftest ] && selftest=1
 
@@ -257,16 +259,20 @@ for p in ret42 exit42 hello; do
   fi
 done
 
-# 4. run under wine
-WINE=/usr/lib/wine/wine64
+# 4. run under wine, headless: no display, no crash dialog or debugger, so that a crashing image
+# only exits with a status, in a prefix of this tree's own
 havewine=0
-if command -v box64 >/dev/null && [ -x "$WINE" ]; then havewine=1
-else note "box64 or wine missing: files not run"; fi
-prefix="${PE_WINEPREFIX:-$HOME/.cache/millipede-pe-wine}"
+if ! [ -x "$WINE64" ]; then note "SKIPPED the runs under wine: $WINE64 not installed (Debian package wine64)"
+elif ! command -v ${RUN_WIN64%% *} >/dev/null; then
+  note "SKIPPED the runs under wine: ${RUN_WIN64%% *} not installed"
+else havewine=1; note "wine: $RUN_WIN64 ($($RUN_WIN64 --version 2>/dev/null))"; fi
+prefix="${PE_WINEPREFIX:-$PWD/.lake/wine-pe}"
 wrun() {  # file -> "status|stdout as hex"
   local rc=0
-  (cd "$(dirname "$1")" && WINEPREFIX="$prefix" WINEDEBUG=-all BOX64_LOG=0 BOX64_NOBANNER=1 \
-    timeout 300 box64 "$WINE" "./$(basename "$1")" > "$work/wine.out" 2>/dev/null) || rc=$?
+  (cd "$(dirname "$1")" && env -u DISPLAY -u WAYLAND_DISPLAY WINEPREFIX="$prefix" WINEDEBUG=-all \
+    WINEDLLOVERRIDES="winedbg.exe=d;mscoree=d;mshtml=d;winemenubuilder.exe=d" \
+    BOX64_LOG=0 BOX64_NOBANNER=1 timeout 300 $RUN_WIN64 "./$(basename "$1")" \
+    < /dev/null > "$work/wine.out" 2>/dev/null) || rc=$?
   echo "$rc|$(od -An -tx1 "$work/wine.out" | tr -d ' \n')"
 }
 hexof() { printf '%s' "$1" | od -An -tx1 | tr -d ' \n'; }
