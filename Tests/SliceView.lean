@@ -28,7 +28,7 @@ set_option experimental.vcgen true
 theorem all_iff_firstFrom0 {N n : Nat} {s : Slots UInt8 N} {q : UInt8 → Bool} :
     (Slots.bytes s n).all q = true ↔ firstFrom (Slots.bytes s n) 0 (fun c => !q c) = n := by
   have := all_iff_firstFrom (B := Slots.bytes s n) (lo := 0) (n := n) (q := q) (Nat.zero_le _) (by simp)
-  simpa [Slots.bytes_take_self] using this
+  simpa using this
 
 /-- A list of a length other than 3 and 4 is no method the server knows. -/
 theorem methodOf_len (B : List UInt8) (h : B.length ≠ 3 ∧ B.length ≠ 4) : methodOf B = .other := by
@@ -107,14 +107,14 @@ mp def parseReqLineV (s : &[UInt8; N]) (le : UInt64)
 mp prove methodOkV.spec := by
   intro m ml
   vcgen [methodOkV]
-  all_goals simp only [Slots.bytes_take_self, Slots.bytes_eq_nil, ← UInt64.toNat_inj, UInt64.toNat_zero,
+  all_goals simp only [Slots.bytes_take, Nat.min_self, Slots.bytes_eq_nil, ← UInt64.toNat_inj, UInt64.toNat_zero,
     show (fun c => inCls .tchar c == false) = (fun c => !tchar c) from funext inCls_tchar] at *
   all_goals grind [all_iff_firstFrom0]
 
 mp prove targetOkV.spec := by
   intro t tl
   vcgen [targetOkV]
-  all_goals simp only [Slots.bytes_take_self, Slots.bytes_head?, show (default : UInt8) = 0 from rfl,
+  all_goals simp only [Slots.bytes_take, Nat.min_self, Slots.bytes_head?, show (default : UInt8) = 0 from rfl,
     ← UInt64.toNat_inj, UInt64.toNat_zero, show (fun c => inCls .vchar c == false) =
     (fun c => !vchar c) from funext inCls_vchar] at *
   all_goals grind [all_iff_firstFrom0]
@@ -150,50 +150,26 @@ set_option maxHeartbeats 400000 in
 mp prove parseReqLineV.spec := by
   intro s sl le
   vcgen [parseReqLineV, RL.err]
-  all_goals (try dsimp only at *)
   all_goals obtain ⟨hls, hsN, hfull⟩ := ‹le.toNat ≤ sl.toNat ∧ sl.toNat ≤ N ∧ _›
-  all_goals (try simp only [UInt64.toNat_zero, UInt64.sub_zero, Nat.zero_le, true_and] at *)
-  all_goals (try simp only [Bool.not_eq_true', UInt64.lt_iff_toNat_lt,
-    UInt64.le_iff_toNat_le] at *)
-  all_goals (try simp (disch := ((try simp only [UInt64.toNat_add, UInt64.toNat_one] at *); omega)) only
-    [Slots.bytes_sview_word (s := s) (m := sl.toNat), Slots.bytes_sview_zero (s := s) (m := sl.toNat)] at *)
-  case vc5 | vc13 => exact sview_pre_zero hfull (by omega) hsN
-  case vc7 | vc9 =>
-    exact sview_pre_word hfull (by simp only [UInt64.toNat_add, UInt64.toNat_one] at *; omega)
-      (by omega) hsN
-  case vc1 => exact ⟨hls, hsN, hfull⟩
-  all_goals obtain ⟨hil, hi⟩ :=
-    ‹_ ≤ le.toNat ∧ firstFrom (List.take le.toNat (Slots.bytes s sl.toNat)) 0 _ = _›
+  case vc5 | vc13 => exact sview_pre_zero hfull (by grind) hsN
+  case vc7 | vc9 => exact sview_pre_word hfull (by grind) (by grind) hsN
+  all_goals (try simp only [Bool.not_eq_true', UInt64.lt_iff_toNat_lt, UInt64.le_iff_toNat_le,
+    Nat.not_le, UInt64.toNat_zero, show maxTargetW.toNat = maxTarget from rfl] at *)
+  all_goals (try simp (disch := grind) only [Slots.bytes_take, Nat.min_eq_left hls,
+    Slots.bytes_sview_zero, Slots.bytes_sview_word, sub_sub_one_toNat] at *)
+  all_goals (try simp (disch := grind) only [UInt64.toNat_add, UInt64.toNat_one,
+    Nat.mod_eq_of_lt] at *)
+  case vc1 | vc3 => grind
+  all_goals obtain ⟨-, -, hi⟩ := ‹_ ≤ _ ∧ _ ≤ le.toNat ∧ firstFrom _ 0 _ = _›
   case vc2 =>
     rw [reqLine_eq _ _ _ hi rfl, ite_eq_left (len_le_firstFrom (by simp; omega))]
-    exact ⟨⟨rfl, by decide⟩, trivial⟩
-  case vc3 => exact ⟨⟨by simp only [UInt64.toNat_add, UInt64.toNat_one]; omega, hls⟩, hsN, hfull⟩
-  all_goals simp (disch := omega) only [UInt64.toNat_add, UInt64.toNat_one, Nat.mod_eq_of_lt] at *
-  all_goals obtain ⟨hij, hjl, hj⟩ :=
-    ‹_ ≤ _ ∧ _ ≤ le.toNat ∧ firstFrom (List.take le.toNat (Slots.bytes s sl.toNat)) (_ + 1) _ = _›
-  case vc4 =>
-    rw [reqLine_eq _ _ _ hi hj, ite_eq_left (by simp; omega)]
-    exact ⟨⟨rfl, by decide⟩, trivial⟩
-  all_goals subst_vars
-  all_goals (try simp only [Bool.and_eq_false_iff, decide_eq_false_iff_not, Decidable.not_not] at *)
-  all_goals rw [reqLine_eq _ _ _ hi hj, ite_eq_right (by simp; omega)]
-  all_goals simp only [List.take_take, show ∀ a b : Nat, min a b = if a ≤ b then a else b from
-    fun _ _ => rfl]
-  all_goals simp (disch := omega) only [ite_eq_left]
-  all_goals simp only [Bool.not_eq_true'] at *
-  all_goals (try simp only [← UInt64.toNat_inj, UInt64.reduceToNat] at *)
-  all_goals (try rw [sub_sub_one_toNat (by omega)] at *)
+    exact ⟨⟨rfl, by decide⟩, Nat.zero_le _⟩
+  all_goals obtain ⟨-, -, hj⟩ := ‹_ ≤ _ ∧ _ ≤ le.toNat ∧ firstFrom _ (_ + 1) _ = _›
+  all_goals rw [reqLine_eq _ _ _ hi hj]
+  all_goals simp (disch := omega) only [Slots.bytes_take, Slots.bytes_length, Nat.min_eq_left]
   all_goals (repeat' split)
-  all_goals first
-    | exact ⟨⟨rfl, by decide⟩, trivial⟩
-    | (exfalso; grind [maxTarget, maxTargetW])
-    | skip
-  all_goals refine ⟨⟨rfl, ?_, ?_, ?_, ?_⟩, by omega⟩
-  all_goals first
-    | exact ‹methodOf _ = _›.symm
-    | (simp (disch := omega) only [UInt64.toNat_add, UInt64.toNat_one, Nat.mod_eq_of_lt]; omega)
-    | (simp (disch := omega) only [UInt64.toNat_add, UInt64.toNat_one, Nat.mod_eq_of_lt]; done)
-    | (rw [sub_one_toNat ‹¬_ = 0›]; exact congrArg (· - 1) ‹UInt64.toNat _ = vcode _›)
+  all_goals simp only [RL.Rel, Slots.bytes_take]
+  all_goals grind
 
 end
 
@@ -201,7 +177,7 @@ end
 -- 3 to 5 of `s`.
 example {N : Nat} (s : Slots UInt8 N) :
     Slots.bytes (sview (sview s 2 6) 1 3) 3 = ((Slots.bytes s 8).take 6).drop 3 := by
-  rw [sview_sview _ _ _ _ _ (by omega), Slots.bytes_sview _ _ _ 8 (by omega)]
+  rw [sview_sview _ _ _ _ _ (by omega)]; simp
 
 example {N : Nat} (v : Vector UInt8 N) : sview (vview v 2 6) 1 3 = vview v 3 3 :=
   sview_vview _ _ _ _ _ (by omega)

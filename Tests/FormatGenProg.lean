@@ -123,7 +123,6 @@ mp prove bStep.spec := by
   all_goals (
     have hinv : BInv r := by assumption
     have hh := echoOne.post _ r.inLen r.pos r.b _ 64 (echo_pre hinv)
-    simp only [UInt64.sub_zero] at *
     generalize (echoOne (vview r.inb 0 r.inLen.toNat) r.inLen r.pos r.b (vview r.out 0 64) 64).run = R at *
     obtain ⟨n, out', b', pos', u⟩ := R
     obtain ⟨-, hpos'⟩ := hh

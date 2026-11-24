@@ -11,11 +11,13 @@ callee indexes the sub-slice from 0. This module relates what a callee says abou
 caller's slice, so that a caller's proof does not have to move indices between the two by hand.
 
 The cells of a view of a full range are full, so a callee's precondition about its slice holds at
-the call. The bytes of a view are a window of the parent's bytes, `List.drop` of `List.take`, so a
-callee's contract about its bytes becomes a contract about the parent's. A view of a view is a
-single view of the parent, so these facts compose when a callee passes on a sub-slice of its own
-slice. The lemmas in the form the automatic attempts meet are tagged `@[mp_auto]`, so a caller
-that only passes a sub-slice and states its contract with `List.drop` usually needs no proof.
+the call. The bytes of a view `sview s lo len` are the parent's bytes from `lo` up to `lo + len`,
+`(Slots.bytes s (lo + len)).drop lo`, and the parent's bytes cut short are again its bytes,
+`Slots.bytes s (min k m)`, so a callee's contract about its bytes becomes a contract about the
+parent's without naming the parent's length. A view of a view is a single view of the parent, so
+these facts compose when a callee passes on a sub-slice of its own slice. The lemmas in the form
+the automatic attempts meet are tagged `@[mp_auto]`, so a caller that only passes a sub-slice and
+states its contract with `List.drop` usually needs no proof.
 -/
 
 namespace Millipede.Format
@@ -59,50 +61,38 @@ theorem sview_pre_zero {α : Type} {n : Nat} {s : Slots α n} {len m : Nat}
     len ≤ n ∧ ∀ k, k < len → (sview s 0 len).isFull k = true :=
   ⟨by omega, sview_full_of hf (by omega) hn⟩
 
-/-- The bytes of a view are the window `[lo, lo + len)` of the parent's bytes. -/
-theorem Slots.bytes_sview {N : Nat} (s : Slots UInt8 N) (lo len m : Nat) (h : lo + len ≤ m) :
-    Slots.bytes (sview s lo len) len = ((Slots.bytes s m).take (lo + len)).drop lo := by
-  apply List.ext_getElem (by simp; omega)
+/-- The first `k` of a slice's first `m` bytes are its first `min k m` bytes. -/
+@[simp] theorem Slots.bytes_take {N : Nat} (s : Slots UInt8 N) (m k : Nat) :
+    (Slots.bytes s m).take k = Slots.bytes s (min k m) := by
+  simp [Slots.bytes, ← List.map_take]
+
+/-- The bytes of a view are the parent's bytes from `lo` up to `lo + len`. -/
+@[simp] theorem Slots.bytes_sview {N : Nat} (s : Slots UInt8 N) (lo len : Nat) :
+    Slots.bytes (sview s lo len) len = (Slots.bytes s (lo + len)).drop lo := by
+  apply List.ext_getElem (by simp)
   intro i h1 _
   simp only [Slots.bytes_length] at h1
   simp only [Slots.bytes, List.getElem_map, List.getElem_range, List.getElem_drop,
-    List.getElem_take, sview_cell_eq, h1, ite_true]
+    sview_cell_eq, h1, ite_true]
 
-/-- The bytes of a view `[lo, hi)`, in the form `&s[lo...<hi]` produces. -/
-theorem Slots.bytes_sview_sub {N : Nat} (s : Slots UInt8 N) {lo hi m : Nat} (h1 : lo ≤ hi)
-    (h2 : hi ≤ m) :
-    Slots.bytes (sview s lo (hi - lo)) (hi - lo) = ((Slots.bytes s m).take hi).drop lo := by
-  rw [Slots.bytes_sview s lo (hi - lo) m (by omega), Nat.add_sub_cancel' h1]
-
-/-- The bytes of a view from the start are a prefix of the parent's bytes. -/
-theorem Slots.bytes_sview_zero {N : Nat} (s : Slots UInt8 N) {n m : Nat} (h : n ≤ m) :
-    Slots.bytes (sview s 0 n) n = (Slots.bytes s m).take n := by
-  rw [Slots.bytes_sview s 0 n m (by omega)]; simp
-
-/-- The bytes of the view `&s[lo...<hi]` with word bounds, as a callee's contract names them. -/
-theorem Slots.bytes_sview_word {N : Nat} (s : Slots UInt8 N) {lo hi : UInt64} {m : Nat}
-    (h1 : lo.toNat ≤ hi.toNat) (h2 : hi.toNat ≤ m) :
-    Slots.bytes (sview s lo.toNat (hi - lo).toNat) (hi - lo).toNat =
-      ((Slots.bytes s m).take hi.toNat).drop lo.toNat := by
-  rw [UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr h1)]
-  exact Slots.bytes_sview_sub s h1 h2
-
-/-- The bytes of the view `&s[lo...<s.len]` with word bounds are a suffix of the parent's. -/
-theorem Slots.bytes_sview_word_drop {N : Nat} (s : Slots UInt8 N) {lo hi : UInt64}
-    (h1 : lo.toNat ≤ hi.toNat) :
+/-- The bytes of the view `s[lo...<hi]` with word bounds are the parent's bytes from `lo` up to
+`hi`. -/
+theorem Slots.bytes_sview_word {N : Nat} (s : Slots UInt8 N) {lo hi : UInt64}
+    (h : lo.toNat ≤ hi.toNat) :
     Slots.bytes (sview s lo.toNat (hi - lo).toNat) (hi - lo).toNat =
       (Slots.bytes s hi.toNat).drop lo.toNat := by
-  rw [Slots.bytes_sview_word s h1 (Nat.le_refl _), List.take_of_length_le (by simp)]
+  rw [Slots.bytes_sview, UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr h),
+    Nat.add_sub_cancel' h]
+
+/-- The bytes of the view `s[0...<hi]` are the parent's first `hi` bytes. -/
+theorem Slots.bytes_sview_zero {N : Nat} (s : Slots UInt8 N) (n : Nat) :
+    Slots.bytes (sview s 0 n) n = Slots.bytes s n := by
+  simp
 
 /-- The first byte of a slice, which is cell 0 when the slice is not empty. -/
 theorem Slots.bytes_head? {N : Nat} (s : Slots UInt8 N) (n : Nat) :
     (Slots.bytes s n).head? = if 0 < n then some ((s.cell 0).getD 0) else none := by
   cases n <;> simp [Slots.bytes, List.range_succ_eq_map]
-
-/-- The prefix of a slice's bytes as long as the slice is all of them. -/
-theorem Slots.bytes_take_self {N : Nat} (s : Slots UInt8 N) (n : Nat) :
-    (Slots.bytes s n).take n = Slots.bytes s n :=
-  List.take_of_length_le (by simp)
 
 /-- A slice's bytes are empty exactly when its length is 0. -/
 theorem Slots.bytes_eq_nil {N : Nat} (s : Slots UInt8 N) (n : Nat) :
@@ -137,6 +127,9 @@ theorem sview_vview {α : Type} {n : Nat} (v : Vector α n) (a l1 b l2 : Nat) (h
     · simp [hn]; omega
   · simp [hk]
 
-attribute [mp_auto] sview_isFull Slots.bytes_sview_word Slots.bytes_sview_word_drop
+-- `Slots.bytes_sview` and `Slots.bytes_take` are simp lemmas but are not tagged, because the
+-- automatic attempts also unfold with the tagged facts and with these two take about 13 percent
+-- longer on `Tests/SliceView.lean`.
+attribute [mp_auto] sview_isFull Slots.bytes_sview_word Slots.bytes_sview_zero
 
 end Millipede.Format

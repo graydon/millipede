@@ -1282,11 +1282,22 @@ partial def elabSlice (ctx : Ctx) (stx a lo hi : Syntax) : M (Binds × SPlace ×
           or binder), not a place inside another value"
       | _, _ => throwErrorAt a "a slice `a[lo...<hi]` needs an array or a slice, but this has \
           type {t}"
+    -- Every view has one form, the view of `lo` and the length `hi - lo`, with two cases folded:
+    -- `s[0...<s.len]` of a slice variable `s` is `s` itself, and the length of `a[0...<hi]` is
+    -- `hi`.
+    let a' := unparen a
+    let hi' := unparen hi
+    if lo.isNatLit? == some 0 && t matches .slice .. && a'.isIdent && hi'.isIdent &&
+        hi'.getId == lenParamName a'.getId then
+      return (bs, p, t)
     let (b₁, loA, _) ← elabAtom ctx lo (some .u64)
     match lo.isNatLit?, hi.isNatLit? with
     | some l, some h =>
       unless l ≤ h do throwErrorAt stx "empty or reversed range"
       return (bs ++ b₁, .range p loA (.lit .u64 (toExpr (UInt64.ofNat (h - l)))) stx, .slice e n)
+    | some 0, _ =>
+      let (b₂, hiA, _) ← elabAtom ctx hi (some .u64)
+      return (bs ++ b₁ ++ b₂, .range p loA hiA stx, .slice e n)
     | _, _ =>
       let (b₂, hiA, _) ← elabAtom ctx hi (some .u64)
       let len ← fresh

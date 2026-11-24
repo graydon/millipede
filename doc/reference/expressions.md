@@ -169,6 +169,13 @@ A slice parameter or a borrowed slice `s` has the length `s.len`. Its elements a
 the loop `for i in 0...<s.len` runs over them. A slice is not assigned whole. The
 slice parameters that receive it are described in [definitions.md](definitions.md).
 
+A contract and its proof read the slice `s[lo...<hi]` of a slice `s` as the view
+`sview s lo.toNat (hi - lo).toNat`, whose length is `hi - lo`. Two cases are folded: `s[0...<hi]`
+is `sview s 0 hi.toNat` with the length `hi`, and `s[0...<s.len]` is `s` itself. The bytes of a
+view are the parent's bytes `(Slots.bytes s hi.toNat).drop lo.toNat` when `lo ≤ hi`, so a
+callee's contract about the slice it receives becomes a fact about the caller's slice, and the
+lemmas that say so are in `Millipede.Lib.SliceView`.
+
 A shared reference may also be taken to a value that is not a place, such as the value of a call,
 and to a slice of such a value. The value is held in a temporary that nothing else can name, for
 the duration of the call. `Tests/Sugar.lean` passes a constant text whole and in part:

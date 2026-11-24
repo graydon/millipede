@@ -296,6 +296,29 @@ mp def sumMid (a : Arr UInt8 4) (lo hi : UInt64) requires lo ≤ hi ∧ hi ≤ 4
 example := @sumMid.safe
 example : (sumMid #v[1, 2, 3, 4] 1 3).run.1 = 5 := rfl
 
+/-- Sub-slices of a slice parameter in the three forms the meaning of a function names. -/
+mp def sumParts (s : &[UInt8; 4]) (i : UInt64) requires 1 ≤ i ∧ i ≤ s.len : UInt64 :=
+  sumS (&s[0...<i]) +% sumS (&s[1...<i]) +% sumS (&s[0...<s.len])
+
+-- `s[0...<i]` is the view of the first `i` cells with the length `i`, `s[1...<i]` the view from 1
+-- with the length `i - 1`, and `s[0...<s.len]` is `s` itself.
+/--
+info: def Millipede.Tests.Sugar.sumParts : Slots UInt8 4 → UInt64 → UInt64 → Id (UInt64 × Unit) :=
+fun s s.len i => do
+  let v ←
+    do
+      let x ← sumS (sview s 0 ↑i) i
+      let x_1 ← sumS (sview s 1 ↑(i - 1)) (i - 1)
+      pure (x.fst + x_1.fst)
+  let x ← sumS s s.len
+  pure (v + x.fst, ())
+-/
+#guard_msgs in
+#print sumParts
+
+example := @sumParts.safe
+example : (sumParts (vview #v[1, 2, 3, 4] 0 4) 4 2).run.1 = (1 + 2) + 2 + 10 := rfl
+
 mp def countIn (n : UInt64) : UInt64 := do
   let mut c := 0
   for i in 2...<12 do
