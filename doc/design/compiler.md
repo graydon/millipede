@@ -217,9 +217,12 @@ repeated for two rounds so that a later pass can use what an earlier one exposed
 
 - `inline` replaces a call by the callee's body, with the arguments substituted, when the callee
   uses its parameters only as plain values and never as places, and when the result needs no
-  more frame slots than the call.
+  more frame slots than the call. Every constructor in a tail position of the body must also have
+  a first component no wider than its value, so that the inlined body takes no more steps than
+  the call.
 - `fold` replaces a `let` of a constant by the constant in the rest of the term, and replaces an
-  `if`, `match` or `case` on a literal by the branch it takes.
+  `if`, `match` or `case` on a literal by the branch it takes. A `let` whose constant cannot be
+  substituted, because its variable is written, stays as it is.
 - `dce` drops a `let` whose variable is unused and whose bound term has no effect, meaning no
   extern call, no write and nothing linear.
 - `strength` replaces unsigned division and remainder by a power of two with a shift and a mask.
@@ -250,8 +253,8 @@ compiler computes the potential with an untrusted fixed-point iteration, then ch
 refuses the program if the check fails. A proof shows that a potential that passes the check
 bounds the instructions of every reactor step by that step's share of the source bound. The share
 is the steps that the source semantics takes in that step, which are at most its static bound.
-For the compiler without Core passes, a bound on those steps is therefore a bound on the machine's
-instructions in the step.
+No Core pass adds steps to a run, so a bound on the source's steps in a step is a bound on the
+machine's instructions in that step for every option set.
 
 The stack bound needs no check. The frame model `φ` of a target gives the bytes of stack that a
 call with a given number of frame slots occupies. The source bound charges each activation the

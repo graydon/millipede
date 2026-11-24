@@ -40,6 +40,19 @@ example (ω : Oracle) : ((foldPass.run foldIn).denote ω .nil World.init).1 = 25
 example : (foldPass.run foldIn).cost X64.κ .copy < foldIn.cost X64.κ .copy := by decide
 example : (foldPass.run foldIn).cost A64.κ .copy < foldIn.cost A64.κ .copy := by decide
 
+/-- Whether the term is a `let` of a primitive. -/
+def primLet : {Γ : List Ty} → {t : Ty} → Exp Γ t → Bool
+  | _, _, .let_ (.prim _ _) _ => true
+  | _, _, _ => false
+
+/-- A constant whose variable is later written cannot be substituted, so `fold` keeps its `let`
+as it is, since a `let` of the literal can take more steps than the primitive. -/
+def foldKeep : Exp [] .u64 :=
+  .let_ (.prim .add (.cons (lit 2) (.cons (lit 3) .nil))) (.assign (.var .here) (lit 7) (.atom v0))
+
+example : primLet (foldPass.run foldKeep) = true := by decide
+example : (foldPass.run foldKeep).cost X64.κ .copy ≤ foldKeep.cost X64.κ .copy := by decide
+
 /-! ## `dce`: an unused pure `let` goes; an extern call stays -/
 
 def dceIn : Exp [.u64] .u64 :=
@@ -64,6 +77,17 @@ place. -/
 def writesParam : Exp [.u64] .u64 := .assign (.var .here) (lit 1) (.atom v0)
 
 example : nodes (inlinePass.run (.call "w" writesParam (.cons v0 .nil) : Exp [.u64] .u64)) = 2 := rfl
+
+/-- A constructor whose first argument is wider than its value. -/
+def firstC : Ctor [.pair .u64 .u64] .u64 := ⟨"first", .struct, fun | .cons p .nil => p.1, none, none⟩
+
+/-- A callee whose tail constructor has an argument wider than its value is not inlined, because
+in the mode of a call site that hands back components in place the constructor would cost more
+than the call, which copies the callee's value. -/
+def wideBody : Exp [.pair .u64 .u64] .u64 := .mk firstC (.cons v0 .nil)
+
+example : nodes (inlinePass.run
+    (.call "f" wideBody (.cons v0 .nil) : Exp [.pair .u64 .u64] .u64)) = 2 := rfl
 
 /-! ## `strength`: `x / 8` is `x >>> 3`, `x % 8` is `x &&& 7`, `x / 6` stays -/
 

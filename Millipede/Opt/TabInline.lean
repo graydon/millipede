@@ -63,7 +63,9 @@ theorem slotWords_foldNC_mapCalls (g : BodyMap) {Γ : List Ty} {t : Ty} (x : Exp
 sites folded by `F3`, or `none` when the call is kept. -/
 def inlRegion {Γ ps : List Ty} {r : Ty} (bj : Exp ps r) (args : Args Γ ps) : Option (Exp Γ r) :=
   match bj.subst (Sub.args args) with
-  | some b => let x := foldNC b; if x.slotWords ≤ r.words + ctxWords ps then some x else none
+  | some b =>
+    let x := foldNC b
+    if x.slotWords ≤ r.words + ctxWords ps ∧ bj.mkOk = true then some x else none
   | none => none
 
 theorem inlineRule_call {Γ ps : List Ty} {r : Ty} (n : String) (B : Exp ps r) (args : Args Γ ps) :
@@ -72,7 +74,8 @@ theorem inlineRule_call {Γ ps : List Ty} {r : Ty} (n : String) (B : Exp ps r) (
   cases B.subst (Sub.args args) with
   | none => rfl
   | some b =>
-    simp only [Option.map_some, foldPass_run_eq, slotWords_foldNC_mapCalls, Exp.slotWords_mapCalls]
+    simp only [Option.map_some, foldPass_run_eq, slotWords_foldNC_mapCalls, Exp.slotWords_mapCalls,
+      Exp.mkOk_mapCalls]
     split <;> simp [foldNC_mapCalls]
 
 /-- An inlined body is the call site's arguments substituted into the callee's body and folded, so

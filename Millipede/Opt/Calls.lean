@@ -167,8 +167,8 @@ theorem Exp.litVal?_mapCalls (g : BodyMap) {Γ : List Ty} {t : Ty} (e : Exp Γ t
   cases e <;> try rfl
   all_goals rename_i a; cases a <;> rfl
 
-theorem instOr_mapCalls (g : BodyMap) {Γ : List Ty} {s t : Ty} (v : s.carrier) (k : Exp (s :: Γ) t) :
-    instOr v (k.mapCalls g) = (instOr v k).mapCalls g := by
+theorem instOr_mapCalls (g : BodyMap) {Γ : List Ty} {s t : Ty} (v : s.carrier) (k : Exp (s :: Γ) t)
+    (d : Exp Γ t) : instOr v (k.mapCalls g) (d.mapCalls g) = (instOr v k d).mapCalls g := by
   unfold instOr
   rw [Exp.subst_mapCalls]
   cases k.subst _ <;> rfl
@@ -178,7 +178,9 @@ theorem foldRule_mapCalls (g : BodyMap) {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
   cases e with
   | let_ e₁ e₂ =>
     simp only [Exp.mapCalls, foldRule, Exp.litVal?_mapCalls]
-    cases e₁.litVal? <;> simp only [Exp.mapCalls, instOr_mapCalls]
+    cases e₁.litVal? with
+    | none => rfl
+    | some v => exact instOr_mapCalls g v e₂ (.let_ e₁ e₂)
   | ite c e₁ e₂ =>
     cases c with
     | var => rfl
@@ -186,26 +188,36 @@ theorem foldRule_mapCalls (g : BodyMap) {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
   | match_ s eE eO =>
     cases s with
     | var => rfl
-    | lit r => cases r <;> simp only [Exp.mapCalls, foldRule, instOr_mapCalls]
+    | lit r =>
+      cases r with
+      | error e => exact instOr_mapCalls g e eE (.match_ (.lit (.error e)) eE eO)
+      | ok a => exact instOr_mapCalls g a eO (.match_ (.lit (.ok a)) eE eO)
   | case s sp eP eQ =>
     cases s with
     | var => rfl
-    | lit v => simp only [Exp.mapCalls, foldRule]; split <;> simp only [instOr_mapCalls]
+    | lit v =>
+      simp only [Exp.mapCalls, foldRule]
+      split
+      · exact instOr_mapCalls g _ eP (.case (.lit v) sp eP eQ)
+      · exact instOr_mapCalls g _ eQ (.case (.lit v) sp eP eQ)
   | _ => rfl
 
-theorem instOr_calls {Γ : List Ty} {s t : Ty} (v : s.carrier) (k : Exp (s :: Γ) t) :
-    (instOr v k).calls = k.calls := by
+/-- The calls of `instOr v k d` are those of `k` or those of `d`. -/
+theorem instOr_calls {Γ : List Ty} {s t : Ty} (v : s.carrier) (k : Exp (s :: Γ) t) (d : Exp Γ t)
+    (hd : ∀ f ∈ k.calls, f ∈ d.calls) : ∀ f ∈ (instOr v k d).calls, f ∈ d.calls := by
   unfold instOr
   cases h : k.subst _ with
-  | none => simp [Exp.calls]
-  | some k' => exact Exp.calls_subst _ k h
+  | none => exact fun _ hf => hf
+  | some k' => rw [Option.getD_some, Exp.calls_subst _ k h]; exact hd
 
 theorem foldRule_keeps : KeepsCalls foldRule := by
   intro Γ t e f hf
   cases e with
   | let_ e₁ e₂ =>
     simp only [foldRule] at hf
-    split at hf <;> simp_all [Exp.calls, instOr_calls]
+    split at hf
+    · exact instOr_calls _ _ _ (fun f hf => by simp [Exp.calls, hf]) f hf
+    · exact hf
   | ite c e₁ e₂ =>
     cases c with
     | var => exact hf
@@ -213,14 +225,19 @@ theorem foldRule_keeps : KeepsCalls foldRule := by
   | match_ s eE eO =>
     cases s with
     | var => exact hf
-    | lit r => cases r <;> simp_all [foldRule, Exp.calls, instOr_calls]
+    | lit r => cases r <;> exact instOr_calls _ _ _ (fun f hf => by simp [Exp.calls, hf]) f hf
   | case s sp eP eQ =>
     cases s with
     | var => exact hf
     | lit v =>
       simp only [foldRule] at hf
-      split at hf <;> simp_all [Exp.calls, instOr_calls]
+      split at hf <;> exact instOr_calls _ _ _ (fun f hf => by simp [Exp.calls, hf]) f hf
   | _ => exact hf
+
+/-- `Exp.mkOk` reads no callee body. -/
+theorem Exp.mkOk_mapCalls (g : BodyMap) {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
+    (e.mapCalls g).mkOk = e.mkOk := by
+  induction e <;> simp only [Exp.mapCalls, Exp.mkOk, *]
 
 theorem strengthPrim_mapCalls (g : BodyMap) {Γ ps : List Ty} {r : Ty} (p : Prim ps r)
     (args : Args Γ ps) : (strengthPrim p args).mapCalls g = strengthPrim p args := by

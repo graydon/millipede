@@ -11,10 +11,11 @@ passes are the following:
 
 * `inline` replaces a call `f(as)` whose body reads its parameters only as atoms, and so never
   writes one, by the body with the arguments substituted and then folded, when that needs no more
-  frame slots than the call.
+  frame slots than the call and the body passes `Exp.mkOk`.
 * `fold` replaces `let x := v; k`, where `v` is a constant that can be evaluated now, by `k` with
   `x` replaced by the literal. It replaces an `if` on a literal by the branch taken, and a `match`
-  or `case` on a literal by the arm taken with the payload substituted.
+  or `case` on a literal by the arm taken with the payload substituted. A node whose substitution
+  fails, because the variable is written, stays as it is.
 * `dce` replaces `let x := e; k` by `k` when `x` does not occur in `k` and `e` is pure, which
   means that it calls no extern and writes nothing. The obligations of `e` are dropped, which
   `safe` allows.
@@ -151,25 +152,29 @@ theorem _root_.Millipede.Exp.pure_world (ω : Oracle) {t : Ty} (e : Exp Γ t) (h
 
 /-! ## The rules -/
 
-/-- The arm of a node that introduces a binder whose value is the constant `v`. It is the
-continuation with `v` substituted, or `let x := v; k` when the substitution fails. -/
-def instOr {s t : Ty} (v : s.carrier) (k : Exp (s :: Γ) t) : Exp Γ t :=
-  (k.subst (Sub.under (some (.lit v)))).getD (.let_ (.atom (.lit v)) k)
+/-- The arm of a node `d` that introduces a binder whose value is the constant `v`. It is the
+continuation `k` with `v` substituted, or `d` itself when the substitution fails, so that the
+result never takes more steps than `d`. -/
+def instOr {s t : Ty} (v : s.carrier) (k : Exp (s :: Γ) t) (d : Exp Γ t) : Exp Γ t :=
+  (k.subst (Sub.under (some (.lit v)))).getD d
 
-theorem instOr_denote (ω : Oracle) {s t : Ty} (v : s.carrier) (k : Exp (s :: Γ) t) (env : Env Γ)
-    (w : World) : (instOr v k).denote ω env w = k.denote ω (.cons v env) w := by
+theorem instOr_denote (ω : Oracle) {s t : Ty} (v : s.carrier) (k : Exp (s :: Γ) t) (d : Exp Γ t)
+    (env : Env Γ) (w : World) (hd : d.denote ω env w = k.denote ω (.cons v env) w) :
+    (instOr v k d).denote ω env w = d.denote ω env w := by
   unfold instOr
   cases h : k.subst (Sub.under (some (.lit v))) with
   | none => rfl
   | some k' =>
+    rw [hd]
     exact Exp.subst_denote ω k _ _ (Sub.under_inj (by simp)) h _ _
       (Sub.under_rel (by intro a ha; cases ha; rfl)) w
 
-theorem instOr_safe (ω : Oracle) {s t : Ty} (v : s.carrier) (k : Exp (s :: Γ) t) (env : Env Γ)
-    (w : World) (hs : k.safe ω (.cons v env) w) : (instOr v k).safe ω env w := by
+theorem instOr_safe (ω : Oracle) {s t : Ty} (v : s.carrier) (k : Exp (s :: Γ) t) (d : Exp Γ t)
+    (env : Env Γ) (w : World) (hd : d.safe ω env w) (hs : k.safe ω (.cons v env) w) :
+    (instOr v k d).safe ω env w := by
   unfold instOr
   cases h : k.subst (Sub.under (some (.lit v))) with
-  | none => exact ⟨trivial, hs⟩
+  | none => exact hd
   | some k' =>
     exact Exp.subst_safe ω k _ _ (Sub.under_inj (by simp)) h _ _
       (Sub.under_rel (by intro a ha; cases ha; rfl)) w hs
@@ -178,14 +183,14 @@ theorem instOr_safe (ω : Oracle) {s t : Ty} (v : s.carrier) (k : Exp (s :: Γ) 
 def foldRule : {Γ : List Ty} → {t : Ty} → Exp Γ t → Exp Γ t
   | _, _, .ite (.lit b) e₁ e₂ => if b then e₁ else e₂
   | _, _, .let_ e₁ e₂ => match e₁.litVal? with
-    | some v => instOr v e₂
+    | some v => instOr v e₂ (.let_ e₁ e₂)
     | none => .let_ e₁ e₂
   | _, _, .match_ (.lit r) eE eO => match r with
-    | .error e => instOr e eE
-    | .ok a => instOr a eO
+    | .error e => instOr e eE (.match_ (.lit (.error e)) eE eO)
+    | .ok a => instOr a eO (.match_ (.lit (.ok a)) eE eO)
   | _, _, .case (.lit v) sp eP eQ => match sp.split v with
-    | .inl x => instOr x eP
-    | .inr y => instOr y eQ
+    | .inl x => instOr x eP (.case (.lit v) sp eP eQ)
+    | .inr y => instOr y eQ (.case (.lit v) sp eP eQ)
   | _, _, e => e
 
 /-- Constant folding and propagation, with dead branches removed. It makes three sweeps, because a
@@ -199,10 +204,13 @@ def foldPass : Pass := (Pass.bu {
     · rename_i e₁ e₂
       split
       · rename_i v hv
-        simp only [Exp.denote, Exp.litVal?_denote hv, instOr_denote]
+        exact instOr_denote ω _ _ _ env w (by simp only [Exp.denote, Exp.litVal?_denote hv])
       · rfl
-    · rename_i r _ _; cases r <;> simp [Exp.denote, Atom.denote, instOr_denote]
-    · rename_i v sp _ _; split <;> rename_i h <;> simp [Exp.denote, Atom.denote, instOr_denote, h]
+    · rename_i r _ _
+      cases r <;> exact instOr_denote ω _ _ _ env w (by simp [Exp.denote, Atom.denote])
+    · rename_i v sp _ _
+      split <;> rename_i h <;>
+        exact instOr_denote ω _ _ _ env w (by simp [Exp.denote, Atom.denote, h])
     · rfl
   safe := fun ω _ _ e env w hs => by
     revert hs; unfold foldRule; split
@@ -210,13 +218,17 @@ def foldPass : Pass := (Pass.bu {
     · rename_i e₁ e₂
       split
       · rename_i v hv
-        intro hs; simp only [Exp.safe, Exp.litVal?_denote hv] at hs
-        exact instOr_safe ω v e₂ env w hs.2
+        intro hs
+        refine instOr_safe ω v e₂ _ env w hs ?_
+        simp only [Exp.safe, Exp.litVal?_denote hv] at hs
+        exact hs.2
       · exact id
-    · rename_i r _ _; cases r <;> simp only [Exp.safe, Atom.denote] <;>
-        intro hs <;> exact instOr_safe ω _ _ env w (by simp_all)
-    · rename_i v sp _ _; split <;> rename_i h <;> simp only [Exp.safe, Atom.denote, h] <;>
-        intro hs <;> exact instOr_safe ω _ _ env w (by simp_all)
+    · rename_i r _ _
+      cases r <;> intro hs <;>
+        exact instOr_safe ω _ _ _ env w hs (by simp_all [Exp.safe, Atom.denote])
+    · rename_i v sp _ _
+      split <;> rename_i h <;> intro hs <;>
+        exact instOr_safe ω _ _ _ env w hs (by simp_all [Exp.safe, Atom.denote])
     · exact id }).iter 2
 
 /-- The `dce` rule at one node. -/
@@ -260,15 +272,39 @@ def dcePass : Pass := Pass.bu {
 
 /-! ## Inlining -/
 
+/-- Every constructor in a tail position of the term, where the term's mode reaches it, has a
+first argument no wider than its value, so that handing back the other components in place never
+costs more than writing the whole value. -/
+def _root_.Millipede.Exp.mkOk : {Γ : List Ty} → {t : Ty} → Exp Γ t → Bool
+  | _, _, .mk (ps := ps) (t := t) _ _ => match ps with
+    | p :: _ => decide (p.words ≤ t.words)
+    | [] => true
+  | _, _, .let_ _ e₂ => e₂.mkOk
+  | _, _, .ite _ e₁ e₂ => e₁.mkOk && e₂.mkOk
+  | _, _, .match_ _ eE eO => eE.mkOk && eO.mkOk
+  | _, _, .extMut _ _ k => k.mkOk
+  | _, _, .assign _ _ k => k.mkOk
+  | _, _, .case _ _ eP eQ => eP.mkOk && eQ.mkOk
+  | _, _, .put _ _ _ k => k.mkOk
+  | _, _, .take (dflt := _) _ _ k => k.mkOk
+  | _, _, .borrowShr _ _ k => k.mkOk
+  | _, _, .borrowMut _ _ k => k.mkOk
+  | _, _, .callRef _ _ _ _ k => k.mkOk
+  | _, _, .loop _ _ _ _ _ k => k.mkOk
+  | _, _, _ => true
+
 /-- The `inline` rule at one node, which gives the callee's body with the arguments substituted
 and folded. It applies when that succeeds and needs no more frame slots than the call itself, so
-neither the frame nor the stack bound grows, since the callee's frame is gone. -/
+neither the frame nor the stack bound grows, since the callee's frame is gone. The callee's body
+must also pass `Exp.mkOk`, because the inlined body runs in the mode of the call site, where a
+tail constructor may hand back its components in place, while the call runs the body in the mode
+that copies its value. -/
 def inlineRule : {Γ : List Ty} → {t : Ty} → Exp Γ t → Exp Γ t
   | _, _, .call (ps := ps) (r := r) n body args =>
     match body.subst (Sub.args args) with
     | some b =>
       let b' := foldPass.run b
-      if b'.slotWords ≤ r.words + ctxWords ps then b' else .call n body args
+      if b'.slotWords ≤ r.words + ctxWords ps ∧ body.mkOk = true then b' else .call n body args
     | none => .call n body args
   | _, _, e => e
 

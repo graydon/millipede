@@ -655,27 +655,6 @@ theorem compileRun_spec {o : Options} {p : Program} {t : Target} {B : Backend}
     exact ⟨by simpa [bytesOf] using hl, hc⟩
   · cases h
 
-/-- With no Core pass enabled, `compileRun` compiles the source itself, which passes the checks
-before lowering. -/
-theorem compileRun_noOpt {o : Options} {p : Program} {t : Target} {B : Backend}
-    {bs : ByteArray} {c : Opt.Config} (hB : Backend.of? t o = some B) (hno : o.opt.passes = [])
-    (h : compileRun o p t = .ok (bs, c)) :
-    bytesOf B p = .ok bs.data.toList := by
-  have hb := (compileRun_spec hB h).1
-  unfold compileRun back at h
-  rw [hB] at h
-  dsimp only at h
-  split at h
-  · rename_i bs' c' hr
-    cases h
-    obtain ⟨l, hm, -⟩ := runCands_ok hr
-    unfold front at hm
-    rw [if_pos (by simp [hno])] at hm
-    simp only [List.mem_singleton, Prod.mk.injEq] at hm
-    rw [hm.1, Opt.Config.optimize_none] at hb
-    exact hb
-  · cases h
-
 theorem compileRun_bytesOf {o : Options} {p : Program} {t : Target} {B : Backend}
     {bs : ByteArray} {c : Opt.Config} (hB : Backend.of? t o = some B)
     (h : compileRun o p t = .ok (bs, c)) :

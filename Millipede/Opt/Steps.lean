@@ -1,15 +1,21 @@
-import Millipede.Opt.Rules
+import Millipede.Opt.Config
 
 /-!
 # The steps of a rewritten term
 
 `Exp.StepsLe κ e' e` says that every run of `e'` takes at most the steps that the run of `e` from
 the same environment takes in the instrumented semantics, in every mode. A pass whose rewrite at
-one node has this property keeps it when applied everywhere bottom-up, by `Exp.bu_stepsLe`,
+one node has this property keeps it when applied everywhere bottom-up, by `bu_stepsLe`,
 since a node's steps are its own constant plus its children's steps, and a child's value, which
 the rest of the node runs with, is unchanged. `Exp.subst_steps` says that a substituted term takes
 exactly the steps of the original, because substitution keeps every construct and every place
 selector.
+
+Each of the four passes has this property, `strength` when a division costs at least another
+primitive. A program's step runs in a mode that depends on whether its tails are all the root
+variable, and every pass keeps such a tail variable. So an applied pass, and the optimiser as a
+whole, gives a program each of whose reactor steps takes at most the steps of the source's
+(`Config.optimize_pathLe`).
 -/
 
 namespace Millipede.Opt
@@ -235,27 +241,6 @@ theorem bu_stepsLe (R : Pass) (κ : CostModel)
 
 /-! ## Modes -/
 
-/-- Every constructor in a tail position of the term, where the term's mode reaches it, has a
-first argument no wider than its value, so that handing back the other components in place never
-costs more than writing the whole value. -/
-def _root_.Millipede.Exp.mkOk : {Γ : List Ty} → {t : Ty} → Exp Γ t → Bool
-  | _, _, .mk (ps := ps) (t := t) _ _ => match ps with
-    | p :: _ => decide (p.words ≤ t.words)
-    | [] => true
-  | _, _, .let_ _ e₂ => e₂.mkOk
-  | _, _, .ite _ e₁ e₂ => e₁.mkOk && e₂.mkOk
-  | _, _, .match_ _ eE eO => eE.mkOk && eO.mkOk
-  | _, _, .extMut _ _ k => k.mkOk
-  | _, _, .assign _ _ k => k.mkOk
-  | _, _, .case _ _ eP eQ => eP.mkOk && eQ.mkOk
-  | _, _, .put _ _ _ k => k.mkOk
-  | _, _, .take (dflt := _) _ _ k => k.mkOk
-  | _, _, .borrowShr _ _ k => k.mkOk
-  | _, _, .borrowMut _ _ k => k.mkOk
-  | _, _, .callRef _ _ _ _ k => k.mkOk
-  | _, _, .loop _ _ _ _ _ k => k.mkOk
-  | _, _, _ => true
-
 /-- The steps of a run in mode `whole x` do not depend on `x`. -/
 theorem _root_.Millipede.Exp.exec_steps_whole (ω : Oracle) (κ : CostModel) {Γ : List Ty} {t : Ty}
     (e : Exp Γ t) : ∀ (x y : Nat) (env : Env Γ) (w : World),
@@ -351,6 +336,65 @@ theorem Pass.iter_stepsOk {κ : CostModel} {P : Pass} (hP : P.StepsOk κ) :
   | 0 => hP
   | n + 1 => Pass.comp_stepsOk hP (Pass.iter_stepsOk hP n)
 
+/-! ## `fold` and `inline` -/
+
+/-- The arm `instOr v k d` takes at most the steps of `d` when `k` run with the binder's value
+does. -/
+theorem instOr_steps (ω : Oracle) (κ : CostModel) {Γ : List Ty} {s t : Ty} (v : s.carrier)
+    (k : Exp (s :: Γ) t) (d : Exp Γ t) (hb : Hb) (env : Env Γ) (w : World)
+    (hd : (k.exec ω κ hb.up (.cons v env) w).steps ≤ (d.exec ω κ hb env w).steps) :
+    ((instOr v k d).exec ω κ hb env w).steps ≤ (d.exec ω κ hb env w).steps := by
+  unfold instOr
+  cases h : k.subst (Sub.under (some (.lit v))) with
+  | none => exact Nat.le_refl _
+  | some k' =>
+    rw [Option.getD_some, subst_under_steps ω κ (by simp) h env v (by intro a ha; cases ha; rfl) hb w]
+    exact hd
+
+/-- `fold` never adds steps. -/
+theorem foldRule_stepsLe (κ : CostModel) {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
+    (foldRule e).StepsLe κ e := by
+  intro ω hb env w
+  unfold foldRule; split
+  · rename_i b _ _; cases b <;> simp [Exp.exec, Atom.denote]
+  · rename_i e₁ e₂
+    split
+    · rename_i v hv
+      refine instOr_steps ω κ _ _ _ hb env w ?_
+      simp only [Exp.exec, Exp.exec_val, Exp.exec_world, Exp.litVal?_denote hv]
+      omega
+    · exact Nat.le_refl _
+  · rename_i r _ _
+    cases r <;> refine instOr_steps ω κ _ _ _ hb env w ?_ <;> simp only [Exp.exec, Atom.denote] <;>
+      omega
+  · rename_i v sp _ _
+    split <;> rename_i h <;> refine instOr_steps ω κ _ _ _ hb env w ?_ <;>
+      simp only [Exp.exec, Atom.denote, h] <;> omega
+  · exact Nat.le_refl _
+
+theorem foldPass_stepsOk (κ : CostModel) : foldPass.StepsOk κ :=
+  Pass.iter_stepsOk (Pass.bu_stepsOk (fun e => foldRule_stepsLe κ e)) 2
+
+/-- `inline` never adds steps. The inlined body takes the steps of the callee's body run in the
+call's mode, which are at most those of the body run in the mode that copies, by `Exp.mkOk`. -/
+theorem inlineRule_stepsLe (κ : CostModel) {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
+    (inlineRule e).StepsLe κ e := by
+  intro ω hb env w
+  cases e <;> simp only [inlineRule] <;> try exact Nat.le_refl _
+  rename_i n args body
+  cases h : body.subst (Sub.args args) with
+  | none => exact Nat.le_refl _
+  | some b =>
+    simp only
+    split
+    · rename_i hc
+      refine Nat.le_trans (foldPass_stepsOk κ b ω hb env w) ?_
+      rw [Exp.subst_steps ω κ body _ _ (Sub.args_inj args) h hb _ _ (Sub.args_rel args env) w]
+      have := body.exec_steps_le_copy ω κ hb (fun _ => hc.2) (args.denote env) w
+      simp only [Exp.exec]
+      omega
+    · exact Nat.le_refl _
+
 /-- Every reactor step of `q` takes at most the steps of the same reactor step of `p`. -/
 def _root_.Millipede.Program.PathLe (κ : CostModel) (q p : Program) : Prop :=
   ∀ ω k, q.stepSteps ω κ k ≤ p.stepSteps ω κ k
@@ -384,10 +428,171 @@ theorem Pass.onProg_pathLe {κ : CostModel} {P : Pass} (hP : P.StepsOk κ) (p : 
       refine Nat.le_trans (Exp.exec_steps_le_copy ω κ _ _ (fun hs => absurd hs ((P.onProg p).stepHb_ne_split)) _ _) ?_
       exact hP p.step ω _ _ _
 
+/-! ## The mode of the step
+
+A program's step runs in mode `whole 0` when every tail of it is the root variable, and otherwise
+in the mode that copies its value. Every pass keeps a tail variable, so an optimised step runs in
+the mode of the original or the original copies its value. -/
+
+/-- `σ` maps variable `x` to variable `y`. -/
+def Sub.TailTo {Γ Δ : List Ty} (σ : Sub Γ Δ) (x y : Nat) : Prop :=
+  ∀ {u : Ty} (m : Mem u Γ), m.idx = x → ∃ m' : Mem u Δ, σ.f m = some (.var m') ∧ m'.idx = y
+
+theorem Sub.TailTo.lift {Γ Δ : List Ty} {σ : Sub Γ Δ} {x y : Nat} (h : σ.TailTo x y) (s : Ty) :
+    (σ.lift s).TailTo (x + 1) (y + 1) := by
+  intro u m hm
+  cases m with
+  | here => simp [Mem.idx] at hm
+  | there m =>
+    obtain ⟨m', h1, h2⟩ := h m (by simpa [Mem.idx] using hm)
+    exact ⟨.there m', by simp [Sub.lift, h1, Atom.shift], by simp [Mem.idx, h2]⟩
+
+theorem Sub.under_tailTo {Γ : List Ty} {s : Ty} (h : Option (Atom Γ s)) (x : Nat) :
+    (Sub.under h).TailTo (x + 1) x := by
+  intro u m hm
+  cases m with
+  | here => simp [Mem.idx] at hm
+  | there m => exact ⟨m, rfl, by simpa [Mem.idx] using hm⟩
+
+theorem _root_.Millipede.Exp.subst_tailVar {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
+    ∀ {Δ : List Ty} (σ : Sub Γ Δ) (e' : Exp Δ t) (x y : Nat), σ.TailTo x y →
+      e.subst σ = some e' → e.tailVar x = true → e'.tailVar y = true := by
+  induction e <;> intro Δ σ e' x y hσ h ht <;>
+    simp only [Exp.subst, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h <;>
+    (try simp only [Exp.tailVar, Bool.and_eq_true, reduceCtorEq] at ht)
+  case atom a =>
+    cases a with
+    | lit => simp [Exp.tailVar] at ht
+    | var m =>
+      obtain ⟨a', ha, rfl⟩ := h
+      obtain ⟨m', h1, h2⟩ := hσ m (by simpa [Exp.tailVar] using ht)
+      simp only [Atom.subst, h1, Option.some.injEq] at ha
+      subst ha; simp [Exp.tailVar, h2]
+  all_goals first
+    | (simp [Exp.tailVar] at ht; done)
+    | grind [Exp.tailVar, Sub.TailTo.lift]
+
+/-- The pass keeps every tail variable: when every tail of a term is variable `x`, every tail of
+the result is. -/
+def Pass.KeepsTail (P : Pass) : Prop :=
+  ∀ {Γ : List Ty} {t : Ty} (e : Exp Γ t) (x : Nat), e.tailVar x = true → (P.run e).tailVar x = true
+
+theorem Pass.bu_keepsTail {R : Pass} (h : R.KeepsTail) : (Pass.bu R).KeepsTail := by
+  intro Γ t e
+  show ∀ x, e.tailVar x = true → (e.bu R.run).tailVar x = true
+  induction e <;> intro x hx <;> rw [Exp.bu] <;> apply h <;>
+    (try simp only [Exp.tailVar, Bool.and_eq_true] at hx ⊢) <;> grind
+
+theorem Pass.comp_keepsTail {P Q : Pass} (hP : P.KeepsTail) (hQ : Q.KeepsTail) :
+    (P.comp Q).KeepsTail := fun e x hx => hQ _ x (hP e x hx)
+
+theorem Pass.iter_keepsTail {P : Pass} (hP : P.KeepsTail) : ∀ n, (P.iter n).KeepsTail
+  | 0 => hP
+  | n + 1 => Pass.comp_keepsTail hP (Pass.iter_keepsTail hP n)
+
+theorem instOr_tailVar {Γ : List Ty} {s t : Ty} (v : s.carrier) (k : Exp (s :: Γ) t) (d : Exp Γ t)
+    (x : Nat) (hk : k.tailVar (x + 1) = true) (hd : d.tailVar x = true) :
+    (instOr v k d).tailVar x = true := by
+  unfold instOr
+  cases h : k.subst (Sub.under (some (.lit v))) with
+  | none => exact hd
+  | some k' => exact Exp.subst_tailVar k _ _ _ _ (Sub.under_tailTo _ x) h hk
+
+theorem foldPass_keepsTail : foldPass.KeepsTail := by
+  refine Pass.iter_keepsTail (Pass.bu_keepsTail ?_) 2
+  intro Γ t e x hx
+  show (foldRule e).tailVar x = true
+  unfold foldRule; split
+  · rename_i b _ _; simp only [Exp.tailVar, Bool.and_eq_true] at hx; cases b <;> simp [hx]
+  · split
+    · exact instOr_tailVar _ _ _ x (by simpa [Exp.tailVar] using hx) hx
+    · exact hx
+  · rename_i r _ _
+    simp only [Exp.tailVar, Bool.and_eq_true] at hx
+    cases r <;> exact instOr_tailVar _ _ _ x (by simp [hx]) (by simp [Exp.tailVar, hx])
+  · simp only [Exp.tailVar, Bool.and_eq_true] at hx
+    split <;> exact instOr_tailVar _ _ _ x (by simp [hx]) (by simp [Exp.tailVar, hx])
+  · exact hx
+
+theorem dcePass_keepsTail : dcePass.KeepsTail := by
+  refine Pass.bu_keepsTail ?_
+  intro Γ t e x hx
+  show (dceRule e).tailVar x = true
+  cases e <;> simp only [dceRule] <;> try exact hx
+  split
+  · cases h : Exp.subst (Sub.under none) _ with
+    | none => exact hx
+    | some k => exact Exp.subst_tailVar _ _ _ _ _ (Sub.under_tailTo _ x) h hx
+  · exact hx
+
+theorem strengthPass_keepsTail : strengthPass.KeepsTail := by
+  refine Pass.bu_keepsTail ?_
+  intro Γ t e x hx
+  cases e <;> first | exact hx | simp [Exp.tailVar] at hx
+
+theorem inlinePass_keepsTail : inlinePass.KeepsTail := by
+  refine Pass.bu_keepsTail ?_
+  intro Γ t e x hx
+  cases e <;> first | exact hx | simp [Exp.tailVar] at hx
+
+/-- The step of a program rewritten by a pass that keeps tail variables runs in the original's
+mode, or the original copies its value. -/
+theorem Pass.onProg_stepHb {P : Pass} (hP : P.KeepsTail) (p : Program) :
+    (P.onProg p).stepHb = p.stepHb ∨ p.stepHb = .copy := by
+  unfold Program.stepHb
+  cases h : p.step.tailVar 0
+  · exact .inr rfl
+  · exact .inl (by simp [Pass.onProg, hP _ 0 h])
+
+/-! ## The optimiser -/
+
+/-- A pass whose results never take more steps and keep tail variables. -/
+def Pass.PathOk (κ : CostModel) (P : Pass) : Prop := P.StepsOk κ ∧ P.KeepsTail
+
+/-- An applied pass gives a program whose reactor steps take at most the original's steps. -/
+theorem Pass.apply_pathLe {κ : CostModel} {φ : FrameModel} {P : Pass} (hP : P.PathOk κ)
+    (p : Program) : (P.apply κ φ p).PathLe κ p := by
+  unfold Pass.apply; split
+  · exact Pass.onProg_pathLe hP.1 p (Pass.onProg_stepHb hP.2 p)
+  · exact Program.PathLe.refl κ p
+
+theorem applyAll_pathLe (κ : CostModel) (φ : FrameModel) :
+    ∀ (Ps : List Pass), (∀ P ∈ Ps, P.PathOk κ) → ∀ p, (applyAll κ φ Ps p).PathLe κ p
+  | [], _, p => Program.PathLe.refl κ p
+  | P :: Ps, h, p => (applyAll_pathLe κ φ Ps (fun Q hQ => h Q (.tail _ hQ)) _).trans
+      (Pass.apply_pathLe (h P (.head _)) p)
+
+theorem rounds_pathLe (κ : CostModel) (φ : FrameModel) (Ps : List Pass) (h : ∀ P ∈ Ps, P.PathOk κ) :
+    ∀ (n : Nat) (p : Program), (rounds κ φ Ps n p).PathLe κ p
+  | 0, p => Program.PathLe.refl κ p
+  | n + 1, p => (rounds_pathLe κ φ Ps h n _).trans (applyAll_pathLe κ φ Ps h p)
+
 theorem dcePass_stepsOk (κ : CostModel) : dcePass.StepsOk κ :=
   Pass.bu_stepsOk (fun e => dceRule_stepsLe κ e)
 
 theorem strengthPass_stepsOk (κ : CostModel) (hκ : κ.prim ≤ κ.div) : strengthPass.StepsOk κ :=
   Pass.bu_stepsOk (fun e => strengthRule_stepsLe κ hκ e)
+
+theorem inlinePass_stepsOk (κ : CostModel) : inlinePass.StepsOk κ :=
+  Pass.bu_stepsOk (fun e => inlineRule_stepsLe κ e)
+
+/-- Every registered pass never adds steps and keeps tail variables, when a division costs at
+least another primitive. -/
+theorem registry_pathOk (κ : CostModel) (hκ : κ.prim ≤ κ.div) : ∀ P ∈ registry, P.PathOk κ := by
+  intro P hP
+  simp only [registry, List.mem_cons, List.not_mem_nil, or_false] at hP
+  rcases hP with rfl | rfl | rfl | rfl
+  · exact ⟨inlinePass_stepsOk κ, inlinePass_keepsTail⟩
+  · exact ⟨foldPass_stepsOk κ, foldPass_keepsTail⟩
+  · exact ⟨dcePass_stepsOk κ, dcePass_keepsTail⟩
+  · exact ⟨strengthPass_stepsOk κ hκ, strengthPass_keepsTail⟩
+
+/-- The optimised program's reactor steps take at most the source's steps, when a division costs
+at least another primitive. -/
+theorem Config.optimize_pathLe (o : Config) (κ : CostModel) (φ : FrameModel) (hκ : κ.prim ≤ κ.div)
+    (p : Program) : (o.optimize κ φ p).PathLe κ p := by
+  unfold Config.optimize; split
+  · exact Program.PathLe.refl κ p
+  · exact rounds_pathLe κ φ _ (fun P hP => registry_pathOk κ hκ P (List.mem_filter.mp hP).1) _ p
 
 end Millipede.Opt
