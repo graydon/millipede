@@ -21,18 +21,11 @@ region `mp_mem`, go into one `.bss` section, which has a size but no bytes, each
 local otherwise, so the linker resolves a local symbol only for references from the same object.
 
 `assemble asm P` assembles a whole program into one object whose only global symbol is that of
-the entry function, which is where the linker starts execution. `assembleSplit asm P n grp`
-assembles the functions of `P` into `n` objects, function `i` into object `grp i`, where the last
-object also holds the data items and regions. Each object exports the symbols that another object
-refers to, so a call between objects is a relocation against the callee's global symbol, and
-every other symbol stays local. The objects of a split call one another with the compiler's
-internal calling convention, so they only serve to test the linker and its proofs, and no driver
-offers them.
+the entry function, which is where the linker starts execution.
 
 `assembleObj` refuses, instead of emitting something else, when `asmSI` refuses an instruction
 because a label is missing or out of reach or the encoder cannot encode it, when two symbols share
-a name, and when a section reaches `2^31` bytes. `assembleSplit` also refuses a function that
-`grp` puts in no object, `n = 0`, and a name that two objects define.
+a name, and when a section reaches `2^31` bytes.
 
 There are two instances. `X64.asm` handles variable-length instructions with rel32 fields, and
 `Asm.wordAsm` handles fixed 4-byte instruction words with fixups, the shape of arm64. For every
@@ -183,44 +176,5 @@ def Prog.entryName (P : Prog A) : List String := (P.funs[P.main]?.map (·.name))
 
 /-- The assembler of a whole program, whose object exports only the entry function. -/
 def assemble (P : Prog A) : Except String Obj := assembleObj asm P.entryName P
-
-/-! ## Splitting a program over several objects -/
-
-/-- The functions numbered from `i` that `grp` puts in object `k`, in order. -/
-def groupFns (grp : Nat → Nat) (k : Nat) : Nat → List (Fn A) → List (Fn A)
-  | _, [] => []
-  | i, f :: fs => if grp i = k then f :: groupFns grp k (i + 1) fs else groupFns grp k (i + 1) fs
-
-/-- Part `k` of the `n` parts of `P`, which holds the functions that `grp` puts in object `k`, and
-for the last part also the data items and regions. -/
-def Prog.part (P : Prog A) (grp : Nat → Nat) (n k : Nat) : Prog A :=
-  { funs := groupFns grp k 0 P.funs, data := if k + 1 = n then P.data else [], main := 0,
-    bss := if k + 1 = n then P.bss else [] }
-
-/-- The names that the relocations of `o` refer to and that `o` does not define. -/
-def _root_.Millipede.Obj.externs (o : Obj) : List String :=
-  (o.relocs.map (·.sym)).filter fun n => !(o.symbols.any (·.name == n))
-
-/-- Assembles each part with the same exports, in order. -/
-def assembleParts (ex : List String) : List (Prog A) → Except String (List Obj)
-  | [] => .ok []
-  | Q :: Qs => do
-    let o ← assembleObj asm ex Q
-    let os ← assembleParts ex Qs
-    pure (o :: os)
-
-/-- Assembles the functions of `P` into `n` objects, function `i` into object `grp i`, with the
-data items and regions in the last object. The objects first assembled without exports give the
-names that some object refers to and does not define, and each object then exports those of its
-symbols, together with the entry function. Calls between objects use the compiler's internal
-calling convention, so the objects serve only to test the linker. -/
-def assembleSplit (P : Prog A) (n : Nat) (grp : Nat → Nat) : Except String (List Obj) := do
-  if 0 < n ∧ (List.range P.funs.length).all (grp · < n) then
-    let parts := (List.range n).map (P.part grp n)
-    let raw ← assembleParts asm [] parts
-    let objs ← assembleParts asm (P.entryName ++ raw.flatMap Obj.externs) parts
-    if (objs.flatMap fun o => o.symbols.map (·.name)).Nodup then pure objs
-    else .error "assemble: a name defined by two objects"
-  else .error "assemble: no objects, or a function in no object"
 
 end Millipede.Asm

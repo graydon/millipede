@@ -143,18 +143,6 @@ theorem step_ren (h : Renum P Q π keep) {κ : CostModel} {ω : Oracle} {s s' : 
 
 /-! ### The stack bound -/
 
-/-- `callMax` over a prefix of the needs that holds every callee is `callMax` over all of them. -/
-theorem callMax_take (acc : List Nat) (i : Nat) : ∀ code : List Instr,
-    (∀ g a d, Instr.call g a d ∈ code → g < i) → callMax (acc.take i) code = callMax acc code
-  | [], _ => rfl
-  | x :: xs, h => by
-    have ih := callMax_take acc i xs fun g a d hm => h g a d (List.mem_cons_of_mem _ hm)
-    cases x with
-    | call g a d =>
-      have hg := h g a d List.mem_cons_self
-      simp only [callMax, ih, List.getD_eq_getElem?_getD, List.getElem?_take, hg, ↓reduceIte]
-    | _ => simpa only [callMax] using ih
-
 /-- `callMax` of renamed code against needs that agree at the renamed callees. -/
 theorem callMax_ren (accP accQ : List Nat) : ∀ code : List Instr,
     (∀ g a d, Instr.call g a d ∈ code → accQ.getD (π g) 0 = accP.getD g 0) →

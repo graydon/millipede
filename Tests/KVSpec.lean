@@ -302,7 +302,7 @@ theorem Req.ofVal_of_ok {v : Val} (h : reqFmt.ok v = true) : ∃ id q, Req.ofVal
 
 /-- The bytes of a request are at least one byte. -/
 theorem Req.bytes_ne_nil (id : Nat) (q : Req) : q.bytes id ≠ [] := by
-  cases q <;> simp [Req.bytes, Req.toVal, reqFmt, Fmt.write, Fmt.writeT, encUint, leBytes]
+  cases q <;> simp [Req.bytes, Req.toVal, reqFmt, Fmt.write, Fmt.writeT, encUint, natBytes]
 
 theorem Req.parse_bytes {id : Nat} {q : Req} (h : q.Ok id) (rest : List UInt8) :
     reqFmt.parse (q.bytes id ++ rest) = some (q.toVal id, rest) :=

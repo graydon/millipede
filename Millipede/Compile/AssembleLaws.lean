@@ -431,8 +431,7 @@ def PartObj (asm : Assembler A) (objs : List Obj) (Q : Prog A) (j : Nat) (o : Ob
 
 /-- `objs` are objects of `P` when every function, data item and region of `P` belongs to a part
 of `P` from which one of the objects is assembled, and no name is defined twice across the
-objects. The object of `assemble` and the objects of `assembleSplit` are objects of their
-program. -/
+objects. The object of `assemble` is an object of its program. -/
 structure ObjectsOf (asm : Assembler A) (P : Prog A) (objs : List Obj) : Prop where
   funs : ∀ f ∈ P.funs, ∃ Q j o, PartObj asm objs Q j o ∧ f ∈ Q.funs
   data : ∀ d ∈ P.data, ∃ Q j o, PartObj asm objs Q j o ∧ d ∈ Q.data
@@ -445,66 +444,5 @@ theorem objectsOf_assemble {P : Prog A} {obj : Obj} (h : assemble asm P = .ok ob
   have hp : PartObj asm [obj] P 0 obj := ⟨rfl, _, h⟩
   exact ⟨fun f hf => ⟨P, 0, obj, hp, hf⟩, fun d hd => ⟨P, 0, obj, hp, hd⟩,
     fun b hb => ⟨P, 0, obj, hp, hb⟩, by simpa using assembleObj_names h⟩
-
-theorem assembleParts_get {ex : List String} : ∀ {Qs : List (Prog A)} {os : List Obj},
-    assembleParts asm ex Qs = .ok os → ∀ {k : Nat} {Q : Prog A}, Qs[k]? = some Q →
-      ∃ o, os[k]? = some o ∧ assembleObj asm ex Q = .ok o
-  | [], _, _, _, _, hQ => by simp at hQ
-  | Q' :: Qs, os, h, k, Q, hQ => by
-    simp only [assembleParts, bind, Except.bind] at h
-    split at h
-    · cases h
-    rename_i o ho
-    split at h
-    · cases h
-    rename_i os' hos
-    cases h
-    cases k with
-    | zero => simp at hQ; subst hQ; exact ⟨o, rfl, ho⟩
-    | succ k => simpa using assembleParts_get hos (by simpa using hQ)
-
-theorem mem_groupFns {grp : Nat → Nat} {k : Nat} : ∀ {i m : Nat} {fs : List (Fn A)} {f : Fn A},
-    fs[m]? = some f → grp (i + m) = k → f ∈ groupFns grp k i fs
-  | _, _, [], _, h, _ => by simp at h
-  | i, 0, g :: fs, f, h, hk => by
-    simp at h; subst h; simp [groupFns, show grp i = k from hk]
-  | i, m + 1, g :: fs, f, h, hk => by
-    have := mem_groupFns (grp := grp) (k := k) (i := i + 1) (m := m) (fs := fs)
-      (by simpa using h) (show grp (i + 1 + m) = k by rw [← hk]; congr 1; omega)
-    simp only [groupFns]; split <;> simp [this]
-
-/-- The objects of a split program are objects of it. -/
-theorem objectsOf_assembleSplit {P : Prog A} {n : Nat} {grp : Nat → Nat} {objs : List Obj}
-    (h : assembleSplit asm P n grp = .ok objs) : ObjectsOf asm P objs := by
-  simp only [assembleSplit, bind, Except.bind] at h
-  split at h
-  · rename_i hc
-    simp only [List.all_eq_true, List.mem_range, decide_eq_true_eq] at hc
-    split at h
-    · cases h
-    split at h
-    · cases h
-    rename_i hos
-    simp only [pure, Except.pure] at h
-    split at h
-    · rename_i hn
-      cases h
-      have part : ∀ k, k < n → ∃ o, PartObj asm objs (P.part grp n k) k o := fun k hk => by
-        obtain ⟨o, ho, ha⟩ := assembleParts_get hos (Q := P.part grp n k) (k := k)
-          (by simp [hk])
-        exact ⟨o, ho, _, ha⟩
-      have last := part (n - 1) (by omega)
-      have hlast : n - 1 + 1 = n := by omega
-      refine ⟨fun f hf => ?_, fun d hd => ?_, fun b hb => ?_, hn⟩
-      · obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hf
-        have hil : i < P.funs.length := (List.getElem?_eq_some_iff.1 hi).1
-        obtain ⟨o, ho⟩ := part (grp i) (hc.2 i hil)
-        exact ⟨_, _, o, ho, mem_groupFns (k := grp i) (i := 0) hi (by simp)⟩
-      · obtain ⟨o, ho⟩ := last
-        exact ⟨_, _, o, ho, by simp [Prog.part, hlast, hd]⟩
-      · obtain ⟨o, ho⟩ := last
-        exact ⟨_, _, o, ho, by simp [Prog.part, hlast, hb]⟩
-    · cases h
-  · cases h
 
 end Millipede.Asm

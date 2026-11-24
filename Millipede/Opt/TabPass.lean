@@ -168,11 +168,6 @@ compares. -/
 def _root_.Millipede.Program.bounds (κ : CostModel) (φ : FrameModel) (q : Program) : Nat × Nat × Nat :=
   (q.init.cost κ .copy, q.step.cost κ q.stepHb, q.stackBytes φ)
 
-theorem _root_.Millipede.Program.within_bounds (κ : CostModel) (φ : FrameModel) (q p : Program) :
-    q.Within κ φ p = (decide ((q.bounds κ φ).1 ≤ (p.bounds κ φ).1) &&
-      decide ((q.bounds κ φ).2.1 ≤ (p.bounds κ φ).2.1) &&
-      decide ((q.bounds κ φ).2.2 ≤ (p.bounds κ φ).2.2)) := rfl
-
 namespace TabProg
 
 theorem coh (tp : TabProg) : tp.q.Coh tp.T :=
@@ -231,12 +226,6 @@ def Sweep.runs (l : List Sweep) {Γ : List Ty} {t : Ty} (e : Exp Γ t) : Exp Γ 
 
 theorem foldPass_run {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
     foldPass.run e = Sweep.runs [foldSweep, foldSweep, foldSweep] e := rfl
-
-theorem dcePass_run {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
-    dcePass.run e = Sweep.runs [dceSweep] e := rfl
-
-theorem strengthPass_run {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
-    strengthPass.run e = Sweep.runs [strengthSweep] e := rfl
 
 namespace TabProg
 

@@ -710,18 +710,9 @@ section Lock
 variable {P P' : Prog} {FS : Array (Array (List Fact))}
 
 /-- The parts of an accepted check. -/
-structure Checked (P P' : Prog) (FS : Array (Array (List Fact))) : Prop where
-  main : P'.main = P.main
-  mem : P'.mem = P.mem
-  len : P'.funs.length = P.funs.length
-  fn : ∀ i fn, P.funs[i]? = some fn → ∃ fn', P'.funs[i]? = some fn' ∧ fnOk FS i fn fn' = true
-  wf : wfCheck P' = true
+abbrev Checked (P P' : Prog) (FS : Array (Array (List Fact))) : Prop := Passed P P' (fnOk FS)
 
-theorem checked_of (h : check P P' FS = true) : Checked P P' FS := by
-  simp only [check, Bool.and_eq_true, beq_iff_eq] at h
-  obtain ⟨⟨⟨hm, hmem⟩, hf⟩, hw⟩ := h
-  obtain ⟨hl, hk⟩ := all2_spec hf
-  exact ⟨hm, hmem, hl, fun i fn h => by simpa using hk i fn h, hw⟩
+theorem checked_of (h : check P P' FS = true) : Checked P P' FS := passed_of h
 
 theorem fnOk_spec {i : Nat} {fn fn' : Lin.Fn} (h : fnOk FS i fn fn' = true) :
     fn'.frame = fn.frame ∧ fn'.ret = fn.ret ∧ factsOf FS i 0 = [] ∧

@@ -63,7 +63,7 @@ theorem bytesFrom_zero {pb L : Nat} {m : Memory} {sgs : List Segment}
   | n + 1, c, h1, h2 => by
     simp only [bytesFrom, List.replicate_succ]
     congr 1
-    · rw [hm]; exact segByte_zero _ _ hseg (by rw [toNat_ofNat_lt (by omega)]; omega)
+    · rw [hm]; exact segByte_zero _ _ hseg (by rw [UInt64.toNat_ofNat_of_lt' (by simp only [UInt64.size]; omega)]; omega)
     · rw [show UInt64.ofNat c + 1 = UInt64.ofNat (c + 1) by rw [UInt64.ofNat_add]; rfl]
       exact bytesFrom_zero hm hseg n (c + 1) (by omega) (by omega)
 
@@ -116,7 +116,7 @@ theorem link_stack {isa : Isa} (abi : Abi isa) {cfg : Link.Config} {objs : List 
   have hR : Region (img.init abi).mem (Link.limit cfg) (stackWords cfg) := by
     refine ⟨fun i hi => ?_, by omega⟩
     have ha : (UInt64.ofNat (Link.limit cfg + i)).toNat = Link.limit cfg + i :=
-      toNat_ofNat_lt (by omega)
+      UInt64.toNat_ofNat_of_lt' (by simp only [UInt64.size]; omega)
     have hlo : cfg.stackTop.toNat / 2 ^ cfg.pageBits - Link.stackPages cfg ≤
         (Link.limit cfg + i) / 2 ^ cfg.pageBits :=
       (Nat.le_div_iff_mul_le hP).mpr (by unfold Link.limit; omega)

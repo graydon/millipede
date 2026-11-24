@@ -247,19 +247,30 @@ theorem all2_spec {α β : Type} {F : Nat → α → β → Bool} :
 
 variable {P P' : Prog} {maps : Array (Array LocMap)}
 
-/-- The parts of an accepted check. -/
-structure Checked (P P' : Prog) (maps : Array (Array LocMap)) : Prop where
+/-- The parts of an accepted check, for a per-function check `F` that is given the index of the
+function. -/
+structure Passed (P P' : Prog) (F : Nat → Lin.Fn → Lin.Fn → Bool) : Prop where
   main : P'.main = P.main
   mem : P'.mem = P.mem
   len : P'.funs.length = P.funs.length
-  fn : ∀ i fn, P.funs[i]? = some fn → ∃ fn', P'.funs[i]? = some fn' ∧ fnOk (retLen P) maps i fn fn' = true
+  fn : ∀ i fn, P.funs[i]? = some fn → ∃ fn', P'.funs[i]? = some fn' ∧ F i fn fn' = true
   wf : wfCheck P' = true
 
-theorem checked_of (h : check P P' maps = true) : Checked P P' maps := by
-  simp only [check, Bool.and_eq_true, beq_iff_eq] at h
+/-- A check that compares the entry point and memory size, accepts every function with `F`, and
+checks `P'` for well-formedness gives the parts of `Passed`. -/
+theorem passed_of {F : Nat → Lin.Fn → Lin.Fn → Bool}
+    (h : (P'.main == P.main && P'.mem == P.mem && all2 F 0 P.funs P'.funs && wfCheck P') = true) :
+    Passed P P' F := by
+  simp only [Bool.and_eq_true, beq_iff_eq] at h
   obtain ⟨⟨⟨hm, hmem⟩, hf⟩, hw⟩ := h
   obtain ⟨hl, hk⟩ := all2_spec hf
   exact ⟨hm, hmem, hl, fun i fn h => by simpa using hk i fn h, hw⟩
+
+/-- The parts of an accepted check. -/
+abbrev Checked (P P' : Prog) (maps : Array (Array LocMap)) : Prop :=
+  Passed P P' (fnOk (retLen P) maps)
+
+theorem checked_of (h : check P P' maps = true) : Checked P P' maps := passed_of h
 
 theorem fnOk_spec {i : Nat} {fn fn' : Lin.Fn} (h : fnOk (retLen P) maps i fn fn' = true) :
     fn'.ret.length = fn.ret.length ∧ fn'.code.length = fn.code.length ∧

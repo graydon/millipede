@@ -1,9 +1,9 @@
 module
 
 public import Millipede.Top.Compile
-public import Millipede.RegAlloc.Compile
+public import Tests.RaStats
 meta import Millipede.Top.Compile
-meta import Millipede.RegAlloc.Compile
+meta import Tests.RaStats
 
 @[expose] public section
 

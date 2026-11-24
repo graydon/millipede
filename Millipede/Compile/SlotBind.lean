@@ -158,9 +158,6 @@ theorem SF.and_self (a : SF) : a.and a = a := by
 theorem SF.and_comm (a b : SF) : a.and b = b.and a := by
   simp [SF.and, Bool.and_comm, Bool.or_comm]
 
-theorem SF.and_left_comm (a b c : SF) : a.and (b.and c) = b.and (a.and c) := by
-  rw [← SF.and_assoc, SF.and_comm a b, SF.and_assoc]
-
 /-- The variable lives in frame slots when its type is slot-resident and its facts allow it, as
 `Exp.slotBind` says. -/
 def SF.bit (s : Ty) (f : SF) : Bool := s.slotTy && f.na && (!f.vs || f.fu)

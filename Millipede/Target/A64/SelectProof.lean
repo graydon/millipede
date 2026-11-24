@@ -482,13 +482,6 @@ theorem ldIs_plain {d : Reg} (hd : d ≠ 31) (o : Operand) : ∀ i ∈ ldIs d o,
       simp [plain, Instr.valid, Instr.branches, Instr.isTrap, Instr.writes, zw, h1, h2]⟩
   | imm w => exact immIs_plain hd w
 
-theorem immIs_length (d d' : Reg) (w : UInt64) : (immIs d w).length = (immIs d' w).length := by
-  simp [immIs]
-
-theorem farPre_length (s b s' b' : Reg) (x : Nat) :
-    (farPre s b x).length = (farPre s' b' x).length := by
-  unfold farPre; split <;> rfl
-
 /-! ### Frame accesses
 
 Word `x` above a base register `b` is addressed as `[b, #8x]` when `x < 4096`, and otherwise
@@ -708,14 +701,6 @@ theorem run_symAddr {t : State} (hh : t.world.halted = false) (ha : t.regs.pc % 
 
 theorem size_bytes (w : Flat.Width) : (size w).bytes = w.bytes := by cases w <;> rfl
 
-/-- `ldr d, [n]`, where `n` is not `sp`. -/
-theorem exec_ldr0 {trap : State → Option State} {t : State} {k : Nat} {sz : Size} {d n : Reg}
-    (hn : n ≠ 31) (ha : t.regs.pc % 4 = 0) :
-    exec trap (.ldr sz d (.uimm n 0)) k t = (t.mem.readWord (t.regs.x n) sz.bytes).bind
-      fun v => some (t.goto (t.regs.setZ d v) (t.regs.pc + 4)) := by
-  have hn' : ¬ n = 31#5 := hn
-  simp [exec, ha, Addr.aligned, Addr.base, hn', Addr.ea]
-
 /-- `ldr d, ad`, for an address not based on `sp`. -/
 theorem exec_ldrA {trap : State → Option State} {t : State} {k : Nat} {sz : Size} {d : Reg}
     {ad : Addr} (hn : ad.base ≠ 31) (ha : t.regs.pc % 4 = 0) :
@@ -731,14 +716,6 @@ theorem exec_strA {trap : State → Option State} {t : State} {k : Nat} {sz : Si
       fun mem => { t.goto t.regs (t.regs.pc + 4) with mem := mem } := by
   have hn' : ¬ ad.base = 31#5 := hn
   simp [exec, ha, Addr.aligned, hn']
-
-/-- `str d, [n]`, where `n` is not `sp`. -/
-theorem exec_str0 {trap : State → Option State} {t : State} {k : Nat} {sz : Size} {d n : Reg}
-    (hn : n ≠ 31) (ha : t.regs.pc % 4 = 0) :
-    exec trap (.str sz d (.uimm n 0)) k t = (t.mem.writeWord (t.regs.x n) sz.bytes (t.regs.getZ d)).map
-      fun mem => { t.goto t.regs (t.regs.pc + 4) with mem := mem } := by
-  have hn' : ¬ n = 31#5 := hn
-  simp [exec, ha, Addr.aligned, Addr.base, hn', Addr.ea]
 
 /-- A block `xs`, `symAddr r ds`, `ys` resolves to `xs`, two straight-line instructions and `ys`,
 and running the two instructions after `xs` leaves the symbol's address in `r`. -/

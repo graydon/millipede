@@ -162,8 +162,6 @@ def symW : List Nat := [4, 1, 1, 2, 8, 8]
 def relaW : List Nat := [8, 8, 8]
 
 theorem shdrW_sum : shdrW.sum = SHDR_SIZE := rfl
-theorem symW_sum : symW.sum = SYM_SIZE := rfl
-theorem relaW_sum : relaW.sum = RELA_SIZE := rfl
 
 /-- A section header. -/
 structure Shdr where

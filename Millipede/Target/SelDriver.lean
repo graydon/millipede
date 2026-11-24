@@ -209,4 +209,58 @@ theorem select_bss {AP : Asm.Prog A} (h : select D P = .ok AP) : AP.bss = [(memS
     · cases h; rfl
   · cases h
 
+/-! ## Falling back to fewer register locations -/
+
+section Fallback
+
+variable {α F : Type} (sel : Nat → Nat → Lin.Prog → F → Except String α)
+
+/-- The numbers of preserved and caller-saved register locations used for `P`: `(k, c)`, or
+`(k, 0)` when the selector `sel` refuses that, or `(0, 0)` when it refuses both. With caller-saved
+locations the selector refuses a program in which one is live across an instruction that destroys
+it, which happens when allocation fell back to the unallocated program; `compile` then allocates
+again without caller-saved locations (`Compile.prep`), and `(k, 0)` refuses only a one-byte `read`
+into a register location, which happens likewise. -/
+def kcUsed (k c : Nat) (P : Lin.Prog) (mb : F) : Nat × Nat :=
+  match sel k c P mb with
+  | .ok _ => (k, c)
+  | .error _ => match sel k 0 P mb with
+    | .ok _ => (k, 0)
+    | .error _ => (0, 0)
+
+/-- The selection that `compile` runs, which is `sel` at `kcUsed sel k c P`. -/
+def selectFb (k c : Nat) (P : Lin.Prog) (mb : F) : Except String α :=
+  sel (kcUsed sel k c P mb).1 (kcUsed sel k c P mb).2 P mb
+
+/-- `selectFb` together with `kcUsed`, with each selection run once. -/
+def selKc (k c : Nat) (P : Lin.Prog) (mb : F) : Except String α × (Nat × Nat) :=
+  match sel k c P mb with
+  | .ok A => (.ok A, (k, c))
+  | .error _ => match sel k 0 P mb with
+    | .ok A => (.ok A, (k, 0))
+    | .error _ => (sel 0 0 P mb, (0, 0))
+
+theorem selKc_eq (k c : Nat) (P : Lin.Prog) (mb : F) :
+    selKc sel k c P mb = (selectFb sel k c P mb, kcUsed sel k c P mb) := by
+  unfold selKc selectFb kcUsed
+  split
+  · rename_i A h; simp [h]
+  · split
+    · rename_i A h; simp [h]
+    · rfl
+
+theorem kcUsed_le (k c : Nat) (P : Lin.Prog) (mb : F) :
+    (kcUsed sel k c P mb).1 ≤ k ∧ (kcUsed sel k c P mb).2 ≤ c := by
+  unfold kcUsed; split
+  · exact ⟨Nat.le_refl _, Nat.le_refl _⟩
+  · split <;> exact ⟨by omega, by omega⟩
+
+theorem kcUsed_of_ok {k c : Nat} {P : Lin.Prog} {mb : F} (h : (sel k c P mb).isOk = true) :
+    kcUsed sel k c P mb = (k, c) := by
+  unfold kcUsed; split
+  · rfl
+  · rename_i e he; rw [he] at h; cases h
+
+end Fallback
+
 end Millipede.Sel

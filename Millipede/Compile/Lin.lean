@@ -496,28 +496,24 @@ theorem depth_le (κ : CostModel) (φ : FrameModel) (P : Prog) (hP : P.CallsDown
       simp only [hs, Option.bind_some] at h
       exact ih s₁ s (chain_step κ φ P hP ω s₀ s₁ hs hc) h
 
-theorem needsFrom_append (φ : FrameModel) :
-    ∀ (a b : List Fn) (acc : List Nat),
-      needsFrom φ acc (a ++ b) = needsFrom φ (needsFrom φ acc a) b
-  | [], _, _ => rfl
-  | f :: a, b, acc => needsFrom_append φ a b (acc ++ [fnNeed φ acc f])
-
-/-- The needs of a prefix of the functions are the prefix of the needs. -/
-theorem needs_take (φ : FrameModel) (F : List Fn) (g : Nat) :
-    needs φ (F.take g) = (needs φ F).take g := by
-  rcases Nat.le_total g F.length with hg | hg
-  · have h : needs φ F = needsFrom φ (needs φ (F.take g)) (F.drop g) := by
-      conv => lhs; rw [← List.take_append_drop g F]
-      exact needsFrom_append φ _ _ _
-    obtain ⟨r, hr⟩ := needsFrom_prefix φ (F.drop g) (needs φ (F.take g))
-    rw [h, ← hr, List.take_left' (by rw [needs_length, List.length_take]; omega)]
-  · rw [List.take_of_length_le hg, List.take_of_length_le (by rw [needs_length]; exact hg)]
-
 theorem callMax_append (acc : List Nat) :
     ∀ (a b : List Instr), callMax acc (a ++ b) = max (callMax acc a) (callMax acc b)
   | [], b => by simp [callMax]
   | i :: a, b => by
     cases i <;> simp only [List.cons_append, callMax, callMax_append acc a b] <;> omega
+
+/-- The callee needs of code whose calls go below `g` are read from the first `g` needs. -/
+theorem callMax_take (acc : List Nat) (g : Nat) :
+    ∀ (code : List Instr), (∀ g' a d, Instr.call g' a d ∈ code → g' < g) →
+      callMax (acc.take g) code = callMax acc code
+  | [], _ => rfl
+  | i :: is, h => by
+    have ih := callMax_take acc g is (fun g' a d hm => h g' a d (List.mem_cons_of_mem _ hm))
+    cases i with
+    | call g' a d =>
+      have := h g' a d List.mem_cons_self
+      simp [callMax, ih, List.getD_eq_getElem?_getD, this]
+    | _ => simpa [callMax] using ih
 
 /-! ## Well-formedness -/
 

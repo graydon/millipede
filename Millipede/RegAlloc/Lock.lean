@@ -201,10 +201,6 @@ def weaken (L : Lock Q Q' k c) {k' c' : Nat} (h : ∀ F, Sel.frameW k' c' F ≤ 
     (fun F => φ.mono (h F)) Q') (L.stackBytes φ)
   wf := L.wf
 
-/-- A refinement counted in whole frames (`(k, 0)`: every location a word) fits every selection. -/
-def anyKC {k₀ : Nat} (L : Lock Q Q' k₀ 0) (k c : Nat) : Lock Q Q' k c :=
-  weaken L fun F => by simp only [Sel.frameW_zero]; exact Sel.frameW_le k c F
-
 /-- A refinement counted in whole frames (`(0, 0)`), followed by another, is one: the first pass
 changes no frame, so the second's stack bound in the words of `(k, c)` bounds the composition's.
 The index is the second's index, then the first's: when the first's target steps and the second

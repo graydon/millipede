@@ -157,12 +157,6 @@ end Millipede.Mod
 
 namespace Millipede.Mod
 
-theorem ite_ok_iff {α : Type} {c : Prop} [Decidable c] {x : Except String α} {y : α} {e : String}
-    (h : (if c then x else Except.error e) = Except.ok y) : c ∧ x = .ok y := by
-  split at h
-  · exact ⟨‹_›, h⟩
-  · cases h
-
 /-- What a successful compile of a module did, up to the passes and its exports. -/
 theorem compile_ok {T : Tgt} {o : Compile.Options} {s : Src} {sigs : String → Option Sig}
     {out : Out} (h : compile T o s sigs = .ok out) :

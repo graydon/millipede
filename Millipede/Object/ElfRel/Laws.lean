@@ -945,18 +945,6 @@ theorem read_write (hm : m.Lawful) {bs : List UInt8} (h : write m o = .ok bs) :
 
 /-! ### Linking objects read back -/
 
-theorem eq_of_nodup_map {α β : Type} {f : α → β} : ∀ {l : List α}, (l.map f).Nodup →
-    ∀ {a b : α}, a ∈ l → b ∈ l → f a = f b → a = b
-  | [], _, _, _, ha, _, _ => by simp at ha
-  | x :: l, hn, a, b, ha, hb, he => by
-    simp only [List.map_cons, List.nodup_cons, List.mem_map, not_exists, not_and] at hn
-    simp only [List.mem_cons] at ha hb
-    rcases ha with rfl | ha <;> rcases hb with rfl | hb
-    · rfl
-    · exact absurd he.symm (hn.1 b hb)
-    · exact absurd he (hn.1 a ha)
-    · exact eq_of_nodup_map hn.2 ha hb he
-
 /-- `find?` gives the same answer on a permutation when at most one element satisfies the
 predicate. -/
 theorem find?_perm {α : Type} {p : α → Bool} {l l' : List α} (h : l.Perm l')
@@ -984,7 +972,7 @@ theorem find?_defSyms {o : Obj} (hn : (o.symbols.map (·.name)).Nodup) {p : Symb
     (hp : ∀ a b, p a = true → p b = true → a.name = b.name) :
     (defSyms o).find? p = o.symbols.find? p :=
   (find?_perm (defSyms_perm o).symm (fun a ha b hb pa pb =>
-    eq_of_nodup_map hn ha hb (hp a b pa pb))).symm
+    Link.inj_of_nodup_map hn ha hb (hp a b pa pb))).symm
 
 theorem globals_defSyms (o : Obj) : (defSyms o).filter (·.global) = o.symbols.filter (·.global) := by
   simp only [defSyms, locals, globals, List.filter_append, List.filter_filter]

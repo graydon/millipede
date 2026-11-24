@@ -100,8 +100,7 @@ term under a cost model, `Exp.cost`, is a bound computed from the term alone. Th
 meaning `Exp.exec` follows the branches and iterations actually taken and counts the steps under
 the same model. The theorem `Exp.exec_sound` says that `Exp.exec` computes the same result and
 world as `Exp.denote` and takes at most `Exp.cost` steps. Cost is charged by the kind of each
-construct, so the count does not depend on annotations placed by hand. In the same way
-`Exp.stackUse_le` bounds the stack a run uses by `Exp.stack`, computed from the term.
+construct, so the count does not depend on annotations placed by hand.
 
 The checker of linearity and borrowing is a function on terms, `Exp.wf`. Each function's `f.wf`
 is proved by evaluating in the kernel a second checker, `Exp.chk`, on the function's own term,

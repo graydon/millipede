@@ -203,9 +203,6 @@ variable {O : Ops A} {abi : Abi A.isa} {C : Conv A} {D : Selector A}
   {cnt : Lin.Prog → Lin.Fn → Lin.Instr → Nat} {P : Lin.Prog} {AP : Asm.Prog A}
   {σ : String → Option UInt64} {lo N : Nat} {fix : List A.isa.Instr}
 
-theorem Keeps.exc {k : Nat} {t t' : A.isa.Regs} {S : List O.Reg} (h : O.Keeps k t t') :
-    O.KeepsExc k S t t' := fun x hx _ => h x hx
-
 theorem KeepsExc.trans {k : Nat} {t₁ t₂ t₃ : A.isa.Regs} {S : List O.Reg}
     (h₁ : O.KeepsExc k S t₁ t₂) (h₂ : O.KeepsExc k S t₂ t₃) : O.KeepsExc k S t₁ t₃ :=
   fun x hx hS => (h₂ x hx hS).trans (h₁ x hx hS)

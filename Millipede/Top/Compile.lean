@@ -405,7 +405,7 @@ def x64Backend (o : Compile.Options := {}) : Backend where
     (fun Q A h => by
       have hok : (X64.select (Compile.x64K o) (Compile.x64C o) Q o.sel).isOk = true := by
         rw [h]; rfl
-      simp only [X64.selectFb, X64.kcUsed_of_ok hok, h, X64.budgetOk_eq_fast, X64.budgetOkFast]
+      simp only [X64.selectFb, Sel.selectFb, X64.kcUsed_of_ok hok, h, X64.budgetOk_eq_fast, X64.budgetOkFast]
       rfl)
 
 /-- The register locations of arm64 under options `o` (none with allocation off). -/
@@ -453,7 +453,7 @@ def a64Backend (o : Compile.Options := {}) : Backend where
     (fun Q A h => by
       have hok : (RegAlloc.A64Reg.select (Compile.a64K o) (Compile.a64C o) Q o.sel).isOk = true := by
         rw [h]; rfl
-      simp only [RegAlloc.A64Reg.selectFb, RegAlloc.A64Reg.kcUsed_of_ok hok, h,
+      simp only [RegAlloc.A64Reg.selectFb, Sel.selectFb, RegAlloc.A64Reg.kcUsed_of_ok hok, h,
         RegAlloc.A64Reg.budgetOk_eq_fast, RegAlloc.A64Reg.budgetOkFast]
       rfl)
 

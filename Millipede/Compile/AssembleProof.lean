@@ -72,9 +72,6 @@ theorem ofInt_toUInt32 (v : Int) : UInt32.ofInt v = (UInt64.ofInt v).toUInt32 :=
 theorem le32_ofInt (v : Int) : le32 (UInt32.ofInt v) = natBytes 4 (UInt64.ofInt v).toNat := by
   rw [ofInt_toUInt32, le32_toUInt32]
 
-theorem toNat_ofNat_lt {n : Nat} (h : n < 2 ^ 64) : (UInt64.ofNat n).toNat = n := by
-  simp [UInt64.toNat_ofNat']; omega
-
 /-! ## Instruction shapes -/
 
 theorem lea_shape (d : Reg) (x : UInt32) :
@@ -118,7 +115,7 @@ theorem rel32_shift (hA : Agree σ base N ρ lab) {t n : Nat} (ht : t ≤ N) (hn
   unfold rel32
   rw [toNat_add_ofNat (show base.toNat + t < 2 ^ 64 by omega),
     toNat_add_ofNat (show base.toNat + n < 2 ^ 64 by omega),
-    toNat_ofNat_lt (show t < 2 ^ 64 by omega), toNat_ofNat_lt (show n < 2 ^ 64 by omega)]
+    UInt64.toNat_ofNat_of_lt' (show t < 2 ^ 64 by omega), UInt64.toNat_ofNat_of_lt' (show n < 2 ^ 64 by omega)]
   have e : ((base.toNat + t : Nat) : Int) - ((base.toNat + n : Nat) : Int) = (t : Int) - (n : Int)
     := by omega
   simp only [e]

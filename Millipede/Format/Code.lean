@@ -88,10 +88,10 @@ theorem decUint_win_step (big : Bool) (L : List UInt8) (d : Nat) (hd : d < L.len
   · simp only [win, endian, decUint, Bool.false_eq_true, ite_false]
     rw [List.drop_eq_getElem_cons (i := L.length - (d + 1)) (by omega),
       show L.length - d = L.length - (d + 1) + 1 by omega]
-    simp only [leVal, show L.length - (d + 1) = L.length - 1 - d by omega]
+    simp only [natOfBytes, show L.length - (d + 1) = L.length - 1 - d by omega]
     omega
   · simp only [win, endian, decUint, ite_true, List.take_add_one, List.getElem?_eq_getElem hd,
-      Option.toList_some, List.reverse_append, List.reverse_singleton, List.singleton_append, leVal]
+      Option.toList_some, List.reverse_append, List.reverse_singleton, List.singleton_append, natOfBytes]
     omega
 
 theorem getU_step (big : Bool) (L : List UInt8) (d : Nat) (hd : d < L.length) (hL : L.length ≤ 8)
@@ -135,7 +135,7 @@ mp prove getU.spec := by
   all_goals obtain ⟨⟨hpk, hk8⟩, hsl, -⟩ := ‹(_ ∧ _) ∧ _›
   all_goals have hL := Slots.bytes_window_length s hpk
   all_goals clear ‹(_ ∧ _) ∧ _›
-  case vc1 => cases big <;> simp [win_zero, decUint, leVal, endian]
+  case vc1 => cases big <;> simp [win_zero, decUint, natOfBytes, endian]
   case vc2 ih =>
     have hw := win_len big (((Slots.bytes s sl.toNat).drop pos.toNat).take k.toNat)
     rw [hL] at hw
@@ -188,15 +188,15 @@ mp def putU (d : &mut [UInt8; N]) (pos : UInt64) (k : UInt64) (big : Bool) (v : 
     w := w / 256
 end
 
-theorem leBytes_getElem? (k n i : Nat) (h : i < k) :
-    (leBytes k n)[i]? = some (UInt8.ofNat (n / 256 ^ i % 256)) := by
+theorem natBytes_getElem? (k n i : Nat) (h : i < k) :
+    (natBytes k n)[i]? = some (UInt8.ofNat (n / 256 ^ i % 256)) := by
   induction k generalizing n i with
   | zero => omega
   | succ k ih =>
     cases i with
-    | zero => simp [leBytes]
+    | zero => simp [natBytes]
     | succ i =>
-      simp only [leBytes, List.getElem?_cons_succ, ih (n / 256) i (by omega), Nat.div_div_eq_div_mul,
+      simp only [natBytes, List.getElem?_cons_succ, ih (n / 256) i (by omega), Nat.div_div_eq_div_mul,
         Nat.pow_succ']
 
 /-- Byte `i` of the encoding, which `putU` writes at step `i` from the right end (big-endian) or
@@ -205,10 +205,10 @@ theorem encUint_getElem? (k n i : Nat) (big : Bool) (h : i < k) :
     (encUint k (endian big) n)[if big then k - 1 - i else i]? =
       some (UInt8.ofNat (n / 256 ^ i % 256)) := by
   cases big
-  · simp [encUint, endian, leBytes_getElem? k n i h]
-  · simp only [encUint, endian, ite_true, List.getElem?_reverse (by simp; omega : k - 1 - i < (leBytes k n).length),
-      leBytes_length]
-    rw [show k - 1 - (k - 1 - i) = i by omega, leBytes_getElem? k n i h]
+  · simp [encUint, endian, natBytes_getElem? k n i h]
+  · simp only [encUint, endian, ite_true, List.getElem?_reverse (by simp; omega : k - 1 - i < (natBytes k n).length),
+      natBytes_length]
+    rw [show k - 1 - (k - 1 - i) = i by omega, natBytes_getElem? k n i h]
 
 theorem toUInt8_mod (w : UInt64) : (w % 256).toUInt8 = UInt8.ofNat (w.toNat % 256) := by
   apply UInt8.toNat_inj.mp; simp
@@ -492,10 +492,6 @@ theorem ok_eq (h : ParsedT f t B p true p' v) (hp : p.toNat ≤ B.length) :
 theorem of_some (h : f.parseT t (B.drop p.toNat) = some (v, B.drop p'.toNat))
     (hp' : p'.toNat ≤ B.length) : ParsedT f t B p true p' v := by
   unfold ParsedT; rw [h]; simp; omega
-
-theorem false_iff {p'' : UInt64} {v' : Val} :
-    ParsedT f t B p false p' v ↔ ParsedT f t B p false p'' v' := by
-  unfold ParsedT; split <;> simp
 
 theorem of_none (h : f.parseT t (B.drop p.toNat) = none) : ParsedT f t B p false p' v := by
   unfold ParsedT; rw [h]

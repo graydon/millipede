@@ -7,22 +7,20 @@ public import Millipede.Core.Cost
 /-!
 # Stack and footprint
 
-This file defines two static quantities computed from the syntax of a term. Each has an
-instrumented counterpart that follows the path a run actually takes, and a theorem that the usage
-never exceeds the bound, for every oracle, environment and world.
+This file defines two static quantities computed from the syntax of a term, the stack bound and
+the footprint.
 
 The stack bound is parameterised by a `FrameModel φ`, which gives the bytes of stack that an
 activation with `w` word slots uses. A value of at most `slotCap` words may live in frame slots,
 and a larger one lives in the static data region. `Exp.slotWords e` is the number of word slots
 of a frame that runs `e` with each small binder in its own slots, and `Exp.stackBytes φ e` is the
 stack used by the calls inside `e` beyond that frame. `Exp.stack φ e` is the frame of `e` together
-with its calls. Every activation is charged `scratchWords` slots on top of its value slots. `Exp.stackUse_le` proves that the stack a run uses stays within
-`Exp.stackBytes`, and the compiler's stack theorem is stated with these definitions.
+with its calls. Every activation is charged `scratchWords` slots on top of its value slots.
+The compiler's stack theorem is stated with these definitions.
 
 The footprint `Exp.footprint e` is the bytes of the values bound at once while `e` runs, laid out
 as `Shape.size` says, along the worst path and summed along nested calls. A reference binder
-counts as 16 bytes, which covers its one or two addresses. `Exp.footUse_le` proves that a run
-stays within it.
+counts as 16 bytes, which covers its one or two addresses.
 -/
 
 namespace Millipede
@@ -132,118 +130,6 @@ slots, plus the calls inside it. -/
 def Exp.stack {Γ : List Ty} {t : Ty} (φ : FrameModel) (e : Exp Γ t) : Nat :=
   φ.frame (frameWords (ctxSlotW Γ + e.slotWords)) + e.stackBytes φ
 
-theorem max_le_max' {a b c d : Nat} (h₁ : a ≤ c) (h₂ : b ≤ d) : max a b ≤ max c d := by
-  simp only [Nat.max_le]; omega
-
-/-- The maximum of a per-iteration quantity over the iterations that a loop actually runs, in the
-same way as `loopDenote`. -/
-def loopMax {σ : Type} (condU bodyU : UInt64 → σ → World → Nat)
-    (cond : UInt64 → σ → World → Bool × World) (body : UInt64 → σ → World → σ × World) :
-    Nat → Nat → σ → World → Nat
-  | 0, _, _, _ => 0
-  | n + 1, i, acc, w =>
-    let c := cond (UInt64.ofNat i) acc w
-    match c.1 with
-    | false => condU (UInt64.ofNat i) acc w
-    | true =>
-      let b := body (UInt64.ofNat i) acc c.2
-      max (condU (UInt64.ofNat i) acc w) (max (bodyU (UInt64.ofNat i) acc c.2)
-        (loopMax condU bodyU cond body n (i + 1) b.1 b.2))
-
-theorem loopMax_le {σ : Type} (condU bodyU : UInt64 → σ → World → Nat)
-    (cond : UInt64 → σ → World → Bool × World) (body : UInt64 → σ → World → σ × World)
-    (kc kb : Nat) (hc : ∀ i a w, condU i a w ≤ kc) (hb : ∀ i a w, bodyU i a w ≤ kb) :
-    ∀ n i acc w, loopMax condU bodyU cond body n i acc w ≤ max kc kb := by
-  intro n
-  induction n <;> intro i acc w
-  case zero => exact Nat.zero_le _
-  case succ n ih =>
-    have := hc (UInt64.ofNat i) acc w
-    have := hb (UInt64.ofNat i) acc (cond (UInt64.ofNat i) acc w).2
-    have := ih (i + 1) (body (UInt64.ofNat i) acc (cond (UInt64.ofNat i) acc w).2).1
-      (body (UInt64.ofNat i) acc (cond (UInt64.ofNat i) acc w).2).2
-    grind [loopMax]
-
-/-- The stack bytes used by the calls made on the path actually taken. -/
-def Exp.stackUse (ω : Oracle) (φ : FrameModel) :
-    {Γ : List Ty} → {t : Ty} → Exp Γ t → Env Γ → World → Nat
-  | _, _, .atom _, _, _ => 0
-  | _, _, .let_ e₁ e₂, env, w =>
-    max (e₁.stackUse ω φ env w)
-      (e₂.stackUse ω φ (.cons (e₁.denote ω env w).1 env) (e₁.denote ω env w).2)
-  | _, _, .ite c e₁ e₂, env, w =>
-    match (c.denote env : Bool) with
-    | true => e₁.stackUse ω φ env w
-    | false => e₂.stackUse ω φ env w
-  | _, _, .prim _ _, _, _ => 0
-  | _, _, .call _ body args, env, w =>
-    φ.frame (frameWords (calleeWords body)) + body.stackUse ω φ (args.denote env) w
-  | _, _, .ok _, _, _ => 0
-  | _, _, .err _, _, _ => 0
-  | _, _, @Exp.match_ _ ε α _ s eE eO, env, w =>
-    match (s.denote env : Except ε.carrier α.carrier) with
-    | .error e => eE.stackUse ω φ (.cons e env) w
-    | .ok a => eO.stackUse ω φ (.cons a env) w
-  | _, _, .ext _ _, _, _ => 0
-  | _, _, .extMut sig args k, env, w =>
-    k.stackUse ω φ (.cons (w.ask ω (sig.call args env) sig.noreturn).1.result
-      (args.fill env env (fitOut (sig.call args env).outCaps
-        (w.ask ω (sig.call args env) sig.noreturn).1.bytesOut)))
-      (w.ask ω (sig.call args env) sig.noreturn).2
-  | _, _, .mk _ _, _, _ => 0
-  | _, _, .read _, _, _ => 0
-  | _, _, .assign p a k, env, w => k.stackUse ω φ (p.set env (a.denote env)) w
-  | _, _, .case s sp eP eQ, env, w =>
-    match sp.split (s.denote env) with
-    | .inl x => eP.stackUse ω φ (.cons x env) w
-    | .inr y => eQ.stackUse ω φ (.cons y env) w
-  | _, _, .put p i a k, env, w =>
-    k.stackUse ω φ
-      (p.set env (Slots.setCell (p.get env) (i.denote env).toNat (some (a.denote env)))) w
-  | _, _, .take (dflt := _) p i k, env, w =>
-    k.stackUse ω φ (.cons (((p.get env : Slots _ _).cell (i.denote env).toNat).getD default)
-      (p.set env (Slots.setCell (p.get env) (i.denote env).toNat none))) w
-  | _, _, .borrowShr p body k, env, w =>
-    max (body.stackUse ω φ (.cons (p.get env) env) w)
-      (k.stackUse ω φ (.cons (body.denote ω (.cons (p.get env) env) w).1 env)
-        (body.denote ω (.cons (p.get env) env) w).2)
-  | _, _, .borrowMut p body k, env, w =>
-    max (body.stackUse ω φ (.cons (p.get env) env) w)
-      (k.stackUse ω φ (.cons (body.denote ω (.cons (p.get env) env) w).1.1
-          (p.set env (body.denote ω (.cons (p.get env) env) w).1.2))
-        (body.denote ω (.cons (p.get env) env) w).2)
-  | _, _, .callRef _ _ body args k, env, w =>
-    max (φ.frame (frameWords (calleeWords body)) + body.stackUse ω φ (args.denote env) w)
-      (k.stackUse ω φ (.cons (body.denote ω (args.denote env) w).1.1
-          (args.writeBack env (body.denote ω (args.denote env) w).1.2))
-        (body.denote ω (args.denote env) w).2)
-  | _, _, .guard _, _, _ => 0
-  | _, _, .loop n cs init c body k, env, w =>
-    max (loopMax (fun i st w => c.stackUse ω φ (.cons i (.cons st.1 (cs.set env st.2))) w)
-      (fun i st w => body.stackUse ω φ (.cons i (.cons st.1 (cs.set env st.2))) w)
-      (fun i st w => c.denote ω (.cons i (.cons st.1 (cs.set env st.2))) w)
-      (fun i st w => body.denote ω (.cons i (.cons st.1 (cs.set env st.2))) w) n 0
-      (init.denote env, cs.get env) w)
-      (k.stackUse ω φ (.cons (loopDenote (fun i st w => c.denote ω (.cons i (.cons st.1 (cs.set env st.2))) w)
-          (fun i st w => body.denote ω (.cons i (.cons st.1 (cs.set env st.2))) w) n 0
-          (init.denote env, cs.get env) w).1.1
-        (cs.set env (loopDenote (fun i st w => c.denote ω (.cons i (.cons st.1 (cs.set env st.2))) w)
-          (fun i st w => body.denote ω (.cons i (.cons st.1 (cs.set env st.2))) w) n 0
-          (init.denote env, cs.get env) w).1.2)) (loopDenote (fun i st w => c.denote ω (.cons i (.cons st.1 (cs.set env st.2))) w)
-          (fun i st w => body.denote ω (.cons i (.cons st.1 (cs.set env st.2))) w) n 0
-          (init.denote env, cs.get env) w).2)
-
-/-- The stack bound is sound, since on every run the calls made use at most `e.stackBytes φ`
-bytes beyond `e`'s frame. -/
-theorem Exp.stackUse_le (ω : Oracle) (φ : FrameModel) {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
-    ∀ (env : Env Γ) (w : World), e.stackUse ω φ env w ≤ e.stackBytes φ := by
-  induction e <;> intro env w
-  case loop ihc ihb ihk =>
-    simp only [Exp.stackUse, Exp.stackBytes]
-    exact max_le_max' (loopMax_le _ _ _ _ _ _ (fun _ _ _ => ihc _ _) (fun _ _ _ => ihb _ _) _ _ _ _)
-      (ihk _ _)
-  all_goals grind [Exp.stackUse, Exp.stackBytes]
-
 /-! ## Footprint -/
 
 /-- The bytes that a binder of type `t` and mode `m` occupies. An owned binder holds the value,
@@ -293,84 +179,5 @@ def Exp.footprint : {Γ : List Ty} → {t : Ty} → Exp Γ t → Nat
   | _, _, .guard _ => 0
   | _, _, .loop (s := s) _ _ _ c body k =>
     max (Ty.u64.size + s.size + max c.footprint body.footprint) (s.size + k.footprint)
-
-/-- The footprint on the path actually taken. -/
-def Exp.footUse (ω : Oracle) : {Γ : List Ty} → {t : Ty} → Exp Γ t → Env Γ → World → Nat
-  | _, _, .atom _, _, _ => 0
-  | _, _, .let_ (s := s) e₁ e₂, env, w =>
-    max (e₁.footUse ω env w)
-      (s.size + e₂.footUse ω (.cons (e₁.denote ω env w).1 env) (e₁.denote ω env w).2)
-  | _, _, .ite c e₁ e₂, env, w =>
-    match (c.denote env : Bool) with
-    | true => e₁.footUse ω env w
-    | false => e₂.footUse ω env w
-  | _, _, .prim _ _, _, _ => 0
-  | _, _, .call (ps := ps) _ body args, env, w => ctxBytes ps + body.footUse ω (args.denote env) w
-  | _, _, .ok _, _, _ => 0
-  | _, _, .err _, _, _ => 0
-  | _, _, @Exp.match_ _ ε α _ s eE eO, env, w =>
-    match (s.denote env : Except ε.carrier α.carrier) with
-    | .error e => ε.size + eE.footUse ω (.cons e env) w
-    | .ok a => α.size + eO.footUse ω (.cons a env) w
-  | _, _, .ext _ _, _, _ => 0
-  | _, _, .extMut sig args k, env, w =>
-    Ty.u64.size + k.footUse ω (.cons (w.ask ω (sig.call args env) sig.noreturn).1.result
-      (args.fill env env (fitOut (sig.call args env).outCaps
-        (w.ask ω (sig.call args env) sig.noreturn).1.bytesOut)))
-      (w.ask ω (sig.call args env) sig.noreturn).2
-  | _, _, .mk _ _, _, _ => 0
-  | _, _, .read _, _, _ => 0
-  | _, _, .assign p a k, env, w => k.footUse ω (p.set env (a.denote env)) w
-  | _, _, .case (p := pt) (q := qt) s sp eP eQ, env, w =>
-    match sp.split (s.denote env) with
-    | .inl x => pt.size + eP.footUse ω (.cons x env) w
-    | .inr y => qt.size + eQ.footUse ω (.cons y env) w
-  | _, _, .put p i a k, env, w =>
-    k.footUse ω
-      (p.set env (Slots.setCell (p.get env) (i.denote env).toNat (some (a.denote env)))) w
-  | _, _, .take (t := t) (dflt := _) p i k, env, w =>
-    t.size + k.footUse ω (.cons (((p.get env : Slots _ _).cell (i.denote env).toNat).getD default)
-      (p.set env (Slots.setCell (p.get env) (i.denote env).toNat none))) w
-  | _, _, .borrowShr (t := t) (u := u) p body k, env, w =>
-    max (Mode.bytes .shr t + body.footUse ω (.cons (p.get env) env) w)
-      (u.size + k.footUse ω (.cons (body.denote ω (.cons (p.get env) env) w).1 env)
-        (body.denote ω (.cons (p.get env) env) w).2)
-  | _, _, .borrowMut (t := t) (u := u) p body k, env, w =>
-    max (Mode.bytes .mut t + body.footUse ω (.cons (p.get env) env) w)
-      (u.size + k.footUse ω (.cons (body.denote ω (.cons (p.get env) env) w).1.1
-          (p.set env (body.denote ω (.cons (p.get env) env) w).1.2))
-        (body.denote ω (.cons (p.get env) env) w).2)
-  | _, _, .callRef (r := r) _ _ body args k, env, w =>
-    max (args.bytes + body.footUse ω (args.denote env) w)
-      (r.size + k.footUse ω (.cons (body.denote ω (args.denote env) w).1.1
-          (args.writeBack env (body.denote ω (args.denote env) w).1.2))
-        (body.denote ω (args.denote env) w).2)
-  | _, _, .guard _, _, _ => 0
-  | _, _, .loop (s := s) n cs init c body k, env, w =>
-    max (Ty.u64.size + s.size + loopMax (fun i st w => c.footUse ω (.cons i (.cons st.1 (cs.set env st.2))) w)
-      (fun i st w => body.footUse ω (.cons i (.cons st.1 (cs.set env st.2))) w)
-      (fun i st w => c.denote ω (.cons i (.cons st.1 (cs.set env st.2))) w)
-      (fun i st w => body.denote ω (.cons i (.cons st.1 (cs.set env st.2))) w) n 0
-      (init.denote env, cs.get env) w)
-      (s.size + k.footUse ω (.cons (loopDenote (fun i st w => c.denote ω (.cons i (.cons st.1 (cs.set env st.2))) w)
-          (fun i st w => body.denote ω (.cons i (.cons st.1 (cs.set env st.2))) w) n 0
-          (init.denote env, cs.get env) w).1.1
-        (cs.set env (loopDenote (fun i st w => c.denote ω (.cons i (.cons st.1 (cs.set env st.2))) w)
-          (fun i st w => body.denote ω (.cons i (.cons st.1 (cs.set env st.2))) w) n 0
-          (init.denote env, cs.get env) w).1.2)) (loopDenote (fun i st w => c.denote ω (.cons i (.cons st.1 (cs.set env st.2))) w)
-          (fun i st w => body.denote ω (.cons i (.cons st.1 (cs.set env st.2))) w) n 0
-          (init.denote env, cs.get env) w).2)
-
-/-- The footprint is sound, since on every run the values bound at once never exceed
-`e.footprint` bytes. -/
-theorem Exp.footUse_le (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
-    ∀ (env : Env Γ) (w : World), e.footUse ω env w ≤ e.footprint := by
-  induction e <;> intro env w
-  case loop ihc ihb ihk =>
-    simp only [Exp.footUse, Exp.footprint]
-    exact max_le_max' (Nat.add_le_add_left
-      (loopMax_le _ _ _ _ _ _ (fun _ _ _ => ihc _ _) (fun _ _ _ => ihb _ _) _ _ _ _) _)
-      (Nat.add_le_add_left (ihk _ _) _)
-  all_goals grind [Exp.footUse, Exp.footprint]
 
 end Millipede

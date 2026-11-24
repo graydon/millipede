@@ -595,7 +595,7 @@ names it, and [open-claims.md](../open-claims.md) lists them.
 
 Where this lives: `Millipede/Compile/`: Flat, Lower (storage, slots, refusals), LowerSim,
 LowerSound (`Flat.lowerM_sound`), the other Lower files (one for each group of constructs),
-HandBack, BackOk (a counterexample), LowerProg (`Flat.lower_sound`).
+HandBack, LowerProg (`Flat.lower_sound`).
 
 ### 14.2 Planned
 
@@ -809,7 +809,7 @@ selected code, which the linker records in `PT_GNU_STACK`, and `compile_stack_ti
 the machine stays within it and that it is at most the source bound. Measured, the image asks for
 1.0 to 1.5 times the stack it uses.
 
-Where this lives: `Millipede/Core/Stack.lean` (`Exp.stackUse_le`),
+Where this lives: `Millipede/Core/Stack.lean` (`Exp.stackBytes`),
 `Millipede/Compile/LowerStack.lean` (`Lin.lower_linearize_stackBytes_le`),
 `Millipede/RegAlloc/Sound.lean` (`check_stackBytes`), `Millipede/Target/SelSim.lean`
 (`Sel.select_stack`).

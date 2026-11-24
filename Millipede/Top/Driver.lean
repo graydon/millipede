@@ -87,21 +87,6 @@ def Entry.externs (e : Entry) : List String :=
   | some tb => e.prog.externsT tb.T
   | none => e.prog.externs
 
-theorem Entry.externs_eq (e : Entry) : e.externs = e.prog.externs := by
-  unfold Entry.externs; split
-  · rename_i tb _; exact Program.externsT_eq tb.coh
-  · rfl
-
-theorem Entry.memBytes_eq (e : Entry) : e.memBytes = e.prog.memBytes := by
-  unfold Entry.memBytes; split
-  · rename_i tb _; exact Flat.memBytesT_eq tb.coh
-  · rfl
-
-theorem Entry.facts_eq (e : Entry) (t : Target) : e.facts t = Ledger.Facts.of e.prog t := by
-  unfold Entry.facts; split
-  · rename_i tb _; exact Ledger.Facts.ofT_eq tb.coh t
-  · rfl
-
 /-- The unit of entry `e` for the targets `ts`, made by the frontend under options `o`. Each
 section's code is `Compile.front o e.prog t`, run with the entry's table when it has one, whose candidates are lowered when first used, and
 its stack bound and reactor-step costs are those of the source under the target's models. -/

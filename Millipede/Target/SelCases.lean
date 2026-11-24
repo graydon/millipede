@@ -276,13 +276,6 @@ theorem silentHead_of {code : List Lin.Instr} {q : Nat} {ins : Lin.Instr} (hc : 
   · assumption
   · omega
 
-/-- A silent jump at `q` is silent in the sense of `jumpSilent`. -/
-theorem jumpSilent_of {code : List Lin.Instr} {q l : Nat} {ins : Lin.Instr} (hc : code[q]? = some ins)
-    (h : silentAt code q = true) (hj : IsJump ins l) :
-    jumpSilent code q l = true := by
-  have := silentHead_of hc h
-  rcases hj with rfl | ⟨o, rfl⟩ | ⟨cs, rfl⟩ <;> simpa [silentHead, jumpSilent] using this
-
 /-- When every silent instruction has an empty block, the label of a position inside the run of
 silent instructions from `p` is the label of `p`. -/
 theorem labelOff_silent {asm : Asm.Assembler A} (hl : asm.Laws) {D : Selector A}

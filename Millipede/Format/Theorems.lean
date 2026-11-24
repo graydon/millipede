@@ -27,51 +27,22 @@ namespace Millipede.Format
 
 /-! ## Integers -/
 
-@[simp] theorem leBytes_length (k n : Nat) : (leBytes k n).length = k := by
-  induction k generalizing n <;> simp [leBytes, *]
-
-theorem leVal_leBytes (k n : Nat) : leVal (leBytes k n) = n % 256 ^ k := by
-  induction k generalizing n with
-  | zero => simp [leBytes, leVal, Nat.mod_one]
-  | succ k ih =>
-    simp only [leBytes, leVal, ih]
-    rw [Nat.pow_succ', Nat.mod_mul]
-    simp
-
-theorem leVal_lt (l : List UInt8) : leVal l < 256 ^ l.length := by
-  induction l with
-  | nil => simp [leVal]
-  | cons b l ih =>
-    simp only [leVal, List.length_cons, Nat.pow_succ']
-    have := b.toNat_lt
-    omega
-
-theorem leBytes_leVal (l : List UInt8) : leBytes l.length (leVal l) = l := by
-  induction l with
-  | nil => rfl
-  | cons b l ih =>
-    simp only [List.length_cons, leBytes, leVal]
-    have := b.toNat_lt
-    rw [show (b.toNat + 256 * leVal l) / 256 = leVal l by omega,
-      show (b.toNat + 256 * leVal l) % 256 = b.toNat by omega, ih]
-    simp
-
 @[simp] theorem encUint_length (k : Nat) (e : Endian) (n : Nat) : (encUint k e n).length = k := by
   cases e <;> simp [encUint]
 
 theorem decUint_encUint (k : Nat) (e : Endian) (n : Nat) (h : n < 256 ^ k) :
     decUint e (encUint k e n) = n := by
-  cases e <;> simp [decUint, encUint, leVal_leBytes, Nat.mod_eq_of_lt h]
+  cases e <;> simp [decUint, encUint, natOfBytes_natBytes, Nat.mod_eq_of_lt h]
 
 theorem decUint_lt (e : Endian) (l : List UInt8) : decUint e l < 256 ^ l.length := by
   cases e <;> simp only [decUint]
-  · simpa using leVal_lt l.reverse
-  · exact leVal_lt l
+  · simpa using natOfBytes_lt l.reverse
+  · exact natOfBytes_lt l
 
 theorem encUint_decUint (e : Endian) (l : List UInt8) : encUint l.length e (decUint e l) = l := by
   cases e <;> simp only [decUint, encUint]
-  · rw [← List.length_reverse, leBytes_leVal, List.reverse_reverse]
-  · exact leBytes_leVal l
+  · rw [← List.length_reverse, natBytes_natOfBytes, List.reverse_reverse]
+  · exact natBytes_natOfBytes l
 
 theorem readUint_encUint (k : Nat) (e : Endian) (n : Nat) (rest : List UInt8) (h : n < 256 ^ k) :
     readUint k e (encUint k e n ++ rest) = some (n, rest) := by

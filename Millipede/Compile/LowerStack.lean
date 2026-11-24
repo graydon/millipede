@@ -828,10 +828,6 @@ theorem ext_within {Γ : List Ty} {ps : List ExtParam} (args : EArgs Γ ps) {ρ 
   have := h2 a ha
   cases a <;> simp_all [extArgBelow] <;> exact opsBelowB_mono this hm
 
-theorem _root_.Millipede.Place.refLoc_nw {Γ : List Ty} {t : Ty} (p : Place Γ t) (o : Nat) :
-    (p.refLoc o).nw = 0 := by
-  unfold Place.refLoc; split <;> rfl
-
 @[simp] theorem slotsIn_locs {Γ : List Ty} {ps os : List Ty} (as : RArgs Γ ps os) (cs : List Bool)
     (o : Nat) : slotsIn (as.locs cs o) = 0 := by
   induction as generalizing o cs <;> simp_all [RArgs.locs, slotsIn, refLocC] <;> split <;> rfl

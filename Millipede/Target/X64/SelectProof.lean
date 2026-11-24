@@ -78,14 +78,6 @@ theorem store_wa {m : Memory} {lo N k : Nat} (hR : Region m lo N) (hk : k < N) (
       word m' lo k = v ∧ ∀ j, j < N → j ≠ k → word m' lo j = word m lo j := by
   rw [store64_wa hR hk]; exact writeWord_wa hR hk v
 
-/-- A store at stack index `k` leaves every other region word's load unchanged. -/
-theorem load_after_store {m m' : Memory} {lo N k j : Nat} (hR : Region m lo N) (hk : k < N)
-    {v : UInt64} (hs : store64 m (wa lo k) v = some m') (hj : j < N) (hjk : j ≠ k) :
-    load64 m' (wa lo j) = load64 m (wa lo j) := by
-  obtain ⟨m'', hs', hR', _, _, hrest⟩ := store_wa hR hk v
-  rw [hs] at hs'; cases hs'
-  rw [load_wa hR' hj, load_wa hR hj, hrest j hj hjk]
-
 /-- A store to a stack word leaves every byte below the stack region unchanged. -/
 theorem store_wa_low {m m' : Memory} {lo N k : Nat} {v : UInt64} (hR : Region m lo N) (hk : k < N)
     (hs : store64 m (wa lo k) v = some m') : LowSame lo m m' :=
@@ -182,10 +174,6 @@ theorem low_byte (v : UInt64) (c : Bool) :
 @[simp] theorem low_byte_zero (v : UInt64) : (v &&& ~~~255) &&& 255 = 0 := by
   have := low_byte v false; simpa using this
 
-theorem sub_eq_zero' {a b : UInt64} : a - b = 0 ↔ a = b :=
-  ⟨fun h => by rw [← UInt64.sub_add_cancel a b, h, UInt64.zero_add],
-   fun h => by rw [h, UInt64.sub_self]⟩
-
 theorem cond_cmp (a b : UInt64) :
     Cond.eval (Alu.eval .cmp a b).2 .e = decide (a = b) ∧
     Cond.eval (Alu.eval .cmp a b).2 .ne = !decide (a = b) ∧
@@ -193,7 +181,7 @@ theorem cond_cmp (a b : UInt64) :
     Cond.eval (Alu.eval .cmp a b).2 .be = decide (a ≤ b) := by
   by_cases h : a = b
   · subst h; simp [Alu.eval, flagsOf, Cond.eval]
-  · have hz : (a - b == 0) = false := by simp [sub_eq_zero', h]
+  · have hz : (a - b == 0) = false := by simp [Lean.Grind.AddCommGroup.sub_eq_zero_iff, h]
     have hn : a.toNat ≠ b.toNat := fun e => h (UInt64.toNat_inj.mp e)
     simp only [Alu.eval, flagsOf, Cond.eval, hz, h]
     simp only [UInt64.lt_iff_toNat_lt, UInt64.le_iff_toNat_le]
@@ -479,9 +467,6 @@ def binKill : BinOp → List Reg
 
 theorem binKill_ne_rsp {op : BinOp} {r : Reg} (h : r ∈ binKill op) : r ≠ .rsp := by
   cases op <;> simp [binKill] at h <;> (try rcases h with rfl | rfl | rfl) <;> (try subst h) <;> decide
-
-theorem scratch_ne_rsp {r : Reg} (h : r.scratch = true) : r ≠ .rsp := by
-  revert h; cases r <;> decide
 
 /-- A register `binR` writes, its destination or a scratch or killed register, is neither `rsp`
 nor `r15` when its destination is neither. -/
@@ -1176,10 +1161,6 @@ theorem sc {k c : Nat} {mb : Bool} {ω : Oracle} {i : Instr} (h : Sel.Straight (
     Sel.StraightC (conv k c mb) linux ω i :=
   ⟨h, fun _ _ _ he hB hm D hD => (exec_gpr hs he _ (hw hm)).trans (hB hm D hD)⟩
 
-theorem scs {k c : Nat} {mb : Bool} {ω : Oracle} {is : List Instr}
-    (h : ∀ i ∈ is, Sel.Straight (A := arch) linux ω i ∧ i ≠ .syscall ∧ (mb = true → baseR ∉ i.writes)) :
-    ∀ i ∈ is, Sel.StraightC (conv k c mb) linux ω i := fun i hi => sc (h i hi).1 (h i hi).2.1 (h i hi).2.2
-
 theorem straight_of {ω : Oracle} {i : Instr} (h : i.branches = false ∧ i.keepsSp = true) :
     Sel.Straight (A := arch) linux ω i :=
   fun _ _ hx => ⟨exec_rip h.1 hx, exec_keepsSp h.2 hx⟩
@@ -1570,28 +1551,9 @@ theorem stTo_ok {k c x : Nat} {r : Reg} : ∀ i ∈ stTo k c x r, i ≠ .syscall
     · simp only [List.mem_singleton, forall_eq]; exact ⟨nofun, rfl, by simp [Instr.writes]⟩
   · simp only [List.mem_singleton, forall_eq]; exact ⟨nofun, rfl, by simp [Instr.writes]⟩
 
-theorem straight_ldTo {ω : Oracle} {k c : Nat} {r : Reg} (hr : r ≠ .rsp) (o : Operand) :
-    ∀ i ∈ ldTo k c r o, Sel.Straight (A := arch) linux ω i := fun i hi =>
-  straight_writes (ldTo_ok o i hi).2.1 (by rw [(ldTo_ok o i hi).2.2.2]; simpa using hr)
-
 theorem straight_src {ω : Oracle} {k c : Nat} {r : Reg} (hr : r ≠ .rsp) (o : Operand) :
     ∀ i ∈ (src k c r o).1, Sel.Straight (A := arch) linux ω i := fun i hi =>
   straight_writes (src_ok k c r o i hi).2.1 (by rw [(src_ok k c r o i hi).2.2.2]; simpa using hr)
-
-theorem straight_stTo {ω : Oracle} {k c x : Nat} {r : Reg} :
-    ∀ i ∈ stTo k c x r, Sel.Straight (A := arch) linux ω i := fun i hi =>
-  straight_writes (stTo_ok i hi).2.1 fun r' h => by
-    have := (stTo_ok i hi).2.2 h; simp at this; rw [this]; exact loc_ne_rsp k x
-
-theorem straight_ldWR {ω : Oracle} (w : Flat.Width) {d : Reg} (hd : d ≠ .rsp) (m : Mem) :
-    ∀ i ∈ [ldWR w d m], Sel.Straight (A := arch) linux ω i := by
-  simp only [List.mem_singleton, forall_eq]
-  exact straight_writes (ldWR_branches w d m) (by simpa using hd)
-
-theorem straight_stWR {ω : Oracle} (w : Flat.Width) (r : Reg) (m : Mem) :
-    ∀ i ∈ [stWR w r m], Sel.Straight (A := arch) linux ω i := by
-  simp only [List.mem_singleton, forall_eq]
-  exact straight_writes (stWR_branches w r m) (by simp)
 
 /-- With five preserved locations or fewer, no location is in `r15`. -/
 theorem loc_ne_base {k : Nat} (hk : k < maxK) (x : Nat) : loc k x ≠ baseR := by

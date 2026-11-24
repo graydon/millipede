@@ -490,19 +490,6 @@ theorem linearize_callsDown (fp : Flat.Prog) (M : Nat) : (linearize fp M).CallsD
 
 /-! ## Frame sizes -/
 
-/-- The callee needs of code whose calls go below `g` are read from the first `g` needs. -/
-theorem callMax_take (acc : List Nat) (g : Nat) :
-    ∀ (code : List Instr), (∀ g' a d, Instr.call g' a d ∈ code → g' < g) →
-      callMax (acc.take g) code = callMax acc code
-  | [], _ => rfl
-  | i :: is, h => by
-    have ih := callMax_take acc g is (fun g' a d hm => h g' a d (List.mem_cons_of_mem _ hm))
-    cases i with
-    | call g' a d =>
-      have := h g' a d List.mem_cons_self
-      simp [callMax, ih, List.getD_eq_getElem?_getD, this]
-    | _ => simpa [callMax] using ih
-
 /-- The callee need of the code of a hoisted statement is the Flat call measure of the
 statement. -/
 theorem hoist_callMax (φ : FrameModel) (P : Prog) : ∀ (s : Stmt) (pc : Nat) (fs : List Flat.Tab.Fn),

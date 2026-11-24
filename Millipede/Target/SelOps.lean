@@ -175,16 +175,6 @@ def memA (o : Operand) (off : UInt64) : List A.SInstr :=
 def memLen (o : Operand) (off : UInt64) : Nat :=
   (O.memPre o off).length + O.symLen + (O.bin .add O.r0 O.r0 O.r1).length
 
-/-- Without immediate forms, `binOps` is `binReg`. -/
-theorem binOps_of_none (h : ∀ op d n w, O.binI op d n w = none) (op : BinOp) (d n : O.Reg)
-    (o : Operand) : O.binOps op d n o = O.binReg op d n o := by
-  cases o <;> simp [binOps, h]
-
-/-- Without immediate forms, `storeIs` is `storeReg`. -/
-theorem storeIs_of_none (h : ∀ w v o off, O.stI w v o off = none) (w : Flat.Width) (o : Operand)
-    (off : UInt64) (b : Operand) : O.storeIs w o off b = O.storeReg w o off b := by
-  cases b <;> simp [storeIs, h]
-
 /-- The registers of the locations `x < k` hold the same values in `t'` as in `t`. -/
 def Keeps (t t' : A.isa.Regs) : Prop := ∀ x, x < k → O.get t' (O.preg x) = O.get t (O.preg x)
 

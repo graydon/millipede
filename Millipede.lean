@@ -102,7 +102,6 @@ public import Millipede.Lib.Bump
 public import Millipede.Compile.LowerOf
 public import Millipede.Compile.LowerLawful
 public import Millipede.Core.Lawful
-public import Millipede.Compile.BackOk
 public import Millipede.Compile.HandBack
 public import Millipede.Compile.LowerView
 public import Millipede.Compile.LowerStack
@@ -150,7 +149,6 @@ public import Millipede.RegAlloc.Sound
 public import Millipede.RegAlloc.Alloc
 public import Millipede.RegAlloc.A64Reg
 public import Millipede.RegAlloc.A64RegProof
-public import Millipede.RegAlloc.Compile
 public import Millipede.RegAlloc.A64RegSound
 public import Millipede.RegAlloc.A64RegCall
 public import Millipede.RegAlloc.Live
@@ -188,8 +186,6 @@ public import Millipede.Meta.FormatGen
 public import Millipede.Format.Leaves
 public import Millipede.Compile.LowerFill
 public import Millipede.Meta.Reach
-public import Millipede.Top.Split
-public import Millipede.Object.SplitSame
 public import Millipede.Compile.Unit
 public import Millipede.Compile.UnitFile
 public import Millipede.Top.Refine

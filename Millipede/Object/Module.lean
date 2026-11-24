@@ -443,17 +443,6 @@ def _root_.Millipede.Obj.rename (f : String → String) (o : Obj) : Obj :=
 def renameOk (f g : String → String) (o : Obj) : Bool :=
   o.symbols.all (fun s => g (f s.name) == s.name) && o.relocs.all (fun r => g (f r.sym) == r.sym)
 
-theorem rename_rename {f g : String → String} {o : Obj} (h : renameOk f g o = true) :
-    (o.rename f).rename g = o := by
-  obtain ⟨sec, syms, rels⟩ := o
-  simp only [renameOk, Bool.and_eq_true, List.all_eq_true, beq_iff_eq] at h
-  simp only [Obj.rename, List.map_map, Obj.mk.injEq, true_and]
-  constructor
-  · conv => rhs; rw [← List.map_id syms]
-    exact List.map_congr_left fun s hs => by simp [h.1 s hs]
-  · conv => rhs; rw [← List.map_id rels]
-    exact List.map_congr_left fun r hr => by simp [h.2 r hr]
-
 /-- The renaming by the map `m`, which keeps a name it does not map. -/
 def byMap (m : Std.HashMap String String) (n : String) : String := m.getD n n
 

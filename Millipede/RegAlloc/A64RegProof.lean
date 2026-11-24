@@ -952,9 +952,6 @@ theorem trap_regs {ω : Oracle} {t t' : State} (h : linux.trap ω t = some t') :
     exact ⟨_, rfl⟩
   · cases h
 
-theorem preg_low {x : Nat} (hx : x < 10) {r : Nat} (hr : r < 19) : preg x ≠ BitVec.ofNat 5 r :=
-  preg_ne hx (Or.inl (by simp [BitVec.toNat_ofNat]; omega))
-
 theorem emit_eq (k c : Nat) : (selOps k c mb).emit = emit k c := by
   funext p; rcases p with ⟨d | d, r | r⟩ <;> rfl
 

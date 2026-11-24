@@ -847,50 +847,27 @@ def kDefault : Nat := 6
 `r8 r9 r10 rdi rsi rdx`. -/
 def cDefault : Nat := 6
 
-/-- The numbers of preserved and caller-saved register locations used for `P`: `(k, c)`, or
-`(k, 0)` when the selector refuses that, or `(0, 0)` when it refuses both. With caller-saved
-locations the selector refuses a program in which one is live across an instruction that destroys
-it, which happens when allocation fell back to the unallocated program; `compile` then allocates
-again without caller-saved locations (`Compile.prep`), and `(k, 0)` refuses only a one-byte `read`
-into a register location, which happens likewise. -/
-def kcUsed (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) : Nat × Nat :=
-  match select k c P mb with
-  | .ok _ => (k, c)
-  | .error _ => match select k 0 P mb with
-    | .ok _ => (k, 0)
-    | .error _ => (0, 0)
+/-- The numbers of preserved and caller-saved register locations used for `P`, with the fallbacks
+of `Sel.kcUsed`. -/
+abbrev kcUsed (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) : Nat × Nat :=
+  Sel.kcUsed (fun k c P mb => select k c P mb) k c P mb
 
 /-- The x64 selection that `compile` runs, which is `select` at `kcUsed k c P`. -/
-def selectFb (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) : Except String (Asm.Prog arch) :=
-  select (kcUsed k c P mb).1 (kcUsed k c P mb).2 P mb
+abbrev selectFb (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) : Except String (Asm.Prog arch) :=
+  Sel.selectFb (fun k c P mb => select k c P mb) k c P mb
 
 /-- `selectFb` together with `kcUsed`, with each selection run once. -/
-def selKc (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) : Except String (Asm.Prog arch) × (Nat × Nat) :=
-  match select k c P mb with
-  | .ok A => (.ok A, (k, c))
-  | .error _ => match select k 0 P mb with
-    | .ok A => (.ok A, (k, 0))
-    | .error _ => (select 0 0 P mb, (0, 0))
+abbrev selKc (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) :
+    Except String (Asm.Prog arch) × (Nat × Nat) :=
+  Sel.selKc (fun k c P mb => select k c P mb) k c P mb
 
 theorem selKc_eq (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags) :
-    selKc k c P mb = (selectFb k c P mb, kcUsed k c P mb) := by
-  unfold selKc selectFb kcUsed
-  split
-  · rename_i A h; simp [h]
-  · split
-    · rename_i A h; simp [h]
-    · rfl
+    selKc k c P mb = (selectFb k c P mb, kcUsed k c P mb) := Sel.selKc_eq (fun k c P mb => select k c P mb) k c P mb
 
 theorem kcUsed_le (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags) :
-    (kcUsed k c P mb).1 ≤ k ∧ (kcUsed k c P mb).2 ≤ c := by
-  unfold kcUsed; split
-  · exact ⟨Nat.le_refl _, Nat.le_refl _⟩
-  · split <;> exact ⟨by omega, by omega⟩
+    (kcUsed k c P mb).1 ≤ k ∧ (kcUsed k c P mb).2 ≤ c := Sel.kcUsed_le (fun k c P mb => select k c P mb) k c P mb
 
 theorem kcUsed_of_ok {k c : Nat} {P : Lin.Prog} {mb : Sel.Flags} (h : (select k c P mb).isOk = true) :
-    kcUsed k c P mb = (k, c) := by
-  unfold kcUsed; split
-  · rfl
-  · rename_i e he; rw [he] at h; cases h
+    kcUsed k c P mb = (k, c) := Sel.kcUsed_of_ok (fun k c P mb => select k c P mb) h
 
 end Millipede.X64

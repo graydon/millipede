@@ -30,9 +30,6 @@ theorem add_one_ofNat (a : UInt64) (i : Nat) :
     a + 1 + UInt64.ofNat i = a + UInt64.ofNat (i + 1) := by
   rw [UInt64.ofNat_add, UInt64.add_assoc, UInt64.add_comm 1]; rfl
 
-theorem toNat_ofNat_lt {n : Nat} (h : n < 2 ^ 64) : (UInt64.ofNat n).toNat = n := by
-  simp [UInt64.toNat_ofNat']; omega
-
 /-! ## Bytes -/
 
 /-- The bytes at `a, a+1, …, a+n-1`, in the shape `Memory.read` produces. -/

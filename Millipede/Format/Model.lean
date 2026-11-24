@@ -1,5 +1,7 @@
 module
 
+public import Millipede.Core.LE
+
 @[expose] public section
 
 /-!
@@ -81,27 +83,17 @@ deriving DecidableEq, Repr
 
 /-! ## Integers -/
 
-/-- The `k` low bytes of `n`, least significant first. -/
-def leBytes : Nat → Nat → List UInt8
-  | 0, _ => []
-  | k + 1, n => UInt8.ofNat (n % 256) :: leBytes k (n / 256)
-
-/-- The number whose bytes, least significant first, are `l`. -/
-def leVal : List UInt8 → Nat
-  | [] => 0
-  | b :: l => b.toNat + 256 * leVal l
-
 /-- The `k` low bytes of `n` in byte order `e`. -/
 def encUint (k : Nat) (e : Endian) (n : Nat) : List UInt8 :=
   match e with
-  | .little => leBytes k n
-  | .big => (leBytes k n).reverse
+  | .little => natBytes k n
+  | .big => (natBytes k n).reverse
 
 /-- The number whose bytes in byte order `e` are `l`. -/
 def decUint (e : Endian) (l : List UInt8) : Nat :=
   match e with
-  | .little => leVal l
-  | .big => leVal l.reverse
+  | .little => natOfBytes l
+  | .big => natOfBytes l.reverse
 
 /-- Read an integer of `k` bytes from the front of `bs`. -/
 def readUint (k : Nat) (e : Endian) (bs : List UInt8) : Option (Nat × List UInt8) :=

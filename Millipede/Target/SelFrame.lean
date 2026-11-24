@@ -95,11 +95,6 @@ theorem runIs_regOk {A : Asm.Arch} {C : Conv A} {abi : Abi A.isa} {ω : Oracle} 
         exact runIs_regOk (fun j hj => hs j (List.mem_cons_of_mem _ hj)) h
           ((hs i List.mem_cons_self).2 σ s s₁ hx hB)
 
-/-- Under a convention whose register invariant always holds, a straight instruction keeps it. -/
-theorem StraightC.of_true {A : Asm.Arch} {C : Conv A} {abi : Abi A.isa} {ω : Oracle}
-    (hC : ∀ σ r, C.regOk σ r) {i : A.isa.Instr} (h : Straight abi ω i) : StraightC C abi ω i :=
-  ⟨h, fun σ _ s' _ _ => hC σ s'.regs⟩
-
 /-- A register view: the value of each register location. -/
 abbrev RegView := Nat → UInt64
 

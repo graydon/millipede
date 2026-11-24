@@ -24,8 +24,7 @@ public import Tests.Select
 public import Tests.Differential.A64Mutants
 public import Tests.Differential.X64RegMutants
 public import Tests.Differential.LoaderA64
-public import Millipede.RegAlloc.Compile
-public import Tests.SplitSeed
+public import Tests.RaStats
 meta import Tests.Differential.Funcs
 meta import Tests.Rand
 meta import Tests.Differential.MemFuncs
@@ -50,8 +49,7 @@ meta import Tests.Select
 meta import Tests.Differential.A64Mutants
 meta import Tests.Differential.X64RegMutants
 meta import Tests.Differential.LoaderA64
-meta import Millipede.RegAlloc.Compile
-meta import Tests.SplitSeed
+meta import Tests.RaStats
 
 @[expose] public section
 
@@ -73,7 +71,7 @@ stops the run.
 The main commands are these:
 * `differential list` prints the names of all the functions.
 * `differential gen <dir> <name> [limit]` compiles the test program of one function for the
-  target that `MP_TARGET` selects, split over objects when `MP_SPLIT` is set. It writes `<dir>/<name>.0.elf`, the input file
+  target that `MP_TARGET` selects. It writes `<dir>/<name>.0.elf`, the input file
   `<dir>/<name>.0.in` and `<dir>/<name>.cases` with the line `0 <cases> stdin`.
 * `differential show <name> <index>` prints the inputs and the expected value of one case.
 * `differential refuse` checks that every program outside the fragment the pipeline accepts is
@@ -292,11 +290,7 @@ def main (args : List String) : IO UInt32 := do
       match Target.ofOption (← IO.getEnv "MP_TARGET") with
       | .error e => throw (IO.userError e)
       | .ok t =>
-      -- `MP_SPLIT=n:seed` splits the functions over objects (Tests/SplitSeed.lean)
-      let comp := match ← Split.Split.fromEnv with
-        | some sp => fun p => Split.compileSp o sp p t
-        | none => fun p => compileWith o p t
-      let ok ← genHarness comp dir limit f f.step
+      let ok ← genHarness (fun p => compileWith o p t) dir limit f f.step
       return if ok then 0 else 1
   | ["fires"] =>
     -- for each function, the Core passes that each lower the Core cost of its first test program

@@ -87,9 +87,6 @@ public import Tests.FormatGenFail
 public import Tests.FormatGenProg
 public import Tests.EnsuresEvents
 public import Tests.EventInv
-public import Tests.SplitSeed
-public import Tests.Split
-public import Tests.SplitEmit
 public import Tests.UnitFile
 public import Tests.MachineEcho
 public import Tests.Differential.ShareFuncs
@@ -127,3 +124,5 @@ public import Tests.Utf8
 public import Tests.Sugar
 public import Tests.Prune
 public import Tests.SliceView
+public import Tests.BackOk
+public import Tests.RaStats

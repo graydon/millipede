@@ -90,9 +90,8 @@ references with allocation off, and the weight is the latter.
 
 The first kind is computed and proved automatically for every term. The cost, the stack bound
 and the footprint are computed from syntax. An instrumented semantics follows the path a run
-actually takes and counts what it uses, and one theorem for each quantity shows that the amount
-used is at most the bound on every run. These theorems are `Exp.exec_sound` for steps,
-`Exp.stackUse_le` for the stack and `Exp.footUse_le` for the footprint.
+actually takes and counts its steps, and `Exp.exec_sound` shows that the steps are at most the
+cost on every run.
 
 The second kind relates the resources of the operations of an interface, such as a bound on the
 cost of `alloc` in terms of the arena's size. These relations are not built. An interface states

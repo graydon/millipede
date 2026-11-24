@@ -17,26 +17,15 @@ namespace Millipede.Mod
 
 open Lin (Instr)
 
-theorem all2_length {α β : Type} {F : Nat → α → β → Bool} :
-    ∀ {k : Nat} {as : List α} {bs : List β}, RegAlloc.all2 F k as bs = true → bs.length = as.length
-  | _, [], [], _ => rfl
-  | k, a :: as, b :: bs, h => by
-    simp only [RegAlloc.all2, Bool.and_eq_true] at h
-    simp [all2_length h.2]
-  | _, [], _ :: _, h | _, _ :: _, [], h => by simp [RegAlloc.all2] at h
+theorem all2_length {α β : Type} {F : Nat → α → β → Bool} {k : Nat} {as : List α} {bs : List β}
+    (h : RegAlloc.all2 F k as bs = true) : bs.length = as.length :=
+  (RegAlloc.all2_spec h).1
 
-theorem all2_get {α β : Type} {F : Nat → α → β → Bool} :
-    ∀ {k : Nat} {as : List α} {bs : List β}, RegAlloc.all2 F k as bs = true →
-      ∀ j a b, as[j]? = some a → bs[j]? = some b → F (k + j) a b = true
-  | _, [], [], _, _, _, _, ha, _ => by simp at ha
-  | k, a :: as, b :: bs, h, j, x, y, ha, hb => by
-    simp only [RegAlloc.all2, Bool.and_eq_true] at h
-    cases j with
-    | zero => simp at ha hb; subst ha hb; simpa using h.1
-    | succ j =>
-      have := all2_get h.2 j x y (by simpa using ha) (by simpa using hb)
-      rwa [show k + 1 + j = k + (j + 1) by omega] at this
-  | _, [], _ :: _, h, _, _, _, _, _ | _, _ :: _, [], h, _, _, _, _, _ => by simp [RegAlloc.all2] at h
+theorem all2_get {α β : Type} {F : Nat → α → β → Bool} {k : Nat} {as : List α} {bs : List β}
+    (h : RegAlloc.all2 F k as bs = true) :
+    ∀ j a b, as[j]? = some a → bs[j]? = some b → F (k + j) a b = true := fun j a b ha hb => by
+  obtain ⟨b', hb', hF⟩ := (RegAlloc.all2_spec h).2 j a ha
+  rw [hb] at hb'; cases hb'; exact hF
 
 theorem all2_of_get {α β : Type} {F : Nat → α → β → Bool} :
     ∀ {k : Nat} {as : List α} {bs : List β}, bs.length = as.length →

@@ -27,10 +27,6 @@ def Val.ofList : List Val → Val
 @[simp] theorem Val.count_ofList (l : List Val) : (Val.ofList l).count = l.length := by
   induction l <;> simp_all [Val.ofList, Val.count]
 
-theorem Val.allItems_ofList (p : Val → Bool) (l : List Val) :
-    (Val.ofList l).allItems p = l.all p := by
-  induction l <;> simp_all [Val.ofList, Val.allItems]
-
 theorem Val.writeItems_ofList (w : Val → List UInt8) (l : List Val) :
     (Val.ofList l).writeItems w = (l.map w).flatten := by
   induction l <;> simp_all [Val.ofList, Val.writeItems]
