@@ -1,6 +1,10 @@
-import Millipede.Core.Stack
-import Millipede.Compile.Sem
-import Millipede.Object.Format
+module
+
+public import Millipede.Core.Stack
+public import Millipede.Compile.Sem
+public import Millipede.Object.Format
+
+@[expose] public section
 
 /-!
 # Targets and machine runs

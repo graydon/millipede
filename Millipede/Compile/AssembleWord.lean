@@ -1,4 +1,8 @@
-import Millipede.Compile.AssembleLaws
+module
+
+public import Millipede.Compile.AssembleLaws
+
+@[expose] public section
 
 /-!
 # The assembler of a fixed-width ISA

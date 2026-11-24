@@ -1,5 +1,9 @@
-import Millipede.Core.Cost
-import Millipede.Compile.Sem
+module
+
+public import Millipede.Core.Cost
+public import Millipede.Compile.Sem
+
+@[expose] public section
 
 /-!
 # The Flat language

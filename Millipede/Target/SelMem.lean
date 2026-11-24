@@ -1,5 +1,9 @@
-import Millipede.Compile.Flat
-import Millipede.Target.Machine
+module
+
+public import Millipede.Compile.Flat
+public import Millipede.Target.Machine
+
+@[expose] public section
 
 /-!
 # Memory facts shared by every instruction selection

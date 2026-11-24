@@ -1,6 +1,10 @@
-import Millipede.Top.Compile
-import Std.Data.HashMap
-import Millipede.Object.Renumber
+module
+
+public import Millipede.Top.Compile
+public import Std.Data.HashMap
+public import Millipede.Object.Renumber
+
+@[expose] public section
 
 /-!
 # Modules compiled one at a time

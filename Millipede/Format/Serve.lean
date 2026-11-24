@@ -1,5 +1,9 @@
-import Millipede.Top.Refine
-import Millipede.Format.Field
+module
+
+public import Millipede.Top.Refine
+public import Millipede.Format.Field
+
+@[expose] public section
 
 /-!
 # Servers over formats

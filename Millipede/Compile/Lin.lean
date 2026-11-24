@@ -1,5 +1,9 @@
-import Millipede.Compile.Flat
-import Millipede.Target.Target
+module
+
+public import Millipede.Compile.Flat
+public import Millipede.Target.Target
+
+@[expose] public section
 
 /-!
 # The Lin language

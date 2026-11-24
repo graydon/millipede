@@ -1,5 +1,9 @@
-import Millipede.Lib.Slice
-import Millipede.Format.Theorems
+module
+
+public import Millipede.Lib.Slice
+public import Millipede.Format.Theorems
+
+@[expose] public section
 
 /-!
 # Format descriptions: Millipede code for the leaves

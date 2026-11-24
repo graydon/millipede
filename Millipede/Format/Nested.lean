@@ -1,4 +1,8 @@
-import Millipede.Format.Leaves
+module
+
+public import Millipede.Format.Leaves
+
+@[expose] public section
 
 /-!
 # Format descriptions: nested messages

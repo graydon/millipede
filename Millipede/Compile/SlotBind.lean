@@ -1,4 +1,8 @@
-import Millipede.Compile.Lower
+module
+
+public import Millipede.Compile.Lower
+
+@[expose] public section
 
 /-!
 # Slot-resident binders found in one pass

@@ -1,7 +1,15 @@
-import Millipede.Top.Examples
-import Millipede.Object.Elf.Laws
-import Tests.MachO
-import Millipede.Target.A64.MacOSProof
+module
+
+public import Millipede.Top.Examples
+public import Millipede.Object.Elf.Laws
+public import Tests.MachO
+public import Millipede.Target.A64.MacOSProof
+meta import Millipede.Top.Examples
+meta import Millipede.Object.Elf.Laws
+meta import Tests.MachO
+meta import Millipede.Target.A64.MacOSProof
+
+@[expose] public section
 
 set_option mp.autoSafe false
 

@@ -1,5 +1,11 @@
-import Examples.Httpd.Spec
-import Examples.Httpd.Text
+module
+
+public import Examples.Httpd.Spec
+public import Examples.Httpd.Text
+meta import Examples.Httpd.Spec
+meta import Examples.Httpd.Text
+
+@[expose] public section
 
 /-!
 # The server's resources and constant text

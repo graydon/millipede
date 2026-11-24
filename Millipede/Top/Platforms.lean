@@ -1,7 +1,11 @@
-import Millipede.Top.SoundA64
-import Millipede.Object.Pe.Laws
-import Millipede.Object.MachO.Laws
-import Millipede.Target.A64.MacOSProof
+module
+
+public import Millipede.Top.SoundA64
+public import Millipede.Object.Pe.Laws
+public import Millipede.Object.MachO.Laws
+public import Millipede.Target.A64.MacOSProof
+
+@[expose] public section
 
 /-!
 # The Windows and macOS targets: what is proved and what is open

@@ -1,5 +1,9 @@
-import Millipede.Top.Compile
-import Millipede.Object.ElfRel.Write
+module
+
+public import Millipede.Top.Compile
+public import Millipede.Object.ElfRel.Write
+
+@[expose] public section
 
 /-!
 # Relocatable objects of a program

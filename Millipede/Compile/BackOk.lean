@@ -1,6 +1,10 @@
-import Millipede.Compile.LowerLawful
-import Millipede.Core.Wf
-import Millipede.Compile.HandBack
+module
+
+public import Millipede.Compile.LowerLawful
+public import Millipede.Core.Wf
+public import Millipede.Compile.HandBack
+
+@[expose] public section
 
 /-!
 # Why `compile` checks the hand-back condition

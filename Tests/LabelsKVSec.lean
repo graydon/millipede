@@ -1,4 +1,9 @@
-import Tests.LabelsKV
+module
+
+public import Tests.LabelsKV
+meta import Tests.LabelsKV
+
+@[expose] public section
 
 /-!
 # The key-value server with labels in its types

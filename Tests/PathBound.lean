@@ -1,5 +1,11 @@
-import Tests.Top
-import Millipede.Top.PathBound
+module
+
+public import Tests.Top
+public import Millipede.Top.PathBound
+meta import Tests.Top
+meta import Millipede.Top.PathBound
+
+@[expose] public section
 
 /-!
 # Instructions against the steps of the source

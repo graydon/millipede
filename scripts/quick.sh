@@ -15,7 +15,7 @@ quick=(Tests.Core Tests.MpDef Tests.Lower Tests.Lin Tests.Top Tests.X64 Tests.El
 s=$(date +%s)
 lake build Millipede "${quick[@]}"
 echo "quick: Millipede and ${quick[*]} built in $(( $(date +%s) - s ))s"
-skipped=$(grep '^import ' Tests.lean | sed 's/^import //' | grep -vxF -f <(printf '%s\n' "${quick[@]}") \
+skipped=$(grep '^public import ' Tests.lean | sed 's/^public import //' | grep -vxF -f <(printf '%s\n' "${quick[@]}") \
   | tr '\n' ' ')
 echo "quick: skipped (scripts/check.sh builds them): $skipped"
 echo "quick: skipped scripts/run-tests.sh (differential, cosim, mpc, ELF, encoder, layout checks)"

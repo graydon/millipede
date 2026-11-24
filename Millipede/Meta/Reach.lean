@@ -1,4 +1,8 @@
-import Millipede.Core.Effects
+module
+
+public import Millipede.Core.Effects
+
+@[expose] public section
 
 /-!
 # The states a reactor reaches, from event contracts

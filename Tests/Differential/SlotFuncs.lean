@@ -1,4 +1,9 @@
-import Tests.Differential.SubViewFuncs
+module
+
+public import Tests.Differential.SubViewFuncs
+meta import Tests.Differential.SubViewFuncs
+
+@[expose] public section
 
 /-!
 # Differential tests of values in frame slots

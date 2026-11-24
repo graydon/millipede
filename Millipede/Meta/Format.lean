@@ -1,12 +1,24 @@
-import Lean
-import Millipede.Meta.MpDef
-import Millipede.Format.Code
-import Millipede.Format.Seq
-import Millipede.Format.Leaves
-import Millipede.Format.Nested
-import Millipede.Format.Field
-import Millipede.Format.Cost
-import Millipede.Meta.Sem
+module
+
+public import Lean
+public import Millipede.Meta.MpDef
+public import Millipede.Format.Code
+public import Millipede.Format.Seq
+public import Millipede.Format.Leaves
+public import Millipede.Format.Nested
+public import Millipede.Format.Field
+public import Millipede.Format.Cost
+public import Millipede.Meta.Sem
+public meta import Millipede.Meta.MpDef
+public meta import Millipede.Format.Code
+public meta import Millipede.Format.Seq
+public meta import Millipede.Format.Leaves
+public meta import Millipede.Format.Nested
+public meta import Millipede.Format.Field
+public meta import Millipede.Format.Cost
+public meta import Millipede.Meta.Sem
+
+@[expose] public meta section
 
 namespace Millipede.Meta.Format
 

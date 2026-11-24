@@ -1,4 +1,9 @@
-import Tests.Top
+module
+
+public import Tests.Top
+meta import Tests.Top
+
+@[expose] public section
 
 /-!
 # The stack bounds against the stack a run uses

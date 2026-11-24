@@ -1,7 +1,13 @@
-import Millipede.Meta.MpDef
-import Millipede.Top.Sound
-import Std.Tactic.Do
-import Std.WP
+module
+
+public import Millipede.Meta.MpDef
+public import Millipede.Top.Sound
+public import Std.Tactic.Do
+public import Std.WP
+meta import Millipede.Meta.MpDef
+meta import Millipede.Top.Sound
+
+@[expose] public section
 
 /-!
 # Tests for loops that write through references

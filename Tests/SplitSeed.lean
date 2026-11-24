@@ -1,5 +1,11 @@
-import Millipede.Top.Split
-import Tests.Rand
+module
+
+public import Millipede.Top.Split
+public import Tests.Rand
+meta import Millipede.Top.Split
+meta import Tests.Rand
+
+@[expose] public section
 
 /-!
 # Splits from a seed, and seeded linker bugs

@@ -1,5 +1,9 @@
-import Millipede.Opt.Calls
-import Std.Data.HashMap.Lemmas
+module
+
+public import Millipede.Opt.Calls
+public import Std.Data.HashMap.Lemmas
+
+@[expose] public section
 
 /-!
 # Memos over a table of functions
@@ -172,7 +176,7 @@ def Memo.build (hC : T.Closed) (mk : Memo.Maker T R) : Memo T R :=
   T.foldl (fun M f => match h : ix[f.name]? with
     | some g =>
       Memo.ensure hC mk (T.length + 1) g
-        (FnTable.get?_self (by rw [← FnTable.index_get]; exact h)) M
+        (FnTable.get?_self (n := f.name) (by rw [← FnTable.index_get]; exact h)) M
     | none => M) Memo.empty
 
 end

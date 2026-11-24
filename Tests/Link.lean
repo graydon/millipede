@@ -1,7 +1,15 @@
-import Millipede.Object.LinkProof
-import Millipede.Object.Elf.Laws
-import Millipede.Top.Sound
-import Tests.Select
+module
+
+public import Millipede.Object.LinkProof
+public import Millipede.Object.Elf.Laws
+public import Millipede.Top.Sound
+public import Tests.Select
+meta import Millipede.Object.LinkProof
+meta import Millipede.Object.Elf.Laws
+meta import Millipede.Top.Sound
+meta import Tests.Select
+
+@[expose] public section
 
 /-!
 # Tests for the linker

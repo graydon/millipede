@@ -1,5 +1,11 @@
-import Millipede.Top.Compile
-import Tests.Host
+module
+
+public import Millipede.Top.Compile
+public import Tests.Host
+meta import Millipede.Top.Compile
+meta import Tests.Host
+
+@[expose] public section
 
 /-!
 # The stack of x64 call chains against the proved bound

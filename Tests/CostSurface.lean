@@ -1,4 +1,9 @@
-import Millipede.Meta.Cost
+module
+
+public import Millipede.Meta.Cost
+meta import Millipede.Meta.Cost
+
+@[expose] public section
 
 /-!
 # `mp cost`

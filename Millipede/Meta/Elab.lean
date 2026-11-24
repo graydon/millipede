@@ -1,13 +1,26 @@
-import Lean
-import Millipede.Meta.ANF
-import Millipede.Meta.Syntax
-import Millipede.Meta.Derive
-import Millipede.Meta.Units
-import Millipede.Meta.Overflow
-import Millipede.Meta.NatContract
-import Millipede.Meta.Analyse
-import Millipede.Meta.Cap
-import Millipede.Core.SiteFacts
+module
+
+public import Lean
+public import Millipede.Meta.ANF
+public import Millipede.Meta.Syntax
+public import Millipede.Meta.Derive
+public import Millipede.Meta.Units
+public import Millipede.Meta.Overflow
+public import Millipede.Meta.NatContract
+public import Millipede.Meta.Analyse
+public import Millipede.Meta.Cap
+public import Millipede.Core.SiteFacts
+public meta import Millipede.Meta.ANF
+public meta import Millipede.Meta.Syntax
+public meta import Millipede.Meta.Derive
+public meta import Millipede.Meta.Units
+public meta import Millipede.Meta.Overflow
+public meta import Millipede.Meta.NatContract
+public meta import Millipede.Meta.Analyse
+public meta import Millipede.Meta.Cap
+public meta import Millipede.Core.SiteFacts
+
+@[expose] public meta section
 
 /-!
 # The `mp def` elaborator
@@ -3358,7 +3371,7 @@ def addDef (n : Name) (type value : Expr) (compile := true) : TermElabM Unit := 
   let decl := Declaration.defnDecl
     { name := n, levelParams := [], type := type, value := value,
       hints := .regular (getMaxHeight (← getEnv) value + 1), safety := .safe }
-  addDecl decl
+  addDecl decl (forceExpose := true)
   enableRealizationsForConst n
   if compile then
     try compileDecl decl (logErrors := false)

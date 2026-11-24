@@ -1,4 +1,8 @@
-import Millipede.Flow.Label
+module
+
+public import Millipede.Flow.Label
+
+@[expose] public section
 
 /-!
 # Noninterference of the flow judgment

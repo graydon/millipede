@@ -1,5 +1,9 @@
-import Millipede.Object.Pe.Format
-import Millipede.Object.Elf.Write
+module
+
+public import Millipede.Object.Pe.Format
+public import Millipede.Object.Elf.Write
+
+@[expose] public section
 
 /-!
 # The PE32+ writer

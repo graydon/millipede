@@ -1,4 +1,9 @@
-import Millipede.Meta.Label
+module
+
+public import Millipede.Meta.Label
+meta import Millipede.Meta.Label
+
+@[expose] public section
 
 /-!
 # Tests of the flow checker

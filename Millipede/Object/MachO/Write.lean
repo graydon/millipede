@@ -1,5 +1,9 @@
-import Millipede.Object.MachO.Format
-import Millipede.Object.Elf.Write
+module
+
+public import Millipede.Object.MachO.Format
+public import Millipede.Object.Elf.Write
+
+@[expose] public section
 
 /-!
 # The Mach-O writer

@@ -1,4 +1,8 @@
-import Millipede.RegAlloc.Sound
+module
+
+public import Millipede.RegAlloc.Sound
+
+@[expose] public section
 
 /-!
 # Branches on comparisons and constant operands

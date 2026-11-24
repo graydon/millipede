@@ -1,6 +1,13 @@
-import Tests.Differential.DoFuncs
-import Millipede.Lib.Pool
-import Millipede.Lib.Bump
+module
+
+public import Tests.Differential.DoFuncs
+public import Millipede.Lib.Pool
+public import Millipede.Lib.Bump
+meta import Tests.Differential.DoFuncs
+meta import Millipede.Lib.Pool
+meta import Millipede.Lib.Bump
+
+@[expose] public section
 
 /-!
 # Differential tests of generic definitions, each at two instances

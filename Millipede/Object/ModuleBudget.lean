@@ -1,4 +1,8 @@
-import Millipede.Object.ModuleLive
+module
+
+public import Millipede.Object.ModuleLive
+
+@[expose] public section
 
 /-!
 # The budget of the program the modules make together

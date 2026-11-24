@@ -1,4 +1,8 @@
-import Millipede.Core.Safe
+module
+
+public import Millipede.Core.Safe
+
+@[expose] public section
 
 /-!
 # Checked forms of the partial operations

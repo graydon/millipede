@@ -1,8 +1,17 @@
-import Millipede.Meta.MpDef
-import Millipede.Top.Trace
-import Millipede.Meta.Reach
-import Millipede.Meta.Report
-import Millipede.Top.Examples
+module
+
+public import Millipede.Meta.MpDef
+public import Millipede.Top.Trace
+public import Millipede.Meta.Reach
+public import Millipede.Meta.Report
+public import Millipede.Top.Examples
+meta import Millipede.Meta.MpDef
+meta import Millipede.Top.Trace
+meta import Millipede.Meta.Reach
+meta import Millipede.Meta.Report
+meta import Millipede.Top.Examples
+
+@[expose] public section
 
 /-!
 # Tests of contracts about events

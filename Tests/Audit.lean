@@ -1,5 +1,10 @@
-import Millipede.Meta.Audit
-import Std.Tactic.BVDecide
+module
+
+public import Millipede.Meta.Audit
+public import Std.Tactic.BVDecide
+meta import Millipede.Meta.Audit
+
+@[expose] public section
 
 /-!
 # Tests for `#audit`
@@ -46,7 +51,7 @@ run_cmd liftCoreM do
 run_cmd liftCoreM do
   let env ← getEnv
   let isExprDef (n : Name) : Bool := match n with
-    | .str p s => p == `Seeded.viaCompiler && s.startsWith "_expr_def_"
+    | .str p s => privateToUserName p == `Seeded.viaCompiler && s.startsWith "_expr_def_"
     | _ => false
   let some (_, ci) := env.constants.toList.find? (isExprDef ·.1)
     | throwError "no expression definition found for Seeded.viaCompiler"
@@ -119,7 +124,7 @@ info: #audit: 1 declarations checked, 1 failed
 #audit Seeded.disguised
 
 /--
-error: #audit: '_private.Tests.Audit.0.Seeded.disguised._native.bv_decide.ax_1_1' is a user axiom disguised as a bv_decide axiom: its owner _private.Tests.Audit.0.Seeded.disguised is not a theorem
+error: #audit: '_private.Tests.Audit.0.Seeded.disguised._native.bv_decide.ax_1_1' is a user axiom disguised as a bv_decide axiom: its type is not an equation
 ---
 info: #audit: 1 declarations checked, 1 failed
 -/
@@ -159,9 +164,9 @@ error: #audit: 'Seeded.viaCompiler' depends on a compiler-trust axiom (ofReduceB
 ---
 error: #audit: 'Seeded.forged._native.bv_decide.ax_1_1' is a user axiom disguised as a bv_decide axiom: its asserted checker run evaluates to false
 ---
-error: #audit: 'Seeded.viaCompiler._native.bv_decide.ax_1_5' depends on a compiler-trust axiom (ofReduceBool) introduced outside the encode/decode modules Millipede.Target.A64.Word, Millipede.Target.A64.Decode
+error: #audit: '_private.Tests.Audit.0.Seeded.disguised._native.bv_decide.ax_1_1' is a user axiom disguised as a bv_decide axiom: its type is not an equation
 ---
-error: #audit: '_private.Tests.Audit.0.Seeded.disguised._native.bv_decide.ax_1_1' is a user axiom disguised as a bv_decide axiom: its owner _private.Tests.Audit.0.Seeded.disguised is not a theorem
+error: #audit: '_private.Tests.Audit.0.Seeded.viaCompiler._native.bv_decide.ax_1_5' depends on a compiler-trust axiom (ofReduceBool) introduced outside the encode/decode modules Millipede.Target.A64.Word, Millipede.Target.A64.Decode
 ---
 info: #audit: theorems depending on Lean.ofReduceBool: [Seeded.viaCompiler]
 ---

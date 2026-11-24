@@ -1,6 +1,12 @@
-import Lean
-import Millipede.Meta.Elab
-import Millipede.Meta.Spec
+module
+
+public import Lean
+public import Millipede.Meta.Elab
+public import Millipede.Meta.Spec
+public meta import Millipede.Meta.Elab
+public meta import Millipede.Meta.Spec
+
+@[expose] public meta section
 
 /-!
 # Contracts

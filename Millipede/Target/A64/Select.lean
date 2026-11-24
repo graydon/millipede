@@ -1,7 +1,11 @@
-import Millipede.Target.A64.Word
-import Millipede.Target.SelDriver
-import Millipede.Target.Budget
-import Millipede.Target.CallArgs
+module
+
+public import Millipede.Target.A64.Word
+public import Millipede.Target.SelDriver
+public import Millipede.Target.Budget
+public import Millipede.Target.CallArgs
+
+@[expose] public section
 
 /-!
 # Pieces of arm64 instruction selection

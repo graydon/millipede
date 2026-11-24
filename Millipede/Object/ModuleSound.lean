@@ -1,6 +1,10 @@
-import Millipede.Top.SoundA64
-import Millipede.Object.ModuleLink
-import Millipede.Object.PruneSel
+module
+
+public import Millipede.Top.SoundA64
+public import Millipede.Object.ModuleLink
+public import Millipede.Object.PruneSel
+
+@[expose] public section
 
 /-!
 # Soundness of the compiler that compiles module by module

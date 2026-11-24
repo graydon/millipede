@@ -1,6 +1,13 @@
-import Tests.ElfRel
-import Millipede.Object.ElfRel.Objects
-import Millipede.Top.Examples
+module
+
+public import Tests.ElfRel
+public import Millipede.Object.ElfRel.Objects
+public import Millipede.Top.Examples
+meta import Tests.ElfRel
+meta import Millipede.Object.ElfRel.Objects
+meta import Millipede.Top.Examples
+
+@[expose] public section
 
 /-!
 # Files for scripts/elfrel-check.sh

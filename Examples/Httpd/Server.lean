@@ -1,7 +1,15 @@
-import Examples.Httpd.InBuf
-import Examples.Httpd.ReqLine
-import Examples.Httpd.Headers
-import Examples.Httpd.Response
+module
+
+public import Examples.Httpd.InBuf
+public import Examples.Httpd.ReqLine
+public import Examples.Httpd.Headers
+public import Examples.Httpd.Response
+meta import Examples.Httpd.InBuf
+meta import Examples.Httpd.ReqLine
+meta import Examples.Httpd.Headers
+meta import Examples.Httpd.Response
+
+@[expose] public section
 
 /-!
 # The server

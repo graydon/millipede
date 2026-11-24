@@ -1,5 +1,9 @@
-import Millipede.Target.Machine
-import Std.Data.HashSet
+module
+
+public import Millipede.Target.Machine
+public import Std.Data.HashSet
+
+@[expose] public section
 
 /-!
 # Relocatable objects

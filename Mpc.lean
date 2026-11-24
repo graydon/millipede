@@ -1,4 +1,8 @@
-import Millipede.Top.Modules
+module
+
+public import Millipede.Top.Modules
+
+@[expose] public section
 
 /-!
 # `mpc`, the Millipede compiler backend

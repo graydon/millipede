@@ -1,6 +1,13 @@
-import Examples.Httpd.HeadersCost
-import Examples.Httpd.CostCalls
-import Millipede.Top.PathBound
+module
+
+public import Examples.Httpd.HeadersCost
+public import Examples.Httpd.CostCalls
+public import Millipede.Top.PathBound
+meta import Examples.Httpd.HeadersCost
+meta import Examples.Httpd.CostCalls
+meta import Millipede.Top.PathBound
+
+@[expose] public section
 
 /-!
 # The step bound of the server

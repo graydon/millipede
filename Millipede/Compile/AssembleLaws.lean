@@ -1,4 +1,8 @@
-import Millipede.Compile.Assemble
+module
+
+public import Millipede.Compile.Assemble
+
+@[expose] public section
 
 /-!
 # The assembler law

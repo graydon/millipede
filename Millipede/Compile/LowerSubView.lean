@@ -1,4 +1,8 @@
-import Millipede.Compile.LowerPairRef
+module
+
+public import Millipede.Compile.LowerPairRef
+
+@[expose] public section
 
 /-!
 # Places over a view variable

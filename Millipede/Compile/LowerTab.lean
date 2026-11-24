@@ -1,7 +1,11 @@
-import Millipede.Compile.Lower
-import Millipede.Compile.Hoist
-import Millipede.Core.SiteFacts
-import Millipede.Compile.SlotBind
+module
+
+public import Millipede.Compile.Lower
+public import Millipede.Compile.Hoist
+public import Millipede.Core.SiteFacts
+public import Millipede.Compile.SlotBind
+
+@[expose] public section
 
 /-!
 # Lowering into the table form

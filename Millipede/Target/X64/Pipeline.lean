@@ -1,8 +1,12 @@
-import Millipede.Top.Compile
-import Millipede.Compile.LowerStack
-import Millipede.Compile.LinearizeLower
-import Millipede.Target.X64.SelectCall
-import Millipede.Target.SelInit
+module
+
+public import Millipede.Top.Compile
+public import Millipede.Compile.LowerStack
+public import Millipede.Compile.LinearizeLower
+public import Millipede.Target.X64.SelectCall
+public import Millipede.Target.SelInit
+
+@[expose] public section
 
 /-!
 # The pipeline on x64 Linux

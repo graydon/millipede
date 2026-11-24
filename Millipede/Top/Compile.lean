@@ -1,22 +1,26 @@
-import Millipede.Top.Statement
-import Millipede.Compile.LowerLawful
-import Millipede.Compile.Hoist
-import Millipede.Compile.AssembleProof
-import Millipede.Target.X64.Budget
-import Millipede.Object.Link
-import Millipede.Object.Elf.Laws
-import Millipede.Target.A64.Select
-import Millipede.Opt.Config
-import Millipede.RegAlloc.Alloc
-import Millipede.RegAlloc.A64Reg
-import Millipede.RegAlloc.IdOps
-import Millipede.RegAlloc.Branch
-import Millipede.Compile.Unit
-import Millipede.Compile.LowerTabFold
-import Millipede.Target.X64.Windows
-import Millipede.Target.A64.MacOS
-import Millipede.Opt.TabOpt
-import Millipede.Compile.WfTab
+module
+
+public import Millipede.Top.Statement
+public import Millipede.Compile.LowerLawful
+public import Millipede.Compile.Hoist
+public import Millipede.Compile.AssembleProof
+public import Millipede.Target.X64.Budget
+public import Millipede.Object.Link
+public import Millipede.Object.Elf.Laws
+public import Millipede.Target.A64.Select
+public import Millipede.Opt.Config
+public import Millipede.RegAlloc.Alloc
+public import Millipede.RegAlloc.A64Reg
+public import Millipede.RegAlloc.IdOps
+public import Millipede.RegAlloc.Branch
+public import Millipede.Compile.Unit
+public import Millipede.Compile.LowerTabFold
+public import Millipede.Target.X64.Windows
+public import Millipede.Target.A64.MacOS
+public import Millipede.Opt.TabOpt
+public import Millipede.Compile.WfTab
+
+@[expose] public section
 
 /-!
 # The compiler, its backends and targets

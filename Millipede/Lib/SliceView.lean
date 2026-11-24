@@ -1,5 +1,9 @@
-import Millipede.Format.Code
-import Millipede.Meta.Basic
+module
+
+public import Millipede.Format.Code
+public import Millipede.Meta.Basic
+
+@[expose] public section
 
 /-!
 # Views of slices

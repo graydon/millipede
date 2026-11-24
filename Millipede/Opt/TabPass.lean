@@ -1,5 +1,9 @@
-import Millipede.Opt.Memo
-import Millipede.Compile.CostTab
+module
+
+public import Millipede.Opt.Memo
+public import Millipede.Compile.CostTab
+
+@[expose] public section
 
 /-!
 # The Core passes over a table of functions
@@ -243,7 +247,7 @@ def sweeps : (l : List Sweep) → (tp : TabProg) →
   | S :: l, tp =>
     let a := tp.sweep S
     let b := sweeps l a.1
-    ⟨b.1, by rw [b.2, a.2]; rfl⟩
+    ⟨b.1, b.2.trans (by rw [a.2]; rfl)⟩
 
 end TabProg
 

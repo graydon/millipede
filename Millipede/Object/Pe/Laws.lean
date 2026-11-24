@@ -1,7 +1,11 @@
-import Millipede.Object.Pe.Write
-import Millipede.Object.Pe.Load
-import Millipede.Object.Elf.Laws
-import Millipede.Object.Format
+module
+
+public import Millipede.Object.Pe.Write
+public import Millipede.Object.Pe.Load
+public import Millipede.Object.Elf.Laws
+public import Millipede.Object.Format
+
+@[expose] public section
 
 /-!
 # Laws of the PE32+ format

@@ -1,4 +1,8 @@
-import Millipede.Object.LinkProof
+module
+
+public import Millipede.Object.LinkProof
+
+@[expose] public section
 
 /-!
 # A contiguous split links to the whole program's image

@@ -1,5 +1,11 @@
-import Millipede.Core.CostContract
-import Millipede.Meta.SiteName
+module
+
+public import Millipede.Core.CostContract
+public import Millipede.Meta.SiteName
+meta import Millipede.Core.CostContract
+meta import Millipede.Meta.SiteName
+
+@[expose] public section
 
 /-!
 # Static costs with some calls charged by their contracts

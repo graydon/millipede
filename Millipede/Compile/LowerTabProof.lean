@@ -1,4 +1,8 @@
-import Millipede.Compile.LowerTab
+module
+
+public import Millipede.Compile.LowerTab
+
+@[expose] public section
 
 /-!
 # The table lowering is `hoist` of the inline lowering

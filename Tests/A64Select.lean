@@ -1,6 +1,13 @@
-import Tests.Select
-import Millipede.RegAlloc.A64Reg
-import Millipede.Target.A64.Select
+module
+
+public import Tests.Select
+public import Millipede.RegAlloc.A64Reg
+public import Millipede.Target.A64.Select
+meta import Tests.Select
+meta import Millipede.RegAlloc.A64Reg
+meta import Millipede.Target.A64.Select
+
+@[expose] public section
 
 /-!
 # arm64 selection on the Lean model against Lin

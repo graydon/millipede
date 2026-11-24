@@ -1,5 +1,9 @@
-import Millipede.Lib.Alloc
-import Millipede.Lib.Bitmap
+module
+
+public import Millipede.Lib.Alloc
+public import Millipede.Lib.Bitmap
+
+@[expose] public section
 
 /-!
 # The bump arena and byte buffers

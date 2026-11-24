@@ -1,5 +1,9 @@
-import Millipede.Compile.LowerProof
-import Millipede.Core.WfSound
+module
+
+public import Millipede.Compile.LowerProof
+public import Millipede.Core.WfSound
+
+@[expose] public section
 
 /-!
 # Invariants and hypotheses of the memory refinement

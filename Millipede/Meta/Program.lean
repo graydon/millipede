@@ -1,6 +1,12 @@
-import Lean
-import Millipede.Meta.Auto
-import Millipede.Meta.Reach
+module
+
+public import Lean
+public import Millipede.Meta.Auto
+public import Millipede.Meta.Reach
+public meta import Millipede.Meta.Auto
+public meta import Millipede.Meta.Reach
+
+@[expose] public meta section
 
 /-!
 # Root invariants and the safety of a reactor

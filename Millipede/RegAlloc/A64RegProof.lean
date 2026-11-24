@@ -1,6 +1,10 @@
-import Millipede.Target.A64.SelectProof
-import Millipede.RegAlloc.A64Reg
-import Millipede.Target.PMove
+module
+
+public import Millipede.Target.A64.SelectProof
+public import Millipede.RegAlloc.A64Reg
+public import Millipede.Target.PMove
+
+@[expose] public section
 
 /-!
 # arm64 with register locations: the operations and the frame-local cases

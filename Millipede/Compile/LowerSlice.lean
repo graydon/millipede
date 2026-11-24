@@ -1,4 +1,8 @@
-import Millipede.Compile.LowerCallRef
+module
+
+public import Millipede.Compile.LowerCallRef
+
+@[expose] public section
 
 /-!
 # Slices as a pointer

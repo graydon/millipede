@@ -1,4 +1,8 @@
-import Lean
+module
+
+public import Lean
+
+@[expose] public section
 
 /-!
 # Site names of generic instances
@@ -13,13 +17,24 @@ so an instance has the same name in every module and every program.
 
 Inside a generic definition the arguments of a call may mention the definition's own variables.
 The name is then the term `instName "g" [k₁, …]`, in which a natural number's key is the term
-`Nat.repr a`, so the name is computed when the definition is applied to its arguments. An argument
+`natKey a`, so the name is computed when the definition is applied to its arguments. An argument
 of another type has no key there, which is written `_`, and two instances that differ only in such
 an argument share a name; the table then leaves that name out and the frontend lowers its
 instances at each call site.
 -/
 
 namespace Millipede
+
+/-- The decimal digits of `n` before `ds`, by a recursion on `fuel` that the kernel unfolds. -/
+def natKeyDigits : Nat → Nat → List Char → List Char
+  | 0, _, ds => ds
+  | fuel + 1, n, ds =>
+    let ds := Char.ofNat (48 + n % 10) :: ds
+    if n / 10 = 0 then ds else natKeyDigits fuel (n / 10) ds
+
+/-- The decimal numeral of `n`. Unlike `Nat.repr`, whose body a module does not export, a proof
+in a module that imports this one can evaluate it. -/
+def natKey (n : Nat) : String := String.ofList (natKeyDigits (n + 1) n [])
 
 /-- The site name of the instance of `b` whose arguments have the keys `ks`. -/
 def instName (b : String) (ks : List String) : String := ks.foldl (fun s k => s ++ "$" ++ k) b
@@ -75,7 +90,7 @@ def siteNameExpr (declName : Name) (args : Array Expr) : MetaM Expr := do
       closed := false
       lits := lits.push "_"
       keys := keys.push <| if (← whnfR ty).isConstOf ``Nat then
-        mkApp (mkConst ``Nat.repr) a else mkStrLit "_"
+        mkApp (mkConst ``natKey) a else mkStrLit "_"
   if closed then return mkStrLit (instName base lits.toList)
   let lst ← mkListLit (mkConst ``String) keys.toList
   return mkApp2 (mkConst ``instName) (mkStrLit base) lst
@@ -100,7 +115,7 @@ def siteNameStr? (e : Expr) : MetaM (Option String) := do
       match k.consumeMData with
       | .lit (.strVal s) => out := out.push s
       | k =>
-        unless k.isAppOfArity ``Nat.repr 1 do return none
+        unless k.isAppOfArity ``natKey 1 do return none
         let .lit (.natVal n) ← kWhnf k.appArg! | return none
         out := out.push (toString n)
     return some (instName b out.toList)

@@ -1,4 +1,8 @@
-import Millipede.Opt.TabPass
+module
+
+public import Millipede.Opt.TabPass
+
+@[expose] public section
 
 /-!
 # Inlining over a table

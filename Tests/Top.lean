@@ -1,7 +1,15 @@
-import Millipede.Top.Ledger
-import Millipede.Top.Examples
-import Millipede.Top.SoundA64
-import Tests.Lin
+module
+
+public import Millipede.Top.Ledger
+public import Millipede.Top.Examples
+public import Millipede.Top.SoundA64
+public import Tests.Lin
+meta import Millipede.Top.Ledger
+meta import Millipede.Top.Examples
+meta import Millipede.Top.SoundA64
+meta import Tests.Lin
+
+@[expose] public section
 
 /-!
 # Differential tests for the whole compiler

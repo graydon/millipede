@@ -1,6 +1,10 @@
-import Millipede.Format.Code
-import Std.Tactic.Do
-import Std.WP
+module
+
+public import Millipede.Format.Code
+public import Std.Tactic.Do
+public import Std.WP
+
+@[expose] public section
 
 /-!
 # UTF-8 validation, decoding and encoding

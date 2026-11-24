@@ -1,4 +1,8 @@
-import Millipede.Core.Data
+module
+
+public import Millipede.Core.Data
+
+@[expose] public section
 
 /-!
 # Linear tokens

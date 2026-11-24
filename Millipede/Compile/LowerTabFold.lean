@@ -1,5 +1,9 @@
-import Millipede.Compile.LowerTabProof
-import Millipede.Compile.LowerLawful
+module
+
+public import Millipede.Compile.LowerTabProof
+public import Millipede.Compile.LowerLawful
+
+@[expose] public section
 
 /-!
 # Folds over a term with each callee of the table visited once

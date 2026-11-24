@@ -1,29 +1,59 @@
-import Tests.Differential.Funcs
-import Tests.Rand
-import Tests.Differential.MemFuncs
-import Tests.Differential.PtrFuncs
-import Tests.Differential.SliceFuncs
-import Tests.Differential.LoopFuncs
-import Tests.Differential.DoFuncs
-import Tests.Differential.GenericFuncs
-import Tests.Differential.ShareFuncs
-import Tests.Differential.PairFuncs
-import Tests.Differential.InPlaceFuncs
-import Tests.Differential.ByteFuncs
-import Tests.Differential.SubViewFuncs
-import Tests.Differential.SlotFuncs
-import Tests.Differential.UnitFuncs
-import Tests.Differential.OverflowFuncs
-import Tests.Differential.IoTest
-import Tests.Differential.Cost
-import Tests.Differential.Harness
-import Tests.Differential.Mutants
-import Tests.Select
-import Tests.Differential.A64Mutants
-import Tests.Differential.X64RegMutants
-import Tests.Differential.LoaderA64
-import Millipede.RegAlloc.Compile
-import Tests.SplitSeed
+module
+
+public import Tests.Differential.Funcs
+public import Tests.Rand
+public import Tests.Differential.MemFuncs
+public import Tests.Differential.PtrFuncs
+public import Tests.Differential.SliceFuncs
+public import Tests.Differential.LoopFuncs
+public import Tests.Differential.DoFuncs
+public import Tests.Differential.GenericFuncs
+public import Tests.Differential.ShareFuncs
+public import Tests.Differential.PairFuncs
+public import Tests.Differential.InPlaceFuncs
+public import Tests.Differential.ByteFuncs
+public import Tests.Differential.SubViewFuncs
+public import Tests.Differential.SlotFuncs
+public import Tests.Differential.UnitFuncs
+public import Tests.Differential.OverflowFuncs
+public import Tests.Differential.IoTest
+public import Tests.Differential.Cost
+public import Tests.Differential.Harness
+public import Tests.Differential.Mutants
+public import Tests.Select
+public import Tests.Differential.A64Mutants
+public import Tests.Differential.X64RegMutants
+public import Tests.Differential.LoaderA64
+public import Millipede.RegAlloc.Compile
+public import Tests.SplitSeed
+meta import Tests.Differential.Funcs
+meta import Tests.Rand
+meta import Tests.Differential.MemFuncs
+meta import Tests.Differential.PtrFuncs
+meta import Tests.Differential.SliceFuncs
+meta import Tests.Differential.LoopFuncs
+meta import Tests.Differential.DoFuncs
+meta import Tests.Differential.GenericFuncs
+meta import Tests.Differential.ShareFuncs
+meta import Tests.Differential.PairFuncs
+meta import Tests.Differential.InPlaceFuncs
+meta import Tests.Differential.ByteFuncs
+meta import Tests.Differential.SubViewFuncs
+meta import Tests.Differential.SlotFuncs
+meta import Tests.Differential.UnitFuncs
+meta import Tests.Differential.OverflowFuncs
+meta import Tests.Differential.IoTest
+meta import Tests.Differential.Cost
+meta import Tests.Differential.Harness
+meta import Tests.Differential.Mutants
+meta import Tests.Select
+meta import Tests.Differential.A64Mutants
+meta import Tests.Differential.X64RegMutants
+meta import Tests.Differential.LoaderA64
+meta import Millipede.RegAlloc.Compile
+meta import Tests.SplitSeed
+
+@[expose] public section
 
 /-!
 # The differential test generator

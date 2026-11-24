@@ -1,4 +1,8 @@
-import Millipede.Compile.LowerCalls
+module
+
+public import Millipede.Compile.LowerCalls
+
+@[expose] public section
 
 /-!
 # The memory refinement of `let`

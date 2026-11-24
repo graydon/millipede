@@ -1,5 +1,9 @@
-import Millipede.Top.Statement
-import Millipede.Meta.Sem
+module
+
+public import Millipede.Top.Statement
+public import Millipede.Meta.Sem
+
+@[expose] public section
 
 /-!
 # Lemmas about the traces of reactors

@@ -1,4 +1,9 @@
-import Examples.Httpd.Spec
+module
+
+public import Examples.Httpd.Spec
+meta import Examples.Httpd.Spec
+
+@[expose] public section
 
 /-!
 # The specification in the steps the parsers take

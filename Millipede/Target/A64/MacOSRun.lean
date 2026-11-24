@@ -1,4 +1,8 @@
-import Millipede.Target.A64.MacOSProof
+module
+
+public import Millipede.Target.A64.MacOSProof
+
+@[expose] public section
 
 /-!
 # Two runs that differ only at the system calls

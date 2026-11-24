@@ -1,5 +1,11 @@
-import Tests.FormatKV
-import Tests.FormatGen
+module
+
+public import Tests.FormatKV
+public import Tests.FormatGen
+meta import Tests.FormatKV
+meta import Tests.FormatGen
+
+@[expose] public section
 
 /-!
 # Readers of one field

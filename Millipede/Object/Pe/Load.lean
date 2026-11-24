@@ -1,5 +1,9 @@
-import Millipede.Object.Pe.Format
-import Millipede.Object.Obj
+module
+
+public import Millipede.Object.Pe.Format
+public import Millipede.Object.Obj
+
+@[expose] public section
 
 /-!
 # The PE32+ loader model

@@ -1,4 +1,8 @@
-import Millipede.Compile.LowerInv
+module
+
+public import Millipede.Compile.LowerInv
+
+@[expose] public section
 
 /-!
 # Disjoint paths are disjoint storage

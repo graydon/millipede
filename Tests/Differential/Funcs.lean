@@ -1,6 +1,13 @@
-import Millipede.Meta.MpDef
-import Millipede.Top.Sound
-import Millipede.Top.Examples
+module
+
+public import Millipede.Meta.MpDef
+public import Millipede.Top.Sound
+public import Millipede.Top.Examples
+meta import Millipede.Meta.MpDef
+meta import Millipede.Top.Sound
+meta import Millipede.Top.Examples
+
+@[expose] public section
 
 /-!
 # Differential tests of scalar functions

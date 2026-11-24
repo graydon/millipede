@@ -1,5 +1,9 @@
-import Millipede.Top.SoundA64
-import Millipede.Opt.Steps
+module
+
+public import Millipede.Top.SoundA64
+public import Millipede.Opt.Steps
+
+@[expose] public section
 
 /-!
 # Step bounds from the steps a source run takes

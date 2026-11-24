@@ -1,4 +1,9 @@
-import Millipede.Meta.FormatGen
+module
+
+public import Millipede.Meta.FormatGen
+meta import Millipede.Meta.FormatGen
+
+@[expose] public section
 
 /-!
 # `mp format` rejects what it cannot prove

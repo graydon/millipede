@@ -1,6 +1,10 @@
-import Millipede.Compile.Asm
-import Millipede.Compile.Lin
-import Millipede.RegAlloc.Lock
+module
+
+public import Millipede.Compile.Asm
+public import Millipede.Compile.Lin
+public import Millipede.RegAlloc.Lock
+
+@[expose] public section
 
 /-!
 # The selection driver

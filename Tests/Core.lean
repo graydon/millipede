@@ -1,6 +1,13 @@
-import Millipede.Core.Program
-import Millipede.Core.Checked
-import Millipede.Core.WfSound
+module
+
+public import Millipede.Core.Program
+public import Millipede.Core.Checked
+public import Millipede.Core.WfSound
+meta import Millipede.Core.Program
+meta import Millipede.Core.Checked
+meta import Millipede.Core.WfSound
+
+@[expose] public section
 
 /-!
 # Core tests

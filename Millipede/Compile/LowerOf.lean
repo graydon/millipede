@@ -1,5 +1,9 @@
-import Millipede.Compile.LowerProg
-import Millipede.Compile.LowerRestr
+module
+
+public import Millipede.Compile.LowerProg
+public import Millipede.Compile.LowerRestr
+
+@[expose] public section
 
 /-!
 # The hypotheses of the memory refinement from the checks

@@ -1,5 +1,9 @@
-import Millipede.Core.WfFast
-import Millipede.Core.Program
+module
+
+public import Millipede.Core.WfFast
+public import Millipede.Core.Program
+
+@[expose] public section
 
 /-!
 # The fast checker implies the checker

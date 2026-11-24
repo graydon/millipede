@@ -1,4 +1,8 @@
-import Millipede.Object.ModuleSelect
+module
+
+public import Millipede.Object.ModuleSelect
+
+@[expose] public section
 
 /-!
 # Assembly of a renamed program

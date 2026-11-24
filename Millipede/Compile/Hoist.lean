@@ -1,5 +1,9 @@
-import Millipede.Compile.Flat
-import Std.Data.HashMap
+module
+
+public import Millipede.Compile.Flat
+public import Std.Data.HashMap
+
+@[expose] public section
 
 /-!
 # The table form of Flat

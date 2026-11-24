@@ -1,4 +1,8 @@
-import Millipede.Format.Model
+module
+
+public import Millipede.Format.Model
+
+@[expose] public section
 
 /-!
 # Format descriptions: the theorems

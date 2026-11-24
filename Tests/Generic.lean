@@ -1,6 +1,13 @@
-import Millipede.Lib.Bump
-import Millipede.Top.Sound
-import Millipede.Meta.Emit
+module
+
+public import Millipede.Lib.Bump
+public import Millipede.Top.Sound
+public import Millipede.Meta.Emit
+meta import Millipede.Lib.Bump
+meta import Millipede.Top.Sound
+meta import Millipede.Meta.Emit
+
+@[expose] public section
 
 /-!
 # Tests for generic definitions

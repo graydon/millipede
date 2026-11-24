@@ -1,5 +1,9 @@
-import Millipede.RegAlloc.A64RegProof
-import Millipede.RegAlloc.Live
+module
+
+public import Millipede.RegAlloc.A64RegProof
+public import Millipede.RegAlloc.Live
+
+@[expose] public section
 
 /-!
 # arm64 with register locations: calls and returns

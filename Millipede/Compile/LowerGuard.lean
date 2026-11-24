@@ -1,4 +1,8 @@
-import Millipede.Compile.LowerCase
+module
+
+public import Millipede.Compile.LowerCase
+
+@[expose] public section
 
 /-!
 # The memory refinement of `guard (valid p)`

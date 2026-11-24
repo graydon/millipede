@@ -1,4 +1,8 @@
-import Millipede.Analysis.Loop
+module
+
+public import Millipede.Analysis.Loop
+
+@[expose] public section
 
 /-!
 # Soundness of the analyser

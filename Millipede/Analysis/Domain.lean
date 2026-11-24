@@ -1,5 +1,9 @@
-import Millipede.Core.WfSound
-import Millipede.Core.Checked
+module
+
+public import Millipede.Core.WfSound
+public import Millipede.Core.Checked
+
+@[expose] public section
 
 /-!
 # The abstract domain of the obligation analyser

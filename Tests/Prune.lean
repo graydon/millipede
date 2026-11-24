@@ -1,5 +1,11 @@
-import Millipede.Object.Prune
-import Tests.Sep.Modular
+module
+
+public import Millipede.Object.Prune
+public import Tests.Sep.Modular
+meta import Millipede.Object.Prune
+meta import Tests.Sep.Modular
+
+@[expose] public section
 
 /-!
 # Tests for keeping the functions a program calls

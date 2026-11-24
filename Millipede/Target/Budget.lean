@@ -1,5 +1,9 @@
-import Millipede.Compile.Lin
-import Millipede.RegAlloc.Lock
+module
+
+public import Millipede.Compile.Lin
+public import Millipede.RegAlloc.Lock
+
+@[expose] public section
 
 /-!
 # The instruction budget of selected code

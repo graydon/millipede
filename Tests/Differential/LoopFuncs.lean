@@ -1,4 +1,9 @@
-import Tests.Differential.SliceFuncs
+module
+
+public import Tests.Differential.SliceFuncs
+meta import Tests.Differential.SliceFuncs
+
+@[expose] public section
 
 /-!
 # Differential tests of loops that write through references

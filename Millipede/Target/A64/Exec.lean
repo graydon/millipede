@@ -1,5 +1,9 @@
-import Millipede.Target.A64.Decode
-import Millipede.Target.Machine
+module
+
+public import Millipede.Target.A64.Decode
+public import Millipede.Target.Machine
+
+@[expose] public section
 
 /-!
 # arm64 machine state and execution

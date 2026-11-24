@@ -1,6 +1,13 @@
-import Examples.Httpd.Server
-import Millipede.Meta.Emit
-import Millipede.Meta.Report
+module
+
+public import Examples.Httpd.Server
+public import Millipede.Meta.Emit
+public import Millipede.Meta.Report
+meta import Examples.Httpd.Server
+meta import Millipede.Meta.Emit
+meta import Millipede.Meta.Report
+
+@[expose] public section
 
 /-!
 # The server's unit file

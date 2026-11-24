@@ -1,6 +1,13 @@
-import Millipede.Compile.LowerProg
-import Millipede.Compile.LowerOf
-import Tests.Core
+module
+
+public import Millipede.Compile.LowerProg
+public import Millipede.Compile.LowerOf
+public import Tests.Core
+meta import Millipede.Compile.LowerProg
+meta import Millipede.Compile.LowerOf
+meta import Tests.Core
+
+@[expose] public section
 
 /-!
 # Tests for `lower` and the Flat interpreter

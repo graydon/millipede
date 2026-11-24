@@ -1,4 +1,8 @@
-import Millipede.Compile.Lin
+module
+
+public import Millipede.Compile.Lin
+
+@[expose] public section
 
 /-!
 # Refinements of Lin programs

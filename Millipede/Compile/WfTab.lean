@@ -1,4 +1,8 @@
-import Millipede.Compile.LowerTabFold
+module
+
+public import Millipede.Compile.LowerTabFold
+
+@[expose] public section
 
 /-!
 # The borrow checker with each callee of the table visited once

@@ -1,8 +1,17 @@
-import Millipede.Lib.ByteBuf
-import Millipede.Lib.Cap
-import Millipede.Top.Sound
-import Millipede.Top.NoCalls
-import Tests.RevChunks
+module
+
+public import Millipede.Lib.ByteBuf
+public import Millipede.Lib.Cap
+public import Millipede.Top.Sound
+public import Millipede.Top.NoCalls
+public import Tests.RevChunks
+meta import Millipede.Lib.ByteBuf
+meta import Millipede.Lib.Cap
+meta import Millipede.Top.Sound
+meta import Millipede.Top.NoCalls
+meta import Tests.RevChunks
+
+@[expose] public section
 
 /-!
 # A log with capability tokens and typestate

@@ -1,5 +1,9 @@
-import Millipede.Target.A64.Laws
-import Millipede.Target.Isa
+module
+
+public import Millipede.Target.A64.Laws
+public import Millipede.Target.Isa
+
+@[expose] public section
 
 /-!
 # arm64 as an ISA

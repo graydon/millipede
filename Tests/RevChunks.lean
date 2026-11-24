@@ -1,4 +1,9 @@
-import Millipede.Top.Examples
+module
+
+public import Millipede.Top.Examples
+meta import Millipede.Top.Examples
+
+@[expose] public section
 
 /-!
 # The program `revchunks` at the source level

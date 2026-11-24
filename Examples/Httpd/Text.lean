@@ -1,5 +1,11 @@
-import Millipede.Meta.MpDef
-import Examples.Httpd.Bytes
+module
+
+public import Millipede.Meta.MpDef
+public import Examples.Httpd.Bytes
+meta import Millipede.Meta.MpDef
+meta import Examples.Httpd.Bytes
+
+@[expose] public section
 
 /-!
 # Constant text

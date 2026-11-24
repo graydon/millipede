@@ -1,5 +1,11 @@
-import Tests.FormatKV
-import Millipede.Format.Serve
+module
+
+public import Tests.FormatKV
+public import Millipede.Format.Serve
+meta import Tests.FormatKV
+meta import Millipede.Format.Serve
+
+@[expose] public section
 
 /-!
 # The key-value server's specification

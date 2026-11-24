@@ -1,7 +1,11 @@
-import Millipede.Object.MachO.Write
-import Millipede.Object.MachO.Load
-import Millipede.Object.Elf.Laws
-import Millipede.Object.Format
+module
+
+public import Millipede.Object.MachO.Write
+public import Millipede.Object.MachO.Load
+public import Millipede.Object.Elf.Laws
+public import Millipede.Object.Format
+
+@[expose] public section
 
 /-!
 # Laws of the Mach-O format

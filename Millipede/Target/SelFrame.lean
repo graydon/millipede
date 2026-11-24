@@ -1,5 +1,9 @@
-import Millipede.Target.SelSim
-import Millipede.Target.SelDriver
+module
+
+public import Millipede.Target.SelSim
+public import Millipede.Target.SelDriver
+
+@[expose] public section
 
 /-!
 # The frame relation

@@ -1,5 +1,10 @@
-import Lean
-import Millipede.Meta.Basic
+module
+
+public import Lean
+public import Millipede.Meta.Basic
+public meta import Millipede.Meta.Basic
+
+@[expose] public meta section
 
 /-!
 # Surface syntax of `mp def`

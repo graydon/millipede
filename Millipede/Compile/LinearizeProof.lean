@@ -1,5 +1,9 @@
-import Millipede.Compile.Linearize
-import Millipede.Top.Statement
+module
+
+public import Millipede.Compile.Linearize
+public import Millipede.Top.Statement
+
+@[expose] public section
 
 /-!
 # Correctness of `linearize`

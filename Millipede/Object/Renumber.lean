@@ -1,4 +1,8 @@
-import Millipede.RegAlloc.Lock
+module
+
+public import Millipede.RegAlloc.Lock
+
+@[expose] public section
 
 /-!
 # Renumbering the functions of a Lin program

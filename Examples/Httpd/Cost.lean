@@ -1,7 +1,15 @@
-import Examples.Httpd.Server
-import Millipede.Meta.Cost
-import Millipede.Top.Compile
-import Examples.Httpd.CostLib
+module
+
+public import Examples.Httpd.Server
+public import Millipede.Meta.Cost
+public import Millipede.Top.Compile
+public import Examples.Httpd.CostLib
+meta import Examples.Httpd.Server
+meta import Millipede.Meta.Cost
+meta import Millipede.Top.Compile
+meta import Examples.Httpd.CostLib
+
+@[expose] public section
 
 /-!
 # The cost of `scan` and the server's step bound

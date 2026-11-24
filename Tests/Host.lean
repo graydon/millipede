@@ -1,3 +1,7 @@
+module
+
+@[expose] public section
+
 /-!
 # Running images on the host
 

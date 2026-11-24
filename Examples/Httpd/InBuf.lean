@@ -1,5 +1,11 @@
-import Examples.Httpd.Spec
-import Examples.Httpd.Policy
+module
+
+public import Examples.Httpd.Spec
+public import Examples.Httpd.Policy
+meta import Examples.Httpd.Spec
+meta import Examples.Httpd.Policy
+
+@[expose] public section
 
 /-!
 # A bounded input buffer for a byte stream

@@ -1,4 +1,8 @@
-import Millipede.Extern.Oracle
+module
+
+public import Millipede.Extern.Oracle
+
+@[expose] public section
 
 /-!
 # The simulation framework

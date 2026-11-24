@@ -1,4 +1,8 @@
-import Millipede.Core.Program
+module
+
+public import Millipede.Core.Program
+
+@[expose] public section
 
 /-!
 # The interface of the Core passes

@@ -1,6 +1,10 @@
-import Millipede.Object.ElfRel.Write
-import Millipede.Object.ElfRel.Read
-import Millipede.Object.LinkProof
+module
+
+public import Millipede.Object.ElfRel.Write
+public import Millipede.Object.ElfRel.Read
+public import Millipede.Object.LinkProof
+
+@[expose] public section
 
 /-!
 # Laws of the ELF64 relocatable-object format

@@ -1,4 +1,8 @@
-import Millipede.Analysis.Domain
+module
+
+public import Millipede.Analysis.Domain
+
+@[expose] public section
 
 /-!
 # Substitution of atoms for variables

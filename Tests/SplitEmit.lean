@@ -1,6 +1,13 @@
-import Tests.SplitSeed
-import Millipede.Top.Examples
-import Millipede.Object.ElfRel.Objects
+module
+
+public import Tests.SplitSeed
+public import Millipede.Top.Examples
+public import Millipede.Object.ElfRel.Objects
+meta import Tests.SplitSeed
+meta import Millipede.Top.Examples
+meta import Millipede.Object.ElfRel.Objects
+
+@[expose] public section
 
 /-!
 # Files for scripts/split-check.sh

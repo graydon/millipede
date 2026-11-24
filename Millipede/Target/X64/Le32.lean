@@ -1,5 +1,9 @@
-import Millipede.Target.X64.Encode
-import Millipede.Target.Machine
+module
+
+public import Millipede.Target.X64.Encode
+public import Millipede.Target.Machine
+
+@[expose] public section
 
 /-!
 # The 32-bit little-endian field and `natBytes`

@@ -1,6 +1,12 @@
-import Lean
-import Millipede.Meta.MpDef
-import Millipede.Core.CostContract
+module
+
+public import Lean
+public import Millipede.Meta.MpDef
+public import Millipede.Core.CostContract
+public meta import Millipede.Meta.MpDef
+public meta import Millipede.Core.CostContract
+
+@[expose] public meta section
 
 /-!
 # `mp cost`, a function's cost contract

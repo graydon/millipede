@@ -1,5 +1,9 @@
-import Millipede.Lib.Bump
-import Millipede.Lib.Slice
+module
+
+public import Millipede.Lib.Bump
+public import Millipede.Lib.Slice
+
+@[expose] public section
 
 /-!
 # A byte buffer for I/O

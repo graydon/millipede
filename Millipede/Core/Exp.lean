@@ -1,5 +1,9 @@
-import Millipede.Core.Data
-import Millipede.Extern.Oracle
+module
+
+public import Millipede.Core.Data
+public import Millipede.Extern.Oracle
+
+@[expose] public section
 
 /-!
 # Terms of the core language

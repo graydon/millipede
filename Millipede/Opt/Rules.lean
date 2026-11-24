@@ -1,4 +1,8 @@
-import Millipede.Opt.Rewrite
+module
+
+public import Millipede.Opt.Rewrite
+
+@[expose] public section
 
 /-!
 # The Core passes

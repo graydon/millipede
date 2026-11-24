@@ -1,5 +1,9 @@
-import Millipede.Extern.Oracle
-import Millipede.Core.LE
+module
+
+public import Millipede.Extern.Oracle
+public import Millipede.Core.LE
+
+@[expose] public section
 
 /-!
 # Machine memory and machine state

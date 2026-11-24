@@ -1,5 +1,11 @@
-import Millipede.Target.A64.Isa
-import Tests.Rand
+module
+
+public import Millipede.Target.A64.Isa
+public import Tests.Rand
+meta import Millipede.Target.A64.Isa
+meta import Tests.Rand
+
+@[expose] public section
 
 /-!
 # arm64 ISA model tests

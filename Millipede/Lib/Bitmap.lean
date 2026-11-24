@@ -1,4 +1,8 @@
-import Millipede.Core.Place
+module
+
+public import Millipede.Core.Place
+
+@[expose] public section
 
 /-!
 # Occupancy bitmaps

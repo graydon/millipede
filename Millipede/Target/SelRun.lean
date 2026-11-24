@@ -1,5 +1,9 @@
-import Millipede.Compile.AssembleLaws
-import Millipede.Target.SelMem
+module
+
+public import Millipede.Compile.AssembleLaws
+public import Millipede.Target.SelMem
+
+@[expose] public section
 
 /-!
 # Machine runs and code location

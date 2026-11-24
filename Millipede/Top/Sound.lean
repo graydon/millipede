@@ -1,6 +1,10 @@
-import Millipede.Target.X64.Pipeline
-import Millipede.Compile.LowerOf
-import Millipede.RegAlloc.Sound
+module
+
+public import Millipede.Target.X64.Pipeline
+public import Millipede.Compile.LowerOf
+public import Millipede.RegAlloc.Sound
+
+@[expose] public section
 
 /-!
 # Soundness of the compiler

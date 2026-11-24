@@ -1,5 +1,9 @@
-import Millipede.Target.A64.Instr
-import Millipede.Core.LE
+module
+
+public import Millipede.Target.A64.Instr
+public import Millipede.Core.LE
+
+@[expose] public section
 
 /-!
 # The arm64 encoder

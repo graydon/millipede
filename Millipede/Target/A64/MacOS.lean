@@ -1,7 +1,11 @@
-import Millipede.Target.A64.Select
-import Millipede.Object.MachO.Load
-import Millipede.Object.MachO.Write
-import Millipede.Object.Link
+module
+
+public import Millipede.Target.A64.Select
+public import Millipede.Object.MachO.Load
+public import Millipede.Object.MachO.Write
+public import Millipede.Object.Link
+
+@[expose] public section
 
 /-!
 # arm64 macOS

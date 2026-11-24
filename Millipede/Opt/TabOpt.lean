@@ -1,4 +1,8 @@
-import Millipede.Opt.TabInline
+module
+
+public import Millipede.Opt.TabInline
+
+@[expose] public section
 
 /-!
 # The optimiser over a table

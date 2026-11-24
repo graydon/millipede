@@ -1,4 +1,9 @@
-import Tests.Sep.B
+module
+
+public import Tests.Sep.B
+meta import Tests.Sep.B
+
+@[expose] public section
 
 /-!
 # Module compilation: the program

@@ -1,4 +1,8 @@
-import Millipede.Compile.LowerTabFold
+module
+
+public import Millipede.Compile.LowerTabFold
+
+@[expose] public section
 
 /-!
 # Step and stack bounds with each callee of the table visited once

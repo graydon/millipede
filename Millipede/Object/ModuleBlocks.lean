@@ -1,6 +1,10 @@
-import Millipede.Top.Modules
-import Millipede.RegAlloc.ModCongr
-import Millipede.Object.LinkProof
+module
+
+public import Millipede.Top.Modules
+public import Millipede.RegAlloc.ModCongr
+public import Millipede.Object.LinkProof
+
+@[expose] public section
 
 /-!
 # The program the modules make together, as blocks

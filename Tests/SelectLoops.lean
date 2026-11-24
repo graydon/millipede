@@ -1,4 +1,9 @@
-import Tests.Select
+module
+
+public import Tests.Select
+meta import Tests.Select
+
+@[expose] public section
 
 /-!
 # x64 runs of loops

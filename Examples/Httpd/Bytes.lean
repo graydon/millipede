@@ -1,6 +1,13 @@
-import Millipede.Meta.MpDef
-import Millipede.Format.Code
-import Examples.Httpd.Policy
+module
+
+public import Millipede.Meta.MpDef
+public import Millipede.Format.Code
+public import Examples.Httpd.Policy
+meta import Millipede.Meta.MpDef
+meta import Millipede.Format.Code
+meta import Examples.Httpd.Policy
+
+@[expose] public section
 
 /-!
 # Byte classes and searches over byte slices

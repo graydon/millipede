@@ -38,7 +38,7 @@ example : CompileSound.Statement compile arm64Linux := compile_sound_arm64
 LEAN
 ) && rc=0 || rc=$?
 if [ "$rc" -ne 0 ] || grep -q 'error' <<<"$hl"; then echo "$hl"; echo "audit: headline check failed"; exit 1; fi
-bad=$(tr ',[]' '\n\n\n' <<<"$hl" | sed -E 's/.*depends on axioms: *//; s/^ +//' | grep -vE '^$|^(propext|Classical\.choice|Quot\.sound)$|\._native\.bv_decide\.ax_[0-9_]+$' || true)
+bad=$(tr ',[]' '\n\n\n' <<<"$hl" | sed -E 's/.*depends on axioms: *//; s/^ +//' | grep -vE '^$|^(propext|Classical\.choice|Quot\.sound)$|\._native\.bv_decide\.ax_[0-9_]+✝?$' || true)
 if [ -n "$bad" ]; then echo "$hl"; echo "audit: a headline depends on other axioms: $bad"; exit 1; fi
 echo "proved: CompileSound.Statement compile x64Linux (Millipede.compile_sound)"
 echo "proved: CompileSound.Statement compile arm64Linux (Millipede.compile_sound_arm64)"

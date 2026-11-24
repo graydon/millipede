@@ -1,6 +1,10 @@
-import Millipede.Object.Prune
-import Millipede.Object.ModuleSelect
-import Millipede.Object.ModuleLive
+module
+
+public import Millipede.Object.Prune
+public import Millipede.Object.ModuleSelect
+public import Millipede.Object.ModuleLive
+
+@[expose] public section
 
 /-!
 # Selection of a pruned program

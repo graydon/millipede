@@ -1,4 +1,8 @@
-import Millipede.Target.A64.Exec
+module
+
+public import Millipede.Target.A64.Exec
+
+@[expose] public section
 
 /-!
 # Laws of the arm64 ISA model

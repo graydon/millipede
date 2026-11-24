@@ -1,4 +1,9 @@
-import Tests.Differential.Funcs
+module
+
+public import Tests.Differential.Funcs
+meta import Tests.Differential.Funcs
+
+@[expose] public section
 
 /-!
 # The harness that reads test cases from standard input

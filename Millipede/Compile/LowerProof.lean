@@ -1,4 +1,8 @@
-import Millipede.Compile.LowerFacts
+module
+
+public import Millipede.Compile.LowerFacts
+
+@[expose] public section
 
 /-!
 # Memory primitives of the refinement of `lower`

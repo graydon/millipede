@@ -1,4 +1,8 @@
-import Millipede.Compile.LowerInv
+module
+
+public import Millipede.Compile.LowerInv
+
+@[expose] public section
 
 /-!
 # The simulation predicate of the memory refinement

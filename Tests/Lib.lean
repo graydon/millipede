@@ -1,7 +1,15 @@
-import Millipede.Lib.Pool
-import Millipede.Lib.Bump
-import Tests.Link
-import Tests.Lower
+module
+
+public import Millipede.Lib.Pool
+public import Millipede.Lib.Bump
+public import Tests.Link
+public import Tests.Lower
+meta import Millipede.Lib.Pool
+meta import Millipede.Lib.Bump
+meta import Tests.Link
+meta import Tests.Lower
+
+@[expose] public section
 
 /-!
 # Tests for the arena library

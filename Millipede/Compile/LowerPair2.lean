@@ -1,4 +1,8 @@
-import Millipede.Compile.LowerGuard
+module
+
+public import Millipede.Compile.LowerGuard
+
+@[expose] public section
 
 /-!
 # Reading and writing the two elements `p[i], p[j]`

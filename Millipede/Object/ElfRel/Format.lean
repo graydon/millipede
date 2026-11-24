@@ -1,5 +1,9 @@
-import Millipede.Object.Elf.Format
-import Millipede.Object.Link
+module
+
+public import Millipede.Object.Elf.Format
+public import Millipede.Object.Link
+
+@[expose] public section
 
 /-!
 # The ELF64 relocatable object format

@@ -1,4 +1,8 @@
-import Millipede.Compile.LowerSim
+module
+
+public import Millipede.Compile.LowerSim
+
+@[expose] public section
 
 /-!
 # Loops of large constructors

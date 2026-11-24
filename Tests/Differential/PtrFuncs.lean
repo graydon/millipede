@@ -1,4 +1,9 @@
-import Tests.Differential.MemFuncs
+module
+
+public import Tests.Differential.MemFuncs
+meta import Tests.Differential.MemFuncs
+
+@[expose] public section
 
 /-!
 # Differential tests of pointers

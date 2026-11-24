@@ -1,5 +1,9 @@
-import Millipede.Compile.LowerCases
-import Millipede.Compile.LowerDisj
+module
+
+public import Millipede.Compile.LowerCases
+public import Millipede.Compile.LowerDisj
+
+@[expose] public section
 
 /-!
 # The memory refinement of places

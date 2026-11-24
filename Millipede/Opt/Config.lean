@@ -1,4 +1,8 @@
-import Millipede.Opt.Rules
+module
+
+public import Millipede.Opt.Rules
+
+@[expose] public section
 
 /-!
 # Which Core passes run

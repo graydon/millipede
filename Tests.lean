@@ -1,128 +1,129 @@
--- Root of the test library. Each test file adds its import here.
-import Tests.Core
-import Tests.Layout
-import Tests.Audit
-import Tests.Elf
-import Tests.MpDef
-import Tests.X64
-import Tests.Lower
-import Tests.Lin
-import Tests.Select
-import Tests.Link
-import Tests.Top
-import Tests.Differential.Funcs
-import Tests.MpDef2
-import Tests.Derive
-import Tests.Lib
-import Tests.Differential.MemFuncs
-import Tests.Differential.Mutants
-import Tests.Differential.PtrFuncs
-import Tests.Differential.SliceFuncs
-import Tests.Differential.IoTest
-import Tests.Differential.Cost
-import Tests.RevChunks
-import Tests.ByteBuf
-import Tests.LoopRef
-import Tests.Differential.LoopFuncs
-import Tests.Differential.DoFuncs
-import Tests.Differential.GenericFuncs
-import Tests.Differential.PairFuncs
-import Tests.Differential.InPlaceFuncs
-import Tests.PairRef
-import Tests.SlotsArgs
-import Tests.Slice
-import Tests.Bytes
-import Tests.Differential.ByteFuncs
-import Tests.Differential.SubViewFuncs
-import Tests.Differential.SlotFuncs
-import Tests.Rand
-import Tests.SelectLoops
-import Tests.Contracts
-import Tests.ProgramInv
-import Tests.Units
-import Tests.Differential.UnitFuncs
-import Tests.Modules
-import Tests.Brands
-import Tests.Analysis
-import Tests.Overflow
-import Tests.Differential.OverflowFuncs
-import Tests.Reactor
-import Tests.A64
-import Tests.A64Obj
-import Tests.A64Select
-import Tests.Differential.A64Mutants
-import Tests.Tutorial
-import Tests.DoNotation
-import Tests.Driver
-import Tests.Usability
-import Tests.Generic
-import Tests.Ledger
-import Tests.A64Reach
-import Tests.A64Frames
-import Tests.A64SelectLoops
-import Tests.LoopSafe
-import Tests.Opt
-import Tests.RegAlloc
-import Tests.Ring
-import Tests.X64Frames
-import Tests.Log
-import Tests.Tokens
-import Tests.Format
-import Tests.FormatKV
-import Tests.FormatKVSrv
-import Tests.Pe
-import Tests.MachO
-import Tests.Witness
-import Tests.ElfRel
-import Tests.ElfRelEmit
-import Tests.LoopBounds
-import Tests.FailedDefs
-import Tests.CalleeContracts
-import Tests.AutoHints
-import Tests.KVSpec
-import Tests.KVRefine
-import Tests.FormatGen
-import Tests.FormatGenFail
-import Tests.FormatGenProg
-import Tests.EnsuresEvents
-import Tests.EventInv
-import Tests.SplitSeed
-import Tests.Split
-import Tests.SplitEmit
-import Tests.UnitFile
-import Tests.MachineEcho
-import Tests.Differential.ShareFuncs
-import Tests.Labels
-import Tests.LabelsKV
-import Tests.LongBodies
-import Tests.Hoist
-import Tests.AutoScale
-import Tests.Scale
-import Tests.CheckScale
-import Tests.LowerTab
-import Tests.TableScale
-import Tests.SlotBind
-import Tests.LabelsSig
-import Tests.LabelsChain
-import Tests.LabelsKVSec
-import Tests.LabelsEndorse
-import Tests.LabelsNested
-import Tests.FormatRead
-import Tests.FormatLong
-import Tests.FormatPtSrv
-import Tests.StackRatio
-import Tests.Host
-import Tests.PathBound
-import Tests.Sep.A
-import Tests.Sep.B
-import Tests.Sep.C
-import Tests.StackRatio
-import Tests.CostSurface
-import Tests.Host
-import Tests.Platforms
-import Tests.Sep.Modular
-import Tests.NatContracts
-import Tests.Utf8
-import Tests.Sugar
-import Tests.Prune
-import Tests.SliceView
+module
+
+public import Tests.Core
+public import Tests.Layout
+public import Tests.Audit
+public import Tests.Elf
+public import Tests.MpDef
+public import Tests.X64
+public import Tests.Lower
+public import Tests.Lin
+public import Tests.Select
+public import Tests.Link
+public import Tests.Top
+public import Tests.Differential.Funcs
+public import Tests.MpDef2
+public import Tests.Derive
+public import Tests.Lib
+public import Tests.Differential.MemFuncs
+public import Tests.Differential.Mutants
+public import Tests.Differential.PtrFuncs
+public import Tests.Differential.SliceFuncs
+public import Tests.Differential.IoTest
+public import Tests.Differential.Cost
+public import Tests.RevChunks
+public import Tests.ByteBuf
+public import Tests.LoopRef
+public import Tests.Differential.LoopFuncs
+public import Tests.Differential.DoFuncs
+public import Tests.Differential.GenericFuncs
+public import Tests.Differential.PairFuncs
+public import Tests.Differential.InPlaceFuncs
+public import Tests.PairRef
+public import Tests.SlotsArgs
+public import Tests.Slice
+public import Tests.Bytes
+public import Tests.Differential.ByteFuncs
+public import Tests.Differential.SubViewFuncs
+public import Tests.Differential.SlotFuncs
+public import Tests.Rand
+public import Tests.SelectLoops
+public import Tests.Contracts
+public import Tests.ProgramInv
+public import Tests.Units
+public import Tests.Differential.UnitFuncs
+public import Tests.Modules
+public import Tests.Brands
+public import Tests.Analysis
+public import Tests.Overflow
+public import Tests.Differential.OverflowFuncs
+public import Tests.Reactor
+public import Tests.A64
+public import Tests.A64Obj
+public import Tests.A64Select
+public import Tests.Differential.A64Mutants
+public import Tests.Tutorial
+public import Tests.DoNotation
+public import Tests.Driver
+public import Tests.Usability
+public import Tests.Generic
+public import Tests.Ledger
+public import Tests.A64Reach
+public import Tests.A64Frames
+public import Tests.A64SelectLoops
+public import Tests.LoopSafe
+public import Tests.Opt
+public import Tests.RegAlloc
+public import Tests.Ring
+public import Tests.X64Frames
+public import Tests.Log
+public import Tests.Tokens
+public import Tests.Format
+public import Tests.FormatKV
+public import Tests.FormatKVSrv
+public import Tests.Pe
+public import Tests.MachO
+public import Tests.Witness
+public import Tests.ElfRel
+public import Tests.ElfRelEmit
+public import Tests.LoopBounds
+public import Tests.FailedDefs
+public import Tests.CalleeContracts
+public import Tests.AutoHints
+public import Tests.KVSpec
+public import Tests.KVRefine
+public import Tests.FormatGen
+public import Tests.FormatGenFail
+public import Tests.FormatGenProg
+public import Tests.EnsuresEvents
+public import Tests.EventInv
+public import Tests.SplitSeed
+public import Tests.Split
+public import Tests.SplitEmit
+public import Tests.UnitFile
+public import Tests.MachineEcho
+public import Tests.Differential.ShareFuncs
+public import Tests.Labels
+public import Tests.LabelsKV
+public import Tests.LongBodies
+public import Tests.Hoist
+public import Tests.AutoScale
+public import Tests.Scale
+public import Tests.CheckScale
+public import Tests.LowerTab
+public import Tests.TableScale
+public import Tests.SlotBind
+public import Tests.LabelsSig
+public import Tests.LabelsChain
+public import Tests.LabelsKVSec
+public import Tests.LabelsEndorse
+public import Tests.LabelsNested
+public import Tests.FormatRead
+public import Tests.FormatLong
+public import Tests.FormatPtSrv
+public import Tests.StackRatio
+public import Tests.Host
+public import Tests.PathBound
+public import Tests.Sep.A
+public import Tests.Sep.B
+public import Tests.Sep.C
+public import Tests.StackRatio
+public import Tests.CostSurface
+public import Tests.Host
+public import Tests.Platforms
+public import Tests.Sep.Modular
+public import Tests.NatContracts
+public import Tests.Utf8
+public import Tests.Sugar
+public import Tests.Prune
+public import Tests.SliceView

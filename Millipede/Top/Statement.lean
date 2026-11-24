@@ -1,5 +1,9 @@
-import Millipede.Core.Program
-import Millipede.Target.Target
+module
+
+public import Millipede.Core.Program
+public import Millipede.Target.Target
+
+@[expose] public section
 
 /-!
 # The top-level statement

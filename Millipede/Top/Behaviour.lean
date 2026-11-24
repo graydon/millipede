@@ -1,7 +1,11 @@
-import Millipede.Top.Examples
-import Millipede.Top.Trace
-import Millipede.Top.SoundA64
-import Millipede.Compile.LowerExt
+module
+
+public import Millipede.Top.Examples
+public import Millipede.Top.Trace
+public import Millipede.Top.SoundA64
+public import Millipede.Compile.LowerExt
+
+@[expose] public section
 
 /-!
 # What `hello` and `revchunks` do, for every oracle

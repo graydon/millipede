@@ -1,5 +1,11 @@
-import Millipede.Top.Examples
-import Tests.Host
+module
+
+public import Millipede.Top.Examples
+public import Tests.Host
+meta import Millipede.Top.Examples
+meta import Tests.Host
+
+@[expose] public section
 
 /-!
 # arm64 data addresses beyond 1 MiB

@@ -1,6 +1,10 @@
-import Millipede.Lib.Pool
-import Std.Tactic.Do
-import Std.WP
+module
+
+public import Millipede.Lib.Pool
+public import Std.Tactic.Do
+public import Std.WP
+
+@[expose] public section
 
 /-!
 # Slice helpers that fill, copy and reverse in place

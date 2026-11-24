@@ -1,9 +1,13 @@
-import Millipede.Lib.Bitmap
-import Millipede.Lib.Alloc
-import Millipede.Lib.Linear
-import Millipede.Meta.MpDef
-import Std.Tactic.Do
-import Std.WP
+module
+
+public import Millipede.Lib.Bitmap
+public import Millipede.Lib.Alloc
+public import Millipede.Lib.Linear
+public import Millipede.Meta.MpDef
+public import Std.Tactic.Do
+public import Std.WP
+
+@[expose] public section
 
 /-!
 # The pool arena

@@ -1,6 +1,10 @@
-import Millipede.Object.ModuleInit
-import Millipede.Object.ModuleCost
-import Millipede.Object.ModuleProof
+module
+
+public import Millipede.Object.ModuleInit
+public import Millipede.Object.ModuleCost
+public import Millipede.Object.ModuleProof
+
+@[expose] public section
 
 /-!
 # The link of the modules

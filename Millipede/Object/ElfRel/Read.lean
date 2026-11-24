@@ -1,4 +1,8 @@
-import Millipede.Object.ElfRel.Format
+module
+
+public import Millipede.Object.ElfRel.Format
+
+@[expose] public section
 
 /-!
 # The ELF64 relocatable-object reader

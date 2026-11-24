@@ -1,9 +1,13 @@
-import Millipede.Meta.Elab
-import Millipede.Meta.Contracts
-import Millipede.Meta.Program
-import Millipede.Meta.Prove
-import Millipede.Meta.Auto
-import Millipede.Meta.Iface
+module
+
+public import Millipede.Meta.Elab
+public import Millipede.Meta.Contracts
+public import Millipede.Meta.Program
+public import Millipede.Meta.Prove
+public import Millipede.Meta.Auto
+public import Millipede.Meta.Iface
+
+@[expose] public section
 
 /-!
 # `mp def`

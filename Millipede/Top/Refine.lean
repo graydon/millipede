@@ -1,5 +1,9 @@
-import Millipede.Meta.Reach
-import Millipede.Top.Trace
+module
+
+public import Millipede.Meta.Reach
+public import Millipede.Top.Trace
+
+@[expose] public section
 
 /-!
 # Abstract machines and their refinement by programs

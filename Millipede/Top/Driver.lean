@@ -1,5 +1,9 @@
-import Millipede.Top.LedgerTab
-import Millipede.Compile.UnitFile
+module
+
+public import Millipede.Top.LedgerTab
+public import Millipede.Compile.UnitFile
+
+@[expose] public section
 
 /-!
 # The driver's entries

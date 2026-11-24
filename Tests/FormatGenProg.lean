@@ -1,5 +1,11 @@
-import Tests.FormatGen
-import Millipede.Meta.Emit
+module
+
+public import Tests.FormatGen
+public import Millipede.Meta.Emit
+meta import Tests.FormatGen
+meta import Millipede.Meta.Emit
+
+@[expose] public section
 
 /-!
 # A program over the generated batch format

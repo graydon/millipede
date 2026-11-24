@@ -1,4 +1,9 @@
-import Tests.Differential.ByteFuncs
+module
+
+public import Tests.Differential.ByteFuncs
+meta import Tests.Differential.ByteFuncs
+
+@[expose] public section
 
 /-!
 # Differential tests of sub-slices, pairs of slice cells and size-expression bounds

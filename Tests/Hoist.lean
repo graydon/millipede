@@ -1,5 +1,11 @@
-import Tests.Differential.ShareFuncs
-import Millipede.Top.Driver
+module
+
+public import Tests.Differential.ShareFuncs
+public import Millipede.Top.Driver
+meta import Tests.Differential.ShareFuncs
+meta import Millipede.Top.Driver
+
+@[expose] public section
 
 /-!
 # Tests of the table form of Flat

@@ -1,4 +1,8 @@
-import Millipede.Compile.Lower
+module
+
+public import Millipede.Compile.Lower
+
+@[expose] public section
 
 /-!
 # The hand-back condition and the write-back obligation

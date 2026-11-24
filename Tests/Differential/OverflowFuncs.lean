@@ -1,4 +1,9 @@
-import Tests.Differential.SlotFuncs
+module
+
+public import Tests.Differential.SlotFuncs
+meta import Tests.Differential.SlotFuncs
+
+@[expose] public section
 
 /-!
 # Differential tests of checked and wrapping arithmetic

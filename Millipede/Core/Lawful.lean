@@ -1,4 +1,8 @@
-import Millipede.Core.Place
+module
+
+public import Millipede.Core.Place
+
+@[expose] public section
 
 /-!
 # Laws of the derived building blocks

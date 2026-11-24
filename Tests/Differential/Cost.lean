@@ -1,4 +1,9 @@
-import Tests.Differential.PtrFuncs
+module
+
+public import Tests.Differential.PtrFuncs
+meta import Tests.Differential.PtrFuncs
+
+@[expose] public section
 
 /-!
 # Cost regression for borrows

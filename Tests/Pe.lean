@@ -1,5 +1,11 @@
-import Millipede.Object.Pe.Laws
-import Millipede.Target.X64.Isa
+module
+
+public import Millipede.Object.Pe.Laws
+public import Millipede.Target.X64.Isa
+meta import Millipede.Object.Pe.Laws
+meta import Millipede.Target.X64.Isa
+
+@[expose] public section
 
 /-!
 # Tests for the PE32+ writer and loader model

@@ -1,7 +1,15 @@
-import Millipede.Lib.Pool
-import Millipede.Lib.Units
-import Millipede.Meta.Report
-import Millipede.Meta.Emit
+module
+
+public import Millipede.Lib.Pool
+public import Millipede.Lib.Units
+public import Millipede.Meta.Report
+public import Millipede.Meta.Emit
+meta import Millipede.Lib.Pool
+meta import Millipede.Lib.Units
+meta import Millipede.Meta.Report
+meta import Millipede.Meta.Emit
+
+@[expose] public section
 
 /-!
 # The tutorial's program, a bracket checker

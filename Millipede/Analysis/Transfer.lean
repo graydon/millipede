@@ -1,4 +1,8 @@
-import Millipede.Analysis.Analyze
+module
+
+public import Millipede.Analysis.Analyze
+
+@[expose] public section
 
 /-!
 # Soundness of the transfer functions

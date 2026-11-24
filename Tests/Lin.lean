@@ -1,6 +1,13 @@
-import Millipede.Compile.LinearizeProof
-import Millipede.Compile.LowerStack
-import Tests.Lower
+module
+
+public import Millipede.Compile.LinearizeProof
+public import Millipede.Compile.LowerStack
+public import Tests.Lower
+meta import Millipede.Compile.LinearizeProof
+meta import Millipede.Compile.LowerStack
+meta import Tests.Lower
+
+@[expose] public section
 
 /-!
 # Tests for `linearize` and the Lin interpreter

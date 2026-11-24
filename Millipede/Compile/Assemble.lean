@@ -1,5 +1,9 @@
-import Millipede.Compile.Asm
-import Millipede.Object.Obj
+module
+
+public import Millipede.Compile.Asm
+public import Millipede.Object.Obj
+
+@[expose] public section
 
 /-!
 # The generic assembler

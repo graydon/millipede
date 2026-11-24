@@ -1,6 +1,10 @@
-import Millipede.Core.Stack
-import Millipede.Core.Wf
-import Millipede.Core.Safe
+module
+
+public import Millipede.Core.Stack
+public import Millipede.Core.Wf
+public import Millipede.Core.Safe
+
+@[expose] public section
 
 /-!
 # Programs

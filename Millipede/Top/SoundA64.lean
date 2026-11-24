@@ -1,7 +1,11 @@
-import Millipede.Top.Sound
-import Millipede.Target.A64.SelectProof
-import Millipede.Target.SelInit
-import Millipede.RegAlloc.A64RegSound
+module
+
+public import Millipede.Top.Sound
+public import Millipede.Target.A64.SelectProof
+public import Millipede.Target.SelInit
+public import Millipede.RegAlloc.A64RegSound
+
+@[expose] public section
 
 /-!
 # Soundness of the compiler on arm64 Linux

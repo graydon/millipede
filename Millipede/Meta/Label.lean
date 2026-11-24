@@ -1,10 +1,20 @@
-import Lean
-import Millipede.Meta.Basic
-import Millipede.Meta.MpDef
-import Millipede.Flow.CT
-import Millipede.Flow.Modular
-import Millipede.Core.Sec
-import Millipede.Meta.Endorse
+module
+
+public import Lean
+public import Millipede.Meta.Basic
+public import Millipede.Meta.MpDef
+public import Millipede.Flow.CT
+public import Millipede.Flow.Modular
+public import Millipede.Core.Sec
+public import Millipede.Meta.Endorse
+public meta import Millipede.Meta.Basic
+public meta import Millipede.Meta.MpDef
+public meta import Millipede.Flow.CT
+public meta import Millipede.Flow.Modular
+public meta import Millipede.Core.Sec
+public meta import Millipede.Meta.Endorse
+
+@[expose] public meta section
 
 /-!
 # The flow checker and `mp flow`
@@ -1957,7 +1967,7 @@ syntax (name := mpPolicy) (docComment)? mpKw &"policy " term:max (&" constant_ti
     n := base.appendIndexAfter i
   let ty := mkApp (mkConst ``LabelType) L
   let val := mkApp (mkConst ``LabelType.mk) L
-  addDecl (Declaration.defnDecl (mkDefinitionValEx n [] ty val (.regular 0) .safe [n]))
+  addDecl (forceExpose := true) (Declaration.defnDecl (mkDefinitionValEx n [] ty val (.regular 0) .safe [n]))
   setReducibilityStatus n .instanceReducible
   addInstance n AttributeKind.«local» 1000
 
@@ -2275,7 +2285,7 @@ syntax (name := mpPolicyDef) (docComment)? mpKw &"policy " ident " := " term:max
       ← mkAppM ``List.append #[← mkAppM ``Policy.endorse #[base], added]]
     let decl := Declaration.defnDecl
       (mkDefinitionValEx declName [] (mkApp (mkConst ``Policy) L) val (.regular 0) .safe [declName])
-    addDecl decl
+    addDecl decl (forceExpose := true)
     compileDecl decl
     if let some doc := stx[0].getOptional? then
       addDocStringCore declName (← getDocStringText ⟨doc⟩)

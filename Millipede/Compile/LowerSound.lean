@@ -1,4 +1,8 @@
-import Millipede.Compile.LowerLoop
+module
+
+public import Millipede.Compile.LowerLoop
+
+@[expose] public section
 
 /-!
 # The memory refinement theorem for `lower`

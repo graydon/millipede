@@ -1,7 +1,15 @@
-import Millipede.Format.ServeCode
-import Millipede.Meta.FormatGen
-import Millipede.Meta.Emit
-import Millipede.Top.Behaviour
+module
+
+public import Millipede.Format.ServeCode
+public import Millipede.Meta.FormatGen
+public import Millipede.Meta.Emit
+public import Millipede.Top.Behaviour
+meta import Millipede.Format.ServeCode
+meta import Millipede.Meta.FormatGen
+meta import Millipede.Meta.Emit
+meta import Millipede.Top.Behaviour
+
+@[expose] public section
 
 /-!
 # A second server over generated formats

@@ -1,5 +1,9 @@
-import Millipede.Compile.Hoist
-import Millipede.Opt.Config
+module
+
+public import Millipede.Compile.Hoist
+public import Millipede.Opt.Config
+
+@[expose] public section
 
 /-!
 # The compilation unit

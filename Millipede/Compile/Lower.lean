@@ -1,6 +1,10 @@
-import Millipede.Core.Program
-import Millipede.Top.Statement
-import Millipede.Compile.Flat
+module
+
+public import Millipede.Core.Program
+public import Millipede.Top.Statement
+public import Millipede.Compile.Flat
+
+@[expose] public section
 
 /-!
 # Lowering Core to Flat

@@ -1,5 +1,10 @@
-import Lean
-import Millipede.Meta.ANF
+module
+
+public import Lean
+public import Millipede.Meta.ANF
+public meta import Millipede.Meta.ANF
+
+@[expose] public meta section
 
 /-!
 # Quantities in `mp def`

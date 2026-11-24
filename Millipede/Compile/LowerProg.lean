@@ -1,4 +1,8 @@
-import Millipede.Compile.LowerSound
+module
+
+public import Millipede.Compile.LowerSound
+
+@[expose] public section
 
 /-!
 # `lower` as a forward simulation of the reactor

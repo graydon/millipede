@@ -1,4 +1,9 @@
-import Millipede.Meta.FormatGen
+module
+
+public import Millipede.Meta.FormatGen
+meta import Millipede.Meta.FormatGen
+
+@[expose] public section
 
 /-!
 # A key-value protocol over format descriptions

@@ -1,5 +1,9 @@
-import Millipede.Target.A64.MacOS
-import Millipede.Target.SelRun
+module
+
+public import Millipede.Target.A64.MacOS
+public import Millipede.Target.SelRun
+
+@[expose] public section
 
 /-!
 # The macOS system-call routine does what `svc #0` does

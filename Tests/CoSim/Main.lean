@@ -1,5 +1,11 @@
-import Millipede.Top.Compile
-import Tests.Rand
+module
+
+public import Millipede.Top.Compile
+public import Tests.Rand
+meta import Millipede.Top.Compile
+meta import Tests.Rand
+
+@[expose] public section
 
 /-!
 # Co-simulation of the x64 model against qemu

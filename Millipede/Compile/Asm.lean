@@ -1,4 +1,8 @@
-import Millipede.Target.Target
+module
+
+public import Millipede.Target.Target
+
+@[expose] public section
 
 /-!
 # The Asm language

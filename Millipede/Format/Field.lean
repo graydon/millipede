@@ -1,4 +1,8 @@
-import Millipede.Format.Nested
+module
+
+public import Millipede.Format.Nested
+
+@[expose] public section
 
 /-!
 # Format descriptions: reading one field in place

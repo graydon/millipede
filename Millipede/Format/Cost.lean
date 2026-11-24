@@ -1,5 +1,9 @@
-import Millipede.Format.Model
-import Millipede.Meta.Sem
+module
+
+public import Millipede.Format.Model
+public import Millipede.Meta.Sem
+
+@[expose] public section
 
 /-!
 # Format descriptions: step bounds

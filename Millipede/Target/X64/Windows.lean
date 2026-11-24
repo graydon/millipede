@@ -1,7 +1,11 @@
-import Millipede.Target.X64.Select
-import Millipede.Object.Pe.Load
-import Millipede.Object.Pe.Write
-import Millipede.Object.Link
+module
+
+public import Millipede.Target.X64.Select
+public import Millipede.Object.Pe.Load
+public import Millipede.Object.Pe.Write
+public import Millipede.Object.Link
+
+@[expose] public section
 
 /-!
 # x64 Windows

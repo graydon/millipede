@@ -1,6 +1,10 @@
-import Millipede.Object.ModuleSym
-import Millipede.Object.ModuleCost
-import Millipede.Object.ModuleNames
+module
+
+public import Millipede.Object.ModuleSym
+public import Millipede.Object.ModuleCost
+public import Millipede.Object.ModuleNames
+
+@[expose] public section
 
 /-!
 # Selection of the program the modules make together

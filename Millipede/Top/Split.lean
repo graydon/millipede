@@ -1,6 +1,10 @@
-import Millipede.Top.SoundA64
-import Millipede.Object.ElfRel.Objects
-import Millipede.Object.SplitSame
+module
+
+public import Millipede.Top.SoundA64
+public import Millipede.Object.ElfRel.Objects
+public import Millipede.Object.SplitSame
+
+@[expose] public section
 
 /-!
 # Programs split over several objects

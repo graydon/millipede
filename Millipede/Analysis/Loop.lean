@@ -1,5 +1,9 @@
-import Millipede.Analysis.Transfer
-import Millipede.Meta.Sem
+module
+
+public import Millipede.Analysis.Transfer
+public import Millipede.Meta.Sem
+
+@[expose] public section
 
 /-!
 # Soundness of the loop analysis

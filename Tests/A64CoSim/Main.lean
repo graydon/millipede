@@ -1,6 +1,13 @@
-import Millipede.Target.A64.Exec
-import Millipede.Target.A64.Select
-import Tests.A64
+module
+
+public import Millipede.Target.A64.Exec
+public import Millipede.Target.A64.Select
+public import Tests.A64
+meta import Millipede.Target.A64.Exec
+meta import Millipede.Target.A64.Select
+meta import Tests.A64
+
+@[expose] public section
 
 /-!
 # Co-simulation of the arm64 model

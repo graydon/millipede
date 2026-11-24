@@ -1,9 +1,13 @@
-import Millipede.Target.SelRun
-import Millipede.RegAlloc.Lock
-import Millipede.Target.Budget
-import Millipede.Compile.LinearizeProof
-import Millipede.Compile.LowerStack
-import Millipede.Compile.LinearizeLower
+module
+
+public import Millipede.Target.SelRun
+public import Millipede.RegAlloc.Lock
+public import Millipede.Target.Budget
+public import Millipede.Compile.LinearizeProof
+public import Millipede.Compile.LowerStack
+public import Millipede.Compile.LinearizeLower
+
+@[expose] public section
 
 /-!
 # The simulation skeleton of instruction selection

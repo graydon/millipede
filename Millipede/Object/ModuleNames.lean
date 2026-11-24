@@ -1,5 +1,9 @@
-import Millipede.Object.Module
-import Std.Data.String.ToNat
+module
+
+public import Millipede.Object.Module
+public import Std.Data.String.ToNat
+
+@[expose] public section
 
 /-!
 # The names a module's object renames

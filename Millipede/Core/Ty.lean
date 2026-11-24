@@ -1,5 +1,9 @@
-import Millipede.Core.Shape
-import Millipede.Core.LE
+module
+
+public import Millipede.Core.Shape
+public import Millipede.Core.LE
+
+@[expose] public section
 
 /-!
 # Object types

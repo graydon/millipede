@@ -1,6 +1,13 @@
-import Millipede.Lib.ByteBuf
-import Millipede.Top.Sound
-import Tests.RevChunks
+module
+
+public import Millipede.Lib.ByteBuf
+public import Millipede.Top.Sound
+public import Tests.RevChunks
+meta import Millipede.Lib.ByteBuf
+meta import Millipede.Top.Sound
+meta import Tests.RevChunks
+
+@[expose] public section
 
 /-!
 # Tests of the I/O byte buffer

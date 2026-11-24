@@ -1,6 +1,13 @@
-import Millipede.Lib.Units
-import Millipede.Top.Examples
-import Millipede.Top.Compile
+module
+
+public import Millipede.Lib.Units
+public import Millipede.Top.Examples
+public import Millipede.Top.Compile
+meta import Millipede.Lib.Units
+meta import Millipede.Top.Examples
+meta import Millipede.Top.Compile
+
+@[expose] public section
 
 /-!
 # Tests for quantities with units

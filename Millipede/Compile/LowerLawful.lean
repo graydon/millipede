@@ -1,5 +1,9 @@
-import Millipede.Compile.LowerInv
-import Millipede.Meta.Sem
+module
+
+public import Millipede.Compile.LowerInv
+public import Millipede.Meta.Sem
+
+@[expose] public section
 
 /-!
 # Lawfulness of derived building blocks

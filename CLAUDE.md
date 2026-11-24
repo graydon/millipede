@@ -105,8 +105,10 @@ faults, before it lands.
 2. No functions that compute types where `simp` must see through them (`Env` is an inductive).
 3. Declarations added by an elaborator need `enableRealizationsForConst`. `autoImplicit` is off.
 4. Kernel reduction (`rfl`, `decide`) vs compiled evaluation (`#eval`): proofs use the first.
-5. Only `Millipede/Meta/` imports `Lean`. The library uses plain imports, not the module system
-   (`module`/`meta import`); do not convert files without a task that asks for it.
+5. Only `Millipede/Meta/` imports `Lean`. Every file is in Lean's module system: it starts with
+   `module`, imports with `public import`, and puts its declarations in `@[expose] public section`.
+   A file of elaborators uses `@[expose] public meta section` and also `public meta import`s the
+   modules its code calls, and a test file `meta import`s its imports so that `#eval` can run them.
 6. Your training data lags the toolchain. Check every API name against the installed source
    (`~/.elan/toolchains/*/src/lean`) or `#check`. Deprecation warnings are work items.
 7. Tests need teeth: each test suite must be shown to catch a seeded bug.

@@ -1,4 +1,9 @@
-import Millipede.Core.Data
+module
+
+public import Millipede.Core.Data
+meta import Millipede.Core.Data
+
+@[expose] public section
 
 /-!
 # Tests for data layout

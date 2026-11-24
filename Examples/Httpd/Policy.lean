@@ -1,4 +1,9 @@
-import Millipede.Meta.Label
+module
+
+public import Millipede.Meta.Label
+meta import Millipede.Meta.Label
+
+@[expose] public section
 
 /-!
 # The server's information-flow policy

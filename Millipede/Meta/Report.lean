@@ -1,8 +1,16 @@
-import Lean
-import Millipede.Meta.MpDef
-import Millipede.Meta.Audit
-import Millipede.Top.Ledger
-import Millipede.Meta.Endorse
+module
+
+public import Lean
+public import Millipede.Meta.MpDef
+public import Millipede.Meta.Audit
+public import Millipede.Top.Ledger
+public import Millipede.Meta.Endorse
+public meta import Millipede.Meta.MpDef
+public meta import Millipede.Meta.Audit
+public meta import Millipede.Top.Ledger
+public meta import Millipede.Meta.Endorse
+
+@[expose] public meta section
 
 /-!
 # `#mp_report`, the figures and proof status of a program or a function

@@ -1,4 +1,9 @@
-import Millipede.Object.ElfRel.Laws
+module
+
+public import Millipede.Object.ElfRel.Laws
+meta import Millipede.Object.ElfRel.Laws
+
+@[expose] public section
 
 /-!
 # Tests for the ELF64 relocatable-object writer and reader model

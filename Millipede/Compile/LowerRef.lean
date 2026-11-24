@@ -1,4 +1,8 @@
-import Millipede.Compile.LowerPair2
+module
+
+public import Millipede.Compile.LowerPair2
+
+@[expose] public section
 
 /-!
 # Scoped borrows as pointers

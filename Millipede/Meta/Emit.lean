@@ -1,9 +1,18 @@
-import Lean
-import Millipede.Meta.Program
-import Millipede.Meta.Audit
-import Millipede.Top.Driver
-import Millipede.Top.Sound
-import Millipede.Top.Modules
+module
+
+public import Lean
+public import Millipede.Meta.Program
+public import Millipede.Meta.Audit
+public import Millipede.Top.Driver
+public import Millipede.Top.Sound
+public import Millipede.Top.Modules
+public meta import Millipede.Meta.Program
+public meta import Millipede.Meta.Audit
+public meta import Millipede.Top.Driver
+public meta import Millipede.Top.Sound
+public meta import Millipede.Top.Modules
+
+@[expose] public meta section
 
 /-!
 # `#mp_compile`, `#mp_emit` and `mp_entry%`

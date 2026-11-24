@@ -1,4 +1,8 @@
-import Millipede.Core.Exp
+module
+
+public import Millipede.Core.Exp
+
+@[expose] public section
 
 /-!
 # The checker

@@ -1,4 +1,8 @@
-import Millipede.Flow.Sound
+module
+
+public import Millipede.Flow.Sound
+
+@[expose] public section
 
 /-!
 # Constant time at the source

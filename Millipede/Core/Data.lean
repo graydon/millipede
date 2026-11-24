@@ -1,4 +1,8 @@
-import Millipede.Core.Ty
+module
+
+public import Millipede.Core.Ty
+
+@[expose] public section
 
 /-!
 # Composite `Data` instances

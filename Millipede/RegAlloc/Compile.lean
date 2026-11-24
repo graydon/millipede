@@ -1,6 +1,10 @@
-import Millipede.Top.Sound
-import Millipede.RegAlloc.Alloc
-import Millipede.RegAlloc.A64Reg
+module
+
+public import Millipede.Top.Sound
+public import Millipede.RegAlloc.Alloc
+public import Millipede.RegAlloc.A64Reg
+
+@[expose] public section
 
 /-!
 # Allocation statistics

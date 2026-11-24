@@ -1,4 +1,9 @@
-import Millipede.Target.X64.Isa
+module
+
+public import Millipede.Target.X64.Isa
+meta import Millipede.Target.X64.Isa
+
+@[expose] public section
 
 /-!
 # Tests for the x64 ISA model

@@ -1,5 +1,9 @@
-import Millipede.Object.ModuleAsm
-import Millipede.Top.SoundA64
+module
+
+public import Millipede.Object.ModuleAsm
+public import Millipede.Top.SoundA64
+
+@[expose] public section
 
 /-!
 # The start of a program linked from renamed objects

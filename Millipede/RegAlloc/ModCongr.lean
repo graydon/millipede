@@ -1,5 +1,9 @@
-import Millipede.RegAlloc.Branch
-import Millipede.Object.Renumber
+module
+
+public import Millipede.RegAlloc.Branch
+public import Millipede.Object.Renumber
+
+@[expose] public section
 
 /-!
 # The checks of one function under renumbering

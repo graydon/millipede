@@ -1,9 +1,12 @@
-import Millipede.Compile.AssembleProof
-import Millipede.Target.SelExt
-import Millipede.Target.PMove
+module
 
-import Millipede.Target.X64.Budget
-import Millipede.Target.X64.MemData
+public import Millipede.Compile.AssembleProof
+public import Millipede.Target.SelExt
+public import Millipede.Target.PMove
+public import Millipede.Target.X64.Budget
+public import Millipede.Target.X64.MemData
+
+@[expose] public section
 
 /-!
 # Correctness of x64 instruction selection

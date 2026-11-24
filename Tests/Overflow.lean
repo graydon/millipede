@@ -1,5 +1,11 @@
-import Millipede.Meta.MpDef
-import Millipede.Meta.Report
+module
+
+public import Millipede.Meta.MpDef
+public import Millipede.Meta.Report
+meta import Millipede.Meta.MpDef
+meta import Millipede.Meta.Report
+
+@[expose] public section
 
 /-!
 # Tests for the forms of `+ - * / %` and the analyser in `mp def`

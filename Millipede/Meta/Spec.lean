@@ -1,7 +1,11 @@
-import Millipede.Meta.Sem
-import Millipede.Core.Program
-import Std.Tactic.Do
-import Std.WP
+module
+
+public import Millipede.Meta.Sem
+public import Millipede.Core.Program
+public import Std.Tactic.Do
+public import Std.WP
+
+@[expose] public section
 
 /-!
 # Contracts and invariants on the library side

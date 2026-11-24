@@ -1,4 +1,8 @@
-import Millipede.Meta.MpDef
+module
+
+public import Millipede.Meta.MpDef
+
+@[expose] public section
 
 /-!
 # Standard units

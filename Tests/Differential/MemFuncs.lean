@@ -1,4 +1,9 @@
-import Tests.Differential.Harness
+module
+
+public import Tests.Differential.Harness
+meta import Tests.Differential.Harness
+
+@[expose] public section
 
 /-!
 # Differential tests of functions over memory

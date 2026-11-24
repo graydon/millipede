@@ -1,5 +1,11 @@
-import Millipede.Meta.Label
-import Millipede.Meta.Report
+module
+
+public import Millipede.Meta.Label
+public import Millipede.Meta.Report
+meta import Millipede.Meta.Label
+meta import Millipede.Meta.Report
+
+@[expose] public section
 
 /-!
 # Tests of endorsements
@@ -223,7 +229,7 @@ mp policy polUnused := pol
 endorse LabelsEndorse.clampLen from Integ.untrusted to Integ.trusted
   because "its result is a length of at most 64, which every buffer it is used with holds"
   by clampLen.spec
-  declared in `Millipede.Tests.LabelsEndorse.pol` at Tests.LabelsEndorse:55
+  declared in `Millipede.Tests.LabelsEndorse.pol` at Tests.LabelsEndorse:61
   used by the checks of `LabelsEndorse.useLen`, `LabelsEndorse.echo` -/
 #guard_msgs in
 #mp_endorsements pol
@@ -232,12 +238,12 @@ endorse LabelsEndorse.clampLen from Integ.untrusted to Integ.trusted
 endorse LabelsEndorse.clampLen from Integ.untrusted to Integ.trusted
   because "its result is a length of at most 64, which every buffer it is used with holds"
   by clampLen.spec
-  declared in `Millipede.Tests.LabelsEndorse.pol` at Tests.LabelsEndorse:55
+  declared in `Millipede.Tests.LabelsEndorse.pol` at Tests.LabelsEndorse:61
   unused: no flow check under this policy calls it
 endorse LabelsEndorse.same from Integ.untrusted to Integ.trusted
   because "an equality test on untrusted data"
   cites no theorem
-  declared in `Millipede.Tests.LabelsEndorse.polUnused` at Tests.LabelsEndorse:220
+  declared in `Millipede.Tests.LabelsEndorse.polUnused` at Tests.LabelsEndorse:226
   unused: no flow check under this policy calls it -/
 #guard_msgs in
 #mp_endorsements polUnused
@@ -254,14 +260,14 @@ run_cmd do
     "  endorse LabelsEndorse.clampLen from Integ.untrusted to Integ.trusted",
     "    because \"its result is a length of at most 64, which every buffer it is used with holds\"",
     "    by clampLen.spec",
-    "    declared in `Millipede.Tests.LabelsEndorse.pol` at Tests.LabelsEndorse:55",
+    "    declared in `Millipede.Tests.LabelsEndorse.pol` at Tests.LabelsEndorse:61",
     "    called in `LabelsEndorse.rStep`"]
   expect ``login [
     "information flow under `cpol`: 1 endorsement(s) used",
     "  endorse LabelsEndorse.same from Conf.secret to Conf.pub",
     "    because \"it reveals one bit, whether the guess is the secret, which the protocol answers\"",
     "    by same.spec",
-    "    declared in `Millipede.Tests.LabelsEndorse.cpol` at Tests.LabelsEndorse:206",
+    "    declared in `Millipede.Tests.LabelsEndorse.cpol` at Tests.LabelsEndorse:212",
     "    called in `LabelsEndorse.login`"]
 
 end Millipede.Tests.LabelsEndorse

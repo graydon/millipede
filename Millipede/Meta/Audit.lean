@@ -1,4 +1,10 @@
-import Lean
+module
+
+public import Lean
+public import Lean.Meta.Native
+public meta import Lean.Meta.Native
+
+@[expose] public meta section
 
 /-!
 # `#audit` and `#audit_ledger`
@@ -103,10 +109,13 @@ def bvDecideShape (env : Environment) (a : Name) : Except MessageData Expr := do
   unless ai.levelParams.isEmpty && !ai.isUnsafe do
     throw m!"it is universe-polymorphic or unsafe"
   let m := declModule env a
-  match env.find? p with
+  -- In a module the proof of a public theorem `P` runs in the private scope, so `bv_decide` names
+  -- its axiom and arguments after the private name of `P`.
+  let o := if env.contains p then p else privateToUserName p
+  match env.find? o with
   | some (.thmInfo _) =>
-    unless declModule env p == m do throw m!"its owner {p} is in another module"
-  | _ => throw m!"its owner {p} is not a theorem"
+    unless declModule env o == m do throw m!"its owner {o} is in another module"
+  | _ => throw m!"its owner {o} is not a theorem"
   let some (ty, lhs, rhs) := ai.type.eq? | throw m!"its type is not an equation"
   unless ty == mkConst ``Bool && rhs == mkConst ``Bool.true do
     throw m!"its type is not `_ = true` in Bool"

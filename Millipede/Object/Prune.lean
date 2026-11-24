@@ -1,4 +1,8 @@
-import Millipede.Object.Renumber
+module
+
+public import Millipede.Object.Renumber
+
+@[expose] public section
 
 /-!
 # Keeping the functions a program calls

@@ -1,4 +1,9 @@
-import Millipede.Top.Accept
+module
+
+public import Millipede.Top.Accept
+meta import Millipede.Top.Accept
+
+@[expose] public section
 
 /-!
 # Tests of the behaviour theorems of `hello` and `revchunks`

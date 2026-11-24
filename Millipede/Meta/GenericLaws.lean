@@ -1,4 +1,8 @@
-import Millipede.Core.Lawful
+module
+
+public import Millipede.Core.Lawful
+
+@[expose] public section
 
 /-!
 # Layout laws for every parameter

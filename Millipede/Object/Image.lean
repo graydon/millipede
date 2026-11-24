@@ -1,4 +1,8 @@
-import Millipede.Target.Abi
+module
+
+public import Millipede.Target.Abi
+
+@[expose] public section
 
 /-!
 # Linked images

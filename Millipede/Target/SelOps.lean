@@ -1,4 +1,8 @@
-import Millipede.Target.SelCases
+module
+
+public import Millipede.Target.SelCases
+
+@[expose] public section
 
 /-!
 # Frame-local cases proved over an ISA's operations

@@ -1,4 +1,9 @@
-import Millipede.Meta.Label
+module
+
+public import Millipede.Meta.Label
+meta import Millipede.Meta.Label
+
+@[expose] public section
 
 /-!
 # Tests of labels on the fields of nested structures

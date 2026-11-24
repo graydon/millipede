@@ -1,4 +1,11 @@
-import Examples.Httpd.Server
+module
+
+public import Examples.Httpd.Server
+meta import Examples.Httpd.Server
+-- The check below reads the proofs of the derivations, which only an `import all` sees.
+import all Examples.Httpd.Server
+
+@[expose] public section
 
 /-!
 # Information flow in the server
@@ -53,7 +60,7 @@ run_cmd do
 endorse Httpd.classify from Integ.untrusted to Integ.trusted
   because "the decision answers the request at the front of the input: its request line and headers are read by `parseReqLine` and `parseHeaders`, which are proved against the specification's `reqLine` and `hdrs`, and an input they refuse gets a refusal; that the whole decision agrees with the specification is not proved"
   by parseReqLine.spec, parseHeaders.spec
-  declared in `Httpd.httpdPol` at Examples.Httpd.Policy:31
+  declared in `Httpd.httpdPol` at Examples.Httpd.Policy:36
   used by the checks of `Httpd.serveNext`, `Httpd.stepR`, `Httpd.httpd` -/
 #guard_msgs in
 #mp_endorsements httpdPol

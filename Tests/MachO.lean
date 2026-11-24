@@ -1,5 +1,11 @@
-import Millipede.Object.MachO.Laws
-import Millipede.Object.Obj
+module
+
+public import Millipede.Object.MachO.Laws
+public import Millipede.Object.Obj
+meta import Millipede.Object.MachO.Laws
+meta import Millipede.Object.Obj
+
+@[expose] public section
 
 /-!
 # Tests for the Mach-O writer and loader model

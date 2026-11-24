@@ -1,7 +1,15 @@
-import Tests.FormatKV
-import Millipede.Meta.Emit
-import Millipede.Meta.Report
-import Millipede.Format.ServeCode
+module
+
+public import Tests.FormatKV
+public import Millipede.Meta.Emit
+public import Millipede.Meta.Report
+public import Millipede.Format.ServeCode
+meta import Tests.FormatKV
+meta import Millipede.Meta.Emit
+meta import Millipede.Meta.Report
+meta import Millipede.Format.ServeCode
+
+@[expose] public section
 
 /-!
 # A key-value server over the formats of Tests/FormatKV.lean

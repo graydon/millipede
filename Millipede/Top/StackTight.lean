@@ -1,4 +1,8 @@
-import Millipede.Top.SoundA64
+module
+
+public import Millipede.Top.SoundA64
+
+@[expose] public section
 
 /-!
 # The stack the image asks for

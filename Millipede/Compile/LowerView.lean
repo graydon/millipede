@@ -1,5 +1,9 @@
-import Millipede.Compile.LowerRef
-import Millipede.Compile.HandBack
+module
+
+public import Millipede.Compile.LowerRef
+public import Millipede.Compile.HandBack
+
+@[expose] public section
 
 /-!
 # Shared lemmas on slice views in memory

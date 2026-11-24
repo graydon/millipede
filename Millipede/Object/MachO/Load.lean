@@ -1,4 +1,8 @@
-import Millipede.Object.MachO.Format
+module
+
+public import Millipede.Object.MachO.Format
+
+@[expose] public section
 
 /-!
 # The Mach-O loader model

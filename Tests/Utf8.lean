@@ -1,7 +1,15 @@
-import Millipede.Lib.Utf8
-import Millipede.Lib.ByteBuf
-import Millipede.Top.Sound
-import Tests.Host
+module
+
+public import Millipede.Lib.Utf8
+public import Millipede.Lib.ByteBuf
+public import Millipede.Top.Sound
+public import Tests.Host
+meta import Millipede.Lib.Utf8
+meta import Millipede.Lib.ByteBuf
+meta import Millipede.Top.Sound
+meta import Tests.Host
+
+@[expose] public section
 
 /-!
 # Tests of the UTF-8 library

@@ -1,6 +1,10 @@
-import Millipede.Object.Elf.Write
-import Millipede.Object.Elf.Load
-import Millipede.Object.Format
+module
+
+public import Millipede.Object.Elf.Write
+public import Millipede.Object.Elf.Load
+public import Millipede.Object.Format
+
+@[expose] public section
 
 /-!
 # Laws of the ELF64 format

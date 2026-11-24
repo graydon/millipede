@@ -1,4 +1,8 @@
-import Millipede.Format.Code
+module
+
+public import Millipede.Format.Code
+
+@[expose] public section
 
 /-!
 # Format descriptions: repetitions in Millipede

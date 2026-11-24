@@ -1,5 +1,11 @@
-import Examples.Httpd.ReqLine
-import Millipede.Lib.SliceView
+module
+
+public import Examples.Httpd.ReqLine
+public import Millipede.Lib.SliceView
+meta import Examples.Httpd.ReqLine
+meta import Millipede.Lib.SliceView
+
+@[expose] public section
 
 /-!
 # Tests for passing sub-slices to callees

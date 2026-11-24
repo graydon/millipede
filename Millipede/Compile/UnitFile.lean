@@ -1,4 +1,8 @@
-import Millipede.Compile.Unit
+module
+
+public import Millipede.Compile.Unit
+
+@[expose] public section
 
 /-!
 # The unit file

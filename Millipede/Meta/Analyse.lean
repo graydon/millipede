@@ -1,6 +1,12 @@
-import Lean
-import Millipede.Analysis.Sound
-import Millipede.Meta.Basic
+module
+
+public import Lean
+public import Millipede.Analysis.Sound
+public import Millipede.Meta.Basic
+public meta import Millipede.Analysis.Sound
+public meta import Millipede.Meta.Basic
+
+@[expose] public meta section
 
 /-!
 # The analyser in `mp def`
@@ -309,7 +315,7 @@ def analyse (declName : Name) (goalTy Γ expT : Expr) (expName : Name) (nParams 
       { name := expRName, levelParams := [], type := ci.type, value := valR,
         hints := .regular (getMaxHeight (← getEnv) valR + 1),
         safety := .safe }
-    addDecl decl
+    addDecl decl (forceExpose := true)
     enableRealizationsForConst expRName
     let lhs := mkApp3 (mkConst ``Prod.fst [1, 0]) (mkApp2 (mkConst ``Exp) Γ expT)
       (mkApp (mkConst ``List [0]) (mkConst ``Bool)) relax

@@ -1,4 +1,9 @@
-import Millipede.Meta.Emit
+module
+
+public import Millipede.Meta.Emit
+meta import Millipede.Meta.Emit
+
+@[expose] public section
 
 /-!
 # Module compilation: the lowest module

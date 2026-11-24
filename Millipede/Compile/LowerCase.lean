@@ -1,4 +1,8 @@
-import Millipede.Compile.LowerLet
+module
+
+public import Millipede.Compile.LowerLet
+
+@[expose] public section
 
 /-!
 # The memory refinement of enum `case`

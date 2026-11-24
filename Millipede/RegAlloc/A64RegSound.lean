@@ -1,5 +1,9 @@
-import Millipede.RegAlloc.A64RegCall
-import Millipede.Target.SelInit
+module
+
+public import Millipede.RegAlloc.A64RegCall
+public import Millipede.Target.SelInit
+
+@[expose] public section
 
 /-!
 # arm64 with register locations: the loader's start and `main`'s entry

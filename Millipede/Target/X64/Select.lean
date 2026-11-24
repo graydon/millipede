@@ -1,9 +1,13 @@
-import Millipede.Compile.Asm
-import Millipede.RegAlloc.Live
-import Millipede.Compile.Lin
-import Millipede.Target.X64.Isa
-import Millipede.Target.SelDriver
-import Millipede.Target.CallArgs
+module
+
+public import Millipede.Compile.Asm
+public import Millipede.RegAlloc.Live
+public import Millipede.Compile.Lin
+public import Millipede.Target.X64.Isa
+public import Millipede.Target.SelDriver
+public import Millipede.Target.CallArgs
+
+@[expose] public section
 
 /-!
 # Instruction selection for x64

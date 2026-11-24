@@ -1,6 +1,13 @@
-import Millipede.Meta.MpDef
-import Millipede.Lib.Pool
-import Tests.Core
+module
+
+public import Millipede.Meta.MpDef
+public import Millipede.Lib.Pool
+public import Tests.Core
+meta import Millipede.Meta.MpDef
+meta import Millipede.Lib.Pool
+meta import Tests.Core
+
+@[expose] public section
 
 /-!
 # Tests for the cost of the checks on long bodies and deep calls

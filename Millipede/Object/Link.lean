@@ -1,7 +1,11 @@
-import Millipede.Object.Image
-import Millipede.Object.Obj
-import Std.Data.HashMap
-import Std.Data.HashSet
+module
+
+public import Millipede.Object.Image
+public import Millipede.Object.Obj
+public import Std.Data.HashMap
+public import Std.Data.HashSet
+
+@[expose] public section
 
 /-!
 # The linker

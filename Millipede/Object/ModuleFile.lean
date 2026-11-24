@@ -1,5 +1,9 @@
-import Millipede.Object.Module
-import Millipede.Compile.UnitFile
+module
+
+public import Millipede.Object.Module
+public import Millipede.Compile.UnitFile
+
+@[expose] public section
 
 /-!
 # Module files

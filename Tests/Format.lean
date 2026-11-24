@@ -1,4 +1,9 @@
-import Millipede.Format.Theorems
+module
+
+public import Millipede.Format.Theorems
+meta import Millipede.Format.Theorems
+
+@[expose] public section
 
 /-!
 # Format descriptions: the model on concrete messages

@@ -1,6 +1,10 @@
-import Millipede.Target.A64.Select
-import Millipede.RegAlloc.Live
-import Millipede.Target.PMove
+module
+
+public import Millipede.Target.A64.Select
+public import Millipede.RegAlloc.Live
+public import Millipede.Target.PMove
+
+@[expose] public section
 
 /-!
 # arm64 instruction selection with register locations

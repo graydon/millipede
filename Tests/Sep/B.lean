@@ -1,4 +1,9 @@
-import Tests.Sep.A
+module
+
+public import Tests.Sep.A
+meta import Tests.Sep.A
+
+@[expose] public section
 
 /-!
 # Module compilation: the middle module

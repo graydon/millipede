@@ -1,4 +1,8 @@
-import Millipede.Top.Compile
+module
+
+public import Millipede.Top.Compile
+
+@[expose] public section
 
 /-!
 # The assumption ledger

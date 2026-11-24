@@ -1,4 +1,8 @@
-import Millipede.Target.Isa
+module
+
+public import Millipede.Target.Isa
+
+@[expose] public section
 
 /-!
 # ABI models

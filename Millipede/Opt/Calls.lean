@@ -1,5 +1,9 @@
-import Millipede.Opt.Config
-import Millipede.Core.SiteFacts
+module
+
+public import Millipede.Opt.Config
+public import Millipede.Core.SiteFacts
+
+@[expose] public section
 
 /-!
 # A rewrite split at the call sites

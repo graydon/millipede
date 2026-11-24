@@ -1,6 +1,10 @@
-import Millipede.Meta.MpDef
-import Millipede.Lib.Pool
-import Millipede.Lib.Bump
+module
+
+public import Millipede.Meta.MpDef
+public import Millipede.Lib.Pool
+public import Millipede.Lib.Bump
+
+@[expose] public section
 
 /-!
 # `pooltally`: a reactor holding arena keys across steps

@@ -1,5 +1,9 @@
-import Millipede.Format.Serve
-import Millipede.Compile.LowerExt
+module
+
+public import Millipede.Format.Serve
+public import Millipede.Compile.LowerExt
+
+@[expose] public section
 
 /-!
 # Servers over formats: the shared code

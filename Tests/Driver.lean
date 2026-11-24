@@ -1,5 +1,11 @@
-import Millipede.Top.Examples
-import Millipede.Meta.Emit
+module
+
+public import Millipede.Top.Examples
+public import Millipede.Meta.Emit
+meta import Millipede.Top.Examples
+meta import Millipede.Meta.Emit
+
+@[expose] public section
 
 /-!
 # Tests for the driver's safety check

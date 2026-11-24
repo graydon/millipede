@@ -1,4 +1,8 @@
-import Millipede.Compile.LowerView
+module
+
+public import Millipede.Compile.LowerView
+
+@[expose] public section
 
 /-!
 # References to the pair `p[i], p[j]`

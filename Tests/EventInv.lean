@@ -1,5 +1,11 @@
-import Millipede.Meta.MpDef
-import Millipede.Meta.Reach
+module
+
+public import Millipede.Meta.MpDef
+public import Millipede.Meta.Reach
+meta import Millipede.Meta.MpDef
+meta import Millipede.Meta.Reach
+
+@[expose] public section
 
 /-!
 # Tests of root invariants across callees with contracts about events

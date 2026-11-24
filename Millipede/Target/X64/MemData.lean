@@ -1,6 +1,10 @@
-import Millipede.Target.X64.Laws
-import Millipede.Compile.Lin
-import Millipede.Target.SelMem
+module
+
+public import Millipede.Target.X64.Laws
+public import Millipede.Compile.Lin
+public import Millipede.Target.SelMem
+
+@[expose] public section
 
 /-!
 # Lin's memory in the x64 data region

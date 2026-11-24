@@ -1,4 +1,8 @@
-import Millipede.Core.Wf
+module
+
+public import Millipede.Core.Wf
+
+@[expose] public section
 
 /-!
 # The checker in time proportional to the term

@@ -1,6 +1,12 @@
-import Lean
-import Millipede.Meta.Contracts
-import Millipede.Meta.Program
+module
+
+public import Lean
+public import Millipede.Meta.Contracts
+public import Millipede.Meta.Program
+public meta import Millipede.Meta.Contracts
+public meta import Millipede.Meta.Program
+
+@[expose] public meta section
 
 /-!
 # `mp prove`, one command for obligations, contracts and root invariants

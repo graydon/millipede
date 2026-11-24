@@ -1,5 +1,9 @@
-import Millipede.Compile.LinearizeProof
-import Millipede.Compile.LowerProg
+module
+
+public import Millipede.Compile.LinearizeProof
+public import Millipede.Compile.LowerProg
+
+@[expose] public section
 
 /-!
 # Lowering followed by linearization

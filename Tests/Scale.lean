@@ -1,4 +1,9 @@
-import Millipede.Top.Driver
+module
+
+public import Millipede.Top.Driver
+meta import Millipede.Top.Driver
+
+@[expose] public section
 
 /-!
 # A program of many functions

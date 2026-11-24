@@ -1,5 +1,9 @@
-import Millipede.Target.X64.SelectProof
-import Millipede.RegAlloc.Live
+module
+
+public import Millipede.Target.X64.SelectProof
+public import Millipede.RegAlloc.Live
+
+@[expose] public section
 
 /-!
 # Correctness of x64 calls, returns and entry

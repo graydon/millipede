@@ -1,4 +1,8 @@
-import Millipede.RegAlloc.Check
+module
+
+public import Millipede.RegAlloc.Check
+
+@[expose] public section
 
 /-!
 # The register allocator

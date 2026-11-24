@@ -1,4 +1,8 @@
-import Millipede.Object.ModuleBudget
+module
+
+public import Millipede.Object.ModuleBudget
+
+@[expose] public section
 
 /-!
 # Instruction counts of a renamed function

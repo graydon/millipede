@@ -1,3 +1,7 @@
+module
+
+@[expose] public section
+
 /-!
 # The modelled arm64 instruction subset
 

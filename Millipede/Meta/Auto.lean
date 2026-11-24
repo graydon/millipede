@@ -1,5 +1,10 @@
-import Lean
-import Millipede.Meta.Contracts
+module
+
+public import Lean
+public import Millipede.Meta.Contracts
+public meta import Millipede.Meta.Contracts
+
+@[expose] public meta section
 
 /-!
 # `mp_auto`, the usual proof of a contract or of obligations

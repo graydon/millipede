@@ -1,5 +1,9 @@
-import Millipede.Compile.LowerSlice
-import Millipede.Compile.LowerRestr
+module
+
+public import Millipede.Compile.LowerSlice
+public import Millipede.Compile.LowerRestr
+
+@[expose] public section
 
 /-!
 # The memory refinement of bounded loops

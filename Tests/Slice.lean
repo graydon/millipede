@@ -1,5 +1,11 @@
-import Millipede.Lib.ByteBuf
-import Millipede.Top.Sound
+module
+
+public import Millipede.Lib.ByteBuf
+public import Millipede.Top.Sound
+meta import Millipede.Lib.ByteBuf
+meta import Millipede.Top.Sound
+
+@[expose] public section
 
 /-!
 # Tests for the slice helpers and the byte buffer

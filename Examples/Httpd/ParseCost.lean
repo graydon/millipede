@@ -1,4 +1,9 @@
-import Examples.Httpd.HeaderCost
+module
+
+public import Examples.Httpd.HeaderCost
+meta import Examples.Httpd.HeaderCost
+
+@[expose] public section
 
 /-!
 # The cost of reading the header block

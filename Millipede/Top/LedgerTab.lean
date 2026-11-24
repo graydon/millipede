@@ -1,5 +1,9 @@
-import Millipede.Top.Ledger
-import Millipede.Compile.CostTab
+module
+
+public import Millipede.Top.Ledger
+public import Millipede.Compile.CostTab
+
+@[expose] public section
 
 /-!
 # The ledger's facts with each callee of the table visited once

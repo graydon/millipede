@@ -1,5 +1,11 @@
-import Tests.Differential.PairFuncs
-import Millipede.Lib.Slice
+module
+
+public import Tests.Differential.PairFuncs
+public import Millipede.Lib.Slice
+meta import Tests.Differential.PairFuncs
+meta import Millipede.Lib.Slice
+
+@[expose] public section
 
 /-!
 # Differential tests of in-place loops

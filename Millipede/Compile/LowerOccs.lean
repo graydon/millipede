@@ -1,6 +1,10 @@
-import Millipede.Compile.Lower
-import Millipede.Compile.HandBack
-import Millipede.Core.WfSound
+module
+
+public import Millipede.Compile.Lower
+public import Millipede.Compile.HandBack
+public import Millipede.Core.WfSound
+
+@[expose] public section
 
 /-!
 # Occupancy windows

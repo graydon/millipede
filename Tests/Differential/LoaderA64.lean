@@ -1,6 +1,13 @@
-import Tests.Differential.IoTest
-import Millipede.Target.A64.SelectProof
-import Millipede.Target.SelInit
+module
+
+public import Tests.Differential.IoTest
+public import Millipede.Target.A64.SelectProof
+public import Millipede.Target.SelInit
+meta import Tests.Differential.IoTest
+meta import Millipede.Target.A64.SelectProof
+meta import Millipede.Target.SelInit
+
+@[expose] public section
 
 /-!
 # The arm64 loader model against the kernel

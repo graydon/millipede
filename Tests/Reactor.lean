@@ -1,6 +1,13 @@
-import Millipede.Lib.Pool
-import Millipede.Lib.Units
-import Millipede.Top.Tally
+module
+
+public import Millipede.Lib.Pool
+public import Millipede.Lib.Units
+public import Millipede.Top.Tally
+meta import Millipede.Lib.Pool
+meta import Millipede.Lib.Units
+meta import Millipede.Top.Tally
+
+@[expose] public section
 
 /-!
 # A reactor over a pool, proved automatically

@@ -1,3 +1,7 @@
+module
+
+@[expose] public section
+
 /-!
 # SplitMix64, the pseudo-random generator of the differential and co-simulation drivers
 -/

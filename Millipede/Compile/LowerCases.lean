@@ -1,4 +1,8 @@
-import Millipede.Compile.LowerSim
+module
+
+public import Millipede.Compile.LowerSim
+
+@[expose] public section
 
 /-!
 # The memory refinement of atoms, scalars and control

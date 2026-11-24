@@ -1,4 +1,9 @@
-import Tests.A64Select
+module
+
+public import Tests.A64Select
+meta import Tests.A64Select
+
+@[expose] public section
 
 /-!
 # arm64 runs of loops

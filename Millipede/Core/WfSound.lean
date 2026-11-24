@@ -1,5 +1,9 @@
-import Millipede.Core.Wf
-import Millipede.Core.Denote
+module
+
+public import Millipede.Core.Wf
+public import Millipede.Core.Denote
+
+@[expose] public section
 
 /-!
 # What the borrow checker guarantees

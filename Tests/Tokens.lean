@@ -1,4 +1,9 @@
-import Tests.Log
+module
+
+public import Tests.Log
+meta import Tests.Log
+
+@[expose] public section
 
 /-!
 # Tests of capability tokens and typestate

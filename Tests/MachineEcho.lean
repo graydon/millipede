@@ -1,5 +1,11 @@
-import Millipede.Top.Refine
-import Millipede.Top.Examples
+module
+
+public import Millipede.Top.Refine
+public import Millipede.Top.Examples
+meta import Millipede.Top.Refine
+meta import Millipede.Top.Examples
+
+@[expose] public section
 
 /-!
 # An echo server refines its machine

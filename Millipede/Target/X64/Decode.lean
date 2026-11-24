@@ -1,4 +1,8 @@
-import Millipede.Target.X64.Encode
+module
+
+public import Millipede.Target.X64.Encode
+
+@[expose] public section
 
 /-!
 # The x64 decoder

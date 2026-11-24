@@ -1,7 +1,11 @@
-import Millipede.Meta.MpDef
-import Millipede.Top.Sound
-import Millipede.Lib.Pool
-import Millipede.Lib.Bump
+module
+
+public import Millipede.Meta.MpDef
+public import Millipede.Top.Sound
+public import Millipede.Lib.Pool
+public import Millipede.Lib.Bump
+
+@[expose] public section
 
 /-!
 # `reqspool` and `reqsbump`: one client of the allocator interface, two implementations

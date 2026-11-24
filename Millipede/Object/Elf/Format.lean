@@ -1,4 +1,8 @@
-import Millipede.Object.Image
+module
+
+public import Millipede.Object.Image
+
+@[expose] public section
 
 /-!
 # The ELF64 file format

@@ -1,5 +1,9 @@
-import Millipede.Lib.Linear
-import Millipede.Meta.Derive
+module
+
+public import Millipede.Lib.Linear
+public import Millipede.Meta.Derive
+
+@[expose] public section
 
 /-!
 # Capability tokens

@@ -1,4 +1,8 @@
-import Millipede.Opt.Config
+module
+
+public import Millipede.Opt.Config
+
+@[expose] public section
 
 /-!
 # The steps of a rewritten term

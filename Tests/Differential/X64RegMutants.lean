@@ -1,5 +1,11 @@
-import Millipede.Top.Compile
-import Tests.Differential.A64Mutants
+module
+
+public import Millipede.Top.Compile
+public import Tests.Differential.A64Mutants
+meta import Millipede.Top.Compile
+meta import Tests.Differential.A64Mutants
+
+@[expose] public section
 
 /-!
 # x64 register-selector mutants

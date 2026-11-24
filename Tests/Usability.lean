@@ -1,6 +1,13 @@
-import Millipede.Lib.Pool
-import Millipede.Lib.Units
-import Millipede.Meta.Report
+module
+
+public import Millipede.Lib.Pool
+public import Millipede.Lib.Units
+public import Millipede.Meta.Report
+meta import Millipede.Lib.Pool
+meta import Millipede.Lib.Units
+meta import Millipede.Meta.Report
+
+@[expose] public section
 
 /-!
 # Tests for the automatic proofs and messages of `mp def`

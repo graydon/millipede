@@ -1,5 +1,9 @@
-import Millipede.Compile.LowerSubView
-import Millipede.Compile.LowerOccs
+module
+
+public import Millipede.Compile.LowerSubView
+public import Millipede.Compile.LowerOccs
+
+@[expose] public section
 
 /-!
 # The memory refinement of reference calls

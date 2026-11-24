@@ -1,5 +1,11 @@
-import Tests.Sep.C
-import Millipede.Object.ModuleProof
+module
+
+public import Tests.Sep.C
+public import Millipede.Object.ModuleProof
+meta import Tests.Sep.C
+meta import Millipede.Object.ModuleProof
+
+@[expose] public section
 
 /-!
 # The compiler that compiles module by module, in process

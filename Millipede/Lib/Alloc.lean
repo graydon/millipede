@@ -1,7 +1,11 @@
-import Millipede.Meta.MpDef
-import Millipede.Lib.Bitmap
-import Std.Tactic.Do
-import Std.WP
+module
+
+public import Millipede.Meta.MpDef
+public import Millipede.Lib.Bitmap
+public import Std.Tactic.Do
+public import Std.WP
+
+@[expose] public section
 
 /-!
 # The allocator interface

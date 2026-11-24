@@ -1,4 +1,8 @@
-import Millipede.Object.ModuleBlocks
+module
+
+public import Millipede.Object.ModuleBlocks
+
+@[expose] public section
 
 /-!
 # The checks of the modules give the checks of the program they make together

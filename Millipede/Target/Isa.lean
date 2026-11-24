@@ -1,4 +1,8 @@
-import Millipede.Target.Machine
+module
+
+public import Millipede.Target.Machine
+
+@[expose] public section
 
 /-!
 # ISA models

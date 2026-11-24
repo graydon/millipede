@@ -1,6 +1,10 @@
-import Millipede.Compile.AssembleLaws
-import Millipede.Target.X64.Select
-import Millipede.Target.X64.Le32
+module
+
+public import Millipede.Compile.AssembleLaws
+public import Millipede.Target.X64.Select
+public import Millipede.Target.X64.Le32
+
+@[expose] public section
 
 /-!
 # The x64 assembler and its law

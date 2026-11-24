@@ -1,4 +1,8 @@
-import Millipede.Object.Elf.Format
+module
+
+public import Millipede.Object.Elf.Format
+
+@[expose] public section
 
 /-!
 # The ELF64 loader model

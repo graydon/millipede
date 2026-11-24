@@ -1,6 +1,12 @@
-import Lean
-import Millipede.Meta.Elab
-import Millipede.Meta.Contracts
+module
+
+public import Lean
+public import Millipede.Meta.Elab
+public import Millipede.Meta.Contracts
+public meta import Millipede.Meta.Elab
+public meta import Millipede.Meta.Contracts
+
+@[expose] public meta section
 
 /-!
 # Interfaces as Lean structures
@@ -192,7 +198,7 @@ def IfaceOp.declare (I : Name) (op : IfaceOp) : TermElabM Unit := do
       let t ← instantiateMVars (← inferType v)
       let d : DefinitionVal :=
         { name := n, levelParams := [], type := t, value := v, hints := .abbrev, safety := .safe }
-      addDecl (.defnDecl d)
+      addDecl (forceExpose := true) (.defnDecl d)
       try compileDecl (.defnDecl d) (logErrors := false) catch _ => pure ()
       setReducibilityStatus n .reducible
       enableRealizationsForConst n

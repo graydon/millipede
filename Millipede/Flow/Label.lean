@@ -1,4 +1,8 @@
-import Millipede.Meta.Sem
+module
+
+public import Millipede.Meta.Sem
+
+@[expose] public section
 
 /-!
 # Information-flow labels on Core terms

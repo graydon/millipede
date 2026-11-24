@@ -1,5 +1,11 @@
-import Millipede.Lib.Pool
-import Millipede.Lib.Bump
+module
+
+public import Millipede.Lib.Pool
+public import Millipede.Lib.Bump
+meta import Millipede.Lib.Pool
+meta import Millipede.Lib.Bump
+
+@[expose] public section
 
 /-!
 # Tests of branded arena keys

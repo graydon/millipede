@@ -1,4 +1,13 @@
-import Millipede.Top.Behaviour
+module
+
+public import Millipede.Top.Behaviour
+-- The kernel evaluates `Nat.repr`, `Array.range` and `for` loops over ranges, whose bodies these
+-- modules export only to an `import all`.
+import all Init.Data.Repr
+import all Init.Data.Array.Basic
+import all Init.Data.Range.Basic
+
+@[expose] public section
 
 /-!
 # Acceptance checked by the kernel

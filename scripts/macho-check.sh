@@ -244,9 +244,9 @@ LEAN
   # a writer that hashes the last, partial page padded with zeros to 4 KiB must be refused by the
   # independent checker; the loader model shares `codeSignature` and cannot catch it
   { echo "import Millipede.Object.Elf.Write"; echo "import Millipede.Object.MachO.Sha256"
-    sed '/^import/d' Millipede/Object/MachO/Format.lean |
+    sed -E '/^(module|(public )?(meta )?import .*|@\[expose\] public section)$/d' Millipede/Object/MachO/Format.lean |
       sed 's/Sha256.hash (bs.take CS_PAGE) ++/Sha256.hash (bs.take CS_PAGE ++ zeros (CS_PAGE - bs.length)) ++/'
-    sed '/^import/d' Millipede/Object/MachO/Write.lean
+    sed -E '/^(module|(public )?(meta )?import .*|@\[expose\] public section)$/d' Millipede/Object/MachO/Write.lean
     cat <<'LEAN'
 open Millipede Millipede.MachO in
 def main (args : List String) : IO UInt32 := do

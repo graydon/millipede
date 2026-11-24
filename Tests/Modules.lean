@@ -1,7 +1,15 @@
-import Millipede.Lib.Pool
-import Millipede.Lib.Bump
-import Millipede.Top.Requests
-import Millipede.Meta.Report
+module
+
+public import Millipede.Lib.Pool
+public import Millipede.Lib.Bump
+public import Millipede.Top.Requests
+public import Millipede.Meta.Report
+meta import Millipede.Lib.Pool
+meta import Millipede.Lib.Bump
+meta import Millipede.Top.Requests
+meta import Millipede.Meta.Report
+
+@[expose] public section
 
 /-!
 # Tests for generic definitions, interfaces and implementations

@@ -1,5 +1,9 @@
-import Millipede.Compile.Lin
-import Millipede.Compile.Hoist
+module
+
+public import Millipede.Compile.Lin
+public import Millipede.Compile.Hoist
+
+@[expose] public section
 
 /-!
 # The pass from Flat to Lin

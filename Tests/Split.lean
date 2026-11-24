@@ -1,7 +1,15 @@
-import Tests.SplitSeed
-import Tests.Link
-import Millipede.Top.Examples
-import Millipede.Object.ElfRel.Laws
+module
+
+public import Tests.SplitSeed
+public import Tests.Link
+public import Millipede.Top.Examples
+public import Millipede.Object.ElfRel.Laws
+meta import Tests.SplitSeed
+meta import Tests.Link
+meta import Millipede.Top.Examples
+meta import Millipede.Object.ElfRel.Laws
+
+@[expose] public section
 
 /-!
 # Tests for programs split over several objects

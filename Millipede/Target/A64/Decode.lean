@@ -1,5 +1,10 @@
-import Millipede.Target.A64.Encode
-import Std.Tactic.BVDecide
+module
+
+public import Millipede.Target.A64.Encode
+public import Std.Tactic.BVDecide
+public meta import Std.Tactic.BVDecide
+
+@[expose] public section
 
 /-!
 # The arm64 decoder and the codec laws

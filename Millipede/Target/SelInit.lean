@@ -1,5 +1,9 @@
-import Millipede.Target.SelMem
-import Millipede.Object.LinkProof
+module
+
+public import Millipede.Target.SelMem
+public import Millipede.Object.LinkProof
+
+@[expose] public section
 
 /-!
 # The loader's start

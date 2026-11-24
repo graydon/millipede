@@ -1,6 +1,10 @@
-import Millipede.Core.WfFastSound
-import Millipede.Core.Effects
-import Millipede.Meta.Sem
+module
+
+public import Millipede.Core.WfFastSound
+public import Millipede.Core.Effects
+public import Millipede.Meta.Sem
+
+@[expose] public section
 
 /-!
 # Facts about a term from facts about its callees

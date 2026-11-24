@@ -1,6 +1,10 @@
-import Millipede.Object.ModuleFile
-import Millipede.Top.Driver
-import Millipede.Object.Renumber
+module
+
+public import Millipede.Object.ModuleFile
+public import Millipede.Top.Driver
+public import Millipede.Object.Renumber
+
+@[expose] public section
 
 /-!
 # A program compiled module by module

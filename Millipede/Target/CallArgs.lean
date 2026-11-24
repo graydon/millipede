@@ -1,5 +1,9 @@
-import Millipede.Compile.Lin
-import Millipede.Target.PMove
+module
+
+public import Millipede.Compile.Lin
+public import Millipede.Target.PMove
+
+@[expose] public section
 
 /-!
 # The arguments of a call sequence

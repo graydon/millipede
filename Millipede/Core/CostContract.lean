@@ -1,4 +1,8 @@
-import Millipede.Core.Cost
+module
+
+public import Millipede.Core.Cost
+
+@[expose] public section
 
 /-!
 # Cost contracts

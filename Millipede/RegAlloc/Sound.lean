@@ -1,6 +1,10 @@
-import Millipede.RegAlloc.Alloc
-import Millipede.RegAlloc.Lock
-import Millipede.Target.SelSim
+module
+
+public import Millipede.RegAlloc.Alloc
+public import Millipede.RegAlloc.Lock
+public import Millipede.Target.SelSim
+
+@[expose] public section
 
 /-!
 # Soundness of the register allocation checker

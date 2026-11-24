@@ -1,5 +1,11 @@
-import Tests.Hoist
-import Tests.Differential.Main
+module
+
+public import Tests.Hoist
+public import Tests.Differential.Main
+meta import Tests.Hoist
+meta import Tests.Differential.Main
+
+@[expose] public section
 
 /-!
 # Tests of the slot-resident binders found in one pass

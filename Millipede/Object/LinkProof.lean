@@ -1,5 +1,9 @@
-import Millipede.Object.Link
-import Millipede.Compile.AssembleProof
+module
+
+public import Millipede.Object.Link
+public import Millipede.Compile.AssembleProof
+
+@[expose] public section
 
 /-!
 # The linker's laws

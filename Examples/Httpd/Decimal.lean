@@ -1,6 +1,13 @@
-import Examples.Httpd.OutBuf
-import Examples.Httpd.Spec
-import Millipede.Lib.Slice
+module
+
+public import Examples.Httpd.OutBuf
+public import Examples.Httpd.Spec
+public import Millipede.Lib.Slice
+meta import Examples.Httpd.OutBuf
+meta import Examples.Httpd.Spec
+meta import Millipede.Lib.Slice
+
+@[expose] public section
 
 /-!
 # Decimal numbers in an output buffer

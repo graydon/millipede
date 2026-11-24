@@ -1,7 +1,14 @@
-import Lean
-import Millipede.Meta.Basic
-import Millipede.Lib.Cap
-import Millipede.Core.Effects
+module
+
+public import Lean
+public import Millipede.Meta.Basic
+public import Millipede.Lib.Cap
+public import Millipede.Core.Effects
+public meta import Millipede.Meta.Basic
+public meta import Millipede.Lib.Cap
+public meta import Millipede.Core.Effects
+
+@[expose] public meta section
 
 /-!
 # Capability classes and the authority of a function
@@ -148,9 +155,9 @@ syntax (name := mpCapability) (docComment)? mpKw &"capability " ident &" for " s
       if c.syms.contains s then
         throwErrorAt nameStx "the symbol \"{s}\" already belongs to the capability `{c.declName}`"
   let tyVal := mkApp (mkConst ``Millipede.Lib.Cap) (toExpr cls)
-  addDecl (.defnDecl (mkDefinitionValEx declName [] (mkSort Level.one) tyVal .abbrev .safe []))
+  addDecl (forceExpose := true) (.defnDecl (mkDefinitionValEx declName [] (mkSort Level.one) tyVal .abbrev .safe []))
   setReducibleAttribute declName
-  addDecl (.defnDecl (mkDefinitionValEx (declName ++ `syms) []
+  addDecl (forceExpose := true) (.defnDecl (mkDefinitionValEx (declName ++ `syms) []
     (mkApp (mkConst ``List [0]) (mkConst ``String)) (toExpr syms) .abbrev .safe []))
   Term.addTermInfo' nameStx (mkConst declName) (isBinder := true)
   let doc? : Option (TSyntax ``Parser.Command.docComment) :=

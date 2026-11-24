@@ -1,5 +1,11 @@
-import Tests.FormatKVSrv
-import Millipede.Meta.Label
+module
+
+public import Tests.FormatKVSrv
+public import Millipede.Meta.Label
+meta import Tests.FormatKVSrv
+meta import Millipede.Meta.Label
+
+@[expose] public section
 
 /-!
 # Information flow in the key-value server

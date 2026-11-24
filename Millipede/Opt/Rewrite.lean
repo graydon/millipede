@@ -1,5 +1,9 @@
-import Millipede.Opt.Pass
-import Millipede.Opt.Subst
+module
+
+public import Millipede.Opt.Pass
+public import Millipede.Opt.Subst
+
+@[expose] public section
 
 /-!
 # Bottom-up rewriting

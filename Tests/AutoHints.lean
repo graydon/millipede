@@ -1,4 +1,9 @@
-import Millipede.Meta.MpDef
+module
+
+public import Millipede.Meta.MpDef
+meta import Millipede.Meta.MpDef
+
+@[expose] public section
 
 /-!
 # Tests for the hints after an automatic attempt that leaves obligations

@@ -1,5 +1,9 @@
-import Millipede.Target.X64.Select
-import Millipede.Target.Budget
+module
+
+public import Millipede.Target.X64.Select
+public import Millipede.Target.Budget
+
+@[expose] public section
 
 /-!
 # The instruction budget of x64 selected code

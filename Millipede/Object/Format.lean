@@ -1,4 +1,8 @@
-import Millipede.Object.Image
+module
+
+public import Millipede.Object.Image
+
+@[expose] public section
 
 /-!
 # Object formats and loader models

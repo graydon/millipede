@@ -1,5 +1,11 @@
-import Millipede.Object.Elf.Laws
-import Millipede.Object.Obj
+module
+
+public import Millipede.Object.Elf.Laws
+public import Millipede.Object.Obj
+meta import Millipede.Object.Elf.Laws
+meta import Millipede.Object.Obj
+
+@[expose] public section
 
 /-!
 # Tests for the ELF64 writer and loader model

@@ -1,5 +1,9 @@
-import Millipede.Target.SelExt
-import Millipede.Target.A64.Select
+module
+
+public import Millipede.Target.SelExt
+public import Millipede.Target.A64.Select
+
+@[expose] public section
 
 /-!
 # Machine-level lemmas of arm64 instruction selection

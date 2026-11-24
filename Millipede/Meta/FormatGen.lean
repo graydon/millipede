@@ -1,5 +1,10 @@
-import Lean
-import Millipede.Meta.Format
+module
+
+public import Lean
+public import Millipede.Meta.Format
+public meta import Millipede.Meta.Format
+
+@[expose] public meta section
 
 /-! ## The command `mp format` -/
 

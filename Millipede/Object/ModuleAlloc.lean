@@ -1,4 +1,8 @@
-import Millipede.Object.ModuleLock
+module
+
+public import Millipede.Object.ModuleLock
+
+@[expose] public section
 
 /-!
 # The modules' passes refine the program the modules make together

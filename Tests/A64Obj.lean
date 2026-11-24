@@ -1,6 +1,13 @@
-import Millipede.Target.A64.Select
-import Millipede.Object.LinkProof
-import Millipede.Object.Elf.Laws
+module
+
+public import Millipede.Target.A64.Select
+public import Millipede.Object.LinkProof
+public import Millipede.Object.Elf.Laws
+meta import Millipede.Target.A64.Select
+meta import Millipede.Object.LinkProof
+meta import Millipede.Object.Elf.Laws
+
+@[expose] public section
 
 /-!
 # arm64 object layer tests

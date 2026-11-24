@@ -1,6 +1,12 @@
-import Lean
-import Millipede.Meta.Basic
-import Millipede.Meta.GenericLaws
+module
+
+public import Lean
+public import Millipede.Meta.Basic
+public import Millipede.Meta.GenericLaws
+public meta import Millipede.Meta.Basic
+public meta import Millipede.Meta.GenericLaws
+
+@[expose] public meta section
 
 /-!
 # `deriving Data`
@@ -82,7 +88,7 @@ def addDefnOver (bs : Array Expr) (n : Name) (type value : Expr) (doc : String)
   let decl := Declaration.defnDecl
     { name := n, levelParams := [], type := type, value := value,
       hints := if inst then .regular 0 else .abbrev, safety := .safe }
-  addDecl decl
+  addDecl decl (forceExpose := true)
   if inst then setReducibilityStatus n .implicitReducible
   enableRealizationsForConst n
   try compileDecl decl (logErrors := false) catch _ => pure ()

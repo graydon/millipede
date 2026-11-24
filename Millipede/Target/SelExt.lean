@@ -1,4 +1,8 @@
-import Millipede.Target.SelOps
+module
+
+public import Millipede.Target.SelOps
+
+@[expose] public section
 
 /-!
 # Extern calls proved over an ISA's operations

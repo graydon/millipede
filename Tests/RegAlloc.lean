@@ -1,9 +1,19 @@
-import Tests.Lin
-import Millipede.RegAlloc.Alloc
-import Millipede.RegAlloc.Live
-import Millipede.Target.PMove
-import Millipede.RegAlloc.A64Reg
-import Millipede.Target.X64.Select
+module
+
+public import Tests.Lin
+public import Millipede.RegAlloc.Alloc
+public import Millipede.RegAlloc.Live
+public import Millipede.Target.PMove
+public import Millipede.RegAlloc.A64Reg
+public import Millipede.Target.X64.Select
+meta import Tests.Lin
+meta import Millipede.RegAlloc.Alloc
+meta import Millipede.RegAlloc.Live
+meta import Millipede.Target.PMove
+meta import Millipede.RegAlloc.A64Reg
+meta import Millipede.Target.X64.Select
+
+@[expose] public section
 
 /-!
 # Tests for register allocation

@@ -1,4 +1,9 @@
-import Tests.Differential.LoopFuncs
+module
+
+public import Tests.Differential.LoopFuncs
+meta import Tests.Differential.LoopFuncs
+
+@[expose] public section
 
 /-!
 # Differential tests of the `do` notation's jumps and ranges

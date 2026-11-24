@@ -1,5 +1,9 @@
-import Millipede.Core.Effects
-import Millipede.Top.SoundA64
+module
+
+public import Millipede.Core.Effects
+public import Millipede.Top.SoundA64
+
+@[expose] public section
 
 /-!
 # Capabilities on the machine

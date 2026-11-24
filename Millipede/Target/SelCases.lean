@@ -1,6 +1,10 @@
-import Millipede.Target.SelFrame
-import Millipede.RegAlloc.Live
-import Millipede.Target.CallArgs
+module
+
+public import Millipede.Target.SelFrame
+public import Millipede.RegAlloc.Live
+public import Millipede.Target.CallArgs
+
+@[expose] public section
 
 /-!
 # The cases of one Lin step and their dispatch

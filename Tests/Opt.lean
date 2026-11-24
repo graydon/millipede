@@ -1,4 +1,9 @@
-import Millipede
+module
+
+public import Millipede
+meta import Millipede
+
+@[expose] public section
 
 /-!
 # Tests for the optimisation passes on Core

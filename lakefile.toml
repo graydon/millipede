@@ -1,6 +1,8 @@
 name = "millipede"
 version = "0.1.0"
 defaultTargets = ["Millipede"]
+# Private declarations are exported as they were before the move to the module system.
+leanOptions = [["weak.backward.privateInPublic", true], ["weak.backward.privateInPublic.warn", false]]
 
 [[lean_lib]]
 name = "Millipede"

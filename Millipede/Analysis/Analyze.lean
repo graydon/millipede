@@ -1,4 +1,8 @@
-import Millipede.Analysis.Domain
+module
+
+public import Millipede.Analysis.Domain
+
+@[expose] public section
 
 /-!
 # The obligation analyser

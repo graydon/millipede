@@ -1,5 +1,11 @@
-import Millipede.Meta.MpDef
-import Millipede.Top.Sound
+module
+
+public import Millipede.Meta.MpDef
+public import Millipede.Top.Sound
+meta import Millipede.Meta.MpDef
+meta import Millipede.Top.Sound
+
+@[expose] public section
 
 /-!
 # A ring buffer, generic over its element type and size

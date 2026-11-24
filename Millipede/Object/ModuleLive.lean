@@ -1,4 +1,8 @@
-import Millipede.Object.ModuleAlloc
+module
+
+public import Millipede.Object.ModuleAlloc
+
+@[expose] public section
 
 /-!
 # The live sets of the program the modules make together
@@ -171,8 +175,7 @@ theorem Run.live_rows (R : Run T o srcs outs pss) : ∀ (G m : Nat) (s : Src) (p
     rw [glob_get R.pss_len R.lens_p hs hp hj, renBlock_get, hfp]; simp [hn]
   have hL := F.live
   simp only [liveOf] at hL
-  generalize hacc : ((Array.range out.imports.length).map fun g =>
-    match out.imports.toArray[g]? with | some s => #[s.live] | none => #[]) = acc0 at hL
+  generalize hacc : (Array.range out.imports.length).map _ = acc0 at hL
   have hsz : acc0.size = s.imports.length := by rw [← hacc, ← M.base]; simp
   have e2 := liveOwn_at (rl := Lin.natAt (view out.imports.length
     (stubAt (out.imports.toArray[·]?) (·.frame)) ps.p).retLens) acc0 ps.p hfp

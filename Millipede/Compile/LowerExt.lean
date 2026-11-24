@@ -1,4 +1,8 @@
-import Millipede.Compile.LowerPlace
+module
+
+public import Millipede.Compile.LowerPlace
+
+@[expose] public section
 
 /-!
 # The memory refinement of extern calls with slices

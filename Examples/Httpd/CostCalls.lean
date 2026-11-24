@@ -1,5 +1,11 @@
-import Examples.Httpd.CostLib
-import Millipede.Core.Safe
+module
+
+public import Examples.Httpd.CostLib
+public import Millipede.Core.Safe
+meta import Examples.Httpd.CostLib
+meta import Millipede.Core.Safe
+
+@[expose] public section
 
 /-!
 # Charging the calls of one function by a bound on its runs

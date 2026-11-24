@@ -1,254 +1,255 @@
--- Root of the Millipede library. Each subsystem adds its imports here.
-import Millipede.Extern.Oracle
-import Millipede.Core.LE
-import Millipede.Core.Ty
-import Millipede.Core.Shape
-import Millipede.Core.Data
-import Millipede.Core.Exp
-import Millipede.Core.Place
-import Millipede.Core.Denote
-import Millipede.Core.Cost
-import Millipede.Core.Stack
-import Millipede.Core.Wf
-import Millipede.Core.Safe
-import Millipede.Core.Checked
-import Millipede.Core.WfSound
-import Millipede.Core.WfFast
-import Millipede.Core.WfFastSound
-import Millipede.Core.SiteFacts
-import Millipede.Core.Program
-import Millipede.Compile.Sem
-import Millipede.Target.Machine
-import Millipede.Target.Isa
-import Millipede.Target.Abi
-import Millipede.Object.Obj
-import Millipede.Object.Image
-import Millipede.Object.Format
-import Millipede.Target.Target
-import Millipede.Top.Statement
-import Millipede.Object.Elf.Format
-import Millipede.Object.Elf.Write
-import Millipede.Object.Elf.Load
-import Millipede.Object.Elf.Laws
-import Millipede.Meta.MpDef
-import Millipede.Meta.Overflow
-import Millipede.Meta.NatContract
-import Millipede.Target.X64.Instr
-import Millipede.Target.X64.Encode
-import Millipede.Target.X64.Decode
-import Millipede.Target.X64.Exec
-import Millipede.Target.X64.Laws
-import Millipede.Target.X64.Isa
-import Millipede.Compile.Flat
-import Millipede.Compile.Lin
-import Millipede.Compile.Linearize
-import Millipede.Compile.LinearizeProof
-import Millipede.Compile.LinearizeLower
-import Millipede.Compile.Asm
-import Millipede.Target.X64.Select
-import Millipede.Compile.Assemble
-import Millipede.Compile.AssembleLaws
-import Millipede.Compile.AssembleProof
-import Millipede.Compile.AssembleWord
-import Millipede.Target.X64.SelectProof
-import Millipede.Target.X64.SelectCall
-import Millipede.Object.Link
-import Millipede.Object.LinkProof
-import Millipede.Target.X64.Budget
-import Millipede.Target.SelMem
-import Millipede.Target.SelRun
-import Millipede.Target.Budget
-import Millipede.Target.SelSim
-import Millipede.Target.SelFrame
-import Millipede.Target.PMove
-import Millipede.Target.SelInit
-import Millipede.Opt.Pass
-import Millipede.Opt.Config
-import Millipede.Opt.Subst
-import Millipede.Opt.Rewrite
-import Millipede.Opt.Rules
-import Millipede.Top.Compile
-import Millipede.Top.Sound
-import Millipede.Top.Examples
-import Millipede.Top.Ledger
-import Millipede.Top.Driver
-import Millipede.Target.X64.Le32
-import Millipede.Compile.Lower
-import Millipede.Compile.LowerFacts
-import Millipede.Compile.LowerProof
-import Millipede.Compile.LowerInv
-import Millipede.Compile.LowerSim
-import Millipede.Compile.LowerCases
-import Millipede.Compile.LowerDisj
-import Millipede.Compile.LowerPlace
-import Millipede.Compile.LowerExt
-import Millipede.Compile.LowerCalls
-import Millipede.Compile.LowerRef
-import Millipede.Compile.LowerLet
-import Millipede.Compile.LowerCase
-import Millipede.Compile.LowerCallRef
-import Millipede.Compile.LowerGuard
-import Millipede.Compile.LowerPair2
-import Millipede.Compile.LowerRestr
-import Millipede.Compile.LowerSound
-import Millipede.Compile.LowerProg
-import Millipede.Target.X64.MemData
-import Millipede.Target.X64.Pipeline
-import Millipede.Lib.Linear
-import Millipede.Lib.Bitmap
-import Millipede.Lib.Pool
-import Millipede.Lib.Bump
-import Millipede.Compile.LowerOf
-import Millipede.Compile.LowerLawful
-import Millipede.Core.Lawful
-import Millipede.Compile.BackOk
-import Millipede.Compile.HandBack
-import Millipede.Compile.LowerView
-import Millipede.Compile.LowerStack
-import Millipede.Lib.Slice
-import Millipede.Lib.ByteBuf
-import Millipede.Compile.LowerLoop
-import Millipede.Compile.LowerPairRef
-import Millipede.Compile.LowerSubView
-import Millipede.Compile.LowerOccs
-import Millipede.Meta.Spec
-import Millipede.Meta.Contracts
-import Millipede.Meta.Program
-import Millipede.Lib.Units
-import Millipede.Lib.Alloc
-import Millipede.Meta.Prove
-import Millipede.Meta.Report
-import Millipede.Top.Requests
-import Millipede.Top.Tally
-import Millipede.Analysis.Domain
-import Millipede.Analysis.Analyze
-import Millipede.Analysis.Transfer
-import Millipede.Analysis.Loop
-import Millipede.Analysis.Sound
-import Millipede.Meta.Analyse
-import Millipede.Target.A64.Instr
-import Millipede.Target.A64.Encode
-import Millipede.Target.A64.Decode
-import Millipede.Target.A64.Exec
-import Millipede.Target.A64.Laws
-import Millipede.Target.A64.Isa
-import Millipede.Target.SelDriver
-import Millipede.Target.A64.Word
-import Millipede.Target.A64.Select
-import Millipede.Target.A64.SelectProof
-import Millipede.Top.SoundA64
-import Millipede.Meta.Emit
-import Millipede.Meta.GenericLaws
-import Millipede.Meta.Iface
-import Millipede.Target.SelCases
-import Millipede.Target.SelOps
-import Millipede.Target.SelExt
-import Millipede.RegAlloc.Check
-import Millipede.RegAlloc.Lock
-import Millipede.RegAlloc.Sound
-import Millipede.RegAlloc.Alloc
-import Millipede.RegAlloc.A64Reg
-import Millipede.RegAlloc.A64RegProof
-import Millipede.RegAlloc.Compile
-import Millipede.RegAlloc.A64RegSound
-import Millipede.RegAlloc.A64RegCall
-import Millipede.RegAlloc.Live
-import Millipede.RegAlloc.IdOps
-import Millipede.RegAlloc.Branch
-import Millipede.Core.Effects
-import Millipede.Lib.Cap
-import Millipede.Meta.Cap
-import Millipede.Format.Model
-import Millipede.Format.Theorems
-import Millipede.Format.Code
-import Millipede.Object.Pe.Format
-import Millipede.Object.Pe.Write
-import Millipede.Object.Pe.Load
-import Millipede.Object.Pe.Laws
-import Millipede.Object.MachO.Sha256
-import Millipede.Object.MachO.Format
-import Millipede.Object.MachO.Write
-import Millipede.Object.MachO.Load
-import Millipede.Object.MachO.Laws
-import Millipede.Top.NoCalls
-import Millipede.Top.Trace
-import Millipede.Top.Behaviour
-import Millipede.Top.Accept
-import Millipede.Top.StackTight
-import Millipede.Target.CallArgs
-import Millipede.Object.ElfRel.Format
-import Millipede.Object.ElfRel.Write
-import Millipede.Object.ElfRel.Read
-import Millipede.Object.ElfRel.Laws
-import Millipede.Object.ElfRel.Objects
-import Millipede.Format.Seq
-import Millipede.Meta.Format
-import Millipede.Meta.FormatGen
-import Millipede.Format.Leaves
-import Millipede.Compile.LowerFill
-import Millipede.Meta.Reach
-import Millipede.Top.Split
-import Millipede.Object.SplitSame
-import Millipede.Compile.Unit
-import Millipede.Compile.UnitFile
-import Millipede.Top.Refine
-import Millipede.Format.Nested
-import Millipede.Flow.Label
-import Millipede.Flow.Sound
-import Millipede.Flow.CT
-import Millipede.Meta.Label
-import Millipede.Meta.Endorse
-import Millipede.Compile.Hoist
-import Millipede.Compile.SlotBind
-import Millipede.Compile.LowerTab
-import Millipede.Compile.LowerTabProof
-import Millipede.Compile.LowerTabFold
-import Millipede.Compile.CostTab
-import Millipede.Compile.WfTab
-import Millipede.Opt.Calls
-import Millipede.Opt.Memo
-import Millipede.Opt.TabPass
-import Millipede.Opt.TabInline
-import Millipede.Opt.TabOpt
-import Millipede.Top.LedgerTab
-import Millipede.Flow.Modular
-import Millipede.Core.Sec
-import Millipede.Format.Field
-import Millipede.Format.Cost
-import Millipede.Format.Serve
-import Millipede.Format.ServeCode
-import Millipede.Target.X64.Windows
-import Millipede.Target.A64.MacOS
-import Millipede.Top.Platforms
-import Millipede.Core.CostContract
-import Millipede.Top.PathBound
-import Millipede.Object.Module
-import Millipede.Object.ModuleFile
-import Millipede.Top.Modules
-import Millipede.Object.ModuleProof
-import Millipede.Core.CostContract
-import Millipede.Meta.Cost
-import Millipede.Opt.Steps
-import Millipede.Object.Renumber
-import Millipede.Object.ModuleSound
-import Millipede.RegAlloc.ModCongr
-import Millipede.Object.ModuleBlocks
-import Millipede.Object.ModuleLock
-import Millipede.Object.ModuleAlloc
-import Millipede.Object.ModuleLive
-import Millipede.Object.ModuleBudget
-import Millipede.Object.ModuleSel
-import Millipede.Object.ModuleCost
-import Millipede.Object.ModuleSym
-import Millipede.Object.ModuleNames
-import Millipede.Object.ModuleSelect
-import Millipede.Object.ModuleAsm
-import Millipede.Object.ModuleInit
-import Millipede.Object.ModuleLink
-import Millipede.Target.A64.MacOSProof
-import Millipede.Target.A64.MacOSRun
-import Millipede.Object.Prune
-import Millipede.Meta.SiteName
-import Millipede.Lib.Utf8
-import Millipede.Lib.SliceView
-import Millipede.Object.PruneSel
+module
+
+public import Millipede.Extern.Oracle
+public import Millipede.Core.LE
+public import Millipede.Core.Ty
+public import Millipede.Core.Shape
+public import Millipede.Core.Data
+public import Millipede.Core.Exp
+public import Millipede.Core.Place
+public import Millipede.Core.Denote
+public import Millipede.Core.Cost
+public import Millipede.Core.Stack
+public import Millipede.Core.Wf
+public import Millipede.Core.Safe
+public import Millipede.Core.Checked
+public import Millipede.Core.WfSound
+public import Millipede.Core.WfFast
+public import Millipede.Core.WfFastSound
+public import Millipede.Core.SiteFacts
+public import Millipede.Core.Program
+public import Millipede.Compile.Sem
+public import Millipede.Target.Machine
+public import Millipede.Target.Isa
+public import Millipede.Target.Abi
+public import Millipede.Object.Obj
+public import Millipede.Object.Image
+public import Millipede.Object.Format
+public import Millipede.Target.Target
+public import Millipede.Top.Statement
+public import Millipede.Object.Elf.Format
+public import Millipede.Object.Elf.Write
+public import Millipede.Object.Elf.Load
+public import Millipede.Object.Elf.Laws
+public import Millipede.Meta.MpDef
+public import Millipede.Meta.Overflow
+public import Millipede.Meta.NatContract
+public import Millipede.Target.X64.Instr
+public import Millipede.Target.X64.Encode
+public import Millipede.Target.X64.Decode
+public import Millipede.Target.X64.Exec
+public import Millipede.Target.X64.Laws
+public import Millipede.Target.X64.Isa
+public import Millipede.Compile.Flat
+public import Millipede.Compile.Lin
+public import Millipede.Compile.Linearize
+public import Millipede.Compile.LinearizeProof
+public import Millipede.Compile.LinearizeLower
+public import Millipede.Compile.Asm
+public import Millipede.Target.X64.Select
+public import Millipede.Compile.Assemble
+public import Millipede.Compile.AssembleLaws
+public import Millipede.Compile.AssembleProof
+public import Millipede.Compile.AssembleWord
+public import Millipede.Target.X64.SelectProof
+public import Millipede.Target.X64.SelectCall
+public import Millipede.Object.Link
+public import Millipede.Object.LinkProof
+public import Millipede.Target.X64.Budget
+public import Millipede.Target.SelMem
+public import Millipede.Target.SelRun
+public import Millipede.Target.Budget
+public import Millipede.Target.SelSim
+public import Millipede.Target.SelFrame
+public import Millipede.Target.PMove
+public import Millipede.Target.SelInit
+public import Millipede.Opt.Pass
+public import Millipede.Opt.Config
+public import Millipede.Opt.Subst
+public import Millipede.Opt.Rewrite
+public import Millipede.Opt.Rules
+public import Millipede.Top.Compile
+public import Millipede.Top.Sound
+public import Millipede.Top.Examples
+public import Millipede.Top.Ledger
+public import Millipede.Top.Driver
+public import Millipede.Target.X64.Le32
+public import Millipede.Compile.Lower
+public import Millipede.Compile.LowerFacts
+public import Millipede.Compile.LowerProof
+public import Millipede.Compile.LowerInv
+public import Millipede.Compile.LowerSim
+public import Millipede.Compile.LowerCases
+public import Millipede.Compile.LowerDisj
+public import Millipede.Compile.LowerPlace
+public import Millipede.Compile.LowerExt
+public import Millipede.Compile.LowerCalls
+public import Millipede.Compile.LowerRef
+public import Millipede.Compile.LowerLet
+public import Millipede.Compile.LowerCase
+public import Millipede.Compile.LowerCallRef
+public import Millipede.Compile.LowerGuard
+public import Millipede.Compile.LowerPair2
+public import Millipede.Compile.LowerRestr
+public import Millipede.Compile.LowerSound
+public import Millipede.Compile.LowerProg
+public import Millipede.Target.X64.MemData
+public import Millipede.Target.X64.Pipeline
+public import Millipede.Lib.Linear
+public import Millipede.Lib.Bitmap
+public import Millipede.Lib.Pool
+public import Millipede.Lib.Bump
+public import Millipede.Compile.LowerOf
+public import Millipede.Compile.LowerLawful
+public import Millipede.Core.Lawful
+public import Millipede.Compile.BackOk
+public import Millipede.Compile.HandBack
+public import Millipede.Compile.LowerView
+public import Millipede.Compile.LowerStack
+public import Millipede.Lib.Slice
+public import Millipede.Lib.ByteBuf
+public import Millipede.Compile.LowerLoop
+public import Millipede.Compile.LowerPairRef
+public import Millipede.Compile.LowerSubView
+public import Millipede.Compile.LowerOccs
+public import Millipede.Meta.Spec
+public import Millipede.Meta.Contracts
+public import Millipede.Meta.Program
+public import Millipede.Lib.Units
+public import Millipede.Lib.Alloc
+public import Millipede.Meta.Prove
+public import Millipede.Meta.Report
+public import Millipede.Top.Requests
+public import Millipede.Top.Tally
+public import Millipede.Analysis.Domain
+public import Millipede.Analysis.Analyze
+public import Millipede.Analysis.Transfer
+public import Millipede.Analysis.Loop
+public import Millipede.Analysis.Sound
+public import Millipede.Meta.Analyse
+public import Millipede.Target.A64.Instr
+public import Millipede.Target.A64.Encode
+public import Millipede.Target.A64.Decode
+public import Millipede.Target.A64.Exec
+public import Millipede.Target.A64.Laws
+public import Millipede.Target.A64.Isa
+public import Millipede.Target.SelDriver
+public import Millipede.Target.A64.Word
+public import Millipede.Target.A64.Select
+public import Millipede.Target.A64.SelectProof
+public import Millipede.Top.SoundA64
+public import Millipede.Meta.Emit
+public import Millipede.Meta.GenericLaws
+public import Millipede.Meta.Iface
+public import Millipede.Target.SelCases
+public import Millipede.Target.SelOps
+public import Millipede.Target.SelExt
+public import Millipede.RegAlloc.Check
+public import Millipede.RegAlloc.Lock
+public import Millipede.RegAlloc.Sound
+public import Millipede.RegAlloc.Alloc
+public import Millipede.RegAlloc.A64Reg
+public import Millipede.RegAlloc.A64RegProof
+public import Millipede.RegAlloc.Compile
+public import Millipede.RegAlloc.A64RegSound
+public import Millipede.RegAlloc.A64RegCall
+public import Millipede.RegAlloc.Live
+public import Millipede.RegAlloc.IdOps
+public import Millipede.RegAlloc.Branch
+public import Millipede.Core.Effects
+public import Millipede.Lib.Cap
+public import Millipede.Meta.Cap
+public import Millipede.Format.Model
+public import Millipede.Format.Theorems
+public import Millipede.Format.Code
+public import Millipede.Object.Pe.Format
+public import Millipede.Object.Pe.Write
+public import Millipede.Object.Pe.Load
+public import Millipede.Object.Pe.Laws
+public import Millipede.Object.MachO.Sha256
+public import Millipede.Object.MachO.Format
+public import Millipede.Object.MachO.Write
+public import Millipede.Object.MachO.Load
+public import Millipede.Object.MachO.Laws
+public import Millipede.Top.NoCalls
+public import Millipede.Top.Trace
+public import Millipede.Top.Behaviour
+public import Millipede.Top.Accept
+public import Millipede.Top.StackTight
+public import Millipede.Target.CallArgs
+public import Millipede.Object.ElfRel.Format
+public import Millipede.Object.ElfRel.Write
+public import Millipede.Object.ElfRel.Read
+public import Millipede.Object.ElfRel.Laws
+public import Millipede.Object.ElfRel.Objects
+public import Millipede.Format.Seq
+public import Millipede.Meta.Format
+public import Millipede.Meta.FormatGen
+public import Millipede.Format.Leaves
+public import Millipede.Compile.LowerFill
+public import Millipede.Meta.Reach
+public import Millipede.Top.Split
+public import Millipede.Object.SplitSame
+public import Millipede.Compile.Unit
+public import Millipede.Compile.UnitFile
+public import Millipede.Top.Refine
+public import Millipede.Format.Nested
+public import Millipede.Flow.Label
+public import Millipede.Flow.Sound
+public import Millipede.Flow.CT
+public import Millipede.Meta.Label
+public import Millipede.Meta.Endorse
+public import Millipede.Compile.Hoist
+public import Millipede.Compile.SlotBind
+public import Millipede.Compile.LowerTab
+public import Millipede.Compile.LowerTabProof
+public import Millipede.Compile.LowerTabFold
+public import Millipede.Compile.CostTab
+public import Millipede.Compile.WfTab
+public import Millipede.Opt.Calls
+public import Millipede.Opt.Memo
+public import Millipede.Opt.TabPass
+public import Millipede.Opt.TabInline
+public import Millipede.Opt.TabOpt
+public import Millipede.Top.LedgerTab
+public import Millipede.Flow.Modular
+public import Millipede.Core.Sec
+public import Millipede.Format.Field
+public import Millipede.Format.Cost
+public import Millipede.Format.Serve
+public import Millipede.Format.ServeCode
+public import Millipede.Target.X64.Windows
+public import Millipede.Target.A64.MacOS
+public import Millipede.Top.Platforms
+public import Millipede.Core.CostContract
+public import Millipede.Top.PathBound
+public import Millipede.Object.Module
+public import Millipede.Object.ModuleFile
+public import Millipede.Top.Modules
+public import Millipede.Object.ModuleProof
+public import Millipede.Core.CostContract
+public import Millipede.Meta.Cost
+public import Millipede.Opt.Steps
+public import Millipede.Object.Renumber
+public import Millipede.Object.ModuleSound
+public import Millipede.RegAlloc.ModCongr
+public import Millipede.Object.ModuleBlocks
+public import Millipede.Object.ModuleLock
+public import Millipede.Object.ModuleAlloc
+public import Millipede.Object.ModuleLive
+public import Millipede.Object.ModuleBudget
+public import Millipede.Object.ModuleSel
+public import Millipede.Object.ModuleCost
+public import Millipede.Object.ModuleSym
+public import Millipede.Object.ModuleNames
+public import Millipede.Object.ModuleSelect
+public import Millipede.Object.ModuleAsm
+public import Millipede.Object.ModuleInit
+public import Millipede.Object.ModuleLink
+public import Millipede.Target.A64.MacOSProof
+public import Millipede.Target.A64.MacOSRun
+public import Millipede.Object.Prune
+public import Millipede.Meta.SiteName
+public import Millipede.Lib.Utf8
+public import Millipede.Lib.SliceView
+public import Millipede.Object.PruneSel

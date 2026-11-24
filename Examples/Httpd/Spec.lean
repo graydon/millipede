@@ -1,4 +1,9 @@
-import Examples.Httpd.Bytes
+module
+
+public import Examples.Httpd.Bytes
+meta import Examples.Httpd.Bytes
+
+@[expose] public section
 
 /-!
 # What the server does, as Lean functions on byte lists

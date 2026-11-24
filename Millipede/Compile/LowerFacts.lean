@@ -1,4 +1,8 @@
-import Millipede.Compile.Lower
+module
+
+public import Millipede.Compile.Lower
+
+@[expose] public section
 
 /-!
 # Facts about the lowering's definitions

@@ -1,5 +1,9 @@
-import Millipede.Object.Elf.Format
-import Millipede.Object.MachO.Sha256
+module
+
+public import Millipede.Object.Elf.Format
+public import Millipede.Object.MachO.Sha256
+
+@[expose] public section
 
 /-!
 # The Mach-O 64 executable format for arm64 macOS

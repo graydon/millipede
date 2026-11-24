@@ -1,6 +1,13 @@
-import Examples.Httpd.Content
-import Examples.Httpd.Decimal
-import Examples.Httpd.ReqLine
+module
+
+public import Examples.Httpd.Content
+public import Examples.Httpd.Decimal
+public import Examples.Httpd.ReqLine
+meta import Examples.Httpd.Content
+meta import Examples.Httpd.Decimal
+meta import Examples.Httpd.ReqLine
+
+@[expose] public section
 
 /-!
 # The response writer and the access log

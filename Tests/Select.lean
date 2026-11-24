@@ -1,6 +1,13 @@
-import Millipede.Compile.AssembleProof
-import Millipede.Target.X64.SelectProof
-import Tests.Lin
+module
+
+public import Millipede.Compile.AssembleProof
+public import Millipede.Target.X64.SelectProof
+public import Tests.Lin
+meta import Millipede.Compile.AssembleProof
+meta import Millipede.Target.X64.SelectProof
+meta import Tests.Lin
+
+@[expose] public section
 
 /-!
 # Tests for instruction selection and assembly (x64)

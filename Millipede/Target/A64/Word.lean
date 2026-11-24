@@ -1,6 +1,10 @@
-import Millipede.Compile.AssembleWord
-import Millipede.Target.A64.Isa
-import Std.Tactic.BVDecide
+module
+
+public import Millipede.Compile.AssembleWord
+public import Millipede.Target.A64.Isa
+public import Std.Tactic.BVDecide
+
+@[expose] public section
 
 /-!
 # arm64 as a word ISA

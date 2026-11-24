@@ -1,5 +1,11 @@
-import Tests.Differential.Funcs
-import Millipede.Lib.Units
+module
+
+public import Tests.Differential.Funcs
+public import Millipede.Lib.Units
+meta import Tests.Differential.Funcs
+meta import Millipede.Lib.Units
+
+@[expose] public section
 
 /-!
 # Differential tests of unit conversions

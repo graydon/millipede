@@ -1,5 +1,10 @@
-import Lean
-import Millipede.Meta.Overflow
+module
+
+public import Lean
+public import Millipede.Meta.Overflow
+public meta import Millipede.Meta.Overflow
+
+@[expose] public meta section
 
 /-!
 # Words as naturals in contracts

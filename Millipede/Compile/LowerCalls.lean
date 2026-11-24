@@ -1,5 +1,9 @@
-import Millipede.Compile.LowerExt
-import Millipede.Compile.LowerFill
+module
+
+public import Millipede.Compile.LowerExt
+public import Millipede.Compile.LowerFill
+
+@[expose] public section
 
 /-!
 # The memory refinement of calls, constructors and `Slots`

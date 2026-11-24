@@ -1,5 +1,9 @@
-import Millipede.Compile.LinearizeProof
-import Millipede.Compile.LowerFacts
+module
+
+public import Millipede.Compile.LinearizeProof
+public import Millipede.Compile.LowerFacts
+
+@[expose] public section
 
 /-!
 # The stack bound of the pipeline

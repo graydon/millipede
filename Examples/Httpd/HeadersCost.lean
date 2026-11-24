@@ -1,4 +1,9 @@
-import Examples.Httpd.ParseCost
+module
+
+public import Examples.Httpd.ParseCost
+meta import Examples.Httpd.ParseCost
+
+@[expose] public section
 
 /-!
 # The cost of `parseHeaders`

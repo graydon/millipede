@@ -1,5 +1,11 @@
-import Millipede.Top.Compile
-import Millipede.RegAlloc.Compile
+module
+
+public import Millipede.Top.Compile
+public import Millipede.RegAlloc.Compile
+meta import Millipede.Top.Compile
+meta import Millipede.RegAlloc.Compile
+
+@[expose] public section
 
 /-!
 # arm64 selection mutants

@@ -1,6 +1,13 @@
-import Millipede.Meta.MpDef
-import Millipede.Meta.Report
-import Millipede.Meta.Emit
+module
+
+public import Millipede.Meta.MpDef
+public import Millipede.Meta.Report
+public import Millipede.Meta.Emit
+meta import Millipede.Meta.MpDef
+meta import Millipede.Meta.Report
+meta import Millipede.Meta.Emit
+
+@[expose] public section
 
 /-!
 # Tests for loops of large literal bounds

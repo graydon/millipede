@@ -1,6 +1,11 @@
-import Millipede.Meta.MpDef
-import Std.Tactic.Do
-import Std.WP
+module
+
+public import Millipede.Meta.MpDef
+public import Std.Tactic.Do
+public import Std.WP
+meta import Millipede.Meta.MpDef
+
+@[expose] public section
 
 /-!
 # Tests for `mp def` on structs, enums, arrays, references and slices

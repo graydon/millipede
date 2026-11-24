@@ -1,6 +1,13 @@
-import Millipede.Lib.ByteBuf
-import Tests.Differential.Harness
-import Tests.ByteBuf
+module
+
+public import Millipede.Lib.ByteBuf
+public import Tests.Differential.Harness
+public import Tests.ByteBuf
+meta import Millipede.Lib.ByteBuf
+meta import Tests.Differential.Harness
+meta import Tests.ByteBuf
+
+@[expose] public section
 
 /-!
 # Differential test of reading, processing and writing with short reads

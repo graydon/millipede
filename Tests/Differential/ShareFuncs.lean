@@ -1,4 +1,9 @@
-import Tests.Differential.GenericFuncs
+module
+
+public import Tests.Differential.GenericFuncs
+meta import Tests.Differential.GenericFuncs
+
+@[expose] public section
 
 /-!
 # Differential tests of a helper called from many sites

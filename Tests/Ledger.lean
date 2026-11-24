@@ -1,5 +1,11 @@
-import Millipede.Top.Examples
-import Millipede.Meta.Audit
+module
+
+public import Millipede.Top.Examples
+public import Millipede.Meta.Audit
+meta import Millipede.Top.Examples
+meta import Millipede.Meta.Audit
+
+@[expose] public section
 
 /-!
 # Tests for the evidence that the ledger names
@@ -57,7 +63,7 @@ def evidenceExists (t : Target) : IO Bool := do
 #guard_msgs in
 #eval evidenceExists arm64MacOS
 
-def contains (s pat : String) : Bool := (s.splitOn pat).length > 1
+meta def contains (s pat : String) : Bool := (s.splitOn pat).length > 1
 
 #guard ["scripts/a64-cosim.sh", "scripts/a64-encode-check.sh", "scripts/a64-elf-check.sh",
   "scripts/loader-a64.sh", "scripts/differential-a64.sh", "scripts/mpc-check.sh"].all
@@ -95,7 +101,7 @@ def contains (s pat : String) : Bool := (s.splitOn pat).length > 1
 #guard contains (ledger "e" "" Examples.exit42 0 "" x64Linux { regalloc := false }) "X64.select 0"
 
 /-- The `bv_decide` modules named for `t` are those of `Audit.bvDecideMods` under `isaDir`. -/
-def encModsNamed (t : Target) (isaDir : String) : Bool :=
+meta def encModsNamed (t : Target) (isaDir : String) : Bool :=
   let L := LedgerTarget.of t
   let mods := Meta.Audit.bvDecideMods.filterMap fun m =>
     match m with

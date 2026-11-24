@@ -1,4 +1,9 @@
-import Millipede.Meta.MpDef
+module
+
+public import Millipede.Meta.MpDef
+meta import Millipede.Meta.MpDef
+
+@[expose] public section
 
 /-!
 # Tests that the automatic proofs scale with the size of a function

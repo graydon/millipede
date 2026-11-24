@@ -1,11 +1,15 @@
-import Millipede.Meta.MpDef
-import Millipede.Top.Sound
-import Millipede.Lib.Pool
-import Millipede.Lib.Bump
-import Millipede.Lib.Slice
-import Millipede.Top.Requests
-import Millipede.Top.Tally
-import Millipede.Meta.Emit
+module
+
+public import Millipede.Meta.MpDef
+public import Millipede.Top.Sound
+public import Millipede.Lib.Pool
+public import Millipede.Lib.Bump
+public import Millipede.Lib.Slice
+public import Millipede.Top.Requests
+public import Millipede.Top.Tally
+public import Millipede.Meta.Emit
+
+@[expose] public section
 
 /-!
 # Example programs

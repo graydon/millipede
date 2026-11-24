@@ -1,5 +1,9 @@
-import Millipede.Core.Program
-import Millipede.Core.Checked
+module
+
+public import Millipede.Core.Program
+public import Millipede.Core.Checked
+
+@[expose] public section
 
 /-!
 # Monadic views of the denotation

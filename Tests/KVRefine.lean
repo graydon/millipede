@@ -1,6 +1,13 @@
-import Tests.KVSpec
-import Tests.FormatKVSrv
-import Millipede.Top.Behaviour
+module
+
+public import Tests.KVSpec
+public import Tests.FormatKVSrv
+public import Millipede.Top.Behaviour
+meta import Tests.KVSpec
+meta import Tests.FormatKVSrv
+meta import Millipede.Top.Behaviour
+
+@[expose] public section
 
 /-!
 # The key-value server refines the abstract store

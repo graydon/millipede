@@ -1,3 +1,7 @@
+module
+
+@[expose] public section
+
 /-!
 # Extern events, oracles and the world
 
