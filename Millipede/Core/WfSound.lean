@@ -344,7 +344,7 @@ theorem EArgs.use_loans {Γ : List Ty} {ps : List ExtParam} (as : EArgs Γ ps) :
     ∀ (st st' : List BS), EArgs.use st as = some st' → loansOf st' = loansOf st := by
   induction as with
   | bufIn b as ih => cases b <;> intro st st' h <;> simp only [EArgs.use, Option.bind_eq_bind,
-      Option.bind_eq_some_iff, Option.some.injEq] at h <;>
+      Option.bind_eq_some_iff] at h <;>
       grind [Atom.use_loans, Place.access_loans]
   | _ => intro st st' h; simp only [EArgs.use, Option.bind_eq_bind, Option.bind_eq_some_iff,
       Option.some.injEq] at h; grind [Atom.use_loans, Place.access_loans]
@@ -354,7 +354,7 @@ theorem EArgs.use_avoids {Γ : List Ty} {ps : List ExtParam} (as : EArgs Γ ps) 
       ∀ {k : Nat} {l : Loan}, HasLoan st k l → as.Avoids k l := by
   induction as with
   | bufIn b as ih => cases b <;> intro st st' h k l hl <;> simp only [EArgs.use,
-      Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h <;>
+      Option.bind_eq_bind, Option.bind_eq_some_iff] at h <;>
       grind [EArgs.Avoids, Atom.use_avoids, Place.access_avoids, HasLoan.of_loans,
         → Atom.use_loans, → Place.access_loans]
   | _ => intro st st' h k l hl; simp only [EArgs.use, Option.bind_eq_bind, Option.bind_eq_some_iff,

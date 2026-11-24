@@ -238,7 +238,7 @@ mp implementation Bump.impl : Alloc T where
   copyS := ⟨by
     have := (inferInstance : Data.Copy T).linear_false
     show Fields.linear _ = false
-    simp [Fields.linear, Data.linear_slots, Data.linear_vector, this] <;> rfl⟩
+    simp [Fields.linear, Data.linear_slots, this] <;> rfl⟩
   inhK := inferInstance
   cap := n
   reuse := false

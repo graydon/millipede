@@ -170,14 +170,14 @@ def cmpIs (k c : Nat) (q : Lin.Cmp) : Option (List Instr × Cond) :=
   let swap := Lin.Cmp.swap q
   let n := if swap then q.b else q.a
   let m := if swap then q.a else q.b
-  (brCond swap q.op).map fun cc => ((src k c 16 n).1 ++ cmpWith k c (src k c 16 n).2 m, cc)
+  (brCond swap q.op).map fun cnd => ((src k c 16 n).1 ++ cmpWith k c (src k c 16 n).2 m, cnd)
 
 /-- The code of the comparisons `qs` of a `jcmp` to `l`: each comparison and a `b.cond` to `l`
 when it fails. -/
 def jcmpIs (k c l : Nat) : List Lin.Cmp → Option (List SI)
   | [] => some []
-  | q :: qs => (cmpIs k c q).bind fun (is, cc) =>
-    (jcmpIs k c l qs).map fun rest => ops is ++ [.fix .cond19 (.bcond cc.invert 0) (.label l)] ++ rest
+  | q :: qs => (cmpIs k c q).bind fun (is, cnd) =>
+    (jcmpIs k c l qs).map fun rest => ops is ++ [.fix .cond19 (.bcond cnd.invert 0) (.label l)] ++ rest
 
 /-- The store of a zero to `ad`, from `xzr`. -/
 def stImm (w : Flat.Width) (ad : Addr) (v : UInt64) : Option (List Instr) :=

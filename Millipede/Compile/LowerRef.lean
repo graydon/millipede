@@ -223,7 +223,7 @@ theorem Lay.setHole {bp n : Nat} : ∀ {T : Ty} {Γ : List Ty} {ρ : List Loc} {
     refine ⟨?_, ?_, by rw [noW_tail]; exact hl.2.2.noW⟩
     · rw [noW_headD]
       exact ⟨hl.1.1, hl.1.2.1, (fun e => by cases e), fun H' e => by
-        simp only [setHoleAt, Option.some.injEq] at e; subst e
+        simp only [Option.some.injEq] at e; subst e
         exact ⟨h1, hok⟩⟩
     · rw [noW_headD, noW_tail]
       exact CompatAll.headHole_noW (some H) hl.2.1
@@ -431,7 +431,7 @@ theorem msound_borrowShr_of {Γ : List Ty} {t u v : Ty} (p : Place Γ t) (body :
         kk _))
   refine (MSim.tick (Q := TQ tm bp d ρ S v) (prot := Prot bp n d (tm.dsz v) Γ S W) H.run
     (B.runs H.run (fun x hx => hx.1) (MSim.seq_intro H.run hbind))).of_eq (by simp [Exp.exec, Tl.hb_up]) (by simp [Exp.exec, Tl.hb_up])
-    (by simp only [Exp.exec, Tick.cost, width, Ty.words, Tl.hb_up, Tl.hb_none]; omega)
+    (by simp only [Exp.exec, Tick.cost, Tl.hb_up, Tl.hb_none]; omega)
 
 /-- `let x := { let r = &p; body }; k`, where the binder holds `p`'s address. -/
 theorem msound_borrowShr {Γ : List Ty} {t u v : Ty} (p : Place Γ t) (body : Exp (t :: Γ) u)
@@ -585,7 +585,7 @@ theorem msound_borrowMut_of {Γ : List Ty} {t u v : Ty} (p : Place Γ t)
     (B.runs H.run (fun x hx => hx.1) (MSim.seq_intro H.run hbind))).of_eq ?_ ?_ ?_
   · simp [Exp.exec, hBV, Tl.hb_up]
   · simp [Exp.exec, hBV, Tl.hb_up]
-  · simp only [Exp.exec, Tick.cost, width, Ty.words, hBV, Tl.hb_up]; omega
+  · simp only [Exp.exec, Tick.cost, hBV, Tl.hb_up]; omega
 
 /-- `let x := { let r = &mut p; body }; k`, where the binder holds `p`'s address. The body updates
 `p` in place and hands the binder back in place, and when the borrow ends the memory represents the

@@ -324,9 +324,9 @@ theorem nameCode_eq (n : List UInt8) :
   by_cases h1 : n.map lower = bs "host"
   · simp [h1, hl _ h1, bs]
   by_cases h2 : n.map lower = bs "content-length"
-  · simp [h1, h2, hl _ h2, bs]
+  · simp [h2, hl _ h2, bs]
   by_cases h3 : n.map lower = bs "connection"
-  · simp [h1, h2, h3, hl _ h3, bs]
+  · simp [h3, hl _ h3, bs]
   simp [h1, h2, h3]
 
 /-- `nameCode` of the first `n` bytes, from the bytes compared with each name. -/
@@ -346,7 +346,7 @@ theorem nameCode_take (D : List UInt8) (n : Nat) (hn : n ≤ D.length) :
   simp [h4, h14, h10]
 
 /-- The name of a line, `[lo, c)`, as the bytes after `lo`. -/
-theorem name_window (B : List UInt8) (lo c : Nat) (h : lo ≤ c) :
+theorem name_window (B : List UInt8) (lo c : Nat) (_h : lo ≤ c) :
     (B.take c).drop lo = (B.drop lo).take (c - lo) := by
   rw [List.drop_take]
 
@@ -365,7 +365,7 @@ theorem firstFrom_prefix {L : List UInt8} {lo d : Nat} {p : UInt8 → Bool} (hlo
 
 /-- `clStep` of the line `[lo, hi)` of `B`, in absolute positions. -/
 theorem clStep_abs (h : Hdrs) {B : List UInt8} {lo vp hi d : Nat} (hl : lo ≤ vp) (hvd : vp ≤ d)
-    (hdh : d ≤ hi) (hh : hi ≤ B.length)
+    (hdh : d ≤ hi) (_hh : hi ≤ B.length)
     (hd : firstFrom (B.take hi) vp (fun x => inCls .digit x == false) = d) :
     clStep h ((B.take hi).drop lo) (vp - lo) =
       if d = vp ∨ !((B.take hi).drop d).all ows ∨ h.cl.isSome then .error 400
@@ -396,7 +396,7 @@ theorem digits_before {B : List UInt8} {lo d hi : Nat} (hlo : lo ≤ d) (hdh : d
     show (fun x => !digit x) = (fun x => inCls .digit x == false) from (funext inCls_digit).symm, hp]
 
 /-- `hdrLine` of the line `[lo, hi)` of `B`, from where its colon is and where its value starts. -/
-theorem hdrLine_abs (h : Hdrs) {B : List UInt8} {lo hi c vp : Nat} (hlh : lo ≤ hi) (hhB : hi ≤ B.length)
+theorem hdrLine_abs (h : Hdrs) {B : List UInt8} {lo hi c vp : Nat} (_hlh : lo ≤ hi) (_hhB : hi ≤ B.length)
     (hc : lo < c ∧ c < hi ∧ colonOf ((B.take hi).drop lo) = some (c - lo))
     (hv : c + 1 ≤ vp ∧ firstFrom (B.take hi) (c + 1) (fun x => inCls .ows x == false) = vp) :
     hdrLine h ((B.take hi).drop lo) =

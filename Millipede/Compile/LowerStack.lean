@@ -311,13 +311,13 @@ theorem mkCode?_callBytes {Γ ps : List Ty} {t : Ty} {c : Ctor ps t} {args : Arg
   · rename_i hfc
     simp only [Option.some.injEq] at h; subst h
     obtain ⟨k, w, P, T, rfl, -⟩ := fillCode?_spec hfc
-    simp [Stmt.callBytes, fillLoop]
+    simp [Stmt.callBytes]
   · unfold copyCode? at h
     split at h
     · split at h
       · split at h
         · simp only [Option.some.injEq] at h; subst h
-          simp [Stmt.callBytes, copyLoop]
+          simp [Stmt.callBytes]
         · simp at h
       · simp at h
     · simp at h
@@ -648,7 +648,7 @@ theorem placeAddr_within {Γ : List Ty} {t : Ty} (p : Place Γ t) {ρ : List Loc
   | _ => simp_all [placeAddr, pairAddrCode, withinB, opsBelowB, elemAddr_within hm _ hρ,
     atomWord_within hm _ hρ]
 
-theorem refStore_within {Γ : List Ty} {t : Ty} (p : Place Γ t) {ρ : List Loc} (hρ : SlotsBelow ρ m)
+theorem refStore_within {Γ : List Ty} {t : Ty} (p : Place Γ t) {ρ : List Loc} (_hρ : SlotsBelow ρ m)
     (n : Nat) : withinB (refStore p ρ n) m = true := by
   have hr := regs_lt hm
   cases p <;> simp [refStore, pairStore, withinB, opsBelowB, hr]
@@ -1204,13 +1204,13 @@ theorem mkCode?_within {ps : List Ty} {t : Ty} {c : Ctor ps t} {args : Args Γ p
   · rename_i hfc
     simp only [Option.some.injEq] at h; subst h
     obtain ⟨k, w, P, T, rfl, -⟩ := fillCode?_spec hfc
-    simp [withinB, opsBelowB, fillLoop, regs_lt hm, writeB_within' hm]
+    simp [withinB, opsBelowB, regs_lt hm, writeB_within' hm]
   · unfold copyCode? at h
     split at h
     · split at h
       · split at h
         · simp only [Option.some.injEq] at h; subst h
-          simp [withinB, opsBelowB, copyLoop, regs_lt hm, argsTo_within hm _ _ hρ]
+          simp [withinB, opsBelowB, regs_lt hm, argsTo_within hm _ _ hρ]
         · simp at h
       · simp at h
     · simp at h

@@ -150,7 +150,7 @@ set_option mp.selftest.doMutant "plain-wraps" in
 mp def addOBug (x y : UInt64) : UInt64 := x + y
 example (ω : Oracle) (w : World) :
     addOBug.exp.safe ω (.cons 1 (.cons 0xFFFFFFFFFFFFFFFF .nil)) w := by
-  simp [addOBug.exp, Exp.safe, Prim.ok, Args.denote, Atom.denote]
+  simp [addOBug.exp, Exp.safe, Prim.ok]
 
 /-! ## Division -/
 

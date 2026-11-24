@@ -398,7 +398,7 @@ theorem Run.sig {T : Tgt} {o : Compile.Options} {srcs : List Src} {outs : List O
   obtain ⟨fo, fq, fp, h1, h2, h3, e1, e2, e3, e4, e5⟩ := expsOf_get he
   have F := PassFacts.of M.passes
   have hfn := all2_get F.alloc j fq fp h2 h3
-  simp only [allocOk, Bool.and_eq_true, RegAlloc.fnOk, beq_iff_eq] at hfn
+  simp only [Bool.and_eq_true, RegAlloc.fnOk, beq_iff_eq] at hfn
   refine ⟨m, s, ps, j, fq, fp, hs, hp, by rw [← R.hOuts.len hs ho]; exact hj,
     by rw [R.hOuts.off_eq], h2, h3, e1, e2, e3, hfn.1.1.1.1.1.1, by rw [e4, M.base], by rw [e5, M.base]⟩
 
@@ -466,7 +466,7 @@ namespace Millipede.Mod
 
 theorem atM_own (srcs : List Src) (m : Nat) (s : Src) (j : Nat) :
     atM srcs m s (s.imports.length + j) = offAt Src.len srcs m + j := by
-  simp only [atM, atOf]; rw [if_neg (by omega)]; simp
+  simp only [atM, atOf]; rw [ite_eq_right (by omega)]; simp
 
 theorem atM_ge {srcs : List Src} {m : Nat} {s : Src} {g : Nat} (hg : s.imports.length ≤ g) :
     atM srcs m s g = offAt Src.len srcs m + (g - s.imports.length) := by

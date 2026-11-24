@@ -84,7 +84,7 @@ theorem slot_of_pad_drop {G n y : Nat} {args : List Operand}
 def cArgs (k c G : Nat) (args : List Operand) : List Operand :=
   ((padArgs G args).drop k).take (min (k + c) G - k)
 
-theorem cArgs_length {k c G : Nat} {args : List Operand} (hargs : args.length ≤ G) :
+theorem cArgs_length {k c G : Nat} {args : List Operand} (_hargs : args.length ≤ G) :
     (cArgs k c G args).length = min (k + c) G - k := by
   simp only [cArgs, List.length_take, List.length_drop, padArgs_length]; omega
 
@@ -190,8 +190,8 @@ theorem cMoves_dst {G : Nat} {args : List Operand} (hargs : args.length ≤ G) (
 `ent` names and whose argument is in a caller-saved location holds that argument's register. -/
 theorem par_cMoves {V : Type} (hinj : ∀ x y, x < k + c → y < k + c → loc x = loc y → x = y)
     {G : Nat} {args : List Operand} (hargs : args.length ≤ G) (ent : Nat → Bool) (f : R → V)
-    {x : Nat} (h1 : k ≤ x) (h3 : x < G) (h4 : ent x = true) {o : Operand}
-    (ho : (cArgs k c G args)[x - k]? = some o) (hc : isC k c o = true) (hx : x < k + c) :
+    {x : Nat} (h1 : k ≤ x) (_h3 : x < G) (h4 : ent x = true) {o : Operand}
+    (ho : (cArgs k c G args)[x - k]? = some o) (hc : isC k c o = true) (_hx : x < k + c) :
     PMove.par f (cMoves loc d k c ent k (cArgs k c G args)) (loc x) = f (oreg loc d o) := by
   have hlen := cArgs_length (k := k) (c := c) hargs
   have hi : x - k < (cArgs k c G args).length := by

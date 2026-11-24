@@ -505,7 +505,7 @@ mp def validate (s : &[UInt8; N])
     ensures result = (Slots.bytes s s.len).toByteArray.validateUTF8 : Bool := do
   let mut p := 0
   let mut ok := true
-  for k in 0...s.len do
+  for k in 0...<s.len do
     if p < s.len then
       let d := decodeAt (&s) p
       if d.len == 0 then

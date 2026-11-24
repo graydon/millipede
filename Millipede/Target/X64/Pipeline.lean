@@ -56,7 +56,7 @@ theorem init_of_link {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog a
       omega
     rw [load_wa st.region (by omega), st.zero _ (by omega)]
   · -- every register but `rsp` is zero
-    simp only [Image.init, linux, Abi.linux]
+    simp only [Image.init, linux]
     exact ite_eq_right_iff.2 fun h => absurd h hr
 
 /-! ## Soundness -/

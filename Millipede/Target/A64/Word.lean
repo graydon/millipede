@@ -51,7 +51,7 @@ def W : Asm.WordIsa where
   fixable := fixable
 
 theorem ofWord_encode {i : Instr} (h : i.valid = true) : W.ofWord (encode i).toNat = some i := by
-  simp only [W, (encode i).isLt, ite_true, BitVec.ofNat_toNat, BitVec.setWidth_eq]
+  simp only [W, (encode i).isLt, BitVec.ofNat_toNat, BitVec.setWidth_eq]
   exact decodeWord_encode h
 
 /-! ## Field insertion (encoding lemmas) -/

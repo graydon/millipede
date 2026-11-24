@@ -218,7 +218,7 @@ theorem sys_ok {ω : Oracle} {s t : State} {c : Nat} {imm : BitVec 26} {a : UInt
         run_exec (s := s7) (s' := s8) hhalt rfl c8 (by simp [exec, m7, State.goto, s7, s8, Regs.getZ, Regs.setZ, hor, Regs.set, h17, UInt64.add_assoc]),
         run_exec (s := s8) (s' := s9) hhalt rfl c9 (by simp [exec, m8, State.goto, s8, s9, Regs.getZ, Regs.set, hp5])]
       rfl
-    · exact hfin (r5.set 0 res) (by simp [Regs.set]) (fun k h0 _ => by simp only [Regs.set]; exact if_neg h0) k h16 h17' h30
+    · exact hfin (r5.set 0 res) (by simp [Regs.set]) (fun k h0 _ => by simp only [Regs.set]; exact ite_eq_right h0) k h16 h17' h30
 
 /-- `bl mp_mac_sys` for `exit` does what `svc #0` does on Linux: after 5 steps the macOS machine
 has halted with the world of the Linux machine's `svc #0`. -/

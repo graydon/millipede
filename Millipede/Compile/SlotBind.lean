@@ -317,7 +317,7 @@ def Exp.sbFast {Γ : List Ty} {t : Ty} (e : Exp Γ t) : SBT :=
 def SF.Spec (d : Nat) (f : Array SF → Array SF) (g : Nat → SF) : Prop :=
   ∀ acc : Array SF, acc.size = d → (f acc).size = d ∧ ∀ ℓ < d, (f acc)[ℓ]? = acc[ℓ]?.map (·.and (g ℓ))
 
-private theorem if_pos' {c : Prop} [Decidable c] {α : Type} {a b : α} (h : c) : (if c then a else b) = a := by
+private theorem ite_eq_left' {c : Prop} [Decidable c] {α : Type} {a b : α} (h : c) : (if c then a else b) = a := by
   simp [h]
 
 namespace SF.Spec
@@ -405,7 +405,7 @@ theorem scope2 {go : Array SF → Array SF × SBT} {g : Nat → SF}
   obtain ⟨s₁, e₁⟩ := h ((acc.push SF.one).push SF.one) (by simp [hs])
   refine ⟨by simp [SF.scope2, s₁], fun ℓ hℓ => ?_⟩
   simp only [SF.scope2, Array.getElem?_pop, Array.size_pop, s₁]
-  rw [if_pos' (show ℓ < d + 2 - 1 - 1 by omega), if_pos' (show ℓ < d + 2 - 1 by omega),
+  rw [ite_eq_left' (show ℓ < d + 2 - 1 - 1 by omega), ite_eq_left' (show ℓ < d + 2 - 1 by omega),
     e₁ ℓ (by omega), Array.getElem?_push,
     Array.getElem?_push]
   simp [show ℓ ≠ acc.size by omega, show ℓ ≠ acc.size + 1 by omega]

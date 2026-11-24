@@ -112,7 +112,7 @@ mp def count4 (x : UInt64) ensures result = 4 : UInt64 := do
   acc
 mp prove count4.spec := by
   intro x; vcgen [count4] invariants
-  · fun done left acc => acc.toNat = done.length
+  · fun done _left acc => acc.toNat = done.length
   all_goals (try have := range_split ‹List.range _ = _ ++ _ :: _›); grind
 
 /-! ## A too-weak invariant over an arena points to `Alloc.KeyStack`

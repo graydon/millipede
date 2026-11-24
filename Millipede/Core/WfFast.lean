@@ -131,7 +131,7 @@ def fAccess (cur : Nat) (st : St) (k : Nat) (p : List Sel) (a : Acc) : Option St
   | none => none
   | some b => match b.access cur p a with
     | none => none
-    | some b' => match a with
+    | some _b' => match a with
       | .move => some (st.modify k fun x => { x with moved := true })
       | _ => some st
 

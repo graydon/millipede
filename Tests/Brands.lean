@@ -100,7 +100,7 @@ example (ω : Oracle) : ¬ stale.SafeGoal := fun h => by
   have hn := Bump.new.post UInt64 8 h8n
   have hb := Bump.alloc!.post UInt64 8 h8n (Bump.new UInt64 8 h8n).run 7 ⟨hn.1, by simp [hn.2]⟩
   have := h ω World.init (Bump.alloc! UInt64 8 h8n (Bump.new UInt64 8 h8n).run 7).run.2.1 ⟨0⟩
-    ⟨hb.1, by simp only [hb.2.2.2, hn.2]; decide⟩
+    ⟨hb.1, by simp only [hb.2.2.2]; decide⟩
   simp only [stale.exp, Exp.safe, Bump.get!.req, Bump.reset.exp_denote, RArgs.denote,
     RArgs.writeBack, Place.get, Place.set, Env.get_here, Env.get_there] at this
   have := this.2.2.2.2.1.2

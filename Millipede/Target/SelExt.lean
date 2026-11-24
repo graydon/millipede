@@ -803,11 +803,11 @@ theorem ExtLaws.run_memArgs (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cn
     · exact ⟨⟨_, rfl, hE.ld_arg 2 (by omega)⟩, emitOk_place hl⟩
     · exact ⟨⟨_, rfl, hE.ld_nr⟩, fun _ h => by cases h; exact ⟨by simp, fun _ h => by cases h⟩⟩
   obtain ⟨hl2, t2, h2, hm2, hw2, hsp2, hOk2, hv2⟩ := hE.run_seq hO hM hok hO.ld1 hseq hms
-    (by simp [memMoves, hne.1, hne.2.1, hne.2.2.1, hne.2.2.2.1, hne.2.2.2.2.1, hne.2.2.2.2.2, Ne.symm hne.1, Ne.symm hne.2.1, Ne.symm hne.2.2.1, Ne.symm hne.2.2.2.1, Ne.symm hne.2.2.2.2.1, Ne.symm hne.2.2.2.2.2])
+    (by simp [memMoves, hne.2.2.2.2.1, hne.2.2.2.2.2, Ne.symm hne.1, Ne.symm hne.2.1, Ne.symm hne.2.2.1, Ne.symm hne.2.2.2.1])
     (by simp [memMoves, Ne.symm hr1.1, Ne.symm hr1.2.1, Ne.symm hr1.2.2.1, Ne.symm hr1.2.2.2.1])
     hm1 hsp1 (hw1 ▸ hM.halted) hOk1
   have hnd : ((O.memMoves (C.k + C.c) nr o l).map (·.1)).Nodup := by
-    simp [memMoves, hne.1, hne.2.1, hne.2.2.1, hne.2.2.2.1, hne.2.2.2.2.1, hne.2.2.2.2.2, Ne.symm hne.1, Ne.symm hne.2.1, Ne.symm hne.2.2.1, Ne.symm hne.2.2.2.1, Ne.symm hne.2.2.2.2.1, Ne.symm hne.2.2.2.2.2]
+    simp [memMoves, hne.2.2.2.2.1, hne.2.2.2.2.2, Ne.symm hne.1, Ne.symm hne.2.1, Ne.symm hne.2.2.1, Ne.symm hne.2.2.2.1]
   have val : ∀ r q, (Sum.inl r, q) ∈ O.memMoves (C.k + C.c) nr o l → r ≠ O.r1 →
       O.get t2.regs r = O.view s.frame t.regs q := fun r q hq hr => by
     rw [hv2 r hr, PMove.par_of_mem hnd _ hq]

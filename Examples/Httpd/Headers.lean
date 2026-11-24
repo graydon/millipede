@@ -66,7 +66,7 @@ mp def wordAt (s : &[UInt8; N]) (v hi : UInt64) (w : &[UInt8; M])
 mp prove wordAt.spec := by
   intro s sl v hi w wl
   vcgen [wordAt]
-  all_goals (try simp only [win] at *)
+  all_goals (try simp only at *)
   all_goals (try dsimp only at *)
   all_goals obtain ⟨⟨hvh, hhs⟩, ⟨hsN, hsf⟩, hwM, hwf⟩ := ‹(v.toNat ≤ hi.toNat ∧ _) ∧ _›
   all_goals have hhv : (hi - v).toNat = hi.toNat - v.toNat :=
@@ -156,7 +156,7 @@ mp prove decAt.spec := by
       ((((Slots.bytes s sl.toNat).take hi.toNat).drop lo.toNat).all digit = true →
         n.toNat = decVal ((((Slots.bytes s sl.toNat).take hi.toNat).drop lo.toNat).take
           (min done.length (hi.toNat - lo.toNat))))
-  all_goals (try simp only [win] at *)
+  all_goals (try simp only at *)
   all_goals obtain ⟨⟨hlh, hhs, h9⟩, hsN, hfull⟩ := ‹(lo.toNat ≤ hi.toNat ∧ _) ∧ _›
   all_goals have hVl : (((Slots.bytes s sl.toNat).take hi.toNat).drop lo.toNat).length =
       hi.toNat - lo.toNat := by simp; omega
@@ -228,9 +228,9 @@ mp def hdrColon (s : &[UInt8; N]) (lo hi : UInt64)
 mp prove hdrColon.spec := by
   intro s sl lo hi
   vcgen [hdrColon]
-  all_goals (try simp only [win] at *)
+  all_goals (try simp only at *)
   all_goals (try dsimp only at *)
-  all_goals obtain ⟨⟨hlh, hhs⟩, hsN, hfull⟩ := ‹(lo.toNat ≤ hi.toNat ∧ _) ∧ _›
+  all_goals obtain ⟨⟨_hlh, hhs⟩, hsN, hfull⟩ := ‹(lo.toNat ≤ hi.toNat ∧ _) ∧ _›
   all_goals obtain ⟨hlc, hch, hc⟩ :=
     ‹_ ≤ _ ∧ _ ≤ hi.toNat ∧ firstFrom _ lo.toNat (fun c => inCls (.byte 58) c == true) = _›
   all_goals rw [show (fun c => inCls (.byte 58) c == true) = (· == (58 : UInt8)) from funext (inCls_byte 58)] at hc
@@ -240,13 +240,13 @@ mp prove hdrColon.spec := by
   case vc1 => exact .inl ⟨trivial, ite_eq_left ‹_›⟩
   case vc2 => exact ⟨⟨hlc, by omega⟩, hsN, hfull⟩
   case vc3 =>
-    obtain ⟨-, hrc, ht⟩ := ‹lo.toNat ≤ _ ∧ _ ≤ _ ∧ firstFrom _ lo.toNat (fun c => inCls .tchar c == false) = _›
+    obtain ⟨-, _hrc, ht⟩ := ‹lo.toNat ≤ _ ∧ _ ≤ _ ∧ firstFrom _ lo.toNat (fun c => inCls .tchar c == false) = _›
     refine .inl ⟨trivial, ?_⟩
     rw [ite_eq_right ‹_›, ite_eq_left (cls_fail inCls_tchar hlc (by simp; omega) ht ‹_›)]
   case vc4 => rw [toNat_succ_of_lt (j := hi) (by omega)]; exact ⟨⟨by omega, hhs⟩, hsN, hfull⟩
   case vc5 =>
     obtain ⟨-, hrc, ht⟩ := ‹lo.toNat ≤ _ ∧ _ ≤ _ ∧ firstFrom _ lo.toNat (fun c => inCls .tchar c == false) = _›
-    obtain ⟨-, hrf, hf⟩ := ‹_ ≤ _ ∧ _ ≤ hi.toNat ∧ firstFrom _ _ (fun c => inCls .fchar c == false) = _›
+    obtain ⟨-, _hrf, hf⟩ := ‹_ ≤ _ ∧ _ ≤ hi.toNat ∧ firstFrom _ _ (fun c => inCls .fchar c == false) = _›
     rw [toNat_succ_of_lt (j := hi) (by omega)] at hf
     refine .inl ⟨trivial, ?_⟩
     rw [ite_eq_right ‹_›, ite_eq_right (cls_ok inCls_tchar hlc (by simp; omega) ht (by omega) hrc),
@@ -273,11 +273,11 @@ mp def hdrName (s : &[UInt8; N]) (lo c : UInt64)
 mp prove hdrName.spec := by
   intro s sl lo c
   vcgen [hdrName]
-  all_goals (try simp only [win] at *)
+  all_goals (try simp only at *)
   all_goals (try dsimp only at *)
-  all_goals obtain ⟨⟨hlc, hcs⟩, hsN, hfull⟩ := ‹(lo.toNat ≤ c.toNat ∧ _) ∧ _›
+  all_goals obtain ⟨⟨hlc, _hcs⟩, hsN, hfull⟩ := ‹(lo.toNat ≤ c.toNat ∧ _) ∧ _›
   all_goals simp only [UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr hlc), ← UInt64.toNat_inj,
-    UInt64.reduceToNat, Nat.zero_add, List.drop_zero, foldB_true, vview_isFull] at *
+    UInt64.reduceToNat, Nat.zero_add, foldB_true, vview_isFull] at *
   all_goals (try simp only [Slots.bytes_vview _ (Nat.le_refl _)] at *)
   all_goals (try rw [name_window _ _ _ hlc, nameCode_take _ _ (by simp; omega)])
   all_goals (try (refine ⟨by omega, ⟨hsN, hfull⟩, by decide, fun k hk => by simp [hk]⟩; done))
@@ -286,8 +286,8 @@ mp prove hdrName.spec := by
   all_goals (try simp only [show List.take 4 (bs "host") = bs "host" from rfl,
     show List.take 14 (bs "content-length") = bs "content-length" from rfl,
     show List.take 10 (bs "connection") = bs "connection" from rfl] at *)
-  all_goals (try simp only [Bool.not_eq_true, decide_eq_true_eq, decide_eq_false_iff_not,
-    true_eq_decide_iff, false_eq_decide_iff] at *)
+  all_goals (try simp only [Bool.not_eq_true, decide_eq_true_eq,
+    true_eq_decide_iff] at *)
   all_goals simp_all
 
 set_option mp.autoSpec false in
@@ -302,10 +302,10 @@ mp def hdrConn (s : &[UInt8; N]) (vp hi : UInt64) (hd : &mut Hd)
 mp prove hdrConn.spec := by
   intro s sl vp hi hd
   vcgen [hdrConn]
-  all_goals (try simp only [win] at *)
+  all_goals (try simp only at *)
   all_goals (try dsimp only at *)
   all_goals obtain ⟨⟨hvh, hhs⟩, hsN, hfull⟩ := ‹(vp.toNat ≤ hi.toNat ∧ _) ∧ _›
-  all_goals simp only [UInt64.reduceToNat, vview_isFull, Nat.zero_add, UInt64.sub_zero] at *
+  all_goals simp only [UInt64.reduceToNat, vview_isFull, Nat.zero_add] at *
   all_goals (try simp only [Slots.bytes_vview _ (Nat.le_refl _)] at *)
   all_goals (try (refine ⟨⟨hvh, hhs⟩, ⟨hsN, hfull⟩, by decide, fun k hk => by simp [hk]⟩; done))
   all_goals subst_vars
@@ -335,14 +335,14 @@ mp def hdrCl (s : &[UInt8; N]) (lo vp hi : UInt64) (hd : &mut Hd)
 mp prove hdrCl.spec := by
   intro s sl lo vp hi hd
   vcgen [hdrCl]
-  all_goals (try simp only [win] at *)
+  all_goals (try simp only at *)
   all_goals (try dsimp only at *)
   all_goals obtain ⟨⟨hlv, hvh, hhs, hst⟩, hsN, hfull⟩ := ‹(lo.toNat ≤ vp.toNat ∧ _) ∧ _›
   case vc1 => exact ⟨⟨hvh, hhs⟩, hsN, hfull⟩
   all_goals obtain ⟨hvd, hdh, hd⟩ :=
     ‹vp.toNat ≤ _ ∧ _ ≤ hi.toNat ∧ firstFrom _ vp.toNat (fun c => inCls .digit c == false) = _›
   case vc2 => exact ⟨⟨hdh, hhs⟩, hsN, hfull⟩
-  all_goals obtain ⟨hdw, hwh, hw⟩ :=
+  all_goals obtain ⟨_hdw, _hwh, hw⟩ :=
     ‹_ ≤ _ ∧ _ ≤ hi.toNat ∧ firstFrom _ _ (fun c => inCls .ows c == false) = _›
   all_goals (try rw [clStep_abs _ hlv hvd hdh (by simp; omega) hd])
   all_goals (have hows := all_iff_firstFrom (B := Slots.bytes s sl.toNat) (n := hi.toNat) (q := ows)
@@ -384,7 +384,7 @@ mp def hdrLineAt (s : &[UInt8; N]) (lo hi : UInt64) (hd : &mut Hd)
 mp prove hdrLineAt.spec := by
   intro s sl lo hi hd
   vcgen [hdrLineAt]
-  all_goals (try simp only [win] at *)
+  all_goals (try simp only at *)
   all_goals (try dsimp only at *)
   all_goals obtain ⟨⟨hlh, hhs, hst⟩, hsN, hfull⟩ := ‹(lo.toNat ≤ hi.toNat ∧ _) ∧ _›
   case vc1 => exact ⟨⟨hlh, hhs⟩, hsN, hfull⟩
@@ -449,7 +449,7 @@ mp def hdrStep (s : &[UInt8; N]) (p hb : UInt64) (hd : &mut Hd) (done : &mut Boo
 mp prove hdrStep.spec := by
   intro s sl p hb hd done
   vcgen [hdrStep]
-  all_goals (try simp only [win] at *)
+  all_goals (try simp only at *)
   all_goals (try dsimp only at *)
   all_goals obtain ⟨⟨hph, hhs, hst, hdn⟩, hsN, hfull⟩ := ‹(p.toNat ≤ hb.toNat ∧ _) ∧ _›
   case vc1 => exact ⟨⟨hph, hhs⟩, hsN, hfull⟩
@@ -534,14 +534,14 @@ mp prove parseHeaders.spec := by
     rw [(inv.2.2.1 h2).2]; exact ⟨rfl, (inv.2.2.1 h2).1⟩
   case vc4 => contradiction
   case vc5 =>
-    rename_i hpre p h dn _ inv h1 h2
+    rename_i hpre p h dn _ inv h1 _h2
     have hdn : dn = true := by simpa using h1
     by_cases hs : h.status = 0
     · rw [inv.2.2.2.1 hs hdn]; exact ⟨hs, rfl⟩
     · rw [(inv.2.2.1 hs).2]; exact ⟨rfl, (inv.2.2.1 hs).1⟩
   case vc6 | vc7 => simp at *
   case vc8 =>
-    rename_i hpre pref cur suff hr p h dn _ inv h1 h2
+    rename_i hpre pref cur suff hr p h dn _ inv h1 _h2
     exact ⟨inv.1, inv.2.1, inv.2.2.1, inv.2.2.2.1, fun _ h => absurd h (by simp [h1])⟩
   case vc9 =>
     rename_i hpre pref cur suff hr p h dn _ inv h1 h2
@@ -550,10 +550,9 @@ mp prove parseHeaders.spec := by
     exact ⟨⟨UInt64.le_iff_toNat_le.mp h2.2, hpre.1.2, h2.1, by simpa using h1⟩, hpre.2⟩
   case vc11 =>
     rename_i hpre pref cur suff hr p h dn _ inv h1 h2
-    refine ⟨inv.1, inv.2.1, inv.2.2.1, inv.2.2.2.1, fun hs hd => ?_⟩
+    refine ⟨inv.1, inv.2.1, inv.2.2.1, inv.2.2.2.1, fun hs _hd => ?_⟩
     exfalso
-    simp only [hs, decide_true, Bool.not_true, Bool.false_or, decide_eq_false_iff_not, Bool.not_eq_false,
-      decide_eq_true_eq] at h2
+    simp only [hs, decide_true, Bool.not_true, Bool.false_or, decide_eq_false_iff_not] at h2
     rw [UInt64.lt_iff_toNat_lt] at h2
     have := inv.2.1
     omega

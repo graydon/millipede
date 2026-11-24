@@ -135,7 +135,7 @@ theorem wa_add_words (lo k n : Nat) : wa lo k + UInt64.ofNat (8 * n) = wa lo (k 
   rw [wa_add]; simp [wa, Nat.mul_add, Nat.add_assoc]
 
 /-- `wa lo k - 8 n` is word `k - n`. -/
-theorem wa_sub_words {lo k n : Nat} (h : n ≤ k) (hk : lo + 8 * k < 2 ^ 64) :
+theorem wa_sub_words {lo k n : Nat} (h : n ≤ k) (_hk : lo + 8 * k < 2 ^ 64) :
     wa lo k - UInt64.ofNat (8 * n) = wa lo (k - n) := by
   apply UInt64.toNat_inj.mp
   simp only [wa, UInt64.toNat_sub, UInt64.toNat_ofNat']
@@ -188,7 +188,7 @@ theorem writeWord_wa {m : Memory} {lo N k : Nat} (hR : Region m lo N) (hk : k < 
     omega
 
 /-- A word store writes its little-endian bytes. -/
-theorem writeWord_wa_bytes {m m' : Memory} {lo N k : Nat} (hR : Region m lo N) (hk : k < N)
+theorem writeWord_wa_bytes {m m' : Memory} {lo N k : Nat} (_hR : Region m lo N) (_hk : k < N)
     {v : UInt64} (hs : m.writeWord (wa lo k) 8 v = some m') :
     bytesFrom m' (wa lo k) 8 = natBytes 8 v.toNat := by
   have := write_bytes_in _ _ _ _ (by rw [natBytes_length]; omega) hs
@@ -377,7 +377,7 @@ def DataRel (D : UInt64) (M : Nat) (m : Memory) (h : Heap) : Prop :=
     m.bytes (D + UInt64.ofNat i) = h (UInt64.ofNat i)
 
 /-- An address in a range `[b, b + n)` that does not wrap is below `b + n`. -/
-theorem inRange_lt {b y : UInt64} {n : Nat} (hb : b.toNat + n ≤ 2 ^ 64) (h : Memory.InRange b n y) :
+theorem inRange_lt {b y : UInt64} {n : Nat} (_hb : b.toNat + n ≤ 2 ^ 64) (h : Memory.InRange b n y) :
     y.toNat < b.toNat + n := by
   simp only [Memory.InRange, UInt64.toNat_sub] at h
   have := y.toNat_lt; have := b.toNat_lt

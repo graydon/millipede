@@ -381,8 +381,8 @@ def conv (k c : Nat) (mb : Bool) : Sel.Conv arch where
   c := c
   kill := (cls k c).across
   regOk σ r := mb = true → ∀ D, σ memSym = some D → r.gpr baseR = D
-  next_gt F := Nat.lt_succ_self _
-  last_ge F := Nat.le_refl _
+  next_gt _F := Nat.lt_succ_self _
+  last_ge _F := Nat.le_refl _
 
 @[simp] theorem conv_k (k c : Nat) (mb : Bool) : (conv k c mb).k = k := rfl
 

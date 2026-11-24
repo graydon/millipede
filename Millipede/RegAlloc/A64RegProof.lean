@@ -47,8 +47,8 @@ def conv (k c : Nat) (mb : Bool) : Sel.Conv A64.arch where
   c := c
   kill := (cls k c).across
   regOk σ r := mb = true → ∀ D, σ Sel.memSym = some D → r.x 29 = D
-  next_gt F := A64.fw_gt _
-  last_ge F := Nat.le_of_lt (A64.fw_gt _)
+  next_gt _F := A64.fw_gt _
+  last_ge _F := Nat.le_of_lt (A64.fw_gt _)
 
 @[simp] theorem conv_k (k c : Nat) : (conv k c mb).k = k := rfl
 
@@ -144,9 +144,9 @@ theorem binR_correct (op : BinOp) {s : State} {d n m : Reg} {x y : UInt64}
   cases op <;> simp [binR, cmpSetR, A64.addR, A64.runA_cons_eq, hh, ha,
     A64.aligned_add4, BinOp.eval, A64.addSub_add, A64.addSub_sub, A64.bin_and, A64.bin_orr,
     A64.bin_eor, A64.bin_lsl, A64.bin_lsr, A64.bin_udiv, A64.wid, UInt64.add_assoc, Sel.umod_eq,
-    hd', hd'', hd9', hn', hm', A64.exec, State.goto]
+    hd', hd'', hn', hm', A64.exec, State.goto]
   all_goals (try (intro r h1 h2; simp [h1, h2]; done))
-  all_goals refine ⟨(A64.cset_val _ _ (by decide)).trans ?_, fun r h1 h2 => by simp [h1, h2]⟩
+  all_goals refine ⟨(A64.cset_val _ _ (by decide)).trans ?_, fun r h1 h2 => by simp [h1]⟩
   all_goals obtain ⟨h1, h2, h3, h4⟩ := hc
   · simp only [h1, decide_eq_true_eq]; congr
   · simp only [h2, decide_eq_true_eq]; split <;> split <;> simp_all
@@ -596,7 +596,7 @@ theorem run_binImm {op : BinOp} {d n : Reg} {w : UInt64} {c : List Instr} (hc : 
     have hv : (BitVec.ofNat 12 w.toNat).toNat.toUInt64 <<< (if false = true then 12 else 0) = w := by
       simp only [Bool.false_eq_true, ite_false, BitVec.toNat_ofNat]
       rw [Nat.mod_eq_of_lt hw]; simp
-    simp [cmpSetI, A64.runA_cons_eq, hh, ha, A64.aligned_add4, A64.exec, State.goto, hv, hd', hd'',
+    simp [cmpSetI, A64.runA_cons_eq, hh, ha, A64.aligned_add4, A64.exec, State.goto, hd', hd'',
       Regs.getZ, hn', Nat.mod_eq_of_lt hw]
     refine ⟨(A64.cset_val _ _ ⟨hc1, hc2⟩).trans ?_, fun r h1 => by simp [h1]⟩
     rw [hop]
@@ -855,7 +855,7 @@ theorem memIx_eq (k c : Nat) (a : Operand) (off : UInt64) :
   · rw [binOps_eq]; rfl
 
 /-- The index register of an access is `x16` or a location's. -/
-theorem memIx_reg {k c : Nat} (hk : k ≤ 10 ∧ c ≤ 14) (a : Operand) (off : UInt64) :
+theorem memIx_reg {k c : Nat} (_hk : k ≤ 10 ∧ c ≤ 14) (a : Operand) (off : UInt64) :
     (memIx k c a off).2 = 16 ∨ ∃ y, y < k + c ∧ (memIx k c a off).2 = loc k y := by
   unfold memIx; split
   · cases a with
@@ -972,7 +972,7 @@ theorem sel_memTail {k c : Nat} {P : Lin.Prog} {i pc : Nat} {fn : Lin.Fn} {x : N
 
 /-- On arm64 Linux, `svc #0` runs the handler, writes the result into `x0` and keeps every other
 location register. -/
-theorem sysRun {k c : Nat} (hk : k ≤ 10 ∧ c ≤ 14) :
+theorem sysRun {k c : Nat} (_hk : k ≤ 10 ∧ c ≤ 14) :
     (selOps k c mb).SysRun linux (conv k c mb) ⟨fun r => r.x 8, fun i r => r.x (BitVec.ofNat 5 i),
       fun v r => r.set 0 v⟩ [] :=
   Sel.Ops.SysRun.one (fun _ _ => rfl) (fun _ => straightC_svc) fun ω (t : State) (t' : State) ha h => by
@@ -1488,7 +1488,7 @@ theorem run_jcmp {ω : Oracle} {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : 
     have hx : A64.exec (linux.trap ω) (.bcond cc.invert imm) 4 t1 = some (t1.goto t1.regs
         (if q.holds s.frame then p + UInt64.ofNat c₁.length + 4
           else a + UInt64.ofNat (f.labelOff l))) := by
-      simp only [A64.exec, ha1, hfl1, ne_eq, not_true_eq_false, ite_false, hpc1']
+      simp only [A64.exec, hfl1, ne_eq, hpc1']
       cases Lin.Cmp.holds s.frame q <;> simp_all
     have hst := A64.step_one (c := cy + is.length) hh1 he3 (by rw [hpc1', hm1]; exact hc₃) hx
     have h1run := (Sem.run_add_of hrun 1).trans (Sem.run_one hst)
@@ -1517,7 +1517,7 @@ theorem run_jcmp {ω : Oracle} {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : 
         first | exact hrun' | simpa [Nat.add_assoc] using hrun'
       · simp only [A64.ops, List.length_append, List.length_map, List.length_singleton]; omega
       · rw [hpc']
-        simp only [List.all_cons, hq', Bool.true_and, List.length_append, List.length_cons, he4]
+        simp only [List.all_cons, hq', Bool.true_and, List.length_append, he4]
         split <;> simp [UInt64.add_assoc, UInt64.ofNat_add]
     · -- the comparison fails: branch to `l`
       simp only [Bool.not_eq_true] at hq'
@@ -1584,7 +1584,7 @@ theorem simJcmp {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog arch}
   · show t'.regs.x (loc k x) = m.regs.x (loc k x)
     have := hK' (loc k x) (loc_ne hk hx (by decide)) (loc_ne hk hx (by decide))
     exact (A64.getZ_ne (loc_ne31 hk hx)).symm.trans (this.trans (A64.getZ_ne (loc_ne31 hk hx)))
-  · simp only [instrs, hj, Bool.false_eq_true, ite_false, hb, Option.getD_some]; exact hn
+  · simp only [instrs, hj, Bool.false_eq_true, ite_false, hb]; exact hn
 
 end Jumps
 

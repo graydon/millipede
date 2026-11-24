@@ -61,7 +61,7 @@ mp prove OutBuf.putDec.spec := by
   intro o v
   vcgen [OutBuf.putDec] invariants
   · fun _ _ _ => True
-  all_goals (try simp only [UInt64.sub_zero, UInt64.reduceToNat, UInt64.reduceSub, vview_isFull] at *)
+  all_goals (try simp only [UInt64.sub_zero, UInt64.reduceToNat, vview_isFull] at *)
   all_goals grind [OutBuf.Inv]
 
 end

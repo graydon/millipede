@@ -1744,7 +1744,7 @@ theorem arm_slot {Γ : List Ty} {p t : Ty} (e : Exp (p :: Γ) t) (ih : MSoundAt 
     {k : List Kont} {f : Frame} {h : Heap} {c src cnt sz : Nat} (v : p.carrier)
     (hpay : p.size = 0 ∨ p.slotTy = true)
     (hsrc : src + p.slotN ≤ FR + slotsIn ρ) (hmin : min p.slotN cnt = p.slotN)
-    (hsz : p.size ≤ sz)
+    (_hsz : p.size ≤ sz)
     (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ)
     (hv0 : p.size = 0 → Data.reprBytes v []) (hw : p.slotTy = true → WordsRel p v f src)
     (hC : e.Conf tm.up = true) (hR : e.Restr (true :: W)) (hL : e.Lawful)

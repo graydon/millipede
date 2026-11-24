@@ -75,16 +75,16 @@ def decodeRef (l : List UInt8) : Decoded := decodeSpec l.toByteArray 0
 def arr8 (l : List UInt8) : Arr UInt8 8 := Vector.ofFn fun i => (l ++ List.replicate 8 0)[i.val]!
 
 set_option mp.autoSafe false in
-mp def vArr (a : Arr UInt8 8) (n : UInt64) requires n ≤ 8 : Bool := validate (&a[0..n])
+mp def vArr (a : Arr UInt8 8) (n : UInt64) requires n ≤ 8 : Bool := validate (&a[0...<n])
 
 set_option mp.autoSafe false in
-mp def dArr (a : Arr UInt8 8) (n i : UInt64) requires n ≤ 8 : Decoded := decodeAt (&a[0..n]) i
+mp def dArr (a : Arr UInt8 8) (n i : UInt64) requires n ≤ 8 : Decoded := decodeAt (&a[0...<n]) i
 
 set_option mp.autoSafe false in
 /-- The encoding of `c` in the first four bytes, and its length in the fifth. -/
 mp def eArr (c : UInt64) requires Nat.isValidChar c : Arr UInt8 5 := do
   let mut t : Arr UInt8 5 := Vector.replicate 5 0
-  let m := encode (&mut t[0..4]) 0 c
+  let m := encode (&mut t[0...<4]) 0 c
   t[4] := m.toUInt8
   t
 
@@ -134,8 +134,8 @@ mp def runCase (r : &mut UT) (k : UInt64) requires k < 31 : Unit := do
   let lo := r.offs[k]
   let hi := r.offs[k + 1]
   if lo <= hi && hi <= 96 then
-    let v := validate (&r.inp[lo..hi])
-    let d := decodeAt (&r.inp[lo..hi]) 0
+    let v := validate (&r.inp[lo...<hi])
+    let d := decodeAt (&r.inp[lo...<hi]) 0
     r.out.bytes[2 * k] := if v then 49 else 48
     r.out.bytes[2 * k + 1] := d.len.toUInt8 +% 48
 
@@ -145,7 +145,7 @@ mp def runEnc (r : &mut UT) (j : UInt64) requires j < 8 : Unit := do
   let mut t : Arr UInt8 4 := Vector.replicate 4 0
   let mut m := 0
   if c < 0xd800 || (0xdfff < c && c < 0x110000) then
-    m := encode (&mut t[0..4]) 0 c
+    m := encode (&mut t[0...<4]) 0 c
   r.out.bytes[62 + 5 * j] := m.toUInt8 +% 48
   r.out.bytes[63 + 5 * j] := t[0]
   r.out.bytes[64 + 5 * j] := t[1]
@@ -163,12 +163,12 @@ mp prove flush.safe := by mp_auto [ByteBuf.Inv, ByteBuf.writeTo.req]
 
 /-- Runs every case. -/
 mp def allCases (r : &mut UT) : Unit := do
-  for k in 0...31 do
+  for k in 0...<31 do
     let _ := runCase (&mut r) k
 
 /-- Encodes every scalar value. -/
 mp def allEncs (r : &mut UT) : Unit := do
-  for j in 0...8 do
+  for j in 0...<8 do
     let _ := runEnc (&mut r) j
 
 set_option mp.autoSafe false in
@@ -230,14 +230,14 @@ mp def badCase (r : &mut UT) (k : UInt64) requires k < 31 : Unit := do
   let lo := r.offs[k]
   let hi := r.offs[k + 1]
   if lo <= hi && hi <= 96 then
-    let v := validate (&r.inp[lo..hi])
-    let d := decodeBad (&r.inp[lo..hi]) 0
+    let v := validate (&r.inp[lo...<hi])
+    let d := decodeBad (&r.inp[lo...<hi]) 0
     r.out.bytes[2 * k] := if v then 49 else 48
     r.out.bytes[2 * k + 1] := d.len.toUInt8 +% 48
 
 set_option mp.autoSafe false in
 mp def badStep (r : &mut UT) : Unit := do
-  for k in 0...31 do
+  for k in 0...<31 do
     let _ := badCase (&mut r) k
   let _ := flush (&mut r) 62
   let _ := utExit 0

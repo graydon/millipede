@@ -3404,7 +3404,7 @@ def genericWf (prop prf : Expr) (gvs : Array Expr) : MetaM (Option Expr) := do
   let at_ (k : Nat) (e : Expr) : Expr :=
     -- The instances from `k` on, replaced by their copies, with the copy's `Data.Copy` by `rfl`.
     let rest := insts.extract k insts.size
-    e.replaceFVars (rest.flatMap fun (v, α, c) => #[v, c])
+    e.replaceFVars (rest.flatMap fun (v, _α, c) => #[v, c])
       (rest.flatMap fun (v, α, _) => #[cpy α v, mkApp3 (mkConst ``Data.Copy.mk) α (cpy α v)
         (mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) (mkConst ``Bool.false))])
   -- The `decide` proof at the fully replaced proposition.
@@ -3593,7 +3593,7 @@ def addProgramTable (declName : Name) (initE stepE : Expr) : TermElabM Unit := d
   let (_, hs) ← decideProof (mkApp (mkConst ``FnTable.Sorted) T)
   let mut suf := mkApp2 (mkConst ``List.suffix_refl [1]) fd tails[0]!
   let mut mems : Std.HashMap String Expr := {}
-  for h : i in [0:entries.size] do
+  for _h : i in [0:entries.size] do
     let (n, e) := sorted[i]!
     let mem := mkAppN (mkConst ``List.IsSuffix.mem [1])
       #[fd, tails[i]!, e, T, mkApp3 (mkConst ``List.mem_cons_self [1]) fd e tails[i+1]!, suf]

@@ -156,7 +156,7 @@ mp prove methodOk.spec := by
 mp prove targetOk.spec := by
   intro s sl i j
   vcgen [targetOk]
-  all_goals (try simp only [win] at *)
+  all_goals (try simp only at *)
   all_goals (try dsimp only at *)
   all_goals obtain ⟨⟨hij, hjs⟩, hsN, hfull⟩ :=
     ‹(i.toNat < j.toNat ∧ j.toNat ≤ sl.toNat) ∧ sl.toNat ≤ N ∧ _›
@@ -195,7 +195,7 @@ mp prove targetOk.spec := by
 mp prove versionAt.spec := by
   intro s sl j le
   vcgen [versionAt, tHTTP]
-  all_goals (try simp only [win] at *)
+  all_goals (try simp only at *)
   all_goals (try dsimp only at *)
   all_goals obtain ⟨⟨hjl, hls⟩, hsN, hfull⟩ :=
     ‹(j.toNat < le.toNat ∧ le.toNat ≤ sl.toNat) ∧ sl.toNat ≤ N ∧ _›
@@ -223,10 +223,9 @@ mp prove parseReqLine.spec := by
   case vc1 => exact ⟨hls, hsN, hfull⟩
   all_goals obtain ⟨hil, hi⟩ :=
     ‹_ ≤ le.toNat ∧ firstFrom (List.take le.toNat (Slots.bytes s sl.toNat)) 0 (fun c => inCls (.byte 32) c == true) = _›
-  all_goals (try simp only [Bool.not_eq_true', UInt64.not_le, UInt64.lt_iff_toNat_lt,
+  all_goals (try simp only [Bool.not_eq_true', UInt64.lt_iff_toNat_lt,
     UInt64.le_iff_toNat_le] at *)
-  all_goals (try simp (disch := omega) only [UInt64.toNat_add, UInt64.toNat_one, Nat.mod_eq_of_lt,
-    UInt64.reduceToNat] at *)
+  all_goals (try simp (disch := omega) only [UInt64.toNat_add, UInt64.toNat_one, Nat.mod_eq_of_lt] at *)
   case vc2 =>
     rw [reqLine_eq _ _ _ hi rfl, ite_eq_left (len_le_firstFrom (by simp; omega))]
     exact ⟨⟨rfl, by decide⟩, trivial⟩
@@ -242,8 +241,8 @@ mp prove parseReqLine.spec := by
   case vc9 => exact ⟨⟨by omega, hls⟩, hsN, hfull⟩
   case vc13 => exact ⟨by omega, hsN, hfull⟩
   all_goals subst_vars
-  all_goals (try simp only [Bool.and_eq_false_iff, Bool.not_eq_true', decide_eq_false_iff_not,
-    Decidable.not_not, Bool.and_eq_true, decide_eq_true_eq] at *)
+  all_goals (try simp only [Bool.and_eq_false_iff, decide_eq_false_iff_not,
+    Decidable.not_not] at *)
   all_goals have hL : (List.take le.toNat (Slots.bytes s sl.toNat)).length = le.toNat := by simp; omega
   all_goals rw [reqLine_eq _ _ _ hi hj, ite_eq_right (by omega)]
   all_goals simp only [List.take_take, show ∀ a b : Nat, min a b = if a ≤ b then a else b from

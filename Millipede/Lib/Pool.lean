@@ -217,7 +217,7 @@ theorem lt_of_ltN {x : UInt64} (hn : n < 2 ^ 64) (h : x < UInt64.ofNat n) : x.to
   simpa [UInt64.lt_iff_toNat_lt, UInt64.toNat_ofNat, Nat.mod_eq_of_lt hn] using h
 
 theorem ofNat_toNat (hn : n < 2 ^ 64) : (UInt64.ofNat n).toNat = n := by
-  simp [UInt64.toNat_ofNat, Nat.mod_eq_of_lt hn]
+  simp [Nat.mod_eq_of_lt hn]
 
 end Pool
 end

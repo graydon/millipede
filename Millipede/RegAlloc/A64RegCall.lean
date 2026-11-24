@@ -211,7 +211,7 @@ theorem run_emitW {c lo N B bs : Nat} {b : Reg} (hb : b = 31 ∨ b = 15) :
           · rcases o with x' | w
             · simp only [resView, Sel.PMove.step, Sum.inr.injEq, Operand.slot.injEq]
               split
-              · subst x'; exact hv1.trans (by simp [A64.getZ_eq, hr31'])
+              · subst x'; exact hv1.trans (by simp)
               · obtain ⟨h1, h2, h3⟩ := hp
                 exact hr1 _ h3 (by omega)
             · cases hp
@@ -238,8 +238,8 @@ theorem emitW_plain {c : Nat} {b : Reg} {bs : Nat} : ∀ (l : List (Place × Pla
     rcases p1 with d | o <;> rcases p2 with r | o' <;> simp only [emitW]
     · simp only [List.mem_singleton, forall_eq]; exact A64.mv_plain (h _ List.mem_cons_self d rfl)
     · simp
-    · rcases o with x | w <;> simp [emitW]; rfl
-    · rcases o with x | w <;> simp [emitW]
+    · rcases o with x | w <;> simp; rfl
+    · rcases o with x | w <;> simp
 
 theorem emitW_k29 {c : Nat} {b : Reg} {bs : Nat} : ∀ (l : List (Place × Place)),
     (∀ p ∈ l, ∀ d, p.1 = .inl d → d ≠ 29) → ∀ x ∈ l.flatMap (emitW c b bs), (29 : Reg) ∉ x.writes
@@ -250,8 +250,8 @@ theorem emitW_k29 {c : Nat} {b : Reg} {bs : Nat} : ∀ (l : List (Place × Place
     rcases p1 with d | o <;> rcases p2 with r | o' <;> simp only [emitW]
     · simp only [List.mem_singleton, forall_eq]; exact A64.mv_k29 (h _ List.mem_cons_self d rfl)
     · simp
-    · rcases o with x | w <;> simp [emitW, Instr.writes]
-    · rcases o with x | w <;> simp [emitW]
+    · rcases o with x | w <;> simp [Instr.writes]
+    · rcases o with x | w <;> simp
 
 /-- No instruction of `retR` writes `x29`: its moves write locations' registers and `x16`, and
 its base is `x15`. -/
@@ -352,15 +352,15 @@ theorem run_retR {k c : Nat} (hk : k ≤ 10 ∧ c ≤ 14) {far : Bool} {lo N j F
       fun x h1 h2 => hmem.2 ⟨x - d, by omega, by simp [show d + (x - d) = x by omega]⟩
     refine ⟨t', h1, w1, hm0 ▸ hF1, hm0 ▸ hl1, hR1, fun q hq => ?_, fun x hx => ?_, sp1.trans hsp0⟩
     · by_cases hc : j + d ≤ q + c ∧ q + c < j + d + n ∧ k + c ≤ q + c - j
-      · rw [if_pos hc]
+      · rw [ite_eq_left hc]
         obtain ⟨hf1, hf2, hf3⟩ := hfr (q + c - j) hc.2.2 (by omega) (by omega)
         have e := par (.inr (.slot (q + c - j))) ⟨hf1, hf2, hf3⟩ (by simp)
         rw [Sel.PMove.par_of_mem hnd _ (by
-          have := into (q + c - j) (by omega) (by omega); rwa [hpl, if_neg (by omega)] at this)] at e
+          have := into (q + c - j) (by omega) (by omega); rwa [hpl, ite_eq_right (by omega)] at this)] at e
         simp only [resView] at e
         rw [show j + bs + (q + c - j - c - bs) = q by omega, hx0 _ (by omega)] at e
         exact e
-      · rw [if_neg hc, hq1 q hq fun x s hs he => ?_, hm0]
+      · rw [ite_eq_right hc, hq1 q hq fun x s hs he => ?_, hm0]
         rcases Sel.PMove.seq_dst _ hseq _ hs with h | ⟨p, hp, hpe⟩
         · cases h
         · obtain ⟨i, hi, rfl⟩ := hmem.1 hp
@@ -375,10 +375,10 @@ theorem run_retR {k c : Nat} (hk : k ≤ 10 ∧ c ≤ 14) {far : Bool} {lo N j F
       simp only [resView] at e
       rw [e]
       by_cases hd' : d ≤ x ∧ x < d + n
-      · rw [if_pos hd', Sel.PMove.par_of_mem hnd _ (by
-          have := into x hd'.1 hd'.2; rwa [hpl, if_pos hx] at this)]
+      · rw [ite_eq_left hd', Sel.PMove.par_of_mem hnd _ (by
+          have := into x hd'.1 hd'.2; rwa [hpl, ite_eq_left hx] at this)]
         exact hx0 _ (by omega)
-      · rw [if_neg hd', Sel.PMove.par_of_not _ fun s hs => ?_]
+      · rw [ite_eq_right hd', Sel.PMove.par_of_not _ fun s hs => ?_]
         · rfl
         · obtain ⟨i, hi, he⟩ := hmem.1 hs
           simp only [Prod.mk.injEq, hpl] at he
@@ -1457,7 +1457,7 @@ theorem entry_size (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (fn : Li
     Asm.seqSize arch ((selector k c mb lvo).entry fn) =
       4 * ((A64.entryIs (Sel.frameW k c fn.frame)).length + if mb then 2 else 0) := by
   obtain ⟨b, _⟩ := mb
-  cases b <;> simp [selector, A64.seqSize_si, A64.ops, A64.symAddr, Asm.seqSize_append] <;> omega
+  cases b <;> simp [selector, A64.seqSize_si, A64.ops, A64.symAddr] <;> omega
 
 /-- The `call` case: the call block and the callee's entry end in a state related to Lin's state
 at the callee's entry. The related state differs from Lin's in the suspended caller, which reads
@@ -1549,7 +1549,7 @@ theorem simCall (hk : k ≤ 10 ∧ c ≤ 14) (hsel : select k c P mb = .ok A) (h
     (fun i hi hi' => ?_) (keep := Live.callKeep (Live.of P) P s.fn s.pc g dst args)
     (fun x hx => by simp [Live.callKeep, Live.keepCall, hfr, hx]) (fun x hx hkx => ?_)
     (fun x hx hxk => ?_) (fun hmb D hD => by
-      rw [h29, if_pos hmb]; rw [hDm] at hD; exact Option.some.inj hD)
+      rw [h29, ite_eq_left hmb]; rw [hDm] at hD; exact Option.some.inj hD)
   · have L := L3.trans (Sel.Leg.mk st5 (hall5.mono fun x h => h.elim
       (fun h => Sel.spBound_of_match hM (Nat.le_refl _) (by omega) h)
       (fun h => Sel.spBound_of_match hM' (Nat.le_refl _) (by omega) h)))

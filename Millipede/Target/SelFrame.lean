@@ -513,7 +513,7 @@ theorem matchAt_call (hM : MatchAt C P AP σ lo N s m fn f a j) {g : Nat} {args 
       rw [ite_eq_left hxF, ite_eq_left ⟨hx, rfl⟩]
     · rw [hsave x hx hk]
       split
-      · rw [ite_eq_right (by simp [hk])]
+      · rw [ite_eq_right (by simp)]
         have := hlocs x ‹_›; rwa [ite_eq_left (by omega)] at this
       · rfl
   · rw [hfr] at hx'; simp only [savedFrame]; rw [ite_eq_right (by omega)]

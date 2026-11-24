@@ -94,7 +94,7 @@ theorem FB.with_moved (x : FB) : x = { x with moved := x.moved } := rfl
 
 theorem MovOnly.refl : ∀ a : List FB, MovOnly a a
   | [] => trivial
-  | x :: a => ⟨rfl, MovOnly.refl a⟩
+  | _x :: a => ⟨rfl, MovOnly.refl a⟩
 
 theorem MovOnly.trans : ∀ {a b c : List FB}, MovOnly a b → MovOnly b c → MovOnly a c
   | [], [], [], _, _ => trivial
@@ -267,11 +267,11 @@ theorem Tr.modify_eq : ∀ {t : Tr} {w : Nat} (k : Nat) (f : FB → FB), t.Wf w 
     · obtain ⟨h₁, h₂⟩ := Tr.modify_eq k f hl
       refine ⟨?_, ⟨h, rfl, h₂, hr⟩⟩
       simp only [Tr.toList, h₁, List.modify_succ_cons, List.modify_append', hlen]
-      rw [if_pos ‹_›]
+      rw [ite_eq_left ‹_›]
     · obtain ⟨h₁, h₂⟩ := Tr.modify_eq (k - h) f hr
       refine ⟨?_, ⟨h, rfl, hl, h₂⟩⟩
       simp only [Tr.toList, h₁, List.modify_succ_cons, List.modify_append', hlen]
-      rw [if_neg ‹_›]
+      rw [ite_eq_right ‹_›]
 
 theorem Tr.all_eq (p : FB → Bool) : ∀ t : Tr, t.all p = t.toList.all p
   | .leaf _ => by simp [Tr.all, Tr.toList]
@@ -295,9 +295,9 @@ theorem St.modify_eq : ∀ {s : St} (k : Nat) (f : FB → FB), St.Wf s →
     simp only [St.modify]
     split
     · obtain ⟨h₁, h₂⟩ := Tr.modify_eq k f ht
-      exact ⟨by simp only [St.toList, h₁, List.modify_append', hlen]; rw [if_pos ‹_›], h₂, hs⟩
+      exact ⟨by simp only [St.toList, h₁, List.modify_append', hlen]; rw [ite_eq_left ‹_›], h₂, hs⟩
     · obtain ⟨h₁, h₂⟩ := St.modify_eq (k - w) f hs
-      exact ⟨by simp only [St.toList, h₁, List.modify_append', hlen]; rw [if_neg ‹_›], ht, h₂⟩
+      exact ⟨by simp only [St.toList, h₁, List.modify_append', hlen]; rw [ite_eq_right ‹_›], ht, h₂⟩
 
 theorem St.cons_eq (x : FB) : ∀ {s : St}, St.Wf s →
     St.toList (St.cons x s) = x :: St.toList s ∧ St.Wf (St.cons x s)
@@ -489,8 +489,7 @@ theorem fAccess_step {cur : Nat} {st st' : St} {k : Nat} {p : List Sel} {a : Acc
             (fun _ => rfl)]
           congr 1
           apply List.ext_getElem?; intro i
-          simp only [List.getElem?_set, List.getElem?_modify, List.length_map, List.getElem?_map,
-            hb]
+          simp only [List.getElem?_set, List.getElem?_modify, List.length_map, List.getElem?_map]
           by_cases hi : k = i
           · subst hi; obtain ⟨hk, rfl⟩ := List.getElem?_eq_some_iff.mp hb; simp [hk, FB.abs]
           · simp [hi]
@@ -546,7 +545,7 @@ theorem fExit_get : ∀ (d i : Nat) {o a : St}, St.Wf o → St.Wf a → St.Wf (f
         | some y => { x with moved := y.moved }
         | none => x
       else (St.toList o)[j]?
-  | 0, i, o, a, ho, _ => ⟨ho, fun j => by rw [if_neg (by omega)]; rfl⟩
+  | 0, i, o, a, ho, _ => ⟨ho, fun j => by rw [ite_eq_right (by omega)]; rfl⟩
   | d + 1, i, o, a, ho, ha => by
     let o' := match a.get i with
       | some y => o.modify i fun x => { x with moved := y.moved }
@@ -575,11 +574,11 @@ theorem fExit_get : ∀ (d i : Nat) {o a : St}, St.Wf o → St.Wf a → St.Wf (f
     show (St.toList (fExit d (i + 1) o' a))[j]? = _
     rw [hg j, ho'.2 j]
     by_cases h₁ : j = i
-    · subst h₁; rw [if_neg (by omega), if_pos (by omega)]; simp
+    · subst h₁; rw [ite_eq_right (by omega), ite_eq_left (by omega)]; simp
     · simp only [h₁, ↓reduceIte]
       by_cases h₂ : i + 1 ≤ j ∧ j < i + 1 + d
-      · rw [if_pos h₂, if_pos (by omega)]
-      · rw [if_neg h₂, if_neg (by omega)]
+      · rw [ite_eq_left h₂, ite_eq_left (by omega)]
+      · rw [ite_eq_right h₂, ite_eq_right (by omega)]
 
 /-- Leaving a block whose state agrees with `o` in `moved` beyond the first `d` binders copies
 back the `moved` flags of only those binders. -/
@@ -672,8 +671,8 @@ theorem carry_abs {Γ : List Ty} {ts : List Ty} (cs : Carry Γ ts) {cur : Nat} {
       have hb' := hI b (List.mem_of_getElem? hb)
       by_cases hi : i ∈ cs.idxs
       · have := hwr i hi b hb
-        simp [hi, List.contains_iff_mem, FB.abs, this.1, this.2]
-      · simp [hi, List.contains_iff_mem, FB.abs]; omega
+        simp [hi, FB.abs, this.2]
+      · simp [hi, FB.abs]; omega
 
 theorem carry_fr {Γ : List Ty} {ts : List Ty} (cs : Carry Γ ts) (w : Nat) {st : St}
     (hw : St.Wf st) :
@@ -1290,13 +1289,13 @@ theorem Exp.chk_sound {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
       rw [eb, eb₁]
       simp only [absL, List.map_cons, FB.abs_fresh, this]
     have hco := carry_abs cs true hI₁.1 hI₁.2 hwr
-    simp only [Bool.true_eq_false, ↓reduceIte] at hco
+    simp only [↓reduceIte] at hco
     have hd₁ : y₁.done = true := by
       rw [St.get_eq 1 hIb'.1, esb] at hq₃; simpa using hq₃
     simp only [Exp.check, Option.bind_eq_bind]
-    simp only [hdis, Bool.not_false, Bool.false_eq_true, ↓reduceIte, r₁, Option.bind_some, r₂,
-      ← eci, rc, ← ebi, rb, eqc, esb, beq_self_eq_true, Bool.true_and, List.map_cons,
-      List.drop_succ_cons, List.drop_zero, eqb, hco, List.tail_cons, List.head?_cons,
+    simp only [hdis, ↓reduceIte, r₁, Option.bind_some, r₂,
+      ← eci, rc, ← ebi, rb, eqc, esb, beq_self_eq_true, List.map_cons,
+      List.drop_succ_cons, List.drop_zero, eqb, hco, List.head?_cons,
       Option.all_some, FB.abs_done, hd₁, Bool.and_self, ← absL_cons_fresh, ← ek]
     exact rk
 

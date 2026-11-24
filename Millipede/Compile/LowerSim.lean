@@ -937,7 +937,7 @@ theorem MEnvRel.congr {h h' : Heap} {bp : Nat} : ∀ {Γ : List Ty} {env : Env �
     {S : List SI}, MEnvRel h bp env ρ S →
     (∀ x, Vis bp Γ ρ S x → h' (UInt64.ofNat x) = h (UInt64.ofNat x)) → MEnvRel h' bp env ρ S
   | _, .nil, _, _, _, _ => trivial
-  | _, .cons _ _, l :: ρ, s :: S, hr, hm =>
+  | _, .cons _ _, _l :: _ρ, _s :: _S, hr, hm =>
     ⟨fun hs => (hr.1 hs).congr fun x h1 h2 => hm x (Or.inl ⟨h1, h2⟩),
      hr.2.1.congr fun o w e x hx => hm x (Or.inr (Or.inl ⟨o, w, e, hx⟩)),
      MEnvRel.congr hr.2.2 fun x hx => hm x (Or.inr (Or.inr hx))⟩
@@ -1003,7 +1003,7 @@ theorem MEnvRel.of_prot {h h' : Heap} {bp n d sz : Nat} {Γ : List Ty} {env : En
     (hl : Lay bp n Γ ρ S W') (ha : Away bp d sz Γ ρ S)
     (hm : ∀ a, Prot bp n d sz Γ S (noW W) a → h' (UInt64.ofNat a) = h (UInt64.ofNat a)) :
     MEnvRel h' bp env ρ S :=
-  hr.congr fun x hx => hm _ ⟨hl.vis_lt hx, fun h1 => ha.not_vis h1 hx, InW.noW⟩
+  hr.congr fun _x hx => hm _ ⟨hl.vis_lt hx, fun h1 => ha.not_vis h1 hx, InW.noW⟩
 
 /-- What the relation says of variable `m`: the representation of its value when it is in memory,
 and its reference slot. -/

@@ -68,7 +68,7 @@ theorem Loc.holds_of_isSlot {l : Loc} (h : l.isSlot = false) (x : Nat) : l.holds
     slotsIn (l :: ρ) = l.nw + slotsIn ρ := rfl
 
 @[simp] theorem Tl.vars_up (tm : Tl) : tm.up.vars = tm.vars.map (· + 1) := by
-  cases tm <;> simp [Tl.up, Tl.vars, Function.comp_def]
+  cases tm <;> simp [Tl.up, Tl.vars]
 
 theorem Tl.zero_not_mem_up (tm : Tl) : 0 ∉ tm.up.vars := by simp
 

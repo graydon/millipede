@@ -644,7 +644,7 @@ theorem loop_sound {σ : Type} (R : σ → σ → Prop) {ℓ : L} (hℓ : lo o �
 
 /-- Two runs of a loop with a flow derivation, given noninterference of its condition and body,
 from environments and worlds that agree for the observer. -/
-theorem loop_agree {ω₁ ω₂ : Oracle} (hω : OAgree o pol ω₁ ω₂) {Γ ts : List Ty} {s : Ty} {pc : L}
+theorem loop_agree {ω₁ ω₂ : Oracle} (_hω : OAgree o pol ω₁ ω₂) {Γ ts : List Ty} {s : Ty} {pc : L}
     {Λ Λi : LEnv L Γ} {n : Nat} {cs : Carry Γ ts} {init : Atom Γ s}
     {c : Exp (.u64 :: s :: Γ) .bool} {body : Exp (.u64 :: s :: Γ) (.pair s (.tup ts))}
     {ra : RL L s} {rc0 rc : RL L (Ty.tup ts)} {ℓ : L}

@@ -829,7 +829,7 @@ theorem sim_call (hk : KC k c) (hsel : select k c P mb = .ok A) (hwf : P.Wf)
       rw [hmem3']
       exact codeAt_frame hM.wx (hCS.frame.trans hF2) _ _
         (by simpa [Asm.seqSize, arch, SI.size] using hecb))
-    (by rw [hrip3, hrip2]; simp [Asm.seqSize, arch, SI.size])
+    (by rw [hrip3, hrip2]; simp [Asm.seqSize, SI.size])
     (by rw [hw3', hw2, hCS.world]; exact hM.halted)
     (cy + ((callOps k c gf.frame args
       (RegAlloc.Live.callKeep (RegAlloc.Live.of P) P s.fn s.pc g d args)
@@ -1228,14 +1228,14 @@ theorem run_retW {ω : Oracle} {k c : Nat} (hk : KC k c) {lo N jc d n : Nat} {rw
       · simp only [emitW, List.mem_singleton] at hx; subst hx; simp [Instr.writes, Instr.branches]
       · simp [emitW] at hx
   · by_cases hc : jc + d ≤ q + c ∧ q + c < jc + d + n ∧ k + c ≤ q + c - jc
-    · rw [if_pos hc]
+    · rw [ite_eq_left hc]
       have e := par (.inr (.slot (q + c - jc))) ⟨by omega, by omega, by omega⟩ (by simp)
       rw [Sel.PMove.par_of_mem hnd _ (by
-        have := into (q + c - jc) (by omega) (by omega); rwa [hpl, if_neg (by omega)] at this)] at e
+        have := into (q + c - jc) (by omega) (by omega); rwa [hpl, ite_eq_right (by omega)] at this)] at e
       simp only [resView] at e
       rw [show jc + (q + c - jc) - c = q by omega] at e
       exact e
-    · rw [if_neg hc, hq1 q hq fun x s hs he => ?_]
+    · rw [ite_eq_right hc, hq1 q hq fun x s hs he => ?_]
       rcases Sel.PMove.seq_dst _ hseq _ hs with h | ⟨p, hp, hpe⟩
       · cases h
       · obtain ⟨i, hi, rfl⟩ := hmem.1 hp
@@ -1246,10 +1246,10 @@ theorem run_retW {ω : Oracle} {k c : Nat} (hk : KC k c) {lo N jc d n : Nat} {rw
     simp only [resView] at e
     rw [e]
     by_cases hd' : d ≤ x ∧ x < d + n
-    · rw [if_pos hd', Sel.PMove.par_of_mem hnd _ (by
-        have := into x hd'.1 hd'.2; rwa [hpl, if_pos hx] at this)]
+    · rw [ite_eq_left hd', Sel.PMove.par_of_mem hnd _ (by
+        have := into x hd'.1 hd'.2; rwa [hpl, ite_eq_left hx] at this)]
       rfl
-    · rw [if_neg hd', Sel.PMove.par_of_not _ fun s hs => ?_]
+    · rw [ite_eq_right hd', Sel.PMove.par_of_not _ fun s hs => ?_]
       · rfl
       · obtain ⟨i, hi, he⟩ := hmem.1 hs
         simp only [Prod.mk.injEq, hpl] at he
@@ -1643,8 +1643,7 @@ theorem sim_entry (hsel : select k c P mb = .ok A) {ω : Oracle} {m₀ : State}
     fun hm D hD => hb2 hm D (by simpa [Asm.Fn.refAddr] using hD)⟩
   · show m₂.regs.rip = m₀.regs.rip + UInt64.ofNat (f.labelOff 0)
     rw [hrip2]
-    simp only [Asm.Fn.labelOff, hsf.entry, Asm.blocksOff, Nat.add_zero, selector, hW,
-      Asm.seqSize_append]
+    simp only [Asm.Fn.labelOff, hsf.entry, Asm.blocksOff, Nat.add_zero, selector, hW]
     simp [Asm.seqSize, SI.size, UInt64.ofNat_add, UInt64.add_assoc]
   · show Frames (conv k c mb) P A σ lo N m₂.mem P.main Flat.Frame.zero [] (N - W) _
     refine ⟨show N - W + Sel.frameW k c (calleeFrame P P.main) = N by

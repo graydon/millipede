@@ -1108,7 +1108,7 @@ theorem run_entryB {t : State} {lo N k F : Nat} {mb : Bool} {ρ : Asm.Ref → Op
     exact ⟨t', h1, rfl, h2, by rw [h3], h4, h5, h6, h7, h8, h9, h10, h11,
       fun r a b _ => h12 r a b, by simpa using h12 29 (by decide) (by decide)⟩
   | true =>
-    rw [if_pos rfl] at hr
+    rw [ite_eq_left rfl] at hr
     rw [show ops (entryIs F) ++ symAddr 29 Sel.memSym =
       (entryIs F).map Asm.WSI.op ++ symAddr 29 Sel.memSym ++ ([] : List Instr).map Asm.WSI.op by
         simp [ops]] at hr

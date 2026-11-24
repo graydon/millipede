@@ -134,7 +134,7 @@ def decSrc : Dec Mod.Src :=
   Dec.bind (decOpt decInfo) fun info => Dec.pure { prog, name, fns, imports, deps, top, info }
 
 theorem decSrc_encSrc (s : Mod.Src) (r : List UInt8) : decSrc (encSrc s r) = .ok (s, r) := by
-  simp [decSrc, encSrc, Dec.bind, decStr_encStr, decNat_encNat,
+  simp [decSrc, encSrc, Dec.bind, decStr_encStr,
     decList_encList _ (fun x _ r => decFn_encFn x r),
     decList_encList _ (fun x _ r => decStr_encStr x r),
     decOpt_encOpt _ (fun x _ r => decTop_encTop x r),
@@ -263,7 +263,7 @@ def decOut : Dec Mod.Out :=
   Dec.pure { prog, name, opts, mem, imports, exports, calls, obj, info }
 
 theorem decOut_encOut (m : Mod.Out) (r : List UInt8) : decOut (encOut m r) = .ok (m, r) := by
-  simp [decOut, encOut, Dec.bind, decStr_encStr, decNat_encNat, decObj_encObj,
+  simp [decOut, encOut, Dec.bind, decStr_encStr, decObj_encObj,
     decOpt_encOpt _ (fun x _ r => decNat_encNat x r),
     decOpt_encOpt _ (fun x _ r => decInfo_encInfo x r),
     decList_encList _ (fun x _ r => decSig_encSig x r),

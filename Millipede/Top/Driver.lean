@@ -144,7 +144,7 @@ theorem Entry.unitOf_compile (e : Entry) (o : Compile.Options) (t : Target) :
   have hne : (Compile.front o e.prog t).cands.isEmpty = false := by
     unfold Compile.front; split <;> rfl
   simp only [Entry.front_eq, UnitOf.compile, UnitOf.force, Entry.unitOf, UnitOf.sec?, UnitOf.codeFor,
-    List.map_cons, List.map_nil, List.find?_cons, beq_self_eq_true, List.find?_nil,
+    List.map_cons, List.map_nil, List.find?_cons, beq_self_eq_true,
     Bool.and_self, ite_true]
   simp only [Compile.Code.force, List.isEmpty_map, hne, Bool.false_eq_true, ite_false]
   exact Compile.back_force o t id _

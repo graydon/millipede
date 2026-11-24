@@ -597,11 +597,11 @@ theorem Laws.run_ix (hO : O.Laws abi C D cnt) {ω : Oracle} {s : Lin.State}
       hm1, hw1, hsp1, hOk1, by simpa [ixReg] using hv1, hK1⟩
   · obtain ⟨t₃, h3, hm3, hw3, hsp3, hOk3, hv3, hk3⟩ := hO.run_binOps (ω := ω) (o := .imm off) hM hok
       .add o hO.ld0 (by simp [Lin.OpsBelow]) hm1 hsp1 (hw1 ▸ hM.halted) hOk1 hK1 hv1
-    refine ⟨t₃, by rw [ixCode, if_neg h0, memPre, runIs_append, h1, Option.bind_some]; exact h3,
-      by rw [ixCode, if_neg h0]; exact List.forall_mem_append.2 ⟨hO.straight_src ω _ _ hO.ld0,
+    refine ⟨t₃, by rw [ixCode, ite_eq_right h0, memPre, runIs_append, h1, Option.bind_some]; exact h3,
+      by rw [ixCode, ite_eq_right h0]; exact List.forall_mem_append.2 ⟨hO.straight_src ω _ _ hO.ld0,
         hO.straight_binOps ω _ _ _ _ hO.ld0⟩, hm3.trans hm1, hw3.trans hw1, hsp3.trans hsp1, hOk3,
       ?_, hK1.trans ((KeepsButS.nil (hO.binKill_add ▸ hk3)).keeps hO.ne_r0)⟩
-    rw [ixReg, if_neg h0, ← hO.bin_add, hv3]; simp [BinOp.eval, Operand.eval]
+    rw [ixReg, ite_eq_right h0, ← hO.bin_add, hv3]; simp [BinOp.eval, Operand.eval]
 
 /-- A block that sets location `x` to `v`, in its register or its slot, and keeps every other
 location register, every other stack word below `N` and the data region related, is matched.

@@ -1865,7 +1865,7 @@ theorem msound_callRef {Γ ps os : List Ty} {r u : Ty} (name : String) (req : En
     (MSim.runs H.run hrun₂ (by rw [hf₂, hb₁, H.bpOk]) (fun _ _ => rfl) hstep))).of_eq ?_ ?_ ?_
   · simp [Exp.exec, hBV, Tl.hb_up]
   · simp [Exp.exec, hBV, Tl.hb_up]
-  · simp only [Exp.exec, Tick.cost, RArgs.cost, width, Ty.words, hBV, Nat.add_mul, Tl.hb_up]; omega
+  · simp only [Exp.exec, Tick.cost, RArgs.cost, hBV, Tl.hb_up]; omega
 
 end
 

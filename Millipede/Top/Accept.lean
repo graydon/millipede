@@ -65,8 +65,8 @@ theorem exit42_runs (t : Target) (ht : t = x64Linux ∨ t = arm64Linux) :
   have he : ∀ ω n, exit42.events ω n = [exitEvent 42] := by
     intro ω n
     have h0 : (exit42.run ω 0).2 = ⟨[exitEvent 42], true⟩ := by
-      simp [exit42, Program.run, exit42Init.exp_denote, exit42Init, World.init, World.call,
-        exitEvent, Call.event, fitOut]
+      simp [exit42, Program.run, exit42Init.exp_denote, exit42Init, World.init,
+        exitEvent]
       rfl
     rw [Program.events_of_init_halts _ _ (by rw [h0]) n, h0]
   have hs := sound_compileWith {}

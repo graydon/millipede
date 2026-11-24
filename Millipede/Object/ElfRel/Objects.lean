@@ -66,7 +66,7 @@ theorem objOf_link (B : Backend) (p : Program) (obj : Obj) (cfg : Link.Config)
   cases hb : B.budgetOk (B.prep (Lin.linearizeTab (Flat.hoist fp) p.memBytes)) <;>
     simp only [hb, ite_true, ite_false, reduceCtorEq] at h ⊢
   rename_i A
-  cases ha : B.assemble A <;> simp only [ha, reduceCtorEq, pure, Except.pure] at h ⊢
+  cases ha : B.assemble A <;> simp only [ha, reduceCtorEq] at h ⊢
   cases h
   rfl
 

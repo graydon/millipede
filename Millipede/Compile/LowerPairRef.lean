@@ -63,7 +63,7 @@ theorem pairSI_In {T : Ty} {Ai Aj x : Nat} :
 
 theorem pairSI_Out {T : Ty} {Ai Aj a len : Nat} :
     (pairSI T Ai Aj).Out (Ty.pair T T) a len ↔ Disj a len Ai T.size ∧ Disj a len Aj T.size := by
-  simp only [SI.Out, pairSI, pairSI_sz]
+  simp only [SI.Out, pairSI]
   rw [show (SI.mk Ai none (some (Ty.pair T T).size) (some (T.size, Aj))).sz (Ty.pair T T) =
     2 * T.size from pairSI_sz T Ai Aj]
   rw [show 2 * T.size - T.size = T.size by omega]
