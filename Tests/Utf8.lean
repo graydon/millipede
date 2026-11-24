@@ -74,10 +74,13 @@ def decodeRef (l : List UInt8) : Decoded := decodeSpec l.toByteArray 0
 /-- The bytes of `l` in an array of 8. -/
 def arr8 (l : List UInt8) : Arr UInt8 8 := Vector.ofFn fun i => (l ++ List.replicate 8 0)[i.val]!
 
+set_option mp.autoSafe false in
 mp def vArr (a : Arr UInt8 8) (n : UInt64) requires n ≤ 8 : Bool := validate (&a[0..n])
 
+set_option mp.autoSafe false in
 mp def dArr (a : Arr UInt8 8) (n i : UInt64) requires n ≤ 8 : Decoded := decodeAt (&a[0..n]) i
 
+set_option mp.autoSafe false in
 /-- The encoding of `c` in the first four bytes, and its length in the fifth. -/
 mp def eArr (c : UInt64) requires Nat.isValidChar c : Arr UInt8 5 := do
   let mut t : Arr UInt8 5 := Vector.replicate 5 0
@@ -150,14 +153,30 @@ mp def runEnc (r : &mut UT) (j : UInt64) requires j < 8 : Unit := do
   r.out.bytes[66 + 5 * j] := t[3]
 
 set_option mp.autoSafe false in
-/-- Runs every case and every scalar value, writes the results and exits. -/
-mp def utStep (r : &mut UT) : Unit := do
+/-- Sets the length of the output to `n` and writes it to the standard output. -/
+mp def flush (r : &mut UT) (n : UInt64) requires n ≤ 128 : Unit := do
+  r.out.len := n
+  let _ := ByteBuf.writeTo (&r.out) 1
+  ()
+
+mp prove flush.safe := by mp_auto [ByteBuf.Inv, ByteBuf.writeTo.req]
+
+/-- Runs every case. -/
+mp def allCases (r : &mut UT) : Unit := do
   for k in 0...31 do
     let _ := runCase (&mut r) k
+
+/-- Encodes every scalar value. -/
+mp def allEncs (r : &mut UT) : Unit := do
   for j in 0...8 do
     let _ := runEnc (&mut r) j
-  r.out.len := 102
-  let _ := ByteBuf.writeTo (&r.out) 1
+
+set_option mp.autoSafe false in
+/-- Runs every case and every scalar value, writes the results and exits. -/
+mp def utStep (r : &mut UT) : Unit := do
+  let _ := allCases (&mut r)
+  let _ := allEncs (&mut r)
+  let _ := flush (&mut r) 102
   let _ := utExit 0
   ()
 
@@ -220,8 +239,7 @@ set_option mp.autoSafe false in
 mp def badStep (r : &mut UT) : Unit := do
   for k in 0...31 do
     let _ := badCase (&mut r) k
-  r.out.len := 62
-  let _ := ByteBuf.writeTo (&r.out) 1
+  let _ := flush (&mut r) 62
   let _ := utExit 0
   ()
 
