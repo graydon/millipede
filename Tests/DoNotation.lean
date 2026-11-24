@@ -30,7 +30,7 @@ set_option experimental.vcgen true
 /-- Returns the position of `c` in a table of three opening brackets, or 3 when it is absent. -/
 mp def kindOfR (c : UInt64) ensures result ≤ 3 : UInt64 := do
   let openers : Arr UInt64 3 := #v[40, 91, 123]
-  for i in 0...3 do
+  for i in 0...<3 do
     if openers[i] == c then return i
   return 3
 
@@ -42,7 +42,7 @@ example := @kindOfR.spec
 mp def jumps (x : UInt64) : UInt64 := do
   let mut s := 0
   let mut n := 0
-  for i in 0...10 do
+  for i in 0...<10 do
     if i % 3 == 0 then continue
     s := s +% i
     if s > x then break
@@ -56,13 +56,13 @@ example : (jumps 5).run = 702 := by decide
 a run-time lower bound. -/
 mp def ranges (x : UInt64) : UInt64 := do
   let mut a := 0
-  for i in 3...6 do
+  for i in 3...<6 do
     a := a *% 10 +% i
   for i in 1...=2 do
     a := a *% 10 +% i
-  for i in 5...2 do
+  for i in 5...<2 do
     a := a +% 1000000
-  for i in x...4 do
+  for i in x...<4 do
     a := a *% 10 +% i
   a
 
@@ -73,7 +73,7 @@ example : (ranges 9).run = 34512 := by decide
 mp def capped (n : UInt64) : UInt64 := do
   let mut n := n
   let mut c := 0
-  for i in 0...min n 5 do
+  for i in 0...<min n 5 do
     n := n +% 1
     c := c +% 1
   c *% 100 +% n
@@ -166,7 +166,7 @@ would give 2⁶ copies of the last statement, and six are enough to tell the two
 mp def sixJumps (x : UInt64) : UInt64 := do
   let mut s := 0
   let mut t := 0
-  for i in 0...4 do
+  for i in 0...<4 do
     if (x >>> 0) % 3 == 0 then s := s +% 0 else if (x >>> 0) % 3 == 1 then t := t +% 0 else continue
     if (x >>> 1) % 3 == 0 then s := s +% 1 else if (x >>> 1) % 3 == 1 then t := t +% 1 else continue
     if (x >>> 2) % 3 == 0 then s := s +% 2 else if (x >>> 2) % 3 == 1 then t := t +% 2 else continue
@@ -236,7 +236,7 @@ set_option mp.autoSpec false in
 mp def countBoth (w : Arr UInt64 4) ensures result ≤ 8 : UInt64 := do
   let mut n := 0
   let mut m := 0
-  for i in 0...4 do
+  for i in 0...<4 do
     if w[i] == 1 then n := n +% 1
     if w[i] == 2 then m := m +% 1
   n +% m
@@ -275,7 +275,7 @@ mp def linIf (x : UInt64) (c : Bool) : UInt64 := do
 mp def linLoop (x : UInt64) : UInt64 := do
   let mut r : Result UInt64 UInt64 := ok x
   let mut n := 0
-  for i in 0...3 do
+  for i in 0...<3 do
     r := bumpR r
     n := n +% 1
   useR r *% 10 +% n
@@ -289,7 +289,7 @@ example : (linLoop 5).run = 83 := by decide
 mp def counterShadow (x : UInt64) : UInt64 := do
   let i := x
   let mut s := 0
-  for i in 0...3 do
+  for i in 0...<3 do
     s := s +% i
   i +% s
 
@@ -299,7 +299,7 @@ example : (counterShadow 1000).run = 1003 := by decide
 #guard_msgs in
 mp def counterAssigned (x : UInt64) : UInt64 := do
   let mut i := x
-  for i in 0...3 do
+  for i in 0...<3 do
     i := i +% 10
   i
 
@@ -321,7 +321,7 @@ mp def countBoth2 (w : Arr UInt64 4) ensures result ≤ 8 : UInt64 := do
   let mut n := 0
   let mut z := 7
   let mut m := 0
-  for i in 0...4 do
+  for i in 0...<4 do
     if w[i] == 1 then n := n +% 1
     if w[i] == 2 then m := m +% 1
   n +% m +% (z -% 7)
@@ -363,7 +363,7 @@ example : (bigJoin false 3).run = 15 := by decide
 section
 variable (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat)
 mp def gFill (s : &mut [T; n]) (v : T) : Unit := do
-  for i in 0...s.len do
+  for i in 0...<s.len do
     s[i] := v
 end
 example := @gFill.safe
@@ -372,7 +372,7 @@ example := @gFill.safe
 
 mp def sumFrom2 (a : Arr UInt64 8) : UInt64 := do
   let mut s := 0
-  for i in 2...8 do
+  for i in 2...<8 do
     s := s +% a[i]
   s
 
@@ -384,7 +384,7 @@ mp def sumIncl (a : Arr UInt64 8) : UInt64 := do
 
 mp def sumSliceFrom (s : &[UInt64; 8]) (lo : UInt64) : UInt64 := do
   let mut acc := 0
-  for i in lo...s.len do
+  for i in lo...<s.len do
     acc := acc +% s[i]
   acc
 
@@ -394,7 +394,7 @@ example := @sumSliceFrom.safe
 
 /-! ## Rejections -/
 
-/-- error: unbounded loops (`while`, `repeat`) are not supported in `mp def`: write a bounded loop `for i in lo...hi do` and leave it with `if c then break` -/
+/-- error: unbounded loops (`while`, `repeat`) are not supported in `mp def`: write a bounded loop `for i in lo...<hi do` and leave it with `if c then break` -/
 #guard_msgs in
 mp def noWhile (x : UInt64) : UInt64 := do
   let mut y := x
@@ -402,7 +402,7 @@ mp def noWhile (x : UInt64) : UInt64 := do
     y := y -% 1
   y
 
-/-- error: unbounded loops (`while`, `repeat`) are not supported in `mp def`: write a bounded loop `for i in lo...hi do` and leave it with `if c then break` -/
+/-- error: unbounded loops (`while`, `repeat`) are not supported in `mp def`: write a bounded loop `for i in lo...<hi do` and leave it with `if c then break` -/
 #guard_msgs in
 mp def noRepeat (x : UInt64) : UInt64 := do
   repeat
@@ -423,7 +423,7 @@ mp def noArrow (x : UInt64) : UInt64 := do
   let y ← pure x
   y
 
-/-- error: a `for` loop in `mp def` runs over a range of words `lo...<hi` or `lo...hi` (upper bound excluded) or `lo...=hi` (included) -/
+/-- error: a `for` loop in `mp def` runs over a range of words `lo...<hi` (upper bound excluded) or `lo...=hi` (included) -/
 #guard_msgs in
 mp def noList (x : UInt64) : UInt64 := do
   let mut s := x
@@ -435,7 +435,7 @@ mp def noList (x : UInt64) : UInt64 := do
 #guard_msgs in
 mp def noCap (n : UInt64) : UInt64 := do
   let mut s := 0
-  for i in 0...n do
+  for i in 0...<n do
     s := s +% i
   s
 
@@ -477,7 +477,7 @@ set_option mp.autoSafe false in
 /-- A statement `if` that writes a reference is copied into its branches instead of being joined,
 so twenty of them in a row exceed the size limit, which `mp def` reports as an error. -/
 mp def tooLarge (r : &mut UInt64) (x : UInt64) : UInt64 := do
-  for i in 0...4 do
+  for i in 0...<4 do
     if (x >>> 0) % 3 == 0 then r := r +% 0 else if (x >>> 0) % 3 == 1 then r := r *% 0 else continue
     if (x >>> 1) % 3 == 0 then r := r +% 1 else if (x >>> 1) % 3 == 1 then r := r *% 1 else continue
     if (x >>> 2) % 3 == 0 then r := r +% 2 else if (x >>> 2) % 3 == 1 then r := r *% 2 else continue
@@ -506,7 +506,7 @@ mp def tooLarge (r : &mut UInt64) (x : UInt64) : UInt64 := do
 set_option mp.selftest.doMutant "break-ignored" in
 mp def seededHere (x : UInt64) : UInt64 := do
   let mut s := 0
-  for i in 0...4 do
+  for i in 0...<4 do
     if i == x then break
     s := s +% i
   s

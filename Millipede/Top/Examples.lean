@@ -77,7 +77,7 @@ def hello : Program := ⟨Ty.unit, helloInit.exp, keepUnit.exp⟩
 
 mp def sumInit : Unit := do
   let mut s : UInt64 := 0
-  for i in 0...10 do
+  for i in 0...<10 do
     s := s + i
   let _x := sysExit s
   ()
@@ -236,14 +236,14 @@ mp def revStep (r : &mut Chunk)
       exited = (RevChunks.round ω history r.bytes.toList).2.1 ∧
       (exited = false → r'.bytes.toList = (RevChunks.round ω history r.bytes.toList).2.2)
     : Unit := do
-  let n := sysReadInto 0 (&mut r.bytes[0:16])
+  let n := sysReadInto 0 (&mut r.bytes[0...<16])
   if n == 0 then
     let _x := sysExit 0
     ()
   else if n <= 16 then
     r.len := n
-    let _ := Slice.reverse (&mut r.bytes[0..n])
-    let _w := sysWriteS 1 (&r.bytes[0..n])
+    let _ := Slice.reverse (&mut r.bytes[0...<n])
+    let _w := sysWriteS 1 (&r.bytes[0...<n])
     ()
   else
     let _x := sysExit 1

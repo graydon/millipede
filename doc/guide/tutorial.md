@@ -127,7 +127,7 @@ the value `i`. Every loop has a bound, and no function calls itself.
 #guard_msgs in
 mp def kindOf (c : UInt64) ensures result ≤ 3 : UInt64 := do
   let openers : Arr UInt64 3 := #v[40, 91, 123]
-  for i in 0...3 do
+  for i in 0...<3 do
     if openers[i] == c then return i
   return 3
 ```
@@ -191,7 +191,7 @@ could give 5. The invariant "`n` is at most the number of iterations done" is ke
 /-- How many of four bytes open a bracket. -/
 mp def opensIn (w : Arr UInt64 4) ensures result ≤ 4 : UInt64 := do
   let mut n := 0
-  for i in 0...4 do
+  for i in 0...<4 do
     if isOpen w[i] then n := n +% 1
   n
 mp prove opensIn.spec := by

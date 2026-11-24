@@ -11,7 +11,7 @@ opening brackets, or 3 when `c` is not one of them:
 ```lean
 mp def kindOf (c : UInt64) ensures result ≤ 3 : UInt64 := do
   let openers : Arr UInt64 3 := #v[40, 91, 123]
-  for i in 0...3 do
+  for i in 0...<3 do
     if openers[i] == c then return i
   return 3
 ```
@@ -126,7 +126,7 @@ but a range, and `return` inside a nested `(do …)`.
 ## Loops
 
 The only loop is `for i in lo...<hi do body`, which runs the body once for each value of the
-counter `i` from `lo` up to, but not including, `hi`. The form `lo...hi` means the same, and the
+counter `i` from `lo` up to, but not including, `hi`, and the
 form `for i in lo...=hi` includes `hi` as well. Both bounds are evaluated once, before the first iteration, and when `lo` is greater
 than `hi` the body does not run at all.
 
@@ -144,7 +144,7 @@ increases `n`:
 mp def capped (n : UInt64) : UInt64 := do
   let mut n := n
   let mut c := 0
-  for i in 0...min n 5 do
+  for i in 0...<min n 5 do
     n := n +% 1
     c := c +% 1
   c *% 100 +% n

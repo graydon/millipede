@@ -53,7 +53,7 @@ include hcap
 /-- Read once into the free space, and record the end of the input at a count of 0. -/
 mp def Buf.fill (b : &mut Buf cap) : Unit := do
   let n := b.len
-  let k := nRead 0 (&mut b.bytes[n..cap])
+  let k := nRead 0 (&mut b.bytes[n...<cap])
   if k == 0 || k > cap - n then
     b.eof := true
   else

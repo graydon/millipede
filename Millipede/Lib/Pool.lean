@@ -235,10 +235,10 @@ mp def Pool.new ensures result.Inv ∧ result.live = 0 : Pool T n W :=
 set_option mp.autoSpec false in
 /-- The first free cell, or `n` when every bit is set. -/
 mp def Pool.findFree (p : &Pool T n W)
-    ensures (result.toNat < n ∧ bmBit p.bits result.toNat = false) ∨
+    ensures (result < n ∧ bmBit p.bits result = false) ∨
       (result = UInt64.ofNat n ∧ ∀ i < n, bmBit p.bits i = true) : UInt64 := do
   let mut acc := n
-  for j in 0...n do
+  for j in 0...<n do
     if acc != n then break
     let w := p.bits[j >>> 6]
     acc := if ((w >>> j) &&& 1) == 0 then j else n
@@ -250,9 +250,9 @@ set_option mp.autoSpec false in
 live. -/
 mp def Pool.alloc (p : &mut Pool T n W) (v : T) requires p.Inv
     ensures p'.Inv ∧ match result with
-      | .ok k => p'.Owns k ∧ k.idx.toNat < n ∧ p.slots.isVacant k.idx.toNat = true ∧
-          p'.slots = p.slots.setCell k.idx.toNat (some v) ∧ p'.live.toNat = p.live.toNat + 1
-      | .error _ => p' = p ∧ p.live.toNat = n : Result Full (Pool.Key T n W) := do
+      | .ok k => p'.Owns k ∧ k.idx < n ∧ p.slots.isVacant k.idx = true ∧
+          p'.slots = p.slots.setCell k.idx (some v) ∧ p'.live = p.live + 1
+      | .error _ => p' = p ∧ p.live = n : Result Full (Pool.Key T n W) := do
   let i := Pool.findFree (&p)
   if i < n then
     let wi := i >>> 6
@@ -269,10 +269,10 @@ set_option mp.autoSafe false in
 set_option mp.autoSpec false in
 /-- `alloc!` returns a fresh key whose cell now holds `v`. The obligation `live < n` replaces the
 check. -/
-mp def Pool.alloc! (p : &mut Pool T n W) (v : T) requires p.Inv ∧ p.live.toNat < n
+mp def Pool.alloc! (p : &mut Pool T n W) (v : T) requires p.Inv ∧ p.live < n
     ensures p'.Inv ∧ ¬ p.Owns result ∧ p'.Owns result ∧ p'.cell result = some v ∧
       p'.used = p.used + 1 ∧ (∀ k', p.Owns k' → p'.Owns k' ∧ p'.cell k' = p.cell k') ∧
-      p'.slots = p.slots.setCell result.idx.toNat (some v) : Pool.Key T n W := do
+      p'.slots = p.slots.setCell result.idx (some v) : Pool.Key T n W := do
   let i := Pool.findFree (&p)
   let _ := p.slots.put i v
   let wi := i >>> 6
@@ -288,7 +288,7 @@ cell. -/
 mp def Pool.free (p : &mut Pool T n W) (k : Pool.Key T n W) requires p.Inv ∧ p.Owns k
     ensures p.cell k = some result ∧ p'.Inv ∧ p'.used + 1 = p.used ∧
       (∀ k', p.Owns k' → k' ≠ k → p'.Owns k' ∧ p'.cell k' = p.cell k') ∧
-      p'.slots = p.slots.setCell k.idx.toNat none : T := do
+      p'.slots = p.slots.setCell k.idx none : T := do
   let i := k.idx
   let _ := Pool.Key.burn T n W k
   let v := p.slots.take i
@@ -301,14 +301,14 @@ mp def Pool.free (p : &mut Pool T n W) (k : Pool.Key T n W) requires p.Inv ∧ p
 set_option mp.autoSpec false in
 /-- Read the cell of a key, with no run-time check. -/
 mp def Pool.get (p : &Pool T n W) (k : &Pool.Key T n W) requires p.Owns k
-    ensures p.slots.cell k.idx.toNat = some result : T :=
+    ensures p.slots.cell k.idx = some result : T :=
   let i := k.idx
   p.slots[i]
 
 set_option mp.autoSpec false in
 /-- Write the cell of a key, with no run-time check. The invariant and the live count are kept. -/
 mp def Pool.set (p : &mut Pool T n W) (k : &Pool.Key T n W) (v : T) requires p.Owns k
-    ensures (p.Inv → p'.Inv) ∧ p'.slots = p.slots.setCell k.idx.toNat (some v) ∧
+    ensures (p.Inv → p'.Inv) ∧ p'.slots = p.slots.setCell k.idx (some v) ∧
       p'.live = p.live : Unit := do
   let i := k.idx
   p.slots[i] := v
@@ -323,8 +323,8 @@ set_option mp.autoSpec false in
 cell holds `v` and `err` when it is empty. -/
 mp def Pool.getIx (p : &Pool T n W) (x : Pool.Ix T n W) requires p.Inv
     ensures match result with
-      | .ok v => p.slots.cell x.idx.toNat = some v
-      | .error _ => p.slots.cell x.idx.toNat = none : Result Unit T :=
+      | .ok v => p.slots.cell x.idx = some v
+      | .error _ => p.slots.cell x.idx = none : Result Unit T :=
   let i := x.idx
   if i < n then
     let w := p.bits[i >>> 6]

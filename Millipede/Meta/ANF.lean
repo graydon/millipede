@@ -59,7 +59,7 @@ inductive SPlace where
 deriving Inhabited
 
 /-- An extern argument. It is a word atom, constant bytes, a one-byte output buffer that has no
-argument in the source, or a slice `a[lo:hi]` of a byte array, a `.range` place that the callee
+argument in the source, or a slice `a[lo...<hi]` of a byte array, a `.range` place that the callee
 reads with `slice` or writes with `sliceOut`. -/
 inductive EArg where
   | word (a : SAtom)
@@ -134,7 +134,7 @@ inductive AExp where
       (body : AExp) (u : STy) (x : Name) (k : AExp)
   | callRef (ref : Syntax) (f : FnInfo) (args : List RArg) (x : Name) (k : AExp)
   | guard (ref : Syntax) (g : SGuard)
-  /-- `let x := (for i in 0...n do if !c then break; acc := body); k`, writing the loop-carried
+  /-- `let x := (for i in 0...<n do if !c then break; acc := body); k`, writing the loop-carried
   variables `carried` as `Exp.loop` does. `body` returns the tuple of its new accumulator and
   their values. -/
   | loop (ref : Syntax) (n : Expr) (s : STy) (init : SAtom) (i acc : Name)
@@ -558,7 +558,7 @@ def stRArgs (st : List NB) : List RArg → ChkM (List NB)
     let st ← stPlace st p .write
     stRArgs (stAddLoan st p.root ⟨true, p.path, p.ref, none⟩) as
 
-/-- Use extern arguments as `EArgs.use` does. Word atoms are used, and a slice `a[lo:hi]` reads
+/-- Use extern arguments as `EArgs.use` does. Word atoms are used, and a slice `a[lo...<hi]` reads
 its atoms and reads or writes the array place, for `slice` and `sliceOut` respectively. -/
 def stEArgs (st : List NB) : List EArg → ChkM (List NB)
   | [] => return st
@@ -569,7 +569,7 @@ def stEArgs (st : List NB) : List EArg → ChkM (List NB)
   | .sliceOut (.range q lo len _) :: as => do
     let st ← stUseAtoms st [lo, len]
     stEArgs (← stPlace st q .write) as
-  | .slice p :: _ | .sliceOut p :: _ => throw (p.ref, "an extern's slice argument is `a[lo:hi]`")
+  | .slice p :: _ | .sliceOut p :: _ => throw (p.ref, "an extern's slice argument is `a[lo...<hi]`")
   | _ :: as => stEArgs st as
 
 /-- The borrow checker on named ANF, mirroring `Exp.check`. -/

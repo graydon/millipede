@@ -327,4 +327,25 @@ mp def countInM (n : UInt64) : UInt64 := do
   c
 example : (countInM 12).run = 11 := rfl
 
+-- Slices are written `a[lo...<hi]`; the older spellings are accepted with a warning that names it.
+/-- warning: deprecated slice spelling `a[lo:hi]` and `a[lo..hi]`; write `a[lo...<hi]` -/
+#guard_msgs in
+mp def oldSliceDots : UInt64 := sumS (&tText[1..3])
+
+/-- warning: deprecated slice spelling `a[lo:hi]` and `a[lo..hi]`; write `a[lo...<hi]` -/
+#guard_msgs in
+mp def oldSliceColon : UInt64 := sumS (&tText[1:3])
+
+/-- warning: deprecated slice spelling `a[lo...hi]`; write `a[lo...<hi]` -/
+#guard_msgs in
+mp def oldSliceRange : UInt64 := sumS (&tText[1...3])
+
+/-- warning: deprecated loop range `lo...hi`; write `lo...<hi` -/
+#guard_msgs in
+mp def oldLoopRange : UInt64 := do
+  let mut c := 0
+  for i in 0...4 do
+    c := c +% i
+  c
+
 end Millipede.Tests.Sugar

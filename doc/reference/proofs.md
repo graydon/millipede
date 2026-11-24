@@ -116,7 +116,7 @@ values already done, the values left, both as lists, and the loop's state. `rang
 ```lean
 mp def opensIn (w : Arr UInt64 4) ensures result ≤ 4 : UInt64 := do
   let mut n := 0
-  for i in 0...4 do
+  for i in 0...<4 do
     if isOpen w[i] then n := n +% 1
   n
 mp prove opensIn.spec := by
@@ -166,7 +166,7 @@ contract is proved so; the same invariant given by hand is:
 ```lean
 mp def putEach2 (a : Arr UInt8 4) ensures events = byteWrites ω history a 4 ∧ exited = false
     : Unit := do
-  for i in 0...4 do
+  for i in 0...<4 do
     let _w := sysWriteS 1 (&a[i..i+%1])
   ()
 

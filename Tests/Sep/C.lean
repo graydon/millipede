@@ -27,7 +27,7 @@ mp def cStep (r : &mut UInt64) : Unit := do
   r := r +% 1
   if r == 10 then
     let sl : Arr UInt64 4 := Vector.replicate 4 1
-    let q := A.sum2 (&sl[0:2])
+    let q := A.sum2 (&sl[0...<2])
     let v := B.blend r +% A.mix 2 +% A.addN (n := 5) 0 +% (q -% 3)
     let _x := sepExit v
     ()

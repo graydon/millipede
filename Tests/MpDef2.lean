@@ -121,7 +121,7 @@ example : (isStop .stop).run = true ∧ (isStop (.add 1)).run = false := ⟨rfl,
 obligation. -/
 mp def sumArr (a : Arr UInt64 4) : UInt64 := do
   let mut acc := 0
-  for i in 0...4 do
+  for i in 0...<4 do
     acc := acc +% a[i]
   acc
 
@@ -152,7 +152,7 @@ example (ω : Oracle) (w : World) (a : Vector UInt64 4) (i : UInt64) :
 /-- An element assignment to an array that the loop carries. -/
 mp def fillArr (a : Arr UInt64 4) (v : UInt64) : Arr UInt64 4 := do
   let mut acc := a
-  for i in 0...4 do
+  for i in 0...<4 do
     acc[i] := v
     acc := acc
   acc
@@ -233,7 +233,7 @@ example : (swapElems #v[1, 2, 3, 4] 0 3).run.1 = #v[4, 2, 3, 1] := by decide
 -- A slice of an array, written through.
 mp def sliceSet (a0 : Arr UInt64 4) : Arr UInt64 4 := do
   let mut a := a0
-  let _ := (do let r := &mut a[1:3]; r[0] := 9; ())
+  let _ := (do let r := &mut a[1...<3]; r[0] := 9; ())
   a
 
 example : (sliceSet #v[1, 2, 3, 4]).run = #v[1, 9, 3, 4] := by decide
@@ -247,12 +247,12 @@ example (ω : Oracle) (w : World) (a0 : Vector UInt64 4) :
 discharged automatically. -/
 mp def sliceSet6 (a0 : Arr UInt64 64) : UInt64 := do
   let mut a := a0
-  let _ := (do let r := &mut a[1:61]; r[0] := r[0] +% 1; ())
-  let _ := (do let r := &mut a[1:61]; r[0] := r[0] +% 1; ())
-  let _ := (do let r := &mut a[1:61]; r[0] := r[0] +% 1; ())
-  let _ := (do let r := &mut a[1:61]; r[0] := r[0] +% 1; ())
-  let _ := (do let r := &mut a[1:61]; r[0] := r[0] +% 1; ())
-  let _ := (do let r := &mut a[1:61]; r[0] := r[0] +% 1; ())
+  let _ := (do let r := &mut a[1...<61]; r[0] := r[0] +% 1; ())
+  let _ := (do let r := &mut a[1...<61]; r[0] := r[0] +% 1; ())
+  let _ := (do let r := &mut a[1...<61]; r[0] := r[0] +% 1; ())
+  let _ := (do let r := &mut a[1...<61]; r[0] := r[0] +% 1; ())
+  let _ := (do let r := &mut a[1...<61]; r[0] := r[0] +% 1; ())
+  let _ := (do let r := &mut a[1...<61]; r[0] := r[0] +% 1; ())
   a[1]
 
 example (ω : Oracle) (w : World) (a0 : Vector UInt64 64) :
@@ -263,7 +263,7 @@ example (ω : Oracle) (w : World) (a0 : Vector UInt64 64) :
 #guard_msgs in
 mp def sliceWhole (x : UInt64) (b : Slice UInt64 4) : UInt64 := do
   let mut a := Vector.replicate 4 x
-  let _ := (do let r := &mut a[0:2]; r := b; ())
+  let _ := (do let r := &mut a[0...<2]; r := b; ())
   a[1]
 
 /-- error: a slice view is not assigned whole: a view only gives access to its elements `r[i]` (filling a cell past its length has no storage behind it) -/
@@ -279,13 +279,13 @@ parameter `s` is followed by a hidden `UInt64` parameter `s.len`, which each cal
 from the slice it passes. The function's `requires` ends with what every caller guarantees of a
 slice argument, `s.len.toNat ≤ n ∧ ∀ k, k < s.len.toNat → s.isFull k = true`, so the obligation
 of `s[i]` that cell `i` is full follows from `i < s.len`. That fact may come from a guard, a
-`requires` or the loop `for i in 0...s.len`. A slice borrow `let r := &a[lo..hi]` has a length
-`r.len` too, and `a[lo..hi]` is the same place as `a[lo:hi]`. -/
+`requires` or the loop `for i in 0...<s.len`. A slice borrow `let r := &a[lo...<hi]` has a length
+`r.len` too, and `a[lo...<hi]` is the same place as `a[lo...<hi]`. -/
 
 /-- Sums a shared slice by a loop over its length, with no `requires` written. -/
 mp def sliceSum (s : &[UInt64; 8]) : UInt64 := do
   let mut acc := 0
-  for i in 0...s.len do
+  for i in 0...<s.len do
     acc := acc +% s[i]
   acc
 
@@ -311,10 +311,10 @@ The obligations that each slice fits and that each callee's `requires` holds are
 automatically. -/
 mp def sliceCaller (x k : UInt64) requires k ≤ 8 : UInt64 := do
   let mut a := Vector.replicate 8 x
-  let _ := bumpLast (&mut a[2..5]) 7
-  let _ := bumpLast (&mut a[0..k]) 1
-  let t := sliceSum (&a[0..8])
-  let u := (let r := &a[1..4]; r[0] +% r.len)
+  let _ := bumpLast (&mut a[2...<5]) 7
+  let _ := bumpLast (&mut a[0...<k]) 1
+  let t := sliceSum (&a[0...<8])
+  let u := (let r := &a[1...<4]; r[0] +% r.len)
   t +% u
 
 example : (sliceCaller 1 8).run.1 = (8 + 7 + 1) + (1 + 3) := by decide
@@ -348,13 +348,13 @@ mp def guarded (s : &[UInt64; 4]) requires 2 ≤ s.len : UInt64 := s[1]
 example : guarded.fnRef.Safe := guarded.Safe
 
 -- Rejected slice programs.
-/-- error: a slice type needs the length of the arrays it views: `[T; n]` (the view of `a[lo..hi]` for an array `a : Arr T n`; its own length is `s.len`) -/
+/-- error: a slice type needs the length of the arrays it views: `[T; n]` (the view of `a[lo...<hi]` for an array `a : Arr T n`; its own length is `s.len`) -/
 #guard_msgs in
 mp def noBound (s : &[UInt64]) : UInt64 := s[0]
 
 /-- error: parameter `s` of `sliceSum` is a slice of an array of 8 elements (`[T; 8]`), but this is a slice of an array of 4 elements -/
 #guard_msgs in
-mp def wrongBound (a : Arr UInt64 4) : UInt64 := sliceSum (&a[0..2])
+mp def wrongBound (a : Arr UInt64 4) : UInt64 := sliceSum (&a[0...<2])
 
 /-- error: cannot assign through the shared reference `s` -/
 #guard_msgs in
@@ -366,7 +366,7 @@ mp def writeShr (s : &[UInt64; 4]) : Unit := do
 #guard_msgs in
 mp def useWhileSliced (x : UInt64) : UInt64 := do
   let mut a := Vector.replicate 4 x
-  let _ := (do let r := &mut a[0..2]; r[0] := a[3]; ())
+  let _ := (do let r := &mut a[0...<2]; r[0] := a[3]; ())
   a[0]
 
 /-- error: `a` is used here while an overlapping place is borrowed with `&mut` by `r`; while `r` is live, no overlapping place may be used except through `r` -/
@@ -387,7 +387,7 @@ mp def pairTwoArrays (a b : Arr UInt64 4) : UInt64 := do
 guard. -/
 mp def subSlice (s : &mut [UInt64; 8]) : Unit :=
   if 1 ≤ s.len then
-    let _ := bumpLast (&mut s[0..1]) 2
+    let _ := bumpLast (&mut s[0...<1]) 2
     ()
   else ()
 
@@ -397,14 +397,14 @@ h : ↑s.len ≤ 8 ∧ ∀ (k : Nat), k < ↑s.len → s.isFull k = true
 ⊢ s.isFull 0 = true -/
 #guard_msgs in
 mp def subSliceNoGuard (s : &mut [UInt64; 8]) : Unit :=
-  let _ := bumpLast (&mut s[0..1]) 2
+  let _ := bumpLast (&mut s[0...<1]) 2
   ()
 
 /-- error: the upper bound of a loop must be a size expression (a numeric literal, a `Nat` constant or variable, the length `s.len` of a slice, or `+ - * / %` of those, `/` and `%` by a positive literal), or `min e N` with a size expression `N`: a loop needs a static bound on its number of iterations -/
 #guard_msgs in
 mp def loopNotLen (s : &[UInt64; 8]) (n : UInt64) : UInt64 := do
   let mut acc := 0
-  for i in 0...n do
+  for i in 0...<n do
     acc := acc +% s[i]
   acc
 
@@ -474,7 +474,7 @@ theorem bump_spec (p : Pt) : ⦃True⦄ bump p ⦃fun r => r.2.1.x = p.x + 1 ∧
 
 /-- A function with a `mut` array parameter and a loop. -/
 mp def fill (a : &mut Arr UInt64 4) (v : UInt64) : Unit := do
-  for i in 0...4 do
+  for i in 0...<4 do
     a[i] := v
 
 theorem fill_spec (a : Vector UInt64 4) (v : UInt64) :
@@ -496,7 +496,7 @@ theorem fill_spec (a : Vector UInt64 4) (v : UInt64) :
 /-- The maximum of an array, by a loop that reads `a[i]`. -/
 mp def maxArr (a : Arr UInt64 4) : UInt64 := do
   let mut acc := 0
-  for i in 0...4 do
+  for i in 0...<4 do
     let x := a[i]
     acc := if acc < x then x else acc
   acc
@@ -581,7 +581,7 @@ h_2 : h < 5
 #guard_msgs in
 mp def badIdx2 (a : Arr UInt64 4) : UInt64 := do
   let mut acc := 0
-  for i in 0...5 do
+  for i in 0...<5 do
     acc := acc +% a[i]
   acc
 
@@ -622,7 +622,7 @@ mp def badMode2 (q : Pt) : UInt64 := norm1 (&q)
 #guard_msgs in
 mp def badLive (a0 : Arr UInt64 4) : Arr UInt64 4 := do
   let mut a := a0
-  let r := &mut a[1:3]
+  let r := &mut a[1...<3]
   r[0] := 9
   a
 

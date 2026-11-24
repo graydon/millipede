@@ -113,7 +113,7 @@ mp def getU (s : &[UInt8; N]) (pos : UInt64) (k : UInt64) (big : Bool)
     requires pos.toNat + k.toNat ≤ s.len.toNat ∧ k.toNat ≤ 8
     ensures result.toNat = decUint (endian big) (((Slots.bytes s s.len.toNat).drop pos.toNat).take k.toNat) : UInt64 := do
   let mut acc := 0
-  for i in 0...8 do
+  for i in 0...<8 do
     if i ≥ k then break
     let j := if big then pos +% i else pos +% k -% 1 -% i
     acc := acc *% 256 +% s[j].toUInt64
@@ -177,7 +177,7 @@ mp def putU (d : &mut [UInt8; N]) (pos : UInt64) (k : UInt64) (big : Bool) (v : 
     requires pos.toNat + k.toNat ≤ d.len.toNat ∧ k.toNat ≤ 8
     ensures Writes d d' pos.toNat (encUint k.toNat (endian big) v.toNat) : Unit := do
   let mut w := v
-  for i in 0...8 do
+  for i in 0...<8 do
     if i ≥ k then break
     let j := if big then pos +% k -% 1 -% i else pos +% i
     d[j] := (w % 256).toUInt8
@@ -296,7 +296,7 @@ set_option mp.autoSpec false in
 mp def getBytes (s : &[UInt8; N]) (pos n : UInt64) (out : &mut Arr UInt8 M)
     requires pos.toNat + n.toNat ≤ s.len.toNat ∧ n.toNat ≤ M
     ensures ∀ j < n.toNat, vget out' j 0 = (s.cell (pos.toNat + j)).getD 0 : Unit := do
-  for i in 0...M do
+  for i in 0...<M do
     if i ≥ n then break
     out[i] := s[pos +% i]
 
@@ -305,7 +305,7 @@ set_option mp.autoSpec false in
 mp def putBytes (d : &mut [UInt8; N]) (pos : UInt64) (src : &Arr UInt8 M) (n : UInt64)
     requires pos.toNat + n.toNat ≤ d.len.toNat ∧ n.toNat ≤ M
     ensures Writes d d' pos.toNat (src.toList.take n.toNat) : Unit := do
-  for i in 0...M do
+  for i in 0...<M do
     if i ≥ n then break
     d[pos +% i] := src[i]
 end

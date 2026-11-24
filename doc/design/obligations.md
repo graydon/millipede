@@ -10,7 +10,7 @@ An obligation is a statement that a partial operation is defined at the point wh
 following operations carry one:
 
 - `a[i]` on an array or slice, whose index must be in range;
-- a slice `&a[lo..hi]`, which must lie within the array;
+- a slice `&a[lo...<hi]`, which must lie within the array;
 - `put`, `take` and `[i]` on a `Slots` value, whose cell must be empty or full;
 - `+`, `-` and `*`, whose mathematical result must fit in the type;
 - `/` and `%`, whose divisor must not be zero;
@@ -162,7 +162,7 @@ function the state is `(m, (n, ()))`, and the invariant names its components wit
 mp def countBoth (w : Arr UInt64 4) ensures result ≤ 8 : UInt64 := do
   let mut n := 0
   let mut m := 0
-  for i in 0...4 do
+  for i in 0...<4 do
     if w[i] == 1 then n := n +% 1
     if w[i] == 2 then m := m +% 1
   n +% m
@@ -186,7 +186,7 @@ mp def walk (a : Arr UInt64 4) : UInt64 := do
   let mut j := 0
   let mut s := 4
   let mut t := 0
-  for _ in 0...100 do
+  for _ in 0...<100 do
     if s == 0 then break
     t := t +% a[j]
     j := j +% 1

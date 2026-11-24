@@ -79,7 +79,7 @@ example : ∀ ω w (x : UInt64), x.toNat < 10 → ((rd ω x).run w).1.1.toNat �
 #guard_msgs in
 mp def count4 (x : UInt64) ensures result = 4 : UInt64 := do
   let mut acc := 0
-  for i in 0...4 do
+  for i in 0...<4 do
     acc := acc +% 1
   acc
 

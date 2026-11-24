@@ -62,7 +62,7 @@ mp flow pick under pol (c : .untrusted) (x : .trusted) returns .trusted
 
 mp def countUp (x : UInt64) : UInt64 := do
   let mut acc : UInt64 := 0
-  for i in 0...8 do
+  for i in 0...<8 do
     if i < x then acc := acc +% 1
   acc
 
@@ -75,14 +75,14 @@ mp flow countUp under pol (x : .untrusted) returns .trusted
 /-! ## Externs -/
 
 mp def echo (buf : &mut Arr UInt8 16) : Unit := do
-  let n := lRead 0 (&mut buf[0..16])
-  let _ := lWrite 1 (&buf[0..n])
+  let n := lRead 0 (&mut buf[0...<16])
+  let _ := lWrite 1 (&buf[0...<n])
 
 /-- error: the extern "write" receives data labelled Integ.untrusted at its sink, which is labelled Integ.trusted; the data comes from the bytes that extern "read" writes -/
 #guard_msgs in
 mp flow echo under pol (buf : .trusted)
 
-mp def countBytes (buf : &mut Arr UInt8 16) : UInt64 := lRead 0 (&mut buf[0..16])
+mp def countBytes (buf : &mut Arr UInt8 16) : UInt64 := lRead 0 (&mut buf[0...<16])
 
 mp flow countBytes under pol (buf : .untrusted) returns .trusted
 
@@ -120,7 +120,7 @@ def cpol : Policy Conf where
 /-- Compares a secret key with a public one, reading every byte whatever the keys are. -/
 mp def ctEq (a : &Arr UInt8 16) (b : &Arr UInt8 16) : Bool := do
   let mut d : UInt64 := 0
-  for i in 0...16 do
+  for i in 0...<16 do
     d := d ||| (a[i].toUInt64 ^^^ b[i].toUInt64)
   d == 0
 
@@ -130,7 +130,7 @@ example := @ctEq.ct_sound
 
 /-- Compares with an early exit, so the time it takes shows where the keys differ. -/
 mp def leakyEq (a : &Arr UInt8 16) (b : &Arr UInt8 16) : Bool := do
-  for i in 0...16 do
+  for i in 0...<16 do
     if a[i] != b[i] then return false
   return true
 

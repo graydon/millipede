@@ -364,13 +364,13 @@ notation of Lean's `do` blocks:
 ```lean
 mp def kindOf (c : UInt64) ensures result ≤ 3 : UInt64 := do
   let openers : Arr UInt64 3 := #v[40, 91, 123]
-  for i in 0...3 do
+  for i in 0...<3 do
     if openers[i] == c then return i
   return 3
 ```
 
 Lean's parser reads the block, and Millipede translates it into Core. The one loop form is `for i
-in lo...hi do`, whose upper bound has a static cap, and a jump out of a loop becomes a flag that
+in lo...<hi do`, whose upper bound has a static cap, and a jump out of a loop becomes a flag that
 the loop carries. Other forms of Lean's `do` blocks, such as `while`, are refused.
 
 The elaborator converts the body to a named A-normal form, runs the checks of linearity and

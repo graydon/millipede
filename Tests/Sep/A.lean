@@ -34,7 +34,7 @@ variable (n : Nat)
 /-- Adds the size `n`, a generic function whose instances share one name. -/
 mp def addN (x : UInt64) : UInt64 := do
   let mut c := x
-  for _ in 0...n do
+  for _ in 0...<n do
     c := c +% 1
   c
 end

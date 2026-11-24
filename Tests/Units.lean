@@ -135,7 +135,7 @@ mp def zeroPage (arena : Arr UInt8 16384) (pg : Q page) requires pg < 4 :
     Arr UInt8 16384 := do
   let mut a := arena
   let base := pg.to byte
-  for j in 0...4096 do
+  for j in 0...<4096 do
     a[base.val + j] := 0
   a
 
@@ -150,10 +150,10 @@ mp def fillKiB (arena : Arr UInt8 16384) (pg : Q page) (kib : Q KiB) (v : UInt8)
     requires pg < 4 ∧ kib ≤ 4 : Arr UInt8 16384 := do
   let mut a := arena
   let base := pg.to byte
-  for k in 0...4 do
+  for k in 0...<4 do
     if k ≥ kib.val then break
     let start := base + (KiB k).to byte
-    for j in 0...1024 do
+    for j in 0...<1024 do
       a[start.val + j] := v
   a
 
@@ -162,7 +162,7 @@ whose bound also bounds the count. -/
 mp def countKiB (pages : Q page) (b : Q byte) requires pages ≤ 16 ∧ b < 4096 :
     Q KiB := do
   let mut n := KiB 0
-  for k in 0...64 do
+  for k in 0...<64 do
     if k ≥ (pages.to KiB).val then break
     n := n + KiB 1
   n + b.toFloor KiB

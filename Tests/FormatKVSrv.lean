@@ -50,7 +50,7 @@ mp def keyEq (a : &LBytes 16) (b : &LBytes 16)
     ensures result = decide (a.bytes = b.bytes) : Bool := do
   if a.len != b.len then return false
   let mut eq := true
-  for i in 0...16 do
+  for i in 0...<16 do
     if i < a.len && a.data[i] != b.data[i] then eq := false
   eq
 
@@ -133,7 +133,7 @@ set_option mp.autoSpec false in
 /-- The index of the used entry with key `k`, or 4. -/
 mp def find (t : &Arr Entry 4) (k : &LBytes 16) requires TabOk t ∧ k.len ≤ 16
     ensures result = lookup (absTab t) k.bytes : UInt64 := do
-  for i in 0...4 do
+  for i in 0...<4 do
     if t[i].used == 1 && keyEq (&t[i].key) (&k) then return i
   return 4
 
@@ -193,7 +193,7 @@ theorem freeAt_eq {t : Arr Entry 4} {i : Nat} (hi : i ≤ 4) (hf : i < 4 → Fre
 set_option mp.autoSpec false in
 /-- The index of an unused entry, or 4. -/
 mp def freeSlot (t : &Arr Entry 4) ensures result = freeAt (absTab t) : UInt64 := do
-  for i in 0...4 do
+  for i in 0...<4 do
     if t[i].used != 1 then return i
   return 4
 
@@ -574,7 +574,7 @@ mp def fill (inb : &mut Arr UInt8 256) (inLen : &mut UInt64) (eof : &mut UInt64)
       ReadStep (ω.answer history (KV.readCall inLen)) inb inLen eof inb' inLen' eof' :
       Unit := do
   let n := inLen
-  let k := kvRead 0 (&mut inb[n..256])
+  let k := kvRead 0 (&mut inb[n...<256])
   let stop := k == 0 || k > 256 - n
   let m := if stop then n else n + k
   inLen := m
@@ -625,13 +625,13 @@ mp def srvStep (r : &mut Srv) requires SrvInv r
     let _ := kvExit 0
   else
     let n := r.inLen
-    let m := handle (&r.inb[0..n]) (&mut r.pos) (&mut r.req) (&mut r.tab) (&mut r.resp)
-      (&mut r.out[0..64])
+    let m := handle (&r.inb[0...<n]) (&mut r.pos) (&mut r.req) (&mut r.tab) (&mut r.resp)
+      (&mut r.out[0...<64])
     if m == 0 then
       r.pos := n
       let _ := kvExit 1
     else
-      let _ := kvWrite 1 (&r.out[0..m])
+      let _ := kvWrite 1 (&r.out[0...<m])
 
 /-- The precondition of `handle` in a step of the server. -/
 theorem handle_pre {r : Srv} (h : SrvInv r) :

@@ -8,8 +8,8 @@ import Millipede.Lib.Slice
 be taken and it cannot be handed to an extern. `ByteBuf cap` is the form of a byte buffer for
 I/O, one definition for every capacity `cap < 2 ^ 64`. It holds an array of `cap` bytes and the
 number `len` of bytes held, with the invariant `len ≤ cap`. Its contents are slices of the array,
-used in place. The bytes held are `&b.bytes[0..b.len]`, and the free space is
-`&mut b.bytes[b.len..cap]`. A function cannot return a reference, so these slices are written
+used in place. The bytes held are `&b.bytes[0...<b.len]`, and the free space is
+`&mut b.bytes[b.len...<cap]`. A function cannot return a reference, so these slices are written
 inline where they are used.
 
 The functions of this module are the common uses. `writeTo` passes the bytes held to `write` as a
@@ -56,9 +56,9 @@ mp def ByteBuf.new ensures ByteBuf.Inv cap result : ByteBuf cap :=
   { bytes := Vector.replicate cap 0, len := 0 }
 
 /-- Append a byte. The obligation `len < cap` replaces a check. -/
-mp def ByteBuf.push (b : &mut ByteBuf cap) (v : UInt8) requires b.len.toNat < cap
-    ensures ByteBuf.Inv cap b' ∧ b'.len.toNat = b.len.toNat + 1 ∧
-      b'.bytes = vset b.bytes b.len.toNat v : Unit := do
+mp def ByteBuf.push (b : &mut ByteBuf cap) (v : UInt8) requires b.len < cap
+    ensures ByteBuf.Inv cap b' ∧ b'.len = b.len + 1 ∧
+      b'.bytes = vset b.bytes b.len v : Unit := do
   let i := b.len
   b.bytes[i] := v
   b.len := i + 1
@@ -69,45 +69,45 @@ mp def ByteBuf.clear (b : &mut ByteBuf cap) ensures ByteBuf.Inv cap b' ∧ b'.le
   b.len := 0
   ()
 
-/-- `write` the bytes held, the shared slice `&b.bytes[0..b.len]` passed as a pointer and a
+/-- `write` the bytes held, the shared slice `&b.bytes[0...<b.len]` passed as a pointer and a
 length. It returns the count written, or `-errno`. -/
 mp def ByteBuf.writeTo (b : &ByteBuf cap) (fd : UInt64) requires ByteBuf.Inv cap b : UInt64 :=
   let n := b.len
-  ByteBuf.sysWrite fd (&b.bytes[0..n])
+  ByteBuf.sysWrite fd (&b.bytes[0...<n])
 
-/-- `read` into the free space, the mutable slice `&mut b.bytes[b.len..cap]`, and append the bytes
+/-- `read` into the free space, the mutable slice `&mut b.bytes[b.len...<cap]`, and append the bytes
 read. It returns the extern's result, which is the count or `-errno`. A count above the free
 space is an error and appends nothing, so the invariant holds whatever the oracle answers. -/
 mp def ByteBuf.readFrom (b : &mut ByteBuf cap) (fd : UInt64) requires ByteBuf.Inv cap b
     ensures ByteBuf.Inv cap b' : UInt64 := do
   let n := b.len
-  let r := ByteBuf.sysRead fd (&mut b.bytes[n..cap])
+  let r := ByteBuf.sysRead fd (&mut b.bytes[n...<cap])
   if r <= cap - n then
     b.len := n + r
     r
   else r
 
-/-- Reverse the bytes held in place, by `Slice.reverse` on the slice `&mut b.bytes[0..b.len]`. The
+/-- Reverse the bytes held in place, by `Slice.reverse` on the slice `&mut b.bytes[0...<b.len]`. The
 length is kept and byte `j` becomes byte `len-1-j`. -/
 mp def ByteBuf.reverse (b : &mut ByteBuf cap) requires ByteBuf.Inv cap b
     ensures b'.len = b.len ∧ ∀ j < cap, vget b'.bytes j 0 =
-      if j < b.len.toNat then vget b.bytes (b.len.toNat - 1 - j) 0 else vget b.bytes j 0 : Unit :=
+      if j < b.len then vget b.bytes (b.len - 1 - j) 0 else vget b.bytes j 0 : Unit :=
   let n := b.len
-  let _ := Slice.reverse (&mut b.bytes[0..n])
+  let _ := Slice.reverse (&mut b.bytes[0...<n])
   ()
 
 /-- Append as many bytes of a slice as fit, copied by `Slice.copy` into the free space
-`&mut b.bytes[b.len..cap]`. It returns the count appended, `min src.len (cap - len)`, and the
+`&mut b.bytes[b.len...<cap]`. It returns the count appended, `min src.len (cap - len)`, and the
 bytes of `src` follow the bytes held. -/
 mp def ByteBuf.append (b : &mut ByteBuf cap) (src : &[UInt8; cap]) requires ByteBuf.Inv cap b
     ensures ByteBuf.Inv cap b' ∧ result.toNat = min src.len.toNat (cap - b.len.toNat) ∧
-      b'.len.toNat = b.len.toNat + result.toNat ∧ ∀ j < cap, vget b'.bytes j 0 =
-        if b.len.toNat ≤ j ∧ j < b'.len.toNat then (src.cell (j - b.len.toNat)).getD 0
+      b'.len = b.len + result ∧ ∀ j < cap, vget b'.bytes j 0 =
+        if b.len ≤ j ∧ j < b'.len then (src.cell (j - b.len)).getD 0
         else vget b.bytes j 0 : UInt64 := do
   let n := b.len
   let free := cap - n
   let c := if src.len < free then src.len else free
-  let _ := Slice.copy (&mut b.bytes[n..cap]) (&src)
+  let _ := Slice.copy (&mut b.bytes[n...<cap]) (&src)
   b.len := n + c
   c
 

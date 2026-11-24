@@ -101,7 +101,7 @@ def BrInv (r : Br) : Prop :=
 
 `ByteBuf cap` is an array of `cap` bytes and the number of bytes it holds, `len`, and its
 invariant `Inv` is `len ≤ cap`. Its bytes are used in place as slices of the array, so the bytes
-held are `&b.bytes[0..b.len]` and the free space is `&mut b.bytes[b.len..cap]`.
+held are `&b.bytes[0...<b.len]` and the free space is `&mut b.bytes[b.len...<cap]`.
 
 | operation | does |
 |---|---|

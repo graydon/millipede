@@ -67,8 +67,8 @@ mp def iLibFill (x y : UInt64) : UInt64 := do
   let mut a := mkArr x y
   let lo := x % 6
   let len := y % 3 +% 1
-  let _ := Slice.fill (&mut a[lo..lo +% len]) (x *% 3 +% y)
-  let _ := Slice.fill (&mut a[0..y % 2]) 7
+  let _ := Slice.fill (&mut a[lo...<lo +% len]) (x *% 3 +% y)
+  let _ := Slice.fill (&mut a[0...<y % 2]) 7
   hash8 a
 
 def refILibFill (a : List UInt64) : UInt64 :=
@@ -80,8 +80,8 @@ mp def iLibRev (x y : UInt64) : UInt64 := do
   let mut a := mkArr x y
   let lo := y % 5
   let len := x % 4 +% 1
-  let _ := Slice.reverse (&mut a[lo..lo +% len])
-  let _ := Slice.reverse (&mut a[0..x % 9])
+  let _ := Slice.reverse (&mut a[lo...<lo +% len])
+  let _ := Slice.reverse (&mut a[0...<x % 9])
   hash8 a
 
 def refILibRev (a : List UInt64) : UInt64 :=
@@ -93,7 +93,7 @@ mp def iLibCopy (x y : UInt64) : UInt64 := do
   let b := mkArr y (x +% 1)
   let lo := x % 4
   let n1 := y % 5 +% 1
-  let _ := Slice.copy (&mut a[lo..lo +% n1]) (&b[y % 3..y % 3 +% x % 6])
+  let _ := Slice.copy (&mut a[lo...<lo +% n1]) (&b[y % 3...<y % 3 +% x % 6])
   hash8 a
 
 def refILibCopy (a : List UInt64) : UInt64 :=
@@ -107,7 +107,7 @@ def refILibCopy (a : List UInt64) : UInt64 :=
 /-- A bubble pass over a slice, with the swap count carried next to it. -/
 mp def ibPass (s : &mut [UInt64; 8]) : UInt64 := do
   let mut n := 0
-  for i in 0...s.len do
+  for i in 0...<s.len do
     if i +% 1 ≥ s.len then break
     let a := s[i]
     let b := s[i +% 1]
@@ -122,9 +122,9 @@ mp def iBubble (x y : UInt64) : UInt64 := do
   let mut a := mkArr x y
   let lo := x % 3
   let len := y % 5 +% 2
-  let n1 := ibPass (&mut a[lo..lo +% len])
-  let n2 := ibPass (&mut a[lo..lo +% len])
-  let n3 := ibPass (&mut a[0..8])
+  let n1 := ibPass (&mut a[lo...<lo +% len])
+  let n2 := ibPass (&mut a[lo...<lo +% len])
+  let n3 := ibPass (&mut a[0...<8])
   hash8 a *% 17 +% n1 *% 5 +% n2 *% 3 +% n3
 
 def refIBubble (a : List UInt64) : UInt64 :=
@@ -137,7 +137,7 @@ def refIBubble (a : List UInt64) : UInt64 :=
 /-- A loop updating two scalar fields and an array field of a `&mut` struct. -/
 mp def ibAcc (b : &mut IBuf) (k : UInt64) : UInt64 := do
   let mut c := 0
-  for i in 0...8 do
+  for i in 0...<8 do
     if i ≥ k then break
     b.total := b.total +% b.data[i]
     b.data[i] := b.data[i] *% 2 +% b.total
@@ -168,7 +168,7 @@ def refIStruct (a : List UInt64) : UInt64 :=
 early. -/
 mp def ifFind (b : &mut IBuf) (key rep : UInt64) : UInt64 := do
   let mut found := 0
-  for i in 0...8 do
+  for i in 0...<8 do
     if found != 0 then break
     if b.data[i] == key then
       b.data[i] := rep
@@ -203,10 +203,10 @@ set_option mp.autoSafe true in
 `s[0]` reads a full cell only on a nonempty slice, hence the `requires`. -/
 mp def irRot (s : &mut [UInt64; 8]) (k : UInt64) requires 1 ≤ s.len.toNat : UInt64 := do
   let mut c := 0
-  for r in 0...8 do
+  for r in 0...<8 do
     if r ≥ k then break
     let first := s[0]
-    for j in 0...s.len do
+    for j in 0...<s.len do
       if j +% 1 ≥ s.len then break
       s[j] := s[j +% 1]
     s[s.len -% 1] := first
@@ -223,7 +223,7 @@ mp def iRot (x y : UInt64) : UInt64 := do
   let mut a := mkArr x y
   let lo := x % 4
   let len := y % 5 +% 1
-  let c := irRot (&mut a[lo..lo +% len]) (x % 11)
+  let c := irRot (&mut a[lo...<lo +% len]) (x % 11)
   hash8 a *% 3 +% c
 
 def rotR (s : List Nat) (k : Nat) : List Nat × Nat :=
@@ -240,10 +240,10 @@ def refIRot (a : List UInt64) : UInt64 :=
 /-- The callee borrows windows of the struct's array and hands them to the library. -/
 mp def isCallee (b : &mut IBuf) (k : UInt64) : UInt64 := do
   let m := k % 5
-  let _ := Slice.reverse (&mut b.data[m..m +% 3])
-  let _ := Slice.fill (&mut b.data[0..m]) (b.total +% 1)
+  let _ := Slice.reverse (&mut b.data[m...<m +% 3])
+  let _ := Slice.fill (&mut b.data[0...<m]) (b.total +% 1)
   b.cnt := b.cnt +% 1
-  slSum (&b.data[1..m +% 4])
+  slSum (&b.data[1...<m +% 4])
 
 mp def iSubSlice (x y : UInt64) : UInt64 := do
   let mut b := { total := x, data := mkArr x y, cnt := 0 : IBuf }
@@ -265,9 +265,9 @@ def refISubSlice (a : List UInt64) : UInt64 :=
 /-- A library copy from one array of the struct into another, then a loop over both. -/
 mp def itMerge (t : &mut ITwo) (k : UInt64) : UInt64 := do
   let lo := k % 4
-  let _ := Slice.copy (&mut t.a[lo..lo +% 4]) (&t.b[1..1 +% k % 6])
+  let _ := Slice.copy (&mut t.a[lo...<lo +% 4]) (&t.b[1...<1 +% k % 6])
   let mut acc := 0
-  for i in 0...8 do
+  for i in 0...<8 do
     if i ≥ t.n then break
     t.a[i] := t.a[i] +% t.b[i]
     acc := acc +% t.a[i]
@@ -300,7 +300,7 @@ mp def ppOrder (r : &mut (UInt64 × UInt64)) : UInt64 := do
 /-- A bubble pass whose compare-and-swap takes the pair `(a[i], a[i+1])` by `&mut`. -/
 mp def ipPass (a : &mut Arr UInt64 8) : UInt64 := do
   let mut n := 0
-  for i in 0...7 do
+  for i in 0...<7 do
     n := n +% ppOrder (&mut (a[i], a[i +% 1]))
   n
 
@@ -320,7 +320,7 @@ def refIPairPass (a : List UInt64) : UInt64 :=
 caller's loop. -/
 mp def iPairRev (x y : UInt64) : UInt64 := do
   let mut a := mkArr x y
-  for i in 0...4 do
+  for i in 0...<4 do
     if i ≥ x % 5 then break
     let _ := ppSwap (&mut (a[i], a[7 -% i]))
   hash8 a
@@ -333,7 +333,7 @@ def refIPairRev (a : List UInt64) : UInt64 :=
 
 mp def ipTouch (c : &mut UInt64) (h : &mut UInt64) (d : UInt64) : UInt64 := do
   let mut acc := 0
-  for i in 0...3 do
+  for i in 0...<3 do
     c := c +% d +% i
     h := h +% c
     acc := acc +% c
@@ -374,7 +374,7 @@ mp def irStep (r : &mut IRoot) : Unit := do
   if b0 < 256 then
     let x := readWord b0
     let e := readWord (Examples.sysRead 0)
-    for i in 0...8 do
+    for i in 0...<8 do
       if i ≥ x % 9 then break
       r.data[i] := r.data[i] +% x +% r.total
       r.total := r.total +% r.data[i]
@@ -480,7 +480,7 @@ mp def rvBorrow (s : &mut [UInt64; 8]) : Unit := do
 
 mp def rViewReborrow (x y : UInt64) : UInt64 := do
   let mut a := mkArr x y
-  let _ := rvBorrow (&mut a[0..1 +% y % 7])
+  let _ := rvBorrow (&mut a[0...<1 +% y % 7])
   hash8 a
 
 def refRViewReborrow (a : List UInt64) : UInt64 :=
@@ -493,7 +493,7 @@ mp def rvCopy (s : &[UInt64; 8]) : UInt64 :=
 
 mp def rViewCopy (x y : UInt64) : UInt64 :=
   let a := mkArr x y
-  rvCopy (&a[0..1 +% y % 7])
+  rvCopy (&a[0...<1 +% y % 7])
 
 def refRViewCopy (a : List UInt64) : UInt64 :=
   let (x, _) := toNat2 a
@@ -507,7 +507,7 @@ mp def rvCellOuter (s : &mut [UInt64; 8]) : Unit :=
 
 mp def iViewCellArg (x y : UInt64) : UInt64 := do
   let mut a := mkArr x y
-  let _ := rvCellOuter (&mut a[0..1 +% y % 7])
+  let _ := rvCellOuter (&mut a[0...<1 +% y % 7])
   hash8 a
 
 def refIViewCellArg (a : List UInt64) : UInt64 :=

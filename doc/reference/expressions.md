@@ -14,7 +14,7 @@ Millipede gives them their meaning and accepts only the forms described here.
 | `E.c a`, `.c a`, `ok a`, `err e` | enum and `Result` values |
 | `#v[a, b]`, `Vector.replicate n a`, `Slots.empty n` | array and `Slots` values |
 | `&p`, `&mut p` | a shared or exclusive reference |
-| `a[lo...<hi]`, `a[lo...hi]`, `a[lo..hi]`, `a[lo:hi]` | a slice |
+| `a[lo...<hi]` | a slice |
 | `&mut (a[i], a[j])`, `a.pair i j` | two elements borrowed together |
 | `a + b`, `a - b`, `a * b` | arithmetic with an obligation |
 | `a +% b`, `a -% b`, `a *% b` | wrapping arithmetic |
@@ -148,8 +148,7 @@ assigned through a shared reference, and a linear value cannot be moved out of o
 ## Slices
 
 A slice is a run of consecutive elements of an array. `a[lo...<hi]` is the slice of the elements
-from `lo` up to, but not including, `hi`, and `a[lo...hi]`, `a[lo..hi]` and `a[lo:hi]` are the
-same slice. A slice is only borrowed or passed by reference, as `&a[lo...<hi]` or
+from `lo` up to, but not including, `hi`. A slice is only borrowed or passed by reference, as `&a[lo...<hi]` or
 `&mut a[lo...<hi]`. An array passed by reference where a slice is expected is the slice of all
 its elements, so `&a` for `a : Arr T n` passes `&a[0...<n]`.
 
@@ -157,10 +156,10 @@ its elements, so `&a` for `a : Arr T n` passes `&a[0...<n]`.
 mp def sumToks (a : Arr UInt8 64) (len : UInt64) requires len.toNat ≤ 64 : UInt64 := do
   let mut pos := 0
   let mut sum := 0
-  for k in 0...64 do
+  for k in 0...<64 do
     if pos ≥ len then break
     let e := tokEnd (&a[0..len]) pos
-    let v := if pos ≤ e && e ≤ len then parseNum (&a[pos..e]) else 0
+    let v := if pos ≤ e && e ≤ len then parseNum (&a[pos...<e]) else 0
     sum := sum +% v
     pos := e +% 1
   sum

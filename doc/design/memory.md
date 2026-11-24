@@ -116,15 +116,15 @@ mp def swapVia (a0 : Arr UInt64 4) (i j : UInt64)
 
 ## Slices
 
-A slice is a reference to a run of consecutive elements of an array, written `&a[lo..hi]` or
-`&mut a[lo..hi]`. A function that takes a slice declares the parameter with the type `&[T; n]` or
+A slice is a reference to a run of consecutive elements of an array, written `&a[lo...<hi]` or
+`&mut a[lo...<hi]`. A function that takes a slice declares the parameter with the type `&[T; n]` or
 `&mut [T; n]`, where `n` is the length of the array the slice is taken from. The slice itself may
 be shorter, and its length is `s.len`. Its elements are read and written as `s[i]`, and the slice
 may be passed on whole to another function. The following function fills a slice in place:
 
 ```lean
 mp def fillS (s : &mut [UInt64; 8]) (v : UInt64) : Unit := do
-  for i in 0...s.len do
+  for i in 0...<s.len do
     s[i] := v *% 3 +% i
 ```
 

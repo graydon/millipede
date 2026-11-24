@@ -48,7 +48,7 @@ mp def clampLen (n : UInt64) ensures result ≤ 64 : UInt64 := if n <= 64 then n
 /-- Write the first `clampLen n` bytes of `buf`. -/
 mp def useLen (buf : &Arr UInt8 64) (n : UInt64) : Unit := do
   let k := clampLen n
-  let _ := eWrite 1 (&buf[0..k])
+  let _ := eWrite 1 (&buf[0...<k])
 
 /-- The policy `base` with one endorsement. -/
 mp policy pol := base
@@ -114,7 +114,7 @@ mp policy twice := pol
 /-- Write the first `clampLen n` bytes of `buf`, as `useLen` does. -/
 mp def useLenU (buf : &Arr UInt8 64) (n : UInt64) : Unit := do
   let k := clampLen n
-  let _ := eWrite 1 (&buf[0..k])
+  let _ := eWrite 1 (&buf[0...<k])
 
 /-- error: the policy lists `Millipede.Tests.LabelsEndorse.clampLen` as an endorser from Integ.trusted to Integ.trusted, but no `mp policy … endorse … because` declares that endorsement -/
 #guard_msgs in
@@ -148,10 +148,10 @@ mp def rInit : R := { inb := Vector.replicate 64 0, n := 0, out := Vector.replic
 /-- Read into `inb`, and write as many bytes of `out` as `clampLen` allows for the first byte
 read. -/
 mp def rStep (r : &mut R) : Unit := do
-  let _ := eRead 0 (&mut r.inb[0..64])
+  let _ := eRead 0 (&mut r.inb[0...<64])
   r.n := clampLen r.inb[0].toUInt64
   let n := r.n
-  let _ := eWrite 1 (&r.out[0..n])
+  let _ := eWrite 1 (&r.out[0...<n])
 
 mp program echo (root : R) init rInit step rStep
 
@@ -185,7 +185,7 @@ mp flow useLenU under pol2 (buf : (.trusted, .pub)) (n : (.untrusted, .secret))
 /-- Write the first `clampLen n` bytes of `buf`, as `useLen` does. -/
 mp def useLenP (buf : &Arr UInt8 64) (n : UInt64) : Unit := do
   let k := clampLen n
-  let _ := eWrite 1 (&buf[0..k])
+  let _ := eWrite 1 (&buf[0...<k])
 
 mp flow useLenP under pol2 (buf : (.trusted, .pub)) (n : (.untrusted, .pub))
 

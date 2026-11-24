@@ -158,7 +158,7 @@ mp def parseConstArr (s : &[UInt8; N]) (pos : &mut UInt64) (c : &Arr UInt8 K)
       (result = true → pos'.toNat ≤ s.len.toNat) : Bool := do
   let p := pos
   if s.len -% p < K then return false
-  for i in 0...K do
+  for i in 0...<K do
     if s[p +% i] != c[i] then return false
   pos := p +% K
   true
@@ -169,7 +169,7 @@ mp def writeZeros (d : &mut [UInt8; N]) (pos : &mut UInt64)
     requires pos.toNat + K ≤ d.len.toNat
     ensures pos'.toNat = pos.toNat + K ∧ Written (.skip K) d d' pos pos' .unit : Unit := do
   let p := pos
-  for i in 0...K do
+  for i in 0...<K do
     d[p +% i] := 0
   pos := p +% K
 

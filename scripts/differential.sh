@@ -75,7 +75,7 @@ fi
 # allocation (scripts/difflib.sh), because it passes a pointer and does not copy. The kinds are:
 #   mut / shr    calls taking the struct by `&mut` / `&` (Exp.callRef);
 #   bmut / bshr  scoped borrows `let r := &mut s` / `let r := &s` (borrowMut / borrowShr);
-#   slm / sls    scoped slice borrows `&mut s.items[1:hi]` / `&s.items[1:hi]`, a 2-word window
+#   slm / sls    scoped slice borrows `&mut s.items[1...<hi]` / `&s.items[1...<hi]`, a 2-word window
 #                for the small struct and a 60-word window for the large one;
 #   slma / sla   calls with that window as a slice argument, `&mut` / shared (a pointer and a length);
 #   root         reactor steps on a root of that size (`step` gets the root by pointer);

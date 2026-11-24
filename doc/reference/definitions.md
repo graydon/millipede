@@ -73,7 +73,7 @@ length `s.len`, which the caller fills in from the slice it passes. The function
 
 ```lean
 mp def fillS (s : &mut [UInt64; 8]) (v : UInt64) : Unit := do
-  for i in 0...s.len do
+  for i in 0...<s.len do
     s[i] := v *% 3 +% i
 ```
 
@@ -178,9 +178,9 @@ mp extern noreturn "exit" rExit (code : UInt64) : UInt64
 ```
 
 A parameter of an extern is a word or a buffer. A buffer the extern reads has the type `Bytes`,
-which takes a string literal, or `&[U8]`, which takes a shared slice `&a[lo..hi]` of a byte
+which takes a string literal, or `&[U8]`, which takes a shared slice `&a[lo...<hi]` of a byte
 array. `OutByte` is one byte that the extern writes, and the call passes no argument for it.
-`&mut [U8]` is a byte slice the extern writes, passed as `&mut a[lo..hi]`. A string literal can
+`&mut [U8]` is a byte slice the extern writes, passed as `&mut a[lo...<hi]`. A string literal can
 be passed only to an extern, so an `mp def` cannot take or return one.
 
 The compiler translates calls to the Linux system calls `write`, `read` and `exit`, and it

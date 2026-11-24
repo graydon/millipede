@@ -200,10 +200,10 @@ def tyList (ts : List STy) : Expr :=
     (mkApp (mkConst ``List.nil [1]) (mkConst ``Ty))
 
 /-- Kinds of extern parameter at the surface. A word is passed as it is. A byte buffer the callee
-reads, `Bytes` or `&[U8]`, is a string literal or a shared slice `&a[lo:hi]` of a byte array. A
+reads, `Bytes` or `&[U8]`, is a string literal or a shared slice `&a[lo...<hi]` of a byte array. A
 one-byte buffer the callee writes, `OutByte`, takes no argument at call sites, and the call's
 value is the byte read or `2^64 - 1`. A mutable byte slice the callee writes, `&mut [U8]`, takes
-the argument `&mut a[lo:hi]`, and the call's value is the raw result word. -/
+the argument `&mut a[lo...<hi]`, and the call's value is the raw result word. -/
 inductive EPTy where
   | word
   | bytes

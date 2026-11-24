@@ -250,13 +250,13 @@ mp def pStep (r : &mut PSrv) requires PInv r
     let _ := srvExit 0
   else
     let n := r.inLen
-    let m := phandle (&r.inb[0..n]) (&mut r.pos) (&mut r.req) (&mut r.acc) (&mut r.resp)
-      (&mut r.out[0..64])
+    let m := phandle (&r.inb[0...<n]) (&mut r.pos) (&mut r.req) (&mut r.acc) (&mut r.resp)
+      (&mut r.out[0...<64])
     if m == 0 then
       r.pos := n
       let _ := srvExit 1
     else
-      let _ := srvWrite 1 (&r.out[0..m])
+      let _ := srvWrite 1 (&r.out[0...<m])
 
 /-- The precondition of `phandle` in a step of the server. -/
 theorem handle_pre {r : PSrv} (h : PInv r) :

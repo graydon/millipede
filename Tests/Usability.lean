@@ -91,7 +91,7 @@ The postcondition is tried as the invariant, and otherwise the message says what
 mp def firstOf (c : UInt64) ensures result ≤ 3 : UInt64 := do
   let t : Arr UInt64 3 := #v[40, 91, 123]
   let mut acc := 3
-  for i in 0...3 do
+  for i in 0...<3 do
     acc := if acc == 3 && t[i] == c then i else acc
   acc
 example : ∀ c, (firstOf c).run ≤ 3 := firstOf.post
@@ -107,7 +107,7 @@ example : ∀ c, (firstOf c).run ≤ 3 := firstOf.post
 #guard_msgs in
 mp def count4 (x : UInt64) ensures result = 4 : UInt64 := do
   let mut acc := 0
-  for i in 0...4 do
+  for i in 0...<4 do
     acc := acc +% 1
   acc
 mp prove count4.spec := by

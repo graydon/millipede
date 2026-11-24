@@ -659,7 +659,7 @@ inductive Exp : List Ty → Ty → Type 1 where
       Exp ps (.pair r (.tup os)) → RArgs Γ ps os → Exp (r :: Γ) u → Exp Γ u
   /-- the checked test of an obligation, which is `ok ()` when it holds and `err ()` otherwise -/
   | guard {Γ : List Ty} : Guard Γ → Exp Γ (.result .unit .unit)
-  /-- `let x := (for i in 0...n do (if !c then break); acc := body); k`, which may write the
+  /-- `let x := (for i in 0...<n do (if !c then break); acc := body); k`, which may write the
   loop-carried variables `cs`. In `c` and `body`, index 0 is `i : U64` and index 1 is `acc`. The
   body may assign the carried variables and hands back the new accumulator with their values,
   which they hold in the next iteration and, after the loop, in `k`, where index 0 is the final

@@ -25,7 +25,7 @@ ends the iteration with `continue`, a `break`, a `return` and an update. -/
 mp def jumps32 (x : UInt64) : UInt64 := do
   let mut s := 0
   let mut t := 0
-  for i in 0...4 do
+  for i in 0...<4 do
     if (x >>> 0) % 3 == 0 then s := s +% 0 else if (x >>> 0) % 3 == 1 then t := t +% 0 else continue
     if (x >>> 1) % 5 == 4 then break
     if (s >>> 2) % 7 == 6 then return t

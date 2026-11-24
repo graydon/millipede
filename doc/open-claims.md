@@ -192,10 +192,10 @@ The following duplication is kept on purpose.
   Millipede/RegAlloc/, and everything else of selection is shared in Millipede/Target/.
 - `IfaceOp.declare` in `Meta/Iface.lean` defines an interface operation's `req` from the
   structure's `_req` field, beside the one `mp def` defines from its `requires` clause.
+- `mp def` still accepts the slice spellings `a[lo..hi]`, `a[lo:hi]` and `a[lo...hi]` and the loop
+  range `lo...hi`, with a deprecation warning, because Examples/Httpd uses them. Millipede/Meta/Elab.lean
+  and Millipede/Meta/Syntax.lean (`mpRange`) lose that code when Examples/Httpd is migrated.
 - `scripts/differential.sh` and `scripts/differential-a64.sh` share only `scripts/difflib.sh`.
 - The key-value server keeps its own machine, trace, simulation and read loop in
   Tests/KVSpec.lean, Tests/KVRefine.lean and Tests/FormatKVSrv.lean, which repeat those of
   Millipede/Format/Serve.lean, because its machine is stated over the abstract store.
-- The slice `a[lo...<hi]` has the older spellings `a[lo..hi]` and `a[lo:hi]`, and the loop
-  `for i in lo...<hi` the spelling `lo...hi`, which Examples/Httpd and most tests still use; they
-  go when those sources are migrated to the range notation.

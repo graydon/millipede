@@ -759,7 +759,7 @@ def Ctor.slotsEmpty (t : Ty) (n : Nat) : Ctor [] (.slots t n) :=
 /-! ## Obligations of loops -/
 
 /-- `loopSafe` from the obligations of every iteration, where the body's are needed only when the
-loop condition holds. For `for i in 0...s.len` the condition is `i < s.len` under a static cap
+loop condition holds. For `for i in 0...<s.len` the condition is `i < s.len` under a static cap
 `N`, so the body may index the slice `s` by `i`. The automatic discharge of `f.safe` uses it, with
 the counter below the loop bound. -/
 theorem loopSafe_of_forall_cond {σ : Type} (condS bodyS : UInt64 → σ → World → Prop)

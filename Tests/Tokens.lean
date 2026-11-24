@@ -112,7 +112,7 @@ mp def dropOneArm (t : Fs) (b : Bool) : Unit :=
 /-- error: linear variable `t` is bound outside this loop and used inside it; a loop may run any number of times -/
 #guard_msgs in
 mp def inLoop (t : Fs) : Unit := do
-  for i in 0...2 do
+  for i in 0...<2 do
     let _ := Cap.drop "Millipede.Tests.Log.Fs" t
   ()
 

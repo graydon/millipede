@@ -109,7 +109,7 @@ mp def loopField (a0 : Arr UInt64 4) : Arr UInt64 4 := do
   let mut a := a0
   let _ := (do
     let r := &mut (a[0], a[1])
-    for k in 0...3 do
+    for k in 0...<3 do
       r.fst := r.fst +% k)
   a
 

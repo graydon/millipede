@@ -6,7 +6,7 @@ import Millipede.Meta.Basic
 
 The body of an `mp def` is parsed with Lean's own term parser, so `let`, `if … then … else`,
 operators, numerals, parentheses, `match`, type ascriptions, field access `p.f`, indexing such as
-`a[i]`, `a[i]?` and `a[lo:hi]`, structure literals and updates, anonymous constructors
+`a[i]`, `a[i]?` and `a[lo...<hi]`, structure literals and updates, anonymous constructors
 `⟨a, b⟩` and `#v[…]` look as they do in Lean. Statements are parsed with Lean's own `do` parser,
 which covers `let mut x := v`, assignments to `x`, `p.f` and `a[i]`, `for i in lo...<hi do`,
 `break`, `continue` and `return`, but they are translated by `elabSeq` and never by Lean's `do`
@@ -16,10 +16,9 @@ This module adds term forms that mean something only inside `mp def`, and none o
 elaborated as an ordinary Lean term.
 - `&mut p` and `&p` pass references to calls and make scoped borrows `let r := &mut p; body`, and
   in parameter types they give the modes `(r : &mut T)` and `(r : &T)`.
-- `a[lo..hi]` is the slice that Lean writes `a[lo:hi]`, and that Lean's range notation writes
-  `a[lo...<hi]`. The slice parameter types `&[T; n]` and
-  `&mut [T; n]`, also written `Slice T n`, view `a[lo..hi]` for `a : Arr T n`, and a slice has the
-  elements `s[i]` and the length `s.len`.
+- `a[lo...<hi]` is the slice of the elements of `a` from `lo` up to, but not including, `hi`. The
+  slice parameter types `&[T; n]` and `&mut [T; n]`, also written `Slice T n`, view
+  `a[lo...<hi]` for `a : Arr T n`, and a slice has the elements `s[i]` and the length `s.len`.
 - `(a[i], a[j])` is a pair of places borrowed together, the place `a.pair i j`.
 
 It also declares the commands `mp def`, with an optional `requires` clause and, through
@@ -46,9 +45,8 @@ syntax (name := mpRefMut) "&mut " term : term
 type. -/
 syntax (name := mpRefShr) "&" term : term
 
-/-- `a[lo..hi]` is the slice of the elements `lo … hi-1` of an array, the same place as Lean's
-`a[lo:hi]`. It is meaningful only inside `mp def`, where it is borrowed or passed by reference as
-`&a[lo..hi]` or `&mut a[lo..hi]`. -/
+/-- `a[lo..hi]` is the deprecated spelling of the slice `a[lo...<hi]`, which `mp def` accepts with
+a warning. -/
 syntax:max (name := mpRange) term noWs "[" withoutPosition(term " .. " term) "]" : term
 
 /-- `[T; n]` is a slice of elements of type `T` viewing an array of `n` elements, the same type as

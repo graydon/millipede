@@ -212,8 +212,8 @@ contract's events at the number of iterations done": `byteWrites ω history a 4`
 bound, replaced by `done.length`. -/
 mp def putEach (a : Arr UInt8 4) ensures events = byteWrites ω history a 4 ∧ exited = false
     : Unit := do
-  for i in 0...4 do
-    let _w := sysWriteS 1 (&a[i..i+%1])
+  for i in 0...<4 do
+    let _w := sysWriteS 1 (&a[i...<i+%1])
   ()
 
 example := @putEach.spec
@@ -222,8 +222,8 @@ example := @putEach.spec
 set_option mp.autoSpec false in
 mp def putEach2 (a : Arr UInt8 4) ensures events = byteWrites ω history a 4 ∧ exited = false
     : Unit := do
-  for i in 0...4 do
-    let _w := sysWriteS 1 (&a[i..i+%1])
+  for i in 0...<4 do
+    let _w := sysWriteS 1 (&a[i...<i+%1])
   ()
 
 mp prove putEach2.spec := by
@@ -234,8 +234,8 @@ mp prove putEach2.spec := by
 set_option mp.autoSpec false in
 mp def putEach' (a : Arr UInt8 4) ensures events = byteWrites ω history a 4 ∧ exited = false
     : Unit := do
-  for i in 0...4 do
-    let _w := sysWriteS 1 (&a[i..i+%1])
+  for i in 0...<4 do
+    let _w := sysWriteS 1 (&a[i...<i+%1])
   ()
 
 /-- error: mp_auto: a goal is left:
@@ -250,9 +250,9 @@ mp prove putEach'.spec := by
 /-- A loop that makes no call keeps the contract, which is its invariant: the automatic attempt
 proves it. -/
 mp def writeThenCount (a : Arr UInt8 4) ensures events.length = 1 ∧ exited = false : UInt64 := do
-  let _w := sysWriteS 1 (&a[0..1])
+  let _w := sysWriteS 1 (&a[0...<1])
   let mut n := 0
-  for i in 0...4 do
+  for i in 0...<4 do
     if a[i] == 0 then n := n +% 1
   n
 
@@ -335,7 +335,7 @@ theorem greetIfZero_refuted : ¬ greetIfZero.SpecGoal := fun h => by
 -- The loop leaves at the first zero byte; the contract counts every iteration.
 #guard_msgs (drop info) in
 mp def greetUntil (a : Arr UInt8 4) ensures events.length = 4 ∧ exited = false : Unit := do
-  for i in 0...4 do
+  for i in 0...<4 do
     if a[i] == 0 then break
     let _g := greet
   ()

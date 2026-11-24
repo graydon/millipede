@@ -194,7 +194,7 @@ echo "modules-check: (e) after a new function in A only A is compiled, and after
 # (i) C passes `sum2` a slice in another way: a slice parameter passed on instead of a slice of an
 # array
 record i
-edit C '    let q := A.sum2 (&sl[0:2])' '    let q := fwd (&sl[0:2])'
+edit C '    let q := A.sum2 (&sl[0...<2])' '    let q := fwd (&sl[0...<2])'
 leanBuild C
 rebuild i "Tests.Sep.C " "Tests.Sep.A Tests.Sep.B"
 checkRun 118

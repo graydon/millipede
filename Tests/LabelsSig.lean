@@ -138,7 +138,7 @@ mp policy cpol constant_time .pub
 /-- Compares a secret key with a public one, reading every byte whatever the keys are. -/
 mp def ctEq (a : &Sec .secret (Arr UInt8 16)) (b : &Arr UInt8 16) : Sec .secret Bool := do
   let mut d : UInt64 := 0
-  for i in 0...16 do
+  for i in 0...<16 do
     d := d ||| (a[i].toUInt64 ^^^ b[i].toUInt64)
   d == 0
 
@@ -148,7 +148,7 @@ example := @ctEq.ct_sound
 #guard_msgs in
 /-- Compares with an early exit, so the time it takes shows where the keys differ. -/
 mp def leakyEq (a : &Sec .secret (Arr UInt8 16)) (b : &Arr UInt8 16) : Sec .secret Bool := do
-  for i in 0...16 do
+  for i in 0...<16 do
     if a[i] != b[i] then return false
   return true
 end

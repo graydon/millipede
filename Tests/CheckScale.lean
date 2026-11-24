@@ -1413,7 +1413,7 @@ mp def farLender (x : UInt64) (a0 : Arr UInt64 4) : Arr UInt64 4 := do
   let b297 := b296 +% x *% 4
   let b298 := b297 +% x *% 5
   let b299 := b298 +% x *% 6
-  let r := &mut a[1:3]
+  let r := &mut a[1...<3]
   r[0] := b299
   a
 
@@ -1500,7 +1500,7 @@ mp def moved (h : Holder) : Holder :=
 #guard_msgs in
 mp def lenderUsed (a0 : Arr UInt64 4) : Arr UInt64 4 := do
   let mut a := a0
-  let r := &mut a[1:3]
+  let r := &mut a[1...<3]
   r[0] := 9
   a
 

@@ -607,7 +607,7 @@ partial def parseStmts (seed : Nat) (ind : String) : List Node → StateM (Nat �
       let stop := if seed == 3 then [] else [s!"{ind}if pos != {e} then return false"]
       return [s!"{ind}let mut {e} : UInt64 := 0"] ++
         call s!"parseLen (&s) (&mut pos) {k} {b} {m} (&mut {e})" ++
-        call s!"{S}.parseAt (&s[0..{e}]) (&mut pos) (&mut out.{x})" ++ stop ++
+        call s!"{S}.parseAt (&s[0...<{e}]) (&mut pos) (&mut out.{x})" ++ stop ++
         (← parseStmts seed ind rest)
     | .union x k b arms =>
       let (c, used) ← get
@@ -656,7 +656,7 @@ partial def validStmts (ind : String) : List Node → StateM Nat (List String)
       let e := s!"fin{c}"
       return [s!"{ind}let mut {e} : UInt64 := 0"] ++
         call s!"parseLen (&s) (&mut pos) {k} {b} {m} (&mut {e})" ++
-        call s!"{S}.validAt (&s[0..{e}]) (&mut pos)" ++
+        call s!"{S}.validAt (&s[0...<{e}]) (&mut pos)" ++
         [s!"{ind}if pos != {e} then return false"] ++ (← validStmts ind rest)
     | .union _ k b arms =>
       let c ← get
@@ -776,9 +776,9 @@ def sizedText (S Sd F : Name) (sz k : Nat) (big : Bool) (m : Nat) : List (String
     s!"set_option mp.autoSafe false in\nset_option mp.autoSpec false in\n\
     /-- Write a `{S}` nested with a length of {k} bytes, at most {m}, at `pos`. -/\n\
     mp def {Sd}.{w} (d : &mut [UInt8; fmtN]) (pos : &mut UInt64) (v : &{S})\n    \
-      requires pos.toNat + {k + sz} ≤ d.len.toNat ∧ {S}.Bound v\n    \
+      requires pos + {k + sz} ≤ d.len ∧ {S}.Bound v\n    \
       ensures Written (.sized {k} {e} {m} {F}) d d' pos pos' v.toVal ∧\n      \
-        pos'.toNat ≤ pos.toNat + {k + sz} : Unit := do\n  \
+        pos' ≤ pos + {k + sz} : Unit := do\n  \
     let start := pos\n  \
     writeZeros (K := {k}) (&mut d) (&mut pos)\n  \
     {S}.writeAt (&mut d) (&mut pos) (&v)\n  \
@@ -802,13 +802,13 @@ def itemsText (S Sd F : Name) (sz : Nat) : List (String × String) :=
     s!"set_option mp.autoSafe false in\nset_option mp.autoSpec false in\n\
     /-- Parse `n` values of `{S}` one after another into the first `n` elements of `out`. -/\n\
     mp def {Sd}.parseItems (s : &[UInt8; fmtN]) (pos : &mut UInt64) (n : UInt64) (out : &mut Arr {S} fmtM)\n    \
-      requires pos.toNat ≤ s.len.toNat ∧ n.toNat ≤ fmtM\n    \
-      ensures ItemsP {F} (Slots.bytes s s.len.toNat) pos n.toNat result pos'\n        \
-        ((out'.toList.take n.toNat).map {S}.toVal) ∧\n      \
-        (result = true → pos'.toNat ≤ s.len.toNat ∧\n        \
-          ∀ i (h : i < fmtM), i < n.toNat → {S}.Bound out'[i]) : Bool := do\n  \
+      requires pos ≤ s.len ∧ n ≤ fmtM\n    \
+      ensures ItemsP {F} (Slots.bytes s s.len) pos n result pos'\n        \
+        ((out'.toList.take n).map {S}.toVal) ∧\n      \
+        (result = true → pos' ≤ s.len ∧\n        \
+          ∀ i (h : i < fmtM), i < n → {S}.Bound out'[i]) : Bool := do\n  \
     let mut good := true\n  \
-    for i in 0...fmtM do\n    \
+    for i in 0...<fmtM do\n    \
       if i ≥ n then break\n    \
       if good then\n      \
         good := {S}.parseAt (&s) (&mut pos) (&mut out[i])\n  \
@@ -857,11 +857,11 @@ def itemsText (S Sd F : Name) (sz : Nat) : List (String × String) :=
     s!"set_option mp.autoSafe false in\nset_option mp.autoSpec false in\n\
     /-- Write the first `n` elements of `a`, values of `{S}`, one after another. -/\n\
     mp def {Sd}.writeItems (d : &mut [UInt8; fmtN]) (pos : &mut UInt64) (n : UInt64) (a : &Arr {S} fmtM)\n    \
-      requires pos.toNat + n.toNat * {sz} ≤ d.len.toNat ∧ n.toNat ≤ fmtM ∧\n      \
-        ∀ i (h : i < fmtM), i < n.toNat → {S}.Bound a[i]\n    \
-      ensures WrittenItems {F} d d' pos pos' ((a.toList.take n.toNat).map {S}.toVal) ∧\n      \
-        pos'.toNat ≤ pos.toNat + n.toNat * {sz} : Unit := do\n  \
-    for i in 0...fmtM do\n    \
+      requires pos + n * {sz} ≤ d.len ∧ n ≤ fmtM ∧\n      \
+        ∀ i (h : i < fmtM), i < n → {S}.Bound a[i]\n    \
+      ensures WrittenItems {F} d d' pos pos' ((a.toList.take n).map {S}.toVal) ∧\n      \
+        pos' ≤ pos + n * {sz} : Unit := do\n  \
+    for i in 0...<fmtM do\n    \
       if i ≥ n then break\n    \
       {S}.writeAt (&mut d) (&mut pos) (&a[i])"),
    (s!"the proof of the element writer's contract `{S}.writeItems.spec`", preamble ++
@@ -912,11 +912,11 @@ def validItemsText (S Sd F : Name) (m : Nat) : List (String × String) :=
     s!"set_option mp.autoSafe false in\nset_option mp.autoSpec false in\n\
     /-- Check `n ≤ {m}` values of `{S}` one after another. -/\n\
     mp def {Sd}.validItems_{m} (s : &[UInt8; fmtN]) (pos : &mut UInt64) (n : UInt64)\n    \
-      requires pos.toNat ≤ s.len.toNat ∧ n.toNat ≤ {m}\n    \
-      ensures ItemsC {F} (Slots.bytes s s.len.toNat) pos n.toNat result pos' ∧\n      \
-        (result = true → pos'.toNat ≤ s.len.toNat) : Bool := do\n  \
+      requires pos ≤ s.len ∧ n ≤ {m}\n    \
+      ensures ItemsC {F} (Slots.bytes s s.len) pos n result pos' ∧\n      \
+        (result = true → pos' ≤ s.len) : Bool := do\n  \
     let mut good := true\n  \
-    for i in 0...{m} do\n    \
+    for i in 0...<{m} do\n    \
       if i ≥ n then break\n    \
       if good then\n      \
         good := {S}.validAt (&s) (&mut pos)\n  \
@@ -1065,10 +1065,10 @@ partial def readStmts (sub : Name → List Node) (seed : Nat) (ind : String) (tg
           s!"{ind}let ok := parseLen (&s) (&mut pos) {k} {b} {m} (&mut {e})",
           s!"{ind}if !ok then return false"]
         if tgt.length == 1 then
-          return len ++ [s!"{ind}let ok := {S}.parseAt (&s[0..{e}]) (&mut pos) (&mut out)",
+          return len ++ [s!"{ind}let ok := {S}.parseAt (&s[0...<{e}]) (&mut pos) (&mut out)",
             s!"{ind}if !ok then return false", s!"{ind}if pos != {e} then return false",
             s!"{ind}return true"]
-        return len ++ call s!"{S}.{readerName tgt.tail} (&s[0..{e}]) (&mut pos) (&mut out)"
+        return len ++ call s!"{S}.{readerName tgt.tail} (&s[0...<{e}]) (&mut pos) (&mut out)"
       | .union _ k b arms =>
         let bodies ← arms.mapM fun (tg, ns) => do
           if (pathRec sub tgt ns).isSome then
@@ -1124,8 +1124,8 @@ def readerText (T Tdecl F : Name) (tgt : List Name) (ty path val : String) (body
     s!"set_option mp.autoSafe false in\nset_option mp.autoSpec false in\n\
     /-- Read the field `{fld}` of a `{T}` at `pos`, without reading the fields after it. -/\n\
     mp def {Tdecl}.{r} (s : &[UInt8; fmtN]) (pos : &mut UInt64) (out : &mut {ty})\n    \
-      requires pos.toNat ≤ s.len.toNat\n    \
-      ensures FieldAt {F} {path} (Slots.bytes s s.len.toNat) pos result {val} : Bool := do\n" ++
+      requires pos ≤ s.len\n    \
+      ensures FieldAt {F} {path} (Slots.bytes s s.len) pos result {val} : Bool := do\n" ++
     "\n".intercalate body),
    (s!"the proof of the reader's contract `{T}.{r}.spec`", preamble ++
     s!"mp prove {Tdecl}.{r}.spec := by\n  intros\n  vcgen [{T}.{r}]\n  \
@@ -1173,25 +1173,25 @@ def genText (T Tdecl fName fFull : Name) (ns : List Node) (seed : Nat) (doc : St
       s!"set_option mp.autoSafe false in\nset_option mp.autoSpec false in\n\
       /-- Parse a `{T}` of the format `{fName}` at `pos`. -/\n\
       mp def {Tdecl}.parseAt (s : &[UInt8; fmtN]) (pos : &mut UInt64) (out : &mut {T})\n    \
-        requires pos.toNat ≤ s.len.toNat\n    \
-        ensures Parsed {fFull} (Slots.bytes s s.len.toNat) pos result pos' out'.toVal ∧\n      \
-          (result = true → pos'.toNat ≤ s.len.toNat ∧ {T}.Bound out') : Bool := do\n" ++
+        requires pos ≤ s.len\n    \
+        ensures Parsed {fFull} (Slots.bytes s s.len) pos result pos' out'.toVal ∧\n      \
+          (result = true → pos' ≤ s.len ∧ {T}.Bound out') : Bool := do\n" ++
         "\n".intercalate pbody),
    (s!"the writer `{T}.writeAt`", preamble ++
       s!"set_option mp.autoSafe false in\nset_option mp.autoSpec false in\n\
       /-- Write a `{T}` in the format `{fName}` at `pos`. -/\n\
       mp def {Tdecl}.writeAt (d : &mut [UInt8; fmtN]) (pos : &mut UInt64) (v : &{T})\n    \
-        requires pos.toNat + {fFull}.maxSize ≤ d.len.toNat ∧ {T}.Bound v\n    \
-        ensures Written {fFull} d d' pos pos' v.toVal ∧ pos'.toNat ≤ pos.toNat + {maxSize} : \
+        requires pos + {fFull}.maxSize ≤ d.len ∧ {T}.Bound v\n    \
+        ensures Written {fFull} d d' pos pos' v.toVal ∧ pos' ≤ pos + {maxSize} : \
           Unit := do\n" ++
         "\n".intercalate wbody),
    (s!"the validator `{T}.validAt`", preamble ++
       s!"set_option mp.autoSafe false in\nset_option mp.autoSpec false in\n\
       /-- Check that a value of the format `{fName}` is at `pos`, and move past it. -/\n\
       mp def {Tdecl}.validAt (s : &[UInt8; fmtN]) (pos : &mut UInt64)\n    \
-        requires pos.toNat ≤ s.len.toNat\n    \
-        ensures Checked {fFull} (Slots.bytes s s.len.toNat) pos result pos' ∧\n      \
-          (result = true → pos'.toNat ≤ s.len.toNat) : Bool := do\n" ++
+        requires pos ≤ s.len\n    \
+        ensures Checked {fFull} (Slots.bytes s s.len) pos result pos' ∧\n      \
+          (result = true → pos' ≤ s.len) : Bool := do\n" ++
         "\n".intercalate vbody),
    (s!"the proof of the validator's contract `{T}.validAt.spec`", preamble ++
       s!"mp prove {Tdecl}.validAt.spec := by\n  intros\n  vcgen [{T}.validAt]\n  \

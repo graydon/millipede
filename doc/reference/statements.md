@@ -28,7 +28,7 @@ discarded is rejected.
 mp def jumps (x : UInt64) : UInt64 := do
   let mut s := 0
   let mut n := 0
-  for i in 0...10 do
+  for i in 0...<10 do
     if i % 3 == 0 then continue
     s := s +% i
     if s > x then break
@@ -130,20 +130,19 @@ mp def reason (code : UInt64) ensures result ≤ 3 : UInt64 :=
 ## Loops
 
 The only loop is `for i in lo...<hi do body`, which runs the body once for each value of the
-counter `i` from `lo` up to, but not including, `hi`. The form `for i in lo...hi` means the
-same, and the form `for i in lo...=hi` includes `hi`. Both bounds are evaluated once, before the first iteration, and when `lo` is greater than
+counter `i` from `lo` up to, but not including, `hi`, and the form `for i in lo...=hi` includes `hi`. Both bounds are evaluated once, before the first iteration, and when `lo` is greater than
 `hi` the body does not run.
 
 ```lean
 mp def ranges (x : UInt64) : UInt64 := do
   let mut a := 0
-  for i in 3...6 do
+  for i in 3...<6 do
     a := a *% 10 +% i
   for i in 1...=2 do
     a := a *% 10 +% i
-  for i in 5...2 do
+  for i in 5...<2 do
     a := a +% 1000000
-  for i in x...4 do
+  for i in x...<4 do
     a := a *% 10 +% i
   a
 ```
@@ -159,7 +158,7 @@ natural numbers, so `-` stops at zero. A bound known only at run time is written
 mp def capped (n : UInt64) : UInt64 := do
   let mut n := n
   let mut c := 0
-  for i in 0...min n 5 do
+  for i in 0...<min n 5 do
     n := n +% 1
     c := c +% 1
   c *% 100 +% n
@@ -188,7 +187,7 @@ enclosing loop.
 ```lean
 mp def kindOf (c : UInt64) ensures result ≤ 3 : UInt64 := do
   let openers : Arr UInt64 3 := #v[40, 91, 123]
-  for i in 0...3 do
+  for i in 0...<3 do
     if openers[i] == c then return i
   return 3
 ```

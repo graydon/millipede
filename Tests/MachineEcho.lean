@@ -95,12 +95,12 @@ mp def echoStep (r : &mut EBuf)
       exited = (round 1 ω history r.bytes.toList).2.1 ∧
       (exited = false → r'.bytes.toList = (round 1 ω history r.bytes.toList).2.2)
     : Unit := do
-  let n := sysReadInto 0 (&mut r.bytes[0:16])
+  let n := sysReadInto 0 (&mut r.bytes[0...<16])
   if n == 0 then
     let _x := sysExit 0
     ()
   else if n <= 16 then
-    let _w := sysWriteS 1 (&r.bytes[0..n])
+    let _w := sysWriteS 1 (&r.bytes[0...<n])
     ()
   else
     let _x := sysExit 1
@@ -116,12 +116,12 @@ mp def badStep (r : &mut EBuf)
       exited = (round 0 ω history r.bytes.toList).2.1 ∧
       (exited = false → r'.bytes.toList = (round 0 ω history r.bytes.toList).2.2)
     : Unit := do
-  let n := sysReadInto 0 (&mut r.bytes[0:16])
+  let n := sysReadInto 0 (&mut r.bytes[0...<16])
   if n == 0 then
     let _x := sysExit 0
     ()
   else if n <= 16 then
-    let _w := sysWriteS 1 (&r.bytes[0..n])
+    let _w := sysWriteS 1 (&r.bytes[0...<n])
     ()
   else
     let _x := sysExit 0

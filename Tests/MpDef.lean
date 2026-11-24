@@ -101,7 +101,7 @@ theorem clamp3_spec (a b c : UInt64) :
 /-- Counts up to `n` but at most to 100, leaving the loop early when it reaches `n`. -/
 mp def countBelow (n : UInt64) : UInt64 := do
   let mut acc := 0
-  for i in 0...100 do
+  for i in 0...<100 do
     if i ≥ n then break
     acc := acc +% 1
   acc
@@ -135,7 +135,7 @@ theorem countBelow_spec (n : UInt64) :
 accumulator. -/
 mp def sumTo (n : UInt64) : UInt64 := do
   let mut acc : UInt64 := 0
-  for i in 0...10 do
+  for i in 0...<10 do
     if i ≥ n then break
     acc := acc +% i
   acc
@@ -150,7 +150,7 @@ example : (sumTo.exp.denote ω0 (.cons 100 .nil) World.init).1 = 45 := by decide
 /-- A loop whose body calls a function and uses `if`. -/
 mp def clampSum (x : UInt64) : UInt64 := do
   let mut acc := x
-  for i in 0...5 do
+  for i in 0...<5 do
     let t := clampAdd acc i
     acc := if t == 0 then 1 else t
   acc
@@ -190,7 +190,7 @@ example : (useDiv.exp.denote ω0 (.cons 2 (.cons 7 .nil)) World.init).1 = 3 := b
 mp def passOn (r : Result UInt64 UInt64) (b : Bool) : Result UInt64 UInt64 := do
   let s := r
   let mut acc := s
-  for i in 0...3 do
+  for i in 0...<3 do
     if !b then break
     match acc with
     | ok a => acc := ok (a +% i)
@@ -247,7 +247,7 @@ example : helloPlus = fun ω k => (do
 /-- An extern call inside a loop, whose normal form is a `forIn` that threads the world. -/
 mp def writeN (k : UInt64) : UInt64 := do
   let mut acc := 0
-  for i in 0...3 do
+  for i in 0...<3 do
     if i ≥ k then break
     acc := acc +% write 1 "x"
   acc
@@ -326,16 +326,16 @@ mp def bad8 (x : UInt64) : UInt64 := clampAdd x
 #guard_msgs in
 mp def bad9 (x : UInt64) : UInt64 := do
   let mut acc := 0
-  for i in 0...x do
+  for i in 0...<x do
     acc := acc +% i
   acc
 
-/-- error: the buffer `buf` of `write` is a string literal or a shared slice `&a[lo:hi]` of a byte array -/
+/-- error: the buffer `buf` of `write` is a string literal or a shared slice `&a[lo...<hi]` of a byte array -/
 #guard_msgs in
 mp def bad10 (x : UInt64) : UInt64 := write 1 x
 
 -- A slice parameter cannot be an extern buffer, which must be a slice of a byte array.
-/-- error: a slice view (a slice parameter or borrow) is not an extern buffer yet: Core's extern buffer `Buf.slice` is a slice `a[lo..hi]` of a byte array place -/
+/-- error: a slice view (a slice parameter or borrow) is not an extern buffer yet: Core's extern buffer `Buf.slice` is a slice `a[lo...<hi]` of a byte array place -/
 #guard_msgs in
 mp def bad10b (s : &[UInt8; 4]) : UInt64 := write 1 (&s)
 
@@ -384,7 +384,7 @@ mp def bad16 (c : Bool) (r : Result UInt64 UInt64) : Result UInt64 UInt64 :=
 #guard_msgs in
 mp def bad17 (r : Result UInt64 UInt64) : UInt64 := do
   let mut acc := 0
-  for i in 0...3 do
+  for i in 0...<3 do
     match r with
     | ok a => acc := a
     | err e => acc := e
@@ -395,7 +395,7 @@ mp def bad17 (r : Result UInt64 UInt64) : UInt64 := do
 #guard_msgs in
 mp def bad18 (r : Result UInt64 Bool) : Result UInt64 Bool := do
   let mut acc := r
-  for i in 0...3 do
+  for i in 0...<3 do
     if !(match acc with | ok _ => true | err _ => false) then break
     acc := acc
   acc

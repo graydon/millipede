@@ -90,7 +90,7 @@ theorem clamp3_denote (ω : Oracle) (w : World) (a b c : UInt64) :
 
 /-! ## Loops -/
 
-/-- `let mut acc := 0; for i in 0...n do acc := acc + i`: the sum `0 + 1 + … + (n-1)`, wrapping. -/
+/-- `let mut acc := 0; for i in 0...<n do acc := acc + i`: the sum `0 + 1 + … + (n-1)`, wrapping. -/
 def sumTo (n : Nat) : Exp [] .u64 :=
   .loop0 n (.lit 0) (.atom (.lit true)) (bin .add v1 v0)
 
@@ -122,7 +122,7 @@ theorem sumTo_cost (κ : CostModel) (n : Nat) :
   have h : (Ty.pair .u64 .unit).words = 1 := by decide
   simp [sumTo, Exp.cost, Prim.cost, h, Hb.atomW, Hb.mkW, Hb.of, Hb.up]
 
-/-- The run-time exit: `let mut acc := 0; for i in 0...100 do (if acc ≥ 20 then break); acc := acc + i` stops at `21`. -/
+/-- The run-time exit: `let mut acc := 0; for i in 0...<100 do (if acc ≥ 20 then break); acc := acc + i` stops at `21`. -/
 def sumWhile : Exp [] .u64 :=
   .loop0 100 (.lit 0) (bin .ult v1 (.lit 20)) (bin .add v1 v0)
 
@@ -329,7 +329,7 @@ def sumArrBody (n : Nat) : Exp [.u64, .u64, .arr .u64 n] .u64 :=
 /-- The loop condition of `sumArr`: always `true`. -/
 def sumArrCond (n : Nat) : Exp [.u64, .u64, .arr .u64 n] .bool := .atom (.lit true)
 
-/-- `let mut acc := 0; for i in 0...n do acc := acc + a[i]` -/
+/-- `let mut acc := 0; for i in 0...<n do acc := acc + a[i]` -/
 def sumArr (n : Nat) : Exp [.arr .u64 n] .u64 :=
   .loop0 n (.lit 0) (sumArrCond n) (sumArrBody n)
 

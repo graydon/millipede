@@ -24,7 +24,7 @@ variable (n : Nat)
 /-- `s := s * 3 + (y >>> i) % 5` for `i < n`, from `s = x`. -/
 mp def gTri (x y : UInt64) : UInt64 := do
   let mut s := x
-  for i in 0...n do
+  for i in 0...<n do
     s := s *% 3 +% (y >>> i) % 5
   s
 

@@ -30,7 +30,7 @@ mp def walk (a : Arr UInt64 4) : UInt64 := do
   let mut j := 0
   let mut s := 4
   let mut t := 0
-  for _ in 0...100 do
+  for _ in 0...<100 do
     if s == 0 then break
     t := t +% a[j]
     j := j +% 1
@@ -50,7 +50,7 @@ mp def walk2 (a : Arr UInt64 4) : UInt64 := do
   let mut j := 0
   let mut s := 4
   let mut t := 0
-  for _ in 0...100 do
+  for _ in 0...<100 do
     if s == 0 then break
     t := t +% a[j]
     j := j +% 1
@@ -83,7 +83,7 @@ mp def Store.sum (s : &mut A.S) (xs : &Arr UInt64 8) requires A.Inv s ∧ A.used
     ensures A.Inv s' : UInt64 := do
   let mut total := 0
   let mut n := 0
-  for i in 0...8 do
+  for i in 0...<8 do
     let x := xs[i]
     if x == 0 then continue
     if x == 99 then break
@@ -109,7 +109,7 @@ example : Store.sum.SafeGoal A h4 := Store.sum.safe A h4
 mp def Store.sum2 (s : &mut A.S) (xs : &Arr UInt64 8) requires A.Inv s ∧ A.used s = 0 : UInt64 := do
   let mut total := 0
   let mut n := 0
-  for i in 0...8 do
+  for i in 0...<8 do
     let x := xs[i]
     if x == 0 then continue
     if x == 99 then break
@@ -132,7 +132,7 @@ has `include h4`. -/
 mp def Store.pick (xs : &Arr UInt64 8) : UInt64 := do
   let mut total := 0
   let mut n := 0
-  for i in 0...8 do
+  for i in 0...<8 do
     let x := xs[i]
     if x == 0 then continue
     if x == 99 then break

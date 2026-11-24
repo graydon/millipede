@@ -20,18 +20,18 @@ structure St2 where
   len : UInt64
 deriving Data
 mp def upper (s : &mut [UInt8; 64]) ensures True : Unit := do
-  for i in 0...s.len do
+  for i in 0...<s.len do
     let c := s[i]
     if c >= 97 then
       s[i] := c -% 32
 mp def need (s : &St2) (n : UInt64) requires n ≤ 64 : UInt64 := n
 set_option mp.autoSafe false in
 mp def stp (s : &mut St2) : Unit := do
-  let r := rd 0 (&mut s.buf[0..64])
+  let r := rd 0 (&mut s.buf[0...<64])
   if r <= 64 then
     s.len := r
     let n := s.len
-    let _ := upper (&mut s.buf[0..n])
+    let _ := upper (&mut s.buf[0...<n])
     let _b := need (&s) n
     ()
 example : stp.SafeGoal := by
@@ -43,11 +43,11 @@ example : stp.SafeGoal := by
 
 -- The same function with the automatic attempt, which falls back to the callees' terms.
 mp def stpAuto (s : &mut St2) : Unit := do
-  let r := rd 0 (&mut s.buf[0..64])
+  let r := rd 0 (&mut s.buf[0...<64])
   if r <= 64 then
     s.len := r
     let n := s.len
-    let _ := upper (&mut s.buf[0..n])
+    let _ := upper (&mut s.buf[0...<n])
     let _b := need (&s) n
     ()
 

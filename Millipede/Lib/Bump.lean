@@ -100,9 +100,9 @@ set_option mp.autoSpec false in
 /-- `alloc` returns the next cell, the index `len`, or `Full` exactly when the arena is full. -/
 mp def Bump.alloc (b : &mut Bump T n) (v : T) requires b.Inv
     ensures b'.Inv ∧ match result with
-      | .ok x => x.idx = b.len ∧ b'.slots = b.slots.setCell b.len.toNat (some v) ∧
-          b'.len.toNat = b.len.toNat + 1
-      | .error _ => b' = b ∧ b.len.toNat = n : Result Full (Bump.Ix T n) := do
+      | .ok x => x.idx = b.len ∧ b'.slots = b.slots.setCell b.len (some v) ∧
+          b'.len = b.len + 1
+      | .error _ => b' = b ∧ b.len = n : Result Full (Bump.Ix T n) := do
   let i := b.len
   if i < n then
     let _ := b.slots.put i v
@@ -113,10 +113,10 @@ mp def Bump.alloc (b : &mut Bump T n) (v : T) requires b.Inv
 set_option mp.autoSafe false in
 set_option mp.autoSpec false in
 /-- `alloc!` returns the next cell. The obligation `len < n` replaces the check. -/
-mp def Bump.alloc! (b : &mut Bump T n) (v : T) requires b.Inv ∧ b.len.toNat < n
+mp def Bump.alloc! (b : &mut Bump T n) (v : T) requires b.Inv ∧ b.len < n
     ensures b'.Inv ∧ ¬ b.Owns result ∧ b'.Owns result ∧ b'.cell result = some v ∧
       b'.used = b.used + 1 ∧ (∀ x', b.Owns x' → b'.Owns x' ∧ b'.cell x' = b.cell x') ∧
-      result.idx = b.len ∧ b'.slots = b.slots.setCell b.len.toNat (some v) : Bump.Ix T n := do
+      result.idx = b.len ∧ b'.slots = b.slots.setCell b.len (some v) : Bump.Ix T n := do
   let i := b.len
   let _ := b.slots.put i v
   b.len := i + 1
@@ -127,16 +127,16 @@ set_option mp.autoSpec false in
 /-- Checked access, which gives `ok v` exactly for an allocated index whose cell holds `v`. -/
 mp def Bump.get (b : &Bump T n) (x : Bump.Ix T n) requires b.Inv
     ensures match result with
-      | .ok v => x.idx.toNat < b.len.toNat ∧ b.slots.cell x.idx.toNat = some v
-      | .error _ => b.len.toNat ≤ x.idx.toNat : Result Unit T :=
+      | .ok v => x.idx < b.len ∧ b.slots.cell x.idx = some v
+      | .error _ => b.len ≤ x.idx : Result Unit T :=
   let i := x.idx
   if i < b.len then ok b.slots[i] else err ()
 
 set_option mp.autoSafe false in
 set_option mp.autoSpec false in
 /-- Access with the obligation `idx < len` and no check. -/
-mp def Bump.get! (b : &Bump T n) (x : &Bump.Ix T n) requires b.Inv ∧ x.idx.toNat < b.len.toNat
-    ensures b.slots.cell x.idx.toNat = some result : T :=
+mp def Bump.get! (b : &Bump T n) (x : &Bump.Ix T n) requires b.Inv ∧ x.idx < b.len
+    ensures b.slots.cell x.idx = some result : T :=
   let i := x.idx
   b.slots[i]
 
@@ -144,8 +144,8 @@ set_option mp.autoSafe false in
 set_option mp.autoSpec false in
 /-- The allocator interface's `free` of an index. A bump arena does not reuse cells before
 `reset`, so this reads the cell and changes nothing. -/
-mp def Bump.free (b : &mut Bump T n) (x : Bump.Ix T n) requires b.Inv ∧ x.idx.toNat < b.len.toNat
-    ensures b.slots.cell x.idx.toNat = some result ∧ b' = b : T :=
+mp def Bump.free (b : &mut Bump T n) (x : Bump.Ix T n) requires b.Inv ∧ x.idx < b.len
+    ensures b.slots.cell x.idx = some result ∧ b' = b : T :=
   let i := x.idx
   b.slots[i]
 

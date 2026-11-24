@@ -25,7 +25,7 @@ in the surface language into a Core term and a set of declarations about it, in 
    The last parameter is index 0.
 4. Declarations about `f.exp` are generated, each checked by the kernel.
 
-The first stage accepts places such as `x`, `p.f`, `a[i]` and slices `a[lo..hi]`, the
+The first stage accepts places such as `x`, `p.f`, `a[i]` and slices `a[lo...<hi]`, the
 statements of `do` notation, structure literals and updates, enum constructors and `match`,
 borrows such as `let r := &mut p`, and calls that pass `&p` or `&mut p`. A Lean constant of type
 `Ctor ps t` is applied like a function, which is how a library adds constructors beyond the
@@ -132,7 +132,7 @@ def lookupLocal (ctx : Ctx) (n : Name) : Option Local := ctx.find? (·.srcName =
 /-- Look up a local variable by its name in the ANF term. -/
 def lookupVar (ctx : Ctx) (n : Name) : Option Local := ctx.find? (·.name == n)
 
-/-- The length of a slice place, which is the length atom of `a[lo..hi]` or the length of a view
+/-- The length of a slice place, which is the length atom of `a[lo...<hi]` or the length of a view
 binder. -/
 def placeLen? (ctx : Ctx) : SPlace → Option SAtom
   | .range _ _ len _ => some len
@@ -374,7 +374,7 @@ partial def elabTy (stx : Syntax) : M STy := do
   | `($a × $b) => return .pair (← elabTy a) (← elabTy b)
   | `([$_]) =>
     throwErrorAt stx "a slice type needs the length of the arrays it views: `[T; n]` (the view \
-      of `a[lo..hi]` for an array `a : Arr T n`; its own length is `s.len`)"
+      of `a[lo...<hi]` for an array `a : Arr T n`; its own length is `s.len`)"
   | _ =>
     if stx.getKind == ``mpSliceTy then
       let n ← match stx[3].isNatLit? with
@@ -1162,11 +1162,13 @@ partial def elabPlace (ctx : Ctx) (stx : Syntax) : M (Binds × SPlace × STy) :=
     let (p, t) ← fieldOf p t (Name.mkSimple (toString (i.raw.isFieldIdx?.getD 0))) i
     return (bs, p, t)
   | `($a[$i]) =>
-    -- `a[lo...<hi]` and `a[lo...hi]` are the slice `a[lo..hi]`.
+    -- `a[lo...<hi]` and `a[lo...hi]` are the slice `a[lo...<hi]`.
+    if i.raw.getKind == `Std.«term_..._» then
+      logWarningAt i "deprecated slice spelling `a[lo...hi]`; write `a[lo...<hi]`"
     if isExclRange i then return ← elabSlice ctx stx a i.raw[0] i.raw[2]
     -- The element of an array carries the obligation that the index is in range, and the cell
     -- of a `Slots` that it is full. A slice element is a cell of the slice's view, which is full
-    -- when `i < s.len` because the view of `a[lo..hi]` holds `len` elements.
+    -- when `i < s.len` because the view of `a[lo...<hi]` holds `len` elements.
     let (bs, p, t) ← elabPlace ctx a
     let some (e, _, sel) := selOf t
       | throwErrorAt a "`[…]` needs an array, `Slots` or slice, but this has type {t}"
@@ -1184,7 +1186,7 @@ partial def elabPlace (ctx : Ctx) (stx : Syntax) : M (Binds × SPlace × STy) :=
         | _ => throwErrorAt f "`pair` needs an array or a slice, but this has type {t}"
       let (b, as) ← elabAtoms ctx [i, j] [some .u64, some .u64]
       return (b, .pair2 p as[0]!.1 as[1]!.1 stx, .pair e e)
-    throwErrorAt stx "expected a place: a variable, `p.f`, `a[i]`, `a[lo:hi]` or `a.pair i j`"
+    throwErrorAt stx "expected a place: a variable, `p.f`, `a[i]`, `a[lo...<hi]` or `a.pair i j`"
   | `(($x, $y)) =>
     -- The pair borrow `(a[i], a[j])`, or `a.pair i j`, takes two elements of one array together.
     let elemOf (z : Syntax) : M (Syntax × Syntax) := match z with
@@ -1209,7 +1211,7 @@ partial def elabPlace (ctx : Ctx) (stx : Syntax) : M (Binds × SPlace × STy) :=
 
 /-- The place of a reference argument `&a` or `&mut a`, passed to a slice parameter when
 `toSlice` is set. A shared reference may also be taken to a value that is not a place, such as a
-constant text or a call, and to a slice `e[lo..hi]` of one. The value is then bound to a fresh
+constant text or a call, and to a slice `e[lo...<hi]` of one. The value is then bound to a fresh
 temporary, which nothing else can name, so the borrow aliases nothing. A whole array passed where
 a slice is expected is the slice of all its elements. -/
 partial def elabRefArg (ctx : Ctx) (a : Syntax) (excl toSlice : Bool) :
@@ -1263,14 +1265,16 @@ where
     return (#[(x, t, v)], { name := x, src := src, ty := t } :: ctx, mkIdentFrom e src)
 
 /-- The places that `elabPlace` does not match by a quotation pattern, which are the slices
-`a[lo:hi]` and `a[lo..hi]`. -/
+`a[lo...<hi]` and `a[lo...<hi]`. -/
 partial def elabPlaceRange (ctx : Ctx) (stx : Syntax) : M (Binds × SPlace × STy) := do
   if stx.getKind == `Array.«term__[_:_]» || stx.getKind == ``mpRange then
     elabSlice ctx stx stx[0] stx[2] stx[4]
-  else throwErrorAt stx "expected a place: a variable, `p.f`, `a[i]`, `a[lo:hi]` or `a.pair i j`"
+  else throwErrorAt stx "expected a place: a variable, `p.f`, `a[i]`, `a[lo...<hi]` or `a.pair i j`"
 
-/-- The slice `a[lo..hi]` of the elements of `a` from `lo` up to, but not including, `hi`. -/
+/-- The slice `a[lo...<hi]` of the elements of `a` from `lo` up to, but not including, `hi`. -/
 partial def elabSlice (ctx : Ctx) (stx a lo hi : Syntax) : M (Binds × SPlace × STy) := do
+    if stx.getKind == `Array.«term__[_:_]» || stx.getKind == ``mpRange then
+      logWarningAt stx "deprecated slice spelling `a[lo:hi]` and `a[lo..hi]`; write `a[lo...<hi]`"
     let (bs, p, t) ← elabPlace ctx a
     -- A sub-slice of a slice view, `Place.rangeS`, whose view must be a variable. Its obligation
     -- is that the cells below `hi` are full, which is `hi ≤ s.len`.
@@ -1279,7 +1283,7 @@ partial def elabSlice (ctx : Ctx) (stx a lo hi : Syntax) : M (Binds × SPlace ×
       | .slice e n, .var .. => pure (e, n)
       | .slice _ _, _ => throwErrorAt a "a sub-slice needs the slice itself (a slice parameter \
           or binder), not a place inside another value"
-      | _, _ => throwErrorAt a "a slice `a[lo..hi]` needs an array or a slice, but this has \
+      | _, _ => throwErrorAt a "a slice `a[lo...<hi]` needs an array or a slice, but this has \
           type {t}"
     let (b₁, loA, _) ← elabAtom ctx lo (some .u64)
     match lo.isNatLit?, hi.isNatLit? with
@@ -1293,20 +1297,20 @@ partial def elabSlice (ctx : Ctx) (stx a lo hi : Syntax) : M (Binds × SPlace ×
       return (bs ++ b₁ ++ b₂ ++ #[(len, .u64, lenE)], .range p loA (.var len .missing) stx,
         .slice e n)
 
-/-- A slice `a[lo:hi]` of a byte array `Arr U8 n`, used as an extern's buffer. -/
+/-- A slice `a[lo...<hi]` of a byte array `Arr U8 n`, used as an extern's buffer. -/
 partial def elabByteSlice (ctx : Ctx) (stx : Syntax) (excl : Bool) :
     M (Binds × SPlace × Expr) := do
   let (bs, p, t) ← elabRefArg ctx stx excl true
   if let .slice _ _ := t then
     unless p matches .range .. do
       throwErrorAt stx "a slice view (a slice parameter or borrow) is not an extern buffer yet: \
-        Core's extern buffer `Buf.slice` is a slice `a[lo..hi]` of a byte array place"
-  let .range q .. := p | throwErrorAt stx "an extern buffer is a slice `a[lo:hi]` of a byte array"
+        Core's extern buffer `Buf.slice` is a slice `a[lo...<hi]` of a byte array place"
+  let .range q .. := p | throwErrorAt stx "an extern buffer is a slice `a[lo...<hi]` of a byte array"
   if let some (STy.slice _ _) := (lookupVar ctx q.root).map (·.ty) then
     if q matches .var .. then
       throwErrorAt stx "a sub-slice of a slice view is not an extern buffer yet: Core's extern \
-        buffer `Buf.slice` is a slice `a[lo..hi]` of a byte array place"
-  let .slice e n := t | throwErrorAt stx "an extern buffer is a slice `a[lo:hi]` of a byte array"
+        buffer `Buf.slice` is a slice `a[lo...<hi]` of a byte array place"
+  let .slice e n := t | throwErrorAt stx "an extern buffer is a slice `a[lo...<hi]` of a byte array"
   unless (match e with | .other _ c _ _ => c.isConstOf ``UInt8 | _ => false) do
     throwErrorAt stx "an extern buffer is a slice of a byte array (`Arr U8 n`), but its \
       elements have type {e}"
@@ -1939,7 +1943,7 @@ partial def elabApp (ctx : Ctx) (stx : Syntax) (f : TSyntax `ident) (args : Arra
           let a := unparen a
           unless a.getKind == ``mpRefShr do
             throwErrorAt a "the buffer `{pn}` of `{fname}` is a string literal or a shared slice \
-              `&a[lo:hi]` of a byte array"
+              `&a[lo...<hi]` of a byte array"
           let (b, p, _) ← elabByteSlice ctx a[1] false
           bs := bs ++ b
           eas := eas.push (EArg.slice p)
@@ -1947,7 +1951,7 @@ partial def elabApp (ctx : Ctx) (stx : Syntax) (f : TSyntax `ident) (args : Arra
         let a := unparen args[i]!
         i := i + 1
         unless a.getKind == ``mpRefMut do
-          throwErrorAt a "the buffer `{pn}` of `{fname}` is a mutable slice `&mut a[lo:hi]` of a \
+          throwErrorAt a "the buffer `{pn}` of `{fname}` is a mutable slice `&mut a[lo...<hi]` of a \
             byte array"
         let (b, p, _) ← elabByteSlice ctx a[1] true
         requireMutable ctx p "pass as a mutable slice"
@@ -2466,7 +2470,7 @@ partial def elabSeq (j : DoJ) (ctx : Ctx) (items : List Syntax) (k? : Option (M 
     | _, _, _ => elabE ctx v (some rt)
   | ``Lean.Parser.Term.doWhile | ``Lean.Parser.Term.doRepeat | ``Lean.Parser.Term.doRepeatUntil =>
     throwErrorAt it "unbounded loops (`while`, `repeat`) are not supported in `mp def`: write a \
-      bounded loop `for i in lo...hi do` and leave it with `if c then break`"
+      bounded loop `for i in lo...<hi do` and leave it with `if c then break`"
   | ``Lean.Parser.Term.doTry =>
     throwErrorAt it "`try`/`catch`/`finally` is not supported in `mp def`: errors are `Result` \
       values (`match r with | ok a => … | err e => …`)"
@@ -2476,7 +2480,7 @@ partial def elabSeq (j : DoJ) (ctx : Ctx) (items : List Syntax) (k? : Option (M 
     throwErrorAt it "`unless` is not supported in `mp def`: write `if !c then …`"
   | k => throwErrorAt it "`{k.componentsRev.head!}` is not supported in `mp def`"
 
-/-- `for i in lo...hi do body` or `for i in lo...=hi do body`, elaborated to Core's loop
+/-- `for i in lo...<hi do body` or `for i in lo...=hi do body`, elaborated to Core's loop
 `Exp.loop`, which has a static iteration count, a condition checked before each iteration, an
 accumulator, and the carried variables, which are those bound outside the loop that the body
 writes.
@@ -2509,7 +2513,7 @@ partial def elabFor (j : DoJ) (ctx : Ctx) (stx : Syntax)
     M (AExp × STy) := withRef stx do
   let decls := stx[1].getSepArgs
   unless decls.size == 1 do
-    throwErrorAt stx[1] "a `for` loop in `mp def` has one counter: `for i in lo...hi do`"
+    throwErrorAt stx[1] "a `for` loop in `mp def` has one counter: `for i in lo...<hi do`"
   unless stx[2].isNone && stx[3].isNone do
     throwErrorAt stx "`invariant` / `decreasing` clauses are not supported in `mp def` (a loop \
       invariant belongs to the proof: `vcgen … invariants`)"
@@ -2521,12 +2525,14 @@ partial def elabFor (j : DoJ) (ctx : Ctx) (stx : Syntax)
     else throwErrorAt iStx "the counter of a `for` loop is a name"
   let range := d[3]
   let incl ← match range.getKind with
-    | `Std.«term_..._» => pure false
+    | `Std.«term_..._» =>
+      logWarningAt range "deprecated loop range `lo...hi`; write `lo...<hi`"
+      pure false
     -- The seeded bug `rco-incl` includes the upper bound of `lo...<hi`.
     | `Std.«term_...<_» => doMutant "rco-incl"
     | `Std.«term_...=_» => pure true
-    | _ => throwErrorAt range "a `for` loop in `mp def` runs over a range of words `lo...<hi` or \
-        `lo...hi` (upper bound excluded) or `lo...=hi` (included)"
+    | _ => throwErrorAt range "a `for` loop in `mp def` runs over a range of words `lo...<hi` \
+        (upper bound excluded) or `lo...=hi` (included)"
   let incl := incl && !(← doMutant "incl-off-by-one")
   let loStx := range[0]
   let hiStx := range[2]
@@ -4472,7 +4478,7 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
   let envTy := mkApp (mkConst ``Env) Γ
   let pms := params.map fun (x, t, m, _) => (x, t, m)
   let viewIdx := (List.range params.size).filter fun k => isLenParam pms (k + 1)
-  -- `requires`, followed by what every caller guarantees of a slice argument `a[lo..hi]`, which
+  -- `requires`, followed by what every caller guarantees of a slice argument `a[lo...<hi]`, which
   -- is that its length is at most the array's and that the cells below `s.len` are full.
   let hasReq := req?.isSome || !viewIdx.isEmpty
   let reqOf (xs : Array Expr) (warn : Bool := false) : TermElabM Expr := do

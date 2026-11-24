@@ -26,12 +26,12 @@ mp extern "write" w (fd : UInt64) (buf : Bytes) : UInt64
 namespace L10
 mp def pureL (x : UInt64) : UInt64 := do
   let mut a := x
-  for i in 0...10 do
+  for i in 0...<10 do
     a := a *% 3 +% i
   a
 mp def effL (x : UInt64) : UInt64 := do
   let mut a := x
-  for i in 0...10 do
+  for i in 0...<10 do
     if a == i then
       let _w := w 1 "x"
     a := a +% 1
@@ -39,7 +39,7 @@ mp def effL (x : UInt64) : UInt64 := do
 mp def callsL (x : UInt64) : UInt64 := do
   let y := pureL x
   let mut a := y
-  for i in 0...10 do
+  for i in 0...<10 do
     if i == 5 then break
     a := effL a
   a
@@ -50,12 +50,12 @@ end L10
 namespace L2048
 mp def pureL (x : UInt64) : UInt64 := do
   let mut a := x
-  for i in 0...2048 do
+  for i in 0...<2048 do
     a := a *% 3 +% i
   a
 mp def effL (x : UInt64) : UInt64 := do
   let mut a := x
-  for i in 0...2048 do
+  for i in 0...<2048 do
     if a == i then
       let _w := w 1 "x"
     a := a +% 1
@@ -63,7 +63,7 @@ mp def effL (x : UInt64) : UInt64 := do
 mp def callsL (x : UInt64) : UInt64 := do
   let y := pureL x
   let mut a := y
-  for i in 0...2048 do
+  for i in 0...<2048 do
     if i == 5 then break
     a := effL a
   a
@@ -74,12 +74,12 @@ end L2048
 namespace L4096
 mp def pureL (x : UInt64) : UInt64 := do
   let mut a := x
-  for i in 0...4096 do
+  for i in 0...<4096 do
     a := a *% 3 +% i
   a
 mp def effL (x : UInt64) : UInt64 := do
   let mut a := x
-  for i in 0...4096 do
+  for i in 0...<4096 do
     if a == i then
       let _w := w 1 "x"
     a := a +% 1
@@ -87,7 +87,7 @@ mp def effL (x : UInt64) : UInt64 := do
 mp def callsL (x : UInt64) : UInt64 := do
   let y := pureL x
   let mut a := y
-  for i in 0...4096 do
+  for i in 0...<4096 do
     if i == 5 then break
     a := effL a
   a
@@ -98,12 +98,12 @@ end L4096
 namespace L65536
 mp def pureL (x : UInt64) : UInt64 := do
   let mut a := x
-  for i in 0...65536 do
+  for i in 0...<65536 do
     a := a *% 3 +% i
   a
 mp def effL (x : UInt64) : UInt64 := do
   let mut a := x
-  for i in 0...65536 do
+  for i in 0...<65536 do
     if a == i then
       let _w := w 1 "x"
     a := a +% 1
@@ -111,7 +111,7 @@ mp def effL (x : UInt64) : UInt64 := do
 mp def callsL (x : UInt64) : UInt64 := do
   let y := pureL x
   let mut a := y
-  for i in 0...65536 do
+  for i in 0...<65536 do
     if i == 5 then break
     a := effL a
   a
@@ -122,12 +122,12 @@ end L65536
 namespace L1M
 mp def pureL (x : UInt64) : UInt64 := do
   let mut a := x
-  for i in 0...1048576 do
+  for i in 0...<1048576 do
     a := a *% 3 +% i
   a
 mp def effL (x : UInt64) : UInt64 := do
   let mut a := x
-  for i in 0...1048576 do
+  for i in 0...<1048576 do
     if a == i then
       let _w := w 1 "x"
     a := a +% 1
@@ -135,7 +135,7 @@ mp def effL (x : UInt64) : UInt64 := do
 mp def callsL (x : UInt64) : UInt64 := do
   let y := pureL x
   let mut a := y
-  for i in 0...1048576 do
+  for i in 0...<1048576 do
     if i == 5 then break
     a := effL a
   a
@@ -146,12 +146,12 @@ end L1M
 namespace L4G
 mp def pureL (x : UInt64) : UInt64 := do
   let mut a := x
-  for i in 0...4294967296 do
+  for i in 0...<4294967296 do
     a := a *% 3 +% i
   a
 mp def effL (x : UInt64) : UInt64 := do
   let mut a := x
-  for i in 0...4294967296 do
+  for i in 0...<4294967296 do
     if a == i then
       let _w := w 1 "x"
     a := a +% 1
@@ -159,7 +159,7 @@ mp def effL (x : UInt64) : UInt64 := do
 mp def callsL (x : UInt64) : UInt64 := do
   let y := pureL x
   let mut a := y
-  for i in 0...4294967296 do
+  for i in 0...<4294967296 do
     if i == 5 then break
     a := effL a
   a
@@ -172,7 +172,7 @@ section
 variable (n : Nat)
 mp def sizeL (x : UInt64) : UInt64 := do
   let mut a := x
-  for i in 0...n do
+  for i in 0...<n do
     a := a *% 3 +% i
   a
 end
@@ -185,7 +185,7 @@ mp extern noreturn "exit" ex (code : UInt64) : UInt64
 mp def bInit : UInt64 := 0
 mp def bStep (s : &mut UInt64) : Unit := do
   let mut k : UInt64 := 0
-  for i in 0...1048576 do
+  for i in 0...<1048576 do
     if i == 3 then break
     k := k +% i
   s := s +% k

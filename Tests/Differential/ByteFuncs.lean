@@ -30,30 +30,30 @@ set_option mp.autoSafe false
 
 mp def btParse (s : &[UInt8; 32]) : UInt64 := do
   let mut acc := 0
-  for i in 0...s.len do
+  for i in 0...<s.len do
     acc := acc *% 10 +% (s[i].toUInt64 -% 48)
   acc
 
 mp def btEnd (s : &[UInt8; 32]) (lo : UInt64) : UInt64 := do
   let mut e := s.len
-  for i in 0...s.len do
+  for i in 0...<s.len do
     if e != s.len then break
     e := if i ≥ lo && s[i] == 32 then i else e
   e
 
 mp def bTok (x y : UInt64) : UInt64 := do
   let mut a : Arr UInt8 32 := Vector.replicate 32 32
-  for i in 0...20 do
+  for i in 0...<20 do
     if ((x >>> i) &&& 3) != 0 then
       a[i] := ((y >>> (i *% 3)) % 10).toUInt8 +% 48
       ()
     else ()
   let mut pos := 0
   let mut sum := 0
-  for k in 0...32 do
+  for k in 0...<32 do
     if pos ≥ 20 then break
-    let e := btEnd (&a[0..20]) pos
-    let v := if pos ≤ e && e ≤ 20 then btParse (&a[pos..e]) else 0
+    let e := btEnd (&a[0...<20]) pos
+    let v := if pos ≤ e && e ≤ 20 then btParse (&a[pos...<e]) else 0
     sum := sum *% 3 +% v
     pos := e +% 1
   sum
@@ -106,7 +106,7 @@ def refBOps (l : List UInt64) : UInt64 :=
 
 mp def bFill (x y : UInt64) : UInt64 := do
   let mut a : Arr UInt8 100 := Vector.replicate 100 7
-  for i in 0...100 do
+  for i in 0...<100 do
     if i == x % 100 then
       a[i] := y.toUInt8
       ()
@@ -125,7 +125,7 @@ deriving Data
 
 mp def bCopy (x y : UInt64) : UInt64 := do
   let mut b : Arr UInt8 64 := Vector.replicate 64 3
-  for i in 0...64 do
+  for i in 0...<64 do
     if i == x % 64 then
       b[i] := y.toUInt8
       ()

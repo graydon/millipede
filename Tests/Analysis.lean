@@ -55,7 +55,7 @@ set_option mp.autoSafe false
 bound. -/
 mp def sumSmall : UInt64 := do
   let mut acc := 0
-  for i in 0...100 do
+  for i in 0...<100 do
     acc := acc + i
   acc
 example : sumSmall.exp.safeBy [] = true := by decide
@@ -63,7 +63,7 @@ example : sumSmall.exp.safeBy [] = true := by decide
 /-- A sum of arbitrary words, which can really overflow and is not certified. -/
 mp def sumAny (a : Arr UInt64 8) : UInt64 := do
   let mut acc := 0
-  for i in 0...8 do
+  for i in 0...<8 do
     acc := acc + a[i]
   acc
 example : sumAny.exp.safeBy [] = false := by decide
@@ -71,7 +71,7 @@ example : sumAny.exp.safeBy [] = false := by decide
 /-- Sixteen additions of values below `2^60`, which stay at most `2^64 - 16` and are certified. -/
 mp def growOk (a : Arr UInt64 16) : UInt64 := do
   let mut acc := 0
-  for i in 0...16 do
+  for i in 0...<16 do
     acc := acc + (a[i] &&& 1152921504606846975)
   acc
 example : growOk.exp.safeBy [] = true := by decide
@@ -79,7 +79,7 @@ example : growOk.exp.safeBy [] = true := by decide
 /-- Seventeen such additions can exceed `2^64`, so they are not certified. -/
 mp def overGrow (a : Arr UInt64 17) : UInt64 := do
   let mut acc := 0
-  for i in 0...17 do
+  for i in 0...<17 do
     acc := acc + (a[i] &&& 1152921504606846975)
   acc
 example : overGrow.exp.safeBy [] = false := by decide
@@ -91,14 +91,14 @@ example : mulBound.exp.safeBy [] = true := by decide
 /-- Nine iterations over an array of eight, whose last index is out of range. -/
 mp def offByOne (a : Arr UInt64 8) : UInt64 := do
   let mut acc := 0
-  for i in 0...9 do
+  for i in 0...<9 do
     acc := acc +% a[i]
   acc
 example : offByOne.exp.safeBy [] = false := by decide
 
 mp def inRange (a : Arr UInt64 8) : UInt64 := do
   let mut acc := 0
-  for i in 0...8 do
+  for i in 0...<8 do
     acc := acc +% a[i]
   acc
 example : inRange.exp.safeBy [] = true := by decide
@@ -126,9 +126,9 @@ example : scaled.exp.safeBy [] = false := by decide
 /-- A nested loop over the pages of a buffer, in which `k * 1024 + j < 4096`. -/
 mp def zeroKiB (buf : Arr UInt8 4096) (n : UInt64) : Arr UInt8 4096 := do
   let mut a := buf
-  for k in 0...4 do
+  for k in 0...<4 do
     if k ≥ n then break
-    for j in 0...1024 do
+    for j in 0...<1024 do
       a[k * 1024 + j] := 0
   a
 example : zeroKiB.exp.safeBy [] = true := by decide

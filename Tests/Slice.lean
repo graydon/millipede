@@ -23,27 +23,27 @@ def iota16 : Arr UInt8 16 := Vector.ofFn fun i => UInt8.ofNat i.val
 mp def fillMid (a0 : Arr UInt8 16) (lo hi : UInt64) (v : UInt8)
     requires lo ≤ hi ∧ hi ≤ 16 : Arr UInt8 16 := do
   let mut a := a0
-  let _ := Slice.fill (&mut a[lo..hi]) v
+  let _ := Slice.fill (&mut a[lo...<hi]) v
   a
 
 mp def revMid (a0 : Arr UInt8 16) (lo hi : UInt64)
     requires lo ≤ hi ∧ hi ≤ 16 : Arr UInt8 16 := do
   let mut a := a0
-  let _ := Slice.reverse (&mut a[lo..hi])
+  let _ := Slice.reverse (&mut a[lo...<hi])
   a
 
 mp def copyMid (a0 b : Arr UInt8 16) (lo hi : UInt64)
     requires lo ≤ hi ∧ hi ≤ 16 : Arr UInt8 16 := do
   let mut a := a0
-  let _ := Slice.copy (&mut a[lo..hi]) (&b[0..3])
+  let _ := Slice.copy (&mut a[lo...<hi]) (&b[0...<3])
   a
 
 mp def rev64 (x : UInt64) : Arr UInt64 8 := do
   let mut a := Vector.replicate 8 x
   a[0] := 1
   a[6] := 7
-  let _ := Slice.reverse (&mut a[0..7])
-  let _ := Slice.fill (&mut a[7..8]) 9
+  let _ := Slice.reverse (&mut a[0...<7])
+  let _ := Slice.fill (&mut a[7...<8]) 9
   a
 
 example : (fillMid iota16 3 6 200).run.1 = #v[0, 1, 2, 200, 200, 200, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] := by

@@ -185,7 +185,7 @@ example := @modC8.safe
 follows. -/
 mp def counted (a : Arr UInt64 8) : UInt64 := do
   let mut acc := 0
-  for i in 0...8 do
+  for i in 0...<8 do
     acc := acc + (a[i] &&& 255)
   acc
 example : counted.exp.safeBy [] = true := counted.analysed
@@ -267,10 +267,10 @@ mp def fillOff (arena : Arr UInt8 16384) (pg : UInt64) (kib : UInt64) (v : UInt8
     requires pg < 4 ∧ kib ≤ 4 : Arr UInt8 16384 := do
   let mut a := arena
   let base := pg * 4096
-  for k in 0...4 do
+  for k in 0...<4 do
     if k ≥ kib then break
     let start := base + k * 1024
-    for j in 0...1024 do
+    for j in 0...<1024 do
       a[start + j] := v
   a
 
@@ -279,7 +279,7 @@ mp def fillOff (arena : Arr UInt8 16384) (pg : UInt64) (kib : UInt64) (v : UInt8
 set_option mp.autoSafe false in
 mp def growW : UInt64 := do
   let mut acc := 0
-  for i in 0...4294967296 do
+  for i in 0...<4294967296 do
     acc := acc +% i
   acc
 example := @growW.exp_run
@@ -299,7 +299,7 @@ mp def maskW (a : Arr UInt64 8) (i : UInt64) : UInt64 := let j := (i +% 1) &&& 7
 set_option mp.autoSafe false in
 mp def sliceW (b : Arr UInt8 16) (n : UInt64) : UInt64 :=
   let m := n *% 2
-  let r := &b[0..m]
+  let r := &b[0...<m]
   r.len
 
 example : Wraps.count nextW.exp = 1 := by decide

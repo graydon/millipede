@@ -5,7 +5,7 @@ import Tests.Differential.ByteFuncs
 
 Each function is an `mp def` over two words that runs through the whole pipeline under qemu and is
 compared with a reference in plain Lean over `Nat` and `List`. `svTok` is a tokenizer over a byte
-slice that takes sub-slices `&s[pos..e]` of the slice and passes them to a parser. A sub-slice is
+slice that takes sub-slices `&s[pos...<e]` of the slice and passes them to a parser. A sub-slice is
 the view's address plus `pos` with a new length, and nothing is copied. `svSort` is an insertion
 sort over a `&mut` slice whose swaps go through the pair `&mut (s[j-1], s[j])` of two of its
 cells. `svRev` reverses a `&mut` slice with the loop bound `s.len / 2`, writes through the
@@ -25,22 +25,22 @@ set_option mp.autoSafe false
 mp def svSum (s : &[UInt8; 32]) : UInt64 := do
   let mut pos := 0
   let mut sum := 0
-  for k in 0...32 do
+  for k in 0...<32 do
     if pos ≥ s.len then break
     let e := btEnd (&s) pos
-    let v := if pos ≤ e && e ≤ s.len then btParse (&s[pos..e]) else 0
+    let v := if pos ≤ e && e ≤ s.len then btParse (&s[pos...<e]) else 0
     sum := sum *% 3 +% v
     pos := e +% 1
   sum
 
 mp def svTok (x y : UInt64) : UInt64 := do
   let mut a : Arr UInt8 32 := Vector.replicate 32 32
-  for i in 0...20 do
+  for i in 0...<20 do
     if ((x >>> i) &&& 3) != 0 then
       a[i] := ((y >>> (i *% 3)) % 10).toUInt8 +% 48
       ()
     else ()
-  svSum (&a[0..20])
+  svSum (&a[0...<20])
 
 def refSvTok (a : List UInt64) : UInt64 :=
   let (x, y) := toNat2 a
@@ -61,9 +61,9 @@ mp def svSwap (r : &mut (UInt64 × UInt64)) : Unit := do
 
 /-- Insertion sort, swapping through the pair of two cells of the slice. -/
 mp def svIsort (s : &mut [UInt64; 8]) : Unit := do
-  for i in 0...s.len do
+  for i in 0...<s.len do
     let mut j := i
-    for k in 0...8 do
+    for k in 0...<8 do
       if j ≤ 0 then break
       if j < s.len && s[j -% 1] > s[j] then
         let _ := svSwap (&mut (s[j -% 1], s[j]))
@@ -73,16 +73,16 @@ mp def svIsort (s : &mut [UInt64; 8]) : Unit := do
 /-- A hash of the 8 elements in order. -/
 mp def svHash (a : Arr UInt64 8) : UInt64 := do
   let mut h := 0
-  for i in 0...8 do
+  for i in 0...<8 do
     h := h *% 31 +% a[i]
   h
 
 mp def svSort (x y : UInt64) : UInt64 := do
   let mut a : Arr UInt64 8 := Vector.replicate 8 0
-  for i in 0...8 do
+  for i in 0...<8 do
     a[i] := (x >>> (i *% 8)) % 16
   let n := y % 9
-  let _ := svIsort (&mut a[0..n])
+  let _ := svIsort (&mut a[0...<n])
   svHash a
 
 def svElems (x : Nat) : List Nat := (List.range 8).map fun i => (x >>> (i * 8)) % 16
@@ -98,17 +98,17 @@ def refSvSort (a : List UInt64) : UInt64 :=
 
 /-- Add `100` to every element of a slice. -/
 mp def svInc (s : &mut [UInt64; 8]) : Unit := do
-  for i in 0...s.len do
+  for i in 0...<s.len do
     s[i] := s[i] +% 100
 
 /-- Reversal with the loop bound `s.len / 2`, swapping through pairs of cells. -/
 mp def svReverse (s : &mut [UInt64; 8]) : Unit := do
-  for i in 0...s.len / 2 do
+  for i in 0...<s.len / 2 do
     svSwap (&mut (s[i], s[s.len -% 1 -% i]))
 
 /-- The tail `s[1..]` incremented in place, through a sub-slice borrow passed on whole. -/
 mp def svTail (s : &mut [UInt64; 8]) : Unit :=
-  if 2 ≤ s.len then (let t := &mut s[1..s.len]; svInc (&mut t)) else ()
+  if 2 ≤ s.len then (let t := &mut s[1...<s.len]; svInc (&mut t)) else ()
 
 /-- Double the first element of a slice. -/
 mp def svDbl (s : &mut [UInt64; 8]) requires 1 ≤ s.len.toNat : Unit := do
@@ -117,24 +117,24 @@ mp def svDbl (s : &mut [UInt64; 8]) requires 1 ≤ s.len.toNat : Unit := do
 
 /-- Element `1` doubled, through a sub-slice argument. -/
 mp def svSecond (s : &mut [UInt64; 8]) : Unit :=
-  if 2 ≤ s.len then svDbl (&mut s[1..2]) else ()
+  if 2 ≤ s.len then svDbl (&mut s[1...<2]) else ()
 
-/-- The number of iterations of `for i in 0...s.len - 1`, where `s.len - 1` truncates at 0. -/
+/-- The number of iterations of `for i in 0...<s.len - 1`, where `s.len - 1` truncates at 0. -/
 mp def svCntM1 (s : &[UInt64; 8]) : UInt64 := do
   let mut acc := 0
-  for i in 0...s.len - 1 do
+  for i in 0...<s.len - 1 do
     acc := acc +% 1
   acc
 
 mp def svRev (x y : UInt64) : UInt64 := do
   let mut a : Arr UInt64 8 := Vector.replicate 8 0
-  for i in 0...8 do
+  for i in 0...<8 do
     a[i] := (x >>> (i *% 8)) % 16
   let n := y % 9
-  let _ := svReverse (&mut a[0..n])
-  let _ := svTail (&mut a[0..n])
-  let _ := svSecond (&mut a[0..n])
-  svHash a *% 16 +% svCntM1 (&a[0..n])
+  let _ := svReverse (&mut a[0...<n])
+  let _ := svTail (&mut a[0...<n])
+  let _ := svSecond (&mut a[0...<n])
+  svHash a *% 16 +% svCntM1 (&a[0...<n])
 
 def refSvRev (a : List UInt64) : UInt64 :=
   let (x, y) := toNat2 a

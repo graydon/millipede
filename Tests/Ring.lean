@@ -106,7 +106,7 @@ mp def rStep (r : &mut Root) requires RootInv r ensures RootInv r' : Unit := do
   if c >= 256 then
     if 0 < r.bytes.len then
       r.out[0] := Ring.pop (&mut r.bytes)
-      let _w := rWrite 1 (&r.out[0..1])
+      let _w := rWrite 1 (&r.out[0...<1])
     let mut s := 0
     if 0 < r.words.len then
       s := Ring.pop (&mut r.words)

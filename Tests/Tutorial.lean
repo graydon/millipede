@@ -103,7 +103,7 @@ mp def digit (m : UInt64) requires m ≤ 8 : UInt8 := (m + 48).toUInt8
 #guard_msgs in
 mp def kindOf (c : UInt64) ensures result ≤ 3 : UInt64 := do
   let openers : Arr UInt64 3 := #v[40, 91, 123]
-  for i in 0...3 do
+  for i in 0...<3 do
     if openers[i] == c then return i
   return 3
 -- [/tutorial:kindOf]
@@ -145,7 +145,7 @@ mp def peek (d : &mut Depth) : UInt64 :=
 /-- How many of four bytes open a bracket. -/
 mp def opensIn (w : Arr UInt64 4) ensures result ≤ 4 : UInt64 := do
   let mut n := 0
-  for i in 0...4 do
+  for i in 0...<4 do
     if isOpen w[i] then n := n +% 1
   n
 mp prove opensIn.spec := by
@@ -298,7 +298,7 @@ mp def finish (r : &mut Br) requires BrInv r ensures BrInv r' : Unit := do
   if r.d.cur == 0 then
     r.out[0] := digit r.d.max
     let _w := bWrite 1 "balanced, max depth "
-    let _v := bWriteS 1 (&r.out[0..2])
+    let _v := bWriteS 1 (&r.out[0...<2])
     let _x := bExit 0
   else fail 12
 /-- One input byte. -/

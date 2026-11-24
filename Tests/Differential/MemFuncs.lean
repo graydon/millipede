@@ -147,7 +147,7 @@ mp def mBorrow (x y : UInt64) : UInt64 := do
   let _ := (do let r := &mut a[2]; r := r +% y; ())
   let _ := (do let r := &mut a[0]; r := r *% 3; ())
   let mut acc := 0
-  for i in 0...4 do
+  for i in 0...<4 do
     acc := acc *% 7 +% a[i]
   acc
 
@@ -413,7 +413,7 @@ mp def rPairLoop (x y : UInt64) : UInt64 := do
   let j := (x +% 1) % 4
   let _ := (do
     let r := &mut (a.pair i j)
-    for k in 0...3 do
+    for k in 0...<3 do
       r.fst := r.fst +% k)
   a[0] +% a[1] *% 3 +% a[2] *% 5 +% a[3] *% 7
 
@@ -444,7 +444,7 @@ def refMSwap (a : List UInt64) : UInt64 :=
 /-- A slice borrowed and written through, which is lowered as a pointer. -/
 mp def rSlice (x y : UInt64) : UInt64 := do
   let mut a := Vector.replicate 4 x
-  let _ := (do let r := &mut a[1:3]; r[0] := y; ())
+  let _ := (do let r := &mut a[1...<3]; r[0] := y; ())
   a[1]
 
 def refRSlice (a : List UInt64) : UInt64 := a[1]!
@@ -453,8 +453,8 @@ def refRSlice (a : List UInt64) : UInt64 := a[1]!
 mp def mSlice (x y : UInt64) : UInt64 := do
   let mut a := Vector.replicate 4 x
   a[2] := y
-  let s := (let r := &a[1:3]; r[1] +% r[0])
-  let _ := (do let r := &mut a[2:4]; r[1] := r[0] *% 3; r[0] := s; ())
+  let s := (let r := &a[1...<3]; r[1] +% r[0])
+  let _ := (do let r := &mut a[2...<4]; r[1] := r[0] *% 3; r[0] := s; ())
   a[0] +% a[1] *% 5 +% a[2] *% 7 +% a[3] *% 11
 
 def refMSlice (a : List UInt64) : UInt64 :=

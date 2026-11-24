@@ -15,7 +15,7 @@ with a status computed from the results. Each is built for a small and a large s
 64 words for the borrows and of 8 and 64 words for the loops. The operations are these:
 * `mut` and `shr` call `touch (&mut s)` and `peek (&s)`;
 * `bmut` and `bshr` are the scoped borrows `let r := &mut s` and `let r := &s`;
-* `slm` and `sls` are the scoped slice borrows `&mut s.items[1:hi]` and `&s.items[1:hi]`, of 2
+* `slm` and `sls` are the scoped slice borrows `&mut s.items[1...<hi]` and `&s.items[1...<hi]`, of 2
   words for the small struct and 60 for the large one;
 * `sla` and `slma` pass the same windows as slice arguments to `peekS` and `touchS`;
 * `root` steps a reactor whose root is the struct, 3 or 7 times;
@@ -137,40 +137,40 @@ macro "mp_cost " tag:ident n:num hi:num : command => do
       let f := (let r := &s; r.count +% r.items[1] +% e)
       let _x := Examples.sysExit (a +% b +% c +% d +% e +% f)
       ())
-  -- slice borrows `&mut s.items[1:hi]` and `&s.items[1:hi]` of a window of `hi - 1` words
+  -- slice borrows `&mut s.items[1...<hi]` and `&s.items[1...<hi]` of a window of `hi - 1` words
   let c15 ← `(mp def $(sx "slm2") : Unit := do
       let mut s := { count := 0, items := Vector.replicate $n 7 : $big }
-      let _ := (do let r := &mut s.items[1:$hi]; r[0] := r[0] +% 1; ())
-      let _ := (do let r := &mut s.items[1:$hi]; r[0] := r[0] +% 1; ())
+      let _ := (do let r := &mut s.items[1...<$hi]; r[0] := r[0] +% 1; ())
+      let _ := (do let r := &mut s.items[1...<$hi]; r[0] := r[0] +% 1; ())
       let _x := Examples.sysExit s.items[1]
       ())
   let c16 ← `(mp def $(sx "slm6") : Unit := do
       let mut s := { count := 0, items := Vector.replicate $n 7 : $big }
-      let _ := (do let r := &mut s.items[1:$hi]; r[0] := r[0] +% 1; ())
-      let _ := (do let r := &mut s.items[1:$hi]; r[0] := r[0] +% 1; ())
-      let _ := (do let r := &mut s.items[1:$hi]; r[0] := r[0] +% 1; ())
-      let _ := (do let r := &mut s.items[1:$hi]; r[0] := r[0] +% 1; ())
-      let _ := (do let r := &mut s.items[1:$hi]; r[0] := r[0] +% 1; ())
-      let _ := (do let r := &mut s.items[1:$hi]; r[0] := r[0] +% 1; ())
+      let _ := (do let r := &mut s.items[1...<$hi]; r[0] := r[0] +% 1; ())
+      let _ := (do let r := &mut s.items[1...<$hi]; r[0] := r[0] +% 1; ())
+      let _ := (do let r := &mut s.items[1...<$hi]; r[0] := r[0] +% 1; ())
+      let _ := (do let r := &mut s.items[1...<$hi]; r[0] := r[0] +% 1; ())
+      let _ := (do let r := &mut s.items[1...<$hi]; r[0] := r[0] +% 1; ())
+      let _ := (do let r := &mut s.items[1...<$hi]; r[0] := r[0] +% 1; ())
       let _x := Examples.sysExit s.items[1]
       ())
   let c17 ← `(mp def $(sx "sls2") : Unit :=
       let s := { count := 0, items := Vector.replicate $n 7 : $big }
-      let a := (let r := &s.items[1:$hi]; r[0] +% r[1] +% 1)
-      let b := (let r := &s.items[1:$hi]; r[0] +% r[1] +% a)
+      let a := (let r := &s.items[1...<$hi]; r[0] +% r[1] +% 1)
+      let b := (let r := &s.items[1...<$hi]; r[0] +% r[1] +% a)
       let _x := Examples.sysExit (a +% b)
       ())
   let c18 ← `(mp def $(sx "sls6") : Unit :=
       let s := { count := 0, items := Vector.replicate $n 7 : $big }
-      let a := (let r := &s.items[1:$hi]; r[0] +% r[1] +% 1)
-      let b := (let r := &s.items[1:$hi]; r[0] +% r[1] +% a)
-      let c := (let r := &s.items[1:$hi]; r[0] +% r[1] +% b)
-      let d := (let r := &s.items[1:$hi]; r[0] +% r[1] +% c)
-      let e := (let r := &s.items[1:$hi]; r[0] +% r[1] +% d)
-      let f := (let r := &s.items[1:$hi]; r[0] +% r[1] +% e)
+      let a := (let r := &s.items[1...<$hi]; r[0] +% r[1] +% 1)
+      let b := (let r := &s.items[1...<$hi]; r[0] +% r[1] +% a)
+      let c := (let r := &s.items[1...<$hi]; r[0] +% r[1] +% b)
+      let d := (let r := &s.items[1...<$hi]; r[0] +% r[1] +% c)
+      let e := (let r := &s.items[1...<$hi]; r[0] +% r[1] +% d)
+      let f := (let r := &s.items[1...<$hi]; r[0] +% r[1] +% e)
       let _x := Examples.sysExit (a +% b +% c +% d +% e +% f)
       ())
-  -- slice arguments `f (&s.items[1..hi])` and `f (&mut s.items[1..hi])`, for which the callee gets
+  -- slice arguments `f (&s.items[1...<hi])` and `f (&mut s.items[1...<hi])`, for which the callee gets
   -- a pointer and a length whatever the window's size
   let c24 ← `(mp def $(sx "peekS") (s : &[UInt64; $n]) requires 2 ≤ s.len.toNat : UInt64 := s[0] +% s[1])
   let c25 ← `(mp def $(sx "touchS") (s : &mut [UInt64; $n]) requires 1 ≤ s.len.toNat : Unit := do
@@ -178,34 +178,34 @@ macro "mp_cost " tag:ident n:num hi:num : command => do
       ())
   let c26 ← `(mp def $(sx "sla2") : Unit :=
       let s := { count := 0, items := Vector.replicate $n 7 : $big }
-      let a := $(sx "peekS") (&s.items[1..$hi]) +% 1
-      let b := $(sx "peekS") (&s.items[1..$hi]) +% a
+      let a := $(sx "peekS") (&s.items[1...<$hi]) +% 1
+      let b := $(sx "peekS") (&s.items[1...<$hi]) +% a
       let _x := Examples.sysExit (a +% b)
       ())
   let c27 ← `(mp def $(sx "sla6") : Unit :=
       let s := { count := 0, items := Vector.replicate $n 7 : $big }
-      let a := $(sx "peekS") (&s.items[1..$hi]) +% 1
-      let b := $(sx "peekS") (&s.items[1..$hi]) +% a
-      let c := $(sx "peekS") (&s.items[1..$hi]) +% b
-      let d := $(sx "peekS") (&s.items[1..$hi]) +% c
-      let e := $(sx "peekS") (&s.items[1..$hi]) +% d
-      let f := $(sx "peekS") (&s.items[1..$hi]) +% e
+      let a := $(sx "peekS") (&s.items[1...<$hi]) +% 1
+      let b := $(sx "peekS") (&s.items[1...<$hi]) +% a
+      let c := $(sx "peekS") (&s.items[1...<$hi]) +% b
+      let d := $(sx "peekS") (&s.items[1...<$hi]) +% c
+      let e := $(sx "peekS") (&s.items[1...<$hi]) +% d
+      let f := $(sx "peekS") (&s.items[1...<$hi]) +% e
       let _x := Examples.sysExit (a +% b +% c +% d +% e +% f)
       ())
   let c28 ← `(mp def $(sx "slma2") : Unit := do
       let mut s := { count := 0, items := Vector.replicate $n 7 : $big }
-      let _ := $(sx "touchS") (&mut s.items[1..$hi])
-      let _ := $(sx "touchS") (&mut s.items[1..$hi])
+      let _ := $(sx "touchS") (&mut s.items[1...<$hi])
+      let _ := $(sx "touchS") (&mut s.items[1...<$hi])
       let _x := Examples.sysExit s.items[1]
       ())
   let c29 ← `(mp def $(sx "slma6") : Unit := do
       let mut s := { count := 0, items := Vector.replicate $n 7 : $big }
-      let _ := $(sx "touchS") (&mut s.items[1..$hi])
-      let _ := $(sx "touchS") (&mut s.items[1..$hi])
-      let _ := $(sx "touchS") (&mut s.items[1..$hi])
-      let _ := $(sx "touchS") (&mut s.items[1..$hi])
-      let _ := $(sx "touchS") (&mut s.items[1..$hi])
-      let _ := $(sx "touchS") (&mut s.items[1..$hi])
+      let _ := $(sx "touchS") (&mut s.items[1...<$hi])
+      let _ := $(sx "touchS") (&mut s.items[1...<$hi])
+      let _ := $(sx "touchS") (&mut s.items[1...<$hi])
+      let _ := $(sx "touchS") (&mut s.items[1...<$hi])
+      let _ := $(sx "touchS") (&mut s.items[1...<$hi])
+      let _ := $(sx "touchS") (&mut s.items[1...<$hi])
       let _x := Examples.sysExit s.items[1]
       ())
   -- a reactor whose root is the struct; `init` builds it, each `step` takes it by `&mut` and bumps
@@ -232,7 +232,7 @@ macro "mp_cost " tag:ident n:num hi:num : command => do
 
 set_option hygiene false in
 /-- The loop programs of one size, a struct `<tag>LBig` of `n` words and in-place loops over it that
-run for 2 and for 6 iterations. In `lpm` a callee fills the `&mut` slice window `s.items[1..hi]`
+run for 2 and for 6 iterations. In `lpm` a callee fills the `&mut` slice window `s.items[1...<hi]`
 in place, with `hi` 3 or 7, and in `lps` a callee sums a shared window. In `lpr` a callee loops
 over the `&mut` struct and updates two of its fields. The control `lpv` passes the struct by value
 to a callee in its loop body, so it copies the struct on every iteration. -/
@@ -244,16 +244,16 @@ macro "mp_lcost " tag:ident n:num : command => do
       items : Vector UInt64 $n
     deriving Data, Inhabited)
   let c2 ← `(mp def $(nm "lbump") (s : &mut [UInt64; $n]) : Unit := do
-      for i in 0...s.len do
+      for i in 0...<s.len do
         s[i] := s[i] +% 1
         ())
   let c3 ← `(mp def $(nm "lsum") (s : &[UInt64; $n]) : UInt64 := do
       let mut acc := 0
-      for i in 0...s.len do
+      for i in 0...<s.len do
         acc := acc +% s[i]
       acc)
   let c4 ← `(mp def $(nm "lgrow") (s : &mut $big) (k : UInt64) : Unit := do
-      for i in 0...8 do
+      for i in 0...<8 do
         if i ≥ k then break
         s.count := s.count +% i +% 1
         s.items[1] := s.items[1] +% 1
@@ -261,22 +261,22 @@ macro "mp_lcost " tag:ident n:num : command => do
   let c5 ← `(mp def $(nm "ltake") (s : $big) (d : UInt64) : UInt64 := s.count +% s.items[1] +% d)
   let c6 ← `(mp def $(nm "lpm2") : Unit := do
       let mut s := { count := 0, items := Vector.replicate $n 7 : $big }
-      let _ := $(nm "lbump") (&mut s.items[1..3])
+      let _ := $(nm "lbump") (&mut s.items[1...<3])
       let _x := Examples.sysExit (s.items[2] +% s.items[6] *% 2)
       ())
   let c7 ← `(mp def $(nm "lpm6") : Unit := do
       let mut s := { count := 0, items := Vector.replicate $n 7 : $big }
-      let _ := $(nm "lbump") (&mut s.items[1..7])
+      let _ := $(nm "lbump") (&mut s.items[1...<7])
       let _x := Examples.sysExit (s.items[2] +% s.items[6] *% 2)
       ())
   let c8 ← `(mp def $(nm "lps2") : Unit :=
       let s := { count := 0, items := Vector.replicate $n 7 : $big }
-      let a := $(nm "lsum") (&s.items[1..3])
+      let a := $(nm "lsum") (&s.items[1...<3])
       let _x := Examples.sysExit a
       ())
   let c9 ← `(mp def $(nm "lps6") : Unit :=
       let s := { count := 0, items := Vector.replicate $n 7 : $big }
-      let a := $(nm "lsum") (&s.items[1..7])
+      let a := $(nm "lsum") (&s.items[1...<7])
       let _x := Examples.sysExit a
       ())
   let c10 ← `(mp def $(nm "lpr2") : Unit := do
@@ -292,14 +292,14 @@ macro "mp_lcost " tag:ident n:num : command => do
   let c12 ← `(mp def $(nm "lpv2") : Unit := do
       let s := { count := 0, items := Vector.replicate $n 7 : $big }
       let mut a := 0
-      for i in 0...2 do
+      for i in 0...<2 do
         a := a +% $(nm "ltake") s i
       let _x := Examples.sysExit a
       ())
   let c13 ← `(mp def $(nm "lpv6") : Unit := do
       let s := { count := 0, items := Vector.replicate $n 7 : $big }
       let mut a := 0
-      for i in 0...6 do
+      for i in 0...<6 do
         a := a +% $(nm "ltake") s i
       let _x := Examples.sysExit a
       ())

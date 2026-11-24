@@ -142,7 +142,7 @@ example : (memRun κ1 ω0 useDiv (.cons 3 (.cons 20 .nil)) 1000).1 = Data.encode
 example : agree κ2 ω0 checkedDiv.fn.body (.cons 0 (.cons 9 .nil)) 1000 := by decide +kernel
 
 /-- A loop whose accumulator is a `Result`, in the surface syntax
-`let mut r := ok 0; for i in 0...6 do r := match r with | err e => err e | ok a => if a < 3 then ok (a+1) else err (a+i)`. -/
+`let mut r := ok 0; for i in 0...<6 do r := match r with | err e => err e | ok a => if a < 3 then ok (a+1) else err (a+i)`. -/
 def resLoop : Exp [] R :=
   .loop0 6 (.lit (.ok 0)) (.atom (.lit true))
     (.match_ v1 (.err v0)
@@ -164,7 +164,7 @@ def twoWrites : Exp [] .u64 :=
     [⟨"write", [1], [hiBytes], 5, []⟩, ⟨"write", [5], [[120]], 6, []⟩]
 
 /-- `exit` inside a loop, in the surface syntax
-`let mut acc := 0; for i in 0...10 do acc := (if i == 3 then exit(7) else 0) + acc + i`.
+`let mut acc := 0; for i in 0...<10 do acc := (if i == 3 then exit(7) else 0) + acc + i`.
 The Flat run stops at `exit` with the world of `exec` and a clock no greater than that of `exec`. -/
 def exitLoop : Exp [] .u64 :=
   .loop0 10 (.lit 0) (.atom (.lit true))

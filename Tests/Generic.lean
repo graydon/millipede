@@ -39,7 +39,7 @@ mp def get (a : &Arr T n) (i : UInt64) requires i < n : T := a[i]
 /-- A loop up to a size variable, in which `a[i]` for the counter of `0...n` on `Arr T n` needs no
 obligation. -/
 mp def fill (a : &mut Arr T n) (v : T) : Unit := do
-  for i in 0...n do
+  for i in 0...<n do
     a[i] := v
 
 /-- A generic caller of a generic callee, with a contract. -/
@@ -50,11 +50,11 @@ mp def get2 (a : &Arr T n) (i : UInt64) requires i < n
 /-- Loops whose bounds involve `n`, with a lower bound, an inclusive bound and a `min` cap. -/
 mp def count (x : UInt64) : UInt64 := do
   let mut c := 0
-  for _ in 1...n do
+  for _ in 1...<n do
     c := c +% 1
   for _ in 0...=n do
     c := c +% 1
-  for _ in 0...min x n do
+  for _ in 0...<min x n do
     c := c +% 1
   c
 
@@ -143,7 +143,7 @@ mp def triSum (t : Tri T n) : UInt64 := do
   | .one _ => 1
   | .many w =>
     let mut s := 0
-    for i in 0...n do
+    for i in 0...<n do
       s := s +% w[i]
     s
   | .empty => 0

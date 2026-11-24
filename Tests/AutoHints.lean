@@ -45,7 +45,7 @@ set_option mp.analyser false in
 set_option mp.autoSafe.maxHeartbeats 1 in
 mp def sumTo (a : Arr UInt64 8) (n : UInt64) requires n ≤ 8 : UInt64 := do
   let mut t := 0
-  for i in 0...min n 8 do
+  for i in 0...<min n 8 do
     t := t + a[i]
   t
 

@@ -89,7 +89,7 @@ mp def Log.write (h : Log .clean) (src : &ByteBuf 16)
   let mut b := h.buf
   let _ := Log.burn .clean h
   let n := src.len
-  let _ := ByteBuf.append (&mut b) (&src.bytes[0..n])
+  let _ := ByteBuf.append (&mut b) (&src.bytes[0...<n])
   { fd := fd, buf := b, st := LogTok.mint .dirty }
 
 mp prove Log.write.safe := by mp_auto [ByteBuf.Inv]
@@ -103,7 +103,7 @@ mp def Log.sync (fs : &Fs) (h : Log .dirty) requires ByteBuf.Inv 16 h.buf
   let mut b := h.buf
   let _ := Log.burn .dirty h
   let n := b.len
-  let _ := fsWrite (&fs) fd (&b.bytes[0..n])
+  let _ := fsWrite (&fs) fd (&b.bytes[0...<n])
   b.len := 0
   { fd := fd, buf := b, st := LogTok.mint .clean }
 

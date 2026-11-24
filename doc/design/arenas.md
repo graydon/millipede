@@ -81,7 +81,7 @@ interface works with either of them. Interfaces are described in [modules.md](mo
 
 A byte buffer `ByteBuf cap` is an array of `cap` bytes together with the number of bytes it
 holds, `len`, which is never more than `cap`. Its contents are used in place as slices of the
-array. The bytes held are the slice `&b.bytes[0..b.len]`, and the free space is the slice
-`&mut b.bytes[b.len..cap]`. `push` appends a byte and `clear` empties the buffer. `readFrom`
+array. The bytes held are the slice `&b.bytes[0...<b.len]`, and the free space is the slice
+`&mut b.bytes[b.len...<cap]`. `push` appends a byte and `clear` empties the buffer. `readFrom`
 reads from a file into the free space and `writeTo` writes the bytes held to a file, while
 `append` copies a slice into the free space and `reverse` reverses the bytes held.
