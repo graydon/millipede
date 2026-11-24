@@ -2023,11 +2023,20 @@ theorem straight_rdFix {ω : Oracle} (x : Nat) : ∀ i ∈ rdFix x, Sel.Straight
   simp only [rdFix, List.mem_cons, List.mem_nil_iff, or_false]
   rintro i (rfl | rfl | rfl | rfl | rfl | rfl | rfl) <;> exact straight_of (by simp)
 
+/-- `syscall` is straight-line code that keeps the data base register. -/
+theorem straightC_syscall {k c : Nat} {ω : Oracle} :
+    Sel.StraightC (conv k c mb) linux ω Instr.syscall :=
+  ⟨straight_of (show Instr.branches .syscall = false ∧ Instr.keepsSp .syscall = true by decide),
+    fun _ _ _ he hB hm D hD => (syscall_base he).trans (hB hm D hD)⟩
+
 /-- x64's system calls satisfy the shared laws for any `k ≤ 6` register locations. -/
 theorem selOps_ext {k c : Nat} (hk : KC k c) :
-    (selOps k c mb).ExtLaws linux (conv k c mb) (selector k c mb lvo) (fun P => instrs k c mb lvo P 0 0) where
+    (selOps k c mb).ExtLaws linux (conv k c mb) (selector k c mb lvo) (fun P => instrs k c mb lvo P 0 0) [] where
   linux := ⟨12, 0x7ffffffff000, _, ⟨fun r => r.gpr .rax, fun i r => r.gpr (sysArg i),
-    fun v r => r.set .rax v⟩, rfl, fun _ => rfl, fun _ _ _ => rfl, fun _ _ => by simp [selOps]⟩
+    fun v r => r.set .rax v⟩, rfl, fun _ => rfl, fun _ _ _ => rfl,
+    Sel.Ops.SysRun.one (fun _ _ => by simp [selOps]) (fun _ => straightC_syscall) fun ω t t' _ h => by
+      obtain ⟨t'', h1, h2, h3, h4, h5⟩ := ops_run_trap ω t t' h
+      exact ⟨t'', h1, h2, h3, h4, trivial, fun z _ _ => h5 k z⟩⟩
   nums := by simp only [selOps]; decide
   r1_sys := show Reg.rcx ∉ [Reg.rax, .rdi, .rsi, .rdx, .rax] by decide
   nodup := show [Reg.rax, .rdi, .rsi, .rdx].Nodup by decide
@@ -2045,11 +2054,8 @@ theorem selOps_ext {k c : Nat} (hk : KC k c) :
     match i, hi with | 0, _ | 1, _ | 2, _ => exact ⟨by decide, fun _ => by decide⟩
   st_res := trivial
   st_rd := trivial
-  straight_trap _ := ⟨straight_of (show Instr.branches .syscall = false ∧ Instr.keepsSp .syscall = true by decide),
-    fun _ _ _ he hB hm D hD => (syscall_base he).trans (hB hm D hD)⟩
-  run_trap ω t t' _ h := by
-    obtain ⟨t'', h1, h2, h3, h4, h5⟩ := ops_run_trap ω t t' h
-    exact ⟨t'', h1, h2, h3, h4, trivial, fun z _ _ => h5 k z⟩
+  straight_trap _ i hi := by
+    obtain rfl : i = _ := List.mem_singleton.1 hi; exact straightC_syscall
   straight_mv _ d _ hd := by
     exact scw fun i hi => by
       rw [List.mem_singleton.1 hi]; exact ⟨nofun, rfl, fun r' h => wr1 hd r' (by simpa [Instr.writes] using h)⟩

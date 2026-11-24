@@ -5,13 +5,16 @@ import Millipede.Target.SelOps
 
 The five extern calls a selector accepts are Linux system calls. An ISA's block for one loads
 the descriptor and the other arguments into its ABI's argument registers and the call number into
-`nrR`, runs the system-call instruction `trap`, and stores the result register `res` into the
-destination location. `Ops.ExtLaws` states what the proofs need beyond `Ops.Laws`:
+`nrR`, runs the system-call code, and stores the result register `res` into the destination
+location. The system-call code is the trap instruction `trap` followed by a list `fix` of
+straight-line instructions, which turns the system's answer into the Linux one and is empty on
+Linux. `Ops.ExtLaws` states what the proofs need beyond `Ops.Laws`:
 
-* The ABI is `Abi.linux` with the number, the arguments and the result in `nrR`, `argR` and `res`.
-  The trap instruction runs its handler and falls through. A register copy `mv` and a symbol's
-  address `symA` run as stated, where `symA` is `pc`-relative and so runs from where the code
-  before it ends.
+* The ABI has the shape of `Abi.linux`, with the number and the arguments in `nrR` and `argR`.
+  The trap instruction makes the call, and `trap` followed by `fix` leaves the call's result in
+  `res` and keeps every location register outside the system-call registers, as `Ops.SysRun`
+  says. A register copy `mv` and a symbol's address `symA` run as stated, where `symA` is
+  `pc`-relative and so runs from where the code before it ends.
 * The selector's blocks and counts for the five calls are built from `ldAll`, which loads
   operands into registers in order, `symA`, the data address `memA`, and `memTail`.
 * For `read(fd, buf, 1)`, whose buffer is the destination slot, `rdPre` clears the slot and points
@@ -68,10 +71,10 @@ def memMoves (O : Ops A) (k : Nat) (n : UInt64) (o l : Operand) : List (Place O.
 /-- The rest of a `write` or `read` of the `l` bytes at a Lin address, once the address is in
 `r0`: the moves of `memMoves`, sequentialised through `r1`, the trap, and the store of the result
 into location `x`. It is `none` when `PMove.seq` refuses. -/
-def memTail (O : Ops A) (k : Nat) (n : UInt64) (x : Nat) (o l : Operand) :
-    Option (List A.isa.Instr) :=
+def memTail (O : Ops A) (k : Nat) (n : UInt64) (x : Nat) (o l : Operand)
+    (fix : List A.isa.Instr := []) : Option (List A.isa.Instr) :=
   (PMove.seq (.inl O.r1) 9 (O.memMoves k n o l)).map fun ms =>
-    ms.flatMap O.emit ++ [O.trap] ++ O.st x O.res
+    ms.flatMap O.emit ++ (O.trap :: fix) ++ O.st x O.res
 
 /-- The registers an extern call's code writes besides scratch registers: the number, the three
 arguments and the result. -/
@@ -91,13 +94,31 @@ end Ops
 @[simp] theorem opsBelow_imm (w : UInt64) (F : Nat) : Lin.OpsBelow [.imm w] F := by
   simp [Lin.OpsBelow]
 
-/-- The laws an ISA's system-call code satisfies beyond `Ops.Laws`. -/
+/-- What the system-call code `O.trap :: fix` does under a Linux-shaped system-call model whose
+registers are `R`. The trap instruction alone makes the call and leaves the world after it, and
+when the world has not halted, the whole code reaches a state with the call's memory and world,
+the call's result `v` in `res`, the stack pointer unchanged and every location register outside
+the system-call registers kept. On Linux `fix` is empty and the result register is the one the
+call writes. -/
+def Ops.SysRun (O : Ops A) (abi : Abi A.isa) (C : Conv A) (R : LinuxRegs A.isa)
+    (fix : List A.isa.Instr) : Prop :=
+  ∀ ω (t : MState A.isa.Regs) (mem' : Memory) (w' : World) (v : UInt64), O.Ok t →
+    t.world.halted = false →
+    abi.trap ω t = some { regs := R.setRet v t.regs, mem := mem', world := w' } →
+    (∃ t₁, runIs abi ω [O.trap] t = some t₁ ∧ t₁.world = w') ∧
+    (w'.halted = false → ∃ t', runIs abi ω (O.trap :: fix) t = some t' ∧ t'.mem = mem' ∧
+      t'.world = w' ∧ O.get t'.regs O.res = v ∧ O.Ok t' ∧ A.isa.sp t'.regs = A.isa.sp t.regs ∧
+      O.KeepsExc (C.k + C.c) O.sysRegs t.regs t'.regs)
+
+/-- The laws an ISA's system-call code satisfies beyond `Ops.Laws`. The code of a system call is
+the trap instruction followed by `fix`, straight-line code that turns the system's answer into
+the Linux one; on Linux `fix` is empty. -/
 structure Ops.ExtLaws (O : Ops A) (abi : Abi A.isa) (C : Conv A) (D : Selector A)
-    (cnt : Lin.Prog → Lin.Fn → Lin.Instr → Nat) : Prop where
+    (cnt : Lin.Prog → Lin.Fn → Lin.Instr → Nat) (fix : List A.isa.Instr) : Prop where
   linux : ∃ (pb : Nat) (st : UInt64) (er : UInt64 → UInt64 → A.isa.Regs) (R : LinuxRegs A.isa),
     abi = Abi.linux pb st er O.nums R ∧
     (∀ r, R.nr r = O.get r O.nrR) ∧ (∀ i r, i < 3 → R.arg i r = O.get r (O.argR i)) ∧
-    ∀ v r, O.get (R.setRet v r) O.res = v
+    O.SysRun abi C R fix
   nums : O.nums.read ≠ O.nums.exit ∧ O.nums.read ≠ O.nums.write ∧ O.nums.write ≠ O.nums.exit
   nodup : [O.nrR, O.argR 0, O.argR 1, O.argR 2].Nodup
   /-- The temporary of the moves of `memTail` is no system-call register. -/
@@ -112,11 +133,7 @@ structure Ops.ExtLaws (O : Ops A) (abi : Abi A.isa) (C : Conv A) (D : Selector A
   ld_arg : ∀ i, i < 3 → O.ldOk (O.argR i)
   st_res : O.stOk O.res
   st_rd : O.stOk O.rdRes
-  straight_trap : ∀ ω, StraightC C abi ω O.trap
-  run_trap : ∀ ω (t t' : MState A.isa.Regs), O.Ok t → abi.trap ω t = some t' →
-    ∃ t'', A.isa.exec (abi.trap ω) O.trap (ilen O.trap) t = some t'' ∧ t''.mem = t'.mem ∧
-      t''.world = t'.world ∧ O.get t''.regs O.res = O.get t'.regs O.res ∧ O.Ok t'' ∧
-      O.KeepsExc (C.k + C.c) O.sysRegs t.regs t''.regs
+  straight_trap : ∀ ω, ∀ i ∈ O.trap :: fix, StraightC C abi ω i
   straight_mv : ∀ ω d r, O.ldOk d → ∀ i ∈ O.mv d r, StraightC C abi ω i
   run_mv : ∀ {ω} {t : MState A.isa.Regs} {d r}, O.ldOk d → t.world.halted = false → O.Ok t →
     ∃ t', runIs abi ω (O.mv d r) t = some t' ∧ t'.mem = t.mem ∧ t'.world = t.world ∧
@@ -142,7 +159,7 @@ structure Ops.ExtLaws (O : Ops A) (abi : Abi A.isa) (C : Conv A) (D : Selector A
         (if O.get t.regs O.res = 1 then word t.mem lo (j + x - C.c) else UInt64.ofNat (2 ^ 64 - 1)) ∧
       O.KeepsExc (C.k + C.c) O.sysRegs t.regs t'.regs
   sel_exit : ∀ P i pc fn x o, D.instr P i pc fn (.ext "exit" true x [.word o]) =
-    .ok ((O.ldAll [(O.argR 0, o), (O.nrR, .imm O.nums.exit)] ++ [O.trap] ++ O.st x O.res).map O.op,
+    .ok ((O.ldAll [(O.argR 0, o), (O.nrR, .imm O.nums.exit)] ++ (O.trap :: fix) ++ O.st x O.res).map O.op,
       [])
   cnt_exit : ∀ P fn x o, cnt P fn (.ext "exit" true x [.word o]) =
     (O.ldAll [(O.argR 0, o), (O.nrR, .imm O.nums.exit)] ++ [O.trap]).length
@@ -151,36 +168,36 @@ structure Ops.ExtLaws (O : Ops A) (abi : Abi A.isa) (C : Conv A) (D : Selector A
     bs.length < 2 ^ 32 ∧ d = [(dataSym i pc, bs)] ∧
       b = (O.ld (O.argR 0) o).map O.op ++ O.symA (O.argR 1) (dataSym i pc) ++
         (O.ldAll [(O.argR 2, .imm (UInt64.ofNat bs.length)), (O.nrR, .imm O.nums.write)] ++
-          [O.trap] ++ O.st x O.res).map O.op
+          (O.trap :: fix) ++ O.st x O.res).map O.op
   cnt_write : ∀ P fn x o bs, cnt P fn (.ext "write" false x [.word o, .bytes bs]) =
     (O.ld (O.argR 0) o).length + O.symLen +
       (O.ldAll [(O.argR 2, .imm (UInt64.ofNat bs.length)), (O.nrR, .imm O.nums.write)] ++
-        [O.trap] ++ O.st x O.res).length
+        (O.trap :: fix) ++ O.st x O.res).length
   sel_writeMem : ∀ P i pc fn x o p l b d,
     D.instr P i pc fn (.ext "write" false x [.word o, .mem p l]) = .ok (b, d) →
-      ∃ is, O.memTail (C.k + C.c) O.nums.write x o l = some is ∧ b = O.memA p 0 ++ is.map O.op ∧
+      ∃ is, O.memTail (C.k + C.c) O.nums.write x o l fix = some is ∧ b = O.memA p 0 ++ is.map O.op ∧
         d = []
   sel_readMem : ∀ P i pc fn x o p l b d,
     D.instr P i pc fn (.ext "read" false x [.word o, .outMem p l]) = .ok (b, d) →
-      ∃ is, O.memTail (C.k + C.c) O.nums.read x o l = some is ∧ b = O.memA p 0 ++ is.map O.op ∧
+      ∃ is, O.memTail (C.k + C.c) O.nums.read x o l fix = some is ∧ b = O.memA p 0 ++ is.map O.op ∧
         d = []
-  cnt_writeMem : ∀ P fn x o p l is, O.memTail (C.k + C.c) O.nums.write x o l = some is →
+  cnt_writeMem : ∀ P fn x o p l is, O.memTail (C.k + C.c) O.nums.write x o l fix = some is →
     cnt P fn (.ext "write" false x [.word o, .mem p l]) = O.memLen p 0 + is.length
-  cnt_readMem : ∀ P fn x o p l is, O.memTail (C.k + C.c) O.nums.read x o l = some is →
+  cnt_readMem : ∀ P fn x o p l is, O.memTail (C.k + C.c) O.nums.read x o l fix = some is →
     cnt P fn (.ext "read" false x [.word o, .outMem p l]) = O.memLen p 0 + is.length
   /-- The buffer of a one-byte `read` is its destination slot, which is never a register
   location. -/
   sel_read : ∀ P i pc fn x o b d, D.instr P i pc fn (.ext "read" false x [.word o, .out 1]) =
     .ok (b, d) → (C.k + C.c) ≤ x ∧ d = [] ∧
-      b = (O.ld (O.argR 0) o ++ O.rdPre x ++ [O.trap] ++ O.rdFix x ++ O.st x O.rdRes).map O.op
+      b = (O.ld (O.argR 0) o ++ O.rdPre x ++ (O.trap :: fix) ++ O.rdFix x ++ O.st x O.rdRes).map O.op
   cnt_read : ∀ P fn x o, cnt P fn (.ext "read" false x [.word o, .out 1]) =
-    (O.ld (O.argR 0) o ++ O.rdPre x ++ [O.trap] ++ O.rdFix x ++ O.st x O.rdRes).length
+    (O.ld (O.argR 0) o ++ O.rdPre x ++ (O.trap :: fix) ++ O.rdFix x ++ O.st x O.rdRes).length
 
 namespace Ops
 
 variable {O : Ops A} {abi : Abi A.isa} {C : Conv A} {D : Selector A}
   {cnt : Lin.Prog → Lin.Fn → Lin.Instr → Nat} {P : Lin.Prog} {AP : Asm.Prog A}
-  {σ : String → Option UInt64} {lo N : Nat}
+  {σ : String → Option UInt64} {lo N : Nat} {fix : List A.isa.Instr}
 
 theorem Keeps.exc {k : Nat} {t t' : A.isa.Regs} {S : List O.Reg} (h : O.Keeps k t t') :
     O.KeepsExc k S t t' := fun x hx _ => h x hx
@@ -254,7 +271,7 @@ theorem Laws.get_preg (hO : O.Laws abi C D cnt) {s : Lin.State} {m : MState A.is
     {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64} {j : Nat} (hM : MatchAt C P AP σ lo N s m fn f a j)
     {y : Nat} (hy : y < C.k + C.c) (hF : y < fn.frame) : O.get m.regs (O.preg y) = s.frame y := by
   have := hM.locs y hF
-  rw [if_pos hy, hO.reg_get _ _ hy] at this
+  rw [ite_eq_left hy, hO.reg_get _ _ hy] at this
   exact this
 
 /-- The place of an operand holds its value, when its register still holds the related state's. -/
@@ -285,7 +302,7 @@ theorem emitOk_place {k F : Nat} {o : Operand} (ho : Lin.OpsBelow [o] F) :
     · cases h
     · cases h; exact ⟨ho, fun y' h => by cases h; omega⟩
 
-theorem ExtLaws.straight_emit (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (ω : Oracle)
+theorem ExtLaws.straight_emit (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt fix) (ω : Oracle)
     {k F : Nat} : ∀ (l : List (Place O.Reg × Place O.Reg)), (∀ p ∈ l, O.EmitOk k F p) →
       ∀ i ∈ l.flatMap O.emit, StraightC C abi ω i
   | [], _ => by simp
@@ -302,7 +319,7 @@ theorem ExtLaws.straight_emit (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D 
 
 /-- Running the moves `l` one after another leaves each register as `PMove.run` does to the view
 of the starting registers. -/
-theorem ExtLaws.run_emit (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) {ω : Oracle}
+theorem ExtLaws.run_emit (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt fix) {ω : Oracle}
     {s : Lin.State} {m : MState A.isa.Regs} {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64} {j : Nat}
     (hM : MatchAt C P AP σ lo N s m fn f a j) (hok : D.fnOk fn = true) :
     ∀ (l : List (Place O.Reg × Place O.Reg)) {t : MState A.isa.Regs},
@@ -349,7 +366,7 @@ theorem ExtLaws.run_emit (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) 
 
 /-- The parallel move `ms` into registers, sequentialised by `PMove.seq` through `tmp`, leaves
 every register but `tmp` as `PMove.par` does to the view of the starting registers. -/
-theorem ExtLaws.run_seq (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) {ω : Oracle}
+theorem ExtLaws.run_seq (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt fix) {ω : Oracle}
     {s : Lin.State} {m : MState A.isa.Regs} {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64} {j : Nat}
     (hM : MatchAt C P AP σ lo N s m fn f a j) (hok : D.fnOk fn = true) {tmp : O.Reg}
     (htmp : O.ldOk tmp) {n : Nat} {ms l : List (Place O.Reg × Place O.Reg)}
@@ -375,72 +392,78 @@ theorem ExtLaws.run_seq (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) {
 
 /-! ## The system calls -/
 
-/-- The trap instruction as a run of one instruction. -/
-theorem ExtLaws.run_trap1 (hE : O.ExtLaws abi C D cnt) {ω : Oracle} {t t' : MState A.isa.Regs}
-    (hOk : O.Ok t) (hh : t.world.halted = false) (h : abi.trap ω t = some t') :
-    ∃ t'', runIs abi ω [O.trap] t = some t'' ∧ t''.mem = t'.mem ∧ t''.world = t'.world ∧
-      O.get t''.regs O.res = O.get t'.regs O.res ∧ O.Ok t'' ∧
-      A.isa.sp t''.regs = A.isa.sp t.regs ∧ O.KeepsExc (C.k + C.c) O.sysRegs t.regs t''.regs := by
-  obtain ⟨t'', he, h1, h2, h3, h4, h5⟩ := hE.run_trap ω t t' hOk h
-  exact ⟨t'', by rw [runIs_cons abi hh he]; rfl, h1, h2, h3, h4, ((hE.straight_trap ω).1 t t'' he).2, h5⟩
+/-- On Linux, where the code of a system call is the trap instruction alone, `SysRun` follows
+from what one trap instruction does: it runs the handler and writes the result where `res`
+reads it. -/
+theorem SysRun.one {R : LinuxRegs A.isa} (hret : ∀ v r, O.get (R.setRet v r) O.res = v)
+    (hs : ∀ ω, StraightC C abi ω O.trap)
+    (hrun : ∀ ω (t t' : MState A.isa.Regs), O.Ok t → abi.trap ω t = some t' →
+      ∃ t'', A.isa.exec (abi.trap ω) O.trap (ilen O.trap) t = some t'' ∧ t''.mem = t'.mem ∧
+        t''.world = t'.world ∧ O.get t''.regs O.res = O.get t'.regs O.res ∧ O.Ok t'' ∧
+        O.KeepsExc (C.k + C.c) O.sysRegs t.regs t''.regs) :
+    O.SysRun abi C R [] := by
+  intro ω t mem' w' v hOk hh h
+  obtain ⟨t'', he, h1, h2, h3, h4, h5⟩ := hrun ω t _ hOk h
+  have hr : runIs abi ω [O.trap] t = some t'' := by rw [runIs_cons abi hh he]; rfl
+  exact ⟨⟨t'', hr, h2⟩, fun _ => ⟨t'', hr, h1, h2, by rw [h3, hret], h4,
+    ((hs ω).1 t t'' he).2, h5⟩⟩
 
 /-- The trap with the number of `exit` leaves the world after the call. -/
-theorem ExtLaws.trap_exit (hE : O.ExtLaws abi C D cnt) {ω : Oracle} {t : MState A.isa.Regs}
+theorem ExtLaws.trap_exit (hE : O.ExtLaws abi C D cnt fix) {ω : Oracle} {t : MState A.isa.Regs}
     (hOk : O.Ok t) (hh : t.world.halted = false) (hn : O.get t.regs O.nrR = O.nums.exit) :
     ∃ t', runIs abi ω [O.trap] t = some t' ∧
       t'.world = (t.world.call ω ⟨"exit", [O.get t.regs (O.argR 0)], [], []⟩ true).2 := by
-  obtain ⟨pb, st, er, R, rfl, hnr, harg, -⟩ := hE.linux
-  obtain ⟨t', h1, -, h2, -⟩ := hE.run_trap1 (ω := ω) hOk hh (t' := { t with
-    regs := R.setRet (t.world.ask ω ⟨"exit", [O.get t.regs (O.argR 0)], [], []⟩ true).1.result t.regs,
-    world := (t.world.ask ω ⟨"exit", [O.get t.regs (O.argR 0)], [], []⟩ true).2 })
+  obtain ⟨pb, st, er, R, rfl, hnr, harg, hS⟩ := hE.linux
+  obtain ⟨⟨t', h1, h2⟩, -⟩ := hS ω t t.mem
+    (t.world.ask ω ⟨"exit", [O.get t.regs (O.argR 0)], [], []⟩ true).2
+    (t.world.ask ω ⟨"exit", [O.get t.regs (O.argR 0)], [], []⟩ true).1.result hOk hh
     (by simp [Abi.trap, Abi.linux, hnr, hn, harg 0 t.regs (by omega), Ne.symm hE.nums.1,
       Memory.writeAll, fitOut])
   exact ⟨t', h1, by rw [h2, World.ask_snd]⟩
 
-/-- The trap with the number of `write` writes the bytes at argument 1, as many as argument 2
-says, and leaves the call's result in `res`. -/
-theorem ExtLaws.trap_write (hE : O.ExtLaws abi C D cnt) {ω : Oracle} {t : MState A.isa.Regs}
+/-- The code of a system call with the number of `write` writes the bytes at argument 1, as many
+as argument 2 says, and leaves the call's result in `res`. -/
+theorem ExtLaws.trap_write (hE : O.ExtLaws abi C D cnt fix) {ω : Oracle} {t : MState A.isa.Regs}
     {bs : List UInt8} (hOk : O.Ok t) (hh : t.world.halted = false)
     (hn : O.get t.regs O.nrR = O.nums.write)
     (hrd : t.mem.read (O.get t.regs (O.argR 1)) (O.get t.regs (O.argR 2)).toNat = some bs) :
-    ∃ t', runIs abi ω [O.trap] t = some t' ∧ t'.mem = t.mem ∧
+    ∃ t', runIs abi ω (O.trap :: fix) t = some t' ∧ t'.mem = t.mem ∧
       t'.world = (t.world.call ω ⟨"write", [O.get t.regs (O.argR 0)], [bs], []⟩ false).2 ∧
       O.get t'.regs O.res = (t.world.call ω ⟨"write", [O.get t.regs (O.argR 0)], [bs], []⟩ false).1 ∧
       O.Ok t' ∧ A.isa.sp t'.regs = A.isa.sp t.regs ∧ O.KeepsExc (C.k + C.c) O.sysRegs t.regs t'.regs := by
-  obtain ⟨pb, st, er, R, rfl, hnr, harg, hret⟩ := hE.linux
-  obtain ⟨t', h1, h2, h3, h4, h5, h6, h7⟩ := hE.run_trap1 (ω := ω) hOk hh (t' := { t with
-    regs := R.setRet (t.world.ask ω ⟨"write", [O.get t.regs (O.argR 0)], [bs], []⟩ false).1.result t.regs,
-    world := (t.world.ask ω ⟨"write", [O.get t.regs (O.argR 0)], [bs], []⟩ false).2 })
+  obtain ⟨pb, st, er, R, rfl, hnr, harg, hS⟩ := hE.linux
+  obtain ⟨-, hS2⟩ := hS ω t t.mem
+    (t.world.ask ω ⟨"write", [O.get t.regs (O.argR 0)], [bs], []⟩ false).2
+    (t.world.ask ω ⟨"write", [O.get t.regs (O.argR 0)], [bs], []⟩ false).1.result hOk hh
     (by simp [Abi.trap, Abi.linux, hnr, hn, harg 0 t.regs (by omega), harg 1 t.regs (by omega),
       harg 2 t.regs (by omega), hrd, hE.nums.2.2, Ne.symm hE.nums.2.1, Memory.writeAll, fitOut])
-  exact ⟨t', h1, h2, by rw [h3, World.ask_snd], by rw [h4, hret, World.ask_fst_nil], h5, h6, h7⟩
+  obtain ⟨t', h1, h2, h3, h4, h5, h6, h7⟩ := hS2 (by simp [World.ask, hh])
+  exact ⟨t', h1, h2, by rw [h3, World.ask_snd], by rw [h4, World.ask_fst_nil], h5, h6, h7⟩
 
-/-- The trap with the number of `read` writes at most argument 2 bytes into the buffer at
-argument 1 and leaves the call's result in `res`. -/
-theorem ExtLaws.trap_read (hE : O.ExtLaws abi C D cnt) {ω : Oracle} {t : MState A.isa.Regs}
+/-- The code of a system call with the number of `read` writes at most argument 2 bytes into
+the buffer at argument 1 and leaves the call's result in `res`. -/
+theorem ExtLaws.trap_read (hE : O.ExtLaws abi C D cnt fix) {ω : Oracle} {t : MState A.isa.Regs}
     {m' : Memory} (hOk : O.Ok t) (hh : t.world.halted = false)
     (hn : O.get t.regs O.nrR = O.nums.read)
     (hw : t.mem.write (O.get t.regs (O.argR 1)) ((fitOut [(O.get t.regs (O.argR 2)).toNat]
       (t.world.ask ω ⟨"read", [O.get t.regs (O.argR 0)], [], [(O.get t.regs (O.argR 2)).toNat]⟩
         false).1.bytesOut).headD []) = some m') :
-    ∃ t', runIs abi ω [O.trap] t = some t' ∧ t'.mem = m' ∧
+    ∃ t', runIs abi ω (O.trap :: fix) t = some t' ∧ t'.mem = m' ∧
       t'.world = (t.world.ask ω ⟨"read", [O.get t.regs (O.argR 0)], [],
         [(O.get t.regs (O.argR 2)).toNat]⟩ false).2 ∧
       O.get t'.regs O.res = (t.world.ask ω ⟨"read", [O.get t.regs (O.argR 0)], [],
         [(O.get t.regs (O.argR 2)).toNat]⟩ false).1.result ∧
       O.Ok t' ∧ A.isa.sp t'.regs = A.isa.sp t.regs ∧ O.KeepsExc (C.k + C.c) O.sysRegs t.regs t'.regs := by
-  obtain ⟨pb, st, er, R, rfl, hnr, harg, hret⟩ := hE.linux
-  obtain ⟨t', h1, h2, h3, h4, h5, h6, h7⟩ := hE.run_trap1 (ω := ω) hOk hh (t' := { t with
-    mem := m',
-    regs := R.setRet (t.world.ask ω ⟨"read", [O.get t.regs (O.argR 0)], [],
-      [(O.get t.regs (O.argR 2)).toNat]⟩ false).1.result t.regs,
-    world := (t.world.ask ω ⟨"read", [O.get t.regs (O.argR 0)], [],
-      [(O.get t.regs (O.argR 2)).toNat]⟩ false).2 }) (by
+  obtain ⟨pb, st, er, R, rfl, hnr, harg, hS⟩ := hE.linux
+  obtain ⟨-, hS2⟩ := hS ω t m'
+    (t.world.ask ω ⟨"read", [O.get t.regs (O.argR 0)], [], [(O.get t.regs (O.argR 2)).toNat]⟩ false).2
+    (t.world.ask ω ⟨"read", [O.get t.regs (O.argR 0)], [],
+      [(O.get t.regs (O.argR 2)).toNat]⟩ false).1.result hOk hh (by
       simp only [Abi.trap, Abi.linux, hnr, hn, harg 0 t.regs (by omega), harg 1 t.regs (by omega),
         harg 2 t.regs (by omega), hE.nums.1, hE.nums.2.1, ite_false, ite_true]
       rw [fitOut_single]
       simp only [Memory.writeAll, hw, Option.bind_some, Option.map_some])
-  exact ⟨t', h1, h2, h3, by rw [h4, hret], h5, h6, h7⟩
+  exact hS2 (by simp [World.ask, hh])
 
 
 /-! ## The cases -/
@@ -629,7 +652,7 @@ theorem KeepsExc.of_ldAll {k : Nat} {t t' : A.isa.Regs} {S : List O.Reg}
 
 /-- A run that keeps every location register outside the system-call registers keeps every
 preserved location register and every one an extern call does not destroy. -/
-theorem ExtLaws.keep_kill (hE : O.ExtLaws abi C D cnt) {t t' : A.isa.Regs}
+theorem ExtLaws.keep_kill (hE : O.ExtLaws abi C D cnt fix) {t t' : A.isa.Regs}
     (h : O.KeepsExc (C.k + C.c) O.sysRegs t t') {sym : String} {nr : Bool} {y : Nat}
     {args : List Flat.ExtArg} :
     ∀ z, z < C.k + C.c → (z < C.k ∨ C.kill (.ext sym nr y args) z = false) →
@@ -640,7 +663,7 @@ theorem ExtLaws.keep_kill (hE : O.ExtLaws abi C D cnt) {t t' : A.isa.Regs}
   · rw [hkill] at hk; cases hk
 
 /-- The register of the number and the three argument registers are distinct. -/
-theorem ExtLaws.regs_ne (hE : O.ExtLaws abi C D cnt) :
+theorem ExtLaws.regs_ne (hE : O.ExtLaws abi C D cnt fix) :
     O.nrR ≠ O.argR 0 ∧ O.nrR ≠ O.argR 1 ∧ O.nrR ≠ O.argR 2 ∧ O.argR 0 ≠ O.argR 1 ∧
       O.argR 0 ≠ O.argR 2 ∧ O.argR 1 ≠ O.argR 2 := by
   have h := hE.nodup
@@ -649,7 +672,7 @@ theorem ExtLaws.regs_ne (hE : O.ExtLaws abi C D cnt) :
 
 variable {asm : Asm.Assembler A}
 
-theorem sim_exit (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl : asm.Laws)
+theorem sim_exit (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt fix) (hl : asm.Laws)
     (hil : A.isa.Laws) (hsel : select D P = .ok AP) (hwf : P.Wf) :
     HaltOk abi C P AP σ lo N (cnt P) fun i => ∃ x o, i = .ext "exit" true x [.word o] := by
   intro ω κ s m c fn f a j ins hM hi ⟨x, o, he⟩
@@ -658,6 +681,9 @@ theorem sim_exit (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl : as
     case_start hl hsel hwf hM hi (hE.sel_exit P · s.pc fn x o)
   have ⟨is, code, hr, hen, hc⟩ := hcode
   rw [hO.resolveAt_op] at hr; cases hr
+  rw [show O.ldAll [(O.argR 0, o), (O.nrR, .imm O.nums.exit)] ++ (O.trap :: fix) ++ O.st x O.res =
+    (O.ldAll [(O.argR 0, o), (O.nrR, .imm O.nums.exit)] ++ [O.trap]) ++ (fix ++ O.st x O.res) by
+    simp] at hen
   obtain ⟨c₁, c₂, hcc, he₁, -⟩ := encodeAll_append _ _ _ hen
   have hne := hE.regs_ne
   obtain ⟨t, h1, -, hw1, -, hOk1, hv1, -⟩ := hO.run_ldAll (ω := ω) hM hok
@@ -673,7 +699,7 @@ theorem sim_exit (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl : as
   obtain ⟨hrun, -, -, -, hall⟩ := run_straight hil c hM.wx he₁
     (by rw [hM.rip]; exact (codeAt_append _ _ _ _ (hcc ▸ hc)).1)
     (fun i hi => (List.forall_mem_append.2 ⟨hO.straight_ldAll ω _ (by simp [hE.ld_nr, hE.ld_arg 0]),
-      by simpa using hE.straight_trap ω⟩ i hi).1)
+      fun i hi => hE.straight_trap ω i (by simp at hi; simp [hi])⟩ i hi).1)
     (by rw [runIs_append, h1, Option.bind_some, h2])
   rw [hE.cnt_exit]
   refine ⟨by simp; omega, t', hrun, by simp [Lin.exec, Flat.extRun, Flat.extOutArg, World.call, hM.run],
@@ -683,7 +709,7 @@ theorem sim_exit (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl : as
 
 /-- The case `write(o, bs)` of constant bytes. Its code loads the descriptor, the bytes' address
 with `symA`, the length and the number, runs the trap and stores the result into location `x`. -/
-theorem sim_write (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl : asm.Laws)
+theorem sim_write (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt fix) (hl : asm.Laws)
     (hil : A.isa.Laws) (hsel : select D P = .ok AP) (hwf : P.Wf) (hclob : ClobOk C P) :
     LocalOkK abi C P AP σ lo N (cnt P) fun i => ∃ x o bs, i = .ext "write" false x [.word o, .bytes bs] := by
   intro ω κ s m c fn f a j ins hM hi ⟨x, o, bs, he⟩ _
@@ -723,13 +749,13 @@ theorem sim_write (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl : a
   have htm : t4.mem = m.mem := by rw [hm4, hm3, hm2, hm1]
   rw [hE.cnt_write]
   refine sim_ext hO hl hil hM hok hC.blk hi hx hclob hE.st_res (pre := O.ld (O.argR 0) o ++ pre ++
-    O.ldAll [(O.argR 2, .imm (UInt64.ofNat bs.length)), (O.nrR, .imm O.nums.write)] ++ [O.trap])
+    O.ldAll [(O.argR 2, .imm (UInt64.ofNat bs.length)), (O.nrR, .imm O.nums.write)] ++ (O.trap :: fix))
     (v := (s.world.call ω ⟨"write", [o.eval s.frame], [bs], []⟩ false).1) (h' := s.mem)
     (w' := (s.world.call ω ⟨"write", [o.eval s.frame], [bs], []⟩ false).2)
     (by rw [hr]; simp) hC.code
     (List.forall_mem_append.2 ⟨List.forall_mem_append.2 ⟨List.forall_mem_append.2
       ⟨hO.straight_ld ω _ o (hE.ld_arg 0 (by omega)), hpre⟩,
-      hO.straight_ldAll ω _ (by simp [hE.ld_nr, hE.ld_arg 2])⟩, by simpa using hE.straight_trap ω⟩)
+      hO.straight_ldAll ω _ (by simp [hE.ld_nr, hE.ld_arg 2])⟩, hE.straight_trap ω⟩)
     (by simp; omega)
     (by rw [runIs_append, runIs_append, runIs_append, h1, Option.bind_some, h2, Option.bind_some,
       h3, Option.bind_some, h4])
@@ -745,17 +771,17 @@ theorem sim_write (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl : a
 /-- The code of a `write` or `read` of a data-region buffer up to the trap. It computes the
 address with `memA` and then runs the parallel move of `memMoves`, which puts the address into
 argument 1, the descriptor, the length and the number into their registers. -/
-theorem ExtLaws.run_memArgs (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) {ω : Oracle}
+theorem ExtLaws.run_memArgs (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt fix) {ω : Oracle}
     {s : Lin.State} {m : MState A.isa.Regs} {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64} {j : Nat}
     (hM : MatchAt C P AP σ lo N s m fn f a j) (hok : D.fnOk fn = true) {nr : UInt64} {x : Nat}
     {o p l : Operand} (ho : Lin.OpsBelow [o] fn.frame) (hpl : Lin.OpsBelow [p, l] fn.frame)
     {Dm : UInt64} (hDm : σ memSym = some Dm) {tl : List A.isa.Instr}
-    (htl : O.memTail (C.k + C.c) nr x o l = some tl) {is : List A.isa.Instr}
+    (htl : O.memTail (C.k + C.c) nr x o l fix = some tl) {is : List A.isa.Instr}
     (hr : Asm.resolveAt A (f.refAddr σ a) (a + UInt64.ofNat (f.labelOff s.pc))
       (O.memA p 0 ++ tl.map O.op) = some is)
     {code : List UInt8} (hen : Asm.encodeAll A.isa is = some code) :
-    ∃ pre t, is = pre ++ [O.trap] ++ O.st x O.res ∧
-      (pre ++ [O.trap] ++ O.st x O.res).length = O.memLen p 0 + tl.length ∧
+    ∃ pre t, is = pre ++ (O.trap :: fix) ++ O.st x O.res ∧
+      (pre ++ (O.trap :: fix) ++ O.st x O.res).length = O.memLen p 0 + tl.length ∧
       (∀ i ∈ pre, StraightC C abi ω i) ∧ runIs abi ω pre m = some t ∧ t.mem = m.mem ∧
       t.world = m.world ∧ A.isa.sp t.regs = A.isa.sp m.regs ∧ O.Ok t ∧
       O.get t.regs O.nrR = nr ∧ O.get t.regs (O.argR 0) = o.eval s.frame ∧
@@ -807,7 +833,7 @@ theorem ExtLaws.run_memArgs (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cn
 
 /-- The case `write(o, p, l)` of a data-region buffer. After the arguments, the trap reads Lin's
 bytes from the data region and the result is stored into location `x`. -/
-theorem sim_writeMem (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl : asm.Laws)
+theorem sim_writeMem (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt fix) (hl : asm.Laws)
     (hil : A.isa.Laws) (hsel : select D P = .ok AP) (hwf : P.Wf) (hclob : ClobOk C P) :
     LocalOkK abi C P AP σ lo N (cnt P) fun i => ∃ x o p l, i = .ext "write" false x [.word o, .mem p l] := by
   intro ω κ s m c fn f a j ins hM hi ⟨x, o, p, l, he⟩ hmo
@@ -835,7 +861,7 @@ theorem sim_writeMem (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl 
       [s.mem.read (p.eval s.frame) (l.eval s.frame).toNat], []⟩ false).1)
     (w' := (s.world.call ω ⟨"write", [o.eval s.frame],
       [s.mem.read (p.eval s.frame) (l.eval s.frame).toNat], []⟩ false).2) hr hcode
-    (List.forall_mem_append.2 ⟨hpre, by simpa using hE.straight_trap ω⟩) (by simp)
+    (List.forall_mem_append.2 ⟨hpre, hE.straight_trap ω⟩) (by simp; omega)
     (by rw [runIs_append, h1, Option.bind_some, h2]) (htm ▸ hM.region) (fun _ _ _ => by rw [htm])
     (hE.keep_kill (hK1.trans hk2))
     (by simp [Flat.extRun, Flat.extOutArg, Flat.extWords, Flat.extBytes, Flat.extCaps])
@@ -845,7 +871,7 @@ theorem sim_writeMem (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl 
 /-- The case `read(o, p, l)` into a data-region buffer. After the arguments, the trap writes the
 bytes the oracle supplies, as Lin writes the same bytes, and the result is stored into location
 `x`. -/
-theorem sim_readMem (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl : asm.Laws)
+theorem sim_readMem (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt fix) (hl : asm.Laws)
     (hil : A.isa.Laws) (hsel : select D P = .ok AP) (hwf : P.Wf) (hclob : ClobOk C P) :
     LocalOkK abi C P AP σ lo N (cnt P) fun i =>
       ∃ x o p l, i = .ext "read" false x [.word o, .outMem p l] := by
@@ -876,7 +902,7 @@ theorem sim_readMem (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl :
   rw [hE.cnt_readMem _ _ _ _ _ _ _ htl, ← hlen]
   exact sim_ext hO hl hil hM hok hblk hi hx hclob hE.st_res (v := q.1.result)
     (h' := Flat.Heap.writeBytes s.mem (p.eval s.frame) bs) (w' := q.2) hr hcode
-    (List.forall_mem_append.2 ⟨hpre, by simpa using hE.straight_trap ω⟩) (by simp)
+    (List.forall_mem_append.2 ⟨hpre, hE.straight_trap ω⟩) (by simp; omega)
     (by rw [runIs_append, h1, Option.bind_some, h2])
     (hm2 ▸ region_frame hM.region (hm1 ▸ hF)) (fun k hk _ => by rw [hm2]; exact hwd k hk)
     (hE.keep_kill (hK1.trans hk2))
@@ -888,7 +914,7 @@ theorem sim_readMem (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl :
 /-- The case `read(o, buf, 1)` into slot `x`. Its code loads the descriptor and runs `rdPre`,
 which clears the slot and loads its address, the length and the number. The trap writes at most
 one byte into the slot, and `rdFix` makes the call's value, which is stored into slot `x`. -/
-theorem sim_read (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl : asm.Laws)
+theorem sim_read (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt fix) (hl : asm.Laws)
     (hil : A.isa.Laws) (hsel : select D P = .ok AP) (hwf : P.Wf) (hclob : ClobOk C P) :
     LocalOkK abi C P AP σ lo N (cnt P) fun i => ∃ x o, i = .ext "read" false x [.word o, .out 1] := by
   intro ω κ s m c fn f a j ins hM hi ⟨x, o, he⟩ _
@@ -926,12 +952,12 @@ theorem sim_read (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl : as
   have htm : t4.mem = mb := hm4.trans hm3
   rw [hE.cnt_read]
   refine sim_ext hO hl hil hM hok hblk hi hx hclob hE.st_rd
-    (pre := O.ld (O.argR 0) o ++ O.rdPre x ++ [O.trap] ++ O.rdFix x)
+    (pre := O.ld (O.argR 0) o ++ O.rdPre x ++ (O.trap :: fix) ++ O.rdFix x)
     (v := (s.world.call ω cl false).1) (h' := s.mem) (w' := (s.world.call ω cl false).2)
     (by rw [hO.resolveAt_op]) hcode
     (List.forall_mem_append.2 ⟨List.forall_mem_append.2 ⟨List.forall_mem_append.2
       ⟨hO.straight_ld ω _ o (hE.ld_arg 0 (by omega)), hE.straight_rdPre ω x⟩,
-      by simpa using hE.straight_trap ω⟩, hE.straight_rdFix ω x⟩) (by simp; omega)
+      hE.straight_trap ω⟩, hE.straight_rdFix ω x⟩) (by simp; omega)
     (by rw [runIs_append, runIs_append, runIs_append, h1, Option.bind_some, h2, Option.bind_some,
       h3, Option.bind_some, h4])
     (htm ▸ hRb) (fun k hk' hne => by rw [htm, hrestb k hk' (hne hxk), hrestz k hk' (hne hxk)])

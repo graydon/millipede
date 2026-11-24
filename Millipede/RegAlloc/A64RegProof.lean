@@ -970,12 +970,32 @@ theorem sel_memTail {k c : Nat} {P : Lin.Prog} {i pc : Nat} {fn : Lin.Fn} {x : N
   · simp only [selInstr]
     cases memTail k c _ x o l <;> simp [eq_comm]
 
+/-- On arm64 Linux, `svc #0` runs the handler, writes the result into `x0` and keeps every other
+location register. -/
+theorem sysRun {k c : Nat} (hk : k ≤ 10 ∧ c ≤ 14) :
+    (selOps k c mb).SysRun linux (conv k c mb) ⟨fun r => r.x 8, fun i r => r.x (BitVec.ofNat 5 i),
+      fun v r => r.set 0 v⟩ [] :=
+  Sel.Ops.SysRun.one (fun _ _ => rfl) (fun _ => straightC_svc) fun ω (t : State) (t' : State) ha h => by
+    obtain ⟨v, hv⟩ := trap_regs h
+    have ha' : t.regs.pc % 4 = 0 := ha
+    refine ⟨t'.goto t'.regs (t.regs.pc + 4), ?_, rfl, rfl,
+      by show (t'.goto t'.regs (t.regs.pc + 4)).regs.getZ 0 = t'.regs.getZ 0; simp,
+      by show (t'.goto t'.regs (t.regs.pc + 4)).regs.pc % 4 = 0; simpa using A64.aligned_add4 ha',
+      fun x hx hS => ?_⟩
+    · show A64.exec (linux.trap ω) (.svc 0) (Sel.ilen (A := arch) (.svc 0)) t = _
+      rw [A64.ilen_valid rfl]; simp [A64.exec, ha']; erw [h]; rfl
+    have h0 : loc k x ≠ 0 := fun e => hS (by show loc k x ∈ [(8 : Reg), 0, 1, 2, 0]; rw [e]; simp)
+    show (t'.goto t'.regs (t.regs.pc + 4)).regs.getZ (loc k x) = t.regs.getZ (loc k x)
+    simp only [A64.goto_regs]
+    unfold Regs.getZ
+    simp [hv, show ¬ loc k x = 0#5 from h0]
+
 /-- The register selector's system calls are lawful at `conv k c` for `k ≤ 10`. -/
 theorem selOps_ext {k c : Nat} (hk : k ≤ 10 ∧ c ≤ 14) :
-    (selOps k c mb).ExtLaws linux (conv k c mb) (selector k c mb lvo) (fun P => instrs k c mb lvo P 0 0) where
+    (selOps k c mb).ExtLaws linux (conv k c mb) (selector k c mb lvo) (fun P => instrs k c mb lvo P 0 0) [] where
   linux := ⟨16, Abi.a64LinuxStackTop, _, ⟨fun r => r.x 8, fun i r => r.x (BitVec.ofNat 5 i),
       fun v r => r.set 0 v⟩, rfl, fun _ => rfl,
-    fun i _ hi => by match i, hi with | 0, _ | 1, _ | 2, _ => rfl, fun _ _ => rfl⟩
+    fun i _ hi => by match i, hi with | 0, _ | 1, _ | 2, _ => rfl, sysRun hk⟩
   nums := show LinuxNums.a64.read ≠ LinuxNums.a64.exit ∧ LinuxNums.a64.read ≠ LinuxNums.a64.write ∧
     LinuxNums.a64.write ≠ LinuxNums.a64.exit by decide
   nodup := show [(8 : Reg), 0, 1, 2].Nodup by decide
@@ -1001,21 +1021,8 @@ theorem selOps_ext {k c : Nat} (hk : k ≤ 10 ∧ c ≤ 14) :
     match i, hi with | 0, _ | 1, _ | 2, _ => decide
   st_res := show (0 : Reg) ≠ 15 by decide
   st_rd := show (16 : Reg) ≠ 15 by decide
-  straight_trap _ := straightC_svc
-  run_trap ω (t : State) (t' : State) ha h := by
-    obtain ⟨v, hv⟩ := trap_regs h
-    have ha' : t.regs.pc % 4 = 0 := ha
-    refine ⟨t'.goto t'.regs (t.regs.pc + 4), ?_, rfl, rfl,
-      by show (t'.goto t'.regs (t.regs.pc + 4)).regs.getZ 0 = t'.regs.getZ 0; simp,
-      by show (t'.goto t'.regs (t.regs.pc + 4)).regs.pc % 4 = 0; simpa using A64.aligned_add4 ha',
-      fun x hx hS => ?_⟩
-    · show A64.exec (linux.trap ω) (.svc 0) (Sel.ilen (A := arch) (.svc 0)) t = _
-      rw [A64.ilen_valid rfl]; simp [A64.exec, ha']; erw [h]; rfl
-    have h0 : loc k x ≠ 0 := fun e => hS (by show loc k x ∈ [(8 : Reg), 0, 1, 2, 0]; rw [e]; simp)
-    show (t'.goto t'.regs (t.regs.pc + 4)).regs.getZ (loc k x) = t.regs.getZ (loc k x)
-    simp only [A64.goto_regs]
-    unfold Regs.getZ
-    simp [hv, show ¬ loc k x = 0#5 from h0]
+  straight_trap _ i hi := by
+    obtain rfl : i = _ := List.mem_singleton.1 hi; exact straightC_svc
   straight_mv _ d _ hd := straightC_all (fun i hi => by
     obtain rfl : i = _ := List.mem_singleton.1 hi; exact A64.mv_plain hd.1) (fun i hi => by
     obtain rfl : i = _ := List.mem_singleton.1 hi; exact A64.mv_k29 hd.2)
