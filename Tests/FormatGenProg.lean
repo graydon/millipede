@@ -29,8 +29,8 @@ set_option mp.autoSpec false in
 bytes at the start of `out`, 0 when no batch is at `pos`, and 1 when the parser accepts a batch
 that the validator rejects. -/
 mp def echoOne (s : &[UInt8; 256]) (pos : &mut UInt64) (b : &mut Batch) (out : &mut [UInt8; 64])
-    requires pos.toNat ≤ s.len.toNat ∧ batchFmt.maxSize ≤ out.len.toNat
-    ensures result.toNat ≤ 58 ∧ (result ≠ 0 → pos'.toNat ≤ s.len.toNat) : UInt64 := do
+    requires pos ≤ s.len ∧ batchFmt.maxSize ≤ out.len
+    ensures result ≤ 58 ∧ (result ≠ 0 → pos' ≤ s.len) : UInt64 := do
   let mut q := pos
   let v := Batch.validAt (&s) (&mut q)
   let ok := Batch.parseAt (&s) (&mut pos) (&mut b)
@@ -65,7 +65,7 @@ def BInv (r : BRoot) : Prop := r.inLen.toNat ≤ 256 ∧ r.pos.toNat ≤ r.inLen
 
 /-- Read more input, until the end of the input or a full buffer. -/
 mp def bFill (inb : &mut Arr UInt8 256) (inLen : &mut UInt64) (eof : &mut UInt64)
-    requires inLen.toNat ≤ 256 ensures inLen.toNat ≤ inLen'.toNat ∧ inLen'.toNat ≤ 256 : Unit := do
+    requires inLen ≤ 256 ensures inLen ≤ inLen' ∧ inLen' ≤ 256 : Unit := do
   let n := inLen
   let k := bRead 0 (&mut inb[n..256])
   let stop := k == 0 || k > 256 - n

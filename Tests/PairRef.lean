@@ -33,7 +33,7 @@ mp def swapPair (r : &mut (UInt64 × UInt64)) : Unit := do
 
 /-- Swaps two elements of an array through a callee that takes the pair `&mut (a[i], a[j])`. -/
 mp def swapVia (a0 : Arr UInt64 4) (i j : UInt64)
-    requires i.toNat < 4 ∧ j.toNat < 4 ∧ i.toNat ≠ j.toNat : Arr UInt64 4 := do
+    requires i < 4 ∧ j < 4 ∧ i ≠ j : Arr UInt64 4 := do
   let mut a := a0
   let _ := swapPair (&mut (a[i], a[j]))
   a
@@ -56,7 +56,7 @@ mp def bumpBoth (r : &mut (Cell × Cell)) (d : UInt64) : UInt64 := do
   r.fst.v +% r.snd.n
 
 mp def bumpVia (t0 : Arr Cell 3) (i j : UInt64)
-    requires i.toNat < 3 ∧ j.toNat < 3 ∧ i.toNat ≠ j.toNat : Arr Cell 3 := do
+    requires i < 3 ∧ j < 3 ∧ i ≠ j : Arr Cell 3 := do
   let mut t := t0
   let _ := bumpBoth (&mut (t[i], t[j])) 10
   t

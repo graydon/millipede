@@ -40,7 +40,7 @@ mp def dbl (k : UInt64) requires Small k ensures Twice k result : UInt64 := k +%
 /-- info: the obligations of `pick0` were not discharged automatically; prove them with `mp prove pick0.safe := …` (the goal is `pick0.SafeGoal`); left:
 k : UInt64
 h : Small k
-⊢ k.toNat < 4 -/
+⊢ ↑k < 4 -/
 #guard_msgs in
 set_option mp.unfoldPreds false in
 mp def pick0 (k : UInt64) requires Small k : UInt64 :=
@@ -66,7 +66,7 @@ example : ∀ ω n, Bounded (bounded.run ω n).1 := bounded.inv
 `mp_inst_posts` instantiates the contract at the call's arguments first. -/
 
 mp def underBudget (seen : Q byte) (cap : Q KiB) requires cap ≤ 64
-    ensures result = true → seen.toNat < cap.toNat * 1024 : Bool :=
+    ensures result = true → seen < cap * 1024 : Bool :=
   seen < cap.to byte
 
 #guard_msgs in
@@ -131,8 +131,8 @@ def WeakInv (r : Hold) : Prop := r.pool.Inv ∧ r.n.toNat ≤ 8
 
 /-- info: the obligations of `hPush` were not discharged automatically; prove them with `mp prove hPush.safe := …` (the goal is `hPush.SafeGoal`); left:
 r : Hold
-h : WeakInv r ∧ r.n < 8
-⊢ r.pool.live.toNat < 8
+h : WeakInv r ∧ ↑r.n < 8
+⊢ ↑r.pool.live < 8
 hint: a goal about an arena's cells in use usually needs the keys held in the invariant: `A.KeyStack s keys n` (a stack of keys in `Slots`, Millipede/Lib/Alloc.lean; doc/reference/surface.md, "Library") -/
 #guard_msgs in
 mp def hPush (r : &mut Hold) (v : UInt64) requires WeakInv r ∧ r.n < 8 : Unit := do

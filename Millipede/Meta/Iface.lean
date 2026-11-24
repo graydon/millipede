@@ -134,7 +134,10 @@ def IfaceOp.fields (op : IfaceOp) : CommandElabM (Array Syntax) := withRef op.st
   let tupC ← (← (ctx.filter (·.2.1 == .mut)).mapM (carStx ·.2.2)).foldrM
     (fun c acc => `($c × $acc)) (← `(Unit))
   let resC ← if op.isRef then `($(← carStx op.ret) × $tupC) else carStx op.ret
-  let req ← op.req?.getDM `(True)
+  -- The contract reads words as naturals, like that of `mp def`.
+  let req ← match op.req? with
+    | some r => `(contract% $r)
+    | none => `(True)
   let (fnTy, body, reqFn, safe) ← if op.isRef then
       pure (← `(Millipede.FnRef [$psT,*] [$osT,*] $rT), ← `(Millipede.FnRef.body $xF),
         ← `(Millipede.FnRef.requires $xF), ← `(Millipede.FnRef.Safe $xF))
@@ -160,7 +163,7 @@ def IfaceOp.fields (op : IfaceOp) : CommandElabM (Array Syntax) := withRef op.st
     let (post, _) ← (ctx.filter (·.2.1 == .mut)).foldlM (fun (acc, path) (n, _, _) => do
         let n' := mkIdentFrom n (n.getId.appendAfter "'")
         pure ((← `(let $n' := ($path).1; $acc)), ← `(($path).2)))
-      (ens, ← `(r.2))
+      (← `(contract% $ens), ← `(r.2))
     let post ← `(fun (r : $resC) => let $(mkIdentFrom ens `result) := $res; $post)
     out := out.push (← `(Lean.Parser.Command.structSimpleBinder| $(fid "_spec"):ident :
       $(← all (← tripleStx req call post))))

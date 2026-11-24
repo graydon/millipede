@@ -44,15 +44,15 @@ mp def Ring.new (v : T) ensures result.head = 0 ∧ result.len = 0 : Ring T n :=
 mp def Ring.size (r : &Ring T n) ensures result = r.len : UInt64 := r.len
 
 /-- Appends `v` after the last element. -/
-mp def Ring.push (r : &mut Ring T n) (v : T) requires Ring.Inv T n r ∧ r.len.toNat < n
-    ensures Ring.Inv T n r' ∧ r'.len.toNat = r.len.toNat + 1 : Unit := do
+mp def Ring.push (r : &mut Ring T n) (v : T) requires Ring.Inv T n r ∧ r.len < n
+    ensures Ring.Inv T n r' ∧ r'.len = r.len + 1 : Unit := do
   let i := (r.head +% r.len) % n
   r.buf[i] := v
   r.len := r.len +% 1
 
 /-- Removes and returns the first element. -/
-mp def Ring.pop (r : &mut Ring T n) requires Ring.Inv T n r ∧ 0 < r.len.toNat
-    ensures Ring.Inv T n r' ∧ r'.len.toNat + 1 = r.len.toNat : T := do
+mp def Ring.pop (r : &mut Ring T n) requires Ring.Inv T n r ∧ 0 < r.len
+    ensures Ring.Inv T n r' ∧ r'.len + 1 = r.len : T := do
   let v := r.buf[r.head]
   r.head := (r.head +% 1) % n
   r.len := r.len -% 1

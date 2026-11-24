@@ -39,7 +39,7 @@ mp def walk (a : Arr UInt64 4) : UInt64 := do
 
 mp prove walk.safe := by
   mp_auto invariants
-  · fun _ _ (s, j, _) => j.toNat + s.toNat = 4
+  · fun _ _ (s, j, _) => j + s = 4
 
 example := @walk.safe
 
@@ -59,13 +59,13 @@ mp def walk2 (a : Arr UInt64 4) : UInt64 := do
 
 /-- error: mp_auto: this loop invariant does not prove the obligations of its loop or is not kept by an iteration (about `j`); left:
 j : UInt64
-⊢ j.toNat < 4
+⊢ ↑j < 4
 ---
 error: the proof is incomplete -/
 #guard_msgs in
 mp prove walk2.safe := by
   mp_auto invariants
-  · fun (s, _) => s.toNat ≤ 4
+  · fun (s, _) => s ≤ 4
 
 /-! ## An arena client
 
@@ -100,7 +100,7 @@ mp def Store.sum (s : &mut A.S) (xs : &Arr UInt64 8) requires A.Inv s ∧ A.used
 #guard_msgs in
 mp prove Store.sum.spec := by
   mp_auto invariants
-  · fun _ _ (n, s, _) => A.Inv s ∧ A.used s ≤ n.toNat ∧ n.toNat ≤ 4
+  · fun _ _ (n, s, _) => A.Inv s ∧ A.used s ≤ n ∧ n ≤ 4
 
 example : Store.sum.SafeGoal A h4 := Store.sum.safe A h4
 
@@ -123,7 +123,7 @@ mp def Store.sum2 (s : &mut A.S) (xs : &Arr UInt64 8) requires A.Inv s ∧ A.use
 
 mp prove Store.sum2.safe := by
   mp_auto invariants
-  · fun _ _ (n, s, _, _, _, _, _) => A.Inv s ∧ A.used s ≤ n.toNat ∧ n.toNat ≤ 4
+  · fun _ _ (n, s, _, _, _, _, _) => A.Inv s ∧ A.used s ≤ n ∧ n ≤ 4
 
 #guard_msgs (drop info) in
 /-- A callee whose loop has no contract, so the caller's contract is proved automatically with

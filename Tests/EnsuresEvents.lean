@@ -102,7 +102,7 @@ mp def cntInit : UInt64 := 0
 mp def cntStep (c : &mut UInt64)
     ensures (c = 3 → events = [exitEvent 0] ∧ exited) ∧
       (c ≠ 3 → events = [writeCall.event (ω.answer history writeCall)] ∧ exited = false ∧
-        c' = c + 1)
+        c' = c +% 1)
     : Unit := do
   if c == 3 then
     let _x := sysExit 0
@@ -164,8 +164,9 @@ mp def cntStepR (c : &mut UInt64) requires c ≤ 3
 mp program cntR (root : UInt64) init cntInit step cntStepR invariant fun c => c ≤ 3
 
 example (ω : Oracle) (r : UInt64) (h evs : List Event) (e : Bool) (r' : UInt64) :
-    cntR.stepRel ω r h evs e r' = (r ≤ 3 → r' ≤ 3 ∧ (r = 3 → evs = [exitEvent 0] ∧ e = true) ∧
-      (r ≠ 3 → evs = [writeCall.event (ω.answer h writeCall)] ∧ e = false ∧ r' = r + 1)) := rfl
+    cntR.stepRel ω r h evs e r' = (r.toNat ≤ 3 → r'.toNat ≤ 3 ∧ (r = 3 → evs = [exitEvent 0] ∧ e = true) ∧
+      (r ≠ 3 → evs = [writeCall.event (ω.answer h writeCall)] ∧ e = false ∧
+        r'.toNat = r.toNat + 1)) := rfl
 
 example := @cntR.events_reach
 
@@ -401,7 +402,7 @@ set_option mp.autoSpec false in
 mp def cntStep2 (c : &mut UInt64)
     ensures (c = 3 → events = [exitEvent 0] ∧ exited) ∧
       (c ≠ 3 → events = [writeCall.event (ω.answer history writeCall)] ∧ exited = false ∧
-        c' = c + 1)
+        c' = c +% 1)
     : Unit := do
   if c == 3 then
     let _x := sysExit 0

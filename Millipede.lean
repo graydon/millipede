@@ -32,6 +32,7 @@ import Millipede.Object.Elf.Load
 import Millipede.Object.Elf.Laws
 import Millipede.Meta.MpDef
 import Millipede.Meta.Overflow
+import Millipede.Meta.NatContract
 import Millipede.Target.X64.Instr
 import Millipede.Target.X64.Encode
 import Millipede.Target.X64.Decode

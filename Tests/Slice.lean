@@ -21,19 +21,19 @@ set_option experimental.vcgen true
 def iota16 : Arr UInt8 16 := Vector.ofFn fun i => UInt8.ofNat i.val
 
 mp def fillMid (a0 : Arr UInt8 16) (lo hi : UInt64) (v : UInt8)
-    requires lo.toNat ≤ hi.toNat ∧ hi.toNat ≤ 16 : Arr UInt8 16 := do
+    requires lo ≤ hi ∧ hi ≤ 16 : Arr UInt8 16 := do
   let mut a := a0
   let _ := Slice.fill (&mut a[lo..hi]) v
   a
 
 mp def revMid (a0 : Arr UInt8 16) (lo hi : UInt64)
-    requires lo.toNat ≤ hi.toNat ∧ hi.toNat ≤ 16 : Arr UInt8 16 := do
+    requires lo ≤ hi ∧ hi ≤ 16 : Arr UInt8 16 := do
   let mut a := a0
   let _ := Slice.reverse (&mut a[lo..hi])
   a
 
 mp def copyMid (a0 b : Arr UInt8 16) (lo hi : UInt64)
-    requires lo.toNat ≤ hi.toNat ∧ hi.toNat ≤ 16 : Arr UInt8 16 := do
+    requires lo ≤ hi ∧ hi ≤ 16 : Arr UInt8 16 := do
   let mut a := a0
   let _ := Slice.copy (&mut a[lo..hi]) (&b[0..3])
   a
@@ -81,7 +81,7 @@ example : (ByteBuf.append.exp 16 (by decide)).memOk = true := by decide
 obligations follow from the callee's contract, since the first call keeps the cells below the
 length full. -/
 mp def fillTwice (s : &mut [UInt64; 8]) (v w : UInt64)
-    ensures ∀ k < 8, s'.cell k = if k < s.len.toNat then some w else s.cell k : Unit :=
+    ensures ∀ k < 8, s'.cell k = if k < s.len then some w else s.cell k : Unit :=
   let _ := Slice.fill (&mut s) v
   let _ := Slice.fill (&mut s) w
   ()

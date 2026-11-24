@@ -156,9 +156,9 @@ set_option mp.autoSpec false in
 `out`; the result is the response's length, or 0 when no request parses. -/
 mp def phandle (s : &[UInt8; 256]) (pos : &mut UInt64) (q : &mut PReq) (acc : &mut Acc)
     (resp : &mut PResp) (out : &mut [UInt8; 64])
-    requires pos.toNat ≤ s.len.toNat ∧ AccOk acc ∧ 9 ≤ out.len.toNat
-    ensures AccOk acc' ∧ result.toNat ≤ 9 ∧ (result ≠ 0 → pos'.toNat ≤ s.len.toNat) ∧
-      Handled preqFmt prespFmt ptServe (Slots.bytes s s.len.toNat) pos acc.model result pos'
+    requires pos ≤ s.len ∧ AccOk acc ∧ 9 ≤ out.len
+    ensures AccOk acc' ∧ result ≤ 9 ∧ (result ≠ 0 → pos' ≤ s.len) ∧
+      Handled preqFmt prespFmt ptServe (Slots.bytes s s.len) pos acc.model result pos'
         acc'.model out out' : UInt64 := do
   let ok := PReq.parseAt (&s) (&mut pos) (&mut q)
   if !ok then return 0

@@ -63,7 +63,7 @@ says what is left to prove, and leaves the goal for `mp prove`:
 the obligations of `closerOf1` were not discharged automatically; prove them with
 `mp prove closerOf1.safe := …` (the goal is `closerOf1.SafeGoal`); left:
 k : UInt64
-⊢ k.toNat < 4
+⊢ ↑k < 4
 ```
 
 The lines after `left:` are the first goal that the attempt could not close, with the hypotheses
@@ -189,7 +189,7 @@ not proved, so one invariant serves both. From `Tests/LoopSafe.lean`:
 ```lean
 mp prove Store.sum.spec := by
   mp_auto invariants
-  · fun _ _ (n, s, _) => A.Inv s ∧ A.used s ≤ n.toNat ∧ n.toNat ≤ 4
+  · fun _ _ (n, s, _) => A.Inv s ∧ A.used s ≤ n ∧ n ≤ 4
 ```
 
 The command reports that `Store.sum.safe` was proved with the contract's loop invariants. The
@@ -282,8 +282,10 @@ The options are set for one definition with `set_option … in`, or for the rest
 | `mp.analyser` | `true` | run the verified analyser before `mp_safe` |
 | `mp.analyser.trace` | `false` | log what the analyser certified at each `mp def` |
 | `mp.normalForm` | `true` | define the Lean function `f` and its equations |
+| `mp.warnContractSub` | `true` | warn of a subtraction of naturals in a contract that nothing in the contract bounds |
 | `mp.selftest.doMutant` | `""` | seeds a bug into the translation of blocks, for one self-test |
 | `mp.format.seedBug` | `0` | test only: `mp format` emits a wrong parser, so that its proof fails (see Proofs of generated formats) |
+| `mp.contract.seedBug` | `false` | test only: a contract reads `x + y` about words as `↑(x + y)`, so that its tests fail (Tests/NatContracts.lean) |
 | `mp.selftest.badProof` | `""` | gives the generated theorems of one name, such as `exp_run`, a proof the kernel rejects (Tests/FailedDefs.lean) |
 
 With `mp.autoSafe false`, a function without partial operations still gets `f.safe`, and the

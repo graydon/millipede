@@ -65,7 +65,7 @@ include hN
 /-- The resource that the path of the target in `[tlo, thi)` names: 0 the home page, 1
 `/hello.txt`, 2 `/style.css`, 3 the counter, 4 none. -/
 mp def routeAt (s : &[UInt8; N]) (tlo thi : UInt64)
-    requires tlo.toNat ≤ thi.toNat ∧ thi.toNat ≤ s.len.toNat : UInt64 := do
+    requires tlo ≤ thi ∧ thi ≤ s.len : UInt64 := do
   let q := scan (&s) tlo thi 63 true
   let n := q -% tlo
   let a := pRoot

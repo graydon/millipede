@@ -37,7 +37,7 @@ include h3
 /-- One request, which uses three cells, freeing one before the third is allocated, and returns
 the sum of the values read back. -/
 mp def Reqs.serve (a : &mut A.S) (x y z : UInt64) requires A.Inv a ∧ A.used a + 3 ≤ A.cap
-    ensures result = x + y + z ∧ A.Inv a' : UInt64 :=
+    ensures result = x +% y +% z ∧ A.Inv a' : UInt64 :=
   let k1 := A.alloc! (&mut a) x
   let k2 := A.alloc! (&mut a) y
   let v1 := A.free (&mut a) k1

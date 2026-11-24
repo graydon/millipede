@@ -22,7 +22,7 @@ set_option experimental.vcgen true
 
 set_option mp.autoSpec false in
 /-- The number of decimal digits of `v`. -/
-mp def decLen (v : UInt64) ensures 1 ≤ result.toNat ∧ result.toNat ≤ 20 : UInt64 := do
+mp def decLen (v : UInt64) ensures 1 ≤ result ∧ result ≤ 20 : UInt64 := do
   let mut x := v
   let mut c : UInt64 := 0
   for _ in 0...20 do
@@ -34,7 +34,7 @@ mp def decLen (v : UInt64) ensures 1 ≤ result.toNat ∧ result.toNat ≤ 20 : 
 mp prove decLen.spec := by
   intro v
   mp_auto invariants
-  · fun done _ (c, _, _) => c.toNat ≤ done.length
+  · fun done _ (c, _, _) => c ≤ done.length
 
 section
 variable (cap : Nat) (hcap : cap < 2 ^ 64)

@@ -46,7 +46,7 @@ instance : Inhabited Entry := ⟨⟨0, ⟨0, Vector.replicate 16 0⟩, ⟨0, Vec
 set_option mp.autoSpec false in
 /-- Whether two keys are equal. -/
 mp def keyEq (a : &LBytes 16) (b : &LBytes 16)
-    requires a.len.toNat ≤ 16 ∧ b.len.toNat ≤ 16
+    requires a.len ≤ 16 ∧ b.len ≤ 16
     ensures result = decide (a.bytes = b.bytes) : Bool := do
   if a.len != b.len then return false
   let mut eq := true
@@ -131,8 +131,8 @@ theorem lookup_eq {t : Arr Entry 4} {k : List UInt8} {i : Nat} (hi : i ≤ 4)
 
 set_option mp.autoSpec false in
 /-- The index of the used entry with key `k`, or 4. -/
-mp def find (t : &Arr Entry 4) (k : &LBytes 16) requires TabOk t ∧ k.len.toNat ≤ 16
-    ensures result.toNat = lookup (absTab t) k.bytes : UInt64 := do
+mp def find (t : &Arr Entry 4) (k : &LBytes 16) requires TabOk t ∧ k.len ≤ 16
+    ensures result = lookup (absTab t) k.bytes : UInt64 := do
   for i in 0...4 do
     if t[i].used == 1 && keyEq (&t[i].key) (&k) then return i
   return 4
@@ -192,7 +192,7 @@ theorem freeAt_eq {t : Arr Entry 4} {i : Nat} (hi : i ≤ 4) (hf : i < 4 → Fre
 
 set_option mp.autoSpec false in
 /-- The index of an unused entry, or 4. -/
-mp def freeSlot (t : &Arr Entry 4) ensures result.toNat = freeAt (absTab t) : UInt64 := do
+mp def freeSlot (t : &Arr Entry 4) ensures result = freeAt (absTab t) : UInt64 := do
   for i in 0...4 do
     if t[i].used != 1 then return i
   return 4
@@ -323,8 +323,8 @@ theorem KResp.toVal_eq (r : KResp) : r.toVal = respVal r.id.toNat r.status.toNat
 set_option mp.autoSpec false in
 /-- Answer the request `q` from the store `tab` into `resp`. -/
 mp def serve (tab : &mut Arr Entry 4) (q : &KReq) (resp : &mut KResp)
-    requires TabOk tab ∧ ReqOk q ∧ resp.val.len.toNat ≤ 32
-    ensures TabOk tab' ∧ resp'.val.len.toNat ≤ 32 ∧ respFmt.ok resp'.toVal ∧
+    requires TabOk tab ∧ ReqOk q ∧ resp.val.len ≤ 32
+    ensures TabOk tab' ∧ resp'.val.len ≤ 32 ∧ respFmt.ok resp'.toVal ∧
       (absTab tab', resp'.toVal) = kvServe (absTab tab) q.toVal : Unit := do
   let op := q.op
   let i := find (&tab) (&q.key)
@@ -462,10 +462,10 @@ set_option mp.autoSpec false in
 `out`; the result is the response's length, or 0 when no request parses. -/
 mp def handle (s : &[UInt8; 256]) (pos : &mut UInt64) (q : &mut KReq) (tab : &mut Arr Entry 4)
     (resp : &mut KResp) (out : &mut [UInt8; 64])
-    requires pos.toNat ≤ s.len.toNat ∧ TabOk tab ∧ resp.val.len.toNat ≤ 32 ∧ 37 ≤ out.len.toNat
-    ensures TabOk tab' ∧ resp'.val.len.toNat ≤ 32 ∧ result.toNat ≤ 37 ∧
-      (result ≠ 0 → pos'.toNat ≤ s.len.toNat) ∧
-      Handled (Slots.bytes s s.len.toNat) pos (absTab tab) result pos' (absTab tab') out out' :
+    requires pos ≤ s.len ∧ TabOk tab ∧ resp.val.len ≤ 32 ∧ 37 ≤ out.len
+    ensures TabOk tab' ∧ resp'.val.len ≤ 32 ∧ result ≤ 37 ∧
+      (result ≠ 0 → pos' ≤ s.len) ∧
+      Handled (Slots.bytes s s.len) pos (absTab tab) result pos' (absTab tab') out out' :
       UInt64 := do
   let ok := KReq.parseAt (&s) (&mut pos) (&mut q)
   if !ok then return 0
@@ -568,10 +568,10 @@ set_option mp.autoSpec false in
 /-- Read more input, until the end of the input or a full buffer. The contract is one read of
 `KV.readsN`: the call `KV.readCall` and what its reply does (`ReadStep`). -/
 mp def fill (inb : &mut Arr UInt8 256) (inLen : &mut UInt64) (eof : &mut UInt64)
-    requires inLen.toNat ≤ 256
-    ensures events = [(KV.readCall inLen.toNat).event (ω.answer history (KV.readCall inLen.toNat))] ∧
-      exited = false ∧ inLen.toNat ≤ inLen'.toNat ∧ inLen'.toNat ≤ 256 ∧
-      ReadStep (ω.answer history (KV.readCall inLen.toNat)) inb inLen eof inb' inLen' eof' :
+    requires inLen ≤ 256
+    ensures events = [(KV.readCall inLen).event (ω.answer history (KV.readCall inLen))] ∧
+      exited = false ∧ inLen ≤ inLen' ∧ inLen' ≤ 256 ∧
+      ReadStep (ω.answer history (KV.readCall inLen)) inb inLen eof inb' inLen' eof' :
       Unit := do
   let n := inLen
   let k := kvRead 0 (&mut inb[n..256])

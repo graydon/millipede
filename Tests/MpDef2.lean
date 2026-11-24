@@ -133,7 +133,7 @@ example (ω : Oracle) (w : World) (a : Vector UInt64 4) :
     sumArr.exp.safe ω (.cons a .nil) w := sumArr.safe ω w a
 
 /-- The obligation of `a[i]` is discharged from the `requires` clause. -/
-mp def getBang (a : Arr UInt64 4) (i : UInt64) requires i.toNat < 4 : UInt64 := a[i]
+mp def getBang (a : Arr UInt64 4) (i : UInt64) requires i < 4 : UInt64 := a[i]
 
 example (ω : Oracle) (w : World) (a : Vector UInt64 4) (i : UInt64) (h : i.toNat < 4) :
     getBang.exp.safe ω (.cons i (.cons a .nil)) w := getBang.safe ω w a i h
@@ -223,7 +223,7 @@ example : (bumpItem ⟨0, #v[1, 2, 3, 4]⟩).run = ⟨1, #v[1, 2, 13, 4]⟩ := b
 /-- `pair` borrows two elements of one array together, with the obligation `i ≠ j` discharged
 from `requires`. -/
 mp def swapElems (a0 : Arr UInt64 4) (i j : UInt64)
-    requires i.toNat < 4 ∧ j.toNat < 4 ∧ i.toNat ≠ j.toNat : Arr UInt64 4 := do
+    requires i < 4 ∧ j < 4 ∧ i ≠ j : Arr UInt64 4 := do
   let mut a := a0
   let _ := (let r := &mut (a.pair i j); swap (&mut r.fst) (&mut r.snd))
   a
@@ -309,7 +309,7 @@ mp def bumpLast (s : &mut [UInt64; 8]) (d : UInt64) : Unit := do
 /-- A caller passes slices with static and run-time bounds and the length is filled in for it.
 The obligations that each slice fits and that each callee's `requires` holds are discharged
 automatically. -/
-mp def sliceCaller (x k : UInt64) requires k.toNat ≤ 8 : UInt64 := do
+mp def sliceCaller (x k : UInt64) requires k ≤ 8 : UInt64 := do
   let mut a := Vector.replicate 8 x
   let _ := bumpLast (&mut a[2..5]) 7
   let _ := bumpLast (&mut a[0..k]) 1
@@ -324,27 +324,27 @@ example (ω : Oracle) (w : World) (x k : UInt64) (h : k.toNat ≤ 8) :
 
 /-- The pair borrow `(a[i], a[j])` is the place `a.pair i j`, with the obligation `i ≠ j`. -/
 mp def pairBorrow (a0 : Arr UInt64 4) (i j : UInt64)
-    requires i.toNat < 4 ∧ j.toNat < 4 ∧ i.toNat ≠ j.toNat : Arr UInt64 4 := do
+    requires i < 4 ∧ j < 4 ∧ i ≠ j : Arr UInt64 4 := do
   let mut a := a0
   let _ := (do let r := &mut (a[i], a[j]); r.fst := r.snd +% 1; ())
   a
 
 example : (pairBorrow #v[1, 2, 3, 4] 0 3).run.1 = #v[5, 2, 3, 4] := by decide
 example (ω : Oracle) (w : World) (a0 : Vector UInt64 4) (i j : UInt64) (h : i.toNat < 4)
-    (h' : j.toNat < 4) (hij : i.toNat ≠ j.toNat) :
+    (h' : j.toNat < 4) (hij : i ≠ j) :
     pairBorrow.exp.safe ω (.cons j (.cons i (.cons a0 .nil))) w := pairBorrow.safe ω w a0 i j ⟨h, h', hij⟩
 
 -- Without a guard, `mp def` reports the obligation that `s[1]` is full as open, because it
 -- fails when `s.len ≤ 1`.
 /-- info: the obligations of `unguarded` were not discharged automatically; prove them with `mp prove unguarded.safe := …` (the goal is `unguarded.SafeGoal`); left:
 s : Slots UInt64 4
-h : s.len.toNat ≤ 4 ∧ ∀ (k : Nat), k < s.len.toNat → s.isFull k = true
+h : ↑s.len ≤ 4 ∧ ∀ (k : Nat), k < ↑s.len → s.isFull k = true
 ⊢ s.isFull 1 = true -/
 #guard_msgs in
 mp def unguarded (s : &[UInt64; 4]) : UInt64 := s[1]
 
 -- With `requires 2 ≤ s.len.toNat` the same obligation is discharged.
-mp def guarded (s : &[UInt64; 4]) requires 2 ≤ s.len.toNat : UInt64 := s[1]
+mp def guarded (s : &[UInt64; 4]) requires 2 ≤ s.len : UInt64 := s[1]
 example : guarded.fnRef.Safe := guarded.Safe
 
 -- Rejected slice programs.
@@ -371,7 +371,7 @@ mp def useWhileSliced (x : UInt64) : UInt64 := do
 
 /-- error: `a` is used here while an overlapping place is borrowed with `&mut` by `r`; while `r` is live, no overlapping place may be used except through `r` -/
 #guard_msgs in
-mp def pairUseWhile (x i j : UInt64) requires i.toNat < 4 ∧ j.toNat < 4 ∧ i ≠ j : UInt64 := do
+mp def pairUseWhile (x i j : UInt64) requires i < 4 ∧ j < 4 ∧ i ≠ j : UInt64 := do
   let mut a := Vector.replicate 4 x
   let _ := (do let r := &mut (a[i], a[j]); r.fst := a[0]; ())
   a[0]
@@ -393,7 +393,7 @@ mp def subSlice (s : &mut [UInt64; 8]) : Unit :=
 
 /-- info: the obligations of `subSliceNoGuard` were not discharged automatically; prove them with `mp prove subSliceNoGuard.safe := …` (the goal is `subSliceNoGuard.SafeGoal`); left:
 s : Slots UInt64 8
-h : s.len.toNat ≤ 8 ∧ ∀ (k : Nat), k < s.len.toNat → s.isFull k = true
+h : ↑s.len ≤ 8 ∧ ∀ (k : Nat), k < ↑s.len → s.isFull k = true
 ⊢ s.isFull 0 = true -/
 #guard_msgs in
 mp def subSliceNoGuard (s : &mut [UInt64; 8]) : Unit :=
@@ -410,7 +410,7 @@ mp def loopNotLen (s : &[UInt64; 8]) (n : UInt64) : UInt64 := do
 
 /-- The callee's `requires` becomes an obligation of the caller, discharged here from the
 caller's own `requires`. -/
-mp def twice (a : Arr UInt64 4) (i : UInt64) requires i.toNat < 4 : UInt64 :=
+mp def twice (a : Arr UInt64 4) (i : UInt64) requires i < 4 : UInt64 :=
   let x := getBang a i
   x +% x
 

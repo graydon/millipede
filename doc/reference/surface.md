@@ -29,7 +29,7 @@ The following table lists every command, tactic and attribute, with the part tha
 
 | form | part |
 |---|---|
-| `mp def`, `requires`, `ensures` | [definitions.md](definitions.md) |
+| `mp def`, `requires`, `ensures`, `contract%`, `wrap` | [definitions.md](definitions.md) |
 | `mp extern`, `noreturn` | [definitions.md](definitions.md) |
 | `mp capability`, `for` | [definitions.md](definitions.md) |
 | `mp program`, `invariant` | [definitions.md](definitions.md) |
@@ -61,9 +61,11 @@ An option is set for one definition with `set_option … in`, or for the rest of
 | `mp.autoSpec`, `mp.unfoldPreds` | `true` | [proofs.md](proofs.md) |
 | `mp.analyser`, `mp.analyser.trace` | `true`, `false` | [proofs.md](proofs.md) |
 | `mp.normalForm` | `true` | [proofs.md](proofs.md) |
+| `mp.warnContractSub` | `true` | [proofs.md](proofs.md) |
 | `mp.selftest.doMutant` | `""` | [proofs.md](proofs.md) |
 | `mp.selftest.badProof` | `""` | [proofs.md](proofs.md) |
 | `mp.format.seedBug` | `0` | [proofs.md](proofs.md) |
+| `mp.contract.seedBug` | `false` | [proofs.md](proofs.md) |
 | `mp.flow.seedBug` | `0` | [definitions.md](definitions.md) |
 | `mp.opt.inline`, `mp.opt.fold`, `mp.opt.dce`, `mp.opt.strength` | `true` | [tools.md](tools.md) |
 | `mp.regalloc` | `true` | [tools.md](tools.md) |

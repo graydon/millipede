@@ -52,7 +52,7 @@ end
 
 /-! ## Two arenas of one type, whose obligation is left and is false -/
 
-mp def mix2 (a b : &mut Pool8) (v : UInt64) requires a.Inv ∧ a.live.toNat < 8 ∧ b.Inv : UInt64 :=
+mp def mix2 (a b : &mut Pool8) (v : UInt64) requires a.Inv ∧ a.live < 8 ∧ b.Inv : UInt64 :=
   let k := Pool8.alloc! (&mut a) v
   Pool8.free (&mut b) k
 
@@ -86,7 +86,7 @@ mp def Twice.f (a : &mut A.S) (v : UInt64) requires A.Inv a ∧ A.used a < A.cap
 end
 
 /-- Use of a bump index after `reset`. -/
-mp def stale (b : &mut Bump8) (x : &Bump8.Ix) requires b.Inv ∧ x.idx.toNat < b.len.toNat :
+mp def stale (b : &mut Bump8) (x : &Bump8.Ix) requires b.Inv ∧ x.idx < b.len :
     UInt64 :=
   let _ := Bump8.reset (&mut b)
   Bump8.get! (&b) (&x)
@@ -131,7 +131,7 @@ example : ¬ ∀ (s : Pool8) (v : UInt64), ⦃s.Inv ∧ s.live.toNat < 8⦄ badA
   revert this; decide
 
 /-- A `free` that returns `0` instead of the cell's value. -/
-mp def BadBump.free (b : &mut Bump8) (x : Bump8.Ix) requires b.Inv ∧ x.idx.toNat < b.len.toNat :
+mp def BadBump.free (b : &mut Bump8) (x : Bump8.Ix) requires b.Inv ∧ x.idx < b.len :
     UInt64 := 0
 
 /--

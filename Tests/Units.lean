@@ -39,7 +39,7 @@ example : sizeW.exp.total = true := rfl
 -- is not discharged when the arguments have no bounds.
 /-- info: the obligations of `sizeO` were not discharged automatically; prove them with `mp prove sizeO.safe := …` (the goal is `sizeO.SafeGoal`); left:
 n : UInt64
-⊢ n.toNat * 4096 < 18446744073709551616 -/
+⊢ ↑n * 4096 < 18446744073709551616 -/
 #guard_msgs in
 mp def sizeO (n : Q page) (hdr : Q KiB) (tail : Q byte) : Q byte :=
   n.to byte + hdr.to byte + tail
@@ -64,7 +64,7 @@ mp def mixed (a b : Q ms) (k : UInt64) : Bool :=
   let c := a *% 3 +% k *% b -% b / 2 +% ms 1 +% (sec 2).toWrap ms
   c < b || c == a || c != b && c >= ms 0
 
-mp def idx (tbl : Arr UInt64 8) (i : Q byte) requires i.toNat < 8 : UInt64 := tbl[i.val]
+mp def idx (tbl : Arr UInt64 8) (i : Q byte) requires i < 8 : UInt64 := tbl[i.val]
 
 /-! ## Erasure
 
@@ -118,12 +118,12 @@ specifications are stated in base units. -/
 
 /-- The size in bytes of `n` pages, a header of `hdr` KiB and `tail` bytes. -/
 mp def regionBytes (n : Q page) (hdr : Q KiB) (tail : Q byte)
-    requires n.toNat < 2 ^ 20 ∧ hdr.toNat < 2 ^ 30 ∧ tail.toNat < 2 ^ 40 : Q byte :=
+    requires n < 2 ^ 20 ∧ hdr < 2 ^ 30 ∧ tail < 2 ^ 40 : Q byte :=
   n.to byte + hdr.to byte + tail
 
 /-- The same size rounded up to whole pages. -/
 mp def regionPages (n : Q page) (hdr : Q KiB) (tail : Q byte)
-    requires n.toNat < 2 ^ 20 ∧ hdr.toNat < 2 ^ 30 ∧ tail.toNat < 2 ^ 40 : Q page :=
+    requires n < 2 ^ 20 ∧ hdr < 2 ^ 30 ∧ tail < 2 ^ 40 : Q page :=
   (n.to byte + hdr.to byte + tail).toCeil page
 
 /-- The table slot of an offset in KiB, one slot per page, with the bound stated in base units. -/
@@ -131,7 +131,7 @@ mp def slotOf (tbl : Arr UInt64 16) (off : Q KiB) requires KiB.inBase off < 16 *
   tbl[(off.toFloor page).val]
 
 /-- Zeroes page `pg` of the arena. -/
-mp def zeroPage (arena : Arr UInt8 16384) (pg : Q page) requires pg.toNat < 4 :
+mp def zeroPage (arena : Arr UInt8 16384) (pg : Q page) requires pg < 4 :
     Arr UInt8 16384 := do
   let mut a := arena
   let base := pg.to byte
@@ -141,13 +141,13 @@ mp def zeroPage (arena : Arr UInt8 16384) (pg : Q page) requires pg.toNat < 4 :
 
 /-- The byte at page `pg`, KiB `k` of that page, byte `b` of that KiB. -/
 mp def byteAt (arena : Arr UInt8 16384) (pg : Q page) (k : Q KiB) (b : Q byte)
-    requires pg.toNat < 4 ∧ k.toNat < 4 ∧ b.toNat < 1024 : UInt8 :=
+    requires pg < 4 ∧ k < 4 ∧ b < 1024 : UInt8 :=
   let off := pg.to byte + k.to byte + b
   arena[off.val]
 
 /-- Fills the first `kib` KiB of page `pg` with `v`, one KiB at a time. -/
 mp def fillKiB (arena : Arr UInt8 16384) (pg : Q page) (kib : Q KiB) (v : UInt8)
-    requires pg.toNat < 4 ∧ kib.toNat ≤ 4 : Arr UInt8 16384 := do
+    requires pg < 4 ∧ kib ≤ 4 : Arr UInt8 16384 := do
   let mut a := arena
   let base := pg.to byte
   for k in 0...4 do
@@ -159,7 +159,7 @@ mp def fillKiB (arena : Arr UInt8 16384) (pg : Q page) (kib : Q KiB) (v : UInt8)
 
 /-- The number of whole KiB in `pages` pages and `b` bytes, counting the pages' KiB in a loop,
 whose bound also bounds the count. -/
-mp def countKiB (pages : Q page) (b : Q byte) requires pages.toNat ≤ 16 ∧ b.toNat < 4096 :
+mp def countKiB (pages : Q page) (b : Q byte) requires pages ≤ 16 ∧ b < 4096 :
     Q KiB := do
   let mut n := KiB 0
   for k in 0...64 do
@@ -246,7 +246,7 @@ mp def bad10 (a : Q KiB) : Q byte := a.toFloor byte
 
 /-- error: type mismatch: expected UInt64, but this has type Q byte: a quantity is not a UInt64; take its count with `.val` -/
 #guard_msgs in
-mp def bad11 (tbl : Arr UInt64 8) (i : Q byte) requires i.toNat < 8 : UInt64 := tbl[i]
+mp def bad11 (tbl : Arr UInt64 8) (i : Q byte) requires i < 8 : UInt64 := tbl[i]
 
 /-- error: `==` needs quantities of the same unit, but the operands are Q ms (dimension Time) and Q ns (dimension Time): units of one dimension do not mix; convert with `.to ns` -/
 #guard_msgs in

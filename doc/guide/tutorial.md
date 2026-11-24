@@ -52,7 +52,7 @@ kind to its closing bracket. A first attempt indexes the table directly:
 -- [tutorial:closer-tries]
 /-- info: the obligations of `closerOf1` were not discharged automatically; prove them with `mp prove closerOf1.safe := …` (the goal is `closerOf1.SafeGoal`); left:
 k : UInt64
-⊢ k.toNat < 4 -/
+⊢ ↑k < 4 -/
 #guard_msgs in
 mp def closerOf1 (k : UInt64) : UInt64 :=
   let closers : Arr UInt64 4 := #v[41, 93, 125, 0]
@@ -63,7 +63,7 @@ mp def closerOf1 (k : UInt64) : UInt64 :=
 compiled. Here the fact is false for large `k`, so `mp def` says with an information message that
 it is not proved. `closerOf1` exists and runs, but its proof of safety, `closerOf1.safe`, does
 not. After `left:` the message shows the hypotheses and, after `⊢`, the goal that could not be
-proved. `toNat` reads a word as a natural number.
+proved. `↑k` is the word `k` read as a natural number.
 
 When an obligation is not proved, the usual fix is to state what the caller promises. That is a
 precondition, written with `requires`:
@@ -98,7 +98,7 @@ example : (nextC 0xFFFFFFFFFFFFFFFF).run = .error () := rfl
 example : (nextC 41).run = .ok 42 := rfl
 /-- info: the obligations of `nextO` were not discharged automatically; prove them with `mp prove nextO.safe := …` (the goal is `nextO.SafeGoal`); left:
 n : UInt64
-⊢ n.toNat + 1 < 18446744073709551616 -/
+⊢ ↑n + 1 < 18446744073709551616 -/
 #guard_msgs in
 mp def nextO (n : UInt64) : UInt64 := n + 1
 /-- The ASCII digit of `m`. -/
@@ -146,13 +146,15 @@ structure Depth where
 deriving Data
 /-- One level deeper; `max` follows. -/
 mp def enter (d : &mut Depth) requires d.cur < 8 ∧ d.max ≤ 8
-    ensures d'.cur = d.cur + 1 ∧ d'.max ≤ 8 : Unit := do
+    ensures d'.cur = d.cur +% 1 ∧ d'.max ≤ 8 : Unit := do
   d.cur := d.cur + 1
   if d.max < d.cur then d.max := d.cur
 ```
 
 The obligation of `d.cur + 1` and the contract are both proved from `requires`. In the
-postcondition, `d'` is the value of `d` at the end of the function.
+postcondition, `d'` is the value of `d` at the end of the function. A contract reads words as
+natural numbers, so `d.cur < 8` is a bound on a number, and `d.cur +% 1` states the sum as a
+word, an equation that the proofs of callers can substitute.
 
 While an exclusive borrow is live, the place it borrows may be used only through it. The borrow
 checker rejects code that breaks this rule, and the fix is to use the place through the reference:
@@ -208,7 +210,7 @@ follows from `kindOf`'s postcondition, and `kindOf.post` is that contract as a p
 -- [tutorial:expected]
 /-- The closing bracket `c` asks for, or 0 when `c` is not an opening bracket. -/
 mp def expected (c : UInt64) : UInt64 := closerOf (kindOf c)
-/-- info: Millipede.Tests.Tutorial.kindOf.post (c : UInt64) : (kindOf c).run ≤ 3 -/
+/-- info: Millipede.Tests.Tutorial.kindOf.post (c : UInt64) : ↑(kindOf c).run ≤ 3 -/
 #guard_msgs in
 #check kindOf.post
 ```
@@ -222,7 +224,7 @@ with a unit `u`, and the tags are checked by Lean and cost nothing at run time.
 -- [tutorial:budget]
 /-- More input may be read: fewer than `cap` seen (a budget of at most 64 KiB). -/
 mp def underBudget (seen : Q byte) (cap : Q KiB) requires cap ≤ 64
-    ensures result = true → seen.toNat < cap.toNat * 1024 : Bool :=
+    ensures result = true → seen < cap * 1024 : Bool :=
   seen < cap.to byte
 ```
 
@@ -326,13 +328,13 @@ structure Log (T : Type) (n : Nat) where
 deriving Data
 section
 variable (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat)
-mp def Log.add (l : &mut Log T n) (v : T) requires l.len.toNat < n
-    ensures l'.len = l.len + 1 : Unit := do
+mp def Log.add (l : &mut Log T n) (v : T) requires l.len < n
+    ensures l'.len = l.len +% 1 : Unit := do
   l.items[l.len] := v
   l.len := l.len +% 1
 end
 mp def logBoth (a : &mut Log UInt64 4) (b : &mut Log UInt8 16) (c : UInt64)
-    requires a.len.toNat < 4 ∧ b.len.toNat < 16 : Unit := do
+    requires a.len < 4 ∧ b.len < 16 : Unit := do
   let _ := Log.add (&mut a) c
   Log.add (&mut b) c.toUInt8
 ```

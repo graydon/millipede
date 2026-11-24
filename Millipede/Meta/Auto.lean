@@ -580,6 +580,9 @@ def invFailure (g : MVarId) (invs : Array Syntax) (left : MessageData) :
         all_goals (try (first | grind [$gsE,*] | grind +splitImp [$gsE,*])))))
     match invs? with
     | some i =>
+      -- The invariants read words as naturals, as they do for obligations.
+      let i : TSyntax ``Lean.Parser.Tactic.invariantAlts := ⟨i.raw.setArg 1 (i.raw[1].modifyArgs
+        (·.map fun a => a.setArg 1 (Syntax.node .none ``contractTerm #[Syntax.atom .none "contract%", a[1]])))⟩
       if isEvent then runE (← `(tactic| vcgen [$ids,*] $i))
       else run (← `(tactic| vcgen [$ids,*] $i))
     | none =>

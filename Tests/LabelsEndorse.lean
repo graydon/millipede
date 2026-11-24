@@ -43,7 +43,7 @@ def base : Policy Integ where
     | _ => ⟨.trusted, .trusted, .trusted⟩
 
 /-- A length of at most 64: `n` when it is at most 64, and 0 otherwise. -/
-mp def clampLen (n : UInt64) ensures result.toNat ≤ 64 : UInt64 := if n <= 64 then n else 0
+mp def clampLen (n : UInt64) ensures result ≤ 64 : UInt64 := if n <= 64 then n else 0
 
 /-- Write the first `clampLen n` bytes of `buf`. -/
 mp def useLen (buf : &Arr UInt8 64) (n : UInt64) : Unit := do

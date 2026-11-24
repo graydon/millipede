@@ -201,7 +201,9 @@ A function may state a precondition with `requires`, which every caller must est
 postcondition with `ensures`, which the function guarantees to its callers. Together they are the
 function's contract, and a proof about a caller relies on the contract of each callee instead of
 its body. A call to a function with a precondition adds that precondition to the caller's
-obligations.
+obligations. In a contract a machine word reads as the natural number it stands for, so
+`requires x + y ≤ n` about words bounds the mathematical sum, and a contract that means
+arithmetic modulo the width of a word says so with `wrap`.
 
 The obligations of a function are proved once, for all its calls, and the proof may assume the
 function's precondition. In the following function, the obligation `k < 4` of `closers[k]`

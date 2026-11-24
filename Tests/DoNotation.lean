@@ -242,7 +242,7 @@ mp def countBoth (w : Arr UInt64 4) ensures result ≤ 8 : UInt64 := do
   n +% m
 mp prove countBoth.spec := by
   intro w; vcgen [countBoth] invariants
-  · fun done _ (m, n, _) => m.toNat ≤ done.length ∧ n.toNat ≤ done.length
+  · fun done _ (m, n, _) => m ≤ done.length ∧ n ≤ done.length
   all_goals (try have := range_split ‹List.range _ = _ ++ _ :: _›); grind
 
 /-! ## Linear variables and loop counters

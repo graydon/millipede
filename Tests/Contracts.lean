@@ -24,14 +24,14 @@ open Millipede Std.WP
 
 set_option experimental.vcgen true
 
-mp def inc (x : UInt64) requires x.toNat < 10 ensures result.toNat = x.toNat + 1 : UInt64 :=
+mp def inc (x : UInt64) requires x < 10 ensures result = x + 1 : UInt64 :=
   x +% 1
 
 example : ∀ x : UInt64, ⦃x.toNat < 10⦄ inc x ⦃fun r => r.1.toNat = x.toNat + 1⦄ := inc.spec
 example : ∀ x : UInt64, x.toNat < 10 → (inc x).run.1.toNat = x.toNat + 1 := inc.post
 
 /-- The `requires` of the second call, `y < 10`, follows from the `ensures` of the first call. -/
-mp def twice (x : UInt64) requires x.toNat < 5 ensures result.toNat = x.toNat + 2 : UInt64 :=
+mp def twice (x : UInt64) requires x < 5 ensures result = x + 2 : UInt64 :=
   let y := inc x
   inc y
 
@@ -48,8 +48,8 @@ structure P where
   y : UInt64
 deriving Data
 
-mp def bump (p : &mut P) (d : UInt64) requires d.toNat < 3 ∧ p.x.toNat < 100
-    ensures p'.x.toNat = p.x.toNat + d.toNat ∧ p'.y = p.y ∧ result = d : UInt64 := do
+mp def bump (p : &mut P) (d : UInt64) requires d < 3 ∧ p.x < 100
+    ensures p'.x = p.x + d ∧ p'.y = p.y ∧ result = d : UInt64 := do
   p.x := p.x +% d
   d
 
@@ -59,7 +59,7 @@ example : ∀ (p : P) (d : UInt64), ⦃d.toNat < 3 ∧ p.x.toNat < 100⦄ bump p
 /-- An effectful function, whose contract holds from every world. -/
 mp extern "read" sysRead (fd : UInt64) (buf : OutByte) : UInt64
 
-mp def rd (x : UInt64) requires x.toNat < 10 ensures result.toNat ≤ x.toNat + 1 : UInt64 :=
+mp def rd (x : UInt64) requires x < 10 ensures result ≤ x + 1 : UInt64 :=
   let c := sysRead 0
   if c < 256 then x +% 1 else x
 
@@ -96,12 +96,12 @@ example : ∀ x : UInt64, (count4 x).run = 4 := count4.post
 /-- info: the contract of `bad` was not proved automatically; prove it with `mp prove bad.spec := …` (the goal is `bad.SpecGoal`); left:
 x : UInt64
 a_3 : UInt64
-a : x.toNat < 5
-a_2 : a_1.toNat = x.toNat + 1
-a_4 : a_3.toNat = a_1.toNat + 1
-⊢ a_3.toNat = x.toNat + 3 -/
+a : ↑x < 5
+a_2 : ↑a_1 = ↑x + 1
+a_4 : ↑a_3 = ↑a_1 + 1
+⊢ ↑a_3 = ↑x + 3 -/
 #guard_msgs in
-mp def bad (x : UInt64) requires x.toNat < 5 ensures result.toNat = x.toNat + 3 : UInt64 :=
+mp def bad (x : UInt64) requires x < 5 ensures result = x + 3 : UInt64 :=
   let y := inc x
   inc y
 
@@ -118,7 +118,7 @@ example : ¬ bad.SpecGoal := fun h => by
 
 /-- info: the obligations of `badcall` were not discharged automatically; prove them with `mp prove badcall.safe := …` (the goal is `badcall.SafeGoal`); left:
 x : UInt64
-⊢ x.toNat < 10 -/
+⊢ ↑x < 10 -/
 #guard_msgs in
 mp def badcall (x : UInt64) : UInt64 := inc x
 

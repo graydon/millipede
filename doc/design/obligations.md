@@ -58,13 +58,41 @@ value of an exclusive reference parameter `p`. In the following functions, the p
 the second call of `inc` follows from the postcondition of the first:
 
 ```lean
-mp def inc (x : UInt64) requires x.toNat < 10 ensures result.toNat = x.toNat + 1 : UInt64 :=
+mp def inc (x : UInt64) requires x < 10 ensures result = x + 1 : UInt64 :=
   x +% 1
 
-mp def twice (x : UInt64) requires x.toNat < 5 ensures result.toNat = x.toNat + 2 : UInt64 :=
+mp def twice (x : UInt64) requires x < 5 ensures result = x + 2 : UInt64 :=
   let y := inc x
   inc y
 ```
+
+In a contract a machine word reads as the natural number it stands for. A comparison of words,
+and an equation of words with arithmetic on a side, is a statement about naturals, so the
+`ensures` of `inc` says that the result is the mathematical sum `x + 1`, and a goal shows it as
+`↑result = ↑x + 1`, where `↑x` is the natural number of the word `x`. A word compared with a
+natural, or passed where a natural is expected, is converted to a natural in the same way. An
+equation of words without arithmetic, such as `p'.y = p.y`, means the same in both readings and
+stays an equation of words. The plain operators of a body carry the obligation that their result
+fits, so wherever the obligations of the body hold, the natural reading of its contract agrees
+with what the code computes.
+
+A contract that means arithmetic modulo the width of a word says so with `wrap`, or with the
+wrapping operators, which stand for `wrap` of the plain ones. An equation whose arithmetic is all
+wrapping is an equation of words, which the automation substitutes like any other, so a contract
+may state an increment as `c' = c +% 1` when its callers' proofs rewrite with it. In the
+following function the `ensures` is the wrapping sum, which a goal shows as `result = n + 1`
+about words:
+
+```lean
+mp def nextW (n : UInt64) ensures result = n +% 1 : UInt64 := n +% 1
+```
+
+A subtraction of naturals is 0 when its second operand is the larger, so `mp def` warns of a
+subtraction `a - b` in a contract when no comparison `b ≤ a` or `b < a` in the contract, or in the
+`requires` of an `ensures`, bounds it. A numeral `b` is also bounded by a numeral lower bound of
+`a`, as `0 < x` bounds `x - 1`. A predicate that a contract mentions reads words in the same way
+when its body is written `contract% P`, as in `def Twice (k r : UInt64) : Prop := contract% r = k
++ k ∧ k ≤ 3`.
 
 A contract is proved as `f.spec`, a Hoare triple about the Lean function `f`. The triple is
 tagged for `vcgen`, so a proof of a caller's contract uses it. The same contract is also stated
@@ -94,7 +122,7 @@ gives the following message:
 ```
 info: the obligations of `nextO` were not discharged automatically; prove them with `mp prove nextO.safe := …` (the goal is `nextO.SafeGoal`); left:
 n : UInt64
-⊢ n.toNat + 1 < 18446744073709551616
+⊢ ↑n + 1 < 18446744073709551616
 ```
 
 A program can be compiled only when `f.safe` exists for every function in it. The options
@@ -140,7 +168,7 @@ mp def countBoth (w : Arr UInt64 4) ensures result ≤ 8 : UInt64 := do
   n +% m
 mp prove countBoth.spec := by
   intro w; vcgen [countBoth] invariants
-  · fun done _ (m, n, _) => m.toNat ≤ done.length ∧ n.toNat ≤ done.length
+  · fun done _ (m, n, _) => m ≤ done.length ∧ n ≤ done.length
   all_goals (try have := range_split ‹List.range _ = _ ++ _ :: _›); grind
 ```
 
@@ -167,8 +195,12 @@ mp def walk (a : Arr UInt64 4) : UInt64 := do
 
 mp prove walk.safe := by
   mp_auto invariants
-  · fun _ _ (s, j, _) => j.toNat + s.toNat = 4
+  · fun _ _ (s, j, _) => j + s = 4
 ```
+
+An invariant given to `mp_auto` or `mp_safe` reads words as naturals, like a contract. One given
+to `vcgen` is a plain Lean term, in which a word compared with a natural is converted but
+arithmetic on words wraps.
 
 When a proof given by `mp prove f.spec` names loop invariants, the same invariants are also
 tried for the obligations, so one invariant often proves both. A goal that is left is

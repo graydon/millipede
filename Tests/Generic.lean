@@ -34,7 +34,7 @@ section
 variable (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat)
 
 /-- Element `i` of an array, with the obligation `i < n`. -/
-mp def get (a : &Arr T n) (i : UInt64) requires i.toNat < n : T := a[i]
+mp def get (a : &Arr T n) (i : UInt64) requires i < n : T := a[i]
 
 /-- A loop up to a size variable, in which `a[i]` for the counter of `0...n` on `Arr T n` needs no
 obligation. -/
@@ -43,8 +43,8 @@ mp def fill (a : &mut Arr T n) (v : T) : Unit := do
     a[i] := v
 
 /-- A generic caller of a generic callee, with a contract. -/
-mp def get2 (a : &Arr T n) (i : UInt64) requires i.toNat < n
-    ensures result = vget a i.toNat default : T :=
+mp def get2 (a : &Arr T n) (i : UInt64) requires i < n
+    ensures result = vget a i default : T :=
   get (&a) i
 
 /-- Loops whose bounds involve `n`, with a lower bound, an inclusive bound and a `min` cap. -/
@@ -174,9 +174,9 @@ mp def GBump.new ensures GBump.Inv T n result ∧ result.len = 0 : GBump T n :=
   { slots := Slots.empty n, len := 0 }
 
 /-- Stores `v` in the next cell, with the obligation `len < n` in place of a run-time check. -/
-mp def GBump.alloc! (b : &mut GBump T n) (v : T) requires GBump.Inv T n b ∧ b.len.toNat < n
+mp def GBump.alloc! (b : &mut GBump T n) (v : T) requires GBump.Inv T n b ∧ b.len < n
     ensures GBump.Inv T n b' ∧ result.idx = b.len ∧
-      b'.slots = b.slots.setCell b.len.toNat (some v) ∧ b'.len.toNat = b.len.toNat + 1 :
+      b'.slots = b.slots.setCell b.len (some v) ∧ b'.len = b.len + 1 :
     GIx := do
   let i := b.len
   let _ := b.slots.put i v
@@ -185,8 +185,8 @@ mp def GBump.alloc! (b : &mut GBump T n) (v : T) requires GBump.Inv T n b ∧ b.
 
 /-- Reads a cell, with the obligation `idx < len`. -/
 mp def GBump.get! (b : &GBump T n) (x : &GIx)
-    requires GBump.Inv T n b ∧ x.idx.toNat < b.len.toNat
-    ensures b.slots.cell x.idx.toNat = some result : T :=
+    requires GBump.Inv T n b ∧ x.idx < b.len
+    ensures b.slots.cell x.idx = some result : T :=
   let i := x.idx
   b.slots[i]
 
@@ -346,7 +346,7 @@ variable (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat)
 info: the obligations of `badGet` were not discharged automatically; prove them with `mp prove badGet.safe := …` (the goal is `badGet.SafeGoal`); left:
 n : Nat
 i : UInt64
-⊢ i.toNat < n
+⊢ ↑i < n
 -/
 #guard_msgs in
 mp def badGet (a : &Arr T n) (i : UInt64) : T := a[i]
@@ -366,7 +366,7 @@ open Millipede
 mp interface Cnt where
   S : Type
   val : S → Nat
-  op peek (r : &S) requires val r < 100 ensures result.toNat = val r : UInt64
+  op peek (r : &S) requires val r < 100 ensures result = val r : UInt64
   op bump (env : &mut S) requires val env < 100 ensures val env' = val env + 1 : Unit
 
 example : ∀ (A : Cnt) (r : A.S), A.val r < 100 → (A.peek r).run.1.toNat = A.val r :=

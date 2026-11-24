@@ -33,15 +33,15 @@ deriving Data
 
 mp def cInit : C := { n := 0, hits := 0 }
 
-mp def cStep (r : &mut C) requires r.n.toNat < 10 ensures r'.n.toNat < 10 : Unit := do
+mp def cStep (r : &mut C) requires r.n < 10 ensures r'.n < 10 : Unit := do
   let a := r.n
   let a2 := if a < 9 then a +% 1 else 0
   r.n := a2
   ()
 
-mp program cProg (root : C) init cInit step cStep invariant fun r => r.n.toNat < 10
+mp program cProg (root : C) init cInit step cStep invariant fun r => r.n < 10
 
-example : cProg.InvInitGoal = ⦃True⦄ cInit ⦃fun r => r.n.toNat < 10⦄ := rfl
+example : cProg.InvInitGoal = ⦃True⦄ cInit ⦃fun r => r.n < 10⦄ := rfl
 example : cProg.InvStepGoal = ∀ r : C,
     (r.n.toNat < 10 → r.n.toNat < 10) ∧ ⦃r.n.toNat < 10⦄ cStep r ⦃fun x => x.2.1.n.toNat < 10⦄ := rfl
 example : ∀ ω n, (cProg.run ω n).1.n.toNat < 10 := cProg.inv
@@ -57,7 +57,7 @@ mp def eInit : C :=
   { n := 0, hits := 0 }
 
 /-- Counts the input bytes, saturating at 9. -/
-mp def eStep (r : &mut C) requires r.n.toNat < 10 : Unit := do
+mp def eStep (r : &mut C) requires r.n < 10 : Unit := do
   let c := sysRead 0
   if c < 256 then
     if r.n < 9 then
@@ -66,10 +66,10 @@ mp def eStep (r : &mut C) requires r.n.toNat < 10 : Unit := do
     else ()
   else ()
 
-mp program eProg (root : C) init eInit step eStep invariant fun r => r.n.toNat < 10
+mp program eProg (root : C) init eInit step eStep invariant fun r => r.n < 10
 
-example : eProg.InvStepGoal = ∀ ω (r : C), (r.n.toNat < 10 → r.n.toNat < 10) ∧
-    ⦃fun _ => r.n.toNat < 10⦄ eStep ω r ⦃fun x _ => x.2.1.n.toNat < 10⦄ := rfl
+example : eProg.InvStepGoal = ∀ ω (r : C), (r.n < 10 → r.n < 10) ∧
+    ⦃fun _ => r.n < 10⦄ eStep ω r ⦃fun x _ => x.2.1.n < 10⦄ := rfl
 example : ∀ ω n, (eProg.run ω n).1.n.toNat < 10 := eProg.inv
 example : eProg.Safe := eProg.safe
 
@@ -118,7 +118,7 @@ mp program nProg (root : C) init cInit step cStep
 -- `cStep` reaches 9, so `n < 5` is not kept.
 /-- info: `cBad.inv_step` was not proved automatically; prove it with `mp prove cBad.inv_step := …` (the goal is `Millipede.Tests.ProgramInv.cBad.InvStepGoal`) -/
 #guard_msgs in
-mp program cBad (root : C) init cInit step cStep invariant fun r => r.n.toNat < 5
+mp program cBad (root : C) init cInit step cStep invariant fun r => r.n < 5
 
 /--
 error: Invalid field `safe`: The environment does not contain `Millipede.Program.safe`, so it is not possible to project the field `safe` from an expression

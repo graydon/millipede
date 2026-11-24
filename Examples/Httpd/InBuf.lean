@@ -52,7 +52,7 @@ mp def InBuf.new ensures InBuf.Inv result ∧ result.len = 0 ∧ result.eof = fa
 /-- Read once into the free space. A count from 1 to the free space appends that many bytes, and
 any other count ends the stream. -/
 mp def InBuf.fill (b : &mut InBuf cap) requires InBuf.Inv b
-    ensures InBuf.Inv b' ∧ b.len.toNat ≤ b'.len.toNat : Unit := do
+    ensures InBuf.Inv b' ∧ b.len ≤ b'.len : Unit := do
   let n := b.len
   let k := ibRead 0 (&mut b.bytes[n..cap])
   if k == 0 || k > cap - n then
@@ -62,8 +62,8 @@ mp def InBuf.fill (b : &mut InBuf cap) requires InBuf.Inv b
 
 set_option mp.autoSpec false in
 /-- Drop the first `n` bytes and move the rest to the front. -/
-mp def InBuf.consume (b : &mut InBuf cap) (n : UInt64) requires InBuf.Inv b ∧ n.toNat ≤ b.len.toNat
-    ensures InBuf.Inv b' ∧ b'.len.toNat = b.len.toNat - n.toNat ∧ b'.eof = b.eof : Unit := do
+mp def InBuf.consume (b : &mut InBuf cap) (n : UInt64) requires InBuf.Inv b ∧ n ≤ b.len
+    ensures InBuf.Inv b' ∧ b'.len = b.len - n ∧ b'.eof = b.eof : Unit := do
   let rem := b.len - n
   for i in 0...cap do
     if i >= rem then break
@@ -83,8 +83,8 @@ include hN
 
 set_option mp.autoSpec false in
 /-- The index of the first CR LF CR LF in the slice, or its length. -/
-mp def findEnd (s : &[UInt8; N]) ensures result.toNat ≤ s.len.toNat ∧
-    (result.toNat < s.len.toNat → result.toNat + 4 ≤ s.len.toNat) : UInt64 := do
+mp def findEnd (s : &[UInt8; N]) ensures result ≤ s.len ∧
+    (result < s.len → result + 4 ≤ s.len) : UInt64 := do
   for i in 0...s.len do
     if s.len -% i > 3 then
       if s[i] == 13 && s[i +% 1] == 10 && s[i +% 2] == 13 && s[i +% 3] == 10 then return i
@@ -93,7 +93,7 @@ mp def findEnd (s : &[UInt8; N]) ensures result.toNat ≤ s.len.toNat ∧
 mp prove findEnd.spec := by
   intro s sl
   mp_auto invariants
-  · fun _ _ (_, fl, v, _) => fl = true → v.toNat + 4 ≤ sl.toNat
+  · fun _ _ (_, fl, v, _) => fl = true → v + 4 ≤ sl
 
 end
 

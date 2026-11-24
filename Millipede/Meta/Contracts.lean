@@ -362,9 +362,7 @@ def contractOf (info : FnInfo) (ens : Syntax) : TermElabM Expr := do
       #[(`history, mkApp (mkConst ``List [.zero]) (mkConst ``Event)),
         (`events, mkApp (mkConst ``List [.zero]) (mkConst ``Event)), (`exited, mkConst ``Bool)]
     withLocalDeclsDND evNames fun evs => do
-      let Q ← elabTermEnsuringType ens (mkSort .zero)
-      synthesizeSyntheticMVarsNoPostponing
-      let Q ← instantiateMVars Q
+      let Q ← elabContract ens (facts := #[R])
       withLocalDeclD `r α fun r => do
         -- `r = (result, (pₖ', … (p₁', ())))`, which holds the final values of the `&mut`
         -- parameters in context order, last parameter first.

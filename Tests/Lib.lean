@@ -135,8 +135,8 @@ mp def initR : Root := { pool := Pool8.new, total := 0 }
 /-- Each step allocates with `alloc!`, which has no run-time check, frees and counts. The
 obligation `live < 8` of `alloc!` comes from the step's `requires` that `live = 0`, and the
 obligation of `free` that the pool owns the key comes from the contract of `alloc!`. -/
-mp def stepR (r : &mut Root) requires r.pool.Inv ∧ r.pool.live.toNat = 0
-    ensures r'.pool.Inv ∧ r'.pool.live.toNat = 0 : Unit := do
+mp def stepR (r : &mut Root) requires r.pool.Inv ∧ r.pool.live = 0
+    ensures r'.pool.Inv ∧ r'.pool.live = 0 : Unit := do
   let k := Pool8.alloc! (&mut r.pool) r.total
   let v := Pool8.free (&mut r.pool) k
   r.total := v +% 1
@@ -146,7 +146,7 @@ mp def stepR (r : &mut Root) requires r.pool.Inv ∧ r.pool.live.toNat = 0
 obligation `live < 8` of `alloc!` that replaces the run-time check, because `live = 0` holds
 between steps. -/
 mp program poolProg (root : Root) init initR step stepR
-  invariant fun r => r.pool.Inv ∧ r.pool.live.toNat = 0
+  invariant fun r => r.pool.Inv ∧ r.pool.live = 0
 
 example : poolProg.Safe := poolProg.safe
 

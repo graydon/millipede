@@ -60,6 +60,7 @@ mp def parseLen (s : &[UInt8; N]) (pos : &mut UInt64) (k : UInt64) (big : Bool) 
   true
 
 set_option mp.autoSpec false in
+set_option mp.warnContractSub false in
 /-- Write over the `k ≤ 8` bytes at `start` the length of the nested bytes from `start + k` to
 `fin`. -/
 mp def writeLen (d : &mut [UInt8; N]) (start : UInt64) (k : UInt64) (big : Bool) (fin : UInt64)

@@ -318,9 +318,7 @@ def deriveReachAfter (g : Name) : TermElabM Unit := do
   unless fi.hasNf && fs.hasNf do
     throwErrorAt stx[13] "an invariant is about the normal forms: `init` and `step` need them"
   let T := fi.ret.carrier
-  let I ← elabTermEnsuringType stx[13][1] (← mkArrow T (mkSort .zero))
-  synthesizeSyntheticMVarsNoPostponing
-  let I ← instantiateMVars I
+  let I ← elabContract stx[13][1] (some (← mkArrow T (mkSort .zero)))
   addDef (declName ++ `invariant) (← mkArrow T (mkSort .zero)) I (compile := false)
   addDocStringCore (declName ++ `invariant) "The root invariant (`mp program … invariant`)."
   let (initG, stepG) ← invGoals fi fs I

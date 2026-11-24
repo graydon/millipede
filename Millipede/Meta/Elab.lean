@@ -4,6 +4,7 @@ import Millipede.Meta.Syntax
 import Millipede.Meta.Derive
 import Millipede.Meta.Units
 import Millipede.Meta.Overflow
+import Millipede.Meta.NatContract
 import Millipede.Meta.Analyse
 import Millipede.Meta.Cap
 import Millipede.Core.SiteFacts
@@ -3626,8 +3627,7 @@ def elabLoopInv (t : Syntax) (σ n : Expr) : Lean.Elab.Tactic.TacticM Expr := do
   let lN ← mkAppM ``List #[mkConst ``Nat]
   let ty3 ← mkArrow lN (← mkArrow lN (← mkArrow σ (mkSort .zero)))
   let elabAt (ty : Expr) : Lean.Elab.Tactic.TacticM Expr := do
-    let e ← Term.withoutErrToSorry <| Term.withSynthesize <| Term.elabTermEnsuringType t ty
-    instantiateMVars e
+    Term.withoutErrToSorry <| Term.withSynthesize <| elabContract t (some ty) (warn := false)
   let s ← saveState
   let (inv, three) ← try pure (← elabAt ty3, true)
     catch e3 =>
@@ -4254,13 +4254,10 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
   -- `requires`, followed by what every caller guarantees of a slice argument `a[lo..hi]`, which
   -- is that its length is at most the array's and that the cells below `s.len` are full.
   let hasReq := req?.isSome || !viewIdx.isEmpty
-  let reqOf (xs : Array Expr) : TermElabM Expr := do
+  let reqOf (xs : Array Expr) (warn : Bool := false) : TermElabM Expr := do
     let user ← match req? with
       | none => pure none
-      | some r => do
-        let p ← Term.elabTermEnsuringType r (mkSort .zero)
-        Term.synthesizeSyntheticMVarsNoPostponing
-        pure (some (← instantiateMVars p))
+      | some r => some <$> elabContract r (warn := warn)
     let views ← viewIdx.mapM fun k => do
       let sv := xs[k]!; let lv := xs[k + 1]!
       let .slice _ n := params[k]!.2.1 | throwError "internal error: slice parameter"
@@ -4276,7 +4273,7 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
     | [] => return mkConst ``True
     | last :: rest => rest.foldlM (fun acc p => mkAppM ``And #[p, acc]) last
   let reqFun ← withLocalDeclsDND paramDecls.toArray fun xs => do
-    let p ← reqOf xs
+    let p ← reqOf xs (warn := true)
     let lam ← mkLambdaFVars xs p
     withLocalDeclD `env envTy fun env => do
       let n := params.size

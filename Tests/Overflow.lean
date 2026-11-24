@@ -121,7 +121,7 @@ example := @addW.safe
 /-- info: the obligations of `addO` were not discharged automatically; prove them with `mp prove addO.safe := …` (the goal is `addO.SafeGoal`); left:
 x : UInt64
 y : UInt64
-⊢ x.toNat + y.toNat < 18446744073709551616 -/
+⊢ ↑x + ↑y < 18446744073709551616 -/
 #guard_msgs in
 mp def addO (x y : UInt64) : UInt64 := x + y
 /-- The obligation is exactly that the sum fits. -/
@@ -132,7 +132,7 @@ example (ω : Oracle) (w : World) (x y : UInt64) :
 /-- info: the obligations of `subO8` were not discharged automatically; prove them with `mp prove subO8.safe := …` (the goal is `subO8.SafeGoal`); left:
 x : UInt8
 y : UInt8
-⊢ (x.toUInt64 - y.toUInt64).toNat < 256 -/
+⊢ ↑(x.toUInt64 - y.toUInt64) < 256 -/
 #guard_msgs in
 mp def subO8 (x y : UInt8) : UInt8 := x - y
 example (ω : Oracle) (w : World) : ¬ subO8.exp.safe ω (.cons 4 (.cons 3 .nil)) w := by
@@ -193,20 +193,20 @@ example (ω : Oracle) (w : World) (a : Vector UInt64 8) : counted.exp.safe ω (.
   counted.safe ω w a
 
 /-- `requires` bounds become input intervals. -/
-mp def scaledReq (x : UInt64) requires x.toNat ≤ 1000 : UInt64 := x * 1000
+mp def scaledReq (x : UInt64) requires x ≤ 1000 : UInt64 := x * 1000
 example := @scaledReq.analysed
 example := @scaledReq.safe
 
 /-- The analyser does not certify this function, because it does not relate the comparison of
 two parameters to the index, but `mp_safe` proves the obligation from `requires`. -/
-mp def viaMpSafe (a : Arr UInt64 8) (i j : UInt64) requires i.toNat < j.toNat ∧ j.toNat ≤ 8 :
+mp def viaMpSafe (a : Arr UInt64 8) (i j : UInt64) requires i < j ∧ j ≤ 8 :
     UInt64 := a[i]
 example := @viaMpSafe.safe
 
 /-- The analyser never certifies a `Slots` cell, but it certifies the addition `k + 1` from
 `k ≤ 2`. The relaxed term, in which the addition wraps, goes to `mp_safe`, which proves the cell
 full from `requires`. -/
-mp def cellPlus (s : Slots UInt64 4) (k : UInt64) requires s.isFull k.toNat = true ∧ k.toNat ≤ 2 :
+mp def cellPlus (s : Slots UInt64 4) (k : UInt64) requires s.isFull k = true ∧ k ≤ 2 :
     UInt64 :=
   s[k] +% (k + 1)
 example := @cellPlus.relaxed
@@ -229,16 +229,16 @@ bound, since it knows nothing of a call's result, but `mp_safe` uses it. -/
 section
 variable (k : Nat) (hk : k < 100)
 /-- `x` in thousandths, for `x < 8`. -/
-mp def Scaled.milli (x : UInt64) requires x.toNat < 8 : UInt64 := x * 1000
+mp def Scaled.milli (x : UInt64) requires x < 8 : UInt64 := x * 1000
 end
 example := @Scaled.milli.analysed
 
-mp def dbl (x : UInt64) requires x.toNat < 8 ensures result.toNat < 16 : UInt64 := x + x
+mp def dbl (x : UInt64) requires x < 8 ensures result < 16 : UInt64 := x + x
 example := @dbl.analysed
 
 /-- The analyser does not certify this function, since it knows nothing of the result of `dbl`,
 but `mp_safe` proves `y * 4` from the contract of `dbl`. -/
-mp def quad (x : UInt64) requires x.toNat < 8 : UInt64 :=
+mp def quad (x : UInt64) requires x < 8 : UInt64 :=
   let y := dbl x
   y * 4
 example := @quad.safe
@@ -264,7 +264,7 @@ small budget, which it exceeds just as it exceeds the default one. -/
 set_option mp.autoSafe.kernelHeartbeats 1000 in
 set_option mp.analyser false in
 mp def fillOff (arena : Arr UInt8 16384) (pg : UInt64) (kib : UInt64) (v : UInt8)
-    requires pg.toNat < 4 ∧ kib.toNat ≤ 4 : Arr UInt8 16384 := do
+    requires pg < 4 ∧ kib ≤ 4 : Arr UInt8 16384 := do
   let mut a := arena
   let base := pg * 4096
   for k in 0...4 do

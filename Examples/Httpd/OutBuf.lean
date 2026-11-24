@@ -114,8 +114,8 @@ mp prove OutBuf.clear.spec := by mp_auto [OutBuf.Inv, OutBuf.content]
 
 set_option mp.autoSpec false in
 /-- Append one byte. -/
-mp def OutBuf.push (o : &mut OutBuf cap) (b : UInt8) requires OutBuf.Inv o ∧ o.len.toNat < cap
-    ensures OutBuf.Inv o' ∧ o'.pos = o.pos ∧ o'.len.toNat = o.len.toNat + 1 ∧
+mp def OutBuf.push (o : &mut OutBuf cap) (b : UInt8) requires OutBuf.Inv o ∧ o.len < cap
+    ensures OutBuf.Inv o' ∧ o'.pos = o.pos ∧ o'.len = o.len + 1 ∧
       OutBuf.content o' = OutBuf.content o ++ [b] : Unit := do
   let n := o.len
   o.bytes[n] := b
@@ -134,15 +134,15 @@ mp prove OutBuf.push.spec := by
 
 /-- Append one byte when it fits, and change nothing when it does not. -/
 mp def OutBuf.put1 (o : &mut OutBuf cap) (b : UInt8) requires OutBuf.Inv o
-    ensures OutBuf.Inv o' ∧ o'.pos = o.pos ∧ (o.len.toNat < cap →
+    ensures OutBuf.Inv o' ∧ o'.pos = o.pos ∧ (o.len < cap →
       OutBuf.content o' = OutBuf.content o ++ [b]) : Unit := do
   if o.len < cap then OutBuf.push (&mut o) b
 
 /-- Write the bytes still to write, once. A count from 1 to the number offered moves `pos` forward
 by it and returns true; any other count is an error, which returns false and changes nothing. -/
 mp def OutBuf.flush (o : &mut OutBuf cap) (fd : UInt64) requires OutBuf.Inv o
-    ensures OutBuf.Inv o' ∧ o'.bytes = o.bytes ∧ o'.len = o.len ∧ o.pos.toNat ≤ o'.pos.toNat ∧
-      (result = true → o.pos.toNat < o'.pos.toNat) ∧ (result = false → o' = o) : Bool := do
+    ensures OutBuf.Inv o' ∧ o'.bytes = o.bytes ∧ o'.len = o.len ∧ o.pos ≤ o'.pos ∧
+      (result = true → o.pos < o'.pos) ∧ (result = false → o' = o) : Bool := do
   let p := o.pos
   let n := o.len
   let k := obWrite fd (&o.bytes[p..n])
@@ -159,9 +159,9 @@ include hcap hM
 set_option mp.autoSpec false in
 /-- Append the bytes of a slice. -/
 mp def OutBuf.append (o : &mut OutBuf cap) (src : &[UInt8; M])
-    requires OutBuf.Inv o ∧ o.len.toNat + src.len.toNat ≤ cap
-    ensures OutBuf.Inv o' ∧ o'.pos = o.pos ∧ o'.len.toNat = o.len.toNat + src.len.toNat ∧
-      OutBuf.content o' = OutBuf.content o ++ Slots.bytes src src.len.toNat : Unit := do
+    requires OutBuf.Inv o ∧ o.len + src.len ≤ cap
+    ensures OutBuf.Inv o' ∧ o'.pos = o.pos ∧ o'.len = o.len + src.len ∧
+      OutBuf.content o' = OutBuf.content o ++ Slots.bytes src src.len : Unit := do
   let n := o.len
   for i in 0...src.len do
     o.bytes[n +% i] := src[i]
@@ -215,15 +215,15 @@ mp prove OutBuf.append.spec := by
 
 /-- Append the bytes of a slice when they fit, and change nothing when they do not. -/
 mp def OutBuf.put (o : &mut OutBuf cap) (src : &[UInt8; M]) requires OutBuf.Inv o
-    ensures OutBuf.Inv o' ∧ o'.pos = o.pos ∧ (o.len.toNat + src.len.toNat ≤ cap →
-      OutBuf.content o' = OutBuf.content o ++ Slots.bytes src src.len.toNat) : Unit := do
+    ensures OutBuf.Inv o' ∧ o'.pos = o.pos ∧ (o.len + src.len ≤ cap →
+      OutBuf.content o' = OutBuf.content o ++ Slots.bytes src src.len) : Unit := do
   if src.len <= cap - o.len then OutBuf.append (&mut o) (&src)
 
 
 set_option mp.autoSpec false in
 /-- Append all the bytes of an array when they fit, and change nothing when they do not. -/
 mp def OutBuf.putArr (o : &mut OutBuf cap) (a : &Arr UInt8 M) requires OutBuf.Inv o
-    ensures OutBuf.Inv o' ∧ o'.pos = o.pos ∧ (o.len.toNat + M ≤ cap →
+    ensures OutBuf.Inv o' ∧ o'.pos = o.pos ∧ (o.len + M ≤ cap →
       OutBuf.content o' = OutBuf.content o ++ a.toList) : Unit :=
   OutBuf.put (&mut o) (&a[0..M])
 

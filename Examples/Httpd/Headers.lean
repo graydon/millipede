@@ -87,9 +87,9 @@ include hN hM
 set_option mp.autoSpec false in
 /-- Whether `[v, hi)` is the word `w`, in any case, followed by optional whitespace, as `isWord`. -/
 mp def wordAt (s : &[UInt8; N]) (v hi : UInt64) (w : &[UInt8; M])
-    requires v.toNat ≤ hi.toNat ∧ hi.toNat ≤ s.len.toNat
-    ensures result = isWord (((Slots.bytes s s.len.toNat).take hi.toNat).drop v.toNat)
-      (Slots.bytes w w.len.toNat) : Bool :=
+    requires v ≤ hi ∧ hi ≤ s.len
+    ensures result = isWord (((Slots.bytes s s.len).take hi).drop v)
+      (Slots.bytes w w.len) : Bool :=
   hi -% v >= w.len && eqAt (&s) v (&w) true && scan (&s) (v +% w.len) hi 259 false == hi
 
 mp prove wordAt.spec := by
@@ -441,9 +441,9 @@ set_option mp.autoSpec false in
 /-- The value of the decimal digits in `[lo, hi)`, at most nine of them, as `decVal` when they are
 all digits. -/
 mp def decAt (s : &[UInt8; N]) (lo hi : UInt64)
-    requires lo.toNat ≤ hi.toNat ∧ hi.toNat ≤ s.len.toNat ∧ hi.toNat - lo.toNat ≤ 9
-    ensures (((Slots.bytes s s.len.toNat).take hi.toNat).drop lo.toNat).all digit = true →
-      result.toNat = decVal (((Slots.bytes s s.len.toNat).take hi.toNat).drop lo.toNat) : UInt64 := do
+    requires lo ≤ hi ∧ hi ≤ s.len ∧ hi - lo ≤ 9
+    ensures (((Slots.bytes s s.len).take hi).drop lo).all digit = true →
+      result = decVal (((Slots.bytes s s.len).take hi).drop lo) : UInt64 := do
   let mut n : UInt64 := 0
   for k in 0...9 do
     if lo +% k >= hi then break
@@ -514,11 +514,11 @@ mp prove decAt.spec := by
 
 set_option mp.autoSpec false in
 /-- The colon of the header line in `[lo, hi)`, as `colonOf`, or `hi` when the line is refused. -/
-mp def hdrColon (s : &[UInt8; N]) (lo hi : UInt64) requires lo.toNat ≤ hi.toNat ∧ hi.toNat ≤ s.len.toNat
-    ensures (result = hi ∧ colonOf (((Slots.bytes s s.len.toNat).take hi.toNat).drop lo.toNat) = none) ∨
-      (lo.toNat < result.toNat ∧ result.toNat < hi.toNat ∧
-        colonOf (((Slots.bytes s s.len.toNat).take hi.toNat).drop lo.toNat) =
-          some (result.toNat - lo.toNat)) : UInt64 := do
+mp def hdrColon (s : &[UInt8; N]) (lo hi : UInt64) requires lo ≤ hi ∧ hi ≤ s.len
+    ensures (result = hi ∧ colonOf (((Slots.bytes s s.len).take hi).drop lo) = none) ∨
+      (lo < result ∧ result < hi ∧
+        colonOf (((Slots.bytes s s.len).take hi).drop lo) =
+          some (result - lo : Nat)) : UInt64 := do
   let c := scan (&s) lo hi 58 true
   if c >= hi || c == lo then return hi
   if scan (&s) lo c 256 false < c then return hi
@@ -559,8 +559,8 @@ mp prove hdrColon.spec := by
       ite_eq_right (fchar_ok (by omega) (by simp; omega) hf (by omega) hrf)]
 set_option mp.autoSpec false in
 /-- The header the name in `[lo, c)` stands for, as `nameCode`. -/
-mp def hdrName (s : &[UInt8; N]) (lo c : UInt64) requires lo.toNat ≤ c.toNat ∧ c.toNat ≤ s.len.toNat
-    ensures result.toNat = nameCode (((Slots.bytes s s.len.toNat).take c.toNat).drop lo.toNat) :
+mp def hdrName (s : &[UInt8; N]) (lo c : UInt64) requires lo ≤ c ∧ c ≤ s.len
+    ensures result = nameCode (((Slots.bytes s s.len).take c).drop lo) :
     UInt64 := do
   let n := c -% lo
   let th := tHost
@@ -593,9 +593,9 @@ mp prove hdrName.spec := by
 set_option mp.autoSpec false in
 /-- A `Connection` value in `[v, hi)`, as `connStep`. -/
 mp def hdrConn (s : &[UInt8; N]) (vp hi : UInt64) (hd : &mut Hd)
-    requires vp.toNat ≤ hi.toNat ∧ hi.toNat ≤ s.len.toNat
+    requires vp ≤ hi ∧ hi ≤ s.len
     ensures hd'.status = hd.status ∧
-      hd'.abs = connStep hd.abs (((Slots.bytes s s.len.toNat).take hi.toNat).drop vp.toNat) : Unit := do
+      hd'.abs = connStep hd.abs (((Slots.bytes s s.len).take hi).drop vp) : Unit := do
   let tx := tClose
   let tk := tKeep
   if wordAt (&s) vp hi (&tx[0..5]) then hd.close := true
@@ -619,9 +619,9 @@ mp prove hdrConn.spec := by
 set_option mp.autoSpec false in
 /-- A `Content-Length` value in `[vp, hi)` of the line `[lo, hi)`, read into `hd`, as `clStep`. -/
 mp def hdrCl (s : &[UInt8; N]) (lo vp hi : UInt64) (hd : &mut Hd)
-    requires lo.toNat ≤ vp.toNat ∧ vp.toNat ≤ hi.toNat ∧ hi.toNat ≤ s.len.toNat ∧ hd.status = 0
-    ensures Hd.Rel hd' (clStep hd.abs (((Slots.bytes s s.len.toNat).take hi.toNat).drop lo.toNat)
-      (vp.toNat - lo.toNat)) : Unit := do
+    requires lo ≤ vp ∧ vp ≤ hi ∧ hi ≤ s.len ∧ hd.status = 0
+    ensures Hd.Rel hd' (clStep hd.abs (((Slots.bytes s s.len).take hi).drop lo)
+      (vp - lo)) : Unit := do
   let d := scan (&s) vp hi 260 false
   let w := scan (&s) d hi 259 false
   if d == vp then hd.status := 400
@@ -667,8 +667,8 @@ mp prove hdrCl.spec := by
 set_option mp.autoSpec false in
 /-- The header line in `[lo, hi)` of `s`, read into `hd`, as `hdrLine`. -/
 mp def hdrLineAt (s : &[UInt8; N]) (lo hi : UInt64) (hd : &mut Hd)
-    requires lo.toNat ≤ hi.toNat ∧ hi.toNat ≤ s.len.toNat ∧ hd.status = 0
-    ensures Hd.Rel hd' (hdrLine hd.abs (((Slots.bytes s s.len.toNat).take hi.toNat).drop lo.toNat)) :
+    requires lo ≤ hi ∧ hi ≤ s.len ∧ hd.status = 0
+    ensures Hd.Rel hd' (hdrLine hd.abs (((Slots.bytes s s.len).take hi).drop lo)) :
     Unit := do
   let c := hdrColon (&s) lo hi
   if c >= hi then
@@ -721,16 +721,16 @@ mp prove hdrLineAt.spec := by
 set_option mp.autoSpec false in
 /-- The header line at `p` in `[p, hb)`, read into `hd`, as one line of `hdrs`. -/
 mp def hdrStep (s : &[UInt8; N]) (p hb : UInt64) (hd : &mut Hd) (done : &mut Bool)
-    requires p.toNat ≤ hb.toNat ∧ hb.toNat ≤ s.len.toNat ∧ hd.status = 0 ∧ done = false
-    ensures p.toNat ≤ result.toNat ∧ result.toNat ≤ hb.toNat ∧ ∀ f,
+    requires p ≤ hb ∧ hb ≤ s.len ∧ hd.status = 0 ∧ done = false
+    ensures p ≤ result ∧ result ≤ hb ∧ ∀ f,
       (hd'.status ≠ 0 → hd'.status.toNat ≠ 0 ∧
-        hdrs (f + 1) hd.abs (((Slots.bytes s s.len.toNat).take hb.toNat).drop p.toNat) =
-          .error hd'.status.toNat) ∧
+        hdrs (f + 1) hd.abs (((Slots.bytes s s.len).take hb).drop p) =
+          .error hd'.status) ∧
       (hd'.status = 0 → done' = true →
-        hdrs (f + 1) hd.abs (((Slots.bytes s s.len.toNat).take hb.toNat).drop p.toNat) = .ok hd'.abs) ∧
-      (hd'.status = 0 → done' = false → p.toNat < result.toNat ∧
-        hdrs (f + 1) hd.abs (((Slots.bytes s s.len.toNat).take hb.toNat).drop p.toNat) =
-          hdrs f hd'.abs (((Slots.bytes s s.len.toNat).take hb.toNat).drop result.toNat)) : UInt64 := do
+        hdrs (f + 1) hd.abs (((Slots.bytes s s.len).take hb).drop p) = .ok hd'.abs) ∧
+      (hd'.status = 0 → done' = false → p < result ∧
+        hdrs (f + 1) hd.abs (((Slots.bytes s s.len).take hb).drop p) =
+          hdrs f hd'.abs (((Slots.bytes s s.len).take hb).drop result)) : UInt64 := do
   let i := scan (&s) p hb 13 true
   if hb -% i <= 1 then
     hd.status := 400
@@ -791,8 +791,8 @@ mp prove hdrStep.spec := by
 set_option mp.autoSpec false in
 /-- The header lines in `[p0, hb)` of `s`, up to the empty line, as `hdrs`. -/
 mp def parseHeaders (s : &[UInt8; N]) (p0 hb : UInt64)
-    requires p0.toNat ≤ hb.toNat ∧ hb.toNat ≤ s.len.toNat
-    ensures Hd.Rel result (hdrs inCap Hdrs.none (((Slots.bytes s s.len.toNat).take hb.toNat).drop p0.toNat))
+    requires p0 ≤ hb ∧ hb ≤ s.len
+    ensures Hd.Rel result (hdrs inCap Hdrs.none (((Slots.bytes s s.len).take hb).drop p0))
     : Hd := do
   let mut h := Hd.none
   let mut p := p0

@@ -234,8 +234,8 @@ include hN
 
 set_option mp.autoSpec false in
 /-- The number of the method in `[0, i)`: 0 for GET, 1 for HEAD, 2 for POST, 3 for another. -/
-mp def methodAt (s : &[UInt8; N]) (i : UInt64) requires i.toNat ≤ s.len.toNat
-    ensures result.toNat = (methodOf ((Slots.bytes s s.len.toNat).take i.toNat)).code : UInt64 := do
+mp def methodAt (s : &[UInt8; N]) (i : UInt64) requires i ≤ s.len
+    ensures result = (methodOf ((Slots.bytes s s.len).take i)).code : UInt64 := do
   let g := tGET
   let h := tHEAD
   let p := tPOST
@@ -260,22 +260,22 @@ mp prove methodAt.spec := by
 
 set_option mp.autoSpec false in
 /-- Whether `[0, i)` is a method: a non-empty token. -/
-mp def methodOk (s : &[UInt8; N]) (i : UInt64) requires i.toNat ≤ s.len.toNat
-    ensures result = (decide ((Slots.bytes s s.len.toNat).take i.toNat ≠ []) &&
-      ((Slots.bytes s s.len.toNat).take i.toNat).all tchar) : Bool :=
+mp def methodOk (s : &[UInt8; N]) (i : UInt64) requires i ≤ s.len
+    ensures result = (decide ((Slots.bytes s s.len).take i ≠ []) &&
+      ((Slots.bytes s s.len).take i).all tchar) : Bool :=
   i != 0 && scan (&s) 0 i 256 false == i
 
 set_option mp.autoSpec false in
 /-- Whether `[i + 1, j)` is a target: a slash and visible characters. -/
-mp def targetOk (s : &[UInt8; N]) (i j : UInt64) requires i.toNat < j.toNat ∧ j.toNat ≤ s.len.toNat
-    ensures result = (decide ((((Slots.bytes s s.len.toNat).take j.toNat).drop (i.toNat + 1)).head? =
-      some 47) && (((Slots.bytes s s.len.toNat).take j.toNat).drop (i.toNat + 1)).all vchar) : Bool :=
+mp def targetOk (s : &[UInt8; N]) (i j : UInt64) requires i < j ∧ j ≤ s.len
+    ensures result = (decide ((((Slots.bytes s s.len).take j).drop (i + 1)).head? =
+      some 47) && (((Slots.bytes s s.len).take j).drop (i + 1)).all vchar) : Bool :=
   j != i +% 1 && s[i +% 1] == 47 && scan (&s) (i +% 1) j 257 false == j
 
 set_option mp.autoSpec false in
 /-- The version code of `[j + 1, le)`, as `vcode`. -/
-mp def versionAt (s : &[UInt8; N]) (j le : UInt64) requires j.toNat < le.toNat ∧ le.toNat ≤ s.len.toNat
-    ensures result.toNat = vcode (((Slots.bytes s s.len.toNat).take le.toNat).drop (j.toNat + 1))
+mp def versionAt (s : &[UInt8; N]) (j le : UInt64) requires j < le ∧ le ≤ s.len
+    ensures result = vcode (((Slots.bytes s s.len).take le).drop (j + 1))
     : UInt64 := do
   if le -% j != 9 then return 0
   let ht := tHTTP
@@ -289,9 +289,9 @@ mp def versionAt (s : &[UInt8; N]) (j le : UInt64) requires j.toNat < le.toNat �
 
 set_option mp.autoSpec false in
 /-- The request line in `[0, le)` of `s`, against `reqLine`. -/
-mp def parseReqLine (s : &[UInt8; N]) (le : UInt64) requires le.toNat ≤ s.len.toNat
-    ensures RL.Rel (Slots.bytes s s.len.toNat) result (reqLine ((Slots.bytes s s.len.toNat).take le.toNat)) ∧
-      result.thi.toNat ≤ le.toNat : RL := do
+mp def parseReqLine (s : &[UInt8; N]) (le : UInt64) requires le ≤ s.len
+    ensures RL.Rel (Slots.bytes s s.len) result (reqLine ((Slots.bytes s s.len).take le)) ∧
+      result.thi ≤ le : RL := do
   let i := scan (&s) 0 le 32 true
   if i >= le then return RL.err 400
   let j := scan (&s) (i +% 1) le 32 true

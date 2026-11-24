@@ -228,10 +228,10 @@ set_option mp.autoSpec false in
 /-- The first index in `[lo, hi)` whose byte is in the class `k` (when `want`) or not in it (when
 not `want`), or `hi` when there is none. -/
 mp def scan (s : &[UInt8; N]) (lo hi k : UInt64) (want : Bool)
-    requires lo.toNat ≤ hi.toNat ∧ hi.toNat ≤ s.len.toNat
-    ensures lo.toNat ≤ result.toNat ∧ result.toNat ≤ hi.toNat ∧
-      firstFrom ((Slots.bytes s s.len.toNat).take hi.toNat) lo.toNat
-        (fun c => inCls k c == want) = result.toNat : UInt64 := do
+    requires lo ≤ hi ∧ hi ≤ s.len
+    ensures lo ≤ result ∧ result ≤ hi ∧
+      firstFrom ((Slots.bytes s s.len).take hi) lo
+        (fun c => inCls k c == want) = result : UInt64 := do
   for i in lo...s.len do
     if i >= hi then return hi
     if clsHas k s[i] == want then return i
@@ -322,9 +322,9 @@ include hN hM
 set_option mp.autoSpec false in
 /-- Whether the bytes of `s` at `lo` are those of `p`, folded to lower case first when `fold`. -/
 mp def eqAt (s : &[UInt8; N]) (lo : UInt64) (p : &[UInt8; M]) (fold : Bool)
-    requires lo.toNat + p.len.toNat ≤ s.len.toNat
-    ensures result = decide (((Slots.bytes s s.len.toNat).drop lo.toNat |>.take p.len.toNat).map
-      (foldB fold) = Slots.bytes p p.len.toNat) : Bool := do
+    requires lo + p.len ≤ s.len
+    ensures result = decide (((Slots.bytes s s.len).drop lo |>.take p.len).map
+      (foldB fold) = Slots.bytes p p.len) : Bool := do
   for i in 0...p.len do
     let c := foldBy fold s[lo +% i]
     if c != p[i] then return false

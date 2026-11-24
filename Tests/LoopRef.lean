@@ -105,7 +105,7 @@ mp def arr8 (x : UInt64) : Arr UInt64 8 := do
   a[5] := 7
   a
 
-mp def useFill (x lo len : UInt64) requires lo.toNat + len.toNat ≤ 8 : Arr UInt64 8 := do
+mp def useFill (x lo len : UInt64) requires lo + len ≤ 8 : Arr UInt64 8 := do
   let mut a := arr8 x
   let _ := fillS (&mut a[lo..lo +% len]) 10
   a

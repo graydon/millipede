@@ -36,13 +36,13 @@ deriving Data
 def RInv (r : Ring) : Prop :=
   r.pool.Inv ∧ Pool8.impl.KeyStack r.pool r.keys r.n ∧ r.seen.toNat ≤ 1024
 
-mp def underBudget (seen : Q byte) requires seen.toNat ≤ 1024
-    ensures result = true → seen.toNat < 1024 : Bool := seen < (KiB 1).to byte
+mp def underBudget (seen : Q byte) requires seen ≤ 1024
+    ensures result = true → seen < 1024 : Bool := seen < (KiB 1).to byte
 
 mp def rInit ensures RInv result : Ring :=
   { pool := Pool8.new, keys := Slots.empty 8, n := 0, seen := 0, sum := 0 }
 
-mp def rPush (r : &mut Ring) (c : UInt64) requires RInv r ∧ r.n.toNat < 8
+mp def rPush (r : &mut Ring) (c : UInt64) requires RInv r ∧ r.n < 8
     ensures RInv r' : Unit := do
   let k := Pool8.alloc! (&mut r.pool) c
   let i := r.n
@@ -50,8 +50,8 @@ mp def rPush (r : &mut Ring) (c : UInt64) requires RInv r ∧ r.n.toNat < 8
   r.n := i + 1
   ()
 
-mp def rPop (r : &mut Ring) requires RInv r ∧ 0 < r.n.toNat
-    ensures RInv r' ∧ r'.n.toNat + 1 = r.n.toNat : Unit := do
+mp def rPop (r : &mut Ring) requires RInv r ∧ 0 < r.n
+    ensures RInv r' ∧ r'.n + 1 = r.n : Unit := do
   let i := r.n - 1
   let k := r.keys.take i
   let v := Pool8.free (&mut r.pool) k
@@ -79,7 +79,7 @@ example : ring.Safe := ring.safe
 /-! ## Wrong programs are not proved -/
 
 /-- A push that forgets to count the pushed key, so the stack's invariant fails. -/
-mp def rPushBad (r : &mut Ring) (c : UInt64) requires RInv r ∧ r.n.toNat < 8 ensures RInv r' :
+mp def rPushBad (r : &mut Ring) (c : UInt64) requires RInv r ∧ r.n < 8 ensures RInv r' :
     Unit :=
   let k := Pool8.alloc! (&mut r.pool) c
   let i := r.n

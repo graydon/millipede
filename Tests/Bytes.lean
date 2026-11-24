@@ -38,7 +38,7 @@ mp def tokEnd (s : &[UInt8; 64]) (lo : UInt64) : UInt64 := do
 
 /-- The sum of the space-separated numbers of `a[0..len]`, read through sub-slices of the owned
 array. -/
-mp def sumToks (a : Arr UInt8 64) (len : UInt64) requires len.toNat ≤ 64 : UInt64 := do
+mp def sumToks (a : Arr UInt8 64) (len : UInt64) requires len ≤ 64 : UInt64 := do
   let mut pos := 0
   let mut sum := 0
   for k in 0...64 do
@@ -188,7 +188,7 @@ mp def cntStat (a : Arr UInt64 8) : UInt64 := do
   for i in 0...3 - 5 do
     acc := acc +% a[i]
   acc
-mp def cnts (n : UInt64) requires n.toNat ≤ 8 : UInt64 :=
+mp def cnts (n : UInt64) requires n ≤ 8 : UInt64 :=
   let a : Arr UInt64 8 := Vector.replicate 8 0
   cntM1 (&a[0..n]) *% 10000 +% cntMix (&a[0..n]) *% 100 +% cntSub (&a[0..n])
 
@@ -205,10 +205,10 @@ mp def sumToksS (s : &[UInt8; 64]) : UInt64 := do
     pos := e +% 1
   sum
 
-mp def sumToks2 (a : Arr UInt8 64) (len : UInt64) requires len.toNat ≤ 64 : UInt64 :=
+mp def sumToks2 (a : Arr UInt8 64) (len : UInt64) requires len ≤ 64 : UInt64 :=
   sumToksS (&a[0..len])
 
-mp def sortRun (x : UInt64) (n : UInt64) requires n.toNat ≤ 8 : UInt64 := do
+mp def sortRun (x : UInt64) (n : UInt64) requires n ≤ 8 : UInt64 := do
   let mut a : Arr UInt64 8 := Vector.replicate 8 0
   for i in 0...8 do
     a[i] := (x >>> (i *% 8)) % 16

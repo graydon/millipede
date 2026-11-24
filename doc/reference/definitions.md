@@ -104,9 +104,27 @@ parameter `p`, while `p` itself names the value on entry. A precondition and a p
 together are the function's contract. `Tests/Contracts.lean` has a function with both:
 
 ```lean
-mp def inc (x : UInt64) requires x.toNat < 10 ensures result.toNat = x.toNat + 1 : UInt64 :=
+mp def inc (x : UInt64) requires x < 10 ensures result = x + 1 : UInt64 :=
   x +% 1
 ```
+
+In a contract a machine word reads as the natural number it stands for. `contract%` marks a term
+that reads words in the same way, and the following table shows how a contract about words
+`x` and `y` reads.
+
+| written | read as |
+|---|---|
+| `x + y ≤ n` | `↑x + ↑y ≤ n`, about naturals |
+| `x < y` | `↑x < ↑y` |
+| `result = x + 1` | `↑result = ↑x + 1` |
+| `p'.y = p.y` | an equation of words, unchanged |
+| `result = x +% 1`, `result = wrap (x + 1)` | `result = x + 1`, an equation of words |
+| `x +% 1 ≤ y` | `↑(x + 1) ≤ ↑y`, the wrapping sum compared |
+| `x - y` | `↑x - ↑y`, with a warning unless `y ≤ x` or `y < x` bounds it |
+
+A predicate that a contract mentions reads words in the same way when its body is written
+`contract% P`. The `requires` and `ensures` of `mp def` and of an operation of `mp interface`,
+the `invariant` of `mp program` and the loop invariants of `mp_auto` and `mp_safe` are read so.
 
 `mp def` tries to prove the contract when the function is defined, and when it cannot, it says
 so and leaves the goal for `mp prove f.spec`, which is described in [proofs.md](proofs.md). A
