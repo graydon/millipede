@@ -235,9 +235,9 @@ def Mod.ledger (ms : List Mod.Out) (t : Target) (size : Nat) : String :=
     "",
     "== What is proved about these bytes ==",
     "NOT PROVED for these bytes: compileModular_sound proves CompileSound.Statement for compileModular, which",
-    "  links the same objects and then checks that the bytes are those the whole-program backend makes from",
-    "  the modules' allocated functions; this link does not run that check. The tests of",
-    "  scripts/modules-check.sh compare these images with compile's. The",
+    "  splits the program itself, compiles every module and links the objects with this link; here the",
+    "  objects are read from files compiled separately, and nothing proves that they are the modules of one",
+    "  program. The tests of scripts/modules-check.sh compare these images with compile's. The",
     "  pipeline lowers the program without Core passes, compiles each module against the signatures",
     "  that the modules it calls export, and links the objects; the stack bound the image asks for is",
     "  computed from every function's frame and callees (Mod.stackOf_eq).",
@@ -281,8 +281,8 @@ def Mod.combined (srcs : List Src) : Lin.Prog × Std.HashMap String Nat :=
 /-- The compiler that compiles program `p` module by module, as the driver does: it lowers the
 program without Core passes, adds the functions `extras`, splits it with `modOf` and `top` as
 `Mod.split` does, checks that the program the modules make together renumbers the linearized
-program, compiles each module, links the objects, and checks that the linked bytes are those of
-the whole-program backend after allocation on that program, as `Mod.agree` does. -/
+program, checks that the last module holds the entry function, compiles each module and links the
+objects. -/
 def compileModular (o : Compile.Options) (modOf : String → String) (top : String)
     (extras : FnTable) (p : Program) (t : Target) : Except String ByteArray := do
   let some T := Mod.Tgt.of? t o | throw ("compile: unsupported target " ++ t.name)
@@ -295,9 +295,10 @@ def compileModular (o : Compile.Options) (modOf : String → String) (top : Stri
   let π := fun i => if i < n then idx.getD (names[i]?.getD "") 0 else idx.getD Mod.entrySym 0
   unless Lin.Renum.check (Lin.linearizeTab l.tab l.memBytes) Q π && RegAlloc.wfCheck Q do
     throw "modules: the modules' functions do not renumber the program's"
+  unless srcs.getLast?.any (·.top.isSome) do
+    throw "modules: the last module does not hold the entry function"
   let outs ← Mod.compileAll T o srcs
   let bs ← Mod.link T outs
-  Mod.agree T o srcs outs Q bs
   pure ⟨bs.toArray⟩
 
 end Millipede

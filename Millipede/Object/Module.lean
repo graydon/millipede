@@ -188,9 +188,6 @@ structure Tgt where
   linkCfg : String → Nat → Link.Config
   /-- a description of the target and options, which `link` compares -/
   opts : String
-  /-- the whole-program backend after allocation: selection at `(k, c)`, the budget check,
-  assembly into one object, the link and the file -/
-  whole : Lin.Prog → Except String (List UInt8)
 
 /-- The x64 backend's part of a module compile under options `o`. -/
 def x64Tgt (o : Compile.Options) : Tgt :=
@@ -207,13 +204,7 @@ def x64Tgt (o : Compile.Options) : Tgt :=
     insFast := fun lvo T frs rls V => X64.instrsArr k c o.sel lvo T frs rls V
     κ := X64.κ
     linkCfg := Link.Config.x64Linux
-    opts := s!"x64-linux k={k} c={c} membase={o.memBase} idops={o.idOps} copies={o.copies} jumps={o.jumps} branches={o.branches} regalloc={o.regalloc}"
-    whole := fun P => do
-      let A ← X64.select k c P o.sel
-      unless X64.budgetAt (k, c) X64.κ P o.sel do throw "modules: the program fails the budget check"
-      let obj ← Asm.assemble X64.asm A
-      let img ← Link.link (Compile.linkConfigW k c P) [obj]
-      x64Linux.fmt.write img }
+    opts := s!"x64-linux k={k} c={c} membase={o.memBase} idops={o.idOps} copies={o.copies} jumps={o.jumps} branches={o.branches} regalloc={o.regalloc}" }
 
 /-- The arm64 backend's part of a module compile under options `o`. A module refuses a frame of
 more than 4096 slots, so that no function of the linked program has one and the arm64 return
@@ -233,13 +224,7 @@ def a64Tgt (o : Compile.Options) : Tgt :=
     insFast := fun lvo T frs rls V => RegAlloc.A64Reg.instrsArr k c o.sel lvo false T frs rls V
     κ := A64.κ
     linkCfg := Link.Config.a64Linux
-    opts := s!"arm64-linux k={k} c={c} membase={o.memBase} idops={o.idOps} copies={o.copies} jumps={o.jumps} branches={o.branches} regalloc={o.regalloc}"
-    whole := fun P => do
-      let A ← RegAlloc.A64Reg.select k c P o.sel
-      unless RegAlloc.A64Reg.budgetAt (k, c) P o.sel do throw "modules: the program fails the budget check"
-      let obj ← Asm.assemble A64.asm A
-      let img ← Link.link (Compile.linkConfigA64W k c P) [obj]
-      arm64Linux.fmt.write img }
+    opts := s!"arm64-linux k={k} c={c} membase={o.memBase} idops={o.idOps} copies={o.copies} jumps={o.jumps} branches={o.branches} regalloc={o.regalloc}" }
 
 /-- The module backend of target `t` under options `o`. -/
 def Tgt.of? (t : Target) (o : Compile.Options) : Option Tgt :=
@@ -368,46 +353,61 @@ def allocOk (T : Tgt) (sigs : Nat → Option Sig) (base : Nat) (q p : List Lin.F
       (T.c == 0 || clobFn T.cls.across lv rl' V' (base + j) fn') &&
       decide (fn'.frame ≤ T.maxFrame)) 0 q p
 
+/-- The branch pass on the functions `f1` of a module when option `o` runs it, with the facts of
+each function, and otherwise the functions unchanged with no facts. -/
+def branchStep (o : Compile.Options) (base : Nat) (f1 : List Lin.Fn) :
+    List Lin.Fn × Array (Array (List RegAlloc.Branch.Fact)) :=
+  if branchesOn o then branchOwn base f1 else (f1, Array.replicate (base + f1.length) #[])
+
+/-- The check of the branch pass from `f1` to `q` with facts `fs`, and the well-formedness of `q`
+in its view. -/
+def frontOk (o : Compile.Options) (sigs : Nat → Option Sig) (base : Nat) (f1 q : List Lin.Fn)
+    (fs : Array (Array (List RegAlloc.Branch.Fact))) : Bool :=
+  let arr := (view base (stubAt sigs (·.frame0)) q).funs.toArray
+  RegAlloc.all2 (fun j fn fn' => (!branchesOn o || RegAlloc.Branch.fnOk fs (base + j) fn fn') &&
+    wfFn (arr[·]?) (base + j) fn') 0 f1 q
+
+/-- An allocation of the functions `q` of a module with the classes `cl`, or the functions
+unchanged when option `o` does not allocate: the allocated functions, the maps, the live sets of
+the allocated functions and whether the checks of `allocOk` accept them. -/
+def attempt (T : Tgt) (o : Compile.Options) (sigs : Nat → Option Sig) (base : Nat)
+    (q : List Lin.Fn) (cl : RegAlloc.Alloc.Classes) :
+    List Lin.Fn × Array (Array LocMap) × LiveSets × Bool :=
+  let rl := Lin.natAt (view base (stubAt sigs (·.frame0)) q).retLens
+  let imp := fun g => match sigs g with | some s => s.entry | none => []
+  let rs := if o.regalloc then allocOwn rl { cl with callerFirst := o.callerFirst, copies := o.copies } base imp q
+    else (q.map fun fn => ⟨fn, #[], 0, 0, true⟩ : List RegAlloc.Alloc.FnRes).toArray
+  let p := rs.toList.map (·.fn)
+  let lv := liveOf sigs base (Lin.natAt (view base (stubAt sigs (·.frame)) p).retLens) p
+  let maps := if o.regalloc then mapsOf sigs base rs else RegAlloc.idMaps lv
+  (p, maps, lv, allocOk T sigs base q p maps lv)
+
+/-- The potentials of the allocated functions `p` of a module with live sets `lv`. -/
+def potOf (T : Tgt) (sigs : Nat → Option Sig) (base : Nat) (p : List Lin.Fn) (lv : LiveSets) :
+    Sel.Table :=
+  let V' := view base (stubAt sigs (·.frame)) p
+  let C := T.insFast (some lv) (Sel.ticksOf V') V'.frames V'.retLens V'
+  let T0 : Sel.Table := ((Array.range base).map fun g => match sigs g with
+      | some s => #[s.pot]
+      | none => #[]) ++ (p.map fun fn => Array.replicate fn.code.length none).toArray
+  potIter C (Lin.natAt V'.retLens) T.κ base p (p.length + 64) T0
+
 /-- The passes of the backend on one module, up to the budget's potentials, with the module's
 functions `own` before any pass. Allocation is tried with the classes `T.cls` and then `T.cls0`,
 and the module is refused when the checks fail for both. -/
 def passes (T : Tgt) (o : Compile.Options) (sigs : Nat → Option Sig) (base : Nat)
     (own : List Lin.Fn) : Except String Passes := do
   let f1 := if o.idOps then own.map RegAlloc.idOpsFn else own
-  let (q, fs) := if branchesOn o then branchOwn base f1
-    else (f1, Array.replicate (base + f1.length) #[])
-  let V := view base (stubAt sigs (·.frame0)) q
-  let rl := Lin.natAt V.retLens
-  let arr := V.funs.toArray
-  let fa := fun g => arr[g]?
-  unless RegAlloc.all2 (fun j fn fn' => (!branchesOn o || RegAlloc.Branch.fnOk fs (base + j) fn fn') &&
-      wfFn fa (base + j) fn') 0 f1 q do
+  let qf := branchStep o base f1
+  unless frontOk o sigs base f1 qf.1 qf.2 do
     throw s!"module: the branch pass or the well-formedness check refuses a function"
-  let imp := fun g => match sigs g with | some s => s.entry | none => []
-  let attempt := fun (cl : RegAlloc.Alloc.Classes) =>
-    let rs := if o.regalloc then allocOwn rl { cl with callerFirst := o.callerFirst, copies := o.copies } base imp q
-      else (q.map fun fn => ⟨fn, #[], 0, 0, true⟩ : List RegAlloc.Alloc.FnRes).toArray
-    let p := rs.toList.map (·.fn)
-    let V' := view base (stubAt sigs (·.frame)) p
-    let lv := liveOf sigs base (Lin.natAt V'.retLens) p
-    let maps := if o.regalloc then mapsOf sigs base rs else RegAlloc.idMaps lv
-    (p, maps, lv, allocOk T sigs base q p maps lv)
-  let (p, maps, lv, ok) := attempt T.cls
-  let (p, maps, lv) ← if ok then pure (p, maps, lv) else
-    let (p, maps, lv, ok) := attempt T.cls0
-    if ok then pure (p, maps, lv)
+  let a := attempt T o sigs base qf.1 T.cls
+  let a ← if a.2.2.2 then pure a else
+    let a := attempt T o sigs base qf.1 T.cls0
+    if a.2.2.2 then pure a
     else throw s!"module: the allocation of a function fails its check"
-  let V' := view base (stubAt sigs (·.frame)) p
-  let rl' := Lin.natAt V'.retLens
-  let tk := Sel.ticksOf V'
-  let frs := V'.frames
-  let rls := V'.retLens
-  let C := T.insFast (some lv) tk frs rls V'
-  let T0 : Sel.Table := ((Array.range base).map fun g => match sigs g with
-      | some s => #[s.pot]
-      | none => #[]) ++ (p.map fun fn => Array.replicate fn.code.length none).toArray
-  let pot := potIter C rl' T.κ base p (p.length + 64) T0
-  pure { f1, q, p, fs, maps, lv, pot }
+  pure { f1, q := qf.1, p := a.1, fs := qf.2, maps := a.2.1, lv := a.2.2.1,
+         pot := potOf T sigs base a.1 a.2.2.1 }
 
 /-- The signatures that the module `s` imports, looked up by name in `sigs`, or the refusal
 naming one that is missing. -/
@@ -447,18 +447,40 @@ theorem rename_rename {f g : String → String} {o : Obj} (h : renameOk f g o = 
 /-- The renaming by the map `m`, which keeps a name it does not map. -/
 def byMap (m : Std.HashMap String String) (n : String) : String := m.getD n n
 
-/-- The map from the names that selection gives to the names of the object: function `g` of the
-view to `names[g]`, and the buffer `Sel.dataSym (base + j) pc` to `mod$d<j>_<pc>`. -/
-def fwdMap (mod : String) (base : Nat) (names : Array String) (data : List String) :
-    Std.HashMap String String :=
-  let m := (names.toList.zipIdx).foldl (fun m (n, g) => m.insert (Sel.fnSym g) n) {}
-  data.foldl (fun m d => match (d.drop 4).toString.splitOn "_" with
-    | [i, pc] => m.insert d s!"{mod}$d{i.toNat! - base}_{pc}"
-    | _ => m) m
+/-- The characters before the first `_` of a list and those after it. -/
+def splitUS : List Char → List Char × List Char
+  | [] => ([], [])
+  | c :: r => if c = '_' then ([], r) else ((c :: (splitUS r).1), (splitUS r).2)
 
-/-- The inverse of `m` on its values. -/
-def invMap (m : Std.HashMap String String) : Std.HashMap String String :=
-  m.fold (fun r k v => r.insert v k) {}
+/-- The number `g` of a name `Sel.fnSym g`. -/
+def fnNum? (s : String) : Option Nat :=
+  match s.toList with
+  | 'm' :: 'p' :: '_' :: 'f' :: r => (String.ofList r).toNat?.filter fun g => Sel.fnSym g == s
+  | _ => none
+
+/-- The numbers `i` and `pc` of a name `Sel.dataSym i pc`. -/
+def dataNum? (s : String) : Option (Nat × Nat) :=
+  match s.toList with
+  | 'm' :: 'p' :: '_' :: 'd' :: r =>
+    match (String.ofList (splitUS r).1).toNat?, (String.ofList (splitUS r).2).toNat? with
+    | some i, some pc => if Sel.dataSym i pc == s then some (i, pc) else none
+    | _, _ => none
+  | _ => none
+
+/-- The renaming from the names that selection gives to the names of the object of module `mod`
+with `base` imports: function `g` of the view becomes `names[g]`, the buffer
+`Sel.dataSym (base + j) pc` becomes `mod$d<j>_<pc>`, and every other name is kept. -/
+def fwdName (mod : String) (base : Nat) (names : Array String) (s : String) : String :=
+  match fnNum? s with
+  | some g => names[g]?.getD s
+  | none =>
+    match dataNum? s with
+    | some (i, pc) => s!"{mod}$d{i - base}_{pc}"
+    | none => s
+
+/-- The names of the symbols and relocations of `o`. -/
+def _root_.Millipede.Obj.names (o : Obj) : List String :=
+  o.symbols.map (·.name) ++ o.relocs.map (·.sym)
 
 /-- The callees of a function. -/
 def callees (fn : Lin.Fn) : List Nat :=
@@ -468,21 +490,23 @@ def callees (fn : Lin.Fn) : List Nat :=
 def mapOfList {β : Type} (l : List (String × β)) : Std.HashMap String β :=
   l.foldl (fun m (k, v) => m.insert k v) {}
 
-/-- Compiles module `s` for the target `T` under options `o`, with the signatures `sigs` of the
-functions it imports. It runs the backend's passes on the module's functions, selects and
-assembles them into one object that exports every function of the module, checks the budget of
-each function against the recorded bounds of its callees, and records the exports. -/
-def compile (T : Tgt) (o : Compile.Options) (s : Src) (sigs : String → Option Sig) :
-    Except String Out := do
-  unless T.guard do throw "module: the backend does not select at these register locations"
-  let imps ← importSigs s sigs
-  let own := s.lin
-  if own.isEmpty then throw s!"module {s.name}: no functions"
+/-- The signatures a module exports, from its own functions `own` and the functions after the
+branch pass `q` and after allocation `p`, the maps, live sets and potentials `N` of its passes `ps`,
+numbered from `base`. -/
+def expsOf (base : Nat) (own : List Lin.Fn) (ps : Passes) (N : Sel.Cert) : List Sig :=
+  ((own.zip ps.q).zip ps.p).zipIdx base |>.map fun (((fo, fq), fp), i) =>
+    { name := fo.name, rets := fp.ret.length, frame0 := fq.frame, frame := fp.frame,
+      entry := RegAlloc.mapOf ps.maps i 0, live := RegAlloc.liveAt ps.lv i 0,
+      pot := (N i 0).map slack : Sig }
+
+/-- Selects, checks the budget of and assembles the functions of module `s` after its passes `ps`,
+against the imported signatures `imps`, into one object that exports every function of the module,
+and names the callees of each function, where `exps` are the module's exports. -/
+def emit (T : Tgt) (s : Src) (imps : List Sig) (ps : Passes) (exps : List Sig) :
+    Except String (Obj × List (List String)) := do
   let base := imps.length
-  -- only the signatures of the imports are read, by their number in the view
   let impA := imps.toArray
   let sigs := fun g => impA[g]?
-  let ps ← passes T o sigs base own
   let V' := view base (stubAt sigs (·.frame)) ps.p
   let lvo := some ps.lv
   let tk := Sel.ticksOf V'
@@ -503,26 +527,35 @@ def compile (T : Tgt) (o : Compile.Options) (s : Src) (sigs : String → Option 
         | some v => decide (((T.counts lvo).entry V' : Int) + v ≤ 0)
         | none => false) do
       throw s!"module {s.name}: the entry's code exceeds the cost model"
-  let exps := (ps.q.zip ps.p).zipIdx base |>.map fun ((fq, fp), i) =>
-    { name := fp.name, rets := fp.ret.length, frame0 := fq.frame, frame := fp.frame,
-      entry := RegAlloc.mapOf ps.maps i 0, live := RegAlloc.liveAt ps.lv i 0,
-      pot := (N i 0).map slack : Sig }
   let part : Asm.Prog T.arch :=
     { funs := sel.map (·.1), data := sel.flatMap (·.2), main := 0,
       bss := match s.top with | some (_, _, M) => [(Sel.memSym, M)] | none => [] }
   let ex := sel.map (·.1.name) ++ if s.top.isSome then [Sel.memSym] else []
   let obj ← Asm.assembleObj T.asm ex part
   let names := (imps.map (·.name) ++ exps.map (·.name)).toArray
-  let fm := fwdMap s.name base names (part.data.map (·.1))
-  let fwd := byMap fm
-  let back := byMap (invMap fm)
+  let fwd := fwdName s.name base names
+  let back := byMap (mapOfList (obj.names.map fun n => (fwd n, n)))
   unless renameOk fwd back obj do
     throw s!"module {s.name}: two functions or buffers would get one name"
   let nameAt := fun g => names[g]?.getD ""
+  pure (obj.rename fwd, ps.p.map fun fn => (callees fn).map nameAt)
+
+/-- Compiles module `s` for the target `T` under options `o`, with the signatures `sigs` of the
+functions it imports. It runs the backend's passes on the module's functions, selects and
+assembles them into one object that exports every function of the module, checks the budget of
+each function against the recorded bounds of its callees, and records the exports. -/
+def compile (T : Tgt) (o : Compile.Options) (s : Src) (sigs : String → Option Sig) :
+    Except String Out := do
+  unless T.guard do throw "module: the backend does not select at these register locations"
+  let imps ← importSigs s sigs
+  if s.lin.isEmpty then throw s!"module {s.name}: no functions"
+  -- only the signatures of the imports are read, by their number in the view
+  let ps ← passes T o (imps.toArray[·]?) imps.length s.lin
+  let exps := expsOf imps.length s.lin ps ps.pot.get
+  let (obj, calls) ← emit T s imps ps exps
   pure { prog := s.prog, name := s.name, opts := T.opts,
          mem := s.top.map fun (_, _, M) => M,
-         imports := imps, exports := exps, calls := ps.p.map fun fn => (callees fn).map nameAt,
-         obj := obj.rename fwd, info := s.info }
+         imports := imps, exports := exps, calls, obj, info := s.info }
 
 /-! ## Linking -/
 
@@ -546,8 +579,30 @@ where
       | some i => go fuel (rest.erase i) (i :: acc) deps
       | none => none
 
+/-- The exported names of the modules `ms`, each with the number of its module and its
+signature. -/
+def expList (ms : List Out) : List (String × (Nat × Sig)) :=
+  (ms.zipIdx).flatMap fun (m, i) => m.exports.map fun s => (s.name, (i, s))
+
+/-- Whether each module of `ms` comes after the modules it imports from, where `owner n` is the
+module that exports the name `n`. -/
+def inOrder (ms : List Out) (owner : String → Option Nat) : Bool :=
+  (ms.zipIdx).all fun (m, i) => m.imports.all fun s => (owner s.name).any (· < i)
+
+/-- The functions of the modules `ms` in order, each with the names of its callees. -/
+def fnsOf (ms : List Out) : List (Sig × List String) := ms.flatMap fun m => m.exports.zip m.calls
+
+/-- The numbers of the functions `fns` by name. -/
+def idxOf (fns : List (Sig × List String)) : Std.HashMap String Nat :=
+  mapOfList ((fns.map (·.1.name)).zipIdx)
+
+/-- The frame and the callees of each of the functions `fns`. -/
+def fcOf (fns : List (Sig × List String)) : List (Nat × List Nat) :=
+  fns.map fun (s, cs) => (s.frame, cs.map fun n => (idxOf fns).getD n 0)
+
 /-- Links the compiled modules `ms` for target `T`, as the module documentation describes, and
-returns the image. -/
+returns the image. The modules are linked in the given order when each comes after the modules it
+imports from, and otherwise in an order in which they do. -/
 def linkImage (T : Tgt) (ms : List Out) : Except String Image := do
   let msA := ms.toArray
   let some first := ms.head? | throw "link: no modules"
@@ -555,39 +610,55 @@ def linkImage (T : Tgt) (ms : List Out) : Except String Image := do
     throw "link: modules of different programs, or compiled with other options"
   unless (ms.filter (·.mem.isSome)).length == 1 do
     throw "link: not exactly one module holds the entry function"
-  let expList := (ms.zipIdx).flatMap fun (m, i) => m.exports.map fun s => (s.name, (i, s))
-  let exps := mapOfList expList
-  unless exps.size == expList.length do throw "link: two modules export one name"
+  unless Link.namesNodup ((expList ms).map (·.1)) do throw "link: two modules export one name"
+  let exps := mapOfList (expList ms)
   for m in ms do
     for s in m.imports do
       match exps[s.name]? with
       | none => throw s!"link: no module exports {s.name}, which {m.name} imports"
       | some (_, s') => unless s' == s do
         throw s!"link: {m.name} was compiled against a signature of {s.name} that its module no longer exports"
-  let some ord := orderMods msA fun n => (exps[n]?).map (·.1)
-    | throw "link: the modules import from one another in a cycle"
-  let oms := ord.map fun i => msA[i]!
+  let owner := fun n => (exps[n]?).map (·.1)
+  let oms ← if inOrder ms owner then pure ms else
+    match orderMods msA owner with
+    | some ord => pure (ord.map fun i => msA[i]!)
+    | none => throw "link: the modules import from one another in a cycle"
+  let objs := oms.map (·.obj)
+  unless Link.namesNodup (objs.flatMap fun o => o.symbols.map (·.name)) do
+    throw "link: two objects define one name"
   -- the functions in the order of the modules, and their numbers in the linked program
-  let fns := oms.flatMap fun m => m.exports.zip m.calls
-  let idx := mapOfList ((fns.map (·.1.name)).zipIdx)
-  let fc := fns.map fun (s, cs) => (s.frame, cs.map fun n => idx.getD n 0)
-  let some main := idx[entrySym]? | throw "link: no entry function"
-  let stack := stackOf (T.target.φ.words T.k T.c) fc main
-  Link.link (T.linkCfg entrySym stack) (oms.map (·.obj))
+  let fns := fnsOf oms
+  let some main := (idxOf fns)[entrySym]? | throw "link: no entry function"
+  let stack := stackOf (T.target.φ.words T.k T.c) (fcOf fns) main
+  Link.link (T.linkCfg entrySym stack) objs
 
 /-- Links the compiled modules and writes the executable file. -/
 def link (T : Tgt) (ms : List Out) : Except String (List UInt8) := do
   let img ← linkImage T ms
   T.target.fmt.write img
 
-/-! ## The check against the whole program
+/-! ## The program the modules make together
 
-The driver checks that the modules' compiles agree with one run of the whole-program backend on
-the program the modules make together. It runs the passes of each module again, puts the
-functions they give into the numbering of that program, and checks the rewrites of the branch
-pass and the allocation with the whole-program checkers. The whole-program backend then selects,
-checks the budget of, assembles and links the allocated program, and the driver compares the
-bytes with those of the linked modules. -/
+The functions of the modules, one module after another and with each call renumbered into that
+numbering, form one Lin program. The driver checks that it renumbers the linearized program, and
+the proofs compare the modules' compiles with it. -/
+
+/-- The renumbering of a module's own numbers into the numbers of the program the modules make
+together, for a module whose imports `imps` are the functions `idx` names, whose first own
+function is number `off` of that program. -/
+def atOf (idx : Std.HashMap String Nat) (imps : List String) (off : Nat) : Nat → Nat :=
+  let impA := (imps.map fun n => idx.getD n 0).toArray
+  fun g => if g < imps.length then impA[g]?.getD 0 else off + (g - imps.length)
+
+/-- The numbers of the functions in the program the modules `srcs` make together, with the first
+function of `srcs` at `off` and the functions before it numbered by `idx`: for each module, the
+number of its first function and its renumbering, and the numbers of the functions by name. -/
+def layout : List Src → Nat → Std.HashMap String Nat → List (Nat × (Nat → Nat)) × Std.HashMap String Nat
+  | [], _, idx => ([], idx)
+  | s :: ss, off, idx =>
+    let ns := s.lin.map (·.name)
+    let r := layout ss (off + ns.length) ((ns.zipIdx off).foldl (fun m (n, i) => m.insert n i) idx)
+    ((off, atOf idx s.imports off) :: r.1, r.2)
 
 /-- The functions `fns` of the modules `srcs`, one list for each module in that module's numbering,
 renumbered into the program the modules make together: each module's functions follow those of the
@@ -595,55 +666,8 @@ modules before it, and a call names its callee's number in this program. A funct
 of the function of `Src.lin` at its position. With them come the numbers of the functions by
 name. -/
 def renumber (srcs : List Src) (fns : List (List Lin.Fn)) : List Lin.Fn × Std.HashMap String Nat :=
-  Id.run do
-  let mut idx : Std.HashMap String Nat := {}
-  let mut off := 0
-  let mut funs : Array Lin.Fn := #[]
-  for (s, own) in srcs.zip fns do
-    let base := s.imports.length
-    let impA := (s.imports.map fun n => idx.getD n 0).toArray
-    let at_ := fun g => if g < base then impA[g]?.getD 0 else off + (g - base)
-    for (f, n) in own.zip (s.lin.map (·.name)) do
-      idx := idx.insert n funs.size
-      funs := funs.push (f.renN at_ n)
-    off := funs.size
-  return (funs.toList, idx)
-
-/-- The passes of each module `s` of `srcs`, run again against the signatures that its compile
-`out` of `outs` imported. -/
-def passesAll (T : Tgt) (o : Compile.Options) (srcs : List Src) (outs : List Out) :
-    Except String (List Passes) :=
-  (srcs.zip outs).mapM fun (s, out) =>
-    let impA := out.imports.toArray
-    passes T o (impA[·]?) out.imports.length s.lin
-
-/-- The rows of the modules' own functions in arrays indexed by the numbers of a module's view,
-one after another. -/
-def ownRows {α : Type} (srcs : List Src) (rows : List (Array α)) : Array α :=
-  (srcs.zip rows).foldl (fun acc (s, a) => acc ++ a.extract s.imports.length a.size) #[]
-
-/-- The allocated program that the modules' passes `pss` give for the program `Q` the modules
-`srcs` make together, when the whole-program checkers accept each pass: the branch checker the
-modules' rewrites of the program after the identity operations, and the allocation checker and the
-frame check at `(k, c)` the modules' allocations of those rewrites. -/
-def allocated (o : Compile.Options) (k c : Nat) (srcs : List Src) (pss : List Passes)
-    (Q : Lin.Prog) : Except String Lin.Prog :=
-  let Q1 := if o.idOps then RegAlloc.idOps Q else Q
-  let Qb := if branchesOn o then { Q with funs := (renumber srcs (pss.map (·.q))).1 } else Q1
-  let P' := if o.regalloc then { Q with funs := (renumber srcs (pss.map (·.p))).1 } else Qb
-  if (!branchesOn o || RegAlloc.Branch.check Q1 Qb (ownRows srcs (pss.map (·.fs)))) &&
-      (!o.regalloc || (RegAlloc.check Qb P' (ownRows srcs (pss.map (·.maps))) &&
-        RegAlloc.frameOk k c Qb P'))
-  then .ok P'
-  else .error "modules: the passes of the modules fail the checks of the whole program"
-
-/-- The check that the modules `srcs`, compiled to `outs` and linked to the bytes `bs`, agree with
-the whole-program backend on the program `Q` they make together. -/
-def agree (T : Tgt) (o : Compile.Options) (srcs : List Src) (outs : List Out) (Q : Lin.Prog)
-    (bs : List UInt8) : Except String Unit := do
-  let pss ← passesAll T o srcs outs
-  let P' ← allocated o T.k T.c srcs pss Q
-  let bs' ← T.whole P'
-  unless bs' == bs do throw "modules: the linked modules differ from the whole program's image"
+  let r := layout srcs 0 {}
+  (((srcs.zip fns).zip r.1).flatMap fun ((s, own), (_, at_)) =>
+    (own.zip (s.lin.map (·.name))).map fun (f, n) => f.renN at_ n, r.2)
 
 end Millipede.Mod

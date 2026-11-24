@@ -67,10 +67,6 @@ Surface and tooling:
 - A generic function is lowered only at the instances the program reaches, so a client that reaches
   a new instance recompiles the module that defines the function. The linker keeps every function of an object, so a program linked from modules holds functions
   it never calls.
-- A program compiled module by module is proved sound only through a check that runs the
-  whole-program backend on the modules' functions and compares the bytes, so the proved path costs
-  at least a whole compile, and `mpc --link` does not run the check. A proof that each module's
-  passes agree with the whole program's would make the check unnecessary.
 - There is no label polymorphism: a function whose signature declares labels may be called only
   with arguments at most those labels, and one that declares none is checked again through its
   body. A call of a function checked under another policy checks the callee's body again. An `if`
