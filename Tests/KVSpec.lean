@@ -1,6 +1,5 @@
 import Tests.FormatKV
-import Millipede.Top.Behaviour
-import Millipede.Top.Refine
+import Millipede.Format.Serve
 
 /-!
 # The key-value server's specification
@@ -16,22 +15,24 @@ is the one given here, for every oracle, and carries that to the compiled bytes.
   answers "done", or answers "not found".
 * On the wire a request is a value of the format `reqFmt` and a response one of `respFmt`
   (Tests/FormatKV.lean). A request is decoded from its value by `Req.ofVal`, and the response
-  carries the request's id. `answers bs` answers the requests at the front of the bytes `bs`
-  from the empty store, each decoded by `Fmt.parse reqFmt`, and gives the bytes of each response,
-  `Fmt.write respFmt`, and the exit status: 0 when the bytes end after a request, 1 at the first
-  request that does not parse.
-* The server first reads its input. It keeps a buffer of 256 bytes, of which the first `len`
-  are input, and asks `read(0, buf + len, 256 - len)`. The oracle answers with a count `k` and
-  the bytes it delivers, at most `256 - len`, which land at `buf + len`. A count of 0 or one
-  above `256 - len` (an error, or a reply that claims more than the buffer holds) ends the input,
-  with `len` unchanged; otherwise `len` grows by `k`, and the input ends when the buffer is
-  full (`reads`). When a reply delivers fewer bytes than its count, the input's remaining bytes
+  carries the request's id. `kvAnswer` answers the request at the front of some bytes, decoded
+  by `Fmt.parse reqFmt`, with the store after it and the bytes of the response,
+  `Fmt.write respFmt`.
+* The server is one of the servers of Millipede/Format/Serve.lean, whose protocol `kvProto`
+  answers as `kvAnswer` does from the empty store. Such a server first reads its input. It keeps
+  a buffer of 256 bytes, of which the first `len` are input, and asks
+  `read(0, buf + len, 256 - len)`. The oracle answers with a count `k` and the bytes it
+  delivers, at most `256 - len`, which land at `buf + len`. A count of 0 or one above
+  `256 - len` (an error, or a reply that claims more than the buffer holds) ends the input, with
+  `len` unchanged; otherwise `len` grows by `k`, and the input ends when the buffer is full
+  (`Proto.reads`). When a reply delivers fewer bytes than its count, the input's remaining bytes
   are what the buffer held before: zeros, or bytes an earlier reply delivered beyond its count.
-* `kvTrace ω` is the whole trace: the reads, then one `write(1, …)` of each response, then
-  `exit` with the status.
-* `kvMachine` is the same server as an abstract machine (Millipede/Top/Refine.lean), which reads
-  into its buffer and then answers the requests one call at a time. Under each oracle its whole
-  trace is `kvTrace` (`kvTrace_complete`).
+* `kvProto.answers bs` gives the bytes of the responses to the requests at the front of `bs` and
+  the exit status: 0 when the bytes end after a request, 1 at the first request that does not
+  parse. `kvProto.trace ω` is the whole trace: the reads, then one `write(1, …)` of each
+  response, then `exit` with the status. It is the whole trace of the abstract machine
+  `kvProto.machine` under each oracle, because every request takes at least one byte
+  (`kvProto_shrinks`).
 
 A `write` event records the bytes the server asked to write and the count the oracle returned.
 The server does not look at that count, so after a short write the bytes not written are lost,
@@ -40,7 +41,7 @@ and the trace shows that only through the count.
 
 namespace Millipede.Tests.KV
 
-open Millipede Millipede.Format Millipede.Tests.FormatKV
+open Millipede Millipede.Format Millipede.Format.Serve Millipede.Tests.FormatKV
 
 /-! ## The store -/
 
@@ -133,74 +134,30 @@ def Req.Ok (id : Nat) : Req → Prop
 /-- The bytes of a response. -/
 def Resp.bytes (id : Nat) (r : Resp) : List UInt8 := respFmt.write (r.toVal id)
 
-/-- The bytes of the responses to the requests at the front of `bs` from the store `m`, and the
-exit status: 0 when `bs` ends after a request, 1 at the first request that does not parse. The
-first argument bounds the number of requests; each request takes at least one byte, so
-`bs.length` is enough (`answers`). -/
-def answersN : Nat → Store → List UInt8 → List (List UInt8) × UInt64
-  | _, _, [] => ([], 0)
-  | 0, _, _ :: _ => ([], 1)
-  | n + 1, m, b :: bs => match reqFmt.parse (b :: bs) with
-    | none => ([], 1)
-    | some (v, rest) => match Req.ofVal v with
-      | none => ([], 1)
-      | some (id, q) =>
-        ((m.apply q).2.bytes id :: (answersN n (m.apply q).1 rest).1,
-          (answersN n (m.apply q).1 rest).2)
+/-! ## The protocol -/
 
-/-- The bytes of the responses to the requests in `bs`, from the empty store, and the exit
-status. -/
-def answers (bs : List UInt8) : List (List UInt8) × UInt64 := answersN bs.length [] bs
+/-- The request at the front of `inp`, with its id and the bytes after it, when one parses. -/
+def nextReq (inp : List UInt8) : Option (Nat × Req × List UInt8) :=
+  match reqFmt.parse inp with
+  | none => none
+  | some (v, rest) => (Req.ofVal v).map fun (id, q) => (id, q, rest)
 
-/-! ## The trace -/
+/-- The answer to the request at the front of `bs` from the store `m`: the store after it, the
+bytes of the response and the bytes after the request, or `none` when no request parses. -/
+def kvAnswer (m : Store) (bs : List UInt8) : Option (Store × List UInt8 × List UInt8) :=
+  (nextReq bs).map fun (id, q, rest) => ((m.apply q).1, (m.apply q).2.bytes id, rest)
 
-/-- The call `read(0, buf + len, 256 - len)`. -/
-def readCall (len : Nat) : Call := ⟨"read", [0], [], [256 - len]⟩
+/-- The server's protocol, which answers each request as `kvAnswer` does from the empty store. -/
+def kvProto : Proto := ⟨Store, [], kvAnswer⟩
 
-/-- The call `write(1, bs)`. -/
-def writeCall (bs : List UInt8) : Call := ⟨"write", [1], [bs], []⟩
-
-/-- The read phase from the history `h` and the buffer `buf` holding `len` bytes of input: the
-history after the reads and the input. Each read asks for the rest of the buffer, and the
-oracle's reply `r` gives the count and the bytes `d` that land at `len` (`Flat.splice` replaces
-the bytes of a list at an offset). A count of 0, or one above
-`256 - len`, ends the input with `len` unchanged. Otherwise the input grows by the count, and it
-ends when the buffer is full. The first argument bounds the number of reads; 257 is enough
-(`reads`), since each read but the last adds at least one byte. -/
-def readsN (ω : Oracle) : Nat → List Event → List UInt8 → Nat → List Event × List UInt8
-  | 0, h, buf, len => (h, buf.take len)
-  | n + 1, h, buf, len =>
-    let r := ω.answer h (readCall len)
-    let h' := h ++ [(readCall len).event r]
-    let buf' := Flat.splice buf len ((fitOut [256 - len] r.bytesOut).headD [])
-    if r.result.toNat = 0 ∨ 256 - len < r.result.toNat then (h', buf.take len)
-    else if len + r.result.toNat = 256 then (h', buf'.take 256)
-    else readsN ω n h' buf' (len + r.result.toNat)
-
-/-- The read phase of the server: the history after the reads, and the input. The buffer starts
-as 256 zero bytes. -/
-def reads (ω : Oracle) : List Event × List UInt8 := readsN ω 257 [] (List.replicate 256 0) 0
-
-/-- The events of writing each of the byte strings `rs` to file descriptor 1, after the history
-`h`. The count of each write is the oracle's answer. -/
-def writes (ω : Oracle) : List Event → List (List UInt8) → List Event
-  | _, [] => []
-  | h, r :: rs =>
-    (writeCall r).event (ω.answer h (writeCall r)) ::
-      writes ω (h ++ [(writeCall r).event (ω.answer h (writeCall r))]) rs
-
-/-- The trace of the server under the oracle `ω`: the reads, then a `write` of each response to
-the requests in the input, then `exit` with 0 at the end of the input or 1 at the first request
-that does not parse. -/
-def kvTrace (ω : Oracle) : List Event :=
-  (reads ω).1 ++ writes ω (reads ω).1 (answers (reads ω).2).1 ++
-    [Examples.exitEvent (answers (reads ω).2).2]
+@[simp] theorem kvProto_answer : kvProto.answer = kvAnswer := rfl
+@[simp] theorem kvProto_init : kvProto.init = [] := rfl
 
 /-! ## Request sequences
 
 `Store.run m qs` is what the abstract machine answers to the requests `qs`, each with its id, in
-order, and `encode qs` their bytes. `answers_encode` says that `answers` of those bytes is
-`Store.run` from the empty store: the server's input is decoded exactly into the requests. -/
+order, and `encode qs` their bytes. `answers_encode` says that `kvProto.answers` of those bytes
+is `Store.run` from the empty store: the server's input is decoded exactly into the requests. -/
 
 /-- The bytes of the responses to the requests `qs` from the store `m`, in order. -/
 def Store.run : Store → List (Nat × Req) → List (List UInt8)
@@ -345,6 +302,11 @@ theorem Req.parse_bytes {id : Nat} {q : Req} (h : q.Ok id) (rest : List UInt8) :
     reqFmt.parse (q.bytes id ++ rest) = some (q.toVal id, rest) :=
   Fmt.parse_write reqFmt _ rest (Req.toVal_ok h)
 
+/-- The answer to the bytes of a request is the store's answer to it. -/
+theorem kvAnswer_bytes {id : Nat} {q : Req} (h : q.Ok id) (m : Store) (rest : List UInt8) :
+    kvAnswer m (q.bytes id ++ rest) = some ((m.apply q).1, (m.apply q).2.bytes id, rest) := by
+  simp [kvAnswer, nextReq, Req.parse_bytes h, Req.ofVal_toVal]
+
 theorem encode_length (qs : List (Nat × Req)) : qs.length ≤ (encode qs).length := by
   induction qs with
   | nil => simp [encode]
@@ -357,9 +319,9 @@ theorem encode_length (qs : List (Nat × Req)) : qs.length ≤ (encode qs).lengt
 are the abstract machine's responses to `qs`, followed by the answers to `tail`. -/
 theorem answersN_encode (qs : List (Nat × Req)) (hok : ∀ x ∈ qs, x.2.Ok x.1) (m : Store)
     (tail : List UInt8) (n : Nat) (hn : qs.length ≤ n) :
-    answersN n m (encode qs ++ tail) =
-      (m.run qs ++ (answersN (n - qs.length) (m.after qs) tail).1,
-        (answersN (n - qs.length) (m.after qs) tail).2) := by
+    kvProto.answersN n m (encode qs ++ tail) =
+      (m.run qs ++ (kvProto.answersN (n - qs.length) (m.after qs) tail).1,
+        (kvProto.answersN (n - qs.length) (m.after qs) tail).2) := by
   induction qs generalizing m n with
   | nil => simp [encode, Store.run, Store.after]
   | cons x qs ih =>
@@ -370,30 +332,30 @@ theorem answersN_encode (qs : List (Nat × Req)) (hok : ∀ x ∈ qs, x.2.Ok x.1
       cases h : q.bytes id with
       | nil => exact absurd h (Req.bytes_ne_nil id q)
       | cons b bs => exact ⟨b, bs ++ (encode qs ++ tail), rfl⟩
-    have hp := Req.parse_bytes hq (encode qs ++ tail)
+    have hp := kvAnswer_bytes hq m (encode qs ++ tail)
     simp only [encode, List.append_assoc, hb] at hp ⊢
-    simp only [answersN, hp, Req.ofVal_toVal]
+    simp only [Proto.answersN, kvProto_answer, hp]
     rw [ih (fun y hy => hok y (by simp [hy])) _ n (by simp at hn; omega)]
     simp [Store.run, Store.after]
 
 /-- The answers to the bytes of well-formed requests are the abstract machine's responses from
 the empty store, with status 0. -/
 theorem answers_encode (qs : List (Nat × Req)) (hok : ∀ x ∈ qs, x.2.Ok x.1) :
-    answers (encode qs) = (Store.run [] qs, 0) := by
+    kvProto.answers (encode qs) = (Store.run [] qs, 0) := by
   have := answersN_encode qs hok [] [] (encode qs).length (encode_length qs)
   simp only [List.append_nil] at this
-  rw [answers, this]
-  cases (encode qs).length - qs.length <;> simp [answersN]
+  rw [Proto.answers, kvProto_init, this]
+  cases (encode qs).length - qs.length <;> simp [Proto.answersN]
 
 /-- The answers to the bytes of well-formed requests followed by bytes that do not begin with a
 request are the abstract machine's responses, with status 1: the server answers every request
 before the first malformed one and stops there. -/
 theorem answers_encode_bad (qs : List (Nat × Req)) (hok : ∀ x ∈ qs, x.2.Ok x.1)
     (bad : List UInt8) (hbad : bad ≠ []) (hp : reqFmt.parse bad = none) :
-    answers (encode qs ++ bad) = (Store.run [] qs, 1) := by
+    kvProto.answers (encode qs ++ bad) = (Store.run [] qs, 1) := by
   have h := answersN_encode qs hok [] bad (encode qs ++ bad).length
     (by have := encode_length qs; simp; omega)
-  rw [answers, h]
+  rw [Proto.answers, kvProto_init, h]
   obtain ⟨b, bs, rfl⟩ : ∃ b bs, bad = b :: bs := by
     cases bad with
     | nil => exact absurd rfl hbad
@@ -401,88 +363,9 @@ theorem answers_encode_bad (qs : List (Nat × Req)) (hok : ∀ x ∈ qs, x.2.Ok 
   obtain ⟨n, hn⟩ : ∃ n, (encode qs ++ b :: bs).length - qs.length = n + 1 :=
     ⟨_, (Nat.succ_pred_eq_of_pos (by have := encode_length qs; simp; omega)).symm⟩
   rw [hn]
-  simp [answersN, hp]
+  simp [Proto.answersN, kvAnswer, nextReq, hp]
 
-/-! ## The machine
-
-`kvMachine` makes one call in each state. While reading it asks for the rest of the buffer, and
-the reply decides, as in `readsN`, whether it reads on or starts to serve the input. While serving
-it answers the request at the front of the input left as `answersN` does: a write of the
-response, `exit(0)` at the end of the input or `exit(1)` when no request parses. -/
-
-/-- The state of the abstract server: reading, with the buffer and the number of bytes of input
-in it, or serving the input left from the store. -/
-inductive Phase where
-  | reading (buf : List UInt8) (len : Nat)
-  | serving (m : Store) (inp : List UInt8)
-
-/-- The call `exit(code)`. -/
-def exitCall (code : UInt64) : Call := ⟨"exit", [code], [], []⟩
-
-/-- The request at the front of `inp`, with its id and the bytes after it, when one parses. -/
-def nextReq (inp : List UInt8) : Option (Nat × Req × List UInt8) :=
-  match reqFmt.parse inp with
-  | none => none
-  | some (v, rest) => (Req.ofVal v).map fun (id, q) => (id, q, rest)
-
-/-- The call the server makes in each state, and whether it is final. -/
-def kvNext : Phase → Option (Call × Bool)
-  | .reading _ len => some (readCall len, false)
-  | .serving m inp =>
-    if inp = [] then some (exitCall 0, true)
-    else match nextReq inp with
-      | none => some (exitCall 1, true)
-      | some (id, q, _) => some (writeCall ((m.apply q).2.bytes id), false)
-
-/-- The state after the reply `r` to the call of `kvNext`. -/
-def kvAfter : Phase → Reply → Phase
-  | .reading buf len, r =>
-    let buf' := Flat.splice buf len ((fitOut [256 - len] r.bytesOut).headD [])
-    if r.result.toNat = 0 ∨ 256 - len < r.result.toNat then .serving [] (buf.take len)
-    else if len + r.result.toNat = 256 then .serving [] (buf'.take 256)
-    else .reading buf' (len + r.result.toNat)
-  | .serving m inp, _ => match nextReq inp with
-    | none => .serving m inp
-    | some (_, q, rest) => .serving (m.apply q).1 rest
-
-/-- The key-value server as an abstract machine. It starts reading into 256 zero bytes. -/
-def kvMachine : AbsMachine := AbsMachine.ofFn (.reading (List.replicate 256 0) 0) kvNext kvAfter
-
-theorem kvMachine_det : kvMachine.Det := AbsMachine.ofFn_det _ _ _
-
-theorem exitEvent_eq (code : UInt64) : Examples.exitEvent code = stopEvent (exitCall code) := rfl
-
-/-- The read phase is a run of the machine from a reading state to serving the input. -/
-theorem readsN_runs (ω : Oracle) (f : Nat) (h : List Event) (buf : List UInt8) (len : Nat)
-    (hf : 256 - len < f) :
-    ∃ as, kvMachine.Runs (.reading buf len) as (.serving [] (readsN ω f h buf len).2) ∧
-      ω.Agrees h as ∧ (readsN ω f h buf len).1 = h ++ callEvents as := by
-  induction f generalizing h buf len with
-  | zero => omega
-  | succ f ih =>
-    have hc : kvMachine.call (.reading buf len) (readCall len) (ω.answer h (readCall len))
-        (kvAfter (.reading buf len) (ω.answer h (readCall len))) := ⟨rfl, rfl⟩
-    simp only [readsN]
-    split
-    · refine ⟨[(readCall len, ω.answer h (readCall len))], .cons hc ?_, ⟨rfl, trivial⟩, rfl⟩
-      simp only [kvAfter, *, ↓reduceIte]; exact .nil _
-    split
-    · refine ⟨[(readCall len, ω.answer h (readCall len))], .cons hc ?_, ⟨rfl, trivial⟩, rfl⟩
-      simp only [kvAfter, *, ↓reduceIte]; exact .nil _
-    obtain ⟨as, hr, ha, he⟩ := ih (h ++ _) _ (len + (ω.answer h (readCall len)).result.toNat)
-      (by omega)
-    refine ⟨_, .cons hc (by simp only [kvAfter, *, ↓reduceIte]; exact hr), ⟨rfl, ha⟩, ?_⟩
-    rw [he]; simp
-
-/-- The answer to the request at the front of non-empty bytes, by `nextReq`. -/
-theorem answersN_succ (n : Nat) (m : Store) {bs : List UInt8} (hb : bs ≠ []) :
-    answersN (n + 1) m bs = match nextReq bs with
-      | none => ([], 1)
-      | some (id, q, rest) => ((m.apply q).2.bytes id :: (answersN n (m.apply q).1 rest).1,
-          (answersN n (m.apply q).1 rest).2) := by
-  obtain ⟨b, bs, rfl⟩ := List.exists_cons_of_ne_nil hb
-  simp only [answersN, nextReq]
-  split <;> (try split) <;> simp_all
+/-! ## Every request takes a byte -/
 
 theorem nextReq_rest {inp rest : List UInt8} {id : Nat} {q : Req}
     (h : nextReq inp = some (id, q, rest)) : rest.length < inp.length := by
@@ -496,42 +379,15 @@ theorem nextReq_rest {inp rest : List UInt8} {id : Nat} {q : Req}
   simp only [Req.bytes] at this
   omega
 
-/-- The serving phase is a run of the machine from serving the input to a final call: a write of
-each response and the exit. -/
-theorem answersN_runs (ω : Oracle) (f : Nat) (m : Store) (bs : List UInt8) (h : List Event)
-    (hf : bs.length ≤ f) :
-    ∃ as σ c, kvMachine.Runs (.serving m bs) as σ ∧ ω.Agrees h as ∧ kvMachine.stop σ c ∧
-      writes ω h (answersN f m bs).1 ++ [Examples.exitEvent (answersN f m bs).2] =
-        callEvents as ++ [stopEvent c] := by
-  induction f generalizing m bs h with
-  | zero =>
-    obtain rfl : bs = [] := List.eq_nil_of_length_eq_zero (by omega)
-    exact ⟨[], _, _, .nil _, trivial, rfl, rfl⟩
-  | succ f ih =>
-    by_cases hb : bs = []
-    · subst hb; exact ⟨[], _, _, .nil _, trivial, rfl, rfl⟩
-    rw [answersN_succ f m hb]
-    cases hn : nextReq bs with
-    | none =>
-      exact ⟨[], _, exitCall 1, .nil _, trivial, by simp [kvMachine, AbsMachine.ofFn, kvNext, hb, hn], rfl⟩
-    | some x =>
-      obtain ⟨id, q, rest⟩ := x
-      have hc : kvMachine.call (.serving m bs) (writeCall ((m.apply q).2.bytes id))
-          (ω.answer h (writeCall ((m.apply q).2.bytes id))) (.serving (m.apply q).1 rest) :=
-        ⟨by simp [kvNext, hb, hn], by simp [kvAfter, hn]⟩
-      obtain ⟨as, σ, c, hr, ha, hs, he⟩ :=
-        ih (m.apply q).1 rest (h ++ _) (by have := nextReq_rest hn; omega)
-      exact ⟨_, σ, c, .cons hc hr, ⟨rfl, ha⟩, hs, by simp [writes, he]⟩
-
-/-- Under every oracle the whole trace of `kvMachine` is `kvTrace`. -/
-theorem kvTrace_complete (ω : Oracle) : kvMachine.Complete ω (kvTrace ω) := by
-  obtain ⟨as, hr, ha, he⟩ := readsN_runs ω 257 [] (List.replicate 256 0) 0 (by decide)
-  obtain ⟨bs, σ, c, hr', ha', hs, he'⟩ :=
-    answersN_runs ω (reads ω).2.length [] (reads ω).2 (reads ω).1 (Nat.le_refl _)
-  refine ⟨as ++ bs, σ, c, hr.append hr', (ω.agrees_append _ _ _).mpr ⟨ha, ?_⟩, hs, ?_⟩
-  · have he0 : (reads ω).1 = callEvents as := by rw [List.nil_append] at he; exact he
-    rw [List.nil_append, ← he0]; exact ha'
-  · have he0 : (reads ω).1 = callEvents as := by rw [List.nil_append] at he; exact he
-    rw [kvTrace, answers, List.append_assoc, he', he0, callEvents_append, List.append_assoc]
+theorem kvProto_shrinks : kvProto.Shrinks := by
+  intro m bs m' w rest h
+  simp only [kvProto_answer, kvAnswer] at h
+  cases hn : nextReq bs with
+  | none => simp [hn] at h
+  | some x =>
+    obtain ⟨id, q, rest'⟩ := x
+    simp only [hn, Option.map_some] at h
+    obtain ⟨-, -, rfl⟩ := h
+    exact nextReq_rest hn
 
 end Millipede.Tests.KV

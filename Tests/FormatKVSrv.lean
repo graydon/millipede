@@ -1,8 +1,7 @@
 import Tests.FormatKV
-import Tests.KVSpec
 import Millipede.Meta.Emit
 import Millipede.Meta.Report
-import Millipede.Format.Serve
+import Millipede.Format.ServeCode
 
 /-!
 # A key-value server over the formats of Tests/FormatKV.lean
@@ -12,27 +11,22 @@ request per step and writes the response, and it exits with 0 at the end of the 
 at the first malformed request. Building this file writes the images `.lake/kvsrv-x64` and
 `.lake/kvsrv-a64`, which `scripts/format-check.sh` runs on sample and generated inputs.
 
-The answer to one request is `kvStep`, a function of the store's slots and the input bytes
-defined with the model: the request is `Fmt.parse reqFmt` of the bytes, `kvServe` answers it, and
-the response is `Fmt.write respFmt` of the answer. The contract of `handle` says that it answers
-the request at the position as `kvStep` does. The contract of `fill` is about events: one read
-`KV.readCall` of the specification (Tests/KVSpec.lean) and what its reply does to the buffer
-(`ReadStep`). The contract of `srvStep` is about events too: it keeps the bounds `SrvInv`, which
-are also the program's root invariant, and makes one step of the protocol (`StepSpec`), a read,
-the write of the response `kvStep` gives, or an exit. It is proved from the contracts of `fill`
-and `handle`. From it `mp program` derives `kvsrv.reach`, and Tests/KVRefine.lean proves from that
-alone that the server's trace is the one of an abstract key-value store, for every oracle.
+The server is one of the servers of Millipede/Format/Serve.lean, and it shares their code for
+reading and for the system calls. Its answer to one request is `fmtAnswer reqFmt respFmt kvServe`,
+where `kvServe` answers a request value from the store's slots. The contract of `handle` says
+that it answers the request at the position as that answer does. The contract of `srvStep` is
+about events: it keeps the bounds `SrvInv`, which are also the program's root invariant, and
+makes one step of the protocol (`Serve.StepSpec`) as the root's `view` sees it, a read, the write
+of the response or an exit. It is proved from the contracts of `fill` and `handle`. From it
+`mp program` derives `kvsrv.reach`, and Tests/KVRefine.lean proves from that alone that the
+server's trace is the one of an abstract key-value store, for every oracle.
 -/
 
 namespace Millipede.Tests.FormatKV
 
-open Millipede Millipede.Format Std.WP
+open Millipede Millipede.Format Millipede.Format.Serve Std.WP
 
 set_option experimental.vcgen true
-
-mp extern "read" kvRead (fd : UInt64) (buf : &mut [U8]) : UInt64
-mp extern "write" kvWrite (fd : UInt64) (buf : &[U8]) : UInt64
-mp extern noreturn "exit" kvExit (code : UInt64) : UInt64
 
 /-- An entry of the store. -/
 structure Entry where
@@ -248,14 +242,6 @@ def kvServe (st : List Slot) : Val → List Slot × Val
     if i < st.length then (st.set i none, respVal id 1 .unit) else (st, respVal id 2 (.num 2))
   | _ => (st, .unit)
 
-/-- One step of the protocol: the request at the front of `bs` is parsed by `reqFmt` and answered
-from the slots `st`; the result is the slots after it, the bytes of the response by `respFmt` and
-the bytes after the request, or `none` when no request parses. -/
-def kvStep (st : List Slot) (bs : List UInt8) : Option (List Slot × List UInt8 × List UInt8) :=
-  match reqFmt.parse bs with
-  | none => none
-  | some (q, rest) => some ((kvServe st q).1, respFmt.write (kvServe st q).2, rest)
-
 /-- A request the server answers: a value of `reqFmt` whose byte strings are within their
 bounds. -/
 def ReqOk (q : KReq) : Prop :=
@@ -427,17 +413,6 @@ mp prove serve.spec := by
     rw [← hi, ite_eq_right hlt]
     simp [KResp.toVal_eq]
 
-/-- What answering the request at `pos` in the bytes `B` did, against `kvStep` from the slots
-`st`: when no request parses, `n` is 0; otherwise `n` is the length of the response, `st'` the
-slots after it, `out'` is `out` with the response written at its start, and `pos'` is the position
-after the request. -/
-def Handled (B : List UInt8) (pos : UInt64) (st : List Slot) (n pos' : UInt64) (st' : List Slot)
-    (out out' : Slots UInt8 64) : Prop :=
-  match kvStep st (B.drop pos.toNat) with
-  | none => n = 0
-  | some (st'', w, rest) => n.toNat = w.length ∧ w ≠ [] ∧ st' = st'' ∧ Writes out out' 0 w ∧
-      pos'.toNat + rest.length = B.length
-
 /-- A response whose value is within its bound is within `KResp.Bound`. -/
 theorem KResp.bound_of_len {r : KResp} (h : r.val.len.toNat ≤ 32) : r.Bound := fun _ => h
 
@@ -465,7 +440,8 @@ mp def handle (s : &[UInt8; 256]) (pos : &mut UInt64) (q : &mut KReq) (tab : &mu
     requires pos ≤ s.len ∧ TabOk tab ∧ resp.val.len ≤ 32 ∧ 37 ≤ out.len
     ensures TabOk tab' ∧ resp'.val.len ≤ 32 ∧ result ≤ 37 ∧
       (result ≠ 0 → pos' ≤ s.len) ∧
-      Handled (Slots.bytes s s.len) pos (absTab tab) result pos' (absTab tab') out out' :
+      Handled reqFmt respFmt kvServe (Slots.bytes s s.len) pos (absTab tab) result pos'
+        (absTab tab') out out' :
       UInt64 := do
   let ok := KReq.parseAt (&s) (&mut pos) (&mut q)
   if !ok then return 0
@@ -485,7 +461,7 @@ mp prove handle.spec := by
   case vc2 hpre ok q' p' _ hpost hfl =>
     subst hfl
     refine ⟨hpre.1.2.1, hpre.1.2.2.1, by simp, by simp, ?_⟩
-    simp [Handled, kvStep, Fmt.parse, ParsedT.none_of_false hpost.1]
+    exact Handled.of_stop hpost.1
   case vc3 hpre ok q' p' _ hpost hfl =>
     have hok : ok = true := by simpa using hfl
     subst hok
@@ -497,22 +473,18 @@ mp prove handle.spec := by
   case vc5 hpre ok q' p' _ hpost hfl _ resp' tab' _ hserve _ p'' out' _ hw =>
     have hok : ok = true := by simpa using hfl
     subst hok
-    have hB : pos.toNat ≤ (Slots.bytes s sl.toNat).length := by simpa using hpre.1.1
-    obtain ⟨hP, -, hp'⟩ := hpost.1.ok_eq hB
     obtain ⟨htab', hrv', hrok, heq⟩ := hserve
     obtain ⟨⟨hn, hwr⟩, -⟩ := hw
     have hlen := Fmt.write_length_le respFmt _ hrok
     rw [respFmt_maxSize] at hlen
     simp only [UInt64.toNat_zero, Nat.zero_add] at hn
     refine ⟨htab', hrv', by simp only [Fmt.write] at hlen; omega, fun _ => (hpost.2 rfl).1, ?_⟩
-    simp only [Handled, kvStep, Fmt.parse, hP, ← heq]
-    refine ⟨hn, ?_, ?_, hwr, ?_⟩
-    · apply List.ne_nil_of_length_pos
-      simp only [KResp.toVal_eq, respVal, respFmt, Fmt.write, Fmt.writeT, List.length_append,
-        encUint_length]
-      omega
-    · simp
-    · simp at hp' ⊢; omega
+    refine Handled.of_contracts (by simpa using hpre.1.1) hpost.1
+      ⟨(congrArg Prod.fst heq).symm, (congrArg Prod.snd heq).symm⟩ ⟨by simpa using hn, hwr⟩ ?_
+    apply List.ne_nil_of_length_pos
+    simp only [KResp.toVal_eq, respVal, respFmt, Fmt.write, Fmt.writeT, List.length_append,
+      encUint_length]
+    omega
 
 /-! ## The server -/
 
@@ -533,85 +505,11 @@ deriving Data
 def SrvInv (r : Srv) : Prop :=
   r.inLen.toNat ≤ 256 ∧ r.pos.toNat ≤ r.inLen.toNat ∧ TabOk r.tab ∧ r.resp.val.len.toNat ≤ 32
 
-/-- What a read whose reply is `a` does to the input buffer `inb` holding `len` bytes and the
-end-of-input flag `eof`, as one read of `KV.readsN`: the bytes delivered land at `len`; a count of
-0, or one above the room left, ends the input with the length unchanged; otherwise the length grows
-by the count, and the input ends when the buffer is full. -/
-def ReadStep (a : Reply) (inb : Arr UInt8 256) (len eof : UInt64) (inb' : Arr UInt8 256)
-    (len' eof' : UInt64) : Prop :=
-  inb'.toList = Flat.splice inb.toList len.toNat ((fitOut [256 - len.toNat] a.bytesOut).head?.getD []) ∧
-  ((a.result.toNat = 0 ∨ 256 - len.toNat < a.result.toNat) → len' = len ∧ eof' = 1) ∧
-  (¬ (a.result.toNat = 0 ∨ 256 - len.toNat < a.result.toNat) →
-    len'.toNat = len.toNat + a.result.toNat ∧
-      eof' = if len.toNat + a.result.toNat = 256 then 1 else eof)
+/-- The root as the protocol sees it, with the slots of the store as its state. -/
+def view (r : Srv) : View (List Slot) :=
+  ⟨r.inb.toList, r.inLen.toNat, r.pos.toNat, decide (r.eof ≠ 0), absTab r.tab⟩
 
-/-- The buffer after a read at `len`: the bytes delivered land at `len`. -/
-theorem ReadStep.of_vwrite {a : Reply} {inb : Arr UInt8 256} {len eof len' eof' : UInt64}
-    (hl : len.toNat ≤ 256)
-    (h1 : (a.result.toNat = 0 ∨ 256 - len.toNat < a.result.toNat) → len' = len ∧ eof' = 1)
-    (h2 : ¬ (a.result.toNat = 0 ∨ 256 - len.toNat < a.result.toNat) →
-      len'.toNat = len.toNat + a.result.toNat ∧
-        eof' = if len.toNat + a.result.toNat = 256 then 1 else eof) :
-    ReadStep a inb len eof
-      (vwrite inb len.toNat ((fitOut [256 - len.toNat] a.bytesOut).head?.getD [])) len' eof' := by
-  have := fitOut_one_le (256 - len.toNat) a.bytesOut
-  rw [List.headD_eq_head?_getD] at this
-  exact ⟨Flat.vwrite_toList inb len.toNat ((fitOut [256 - len.toNat] a.bytesOut).head?.getD []) (by omega), h1, h2⟩
-
-/-- The call the code makes is `KV.readCall`. -/
-theorem readCall_eq {len : UInt64} (h : len.toNat ≤ 256) :
-    (⟨"read", [0], [], [(256 - len).toNat]⟩ : Call) = KV.readCall len.toNat := by
-  have hle : len ≤ 256 := UInt64.le_iff_toNat_le.mpr (by simpa using h)
-  simp [KV.readCall, UInt64.toNat_sub_of_le _ _ hle]
-
-set_option mp.autoSpec false in
-/-- Read more input, until the end of the input or a full buffer. The contract is one read of
-`KV.readsN`: the call `KV.readCall` and what its reply does (`ReadStep`). -/
-mp def fill (inb : &mut Arr UInt8 256) (inLen : &mut UInt64) (eof : &mut UInt64)
-    requires inLen ≤ 256
-    ensures events = [(KV.readCall inLen).event (ω.answer history (KV.readCall inLen))] ∧
-      exited = false ∧ inLen ≤ inLen' ∧ inLen' ≤ 256 ∧
-      ReadStep (ω.answer history (KV.readCall inLen)) inb inLen eof inb' inLen' eof' :
-      Unit := do
-  let n := inLen
-  let k := kvRead 0 (&mut inb[n...<256])
-  let stop := k == 0 || k > 256 - n
-  let m := if stop then n else n + k
-  inLen := m
-  eof := if stop || m == 256 then 1 else eof
-
-mp prove fill.spec := by
-  intro ω inb inLen eof; mp_history; rename_i hl
-  have hle : inLen ≤ 256 := UInt64.le_iff_toNat_le.mpr (by simpa using hl)
-  vcgen [fill]
-  all_goals subst_vars
-  all_goals simp only [World.ask_mk_live, readCall_eq hl] at *
-  all_goals simp only [headD_match, UInt64.toNat_sub_of_le _ _ hle, UInt64.reduceToNat] at *
-  all_goals generalize ω.answer history (KV.readCall inLen.toNat) = a at *
-  all_goals exact ⟨_, rfl, rfl, trivial, by grind, by grind, ReadStep.of_vwrite hl (by grind) (by grind)⟩
-
-/-- The input left: the bytes read so far after the position of the next request. -/
-def inp (s : Srv) : List UInt8 := (s.inb.toList.take s.inLen.toNat).drop s.pos.toNat
-
-/-- What one step of the server does from the root `r` and the history `h`: the events `evs` it
-appends, whether it exits (`e`), and the root `r'` after it. Before the end of the input it makes
-one read of `KV.readsN` (`ReadStep`). At the end of the input with no request left it exits with
-0. Otherwise it answers the request at the front of the input left as `kvStep` does, with
-`Fmt.parse reqFmt` and `Fmt.write respFmt`: when no request parses it exits with 1, else it writes
-the response, the slots become those `kvServe` gives, and the input left is the bytes after the
-request. -/
-def StepSpec (ω : Oracle) (h : List Event) (r : Srv) (evs : List Event) (e : Bool) (r' : Srv) :
-    Prop :=
-  if r.eof = 0 then
-    evs = [(KV.readCall r.inLen.toNat).event (ω.answer h (KV.readCall r.inLen.toNat))] ∧
-      e = false ∧ r'.pos = r.pos ∧ r'.tab = r.tab ∧
-      ReadStep (ω.answer h (KV.readCall r.inLen.toNat)) r.inb r.inLen r.eof r'.inb r'.inLen r'.eof
-  else if r.pos = r.inLen then evs = [Examples.exitEvent 0] ∧ e = true
-  else match kvStep (absTab r.tab) (inp r) with
-    | none => evs = [Examples.exitEvent 1] ∧ e = true
-    | some (st, w, rest) =>
-      evs = [(KV.writeCall w).event (ω.answer h (KV.writeCall w))] ∧ e = false ∧
-        r'.eof = r.eof ∧ absTab r'.tab = st ∧ inp r' = rest
+theorem view_ok {r : Srv} (h : SrvInv r) : (view r).Ok := ⟨by simp [view], h.1, h.2.1⟩
 
 set_option mp.autoSafe false in
 set_option mp.autoSpec false in
@@ -619,19 +517,20 @@ set_option mp.autoSpec false in
 input and with 1 at a malformed request. Its contract keeps the bounds `SrvInv` and is one step of
 the protocol, `StepSpec`. -/
 mp def srvStep (r : &mut Srv) requires SrvInv r
-    ensures SrvInv r' ∧ StepSpec ω history r events exited r' : Unit := do
+    ensures SrvInv r' ∧ StepSpec (fmtAnswer reqFmt respFmt kvServe) ω history (view r) events
+      exited (view r') : Unit := do
   if r.eof == 0 then fill (&mut r.inb) (&mut r.inLen) (&mut r.eof)
   else if r.pos == r.inLen then
-    let _ := kvExit 0
+    let _ := srvExit 0
   else
     let n := r.inLen
     let m := handle (&r.inb[0...<n]) (&mut r.pos) (&mut r.req) (&mut r.tab) (&mut r.resp)
       (&mut r.out[0...<64])
     if m == 0 then
       r.pos := n
-      let _ := kvExit 1
+      let _ := srvExit 1
     else
-      let _ := kvWrite 1 (&r.out[0...<m])
+      let _ := srvWrite 1 (&r.out[0...<m])
 
 /-- The precondition of `handle` in a step of the server. -/
 theorem handle_pre {r : Srv} (h : SrvInv r) :
@@ -664,8 +563,15 @@ mp prove srvStep.spec := by
     obtain ⟨rfl, rfl, h1, h2, hR⟩ := hE
     simp only [binderNameHint]; vcgen
     have := hinv.2.1
-    exact ⟨_, rfl, ⟨h2, by dsimp only; omega, hinv.2.2⟩, by simpa [StepSpec, heof] using hR⟩
-  case vc2 heof hpos => exact ⟨_, rfl, hinv, by simp [StepSpec, heof, hpos]; rfl⟩
+    have heof' : r.eof = 0 := by simpa using heof
+    refine ⟨_, rfl, ⟨h2, by dsimp only; omega, hinv.2.2⟩, ?_⟩
+    simp only [StepSpec, view, heof', ne_eq, not_true_eq_false, decide_false, ↓reduceIte]
+    exact ⟨trivial, trivial, trivial, trivial, hR.view (p := r.pos.toNat) (p' := r.pos.toNat)
+      (s := absTab r.tab) (s' := absTab r.tab) heof'⟩
+  case vc2 heof hpos =>
+    refine ⟨_, rfl, hinv, ?_⟩
+    have heof' : r.eof ≠ 0 := by simpa using heof
+    simp [StepSpec, view, heof', hpos]; rfl
   all_goals
     rename_i heof hpos hm
     have hh := handle.post _ r.inLen r.pos r.req r.tab r.resp _ 64 (handle_pre hinv)
@@ -675,11 +581,11 @@ mp prove srvStep.spec := by
     obtain ⟨n, out', resp', tab', q', pos', u⟩ := R
     obtain ⟨htab', hrv', hle, hpos', hH⟩ := hh
     simp only [Slots.bytes_vview r.inb hinv.1, Handled] at hH
-    change match kvStep (absTab r.tab) (inp r) with
-      | none => _
-      | some (st'', w, rest) => _ at hH
+    have heof' : r.eof ≠ 0 := by simpa using heof
+    have hpos'' : r.pos.toNat ≠ r.inLen.toNat := fun e => hpos (UInt64.toNat_inj.mp e)
     dsimp only at hm hpos' hle ⊢
-    simp only [StepSpec, heof, hpos, ite_false, World.call_mk_exit, World.call_mk_live]
+    simp only [StepSpec, view, View.inp, heof', hpos'', ne_eq, not_false_eq_true, decide_true,
+      Bool.true_eq_false, ↓reduceIte, World.call_mk_exit, World.call_mk_live]
   case vc3 =>
     refine ⟨_, rfl, ⟨hinv.1, by simp, htab', hrv'⟩, ?_⟩
     split
@@ -693,15 +599,16 @@ mp prove srvStep.spec := by
     · rename_i st w rest hk
       rw [hk] at hH
       obtain ⟨hn, hne, rfl, hw, hrest⟩ := hH
-      simp only [kvStep] at hk
+      simp only [fmtAnswer] at hk
       split at hk
       · cases hk
-      · rename_i q rest' hp
+      · rename_i v rest' hp
         simp only [Option.some.injEq, Prod.mk.injEq] at hk
         obtain ⟨-, rfl, rfl⟩ := hk
         refine ⟨?_, by trivial, by trivial, by trivial, ?_⟩
         · rw [vrange, List.drop_zero, hn, vunview_take hw (by omega) (by decide)]; rfl
-        · exact Serve.drop_eq_of_length (Fmt.parse_canonical reqFmt_canonical hp) (by simpa using hrest)
+        · obtain ⟨-, pre, he, -⟩ := Fmt.parse_sound hp
+          exact drop_eq_of_length he hrest
 
 /-- An empty byte string. -/
 mp def LBytes.empty16 : LBytes 16 := { len := 0, data := Vector.replicate 16 0 }

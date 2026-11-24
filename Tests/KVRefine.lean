@@ -1,33 +1,32 @@
 import Tests.KVSpec
 import Tests.FormatKVSrv
+import Millipede.Top.Behaviour
 
 /-!
 # The key-value server refines the abstract store
 
-Tests/KVSpec.lean specifies the server `kvsrv` of Tests/FormatKVSrv.lean: `kvTrace ω` is its
-whole trace under the oracle `ω`, built from the abstract store `Store` and the formats' model.
-This file proves it.
+Tests/KVSpec.lean specifies the server `kvsrv` of Tests/FormatKVSrv.lean: `kvProto.trace ω` is
+its whole trace under the oracle `ω`, built from the abstract store `Store` and the formats'
+model. This file proves it.
 
 * The store's four slots refine the abstract map (`Refines`, `kvServe_refines`): when the used
-  slots hold the abstract map's entries, in some order, the server's answer `kvServe` to a request
-  is the abstract machine's `Store.apply`, and the slots after it hold the entries of the map after
-  it. The order of the slots is not visible: two maps that hold the same entries give the same
-  responses (`Store.apply_resp_of_refines`).
-* The server refines the abstract machine `kvMachine` (`kvsrv_refines`). The root stands for a
-  state of the machine (`SrvR`), and by the contract of `srvStep` each step makes exactly one
-  call, which the machine makes too from that state (`kvSim`). The theorem proved once for every
-  program and machine, `Program.Simulation.refines`, turns this into the refinement, through
-  `kvsrv.reach`, which `mp program` derives from the contracts of `srvInit` and `srvStep`. No
-  proof here unfolds `srvStep`, `handle` or `fill`.
-* For every oracle and every `n`, the trace of `kvsrv` after `n` steps is the first `n` events of
-  `kvTrace ω` (`kvsrv_events`), because the machine is deterministic and its whole trace is
-  `kvTrace ω`.
-* For every `b` that a sound compiler produced from `kvsrv`, on either target, the bytes load and
-  for every oracle the machine never gets stuck, every trace it shows is a prefix of `kvTrace ω`,
-  and it shows the whole of it (`kvsrv_behaviour`). When the input the server reads is the bytes
-  of a sequence of requests, followed by nothing or by bytes that do not begin with a request,
-  the writes are the abstract store's responses to that sequence and the exit status is 0 or 1
-  (`kvsrv_answers`).
+  slots hold the abstract map's entries, in some order, the server's answer `kvServe` to a
+  request is the abstract machine's `Store.apply`, and the slots after it hold the entries of the
+  map after it. The order of the slots is not visible: two maps that hold the same entries give
+  the same responses (`Store.apply_resp_of_refines`).
+* So the server's answers refine the protocol's, with `Refines` relating the server's slots to
+  the abstract store (`kvAnswers_refine`). The theorem proved once for every server over formats,
+  `Serve.refines_events`, turns this and the contracts of `srvInit` and `srvStep`, through
+  `kvsrv.reach`, into the refinement of the protocol's machine `kvProto.machine`
+  (`kvsrv_refines`), and into the trace: for every oracle and every `n`, the trace of `kvsrv`
+  after `n` steps is the first `n` events of `kvProto.trace ω` (`kvsrv_events`). No proof here
+  unfolds `srvStep`, `handle` or `fill`.
+* For every `b` that a sound compiler produced from `kvsrv`, on either target, the bytes load
+  and for every oracle the machine never gets stuck, every trace it shows is a prefix of
+  `kvProto.trace ω`, and it shows the whole of it (`kvsrv_behaviour`). When the input the server
+  reads is the bytes of a sequence of requests, followed by nothing or by bytes that do not begin
+  with a request, the writes are the abstract store's responses to that sequence and the exit
+  status is 0 or 1 (`kvsrv_answers`).
 
 The guarantee is one-sided: it says what the server does for every behaviour of the peer (the
 oracle), and nothing about the peer.
@@ -35,7 +34,7 @@ oracle), and nothing about the peer.
 
 namespace Millipede.Tests.KV
 
-open Millipede Millipede.Format Millipede.Tests.FormatKV
+open Millipede Millipede.Format Millipede.Format.Serve Millipede.Tests.FormatKV
 
 /-! ## The slots refine the abstract map -/
 
@@ -309,149 +308,74 @@ theorem Refines.empty : Refines [none, none, none, none] [] := ⟨rfl, by simp, 
 
 /-! ## The server refines the machine -/
 
-/-- The root `s` stands for the machine state. While reading, the buffer and the length of the
-input are the machine's, no request has been served and the slots are empty. While serving, the
-slots hold the machine's store and the input left is the machine's. -/
-def SrvR (s : Srv) : Phase → Prop
-  | .reading buf len => SrvInv s ∧ s.eof = 0 ∧ s.pos = 0 ∧ Refines (absTab s.tab) [] ∧
-      s.inLen.toNat = len ∧ len < 256 ∧ s.inb.toList = buf
-  | .serving m bs => SrvInv s ∧ s.eof ≠ 0 ∧ Refines (absTab s.tab) m ∧ inp s = bs
-
-/-- A step from a reading root, by the contract of `srvStep`: one read, which the machine makes
-too, after which the root stands for the machine's state. -/
-theorem srvR_read {ω : Oracle} {h evs : List Event} {e : Bool} {s s' : Srv} {buf : List UInt8}
-    {len : Nat} (hR : SrvR s (.reading buf len)) (hinv' : SrvInv s')
-    (hS : StepSpec ω h s evs e s') :
-    0 < evs.length ∧ evs.length ≤ 1 ∧ kvMachine.Moves ω h (.reading buf len) evs e (SrvR s') := by
-  obtain ⟨-, heof, hpos, htab, rfl, hlen, rfl⟩ := hR
-  simp only [StepSpec, heof, ite_true] at hS
-  obtain ⟨rfl, rfl, hpos', htab', hbuf, hstop, hgo⟩ := hS
-  refine ⟨by simp, by simp, [(readCall s.inLen.toNat, ω.answer h (readCall s.inLen.toNat))], _,
-    .cons ⟨rfl, rfl⟩ (.nil _), ⟨rfl, trivial⟩, fun _ => ⟨rfl, ?_⟩, fun h => nomatch h⟩
-  generalize ω.answer h (KV.readCall s.inLen.toNat) = a at hbuf hstop hgo ⊢
-  have hpre : ∀ k, k ≤ s.inLen.toNat → s'.inb.toList.take k = s.inb.toList.take k := by
-    intro k hk
-    simp [hbuf, Flat.splice, List.take_append, List.take_take, Nat.min_eq_left hk,
-      show k - min s.inLen.toNat 256 = 0 by omega]
-  simp only [kvAfter, List.headD_eq_head?_getD]
-  by_cases hs : a.result.toNat = 0 ∨ 256 - s.inLen.toNat < a.result.toNat
-  · obtain ⟨hl', he'⟩ := hstop hs
-    simp only [hs, ↓reduceIte]
-    exact ⟨hinv', by simp [he'], htab' ▸ htab,
-      by simp [inp, hpos', hpos, hl', hpre _ (Nat.le_refl _)]⟩
-  · obtain ⟨hl', he'⟩ := hgo hs
-    simp only [hs, ↓reduceIte]
-    by_cases hfull : s.inLen.toNat + a.result.toNat = 256
-    · simp only [hfull, ↓reduceIte]
-      exact ⟨hinv', by simp [he', hfull], htab' ▸ htab, by simp [inp, hpos', hpos, hl', hfull, hbuf]⟩
-    · simp only [hfull, ↓reduceIte]
-      exact ⟨hinv', by simp [he', hfull], hpos' ▸ hpos, htab' ▸ htab, by omega, by omega, hbuf⟩
-
-/-- A step from a serving root, by the contract of `srvStep`: the exit at the end of the input or
-at a malformed request, or the write of the response, each of which the machine makes too, after
-which the root stands for the machine's state. -/
-theorem srvR_serve {ω : Oracle} {h evs : List Event} {e : Bool} {s s' : Srv} {m : Store}
-    {bs : List UInt8} (hR : SrvR s (.serving m bs)) (hinv' : SrvInv s')
-    (hS : StepSpec ω h s evs e s') :
-    0 < evs.length ∧ evs.length ≤ 1 ∧ kvMachine.Moves ω h (.serving m bs) evs e (SrvR s') := by
-  obtain ⟨hinv, heof, htab, rfl⟩ := hR
-  simp only [StepSpec, heof, ite_false] at hS
-  by_cases hpos : s.pos = s.inLen
-  · simp only [hpos, ↓reduceIte] at hS
-    obtain ⟨rfl, rfl⟩ := hS
-    have hi : inp s = [] := List.drop_eq_nil_of_le (by simp [hpos]; have := hinv.1; omega)
-    exact ⟨by simp, by simp, [], _, .nil _, trivial, fun h => (nomatch h),
-      fun _ => ⟨exitCall 0, by simp [kvMachine, AbsMachine.ofFn, kvNext, hi], rfl⟩⟩
-  simp only [hpos, ↓reduceIte] at hS
-  have hne : inp s ≠ [] := by
-    intro e
-    have := congrArg List.length e
-    have : s.pos.toNat ≠ s.inLen.toNat := fun e => hpos (UInt64.toNat_inj.mp e)
-    simp [inp] at *; have := hinv.2.1; have := hinv.1; omega
-  simp only [kvStep] at hS
-  cases hparse : reqFmt.parse (inp s) with
-  | none =>
-    rw [hparse] at hS
-    obtain ⟨rfl, rfl⟩ := hS
-    have hn : nextReq (inp s) = none := by simp [nextReq, hparse]
-    exact ⟨by simp, by simp, [], _, .nil _, trivial, fun h => (nomatch h),
-      fun _ => ⟨exitCall 1, by simp [kvMachine, AbsMachine.ofFn, kvNext, hne, hn], rfl⟩⟩
+/-- The server's answers refine the protocol's: from slots that hold the abstract map, a request
+parses for both or for neither, and the server's response and the bytes after the request are
+the protocol's. -/
+theorem kvAnswers_refine : AnswersRefine kvProto (fmtAnswer reqFmt respFmt kvServe) Refines := by
+  intro st m bs h
+  simp only [fmtAnswer]
+  cases hp : reqFmt.parse bs with
+  | none => simp [kvAnswer, nextReq, hp]
   | some vr =>
     obtain ⟨v, rest⟩ := vr
-    rw [hparse] at hS
-    obtain ⟨rfl, rfl, heof', hst, hrest⟩ := hS
-    obtain ⟨id, q, hq, rfl⟩ := Req.ofVal_of_ok (Fmt.parse_sound hparse).1
-    obtain ⟨hst', hresp⟩ := kvServe_refines htab id q
-    have hn : nextReq (inp s) = some (id, q, rest) := by simp [nextReq, hparse, hq]
-    have hw : respFmt.write (kvServe (absTab s.tab) (q.toVal id)).2 = (m.apply q).2.bytes id := by
-      rw [hresp]; rfl
-    rw [hw]
-    refine ⟨by simp, by simp, [(writeCall ((m.apply q).2.bytes id),
-      ω.answer h (writeCall ((m.apply q).2.bytes id)))], _,
-      .cons ⟨by simp [kvNext, hne, hn], rfl⟩ (.nil _), ⟨rfl, trivial⟩, fun _ => ⟨rfl, ?_⟩,
-      fun h => nomatch h⟩
-    simp only [kvAfter, hn]
-    exact ⟨hinv', heof' ▸ heof, hst ▸ hst', hrest⟩
+    obtain ⟨id, q, hq, rfl⟩ := Req.ofVal_of_ok (Fmt.parse_sound hp).1
+    obtain ⟨hst, hresp⟩ := kvServe_refines h id q
+    simp only [kvProto_answer, kvAnswer, nextReq, hp, hq, Option.map_some]
+    exact ⟨by rw [hresp]; rfl, trivial, hst⟩
 
-/-- The server simulates `kvMachine`, from the contracts of `srvInit` and `srvStep`: each step
-makes exactly one call. -/
-def kvSim : kvsrv.Simulation kvMachine kvsrv.initRel kvsrv.stepRel where
-  R := SrvR
-  pace0 := 0
-  pace := 1
-  init ω r evs e hi := by
-    obtain ⟨rfl, rfl, rfl⟩ := hi
-    refine ⟨Nat.le_refl _, [], _, .nil _, trivial, fun _ => ⟨rfl, ?_⟩, fun h => nomatch h⟩
-    exact ⟨srvInit.post, rfl, rfl, by simpa [srvInit, absTab, Entry.slot] using Refines.empty, rfl,
-      by decide, by simp [srvInit]⟩
-  step ω r σ h evs e r' hR hE := by
-    change Srv at r r'
-    cases σ with
-    | reading buf len => exact srvR_read hR (hE hR.1).1 (hE hR.1).2
-    | serving m bs => exact srvR_serve hR (hE hR.1).1 (hE hR.1).2
+/-- The server refines the protocol's machine, and for every oracle its trace after `n` steps is
+the first `n` events of `kvProto.trace ω`. Its proof is the theorem proved once for every server
+over formats, from the contracts of `srvInit` and `srvStep`. -/
+theorem kvsrv_refines_events : kvsrv.Refines kvProto.machine ∧
+    ∀ ω n, kvsrv.events ω n = (kvProto.trace ω).take n :=
+  refines_events (Ei := kvsrv.initRel) (Es := kvsrv.stepRel) kvProto kvProto_shrinks
+    SrvInv view (fmtAnswer reqFmt respFmt kvServe) Refines kvAnswers_refine (fun _ h => view_ok h)
+    (fun ω r evs e hi => by
+      obtain ⟨rfl, rfl, rfl⟩ := hi
+      refine ⟨rfl, rfl, srvInit.post, view_ok srvInit.post, rfl, rfl, ?_, rfl, by decide, ?_⟩
+      · show Refines (absTab srvInit.run.tab) []
+        simpa [srvInit, absTab, Entry.slot] using Refines.empty
+      · show srvInit.run.inb.toList = _
+        simp [srvInit])
+    (fun ω r h evs e r' hE hI => hE hI)
+    kvsrv.reach
 
-/-- The server refines `kvMachine`, by the theorem proved once for every program and machine. -/
-theorem kvsrv_refines : kvsrv.Refines kvMachine := kvSim.refines kvsrv.reach
+/-- The server refines `kvProto.machine`. -/
+theorem kvsrv_refines : kvsrv.Refines kvProto.machine := kvsrv_refines_events.1
 
 /-- For every oracle and every number of steps `n`, the trace of `kvsrv` is the first `n` events
-of `kvTrace ω`: each step makes one call, a read, a write of one response or the exit, and the
-server exits at the end of `kvTrace ω`. The trace is accepted by the deterministic machine
-`kvMachine`, whose whole trace is `kvTrace ω`, and is `n` events long until the exit. -/
-theorem kvsrv_events (ω : Oracle) (n : Nat) : kvsrv.events ω n = (kvTrace ω).take n := by
-  obtain ⟨hacc, hcomp, hlive⟩ := kvsrv_refines ω n
-  have hle : (kvsrv.events ω n).length ≤ n := by
-    simpa [kvSim] using kvSim.events_length_le kvsrv.reach ω n
-  have hp := kvMachine_det.prefix hacc (kvTrace_complete ω)
-  cases hx : kvsrv.halted ω n
-  · rw [List.prefix_iff_eq_take.mp hp, Nat.le_antisymm hle (hlive hx)]
-  · have he := kvMachine_det.complete_eq (hcomp hx) (kvTrace_complete ω)
-    rw [he, List.take_of_length_le (he ▸ hle)]
+of `kvProto.trace ω`: each step makes one call, a read, a write of one response or the exit, and
+the server exits at the end of `kvProto.trace ω`. -/
+theorem kvsrv_events (ω : Oracle) (n : Nat) : kvsrv.events ω n = (kvProto.trace ω).take n :=
+  kvsrv_refines_events.2 ω n
 
 /-! ## The bytes -/
 
 /-- Whatever bytes a sound compiler produced for `kvsrv`, they load, and for every oracle the
-machine never gets stuck, every trace it shows is a prefix of `kvTrace ω`, and it shows the whole
-of it: the reads, a write of each response of the abstract store, and the exit. -/
+machine never gets stuck, every trace it shows is a prefix of `kvProto.trace ω`, and it shows the
+whole of it: the reads, a write of each response of the abstract store, and the exit. -/
 theorem kvsrv_behaviour {cc : Program → Target → Except String ByteArray} {t : Target}
     (hcc : Examples.Sound cc t) (b : ByteArray) (hc : cc kvsrv t = .ok b) :
     ∃ s₀, t.fmt.load b.data.toList = some s₀ ∧
       ∀ ω : Oracle, let m := Machine.run t s₀ ω
-        m.NeverStuck ∧ (∀ n, m.trace n <+: kvTrace ω) ∧ ∃ n, m.trace n = kvTrace ω := by
-  obtain ⟨s₀, hl, h⟩ := kvsrv.behaviour_of_events hcc kvsrv.safe (fun ω n => (kvTrace ω).take n)
+        m.NeverStuck ∧ (∀ n, m.trace n <+: kvProto.trace ω) ∧ ∃ n, m.trace n = kvProto.trace ω := by
+  obtain ⟨s₀, hl, h⟩ := kvsrv.behaviour_of_events hcc kvsrv.safe (fun ω n => (kvProto.trace ω).take n)
     kvsrv_events hc
   exact ⟨s₀, hl, fun ω => ⟨(h ω).1, TraceEq.const (TraceEq.take (h ω).2)⟩⟩
 
 /-- The trace when the input is the bytes of the well-formed requests `qs`, followed by nothing or
 by bytes that do not begin with a request. -/
-theorem kvTrace_of_input (ω : Oracle) (qs : List (Nat × Req)) (hok : ∀ x ∈ qs, x.2.Ok x.1)
-    (tail : List UInt8) (hin : (reads ω).2 = encode qs ++ tail)
+theorem exitEvent_eq (code : UInt64) : Examples.exitEvent code = stopEvent (exitCall code) := rfl
+
+theorem trace_of_input (ω : Oracle) (qs : List (Nat × Req)) (hok : ∀ x ∈ qs, x.2.Ok x.1)
+    (tail : List UInt8) (hin : (Proto.reads ω).2 = encode qs ++ tail)
     (htail : tail = [] ∨ (tail ≠ [] ∧ reqFmt.parse tail = none)) :
-    kvTrace ω = (reads ω).1 ++ writes ω (reads ω).1 (Store.run [] qs) ++
+    kvProto.trace ω = (Proto.reads ω).1 ++ Proto.writes ω (Proto.reads ω).1 (Store.run [] qs) ++
       [Examples.exitEvent (if tail = [] then 0 else 1)] := by
   rcases htail with rfl | ⟨hne, hp⟩
   · simp only [List.append_nil] at hin
-    simp [kvTrace, hin, answers_encode qs hok]
-  · simp [kvTrace, hin, answers_encode_bad qs hok tail hne hp, hne]
+    simp [Proto.trace, hin, answers_encode qs hok, exitEvent_eq]
+  · simp [Proto.trace, hin, answers_encode_bad qs hok tail hne hp, hne, exitEvent_eq]
 
 /-- The compiled server answers every request sequence as the abstract key-value store does, and
 exits 1 at the first malformed request. Whatever bytes a sound compiler produced for `kvsrv`, they
@@ -463,18 +387,18 @@ theorem kvsrv_answers {cc : Program → Target → Except String ByteArray} {t :
     (hcc : Examples.Sound cc t) (b : ByteArray) (hc : cc kvsrv t = .ok b) :
     ∃ s₀, t.fmt.load b.data.toList = some s₀ ∧
       ∀ (ω : Oracle) (qs : List (Nat × Req)) (tail : List UInt8), (∀ x ∈ qs, x.2.Ok x.1) →
-        (reads ω).2 = encode qs ++ tail → (tail = [] ∨ (tail ≠ [] ∧ reqFmt.parse tail = none)) →
-        let tr := (reads ω).1 ++ writes ω (reads ω).1 (Store.run [] qs) ++
+        (Proto.reads ω).2 = encode qs ++ tail → (tail = [] ∨ (tail ≠ [] ∧ reqFmt.parse tail = none)) →
+        let tr := (Proto.reads ω).1 ++ Proto.writes ω (Proto.reads ω).1 (Store.run [] qs) ++
           [Examples.exitEvent (if tail = [] then 0 else 1)]
         let m := Machine.run t s₀ ω
         m.NeverStuck ∧ (∀ n, m.trace n <+: tr) ∧ ∃ n, m.trace n = tr := by
   obtain ⟨s₀, hl, h⟩ := kvsrv_behaviour hcc b hc
   refine ⟨s₀, hl, fun ω qs tail hok hin htail => ?_⟩
-  rw [← kvTrace_of_input ω qs hok tail hin htail]
+  rw [← trace_of_input ω qs hok tail hin htail]
   exact h ω
 
 theorem mem_writes (ω : Oracle) (h : List Event) {rs : List (List UInt8)} {r : List UInt8}
-    (hr : r ∈ rs) : ∃ e ∈ writes ω h rs, e.sym = "write" ∧ e.args = [1] ∧ e.bytesIn = [r] := by
+    (hr : r ∈ rs) : ∃ e ∈ Proto.writes ω h rs, e.sym = "write" ∧ e.args = [1] ∧ e.bytesIn = [r] := by
   induction rs generalizing h with
   | nil => simp at hr
   | cons r' rs ih =>
@@ -493,7 +417,7 @@ theorem kvsrv_put_get {cc : Program → Target → Except String ByteArray} {t :
       ∀ (ω : Oracle) (pre mid post : List (Nat × Req)) (id id' : Nat) (k : Key) (v : Value)
         (tail : List UInt8),
         let qs := pre ++ (id, .put k v) :: mid ++ (id', .get k) :: post
-        (∀ x ∈ qs, x.2.Ok x.1) → (reads ω).2 = encode qs ++ tail →
+        (∀ x ∈ qs, x.2.Ok x.1) → (Proto.reads ω).2 = encode qs ++ tail →
         (tail = [] ∨ (tail ≠ [] ∧ reqFmt.parse tail = none)) →
         ((Store.after [] pre).get k).isSome ∨ (Store.after [] pre).length < capacity →
         (∀ x ∈ mid, ¬ x.2.Touches k) →
@@ -507,7 +431,7 @@ theorem kvsrv_put_get {cc : Program → Target → Except String ByteArray} {t :
   have hr : (Resp.value v).bytes id' ∈ Store.run [] (pre ++ (id, .put k v) :: mid ++ (id', .get k) :: post) := by
     rw [List.append_assoc, Store.run_append, Store.run_put_get _ _ _ _ _ _ _ hroom hmid]
     simp
-  obtain ⟨e, he, hs⟩ := mem_writes ω (reads ω).1 hr
+  obtain ⟨e, he, hs⟩ := mem_writes ω (Proto.reads ω).1 hr
   exact ⟨e, List.mem_append.mpr (Or.inl (List.mem_append.mpr (Or.inr he))), hs⟩
 
 /-- `kvsrv_answers` for the bytes of `compile` on x64 Linux. -/
@@ -518,8 +442,8 @@ example (b : ByteArray) (hc : compile kvsrv x64Linux = .ok b) :=
 example (b : ByteArray) (hc : compile kvsrv arm64Linux = .ok b) :=
   kvsrv_answers Examples.sound_compile.2 b hc
 
-/-- The refinement of `kvMachine`, carried to the bytes of `compile` on arm64 Linux by the theorem
-proved once for every refinement. -/
+/-- The refinement of `kvProto.machine`, carried to the bytes of `compile` on arm64 Linux by the
+theorem proved once for every refinement. -/
 example (b : ByteArray) (hc : compile kvsrv arm64Linux = .ok b) :=
   kvsrv_refines.behaviour Examples.sound_compile.2 kvsrv.safe hc
 
@@ -527,9 +451,9 @@ example (b : ByteArray) (hc : compile kvsrv arm64Linux = .ok b) :=
 
 The oracle `feed data k` delivers the bytes `data` in reads of at most `k` bytes and accepts every
 write whole. The checks compare the source trace `kvsrv.events`, computed by running the
-program's denotation, with `kvTrace`, and pin the response bytes. Wrong specifications, a delete
-that leaves the key and responses with the id in little-endian order, are refuted by the source
-trace. -/
+program's denotation, with `kvProto.trace`, and pin the response bytes. Wrong specifications, a
+delete that leaves the key and responses with the id in little-endian order, are refuted by the
+source trace. -/
 
 /-- The bytes already delivered: the sum of the counts of the reads in `h`. -/
 def delivered' (h : List Event) : Nat :=
@@ -565,26 +489,26 @@ def sampleResps : List Resp :=
 #guard (Resp.full).bytes 9 == [0, 9, 2, 1]
 
 /-- The source trace after `n` steps is the specification's first `n` events. -/
-def agrees (ω : Oracle) (n : Nat) : Bool := kvsrv.events ω n == (kvTrace ω).take n
+def agrees (ω : Oracle) (n : Nat) : Bool := kvsrv.events ω n == (kvProto.trace ω).take n
 
 -- well-formed requests delivered 7 bytes at a time: reads, ten writes, exit 0
-#guard (kvTrace (feed (encode sample) 7)).length == (encode sample).length / 7 + 2 + 10 + 1
+#guard (kvProto.trace (feed (encode sample) 7)).length == (encode sample).length / 7 + 2 + 10 + 1
 #guard agrees (feed (encode sample) 7) 100
-#guard (kvTrace (feed (encode sample) 7)).getLast? == some (Examples.exitEvent 0)
+#guard (kvProto.trace (feed (encode sample) 7)).getLast? == some (Examples.exitEvent 0)
 -- one request then bytes that do not begin with a request: one write, exit 1
 #guard agrees (feed (encode (sample.take 1) ++ [0, 1, 9]) 256) 10
-#guard kvTrace (feed (encode (sample.take 1) ++ [0, 1, 9]) 256) ==
+#guard kvProto.trace (feed (encode (sample.take 1) ++ [0, 1, 9]) 256) ==
   [(readCall 0).event ⟨13, [encode (sample.take 1) ++ [0, 1, 9]]⟩,
    (readCall 13).event ⟨0, [[]]⟩,
    (writeCall [0, 1, 1]).event ⟨3, []⟩, Examples.exitEvent 1]
 -- a read that claims 9 bytes and delivers 4: the input's last 5 bytes are the buffer's zeros, so
 -- the input is a get of the empty key, answered "not found", then operation 0, malformed
 #guard agrees (liar 9 [0, 1, 1, 0]) 10
-#guard (reads (liar 9 [0, 1, 1, 0])).2 == [0, 1, 1, 0, 0, 0, 0, 0, 0]
-#guard (answers (reads (liar 9 [0, 1, 1, 0])).2) == ([Resp.notFound.bytes 1], 1)
+#guard (Proto.reads (liar 9 [0, 1, 1, 0])).2 == [0, 1, 1, 0, 0, 0, 0, 0, 0]
+#guard (kvProto.answers (Proto.reads (liar 9 [0, 1, 1, 0])).2) == ([Resp.notFound.bytes 1], 1)
 -- a read whose count is above the buffer ends the input with nothing read
 #guard agrees (liar (UInt64.ofNat (2 ^ 64 - 1)) [1, 2, 3]) 10
-#guard (reads (liar (UInt64.ofNat (2 ^ 64 - 1)) [1, 2, 3])).2 == []
+#guard (Proto.reads (liar (UInt64.ofNat (2 ^ 64 - 1)) [1, 2, 3])).2 == []
 -- more than 256 bytes: the server reads 256 and answers the requests in them
 #guard agrees (feed (encode (sample ++ sample ++ sample ++ sample)) 64) 200
 
@@ -601,7 +525,7 @@ def leId : List UInt8 → List UInt8
 
 /-- The trace that a specification built from responses `rs` would give. -/
 def traceWith (ω : Oracle) (rs : List (List UInt8)) (code : UInt64) : List Event :=
-  (reads ω).1 ++ writes ω (reads ω).1 rs ++ [Examples.exitEvent code]
+  (Proto.reads ω).1 ++ Proto.writes ω (Proto.reads ω).1 rs ++ [Examples.exitEvent code]
 
 #guard kvsrv.events (feed (encode sample) 7) 100 ==
   traceWith (feed (encode sample) 7) (Store.run [] sample) 0

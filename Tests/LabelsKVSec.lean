@@ -20,7 +20,8 @@ input byte says so.
 namespace Millipede.Tests.FormatKVSec
 
 open Millipede Millipede.Flow Millipede.Format
-open Millipede.Tests.FormatKV (kvPol rawPol kvRead kvWrite kvExit KReq KResp)
+open Millipede.Tests.FormatKV (kvPol rawPol KReq KResp)
+open Millipede.Format.Serve (srvRead srvWrite srvExit)
 
 set_option mp.autoSafe false
 set_option mp.autoSpec false
@@ -105,7 +106,7 @@ deriving Data
 mp def fill (inb : &mut Sec .untrusted (Arr UInt8 256)) (inLen : &mut UInt64) (eof : &mut UInt64) :
     Unit := do
   let n := inLen
-  let k := kvRead 0 (&mut inb[n...<256])
+  let k := srvRead 0 (&mut inb[n...<256])
   let stop := k == 0 || k > 256 - n
   let m := if stop then n else n + k
   inLen := m
@@ -116,16 +117,16 @@ input and with 1 at a malformed request. -/
 mp def srvStep (r : &mut Srv) : Unit := do
   if r.eof == 0 then fill (&mut r.inb) (&mut r.inLen) (&mut r.eof)
   else if r.pos == r.inLen then
-    let _ := kvExit 0
+    let _ := srvExit 0
   else
     let n := r.inLen
     let m := handle (&r.inb[0...<n]) (&mut r.pos) (&mut r.req) (&mut r.tab) (&mut r.resp)
       (&mut r.out[0...<64])
     if m == 0 then
       r.pos := n
-      let _ := kvExit 1
+      let _ := srvExit 1
     else
-      let _ := kvWrite 1 (&r.out[0...<m])
+      let _ := srvWrite 1 (&r.out[0...<m])
 
 /-- An empty byte string. -/
 mp def LBytes.empty16 : LBytes 16 := { len := 0, data := Vector.replicate 16 0 }
@@ -183,7 +184,7 @@ mp def badStore (r : &mut Srv) : Unit := do
 /-- Writes the raw input out. -/
 mp def badEcho (r : &mut Srv) : Unit := do
   let n := r.inLen
-  let _ := kvWrite 1 (&r.inb[0...<n])
+  let _ := srvWrite 1 (&r.inb[0...<n])
 
 /-- error: fields `inLen`, `pos`, `eof`, `tab`, `req`, `resp`, `out` of the parameter `r` have labels above their declared labels when the function returns; the first, `inLen`, has label Integ.untrusted and is declared Integ.trusted; the data comes from field `inb` of `r` -/
 #guard_msgs in
@@ -219,16 +220,16 @@ mp policy rawPol
 mp def rawStep (r : &mut Srv) : Unit := do
   if r.eof == 0 then fill (&mut r.inb) (&mut r.inLen) (&mut r.eof)
   else if r.pos == r.inLen then
-    let _ := kvExit 0
+    let _ := srvExit 0
   else
     let n := r.inLen
     let m := handle (&r.inb[0...<n]) (&mut r.pos) (&mut r.req) (&mut r.tab) (&mut r.resp)
       (&mut r.out[0...<64])
     if m == 0 then
       r.pos := n
-      let _ := kvExit 1
+      let _ := srvExit 1
     else
-      let _ := kvWrite 1 (&r.out[0...<m])
+      let _ := srvWrite 1 (&r.out[0...<m])
 end
 
 end Millipede.Tests.FormatKVSec

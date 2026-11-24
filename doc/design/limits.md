@@ -33,7 +33,7 @@ proved today.
 | `hello` of Tests/Core.lean | the trace is exactly one `write` and one `exit` | `Tests.Core.hello_events` |
 | `hello` of the registry | for every oracle the trace is one `write` of the greeting and `exit 0` | `Examples.hello_events` from the contract `helloInit.spec`, carried to the bytes by `hello_behaviour` |
 | `revchunks` of the registry | for every oracle the trace is rounds of a read and a write of the bytes read, reversed, ending in an exit | `Examples.revProg_events` from the contract `revStep.spec` through `revProg.events_reach`, `Examples.spec_rounds`, carried to the bytes by `revProg_behaviour` and `revProg_rounds` |
-| `kvsrv` of Tests/FormatKVSrv.lean | for every oracle the trace is the reads, a write of each response of an abstract key-value store to the requests read, and `exit 0`, or `exit 1` at the first malformed request | `Tests.KV.kvsrv_events` against `kvTrace` (Tests/KVSpec.lean), from the contract `srvStep.spec` through `kvsrv.events_reach`, carried to the bytes by `kvsrv_behaviour`, `kvsrv_answers` and `kvsrv_put_get` |
+| `kvsrv` of Tests/FormatKVSrv.lean | for every oracle the trace is the reads, a write of each response of an abstract key-value store to the requests read, and `exit 0`, or `exit 1` at the first malformed request | `Tests.KV.kvsrv_events` against `kvProto.trace` (Tests/KVSpec.lean), by `Serve.refines_events` from the contract `srvStep.spec` and `kvsrv.reach`, carried to the bytes by `kvsrv_behaviour`, `kvsrv_answers` and `kvsrv_put_get` |
 | `batchEcho` of Tests/FormatGenProg.lean | each batch is checked, read and written by generated functions whose contracts against `batchFmt` are proved; that the trace writes the canonical bytes of each batch is checked by running, not proved | `batchEcho.safe`; scripts/format-check.sh |
 | the other registered programs | their traces | not specified |
 
@@ -44,7 +44,7 @@ the automatic attempt, and the trace theorems cite them. The contracts of `fill`
 the read and the step of `kvsrv`, are proved by hand with `mp prove`, from the contracts of the
 functions they call (`handle` among them, a value contract over `Fmt.parse` and `Fmt.write`).
 Still by hand: the induction over the steps that compares the states the contracts allow with the
-specification (`revProg_reach`, `kvSim`), and, for `kvsrv`, the root invariant's step
+specification (`revProg_reach`), and, for `kvsrv`, the root invariant's step
 (`kvsrv.inv_step`), which needs the body because a contract about events says nothing of a run
 after `exit`. The contracts of library functions such as `Slice.reverse` and the arenas specify
 values, and reach a trace through the contract of a function that calls them.
