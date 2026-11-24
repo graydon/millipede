@@ -237,9 +237,11 @@ repeated for two rounds so that a later pass can use what an earlier one exposed
 
 - `inline` replaces a call by the callee's body, with the arguments substituted, when the callee
   uses its parameters only as plain values and never as places, and when the result needs no
-  more frame slots than the call. Every constructor in a tail position of the body must also have
-  a first component no wider than its value, so that the inlined body takes no more steps than
-  the call.
+  more frame slots than the call's arguments and result. A larger body is also inlined when it
+  needs no more slots than the callee's frame, which the call no longer pushes, and has at most
+  256 nodes, so that bodies inlined into each other stop growing. Every constructor in a tail
+  position of the body must also have a first component no wider than its value, so that the
+  inlined body takes no more steps than the call.
 - `fold` replaces a `let` of a constant by the constant in the rest of the term, and replaces an
   `if`, `match` or `case` on a constant by the branch it takes. A constant is a literal, a
   primitive of literals, or a constructor of literals whose value may be copied and is at most 32

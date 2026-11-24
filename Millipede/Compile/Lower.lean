@@ -1320,18 +1320,15 @@ def scrutLoc {Γ : List Ty} {t : Ty} : Atom Γ t → List Loc → Nat → Nat
     | .ref2 _ => n
   | .lit _, _, n => n
 
-/-- The code that builds the rest of a `case`, the `q` value at `n'`, from the scrutinee at `ls`,
-as `RestMode` says. -/
-def restCode (mode : RestMode) (tag ls po n' qsize : Nat) : Stmt :=
-  match mode with
-  | .payload => copyM (ls + po) n' qsize
-  | .whole => copyM ls n' qsize
-  | .retag po' m =>
-    .seq (.load .w8 RT (.slot BP) (UInt64.ofNat ls))
-      (.seq (.bin .ult RX (.imm (UInt64.ofNat tag)) (.slot RT))
-      (.seq (.bin .sub RT (.slot RT) (.slot RX))
-      (.seq (.store .w8 (.slot BP) (UInt64.ofNat n') (.slot RT))
-        (copyM (ls + po) (n' + po') m))))
+/-- The code that builds a renumbered rest of a `case` at `n'` from the scrutinee at `ls`: the tag
+byte, less one when it is above the tested `tag`, and then the `m` payload bytes from `ls + po`,
+written at `n' + po'`. -/
+def restCode (tag ls po n' po' m : Nat) : Stmt :=
+  .seq (.load .w8 RT (.slot BP) (UInt64.ofNat ls))
+    (.seq (.bin .ult RX (.imm (UInt64.ofNat tag)) (.slot RT))
+    (.seq (.bin .sub RT (.slot RT) (.slot RX))
+    (.seq (.store .w8 (.slot BP) (UInt64.ofNat n') (.slot RT))
+      (copyM (ls + po) (n' + po') m))))
 
 /-- Compute a guard into the `Result Unit Unit` at `d`, whose tag byte is `1` for ok. -/
 def guardCode {Γ : List Ty} : Guard Γ → List Loc → Nat → Stmt
@@ -1601,7 +1598,7 @@ def restArm (mode : RestMode) (sb : Bool) (q : Ty) (K tag ls po n' : Nat) (rest 
   match mode with
   | .payload => memArm sb q K BP (ls + po) n' rest
   | .whole => memArm sb q K BP (ls + 0) n' rest
-  | .retag po' m => .seq (restCode (.retag po' m) tag ls po n' q.size) (rest (.own n'))
+  | .retag po' m => .seq (restCode tag ls po n' po' m) (rest (.own n'))
 
 /-- An arm's binder of type `p` at `n'` that takes its value from a slot-resident scrutinee, in the
 slots from `src`. The value is a `Result`'s or an enum's payload, or a `case`'s whole rest. It is

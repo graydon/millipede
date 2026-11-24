@@ -390,7 +390,7 @@ theorem inlineRule_stepsLe (κ : CostModel) {Γ : List Ty} {t : Ty} (e : Exp Γ 
     · rename_i hc
       refine Nat.le_trans (foldPass_stepsOk κ b ω hb env w) ?_
       rw [Exp.subst_steps ω κ body _ _ (Sub.args_inj args) h hb _ _ (Sub.args_rel args env) w]
-      have := body.exec_steps_le_copy ω κ hb (fun _ => hc.2) (args.denote env) w
+      have := body.exec_steps_le_copy ω κ hb (fun _ => by simp only [Bool.and_eq_true] at hc; exact hc.2) (args.denote env) w
       simp only [Exp.exec]
       omega
     · exact Nat.le_refl _

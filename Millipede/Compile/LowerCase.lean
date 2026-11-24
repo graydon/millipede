@@ -32,86 +32,62 @@ theorem rd_head? {h : Heap} {A S : Nat} (hS : 1 ≤ S) : (rd h A S).head? = some
   | zero => omega
   | succ S => rfl
 
-/-- The code of a `case`'s rest builds bytes satisfying `RestOk` at `n'` and changes nothing below
-`bp + n'`. -/
-theorem restCode_runs (mode : RestMode) (tag ls po n' qsize S bp : Nat) {f : Frame} {h : Heap}
+/-- The code of a renumbered rest builds bytes satisfying `RestOk` at `n'` and changes nothing
+below `bp + n'`. -/
+theorem restCode_runs (tag ls po n' po' m qsize S bp : Nat) {f : Frame} {h : Heap}
     (hf : f BP = UInt64.ofNat bp) (hS : 1 ≤ S) (hls : ls + S ≤ n')
     (hb : bp + n' + qsize ≤ UInt64.size)
-    (hmode : match mode with
-      | .payload => po + qsize ≤ S
-      | .whole => qsize = S
-      | .retag po' m => 1 ≤ po' ∧ po' + m ≤ qsize ∧ po + m ≤ S)
+    (hmode : 1 ≤ po' ∧ po' + m ≤ qsize ∧ po + m ≤ S)
     (hbL : bp + n' + qsize ≤ L) :
-    ∃ f' h', f' BP = f BP ∧ Runs κ ω L (restCode mode tag ls po n' qsize) f h f' h' ∧
+    ∃ f' h', f' BP = f BP ∧ Runs κ ω L (restCode tag ls po n' po' m) f h f' h' ∧
       (∀ y, y < bp + n' → h' (UInt64.ofNat y) = h (UInt64.ofNat y)) ∧
-      RestOk mode tag po qsize (rd h (bp + ls) S) (rd h' (bp + n') qsize) := by
-  cases mode with
-  | payload =>
-    simp only at hmode
-    obtain ⟨f', hf', hr⟩ := payload_copy (κ := κ) (ω := ω) (L := L) (ls := ls) (po := po)
-      (sz := qsize) (S := S) (n' := n') (h := h) hf hmode hls hb hbL
-    refine ⟨f', _, hf', hr, fun y hy => wr_out (by simp; omega) (by omega) (by omega), ?_⟩
-    simp only [RestOk]
-    have := rd_wr h (bp + n') (rd h (bp + ls + po) qsize) (by simp; omega)
-    rw [rd_length] at this
-    rw [this, rd_slice _ (bp + ls) S _ _ hmode]
-  | whole =>
-    simp only at hmode
-    subst hmode
-    obtain ⟨f', hf', hr⟩ := payload_copy (κ := κ) (ω := ω) (L := L) (ls := ls) (po := 0)
-      (sz := qsize) (S := qsize) (n' := n') (h := h) hf (by omega) hls hb hbL
-    refine ⟨f', _, hf', hr, fun y hy => wr_out (by simp; omega) (by omega) (by omega), ?_⟩
-    simp only [RestOk]
-    have := rd_wr h (bp + n') (rd h (bp + ls + 0) qsize) (by simp; omega)
-    rw [rd_length] at this
-    rw [this]; rfl
-  | retag po' m =>
-    obtain ⟨h1, h2, h3⟩ := hmode
-    let b := h (UInt64.ofNat (bp + ls))
-    let v : UInt64 := b.toUInt64 - (if UInt64.ofNat tag < b.toUInt64 then 1 else 0)
-    let f₁ := f.set RT (h.load .w8 ((Operand.slot BP).eval f + UInt64.ofNat ls))
-    have hf₁ : f₁ BP = UInt64.ofNat bp := by
-      simp only [f₁]; rw [Frame.set_ne _ _ (by decide)]; exact hf
-    have hRT : f₁ RT = b.toUInt64 := by
-      simp only [f₁, Frame.set, ↓reduceIte, eval_slot, hf, ofNat_add_ofNat, Heap.load, b]
-    let f₂ := f₁.set RX (BinOp.ult.eval ((Operand.imm (UInt64.ofNat tag)).eval f₁)
-      ((Operand.slot RT).eval f₁))
-    let f₃ := f₂.set RT (BinOp.sub.eval ((Operand.slot RT).eval f₂) ((Operand.slot RX).eval f₂))
-    have hf₃ : f₃ BP = UInt64.ofNat bp := by
-      simp only [f₃, f₂]; rw [Frame.set_ne _ _ (by decide), Frame.set_ne _ _ (by decide)]; exact hf₁
-    have hv : f₃ RT = v := by
-      simp only [f₃, f₂, Frame.set_same, eval_slot, eval_imm, BinOp.eval, v]
-      rw [Frame.set_ne _ _ (by decide)]; simp only [hRT]
-    let h₄ := h.store .w8 ((Operand.slot BP).eval f₃ + UInt64.ofNat n') ((Operand.slot RT).eval f₃)
-    have hh₄ : h₄ = h.store8 (UInt64.ofNat (bp + n')) v.toUInt8 := by
-      simp only [h₄, eval_slot, hf₃, hv, ofNat_add_ofNat, Heap.store]
-    obtain ⟨f₅, hf₅, hr₅⟩ := payload_copy (κ := κ) (ω := ω) (L := L) (ls := ls) (po := po) (sz := m)
-      (S := S) (n' := n' + po') (h := h₄) hf₃ h3 (by omega) (by omega) (by omega)
-    have hr : Runs κ ω L (restCode (.retag po' m) tag ls po n' qsize) f h f₅
-        (wr h₄ (bp + (n' + po')) (rd h₄ (bp + ls + po) m)) :=
-      Runs.seq (Runs.load .w8 RT (.slot BP) (UInt64.ofNat ls) f h
-        (acc_off (b := 1) (by omega) (by omega) hf)) (Runs.seq (Runs.bin _ _ _ _ _ _)
-        (Runs.seq (Runs.bin _ _ _ _ _ _) (Runs.seq (Runs.store .w8 (.slot BP) (UInt64.ofNat n')
-          (.slot RT) f₃ h (acc_off (b := 1) (by omega) (by omega) hf₃)) hr₅)))
-    have h₄lo : ∀ y, y < UInt64.size → y ≠ bp + n' → h₄ (UInt64.ofNat y) = h (UInt64.ofNat y) := by
-      intro y hy hne
-      rw [hh₄]; simp only [Heap.store8]
-      rw [ite_eq_right (ofNat_ne hy (by omega) hne)]
-    have hrd₄ : rd h₄ (bp + ls + po) m = rd h (bp + ls + po) m :=
-      rd_congr fun i hi => h₄lo _ (by omega) (by omega)
-    refine ⟨f₅, _, hf₅.trans (hf₃.trans hf.symm), hr, fun y hy => ?_, ?_⟩
-    · rw [wr_out (by simp; omega) (by omega) (by simp; omega)]
-      exact h₄lo y (by omega) (by omega)
-    · simp only [RestOk]
-      refine ⟨?_, ?_⟩
-      · rw [rd_head? (by omega), wr_out (by simp; omega) (by omega) (by simp; omega), hh₄,
-          rd_headD hS]
-        simp [Heap.store8, v, b]
-      · rw [← rd_slice _ (bp + n') qsize _ _ h2, ← rd_slice _ (bp + ls) S _ _ h3, ← Nat.add_assoc]
-        have := rd_wr h₄ (bp + (n' + po')) (rd h₄ (bp + ls + po) m) (by simp; omega)
-        rw [rd_length] at this
-        rw [← Nat.add_assoc] at this
-        rw [this, hrd₄]
+      RestOk (.retag po' m) tag po qsize (rd h (bp + ls) S) (rd h' (bp + n') qsize) := by
+  obtain ⟨h1, h2, h3⟩ := hmode
+  let b := h (UInt64.ofNat (bp + ls))
+  let v : UInt64 := b.toUInt64 - (if UInt64.ofNat tag < b.toUInt64 then 1 else 0)
+  let f₁ := f.set RT (h.load .w8 ((Operand.slot BP).eval f + UInt64.ofNat ls))
+  have hf₁ : f₁ BP = UInt64.ofNat bp := by
+    simp only [f₁]; rw [Frame.set_ne _ _ (by decide)]; exact hf
+  have hRT : f₁ RT = b.toUInt64 := by
+    simp only [f₁, Frame.set, ↓reduceIte, eval_slot, hf, ofNat_add_ofNat, Heap.load, b]
+  let f₂ := f₁.set RX (BinOp.ult.eval ((Operand.imm (UInt64.ofNat tag)).eval f₁)
+    ((Operand.slot RT).eval f₁))
+  let f₃ := f₂.set RT (BinOp.sub.eval ((Operand.slot RT).eval f₂) ((Operand.slot RX).eval f₂))
+  have hf₃ : f₃ BP = UInt64.ofNat bp := by
+    simp only [f₃, f₂]; rw [Frame.set_ne _ _ (by decide), Frame.set_ne _ _ (by decide)]; exact hf₁
+  have hv : f₃ RT = v := by
+    simp only [f₃, f₂, Frame.set_same, eval_slot, eval_imm, BinOp.eval, v]
+    rw [Frame.set_ne _ _ (by decide)]; simp only [hRT]
+  let h₄ := h.store .w8 ((Operand.slot BP).eval f₃ + UInt64.ofNat n') ((Operand.slot RT).eval f₃)
+  have hh₄ : h₄ = h.store8 (UInt64.ofNat (bp + n')) v.toUInt8 := by
+    simp only [h₄, eval_slot, hf₃, hv, ofNat_add_ofNat, Heap.store]
+  obtain ⟨f₅, hf₅, hr₅⟩ := payload_copy (κ := κ) (ω := ω) (L := L) (ls := ls) (po := po) (sz := m)
+    (S := S) (n' := n' + po') (h := h₄) hf₃ h3 (by omega) (by omega) (by omega)
+  have hr : Runs κ ω L (restCode tag ls po n' po' m) f h f₅
+      (wr h₄ (bp + (n' + po')) (rd h₄ (bp + ls + po) m)) :=
+    Runs.seq (Runs.load .w8 RT (.slot BP) (UInt64.ofNat ls) f h
+      (acc_off (b := 1) (by omega) (by omega) hf)) (Runs.seq (Runs.bin _ _ _ _ _ _)
+      (Runs.seq (Runs.bin _ _ _ _ _ _) (Runs.seq (Runs.store .w8 (.slot BP) (UInt64.ofNat n')
+        (.slot RT) f₃ h (acc_off (b := 1) (by omega) (by omega) hf₃)) hr₅)))
+  have h₄lo : ∀ y, y < UInt64.size → y ≠ bp + n' → h₄ (UInt64.ofNat y) = h (UInt64.ofNat y) := by
+    intro y hy hne
+    rw [hh₄]; simp only [Heap.store8]
+    rw [ite_eq_right (ofNat_ne hy (by omega) hne)]
+  have hrd₄ : rd h₄ (bp + ls + po) m = rd h (bp + ls + po) m :=
+    rd_congr fun i hi => h₄lo _ (by omega) (by omega)
+  refine ⟨f₅, _, hf₅.trans (hf₃.trans hf.symm), hr, fun y hy => ?_, ?_⟩
+  · rw [wr_out (by simp; omega) (by omega) (by simp; omega)]
+    exact h₄lo y (by omega) (by omega)
+  · simp only [RestOk]
+    refine ⟨?_, ?_⟩
+    · rw [rd_head? (by omega), wr_out (by simp; omega) (by omega) (by simp; omega), hh₄,
+        rd_headD hS]
+      simp [Heap.store8, v, b]
+    · rw [← rd_slice _ (bp + n') qsize _ _ h2, ← rd_slice _ (bp + ls) S _ _ h3, ← Nat.add_assoc]
+      have := rd_wr h₄ (bp + (n' + po')) (rd h₄ (bp + ls + po) m) (by simp; omega)
+      rw [rd_length] at this
+      rw [← Nat.add_assoc] at this
+      rw [this, hrd₄]
 
 /-- One arm of a `case`, which is a prelude that builds the arm's variable at `n' ≥ n` followed by
 the arm. -/
@@ -316,9 +292,9 @@ theorem msound_case {Γ : List Ty} {t p q u : Ty} (s : Atom Γ t) (sp : Split t 
         (by omega) (H.vs.mono fun i h => by simp only [Exp.VSafe, Bool.and_eq_true] at h; exact h.2)
         (fun i h => by simp only [Exp.noAddr, Bool.and_eq_true] at h; exact h.2))
     | retag po' m =>
-      obtain ⟨f₃, h₃, hf₃, hr₃, hm₃, hok⟩ := restCode_runs (κ := κ) (ω := ω) (L := L) (.retag po' m)
-        sp.tag (scrutLoc s ρ n) (payloadOff t.data.shape) (n + t.size) q.size t.size bp (h := h₁) hf₂'
-        hLs (by omega) (by omega) (by rw [hmd] at hLm; simp only; omega) (by omega)
+      obtain ⟨f₃, h₃, hf₃, hr₃, hm₃, hok⟩ := restCode_runs (κ := κ) (ω := ω) (L := L)
+        sp.tag (scrutLoc s ρ n) (payloadOff t.data.shape) (n + t.size) po' m q.size t.size bp (h := h₁) hf₂'
+        hLs (by omega) (by omega) (by rw [hmd] at hLm; simp only at hLm; omega) (by omega)
       rw [hmd] at hqy
       exact (case_arm (k := k) (c := c + (Tick.match_ (width t)).cost κ) eQ ihQ H hC.2 H.restr.2
         H.lawful.2.2 H.frozen.2 (H.hole.push _ rfl fun _ _ h => h.2.2) (Nat.le_add_right n t.size)

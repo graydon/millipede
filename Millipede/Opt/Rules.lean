@@ -308,9 +308,36 @@ def _root_.Millipede.Exp.mkOk : {Γ : List Ty} → {t : Ty} → Exp Γ t → Boo
   | _, _, .loop _ _ _ _ _ k => k.mkOk
   | _, _, _ => true
 
+/-- The number of nodes of a term, without entering the bodies of callees. -/
+def _root_.Millipede.Exp.nodes : {Γ : List Ty} → {t : Ty} → Exp Γ t → Nat
+  | _, _, .let_ e₁ e₂ => 1 + e₁.nodes + e₂.nodes
+  | _, _, .ite _ e₁ e₂ => 1 + e₁.nodes + e₂.nodes
+  | _, _, .match_ _ eE eO => 1 + eE.nodes + eO.nodes
+  | _, _, .extMut _ _ k => 1 + k.nodes
+  | _, _, .assign _ _ k => 1 + k.nodes
+  | _, _, .case _ _ eP eQ => 1 + eP.nodes + eQ.nodes
+  | _, _, .put _ _ _ k => 1 + k.nodes
+  | _, _, .take (dflt := _) _ _ k => 1 + k.nodes
+  | _, _, .borrowShr _ b k => 1 + b.nodes + k.nodes
+  | _, _, .borrowMut _ b k => 1 + b.nodes + k.nodes
+  | _, _, .callRef _ _ _ _ k => 1 + k.nodes
+  | _, _, .loop _ _ _ c b k => 1 + c.nodes + b.nodes + k.nodes
+  | _, _, _ => 1
+
+/-- The most nodes of an inlined body that needs more frame slots than the call's arguments and
+result, so that inlining such bodies into each other stops before the code doubles many times. -/
+abbrev INL_NODES : Nat := 256
+
+/-- Whether the body `b`, inlined for a call of `body` with parameters `ps` and result `r`, is
+admitted by its frame slots: it needs no more than the call's arguments and result, or no more than
+the callee's frame, which the call no longer pushes, and then it has at most `INL_NODES` nodes. -/
+def inlFits {Γ ps : List Ty} {r : Ty} (b : Exp Γ r) (body : Exp ps r) : Bool :=
+  decide (b.slotWords ≤ r.words + ctxWords ps) ||
+    (decide (b.slotWords ≤ calleeWords body) && decide (b.nodes ≤ INL_NODES))
+
 /-- The `inline` rule at one node, which gives the callee's body with the arguments substituted
-and folded. It applies when that succeeds and needs no more frame slots than the call itself, so
-neither the frame nor the stack bound grows, since the callee's frame is gone. The callee's body
+and folded. It applies when that succeeds and `inlFits` admits the result. The rule only proposes,
+and the pass is kept when the program's stack and step bounds do not grow. The callee's body
 must also pass `Exp.mkOk`, because the inlined body runs in the mode of the call site, where a
 tail constructor may hand back its components in place, while the call runs the body in the mode
 that copies its value. -/
@@ -319,7 +346,8 @@ def inlineRule : {Γ : List Ty} → {t : Ty} → Exp Γ t → Exp Γ t
     match body.subst (Sub.args args) with
     | some b =>
       let b' := foldPass.run b
-      if b'.slotWords ≤ r.words + ctxWords ps ∧ body.mkOk = true then b' else .call n body args
+      if inlFits b' body && body.mkOk then b'
+      else .call n body args
     | none => .call n body args
   | _, _, e => e
 

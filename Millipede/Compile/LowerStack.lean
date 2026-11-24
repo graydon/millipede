@@ -170,9 +170,9 @@ theorem placeCheck_cb {Γ : List Ty} {t : Ty} (p : Place Γ t) (ρ : List Loc) :
   cases a <;> simp only [scrutPre] <;> try split
   all_goals simp [Stmt.callBytes]
 
-@[simp] theorem restCode_cb (mode : RestMode) (tag ls po n' qsize : Nat) :
-    Stmt.callBytes φ (restCode mode tag ls po n' qsize) = 0 := by
-  cases mode <;> simp [restCode, Stmt.callBytes]
+@[simp] theorem restCode_cb (tag ls po n' po' m : Nat) :
+    Stmt.callBytes φ (restCode tag ls po n' po' m) = 0 := by
+  simp [restCode, Stmt.callBytes]
 
 @[simp] theorem extArgs_cb {Γ : List Ty} {ps : List ExtParam} (args : EArgs Γ ps) (ρ : List Loc)
     (x : Nat) : Stmt.callBytes φ (extArgs args ρ x).1 = 0 := by
@@ -439,9 +439,9 @@ theorem writeB_within (y d : Nat) (bs : List UInt8) (hy : y < FR) :
 theorem varAddr_within (l : Loc) (x : Nat) (hx : x < FR) : withinB (varAddr l x) FR = true := by
   cases l <;> simp [varAddr, withinB, opsBelowB, hx]
 
-theorem restCode_within (mode : RestMode) (tag ls po n' qsize : Nat) :
-    withinB (restCode mode tag ls po n' qsize) FR = true := by
-  cases mode <;> simp [restCode, withinB, opsBelowB, copyB_within, regs_lt_FR]
+theorem restCode_within (tag ls po n' po' m : Nat) :
+    withinB (restCode tag ls po n' po' m) FR = true := by
+  simp [restCode, withinB, opsBelowB, copyB_within, regs_lt_FR]
 
 theorem opsBelowB_mono {ops : List Operand} {n n' : Nat} (h : opsBelowB ops n = true) (hn : n ≤ n') :
     opsBelowB ops n' = true :=

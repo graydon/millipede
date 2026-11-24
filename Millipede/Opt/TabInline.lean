@@ -57,6 +57,10 @@ theorem slotWords_foldNC_mapCalls (g : BodyMap) {Γ : List Ty} {t : Ty} (x : Exp
     (foldNC (x.mapCalls g)).slotWords = (foldNC x).slotWords := by
   rw [foldNC_mapCalls, Exp.slotWords_mapCalls]
 
+theorem _root_.Millipede.Exp.nodes_mapCalls (g : BodyMap) {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
+    (e.mapCalls g).nodes = e.nodes := by
+  induction e <;> simp only [Exp.mapCalls, Exp.nodes, *]
+
 /-! ## `inline` at a call site -/
 
 /-- The body inlined at a call site, computed from the callee's body after `inline` with its call
@@ -65,7 +69,8 @@ def inlRegion {Γ ps : List Ty} {r : Ty} (bj : Exp ps r) (args : Args Γ ps) : O
   match bj.subst (Sub.args args) with
   | some b =>
     let x := foldNC b
-    if x.slotWords ≤ r.words + ctxWords ps ∧ bj.mkOk = true then some x else none
+    if inlFits x bj && bj.mkOk then some x
+    else none
   | none => none
 
 theorem inlineRule_call {Γ ps : List Ty} {r : Ty} (n : String) (B : Exp ps r) (args : Args Γ ps) :
@@ -75,8 +80,8 @@ theorem inlineRule_call {Γ ps : List Ty} {r : Ty} (n : String) (B : Exp ps r) (
   | none => rfl
   | some b =>
     simp only [Option.map_some, foldPass_run_eq, slotWords_foldNC_mapCalls, Exp.slotWords_mapCalls,
-      Exp.mkOk_mapCalls]
-    split <;> simp [foldNC_mapCalls]
+      Exp.mkOk_mapCalls, inlFits, calleeWords, Exp.nodes_mapCalls]
+    split <;> simp_all [foldNC_mapCalls, Exp.nodes_mapCalls] <;> split <;> simp_all
 
 /-- An inlined body is the call site's arguments substituted into the callee's body and folded, so
 its call sites are those of the callee's body with their bodies folded by `F3`. -/

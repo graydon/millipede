@@ -106,7 +106,7 @@ def restArmM (mode : RestMode) (sb : Bool) (q : Ty) (K tag ls po n' : Nat) (rest
   match mode with
   | .payload => memArmM sb q K BP (ls + po) n' rest
   | .whole => memArmM sb q K BP (ls + 0) n' rest
-  | .retag po' m => seqM (emitM (restCode (.retag po' m) tag ls po n' q.size)) (rest (.own n'))
+  | .retag po' m => seqM (emitM (restCode tag ls po n' po' m)) (rest (.own n'))
 
 /-- `slotArm` with its rest lowered into the table form. -/
 def slotArmM (sb : Bool) (p : Ty) (K src cnt n' : Nat) (rest : Loc → LM) : LM :=
