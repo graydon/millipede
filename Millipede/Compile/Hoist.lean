@@ -18,15 +18,15 @@ instead, so two call sites share a function exactly when their callees have the 
 hoisted body and return operands. `Prog.Down` states the order of the table, and `hoist_down`
 proves it of every hoisted program.
 
-A function of the table is then named after its callee. The first function with a callee name
-`n` is named `n`, and a later one is named `n#k` when `k` functions before it have that callee
-name, so functions whose callee names contain no `#` have distinct names. Two instances of a
-generic definition, which share their callee name, are then told apart by their position in the
-table.
+A function of the table is then named after its callee. A callee whose name only one function
+carries keeps it, and when several functions carry one name, which happens when one callee is
+lowered at sites that put its result in different places, each is named `n#h` with `h` a hash of
+the function and its callees. A function's name therefore depends only on the program's functions
+of that name and not on the order in which the program reaches them. The assembler refuses two
+functions with one name, so a collision of hashes stops the compile.
 
-`hoistFast` computes `hoist` with two hash maps, one from each function to its index, so that a
-call site costs time proportional to its callee's hoisted size, and one that counts the callee
-names. A `@[csimp]` lemma proves it equal to `hoist`, so compiled code runs it while proofs and
+`hoistFast` computes `hoist` with a hash map from each function to its index, so that a call
+site costs time proportional to its callee's hoisted size. A `@[csimp]` lemma proves it equal to `hoist`, so compiled code runs it while proofs and
 kernel evaluation see the list version.
 -/
 
@@ -127,23 +127,47 @@ def hoistS : Flat.Stmt → List Fn → Stmt × List Fn
   | .ext sym nr x args, fs => (.ext sym nr x args, fs)
   | .tick t, fs => (.tick t, fs)
 
-/-- The name `n`, followed by `#k` when `k > 0`. -/
-def nameK (n : String) : Nat → String
-  | 0 => n
-  | k => n ++ "#" ++ toString k
+/-- The statement with every call's callee `g` renamed to `f g`. -/
+def Stmt.mapCalls (f : Nat → Nat) : Stmt → Stmt
+  | .seq a b => .seq (a.mapCalls f) (b.mapCalls f)
+  | .ite c t e => .ite c (t.mapCalls f) (e.mapCalls f)
+  | .while pre c body => .while (pre.mapCalls f) c (body.mapCalls f)
+  | .call g args d => .call (f g) args d
+  | s => s
 
-/-- Names the functions `fs`, each after its callee name and the number of times that name occurs
-among the callee names `seen` before it. -/
-def nameFns : List String → List Fn → List Fn
-  | _, [] => []
-  | seen, f :: fs => { f with name := nameK f.name (seen.count f.name) } :: nameFns (f.name :: seen) fs
+deriving instance Hashable for Operand
+deriving instance Hashable for BinOp
+deriving instance Hashable for Width
+deriving instance Hashable for Tick
+deriving instance Hashable for ExtArg
+deriving instance Hashable for Stmt
+deriving instance Hashable for Fn
+
+/-- The hash of each function of `fs`, computed with each call naming the hash of its callee
+instead of its index, so that it depends only on the function and its callees. -/
+def fnHashes (fs : List Fn) : Array UInt64 :=
+  fs.foldl (fun hs f => hs.push (hash { f with body := f.body.mapCalls fun g => (hs[g]?.getD 0).toNat })) #[]
+
+/-- The table name of each function of `fs`. A callee name that only one function carries is its
+name, and each function of a callee name that several carry is named `n#h`, where `h` is the
+function's hash in hexadecimal. -/
+def fnNames (fs : List Fn) : Array String :=
+  let counts : Std.HashMap String Nat := fs.foldl (fun m f => m.insert f.name (m.getD f.name 0 + 1)) {}
+  let hs := fnHashes fs
+  fs.toArray.mapIdx fun i f => if counts.getD f.name 0 > 1 then
+    f.name ++ "#" ++ String.ofList (Nat.toDigits 16 (hs[i]?.getD 0).toNat) else f.name
+
+/-- Names the functions `fs` by `fnNames`. -/
+def nameFns (fs : List Fn) : List Fn :=
+  let ns := fnNames fs
+  fs.mapIdx fun i f => { f with name := ns[i]?.getD f.name }
 
 end Tab
 
 /-- The table form of a Flat program, with its callees hoisted and named. -/
 def hoist (fp : Prog) : Tab.Prog :=
   let r := Tab.hoistS fp.main []
-  ⟨Tab.nameFns [] r.2, r.1, fp.frame⟩
+  ⟨Tab.nameFns r.2, r.1, fp.frame⟩
 
 namespace Tab
 
@@ -219,16 +243,13 @@ theorem hoistS_down : ∀ (s : Flat.Stmt) (fs : List Fn), Down fs →
   | .skip, _, h | .mov .., _, h | .bin .., _, h | .load .., _, h | .store .., _, h
   | .ext .., _, h | .tick _, _, h => ⟨h, trivial⟩
 
-theorem nameFns_length : ∀ (seen : List String) (fs : List Fn), (nameFns seen fs).length = fs.length
-  | _, [] => rfl
-  | _, _ :: fs => by simp [nameFns, nameFns_length _ fs]
+theorem nameFns_length (fs : List Fn) : (nameFns fs).length = fs.length := by
+  simp [nameFns]
 
 /-- Naming changes only the names of the functions. -/
-theorem nameFns_get : ∀ (seen : List String) (fs : List Fn) (i : Nat) (e : Fn), fs[i]? = some e →
-    ∃ n, (nameFns seen fs)[i]? = some { e with name := n }
-  | _, [], _, _, h => by cases h
-  | seen, f :: fs, 0, e, h => by cases h; exact ⟨_, rfl⟩
-  | seen, f :: fs, i + 1, e, h => nameFns_get (f.name :: seen) fs i e h
+theorem nameFns_get (fs : List Fn) (i : Nat) (e : Fn) (h : fs[i]? = some e) :
+    ∃ n, (nameFns fs)[i]? = some { e with name := n } :=
+  ⟨(fnNames fs)[i]?.getD e.name, by simp [nameFns, List.getElem?_mapIdx, h]⟩
 
 /-- The functions of a hoisted program come before their callers. -/
 theorem hoist_down (fp : Flat.Prog) : (hoist fp).Down := by
@@ -237,20 +258,12 @@ theorem hoist_down (fp : Flat.Prog) : (hoist fp).Down := by
   have hl : i < (hoistS fp.main []).2.length := by
     have := (List.getElem?_eq_some_iff.1 hi).1
     simpa [hoist, nameFns_length] using this
-  obtain ⟨n, hn⟩ := nameFns_get [] _ i _ (List.getElem?_eq_getElem hl)
+  obtain ⟨n, hn⟩ := nameFns_get _ i _ (List.getElem?_eq_getElem hl)
   simp only [hoist] at hi
   rw [hn] at hi; cases hi
   exact (h1 i _ (List.getElem?_eq_getElem hl) : Stmt.CallsBelow _ _)
 
 /-! ## Compiled evaluation -/
-
-deriving instance Hashable for Operand
-deriving instance Hashable for BinOp
-deriving instance Hashable for Width
-deriving instance Hashable for Tick
-deriving instance Hashable for ExtArg
-deriving instance Hashable for Stmt
-deriving instance Hashable for Fn
 
 /-- The functions made so far, with the index of each. -/
 structure FnTab where
@@ -335,23 +348,6 @@ theorem hoistT_spec : ∀ (s : Flat.Stmt) (t : FnTab), t.Good →
     rw [a1] at b1 b2 b3 ⊢
     rw [b1, b2, a2]; exact ⟨rfl, rfl, b3⟩
 
-/-- `nameFns` with the number of times each name was seen kept in a hash map. -/
-def nameFnsM (m : Std.HashMap String Nat) : List Fn → List Fn
-  | [] => []
-  | f :: fs =>
-    let k := m.getD f.name 0
-    { f with name := nameK f.name k } :: nameFnsM (m.insert f.name (k + 1)) fs
-
-theorem nameFnsM_eq : ∀ (fs : List Fn) (seen : List String) (m : Std.HashMap String Nat),
-    (∀ n, m.getD n 0 = seen.count n) → nameFnsM m fs = nameFns seen fs
-  | [], _, _, _ => rfl
-  | f :: fs, seen, m, h => by
-    simp only [nameFnsM, nameFns, h f.name]
-    congr 1
-    refine nameFnsM_eq fs _ _ fun n => ?_
-    simp only [Std.HashMap.getD_insert, List.count_cons, beq_iff_eq, h n]
-    split <;> simp_all
-
 /-! ## Hoisting against a longer table
 
 Hoisting a statement against a table that already holds every function the statement adds gives
@@ -400,15 +396,14 @@ theorem hoistS_ext : ∀ (s : Flat.Stmt) {fs fs' : List Fn}, fs <+: fs' → (hoi
 
 end Tab
 
-/-- `hoist` on a table, with the names counted in a hash map. -/
+/-- `hoist` on a table. -/
 def hoistFast (fp : Prog) : Tab.Prog :=
   let r := Tab.hoistT fp.main ⟨#[], ∅⟩
-  ⟨Tab.nameFnsM ∅ r.2.fns.toList, r.1, fp.frame⟩
+  ⟨Tab.nameFns r.2.fns.toList, r.1, fp.frame⟩
 
 @[csimp] theorem hoist_eq_fast : @hoist = @hoistFast := by
   funext fp
   obtain ⟨h1, h2, -⟩ := Tab.hoistT_spec fp.main ⟨#[], ∅⟩ (fun fn => by simp [Tab.findFn])
-  simp only [hoist, hoistFast, ← h1, ← h2,
-    Tab.nameFnsM_eq _ [] ∅ (fun n => by simp)]
+  simp only [hoist, hoistFast, ← h1, ← h2]
 
 end Millipede.Flat

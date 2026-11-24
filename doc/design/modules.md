@@ -60,7 +60,9 @@ as in `Ctx.first (A := Bump8.impl) v`. A hypothesis that is neither in the conte
 is also reported, because nothing then shows that the call meets it.
 
 The compiler sees only closed programs, in which every variable has been given. Each instance
-is therefore compiled into its own code, and no call is dispatched at run time.
+is therefore compiled into its own code, and no call is dispatched at run time. A call of an
+instance names it by its arguments, as in `Log.add$4`, so the same instance has one name in every
+module that calls it.
 
 ## Interfaces
 

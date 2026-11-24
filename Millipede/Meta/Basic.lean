@@ -1,6 +1,7 @@
 import Lean
 import Millipede.Meta.Sem
 import Millipede.Core.Quantity
+import Millipede.Meta.SiteName
 
 /-!
 # Surface types and the registries of functions, externs and data types

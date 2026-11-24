@@ -18,7 +18,7 @@ open Millipede
 
 /-- The namespace of a table name, which serves as its module. -/
 def modOfName (n : String) : String :=
-  let parts := ((n.splitOn "#").headD n).splitOn "."
+  let parts := (siteBase n).splitOn "."
   ".".intercalate (parts.take (parts.length - 1))
 
 /-- info: [true, true] -/
@@ -55,7 +55,7 @@ def orderOn (t : Target) : List Bool :=
 def parts : Option (Lin.Prog × Lin.Prog × (Nat → Nat)) :=
   match Compile.lowerAt C.prog with
   | .error _ => none
-  | .ok l => match Mod.split modOfName "top" "program" ⟨"", "", [], []⟩ l, Mod.canonNames l.tab.funs.toArray with
+  | .ok l => match Mod.split modOfName "top" "program" ⟨"", "", [], []⟩ l, Mod.tableNames l.tab.funs.toArray with
     | .ok srcs, .ok names =>
       let (Q, idx) := Mod.combined srcs
       let π := fun i => if i < l.tab.funs.length then idx.getD (names[i]?.getD "") 0

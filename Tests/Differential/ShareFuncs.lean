@@ -7,9 +7,9 @@ import Tests.Differential.GenericFuncs
 from `shM2` twice and from `shTop` once, so the helper is reached along eight call paths. The
 linearized program has one function for each of `shH`, `shM1`, `shM2`, the two instances of
 `gTri` and the harness's function for `shTop`, which the guards below check. The instances
-`gTri (n := 4)` and `gTri (n := 9)` share their callee name and differ only in the loop bound, so
-the table names them `gTri` and `gTri#1`, and a compiler that shared functions by callee name
-would run one of them twice. The mutant `lin-share-name` of `Mutants.lean` does that, and the
+`gTri (n := 4)` and `gTri (n := 9)` differ only in the loop bound, and their call sites carry the
+names `gTri$4` and `gTri$9`, so the table holds one function for each, and a compiler that shared
+functions by callee name would run one of them twice. The mutant `lin-share-name` of `Mutants.lean` does that, and the
 harness of `shTop` must fail under it.
 -/
 

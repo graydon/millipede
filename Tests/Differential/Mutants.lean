@@ -35,7 +35,7 @@ The mutants act on three of the intermediate programs:
   and `bCopy` of `ByteFuncs.lean`.
 * On the Lin program, unsigned `<` becomes `≤`, and byte and word stores are swapped.
   `lin-share-name` redirects every call to the first function with the callee's callee name
-  (its name up to the first `#`), frame and code length, as a compiler would that shared functions by too weak a test of equality.
+  (its name up to the first `$` or `#`), frame and code length, as a compiler would that shared functions by too weak a test of equality.
   `aliasFor` names `shTop` of `ShareFuncs.lean`, which calls two instances of `gTri` that differ
   only in their loop bound.
 * On the Asm program, `setb` becomes `setbe`, `movzx` byte loads become word loads, byte and word

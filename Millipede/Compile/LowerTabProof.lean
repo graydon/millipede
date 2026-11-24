@@ -250,7 +250,7 @@ theorem hoistTab_eq (T : FnTable) (p : Program) (h : p.Coh T) :
   have h0 : Inv T ⟨⟨#[], ∅⟩, ∅⟩ :=
     ⟨fun fn => by simp [findFn], fun k g hk => by simp at hk⟩
   obtain ⟨m1, m2, -⟩ := hm _ h0
-  simp only [hoistTab, hoist, Tab.nameFnsM_eq _ [] ∅ (fun n => by simp)]
+  simp only [hoistTab, hoist]
   rw [m1, m2]; rfl
 
 end Millipede.Flat

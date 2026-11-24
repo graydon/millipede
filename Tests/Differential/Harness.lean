@@ -88,8 +88,8 @@ def wordHarness (name : String) (n : Nat) (e : Exp (List.replicate n Ty.u64) Ty.
           (.ext ExtSig.exit (.word (.lit (t := Ty.u64) 0) .nil)))))
     (.atom (.var (.there .here)))
 
-/-- The callee name of a linearized function, which is its name up to the first `#`. -/
-def calleeName (n : String) : String := (n.splitOn "#").headD n
+/-- The callee name of a linearized function, which is its name up to the first `$` or `#`. -/
+def calleeName (n : String) : String := siteBase n
 
 /-- The program of a harness step. -/
 def harnessProgram (step : Exp [Ty.unit] Ty.unit) : Program := ⟨Ty.unit, initUnit.exp, step⟩

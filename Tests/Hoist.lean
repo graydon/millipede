@@ -8,14 +8,15 @@ import Millipede.Top.Driver
 with one function per distinct callee. This suite checks it on three kinds of program. For the
 family `dbl0, …, dbl12`, in which `dbl(i+1)` calls `dbl i` twice, the Flat program grows with the
 call tree, as `2^12` copies of `dbl0`, while the table has one function per definition and the
-unit file grows by a few hundred bytes per level. For the harness of `shTop`, whose two
-instances of `gTri` share a callee name, the table keeps them apart and names them `gTri` and
-`gTri#1`. For every program of the registry, the table has distinct names and puts callees first.
+unit file grows by a few hundred bytes per level. For the harness of `shTop`, which calls two
+instances of `gTri`, the call sites carry the names `gTri$4` and `gTri$9` and the table keeps one
+function for each. For every program of the registry, the table has distinct names and puts
+callees first.
 
 `unhoist` rebuilds a Flat program from a table by inlining every call, so `unhoist (hoist fp)` must
 be `fp` with each call's name replaced by its function's name. Two seeded bugs show that this
-check has teeth: hoisting that shares functions by callee name and frame only, and a table whose
-calls name the function before the right one, both fail it.
+check has teeth: hoisting that shares functions by the callee name without its instance and by
+frame only, and a table whose calls name the function before the right one, both fail it.
 -/
 
 namespace Millipede.Tests.Hoist
@@ -122,6 +123,9 @@ def flats : List Flat.Prog :=
   (Examples.registry.map fun e => flatOf e.prog) ++ [flatOf shTopProg, flatOf (dblProg dbl8.exp)]
 
 #guard flats.all fun fp => standsFor (Flat.hoist fp) fp
+-- the two instances of `gTri` are two functions, named by their instances
+#guard ((Flat.hoist (flatOf shTopProg)).funs.map (·.name)).filter (calleeName · == (``gTri).toString) =
+  [(``gTri).toString ++ "$4", (``gTri).toString ++ "$9"]
 -- the names of every table are distinct
 #guard flats.all fun fp => let ns := (Flat.hoist fp).funs.map (·.name); ns.eraseDups.length = ns.length
 -- every table puts callees before callers
@@ -177,9 +181,9 @@ def redirect : Flat.Tab.Stmt → Flat.Tab.Stmt
 
 -- the check accepts `hoistWith` with the full equality, which is `hoist` up to names
 #guard standsFor (hoistBy (· == ·) (flatOf shTopProg)) (flatOf shTopProg)
--- sharing by callee name and frame merges the two instances of `gTri`
-#guard !standsFor (hoistBy (fun f g => f.name == g.name && f.frame == g.frame) (flatOf shTopProg))
-  (flatOf shTopProg)
+-- sharing by the callee name without its instance and by frame merges the two instances of `gTri`
+#guard !standsFor (hoistBy (fun f g => calleeName f.name == calleeName g.name && f.frame == g.frame)
+  (flatOf shTopProg)) (flatOf shTopProg)
 -- a call that names the function before the right one
 #guard !standsFor (let tp := Flat.hoist (flatOf shTopProg); { tp with main := redirect tp.main })
   (flatOf shTopProg)

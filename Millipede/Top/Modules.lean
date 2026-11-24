@@ -24,14 +24,6 @@ namespace Millipede
 
 namespace Flat.Tab
 
-/-- The statement with every call's callee `g` renamed to `f g`. -/
-def Stmt.mapCalls (f : Nat → Nat) : Stmt → Stmt
-  | .seq a b => .seq (a.mapCalls f) (b.mapCalls f)
-  | .ite c t e => .ite c (t.mapCalls f) (e.mapCalls f)
-  | .while pre c body => .while (pre.mapCalls f) c (body.mapCalls f)
-  | .call g args d => .call (f g) args d
-  | s => s
-
 /-- The callees of a statement, in order, with repetitions. -/
 def Stmt.calls : Stmt → List Nat
   | .seq a b | .ite _ a b | .while a _ b => a.calls ++ b.calls
@@ -80,28 +72,12 @@ def ownOrder (name : Nat → String) (calls : Nat → List Nat) (fs : List Nat) 
           stack := (c, byName ((calls c).filter inMod.contains)) :: (i, cs) :: rest
   return out.toList
 
-/-- The table name of each function of `fs`, with the instances of one name told apart by their
-contents. The table names the instances of a callee `n` as `n`, `n#1`, … in the order the program
-first calls them, so a function's name could change with the order of calls elsewhere. Each name
-that several functions share before its `#` becomes `n#h`, where `h` is a hash of the function's
-encoding with each call naming the hash of its callee, so it depends only on the function and its
-callees. A single instance keeps its name. It refuses two functions with one new name. -/
-def canonNames (fs : Array Flat.Tab.Fn) : Except String (Array String) := do
-  let baseOf := fun (n : String) => (n.splitOn "#").headD n
-  let counts : Std.HashMap String Nat :=
-    fs.foldl (fun m f => m.insert (baseOf f.name) (m.getD (baseOf f.name) 0 + 1)) {}
-  let mut hs : Array UInt64 := #[]
-  let mut out : Array String := #[]
-  for f in fs do
-    let b := baseOf f.name
-    let body := f.body.mapCalls fun g => (hs[g]?.getD 0).toNat
-    let h := hash (UnitFile.encFn { f with name := b, body } [])
-    hs := hs.push h
-    out := out.push (if counts.getD b 0 > 1 then
-      b ++ "#" ++ String.ofList (Nat.toDigits 16 h.toNat) else f.name)
-  let seen : Std.HashMap String Unit := out.foldl (fun m n => m.insert n ()) {}
-  unless seen.size == out.size do throw "modules: two instances of a function with one hash"
-  return out
+/-- The names of the functions `fs`, refused when two functions have one name. -/
+def tableNames (fs : Array Flat.Tab.Fn) : Except String (Array String) := do
+  let names := fs.map (·.name)
+  let seen : Std.HashMap String Unit := names.foldl (fun m n => m.insert n ()) {}
+  unless seen.size == names.size do throw "modules: two functions with one name"
+  return names
 
 /-- Splits the lowered program `l`, named `prog`, into modules, where `modOf n` is the module of
 the function with table name `n` and `top` the module of the program, which holds the entry
@@ -110,8 +86,7 @@ def split (modOf : String → String) (top prog : String) (info : Info) (l : Com
     Except String (List Src) := do
   let fs := l.tab.funs.toArray
   let modArr := fs.map fun f => modOf f.name
-  let names ← canonNames fs
-  let fs := fs.zipWith (fun f nm => { f with name := nm }) names
+  let _ ← tableNames fs
   let n := fs.size
   let modAt := fun i => modArr[i]?.getD top
   let nameAt := fun i => (fs[i]?.map (·.name)).getD ""
@@ -188,8 +163,8 @@ called from nowhere in `l`, so the program runs as before; a module that holds t
 so a client that starts to call one does not compile the module again. `T` is the program's table
 of named functions. -/
 def Mod.withExtras (T : FnTable) (extras : FnTable) (l : Compile.Lowered) : Compile.Lowered :=
-  -- the table's names without their suffixes `#k`, which the lowering below does not give, so
-  -- that a function it lowers again is found; `Mod.split` names the instances apart
+  -- the table's names without their suffixes `#h`, which the lowering below does not give, so
+  -- that a function it lowers again is found, and the functions are named again at the end
   let st0 : Flat.LSt := ⟨l.tab.funs.foldl (fun t f =>
     (Flat.Tab.addFnT { f with name := (f.name.splitOn "#").headD f.name } t).2) ⟨#[], ∅⟩, ∅⟩
   let st := extras.foldl (fun st f =>
@@ -197,7 +172,7 @@ def Mod.withExtras (T : FnTable) (extras : FnTable) (l : Compile.Lowered) : Comp
       (Flat.lowerT (T ++ extras) (.call f.name f.body (varArgs f.ps f.ps id)) .none
         (Flat.paramLocs f.body.wordParam f.ps 0 0) (Flat.ctxSize f.ps) 0 st).2
     else st) st0
-  { l with tab := { l.tab with funs := st.t.fns.toList } }
+  { l with tab := { l.tab with funs := Flat.Tab.nameFns st.t.fns.toList } }
 
 /-- The lowered program of entry `e` with the functions `extras` added, as `Mod.withExtras`
 adds them. -/
@@ -289,7 +264,7 @@ def compileModular (o : Compile.Options) (modOf : String → String) (top : Stri
   let l ← Compile.lowerAt p
   let le := Mod.withExtras [] extras l
   let srcs ← Mod.split modOf top "program" ⟨"", "", [], []⟩ le
-  let names ← Mod.canonNames le.tab.funs.toArray
+  let names ← Mod.tableNames le.tab.funs.toArray
   let (Q, idx) := Mod.combined srcs
   let n := l.tab.funs.length
   let π := fun i => if i < n then idx.getD (names[i]?.getD "") 0 else idx.getD Mod.entrySym 0

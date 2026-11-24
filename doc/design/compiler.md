@@ -71,7 +71,10 @@ constructs it cannot lower, each with a message naming the construct.
 `hoist` turns a Flat program, which carries a callee's code at every call site, into a table with
 one function for each distinct callee, in which a call names a function of the table. Two calls
 share a function when their callees have the same name, frame, body and return operands, so a
-function called from many sites has one body that every caller enters. `linearize` translates the
+function called from many sites has one body that every caller enters. A function keeps its
+callee's name when no other function of the table carries it, and otherwise it is named `n#h`,
+where `h` is a hash of the function and its callees, so a function's name does not depend on the
+order in which the program reaches it. `linearize` translates the
 table to Lin. Structured control becomes labels and jumps, and each function of the table becomes
 a Lin function with a fixed frame size. A callee always has a smaller
 index than its caller, so a Lin program has no recursion, and its stack depth has a static bound.
@@ -84,6 +87,12 @@ key. The result is the table that `hoist` makes, so a callee reached along many 
 lowered once. The Core passes run on such a program through the same table: each pass rewrites
 every function of the table once, and the rewritten program is lowered from the table of
 rewritten bodies.
+
+A call of an instance of a generic definition carries the instance in its name. The name of `g`
+at the arguments `a₁ … aₖ` is `g$k₁$…$kₖ`, where a natural number's key is its numeral, a
+constant's key is its name, another closed argument's key is a hash of its term, and a proof has
+no key. An instance therefore has the same name in every module and every program, and each
+instance is a function of the table.
 
 A callee's reference parameter is one address, or two when its type is a pair of two fields of
 one shape and the callee uses it only through its fields, in which case the two addresses are

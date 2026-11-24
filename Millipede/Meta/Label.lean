@@ -913,11 +913,11 @@ def strLit (e : Expr) : MetaM String := do
   | .lit (.strVal s) => return s
   | e => throwError "internal error: not a string{indentExpr e}"
 
-/-- A proof of `pol.find name = res`, where `res` gives the endorsement's two labels, by evaluation
-in the kernel. -/
-def findProof (name : String) (res : Option (Expr × Expr)) : FM Expr := do
+/-- A proof of `pol.find nameE = res`, where `nameE` is a call site's name and `name` the
+declaration it names, and `res` gives the endorsement's two labels, by evaluation in the kernel. -/
+def findProof (nameE : Expr) (name : String) (res : Option (Expr × Expr)) : FM Expr := do
   let c ← read
-  let lhs ← mkAppM ``Policy.find #[c.pol, mkStrLit name]
+  let lhs ← mkAppM ``Policy.find #[c.pol, nameE]
   let enT := mkApp (mkConst ``Endorsement) c.L
   let rhs ← match res with
     | some (src, dst) => do
@@ -1212,7 +1212,9 @@ partial def exprNode (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := do
         pr.isConstOf ``Prim.umodNz then ctCheck l "a division"
     done xs[2]! (.whole l) ``Flows.prim #[h]
   | ``Exp.call =>
-    let (ps, t, name, body, args) := (xs[1]!, xs[2]!, ← strLit xs[3]!, xs[4]!, xs[5]!)
+    let (ps, t, nameE, body, args) := (xs[1]!, xs[2]!, xs[3]!, xs[4]!, xs[5]!)
+    -- the callee's declaration, which the policy names and messages show
+    let name := siteBase (← siteNameShow nameE)
     if let some (g, sig, hg, _, hpc) ← citable? pc body then
       -- a callee whose signature declares no labels is walked when an argument is above them
       let cited ← try some <$> argsTo Λ ps args sig.params sig.pnames g
@@ -1221,25 +1223,25 @@ partial def exprNode (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := do
         for u in sig.uses do c.uses.modify fun us => if us.contains u then us else us.push u
         match c.endorse.lookup name with
         | none =>
-          return ← done t sig.result ``Flows.callAt #[← findProof name none, ha, hg, hpc,
+          return ← done t sig.result ``Flows.callAt #[← findProof nameE name none, ha, hg, hpc,
             ← capLeProof sig.cap]
         | some (src, dst) =>
           endorserPc pc name
           let hs ← atMost Λg src name
           recordUse name
           let l : Lab := { e := dst, srcs := [(s!"the result of endorser `{shortName name}`", dst)] }
-          return ← done t (.whole l) ``Flows.callEAt #[← findProof name (some (src, dst)),
+          return ← done t (.whole l) ``Flows.callEAt #[← findProof nameE name (some (src, dst)),
             ← leProofE pc.e c.bot, ha, hs, hg, hpc, ← capLeProof sig.cap]
     let (Λ', ha) ← argsEnv Λ ps args []
     let (rb, hb) ← walkBody pc Λ' body name
     match c.endorse.lookup name with
-    | none => done t rb ``Flows.call #[← findProof name none, ha, hb]
+    | none => done t rb ``Flows.call #[← findProof nameE name none, ha, hb]
     | some (src, dst) =>
       endorserPc pc name
       let hs ← atMost Λ' src name
       recordUse name
       let l : Lab := { e := dst, srcs := [(s!"the result of endorser `{shortName name}`", dst)] }
-      done t (.whole l) ``Flows.callE #[← findProof name (some (src, dst)),
+      done t (.whole l) ``Flows.callE #[← findProof nameE name (some (src, dst)),
         ← leProofE pc.e c.bot, ha, hs, hb]
   | ``Exp.ok | ``Exp.err =>
     let (ty, a) := if n == ``Exp.ok then (xs[2]!, xs[3]!) else (xs[1]!, xs[3]!)
@@ -1372,8 +1374,10 @@ partial def exprNode (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := do
     let (rk, hk) ← expr pc (← Λ'.cons u ru "a borrow's result") k
     done v rk ``Flows.borrowMut #[hp, hb', hw, hk]
   | ``Exp.callRef =>
-    let (ps, os, t, u, name, body, args, k) :=
-      (xs[1]!, xs[2]!, xs[3]!, xs[4]!, ← strLit xs[5]!, xs[7]!, xs[8]!, xs[9]!)
+    let (ps, os, t, u, nameE, body, args, k) :=
+      (xs[1]!, xs[2]!, xs[3]!, xs[4]!, xs[5]!, xs[7]!, xs[8]!, xs[9]!)
+    -- the callee's declaration, which the policy names and messages show
+    let name := siteBase (← siteNameShow nameE)
     if let some (g, sig, hg, _, hpc) ← citable? pc body then
       -- a callee whose signature declares no labels is walked when an argument is above them
       let cited ← try some <$> rargsTo Λ ps os args sig.params sig.pnames g
@@ -1385,7 +1389,7 @@ partial def exprNode (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := do
           let .pair _ _ rr ro := sig.result | throwError "internal error: hand-back of `{g}`"
           let (Λ', hw) ← rargsWB Λ ps os args ro
           let (rk, hk) ← expr pc (← Λ'.cons t rr "a call's result") k
-          return ← done u rk ``Flows.callRefAt #[← findProof name none, ha, hg, hpc,
+          return ← done u rk ``Flows.callRefAt #[← findProof nameE name none, ha, hg, hpc,
             ← capLeProof sig.cap, hw, hk]
         | some (src, dst) =>
           endorserPc pc name
@@ -1394,7 +1398,7 @@ partial def exprNode (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := do
           let l : Lab := { e := dst, srcs := [(s!"the result of endorser `{shortName name}`", dst)] }
           let (Λ', hw) ← rargsWB Λ ps os args (.whole l)
           let (rk, hk) ← expr pc (← Λ'.cons t (.whole l) "an endorsed value") k
-          return ← done u rk ``Flows.callRefEAt #[← findProof name (some (src, dst)),
+          return ← done u rk ``Flows.callRefEAt #[← findProof nameE name (some (src, dst)),
             ← leProofE pc.e c.bot, ha, hs, hg, hpc, ← capLeProof sig.cap, hw, hk]
     let (Λb, ha) ← rargsEnv Λ ps os args
     let (rb, hb) ← walkBody pc Λb body name
@@ -1406,7 +1410,7 @@ partial def exprNode (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := do
       let hb' ← subFlows Λb (mkApp2 (mkConst ``Ty.pair) t tupOs) pc body rb rb' hb
       let (Λ', hw) ← rargsWB Λ ps os args ro
       let (rk, hk) ← expr pc (← Λ'.cons t rr "a call's result") k
-      done u rk ``Flows.callRef #[← findProof name none, ha, hb', hw, hk]
+      done u rk ``Flows.callRef #[← findProof nameE name none, ha, hb', hw, hk]
     | some (src, dst) =>
       endorserPc pc name
       let hs ← atMost Λb src name
@@ -1414,7 +1418,7 @@ partial def exprNode (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := do
       let l : Lab := { e := dst, srcs := [(s!"the result of endorser `{shortName name}`", dst)] }
       let (Λ', hw) ← rargsWB Λ ps os args (.whole l)
       let (rk, hk) ← expr pc (← Λ'.cons t (.whole l) "an endorsed value") k
-      done u rk ``Flows.callRefE #[← findProof name (some (src, dst)), ← leProofE pc.e c.bot, ha,
+      done u rk ``Flows.callRefE #[← findProof nameE name (some (src, dst)), ← leProofE pc.e c.bot, ha,
         hs, hb, hw, hk]
   | ``Exp.guard =>
     let g ← whnf xs[1]!

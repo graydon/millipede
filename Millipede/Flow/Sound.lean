@@ -476,21 +476,16 @@ theorem Outcome.entry (x y : Entry) : Outcome [x] [y] (x = y) := by
 
 omit [Lat L] in
 theorem find_none {pol : Policy L} {name : String} (h : pol.find name = none) :
-    pol.endorsers.contains name = false := by
-  simp only [Policy.find, List.find?_eq_none, beq_iff_eq] at h
-  simp only [Policy.endorsers, List.contains_eq_any_beq, List.any_map, List.any_eq_false,
-    Function.comp_apply, beq_iff_eq]
-  exact fun x hx he => h x hx he.symm
+    pol.endorsers.any (namesFn · name) = false := by
+  simp only [Policy.find, List.find?_eq_none] at h
+  simpa [Policy.endorsers, List.any_map] using h
 
 omit [Lat L] in
 theorem find_some {pol : Policy L} {name : String} {en : Endorsement L}
-    (h : pol.find name = some en) : pol.endorsers.contains name = true := by
-  have hm := List.mem_of_find?_eq_some h
-  have he := List.find?_some h
-  simp only [beq_iff_eq] at he
-  simp only [Policy.endorsers, List.contains_eq_any_beq, List.any_map, List.any_eq_true,
-    Function.comp_apply, beq_iff_eq]
-  exact ⟨en, hm, he.symm⟩
+    (h : pol.find name = some en) : pol.endorsers.any (namesFn · name) = true := by
+  unfold Policy.find at h
+  simp only [Policy.endorsers, List.any_map, List.any_eq_true, Function.comp_apply]
+  exact ⟨en, List.mem_of_find?_eq_some h, by have := List.find?_some h; exact this⟩
 
 /-! ## Confinement -/
 

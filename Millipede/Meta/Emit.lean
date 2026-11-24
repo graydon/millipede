@@ -32,7 +32,8 @@ each shorter prefix of them, which are the fallbacks the backend tries.
 `#mp_emit_modules p "dir"` writes the program's module units to the directory `dir`, one file
 for each Lean module that declares a function of the program and one for the program's own
 module, with the list `modules.txt` of the modules in the order of compilation. A function belongs
-to the module that declares it, and a function of the table named `n#k` to the module of `n`.
+to the module that declares it, and a function of the table named `n$…` or `n#h`, an instance or
+one of several lowerings of `n`, to the module of `n`.
 A unit holds, besides the functions the program calls, every closed `mp def` of its module whose
 parameters are values and whose obligations are proved, so that a program that starts to call
 one does not change the unit. `scripts/modules.sh` compiles the units with `mpc --module`, each
@@ -230,7 +231,7 @@ def moduleExtras (mods : List Name) : MetaM (List Expr) := do
   let desc := ((← findDocString? (← getEnv) p).getD "").splitOn "\n" |>.head!
   let e ← withRef stx[1] (mkEntry p p.toString desc)
   let env ← getEnv
-  let baseName := fun (n : String) => ((n.splitOn "#").headD n).toName
+  let baseName := fun (n : String) => (siteBase n).toName
   let top := Audit.declModule env p
   let names ← evalNames (mkApp2 (mkConst ``Entry.tableNames) e (← mkListLit (mkConst ``FnDef) []))
   let modsUsed := (names.map fun n => Audit.declModule env (baseName n)).eraseDups ++ [top]

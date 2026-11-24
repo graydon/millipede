@@ -412,8 +412,8 @@ def linSimI (P : Prog) (ω : Oracle) (κ : CostModel) (Inv : Flat.State → Prop
 theorem agrees_hoist (fp : Flat.Prog) (M : Nat) :
     Agrees (hoistS fp.main []).2 (linearize fp M) := by
   intro i e hi
-  obtain ⟨n, hn⟩ := Flat.Tab.nameFns_get [] _ i e hi
-  have hl : i < (Flat.Tab.nameFns [] (hoistS fp.main []).2).length :=
+  obtain ⟨n, hn⟩ := Flat.Tab.nameFns_get _ i e hi
+  have hl : i < (Flat.Tab.nameFns (hoistS fp.main []).2).length :=
     (List.getElem?_eq_some_iff.1 hn).1
   refine ⟨linFn { e with name := n }, ?_, rfl, rfl, rfl⟩
   simp only [linearize, linearizeTab, Flat.hoist]

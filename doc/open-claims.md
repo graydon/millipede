@@ -58,9 +58,12 @@ Surface and tooling:
   repetition has as many cells as its bound.
 - A program without a table of named functions, which is one not made by `mp program` or
   `mp_entry%`, is lowered and optimised with each callee's body at every call site, so its
-  frontend's time grows with the call tree. Generic definitions whose instances share a call
-  site's name are left out of the table and lowered at each call site, and the Core passes then
-  run on such a program at every call site. After `inline` without a following `fold`, a program
+  frontend's time grows with the call tree. Inside a generic definition, a call whose argument is
+  neither a natural number nor closed, such as an implementation of an interface passed on, has
+  no key for that argument in its site's name, so instances of the caller that differ only there
+  share the name; `mp program` leaves such a name out of the table and the frontend lowers it at
+  each call site. That a table name carries one body is checked by `mp program` and proved by the
+  kernel's check of `p.coh`, not proved of the naming. After `inline` without a following `fold`, a program
   in which `fold` would change the call sites of an inlined body is lowered at each call site. The
   kernel check of `p.coh` grows linearly in the number of functions, about 17 ms each, most of it
   in the string comparisons of `FnTable.Sorted`.

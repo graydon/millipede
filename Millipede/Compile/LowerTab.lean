@@ -437,7 +437,7 @@ def mainT (T : FnTable) (p : Program) : LM :=
 /-- The table form of the lowered program, with each callee of the table lowered once per key. -/
 def hoistTab (T : FnTable) (p : Program) : Tab.Prog :=
   let r := mainT T p ⟨⟨#[], ∅⟩, ∅⟩
-  ⟨nameFnsM ∅ r.2.t.fns.toList, r.1, FR + max p.init.slotNeed p.step.slotNeed⟩
+  ⟨nameFns r.2.t.fns.toList, r.1, FR + max p.init.slotNeed p.step.slotNeed⟩
 
 end Flat
 

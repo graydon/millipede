@@ -173,12 +173,13 @@ def collectP (p : Program) (drop : List String := []) : FnTable :=
 def sameTab (T : FnTable) (p : Program) : Bool :=
   Flat.lowerTab T p == (Flat.lower p).map Flat.hoist
 
-/-- The callee name of the two instances of `gTri`, which share it. -/
+/-- The name of the generic definition `gTri`, whose instances `gTri$4` and `gTri$9` the call
+sites name. -/
 def gTriName : String := (``gTri).toString
 
 #guard Examples.registry.all fun e =>
   sameTab (match e.tab with | some tb => tb.T | none => collectP e.prog) e.prog
-#guard allFuncs.all fun f => sameTab (collectP f.program [gTriName]) f.program
+#guard allFuncs.all fun f => sameTab (collectP f.program) f.program
 /-- The frontend's candidates for options `o` and target `t` are the inline path's. -/
 def sameFront (e : Entry) (o : Compile.Options) (t : Target) : Bool :=
   (e.front o t).cands.map (fun c => (c.1.on, c.2.get)) ==
@@ -224,16 +225,28 @@ mp def gInit : UInt64 := 0
 mp def gStep (s : &mut UInt64) : Unit := do
   s := shTop s s
 
--- `gTri` has two instances under one name, so `mp program` leaves it out of the table
-/--
-info: the functions [Millipede.Tests.Differential.gTri] are generic definitions whose instances share a call site's name, so the frontend lowers them at each call site
--/
+-- the call sites of the two instances of `gTri` carry their instances, so both are in the table
 #guard_msgs (info) in
 mp program gProg (root : UInt64) init gInit step gStep
 
-#guard !(gProg.fnTable.any (·.name == gTriName))
-#guard gProg.fnTable.length = 5
+#guard (gProg.fnTable.map (·.name)).filter (siteBase · == gTriName) =
+  [gTriName ++ "$4", gTriName ++ "$9"]
+#guard gProg.fnTable.length = 7
 #guard sameTab gProg.fnTable gProg
+
+/-- A call site's name without its instance, a seeded bug of the elaborator's site names. -/
+def dropInst : TermMap := fun e => match e with
+  | .call n b a => .call (siteBase n) b a
+  | .callRef n req b a k => .callRef (siteBase n) req b a k
+  | e => e
+
+/-- `gProg` with the instances dropped from every site name. -/
+def gDropped : Program := ⟨gProg.State, gProg.init.bu dropInst, gProg.step.bu dropInst⟩
+
+-- without the instances, the table of first call sites holds one body of `gTri`, which the table
+-- path would run at both instances
+#guard ((collectP gDropped).filter (·.name == gTriName)).length = 1
+#guard !sameTab (collectP gDropped) gDropped
 
 /-! ## Inlined bodies with call sites -/
 

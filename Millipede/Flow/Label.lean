@@ -170,7 +170,8 @@ structure ExtLab (L : Type) where
 /-- An endorsement: a call of the function `fn` whose arguments have labels at most `src` returns
 results labelled `dst`, whatever the labels of the arguments were. An endorsement for integrity
 lowers `untrusted` to `trusted`, and one for confidentiality, a declassification, lowers `secret` to
-`pub`. The function is named by the declaration name of its `mp def`, as Core calls carry it. -/
+`pub`. The function is named by the declaration name of its `mp def`, and the endorsement covers
+every call site that `namesFn` says names it. -/
 structure Endorsement (L : Type) where
   fn : String
   src : L
@@ -181,9 +182,17 @@ structure Policy (L : Type) where
   ext : String → ExtLab L
   endorse : List (Endorsement L) := []
 
-/-- The endorsement of the function named `name`, if the policy has one. -/
+/-- Whether a call site's name `name` names the function `fn`: it is `fn`, or the name of an
+instance of the generic `fn`, which is `fn` followed by `$` and the keys of the instance's
+arguments. The prefix is compared byte by byte, so the kernel decides it when the keys are not yet
+computed. -/
+def namesFn (fn name : String) : Bool :=
+  fn == name || (fn ++ "$").toByteArray.data.toList.isPrefixOf name.toByteArray.data.toList
+
+/-- The endorsement of the function that the call site's name `name` names, if the policy has
+one. -/
 def Policy.find (pol : Policy L) (name : String) : Option (Endorsement L) :=
-  pol.endorse.find? (·.fn == name)
+  pol.endorse.find? (namesFn ·.fn name)
 
 /-- The names of the endorsers. -/
 def Policy.endorsers (pol : Policy L) : List String := pol.endorse.map (·.fn)
@@ -605,7 +614,7 @@ def loopLog {σ : Type} (cond : UInt64 → σ → World → Bool × World)
         bodyLog (UInt64.ofNat i) acc c.2 ++ loopLog cond body condLog bodyLog n (i + 1) b.1 b.2
 
 /-- The endorse log of a run of `e` under `ω`: the value returned by each call of a function named
-in `E`, in the order the calls return. It follows `Exp.denote` step by step. -/
+in `E`, as `namesFn` matches it, in the order the calls return. It follows `Exp.denote` step by step. -/
 def _root_.Millipede.Exp.elog (E : List String) (ω : Oracle) :
     {Γ : List Ty} → {t : Ty} → Exp Γ t → Env Γ → World → List Entry
   | _, _, .atom _, _, _ => []
@@ -618,7 +627,7 @@ def _root_.Millipede.Exp.elog (E : List String) (ω : Oracle) :
   | _, _, .prim _ _, _, _ => []
   | _, t, .call name body args, env, w =>
     body.elog E ω (args.denote env) w ++
-      (if E.contains name then [⟨t, (body.denote ω (args.denote env) w).1⟩] else [])
+      (if E.any (namesFn · name) then [⟨t, (body.denote ω (args.denote env) w).1⟩] else [])
   | _, _, .ok _, _, _ => []
   | _, _, .err _, _, _ => []
   | _, _, @Exp.match_ _ ε α _ s eE eO, env, w =>
@@ -654,7 +663,7 @@ def _root_.Millipede.Exp.elog (E : List String) (ω : Oracle) :
         (body.denote ω (.cons (p.get env) env) w).2
   | _, _, @Exp.callRef _ _ os r _ name _ body args k, env, w =>
     body.elog E ω (args.denote env) w ++
-      ((if E.contains name then [⟨.pair r (.tup os), (body.denote ω (args.denote env) w).1⟩]
+      ((if E.any (namesFn · name) then [⟨.pair r (.tup os), (body.denote ω (args.denote env) w).1⟩]
         else []) ++
       k.elog E ω (.cons (body.denote ω (args.denote env) w).1.1
         (args.writeBack env (body.denote ω (args.denote env) w).1.2))

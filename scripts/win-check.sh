@@ -55,6 +55,10 @@ elif ! command -v ${RUN_WIN64%% *} >/dev/null; then note "SKIPPED the runs under
 else havewine=1; fi
 prefix="${WIN_WINEPREFIX:-$PWD/.lake/wine-win$selftest}"   # its own, so that concurrent runs never set one up twice
 mkdir -p "$prefix"
+# one wine server for the whole check, kept for 10 minutes after its last client, so that the runs
+# do not each start one, which under load sometimes fails
+[ "$havewine" = 1 ] && [ -x "$(dirname "$WINE64")/wineserver" ] && \
+  WINEPREFIX="$prefix" "$(dirname "$WINE64")/wineserver" -p600 2>/dev/null || true
 # wstatus FILE INPUT -> "status|stdout as hex", run under wine headless in this tree's own prefix
 wrun() {
   local rc=0
@@ -64,13 +68,14 @@ wrun() {
     > "$1.out" 2>/dev/null) || rc=$?
   echo "$rc|$(od -An -tx1 "$1.out" | tr -d ' \n')"
 }
-# wine that fails to start under load exits nonzero with no output, so such a run is made once more
+# wine that fails to start under load exits 1 with no output, so such a run is made up to twice more
 wstatus() {
-  local r; r=$(wrun "$1" "$2")
-  if [ "${r#*|}" = "" ] && [ "${r%%|*}" != 0 ]; then
-    echo "win-check: $(basename "$1"): wine exited ${r%%|*} with no output, run again" >&2
+  local r i; r=$(wrun "$1" "$2")
+  for i in 1 2; do
+    [ "$r" = "1|" ] || break
+    echo "win-check: $(basename "$1"): wine exited 1 with no output, run again" >&2
     r=$(wrun "$1" "$2")
-  fi
+  done
   echo "$r"
 }
 lrun() {

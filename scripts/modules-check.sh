@@ -19,6 +19,8 @@
 #   (i) after an edit of C that passes A's function `sum2`, which has a reference parameter, a slice
 #       through a function of C that passes its own slice parameter on, instead of a slice of an
 #       array, only C is compiled again, and A's and B's objects keep their bytes;
+#   (j) after an edit of C that calls the instance `A.addN (n := 3)` that B also calls, only C is
+#       compiled again, and the units of A, B and C all name that instance `A.addN$3`;
 #   (f) after an edit of A's body that keeps its signature, only A is compiled again, and B's and
 #       C's objects keep their bytes;
 #   (g) after an edit of A's body that changes the recorded bound of `mix`, A, B and C are all
@@ -199,6 +201,19 @@ leanBuild C
 rebuild i "Tests.Sep.C " "Tests.Sep.A Tests.Sep.B"
 checkRun 118
 echo "modules-check: (i) after C passes a function of A a slice in another way only C is compiled; A's and B's objects keep their bytes"
+
+# (j) C calls the instance of a generic function of A that B calls, and every module names it alike
+record j
+edit C '    let w := A.addN (n := 5) 0' '    let w := A.addN (n := 5) 0 +% (A.addN (n := 3) 0 -% 3)'
+leanBuild C
+rebuild j "Tests.Sep.C " "Tests.Sep.A Tests.Sep.B"
+checkRun 118
+inst='Millipede.Tests.Sep.A.addN$3'
+for m in A B C; do
+  grep -aqF "$inst" "$T/units/Tests.Sep.$m.mpm" || fail "(j) the unit of $m does not name $inst"
+done
+if grep -aqF 'addN#' "$T"/units/*.mpm; then fail "(j) a unit numbers an instance of addN"; fi
+echo "modules-check: (j) after C calls B's instance of a generic function only C is compiled; A, B and C name it $inst"
 
 # (f) an edit of A's body within the slack
 record f
