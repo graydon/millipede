@@ -37,7 +37,7 @@ dimension do not mix, because a silent conversion could hide an overflow or a ro
 message says which conversion to write. The following function is rejected for this reason:
 
 ```lean
-mp def bad1 (a : Q byte) (b : Q KiB) : Q byte := a + b
+mp def bad1 (a : Q byte) (b : Q KiB) : Q byte := a +% b
 -- error: `+` needs quantities of the same unit, but the operands are Q byte (dimension Size)
 -- and Q KiB (dimension Size): units of one dimension do not mix; convert with `.to byte`
 ```
@@ -50,8 +50,8 @@ shifts are not defined on quantities, so such code goes through `.val`.
 
 A conversion changes the unit of a quantity within one dimension. A conversion to a finer unit,
 such as `k.to byte` for `k` in KiB, multiplies the count, so it has the three forms of any
-multiplication. `.to` wraps around, `.to?` returns a `Result`, and `.to!` carries the obligation
-that the product fits in a word. A conversion between units of the same scale emits no code.
+multiplication. `.to` carries the obligation that the product fits in a word, `.toWrap` wraps
+around, and `.to?` returns a `Result`. A conversion between units of the same scale emits no code.
 
 A conversion to a coarser unit divides the count, so it must say how to round. `.toFloor` rounds
 down and `.toCeil` rounds up, and `.to` to a coarser unit is rejected. The following function
@@ -60,10 +60,10 @@ from the tutorial compares a count of bytes with a budget given in kibibytes:
 ```lean
 mp def underBudget (seen : Q byte) (cap : Q KiB) requires cap ≤ 64
     ensures result = true → seen.toNat < cap.toNat * 1024 : Bool :=
-  seen < cap.to! byte
+  seen < cap.to byte
 ```
 
-The obligation of `cap.to! byte` follows from the precondition `cap ≤ 64`, and the analyser
+The obligation of `cap.to byte` follows from the precondition `cap ≤ 64`, and the analyser
 proves such obligations when `requires` bounds the parameters. A bound may also be stated in base
 units, as in `requires KiB.inBase off < 16 * 4096`.
 

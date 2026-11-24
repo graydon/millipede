@@ -44,10 +44,10 @@ mp def jumps (x : UInt64) : UInt64 := do
   let mut n := 0
   for i in 0...10 do
     if i % 3 == 0 then continue
-    s := s + i
+    s := s +% i
     if s > x then break
-    n := n + 1
-  s * 100 + n
+    n := n +% 1
+  s *% 100 +% n
 
 example : (jumps 1000).run = 2706 := by decide
 example : (jumps 5).run = 702 := by decide
@@ -57,13 +57,13 @@ a run-time lower bound. -/
 mp def ranges (x : UInt64) : UInt64 := do
   let mut a := 0
   for i in 3...6 do
-    a := a * 10 + i
+    a := a *% 10 +% i
   for i in 1...=2 do
-    a := a * 10 + i
+    a := a *% 10 +% i
   for i in 5...2 do
-    a := a + 1000000
+    a := a +% 1000000
   for i in x...4 do
-    a := a * 10 + i
+    a := a *% 10 +% i
   a
 
 example : (ranges 2).run = 3451223 := by decide
@@ -74,9 +74,9 @@ mp def capped (n : UInt64) : UInt64 := do
   let mut n := n
   let mut c := 0
   for i in 0...min n 5 do
-    n := n + 1
-    c := c + 1
-  c * 100 + n
+    n := n +% 1
+    c := c +% 1
+  c *% 100 +% n
 
 example : (capped 3).run = 306 := by decide
 example : (capped 50).run = 555 := by decide
@@ -87,8 +87,8 @@ mp def shadow (c : Bool) : UInt64 := do
   let mut x := 10
   if c then
     let y := 2
-    x := x + y
-  x * 10 + y
+    x := x +% y
+  x *% 10 +% y
 
 example : shadow true = pure 121 := rfl
 example : shadow false = pure 101 := rfl
@@ -96,8 +96,8 @@ example : shadow false = pure 101 := rfl
 /-- A `return` outside a loop makes the rest of the block the other branch of the `if`. -/
 mp def early (x : UInt64) : UInt64 := do
   if x == 0 then return 7
-  let y := x * 2
-  y + 1
+  let y := x *% 2
+  y +% 1
 
 example : early 0 = pure 7 := rfl
 example : early 3 = pure 7 := rfl
@@ -107,37 +107,37 @@ join, so the Core term has ten `ite`s. -/
 mp def tenIfs (x : UInt64) : UInt64 := do
   let mut s := x
   let mut n := 0
-  if s % 2 == 0 then s := s / 2 else s := s * 3 + 1
+  if s % 2 == 0 then s := s / 2 else s := s *% 3 +% 1
   if s % 2 == 0 then
     s := s / 2
   else
-    s := s * 3 + 1
-    n := n + 1
-  if s % 2 == 0 then s := s / 2 else s := s * 3 + 1
+    s := s *% 3 +% 1
+    n := n +% 1
+  if s % 2 == 0 then s := s / 2 else s := s *% 3 +% 1
   if s % 2 == 0 then
     s := s / 2
   else
-    s := s * 3 + 1
-    n := n + 1
-  if s % 2 == 0 then s := s / 2 else s := s * 3 + 1
+    s := s *% 3 +% 1
+    n := n +% 1
+  if s % 2 == 0 then s := s / 2 else s := s *% 3 +% 1
   if s % 2 == 0 then
     s := s / 2
   else
-    s := s * 3 + 1
-    n := n + 1
-  if s % 2 == 0 then s := s / 2 else s := s * 3 + 1
+    s := s *% 3 +% 1
+    n := n +% 1
+  if s % 2 == 0 then s := s / 2 else s := s *% 3 +% 1
   if s % 2 == 0 then
     s := s / 2
   else
-    s := s * 3 + 1
-    n := n + 1
-  if s % 2 == 0 then s := s / 2 else s := s * 3 + 1
+    s := s *% 3 +% 1
+    n := n +% 1
+  if s % 2 == 0 then s := s / 2 else s := s *% 3 +% 1
   if s % 2 == 0 then
     s := s / 2
   else
-    s := s * 3 + 1
-    n := n + 1
-  s * 100 + n
+    s := s *% 3 +% 1
+    n := n +% 1
+  s *% 100 +% n
 
 example : (tenIfs 27).run = 21403 := by decide
 example : (tenIfs 1024).run = 100 := by decide
@@ -167,14 +167,14 @@ mp def sixJumps (x : UInt64) : UInt64 := do
   let mut s := 0
   let mut t := 0
   for i in 0...4 do
-    if (x >>> 0) % 3 == 0 then s := s + 0 else if (x >>> 0) % 3 == 1 then t := t + 0 else continue
-    if (x >>> 1) % 3 == 0 then s := s + 1 else if (x >>> 1) % 3 == 1 then t := t + 1 else continue
-    if (x >>> 2) % 3 == 0 then s := s + 2 else if (x >>> 2) % 3 == 1 then t := t + 2 else continue
-    if (x >>> 3) % 3 == 0 then s := s + 3 else if (x >>> 3) % 3 == 1 then t := t + 3 else continue
-    if (x >>> 4) % 3 == 0 then s := s + 4 else if (x >>> 4) % 3 == 1 then t := t + 4 else continue
-    if (x >>> 5) % 3 == 0 then s := s + 5 else if (x >>> 5) % 3 == 1 then t := t + 5 else continue
-    s := s + i
-  s * 1000 + t
+    if (x >>> 0) % 3 == 0 then s := s +% 0 else if (x >>> 0) % 3 == 1 then t := t +% 0 else continue
+    if (x >>> 1) % 3 == 0 then s := s +% 1 else if (x >>> 1) % 3 == 1 then t := t +% 1 else continue
+    if (x >>> 2) % 3 == 0 then s := s +% 2 else if (x >>> 2) % 3 == 1 then t := t +% 2 else continue
+    if (x >>> 3) % 3 == 0 then s := s +% 3 else if (x >>> 3) % 3 == 1 then t := t +% 3 else continue
+    if (x >>> 4) % 3 == 0 then s := s +% 4 else if (x >>> 4) % 3 == 1 then t := t +% 4 else continue
+    if (x >>> 5) % 3 == 0 then s := s +% 5 else if (x >>> 5) % 3 == 1 then t := t +% 5 else continue
+    s := s +% i
+  s *% 1000 +% t
 
 /-- The reference for `sixJumps`, in which an iteration ends at the first `k` with
 `(x >>> k) % 3 = 2`. -/
@@ -220,8 +220,8 @@ mp def pickAfterJoin (a : Arr UInt64 4) (c d : Bool) : UInt64 := do
   let mut i := 0
   let mut t := 1
   if c then i := 3; t := 2 else i := 1
-  if d then t := t + 1
-  a[i]! * t
+  if d then t := t +% 1
+  a[i] *% t
 
 example := @pickAfterJoin.safe
 
@@ -237,9 +237,9 @@ mp def countBoth (w : Arr UInt64 4) ensures result ≤ 8 : UInt64 := do
   let mut n := 0
   let mut m := 0
   for i in 0...4 do
-    if w[i] == 1 then n := n + 1
-    if w[i] == 2 then m := m + 1
-  n + m
+    if w[i] == 1 then n := n +% 1
+    if w[i] == 2 then m := m +% 1
+  n +% m
 mp prove countBoth.spec := by
   intro w; vcgen [countBoth] invariants
   · fun done _ (m, n, _) => m.toNat ≤ done.length ∧ n.toNat ≤ done.length
@@ -253,7 +253,7 @@ assigns other variables too. -/
 
 mp def bumpR (r : Result UInt64 UInt64) : Result UInt64 UInt64 :=
   match r with
-  | ok a => ok (a + 1)
+  | ok a => ok (a +% 1)
   | err e => err e
 
 mp def useR (r : Result UInt64 UInt64) : UInt64 :=
@@ -277,8 +277,8 @@ mp def linLoop (x : UInt64) : UInt64 := do
   let mut n := 0
   for i in 0...3 do
     r := bumpR r
-    n := n + 1
-  useR r * 10 + n
+    n := n +% 1
+  useR r *% 10 +% n
 
 example : (linStraight 5).run = 7 := by decide
 example : (linIf 5 true).run = 6 := by decide
@@ -290,8 +290,8 @@ mp def counterShadow (x : UInt64) : UInt64 := do
   let i := x
   let mut s := 0
   for i in 0...3 do
-    s := s + i
-  i + s
+    s := s +% i
+  i +% s
 
 example : (counterShadow 1000).run = 1003 := by decide
 
@@ -300,7 +300,7 @@ example : (counterShadow 1000).run = 1003 := by decide
 mp def counterAssigned (x : UInt64) : UInt64 := do
   let mut i := x
   for i in 0...3 do
-    i := i + 10
+    i := i +% 10
   i
 
 /-- error: `y` is not mutable: declare it with `let mut` (or take it as `&mut`) to assign it -/
@@ -312,7 +312,7 @@ mp def renamedNotMut (c : Bool) : UInt64 := do
     let y := 2
     y := 3
     x := y
-  x + y
+  x +% y
 
 -- The loop's state is `(m, (n, ()))` as for `countBoth`, although `z`, which the loop does not
 -- assign, is declared between them.
@@ -322,9 +322,9 @@ mp def countBoth2 (w : Arr UInt64 4) ensures result ≤ 8 : UInt64 := do
   let mut z := 7
   let mut m := 0
   for i in 0...4 do
-    if w[i] == 1 then n := n + 1
-    if w[i] == 2 then m := m + 1
-  n + m + (z - 7)
+    if w[i] == 1 then n := n +% 1
+    if w[i] == 2 then m := m +% 1
+  n +% m +% (z -% 7)
 mp prove countBoth2.spec := by
   intro w; vcgen [countBoth2] invariants
   · fun done _ (m, n, _) => m.toNat ≤ done.length ∧ n.toNat ≤ done.length
@@ -339,13 +339,13 @@ code makes, such as the array's initial value. -/
 mp def bigJoin (c : Bool) (x : UInt64) : UInt64 := do
   let mut a : Arr UInt64 512 := Vector.replicate 512 0
   if c then a[0] := x
-  let y := a[0] + 1
-  let z := y * 2
-  let w := z + y
-  let v := w * 3
-  let u := v + z
-  let q := u + w
-  let p := q + 1
+  let y := a[0] +% 1
+  let z := y *% 2
+  let w := z +% y
+  let v := w *% 3
+  let u := v +% z
+  let q := u +% w
+  let p := q +% 1
   if p > 5 then a[1] := p
   a[1]
 
@@ -373,19 +373,19 @@ example := @gFill.safe
 mp def sumFrom2 (a : Arr UInt64 8) : UInt64 := do
   let mut s := 0
   for i in 2...8 do
-    s := s + a[i]
+    s := s +% a[i]
   s
 
 mp def sumIncl (a : Arr UInt64 8) : UInt64 := do
   let mut s := 0
   for i in 1...=7 do
-    s := s + a[i]
+    s := s +% a[i]
   s
 
 mp def sumSliceFrom (s : &[UInt64; 8]) (lo : UInt64) : UInt64 := do
   let mut acc := 0
   for i in lo...s.len do
-    acc := acc + s[i]
+    acc := acc +% s[i]
   acc
 
 example := @sumFrom2.safe
@@ -399,7 +399,7 @@ example := @sumSliceFrom.safe
 mp def noWhile (x : UInt64) : UInt64 := do
   let mut y := x
   while y > 0 do
-    y := y - 1
+    y := y -% 1
   y
 
 /-- error: unbounded loops (`while`, `repeat`) are not supported in `mp def`: write a bounded loop `for i in lo...hi do` and leave it with `if c then break` -/
@@ -428,7 +428,7 @@ mp def noArrow (x : UInt64) : UInt64 := do
 mp def noList (x : UInt64) : UInt64 := do
   let mut s := x
   for i in [1, 2, 3] do
-    s := s + i
+    s := s +% i
   s
 
 /-- error: the upper bound of a loop must be a size expression (a numeric literal, a `Nat` constant or variable, the length `s.len` of a slice, or `+ - * / %` of those, `/` and `%` by a positive literal), or `min e N` with a size expression `N`: a loop needs a static bound on its number of iterations -/
@@ -436,7 +436,7 @@ mp def noList (x : UInt64) : UInt64 := do
 mp def noCap (n : UInt64) : UInt64 := do
   let mut s := 0
   for i in 0...n do
-    s := s + i
+    s := s +% i
   s
 
 /-- error: an inclusive upper bound must be below 2^64 - 1 (the counter would wrap around); this one may be 18446744073709551615 -/
@@ -444,7 +444,7 @@ mp def noCap (n : UInt64) : UInt64 := do
 mp def noWrap : UInt64 := do
   let mut s := 0
   for i in 0...=18446744073709551615 do
-    s := s + i
+    s := s +% i
   s
 
 /-- error: `break` outside a `for` loop -/
@@ -463,12 +463,12 @@ mp def noNestedReturn (x : UInt64) : UInt64 := do
 #guard_msgs in
 mp def noDead (x : UInt64) : UInt64 := do
   return x
-  x + 1
+  x +% 1
 
 /-- error: the value of this statement (of type UInt64) would be discarded: bind it with `let _ := …`, or make it the last element of the block -/
 #guard_msgs in
 mp def noDiscard (x : UInt64) : UInt64 := do
-  x + 1
+  x +% 1
   x
 
 /-- error: this statement and the rest of its block translate to 102379 nodes, more than the limit of 100000: split the function into smaller ones -/
@@ -478,37 +478,37 @@ set_option mp.autoSafe false in
 so twenty of them in a row exceed the size limit, which `mp def` reports as an error. -/
 mp def tooLarge (r : &mut UInt64) (x : UInt64) : UInt64 := do
   for i in 0...4 do
-    if (x >>> 0) % 3 == 0 then r := r + 0 else if (x >>> 0) % 3 == 1 then r := r * 0 else continue
-    if (x >>> 1) % 3 == 0 then r := r + 1 else if (x >>> 1) % 3 == 1 then r := r * 1 else continue
-    if (x >>> 2) % 3 == 0 then r := r + 2 else if (x >>> 2) % 3 == 1 then r := r * 2 else continue
-    if (x >>> 3) % 3 == 0 then r := r + 3 else if (x >>> 3) % 3 == 1 then r := r * 3 else continue
-    if (x >>> 4) % 3 == 0 then r := r + 4 else if (x >>> 4) % 3 == 1 then r := r * 4 else continue
-    if (x >>> 5) % 3 == 0 then r := r + 5 else if (x >>> 5) % 3 == 1 then r := r * 5 else continue
-    if (x >>> 6) % 3 == 0 then r := r + 6 else if (x >>> 6) % 3 == 1 then r := r * 6 else continue
-    if (x >>> 7) % 3 == 0 then r := r + 7 else if (x >>> 7) % 3 == 1 then r := r * 7 else continue
-    if (x >>> 8) % 3 == 0 then r := r + 8 else if (x >>> 8) % 3 == 1 then r := r * 8 else continue
-    if (x >>> 9) % 3 == 0 then r := r + 9 else if (x >>> 9) % 3 == 1 then r := r * 9 else continue
-    if (x >>> 10) % 3 == 0 then r := r + 10 else if (x >>> 10) % 3 == 1 then r := r * 10 else continue
-    if (x >>> 11) % 3 == 0 then r := r + 11 else if (x >>> 11) % 3 == 1 then r := r * 11 else continue
-    if (x >>> 12) % 3 == 0 then r := r + 12 else if (x >>> 12) % 3 == 1 then r := r * 12 else continue
-    if (x >>> 13) % 3 == 0 then r := r + 13 else if (x >>> 13) % 3 == 1 then r := r * 13 else continue
-    if (x >>> 14) % 3 == 0 then r := r + 14 else if (x >>> 14) % 3 == 1 then r := r * 14 else continue
-    if (x >>> 15) % 3 == 0 then r := r + 15 else if (x >>> 15) % 3 == 1 then r := r * 15 else continue
-    if (x >>> 16) % 3 == 0 then r := r + 16 else if (x >>> 16) % 3 == 1 then r := r * 16 else continue
-    if (x >>> 17) % 3 == 0 then r := r + 17 else if (x >>> 17) % 3 == 1 then r := r * 17 else continue
-    if (x >>> 18) % 3 == 0 then r := r + 18 else if (x >>> 18) % 3 == 1 then r := r * 18 else continue
-    if (x >>> 19) % 3 == 0 then r := r + 19 else if (x >>> 19) % 3 == 1 then r := r * 19 else continue
-    r := r + i
+    if (x >>> 0) % 3 == 0 then r := r +% 0 else if (x >>> 0) % 3 == 1 then r := r *% 0 else continue
+    if (x >>> 1) % 3 == 0 then r := r +% 1 else if (x >>> 1) % 3 == 1 then r := r *% 1 else continue
+    if (x >>> 2) % 3 == 0 then r := r +% 2 else if (x >>> 2) % 3 == 1 then r := r *% 2 else continue
+    if (x >>> 3) % 3 == 0 then r := r +% 3 else if (x >>> 3) % 3 == 1 then r := r *% 3 else continue
+    if (x >>> 4) % 3 == 0 then r := r +% 4 else if (x >>> 4) % 3 == 1 then r := r *% 4 else continue
+    if (x >>> 5) % 3 == 0 then r := r +% 5 else if (x >>> 5) % 3 == 1 then r := r *% 5 else continue
+    if (x >>> 6) % 3 == 0 then r := r +% 6 else if (x >>> 6) % 3 == 1 then r := r *% 6 else continue
+    if (x >>> 7) % 3 == 0 then r := r +% 7 else if (x >>> 7) % 3 == 1 then r := r *% 7 else continue
+    if (x >>> 8) % 3 == 0 then r := r +% 8 else if (x >>> 8) % 3 == 1 then r := r *% 8 else continue
+    if (x >>> 9) % 3 == 0 then r := r +% 9 else if (x >>> 9) % 3 == 1 then r := r *% 9 else continue
+    if (x >>> 10) % 3 == 0 then r := r +% 10 else if (x >>> 10) % 3 == 1 then r := r *% 10 else continue
+    if (x >>> 11) % 3 == 0 then r := r +% 11 else if (x >>> 11) % 3 == 1 then r := r *% 11 else continue
+    if (x >>> 12) % 3 == 0 then r := r +% 12 else if (x >>> 12) % 3 == 1 then r := r *% 12 else continue
+    if (x >>> 13) % 3 == 0 then r := r +% 13 else if (x >>> 13) % 3 == 1 then r := r *% 13 else continue
+    if (x >>> 14) % 3 == 0 then r := r +% 14 else if (x >>> 14) % 3 == 1 then r := r *% 14 else continue
+    if (x >>> 15) % 3 == 0 then r := r +% 15 else if (x >>> 15) % 3 == 1 then r := r *% 15 else continue
+    if (x >>> 16) % 3 == 0 then r := r +% 16 else if (x >>> 16) % 3 == 1 then r := r *% 16 else continue
+    if (x >>> 17) % 3 == 0 then r := r +% 17 else if (x >>> 17) % 3 == 1 then r := r *% 17 else continue
+    if (x >>> 18) % 3 == 0 then r := r +% 18 else if (x >>> 18) % 3 == 1 then r := r *% 18 else continue
+    if (x >>> 19) % 3 == 0 then r := r +% 19 else if (x >>> 19) % 3 == 1 then r := r *% 19 else continue
+    r := r +% i
   0
 
-/-- error: `mp.selftest.doMutant` seeds a bug into the translation of `mp def`: it is allowed only in Tests/Differential/DoFuncs.lean -/
+/-- error: `mp.selftest.doMutant` seeds a bug into the translation of `mp def`: it is allowed only in Tests/Differential/DoFuncs.lean and Tests/Overflow.lean -/
 #guard_msgs in
 set_option mp.selftest.doMutant "break-ignored" in
 mp def seededHere (x : UInt64) : UInt64 := do
   let mut s := 0
   for i in 0...4 do
     if i == x then break
-    s := s + i
+    s := s +% i
   s
 
 /-- error: `if let` and `if h : c` are not supported in `mp def` -/
@@ -524,11 +524,11 @@ set_option mp.autoSafe false in
 mp def inclTop (x y : UInt64) : UInt64 := do
   let mut s := 0
   let mut c := 0
-  for i in (18446744073709551600 + x % 14)...=18446744073709551613 do
+  for i in (18446744073709551600 +% x % 14)...=18446744073709551613 do
     if c >= y % 9 then break
-    s := s + (i - 18446744073709551600)
-    c := c + 1
-  s * 100 + c
+    s := s +% (i -% 18446744073709551600)
+    c := c +% 1
+  s *% 100 +% c
 
 #guard (inclTop 3 5).run == 2505
 #guard (inclTop 13 8).run == 1301

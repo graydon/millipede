@@ -36,7 +36,7 @@ extern, and run a loop. A call includes the callee's term, which is closed over 
 so a function cannot call itself.
 
 A primitive is an operation on words or Booleans, or a conversion between a byte and a word,
-with a meaning that is exactly what the machine does. `+`, `-` and `*` wrap around, `x / 0` is 0, `x % 0` is `x`, and a shift amount is taken
+with a meaning that is exactly what the machine does. Addition, subtraction and multiplication wrap around, `x / 0` is 0, `x % 0` is `x`, and a shift amount is taken
 modulo 64. No value of type `Nat` exists at run time.
 
 A loop of Core runs its body at most a fixed number of times, which is part of the term, and
@@ -61,7 +61,7 @@ are from a test:
 
 ```lean
 mp def clampAdd (x y : UInt64) : UInt64 :=
-  let s := x + y
+  let s := x +% y
   if s < x then 18446744073709551615 else s
 
 example : clampAdd = fun x y => if x + y < x then pure 18446744073709551615 else pure (x + y) :=

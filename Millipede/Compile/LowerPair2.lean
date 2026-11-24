@@ -6,7 +6,7 @@ import Millipede.Compile.LowerGuard
 The lowered code reads a two-element place element by element. `RA` and `RB` both start at the
 array's address, each is advanced to its element by `i * size` or `j * size`, and the two elements
 are copied to the two fields of the destination pair. Each element is the one that the index place
-`p[i]!` denotes, so the layout of the pair finishes the proof.
+`p[i]` denotes, so the layout of the pair finishes the proof.
 
 To write `p[i], p[j]`, the code computes both element addresses before either element is written,
 because an index variable may live inside the array's root variable, and then copies the two

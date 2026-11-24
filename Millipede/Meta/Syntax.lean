@@ -6,7 +6,7 @@ import Millipede.Meta.Basic
 
 The body of an `mp def` is parsed with Lean's own term parser, so `let`, `if … then … else`,
 operators, numerals, parentheses, `match`, type ascriptions, field access `p.f`, indexing such as
-`a[i]`, `a[i]!`, `a[i]?` and `a[lo:hi]`, structure literals and updates, anonymous constructors
+`a[i]`, `a[i]?` and `a[lo:hi]`, structure literals and updates, anonymous constructors
 `⟨a, b⟩` and `#v[…]` look as they do in Lean. Statements are parsed with Lean's own `do` parser,
 which covers `let mut x := v`, assignments to `x`, `p.f` and `a[i]`, `for i in lo...hi do`,
 `break`, `continue` and `return`, but they are translated by `elabSeq` and never by Lean's `do`
@@ -18,8 +18,8 @@ elaborated as an ordinary Lean term.
   in parameter types they give the modes `(r : &mut T)` and `(r : &T)`.
 - `a[lo..hi]` is the slice that Lean writes `a[lo:hi]`. The slice parameter types `&[T; n]` and
   `&mut [T; n]`, also written `Slice T n`, view `a[lo..hi]` for `a : Arr T n`, and a slice has the
-  elements `s[i]` and `s[i]!` and the length `s.len`.
-- `(a[i], a[j])` is a pair of places borrowed together, the place `a.pair! i j`.
+  elements `s[i]` and the length `s.len`.
+- `(a[i], a[j])` is a pair of places borrowed together, the place `a.pair i j`.
 
 It also declares the commands `mp def`, with an optional `requires` clause and, through
 `Millipede.Meta.Contracts`, an optional `ensures` clause, `mp extern`, `mp program`, `mp prove`

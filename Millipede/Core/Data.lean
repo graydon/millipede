@@ -503,7 +503,7 @@ A slice is not a type of values, so it has no `Data` instance and no value holds
 a kind of binder, a view binder, which only borrowing the slice place `p[lo..lo+len]` or passing
 it as a reference argument introduces. At the machine a view binder is a pointer and a length. In
 the value semantics it holds the viewed run of elements as the `Slots T n` whose full cells are
-exactly the cells below `len`. Element `i` of a view is the cell place `r[i]!`, whose obligation
+exactly the cells below `len`. Element `i` of a view is the cell place `r[i]`, whose obligation
 that the cell is full means `i < len`. The checker forbids assigning a view whole and `put` or
 `take` on it, which could fill a cell past the length, where there is no storage. Reading a view,
 or handing it back from a borrow, copies its first `len` cells into a `Slots` value. -/

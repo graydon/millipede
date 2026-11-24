@@ -34,7 +34,7 @@ section
 variable (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat)
 
 /-- Element `i` of an array, with the obligation `i < n`. -/
-mp def get (a : &Arr T n) (i : UInt64) requires i.toNat < n : T := a[i]!
+mp def get (a : &Arr T n) (i : UInt64) requires i.toNat < n : T := a[i]
 
 /-- A loop up to a size variable, in which `a[i]` for the counter of `0...n` on `Arr T n` needs no
 obligation. -/
@@ -51,11 +51,11 @@ mp def get2 (a : &Arr T n) (i : UInt64) requires i.toNat < n
 mp def count (x : UInt64) : UInt64 := do
   let mut c := 0
   for _ in 1...n do
-    c := c + 1
+    c := c +% 1
   for _ in 0...=n do
-    c := c + 1
+    c := c +% 1
   for _ in 0...min x n do
-    c := c + 1
+    c := c +% 1
   c
 
 end
@@ -144,7 +144,7 @@ mp def triSum (t : Tri T n) : UInt64 := do
   | .many w =>
     let mut s := 0
     for i in 0...n do
-      s := s + w[i]
+      s := s +% w[i]
     s
   | .empty => 0
 
@@ -179,8 +179,8 @@ mp def GBump.alloc! (b : &mut GBump T n) (v : T) requires GBump.Inv T n b ∧ b.
       b'.slots = b.slots.setCell b.len.toNat (some v) ∧ b'.len.toNat = b.len.toNat + 1 :
     GIx := do
   let i := b.len
-  let _ := b.slots.put! i v
-  b.len := i +! 1
+  let _ := b.slots.put i v
+  b.len := i + 1
   { idx := i }
 
 /-- Reads a cell, with the obligation `idx < len`. -/
@@ -188,7 +188,7 @@ mp def GBump.get! (b : &GBump T n) (x : &GIx)
     requires GBump.Inv T n b ∧ x.idx.toNat < b.len.toNat
     ensures b.slots.cell x.idx.toNat = some result : T :=
   let i := x.idx
-  b.slots[i]!
+  b.slots[i]
 
 mp prove GBump.new.spec := by mp_auto [GBump.Inv, BumpInv.vacant, BumpInv.full, BumpInv.empty]
 mp prove GBump.alloc!.safe := by mp_auto [GBump.Inv, BumpInv.vacant, BumpInv.full, BumpInv.empty]
@@ -250,9 +250,9 @@ mp def gStep (r : &mut (GBump UInt64 8 × UInt64)) requires GBump.Inv UInt64 8 r
     let s : GBump UInt64 8 := GBump.new
     r.fst := s
     let k := GBump.alloc! (&mut r.fst) c
-    let _k2 := GBump.alloc! (&mut r.fst) (c + 1)
+    let _k2 := GBump.alloc! (&mut r.fst) (c +% 1)
     let v := GBump.get! (&r.fst) (&k)
-    r.snd := r.snd + v
+    r.snd := r.snd +% v
   else
     let _x := gExit (r.snd &&& 255)
 
@@ -270,9 +270,9 @@ mp def gStep4 (r : &mut (GBump UInt64 4 × UInt64)) requires GBump.Inv UInt64 4 
     let s : GBump UInt64 4 := GBump.new
     r.fst := s
     let k := GBump.alloc! (&mut r.fst) c
-    let _k2 := GBump.alloc! (&mut r.fst) (c + 1)
+    let _k2 := GBump.alloc! (&mut r.fst) (c +% 1)
     let v := GBump.get! (&r.fst) (&k)
-    r.snd := r.snd + v
+    r.snd := r.snd +% v
   else
     let _x := gExit (r.snd &&& 255)
 
@@ -307,12 +307,12 @@ mp def Ctx.first (v : UInt64) : UInt64 := do
 /-- The calls of `Ctx.first` take the caller's `A`, the one `Alloc UInt64` in the context. -/
 mp def Ctx.twice (v : UInt64) : UInt64 :=
   let a := Ctx.first v
-  let b := Ctx.first (v + 1)
-  a + b
+  let b := Ctx.first (v +% 1)
+  a +% b
 
 /-- A definition that uses no variable of the section is closed, although the section has
 `include h2`. -/
-mp def Ctx.plain (v : UInt64) : UInt64 := v + 1
+mp def Ctx.plain (v : UInt64) : UInt64 := v +% 1
 end
 
 example : (A : Alloc UInt64) → 2 ≤ A.cap → UInt64 → Id UInt64 := Ctx.twice
@@ -349,7 +349,7 @@ i : UInt64
 ⊢ i.toNat < n
 -/
 #guard_msgs in
-mp def badGet (a : &Arr T n) (i : UInt64) : T := a[i]!
+mp def badGet (a : &Arr T n) (i : UInt64) : T := a[i]
 end
 run_cmd do
   if (← Lean.getEnv).contains `Millipede.Tests.Generic.badGet.safe then

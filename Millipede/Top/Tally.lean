@@ -59,19 +59,19 @@ mp def Tally.push (r : &mut TallyRoot A) (c : UInt64)
     requires TallyInv A r ∧ r.n.toNat < 8 ensures TallyInv A r' : Unit := do
   let k := A.alloc! (&mut r.arena) c
   let i := r.n
-  let _ := r.keys.put! i k
-  r.n := i +! 1
+  let _ := r.keys.put i k
+  r.n := i + 1
   ()
 
 /-- Pops the newest key, frees its node, and adds the node's value to the total. -/
 mp def Tally.pop (r : &mut TallyRoot A)
     requires TallyInv A r ∧ 0 < r.n.toNat
     ensures TallyInv A r' ∧ r'.n.toNat + 1 = r.n.toNat : Unit := do
-  let i := r.n -! 1
-  let k := r.keys.take! i
+  let i := r.n - 1
+  let k := r.keys.take i
   let v := A.free (&mut r.arena) k
   r.n := i
-  r.total := r.total + v
+  r.total := r.total +% v
   ()
 
 /-- One step, which reads a byte `c`. When fewer than 8 keys are held, it allocates a node holding

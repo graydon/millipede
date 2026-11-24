@@ -89,7 +89,7 @@ mp def dup (fs : Fs) : Unit := do
 #guard_msgs in
 mp def lose (fs : Fs) : Unit := ()
 
-/-- error: cannot copy the linear value of type Millipede.Lib.Cap _ out of a place (it would be used twice); move a whole variable, or `take!` it out of a `Slots` -/
+/-- error: cannot copy the linear value of type Millipede.Lib.Cap _ out of a place (it would be used twice); move a whole variable, or `take` it out of a `Slots` -/
 #guard_msgs in
 mp def copyOut (r : &LogRoot) : Fs := r.fs
 
@@ -97,9 +97,9 @@ mp def copyOut (r : &LogRoot) : Fs := r.fs
 #guard_msgs in
 mp def outOfBorrow (t : &Fs) : Fs := t
 
-/-- error: cannot copy the linear value of type Millipede.Lib.Cap _ out of a place (it would be used twice); move a whole variable, or `take!` it out of a `Slots` -/
+/-- error: cannot copy the linear value of type Millipede.Lib.Cap _ out of a place (it would be used twice); move a whole variable, or `take` it out of a `Slots` -/
 #guard_msgs in
-mp def fromArr (a : &Arr Fs 2) : Fs := a[0]!
+mp def fromArr (a : &Arr Fs 2) : Fs := a[0]
 
 /-- error: linear variable `t` is used 1 time(s) in the then-branch but 0 time(s) in the else-branch; a linear value must be used the same number of times on every path -/
 #guard_msgs in
@@ -130,7 +130,7 @@ mp def writeAfterDrop (t : Fs) : UInt64 := do
 
 /-- A token may be stored in a `Slots` cell, under the obligation that the cell is empty. -/
 mp def intoSlots (s : &mut Slots Fs 2) (t : Fs) requires s.isVacant 0 : Unit := do
-  let _ := s.put! 0 t
+  let _ := s.put 0 t
   ()
 
 /-- A token may be given up. -/
@@ -168,7 +168,7 @@ mp def viaRoot (r : &LogRoot) requires ByteBuf.Inv 16 r.inb : UInt64 :=
 example : viaRoot.exp.NoCalls Clock.syms := viaRoot.noCalls
 
 /-- A function without tokens calls neither class. -/
-mp def pure1 (x : UInt64) : UInt64 := x + 1
+mp def pure1 (x : UInt64) : UInt64 := x +% 1
 
 example : pure1.exp.NoCalls (Fs.syms ++ Clock.syms) := pure1.noCalls
 

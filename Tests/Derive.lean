@@ -154,15 +154,15 @@ example : Msg.split0.law.isSome = true := rfl
 
 /-! ## Used by `mp def` -/
 
-mp def area (p : Pt) : UInt64 := p.x * p.y
+mp def area (p : Pt) : UInt64 := p.x *% p.y
 
 example : area = fun p => pure (p.x * p.y) := rfl
 
 mp def eval (acc : UInt64) (c : Cmd) : UInt64 :=
   match c with
   | .stop => acc
-  | .add n => acc + n
-  | .mul n => acc * n
+  | .add n => acc +% n
+  | .mul n => acc *% n
 
 example : (eval 5 (.add 3)).run = 8 := rfl
 example : (eval 5 (.mul 3)).run = 15 := rfl

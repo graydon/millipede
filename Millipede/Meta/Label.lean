@@ -1208,7 +1208,8 @@ partial def exprNode (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := do
   | ``Exp.prim =>
     let pr ← whnf xs[3]!
     let (l, h) ← argsLe Λ xs[1]! xs[4]! m!"an operation"
-    if pr.isConstOf ``Prim.udiv || pr.isConstOf ``Prim.umod then ctCheck l "a division"
+    if pr.isConstOf ``Prim.udiv || pr.isConstOf ``Prim.umod || pr.isConstOf ``Prim.udivNz ||
+        pr.isConstOf ``Prim.umodNz then ctCheck l "a division"
     done xs[2]! (.whole l) ``Flows.prim #[h]
   | ``Exp.call =>
     let (ps, t, name, body, args) := (xs[1]!, xs[2]!, ← strLit xs[3]!, xs[4]!, xs[5]!)

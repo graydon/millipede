@@ -27,7 +27,7 @@ mp def decLen (v : UInt64) ensures 1 ≤ result.toNat ∧ result.toNat ≤ 20 : 
   let mut c : UInt64 := 0
   for _ in 0...20 do
     x := x / 10
-    c := c + 1
+    c := c +% 1
     if x == 0 then break
   if c == 0 then 1 else c
 
@@ -48,9 +48,9 @@ mp def OutBuf.putDec (o : &mut OutBuf cap) (v : UInt64) requires OutBuf.Inv o
   let mut c : UInt64 := 0
   let mut x := v
   for i in 0...20 do
-    d[i] := (x % 10 + 48).toUInt8
+    d[i] := (x % 10 +% 48).toUInt8
     x := x / 10
-    c := i + 1
+    c := i +% 1
     if x == 0 then break
   let m := if c > 20 then 20 else c
   let _ := Slice.reverse (&mut d[0..m])

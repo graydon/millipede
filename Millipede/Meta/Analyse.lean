@@ -196,6 +196,8 @@ def nuwTwin : Name → Option Name
   | ``Prim.subNuw => some ``Prim.sub
   | ``Prim.mulNuw => some ``Prim.mul
   | ``Prim.trunc8Nuw => some ``Prim.trunc8
+  | ``Prim.udivNz => some ``Prim.udiv
+  | ``Prim.umodNz => some ``Prim.umod
   | _ => none
 
 /-- Replace the obligated primitives of a term that are flagged `true`, in the order of the flags

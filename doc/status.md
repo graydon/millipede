@@ -78,7 +78,7 @@ proof burden are in [measurements.md](measurements.md).
 | `mp_safe`, `mp_loop_inv`, `mp_loop_lift` | tested | Tests/LoopRef.lean, Tests/Slice.lean |
 | `mp_auto` | tested, with negatives | Tests/Reactor.lean (`rPushBad`, `rStepBad` not proved); how often it suffices: measurements.md |
 | `vcgen` on every normal form, no workaround | tested | `expandTupCarriers` (Millipede/Meta/Elab.lean); doc/upstream/vcgen-carrier.lean |
-| `+ - *` wrapping, `+! -! *!` obligated, `+? -? *?` checked | proved per definition | Millipede/Meta/Overflow.lean; Tests/Overflow.lean, Tests/Differential/OverflowFuncs.lean |
+| `+ - *` and `/ %` obligated, `+% -% *%` wrapping, `+? -? *?` and `/? %?` checked; `a[i]` and `.to` obligated | proved per definition | Millipede/Meta/Overflow.lean; Tests/Overflow.lean, Tests/Differential/OverflowFuncs.lean |
 | verified analyser (intervals, loop growth bounds) | proved | `Exp.an_sound`, `Exp.safe_of_safeBy` (Millipede/Analysis/Sound.lean) |
 | partial certification (relaxed term, computed with the analysis by `Exp.anR`) | proved | `Exp.relax_denote`, `Exp.safe_of_relax` (Millipede/Analysis/Sound.lean) |
 | analyser certifies programs and refuses wrong ones | tested | Tests/Analysis.lean, Tests/Overflow.lean |

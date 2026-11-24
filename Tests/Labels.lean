@@ -42,7 +42,7 @@ def pol : Policy Integ where
 
 /-! ## Operations and tests -/
 
-mp def addT (x : UInt64) (y : UInt64) : UInt64 := x + y
+mp def addT (x : UInt64) (y : UInt64) : UInt64 := x +% y
 
 mp flow addT under pol (x : .trusted) (y : .trusted) returns .trusted
 
@@ -63,7 +63,7 @@ mp flow pick under pol (c : .untrusted) (x : .trusted) returns .trusted
 mp def countUp (x : UInt64) : UInt64 := do
   let mut acc : UInt64 := 0
   for i in 0...8 do
-    if i < x then acc := acc + 1
+    if i < x then acc := acc +% 1
   acc
 
 mp flow countUp under pol (x : .trusted) returns .trusted
@@ -121,7 +121,7 @@ def cpol : Policy Conf where
 mp def ctEq (a : &Arr UInt8 16) (b : &Arr UInt8 16) : Bool := do
   let mut d : UInt64 := 0
   for i in 0...16 do
-    d := d ||| (a[i]!.toUInt64 ^^^ b[i]!.toUInt64)
+    d := d ||| (a[i].toUInt64 ^^^ b[i].toUInt64)
   d == 0
 
 mp flow ctEq under cpol constant_time .pub (a : .secret) (b : .pub)
@@ -131,7 +131,7 @@ example := @ctEq.ct_sound
 /-- Compares with an early exit, so the time it takes shows where the keys differ. -/
 mp def leakyEq (a : &Arr UInt8 16) (b : &Arr UInt8 16) : Bool := do
   for i in 0...16 do
-    if a[i]! != b[i]! then return false
+    if a[i] != b[i] then return false
   return true
 
 mp flow leakyEq under cpol (a : .secret) (b : .pub) returns .secret
@@ -140,7 +140,7 @@ mp flow leakyEq under cpol (a : .secret) (b : .pub) returns .secret
 #guard_msgs in
 mp flow leakyEq under cpol constant_time .pub (a : .secret) (b : .pub)
 
-mp def lookupAt (t : &Arr UInt8 16) (i : UInt64) : UInt8 := t[i]!
+mp def lookupAt (t : &Arr UInt8 16) (i : UInt64) : UInt8 := t[i]
 
 /-- error: in constant time, an index depends on data labelled Conf.secret, above the public label Conf.pub; the data comes from parameter `i` -/
 #guard_msgs in

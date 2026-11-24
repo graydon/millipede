@@ -31,7 +31,7 @@ mp def uStep (s : UInt64) : UInt64 :=
     let _x := uExit 17
     s
   -- the step in state 9 exits, so `s + 1` never wraps
-  else s + 1
+  else s +% 1
 
 /-- A reactor that writes `unit\n` in each of its states 7, 8 and 9 and exits with status 17 in
 state 9. -/

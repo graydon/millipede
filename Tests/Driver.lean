@@ -36,7 +36,7 @@ mp extern noreturn "exit" dExit (code : UInt64) : UInt64
 mp def hInit : UInt64 := 0
 set_option mp.autoSafe false in
 mp def hStep (r : &mut UInt64) : Unit := do
-  r := r +! 1
+  r := r + 1
   if r == 5 then
     let _x := dExit 0
     ()

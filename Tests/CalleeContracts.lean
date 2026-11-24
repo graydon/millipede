@@ -23,7 +23,7 @@ mp def upper (s : &mut [UInt8; 64]) ensures True : Unit := do
   for i in 0...s.len do
     let c := s[i]
     if c >= 97 then
-      s[i] := c - 32
+      s[i] := c -% 32
 mp def need (s : &St2) (n : UInt64) requires n.toNat ≤ 64 : UInt64 := n
 set_option mp.autoSafe false in
 mp def stp (s : &mut St2) : Unit := do

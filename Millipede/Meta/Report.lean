@@ -42,10 +42,10 @@ namespace Millipede.Wraps
 
 /-! ## Wrapping arithmetic into indices
 
-A def-use walk over a Core term marks the variables bound to the result of a wrapping `+`, `-` or
-`*`, directly or through `let x := y`, and counts each index, slice bound or pair index of a place
+A def-use walk over a Core term marks the variables bound to the result of a wrapping `+%`, `-%` or
+`*%`, directly or through `let x := y`, and counts each index, slice bound or pair index of a place
 or of an extern's slice argument that is such a variable. `#mp_report` prints the count per
-function. A wrapped size or index is an overflow that should be written with `+!`, `-!` or `*!`,
+function. A wrapped size or index is an overflow that should be written with `+`, `-` or `*`,
 because even though the place's obligation checks the index again, the program meant something
 else. -/
 

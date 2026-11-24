@@ -15,11 +15,11 @@ elaborator calls the rules of this module, which are the following.
 - `+ - < <= > >= == !=` need the same unit on both sides. `*` takes a quantity and a `UInt64` in
   either order, and `/` and `%` take a quantity and a `UInt64` divisor. The bitwise operations
   and shifts are not defined on quantities.
-- `q.to v` wraps, `q.to! v` carries the obligation that the product fits, `q.to? v` is checked,
-  and `q.toFloor v` and `q.toCeil v` round. Each converts within a dimension with the code of
-  `Qty.up`, `Qty.up?`, `Qty.floorDiv` or `Qty.ceilDiv`, and a conversion with ratio 1 emits no
-  code.
-- `+! -! *!` on quantities type like `+ - *` and carry the overflow obligation.
+- `q.to v` carries the obligation that the product fits, `q.toWrap v` wraps, `q.to? v` is
+  checked, and `q.toFloor v` and `q.toCeil v` round. Each converts within a dimension with the
+  code of `Qty.up`, `Qty.up?`, `Qty.floorDiv` or `Qty.ceilDiv`, and a conversion with ratio 1
+  emits no code.
+- `+% -% *%` on quantities type like `+ - *` and wrap.
 
 A mismatch is reported at the operand, with the units named. Quantities are described in
 doc/design/units.md.
@@ -76,8 +76,8 @@ def qtyHint (expected actual : STy) : String :=
 /-- The result type of `a op b` when one operand is a quantity, or an error. `op` is one of the
 binary operators of `binOps`, or `==` or `!=`. -/
 def qtyBinOp (op : String) (ta tb : STy) : Except String STy :=
-  -- `+! -! *!`, which carry an obligation, type like `+ - *`.
-  let op := if op == "+!" then "+" else if op == "-!" then "-" else if op == "*!" then "*" else op
+  -- `+% -% *%`, which wrap, type like `+ - *`.
+  let op := if op == "+%" then "+" else if op == "-%" then "-" else if op == "*%" then "*" else op
   let isQ : STy → Bool := fun | .qty .. => true | _ => false
   let cmp := ["<", "<=", "≤", ">", ">=", "≥", "==", "!=", "≠"]
   if op == "+" || op == "-" || cmp.contains op then
@@ -120,7 +120,7 @@ inductive QConv where
   | ceil (r : Nat)
 
 /-- The conversion methods. -/
-def qtyMethods : List Name := [`to, `to!, `to?, `toFloor, `toCeil]
+def qtyMethods : List Name := [`to, `toWrap, `to?, `toFloor, `toCeil]
 
 /-- The conversion `q.meth v` from `src` to `tgt`, or an error. -/
 def qtyConv (meth : Name) (src tgt : STy) : Except String QConv := do
@@ -129,12 +129,12 @@ def qtyConv (meth : Name) (src tgt : STy) : Except String QConv := do
   let un := u.componentsRev.head!; let vn := v.componentsRev.head!
   unless d == d' do
     .error s!"cannot convert {qtyFmt src} to {qtyFmt tgt}: a conversion stays in one dimension"
-  if meth == `to || meth == `to! || meth == `to? then
+  if meth == `to || meth == `toWrap || meth == `to? then
     if s % s' == 0 then
       let r := s / s'
       unless r < 2 ^ 64 do .error s!"the ratio {r} of {un} to {vn} does not fit in UInt64"
       return if meth == `to? then .upChk r else if r == 1 then .same
-        else if meth == `to! then .upNuw r else .up r
+        else if meth == `to then .upNuw r else .up r
     if s' % s == 0 then
       .error s!"`.{meth} {vn}` would round: {vn} is coarser than {un}; write `.toFloor {vn}` or \
         `.toCeil {vn}`"
@@ -161,17 +161,17 @@ def qtyConvE {m : Type → Type} [Monad m] (fresh : m Name) (c : QConv) (x : SAt
   | .same => return .atom x
   | .up r => return .prim (w ``Prim.mul) [x, lit r]
   | .upNuw r => return .prim (w ``Prim.mulNuw) [x, lit r]
-  | .floor r => return .prim (w ``Prim.udiv) [x, lit r]
+  | .floor r => return .prim (w ``Prim.udivNz) [x, lit r]
   | .ceil r =>
     -- This is the term that `x / r + (x % r + (r - 1)) / r` elaborates to from source, with the
     -- right operand's temporaries nested in its binding, so that erased code is the untyped
     -- program's.
     let a ← fresh; let b ← fresh; let c ← fresh; let d ← fresh
-    return .let_ a .missing .u64 (.prim (w ``Prim.udiv) [x, lit r])
+    return .let_ a .missing .u64 (.prim (w ``Prim.udivNz) [x, lit r])
       (.let_ d .missing .u64
         (.let_ c .missing .u64
-          (.let_ b .missing .u64 (.prim (w ``Prim.umod) [x, lit r]) (.prim (w ``Prim.add) [v b, lit (r - 1)]))
-          (.prim (w ``Prim.udiv) [v c, lit r]))
+          (.let_ b .missing .u64 (.prim (w ``Prim.umodNz) [x, lit r]) (.prim (w ``Prim.add) [v b, lit (r - 1)]))
+          (.prim (w ``Prim.udivNz) [v c, lit r]))
         (.prim (w ``Prim.add) [v a, v d]))
   | .upChk r =>
     let ok ← fresh; let y ← fresh

@@ -68,16 +68,16 @@ deriving Data, Inhabited
 /-! ## Helpers called by the functions below -/
 
 mp def bump (p : &mut Pt) (d : UInt64) : Unit := do
-  p.x := p.x + d
-  p.y := p.y * 3 + p.x
+  p.x := p.x +% d
+  p.y := p.y *% 3 +% p.x
   ()
 
-mp def sumPt (p : &Pt) : UInt64 := p.x * 5 + p.y
+mp def sumPt (p : &Pt) : UInt64 := p.x *% 5 +% p.y
 
 mp def addAt (t : &mut Table) (k d : UInt64) : Unit := do
-  t.count := t.count + 1
+  t.count := t.count +% 1
   if k < 4 then
-    t.items[k]! := d
+    t.items[k] := d
     ()
   else ()
 
@@ -87,7 +87,7 @@ mp def mBump (x y : UInt64) : UInt64 := do
   let mut p := { x := x, y := y : Pt }
   let _ := bump (&mut p) 5
   let _ := bump (&mut p) x
-  p.x * 3 + p.y
+  p.x *% 3 +% p.y
 
 def refMBump (a : List UInt64) : UInt64 :=
   let m := 2 ^ 64
@@ -103,8 +103,8 @@ mp def mEnum (x y : UInt64) : UInt64 :=
   let c := if x < 100 then Cmd.add y else if x < 200 then Cmd.mul y else Cmd.stop
   match c with
   | .stop => 7
-  | .add n => n + 1
-  | .mul n => n * 2
+  | .add n => n +% 1
+  | .mul n => n *% 2
 
 def refMEnum (a : List UInt64) : UInt64 :=
   let x := a[0]!.toNat
@@ -116,21 +116,21 @@ def refMEnum (a : List UInt64) : UInt64 :=
 set_option maxHeartbeats 1000000 in
 mp def mEnumArr (x y : UInt64) : UInt64 := do
   let mut a := Vector.replicate 3 Cmd.stop
-  a[0] := if x &&& 1 == 0 then Cmd.add (y + 1) else Cmd.mul (y ^^^ 1)
-  a[1] := if x &&& 2 == 0 then Cmd.add (y + 2) else Cmd.mul (y ^^^ 2)
-  a[2] := if x &&& 4 == 0 then Cmd.add (y + 3) else Cmd.stop
+  a[0] := if x &&& 1 == 0 then Cmd.add (y +% 1) else Cmd.mul (y ^^^ 1)
+  a[1] := if x &&& 2 == 0 then Cmd.add (y +% 2) else Cmd.mul (y ^^^ 2)
+  a[2] := if x &&& 4 == 0 then Cmd.add (y +% 3) else Cmd.stop
   let r0 := match a[0] with
     | .stop => x
-    | .add n => x + n
-    | .mul n => x * 3 + n
+    | .add n => x +% n
+    | .mul n => x *% 3 +% n
   let r1 := match a[1] with
     | .stop => r0
-    | .add n => r0 + n
-    | .mul n => r0 * 3 + n
+    | .add n => r0 +% n
+    | .mul n => r0 *% 3 +% n
   match a[2] with
   | .stop => r1
-  | .add n => r1 + n
-  | .mul n => r1 * 3 + n
+  | .add n => r1 +% n
+  | .mul n => r1 *% 3 +% n
 
 def refMEnumArr (a : List UInt64) : UInt64 :=
   let m := 2 ^ 64
@@ -144,11 +144,11 @@ def refMEnumArr (a : List UInt64) : UInt64 :=
 
 mp def mBorrow (x y : UInt64) : UInt64 := do
   let mut a := Vector.replicate 4 x
-  let _ := (do let r := &mut a[2]; r := r + y; ())
-  let _ := (do let r := &mut a[0]; r := r * 3; ())
+  let _ := (do let r := &mut a[2]; r := r +% y; ())
+  let _ := (do let r := &mut a[0]; r := r *% 3; ())
   let mut acc := 0
   for i in 0...4 do
-    acc := acc * 7 + a[i]
+    acc := acc *% 7 +% a[i]
   acc
 
 def refMBorrow (a : List UInt64) : UInt64 :=
@@ -164,7 +164,7 @@ mp def mChecked (x y : UInt64) : UInt64 := do
   let mut a := Vector.replicate 4 x
   a[1] := y
   match a[x]? with
-  | ok v => v + 1000
+  | ok v => v +% 1000
   | err _ => 99
 
 def refMChecked (a : List UInt64) : UInt64 :=
@@ -176,10 +176,10 @@ def refMChecked (a : List UInt64) : UInt64 :=
 
 mp def mNested (x y : UInt64) : UInt64 := do
   let mut t := { count := x, items := Vector.replicate 4 y : Table }
-  let _ := (do let r := &mut t.items[1]; r := r + 10; ())
-  t.count := t.count + 1
+  let _ := (do let r := &mut t.items[1]; r := r +% 10; ())
+  t.count := t.count +% 1
   t.items[3] := t.count
-  t.count + t.items[1] * 2 + t.items[3]
+  t.count +% t.items[1] *% 2 +% t.items[3]
 
 def refMNested (a : List UInt64) : UInt64 :=
   let m := 2 ^ 64
@@ -189,17 +189,17 @@ def refMNested (a : List UInt64) : UInt64 :=
   let i1 := (y + 10) % m
   UInt64.ofNat ((count + i1 * 2 + count) % m)
 
-/-! ## 7. `put!` and `take!` on `Slots`, which have no checked forms -/
+/-! ## 7. `put` and `take` on `Slots`, which have no checked forms -/
 
 mp def mSlots (x y : UInt64) : UInt64 := do
   let mut s := (Slots.empty 4 : Slots UInt64 4)
-  let _ := s.put! 1 y
-  let _ := s.put! 3 (x + 1)
-  let a := s.take! 1
-  let _ := s.put! 1 (a * 2)
-  let b := s.take! 3
-  let c := s.take! 1
-  a + b * 10 + c * 100
+  let _ := s.put 1 y
+  let _ := s.put 3 (x +% 1)
+  let a := s.take 1
+  let _ := s.put 1 (a *% 2)
+  let b := s.take 3
+  let c := s.take 1
+  a +% b *% 10 +% c *% 100
 
 def refMSlots (a : List UInt64) : UInt64 :=
   let m := 2 ^ 64
@@ -211,18 +211,18 @@ def refMSlots (a : List UInt64) : UInt64 :=
 
 mp def mShared (x y : UInt64) : UInt64 :=
   let p := { x := x, y := y : Pt }
-  sumPt (&p) + sumPt (&p)
+  sumPt (&p) +% sumPt (&p)
 
 def refMShared (a : List UInt64) : UInt64 :=
   let m := 2 ^ 64
   UInt64.ofNat (2 * ((a[0]!.toNat * 5 + a[1]!.toNat) % m) % m)
 
-/-! ## 9. `a[i]!` under a guard -/
+/-! ## 9. `a[i]` under a guard -/
 
 mp def mGuarded (x y : UInt64) : UInt64 := do
   let mut a := Vector.replicate 4 x
   a[3] := y
-  if y < 4 then a[y]! else a[3]
+  if y < 4 then a[y] else a[3]
 
 def refMGuarded (a : List UInt64) : UInt64 :=
   let arr := [a[0]!, a[0]!, a[0]!, a[1]!]
@@ -232,13 +232,13 @@ def refMGuarded (a : List UInt64) : UInt64 :=
 
 mp def mPrefix (x y : UInt64) : UInt64 := do
   let mut a := Vector.replicate 4 x
-  a[0] := a[0] * y
-  a[1] := a[1] * (y + 1) + 1
-  a[2] := a[2] * (y + 2) + 2
-  a[3] := a[3] * (y + 3) + 3
-  a[1] := a[1] + a[0]
-  a[2] := a[2] + a[1]
-  a[3] := a[3] + a[2]
+  a[0] := a[0] *% y
+  a[1] := a[1] *% (y +% 1) +% 1
+  a[2] := a[2] *% (y +% 2) +% 2
+  a[3] := a[3] *% (y +% 3) +% 3
+  a[1] := a[1] +% a[0]
+  a[2] := a[2] +% a[1]
+  a[3] := a[3] +% a[2]
   a[3] ^^^ a[1]
 
 def refMPrefix (a : List UInt64) : UInt64 :=
@@ -259,8 +259,8 @@ mp def mSeg (x y : UInt64) : UInt64 := do
   let mut s := { lo := { x := x, y := y : Pt }, hi := { x := y, y := x : Pt } : Seg }
   let before := s
   let _ := bump (&mut s.hi) 1
-  s.lo.y := s.hi.x + s.lo.x
-  before.hi.x * 2 + before.lo.y + s.lo.y * 3 + s.hi.y
+  s.lo.y := s.hi.x +% s.lo.x
+  before.hi.x *% 2 +% before.lo.y +% s.lo.y *% 3 +% s.hi.y
 
 def refMSeg (a : List UInt64) : UInt64 :=
   let m := 2 ^ 64
@@ -278,7 +278,7 @@ mp def mTable (x y z : UInt64) : UInt64 := do
   let mut t := { count := 0, items := Vector.replicate 4 z : Table }
   let _ := addAt (&mut t) x y
   let _ := addAt (&mut t) y x
-  t.count * 100 + t.items[0] + t.items[1] + t.items[2] + t.items[3]
+  t.count *% 100 +% t.items[0] +% t.items[1] +% t.items[2] +% t.items[3]
 
 def refMTable (a : List UInt64) : UInt64 :=
   let m := 2 ^ 64
@@ -294,11 +294,11 @@ mp def mMixed (x y : UInt64) : UInt64 := do
   let mut v := { a := true, b := x, c := y < x, d := 65535 : Mixed }
   v.a := false
   v.d := 1
-  v.b := v.b + y
+  v.b := v.b +% y
   let u := v
   v.b := 0
   v.c := !u.c
-  u.b + (if u.c then 7 else 0) + (if v.c then 1000 else 0) + v.b
+  u.b +% (if u.c then 7 else 0) +% (if v.c then 1000 else 0) +% v.b
 
 def refMMixed (a : List UInt64) : UInt64 :=
   let m := 2 ^ 64
@@ -311,16 +311,16 @@ def refMMixed (a : List UInt64) : UInt64 :=
 mp def shapeVal (s : Shape) : UInt64 :=
   match s with
   | .dot => 11
-  | .span q => q.b + 256
+  | .span q => q.b +% 256
   | .flag f => if f then 1 else 2
-  | .pair p => p.x + p.y * 2
+  | .pair p => p.x +% p.y *% 2
 
 mp def mShape (x y : UInt64) : UInt64 :=
   let s := if x % 4 == 0 then Shape.dot
     else if x % 4 == 1 then Shape.span { a := true, b := y : Span }
     else if x % 4 == 2 then Shape.flag (y < x)
     else Shape.pair { x := x, y := y : Pt }
-  shapeVal s + shapeVal (Shape.flag (x == y))
+  shapeVal s +% shapeVal (Shape.flag (x == y))
 
 def refMShape (a : List UInt64) : UInt64 :=
   let m := 2 ^ 64
@@ -346,10 +346,10 @@ deriving Data, Inhabited
 mp def applyOp (o : Op) (acc : UInt64) : UInt64 :=
   match o with
   | .nop => acc
-  | .inc n => acc + n
-  | .dbl => acc * 2
-  | .neg p => p.x - acc + p.y
-  | .sel b => if b then acc ^^^ 255 else acc + 1
+  | .inc n => acc +% n
+  | .dbl => acc *% 2
+  | .neg p => p.x -% acc +% p.y
+  | .sel b => if b then acc ^^^ 255 else acc +% 1
 
 mp def mop (x y : UInt64) : UInt64 :=
   let o := if x % 5 == 0 then Op.nop
@@ -357,7 +357,7 @@ mp def mop (x y : UInt64) : UInt64 :=
     else if x % 5 == 2 then Op.dbl
     else if x % 5 == 3 then Op.neg { x := y, y := x : Pt }
     else Op.sel (y < x)
-  applyOp o y + applyOp (Op.sel (x == y)) x
+  applyOp o y +% applyOp (Op.sel (x == y)) x
 
 def refMOp (a : List UInt64) : UInt64 :=
   let m := 2 ^ 64
@@ -375,14 +375,14 @@ def refMOp (a : List UInt64) : UInt64 :=
 
 mp def lookup (t : &Table) (i : UInt64) : Result UInt64 UInt64 :=
   match t.items[i]? with
-  | ok v => ok (v + t.count)
+  | ok v => ok (v +% t.count)
   | err _ => err i
 
 mp def mLookup (x y : UInt64) : UInt64 :=
   let t := { count := x, items := Vector.replicate 4 y : Table }
   match lookup (&t) x with
   | ok v => v
-  | err e => e + 1000
+  | err e => e +% 1000
 
 def refMLookup (a : List UInt64) : UInt64 :=
   let m := 2 ^ 64
@@ -400,9 +400,9 @@ mp def rPair (x y : UInt64) : UInt64 := do
   let mut a := Vector.replicate 4 x
   a[1] := y
   let i := x % 4
-  let j := (x + 1) % 4
-  let _ := (do let r := &mut (a.pair! i j); r.fst := r.fst + 10; r.snd := r.snd * 2; ())
-  a[0] + a[1] * 3 + a[2] * 5 + a[3] * 7
+  let j := (x +% 1) % 4
+  let _ := (do let r := &mut (a.pair i j); r.fst := r.fst +% 10; r.snd := r.snd *% 2; ())
+  a[0] +% a[1] *% 3 +% a[2] *% 5 +% a[3] *% 7
 
 /-- A loop writing a field of a pair borrow, which is refused because the loop would carry the
 pair reference whole. -/
@@ -410,12 +410,12 @@ mp def rPairLoop (x y : UInt64) : UInt64 := do
   let mut a := Vector.replicate 4 x
   a[1] := y
   let i := x % 4
-  let j := (x + 1) % 4
+  let j := (x +% 1) % 4
   let _ := (do
-    let r := &mut (a.pair! i j)
+    let r := &mut (a.pair i j)
     for k in 0...3 do
-      r.fst := r.fst + k)
-  a[0] + a[1] * 3 + a[2] * 5 + a[3] * 7
+      r.fst := r.fst +% k)
+  a[0] +% a[1] *% 3 +% a[2] *% 5 +% a[3] *% 7
 
 def refRPairLoop (a : List UInt64) : UInt64 :=
   let m := 2 ^ 64
@@ -436,7 +436,7 @@ mp def swap2 (a : &mut UInt64) (b : &mut UInt64) : Unit := do
 mp def mSwap (x y : UInt64) : UInt64 := do
   let mut p := { x := x, y := y : Pt }
   let _ := swap2 (&mut p.x) (&mut p.y)
-  p.x * 3 + p.y
+  p.x *% 3 +% p.y
 
 def refMSwap (a : List UInt64) : UInt64 :=
   UInt64.ofNat ((a[1]!.toNat * 3 + a[0]!.toNat) % 2 ^ 64)
@@ -444,7 +444,7 @@ def refMSwap (a : List UInt64) : UInt64 :=
 /-- A slice borrowed and written through, which is lowered as a pointer and a length. -/
 mp def rSlice (x y : UInt64) : UInt64 := do
   let mut a := Vector.replicate 4 x
-  let _ := (do let r := &mut a[1:3]; r[0]! := y; ())
+  let _ := (do let r := &mut a[1:3]; r[0] := y; ())
   a[1]
 
 def refRSlice (a : List UInt64) : UInt64 := a[1]!
@@ -453,9 +453,9 @@ def refRSlice (a : List UInt64) : UInt64 := a[1]!
 mp def mSlice (x y : UInt64) : UInt64 := do
   let mut a := Vector.replicate 4 x
   a[2] := y
-  let s := (let r := &a[1:3]; r[1]! + r[0]!)
-  let _ := (do let r := &mut a[2:4]; r[1]! := r[0]! * 3; r[0]! := s; ())
-  a[0] + a[1] * 5 + a[2] * 7 + a[3] * 11
+  let s := (let r := &a[1:3]; r[1] +% r[0])
+  let _ := (do let r := &mut a[2:4]; r[1] := r[0] *% 3; r[0] := s; ())
+  a[0] +% a[1] *% 5 +% a[2] *% 7 +% a[3] *% 11
 
 def refMSlice (a : List UInt64) : UInt64 :=
   let m := 2 ^ 64
@@ -483,7 +483,7 @@ mp def mLoopRef (x y : UInt64) : UInt64 := do
   let _ := bump (&mut p) 1
   let _ := bump (&mut p) y
   let _ := bump (&mut p) 3
-  p.x + p.y
+  p.x +% p.y
 
 def refMLoopRef (a : List UInt64) : UInt64 :=
   let m := 2 ^ 64

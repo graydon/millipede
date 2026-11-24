@@ -24,7 +24,7 @@ in the surface language into a Core term and a set of declarations about it, in 
    The last parameter is index 0.
 4. Declarations about `f.exp` are generated, each checked by the kernel.
 
-The first stage accepts places such as `x`, `p.f`, `a[i]`, `a[i]!` and slices `a[lo..hi]`, the
+The first stage accepts places such as `x`, `p.f`, `a[i]` and slices `a[lo..hi]`, the
 statements of `do` notation, structure literals and updates, enum constructors and `match`,
 borrows such as `let r := &mut p`, and calls that pass `&p` or `&mut p`. A Lean constant of type
 `Ctor ps t` is applied like a function, which is how a library adds constructors beyond the
@@ -181,9 +181,9 @@ and `scripts/audit.sh` checks the sources for it too. -/
 def doMutant (m : String) : M Bool := do
   let v := mp.selftest.doMutant.get (← getOptions)
   if v.isEmpty then return false
-  unless (← getMainModule) == `Tests.Differential.DoFuncs do
+  unless [`Tests.Differential.DoFuncs, `Tests.Overflow].contains (← getMainModule) do
     throwError "`mp.selftest.doMutant` seeds a bug into the translation of `mp def`: it is \
-      allowed only in Tests/Differential/DoFuncs.lean"
+      allowed only in Tests/Differential/DoFuncs.lean and Tests/Overflow.lean"
   return v == m
 
 /-- The ANF name of a new binder with source name `x`, which is `x` itself, or a fresh variant of
@@ -232,12 +232,18 @@ def loopVarName (z : Name) : IO String := do
 abbrev Binds := Array (Name × STy × AExp)
 
 /-- Whether evaluating a term has no obligations and no effects, as for an atom, a primitive
-other than `+! -! *!`, a constructor, or a `let` of these. The right operand of `&&` or `||` may
-then be evaluated strictly. -/
+other than the obligated `+ - *`, a division by a literal other than zero, a constructor, or a
+`let` of these. The right operand of `&&` or `||` may then be evaluated strictly. -/
 def AExp.isInert : AExp → Bool
   | .atom _ | .mk _ _ _ _ => true
-  | .prim p _ =>
-    ![``Prim.addNuw, ``Prim.subNuw, ``Prim.mulNuw, ``Prim.trunc8Nuw].contains p.con
+  | .prim p as =>
+    -- A division by a literal other than zero has an obligation that holds by itself.
+    if p.con == ``Prim.udivNz || p.con == ``Prim.umodNz then
+      match as with
+      | [_, .lit _ e] => !e.hasFVar && !e.hasMVar &&
+          (e.find? fun x => match x with | .lit (.natVal k) => k != 0 | _ => false).isSome
+      | _ => false
+    else ![``Prim.addNuw, ``Prim.subNuw, ``Prim.mulNuw, ``Prim.trunc8Nuw].contains p.con
   | .let_ _ _ _ e₁ e₂ => e₁.isInert && e₂.isInert
   | _ => false
 
@@ -504,8 +510,8 @@ def binOps : List (String × PrimInfo) :=
   let w (c : Name) : PrimInfo := ⟨c, [.u64, .u64], .u64⟩
   let cmp (c : Name) : PrimInfo := ⟨c, [.u64, .u64], .bool⟩
   let b (c : Name) : PrimInfo := ⟨c, [.bool, .bool], .bool⟩
-  arithOps.map (fun (o, c) => (o, w c)) ++  -- `+ - *` wrap around, `+! -! *!` carry an obligation
-  [("/", w ``Prim.udiv), ("%", w ``Prim.umod), ("&&&", w ``Prim.band), ("|||", w ``Prim.bor),
+  arithOps.map (fun (o, c) => (o, w c)) ++  -- `+ - * / %` carry an obligation, `+% -% *%` wrap
+  [("&&&", w ``Prim.band), ("|||", w ``Prim.bor),
    ("^^^", w ``Prim.bxor), ("<<<", w ``Prim.shl), (">>>", w ``Prim.shr),
    ("<", cmp ``Prim.ult), ("≤", cmp ``Prim.ule), ("<=", cmp ``Prim.ule),
    (">", cmp ``Prim.ugt), ("≥", cmp ``Prim.uge), (">=", cmp ``Prim.uge),
@@ -628,8 +634,9 @@ and `%` take a positive literal. The expression has `Nat` meaning, so `-` trunca
 The result is a static bound on the loop's iteration count, whether the expression depends on
 run-time lengths, and the expression `e` to evaluate at run time as a `UInt64`, so that the loop
 runs `bound` iterations with the condition `i < e`. In `e` every static subexpression is replaced
-by its numeral and a dynamic `a - b` becomes `if b ≤ a then a - b else 0`. Every subexpression's
-static bound is below `2 ^ 64`, so no `UInt64` operation of `e` wraps. -/
+by its numeral and a dynamic `a - b` becomes `if b ≤ a then a -% b else 0`. Every subexpression's
+static bound is below `2 ^ 64`, so no `UInt64` operation of `e` wraps, and `e` uses the wrapping
+forms, which carry no obligation. -/
 partial def sizeBound (ctx : Ctx) (stx : Term) : M (Option (Expr × Bool × Term)) := do
   go stx
 where
@@ -668,12 +675,12 @@ where
   | `($a + $b) => do
     let (some (x, p, a'), some (y, q, b')) := (← go a, ← go b) | return none
     match STy.natOf? x, STy.natOf? y with
-    | some x, some y => ok (x + y) (p || q) (← `(($a' + $b')))
+    | some x, some y => ok (x + y) (p || q) (← `(($a' +% $b')))
     | _, _ => if p || q then return none else sym (← mkAppM ``HAdd.hAdd #[x, y]) stx
   | `($a * $b) => do
     let (some (x, p, a'), some (y, q, b')) := (← go a, ← go b) | return none
     match STy.natOf? x, STy.natOf? y with
-    | some x, some y => ok (x * y) (p || q) (← `(($a' * $b')))
+    | some x, some y => ok (x * y) (p || q) (← `(($a' *% $b')))
     | _, _ => if p || q then return none else sym (← mkAppM ``HMul.hMul #[x, y]) stx
   | `($a - $b) => do
     let (some (x, p, a'), some (y, q, b')) := (← go a, ← go b) | return none
@@ -681,7 +688,7 @@ where
     | some x, some y =>
       -- A dynamic difference is at most `x`, since it truncates; a static one is the `Nat`
       -- difference.
-      ok (if p || q then x else x - y) (p || q) (← `((if $b' ≤ $a' then $a' - $b' else 0)))
+      ok (if p || q then x else x - y) (p || q) (← `((if $b' ≤ $a' then $a' -% $b' else 0)))
     | _, _ => if p || q then return none else sym (← mkAppM ``HSub.hSub #[x, y]) stx
   | `($a / $b) => match b.raw.isNatLit? with
     | some k => if k == 0 then return none else do
@@ -1075,26 +1082,6 @@ partial def elabAtoms (ctx : Ctx) (stxs : List Syntax) (tys : List (Option STy))
     out := out.push (a, ty)
   return (bs, out.toList)
 
-/-- An index atom that the elaborator can prove in range, which is a literal below `n` or the
-counter of an enclosing loop whose bound is at most `n`. -/
-partial def staticIndex (ctx : Ctx) (i : Syntax) (n : Expr) : M (Binds × SAtom) := do
-  let (bs, a, _) ← elabAtom ctx i (some .u64)
-  let ok : Bool := match i.isNatLit?, STy.natOf? n with
-    | some k, some n => decide (k < n)
-    | some _, none => false
-    | none, _ => match a with
-      | .var x _ => (lookupVar ctx x).any fun l => l.bound.any fun b =>
-        -- A loop `for i in 0...n` over a size variable indexes `Arr T n`.
-        match STy.natOf? b, STy.natOf? n with
-        | some b, some n => decide (b ≤ n)
-        | _, _ => b == n
-      | .lit _ _ => false
-  unless ok do
-    throwErrorAt i "cannot show that this index is below {n}: use a literal below {n} or the \
-      counter of a loop `for i in 0...N` with N ≤ {n}; otherwise write `a[i]!` (an obligation of \
-      `f.safe`) or `a[i]?` (checked, a Result)"
-  return (bs, a)
-
 /-- Elaborate a place. -/
 partial def elabPlace (ctx : Ctx) (stx : Syntax) : M (Binds × SPlace × STy) := do
   match stx with
@@ -1109,41 +1096,31 @@ partial def elabPlace (ctx : Ctx) (stx : Syntax) : M (Binds × SPlace × STy) :=
     let (p, t) ← fieldOf p t (Name.mkSimple (toString (i.raw.isFieldIdx?.getD 0))) i
     return (bs, p, t)
   | `($a[$i]) =>
-    let (bs, p, t) ← elabPlace ctx a
-    match t with
-    | .arr e n =>
-      let (bi, ia) ← staticIndex ctx i n
-      return (bs ++ bi, .index p ia stx, e)
-    | .slots _ _ => throwErrorAt stx "a `Slots` cell is accessed with `s[i]!` (the cell must be \
-        full: an obligation), or tested with `s.full? i`"
-    | .slice e _ =>
-      -- A slice element `s[i]` is the same cell as `s[i]!`. Its obligation is that the cell is
-      -- full, which follows from `i < s.len` because the view of `a[lo..hi]` holds `len` elements.
-      let (bi, ia, _) ← elabAtom ctx i (some .u64)
-      return (bs ++ bi, .slot p ia stx, e)
-    | _ => throwErrorAt a "`[…]` needs an array, `Slots` or slice, but this has type {t}"
-  | `($a[$i]!) =>
+    -- The element of an array carries the obligation that the index is in range, and the cell
+    -- of a `Slots` that it is full. A slice element is a cell of the slice's view, which is full
+    -- when `i < s.len` because the view of `a[lo..hi]` holds `len` elements.
     let (bs, p, t) ← elabPlace ctx a
     let some (e, _, sel) := selOf t
-      | throwErrorAt a "`[…]!` needs an array, `Slots` or slice, but this has type {t}"
+      | throwErrorAt a "`[…]` needs an array, `Slots` or slice, but this has type {t}"
     let (bi, ia, _) ← elabAtom ctx i (some .u64)
     let p := if sel == `index then SPlace.index p ia stx
       else if sel == `slot then .slot p ia stx else .elem p ia stx
     return (bs ++ bi, p, e)
+  | `($_[$_]!) =>
+    throwErrorAt stx "`a[i]` carries the obligation that the index is in range; write it without `!`"
   | `($f:ident $i $j) =>
-    if f.getId.components.getLast? == some `pair! then
+    if f.getId.components.getLast? == some `pair then
       let (p, t) ← placeOfIdent ctx (mkIdentFrom f (f.getId.components.dropLast.foldl (· ++ ·) .anonymous))
       let e ← match t with
         | .arr e _ | .slice e _ => pure e
-        | _ => throwErrorAt f "`pair!` needs an array or a slice, but this has type {t}"
+        | _ => throwErrorAt f "`pair` needs an array or a slice, but this has type {t}"
       let (b, as) ← elabAtoms ctx [i, j] [some .u64, some .u64]
       return (b, .pair2 p as[0]!.1 as[1]!.1 stx, .pair e e)
-    throwErrorAt stx "expected a place: a variable, `p.f`, `a[i]`, `a[i]!`, `s[i]!`, `a[lo:hi]` \
-      or `a.pair! i j`"
+    throwErrorAt stx "expected a place: a variable, `p.f`, `a[i]`, `a[lo:hi]` or `a.pair i j`"
   | `(($x, $y)) =>
-    -- The pair borrow `(a[i], a[j])`, or `a.pair! i j`, takes two elements of one array together.
+    -- The pair borrow `(a[i], a[j])`, or `a.pair i j`, takes two elements of one array together.
     let elemOf (z : Syntax) : M (Syntax × Syntax) := match z with
-      | `($b[$k]) | `($b[$k]!) => pure (b, k)
+      | `($b[$k]) => pure (b, k)
       | _ => throwErrorAt z "a pair of places `(a[i], a[j])` needs two elements of one array"
     let (b₁, i) ← elemOf (unparen x)
     let (b₂, j) ← elemOf (unparen y)
@@ -1188,8 +1165,7 @@ partial def elabPlaceRange (ctx : Ctx) (stx : Syntax) : M (Binds × SPlace × ST
       let lenE := AExp.prim ⟨``Prim.sub, [.u64, .u64], .u64⟩ [hiA, loA]
       return (bs ++ b₁ ++ b₂ ++ #[(len, .u64, lenE)], .range p loA (.var len .missing) stx,
         .slice e n)
-  throwErrorAt stx "expected a place: a variable, `p.f`, `a[i]`, `a[i]!`, `s[i]!`, \
-    `a[lo:hi]` or `a.pair! i j`"
+  throwErrorAt stx "expected a place: a variable, `p.f`, `a[i]`, `a[lo:hi]` or `a.pair i j`"
 
 /-- A slice `a[lo:hi]` of a byte array `Arr U8 n`, used as an extern's buffer. -/
 partial def elabByteSlice (ctx : Ctx) (stx : Syntax) : M (Binds × SPlace × Expr) := do
@@ -1215,7 +1191,7 @@ partial def readPlace (ctx : Ctx) (stx : Syntax) (exp? : Option STy) : M (AExp �
   expect stx exp? t
   if t.linear then
     throwErrorAt stx "cannot copy the linear value of type {t} out of a place (it would be used \
-      twice); move a whole variable, or `take!` it out of a `Slots`"
+      twice); move a whole variable, or `take` it out of a `Slots`"
   return (wrap bs (.read stx p t), t)
 
 /-- Elaborate a term of the surface language to named ANF, checking it against `exp?`. -/
@@ -1244,10 +1220,10 @@ partial def elabE (ctx : Ctx) (stx : Syntax) (exp? : Option STy) : M (AExp × ST
     let (ea, _) ← elabE ctx e (some tt)
     return (wrap bs (.ite stx ca ta ea), tt)
   | `($a[$i]?) =>
-    let (bs, p, t) ← elabPlace ctx (← `($a[$i]!))
+    let (bs, p, t) ← elabPlace ctx (← `($a[$i]))
     unless p.checkable do
       throwErrorAt stx "`[…]?` has no checked form on a `Slots` cell or a slice element: occupancy \
-        is not observable at run time (doc/design/arenas.md (Slots)); write `[…]!` and prove the obligation"
+        is not observable at run time (doc/design/arenas.md (Slots)); write `[…]` and prove the obligation"
     expect stx exp? (.result .unit t)
     if t.linear then throwErrorAt stx "cannot copy the linear value of type {t} out of a place"
     let g ← fresh; let e ← fresh; let o ← fresh; let v ← fresh
@@ -1342,6 +1318,8 @@ partial def elabEOther (ctx : Ctx) (stx : Syntax) (exp? : Option STy) : M (AExp 
         a b | throwErrorAt stx "internal error: checked operator {op}"
       return (wrap bs e, .result .unit t)
     if let some p := binOps.lookup op then
+      -- The seeded bug `plain-wraps` drops the obligation of `+`, which Tests/Overflow.lean catches.
+      let p := if op == "+" && (← doMutant "plain-wraps") then { p with con := ``Prim.add } else p
       unless p.ins == [.u64, .u64] do
         let (bs, as) ← elabAtoms ctx [stx[0], stx[2]] (p.ins.map some)
         expect stx exp? p.out
@@ -1358,13 +1336,14 @@ partial def elabEOther (ctx : Ctx) (stx : Syntax) (exp? : Option STy) : M (AExp 
         return (wrap bs (.prim p [a, b]), p.out)
       -- For bytes, both operands are widened with `zext8`, the operation is done on words, and an
       -- arithmetic result is narrowed to its low byte with `trunc8`, which is the byte
-      -- operation's result. `+ - *` wrap modulo 2^8 because 2^8 divides 2^64, and `/ %` and the
-      -- bitwise operations of bytes below 2^8 stay below 2^8.
+      -- operation's result. `+% -% *%` wrap modulo 2^8 because 2^8 divides 2^64, and `/ %` and
+      -- the bitwise operations of bytes below 2^8 stay below 2^8.
       if op == "<<<" || op == ">>>" then
         throwErrorAt stx "shifts of UInt8 are not in the language (a UInt8 shift takes its \
           amount mod 8): widen with `.toUInt64`, shift, and narrow with `.toUInt8`"
       let (zb, x, y) ← widen8 t a b
       -- For `+ - *` of bytes the word operation wraps and the narrowing carries the obligation.
+      -- `/ %` keep their word obligation, since a widened divisor is zero exactly when it was.
       let (p, nuw) := bytePrim p
       let e := AExp.prim p [x, y]
       if p.out == .bool then
@@ -1407,7 +1386,7 @@ partial def elabOperands (ctx : Ctx) (l r : Syntax) (check : Syntax → STy → 
   let isLit (s : Syntax) := (unparen s).isNatLit?.isSome
   let other (t : STy) (s : Syntax) : Option STy :=
     if t.isQty then (if isLit s then some .u64 else none)
-    else if t == .u64 && (op == "*" || op == "*!") && !isLit s then none else some t
+    else if t == .u64 && (op == "*" || op == "*%") && !isLit s then none else some t
   let same (t tb : STy) (s : Syntax) : M Unit := do
     unless t.isQty || tb.isQty do expect s (some t) tb
   if isLit l && !isLit r then
@@ -1638,8 +1617,8 @@ partial def elabDotCtor (ctx : Ctx) (stx c : Syntax) (args : Array Syntax) (exp?
   let some adt := lookupAdt (← getEnv) E | throwErrorAt stx "internal error: {E}"
   elabCtorApp ctx stx adt (E ++ c.getId) args exp?
 
-/-- An application `f a b`. It is `ok` or `err`, an operation on a place such as `s.put! i v`,
-`s.take! i`, `s.vacant? i` or `s.full? i`, a constructor, `Vector.replicate`, `Slots.empty`, a
+/-- An application `f a b`. It is `ok` or `err`, an operation on a place such as `s.put i v`,
+`s.take i`, `s.vacant? i` or `s.full? i`, a constructor, `Vector.replicate`, `Slots.empty`, a
 call of an earlier `mp def`, or an extern call. -/
 partial def elabApp (ctx : Ctx) (stx : Syntax) (f : TSyntax `ident) (args : Array Syntax)
     (exp? : Option STy) : M (AExp × STy) := do
@@ -1664,25 +1643,25 @@ partial def elabApp (ctx : Ctx) (stx : Syntax) (f : TSyntax `ident) (args : Arra
     let (p, pt) ← placeOfIdent ctx pid
     let .slots t _ := pt
       | throwErrorAt f "`{meth}` is an operation on `Slots`, but `{pid.getId}` has type {pt}"
-    let arity := if meth == `put! then 2 else 1
+    let arity := if meth == `put then 2 else 1
     unless args.size == arity do throwErrorAt stx "`{meth}` takes {arity} argument(s)"
     let (bi, ia, _) ← elabAtom ctx args[0]! (some .u64)
     match meth.toString with
-    | "put!" =>
+    | "put" =>
       requireMutable ctx p "write"
       let (bv, va, _) ← elabAtom ctx args[1]! (some t)
       expect stx exp? .unit
       return (wrap (bi ++ bv) (.put stx p ia va (.atom (.lit .unit (mkConst ``Unit.unit)))), .unit)
-    | "take!" =>
+    | "take" =>
       requireMutable ctx p "write"
       expect stx exp? t
       let x ← fresh
       return (wrap bi (.take stx p ia x stx t (.atom (.var x .missing))), t)
     | "vacant?" | "full?" =>
       throwErrorAt f "`Slots` have no checked forms (doc/design/arenas.md (Slots): cells have no tags, \
-        occupancy is known only to proofs); use `put!`/`take!`/`s[i]!` with their obligations, or \
+        occupancy is known only to proofs); use `put`/`take`/`s[i]` with their obligations, or \
         an arena's checked operations"
-    | _ => throwErrorAt f "unknown operation `{meth}` on `Slots` (`put!`, `take!`)"
+    | _ => throwErrorAt f "unknown operation `{meth}` on `Slots` (`put`, `take`)"
   -- Constructors and container builders.
   if let some (adt, c) ← resolveCtor fname then
     return ← elabCtorApp ctx stx adt c args exp?
@@ -2870,7 +2849,7 @@ def commonLemmas : List Name :=
    ``Prim.denote_ule, ``Prim.denote_ugt, ``Prim.denote_uge, ``Prim.denote_addNuw,
    ``Prim.denote_subNuw, ``Prim.denote_mulNuw, ``Prim.denote_bnot, ``Prim.denote_not,
    ``Prim.denote_zext8, ``Prim.denote_trunc8, ``Prim.denote_trunc8Nuw, ``Prim.denote_and,
-   ``Prim.denote_or, ``Prim.denote_beq]
+   ``Prim.denote_or, ``Prim.denote_beq, ``Prim.denote_udivNz, ``Prim.denote_umodNz]
 
 /-- Definitions the normal-form simp set unfolds. -/
 def commonUnfolds : List Name :=
@@ -4173,7 +4152,7 @@ def addSafeSimp (declName : Name) (expC : Expr) (req? : Option Expr)
       addThm (declName ++ `Safe') (← mkForallFVars #[ω, env, w] body)
         (← mkLambdaFVars #[ω, env, w] (safeOf ω env w (mkConst ``True.intro)))
 
-/-- The pair borrows `(a[i], a[j])` and `a.pair! i j` in `stx`, as source text. -/
+/-- The pair borrows `(a[i], a[j])` and `a.pair i j` in `stx`, as source text. -/
 partial def pairBorrows (stx : Syntax) : Array String :=
   let isElem (z : Syntax) : Bool := match z with
     | `($_[$_]) | `($_[$_]!) => true
@@ -4181,7 +4160,7 @@ partial def pairBorrows (stx : Syntax) : Array String :=
   let here : Array String := match stx with
     | `(($x, $y)) => if isElem x && isElem y then #[stx.prettyPrint.pretty] else #[]
     | `($f:ident $_ $_) =>
-      if f.getId.components.getLast? == some `pair! then #[stx.prettyPrint.pretty] else #[]
+      if f.getId.components.getLast? == some `pair then #[stx.prettyPrint.pretty] else #[]
     | _ => #[]
   here ++ stx.getArgs.flatMap pairBorrows
 

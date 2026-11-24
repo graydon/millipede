@@ -4,7 +4,7 @@ import Millipede.Compile.LowerDisj
 /-!
 # The memory refinement of places
 
-A contiguous place such as `x`, `p.f`, `p[i]!` or `s[i]` is a range of bytes inside the value of
+A contiguous place such as `x`, `p.f`, `p[i]` or `s[i]` is a range of bytes inside the value of
 its root variable, at offset `Place.off` from the root's address. The root's address is its own
 offset, or the address that its reference slot holds. This module proves that the lowered code
 finds, reads and writes that range. Its main theorems are the following:
@@ -840,7 +840,7 @@ theorem extOk_parent_arr {Γ : List Ty} {t : Ty} {N : Nat} {S : List SI} {ρ : L
       obtain ⟨_, _, _, hs, _⟩ := hx e he (p.notPair_of_ty hl (arr_not_prod t N) hp)
       rw [p.rootTy_of_isVarAt hp] at hs; cases hs
 
-/-- Writing an element `r[j]!` of a view, whose cell is full so `j < len`: the view keeps its extent
+/-- Writing an element `r[j]` of a view, whose cell is full so `j < len`: the view keeps its extent
 and its occupancy, and only that element's bytes change. -/
 theorem view_set_cell {Γ : List Ty} {t' : Ty} {n' : Nat} (m : Mem (.slots t' n') Γ) {ρ : List Loc}
     {S : List SI} {W : List Bool} {n bp : Nat} {env : Env Γ} {h h' : Heap} {j : Nat} {e : Nat}

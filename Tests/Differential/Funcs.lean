@@ -49,7 +49,7 @@ structure TestFn where
 /-! ## The functions -/
 
 mp def addClamp (x y : UInt64) : UInt64 :=
-  let s := x + y
+  let s := x +% y
   if s < x then 18446744073709551615 else s
 
 /-- Saturating addition on `Nat`. -/
@@ -58,11 +58,11 @@ def refAddClamp (a : List UInt64) : UInt64 :=
   UInt64.ofNat (if s < 2 ^ 64 then s else 2 ^ 64 - 1)
 
 mp def arith (x y : UInt64) : UInt64 :=
-  let a := x * y
-  let b := x - y
+  let a := x *% y
+  let b := x -% y
   let c := a ^^^ b
   let d := c ||| (~~~x &&& y)
-  d + 4294967295
+  d +% 4294967295
 
 def refArith (a : List UInt64) : UInt64 :=
   let m := 2 ^ 64
@@ -76,7 +76,7 @@ def refArith (a : List UInt64) : UInt64 :=
 
 mp def shifts (x y : UInt64) : UInt64 :=
   let a := x <<< y
-  let b := x >>> (y + 1)
+  let b := x >>> (y +% 1)
   let c := (x >>> y) <<< 63
   a ^^^ b ^^^ c
 
@@ -93,7 +93,7 @@ mp def divmod (x y : UInt64) : UInt64 :=
   let q := x / y
   let r := x % y
   let z := if y == 0 then 1000 else 0
-  q * 7 + r + z
+  q *% 7 +% r +% z
 
 def refDivmod (a : List UInt64) : UInt64 :=
   let x := a[0]!.toNat
@@ -103,7 +103,7 @@ def refDivmod (a : List UInt64) : UInt64 :=
   UInt64.ofNat (q * 7 + r + (if y = 0 then 1000 else 0))
 
 mp def divc (x : UInt64) : UInt64 :=
-  x / 10 + x % 7 + x / 1 + x % 1 + x / 18446744073709551615
+  x / 10 +% x % 7 +% x / 1 +% x % 1 +% x / 18446744073709551615
 
 def refDivc (a : List UInt64) : UInt64 :=
   let x := a[0]!.toNat
@@ -118,7 +118,7 @@ mp def cmps (x y : UInt64) : UInt64 :=
   let f := if x != y then 32 else 0
   let g := if x < y && y != 0 || !(x == 5) then 64 else 0
   let h := if (x < 9223372036854775808) == (y < 9223372036854775808) then 128 else 0
-  a + b + c + d + e + f + g + h
+  a +% b +% c +% d +% e +% f +% g +% h
 
 def refCmps (a : List UInt64) : UInt64 :=
   let x := a[0]!.toNat
@@ -131,7 +131,7 @@ def refCmps (a : List UInt64) : UInt64 :=
 mp def popcount (x : UInt64) : UInt64 := do
   let mut acc : UInt64 := 0
   for i in 0...64 do
-    acc := acc + ((x >>> i) &&& 1)
+    acc := acc +% ((x >>> i) &&& 1)
   acc
 
 def refPopcount (a : List UInt64) : UInt64 :=
@@ -144,7 +144,7 @@ mp def collatz (x : UInt64) : UInt64 := do
   let mut acc : UInt64 := x
   for i in 0...200 do
     if acc == 1 then break
-    acc := (if acc &&& 1 == 0 then acc >>> 1 else 3 * acc + 1)
+    acc := (if acc &&& 1 == 0 then acc >>> 1 else 3 *% acc +% 1)
   acc
 
 def refCollatz (a : List UInt64) : UInt64 :=
@@ -156,7 +156,7 @@ def refCollatz (a : List UInt64) : UInt64 :=
 mp def lcg (x : UInt64) : UInt64 := do
   let mut acc : UInt64 := x
   for i in 0...20 do
-    acc := acc * 6364136223846793005 + 1442695040888963407 + i
+    acc := acc *% 6364136223846793005 +% 1442695040888963407 +% i
   acc
 
 def refLcg (a : List UInt64) : UInt64 :=
@@ -170,7 +170,7 @@ mp def sumTo (x : UInt64) : UInt64 := do
   let mut acc : UInt64 := 0
   for i in 0...100 do
     if i ≥ x then break
-    acc := acc + i
+    acc := acc +% i
   acc
 
 def refSumTo (a : List UInt64) : UInt64 :=
@@ -192,17 +192,17 @@ mp def checkedDiv (x y : UInt64) : Result UInt64 UInt64 :=
 mp def checked (x y : UInt64) : UInt64 :=
   match checkedDiv x y with
   | ok q => q
-  | err e => e + 100
+  | err e => e +% 100
 
 def refChecked (a : List UInt64) : UInt64 :=
   if a[1]! = 0 then 101 else UInt64.ofNat (a[0]!.toNat / a[1]!.toNat)
 
 mp def bigImm (x : UInt64) : UInt64 :=
-  let a := (x + 4294967295) ^^^ 2147483648
-  let b := (x &&& 18446744069414584320) - 9223372036854775808
-  let c := x * 4294967296 + 18446744073709551615
-  let d := (x ||| 4294967296) - 2147483647 + 2147483648
-  a + b + c + d
+  let a := (x +% 4294967295) ^^^ 2147483648
+  let b := (x &&& 18446744069414584320) -% 9223372036854775808
+  let c := x *% 4294967296 +% 18446744073709551615
+  let d := (x ||| 4294967296) -% 2147483647 +% 2147483648
+  a +% b +% c +% d
 
 def refBigImm (a : List UInt64) : UInt64 :=
   let m := 2 ^ 64
@@ -214,19 +214,19 @@ def refBigImm (a : List UInt64) : UInt64 :=
   UInt64.ofNat ((a + b + c + d) % m)
 
 mp def pressure (a b c : UInt64) : UInt64 :=
-  let t1 := a + b
-  let t2 := b * c
+  let t1 := a +% b
+  let t2 := b *% c
   let t3 := a ^^^ c
-  let t4 := t1 + t2
+  let t4 := t1 +% t2
   let t5 := t2 ^^^ t3
-  let t6 := t4 - t5
+  let t6 := t4 -% t5
   let t7 := t1 &&& t3
   let t8 := t6 ||| t7
-  let t9 := t8 + t1
+  let t9 := t8 +% t1
   let t10 := t9 ^^^ t2
-  let t11 := t10 - t3
-  let t12 := t11 * 3
-  t12 + t1 + t2 + t3 + t4 + t5 + t6 + t7 + t8 + t9 + t10 + t11
+  let t11 := t10 -% t3
+  let t12 := t11 *% 3
+  t12 +% t1 +% t2 +% t3 +% t4 +% t5 +% t6 +% t7 +% t8 +% t9 +% t10 +% t11
 
 def refPressure (a : List UInt64) : UInt64 :=
   let m := 2 ^ 64
@@ -248,7 +248,7 @@ def refPressure (a : List UInt64) : UInt64 :=
   UInt64.ofNat ((t12 + t1 + t2 + t3 + t4 + t5 + t6 + t7 + t8 + t9 + t10 + t11) % m)
 
 mp def stepMix (acc i : UInt64) : UInt64 :=
-  (acc ^^^ (acc >>> 7)) * 3 + i
+  (acc ^^^ (acc >>> 7)) *% 3 +% i
 
 /-- A loop whose body is a call to a function without a loop. -/
 mp def mixLoop (x : UInt64) : UInt64 := do
@@ -269,7 +269,7 @@ def refMixLoop (a : List UInt64) : UInt64 :=
 mp def inner (acc j : UInt64) : UInt64 := do
   let mut a : UInt64 := acc
   for k in 0...4 do
-    a := (a + j) * 3 + k
+    a := (a +% j) *% 3 +% k
   a
 
 mp def nest (x : UInt64) : UInt64 := do
@@ -293,7 +293,7 @@ def refNest (a : List UInt64) : UInt64 :=
 mp def minmax (x y z : UInt64) : UInt64 :=
   let lo := if x < y then (if x < z then x else z) else (if y < z then y else z)
   let hi := if x > y then (if x > z then x else z) else (if y > z then y else z)
-  hi - lo
+  hi -% lo
 
 def refMinmax (a : List UInt64) : UInt64 :=
   let xs := a.map UInt64.toNat
@@ -318,22 +318,22 @@ three calls while it computes temporaries between them. They measure the registe
 under pressure (doc/measurements.md). -/
 
 mp def hpLeaf (a b c : UInt64) : UInt64 :=
-  let v1 := a + b
+  let v1 := a +% b
   let v2 := a ^^^ c
-  let v3 := b * 3
-  let v4 := c + 7
-  let v5 := a - c
+  let v3 := b *% 3
+  let v4 := c +% 7
+  let v5 := a -% c
   let v6 := b ||| c
   let v7 := a &&& b
-  let v8 := c * 5
-  let v9 := a + 11
+  let v8 := c *% 5
+  let v9 := a +% 11
   let v10 := b ^^^ 13
-  let v11 := c - b
-  let v12 := a * c
-  let s1 := (v1 + v12) * (v2 + v11)
-  let s2 := (v3 + v10) ^^^ (v4 + v9)
-  let s3 := (v5 + v8) * (v6 + v7)
-  s1 + s2 + s3 + v1 + v2 + v3 + v4 + v5 + v6 + v7 + v8 + v9 + v10 + v11 + v12
+  let v11 := c -% b
+  let v12 := a *% c
+  let s1 := (v1 +% v12) *% (v2 +% v11)
+  let s2 := (v3 +% v10) ^^^ (v4 +% v9)
+  let s3 := (v5 +% v8) *% (v6 +% v7)
+  s1 +% s2 +% s3 +% v1 +% v2 +% v3 +% v4 +% v5 +% v6 +% v7 +% v8 +% v9 +% v10 +% v11 +% v12
 
 def refHpLeaf (a : List UInt64) : UInt64 :=
   let x := a[0]!; let y := a[1]!; let z := a[2]!
@@ -346,22 +346,22 @@ def refHpLeaf (a : List UInt64) : UInt64 :=
   s1 + s2 + s3 + v1 + v2 + v3 + v4 + v5 + v6 + v7 + v8 + v9 + v10 + v11 + v12
 
 mp def hpCall (a b c : UInt64) : UInt64 :=
-  let v1 := a + b
+  let v1 := a +% b
   let v2 := a ^^^ c
-  let v3 := b * 3
-  let v4 := c + 7
-  let v5 := a - c
+  let v3 := b *% 3
+  let v4 := c +% 7
+  let v5 := a -% c
   let v6 := b ||| c
   let v7 := a &&& b
-  let v8 := c * 5
+  let v8 := c *% 5
   let w1 := addClamp v1 v2
-  let t1 := w1 * 3 + v3
+  let t1 := w1 *% 3 +% v3
   let t2 := t1 ^^^ v4
   let w2 := addClamp t2 v5
-  let t3 := w2 + v6 * 7
-  let t4 := t3 ^^^ (t1 + t2)
+  let t3 := w2 +% v6 *% 7
+  let t4 := t3 ^^^ (t1 +% t2)
   let w3 := addClamp t4 v7
-  w1 + w2 + w3 + t1 + t2 + t3 + t4 + v1 + v2 + v3 + v4 + v5 + v6 + v7 + v8
+  w1 +% w2 +% w3 +% t1 +% t2 +% t3 +% t4 +% v1 +% v2 +% v3 +% v4 +% v5 +% v6 +% v7 +% v8
 
 def refHpCall (a : List UInt64) : UInt64 :=
   let x := a[0]!; let y := a[1]!; let z := a[2]!
@@ -383,9 +383,9 @@ mp def rangeSum (x y : UInt64) : UInt64 := do
   let mut acc : UInt64 := 0
   for i in 0...64 do
     if i >= (y &&& 63) then break
-    let c := (x >>> ((i &&& 7) * 8)) &&& 255
+    let c := (x >>> ((i &&& 7) *% 8)) &&& 255
     if c >= 97 && c <= 122 then
-      acc := acc + c * i
+      acc := acc +% c *% i
     else ()
   acc
 

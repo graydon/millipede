@@ -37,8 +37,8 @@ section
 variable (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat)
 mp def Log.add (l : &mut Log T n) (v : T) requires l.len.toNat < n
     ensures l'.len = l.len + 1 : Unit := do
-  l.items[l.len]! := v
-  l.len := l.len + 1
+  l.items[l.len] := v
+  l.len := l.len +% 1
 end
 mp def logBoth (a : &mut Log UInt64 4) (b : &mut Log UInt8 16) (c : UInt64)
     requires a.len.toNat < 4 ∧ b.len.toNat < 16 : Unit := do
@@ -91,7 +91,7 @@ following implementation keeps the counter in a word:
 ```lean
 mp def Ctr.zero ensures result = 0 : UInt64 := 0
 mp def Ctr.bump (c : &mut UInt64) requires c < 1000 ensures c' = c + 1 : Unit := do
-  c := c + 1
+  c := c +% 1
 mp def Ctr.read (c : &UInt64) ensures result = c : UInt64 := c
 mp implementation Ctr.impl : Counter where
   S := UInt64

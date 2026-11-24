@@ -26,40 +26,40 @@ mp def jumps32 (x : UInt64) : UInt64 := do
   let mut s := 0
   let mut t := 0
   for i in 0...4 do
-    if (x >>> 0) % 3 == 0 then s := s + 0 else if (x >>> 0) % 3 == 1 then t := t + 0 else continue
+    if (x >>> 0) % 3 == 0 then s := s +% 0 else if (x >>> 0) % 3 == 1 then t := t +% 0 else continue
     if (x >>> 1) % 5 == 4 then break
     if (s >>> 2) % 7 == 6 then return t
-    s := s + t * 3
-    if (x >>> 4) % 3 == 0 then s := s + 4 else if (x >>> 4) % 3 == 1 then t := t + 4 else continue
+    s := s +% t *% 3
+    if (x >>> 4) % 3 == 0 then s := s +% 4 else if (x >>> 4) % 3 == 1 then t := t +% 4 else continue
     if (x >>> 5) % 5 == 4 then break
     if (s >>> 6) % 7 == 6 then return t
-    s := s + t * 7
-    if (x >>> 8) % 3 == 0 then s := s + 8 else if (x >>> 8) % 3 == 1 then t := t + 8 else continue
+    s := s +% t *% 7
+    if (x >>> 8) % 3 == 0 then s := s +% 8 else if (x >>> 8) % 3 == 1 then t := t +% 8 else continue
     if (x >>> 9) % 5 == 4 then break
     if (s >>> 2) % 7 == 6 then return t
-    s := s + t * 11
-    if (x >>> 12) % 3 == 0 then s := s + 12 else if (x >>> 12) % 3 == 1 then t := t + 12 else continue
+    s := s +% t *% 11
+    if (x >>> 12) % 3 == 0 then s := s +% 12 else if (x >>> 12) % 3 == 1 then t := t +% 12 else continue
     if (x >>> 13) % 5 == 4 then break
     if (s >>> 6) % 7 == 6 then return t
-    s := s + t * 15
-    if (x >>> 16) % 3 == 0 then s := s + 16 else if (x >>> 16) % 3 == 1 then t := t + 16 else continue
+    s := s +% t *% 15
+    if (x >>> 16) % 3 == 0 then s := s +% 16 else if (x >>> 16) % 3 == 1 then t := t +% 16 else continue
     if (x >>> 17) % 5 == 4 then break
     if (s >>> 2) % 7 == 6 then return t
-    s := s + t * 19
-    if (x >>> 20) % 3 == 0 then s := s + 20 else if (x >>> 20) % 3 == 1 then t := t + 20 else continue
+    s := s +% t *% 19
+    if (x >>> 20) % 3 == 0 then s := s +% 20 else if (x >>> 20) % 3 == 1 then t := t +% 20 else continue
     if (x >>> 21) % 5 == 4 then break
     if (s >>> 6) % 7 == 6 then return t
-    s := s + t * 23
-    if (x >>> 24) % 3 == 0 then s := s + 24 else if (x >>> 24) % 3 == 1 then t := t + 24 else continue
+    s := s +% t *% 23
+    if (x >>> 24) % 3 == 0 then s := s +% 24 else if (x >>> 24) % 3 == 1 then t := t +% 24 else continue
     if (x >>> 25) % 5 == 4 then break
     if (s >>> 2) % 7 == 6 then return t
-    s := s + t * 27
-    if (x >>> 28) % 3 == 0 then s := s + 28 else if (x >>> 28) % 3 == 1 then t := t + 28 else continue
+    s := s +% t *% 27
+    if (x >>> 28) % 3 == 0 then s := s +% 28 else if (x >>> 28) % 3 == 1 then t := t +% 28 else continue
     if (x >>> 29) % 5 == 4 then break
     if (s >>> 6) % 7 == 6 then return t
-    s := s + t * 31
-    s := s + i
-  s * 1000 + t
+    s := s +% t *% 31
+    s := s +% i
+  s *% 1000 +% t
 
 /-- The reference for `jumps32`, the same body in Lean's own `do` notation. -/
 def jumps32Ref (x : UInt64) : UInt64 := Id.run do

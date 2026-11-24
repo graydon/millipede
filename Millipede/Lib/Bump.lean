@@ -105,8 +105,8 @@ mp def Bump.alloc (b : &mut Bump T n) (v : T) requires b.Inv
       | .error _ => b' = b ∧ b.len.toNat = n : Result Full (Bump.Ix T n) := do
   let i := b.len
   if i < n then
-    let _ := b.slots.put! i v
-    b.len := i +! 1
+    let _ := b.slots.put i v
+    b.len := i + 1
     ok { idx := i }
   else err Full.mk
 
@@ -118,8 +118,8 @@ mp def Bump.alloc! (b : &mut Bump T n) (v : T) requires b.Inv ∧ b.len.toNat < 
       b'.used = b.used + 1 ∧ (∀ x', b.Owns x' → b'.Owns x' ∧ b'.cell x' = b.cell x') ∧
       result.idx = b.len ∧ b'.slots = b.slots.setCell b.len.toNat (some v) : Bump.Ix T n := do
   let i := b.len
-  let _ := b.slots.put! i v
-  b.len := i +! 1
+  let _ := b.slots.put i v
+  b.len := i + 1
   { idx := i }
 
 set_option mp.autoSafe false in
@@ -130,7 +130,7 @@ mp def Bump.get (b : &Bump T n) (x : Bump.Ix T n) requires b.Inv
       | .ok v => x.idx.toNat < b.len.toNat ∧ b.slots.cell x.idx.toNat = some v
       | .error _ => b.len.toNat ≤ x.idx.toNat : Result Unit T :=
   let i := x.idx
-  if i < b.len then ok b.slots[i]! else err ()
+  if i < b.len then ok b.slots[i] else err ()
 
 set_option mp.autoSafe false in
 set_option mp.autoSpec false in
@@ -138,7 +138,7 @@ set_option mp.autoSpec false in
 mp def Bump.get! (b : &Bump T n) (x : &Bump.Ix T n) requires b.Inv ∧ x.idx.toNat < b.len.toNat
     ensures b.slots.cell x.idx.toNat = some result : T :=
   let i := x.idx
-  b.slots[i]!
+  b.slots[i]
 
 set_option mp.autoSafe false in
 set_option mp.autoSpec false in
@@ -147,7 +147,7 @@ set_option mp.autoSpec false in
 mp def Bump.free (b : &mut Bump T n) (x : Bump.Ix T n) requires b.Inv ∧ x.idx.toNat < b.len.toNat
     ensures b.slots.cell x.idx.toNat = some result ∧ b' = b : T :=
   let i := x.idx
-  b.slots[i]!
+  b.slots[i]
 
 set_option mp.autoSpec false in
 /-- Empty the arena. -/

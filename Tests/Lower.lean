@@ -227,7 +227,7 @@ example : (lower counter).toBool = true := by decide +kernel
 
 /-! ## Arrays, `Slots`, structs and enums -/
 
-/- A loop over an array with `a[i]!`. -/
+/- A loop over an array with `a[i]`. -/
 #guard memRun κ2 ω0 (sumArr 4) (.cons #v[1, 2, 3, 4] .nil) 6000 =
     memCore κ2 ω0 (sumArr 4) (.cons #v[1, 2, 3, 4] .nil)
 #guard (memRun κ2 ω0 (sumArr 4) (.cons #v[1, 2, 3, 4] .nil) 6000).1 = [10, 0, 0, 0, 0, 0, 0, 0]
@@ -326,14 +326,14 @@ its second field. -/
 
 /-! ## Slices -/
 
-/-- In `{ let r = &mut a[1..3]; r[0]! := 9 }; a` the slice is lowered to a 16-byte slot holding
+/-- In `{ let r = &mut a[1..3]; r[0] := 9 }; a` the slice is lowered to a 16-byte slot holding
 the address of `a[1]` and the length 2. It is written through in place, and the array reads back
 with the element changed. -/
 example : sliceDemo.memOk = true := by decide
 #guard memRun κ2 ω0 sliceDemo (.cons #v[1, 2, 3, 4] .nil) 3000 =
     memCore κ2 ω0 sliceDemo (.cons #v[1, 2, 3, 4] .nil)
 
-/-- In `{ let r = &a[1..3]; r[1]! }` element 1 of the view is element 2 of the array. -/
+/-- In `{ let r = &a[1..3]; r[1] }` element 1 of the view is element 2 of the array. -/
 def sliceRead : Exp [.arr .u64 4] .u64 :=
   .borrowShr (.range (.var .here) (.lit 1) (.lit 2)) (.read (.slot (.var .here) (.lit 1))) (.atom v0)
 example : sliceRead.memOk = true := by decide

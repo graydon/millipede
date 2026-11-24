@@ -32,9 +32,9 @@ mp def walk (a : Arr UInt64 4) : UInt64 := do
   let mut t := 0
   for _ in 0...100 do
     if s == 0 then break
-    t := t + a[j]!
-    j := j + 1
-    s := s - 1
+    t := t +% a[j]
+    j := j +% 1
+    s := s -% 1
   t
 
 mp prove walk.safe := by
@@ -52,9 +52,9 @@ mp def walk2 (a : Arr UInt64 4) : UInt64 := do
   let mut t := 0
   for _ in 0...100 do
     if s == 0 then break
-    t := t + a[j]!
-    j := j + 1
-    s := s - 1
+    t := t +% a[j]
+    j := j +% 1
+    s := s -% 1
   t
 
 /-- error: mp_auto: this loop invariant does not prove the obligations of its loop or is not kept by an iteration (about `j`); left:
@@ -92,8 +92,8 @@ mp def Store.sum (s : &mut A.S) (xs : &Arr UInt64 8) requires A.Inv s ∧ A.used
     let k := A.alloc! (&mut s) x
     let y := A.get (&s) (&k)
     let v := A.free (&mut s) k
-    total := total + v + y
-    n := n + 1
+    total := total +% v +% y
+    n := n +% 1
   total
 
 /-- info: `Store.sum.safe` was proved with the contract's loop invariants -/
@@ -117,8 +117,8 @@ mp def Store.sum2 (s : &mut A.S) (xs : &Arr UInt64 8) requires A.Inv s ∧ A.use
     if n == 4 then break
     let k := A.alloc! (&mut s) x
     let v := A.free (&mut s) k
-    total := total + v
-    n := n + 1
+    total := total +% v
+    n := n +% 1
   total
 
 mp prove Store.sum2.safe := by
@@ -138,8 +138,8 @@ mp def Store.pick (xs : &Arr UInt64 8) : UInt64 := do
     if x == 99 then break
     if x == 7 then return 7000
     if n == 4 then break
-    total := total + x
-    n := n + 1
+    total := total +% x
+    n := n +% 1
   total
 
 #guard_msgs (drop info) in

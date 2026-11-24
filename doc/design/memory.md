@@ -8,7 +8,7 @@ It builds on the types and statements described in [language.md](language.md).
 A place is a variable or a part of one, named by a path such as `p.f` or `a[i]`. Assignment
 writes to a place, and a reference refers to one. Reading a place copies its value when the
 value's type is not linear, and moves it otherwise. A linear value can be moved out of a whole
-variable, or with `take!` out of a cell of a `Slots` value, an array whose cells may be empty, but
+variable, or with `take` out of a cell of a `Slots` value, an array whose cells may be empty, but
 it is never copied out of a part of another value.
 
 ## Linear types
@@ -125,7 +125,7 @@ may be passed on whole to another function. The following function fills a slice
 ```lean
 mp def fillS (s : &mut [UInt64; 8]) (v : UInt64) : Unit := do
   for i in 0...s.len do
-    s[i] := v * 3 + i
+    s[i] := v *% 3 +% i
 ```
 
 The library provides `Slice.fill`, `Slice.copy` and `Slice.reverse`, which fill, copy and reverse
@@ -141,7 +141,7 @@ function, `Depth` is a structure with the fields `cur` and `max`:
 ```lean
 mp def enter (d : &mut Depth) requires d.cur < 8 ∧ d.max ≤ 8
     ensures d'.cur = d.cur + 1 ∧ d'.max ≤ 8 : Unit := do
-  d.cur := d.cur +! 1
+  d.cur := d.cur + 1
   if d.max < d.cur then d.max := d.cur
 ```
 

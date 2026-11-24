@@ -44,12 +44,12 @@ open Millipede
 set_option mp.autoSafe false
 
 mp def slMix (x y : UInt64) : UInt64 :=
-  let a := x * 3 + 1
+  let a := x *% 3 +% 1
   let b := y ^^^ a
-  let c := if a < b then b - a else a - b
-  let d := (c >>> 3) + (b &&& 255)
-  let e := if d == c then a else d * 5
-  e + (c ^^^ (a <<< 7))
+  let c := if a < b then b -% a else a -% b
+  let d := (c >>> 3) +% (b &&& 255)
+  let e := if d == c then a else d *% 5
+  e +% (c ^^^ (a <<< 7))
 
 def refSlMix (l : List UInt64) : UInt64 :=
   let (x, y) := toNat2 l
@@ -61,12 +61,12 @@ def refSlMix (l : List UInt64) : UInt64 :=
   UInt64.ofNat (W (e + (c ^^^ W (a * 128))))
 
 mp def slLoop (x y : UInt64) : UInt64 := do
-  let k := (y &&& 7) + 1
+  let k := (y &&& 7) +% 1
   let mut r := x
   for i in 0...12 do
     let t := (r >>> k) ^^^ i
-    let u := if (t &&& 1) == 1 then t * 3 else t + k
-    r := r + u
+    let u := if (t &&& 1) == 1 then t *% 3 else t +% k
+    r := r +% u
   r ^^^ k
 
 def refSlLoop (l : List UInt64) : UInt64 :=
@@ -79,13 +79,13 @@ def refSlLoop (l : List UInt64) : UInt64 :=
   UInt64.ofNat (r ^^^ k)
 
 mp def slAssign (x y : UInt64) : UInt64 := do
-  let mut a := x + 5
+  let mut a := x +% 5
   let mut m := y
-  a := a * 7
+  a := a *% 7
   let _ := inc (&mut m) a
   a := a ^^^ m
-  let b := if a > m then a - m else m - a
-  a := b + (a &&& 1023)
+  let b := if a > m then a -% m else m -% a
+  a := b +% (a &&& 1023)
   let _ := inc (&mut m) b
   a ^^^ (m <<< 1)
 
@@ -103,12 +103,12 @@ mp def slBr (x y : UInt64) : UInt64 := do
   let mut acc := y
   for i in 0...10 do
     let v := if ((x >>> i) &&& 1) == 1 then
-        let p := acc * 3
-        p + i
+        let p := acc *% 3
+        p +% i
       else
         let q := acc ^^^ x
         q >>> 1
-    acc := v + 1
+    acc := v +% 1
   acc
 
 def refSlBr (l : List UInt64) : UInt64 :=
@@ -124,8 +124,8 @@ mp def slNest (x y : UInt64) : UInt64 := do
   for i in 0...6 do
     let mut inner := acc ^^^ i
     for j in 0...5 do
-      inner := (inner * 3 + j) ^^^ (y >>> j)
-    acc := inner + i
+      inner := (inner *% 3 +% j) ^^^ (y >>> j)
+    acc := inner +% i
   acc
 
 def refSlNest (l : List UInt64) : UInt64 :=
@@ -139,8 +139,8 @@ mp def slRead (x y : UInt64) : UInt64 := do
   let mut acc := y
   for i in 0...8 do
     let v := a[i]
-    let w := a[7 - i]!
-    acc := (acc ^^^ v) * 5 + (w >>> 3)
+    let w := a[7 -% i]
+    acc := (acc ^^^ v) *% 5 +% (w >>> 3)
   acc
 
 def refSlRead (l : List UInt64) : UInt64 :=
@@ -153,7 +153,7 @@ mp def slFlag (x y : UInt64) : UInt64 := do
   let mut f := false
   for i in 0...16 do
     f := if ((x >>> i) &&& 1) == ((y >>> i) &&& 1) then f == false else f
-  if f then x + y else x ^^^ y
+  if f then x +% y else x ^^^ y
 
 def refSlFlag (l : List UInt64) : UInt64 :=
   let (x, y) := toNat2 l
@@ -169,10 +169,10 @@ mp def slCarry (x y : UInt64) : UInt64 := do
   for i in 0...9 do
     if (t &&& 1023) == 5 then break
     if ((s >>> i) &&& 1) == 1 then
-      s := s * 5 + t
+      s := s *% 5 +% t
       ()
     else
-      t := t + (s >>> 2) + i
+      t := t +% (s >>> 2) +% i
       ()
   s ^^^ (t <<< 3)
 
@@ -193,7 +193,7 @@ mp def slCall (x y : UInt64) : UInt64 := do
   let mut c := b
   for i in 0...4 do
     c := stepMix c i ^^^ a
-  c + (a >>> 5)
+  c +% (a >>> 5)
 
 def refSlCall (l : List UInt64) : UInt64 :=
   let (x, y) := toNat2 l
@@ -205,9 +205,9 @@ def refSlCall (l : List UInt64) : UInt64 :=
 
 mp def slArm (x y : UInt64) : UInt64 :=
   let r := match checkedDiv x (y &&& 7) with
-    | ok q => q * 3 + (q >>> 1)
-    | err e => (e + x) ^^^ (e <<< 2)
-  r + y
+    | ok q => q *% 3 +% (q >>> 1)
+    | err e => (e +% x) ^^^ (e <<< 2)
+  r +% y
 
 def refSlArm (l : List UInt64) : UInt64 :=
   let (x, y) := toNat2 l
@@ -215,7 +215,7 @@ def refSlArm (l : List UInt64) : UInt64 :=
   let r := if d = 0 then W (1 + x) ^^^ 4 else W (W ((x / d) * 3) + (x / d) / 2)
   UInt64.ofNat (W (r + y))
 
-mp def wsub (a b c : UInt64) : UInt64 := (a * 3 + b) ^^^ (c >>> 1)
+mp def wsub (a b c : UInt64) : UInt64 := (a *% 3 +% b) ^^^ (c >>> 1)
 
 mp def wmix (a b : UInt64) : UInt64 := do
   let mut m := b
@@ -223,11 +223,11 @@ mp def wmix (a b : UInt64) : UInt64 := do
   m ^^^ (a <<< 2)
 
 mp def slArgs (x y : UInt64) : UInt64 := do
-  let mut z := y + 1
+  let mut z := y +% 1
   let _ := inc (&mut z) x
   let a := wsub x 7 z
   let b := wsub a y 5
-  wmix a b + wsub z b a
+  wmix a b +% wsub z b a
 
 def refSlArgs (l : List UInt64) : UInt64 :=
   let (x, y) := toNat2 l
@@ -251,17 +251,17 @@ structure SSpan where
   b : UInt64
 deriving Data, Inhabited
 
-mp def spMk (x y : UInt64) : SPt := { x := x ^^^ 5, y := y + 7 : SPt }
+mp def spMk (x y : UInt64) : SPt := { x := x ^^^ 5, y := y +% 7 : SPt }
 
-mp def spSum (p : SPt) (k : UInt64) : UInt64 := p.x * 3 + p.y + k
+mp def spSum (p : SPt) (k : UInt64) : UInt64 := p.x *% 3 +% p.y +% k
 
 mp def slStruct (x y : UInt64) : UInt64 := do
   let mut p := spMk x y
-  p.x := p.x * 3 + p.y
-  let q := p.y + p.x
+  p.x := p.x *% 3 +% p.y
+  let q := p.y +% p.x
   p.y := q ^^^ (p.x >>> 2)
   let s := spSum p 1
-  s + p.x + p.y
+  s +% p.x +% p.y
 
 def refSlStruct (l : List UInt64) : UInt64 :=
   let (x, y) := toNat2 l
@@ -274,25 +274,25 @@ def refSlStruct (l : List UInt64) : UInt64 :=
   UInt64.ofNat (W (W (s + px) + py))
 
 mp def slRes (x y : UInt64) : UInt64 :=
-  let r : Result UInt64 UInt64 := if (y &&& 3) == 0 then err (x + 1) else ok (x / (y &&& 3))
+  let r : Result UInt64 UInt64 := if (y &&& 3) == 0 then err (x +% 1) else ok (x / (y &&& 3))
   let t := match r with
-    | ok q => q * 5 + 1
+    | ok q => q *% 5 +% 1
     | err e => e ^^^ 77
-  t + y
+  t +% y
 
 def refSlRes (l : List UInt64) : UInt64 :=
   let (x, y) := toNat2 l
   let t := if y % 4 = 0 then W (x + 1) ^^^ 77 else W (W ((x / (y % 4)) * 5) + 1)
   UInt64.ofNat (W (t + y))
 
-mp def ssMk (x : UInt64) : SSpan := { a := (x &&& 1) == 1, b := x * 7 : SSpan }
+mp def ssMk (x : UInt64) : SSpan := { a := (x &&& 1) == 1, b := x *% 7 : SSpan }
 
-mp def ssUse (s : SSpan) (k : UInt64) : UInt64 := if s.a then s.b + k else s.b ^^^ k
+mp def ssUse (s : SSpan) (k : UInt64) : UInt64 := if s.a then s.b +% k else s.b ^^^ k
 
 mp def slSpan (x y : UInt64) : UInt64 :=
   let s := ssMk x
   let t := ssMk y
-  ssUse s y + ssUse t x
+  ssUse s y +% ssUse t x
 
 def refSlSpan (l : List UInt64) : UInt64 :=
   let (x, y) := toNat2 l
@@ -308,7 +308,7 @@ structure ST3 where
   c : UInt64
 deriving Data, Inhabited
 
-mp def st3Mk (x y : UInt64) : ST3 := { a := x, b := y ^^^ 77, c := x + y : ST3 }
+mp def st3Mk (x y : UInt64) : ST3 := { a := x, b := y ^^^ 77, c := x +% y : ST3 }
 
 /-- `ok p` computed into the slots of `r`, where `p` is bound inside the bound term of `r` and so
 sits at the first slot of `r`. Since `p` straddles the payload's slots, the copy goes through the
@@ -318,7 +318,7 @@ mp def slStrOk (x y : UInt64) : UInt64 :=
     let p := spMk x y
     ok p
   match r with
-    | ok q => q.x * 7 + q.y + (if q.x == 0 then 0 else 1)
+    | ok q => q.x *% 7 +% q.y +% (if q.x == 0 then 0 else 1)
     | err e => e
 
 def refSlStrOk (l : List UInt64) : UInt64 :=
@@ -336,7 +336,7 @@ mp def slStrErr3 (x y : UInt64) : UInt64 :=
   let s := r
   match s with
     | ok q => q
-    | err e => e.a * 3 + e.b * 5 + e.c * 7
+    | err e => e.a *% 3 +% e.b *% 5 +% e.c *% 7
 
 def refSlStrErr3 (l : List UInt64) : UInt64 :=
   let (x, y) := toNat2 l
@@ -346,11 +346,11 @@ def refSlStrErr3 (l : List UInt64) : UInt64 :=
 whole-word fields. Both stay in slots, and their fields are read as slots. -/
 mp def slFld (x y : UInt64) : UInt64 :=
   let p := spMk x y
-  let r : Result UInt64 SPt := if (y &&& 1) == 0 then err (x + 9) else ok (spMk y x)
+  let r : Result UInt64 SPt := if (y &&& 1) == 0 then err (x +% 9) else ok (spMk y x)
   let t := match r with
-    | ok q => q.x * 7 + q.y
+    | ok q => q.x *% 7 +% q.y
     | err e => e ^^^ 1234
-  p.x * 7 + p.y + t
+  p.x *% 7 +% p.y +% t
 
 def refSlFld (l : List UInt64) : UInt64 :=
   let (x, y) := toNat2 l
@@ -377,15 +377,15 @@ mp def scMk (x y : UInt64) : SCmd :=
 of the first slot and the payload is in the next slot. -/
 mp def slCase (x y : UInt64) : UInt64 :=
   let c := scMk x y
-  let o := if (y &&& 1) == 0 then SOpt.none else SOpt.some (x + 3)
+  let o := if (y &&& 1) == 0 then SOpt.none else SOpt.some (x +% 3)
   let a := match c with
     | .stop => 7
-    | .add n => n + 1
-    | .mul n => n * 2
+    | .add n => n +% 1
+    | .mul n => n *% 2
   let b := match o with
     | .none => a ^^^ 99
-    | .some v => v * 5 + a
-  b + a
+    | .some v => v *% 5 +% a
+  b +% a
 
 def refSlCase (l : List UInt64) : UInt64 :=
   let (x, y) := toNat2 l
@@ -400,17 +400,17 @@ argument temporaries are already in its own slots, a struct from the fields of a
 variants, and a struct whose second argument sits in its first slot, which is staged through the
 scratch slots. -/
 mp def slMk (x y : UInt64) : UInt64 :=
-  let p := { x := x + 1, y := y ^^^ x : SPt }
+  let p := { x := x +% 1, y := y ^^^ x : SPt }
   let q := { x := p.y, y := p.x : SPt }
   let c := if x % 2 == 0 then SCmd.add q.x else SCmd.mul p.y
   let r := match c with
     | .stop => 0
     | .add n => n
-    | .mul n => n * 3
+    | .mul n => n *% 3
   let s :=
-    let a := y * 2
+    let a := y *% 2
     { x := x, y := a : SPt }
-  q.x * 5 + q.y + r + s.x * 7 + s.y
+  q.x *% 5 +% q.y +% r +% s.x *% 7 +% s.y
 
 def refSlMk (l : List UInt64) : UInt64 :=
   let (x, y) := toNat2 l
@@ -422,10 +422,10 @@ def refSlMk (l : List UInt64) : UInt64 :=
 /-! ### Multi-word results returned as words -/
 
 mp def rRes (x y : UInt64) : Result UInt64 SPt :=
-  if y == 0 then err (x + 17) else ok { x := x / y, y := x % y : SPt }
+  if y == 0 then err (x +% 17) else ok { x := x / y, y := x % y : SPt }
 
 mp def spBump (p : &mut SPt) (d : UInt64) : Unit := do
-  p.x := p.x + d
+  p.x := p.x +% d
   ()
 
 /-- A struct, a `Result` with a struct payload and an enum, of two and three words, returned straight
@@ -438,13 +438,13 @@ mp def slRet (x y : UInt64) : UInt64 := do
   let mut q := spMk y x
   let _ := spBump (&mut q) 3
   let a := match r with
-    | ok s => s.x * 3 + s.y
+    | ok s => s.x *% 3 +% s.y
     | err e => e
   let b := match c with
     | .stop => 5
     | .add n => n
-    | .mul n => n + 1
-  p.x + p.y * 7 + a + b * 11 + q.x * 13 + q.y
+    | .mul n => n +% 1
+  p.x +% p.y *% 7 +% a +% b *% 11 +% q.x *% 13 +% q.y
 
 def refSlRet (l : List UInt64) : UInt64 :=
   let (x, y) := toNat2 l

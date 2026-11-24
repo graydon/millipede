@@ -90,7 +90,7 @@ mp def wordAt (s : &[UInt8; N]) (v hi : UInt64) (w : &[UInt8; M])
     requires v.toNat ≤ hi.toNat ∧ hi.toNat ≤ s.len.toNat
     ensures result = isWord (((Slots.bytes s s.len.toNat).take hi.toNat).drop v.toNat)
       (Slots.bytes w w.len.toNat) : Bool :=
-  hi - v >= w.len && eqAt (&s) v (&w) true && scan (&s) (v + w.len) hi 259 false == hi
+  hi -% v >= w.len && eqAt (&s) v (&w) true && scan (&s) (v +% w.len) hi 259 false == hi
 
 mp prove wordAt.spec := by
   intro s sl v hi w wl
@@ -446,9 +446,9 @@ mp def decAt (s : &[UInt8; N]) (lo hi : UInt64)
       result.toNat = decVal (((Slots.bytes s s.len.toNat).take hi.toNat).drop lo.toNat) : UInt64 := do
   let mut n : UInt64 := 0
   for k in 0...9 do
-    if lo + k >= hi then break
-    let d := s[lo + k]!.toUInt64 - 48
-    n := n * 10 + d
+    if lo +% k >= hi then break
+    let d := s[lo +% k].toUInt64 -% 48
+    n := n *% 10 +% d
   n
 
 mp prove decAt.spec := by
@@ -522,7 +522,7 @@ mp def hdrColon (s : &[UInt8; N]) (lo hi : UInt64) requires lo.toNat ≤ hi.toNa
   let c := scan (&s) lo hi 58 true
   if c >= hi || c == lo then return hi
   if scan (&s) lo c 256 false < c then return hi
-  if scan (&s) (c + 1) hi 258 false < hi then return hi
+  if scan (&s) (c +% 1) hi 258 false < hi then return hi
   c
 
 mp prove hdrColon.spec := by
@@ -562,7 +562,7 @@ set_option mp.autoSpec false in
 mp def hdrName (s : &[UInt8; N]) (lo c : UInt64) requires lo.toNat ≤ c.toNat ∧ c.toNat ≤ s.len.toNat
     ensures result.toNat = nameCode (((Slots.bytes s s.len.toNat).take c.toNat).drop lo.toNat) :
     UInt64 := do
-  let n := c - lo
+  let n := c -% lo
   let th := tHost
   let tl := tCLen
   let tc := tConn
@@ -627,7 +627,7 @@ mp def hdrCl (s : &[UInt8; N]) (lo vp hi : UInt64) (hd : &mut Hd)
   if d == vp then hd.status := 400
   else if w < hi then hd.status := 400
   else if hd.hasCl then hd.status := 400
-  else if d - vp > 9 then hd.status := 413
+  else if d -% vp > 9 then hd.status := 413
   else
     hd.hasCl := true
     hd.cl := decAt (&s) vp d
@@ -674,7 +674,7 @@ mp def hdrLineAt (s : &[UInt8; N]) (lo hi : UInt64) (hd : &mut Hd)
   if c >= hi then
     hd.status := 400
   else
-    let vp := scan (&s) (c + 1) hi 259 false
+    let vp := scan (&s) (c +% 1) hi 259 false
     let k := hdrName (&s) lo c
     if k == 1 then hd.host := true
     else if k == 2 then hdrCl (&s) lo vp hi (&mut hd)
@@ -732,17 +732,17 @@ mp def hdrStep (s : &[UInt8; N]) (p hb : UInt64) (hd : &mut Hd) (done : &mut Boo
         hdrs (f + 1) hd.abs (((Slots.bytes s s.len.toNat).take hb.toNat).drop p.toNat) =
           hdrs f hd'.abs (((Slots.bytes s s.len.toNat).take hb.toNat).drop result.toNat)) : UInt64 := do
   let i := scan (&s) p hb 13 true
-  if hb - i <= 1 then
+  if hb -% i <= 1 then
     hd.status := 400
     return p
-  if s[i + 1]! != 10 then
+  if s[i +% 1] != 10 then
     hd.status := 400
     return p
   if i == p then
     done := true
     return p
   hdrLineAt (&s) p i (&mut hd)
-  i + 2
+  i +% 2
 
 mp prove hdrStep.spec := by
   intro s sl p hb hd done

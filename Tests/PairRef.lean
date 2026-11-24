@@ -4,7 +4,7 @@ import Millipede.Top.Sound
 /-!
 # References to a pair of array elements
 
-`&mut (a[i], a[j])` or `&(a[i], a[j])`, also written `a.pair! i j`, is a reference to two
+`&mut (a[i], a[j])` or `&(a[i], a[j])`, also written `a.pair i j`, is a reference to two
 elements of one array at once, with the obligation `i ≠ j`. `compile` lowers it as two
 addresses, so the reference's fields `r.fst` and `r.snd` are the elements themselves, read and
 written in place, and the whole array is lent while the borrow lives. This holds for scoped
@@ -50,10 +50,10 @@ deriving Data, DecidableEq, Repr, Inhabited
 /-- Updates two cells of a table at once, writing the pair's components, which are structs,
 field by field. -/
 mp def bumpBoth (r : &mut (Cell × Cell)) (d : UInt64) : UInt64 := do
-  r.fst.v := r.fst.v + d
-  r.snd.n := r.snd.n + 1
+  r.fst.v := r.fst.v +% d
+  r.snd.n := r.snd.n +% 1
   r.fst.n := r.snd.v
-  r.fst.v + r.snd.n
+  r.fst.v +% r.snd.n
 
 mp def bumpVia (t0 : Arr Cell 3) (i j : UInt64)
     requires i.toNat < 3 ∧ j.toNat < 3 ∧ i.toNat ≠ j.toNat : Arr Cell 3 := do
@@ -66,11 +66,11 @@ example : (bumpVia #v[⟨1, 2⟩, ⟨3, 4⟩, ⟨5, 6⟩] 2 0).run.1 = #v[⟨1, 
 example : bumpVia.exp.memOk = true := by decide
 
 /-- A shared pair, read through its fields, and a shared pair argument. -/
-mp def sumPair (r : &(UInt64 × UInt64)) : UInt64 := r.fst * 10 + r.snd
+mp def sumPair (r : &(UInt64 × UInt64)) : UInt64 := r.fst *% 10 +% r.snd
 
 mp def readPairs (a : Arr UInt64 4) : UInt64 :=
-  let s := (let r := &(a[0], a[3]); r.fst + r.snd)
-  s + sumPair (&(a[2], a[1]))
+  let s := (let r := &(a[0], a[3]); r.fst +% r.snd)
+  s +% sumPair (&(a[2], a[1]))
 
 example : (readPairs #v[1, 2, 3, 4]).run = 5 + 32 := by decide
 example : readPairs.exp.memOk = true := by decide
@@ -97,7 +97,7 @@ example : swapProg.Safe := swapProg.safe
 refuses it because it lives at two addresses. -/
 mp def copyWhole (a0 : Arr UInt64 4) : UInt64 := do
   let mut a := a0
-  let s := (do let r := &mut (a[0], a[1]); let c := r; c.fst + c.snd)
+  let s := (do let r := &mut (a[0], a[1]); let c := r; c.fst +% c.snd)
   s
 
 example : (copyWhole #v[1, 2, 3, 4]).run = 3 := by decide
@@ -110,7 +110,7 @@ mp def loopField (a0 : Arr UInt64 4) : Arr UInt64 4 := do
   let _ := (do
     let r := &mut (a[0], a[1])
     for k in 0...3 do
-      r.fst := r.fst + k)
+      r.fst := r.fst +% k)
   a
 
 example : (loopField #v[1, 2, 3, 4]).run = #v[4, 2, 3, 4] := by decide

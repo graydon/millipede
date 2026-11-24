@@ -45,31 +45,31 @@ open Millipede Millipede.Tests.Differential Millipede.Tests.Hoist
 
 /-! ## The doubling family at depth 24 -/
 
-mp def e0 (x : UInt64) : UInt64 := x + 1
-mp def e1 (x : UInt64) : UInt64 := e0 x + e0 (x + 3)
-mp def e2 (x : UInt64) : UInt64 := e1 x + e1 (x + 3)
-mp def e3 (x : UInt64) : UInt64 := e2 x + e2 (x + 3)
-mp def e4 (x : UInt64) : UInt64 := e3 x + e3 (x + 3)
-mp def e5 (x : UInt64) : UInt64 := e4 x + e4 (x + 3)
-mp def e6 (x : UInt64) : UInt64 := e5 x + e5 (x + 3)
-mp def e7 (x : UInt64) : UInt64 := e6 x + e6 (x + 3)
-mp def e8 (x : UInt64) : UInt64 := e7 x + e7 (x + 3)
-mp def e9 (x : UInt64) : UInt64 := e8 x + e8 (x + 3)
-mp def e10 (x : UInt64) : UInt64 := e9 x + e9 (x + 3)
-mp def e11 (x : UInt64) : UInt64 := e10 x + e10 (x + 3)
-mp def e12 (x : UInt64) : UInt64 := e11 x + e11 (x + 3)
-mp def e13 (x : UInt64) : UInt64 := e12 x + e12 (x + 3)
-mp def e14 (x : UInt64) : UInt64 := e13 x + e13 (x + 3)
-mp def e15 (x : UInt64) : UInt64 := e14 x + e14 (x + 3)
-mp def e16 (x : UInt64) : UInt64 := e15 x + e15 (x + 3)
-mp def e17 (x : UInt64) : UInt64 := e16 x + e16 (x + 3)
-mp def e18 (x : UInt64) : UInt64 := e17 x + e17 (x + 3)
-mp def e19 (x : UInt64) : UInt64 := e18 x + e18 (x + 3)
-mp def e20 (x : UInt64) : UInt64 := e19 x + e19 (x + 3)
-mp def e21 (x : UInt64) : UInt64 := e20 x + e20 (x + 3)
-mp def e22 (x : UInt64) : UInt64 := e21 x + e21 (x + 3)
-mp def e23 (x : UInt64) : UInt64 := e22 x + e22 (x + 3)
-mp def e24 (x : UInt64) : UInt64 := e23 x + e23 (x + 3)
+mp def e0 (x : UInt64) : UInt64 := x +% 1
+mp def e1 (x : UInt64) : UInt64 := e0 x +% e0 (x +% 3)
+mp def e2 (x : UInt64) : UInt64 := e1 x +% e1 (x +% 3)
+mp def e3 (x : UInt64) : UInt64 := e2 x +% e2 (x +% 3)
+mp def e4 (x : UInt64) : UInt64 := e3 x +% e3 (x +% 3)
+mp def e5 (x : UInt64) : UInt64 := e4 x +% e4 (x +% 3)
+mp def e6 (x : UInt64) : UInt64 := e5 x +% e5 (x +% 3)
+mp def e7 (x : UInt64) : UInt64 := e6 x +% e6 (x +% 3)
+mp def e8 (x : UInt64) : UInt64 := e7 x +% e7 (x +% 3)
+mp def e9 (x : UInt64) : UInt64 := e8 x +% e8 (x +% 3)
+mp def e10 (x : UInt64) : UInt64 := e9 x +% e9 (x +% 3)
+mp def e11 (x : UInt64) : UInt64 := e10 x +% e10 (x +% 3)
+mp def e12 (x : UInt64) : UInt64 := e11 x +% e11 (x +% 3)
+mp def e13 (x : UInt64) : UInt64 := e12 x +% e12 (x +% 3)
+mp def e14 (x : UInt64) : UInt64 := e13 x +% e13 (x +% 3)
+mp def e15 (x : UInt64) : UInt64 := e14 x +% e14 (x +% 3)
+mp def e16 (x : UInt64) : UInt64 := e15 x +% e15 (x +% 3)
+mp def e17 (x : UInt64) : UInt64 := e16 x +% e16 (x +% 3)
+mp def e18 (x : UInt64) : UInt64 := e17 x +% e17 (x +% 3)
+mp def e19 (x : UInt64) : UInt64 := e18 x +% e18 (x +% 3)
+mp def e20 (x : UInt64) : UInt64 := e19 x +% e19 (x +% 3)
+mp def e21 (x : UInt64) : UInt64 := e20 x +% e20 (x +% 3)
+mp def e22 (x : UInt64) : UInt64 := e21 x +% e21 (x +% 3)
+mp def e23 (x : UInt64) : UInt64 := e22 x +% e22 (x +% 3)
+mp def e24 (x : UInt64) : UInt64 := e23 x +% e23 (x +% 3)
 
 mp def eInit : UInt64 := 0
 mp def eStep (s : &mut UInt64) : Unit := do
@@ -238,14 +238,14 @@ mp program gProg (root : UInt64) init gInit step gStep
 /-! ## Inlined bodies with call sites -/
 
 mp def wBig (x : UInt64) : UInt64 :=
-  let a := if (3 : UInt64) < 4 then x + 1 else x + 2
-  let b := a * 3; let c := b / 8; c + a + b
+  let a := if (3 : UInt64) < 4 then x +% 1 else x +% 2
+  let b := a *% 3; let c := b / 8; c +% a +% b
 mp def wWrap (x : UInt64) : UInt64 := wBig x
-mp def wUse (x : UInt64) : UInt64 := wWrap x + wWrap (x + 2)
-mp def wCst (x : UInt64) : UInt64 := let k : UInt64 := 16; let d := x % k; d + wWrap 5
+mp def wUse (x : UInt64) : UInt64 := wWrap x +% wWrap (x +% 2)
+mp def wCst (x : UInt64) : UInt64 := let k : UInt64 := 16; let d := x % k; d +% wWrap 5
 mp def wInit : UInt64 := 0
 mp def wStep (s : &mut UInt64) : Unit := do
-  s := wUse s + wCst s + wBig s
+  s := wUse s +% wCst s +% wBig s
 
 mp program wProg (root : UInt64) init wInit step wStep
 

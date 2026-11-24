@@ -68,8 +68,8 @@ mp def bFill (inb : &mut Arr UInt8 256) (inLen : &mut UInt64) (eof : &mut UInt64
     requires inLen.toNat ≤ 256 ensures inLen.toNat ≤ inLen'.toNat ∧ inLen'.toNat ≤ 256 : Unit := do
   let n := inLen
   let k := bRead 0 (&mut inb[n..256])
-  let stop := k == 0 || k > 256 -! n
-  let m := if stop then n else n +! k
+  let stop := k == 0 || k > 256 - n
+  let m := if stop then n else n + k
   inLen := m
   eof := if stop || m == 256 then 1 else eof
 

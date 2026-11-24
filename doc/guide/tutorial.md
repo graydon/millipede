@@ -46,31 +46,24 @@ proof by computation.
 ## 2. Arrays and obligations
 
 Each opening bracket has a kind, 0, 1 or 2, and kind 3 means "not a bracket". A table maps each
-kind to its closing bracket. A first attempt indexes the table directly, and a second one adds
-`!` to the index:
+kind to its closing bracket. A first attempt indexes the table directly:
 
 ```lean
 -- [tutorial:closer-tries]
-/-- error: cannot show that this index is below 4: use a literal below 4 or the counter of a loop `for i in 0...N` with N ≤ 4; otherwise write `a[i]!` (an obligation of `f.safe`) or `a[i]?` (checked, a Result) -/
-#guard_msgs in
-mp def closerOf0 (k : UInt64) : UInt64 :=
-  let closers : Arr UInt64 4 := #v[41, 93, 125, 0]
-  closers[k]
 /-- info: the obligations of `closerOf1` were not discharged automatically; prove them with `mp prove closerOf1.safe := …` (the goal is `closerOf1.SafeGoal`); left:
 k : UInt64
 ⊢ k.toNat < 4 -/
 #guard_msgs in
 mp def closerOf1 (k : UInt64) : UInt64 :=
   let closers : Arr UInt64 4 := #v[41, 93, 125, 0]
-  closers[k]!
+  closers[k]
 ```
 
-Lean rejects `closers[k]` because it cannot see that `k < 4`. `closers[k]!` is accepted with an
-obligation, a fact that must be proved before the program can be compiled. Here the fact is false
-for large `k`, so `mp def` says with an information message that it is not proved. `closerOf1`
-exists and runs, but its proof of safety, `closerOf1.safe`, does not. After `left:` the message
-shows the hypotheses and, after `⊢`, the goal that could not be proved. `toNat` reads a word as a
-natural number.
+`closers[k]` is accepted with an obligation, a fact that must be proved before the program can be
+compiled. Here the fact is false for large `k`, so `mp def` says with an information message that
+it is not proved. `closerOf1` exists and runs, but its proof of safety, `closerOf1.safe`, does
+not. After `left:` the message shows the hypotheses and, after `⊢`, the goal that could not be
+proved. `toNat` reads a word as a natural number.
 
 When an obligation is not proved, the usual fix is to state what the caller promises. That is a
 precondition, written with `requires`:
@@ -80,7 +73,7 @@ precondition, written with `requires`:
 /-- The closing bracket of kind `k` (0, 1, 2), or 0 for kind 3 ("not a bracket"). -/
 mp def closerOf (k : UInt64) requires k ≤ 3 : UInt64 :=
   let closers : Arr UInt64 4 := #v[41, 93, 125, 0]
-  closers[k]!
+  closers[k]
 /-- info: `Millipede.Tests.Tutorial.closerOf`: the analyser certified all (0 overflow, 1 other partial operations); `safe` proved -/
 #guard_msgs in
 #mp_analyse closerOf
@@ -98,7 +91,7 @@ not fit in a word:
 
 ```lean
 -- [tutorial:arith]
-mp def nextW (n : UInt64) : UInt64 := n + 1
+mp def nextW (n : UInt64) : UInt64 := n +% 1
 mp def nextC (n : UInt64) : Result Unit UInt64 := n +? 1
 example : nextW 0xFFFFFFFFFFFFFFFF = pure 0 := rfl
 example : (nextC 0xFFFFFFFFFFFFFFFF).run = .error () := rfl
@@ -107,21 +100,21 @@ example : (nextC 41).run = .ok 42 := rfl
 n : UInt64
 ⊢ n.toNat + 1 < 18446744073709551616 -/
 #guard_msgs in
-mp def nextO (n : UInt64) : UInt64 := n +! 1
+mp def nextO (n : UInt64) : UInt64 := n + 1
 /-- The ASCII digit of `m`. -/
-mp def digit (m : UInt64) requires m ≤ 8 : UInt8 := (m +! 48).toUInt8
+mp def digit (m : UInt64) requires m ≤ 8 : UInt8 := (m + 48).toUInt8
 /-- info: `Millipede.Tests.Tutorial.digit`: the analyser certified all (1 overflow, 0 other partial operations); `safe` proved -/
 #guard_msgs in
 #mp_analyse digit
 ```
 
-`+` wraps around modulo 2^64, as in C, and carries no obligation, so it suits checksums and counters
-that may wrap. `+?` tests the result when the program runs and gives `ok` with the sum, or an error
-when it does not fit, so it suits a value that comes from the input. `+!` compiles to the same
-instruction as `+` and carries the obligation that the true sum fits, so it suits sizes, indices and
-budgets, where a result that wrapped would be a bug. `nextO`'s obligation is false for the largest
-word, and Lean says so in the same way as in step 2. `digit`'s obligation holds under `requires m ≤
-8`, and the analyser proves it. `.toUInt8` narrows a word to a byte.
+`+` compiles to the machine's addition and carries the obligation that the true sum fits, so it
+suits sizes, indices and budgets, where a result that wrapped would be a bug. `+%` compiles to the
+same instruction, wraps around modulo 2^64, as in C, and carries no obligation, so it suits
+checksums and counters that may wrap. `+?` tests the result when the program runs and gives `ok`
+with the sum, or an error when it does not fit, so it suits a value that comes from the input.
+`nextO`'s obligation is false for the largest word, and Lean says so in the same way as in step 2.
+`digit`'s obligation holds under `requires m ≤ 8`, and the analyser proves it. `.toUInt8` narrows a word to a byte.
 
 ## 4. A loop, a structure and a reference
 
@@ -154,11 +147,11 @@ deriving Data
 /-- One level deeper; `max` follows. -/
 mp def enter (d : &mut Depth) requires d.cur < 8 ∧ d.max ≤ 8
     ensures d'.cur = d.cur + 1 ∧ d'.max ≤ 8 : Unit := do
-  d.cur := d.cur +! 1
+  d.cur := d.cur + 1
   if d.max < d.cur then d.max := d.cur
 ```
 
-The obligation of `d.cur +! 1` and the contract are both proved from `requires`. In the
+The obligation of `d.cur + 1` and the contract are both proved from `requires`. In the
 postcondition, `d'` is the value of `d` at the end of the function.
 
 While an exclusive borrow is live, the place it borrows may be used only through it. The borrow
@@ -197,7 +190,7 @@ could give 5. The invariant "`n` is at most the number of iterations done" is ke
 mp def opensIn (w : Arr UInt64 4) ensures result ≤ 4 : UInt64 := do
   let mut n := 0
   for i in 0...4 do
-    if isOpen w[i] then n := n + 1
+    if isOpen w[i] then n := n +% 1
   n
 mp prove opensIn.spec := by
   intro w; vcgen [opensIn, isOpen] invariants
@@ -230,10 +223,10 @@ with a unit `u`, and the tags are checked by Lean and cost nothing at run time.
 /-- More input may be read: fewer than `cap` seen (a budget of at most 64 KiB). -/
 mp def underBudget (seen : Q byte) (cap : Q KiB) requires cap ≤ 64
     ensures result = true → seen.toNat < cap.toNat * 1024 : Bool :=
-  seen < cap.to! byte
+  seen < cap.to byte
 ```
 
-`cap.to! byte` converts kibibytes to bytes with the obligation that the product fits, which
+`cap.to byte` converts kibibytes to bytes with the obligation that the product fits, which
 follows from `requires cap ≤ 64`. Comparing a `Q byte` with a `Q KiB` directly is rejected, and
 the message says which conversion to write. A structure cannot have a quantity field, so the root
 keeps `seen` as a word and the caller writes `byte r.seen`.
@@ -291,18 +284,18 @@ it. Their obligations and contracts are proved automatically:
 mp def push (r : &mut Br) (e : UInt64) requires BrInv r ∧ r.d.cur < 8 ensures BrInv r' : Unit :=
   let k := Pool8.alloc! (&mut r.pool) e
   let i := r.d.cur
-  let _ := r.keys.put! i k
+  let _ := r.keys.put i k
   enter (&mut r.d)
 /-- Close a bracket: pop the innermost key, free its cell, return the closer it held. -/
 mp def pop (r : &mut Br) requires BrInv r ∧ 0 < r.d.cur ensures BrInv r' : UInt64 := do
-  let i := r.d.cur -! 1
-  let k := r.keys.take! i
+  let i := r.d.cur - 1
+  let k := r.keys.take i
   let v := Pool8.free (&mut r.pool) k
   r.d.cur := i
   v
 ```
 
-`alloc!` needs a free cell, `put!` an empty cell of the stack, and `take!` and `free` full ones.
+`alloc!` needs a free cell, `put` an empty cell of the stack, and `take` and `free` full ones.
 All of these follow from `BrInv`, and none is checked at run time. When such an obligation is not
 proved, the message often ends with a hint that the invariant needs `KeyStack`. Using a key after
 it was freed, or forgetting it, is rejected:
@@ -312,9 +305,9 @@ it was freed, or forgetting it, is rejected:
 /-- error: use of `k` after it was moved (a linear value is used once) -/
 #guard_msgs in
 mp def popTwice (r : &mut Br) requires BrInv r ∧ 0 < r.d.cur : UInt64 :=
-  let k := r.keys.take! (r.d.cur -! 1)
+  let k := r.keys.take (r.d.cur - 1)
   let v := Pool8.free (&mut r.pool) k
-  v + Pool8.get (&r.pool) (&k)
+  v +% Pool8.get (&r.pool) (&k)
 ```
 
 ## 8. Generic code
@@ -335,8 +328,8 @@ section
 variable (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat)
 mp def Log.add (l : &mut Log T n) (v : T) requires l.len.toNat < n
     ensures l'.len = l.len + 1 : Unit := do
-  l.items[l.len]! := v
-  l.len := l.len + 1
+  l.items[l.len] := v
+  l.len := l.len +% 1
 end
 mp def logBoth (a : &mut Log UInt64 4) (b : &mut Log UInt8 16) (c : UInt64)
     requires a.len.toNat < 4 ∧ b.len.toNat < 16 : Unit := do
@@ -360,7 +353,7 @@ mp interface Counter where
   op read (s : &S) ensures result = val s : UInt64
 mp def Ctr.zero ensures result = 0 : UInt64 := 0
 mp def Ctr.bump (c : &mut UInt64) requires c < 1000 ensures c' = c + 1 : Unit := do
-  c := c + 1
+  c := c +% 1
 mp def Ctr.read (c : &UInt64) ensures result = c : UInt64 := c
 mp implementation Ctr.impl : Counter where
   S := UInt64
@@ -407,7 +400,7 @@ mp def brStep (r : &mut Br) requires BrInv r ensures BrInv r' : Unit := do
   let c := bRead 0
   if c >= 256 then finish (&mut r)
   else if underBudget (byte r.seen) (KiB 1) then
-    r.seen := r.seen +! 1
+    r.seen := r.seen + 1
     let e := expected c
     if e != 0 then
       if r.d.cur < 8 then push (&mut r) e
@@ -423,7 +416,7 @@ mp def brStep (r : &mut Br) requires BrInv r ensures BrInv r' : Unit := do
 A string can be passed only to an extern, which is why `fail` chooses among four calls to
 `bWrite`. `bWriteS` writes a slice of a byte array, `&r.out[0..2]`. `brStep` is proved from its
 callees' contracts. When `underBudget` returns `true`, fewer than 1024 bytes have been seen, so
-`r.seen +! 1` cannot overflow. The program itself is declared with `mp program`:
+`r.seen + 1` cannot overflow. The program itself is declared with `mp program`:
 
 ```lean
 -- [tutorial:program]

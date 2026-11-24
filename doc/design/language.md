@@ -64,19 +64,18 @@ in [units.md](units.md).
 
 ## Expressions
 
-Expressions are written as in Lean. Arithmetic and comparison work on words and on bytes, and the
-operators `+`, `-` and `*` wrap around when the result does not fit. Division by zero gives zero,
-and `x % 0` is `x`. Each of the three operators also has a form that does not wrap, given with
-the other partial operations at the end of this document.
+Expressions are written as in Lean. Arithmetic and comparison work on words and on bytes. The
+operators `+`, `-`, `*`, `/` and `%` are partial operations, which the last section describes:
+`+`, `-` and `*` are defined when the result fits, and `/` and `%` when the divisor is not zero.
+The operators `+%`, `-%` and `*%` wrap around when the result does not fit and are defined
+everywhere.
 
 Bytes may be compared and used in arithmetic but not shifted, and a byte is widened to a word
 with `x.toUInt64` and narrowed back with `x.toUInt8`. The operators `&&` and `||`
 evaluate their right operand only when the left one does not decide the result.
 
-A field of a structure is read with `p.f`, and an element of an array with `a[i]`. The plain form
-`a[i]` is accepted only when the index is known to be in range. That is the case for a literal
-below the length, and for the counter `i` of a loop `for i in 0...n` whose bound `n` is at most
-the length. Any other index needs one of the two forms that the last section gives.
+A field of a structure is read with `p.f`, and an element of an array with `a[i]`, which is a
+partial operation defined when the index is in range.
 
 ## Statements
 
@@ -138,9 +137,9 @@ mp def capped (n : UInt64) : UInt64 := do
   let mut n := n
   let mut c := 0
   for i in 0...min n 5 do
-    n := n + 1
-    c := c + 1
-  c * 100 + n
+    n := n +% 1
+    c := c +% 1
+  c *% 100 +% n
 ```
 
 The counter is a new variable that hides any variable of the same name for the length of the
@@ -184,17 +183,19 @@ mp def useR (r : Result UInt64 UInt64) : UInt64 :=
 ```
 
 A partial operation is one that is not defined for every input. Indexing an array is partial,
-since the index may be out of range. Arithmetic counts as partial where a wrapped result would
-be wrong, as for a size or an index. Each partial operation has two further forms, written with
-`?` and with `!`, which differ in when the condition is checked.
+since the index may be out of range, and so are `+`, `-` and `*`, whose result may not fit, and
+`/` and `%`, whose divisor may be zero. Each partial operation has two forms, which differ in when
+the condition is checked.
+
+The plain form performs no test. Instead it carries an obligation, a statement that the operation
+is defined at that point, which must be proved before the program can be compiled. `a[i]` carries
+the obligation that `i` is in range, `a + b` the obligation that the sum fits in a word, and
+`a / b` the obligation that `b` is not zero. The plain form compiles to the machine's own
+instruction, with no test.
 
 The `?` form tests its condition when the program runs and returns a `Result`. `a[i]?` gives
-`err` when `i` is out of range, and `a +? b` gives `err` when the sum does not fit in a word.
-
-The `!` form performs no test. Instead it carries an obligation, a statement that the operation
-is defined at that point, which must be proved before the program can be compiled. `a[i]!`
-carries the obligation that `i` is in range, and `a +! b` the obligation that the sum fits in a
-word. The operators `-` and `*` have the same two forms.
+`err` when `i` is out of range, `a +? b` gives `err` when the sum does not fit in a word, and
+`a /? b` gives `err` when `b` is zero. The operators `-?`, `*?` and `%?` are the same.
 
 A function may state a precondition with `requires`, which every caller must establish, and a
 postcondition with `ensures`, which the function guarantees to its callers. Together they are the
@@ -203,13 +204,13 @@ its body. A call to a function with a precondition adds that precondition to the
 obligations.
 
 The obligations of a function are proved once, for all its calls, and the proof may assume the
-function's precondition. In the following function, the obligation `k < 4` of `closers[k]!`
+function's precondition. In the following function, the obligation `k < 4` of `closers[k]`
 follows from the precondition `k ≤ 3`:
 
 ```lean
 mp def closerOf (k : UInt64) requires k ≤ 3 : UInt64 :=
   let closers : Arr UInt64 4 := #v[41, 93, 125, 0]
-  closers[k]!
+  closers[k]
 ```
 
 Most obligations are proved automatically when the function is defined, and a program is

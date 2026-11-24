@@ -25,14 +25,14 @@ mp def sw (p : &mut (UInt64 × UInt64)) : Unit := do
 /--
 info: the obligations of `swap2` were not discharged automatically; prove them with `mp prove swap2.safe := …` (the goal is `swap2.SafeGoal`); left:
 ⊢ False
-hint: the pair borrow `(s.a[i]!, s.a[j]!)` takes two cells of one array, so its obligations include that the two indices differ; a goal `False` here usually means that they may be equal. State it in `requires` (as `i ≠ j`) or test it before the borrow
+hint: the pair borrow `(s.a[i], s.a[j])` takes two cells of one array, so its obligations include that the two indices differ; a goal `False` here usually means that they may be equal. State it in `requires` (as `i ≠ j`) or test it before the borrow
 -/
 #guard_msgs in
 mp def swap2 (s : &mut S) (i j : UInt64) requires i.toNat < 8 ∧ j.toNat < 8 : Unit :=
-  sw (&mut (s.a[i]!, s.a[j]!))
+  sw (&mut (s.a[i], s.a[j]))
 
 mp def swap2' (s : &mut S) (i j : UInt64) requires i.toNat < 8 ∧ j.toNat < 8 ∧ i ≠ j : Unit :=
-  sw (&mut (s.a[i]!, s.a[j]!))
+  sw (&mut (s.a[i], s.a[j]))
 example := @swap2'.safe
 
 /--
@@ -46,7 +46,7 @@ set_option mp.autoSafe.maxHeartbeats 1 in
 mp def sumTo (a : Arr UInt64 8) (n : UInt64) requires n.toNat ≤ 8 : UInt64 := do
   let mut t := 0
   for i in 0...min n 8 do
-    t := t +! a[i]!
+    t := t + a[i]
   t
 
 end Millipede.Tests.AutoHints

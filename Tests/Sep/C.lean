@@ -20,9 +20,9 @@ mp def cInit : UInt64 := 0
 
 /-- Counts the steps, and at the tenth exits with the status `blend 10 + mix 2 + addN 5 0`. -/
 mp def cStep (r : &mut UInt64) : Unit := do
-  r := r + 1
+  r := r +% 1
   if r == 10 then
-    let v := B.blend r + A.mix 2 + A.addN (n := 5) 0
+    let v := B.blend r +% A.mix 2 +% A.addN (n := 5) 0
     let _x := sepExit v
     ()
   else ()

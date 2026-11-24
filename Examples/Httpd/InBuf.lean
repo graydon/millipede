@@ -55,19 +55,19 @@ mp def InBuf.fill (b : &mut InBuf cap) requires InBuf.Inv b
     ensures InBuf.Inv b' ∧ b.len.toNat ≤ b'.len.toNat : Unit := do
   let n := b.len
   let k := ibRead 0 (&mut b.bytes[n..cap])
-  if k == 0 || k > cap -! n then
+  if k == 0 || k > cap - n then
     b.eof := true
   else
-    b.len := n +! k
+    b.len := n + k
 
 set_option mp.autoSpec false in
 /-- Drop the first `n` bytes and move the rest to the front. -/
 mp def InBuf.consume (b : &mut InBuf cap) (n : UInt64) requires InBuf.Inv b ∧ n.toNat ≤ b.len.toNat
     ensures InBuf.Inv b' ∧ b'.len.toNat = b.len.toNat - n.toNat ∧ b'.eof = b.eof : Unit := do
-  let rem := b.len -! n
+  let rem := b.len - n
   for i in 0...cap do
     if i >= rem then break
-    b.bytes[i]! := b.bytes[n + i]!
+    b.bytes[i] := b.bytes[n +% i]
   b.len := rem
 
 mp prove InBuf.consume.spec := by
@@ -86,8 +86,8 @@ set_option mp.autoSpec false in
 mp def findEnd (s : &[UInt8; N]) ensures result.toNat ≤ s.len.toNat ∧
     (result.toNat < s.len.toNat → result.toNat + 4 ≤ s.len.toNat) : UInt64 := do
   for i in 0...s.len do
-    if s.len - i > 3 then
-      if s[i] == 13 && s[i + 1]! == 10 && s[i + 2]! == 13 && s[i + 3]! == 10 then return i
+    if s.len -% i > 3 then
+      if s[i] == 13 && s[i +% 1] == 10 && s[i +% 2] == 13 && s[i +% 3] == 10 then return i
   return s.len
 
 mp prove findEnd.spec := by

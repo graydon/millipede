@@ -28,7 +28,7 @@ mp extern noreturn "exit" ioExit (code : UInt64) : UInt64
 
 /-- Swap the first and the last cell of a slice. -/
 mp def swapEnds (s : &mut [UInt8; 16]) requires 1 ≤ s.len.toNat : Unit := do
-  let j := s.len - 1
+  let j := s.len -% 1
   let a := s[0]
   let b := s[j]
   s[0] := b
@@ -42,21 +42,21 @@ set_option mp.autoSafe.maxHeartbeats 400000 in
 different run-time window of the same array as a slice argument. -/
 mp def rev16 (b : &mut ByteBuf 16) (r : UInt64) requires 1 ≤ r.toNat ∧ r.toNat ≤ 16 : Unit :=
   if 1 < r then
-    let _ := swapEnds (&mut b.bytes[0..r - 0])
+    let _ := swapEnds (&mut b.bytes[0..r -% 0])
     if 3 < r then
-      let _ := swapEnds (&mut b.bytes[1..r - 1])
+      let _ := swapEnds (&mut b.bytes[1..r -% 1])
       if 5 < r then
-        let _ := swapEnds (&mut b.bytes[2..r - 2])
+        let _ := swapEnds (&mut b.bytes[2..r -% 2])
         if 7 < r then
-          let _ := swapEnds (&mut b.bytes[3..r - 3])
+          let _ := swapEnds (&mut b.bytes[3..r -% 3])
           if 9 < r then
-            let _ := swapEnds (&mut b.bytes[4..r - 4])
+            let _ := swapEnds (&mut b.bytes[4..r -% 4])
             if 11 < r then
-              let _ := swapEnds (&mut b.bytes[5..r - 5])
+              let _ := swapEnds (&mut b.bytes[5..r -% 5])
               if 13 < r then
-                let _ := swapEnds (&mut b.bytes[6..r - 6])
+                let _ := swapEnds (&mut b.bytes[6..r -% 6])
                 if 15 < r then
-                  let _ := swapEnds (&mut b.bytes[7..r - 7])
+                  let _ := swapEnds (&mut b.bytes[7..r -% 7])
                   ()
                 else ()
               else ()

@@ -34,12 +34,12 @@ deriving Data, Inhabited
 /-! ## Helpers -/
 
 mp def inc (r : &mut UInt64) (d : UInt64) : Unit := do
-  r := r + d
+  r := r +% d
   ()
 
 mp def addTo (a : &mut UInt64) (b : &mut UInt64) : Unit := do
-  a := a + b * 2
-  b := b + 1
+  a := a +% b *% 2
+  b := b +% 1
   ()
 
 mp def rot3 (a : &mut UInt64) (b : &mut UInt64) (c : &mut UInt64) : Unit := do
@@ -51,21 +51,21 @@ mp def rot3 (a : &mut UInt64) (b : &mut UInt64) (c : &mut UInt64) : Unit := do
 
 mp def bumpSeg (s : &mut Seg) (d : UInt64) : Unit :=
   let _ := bump (&mut s.hi) d
-  let _ := bump (&mut s.lo) (d + 1)
+  let _ := bump (&mut s.lo) (d +% 1)
   ()
 
 mp def copyPt (dst : &mut Pt) (src : &Pt) : Unit := do
   dst.x := src.y
-  dst.y := src.x + dst.y
+  dst.y := src.x +% dst.y
   ()
 
 mp def bumpTwice (p : &mut Pt) (d : UInt64) : Unit :=
   let _ := bump (&mut p) d
-  bump (&mut p) (d * 2)
+  bump (&mut p) (d *% 2)
 
 mp def bumpRet (p : &mut Pt) : UInt64 := do
-  p.x := p.x + 1
-  p.x * 2
+  p.x := p.x +% 1
+  p.x *% 2
 
 /-- Reduce a natural number to 64 bits, as the references do after each operation. -/
 def W (n : Nat) : Nat := n % 2 ^ 64
@@ -83,7 +83,7 @@ mp def pField (x y : UInt64) : UInt64 := do
   let _ := inc (&mut s.lo.y) x
   let _ := inc (&mut s.hi.x) 3
   let _ := inc (&mut s.lo.y) s.hi.x
-  s.lo.x + s.lo.y * 3 + s.hi.x * 5 + s.hi.y * 7
+  s.lo.x +% s.lo.y *% 3 +% s.hi.x *% 5 +% s.hi.y *% 7
 
 def refPField (a : List UInt64) : UInt64 :=
   let x := a[0]!.toNat
@@ -98,12 +98,12 @@ mp def pElem (x y : UInt64) : UInt64 := do
   let mut a := Vector.replicate 4 x
   a[1] := y
   let i := y % 4
-  let _ := inc (&mut a[i]!) 5
-  let j := (x + y) % 4
-  let _ := inc (&mut a[j]!) y
+  let _ := inc (&mut a[i]) 5
+  let j := (x +% y) % 4
+  let _ := inc (&mut a[j]) y
   let mut acc := 0
   for k in 0...4 do
-    acc := acc * 7 + a[k]
+    acc := acc *% 7 +% a[k]
   acc
 
 def refPElem (a : List UInt64) : UInt64 :=
@@ -120,7 +120,7 @@ mp def pNested (x y : UInt64) : UInt64 := do
   let mut s := { lo := { x := x, y := y : Pt }, hi := { x := y, y := x : Pt } : Seg }
   let _ := bumpSeg (&mut s) y
   let _ := bumpSeg (&mut s) 1
-  s.lo.x + s.lo.y * 3 + s.hi.x * 5 + s.hi.y * 7
+  s.lo.x +% s.lo.y *% 3 +% s.hi.x *% 5 +% s.hi.y *% 7
 
 def refPNested (a : List UInt64) : UInt64 :=
   let x := a[0]!.toNat
@@ -137,7 +137,7 @@ mp def pPtArr (x y : UInt64) : UInt64 := do
   let _ := bump (&mut a[1]) y
   let _ := bump (&mut a[2]) x
   let _ := bump (&mut a[1]) 2
-  a[0].x + a[1].x * 3 + a[1].y * 5 + a[2].x * 7 + a[2].y * 11
+  a[0].x +% a[1].x *% 3 +% a[1].y *% 5 +% a[2].x *% 7 +% a[2].y *% 11
 
 def refPPtArr (a : List UInt64) : UInt64 :=
   let x := a[0]!.toNat
@@ -152,7 +152,7 @@ mp def pTwo (x y : UInt64) : UInt64 := do
   let mut p := { x := x, y := y : Pt }
   let _ := addTo (&mut p.x) (&mut p.y)
   let _ := addTo (&mut p.y) (&mut p.x)
-  p.x * 3 + p.y
+  p.x *% 3 +% p.y
 
 def refPTwo (a : List UInt64) : UInt64 :=
   let x := a[0]!.toNat
@@ -166,10 +166,10 @@ def refPTwo (a : List UInt64) : UInt64 :=
 /-! ## 6. Three `&mut` arguments (rotations of the fields of one struct) -/
 
 mp def pThree (x y : UInt64) : UInt64 := do
-  let mut t := { a := x, b := y, c := x * 3 + y : Tri }
+  let mut t := { a := x, b := y, c := x *% 3 +% y : Tri }
   let _ := rot3 (&mut t.a) (&mut t.b) (&mut t.c)
   let _ := rot3 (&mut t.c) (&mut t.a) (&mut t.b)
-  t.a + t.b * 10 + t.c * 100
+  t.a +% t.b *% 10 +% t.c *% 100
 
 def refPThree (a : List UInt64) : UInt64 :=
   let x := a[0]!.toNat
@@ -184,7 +184,7 @@ mp def pCopy (x y : UInt64) : UInt64 := do
   let mut s := { lo := { x := x, y := y : Pt }, hi := { x := y, y := x : Pt } : Seg }
   let _ := copyPt (&mut s.lo) (&s.hi)
   let _ := copyPt (&mut s.hi) (&s.lo)
-  s.lo.x + s.lo.y * 3 + s.hi.x * 5 + s.hi.y * 7
+  s.lo.x +% s.lo.y *% 3 +% s.hi.x *% 5 +% s.hi.y *% 7
 
 def refPCopy (a : List UInt64) : UInt64 :=
   let x := a[0]!.toNat
@@ -200,7 +200,7 @@ mp def pReborrow (x y : UInt64) : UInt64 := do
   let mut p := { x := x, y := y : Pt }
   let _ := bumpTwice (&mut p) x
   let _ := bumpTwice (&mut p) y
-  p.x * 5 + p.y
+  p.x *% 5 +% p.y
 
 def refPReborrow (a : List UInt64) : UInt64 :=
   let x := a[0]!.toNat
@@ -215,7 +215,7 @@ mp def pRet (x y : UInt64) : UInt64 := do
   let mut p := { x := x, y := y : Pt }
   let a := bumpRet (&mut p)
   let b := bumpRet (&mut p)
-  a + b * 3 + p.x * 5 + p.y * 7
+  a +% b *% 3 +% p.x *% 5 +% p.y *% 7
 
 def refPRet (a : List UInt64) : UInt64 :=
   let x := a[0]!.toNat
@@ -227,11 +227,11 @@ def refPRet (a : List UInt64) : UInt64 :=
 mp def pSliceSum (x y : UInt64) : UInt64 := do
   let mut a := Vector.replicate 6 x
   a[2] := y
-  a[4] := y * 3 + 1
-  let s1 := (let r := &a[1:4]; r[0]! + r[1]! + r[2]!)
+  a[4] := y *% 3 +% 1
+  let s1 := (let r := &a[1:4]; r[0] +% r[1] +% r[2])
   let k := y % 5
-  let s2 := (let r := &a[k:k+2]; r[0]! * 5 + r[1]!)
-  s1 * 3 + s2
+  let s2 := (let r := &a[k:k+%2]; r[0] *% 5 +% r[1])
+  s1 *% 3 +% s2
 
 def refPSliceSum (a : List UInt64) : UInt64 :=
   let x := a[0]!.toNat
@@ -247,10 +247,10 @@ def refPSliceSum (a : List UInt64) : UInt64 :=
 mp def pSliceFill (x y : UInt64) : UInt64 := do
   let mut a := Vector.replicate 6 y
   let k := x % 4
-  let _ := (do let r := &mut a[k:k+3]; r[0]! := x; r[1]! := x + 1; r[2]! := r[1]! + r[0]!; ())
+  let _ := (do let r := &mut a[k:k+%3]; r[0] := x; r[1] := x +% 1; r[2] := r[1] +% r[0]; ())
   let mut acc := 0
   for i in 0...6 do
-    acc := acc * 5 + a[i]
+    acc := acc *% 5 +% a[i]
   acc
 
 def refPSliceFill (a : List UInt64) : UInt64 :=
@@ -266,31 +266,31 @@ def refPSliceFill (a : List UInt64) : UInt64 :=
 mp def pSliceRev (x y : UInt64) : UInt64 := do
   let mut a := Vector.replicate 6 x
   a[1] := y
-  a[2] := x + y
-  a[3] := x * y
+  a[2] := x +% y
+  a[3] := x *% y
   a[4] := x ^^^ y
-  a[5] := y + 7
+  a[5] := y +% 7
   let _ := (do
     let r := &mut a[0:6]
-    let t0 := r[0]!
-    r[0]! := r[5]!
-    r[5]! := t0
-    let t1 := r[1]!
-    r[1]! := r[4]!
-    r[4]! := t1
-    let t2 := r[2]!
-    r[2]! := r[3]!
-    r[3]! := t2
+    let t0 := r[0]
+    r[0] := r[5]
+    r[5] := t0
+    let t1 := r[1]
+    r[1] := r[4]
+    r[4] := t1
+    let t2 := r[2]
+    r[2] := r[3]
+    r[3] := t2
     ())
   let _ := (do
     let q := &mut a[1:4]
-    let t := q[0]!
-    q[0]! := q[2]!
-    q[2]! := t
+    let t := q[0]
+    q[0] := q[2]
+    q[2] := t
     ())
   let mut acc := 0
   for i in 0...6 do
-    acc := acc * 3 + a[i]
+    acc := acc *% 3 +% a[i]
   acc
 
 def refPSliceRev (a : List UInt64) : UInt64 :=
@@ -304,10 +304,10 @@ def refPSliceRev (a : List UInt64) : UInt64 :=
 
 mp def pFieldSlice (x y : UInt64) : UInt64 := do
   let mut t := { count := x, items := Vector.replicate 4 y : Table }
-  let _ := (do let r := &mut t.items[1:3]; r[0]! := x + 1; r[1]! := r[0]! * 2; ())
-  t.count := t.count + 5
-  let q := (let q := &t.items[0:2]; q[0]! + q[1]! * 3)
-  t.count * 11 + q + t.items[2] * 13 + t.items[3] * 17
+  let _ := (do let r := &mut t.items[1:3]; r[0] := x +% 1; r[1] := r[0] *% 2; ())
+  t.count := t.count +% 5
+  let q := (let q := &t.items[0:2]; q[0] +% q[1] *% 3)
+  t.count *% 11 +% q +% t.items[2] *% 13 +% t.items[3] *% 17
 
 def refPFieldSlice (a : List UInt64) : UInt64 :=
   let x := a[0]!.toNat
@@ -321,13 +321,13 @@ def refPFieldSlice (a : List UInt64) : UInt64 :=
 mp def pOverlap (x y : UInt64) : UInt64 := do
   let mut a := Vector.replicate 6 x
   a[1] := y
-  a[3] := y + 1
-  a[5] := x + y
+  a[3] := y +% 1
+  a[5] := x +% y
   let r := &a[0:4]
   let q := &a[2:6]
   let mut acc := 0
   for i in 0...4 do
-    acc := acc + r[i]! * q[i]!
+    acc := acc +% r[i] *% q[i]
   acc
 
 def refPOverlap (a : List UInt64) : UInt64 :=
@@ -342,7 +342,7 @@ mp def pLoopShr (x y : UInt64) : UInt64 := do
   let s := { lo := { x := x, y := y : Pt }, hi := { x := y, y := x : Pt } : Seg }
   let mut acc := x
   for i in 0...5 do
-    acc := acc * 3 + sumPt (&s.lo) + sumPt (&s.hi) + i
+    acc := acc *% 3 +% sumPt (&s.lo) +% sumPt (&s.hi) +% i
   acc
 
 def refPLoopShr (a : List UInt64) : UInt64 :=
@@ -372,10 +372,10 @@ mp def bigStep (r : &mut Big) : Unit := do
     let x := readWord b0
     let e := readWord (Examples.sysRead 0)
     let i := x % 32
-    r.items[i]! := r.items[i]! + x
-    r.count := r.count + 1
-    let j := (i + 1) % 32
-    let c := r.items[i]! + r.count * 3 + r.items[j]!
+    r.items[i] := r.items[i] +% x
+    r.count := r.count +% 1
+    let j := (i +% 1) % 32
+    let c := r.items[i] +% r.count *% 3 +% r.items[j]
     if c == e then
       let _w := Examples.sysWrite 1 "."
       ()
@@ -427,7 +427,7 @@ def pRoot : TestFn :=
 A slice argument is passed as the address of its first element and its length, so the callee
 works on the caller's elements in place. -/
 
-mp def sumSl (s : &Slice UInt64 4) : UInt64 := s[0]! + s[1]! + s[2]!
+mp def sumSl (s : &Slice UInt64 4) : UInt64 := s[0] +% s[1] +% s[2]
 
 /-- A slice borrowed and passed on to a function as a reference argument. -/
 mp def rSliceArg (x y : UInt64) : UInt64 := do
@@ -439,8 +439,8 @@ def refRSliceArg (a : List UInt64) : UInt64 := W (a[0]!.toNat * 2 + a[1]!.toNat)
 
 /-- The callee writes the caller's elements through a `&mut` slice parameter. -/
 mp def bumpSl (s : &mut Slice UInt64 4) (d : UInt64) : Unit := do
-  s[0]! := s[0]! + d
-  s[1]! := s[1]! * 3
+  s[0] := s[0] +% d
+  s[1] := s[1] *% 3
   ()
 
 /-- A `&mut` slice argument (elements `1..3`), and the whole array as a slice. -/
@@ -449,7 +449,7 @@ mp def mSliceArg (x y : UInt64) : UInt64 := do
   a[2] := y
   let _ := bumpSl (&mut a[1:3]) 5
   let _ := bumpSl (&mut a[0:4]) y
-  a[0] + a[1] * 3 + a[2] * 5 + a[3] * 7
+  a[0] +% a[1] *% 3 +% a[2] *% 5 +% a[3] *% 7
 
 def refMSliceArg (a : List UInt64) : UInt64 :=
   let m := 2 ^ 64
@@ -464,18 +464,18 @@ def refMSliceArg (a : List UInt64) : UInt64 :=
 /-- Three reference arguments in one call: a `&mut` slice, a shared slice of another array and a
 `&mut` element of a third. -/
 mp def mixSl (s : &mut Slice UInt64 4) (t : &Slice UInt64 4) (c : &mut UInt64) : Unit := do
-  s[0]! := t[1]! + c
-  c := t[0]! * 2
-  s[1]! := s[0]! + 1
+  s[0] := t[1] +% c
+  c := t[0] *% 2
+  s[1] := s[0] +% 1
   ()
 
 mp def mSliceMix (x y : UInt64) : UInt64 := do
   let mut a := Vector.replicate 4 x
   let mut b := Vector.replicate 4 y
-  b[3] := x + y
-  let mut c := Vector.replicate 2 (x * 7)
+  b[3] := x +% y
+  let mut c := Vector.replicate 2 (x *% 7)
   let _ := mixSl (&mut a[2:4]) (&b[2:4]) (&mut c[1])
-  a[0] + a[1] * 3 + a[2] * 5 + a[3] * 7 + c[0] * 11 + c[1] * 13
+  a[0] +% a[1] *% 3 +% a[2] *% 5 +% a[3] *% 7 +% c[0] *% 11 +% c[1] *% 13
 
 def refMSliceMix (a : List UInt64) : UInt64 :=
   let m := 2 ^ 64
@@ -493,22 +493,22 @@ arguments `&a[lo..hi]` of run-time length and read the length of a slice borrow.
 mp def sumLen (s : &[UInt64; 6]) : UInt64 := do
   let mut acc := 0
   for i in 0...s.len do
-    acc := acc + s[i] * (i + 1)
+    acc := acc +% s[i] *% (i +% 1)
   acc
 
 mp def bumpLast (s : &mut [UInt64; 6]) (d : UInt64) : Unit := do
   if 0 < s.len then
-    s[s.len - 1] := s[s.len - 1] + d
+    s[s.len -% 1] := s[s.len -% 1] +% d
     ()
   else ()
 
 mp def pSliceLen (x y : UInt64) : UInt64 := do
   let mut a := Vector.replicate 6 x
   a[1] := y
-  let k := y % 5 + 1
-  let _ := bumpLast (&mut a[1..k + 1]) 3
+  let k := y % 5 +% 1
+  let _ := bumpLast (&mut a[1..k +% 1]) 3
   let t := sumLen (&a[0..k])
-  t + a[k]! * 100 + (let r := &a[2..6]; r.len)
+  t +% a[k] *% 100 +% (let r := &a[2..6]; r.len)
 
 def refPSliceLen (a : List UInt64) : UInt64 :=
   let x := a[0]!

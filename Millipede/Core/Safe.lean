@@ -7,9 +7,9 @@ import Millipede.Core.Denote
 along its evaluation, each evaluated in the environment and world where the operation runs. A
 place that is read, written or borrowed contributes `Place.ok`, which says that every index is in
 range, every `Slots` cell reached is full, and the two indices of a pair of elements differ. The
-slices passed to an extern lie inside their arrays. `put! i` needs cell `i` to exist and be empty,
-and `take! i` needs it to exist and be full. A primitive contributes `Prim.ok`, which says that
-`+!`, `-!` and `*!` do not overflow. A branch contributes its obligations under the branch
+slices passed to an extern lie inside their arrays. `put i` needs cell `i` to exist and be empty,
+and `take i` needs it to exist and be full. A primitive contributes `Prim.ok`, which says that
+`+`, `-` and `*` do not overflow and that the divisor of `/` and `%` is not zero. A branch contributes its obligations under the branch
 condition, and a loop contributes them iteration by iteration.
 
 A plain call contributes the obligations of the callee's body at the arguments. A call with

@@ -1161,7 +1161,7 @@ theorem conf_k {Γ : List Ty} {t u : Ty} {e : Exp Γ t} {k : Exp Γ u} {tm : Tl}
   | whole _ | split _ _ => rw [← hk _ (fun h => by cases h)]; exact hC
   | word k => rw [← hk _ (fun h => by cases h)]; exact hC
 
-/-- The case of `s.put! i a; k`. -/
+/-- The case of `s.put i a; k`. -/
 theorem msound_put {Γ : List Ty} {t : Ty} {n' : Nat} {u : Ty} (p : Place Γ (.slots t n'))
     (i : Atom Γ .u64) (a : Atom Γ t) (k : Exp Γ u) (hc : p.contig = true) (ih : MSoundAt κ ω k) :
     MSoundAt κ ω (.put p i a k) := by
@@ -1227,7 +1227,7 @@ theorem msound_put {Γ : List Ty} {t : Ty} {n' : Nat} {u : Ty} (p : Place Γ (.s
   · simp only [hjj] at hK ⊢
     exact hK
 
-/-- The case of `let x := s.take! i; k`. -/
+/-- The case of `let x := s.take i; k`. -/
 theorem msound_take {Γ : List Ty} {t : Ty} {n' : Nat} {u : Ty} [Inhabited t.carrier]
     (p : Place Γ (.slots t n')) (i : Atom Γ .u64) (k : Exp (t :: Γ) u) (hc : p.contig = true)
     (ih : MSoundAt κ ω k) : MSoundAt κ ω (.take p i k) := by

@@ -82,7 +82,7 @@ mp def Twice.f (a : &mut A.S) (v : UInt64) requires A.Inv a ∧ A.used a < A.cap
   let k := A.alloc! (&mut a) v
   let x := A.free (&mut a) k
   let y := A.free (&mut a) k
-  x + y
+  x +% y
 end
 
 /-- Use of a bump index after `reset`. -/

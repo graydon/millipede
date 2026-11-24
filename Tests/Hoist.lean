@@ -24,19 +24,19 @@ open Millipede Millipede.Tests.Differential
 
 set_option mp.autoSafe false
 
-mp def dbl0 (x : UInt64) : UInt64 := x + 1
-mp def dbl1 (x : UInt64) : UInt64 := dbl0 x + dbl0 (x + 3)
-mp def dbl2 (x : UInt64) : UInt64 := dbl1 x + dbl1 (x + 3)
-mp def dbl3 (x : UInt64) : UInt64 := dbl2 x + dbl2 (x + 3)
-mp def dbl4 (x : UInt64) : UInt64 := dbl3 x + dbl3 (x + 3)
-mp def dbl5 (x : UInt64) : UInt64 := dbl4 x + dbl4 (x + 3)
-mp def dbl6 (x : UInt64) : UInt64 := dbl5 x + dbl5 (x + 3)
-mp def dbl7 (x : UInt64) : UInt64 := dbl6 x + dbl6 (x + 3)
-mp def dbl8 (x : UInt64) : UInt64 := dbl7 x + dbl7 (x + 3)
-mp def dbl9 (x : UInt64) : UInt64 := dbl8 x + dbl8 (x + 3)
-mp def dbl10 (x : UInt64) : UInt64 := dbl9 x + dbl9 (x + 3)
-mp def dbl11 (x : UInt64) : UInt64 := dbl10 x + dbl10 (x + 3)
-mp def dbl12 (x : UInt64) : UInt64 := dbl11 x + dbl11 (x + 3)
+mp def dbl0 (x : UInt64) : UInt64 := x +% 1
+mp def dbl1 (x : UInt64) : UInt64 := dbl0 x +% dbl0 (x +% 3)
+mp def dbl2 (x : UInt64) : UInt64 := dbl1 x +% dbl1 (x +% 3)
+mp def dbl3 (x : UInt64) : UInt64 := dbl2 x +% dbl2 (x +% 3)
+mp def dbl4 (x : UInt64) : UInt64 := dbl3 x +% dbl3 (x +% 3)
+mp def dbl5 (x : UInt64) : UInt64 := dbl4 x +% dbl4 (x +% 3)
+mp def dbl6 (x : UInt64) : UInt64 := dbl5 x +% dbl5 (x +% 3)
+mp def dbl7 (x : UInt64) : UInt64 := dbl6 x +% dbl6 (x +% 3)
+mp def dbl8 (x : UInt64) : UInt64 := dbl7 x +% dbl7 (x +% 3)
+mp def dbl9 (x : UInt64) : UInt64 := dbl8 x +% dbl8 (x +% 3)
+mp def dbl10 (x : UInt64) : UInt64 := dbl9 x +% dbl9 (x +% 3)
+mp def dbl11 (x : UInt64) : UInt64 := dbl10 x +% dbl10 (x +% 3)
+mp def dbl12 (x : UInt64) : UInt64 := dbl11 x +% dbl11 (x +% 3)
 
 mp def dblInit : UInt64 := 0
 

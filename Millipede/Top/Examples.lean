@@ -78,7 +78,7 @@ def hello : Program := ⟨Ty.unit, helloInit.exp, keepUnit.exp⟩
 mp def sumInit : Unit := do
   let mut s : UInt64 := 0
   for i in 0...10 do
-    s := s +! i
+    s := s + i
   let _x := sysExit s
   ()
 
@@ -94,7 +94,7 @@ mp def ticksStep (s : UInt64) : UInt64 :=
     s
   -- `+` wraps, which is harmless because the step after state 3 exits, so `s` stays below 4
   -- in every run, although the reactor states no invariant
-  else s + 1
+  else s +% 1
 
 /-- A reactor in which each step writes `tick\n` and the fourth step, in state 3, exits with
 status 3. -/
@@ -110,7 +110,7 @@ mp def countStep (n : UInt64) : UInt64 :=
   let c := sysRead 0
   -- a count of input bytes, which wraps only after 2^64 bytes, a length no run reaches; `+` is
   -- used because the reactor states no bound on its input
-  if c < 256 then n + 1
+  if c < 256 then n +% 1
   else
     let _x := sysExit n
     n

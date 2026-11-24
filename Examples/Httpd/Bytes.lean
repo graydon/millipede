@@ -123,7 +123,7 @@ mp prove clsHas.spec := by
 set_option mp.autoSpec false in
 /-- The byte with upper-case letters folded to lower case, as `lower`. -/
 mp def lowerB (c : UInt8) ensures result = lower c : UInt8 :=
-  if 65 <= c && c <= 90 then c + 32 else c
+  if 65 <= c && c <= 90 then c +% 32 else c
 
 mp prove lowerB.spec := by mp_auto [lower]
 
@@ -234,7 +234,7 @@ mp def scan (s : &[UInt8; N]) (lo hi k : UInt64) (want : Bool)
         (fun c => inCls k c == want) = result.toNat : UInt64 := do
   for i in lo...s.len do
     if i >= hi then return hi
-    if clsHas k s[i]! == want then return i
+    if clsHas k s[i] == want then return i
   return hi
 
 mp prove scan.spec := by
@@ -326,7 +326,7 @@ mp def eqAt (s : &[UInt8; N]) (lo : UInt64) (p : &[UInt8; M]) (fold : Bool)
     ensures result = decide (((Slots.bytes s s.len.toNat).drop lo.toNat |>.take p.len.toNat).map
       (foldB fold) = Slots.bytes p p.len.toNat) : Bool := do
   for i in 0...p.len do
-    let c := foldBy fold s[lo + i]!
+    let c := foldBy fold s[lo +% i]
     if c != p[i] then return false
   return true
 

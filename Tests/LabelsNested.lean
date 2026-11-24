@@ -54,10 +54,10 @@ include hcap
 mp def Buf.fill (b : &mut Buf cap) : Unit := do
   let n := b.len
   let k := nRead 0 (&mut b.bytes[n..cap])
-  if k == 0 || k > cap -! n then
+  if k == 0 || k > cap - n then
     b.eof := true
   else
-    b.len := n +! k
+    b.len := n + k
 
 end
 
@@ -76,7 +76,7 @@ mp def step (r : &mut Root) : Unit := do
     let _ := nExit 0
   else
     Buf.fill (&mut r.inb)
-    r.count := r.count + 1
+    r.count := r.count +% 1
 
 mp program nprog (root : Root) init rInit step step
 
@@ -106,26 +106,26 @@ example (ω₁ ω₂ : Oracle) (hω : OAgree .trusted npol ω₁ ω₂) (n : Nat
 #guard_msgs in
 /-- Stores an input byte in the counter. -/
 mp def leakByte (r : &mut Root) : Unit := do
-  r.count := r.inb.bytes[0]!.toUInt64
+  r.count := r.inb.bytes[0].toUInt64
 
 /-- error: field `inb.len` of the parameter `r` has label Integ.untrusted when the function returns, above its declared label Integ.trusted; the data comes from field `bytes` of field `inb` of `r` -/
 #guard_msgs in
 /-- Writes an input byte into the buffer's length. -/
 mp def taintLen (r : &mut Root) : Unit := do
-  r.inb.len := r.inb.bytes[0]!.toUInt64
+  r.inb.len := r.inb.bytes[0].toUInt64
 
 /-- error: the extern "exit" is called under a test of data labelled Integ.untrusted, above its sink, which is labelled Integ.trusted; the data comes from field `bytes` of field `inb` of `r` -/
 #guard_msgs in
 /-- Exits when the first input byte is 0. -/
 mp def exitOn (r : &mut Root) : Unit := do
-  if r.inb.bytes[0]! == 0 then
+  if r.inb.bytes[0] == 0 then
     let _ := nExit 0
 
 /-- error: field `count` of the parameter `r` has label Integ.untrusted when the function returns, above its declared label Integ.trusted; the data comes from field `bytes` of `b` -/
 #guard_msgs in
 /-- Copies an input byte from a buffer parameter into the root. -/
 mp def copyIn (b : &Buf 64) (r : &mut Root) : Unit := do
-  r.count := b.bytes[1]!.toUInt64
+  r.count := b.bytes[1].toUInt64
 
 /-- Copies the length of a buffer parameter into the root, which is trusted. -/
 mp def copyLen (b : &Buf 64) (r : &mut Root) : Unit := do
@@ -137,7 +137,7 @@ mp def wrap (b : Buf 64) : Root := { inb := b, count := b.len }
 /-- error: field `count` of the result of `wrapByte` has label Integ.untrusted when the function returns, above its declared label Integ.trusted; the data comes from field `bytes` of `b` -/
 #guard_msgs in
 /-- Builds a root whose counter is an input byte. -/
-mp def wrapByte (b : Buf 64) : Root := { inb := b, count := b.bytes[0]!.toUInt64 }
+mp def wrapByte (b : Buf 64) : Root := { inb := b, count := b.bytes[0].toUInt64 }
 
 /-! ## The seeded hole -/
 
@@ -146,6 +146,6 @@ mp def wrapByte (b : Buf 64) : Root := { inb := b, count := b.bytes[0]!.toUInt64
 set_option mp.flow.seedBug 4 in
 /-- Stores an input byte in the counter, under a checker that forgets the labels of fields. -/
 mp def leakSeeded (r : &mut Root) : Unit := do
-  r.count := r.inb.bytes[0]!.toUInt64
+  r.count := r.inb.bytes[0].toUInt64
 
 end Millipede.Tests.LabelsNested

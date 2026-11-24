@@ -13,12 +13,12 @@ namespace Millipede.Tests.CostSurface
 open Millipede
 
 /-- `x + 1`. -/
-mp def addOne (x : UInt64) : UInt64 := x + 1
+mp def addOne (x : UInt64) : UInt64 := x +% 1
 
 mp cost addOne ≤ addOne.exp.cost κ .copy := by mp_cost_static
 
 /-- `x + 2`. -/
-mp def addTwo (x : UInt64) : UInt64 := x + 2
+mp def addTwo (x : UInt64) : UInt64 := x +% 2
 
 /-- A bound may mention the parameters and the result. -/
 mp cost addTwo ≤ κ.prim * (x.toNat + 1) + result.toNat - result.toNat := by
@@ -28,7 +28,7 @@ mp cost addTwo ≤ κ.prim * (x.toNat + 1) + result.toNat - result.toNat := by
   omega
 
 /-- `x + 3`. -/
-mp def addThree (x : UInt64) : UInt64 := x + 3
+mp def addThree (x : UInt64) : UInt64 := x +% 3
 
 /-! A bound below the steps of a run under some cost model is false and refused, and so is a
 second contract for a function. -/

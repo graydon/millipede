@@ -33,9 +33,9 @@ mp def parseBytes (s : &[UInt8; N]) (pos : &mut UInt64) (n : UInt64) (out : &mut
     ensures Parsed (.bytes n.toNat) (Slots.bytes s s.len.toNat) pos result pos'
       (.bytes (out'.toList.take n.toNat)) ∧ (result = true → pos'.toNat ≤ s.len.toNat) : Bool := do
   let p := pos
-  if s.len - p < n then return false
+  if s.len -% p < n then return false
   let _ := getBytes (&s) p n (&mut out)
-  pos := p + n
+  pos := p +% n
   true
 
 set_option mp.autoSpec false in
@@ -46,7 +46,7 @@ mp def writeBytes (d : &mut [UInt8; N]) (pos : &mut UInt64) (n : UInt64) (src : 
       Written (.bytes n.toNat) d d' pos pos' (.bytes (src.toList.take n.toNat)) : Unit := do
   let p := pos
   let _ := putBytes (&mut d) p (&src) n
-  pos := p + n
+  pos := p +% n
 end
 
 section
@@ -60,8 +60,8 @@ mp def checkBytes (s : &[UInt8; N]) (pos : &mut UInt64) (n : UInt64)
     ensures Checked (.bytes n.toNat) (Slots.bytes s s.len.toNat) pos result pos' ∧
       (result = true → pos'.toNat ≤ s.len.toNat) : Bool := do
   let p := pos
-  if s.len - p < n then return false
-  pos := p + n
+  if s.len -% p < n then return false
+  pos := p +% n
   true
 
 set_option mp.autoSpec false in
@@ -71,8 +71,8 @@ mp def skipBytes (s : &[UInt8; N]) (pos : &mut UInt64) (n : UInt64)
     ensures Parsed (.skip n.toNat) (Slots.bytes s s.len.toNat) pos result pos' .unit ∧
       (result = true → pos'.toNat ≤ s.len.toNat) : Bool := do
   let p := pos
-  if s.len - p < n then return false
-  pos := p + n
+  if s.len -% p < n then return false
+  pos := p +% n
   true
 
 end
@@ -157,10 +157,10 @@ mp def parseConstArr (s : &[UInt8; N]) (pos : &mut UInt64) (c : &Arr UInt8 K)
     ensures Parsed (.const c.toList) (Slots.bytes s s.len.toNat) pos result pos' .unit ∧
       (result = true → pos'.toNat ≤ s.len.toNat) : Bool := do
   let p := pos
-  if s.len - p < K then return false
+  if s.len -% p < K then return false
   for i in 0...K do
-    if s[p + i]! != c[i] then return false
-  pos := p + K
+    if s[p +% i] != c[i] then return false
+  pos := p +% K
   true
 
 set_option mp.autoSpec false in
@@ -170,8 +170,8 @@ mp def writeZeros (d : &mut [UInt8; N]) (pos : &mut UInt64)
     ensures pos'.toNat = pos.toNat + K ∧ Written (.skip K) d d' pos pos' .unit : Unit := do
   let p := pos
   for i in 0...K do
-    d[p + i]! := 0
-  pos := p + K
+    d[p +% i] := 0
+  pos := p +% K
 
 set_option mp.autoSpec false in
 /-- Write the constant whose bytes are the `K` elements of `c` at `pos`. -/
@@ -180,7 +180,7 @@ mp def writeConstArr (d : &mut [UInt8; N]) (pos : &mut UInt64) (c : &Arr UInt8 K
     ensures pos'.toNat = pos.toNat + K ∧ Written (.const c.toList) d d' pos pos' .unit : Unit := do
   let p := pos
   let _ := putBytes (&mut d) p (&c) K
-  pos := p + K
+  pos := p +% K
 end
 
 /-- The `K` bytes of a slice at `pos` are the elements of `c` exactly when each is. -/

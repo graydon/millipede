@@ -20,7 +20,7 @@ the program cannot be compiled until it is given with `mp prove`. The tests are 
 | `` `p.reach` is not generated: … `` | `step` has a contract about events, but `init` has a contract that is not about events or a precondition, or `init` returns through a reference; or the contracts did not give it, and the goal left is shown |
 | ``hint: a goal about an arena's cells in use usually needs the keys held in the invariant …`` | add `KeyStack` or `Holds` to the invariant, as described in [library.md](library.md) |
 | ``hint: the attempt ran out of its budget `mp.autoSafe.maxHeartbeats` …`` | the attempt costs more with each variable in scope and each read of one. Raise the option for this function, or move a loop or a branch into an `mp def` of its own. Lean's `maxHeartbeats` does not apply. |
-| ``hint: the pair borrow `(a[i]!, a[j]!)` takes two cells of one array …`` | the goal `False` is left of the obligation that the two indices differ. Require `i ≠ j`, or test it before the borrow. |
+| ``hint: the pair borrow `(a[i], a[j])` takes two cells of one array …`` | the goal `False` is left of the obligation that the two indices differ. Require `i ≠ j`, or test it before the borrow. |
 | `` `p.inv_init` was not proved automatically ``, `` `p.inv_step` was not proved automatically `` | the program's invariant is not established by `init`, or not kept by `step` |
 | `` `p.safe` is not generated: `g.safe` must be proved first `` | a function of the program has open obligations |
 | `` `p.safe` is not generated: `g` has a `requires`; give the program an `invariant` under which it holds `` | `step` has a precondition and the program has no invariant |
@@ -71,13 +71,12 @@ The tests are in `Tests/Tutorial.lean`, `Tests/MpDef.lean`, `Tests/MpDef2.lean`,
 
 | message | meaning |
 |---|---|
-| `cannot show that this index is below n …` | `a[i]` needs a literal or a loop counter. Write `a[i]!` with a precondition, or `a[i]?`. |
-| `` `Slots` have no checked forms … `` | use `put!`, `take!` and `s[i]!`, or an arena's checked operations |
+| `` `Slots` have no checked forms … `` | use `put`, `take` and `s[i]`, or an arena's checked operations |
 | ``use of `k` after it was moved (a linear value is used once)`` | a linear value was used again after it was given away |
 | ``linear … `k` … is used 2 times; it must be used exactly once`` | a linear value was used twice |
 | ``unused linear … `k` …: a linear value must be used exactly once …`` | a linear value was dropped. Consume it, store it or free it. |
 | ``linear variable `r` is used 1 time(s) in the then-branch but 0 time(s) in the else-branch …`` | every path must use a linear value the same number of times |
-| ``cannot copy the linear value … out of a place …`` | move a whole variable, or `take!` it out of `Slots` |
+| ``cannot copy the linear value … out of a place …`` | move a whole variable, or `take` it out of `Slots` |
 | `` `d` is used here while an overlapping place is borrowed with `&mut` by `r` … `` | while an exclusive borrow is live, use the place only through it |
 | `` `x` is written here while an overlapping place is borrowed with `&` … `` | a shared borrow allows only reads |
 | ``cannot assign through the shared reference `p` `` | the parameter or borrow is `&`, not `&mut` |

@@ -67,7 +67,7 @@ include hN
 mp def routeAt (s : &[UInt8; N]) (tlo thi : UInt64)
     requires tlo.toNat ≤ thi.toNat ∧ thi.toNat ≤ s.len.toNat : UInt64 := do
   let q := scan (&s) tlo thi 63 true
-  let n := q - tlo
+  let n := q -% tlo
   let a := pRoot
   let b := pIndex
   let c := pHello

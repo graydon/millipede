@@ -78,7 +78,7 @@ mp def putType (o : &mut OutBuf 512) (res : UInt64)
 /-- The length of the body of the resource `res`, where the counter's body is `n` and a line end. -/
 mp def bodyLen (res n : UInt64) : UInt64 :=
   if res == 0 then 129 else if res == 1 then 14 else if res == 2 then 34
-  else if res == 3 then decLen n + 1 else 0
+  else if res == 3 then decLen n +% 1 else 0
 
 /-- The body of the resource `res`. -/
 mp def putBody (o : &mut OutBuf 512) (res n : UInt64)

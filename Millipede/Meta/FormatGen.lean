@@ -811,7 +811,7 @@ def itemsText (S Sd F : Name) (sz : Nat) : List (String × String) :=
     for i in 0...fmtM do\n    \
       if i ≥ n then break\n    \
       if good then\n      \
-        good := {S}.parseAt (&s) (&mut pos) (&mut out[i]!)\n  \
+        good := {S}.parseAt (&s) (&mut pos) (&mut out[i])\n  \
     good"),
    (s!"the proof of the element parser's contract `{S}.parseItems.spec`", preamble ++
     s!"mp prove {Sd}.parseItems.spec := by\n  \
@@ -863,7 +863,7 @@ def itemsText (S Sd F : Name) (sz : Nat) : List (String × String) :=
         pos'.toNat ≤ pos.toNat + n.toNat * {sz} : Unit := do\n  \
     for i in 0...fmtM do\n    \
       if i ≥ n then break\n    \
-      {S}.writeAt (&mut d) (&mut pos) (&a[i]!)"),
+      {S}.writeAt (&mut d) (&mut pos) (&a[i])"),
    (s!"the proof of the element writer's contract `{S}.writeItems.spec`", preamble ++
     s!"mp prove {Sd}.writeItems.spec := by\n  \
   intro d dl pos n a\n  \

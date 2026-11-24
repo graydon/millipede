@@ -125,8 +125,8 @@ if [ "$selftest" = 1 ]; then
     fail "selftest: a truncated object was linked"
   fi
   # after an edit beyond the slack, linking the objects that were not compiled again is refused
-  edit A 'mp def mix (x : UInt64) : UInt64 := x * 3 + 7' \
-    'mp def mix (x : UInt64) : UInt64 := ((((x * 3 + 7) * 5 + 1) * 7 + 2) * 11 + 3) * 13 + 4'
+  edit A 'mp def mix (x : UInt64) : UInt64 := x *% 3 +% 7' \
+    'mp def mix (x : UInt64) : UInt64 := ((((x *% 3 +% 7) *% 5 +% 1) *% 7 +% 2) *% 11 +% 3) *% 13 +% 4'
   leanBuild A B C
   rm -rf "$T/build"
   scripts/modules.sh --target x64-linux "$T/units" "$T/build" "$T/prog-x64-linux" >/dev/null
@@ -154,8 +154,8 @@ echo "modules-check: (b) after an edit of C only C is compiled; A's and B's obje
 
 # (c) an edit of the client that changes its frame and the memory its callees run above
 record c
-edit C '  r := r + 1' '  let mut a : Arr UInt64 8 := Vector.replicate 8 0
-  a[3] := r + 1
+edit C '  r := r +% 1' '  let mut a : Arr UInt64 8 := Vector.replicate 8 0
+  a[3] := r +% 1
   r := a[3]'
 leanBuild C
 rebuild c "Tests.Sep.C " "Tests.Sep.A Tests.Sep.B"
@@ -164,8 +164,8 @@ echo "modules-check: (c) after C gets a local array only C is compiled; A's and 
 
 # (d) C calls its instance of a generic function of A before B calls its own
 record d
-edit C '    let v := B.blend r + A.mix 2 + A.addN (n := 5) 0' '    let w := A.addN (n := 5) 0
-    let v := B.blend r + A.mix 2 + w'
+edit C '    let v := B.blend r +% A.mix 2 +% A.addN (n := 5) 0' '    let w := A.addN (n := 5) 0
+    let v := B.blend r +% A.mix 2 +% w'
 leanBuild C
 rebuild d "Tests.Sep.C " "Tests.Sep.A Tests.Sep.B"
 checkRun 18
@@ -175,14 +175,14 @@ echo "modules-check: (d) after C calls the instances of a generic function in an
 # the program did not call before
 record e
 edit A 'end Millipede.Tests.Sep.A' '/-- A new function. -/
-mp def more (x : UInt64) : UInt64 := x + 200
+mp def more (x : UInt64) : UInt64 := x +% 200
 
 end Millipede.Tests.Sep.A'
 leanBuild A B C
 rebuild e "Tests.Sep.A " "Tests.Sep.B Tests.Sep.C"
 checkRun 18
 record e2
-edit C '    let v := B.blend r + A.mix 2 + w' '    let v := B.blend r + A.mix 2 + w + A.extra 0'
+edit C '    let v := B.blend r +% A.mix 2 +% w' '    let v := B.blend r +% A.mix 2 +% w +% A.extra 0'
 leanBuild C
 rebuild e2 "Tests.Sep.C " "Tests.Sep.A Tests.Sep.B"
 checkRun 118
@@ -191,7 +191,7 @@ echo "modules-check: (e) after a new function in A only A is compiled, and after
 # (f) an edit of A's body within the slack
 record f
 for t in x64-linux arm64-linux; do cp "$T/build/$t/Tests.Sep.A.sig" "$T/a-$t.sig"; done
-edit A 'mp def mix (x : UInt64) : UInt64 := x * 3 + 7' 'mp def mix (x : UInt64) : UInt64 := x * 3 + 8'
+edit A 'mp def mix (x : UInt64) : UInt64 := x *% 3 +% 7' 'mp def mix (x : UInt64) : UInt64 := x *% 3 +% 8'
 leanBuild A B C
 rebuild f "Tests.Sep.A " "Tests.Sep.B Tests.Sep.C"
 for t in x64-linux arm64-linux; do
@@ -203,8 +203,8 @@ echo "modules-check: (f) after an edit of A within the slack only A is compiled;
 
 # (g) an edit of A's body beyond the slack
 for t in x64-linux arm64-linux; do cp "$T/build/$t/Tests.Sep.B.mpo" "$T/b-old-$t.mpo"; done
-edit A 'mp def mix (x : UInt64) : UInt64 := x * 3 + 8' \
-  'mp def mix (x : UInt64) : UInt64 := ((((x * 3 + 8) * 5 + 1) * 7 + 2) * 11 + 3) * 13 + 4'
+edit A 'mp def mix (x : UInt64) : UInt64 := x *% 3 +% 8' \
+  'mp def mix (x : UInt64) : UInt64 := ((((x *% 3 +% 8) *% 5 +% 1) *% 7 +% 2) *% 11 +% 3) *% 13 +% 4'
 leanBuild A B C
 cat > "$T/expect.lean" <<'EOF'
 def mix (x : UInt64) : UInt64 := ((((x * 3 + 8) * 5 + 1) * 7 + 2) * 11 + 3) * 13 + 4

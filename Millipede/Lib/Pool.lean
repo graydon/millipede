@@ -39,10 +39,10 @@ The operations are the following `mp def`s, shown for `Pool8`.
 | `getIx (p : &Pool8) (x : Ix) : Result Unit UInt64` | `p.Inv` | the bit test |
 
 Access by key needs no check, because `p.Owns k`, which says that the key's cell is full, is the
-obligation of `p.slots[k.idx]!`. A client discharges `Owns` from the contracts, either through
+obligation of `p.slots[k.idx]`. A client discharges `Owns` from the contracts, either through
 the accounting of the keys it holds in `Alloc.Holds` or `Alloc.KeyStack`, or through the frame
 conditions of the calls before it. A client may also borrow the cell itself with
-`let r := &mut p.slots[i]!`.
+`let r := &mut p.slots[i]`.
 
 The invariant `Inv`, which says that a bit is set exactly when its cell is full and that `live`
 is the number of bits set, holds of `new` and is kept by every operation. Every operation has a
@@ -143,7 +143,7 @@ structure Pool.Key (T : Type) (n W : Nat) where
   tok : LinTok
 deriving Data
 
-/-- The value of a `take!` or `!` access to an empty `Slots Key` cell. Only the Core model reads
+/-- The value of a `take` or a read `s[i]` of an empty `Slots Key` cell. Only the Core model reads
 it, and only when the access's obligation that the cell is full fails, which `safe` excludes.
 Programs cannot name it, so it does not forge keys. -/
 instance {T : Type} {n W : Nat} : Inhabited (Pool.Key T n W) := ⟨⟨0, ⟨⟩⟩⟩
@@ -240,7 +240,7 @@ mp def Pool.findFree (p : &Pool T n W)
   let mut acc := n
   for j in 0...n do
     if acc != n then break
-    let w := p.bits[j >>> 6]!
+    let w := p.bits[j >>> 6]
     acc := if ((w >>> j) &&& 1) == 0 then j else n
   acc
 
@@ -256,11 +256,11 @@ mp def Pool.alloc (p : &mut Pool T n W) (v : T) requires p.Inv
   let i := Pool.findFree (&p)
   if i < n then
     let wi := i >>> 6
-    let w := p.bits[wi]!
+    let w := p.bits[wi]
     if ((w >>> i) &&& 1) == 0 then
-      let _ := p.slots.put! i v
-      p.bits[wi]! := w ||| (1 <<< i)
-      p.live := p.live +! 1
+      let _ := p.slots.put i v
+      p.bits[wi] := w ||| (1 <<< i)
+      p.live := p.live + 1
       ok (Pool.Key.mint T n W i)
     else err Full.mk
   else err Full.mk
@@ -274,11 +274,11 @@ mp def Pool.alloc! (p : &mut Pool T n W) (v : T) requires p.Inv ∧ p.live.toNat
       p'.used = p.used + 1 ∧ (∀ k', p.Owns k' → p'.Owns k' ∧ p'.cell k' = p.cell k') ∧
       p'.slots = p.slots.setCell result.idx.toNat (some v) : Pool.Key T n W := do
   let i := Pool.findFree (&p)
-  let _ := p.slots.put! i v
+  let _ := p.slots.put i v
   let wi := i >>> 6
-  let w := p.bits[wi]!
-  p.bits[wi]! := w ||| (1 <<< i)
-  p.live := p.live +! 1
+  let w := p.bits[wi]
+  p.bits[wi] := w ||| (1 <<< i)
+  p.live := p.live + 1
   Pool.Key.mint T n W i
 
 set_option mp.autoSafe false in
@@ -291,11 +291,11 @@ mp def Pool.free (p : &mut Pool T n W) (k : Pool.Key T n W) requires p.Inv ∧ p
       p'.slots = p.slots.setCell k.idx.toNat none : T := do
   let i := k.idx
   let _ := Pool.Key.burn T n W k
-  let v := p.slots.take! i
+  let v := p.slots.take i
   let wi := i >>> 6
-  let w := p.bits[wi]!
-  p.bits[wi]! := w &&& ~~~(1 <<< i)
-  p.live := p.live -! 1
+  let w := p.bits[wi]
+  p.bits[wi] := w &&& ~~~(1 <<< i)
+  p.live := p.live - 1
   v
 
 set_option mp.autoSpec false in
@@ -303,7 +303,7 @@ set_option mp.autoSpec false in
 mp def Pool.get (p : &Pool T n W) (k : &Pool.Key T n W) requires p.Owns k
     ensures p.slots.cell k.idx.toNat = some result : T :=
   let i := k.idx
-  p.slots[i]!
+  p.slots[i]
 
 set_option mp.autoSpec false in
 /-- Write the cell of a key, with no run-time check. The invariant and the live count are kept. -/
@@ -311,7 +311,7 @@ mp def Pool.set (p : &mut Pool T n W) (k : &Pool.Key T n W) (v : T) requires p.O
     ensures (p.Inv → p'.Inv) ∧ p'.slots = p.slots.setCell k.idx.toNat (some v) ∧
       p'.live = p.live : Unit := do
   let i := k.idx
-  p.slots[i]! := v
+  p.slots[i] := v
   ()
 
 /-- The copyable index of a key. -/
@@ -327,8 +327,8 @@ mp def Pool.getIx (p : &Pool T n W) (x : Pool.Ix T n W) requires p.Inv
       | .error _ => p.slots.cell x.idx.toNat = none : Result Unit T :=
   let i := x.idx
   if i < n then
-    let w := p.bits[i >>> 6]!
-    if ((w >>> i) &&& 1) == 0 then err () else ok p.slots[i]!
+    let w := p.bits[i >>> 6]
+    if ((w >>> i) &&& 1) == 0 then err () else ok p.slots[i]
   else err ()
 
 /-- The live count. -/

@@ -25,7 +25,7 @@ variable (n : Nat)
 mp def gTri (x y : UInt64) : UInt64 := do
   let mut s := x
   for i in 0...n do
-    s := s * 3 + (y >>> i) % 5
+    s := s *% 3 +% (y >>> i) % 5
   s
 
 end
@@ -39,7 +39,7 @@ mp def gPair (a : &mut A.S) (x y : UInt64) : UInt64 := do
   let k2 := A.alloc! (&mut a) y
   let v := A.free (&mut a) k1
   let w := A.free (&mut a) k2
-  v * 3 + w
+  v *% 3 +% w
 
 end
 

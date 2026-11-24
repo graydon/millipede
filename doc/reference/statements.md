@@ -8,7 +8,7 @@ its meaning and accepts only the forms described here.
 |---|---|
 | `let x := e`, `let x : T := e` | binds `x` for the rest of the block |
 | `let mut x := e` | binds a variable that can be assigned |
-| `x := e`, `p.f := e`, `a[i] := e`, `a[i]! := e` | assigns a variable or a part of one |
+| `x := e`, `p.f := e`, `a[i] := e` | assigns a variable or a part of one |
 | `if c then … else if c then … else …` | runs one branch |
 | `match e with \| … => …` | runs the arm of the value's constructor |
 | `for i in lo...hi do …`, `for i in lo...=hi do …` | a bounded loop |
@@ -30,10 +30,10 @@ mp def jumps (x : UInt64) : UInt64 := do
   let mut n := 0
   for i in 0...10 do
     if i % 3 == 0 then continue
-    s := s + i
+    s := s +% i
     if s > x then break
-    n := n + 1
-  s * 100 + n
+    n := n +% 1
+  s *% 100 +% n
 ```
 
 A statement that follows `break`, `continue` or `return` in the same block can never run, and it
@@ -53,7 +53,7 @@ of the same name, but not a reference.
 An assignment replaces the value of a variable or of a part of one. `x := e` assigns the
 variable `x`, `p.f := e` assigns the field `f` of `p`, and `a[i] := e` assigns an element of an
 array or a slice. The index of an assigned element follows the same rules as a read, so
-`a[i]! := e` assigns with the obligation that `i` is in range. `Tests/Reactor.lean` assigns
+`a[i] := e` assigns with the obligation that `i` is in range. `Tests/Reactor.lean` assigns
 fields through an exclusive reference:
 
 ```lean
@@ -61,8 +61,8 @@ mp def rPush (r : &mut Ring) (c : UInt64) requires RInv r ∧ r.n.toNat < 8
     ensures RInv r' : Unit := do
   let k := Pool8.alloc! (&mut r.pool) c
   let i := r.n
-  let _ := r.keys.put! i k
-  r.n := i +! 1
+  let _ := r.keys.put i k
+  r.n := i + 1
   ()
 ```
 
@@ -80,7 +80,7 @@ part may be another `if`, and as a statement it may be left out, in which case n
 ```lean
 mp def enter (d : &mut Depth) requires d.cur < 8 ∧ d.max ≤ 8
     ensures d'.cur = d.cur + 1 ∧ d'.max ≤ 8 : Unit := do
-  d.cur := d.cur +! 1
+  d.cur := d.cur + 1
   if d.max < d.cur then d.max := d.cur
 ```
 
@@ -113,13 +113,13 @@ counter `i` from `lo` up to, but not including, `hi`. The form `for i in lo...=h
 mp def ranges (x : UInt64) : UInt64 := do
   let mut a := 0
   for i in 3...6 do
-    a := a * 10 + i
+    a := a *% 10 +% i
   for i in 1...=2 do
-    a := a * 10 + i
+    a := a *% 10 +% i
   for i in 5...2 do
-    a := a + 1000000
+    a := a +% 1000000
   for i in x...4 do
-    a := a * 10 + i
+    a := a *% 10 +% i
   a
 ```
 
@@ -135,9 +135,9 @@ mp def capped (n : UInt64) : UInt64 := do
   let mut n := n
   let mut c := 0
   for i in 0...min n 5 do
-    n := n + 1
-    c := c + 1
-  c * 100 + n
+    n := n +% 1
+    c := c +% 1
+  c *% 100 +% n
 ```
 
 An inclusive upper bound must be below 2^64 − 1, since the counter would otherwise wrap around.

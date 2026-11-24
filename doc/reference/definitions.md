@@ -33,7 +33,7 @@ types, its result type and its body, which is either an expression or a block of
 
 ```lean
 mp def clampAdd (x y : UInt64) : UInt64 :=
-  let s := x + y
+  let s := x +% y
   if s < x then 18446744073709551615 else s
 ```
 
@@ -61,7 +61,7 @@ fields:
 ```lean
 mp def enter (d : &mut Depth) requires d.cur < 8 ∧ d.max ≤ 8
     ensures d'.cur = d.cur + 1 ∧ d'.max ≤ 8 : Unit := do
-  d.cur := d.cur +! 1
+  d.cur := d.cur + 1
   if d.max < d.cur then d.max := d.cur
 ```
 
@@ -74,7 +74,7 @@ length `s.len`, which the caller fills in from the slice it passes. The function
 ```lean
 mp def fillS (s : &mut [UInt64; 8]) (v : UInt64) : Unit := do
   for i in 0...s.len do
-    s[i] := v * 3 + i
+    s[i] := v *% 3 +% i
 ```
 
 How references and slices are borrowed and passed at a call is described in
@@ -90,7 +90,7 @@ following function the precondition makes the index `k` safe:
 ```lean
 mp def closerOf (k : UInt64) requires k ≤ 3 : UInt64 :=
   let closers : Arr UInt64 4 := #v[41, 93, 125, 0]
-  closers[k]!
+  closers[k]
 ```
 
 A precondition may use predicates defined in Lean, such as `IsKind k` for `def IsKind (k :
@@ -105,7 +105,7 @@ together are the function's contract. `Tests/Contracts.lean` has a function with
 
 ```lean
 mp def inc (x : UInt64) requires x.toNat < 10 ensures result.toNat = x.toNat + 1 : UInt64 :=
-  x + 1
+  x +% 1
 ```
 
 `mp def` tries to prove the contract when the function is defined, and when it cannot, it says
@@ -465,8 +465,8 @@ and proved once. A variable is one of four kinds. A type is `(T : Type) [Data T]
 variable (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat)
 mp def Log.add (l : &mut Log T n) (v : T) requires l.len.toNat < n
     ensures l'.len = l.len + 1 : Unit := do
-  l.items[l.len]! := v
-  l.len := l.len + 1
+  l.items[l.len] := v
+  l.len := l.len +% 1
 ```
 
 A definition takes the variables it mentions and those that the types of these mention. It takes

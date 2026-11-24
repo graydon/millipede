@@ -32,10 +32,10 @@ def Twice (k r : UInt64) : Prop := r = k + k ∧ Small k
 #guard_msgs in
 mp def pick (k : UInt64) requires Small k : UInt64 :=
   let t : Arr UInt64 4 := #v[1, 2, 3, 4]
-  t[k]!
+  t[k]
 
 #guard_msgs in
-mp def dbl (k : UInt64) requires Small k ensures Twice k result : UInt64 := k + k
+mp def dbl (k : UInt64) requires Small k ensures Twice k result : UInt64 := k +% k
 
 /-- info: the obligations of `pick0` were not discharged automatically; prove them with `mp prove pick0.safe := …` (the goal is `pick0.SafeGoal`); left:
 k : UInt64
@@ -45,14 +45,14 @@ h : Small k
 set_option mp.unfoldPreds false in
 mp def pick0 (k : UInt64) requires Small k : UInt64 :=
   let t : Arr UInt64 4 := #v[1, 2, 3, 4]
-  t[k]!
+  t[k]
 
 -- A root invariant given by a predicate is proved automatically for `init` and for each step.
 def Bounded (r : UInt64) : Prop := r ≤ 10
 mp def bInit : UInt64 := 0
 mp def bStep (r : &mut UInt64) : Unit := do
   if r < 10 then
-    r := r + 1
+    r := r +% 1
     ()
   else ()
 
@@ -67,10 +67,10 @@ example : ∀ ω n, Bounded (bounded.run ω n).1 := bounded.inv
 
 mp def underBudget (seen : Q byte) (cap : Q KiB) requires cap ≤ 64
     ensures result = true → seen.toNat < cap.toNat * 1024 : Bool :=
-  seen < cap.to! byte
+  seen < cap.to byte
 
 #guard_msgs in
-mp def countIn (n : UInt64) : UInt64 := if underBudget (byte n) (KiB 1) then n +! 1 else 0
+mp def countIn (n : UInt64) : UInt64 := if underBudget (byte n) (KiB 1) then n + 1 else 0
 example : countIn.SafeGoal := countIn.safe
 
 example (n : UInt64) (h : (underBudget n 1).run.fst = true) : n.toNat < 1024 := by
@@ -108,7 +108,7 @@ example : ∀ c, (firstOf c).run ≤ 3 := firstOf.post
 mp def count4 (x : UInt64) ensures result = 4 : UInt64 := do
   let mut acc := 0
   for i in 0...4 do
-    acc := acc + 1
+    acc := acc +% 1
   acc
 mp prove count4.spec := by
   intro x; vcgen [count4] invariants
@@ -138,8 +138,8 @@ hint: a goal about an arena's cells in use usually needs the keys held in the in
 mp def hPush (r : &mut Hold) (v : UInt64) requires WeakInv r ∧ r.n < 8 : Unit := do
   let k := Pool8.alloc! (&mut r.pool) v
   let i := r.n
-  let _ := r.keys.put! i k
-  r.n := i +! 1
+  let _ := r.keys.put i k
+  r.n := i + 1
   ()
 
 example (r : Hold) : Prop := Pool8.impl.KeyStack r.pool r.keys r.n
@@ -154,7 +154,7 @@ mp def sayB (msg : Bytes) : Unit := ()
 -- A caller of a definition that failed gets its own message.
 /-- error: type mismatch: expected UInt64, but this has type Bool -/
 #guard_msgs in
-mp def broken (x : UInt64) : UInt64 := x + true
+mp def broken (x : UInt64) : UInt64 := x +% true
 /-- error: `broken` was not defined because of the error above (at its `mp def`) -/
 #guard_msgs in
 mp def callsBroken (x : UInt64) : UInt64 := broken x
@@ -166,13 +166,13 @@ The report tells a proof by `mp_auto` apart from one written by hand. -/
 set_option mp.autoSafe false in
 mp def pickA (k : UInt64) requires Small k : UInt64 :=
   let t : Arr UInt64 4 := #v[1, 2, 3, 4]
-  t[k]!
+  t[k]
 mp prove pickA.safe := by mp_auto
 
 set_option mp.autoSafe false in
 mp def pickH (k : UInt64) requires Small k : UInt64 :=
   let t : Arr UInt64 4 := #v[1, 2, 3, 4]
-  t[k]!
+  t[k]
 mp prove pickH.safe := by
   mp_auto
 

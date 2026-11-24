@@ -29,11 +29,11 @@ mp def ppSwap (r : &mut (UInt64 × UInt64)) : Unit := do
   ()
 
 mp def ppBump (r : &mut (UInt64 × UInt64)) (d : UInt64) : UInt64 := do
-  r.fst := r.fst + d
-  r.snd := r.snd * 3 + r.fst
+  r.fst := r.fst +% d
+  r.snd := r.snd *% 3 +% r.fst
   r.fst ^^^ r.snd
 
-mp def ppSum (r : &(UInt64 × UInt64)) : UInt64 := r.fst * 5 + r.snd
+mp def ppSum (r : &(UInt64 × UInt64)) : UInt64 := r.fst *% 5 +% r.snd
 
 mp def ppSwap2 (a : &mut UInt64) (b : &mut UInt64) : Unit := do
   let t := a
@@ -43,9 +43,9 @@ mp def ppSwap2 (a : &mut UInt64) (b : &mut UInt64) : Unit := do
 
 /-- One step on two words through `&mut`. -/
 mp def psStep (a : &mut UInt64) (b : &mut UInt64) (d : UInt64) : Unit := do
-  let t := a * 3 + d
+  let t := a *% 3 +% d
   a := b ^^^ t
-  b := t + 1
+  b := t +% 1
   ()
 
 /-- The two results of `psStep`, returned exchanged: the words arrive in the registers of the
@@ -66,7 +66,7 @@ mp def pSwapRes (x y : UInt64) : UInt64 := do
   let mut b := y
   let _ := psSwapCall (&mut a) (&mut b) 5
   let _ := psSwapCall (&mut b) (&mut a) 9
-  a * 7 + b
+  a *% 7 +% b
 
 def refPSwapRes (l : List UInt64) : UInt64 :=
   let step (a b d : UInt64) : UInt64 × UInt64 := let t := a * 3 + d; (b ^^^ t, t + 1)
@@ -79,8 +79,8 @@ def refPSwapRes (l : List UInt64) : UInt64 :=
 mp def pSwapArg (x y : UInt64) : UInt64 := do
   let mut a := mkArr x y
   let i := x % 8
-  let j := (x + 1) % 8
-  let k := (j + 1 + y % 6) % 8
+  let j := (x +% 1) % 8
+  let k := (j +% 1 +% y % 6) % 8
   let _ := ppSwap (&mut (a[i], a[j]))
   let _ := ppSwap (&mut (a[k], a[j]))
   hash8 a
@@ -101,9 +101,9 @@ def refPSwapArg (a : List UInt64) : UInt64 :=
 mp def pBumpArg (x y : UInt64) : UInt64 := do
   let mut a := mkArr x y
   let i := y % 8
-  let j := (y + 3) % 8
+  let j := (y +% 3) % 8
   let r := ppBump (&mut (a[i], a[j])) x
-  hash8 a * 3 + r
+  hash8 a *% 3 +% r
 
 def refPBumpArg (a : List UInt64) : UInt64 :=
   let (x, y) := toNat2 a
@@ -119,9 +119,9 @@ def refPBumpArg (a : List UInt64) : UInt64 :=
 mp def pSumArg (x y : UInt64) : UInt64 :=
   let a := mkArr x y
   let i := x % 8
-  let j := (x + 5) % 8
+  let j := (x +% 5) % 8
   let s := ppSum (&(a[i], a[j]))
-  s + hash8 a
+  s +% hash8 a
 
 def refPSumArg (a : List UInt64) : UInt64 :=
   let (x, y) := toNat2 a
@@ -133,10 +133,10 @@ def refPSumArg (a : List UInt64) : UInt64 :=
 /-- A scoped `&mut` pair borrow whose fields go to a callee as two `&mut` arguments. -/
 mp def pBorrowFields (x y : UInt64) : UInt64 := do
   let mut a := mkArr x y
-  let i := (x + y) % 8
-  let j := (x + y + 1) % 8
+  let i := (x +% y) % 8
+  let j := (x +% y +% 1) % 8
   let _ := (let r := &mut (a[i], a[j]); ppSwap2 (&mut r.fst) (&mut r.snd))
-  a[i]! := a[i]! + 1
+  a[i] := a[i] +% 1
   hash8 a
 
 def refPBorrowFields (a : List UInt64) : UInt64 :=
@@ -151,8 +151,8 @@ def refPBorrowFields (a : List UInt64) : UInt64 :=
 mp def pBorrowShr (x y : UInt64) : UInt64 :=
   let a := mkArr y x
   let i := y % 8
-  let j := (y + 7) % 8
-  let s := (let r := &(a[i], a[j]); r.fst * 9 + r.snd)
+  let j := (y +% 7) % 8
+  let s := (let r := &(a[i], a[j]); r.fst *% 9 +% r.snd)
   s ^^^ hash8 a
 
 def refPBorrowShr (a : List UInt64) : UInt64 :=
@@ -171,18 +171,18 @@ structure DArena where
 deriving Data
 
 mp def sBump (x : &mut UInt64) (c : &mut UInt64) (d : UInt64) : UInt64 := do
-  c := c * 3 + 1
-  x := x + d + c
+  c := c *% 3 +% 1
+  x := x +% d +% c
   x ^^^ c
 
 /-- An arena's counter and one of its cells passed together, with the counter written back first. -/
 mp def sCellArgs (x y : UInt64) : UInt64 := do
   let mut a := { count := x, cells := (Slots.empty 4 : Slots UInt64 4), tag := y : DArena }
   let k := y % 4
-  let _ := a.cells.put! k (x + y)
-  let r := sBump (&mut a.cells[k]!) (&mut a.count) x
-  let v := a.cells.take! k
-  r + v * 7 + a.count * 3 + a.tag
+  let _ := a.cells.put k (x +% y)
+  let r := sBump (&mut a.cells[k]) (&mut a.count) x
+  let v := a.cells.take k
+  r +% v *% 7 +% a.count *% 3 +% a.tag
 
 def refSCellArgs (a : List UInt64) : UInt64 :=
   let (x, y) := toNat2 a
@@ -202,14 +202,14 @@ The first write-back goes through a full cell, which keeps every cell's occupanc
 mp def sTwoCells (x y : UInt64) : UInt64 := do
   let mut s := (Slots.empty 4 : Slots DCell 4)
   let i := x % 4
-  let j := (i + 1 + y % 3) % 4
-  let _ := s.put! i { v := x, n := y : DCell }
-  let _ := s.put! j { v := y, n := x : DCell }
-  let r1 := sBump (&mut s[j]!.n) (&mut s[i]!.v) y
-  let r2 := sBump (&mut s[i]!.n) (&mut s[i]!.v) y
-  let a := s.take! i
-  let b := s.take! j
-  r1 + r2 + a.v * 3 + a.n * 5 + b.v * 7 + b.n * 11
+  let j := (i +% 1 +% y % 3) % 4
+  let _ := s.put i { v := x, n := y : DCell }
+  let _ := s.put j { v := y, n := x : DCell }
+  let r1 := sBump (&mut s[j].n) (&mut s[i].v) y
+  let r2 := sBump (&mut s[i].n) (&mut s[i].v) y
+  let a := s.take i
+  let b := s.take j
+  r1 +% r2 +% a.v *% 3 +% a.n *% 5 +% b.v *% 7 +% b.n *% 11
 
 def refSTwoCells (a : List UInt64) : UInt64 :=
   let (x, y) := toNat2 a

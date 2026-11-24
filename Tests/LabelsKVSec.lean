@@ -56,22 +56,22 @@ mp def serve (tab : &mut Arr FormatKV.Entry 4) (q : &KReq) (resp : &mut KResp) :
   if op == 1 then
     if i < 4 then
       resp.status := 0
-      resp.val := tab[i]!.val
+      resp.val := tab[i].val
     else
       resp.status := 2
       resp.code := 2
   else if op == 2 then
     let j := if i < 4 then i else freeSlot (&tab)
     if j < 4 then
-      tab[j]! := { used := 1, key := q.key, val := q.val }
+      tab[j] := { used := 1, key := q.key, val := q.val }
       resp.status := 1
     else
       resp.status := 2
       resp.code := 1
   else if i < 4 then
-    let mut e := tab[i]!
+    let mut e := tab[i]
     e.used := 0
-    tab[i]! := e
+    tab[i] := e
     resp.status := 1
   else
     resp.status := 2
@@ -106,8 +106,8 @@ mp def fill (inb : &mut Sec .untrusted (Arr UInt8 256)) (inLen : &mut UInt64) (e
     Unit := do
   let n := inLen
   let k := kvRead 0 (&mut inb[n..256])
-  let stop := k == 0 || k > 256 -! n
-  let m := if stop then n else n +! k
+  let stop := k == 0 || k > 256 - n
+  let m := if stop then n else n + k
   inLen := m
   eof := if stop || m == 256 then 1 else eof
 
@@ -174,9 +174,9 @@ run_cmd do
 #guard_msgs in
 /-- Stores a raw input byte in the store. -/
 mp def badStore (r : &mut Srv) : Unit := do
-  let mut e := r.tab[0]!
-  e.used := r.inb[0]!.toUInt64
-  r.tab[0]! := e
+  let mut e := r.tab[0]
+  e.used := r.inb[0].toUInt64
+  r.tab[0] := e
 
 /-- error: the extern "write" receives data labelled Integ.untrusted at its sink, which is labelled Integ.trusted; the data comes from field `inb` of `r` -/
 #guard_msgs in
@@ -189,16 +189,16 @@ mp def badEcho (r : &mut Srv) : Unit := do
 #guard_msgs in
 /-- Writes the store only when a raw input byte is 1. -/
 mp def badBranch (r : &mut Srv) : Unit := do
-  if r.inb[0]! == 1 then
-    let mut e := r.tab[0]!
+  if r.inb[0] == 1 then
+    let mut e := r.tab[0]
     e.used := 1
-    r.tab[0]! := e
+    r.tab[0] := e
 
 /-- error: the endorser `KReq.parseAt` is called under a test of data labelled Integ.untrusted; the data comes from field `inb` of `r`; an endorser may be called only where every test before it is on data labelled Integ.trusted -/
 #guard_msgs in
 /-- Parses a request only when a raw input byte is 1. -/
 mp def badGate (r : &mut Srv) : Unit := do
-  if r.inb[0]! == 1 then
+  if r.inb[0] == 1 then
     let n := r.inLen
     let _ := handle (&r.inb[0..n]) (&mut r.pos) (&mut r.req) (&mut r.tab) (&mut r.resp)
       (&mut r.out[0..64])
@@ -207,7 +207,7 @@ mp def badGate (r : &mut Srv) : Unit := do
 #guard_msgs in
 /-- Passes an input byte where `fill` declares a trusted length. -/
 mp def badFill (r : &mut Srv) : Unit := do
-  let mut k := r.inb[0]!.toUInt64
+  let mut k := r.inb[0].toUInt64
   fill (&mut r.inb) (&mut k) (&mut r.eof)
 
 section

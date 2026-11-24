@@ -19,7 +19,7 @@ only the tail constructor's placements, and a `Slots` value has no tags, so an e
 represented by any bytes. A constructor `dropCtor` that builds `(a, Slots.empty)`, keeping the
 result and dropping the view's cells, therefore has a valid layout certificate and the pair's plan.
 
-A body that writes `r[0]! := 5` and hands back `dropCtor ((), r)` passes all those checks, yet its
+A body that writes `r[0] := 5` and hands back `dropCtor ((), r)` passes all those checks, yet its
 handed-back view is empty. The lens write-back leaves the array as it was, while the machine, which
 writes through the pointer, holds `5` at element `0`. `dropCtor` has no hand-back certificate,
 because its value does not have its arguments' occupancies, so `Exp.HB` fails and `compile`
@@ -60,12 +60,12 @@ def dropCtor : Ctor [Ty.unit, Ty.view Ty.u64 2] (.pair Ty.unit (Ty.view Ty.u64 2
 /-- The slice `a[0..1]` of the array variable. -/
 def slice : Place [Ty.arr Ty.u64 2] (Ty.view Ty.u64 2) := .range (.var .here) (.lit 0) (.lit 1)
 
-/-- The borrow body `r[0]! := 5; dropCtor ((), r)`. -/
+/-- The borrow body `r[0] := 5; dropCtor ((), r)`. -/
 def body : Exp [Ty.view Ty.u64 2, Ty.arr Ty.u64 2] (.pair Ty.unit (Ty.view Ty.u64 2)) :=
   .assign (.slot (.var .here) (.lit 0)) (.lit 5)
     (.mk dropCtor (.cons (.lit ()) (.cons (.var .here) .nil)))
 
-/-- `let _ := { let r = &mut a[0..1]; r[0]! := 5; dropCtor ((), r) }; ()`. -/
+/-- `let _ := { let r = &mut a[0..1]; r[0] := 5; dropCtor ((), r) }; ()`. -/
 def badBorrow : Exp [Ty.arr Ty.u64 2] Ty.unit :=
   .borrowMut slice body (.atom (.lit ()))
 
@@ -86,7 +86,7 @@ def goodCtor : Ctor [Ty.unit, Ty.view Ty.u64 2] (.pair Ty.unit (Ty.view Ty.u64 2
   ⟨"pair", .struct, fun env => (env.get .here, env.get (.there .here)),
     some ⟨CtorLaw.pair Ty.unit (Ty.view Ty.u64 2)⟩, some ⟨fun | .cons _ (.cons _ .nil) => rfl⟩⟩
 
-/-- The borrow body `r[0]! := 5; goodCtor ((), r)`. -/
+/-- The borrow body `r[0] := 5; goodCtor ((), r)`. -/
 def goodBody : Exp [Ty.view Ty.u64 2, Ty.arr Ty.u64 2] (.pair Ty.unit (Ty.view Ty.u64 2)) :=
   .assign (.slot (.var .here) (.lit 0)) (.lit 5)
     (.mk goodCtor (.cons (.lit ()) (.cons (.var .here) .nil)))

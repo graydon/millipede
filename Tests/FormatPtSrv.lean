@@ -120,8 +120,8 @@ mp def pserve (acc : &mut Acc) (q : &PReq) (resp : &mut PResp)
       (acc'.model, resp'.toVal) = ptServe acc.model q.toVal : Unit := do
   resp.seq := q.seq
   if q.op == 1 then
-    acc.sx := (acc.sx + q.pt.x) % 4294967296
-    acc.sy := (acc.sy + q.pt.y) % 4294967296
+    acc.sx := (acc.sx +% q.pt.x) % 4294967296
+    acc.sy := (acc.sy +% q.pt.y) % 4294967296
   else
     acc.sx := 0
     acc.sy := 0

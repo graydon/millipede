@@ -186,7 +186,7 @@ is the simp form that the automatic discharge of `Place.backOk` uses. -/
   · simp [hk]
 
 /-- Which cells are full after a cell is replaced, in the simp form used for writes through a
-view's elements `r[i]! := …`. -/
+view's elements `r[i] := …`. -/
 @[simp] theorem Slots.isFull_setCell {α : Type} {n : Nat} (s : Slots α n) (i : Nat) (o : Option α)
     (k : Nat) : (s.setCell i o).isFull k = if k = i ∧ i < n then o.isSome else s.isFull k := by
   unfold Slots.isFull Slots.cell Slots.setCell

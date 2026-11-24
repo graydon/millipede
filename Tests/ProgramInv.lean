@@ -35,7 +35,7 @@ mp def cInit : C := { n := 0, hits := 0 }
 
 mp def cStep (r : &mut C) requires r.n.toNat < 10 ensures r'.n.toNat < 10 : Unit := do
   let a := r.n
-  let a2 := if a < 9 then a + 1 else 0
+  let a2 := if a < 9 then a +% 1 else 0
   r.n := a2
   ()
 
@@ -61,7 +61,7 @@ mp def eStep (r : &mut C) requires r.n.toNat < 10 : Unit := do
   let c := sysRead 0
   if c < 256 then
     if r.n < 9 then
-      r.n := r.n + 1
+      r.n := r.n +% 1
       ()
     else ()
   else ()
@@ -80,7 +80,7 @@ example : eProg.Safe := eProg.safe
 def Even64 (x : UInt64) : Prop := x.toNat % 2 = 0
 
 mp def twoStep (r : &mut C) requires Even64 r.n : Unit := do
-  r.n := r.n + 2
+  r.n := r.n +% 2
   ()
 
 /-- info: `twoProg.inv_init` was not proved automatically; prove it with `mp prove twoProg.inv_init := …` (the goal is `Millipede.Tests.ProgramInv.twoProg.InvInitGoal`)

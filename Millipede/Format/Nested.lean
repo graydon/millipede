@@ -50,13 +50,13 @@ mp def parseLen (s : &[UInt8; N]) (pos : &mut UInt64) (k : UInt64) (big : Bool) 
     ensures LenParsed k.toNat (endian big) max.toNat (Slots.bytes s s.len.toNat) pos result pos'
       fin' ∧ (result = true → pos'.toNat ≤ fin'.toNat ∧ fin'.toNat ≤ s.len.toNat) : Bool := do
   let p := pos
-  if s.len - p < k then return false
+  if s.len -% p < k then return false
   let n := getU (&s) p k big
   if n > max then return false
-  let q := p + k
-  if s.len - q < n then return false
+  let q := p +% k
+  if s.len -% q < n then return false
   pos := q
-  fin := q + n
+  fin := q +% n
   true
 
 set_option mp.autoSpec false in
@@ -66,7 +66,7 @@ mp def writeLen (d : &mut [UInt8; N]) (start : UInt64) (k : UInt64) (big : Bool)
     requires start.toNat + k.toNat ≤ d.len.toNat ∧ k.toNat ≤ 8
     ensures Writes d d' start.toNat
       (encUint k.toNat (endian big) (fin.toNat - start.toNat - k.toNat)) : Unit := do
-  let n := if fin ≤ start + k then 0 else fin - (start + k)
+  let n := if fin ≤ start +% k then 0 else fin -% (start +% k)
   let _ := putU (&mut d) start k big n
 end
 

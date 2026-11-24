@@ -22,7 +22,7 @@ namespace Millipede
 /-- A copyable type, whose values are not linear. Under a binder `variable (T : Type) [Data T]` the
 linearity of `T` is unknown, because `Data.linear T` does not reduce, so `mp def` treats `T` as
 linear. An instance `[Data.Copy T]` says that it is not, so a generic function may copy a `T` out
-of a place with `a[i]!`. Instances for closed types are found by `decide`. -/
+of a place with `a[i]`. Instances for closed types are found by `decide`. -/
 class Data.Copy (α : Type) [Data α] : Prop where
   linear_false : Data.linear α = false
 

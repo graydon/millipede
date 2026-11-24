@@ -51,11 +51,11 @@ macro "mp_cost " tag:ident n:num hi:num : command => do
       items : Vector UInt64 $n
     deriving Data, Inhabited)
   let c2 ← `(mp def $(sx "touch") (s : &mut $big) (d : UInt64) : Unit := do
-      s.count := s.count + d
-      s.items[1] := s.items[1] + d
+      s.count := s.count +% d
+      s.items[1] := s.items[1] +% d
       ())
-  let c3 ← `(mp def $(sx "peek") (s : &$big) (d : UInt64) : UInt64 := s.count + s.items[1] + d)
-  let c4 ← `(mp def $(sx "take") (s : $big) (d : UInt64) : UInt64 := s.count + s.items[1] + d)
+  let c3 ← `(mp def $(sx "peek") (s : &$big) (d : UInt64) : UInt64 := s.count +% s.items[1] +% d)
+  let c4 ← `(mp def $(sx "take") (s : $big) (d : UInt64) : UInt64 := s.count +% s.items[1] +% d)
   let c5 ← `(mp def $(sx "mut2") : Unit := do
       let mut s := { count := 0, items := Vector.replicate $n 7 : $big }
       let _ := $(sx "touch") (&mut s) 1
@@ -76,7 +76,7 @@ macro "mp_cost " tag:ident n:num hi:num : command => do
       let s := { count := 0, items := Vector.replicate $n 7 : $big }
       let a := $(sx "peek") (&s) 1
       let b := $(sx "peek") (&s) a
-      let _x := Examples.sysExit (a + b)
+      let _x := Examples.sysExit (a +% b)
       ())
   let c8 ← `(mp def $(sx "shr6") : Unit :=
       let s := { count := 0, items := Vector.replicate $n 7 : $big }
@@ -86,13 +86,13 @@ macro "mp_cost " tag:ident n:num hi:num : command => do
       let d := $(sx "peek") (&s) c
       let e := $(sx "peek") (&s) d
       let f := $(sx "peek") (&s) e
-      let _x := Examples.sysExit (a + b + c + d + e + f)
+      let _x := Examples.sysExit (a +% b +% c +% d +% e +% f)
       ())
   let c9 ← `(mp def $(sx "val2") : Unit :=
       let s := { count := 0, items := Vector.replicate $n 7 : $big }
       let a := $(sx "take") s 1
       let b := $(sx "take") s a
-      let _x := Examples.sysExit (a + b)
+      let _x := Examples.sysExit (a +% b)
       ())
   let c10 ← `(mp def $(sx "val6") : Unit :=
       let s := { count := 0, items := Vector.replicate $n 7 : $big }
@@ -102,95 +102,95 @@ macro "mp_cost " tag:ident n:num hi:num : command => do
       let d := $(sx "take") s c
       let e := $(sx "take") s d
       let f := $(sx "take") s e
-      let _x := Examples.sysExit (a + b + c + d + e + f)
+      let _x := Examples.sysExit (a +% b +% c +% d +% e +% f)
       ())
   -- scoped borrows `let r := &mut s` and `let r := &s`, which elaborate to borrows instead of calls
   let c11 ← `(mp def $(sx "bmut2") : Unit := do
       let mut s := { count := 0, items := Vector.replicate $n 7 : $big }
-      let _ := (do let r := &mut s; r.count := r.count + 1; ())
-      let _ := (do let r := &mut s; r.count := r.count + 1; ())
+      let _ := (do let r := &mut s; r.count := r.count +% 1; ())
+      let _ := (do let r := &mut s; r.count := r.count +% 1; ())
       let _x := Examples.sysExit s.count
       ())
   let c12 ← `(mp def $(sx "bmut6") : Unit := do
       let mut s := { count := 0, items := Vector.replicate $n 7 : $big }
-      let _ := (do let r := &mut s; r.count := r.count + 1; ())
-      let _ := (do let r := &mut s; r.count := r.count + 1; ())
-      let _ := (do let r := &mut s; r.count := r.count + 1; ())
-      let _ := (do let r := &mut s; r.count := r.count + 1; ())
-      let _ := (do let r := &mut s; r.count := r.count + 1; ())
-      let _ := (do let r := &mut s; r.count := r.count + 1; ())
+      let _ := (do let r := &mut s; r.count := r.count +% 1; ())
+      let _ := (do let r := &mut s; r.count := r.count +% 1; ())
+      let _ := (do let r := &mut s; r.count := r.count +% 1; ())
+      let _ := (do let r := &mut s; r.count := r.count +% 1; ())
+      let _ := (do let r := &mut s; r.count := r.count +% 1; ())
+      let _ := (do let r := &mut s; r.count := r.count +% 1; ())
       let _x := Examples.sysExit s.count
       ())
   let c13 ← `(mp def $(sx "bshr2") : Unit :=
       let s := { count := 0, items := Vector.replicate $n 7 : $big }
-      let a := (let r := &s; r.count + r.items[1] + 1)
-      let b := (let r := &s; r.count + r.items[1] + a)
-      let _x := Examples.sysExit (a + b)
+      let a := (let r := &s; r.count +% r.items[1] +% 1)
+      let b := (let r := &s; r.count +% r.items[1] +% a)
+      let _x := Examples.sysExit (a +% b)
       ())
   let c14 ← `(mp def $(sx "bshr6") : Unit :=
       let s := { count := 0, items := Vector.replicate $n 7 : $big }
-      let a := (let r := &s; r.count + r.items[1] + 1)
-      let b := (let r := &s; r.count + r.items[1] + a)
-      let c := (let r := &s; r.count + r.items[1] + b)
-      let d := (let r := &s; r.count + r.items[1] + c)
-      let e := (let r := &s; r.count + r.items[1] + d)
-      let f := (let r := &s; r.count + r.items[1] + e)
-      let _x := Examples.sysExit (a + b + c + d + e + f)
+      let a := (let r := &s; r.count +% r.items[1] +% 1)
+      let b := (let r := &s; r.count +% r.items[1] +% a)
+      let c := (let r := &s; r.count +% r.items[1] +% b)
+      let d := (let r := &s; r.count +% r.items[1] +% c)
+      let e := (let r := &s; r.count +% r.items[1] +% d)
+      let f := (let r := &s; r.count +% r.items[1] +% e)
+      let _x := Examples.sysExit (a +% b +% c +% d +% e +% f)
       ())
   -- slice borrows `&mut s.items[1:hi]` and `&s.items[1:hi]` of a window of `hi - 1` words
   let c15 ← `(mp def $(sx "slm2") : Unit := do
       let mut s := { count := 0, items := Vector.replicate $n 7 : $big }
-      let _ := (do let r := &mut s.items[1:$hi]; r[0]! := r[0]! + 1; ())
-      let _ := (do let r := &mut s.items[1:$hi]; r[0]! := r[0]! + 1; ())
+      let _ := (do let r := &mut s.items[1:$hi]; r[0] := r[0] +% 1; ())
+      let _ := (do let r := &mut s.items[1:$hi]; r[0] := r[0] +% 1; ())
       let _x := Examples.sysExit s.items[1]
       ())
   let c16 ← `(mp def $(sx "slm6") : Unit := do
       let mut s := { count := 0, items := Vector.replicate $n 7 : $big }
-      let _ := (do let r := &mut s.items[1:$hi]; r[0]! := r[0]! + 1; ())
-      let _ := (do let r := &mut s.items[1:$hi]; r[0]! := r[0]! + 1; ())
-      let _ := (do let r := &mut s.items[1:$hi]; r[0]! := r[0]! + 1; ())
-      let _ := (do let r := &mut s.items[1:$hi]; r[0]! := r[0]! + 1; ())
-      let _ := (do let r := &mut s.items[1:$hi]; r[0]! := r[0]! + 1; ())
-      let _ := (do let r := &mut s.items[1:$hi]; r[0]! := r[0]! + 1; ())
+      let _ := (do let r := &mut s.items[1:$hi]; r[0] := r[0] +% 1; ())
+      let _ := (do let r := &mut s.items[1:$hi]; r[0] := r[0] +% 1; ())
+      let _ := (do let r := &mut s.items[1:$hi]; r[0] := r[0] +% 1; ())
+      let _ := (do let r := &mut s.items[1:$hi]; r[0] := r[0] +% 1; ())
+      let _ := (do let r := &mut s.items[1:$hi]; r[0] := r[0] +% 1; ())
+      let _ := (do let r := &mut s.items[1:$hi]; r[0] := r[0] +% 1; ())
       let _x := Examples.sysExit s.items[1]
       ())
   let c17 ← `(mp def $(sx "sls2") : Unit :=
       let s := { count := 0, items := Vector.replicate $n 7 : $big }
-      let a := (let r := &s.items[1:$hi]; r[0]! + r[1]! + 1)
-      let b := (let r := &s.items[1:$hi]; r[0]! + r[1]! + a)
-      let _x := Examples.sysExit (a + b)
+      let a := (let r := &s.items[1:$hi]; r[0] +% r[1] +% 1)
+      let b := (let r := &s.items[1:$hi]; r[0] +% r[1] +% a)
+      let _x := Examples.sysExit (a +% b)
       ())
   let c18 ← `(mp def $(sx "sls6") : Unit :=
       let s := { count := 0, items := Vector.replicate $n 7 : $big }
-      let a := (let r := &s.items[1:$hi]; r[0]! + r[1]! + 1)
-      let b := (let r := &s.items[1:$hi]; r[0]! + r[1]! + a)
-      let c := (let r := &s.items[1:$hi]; r[0]! + r[1]! + b)
-      let d := (let r := &s.items[1:$hi]; r[0]! + r[1]! + c)
-      let e := (let r := &s.items[1:$hi]; r[0]! + r[1]! + d)
-      let f := (let r := &s.items[1:$hi]; r[0]! + r[1]! + e)
-      let _x := Examples.sysExit (a + b + c + d + e + f)
+      let a := (let r := &s.items[1:$hi]; r[0] +% r[1] +% 1)
+      let b := (let r := &s.items[1:$hi]; r[0] +% r[1] +% a)
+      let c := (let r := &s.items[1:$hi]; r[0] +% r[1] +% b)
+      let d := (let r := &s.items[1:$hi]; r[0] +% r[1] +% c)
+      let e := (let r := &s.items[1:$hi]; r[0] +% r[1] +% d)
+      let f := (let r := &s.items[1:$hi]; r[0] +% r[1] +% e)
+      let _x := Examples.sysExit (a +% b +% c +% d +% e +% f)
       ())
   -- slice arguments `f (&s.items[1..hi])` and `f (&mut s.items[1..hi])`, for which the callee gets
   -- a pointer and a length whatever the window's size
-  let c24 ← `(mp def $(sx "peekS") (s : &[UInt64; $n]) requires 2 ≤ s.len.toNat : UInt64 := s[0] + s[1])
+  let c24 ← `(mp def $(sx "peekS") (s : &[UInt64; $n]) requires 2 ≤ s.len.toNat : UInt64 := s[0] +% s[1])
   let c25 ← `(mp def $(sx "touchS") (s : &mut [UInt64; $n]) requires 1 ≤ s.len.toNat : Unit := do
-      s[0] := s[0] + 1
+      s[0] := s[0] +% 1
       ())
   let c26 ← `(mp def $(sx "sla2") : Unit :=
       let s := { count := 0, items := Vector.replicate $n 7 : $big }
-      let a := $(sx "peekS") (&s.items[1..$hi]) + 1
-      let b := $(sx "peekS") (&s.items[1..$hi]) + a
-      let _x := Examples.sysExit (a + b)
+      let a := $(sx "peekS") (&s.items[1..$hi]) +% 1
+      let b := $(sx "peekS") (&s.items[1..$hi]) +% a
+      let _x := Examples.sysExit (a +% b)
       ())
   let c27 ← `(mp def $(sx "sla6") : Unit :=
       let s := { count := 0, items := Vector.replicate $n 7 : $big }
-      let a := $(sx "peekS") (&s.items[1..$hi]) + 1
-      let b := $(sx "peekS") (&s.items[1..$hi]) + a
-      let c := $(sx "peekS") (&s.items[1..$hi]) + b
-      let d := $(sx "peekS") (&s.items[1..$hi]) + c
-      let e := $(sx "peekS") (&s.items[1..$hi]) + d
-      let f := $(sx "peekS") (&s.items[1..$hi]) + e
-      let _x := Examples.sysExit (a + b + c + d + e + f)
+      let a := $(sx "peekS") (&s.items[1..$hi]) +% 1
+      let b := $(sx "peekS") (&s.items[1..$hi]) +% a
+      let c := $(sx "peekS") (&s.items[1..$hi]) +% b
+      let d := $(sx "peekS") (&s.items[1..$hi]) +% c
+      let e := $(sx "peekS") (&s.items[1..$hi]) +% d
+      let f := $(sx "peekS") (&s.items[1..$hi]) +% e
+      let _x := Examples.sysExit (a +% b +% c +% d +% e +% f)
       ())
   let c28 ← `(mp def $(sx "slma2") : Unit := do
       let mut s := { count := 0, items := Vector.replicate $n 7 : $big }
@@ -216,14 +216,14 @@ macro "mp_cost " tag:ident n:num hi:num : command => do
         let _x := Examples.sysExit r.count
         ()
       else
-        r.count := r.count + 1
+        r.count := r.count +% 1
         ())
   let c21 ← `(mp def $(sx "rstep6") (r : &mut $big) : Unit := do
       if r.count == 6 then
         let _x := Examples.sysExit r.count
         ()
       else
-        r.count := r.count + 1
+        r.count := r.count +% 1
         ())
   let c22 ← `(command| mp program $(sx "root2") (root : $big) init $(sx "rinit") step $(sx "rstep2"))
   let c23 ← `(command| mp program $(sx "root6") (root : $big) init $(sx "rinit") step $(sx "rstep6"))
@@ -245,29 +245,29 @@ macro "mp_lcost " tag:ident n:num : command => do
     deriving Data, Inhabited)
   let c2 ← `(mp def $(nm "lbump") (s : &mut [UInt64; $n]) : Unit := do
       for i in 0...s.len do
-        s[i] := s[i] + 1
+        s[i] := s[i] +% 1
         ())
   let c3 ← `(mp def $(nm "lsum") (s : &[UInt64; $n]) : UInt64 := do
       let mut acc := 0
       for i in 0...s.len do
-        acc := acc + s[i]
+        acc := acc +% s[i]
       acc)
   let c4 ← `(mp def $(nm "lgrow") (s : &mut $big) (k : UInt64) : Unit := do
       for i in 0...8 do
         if i ≥ k then break
-        s.count := s.count + i + 1
-        s.items[1] := s.items[1] + 1
+        s.count := s.count +% i +% 1
+        s.items[1] := s.items[1] +% 1
         ())
-  let c5 ← `(mp def $(nm "ltake") (s : $big) (d : UInt64) : UInt64 := s.count + s.items[1] + d)
+  let c5 ← `(mp def $(nm "ltake") (s : $big) (d : UInt64) : UInt64 := s.count +% s.items[1] +% d)
   let c6 ← `(mp def $(nm "lpm2") : Unit := do
       let mut s := { count := 0, items := Vector.replicate $n 7 : $big }
       let _ := $(nm "lbump") (&mut s.items[1..3])
-      let _x := Examples.sysExit (s.items[2] + s.items[6] * 2)
+      let _x := Examples.sysExit (s.items[2] +% s.items[6] *% 2)
       ())
   let c7 ← `(mp def $(nm "lpm6") : Unit := do
       let mut s := { count := 0, items := Vector.replicate $n 7 : $big }
       let _ := $(nm "lbump") (&mut s.items[1..7])
-      let _x := Examples.sysExit (s.items[2] + s.items[6] * 2)
+      let _x := Examples.sysExit (s.items[2] +% s.items[6] *% 2)
       ())
   let c8 ← `(mp def $(nm "lps2") : Unit :=
       let s := { count := 0, items := Vector.replicate $n 7 : $big }
@@ -282,25 +282,25 @@ macro "mp_lcost " tag:ident n:num : command => do
   let c10 ← `(mp def $(nm "lpr2") : Unit := do
       let mut s := { count := 0, items := Vector.replicate $n 7 : $big }
       let _ := $(nm "lgrow") (&mut s) 2
-      let _x := Examples.sysExit (s.count + s.items[1])
+      let _x := Examples.sysExit (s.count +% s.items[1])
       ())
   let c11 ← `(mp def $(nm "lpr6") : Unit := do
       let mut s := { count := 0, items := Vector.replicate $n 7 : $big }
       let _ := $(nm "lgrow") (&mut s) 6
-      let _x := Examples.sysExit (s.count + s.items[1])
+      let _x := Examples.sysExit (s.count +% s.items[1])
       ())
   let c12 ← `(mp def $(nm "lpv2") : Unit := do
       let s := { count := 0, items := Vector.replicate $n 7 : $big }
       let mut a := 0
       for i in 0...2 do
-        a := a + $(nm "ltake") s i
+        a := a +% $(nm "ltake") s i
       let _x := Examples.sysExit a
       ())
   let c13 ← `(mp def $(nm "lpv6") : Unit := do
       let s := { count := 0, items := Vector.replicate $n 7 : $big }
       let mut a := 0
       for i in 0...6 do
-        a := a + $(nm "ltake") s i
+        a := a +% $(nm "ltake") s i
       let _x := Examples.sysExit a
       ())
   return ⟨Lean.mkNullNode (#[c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, c12, c13].map (·.raw))⟩

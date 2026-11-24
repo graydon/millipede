@@ -67,22 +67,22 @@ mp def classify (b : &InBuf 1024) requires InBuf.Inv b : Sec .untrusted Dec := d
   if e >= n then
     if n == 1024 then return Dec.refuse 431 3
     return Dec.more
-  if n - e < 4 then return Dec.more
-  let hb := e + 4
+  if n -% e < 4 then return Dec.more
+  let hb := e +% 4
   let le := scan (&b.bytes[0..n]) 0 hb 13 true
-  let le1 := le + 1
+  let le1 := le +% 1
   if le1 >= hb || le1 >= 1024 then return Dec.refuse 400 3
-  if b.bytes[le1]! != 10 then return Dec.refuse 400 3
+  if b.bytes[le1] != 10 then return Dec.refuse 400 3
   if le > n || hb > n then return Dec.refuse 400 3
   let rl := parseReqLine (&b.bytes[0..n]) le
   if rl.status != 0 then return Dec.refuse rl.status 3
-  if le1 + 1 > hb then return Dec.refuse 400 3
-  let h := parseHeaders (&b.bytes[0..n]) (le1 + 1) hb
+  if le1 +% 1 > hb then return Dec.refuse 400 3
+  let h := parseHeaders (&b.bytes[0..n]) (le1 +% 1) hb
   if h.status != 0 then return Dec.refuse h.status rl.meth
   if rl.minor == 1 && !h.host then return Dec.refuse 400 rl.meth
   let cl := if h.hasCl then h.cl else 0
-  if cl > 1024 - hb then return Dec.refuse 413 rl.meth
-  let used := hb + cl
+  if cl > 1024 -% hb then return Dec.refuse 413 rl.meth
+  let used := hb +% cl
   if n < used then return Dec.more
   if rl.tlo > rl.thi || rl.thi > n then return Dec.refuse 400 3
   let res := routeAt (&b.bytes[0..n]) rl.tlo rl.thi
@@ -110,7 +110,7 @@ mp def initR ensures RootInv result : Root :=
 /-- Answer as `d` says: write the response and the log line, drop the request's bytes, and record
 whether the connection closes. -/
 mp def apply (r : &mut Root) (d : &Dec) requires RootInv r ensures RootInv r' : Unit := do
-  r.count := r.count + 1
+  r.count := r.count +% 1
   respond (&mut r.out) d.code d.res d.head d.close r.count
   let blen := if d.head then 0 else bodyLen d.res r.count
   putLog (&mut r.log) r.count d.meth d.code blen

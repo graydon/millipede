@@ -49,25 +49,20 @@ example : isClose 40 = pure false := rfl
 /-! ## Step 2: indexing an array; obligations -/
 
 -- [tutorial:closer-tries]
-/-- error: cannot show that this index is below 4: use a literal below 4 or the counter of a loop `for i in 0...N` with N ≤ 4; otherwise write `a[i]!` (an obligation of `f.safe`) or `a[i]?` (checked, a Result) -/
-#guard_msgs in
-mp def closerOf0 (k : UInt64) : UInt64 :=
-  let closers : Arr UInt64 4 := #v[41, 93, 125, 0]
-  closers[k]
 /-- info: the obligations of `closerOf1` were not discharged automatically; prove them with `mp prove closerOf1.safe := …` (the goal is `closerOf1.SafeGoal`); left:
 k : UInt64
 ⊢ k.toNat < 4 -/
 #guard_msgs in
 mp def closerOf1 (k : UInt64) : UInt64 :=
   let closers : Arr UInt64 4 := #v[41, 93, 125, 0]
-  closers[k]!
+  closers[k]
 -- [/tutorial:closer-tries]
 
 -- [tutorial:closerOf]
 /-- The closing bracket of kind `k` (0, 1, 2), or 0 for kind 3 ("not a bracket"). -/
 mp def closerOf (k : UInt64) requires k ≤ 3 : UInt64 :=
   let closers : Arr UInt64 4 := #v[41, 93, 125, 0]
-  closers[k]!
+  closers[k]
 /-- info: `Millipede.Tests.Tutorial.closerOf`: the analyser certified all (0 overflow, 1 other partial operations); `safe` proved -/
 #guard_msgs in
 #mp_analyse closerOf
@@ -78,14 +73,14 @@ def IsKind (k : UInt64) : Prop := k ≤ 3
 #guard_msgs in
 mp def closerOf2 (k : UInt64) requires IsKind k : UInt64 :=
   let closers : Arr UInt64 4 := #v[41, 93, 125, 0]
-  closers[k]!
+  closers[k]
 example : closerOf2.SafeGoal := closerOf2.safe
 -- [/tutorial:closer-named]
 
 /-! ## Step 3: arithmetic -/
 
 -- [tutorial:arith]
-mp def nextW (n : UInt64) : UInt64 := n + 1
+mp def nextW (n : UInt64) : UInt64 := n +% 1
 mp def nextC (n : UInt64) : Result Unit UInt64 := n +? 1
 example : nextW 0xFFFFFFFFFFFFFFFF = pure 0 := rfl
 example : (nextC 0xFFFFFFFFFFFFFFFF).run = .error () := rfl
@@ -94,9 +89,9 @@ example : (nextC 41).run = .ok 42 := rfl
 n : UInt64
 ⊢ n.toNat + 1 < 18446744073709551616 -/
 #guard_msgs in
-mp def nextO (n : UInt64) : UInt64 := n +! 1
+mp def nextO (n : UInt64) : UInt64 := n + 1
 /-- The ASCII digit of `m`. -/
-mp def digit (m : UInt64) requires m ≤ 8 : UInt8 := (m +! 48).toUInt8
+mp def digit (m : UInt64) requires m ≤ 8 : UInt8 := (m + 48).toUInt8
 /-- info: `Millipede.Tests.Tutorial.digit`: the analyser certified all (1 overflow, 0 other partial operations); `safe` proved -/
 #guard_msgs in
 #mp_analyse digit
@@ -124,7 +119,7 @@ deriving Data
 /-- One level deeper; `max` follows. -/
 mp def enter (d : &mut Depth) requires d.cur < 8 ∧ d.max ≤ 8
     ensures d'.cur = d.cur + 1 ∧ d'.max ≤ 8 : Unit := do
-  d.cur := d.cur +! 1
+  d.cur := d.cur + 1
   if d.max < d.cur then d.max := d.cur
 -- [/tutorial:depth]
 
@@ -151,7 +146,7 @@ mp def peek (d : &mut Depth) : UInt64 :=
 mp def opensIn (w : Arr UInt64 4) ensures result ≤ 4 : UInt64 := do
   let mut n := 0
   for i in 0...4 do
-    if isOpen w[i] then n := n + 1
+    if isOpen w[i] then n := n +% 1
   n
 mp prove opensIn.spec := by
   intro w; vcgen [opensIn, isOpen] invariants
@@ -173,7 +168,7 @@ mp def expected (c : UInt64) : UInt64 := closerOf (kindOf c)
 /-- More input may be read: fewer than `cap` seen (a budget of at most 64 KiB). -/
 mp def underBudget (seen : Q byte) (cap : Q KiB) requires cap ≤ 64
     ensures result = true → seen.toNat < cap.toNat * 1024 : Bool :=
-  seen < cap.to! byte
+  seen < cap.to byte
 -- [/tutorial:budget]
 /-- error: `<` needs quantities of the same unit, but the operands are Q byte (dimension Size) and Q KiB (dimension Size): units of one dimension do not mix; convert with `.to byte` -/
 #guard_msgs in
@@ -211,12 +206,12 @@ mp def brInit ensures BrInv result : Br :=
 mp def push (r : &mut Br) (e : UInt64) requires BrInv r ∧ r.d.cur < 8 ensures BrInv r' : Unit :=
   let k := Pool8.alloc! (&mut r.pool) e
   let i := r.d.cur
-  let _ := r.keys.put! i k
+  let _ := r.keys.put i k
   enter (&mut r.d)
 /-- Close a bracket: pop the innermost key, free its cell, return the closer it held. -/
 mp def pop (r : &mut Br) requires BrInv r ∧ 0 < r.d.cur ensures BrInv r' : UInt64 := do
-  let i := r.d.cur -! 1
-  let k := r.keys.take! i
+  let i := r.d.cur - 1
+  let k := r.keys.take i
   let v := Pool8.free (&mut r.pool) k
   r.d.cur := i
   v
@@ -226,14 +221,14 @@ mp def pop (r : &mut Br) requires BrInv r ∧ 0 < r.d.cur ensures BrInv r' : UIn
 /-- error: use of `k` after it was moved (a linear value is used once) -/
 #guard_msgs in
 mp def popTwice (r : &mut Br) requires BrInv r ∧ 0 < r.d.cur : UInt64 :=
-  let k := r.keys.take! (r.d.cur -! 1)
+  let k := r.keys.take (r.d.cur - 1)
   let v := Pool8.free (&mut r.pool) k
-  v + Pool8.get (&r.pool) (&k)
+  v +% Pool8.get (&r.pool) (&k)
 -- [/tutorial:linear]
-/-- error: unused linear let `k` of type Millipede.Lib.Pool.Key UInt64 8 1: a linear value must be used exactly once (an arena key: free it with the arena's `free`, or store it, e.g. in `Slots` with `put!`) -/
+/-- error: unused linear let `k` of type Millipede.Lib.Pool.Key UInt64 8 1: a linear value must be used exactly once (an arena key: free it with the arena's `free`, or store it, e.g. in `Slots` with `put`) -/
 #guard_msgs in
 mp def popLeak (r : &mut Br) requires BrInv r ∧ 0 < r.d.cur : Unit :=
-  let k := r.keys.take! (r.d.cur -! 1)
+  let k := r.keys.take (r.d.cur - 1)
   ()
 
 /-! ## Step 8: generic code -/
@@ -247,8 +242,8 @@ section
 variable (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat)
 mp def Log.add (l : &mut Log T n) (v : T) requires l.len.toNat < n
     ensures l'.len = l.len + 1 : Unit := do
-  l.items[l.len]! := v
-  l.len := l.len + 1
+  l.items[l.len] := v
+  l.len := l.len +% 1
 end
 mp def logBoth (a : &mut Log UInt64 4) (b : &mut Log UInt8 16) (c : UInt64)
     requires a.len.toNat < 4 ∧ b.len.toNat < 16 : Unit := do
@@ -267,7 +262,7 @@ mp interface Counter where
   op read (s : &S) ensures result = val s : UInt64
 mp def Ctr.zero ensures result = 0 : UInt64 := 0
 mp def Ctr.bump (c : &mut UInt64) requires c < 1000 ensures c' = c + 1 : Unit := do
-  c := c + 1
+  c := c +% 1
 mp def Ctr.read (c : &UInt64) ensures result = c : UInt64 := c
 mp implementation Ctr.impl : Counter where
   S := UInt64
@@ -311,7 +306,7 @@ mp def brStep (r : &mut Br) requires BrInv r ensures BrInv r' : Unit := do
   let c := bRead 0
   if c >= 256 then finish (&mut r)
   else if underBudget (byte r.seen) (KiB 1) then
-    r.seen := r.seen +! 1
+    r.seen := r.seen + 1
     let e := expected c
     if e != 0 then
       if r.d.cur < 8 then push (&mut r) e

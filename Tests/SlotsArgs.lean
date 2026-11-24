@@ -12,7 +12,7 @@ through a cell whose `Slots` is reached from the root by certified fields only, 
 occupancy is apart from what the earlier argument writes.
 
 The write-backs run from the last argument to the first, so in
-`bump2 (&mut a.cells[k]!) (&mut a.count) 5` the counter is written back before the cell's
+`bump2 (&mut a.cells[k]) (&mut a.count) 5` the counter is written back before the cell's
 obligation is used. This suite shows that such calls are accepted, with a third field written
 back after the cell, through a reference parameter, and for two fields of cells of one `Slots`,
 since a write-back through a full cell keeps every cell's occupancy. A cell whose `Slots` lies
@@ -30,20 +30,20 @@ structure Arena where
 deriving Data
 
 mp def bump2 (c : &mut UInt64) (x : &mut UInt64) (d : UInt64) : Unit := do
-  c := c + 1
-  x := x + d
+  c := c +% 1
+  x := x +% d
   ()
 
 mp def bump3 (c : &mut UInt64) (x : &mut UInt64) (t : &mut UInt64) : Unit := do
-  c := c + 1
-  x := x * 2
-  t := t + x
+  c := c +% 1
+  x := x *% 2
+  t := t +% x
   ()
 
 /-- The counter of an arena is written back first, and then one of its cells. -/
 mp def addAt (a0 : Arena) (k : UInt64) requires a0.cells.isFull k.toNat = true : Arena := do
   let mut a := a0
-  let _ := bump2 (&mut a.cells[k]!) (&mut a.count) 5
+  let _ := bump2 (&mut a.cells[k]) (&mut a.count) 5
   a
 
 def a0 : Arena := ⟨1, (Slots.empty 4).setCell 2 (some 10), 7⟩
@@ -55,7 +55,7 @@ example : addAt.exp.memOk = true := by decide
 /-- Three arguments, with a field written back after the cell too. -/
 mp def addAt3 (a0 : Arena) (k : UInt64) requires a0.cells.isFull k.toNat = true : Arena := do
   let mut a := a0
-  let _ := bump3 (&mut a.tag) (&mut a.cells[k]!) (&mut a.count)
+  let _ := bump3 (&mut a.tag) (&mut a.cells[k]) (&mut a.count)
   a
 
 example : (addAt3 a0 2).run.1.tag = 8 := by decide
@@ -65,7 +65,7 @@ example : addAt3.exp.memOk = true := by decide
 
 /-- Through a reference parameter. -/
 mp def addRef (a : &mut Arena) (k : UInt64) requires a.cells.isFull k.toNat = true : Unit :=
-  let _ := bump2 (&mut a.cells[k]!) (&mut a.count) 3
+  let _ := bump2 (&mut a.cells[k]) (&mut a.count) 3
   ()
 
 example : addRef.exp.memOk = true := by decide
@@ -82,7 +82,7 @@ instance : Inhabited Arena := ⟨⟨0, Slots.empty 4, 0⟩⟩
 mp def deepAt (o0 : Outer) (i k : UInt64)
     requires i.toNat < 2 ∧ (o0.xs[i.toNat]!).cells.isFull k.toNat = true : Outer := do
   let mut o := o0
-  let _ := bump2 (&mut o.xs[i]!.cells[k]!) (&mut o.xs[i]!.count) 5
+  let _ := bump2 (&mut o.xs[i].cells[k]) (&mut o.xs[i].count) 5
   o
 
 example : deepAt.exp.memOk = false := by decide
@@ -103,7 +103,7 @@ first write-back goes through a full cell, which keeps every cell's occupancy. -
 mp def twoCells (t0 : Table) (i j : UInt64)
     requires t0.cells.isFull i.toNat = true ∧ t0.cells.isFull j.toNat = true : Table := do
   let mut t := t0
-  let _ := bump2 (&mut t.cells[i]!.v) (&mut t.cells[j]!.n) 5
+  let _ := bump2 (&mut t.cells[i].v) (&mut t.cells[j].n) 5
   t
 
 def t0 : Table := ⟨((Slots.empty 4).setCell 1 (some ⟨1, 2⟩)).setCell 3 (some ⟨3, 4⟩)⟩

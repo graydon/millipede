@@ -33,7 +33,7 @@ mp def ovWord (x y : UInt64) : UInt64 :=
   let q := match (x >>> 33) *? (y >>> 31) with
     | ok v => v
     | err _ => 4
-  ((s ^^^ (d <<< 1)) ^^^ ((p <<< 2) ^^^ (q <<< 3))) + (x * y) - (y + 7)
+  ((s ^^^ (d <<< 1)) ^^^ ((p <<< 2) ^^^ (q <<< 3))) +% (x *% y) -% (y +% 7)
 
 /-- A checked operation's result over `Nat`, which is `none` when it does not fit in `bits` bits. -/
 def chkR (bits : Nat) (r : Int) : Option Nat :=
@@ -60,7 +60,7 @@ mp def ovByte (x y : UInt64) : UInt64 :=
   let p := match a *? b with
     | ok v => v
     | err _ => 3
-  let w := (a + b) * (a - b)
+  let w := (a +% b) *% (a -% b)
   s.toUInt64 ||| (d.toUInt64 <<< 8) ||| (p.toUInt64 <<< 16) ||| (w.toUInt64 <<< 24)
 
 def refOvByte (l : List UInt64) : UInt64 :=

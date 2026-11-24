@@ -15,13 +15,13 @@ inline where they are used.
 The functions of this module are the common uses. `writeTo` passes the bytes held to `write` as a
 shared slice, and `readFrom` calls `read` into the free space as a mutable slice and appends the
 bytes read. `reverse` reverses the bytes held in place with `Slice.reverse`, and `append` copies
-as many bytes of a slice as fit into the free space with `Slice.copy`. `push!` appends a byte and
+as many bytes of a slice as fit into the free space with `Slice.copy`. `push` appends a byte and
 `clear` forgets the bytes held. An instance is an application such as `ByteBuf 16`, and a call
 `ByteBuf.readFrom (&mut b) 0` infers the capacity.
 
-The contracts say that `new` satisfies the invariant and that `push!`, `clear`, `readFrom`,
+The contracts say that `new` satisfies the invariant and that `push`, `clear`, `readFrom`,
 `reverse` and `append` keep it, whatever the oracle answers, since a count above the free space is
-not appended. `push!` appends, `reverse` reverses the bytes held, and `append` appends
+not appended. `push` appends, `reverse` reverses the bytes held, and `append` appends
 `min src.len (cap - len)` bytes of its slice. The obligations, which say that the slices fit the
 array, are discharged under the invariant. Slices are described in doc/design/memory.md.
 -/
@@ -56,12 +56,12 @@ mp def ByteBuf.new ensures ByteBuf.Inv cap result : ByteBuf cap :=
   { bytes := Vector.replicate cap 0, len := 0 }
 
 /-- Append a byte. The obligation `len < cap` replaces a check. -/
-mp def ByteBuf.push! (b : &mut ByteBuf cap) (v : UInt8) requires b.len.toNat < cap
+mp def ByteBuf.push (b : &mut ByteBuf cap) (v : UInt8) requires b.len.toNat < cap
     ensures ByteBuf.Inv cap b' ∧ b'.len.toNat = b.len.toNat + 1 ∧
       b'.bytes = vset b.bytes b.len.toNat v : Unit := do
   let i := b.len
-  b.bytes[i]! := v
-  b.len := i +! 1
+  b.bytes[i] := v
+  b.len := i + 1
   ()
 
 /-- Forget the bytes held. -/
@@ -82,8 +82,8 @@ mp def ByteBuf.readFrom (b : &mut ByteBuf cap) (fd : UInt64) requires ByteBuf.In
     ensures ByteBuf.Inv cap b' : UInt64 := do
   let n := b.len
   let r := ByteBuf.sysRead fd (&mut b.bytes[n..cap])
-  if r <= cap -! n then
-    b.len := n +! r
+  if r <= cap - n then
+    b.len := n + r
     r
   else r
 
@@ -105,10 +105,10 @@ mp def ByteBuf.append (b : &mut ByteBuf cap) (src : &[UInt8; cap]) requires Byte
         if b.len.toNat ≤ j ∧ j < b'.len.toNat then (src.cell (j - b.len.toNat)).getD 0
         else vget b.bytes j 0 : UInt64 := do
   let n := b.len
-  let free := cap -! n
+  let free := cap - n
   let c := if src.len < free then src.len else free
   let _ := Slice.copy (&mut b.bytes[n..cap]) (&src)
-  b.len := n +! c
+  b.len := n + c
   c
 
 end

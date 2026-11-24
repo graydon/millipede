@@ -200,7 +200,7 @@ mp def Reuse.run (a : &mut A.S) requires A.Inv a ∧ A.used a = 0 : UInt64 := do
     let v3 := A.free (&mut a) k
     let v1 := A.free (&mut a) k1
     let v2 := A.free (&mut a) k2
-    v1 + v2 + v3
+    v1 +% v2 +% v3
   | err _ =>
     let v1 := A.free (&mut a) k1
     let r4 := A.alloc (&mut a) 40
@@ -208,10 +208,10 @@ mp def Reuse.run (a : &mut A.S) requires A.Inv a ∧ A.used a = 0 : UInt64 := do
     | ok k =>
       let v4 := A.free (&mut a) k
       let v2 := A.free (&mut a) k2
-      100 + v1 + v2 + v4
+      100 +% v1 +% v2 +% v4
     | err _ =>
       let v2 := A.free (&mut a) k2
-      200 + v1 + v2
+      200 +% v1 +% v2
 
 end
 

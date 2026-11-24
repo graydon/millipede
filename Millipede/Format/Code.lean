@@ -115,8 +115,8 @@ mp def getU (s : &[UInt8; N]) (pos : UInt64) (k : UInt64) (big : Bool)
   let mut acc := 0
   for i in 0...8 do
     if i ≥ k then break
-    let j := if big then pos + i else pos + k - 1 - i
-    acc := acc * 256 + s[j]!.toUInt64
+    let j := if big then pos +% i else pos +% k -% 1 -% i
+    acc := acc *% 256 +% s[j].toUInt64
   acc
 end
 
@@ -179,8 +179,8 @@ mp def putU (d : &mut [UInt8; N]) (pos : UInt64) (k : UInt64) (big : Bool) (v : 
   let mut w := v
   for i in 0...8 do
     if i ≥ k then break
-    let j := if big then pos + k - 1 - i else pos + i
-    d[j]! := (w % 256).toUInt8
+    let j := if big then pos +% k -% 1 -% i else pos +% i
+    d[j] := (w % 256).toUInt8
     w := w / 256
 end
 
@@ -298,7 +298,7 @@ mp def getBytes (s : &[UInt8; N]) (pos n : UInt64) (out : &mut Arr UInt8 M)
     ensures ∀ j < n.toNat, vget out' j 0 = (s.cell (pos.toNat + j)).getD 0 : Unit := do
   for i in 0...M do
     if i ≥ n then break
-    out[i] := s[pos + i]!
+    out[i] := s[pos +% i]
 
 set_option mp.autoSpec false in
 /-- Write the first `n` elements of `src` at `pos`. -/
@@ -307,7 +307,7 @@ mp def putBytes (d : &mut [UInt8; N]) (pos : UInt64) (src : &Arr UInt8 M) (n : U
     ensures Writes d d' pos.toNat (src.toList.take n.toNat) : Unit := do
   for i in 0...M do
     if i ≥ n then break
-    d[pos + i]! := src[i]
+    d[pos +% i] := src[i]
 end
 
 theorem Writes.nil {N : Nat} (d : Slots UInt8 N) (pos : Nat) : Writes d d pos [] := by
@@ -658,9 +658,9 @@ mp def parseUint (s : &[UInt8; N]) (pos : &mut UInt64) (k : UInt64) (big : Bool)
     ensures Parsed (.uint k.toNat (endian big)) (Slots.bytes s s.len.toNat) pos result pos'
       (.num out'.toNat) ∧ (result = true → pos'.toNat ≤ s.len.toNat) : Bool := do
   let p := pos
-  if s.len - p < k then return false
+  if s.len -% p < k then return false
   out := getU (&s) p k big
-  pos := p + k
+  pos := p +% k
   true
 
 set_option mp.autoSpec false in
@@ -671,7 +671,7 @@ mp def writeUint (d : &mut [UInt8; N]) (pos : &mut UInt64) (k : UInt64) (big : B
       Written (.uint k.toNat (endian big)) d d' pos pos' (.num v.toNat) : Unit := do
   let p := pos
   let _ := putU (&mut d) p k big v
-  pos := p + k
+  pos := p +% k
 
 include hM
 
@@ -683,14 +683,14 @@ mp def parseLBytes (s : &[UInt8; N]) (pos : &mut UInt64) (k : UInt64) (big : Boo
       pos' out'.toVal ∧ (result = true → pos'.toNat ≤ s.len.toNat ∧ out'.len.toNat ≤ max.toNat) :
       Bool := do
   let p := pos
-  if s.len - p < k then return false
+  if s.len -% p < k then return false
   let n := getU (&s) p k big
   if n > max then return false
-  let q := p + k
-  if s.len - q < n then return false
+  let q := p +% k
+  if s.len -% q < n then return false
   out.len := n
   let _ := getBytes (&s) q n (&mut out.data)
-  pos := q + n
+  pos := q +% n
   true
 
 set_option mp.autoSafe false in
@@ -704,8 +704,8 @@ mp def writeLBytes (d : &mut [UInt8; N]) (pos : &mut UInt64) (k : UInt64) (big :
   let p := pos
   let n := v.len
   let _ := putU (&mut d) p k big n
-  let _ := putBytes (&mut d) (p + k) (&v.data) n
-  pos := p + k + n
+  let _ := putBytes (&mut d) (p +% k) (&v.data) n
+  pos := p +% k +% n
 end
 
 section
@@ -926,8 +926,8 @@ mp def checkUint (s : &[UInt8; N]) (pos : &mut UInt64) (k : UInt64) (big : Bool)
     ensures Checked (.uint k.toNat (endian big)) (Slots.bytes s s.len.toNat) pos result pos' ∧
       (result = true → pos'.toNat ≤ s.len.toNat) : Bool := do
   let p := pos
-  if s.len - p < k then return false
-  pos := p + k
+  if s.len -% p < k then return false
+  pos := p +% k
   true
 
 set_option mp.autoSpec false in
@@ -938,12 +938,12 @@ mp def checkLBytes (s : &[UInt8; N]) (pos : &mut UInt64) (k : UInt64) (big : Boo
     ensures Checked (.lbytes k.toNat (endian big) max.toNat) (Slots.bytes s s.len.toNat) pos result
       pos' ∧ (result = true → pos'.toNat ≤ s.len.toNat) : Bool := do
   let p := pos
-  if s.len - p < k then return false
+  if s.len -% p < k then return false
   let n := getU (&s) p k big
   if n > max then return false
-  let q := p + k
-  if s.len - q < n then return false
-  pos := q + n
+  let q := p +% k
+  if s.len -% q < n then return false
+  pos := q +% n
   true
 end
 

@@ -2,13 +2,14 @@ import Millipede.Meta.MpDef
 import Millipede.Meta.Report
 
 /-!
-# Tests for the three forms of `+ - *` and the analyser in `mp def`
+# Tests for the forms of `+ - * / %` and the analyser in `mp def`
 
-The plain operators wrap with no obligation, the `!` forms carry the obligation that the result
-fits, and the `?` forms check it and return a `Result`. This suite proves that the normal forms
+The plain operators carry the obligation that the result fits, or that the divisor is not zero,
+the `%` forms wrap with no obligation, and the `?` forms check and return a `Result`. This suite proves that the normal forms
 of the checked forms equal the Lean functions `CheckedArith.addChk` and its siblings on words
-and bytes. It shows that the obligation is real, since a function whose `+!` may overflow has no
-`f.safe` while the same function with `+` is total.
+and bytes. It shows that the obligation is real, since a function whose `+` may overflow has no
+`f.safe` while the same function with `+%` is total, and a copy of the function elaborated with
+the seeded bug `plain-wraps`, which drops the obligation of `+`, fails the check that refutes it.
 
 `mp def` tries the interval analyser first, which reads `requires` bounds as input intervals.
 When the analyser certifies a function, `f.analysed` exists and `f.safe` follows from it, and
@@ -108,21 +109,21 @@ example := @mulC8.safe
 
 /-! ## Wrapping and obligated forms -/
 
-mp def addW (x y : UInt64) : UInt64 := x + y
-mp def mulW8 (x y : UInt8) : UInt8 := x * y
+mp def addW (x y : UInt64) : UInt64 := x +% y
+mp def mulW8 (x y : UInt8) : UInt8 := x *% y
 example : (addW 0xFFFFFFFFFFFFFFFF 2).run = 1 := rfl
 example : (mulW8 16 17).run = 16 := rfl
 -- A wrapping operator has no obligation.
 example := @addW.safe
 
--- `x +! y` on arbitrary words may overflow, so `mp def` cannot discharge it and `addO.safe` is
+-- `x + y` on arbitrary words may overflow, so `mp def` cannot discharge it and `addO.safe` is
 -- missing.
 /-- info: the obligations of `addO` were not discharged automatically; prove them with `mp prove addO.safe := …` (the goal is `addO.SafeGoal`); left:
 x : UInt64
 y : UInt64
 ⊢ x.toNat + y.toNat < 18446744073709551616 -/
 #guard_msgs in
-mp def addO (x y : UInt64) : UInt64 := x +! y
+mp def addO (x y : UInt64) : UInt64 := x + y
 /-- The obligation is exactly that the sum fits. -/
 example (ω : Oracle) (w : World) (x y : UInt64) :
     addO.exp.safe ω (.cons y (.cons x .nil)) w ↔ x.toNat + y.toNat < 2 ^ 64 := by
@@ -133,9 +134,50 @@ x : UInt8
 y : UInt8
 ⊢ (x.toUInt64 - y.toUInt64).toNat < 256 -/
 #guard_msgs in
-mp def subO8 (x y : UInt8) : UInt8 := x -! y
+mp def subO8 (x y : UInt8) : UInt8 := x - y
 example (ω : Oracle) (w : World) : ¬ subO8.exp.safe ω (.cons 4 (.cons 3 .nil)) w := by
   simp [subO8.exp, Exp.safe, Exp.denote, Prim.ok, Args.denote, Atom.denote, Prim.denote]
+
+/-- At an input whose sum overflows, the obligation of `x + y` is refuted. -/
+example (ω : Oracle) (w : World) :
+    ¬ addO.exp.safe ω (.cons 1 (.cons 0xFFFFFFFFFFFFFFFF .nil)) w := by
+  simp [addO.exp, Exp.safe, Prim.ok, Args.denote, Atom.denote]
+
+-- With the seeded bug `plain-wraps` the elaborator gives `+` the wrapping primitive, so the copy
+-- `addOBug` is discharged automatically and is safe at the input that refutes `addO` above.
+#guard_msgs in
+set_option mp.selftest.doMutant "plain-wraps" in
+mp def addOBug (x y : UInt64) : UInt64 := x + y
+example (ω : Oracle) (w : World) :
+    addOBug.exp.safe ω (.cons 1 (.cons 0xFFFFFFFFFFFFFFFF .nil)) w := by
+  simp [addOBug.exp, Exp.safe, Prim.ok, Args.denote, Atom.denote]
+
+/-! ## Division -/
+
+-- `x / y` carries the obligation `y ≠ 0`, which `mp def` cannot discharge for arbitrary `y`.
+/-- info: the obligations of `divO` were not discharged automatically; prove them with `mp prove divO.safe := …` (the goal is `divO.SafeGoal`); left:
+⊢ False -/
+#guard_msgs in
+mp def divO (x y : UInt64) : UInt64 := x / y
+/-- The obligation is exactly that the divisor is not zero. -/
+example (ω : Oracle) (w : World) (x y : UInt64) :
+    divO.exp.safe ω (.cons y (.cons x .nil)) w ↔ y ≠ 0 := by
+  simp [divO.exp, Exp.safe, Prim.ok, Args.denote, Atom.denote]
+
+-- A literal divisor discharges the obligation, and `%` on bytes keeps it.
+mp def divLit (x : UInt64) : UInt64 := x / 8 + x % 10
+example := @divLit.safe
+mp def modO8 (x y : UInt8) requires y ≠ 0 : UInt8 := x % y
+example := @modO8.safe
+
+mp def divC (x y : UInt64) : Result Unit UInt64 := x /? y
+mp def modC8 (x y : UInt8) : Result Unit UInt8 := x %? y
+example : (divC 7 2).run = .ok 3 := rfl
+example : (divC 7 0).run = .error () := rfl
+example : (modC8 7 4).run = .ok 3 := rfl
+example : (modC8 7 0).run = .error () := rfl
+example := @divC.safe
+example := @modC8.safe
 
 /-! ## The analyser in `mp def` -/
 
@@ -144,29 +186,29 @@ follows. -/
 mp def counted (a : Arr UInt64 8) : UInt64 := do
   let mut acc := 0
   for i in 0...8 do
-    acc := acc +! (a[i] &&& 255)
+    acc := acc + (a[i] &&& 255)
   acc
 example : counted.exp.safeBy [] = true := counted.analysed
 example (ω : Oracle) (w : World) (a : Vector UInt64 8) : counted.exp.safe ω (.cons a .nil) w :=
   counted.safe ω w a
 
 /-- `requires` bounds become input intervals. -/
-mp def scaledReq (x : UInt64) requires x.toNat ≤ 1000 : UInt64 := x *! 1000
+mp def scaledReq (x : UInt64) requires x.toNat ≤ 1000 : UInt64 := x * 1000
 example := @scaledReq.analysed
 example := @scaledReq.safe
 
 /-- The analyser does not certify this function, because it does not relate the comparison of
 two parameters to the index, but `mp_safe` proves the obligation from `requires`. -/
 mp def viaMpSafe (a : Arr UInt64 8) (i j : UInt64) requires i.toNat < j.toNat ∧ j.toNat ≤ 8 :
-    UInt64 := a[i]!
+    UInt64 := a[i]
 example := @viaMpSafe.safe
 
-/-- The analyser never certifies a `Slots` cell, but it certifies the addition `k +! 1` from
+/-- The analyser never certifies a `Slots` cell, but it certifies the addition `k + 1` from
 `k ≤ 2`. The relaxed term, in which the addition wraps, goes to `mp_safe`, which proves the cell
 full from `requires`. -/
 mp def cellPlus (s : Slots UInt64 4) (k : UInt64) requires s.isFull k.toNat = true ∧ k.toNat ≤ 2 :
     UInt64 :=
-  s[k]! + (k +! 1)
+  s[k] +% (k + 1)
 example := @cellPlus.relaxed
 example := @cellPlus.safe
 -- The relaxed term has no obligation for the addition.
@@ -174,8 +216,8 @@ example : (cellPlus.exp.relax (Analysis.AEnv.ofItvs [⟨0, 2⟩])).2 = [true] :=
 
 
 /-- An operation with an obligation in the right operand of `&&` is evaluated only when the left
-operand holds, so `i < 100` bounds `i +! 1` and the analyser certifies it. -/
-mp def shortInc (i : UInt64) : Bool := i < 100 && i +! 1 < 50
+operand holds, so `i < 100` bounds `i + 1` and the analyser certifies it. -/
+mp def shortInc (i : UInt64) : Bool := i < 100 && i + 1 < 50
 example := @shortInc.analysed
 
 /-! ## Contracts and generic definitions
@@ -187,26 +229,26 @@ bound, since it knows nothing of a call's result, but `mp_safe` uses it. -/
 section
 variable (k : Nat) (hk : k < 100)
 /-- `x` in thousandths, for `x < 8`. -/
-mp def Scaled.milli (x : UInt64) requires x.toNat < 8 : UInt64 := x *! 1000
+mp def Scaled.milli (x : UInt64) requires x.toNat < 8 : UInt64 := x * 1000
 end
 example := @Scaled.milli.analysed
 
-mp def dbl (x : UInt64) requires x.toNat < 8 ensures result.toNat < 16 : UInt64 := x +! x
+mp def dbl (x : UInt64) requires x.toNat < 8 ensures result.toNat < 16 : UInt64 := x + x
 example := @dbl.analysed
 
 /-- The analyser does not certify this function, since it knows nothing of the result of `dbl`,
-but `mp_safe` proves `y *! 4` from the contract of `dbl`. -/
+but `mp_safe` proves `y * 4` from the contract of `dbl`. -/
 mp def quad (x : UInt64) requires x.toNat < 8 : UInt64 :=
   let y := dbl x
-  y *! 4
+  y * 4
 example := @quad.safe
 
 /-- The analyser reads a bound on a `UInt64` parameter written `x < c` and certifies
-`x *! 1000` from it alone. -/
-mp def wordReq (x : UInt64) requires x < 100 : UInt64 := x *! 1000
+`x * 1000` from it alone. -/
+mp def wordReq (x : UInt64) requires x < 100 : UInt64 := x * 1000
 example := @wordReq.analysed
 
-mp def wordReqGe (x : UInt64) requires x ≥ 10 ∧ 20 > x : UInt64 := (x -! 10) *! (x +! 1)
+mp def wordReqGe (x : UInt64) requires x ≥ 10 ∧ 20 > x : UInt64 := (x - 10) * (x + 1)
 example := @wordReqGe.analysed
 
 /-! ## The automatic attempt gives up within its budget
@@ -224,12 +266,12 @@ set_option mp.analyser false in
 mp def fillOff (arena : Arr UInt8 16384) (pg : UInt64) (kib : UInt64) (v : UInt8)
     requires pg.toNat < 4 ∧ kib.toNat ≤ 4 : Arr UInt8 16384 := do
   let mut a := arena
-  let base := pg *! 4096
+  let base := pg * 4096
   for k in 0...4 do
     if k ≥ kib then break
-    let start := base +! k *! 1024
+    let start := base + k * 1024
     for j in 0...1024 do
-      a[start +! j]! := v
+      a[start + j] := v
   a
 
 -- A loop of 2^32 iterations has its normal form, checked by the kernel with the bound as a
@@ -238,25 +280,25 @@ set_option mp.autoSafe false in
 mp def growW : UInt64 := do
   let mut acc := 0
   for i in 0...4294967296 do
-    acc := acc + i
+    acc := acc +% i
   acc
 example := @growW.exp_run
 
 /-! ## Wrapping arithmetic into an index
 
 `Wraps.count`, which `#mp_report` prints for each function, counts the indices and slice bounds
-that are the result of a wrapping `+ - *`. `nextW` indexes with `i + 1` and `nextO` with
-`i +! 1`, and `maskW` masks a wrapping sum with `&&&`, which does not count. -/
+that are the result of a wrapping `+% -% *%`. `nextW` indexes with `i +% 1` and `nextO` with
+`i + 1`, and `maskW` masks a wrapping sum with `&&&`, which does not count. -/
 
 set_option mp.autoSafe false in
-mp def nextW (a : Arr UInt64 8) (i : UInt64) : UInt64 := let j := i + 1; a[j]!
+mp def nextW (a : Arr UInt64 8) (i : UInt64) : UInt64 := let j := i +% 1; a[j]
 set_option mp.autoSafe false in
-mp def nextO (a : Arr UInt64 8) (i : UInt64) : UInt64 := let j := i +! 1; a[j]!
+mp def nextO (a : Arr UInt64 8) (i : UInt64) : UInt64 := let j := i + 1; a[j]
 set_option mp.autoSafe false in
-mp def maskW (a : Arr UInt64 8) (i : UInt64) : UInt64 := let j := (i + 1) &&& 7; a[j]!
+mp def maskW (a : Arr UInt64 8) (i : UInt64) : UInt64 := let j := (i +% 1) &&& 7; a[j]
 set_option mp.autoSafe false in
 mp def sliceW (b : Arr UInt8 16) (n : UInt64) : UInt64 :=
-  let m := n * 2
+  let m := n *% 2
   let r := &b[0..m]
   r.len
 

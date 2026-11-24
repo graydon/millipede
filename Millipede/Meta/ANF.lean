@@ -365,7 +365,7 @@ def checkOnce (x : Name) (ty : STy) (ref : Syntax) (kind : String) (body : AExp)
   | .n 1 => pure ()
   | .n 0 =>
     let how := if (match ty with | .adt n .. => n.toString.endsWith "Key" | _ => false) then "an arena key: free it with the arena's \
-        `free`, or store it, e.g. in `Slots` with `put!`" else "consume it with `match`"
+        `free`, or store it, e.g. in `Slots` with `put`" else "consume it with `match`"
     throwErrorAt ref "unused linear {kind} `{x}` of type {ty}: a linear value must be used \
       exactly once ({how})"
   | .n k =>
@@ -432,7 +432,7 @@ of `Exp.check` does. -/
 def NB.noWholeView (st : List NB) (p : SPlace) (what : String) : Except (Syntax × String) Unit :=
   if p.wholeView st then
     throw (p.ref, s!"a slice view is not {what} whole: a view only gives access to its \
-      elements `r[i]!` (filling a cell past its length has no storage behind it)")
+      elements `r[i]` (filling a cell past its length has no storage behind it)")
   else pure ()
 
 /-- Whether the binder may go out of scope, as `BS.done` decides. -/
@@ -617,13 +617,13 @@ partial def AExp.check : AExp → List NB → ChkM (List NB)
     if sameSt sP sQ then return sP
     throw (ref, "the arms leave their variables in different states")
   | .put _ p i a k, st => do
-    NB.noWholeView st p "the target of `put!`"
+    NB.noWholeView st p "the target of `put`"
     let st ← stUseAtom st i
     let st ← stUseAtom st a
     let st ← stPlace st p .write
     k.check st
   | .take ref p i x _ t k, st => do
-    NB.noWholeView st p "the target of `take!`"
+    NB.noWholeView st p "the target of `take`"
     let st ← stUseAtom st i
     let st ← stPlace st p .write
     stPop ref (← k.check (NB.fresh x .own t :: st))

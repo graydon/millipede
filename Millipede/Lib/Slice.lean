@@ -49,7 +49,7 @@ mp def Slice.copy (dst : &mut [T; n]) (src : &[T; n])
       if k < dst.len.toNat ∧ k < src.len.toNat then src.cell k else dst.cell k : Unit := do
   for i in 0...dst.len do
     if i ≥ src.len then break
-    dst[i] := src[i]!
+    dst[i] := src[i]
 
 /-- Reverse a slice in place, swapping cell `i` with cell `len-1-i` for `i < len / 2`. -/
 mp def Slice.reverse (s : &mut [T; n])
@@ -57,11 +57,11 @@ mp def Slice.reverse (s : &mut [T; n])
       if k < s.len.toNat then s.cell (s.len.toNat - 1 - k) else s.cell k : Unit := do
   for i in 0...s.len do
     if i ≥ s.len / 2 then break
-    let j := s.len -! 1 -! i
+    let j := s.len - 1 - i
     let a := s[i]
-    let b := s[j]!
+    let b := s[j]
     s[i] := b
-    s[j]! := a
+    s[j] := a
 
 end
 

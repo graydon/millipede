@@ -49,7 +49,7 @@ value. `Tests/Tutorial.lean` uses both:
 mp def push (r : &mut Br) (e : UInt64) requires BrInv r ∧ r.d.cur < 8 ensures BrInv r' : Unit :=
   let k := Pool8.alloc! (&mut r.pool) e
   let i := r.d.cur
-  let _ := r.keys.put! i k
+  let _ := r.keys.put i k
   enter (&mut r.d)
 ```
 
@@ -106,7 +106,7 @@ held are `&b.bytes[0..b.len]` and the free space is `&mut b.bytes[b.len..cap]`.
 | operation | does |
 |---|---|
 | `ByteBuf.new` | an empty buffer |
-| `ByteBuf.push! (&mut b) v` | appends a byte, with the obligation `len < cap` |
+| `ByteBuf.push (&mut b) v` | appends a byte, with the obligation `len < cap` |
 | `ByteBuf.clear (&mut b)` | empties the buffer |
 | `ByteBuf.readFrom (&mut b) fd` | reads into the free space and appends what was read |
 | `ByteBuf.writeTo (&b) fd` | writes the bytes held |

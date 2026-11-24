@@ -149,7 +149,7 @@ mp def rInit : R := { inb := Vector.replicate 64 0, n := 0, out := Vector.replic
 read. -/
 mp def rStep (r : &mut R) : Unit := do
   let _ := eRead 0 (&mut r.inb[0..64])
-  r.n := clampLen r.inb[0]!.toUInt64
+  r.n := clampLen r.inb[0].toUInt64
   let n := r.n
   let _ := eWrite 1 (&r.out[0..n])
 

@@ -129,6 +129,8 @@ def primCode {ps : List Ty} {r : Ty} (p : Prim ps r) (as : List Operand) :
   | .subNuw => (.prim, .sub, a, b)
   | .mulNuw => (.prim, .mul, a, b)
   | .trunc8Nuw => (.prim, .band, a, .imm 0xFF)
+  | .udivNz => (.div, .udiv, a, b)
+  | .umodNz => (.div, .umod, a, b)
 
 /-! ## Registers and constants -/
 

@@ -8,7 +8,7 @@ An abstract value `AVal Γ` describes one value of a term in the context `Γ` th
 - `w : Itv` says that, if the value is a `U64`, its `toNat` lies in this interval.
 - `b : Itv` says the same for a `U8`.
 - `t` and `f`, lists of `Cmp Γ`, say for a `Bool` which comparisons hold when it is `true` or
-  `false`. They let the analyser refine a branch such as `if i < n then … a[i]! …`.
+  `false`. They let the analyser refine a branch such as `if i < n then … a[i] …`.
 - `ub : List (UB Γ)` gives, for a `U64`, upper bounds `≤ c₀ + d · y` affine in a variable `y`,
   which describe how a loop's state grows with its counter, as `acc := acc + x` with `x ≤ d`
   does.

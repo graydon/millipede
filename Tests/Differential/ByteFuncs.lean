@@ -31,7 +31,7 @@ set_option mp.autoSafe false
 mp def btParse (s : &[UInt8; 32]) : UInt64 := do
   let mut acc := 0
   for i in 0...s.len do
-    acc := acc * 10 + (s[i].toUInt64 - 48)
+    acc := acc *% 10 +% (s[i].toUInt64 -% 48)
   acc
 
 mp def btEnd (s : &[UInt8; 32]) (lo : UInt64) : UInt64 := do
@@ -45,7 +45,7 @@ mp def bTok (x y : UInt64) : UInt64 := do
   let mut a : Arr UInt8 32 := Vector.replicate 32 32
   for i in 0...20 do
     if ((x >>> i) &&& 3) != 0 then
-      a[i] := ((y >>> (i * 3)) % 10).toUInt8 + 48
+      a[i] := ((y >>> (i *% 3)) % 10).toUInt8 +% 48
       ()
     else ()
   let mut pos := 0
@@ -54,8 +54,8 @@ mp def bTok (x y : UInt64) : UInt64 := do
     if pos ≥ 20 then break
     let e := btEnd (&a[0..20]) pos
     let v := if pos ≤ e && e ≤ 20 then btParse (&a[pos..e]) else 0
-    sum := sum * 3 + v
-    pos := e + 1
+    sum := sum *% 3 +% v
+    pos := e +% 1
   sum
 
 def btBytes (x y : Nat) : List Nat :=
@@ -81,8 +81,8 @@ mp def flag (c : Bool) (k : UInt64) : UInt64 := if c then k else 0
 mp def bOps (x y : UInt64) : UInt64 :=
   let a := x.toUInt8
   let b := y.toUInt8
-  let c := a * b + (a ^^^ 0x5A) - (b ||| 3)
-  let d := if b == 0 then c else c / b + c % b
+  let c := a *% b +% (a ^^^ 0x5A) -% (b ||| 3)
+  let d := if b == 0 then c else c / b +% c % b
   let e := (d &&& a) ||| (b &&& 0xF0)
   let f1 := flag (a < b) 1
   let f2 := flag (e ≥ 128) 2
@@ -90,8 +90,8 @@ mp def bOps (x y : UInt64) : UInt64 :=
   let f4 := flag (a != c && a ≤ c) 8
   let f5 := flag (200 > d) 16
   let f6 := flag (e > d) 32
-  ((c.toUInt64 <<< 24) ||| (d.toUInt64 <<< 16) ||| (e.toUInt64 <<< 8)) + f1 + f2 + f3 + f4 + f5 +
-    f6 + ((x >>> 8).toUInt8.toUInt64 <<< 32)
+  ((c.toUInt64 <<< 24) ||| (d.toUInt64 <<< 16) ||| (e.toUInt64 <<< 8)) +% f1 +% f2 +% f3 +% f4 +% f5 +%
+    f6 +% ((x >>> 8).toUInt8.toUInt64 <<< 32)
 
 def refBOps (l : List UInt64) : UInt64 :=
   let (x, y) := toNat2 l
@@ -111,7 +111,7 @@ mp def bFill (x y : UInt64) : UInt64 := do
       a[i] := y.toUInt8
       ()
     else ()
-  a[90].toUInt64 * 65536 + a[99].toUInt64 * 256 + a[0].toUInt64
+  a[90].toUInt64 *% 65536 +% a[99].toUInt64 *% 256 +% a[0].toUInt64
 
 def refBFill (l : List UInt64) : UInt64 :=
   let (x, y) := toNat2 l
@@ -131,7 +131,7 @@ mp def bCopy (x y : UInt64) : UInt64 := do
       ()
     else ()
   let s : BigBuf := { buf := b, n := x }
-  s.buf[63].toUInt64 * 256 + s.buf[60].toUInt64 + s.n
+  s.buf[63].toUInt64 *% 256 +% s.buf[60].toUInt64 +% s.n
 
 def refBCopy (l : List UInt64) : UInt64 :=
   let (x, y) := toNat2 l

@@ -96,8 +96,10 @@ computes `x - y` with `x` first.
 
 The primitives `add`, `sub`, `mul` and `trunc8` wrap. Each has a twin with the suffix `Nuw`, for
 "no unsigned wrap", which denotes the same machine operation and carries the obligation that the
-mathematical result fits the width. The twins are the meaning of the source operators `+!`, `-!`
-and `*!`. -/
+mathematical result fits the width. The twins are the meaning of the source operators `+`, `-`
+and `*`, and the wrapping primitives that of `+%`, `-%` and `*%`. In the same way `udivNz` and
+`umodNz` denote `udiv` and `umod` with the obligation that the divisor is not zero, and they are
+the meaning of the source operators `/` and `%`. -/
 
 /-- The primitives on `U64` and `Bool`, and the conversions between `U8` and `U64`. `zext8` widens
 a byte and `trunc8` keeps the low byte of a word, and the elaborator wraps the `U64` operations in
@@ -127,25 +129,30 @@ inductive Prim : List Ty → Ty → Type 1 where
   | beq : Prim [.bool, .bool] .bool
   | zext8 : Prim [.u8] .u64
   | trunc8 : Prim [.u64] .u8
-  /-- `x + y` with the obligation `x + y < 2^64`, the source `+!` -/
+  /-- `x + y` with the obligation `x + y < 2^64`, the source `+` -/
   | addNuw : Prim [.u64, .u64] .u64
   /-- `x - y` with the obligation `y ≤ x` -/
   | subNuw : Prim [.u64, .u64] .u64
   /-- `x * y` with the obligation `x * y < 2^64` -/
   | mulNuw : Prim [.u64, .u64] .u64
   /-- the low byte of a word with the obligation `x < 2^8`, which narrows the word result of
-  `+!`, `-!` or `*!` on `UInt8` -/
+  `+`, `-` or `*` on `UInt8` -/
   | trunc8Nuw : Prim [.u64] .u8
+  /-- `x / y` with the obligation `y ≠ 0` -/
+  | udivNz : Prim [.u64, .u64] .u64
+  /-- `x % y` with the obligation `y ≠ 0` -/
+  | umodNz : Prim [.u64, .u64] .u64
 
 /-- The source-level name of a primitive. -/
 def Prim.name {ps : List Ty} {r : Ty} : Prim ps r → String
-  | .add => "+" | .sub => "-" | .mul => "*" | .udiv => "/" | .umod => "%"
+  | .add => "+%" | .sub => "-%" | .mul => "*%" | .udiv => "udiv" | .umod => "umod"
   | .band => "&&&" | .bor => "|||" | .bxor => "^^^" | .shl => "<<<" | .shr => ">>>"
   | .bnot => "~~~"
   | .eq => "==" | .ne => "!=" | .ult => "<" | .ule => "<=" | .ugt => ">" | .uge => ">="
   | .not => "!" | .and => "&&" | .or => "||" | .beq => "==b"
   | .zext8 => "toUInt64" | .trunc8 => "toUInt8"
-  | .addNuw => "+!" | .subNuw => "-!" | .mulNuw => "*!" | .trunc8Nuw => "toUInt8!"
+  | .addNuw => "+" | .subNuw => "-" | .mulNuw => "*" | .trunc8Nuw => "toUInt8!"
+  | .udivNz => "/" | .umodNz => "%"
 
 /-- The meaning of a primitive. It is total, because Lean's `UInt64` operations already wrap, give
 `x / 0 = 0` and `x % 0 = x`, and take shift amounts modulo 64. -/
@@ -177,6 +184,8 @@ def Prim.denote : {ps : List Ty} → {r : Ty} → Prim ps r → Env ps → r.car
   | _, _, .subNuw, env => (env.get .here : UInt64) - env.get (.there .here)
   | _, _, .mulNuw, env => (env.get .here : UInt64) * env.get (.there .here)
   | _, _, .trunc8Nuw, env => (env.get .here : UInt64).toUInt8
+  | _, _, .udivNz, .cons (x : UInt64) (.cons (y : UInt64) .nil) => x / y
+  | _, _, .umodNz, .cons (x : UInt64) (.cons (y : UInt64) .nil) => x % y
 
 -- `+ - *`, the narrowing and their `Nuw` twins read their operands with `Env.get` instead of
 -- matching the environment, because `simp` unfolds that form several times faster in the normal
@@ -192,11 +201,13 @@ def Prim.ok : {ps : List Ty} → {r : Ty} → Prim ps r → Env ps → Prop
   | _, _, .mulNuw, env =>
     (env.get .here : UInt64).toNat * (env.get (.there .here) : UInt64).toNat < 2 ^ 64
   | _, _, .trunc8Nuw, env => (env.get .here : UInt64).toNat < 2 ^ 8
+  | _, _, .udivNz, env => (env.get (.there .here) : UInt64) ≠ 0
+  | _, _, .umodNz, env => (env.get (.there .here) : UInt64) ≠ 0
   | _, _, _, _ => True
 
 /-- Whether a primitive has no obligation, which holds for every primitive but the `Nuw` ones. -/
 def Prim.total {ps : List Ty} {r : Ty} : Prim ps r → Bool
-  | .addNuw | .subNuw | .mulNuw | .trunc8Nuw => false
+  | .addNuw | .subNuw | .mulNuw | .trunc8Nuw | .udivNz | .umodNz => false
   | _ => true
 
 theorem Prim.ok_of_total {ps : List Ty} {r : Ty} (p : Prim ps r) (h : p.total = true)
@@ -491,7 +502,7 @@ fails. -/
 inductive Place (Γ : List Ty) : Ty → Type 1 where
   | var {t : Ty} : Mem t Γ → Place Γ t
   | field {s t : Ty} : Place Γ s → Lens s t → Place Γ t
-  /-- `p[i]!`, with the obligation `i < n` -/
+  /-- `p[i]`, with the obligation `i < n` -/
   | index {t : Ty} {n : Nat} [dflt : Inhabited t.carrier] : Place Γ (.arr t n) → Atom Γ .u64 → Place Γ t
   /-- the content of the `Slots` cell `s[i]`, with the obligation that `i < n` and the cell is
   full -/
@@ -628,11 +639,11 @@ inductive Exp : List Ty → Ty → Type 1 where
   payload is index 0 in each arm -/
   | case {Γ : List Ty} {t p q u : Ty} : Atom Γ t → Split t p q → Exp (p :: Γ) u →
       Exp (q :: Γ) u → Exp Γ u
-  /-- `s.put! i a; k`, which fills the empty cell `i`, with the obligation that `i < n` and the
+  /-- `s.put i a; k`, which fills the empty cell `i`, with the obligation that `i < n` and the
   cell is empty -/
   | put {Γ : List Ty} {t : Ty} {n : Nat} {u : Ty} : Place Γ (.slots t n) → Atom Γ .u64 →
       Atom Γ t → Exp Γ u → Exp Γ u
-  /-- `let x := s.take! i; k`, which empties the full cell `i` and owns its value, with the
+  /-- `let x := s.take i; k`, which empties the full cell `i` and owns its value, with the
   obligation that `i < n` and the cell is full -/
   | take {Γ : List Ty} {t : Ty} {n : Nat} {u : Ty} [dflt : Inhabited t.carrier] :
       Place Γ (.slots t n) → Atom Γ .u64 → Exp (t :: Γ) u → Exp Γ u

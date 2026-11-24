@@ -25,7 +25,7 @@ open Millipede
 mp def parseNum (s : &[UInt8; 64]) : UInt64 := do
   let mut acc := 0
   for i in 0...s.len do
-    acc := acc * 10 + (s[i].toUInt64 - 48)
+    acc := acc *% 10 +% (s[i].toUInt64 -% 48)
   acc
 
 /-- The index of the first space at or after `lo`, or the length if there is none. -/
@@ -45,23 +45,23 @@ mp def sumToks (a : Arr UInt8 64) (len : UInt64) requires len.toNat ≤ 64 : UIn
     if pos ≥ len then break
     let e := tokEnd (&a[0..len]) pos
     let v := if pos ≤ e && e ≤ len then parseNum (&a[pos..e]) else 0
-    sum := sum + v
-    pos := e + 1
+    sum := sum +% v
+    pos := e +% 1
   sum
 
 /-- Byte arithmetic and bitwise operations, which wrap modulo 2^8, comparisons and conversions. -/
 mp def bops (a : UInt8) (b : UInt8) : UInt8 :=
-  let c := a + b * 3 - 1
+  let c := a +% b *% 3 -% 1
   let d := c / b % 7
   let e := (d ^^^ a) &&& (b ||| 1)
-  if 200 < e && a != b && e ≤ 250 then e else (e.toUInt64 + 300).toUInt8
+  if 200 < e && a != b && e ≤ 250 then e else (e.toUInt64 +% 300).toUInt8
 
 mp def bcmp (a : UInt8) (b : UInt8) : UInt64 :=
   let x := if a < b then 1 else 0
   let y := if a ≥ b then 2 else 0
   let z := if a == 255 then 4 else 0
   let w := if b > 127 then 8 else 0
-  x + y + z + w + (a - b).toUInt64 * 16
+  x +% y +% z +% w +% (a -% b).toUInt64 *% 16
 
 /-- The bytes of a string, padded with spaces to 64. -/
 def bytesOf (s : String) : Arr UInt8 64 :=
@@ -109,7 +109,7 @@ mp def tStep (t : &mut T) : Unit := do
   let l := t.len % 65
   let v := sumToks t.buf l
   let w := bops 3 5
-  t.out := v + w.toUInt64
+  t.out := v +% w.toUInt64
   ()
 mp program tProg (root : T) init tInit step tStep
 #guard (compile tProg x64Linux).toBool
@@ -124,9 +124,9 @@ mp def shift8 (a : UInt8) : UInt8 := a <<< 1
 #guard_msgs in
 mp def convBool (b : Bool) : UInt64 := b.toUInt64
 
-/-- error: `+` needs UInt64 or UInt8 operands, but this has type Bool -/
+/-- error: `+%` needs UInt64 or UInt8 operands, but this has type Bool -/
 #guard_msgs in
-mp def addBool (b : Bool) : UInt64 := b + 1
+mp def addBool (b : Bool) : UInt64 := b +% 1
 
 /-! ## Pairs of slice cells and size expressions -/
 
@@ -138,7 +138,7 @@ mp def swapP (r : &mut (UInt64 × UInt64)) : Unit := do
 
 /-- The pair of two cells of a slice, passed to a callee. -/
 mp def pairSlice (s : &mut [UInt64; 8]) : Unit :=
-  if 1 < s.len then swapP (&mut (s[0]!, s[1]!)) else ()
+  if 1 < s.len then swapP (&mut (s[0], s[1])) else ()
 
 /-- Insertion sort over a slice, swapping through the pair of two of its cells. -/
 mp def isort (s : &mut [UInt64; 8]) : Unit := do
@@ -146,23 +146,23 @@ mp def isort (s : &mut [UInt64; 8]) : Unit := do
     let mut j := i
     for k in 0...8 do
       if j ≤ 0 then break
-      if j < s.len && s[j - 1]! > s[j]! then
-        let _ := swapP (&mut (s[j - 1]!, s[j]!))
-        j := j - 1
+      if j < s.len && s[j -% 1] > s[j] then
+        let _ := swapP (&mut (s[j -% 1], s[j]))
+        j := j -% 1
       else j := 0
 
 /-- Reversal with the loop bound `s.len / 2`, a size expression whose static bound is `4` and
 whose run-time condition is `i < s.len / 2`. -/
 mp def rev (s : &mut [UInt64; 8]) : Unit := do
   for i in 0...s.len / 2 do
-    swapP (&mut (s[i]!, s[s.len - 1 - i]!))
+    swapP (&mut (s[i], s[s.len -% 1 -% i]))
 
 /-- A size parameter as a loop bound. -/
 def half : Nat := 4
 mp def sumHalf (a : Arr UInt64 8) : UInt64 := do
   let mut acc := 0
   for i in 0...half do
-    acc := acc + a[i]
+    acc := acc +% a[i]
   acc
 
 /-- Size expressions over `s.len` mean what they mean over `Nat`, and a `Nat` constant is its value.
@@ -171,26 +171,26 @@ In particular `-` truncates at 0 without wrapping around, so the run-time condit
 mp def cntM1 (s : &[UInt64; 8]) : UInt64 := do
   let mut acc := 0
   for i in 0...s.len - 1 do
-    acc := acc + 1
+    acc := acc +% 1
   acc
 mp def cntMix (s : &[UInt64; 8]) : UInt64 := do
   let mut acc := 0
   for i in 0...s.len + half do
-    acc := acc + 1
+    acc := acc +% 1
   acc
 mp def cntSub (s : &[UInt64; 8]) : UInt64 := do
   let mut acc := 0
   for i in 0...half - s.len do
-    acc := acc + 1
+    acc := acc +% 1
   acc
 mp def cntStat (a : Arr UInt64 8) : UInt64 := do
   let mut acc := 0
   for i in 0...3 - 5 do
-    acc := acc + a[i]
+    acc := acc +% a[i]
   acc
 mp def cnts (n : UInt64) requires n.toNat ≤ 8 : UInt64 :=
   let a : Arr UInt64 8 := Vector.replicate 8 0
-  cntM1 (&a[0..n]) * 10000 + cntMix (&a[0..n]) * 100 + cntSub (&a[0..n])
+  cntM1 (&a[0..n]) *% 10000 +% cntMix (&a[0..n]) *% 100 +% cntSub (&a[0..n])
 
 /-- The sum of the space-separated numbers of a byte slice, read through sub-slices of the slice.
 A sub-slice is the view's address plus `pos`, and nothing is copied. -/
@@ -201,8 +201,8 @@ mp def sumToksS (s : &[UInt8; 64]) : UInt64 := do
     if pos ≥ s.len then break
     let e := tokEnd (&s) pos
     let v := if pos ≤ e && e ≤ s.len then parseNum (&s[pos..e]) else 0
-    sum := sum + v
-    pos := e + 1
+    sum := sum +% v
+    pos := e +% 1
   sum
 
 mp def sumToks2 (a : Arr UInt8 64) (len : UInt64) requires len.toNat ≤ 64 : UInt64 :=
@@ -211,12 +211,12 @@ mp def sumToks2 (a : Arr UInt8 64) (len : UInt64) requires len.toNat ≤ 64 : UI
 mp def sortRun (x : UInt64) (n : UInt64) requires n.toNat ≤ 8 : UInt64 := do
   let mut a : Arr UInt64 8 := Vector.replicate 8 0
   for i in 0...8 do
-    a[i] := (x >>> (i * 8)) % 16
+    a[i] := (x >>> (i *% 8)) % 16
   let _ := isort (&mut a[0..n])
   let _ := rev (&mut a[0..n])
   let mut h := 0
   for i in 0...8 do
-    h := h * 16 + a[i]
+    h := h *% 16 +% a[i]
   h
 
 #guard (sumToks2 (bytesOf "12 345 6") 8).run.1 == 363

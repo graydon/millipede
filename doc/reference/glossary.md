@@ -172,7 +172,7 @@ frame slot.
 as the Core term, and proofs about the program are about it.
 
 **obligated form.** The form of a partial operation that performs no test and carries an
-obligation instead, such as `a[i]!` or `a +! b`.
+obligation instead, such as `a[i]` or `a + b`.
 
 **obligation.** A fact that must hold for a partial operation to be defined, such as an index
 being in range. The obligations of a function are proved as `f.safe`.

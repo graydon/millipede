@@ -52,10 +52,10 @@ mp def dBreak (x y : UInt64) : UInt64 := do
   let mut s := 0
   let mut c := 0
   for i in 0...20 do
-    s := s + (x >>> i) % 7
+    s := s +% (x >>> i) % 7
     if s > y % 50 then break
-    c := c + 1
-  s * 1000 + c
+    c := c +% 1
+  s *% 1000 +% c
 
 def refDBreak (a : List UInt64) : UInt64 :=
   let (x, y) := toNat2 a
@@ -72,11 +72,11 @@ mp def dCont (x y : UInt64) : UInt64 := do
   let mut n := 0
   for i in 0...16 do
     if (x >>> i) % 3 == 0 then continue
-    a := a * 3 + i
+    a := a *% 3 +% i
     if (y >>> i) % 2 == 1 then continue
     b := b ^^^ a
-    n := n + 1
-  a + b * 7 + n
+    n := n +% 1
+  a +% b *% 7 +% n
 
 def refDCont (l : List UInt64) : UInt64 :=
   let (x, y) := toNat2 l
@@ -91,7 +91,7 @@ mp_seeded "return-lost" dRetM in
 mp def dRet (x y : UInt64) : UInt64 := do
   for i in 0...8 do
     for j in 0...8 do
-      if (x >>> (i * 8 + j)) % 16 == y % 16 then return i * 8 + j + 1
+      if (x >>> (i *% 8 +% j)) % 16 == y % 16 then return i *% 8 +% j +% 1
   return 0
 
 def refDRet (l : List UInt64) : UInt64 :=
@@ -106,10 +106,10 @@ statements after the loop with a `return` that is not in a loop. -/
 mp def dRetMid (x y : UInt64) : UInt64 := do
   let mut s := x
   for i in 2...=9 do
-    s := s * 5 + i
-    if s % 11 == y % 11 then return s + i
-  if s > y then return s - y
-  s + y
+    s := s *% 5 +% i
+    if s % 11 == y % 11 then return s +% i
+  if s > y then return s -% y
+  s +% y
 
 def refDRetMid (l : List UInt64) : UInt64 :=
   let (x, y) := toNat2 l
@@ -125,7 +125,7 @@ mp def dLo (x y : UInt64) : UInt64 := do
   let lo := x % 10
   let mut s := 1
   for i in lo...min y 12 do
-    s := s * 3 + i
+    s := s *% 3 +% i
   s
 
 def refDLo (l : List UInt64) : UInt64 :=
@@ -138,7 +138,7 @@ mp def dLoIncl (x y : UInt64) : UInt64 := do
   let mut s := 0
   for i in x % 7...=min (y % 20) 15 do
     if s > 1000 then break
-    s := s * 2 + i
+    s := s *% 2 +% i
   s
 
 def refDLoIncl (l : List UInt64) : UInt64 :=
@@ -151,7 +151,7 @@ a static cap. -/
 mp def dSumFrom (s : &[UInt64; 8]) (lo : UInt64) : UInt64 := do
   let mut acc := 0
   for i in lo...s.len do
-    acc := acc * 3 + s[i]!
+    acc := acc *% 3 +% s[i]
   acc
 
 mp def dSlice (x y : UInt64) : UInt64 := do
@@ -171,9 +171,9 @@ mp def dNest (x y : UInt64) : UInt64 := do
   for i in 1...6 do
     if (x >>> i) % 2 == 0 then continue
     for j in 0...10 do
-      t := t * 3 + j
+      t := t *% 3 +% j
       if t % 13 == y % 13 then break
-      t := t + i
+      t := t +% i
   t
 
 def refDNest (l : List UInt64) : UInt64 :=
@@ -192,13 +192,13 @@ mp def dJoin (x y : UInt64) : UInt64 := do
   let mut b := y
   if a % 3 == 0 then
     a := a / 3
-    b := b + 1
+    b := b +% 1
   else
-    a := a * 5 + 1
-  if b % 2 == 0 then b := b / 2 else b := b * 3 + a
-  if a > b then a := a - b
-  if a % 7 == b % 7 then a := a + 1
-  a * 3 + b
+    a := a *% 5 +% 1
+  if b % 2 == 0 then b := b / 2 else b := b *% 3 +% a
+  if a > b then a := a -% b
+  if a % 7 == b % 7 then a := a +% 1
+  a *% 3 +% b
 
 def refDJoin (l : List UInt64) : UInt64 :=
   let (x, y) := toNat2 l
@@ -215,11 +215,11 @@ mp def dJumpJoin (x y : UInt64) : UInt64 := do
   let mut s := 0
   let mut t := 0
   for i in 0...12 do
-    if (x >>> i) % 3 == 0 then s := s + i else if (y >>> i) % 3 == 1 then t := t + i else continue
-    if (x >>> (i + 1)) % 5 == 0 then break else if (y >>> i) % 2 == 0 then s := s * 3 else t := t + 1
-    if s > y % 1000 + 50 then return s * 2 + t else if t % 2 == 0 then t := t + 3 else s := s + 1
-    s := s + t
-  s * 7 + t
+    if (x >>> i) % 3 == 0 then s := s +% i else if (y >>> i) % 3 == 1 then t := t +% i else continue
+    if (x >>> (i +% 1)) % 5 == 0 then break else if (y >>> i) % 2 == 0 then s := s *% 3 else t := t +% 1
+    if s > y % 1000 +% 50 then return s *% 2 +% t else if t % 2 == 0 then t := t +% 3 else s := s +% 1
+    s := s +% t
+  s *% 7 +% t
 
 def refDJumpJoin (l : List UInt64) : UInt64 :=
   let (x, y) := toNat2 l
@@ -239,10 +239,10 @@ def refDJumpJoin (l : List UInt64) : UInt64 :=
 of the `return` is kept in a variable until the join. -/
 mp def dRetJoin (x y : UInt64) : UInt64 := do
   let mut a := x
-  if a % 3 == 0 then a := a / 3 else if a % 3 == 1 then a := a + y else return 1
-  if y % 4 == 0 then return a + 2 else if y % 4 == 1 then a := a * 2 else a := a + 7
-  if a > y then a := a - y else return a
-  a * 3
+  if a % 3 == 0 then a := a / 3 else if a % 3 == 1 then a := a +% y else return 1
+  if y % 4 == 0 then return a +% 2 else if y % 4 == 1 then a := a *% 2 else a := a +% 7
+  if a > y then a := a -% y else return a
+  a *% 3
 
 def refDRetJoin (l : List UInt64) : UInt64 :=
   let (x, y) := toNat2 l
@@ -260,9 +260,9 @@ mp def dNestBrk (x y : UInt64) : UInt64 := do
   let mut t := y % 3
   for i in 0...5 do
     for j in 0...5 do
-      if j == (x + i) % 5 then break
-      t := t + 1
-    t := t * 2 + i
+      if j == (x +% i) % 5 then break
+      t := t +% 1
+    t := t *% 2 +% i
   t
 
 def refDNestBrk (l : List UInt64) : UInt64 :=
@@ -277,19 +277,19 @@ mp def dShJoin (x y : UInt64) : UInt64 := do
   let mut a := x % 1000
   let mut b := y % 1000
   if x % 2 == 0 then
-    a := a + 1
+    a := a +% 1
   else
     let mut a := 100
-    a := a + 5
-    b := b + a
-  let c := a + b
-  let d := c * 3
-  let e := d + a
-  let f := e * b
-  let g := f + c
-  let h := g + d
-  if h % 2 == 0 then a := a + 1
-  a * 1000000 + b * 1000 + h % 1000
+    a := a +% 5
+    b := b +% a
+  let c := a +% b
+  let d := c *% 3
+  let e := d +% a
+  let f := e *% b
+  let g := f +% c
+  let h := g +% d
+  if h % 2 == 0 then a := a +% 1
+  a *% 1000000 +% b *% 1000 +% h % 1000
 
 def refDShJoin (l : List UInt64) : UInt64 :=
   let (x, y) := toNat2 l
@@ -311,17 +311,17 @@ mp def dShNest (x y : UInt64) : UInt64 := do
   let mut t := 0
   for i in 0...6 do
     if (x >>> i) % 2 == 0 then
-      let mut s := 50 + i
+      let mut s := 50 +% i
       if (y >>> i) % 2 == 0 then
-        let s := s * 2
-        t := t + s
+        let s := s *% 2
+        t := t +% s
       else
-        s := s + 3
-        t := t + s
+        s := s +% 3
+        t := t +% s
     else
-      s := s + i
-    t := t + s
-  s * 100000 + t
+      s := s +% i
+    t := t +% s
+  s *% 100000 +% t
 
 def refDShNest (l : List UInt64) : UInt64 :=
   let (x, y) := toNat2 l
@@ -351,20 +351,20 @@ mp def dJoinPlaces (x y : UInt64) : UInt64 := do
   let mut a : Arr UInt64 4 := #v[1, 2, 3, 4]
   let mut v := 0
   if x % 3 == 0 then
-    q.p.x := q.p.x + 11
+    q.p.x := q.p.x +% 11
     a[1] := 50
   else if x % 3 == 1 then
-    q.z := q.z + y % 10
+    q.z := q.z +% y % 10
     v := 9
   else
-    a[(y % 4)]! := a[(y % 4)]! + 100
+    a[(y % 4)] := a[(y % 4)] +% 100
     q.p.y := 0
-  let r1 := q.p.x + q.p.y
-  let r2 := r1 + q.z
-  let r3 := r2 + a[0] + a[1] + a[2] + a[3]
-  let r4 := r3 * 2 + v
-  let r5 := r4 + 1
-  r5 * 10 + a[(x % 4)]! % 10
+  let r1 := q.p.x +% q.p.y
+  let r2 := r1 +% q.z
+  let r3 := r2 +% a[0] +% a[1] +% a[2] +% a[3]
+  let r4 := r3 *% 2 +% v
+  let r5 := r4 +% 1
+  r5 *% 10 +% a[(x % 4)] % 10
 
 def refDJoinPlaces (l : List UInt64) : UInt64 :=
   let (x, y) := toNat2 l
@@ -379,11 +379,11 @@ def refDJoinPlaces (l : List UInt64) : UInt64 :=
 mp def dElemField (x y : UInt64) : UInt64 := do
   let mut a : Arr DRP 4 := #v[{ x := 1, y := 2 }, { x := 3, y := 4 }, { x := 5, y := 6 }, { x := 7, y := 8 }]
   for i in 0...4 do
-    a[i].x := a[i].x * (x % 5) + i
+    a[i].x := a[i].x *% (x % 5) +% i
     if (y >>> i) % 2 == 1 then a[i].y := 0
   let mut s := 0
   for i in 0...4 do
-    s := s * 100 + a[i].x * 10 + a[i].y
+    s := s *% 100 +% a[i].x *% 10 +% a[i].y
   s
 
 def refDElemField (l : List UInt64) : UInt64 :=
@@ -402,18 +402,18 @@ mp def dMatchJoin (x y : UInt64) : UInt64 := do
   let mut s := y % 100
   let mut t := 0
   match dMkR x with
-  | ok a => s := s + a % 50
-  | err e => t := e + 1
-  let u := s + t
-  let v := u * 3
-  let w := v + s
-  let z := w * t
-  let q := z + u
+  | ok a => s := s +% a % 50
+  | err e => t := e +% 1
+  let u := s +% t
+  let v := u *% 3
+  let w := v +% s
+  let z := w *% t
+  let q := z +% u
   let mut c := 0
   for i in 0...10 do
-    if i % 3 == 0 then c := c + 1 else c := c + 10
+    if i % 3 == 0 then c := c +% 1 else c := c +% 10
     if c > q % 40 then break
-  q * 1000 + c
+  q *% 1000 +% c
 
 def refDMatchJoin (l : List UInt64) : UInt64 :=
   let (x, y) := toNat2 l
@@ -436,15 +436,15 @@ mp def dMatchJump (x y : UInt64) : UInt64 := do
   let mut s := 0
   let mut e := 100
   for i in 0...12 do
-    match dMk ((x >>> i) + i) with
+    match dMk ((x >>> i) +% i) with
     | ok s =>
-      if s % 5 == y % 5 then return s * 1000 + i
-      e := e + s % 7
+      if s % 5 == y % 5 then return s *% 1000 +% i
+      e := e +% s % 7
     | err e =>
       if e == 2 then continue
-      s := s + e
-    s := s + 1
-  s * 1000 + e
+      s := s +% e
+    s := s +% 1
+  s *% 1000 +% e
 
 def refDMatchJump (l : List UInt64) : UInt64 := Id.run do
   let (x, y) := toNat2 l
@@ -469,9 +469,9 @@ mp_seeded "neg-cond" dLeadM in
 mp def dLead (x y : UInt64) : UInt64 := do
   let mut acc := x % 13
   for i in 0...30 do
-    if acc > 200 + y % 50 then break
+    if acc > 200 +% y % 50 then break
     if i % 4 == 3 then continue
-    acc := acc * 2 + i
+    acc := acc *% 2 +% i
   acc
 
 def refDLead (l : List UInt64) : UInt64 := Id.run do
@@ -489,12 +489,12 @@ body. The inner `break` leaves only the inner loop. -/
 mp def dNestBrk2 (x y : UInt64) : UInt64 := do
   let mut t := y % 7
   for i in 0...6 do
-    t := t + i
+    t := t +% i
     for j in 0...6 do
-      t := t * 2 + j
-      if (t + x) % 7 == 0 then break
-      t := t + 1
-    if t > 100000 + y % 1000 then break
+      t := t *% 2 +% j
+      if (t +% x) % 7 == 0 then break
+      t := t +% 1
+    if t > 100000 +% y % 1000 then break
   t
 
 def refDNestBrk2 (l : List UInt64) : UInt64 := Id.run do
@@ -516,8 +516,8 @@ mp def dAcc (x y : UInt64) : UInt64 := do
   let mut s := x % 100
   let c := y % 7
   for i in 0...9 do
-    s := s * 3 + i + c
-  s * 2 + c
+    s := s *% 3 +% i +% c
+  s *% 2 +% c
 
 def refDAcc (l : List UInt64) : UInt64 :=
   let (x, y) := toNat2 l
@@ -530,11 +530,11 @@ lazily, so the huge range is never built. -/
 mp def dInclTop (x y : UInt64) : UInt64 := do
   let mut s := 0
   let mut c := 0
-  for i in (18446744073709551600 + x % 14)...=18446744073709551613 do
+  for i in (18446744073709551600 +% x % 14)...=18446744073709551613 do
     if c >= y % 9 then break
-    s := s + (i - 18446744073709551600)
-    c := c + 1
-  s * 100 + c
+    s := s +% (i -% 18446744073709551600)
+    c := c +% 1
+  s *% 100 +% c
 
 def refDInclTop (l : List UInt64) : UInt64 :=
   let (x, y) := toNat2 l

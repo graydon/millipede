@@ -6,22 +6,23 @@ Millipede gives them their meaning and accepts only the forms described here.
 
 | form | meaning |
 |---|---|
-| `x`, `p.f`, `a[i]` | a variable, a field, an element |
-| `a[i]!`, `a[i]?` | an element with an obligation, or checked |
-| `s.put! i v`, `s.take! i` | fills or empties a cell of `Slots` |
+| `x`, `p.f`, `a[i]` | a variable, a field, an element with an obligation |
+| `a[i]?` | a checked element |
+| `s.put i v`, `s.take i` | fills or empties a cell of `Slots` |
 | `{ x := a }`, `{ p with x := v }`, `S.mk a b`, `⟨a, b⟩` | structure values |
 | `E.c a`, `.c a`, `ok a`, `err e` | enum and `Result` values |
 | `#v[a, b]`, `Vector.replicate n a`, `Slots.empty n` | array and `Slots` values |
 | `&p`, `&mut p` | a shared or exclusive reference |
 | `a[lo..hi]`, `a[lo:hi]` | a slice |
-| `&mut (a[i], a[j])`, `a.pair! i j` | two elements borrowed together |
-| `a + b`, `a - b`, `a * b` | wrapping arithmetic |
-| `a +! b`, `a -! b`, `a *! b` | arithmetic with an obligation |
+| `&mut (a[i], a[j])`, `a.pair i j` | two elements borrowed together |
+| `a + b`, `a - b`, `a * b` | arithmetic with an obligation |
+| `a +% b`, `a -% b`, `a *% b` | wrapping arithmetic |
 | `a +? b`, `a -? b`, `a *? b` | checked arithmetic |
-| `/ % &&& \|\|\| ^^^ <<< >>>` | other word operations |
+| `a / b`, `a % b`, `a /? b`, `a %? b` | division with an obligation, or checked |
+| `&&& \|\|\| ^^^ <<< >>>` | bitwise operations and shifts |
 | `== != < <= > >=`, `&&`, `\|\|`, `!` | comparisons and logic |
 | `x.toUInt64`, `x.toUInt8` | widening and narrowing |
-| `KiB e`, `q.val`, `q.to u`, `q.to! u`, `q.to? u`, `q.toFloor u`, `q.toCeil u` | quantities |
+| `KiB e`, `q.val`, `q.to u`, `q.toWrap u`, `q.to? u`, `q.toFloor u`, `q.toCeil u` | quantities |
 | `let x := e; k`, `if c then a else b`, `match` | as in a block |
 | `f x (&mut y)` | a call |
 
@@ -54,12 +55,10 @@ must use it the same number of times. The rules for linear values are given in
 A place is a part of memory that holds a value: a variable `x`, a field `p.f` of a place, or an
 element `a[i]` of an array. Reading a place gives its value.
 
-The plain index `a[i]` is accepted only when `i` is known to be in range. This is the case for a
-literal below the array's length, and for the counter of an enclosing loop whose upper bound is
-at most the length. Any other index uses one of the two forms that follow.
-
-`a[i]!` reads the element with the obligation that `i` is in range, which must be proved before
-the program can be compiled. `a[i]?` tests the index when the program runs and gives a
+`a[i]` reads the element with the obligation that `i` is in range, which must be proved before
+the program can be compiled. A literal index below the length and the counter of an enclosing
+loop whose bound is at most the length give obligations that are proved automatically, and the
+element costs no test at run time. `a[i]?` tests the index when the program runs and gives a
 `Result Unit T`, `ok` with the element or `err ()`:
 
 ```lean
@@ -69,17 +68,17 @@ mp def getChk (a : Arr UInt64 4) (i : UInt64) : Result Unit UInt64 := a[i]?
 ## Slots
 
 The cells of a `Slots` value are read and written only by forms that carry obligations, since a
-cell's state is not known at run time. `s[i]!` reads a cell with the obligation that it is full.
-`s.put! i v` fills a cell with the obligation that it is empty, and `s.take! i` empties a full
+cell's state is not known at run time. `s[i]` reads a cell with the obligation that it is full.
+`s.put i v` fills a cell with the obligation that it is empty, and `s.take i` empties a full
 cell and gives its value. `Slots.empty n` is a value whose cells are all empty. There is no
 checked form.
 
 ```lean
 mp def slotsDemo (s0 : Slots UInt64 2) requires s0.isVacant 0 = true : UInt64 := do
   let mut s := s0
-  let _ := s.put! 0 7
-  let x := s.take! 0
-  x + 1
+  let _ := s.put 0 7
+  let x := s.take 0
+  x +% 1
 ```
 
 ## Constructed values
@@ -115,7 +114,7 @@ mode:
 mp def rStep (r : &mut Ring) requires RInv r ensures RInv r' : Unit := do
   let c := rRead 0
   if c < 256 && underBudget (byte r.seen) then
-    r.seen := r.seen +! 1
+    r.seen := r.seen + 1
     if r.n < 8 then rPush (&mut r) c
 ```
 
@@ -139,20 +138,20 @@ mp def sumToks (a : Arr UInt8 64) (len : UInt64) requires len.toNat ≤ 64 : UIn
     if pos ≥ len then break
     let e := tokEnd (&a[0..len]) pos
     let v := if pos ≤ e && e ≤ len then parseNum (&a[pos..e]) else 0
-    sum := sum + v
-    pos := e + 1
+    sum := sum +% v
+    pos := e +% 1
   sum
 ```
 
-A slice parameter or a borrowed slice `s` has the length `s.len`. Its elements are `s[i]` and
-`s[i]!`, and the loop `for i in 0...s.len` runs over them. A slice is not assigned whole. The
+A slice parameter or a borrowed slice `s` has the length `s.len`. Its elements are `s[i]`, and
+the loop `for i in 0...s.len` runs over them. A slice is not assigned whole. The
 slice parameters that receive it are described in [definitions.md](definitions.md).
 
 ## Pairs of elements
 
 Two elements of one array can be borrowed together with `&mut (a[i], a[j])`, which carries the
 obligation `i ≠ j`. The callee receives a reference to a pair and uses its fields `fst` and
-`snd`. `a.pair! i j` is the same pair of places.
+`snd`. `a.pair i j` is the same pair of places.
 
 ```lean
 mp def swapVia (a0 : Arr UInt64 4) (i j : UInt64)
@@ -167,27 +166,29 @@ mp def swapVia (a0 : Arr UInt64 4) (i j : UInt64)
 Each of `+`, `-` and `*` on words and on bytes has three forms, which differ in what happens when
 the result does not fit.
 
-The plain forms `a + b`, `a - b` and `a * b` wrap around, as in C. They carry no obligation.
+The plain forms `a + b`, `a - b` and `a * b` carry the obligation that the mathematical result
+fits, which must be proved before the program can be compiled. They compile to the machine's
+instruction with no test, and they suit sizes, indices and budgets, where a result that wrapped
+would be wrong.
 
-The forms `a +! b`, `a -! b` and `a *! b` carry the obligation that the mathematical result fits,
-which must be proved before the program can be compiled. They compile to the same instruction as
-the plain forms, and they suit sizes, indices and budgets, where a result that wrapped would be
-wrong.
+The forms `a +% b`, `a -% b` and `a *% b` wrap around, as in C. They carry no obligation and
+compile to the same instruction as the plain forms.
 
 The forms `a +? b`, `a -? b` and `a *? b` test the result when the program runs and give a
 `Result Unit T`, which is `ok` with the result exactly when it fits. `Tests/Overflow.lean` has
 one function of each kind:
 
 ```lean
-mp def addW (x y : UInt64) : UInt64 := x + y
-mp def addO (x y : UInt64) : UInt64 := x +! y
+mp def addW (x y : UInt64) : UInt64 := x +% y
+mp def addO (x y : UInt64) : UInt64 := x + y
 mp def addC (x y : UInt64) : Result Unit UInt64 := x +? y
 ```
 
 ## Other operations
 
-`/` and `%` divide words or bytes, and division by zero gives zero while `x % 0` is `x`. The
-bitwise operations are `&&&`, `|||` and `^^^`, and the shifts are `<<<` and `>>>`. A byte cannot
+`a / b` and `a % b` divide words or bytes with the obligation that `b` is not zero. `a /? b` and
+`a %? b` test the divisor when the program runs and give a `Result Unit T`, which is `err ()`
+exactly when `b` is zero. The bitwise operations are `&&&`, `|||` and `^^^`, and the shifts are `<<<` and `>>>`. A byte cannot
 be shifted, so a shift of a byte is written by widening it, shifting and narrowing it again.
 
 The comparisons `==`, `!=`, `<`, `<=`, `>` and `>=` give a `Bool`. Equality is defined on words,
@@ -195,7 +196,7 @@ bytes and `Bool` only. `a && b` and `a || b` evaluate `b` only when `a` does not
 result, so `b` may carry an obligation that holds only when it is evaluated:
 
 ```lean
-mp def shortInc (i : UInt64) : Bool := i < 100 && i +! 1 < 50
+mp def shortInc (i : UInt64) : Bool := i < 100 && i + 1 < 50
 ```
 
 `x.toUInt64` widens a byte to a word, and `x.toUInt8` narrows a word to its low byte. Neither
@@ -213,15 +214,15 @@ operations and shifts are not defined on quantities. A mismatch is reported at t
 both units named.
 
 A quantity is converted to another unit of the same dimension. `q.to u` converts to a finer unit
-and wraps around when the result does not fit, `q.to! u` does the same with the obligation that
-it fits, and `q.to? u` gives a `Result`. `q.toFloor u` and `q.toCeil u` convert to a coarser unit
+with the obligation that the result fits, `q.toWrap u` does the same and wraps around when the
+result does not fit, and `q.to? u` gives a `Result`. `q.toFloor u` and `q.toCeil u` convert to a coarser unit
 and round down or up. Converting to a coarser unit with `to` is rejected, because it would round,
 and converting to a finer one with `toFloor` or `toCeil` is rejected, because it is exact.
 `Tests/Units.lean` adds sizes given in three units:
 
 ```lean
 mp def sizeO (n : Q page) (hdr : Q KiB) (tail : Q byte) : Q byte :=
-  n.to! byte +! hdr.to! byte +! tail
+  n.to byte + hdr.to byte + tail
 ```
 
 Units and dimensions are declared as described in [definitions.md](definitions.md).

@@ -333,22 +333,22 @@ mp def serve (tab : &mut Arr Entry 4) (q : &KReq) (resp : &mut KResp)
   if op == 1 then
     if i < 4 then
       resp.status := 0
-      resp.val := tab[i]!.val
+      resp.val := tab[i].val
     else
       resp.status := 2
       resp.code := 2
   else if op == 2 then
     let j := if i < 4 then i else freeSlot (&tab)
     if j < 4 then
-      tab[j]! := { used := 1, key := q.key, val := q.val }
+      tab[j] := { used := 1, key := q.key, val := q.val }
       resp.status := 1
     else
       resp.status := 2
       resp.code := 1
   else if i < 4 then
-    let mut e := tab[i]!
+    let mut e := tab[i]
     e.used := 0
-    tab[i]! := e
+    tab[i] := e
     resp.status := 1
   else
     resp.status := 2
@@ -575,8 +575,8 @@ mp def fill (inb : &mut Arr UInt8 256) (inLen : &mut UInt64) (eof : &mut UInt64)
       Unit := do
   let n := inLen
   let k := kvRead 0 (&mut inb[n..256])
-  let stop := k == 0 || k > 256 -! n
-  let m := if stop then n else n +! k
+  let stop := k == 0 || k > 256 - n
+  let m := if stop then n else n + k
   inLen := m
   eof := if stop || m == 256 then 1 else eof
 

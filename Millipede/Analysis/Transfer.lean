@@ -170,6 +170,12 @@ theorem anPrim_sound {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) {ps : List Ty
         exact Nat.lt_of_le_of_lt (Nat.mul_le_mul h1.2 h2.2) (by omega)⟩
     | exact ofW (wDiv_mem (hW x) (hW y))
     | exact ofW (wMod_mem (hW x) (hW y))
+    | exact ⟨ofW (wDiv_mem (hW x) (hW y)), fun h => by
+        have h2 := hW y; simp only [Itv.mem] at h2; have h := of_decide_eq_true h
+        intro hy; simp [hy] at h2; omega⟩
+    | exact ⟨ofW (wMod_mem (hW x) (hW y)), fun h => by
+        have h2 := hW y; simp only [Itv.mem] at h2; have h := of_decide_eq_true h
+        intro hy; simp [hy] at h2; omega⟩
     | exact ofW (wAnd_mem (hW x) (hW y))
     | exact ofW (wShl_mem (hW x) (hW y))
     | exact ofW (wShr_mem (hW x) (hW y))

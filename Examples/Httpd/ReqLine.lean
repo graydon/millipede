@@ -270,19 +270,19 @@ set_option mp.autoSpec false in
 mp def targetOk (s : &[UInt8; N]) (i j : UInt64) requires i.toNat < j.toNat ∧ j.toNat ≤ s.len.toNat
     ensures result = (decide ((((Slots.bytes s s.len.toNat).take j.toNat).drop (i.toNat + 1)).head? =
       some 47) && (((Slots.bytes s s.len.toNat).take j.toNat).drop (i.toNat + 1)).all vchar) : Bool :=
-  j != i + 1 && s[i + 1]! == 47 && scan (&s) (i + 1) j 257 false == j
+  j != i +% 1 && s[i +% 1] == 47 && scan (&s) (i +% 1) j 257 false == j
 
 set_option mp.autoSpec false in
 /-- The version code of `[j + 1, le)`, as `vcode`. -/
 mp def versionAt (s : &[UInt8; N]) (j le : UInt64) requires j.toNat < le.toNat ∧ le.toNat ≤ s.len.toNat
     ensures result.toNat = vcode (((Slots.bytes s s.len.toNat).take le.toNat).drop (j.toNat + 1))
     : UInt64 := do
-  if le - j != 9 then return 0
+  if le -% j != 9 then return 0
   let ht := tHTTP
-  if !eqAt (&s) (j + 1) (&ht[0..5]) false then return 0
-  let ma := s[j + 6]!
-  let dot := s[j + 7]!
-  let mi := s[j + 8]!
+  if !eqAt (&s) (j +% 1) (&ht[0..5]) false then return 0
+  let ma := s[j +% 6]
+  let dot := s[j +% 7]
+  let mi := s[j +% 8]
   if ma < 48 || ma > 57 || dot != 46 || mi < 48 || mi > 57 then return 0
   if ma != 49 || mi > 49 then return 3
   if mi == 48 then 1 else 2
@@ -294,17 +294,17 @@ mp def parseReqLine (s : &[UInt8; N]) (le : UInt64) requires le.toNat ≤ s.len.
       result.thi.toNat ≤ le.toNat : RL := do
   let i := scan (&s) 0 le 32 true
   if i >= le then return RL.err 400
-  let j := scan (&s) (i + 1) le 32 true
+  let j := scan (&s) (i +% 1) le 32 true
   if j >= le then return RL.err 400
   if !methodOk (&s) i then return RL.err 400
   if !targetOk (&s) i j then return RL.err 400
   let v := versionAt (&s) j le
   if v == 0 then return RL.err 400
-  if j - i - 1 > 64 then return RL.err 414
+  if j -% i -% 1 > 64 then return RL.err 414
   if v == 3 then return RL.err 505
   let m := methodAt (&s) i
   if m == 3 then return RL.err 501
-  { status := 0, meth := m, tlo := i + 1, thi := j, minor := v - 1 }
+  { status := 0, meth := m, tlo := i +% 1, thi := j, minor := v -% 1 }
 
 mp prove methodOk.spec := by
   intro s sl i

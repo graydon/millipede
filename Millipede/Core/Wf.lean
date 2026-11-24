@@ -24,7 +24,7 @@ shared reference binder is never written or moved. Only non-linear values are co
 place or overwritten in one, while `take` and `put` move values out of and into `Slots` cells.
 
 Borrowing a slice, passing it by reference, or borrowing a view binder whole makes a view binder,
-which at the machine is a pointer and a length. Its elements are reached as cells `r[i]!`. A view
+which at the machine is a pointer and a length. Its elements are reached as cells `r[i]`. A view
 place is never assigned whole or the target of `put` or `take`, since those could fill a cell
 past the length, where there is no storage. Reading a view, or handing it back from a borrow,
 copies its first `len` cells into a `Slots` value.

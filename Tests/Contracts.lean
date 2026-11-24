@@ -25,7 +25,7 @@ open Millipede Std.WP
 set_option experimental.vcgen true
 
 mp def inc (x : UInt64) requires x.toNat < 10 ensures result.toNat = x.toNat + 1 : UInt64 :=
-  x + 1
+  x +% 1
 
 example : ∀ x : UInt64, ⦃x.toNat < 10⦄ inc x ⦃fun r => r.1.toNat = x.toNat + 1⦄ := inc.spec
 example : ∀ x : UInt64, x.toNat < 10 → (inc x).run.1.toNat = x.toNat + 1 := inc.post
@@ -50,7 +50,7 @@ deriving Data
 
 mp def bump (p : &mut P) (d : UInt64) requires d.toNat < 3 ∧ p.x.toNat < 100
     ensures p'.x.toNat = p.x.toNat + d.toNat ∧ p'.y = p.y ∧ result = d : UInt64 := do
-  p.x := p.x + d
+  p.x := p.x +% d
   d
 
 example : ∀ (p : P) (d : UInt64), ⦃d.toNat < 3 ∧ p.x.toNat < 100⦄ bump p d
@@ -61,7 +61,7 @@ mp extern "read" sysRead (fd : UInt64) (buf : OutByte) : UInt64
 
 mp def rd (x : UInt64) requires x.toNat < 10 ensures result.toNat ≤ x.toNat + 1 : UInt64 :=
   let c := sysRead 0
-  if c < 256 then x + 1 else x
+  if c < 256 then x +% 1 else x
 
 example : ∀ ω (x : UInt64), ⦃fun _ => x.toNat < 10⦄ rd ω x ⦃fun r _ => r.1.toNat ≤ x.toNat + 1⦄ :=
   rd.spec
@@ -80,7 +80,7 @@ example : ∀ ω w (x : UInt64), x.toNat < 10 → ((rd ω x).run w).1.1.toNat �
 mp def count4 (x : UInt64) ensures result = 4 : UInt64 := do
   let mut acc := 0
   for i in 0...4 do
-    acc := acc + 1
+    acc := acc +% 1
   acc
 
 mp prove count4.spec := by

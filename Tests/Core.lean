@@ -319,9 +319,9 @@ example : bumpProg.footprint = 16 + 16 + 8 + 8 := by decide
 example (κ : CostModel) : (Exp.read (Γ := [PT]) (.var .here)).cost κ .copy = κ.mem + 2 * κ.word := by
   simp [Exp.cost, Place.depth]; rfl
 
-/-! ## Arrays: a sum loop with `a[i]!` and its obligation -/
+/-! ## Arrays: a sum loop with `a[i]` and its obligation -/
 
-/-- The loop body of `sumArr`: `acc + a[i]!` (context `[i, acc, a]`). -/
+/-- The loop body of `sumArr`: `acc + a[i]` (context `[i, acc, a]`). -/
 def sumArrBody (n : Nat) : Exp [.u64, .u64, .arr .u64 n] .u64 :=
   .let_ (.read (.index (.var (.there (.there .here))) v0))   -- x := a[i]!   [x, i, acc, a]
     (bin .add v2 v0)
@@ -329,7 +329,7 @@ def sumArrBody (n : Nat) : Exp [.u64, .u64, .arr .u64 n] .u64 :=
 /-- The loop condition of `sumArr`: always `true`. -/
 def sumArrCond (n : Nat) : Exp [.u64, .u64, .arr .u64 n] .bool := .atom (.lit true)
 
-/-- `let mut acc := 0; for i in 0...n do acc := acc + a[i]!` -/
+/-- `let mut acc := 0; for i in 0...n do acc := acc + a[i]` -/
 def sumArr (n : Nat) : Exp [.arr .u64 n] .u64 :=
   .loop0 n (.lit 0) (sumArrCond n) (sumArrBody n)
 
@@ -337,7 +337,7 @@ example : ((sumArr 4).denote ω0 (.cons #v[1, 2, 3, 4] .nil) World.init).1 = 10 
   decide +kernel
 example : (sumArr 4).wf = true := by decide
 
-/-- The obligation of `a[i]!` in the loop holds for every array and every length that a loop
+/-- The obligation of `a[i]` in the loop holds for every array and every length that a loop
 counter can index, because the counter stays below `n`. -/
 theorem sumArr_safe (n : Nat) (hn : n < 2 ^ 64) (ω : Oracle) (env : Env [.arr .u64 n])
     (w : World) : (sumArr n).safe ω env w := by
@@ -374,7 +374,7 @@ example (ω : Oracle) : ¬ (Exp.read (.index (.var (.there .here)) v0) : Exp [.u
 
 /-! ## `Slots`: put and take -/
 
-/-- `s.put! 0 7; let x := s.take! 0; x + 1` -/
+/-- `s.put 0 7; let x := s.take 0; x + 1` -/
 def slotsDemo : Exp [.slots .u64 2] .u64 :=
   .put (.var .here) (.lit 0) (.lit 7)
     (.take (.var .here) (.lit 0) (bin .add v0 (.lit 1)))
@@ -390,7 +390,7 @@ theorem slotsDemo_safe (ω : Oracle) (w : World) :
     Env.set_here]
   refine ⟨⟨trivial, by decide⟩, ⟨trivial, by decide⟩, trivial⟩
 
-/-- If cell 0 is already full, the obligation of `put!` fails. -/
+/-- If cell 0 is already full, the obligation of `put` fails. -/
 theorem slotsDemo_unsafe (ω : Oracle) (w : World) :
     ¬ slotsDemo.safe ω (.cons ((Slots.empty 2).setCell 0 (some (1 : UInt64))) .nil) w := by
   simp only [slotsDemo, Exp.safe, Place.ok, Place.get, Atom.denote, Env.get_here]
@@ -413,9 +413,9 @@ example : (Place.index (Γ := [.u64, .arr .u64 2]) (.var (.there .here)) v0).che
 
 /-! ## Slice views -/
 
-/-- The term `{ let r = &mut a[1..3]; r[0]! := 9 }; a` writes through a mutable slice view. The
+/-- The term `{ let r = &mut a[1..3]; r[0] := 9 }; a` writes through a mutable slice view. The
 view's value is a `Slots` whose full cells are the viewed elements, and element `0` is the cell
-place `r[0]!`. -/
+place `r[0]`. -/
 def sliceDemo : Exp [.arr .u64 4] (.arr .u64 4) :=
   .borrowMut (.range (.var .here) (.lit 1) (.lit 2))
     (.assign (.slot (.var .here) (.lit 0)) (.lit 9)
@@ -457,7 +457,7 @@ example (ω : Oracle) (w : World) : ¬ sliceBad.safe ω (.cons #v[1, 2, 3, 4] .n
   intro h
   exact absurd h.1.2 (by decide)
 
-/-- A view cannot be filled, because `put!` into a view could fill a cell past its length where
+/-- A view cannot be filled, because `put` into a view could fill a cell past its length where
 there is no storage behind it. The checker rejects it … -/
 def slicePut : Exp [.arr .u64 4] (.arr .u64 4) :=
   .borrowMut (.range (.var .here) (.lit 1) (.lit 2))
@@ -488,7 +488,7 @@ def slotsAssign : Exp [.slots .u64 4, .arr .u64 4] (.slots .u64 4) :=
     (.atom v1)
 example : slotsAssign.wf = true := by decide
 
-/-- The function `fill0 (s : &mut [U64]) := s[0]! := 0` takes a slice view and, like every
+/-- The function `fill0 (s : &mut [U64]) := s[0] := 0` takes a slice view and, like every
 function with a `&mut` parameter, hands back the parameter's final value. -/
 def fill0 : FnRef [.view .u64 4] [.view .u64 4] .unit where
   name := "fill0"

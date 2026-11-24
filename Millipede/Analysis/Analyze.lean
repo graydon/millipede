@@ -107,6 +107,8 @@ def anPrim (A : AEnv Γ) : {ps : List Ty} → {r : Ty} → Prim ps r → Args Γ
     ((A.atomW as.a0).hi * (A.atomW as.a1).hi ≤ wmax, .ofW (wMul (A.atomW as.a0) (A.atomW as.a1)))
   | _, _, .udiv, as => (true, .ofW (wDiv (A.atomW as.a0) (A.atomW as.a1)))
   | _, _, .umod, as => (true, .ofW (wMod (A.atomW as.a0) (A.atomW as.a1)))
+  | _, _, .udivNz, as => (0 < (A.atomW as.a1).lo, .ofW (wDiv (A.atomW as.a0) (A.atomW as.a1)))
+  | _, _, .umodNz, as => (0 < (A.atomW as.a1).lo, .ofW (wMod (A.atomW as.a0) (A.atomW as.a1)))
   | _, _, .band, as => (true, .ofW (wAnd (A.atomW as.a0) (A.atomW as.a1)))
   | _, _, .bor, _ => (true, {})
   | _, _, .bxor, _ => (true, {})
@@ -341,6 +343,8 @@ def _root_.Millipede.Prim.wrap : {ps : List Ty} → {r : Ty} → Prim ps r → P
   | _, _, .subNuw => .sub
   | _, _, .mulNuw => .mul
   | _, _, .trunc8Nuw => .trunc8
+  | _, _, .udivNz => .udiv
+  | _, _, .umodNz => .umod
   | _, _, p => p
 
 /-- Whether a primitive is an obligated one. -/

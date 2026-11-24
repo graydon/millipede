@@ -109,7 +109,7 @@ mp def cntStep (c : &mut UInt64)
     ()
   else
     let _g := greet
-    c := c + 1
+    c := c +% 1
     ()
 
 mp program cnt (root : UInt64) init cntInit step cntStep
@@ -158,7 +158,7 @@ mp def cntStepR (c : &mut UInt64) requires c ≤ 3
     ()
   else
     let _g := greet
-    c := c + 1
+    c := c +% 1
     ()
 
 mp program cntR (root : UInt64) init cntInit step cntStepR invariant fun c => c ≤ 3
@@ -212,7 +212,7 @@ bound, replaced by `done.length`. -/
 mp def putEach (a : Arr UInt8 4) ensures events = byteWrites ω history a 4 ∧ exited = false
     : Unit := do
   for i in 0...4 do
-    let _w := sysWriteS 1 (&a[i..i+1])
+    let _w := sysWriteS 1 (&a[i..i+%1])
   ()
 
 example := @putEach.spec
@@ -222,7 +222,7 @@ set_option mp.autoSpec false in
 mp def putEach2 (a : Arr UInt8 4) ensures events = byteWrites ω history a 4 ∧ exited = false
     : Unit := do
   for i in 0...4 do
-    let _w := sysWriteS 1 (&a[i..i+1])
+    let _w := sysWriteS 1 (&a[i..i+%1])
   ()
 
 mp prove putEach2.spec := by
@@ -234,7 +234,7 @@ set_option mp.autoSpec false in
 mp def putEach' (a : Arr UInt8 4) ensures events = byteWrites ω history a 4 ∧ exited = false
     : Unit := do
   for i in 0...4 do
-    let _w := sysWriteS 1 (&a[i..i+1])
+    let _w := sysWriteS 1 (&a[i..i+%1])
   ()
 
 /-- error: mp_auto: a goal is left:
@@ -252,7 +252,7 @@ mp def writeThenCount (a : Arr UInt8 4) ensures events.length = 1 ∧ exited = f
   let _w := sysWriteS 1 (&a[0..1])
   let mut n := 0
   for i in 0...4 do
-    if a[i] == 0 then n := n + 1
+    if a[i] == 0 then n := n +% 1
   n
 
 example := @writeThenCount.spec
@@ -408,7 +408,7 @@ mp def cntStep2 (c : &mut UInt64)
     ()
   else
     let _g := greet
-    c := c + 1
+    c := c +% 1
     ()
 
 mp program cnt2 (root : UInt64) init cntInit step cntStep2

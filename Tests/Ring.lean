@@ -46,25 +46,25 @@ mp def Ring.size (r : &Ring T n) ensures result = r.len : UInt64 := r.len
 /-- Appends `v` after the last element. -/
 mp def Ring.push (r : &mut Ring T n) (v : T) requires Ring.Inv T n r ∧ r.len.toNat < n
     ensures Ring.Inv T n r' ∧ r'.len.toNat = r.len.toNat + 1 : Unit := do
-  let i := (r.head + r.len) % n
-  r.buf[i]! := v
-  r.len := r.len + 1
+  let i := (r.head +% r.len) % n
+  r.buf[i] := v
+  r.len := r.len +% 1
 
 /-- Removes and returns the first element. -/
 mp def Ring.pop (r : &mut Ring T n) requires Ring.Inv T n r ∧ 0 < r.len.toNat
     ensures Ring.Inv T n r' ∧ r'.len.toNat + 1 = r.len.toNat : T := do
-  let v := r.buf[r.head]!
-  r.head := (r.head + 1) % n
-  r.len := r.len - 1
+  let v := r.buf[r.head]
+  r.head := (r.head +% 1) % n
+  r.len := r.len -% 1
   v
 
 set_option mp.autoSafe false in
 /-- The first element, without removing it. Its obligations are proved below with `mp prove`, for
 `Ring.peek` by plain `mp_safe` and for its copy `Ring.peek2` by `mp_auto`. -/
-mp def Ring.peek (r : &Ring T n) requires Ring.Inv T n r : T := r.buf[r.head]!
+mp def Ring.peek (r : &Ring T n) requires Ring.Inv T n r : T := r.buf[r.head]
 
 set_option mp.autoSafe false in
-mp def Ring.peek2 (r : &Ring T n) requires Ring.Inv T n r : T := r.buf[r.head]!
+mp def Ring.peek2 (r : &Ring T n) requires Ring.Inv T n r : T := r.buf[r.head]
 
 mp prove Ring.peek.safe := by intros; mp_safe [Ring.Inv]
 mp prove Ring.peek2.safe := by mp_auto

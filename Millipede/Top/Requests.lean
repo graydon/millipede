@@ -45,7 +45,7 @@ mp def Reqs.serve (a : &mut A.S) (x y z : UInt64) requires A.Inv a ∧ A.used a 
   let v2 := A.get (&a) (&k2)
   let v3 := A.free (&mut a) k3
   let _w := A.free (&mut a) k2
-  v1 + v2 + v3
+  v1 +% v2 +% v3
 
 /-- The initial root, a fresh arena and a zero total. -/
 mp def Reqs.init ensures A.Inv result.1 : A.S × UInt64 := ⟨A.new, 0⟩
@@ -58,8 +58,8 @@ mp def Reqs.step (r : &mut (A.S × UInt64)) requires A.Inv r.fst ensures A.Inv r
   if c < 256 then
     let s := A.new
     r.fst := s
-    let v := Reqs.serve (&mut r.fst) c (c + 1) (c + 2)
-    r.snd := r.snd + v
+    let v := Reqs.serve (&mut r.fst) c (c +% 1) (c +% 2)
+    r.snd := r.snd +% v
     ()
   else
     let _x := reqExit (r.snd &&& 255)

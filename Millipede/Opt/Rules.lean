@@ -388,6 +388,12 @@ def strengthPrim : {ps : List Ty} → {r : Ty} → Prim ps r → Args Γ ps → 
   | _, _, .umod, args => match pow2Args? args with
     | some (x, d, _) => .prim .band (.cons x (.cons (.lit (d - 1)) .nil))
     | none => .prim .umod args
+  | _, _, .udivNz, args => match pow2Args? args with
+    | some (x, _, k) => .prim .shr (.cons x (.cons (.lit k) .nil))
+    | none => .prim .udivNz args
+  | _, _, .umodNz, args => match pow2Args? args with
+    | some (x, d, _) => .prim .band (.cons x (.cons (.lit (d - 1)) .nil))
+    | none => .prim .umodNz args
   | _, _, p, args => .prim p args
 
 /-- The `strength` rule at one node. -/

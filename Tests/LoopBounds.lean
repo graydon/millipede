@@ -27,14 +27,14 @@ namespace L10
 mp def pureL (x : UInt64) : UInt64 := do
   let mut a := x
   for i in 0...10 do
-    a := a * 3 + i
+    a := a *% 3 +% i
   a
 mp def effL (x : UInt64) : UInt64 := do
   let mut a := x
   for i in 0...10 do
     if a == i then
       let _w := w 1 "x"
-    a := a + 1
+    a := a +% 1
   a
 mp def callsL (x : UInt64) : UInt64 := do
   let y := pureL x
@@ -51,14 +51,14 @@ namespace L2048
 mp def pureL (x : UInt64) : UInt64 := do
   let mut a := x
   for i in 0...2048 do
-    a := a * 3 + i
+    a := a *% 3 +% i
   a
 mp def effL (x : UInt64) : UInt64 := do
   let mut a := x
   for i in 0...2048 do
     if a == i then
       let _w := w 1 "x"
-    a := a + 1
+    a := a +% 1
   a
 mp def callsL (x : UInt64) : UInt64 := do
   let y := pureL x
@@ -75,14 +75,14 @@ namespace L4096
 mp def pureL (x : UInt64) : UInt64 := do
   let mut a := x
   for i in 0...4096 do
-    a := a * 3 + i
+    a := a *% 3 +% i
   a
 mp def effL (x : UInt64) : UInt64 := do
   let mut a := x
   for i in 0...4096 do
     if a == i then
       let _w := w 1 "x"
-    a := a + 1
+    a := a +% 1
   a
 mp def callsL (x : UInt64) : UInt64 := do
   let y := pureL x
@@ -99,14 +99,14 @@ namespace L65536
 mp def pureL (x : UInt64) : UInt64 := do
   let mut a := x
   for i in 0...65536 do
-    a := a * 3 + i
+    a := a *% 3 +% i
   a
 mp def effL (x : UInt64) : UInt64 := do
   let mut a := x
   for i in 0...65536 do
     if a == i then
       let _w := w 1 "x"
-    a := a + 1
+    a := a +% 1
   a
 mp def callsL (x : UInt64) : UInt64 := do
   let y := pureL x
@@ -123,14 +123,14 @@ namespace L1M
 mp def pureL (x : UInt64) : UInt64 := do
   let mut a := x
   for i in 0...1048576 do
-    a := a * 3 + i
+    a := a *% 3 +% i
   a
 mp def effL (x : UInt64) : UInt64 := do
   let mut a := x
   for i in 0...1048576 do
     if a == i then
       let _w := w 1 "x"
-    a := a + 1
+    a := a +% 1
   a
 mp def callsL (x : UInt64) : UInt64 := do
   let y := pureL x
@@ -147,14 +147,14 @@ namespace L4G
 mp def pureL (x : UInt64) : UInt64 := do
   let mut a := x
   for i in 0...4294967296 do
-    a := a * 3 + i
+    a := a *% 3 +% i
   a
 mp def effL (x : UInt64) : UInt64 := do
   let mut a := x
   for i in 0...4294967296 do
     if a == i then
       let _w := w 1 "x"
-    a := a + 1
+    a := a +% 1
   a
 mp def callsL (x : UInt64) : UInt64 := do
   let y := pureL x
@@ -173,7 +173,7 @@ variable (n : Nat)
 mp def sizeL (x : UInt64) : UInt64 := do
   let mut a := x
   for i in 0...n do
-    a := a * 3 + i
+    a := a *% 3 +% i
   a
 end
 example := @sizeL.exp_run
@@ -187,8 +187,8 @@ mp def bStep (s : &mut UInt64) : Unit := do
   let mut k : UInt64 := 0
   for i in 0...1048576 do
     if i == 3 then break
-    k := k + i
-  s := s + k
+    k := k +% i
+  s := s +% k
   if s > 9 then
     let _x := ex 0
     ()
@@ -206,7 +206,7 @@ caller with a normal form is refused with the reason (scratch/audit/reach/InBug.
 InBug2.lean). -/
 
 set_option mp.normalForm false in
-mp def noNf (x : UInt64) : UInt64 := x + 1
+mp def noNf (x : UInt64) : UInt64 := x +% 1
 
 /-- error: `Millipede.Tests.LoopBounds.noNf` has no normal form (declared under `set_option mp.normalForm false`), so `withNf` cannot have one: set the option for `withNf` too -/
 #guard_msgs in

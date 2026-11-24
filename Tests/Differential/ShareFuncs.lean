@@ -19,11 +19,11 @@ open Millipede
 
 set_option mp.autoSafe false
 
-mp def shH (x : UInt64) : UInt64 := x * 3 + 1
-mp def shM1 (x : UInt64) : UInt64 := shH x + shH (x + 7)
-mp def shM2 (x y : UInt64) : UInt64 := shM1 x + shH y + shM1 (y + x)
+mp def shH (x : UInt64) : UInt64 := x *% 3 +% 1
+mp def shM1 (x : UInt64) : UInt64 := shH x +% shH (x +% 7)
+mp def shM2 (x y : UInt64) : UInt64 := shM1 x +% shH y +% shM1 (y +% x)
 mp def shTop (x y : UInt64) : UInt64 :=
-  shM2 x y + shM1 y + shH x + gTri (n := 4) x y + gTri (n := 9) y x
+  shM2 x y +% shM1 y +% shH x +% gTri (n := 4) x y +% gTri (n := 9) y x
 
 /-- The reference of `shH`. -/
 def refShH (x : Nat) : Nat := W (x * 3 + 1)

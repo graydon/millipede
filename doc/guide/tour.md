@@ -224,8 +224,8 @@ size of what it points to, because it is an address. The cost theorem says that 
 cost model and term, the cost semantics returns what the value semantics returns, and takes at most
 a static bound computed from the syntax.
 
-A partial operation has a `!` form, such as `a[i]!` or `alloc!`, which compiles to no check and
-carries a proof obligation, and many also have a checked form, which returns a `Result`. The safety
+A partial operation such as `a[i]`, `a + b` or `alloc!` compiles to no check and carries a proof
+obligation, and many also have a checked form, which returns a `Result`. The safety
 predicate collects the obligations along the evaluation, including at each call the callee's
 `requires` and its own safety, which is proved once per function. Safety is a hypothesis of the
 compiler theorem because the source gives an out-of-range read a default value, while the compiled
@@ -412,9 +412,9 @@ are separate proofs, because the Core term carries the obligations and `f` does 
 
 `mp program p … invariant I` generates two goals, that `init` establishes `I` and that `step` keeps
 it and is safe under it. A library theorem, proved once, turns them into the facts that `I` holds
-after every step for every oracle and that `p` is `Safe`. `+` wraps, `+?` returns a `Result` that
-is `ok` exactly when the result fits, and `+!` carries the obligation that it fits, and the same
-holds for `-` and `*`.
+after every step for every oracle and that `p` is `Safe`. `+` carries the obligation that the
+result fits, `+?` returns a `Result` that is `ok` exactly when it fits, and `+%` wraps, and the
+same holds for `-` and `*`.
 
 Programs are data, so an interval analysis can run over a term inside the kernel. The analyser
 tracks intervals of words and bytes, the comparisons known on the current path, and upper bounds

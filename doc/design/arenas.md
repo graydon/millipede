@@ -11,9 +11,9 @@ their contracts are proved once for every such type and capacity. This document 
 
 A value of type `Slots T n` is a row of `n` cells, each of which is either empty or holds a value
 of type `T`. The running program keeps no record of which cells are full, which is known only to
-proofs, so each operation on a cell carries an obligation. `s.put! i v` stores `v` in cell `i`,
-which must be empty, and `s.take! i` empties cell `i`, which must be full, and returns its value.
-`s[i]!` reads a full cell, and `Slots.empty n` is a value whose cells are all empty.
+proofs, so each operation on a cell carries an obligation. `s.put i v` stores `v` in cell `i`,
+which must be empty, and `s.take i` empties cell `i`, which must be full, and returns its value.
+`s[i]` reads a full cell, and `Slots.empty n` is a value whose cells are all empty.
 
 ## Pool arenas
 
@@ -82,6 +82,6 @@ interface works with either of them. Interfaces are described in [modules.md](mo
 A byte buffer `ByteBuf cap` is an array of `cap` bytes together with the number of bytes it
 holds, `len`, which is never more than `cap`. Its contents are used in place as slices of the
 array. The bytes held are the slice `&b.bytes[0..b.len]`, and the free space is the slice
-`&mut b.bytes[b.len..cap]`. `push!` appends a byte and `clear` empties the buffer. `readFrom`
+`&mut b.bytes[b.len..cap]`. `push` appends a byte and `clear` empties the buffer. `readFrom`
 reads from a file into the free space and `writeTo` writes the bytes held to a file, while
 `append` copies a slice into the free space and `reverse` reverses the bytes held.

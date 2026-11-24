@@ -52,8 +52,8 @@ deriving Data
 
 mp def mkPt (a b : UInt64) : Pt := { x := a, y := b }
 mp def mkPt2 (a b : UInt64) : Pt := Pt.mk b a
-mp def mkPt3 (a : UInt64) : Pt := ⟨a, a + 1⟩
-mp def norm1 (p : Pt) : UInt64 := p.x + p.y
+mp def mkPt3 (a : UInt64) : Pt := ⟨a, a +% 1⟩
+mp def norm1 (p : Pt) : UInt64 := p.x +% p.y
 mp def withX (p : Pt) (v : UInt64) : Pt := { p with x := v }
 mp def ascribed (a : UInt64) : UInt64 := let p := { x := a, y := 2 : Pt }; p.y
 
@@ -70,7 +70,7 @@ example : norm1.fn.wf = true := norm1.wf
 /-- `let mut` and `p := v` on a field. -/
 mp def moveRight (p0 : Pt) (d : UInt64) : Pt := do
   let mut p := p0
-  p.x := p.x + d
+  p.x := p.x +% d
   p
 
 example : moveRight = fun p0 d => pure { x := p0.x + d, y := p0.y } := rfl
@@ -80,8 +80,8 @@ example : moveRight = fun p0 d => pure { x := p0.x + d, y := p0.y } := rfl
 mp def eval (acc : UInt64) (c : Cmd) : UInt64 :=
   match c with
   | .stop => acc
-  | Cmd.add n => acc + n
-  | .mul n => acc * n
+  | Cmd.add n => acc +% n
+  | .mul n => acc *% n
 
 mp def mkAdd (n : UInt64) : Cmd := Cmd.add n
 mp def mkStop : Cmd := Cmd.stop
@@ -122,7 +122,7 @@ obligation. -/
 mp def sumArr (a : Arr UInt64 4) : UInt64 := do
   let mut acc := 0
   for i in 0...4 do
-    acc := acc + a[i]
+    acc := acc +% a[i]
   acc
 
 example : sumArr = fun a => forIn (upto 4) (0 : UInt64) (fun i acc =>
@@ -132,8 +132,8 @@ example : (sumArr #v[1, 2, 3, 4]).run = 10 := rfl
 example (ω : Oracle) (w : World) (a : Vector UInt64 4) :
     sumArr.exp.safe ω (.cons a .nil) w := sumArr.safe ω w a
 
-/-- The obligation of `a[i]!` is discharged from the `requires` clause. -/
-mp def getBang (a : Arr UInt64 4) (i : UInt64) requires i.toNat < 4 : UInt64 := a[i]!
+/-- The obligation of `a[i]` is discharged from the `requires` clause. -/
+mp def getBang (a : Arr UInt64 4) (i : UInt64) requires i.toNat < 4 : UInt64 := a[i]
 
 example (ω : Oracle) (w : World) (a : Vector UInt64 4) (i : UInt64) (h : i.toNat < 4) :
     getBang.exp.safe ω (.cons i (.cons a .nil)) w := getBang.safe ω w a i h
@@ -168,7 +168,7 @@ example : (rep3 4).run = #v[4, 4, 4] := rfl
 
 /-- Increments the field `x` of a point passed by `&mut`. -/
 mp def bump (p : &mut Pt) : Unit := do
-  p.x := p.x + 1
+  p.x := p.x +% 1
   ()
 
 /-- A `mut` parameter becomes an extra result, so `bump p` returns `()` and the final `p`. -/
@@ -184,14 +184,14 @@ example : bump.fnRef.wf [.mut] [false] = true := bump.wf
 mp def useBump (q : Pt) : UInt64 := do
   let mut p := q
   let _ := bump (&mut p)
-  p.x + p.y
+  p.x +% p.y
 
 /-- The caller's normal form calls `bump` by name. -/
 example : useBump = fun q => (do let x ← bump q; pure (x.2.1.x + x.2.1.y)) := rfl
 example : (useBump ⟨1, 2⟩).run = 4 := rfl
 
 /-- A shared reference parameter, and a caller passing `&`. -/
-mp def total (p : &Pt) : UInt64 := p.x + p.y
+mp def total (p : &Pt) : UInt64 := p.x +% p.y
 mp def callTotal (q : Pt) : UInt64 := total (&q)
 example : (callTotal ⟨3, 4⟩).run = 7 := rfl
 
@@ -214,18 +214,18 @@ example : (swapXY ⟨1, 2⟩).run = ⟨2, 1⟩ := rfl
 parenthesising the block ends it before `t` is used again. -/
 mp def bumpItem (t0 : Table) : Table := do
   let mut t := t0
-  let _ := (do let r := &mut t.items[2]; r := r + 10; ())
-  t.count := t.count + 1
+  let _ := (do let r := &mut t.items[2]; r := r +% 10; ())
+  t.count := t.count +% 1
   t
 
 example : (bumpItem ⟨0, #v[1, 2, 3, 4]⟩).run = ⟨1, #v[1, 2, 13, 4]⟩ := by decide
 
-/-- `pair!` borrows two elements of one array together, with the obligation `i ≠ j` discharged
+/-- `pair` borrows two elements of one array together, with the obligation `i ≠ j` discharged
 from `requires`. -/
 mp def swapElems (a0 : Arr UInt64 4) (i j : UInt64)
     requires i.toNat < 4 ∧ j.toNat < 4 ∧ i.toNat ≠ j.toNat : Arr UInt64 4 := do
   let mut a := a0
-  let _ := (let r := &mut (a.pair! i j); swap (&mut r.fst) (&mut r.snd))
+  let _ := (let r := &mut (a.pair i j); swap (&mut r.fst) (&mut r.snd))
   a
 
 example : (swapElems #v[1, 2, 3, 4] 0 3).run.1 = #v[4, 2, 3, 1] := by decide
@@ -233,7 +233,7 @@ example : (swapElems #v[1, 2, 3, 4] 0 3).run.1 = #v[4, 2, 3, 1] := by decide
 -- A slice of an array, written through.
 mp def sliceSet (a0 : Arr UInt64 4) : Arr UInt64 4 := do
   let mut a := a0
-  let _ := (do let r := &mut a[1:3]; r[0]! := 9; ())
+  let _ := (do let r := &mut a[1:3]; r[0] := 9; ())
   a
 
 example : (sliceSet #v[1, 2, 3, 4]).run = #v[1, 9, 3, 4] := by decide
@@ -247,26 +247,26 @@ example (ω : Oracle) (w : World) (a0 : Vector UInt64 4) :
 discharged automatically. -/
 mp def sliceSet6 (a0 : Arr UInt64 64) : UInt64 := do
   let mut a := a0
-  let _ := (do let r := &mut a[1:61]; r[0]! := r[0]! + 1; ())
-  let _ := (do let r := &mut a[1:61]; r[0]! := r[0]! + 1; ())
-  let _ := (do let r := &mut a[1:61]; r[0]! := r[0]! + 1; ())
-  let _ := (do let r := &mut a[1:61]; r[0]! := r[0]! + 1; ())
-  let _ := (do let r := &mut a[1:61]; r[0]! := r[0]! + 1; ())
-  let _ := (do let r := &mut a[1:61]; r[0]! := r[0]! + 1; ())
+  let _ := (do let r := &mut a[1:61]; r[0] := r[0] +% 1; ())
+  let _ := (do let r := &mut a[1:61]; r[0] := r[0] +% 1; ())
+  let _ := (do let r := &mut a[1:61]; r[0] := r[0] +% 1; ())
+  let _ := (do let r := &mut a[1:61]; r[0] := r[0] +% 1; ())
+  let _ := (do let r := &mut a[1:61]; r[0] := r[0] +% 1; ())
+  let _ := (do let r := &mut a[1:61]; r[0] := r[0] +% 1; ())
   a[1]
 
 example (ω : Oracle) (w : World) (a0 : Vector UInt64 64) :
     sliceSet6.exp.safe ω (.cons a0 .nil) w := sliceSet6.safe ω w a0
 
 -- A slice view is never assigned whole, whether it is a borrow or a slice parameter.
-/-- error: a slice view is not assigned whole: a view only gives access to its elements `r[i]!` (filling a cell past its length has no storage behind it) -/
+/-- error: a slice view is not assigned whole: a view only gives access to its elements `r[i]` (filling a cell past its length has no storage behind it) -/
 #guard_msgs in
 mp def sliceWhole (x : UInt64) (b : Slice UInt64 4) : UInt64 := do
   let mut a := Vector.replicate 4 x
   let _ := (do let r := &mut a[0:2]; r := b; ())
   a[1]
 
-/-- error: a slice view is not assigned whole: a view only gives access to its elements `r[i]!` (filling a cell past its length has no storage behind it) -/
+/-- error: a slice view is not assigned whole: a view only gives access to its elements `r[i]` (filling a cell past its length has no storage behind it) -/
 #guard_msgs in
 mp def sliceParamWhole (s : &mut Slice UInt64 4) (b : Slice UInt64 4) : Unit := do
   s := b
@@ -286,7 +286,7 @@ of `s[i]` that cell `i` is full follows from `i < s.len`. That fact may come fro
 mp def sliceSum (s : &[UInt64; 8]) : UInt64 := do
   let mut acc := 0
   for i in 0...s.len do
-    acc := acc + s[i]
+    acc := acc +% s[i]
   acc
 
 /-- The generated `requires` holds for the view of `a[2..5]` with its length 3, and fails for a
@@ -302,7 +302,7 @@ example (ω : Oracle) (w : World) (s : Slots UInt64 8) (n : UInt64) (h : n.toNat
 /-- Adds `d` to the last element of a `&mut` slice, guarded by `0 < s.len`. -/
 mp def bumpLast (s : &mut [UInt64; 8]) (d : UInt64) : Unit := do
   if 0 < s.len then
-    s[s.len - 1] := s[s.len - 1] + d
+    s[s.len -% 1] := s[s.len -% 1] +% d
     ()
   else ()
 
@@ -314,19 +314,19 @@ mp def sliceCaller (x k : UInt64) requires k.toNat ≤ 8 : UInt64 := do
   let _ := bumpLast (&mut a[2..5]) 7
   let _ := bumpLast (&mut a[0..k]) 1
   let t := sliceSum (&a[0..8])
-  let u := (let r := &a[1..4]; r[0] + r.len)
-  t + u
+  let u := (let r := &a[1..4]; r[0] +% r.len)
+  t +% u
 
 example : (sliceCaller 1 8).run.1 = (8 + 7 + 1) + (1 + 3) := by decide
 example : (sliceCaller 1 0).run.1 = (8 + 7) + (1 + 3) := by decide
 example (ω : Oracle) (w : World) (x k : UInt64) (h : k.toNat ≤ 8) :
     sliceCaller.exp.safe ω (.cons k (.cons x .nil)) w := sliceCaller.safe ω w x k h
 
-/-- The pair borrow `(a[i], a[j])` is the place `a.pair! i j`, with the obligation `i ≠ j`. -/
+/-- The pair borrow `(a[i], a[j])` is the place `a.pair i j`, with the obligation `i ≠ j`. -/
 mp def pairBorrow (a0 : Arr UInt64 4) (i j : UInt64)
     requires i.toNat < 4 ∧ j.toNat < 4 ∧ i.toNat ≠ j.toNat : Arr UInt64 4 := do
   let mut a := a0
-  let _ := (do let r := &mut (a[i], a[j]); r.fst := r.snd + 1; ())
+  let _ := (do let r := &mut (a[i], a[j]); r.fst := r.snd +% 1; ())
   a
 
 example : (pairBorrow #v[1, 2, 3, 4] 0 3).run.1 = #v[5, 2, 3, 4] := by decide
@@ -405,14 +405,14 @@ mp def subSliceNoGuard (s : &mut [UInt64; 8]) : Unit :=
 mp def loopNotLen (s : &[UInt64; 8]) (n : UInt64) : UInt64 := do
   let mut acc := 0
   for i in 0...n do
-    acc := acc + s[i]
+    acc := acc +% s[i]
   acc
 
 /-- The callee's `requires` becomes an obligation of the caller, discharged here from the
 caller's own `requires`. -/
 mp def twice (a : Arr UInt64 4) (i : UInt64) requires i.toNat < 4 : UInt64 :=
   let x := getBang a i
-  x + x
+  x +% x
 
 example : (twice #v[5, 6, 7, 8] 1).run = (12, ()) := rfl
 example (ω : Oracle) (w : World) (a : Vector UInt64 4) (i : UInt64) (h : i.toNat < 4) :
@@ -420,13 +420,13 @@ example (ω : Oracle) (w : World) (a : Vector UInt64 4) (i : UInt64) (h : i.toNa
 
 /-! ## `Slots` -/
 
--- `put!` needs the cell empty, which `requires` gives, and `take!` needs it full, which follows
--- from the `put!`; both obligations are discharged automatically.
+-- `put` needs the cell empty, which `requires` gives, and `take` needs it full, which follows
+-- from the `put`; both obligations are discharged automatically.
 mp def slotsDemo (s0 : Slots UInt64 2) requires s0.isVacant 0 = true : UInt64 := do
   let mut s := s0
-  let _ := s.put! 0 7
-  let x := s.take! 0
-  x + 1
+  let _ := s.put 0 7
+  let x := s.take 0
+  x +% 1
 
 example : (slotsDemo (Slots.empty 2)).run = (8, ()) := by decide
 /-- The bundle's safety, which callers cite. -/
@@ -434,28 +434,28 @@ example : slotsDemo.fnRef.Safe := slotsDemo.Safe
 
 -- The checked forms `vacant?` and `full?` are rejected on `Slots`, whose cells carry no tag, so
 -- occupancy cannot be observed at run time.
-/-- error: `Slots` have no checked forms (doc/design/arenas.md (Slots): cells have no tags, occupancy is known only to proofs); use `put!`/`take!`/`s[i]!` with their obligations, or an arena's checked operations -/
+/-- error: `Slots` have no checked forms (doc/design/arenas.md (Slots): cells have no tags, occupancy is known only to proofs); use `put`/`take`/`s[i]` with their obligations, or an arena's checked operations -/
 #guard_msgs in
 mp def tryPut (s0 : Slots UInt64 4) (i v : UInt64) : Slots UInt64 4 := do
   let mut s := s0
   match s.vacant? i with
   | ok _ =>
-    let _ := s.put! i v
+    let _ := s.put i v
     s
   | err _ => s
 
-/-- error: `Slots` have no checked forms (doc/design/arenas.md (Slots): cells have no tags, occupancy is known only to proofs); use `put!`/`take!`/`s[i]!` with their obligations, or an arena's checked operations -/
+/-- error: `Slots` have no checked forms (doc/design/arenas.md (Slots): cells have no tags, occupancy is known only to proofs); use `put`/`take`/`s[i]` with their obligations, or an arena's checked operations -/
 #guard_msgs in
 mp def readCell (s : Slots UInt64 4) (i : UInt64) : UInt64 :=
   match s.full? i with
-  | ok _ => s[i]!
+  | ok _ => s[i]
   | err _ => 0
 
 /-! ## Reactors -/
 
 mp def initPt : Pt := { x := 0, y := 10 }
 mp def stepPt (r : &mut Pt) : Unit := do
-  r.x := r.x + 1
+  r.x := r.x +% 1
   ()
 
 /-- The root is a `Pt`; each step increments `x` through `&mut root`. -/
@@ -493,11 +493,11 @@ theorem fill_spec (a : Vector UInt64 4) (v : UInt64) :
     · subst h; exact vget_vset_same _ _ _ _ (by omega)
     · rw [vget_vset_ne _ _ _ _ _ (Ne.symm h)]; exact ih k (by omega)
 
-/-- The maximum of an array, by a loop that reads `a[i]!`. -/
+/-- The maximum of an array, by a loop that reads `a[i]`. -/
 mp def maxArr (a : Arr UInt64 4) : UInt64 := do
   let mut acc := 0
   for i in 0...4 do
-    let x := a[i]!
+    let x := a[i]
     acc := if acc < x then x else acc
   acc
 
@@ -569,21 +569,25 @@ mp def badLit (a : UInt64) : Pt := { x := a }
 #guard_msgs in
 mp def badLit2 (a : UInt64) : Pt := { x := a, y := true }
 
-/-- error: cannot show that this index is below 4: use a literal below 4 or the counter of a loop `for i in 0...N` with N ≤ 4; otherwise write `a[i]!` (an obligation of `f.safe`) or `a[i]?` (checked, a Result) -/
+/-- error: `a[i]` carries the obligation that the index is in range; write it without `!` -/
 #guard_msgs in
-mp def badIdx (a : Arr UInt64 4) (j : UInt64) : UInt64 := a[j]
+mp def badIdx (a : Arr UInt64 4) (j : UInt64) : UInt64 := a[j]!
 
-/-- error: cannot show that this index is below 4: use a literal below 4 or the counter of a loop `for i in 0...N` with N ≤ 4; otherwise write `a[i]!` (an obligation of `f.safe`) or `a[i]?` (checked, a Result) -/
+-- A loop counter that runs past the length leaves the index obligation open.
+/-- info: the obligations of `badIdx2` were not discharged automatically; prove them with `mp prove badIdx2.safe := …` (the goal is `badIdx2.SafeGoal`); left:
+h : Nat
+h_2 : h < 5
+⊢ h % 18446744073709551616 < 4 -/
 #guard_msgs in
 mp def badIdx2 (a : Arr UInt64 4) : UInt64 := do
   let mut acc := 0
   for i in 0...5 do
-    acc := acc + a[i]
+    acc := acc +% a[i]
   acc
 
-/-- error: `put!` is an operation on `Slots`, but `p` has type Millipede.Tests.MpDef2.Pt -/
+/-- error: `put` is an operation on `Slots`, but `p` has type Millipede.Tests.MpDef2.Pt -/
 #guard_msgs in
-mp def badSlots (p : Pt) : Unit := p.put! 0 1
+mp def badSlots (p : Pt) : Unit := p.put 0 1
 
 -- Mutability
 /-- error: `p` is not mutable: declare it with `let mut` (or take it as `&mut`) to assign it -/
@@ -619,7 +623,7 @@ mp def badMode2 (q : Pt) : UInt64 := norm1 (&q)
 mp def badLive (a0 : Arr UInt64 4) : Arr UInt64 4 := do
   let mut a := a0
   let r := &mut a[1:3]
-  r[0]! := 9
+  r[0] := 9
   a
 
 /-- error: `p` is used here while an overlapping place is borrowed with `&mut` for a call's argument; no overlapping place may be used except through that reference -/
@@ -653,7 +657,7 @@ mp def badBlock (c : Bool) : UInt64 := do
   x
 
 -- Linearity in places
-/-- error: cannot copy the linear value of type Result UInt64 UInt64 out of a place (it would be used twice); move a whole variable, or `take!` it out of a `Slots` -/
+/-- error: cannot copy the linear value of type Result UInt64 UInt64 out of a place (it would be used twice); move a whole variable, or `take` it out of a `Slots` -/
 #guard_msgs in
 mp def badLinRead (h : Holder) : Result UInt64 UInt64 := h.r
 

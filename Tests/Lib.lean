@@ -65,7 +65,7 @@ mp def retarget (k : &mut Pool8.Key) : Unit := do
   k.idx := 5
   ()
 
-/-- error: unused linear parameter `k` of type Millipede.Lib.Pool.Key UInt64 8 1: a linear value must be used exactly once (an arena key: free it with the arena's `free`, or store it, e.g. in `Slots` with `put!`) -/
+/-- error: unused linear parameter `k` of type Millipede.Lib.Pool.Key UInt64 8 1: a linear value must be used exactly once (an arena key: free it with the arena's `free`, or store it, e.g. in `Slots` with `put`) -/
 #guard_msgs in
 mp def dropKey (k : Pool8.Key) : Unit := ()
 
@@ -78,7 +78,7 @@ mp def burnKey (k : Pool8.Key) : Unit := Pool8.Key.burn k
 mp def doubleFree (p : &mut Pool8) (k : Pool8.Key) requires p.Inv : UInt64 :=
   let a := Pool8.free (&mut p) k
   let b := Pool8.free (&mut p) k
-  a + b
+  a +% b
 
 /-- error: use of `k` after it was moved (a linear value is used once) -/
 #guard_msgs in
@@ -103,17 +103,17 @@ mp def roundTrip (p : &mut Pool8) (v : UInt64) requires p.Inv
   | ok k =>
     let x := Pool8.get (&p) (&k)
     let y := Pool8.free (&mut p) k
-    x + y
+    x +% y
   | err _ => 0
 
 example : ∀ ω w (p : Pool8) (v : UInt64), p.Inv → roundTrip.exp.safe ω (.cons v (.cons p .nil)) w :=
   roundTrip.safe
 
 /-- Takes a reference to the key's cell with no run-time check. `p.Owns k` is the obligation of
-`p.slots[i]!`, which `mp def` discharges from `requires`. -/
+`p.slots[i]`, which `mp def` discharges from `requires`. -/
 mp def bumpAt (p : &mut Pool8) (k : &Pool8.Key) requires p.Owns k : Unit := do
   let i := k.idx
-  let _ := (do let r := &mut p.slots[i]!; r := r + 1; ())
+  let _ := (do let r := &mut p.slots[i]; r := r +% 1; ())
   ()
 
 example (ω : Oracle) (w : World) (p : Pool8) (k : Pool8.Key) (h : p.Owns k) :
@@ -139,7 +139,7 @@ mp def stepR (r : &mut Root) requires r.pool.Inv ∧ r.pool.live.toNat = 0
     ensures r'.pool.Inv ∧ r'.pool.live.toNat = 0 : Unit := do
   let k := Pool8.alloc! (&mut r.pool) r.total
   let v := Pool8.free (&mut r.pool) k
-  r.total := v + 1
+  r.total := v +% 1
   ()
 
 /-- The pool is never exhausted. Every obligation of every reactor step holds, among them the

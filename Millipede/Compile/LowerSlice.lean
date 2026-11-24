@@ -11,7 +11,7 @@ the borrow begins or ends, and the proof rests on four facts:
 
 * the binder's value `vview arr lo len` is represented by the array's bytes from element `lo` on,
   since its cells `0 … len-1` are the elements `lo … lo+len-1` and the others are empty;
-* its elements are reached as cells `r[i]!`, whose obligation that the cell is full puts them
+* its elements are reached as cells `r[i]`, whose obligation that the cell is full puts them
   inside the extent;
 * a `&mut` slice is a hole of its lender that covers exactly the viewed elements, with the path
   `q.path ++ [dyn]`, and a place of the lender whose path does not overlap it does not overlap the

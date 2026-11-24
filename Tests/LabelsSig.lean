@@ -46,9 +46,9 @@ mp policy cpol
 
 /-! ## Accepted -/
 
-mp def addS (x : Sec .secret UInt64) (y : UInt64) : Sec .secret UInt64 := x + y
+mp def addS (x : Sec .secret UInt64) (y : UInt64) : Sec .secret UInt64 := x +% y
 
-mp def addP (x : UInt64) (y : UInt64) : UInt64 := x + y
+mp def addP (x : UInt64) (y : UInt64) : UInt64 := x +% y
 
 /-- The derivation of a function that reaches no extern holds at every context label. -/
 example : ∀ (pc : Conf), Flows cpol none pc
@@ -139,7 +139,7 @@ mp policy cpol constant_time .pub
 mp def ctEq (a : &Sec .secret (Arr UInt8 16)) (b : &Arr UInt8 16) : Sec .secret Bool := do
   let mut d : UInt64 := 0
   for i in 0...16 do
-    d := d ||| (a[i]!.toUInt64 ^^^ b[i]!.toUInt64)
+    d := d ||| (a[i].toUInt64 ^^^ b[i].toUInt64)
   d == 0
 
 example := @ctEq.ct_sound
@@ -149,7 +149,7 @@ example := @ctEq.ct_sound
 /-- Compares with an early exit, so the time it takes shows where the keys differ. -/
 mp def leakyEq (a : &Sec .secret (Arr UInt8 16)) (b : &Arr UInt8 16) : Sec .secret Bool := do
   for i in 0...16 do
-    if a[i]! != b[i]! then return false
+    if a[i] != b[i] then return false
   return true
 end
 

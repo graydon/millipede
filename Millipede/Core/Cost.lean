@@ -114,6 +114,8 @@ def EArgs.cost {Γ : List Ty} {ps : List ExtParam} (κ : CostModel) (as : EArgs 
 def Prim.cost {ps : List Ty} {r : Ty} (κ : CostModel) : Prim ps r → Nat
   | .udiv => κ.div
   | .umod => κ.div
+  | .udivNz => κ.div
+  | .umodNz => κ.div
   | _ => κ.prim
 
 /-- How the value of a term reaches its consumer, which decides what its tail copies:

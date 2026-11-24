@@ -117,8 +117,8 @@ Part of the design ([index](README.md)).
 ### 14. No wrapping arithmetic on sizes
 
 - **Context.** Wrapping is defined but on a size, index or budget it is usually a bug.
-- **Decision.** Arithmetic on sizes, indices and budgets uses checked or `!` forms; wrapping there is audited (doc/design/obligations.md).
-- **Consequence.** The library uses `+!`; `#mp_report` lists wrapping indices (deviation 7). Cited in code as "doc/design/decisions.md (decision 14)".
+- **Decision.** Arithmetic on sizes, indices and budgets uses the plain obligated or the checked forms; wrapping there is audited (doc/design/obligations.md).
+- **Consequence.** The library uses plain `+`; `#mp_report` lists wrapping indices (deviation 7). Cited in code as "doc/design/decisions.md (decision 14)".
 - **Date, where.** 2026-11-16; old-plan sections 4.4, 16.
 - **Who.** Owner decision (relayed by the orchestrator, 2026-11-18).
 
@@ -130,13 +130,13 @@ Part of the design ([index](README.md)).
 - **Date, where.** 2026-11-16 (phase 2b); old-plan sections 4.2, 10.2.
 - **Who.** Owner decision (relayed by the orchestrator, 2026-11-18).
 
-### 16. The three forms of `+ - *`
+### 16. The forms of partial operations
 
-- **Context.** Overflow should be visible at the operator. The phase 3b branch had the meaning reversed; the merge restored this one.
-- **Decision.** Plain `+ - *` wrap; `+? -? *?` are checked (return `Result`); `+! -! *!` are obligated (the result fits; compiles to the plain instruction). The same for scale conversions (`.to`, `.to?`, `.to!`).
+- **Context.** Overflow should be visible at the operator, and the plain spelling should be the one that is right for sizes, indices and budgets.
+- **Decision.** The plain form of a partial operation carries the obligation that it is defined and compiles to the plain instruction; the `?` form is checked and returns a `Result`. Plain `+ - *` carry the obligation that the result fits, `+% -% *%` wrap, and `+? -? *?` are checked. Plain `/ %` carry the obligation that the divisor is not zero, and `/? %?` are checked. Plain `a[i]` carries the obligation that the index is in range, and `a[i]?` is checked. A scale conversion `.to` carries the obligation that the product fits, `.toWrap` wraps, and `.to?` is checked. A named operation keeps a `!` only when a plain name with another meaning exists, as `alloc!` beside the checked `alloc`.
 - **Consequence.** [obligations.md](obligations.md), [units.md](units.md); Millipede/Meta/Overflow.lean.
-- **Date, where.** 2026-11-16; restored at the phase 3 merge (2026-11-17).
-- **Who.** Owner decision (relayed by the orchestrator, 2026-11-18).
+- **Date, where.** 2026-11-24.
+- **Who.** Owner decision.
 
 ### 17. Units are declared
 
@@ -286,5 +286,5 @@ Part of the design ([index](README.md)).
     one-sided conformance is claimed (doc/design/protocols.md, Global types).
 13. Parsers of untrusted input are derived from format descriptions; hand-written ones are the
     exception and are listed by `#audit` (doc/design/security.md, Format descriptions).
-14. Arithmetic on sizes, indices and budgets uses checked or `!` forms; wrapping there is audited
+14. Arithmetic on sizes, indices and budgets uses the plain obligated or the checked forms; wrapping there is audited
     (doc/design/obligations.md).

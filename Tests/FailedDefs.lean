@@ -32,7 +32,7 @@ but it is expected to have type
 #guard_msgs in
 set_option mp.selftest.badProof "exp_denoteM" in
 mp def fStep (s : &mut UInt64) : Unit := do
-  s := s + 1
+  s := s +% 1
   let _x := ex s
   ()
 
@@ -70,7 +70,7 @@ but it is expected to have type
 -/
 #guard_msgs in
 set_option mp.selftest.badProof "safe" in
-mp def g (x : UInt64) requires x < 5 : UInt64 := x +! 1
+mp def g (x : UInt64) requires x < 5 : UInt64 := x + 1
 
 /-- error: `g`: failed. Its `mp def` stopped with the error reported there, so it has no proved obligations or contract and cannot be called or compiled -/
 #guard_msgs in

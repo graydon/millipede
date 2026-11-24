@@ -450,6 +450,12 @@ theorem Prim.denote_udiv (x y : UInt64) :
 theorem Prim.denote_umod (x y : UInt64) :
     Prim.denote .umod (.cons x (.cons y .nil)) = x % y := rfl
 
+theorem Prim.denote_udivNz (x y : UInt64) :
+    Prim.denote .udivNz (.cons x (.cons y .nil)) = x / y := rfl
+
+theorem Prim.denote_umodNz (x y : UInt64) :
+    Prim.denote .umodNz (.cons x (.cons y .nil)) = x % y := rfl
+
 theorem Prim.denote_band (x y : UInt64) :
     Prim.denote .band (.cons x (.cons y .nil)) = x &&& y := rfl
 

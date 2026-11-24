@@ -21,7 +21,7 @@ open Millipede Millipede.Lib
 set_option mp.autoSafe false
 
 mp def uRegion (n : Q page) (hdr : Q KiB) (tail : Q byte) : Q byte :=
-  n.to byte + hdr.to byte + tail
+  n.toWrap byte +% hdr.toWrap byte +% tail
 
 def refURegion (a : List UInt64) : UInt64 :=
   UInt64.ofNat ((a[0]!.toNat * 4096 + a[1]!.toNat * 1024 + a[2]!.toNat) % 2 ^ 64)
@@ -51,10 +51,10 @@ def refUChk (a : List UInt64) : UInt64 :=
 
 /-- Scalars, comparisons and a round trip through a coarser unit. -/
 mp def uMixed (a b : Q ms) : UInt64 :=
-  let c := a * 3 + b / 2
+  let c := a *% 3 +% b / 2
   let s := c.toFloor sec
-  let back := s.to ms
-  if back <= c && c - back < (sec 1).to ms then s.val else 0
+  let back := s.toWrap ms
+  if back <= c && c -% back < (sec 1).toWrap ms then s.val else 0
 
 def refUMixed (a : List UInt64) : UInt64 :=
   let c := (a[0]!.toNat * 3 + a[1]!.toNat / 2) % 2 ^ 64

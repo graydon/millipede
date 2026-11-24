@@ -37,7 +37,7 @@ def RInv (r : Ring) : Prop :=
   r.pool.Inv ∧ Pool8.impl.KeyStack r.pool r.keys r.n ∧ r.seen.toNat ≤ 1024
 
 mp def underBudget (seen : Q byte) requires seen.toNat ≤ 1024
-    ensures result = true → seen.toNat < 1024 : Bool := seen < (KiB 1).to! byte
+    ensures result = true → seen.toNat < 1024 : Bool := seen < (KiB 1).to byte
 
 mp def rInit ensures RInv result : Ring :=
   { pool := Pool8.new, keys := Slots.empty 8, n := 0, seen := 0, sum := 0 }
@@ -46,23 +46,23 @@ mp def rPush (r : &mut Ring) (c : UInt64) requires RInv r ∧ r.n.toNat < 8
     ensures RInv r' : Unit := do
   let k := Pool8.alloc! (&mut r.pool) c
   let i := r.n
-  let _ := r.keys.put! i k
-  r.n := i +! 1
+  let _ := r.keys.put i k
+  r.n := i + 1
   ()
 
 mp def rPop (r : &mut Ring) requires RInv r ∧ 0 < r.n.toNat
     ensures RInv r' ∧ r'.n.toNat + 1 = r.n.toNat : Unit := do
-  let i := r.n -! 1
-  let k := r.keys.take! i
+  let i := r.n - 1
+  let k := r.keys.take i
   let v := Pool8.free (&mut r.pool) k
   r.n := i
-  r.sum := r.sum + v
+  r.sum := r.sum +% v
   ()
 
 mp def rStep (r : &mut Ring) requires RInv r ensures RInv r' : Unit := do
   let c := rRead 0
   if c < 256 && underBudget (byte r.seen) then
-    r.seen := r.seen +! 1
+    r.seen := r.seen + 1
     if r.n < 8 then rPush (&mut r) c
     else
       let _ := rPop (&mut r)
@@ -83,7 +83,7 @@ mp def rPushBad (r : &mut Ring) (c : UInt64) requires RInv r ∧ r.n.toNat < 8 e
     Unit :=
   let k := Pool8.alloc! (&mut r.pool) c
   let i := r.n
-  let _ := r.keys.put! i k
+  let _ := r.keys.put i k
   ()
 
 example : True := by

@@ -1,7 +1,7 @@
 # Obligations and contracts
 
 This document describes how a Millipede function is proved safe and correct. It builds on the
-obligations, the `?` and `!` forms and the `requires` and `ensures` clauses introduced in
+obligations, the plain and `?` forms of partial operations and the `requires` and `ensures` clauses introduced in
 [language.md](language.md).
 
 ## Obligations
@@ -9,16 +9,17 @@ obligations, the `?` and `!` forms and the `requires` and `ensures` clauses intr
 An obligation is a statement that a partial operation is defined at the point where it runs. The
 following operations carry one:
 
-- `a[i]!` and `s[i]!` on an array or slice, whose index must be in range;
+- `a[i]` on an array or slice, whose index must be in range;
 - a slice `&a[lo..hi]`, which must lie within the array;
-- `put!`, `take!` and `[i]!` on a `Slots` value, whose cell must be empty or full;
-- `+!`, `-!` and `*!`, whose mathematical result must fit in the type;
+- `put`, `take` and `[i]` on a `Slots` value, whose cell must be empty or full;
+- `+`, `-` and `*`, whose mathematical result must fit in the type;
+- `/` and `%`, whose divisor must not be zero;
 - a borrow of two elements `&mut (a[i], a[j])`, whose indices must be in range and differ;
 - a call of a function with a `requires` clause, whose precondition must hold.
 
 The obligations of a function `f` are collected into one statement, `f.SafeGoal`, which says that
 every obligation holds whenever the function's precondition holds. Its proof is `f.safe`, and it
-is proved once for all the calls of `f`. A function that uses only the `?` forms and plain
+is proved once for all the calls of `f`. A function that uses only the `?` forms and wrapping
 arithmetic has no obligations, so its `f.safe` needs no proof.
 
 In the Lean function that `mp def` defines, an operation whose obligation fails still returns a
@@ -27,15 +28,15 @@ never happens in a call that meets the precondition.
 
 ## Arithmetic that cannot overflow
 
-Each of `+`, `-` and `*` comes in three forms. The plain form wraps around when the result does
-not fit, the `?` form returns `err` instead, and the `!` form carries the obligation that the
-result fits and compiles to the same instruction as the plain form. The forms exist for words and
-for bytes. The following functions show the three forms:
+Each of `+`, `-` and `*` comes in three forms. The plain form carries the obligation that the
+result fits and compiles to the machine's instruction, the `%` form wraps around when the result
+does not fit and compiles to the same instruction, and the `?` form returns `err` instead. The
+forms exist for words and for bytes. The following functions show the three forms:
 
 ```lean
-mp def nextW (n : UInt64) : UInt64 := n + 1
+mp def nextW (n : UInt64) : UInt64 := n +% 1
 mp def nextC (n : UInt64) : Result Unit UInt64 := n +? 1
-mp def nextO (n : UInt64) : UInt64 := n +! 1
+mp def nextO (n : UInt64) : UInt64 := n + 1
 ```
 
 `nextW` of the largest word is 0, and `nextC` of it is `err ()`. The obligation of `nextO`, that
@@ -44,6 +45,10 @@ precondition bounds `n`.
 
 Wrapping is well defined, but on a size or an index it is usually a mistake. For each function,
 `#mp_report` counts the indices and slice bounds that are computed with a wrapping operator.
+
+Division and remainder come in two forms. `a / b` and `a % b` carry the obligation that `b` is not
+zero, and `a /? b` and `a %? b` return `err` when it is. A divisor that is a literal other than
+zero discharges the obligation by itself.
 
 ## Contracts
 
@@ -54,7 +59,7 @@ the second call of `inc` follows from the postcondition of the first:
 
 ```lean
 mp def inc (x : UInt64) requires x.toNat < 10 ensures result.toNat = x.toNat + 1 : UInt64 :=
-  x + 1
+  x +% 1
 
 mp def twice (x : UInt64) requires x.toNat < 5 ensures result.toNat = x.toNat + 2 : UInt64 :=
   let y := inc x
@@ -106,7 +111,7 @@ obligations proved with no further search. The ranges of the parameters come fro
 from the precondition `m ≤ 8`:
 
 ```lean
-mp def digit (m : UInt64) requires m ≤ 8 : UInt8 := (m +! 48).toUInt8
+mp def digit (m : UInt64) requires m ≤ 8 : UInt8 := (m + 48).toUInt8
 ```
 
 When the analyser certifies only some of the overflow obligations, those are removed and the
@@ -130,9 +135,9 @@ mp def countBoth (w : Arr UInt64 4) ensures result ≤ 8 : UInt64 := do
   let mut n := 0
   let mut m := 0
   for i in 0...4 do
-    if w[i] == 1 then n := n + 1
-    if w[i] == 2 then m := m + 1
-  n + m
+    if w[i] == 1 then n := n +% 1
+    if w[i] == 2 then m := m +% 1
+  n +% m
 mp prove countBoth.spec := by
   intro w; vcgen [countBoth] invariants
   · fun done _ (m, n, _) => m.toNat ≤ done.length ∧ n.toNat ≤ done.length
@@ -155,9 +160,9 @@ mp def walk (a : Arr UInt64 4) : UInt64 := do
   let mut t := 0
   for _ in 0...100 do
     if s == 0 then break
-    t := t + a[j]!
-    j := j + 1
-    s := s - 1
+    t := t +% a[j]
+    j := j +% 1
+    s := s -% 1
   t
 
 mp prove walk.safe := by

@@ -118,8 +118,8 @@ mp def OutBuf.push (o : &mut OutBuf cap) (b : UInt8) requires OutBuf.Inv o ∧ o
     ensures OutBuf.Inv o' ∧ o'.pos = o.pos ∧ o'.len.toNat = o.len.toNat + 1 ∧
       OutBuf.content o' = OutBuf.content o ++ [b] : Unit := do
   let n := o.len
-  o.bytes[n]! := b
-  o.len := n +! 1
+  o.bytes[n] := b
+  o.len := n + 1
 
 mp prove OutBuf.push.spec := by
   intro o b
@@ -146,8 +146,8 @@ mp def OutBuf.flush (o : &mut OutBuf cap) (fd : UInt64) requires OutBuf.Inv o
   let p := o.pos
   let n := o.len
   let k := obWrite fd (&o.bytes[p..n])
-  if k == 0 || k > n -! p then return false
-  o.pos := p +! k
+  if k == 0 || k > n - p then return false
+  o.pos := p + k
   true
 
 end
@@ -164,8 +164,8 @@ mp def OutBuf.append (o : &mut OutBuf cap) (src : &[UInt8; M])
       OutBuf.content o' = OutBuf.content o ++ Slots.bytes src src.len.toNat : Unit := do
   let n := o.len
   for i in 0...src.len do
-    o.bytes[n + i]! := src[i]
-  o.len := n +! src.len
+    o.bytes[n +% i] := src[i]
+  o.len := n + src.len
 
 mp prove OutBuf.append.spec := by
   intro o src sl
@@ -217,7 +217,7 @@ mp prove OutBuf.append.spec := by
 mp def OutBuf.put (o : &mut OutBuf cap) (src : &[UInt8; M]) requires OutBuf.Inv o
     ensures OutBuf.Inv o' ∧ o'.pos = o.pos ∧ (o.len.toNat + src.len.toNat ≤ cap →
       OutBuf.content o' = OutBuf.content o ++ Slots.bytes src src.len.toNat) : Unit := do
-  if src.len <= cap -! o.len then OutBuf.append (&mut o) (&src)
+  if src.len <= cap - o.len then OutBuf.append (&mut o) (&src)
 
 
 set_option mp.autoSpec false in

@@ -30,7 +30,7 @@ set_option experimental.vcgen true
 /-! ## Saturating addition -/
 
 mp def clampAdd (x y : UInt64) : UInt64 :=
-  let s := x + y
+  let s := x +% y
   if s < x then 18446744073709551615 else s
 
 /-- The generated function is the expected normal form, a Lean `if` on the wrapped sum. -/
@@ -103,7 +103,7 @@ mp def countBelow (n : UInt64) : UInt64 := do
   let mut acc := 0
   for i in 0...100 do
     if i ≥ n then break
-    acc := acc + 1
+    acc := acc +% 1
   acc
 
 example : countBelow = fun n =>
@@ -137,7 +137,7 @@ mp def sumTo (n : UInt64) : UInt64 := do
   let mut acc : UInt64 := 0
   for i in 0...10 do
     if i ≥ n then break
-    acc := acc + i
+    acc := acc +% i
   acc
 
 example : (sumTo.exp.denote ω0 (.cons 4 .nil) World.init).1 = 6 := by decide +kernel
@@ -181,7 +181,7 @@ theorem checkedDiv_spec (x y : UInt64) :
 mp def useDiv (x y : UInt64) : UInt64 :=
   match checkedDiv x y with
   | ok q => q
-  | err e => e + 100
+  | err e => e +% 100
 
 example : (useDiv.exp.denote ω0 (.cons 0 (.cons 7 .nil)) World.init).1 = 101 := by decide +kernel
 example : (useDiv.exp.denote ω0 (.cons 2 (.cons 7 .nil)) World.init).1 = 3 := by decide +kernel
@@ -193,7 +193,7 @@ mp def passOn (r : Result UInt64 UInt64) (b : Bool) : Result UInt64 UInt64 := do
   for i in 0...3 do
     if !b then break
     match acc with
-    | ok a => acc := ok (a + i)
+    | ok a => acc := ok (a +% i)
     | err e => acc := err e
   acc
 
@@ -234,7 +234,7 @@ theorem hello_world (ω : Oracle) :
     StateT.bind, pure, StateT.pure]
 
 /-- An effectful caller of a pure and an effectful function. -/
-mp def helloPlus (k : UInt64) : UInt64 := hello + clampAdd k 1
+mp def helloPlus (k : UInt64) : UInt64 := hello +% clampAdd k 1
 
 example : helloPlus = fun ω k => (do
     let v ← hello ω
@@ -249,7 +249,7 @@ mp def writeN (k : UInt64) : UInt64 := do
   let mut acc := 0
   for i in 0...3 do
     if i ≥ k then break
-    acc := acc + write 1 "x"
+    acc := acc +% write 1 "x"
   acc
 
 example : writeN = fun ω k =>
@@ -269,7 +269,7 @@ mp def nested (r : Result UInt64 (Result Bool UInt64)) : UInt64 :=
   | err e => e
   | ok inner =>
     match inner with
-    | ok v => v * 2
+    | ok v => v *% 2
     | err b => if b then 1 else 0
 
 example : (nested (.ok (.ok 4))).run = 8 := by decide +kernel
@@ -277,8 +277,8 @@ example : (nested (.ok (.error true))).run = 1 := by decide +kernel
 
 /-- Shadowing resolves to the innermost binder. -/
 mp def shadow (x : UInt64) : UInt64 :=
-  let x := x + 1
-  let x := x * 2
+  let x := x +% 1
+  let x := x *% 2
   x
 
 example : shadow = fun x => pure ((x + 1) * 2) := rfl
@@ -287,7 +287,7 @@ example : shadow = fun x => pure ((x + 1) * 2) := rfl
 
 /-- error: unknown variable `z` -/
 #guard_msgs in
-mp def bad1 (x : UInt64) : UInt64 := x + z
+mp def bad1 (x : UInt64) : UInt64 := x +% z
 
 /-- error: unknown function `foo` (not an earlier `mp def` or `mp extern`) -/
 #guard_msgs in
@@ -300,7 +300,7 @@ mp def bad3 (x : UInt64) : UInt64 := bad3 x
 
 /-- error: type mismatch: expected Bool, but this has type UInt64 -/
 #guard_msgs in
-mp def bad4 (x : UInt64) : Bool := x + 1
+mp def bad4 (x : UInt64) : Bool := x +% 1
 
 /-- error: type mismatch: expected Bool, but this has type UInt64 -/
 #guard_msgs in
@@ -327,7 +327,7 @@ mp def bad8 (x : UInt64) : UInt64 := clampAdd x
 mp def bad9 (x : UInt64) : UInt64 := do
   let mut acc := 0
   for i in 0...x do
-    acc := acc + i
+    acc := acc +% i
   acc
 
 /-- error: the buffer `buf` of `write` is a string literal or a shared slice `&a[lo:hi]` of a byte array -/
@@ -371,7 +371,7 @@ mp def useR (r : Result UInt64 UInt64) : UInt64 :=
 mp def bad15 (r : Result UInt64 UInt64) : UInt64 :=
   let a := useR r
   let b := useR r
-  a + b
+  a +% b
 
 -- Branches that use a linear value differently
 /-- error: linear variable `r` is used 1 time(s) in the then-branch but 0 time(s) in the else-branch; a linear value must be used the same number of times on every path -/

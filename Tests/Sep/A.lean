@@ -14,13 +14,13 @@ again. `addN` has an instance for each size, called from B and from C, and the p
 namespace Millipede.Tests.Sep.A
 
 /-- A step of a mixing function. -/
-mp def mix (x : UInt64) : UInt64 := x * 3 + 7
+mp def mix (x : UInt64) : UInt64 := x *% 3 +% 7
 
 /-- Two mixed words, combined. -/
-mp def twist (x y : UInt64) : UInt64 := mix x + mix y * 5
+mp def twist (x y : UInt64) : UInt64 := mix x +% mix y *% 5
 
 /-- A function the program does not call, which the module's unit holds all the same. -/
-mp def extra (x : UInt64) : UInt64 := x + 100
+mp def extra (x : UInt64) : UInt64 := x +% 100
 
 section
 variable (n : Nat)
@@ -29,7 +29,7 @@ variable (n : Nat)
 mp def addN (x : UInt64) : UInt64 := do
   let mut c := x
   for _ in 0...n do
-    c := c + 1
+    c := c +% 1
   c
 end
 
