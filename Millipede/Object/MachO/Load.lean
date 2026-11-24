@@ -131,4 +131,14 @@ the file is refused. -/
 def load (c : Config) {isa : Isa} (abi : Abi isa) (bs : List UInt8) : Option (MState isa.Regs) :=
   (parse c abi.pageBits abi.stackTop bs).map (·.init abi)
 
+/-- The loader model of a process whose entry point holds a start sequence. `start img` checks
+that the bytes at the entry of `img` are the platform's start sequence and gives the address
+where the sequence branches to, or `none`. dyld calls the entry point, and the process starts at
+that address with the registers that the start sequence sets, which are the ABI's entry
+registers. -/
+def loadStart (c : Config) {isa : Isa} (abi : Abi isa) (start : Image → Option UInt64)
+    (bs : List UInt8) : Option (MState isa.Regs) :=
+  (parse c abi.pageBits abi.stackTop bs).bind fun img =>
+    (start img).map fun e => { img with entry := e }.init abi
+
 end Millipede.MachO

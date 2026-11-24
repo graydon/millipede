@@ -669,6 +669,17 @@ theorem load_write {c : Config} {isa : Isa} {abi : Abi isa} {img : Image} {bs : 
     (h : write c abi.pageBits abi.stackTop img = .ok bs) : load c abi bs = some (img.init abi) := by
   simp [load, parse_write h, init_padImage]
 
+/-- Loading what the Mach-O writer produced, with a start sequence that branches to `e`, gives the
+image's initial machine state with the entry `e`. -/
+theorem loadStart_write {c : Config} {isa : Isa} {abi : Abi isa} {img : Image} {bs : List UInt8}
+    {start : Image → Option UInt64} {e : UInt64}
+    (h : write c abi.pageBits abi.stackTop img = .ok bs)
+    (hs : start (padImage (2 ^ abi.pageBits) img) = some e) :
+    loadStart c abi start bs = some ({ img with entry := e }.init abi) := by
+  have := init_padImage abi (2 ^ abi.pageBits) { img with entry := e }
+  simp only [loadStart, parse_write h, Option.bind_some, hs, Option.map_some]
+  exact congrArg some this
+
 theorem imageOk_valid {c : Config} {pb : Nat} {st : UInt64} {img : Image}
     (h : imageOk c pb st img = true) : validAt pb st img = true := by
   simp only [imageOk, Bool.and_eq_true] at h

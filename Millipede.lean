@@ -216,6 +216,9 @@ import Millipede.Format.Field
 import Millipede.Format.Cost
 import Millipede.Format.Serve
 import Millipede.Format.ServeCode
+import Millipede.Target.X64.Windows
+import Millipede.Target.A64.MacOS
+import Millipede.Top.Platforms
 import Millipede.Core.CostContract
 import Millipede.Top.PathBound
 import Millipede.Object.Module

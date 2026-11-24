@@ -491,6 +491,16 @@ theorem loadWith_write {c : Config} {isa : Isa} {abi : Abi isa} {img : Image} {b
     loadWith c abi resolve bs = some (((expected c img).withImports addrs).init abi) := by
   simp only [loadWith, parse_write h, expected, hr, Option.map_some]
 
+/-- The process model of a written file is the image the writer was given, padded as `padImg`
+pads it, with the headers, the import section, the system's memory and the start's entry. -/
+theorem loadSys_write {c : Config} {isa : Isa} {abi : Abi isa} {img : Image} {bs : List UInt8}
+    {resolve : List UInt8 → List UInt8 → Option UInt64} {addrs : List UInt64} {sys : List Segment}
+    {start : Image → Option UInt64} {e : UInt64}
+    (h : write c abi.pageBits abi.stackTop img = .ok bs)
+    (hr : resolveAll resolve c.dll c.funcs = some addrs) (hs : start (padImg img) = some e) :
+    loadSys c abi resolve sys start bs = some (((expected c img).withSystem addrs sys e).init abi) := by
+  simp only [loadSys, parse_write h, expected, hr, hs]
+
 /-! ### The address table after loading -/
 
 /-- `fillSlots` writes the addresses, 8 bytes each, from `off` on. -/

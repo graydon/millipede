@@ -49,6 +49,14 @@ def evidenceExists (t : Target) : IO Bool := do
 #guard_msgs in
 #eval evidenceExists arm64Linux
 
+/-- info: true -/
+#guard_msgs in
+#eval evidenceExists x64Windows
+
+/-- info: true -/
+#guard_msgs in
+#eval evidenceExists arm64MacOS
+
 def contains (s pat : String) : Bool := (s.splitOn pat).length > 1
 
 #guard ["scripts/a64-cosim.sh", "scripts/a64-encode-check.sh", "scripts/a64-elf-check.sh",
@@ -56,6 +64,10 @@ def contains (s pat : String) : Bool := (s.splitOn pat).length > 1
   (mentions "scripts/" (text arm64Linux)).contains
 #guard ["scripts/x64-encode-check.sh", "scripts/cosim.sh", "scripts/mpc-check.sh"].all
   (mentions "scripts/" (text x64Linux)).contains
+
+-- the Windows and macOS ledgers say that no theorem covers their images
+#guard contains (text x64Windows) "NOT PROVED for this target"
+#guard contains (text arm64MacOS) "NOT PROVED for this target"
 
 -- arm64 images run natively, and the images of both targets are run on the model.
 #guard !contains (text arm64Linux) "under qemu"

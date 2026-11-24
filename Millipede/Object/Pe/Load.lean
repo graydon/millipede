@@ -237,4 +237,28 @@ def loadWith (c : Config) {isa : Isa} (abi : Abi isa)
   | some p =>
     (resolveAll resolve p.imports.dll p.imports.funcs).map fun addrs => (p.withImports addrs).init abi
 
+/-! ### The system and the start sequence -/
+
+/-- The image with the imports resolved to `addrs`, the system's segments `sys` added, and the
+entry `e`. -/
+def Parsed.withSystem (p : Parsed) (addrs : List UInt64) (sys : List Segment) (e : UInt64) :
+    Image :=
+  { p.withImports addrs with segments := (p.withImports addrs).segments ++ sys, entry := e }
+
+/-- The loader model of a whole process. It is `loadWith`, in which `resolve` gives the address of
+each imported function, together with the memory `sys` where the system's code lies, and with the
+start of the program after its start sequence. `start img` checks that the bytes at the entry of
+the program's image are the platform's start sequence and gives the address where the sequence
+jumps to, or `none`. The process then starts there, with the registers that the start sequence
+sets. -/
+def loadSys (c : Config) {isa : Isa} (abi : Abi isa)
+    (resolve : List UInt8 → List UInt8 → Option UInt64) (sys : List Segment)
+    (start : Image → Option UInt64) (bs : List UInt8) : Option (MState isa.Regs) :=
+  match parse c abi.pageBits abi.stackTop bs with
+  | none => none
+  | some p =>
+    match resolveAll resolve p.imports.dll p.imports.funcs, start p.img with
+    | some addrs, some e => some ((p.withSystem addrs sys e).init abi)
+    | _, _ => none
+
 end Millipede.Pe

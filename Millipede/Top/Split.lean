@@ -133,7 +133,7 @@ theorem compileSplit_same_of_backend {o : Compile.Options} {B : Backend} (hl : B
     simp
 
 /-- A split whose groups follow the order of the functions gives the executable of the whole
-program, on x64 Linux and arm64 Linux, for every setting of the options: when `compileWith o` and
+program, on every target, for every setting of the options: when `compileWith o` and
 `compileSplit o n grp` both compile a program, they give the same bytes. -/
 theorem compileSplit_same (o : Compile.Options) {n : Nat} {grp : Nat → Nat}
     (hm : ∀ i, grp i ≤ grp (i + 1)) (p : Program) (t : Target) (b b' : ByteArray)
@@ -145,11 +145,15 @@ theorem compileSplit_same (o : Compile.Options) {n : Nat} {grp : Nat → Nat}
   | some B =>
     have hmem : B ∈ backends o := List.mem_of_find?_eq_some hB
     simp only [backends, List.mem_cons, List.not_mem_nil, or_false] at hmem
-    rcases hmem with rfl | rfl
+    rcases hmem with rfl | rfl | rfl | rfl
     · exact compileSplit_same_of_backend X64.asmLaws (fun _ => Nat.one_dvd _)
         (fun _ => Nat.one_dvd _) (fun _ => (by decide : 16 ∣ 2 ^ 12)) hm hB hc hs
     · exact compileSplit_same_of_backend A64.asm_laws (fun _ => Nat.dvd_refl 4)
         (fun _ => (by decide : 4 ∣ 2 ^ 16)) (fun _ => (by decide : 16 ∣ 2 ^ 16)) hm hB hc hs
+    · exact compileSplit_same_of_backend X64.asmLaws (fun _ => Nat.one_dvd _)
+        (fun _ => Nat.one_dvd _) (fun _ => (by decide : 16 ∣ 2 ^ 12)) hm hB hc hs
+    · exact compileSplit_same_of_backend A64.asm_laws (fun _ => Nat.dvd_refl 4)
+        (fun _ => (by decide : 4 ∣ 2 ^ 14)) (fun _ => (by decide : 16 ∣ 2 ^ 14)) hm hB hc hs
 
 /-- A program split over objects in any way compiles to an executable with every property that
 `compile_sound` states, on x64 Linux and on arm64 Linux, for every setting of the options. -/

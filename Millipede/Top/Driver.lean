@@ -154,7 +154,7 @@ def UnitOf.facts {β : Type} (u : UnitOf β) (s : UnitSec β) : Ledger.Facts :=
   ⟨u.externs, u.memBytes, s.stack, s.cost0, s.cost1⟩
 
 /-- Compiles unit `u` for `t` with options `o`, which by default run every Core pass and register
-allocation. It writes the executable ELF file to `out` and the assumption ledger for `t` to
+allocation. It writes the executable file to `out` and the assumption ledger for `t` to
 `out.ledger.txt`, naming the unit's safety theorem, the passes that ran, and whether the backend
 fell back to a shorter prefix of them. It returns the image's size, or the refusal. -/
 def UnitOf.emit {β : Type} (get : β → Except String Compile.Lowered) (u : UnitOf β) (out : String)

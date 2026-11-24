@@ -257,9 +257,11 @@ def main (args : List String) : IO UInt32 := do
     | none => IO.eprintln s!"unknown function {name}"; return 2
     | some f =>
       IO.FS.createDirAll dir
-      let a64 ← envA64
       let o ← envOpts
-      let t := if a64 then arm64Linux else x64Linux
+      -- the target that `MP_TARGET` names, which may also be a Windows or macOS target
+      match Target.ofOption (← IO.getEnv "MP_TARGET") with
+      | .error e => throw (IO.userError e)
+      | .ok t =>
       -- `MP_SPLIT=n:seed` splits the functions over objects (Tests/SplitSeed.lean)
       let comp := match ← Split.Split.fromEnv with
         | some sp => fun p => Split.compileSp o sp p t

@@ -8,7 +8,7 @@ the proofs it rests on, together with the compiler backend `mpc`.
 | `#mp_cost f`, `#mp_cost f with κ` | prints the static cost bound of `f` |
 | `#mp_analyse f` | prints what the analyser certified for `f` |
 | `#mp_report X` | prints a program's figures and how each proof was made |
-| `#mp_compile p "out"`, `#mp_compile p "out" "arm64-linux"` | compiles a program to an ELF file |
+| `#mp_compile p "out"`, `#mp_compile p "out" "arm64-linux"` | compiles a program to an executable file |
 | `#mp_emit p "file"`, `#mp_emit p "file" "arm64-linux"` | writes a program's unit file |
 | `#mp_emit_modules p "dir"` | writes a program's module units |
 | `lake exe mpc --module UNIT --sigs DIR -o OBJ`, `mpc --link OBJ… -o FILE` | compiles one module unit, links module objects |
@@ -68,10 +68,11 @@ them (figures: at a closed instance, `#mp_report` of a program)
 
 ## #mp_compile
 
-`#mp_compile p "out"` compiles the program `p` for x64 Linux. It writes the ELF file `out`, and
+`#mp_compile p "out"` compiles the program `p` for x64 Linux. It writes the executable file `out`, and
 next to it the assumption ledger, a list of what the binary relies on, in a file whose name ends
-in `.ledger.txt`. A third argument names the target, `"x64-linux"` or `"arm64-linux"`, and an
-unknown name is refused before anything is written.
+in `.ledger.txt`. A third argument names the target, `"x64-linux"`, `"arm64-linux"`, `"x64-windows"` or
+`"arm64-macos"`, and an unknown name is refused before anything is written. The Windows target
+writes a PE32+ console image and the macOS target a Mach-O executable with an ad-hoc signature.
 
 The command refuses a program whose `p.safe` is not proved, and its message names what is
 missing. It also refuses a `p.safe` that depends on `sorryAx` or on an axiom of the user, which
@@ -91,7 +92,7 @@ correctness theorem covers every setting of these options.
 
 A unit file holds a program after the compiler's checks, Core passes and lowering, as plain data
 that the backend `mpc` compiles without Lean. `#mp_emit p "file"` writes the unit file of the
-program `p` for both targets, and `lake exe mpc file -o out` then writes the ELF file and ledger
+program `p` for every target, and `lake exe mpc file -o out` then writes the executable file and ledger
 that `#mp_compile p "out"` writes. A third argument names the one target to write. The command
 refuses a program the way `#mp_compile` does, and the options `mp.opt.inline` to `mp.regalloc`
 act as they do there. The file holds the program optimised by the passes left on and by each
@@ -123,8 +124,9 @@ mp_entry% "exit42" "exit(42)" exit42
 
 `lake exe mpc UNIT -o FILE` compiles a unit file and writes the ELF file and its ledger. `UNIT`
 is a path, or the name of a unit in `.lake/units`, which `scripts/units.sh` fills with the units
-of the registry and `lake exe mpc --list` lists. `--target T` selects the target, whose default
-is `x64-linux` or the value of the environment variable `MP_TARGET`. `--no-opt` and
+of the registry and `lake exe mpc --list` lists. `--target T` selects the target, which is
+`x64-linux`, `arm64-linux`, `x64-windows` or `arm64-macos`, and whose default is `x64-linux` or
+the value of the environment variable `MP_TARGET`; any other name is refused. `--no-opt` and
 `--no-opt-PASS` choose a configuration of Core passes whose program the unit holds, and
 `--no-regalloc` turns register allocation off. `--no-membase`, `--no-idops`, `--no-copies`,
 `--no-jumps` and `--no-branches` each turn off one backend improvement. The variable `MP_OPT` also selects passes.

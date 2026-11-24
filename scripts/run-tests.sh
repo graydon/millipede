@@ -45,6 +45,10 @@ stages=(
   "scripts/format-check.sh --selftest"
   "scripts/pe-check.sh --selftest"   # PE32+ writer and loader model: llvm tools, lld-link, wine
   "scripts/macho-check.sh --selftest"   # Mach-O writer and loader model against LLVM tools (doc/phases/p5-macho.md)
+  "scripts/win-check.sh"   # x64 Windows images: llvm tools, runs under wine against the Linux images, the model
+  "scripts/win-check.sh --selftest"
+  "scripts/macos-check.sh"   # arm64 macOS images: llvm tools, scripts/macho.py, the model
+  "scripts/macos-check.sh --selftest"
   "scripts/elfrel-check.sh --selftest"   # ELF relocatable objects: tools, system linkers, C (doc/phases/p5-elfrel.md)
   "scripts/split-check.sh"   # programs split over objects: Millipede's linker, GNU ld, ld.lld, both targets
   "scripts/split-check.sh --selftest"
@@ -55,7 +59,7 @@ stages=(
   "scripts/modules-check.sh"   # a program of three modules compiled one at a time, rebuilt after edits, both targets
   "scripts/modules-check.sh --selftest"
 )
-lake build differential cosim a64cosim mpc Tests.Elf Tests.X64 Tests.A64 Tests.Layout Tests.A64Obj Tests.Pe Tests.MachO Tests.FormatKVSrv Tests.ElfRelEmit Tests.UnitFile Tests.SplitEmit Tests.Scale Tests.Sep.C >/dev/null
+lake build differential cosim a64cosim mpc Tests.Elf Tests.X64 Tests.A64 Tests.Layout Tests.A64Obj Tests.Pe Tests.MachO Tests.Platforms Tests.FormatKVSrv Tests.ElfRelEmit Tests.UnitFile Tests.SplitEmit Tests.Scale Tests.Sep.C >/dev/null
 scripts/units.sh >/dev/null
 logs="$(mktemp -d)"
 trap 'rm -rf "$logs"' EXIT

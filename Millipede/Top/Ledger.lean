@@ -57,7 +57,10 @@ structure LedgerTarget where
   proved : Bool
   isa : String
   abi : String
-  elf : String
+  /-- the executable format and its loader model -/
+  fmt : String
+  /-- the file of the loader model -/
+  loaderFile : String
   phi : FrameModel
   phiName : String
   kappa : CostModel
@@ -73,11 +76,59 @@ structure LedgerTarget where
   /-- the modules in which `bv_decide` is used, which are those `#audit` allows it in -/
   trustedEnc : String
 
-/-- The ledger's view of `t`, which is that of `x64Linux` unless `t` is `arm64Linux`. -/
+/-- The ledger's view of `t`, which is that of `x64Linux` unless `t` is another known target. -/
 def LedgerTarget.of (t : Target) : LedgerTarget :=
-  if t.name == arm64Linux.name then
+  if t.name == x64Windows.name then
+    { thm := "Millipede.X64Windows.Sound.Statement", proved := false, isa := "Millipede.X64.isa",
+      abi := "Millipede.X64.Win.windows", fmt := "PE32+ Millipede.X64.Win.fmt",
+      loaderFile := "Millipede/Object/Pe/Load.lean, Pe.loadSys", phi := X64.Win.φ,
+      phiName := "X64.Win.phi", kappa := X64.Win.κ, kappaName := "X64.Win.kappa", sp := "rsp",
+      abiText := [
+        "- System model Millipede.X64.Win.windows with the model of kernel32.dll (X64.Win.k32Page): the",
+        "  program calls ExitProcess, GetStdHandle, WriteFile and ReadFile through the import address table",
+        "  by the Windows x64 convention; each model function checks the stack alignment and the null",
+        "  OVERLAPPED pointer, writes its shadow space, makes the Linux-shaped call (exit, write or read of",
+        "  descriptor -10 - handle) and returns as the Windows function does. Evidence: scripts/win-check.sh",
+        "  compares runs under wine with the x64 Linux images and the model's runs with the Linux model's."],
+      isaText := [
+        "- ISA model (Millipede/Target/X64/*): x64 subset, canonical encodings only. Evidence: objdump cross-check",
+        "  (scripts/x64-encode-check.sh) and co-simulation with qemu (scripts/cosim.sh)."],
+      runText := [
+        "  Evidence: scripts/win-check.sh runs the images under wine and the model (Tests/Platforms.lean)."],
+      loaderText := [
+        "  - the OS page size is 4096; the image is mapped at its preferred base 0x140000000 with its headers",
+        "    and import section, and the import slots hold the addresses of the model functions;",
+        "  - the process starts after the start sequence at the entry point, with every register 0 but rsp;",
+        "  - the stack is the image's stack size directly below 0x7ffffffe0000 (the file asks for 64 KiB",
+        "    more for the frames of kernel32.dll and 64 KiB more for the loader's);"],
+      trustedEnc := "the AArch64 encode/decode lemmas of Millipede/Target/A64/Word.lean and Decode.lean, none of which this target uses" }
+  else if t.name == arm64MacOS.name then
+    { thm := "Millipede.A64MacOS.Sound.Statement", proved := false, isa := "Millipede.A64.isa",
+      abi := "Millipede.A64.Mac.macos", fmt := "Mach-O Millipede.A64.Mac.fmt",
+      loaderFile := "Millipede/Object/MachO/Load.lean, MachO.loadStart", phi := A64.φ,
+      phiName := "A64.phi", kappa := A64.Mac.κ, kappaName := "A64.Mac.kappa", sp := "sp",
+      abiText := [
+        "- ABI model Millipede.A64.Mac.macos: svc with the number in x16: exit = 1 (x0), write = 4 (x0, x1, x2),",
+        "  read = 3 (x0, x1, x2); result in x0, negated with the carry flag set for an error; x1 = 0 after",
+        "  the call; all registers 0 at entry except sp. Evidence: scripts/macos-check.sh compares the",
+        "  model's runs with the arm64 Linux model's; no image has run on a Mac (scripts/macos-run.sh)."],
+      isaText := [
+        "- ISA model (Millipede/Target/A64/*): an AArch64 subset, one 32-bit word per instruction. Evidence:",
+        "  llvm-mc and objdump cross-check of the encodings (scripts/a64-encode-check.sh) and native",
+        "  co-simulation of random instruction sequences against the model (scripts/a64-cosim.sh)."],
+      runText := [
+        "  Evidence: scripts/macos-check.sh checks the images with llvm-readobj, llvm-otool, llvm-objdump and",
+        "  scripts/macho.py and runs the model (Tests/Platforms.lean); scripts/macos-run.sh runs them on a Mac."],
+      loaderText := [
+        "  - the model maps memory in pages of 16384 bytes, the program at the addresses in the file",
+        "    (macOS slides it), and checks the ad-hoc code signature;",
+        "  - the process starts after the start sequence at the entry point, with every register 0 but sp;",
+        "  - the stack is LC_MAIN's stack size less 512 KiB for dyld directly below 0x7ff000000000;"],
+      trustedEnc := "the AArch64 encode/decode lemmas of Millipede/Target/A64/Word.lean and Decode.lean" }
+  else if t.name == arm64Linux.name then
     { thm := "Millipede.compile_sound_arm64", proved := true, isa := "Millipede.A64.isa",
-      abi := "Millipede.A64.linux", elf := "Millipede.Elf.a64Linux", phi := A64.φ,
+      abi := "Millipede.A64.linux", fmt := "static ELF64 Millipede.Elf.a64Linux",
+      loaderFile := "Millipede/Object/Elf/Load.lean", phi := A64.φ,
       phiName := "A64.phi", kappa := A64.κ, kappaName := "A64.kappa", sp := "sp",
       abiText := [
         "- ABI model Millipede.A64.linux: svc #0 with the number in x8: exit = 93 (x0), write = 64 (x0, x1, x2),",
@@ -103,7 +154,8 @@ def LedgerTarget.of (t : Target) : LedgerTarget :=
       trustedEnc := "the AArch64 encode/decode lemmas of Millipede/Target/A64/Word.lean and Decode.lean" }
   else
     { thm := "Millipede.compile_sound", proved := true, isa := "Millipede.X64.isa",
-      abi := "Millipede.X64.linux", elf := "Millipede.Elf.x64Linux", phi := X64.φ,
+      abi := "Millipede.X64.linux", fmt := "static ELF64 Millipede.Elf.x64Linux",
+      loaderFile := "Millipede/Object/Elf/Load.lean", phi := X64.φ,
       phiName := "X64.phi", kappa := X64.κ, kappaName := "X64.kappa", sp := "rsp",
       abiText := [
         "- ABI model Millipede.X64.linux: exit = syscall 60 (rdi), write = syscall 1 (rdi, rsi, rdx),",
@@ -124,7 +176,7 @@ def LedgerTarget.of (t : Target) : LedgerTarget :=
 /-- The backend passes that the ledger names for `t` under options `o`, which are the allocation
 with its kind of locations and the selector, as the backend runs them. -/
 def backendText (t : Target) (o : Compile.Options) : String :=
-  if t.name == arm64Linux.name then
+  if t.name == arm64Linux.name || t.name == arm64MacOS.name then
     let k := Compile.a64K o
     let c := Compile.a64C o
     let cregs := ["x4", "x5", "x6", "x7", "x10", "x11", "x12", "x13", "x14", "x8", "x3", "x2", "x1", "x0"]
@@ -203,7 +255,7 @@ def ledgerOf (name desc : String) (f : Ledger.Facts) (size : Nat) (safeThm : Str
   let thm : List String := [
       "pipeline  : values in byte memory, root in static storage mp_mem: lower, linearize,",
       s!"            {backendText t o},",
-      "            budget check, assemble, link, ELF write;",
+      "            budget check, assemble, link, write;",
       s!"            static data region {f.memBytes} bytes",
       "",
       "== What is proved about these bytes ==",
@@ -228,7 +280,7 @@ def ledgerOf (name desc : String) (f : Ledger.Facts) (size : Nat) (safeThm : Str
     "",
     s!"program   : {name} -- {desc}",
     s!"externs   : {if ext.isEmpty then "none" else ", ".intercalate ext}",
-    s!"target    : {t.name} (ISA model {L.isa}, ABI model {L.abi}, static ELF64 {L.elf})",
+    s!"target    : {t.name} (ISA model {L.isa}, ABI model {L.abi}, {L.fmt})",
     s!"image     : {size} bytes",
     s!"optimised : {opt} (Core passes; the theorem covers every configuration)",
     s!"safety    : {if safeThm.isEmpty then "NOT CHECKED" else safeThm ++ " : p.Safe (proved; the premise of compile_sound)"}"] ++
@@ -242,7 +294,7 @@ def ledgerOf (name desc : String) (f : Ledger.Facts) (size : Nat) (safeThm : Str
     "  scripts/audit.sh lists the lemmas the theorem depends on.",
     "- Lean's compiler and runtime, to execute `compile` (these bytes come from running it natively)."] ++
     L.runText ++ L.isaText ++ L.abiText ++ [
-    "- Loader / process-entry model (Millipede/Object/Elf/Load.lean):"] ++ L.loaderText ++ [
+    s!"- Loader / process-entry model ({L.loaderFile}):"] ++ L.loaderText ++ [
     "    a segment's bytes beyond its file size are zero (.bss);",
     "  - argv/envp/auxv and the vDSO are not modelled (the program never reads them).",
     "- Extern bindings: the oracle answers `write` and `read` with an arbitrary result word and `read` with",
@@ -252,7 +304,7 @@ def ledgerOf (name desc : String) (f : Ledger.Facts) (size : Nat) (safeThm : Str
     "== Not trusted (proved) ==",
     "mp def elaboration (each function re-checked by the kernel), lower (the open claims above, if any),",
     "linearize, the register-allocation checker (the allocator itself is untrusted: a proposal the checker",
-    "refuses is not used), select, assemble, link, the ELF writer, the arena library (Millipede/Lib)."]
+    "refuses is not used), select, assemble, link, the writer, the arena library (Millipede/Lib)."]
   "\n".intercalate lines ++ "\n"
 
 /-- The ledger for program `p`, the instance `name` described by `desc`, compiled for `t` to

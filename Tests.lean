@@ -116,4 +116,5 @@ import Tests.Sep.C
 import Tests.StackRatio
 import Tests.CostSurface
 import Tests.Host
+import Tests.Platforms
 import Tests.Sep.Modular

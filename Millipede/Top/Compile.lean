@@ -13,6 +13,8 @@ import Millipede.RegAlloc.IdOps
 import Millipede.RegAlloc.Branch
 import Millipede.Compile.Unit
 import Millipede.Compile.LowerTabFold
+import Millipede.Target.X64.Windows
+import Millipede.Target.A64.MacOS
 import Millipede.Opt.TabOpt
 import Millipede.Compile.WfTab
 
@@ -64,6 +66,10 @@ for exactly the Lin stack bound as the stack size, which the ELF writer records 
 `x64Linux` bundles the x64 ISA model, the Linux system-call model, the static ELF64 format with its
 loader model, the cost model `X64.κ` and the frame model `X64.φ`, and `arm64Linux` does the same
 for arm64. The soundness theorem is proved once for every lawful backend in `Top/Sound.lean`.
+`x64Windows` and `arm64MacOS` take the backend of the Linux target of their ISA through
+`Backend.platform`, which rewrites the selected program so that it makes its system calls through
+a routine of the platform and links it with the platform's settings. Their soundness is open, as
+`Top/Platforms.lean` describes.
 -/
 
 namespace Millipede
@@ -447,8 +453,58 @@ def a64Backend (o : Compile.Options := {}) : Backend where
         RegAlloc.A64Reg.budgetOk_eq_fast, RegAlloc.A64Reg.budgetOkFast]
       rfl)
 
+/-- The x64 Windows target, which bundles the x64 ISA model, the Windows process model
+`X64.Win.windows`, PE32+ with the process model of `X64.Win.fmt`, and the cost and frame models
+of x64 with the system-call routine added. -/
+def x64Windows : Target where
+  name := "x64-windows"
+  isa := X64.isa
+  abi := X64.Win.windows
+  fmt := X64.Win.fmt
+  κ := X64.Win.κ
+  φ := X64.Win.φ
+
+/-- The arm64 macOS target, which bundles the arm64 ISA model, the macOS system-call model
+`A64.Mac.macos`, Mach-O with the start sequence, and the cost and frame models of arm64 with the
+system-call routine added. -/
+def arm64MacOS : Target where
+  name := "arm64-macos"
+  isa := A64.isa
+  abi := A64.Mac.macos
+  fmt := A64.Mac.fmt
+  κ := A64.Mac.κ
+  φ := A64.φ
+
+/-- The backend of a platform whose code differs from that of a Linux backend `B` only in how it
+makes system calls: it runs `B`'s passes up to the selection and the budget check, rewrites the
+selected program by `patch`, and links with the settings `cfg` of the stack size `B` asks for. -/
+def Backend.platform (B : Backend) (t : Target) (patch : Asm.Prog B.arch → Asm.Prog B.arch)
+    (cfg : Nat → Link.Config) : Backend where
+  target := t
+  arch := B.arch
+  prep := B.prep
+  select P := (B.select P).map patch
+  budgetOk := B.budgetOk
+  budgetMsg := B.budgetMsg
+  asm := B.asm
+  linkConfig P := cfg (B.linkConfig P).stackSize
+  run P := (B.run P).map fun (A, ok, c) => (patch A, ok, cfg c.stackSize)
+  run_eq P := by rw [B.run_eq]; cases B.select (B.prep P) <;> rfl
+
+/-- The x64 Windows backend, which is the x64 backend with `syscall` replaced by calls of the
+routine of `X64.Win.patch`, linked by `X64.Win.linkConfig` with the routine's stack added. -/
+def winBackend (o : Compile.Options := {}) : Backend :=
+  (x64Backend o).platform x64Windows (X64.Win.patch {})
+    (fun n => X64.Win.linkConfig (n + X64.Win.sysStack))
+
+/-- The arm64 macOS backend, which is the arm64 backend with `svc #0` replaced by calls of the
+routine of `A64.Mac.patch`, linked by `A64.Mac.linkConfig`. -/
+def macBackend (o : Compile.Options := {}) : Backend :=
+  (a64Backend o).platform arm64MacOS A64.Mac.patch A64.Mac.linkConfig
+
 /-- The backends, one per target name. -/
-def backends (o : Compile.Options := {}) : List Backend := [x64Backend o, a64Backend o]
+def backends (o : Compile.Options := {}) : List Backend :=
+  [x64Backend o, a64Backend o, winBackend o, macBackend o]
 
 /-- The backend of a target, which is the one registered under its name. -/
 def Backend.of? (t : Target) (o : Compile.Options := {}) : Option Backend :=

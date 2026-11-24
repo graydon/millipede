@@ -5,8 +5,9 @@ import Millipede.Top.Modules
 
 `lake exe mpc [--no-regalloc] [--no-membase] [--no-idops] [--no-copies] [--no-jumps] [--no-branches] [--target T] [--no-opt | --no-opt-<pass> …] <unit> -o <file>`
 reads a unit file, which `#mp_emit` writes for a program with a proof of its safety, and compiles
-it for the target `T` with the backend. It writes the ELF file, made executable, and the assumption
-ledger `<file>.ledger.txt` next to it. The target is `x64-linux` by default or `arm64-linux`, the
+it for the target `T` with the backend. It writes the executable file and the assumption
+ledger `<file>.ledger.txt` next to it. The target is `x64-linux` by default, `arm64-linux`,
+`x64-windows`, which writes a PE32+ file, or `arm64-macos`, which writes a Mach-O file, the
 environment variable `MP_TARGET` gives the default, and any other name is refused. `<unit>` is a
 path to a unit file or the name of one in the unit directory, which is `.lake/units` unless the
 environment variable `MP_UNITS` names another, and `lake exe mpc --list` lists the units there.
