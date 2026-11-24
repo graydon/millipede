@@ -236,7 +236,7 @@ def IfaceOp.declare (I : Name) (op : IfaceOp) : TermElabM Unit := do
     -- `spec` and `post`, as for `mp def … ensures`.
     if op.ens?.isSome then
       let specField := proj (fld "_spec")
-      addContractDecls info (← zetaReduce (← instantiateMVars (← inferType specField))) specField
+      discard <| addContractDecls info (← zetaReduce (← instantiateMVars (← inferType specField))) specField
     modifyEnv (registry.addEntry · (.fn (info.abstractGen xs)))
   finally genVarsRef.set gOld
 

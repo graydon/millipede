@@ -17,7 +17,9 @@ where `kvServe` answers a request value from the store's slots. The contract of 
 that it answers the request at the position as that answer does. The contract of `srvStep` is
 about events: it keeps the bounds `SrvInv`, which are also the program's root invariant, and
 makes one step of the protocol (`Serve.StepSpec`) as the root's `view` sees it, a read, the write
-of the response or an exit. It is proved from the contracts of `fill` and `handle`. From it
+of the response or an exit. It is proved from the contracts of `fill` and `handle`, and the
+bounds also of a run from a world that has exited (`srvStep.halt`), so `mp program` proves the
+root invariant from the contract. From it
 `mp program` derives `kvsrv.reach`, and Tests/KVRefine.lean proves from that alone that the
 server's trace is the one of an abstract key-value store, for every oracle.
 -/
@@ -554,6 +556,7 @@ mp prove srvStep.safe := by
   mp_safe [srvStep, fill.Safe', fill.req, handle.Safe', handle.req, handle.exp_denote, Lens.fst,
     Lens.snd] using fill.Safe', handle.Safe' grind [SrvInv, TabOk, handle_le, handle.post]
 
+#guard_msgs (drop info) in
 mp prove srvStep.spec := by
   intro ω r; mp_history; rename_i hinv
   vcgen [srvStep]
@@ -610,6 +613,17 @@ mp prove srvStep.spec := by
         · obtain ⟨-, pre, he, -⟩ := Fmt.parse_sound hp
           exact drop_eq_of_length he hrest
 
+-- From a halted world the contract of `fill`, which is about events, says nothing of the
+-- buffer, so the bounds are proved with `fill` unfolded and the contract of the handler.
+mp prove srvStep.halt := by
+  intro ω r
+  have hpre := handle_pre (r := r)
+  vcgen [srvStep, fill]
+  all_goals
+    have hh := handle.post _ r.inLen r.pos r.req r.tab r.resp _ 64 (hpre ‹SrvInv r ∧ _›.1)
+    simp only [UInt64.sub_zero] at *
+    grind [SrvInv]
+
 /-- An empty byte string. -/
 mp def LBytes.empty16 : LBytes 16 := { len := 0, data := Vector.replicate 16 0 }
 /-- An empty byte string. -/
@@ -632,19 +646,6 @@ mp prove srvInit.spec := by
 mp program kvsrv (root : Srv) init srvInit step srvStep invariant SrvInv
 
 example := @kvsrv.events_reach
-
--- The step keeps the bounds from every world, also after `exit`, where the contract of `srvStep`,
--- which is about a run from a live world, says nothing of the root. So this goal is proved from
--- the body, with `fill` unfolded and the contract of `handle`.
-mp prove kvsrv.inv_step := by
-  intro ω r
-  refine ⟨id, ?_⟩
-  have hpre := handle_pre (r := r)
-  vcgen [srvStep, fill]
-  all_goals
-    have hh := handle.post _ r.inLen r.pos r.req r.tab r.resp _ 64 (hpre ‹_›)
-    simp only [UInt64.sub_zero] at *
-    grind [SrvInv]
 
 example : kvsrv.Safe := kvsrv.safe
 

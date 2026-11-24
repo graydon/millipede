@@ -150,7 +150,7 @@ example : twice.SafeGoal := by
 
 /-! ## `mp prove` chooses what to prove by its target -/
 
-/-- error: `mp prove` proves `f.safe`, `f.spec`, `p.inv_init` or `p.inv_step` -/
+/-- error: `mp prove` proves `f.safe`, `f.spec`, `f.halt`, `p.inv_init` or `p.inv_step` -/
 #guard_msgs in
 mp prove twice.bogus := trivial
 

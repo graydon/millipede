@@ -34,7 +34,11 @@ the events it appends, and `exited`, whether it ends halted. Such an event contr
 `f.SpecGoal : ∀ ω x… Q, ⦃fun w => P ∧ w.halted = false ∧ ∀ r evs e, E → Q r ⟨w.events ++ evs, e⟩⦄
 f ω x… ⦃Q⦄`, about a live world. `f.spec` adds that from a halted world nothing changes
 (`Spec.EventPreH`, `fullEventSpec`), and `f.post : ∀ ω h x…, P → ∃ evs, …` is about a run from
-the world `⟨h, false⟩` (`Spec.runE_of_triple`). The design is in doc/phases/ensures-events.md.
+the world `⟨h, false⟩` (`Spec.runE_of_triple`). The conjuncts of `E` that name no events are its
+state part `S`, which `f.halt` proves of a run from a halted world, so `f.spec` states `P → S` of
+the result there (`Spec.EventPreS`) and a caller keeps a root invariant past a callee that may
+have exited. When `f.halt` is not proved automatically, the contract from live worlds is kept as
+`f.live` until `mp prove f.halt` adds `f.spec`. The design is in doc/phases/ensures-events.md.
 
 The specification is proved automatically with `vcgen [f]`, which uses the specifications of the
 callees that have one and unfolds the others, followed by `grind`. Without a loop, `vcgen` drops a
@@ -611,11 +615,55 @@ def calleesOf (declName : Name) : CoreM (Array Name) := do
   return v.getUsedConstants.filter fun c =>
     c != declName && (match lookupEntry env c with | some (.fn _) => true | _ => false)
 
+/-- The conjuncts of an event relation `E = fun r h evs e => …` that name none of `h`, `evs` and
+`e`, as `fun r => S`: the state part of the contract, which `f.spec` also states from a halted
+world. `none` when every conjunct names the events. -/
+def statePart (E : Expr) : MetaM (Option Expr) :=
+  lambdaTelescope E fun xs body => do
+    let #[r, h, evs, e] := xs | return none
+    let cs := (eventConjuncts body).filter fun c =>
+      !(c.containsFVar h.fvarId! || c.containsFVar evs.fvarId! || c.containsFVar e.fvarId!)
+    let some last := cs.getLast? | return none
+    mkLambdaFVars #[r] (cs.dropLast.foldr (mkApp2 (mkConst ``And)) last)
+
+/-- The goal `f.HaltGoal` of an event contract with a state part `S` (`statePart`):
+`∀ ω x…, ⦃fun w => R ∧ w.halted = true⦄ f ω x… ⦃fun r _ => S r⦄`, that `S` holds of the result of a
+run from a halted world. `none` for another contract. -/
+def haltGoalOf (specTy : Expr) : TermElabM (Option Expr) :=
+  forallTelescope specTy fun args tri => do
+    let some (prog, R, E) ← eventParts tri | return none
+    let some S ← statePart E | return none
+    let (RS, progS, SS) := (← exprToSyntax R, ← exprToSyntax prog, ← exprToSyntax S)
+    let tri ← `(⦃fun w => $RS ∧ w.halted = true⦄ $progS ⦃fun r _ => $SS r⦄)
+    let tri ← elabTermEnsuringType tri (mkSort .zero)
+    synthesizeSyntheticMVarsNoPostponing
+    return some (← mkForallFVars args.pop (← Core.betaReduce (← instantiateMVars tri)))
+
+/-- The automatic attempt at `f.HaltGoal`. From a halted world a callee's event contract gives
+only its state part, and the live branch of each callee's contract is closed by the halted
+world, so `vcgen` steps through the calls as for an event contract and `grind` proves `S`. -/
+def haltTac (declName : Name) (goal : Expr) : TermElabM Syntax := do
+  let env ← getEnv
+  let unfold := (← calleesOf declName).filter fun g => !env.contains (g ++ `spec)
+  let ids ← (#[declName] ++ unfold).mapM fun n =>
+    `(Lean.Parser.Tactic.simpLemma| $(mkCIdent n):ident)
+  let preds ← (← contractPreds goal).mapM fun n =>
+    `(Lean.Parser.Tactic.grindParam| $(mkCIdent n):ident)
+  let defs ← #[``World.call, ``World.ask].mapM fun n =>
+    `(Lean.Parser.Tactic.simpLemma| $(mkCIdent n):ident)
+  let vc ← `(tactic| repeat' (first | (refine ⟨?_, ?_⟩) | mp_world_branch | intro _ |
+    ((try simp only [binderNameHint]); vcgen [$ids,*])))
+  let fin ← `(tactic| first | grind [$preds,*] | (simp_all [$defs,*]; done) |
+    (simp_all [$defs,*]; grind [$preds,*]))
+  `(tactic| (intros; vcgen [$ids,*]; all_goals ($vc:tactic); all_goals ($fin:tactic)))
+
 /-- The `f.spec` of an event contract, which holds from every world, and its proof, from the
-contract from live worlds `specTy` (the goal `f.SpecGoal`) and its proof `prf`: the precondition
-is `Spec.EventPreH`, unfolded, by `Spec.eventSpecH` with `f.exp_denote` and `Exp.denote_halted`.
-`none` for another contract, or a function without `f.exp_denote`. -/
-def fullEventSpec (declName : Name) (specTy prf : Expr) : TermElabM (Option (Expr × Expr)) := do
+contract from live worlds `specTy` (the goal `f.SpecGoal`) and its proof `prf`. Without a state
+part the precondition is `Spec.EventPreH`, unfolded, by `Spec.eventSpecH` with `f.exp_denote` and
+`Exp.denote_halted`; with a state part `S` it is `Spec.EventPreS`, by `Spec.eventSpecS` with the
+proof `halt` of `f.HaltGoal`. `none` for another contract, or a function without `f.exp_denote`. -/
+def fullEventSpec (declName : Name) (specTy prf : Expr) (halt : Option Expr) :
+    TermElabM (Option (Expr × Expr)) := do
   unless (← getEnv).contains (declName ++ `exp_denote) do return none
   forallTelescope specTy fun args tri => do
     let some (prog, R, E) ← eventParts tri | return none
@@ -629,18 +677,60 @@ def fullEventSpec (declName : Name) (specTy prf : Expr) : TermElabM (Option (Exp
     let den := mkCIdent (declName ++ `exp_denote)
     let tac ← `(tactic| (intro w hw; rw [← $den:ident]; exact Millipede.Exp.denote_halted _ _ _ _ hw))
     let some hh ← tryProve hhTy tac | return none
-    let prfH := mkAppN (mkConst ``Spec.eventSpecH) #[α, R, prog, E, mkAppN prf fArgs, hh, args.back!]
-    let ty ← deltaExpand (← inferType prfH) (· == ``Spec.EventPreH)
+    let (prfH, pre) ← match halt, ← statePart E with
+      | some hp, some S => pure (mkAppN (mkConst ``Spec.eventSpecS)
+          #[α, R, prog, E, S, mkAppN prf fArgs, hh, mkAppN hp fArgs, args.back!], ``Spec.EventPreS)
+      | _, _ => pure (mkAppN (mkConst ``Spec.eventSpecH)
+          #[α, R, prog, E, mkAppN prf fArgs, hh, args.back!], ``Spec.EventPreH)
+    let ty ← deltaExpand (← inferType prfH) (· == pre)
     let ty ← Core.betaReduce (← instantiateMVars ty)
     return some (← mkForallFVars args ty, ← mkLambdaFVars args prfH)
 
+/-- The proof of `f.HaltGoal` for an event contract with a state part: `f.halt`, proved now
+automatically when it is not yet. When the attempt fails, the contract from live worlds is kept
+as `f.live`, the goal is left as `f.HaltGoal` for `mp prove f.halt := …`, and the result is
+`none`. `some none` for a contract without a state part. -/
+def haltProof (info : FnInfo) (specTy prf : Expr) : TermElabM (Option (Option Expr)) := do
+  let declName := info.declName
+  let some hg ← haltGoalOf specTy | return some none
+  if (← getEnv).contains (declName ++ `halt) then return some (some (← gc (declName ++ `halt)))
+  let opts ← getOptions
+  let res ← if !mp.autoSpec.get opts then pure (.error "") else
+    withCurrHeartbeats <| withTheReader Core.Context
+      (fun c => { c with maxHeartbeats := mp.autoSafe.maxHeartbeats.get opts * 1000 }) <|
+      tryProveE hg (← haltTac declName hg)
+  match res with
+  | .ok p =>
+    addThm (declName ++ `halt) hg p
+    addDocStringCore (declName ++ `halt) "The conjuncts of the contract that name no events \
+      hold of a run from a halted world."
+    return some (some (← gc (declName ++ `halt)))
+  | .error left =>
+    let short := declName.componentsRev.head!
+    addDef (declName ++ `HaltGoal) (mkSort .zero) hg (compile := false)
+    addDocStringCore (declName ++ `HaltGoal) s!"The conjuncts of the contract of `{short}` that \
+      name no events, from a halted world."
+    unless (← getEnv).contains (declName ++ `SpecGoal) do
+      addDef (declName ++ `SpecGoal) (mkSort .zero) specTy (compile := false)
+    addThm (declName ++ `live) specTy prf
+    addDocStringCore (declName ++ `live) s!"The contract of `{short}` from live worlds."
+    let left := if left.isEmpty then "" else s!"; left:\n{left}"
+    logInfo m!"the contract of `{short}` holds from live worlds, but the conjuncts that name no \
+      events were not proved of a run from a halted world, which a caller needs after a callee \
+      that may have exited; prove them with `mp prove {short}.halt := …` (the goal is \
+      `{short}.HaltGoal`){left}"
+    return none
+
 /-- Add `f.spec`, tagged `@[spec]`, and `f.post`. For an event contract, `f.spec` holds from every
-world (`fullEventSpec`), and `f.post` is derived from it through `Spec.eventSpec_live`. -/
-def addContractDecls (info : FnInfo) (specTy prf : Expr) : TermElabM Unit := do
+world (`fullEventSpec`), and `f.post` is derived from it through `Spec.eventSpec_live` or
+`Spec.eventSpecS_live`. It returns `false`, and adds nothing, when the state part of an event
+contract is left to prove (`haltProof`). -/
+def addContractDecls (info : FnInfo) (specTy prf : Expr) : TermElabM Bool := do
   let declName := info.declName
   let short := declName.componentsRev.head!
+  let some halt ← haltProof info specTy prf | return false
   let (postTy, postPrf) ← postOfSpec info specTy
-  let full ← fullEventSpec declName specTy prf
+  let full ← fullEventSpec declName specTy prf halt
   let (ty, p) := full.getD (specTy, prf)
   addThm (declName ++ `spec) ty p
   addDocStringCore (declName ++ `spec) s!"The contract of `{short}`: under its `requires`, its \
@@ -651,10 +741,14 @@ def addContractDecls (info : FnInfo) (specTy prf : Expr) : TermElabM Unit := do
     forallTelescope specTy fun args tri => do
       let some (prog, R, E) ← eventParts tri | return spec
       let α := (← inferType prog).appArg!
-      mkLambdaFVars args.pop (mkAppN (mkConst ``Spec.eventSpec_live)
-        #[α, R, prog, E, mkAppN spec args.pop])
+      match halt, ← statePart E with
+      | some _, some S => mkLambdaFVars args.pop (mkAppN (mkConst ``Spec.eventSpecS_live)
+          #[α, R, prog, E, S, mkAppN spec args.pop])
+      | _, _ => mkLambdaFVars args.pop (mkAppN (mkConst ``Spec.eventSpec_live)
+          #[α, R, prog, E, mkAppN spec args.pop])
   addThm (declName ++ `post) postTy (postPrf.beta #[live])
   addDocStringCore (declName ++ `post) s!"The contract of `{short}` as a fact about its value."
+  return true
 
 /-- Elaborate `mp def … ensures Q`. -/
 @[command_elab mpDefEns] def elabMpDefEns : CommandElab := fun stx => do
@@ -776,9 +870,7 @@ def addContractDecls (info : FnInfo) (specTy prf : Expr) : TermElabM Unit := do
         | .ok p => pure (.ok p)
         | .error _ => pure (.error left)
     match prfE with
-    | .ok prf =>
-      withCurrHeartbeats <| addContractDecls info specTy prf
-      return true
+    | .ok prf => withCurrHeartbeats <| addContractDecls info specTy prf
     | .error left =>
       let left := if left.isEmpty then "" else s!"; left:\n{left}"
       let goalName := declName ++ `SpecGoal
@@ -832,7 +924,7 @@ def elabMpProveSpec (stx : Syntax) : CommandElabM Unit := do
   let some goalTy := ((← getEnv).find? (declName ++ `SpecGoal)).bind (·.value?)
     | throwErrorAt stx[3] "`{declName}` has no contract (`ensures`)"
   -- A generic function is proved under the same `variable`s.
-  withGenVars stx (force := info.nGen > 0) do
+  let ok ← withGenVars stx (force := info.nGen > 0) do
     withFnGenVars info do
     let gvs ← genVarsRef.get
     let info := if info.nGen > 0 then info.instantiate gvs else info
@@ -842,6 +934,7 @@ def elabMpProveSpec (stx : Syntax) : CommandElabM Unit := do
     let prf ← instantiateMVars prf
     if prf.hasMVar || prf.hasSorry then throwErrorAt stx[5] "the proof is incomplete"
     addContractDecls info goalTy prf
+  unless ok do return
   elabCommand (← `(attribute [spec] $(mkCIdent (declName ++ `spec))))
   -- When `mp def` could not prove the obligations, the contract's loop invariants are offered to
   -- them, so `f.safe` is tried by `mp_auto` with the same invariants, one text serving both.
@@ -857,5 +950,33 @@ def elabMpProveSpec (stx : Syntax) : CommandElabM Unit := do
       if !msgs.hasErrors && (← get).messages.hasErrors then throwError "not proved"
       logInfoAt stx[3] m!"`{target.getPrefix}.safe` was proved with the contract's loop invariants"
     catch _ => modify fun st => { st with messages := msgs }
+
+/-- `mp prove f.halt := proof` proves the state part of an event contract from a halted world
+(`f.HaltGoal`) when `mp def` could not, and then adds `f.spec` from it and `f.live`. -/
+def elabMpProveHalt (stx : Syntax) : CommandElabM Unit := do
+  let target := stx[3].getId
+  let fId := mkIdentFrom stx[3] target.getPrefix
+  let some (.fn info) ← withGenVars stx ((resolveEntry fId).run' 0) (force := true)
+    | throwErrorAt stx[3] "`{target.getPrefix}` is not an `mp def`"
+  let declName := info.declName
+  let env ← getEnv
+  if env.contains (declName ++ `halt) then
+    throwErrorAt stx[3] "`{declName}.halt` is already proved"
+  let (some haltTy, some specTy, true) := (((env.find? (declName ++ `HaltGoal)).bind (·.value?)),
+      ((env.find? (declName ++ `SpecGoal)).bind (·.value?)), env.contains (declName ++ `live))
+    | throwErrorAt stx[3] "`{declName}` has no state part left to prove from a halted world \
+      (`mp prove f.halt` follows `f.spec` or the `mp def` that proved it)"
+  let ok ← withGenVars stx (force := info.nGen > 0) do
+    withFnGenVars info do
+    let gvs ← genVarsRef.get
+    let info := if info.nGen > 0 then info.instantiate gvs else info
+    let (haltTy, specTy) := (haltTy.beta gvs, specTy.beta gvs)
+    let prf ← elabTermEnsuringType stx[5] haltTy
+    synthesizeSyntheticMVarsNoPostponing
+    let prf ← instantiateMVars prf
+    if prf.hasMVar || prf.hasSorry then throwErrorAt stx[5] "the proof is incomplete"
+    addThm (declName ++ `halt) haltTy prf
+    addContractDecls info specTy (← gc (declName ++ `live))
+  if ok then elabCommand (← `(attribute [spec] $(mkCIdent (declName ++ `spec))))
 
 end Millipede.Meta

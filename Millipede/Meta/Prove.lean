@@ -41,8 +41,13 @@ initialize autoProveExt : SimplePersistentEnvExtension Name NameSet ←
     if let some (.fn f) ← liftTermElabM ((resolveEntry (mkIdentFrom stx[3]
         stx[3].getId.getPrefix)).run' 0) then
       liftTermElabM (withRef stx[3] (deriveReachAfter f.declName))
+  | some `halt =>
+    elabMpProveHalt stx
+    if let some (.fn f) ← liftTermElabM ((resolveEntry (mkIdentFrom stx[3]
+        stx[3].getId.getPrefix)).run' 0) then
+      liftTermElabM (withRef stx[3] (deriveReachAfter f.declName))
   | some `inv_init | some `inv_step => elabMpProveInv stx
-  | _ => throwErrorAt stx[3] "`mp prove` proves `f.safe`, `f.spec`, `p.inv_init` or \
+  | _ => throwErrorAt stx[3] "`mp prove` proves `f.safe`, `f.spec`, `f.halt`, `p.inv_init` or \
       `p.inv_step`"
   let tgt := stx[3].getId
   let env ← getEnv

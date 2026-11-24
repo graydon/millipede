@@ -278,6 +278,7 @@ mp prove pStep.safe := by
   mp_safe [pStep, fill.Safe', fill.req, phandle.Safe', phandle.req, phandle.exp_denote, Lens.fst,
     Lens.snd] using fill.Safe', phandle.Safe' grind [PInv, AccOk, handle_le, phandle.post]
 
+#guard_msgs (drop info) in
 mp prove pStep.spec := by
   intro ω r; mp_history; rename_i hinv
   vcgen [pStep]
@@ -333,6 +334,17 @@ mp prove pStep.spec := by
         · obtain ⟨-, pre, he, -⟩ := Fmt.parse_sound hp
           exact drop_eq_of_length he hrest
 
+-- From a halted world the contract of `fill`, which is about events, says nothing of the
+-- buffer, so the bounds are proved with `fill` unfolded and the contract of the handler.
+mp prove pStep.halt := by
+  intro ω r
+  have hpre := handle_pre (r := r)
+  vcgen [pStep, fill]
+  all_goals
+    have hh := phandle.post _ r.inLen r.pos r.req r.acc r.resp _ 64 (hpre ‹PInv r ∧ _›.1)
+    simp only [UInt64.sub_zero] at *
+    grind [PInv]
+
 /-- The empty request and response. -/
 mp def preq0 : PReq := { seq := 0, op := 0, pt := { x := 0, y := 0 } }
 mp def presp0 : PResp := { seq := 0, sx := 0, sy := 0 }
@@ -349,18 +361,6 @@ mp prove pInit.spec := by
   exact ⟨by decide, by decide, by decide, by decide⟩
 
 mp program ptsrv (root : PSrv) init pInit step pStep invariant PInv
-
--- The step keeps the bounds from every world, also after `exit`, where the contract of `pStep`
--- says nothing of the root, so this goal is proved from the body.
-mp prove ptsrv.inv_step := by
-  intro ω r
-  refine ⟨id, ?_⟩
-  have hpre := handle_pre (r := r)
-  vcgen [pStep, fill]
-  all_goals
-    have hh := phandle.post _ r.inLen r.pos r.req r.acc r.resp _ 64 (hpre ‹_›)
-    simp only [UInt64.sub_zero] at *
-    grind [PInv]
 
 example : ptsrv.Safe := ptsrv.safe
 

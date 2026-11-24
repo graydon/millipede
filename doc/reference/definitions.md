@@ -160,7 +160,9 @@ The contract holds of every run from a world that has not exited: the run append
 events to the history, and `ensures` holds of that list. It fixes the events only as far as it
 states them, so `events.length = 1` says that there is one event and nothing about it. From a
 world that has exited, the function changes nothing, and `f.spec` says so too, so that a caller's
-proof can go on after a callee that may exit. A parameter cannot be named `history`, `events` or
+proof can go on after a callee that may exit. The conjuncts of `ensures` that name none of the
+three, such as a bound on a `&mut` parameter, hold from a world that has exited too, and `f.spec`
+says so, so a caller can keep a root invariant across a callee that may exit. A parameter cannot be named `history`, `events` or
 `exited`. A function without calls has no events, and the three names are not in
 scope in its `ensures`.
 

@@ -74,9 +74,9 @@ invariants` proof for each loop.
 
 ## mp prove
 
-`mp prove` proves what the automatic attempt left. Its target is `f.safe`, `f.spec`,
+`mp prove` proves what the automatic attempt left. Its target is `f.safe`, `f.spec`, `f.halt`,
 `p.inv_init` or `p.inv_step`, and its proof is a Lean term, usually a tactic block. A target that
-is already proved is rejected, as is a name that is not one of these four. `Tests/ByteBuf.lean` proves the
+is already proved is rejected, as is a name that is not one of these five. `Tests/ByteBuf.lean` proves the
 obligations of a step with `mp_auto` and one definition to unfold:
 
 ```lean

@@ -11,7 +11,8 @@ root holds the input buffer of 1024 bytes, the output buffer of 512 bytes for th
 log buffer of 128 bytes for the access-log line, whether the connection closes after the
 response being written, and the number of requests answered.
 
-Each step makes exactly one system call. While the response has bytes left to write, the step
+Each step makes one system call, or two when a write of the response fails and the step then
+exits. While the response has bytes left to write, the step
 writes them, and while the log line has, it writes them to descriptor 2. After a response that
 closes the connection the step exits with 0. Otherwise `classify` reads the input: when it holds
 a whole request, or one that must be refused, `apply` writes the response and the log line and
@@ -157,7 +158,8 @@ mp def serveNext (r : &mut Root)
   else
     InBuf.fill (&mut r.inb)
 
-/-- One step of the server, which makes exactly one system call. -/
+/-- One step of the server, which makes one system call, or a failed write of the response and
+`exit`. -/
 mp def stepR (r : &mut Root)
     requires RootInv r
     ensures RootInv r' : Unit := do

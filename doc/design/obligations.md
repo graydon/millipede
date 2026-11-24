@@ -248,9 +248,11 @@ about. When the contract of `step` has a `requires` `R`, a step is related by `R
 proof that `R` holds of each root before `exit` is part of the induction that uses the theorem.
 The trace of the program then follows from the two contracts by an induction on the number of
 steps, without the body of `step`. The traces of `hello`, `revchunks` and the key-value server
-`kvsrv` are proved so. The contract of a step is about runs that start before `exit`, so a root
-invariant of a program whose step has such a contract, which must hold after `exit` too, is
-proved from the step's body (`kvsrv.inv_step`).
+`kvsrv` are proved so. The conjuncts of a contract about events that name none of `history`,
+`events` and `exited` are its state part, which `mp def` also proves of a run from a world that
+has exited, as `f.halt`. A caller then has the state part of the result after a callee that may
+have exited, so a root invariant that the state part of `step`'s contract implies is carried by
+`mp program` from the contract, without the body of `step`.
 
 ## Root invariants
 

@@ -108,6 +108,41 @@ theorem Spec.eventSpecH {α : Type} {P : Prop} {x : StateM World α}
   · show Q (x.run w).1 (x.run w).2
     rw [hh w hw]; exact hhalt hw _
 
+/-- The precondition of the generated `f.spec` of an event contract whose `ensures` has conjuncts
+`S` that name no events. From a live world it is `Spec.EventPre`. From a halted world the world
+stays, and the result satisfies `S` when the `requires` held, so a caller can carry a fact about
+its state, such as a root invariant, past a callee that may have exited. -/
+abbrev Spec.EventPreS {α : Type} (P : Prop) (E : α → List Event → List Event → Bool → Prop)
+    (S : α → Prop) (Q : α → World → Prop) (w : World) : Prop :=
+  (w.halted = false → P ∧ ∀ r evs e, E r w.events evs e → Q r ⟨w.events ++ evs, e⟩) ∧
+    (w.halted = true → ∀ r, (P → S r) → Q r w)
+
+/-- An event contract from live worlds, with the conjuncts `S` proved from halted worlds, extends
+to every world, for a program that changes nothing from a halted world. -/
+theorem Spec.eventSpecS {α : Type} {P : Prop} {x : StateM World α}
+    (E : α → List Event → List Event → Bool → Prop) (S : α → Prop)
+    (hl : ∀ Q : α → World → Prop, ⦃Spec.EventPre P E Q⦄ x ⦃Q⦄)
+    (hh : ∀ w : World, w.halted = true → (x.run w).2 = w)
+    (hs : ⦃fun w => P ∧ w.halted = true⦄ x ⦃fun r _ => S r⦄)
+    (Q : α → World → Prop) : ⦃Spec.EventPreS P E S Q⦄ x ⦃Q⦄ := by
+  refine Triple.iff.mpr fun w ⟨hlive, hhalt⟩ => ?_
+  cases hw : w.halted
+  · obtain ⟨hp, hq⟩ := hlive hw
+    exact Triple.iff.mp (hl Q) w ⟨hp, hw, hq⟩
+  · show Q (x.run w).1 (x.run w).2
+    have hS : P → S (x.run w).1 := fun hp =>
+      StateM.of_run_eq_wp rfl (fun p => S p.1) ((Triple.iff.mp hs) w ⟨hp, hw⟩)
+    rw [hh w hw]; exact hhalt hw _ hS
+
+/-- An event contract from every world, with a part that holds from halted worlds, holds from
+live worlds. -/
+theorem Spec.eventSpecS_live {α : Type} {P : Prop} {x : StateM World α}
+    (E : α → List Event → List Event → Bool → Prop) (S : α → Prop)
+    (hs : ∀ Q : α → World → Prop, ⦃Spec.EventPreS P E S Q⦄ x ⦃Q⦄)
+    (Q : α → World → Prop) : ⦃Spec.EventPre P E Q⦄ x ⦃Q⦄ :=
+  Triple.iff.mpr fun w ⟨hp, hl, hq⟩ =>
+    Triple.iff.mp (hs Q) w ⟨fun _ => ⟨hp, hq⟩, fun h => by simp [hl] at h⟩
+
 /-- An event contract from every world holds from live worlds. -/
 theorem Spec.eventSpec_live {α : Type} {P : Prop} {x : StateM World α}
     (E : α → List Event → List Event → Bool → Prop)

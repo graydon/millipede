@@ -44,9 +44,7 @@ the automatic attempt, and the trace theorems cite them. The contracts of `fill`
 the read and the step of `kvsrv`, are proved by hand with `mp prove`, from the contracts of the
 functions they call (`handle` among them, a value contract over `Fmt.parse` and `Fmt.write`).
 Still by hand: the induction over the steps that compares the states the contracts allow with the
-specification (`revProg_reach`), and, for `kvsrv`, the root invariant's step
-(`kvsrv.inv_step`), which needs the body because a contract about events says nothing of a run
-after `exit`. The contracts of library functions such as `Slice.reverse` and the arenas specify
+specification (`revProg_reach`). The contracts of library functions such as `Slice.reverse` and the arenas specify
 values, and reach a trace through the contract of a function that calls them.
 
 ## Acceptance by `compile`

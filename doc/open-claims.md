@@ -50,7 +50,7 @@ Surface and tooling:
 - There is no configuration for continuous integration, and `scripts/check.sh` is run by hand.
 - The code uses plain imports, not Lean's `module` system, which CLAUDE.md allows.
 - `inline` definitions with block parameters are not built, because no client needed one.
-- Contracts about events: `p.reach` is not derived for an effectful `init` whose contract is not about events; a root invariant of a program whose `step` has a contract about events is proved from the step's body (`kvsrv.inv_step`), since the contract says nothing of a run after `exit`.
+- Contracts about events: `p.reach` is not derived for an effectful `init` whose contract is not about events.
 - `mp format`'s step from the text to the description and `T.toVal` is trusted. A reader of one
   field does not read a union's tag or an element of a repetition. The step bounds of
   `mp format steps` count steps under `CostModel.ones` and hold only when each byte string and
@@ -74,10 +74,15 @@ Surface and tooling:
   with arguments at most those labels, and one that declares none is checked again through its
   body. A call of a function checked under another policy checks the callee's body again. An `if`
   statement that hands back a structure raises each of its fields by the label of its condition.
-- The HTTP server in Examples/Httpd/ has no refinement theorem: its responder and router have no
-  contracts about content, and a root invariant cannot be carried across a callee whose contract
-  is about events. Its proved stack bound is five to six times the stack it uses and its proved step
-  bound over 300,000 times the instructions of its largest step.
+- The HTTP server in Examples/Httpd/ has no refinement theorem. Its request-line and header
+  parsers are proved against the specification, but `classify` and the router have no contract
+  about their result, and the responder and the buffer operations have contracts about bounds
+  only, none about the bytes they produce or the calls they make. The machine of Millipede/Format/Serve.lean does not describe the server either,
+  because that machine reads the whole input into 256 bytes before it answers and writes each
+  response in one call, while the server reads and answers in turn over 1024 bytes, writes a
+  response over several steps when a write is short and writes a log line to descriptor 2. Its
+  proved stack bound is five to six times the stack it uses and its proved step bound over
+  300,000 times the instructions of its largest step.
 - Whether an endorsement's reason and cited theorem justify trusting its results is not checked.
   The checker checks that they are given, that the theorem is proved and mentions the endorser or
   a function it calls, and that the endorsement lowers a label.
