@@ -622,9 +622,8 @@ variable {trap : State → Option State} {s : State} {n : Nat} {d r : Reg}
 end ExecSimp
 
 theorem resolveAt_ops {ρ : Asm.Ref → Option UInt64} :
-    ∀ (is : List Instr) (a : UInt64), Asm.resolveAt arch ρ a (is.map SI.op) = some is
-  | [], _ => rfl
-  | i :: is, _ => Asm.resolveAt_cons_some (A := arch) (i := SI.op i) rfl (resolveAt_ops is _)
+    ∀ (is : List Instr) (a : UInt64), Asm.resolveAt arch ρ a (is.map SI.op) = some is :=
+  Sel.resolveAt_map (A := arch) (op := SI.op) fun _ _ => rfl
 
 theorem resolveAt_ops_inv {ρ : Asm.Ref → Option UInt64} {is ins : List Instr} {a : UInt64}
     (h : Asm.resolveAt arch ρ a (is.map SI.op) = some ins) : ins = is := by
@@ -713,10 +712,6 @@ variable {k c : Nat} {P : Lin.Prog} {AP : Asm.Prog arch} {σ : String → Option
 /-- In a related state, `rip` is at the label of the Lin instruction. -/
 theorem MatchAt.rip (hM : MatchAt k c mb P AP σ lo N s m fn f a j) :
     m.regs.rip = a + UInt64.ofNat (f.labelOff s.pc) := Sel.MatchAt.rip hM
-
-/-- In a related state, `rsp` is at stack word `j`, the start of the running frame. -/
-theorem MatchAt.sp (hM : MatchAt k c mb P AP σ lo N s m fn f a j) : m.regs.gpr .rsp = wa lo j :=
-  Sel.MatchAt.sp hM
 
 /-- The running frame's words lie in the region. -/
 theorem MatchAt.roomW (hM : MatchAt k c mb P AP σ lo N s m fn f a j) :

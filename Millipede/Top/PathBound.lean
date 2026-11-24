@@ -58,7 +58,7 @@ theorem compileWith_path_of_backend (o : Compile.Options) (B : Backend) (hB : B.
     simp only [Compile.checks, Bool.and_eq_true] at hm
     have hH := Flat.MemHyp.of_checks hl hm.2 hL (Opt.Sim.safe hq hs)
     refine ⟨_, hB.load_write img _ hw, fun ω => ?_⟩
-    obtain ⟨-, -, -, h4⟩ := hB.run hl hH hA hbud (Asm.objectsOf_assemble ho) hk ω
+    obtain ⟨-, -, -, h4⟩ := (hB.run hl hH hA hbud (Asm.objectsOf_assemble ho) hk).2 ω
     rw [← Opt.Sim.events hq ω]
     exact h4.mono fun k => Nat.le_trans (c.optimize_pathLe _ _ hκ p ω k) (hBd ω k)
 

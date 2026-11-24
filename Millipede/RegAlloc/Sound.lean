@@ -266,6 +266,19 @@ theorem passed_of {F : Nat → Lin.Fn → Lin.Fn → Bool}
   obtain ⟨hl, hk⟩ := all2_spec hf
   exact ⟨hm, hmem, hl, fun i fn h => by simpa using hk i fn h, hw⟩
 
+/-- A program that passed a check whose accepted functions cost no more frame and call only
+functions the original calls has a stack bound no larger than the original's. -/
+theorem Passed.stackBytes_le {F : Nat → Lin.Fn → Lin.Fn → Bool} {φ φ' : FrameModel}
+    (hc : Passed P P' F)
+    (hF : ∀ i fn fn', P.funs[i]? = some fn → P'.funs[i]? = some fn' → F i fn fn' = true →
+      φ'.frame fn'.frame ≤ φ.frame fn.frame ∧
+      ∀ g args' d', Instr.call g args' d' ∈ fn'.code → ∃ args d, Instr.call g args d ∈ fn.code) :
+    P'.stackBytes φ' ≤ P.stackBytes φ :=
+  stackBytes_le_of hc.main hc.len fun i fn fn' hf hf' => by
+    obtain ⟨fn'', hf'', hok⟩ := hc.fn i fn hf
+    rw [hf'] at hf''; cases hf''
+    exact hF i fn fn' hf hf' hok
+
 /-- The parts of an accepted check. -/
 abbrev Checked (P P' : Prog) (maps : Array (Array LocMap)) : Prop :=
   Passed P P' (fnOk (retLen P) maps)
@@ -454,15 +467,6 @@ theorem step_sim (hc : Checked P P' maps) {κ : CostModel} {ω : Oracle} {s t s'
 
 /-! ## The stack bound and well-formedness of the target -/
 
-theorem callMax_le (acc : List Nat) (B : Nat) :
-    ∀ (code : List Instr), (∀ g args d, Instr.call g args d ∈ code → acc.getD g 0 ≤ B) →
-      Lin.callMax acc code ≤ B
-  | [], _ => Nat.zero_le _
-  | i :: is, h => by
-    have ih := callMax_le acc B is fun g a d hm => h g a d (List.mem_cons_of_mem _ hm)
-    cases i <;> simp only [Lin.callMax] <;> try exact ih
-    exact Nat.max_le.2 ⟨h _ _ _ List.mem_cons_self, ih⟩
-
 /-- Every call of the target code is a call of the same function in the source code. -/
 theorem call_of_target {i : Nat} {fn fn' : Lin.Fn} (h : fnOk (retLen P) maps i fn fn' = true) {g : Nat}
     {args' : List Operand} {d' : Nat} (hm : Instr.call g args' d' ∈ fn'.code) :
@@ -477,42 +481,12 @@ theorem call_of_target {i : Nat} {fn fn' : Lin.Fn} (h : fnOk (retLen P) maps i f
   rename_i g₀ args d
   exact ⟨args, d, h2.1.1 ▸ hi ▸ List.getElem_mem hlt⟩
 
-/-- The target's stack need of every function, counted in the words of `(k, c)`, is at most the
-source's. -/
-theorem needs_le {k c : Nat} (hc : Checked P P' maps) (hF : frameOk k c P P' = true) (φ : FrameModel)
-    (i : Nat) : (Lin.needs (φ.words k c) P'.funs).getD i 0 ≤ (Lin.needs φ P.funs).getD i 0 := by
-  induction i using Nat.strongRecOn with
-  | _ i ih =>
-  cases hf : P.funs[i]? with
-  | none =>
-    have : P'.funs[i]? = none := by
-      rw [List.getElem?_eq_none_iff] at hf ⊢; rw [hc.len]; exact hf
-    have hn : (Lin.needs (φ.words k c) P'.funs)[i]? = none := by
-      rw [List.getElem?_eq_none_iff, Lin.needs_length]; exact List.getElem?_eq_none_iff.1 this
-    simp [List.getD_eq_getElem?_getD, hn]
-  | some fn =>
-    obtain ⟨fn', hf', hok⟩ := hc.fn i fn hf
-    simp only [List.getD_eq_getElem?_getD, Lin.needs_get φ _ _ _ hf,
-      Lin.needs_get (φ.words k c) _ _ _ hf', Option.getD_some, Lin.fnNeed]
-    have h1 : (φ.words k c).frame fn'.frame ≤ φ.frame fn.frame := φ.mono (frameOk_spec hF hf hf')
-    have h2 : Lin.callMax ((Lin.needs (φ.words k c) P'.funs).take i) fn'.code ≤
-        Lin.callMax ((Lin.needs φ P.funs).take i) fn.code := by
-      refine callMax_le _ _ _ fun g args' d' hm => ?_
-      obtain ⟨args, d, hm'⟩ := call_of_target hok hm
-      refine Nat.le_trans ?_ (Lin.callMax_ge _ _ g args d hm')
-      simp only [List.getD_eq_getElem?_getD, List.getElem?_take]
-      split
-      · have := ih g (by omega)
-        simpa [List.getD_eq_getElem?_getD] using this
-      · simp
-    omega
-
 /-- The allocated program's static stack bound, counted in the words of `(k, c)`, is at most the
 source's, for every frame model. -/
 theorem check_stackBytes {k c : Nat} (h : check P P' maps = true) (hF : frameOk k c P P' = true)
     (φ : FrameModel) : P'.stackBytes (φ.words k c) ≤ P.stackBytes φ := by
-  have hc := checked_of h
-  unfold Lin.Prog.stackBytes; rw [hc.main]; exact needs_le hc hF φ _
+  exact (checked_of h).stackBytes_le fun _ _ _ hf hf' hok =>
+    ⟨φ.mono (frameOk_spec hF hf hf'), fun _ _ _ hm => call_of_target hok hm⟩
 
 theorem opsBelow_sound {ops : List Operand} {n : Nat} (h : opsBelow ops n = true) :
     Lin.OpsBelow ops n := by

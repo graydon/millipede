@@ -90,14 +90,9 @@ theorem x64_sound_of_parts {p : Program} {fp : Flat.Prog} {k c : Nat} {P' : Lin.
   have hst := Lin.lower_linearize_stackBytes_le x64Linux.φ hl p.memBytes
   refine ⟨_, (Elf.x64Linux_laws X64.linux).load_write img _ hw, fun ω => ?_⟩
   obtain ⟨σ, lo, N0, hI⟩ := hI
-  obtain ⟨h1, h2, h3⟩ := X64.select_lower_sound hk p fp hl hH L hA hI ω
-  refine ⟨h1, h2, ?_, Machine.Exec.StepsWithin.mono (X64.select_lower_cost hk p fp hl hH L hA hb hI ω)
-    fun k => p.stepSteps_le_stepCost ω _ k⟩
-  refine Machine.Exec.StackWithin.mono (fun n s hn => ?_) hst
-  obtain ⟨t, ht, rfl⟩ := Option.map_eq_some_iff.mp hn
-  show ((img.init X64.linux).regs.gpr .rsp - t.1.regs.gpr .rsp).toNat ≤ _
-  rw [hI.sp]
-  exact h3 n t ht
+  obtain ⟨h1, h2, h3, h4⟩ := X64.run_of_init hk hl hH L hA hb hI ω
+  exact ⟨h1, h2, h3.mono (Nat.le_trans (L.stackBytes _) hst),
+    h4.mono fun k => p.stepSteps_le_stepCost ω _ k⟩
 
 open RegAlloc.A64Reg in
 /-- On arm64, any refinement of the linearized program by an allocated program whose selection and
@@ -116,26 +111,10 @@ theorem a64_sound_of_parts {p : Program} {fp : Flat.Prog} {k c : Nat} {P' : Lin.
   have hH : Flat.MemHyp p := Flat.MemHyp.of_checks hl hm.2 hL hs
   have hst := Lin.lower_linearize_stackBytes_le arm64Linux.φ hl p.memBytes
   refine ⟨_, (Elf.a64Linux_laws A64.linux).load_write img _ hw, fun ω => ?_⟩
-  have hA' := select_ok (k := k) (c := c) (mb := mb) hA
   obtain ⟨σ, lo, N0, hI⟩ := hI
-  have hwf := L.wf (Lin.lower_linearize_wf hl p.memBytes)
-  have hI' : Init k c _ A σ lo N0 (img.init A64.linux) := ⟨hI, fun x hx => init_zero img hk hx⟩
-  have hlaws : (pkg k c mb _ A σ lo N0).Laws :=
-    Sel.pkg_laws A64.asm_laws hA' hwf (cases hk hA hwf hI.bound) (fun _ h => h.1.world)
-      (fun _ h => by
-        show (Sel.wa lo N0 - (_ : A64.State).regs.x 31).toNat ≤ _; rw [h.1.sp]; simp)
-      (by simp only [counts, A64.entryLen, A64.entryIs, List.length_cons]; omega)
-      (entry_ok k c mb hk _ A σ lo N0 hA hI.bound)
-  obtain ⟨h1, h2, h3⟩ := Sel.select_lower_sound (S' := pkg k c mb _ A σ lo N0) A64.κ A64.laws hl hH
-    L hlaws hI' ω
-  refine ⟨h1, h2, ?_, Machine.Exec.StepsWithin.mono
-    (Sel.select_lower_cost (S' := pkg k c mb _ A σ lo N0) hl hH L hlaws hb hI' ω)
-    fun k => p.stepSteps_le_stepCost ω _ k⟩
-  refine Machine.Exec.StackWithin.mono (fun n s hn => ?_) hst
-  obtain ⟨t, ht, rfl⟩ := Option.map_eq_some_iff.mp hn
-  show ((img.init A64.linux).regs.x 31 - t.1.regs.x 31).toNat ≤ _
-  rw [hI.sp]
-  exact Nat.le_trans (h3 n t ht) (L.stackBytes _)
+  obtain ⟨h1, h2, h3, h4⟩ := A64.run_of_init hk hl hH L hA hb hI ω
+  exact ⟨h1, h2, h3.mono (Nat.le_trans (L.stackBytes _) hst),
+    h4.mono fun k => p.stepSteps_le_stepCost ω _ k⟩
 
 /-! ## The statement -/
 

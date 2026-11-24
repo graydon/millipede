@@ -229,6 +229,14 @@ theorem run_straight (hl : A.isa.Laws) {ω : Oracle} {is : List A.isa.Instr} {co
 
 /-! ## Code location -/
 
+/-- Instructions embedded by an `op` that resolves to the instruction itself resolve to
+themselves. -/
+theorem resolveAt_map {ρ : Asm.Ref → Option UInt64} {op : A.isa.Instr → A.SInstr}
+    (h : ∀ a i, A.resolve ρ a (op i) = some i) :
+    ∀ (is : List A.isa.Instr) (a : UInt64), Asm.resolveAt A ρ a (is.map op) = some is
+  | [], _ => rfl
+  | i :: is, _ => Asm.resolveAt_cons_some (h _ i) (resolveAt_map h is _)
+
 theorem resolveAt_append {ρ : Asm.Ref → Option UInt64} : ∀ (xs ys : List A.SInstr) (a : UInt64)
     (ins : List A.isa.Instr), Asm.resolveAt A ρ a (xs ++ ys) = some ins →
     ∃ i₁ i₂ : List A.isa.Instr, ins = i₁ ++ i₂ ∧ Asm.resolveAt A ρ a xs = some i₁ ∧

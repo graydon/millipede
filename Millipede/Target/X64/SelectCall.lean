@@ -1402,24 +1402,13 @@ end Sim
 section Sim
 variable {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog arch} {σ : String → Option UInt64} {lo N : Nat}
 
-/-- `rsp` is within the static stack bound of the program below the top of the stack. -/
-abbrev SpBound (k c : Nat) (mb : Bool) (P : Lin.Prog) (lo N : Nat) : State → Prop :=
-  Sel.SpBound (A := arch) (conv k c mb) P lo N
-
-theorem spBound_of_spIn {lo N lo' : Nat} (_htop : lo + 8 * N ≤ 2 ^ 47)
-    (hb : 8 * (N - lo') ≤ P.stackBytes (conv k c mb).φ) {x : State} (h : SpIn lo N lo' x) :
-    SpBound k c mb P lo N x := by
-  obtain ⟨i, h1, h2, h3⟩ := h
-  show (wa lo N - x.regs.gpr .rsp).toNat ≤ P.stackBytes (conv k c mb).φ
-  rw [h3]
-  have : lo + 8 * i ≤ lo + 8 * N := by omega
-  simp only [wa, UInt64.toNat_sub, UInt64.toNat_ofNat']
-  simp; omega
-
+/-- A state whose `rsp` is at a stack word of the running frame or above it, up to the top,
+satisfies the stack bound. -/
 theorem spBound_of_match' {s : Lin.State} {m : State} {fn : Lin.Fn} {f : Asm.Fn arch}
     {a : UInt64} {j : Nat} (hM : MatchAt k c mb P A σ lo N s m fn f a j) {x : State}
-    (h : SpIn lo N j x) : SpBound k c mb P lo N x :=
-  spBound_of_spIn hM.region.top (matchAt_room hM).2 h
+    (h : SpIn lo N j x) : Sel.SpBound (conv k c mb) P lo N x :=
+  let ⟨_, h1, h2, h3⟩ := h
+  Sel.spBound_of_match hM h1 h2 h3
 
 theorem selInstr_ext {P : Lin.Prog} {i pc : Nat} {fn : Lin.Fn} {sym : String} {nr : Bool}
     {x : Nat} {args : List Flat.ExtArg} {b : List SI} {d : List (String × List UInt8)}

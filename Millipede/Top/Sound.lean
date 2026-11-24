@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Target.X64.Pipeline
+public import Millipede.Object.ModuleInit
 public import Millipede.Compile.LowerOf
 public import Millipede.RegAlloc.Sound
 
@@ -32,12 +33,11 @@ def Program.Lawful (p : Program) : Prop := p.init.Lawful ∧ p.step.Lawful
 
 /-- What a backend proves. `load_write` says that the target's loader model maps the bytes its
 writer produced to the image's initial state. `run` says that for an image the backend produced
-from a lowered program `p` that meets the hypotheses of the memory refinement, the machine from
-the image's initial state never gets stuck, has the source trace, keeps its stack within the Lin
-bound, and runs each reactor step within the steps `p.stepSteps ω κ k` that the source semantics
-takes in it. It holds for every list of objects of
-the selected program, which covers the one object of the whole program and the objects of a
-split. -/
+from a lowered program `p` that meets the hypotheses of the memory refinement, the image's stack
+size is at most the Lin bound, and the machine from the image's initial state never gets stuck,
+has the source trace, keeps its stack within the image's stack size, and runs each reactor step
+within the steps `p.stepSteps ω κ k` that the source semantics takes in it. It holds for every
+list of objects of the selected program. -/
 structure Backend.Laws (B : Backend) : Prop where
   load_write : ∀ img bs, B.target.fmt.write img = .ok bs →
     B.target.fmt.load bs = some (img.init B.target.abi)
@@ -47,9 +47,9 @@ structure Backend.Laws (B : Backend) : Prop where
     B.budgetOk (B.prep (Lin.linearize fp p.memBytes)) = true →
     Asm.ObjectsOf B.asm A objs →
     Link.link (B.linkConfig (B.prep (Lin.linearize fp p.memBytes))) objs = .ok img →
+    img.stackSize ≤ (Lin.linearize fp p.memBytes).stackBytes B.target.φ ∧
     ∀ ω : Oracle, let m := Machine.run B.target (img.init B.target.abi) ω
-      m.NeverStuck ∧ TraceEq m.trace (p.events ω) ∧
-      m.StackWithin ((Lin.linearize fp p.memBytes).stackBytes B.target.φ) ∧
+      m.NeverStuck ∧ TraceEq m.trace (p.events ω) ∧ m.StackWithin img.stackSize ∧
       m.StepsWithin (p.events ω) (fun k => p.stepSteps ω B.target.κ k)
 
 namespace Compile
@@ -160,9 +160,10 @@ theorem Compile.sound_of_objects {B : Backend} (hB : B.Laws) {p q : Program}
   have hH : Flat.MemHyp q := Flat.MemHyp.of_checks hl hm.2 hL (Opt.Sim.safe hq hs)
   have hst := Lin.lower_linearize_stackBytes_le B.target.φ hl q.memBytes
   refine ⟨_, hB.load_write img _ hw, fun ω => ?_⟩
-  obtain ⟨h1, h2, h3, h4⟩ := hB.run hl hH hA hbud ho hk ω
+  obtain ⟨hsz, hrun⟩ := hB.run hl hH hA hbud ho hk
+  obtain ⟨h1, h2, h3, h4⟩ := hrun ω
   refine ⟨h1, Opt.Sim.events hq ω ▸ h2,
-    Machine.Exec.StackWithin.mono h3 (Nat.le_trans hst (Opt.Sim.stackBytes_le hq)), ?_⟩
+    h3.mono (Nat.le_trans hsz (Nat.le_trans hst (Opt.Sim.stackBytes_le hq))), ?_⟩
   rw [← Opt.Sim.events hq ω]
   exact h4.mono fun k => Nat.le_trans (q.stepSteps_le_stepCost ω B.target.κ k)
     (Opt.Sim.stepCost_le hq k ω)
@@ -245,7 +246,7 @@ selected code at the register locations actually used, composed with the allocat
 refinement. -/
 theorem x64Backend_laws (o : Compile.Options) : (x64Backend o).Laws where
   load_write img bs hw := (Elf.x64Linux_laws X64.linux).load_write img bs hw
-  run {p fp A objs img} hl hH hA hbud ho hk ω := by
+  run {p fp A objs img} hl hH hA hbud ho hk := by
     let L := Compile.x64Prep_lock o (Lin.linearize fp p.memBytes)
     have hkc : X64.KC (X64.kcUsed (Compile.x64K o) (Compile.x64C o)
         (Compile.x64Prep o (Lin.linearize fp p.memBytes)) o.sel).1
@@ -257,13 +258,8 @@ theorem x64Backend_laws (o : Compile.Options) : (x64Backend o).Laws where
       have e2 : Compile.x64C o ≤ X64.maxC := by unfold Compile.x64C; split <;> omega
       exact ⟨Nat.le_trans h1 e1, Nat.le_trans h2 e2⟩
     obtain ⟨σ, lo, N, hI⟩ := X64.init_of_link hA ho hk
-    obtain ⟨h1, h2, h3⟩ := X64.select_lower_sound hkc p fp hl hH L hA hI ω
-    refine ⟨h1, h2, ?_, X64.select_lower_cost hkc p fp hl hH L hA hbud hI ω⟩
-    intro n s hn
-    obtain ⟨t, ht, rfl⟩ := Option.map_eq_some_iff.mp hn
-    show ((img.init X64.linux).regs.gpr .rsp - t.1.regs.gpr .rsp).toNat ≤ _
-    rw [hI.sp]
-    exact h3 n t ht
+    rw [Sel.link_stackSize hk]
+    exact ⟨L.stackBytes _, X64.run_of_init hkc hl hH L hA hbud hI⟩
 
 /-- The compiler is sound for x64 Linux, with no hypotheses. For every program that compiles for
 `x64Linux` and is `Safe`, the bytes load, and for every oracle the machine never gets stuck, has

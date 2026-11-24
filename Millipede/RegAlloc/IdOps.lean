@@ -15,7 +15,7 @@ and any other identity operation becomes a copy.
 
 The rewritten instruction executes exactly as the original (`exec_idOp`), and the pass changes no
 frame, call, return operand or jump, so the program steps exactly as the original from every
-state (`step_idOps`), its stack bound is the same under every frame model (`stackBytes_idOps`),
+state (`step_idOps`), its stack bound is no larger under every frame model (`stackBytes_idOps`),
 and it is a lock-step refinement whose relation is equality (`Lock.idOps`), which `Lock.trans`
 puts in front of the allocation.
 -/
@@ -81,31 +81,15 @@ theorem step_idOps (κ : CostModel) (P : Prog) (ω : Oracle) (s : Lin.State) :
         · exact exec_idOp κ ω fn i s
         · rfl
 
-theorem callMax_idOps (acc : List Nat) : ∀ code : List Instr,
-    Lin.callMax acc (code.map idOp) = Lin.callMax acc code
-  | [] => rfl
-  | i :: is => by
-    have ih := callMax_idOps acc is
-    cases i with
-    | bin op x a b =>
-      cases b with
-      | imm w =>
-        simp only [List.map_cons, idOp]
-        split <;> simp only [Lin.callMax, ih]
-      | slot => simp only [List.map_cons, idOp, Lin.callMax, ih]
-    | _ => simp only [List.map_cons, idOp, Lin.callMax, ih]
-
-theorem needsFrom_idOps (φ : FrameModel) : ∀ (fs : List Lin.Fn) (acc : List Nat),
-    Lin.needsFrom φ acc (fs.map idOpsFn) = Lin.needsFrom φ acc fs
-  | [], _ => rfl
-  | f :: fs, acc => by
-    simp only [List.map_cons, Lin.needsFrom, Lin.fnNeed, idOpsFn, callMax_idOps]
-    exact needsFrom_idOps φ fs _
-
-/-- The rewritten program's stack bound is the original's, under every frame model. -/
-theorem stackBytes_idOps (φ : FrameModel) (P : Prog) :
-    (idOps P).stackBytes φ = P.stackBytes φ := by
-  simp only [Lin.Prog.stackBytes, Lin.needs, idOps, needsFrom_idOps]
+/-- The rewrite keeps every call, so its stack bound is no larger. -/
+theorem stackBytes_idOps (φ : FrameModel) (P : Prog) : (idOps P).stackBytes φ ≤ P.stackBytes φ := by
+  refine stackBytes_le_of rfl (by simp [idOps]) fun i fn fn' hf hf' => ?_
+  simp only [idOps, List.getElem?_map, hf, Option.map_some, Option.some.injEq] at hf'
+  subst hf'
+  refine ⟨Nat.le_refl _, fun g a d hm => ⟨a, d, ?_⟩⟩
+  obtain ⟨i, hi, he⟩ := List.mem_map.1 hm
+  unfold idOp at he
+  split at he <;> (try split at he) <;> cases he <;> exact hi
 
 theorem wf_idOp {P : Prog} {i fr len : Nat} {ins : Instr} (h : ins.Wf P i fr len) :
     (idOp ins).Wf (idOps P) i fr len := by
@@ -142,7 +126,7 @@ def Lock.idOps (P : Prog) : Lock P (idOps P) 0 0 := LockStep.lock
       subst h
       obtain ⟨fn, l, hf, hc⟩ := h2
       exact ⟨h1, idOpsFn fn, l, by simp [RegAlloc.idOps, hf], by simp [idOpsFn, hc, idOp]⟩
-    stackBytes := fun φ => by rw [FrameModel.words_zero, stackBytes_idOps]; exact Nat.le_refl _
+    stackBytes := fun φ => by rw [FrameModel.words_zero]; exact stackBytes_idOps φ P
     wf := wf_idOps }
 
 end Millipede.RegAlloc

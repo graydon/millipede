@@ -135,9 +135,8 @@ theorem encodeAll_length : ∀ {is : List Instr} {code : List UInt8},
     rw [List.length_append, bytes_length, encodeAll_length hes, List.length_cons]; omega
 
 theorem resolveAt_ops {ρ : Asm.Ref → Option UInt64} :
-    ∀ (is : List Instr) (a : UInt64), Asm.resolveAt arch ρ a (ops is) = some is
-  | [], _ => rfl
-  | i :: is, _ => Asm.resolveAt_cons_some (A := arch) (i := .op i) rfl (resolveAt_ops is _)
+    ∀ (is : List Instr) (a : UInt64), Asm.resolveAt arch ρ a (ops is) = some is :=
+  Sel.resolveAt_map (A := arch) (op := .op) fun _ _ => rfl
 
 theorem resolveAt_ops_inv {ρ : Asm.Ref → Option UInt64} {is ins : List Instr} {a : UInt64}
     (h : Asm.resolveAt arch ρ a (ops is) = some ins) : ins = is := by

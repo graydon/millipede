@@ -104,6 +104,54 @@ def retLen (P : Prog) (g : Nat) : Nat := ((P.funs[g]?).map fun f => f.ret.length
 theorem natAt_retLens_eq (P : Prog) : Lin.natAt P.retLens = retLen P := by
   funext g; simp [retLen]
 
+/-! ## The stack bound of a rewritten program -/
+
+theorem callMax_le (acc : List Nat) (B : Nat) :
+    ∀ (code : List Lin.Instr), (∀ g args d, Lin.Instr.call g args d ∈ code → acc.getD g 0 ≤ B) →
+      Lin.callMax acc code ≤ B
+  | [], _ => Nat.zero_le _
+  | i :: is, h => by
+    have ih := callMax_le acc B is fun g a d hm => h g a d (List.mem_cons_of_mem _ hm)
+    cases i <;> simp only [Lin.callMax] <;> try exact ih
+    exact Nat.max_le.2 ⟨h _ _ _ List.mem_cons_self, ih⟩
+
+/-- Rewriting a program's functions makes its stack bound no larger when every function's frame
+costs no more under `φ'` than the original's under `φ`, and every call in the rewritten code calls
+a function that the original code calls. -/
+theorem stackBytes_le_of {φ φ' : FrameModel} {P P' : Prog} (hmain : P'.main = P.main)
+    (hlen : P'.funs.length = P.funs.length)
+    (hfn : ∀ (i : Nat) (fn fn' : Lin.Fn), P.funs[i]? = some fn → P'.funs[i]? = some fn' →
+      φ'.frame fn'.frame ≤ φ.frame fn.frame ∧
+      ∀ g args' d', Lin.Instr.call g args' d' ∈ fn'.code → ∃ args d, Lin.Instr.call g args d ∈ fn.code) :
+    P'.stackBytes φ' ≤ P.stackBytes φ := by
+  have key : ∀ i, (Lin.needs φ' P'.funs).getD i 0 ≤ (Lin.needs φ P.funs).getD i 0 := by
+    intro i
+    induction i using Nat.strongRecOn with
+    | _ i ih =>
+    cases hf : P.funs[i]? with
+    | none =>
+      have hn : (Lin.needs φ' P'.funs)[i]? = none := by
+        rw [List.getElem?_eq_none_iff, Lin.needs_length, hlen]; exact List.getElem?_eq_none_iff.1 hf
+      simp [List.getD_eq_getElem?_getD, hn]
+    | some fn =>
+      obtain ⟨fn', hf'⟩ : ∃ fn', P'.funs[i]? = some fn' := by
+        have : i < P.funs.length := (List.getElem?_eq_some_iff.1 hf).1
+        exact ⟨_, List.getElem?_eq_getElem (hlen ▸ this)⟩
+      obtain ⟨h1, hc⟩ := hfn i fn fn' hf hf'
+      simp only [List.getD_eq_getElem?_getD, Lin.needs_get φ _ _ _ hf, Lin.needs_get φ' _ _ _ hf',
+        Option.getD_some, Lin.fnNeed]
+      have h2 : Lin.callMax ((Lin.needs φ' P'.funs).take i) fn'.code ≤
+          Lin.callMax ((Lin.needs φ P.funs).take i) fn.code := by
+        refine callMax_le _ _ _ fun g args' d' hm => ?_
+        obtain ⟨args, d, hm'⟩ := hc g args' d' hm
+        refine Nat.le_trans ?_ (Lin.callMax_ge _ _ g args d hm')
+        simp only [List.getD_eq_getElem?_getD, List.getElem?_take]
+        split
+        · simpa [List.getD_eq_getElem?_getD] using ih g (by omega)
+        · simp
+      omega
+  unfold Lin.Prog.stackBytes; rw [hmain]; exact key _
+
 /-! ## Refinements -/
 
 /-- A refinement of Lin program `P` by `P'`. It is an indexed relation of states that holds

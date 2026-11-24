@@ -917,37 +917,19 @@ theorem step_sync (hc : Checked P P' FS) {κ : CostModel} {ω : Oracle} {s s' : 
     exact ⟨0, _, Lin.step_fetch hh hf' hi' rfl, .refl _,
       inv_same hf hI hsucc rfl (by simp) (by simp) (by simp)⟩
 
-/-- The rewrite keeps every call, so the callees' stack needs combine alike. -/
-theorem callMax_rw (acc : List Nat) {F : Nat → List Fact} {code : Nat → Option Instr}
-    {g : Nat → Instr → Bool} :
-    ∀ {k : Nat} {c c' : List Instr},
-      all2 (fun pc ins ins' => instrRw code (F pc) ins ins' && g pc ins') k c c' = true →
-      Lin.callMax acc c' = Lin.callMax acc c
-  | _, [], [], _ => rfl
-  | k, i :: c, i' :: c', h => by
-    simp only [all2, Bool.and_eq_true] at h
-    have ih := callMax_rw acc h.2
-    have hr := h.1.1
-    cases i <;> cases i' <;> simp only [instrRw, beq_iff_eq, Bool.or_eq_true, reduceCtorEq,
-      false_or, or_false, Bool.false_eq_true, Lin.Instr.call.injEq] at hr <;>
-      simp only [Lin.callMax, ih]
-    obtain ⟨rfl, rfl, rfl⟩ := hr; rfl
-  | _, [], _ :: _, h => by simp [all2] at h
-  | _, _ :: _, [], h => by simp [all2] at h
-
-theorem needsFrom_rw (φ : FrameModel) :
-    ∀ {k : Nat} {fs fs' : List Lin.Fn} (acc : List Nat), all2 (fnOk FS) k fs fs' = true →
-      Lin.needsFrom φ acc fs' = Lin.needsFrom φ acc fs
-  | _, [], [], _, _ => rfl
-  | k, f :: fs, f' :: fs', acc, h => by
-    simp only [all2, Bool.and_eq_true] at h
-    have hf := h.1
-    simp only [fnOk, Bool.and_eq_true, beq_iff_eq] at hf
-    have e : Lin.fnNeed φ acc f' = Lin.fnNeed φ acc f := by
-      simp only [Lin.fnNeed, hf.1.1.1.2, callMax_rw acc hf.2]
-    simp only [Lin.needsFrom, e]; exact needsFrom_rw φ _ h.2
-  | _, [], _ :: _, _, h => by simp [all2] at h
-  | _, _ :: _, [], _, h => by simp [all2] at h
+/-- The rewrite keeps every call. -/
+theorem call_of_rw {i : Nat} {fn fn' : Lin.Fn} (h : fnOk FS i fn fn' = true) {g : Nat}
+    {args : List Operand} {d : Nat} (hm : Instr.call g args d ∈ fn'.code) :
+    Instr.call g args d ∈ fn.code := by
+  obtain ⟨-, -, -, hl, hk⟩ := fnOk_spec h
+  obtain ⟨pc, hpc⟩ := List.mem_iff_getElem?.1 hm
+  have hlt : pc < fn.code.length := by
+    rw [← hl]; exact (List.getElem?_eq_some_iff.1 hpc).1
+  obtain ⟨ins', h1, h2, -⟩ := hk pc _ (List.getElem?_eq_getElem hlt)
+  rw [hpc] at h1; cases h1
+  have e : fn.code[pc] = .call g args d := by
+    cases hi : fn.code[pc] <;> rw [hi] at h2 <;> simp_all [instrRw]
+  exact e ▸ List.getElem_mem hlt
 
 theorem inv_init (hc : Checked P P' FS) : Inv P FS P.init :=
   ⟨fun fn hf => by
@@ -991,13 +973,9 @@ def lockOfCheck (h : check P P' FS = true) : Lock P P' 0 0 where
       | (rcases hrw with ⟨rfl, rfl⟩ | ⟨rfl, -⟩ <;> exact ⟨hs, fn', _, hf', hi'⟩)
       | simp at hrw
   stackBytes φ := by
-    have hc := checked_of h
-    have e : P'.stackBytes φ = P.stackBytes φ := by
-      unfold Lin.Prog.stackBytes Lin.needs
-      rw [hc.main]
-      simp only [check, Bool.and_eq_true] at h
-      rw [needsFrom_rw φ [] h.1.2]
-    rw [FrameModel.words_zero, e]; exact Nat.le_refl _
+    rw [FrameModel.words_zero]
+    exact (checked_of h).stackBytes_le fun _ _ _ _ _ hok =>
+      ⟨(fnOk_spec hok).1 ▸ Nat.le_refl _, fun _ _ _ hm => ⟨_, _, call_of_rw hok hm⟩⟩
   wf _ := wfCheck_sound (checked_of h).wf
 
 end Lock

@@ -1,7 +1,9 @@
 module
 
 public import Millipede.Object.ModuleAsm
-public import Millipede.Top.SoundA64
+public import Millipede.Target.X64.SelectCall
+public import Millipede.Target.A64.SelectProof
+public import Millipede.Target.SelInit
 
 @[expose] public section
 
@@ -12,7 +14,9 @@ The objects of the modules are objects of the selected program the modules make 
 into the names of the linked program. The loader's start of the linked image then gives the
 starting condition that the backend's theorems assume for the selected program itself, under the
 linker's symbol assignment composed with the renaming, when the renaming gives the entry function
-the linker's entry name and the linker reserves the program's stack bound.
+the linker's entry name and the linker reserves the program's stack bound. At the identity
+renaming and the backend's link configuration, `X64.init_of_link` and `A64.init_of_link` give the
+start of the image of the whole program.
 -/
 
 namespace Millipede.Mod
@@ -90,4 +94,41 @@ theorem a64_init {k c : Nat} {P : Lin.Prog} {A : Asm.Prog A64.arch} {D : Sel.Sel
     have := (A64.fsize_eq (Sel.frameW k c fn.frame)).symm
     exact st.zero _ (by omega)
 
+/-- Renaming by the identity leaves a program unchanged when it leaves every instruction
+unchanged. -/
+theorem renP_id {A : Asm.Arch} {ren : (String → String) → A.SInstr → A.SInstr}
+    (h : ∀ si, ren id si = si) (P : Asm.Prog A) : renP ren id P = P := by
+  have h' : ren id = id := funext h
+  have hf : renFn ren id = id := funext fun _ => by simp [renFn, h']
+  simp [renP, hf]
+
+theorem x64_ren_id (si : X64.SI) : X64.SI.ren id si = si := by
+  cases si <;> (try rename_i r; cases r) <;> rfl
+
+theorem a64_ren_id {I : Type} (si : Asm.WSI I) : Asm.WSI.ren id si = si := by
+  cases si <;> (try rename_i r; cases r) <;> rfl
+
 end Millipede.Mod
+
+namespace Millipede
+
+/-- The initial state of an image linked from objects of a selected x64 program satisfies `Init`
+for the Lin program, the Asm program and the linker's symbol map, with the stack region formed by
+the image's stack pages. -/
+theorem X64.init_of_link {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog arch}
+    {objs : List Obj} {img : Image} (hs : select k c P mb = .ok A) (ha : Asm.ObjectsOf asm A objs)
+    (hk : Link.link (Compile.linkConfigW k c P) objs = .ok img) :
+    ∃ σ lo N, Init k c P A σ lo N (img.init linux) :=
+  Mod.x64_init (ρ := id) hs (by rwa [Mod.renP_id Mod.x64_ren_id]) hk rfl rfl rfl rfl
+
+/-- The initial state of an image linked from objects of a selected arm64 program satisfies
+`A64.Init`. Function symbols are 4-aligned because every instruction is 4 bytes, the bottom of
+the stack region is 16-byte aligned, and its size is a multiple of 64 KiB, so its number of
+words is even. -/
+theorem A64.init_of_link {k c : Nat} {P : Lin.Prog} {A : Asm.Prog arch} {objs : List Obj}
+    {img : Image} {D : Sel.Selector arch} (hs : Sel.select D P = .ok A)
+    (ha : Asm.ObjectsOf asm A objs) (hk : Link.link (Compile.linkConfigA64W k c P) objs = .ok img) :
+    ∃ σ lo N, Init P A σ lo N k c (img.init linux) :=
+  Mod.a64_init (ρ := id) hs (by rwa [Mod.renP_id (A := arch) fun si => Mod.a64_ren_id si]) hk rfl rfl rfl rfl
+
+end Millipede

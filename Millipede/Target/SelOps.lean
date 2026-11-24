@@ -382,9 +382,8 @@ theorem Laws.ldOk_dst (hO : O.Laws abi C D cnt) (x : Nat) : O.ldOk (O.dst (C.k +
   · exact hO.ld0
 
 theorem Laws.resolveAt_op (hO : O.Laws abi C D cnt) {ρ : Asm.Ref → Option UInt64} :
-    ∀ (is : List A.isa.Instr) (a : UInt64), Asm.resolveAt A ρ a (is.map O.op) = some is
-  | [], _ => rfl
-  | i :: is, _ => Asm.resolveAt_cons_some (hO.resolve_op _ _ i) (resolveAt_op hO is _)
+    ∀ (is : List A.isa.Instr) (a : UInt64), Asm.resolveAt A ρ a (is.map O.op) = some is :=
+  resolveAt_map (hO.resolve_op ρ)
 
 /-- Straight-line code ends where its encoding does. -/
 theorem runIs_pc {ω : Oracle} : ∀ {is : List A.isa.Instr} {code : List UInt8}
