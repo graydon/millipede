@@ -9,7 +9,7 @@ When a loop body assigns the cells of a `&mut` slice parameter, the elaborator m
 carry the view and the compiler updates the cells in place, so nothing is copied. This module
 provides the common uses `Slice.fill s v`, `Slice.copy dst src` and `Slice.reverse s` on slices
 `&mut [T; n]`, each one definition for every element type `T` and bound `n < 2 ^ 64`. A caller
-writes `Slice.reverse (&mut b.bytes[0..n])`, and the element type, the bound and `n < 2 ^ 64` are
+writes `Slice.reverse (&mut b.bytes[0...<n])`, and the element type, the bound and `n < 2 ^ 64` are
 inferred at the call.
 
 Every loop is `for i in 0...<s.len do …`, so `mp def` discharges the obligations, which are that

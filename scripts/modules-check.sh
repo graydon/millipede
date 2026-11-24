@@ -4,7 +4,7 @@
 # directory, builds them there with `lean`, writes the module units with `#mp_emit_modules` and
 # compiles and links them with scripts/modules.sh. It checks that
 #   (a) the linked image exits with the status that #mp_compile's whole-program image gives and
-#       that Lean computes;
+#       that Lean computes, and no unit holds C's `init`, `cInit`, which nothing calls;
 #   (b) after an edit of C's body, only C is compiled again, and A's and B's objects keep their
 #       bytes;
 #   (c) after an edit of C that gives its step a local array in memory, which changes its frame
@@ -147,6 +147,9 @@ fi
 
 # (a)
 checkRun 39
+# the program's `init` is dead in a module, so no unit holds it, while the called functions are there
+grep -rq 'Tests.Sep.A.mix' "$T/units" || fail "the units do not name A's function mix"
+! grep -rq 'cInit' "$T/units" || fail "a unit holds the program's init"
 echo "modules-check: (a) linked images exit 39 on both targets, as the whole-program images"
 
 # (b) an edit of the client's body

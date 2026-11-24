@@ -502,17 +502,20 @@ not recursive, not reducible and have a `Prop` result, and that are defined in t
 or tagged `@[mp_auto]`. A predicate of an imported library such as `Alloc.KeyStack` stays folded,
 because its lemmas are about the folded form. A constant of type `UInt64` or `UInt8` without
 parameters is unfolded wherever it is defined, so that a body that uses it as a literal is proved
-as one that writes the number. The option `mp.unfoldPreds false` turns this off. -/
+as one that writes the number. Such a constant is found in the terms of the functions that `e`
+mentions and in their contracts, which include their callees' contracts. The option `mp.unfoldPreds false` turns this off. -/
 def contractPreds (e : Expr) : MetaM (Array Name) := do
   unless mp.unfoldPreds.get (← getOptions) do return #[]
   let env ← getEnv
   let tagged ← try labelled `mp_auto catch _ => pure #[]
-  let isPred (n : Name) : MetaM Bool := do
+  let isWord (n : Name) : MetaM Bool := do
     let some (.defnInfo v) := env.find? n | return false
     -- A word constant, which an `mp def` body may use as a literal, unfolds to its value.
-    if (v.type == mkConst ``UInt64 || v.type == mkConst ``UInt8) && !n.isInternal &&
-        (← getReducibilityStatus n) != .reducible && !v.value.getUsedConstants.contains n then
-      return true
+    return (v.type == mkConst ``UInt64 || v.type == mkConst ``UInt8) && !n.isInternal &&
+      (← getReducibilityStatus n) != .reducible && !v.value.getUsedConstants.contains n
+  let isPred (n : Name) : MetaM Bool := do
+    let some (.defnInfo v) := env.find? n | return false
+    if ← isWord n then return true
     unless (env.getModuleIdxFor? n).isNone || tagged.contains n do return false
     if n.isInternal || generatedPred n || isMatcherCore env n then return false
     -- An `abbrev` is unfolded by `grind` and `simp` anyway.
@@ -520,10 +523,20 @@ def contractPreds (e : Expr) : MetaM (Array Name) := do
     if v.value.getUsedConstants.any (fun c => c == n ||
         (c.isStr && (c.getString! == "brecOn" || c.getString! == "fix"))) then return false
     forallTelescopeReducing v.type fun _ b => return b.isProp
+  -- The constants a function's term and its contract mention, which hold the word constants that
+  -- the function's body and its callees' contracts use.
+  let ofFn (c : Name) : Array Name := Id.run do
+    let .str f "exp" := c | return #[]
+    let mut out := (env.find? c).bind (·.value?) |>.map (·.getUsedConstants) |>.getD #[]
+    for (s, useType) in [(`req, false), (`post, true), (`spec, true)] do
+      if let some ci := env.find? (f ++ s) then
+        out := out ++ (if useType then ci.type.getUsedConstants
+          else (ci.value?.map (·.getUsedConstants)).getD #[])
+    return out
   let mut out : Array Name := #[]
   let mut seen : NameSet := {}
   let mut todo := e.getUsedConstants.toList
-  let mut fuel := 64
+  let mut fuel := 100000
   while fuel > 0 do
     fuel := fuel - 1
     let c :: rest := todo | break
@@ -533,6 +546,7 @@ def contractPreds (e : Expr) : MetaM (Array Name) := do
     if ← isPred c then
       out := out.push c
       if let some v := (env.find? c).bind (·.value?) then todo := todo ++ v.getUsedConstants.toList
+    else todo := todo ++ (ofFn c).toList
   return out
 
 /-- Add a theorem and wait for the kernel's check of it, which runs in the background with its own

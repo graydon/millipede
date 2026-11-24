@@ -39,7 +39,7 @@ set_option experimental.vcgen true
 mp extern noreturn "exit" hExit (code : UInt64) : UInt64
 
 /-- `inCap`, the size of the input buffer, as a word. -/
-@[mp_auto] def inCapW : UInt64 := inCap.toUInt64
+def inCapW : UInt64 := inCap.toUInt64
 
 /-- What `classify` decided: whether a request is there to answer (`send`) or more input is
 needed, and for an answer its status, the method, the resource, whether it is a HEAD request,

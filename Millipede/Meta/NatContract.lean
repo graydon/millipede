@@ -231,13 +231,13 @@ def unboundedSubs (e : Expr) (facts : Array Expr) : TermElabM (Array (Expr × Ex
     unless ok do out := out.push (a, b)
   return out
 
-/-- The membership `a ∈ r` in a range `r`, which is `lo...<hi` or `lo...hi`, both of which
-exclude `hi`, or `lo...=hi`, as the comparisons `lo ≤ a ∧ a < hi` or `lo ≤ a ∧ a ≤ hi`. -/
+/-- The membership `a ∈ r` in a range `r`, which is `lo...<hi`, which excludes `hi`, or
+`lo...=hi`, as the comparisons `lo ≤ a ∧ a < hi` or `lo ≤ a ∧ a ≤ hi`. -/
 def rangeMem? (a r : Term) : MacroM (Option Term) := do
   let k := r.raw.getKind
   let lo : Term := ⟨r.raw[0]⟩
   let hi : Term := ⟨r.raw[2]⟩
-  if k == `Std.«term_...<_» || k == `Std.«term_..._» then return some (← `(($lo ≤ $a ∧ $a < $hi)))
+  if k == `Std.«term_...<_» then return some (← `(($lo ≤ $a ∧ $a < $hi)))
   if k == `Std.«term_...=_» then return some (← `(($lo ≤ $a ∧ $a ≤ $hi)))
   return none
 

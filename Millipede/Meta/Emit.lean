@@ -36,7 +36,7 @@ to the module that declares it, and a function of the table named `n$…` or `n#
 one of several lowerings of `n`, to the module of `n`.
 A unit holds, besides the functions the program calls, every closed `mp def` of its module whose
 parameters are values and whose obligations are proved, so that a program that starts to call
-one does not change the unit. `scripts/modules.sh` compiles the units with `mpc --module`, each
+one does not change the unit. The program's `init` is left out unless a function calls it. `scripts/modules.sh` compiles the units with `mpc --module`, each
 against the signature files of the modules it calls into, and links the objects with
 `mpc --link`. It refuses a program as
 `#mp_emit` does, and the units hold the program without Core passes.
@@ -208,14 +208,17 @@ private opaque evalNames (e : Expr) : TermElabM (List String)
 
 /-- The functions of the modules `mods` that a module unit holds besides those the program calls:
 every closed `mp def` declared in one of them with value parameters only and a proof of its
-obligations, as `FnDef` terms. -/
-def moduleExtras (mods : List Name) : MetaM (List Expr) := do
+obligations, as `FnDef` terms, except the program's `init` when no function calls it, which
+would be dead code. `called` are the table names of the functions the program calls. -/
+def moduleExtras (mods : List Name) (init? : Option Name) (called : List String) :
+    MetaM (List Expr) := do
   let env ← getEnv
   let mut out : Array Expr := #[]
   for (n, en) in (registry.getState env).toList do
     let .fn i := en | continue
     unless i.nGen == 0 && !i.isRef && i.hasSafe do continue
     unless mods.contains (Audit.declModule env n) do continue
+    if init? == some n && !called.any (siteBase · == n.toString) then continue
     let expName := n ++ `exp
     let some ci := env.find? expName | continue
     let ty ← whnf ci.type
@@ -234,8 +237,14 @@ def moduleExtras (mods : List Name) : MetaM (List Expr) := do
   let baseName := fun (n : String) => (siteBase n).toName
   let top := Audit.declModule env p
   let names ← evalNames (mkApp2 (mkConst ``Entry.tableNames) e (← mkListLit (mkConst ``FnDef) []))
+  let init? ← match env.find? p with
+    | some (.defnInfo pv) =>
+      match pv.value.getAppArgs with
+      | #[_, initE, _] => try (fun f => some f.declName) <$> fnOfExp initE catch _ => pure none
+      | _ => pure none
+    | _ => pure none
   let modsUsed := (names.map fun n => Audit.declModule env (baseName n)).eraseDups ++ [top]
-  let extras ← mkListLit (mkConst ``FnDef) (← moduleExtras modsUsed)
+  let extras ← mkListLit (mkConst ``FnDef) (← moduleExtras modsUsed init? names)
   let names ← evalNames (mkApp2 (mkConst ``Entry.tableNames) e extras)
   let mods := names.map fun n => (n, (Audit.declModule env (baseName n)).toString)
   match ← (← evalEmit (mkAppN (mkConst ``Entry.writeModules)

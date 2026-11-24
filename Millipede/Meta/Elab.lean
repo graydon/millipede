@@ -1162,9 +1162,8 @@ partial def elabPlace (ctx : Ctx) (stx : Syntax) : M (Binds × SPlace × STy) :=
     let (p, t) ← fieldOf p t (Name.mkSimple (toString (i.raw.isFieldIdx?.getD 0))) i
     return (bs, p, t)
   | `($a[$i]) =>
-    -- `a[lo...<hi]` and `a[lo...hi]` are the slice `a[lo...<hi]`.
     if i.raw.getKind == `Std.«term_..._» then
-      logWarningAt i "deprecated slice spelling `a[lo...hi]`; write `a[lo...<hi]`"
+      throwErrorAt i "the slice `a[lo...hi]` is written `a[lo...<hi]`"
     if isExclRange i then return ← elabSlice ctx stx a i.raw[0] i.raw[2]
     -- The element of an array carries the obligation that the index is in range, and the cell
     -- of a `Slots` that it is full. A slice element is a cell of the slice's view, which is full
@@ -1207,7 +1206,7 @@ partial def elabPlace (ctx : Ctx) (stx : Syntax) : M (Binds × SPlace × STy) :=
           type {t}"
     let (b, as) ← elabAtoms ctx [i, j] [some .u64, some .u64]
     return (bs ++ b, .pair2 p as[0]!.1 as[1]!.1 stx, .pair e e)
-  | _ => elabPlaceRange ctx stx
+  | _ => elabPlaceRange stx
 
 /-- The place of a reference argument `&a` or `&mut a`, passed to a slice parameter when
 `toSlice` is set. A shared reference may also be taken to a value that is not a place, such as a
@@ -1217,7 +1216,7 @@ a slice is expected is the slice of all its elements. -/
 partial def elabRefArg (ctx : Ctx) (a : Syntax) (excl toSlice : Bool) :
     M (Binds × SPlace × STy) := do
   let a := unparen a
-  let isSliceForm := a.getKind == `Array.«term__[_:_]» || a.getKind == ``mpRange ||
+  let isSliceForm := a.getKind == `Array.«term__[_:_]» ||
     (match a with | `($_[$_]) => true | _ => false)
   if excl && !isPlaceSyntax ctx a then
     throwErrorAt a "`&mut` needs a place; a call's value can only be passed by a shared reference"
@@ -1248,7 +1247,7 @@ where
       | some h => (lookupLocal ctx h).isSome
       | none => false
     else if stx.getKind == ``Lean.Parser.Term.proj || stx.getKind == `Array.«term__[_:_]» ||
-        stx.getKind == ``mpRange || (match stx with | `($_[$_]) => true | _ => false) then
+        (match stx with | `($_[$_]) => true | _ => false) then
       isPlaceSyntax ctx stx[0]
     else if stx.getKind == ``Lean.Parser.Term.app then isPlaceSyntax ctx stx[0]
     else stx.getKind == ``Lean.Parser.Term.tuple
@@ -1264,17 +1263,15 @@ where
     let src := tempSrc x
     return (#[(x, t, v)], { name := x, src := src, ty := t } :: ctx, mkIdentFrom e src)
 
-/-- The places that `elabPlace` does not match by a quotation pattern, which are the slices
-`a[lo...<hi]` and `a[lo...<hi]`. -/
-partial def elabPlaceRange (ctx : Ctx) (stx : Syntax) : M (Binds × SPlace × STy) := do
-  if stx.getKind == `Array.«term__[_:_]» || stx.getKind == ``mpRange then
-    elabSlice ctx stx stx[0] stx[2] stx[4]
+/-- The syntax that `elabPlace` does not match by a quotation pattern, which is refused: the
+old slice spelling `a[lo:hi]` gets a message naming the new one. -/
+partial def elabPlaceRange (stx : Syntax) : M (Binds × SPlace × STy) := do
+  if stx.getKind == `Array.«term__[_:_]» then
+    throwErrorAt stx "the slice `a[lo:hi]` is written `a[lo...<hi]`"
   else throwErrorAt stx "expected a place: a variable, `p.f`, `a[i]`, `a[lo...<hi]` or `a.pair i j`"
 
 /-- The slice `a[lo...<hi]` of the elements of `a` from `lo` up to, but not including, `hi`. -/
 partial def elabSlice (ctx : Ctx) (stx a lo hi : Syntax) : M (Binds × SPlace × STy) := do
-    if stx.getKind == `Array.«term__[_:_]» || stx.getKind == ``mpRange then
-      logWarningAt stx "deprecated slice spelling `a[lo:hi]` and `a[lo..hi]`; write `a[lo...<hi]`"
     let (bs, p, t) ← elabPlace ctx a
     -- A sub-slice of a slice view, `Place.rangeS`, whose view must be a variable. Its obligation
     -- is that the cells below `hi` are full, which is `hi ≤ s.len`.
@@ -1407,7 +1404,7 @@ their own because a quotation `match` copies its fallback branch into every fail
 makes the compiled code of one large function very large. -/
 partial def elabEOther (ctx : Ctx) (stx : Syntax) (exp? : Option STy) : M (AExp × STy) := do
   match stx.getKind with
-  | `Array.«term__[_:_]» | ``mpRange => readPlace ctx stx exp?
+  | `Array.«term__[_:_]» => readPlace ctx stx exp?
   -- A nested block `(do …)`, in which `return` is not supported.
   | ``Lean.Parser.Term.do => elabSeq {} ctx (doSeqItems stx[1]) none exp?
   | ``mpRefMut | ``mpRefShr =>
@@ -2525,9 +2522,7 @@ partial def elabFor (j : DoJ) (ctx : Ctx) (stx : Syntax)
     else throwErrorAt iStx "the counter of a `for` loop is a name"
   let range := d[3]
   let incl ← match range.getKind with
-    | `Std.«term_..._» =>
-      logWarningAt range "deprecated loop range `lo...hi`; write `lo...<hi`"
-      pure false
+    | `Std.«term_..._» => throwErrorAt range "the loop range `lo...hi` is written `lo...<hi`"
     -- The seeded bug `rco-incl` includes the upper bound of `lo...<hi`.
     | `Std.«term_...<_» => doMutant "rco-incl"
     | `Std.«term_...=_» => pure true

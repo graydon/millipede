@@ -38,6 +38,6 @@ macro_rules
       mp prove $spec:ident := Spec.triple_of_run fun _ => rfl
       theorem $thm : ($n).run.toList = bs $s := rfl
       /-- The number of bytes of the text. -/
-      @[mp_auto] def $lenId : UInt64 := $len)
+      def $lenId : UInt64 := $len)
 
 end Httpd

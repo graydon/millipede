@@ -45,10 +45,6 @@ syntax (name := mpRefMut) "&mut " term : term
 type. -/
 syntax (name := mpRefShr) "&" term : term
 
-/-- `a[lo..hi]` is the deprecated spelling of the slice `a[lo...<hi]`, which `mp def` accepts with
-a warning. -/
-syntax:max (name := mpRange) term noWs "[" withoutPosition(term " .. " term) "]" : term
-
 /-- `[T; n]` is a slice of elements of type `T` viewing an array of `n` elements, the same type as
 `Slice T n`. It is used only as the type of a reference parameter of `mp def`, as in
 `(s : &[T; n])` or `(s : &mut [T; n])`. -/
