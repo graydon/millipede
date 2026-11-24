@@ -1507,9 +1507,11 @@ partial def elabEOther (ctx : Ctx) (stx : Syntax) (exp? : Option STy) : M (AExp 
         (.prim ⟨``Prim.not, [.bool], .bool⟩ [.var x .missing])), .bool)
   throwErrorAt stx "unsupported syntax in `mp def`"
 
-/-- `a == b` on an enum whose constructors have no fields, which is the `match` of `a` whose arm
-for each constructor `c` is `match b with | c => true | _ => false`. With `eq` unset it is
-`a != b`, the negation. -/
+/-- `a == b` on an enum whose constructors have no fields. When the enum has tests, it is the test
+of the other side when one side is a constructor, and otherwise the `match` of `a` whose arm for
+each constructor is the test of `b` for it. Without tests it is the `match` of `a` whose arm for
+each constructor `c` is `match b with | c => true | _ => false`. With `eq` unset it is `a != b`,
+the negation. -/
 partial def elabEnumEq (ctx : Ctx) (stx : Syntax) (bs : Binds) (a b : SAtom) (t : STy) (E : Name)
     (eq : Bool) : M (AExp × STy) := do
   let some { kind := .enum vs _, .. } := lookupAdt (← getEnv) E
@@ -1517,11 +1519,36 @@ partial def elabEnumEq (ctx : Ctx) (stx : Syntax) (bs : Binds) (a b : SAtom) (t 
   if let some v := vs.find? (·.hasField) then
     throwErrorAt stx "equality on an enum needs constructors without fields, but `{v.ctor}` \
       has one"
+  -- The seeded bug `enum-eq-ne` answers `true` for different constructors.
+  let mutant ← doMutant "enum-eq-ne"
+  if (← getEnv).contains (E ++ `test0) then
+    -- The test of `s` for constructor `i`, whose arms answer for equal and different tags.
+    let test (s : SAtom) (i : Nat) : M AExp := do
+      let lit (v : Bool) : AExp := .atom (.lit .bool (toExpr v))
+      return .case stx s (mkConst (E ++ Name.mkSimple s!"test{i}")) t .unit .unit (← fresh)
+        .missing (lit eq) (← fresh) (lit (if mutant then eq else !eq))
+    -- The constructor that an operand `.c` or `E.c` names, whose other operand is elaborated
+    -- again alone, so that the constructor is not built.
+    let ctorOf (s : Syntax) : Option Nat :=
+      let s := unparen s
+      let n? := if s.getKind == ``Lean.Parser.Term.dotIdent then some s[1].getId
+        else if s.isIdent && s.getId.components.length ≥ 2 &&
+          (lookupLocal ctx s.getId.components.head!).isNone then some s.getId
+        else none
+      n?.bind fun n => vs.findIdx? fun v => v.ctor == n || n.isSuffixOf v.ctor
+    for (c, o) in [(stx[2], stx[0]), (stx[0], stx[2])] do
+      if let some i := ctorOf c then
+        let (bs', x, _) ← elabAtom ctx o (some t)
+        return (wrap bs' (← test x i), .bool)
+    let alts ← (vs.zipIdx).mapM fun (v, i) => do
+      let alt ← `(Parser.Term.matchAltExpr| | $(mkIdent v.ctor):ident => $(quote i):num)
+      return (⟨alt.raw⟩ : TSyntax ``Parser.Term.matchAlt)
+    return ← elabEnumMatch ctx stx bs a E t alts (some .bool) fun _ rhs _ => do
+      return (← test b rhs.isNatLit?.get!, .bool)
   let (b₁, ctx, xa) ← atomIdent ctx stx[0] a t
   let (b₂, ctx, xb) ← atomIdent ctx stx[2] b t
-  -- The seeded bug `enum-eq-ne` answers `true` for different constructors.
   let tt := mkIdent `true
-  let ne := if ← doMutant "enum-eq-ne" then tt else mkIdent `false
+  let ne := if mutant then tt else mkIdent `false
   let alts ← vs.mapM fun v => do
     let c := mkIdent v.ctor
     let inner ← `(match $(⟨xb⟩):term with | $c:ident => $tt | _ => $ne)
@@ -4588,11 +4615,15 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
   -- then delta-expanded to a `match`.
   let env0 ← getEnv
   let isSplit (n : Name) : Bool := match n with
-    | .str _ s => s.startsWith "split" && (lookupAdt env0 n.getPrefix).isSome
+    | .str _ s => (s.startsWith "split" || s.startsWith "test") &&
+        (lookupAdt env0 n.getPrefix).isSome
+    | _ => false
+  let isTest (n : Name) : Bool := match n with
+    | .str _ s => s.startsWith "test" && (lookupAdt env0 n.getPrefix).isSome
     | _ => false
   let enums := (dataConsts.filter isSplit).map (·.getPrefix) |>.eraseDups
   let lemmas := commonLemmas ++ (if isPure then runLemmas else denoteMLemmas) ++ calleeLemmas ++
-    enums.map (· ++ `mpMatch_eq)
+    enums.map (· ++ `mpMatch_eq) ++ ((dataConsts.filter isTest).eraseDups.map (· ++ `fold))
   let unfolds := commonUnfolds ++ [expName] ++ body.externs ++ dataConsts.filter (!isSplit ·)
   let retCarrier := expSTy.carrier
   let stateM (α : Expr) := mkApp2 (mkConst ``StateM [0]) (mkConst ``World) α

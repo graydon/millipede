@@ -42,6 +42,10 @@ for each arena value.
 Each of the following is described in the design or a plan and does not exist in the code.
 
 Surface and tooling:
+- `a == b` on two enum variables runs the `match` on `a` before one test of `b`. One comparison of
+  the two tags needs a charge that depends on the tags, because Flat's ticks are fixed when the
+  program is compiled and must equal Core's steps. A value of 2 bytes, such as `Cls` in
+  Examples/Httpd, is not kept in frame slots, because Flat loads and stores only 1 or 8 bytes.
 - The kernel's check of a function's normal-form equation grows as the size of the body times its
   depth, and takes about 20 s at eighty jumping statements (Tests/LongBodies.lean has 32). A
   generic definition's `wf` is still decided by the first checker for each instance.

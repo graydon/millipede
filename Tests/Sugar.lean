@@ -250,6 +250,11 @@ mp def sameMeth (a b : Meth) : Bool := a != b
 example : (sameMeth .post .post).run = false := rfl
 example : (sameMeth .post .other).run = true := rfl
 
+/-- A comparison with a constructor is one test of the tag. -/
+mp def isPost (m : Meth) : Bool := m == .post
+example : isPost.exp = .case (.var .here) Meth.test2 (.atom (.lit true)) (.atom (.lit false)) :=
+  rfl
+
 /-- error: equality on an enum needs constructors without fields, but `Millipede.Tests.Sugar.Cmd.add` has one -/
 #guard_msgs in
 mp def cmdEq (a b : Cmd) : Bool := a == b

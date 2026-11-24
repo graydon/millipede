@@ -228,8 +228,9 @@ be shifted, so a shift of a byte is written by widening it, shifting and narrowi
 
 The comparisons `==`, `!=`, `<`, `<=`, `>` and `>=` give a `Bool`. Equality is defined on words,
 bytes and `Bool`, and on an enum whose constructors have no fields, where `a == b` is true when
-both are the same constructor. It is the `match` of `a` whose arm for each constructor `c` is
-`match b with | c => true | _ => false`. `a && b` and `a || b` evaluate `b` only when `a` does not decide the
+both are the same constructor. When one side is a constructor, the comparison is one test of the
+other side's tag; otherwise it is a `match` on `a` whose arm for each constructor tests the tag of
+`b` once. `a && b` and `a || b` evaluate `b` only when `a` does not decide the
 result, so `b` may carry an obligation that holds only when it is evaluated:
 
 ```lean
