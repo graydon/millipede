@@ -13,7 +13,7 @@ check at these counts and their potential, and it is the check `compile` runs.
 
 namespace Millipede.X64
 
-open Sel (calleeFrame resLen)
+open Sel (calleeFrame)
 
 /-- The machine instructions executed for Lin instruction `ins` of the running function `fn`
 with `k` register locations. It is the length of the selected block, except that a `call` also
@@ -94,7 +94,7 @@ def budgetOkFast (k c : Nat) (κ : CostModel) (P : Lin.Prog) (mb : Sel.Flags := 
   funext k c κ P mb
   have h := instrsArr_agree (kcUsed k c P mb).1 (kcUsed k c P mb).2 mb (RegAlloc.Live.of P) P
   simp only [budgetOk, budgetOkFast, budgetAt, Sel.budgetOk, Sel.potential, counts,
-    Sel.natAt_retLens_eq, Sel.potentialOf_congr h, Sel.funsOk_congr h]
+    RegAlloc.natAt_retLens_eq, Sel.potentialOf_congr h, Sel.funsOk_congr h]
   rfl
 
 end Millipede.X64

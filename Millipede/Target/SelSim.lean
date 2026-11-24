@@ -426,9 +426,9 @@ theorem select_stack (hS : S.Laws) {m₀ : MState A.isa.Regs} (hI : S.Init m₀)
 /-! ## Instructions per reactor step -/
 
 theorem codeOk_spec {C : Counts} {κ : CostModel} {P : Lin.Prog} {N : Cert} {i : Nat} {fn : Lin.Fn} :
-    ∀ (code : List Lin.Instr) (pc0 : Nat), codeOk (C.ins P) (resLen P) κ N i fn pc0 code = true →
+    ∀ (code : List Lin.Instr) (pc0 : Nat), codeOk (C.ins P) (RegAlloc.retLen P) κ N i fn pc0 code = true →
       ∀ k ins, code[k]? = some ins → ∀ v, N i (pc0 + k) = some v →
-        instrOk (C.ins P) (resLen P) κ N i (pc0 + k) fn v ins = true
+        instrOk (C.ins P) (RegAlloc.retLen P) κ N i (pc0 + k) fn v ins = true
   | [], _, _, k, ins, h, _, _ => by simp at h
   | ins' :: rest, pc0, h, k, ins, hk, v, hv => by
     simp only [codeOk, Bool.and_eq_true] at h
@@ -439,8 +439,8 @@ theorem codeOk_spec {C : Counts} {κ : CostModel} {P : Lin.Prog} {N : Cert} {i :
       grind
 
 theorem funsOk_spec {C : Counts} {κ : CostModel} {P : Lin.Prog} {N : Cert} :
-    ∀ (fs : List Lin.Fn) (i0 : Nat), funsOk (C.ins P) (resLen P) κ N i0 fs = true →
-      ∀ k fn, fs[k]? = some fn → codeOk (C.ins P) (resLen P) κ N (i0 + k) fn 0 fn.code = true
+    ∀ (fs : List Lin.Fn) (i0 : Nat), funsOk (C.ins P) (RegAlloc.retLen P) κ N i0 fs = true →
+      ∀ k fn, fs[k]? = some fn → codeOk (C.ins P) (RegAlloc.retLen P) κ N (i0 + k) fn 0 fn.code = true
   | [], _, _, k, fn, hk => by simp at hk
   | f :: fs, i0, h, k, fn, hk => by
     simp only [funsOk, Bool.and_eq_true] at h
@@ -454,7 +454,7 @@ theorem budgetOk_spec {C : Counts} {κ : CostModel} {P : Lin.Prog} {N : Cert}
     (h : budgetOk C κ P N = true) :
     (∃ v, N P.main 0 = some v ∧ (C.entry P : Int) + v ≤ 0) ∧
       ∀ i fn, P.funs[i]? = some fn → ∀ pc ins, fn.code[pc]? = some ins → ∀ v, N i pc = some v →
-        instrOk (C.ins P) (resLen P) κ N i pc fn v ins = true := by
+        instrOk (C.ins P) (RegAlloc.retLen P) κ N i pc fn v ins = true := by
   simp only [budgetOk, Bool.and_eq_true] at h
   refine ⟨?_, fun i fn hf pc ins hi v hv => ?_⟩
   · have h1 := h.1
@@ -474,13 +474,13 @@ Each activation contributes the certificate of its return position and the resul
 run after the return. -/
 def stackPot : Nat → List Lin.Act → Int
   | _, [] => 0
-  | g, a :: st => (resLen P g : Int) + (N a.fn a.pc).getD 0 + stackPot a.fn st
+  | g, a :: st => (RegAlloc.retLen P g : Int) + (N a.fn a.pc).getD 0 + stackPot a.fn st
 
 /-- Every suspended activation's return position is certified, and its share of the potential
 is not negative. -/
 def StackOk : Nat → List Lin.Act → Prop
   | _, [] => True
-  | g, a :: st => (∃ v, N a.fn a.pc = some v ∧ 0 ≤ (resLen P g : Int) + v) ∧ StackOk a.fn st
+  | g, a :: st => (∃ v, N a.fn a.pc = some v ∧ 0 ≤ (RegAlloc.retLen P g : Int) + v) ∧ StackOk a.fn st
 
 /-- The potential of a Lin state. -/
 def pot (s : Lin.State) : Int := (N s.fn s.pc).getD 0 + stackPot P N s.fn s.stack
@@ -516,14 +516,14 @@ theorem pot_step {C : Counts} {κ : CostModel} {P : Lin.Prog} {N : Cert}
   obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp hp.1
   have hok := (budgetOk_spec hb).2 s.fn fn hf s.pc ins hi v hv
   have := stackPot_nonneg s.fn s.stack hp.2
-  have hrl : resLen P s.fn = fn.ret.length := by simp [resLen, hf]
+  have hrl : RegAlloc.retLen P s.fn = fn.ret.length := by simp [RegAlloc.retLen, hf]
   cases ins
   case jz o l =>
     cases o <;> grind [Lin.exec, pot, stackPot, PotOk, instrOk, succOk, Operand.eval]
   case ext sym nr x args =>
     have := Flat.extRun_halted ω sym nr args s.frame s.mem hh
-    cases nr <;> grind [Lin.exec, pot, stackPot, PotOk, StackOk, instrOk, resLen, succOk]
-  all_goals grind [Lin.exec, pot, stackPot, PotOk, StackOk, instrOk, resLen, succOk]
+    cases nr <;> grind [Lin.exec, pot, stackPot, PotOk, StackOk, instrOk, RegAlloc.retLen, succOk]
+  all_goals grind [Lin.exec, pot, stackPot, PotOk, StackOk, instrOk, RegAlloc.retLen, succOk]
 
 section Rc
 variable {N : Cert}

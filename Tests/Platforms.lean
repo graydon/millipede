@@ -1,6 +1,7 @@
 import Millipede.Top.Examples
 import Millipede.Object.Elf.Laws
 import Tests.MachO
+import Millipede.Target.A64.MacOSProof
 
 set_option mp.autoSafe false
 
@@ -34,15 +35,15 @@ open Millipede
 
 /-- The oracle of a program that reads `inp`: `read` returns the next bytes, at most the
 capacity, `write` reports every byte written, and on `write` to descriptor `failFd` it reports
-the error `-9`. -/
-def inputOracle (inp : List UInt8) (failFd : UInt64 := 99) : Oracle :=
+the error `err`. -/
+def inputOracle (inp : List UInt8) (failFd : UInt64 := 99) (err : UInt64 := 0 - 9) : Oracle :=
   ⟨fun hist c =>
     if c.sym = "read" then
       let used := (hist.filter (·.sym = "read")).foldl (fun a e => a + (e.bytesOut.headD []).length) 0
       let bs := (inp.drop used).take (c.outCaps.headD 0)
       ⟨UInt64.ofNat bs.length, [bs]⟩
     else if c.sym = "write" then
-      if c.args.headD 0 = failFd then ⟨0 - 9, []⟩ else ⟨UInt64.ofNat (c.bytesIn.headD []).length, []⟩
+      if c.args.headD 0 = failFd then ⟨err, []⟩ else ⟨UInt64.ofNat (c.bytesIn.headD []).length, []⟩
     else ⟨0, []⟩⟩
 
 /-- How a run of the machine model ended. -/
@@ -184,6 +185,31 @@ mp def statusInit : Unit :=
 /-- `exit(write(1, "hi\n"))`, whose exit status is the result of its `write`, so that it shows the
 result word a program receives. -/
 def status : Program := ⟨Ty.unit, statusInit.exp, Examples.keepUnit.exp⟩
+
+/-- The trace of the image of `status` for `t` under `ω`, when the model runs it to `exit`. -/
+def statusTrace (t : Target) (ω : Oracle) : Option (List Event) :=
+  match compile status t with
+  | .ok b => match runImage t ω b.data.toList with
+    | .ok (evs, .halted, _) => some evs
+    | _ => none
+  | .error _ => none
+
+/-! When `write` fails with `-9`, the source and the macOS image exit with status `-9`, but the
+Windows image exits with `2^64 - 1`, because `WriteFile` reports only that it failed. When the
+failure is reported as `2^64 - 1`, which `Oracle.WinResults` allows, the Windows image agrees with
+the source. -/
+
+#guard statusTrace arm64MacOS (inputOracle input 1) = some (status.events (inputOracle input 1) 0)
+#guard (statusTrace x64Windows (inputOracle input 1)).map (·.getLast?.map (·.args)) =
+  some (some [0 - 1])
+#guard (status.events (inputOracle input 1) 0).getLast?.map (·.args) = some [0 - 9]
+#guard statusTrace x64Windows (inputOracle input 1 (0 - 1)) =
+  some (status.events (inputOracle input 1 (0 - 1)) 0)
+
+/-- At a typical address the routine `mp_mac_sys` resolves to the instructions `A64.Mac.sysIs`
+that the proof of `A64.Mac.sys_ok` runs. -/
+example : Asm.resolveAt A64.arch (A64.Mac.sysFn.refAddr (fun _ => none) 0x100004000) 0x100004000
+    A64.Mac.sysFn.code = some A64.Mac.sysIs := by rfl
 
 /-- The programs of the tests: the registry's and `status`. -/
 def progs : List (String × Program) :=

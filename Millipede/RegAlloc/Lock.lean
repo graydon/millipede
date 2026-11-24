@@ -94,6 +94,12 @@ namespace Millipede.RegAlloc
 
 open Lin (Prog)
 
+/-- The number of words function `g` returns, which is `0` for a missing function. -/
+def retLen (P : Prog) (g : Nat) : Nat := ((P.funs[g]?).map fun f => f.ret.length).getD 0
+
+theorem natAt_retLens_eq (P : Prog) : Lin.natAt P.retLens = retLen P := by
+  funext g; simp [retLen]
+
 /-! ## Refinements -/
 
 /-- A refinement of Lin program `P` by `P'`. It is an indexed relation of states that holds

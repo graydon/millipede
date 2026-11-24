@@ -625,7 +625,7 @@ def budgetOkFast (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) : Bool :=
   funext k c P mb
   have h := instrsArr_agree (kcUsed k c P mb).1 (kcUsed k c P mb).2 mb (Live.of P) P
   simp only [budgetOk, budgetOkFast, budgetAt, Sel.budgetOk, Sel.potential, counts,
-    Sel.natAt_retLens_eq, Sel.natAt_frames_eq, Sel.potentialOf_congr h, Sel.funsOk_congr h]
+    natAt_retLens_eq, Sel.natAt_frames_eq, Sel.potentialOf_congr h, Sel.funsOk_congr h]
   rfl
 
 end Millipede.RegAlloc.A64Reg

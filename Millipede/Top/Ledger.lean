@@ -89,7 +89,9 @@ def LedgerTarget.of (t : Target) : LedgerTarget :=
         "  by the Windows x64 convention; each model function checks the stack alignment and the null",
         "  OVERLAPPED pointer, writes its shadow space, makes the Linux-shaped call (exit, write or read of",
         "  descriptor -10 - handle) and returns as the Windows function does. Evidence: scripts/win-check.sh",
-        "  compares runs under wine with the x64 Linux images and the model's runs with the Linux model's."],
+        "  compares runs under wine with the x64 Linux images and the model's runs with the Linux model's.",
+        "  The statement assumes every result word of the oracle is below 2^63 or equals 2^64 - 1, since a",
+        "  failed WriteFile or ReadFile returns 2^64 - 1, and a data region shorter than 2^31 bytes."],
       isaText := [
         "- ISA model (Millipede/Target/X64/*): x64 subset, canonical encodings only. Evidence: objdump cross-check",
         "  (scripts/x64-encode-check.sh) and co-simulation with qemu (scripts/cosim.sh)."],

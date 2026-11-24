@@ -1,4 +1,5 @@
 import Millipede.Compile.Lin
+import Millipede.RegAlloc.Lock
 
 /-!
 # The instruction budget of selected code
@@ -42,9 +43,6 @@ structure Counts where
 
 /-- The frame size of Lin function `g`, or 0 when it is missing. -/
 def calleeFrame (P : Lin.Prog) (g : Nat) : Nat := ((P.funs[g]?).map Lin.Fn.frame).getD 0
-
-/-- The number of words function `g` returns, or 0 when it is missing. -/
-def resLen (P : Lin.Prog) (g : Nat) : Nat := ((P.funs[g]?).map fun f => f.ret.length).getD 0
 
 /-- A potential certificate, which gives `N i pc` for position `pc` of function `i`, or `none`
 for an unreached position. -/
@@ -108,10 +106,7 @@ check. -/
 def budgetOk (κ : CostModel) (P : Lin.Prog) (N : Cert) : Bool :=
   (match N P.main 0 with
    | some v => decide ((C.entry P : Int) + v ≤ 0)
-   | none => false) && funsOk (C.ins P) (resLen P) κ N 0 P.funs
-
-theorem natAt_retLens_eq (P : Lin.Prog) : Lin.natAt P.retLens = resLen P := by
-  funext g; simp [resLen]
+   | none => false) && funsOk (C.ins P) (RegAlloc.retLen P) κ N 0 P.funs
 
 theorem natAt_frames_eq (P : Lin.Prog) : Lin.natAt P.frames = calleeFrame P := by
   funext g; simp [calleeFrame]
@@ -200,7 +195,7 @@ def potentialOf (ins : InsCount) (rl : Nat → Nat) (κ : CostModel) (fs : List 
   iterate ins rl κ fs (fs.length + 64) (fs.map fun fn => Array.replicate fn.code.length none).toArray
 
 /-- A certificate for `budgetOk C κ P`. -/
-def potential (κ : CostModel) (P : Lin.Prog) : Table := potentialOf (C.ins P) (resLen P) κ P.funs
+def potential (κ : CostModel) (P : Lin.Prog) : Table := potentialOf (C.ins P) (RegAlloc.retLen P) κ P.funs
 
 /-! ## Counts that agree on the program
 

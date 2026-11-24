@@ -12,9 +12,8 @@ a theorem proves it or when it is listed here.
 - `CompileAccepts.Statement` — Millipede/Top/Accept.lean — that the default `compile` accepts
   `revchunks`: the kernel does not finish the budget potential `Sel.potential` (20 minutes).
   Checked by `#guard` in Tests/Witness.lean.
-- `X64Windows.Sound.Statement` — Millipede/Top/Platforms.lean — `compile_sound` for x64 Windows: not proved that a call of the routine `mp_win_sys` through the model of `kernel32.dll` does what `syscall` does in the x64 Linux simulation, that the start sequence leaves the loader model's registers, nor the loader start for `Pe.loadSys`. Tested by scripts/win-check.sh.
-- `A64MacOS.Sound.Statement` — Millipede/Top/Platforms.lean — `compile_sound` for arm64 macOS: not proved that `bl mp_mac_sys` does what `svc #0` does in the arm64 Linux simulation, that the start sequence leaves the loader model's registers, nor the loader start for `MachO.loadStart`. Tested by scripts/macos-check.sh.
-- `Exp.cost_le_ones.Statement` — Millipede/Format/Cost.lean — that the static cost under a cost model is at most its largest constant times the cost under `CostModel.ones`, which would carry the step bounds of `mp format steps` to every cost model: the induction over `Exp` needs a monotonicity lemma for each of its 21 constructors, which is not written.
+- `X64Windows.Sound.Statement` — Millipede/Top/Platforms.lean — `compile_sound` for x64 Windows, for oracles whose result words are below `2^63` or `2^64 - 1` and programs whose data region is shorter than `2^31` bytes; the unrestricted statement is false because the routine returns `2^64 - 1` for every failure (Tests/Platforms.lean, `statusTrace`): not proved that a call of the routine `mp_win_sys` through the model of `kernel32.dll` does what `syscall` does in the x64 Linux simulation, that the start sequence leaves the loader model's registers, nor the loader start for `Pe.loadSys`. Tested by scripts/win-check.sh.
+- `A64MacOS.Sound.Statement` — Millipede/Top/Platforms.lean — `compile_sound` for arm64 macOS: the machine-level comparison of `bl mp_mac_sys` with `svc #0` is proved (`A64.Mac.sys_ok`, `A64.Mac.sys_exit`), but not its use in the selection simulation, whose shared extern-call proofs (Millipede/Target/SelExt.lean) take the system call to be one instruction, nor that the loaded routine is `A64.Mac.sysIs` at every address, that the start sequence leaves the loader model's registers, or the loader start for `MachO.loadStart`. Tested by scripts/macos-check.sh.
 - `httpd.stepBound.Statement` — Examples/Httpd/Cost.lean — that each reactor step of the server takes at most 100,000,000 steps under `X64.κ`: it needs a cost contract for each function on the path from `step` to `scan` and the sum of the bytes that the scans of one request search, which is about seven times the request; the source semantics takes 1,474,266 steps in the largest step of a request with 18 headers.
 
 ## Still refused by `compile` (open)
@@ -69,6 +68,10 @@ Surface and tooling:
   program reaches, so a client that changes those recompiles the module that defines the function.
   The linker keeps every function of an object, so a program linked from modules holds functions
   it never calls.
+- A program compiled module by module is proved sound only through a check that runs the
+  whole-program backend on the modules' functions and compares the bytes, so the proved path costs
+  at least a whole compile, and `mpc --link` does not run the check. A proof that each module's
+  passes agree with the whole program's would make the check unnecessary.
 - There is no label polymorphism: a function whose signature declares labels may be called only
   with arguments at most those labels, and one that declares none is checked again through its
   body. A call of a function checked under another policy checks the callee's body again. An `if`

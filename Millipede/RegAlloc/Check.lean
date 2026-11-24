@@ -112,9 +112,6 @@ the target's list holds what position `y` of the source's list holds. -/
 def argsOk (M E : LocMap) (args args' : List Operand) : Bool :=
   E.all fun p => opOk M (args.getD p.1 (.imm 0)) (args'.getD p.2 (.imm 0))
 
-/-- The number of words function `g` returns, which is `0` for a missing function. -/
-def retLen (P : Prog) (g : Nat) : Nat := ((P.funs[g]?).map fun f => f.ret.length).getD 0
-
 /-- The local check of instruction `ins` against its target `ins'` at position `pc` of function
 `i`, whose returned operands are `ret` and in the target `ret'`, where function `g` of the source
 returns `rl g` words. -/
@@ -205,9 +202,6 @@ def check (P P' : Prog) (maps : Array (Array LocMap)) : Bool :=
 
 The checks look a callee up in the list of functions at every call. The compiled checker
 instead puts the functions in an array once, and `@[csimp]` lemmas prove it equal. -/
-
-theorem natAt_retLens_eq (P : Prog) : Lin.natAt P.retLens = retLen P := by
-  funext g; simp [retLen]
 
 /-- `wfCheck` with the functions in an array, which is what the compiled code runs. -/
 def wfCheckFast (P : Prog) : Bool :=
