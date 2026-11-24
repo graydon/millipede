@@ -99,6 +99,7 @@ import Tests.AutoScale
 import Tests.Scale
 import Tests.CheckScale
 import Tests.LowerTab
+import Tests.TableScale
 import Tests.SlotBind
 import Tests.LabelsSig
 import Tests.LabelsChain

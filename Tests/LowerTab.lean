@@ -119,7 +119,7 @@ def isTab {κ : CostModel} {φ : FrameModel} : Opt.OptSt κ φ → Bool
   | .tab _ _ => true
   | _ => false
 
-#guard isTab (Opt.Config.all.optimizeT x64Linux.κ x64Linux.φ eProg eProg.fnTable eProg.coh)
+#guard isTab (Opt.Config.all.optimizeT x64Linux.κ x64Linux.φ eProg eProg.fnTable eProg.coh eProg.distinct)
 
 /-- `inline` alone, the last candidate before the source. -/
 def inlOnly : Opt.Config := { on := ["inline"] }
@@ -131,7 +131,7 @@ def inlTab {κ : CostModel} {φ : FrameModel} : Opt.OptSt κ φ → Bool
 
 -- after `inline` alone the doubling family is lowered through the table of the inlined bodies,
 -- since `fold` changes none of them, and it compiles within a minute
-#guard inlTab (inlOnly.optimizeT x64Linux.κ x64Linux.φ eProg eProg.fnTable eProg.coh)
+#guard inlTab (inlOnly.optimizeT x64Linux.κ x64Linux.φ eProg eProg.fnTable eProg.coh eProg.distinct)
 #eval show IO Unit from do
   let t0 ← IO.monoMsNow
   let o : Compile.Options := { opt := inlOnly }
@@ -416,7 +416,7 @@ def wEntry : Entry := mp_entry% "wprog" "" wProg
 /-- The optimised `wProg`. -/
 def wOpt : Program := Opt.Config.all.optimize x64Linux.κ x64Linux.φ wProg
 
-#guard isTab (Opt.Config.all.optimizeT x64Linux.κ x64Linux.φ wProg wProg.fnTable wProg.coh)
+#guard isTab (Opt.Config.all.optimizeT x64Linux.κ x64Linux.φ wProg wProg.fnTable wProg.coh wProg.distinct)
 -- `inline` replaced the calls of `wWrap`, so the optimised program calls `wBig` directly
 #guard !(collectP wOpt).any (·.name == (``wWrap).toString)
 

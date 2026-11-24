@@ -10,7 +10,7 @@ body taken from a memo, which `Memo.build` fills with each function of the table
 is the rewritten term, and the table of the rewritten program is the table with each body
 rewritten, so the program stays in its table.
 
-A program in a sorted, closed table is a `TabProg`. Its step bounds and stack bound are computed
+A program in a closed table of distinct names is a `TabProg`. Its step bounds and stack bound are computed
 with each callee visited once, which is what the resource guard of `Pass.apply` compares.
 -/
 
@@ -28,14 +28,9 @@ theorem _root_.Millipede.FnTable.get?_mapDefs (g : BodyMap) (T : FnTable) (n : S
   simp only [FnTable.mapDefs, FnTable.get?, List.find?_map]
   rfl
 
-theorem _root_.Millipede.FnTable.sorted_mapDefs (g : BodyMap) : ∀ (T : FnTable), (T.mapDefs g).Sorted = T.Sorted
-  | [] => rfl
-  | [_] => rfl
-  | f :: f' :: T => by
-    have := FnTable.sorted_mapDefs g (f' :: T)
-    simp only [FnTable.mapDefs, List.map_cons] at this ⊢
-    simp only [FnTable.Sorted, FnDef.map_name]
-    exact congrArg _ this
+theorem _root_.Millipede.FnTable.distinct_mapDefs (g : BodyMap) (T : FnTable) :
+    (T.mapDefs g).Distinct ↔ T.Distinct := by
+  simp only [FnTable.Distinct, FnTable.mapDefs, List.pairwise_map, FnDef.map_name]
 
 /-- A term in `T` whose call sites are rewritten by `g` is in the table rewritten by `g`. -/
 theorem _root_.Millipede.Exp.inT_mapCalls {T : FnTable} (g : BodyMap) {Γ : List Ty} {t : Ty} {x : Exp Γ t}
@@ -127,7 +122,7 @@ def maker {T : FnTable} (hC : T.Closed) : Memo.Maker T S.Rel := fun look hl f hf
     simp only [FnDef.map, x.2.1]⟩
 
 /-- The rewritten table. -/
-def table {T : FnTable} (hs : T.Sorted = true) (M : Memo T S.Rel) : {T' : FnTable // T' = T.mapDefs S.G} :=
+def table {T : FnTable} (hs : T.Distinct) (M : Memo T S.Rel) : {T' : FnTable // T' = T.mapDefs S.G} :=
   ⟨T.attach.map fun f => (S.site M.look M.look_sound f.1.name f.1.body
       (FnTable.get?_of_mem T hs f.1 f.2)).1 |> fun b => ⟨f.1.name, f.1.ps, f.1.r, b⟩, by
     simp only [FnTable.mapDefs]
@@ -155,11 +150,11 @@ end Sweep
 
 /-! ## Programs in a table -/
 
-/-- A program in a sorted, closed table. -/
+/-- A program in a closed table of distinct names. -/
 structure TabProg where
   q : Program
   T : FnTable
-  sorted : T.Sorted = true
+  distinct : T.Distinct
   closed : T.Closed
   hi : q.init.InT T
   hs : q.step.InT T
@@ -195,10 +190,10 @@ def sweep (S : Sweep) (tp : TabProg) :
   let M := Memo.build tp.closed (S.maker tp.closed)
   let i := S.top M.look M.look_sound tp.q.init tp.hi
   let s := S.top M.look M.look_sound tp.q.step tp.hs
-  let T' := S.table tp.sorted M
+  let T' := S.table tp.distinct M
   ⟨{ q := { tp.q with init := i.1.1, step := s.1.1 }
      T := T'.1
-     sorted := by rw [T'.2, FnTable.sorted_mapDefs]; exact tp.sorted
+     distinct := by rw [T'.2, FnTable.distinct_mapDefs]; exact tp.distinct
      closed := by rw [T'.2]; exact S.closed_mapDefs tp.closed
      hi := by rw [T'.2]; simp only [i.2.1]; exact S.inT_bu tp.hi
      hs := by rw [T'.2]; simp only [s.2.1]; exact S.inT_bu tp.hs }, by

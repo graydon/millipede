@@ -561,7 +561,7 @@ def Compile.frontT (o : Compile.Options) {p : Program} (t : Target) (tb : Compil
   else
     ⟨(o.opt :: if o.fallback then o.opt.prefixes else []).map
       fun c => (c, ⟨fun _ => if c.passes.isEmpty then Compile.lowerAtT tb
-        else Compile.lowerAtSt (c.optimizeT t.κ t.φ p tb.T tb.coh)⟩), !o.fallback⟩
+        else Compile.lowerAtSt (c.optimizeT t.κ t.φ p tb.T tb.coh tb.distinct)⟩), !o.fallback⟩
 
 theorem Compile.frontT_eq (o : Compile.Options) {p : Program} (t : Target) (tb : Compile.Table p) :
     Compile.frontT o t tb = Compile.front o p t := by

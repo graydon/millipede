@@ -4,7 +4,7 @@ import Millipede.Opt.TabInline
 # The optimiser over a table
 
 `Config.optimizeT` runs the passes of a configuration as `Config.optimize` does, on a program in a
-sorted, closed table, and visits each function of the table once per pass. Its state is a program
+closed table of distinct names, and visits each function of the table once per pass. Its state is a program
 in a table with its bounds, a program after `inline` that waits for `fold`, or a plain program. A
 pass that cannot be done through the table, such as a pass other than `fold` after `inline`, or
 `inline` whose call sites are not good, turns the state into the plain program, on which the
@@ -74,7 +74,7 @@ def InlProg.table {κ : CostModel} {φ : FrameModel} (ip : InlProg κ φ) :
     {T' : FnTable // T' = T1 ip.tp.T} :=
   let L : ILook κ φ ip.tp.T := ⟨ip.M.look, ip.M.look_sound⟩
   ⟨ip.tp.T.attach.map fun f =>
-      ⟨f.1.name, f.1.ps, f.1.r, (L.t1 f.1.name f.1.body (FnTable.get?_of_mem ip.tp.T ip.tp.sorted f.1 f.2)).1⟩, by
+      ⟨f.1.name, f.1.ps, f.1.r, (L.t1 f.1.name f.1.body (FnTable.get?_of_mem ip.tp.T ip.tp.distinct f.1 f.2)).1⟩, by
     simp only [T1, FnTable.mapDefs]
     conv => rhs; rw [← List.attach_map_subtype_val ip.tp.T]
     rw [List.map_map]
@@ -97,7 +97,7 @@ def InlProg.fold {κ : CostModel} {φ : FrameModel} (ip : InlProg κ φ) :
   let T' := ip.table
   ⟨{ q := { ip.tp.q with init := foldNC ip.ji.1, step := foldNC ip.js.1 }
      T := T'.1
-     sorted := by rw [T'.2, T1, FnTable.sorted_mapDefs]; exact ip.tp.sorted
+     distinct := by rw [T'.2, T1, FnTable.distinct_mapDefs]; exact ip.tp.distinct
      closed := by rw [T'.2]; exact T1_closed ip.good
      hi := by rw [T'.2]; exact fun g hg => ip.hi g (foldNC_calls _ g hg)
      hs := by rw [T'.2]; exact fun g hg => ip.hs g (foldNC_calls _ g hg) }, by
@@ -114,7 +114,7 @@ def InlProg.tab0 {κ : CostModel} {φ : FrameModel} (ip : InlProg κ φ) :
     have hg' := hg
     let T' : {T' : FnTable // T' = ip.tp.T.mapDefs BI} :=
       ⟨ip.tp.T.attach.map fun f =>
-        ⟨f.1.name, f.1.ps, f.1.r, (L.b1 f.1.name f.1.body (FnTable.get?_of_mem ip.tp.T ip.tp.sorted f.1 f.2)).1⟩, by
+        ⟨f.1.name, f.1.ps, f.1.r, (L.b1 f.1.name f.1.body (FnTable.get?_of_mem ip.tp.T ip.tp.distinct f.1 f.2)).1⟩, by
         simp only [FnTable.mapDefs]
         conv => rhs; rw [← List.attach_map_subtype_val ip.tp.T]
         rw [List.map_map]
@@ -123,7 +123,7 @@ def InlProg.tab0 {κ : CostModel} {φ : FrameModel} (ip : InlProg κ φ) :
         rfl⟩
     some ⟨{ q := { ip.tp.q with init := bi.1.1, step := bs.1.1 }
             T := T'.1
-            sorted := by rw [T'.2, FnTable.sorted_mapDefs]; exact ip.tp.sorted
+            distinct := by rw [T'.2, FnTable.distinct_mapDefs]; exact ip.tp.distinct
             closed := by
               rw [T'.2]
               intro n f' hf'
@@ -341,28 +341,26 @@ theorem rounds_prog (Ps : List PassT) : ∀ (n : Nat) (s : OptSt κ φ),
   | 0, _ => rfl
   | n + 1, s => by simp only [rounds, Opt.rounds, rounds_prog Ps n, applyAll_prog]
 
-/-- The state of a program in a table, or of the plain program when it is not in a sorted, closed
+/-- The state of a program in a table, or of the plain program when it is not in a closed
 table. -/
-def start (κ : CostModel) (φ : FrameModel) (p : Program) (T : FnTable) (h : p.Coh T) :
-    OptSt κ φ :=
+def start (κ : CostModel) (φ : FrameModel) (p : Program) (T : FnTable) (h : p.Coh T)
+    (hd : T.Distinct) : OptSt κ φ :=
   let ix := T.index
-  if hs : T.Sorted = true then
-    if hc : (T.all fun f => f.body.allIn ix) = true then
-      if hi : p.init.allIn ix = true then
-        if hst : p.step.allIn ix = true then
-          let closed : T.Closed := fun n f hf =>
-            Exp.inT_of_allIn f.body (h.1 n f hf)
-              (List.all_eq_true.1 hc f (List.mem_of_find?_eq_some hf))
-          let tp : TabProg := ⟨p, T, hs, closed, Exp.inT_of_allIn _ h.2.1 hi,
-            Exp.inT_of_allIn _ h.2.2 hst⟩
-          .tab tp (tp.bounds κ φ)
-        else .plain p
+  if hc : (T.all fun f => f.body.allIn ix) = true then
+    if hi : p.init.allIn ix = true then
+      if hst : p.step.allIn ix = true then
+        let closed : T.Closed := fun n f hf =>
+          Exp.inT_of_allIn f.body (h.1 n f hf)
+            (List.all_eq_true.1 hc f (List.mem_of_find?_eq_some hf))
+        let tp : TabProg := ⟨p, T, hd, closed, Exp.inT_of_allIn _ h.2.1 hi,
+          Exp.inT_of_allIn _ h.2.2 hst⟩
+        .tab tp (tp.bounds κ φ)
       else .plain p
     else .plain p
   else .plain p
 
 theorem start_prog (κ : CostModel) (φ : FrameModel) (p : Program) (T : FnTable)
-    (h : p.Coh T) : (start κ φ p T h).prog = p := by
+    (h : p.Coh T) (hd : T.Distinct) : (start κ φ p T h hd).prog = p := by
   unfold start; simp only; repeat (first | rfl | split)
 
 end OptSt
@@ -370,15 +368,16 @@ end OptSt
 /-- `Config.optimize` for a program with a table, which applies the passes to each function of the
 table once while the program stays in a table. -/
 def Config.optimizeT (o : Config) (κ : CostModel) (φ : FrameModel) (p : Program) (T : FnTable)
-    (h : p.Coh T) : OptSt κ φ :=
-  if o.passes.isEmpty then OptSt.start κ φ p T h
-  else OptSt.rounds o.passesT o.rounds (OptSt.start κ φ p T h)
+    (h : p.Coh T) (hd : T.Distinct) : OptSt κ φ :=
+  if o.passes.isEmpty then OptSt.start κ φ p T h hd
+  else OptSt.rounds o.passesT o.rounds (OptSt.start κ φ p T h hd)
 
 theorem Config.optimizeT_prog (o : Config) (κ : CostModel) (φ : FrameModel) (p : Program)
-    (T : FnTable) (h : p.Coh T) : (o.optimizeT κ φ p T h).prog = o.optimize κ φ p := by
+    (T : FnTable) (h : p.Coh T) (hd : T.Distinct) :
+    (o.optimizeT κ φ p T h hd).prog = o.optimize κ φ p := by
   unfold Config.optimizeT Config.optimize
   split
-  · exact OptSt.start_prog κ φ p T h
+  · exact OptSt.start_prog κ φ p T h hd
   · rw [OptSt.rounds_prog, OptSt.start_prog, Config.passesT_map]
 
 end Millipede.Opt

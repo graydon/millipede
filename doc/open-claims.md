@@ -64,8 +64,8 @@ Surface and tooling:
   each call site. That a table name carries one body is checked by `mp program` and proved by the
   kernel's check of `p.coh`, not proved of the naming. After `inline` without a following `fold`, a program
   in which `fold` would change the call sites of an inlined body is lowered at each call site. The
-  kernel check of `p.coh` grows linearly in the number of functions, about 17 ms each, most of it
-  in the string comparisons of `FnTable.Sorted`.
+  kernel's checks of `p.distinct` and `p.coh` grow linearly in the number of functions, about 5 ms
+  each for names of sixty characters, 3 ms of it in `p.distinct` and 2 ms in `p.coh`.
 - A generic function is lowered only at the instances the program reaches, so a client that reaches
   a new instance recompiles the module that defines the function. The linker keeps every function of an object, so a program linked from modules holds functions
   it never calls.

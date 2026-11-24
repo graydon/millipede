@@ -82,8 +82,10 @@ table to Lin. Structured control becomes labels and jumps, and each function of 
 a Lin function with a fixed frame size. A callee always has a smaller
 index than its caller, so a Lin program has no recursion, and its stack depth has a static bound.
 
-A program made by `mp program` comes with a table of its named functions and a proof that every
-call site of a name in the table carries the table's body. The frontend lowers a call to such a
+A program made by `mp program` comes with a table of its named functions, a proof that their names
+are distinct, and a proof that every call site of a name in the table carries the table's body.
+The kernel checks the names distinct from their code points, so the check costs a few
+milliseconds per function. The frontend lowers a call to such a
 function by looking up its key, which is the callee's name with the tail mode, parameter
 locations, watermark, frame and return operands of the site, and lowers the body only for a new
 key. The result is the table that `hoist` makes, so a callee reached along many call paths is

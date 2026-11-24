@@ -244,47 +244,108 @@ theorem Exp.coh_of_calls (T : FnTable) {Γ : List Ty} {t : Ty} (e : Exp Γ t)
     | exact ⟨FnTable.siteOk_coh h.1, by simp_all⟩
     | simp_all
 
-/-- The names of the table are in strictly increasing order. Each pair of neighbours is compared,
-so the kernel decides it with one comparison per function, and then a function's name finds that
+/-- The names of the table's functions are pairwise different, so a function's name finds that
 function. -/
-def FnTable.Sorted : FnTable → Bool
-  | f :: g :: fs => decide (f.name < g.name) && FnTable.Sorted (g :: fs)
-  | _ => true
+def FnTable.Distinct (T : FnTable) : Prop := T.Pairwise fun f g => f.name ≠ g.name
 
-theorem FnTable.sorted_pairwise : ∀ {T : FnTable}, T.Sorted = true →
-    T.Pairwise (fun f g => f.name < g.name)
-  | [], _ => .nil
-  | [_], _ => List.pairwise_singleton _ _
-  | f :: g :: fs, h => by
-    simp only [FnTable.Sorted, Bool.and_eq_true, decide_eq_true_eq] at h
-    have hp := FnTable.sorted_pairwise h.2
-    refine List.Pairwise.cons (fun x hx => ?_) hp
-    rcases List.mem_cons.1 hx with rfl | hx
-    · exact h.1
-    · exact String.lt_trans h.1 (List.rel_of_pairwise_cons hp hx)
-
-/-- In a sorted table, the function at index `i` is the one its name finds. -/
-theorem FnTable.get?_of_index (T : FnTable) (h : T.Sorted = true) (i : Nat) (f : FnDef)
-    (e : T[i]? = some f) : T.get? f.name = some f := by
-  have hm : f ∈ T := List.mem_of_getElem? e
-  have hp := FnTable.sorted_pairwise h
-  unfold FnTable.get?
-  clear e h
-  induction T with
-  | nil => cases hm
-  | cons g T ih =>
-    rcases List.mem_cons.1 hm with rfl | hm
-    · simp
-    · have hne : g.name ≠ f.name := String.ne_of_lt (List.rel_of_pairwise_cons hp hm)
-      have hb : (g.name == f.name) = false := by simpa using hne
-      rw [List.find?_cons, hb]
-      exact ih hm (List.Pairwise.of_cons hp)
-
-/-- In a sorted table, every function is the one its name finds. -/
-theorem FnTable.get?_of_mem (T : FnTable) (h : T.Sorted = true) (f : FnDef) (hf : f ∈ T) :
+/-- In a table of distinct names, every function is the one its name finds. -/
+theorem FnTable.get?_of_mem (T : FnTable) (h : T.Distinct) (f : FnDef) (hf : f ∈ T) :
     T.get? f.name = some f := by
-  obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hf
-  exact FnTable.get?_of_index T h i f hi
+  unfold FnTable.get?
+  induction T with
+  | nil => cases hf
+  | cons g T ih =>
+    rcases List.mem_cons.1 hf with rfl | hm
+    · simp
+    · have hb : (g.name == f.name) = false := by simpa using List.rel_of_pairwise_cons h hm
+      rw [List.find?_cons, hb]
+      exact ih (List.Pairwise.of_cons h) hm
+
+/-! ## Distinct names checked by the kernel
+
+The kernel compares two strings by decoding their bytes, which is slow, so `mp program` proves the
+names of its table distinct from their code points. It spells each name as a list of numbers, and
+the kernel checks that the name is the string of those code points, that each number is the code
+point of a character, and that a key computed from each list increases along the table. The key
+of a string's code points is a function of the string, so strictly increasing keys make the names
+distinct. The functions on lists of numbers apply the recursor of `List` directly, which the
+kernel evaluates without the auxiliary terms of structural recursion. -/
+
+/-- Whether a number is the code point of a character: below `0x110000` and not a surrogate. -/
+def codeValid (n : Nat) : Bool := n.blt 0xd800 || (Nat.blt 0xdfff n && n.blt 0x110000)
+
+/-- Whether every number of a list is the code point of a character. -/
+noncomputable def codesValid (l : List Nat) : Bool :=
+  @List.rec Nat (fun _ => Bool) true (fun n _ v => codeValid n && v) l
+
+/-- The key of a list of code points, the number whose digits in base `0x110001` are the code
+points plus one, the first digit the least significant. -/
+noncomputable def codesKey (l : List Nat) : Nat :=
+  @List.rec Nat (fun _ => Nat) 0 (fun n _ k => Nat.add (Nat.mul k 0x110001) (Nat.succ n)) l
+
+/-- The characters with the code points of a list. -/
+noncomputable def charsOfCodes (l : List Nat) : List Char :=
+  @List.rec Nat (fun _ => List Char) [] (fun n _ cs => Char.ofNat n :: cs) l
+
+theorem charsOfCodes_eq : ∀ l : List Nat, charsOfCodes l = l.map Char.ofNat
+  | [] => rfl
+  | n :: l => congrArg (Char.ofNat n :: ·) (charsOfCodes_eq l)
+
+/-- The string whose characters have the code points of a list. -/
+noncomputable def String.ofCodes (l : List Nat) : String := String.ofList (charsOfCodes l)
+
+/-- Every list holds code points of characters, and the keys of neighbouring lists increase. -/
+noncomputable def codesSorted : List (List Nat) → Bool
+  | a :: b :: r => codesValid a && Nat.blt (codesKey a) (codesKey b) && codesSorted (b :: r)
+  | [a] => codesValid a
+  | [] => true
+
+theorem codeValid_toNat {n : Nat} (h : codeValid n = true) : (Char.ofNat n).toNat = n := by
+  have hv : n.isValidChar := by
+    simp only [codeValid, Bool.or_eq_true, Bool.and_eq_true, Nat.blt_eq] at h
+    unfold Nat.isValidChar; omega
+  simp [Char.ofNat, hv, Char.ofNatAux, Char.toNat]
+
+/-- On code points of characters, the key is the key of the code points of the string. -/
+theorem codesKey_ofCodes : ∀ {l : List Nat}, codesValid l = true →
+    codesKey ((String.ofCodes l).toList.map Char.toNat) = codesKey l
+  | [], _ => by simp [String.ofCodes, charsOfCodes_eq]
+  | n :: l, h => by
+    have h' : codeValid n = true ∧ codesValid l = true := by
+      rw [← Bool.and_eq_true]; exact h
+    have ih := codesKey_ofCodes h'.2
+    simp only [String.ofCodes, String.toList_ofList, charsOfCodes_eq, List.map_cons] at ih ⊢
+    change Nat.add (Nat.mul (codesKey _) _) _ = Nat.add (Nat.mul (codesKey _) _) _
+    rw [ih, codeValid_toNat h'.1]
+
+theorem codesSorted_pairwise : ∀ {cs : List (List Nat)}, codesSorted cs = true →
+    (cs.Pairwise fun a b => codesKey a < codesKey b) ∧ ∀ a ∈ cs, codesValid a = true
+  | [], _ => by simp
+  | [a], h => by simpa [codesSorted] using h
+  | a :: b :: r, h => by
+    simp only [codesSorted, Bool.and_eq_true, Nat.blt_eq] at h
+    obtain ⟨hp, hv⟩ := codesSorted_pairwise h.2
+    refine ⟨List.Pairwise.cons (fun x hx => ?_) hp, fun x hx => ?_⟩
+    · rcases List.mem_cons.1 hx with rfl | hx
+      · exact h.1.2
+      · exact Nat.lt_trans h.1.2 (List.rel_of_pairwise_cons hp hx)
+    · rcases List.mem_cons.1 hx with rfl | hx
+      · exact h.1.1
+      · exact hv x hx
+
+/-- A table whose names are the strings of lists of code points that `codesSorted` accepts has
+distinct names. -/
+theorem FnTable.distinct_of_codes (T : FnTable) (cs : List (List Nat))
+    (hn : T.map (·.name) = cs.map String.ofCodes) (hc : codesSorted cs = true) : T.Distinct := by
+  obtain ⟨hp, hv⟩ := codesSorted_pairwise hc
+  have hs : (cs.map String.ofCodes).Pairwise (· ≠ ·) := by
+    rw [List.pairwise_map]
+    refine hp.imp_of_mem fun {a b} ha hb hlt heq => ?_
+    have := congrArg (fun s => codesKey (s.toList.map Char.toNat)) heq
+    simp only [codesKey_ofCodes (hv a ha), codesKey_ofCodes (hv b hb)] at this
+    omega
+  rw [← hn, List.pairwise_map] at hs
+  exact hs
 
 /-- Every function of a list is coherent with the table, as a chain of conjunctions. -/
 def FnTable.AllCoh (T : FnTable) : FnTable → Prop
@@ -306,9 +367,11 @@ theorem FnTable.coh_of_all (T : FnTable) (h : T.AllCoh T) : T.Coh := by
 
 
 /-- What the compiler's frontend is given to lower each named function of a program once: the
-table of the functions and the proof that the program's call sites agree with it. -/
+table of the functions, the proof that the program's call sites agree with it, and the proof that
+its names are distinct. -/
 structure Compile.Table (p : Program) where
   T : FnTable
   coh : p.Coh T
+  distinct : T.Distinct
 
 end Millipede
