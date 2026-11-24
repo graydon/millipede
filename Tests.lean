@@ -120,4 +120,5 @@ import Tests.Host
 import Tests.Platforms
 import Tests.Sep.Modular
 import Tests.NatContracts
+import Tests.Utf8
 import Tests.Sugar

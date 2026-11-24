@@ -12,6 +12,7 @@ call.
 | `Millipede.Lib.Alloc` | the interface `Alloc` of both arenas, and the invariants `Holds` and `KeyStack` |
 | `Millipede.Lib.ByteBuf` | `ByteBuf cap`, a byte buffer for `read` and `write` |
 | `Millipede.Lib.Slice` | `Slice.fill`, `Slice.copy` and `Slice.reverse` |
+| `Millipede.Lib.Utf8` | `Utf8.validate`, `Utf8.decodeAt` and `Utf8.encode` over byte slices |
 | `Millipede.Lib.Units` | the dimensions `Size` and `Time` and their units |
 | `Millipede.Lib.Cap` | `Cap c`, the token of the capability class `c`, and `Cap.drop` |
 | `Millipede.Format.Model` | format descriptions `Fmt`, their values `Val`, and `parse`, `write`, `check` |
@@ -129,6 +130,30 @@ elements as both slices have, and `Slice.reverse s` reverses a slice in place. E
 slices `&mut [T; n]` of any element type and any `n < 2 ^ 64`, which are inferred at the call,
 as in `Slice.reverse (&mut b.bytes[0..n])`. Each contract says what every element of the result
 holds.
+
+## UTF-8
+
+`Millipede.Lib.Utf8` validates, decodes and encodes UTF-8 on byte slices `&[U8; N]` for every
+`N < 2 ^ 64`. Each contract is stated with Lean's own definitions, so a sequence is accepted
+exactly when Lean's `ByteArray.validateUTF8` accepts it, and overlong forms, surrogates, values
+above `0x10FFFF` and truncated sequences are rejected. In the contracts, `B` stands for the bytes
+of the slice `s` as a `ByteArray`, which is `(Slots.bytes s s.len).toByteArray`.
+
+| function | requires | ensures |
+|---|---|---|
+| `Utf8.validate (&s)` | | `result = B.validateUTF8` |
+| `Utf8.decodeAt (&s) i` | | `result = decodeSpec B i` |
+| `Utf8.encode (&mut out) pos c` | `Nat.isValidChar c ∧ pos + scalarSize c ≤ out.len` | `result = (Char.ofNat c).utf8Size ∧ Writes out out' pos (String.utf8EncodeChar (Char.ofNat c))` |
+
+`decodeAt` returns a `Decoded`, a structure of the scalar value `val` and the length `len` of its
+encoding, and `decodeSpec B i` is that pair for Lean's `B.utf8DecodeChar? i`, or `⟨0, 0⟩` when
+it gives `none`. Two theorems state the decoder against the encoder. `decodeSpec_eq_iff` says that
+the decoder gives `c` exactly when the bytes from `i` start with `String.utf8EncodeChar c`, and
+`decodeSpec_len_eq_zero` says that it fails exactly when they start with the encoding of no
+character. `Nat.isValidChar c` is core's predicate of a Unicode scalar value, and `scalarSize c` is
+the length of its encoding, which `utf8Size_ofNat` proves equal to `(Char.ofNat c).utf8Size`.
+`Tests/Utf8.lean` runs the three functions on a table of valid and malformed sequences, compiled
+for x64 and arm64, and compares the results with Lean's definitions.
 
 ## Format descriptions
 
