@@ -504,8 +504,9 @@ theorem msound_extMut {Γ : List Ty} {u : Ty} (sig : ExtSig) (args : EArgs Γ si
   refine .intro fun tm L W ρ S n d bp env kk f h w c H => ?_
   have hb := H.size; have hbL := H.room
   simp only [Exp.memNeed] at hb hbL
-  have hCk : k.Conf tm.up = true := by
-    cases tm <;> first | exact k.conf_none | simpa [Exp.Conf] using H.conf
+  have A : ArmOk (.extMut sig args k) k tm W :=
+    { conf := by cases tm <;> first | exact k.conf_none | simpa [Exp.Conf] using H.conf,
+      restr := H.restr.2, lawful := H.lawful.2, frozen := H.frozen, avoids := fun _ _ h => h.2 }
   obtain ⟨hok, hsk⟩ := H.safe
   have hM : args.MOk ρ S env := args.mOk_of (fun i H' h' => (H.hole i H' h').1) H.lawful.1 hok hm
     H.vs (fun i h => by simp only [Exp.VSafe, Bool.and_eq_true] at h; exact h.1) fun i h => by
@@ -565,7 +566,6 @@ theorem msound_extMut {Γ : List Ty} {u : Ty} (sig : ExtSig) (args : EArgs Γ si
       rw [exec_halted ω κ k _ _ hh]; exact hh
   | false =>
   have hfk₁ : ∀ x, FR ≤ x → f₁ x = f x := hr₁.keep
-  have hV := H.vs.mono fun i h => by simp only [Exp.VSafe, Bool.and_eq_true] at h; exact h.2
   split
   · -- a slot-resident result: the extern's word straight into the binder's slot
     rename_i hsb
@@ -573,12 +573,10 @@ theorem msound_extMut {Γ : List Ty} {u : Ty} (sig : ExtSig) (args : EArgs Γ si
     have h8 : Ty.u64.size = 8 := rfl
     have hfK : (f₁.set (FR + slotsIn ρ) q.1.result) BP = UInt64.ofNat bp := by
       rw [Frame.set_slot_BP, hf₁]
-    have hK := ih.app (H.pushSlot q.1.result (Nat.le_refl _) hCk H.restr.2 H.lawful.2 H.frozen
-      (H.hole.push _ rfl fun _ _ h => h.2) (by omega) (by omega) hfK henv₁
+    have hK := ih.app (H.pushSlot A q.1.result (Nat.le_refl _) (by omega) (by omega) hfK henv₁
       (((H.sl.rel.keep hfk₁).place_set a hs.ns _).below H.sl.ok fun x _ hx =>
         Frame.set_ne _ _ (by omega)) rfl
-      ((wordsRel_one (by decide)).2 (by rw [Frame.set_same]; exact wordRel_u64 _)) hsk hV hh hsb.1.2
-      (fun i h => by simp only [Exp.noAddr, Bool.and_eq_true] at h; exact h.2)) kk
+      ((wordsRel_one (by decide)).2 (by rw [Frame.set_same]; exact wordRel_u64 _)) hsk hh hsb.1.2) kk
       (c + (κ.ext + args.cost κ))
     refine (MSim.pre ((hreach _ _).trans (ReachL.step' hh (by simp only [exec1]; exact ReachL.refl _)))
       rfl (hfK.trans H.bpOk.symm) (fun x hx => hout₁ x (by have := hx.1; omega) (hprot x hx))
@@ -597,12 +595,10 @@ theorem msound_extMut {Γ : List Ty} {u : Ty} (sig : ExtSig) (args : EArgs Γ si
       rw [← hBl, rd_wr _ _ _ (by have : Ty.u64.size = 8 := rfl; omega)]; exact hBr
     have hfk₂ : ∀ x, FR ≤ x → (f₁.set RX q.1.result) x = f x := fun x hx =>
       (Frame.set_keep f₁ _ (by decide) x hx).trans (hr₁.keep x hx)
-    have hK := ih.app (H.push q.1.result (Nat.le_refl _) hCk H.restr.2 H.lawful.2 H.frozen
-      (H.hole.push _ rfl fun _ _ h => h.2) (by omega) (by omega) hf₂
+    have hK := ih.app (H.push A q.1.result (Nat.le_refl _) (by omega) (by omega) hf₂
       (henv₁.above H.lay fun y hy => wr_out (by have : Ty.u64.size = 8 := rfl; omega) (by omega)
         (by have : Ty.u64.size = 8 := rfl; omega))
-      ((H.sl.rel.keep hfk₂).place_set a hs.ns _) hv hsk
-      (H.vs.mono fun i h => by simp only [Exp.VSafe, Bool.and_eq_true] at h; exact h.2) hh) kk
+      ((H.sl.rel.keep hfk₂).place_set a hs.ns _) hv hsk hh) kk
       (c + (κ.ext + args.cost κ))
     have hreach₂ : ReachL κ ω L ⟨.skip, .seq (.seq (.store .w64 (.slot BP) (UInt64.ofNat n) (.slot RX))
           (lowerM k tm.up (.own n :: ρ) (n + 8) d)) :: kk,

@@ -1546,10 +1546,13 @@ theorem _root_.Millipede.RArgs.backOk_of {Γ : List Ty} (env : Env Γ) :
 section
 variable {κ : CostModel} {ω : Oracle} {L : Nat}
 
-theorem conf_callRef {Γ ps os : List Ty} {r u : Ty} {name : String} {req : Env ps → Prop}
+theorem MHyp.callRefK {Γ ps os : List Ty} {r u : Ty} {name : String} {req : Env ps → Prop}
     {body : Exp ps (.pair r (.tup os))} {args : RArgs Γ ps os} {k : Exp (r :: Γ) u} {tm : Tl}
-    (h : (Exp.callRef name req body args k).Conf tm = true) : k.Conf tm.up = true := by
-  cases tm <;> first | exact k.conf_none | simpa [Exp.Conf] using h
+    {W : List Bool} {ρ : List Loc} {S : List SI} {n d bp : Nat} {env : Env Γ} {f : Frame}
+    {h : Heap} {w : World} (H : MHyp ω (.callRef name req body args k) tm L W ρ S n d bp env f h w) :
+    ArmOk (.callRef name req body args k) k tm W :=
+  { conf := by have := H.conf; cases tm <;> first | exact k.conf_none | simpa [Exp.Conf] using this,
+    restr := H.restr.2.2, lawful := H.lawful.2.2, frozen := H.frozen.2.2, avoids := fun _ _ h => h.2 }
 
 theorem semS_hole {Γ : List Ty} {S : List SI} {env : Env Γ} {bp' : Nat} :
     ∀ {ps os : List Ty} (as : RArgs Γ ps os) (cs : List Bool) (o i : Nat),
@@ -1755,7 +1758,6 @@ theorem msound_callRef {Γ ps os : List Ty} {r u : Ty} (name : String) (req : En
   refine .intro fun tm L W ρ S n d bp env kk f h w c H => ?_
   have hb := H.size; have hbL := H.room
   simp only [Exp.memNeed] at hb hbL
-  have hCk := conf_callRef H.conf
   have hmb := Nat.le_max_left body.memNeed k.memNeed
   have hmk := Nat.le_max_right body.memNeed k.memNeed
   have hlen := H.lay.length
@@ -1856,13 +1858,12 @@ theorem msound_callRef {Γ ps os : List Ty} {r u : Ty} (name : String) (req : En
             · exact hn e⟩)
       have hsk := H.safe.2.2.2
       rw [← Exp.exec_val ω κ, ← Exp.exec_world ω κ, hBV] at hsk
-      exact .unpush (by omega) (ihk.app (H.push _ (n' := n + P) (by omega) hCk H.restr.2.2
-        H.lawful.2.2 H.frozen.2.2 (H.hole.push _ rfl fun _ _ h => h.2) (by omega) (by omega) hf₂ hwb
+      exact .unpush (by omega) (ihk.app (H.push H.callRefK _ (n' := n + P) (by omega) (by omega) (by omega)
+        hf₂ hwb
         ((H.sl.rel.keep (Runs.seq hr₁ hrun₂).keep).env_congr fun m hm =>
           RArgs.writeBack_get_ne m args env _ (by
             have := (H.sl.na _ hm).1; simp only [Exp.noAddr, Bool.and_eq_true] at this; exact this.1))
-        (by rw [← Nat.add_assoc]; exact hv1) hsk (H.vs.mono fun i h => by
-          simp only [Exp.VSafe, Bool.and_eq_true] at h; exact h.2) hh) kk _))
+        (by rw [← Nat.add_assoc]; exact hv1) hsk hh) kk _))
   refine (MSim.tick (Q := TQ tm bp d ρ S u) (prot := Prot bp n d (tm.dsz u) Γ S W) H.run
     (MSim.runs H.run hr₁ hb₁
     (fun x hx => hout₁ x (by unfold Prot at hx; omega) (by unfold Prot at hx; unfold InR; omega))

@@ -231,6 +231,37 @@ structure MHyp (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Γ t) (tm : Tl) (L
   vs : VS S (e.VSafe · tm)
   sl : SlotHyp e tm ρ env f
 
+/-- The static facts about a term `k` in the same context as a term `e₀`, which `e₀`'s hypotheses
+pass on to `k` when `k` runs in `e₀`'s place. The term `k` conforms to `e₀`'s tail mode, avoids
+every loan that `e₀` avoids and needs no more memory than `e₀`. When the last three fields are left
+out, they are proved by unfolding `e₀`'s constructor. -/
+structure SubOk {Γ : List Ty} {u : Ty} (e₀ k : Exp Γ u) (tm : Tl) (W : List Bool) : Prop where
+  conf : k.Conf tm = true
+  restr : k.Restr W
+  lawful : k.Lawful
+  frozen : k.Frozen
+  avoids : ∀ i l, e₀.Avoids i l → k.Avoids i l
+  vsafe : ∀ i, e₀.VSafe i tm = true → k.VSafe i tm = true := by
+    intro i h; simp only [Exp.VSafe, Bool.and_eq_true] at h; simp_all
+  noAddr : ∀ i, e₀.noAddr i = true → k.noAddr i = true := by
+    intro i h; simp only [Exp.noAddr, Bool.and_eq_true] at h; simp_all
+  mem : k.memNeed ≤ e₀.memNeed := by simp only [Exp.memNeed]; omega
+
+/-- The static facts about a term `k` under one more binder than a term `e₀`, as for the arm of a
+`match` or the continuation of a `let`, which `e₀`'s hypotheses pass on to `k`. When the last
+two fields are left out, they are proved by unfolding `e₀`'s constructor. -/
+structure ArmOk {Γ : List Ty} {s u : Ty} (e₀ : Exp Γ u) (k : Exp (s :: Γ) u) (tm : Tl)
+    (W : List Bool) : Prop where
+  conf : k.Conf tm.up = true
+  restr : k.Restr (true :: W)
+  lawful : k.Lawful
+  frozen : k.Frozen
+  avoids : ∀ i l, e₀.Avoids i l → k.Avoids (i + 1) l
+  vsafe : ∀ i, e₀.VSafe i tm = true → k.VSafe (i + 1) tm.up = true := by
+    intro i h; simp only [Exp.VSafe, Bool.and_eq_true] at h; simp_all
+  noAddr : ∀ i, e₀.noAddr i = true → k.noAddr (i + 1) = true := by
+    intro i h; simp only [Exp.noAddr, Bool.and_eq_true] at h; simp_all
+
 theorem msoundAt_iff {κ : CostModel} {ω : Oracle} {Γ : List Ty} {t : Ty} {e : Exp Γ t} :
     MSoundAt κ ω e ↔ ∀ (tm : Tl) (L : Nat) (W : List Bool) (ρ : List Loc) (S : List SI)
       (n d bp : Nat) (env : Env Γ) (k : List Kont) (f : Frame) (h : Heap) (w : World) (c : Nat),

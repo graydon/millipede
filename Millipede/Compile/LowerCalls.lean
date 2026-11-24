@@ -1172,7 +1172,10 @@ theorem msound_put {Γ : List Ty} {t : Ty} {n' : Nat} {u : Ty} (p : Place Γ (.s
   refine .intro fun tm L W ρ S n d bp env kk f h w c H => ?_
   have hb := H.size; have hbL := H.room
   simp only [Exp.memNeed] at hb hbL
-  have hCk : k.Conf tm = true := conf_k (fun tm' h' => by cases tm' <;> first | rfl | exact absurd rfl h') H.conf
+  have A : SubOk (.put p i a k) k tm W :=
+    { conf := conf_k (fun tm' h' => by cases tm' <;> first | rfl | exact absurd rfl h') H.conf,
+      restr := H.restr.2, lawful := H.lawful.2, frozen := H.frozen,
+      avoids := fun _ _ h => h.2.2.2 }
   obtain ⟨⟨hok, hvac⟩, hsk⟩ := H.safe
   have hmt := Nat.le_max_left t.size k.memNeed
   have hmk := Nat.le_max_right t.size k.memNeed
@@ -1211,11 +1214,10 @@ theorem msound_put {Γ : List Ty} {t : Ty} {n' : Nat} {u : Ty} (p : Place Γ (.s
   have henv₂ := place_set p hc H.lawful.1 hok henv₁ H.lay H.restr.1 (by omega) hpv hns H₁ _ (fun x hx hn =>
     hHout x (by omega) (by
       intro ⟨h1, h2⟩; apply hn; unfold InR; constructor <;> omega)) hrepS
-  have hK := ih.app (H.cont hCk H.restr.2 H.lawful.2 H.frozen (H.hole.sub fun _ _ h => h.2.2.2)
+  have hK := ih.app (H.cont A
     (hf₄.trans (hb₃.trans (hb₂.trans hfb₁))) henv₂
     ((H.sl.rel.keep fun x hx => (hr₄.keep x hx).trans ((hr₃.keep x hx).trans ((hr₂.keep x hx).trans
-      (hr₁.keep x hx)))).place_set p hns _) (by rw [← hjj] at hsk ⊢; exact hsk)
-    (H.vs.mono fun i h => by simp only [Exp.VSafe, Bool.and_eq_true] at h; exact h.2)) kk
+      (hr₁.keep x hx)))).place_set p hns _) (by rw [← hjj] at hsk ⊢; exact hsk)) kk
     (c + (Tick.mem (p.depth + 1) (width t)).cost κ)
   have hlen := H.lay.length
   refine (MSim.tick (Q := TQ tm bp d ρ S u) (prot := Prot bp n d (tm.dsz u) Γ S W) H.run
@@ -1238,8 +1240,10 @@ theorem msound_take {Γ : List Ty} {t : Ty} {n' : Nat} {u : Ty} [Inhabited t.car
   refine .intro fun tm L W ρ S n d bp env kk f h w c H => ?_
   have hb := H.size; have hbL := H.room
   simp only [Exp.memNeed] at hb hbL
-  have hCk : k.Conf tm.up = true := by
-    cases tm <;> first | exact k.conf_none | simpa [Exp.Conf] using H.conf
+  have A : ArmOk (.take p i k) k tm W :=
+    { conf := by cases tm <;> first | exact k.conf_none | simpa [Exp.Conf] using H.conf,
+      restr := H.restr.2, lawful := H.lawful.2, frozen := H.frozen,
+      avoids := fun _ _ h => h.2.2 }
   obtain ⟨⟨hok, hfull⟩, hsk⟩ := H.safe
   have hnhp := p.nh_of .write fun i' H' h' => (H.hole i' H' h').2.1
   generalize hjj : (i.denote env).toNat = j at hfull hsk
@@ -1267,7 +1271,6 @@ theorem msound_take {Γ : List Ty} {t : Ty} {n' : Nat} {u : Ty} [Inhabited t.car
     (Slots.setCell (p.get env) j none)
   have hf₃ : f₃ BP = UInt64.ofNat bp := hb₃.trans (hb₂.trans H.bpOk)
   have hdn := H.dn
-  have hV := H.vs.mono fun i h => by simp only [Exp.VSafe, Bool.and_eq_true] at h; exact h.2
   -- the cell: loaded into the binder's frame slot, or copied to the binder's memory at `n`
   have hrest : MSim κ ω L ⟨if k.slotBind then
         .seq (ldSlots (scalarWidth t.size) (FR + slotsIn ρ) (.slot RA) 0 t.slotN)
@@ -1282,9 +1285,8 @@ theorem msound_take {Γ : List Ty} {t : Ty} {n' : Nat} {u : Ty} [Inhabited t.car
       obtain ⟨f', hld, -, hlo, hword⟩ := load_words (κ := κ) (ω := ω) (L := L)
         (K := FR + slotsIn ρ) (o := 0) (Ty.slotTy_of_bind hsb) ha₃ (by decide)
         (Nat.le_add_right _ _) (by simpa using hxr) (by omega) (by omega)
-      exact slot_step k ih H _ hld hlo hsb (by rw [hval]; exact hword) hCk H.restr.2 H.lawful.2
-        H.frozen (H.hole.push _ rfl fun _ _ h => h.2.2) (Nat.le_refl _) (by omega) hf₃ henvC hfe₃
-        hsk (by omega) hV fun i h => by simp only [Exp.noAddr, Bool.and_eq_true] at h; exact h.2
+      exact slot_step k ih H A _ hld hlo hsb (by rw [hval]; exact hword) (Nat.le_refl _)
+        (by omega) hf₃ henvC hfe₃ hsk (by omega)
     · obtain ⟨f₄, hf₄, hr₄⟩ := copyB_runs (κ := κ) (ω := ω) (L := L) (.slot RA) (.slot BP)
         (by decide) (by decide) t.size 0 n ((placeA p S env) + j * t.size) bp f₃ h ha₃ hf₃
         (by omega) (by omega) (Or.inl (by omega)) (by omega) (by omega)
@@ -1296,11 +1298,10 @@ theorem msound_take {Γ : List Ty} {t : Ty} {n' : Nat} {u : Ty} [Inhabited t.car
       exact MSim.runs H.run hr₄ (hf₄ BP (by decide))
         (fun y hy => wr_out (by simp; omega) (by unfold Prot at hy; omega)
           (by unfold Prot at hy; simp; omega))
-        (.unpush (Nat.le_refl _) (ih.app (H.push _ (Nat.le_refl _) hCk H.restr.2 H.lawful.2
-          H.frozen (H.hole.push _ rfl fun _ _ h => h.2.2) (by omega) (by omega)
+        (.unpush (Nat.le_refl _) (ih.app (H.push A _ (Nat.le_refl _) (by omega) (by omega)
           ((hf₄ BP (by decide)).trans hf₃)
           (henvC.above H.lay fun y hy => wr_out (by simp; omega) (by omega) (by simp; omega))
-          (hfe₃.keep hr₄.keep) hv hsk hV H.run) kk _))
+          (hfe₃.keep hr₄.keep) hv hsk H.run) kk _))
   refine (MSim.tick (Q := TQ tm bp d ρ S u) (prot := Prot bp n d (tm.dsz u) Γ S W) H.run
     (MSim.runs H.run hr₂ hb₂ (fun _ _ => rfl) (MSim.runs H.run hr₃ hb₃ (fun _ _ => rfl)
       hrest))).of_eq ?_ ?_ ?_ <;>

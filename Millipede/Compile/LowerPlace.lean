@@ -1422,6 +1422,13 @@ theorem stash_copy {f : Frame} {h : Heap} {B : List UInt8} {n bp A sz : Nat}
   exact ⟨f', hf' BP (by decide), hr, by rw [← hBl, rd_wr _ _ _ (by omega)],
     fun x hx hn => wr_out (by omega) hx (by unfold InR at hn; omega)⟩
 
+theorem MHyp.assignK {Γ : List Ty} {t u : Ty} {p : Place Γ t} {a : Atom Γ t} {k : Exp Γ u}
+    {tm : Tl} {L : Nat} {W : List Bool} {ρ : List Loc} {S : List SI} {n d bp : Nat} {env : Env Γ}
+    {f : Frame} {h : Heap} {w : World} (H : MHyp ω (.assign p a k) tm L W ρ S n d bp env f h w) :
+    SubOk (.assign p a k) k tm W :=
+  { conf := by have := H.conf; cases tm <;> simp_all [Exp.Conf], restr := H.restr.2,
+    lawful := H.lawful.2, frozen := H.frozen, avoids := fun _ _ h => h.2.2 }
+
 /-- `x := a; k` for a slot-resident `x` writes the atom's words straight into `x`'s slots. -/
 theorem msound_assign_slot {Γ : List Ty} {t u : Ty} (m : Mem t Γ) (a : Atom Γ t) (k : Exp Γ u)
     (ih : MSoundAt κ ω k) {tm : Tl} {L : Nat} {W : List Bool} {ρ : List Loc} {S : List SI}
@@ -1450,10 +1457,8 @@ theorem msound_assign_slot {Γ : List Ty} {t u : Ty} (m : Mem t Γ) (a : Atom Γ
     H.sl.rel.set_slots m _ H.sl.ok hx hv fun y hy hn => hout y hy (by
       have := Loc.holds_false hx hn; rw [hnw] at this; exact this)
   have hW : W.getD m.idx false = true := H.restr.1
-  have hK := ih.app (H.cont (by have := H.conf; cases tm <;> simp_all [Exp.Conf]) H.restr.2
-    H.lawful.2 H.frozen (H.hole.sub fun _ _ h => h.2.2)
-    (hfb.trans H.bpOk) (H.envRel.set_slot m _ hts hxs) hfe hs.2
-    (H.vs.mono fun i h => by simp only [Exp.VSafe, Bool.and_eq_true] at h; exact h.2)) kk
+  have hK := ih.app (H.cont H.assignK
+    (hfb.trans H.bpOk) (H.envRel.set_slot m _ hts hxs) hfe hs.2) kk
     (c + (Tick.mem (Place.var m).depth (width t)).cost κ)
   have := MSim.tick H.run (MSim.reach H.run hr hfb (fun _ _ => rfl) (fun y hy hp => by
       obtain ⟨i, hi, hwi⟩ := hp
@@ -1508,10 +1513,8 @@ theorem msound_assign_field {Γ : List Ty} {t u : Ty} (p : Place Γ t) (a : Atom
     H.sl.rel.set_slots m _ H.sl.ok hk hws' fun y hy hn => hout y hy (by
       have := Loc.holds_false hk hn; rw [hρ, Loc.nw_slot] at this; omega)
   have hW : W.getD m.idx false = true := H.restr.1
-  have hK := ih.app (H.cont (by have := H.conf; cases tm <;> simp_all [Exp.Conf]) H.restr.2
-    H.lawful.2 H.frozen (H.hole.sub fun _ _ h => h.2.2)
-    (hfb.trans H.bpOk) (H.envRel.set_slot m _ hss hxs) hfe hs.2
-    (H.vs.mono fun i h => by simp only [Exp.VSafe, Bool.and_eq_true] at h; exact h.2)) kk
+  have hK := ih.app (H.cont H.assignK
+    (hfb.trans H.bpOk) (H.envRel.set_slot m _ hss hxs) hfe hs.2) kk
     (c + (Tick.mem (Place.field (.var m) l).depth (width t)).cost κ)
   have := MSim.tick H.run (MSim.reach H.run hr hfb (fun _ _ => rfl) (fun y hy hp => by
       obtain ⟨i, hi, hwi⟩ := hp
@@ -1574,10 +1577,8 @@ theorem msound_assign {Γ : List Ty} {t u : Ty} (p : Place Γ t) (a : Atom Γ t)
   have hfe₃ : FEnvRel f₃ (p.set env (a.denote env)) ρ :=
     ((H.sl.rel.keep fun x hx => (hr₃.keep x hx).trans ((hr₂.keep x hx).trans (hr₁.keep x hx))).place_set
       p hns _)
-  have hK := ih.app (H.cont (by have := H.conf; cases tm <;> simp_all [Exp.Conf]) H.restr.2
-    H.lawful.2 H.frozen (H.hole.sub fun _ _ h => h.2.2)
-    (hf₃.trans (hb₂.trans hfb₁)) henv₂ hfe₃ hs.2
-    (H.vs.mono fun i h => by simp only [Exp.VSafe, Bool.and_eq_true] at h; exact h.2)) kk
+  have hK := ih.app (H.cont H.assignK
+    (hf₃.trans (hb₂.trans hfb₁)) henv₂ hfe₃ hs.2) kk
     (c + (Tick.mem p.depth (width t)).cost κ)
   refine (MSim.tick (Q := TQ tm bp d ρ S u) (prot := Prot bp n d (tm.dsz u) Γ S W) H.run
     (MSim.runs H.run hr₁ (hf₁ BP (by decide) (by decide))

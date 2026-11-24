@@ -363,7 +363,6 @@ theorem msound_assign_pair2 {Γ : List Ty} {t : Ty} {N : Nat} {u : Ty} [Inhabite
   refine .intro fun tm L W ρ S n d bp env kk f h w c H => ?_
   have hb := H.size; have hbL := H.room
   simp only [Exp.memNeed] at hb hbL
-  have hCk : k.Conf tm = true := by have := H.conf; cases tm <;> simp_all [Exp.Conf]
   have hmt := Nat.le_max_left (Ty.pair t t).size k.memNeed
   have hmk := Nat.le_max_right (Ty.pair t t).size k.memNeed
   have hnh := (Place.pair2 p i j).nh_of .write fun i' H' h' => (H.hole i' H' h').2.1
@@ -383,10 +382,9 @@ theorem msound_assign_pair2 {Γ : List Ty} {t : Ty} {N : Nat} {u : Ty} [Inhabite
   obtain ⟨f₂, H₂, hr₂, hb₂, hout₂, henv₂⟩ := placeWrite_pair2_runs (κ := κ) (ω := ω) (L := L) p i j
     hc H.lawful.1 H.safe.1 hnh H.lay H.restr.1 (Nat.le_refl _) (by omega) hfb₁ henv₁
     (H.sl.rel.keep hr₁.keep) hns (a.denote env) (by rw [hB]; exact hBr) (by omega)
-  have hK := ih.app (H.cont hCk H.restr.2 H.lawful.2 H.frozen (H.hole.sub fun _ _ h => h.2.2)
+  have hK := ih.app (H.cont H.assignK
     (hb₂.trans hfb₁) henv₂ ((H.sl.rel.keep fun x hx => (hr₂.keep x hx).trans (hr₁.keep x hx)).place_set
-      (.pair2 p i j) hns _) H.safe.2
-    (H.vs.mono fun i h => by simp only [Exp.VSafe, Bool.and_eq_true] at h; exact h.2)) kk
+      (.pair2 p i j) hns _) H.safe.2) kk
     (c + (Tick.mem (Place.pair2 p i j).depth (width (.pair t t))).cost κ)
   have hlen := H.lay.length
   refine (MSim.tick (Q := TQ tm bp d ρ S u) (prot := Prot bp n d (tm.dsz u) Γ S W) H.run (MSim.runs H.run hr₁

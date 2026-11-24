@@ -318,15 +318,25 @@ theorem _root_.Millipede.Place.refLoc_contig {Γ : List Ty} {t : Ty} (p : Place 
     (hc : p.contig = true) : p.refLoc n = .ref n := by
   cases p <;> first | rfl | simp [Place.contig] at hc
 
-theorem conf_borrowShr {Γ : List Ty} {t u v : Ty} {p : Place Γ t} {body : Exp (t :: Γ) u}
-    {k : Exp (u :: Γ) v} {tm : Tl} (h : (Exp.borrowShr p body k).Conf tm = true) :
-    k.Conf tm.up = true := by
-  cases tm <;> first | exact k.conf_none | simpa [Exp.Conf] using h
+section
+variable {Γ : List Ty} {t u v : Ty} {p : Place Γ t} {k : Exp (u :: Γ) v} {tm : Tl} {L : Nat}
+  {W : List Bool} {ρ : List Loc} {S : List SI} {n d bp : Nat} {env : Env Γ} {f : Frame} {h : Heap}
+  {w : World}
 
-theorem conf_borrowMut {Γ : List Ty} {t u v : Ty} {p : Place Γ t} {body : Exp (t :: Γ) (.pair u t)}
-    {k : Exp (u :: Γ) v} {tm : Tl} (h : (Exp.borrowMut p body k).Conf tm = true) :
-    k.Conf tm.up = true := by
-  cases tm <;> first | exact k.conf_none | simpa [Exp.Conf] using h
+theorem MHyp.borrowShrK {body : Exp (t :: Γ) u}
+    (H : MHyp ω (.borrowShr p body k) tm L W ρ S n d bp env f h w) :
+    ArmOk (.borrowShr p body k) k tm W :=
+  { conf := by have := H.conf; cases tm <;> first | exact k.conf_none | simpa [Exp.Conf] using this,
+    restr := H.restr.2, lawful := H.lawful.2.2, frozen := H.frozen.2.2, avoids := fun _ _ h => h.2.2 }
+
+theorem MHyp.borrowMutK {body : Exp (t :: Γ) (.pair u t)}
+    (H : MHyp ω (.borrowMut p body k) tm L W ρ S n d bp env f h w) :
+    ArmOk (.borrowMut p body k) k tm W :=
+  { conf := by have := H.conf; cases tm <;> first | exact k.conf_none | simpa [Exp.Conf] using this,
+    restr := H.restr.2.2, lawful := H.lawful.2.2, frozen := H.frozen.2.2,
+    avoids := fun _ _ h => h.2.2 }
+
+end
 
 /-- The reference binder's location: one address, or the two addresses of a pair. -/
 def RefLoc (lr : Nat → Loc) : Prop := ∀ o, lr o = .ref o ∨ lr o = .ref2 o
@@ -387,7 +397,6 @@ theorem msound_borrowShr_of {Γ : List Ty} {t u v : Ty} (p : Place Γ t) (body :
   have hb := H.size; have hbL := H.room
   simp only [lowerM, hW, hloc]
   simp only [Exp.memNeed, hW] at hb hbL
-  have hCk := conf_borrowShr H.conf
   have hmb := Nat.le_max_left body.memNeed k.memNeed
   have hmk := Nat.le_max_right body.memNeed k.memNeed
   obtain ⟨f₂, H₁, s₀, B, hV0⟩ := setup H
@@ -420,8 +429,7 @@ theorem msound_borrowShr_of {Γ : List Ty} {t u v : Ty} (p : Place Γ t) (body :
     (fun x hx => ⟨hx.noW.push _ _, hx⟩)
     (fun f₃ m₂ hf₃ hfk hv hm hh => by
       simp only at hf₃ hm hfk
-      exact .unpush (by omega) (ihk.app (H.push _ (n' := n + wd) (by omega) hCk H.restr.2
-        H.lawful.2.2 H.frozen.2.2 (H.hole.push _ rfl fun _ _ h => h.2.2) (by omega) (by omega)
+      exact .unpush (by omega) (ihk.app (H.push H.borrowShrK _ (n' := n + wd) (by omega) (by omega) (by omega)
         (hf₃.trans hfb₂)
         (H.envRel.congr fun x hx => by
           have hxn := H.lay.vis_lt hx
@@ -430,8 +438,7 @@ theorem msound_borrowShr_of {Γ : List Ty} {t u v : Ty} (p : Place Γ t) (body :
             · cases e
             · exact InW.noW h5⟩]
           exact B.below _ hxn) (hfe₂.prot fun x hx hp => hfk x hx (hp.push _ _)) hv
-        (by rw [Exp.exec_val, Exp.exec_world]; exact H.safe.2.2)
-        (H.vs.mono fun i h => by simp only [Exp.VSafe, Bool.and_eq_true] at h; exact h.2) hh)
+        (by rw [Exp.exec_val, Exp.exec_world]; exact H.safe.2.2) hh)
         kk _))
   refine (MSim.tick (Q := TQ tm bp d ρ S v) (prot := Prot bp n d (tm.dsz v) Γ S W) H.run
     (B.runs H.run (fun x hx => hx.1) (MSim.seq_intro H.run hbind))).of_eq (by simp [Exp.exec, Tl.hb_up]) (by simp [Exp.exec, Tl.hb_up])
@@ -517,7 +524,6 @@ theorem msound_borrowMut_of {Γ : List Ty} {t u v : Ty} (p : Place Γ t)
   have hb := H.size; have hbL := H.room
   simp only [lowerM, hW, hloc]
   simp only [Exp.memNeed, hW] at hb hbL
-  have hCk := conf_borrowMut H.conf
   have hmb := Nat.le_max_left body.memNeed k.memNeed
   have hmk := Nat.le_max_right body.memNeed k.memNeed
   have hns : (ρ.getD p.root default).isSlot = false := H.sl.ns_of_addr (by simp [Exp.noAddr])
@@ -579,11 +585,9 @@ theorem msound_borrowMut_of {Γ : List Ty} {t u v : Ty} (p : Place Γ t)
           exact B.below x hx) hv2 hsc'
       have hsk := H.safe.2.2
       rw [← Exp.exec_val ω κ, ← Exp.exec_world ω κ, hBV] at hsk
-      exact .unpush (by omega) (ihk.app (H.push _ (n' := n + wd) (by omega) hCk H.restr.2.2
-        H.lawful.2.2 H.frozen.2.2 (H.hole.push _ rfl fun _ _ h => h.2.2) (by omega) (by omega)
+      exact .unpush (by omega) (ihk.app (H.push H.borrowMutK _ (n' := n + wd) (by omega) (by omega) (by omega)
         (hf₃.trans hfb₂) henv₂
-        ((hfe₂.prot fun x hx hp => hfk x hx (hp.push _ _)).place_set p hns _) hv1 hsk
-        (H.vs.mono fun i h => by simp only [Exp.VSafe, Bool.and_eq_true] at h; exact h.2) hh)
+        ((hfe₂.prot fun x hx hp => hfk x hx (hp.push _ _)).place_set p hns _) hv1 hsk hh)
         kk _))
   refine (MSim.tick (Q := TQ tm bp d ρ S v) (prot := Prot bp n d (tm.dsz v) Γ S W) H.run
     (B.runs H.run (fun x hx => hx.1) (MSim.seq_intro H.run hbind))).of_eq ?_ ?_ ?_

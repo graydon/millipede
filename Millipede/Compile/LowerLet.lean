@@ -99,8 +99,9 @@ theorem msound_let {Γ : List Ty} {s t : Ty} (e₁ : Exp Γ s) (e₂ : Exp (s ::
   have hm₂ := Nat.le_max_right e₁.memNeed e₂.memNeed
   have hna₁ : ∀ i, (Exp.let_ e₁ e₂).noAddr i = true → e₁.noAddr i = true := fun i h => by
     simp only [Exp.noAddr, Bool.and_eq_true] at h; exact h.1
-  have hna₂ : ∀ i, (Exp.let_ e₁ e₂).noAddr i = true → e₂.noAddr (i + 1) = true := fun i h => by
-    simp only [Exp.noAddr, Bool.and_eq_true] at h; exact h.2
+  have A : ArmOk (.let_ e₁ e₂) e₂ tm W :=
+    { conf := conf_let H.conf, restr := H.restr.2, lawful := H.lawful.2, frozen := H.frozen.2,
+      avoids := fun _ _ h => h.2 }
   have H₁ : MHyp ω e₁ .none L (noW W) ρ S (n + s.size) n bp env f h w :=
     ⟨by simp, trivial, H.restr.1, H.lawful.1, H.frozen.1, H.hole.sub fun _ _ h => h.1,
       H.lay.noW.mono (by omega), by simp [Tl.dsz], H.lay.away (Nat.le_refl _), by omega, H.bpOk,
@@ -116,8 +117,6 @@ theorem msound_let {Γ : List Ty} {s t : Ty} (e₁ : Exp Γ s) (e₂ : Exp (s ::
       (H.lay.away (Nat.le_refl _)) hm
   have hsafe₂ : e₂.safe ω (.cons (e₁.exec ω κ .copy env w).val env) (e₁.exec ω κ .copy env w).world := by
     rw [Exp.exec_val, Exp.exec_world]; exact hs.2
-  have hV₂ : VS S fun i => e₂.VSafe (i + 1) tm.up :=
-    H.vs.mono fun i h => by simp only [Exp.VSafe, Bool.and_eq_true] at h; exact h.2
   by_cases hsb : e₂.slotBind = true
   · have hts : s.slotTy = true := by
       simp only [Exp.slotBind, Bool.and_eq_true] at hsb; exact hsb.1.1
@@ -130,10 +129,9 @@ theorem msound_let {Γ : List Ty} {s t : Ty} (e₁ : Exp Γ s) (e₂ : Exp (s ::
       (r₂ := e₂.exec ω κ tm.up.hb (.cons (e₁.exec ω κ .copy env w).val env) (e₁.exec ω κ .copy env w).world)
       e₁ ih₁ H₁ hts hp (fun x hx => hx.noW)
       (fun hh => exec_halted ω κ e₂ _ _ hh)
-      (fun f₁ m₁ hf₁ hfρ hw hm hh => .unpush (Nat.le_refl _) (ih₂.app (H.pushSlot _ (Nat.le_refl _)
-        (conf_let H.conf) H.restr.2 H.lawful.2 H.frozen.2 (H.hole.push _ rfl fun _ _ h => h.2)
+      (fun f₁ m₁ hf₁ hfρ hw hm hh => .unpush (Nat.le_refl _) (ih₂.app (H.pushSlot A _ (Nat.le_refl _)
         (by omega) (by omega) (hf₁.trans H.bpOk) (henv₂ m₁ hm)
-        (H.sl.rel.below H.sl.ok hfρ) hts hw hsafe₂ hV₂ hh hna0 hna₂) k _))
+        (H.sl.rel.below H.sl.ok hfρ) hts hw hsafe₂ hh hna0) k _))
     have := MSim.tick (t := .let_) H.run hbind
     exact this.of_eq (by simp [Exp.exec, Tl.hb_up]) (by simp [Exp.exec, Tl.hb_up]) (by simp [Exp.exec, Tick.cost, Tl.hb_up]; omega)
   · simp only [lowerM, hsb, Bool.false_eq_true, ↓reduceIte]
@@ -142,10 +140,9 @@ theorem msound_let {Γ : List Ty} {s t : Ty} (e₁ : Exp Γ s) (e₂ : Exp (s ::
       (r₂ := e₂.exec ω κ tm.up.hb (.cons (e₁.exec ω κ .copy env w).val env) (e₁.exec ω κ .copy env w).world) h₁
       (fun hh => exec_halted ω κ e₂ _ _ hh) (fun a ha => ⟨hp a ha, ha⟩)
       (fun x hx => ⟨by obtain ⟨i, hi, _⟩ := hx; exact ⟨i, hi, noW_getD W i⟩, hx⟩)
-      (fun f₁ m₁ hf₁ hfk hv hm hh => .unpush (Nat.le_refl _) (ih₂.app (H.push _ (Nat.le_refl _)
-        (conf_let H.conf) H.restr.2 H.lawful.2 H.frozen.2 (H.hole.push _ rfl fun _ _ h => h.2)
+      (fun f₁ m₁ hf₁ hfk hv hm hh => .unpush (Nat.le_refl _) (ih₂.app (H.push A _ (Nat.le_refl _)
         (by omega) (by omega) (hf₁.trans H.bpOk) (henv₂ m₁ hm) (H.sl.rel.prot hfk) hv
-        hsafe₂ hV₂ hh hna₂) k _))
+        hsafe₂ hh) k _))
     have := MSim.tick (t := .let_) H.run (MSim.seq_intro H.run hbind)
     exact this.of_eq (by simp [Exp.exec, Tl.hb_up]) (by simp [Exp.exec, Tl.hb_up]) (by simp [Exp.exec, Tick.cost, Tl.hb_up]; omega)
 
