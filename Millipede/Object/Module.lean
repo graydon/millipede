@@ -39,8 +39,10 @@ import that no module exports, a signature a module was compiled against that di
 its module exports, modules that import from one another in a cycle, a number of entry functions
 other than one, and modules compiled for another target or with other options. It orders the
 modules so that each comes after those it imports from, computes the stack bound from the frames
-and calls of every function, which needs no recompiling, links the objects with Millipede's linker
-and writes the executable.
+and calls of every function, which needs no recompiling, and marks the functions that the entry
+reaches through calls. It links the object of each marked function and each module's object of
+buffers with Millipede's linker, so a function that nothing calls takes no space in the
+executable, and writes the executable.
 -/
 
 namespace Millipede.Mod
@@ -122,7 +124,10 @@ def Src.lin (s : Src) : List Lin.Fn :=
     | some (m, fr, _) => [⟨entrySym, fr, Lin.linT m 0 ++ [.jmp m.len], []⟩]
     | none => []
 
-/-- A compiled module: its object and what the linker and the compiles of other modules read.
+/-- A compiled module: its objects and what the linker and the compiles of other modules read.
+`fobjs` holds one object for each of the module's functions, in order, and `dobj` the module's
+constant buffers and, in the module that holds the entry, the data region, so the linker can leave
+out the object of a function that nothing calls.
 `mem` is the data region's size in the module that holds the entry, `imports` the signatures it
 was compiled against, `exports` those of its own functions, in order, and `calls` the table names
 of the callees of each of its functions. `opts` names the target and the backend options. -/
@@ -134,7 +139,8 @@ structure Out where
   imports : List Sig
   exports : List Sig
   calls : List (List String)
-  obj : Obj
+  fobjs : List Obj
+  dobj : Obj
   info : Option Info
 deriving Repr, Inhabited
 
@@ -499,11 +505,32 @@ def expsOf (base : Nat) (own : List Lin.Fn) (ps : Passes) (N : Sel.Cert) : List 
       entry := RegAlloc.mapOf ps.maps i 0, live := RegAlloc.liveAt ps.lv i 0,
       pot := (N i 0).map slack : Sig }
 
+/-- The names that program `P` defines. -/
+def _root_.Millipede.Asm.Prog.defNames {A : Asm.Arch} (P : Asm.Prog A) : List String :=
+  P.funs.map (·.name) ++ P.data.map (·.1) ++ P.bss.map (·.1)
+
+/-- Assembles the part `part` of module `mod` into an object that exports every name it defines,
+and renames the object by `fwd` after checking that the renaming is one to one on its names. -/
+def asmPart (T : Tgt) (mod : String) (fwd : String → String) (part : Asm.Prog T.arch) :
+    Except String Obj := do
+  let obj ← Asm.assembleObj T.asm part.defNames part
+  let back := byMap (mapOfList (obj.names.map fun n => (fwd n, n)))
+  unless renameOk fwd back obj do
+    throw s!"module {mod}: two functions or buffers would get one name"
+  pure (obj.rename fwd)
+
+/-- The part of a module that holds its constant buffers `data` and, in the module that holds the
+entry, the data region. -/
+def dataPart {A : Asm.Arch} (s : Src) (data : List (String × List UInt8)) : Asm.Prog A :=
+  { funs := [], data, main := 0,
+    bss := match s.top with | some (_, _, M) => [(Sel.memSym, M)] | none => [] }
+
 /-- Selects, checks the budget of and assembles the functions of module `s` after its passes `ps`,
-against the imported signatures `imps`, into one object that exports every function of the module,
-and names the callees of each function, where `exps` are the module's exports. -/
+against the imported signatures `imps`, into one object for each function and one for the
+module's buffers and data region, each exporting every name it defines, and names the callees of
+each function, where `exps` are the module's exports. -/
 def emit (T : Tgt) (s : Src) (imps : List Sig) (ps : Passes) (exps : List Sig) :
-    Except String (Obj × List (List String)) := do
+    Except String ((List Obj × Obj) × List (List String)) := do
   let base := imps.length
   let impA := imps.toArray
   let sigs := fun g => impA[g]?
@@ -527,22 +554,16 @@ def emit (T : Tgt) (s : Src) (imps : List Sig) (ps : Passes) (exps : List Sig) :
         | some v => decide (((T.counts lvo).entry V' : Int) + v ≤ 0)
         | none => false) do
       throw s!"module {s.name}: the entry's code exceeds the cost model"
-  let part : Asm.Prog T.arch :=
-    { funs := sel.map (·.1), data := sel.flatMap (·.2), main := 0,
-      bss := match s.top with | some (_, _, M) => [(Sel.memSym, M)] | none => [] }
-  let ex := sel.map (·.1.name) ++ if s.top.isSome then [Sel.memSym] else []
-  let obj ← Asm.assembleObj T.asm ex part
   let names := (imps.map (·.name) ++ exps.map (·.name)).toArray
   let fwd := fwdName s.name base names
-  let back := byMap (mapOfList (obj.names.map fun n => (fwd n, n)))
-  unless renameOk fwd back obj do
-    throw s!"module {s.name}: two functions or buffers would get one name"
+  let fobjs ← sel.mapM fun r => asmPart T s.name fwd { funs := [r.1], data := [], main := 0, bss := [] }
+  let dobj ← asmPart T s.name fwd (dataPart s (sel.flatMap (·.2)))
   let nameAt := fun g => names[g]?.getD ""
-  pure (obj.rename fwd, ps.p.map fun fn => (callees fn).map nameAt)
+  pure ((fobjs, dobj), ps.p.map fun fn => (callees fn).map nameAt)
 
 /-- Compiles module `s` for the target `T` under options `o`, with the signatures `sigs` of the
 functions it imports. It runs the backend's passes on the module's functions, selects and
-assembles them into one object that exports every function of the module, checks the budget of
+assembles them into one object for each function and one for the module's buffers, checks the budget of
 each function against the recorded bounds of its callees, and records the exports. -/
 def compile (T : Tgt) (o : Compile.Options) (s : Src) (sigs : String → Option Sig) :
     Except String Out := do
@@ -552,10 +573,10 @@ def compile (T : Tgt) (o : Compile.Options) (s : Src) (sigs : String → Option 
   -- only the signatures of the imports are read, by their number in the view
   let ps ← passes T o (imps.toArray[·]?) imps.length s.lin
   let exps := expsOf imps.length s.lin ps ps.pot.get
-  let (obj, calls) ← emit T s imps ps exps
+  let ((fobjs, dobj), calls) ← emit T s imps ps exps
   pure { prog := s.prog, name := s.name, opts := T.opts,
          mem := s.top.map fun (_, _, M) => M,
-         imports := imps, exports := exps, calls, obj, info := s.info }
+         imports := imps, exports := exps, calls, fobjs, dobj, info := s.info }
 
 /-! ## Linking -/
 
@@ -600,6 +621,33 @@ def idxOf (fns : List (Sig × List String)) : Std.HashMap String Nat :=
 def fcOf (fns : List (Sig × List String)) : List (Nat × List Nat) :=
   fns.map fun (s, cs) => (s.frame, cs.map fun n => (idxOf fns).getD n 0)
 
+/-- The functions that function `main` reaches through the callees `fc`, marked from the last
+function down, which is exact when every callee comes before its caller. -/
+def reachFc (fc : List (Nat × List Nat)) (main : Nat) : Nat → Bool :=
+  let fa := fc.toArray
+  let fl := (List.range fa.size).reverse.foldl
+    (fun k i => if k[i]?.getD false then
+        ((fa[i]?.map (·.2)).getD []).foldl (fun k g => k.set! g true) k
+      else k)
+    ((Array.replicate fa.size false).set! main true)
+  fun i => fl[i]?.getD false
+
+/-- `keep` keeps `main`, and every callee of a kept function comes before it and is kept. -/
+def keepFcOk (fc : List (Nat × List Nat)) (keep : Nat → Bool) (main : Nat) : Bool :=
+  keep main && decide (main < fc.length) &&
+    fc.zipIdx.all fun x => !keep x.2 || x.1.2.all fun g => decide (g < x.2) && keep g
+
+/-- Whether the function named `n` among `fns` is kept. -/
+def keptName (fns : List (Sig × List String)) (keep : Nat → Bool) (n : String) : Bool :=
+  match (idxOf fns)[n]? with
+  | some G => keep G
+  | none => false
+
+/-- The objects of the modules `ms` that the link keeps: the object of each kept function, and
+each module's object of buffers. -/
+def keptObjs (kept : String → Bool) (ms : List Out) : List Obj :=
+  ms.flatMap fun m => m.fobjs.filter (fun o => o.symbols.any fun sy => kept sy.name) ++ [m.dobj]
+
 /-- Links the compiled modules `ms` for target `T`, as the module documentation describes, and
 returns the image. The modules are linked in the given order when each comes after the modules it
 imports from, and otherwise in an order in which they do. -/
@@ -623,13 +671,16 @@ def linkImage (T : Tgt) (ms : List Out) : Except String Image := do
     match orderMods msA owner with
     | some ord => pure (ord.map fun i => msA[i]!)
     | none => throw "link: the modules import from one another in a cycle"
-  let objs := oms.map (·.obj)
-  unless Link.namesNodup (objs.flatMap fun o => o.symbols.map (·.name)) do
-    throw "link: two objects define one name"
   -- the functions in the order of the modules, and their numbers in the linked program
   let fns := fnsOf oms
   let some main := (idxOf fns)[entrySym]? | throw "link: no entry function"
-  let stack := stackOf (T.target.φ.words T.k T.c) (fcOf fns) main
+  let fc := fcOf fns
+  let keep := reachFc fc main
+  unless keepFcOk fc keep main do throw "link: a function calls one that comes after it"
+  let objs := keptObjs (keptName fns keep) oms
+  unless Link.namesNodup (objs.flatMap fun o => o.symbols.map (·.name)) do
+    throw "link: two objects define one name"
+  let stack := stackOf (T.target.φ.words T.k T.c) fc main
   Link.link (T.linkCfg entrySym stack) objs
 
 /-- Links the compiled modules and writes the executable file. -/

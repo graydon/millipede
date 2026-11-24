@@ -153,19 +153,14 @@ theorem asmBss_names (ex : List String) : ∀ (bs : List (String × Nat)) (off :
   | [], _ => rfl
   | b :: bs, off => by simp [asmBss, asmBss_names ex bs]
 
-/-- The names an object of `P` defines are those of the functions, data items and regions of
-`P`. -/
-def Prog.names (P : Asm.Prog A) : List String :=
-  P.funs.map (·.name) ++ P.data.map (·.1) ++ P.bss.map (·.1)
-
 /-- Assembling a program renamed by `ρ`, with the exports renamed, gives the renamed object, when
 `ρ` is one to one on the exports and the names the program defines. -/
 theorem assembleObj_ren {asm : Assembler A} {ren : (String → String) → A.SInstr → A.SInstr}
     (RL : RenLaws asm ren) {ex : List String} {P : Asm.Prog A} {obj : Obj}
     (h : assembleObj asm ex P = .ok obj)
-    (hinj : ∀ a ∈ ex ++ Prog.names P, ∀ b ∈ ex ++ Prog.names P, ρ a = ρ b → a = b) :
+    (hinj : ∀ a ∈ ex ++ P.defNames, ∀ b ∈ ex ++ P.defNames, ρ a = ρ b → a = b) :
     assembleObj asm (ex.map ρ) (renP ren ρ P) = .ok (obj.rename ρ) := by
-  have hex : ∀ n ∈ Prog.names P, (ex.map ρ).contains (ρ n) = ex.contains n := by
+  have hex : ∀ n ∈ P.defNames, (ex.map ρ).contains (ρ n) = ex.contains n := by
     intro n hn
     simp only [List.contains_eq_any_beq, List.any_map, Function.comp_def]
     apply Bool.eq_iff_iff.2
@@ -177,12 +172,12 @@ theorem assembleObj_ren {asm : Assembler A} {ren : (String → String) → A.SIn
   · cases h
   rename_i r hr
   simp only [renP]
-  rw [asmFns_ren RL P.funs 0 (fun f hf => hex _ (by simp [Prog.names]; exact Or.inl ⟨f, hf, rfl⟩)) hr]
+  rw [asmFns_ren RL P.funs 0 (fun f hf => hex _ (by simp [Asm.Prog.defNames]; exact Or.inl ⟨f, hf, rfl⟩)) hr]
   simp only [pure, Except.pure] at h ⊢
-  simp only [asmData_ren P.data 0 (fun d hd => hex _ (by simp [Prog.names]; exact Or.inr (Or.inl ⟨d.2, hd⟩))),
-    asmBss_ren P.bss 0 (fun b hb => hex _ (by simp [Prog.names]; exact Or.inr (Or.inr ⟨b.2, hb⟩)))]
-  have hnm : (r.2.2 ++ (asmData ex 0 P.data).2 ++ (asmBss ex 0 P.bss).2).map (·.name) = Prog.names P := by
-    simp [Prog.names, asmFns_names P.funs 0 hr, asmData_names, asmBss_names]
+  simp only [asmData_ren P.data 0 (fun d hd => hex _ (by simp [Asm.Prog.defNames]; exact Or.inr (Or.inl ⟨d.2, hd⟩))),
+    asmBss_ren P.bss 0 (fun b hb => hex _ (by simp [Asm.Prog.defNames]; exact Or.inr (Or.inr ⟨b.2, hb⟩)))]
+  have hnm : (r.2.2 ++ (asmData ex 0 P.data).2 ++ (asmBss ex 0 P.bss).2).map (·.name) = P.defNames := by
+    simp [Asm.Prog.defNames, asmFns_names P.funs 0 hr, asmData_names, asmBss_names]
   split at h
   · rename_i hsz
     split at h

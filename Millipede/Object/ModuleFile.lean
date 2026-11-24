@@ -251,29 +251,31 @@ theorem decObj_encObj (o : Obj) (r : List UInt8) : decObj (encObj o r) = .ok (o,
 def encOut (m : Mod.Out) (r : List UInt8) : List UInt8 :=
   encStr m.prog (encStr m.name (encStr m.opts (encOpt encNat m.mem
     (encList encSig m.imports (encList encSig m.exports (encList (encList encStr) m.calls
-    (encObj m.obj (encOpt encInfo m.info r))))))))
+    (encList encObj m.fobjs (encObj m.dobj (encOpt encInfo m.info r)))))))))
 
 /-- Reads a compiled module's fields. -/
 def decOut : Dec Mod.Out :=
   Dec.bind decStr fun prog => Dec.bind decStr fun name => Dec.bind decStr fun opts =>
   Dec.bind (decOpt decNat) fun mem =>
   Dec.bind (decList decSig) fun imports => Dec.bind (decList decSig) fun exports =>
-  Dec.bind (decList (decList decStr)) fun calls => Dec.bind decObj fun obj =>
+  Dec.bind (decList (decList decStr)) fun calls => Dec.bind (decList decObj) fun fobjs =>
+  Dec.bind decObj fun dobj =>
   Dec.bind (decOpt decInfo) fun info =>
-  Dec.pure { prog, name, opts, mem, imports, exports, calls, obj, info }
+  Dec.pure { prog, name, opts, mem, imports, exports, calls, fobjs, dobj, info }
 
 theorem decOut_encOut (m : Mod.Out) (r : List UInt8) : decOut (encOut m r) = .ok (m, r) := by
   simp [decOut, encOut, Dec.bind, decStr_encStr, decObj_encObj,
     decOpt_encOpt _ (fun x _ r => decNat_encNat x r),
     decOpt_encOpt _ (fun x _ r => decInfo_encInfo x r),
     decList_encList _ (fun x _ r => decSig_encSig x r),
+    decList_encList _ (fun x _ r => decObj_encObj x r),
     decList_encList _ (fun x _ r =>
       decList_encList x (fun y _ r => decStr_encStr y r) r), Dec.pure]
 
 /-! ## Files -/
 
 /-- The version of the three formats. -/
-def version : Nat := 2
+def version : Nat := 3
 
 /-- A file of kind `tag`: the magic bytes `MP`, the tag, a zero byte, the version and the value
 `enc` writes. -/

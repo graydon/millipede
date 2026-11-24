@@ -123,4 +123,5 @@ import Tests.Sep.Modular
 import Tests.NatContracts
 import Tests.Utf8
 import Tests.Sugar
+import Tests.Prune
 import Tests.SliceView

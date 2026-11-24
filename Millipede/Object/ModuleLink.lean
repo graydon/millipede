@@ -17,10 +17,12 @@ namespace Millipede.Mod
 theorem linkImage_ok {T : Tgt} {ms : List Out} {img : Image} (h : linkImage T ms = .ok img) :
     (∀ m ∈ ms, m.exports.length = m.calls.length) ∧ ((expList ms).map (·.1)).Nodup ∧
     (inOrder ms (fun n => ((mapOfList (expList ms))[n]?).map (·.1)) = true →
-      ((ms.map (·.obj)).flatMap fun o => o.symbols.map (·.name)).Nodup ∧
       ∃ main, (idxOf (fnsOf ms))[entrySym]? = some main ∧
+        keepFcOk (fcOf (fnsOf ms)) (reachFc (fcOf (fnsOf ms)) main) main = true ∧
+        ((keptObjs (keptName (fnsOf ms) (reachFc (fcOf (fnsOf ms)) main)) ms).flatMap
+          fun o => o.symbols.map (·.name)).Nodup ∧
         Link.link (T.linkCfg entrySym (stackOf (T.target.φ.words T.k T.c) (fcOf (fnsOf ms)) main))
-          (ms.map (·.obj)) = .ok img) := by
+          (keptObjs (keptName (fnsOf ms) (reachFc (fcOf (fnsOf ms)) main)) ms) = .ok img) := by
   unfold linkImage at h
   simp only at h
   split at h
@@ -40,13 +42,18 @@ theorem linkImage_ok {T : Tgt} {ms : List Out} {img : Image} (h : linkImage T ms
   refine ⟨fun m hm => by have := List.all_eq_true.1 hall m hm; simp at this; exact this.2, by simpa [Link.namesNodup] using hnd,
     fun hin => ?_⟩
   simp only [hin, ↓reduceIte, pure, Except.pure] at h
-  change (if _ then _ else _) = _ at h
-  by_cases hob : Link.namesNodup ((ms.map (·.obj)).flatMap fun o => o.symbols.map (·.name)) = true
-  case neg => rw [ite_eq_right_of_eq_false _ _ (eq_false hob)] at h; cases h
-  rw [ite_eq_left_of_eq_true _ _ (eq_true hob)] at h
-  refine ⟨by simpa [Link.namesNodup] using hob, ?_⟩
+  dsimp only [bind, Except.bind] at h
   split at h
-  · exact ⟨_, ‹_›, h⟩
+  · rename_i main hmain
+    refine ⟨main, hmain, ?_⟩
+    by_cases hk : keepFcOk (fcOf (fnsOf ms)) (reachFc (fcOf (fnsOf ms)) main) main = true
+    case neg => rw [ite_eq_right_of_eq_false _ _ (eq_false hk)] at h; cases h
+    rw [ite_eq_left_of_eq_true _ _ (eq_true hk)] at h
+    by_cases hob : Link.namesNodup ((keptObjs (keptName (fnsOf ms) (reachFc (fcOf (fnsOf ms)) main))
+      ms).flatMap fun o => o.symbols.map (·.name)) = true
+    case neg => rw [ite_eq_right_of_eq_false _ _ (eq_false hob)] at h; cases h
+    rw [ite_eq_left_of_eq_true _ _ (eq_true hob)] at h
+    exact ⟨hk, by simpa [Link.namesNodup] using hob, h⟩
   · cases h
 
 /-! ## Lookups by name -/
@@ -119,7 +126,7 @@ theorem callees_renN (π : Nat → Nat) (n : String) (fn : Lin.Fn) :
 /-- The names of the symbols of an assembled object are the names its program defines. -/
 theorem assembleObj_symNames {A : Asm.Arch} {asm : Asm.Assembler A} {ex : List String}
     {P : Asm.Prog A} {obj : Obj} (h : Asm.assembleObj asm ex P = .ok obj) :
-    obj.symbols.map (·.name) = Prog.names P := by
+    obj.symbols.map (·.name) = P.defNames := by
   simp only [Asm.assembleObj, bind, Except.bind] at h
   split at h
   · cases h
@@ -127,7 +134,7 @@ theorem assembleObj_symNames {A : Asm.Arch} {asm : Asm.Assembler A} {ex : List S
   simp only [pure, Except.pure] at h
   split at h
   · split at h
-    · cases h; simp [Prog.names, asmFns_names P.funs 0 hr, asmData_names, asmBss_names]
+    · cases h; simp [Asm.Prog.defNames, asmFns_names P.funs 0 hr, asmData_names, asmBss_names]
     · cases h
   · cases h
 
@@ -230,7 +237,7 @@ theorem Run.fc_eq (R : Run T o srcs outs pss) (hl : ∀ m ∈ outs, m.exports.le
     subst hb
     have hje : j < out.exports.length := by rw [R.hOuts.len hs ho]; exact hj
     obtain ⟨sg, hsg⟩ : ∃ sg, out.exports[j]? = some sg := ⟨_, List.getElem?_eq_getElem hje⟩
-    obtain ⟨-, -, -, -, -, -, hcalls⟩ := M.emit_inv
+    obtain ⟨-, -, -, -, hcalls⟩ := M.emit_inv
     have hcj : out.calls[j]? = some ((callees fp).map fun g =>
         (out.imports.map (·.name) ++ out.exports.map (·.name)).toArray[g]?.getD "") := by
       rw [hcalls, List.getElem?_map, hfp]; rfl
@@ -285,65 +292,91 @@ theorem combined_mem {s : Src} (hlast : srcs.getLast? = some s) {mn : Flat.Tab.S
   obtain ⟨ys, rfl⟩ := List.getLast?_eq_some_iff.1 hlast
   simp [combined, ht]
 
-/-- A module's object is the object of its selected program renamed by the module's renaming. -/
-theorem Run.partObj (R : Run T o srcs outs pss)
-    {ren : (String → String) → T.arch.SInstr → T.arch.SInstr} (RL : RenLaws T.asm ren) {m : Nat}
-    {s : Src} {out : Out} {ps : Passes} {sel : List (Asm.Fn T.arch × List (String × List UInt8))}
-    (H : ModSel T srcs outs pss m s out ps sel) :
-    Asm.PartObj T.asm (outs.map (·.obj)) (renP ren (fwdOf s out) (partOf s sel)) m out.obj := by
-  obtain ⟨hs, ho, hp, hsel⟩ := H
-  obtain ⟨sel', obj0, hsel', ha, hr, hobj, -⟩ := (R.run m s out ps hs ho hp).emit_inv
-  rw [hsel] at hsel'; cases hsel'
-  have hsub : ∀ x ∈ exOf s sel ++ Prog.names (partOf s sel), x ∈ obj0.names := by
-    intro x hx
-    have hn : x ∈ Prog.names (partOf s sel) := by
-      rcases List.mem_append.1 hx with hx | hx
-      · simp only [exOf, List.mem_append] at hx
-        rcases hx with hx | hx
-        · simp only [Prog.names, partOf, List.mem_append]; left; left; simpa using hx
-        · cases ht : s.top with
-          | none => simp [ht] at hx
-          | some t =>
-            obtain ⟨_, _, M⟩ := t
-            simp only [ht, Option.isSome_some, ↓reduceIte, List.mem_singleton] at hx
-            subst hx; simp [Prog.names, partOf, ht]
-      · exact hx
-    simp only [Obj.names, List.mem_append]; left; rw [assembleObj_symNames ha]; exact hn
-  exact ⟨by simp [ho], _, hobj ▸ assembleObj_ren RL ha fun a ha' b hb' he =>
-    renameOk_inj hr a (hsub a ha') b (hsub b hb') he⟩
+/-- An object that `asmPart` made is the part renamed by the renaming, assembled. -/
+theorem asmPart_ren {ren : (String → String) → T.arch.SInstr → T.arch.SInstr} (RL : RenLaws T.asm ren)
+    {mod : String} {fwd : String → String} {part : Asm.Prog T.arch} {ob : Obj}
+    (h : asmPart T mod fwd part = .ok ob) :
+    (∃ ex, Asm.assembleObj T.asm ex (renP ren fwd part) = .ok ob) ∧
+      ob.symbols.map (·.name) = part.defNames.map fwd := by
+  simp only [asmPart] at h
+  obtain ⟨obj0, ha, h⟩ := Link.bind_ok h
+  split at h
+  · rename_i hr
+    simp only [pure, Except.pure, Except.ok.injEq] at h
+    subst h
+    have hn := assembleObj_symNames ha
+    have hsub : ∀ x ∈ part.defNames ++ part.defNames, x ∈ obj0.names := by
+      intro x hx
+      have : x ∈ part.defNames := by rcases List.mem_append.1 hx with hx | hx <;> exact hx
+      simp only [Obj.names, List.mem_append]; left; rw [hn]; exact this
+    refine ⟨⟨_, assembleObj_ren RL ha fun a ha' b hb' he =>
+      renameOk_inj hr a (hsub a ha') b (hsub b hb') he⟩, ?_⟩
+    simp [Obj.rename, ← hn, List.map_map, Function.comp_def]
+  · cases h
 
-/-- The objects of the modules are objects of the selected program the modules make together,
-renamed into the names of the linked program. -/
-theorem Run.objectsOf (R : Run T o srcs outs pss)
+/-- The objects that the link keeps are objects of a selected program renamed into the names of
+the linked program, when each of its functions and buffers is, after renaming by `ρ`, one that a
+module selected, renamed by the module's renaming, and each of its functions is kept. -/
+theorem Run.objectsKept (R : Run T o srcs outs pss)
     {ren : (String → String) → T.arch.SInstr → T.arch.SInstr} (RL : RenLaws T.asm ren)
-    {A : Asm.Prog T.arch}
+    {A : Asm.Prog T.arch} {ρ : String → String} {kept : String → Bool}
     (hf : ∀ f ∈ A.funs, ∃ m s out ps sel, ModSel T srcs outs pss m s out ps sel ∧
-      ∃ r ∈ sel, renFn ren (globName srcs outs) f = renFn ren (fwdOf s out) r.1)
+      ∃ r ∈ sel, renFn ren ρ f = renFn ren (fwdOf s out) r.1 ∧ kept (ρ f.name) = true)
     (hd : ∀ d ∈ A.data, ∃ m s out ps sel, ModSel T srcs outs pss m s out ps sel ∧
-      ∃ r ∈ sel, ∃ e ∈ r.2, (globName srcs outs d.1, d.2) = (fwdOf s out e.1, e.2))
-    (hb : A.bss = [(Sel.memSym, (combined srcs).1.mem)]) {s : Src} (hlast : srcs.getLast? = some s)
-    (ht : s.top.isSome = true)
-    (hnames : ((outs.map (·.obj)).flatMap fun o => o.symbols.map (·.name)).Nodup) :
-    Asm.ObjectsOf T.asm (renP ren (globName srcs outs) A) (outs.map (·.obj)) := by
+      ∃ r ∈ sel, ∃ e ∈ r.2, (ρ d.1, d.2) = (fwdOf s out e.1, e.2))
+    (hb : A.bss = [(Sel.memSym, (combined srcs).1.mem)]) (hmem : ρ Sel.memSym = Sel.memSym)
+    {s : Src} (hlast : srcs.getLast? = some s) (ht : s.top.isSome = true)
+    (hnames : ((keptObjs kept outs).flatMap fun o => o.symbols.map (·.name)).Nodup) :
+    Asm.ObjectsOf T.asm (renP ren ρ A) (keptObjs kept outs) := by
+  have hdobj : ∀ m s out ps sel, ModSel T srcs outs pss m s out ps sel →
+      ∃ j, Asm.PartObj T.asm (keptObjs kept outs)
+        (renP ren (fwdOf s out) (dataPart s (sel.flatMap (·.2)))) j out.dobj := by
+    intro m s out ps sel ⟨hs, ho, hp, hsel⟩
+    obtain ⟨sel', hsel', -, hdo, -⟩ := (R.run m s out ps hs ho hp).emit_inv
+    rw [hsel] at hsel'; cases hsel'
+    have hm : out.dobj ∈ keptObjs kept outs :=
+      List.mem_flatMap.2 ⟨out, List.mem_of_getElem? ho, by simp⟩
+    obtain ⟨j, hj⟩ := List.mem_iff_getElem?.1 hm
+    exact ⟨j, hj, (asmPart_ren RL hdo).1⟩
   refine ⟨fun f hf' => ?_, fun d hd' => ?_, fun b hb' => ?_, hnames⟩
   · obtain ⟨f, hfA, rfl⟩ := List.mem_map.1 hf'
-    obtain ⟨m, s, out, ps, sel, H, r, hr, he⟩ := hf f hfA
-    refine ⟨_, m, out.obj, R.partObj RL H, ?_⟩
-    rw [he]; simp only [renP, partOf, List.map_map, List.mem_map]
-    exact ⟨r, hr, rfl⟩
+    obtain ⟨m, s, out, ps, sel, ⟨hs, ho, hp, hsel⟩, r, hr, he, hk⟩ := hf f hfA
+    obtain ⟨sel', hsel', hfo, -, -⟩ := (R.run m s out ps hs ho hp).emit_inv
+    rw [hsel] at hsel'; cases hsel'
+    obtain ⟨jr, hjr⟩ := List.mem_iff_getElem?.1 hr
+    have hlen := length_mapM_ok hfo
+    obtain ⟨ob, hob⟩ : ∃ ob, out.fobjs[jr]? = some ob := ⟨_, List.getElem?_eq_getElem (by
+      have := (List.getElem?_eq_some_iff.1 hjr).1; omega)⟩
+    obtain ⟨r', hr', hro⟩ := mapM_ok_get hfo jr ob hob
+    rw [hjr] at hr'; cases hr'
+    obtain ⟨hasm, hsym⟩ := asmPart_ren RL hro
+    have hname : ρ f.name = fwdOf s out r.1.name := by
+      have := congrArg Asm.Fn.name he; simpa [renFn] using this
+    have hm : ob ∈ keptObjs kept outs := by
+      refine List.mem_flatMap.2 ⟨out, List.mem_of_getElem? ho, List.mem_append_left _ ?_⟩
+      refine List.mem_filter.2 ⟨List.mem_of_getElem? hob, List.any_eq_true.2 ?_⟩
+      have : fwdOf s out r.1.name ∈ ob.symbols.map (·.name) := by
+        rw [hsym]; simp [Asm.Prog.defNames]
+      obtain ⟨sy, hsy, hsn⟩ := List.mem_map.1 this
+      exact ⟨sy, hsy, by rw [hsn, ← hname]; exact hk⟩
+    obtain ⟨j, hj⟩ := List.mem_iff_getElem?.1 hm
+    refine ⟨_, j, ob, ⟨hj, hasm⟩, ?_⟩
+    rw [he]; simp [renP]
   · obtain ⟨d, hdA, rfl⟩ := List.mem_map.1 hd'
     obtain ⟨m, s, out, ps, sel, H, r, hr, e, he, hde⟩ := hd d hdA
-    refine ⟨_, m, out.obj, R.partObj RL H, ?_⟩
-    rw [hde]; simp only [renP, partOf, List.mem_map, List.mem_flatMap]
+    obtain ⟨j, hj⟩ := hdobj m s out ps sel H
+    refine ⟨_, j, out.dobj, hj, ?_⟩
+    rw [hde]; simp only [renP, dataPart, List.mem_map, List.mem_flatMap]
     exact ⟨e, ⟨r, hr, he⟩, rfl⟩
-  · simp only [renP, hb, List.map_cons, List.map_nil, globName_memSym, List.mem_singleton] at hb'
+  · simp only [renP, hb, List.map_cons, List.map_nil, hmem, List.mem_singleton] at hb'
     subst hb'
     have hs : srcs[srcs.length - 1]? = some s := by rw [← List.getLast?_eq_getElem?]; exact hlast
     obtain ⟨out, ps, ho, hp, M, -⟩ := R.at hs
-    obtain ⟨sel, -, hsel, -⟩ := M.emit_inv
+    obtain ⟨sel, hsel, -⟩ := M.emit_inv
     obtain ⟨⟨mn, fr, Mm⟩, htop⟩ := Option.isSome_iff_exists.1 ht
-    refine ⟨_, _, out.obj, R.partObj RL ⟨hs, ho, hp, hsel⟩, ?_⟩
-    simp [renP, partOf, htop, combined_mem hlast htop]
+    obtain ⟨j, hj⟩ := hdobj _ _ out ps sel ⟨hs, ho, hp, hsel⟩
+    refine ⟨_, j, out.dobj, hj, ?_⟩
+    simp [renP, dataPart, htop, combined_mem hlast htop]
 
 end
 

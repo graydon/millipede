@@ -124,56 +124,46 @@ abbrev selOf (T : Tgt) (out : Out) (ps : Passes) : Sel.Selector T.arch :=
   T.selFast (some ps.lv) (Sel.ticksOf (viewP out ps)) (viewP out ps).funs.toArray
     (viewP out ps).frames (viewP out ps).retLens
 
-/-- The program a module assembles from its selected functions `sel`. -/
-def partOf {A : Asm.Arch} (s : Src) (sel : List (Asm.Fn A × List (String × List UInt8))) :
-    Asm.Prog A :=
-  { funs := sel.map (·.1), data := sel.flatMap (·.2), main := 0,
-    bss := match s.top with | some (_, _, M) => [(Sel.memSym, M)] | none => [] }
-
-/-- The names a module's object exports. -/
-def exOf {A : Asm.Arch} (s : Src) (sel : List (Asm.Fn A × List (String × List UInt8))) :
-    List String :=
-  sel.map (·.1.name) ++ if s.top.isSome then [Sel.memSym] else []
-
 /-- The renaming of a module's object. -/
 abbrev fwdOf (s : Src) (out : Out) : String → String :=
   fwdName s.name out.imports.length (out.imports.map (·.name) ++ out.exports.map (·.name)).toArray
 
-/-- What the emit of a module ran: the selection of its functions in its view, the assembly of
-the selected program, a renaming that is one to one on the names of the object, and the renamed
-object, together with the names of each function's callees. -/
+/-- What the emit of a module ran: the selection of its functions in its view, the assembly and
+renaming of the part of each selected function and of the part of the buffers and data region,
+and the names of each function's callees. -/
 theorem ModRun.emit_inv {T : Tgt} {o : Compile.Options} {s : Src} {out : Out} {ps : Passes}
-    (M : ModRun T o s out ps) : ∃ sel obj0,
+    (M : ModRun T o s out ps) : ∃ sel,
       (ps.p.zipIdx out.imports.length).mapM (fun x => Sel.selFn (selOf T out ps) (viewP out ps) x.2 x.1)
         = .ok sel ∧
-      Asm.assembleObj T.asm (exOf s sel) (partOf s sel) = .ok obj0 ∧
-      renameOk (fwdOf s out) (byMap (mapOfList (obj0.names.map fun n => (fwdOf s out n, n)))) obj0
-        = true ∧
-      out.obj = obj0.rename (fwdOf s out) ∧
+      sel.mapM (fun r => asmPart T s.name (fwdOf s out)
+        { funs := [r.1], data := [], main := 0, bss := [] }) = .ok out.fobjs ∧
+      asmPart T s.name (fwdOf s out) (dataPart s (sel.flatMap (·.2))) = .ok out.dobj ∧
       out.calls = ps.p.map fun fn => (callees fn).map fun g =>
         (out.imports.map (·.name) ++ out.exports.map (·.name)).toArray[g]?.getD "" := by
   have h := M.emit
   unfold emit at h
   obtain ⟨sel, hsel, h⟩ := Link.bind_ok h
   refine ⟨sel, ?_⟩
-  have tail : ∀ {c : Prop} [Decidable c] {jp : Unit → Except String (Obj × List (List String))}
+  have tail : ∀ {c : Prop} [Decidable c] {jp : Unit → Except String ((List Obj × Obj) × List (List String))}
       {e : String} {r}, (if c then jp () else (do let u ← (throw e : Except String Unit); jp u)) = .ok r →
       c ∧ jp () = .ok r := by
     intro c _ jp e r h; split at h
     · exact ⟨‹_›, h⟩
     · cases h
   have h1 := (tail h).2
-  have h2 : ∀ {b : Bool} {c : Prop} [Decidable c] {jp : Unit → Except String (Obj × List (List String))}
+  have h2 : ∀ {b : Bool} {c : Prop} [Decidable c]
+      {jp : Unit → Except String ((List Obj × Obj) × List (List String))}
       {e : String} {r}, (if b = true then
         (if c then jp () else (do let u ← (throw e : Except String Unit); jp u)) else jp ()) = .ok r →
       jp () = .ok r := by
     intro b c _ jp e r h; split at h
     · exact (tail h).2
     · exact h
-  obtain ⟨obj0, ho, h3⟩ := Link.bind_ok (h2 h1)
-  obtain ⟨hr, h4⟩ := tail h3
+  obtain ⟨fobjs, hf, h3⟩ := Link.bind_ok (h2 h1)
+  obtain ⟨dobj, hd, h4⟩ := Link.bind_ok h3
   simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h4
-  exact ⟨obj0, hsel, ho, hr, h4.1.symm, h4.2.symm⟩
+  obtain ⟨⟨rfl, rfl⟩, h5⟩ := h4
+  exact ⟨hsel, hf, hd, h5.symm⟩
 
 /-- Renaming by a map that `renameOk` checks is one to one on the names of the object. -/
 theorem renameOk_inj {f g : String → String} {o : Obj} (h : renameOk f g o = true) :
@@ -387,7 +377,7 @@ theorem Run.selFns_all {T : Tgt} (R : Run T o srcs outs pss) (Q0 : Lin.Prog)
     rw [modL_get hs hp] at hx
     cases hx
     obtain ⟨out, ho, M, -⟩ := R.ps_at hs hp
-    obtain ⟨sel, -, hsel, -⟩ := M.emit_inv
+    obtain ⟨sel, hsel, -⟩ := M.emit_inv
     obtain ⟨fs, ds, h, hf, hd⟩ := hblk k s out ps sel ⟨hs, ho, hp, hsel⟩
     refine ⟨fs, ds, by rw [Nat.zero_add, modL_off R.pss_len]; exact h, fun f hf' => ?_, fun d hd' => ?_⟩
     · exact ⟨k, out, sel, ⟨hs, ho, hp, hsel⟩, hf f hf'⟩

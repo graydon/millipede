@@ -122,6 +122,11 @@ symbol, so its object depends only on its own functions and the signatures it im
 linker checks that every module was compiled against the signatures the others export. Before it
 compiles the modules, the compiler checks that the program the modules make together holds each
 function of the linearized program, renumbered, which makes the first a refinement of the second.
+A module is compiled to one object for each of its functions and one for its constant buffers and
+data region. The link marks the functions that the entry reaches through the callees the modules
+record, checks that every callee of a marked function is marked and comes before it, and links
+only the objects of marked functions, so a library function that nothing calls takes no space in
+the executable.
 
 Register allocation rewrites a Lin program into another Lin program in which each frame slot is
 replaced by a location. The first `k` locations of each frame are machine registers and the rest

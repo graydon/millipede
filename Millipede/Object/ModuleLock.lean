@@ -138,7 +138,7 @@ structure ModRun (T : Tgt) (o : Compile.Options) (s : Src) (out : Out) (ps : Pas
   passes : passes T o (out.imports.toArray[·]?) out.imports.length s.lin = .ok ps
   exports : out.exports = expsOf out.imports.length s.lin ps ps.pot.get
   base : out.imports.length = s.imports.length
-  emit : emit T s out.imports ps out.exports = .ok (out.obj, out.calls)
+  emit : emit T s out.imports ps out.exports = .ok ((out.fobjs, out.dobj), out.calls)
   guard : T.guard = true
 
 theorem ModRun.of_compile {T : Tgt} {o : Compile.Options} {s : Src} {sigs : String → Option Sig}

@@ -1,5 +1,6 @@
 import Millipede.Top.SoundA64
 import Millipede.Object.ModuleLink
+import Millipede.Object.PruneSel
 
 /-!
 # Soundness of the compiler that compiles module by module
@@ -140,11 +141,38 @@ namespace Mod
 
 variable {T : Tgt} {o : Compile.Options} {srcs : List Src} {outs : List Out} {pss : List Passes}
 
+/-- The check of the link's marks on the frames and callees of a program's functions is the check
+of the marks on the program. -/
+theorem keepOk_of_fc {P : Lin.Prog} {keep : Nat → Bool}
+    (h : keepFcOk (P.funs.map fun f => (f.frame, callees f)) keep P.main = true) :
+    Lin.keepOk P keep = true := by
+  simp only [keepFcOk, Lin.keepOk, Bool.and_eq_true, decide_eq_true_eq, List.length_map,
+    List.all_eq_true] at h ⊢
+  refine ⟨h.1, fun x hx => ?_⟩
+  obtain ⟨fn, i⟩ := x
+  have hf := List.mem_zipIdx_iff_getElem?.1 hx
+  have := h.2 ((fn.frame, callees fn), i)
+    (List.mem_zipIdx_iff_getElem?.2 (by simp [List.getElem?_map, hf]))
+  simp only [Bool.or_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true, List.all_eq_true,
+    Bool.and_eq_true, decide_eq_true_eq] at this ⊢
+  rcases this with hk | hc
+  · exact Or.inl hk
+  · refine Or.inr ?_
+    simp only [Lin.callsKeptOk, List.all_eq_true]
+    intro ins hins
+    cases ins with
+    | call g a d =>
+      have := hc g (List.mem_filterMap.2 ⟨_, hins, rfl⟩)
+      simpa using this
+    | _ => rfl
+
 /-- What the link of the modules that `compileAll` compiled ran, when the module that holds the
-entry comes last: the objects are linked in the order of the modules, they are objects of each
-selected program that `hf`, `hd` and `hb` describe, renamed into the names of the linked program,
-and the link enters at the entry function and reserves the stack bound of the program the modules
-make together. -/
+entry comes last. It marks a set of functions `keep` that passes the check of `Lin.keepOk`, so
+the program the modules make together pruned to `keep` refines it, and for every selection of
+that pruned program whose functions and buffers are those of a selection of the program at the
+kept numbers, the linked objects are objects of the pruned selection renamed into the names of the
+linked program, and the link enters at the entry function and reserves the stack bound of the
+pruned program. -/
 theorem Run.link (R : Run T o srcs outs pss) {s : Src} (hlast : srcs.getLast? = some s)
     (ht : s.top.isSome = true) {img : Image} (hli : linkImage T outs = .ok img)
     {ren : (String → String) → T.arch.SInstr → T.arch.SInstr} (RL : RenLaws T.asm ren)
@@ -154,21 +182,63 @@ theorem Run.link (R : Run T o srcs outs pss) {s : Src} (hlast : srcs.getLast? = 
     (hd : ∀ d ∈ A.data, ∃ m s out ps sel, ModSel T srcs outs pss m s out ps sel ∧
       ∃ r ∈ sel, ∃ e ∈ r.2, (globName srcs outs d.1, d.2) = (fwdOf s out e.1, e.2))
     (hb : A.bss = [(Sel.memSym, (combined srcs).1.mem)]) :
-    Asm.ObjectsOf T.asm (renP ren (globName srcs outs) A) (outs.map (·.obj)) ∧
-      globName srcs outs (Sel.fnSym (combined srcs).1.main) = entrySym ∧
-      Link.link (T.linkCfg entrySym ({ (combined srcs).1 with funs := funsP srcs pss }.stackBytes
-        (T.target.φ.words T.k T.c))) (outs.map (·.obj)) = .ok img := by
+    ∃ keep, Lin.keepOk { (combined srcs).1 with funs := funsP srcs pss } keep = true ∧
+      ∃ objs, ∀ A' : Asm.Prog T.arch,
+        KeptSel ren keep { (combined srcs).1 with funs := funsP srcs pss } A A' (globName srcs outs)
+          (globName srcs outs ∘ unrankSym keep (funsP srcs pss).length) →
+        Asm.ObjectsOf T.asm (renP ren (globName srcs outs ∘ unrankSym keep (funsP srcs pss).length) A')
+          objs ∧
+        (globName srcs outs ∘ unrankSym keep (funsP srcs pss).length)
+          (Sel.fnSym ({ (combined srcs).1 with funs := funsP srcs pss }.keepOnly keep).main) =
+          entrySym ∧
+        Link.link (T.linkCfg entrySym (({ (combined srcs).1 with funs := funsP srcs pss }.keepOnly
+          keep).stackBytes (T.target.φ.words T.k T.c))) objs = .ok img := by
   obtain ⟨hcl, hnd, hio⟩ := linkImage_ok hli
-  obtain ⟨hon, main, hmn, hlink⟩ := hio (R.in_order hnd)
+  obtain ⟨main, hmn, hkf, hnames, hlink⟩ := hio (R.in_order hnd)
   rw [expList_names] at hnd
   have he := R.entry_name hlast ht
   have hmain : main = (combined srcs).1.main := by
     rw [idxOf_get (by rw [fnsOf_names hcl]; exact hnd) (by rw [fnsOf_names hcl]; exact he)] at hmn
     exact (Option.some.inj hmn).symm
-  rw [hmain, R.fc_eq hcl hnd, stackOf_eq _ { (combined srcs).1 with funs := funsP srcs pss }] at hlink
-  rw [List.getElem?_map] at he
-  obtain ⟨sg, hsg, hname⟩ := Option.map_eq_some_iff.1 he
-  exact ⟨R.objectsOf RL hf hd hb hlast ht hon, by rw [globName_fnSym hsg, hname], hlink⟩
+  subst hmain
+  rw [R.fc_eq hcl hnd] at hkf hnames hlink
+  generalize hkeep : reachFc ((funsP srcs pss).map fun f => (f.frame, callees f))
+    (combined srcs).1.main = keep at hkf hnames hlink
+  have hk : Lin.keepOk { (combined srcs).1 with funs := funsP srcs pss } keep = true :=
+    keepOk_of_fc hkf
+  rw [stackOf_eq _ { (combined srcs).1 with funs := funsP srcs pss },
+    ← (Lin.keepOnly_renum hk).stackBytes_eq] at hlink
+  have hflat : (outs.flatMap (·.exports)).map (·.name) = (fnsOf outs).map (·.1.name) :=
+    (fnsOf_names hcl).symm
+  have hname : ∀ i, i < (funsP srcs pss).length → ∃ sg,
+      (outs.flatMap (·.exports))[i]? = some sg ∧ globName srcs outs (Sel.fnSym i) = sg.name ∧
+        keptName (fnsOf outs) keep sg.name = keep i := by
+    intro i hi
+    obtain ⟨sg, hsg⟩ : ∃ sg, (outs.flatMap (·.exports))[i]? = some sg :=
+      ⟨_, List.getElem?_eq_getElem (by rw [R.flat_length]; exact hi)⟩
+    refine ⟨sg, hsg, globName_fnSym hsg, ?_⟩
+    have : ((fnsOf outs).map (·.1.name))[i]? = some sg.name := by
+      rw [← hflat, List.getElem?_map, hsg]; rfl
+    simp [keptName, idxOf_get (by rw [← hflat]; exact hnd) this]
+  refine ⟨keep, hk, _, fun A' KS => ⟨R.objectsKept RL (fun f hf' => ?_) (fun d hd' => ?_)
+    (by rw [KS.bss, hb]) (by simp) hlast ht hnames, ?_, hlink⟩⟩
+  · obtain ⟨i, g, hki, hil, hg, hgn, hfe⟩ := KS.funs f hf'
+    obtain ⟨m, s, out, ps, sel, H, r, hr, hre⟩ := hf g (List.mem_of_getElem? hg)
+    refine ⟨m, s, out, ps, sel, H, r, hr, hfe.trans hre, ?_⟩
+    have := congrArg Asm.Fn.name hfe
+    simp only [renFn] at this
+    rw [this, hgn]
+    obtain ⟨sg, -, h1, h2⟩ := hname i hil
+    rw [h1, h2]; exact hki
+  · obtain ⟨e, he', hde⟩ := KS.data d hd'
+    obtain ⟨m, s, out, ps, sel, H, r, hr, e', he'', hee⟩ := hd e he'
+    exact ⟨m, s, out, ps, sel, H, r, hr, e', he'', hde.trans hee⟩
+  · obtain ⟨hm, hml, -⟩ := Lin.keepOk_spec hk
+    rw [List.getElem?_map] at he
+    obtain ⟨sg, hsg, hsn⟩ := Option.map_eq_some_iff.1 he
+    show globName srcs outs (unrankSym keep _ (Sel.fnSym (Lin.rank keep (combined srcs).1.main))) =
+      entrySym
+    rw [unrankSym_fn hm hml, globName_fnSym hsg, hsn]
 
 end Mod
 
@@ -189,12 +259,21 @@ theorem compileModular_sound : Mod.compileModular_sound.Statement := by
     obtain ⟨L⟩ := R.lock (R.main_lt hs' ht)
     obtain ⟨A, hA, hAm, hAb, hf, hd⟩ := R.x64_select (combined srcs).1 (by omega)
     obtain ⟨img, hli, hw⟩ := Link.bind_ok hlk
-    obtain ⟨ho, hent, hlink⟩ := R.link hs' ht hli x64_renLaws hf hd hAb
-    have hk : X64.KC (Compile.x64K o) (Compile.x64C o) :=
+    obtain ⟨keep, hk, objs, H⟩ := R.link hs' ht hli x64_renLaws hf hd hAb
+    have hlv := R.live_of (combined srcs).1 (by omega)
+    have hlv' : RegAlloc.Live.of { (combined srcs).1 with funs := funsP srcs pss } =
+        some (RegAlloc.Live.compute { (combined srcs).1 with funs := funsP srcs pss }) := by
+      rw [hlv, compute_eq]; rfl
+    obtain ⟨A', hA', KS⟩ := x64_select_keepOnly hk hlv' (symAgree_unrank _ _ _) hA
+    obtain ⟨ho, hent, hlink⟩ := H A' KS
+    have hk' : X64.KC (Compile.x64K o) (Compile.x64C o) :=
       ⟨by unfold Compile.x64K; split <;> (try split) <;> omega,
         by unfold Compile.x64C; split <;> omega⟩
-    exact x64_sound_of_parts hm hl hs hk ((hR.lock fun _ => hQ).trans L) hA
-      (R.x64_budget _ hmain hs' ht) (x64_init hA ho hlink rfl rfl hent rfl) hw
+    exact x64_sound_of_parts hm hl hs hk'
+      (Lin.Renum.lockAfter ((hR.lock fun _ => hQ).trans L) (Lin.keepOnly_renum hk)
+        fun hw => (Lin.keepOnly_renum hk).wf (fun _ _ hj => Lin.keepOnly_onto hj) hw) hA'
+      (x64_budget_keepOnly hk hlv' (R.x64_budget _ hmain hs' ht))
+      (x64_init hA' ho hlink rfl rfl hent rfl) hw
   · intro p b hc hs
     obtain ⟨T, srcs, Q, π, outs, bs, fp, hT, hm, hl, hR, hQ, hlast, hca, hlk, rfl, rfl⟩ :=
       compileModular_spec hc
@@ -205,11 +284,19 @@ theorem compileModular_sound : Mod.compileModular_sound.Statement := by
     obtain ⟨L⟩ := R.lock (R.main_lt hs' ht)
     obtain ⟨A, hA, hAm, hAb, hf, hd⟩ := R.a64_select (combined srcs).1 (by omega)
     obtain ⟨img, hli, hw⟩ := Link.bind_ok hlk
-    obtain ⟨ho, hent, hlink⟩ := R.link hs' ht hli a64_renLaws hf hd hAb
-    have hk : Compile.a64K o ≤ 10 ∧ Compile.a64C o ≤ 14 :=
+    obtain ⟨keep, hk, objs, H⟩ := R.link hs' ht hli a64_renLaws hf hd hAb
+    have hlv := R.live_of (combined srcs).1 (by omega)
+    have hlv' : RegAlloc.Live.of { (combined srcs).1 with funs := funsP srcs pss } =
+        some (RegAlloc.Live.compute { (combined srcs).1 with funs := funsP srcs pss }) := by
+      rw [hlv, compute_eq]; rfl
+    obtain ⟨A', hA', KS⟩ := a64_select_keepOnly hk hlv' (R.a64_far _) (symAgree_unrank _ _ _) hA
+    obtain ⟨ho, hent, hlink⟩ := H A' KS
+    have hk' : Compile.a64K o ≤ 10 ∧ Compile.a64C o ≤ 14 :=
       ⟨by unfold Compile.a64K; split <;> omega, by unfold Compile.a64C; split <;> omega⟩
-    exact a64_sound_of_parts hm hl hs hk ((hR.lock fun _ => hQ).trans L) hA
-      (R.a64_budget _ hmain hs' ht)
-      (a64_init (RegAlloc.A64Reg.select_ok hA) ho hlink rfl rfl hent rfl) hw
+    exact a64_sound_of_parts hm hl hs hk'
+      (Lin.Renum.lockAfter ((hR.lock fun _ => hQ).trans L) (Lin.keepOnly_renum hk)
+        fun hw => (Lin.keepOnly_renum hk).wf (fun _ _ hj => Lin.keepOnly_onto hj) hw) hA'
+      (a64_budget_keepOnly hk hlv' (R.a64_far _) (R.a64_budget _ hmain hs' ht))
+      (a64_init (RegAlloc.A64Reg.select_ok hA') ho hlink rfl rfl hent rfl) hw
 
 end Millipede

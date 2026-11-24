@@ -19,7 +19,7 @@ open RegAlloc (LiveSets)
 /-- The budget checks that a successful `emit` ran: the local checks of the module's functions in
 its view, and for the module that holds the entry the check of the entry. -/
 theorem emit_budget {T : Tgt} {s : Src} {imps : List Sig} {ps : Passes} {exps : List Sig}
-    {r : Obj × List (List String)} (h : emit T s imps ps exps = .ok r) :
+    {r : (List Obj × Obj) × List (List String)} (h : emit T s imps ps exps = .ok r) :
     Sel.funsOk (T.insFast (some ps.lv)
         (Sel.ticksOf (view imps.length (stubAt (imps.toArray[·]?) (·.frame)) ps.p))
         (view imps.length (stubAt (imps.toArray[·]?) (·.frame)) ps.p).frames

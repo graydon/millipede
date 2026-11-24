@@ -67,8 +67,9 @@ Surface and tooling:
   kernel's checks of `p.distinct` and `p.coh` grow linearly in the number of functions, about 5 ms
   each for names of sixty characters, 3 ms of it in `p.distinct` and 2 ms in `p.coh`.
 - A generic function is lowered only at the instances the program reaches, so a client that reaches
-  a new instance recompiles the module that defines the function. The linker keeps every function of an object, so a program linked from modules holds functions
-  it never calls.
+  a new instance recompiles the module that defines the function. The link of modules leaves out
+  the functions that the entry does not reach, but it keeps the constant buffers of every function
+  of a module, so a program linked from modules holds buffers it never reads.
 - There is no label polymorphism: a function whose signature declares labels may be called only
   with arguments at most those labels, and one that declares none is checked again through its
   body. A call of a function checked under another policy checks the callee's body again. An `if`
