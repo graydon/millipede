@@ -293,17 +293,38 @@ theorem msound_case {Γ : List Ty} {t p q u : Ty} (s : Atom Γ t) (sp : Split t 
       (by simp [Exp.exec, hsv, Tl.hb_up]) (by simp [Exp.exec, hsv, Tl.hb_up]) (by simp [Exp.exec, hsv, Tick.cost, width, Ty.words, Tl.hb_up])
   | inr y =>
     obtain ⟨htag, hqy⟩ := hx.2 y hsv
-    obtain ⟨f₃, h₃, hf₃, hr₃, hm₃, hok⟩ := restCode_runs (κ := κ) (ω := ω) (L := L) sp.mode sp.tag
-      (scrutLoc s ρ n) (payloadOff t.data.shape) (n + t.size) q.size t.size bp (h := h₁) hf₂' hLs (by omega) (by omega)
-      (by revert hLm; cases sp.mode <;> simp only <;> omega) (by omega)
-    have hA := case_arm (k := k) (c := c + (Tick.match_ (width t)).cost κ) eQ ihQ H hC.2 H.restr.2
-      H.lawful.2.2 H.frozen.2 (H.hole.push _ rfl fun _ _ h => h.2.2) (Nat.le_add_right n t.size)
-      (by omega) hf₂' hr₃ hf₃ hm₃ (hqy _ (rd_length _ _ _) hok) henv₁ (hfe₂ _) (hs.2 y hsv) (by omega)
-      (H.vs.mono fun i h => by simp only [Exp.VSafe, Bool.and_eq_true] at h; exact h.2)
-      (fun i h => by simp only [Exp.noAddr, Bool.and_eq_true] at h; exact h.2)
-    exact (MSim.tick H.run (hpre hp (MSim.runs H.run (Runs.bin _ _ _ _ _ _) (hf₂'.trans hf₁.symm)
-      (fun _ _ => rfl) (MSim.ite_e H.run (by rw [hRX, ite_eq_right_of_eq_false _ _ (eq_false htag)]) hA)))).of_eq
-      (by simp [Exp.exec, hsv, Tl.hb_up]) (by simp [Exp.exec, hsv, Tl.hb_up]) (by simp [Exp.exec, hsv, Tick.cost, width, Ty.words, Tl.hb_up])
+    refine (MSim.tick H.run (hpre hp (MSim.runs H.run (Runs.bin _ _ _ _ _ _) (hf₂'.trans hf₁.symm)
+      (fun _ _ => rfl) (MSim.ite_e (r := eQ.exec ω κ tm.up.hb (.cons y env) w) H.run
+        (by rw [hRX, ite_eq_right_of_eq_false _ _ (eq_false htag)]) ?arm)))).of_eq ?_ ?_ ?_
+    rotate_left
+    iterate 3 (simp [Exp.exec, hsv, Tick.cost, width, Ty.words, Tl.hb_up])
+    -- the rest: the other payload or the whole value is taken from the scrutinee's bytes, and a
+    -- renumbered rest is built at `n + t.size`
+    cases hmd : sp.mode with
+    | payload =>
+      rw [hmd] at hLm hqy; simp only at hLm
+      exact (arm_in (L := L) (k := k) (c := c + (Tick.match_ (width t)).cost κ) eQ ihQ H y hLm
+        hls hf₂' henv₁ (hfe₂ _) (by rw [rd_slice _ _ _ _ _ hLm]; exact hqy _ (slice_length_of_le (by rw [rd_length]; omega)) rfl) hC.2 H.restr.2
+        H.lawful.2.2 H.frozen.2 (H.hole.push _ rfl fun _ _ h => h.2.2) (by omega) (hs.2 y hsv)
+        (by omega) (H.vs.mono fun i h => by simp only [Exp.VSafe, Bool.and_eq_true] at h; exact h.2)
+        (fun i h => by simp only [Exp.noAddr, Bool.and_eq_true] at h; exact h.2))
+    | whole =>
+      rw [hmd] at hLm hqy; simp only at hLm
+      exact (arm_in (L := L) (k := k) (c := c + (Tick.match_ (width t)).cost κ) eQ ihQ H y
+        (po := 0) (sz := t.size) (by omega) hls hf₂' henv₁ (hfe₂ _) (by rw [Nat.add_zero, hLm]; exact hqy _ (by rw [rd_length, hLm]) rfl) hC.2 H.restr.2
+        H.lawful.2.2 H.frozen.2 (H.hole.push _ rfl fun _ _ h => h.2.2) (by omega) (hs.2 y hsv)
+        (by omega) (H.vs.mono fun i h => by simp only [Exp.VSafe, Bool.and_eq_true] at h; exact h.2)
+        (fun i h => by simp only [Exp.noAddr, Bool.and_eq_true] at h; exact h.2))
+    | retag po' m =>
+      obtain ⟨f₃, h₃, hf₃, hr₃, hm₃, hok⟩ := restCode_runs (κ := κ) (ω := ω) (L := L) (.retag po' m)
+        sp.tag (scrutLoc s ρ n) (payloadOff t.data.shape) (n + t.size) q.size t.size bp (h := h₁) hf₂'
+        hLs (by omega) (by omega) (by rw [hmd] at hLm; simp only; omega) (by omega)
+      rw [hmd] at hqy
+      exact (case_arm (k := k) (c := c + (Tick.match_ (width t)).cost κ) eQ ihQ H hC.2 H.restr.2
+        H.lawful.2.2 H.frozen.2 (H.hole.push _ rfl fun _ _ h => h.2.2) (Nat.le_add_right n t.size)
+        (by omega) hf₂' hr₃ hf₃ hm₃ (hqy _ (rd_length _ _ _) hok) henv₁ (hfe₂ _) (hs.2 y hsv) (by omega)
+        (H.vs.mono fun i h => by simp only [Exp.VSafe, Bool.and_eq_true] at h; exact h.2)
+        (fun i h => by simp only [Exp.noAddr, Bool.and_eq_true] at h; exact h.2))
 
 end
 

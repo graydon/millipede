@@ -101,6 +101,13 @@ def memArmM (sb : Bool) (p : Ty) (K b o n' : Nat) (rest : Loc → LM) : LM :=
   if sb then seqM (emitM (ldSlots (scalarWidth p.size) K (.slot b) o p.slotN)) (rest (.slot n' K p.slotN))
   else seqM (emitM (copyB (.slot b) o (.slot BP) n' p.size)) (rest (.own n'))
 
+/-- `restArm` with its rest lowered into the table form. -/
+def restArmM (mode : RestMode) (sb : Bool) (q : Ty) (K tag ls po n' : Nat) (rest : Loc → LM) : LM :=
+  match mode with
+  | .payload => memArmM sb q K BP (ls + po) n' rest
+  | .whole => memArmM sb q K BP (ls + 0) n' rest
+  | .retag po' m => seqM (emitM (restCode (.retag po' m) tag ls po n' q.size)) (rest (.own n'))
+
 /-- `slotArm` with its rest lowered into the table form. -/
 def slotArmM (sb : Bool) (p : Ty) (K src cnt n' : Nat) (rest : Loc → LM) : LM :=
   if sb then seqM (emitM (movSlots K src (min p.slotN cnt))) (rest (.slot n' K p.slotN))
@@ -206,8 +213,8 @@ def lowerT (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp Γ t → Tl → L
       (iteM (.slot RX)
         (memArmM eP.slotBind pt (FR + slotsIn ρ) BP (ls + po) n'
           fun l => lowerT T eP tm.up (l :: ρ) (n' + pt.size) d)
-        (seqM (emitM (restCode sp.mode sp.tag ls po n' qt.size))
-          (lowerT T eQ tm.up (.own n' :: ρ) (n' + qt.size) d))))))
+        (restArmM sp.mode eQ.slotBind qt (FR + slotsIn ρ) sp.tag ls po n'
+          fun l => lowerT T eQ tm.up (l :: ρ) (n' + qt.size) d)))))
   | _, _, .put (t := t) p i a k, tm, ρ, n, d =>
     seqM (emitM (.tick (.mem (p.depth + 1) (width t)))) (seqM (emitM (atomTo a ρ n))
       (seqM (emitM (placeAddr p ρ)) (seqM (emitM (elemAddr i ρ t.size))
@@ -358,8 +365,8 @@ def lowerTA (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp Γ t → SBT →
       (iteM (.slot RX)
         (memArmM (an.b 0) pt (FR + sρ) BP (ls + po) n'
           fun l => lowerTA T eP (an.c 0) tm.up (l :: ρ) (Loc.nw (l) + sρ) (n' + pt.size) d)
-        (seqM (emitM (restCode sp.mode sp.tag ls po n' qt.size))
-          (lowerTA T eQ (an.c 1) tm.up (.own n' :: ρ) (Loc.nw (.own n') + sρ) (n' + qt.size) d))))))
+        (restArmM sp.mode (an.b 1) qt (FR + sρ) sp.tag ls po n'
+          fun l => lowerTA T eQ (an.c 1) tm.up (l :: ρ) (Loc.nw (l) + sρ) (n' + qt.size) d)))))
   | _, _, .put (t := t) p i a k, an, tm, ρ, sρ, n, d =>
     seqM (emitM (.tick (.mem (p.depth + 1) (width t)))) (seqM (emitM (atomTo a ρ n))
       (seqM (emitM (placeAddr p ρ)) (seqM (emitM (elemAddr i ρ t.size))

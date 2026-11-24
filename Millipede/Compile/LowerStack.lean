@@ -361,7 +361,7 @@ theorem lowerM_callBytes {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
     · rename_i hfc
       rw [mkCode?_callBytes φ hfc]; omega
     · (repeat' split) <;> simp [Stmt.callBytes]
-  all_goals (try simp [lowerM, memArm, slotArm, Stmt.callBytes, Exp.stackBytes])
+  all_goals (try simp [lowerM, memArm, slotArm, restArm, Stmt.callBytes, Exp.stackBytes])
   all_goals first | grind | (repeat' split) <;> simp [Stmt.callBytes] <;> grind
 
 /-- The Flat call measure of a lowered program is within the larger of `init`'s and
@@ -1097,6 +1097,20 @@ theorem memArm_within {p t : Ty} {e : Exp (p :: Γ) t} (ih : WithinAll e) (hm' :
     (fun hK => ldSlots_within _ b _ (by omega) _ _ fun j hj => by omega)
     (copyB_within' hm' _ _ _ _ _ hb (by decide))
 
+/-- The arm of a `case` on a scrutinee in memory whose variant is not the tested one. -/
+theorem restArm_within {q t : Ty} {e : Exp (q :: Γ) t} (ih : WithinAll e) (hm' : FR ≤ m)
+    (hm : FR + slotsIn ρ + (if e.slotBind then e.slotNeed + q.slotN else e.slotNeed) ≤ m)
+    (hρ : SlotsBelow ρ m) (tm : Tl) (hw : tm.wk t ≤ m) (mode : RestMode) (tag ls po n' d : Nat) :
+    withinB (restArm mode e.slotBind q (FR + slotsIn ρ) tag ls po n'
+      fun l => lowerM e tm (l :: ρ) (n' + q.size) d) m = true := by
+  cases mode
+  · exact memArm_within ih hm' hm hρ tm hw (by decide) _ _ _
+  · have : e.slotNeed ≤ if e.slotBind then e.slotNeed + q.slotN else e.slotNeed := by
+      split <;> omega
+    simp only [restArm, withinB, withinB_mono (restCode_within _ _ _ _ _ _) hm', Bool.true_and]
+    exact within_push ih (by omega) hρ (.own _) rfl _ _ _ hw
+  · exact memArm_within ih hm' hm hρ tm hw (by decide) _ _ _
+
 theorem within_match {ε α t : Ty} (sc : Atom Γ (.result ε α)) (eE : Exp (ε :: Γ) t)
     (eO : Exp (α :: Γ) t) (ihE : WithinAll eE) (ihO : WithinAll eO) :
     WithinAll (.match_ sc eE eO) := by
@@ -1277,12 +1291,10 @@ theorem within_case {t p q u : Ty} (sc : Atom Γ t) (sp : Split t p q) (eP : Exp
     simp [opsBelowB, regs_lt hm', hkm.1]
   have hP := memArm_within ihP hm' (by omega) hρ tm.up hw' (b := BP) (by decide)
     (scrutLoc sc ρ n + payloadOff t.data.shape) (n + t.size) d
-  simp only [withinB, hP]
-  simp [opsBelowB, regs_lt hm', scrutPre_within hm' _ hρ,
-    withinB_mono (restCode_within _ _ _ _ _ _) hm']
-  have : eQ.slotNeed ≤ if eQ.slotBind then eQ.slotNeed + q.slotN else eQ.slotNeed := by
-    split <;> omega
-  exact within_push ihQ (by omega) hρ (.own _) rfl _ _ _ (by simpa using hw)
+  have hQ := restArm_within ihQ hm' (by omega) hρ tm.up hw' sp.mode sp.tag (scrutLoc sc ρ n)
+    (payloadOff t.data.shape) (n + t.size) d
+  simp only [withinB, hP, hQ]
+  simp [opsBelowB, regs_lt hm', scrutPre_within hm' _ hρ]
 
 theorem within_take {t u : Ty} {N : Nat} {dflt : Inhabited t.carrier} (p : Place Γ (.slots t N))
     (i : Atom Γ .u64) (k : Exp (t :: Γ) u) (ih : WithinAll k) :

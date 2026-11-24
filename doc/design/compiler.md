@@ -60,7 +60,9 @@ then rewrite the program, as described below.
 
 `lower` translates Core to Flat. It lays out every value in byte memory according to its type,
 turns references into pointers, compiles a `match` into a test of the tag, and erases ghost data
-and proofs. A small value that is never borrowed is kept in frame slots instead of memory. The
+and proofs. A small value that is never borrowed is kept in frame slots instead of memory. On a
+scrutinee in memory, the other arm of a `case` takes the rest of the value as it takes a payload,
+so a rest that fits in frame slots is loaded into them. The
 root lives in static storage, and each reactor step runs on it in place. A constructor of at
 least 64 bytes that fills an array with a literal, such as `Vector.replicate n 0`, or that takes
 a large variable from memory, is written by a loop of 8-byte stores or copies rather than by one
@@ -239,8 +241,10 @@ repeated for two rounds so that a later pass can use what an earlier one exposed
   a first component no wider than its value, so that the inlined body takes no more steps than
   the call.
 - `fold` replaces a `let` of a constant by the constant in the rest of the term, and replaces an
-  `if`, `match` or `case` on a literal by the branch it takes. A `let` whose constant cannot be
-  substituted, because its variable is written, stays as it is.
+  `if`, `match` or `case` on a constant by the branch it takes. A constant is a literal, a
+  primitive of literals, or a constructor of literals whose value may be copied and is at most 32
+  words, so an enum variant or a text written as a literal is folded. A `let` whose constant
+  cannot be substituted, because its variable is written, stays as it is.
 - `dce` drops a `let` whose variable is unused and whose bound term has no effect, meaning no
   extern call, no write and nothing linear.
 - `strength` replaces unsigned division and remainder by a power of two with a shift and a mask.

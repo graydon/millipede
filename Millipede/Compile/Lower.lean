@@ -1592,6 +1592,17 @@ def memArm (sb : Bool) (p : Ty) (K b o n' : Nat) (rest : Loc → Stmt) : Stmt :=
   if sb then .seq (ldSlots (scalarWidth p.size) K (.slot b) o p.slotN) (rest (.slot n' K p.slotN))
   else .seq (copyB (.slot b) o (.slot BP) n' p.size) (rest (.own n'))
 
+/-- The arm of a `case` on a scrutinee in memory at `ls` whose variant is not the tested one. Its
+binder of type `q` at `n'` is the rest, which is the other payload at `ls + po` or the whole value
+at `ls`, taken as `memArm` takes a payload, so a slot-resident rest is loaded into frame slots. A
+renumbered rest is built at `n'` by `restCode`. Then `rest` runs with the binder's location. -/
+def restArm (mode : RestMode) (sb : Bool) (q : Ty) (K tag ls po n' : Nat) (rest : Loc → Stmt) :
+    Stmt :=
+  match mode with
+  | .payload => memArm sb q K BP (ls + po) n' rest
+  | .whole => memArm sb q K BP (ls + 0) n' rest
+  | .retag po' m => .seq (restCode (.retag po' m) tag ls po n' q.size) (rest (.own n'))
+
 /-- An arm's binder of type `p` at `n'` that takes its value from a slot-resident scrutinee, in the
 slots from `src`. The value is a `Result`'s or an enum's payload, or a `case`'s whole rest. It is
 moved into the binder's slots from `K`, at most `cnt` of them to keep the frame bound syntactic, or
@@ -1847,7 +1858,8 @@ def lowerM : {Γ : List Ty} → {t : Ty} → Exp Γ t → Tl → List Loc → Na
       (.ite (.slot RX)
         (memArm eP.slotBind pt (FR + slotsIn ρ) BP (ls + po) n'
           fun l => lowerM eP tm.up (l :: ρ) (n' + pt.size) d)
-        (.seq (restCode sp.mode sp.tag ls po n' qt.size) (lowerM eQ tm.up (.own n' :: ρ) (n' + qt.size) d))))))
+        (restArm sp.mode eQ.slotBind qt (FR + slotsIn ρ) sp.tag ls po n'
+          fun l => lowerM eQ tm.up (l :: ρ) (n' + qt.size) d)))))
   | _, _, .put (t := t) p i a k, tm, ρ, n, d =>
     .seq (.tick (.mem (p.depth + 1) (width t))) (.seq (atomTo a ρ n)
       (.seq (placeAddr p ρ) (.seq (elemAddr i ρ t.size)

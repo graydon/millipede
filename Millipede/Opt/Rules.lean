@@ -107,13 +107,22 @@ theorem _root_.Millipede.Args.lits?_denote {ps : List Ty} {as : Args Γ ps} {vs 
       obtain ⟨vs', h', rfl⟩ := h
       simp only [Args.denote, Atom.denote, ih h']
 
+/-- Whether a constructor of literals of type `t` may be folded to a literal: the value may be
+copied, it is at most 32 words, so a literal written at each use stays short, and the constructor
+does not fill an array, which is written by a loop. -/
+def mkFolds {ps : List Ty} {t : Ty} (c : Ctor ps t) : Bool :=
+  !t.linear && decide (t.words ≤ 32) && match c.kind with
+    | .fill => false
+    | _ => true
+
 /-- The value of a term that is a constant, which is a literal, a primitive applied to literals,
-or `ok` or `err` of a literal. -/
+`ok` or `err` of a literal, or a constructor of literals that `mkFolds` admits. -/
 def _root_.Millipede.Exp.litVal? : {Γ : List Ty} → {t : Ty} → Exp Γ t → Option t.carrier
   | _, _, .atom (.lit v) => some v
   | _, _, .prim p args => (args.lits?).map p.denote
   | _, _, .ok (.lit v) => some (.ok v)
   | _, _, .err (.lit v) => some (.error v)
+  | _, _, .mk c args => if mkFolds c then (args.lits?).map c.build else none
   | _, _, _ => none
 
 theorem _root_.Millipede.Exp.litVal?_denote {t : Ty} {e : Exp Γ t} {v : t.carrier}
@@ -126,6 +135,12 @@ theorem _root_.Millipede.Exp.litVal?_denote {t : Ty} {e : Exp Γ t} {v : t.carri
     simp only [Exp.denote, Args.lits?_denote hv]
   case ok a => cases a <;> simp only [Exp.litVal?, Option.some.injEq, reduceCtorEq] at h; subst h; rfl
   case err a => cases a <;> simp only [Exp.litVal?, Option.some.injEq, reduceCtorEq] at h; subst h; rfl
+  case mk c args =>
+    simp only [Exp.litVal?] at h
+    split at h
+    · obtain ⟨vs, hv, rfl⟩ := Option.map_eq_some_iff.1 h
+      simp only [Exp.denote, Args.lits?_denote hv]
+    · cases h
   all_goals simp [Exp.litVal?] at h
 
 /-- A term that calls no extern, writes nothing, so its world is unchanged, and moves no linear

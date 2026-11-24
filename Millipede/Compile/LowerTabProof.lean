@@ -86,6 +86,14 @@ theorem memArm_sim {T : FnTable} (sb : Bool) (p : Ty) (K b o n' : Nat) {rest : L
   unfold memArmM memArm
   exact if_sim (fun _ => seq_sim (emit_sim _ _) (h _)) (fun _ => seq_sim (emit_sim _ _) (h _))
 
+theorem restArm_sim {T : FnTable} (mode : RestMode) (sb : Bool) (q : Ty) (K tag ls po n' : Nat)
+    {rest : Loc → LM} {restF : Loc → Flat.Stmt} (h : ∀ l, Sim T (rest l) (restF l)) :
+    Sim T (restArmM mode sb q K tag ls po n' rest) (restArm mode sb q K tag ls po n' restF) := by
+  cases mode
+  · exact memArm_sim _ _ _ _ _ _ h
+  · exact seq_sim (emit_sim _ _) (h _)
+  · exact memArm_sim _ _ _ _ _ _ h
+
 theorem slotArm_sim {T : FnTable} (sb : Bool) (p : Ty) (K src cnt n' : Nat) {rest : Loc → LM}
     {restF : Loc → Flat.Stmt} (h : ∀ l, Sim T (rest l) (restF l)) :
     Sim T (slotArmM sb p K src cnt n' rest) (slotArm sb p K src cnt n' restF) := by
@@ -193,7 +201,7 @@ theorem lowerT_sim (T : FnTable) (hT : T.Coh) : ∀ {Γ : List Ty} {t : Ty} (e :
         (slotArm_sim _ _ _ _ _ _ fun _ => ihP h.1 _ _ _ _) (slotArm_sim _ _ _ _ _ _ fun _ => ihQ h.2 _ _ _ _))))
     · exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _)
         (seq_sim (emit_sim _ _) (ite_sim (memArm_sim _ _ _ _ _ _ fun _ => ihP h.1 _ _ _ _)
-          (seq_sim (emit_sim _ _) (ihQ h.2 _ _ _ _))))))
+          (restArm_sim _ _ _ _ _ _ _ _ fun _ => ihQ h.2 _ _ _ _)))))
   | put p i a k ih =>
     intro h tm ρ n d; simp only [lowerT, lowerM]
     exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _)

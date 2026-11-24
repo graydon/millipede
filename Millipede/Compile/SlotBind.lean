@@ -846,7 +846,8 @@ def lowerMA : {Γ : List Ty} → {t : Ty} → Exp Γ t → SBT → Tl → List L
       (.ite (.slot RX)
         (memArm (an.b 0) pt (FR + sρ) BP (ls + po) n'
           fun l => lowerMA eP (an.c 0) tm.up (l :: ρ) (Loc.nw (l) + sρ) (n' + pt.size) d)
-        (.seq (restCode sp.mode sp.tag ls po n' qt.size) (lowerMA eQ (an.c 1) tm.up (.own n' :: ρ) (Loc.nw (.own n') + sρ) (n' + qt.size) d))))))
+        (restArm sp.mode (an.b 1) qt (FR + sρ) sp.tag ls po n'
+          fun l => lowerMA eQ (an.c 1) tm.up (l :: ρ) (Loc.nw (l) + sρ) (n' + qt.size) d)))))
   | _, _, .put (t := t) p i a k, an, tm, ρ, sρ, n, d =>
     .seq (.tick (.mem (p.depth + 1) (width t))) (.seq (atomTo a ρ n)
       (.seq (placeAddr p ρ) (.seq (elemAddr i ρ t.size)
