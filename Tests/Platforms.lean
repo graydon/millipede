@@ -4,10 +4,12 @@ public import Millipede.Top.Examples
 public import Millipede.Object.Elf.Laws
 public import Tests.MachO
 public import Millipede.Target.A64.MacOSProof
+public import Millipede.Top.Platforms
 meta import Millipede.Top.Examples
 meta import Millipede.Object.Elf.Laws
 meta import Tests.MachO
 meta import Millipede.Target.A64.MacOSProof
+meta import Millipede.Top.Platforms
 
 @[expose] public section
 
@@ -19,22 +21,24 @@ set_option mp.autoSafe false
 The programs of `Examples.registry` and `status` are compiled for every target. `compareAll`
 loads each image with its target's loader model and runs the target's machine model under an
 oracle that reads a fixed input. It requires the trace and the halting of an x64 Windows image to
-be those of the x64 Linux image of the same program, and likewise for arm64 macOS and arm64 Linux,
-and it requires the platform's run to take at most the instructions that the platform's cost model
-adds to each extern call more. The Linux images are covered by `compile_sound` and
+be those of the x64 Linux image of the same program, and likewise for each arm64 macOS target and
+arm64 Linux, and it requires the platform's run to take at most the instructions that the
+platform's cost model adds to each extern call more. The Linux images are covered by `compile_sound` and
 `compile_sound_arm64`, so the comparison tests the platform's routine, start sequence and process
 model against the proved targets.
 
 The self-test seeds bugs in the Windows routine (`winBugs`): a call through the slot of the
 wrong function, a stack that is 8 bytes off 16-byte alignment at each call, and the saved words
 kept in the callee's shadow space. In macOS it seeds a wrong mapping of the call numbers, a
-missing negation of a failed result, and an image without the start sequence (`macBugs`). Each
-must change the trace of some program under the model or make the model refuse or get stuck.
+missing negation of a failed result, and an image without the start sequence (`macBugs`). In
+macOS through libSystem it seeds a call through the wrong GOT slot, a register that the routine
+saves and does not restore, and a wrong sign of `errno` (`macLibBugs`). Each must change the
+trace of some program under the model or make the model refuse or get stuck.
 
 `emit` writes the images for scripts/win-check.sh and scripts/macos-check.sh: for each program
-`NAME.exe`, `NAME.x64.elf`, `NAME.macho` with the Mach-O loader model's description of it
-`NAME.macho.model`, and `NAME.a64.elf`, and for each seeded bug `BUG-NAME.exe` or
-`BUG-NAME.macho`.
+`NAME.exe`, `NAME.x64.elf`, `NAME.macho` and `NAME.lib.macho` with the Mach-O loader model's
+description of each in `NAME.macho.model` and `NAME.lib.macho.model`, and `NAME.a64.elf`, and for
+each seeded bug `BUG-NAME.exe`, `BUG-NAME.macho` or `BUG-NAME.lib.macho`.
 -/
 
 namespace Millipede.Tests.Platforms
@@ -79,10 +83,17 @@ def segmentsOf (t : Target) (b : List UInt8) : List Segment :=
     ((Elf.parse Elf.Config.a64Linux 16 A64.linux.stackTop b).map (·.segments)).getD []
   else if t.name = x64Windows.name then
     match Pe.parse Pe.Config.win64 12 X64.Win.windows.stackTop b with
-    | some p => match Pe.resolveAll X64.Win.k32Resolve p.imports.dll p.imports.funcs with
-      | some addrs => (p.withSystem addrs [X64.Win.k32Page] 0).segments
+    | some p => match Image.resolveAll X64.Win.k32Resolve p.imports.dll p.imports.funcs with
+      | some addrs => ((p.withImports addrs).withSystem [X64.Win.k32Page] 0).segments
       | none => []
     | none => []
+  else if t.name = arm64MacOSLib.name then
+    let c := MachO.Config.a64MacosLib
+    match MachO.parse c 14 A64.Mac.stackTop b,
+        Image.resolveAll A64.MacLib.libResolve MachO.libSystemPath c.imports with
+    | some img, some addrs =>
+      img.segments ++ [MachO.gotSeg c (2 ^ 14) img addrs, A64.MacLib.libPage, A64.MacLib.libData]
+    | _, _ => []
   else ((MachO.parse MachO.Config.a64Macos 14 A64.Mac.stackTop b).map (·.segments)).getD []
 
 /-- The byte at `a` of the segments, as `Image.segByte` gives it, from arrays. -/
@@ -175,6 +186,19 @@ def macPatch : String → Asm.Prog A64.arch → Asm.Prog A64.arch
 /-- The names of the seeded macOS bugs. -/
 def macBugs : List String := ["numbers", "negate", "start"]
 
+/-- The seeded bugs of the routine of macOS through libSystem: `write` and `read` called through
+each other's GOT slot, `x4` saved and not restored, and `errno` returned without negation. -/
+def macLibBugs : List (String × A64.MacLib.Rt) :=
+  [("slot", { slots := [8, 0, 16, 24] }),
+   ("restore", { unrestored := [4] }),
+   ("errno-sign", { negate := false })]
+
+/-- The image of `p` for arm64 macOS through libSystem with routine settings `rt`, which the
+compiler with the default options makes as it makes the image of a registered target. -/
+def macLibImage (rt : A64.MacLib.Rt) (p : Program) : Except String (List UInt8) :=
+  (Compile.runCands Thunk.get (macLibBackend {} rt) (Compile.front {} p arm64MacOSLib).cands
+    (.error "compile: no program to compile")).map (·.1)
+
 /-- The image of `p` for x64 Windows with routine settings `rt`. -/
 def winImage (rt : X64.Win.Rt) (p : Program) : Except String (List UInt8) :=
   Compile.bytesOf ((x64Backend {}).platform x64Windows (X64.Win.patch rt)
@@ -194,10 +218,53 @@ mp def statusInit : Unit :=
 result word a program receives. -/
 def status : Program := ⟨Ty.unit, statusInit.exp, Examples.keepUnit.exp⟩
 
+open Examples in
+mp def badFdInit : Unit :=
+  let w := sysWrite 9 "hi"
+  let _x := sysExit w
+  ()
+
+/-- `exit(write(9, "hi"))`, which writes to a descriptor that is not open, so that on Linux and on
+macOS it exits with status 247, the low byte of `-9`, the negated `EBADF`. -/
+def badFd : Program := ⟨Ty.unit, badFdInit.exp, Examples.keepUnit.exp⟩
+
+open Examples in
+mp def liveInit : Unit :=
+  let w := sysWrite 1 "a"
+  let a1 := w * 3 + 1
+  let a2 := w * 4 + 2
+  let a3 := w * 5 + 3
+  let a4 := w * 6 + 4
+  let a5 := w * 7 + 5
+  let a6 := w * 8 + 6
+  let a7 := w * 9 + 7
+  let a8 := w * 10 + 8
+  let a9 := w * 11 + 9
+  let a10 := w * 12 + 10
+  let a11 := w * 13 + 11
+  let a12 := w * 14 + 12
+  let a13 := w * 15 + 13
+  let a14 := w * 16 + 14
+  let a15 := w * 17 + 15
+  let a16 := w * 18 + 16
+  let v := sysWrite 1 "b"
+  let _x := sysExit (a1 + a2 + a3 + a4 + a5 + a6 + a7 + a8 + a9 + a10 + a11 + a12 + a13 + a14 + a15 + a16 + v)
+  ()
+
+/-- A program that keeps sixteen values derived from the result of one `write` live across a
+second `write` and exits with their sum, so that the register allocator keeps some of them in
+caller-saved registers across a system call. -/
+def live : Program := ⟨Ty.unit, liveInit.exp, Examples.keepUnit.exp⟩
+
+/-- The image of `p` for target `t`, from its registered backend or, for `arm64MacOSLib`, from
+`macLibBackend`. -/
+def imageOf (t : Target) (p : Program) : Except String (List UInt8) :=
+  if t.name = arm64MacOSLib.name then macLibImage {} p else (compile p t).map (·.data.toList)
+
 /-- The trace of the image of `status` for `t` under `ω`, when the model runs it to `exit`. -/
 def statusTrace (t : Target) (ω : Oracle) : Option (List Event) :=
-  match compile status t with
-  | .ok b => match runImage t ω b.data.toList with
+  match imageOf t status with
+  | .ok b => match runImage t ω b with
     | .ok (evs, .halted, _) => some evs
     | _ => none
   | .error _ => none
@@ -208,6 +275,7 @@ failure is reported as `2^64 - 1`, which `Oracle.WinResults` allows, the Windows
 the source. -/
 
 #guard statusTrace arm64MacOS (inputOracle input 1) = some (status.events (inputOracle input 1) 0)
+#guard statusTrace arm64MacOSLib (inputOracle input 1) = some (status.events (inputOracle input 1) 0)
 #guard (statusTrace x64Windows (inputOracle input 1)).map (·.getLast?.map (·.args)) =
   some (some [0 - 1])
 #guard (status.events (inputOracle input 1) 0).getLast?.map (·.args) = some [0 - 9]
@@ -221,7 +289,7 @@ example : Asm.resolveAt A64.arch (A64.Mac.sysFn.refAddr (fun _ => none) 0x100004
 
 /-- The programs of the tests: the registry's and `status`. -/
 def progs : List (String × Program) :=
-  Examples.registry.map (fun e => (e.name, e.prog)) ++ [("status", status)]
+  Examples.registry.map (fun e => (e.name, e.prog)) ++ [("status", status), ("badfd", badFd), ("live", live)]
 
 /-- Compares the model runs of every program on `plat` with those on `lin`, and returns the number
 of disagreements. The traces and the halting must agree, and the platform's run may execute at
@@ -231,10 +299,10 @@ def compareAll (lin plat : Target) (extra : Nat) : IO Nat := do
   let ω := inputOracle input
   let mut bad := 0
   for (name, p) in progs do
-    match compile p lin, compile p plat with
+    match imageOf lin p, imageOf plat p with
     | .ok bl, .ok bp =>
-      let rl := runImage lin ω bl.data.toList
-      let rp := runImage plat ω bp.data.toList
+      let rl := runImage lin ω bl
+      let rp := runImage plat ω bp
       let same := match rl, rp with
         | .ok (el, .halted, kl), .ok (ep, .halted, kp) => el == ep && kp ≤ kl + extra * ep.length
         | _, _ => false
@@ -256,14 +324,20 @@ def caught (t : Target) (good bad : Except String (List UInt8)) : Bool :=
   | .ok _, .error _ => true
   | _, _ => false
 
-/-- Runs every seeded bug of the Windows target (`win`) or of the macOS target against the
-programs, up to the first that catches it, and returns the number of bugs that none catches. -/
-def selftest (win : Bool) : IO Nat := do
+/-- The seeded bugs of target `t`, each a name and the image of a program with the bug, and the
+image without a bug. -/
+def bugsOf (t : Target) :
+    List (String × (Program → Except String (List UInt8))) × (Program → Except String (List UInt8)) :=
+  if t.name = x64Windows.name then (winBugs.map fun (n, rt) => (n, winImage rt), winImage {})
+  else if t.name = arm64MacOSLib.name then
+    (macLibBugs.map fun (n, rt) => (n, macLibImage rt), macLibImage {})
+  else (macBugs.map fun n => (n, macImage n), macImage "")
+
+/-- Runs every seeded bug of target `t` against the programs, up to the first that catches it, and
+returns the number of bugs that none catches. -/
+def selftest (t : Target) : IO Nat := do
   let mut missed := 0
-  let bugs : List (String × (Program → Except String (List UInt8))) :=
-    if win then winBugs.map fun (n, rt) => (n, winImage rt) else macBugs.map fun n => (n, macImage n)
-  let good : Program → Except String (List UInt8) := if win then winImage {} else macImage ""
-  let t := if win then x64Windows else arm64MacOS
+  let (bugs, good) := bugsOf t
   for (n, bad) in bugs do
     match progs.find? fun (_, p) => caught t (good p) (bad p) with
     | some (name, _) => IO.println s!"caught {t.name} bug {n}: by {name}"
@@ -280,13 +354,17 @@ def emit (dir : System.FilePath) : IO UInt32 := do
   let mut fails := 0
   for (name, p) in progs do
     for (t, ext) in [(x64Windows, "exe"), (x64Linux, "x64.elf"), (arm64MacOS, "macho"),
-        (arm64Linux, "a64.elf")] do
-      match compile p t with
+        (arm64MacOSLib, "lib.macho"), (arm64Linux, "a64.elf")] do
+      -- Windows reports the failure of `write` as `2^64 - 1`, so `badfd` is only for arm64
+      if name = "badfd" && (t.name = x64Windows.name || t.name = x64Linux.name) then continue
+      match imageOf t p with
       | .ok b =>
-        IO.FS.writeBinFile (dir / s!"{name}.{ext}") b
-        if t.name = arm64MacOS.name then
-          match MachO.parse MachO.Config.a64Macos 14 A64.Mac.stackTop b.data.toList with
-          | some img => IO.FS.writeFile (dir / s!"{name}.macho.model") (MachO.Tests.describe img)
+        writeBytes (dir / s!"{name}.{ext}") b
+        let cfg := if t.name = arm64MacOS.name then some MachO.Config.a64Macos
+          else if t.name = arm64MacOSLib.name then some MachO.Config.a64MacosLib else none
+        if let some c := cfg then
+          match MachO.parse c 14 A64.Mac.stackTop b with
+          | some img => IO.FS.writeFile (dir / s!"{name}.{ext}.model") (MachO.Tests.describe img c)
           | none => IO.eprintln s!"{name}: the Mach-O loader model refuses it"; fails := fails + 1
       | .error err => IO.eprintln s!"{name} for {t.name}: {err}"; fails := fails + 1
     for (n, rt) in winBugs do
@@ -296,6 +374,10 @@ def emit (dir : System.FilePath) : IO UInt32 := do
     for n in macBugs do
       match macImage n p with
       | .ok b => writeBytes (dir / s!"{n}-{name}.macho") b
+      | .error err => IO.eprintln s!"{n}-{name}: {err}"; fails := fails + 1
+    for (n, rt) in macLibBugs do
+      match macLibImage rt p with
+      | .ok b => writeBytes (dir / s!"{n}-{name}.lib.macho") b
       | .error err => IO.eprintln s!"{n}-{name}: {err}"; fails := fails + 1
   return if fails = 0 then 0 else 1
 
@@ -308,8 +390,11 @@ def main (args : List String) : IO UInt32 := do
     return if (← compareAll x64Linux x64Windows X64.Win.sysInstrs) = 0 then 0 else 1
   | ["model", "mac"] =>
     return if (← compareAll arm64Linux arm64MacOS A64.Mac.sysInstrs) = 0 then 0 else 1
-  | ["selftest", "win"] => return if (← selftest true) = 0 then 0 else 1
-  | ["selftest", "mac"] => return if (← selftest false) = 0 then 0 else 1
-  | _ => IO.eprintln "usage: emit DIR | model win|mac | selftest win|mac"; return 2
+  | ["model", "maclib"] =>
+    return if (← compareAll arm64Linux arm64MacOSLib A64.MacLib.sysInstrs) = 0 then 0 else 1
+  | ["selftest", "win"] => return if (← selftest x64Windows) = 0 then 0 else 1
+  | ["selftest", "mac"] => return if (← selftest arm64MacOS) = 0 then 0 else 1
+  | ["selftest", "maclib"] => return if (← selftest arm64MacOSLib) = 0 then 0 else 1
+  | _ => IO.eprintln "usage: emit DIR | model win|mac|maclib | selftest win|mac|maclib"; return 2
 
 end Millipede.Tests.Platforms

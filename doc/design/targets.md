@@ -86,6 +86,15 @@ returns the count on success and `2^64 - 1` on any failure. On macOS each `svc #
 negates the result when the call fails, so the result is the Linux one. Both images start with a
 sequence that sets every register but the stack pointer to zero and then jumps to `main`.
 
+A second arm64 macOS target calls libSystem's `write`, `read`, `_exit` and `__error` through a
+global offset table that dyld fills from bind opcodes, so its images contain no system-call
+instruction. The table lies in a segment `__DATA_CONST` after the program's segments, which dyld
+makes read-only after binding. The routine `mp_mac_sys` keeps the registers that the selector
+uses across a call in the static region `mp_mac_save`, so `sp` does not move, and it turns a
+result of `-1` into the negated `errno` without a branch, so it returns the Linux result word in
+every case. Its loader model maps a page of arm64 model functions where the table points, and
+these make the Linux calls and set a model `errno`.
+
 ## The internal calling convention
 
 Calls between Millipede functions use a convention of Millipede's own, which is the same in

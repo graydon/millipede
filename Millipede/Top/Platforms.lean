@@ -4,6 +4,7 @@ public import Millipede.Top.SoundA64
 public import Millipede.Object.Pe.Laws
 public import Millipede.Object.MachO.Laws
 public import Millipede.Target.A64.MacOSProof
+public import Millipede.Target.A64.MacLib
 
 @[expose] public section
 
@@ -15,6 +16,11 @@ replace each system-call instruction by a call of a routine that the backend add
 sequence at the entry point (Millipede/Target/X64/Windows.lean, Millipede/Target/A64/MacOS.lean).
 Their loader models start the process after the start sequence, and on Windows the model of
 `kernel32.dll` lies on a page of its own, where the loader model points the import slots.
+
+`arm64MacOSLib` is a second arm64 macOS target, which calls `write`, `read`, `_exit` and `__error`
+of libSystem through the GOT that its Mach-O file holds (Millipede/Target/A64/MacLib.lean). Its
+loader model maps the model of libSystem on a page of its own and fills the GOT with the addresses
+of the model functions. No driver offers it, and no soundness statement names it yet.
 
 This module proves what the loader models give for a file the writers made: the import slots
 resolve to the model functions, and loading gives the linked image with the system's memory added
@@ -42,7 +48,7 @@ namespace X64.Win
 /-- The model's `kernel32.dll` has the four imported functions, at the addresses of the model
 functions in order. -/
 theorem resolve_k32 :
-    Pe.resolveAll k32Resolve Pe.Config.win64.dll Pe.Config.win64.funcs =
+    Image.resolveAll k32Resolve Pe.Config.win64.dll Pe.Config.win64.funcs =
       some [k32Addr 0, k32Addr 1, k32Addr 2, k32Addr 3] := by decide
 
 /-- Loading a file that the PE writer made from `img`, whose entry holds the start sequence that
@@ -50,8 +56,8 @@ jumps to `e`, gives the image padded as the writer pads it, with the headers, th
 whose slots hold the model functions' addresses, the page of model code, and the entry `e`. -/
 theorem fmt_load_write {img : Image} {bs : List UInt8} {e : UInt64}
     (h : fmt.write img = .ok bs) (hs : startAt (Pe.padImg img) = some e) :
-    fmt.load bs = some (((Pe.expected Pe.Config.win64 img).withSystem
-      [k32Addr 0, k32Addr 1, k32Addr 2, k32Addr 3] [k32Page] e).init windows) :=
+    fmt.load bs = some ((((Pe.expected Pe.Config.win64 img).withImports
+      [k32Addr 0, k32Addr 1, k32Addr 2, k32Addr 3]).withSystem [k32Page] e).init windows) :=
   Pe.loadSys_write h resolve_k32 hs
 
 end X64.Win
@@ -66,6 +72,44 @@ theorem fmt_load_write {img : Image} {bs : List UInt8} {e : UInt64}
   MachO.loadStart_write h hs
 
 end A64.Mac
+
+/-- The arm64 macOS target through libSystem, which bundles the arm64 ISA model, the process model
+`A64.MacLib.macos`, Mach-O with the GOT and the model of libSystem, and the cost and frame models
+of arm64 with the system-call routine added. No driver offers it yet: it is the format that the
+arm64 macOS target will take once its soundness is proved through it. -/
+def arm64MacOSLib : Target where
+  name := "arm64-macos-lib"
+  isa := A64.isa
+  abi := A64.MacLib.macos
+  fmt := A64.MacLib.fmt
+  κ := A64.MacLib.κ
+  φ := A64.φ
+
+/-- The backend of `arm64MacOSLib`, which is the arm64 backend with `svc #0` replaced by calls of
+the routine of `A64.MacLib.patch` with settings `rt`, linked by `A64.MacLib.linkConfig`. -/
+def macLibBackend (o : Compile.Options := {}) (rt : A64.MacLib.Rt := {}) : Backend :=
+  (a64Backend o).platform arm64MacOSLib (A64.MacLib.patch rt) A64.MacLib.linkConfig
+
+namespace A64.MacLib
+
+set_option maxRecDepth 20000 in
+/-- The model's libSystem has the four imported functions, at the addresses of the model
+functions in order. -/
+theorem resolve_lib :
+    Image.resolveAll libResolve MachO.libSystemPath MachO.Config.a64MacosLib.imports =
+      some [libAddr 0, libAddr 1, libAddr 2, libAddr 3] := by decide
+
+set_option maxRecDepth 20000 in
+/-- Loading a file that the Mach-O writer made from `img`, whose entry holds the start sequence
+that branches to `e`, gives the image with its GOT holding the model functions' addresses, the
+model code and `errno` added, and the entry `e`. -/
+theorem fmt_load_write {img : Image} {bs : List UInt8} {e : UInt64}
+    (h : fmt.write img = .ok bs) (hs : Mac.startAt (MachO.padImage (2 ^ 14) img) = some e) :
+    fmt.load bs = some ((img.withSystem [MachO.gotSeg MachO.Config.a64MacosLib (2 ^ 14) img
+      [libAddr 0, libAddr 1, libAddr 2, libAddr 3], libPage, libData] e).init macos) :=
+  MachO.loadSys_write h resolve_lib hs
+
+end A64.MacLib
 
 /-- An oracle whose result words a Windows function can report through `mp_win_sys`: each is
 a count below `2^63`, or `2^64 - 1` for a failure. -/

@@ -15,16 +15,21 @@ macOS executable, laid out as follows, with `P = 2 ^ pageBits` (16 KiB):
 offset 0            header (32 bytes) and load commands, then zeros to P
 offset P            the first segment (the code), then zeros to a page boundary
                     each further segment, then zeros to a page boundary
-offset L            __LINKEDIT: an 8-byte string table, 8 bytes of padding,
-offset L + 16       the code signature
+                    the GOT, zeros to a page boundary, if there are imports
+offset L            __LINKEDIT: the bind opcodes, B bytes (none without imports),
+offset L + B        an 8-byte string table, 8 bytes of padding,
+offset L + B + 16   the code signature
 ```
 
 The load commands are, in order: `__PAGEZERO`; `__TEXT`, which maps the file from offset 0, so
 the header page followed by the code, at one page below the code's address; one segment per
-further image segment (`__RODATA` or `__DATA`, by permission); `__LINKEDIT`; and then
+further image segment (`__RODATA` or `__DATA`, by permission); `__DATA_CONST` if there are
+imports; `__LINKEDIT`; and then
 `LC_DYLD_INFO_ONLY`, `LC_SYMTAB`, `LC_DYSYMTAB`, `LC_LOAD_DYLINKER`, `LC_UUID`,
 `LC_BUILD_VERSION`, `LC_MAIN`, `LC_LOAD_DYLIB` and `LC_CODE_SIGNATURE`. This is the order lld
-uses. Each image segment has one section covering its initialised bytes, so that tools can
+uses, except that lld places `__DATA_CONST` before the program's data, while this writer places
+it after the program's segments, so that the linker's layout does not change. Each image segment
+has one section covering its initialised bytes, so that tools can
 disassemble the code.
 
 A segment's file size is its bytes rounded up to whole pages, and its memory size the image's,
@@ -72,20 +77,29 @@ def segLC (s : SegCmd) : Cmd := ⟨LC_SEGMENT_64, encodeSeg s⟩
 def linkeditSeg (vmaddr L size : Nat) : SegCmd :=
   ⟨nLINKEDIT, vmaddr, size, L, size, 1, 1, 0, 0, []⟩
 
-/-- The file offset of `__LINKEDIT`: the header page and every segment's whole pages. -/
-def linkOff (P : Nat) (img : Image) : Nat := P + (blob P img.segments).length
+/-- The file offset of the GOT: the header page and every segment's whole pages. -/
+def gotOff (P : Nat) (img : Image) : Nat := P + (blob P img.segments).length
+
+/-- The file offset of `__LINKEDIT`, after the GOT. -/
+def linkOff (c : Config) (P : Nat) (img : Image) : Nat := gotOff P img + chunkLen P (gotSize c)
+
+/-- The bind opcodes of an image. -/
+def bindOf (c : Config) (img : Image) : List UInt8 := bindStream c (img.segments.length + 1)
 
 /-- The load commands of an image whose first segment is `s0`. -/
 def cmdsOf (c : Config) (P : Nat) (img : Image) (s0 : Segment) (rest : List Segment) :
     List Cmd :=
-  let L := linkOff P img
-  let sz := sigSize (L + 16)
+  let L := linkOff c P img
+  let B := (bindOf c img).length
+  let sz := sigSize (L + B + 16)
   pageZeroCmd c :: segLC (textCmdOf P s0) ::
     ((layout P (P + chunkLen P s0.bytes.length) rest).map segLC ++
-      [segLC (linkeditSeg (lastEnd img.segments) L (16 + sz)), dyldInfoCmd, symtabCmd L,
+      gotCmds c P (lastEnd img.segments) (gotOff P img) ++
+      [segLC (linkeditSeg (lastEnd img.segments + chunkLen P (gotSize c)) L (B + 16 + sz)),
+       dyldInfoCmd (bindOff (bindOf c img) L) B, symtabCmd (L + B),
        dysymtabCmd, dylinkerCmd, ⟨LC_UUID, (Sha256.hash (blob P img.segments)).take 16⟩,
        buildCmd, mainCmd (img.entry.toNat - (s0.vaddr.toNat - P)) (img.stackSize + c.stackReserve),
-       dylibCmd, sigCmd (L + 16) sz])
+       dylibCmd, sigCmd (L + B + 16) sz])
 
 /-- The header and the load commands. -/
 def hdrBytes (c : Config) (P : Nat) (img : Image) (s0 : Segment) (rest : List Segment) :
@@ -97,7 +111,8 @@ def hdrBytes (c : Config) (P : Nat) (img : Image) (s0 : Segment) (rest : List Se
 def unsigned (c : Config) (P : Nat) (img : Image) (s0 : Segment) (rest : List Segment) :
     List UInt8 :=
   let hdr := hdrBytes c P img s0 rest
-  hdr ++ zeros (P - hdr.length) ++ blob P img.segments ++ linkeditPre
+  hdr ++ zeros (P - hdr.length) ++ blob P img.segments ++ zeros (chunkLen P (gotSize c)) ++
+    bindOf c img ++ linkeditPre
 
 /-- The file, assuming that the checks passed. -/
 def fileBytes (c : Config) (P : Nat) (img : Image) : List UInt8 :=
@@ -108,13 +123,14 @@ def fileBytes (c : Config) (P : Nat) (img : Image) : List UInt8 :=
     u ++ codeSignature u (P + chunkLen P s0.bytes.length)
 
 /-- The fields of the file that are 64 bits wide fit: the segment commands, the end of the code
-segment and of the last segment, and the stack size asked for. -/
+segment and of the GOT or the last segment, and the stack size asked for. -/
 def fitsOk (c : Config) (P : Nat) (img : Image) : Bool :=
   match img.segments with
   | [] => false
   | s0 :: rest =>
     (textCmdOf P s0).fits && (layout P (P + chunkLen P s0.bytes.length) rest).all SegCmd.fits &&
-      decide (s0.vaddr.toNat + s0.memSize < 2 ^ 64) && decide (lastEnd img.segments < 2 ^ 64) &&
+      decide (s0.vaddr.toNat + s0.memSize < 2 ^ 64) &&
+      decide (lastEnd img.segments + chunkLen P (gotSize c) < 2 ^ 64) &&
       decide (img.stackSize + c.stackReserve < 2 ^ 64)
 
 /-- The Mach-O writer, which refuses images that are not valid for the platform or whose fields

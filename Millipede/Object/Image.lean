@@ -9,8 +9,9 @@ public import Millipede.Target.Abi
 
 An `Image` is what the linker produces and what a format writer serialises. It holds the loadable
 segments, each with an address, initialised bytes, a size in memory with zero fill, and
-permissions, together with the entry point and the stack size. Executables are static and make raw
-system calls, so an image has no imports or exports.
+permissions, together with the entry point and the stack size. An image has no imports or
+exports, so a format whose system calls go through a library adds the library's memory with
+`withSystem` when it loads the file.
 
 `Image.init abi img` is the machine state in which the program starts. Its memory holds the
 segments' bytes and zeros elsewhere, page permissions come from the segments, and a read-write
@@ -22,6 +23,11 @@ loader model must produce exactly this state from the bytes its writer produced.
 page-aligned, non-empty, sorted, on disjoint pages, below the stack and never both writable and
 executable, and the stack to be non-empty and page-aligned. `Image.init_wxorx` proves that the
 initial memory of a valid image is W^X, so code never changes.
+
+`resolveAll resolve lib fs` looks up the functions `fs` of library `lib`, where `resolve lib f`
+is the address at which the system has `f`, and `img.withSystem sys e` is the image with the
+system's segments `sys` after its own and the entry `e`. The PE and Mach-O loader models build a
+process from both.
 -/
 
 namespace Millipede
@@ -161,6 +167,72 @@ theorem init_wxorx {isa : Isa} (abi : Abi isa) (img : Image) (h : img.valid abi 
     have := h.1.2 sg hm
     simp only [segOk, Bool.and_eq_true, Bool.not_eq_true'] at this
     simp [hw, hx] at this
+
+/-! ### Imports resolved and the system's memory -/
+
+/-- The address of each function of `fs` in library `lib`, or `none` if one is missing. -/
+def resolveAll (resolve : List UInt8 → List UInt8 → Option UInt64) (lib : List UInt8) :
+    List (List UInt8) → Option (List UInt64)
+  | [] => some []
+  | f :: fs =>
+    match resolve lib f, resolveAll resolve lib fs with
+    | some a, some as => some (a :: as)
+    | _, _ => none
+
+theorem resolveAll_length (resolve : List UInt8 → List UInt8 → Option UInt64) (lib : List UInt8) :
+    ∀ (fs : List (List UInt8)) (as : List UInt64), resolveAll resolve lib fs = some as →
+    as.length = fs.length
+  | [], as, h => by simp [resolveAll] at h; simp [← h]
+  | f :: fs, as, h => by
+    simp only [resolveAll] at h
+    split at h
+    · cases h; simp [resolveAll_length resolve lib fs _ ‹_›]
+    · cases h
+
+@[simp] theorem slots_length : ∀ as : List UInt64,
+    (as.flatMap (fun a => natBytes 8 a.toNat)).length = 8 * as.length
+  | [] => rfl
+  | a :: as => by simp [List.flatMap_cons, slots_length as]; omega
+
+/-- Byte `i` of slot `k` of the addresses written as 8-byte slots. -/
+theorem flatMap_slot : ∀ (as : List UInt64) (k i : Nat), k < as.length → i < 8 →
+    (as.flatMap (fun a => natBytes 8 a.toNat))[8 * k + i]? = (natBytes 8 as[k]!.toNat)[i]?
+  | [], _, _, h, _ => by simp at h
+  | a :: as, 0, i, _, hi => by
+    simp [List.getElem?_append_left (show i < (natBytes 8 a.toNat).length by simpa using hi)]
+  | a :: as, k + 1, i, hk, hi => by
+    simp only [List.flatMap_cons, List.length_cons] at hk ⊢
+    rw [List.getElem?_append_right (by simp; omega), natBytes_length,
+      show 8 * (k + 1) + i - 8 = 8 * k + i by omega, flatMap_slot as k i (by omega) hi]
+    simp
+
+/-- The image with the system's segments `sys` after its own, and the entry `e`. -/
+def withSystem (img : Image) (sys : List Segment) (e : UInt64) : Image :=
+  { img with segments := img.segments ++ sys, entry := e }
+
+/-- An address at or past the end `e` of segments, a page boundary, is in none of them and on a
+page that none of them touches. -/
+theorem segByte_past {pb : Nat} (a : UInt64) (e : Nat) (he : e % 2 ^ pb = 0) (ha : e ≤ a.toNat) :
+    ∀ (l : List Segment), (∀ sg ∈ l, sg.vaddr.toNat + sg.memSize ≤ e) → ∀ r : List Segment,
+    segByte (l ++ r) a = segByte r a ∧
+      segPerm pb (l ++ r) (a.toNat / 2 ^ pb) = segPerm pb r (a.toNat / 2 ^ pb)
+  | [], _, _ => ⟨rfl, rfl⟩
+  | sg :: l, h, r => by
+    have h1 := h sg List.mem_cons_self
+    have ih := segByte_past a e he ha l (fun s hs => h s (List.mem_cons_of_mem _ hs)) r
+    have hc : sg.contains a = false := by simp [Segment.contains]; omega
+    have hp : sg.coversPage pb (a.toNat / 2 ^ pb) = false := by
+      by_cases hm : sg.memSize = 0
+      · simp [Segment.coversPage, hm]
+      · have hP := Nat.two_pow_pos pb
+        have hd : e / 2 ^ pb * 2 ^ pb = e := Nat.div_mul_cancel (Nat.dvd_of_mod_eq_zero he)
+        have h2 : (sg.vaddr.toNat + sg.memSize - 1) / 2 ^ pb < e / 2 ^ pb :=
+          (Nat.div_lt_iff_lt_mul hP).mpr (by omega)
+        have h3 : e / 2 ^ pb ≤ a.toNat / 2 ^ pb := Nat.div_le_div_right ha
+        have : ¬ a.toNat / 2 ^ pb ≤ (sg.vaddr.toNat + sg.memSize - 1) / 2 ^ pb := by omega
+        simp [Segment.coversPage, Segment.lastPage, this]
+    simp only [List.cons_append, segByte, segPerm, hc, hp, ih]
+    exact ⟨rfl, rfl⟩
 
 end Image
 

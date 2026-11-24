@@ -211,15 +211,6 @@ def load (c : Config) {isa : Isa} (abi : Abi isa) (bs : List UInt8) : Option (MS
 
 /-! ### Imports resolved -/
 
-/-- The address of each function, or `none` if one is missing. -/
-def resolveAll (resolve : List UInt8 → List UInt8 → Option UInt64) (dll : List UInt8) :
-    List (List UInt8) → Option (List UInt64)
-  | [] => some []
-  | f :: fs =>
-    match resolve dll f, resolveAll resolve dll fs with
-    | some a, some as => some (a :: as)
-    | _, _ => none
-
 /-- Writes the addresses as 8-byte little-endian slots from offset `off`. -/
 def fillSlots (sec : List UInt8) : Nat → List UInt64 → List UInt8
   | _, [] => sec
@@ -239,15 +230,10 @@ def loadWith (c : Config) {isa : Isa} (abi : Abi isa)
   match parse c abi.pageBits abi.stackTop bs with
   | none => none
   | some p =>
-    (resolveAll resolve p.imports.dll p.imports.funcs).map fun addrs => (p.withImports addrs).init abi
+    (Image.resolveAll resolve p.imports.dll p.imports.funcs).map fun addrs =>
+      (p.withImports addrs).init abi
 
 /-! ### The system and the start sequence -/
-
-/-- The image with the imports resolved to `addrs`, the system's segments `sys` added, and the
-entry `e`. -/
-def Parsed.withSystem (p : Parsed) (addrs : List UInt64) (sys : List Segment) (e : UInt64) :
-    Image :=
-  { p.withImports addrs with segments := (p.withImports addrs).segments ++ sys, entry := e }
 
 /-- The loader model of a whole process. It is `loadWith`, in which `resolve` gives the address of
 each imported function, together with the memory `sys` where the system's code lies, and with the
@@ -261,8 +247,8 @@ def loadSys (c : Config) {isa : Isa} (abi : Abi isa)
   match parse c abi.pageBits abi.stackTop bs with
   | none => none
   | some p =>
-    match resolveAll resolve p.imports.dll p.imports.funcs, start p.img with
-    | some addrs, some e => some ((p.withSystem addrs sys e).init abi)
+    match Image.resolveAll resolve p.imports.dll p.imports.funcs, start p.img with
+    | some addrs, some e => some (((p.withImports addrs).withSystem sys e).init abi)
     | _, _ => none
 
 end Millipede.Pe

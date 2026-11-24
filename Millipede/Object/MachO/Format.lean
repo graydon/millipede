@@ -20,8 +20,8 @@ commands this format uses are
 
 * `LC_SEGMENT_64`, a segment: name, address and size in memory, offset and size in the file,
   protections, and its sections (`SegCmd`);
-* `LC_DYLD_INFO_ONLY`, `LC_SYMTAB` and `LC_DYSYMTAB`, all empty (no rebasing, binding, exports or
-  symbols), which dyld expects to find;
+* `LC_DYLD_INFO_ONLY`, which gives the offset and size of the bind opcodes, and `LC_SYMTAB` and
+  `LC_DYSYMTAB`, both empty, which dyld expects to find;
 * `LC_LOAD_DYLINKER` naming `/usr/lib/dyld`, without which arm64 macOS refuses to run the file;
 * `LC_UUID`, `LC_BUILD_VERSION` (macOS 11.0) and `LC_MAIN` (the entry point as an offset from the
   header, and the stack size);
@@ -29,6 +29,12 @@ commands this format uses are
   not link with libSystem.B.dylib", even when no symbol from it is used;
 * `LC_CODE_SIGNATURE`, the offset and size of an ad-hoc signature, which arm64 macOS requires of
   every executable.
+
+A file of a `Config` whose list `imports` of libSystem functions is not empty also holds a
+global offset table, or GOT, in a segment `__DATA_CONST` after the program's segments. The GOT
+has one 8-byte slot per import and is zero in the file. A stream of bind opcodes in `__LINKEDIT`
+(`bindStream`) tells dyld to write the address of import `k` into slot `k`, and dyld makes the
+segment read-only once it has done so. A file without imports has neither.
 
 The signature (`codeSignature`) is a `SuperBlob` holding one `CodeDirectory` with the SHA-256
 hash of every 4 KiB page of the file before the signature, in the form ld64 and lld write for
@@ -74,12 +80,22 @@ def nPAGEZERO : List UInt8 := cstr [0x5f, 0x5f, 0x50, 0x41, 0x47, 0x45, 0x5a, 0x
 def nTEXT : List UInt8 := cstr [0x5f, 0x5f, 0x54, 0x45, 0x58, 0x54] 16
 def nRODATA : List UInt8 := cstr [0x5f, 0x5f, 0x52, 0x4f, 0x44, 0x41, 0x54, 0x41] 16
 def nDATA : List UInt8 := cstr [0x5f, 0x5f, 0x44, 0x41, 0x54, 0x41] 16
+def nDATA_CONST : List UInt8 :=
+  cstr [0x5f, 0x5f, 0x44, 0x41, 0x54, 0x41, 0x5f, 0x43, 0x4f, 0x4e, 0x53, 0x54] 16
 def nLINKEDIT : List UInt8 := cstr [0x5f, 0x5f, 0x4c, 0x49, 0x4e, 0x4b, 0x45, 0x44, 0x49, 0x54] 16
 /-- A name no segment of this format has. -/
 def nOTHER : List UInt8 := cstr [0x5f, 0x5f, 0x4f, 0x54, 0x48, 0x45, 0x52] 16
 def ntext : List UInt8 := cstr [0x5f, 0x5f, 0x74, 0x65, 0x78, 0x74] 16
 def nconst : List UInt8 := cstr [0x5f, 0x5f, 0x63, 0x6f, 0x6e, 0x73, 0x74] 16
 def ndata : List UInt8 := cstr [0x5f, 0x5f, 0x64, 0x61, 0x74, 0x61] 16
+def ngot : List UInt8 := cstr [0x5f, 0x5f, 0x67, 0x6f, 0x74] 16
+/-- The segment flag that asks dyld to make a segment read-only once it is bound. -/
+def SG_READ_ONLY : Nat := 0x10
+
+/-- The path of libSystem, `/usr/lib/libSystem.B.dylib`. -/
+def libSystemPath : List UInt8 :=
+  [0x2f, 0x75, 0x73, 0x72, 0x2f, 0x6c, 0x69, 0x62, 0x2f, 0x6c, 0x69, 0x62, 0x53, 0x79, 0x73, 0x74,
+   0x65, 0x6d, 0x2e, 0x42, 0x2e, 0x64, 0x79, 0x6c, 0x69, 0x62]
 
 /-! ### Protections and names -/
 
@@ -127,13 +143,17 @@ The stack size is recorded in `LC_MAIN.stacksize`, which makes the kernel alloca
 stack of that size instead of the default 8 MiB. dyld runs on that stack before `main`, and the
 kernel puts the arguments, environment and `apple` strings at its top, so the file asks for
 `stackReserve` bytes more than the image needs. The loader model gives the image `stacksize -
-stackReserve` bytes and refuses requests above `maxStack`. -/
+stackReserve` bytes and refuses requests above `maxStack`.
+
+`imports` names the functions of libSystem that the program calls through the GOT, by their
+symbols without the final NUL. -/
 structure Config where
   pageBits : Nat
   pageZero : Nat
   maxAddr : Nat
   stackReserve : Nat
   maxStack : Nat
+  imports : List (List UInt8) := []
 deriving DecidableEq, Repr
 
 /-- arm64 macOS: 16 KiB pages, a 4 GiB `__PAGEZERO`, 512 KiB of stack for dyld and the
@@ -144,6 +164,13 @@ def Config.a64Macos : Config where
   maxAddr := 0x7ffffe000000
   stackReserve := 2 ^ 19
   maxStack := 2 ^ 26
+
+/-- arm64 macOS with the four imports `write`, `read`, `_exit` and `__error`, whose symbols are
+`_write`, `_read`, `__exit` and `___error`. -/
+def Config.a64MacosLib : Config :=
+  { Config.a64Macos with
+    imports := [[0x5f, 0x77, 0x72, 0x69, 0x74, 0x65], [0x5f, 0x72, 0x65, 0x61, 0x64],
+      [0x5f, 0x5f, 0x65, 0x78, 0x69, 0x74], [0x5f, 0x5f, 0x5f, 0x65, 0x72, 0x72, 0x6f, 0x72]] }
 
 /-! ### Header -/
 
@@ -240,8 +267,10 @@ def sectOk (p : Perm) (addr off filesize : Nat) (bs : List UInt8) : Bool :=
 def pageZeroCmd (c : Config) : Cmd :=
   ⟨LC_SEGMENT_64, encodeSeg ⟨nPAGEZERO, 0, c.pageZero, 0, 0, 0, 0, 0, 0, []⟩⟩
 
-/-- `LC_DYLD_INFO_ONLY` with no rebase, bind or export information. -/
-def dyldInfoCmd : Cmd := ⟨LC_DYLD_INFO_ONLY, zeros 40⟩
+/-- `LC_DYLD_INFO_ONLY` with `size` bytes of bind opcodes at file offset `off`, and no rebase,
+weak, lazy or export information. -/
+def dyldInfoCmd (off size : Nat) : Cmd :=
+  ⟨LC_DYLD_INFO_ONLY, zeros 8 ++ natBytes 4 off ++ natBytes 4 size ++ zeros 24⟩
 
 /-- `LC_SYMTAB` with no symbols and a string table of 8 bytes at offset `L`. -/
 def symtabCmd (L : Nat) : Cmd :=
@@ -263,8 +292,7 @@ def buildCmd : Cmd :=
 version 1. -/
 def dylibCmd : Cmd :=
   ⟨LC_LOAD_DYLIB, natBytes 4 24 ++ natBytes 4 0 ++ natBytes 4 0x05270000 ++ natBytes 4 0x10000 ++
-    cstr [0x2f, 0x75, 0x73, 0x72, 0x2f, 0x6c, 0x69, 0x62, 0x2f, 0x6c, 0x69, 0x62, 0x53, 0x79,
-      0x73, 0x74, 0x65, 0x6d, 0x2e, 0x42, 0x2e, 0x64, 0x79, 0x6c, 0x69, 0x62] 32⟩
+    cstr libSystemPath 32⟩
 
 /-- `LC_MAIN`: the entry point as an offset from the header, and the stack size. -/
 def mainCmd (entryoff stacksize : Nat) : Cmd :=
@@ -272,6 +300,40 @@ def mainCmd (entryoff stacksize : Nat) : Cmd :=
 
 /-- `LC_CODE_SIGNATURE`: the offset and size of the signature. -/
 def sigCmd (off size : Nat) : Cmd := ⟨LC_CODE_SIGNATURE, natBytes 4 off ++ natBytes 4 size⟩
+
+/-! ### The GOT and the bind opcodes -/
+
+/-- The bytes of the GOT's slots. -/
+def gotSize (c : Config) : Nat := 8 * c.imports.length
+
+/-- The section header of `__got`, which covers the slots at address `addr` and file offset
+`off`, has 8-byte alignment and is `S_REGULAR`. -/
+def gotSect (c : Config) (addr off : Nat) : List UInt8 :=
+  ngot ++ nDATA_CONST ++ natBytes 8 addr ++ natBytes 8 (gotSize c) ++ natBytes 4 off ++
+    natBytes 4 3 ++ natBytes 4 0 ++ natBytes 4 0 ++ natBytes 4 0 ++ zeros 12
+
+/-- The commands of the GOT, which are none without imports and otherwise the segment
+`__DATA_CONST` at address `addr` and file offset `off`, read-write until dyld has bound it, with
+whole pages in memory and in the file. -/
+def gotCmds (c : Config) (P addr off : Nat) : List Cmd :=
+  if c.imports = [] then []
+  else [⟨LC_SEGMENT_64, encodeSeg ⟨nDATA_CONST, addr, chunkLen P (gotSize c), off,
+    chunkLen P (gotSize c), 3, 3, 1, SG_READ_ONLY, gotSect c addr off⟩⟩]
+
+/-- The bind opcodes for the GOT in segment number `seg`, padded with zeros to a multiple of 16
+bytes, and none without imports. They set library ordinal 1, which is libSystem, the pointer
+type and the start of segment `seg`, then for each import set its symbol and bind, which
+advances by 8 bytes to the next slot, and end with `BIND_OPCODE_DONE`, which is 0. -/
+def bindStream (c : Config) (seg : Nat) : List UInt8 :=
+  if c.imports = [] then []
+  else
+    let s := [0x11, 0x51, UInt8.ofNat (0x70 + seg % 16), 0] ++
+      c.imports.flatMap (fun nm => 0x40 :: nm ++ [0, 0x90]) ++ [0]
+    s ++ zeros (pad 16 s.length)
+
+/-- The offset of the bind opcodes `bind` at file offset `L` as `LC_DYLD_INFO_ONLY` gives it,
+which is zero when there are none. -/
+def bindOff (bind : List UInt8) (L : Nat) : Nat := if bind = [] then 0 else L
 
 /-- The start of `__LINKEDIT`: the string table, a single space and NUL padding to 8 bytes,
 then 8 bytes of padding so that the signature is 16-byte aligned. -/
@@ -313,22 +375,27 @@ def codeSignature (code : List UInt8) (execLimit : Nat) : List UInt8 :=
 
 /-! ### Image checks shared by writer and loader -/
 
-/-- The end address of the last segment, where `__LINKEDIT` goes. -/
+/-- The end address of the last segment, where the GOT or `__LINKEDIT` goes. -/
 def lastEnd : List Segment → Nat
   | [] => 0
   | [s] => s.vaddr.toNat + s.memSize
   | _ :: s :: rest => lastEnd (s :: rest)
 
+/-- The number of GOT segments, one with imports and none without. -/
+def gotN (c : Config) : Nat := if c.imports = [] then 0 else 1
+
 /-- The bytes of the header and load commands for `n` image segments: the header, `__PAGEZERO`
-and `__LINKEDIT` (72 bytes each), a 152-byte command per image segment, and the nine other
-commands (328 bytes). -/
-def headerSize (n : Nat) : Nat := HDR_SIZE + 72 + 152 * n + 72 + 328
+and `__LINKEDIT` (72 bytes each), a 152-byte command per image segment and GOT, and the nine
+other commands (328 bytes). -/
+def headerSize (c : Config) (n : Nat) : Nat := HDR_SIZE + 72 + 152 * (n + gotN c) + 72 + 328
 
 /-- The image checks that both the writer and the loader make: `Image.valid`; the page size is
 the operating system's and every segment is whole pages; the first segment is the code,
 read-execute, above `__PAGEZERO` and a header page, and holds the entry point; every other
 segment is read-only or read-write; the stack size is whole pages and with `stackReserve` at
-most `maxStack`; the stack top is in user space; and the headers fit in one page. -/
+most `maxStack`; the stack top is in user space; the headers fit in one page; there are fewer
+than 15 segments, so that the GOT's segment number fits the bind opcode; and the GOT ends below
+the stack. -/
 def imageOk (c : Config) (pageBits : Nat) (stackTop : UInt64) (img : Image) : Bool :=
   let P := 2 ^ pageBits
   pageBits == c.pageBits && validAt pageBits stackTop img &&
@@ -341,6 +408,9 @@ def imageOk (c : Config) (pageBits : Nat) (stackTop : UInt64) (img : Image) : Bo
          decide (img.entry.toNat < s0.vaddr.toNat + s0.memSize) &&
          rest.all (fun sg => sg.perm == Perm.r_ || sg.perm == Perm.rw)) &&
     img.stackSize % P == 0 && decide (img.stackSize + c.stackReserve ≤ c.maxStack) &&
-    decide (stackTop.toNat ≤ c.maxAddr) && decide (headerSize img.segments.length ≤ P)
+    decide (stackTop.toNat ≤ c.maxAddr) && decide (headerSize c img.segments.length ≤ P) &&
+    decide (img.segments.length < 15) &&
+    decide (lastEnd img.segments + chunkLen P (gotSize c) ≤
+      (stackTop.toNat / P - img.stackPages pageBits) * P)
 
 end Millipede.MachO

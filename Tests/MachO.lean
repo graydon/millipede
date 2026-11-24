@@ -2,8 +2,10 @@ module
 
 public import Millipede.Object.MachO.Laws
 public import Millipede.Object.Obj
+public import Millipede.Target.A64.Select
 meta import Millipede.Object.MachO.Laws
 meta import Millipede.Object.Obj
+meta import Millipede.Target.A64.Select
 
 @[expose] public section
 
@@ -15,7 +17,11 @@ written for arm64 macOS: `exit(42)`; a program that writes "hi\n" from a read-on
 exits with 7; and one that also loads a word from initialised data, stores it in the zero-filled
 part and exits with it (5). Each round-trips through the loader model, by the general theorem and
 by evaluation. The writer refuses images that break a rule of the platform, and the loader model
-refuses each of a list of corrupted files, each of which differs from the valid file.
+refuses each of a list of corrupted files, each of which differs from the valid file. The third
+image is also written with the four imports of `Config.a64MacosLib`, which adds the GOT and the
+bind opcodes; the loader model reads it back, refuses it under the configuration without
+imports, and refuses its corruptions, among them a bind into a read-only segment and an unknown
+symbol, each re-signed so that only the rule on the GOT or the bind opcodes can refuse it.
 
 `emit` writes the files, the model's description of each and the corruptions for
 scripts/macho-check.sh, which compares them with `llvm-readobj`, `llvm-objdump`, an independent
@@ -233,16 +239,94 @@ def resigned : List (String × List UInt8) :=
 #guard ["main-entry", "code-byte", "data-byte"].all fun n =>
   ((corruptions.lookup n).map (parse cfg 14 top ∘ resign)).join.isSome
 
+/-! ### A file with imports -/
+
+/-- The settings of arm64 macOS with the four imports. -/
+abbrev cfgLib : Config := Config.a64MacosLib
+
+def threeLibBytes : List UInt8 :=
+  match write cfgLib 14 top three with
+  | .ok bs => bs
+  | .error _ => []
+
+#guard parse cfgLib 14 top threeLibBytes == some (padImage (2 ^ 14) three)
+-- the GOT's page follows the segments, and the 48 bytes of bind opcodes start `__LINKEDIT`
+#guard threeLibBytes.length = 5 * 16384 + 48 + 16 + sigSize (5 * 16384 + 48 + 16)
+#guard (threeLibBytes.drop (4 * 16384)).take 16384 = Elf.zeros 16384
+-- the opcodes for segment 4: libSystem, pointers, offset 0, then each symbol and a bind
+#guard bindStream cfgLib 4 =
+  [0x11, 0x51, 0x74, 0x00,
+   0x40, 0x5f, 0x77, 0x72, 0x69, 0x74, 0x65, 0x00, 0x90,
+   0x40, 0x5f, 0x72, 0x65, 0x61, 0x64, 0x00, 0x90,
+   0x40, 0x5f, 0x5f, 0x65, 0x78, 0x69, 0x74, 0x00, 0x90,
+   0x40, 0x5f, 0x5f, 0x5f, 0x65, 0x72, 0x72, 0x6f, 0x72, 0x00, 0x90,
+   0x00] ++ Elf.zeros 6
+#guard (threeLibBytes.drop (5 * 16384)).take 48 = bindStream cfgLib 4
+-- each configuration refuses the other's files
+#guard (parse cfg 14 top threeLibBytes).isNone
+#guard (parse cfgLib 14 top threeBytes).isNone
+
+/-- A resolver that has the functions `fs` of libSystem at addresses `0x1000`, `0x1008` and so
+on. -/
+def resolveIn (fs : List (List UInt8)) (lib f : List UInt8) : Option UInt64 :=
+  if lib = libSystemPath then (fs.idxOf? f).map fun k => 0x1000 + UInt64.ofNat (8 * k) else none
+
+-- the process model maps the GOT after the data with the resolved addresses, and refuses a file
+-- whose import the system lacks
+#guard (loadSys cfgLib (isa := A64.isa) { A64.linux with pageBits := 14, stackTop := top }
+  (resolveIn cfgLib.imports) [] (fun img => some img.entry) threeLibBytes).map
+    (fun s => (List.range 8).map fun i => s.mem.bytes (0x100014000 + UInt64.ofNat (8 + i))) =
+  some [0x08, 0x10, 0, 0, 0, 0, 0, 0]
+#guard (loadSys cfgLib (isa := A64.isa) { A64.linux with pageBits := 14, stackTop := top }
+  (resolveIn (cfgLib.imports.take 3)) [] (fun img => some img.entry) threeLibBytes).isNone
+
+/-- Offsets in `threeLibBytes`: the GOT's command after the three image segments, the
+`LC_DYLD_INFO_ONLY` command after `__LINKEDIT`, and the bind opcodes at the start of
+`__LINKEDIT`. -/
+def gotCmdAt : Nat := linkeditCmd
+def libDyldInfoAt : Nat := gotCmdAt + 152 + 72
+def bindAt : Nat := 5 * 16384
+
+/-- The file offset of the signature of `threeLibBytes`. -/
+def libSigAt : Nat := bindAt + 48 + 16
+
+/-- `threeLibBytes` with its signature recomputed. -/
+def resignLib (bs : List UInt8) : List UInt8 :=
+  bs.take libSigAt ++ codeSignature (bs.take libSigAt) (2 * 16384)
+
+#guard resignLib threeLibBytes == threeLibBytes
+
+/-- The corruptions of the file with imports, each re-signed: a bind into `__TEXT`, which is not
+writable, an unknown symbol, a GOT page that is not zero, a GOT that dyld leaves writable, a GOT
+mapped read-only before binding, a bind size that leaves out the last opcode, and a GOT in the
+wrong place. -/
+def libCorruptions : List (String × List UInt8) :=
+  [("bind-text",     patchBytes threeLibBytes (bindAt + 2) [0x71]),
+   ("bind-symbol",   patchBytes threeLibBytes (bindAt + 7) [0x78]),
+   ("got-byte",      patchBytes threeLibBytes (4 * 16384 + 40) [1]),
+   ("got-flags",     patchBytes threeLibBytes (gotCmdAt + 68) (le 0 4)),
+   ("got-prot",      patchBytes threeLibBytes (gotCmdAt + 56) (le 1 4) |>
+                       (patchBytes · (gotCmdAt + 60) (le 1 4))),
+   ("bind-size",     patchBytes threeLibBytes (libDyldInfoAt + 20) (le 42 4)),
+   ("got-addr",      patchBytes threeLibBytes (gotCmdAt + 24) (le 0x100018000 8))].map
+    fun c => (c.1, resignLib c.2)
+
+#guard libCorruptions.all fun c => (parse cfgLib 14 top c.2).isNone
+#guard libCorruptions.all fun c => c.2 != threeLibBytes
+
 /-! ### Files for `scripts/macho-check.sh` -/
 
 /-- The model's description of a parsed image, one line per segment with its address, memory
-size, bytes in the file and protection, then the entry point and the stack size. -/
-def describe (img : Image) : String :=
+size, bytes in the file and protection, then the entry point and the stack size, and with the
+imports of `c` the GOT's address and size and the imports in the order of their slots. -/
+def describe (img : Image) (c : Config := Config.a64Macos) : String :=
+  let hex (n : Nat) := String.ofList (Nat.toDigits 16 n)
   let segs := img.segments.map fun sg =>
-    s!"segment 0x{String.ofList (Nat.toDigits 16 sg.vaddr.toNat)} {sg.memSize} {sg.bytes.length} " ++
-      s!"{protOf sg.perm}\n"
-  String.join segs ++ s!"entry 0x{String.ofList (Nat.toDigits 16 img.entry.toNat)}\n" ++
-    s!"stack {img.stackSize}\n"
+    s!"segment 0x{hex sg.vaddr.toNat} {sg.memSize} {sg.bytes.length} {protOf sg.perm}\n"
+  let got := if c.imports = [] then ""
+    else s!"got 0x{hex (lastEnd img.segments)} {Elf.chunkLen (2 ^ c.pageBits) (gotSize c)}\n" ++
+      String.join (c.imports.map fun nm => s!"import {String.ofList (nm.map (Char.ofNat ·.toNat))}\n")
+  String.join segs ++ s!"entry 0x{hex img.entry.toNat}\n" ++ s!"stack {img.stackSize}\n" ++ got
 
 /-- Writes `<name>.macho` and `<name>.model` for the three images and `bad-<name>.macho` for
 the corruptions into `dir`, prints the loader model's verdict on each, and returns the number of
@@ -265,6 +349,17 @@ def emit (dir : System.FilePath) : IO UInt32 := do
     IO.FS.writeBinFile (dir / s!"bad-{name}.macho") ⟨bs.toArray⟩
     let refused := (parse cfg 14 top bs).isNone
     IO.println s!"lean-loader bad-{name}: {if refused then "refused" else "ACCEPTED"}"
+    if !refused then bad := bad + 1
+  IO.FS.writeBinFile (dir / "threelib.macho") ⟨threeLibBytes.toArray⟩
+  match parse cfgLib 14 top threeLibBytes with
+  | some i =>
+    IO.FS.writeFile (dir / "threelib.model") (describe i cfgLib)
+    IO.println s!"lean-loader threelib: loads"
+  | none => IO.println "lean-loader threelib: REFUSED"; bad := bad + 1
+  for (name, bs) in libCorruptions do
+    IO.FS.writeBinFile (dir / s!"bad-lib-{name}.macho") ⟨bs.toArray⟩
+    let refused := (parse cfgLib 14 top bs).isNone
+    IO.println s!"lean-loader bad-lib-{name}: {if refused then "refused" else "ACCEPTED"}"
     if !refused then bad := bad + 1
   return bad
 

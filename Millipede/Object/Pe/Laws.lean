@@ -491,7 +491,7 @@ holding the address of function `k`. -/
 theorem loadWith_write {c : Config} {isa : Isa} {abi : Abi isa} {img : Image} {bs : List UInt8}
     {resolve : List UInt8 → List UInt8 → Option UInt64} {addrs : List UInt64}
     (h : write c abi.pageBits abi.stackTop img = .ok bs)
-    (hr : resolveAll resolve c.dll c.funcs = some addrs) :
+    (hr : Image.resolveAll resolve c.dll c.funcs = some addrs) :
     loadWith c abi resolve bs = some (((expected c img).withImports addrs).init abi) := by
   simp only [loadWith, parse_write h, expected, hr, Option.map_some]
 
@@ -501,8 +501,9 @@ theorem loadSys_write {c : Config} {isa : Isa} {abi : Abi isa} {img : Image} {bs
     {resolve : List UInt8 → List UInt8 → Option UInt64} {addrs : List UInt64} {sys : List Segment}
     {start : Image → Option UInt64} {e : UInt64}
     (h : write c abi.pageBits abi.stackTop img = .ok bs)
-    (hr : resolveAll resolve c.dll c.funcs = some addrs) (hs : start (padImg img) = some e) :
-    loadSys c abi resolve sys start bs = some (((expected c img).withSystem addrs sys e).init abi) := by
+    (hr : Image.resolveAll resolve c.dll c.funcs = some addrs) (hs : start (padImg img) = some e) :
+    loadSys c abi resolve sys start bs =
+      some ((((expected c img).withImports addrs).withSystem sys e).init abi) := by
   simp only [loadSys, parse_write h, expected, hr, hs]
 
 /-! ### The address table after loading -/
@@ -522,33 +523,6 @@ theorem fillSlots_eq : ∀ (as : List UInt64) (sec : List UInt8) (off : Nat),
       ← List.drop_drop, List.drop_left' hl, List.drop_drop]
     simp only [List.flatMap_cons, List.append_assoc, List.length_cons, Nat.mul_succ]
     grind
-
-@[simp] theorem slots_length : ∀ as : List UInt64,
-    (as.flatMap (fun a => natBytes 8 a.toNat)).length = 8 * as.length
-  | [] => rfl
-  | a :: as => by simp [List.flatMap_cons, slots_length as]; omega
-
-/-- Byte `i` of slot `k` of the written addresses. -/
-theorem flatMap_slot : ∀ (as : List UInt64) (k i : Nat), k < as.length → i < 8 →
-    (as.flatMap (fun a => natBytes 8 a.toNat))[8 * k + i]? = (natBytes 8 as[k]!.toNat)[i]?
-  | [], _, _, h, _ => by simp at h
-  | a :: as, 0, i, _, hi => by
-    simp [List.getElem?_append_left (show i < (natBytes 8 a.toNat).length by simpa using hi)]
-  | a :: as, k + 1, i, hk, hi => by
-    simp only [List.flatMap_cons, List.length_cons] at hk ⊢
-    rw [List.getElem?_append_right (by simp; omega), natBytes_length,
-      show 8 * (k + 1) + i - 8 = 8 * k + i by omega, flatMap_slot as k i (by omega) hi]
-    simp
-
-theorem resolveAll_length (resolve : List UInt8 → List UInt8 → Option UInt64) (dll : List UInt8) :
-    ∀ (fs : List (List UInt8)) (as : List UInt64), resolveAll resolve dll fs = some as →
-    as.length = fs.length
-  | [], as, h => by simp [resolveAll] at h; simp [← h]
-  | f :: fs, as, h => by
-    simp only [resolveAll] at h
-    split at h
-    · cases h; simp [resolveAll_length resolve dll fs _ ‹_›]
-    · cases h
 
 theorem contig_end : ∀ (cur : Nat) (sgs : List Segment), contig cur sgs = true →
     ∀ sg ∈ sgs, sg.vaddr.toNat + sg.memSize ≤ nextAddr cur sgs
@@ -578,34 +552,14 @@ theorem coversPage_of {sg : Segment} {p : Nat} (h0 : 0 < sg.memSize)
     sg.coversPage 12 p = true := by
   simp [Segment.coversPage, Segment.firstPage, Segment.lastPage, h0, h1, h2]
 
-/-- An address at or past the page-aligned end `e` of segments is in none of them. -/
-theorem segByte_past (a : UInt64) (e : Nat) (he : e % SA = 0) (ha : e ≤ a.toNat) :
-    ∀ (l : List Segment), (∀ sg ∈ l, sg.vaddr.toNat + sg.memSize ≤ e) → ∀ r : List Segment,
-    Image.segByte (l ++ r) a = Image.segByte r a ∧
-      Image.segPerm 12 (l ++ r) (a.toNat / 2 ^ 12) = Image.segPerm 12 r (a.toNat / 2 ^ 12)
-  | [], _, _ => ⟨rfl, rfl⟩
-  | sg :: l, h, r => by
-    have h1 := h sg List.mem_cons_self
-    have ih := segByte_past a e he ha l (fun s hs => h s (List.mem_cons_of_mem _ hs)) r
-    have hc : sg.contains a = false := by simp [Segment.contains]; omega
-    have hp : sg.coversPage 12 (a.toNat / 2 ^ 12) = false := by
-      simp only [SA] at he
-      by_cases hm : sg.memSize = 0
-      · simp [Segment.coversPage, hm]
-      · have : ¬ a.toNat / 2 ^ 12 ≤ (sg.vaddr.toNat + sg.memSize - 1) / 2 ^ 12 := by
-          simp only [Nat.reducePow]; omega
-        simp [Segment.coversPage, Segment.lastPage, this]
-    simp only [List.cons_append, Image.segByte, Image.segPerm, hc, hp, ih]
-    exact ⟨rfl, rfl⟩
-
 /-- Byte `i` of slot `k` after `fillSlots` is byte `i` of address `k`. -/
 theorem fillSlots_slot (as : List UInt64) (sec : List UInt8) (off k i : Nat)
     (h : off + 8 * as.length ≤ sec.length) (hk : k < as.length) (hi : i < 8) :
     (fillSlots sec off as)[off + 8 * k + i]? = (natBytes 8 as[k]!.toNat)[i]? := by
   rw [fillSlots_eq as sec off h, List.append_assoc, List.getElem?_append_right (by simp; omega),
-    List.getElem?_append_left (by rw [slots_length, List.length_take]; omega), List.length_take,
+    List.getElem?_append_left (by rw [Image.slots_length, List.length_take]; omega), List.length_take,
     show off + 8 * k + i - min off sec.length = 8 * k + i by omega]
-  exact flatMap_slot as k i hk hi
+  exact Image.flatMap_slot as k i hk hi
 
 /-- Where the writer puts the import section: on a page boundary, past the end of the headers
 and of every program section, with its end below the stack top, for 4 KiB pages. -/
@@ -645,7 +599,7 @@ address of function `k`, and the slot's page is read-only. -/
 theorem iatSlots (c : Config) {isa : Isa} (abi : Abi isa) (img : Image) (bs : List UInt8)
     (resolve : List UInt8 → List UInt8 → Option UInt64) (addrs : List UInt64) (s : MState isa.Regs)
     (hw : write c abi.pageBits abi.stackTop img = .ok bs)
-    (hr : resolveAll resolve c.dll c.funcs = some addrs)
+    (hr : Image.resolveAll resolve c.dll c.funcs = some addrs)
     (hs : loadWith c abi resolve bs = some s) :
     ∀ k < addrs.length, ∀ i < 8,
       let a := UInt64.ofNat (baseOf img + idataRva img + iatOff c.funcs.length + 8 * k + i)
@@ -654,7 +608,7 @@ theorem iatSlots (c : Config) {isa : Isa} (abi : Abi isa) (img : Image) (bs : Li
   rw [loadWith_write hw hr] at hs
   cases hs
   obtain ⟨hpb, hmod, hend, hl⟩ := idata_place hw
-  have hn := resolveAll_length resolve c.dll c.funcs addrs hr
+  have hn := Image.resolveAll_length resolve c.dll c.funcs addrs hr
   -- the import section `sec`, at `B + R`, and slot `k` inside its address table
   generalize hB : baseOf img + idataRva img = BR at hmod hend hl
   have hL : iatOff c.funcs.length + 8 * c.funcs.length < (idata c (idataRva img)).length := by
@@ -664,7 +618,7 @@ theorem iatSlots (c : Config) {isa : Isa} (abi : Abi isa) (img : Image) (bs : Li
     rw [← hB]; exact UInt64.toNat_ofNat_of_lt' (by simp only [UInt64.size] at htop ⊢; omega)
   have hv : (UInt64.ofNat (baseOf img + idataRva img)).toNat = BR := by
     rw [hB]; exact UInt64.toNat_ofNat_of_lt' (by simp only [UInt64.size] at htop ⊢; omega)
-  have hpast := segByte_past a BR hmod (by omega) _ hl
+  have hpast := Image.segByte_past (pb := 12) a BR hmod (by omega) _ hl
   have hin : BR ≤ a.toNat ∧ a.toNat < BR + (idata c (idataRva img)).length := by omega
   have e1 : (expected c img).idata = idataSeg c img := rfl
   constructor

@@ -205,6 +205,9 @@ The following duplication is kept on purpose.
 - `IfaceOp.declare` in `Meta/Iface.lean` defines an interface operation's `req` from the
   structure's `_req` field, beside the one `mp def` defines from its `requires` clause.
 - `scripts/differential.sh` and `scripts/differential-a64.sh` share only `scripts/difflib.sh`.
+- `MachO.loadStart` and `MachO.loadStart_write` are the case of `MachO.loadSys` without imports;
+  they stay while the `arm64-macos` target, which calls the kernel directly, and the assumption
+  ledger name them.
 - The key-value server keeps its own machine, trace, simulation and read loop in
   Tests/KVSpec.lean, Tests/KVRefine.lean and Tests/FormatKVSrv.lean, which repeat those of
   Millipede/Format/Serve.lean, because its machine is stated over the abstract store.
