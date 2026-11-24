@@ -72,7 +72,7 @@ structure BS where
   /-- may be written, by assignment or a mutable borrow, in the current block -/
   wr : Bool
   loans : List Loan
-  /-- a slice view binder, which is a pointer and a length at the machine -/
+  /-- a slice view binder, which is a pointer at the machine -/
   view : Bool := false
 deriving DecidableEq, Repr
 

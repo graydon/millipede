@@ -5,7 +5,8 @@ import Millipede.Compile.LowerOccs
 # The memory refinement of reference calls
 
 A call with reference parameters, `callRef name req body args k`, passes each owned argument by
-copying it into the callee's region, and each `&p` or `&mut p` argument as the address of `p`. The
+copying it into the callee's region, and each `&p` or `&mut p` argument as the address of `p`, or
+as the addresses of `p`'s two fields when the callee's convention takes a pair as two addresses. The
 callee reads and writes its caller's storage directly and hands back its `&mut` parameters in
 place, so nothing is copied back after the return. The caller's memory then already represents
 the sequential write-backs that the value semantics performs through the arguments' lenses.
@@ -187,29 +188,6 @@ and its root is in memory, because a reference argument takes the root's address
 def _root_.Millipede.Place.ArgGood {Γ : List Ty} {t : Ty} (ρ : List Loc) (S : List SI) (env : Env Γ)
     (p : Place Γ t) : Prop :=
   p.refOk = true ∧ p.Lawful ∧ p.ok env ∧ p.NH S ∧ (ρ.getD p.root default).isSlot = false
-
-theorem _root_.Millipede.Place.refLoc_borrowOk {Γ : List Ty} {t : Ty} (p : Place Γ t) (o : Nat)
-    (hb : p.isPair2 = false) : p.refLoc o = .ref o := by
-  cases p <;> first | rfl | simp [Place.isPair2] at hb
-
-theorem _root_.Millipede.Place.refLoc_pair {Γ : List Ty} {t : Ty} (p : Place Γ t) (o : Nat)
-    (hb : p.isPair2 = true) : p.refLoc o = .ref2 o := by
-  cases p <;> first | rfl | simp [Place.isPair2] at hb
-
-theorem _root_.Millipede.Place.refLoc_off {Γ : List Ty} {t : Ty} (p : Place Γ t) (o : Nat) :
-    (p.refLoc o).off = o := by
-  cases p <;> rfl
-
-theorem _root_.Millipede.Place.refLoc_size {Γ : List Ty} {t : Ty} (p : Place Γ t) (o : Nat) (t' : Ty) :
-    Loc.size t' (p.refLoc o) ≤ p.slotW := by
-  cases p <;> simp [Place.refLoc, Loc.size, Place.slotW]
-
-theorem _root_.Millipede.Place.refLoc_ptr {Γ : List Ty} {t : Ty} (p : Place Γ t) {o o' w : Nat}
-    (e : (p.refLoc o).ptr = some (o', w)) : o' = o ∧ w ≤ p.slotW := by
-  cases p <;> simp [Place.refLoc, Loc.ptr, Place.slotW] at e ⊢ <;> omega
-
-theorem _root_.Millipede.Place.slotW_ge {Γ : List Ty} {t : Ty} (p : Place Γ t) : 8 ≤ p.slotW := by
-  cases p <;> simp [Place.slotW]
 
 theorem _root_.Millipede.Place.argSI_hole {Γ : List Ty} {t : Ty} (S : List SI) (env : Env Γ)
     (p : Place Γ t) : (p.argSI S env).hole = none := by
@@ -592,55 +570,32 @@ section
 variable {κ : CostModel} {ω : Oracle} {L : Nat}
 
 /-- Passing a slice of a contiguous base place `q`, an array or a view variable, stores the
-address of element `lo` and the length at `bp + d`. Only the slot changes. -/
+address of element `lo` at `bp + d`. Only the slot changes. -/
 theorem slicePass_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool} {n bp : Nat}
-    {env : Env Γ} (hl : Lay bp n Γ ρ S W) {t' : Ty} (T : Ty) (q : Place Γ t') (lo len : Atom Γ .u64)
+    {env : Env Γ} (hl : Lay bp n Γ ρ S W) {t' : Ty} (T : Ty) (q : Place Γ t') (lo : Atom Γ .u64)
     (d : Nat) (f : Frame) (h : Heap) (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S)
     (hfe : FEnvRel f env ρ)
     (hc : q.contig = true) (hL : q.Lawful) (hnp : q.NotPair S) (hnq : q.IdxNH S)
     (hnlo : ∀ m, lo = .var m → (S.getD m.idx default).hole = none)
-    (hnlen : ∀ m, len = .var m → (S.getD m.idx default).hole = none)
-    (hdn : n ≤ d) (hU : bp + d + 16 ≤ UInt64.size) (hL16 : bp + d + 16 ≤ L) :
-    ∃ f' h', Runs κ ω L (.seq (.seq (placeAddr q ρ) (elemAddr lo ρ T.size)) (sliceStore len ρ d))
-        f h f' h' ∧ f' BP = f BP ∧
-      (∀ a, a < UInt64.size → ¬ InR (bp + d) 16 a → h' (UInt64.ofNat a) = h (UInt64.ofNat a)) ∧
-      decodeLE (rd h' (bp + d) 8) = UInt64.ofNat (placeA q S env + (lo.denote env).toNat * T.size) ∧
-      decodeLE (rd h' (bp + d + 8) 8) = len.denote env := by
+    (hdn : n ≤ d) (hU : bp + d + 8 ≤ UInt64.size) (hL8 : bp + d + 8 ≤ L) :
+    ∃ f' h', Runs κ ω L (.seq (.seq (placeAddr q ρ) (elemAddr lo ρ T.size))
+        (.store .w64 (.slot BP) (UInt64.ofNat d) (.slot RA))) f h f' h' ∧ f' BP = f BP ∧
+      (∀ a, a < UInt64.size → ¬ InR (bp + d) 8 a → h' (UInt64.ofNat a) = h (UInt64.ofNat a)) ∧
+      decodeLE (rd h' (bp + d) 8) = UInt64.ofNat (placeA q S env + (lo.denote env).toNat * T.size) := by
   obtain ⟨f₁, hr₁, hb₁, ha₁, _⟩ := placeAddr_runs (κ := κ) (ω := ω) (L := L) q hc hf henv hfe hl
     hnq hL hnp (by omega) (by omega)
   obtain ⟨f₂, hr₂, hb₂, ha₂, _⟩ := elemAddr_runs (κ := κ) (ω := ω) (L := L) lo _ _
     (hb₁.trans hf) ha₁ henv (hfe.keep hr₁.keep) hl hnlo (by omega) (by omega)
   have hfb₂ : f₂ BP = UInt64.ofNat bp := hb₂.trans (hb₁.trans hf)
   have hst := store_ptr (κ := κ) (ω := ω) (L := L) (h := h) (n := d) hfb₂ ha₂ (by omega) (by omega)
-  have hH₁o : ∀ x, x < bp + d → (wr h (bp + d) (natBytes 8 (UInt64.ofNat
-      (placeA q S env + (lo.denote env).toNat * T.size)).toNat)) (UInt64.ofNat x) =
-        h (UInt64.ofNat x) :=
-    fun x hx => wr_out (by simp; omega) (by omega) (by simp; omega)
-  have hlw := atomWord_u64 (κ := κ) (ω := ω) (L := L) len RX hfb₂
-    (henv.above hl fun x hx => hH₁o x (by omega)) (hfe.keep (Runs.seq hr₁ hr₂).keep) hl hnlen
-    (by omega) (by omega)
-  have hfb₃ : (f₂.set RX (len.denote env)) BP = UInt64.ofNat bp := by
-    rw [Frame.set_ne _ _ (by decide)]; exact hfb₂
-  have hst2 := store_word (κ := κ) (ω := ω) (L := L) (m := d + 8)
-    (h := wr h (bp + d) (natBytes 8 (UInt64.ofNat
-      (placeA q S env + (lo.denote env).toNat * T.size)).toNat)) RX (len.denote env)
-    hfb₃ (by simp) (by omega) (by omega)
-  refine ⟨_, _, Runs.seq (Runs.seq hr₁ hr₂) (Runs.seq hst (Runs.seq hlw hst2)),
-    by rw [Frame.set_ne _ _ (by decide), hb₂, hb₁], fun a ha hn => ?_, ?_, ?_⟩
-  · unfold InR at hn
-    rw [wr_out (by simp; omega) ha (by simp; omega)]
-    exact wr_out (by simp; omega) ha (by simp; omega)
-  · rw [rd_congr fun j hj => wr_out (by simp; omega) (by omega) (by simp; omega)]
-    exact ptr_bytes h bp d _ (by omega)
-  · rw [show bp + d + 8 = bp + (d + 8) by omega]
-    have := rd_wr (wr h (bp + d) (natBytes 8 (UInt64.ofNat
-      (placeA q S env + (lo.denote env).toNat * T.size)).toNat)) (bp + (d + 8))
-      (natBytes 8 (len.denote env).toNat) (by simp; omega)
-    rw [natBytes_length] at this
-    rw [this, decodeLE_natBytes8]
+  refine ⟨_, _, Runs.seq (Runs.seq hr₁ hr₂) hst, by rw [hb₂, hb₁], fun a ha hn => ?_,
+    ptr_bytes h bp d _ (by omega)⟩
+  unfold InR at hn
+  exact wr_out (by simp; omega) ha (by simp; omega)
 
 /-- Passing one reference argument computes the place's address, which for a slice is element
-`lo`'s, and stores it at `bp + d`, with a slice's length at `bp + d + 8`. Only the slot changes. -/
+`lo`'s, and stores it at `bp + d`, with the second address of the pair `p[i], p[j]` at
+`bp + d + 8`. Only the slot changes. -/
 theorem argPass_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool} {n bp : Nat}
     {env : Env Γ} (hl : Lay bp n Γ ρ S W) {t : Ty} (p : Place Γ t) (d : Nat) (f : Frame) (h : Heap)
     (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ)
@@ -654,14 +609,14 @@ theorem argPass_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool
   obtain ⟨hb, hL', hok, hnh, -⟩ := hg
   cases p with
   | @range T N q lo len =>
-    obtain ⟨f', h', hr, hb', hout, hp1, -⟩ := slicePass_runs (κ := κ) (ω := ω) (L := L) hl T q lo len
-      d f h hf henv hfe hb hL' (q.notPair_of_ty hl (arr_not_prod T N)) hnh.range.1 hnh.1.2.1 hnh.1.2.2
+    obtain ⟨f', h', hr, hb', hout, hp1⟩ := slicePass_runs (κ := κ) (ω := ω) (L := L) hl T q lo
+      d f h hf henv hfe hb hL' (q.notPair_of_ty hl (arr_not_prod T N)) hnh.range.1 hnh.1.2.1
       hdn hU hL
     exact ⟨f', h', hr, hb', hout, hp1, fun _ _ e => by cases e⟩
   | @rangeS T N m lo len =>
-    obtain ⟨f', h', hr, hb', hout, hp1, -⟩ := slicePass_runs (κ := κ) (ω := ω) (L := L) hl T (.var m)
-      lo len d f h hf henv hfe rfl trivial ((Place.var m).notPair_of_ty hl (slots_not_prod T N)) trivial
-      hnh.1.1 hnh.1.2 hdn hU hL
+    obtain ⟨f', h', hr, hb', hout, hp1⟩ := slicePass_runs (κ := κ) (ω := ω) (L := L) hl T (.var m)
+      lo d f h hf henv hfe rfl trivial ((Place.var m).notPair_of_ty hl (slots_not_prod T N)) trivial
+      hnh.1.1 hdn hU hL
     exact ⟨f', h', hr, hb', hout, hp1, fun _ _ e => by cases e⟩
   | @pair2 T N _ q i j =>
     obtain ⟨f₁, hr₁, hb₁, ha₁, hB₁⟩ := pairAddr_runs (κ := κ) (ω := ω) (L := L) hl T q i j f h hf henv
@@ -695,17 +650,206 @@ theorem argPass_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool
 
 end
 
+/-! ## The calling convention
+
+A callee's reference parameter is one address, or two when its convention flag `c` is set, which
+`callConv` sets for a parameter of a pair type that the callee uses only through its fields. The
+pair `p[i], p[j]` is passed in the second form only. A contiguous place passed as two addresses
+gives its own address and that of its second field, so its storage is the place's, seen as a pair
+reference whose second piece follows the first. -/
+
+/-- The run-time knowledge of a callee's reference parameter in convention `c` for the argument
+place `p`: the place's, or for a contiguous place passed as two addresses, the same storage as a
+pair reference. -/
+def _root_.Millipede.Place.argSIc {Γ : List Ty} {t : Ty} (c : Bool) (S : List SI) (env : Env Γ)
+    (p : Place Γ t) : SI :=
+  if c && !p.isPair2 then
+    ⟨(p.argSI S env).A, none, some t.size, some (t.size / 2, (p.argSI S env).A + t.size / 2)⟩
+  else p.argSI S env
+
+/-- The argument place suits the convention `c`: the pair `p[i], p[j]` is passed as two
+addresses, and a contiguous place passed as two addresses has a pair type and no extent. -/
+def _root_.Millipede.Place.ConvOk {Γ : List Ty} {t : Ty} (c : Bool) (S : List SI) (env : Env Γ)
+    (p : Place Γ t) : Prop :=
+  (p.isPair2 = true → c = true) ∧
+    (c = true → p.isPair2 = false → t.pairTy = true ∧ (p.argSI S env).ext = none)
+
+theorem _root_.Millipede.Ty.pairTy_shape {t : Ty} (h : t.pairTy = true) :
+    ∃ sh, t.data.shape = .prod [sh, sh] ∧ t.size = 2 * sh.size ∧ t.size / 2 = sh.size := by
+  unfold Ty.pairTy at h
+  split at h
+  · rename_i a b hs
+    obtain rfl := Shape.eqb_spec a b h
+    have hz : t.size = 2 * a.size := by show t.data.shape.size = _; rw [hs]; exact (pairShape a).2
+    exact ⟨a, hs, hz, by omega⟩
+  · cases h
+
+section
+variable {Γ : List Ty} {t : Ty} {c : Bool} {S : List SI} {env : Env Γ} {p : Place Γ t}
+
+theorem _root_.Millipede.Place.argSIc_of_not (h : (c && !p.isPair2) = false) :
+    p.argSIc c S env = p.argSI S env := by
+  simp [Place.argSIc, h]
+
+@[simp] theorem _root_.Millipede.Place.argSIc_hole : (p.argSIc c S env).hole = none := by
+  unfold Place.argSIc; split
+  · rfl
+  · exact Place.argSI_hole S env p
+
+@[simp] theorem _root_.Millipede.Place.argSIc_A : (p.argSIc c S env).A = (p.argSI S env).A := by
+  unfold Place.argSIc; split <;> rfl
+
+theorem _root_.Millipede.Place.argSIc_at (k : Nat) : (p.argSIc c S env).at k = (p.argSI S env).at k := by
+  unfold Place.argSIc; split
+  · rename_i h
+    simp only [Bool.and_eq_true, Bool.not_eq_true'] at h
+    rw [SI.at_none (Place.argSI_snd S env p h.2)]
+    simp only [SI.at]; split <;> omega
+  · rfl
+
+theorem _root_.Millipede.Place.argSIc_sz (hc : p.ConvOk c S env) :
+    (p.argSIc c S env).sz t = (p.argSI S env).sz t := by
+  unfold Place.argSIc; split
+  · rename_i h
+    simp only [Bool.and_eq_true, Bool.not_eq_true'] at h
+    simp [SI.sz, SI.lim, (hc.2 h.1 h.2).2]
+  · rfl
+
+theorem _root_.Millipede.Place.argSIc_In (hc : p.ConvOk c S env) {x : Nat} :
+    (p.argSIc c S env).In t x ↔ (p.argSI S env).In t x := by
+  simp only [SI.In, Place.argSIc_at, Place.argSIc_sz hc]
+
+theorem _root_.Millipede.Place.argSIc_rdS (hc : p.ConvOk c S env) (m : Heap) :
+    rdS m (p.argSIc c S env) ((p.argSIc c S env).sz t) = rdS m (p.argSI S env) ((p.argSI S env).sz t) := by
+  rw [Place.argSIc_sz hc]
+  generalize (p.argSI S env).sz t = z
+  induction z with
+  | zero => rfl
+  | succ z ih => simp only [rdS, ih, Place.argSIc_at]
+
+theorem _root_.Millipede.Place.argSIc_below (hc : p.ConvOk c S env) {L : Nat}
+    (h : (p.argSI S env).Below t L) : (p.argSIc c S env).Below t L := by
+  unfold Place.argSIc; split
+  · rename_i hh
+    simp only [Bool.and_eq_true, Bool.not_eq_true'] at hh
+    have hs := Place.argSI_snd S env p hh.2
+    have he := (hc.2 hh.1 hh.2).2
+    simp only [SI.Below, hs, SI.sz, SI.lim, he] at h
+    simp only [SI.Below, SI.sz, SI.lim, Nat.min_self]; omega
+  · exact h
+
+theorem _root_.Millipede.Place.argSIc_varRel (hc : p.ConvOk c S env) {h : Heap} {v : t.carrier}
+    (hv : VarRel h t v (p.argSI S env)) : VarRel h t v (p.argSIc c S env) := by
+  obtain ⟨B, hB, hb, hx⟩ := hv
+  refine ⟨B, hB, fun i hi _ => ?_, fun e he hs => ?_⟩
+  · rw [Place.argSIc_at]; rw [Place.argSIc_sz hc] at hi
+    exact hb i hi (by simp [SI.inHole, Place.argSI_hole])
+  · unfold Place.argSIc at he hs; split at hs
+    · cases hs
+    · rename_i hn; simp only [hn] at he; exact hx e he hs
+
+/-- A contiguous place passed as two addresses is a pair reference. -/
+theorem _root_.Millipede.Place.argSIc_pair (hc : p.ConvOk c S env)
+    (h : (c && !p.isPair2) = true) : PairSI t (p.argSIc c S env) := by
+  simp only [Bool.and_eq_true, Bool.not_eq_true'] at h
+  obtain ⟨sh, hsh, hz, h2⟩ := Ty.pairTy_shape (hc.2 h.1 h.2).1
+  simp only [Place.argSIc, h.1, h.2, Bool.not_false, Bool.and_self, ↓reduceIte, h2]
+  exact ⟨sh, _, hsh, rfl, rfl, Or.inl (Nat.le_refl _)⟩
+
+end
+
+section
+variable {κ : CostModel} {ω : Oracle} {L : Nat}
+
+/-- Passing one reference argument in the convention `c` stores one address at `bp + d`, or two
+at `bp + d` and `bp + d + 8`, those of the pieces of the parameter's storage. Only the slot
+changes. -/
+theorem refArg_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool} {n bp : Nat}
+    {env : Env Γ} (hl : Lay bp n Γ ρ S W) {t : Ty} (c : Bool) (p : Place Γ t) (d : Nat) (f : Frame)
+    (h : Heap) (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ)
+    (hg : p.ArgGood ρ S env) (hnp : p.NotPair S) (hc : p.ConvOk c S env)
+    (hdn : n ≤ d) (hU : bp + d + refW c ≤ UInt64.size) (hL : bp + d + refW c ≤ L) :
+    ∃ f' h', Runs κ ω L (refArg c p ρ d) f h f' h' ∧ f' BP = f BP ∧
+      (∀ a, a < UInt64.size → ¬ InR (bp + d) (refW c) a → h' (UInt64.ofNat a) = h (UInt64.ofNat a)) ∧
+      PtrOk h' bp (refLocC c d) (p.argSIc c S env) := by
+  cases hcp : (c && !p.isPair2)
+  · -- the place's own reference: one address, or two for the pair `p[i], p[j]`
+    rw [Place.argSIc_of_not hcp]
+    have hw : p.slotW = refW c := by
+      cases hp : p.isPair2
+      · have : p.slotW = 8 := by cases p <;> simp_all [Place.isPair2, Place.slotW]
+        cases c <;> simp_all [refW]
+      · have : p.slotW = 16 := by cases p <;> simp_all [Place.isPair2, Place.slotW]
+        rw [hc.1 hp]; simpa [refW] using this
+    obtain ⟨f', h', hr, hb, hout, hp1, hp2⟩ := argPass_runs (κ := κ) (ω := ω) (L := L) hl p d f h hf
+      henv hfe hg hnp hdn (by omega) (by omega)
+    refine ⟨f', h', by simpa [refArg, hcp] using hr, hb, by rw [← hw]; exact hout, ?_⟩
+    cases c
+    · exact hp1
+    · exact ⟨hp1, hp2⟩
+  · -- a contiguous place as two addresses: its own and that of its second field
+    simp only [Bool.and_eq_true, Bool.not_eq_true'] at hcp
+    obtain ⟨rfl, hp2⟩ := hcp
+    obtain ⟨hpt, -⟩ := hc.2 rfl hp2
+    obtain ⟨sh, hsh, -, h2⟩ := Ty.pairTy_shape hpt
+    obtain ⟨hb, hL', hok, hnh, -⟩ := hg
+    have hct : p.contig = true := by
+      cases p with
+      | range => exact absurd hsh (slots_not_prod _ _ _)
+      | rangeS => exact absurd hsh (slots_not_prod _ _ _)
+      | pair2 => simp [Place.isPair2] at hp2
+      | pair2S => simp [Place.isPair2] at hp2
+      | _ => simpa [Place.refOk, Place.borrowOk] using hb
+    simp only [refW, ↓reduceIte] at hU hL
+    obtain ⟨f₁, hr₁, hb₁, ha₁, _⟩ := placeAddr_runs (κ := κ) (ω := ω) (L := L) _ hct hf henv hfe hl
+      hnh.1 hL' hnp (by omega) (by omega)
+    have hrun₂ := Runs.bin (κ := κ) (ω := ω) (L := L) .add RB (.slot RA)
+      (.imm (UInt64.ofNat (t.size / 2))) f₁ h (by decide)
+    have hfb : (f₁.set RB (BinOp.eval .add ((Operand.slot RA).eval f₁)
+        ((Operand.imm (UInt64.ofNat (t.size / 2))).eval f₁))) BP = UInt64.ofNat bp := by
+      rw [Frame.set_ne _ _ (by decide)]; exact hb₁.trans hf
+    have hfa : (f₁.set RB (BinOp.eval .add ((Operand.slot RA).eval f₁)
+        ((Operand.imm (UInt64.ofNat (t.size / 2))).eval f₁))) RA = UInt64.ofNat (placeA p S env) := by
+      rw [Frame.set_ne _ _ (by decide)]; exact ha₁
+    have hfr : (f₁.set RB (BinOp.eval .add ((Operand.slot RA).eval f₁)
+        ((Operand.imm (UInt64.ofNat (t.size / 2))).eval f₁))) RB =
+          UInt64.ofNat (placeA p S env + t.size / 2) := by
+      simp only [Frame.set, ite_true, eval_slot, eval_imm, BinOp.eval, ha₁]
+      exact ofNat_add_ofNat _ _
+    obtain ⟨h', hr₃, hout, hp1, hp2'⟩ := pairStore_runs (κ := κ) (ω := ω) (L := L) (d := d) hfb hfa hfr
+      hU hL
+    refine ⟨_, h', by simpa [refArg, hp2] using Runs.seq hr₁ (Runs.seq hrun₂ hr₃),
+      hfb.trans hf.symm, hout, ?_⟩
+    simp only [refLocC, ↓reduceIte, PtrOk, Place.argSIc_A, Place.argSI_A _ _ _ hct]
+    refine ⟨hp1, fun f' A2 e => ?_⟩
+    simp only [Place.argSIc, hp2, Bool.not_false, Bool.and_self, ↓reduceIte, Option.some.injEq,
+      Prod.mk.injEq] at e
+    rw [← e.2, Place.argSI_A _ _ _ hct]; exact hp2'
+
+end
+
 /-! ## The callee's parameters -/
 
-/-- What is known at run time about a callee's parameters in its region at `bp'`. An owned
-parameter is at its slot, and a reference parameter is at its argument place's storage, with the
-extent for a slice. -/
+/-- What is known at run time about a callee's parameters in its region at `bp'`, in the
+convention `cs`. An owned parameter is at its slot, and a reference parameter is at its argument
+place's storage, with the extent for a slice. -/
 def _root_.Millipede.RArgs.semS {Γ : List Ty} (bp' : Nat) (S : List SI) (env : Env Γ) :
-    {ps os : List Ty} → RArgs Γ ps os → Nat → List SI
-  | _, _, .nil, _ => []
-  | _, _, .own (t := t) _ as, o => ⟨bp' + o, none, none, none⟩ :: as.semS bp' S env (o + t.size)
-  | _, _, .shr p as, o => p.argSI S env :: as.semS bp' S env (o + p.slotW)
-  | _, _, .mut p as, o => p.argSI S env :: as.semS bp' S env (o + p.slotW)
+    {ps os : List Ty} → RArgs Γ ps os → List Bool → Nat → List SI
+  | _, _, .nil, _, _ => []
+  | _, _, .own (t := t) _ as, cs, o =>
+    ⟨bp' + o, none, none, none⟩ :: as.semS bp' S env cs.tail (o + t.size)
+  | _, _, .shr p as, cs, o =>
+    p.argSIc (cs.headD false) S env :: as.semS bp' S env cs.tail (o + refW (cs.headD false))
+  | _, _, .mut p as, cs, o =>
+    p.argSIc (cs.headD false) S env :: as.semS bp' S env cs.tail (o + refW (cs.headD false))
+
+/-- Every reference argument suits its parameter's convention in `cs`. -/
+def _root_.Millipede.RArgs.ConvOk {Γ : List Ty} (S : List SI) (env : Env Γ) :
+    {ps os : List Ty} → RArgs Γ ps os → List Bool → Prop
+  | _, _, .nil, _ => True
+  | _, _, .own _ as, cs => as.ConvOk S env cs.tail
+  | _, _, .shr p as, cs => p.ConvOk (cs.headD false) S env ∧ as.ConvOk S env cs.tail
+  | _, _, .mut p as, cs => p.ConvOk (cs.headD false) S env ∧ as.ConvOk S env cs.tail
 
 /-- The arguments are usable when owned atoms read no variable with a hole and argument places are
 usable. -/
@@ -796,30 +940,30 @@ theorem _root_.Millipede.RArgs.good_of {Γ : List Ty} {ρ : List Loc} {S : List 
 section
 variable {κ : CostModel} {ω : Oracle} {L : Nat}
 
-/-- Passing the arguments copies the owned ones into the callee's region and stores the references
-as addresses, with a length for a slice. Only the parameter slots change, and afterwards the
-callee's parameters are represented. -/
+/-- Passing the arguments in the convention `cs` copies the owned ones into the callee's region
+and stores the references as one or two addresses. Only the parameter slots change, and afterwards
+the callee's parameters are represented. -/
 theorem rargsPass_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool} {n bp : Nat}
     {env : Env Γ} (hl : Lay bp n Γ ρ S W) :
-    ∀ {ps os : List Ty} (args : RArgs Γ ps os) (o : Nat) (f : Frame) (h : Heap),
+    ∀ {ps os : List Ty} (args : RArgs Γ ps os) (cs : List Bool) (o : Nat) (f : Frame) (h : Heap),
       f BP = UInt64.ofNat bp → MEnvRel h bp env ρ S → FEnvRel f env ρ → args.Good ρ S env →
-      args.ExtOk S →
-      bp + n + o + args.frame ≤ UInt64.size → bp + n + o + args.frame ≤ L →
-      ∃ f' h', Runs κ ω L (rargsPass args ρ (n + o)) f h f' h' ∧ f' BP = f BP ∧
-        (∀ a, a < UInt64.size → ¬ InR (bp + n + o) args.frame a →
+      args.ExtOk S → args.ConvOk S env cs →
+      bp + n + o + args.frame cs ≤ UInt64.size → bp + n + o + args.frame cs ≤ L →
+      ∃ f' h', Runs κ ω L (rargsPass args cs ρ (n + o)) f h f' h' ∧ f' BP = f BP ∧
+        (∀ a, a < UInt64.size → ¬ InR (bp + n + o) (args.frame cs) a →
           h' (UInt64.ofNat a) = h (UInt64.ofNat a)) ∧
-        MEnvRel h' (bp + n) (args.denote env) (args.locs o) (args.semS (bp + n) S env o)
-  | _, _, .nil, _, f, h, _, _, _, _, _, _, _ => ⟨f, h, Runs.skip _ _, rfl, fun _ _ _ => rfl, trivial⟩
-  | _, _, .own (t := t) a as, o, f, h, hf, henv, hfe, hg, hx, hb, hbL => by
+        MEnvRel h' (bp + n) (args.denote env) (args.locs cs o) (args.semS (bp + n) S env cs o)
+  | _, _, .nil, _, _, f, h, _, _, _, _, _, _, _, _ =>
+    ⟨f, h, Runs.skip _ _, rfl, fun _ _ _ => rfl, trivial⟩
+  | _, _, .own (t := t) a as, cs, o, f, h, hf, henv, hfe, hg, hx, hcv, hb, hbL => by
     simp only [RArgs.frame] at hb hbL
     obtain ⟨f₁, B, hf₁, hBl, hBr, hr₁⟩ := atomTo_runs (κ := κ) (ω := ω) (L := L) a (d := n + o) hl
       (hl.away (by omega)) (by omega) (by omega) hf henv hfe hg.1 (by omega) (by omega) hx.1
     have henv₁ : MEnvRel (wr h (bp + (n + o)) B) bp env ρ S :=
       henv.above hl fun x hx => wr_out (by omega) (by omega) (by omega)
-    obtain ⟨f', h', hr, hb', hout, hrel⟩ := rargsPass_runs hl as (o + t.size) f₁
+    obtain ⟨f', h', hr, hb', hout, hrel⟩ := rargsPass_runs hl as cs.tail (o + t.size) f₁
       (wr h (bp + (n + o)) B) ((hf₁ BP (by decide) (by decide)).trans hf) henv₁ (hfe.keep hr₁.keep)
-      hg.2 hx.2
-      (by omega) (by omega)
+      hg.2 hx.2 hcv (by omega) (by omega)
     refine ⟨f', h', Runs.seq hr₁ (by rw [show n + o + t.size = n + (o + t.size) by omega]; exact hr),
       hb'.trans (hf₁ BP (by decide) (by decide)), fun x hx hn => ?_, ⟨fun _ => ?_, trivial, hrel⟩⟩
     · simp only [RArgs.frame, InR] at hn
@@ -828,36 +972,41 @@ theorem rargsPass_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bo
         rw [rd_congr fun i hi => hout _ (by omega) (by unfold InR; omega), ← hBl, ← Nat.add_assoc,
           rd_wr _ _ _ (by omega)]
       exact VarRel.of_exact (by show Data.reprBytes _ (rd h' (bp + n + o) t.size); rw [e]; exact hBr)
-  | _, _, .shr (t := t) p as, o, f, h, hf, henv, hfe, hg, hx, hb, hbL
-  | _, _, .mut (t := t) p as, o, f, h, hf, henv, hfe, hg, hx, hb, hbL => by
+  | _, _, .shr (t := t) p as, cs, o, f, h, hf, henv, hfe, hg, hx, hcv, hb, hbL
+  | _, _, .mut (t := t) p as, cs, o, f, h, hf, henv, hfe, hg, hx, hcv, hb, hbL => by
     simp only [RArgs.frame] at hb hbL
-    have hsw : 8 ≤ p.slotW := by cases p <;> simp [Place.slotW]
-    obtain ⟨f₁, h₁, hr₁, hb₁, hout₁, hptr⟩ := argPass_runs (κ := κ) (ω := ω) (L := L) hl p (n + o) f h
-      hf henv hfe hg.1 hx.1 (by omega) (by omega) (by omega)
+    have hsw : 8 ≤ refW (cs.headD false) := by unfold refW; split <;> omega
+    obtain ⟨f₁, h₁, hr₁, hb₁, hout₁, hptr⟩ := refArg_runs (κ := κ) (ω := ω) (L := L) hl
+      (cs.headD false) p (n + o) f h hf henv hfe hg.1 hx.1 hcv.1 (by omega) (by omega) (by omega)
     have henv₁ : MEnvRel h₁ bp env ρ S :=
       henv.above hl fun x hx => hout₁ x (by omega) (by unfold InR; omega)
-    obtain ⟨f', h', hr, hb', hout, hrel⟩ := rargsPass_runs hl as (o + p.slotW) f₁ h₁
-      (hb₁.trans hf) henv₁ (hfe.keep hr₁.keep) hg.2 hx.2 (by omega) (by omega)
-    have hout' : ∀ a, a < UInt64.size → ¬ InR (bp + n + o) (p.slotW + as.frame) a →
+    obtain ⟨f', h', hr, hb', hout, hrel⟩ := rargsPass_runs hl as cs.tail
+      (o + refW (cs.headD false)) f₁ h₁ (hb₁.trans hf) henv₁ (hfe.keep hr₁.keep) hg.2 hx.2 hcv.2
+      (by omega) (by omega)
+    have hout' : ∀ a, a < UInt64.size →
+        ¬ InR (bp + n + o) (refW (cs.headD false) + as.frame cs.tail) a →
         h' (UInt64.ofNat a) = h (UInt64.ofNat a) := fun x hx hn => by
       unfold InR at hn
       rw [hout x hx (by unfold InR; omega)]; exact hout₁ x hx (by unfold InR; omega)
     have henv' : MEnvRel h' bp env ρ S :=
       henv.above hl fun x hx => hout' x (by omega) (by unfold InR; omega)
-    refine ⟨f', h', Runs.seq hr₁ (by rw [show n + o + p.slotW = n + (o + p.slotW) by omega]; exact hr),
-      hb'.trans hb₁, hout', ⟨fun _ => (p.arg_get' hl henv' hg.1 hx.1).2, ?_, hrel⟩⟩
+    refine ⟨f', h', Runs.seq hr₁ (by
+        rw [show n + o + refW (cs.headD false) = n + (o + refW (cs.headD false)) by omega]; exact hr),
+      hb'.trans hb₁, hout', ⟨fun _ => Place.argSIc_varRel hcv.1 (p.arg_get' hl henv' hg.1 hx.1).2,
+        ?_, hrel⟩⟩
     have e1 : rd h' (bp + n + o) 8 = rd h₁ (bp + (n + o)) 8 := by
       rw [rd_congr fun i hi => hout _ (by omega) (by unfold InR; omega), Nat.add_assoc]
-    cases hp2 : p.isPair2
-    · rw [p.refLoc_borrowOk o hp2]
-      show decodeLE (rd h' (bp + n + o) 8) = _
-      rw [e1]; exact hptr.1
-    · rw [p.refLoc_pair o hp2]
-      have hs16 : p.slotW = 16 := by cases p <;> simp_all [Place.isPair2, Place.slotW]
-      refine ⟨by rw [e1]; exact hptr.1, fun f'' A2 e => ?_⟩
-      rw [rd_congr fun i hi => hout _ (by omega) (by unfold InR; omega),
-        show bp + n + o + 8 = bp + (n + o) + 8 by omega]
-      exact hptr.2 f'' A2 e
+    unfold refLocC at hptr ⊢
+    cases hc : cs.headD false <;> simp only [hc, Bool.false_eq_true, ↓reduceIte] at hptr ⊢
+    · show decodeLE (rd h' (bp + n + o) 8) = _
+      rw [e1]; exact hptr
+    · have h16 : refW (cs.headD false) = 16 := by rw [hc]; rfl
+      have e2 : rd h' (bp + n + o + 8) 8 = rd h₁ (bp + (n + o) + 8) 8 := by
+        rw [rd_congr fun i hi => hout _ (by omega) (by unfold InR; omega),
+          show bp + n + o + 8 = bp + (n + o) + 8 by omega]
+      refine ⟨by show decodeLE (rd h' (bp + n + o) 8) = _; rw [e1]; exact hptr.1, fun f'' A2 e => ?_⟩
+      show decodeLE (rd h' (bp + n + o + 8) 8) = _
+      rw [e2]; exact hptr.2 f'' A2 e
 
 end
 
@@ -866,162 +1015,180 @@ end
 section
 variable {bp n : Nat} {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool} {env : Env Γ}
 
+theorem refLocC_off (c : Bool) (o : Nat) : (refLocC c o).off = o := by
+  unfold refLocC; split <;> rfl
+
+theorem refLocC_size (c : Bool) (o : Nat) (t : Ty) : Loc.size t (refLocC c o) = refW c := by
+  unfold refLocC refW; split <;> rfl
+
+theorem refLocC_ptr {c : Bool} {o o' w : Nat} (e : (refLocC c o).ptr = some (o', w)) :
+    o' = o ∧ w = refW c := by
+  unfold refLocC refW at *; split at e <;> simp_all [Loc.ptr]
+
+theorem refW_ge (c : Bool) : 8 ≤ refW c := by unfold refW; split <;> omega
+
 /-- The storage of a reference parameter is its argument place's storage, below the caller's
 watermark. -/
-theorem argSI_In {h : Heap} (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S) {t : Ty}
-    (p : Place Γ t) (hg : p.ArgGood ρ S env) (hnp : p.NotPair S) {x : Nat}
-    (hx : (p.argSI S env).In t x) : x < bp + n :=
-  (p.arg_get' hl henv hg hnp).1.lt hx
+theorem argSIc_lt {h : Heap} (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S) {t : Ty}
+    {c : Bool} (p : Place Γ t) (hg : p.ArgGood ρ S env) (hnp : p.NotPair S) (hc : p.ConvOk c S env)
+    {x : Nat} (hx : (p.argSIc c S env).In t x) : x < bp + n :=
+  (p.arg_get' hl henv hg hnp).1.lt ((Place.argSIc_In hc).1 hx)
+
+theorem argSIc_below {h : Heap} (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S) {t : Ty}
+    {c : Bool} (p : Place Γ t) (hg : p.ArgGood ρ S env) (hnp : p.NotPair S) (hc : p.ConvOk c S env) :
+    (p.argSIc c S env).Below t (bp + n) :=
+  Place.argSIc_below hc (p.arg_get' hl henv hg hnp).1
 
 theorem compat_own_head {h : Heap} (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S)
     {t : Ty} {oh : Nat} {w : Bool} :
-    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (o : Nat), oh + t.size ≤ o → as.Good ρ S env →
-      as.ExtOk S → CompatAll (bp + n) t (.own oh) ⟨bp + n + oh, none, none, none⟩ w ps (as.locs o)
-        (as.semS (bp + n) S env o) as.modeW
-  | _, _, .nil, _, _, _, _ => trivial
-  | _, _, .own (t := t') _ as, o, ho, hg, hx =>
+    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (cs : List Bool) (o : Nat), oh + t.size ≤ o →
+      as.Good ρ S env → as.ExtOk S → as.ConvOk S env cs →
+      CompatAll (bp + n) t (.own oh) ⟨bp + n + oh, none, none, none⟩ w ps (as.locs cs o)
+        (as.semS (bp + n) S env cs o) as.modeW
+  | _, _, .nil, _, _, _, _, _, _ => trivial
+  | _, _, .own (t := t') _ as, cs, o, ho, hg, hx, hcv =>
     ⟨⟨Or.inl (by simp only [Loc.off, Loc.size]; omega), (fun _ _ e => by cases e),
       (fun _ _ e => by cases e),
       (fun _ x hx hx' => by simp only [SI.In_mk, InR, SI.sz_mk_none] at hx hx'; omega),
       (fun _ x hx hx' => by simp only [SI.In_mk, InR, SI.sz_mk_none] at hx hx'; omega)⟩,
-     compat_own_head hl henv as (o + t'.size) (by omega) hg.2 hx.2⟩
-  | _, _, .shr (t := t') p as, o, ho, hg, hx
-  | _, _, .mut (t := t') p as, o, ho, hg, hx => by
-    have hsw := p.slotW_ge
-    have hsz := p.refLoc_size o t'
-    rw [RArgs.locs]
-    exact ⟨⟨Or.inl (by show oh + t.size ≤ (p.refLoc o).off; rw [p.refLoc_off]; omega),
+     compat_own_head hl henv as cs.tail (o + t'.size) (by omega) hg.2 hx.2 hcv⟩
+  | _, _, .shr (t := t') p as, cs, o, ho, hg, hx, hcv
+  | _, _, .mut (t := t') p as, cs, o, ho, hg, hx, hcv => by
+    have hsw := refW_ge (cs.headD false)
+    exact ⟨⟨Or.inl (by rw [refLocC_off]; simp only [Loc.off, Loc.size]; omega),
       (fun _ _ e => by cases e),
       (fun o' w' e => by
-        obtain ⟨rfl, hw'⟩ := p.refLoc_ptr e
+        obtain ⟨rfl, hw'⟩ := refLocC_ptr e
         rw [SI.Out_mk, SI.sz_mk_none]; unfold Disj; right; omega),
       (fun _ x hy hy' => by
         simp only [SI.In_mk, InR, SI.sz_mk_none] at hy
-        have := argSI_In hl henv p hg.1 hx.1 hy'; omega),
+        have := argSIc_lt hl henv p hg.1 hx.1 hcv.1 hy'; omega),
       (fun _ x hy hy' => by
         simp only [SI.In_mk, InR, SI.sz_mk_none] at hy'
-        have := argSI_In hl henv p hg.1 hx.1 hy; omega)⟩,
-     compat_own_head hl henv as (o + p.slotW) (by omega) hg.2 hx.2⟩
+        have := argSIc_lt hl henv p hg.1 hx.1 hcv.1 hy; omega)⟩,
+     compat_own_head hl henv as cs.tail (o + refW (cs.headD false)) (by omega) hg.2 hx.2 hcv.2⟩
 
 theorem compat_ref_head {h : Heap} (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S)
-    {t : Ty} {oh : Nat} {wh : Bool} (ph : Place Γ t) (hgh : ph.ArgGood ρ S env) (hnph : ph.NotPair S)
+    {t : Ty} {oh : Nat} {wh ch : Bool} (ph : Place Γ t) (hgh : ph.ArgGood ρ S env)
+    (hnph : ph.NotPair S) (hch : ph.ConvOk ch S env)
     (hwh : wh = true → W.getD ph.root false = true) :
-    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (o : Nat), oh + ph.slotW ≤ o → as.Good ρ S env →
-      as.ExtOk S → as.Avoids ph.root ⟨wh, ph.path⟩ → as.mutW W →
-      CompatAll (bp + n) t (ph.refLoc oh) (ph.argSI S env) wh ps (as.locs o)
-        (as.semS (bp + n) S env o) as.modeW
-  | _, _, .nil, _, _, _, _, _, _ => trivial
-  | _, _, .own (t := t') _ as, o, ho, hg, hxo, hav, hmw => by
-    have := (ph.arg_get' hl henv hgh hnph).1
-    have hszh := ph.refLoc_size oh t
-    exact ⟨⟨Or.inl (by
-        show (ph.refLoc oh).off + Loc.size t (ph.refLoc oh) ≤ o
-        rw [ph.refLoc_off]; omega),
+    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (cs : List Bool) (o : Nat), oh + refW ch ≤ o →
+      as.Good ρ S env → as.ExtOk S → as.ConvOk S env cs → as.Avoids ph.root ⟨wh, ph.path⟩ →
+      as.mutW W →
+      CompatAll (bp + n) t (refLocC ch oh) (ph.argSIc ch S env) wh ps (as.locs cs o)
+        (as.semS (bp + n) S env cs o) as.modeW
+  | _, _, .nil, _, _, _, _, _, _, _, _ => trivial
+  | _, _, .own (t := t') _ as, cs, o, ho, hg, hxo, hcv, hav, hmw => by
+    exact ⟨⟨Or.inl (by rw [refLocC_off, refLocC_size]; simp only [Loc.off]; omega),
       (fun o' w' e => by
-        obtain ⟨rfl, hw'⟩ := ph.refLoc_ptr e
+        obtain ⟨rfl, hw'⟩ := refLocC_ptr e
         rw [SI.Out_mk, SI.sz_mk_none]; unfold Disj; left; omega),
       (fun _ _ e => by cases e),
       (fun _ x hx hx' => by
-        have := argSI_In hl henv ph hgh hnph hx
+        have := argSIc_lt hl henv ph hgh hnph hch hx
         simp only [SI.In_mk, InR, SI.sz_mk_none] at hx'; omega),
       (fun _ x hx hx' => by
-        have := argSI_In hl henv ph hgh hnph hx'
+        have := argSIc_lt hl henv ph hgh hnph hch hx'
         simp only [SI.In_mk, InR, SI.sz_mk_none] at hx; omega)⟩,
-     compat_ref_head hl henv ph hgh hnph hwh as (o + t'.size) (by omega) hg.2 hxo.2
+     compat_ref_head hl henv ph hgh hnph hch hwh as cs.tail (o + t'.size) (by omega) hg.2 hxo.2 hcv
        hav.2 hmw⟩
-  | _, _, .shr (t := t') q as, o, ho, hg, hxo, hav, hmw => by
-    have h1 := (ph.arg_get' hl henv hgh hnph).1
-    have h2 := (q.arg_get' hl henv hg.1 hxo.1).1
-    have hszh := ph.refLoc_size oh t
-    have hsz := q.refLoc_size o t'
-    rw [RArgs.locs]
-    refine ⟨⟨Or.inl (by simp only [ph.refLoc_off, q.refLoc_off]; omega),
+  | _, _, .shr (t := t') q as, cs, o, ho, hg, hxo, hcv, hav, hmw => by
+    have h1 := argSIc_below hl henv ph hgh hnph hch
+    have h2 := argSIc_below hl henv q hg.1 hxo.1 hcv.1
+    have hsw := refW_ge (cs.headD false)
+    refine ⟨⟨Or.inl (by rw [refLocC_off, refLocC_off, refLocC_size]; omega),
       (fun o' w' e => by
-        obtain ⟨rfl, -⟩ := ph.refLoc_ptr e; exact h2.out (by omega)),
+        obtain ⟨rfl, -⟩ := refLocC_ptr e; exact h2.out (by omega)),
       (fun o' w' e => by
-        obtain ⟨rfl, -⟩ := q.refLoc_ptr e; exact h1.out (by omega)),
+        obtain ⟨rfl, -⟩ := refLocC_ptr e; exact h1.out (by omega)),
       (fun hw x hx hx' => ?_), (fun hw x hx hx' => by cases hw)⟩,
-     compat_ref_head hl henv ph hgh hnph hwh as (o + q.slotW) (by have := q.slotW_ge; omega) hg.2 hxo.2
-       hav.2 hmw⟩
+     compat_ref_head hl henv ph hgh hnph hch hwh as cs.tail (o + refW (cs.headD false))
+       (by omega) hg.2 hxo.2 hcv.2 hav.2 hmw⟩
     exfalso
     refine arg_disj' hl henv ph q hgh hg.1 hnph hxo.1 (fun hr => ?_)
-      (fun _ => Or.inl (hwh hw)) x hx hx'
+      (fun _ => Or.inl (hwh hw)) x ((Place.argSIc_In hch).1 hx) ((Place.argSIc_In hcv.1).1 hx')
     have := hav.1.2 hr.symm
     simpa [Loan.blocks, hw] using this
-  | _, _, .mut (t := t') q as, o, ho, hg, hxo, hav, hmw => by
-    have h1 := (ph.arg_get' hl henv hgh hnph).1
-    have h2 := (q.arg_get' hl henv hg.1 hxo.1).1
-    have hszh := ph.refLoc_size oh t
-    have hsz := q.refLoc_size o t'
+  | _, _, .mut (t := t') q as, cs, o, ho, hg, hxo, hcv, hav, hmw => by
+    have h1 := argSIc_below hl henv ph hgh hnph hch
+    have h2 := argSIc_below hl henv q hg.1 hxo.1 hcv.1
+    have hsw := refW_ge (cs.headD false)
     have hsame : ph.root = q.root → Sel.overlap ph.path q.path = false := fun hr => by
       have := hav.1.2 hr.symm
       simpa [Loan.blocks] using this
-    rw [RArgs.locs]
-    refine ⟨⟨Or.inl (by simp only [ph.refLoc_off, q.refLoc_off]; omega),
+    refine ⟨⟨Or.inl (by rw [refLocC_off, refLocC_off, refLocC_size]; omega),
       (fun o' w' e => by
-        obtain ⟨rfl, -⟩ := ph.refLoc_ptr e; exact h2.out (by omega)),
+        obtain ⟨rfl, -⟩ := refLocC_ptr e; exact h2.out (by omega)),
       (fun o' w' e => by
-        obtain ⟨rfl, -⟩ := q.refLoc_ptr e; exact h1.out (by omega)),
+        obtain ⟨rfl, -⟩ := refLocC_ptr e; exact h1.out (by omega)),
       (fun hw x hx hx' => ?_), (fun _ x hx hx' => ?_)⟩,
-     compat_ref_head hl henv ph hgh hnph hwh as (o + q.slotW) (by have := q.slotW_ge; omega) hg.2 hxo.2
-       hav.2 hmw.2⟩
-    · exact absurd hx' (arg_disj' hl henv ph q hgh hg.1 hnph hxo.1 hsame
-        (fun _ => Or.inl (hwh hw)) x hx)
-    · exact absurd hx (arg_disj' hl henv ph q hgh hg.1 hnph hxo.1 hsame
-        (fun _ => Or.inr hmw.1) x hx')
+     compat_ref_head hl henv ph hgh hnph hch hwh as cs.tail (o + refW (cs.headD false))
+       (by omega) hg.2 hxo.2 hcv.2 hav.2 hmw.2⟩
+    · exact absurd ((Place.argSIc_In hcv.1).1 hx') (arg_disj' hl henv ph q hgh hg.1 hnph hxo.1 hsame
+        (fun _ => Or.inl (hwh hw)) x ((Place.argSIc_In hch).1 hx))
+    · exact absurd ((Place.argSIc_In hcv.1).1 hx) (arg_disj' hl henv ph q hgh hg.1 hnph hxo.1 hsame
+        (fun _ => Or.inr hmw.1) x ((Place.argSIc_In hch).1 hx'))
 
-/-- A reference parameter's slot, which holds an address or for the pair `q[i], q[j]` two, is below
-the callee's watermark, and its storage, the argument place's, is below the caller's. -/
+/-- A reference parameter's slot, which holds one address or two, is below the callee's
+watermark, and its storage, the argument place's, is below the caller's. -/
 theorem arg_single {h : Heap} (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S) {t : Ty}
-    (p : Place Γ t) (hg : p.ArgGood ρ S env) (hnp : p.NotPair S) (o m : Nat) (w : Bool)
-    (hm : o + p.slotW ≤ m) :
-    Single (bp + n) m t (p.refLoc o) (p.argSI S env) w := by
-  have hb := (p.arg_get' hl henv hg hnp).1
-  have hsz := p.refLoc_size o t
-  refine ⟨by rw [p.refLoc_off]; omega, ?_, fun _ => Place.argSI_hole _ _ _,
-    fun H e => by rw [Place.argSI_hole] at e; cases e⟩
-  cases hp2 : p.isPair2
-  · rw [p.refLoc_borrowOk o hp2]
-    have hs := Place.argSI_snd S env p hp2
-    simp only [SI.Below, hs] at hb
-    exact ⟨hs, by omega, Or.inr (by omega)⟩
-  · rw [p.refLoc_pair o hp2]
-    cases p with
-    | @pair2 T N _ q i j =>
-      have hd := (pair2_at (W := W) hl henv q i j hg.1 hg.2.1 hg.2.2.1 hg.2.2.2.1 hg.2.2.2.2).disj
-      exact ⟨pairSI_pair hd, hb.mono (by omega), hb.out (by omega)⟩
-    | @pair2S T N _ m' i j =>
-      have hd := (pair2S_at (W := W) hl henv m' i j hg.2.2.1 hg.2.2.2.1).disj
-      exact ⟨pairSI_pair hd, hb.mono (by omega), hb.out (by omega)⟩
-    | _ => simp [Place.isPair2] at hp2
+    {c : Bool} (p : Place Γ t) (hg : p.ArgGood ρ S env) (hnp : p.NotPair S)
+    (hc : p.ConvOk c S env) (o m : Nat) (w : Bool) (hm : o + refW c ≤ m) :
+    Single (bp + n) m t (refLocC c o) (p.argSIc c S env) w := by
+  have hb := argSIc_below hl henv p hg hnp hc
+  refine ⟨by rw [refLocC_off, refLocC_size]; omega, ?_, fun _ => Place.argSIc_hole,
+    fun H e => by rw [Place.argSIc_hole] at e; cases e⟩
+  cases hcp : (c && !p.isPair2)
+  · have hb0 := (p.arg_get' hl henv hg hnp).1
+    rw [Place.argSIc_of_not hcp]
+    cases hp2 : p.isPair2
+    · have hc0 : c = false := by simpa [hp2] using hcp
+      subst hc0
+      have hs := Place.argSI_snd S env p hp2
+      simp only [SI.Below, hs] at hb0
+      simp only [refLocC, Bool.false_eq_true, ↓reduceIte, refW] at hm ⊢
+      exact ⟨hs, by omega, Or.inr (by omega)⟩
+    · rw [hc.1 hp2] at hm ⊢
+      simp only [refLocC, ↓reduceIte, refW] at hm ⊢
+      cases p with
+      | @pair2 T N _ q i j =>
+        have hd := (pair2_at (W := W) hl henv q i j hg.1 hg.2.1 hg.2.2.1 hg.2.2.2.1 hg.2.2.2.2).disj
+        exact ⟨pairSI_pair hd, hb0.mono (by omega), hb0.out (by omega)⟩
+      | @pair2S T N _ m' i j =>
+        have hd := (pair2S_at (W := W) hl henv m' i j hg.2.2.1 hg.2.2.2.1).disj
+        exact ⟨pairSI_pair hd, hb0.mono (by omega), hb0.out (by omega)⟩
+      | _ => simp [Place.isPair2] at hp2
+  · have hc1 : c = true := by simp_all
+    subst hc1
+    simp only [refLocC, ↓reduceIte, refW] at hm ⊢
+    exact ⟨Place.argSIc_pair hc hcp, hb.mono (by omega), hb.out (by omega)⟩
 
 /-- The callee's layout has its parameters' slots, its owned parameters in its region, and its
 reference parameters at their argument places' storage, which the borrow checker separates. -/
 theorem rargs_lay {h : Heap} (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S) :
-    ∀ {ps os : List Ty} (args : RArgs Γ ps os) (o : Nat), args.Good ρ S env → args.ExtOk S →
-      args.Sep → args.mutW W →
-      Lay (bp + n) (o + args.frame) ps (args.locs o) (args.semS (bp + n) S env o) args.modeW
-  | _, _, .nil, _, _, _, _, _ => trivial
-  | _, _, .own (t := t) a as, o, hg, hx, hsep, hmw => by
-    have ih := rargs_lay hl henv as (o + t.size) hg.2 hx.2 hsep hmw
+    ∀ {ps os : List Ty} (args : RArgs Γ ps os) (cs : List Bool) (o : Nat), args.Good ρ S env →
+      args.ExtOk S → args.ConvOk S env cs → args.Sep → args.mutW W →
+      Lay (bp + n) (o + args.frame cs) ps (args.locs cs o) (args.semS (bp + n) S env cs o)
+        args.modeW
+  | _, _, .nil, _, _, _, _, _, _, _ => trivial
+  | _, _, .own (t := t) a as, cs, o, hg, hx, hcv, hsep, hmw => by
+    have ih := rargs_lay hl henv as cs.tail (o + t.size) hg.2 hx.2 hcv hsep hmw
     simp only [RArgs.frame, ← Nat.add_assoc] at ih ⊢
     exact ⟨⟨by simp only [Loc.off, Loc.size]; omega, ⟨rfl, rfl, rfl⟩, (fun _ => rfl),
-      (fun H e => by cases e)⟩, compat_own_head hl henv as (o + t.size) (Nat.le_refl _) hg.2 hx.2,
-      ih⟩
-  | _, _, .shr (t := t) p as, o, hg, hx, hsep, hmw => by
-    have ih := rargs_lay hl henv as (o + p.slotW) hg.2 hx.2 hsep.2 hmw
+      (fun H e => by cases e)⟩,
+      compat_own_head hl henv as cs.tail (o + t.size) (Nat.le_refl _) hg.2 hx.2 hcv, ih⟩
+  | _, _, .shr (t := t) p as, cs, o, hg, hx, hcv, hsep, hmw => by
+    have ih := rargs_lay hl henv as cs.tail (o + refW (cs.headD false)) hg.2 hx.2 hcv.2 hsep.2 hmw
     simp only [RArgs.frame, ← Nat.add_assoc] at ih ⊢
-    rw [RArgs.locs]
-    exact ⟨arg_single hl henv p hg.1 hx.1 o _ false (by omega),
-      compat_ref_head hl henv p hg.1 hx.1 (fun e => by cases e) as (o + p.slotW)
-        (by omega) hg.2 hx.2 hsep.1 hmw, ih⟩
-  | _, _, .mut (t := t) p as, o, hg, hx, hsep, hmw => by
-    have ih := rargs_lay hl henv as (o + p.slotW) hg.2 hx.2 hsep.2 hmw.2
+    exact ⟨arg_single hl henv p hg.1 hx.1 hcv.1 o _ false (by omega),
+      compat_ref_head hl henv p hg.1 hx.1 hcv.1 (fun e => by cases e) as cs.tail
+        (o + refW (cs.headD false)) (by omega) hg.2 hx.2 hcv.2 hsep.1 hmw, ih⟩
+  | _, _, .mut (t := t) p as, cs, o, hg, hx, hcv, hsep, hmw => by
+    have ih := rargs_lay hl henv as cs.tail (o + refW (cs.headD false)) hg.2 hx.2 hcv.2 hsep.2 hmw.2
     simp only [RArgs.frame, ← Nat.add_assoc] at ih ⊢
-    rw [RArgs.locs]
-    exact ⟨arg_single hl henv p hg.1 hx.1 o _ true (by omega),
-      compat_ref_head hl henv p hg.1 hx.1 (fun _ => hmw.1) as (o + p.slotW)
-        (by omega) hg.2 hx.2 hsep.1 hmw.2, ih⟩
+    exact ⟨arg_single hl henv p hg.1 hx.1 hcv.1 o _ true (by omega),
+      compat_ref_head hl henv p hg.1 hx.1 hcv.1 (fun _ => hmw.1) as cs.tail
+        (o + refW (cs.headD false)) (by omega) hg.2 hx.2 hcv.2 hsep.1 hmw.2, ih⟩
 
 end
 
@@ -1064,25 +1231,25 @@ def _root_.Millipede.RArgs.CompAt {Γ : List Ty} (S : List SI) (env : Env Γ) (m
         (Ty.tup os').size)
 
 theorem _root_.Millipede.RArgs.inW_semS {Γ : List Ty} {S : List SI} {env : Env Γ} {bp' x : Nat} :
-    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (o : Nat),
-      InW ps (as.semS bp' S env o) as.modeW x → bp' + o ≤ x ∨ as.InMut S env x
-  | _, _, .nil, _, h => (h : False).elim
-  | _, _, .own (t := t) _ as, o, h => by
+    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (cs : List Bool) (o : Nat), as.ConvOk S env cs →
+      InW ps (as.semS bp' S env cs o) as.modeW x → bp' + o ≤ x ∨ as.InMut S env x
+  | _, _, .nil, _, _, _, h => (h : False).elim
+  | _, _, .own (t := t) _ as, cs, o, hcv, h => by
     rcases h with ⟨_, h⟩ | h
     · left; simp only [SI.In_mk, InR] at h; omega
-    · rcases RArgs.inW_semS as (o + t.size) h with h | h
+    · rcases RArgs.inW_semS as cs.tail (o + t.size) hcv h with h | h
       · left; omega
       · right; exact h
-  | _, _, .shr p as, o, h => by
+  | _, _, .shr p as, cs, o, hcv, h => by
     rcases h with ⟨e, _⟩ | h
     · cases e
-    · rcases RArgs.inW_semS as (o + p.slotW) h with h | h
+    · rcases RArgs.inW_semS as cs.tail (o + refW (cs.headD false)) hcv.2 h with h | h
       · left; omega
       · right; exact h
-  | _, _, .mut p as, o, h => by
+  | _, _, .mut p as, cs, o, hcv, h => by
     rcases h with ⟨_, h⟩ | h
-    · right; exact Or.inl h
-    · rcases RArgs.inW_semS as (o + p.slotW) h with h | h
+    · right; exact Or.inl ((Place.argSIc_In hcv.1).1 h)
+    · rcases RArgs.inW_semS as cs.tail (o + refW (cs.headD false)) hcv.2 h with h | h
       · left; omega
       · right; exact Or.inr h
 
@@ -1129,20 +1296,20 @@ theorem callTl_ok {Γ ps os : List Ty} (r : Ty) (as : RArgs Γ ps os) (ρ : List
 /-- The components the callee's tail mode leaves in place are the `&mut` argument places. -/
 theorem _root_.Millipede.RArgs.compAt_of {Γ : List Ty} {S : List SI} {env : Env Γ} {m : Heap}
     {bp' : Nat} {SS : List SI} (bs : List UInt8) :
-    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (j o b : Nat),
-      (∀ i, SS.getD (j + i) default = (as.semS bp' S env o).getD i default) →
+    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (cs : List Bool) (j o b : Nat), as.ConvOk S env cs →
+      (∀ i, SS.getD (j + i) default = (as.semS bp' S env cs o).getD i default) →
       (∀ c ∈ (as.mutIdx j).zip ((tupOffs os b).zip (os.map Ty.size)),
         slice bs c.2.1 ((SS.getD c.1 default).lim c.2.2) =
           rdS m (SS.getD c.1 default) ((SS.getD c.1 default).lim c.2.2)) →
       as.CompAt S env m (slice bs b (Ty.tup os).size)
-  | _, _, .nil, _, _, _, _, _ => trivial
-  | _, _, .own (t := t) _ as, j, o, b, hal, hc =>
-    RArgs.compAt_of bs as (j + 1) (o + t.size) b (fun i => by
+  | _, _, .nil, _, _, _, _, _, _, _ => trivial
+  | _, _, .own (t := t) _ as, cs, j, o, b, hcv, hal, hc =>
+    RArgs.compAt_of bs as cs.tail (j + 1) (o + t.size) b hcv (fun i => by
       rw [show j + 1 + i = j + (i + 1) by omega, hal (i + 1)]; rfl) hc
-  | _, _, .shr p as, j, o, b, hal, hc =>
-    RArgs.compAt_of bs as (j + 1) (o + p.slotW) b (fun i => by
+  | _, _, .shr p as, cs, j, o, b, hcv, hal, hc =>
+    RArgs.compAt_of bs as cs.tail (j + 1) (o + refW (cs.headD false)) b hcv.2 (fun i => by
       rw [show j + 1 + i = j + (i + 1) by omega, hal (i + 1)]; rfl) hc
-  | _, _, .mut (t := t) (os := os') p as, j, o, b, hal, hc => by
+  | _, _, .mut (t := t) (os := os') p as, cs, j, o, b, hcv, hal, hc => by
     have hs := sndOff_add_le t (Ty.tup os')
     have hf := fst_le_sndOff t (Ty.tup os')
     simp only [RArgs.mutIdx, tupOffs, List.map_cons, List.zip_cons_cons, List.mem_cons,
@@ -1151,15 +1318,19 @@ theorem _root_.Millipede.RArgs.compAt_of {Γ : List Ty} {S : List SI} {env : Env
     have e := hal 0
     rw [Nat.add_zero] at e
     simp only [e] at h0
-    have e0 : (RArgs.semS bp' S env (RArgs.mut p as) o).getD 0 default = p.argSI S env := rfl
+    have e0 : (RArgs.semS bp' S env (RArgs.mut p as) cs o).getD 0 default =
+        p.argSIc (cs.headD false) S env := rfl
     rw [e0] at h0
+    have h0' : slice bs (tupOffs (t :: os') b).head! ((p.argSI S env).sz t) =
+        rdS m (p.argSI S env) ((p.argSI S env).sz t) := by
+      rw [← Place.argSIc_rdS hcv.1, ← Place.argSIc_sz hcv.1]; exact h0
     have hsz := (p.argSI S env).sz_le t
     refine ⟨?_, ?_⟩
     · rw [slice_slice bs b (Ty.tup (t :: os')).size 0 _
         (by simp only [Nat.zero_add]; show _ ≤ (Ty.pair t (Ty.tup os')).size; omega), Nat.add_zero]
-      exact h0
+      exact h0'
     · rw [slice_slice bs b (Ty.tup (t :: os')).size _ _ hs]
-      exact RArgs.compAt_of bs as (j + 1) (o + p.slotW) _ (fun i => by
+      exact RArgs.compAt_of bs as cs.tail (j + 1) (o + refW (cs.headD false)) _ hcv.2 (fun i => by
         rw [show j + 1 + i = j + (i + 1) by omega, hal (i + 1)]; rfl) hc
 
 /-! ## The sequential write-backs -/
@@ -1377,93 +1548,128 @@ theorem conf_callRef {Γ ps os : List Ty} {r u : Ty} {name : String} {req : Env 
   cases tm <;> first | exact k.conf_none | simpa [Exp.Conf] using h
 
 theorem semS_hole {Γ : List Ty} {S : List SI} {env : Env Γ} {bp' : Nat} :
-    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (o i : Nat),
-      ((as.semS bp' S env o).getD i default).hole = none
-  | _, _, .nil, _, _ => rfl
-  | _, _, .own (t := t) _ as, o, i => by
+    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (cs : List Bool) (o i : Nat),
+      ((as.semS bp' S env cs o).getD i default).hole = none
+  | _, _, .nil, _, _, _ => rfl
+  | _, _, .own _ as, cs, o, i | _, _, .shr _ as, cs, o, i | _, _, .mut _ as, cs, o, i => by
     cases i with
-    | zero => rfl
-    | succ i => simp only [RArgs.semS, List.getD_cons_succ]; exact semS_hole as _ i
-  | _, _, .shr p as, o, i => by
-    cases i with
-    | zero => exact Place.argSI_hole _ _ p
-    | succ i => simp only [RArgs.semS, List.getD_cons_succ]; exact semS_hole as _ i
-  | _, _, .mut p as, o, i => by
-    cases i with
-    | zero => exact Place.argSI_hole _ _ p
-    | succ i => simp only [RArgs.semS, List.getD_cons_succ]; exact semS_hole as _ i
+    | zero => first | rfl | exact Place.argSIc_hole
+    | succ i => simp only [RArgs.semS, List.getD_cons_succ]; exact semS_hole as _ _ i
 
 /-- The view lists of the arguments after one more parameter. -/
 theorem views_mem_succ {Γ : List Ty} {ps os : List Ty} (as : RArgs Γ ps os) {i : Nat} {m : Bool}
     (hm : (i, m) ∈ as.views 0) (l : List (Nat × Bool)) : (i + 1, m) ∈ l ++ as.views 1 := by
   rw [RArgs.views_succ]; exact List.mem_append_right _ (List.mem_map.mpr ⟨_, hm, rfl⟩)
 
-theorem _root_.Millipede.RArgs.pairs_succ {Γ : List Ty} :
-    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (j : Nat),
-      as.pairs (j + 1) = (as.pairs j).map (· + 1)
-  | _, _, .nil, _ => rfl
-  | _, _, .own _ as, j => RArgs.pairs_succ as (j + 1)
-  | _, _, .shr p as, j => by
-    simp only [RArgs.pairs, RArgs.pairs_succ as (j + 1), List.map_append]; split <;> simp
-  | _, _, .mut p as, j => by
-    simp only [RArgs.pairs, RArgs.pairs_succ as (j + 1), List.map_append]; split <;> simp
+theorem getD_tail (cs : List Bool) (i : Nat) : cs.tail.getD i false = cs.getD (i + 1) false := by
+  cases cs <;> simp
 
-theorem pairs_mem_succ {Γ : List Ty} {ps os : List Ty} (as : RArgs Γ ps os) {i : Nat}
-    (hm : i ∈ as.pairs 0) (l : List Nat) : i + 1 ∈ l ++ as.pairs 1 := by
-  rw [RArgs.pairs_succ]; exact List.mem_append_right _ (List.mem_map.mpr ⟨_, hm, rfl⟩)
+/-- A set flag of the convention `as.conv vs j` is a parameter that `vs` accepts. -/
+theorem _root_.Millipede.RArgs.conv_getD {Γ : List Ty} (vs : Nat → Bool) :
+    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (j i : Nat), (as.conv vs j).getD i false = true →
+      vs (j + i) = true
+  | _, _, .nil, _, _, h => by simp [RArgs.conv] at h
+  | _, _, .own _ as, j, i, h | _, _, .shr _ as, j, i, h | _, _, .mut _ as, j, i, h => by
+    cases i with
+    | zero =>
+      simp only [RArgs.conv, List.getD_cons_zero, Bool.and_eq_true] at h
+      simp_all
+    | succ i =>
+      simp only [RArgs.conv, List.getD_cons_succ] at h
+      have := RArgs.conv_getD vs as (j + 1) i h
+      rwa [show j + 1 + i = j + (i + 1) by omega] at this
 
-/-- A callee's parameter with an extent is a slice argument, a pair of elements, or a view passed
-on whole. For a view passed on whole, the caller's `RArgs.VSafe` requires the callee to use the
-parameter through its elements, and for `&mut` also to hand it back exactly. -/
+/-- A callee's parameter with an extent is a slice argument, a parameter that the convention
+passes as two addresses, or a view passed on whole. For a view passed on whole, the caller's
+`RArgs.VSafe` requires the callee to use the parameter through its elements, and for `&mut` also
+to hand it back exactly. -/
 theorem semS_ext {Γ : List Ty} {S : List SI} {env : Env Γ} {bp' : Nat} :
-    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (o i : Nat),
-      ((as.semS bp' S env o).getD i default).ext ≠ none →
-      (∃ m, (i, m) ∈ as.views 0) ∨ i ∈ as.pairs 0 ∨
+    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (cs : List Bool) (o i : Nat), as.ConvOk S env cs →
+      ((as.semS bp' S env cs o).getD i default).ext ≠ none →
+      (∃ m, (i, m) ∈ as.views 0) ∨ cs.getD i false = true ∨
         ∃ x, (S.getD x default).ext ≠ none ∧
           ∀ vok mok j, as.VSafe x vok mok j = true → vok (j + i) = true ∨ mok (j + i) = true
-  | _, _, .nil, _, _, h => absurd rfl h
-  | _, _, .own (t := t) _ as, o, i, h => by
+  | _, _, .nil, _, _, _, _, h => absurd rfl h
+  | _, _, .own (t := t) _ as, cs, o, i, hcv, h => by
     cases i with
     | zero => exact absurd rfl h
     | succ i =>
       simp only [RArgs.semS, List.getD_cons_succ] at h
-      rcases semS_ext as _ i h with ⟨m, hm⟩ | hp | ⟨x, hxe, hv⟩
+      rcases semS_ext as cs.tail _ i hcv h with ⟨m, hm⟩ | hp | ⟨x, hxe, hv⟩
       · exact Or.inl ⟨m, by simpa [RArgs.views] using views_mem_succ as hm []⟩
-      · exact Or.inr (Or.inl (by simpa [RArgs.pairs] using pairs_mem_succ as hp []))
+      · exact Or.inr (Or.inl (by rwa [getD_tail] at hp))
       · refine Or.inr (Or.inr ⟨x, hxe, fun vok mok j h' => ?_⟩)
         simp only [RArgs.VSafe, Bool.and_eq_true] at h'
         have := hv vok mok (j + 1) h'.2; rwa [show j + 1 + i = j + (i + 1) by omega] at this
-  | _, _, .shr p as, o, i, h | _, _, .mut p as, o, i, h => by
+  | _, _, .shr p as, cs, o, i, hcv, h | _, _, .mut p as, cs, o, i, hcv, h => by
     cases i with
     | zero =>
-      cases p with
-      | range =>
-        simp only [RArgs.views, Place.isRange, ↓reduceIte]
-        exact Or.inl ⟨_, List.mem_append_left _ (List.mem_singleton_self _)⟩
-      | pair2 =>
-        simp only [RArgs.pairs, Place.isPair2, ↓reduceIte]
-        exact Or.inr (Or.inl (List.mem_append_left _ (List.mem_singleton_self _)))
-      | rangeS =>
-        simp only [RArgs.views, Place.isRange, ↓reduceIte]
-        exact Or.inl ⟨_, List.mem_append_left _ (List.mem_singleton_self _)⟩
-      | pair2S =>
-        simp only [RArgs.pairs, Place.isPair2, ↓reduceIte]
-        exact Or.inr (Or.inl (List.mem_append_left _ (List.mem_singleton_self _)))
-      | var m =>
-        refine Or.inr (Or.inr ⟨m.idx, by simpa [RArgs.semS, Place.argSI] using h,
-          fun vok mok j h' => ?_⟩)
-        simp only [RArgs.VSafe, Place.VSafe, Place.isVarAt, beq_self_eq_true, Bool.not_true,
-          Bool.and_false, Bool.true_and, Bool.false_or, Bool.and_eq_true] at h'
-        simp [h'.1]
-      | _ => exact absurd rfl h
+      cases hc : cs.headD false
+      · have hcs : (false && !p.isPair2) = false := rfl
+        simp only [RArgs.semS, List.getD_cons_zero, hc, Place.argSIc_of_not hcs] at h
+        cases p with
+        | range =>
+          simp only [RArgs.views, Place.isRange, ↓reduceIte]
+          exact Or.inl ⟨_, List.mem_append_left _ (List.mem_singleton_self _)⟩
+        | rangeS =>
+          simp only [RArgs.views, Place.isRange, ↓reduceIte]
+          exact Or.inl ⟨_, List.mem_append_left _ (List.mem_singleton_self _)⟩
+        | pair2 => have := hcv.1.1 rfl; rw [hc] at this; cases this
+        | pair2S => have := hcv.1.1 rfl; rw [hc] at this; cases this
+        | var m =>
+          refine Or.inr (Or.inr ⟨m.idx, by simpa [Place.argSI] using h,
+            fun vok mok j h' => ?_⟩)
+          simp only [RArgs.VSafe, Place.VSafe, Place.isVarAt, beq_self_eq_true, Bool.not_true,
+            Bool.and_false, Bool.true_and, Bool.false_or, Bool.and_eq_true] at h'
+          simp [h'.1]
+        | _ => exact absurd rfl h
+      · exact Or.inr (Or.inl (by cases cs <;> simp_all))
     | succ i =>
       simp only [RArgs.semS, List.getD_cons_succ] at h
-      rcases semS_ext as _ i h with ⟨m, hm⟩ | hp | ⟨x, hxe, hv⟩
+      rcases semS_ext as cs.tail _ i hcv.2 h with ⟨m, hm⟩ | hp | ⟨x, hxe, hv⟩
       · exact Or.inl ⟨m, by simp only [RArgs.views]; exact views_mem_succ as hm _⟩
-      · exact Or.inr (Or.inl (by simp only [RArgs.pairs]; exact pairs_mem_succ as hp _))
+      · exact Or.inr (Or.inl (by rwa [getD_tail] at hp))
       · refine Or.inr (Or.inr ⟨x, hxe, fun vok mok j h' => ?_⟩)
         simp only [RArgs.VSafe, Bool.and_eq_true] at h'
         have := hv vok mok (j + 1) h'.2; rwa [show j + 1 + i = j + (i + 1) by omega] at this
+
+/-- A contiguous place of a pair type that is not a pair reference has no extent. -/
+theorem _root_.Millipede.Place.argSI_ext_pair {Γ : List Ty} {t : Ty} {ρ : List Loc} {S : List SI}
+    {env : Env Γ} {h : Heap} {bp : Nat}
+    (henv : MEnvRel h bp env ρ S) (p : Place Γ t) (hg : p.ArgGood ρ S env) (hnp : p.NotPair S)
+    (ht : t.pairTy = true) (hp2 : p.isPair2 = false) : (p.argSI S env).ext = none := by
+  obtain ⟨sh, hsh, -⟩ := Ty.pairTy_shape ht
+  cases p with
+  | var m =>
+    cases he : (S.getD m.idx default).ext with
+    | none => simpa [Place.argSI] using he
+    | some e =>
+      exfalso
+      have hs : (S.getD m.idx default).snd = none := hnp (by simp [Place.isVarAt, Place.root])
+      obtain ⟨_, _, _, hvo⟩ := (henv.get m hg.2.2.2.2).1
+      obtain ⟨cnt, len, sh', hsl, -⟩ := hvo e he hs
+      rw [hsh] at hsl; cases hsl
+  | range => exact absurd hsh (slots_not_prod _ _ _)
+  | rangeS => exact absurd hsh (slots_not_prod _ _ _)
+  | pair2 => simp [Place.isPair2] at hp2
+  | pair2S => simp [Place.isPair2] at hp2
+  | _ => rfl
+
+/-- The arguments of an accepted call suit the callee's convention. -/
+theorem _root_.Millipede.RArgs.convOk_of {Γ : List Ty} {ρ : List Loc} {S : List SI}
+    {W : List Bool} {env : Env Γ} {h : Heap} {bp n : Nat} (hl : Lay bp n Γ ρ S W)
+    (henv : MEnvRel h bp env ρ S) (vs : Nat → Bool) :
+    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (j : Nat), as.Good ρ S env → as.ExtOk S →
+      as.pairConv (as.conv vs j) = true → as.ConvOk S env (as.conv vs j)
+  | _, _, .nil, _, _, _, _ => trivial
+  | _, _, .own _ as, j, hg, hx, hpc => RArgs.convOk_of hl henv vs as (j + 1) hg.2 hx.2 hpc
+  | _, _, .shr p as, j, hg, hx, hpc | _, _, .mut p as, j, hg, hx, hpc => by
+    simp only [RArgs.pairConv, RArgs.conv, List.headD_cons, List.tail_cons, Bool.and_eq_true,
+      Bool.or_eq_true, Bool.not_eq_true'] at hpc
+    refine ⟨⟨fun hp => ?_, fun hc hp => ?_⟩, RArgs.convOk_of hl henv vs as (j + 1) hg.2 hx.2 hpc.2⟩
+    · simpa [RArgs.conv, hp] using hpc.1
+    · simp only [RArgs.conv, List.headD_cons, Bool.and_eq_true] at hc
+      exact ⟨hc.1, p.argSI_ext_pair henv hg.1 hx.1 hc.1 hp⟩
 
 /-- The handed-back values of the views passed on whole are views of the same extents, if they
 have the views' occupancies. -/
@@ -1512,9 +1718,10 @@ theorem _root_.Millipede.RArgs.vsafe_mok {Γ : List Ty} {x : Nat} {vok mok : Nat
       rwa [show j + 1 + j'' = j + (j'' + 1) by omega] at this
 
 theorem _root_.Millipede.RArgs.locs_length {Γ : List Ty} :
-    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (o : Nat), (as.locs o).length = ps.length
-  | _, _, .nil, _ => rfl
-  | _, _, .own _ as, o | _, _, .shr _ as, o | _, _, .mut _ as, o => by
+    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (cs : List Bool) (o : Nat),
+      (as.locs cs o).length = ps.length
+  | _, _, .nil, _, _ => rfl
+  | _, _, .own _ as, cs, o | _, _, .shr _ as, cs, o | _, _, .mut _ as, cs, o => by
     simp only [RArgs.locs, List.length_cons]; rw [RArgs.locs_length as]
 
 /-- The write-backs of a call leave a variable no argument is rooted at unchanged. -/
@@ -1532,9 +1739,9 @@ theorem _root_.Millipede.RArgs.writeBack_get_ne {Γ : List Ty} {s : Ty} (m : Mem
     exact Place.get_set_ne p env vs.1 m (Ne.symm h.1)
 
 /-- The case of a reference call. The owned arguments are passed by copy and the references as
-addresses, with a length for a slice. The callee runs in its region at the watermark, updating the
-`&mut` argument places and handing them back in place, and the continuation then runs with the
-result at the watermark. -/
+one or two addresses, by the callee's convention. The callee runs in its region at the watermark,
+updating the `&mut` argument places and handing them back in place, and the continuation then runs
+with the result at the watermark. -/
 theorem msound_callRef {Γ ps os : List Ty} {r u : Ty} (name : String) (req : Env ps → Prop)
     (body : Exp ps (.pair r (.tup os))) (args : RArgs Γ ps os) (k : Exp (r :: Γ) u)
     (hm : args.memOk = true) (hmo : args.mutOk [] = true) (hvw : args.viewsOk body = true)
@@ -1559,13 +1766,11 @@ theorem msound_callRef {Γ ps os : List Ty} {r u : Ty} (name : String) (req : En
     have := List.all_eq_true.mp hvw.1 _ hm
     simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at this
     exact ⟨this.1, fun e => this.2.resolve_left (by simp [e])⟩
-  have hvp : ∀ i, i ∈ args.pairs 0 → body.VSafe i (callTl r args) = true := by
-    intro i hi
-    simp only [RArgs.viewsOk, Bool.and_eq_true] at hvw
-    exact List.all_eq_true.mp hvw.2 _ hi
-  let P := args.frame
-  obtain ⟨f₁, h₁, hr₁, hb₁, hout₁, hrel⟩ := rargsPass_runs (κ := κ) (ω := ω) (L := L) H.lay args 0 f h
-    H.bpOk H.envRel H.sl.rel hg hxo (by omega) (by omega)
+  have hcv : args.ConvOk S env (callConv body args) := args.convOk_of H.lay H.envRel _ 0 hg hxo (by
+    simp only [RArgs.viewsOk, Bool.and_eq_true] at hvw; exact hvw.2)
+  let P := args.frame (callConv body args)
+  obtain ⟨f₁, h₁, hr₁, hb₁, hout₁, hrel⟩ := rargsPass_runs (κ := κ) (ω := ω) (L := L) H.lay args (callConv body args) 0
+    f h H.bpOk H.envRel H.sl.rel hg hxo hcv (by omega) (by omega)
   simp only [Nat.add_zero] at hr₁ hout₁
   let f₂ := f₁.set RX (UInt64.ofNat (bp + n))
   have hf₂ : f₂ BP = UInt64.ofNat bp := by
@@ -1576,23 +1781,23 @@ theorem msound_callRef {Γ ps os : List Ty} {r u : Ty} (name : String) (req : En
   have hRX : f₂ RX = UInt64.ofNat (bp + n) := by simp [f₂]
   have henv₁ : MEnvRel h₁ bp env ρ S :=
     H.envRel.above H.lay fun x hx => hout₁ x (by omega) (by unfold InR; omega)
-  have hlay0 := rargs_lay H.lay H.envRel args 0 hg hxo H.frozen.1 H.restr.1
+  have hlay0 := rargs_lay H.lay H.envRel args (callConv body args) 0 hg hxo hcv H.frozen.1 H.restr.1
   simp only [Nat.zero_add] at hlay0
   have hcallee := ihb.app (L := L) (n := P + r.size) (d := P) (env := args.denote env) (h := h₁)
     ⟨hCb, callTl_ok r args _, H.restr.2.1, H.lawful.2.1, H.frozen.2.1,
-      HoleAv.none_of (semS_hole args 0), hlay0.mono (by omega), by simp [Tl.dsz],
+      HoleAv.none_of (semS_hole args (callConv body args) 0), hlay0.mono (by omega), by simp [Tl.dsz],
       by simp only [Tl.dsz]; exact hlay0.away (Nat.le_refl _), by omega,
       (by simp [Frame.ofList, hRX] : (Frame.ofList [f₂ RX]) BP = _), hrel,
       H.safe.2.2.1 _ _ H.safe.2.1, H.run, by omega, fun i hi => by
-        rcases semS_ext args 0 i hi with ⟨m, hm⟩ | hp | ⟨x, hxe, hv⟩
+        rcases semS_ext args (callConv body args) 0 i hcv hi with ⟨m, hm⟩ | hp | ⟨x, hxe, hv⟩
         · exact (hvw' _ _ hm).1
-        · exact hvp i hp
+        · simpa using RArgs.conv_getD _ args 0 i hp
         · have := H.vs x hxe
           simp only [Exp.VSafe, Bool.and_eq_true] at this
           rcases hv _ _ 0 this.1 with h' | h'
           · simpa using h'
           · simp only [Nat.zero_add, Bool.and_eq_true] at h'; exact h'.1,
-      SlotHyp.of_none (args.locs_length 0) (args.locs_slot? 0)⟩
+      SlotHyp.of_none (args.locs_length (callConv body args) 0) (args.locs_slot? (callConv body args) 0)⟩
     (.ret [] 0 f₂ :: .seq (lowerM k tm.up (.own (n + P) :: ρ) (n + P + r.size) d) :: kk)
     (c + (Tick.callR args.depth args.refs args.ownWords).cost κ)
   -- the write-back conditions of the slice arguments
@@ -1627,7 +1832,7 @@ theorem msound_callRef {Γ ps os : List Ty} {r u : Ty} (name : String) (req : En
       refine ⟨?_, ha⟩
       obtain ⟨h1, h2, h3⟩ := ha
       refine ⟨by omega, fun e => by simp only [Tl.dsz, InR] at e; omega, fun e => ?_⟩
-      rcases args.inW_semS 0 e with e | e
+      rcases args.inW_semS (callConv body args) 0 hcv e with e | e
       · omega
       · exact h3 (args.inMut_inW H.envRel H.lay hg.mutGood hxo H.restr.1 e))
     (fun _ => rfl) (fun _ _ _ _ => rfl)
@@ -1635,14 +1840,14 @@ theorem msound_callRef {Γ ps os : List Ty} {r u : Ty} (name : String) (req : En
       obtain ⟨bs, hbs, hs0, hsc⟩ := hv
       obtain ⟨hv1, hv2⟩ := pair_repr rb.val bs hbs
       rw [hs0] at hv1
-      have hcomp := args.compAt_of (m := m₁) (SS := args.semS (bp + n) S env 0) bs 0 0
-        (fieldOff (Data.shape (r.carrier × (Ty.tup os).carrier)) 1) (fun i => by rw [Nat.zero_add])
-        fun c hc => (CompAt.mem (args.locs_slot? 0 c.1)).1 (hsc c hc)
+      have hcomp := args.compAt_of (m := m₁) (SS := args.semS (bp + n) S env (callConv body args) 0) bs (callConv body args) 0 0
+        (fieldOff (Data.shape (r.carrier × (Ty.tup os).carrier)) 1) hcv (fun i => by rw [Nat.zero_add])
+        fun c hc => (CompAt.mem (args.locs_slot? (callConv body args) 0 c.1)).1 (hsc c hc)
       have hwb := writeBack_rel H.lay (by omega) m₁ args env h₁ rb.val.2 _ [] henv₁ hg.mutGood hxo
         H.frozen.1 H.restr.1 hmo hbk' hvb hv2 hcomp (fun a ha hn => hm a ⟨by omega,
           by simp only [Tl.dsz, InR]; omega,
           fun e => by
-            rcases args.inW_semS 0 e with e | e
+            rcases args.inW_semS (callConv body args) 0 hcv e with e | e
             · omega
             · exact hn e⟩)
       have hsk := H.safe.2.2.2

@@ -16,6 +16,9 @@
 #   (e) after a new function in A that nothing calls, only A is compiled again, and after C calls
 #       a function of A that the program did not call before, only C is compiled again; the other
 #       objects keep their bytes;
+#   (i) after an edit of C that passes A's function `sum2`, which has a reference parameter, a slice
+#       through a function of C that passes its own slice parameter on, instead of a slice of an
+#       array, only C is compiled again, and A's and B's objects keep their bytes;
 #   (f) after an edit of A's body that keeps its signature, only A is compiled again, and B's and
 #       C's objects keep their bytes;
 #   (g) after an edit of A's body that changes the recorded bound of `mix`, A, B and C are all
@@ -187,6 +190,15 @@ leanBuild C
 rebuild e2 "Tests.Sep.C " "Tests.Sep.A Tests.Sep.B"
 checkRun 118
 echo "modules-check: (e) after a new function in A only A is compiled, and after C calls a function of A that it did not call before only C is compiled; the other objects keep their bytes"
+
+# (i) C passes `sum2` a slice in another way: a slice parameter passed on instead of a slice of an
+# array
+record i
+edit C '    let q := A.sum2 (&sl[0:2])' '    let q := fwd (&sl[0:2])'
+leanBuild C
+rebuild i "Tests.Sep.C " "Tests.Sep.A Tests.Sep.B"
+checkRun 118
+echo "modules-check: (i) after C passes a function of A a slice in another way only C is compiled; A's and B's objects keep their bytes"
 
 # (f) an edit of A's body within the slack
 record f

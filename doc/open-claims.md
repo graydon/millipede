@@ -63,10 +63,8 @@ Surface and tooling:
   in which `fold` would change the call sites of an inlined body is lowered at each call site. The
   kernel check of `p.coh` grows linearly in the number of functions, about 17 ms each, most of it
   in the string comparisons of `FnTable.Sorted`.
-- A function with reference parameters is lowered once for each kind of argument its callers pass,
-  which is a place, a slice or a pair of places, and a generic function only at the instances the
-  program reaches, so a client that changes those recompiles the module that defines the function.
-  The linker keeps every function of an object, so a program linked from modules holds functions
+- A generic function is lowered only at the instances the program reaches, so a client that reaches
+  a new instance recompiles the module that defines the function. The linker keeps every function of an object, so a program linked from modules holds functions
   it never calls.
 - A program compiled module by module is proved sound only through a check that runs the
   whole-program backend on the modules' functions and compares the bytes, so the proved path costs

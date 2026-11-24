@@ -85,6 +85,15 @@ lowered once. The Core passes run on such a program through the same table: each
 every function of the table once, and the rewritten program is lowered from the table of
 rewritten bodies.
 
+A callee's reference parameter is one address, or two when its type is a pair of two fields of
+one shape and the callee uses it only through its fields, in which case the two addresses are
+those of the fields. This calling convention follows from the callee alone, and a caller passes
+each place in that form: a contiguous pair passed as two addresses gives its own address and that
+of its second field, and the pair of elements `p[i], p[j]` may be passed only to a parameter that
+takes two addresses. A slice is passed as the address of its first element and its length as a
+separate word. The key of a callee with reference parameters therefore does not depend on the
+places its callers pass, and the callee is lowered once.
+
 Whether a binder lives in frame slots depends on how its whole scope uses it. The frontend finds
 the answer for every binder of a function in one pass, so the lowering takes time linear in the
 function's size.

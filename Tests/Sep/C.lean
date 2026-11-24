@@ -15,14 +15,20 @@ open Millipede.Tests.Sep
 
 mp extern noreturn "exit" sepExit (code : UInt64) : UInt64
 
+/-- Passes a slice on to `A.sum2`, which the program calls only after an edit. -/
+mp def fwd (s : &[UInt64; 4]) requires 2 ≤ s.len.toNat : UInt64 := A.sum2 (&s)
+
 /-- The root starts at 0. -/
 mp def cInit : UInt64 := 0
 
-/-- Counts the steps, and at the tenth exits with the status `blend 10 + mix 2 + addN 5 0`. -/
+/-- Counts the steps, and at the tenth exits with the status `blend 10 + mix 2 + addN 5 0`, to which
+`sum2` of a slice of ones adds nothing. -/
 mp def cStep (r : &mut UInt64) : Unit := do
   r := r +% 1
   if r == 10 then
-    let v := B.blend r +% A.mix 2 +% A.addN (n := 5) 0
+    let sl : Arr UInt64 4 := Vector.replicate 4 1
+    let q := A.sum2 (&sl[0:2])
+    let v := B.blend r +% A.mix 2 +% A.addN (n := 5) 0 +% (q -% 3)
     let _x := sepExit v
     ()
   else ()

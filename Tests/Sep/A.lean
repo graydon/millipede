@@ -8,7 +8,9 @@ The program of `Tests/Sep/C.lean` calls into this module directly and through
 The script edits a copy of `mix` to show that a change of its body that keeps its signature leaves
 the other modules' objects alone, and that a larger change makes the modules that call it compile
 again. `addN` has an instance for each size, called from B and from C, and the program does not call
-`extra`.
+`extra`. `sum2` has a reference parameter, and the script edits C to pass it a slice in another
+way, which leaves this module's object alone because the parameter's calling convention follows
+from `sum2` alone.
 -/
 
 namespace Millipede.Tests.Sep.A
@@ -21,6 +23,10 @@ mp def twist (x y : UInt64) : UInt64 := mix x +% mix y *% 5
 
 /-- A function the program does not call, which the module's unit holds all the same. -/
 mp def extra (x : UInt64) : UInt64 := x +% 100
+
+/-- The first element of a slice plus twice the second, a function with a reference parameter. -/
+mp def sum2 (s : &[UInt64; 4]) requires 2 ≤ s.len.toNat : UInt64 :=
+  s[0] +% s[1] *% 2
 
 section
 variable (n : Nat)

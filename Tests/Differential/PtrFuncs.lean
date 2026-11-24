@@ -424,8 +424,8 @@ def pRoot : TestFn :=
 
 /-! ## Slices as reference arguments
 
-A slice argument is passed as the address of its first element and its length, so the callee
-works on the caller's elements in place. -/
+A slice argument is passed as the address of its first element, so the callee works on the
+caller's elements in place. -/
 
 mp def sumSl (s : &Slice UInt64 4) : UInt64 := s[0] +% s[1] +% s[2]
 

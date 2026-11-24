@@ -11,7 +11,8 @@ callee updates both elements and returns a value, a callee reads a shared pair, 
 pair borrow passes its fields on to another callee, and a shared pair borrow is read. Each
 harness hashes the whole array afterwards, so a write that is lost or lands in the wrong element
 changes the result. Two more functions pass several `&mut` arguments on one root, one of which is
-written back through a `Slots` cell.
+written back through a `Slots` cell, and the last passes a whole struct of two words to a callee
+that takes it as the addresses of its two fields.
 -/
 
 namespace Millipede.Tests.Differential
@@ -220,6 +221,30 @@ def refSTwoCells (a : List UInt64) : UInt64 :=
   UInt64.ofNat (W (W (W (W (W (W (x1 ^^^ c1) + (x2 ^^^ c2)) + W (c2 * 3)) + W (x2 * 5)) +
     W (y * 7)) + W (x1 * 11)))
 
+/-! ## A struct of two words passed as two addresses -/
+
+/-- A callee whose parameter, a struct of two fields of one shape that it uses only through its
+fields, is passed as the two fields' addresses. -/
+mp def ppTwo (c : &mut DCell) (d : UInt64) : UInt64 := do
+  c.v := c.v +% d
+  c.n := c.n *% 3 +% c.v
+  c.v ^^^ c.n
+
+/-- A whole struct passed twice to a callee that takes it as two addresses, so the caller passes
+the struct's address and that of its second field. -/
+mp def pTwoWhole (x y : UInt64) : UInt64 := do
+  let mut c := { v := x, n := y : DCell }
+  let r1 := ppTwo (&mut c) y
+  let r2 := ppTwo (&mut c) x
+  r1 +% r2 *% 3 +% c.v *% 5 +% c.n *% 7
+
+def refPTwoWhole (a : List UInt64) : UInt64 :=
+  let (x, y) := toNat2 a
+  let v1 := W (x + y)
+  let n1 := W (W (y * 3) + v1)
+  let v2 := W (v1 + x)
+  let n2 := W (W (n1 * 3) + v2)
+  UInt64.ofNat (W (W (W ((v1 ^^^ n1) + W ((v2 ^^^ n2) * 3)) + W (v2 * 5)) + W (n2 * 7)))
 
 /-- The functions of this file, all of which `compile` accepts. -/
 def pairFuncs : List TestFn :=
@@ -231,7 +256,8 @@ def pairFuncs : List TestFn :=
      refPBorrowFields,
    tfm2 "pBorrowShr" pBorrowShr.exp (fun a => (pBorrowShr a[0]! a[1]!).run) refPBorrowShr,
    tfm2 "sCellArgs" sCellArgs.exp (fun a => (sCellArgs a[0]! a[1]!).run) refSCellArgs,
-   tfm2 "sTwoCells" sTwoCells.exp (fun a => (sTwoCells a[0]! a[1]!).run) refSTwoCells]
+   tfm2 "sTwoCells" sTwoCells.exp (fun a => (sTwoCells a[0]! a[1]!).run) refSTwoCells,
+   tfm2 "pTwoWhole" pTwoWhole.exp (fun a => (pTwoWhole a[0]! a[1]!).run) refPTwoWhole]
 
 -- The references agree with the functions on a few inputs; the generator checks the rest.
 #guard [(0, 0), (1, 2), (5, 3), (7, 11), (100, 9), (2 ^ 63, 3), (2 ^ 64 - 1, 2 ^ 64 - 1)].all

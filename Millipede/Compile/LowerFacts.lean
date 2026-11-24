@@ -155,12 +155,13 @@ theorem _root_.Millipede.Place.slotField_some {Γ : List Ty} {t : Ty} {p : Place
 
 /-- A callee's parameters are in memory, so none is slot-resident. -/
 theorem _root_.Millipede.RArgs.locs_slot? {Γ : List Ty} :
-    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (o i : Nat), ((as.locs o).getD i default).slot? = none
-  | _, _, .nil, _, _ => rfl
-  | _, _, .own _ as, o, i | _, _, .shr _ as, o, i | _, _, .mut _ as, o, i => by
+    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (cs : List Bool) (o i : Nat),
+      ((as.locs cs o).getD i default).slot? = none
+  | _, _, .nil, _, _, _ => rfl
+  | _, _, .own _ as, cs, o, i | _, _, .shr _ as, cs, o, i | _, _, .mut _ as, cs, o, i => by
     cases i with
-    | zero => simp [RArgs.locs]
-    | succ i => simp only [RArgs.locs, List.getD_cons_succ]; exact RArgs.locs_slot? as _ i
+    | zero => simp [RArgs.locs, refLocC]; try split <;> rfl
+    | succ i => simp only [RArgs.locs, List.getD_cons_succ]; exact RArgs.locs_slot? as _ _ i
 
 /-- The word parameters' slots are numbered as `SlotsOk` requires. -/
 theorem SlotsOk.paramLocs (wp : Nat → Bool) :

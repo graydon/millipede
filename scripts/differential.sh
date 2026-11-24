@@ -190,7 +190,7 @@ if [ "$selftest" = 1 ]; then
   # the I/O test must fail for seeded bugs of the pipeline and for a wrong expectation
   mkdir -p "$tmp/io" && $EXE io "$tmp/io" >/dev/null || { echo "selftest: io program failed to compile"; exit 1; }
   io_drive "$tmp/io/io.elf" "$tmp/io/io.script" >/dev/null || { echo "selftest: the unseeded I/O test fails"; ok=1; }
-  for m in flat-store-off ptr-write-off ptr-read-off copy-slice-arg sel-store8 lin-store-width; do
+  for m in flat-store-off ptr-write-off ptr-read-off copy-ref sel-store8 lin-store-width; do
     mkdir -p "$tmp/io-$m" && $EXE io "$tmp/io-$m" "$m" >/dev/null || { echo "selftest: io mutant $m failed to compile"; ok=1; continue; }
     if io_drive "$tmp/io-$m/io.elf" "$tmp/io-$m/io.script" >/dev/null 2>&1; then
       echo "selftest: I/O test does NOT catch mutant $m"; ok=1

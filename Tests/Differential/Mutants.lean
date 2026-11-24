@@ -18,10 +18,9 @@ The mutants act on three of the intermediate programs:
   off, and record the wrong address for a borrow binder or reference argument. They run on the
   pointer functions of `PtrFuncs.lean`.
 * The copy mutants replace the address stored for a reference by the address of a copy of the
-  first 64 bytes of its lender, which reads correctly and loses the writes. `copy-borrow`,
-  `copy-ref`, `copy-slice-borrow` and `copy-slice-arg` do this for a scoped borrow, a reference
-  argument, a scoped slice borrow and a slice argument, and find each in the Flat code by its
-  shape. `copy-loop-carried` copies the target of every store through the address register in a
+  first 64 bytes of its lender, which reads correctly and loses the writes. `copy-borrow` and
+  `copy-ref` do this for a scoped borrow and a reference argument, slices included, and find each
+  in the Flat code by its shape. `copy-loop-carried` copies the target of every store through the address register in a
   loop body, and `ptr-pair-alias` makes the second address of a pair reference equal the first.
   Such a bug shows only when the caller reads the lender afterwards, so `aliasFor` lists the
   harnesses that must fail for each.
@@ -77,7 +76,7 @@ inductive Mutant where
   | none
   | flatEq | flatStoreOff | flatLoadWide | flatTrunc8 | flatZext8
   | ptrFieldOff | ptrDerefLoad | ptrReadOff | ptrWriteOff | ptrStoreAddr
-  | copyBorrow | copyRef | copySliceBorrow | copySliceArg
+  | copyBorrow | copyRef
   | copyLoopCarried | ptrPairAlias
   | loopFillShort | loopCopyShort
   | slotReadOff | slotStale | slotBranch | slotCntStep | slotAccNext | slotReadNarrow
@@ -93,7 +92,6 @@ def Mutant.name : Mutant → String
   | .ptrFieldOff => "ptr-field-off" | .ptrDerefLoad => "ptr-deref-load"
   | .ptrReadOff => "ptr-read-off" | .ptrWriteOff => "ptr-write-off"
   | .ptrStoreAddr => "ptr-store-addr" | .copyBorrow => "copy-borrow" | .copyRef => "copy-ref"
-  | .copySliceBorrow => "copy-slice-borrow" | .copySliceArg => "copy-slice-arg"
   | .copyLoopCarried => "copy-loop-carried" | .ptrPairAlias => "ptr-pair-alias"
   | .loopFillShort => "loop-fill-short" | .loopCopyShort => "loop-copy-short"
   | .slotReadOff => "slot-read-off" | .slotStale => "slot-stale" | .slotBranch => "slot-branch"
@@ -109,7 +107,7 @@ def Mutant.name : Mutant → String
 /-- All seeded bugs. -/
 def Mutant.all : List Mutant :=
   [.flatEq, .flatStoreOff, .flatLoadWide, .flatTrunc8, .flatZext8, .ptrFieldOff, .ptrDerefLoad, .ptrReadOff, .ptrWriteOff,
-   .ptrStoreAddr, .copyBorrow, .copyRef, .copySliceBorrow, .copySliceArg, .copyLoopCarried,
+   .ptrStoreAddr, .copyBorrow, .copyRef, .copyLoopCarried,
    .ptrPairAlias, .loopFillShort, .loopCopyShort, .slotReadOff, .slotStale, .slotBranch, .slotCntStep, .slotAccNext,
    .slotReadNarrow, .slotCarry, .slotCallRes, .slotArg, .slotTag, .slotAsgOff,
    .slotChunkNarrow, .slotStraddle, .linUlt,
@@ -120,7 +118,7 @@ def Mutant.all : List Mutant :=
 functions of `PtrFuncs.lean` and on the memory functions. -/
 def Mutant.isPtr : Mutant → Bool
   | .ptrFieldOff | .ptrDerefLoad | .ptrReadOff | .ptrWriteOff | .ptrStoreAddr => true
-  | .copyBorrow | .copyRef | .copySliceBorrow | .copySliceArg => true
+  | .copyBorrow | .copyRef => true
   | .copyLoopCarried | .ptrPairAlias => true
   | _ => false
 
@@ -151,20 +149,6 @@ def reachesCall : List Stmt → Bool
   | .tick _ :: _ | .ite .. :: _ | .while .. :: _ | .call .. :: _ | .ext .. :: _ => false
   | _ :: rest => reachesCall rest
   | [] => false
-
-open Flat in
-/-- Whether a length is stored at `k + 8` right after the address, which marks a slice reference.
-The search looks at most `fuel` statements ahead and stops at the next reference store. -/
-def hasLenStore (k : UInt64) : Nat → List Stmt → Bool
-  | 0, _ => false
-  | _, [] => false
-  | fuel + 1, s :: rest =>
-    match s with
-    | .store .w64 (.slot b) off (.slot x) =>
-      if b == Flat.BP && x == Flat.RX && off == k + 8 then true
-      else if b == Flat.BP && x == Flat.RA then false
-      else hasLenStore k fuel rest
-    | _ => hasLenStore k fuel rest
 
 /-- The size of the scratch ring, which is a counter word at `M` followed by 0x4000 bytes of 64-byte
 copies. -/
@@ -220,13 +204,10 @@ partial def loopCopyGo (M : Nat) (depth : Nat) : Stmt → Stmt
   | s => s
 
 open Flat in
-/-- Which reference stores a copy mutant rewrites, as the pair of whether the store is in a call's
-arguments and whether it is a slice. -/
-def copyKind : Mutant → Option (Bool × Bool)
-  | .copyBorrow => some (false, false)
-  | .copyRef => some (true, false)
-  | .copySliceBorrow => some (false, true)
-  | .copySliceArg => some (true, true)
+/-- Which reference stores a copy mutant rewrites, as whether the store is in a call's arguments. -/
+def copyKind : Mutant → Option Bool
+  | .copyBorrow => some false
+  | .copyRef => some true
   | _ => none
 
 open Flat in
@@ -244,9 +225,9 @@ where
     | [] => []
     | s :: rest =>
       match s with
-      | .store .w64 (.slot b) k (.slot x) =>
+      | .store .w64 (.slot b) _ (.slot x) =>
         if b == Flat.BP && x == Flat.RA &&
-            copyKind m == some (reachesCall rest, hasLenStore k 6 rest) then
+            copyKind m == some (reachesCall rest) then
           copyIn M ++ s :: goList rest
         else s :: goList rest
       | _ => goLeaf s :: goList rest
@@ -254,14 +235,13 @@ where
 /-- The harnesses that must fail under a copy mutant. Each reads the lender after the borrow or the
 callee whose writes the mutant loses. -/
 def aliasFor : Mutant → List String
-  | .copyBorrow => ["alBElem", "alBField", "alBWhole", "alBNest", "pBorrowFields"]
+  | .copyBorrow => ["alBElem", "alBField", "alBWhole", "alBNest", "pBorrowFields", "alSBorrow",
+      "alSTwo", "sSub", "svRev"]
   | .copyRef => ["alRElem", "alRStruct", "alRTwo", "alAThenRef", "sScalar", "rPassWhole", "sPassMut",
       "lPt", "pSwapArg", "pBumpArg", "pBorrowFields", "iStruct", "iFindRep", "iSubSlice", "iTwo",
-      "iPairPass", "iPairRev", "iSlotLoop", "iRoot", "svSort", "svRev", "iViewCellArg"]
-  | .copySliceBorrow => ["alSBorrow", "alSTwo", "sSub", "svRev"]
-  | .copySliceArg => ["alAFill", "alAScalar", "alAThenRef", "sFill", "sRev", "sCopy", "rPassWhole",
-      "sPassMut", "lFill", "lRev", "lPrefix", "lCopy", "lFind",
-      "iLibFill", "iLibRev", "iLibCopy", "iBubble", "iRot", "iSubSlice", "iTwo", "svSort", "svRev"]
+      "iPairPass", "iPairRev", "iSlotLoop", "iRoot", "svSort", "svRev", "iViewCellArg", "alAFill",
+      "alAScalar", "sFill", "sRev", "sCopy", "lFill", "lRev", "lPrefix", "lCopy", "lFind",
+      "iLibFill", "iLibRev", "iLibCopy", "iBubble", "iRot"]
   -- `lNest` is not listed, because its carried scalars live in slots and `slot-carry` covers them
   | .copyLoopCarried => ["lFill", "lRev", "lPrefix", "lCopy", "lFind", "lPt", "iLibFill", "iLibRev",
       "iLibCopy", "iBubble", "iStruct", "iFindRep", "iRot", "iSubSlice", "iTwo", "iPairPass",
@@ -537,7 +517,7 @@ def Mutant.flat (m : Mutant) (M : Nat) (s : Flat.Stmt) : Flat.Stmt :=
         if a = Flat.BP ∧ b = Flat.RA then .store .w64 (.slot a) off (.slot Flat.RB)
         else .store .w64 (.slot a) off (.slot b)
       | s => s) s
-  | .copyBorrow | .copyRef | .copySliceBorrow | .copySliceArg => copyGo m M s
+  | .copyBorrow | .copyRef => copyGo m M s
   | .copyLoopCarried => loopCopyGo M 0 s
   | .loopFillShort => loopShortGo true s
   | .loopCopyShort => loopShortGo false s

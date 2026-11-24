@@ -4,7 +4,7 @@ import Millipede.Compile.HandBack
 /-!
 # Shared lemmas on slice views in memory
 
-At the machine, a slice `q[lo..lo+len]` is the address of element `lo` and a length. The view
+At the machine, a slice `q[lo..lo+len]` is the address of element `lo`. The view
 binder's value `vview arr lo len` is represented by the array's bytes from element `lo` on, and
 writing a view back with `vunview` is represented by the elements in place. Scoped slice borrows
 and slices passed as reference arguments both use these lemmas.

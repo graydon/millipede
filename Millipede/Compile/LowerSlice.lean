@@ -1,10 +1,11 @@
 import Millipede.Compile.LowerCallRef
 
 /-!
-# Slices as a pointer and a length
+# Slices as a pointer
 
 A borrow of a slice, `&q[lo..lo+len]` or `&mut q[lo..lo+len]`, stores the address of element `lo`
-and the length `len` in a 16-byte slot at the watermark, so a slice is a pointer and a length. The
+in a slot at the watermark. The length is not stored, because the code reaches the slice only
+through its elements, whose indices the obligations bound. The
 view binder, of type `Ty.view T N`, is a reference binder whose storage is its extent: the first
 `len · size` bytes from its address, which are the viewed run of the array. Nothing is copied when
 the borrow begins or ends, and the proof rests on four facts:
@@ -42,8 +43,7 @@ structure SliceAt {Γ : List Ty} {T : Ty} {N : Nat} (p : Place Γ (.view T N)) (
   code : ∀ (κ : CostModel) (ω : Oracle) (L : Nat) (f : Frame), f BP = UInt64.ofNat bp →
     FEnvRel f env ρ → bp + n ≤ L → bp + n ≤ UInt64.size →
     ∃ f', Runs κ ω L (placeAddr p ρ) f h f' h ∧ f' BP = f BP ∧ f' RA = UInt64.ofNat A
-  store : ∀ d, refStore p ρ d = sliceStore len ρ d
-  lenNH : ∀ m, len = .var m → (S.getD m.idx default).hole = none
+  store : ∀ d, refStore p ρ d = .store .w64 (.slot BP) (UInt64.ofNat d) (.slot RA)
   hle : (len.denote env).toNat ≤ N
   bound : A + (len.denote env).toNat * T.size ≤ bp + n
   holds : (S.getD p.root default).Holds p.rootTy A ((len.denote env).toNat * T.size)
@@ -86,7 +86,7 @@ theorem range_at (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S) {T : T
   rw [hsz] at hg hhold hinq
   have hfit' : (lo.denote env).toNat * T.size + (len.denote env).toNat * T.size ≤ N * T.size := by
     rw [← Nat.add_mul]; exact Nat.mul_le_mul_right _ hfit
-  refine ⟨fun κ ω L f hf hfe hnL hnU => ?_, fun _ => rfl, hnh.1.2.2, by omega, by omega,
+  refine ⟨fun κ ω L f hf hfe hnL hnU => ?_, fun _ => rfl, by omega, by omega,
     hhold.sub (by omega) (by omega),
     fun m hm => vview_repr _ (by rw [rd_congr fun j hj => hm _ (by omega)]; exact hg.2) hfit,
     viewOK_of_slots (by omega) (vview_cells _ _ _ hfit),
@@ -115,7 +115,7 @@ theorem rangeS_at (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S) {T : 
         [.dyn]⟩ := by
   have hH := hole_none_of_dyn (p := Place.rangeS m lo len) rfl hnh.2
   obtain ⟨hle, hb, hhold, -, hvok⟩ := rangeS_facts hl henv m lo len hok hH
-  refine ⟨fun κ ω L f hf hfe hnL hnU => ?_, fun _ => rfl, hnh.1.2, hle, hb, hhold,
+  refine ⟨fun κ ω L f hf hfe hnL hnU => ?_, fun _ => rfl, hle, hb, hhold,
     fun m' hm => (rangeS_facts hl (henv.above hl hm) m lo len hok hH).2.2.2.1, hvok,
     fun k hk => sview_full _ hok.1 hok.2 hk, rfl, fun x hx => hhold.In hx, ?_, fun _ h => h,
     fun hW hbn m' v hm hfull V hV hVm => rangeS_set_rel hl henv hbn m lo len hok hH hW m' v hfull V
@@ -133,14 +133,13 @@ end
 section
 variable {κ : CostModel} {ω : Oracle} {L : Nat}
 
-/-- The code of a slice reference computes the address of the first element and then stores the
-address and the length in the 16-byte slot. No byte below the watermark changes, and the slot's
-first word is the address. -/
+/-- The code of a slice reference computes the address of the first element and stores it in the
+slot. No byte below the watermark changes, and the slot holds the address. -/
 theorem slice_ref_runs {Γ : List Ty} {t₀ : Ty} {e₀ : Exp Γ t₀} {tm : Tl} {W : List Bool}
     {ρ : List Loc} {S : List SI} {n d bp : Nat} {env : Env Γ} {f : Frame} {h : Heap} {w : World}
     {T : Ty} {N : Nat} {p : Place Γ (.view T N)} {len : Atom Γ .u64} {A : Nat} {Hl : Hole}
     (H : MHyp ω e₀ tm L W ρ S n d bp env f h w) (hP : SliceAt p len ρ S W n bp env h A Hl)
-    (hL : bp + n + 16 ≤ L) (hU : bp + n + 16 ≤ UInt64.size) :
+    (hL : bp + n + 8 ≤ L) (hU : bp + n + 8 ≤ UInt64.size) :
     ∃ f₁ f₂ H₂, Runs κ ω L (placeAddr p ρ) f h f₁ h ∧ f₁ BP = f BP ∧
       Runs κ ω L (refStore p ρ n) f₁ h f₂ H₂ ∧ f₂ BP = f BP ∧
       (∀ x, x < bp + n → H₂ (UInt64.ofNat x) = h (UInt64.ofNat x)) ∧
@@ -148,36 +147,23 @@ theorem slice_ref_runs {Γ : List Ty} {t₀ : Ty} {e₀ : Exp Γ t₀} {tm : Tl}
   obtain ⟨f₁, hr₁, hb₁, ha₁⟩ := hP.code κ ω L f H.bpOk H.sl.rel (by omega) (by omega)
   have hfb₁ : f₁ BP = UInt64.ofNat bp := hb₁.trans H.bpOk
   have hst := store_ptr (κ := κ) (ω := ω) (L := L) (h := h) (n := n) hfb₁ ha₁ (by omega) (by omega)
-  generalize hH₁ : wr h (bp + n) (natBytes 8 (UInt64.ofNat A).toNat) = H₁ at hst
-  have hH₁o : ∀ x, x < bp + n → H₁ (UInt64.ofNat x) = h (UInt64.ofNat x) := fun x hx => by
-    rw [← hH₁]; exact wr_out (by simp; omega) (by omega) (by simp; omega)
-  have hlw := atomWord_u64 (κ := κ) (ω := ω) (L := L) len RX hfb₁ (H.envRel.above H.lay hH₁o)
-    (H.sl.rel.keep hr₁.keep) H.lay hP.lenNH (by omega) (by omega)
-  have hfb₂ : (f₁.set RX (len.denote env)) BP = UInt64.ofNat bp := by
-    rw [Frame.set_ne _ _ (by decide)]; exact hfb₁
-  have hst2 := store_word (κ := κ) (ω := ω) (L := L) (h := H₁) (m := n + 8) RX (len.denote env)
-    hfb₂ (by simp) (by omega) (by omega)
-  have hH₂₁ : ∀ x, x < bp + (n + 8) →
-      wr H₁ (bp + (n + 8)) (natBytes 8 (len.denote env).toNat) (UInt64.ofNat x) = H₁ (UInt64.ofNat x) :=
-    fun x hx => wr_out (by simp; omega) (by omega) (by simp; omega)
-  refine ⟨f₁, _, _, hr₁, hb₁, by rw [hP.store n]; exact Runs.seq hst (Runs.seq hlw hst2),
-    hfb₂.trans H.bpOk.symm, fun x hx => (hH₂₁ x (by omega)).trans (hH₁o x hx), ?_⟩
-  rw [rd_congr fun j hj => hH₂₁ _ (by omega), ← hH₁]; exact ptr_bytes h bp n A (by omega)
+  refine ⟨f₁, _, _, hr₁, hb₁, by rw [hP.store n]; exact hst, hfb₁.trans H.bpOk.symm,
+    fun x hx => wr_out (by simp; omega) (by omega) (by simp; omega), ptr_bytes h bp n A (by omega)⟩
 
-/-- `let x := { let r = &p; body }; k` for a slice place `p`. The binder's 16-byte slot holds the
-address of the first element and the length, and its storage is the viewed run of elements. -/
+/-- `let x := { let r = &p; body }; k` for a slice place `p`. The binder's slot holds the address of
+the first element, and its storage is the viewed run of elements. -/
 theorem msound_borrowShr_slice {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty}
     (p : Place Γ (.view T N)) (len : Atom Γ .u64) (body : Exp (Ty.view T N :: Γ) u)
-    (k : Exp (u :: Γ) v) (hW16 : p.slotW = 16) (hloc : ∀ o, p.refLoc o = .ref o)
+    (k : Exp (u :: Γ) v) (hW8 : p.slotW = 8) (hloc : ∀ o, p.refLoc o = .ref o)
     (hVb : body.VSafe 0 .none = true)
     (hP : ∀ {W ρ S n bp env h}, Lay bp n Γ ρ S W → MEnvRel h bp env ρ S → p.ok env → p.NH S →
       p.Lawful → (ρ.getD p.root default).isSlot = false → ∃ A Hl, SliceAt p len ρ S W n bp env h A Hl)
     (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
     MSoundAt κ ω (.borrowShr p body k) := by
-  refine msound_borrowShr_of p body k hW16 hloc (fun o => .inl (hloc o ▸ rfl))
+  refine msound_borrowShr_of p body k hW8 hloc (fun o => .inl (hloc o ▸ rfl))
     (fun {tm L W ρ S n d bp env f h w} H => ?_) ihb ihk
   have hb := H.size; have hbL := H.room
-  simp only [Exp.memNeed, hW16] at hb hbL
+  simp only [Exp.memNeed, hW8] at hb hbL
   have hns : (ρ.getD p.root default).isSlot = false := H.sl.ns_of_addr (by simp [Exp.noAddr])
   obtain ⟨A, Hl, hP⟩ := hP H.lay H.envRel H.safe.1
     (p.nh_of .read fun i H' h' => (H.hole i H' h').1) H.lawful.1 hns
@@ -194,23 +180,23 @@ theorem msound_borrowShr_slice {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty}
       H.envRel.above H.lay hH₂o⟩⟩, .inr hVb⟩
 
 /-- `let x := { let r = &mut p; body }; k` for a slice place `p`. The binder holds the address of
-the first element and the length, and the body writes the viewed elements in place, as a hole of
+the first element, and the body writes the viewed elements in place, as a hole of
 the lender, and hands the view back in place. When the borrow ends, all the view's cells are full
 by the hand-back condition, so the memory represents the write-back. -/
 theorem msound_borrowMut_slice {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty}
     (p : Place Γ (.view T N)) (len : Atom Γ .u64)
     (body : Exp (Ty.view T N :: Γ) (.pair u (Ty.view T N))) (k : Exp (u :: Γ) v)
-    (hW16 : p.slotW = 16) (hloc : ∀ o, p.refLoc o = .ref o)
+    (hW8 : p.slotW = 8) (hloc : ∀ o, p.refLoc o = .ref o)
     (hCb : body.Conf (borrowTl u (Ty.view T N)) = true)
     (hVb : body.VSafe 0 (borrowTl u (Ty.view T N)) = true) (hHB : body.HB 0 = true)
     (hP : ∀ {W ρ S n bp env h}, Lay bp n Γ ρ S W → MEnvRel h bp env ρ S → p.ok env → p.NH S →
       p.Lawful → (ρ.getD p.root default).isSlot = false → ∃ A Hl, SliceAt p len ρ S W n bp env h A Hl)
     (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
     MSoundAt κ ω (.borrowMut p body k) := by
-  refine msound_borrowMut_of p body k hW16 hloc (fun o => .inl (hloc o ▸ rfl)) hCb
+  refine msound_borrowMut_of p body k hW8 hloc (fun o => .inl (hloc o ▸ rfl)) hCb
     (fun {tm L W ρ S n d bp env f h w} H => ?_) ihb ihk
   have hb := H.size; have hbL := H.room
-  simp only [Exp.memNeed, hW16] at hb hbL
+  simp only [Exp.memNeed, hW8] at hb hbL
   have hns : (ρ.getD p.root default).isSlot = false := H.sl.ns_of_addr (by simp [Exp.noAddr])
   obtain ⟨A, Hl, hP⟩ := hP H.lay H.envRel H.safe.1
     (p.nh_of .write fun i H' h' => (H.hole i H' h').1) H.lawful.1 hns
@@ -264,7 +250,7 @@ theorem msound_borrowMut_range {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty}
     (fun hl henv hok hnh hL hns => ⟨_, _, range_at hl henv q lo len hc hL hok hnh hns⟩) ihb ihk
 
 /-- `let x := { let r = &s[lo..lo+len]; body }; k` for a view variable `s`. The binder holds `s`'s
-address plus `lo · size` and the length, and nothing is copied. -/
+address plus `lo · size`, and nothing is copied. -/
 theorem msound_borrowShr_rangeS {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty}
     (m : Mem (.slots T N) Γ) (lo len : Atom Γ .u64) (body : Exp (Ty.view T N :: Γ) u)
     (k : Exp (u :: Γ) v) (hVb : body.VSafe 0 .none = true)

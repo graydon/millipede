@@ -20,10 +20,10 @@ states it of every body of the table. With both, `hoistTab_eq` proves that the t
 `hoist` of the inline lowering, names included.
 
 The inputs of a callee's lowering are its tail mode, the locations of its parameters, its memory
-watermark and destination, its frame size and its return operands. For a plain call they follow
-from the callee's body. For a call with reference arguments they also depend on the arguments: a
-slice or a pair of places takes two words where a plain place takes one, and the tail mode hands
-back the `&mut` parameters in place. `CallKey` holds all of them.
+watermark and destination, its frame size and its return operands. They follow from the
+callee's body and parameters, and not from the places a caller passes, because a reference
+parameter takes one or two addresses by the callee's calling convention, `callConv`, and the
+caller passes each place in that form. `CallKey` holds all of them.
 -/
 
 namespace Millipede
@@ -227,12 +227,13 @@ def lowerT (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp Γ t → Tl → L
       (seqM (lowerT T body (borrowTl u t) (p.refLoc n :: ρ) (n + p.slotW + u.size) (n + p.slotW))
         (lowerT T k tm.up (.own (n + p.slotW) :: ρ) (n + p.slotW + u.size) d))))
   | _, _, .callRef (r := r) name _ body args k, tm, ρ, n, d =>
-    let P := args.frame
+    let cs := callConv body args
+    let P := args.frame cs
     seqM (emitM (.tick (.callR args.depth args.refs args.ownWords)))
-      (seqM (emitM (rargsPass args ρ n))
+      (seqM (emitM (rargsPass args cs ρ n))
       (seqM (emitM (.bin .add RX (.slot BP) (.imm (UInt64.ofNat n))))
-      (seqM (callM T ⟨name, callTl r args, args.locs 0, P + r.size, P, FR + body.slotNeed, []⟩
-          (lowerT T body (callTl r args) (args.locs 0) (P + r.size) P) [.slot RX] 0)
+      (seqM (callM T ⟨name, callTl r args, args.locs cs 0, P + r.size, P, FR + body.slotNeed, []⟩
+          (lowerT T body (callTl r args) (args.locs cs 0) (P + r.size) P) [.slot RX] 0)
         (lowerT T k tm.up (.own (n + P) :: ρ) (n + P + r.size) d))))
   | _, _, .loop (s := s) N cs init c body k, tm, ρ, n, d =>
     let a := n + s.size
@@ -378,12 +379,13 @@ def lowerTA (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp Γ t → SBT →
       (seqM (lowerTA T body (an.c 0) (borrowTl u t) (p.refLoc n :: ρ) (Loc.nw (p.refLoc n) + sρ) (n + p.slotW + u.size) (n + p.slotW))
         (lowerTA T k (an.c 1) tm.up (.own (n + p.slotW) :: ρ) (Loc.nw (.own (n + p.slotW)) + sρ) (n + p.slotW + u.size) d))))
   | _, _, .callRef (r := r) name _ body args k, an, tm, ρ, sρ, n, d =>
-    let P := args.frame
+    let cs := callConv body args
+    let P := args.frame cs
     seqM (emitM (.tick (.callR args.depth args.refs args.ownWords)))
-      (seqM (emitM (rargsPass args ρ n))
+      (seqM (emitM (rargsPass args cs ρ n))
       (seqM (emitM (.bin .add RX (.slot BP) (.imm (UInt64.ofNat n))))
-      (seqM (callM T ⟨name, callTl r args, args.locs 0, P + r.size, P, FR + body.slotNeed, []⟩
-          (lowerTA T body body.sbt (callTl r args) (args.locs 0) (slotsIn (args.locs 0)) (P + r.size) P) [.slot RX] 0)
+      (seqM (callM T ⟨name, callTl r args, args.locs cs 0, P + r.size, P, FR + body.slotNeed, []⟩
+          (lowerTA T body body.sbt (callTl r args) (args.locs cs 0) (slotsIn (args.locs cs 0)) (P + r.size) P) [.slot RX] 0)
         (lowerTA T k (an.c 0) tm.up (.own (n + P) :: ρ) (Loc.nw (.own (n + P)) + sρ) (n + P + r.size) d))))
   | _, _, .loop (s := s) N cs init c body k, an, tm, ρ, sρ, n, d =>
     let a := n + s.size

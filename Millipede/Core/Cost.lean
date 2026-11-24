@@ -19,7 +19,7 @@ extern call pays `κ.ext`.
 
 Nothing is charged for a value that is not copied. A conditional's arms write their values where
 the conditional's value goes, so the join itself is free. A reference is the place's address,
-together with a length for a slice, so a borrow pays `κ.ref` and its address computation, and a
+or two addresses for a pair of places, so a borrow pays `κ.ref` and its address computation, and a
 call passes each `&` or `&mut` argument for `κ.ref` and its selectors. The body of a borrow or of
 a call with references writes its result where the continuation's variable lives.
 
@@ -57,8 +57,8 @@ structure CostModel where
   place : Nat
   /-- a memory operation, which is a read, an assignment, `put`, `take` or a guard -/
   mem : Nat
-  /-- making a reference by a borrow or by passing one `&` or `&mut` argument, which is an
-  address and, for a slice, a length, whatever the width of the referenced value -/
+  /-- making a reference by a borrow or by passing one `&` or `&mut` argument, which is one
+  address or two, whatever the width of the referenced value -/
   ref : Nat
 deriving Repr
 

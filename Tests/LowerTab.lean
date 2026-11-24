@@ -32,11 +32,11 @@ inlined ones, and the table path, which lowers one body per name, then gives a w
 frontend therefore waits for `fold` before it lowers through a table, and the equality catches a
 frontend that does not.
 
-A memo that keys a callee by its name alone shares a function between call sites whose
-arguments differ in kind. `sPassShr` of the differential suite passes `passShr` a slice of an
-array at one site and a slice parameter at another, which gives two functions. The seeded bug
-redirects every call to the first function of its callee name, as such a memo would, and fails
-the check of Tests/Hoist.lean that the table stands for the inline program.
+A callee with reference parameters is lowered once, because the calling convention of a
+reference parameter follows from the callee alone. `sPassShr` of the differential suite passes
+`passShr` a slice of an array at one site and a slice parameter at another, and the table holds one
+function for `passShr`, which stands for the inline program by the check of Tests/Hoist.lean. A
+lowering whose callee depends on the kind of each argument gives two functions there.
 -/
 
 namespace Millipede.Tests.LowerTab
@@ -271,23 +271,7 @@ def wInl : Program := Opt.inlinePass.apply x64Linux.κ x64Linux.φ wProg
 #guard sameTab (collectP wOpt) wOpt
 #guard !sameTab (collectP wInl) wInl
 
-/-! ## A memo key that ignores the call site -/
-
-/-- The statement with every call to function `g` redirected to function `f g`. -/
-def mapCalls (f : Nat → Nat) : Flat.Tab.Stmt → Flat.Tab.Stmt
-  | .seq a b => .seq (mapCalls f a) (mapCalls f b)
-  | .ite c a b => .ite c (mapCalls f a) (mapCalls f b)
-  | .while a c b => .while (mapCalls f a) c (mapCalls f b)
-  | .call g args d => .call (f g) args d
-  | s => s
-
-/-- The table program with every call redirected to the first function of its callee name, which
-is what a memo keyed by the callee's name alone gives. -/
-def mergeByName (tp : Flat.Tab.Prog) : Flat.Tab.Prog :=
-  let names := tp.funs.map fun fn => calleeName fn.name
-  let first (g : Nat) : Nat := (names.findIdx? (· == names.getD g "")).getD g
-  { tp with funs := tp.funs.map fun fn => { fn with body := mapCalls first fn.body },
-            main := mapCalls first tp.main }
+/-! ## A callee lowered once whatever its callers pass -/
 
 /-- The program of `sPassShr`, which reaches `passShr` with a slice of an array and with a slice
 parameter passed on whole. -/
@@ -298,9 +282,8 @@ def passName : String := (``passShr).toString
 
 #guard match Flat.lowerTab (collectP passProg) passProg, Flat.lower passProg with
   | .ok tp, .ok fp =>
-    -- the two call sites of `passShr` give two functions
-    (tp.funs.filter (calleeName ·.name == passName)).length == 2 &&
-    standsFor tp fp && !standsFor (mergeByName tp) fp
+    -- the two call sites of `passShr` share one function
+    (tp.funs.filter (calleeName ·.name == passName)).length == 1 && standsFor tp fp
   | _, _ => false
 
 end Millipede.Tests.LowerTab

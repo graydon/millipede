@@ -126,7 +126,7 @@ chooses and the step receives the count. The step then passes the bytes read as 
 the library loop `Slice.reverse`, which swaps the cells in place, and writes them out. At the end of
 input, when `read` returns 0, the program exits with status 0, and on an error, a count above 16,
 with status 1. No byte is copied between the buffer, the helper and the externs, since every
-slice is passed as a pointer and a length. `mp def` discharges its obligations. What its trace
+slice is passed as a pointer, with its length to an extern. `mp def` discharges its obligations. What its trace
 is, for every oracle, is `revProg_events` in `Millipede/Top/Behaviour.lean`, and `revProg_behaviour`
 there carries it to any bytes that `compile` produces. -/
 

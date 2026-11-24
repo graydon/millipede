@@ -441,7 +441,7 @@ mp def mSwap (x y : UInt64) : UInt64 := do
 def refMSwap (a : List UInt64) : UInt64 :=
   UInt64.ofNat ((a[1]!.toNat * 3 + a[0]!.toNat) % 2 ^ 64)
 
-/-- A slice borrowed and written through, which is lowered as a pointer and a length. -/
+/-- A slice borrowed and written through, which is lowered as a pointer. -/
 mp def rSlice (x y : UInt64) : UInt64 := do
   let mut a := Vector.replicate 4 x
   let _ := (do let r := &mut a[1:3]; r[0] := y; ())

@@ -866,11 +866,12 @@ def lowerMA : {Γ : List Ty} → {t : Ty} → Exp Γ t → SBT → Tl → List L
       (.seq (lowerMA body (an.c 0) (borrowTl u t) (p.refLoc n :: ρ) (Loc.nw (p.refLoc n) + sρ) (n + p.slotW + u.size) (n + p.slotW))
         (lowerMA k (an.c 1) tm.up (.own (n + p.slotW) :: ρ) (Loc.nw (.own (n + p.slotW)) + sρ) (n + p.slotW + u.size) d))))
   | _, _, .callRef (r := r) name _ body args k, an, tm, ρ, sρ, n, d =>
-    let P := args.frame
+    let cs := callConv body args
+    let P := args.frame cs
     .seq (.tick (.callR args.depth args.refs args.ownWords))
-      (.seq (rargsPass args ρ n)
+      (.seq (rargsPass args cs ρ n)
       (.seq (.bin .add RX (.slot BP) (.imm (UInt64.ofNat n)))
-      (.seq (.call name (FR + body.slotNeed) (lowerMA body body.sbt (callTl r args) (args.locs 0) (slotsIn (args.locs 0)) (P + r.size) P) [] [.slot RX] 0)
+      (.seq (.call name (FR + body.slotNeed) (lowerMA body body.sbt (callTl r args) (args.locs cs 0) (slotsIn (args.locs cs 0)) (P + r.size) P) [] [.slot RX] 0)
         (lowerMA k (an.c 0) tm.up (.own (n + P) :: ρ) (Loc.nw (.own (n + P)) + sρ) (n + P + r.size) d))))
   | _, _, .guard g, _, _, ρ, _, _, d => .seq (.tick (.mem g.depth 0)) (guardCode g ρ d)
   | _, _, .loop (s := s) N cs init c body k, an, tm, ρ, sρ, n, d =>

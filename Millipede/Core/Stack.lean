@@ -17,7 +17,7 @@ with its calls. Every activation is charged `scratchWords` slots on top of its v
 
 The footprint `Exp.footprint e` is the bytes of the values bound at once while `e` runs, laid out
 as `Shape.size` says, along the worst path and summed along nested calls. A reference binder
-counts as 16 bytes, a pointer and, for a slice, a length. `Exp.footUse_le` proves that a run
+counts as 16 bytes, which covers its one or two addresses. `Exp.footUse_le` proves that a run
 stays within it.
 -/
 
@@ -243,7 +243,7 @@ theorem Exp.stackUse_le (ω : Oracle) (φ : FrameModel) {Γ : List Ty} {t : Ty} 
 /-! ## Footprint -/
 
 /-- The bytes that a binder of type `t` and mode `m` occupies. An owned binder holds the value,
-and a reference holds a pointer and, for a slice, a length, counted as 16 bytes either way. -/
+and a reference holds one or two addresses, counted as 16 bytes either way. -/
 def Mode.bytes (m : Mode) (t : Ty) : Nat :=
   match m with
   | .own => t.size

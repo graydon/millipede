@@ -44,8 +44,8 @@ structure Hole where
   path : List Sel
 
 /-- What the refinement knows of a variable at run time: the address of its value, the lent place
-while it is lent with `&mut`, and the extent of a slice view. A slice view is a pointer and a length
-at the machine, so only its first `e` bytes, its first `len` elements, are its storage, and the
+while it is lent with `&mut`, and the extent of a slice view. A slice view is a pointer at the
+machine, so only its first `e` bytes, its first `len` elements, are its storage, and the
 rest of its nominal `Slots` layout belongs to others. -/
 structure SI where
   A : Nat

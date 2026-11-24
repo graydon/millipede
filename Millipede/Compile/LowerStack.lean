@@ -131,7 +131,7 @@ variable (φ : FrameModel)
 
 @[simp] theorem refStore_cb {Γ : List Ty} {t : Ty} (p : Place Γ t) (ρ : List Loc) (n : Nat) :
     Stmt.callBytes φ (refStore p ρ n) = 0 := by
-  cases p <;> simp [refStore, sliceStore, pairStore, Stmt.callBytes]
+  cases p <;> simp [refStore, pairStore, Stmt.callBytes]
 
 @[simp] theorem placeRead_cb {Γ : List Ty} {t : Ty} (p : Place Γ t) (ρ : List Loc) (d : Nat) :
     Stmt.callBytes φ (placeRead p ρ d) = 0 := by
@@ -198,9 +198,13 @@ theorem placeCheck_cb {Γ : List Ty} {t : Ty} (p : Place Γ t) (ρ : List Loc) :
   induction args generalizing d j <;> simp only [argsPass, Stmt.callBytes] <;> try split
   all_goals simp_all
 
+@[simp] theorem refArg_cb {Γ : List Ty} {t : Ty} (c : Bool) (p : Place Γ t) (ρ : List Loc)
+    (d : Nat) : Stmt.callBytes φ (refArg c p ρ d) = 0 := by
+  simp only [refArg]; split <;> simp [pairStore, Stmt.callBytes]
+
 @[simp] theorem rargsPass_cb {Γ : List Ty} {ps os : List Ty} (args : RArgs Γ ps os)
-    (ρ : List Loc) (d : Nat) : Stmt.callBytes φ (rargsPass args ρ d) = 0 := by
-  induction args generalizing d <;> simp_all [rargsPass, Stmt.callBytes]
+    (cs : List Bool) (ρ : List Loc) (d : Nat) : Stmt.callBytes φ (rargsPass args cs ρ d) = 0 := by
+  induction args generalizing d cs <;> simp_all [rargsPass, Stmt.callBytes]
 
 /-! ## Terms -/
 
@@ -345,8 +349,10 @@ theorem lowerM_callBytes {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
       simp only [Stmt.callBytes]; omega
   case callRef ps os r u _ _ body args k ihb ihk =>
     have := callee_frame_le φ body
-    have := ihb (callTl r args) (args.locs 0) (args.frame + r.size) args.frame
-    have := ihk tm.up (.own (n + args.frame) :: ρ) (n + args.frame + r.size) d
+    have := ihb (callTl r args) (args.locs (callConv body args) 0)
+      (args.frame (callConv body args) + r.size) (args.frame (callConv body args))
+    have := ihk tm.up (.own (n + args.frame (callConv body args)) :: ρ)
+      (n + args.frame (callConv body args) + r.size) d
     simp [lowerM, Stmt.callBytes, Exp.stackBytes]
     omega
   case mk c args =>
@@ -645,7 +651,7 @@ theorem placeAddr_within {Γ : List Ty} {t : Ty} (p : Place Γ t) {ρ : List Loc
 theorem refStore_within {Γ : List Ty} {t : Ty} (p : Place Γ t) {ρ : List Loc} (hρ : SlotsBelow ρ m)
     (n : Nat) : withinB (refStore p ρ n) m = true := by
   have hr := regs_lt hm
-  cases p <;> simp [refStore, sliceStore, pairStore, withinB, opsBelowB, atomWord_within hm _ hρ, hr]
+  cases p <;> simp [refStore, pairStore, withinB, opsBelowB, hr]
 
 theorem placeRead_within {Γ : List Ty} {t : Ty} (p : Place Γ t) {ρ : List Loc}
     (hρ : SlotsBelow ρ m) (d : Nat) : withinB (placeRead p ρ d) m = true := by
@@ -724,11 +730,16 @@ theorem argsPass_within {Γ : List Ty} {ps : List Ty} (wp : Nat → Bool) (args 
     · exact atomWord_within hm _ hρ _ (by have := hwp 0 (by simpa using ‹wp j = true›); omega)
     · exact atomTo_within hm _ hρ _
 
-theorem rargsPass_within {Γ : List Ty} {ps os : List Ty} (args : RArgs Γ ps os)
-    {ρ : List Loc} (hρ : SlotsBelow ρ m) (d : Nat) : withinB (rargsPass args ρ d) m = true := by
-  induction args generalizing d <;>
-    simp_all [rargsPass, withinB, atomTo_within hm _ hρ, placeAddr_within hm _ hρ,
-      refStore_within hm _ hρ]
+theorem refArg_within {Γ : List Ty} {t : Ty} (c : Bool) (p : Place Γ t) {ρ : List Loc}
+    (hρ : SlotsBelow ρ m) (d : Nat) : withinB (refArg c p ρ d) m = true := by
+  have hr := regs_lt hm
+  simp only [refArg]; split <;>
+    simp [pairStore, withinB, opsBelowB, hr, placeAddr_within hm _ hρ, refStore_within hm _ hρ]
+
+theorem rargsPass_within {Γ : List Ty} {ps os : List Ty} (args : RArgs Γ ps os) (cs : List Bool)
+    {ρ : List Loc} (hρ : SlotsBelow ρ m) (d : Nat) : withinB (rargsPass args cs ρ d) m = true := by
+  induction args generalizing d cs <;>
+    simp_all [rargsPass, withinB, atomTo_within hm _ hρ, refArg_within hm _ _ hρ]
 
 end
 
@@ -817,9 +828,9 @@ theorem _root_.Millipede.Place.refLoc_nw {Γ : List Ty} {t : Ty} (p : Place Γ t
     (p.refLoc o).nw = 0 := by
   unfold Place.refLoc; split <;> rfl
 
-@[simp] theorem slotsIn_locs {Γ : List Ty} {ps os : List Ty} (as : RArgs Γ ps os) (o : Nat) :
-    slotsIn (as.locs o) = 0 := by
-  induction as generalizing o <;> simp_all [RArgs.locs, slotsIn, Place.refLoc_nw]
+@[simp] theorem slotsIn_locs {Γ : List Ty} {ps os : List Ty} (as : RArgs Γ ps os) (cs : List Bool)
+    (o : Nat) : slotsIn (as.locs cs o) = 0 := by
+  induction as generalizing o cs <;> simp_all [RArgs.locs, slotsIn, refLocC] <;> split <;> rfl
 
 /-- The slot bound of a tail mode for a value of type `t`, which needs `k + t.slotN` slots for its
 slots from `k`. -/
@@ -1042,11 +1053,13 @@ theorem within_callRef {ps os : List Ty} {r u : Ty} (name : String) (req : Env p
   intro tm ρ n d m hm hρ hw
   simp only [Exp.slotNeed] at hm
   have hm' : FR ≤ m := by omega
-  have := ihb (callTl r args) (args.locs 0) (args.frame + r.size) args.frame
-    (FR + body.slotNeed) (by simp) (SlotsBelow.of_none (args.locs_slot? 0)) (by simp)
+  have := ihb (callTl r args) (args.locs (callConv body args) 0)
+    (args.frame (callConv body args) + r.size) (args.frame (callConv body args))
+    (FR + body.slotNeed) (by simp) (SlotsBelow.of_none (args.locs_slot? _ 0)) (by simp)
   have h1 : 1 ≤ FR + body.slotNeed := by simp only [FR]; omega
-  simp [lowerM, withinB, opsBelowB, rargsPass_within hm' _ hρ, regs_lt hm',
-    ihk tm.up (.own (n + args.frame) :: ρ) (n + args.frame + r.size) d m (by simp; omega)
+  simp [lowerM, withinB, opsBelowB, rargsPass_within hm' _ _ hρ, regs_lt hm',
+    ihk tm.up (.own (n + args.frame (callConv body args)) :: ρ)
+      (n + args.frame (callConv body args) + r.size) d m (by simp; omega)
       (hρ.cons fun k hk => by simp at hk) (by simpa using hw)]
   exact ⟨this, h1⟩
 

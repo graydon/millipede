@@ -175,7 +175,7 @@ def memNeedT (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp Γ t → FM Str
   | _, _, .borrowMut (u := u) p body k =>
     FM.bind2 (fun x y => p.slotW + u.size + max x y) (memNeedT T body) (memNeedT T k)
   | _, _, .callRef (r := r) name _ body args k =>
-    FM.bind2 (fun x y => args.frame + r.size + max x y) (FM.callee T name name (memNeedT T body))
+    FM.bind2 (fun x y => args.frame (callConv body args) + r.size + max x y) (FM.callee T name name (memNeedT T body))
       (memNeedT T k)
   | _, _, .loop (s := s) _ _ _ c body k =>
     FM.bind3 (fun x y z => s.size + max (17 + s.size + max x y) z) (memNeedT T c) (memNeedT T body)
