@@ -200,3 +200,6 @@ The following duplication is kept on purpose.
 - The key-value server keeps its own machine, trace, simulation and read loop in
   Tests/KVSpec.lean, Tests/KVRefine.lean and Tests/FormatKVSrv.lean, which repeat those of
   Millipede/Format/Serve.lean, because its machine is stated over the abstract store.
+- The slice `a[lo...<hi]` has the older spellings `a[lo..hi]` and `a[lo:hi]`, and the loop
+  `for i in lo...<hi` the spelling `lo...hi`, which Examples/Httpd and most tests still use; they
+  go when those sources are migrated to the range notation.

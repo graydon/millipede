@@ -423,7 +423,7 @@ mp def noArrow (x : UInt64) : UInt64 := do
   let y ← pure x
   y
 
-/-- error: a `for` loop in `mp def` runs over a range of words `lo...hi` (upper bound excluded) or `lo...=hi` (included) -/
+/-- error: a `for` loop in `mp def` runs over a range of words `lo...<hi` or `lo...hi` (upper bound excluded) or `lo...=hi` (included) -/
 #guard_msgs in
 mp def noList (x : UInt64) : UInt64 := do
   let mut s := x
@@ -501,7 +501,7 @@ mp def tooLarge (r : &mut UInt64) (x : UInt64) : UInt64 := do
     r := r +% i
   0
 
-/-- error: `mp.selftest.doMutant` seeds a bug into the translation of `mp def`: it is allowed only in Tests/Differential/DoFuncs.lean and Tests/Overflow.lean -/
+/-- error: `mp.selftest.doMutant` seeds a bug into the translation of `mp def`: it is allowed only in Tests/Differential/DoFuncs.lean, Tests/Overflow.lean and Tests/Sugar.lean -/
 #guard_msgs in
 set_option mp.selftest.doMutant "break-ignored" in
 mp def seededHere (x : UInt64) : UInt64 := do

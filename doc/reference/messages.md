@@ -56,7 +56,7 @@ The tests are in `Tests/MpDef.lean`, `Tests/MpDef2.lean` and `Tests/Bytes.lean`.
 | message | meaning |
 |---|---|
 | `type mismatch: expected Bool, but this has type UInt64` | an expression has the wrong type |
-| `equality is only available on UInt64, UInt8 and Bool, not …` | `==` on another type |
+| `equality is only available on UInt64, UInt8, Bool and enums, not …` | `==` on another type, such as a structure |
 | `` `+` needs UInt64 or UInt8 operands, but this has type Bool `` | arithmetic on another type |
 | `shifts of UInt8 are not in the language …` | widen with `.toUInt64`, shift, and narrow with `.toUInt8` |
 | ``cannot infer the Result type of `ok`; add a type ascription …`` | write `(ok a : Result ε α)` |

@@ -48,6 +48,14 @@ def wrap {α : Type} (x : α) : α := x
 
 @[simp] theorem wrap_eq {α : Type} (x : α) : wrap x = x := rfl
 
+/-- Membership in a range `lo...<hi`, which excludes `hi`, is a pair of comparisons. -/
+@[simp, grind =] theorem mem_rco_iff {α : Type} [LE α] [LT α] {a lo hi : α} :
+    a ∈ lo...<hi ↔ lo ≤ a ∧ a < hi := Iff.rfl
+
+/-- Membership in a range `lo...=hi`, which includes `hi`, is a pair of comparisons. -/
+@[simp, grind =] theorem mem_rcc_iff {α : Type} [LE α] {a lo hi : α} :
+    a ∈ lo...=hi ↔ lo ≤ a ∧ a ≤ hi := Iff.rfl
+
 instance : Coe UInt8 Nat := ⟨UInt8.toNat⟩
 instance : Coe UInt16 Nat := ⟨UInt16.toNat⟩
 instance : Coe UInt32 Nat := ⟨UInt32.toNat⟩
@@ -223,14 +231,38 @@ def unboundedSubs (e : Expr) (facts : Array Expr) : TermElabM (Array (Expr × Ex
     unless ok do out := out.push (a, b)
   return out
 
-/-- `a +% b`, `a -% b` and `a *% b` in the syntax `stx` as `wrap (a + b)` and so on. -/
-def wrapOps (stx : Syntax) : TermElabM Syntax :=
+/-- The membership `a ∈ r` in a range `r`, which is `lo...<hi` or `lo...hi`, both of which
+exclude `hi`, or `lo...=hi`, as the comparisons `lo ≤ a ∧ a < hi` or `lo ≤ a ∧ a ≤ hi`. -/
+def rangeMem? (a r : Term) : MacroM (Option Term) := do
+  let k := r.raw.getKind
+  let lo : Term := ⟨r.raw[0]⟩
+  let hi : Term := ⟨r.raw[2]⟩
+  if k == `Std.«term_...<_» || k == `Std.«term_..._» then return some (← `(($lo ≤ $a ∧ $a < $hi)))
+  if k == `Std.«term_...=_» then return some (← `(($lo ≤ $a ∧ $a ≤ $hi)))
+  return none
+
+/-- `a +% b`, `a -% b` and `a *% b` in the syntax `stx` as `wrap (a + b)` and so on, and the
+membership `a ∈ lo...<hi` in a range, also in the binders `∀ x ∈ lo...<hi, p` and
+`∃ x ∈ lo...<hi, p`, as the comparisons `lo ≤ a ∧ a < hi`, which are then read as naturals. -/
+partial def wrapOps (stx : Syntax) : TermElabM Syntax :=
   stx.replaceM fun s => do
     let k := s.getKind
     if k == ``mpAddW then return some (← `(Millipede.wrap ($(⟨s[0]⟩) + $(⟨s[2]⟩))))
     if k == ``mpSubW then return some (← `(Millipede.wrap ($(⟨s[0]⟩) - $(⟨s[2]⟩))))
     if k == ``mpMulW then return some (← `(Millipede.wrap ($(⟨s[0]⟩) * $(⟨s[2]⟩))))
-    return none
+    match s with
+    | `($a ∈ $r) =>
+      let some c ← liftMacroM (rangeMem? a r) | return none
+      return some (← wrapOps c)
+    | `(∀ $x:ident $pred:binderPred, $p) =>
+      let `(binderPred| ∈ $r) := pred | return none
+      let some c ← liftMacroM (rangeMem? x r) | return none
+      return some (← wrapOps (← `(∀ $x:ident, $c → $p)))
+    | `(∃ $x:ident $pred:binderPred, $p) =>
+      let `(binderPred| ∈ $r) := pred | return none
+      let some c ← liftMacroM (rangeMem? x r) | return none
+      return some (← wrapOps (← `(∃ $x:ident, $c ∧ $p)))
+    | _ => return none
 
 register_option mp.warnContractSub : Bool := {
   defValue := true

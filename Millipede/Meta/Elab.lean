@@ -174,7 +174,8 @@ register_option mp.selftest.doMutant : String := {
   defValue := ""
   descr := "test only: seed a bug in the `do` translation: break-ignored, \
     continue-falls-through, return-lost, return-falls-through, incl-off-by-one, lo-ignored, join-lost, \
-    jump-join-lost, bind-name, neg-cond, acc-lost, inner-break-outer"
+    jump-join-lost, bind-name, neg-cond, acc-lost, inner-break-outer, char-off-by-one, const-zero, \
+    temp-wrong, whole-short, match-lit-ne, enum-default-first, enum-eq-ne, rco-incl"
 }
 
 /-- Whether the seeded bug `m` is on. The option is refused outside the module of the self-test,
@@ -182,9 +183,9 @@ and `scripts/audit.sh` checks the sources for it too. -/
 def doMutant (m : String) : M Bool := do
   let v := mp.selftest.doMutant.get (← getOptions)
   if v.isEmpty then return false
-  unless [`Tests.Differential.DoFuncs, `Tests.Overflow].contains (← getMainModule) do
+  unless [`Tests.Differential.DoFuncs, `Tests.Overflow, `Tests.Sugar].contains (← getMainModule) do
     throwError "`mp.selftest.doMutant` seeds a bug into the translation of `mp def`: it is \
-      allowed only in Tests/Differential/DoFuncs.lean and Tests/Overflow.lean"
+      allowed only in Tests/Differential/DoFuncs.lean, Tests/Overflow.lean and Tests/Sugar.lean"
   return v == m
 
 /-- The ANF name of a new binder with source name `x`, which is `x` itself, or a fresh variant of
@@ -623,6 +624,68 @@ def u8STy : M STy := do
   let some t ← (exprToSTy (mkConst ``UInt8) : MetaM _) | throwError "internal: no `Data UInt8`"
   return t
 
+/-- The atom of the numeral `v`, which is a byte where a `UInt8` is expected and a word
+otherwise, and must fit. -/
+def numAtom (stx : Syntax) (v : Nat) (exp? : Option STy) : M (SAtom × STy) := do
+  if let some t := exp? then
+    if t.isU8 then
+      unless v < 256 do throwErrorAt stx "literal {v} does not fit in UInt8"
+      return (.lit t (toExpr (UInt8.ofNat v)), t)
+  unless v < 2 ^ 64 do throwErrorAt stx "literal {v} does not fit in UInt64"
+  expect stx exp? .u64
+  return (.lit .u64 (toExpr (UInt64.ofNat v)), .u64)
+
+/-- The code of a character literal, which must be ASCII so that it is one byte. -/
+def charCode (stx : Syntax) : M Nat := do
+  let some c := stx.isCharLit? | throwErrorAt stx "expected a character literal"
+  unless c.val < 128 do
+    throwErrorAt stx "the character {repr c} is not ASCII: a character literal in `mp def` is \
+      one byte"
+  -- The seeded bug `char-off-by-one` gives each character the next code.
+  return if ← doMutant "char-off-by-one" then c.val.toNat + 1 else c.val.toNat
+
+/-- A source name for the temporary `x`, by which syntax that the elaborator writes refers to it.
+It is one component, so that it can be the root of a place. -/
+def tempSrc (x : Name) : Name := Name.mkSimple ((x.toString (escape := false)).replace "." "_")
+
+/-- An identifier for the atom `a` of type `t`, by which syntax that the elaborator writes can
+refer to it. It is the atom's variable when that is in scope under its own name. A temporary that
+`elabAtom` bound for a compound operand is added to the context, and a literal is bound to a new
+temporary. -/
+def atomIdent (ctx : Ctx) (ref : Syntax) (a : SAtom) (t : STy) : M (Binds × Ctx × Syntax) := do
+  let temp : M (Binds × Ctx × Syntax) := do
+    let x ← fresh
+    return (#[(x, t, .atom a)], { name := x, src := tempSrc x, ty := t } :: ctx,
+      mkIdentFrom ref (tempSrc x))
+  match a with
+  | .var n _ =>
+    match lookupVar ctx n with
+    | some l => if (lookupLocal ctx l.srcName).map (·.name) == some n
+        then return (#[], ctx, mkIdentFrom ref l.srcName) else temp
+    | none => return (#[], { name := n, src := tempSrc n, ty := t } :: ctx, mkIdentFrom ref (tempSrc n))
+  | _ => temp
+
+/-- Whether `stx` is a range `lo...<hi` or `lo...hi`, which excludes its upper bound. -/
+def isExclRange (stx : Syntax) : Bool :=
+  stx.getKind == `Std.«term_...<_» || stx.getKind == `Std.«term_..._»
+
+/-- Whether `stx` is a numeral or a character literal, whose type follows the other operand. -/
+def isNumLit (stx : Syntax) : Bool := stx.isNatLit?.isSome || stx.isCharLit?.isSome
+
+/-- A global Lean constant of type `UInt64` or `UInt8` without parameters, such as
+`def maxTarget : UInt64 := 64`, as a literal whose value is the constant. -/
+def constAtom? (x : Syntax) : M (Option (SAtom × STy)) := do
+  let some cn ← (try some <$> resolveGlobalConstNoOverload x catch _ => pure none) | return none
+  let some (.defnInfo d) := (← getEnv).find? cn | return none
+  unless d.levelParams.isEmpty do return none
+  -- The seeded bug `const-zero` reads every constant as zero.
+  let v := if ← doMutant "const-zero" then none else some (Lean.mkConst cn)
+  if d.type == Lean.mkConst ``UInt64 then
+    return some (.lit .u64 (v.getD (toExpr (0 : UInt64))), .u64)
+  if d.type == Lean.mkConst ``UInt8 then
+    return some (.lit (← u8STy) (v.getD (toExpr (0 : UInt8))), ← u8STy)
+  return none
+
 /-- The primitive `zext8 : [U8] → U64` at the surface. -/
 def zext8Info (u8 : STy) : PrimInfo := ⟨``Prim.zext8, [u8], .u64⟩
 /-- The primitive `trunc8 : [U64] → U8` at the surface. -/
@@ -1033,15 +1096,12 @@ partial def elabAtom (ctx : Ctx) (stx : Syntax) (exp? : Option STy) : M (Binds �
   match stx with
   | `(($e)) => elabAtom ctx e exp?
   | `($n:num) =>
-    let v := n.getNat
-    -- A byte literal where a `UInt8` is expected, as for the elements of a byte buffer.
-    if let some t@(.other _ c _ _) := exp? then
-      if c.isConstOf ``UInt8 then
-        unless v < 256 do throwErrorAt stx "literal {v} does not fit in UInt8"
-        return (#[], .lit t (toExpr (UInt8.ofNat v)), t)
-    unless v < 2 ^ 64 do throwErrorAt stx "literal {v} does not fit in UInt64"
-    expect stx exp? .u64
-    return (#[], .lit .u64 (toExpr (UInt64.ofNat v)), .u64)
+    let (a, t) ← numAtom stx n.getNat exp?
+    return (#[], a, t)
+  | `($c:char) =>
+    -- A character is the numeral of its code, so it is a byte where a byte is expected.
+    let (a, t) ← numAtom stx (← charCode c) exp?
+    return (#[], a, t)
   | `(()) =>
     expect stx exp? .unit
     return (#[], .lit .unit (mkConst ``Unit.unit), .unit)
@@ -1060,6 +1120,11 @@ partial def elabAtom (ctx : Ctx) (stx : Syntax) (exp? : Option STy) : M (Binds �
       if (← instantiateMVars d.type) == Lean.mkConst ``Nat then
         expect stx exp? .u64
         return (#[], .lit .u64 (mkApp (Lean.mkConst ``UInt64.ofNat) d.toExpr), .u64)
+    -- A Lean constant of a word type, which is a literal like a numeral.
+    if (← resolveEntry x).isNone then
+      if let some (a, t) ← constAtom? x then
+        expect stx exp? t
+        return (#[], a, t)
     bindCompound
   | _ => bindCompound
 where
@@ -1097,6 +1162,8 @@ partial def elabPlace (ctx : Ctx) (stx : Syntax) : M (Binds × SPlace × STy) :=
     let (p, t) ← fieldOf p t (Name.mkSimple (toString (i.raw.isFieldIdx?.getD 0))) i
     return (bs, p, t)
   | `($a[$i]) =>
+    -- `a[lo...<hi]` and `a[lo...hi]` are the slice `a[lo..hi]`.
+    if isExclRange i then return ← elabSlice ctx stx a i.raw[0] i.raw[2]
     -- The element of an array carries the obligation that the index is in range, and the cell
     -- of a `Slots` that it is full. A slice element is a cell of the slice's view, which is full
     -- when `i < s.len` because the view of `a[lo..hi]` holds `len` elements.
@@ -1140,11 +1207,70 @@ partial def elabPlace (ctx : Ctx) (stx : Syntax) : M (Binds × SPlace × STy) :=
     return (bs ++ b, .pair2 p as[0]!.1 as[1]!.1 stx, .pair e e)
   | _ => elabPlaceRange ctx stx
 
+/-- The place of a reference argument `&a` or `&mut a`, passed to a slice parameter when
+`toSlice` is set. A shared reference may also be taken to a value that is not a place, such as a
+constant text or a call, and to a slice `e[lo..hi]` of one. The value is then bound to a fresh
+temporary, which nothing else can name, so the borrow aliases nothing. A whole array passed where
+a slice is expected is the slice of all its elements. -/
+partial def elabRefArg (ctx : Ctx) (a : Syntax) (excl toSlice : Bool) :
+    M (Binds × SPlace × STy) := do
+  let a := unparen a
+  let isSliceForm := a.getKind == `Array.«term__[_:_]» || a.getKind == ``mpRange ||
+    (match a with | `($_[$_]) => true | _ => false)
+  if excl && !isPlaceSyntax ctx a then
+    throwErrorAt a "`&mut` needs a place; a call's value can only be passed by a shared reference"
+  let (bs, p, t) ← if excl || isPlaceSyntax ctx a then elabPlace ctx a
+    else if isSliceForm && !isPlaceSyntax ctx a[0] then do
+      let (b, ctx', x) ← bindTemp ctx a[0]
+      let (b', p, t) ← elabPlace ctx' (a.setArg 0 x)
+      pure (b ++ b', p, t)
+    else do
+      let (b, ctx', x) ← bindTemp ctx a
+      let (b', p, t) ← elabPlace ctx' x
+      pure (b ++ b', p, t)
+  match toSlice, t with
+  | true, .arr e n =>
+    -- The seeded bug `whole-short` leaves out the last element.
+    let n' := if ← doMutant "whole-short" then mkApp2 (mkConst ``Nat.sub) n (toExpr 1) else n
+    let len : SAtom := match STy.natOf? n' with
+      | some k => .lit .u64 (toExpr (UInt64.ofNat k))
+      | none => .lit .u64 (mkApp (mkConst ``UInt64.ofNat) n')
+    return (bs, .range p (.lit .u64 (toExpr (0 : UInt64))) len a, .slice e n)
+  | _, _ => return (bs, p, t)
+where
+  /-- Whether the root of `stx` is a variable in scope, so that `stx` names a place. -/
+  isPlaceSyntax (ctx : Ctx) (stx : Syntax) : Bool :=
+    let stx := unparen stx
+    if stx.isIdent then
+      match stx.getId.components.head? with
+      | some h => (lookupLocal ctx h).isSome
+      | none => false
+    else if stx.getKind == ``Lean.Parser.Term.proj || stx.getKind == `Array.«term__[_:_]» ||
+        stx.getKind == ``mpRange || (match stx with | `($_[$_]) => true | _ => false) then
+      isPlaceSyntax ctx stx[0]
+    else if stx.getKind == ``Lean.Parser.Term.app then isPlaceSyntax ctx stx[0]
+    else stx.getKind == ``Lean.Parser.Term.tuple
+  /-- Bind the value of `e` to a fresh temporary, which is in scope in the returned context. -/
+  bindTemp (ctx : Ctx) (e : Syntax) : M (Binds × Ctx × Syntax) := do
+    let (v, t) ← elabE ctx e none
+    if t.linear then
+      throwErrorAt e "a reference to a temporary of the linear type {t} would leave it unused: \
+        bind it with `let` and use it once"
+    let x ← fresh
+    -- The seeded bug `temp-wrong` binds the temporary to the type's default value.
+    let v ← if ← doMutant "temp-wrong" then pure (.atom (← defaultAtom e t)) else pure v
+    let src := tempSrc x
+    return (#[(x, t, v)], { name := x, src := src, ty := t } :: ctx, mkIdentFrom e src)
+
 /-- The places that `elabPlace` does not match by a quotation pattern, which are the slices
 `a[lo:hi]` and `a[lo..hi]`. -/
 partial def elabPlaceRange (ctx : Ctx) (stx : Syntax) : M (Binds × SPlace × STy) := do
   if stx.getKind == `Array.«term__[_:_]» || stx.getKind == ``mpRange then
-    let a := stx[0]; let lo := stx[2]; let hi := stx[4]
+    elabSlice ctx stx stx[0] stx[2] stx[4]
+  else throwErrorAt stx "expected a place: a variable, `p.f`, `a[i]`, `a[lo:hi]` or `a.pair i j`"
+
+/-- The slice `a[lo..hi]` of the elements of `a` from `lo` up to, but not including, `hi`. -/
+partial def elabSlice (ctx : Ctx) (stx a lo hi : Syntax) : M (Binds × SPlace × STy) := do
     let (bs, p, t) ← elabPlace ctx a
     -- A sub-slice of a slice view, `Place.rangeS`, whose view must be a variable. Its obligation
     -- is that the cells below `hi` are full, which is `hi ≤ s.len`.
@@ -1166,11 +1292,11 @@ partial def elabPlaceRange (ctx : Ctx) (stx : Syntax) : M (Binds × SPlace × ST
       let lenE := AExp.prim ⟨``Prim.sub, [.u64, .u64], .u64⟩ [hiA, loA]
       return (bs ++ b₁ ++ b₂ ++ #[(len, .u64, lenE)], .range p loA (.var len .missing) stx,
         .slice e n)
-  throwErrorAt stx "expected a place: a variable, `p.f`, `a[i]`, `a[lo:hi]` or `a.pair i j`"
 
 /-- A slice `a[lo:hi]` of a byte array `Arr U8 n`, used as an extern's buffer. -/
-partial def elabByteSlice (ctx : Ctx) (stx : Syntax) : M (Binds × SPlace × Expr) := do
-  let (bs, p, t) ← elabPlace ctx stx
+partial def elabByteSlice (ctx : Ctx) (stx : Syntax) (excl : Bool) :
+    M (Binds × SPlace × Expr) := do
+  let (bs, p, t) ← elabRefArg ctx stx excl true
   if let .slice _ _ := t then
     unless p matches .range .. do
       throwErrorAt stx "a slice view (a slice parameter or borrow) is not an extern buffer yet: \
@@ -1206,7 +1332,7 @@ partial def elabE (ctx : Ctx) (stx : Syntax) (exp? : Option STy) : M (AExp × ST
     let t ← elabTy ty
     expect stx exp? t
     elabE ctx e (some t)
-  | `($_:num) | `(()) =>
+  | `($_:num) | `($_:char) | `(()) =>
     let (_, a, t) ← elabAtom ctx stx exp?
     return (.atom a, t)
   | `($x:ident) => elabIdent ctx stx x exp?
@@ -1357,6 +1483,8 @@ partial def elabEOther (ctx : Ctx) (stx : Syntax) (exp? : Option STy) : M (AExp 
     if op == "==" || op == "!=" || op == "≠" then
       let (bs, a, b, t, tb) ← elabOperands ctx stx[0] stx[2] (op := op) fun _ _ => pure ()
       expect stx exp? .bool
+      if let .adt E .. := t then
+        return ← elabEnumEq ctx stx bs a b t E (op == "==")
       if t.isQty || tb.isQty then
         discard <| ofExceptAt stx (qtyBinOp op t tb)
         let p := if op == "==" then ``Prim.eq else ``Prim.ne
@@ -1368,7 +1496,7 @@ partial def elabEOther (ctx : Ctx) (stx : Syntax) (exp? : Option STy) : M (AExp 
       let p : PrimInfo ← match t with
         | .u64 => pure ⟨``Prim.eq, [.u64, .u64], .bool⟩
         | .bool => pure ⟨``Prim.beq, [.bool, .bool], .bool⟩
-        | _ => throwErrorAt stx "equality is only available on UInt64, UInt8 and Bool, not {t}"
+        | _ => throwErrorAt stx "equality is only available on UInt64, UInt8, Bool and enums, not {t}"
       let e := AExp.prim p [a, b]
       if op == "==" then return (wrap bs e, .bool)
       if t == .u64 then
@@ -1378,13 +1506,36 @@ partial def elabEOther (ctx : Ctx) (stx : Syntax) (exp? : Option STy) : M (AExp 
         (.prim ⟨``Prim.not, [.bool], .bool⟩ [.var x .missing])), .bool)
   throwErrorAt stx "unsupported syntax in `mp def`"
 
+/-- `a == b` on an enum whose constructors have no fields, which is the `match` of `a` whose arm
+for each constructor `c` is `match b with | c => true | _ => false`. With `eq` unset it is
+`a != b`, the negation. -/
+partial def elabEnumEq (ctx : Ctx) (stx : Syntax) (bs : Binds) (a b : SAtom) (t : STy) (E : Name)
+    (eq : Bool) : M (AExp × STy) := do
+  let some { kind := .enum vs _, .. } := lookupAdt (← getEnv) E
+    | throwErrorAt stx "equality is only available on UInt64, UInt8, Bool and enums, not {t}"
+  if let some v := vs.find? (·.hasField) then
+    throwErrorAt stx "equality on an enum needs constructors without fields, but `{v.ctor}` \
+      has one"
+  let (b₁, ctx, xa) ← atomIdent ctx stx[0] a t
+  let (b₂, ctx, xb) ← atomIdent ctx stx[2] b t
+  -- The seeded bug `enum-eq-ne` answers `true` for different constructors.
+  let tt := mkIdent `true
+  let ne := if ← doMutant "enum-eq-ne" then tt else mkIdent `false
+  let alts ← vs.mapM fun v => do
+    let c := mkIdent v.ctor
+    let inner ← `(match $(⟨xb⟩):term with | $c:ident => $tt | _ => $ne)
+    `(Parser.Term.matchAltExpr| | $c:ident => $inner)
+  let m ← `(match $(⟨xa⟩):term with $alts:matchAlt*)
+  let (e, _) ← elabE ctx (← if eq then pure m else `(!$m)) (some .bool)
+  return (wrap (bs ++ b₁ ++ b₂) e, .bool)
+
 /-- The two operands of a binary operator `op`, which have one type, and their types. The type is
 inferred from the operand that is not a numeric literal, so `32 == s[i]` compares bytes. With a
 quantity the types may differ, as in `q * 3`, `n * q` or a unit mismatch that `qtyBinOp`
 reports, and a numeral next to a quantity is a `UInt64`. -/
 partial def elabOperands (ctx : Ctx) (l r : Syntax) (check : Syntax → STy → M Unit)
     (op := "") : M (Binds × SAtom × SAtom × STy × STy) := do
-  let isLit (s : Syntax) := (unparen s).isNatLit?.isSome
+  let isLit (s : Syntax) := isNumLit (unparen s)
   let other (t : STy) (s : Syntax) : Option STy :=
     if t.isQty then (if isLit s then some .u64 else none)
     else if t == .u64 && (op == "*" || op == "*%") && !isLit s then none else some t
@@ -1486,6 +1637,9 @@ partial def elabIdent (ctx : Ctx) (stx : Syntax) (x : TSyntax `ident) (exp? : Op
       if (← instantiateMVars d.type) == Lean.mkConst ``Nat then
         expect stx exp? .u64
         return (.atom (.lit .u64 (mkApp (Lean.mkConst ``UInt64.ofNat) d.toExpr)), .u64)
+    if let some (a, t) ← constAtom? x then
+      expect stx exp? t
+      return (.atom a, t)
     throwErrorAt x "unknown variable `{n}`"
   elabApp ctx stx x #[] exp?
 
@@ -1730,7 +1884,7 @@ partial def elabApp (ctx : Ctx) (stx : Syntax) (f : TSyntax `ident) (args : Arra
         unless a.getKind == want do
           throwErrorAt a "parameter `{pn}` of `{fname}` is `{m.fmt pt}`: pass \
             `{if m == .mut then "&mut" else "&"} p` for a place `p`"
-        let (b, p, t) ← elabPlace ctx a[1]
+        let (b, p, t) ← elabRefArg ctx a[1] (m == .mut) (pt matches .slice ..)
         unless t == pt do
           if let (.slice _ n, .slice _ n') := (pt, t) then
             throwErrorAt a[1] "parameter `{pn}` of `{fname}` is a slice of an array of {n} \
@@ -1786,7 +1940,7 @@ partial def elabApp (ctx : Ctx) (stx : Syntax) (f : TSyntax `ident) (args : Arra
           unless a.getKind == ``mpRefShr do
             throwErrorAt a "the buffer `{pn}` of `{fname}` is a string literal or a shared slice \
               `&a[lo:hi]` of a byte array"
-          let (b, p, _) ← elabByteSlice ctx a[1]
+          let (b, p, _) ← elabByteSlice ctx a[1] false
           bs := bs ++ b
           eas := eas.push (EArg.slice p)
       | .sliceOut =>
@@ -1795,7 +1949,7 @@ partial def elabApp (ctx : Ctx) (stx : Syntax) (f : TSyntax `ident) (args : Arra
         unless a.getKind == ``mpRefMut do
           throwErrorAt a "the buffer `{pn}` of `{fname}` is a mutable slice `&mut a[lo:hi]` of a \
             byte array"
-        let (b, p, _) ← elabByteSlice ctx a[1]
+        let (b, p, _) ← elabByteSlice ctx a[1] true
         requireMutable ctx p "pass as a mutable slice"
         bs := bs ++ b
         eas := eas.push (EArg.sliceOut p)
@@ -1852,7 +2006,7 @@ partial def inferGen (ctx : Ctx) (stx : Syntax) (info : FnInfo) (args : Array Sy
     let aty? ← try
         match m with
         | .own => some <$> (do let (_, _, t) ← elabAtom ctx a none; pure t)
-        | _ => some <$> (do let (_, _, t) ← elabPlace ctx a[1]; pure t)
+        | m => some <$> (do let (_, _, t) ← elabRefArg ctx a[1] (m == .mut) (pt matches .slice ..); pure t)
       catch _ => pure none
     if let some aty := aty? then
       discard <| isDefEq pt.toTy aty.toTy
@@ -1940,8 +2094,10 @@ partial def elabMatch (ctx : Ctx) (stx s : Syntax) (alts : Array (TSyntax ``Pars
   let (bs, sa, st) ← elabAtom ctx s none
   if let .adt E _ _ _ := st then
     return ← elabEnumMatch ctx stx bs sa E st alts exp? arm
+  if st == .u64 || st.isU8 then
+    return ← elabLitMatch ctx stx s bs sa st alts exp? arm
   let .result ε α := st
-    | throwErrorAt s "`match` needs a Result or an enum, but this has type {st}"
+    | throwErrorAt s "`match` needs a Result, an enum, a word or a byte, but this has type {st}"
   unless alts.size == 2 do
     throwErrorAt stx "`match` on a Result needs exactly two arms, `ok a` and `err e`"
   let mut okArm : Option (Name × Syntax × Syntax) := none
@@ -1978,6 +2134,53 @@ partial def elabMatch (ctx : Ctx) (stx s : Syntax) (alts : Array (TSyntax ``Pars
   checkOnce a' α aRef "match payload" eo
   return (wrap bs (.match_ stx ε α sa e' ea a' eo), t)
 
+/-- `match s with | 200 => … | 400 | 401 => … | _ => …` on a word or a byte, whose patterns are
+numerals or characters and whose last arm is `_`. It is the chain
+`if s == 200 then … else if s == 400 || s == 401 then … else …`, written over the scrutinee's
+variable, or over a temporary when the scrutinee is not a variable, so it is the term of that
+`if` chain written by hand. -/
+partial def elabLitMatch (ctx : Ctx) (stx s : Syntax) (bs : Binds) (sa : SAtom) (st : STy)
+    (alts : Array (TSyntax ``Parser.Term.matchAlt)) (exp? : Option STy)
+    (arm : Ctx → Syntax → Option STy → M (AExp × STy)) : M (AExp × STy) := do
+  let (b, ctx', x) ← atomIdent ctx s sa st
+  let bs := bs ++ b
+  let some last := alts.back? | throwErrorAt stx "`match` needs at least one arm"
+  let isHole (p : Syntax) := p.getKind == ``Lean.Parser.Term.hole
+  let patsOf (alt : Syntax) : List Syntax :=
+    alt[1].getSepArgs.toList.map fun g => (g.getSepArgs.getD 0 .missing)
+  unless (patsOf last).any isHole do
+    throwErrorAt stx "a `match` on a word or a byte needs a last arm `_ => …`"
+  let mut conds : Array (Binds × SAtom × Syntax) := #[]
+  for h : k in [0:alts.size] do
+    let alt := alts[k].raw
+    let pats := patsOf alt
+    if k + 1 == alts.size then
+      unless pats.length == 1 do throwErrorAt alt "the last arm of the `match` is `_` alone"
+      break
+    for p in pats do
+      if isHole p then throwErrorAt p "`_` is the last arm of a `match`"
+      unless isNumLit p do
+        throwErrorAt p "a pattern of a `match` on a word or a byte is a numeral, a character or `_`"
+    let ne ← doMutant "match-lit-ne"
+    let x : Term := ⟨x⟩
+    let eqs ← pats.mapM fun p => if ne then `($x != $(⟨p⟩)) else `($x == $(⟨p⟩))
+    let c ← match eqs with
+      | [] => throwErrorAt alt "expected a pattern"
+      | e :: es => es.foldlM (fun acc e => `($acc || $e)) e
+    let (cb, ca, _) ← elabAtom ctx' c (some .bool)
+    conds := conds.push (cb, ca, alt[3])
+  -- The arms in source order, so that the first fixes the type.
+  let mut resTy := exp?
+  let mut bodies : Array AExp := #[]
+  for (_, _, rhs) in conds do
+    let (e, t) ← arm ctx' rhs resTy
+    resTy := some t
+    bodies := bodies.push e
+  let (dflt, t) ← arm ctx' last.raw[3] resTy
+  let e := (conds.zip bodies).foldr (init := dflt) fun ((cb, ca, _), body) rest =>
+    wrap cb (.ite stx ca body rest)
+  return (wrap bs e, t)
+
 /-- `match s with | E.c₀ x => … | .c₁ => …`, with one arm per constructor in any order,
 elaborated to the chain of `Exp.case`s over `E.split₀ …`. -/
 partial def elabEnumMatch (ctx : Ctx) (stx : Syntax) (bs : Binds) (sa : SAtom) (E : Name)
@@ -1993,12 +2196,18 @@ partial def elabEnumMatch (ctx : Ctx) (stx : Syntax) (bs : Binds) (sa : SAtom) (
   let mut arms : Array (Option (Name × Syntax × Syntax)) := Array.replicate vs.size none
   -- For each constructor, the index of its arm.
   let mut armOf : Array Nat := Array.replicate vs.size 0
+  -- The arm `_ => …`, which stands for every constructor without an arm of its own.
+  let mut dflt : Option (Nat × Syntax) := none
   for h : altIdx in [0:alts.size] do
     let alt := alts[altIdx]
     let pats := alt.raw[1].getSepArgs
     unless pats.size == 1 && pats[0]!.getSepArgs.size == 1 do
       throwErrorAt alt "expected a single constructor pattern"
     let pat := pats[0]!.getSepArgs[0]!
+    if pat.getKind == ``Lean.Parser.Term.hole then
+      unless altIdx + 1 == alts.size do throwErrorAt pat "`_` is the last arm of a `match`"
+      dflt := some (altIdx, pat)
+      continue
     let (cStx, v?) ← match pat with
       | `($c:ident $v:ident) => pure (c.raw, some v.raw)
       | `($c:ident _) => pure (c.raw, none)
@@ -2018,13 +2227,23 @@ partial def elabEnumMatch (ctx : Ctx) (stx : Syntax) (bs : Binds) (sa : SAtom) (
     arms := arms.set! j (some (x, v?.getD pat, alt.raw[3]))
     -- The binder is renamed below if it shadows a variable in scope.
     armOf := armOf.set! j altIdx
+  if let some (d, pat) := dflt then
+    if arms.all (·.isSome) then
+      throwErrorAt pat "the arm `_` is never taken: every constructor has an arm"
+    -- The seeded bug `enum-default-first` gives the first constructor the arm `_` as well.
+    let first ← doMutant "enum-default-first"
+    for j in [0:vs.size] do
+      if arms[j]!.isNone || (first && j == 0) then
+        arms := arms.set! j (some (← fresh, pat, alts[d]!.raw[3]))
+        armOf := armOf.set! j d
   for j in [0:vs.size] do
     if arms[j]!.isNone then throwErrorAt stx "missing arm for `{vs[j]!.ctor}`"
-  -- Elaborate the arms in source order, so that the first fixes the type.
+  -- Elaborate the arms in source order, so that the first fixes the type. The arm `_` is
+  -- elaborated once for each constructor it stands for.
   let mut resTy := exp?
   let mut elabd : Array (Option AExp) := Array.replicate vs.size none
-  for altIdx in [0:alts.size] do
-    let some j := armOf.findIdx? (· == altIdx) | continue
+  for (_, j) in (List.range alts.size).flatMap fun i =>
+      ((List.range vs.size).filter (armOf[·]! == i)).map (i, ·) do
     let some (x, xRef, rhs) := arms[j]! | continue
     checkShadow ctx x xRef
     let x' ← bindName ctx x
@@ -2075,8 +2294,8 @@ The node kinds of Lean's `do` grammar that `mp def` accepts are matched here and
 `doSeqItems` and `doIfParts`, so a toolchain upgrade that changes them must be followed here.
 They are `doLet` with `letIdDecl`, `doReassign` with `letIdDeclNoBinders` or `letPatDecl`,
 `doExpr`, `doIf` with `doIfProp` and `elseIf`, `doMatch`, `doFor` with `doForDecl` and the ranges
-`Std.«term_..._»` and `Std.«term_...=_»`, `doBreak`, `doContinue`, `doReturn` and `doNested`.
-Every other kind is refused with a message. -/
+`Std.«term_..._»`, `Std.«term_...<_»` and `Std.«term_...=_»`, `doBreak`, `doContinue`,
+`doReturn` and `doNested`. Every other kind is refused with a message. -/
 partial def elabSeq (j : DoJ) (ctx : Ctx) (items : List Syntax) (k? : Option (M (AExp × STy)))
     (exp? : Option STy) (iterEnd : Bool := false) : M (AExp × STy) := do
   match items with
@@ -2303,9 +2522,11 @@ partial def elabFor (j : DoJ) (ctx : Ctx) (stx : Syntax)
   let range := d[3]
   let incl ← match range.getKind with
     | `Std.«term_..._» => pure false
+    -- The seeded bug `rco-incl` includes the upper bound of `lo...<hi`.
+    | `Std.«term_...<_» => doMutant "rco-incl"
     | `Std.«term_...=_» => pure true
-    | _ => throwErrorAt range "a `for` loop in `mp def` runs over a range of words `lo...hi` \
-        (upper bound excluded) or `lo...=hi` (included)"
+    | _ => throwErrorAt range "a `for` loop in `mp def` runs over a range of words `lo...<hi` or \
+        `lo...hi` (upper bound excluded) or `lo...=hi` (included)"
   let incl := incl && !(← doMutant "incl-off-by-one")
   let loStx := range[0]
   let hiStx := range[2]

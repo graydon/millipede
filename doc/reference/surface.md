@@ -38,8 +38,8 @@ The following table lists every command, tactic and attribute, with the part tha
 | `mp format`, `mp format read`, `mp format steps`, `uint`, `lbytes`, `bytes`, `const`, `skip`, `union`, `array`, `sized` | [definitions.md](definitions.md) |
 | `mp dimension`, `mp unit` | [definitions.md](definitions.md) |
 | `mp interface`, `op`, `mp implementation` | [definitions.md](definitions.md) |
-| `let`, `let mut`, `:=`, `if`, `match`, `for`, `break`, `continue`, `return` | [statements.md](statements.md) |
-| `&`, `&mut`, `a[lo..hi]`, `[T; n]`, `a[i]?`, `+%`, `-%`, `*%`, `+?`, `-?`, `*?`, `/?`, `%?` | [expressions.md](expressions.md) |
+| `let`, `let mut`, `:=`, `if`, `match`, `_`, `for`, `...<`, `...=`, `break`, `continue`, `return` | [statements.md](statements.md) |
+| `'a'`, `&`, `&mut`, `a[lo...<hi]`, `a[lo..hi]`, `[T; n]`, `a[i]?`, `+%`, `-%`, `*%`, `+?`, `-?`, `*?`, `/?`, `%?` | [expressions.md](expressions.md) |
 | `mp prove` | [proofs.md](proofs.md) |
 | `mp cost f ≤ C := proof`, `mp_cost_static` | [../design/resources.md](../design/resources.md) |
 | `mp_auto`, `mp_safe`, `mp_inst_posts`, `mp_vcgen_post` | [proofs.md](proofs.md) |

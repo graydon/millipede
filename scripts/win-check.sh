@@ -56,13 +56,22 @@ else havewine=1; fi
 prefix="${WIN_WINEPREFIX:-$PWD/.lake/wine-win$selftest}"   # its own, so that concurrent runs never set one up twice
 mkdir -p "$prefix"
 # wstatus FILE INPUT -> "status|stdout as hex", run under wine headless in this tree's own prefix
-wstatus() {
+wrun() {
   local rc=0
   (cd "$(dirname "$1")" && env -u DISPLAY -u WAYLAND_DISPLAY WINEPREFIX="$prefix" WINEDEBUG=-all \
     WINEDLLOVERRIDES="winedbg.exe=d;mscoree=d;mshtml=d;winemenubuilder.exe=d" \
     BOX64_LOG=0 BOX64_NOBANNER=1 timeout 120 $RUN_WIN64 "./$(basename "$1")" < "$2" \
     > "$1.out" 2>/dev/null) || rc=$?
   echo "$rc|$(od -An -tx1 "$1.out" | tr -d ' \n')"
+}
+# wine that fails to start under load exits nonzero with no output, so such a run is made once more
+wstatus() {
+  local r; r=$(wrun "$1" "$2")
+  if [ "${r#*|}" = "" ] && [ "${r%%|*}" != 0 ]; then
+    echo "win-check: $(basename "$1"): wine exited ${r%%|*} with no output, run again" >&2
+    r=$(wrun "$1" "$2")
+  fi
+  echo "$r"
 }
 lrun() {
   local rc=0
@@ -97,11 +106,6 @@ if [ "$havewine" = 1 ]; then
   for p in $progs; do
     w=$(wstatus "$work/$p.exe" "$work/input")
     l=$(lrun "$work/$p.x64.elf" "$work/input")
-    # wine that fails to start under load exits nonzero with no output; run such a case once more
-    if [ "$w" != "$l" ] && [ "${w#*|}" = "" ] && [ "${w%%|*}" != 0 ]; then
-      note "$p.exe: wine exited ${w%%|*} with no output, run again"
-      w=$(wstatus "$work/$p.exe" "$work/input")
-    fi
     if [ "$w" = "$l" ]; then note "$p.exe under wine: exit ${w%%|*}, the output of the Linux image"
     else bad "$p.exe under wine: got '$w', the Linux image '$l'"; fi
   done

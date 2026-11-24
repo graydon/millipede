@@ -10,8 +10,8 @@ its meaning and accepts only the forms described here.
 | `let mut x := e` | binds a variable that can be assigned |
 | `x := e`, `p.f := e`, `a[i] := e` | assigns a variable or a part of one |
 | `if c then … else if c then … else …` | runs one branch |
-| `match e with \| … => …` | runs the arm of the value's constructor |
-| `for i in lo...hi do …`, `for i in lo...=hi do …` | a bounded loop |
+| `match e with \| … => …` | runs the arm of the value's constructor, or of its literal |
+| `for i in lo...<hi do …`, `for i in lo...=hi do …` | a bounded loop |
 | `break`, `continue` | leaves the loop, or ends the current iteration |
 | `return e` | leaves the function |
 | `(do …)` | a nested block |
@@ -88,9 +88,10 @@ The forms `if let` and `if h : c` are not supported.
 
 ## Match
 
-A `match` takes apart a `Result` or a value of a derived enum. It has exactly one arm for each
+A `match` takes apart a `Result` or a value of a derived enum. It has one arm for each
 constructor, and each arm binds the constructor's field, if it has one. A missing or duplicate
-arm is rejected.
+arm is rejected. In an enum's `match` the last arm may be `_ => …`, which runs for every
+constructor that has no arm of its own, and it is rejected when every constructor has one.
 
 ```lean
 mp def useR (r : Result UInt64 UInt64) : UInt64 :=
@@ -100,13 +101,37 @@ mp def useR (r : Result UInt64 UInt64) : UInt64 :=
 ```
 
 The arms of an enum's `match` name the constructors as `.add n` or `Cmd.add n`. A `match h : e`
-form is not supported.
+form is not supported. `Tests/Sugar.lean` gives two constructors of `Meth` an arm each and the
+other two the arm `_`:
+
+```lean
+mp def methCode (m : Meth) ensures result ≤ 2 : UInt64 :=
+  match m with
+  | .get => 0
+  | Meth.head => 1
+  | _ => 2
+```
+
+A `match` on a word or a byte compares the value with the numerals and characters of each arm in
+turn and runs the first arm with an equal one. An arm may list several of them, separated by
+`|`, and the last arm must be `_`, which runs when no other arm does. Such a `match` is the chain
+`if c == 200 then … else if c == 400 || c == 401 then … else …`, so its obligations and contract
+are proved as those of the chain are.
+
+```lean
+mp def reason (code : UInt64) ensures result ≤ 3 : UInt64 :=
+  match code with
+  | 200 => 0
+  | 400 | 401 => 1
+  | 404 => 2
+  | _ => 3
+```
 
 ## Loops
 
-The only loop is `for i in lo...hi do body`, which runs the body once for each value of the
-counter `i` from `lo` up to, but not including, `hi`. The form `for i in lo...=hi` includes
-`hi`. Both bounds are evaluated once, before the first iteration, and when `lo` is greater than
+The only loop is `for i in lo...<hi do body`, which runs the body once for each value of the
+counter `i` from `lo` up to, but not including, `hi`. The form `for i in lo...hi` means the
+same, and the form `for i in lo...=hi` includes `hi`. Both bounds are evaluated once, before the first iteration, and when `lo` is greater than
 `hi` the body does not run.
 
 ```lean

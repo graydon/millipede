@@ -53,8 +53,9 @@ goals with `grind`. When that fails it tries `mp_auto`, which takes the postcond
 loop's state as the loop's invariant.
 
 The attempts unfold the predicates of the contract, such as `BrInv` in `requires BrInv r`, when
-they are defined in the current file or tagged `@[mp_auto]`. They use each callee's contract
-through `g.post`.
+they are defined in the current file or tagged `@[mp_auto]`. They also unfold every constant of
+type `UInt64` or `UInt8` without parameters that the body or the contract uses, wherever it is
+defined. They use each callee's contract through `g.post`.
 
 When an attempt fails, `mp def` still defines the function, prints an information message that
 says what is left to prove, and leaves the goal for `mp prove`:

@@ -121,6 +121,10 @@ that reads words in the same way, and the following table shows how a contract a
 | `result = x +% 1`, `result = wrap (x + 1)` | `result = x + 1`, an equation of words |
 | `x +% 1 ≤ y` | `↑(x + 1) ≤ ↑y`, the wrapping sum compared |
 | `x - y` | `↑x - ↑y`, with a warning unless `y ≤ x` or `y < x` bounds it |
+| `j ∈ i...<k`, `j ∈ i...k` | `↑i ≤ ↑j ∧ ↑j < ↑k` |
+| `j ∈ i...=k` | `↑i ≤ ↑j ∧ ↑j ≤ ↑k` |
+| `∀ j ∈ i...<k, P j` | `∀ j, i ≤ j ∧ j < k → P j` |
+| `∃ j ∈ i...<k, P j` | `∃ j, (i ≤ j ∧ j < k) ∧ P j` |
 
 A predicate that a contract mentions reads words in the same way when its body is written
 `contract% P`. The `requires` and `ensures` of `mp def` and of an operation of `mp interface`,

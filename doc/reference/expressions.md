@@ -7,20 +7,21 @@ Millipede gives them their meaning and accepts only the forms described here.
 | form | meaning |
 |---|---|
 | `x`, `p.f`, `a[i]` | a variable, a field, an element with an obligation |
+| `200`, `'a'`, `maxT` | a numeral, a character, a Lean constant of a word type |
 | `a[i]?` | a checked element |
 | `s.put i v`, `s.take i` | fills or empties a cell of `Slots` |
 | `{ x := a }`, `{ p with x := v }`, `S.mk a b`, `⟨a, b⟩` | structure values |
 | `E.c a`, `.c a`, `ok a`, `err e` | enum and `Result` values |
 | `#v[a, b]`, `Vector.replicate n a`, `Slots.empty n` | array and `Slots` values |
 | `&p`, `&mut p` | a shared or exclusive reference |
-| `a[lo..hi]`, `a[lo:hi]` | a slice |
+| `a[lo...<hi]`, `a[lo...hi]`, `a[lo..hi]`, `a[lo:hi]` | a slice |
 | `&mut (a[i], a[j])`, `a.pair i j` | two elements borrowed together |
 | `a + b`, `a - b`, `a * b` | arithmetic with an obligation |
 | `a +% b`, `a -% b`, `a *% b` | wrapping arithmetic |
 | `a +? b`, `a -? b`, `a *? b` | checked arithmetic |
 | `a / b`, `a % b`, `a /? b`, `a %? b` | division with an obligation, or checked |
 | `&&& \|\|\| ^^^ <<< >>>` | bitwise operations and shifts |
-| `== != < <= > >=`, `&&`, `\|\|`, `!` | comparisons and logic |
+| `== != < <= > >=`, `&&`, `\|\|`, `!` | comparisons and logic, and equality of enums |
 | `x.toUInt64`, `x.toUInt8` | widening and narrowing |
 | `KiB e`, `q.val`, `q.to u`, `q.toWrap u`, `q.to? u`, `q.toFloor u`, `q.toCeil u` | quantities |
 | `let x := e; k`, `if c then a else b`, `match` | as in a block |
@@ -34,6 +35,26 @@ The scalar types are `UInt64`, `UInt8` and `Bool`. A `UInt64` is an unsigned 64-
 `UInt8` is a byte, and a `Bool` is `true` or `false`. A numeric literal is a word, or a byte
 where a byte is expected, and it must fit. The type `Unit` has the single value `()`, and a pair
 of an `A` and a `B` has the type `A × B`.
+
+A character literal such as `'a'` is the ASCII code of the character, and like a numeral it is a
+byte where a byte is expected and a word otherwise. The escapes `'\n'`, `'\r'`, `'\t'`, `'\\'`,
+`'\''` and `'\x41'` are accepted, and a character that is not ASCII is rejected with a message
+that names it. `Tests/Sugar.lean` tests a byte with characters:
+
+```lean
+mp def isDigit (c : UInt8) ensures result = true ↔ 48 ≤ c ∧ c ≤ 57 : Bool :=
+  '0' <= c && c <= '9'
+```
+
+A Lean constant of type `UInt64` or `UInt8` that takes no parameters is a literal whose value is
+the constant, so a size that the specification names can be used in the code. The automatic
+proofs unfold it, and the compiler evaluates it to a number.
+
+```lean
+def maxT : UInt64 := 64
+
+mp def addMax (n : UInt64) requires n < 100 ensures result = n + maxT : UInt64 := n + maxT
+```
 
 `Arr T n` is an array of `n` elements of type `T`. `Slots T n` is an array of `n` cells, each of
 which is either empty or holds a value of type `T`. Whether a cell is full is known only to
@@ -126,9 +147,11 @@ assigned through a shared reference, and a linear value cannot be moved out of o
 
 ## Slices
 
-A slice is a run of consecutive elements of an array. `a[lo..hi]` is the slice of the elements
-from `lo` up to, but not including, `hi`, and `a[lo:hi]` is the same slice. A slice is only
-borrowed or passed by reference, as `&a[lo..hi]` or `&mut a[lo..hi]`.
+A slice is a run of consecutive elements of an array. `a[lo...<hi]` is the slice of the elements
+from `lo` up to, but not including, `hi`, and `a[lo...hi]`, `a[lo..hi]` and `a[lo:hi]` are the
+same slice. A slice is only borrowed or passed by reference, as `&a[lo...<hi]` or
+`&mut a[lo...<hi]`. An array passed by reference where a slice is expected is the slice of all
+its elements, so `&a` for `a : Arr T n` passes `&a[0...<n]`.
 
 ```lean
 mp def sumToks (a : Arr UInt8 64) (len : UInt64) requires len.toNat ≤ 64 : UInt64 := do
@@ -144,8 +167,21 @@ mp def sumToks (a : Arr UInt8 64) (len : UInt64) requires len.toNat ≤ 64 : UIn
 ```
 
 A slice parameter or a borrowed slice `s` has the length `s.len`. Its elements are `s[i]`, and
-the loop `for i in 0...s.len` runs over them. A slice is not assigned whole. The
+the loop `for i in 0...<s.len` runs over them. A slice is not assigned whole. The
 slice parameters that receive it are described in [definitions.md](definitions.md).
+
+A shared reference may also be taken to a value that is not a place, such as the value of a call,
+and to a slice of such a value. The value is held in a temporary that nothing else can name, for
+the duration of the call. `Tests/Sugar.lean` passes a constant text whole and in part:
+
+```lean
+mp def tText : Arr UInt8 4 := #v['a', 'b', 'c', 'd']
+
+mp def sumText : UInt64 := sumS (&tText) +% sumS (&tText[1...<3])
+```
+
+An exclusive reference `&mut` needs a place, since a change made through it to a temporary would
+be lost.
 
 ## Pairs of elements
 
@@ -192,7 +228,9 @@ exactly when `b` is zero. The bitwise operations are `&&&`, `|||` and `^^^`, and
 be shifted, so a shift of a byte is written by widening it, shifting and narrowing it again.
 
 The comparisons `==`, `!=`, `<`, `<=`, `>` and `>=` give a `Bool`. Equality is defined on words,
-bytes and `Bool` only. `a && b` and `a || b` evaluate `b` only when `a` does not decide the
+bytes and `Bool`, and on an enum whose constructors have no fields, where `a == b` is true when
+both are the same constructor. It is the `match` of `a` whose arm for each constructor `c` is
+`match b with | c => true | _ => false`. `a && b` and `a || b` evaluate `b` only when `a` does not decide the
 result, so `b` may carry an obligation that holds only when it is evaluated:
 
 ```lean

@@ -74,6 +74,12 @@ Bytes may be compared and used in arithmetic but not shifted, and a byte is wide
 with `x.toUInt64` and narrowed back with `x.toUInt8`. The operators `&&` and `||`
 evaluate their right operand only when the left one does not decide the result.
 
+A character literal such as `'a'` or `'\n'` stands for its ASCII code, so it is a byte where a byte
+is expected and a word elsewhere, as a numeral is. A Lean constant of type `UInt64` or `UInt8`
+that takes no parameters, such as `def maxT : UInt64 := 64`, may be used in an expression as its
+value, so the code and the specification share one definition. Equality `==` is defined on
+words, bytes and `Bool`, and on enums whose constructors have no fields.
+
 A field of a structure is read with `p.f`, and an element of an array with `a[i]`, which is a
 partial operation defined when the index is in range.
 
@@ -87,10 +93,12 @@ following statements:
 - `x := e` assigns a variable, and `p.f := e` or `a[i] := e` assigns a part of one.
 - `if c then … else if c then … else …` runs one of its branches.
 - `match r with | ok a => … | err e => …` takes apart a `Result` or an enum, with one arm for
-  each constructor.
+  each constructor or a last arm `_` for the constructors left.
+- `match c with | 'a' | 'b' => … | 200 => … | _ => …` compares a word or a byte with numerals
+  and characters, and runs the first arm that matches or else the last arm `_`, which it must have.
 - A call `f x y` runs another function.
 - `return e` leaves the function with the value `e`.
-- `for i in lo...hi do …` is a loop, described in the next section.
+- `for i in lo...<hi do …` is a loop, described in the next section.
 
 The statements run in order, and the value of the last one is the value of the block. Every other
 statement must have the type `Unit`, and a value that is not needed is bound with `let _ := e`.
@@ -117,9 +125,9 @@ but a range, and `return` inside a nested `(do …)`.
 
 ## Loops
 
-The only loop is `for i in lo...hi do body`, which runs the body once for each value of the
-counter `i` from `lo` up to, but not including, `hi`. The form `for i in lo...=hi` includes `hi`
-as well. Both bounds are evaluated once, before the first iteration, and when `lo` is greater
+The only loop is `for i in lo...<hi do body`, which runs the body once for each value of the
+counter `i` from `lo` up to, but not including, `hi`. The form `lo...hi` means the same, and the
+form `for i in lo...=hi` includes `hi` as well. Both bounds are evaluated once, before the first iteration, and when `lo` is greater
 than `hi` the body does not run at all.
 
 Every loop has a limit on its number of iterations that is known before the program runs, and
@@ -158,7 +166,9 @@ loop must have a result type that is not linear and that has a default value.
 
 A function is defined with `mp def`, which gives its name, its parameters and their types, its
 result type and its body. A parameter is passed either by value or by reference, and references
-are described in [memory.md](memory.md).
+are described in [memory.md](memory.md). A shared reference argument may be the value of a call,
+such as a constant text, which is held in a temporary for the duration of the call, and an array
+passed where a slice is expected is the slice of all its elements.
 
 A function may call only functions defined before it, so no function can call itself, directly
 or through another. Every loop has a bound fixed before the program runs, so every function

@@ -236,12 +236,9 @@ set_option mp.autoSpec false in
 /-- The number of the method in `[0, i)`: 0 for GET, 1 for HEAD, 2 for POST, 3 for another. -/
 mp def methodAt (s : &[UInt8; N]) (i : UInt64) requires i ≤ s.len
     ensures result = (methodOf ((Slots.bytes s s.len).take i)).code : UInt64 := do
-  let g := tGET
-  let h := tHEAD
-  let p := tPOST
-  if i == 3 && eqAt (&s) 0 (&g[0..3]) false then return 0
-  if i == 4 && eqAt (&s) 0 (&h[0..4]) false then return 1
-  if i == 4 && eqAt (&s) 0 (&p[0..4]) false then return 2
+  if i == 3 && eqAt (&s) 0 (&tGET) false then return 0
+  if i == 4 && eqAt (&s) 0 (&tHEAD) false then return 1
+  if i == 4 && eqAt (&s) 0 (&tPOST) false then return 2
   3
 
 mp prove methodAt.spec := by
@@ -278,14 +275,13 @@ mp def versionAt (s : &[UInt8; N]) (j le : UInt64) requires j < le ∧ le ≤ s.
     ensures result = vcode (((Slots.bytes s s.len).take le).drop (j + 1))
     : UInt64 := do
   if le -% j != 9 then return 0
-  let ht := tHTTP
-  if !eqAt (&s) (j +% 1) (&ht[0..5]) false then return 0
+  if !eqAt (&s) (j +% 1) (&tHTTP) false then return 0
   let ma := s[j +% 6]
   let dot := s[j +% 7]
   let mi := s[j +% 8]
-  if ma < 48 || ma > 57 || dot != 46 || mi < 48 || mi > 57 then return 0
-  if ma != 49 || mi > 49 then return 3
-  if mi == 48 then 1 else 2
+  if ma < '0' || ma > '9' || dot != '.' || mi < '0' || mi > '9' then return 0
+  if ma != '1' || mi > '1' then return 3
+  if mi == '0' then 1 else 2
 
 set_option mp.autoSpec false in
 /-- The request line in `[0, le)` of `s`, against `reqLine`. -/

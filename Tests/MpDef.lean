@@ -343,7 +343,7 @@ mp def bad10b (s : &[UInt8; 4]) : UInt64 := write 1 (&s)
 #guard_msgs in
 mp def bad11 (x : UInt64) : UInt64 := -x
 
-/-- error: equality is only available on UInt64, UInt8 and Bool, not Result UInt64 UInt64 -/
+/-- error: equality is only available on UInt64, UInt8, Bool and enums, not Result UInt64 UInt64 -/
 #guard_msgs in
 mp def bad12 (r : Result UInt64 UInt64) : Bool := r == r
 

@@ -499,14 +499,19 @@ def generatedPred (n : Name) : Bool :=
 them to `grind`. They are the definitions that occur in `e`, or in the body of one found, that are
 not recursive, not reducible and have a `Prop` result, and that are defined in the current file
 or tagged `@[mp_auto]`. A predicate of an imported library such as `Alloc.KeyStack` stays folded,
-because its lemmas are about the folded form. The option `mp.unfoldPreds false` turns this
-off. -/
+because its lemmas are about the folded form. A constant of type `UInt64` or `UInt8` without
+parameters is unfolded wherever it is defined, so that a body that uses it as a literal is proved
+as one that writes the number. The option `mp.unfoldPreds false` turns this off. -/
 def contractPreds (e : Expr) : MetaM (Array Name) := do
   unless mp.unfoldPreds.get (← getOptions) do return #[]
   let env ← getEnv
   let tagged ← try labelled `mp_auto catch _ => pure #[]
   let isPred (n : Name) : MetaM Bool := do
     let some (.defnInfo v) := env.find? n | return false
+    -- A word constant, which an `mp def` body may use as a literal, unfolds to its value.
+    if (v.type == mkConst ``UInt64 || v.type == mkConst ``UInt8) && !n.isInternal &&
+        (← getReducibilityStatus n) != .reducible && !v.value.getUsedConstants.contains n then
+      return true
     unless (env.getModuleIdxFor? n).isNone || tagged.contains n do return false
     if n.isInternal || generatedPred n || isMatcherCore env n then return false
     -- An `abbrev` is unfolded by `grind` and `simp` anyway.
