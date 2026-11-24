@@ -21,7 +21,7 @@ that affect them.
 | `mp_safe_split …`, `mp_safe_finish [lemmas] grind [lemmas]` | the splitting and the closing steps of `mp_safe` |
 | `mp_posts [g, …] grind [lemmas]` | proves each goal from the contracts of its calls, taken in order, with a small context |
 | `mp_small [lemmas]` | proves each goal by grind with only the facts that matter to its target |
-| `mp_safe_setup`, `mp_loop_split`, `mp_loop_inv`, `mp_loop_lift`, `mp_check_terms` | steps of `mp_safe` |
+| `mp_safe_setup`, `mp_loop_split`, `mp_loop_inv`, `mp_loop_lift`, `mp_check_terms`, `mp_safe_close` | steps of `mp_safe` |
 | `@[mp_auto]`, `@[mp_auto_fwd]` | lemmas and predicates for `mp_auto` |
 | `@[spec]` | a contract that `vcgen` uses |
 | `fmt_close`, `fmt_safe [defs]` and the walks `fmt_parsed`, `fmt_written`, `fmt_checked` | the proofs of generated format code |
@@ -167,7 +167,7 @@ contract is proved so; the same invariant given by hand is:
 mp def putEach2 (a : Arr UInt8 4) ensures events = byteWrites ω history a 4 ∧ exited = false
     : Unit := do
   for i in 0...<4 do
-    let _w := sysWriteS 1 (&a[i..i+%1])
+    let _w := sysWriteS 1 (&a[i...<i+%1])
   ()
 
 mp prove putEach2.spec := by
@@ -214,7 +214,9 @@ The steps of `mp_safe` are also tactics of their own, for a proof that needs to 
 the invariant that the cells of its slices stay full when it carries a slice, and otherwise for
 every state. `mp_loop_inv` is that slice invariant alone, and `mp_loop_lift` carries it through an
 inner loop that writes the slice. `mp_check_terms` fails when one of the terms after `using` does
-not elaborate.
+not elaborate. `mp_safe_close [c, …]` closes a goal about the obligations of a callee `g` by
+applying one of the terms `c`, trying those named `g.Safe'` before the others, and `mp_safe … using`
+runs it with the terms after `using`.
 
 ## Contracts at calls
 

@@ -43,7 +43,7 @@ The following table lists every command, tactic and attribute, with the part tha
 | `mp prove` | [proofs.md](proofs.md) |
 | `mp cost f ≤ C := proof`, `mp_cost_static` | [../design/resources.md](../design/resources.md) |
 | `mp_auto`, `mp_safe`, `mp_inst_posts`, `mp_vcgen_post` | [proofs.md](proofs.md) |
-| `mp_safe_setup`, `mp_loop_split`, `mp_loop_inv`, `mp_loop_lift`, `mp_check_terms` | [proofs.md](proofs.md) |
+| `mp_safe_setup`, `mp_loop_split`, `mp_loop_inv`, `mp_loop_lift`, `mp_check_terms`, `mp_safe_close` | [proofs.md](proofs.md) |
 | `fmt_close`, `fmt_safe`, `fmt_parsed`, `fmt_written`, `fmt_checked`, `fmt_field`, `fmt_skipped`, `fmt_full`, `fmt_pre`, `fmt_norm`, `fmt_split`, `fmt_mp`, `fmt_le`, `fmt_junk` | [proofs.md](proofs.md) |
 | `@[mp_auto]`, `@[mp_auto_fwd]`, `@[spec]` | [proofs.md](proofs.md) |
 | `#mp_cost`, `#mp_analyse`, `#mp_report` | [tools.md](tools.md) |
@@ -69,6 +69,7 @@ An option is set for one definition with `set_option … in`, or for the rest of
 | `mp.flow.seedBug` | `0` | [definitions.md](definitions.md) |
 | `mp.opt.inline`, `mp.opt.fold`, `mp.opt.dce`, `mp.opt.strength` | `true` | [tools.md](tools.md) |
 | `mp.regalloc` | `true` | [tools.md](tools.md) |
+| `mp.fnTable` | `true` | [tools.md](tools.md) |
 
 ## Library
 

@@ -35,13 +35,13 @@ structure Log (T : Type) (n : Nat) where
 deriving Data
 section
 variable (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat)
-mp def Log.add (l : &mut Log T n) (v : T) requires l.len.toNat < n
-    ensures l'.len = l.len + 1 : Unit := do
+mp def Log.add (l : &mut Log T n) (v : T) requires l.len < n
+    ensures l'.len = l.len +% 1 : Unit := do
   l.items[l.len] := v
   l.len := l.len +% 1
 end
 mp def logBoth (a : &mut Log UInt64 4) (b : &mut Log UInt8 16) (c : UInt64)
-    requires a.len.toNat < 4 ∧ b.len.toNat < 16 : Unit := do
+    requires a.len < 4 ∧ b.len < 16 : Unit := do
   let _ := Log.add (&mut a) c
   Log.add (&mut b) c.toUInt8
 ```
@@ -61,8 +61,9 @@ is also reported, because nothing then shows that the call meets it.
 
 The compiler sees only closed programs, in which every variable has been given. Each instance
 is therefore compiled into its own code, and no call is dispatched at run time. A call of an
-instance names it by its arguments, as in `Log.add$4`, so the same instance has one name in every
-module that calls it.
+instance names it by the definition's name followed by a key for each argument, which is the
+numeral of a natural number, the name of a constant or a hash of any other closed term, so the
+same instance has one name in every module that calls it.
 
 ## Interfaces
 

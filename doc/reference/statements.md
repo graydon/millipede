@@ -57,7 +57,7 @@ array or a slice. The index of an assigned element follows the same rules as a r
 fields through an exclusive reference:
 
 ```lean
-mp def rPush (r : &mut Ring) (c : UInt64) requires RInv r ∧ r.n.toNat < 8
+mp def rPush (r : &mut Ring) (c : UInt64) requires RInv r ∧ r.n < 8
     ensures RInv r' : Unit := do
   let k := Pool8.alloc! (&mut r.pool) c
   let i := r.n
@@ -79,7 +79,7 @@ part may be another `if`, and as a statement it may be left out, in which case n
 
 ```lean
 mp def enter (d : &mut Depth) requires d.cur < 8 ∧ d.max ≤ 8
-    ensures d'.cur = d.cur + 1 ∧ d'.max ≤ 8 : Unit := do
+    ensures d'.cur = d.cur +% 1 ∧ d'.max ≤ 8 : Unit := do
   d.cur := d.cur + 1
   if d.max < d.cur then d.max := d.cur
 ```

@@ -1,6 +1,7 @@
 import Examples.Httpd.Server
 import Millipede.Meta.Cost
 import Millipede.Top.Compile
+import Examples.Httpd.CostLib
 
 /-!
 # The cost of `scan` and the server's step bound
@@ -12,10 +13,11 @@ inside a loop over up to 1024 lines, so its static bound charges about 1024 time
 of `scan` where a run makes at most a few per byte of the request.
 
 `scan.costWithin` bounds the steps of a run of `scan` by the static cost of the same term with its
-loop's count `hi - lo + 2`, for every cost model. `httpd.stepBound.Statement` is the bound of
-100,000,000 steps per reactor step of the server under `X64.κ` that the contracts of `scan` give
-when the bytes that the scans of one step search are summed over the request.
-`CompilePath.Statement` carries such a bound on the source's steps to the machine.
+loop's count `hi - lo + 2`, for every cost model, and `scan.costFirst` by the count `r - lo + 2`,
+where `r` is the index the search returns, which is `scan`'s cost contract. `scanAt κ m` is the
+static cost of a search whose loop runs `m` times. The contracts of the functions that read the
+header block charge each search by `scanAt`, which bounds a reactor step of the server by
+100,000,000 steps under `X64.κ` (Examples/Httpd/StepCost.lean).
 -/
 
 namespace Httpd
@@ -55,15 +57,95 @@ theorem scan.costWithin (N : Nat) (hN : N < 2 ^ 64) (κ : CostModel) (ω : Oracl
     · simp at hP; omega
     · simp [Exp.denote, Carry.set, Args.denote, Prim.denote, Atom.denote]
 
-/-- `scan`'s cost contract: a run searches at most the bytes from `lo` to `hi`. -/
-mp cost scan ≤ ((scan.exp N hN).withCount (hi.toNat - lo.toNat + 2)).cost κ .copy := by
-  intro N hN κ ω w s sl lo hi k want h
-  exact scan.costWithin N hN κ ω want k hi lo _ w (by simp [scan.req] at h; omega)
+/-- `scan` stops at its result: a run takes at most the steps that the static cost charges the same
+term with its loop's count `r - lo + 2`, where `r` is the first index from `lo` whose byte is in
+the class, or `hi`. -/
+theorem scan.costFirst (N : Nat) (hN : N < 2 ^ 64) (κ : CostModel) (ω : Oracle)
+    (want : Bool) (k : Cls) (hi lo sl : UInt64) (s : Slots UInt8 N) (w : World)
+    (h : lo.toNat ≤ hi.toNat ∧ hi.toNat ≤ sl.toNat) :
+    ((scan.exp N hN).exec ω κ .copy
+        (.cons want (.cons k (.cons hi (.cons lo (.cons sl (.cons s .nil)))))) w).steps ≤
+      ((scan.exp N hN).withCount (firstFrom ((Format.Slots.bytes s sl.toNat).take hi.toNat)
+        lo.toNat (fun c => inCls k c == want) - lo.toNat + 2)).cost κ .copy := by
+  unfold scan.exp
+  simp only [Exp.withCount]
+  refine Exp.let_steps_le_cost _ _ _ _ _ _ _ _ ?_
+  refine Exp.let_steps_le_cost _ _ _ _ _ _ _ _ ?_
+  refine Exp.let_steps_le_cost _ _ _ _ _ _ _ _ ?_
+  refine Exp.loop_steps_le_count _ _ _ _ _ _ _ _ _ _ _ _
+    (fun i (st : Ty.unit.carrier × (Ty.tup [.bool, .u64]).carrier) => st.2.1 = false →
+      lo.toNat + i ≤ firstFrom ((Format.Slots.bytes s sl.toNat).take hi.toNat) lo.toNat
+        (fun c => inCls k c == want)) ?_ ?_ ?_
+  · intro _; exact le_firstFrom _ _ _
+  · intro i st w hP hc
+    obtain ⟨u, d, x, uu⟩ := st
+    cases d
+    · simp only [forall_const] at hP
+      by_cases ht : hi ≤ UInt64.ofNat i + lo
+      · simp [Exp.denote, Carry.set, Args.denote, Prim.denote, Atom.denote, ht, Place.set]
+      · simp [Exp.denote, Carry.set, Args.denote, Prim.denote, Atom.denote, ht, Place.set]
+        have hff := firstFrom_le (B := (Format.Slots.bytes s sl.toNat).take hi.toNat)
+          (lo := lo.toNat) (p := fun c => inCls k c == want) (by simp; omega)
+        simp only [List.length_take, Format.Slots.bytes_length] at hff
+        have hlt : lo.toNat + i < hi.toNat := by
+          rw [UInt64.le_iff_toNat_le, Nat.not_le, UInt64.toNat_add, UInt64.toNat_ofNat',
+            Nat.mod_eq_of_lt (a := i) (by have := hi.toNat_lt; omega),
+            Nat.mod_eq_of_lt (by have := hi.toNat_lt; omega)] at ht
+          omega
+        have hidx : (UInt64.ofNat i + lo).toNat = lo.toNat + i :=
+          idx_toNat (d := i) (hi := hi) (by omega)
+        simp only [Atom.denote, Env.get, clsHas.exp_denote, Place.get, clsHas.post, hidx]
+        cases hm : (inCls k ((s.cell (lo.toNat + i)).getD default) == want)
+        · intro _
+          refine Nat.lt_of_le_of_ne hP fun he => ?_
+          have hlen : firstFrom ((Format.Slots.bytes s sl.toNat).take hi.toNat) lo.toNat
+              (fun c => inCls k c == want) < ((Format.Slots.bytes s sl.toNat).take hi.toNat).length := by
+            rw [← he]; simp only [List.length_take, Format.Slots.bytes_length, Nat.add_eq]; omega
+          have := firstFrom_at hlen
+          rw [← he] at this; simp only [Nat.add_eq] at this
+          rw [List.getElem?_take_of_lt hlt, bytes_get (by omega)] at this
+          rw [show (default : UInt8) = 0 from rfl] at hm
+          rw [hm] at this; exact absurd this (by simp)
+        · simp
+    · simp [Exp.denote, Carry.set, Args.denote, Prim.denote, Atom.denote] at hc
+  · intro i st w hP hm
+    obtain ⟨u, d, x, uu⟩ := st
+    cases d
+    · simp at hP; omega
+    · simp [Exp.denote, Carry.set, Args.denote, Prim.denote, Atom.denote]
 
-/-- The server's reactor steps each take at most 100,000,000 steps of the source semantics under
-`X64.κ`, for every oracle. The static bound `httpd.stepCost` is 27,228,940,954. -/
-def httpd.stepBound.Statement : Prop :=
-  ∀ (ω : Oracle) (k : Nat), httpd.stepSteps ω X64.κ (k + 1) ≤ 100000000
+/-- `scan`'s cost contract: a run searches the bytes from `lo` up to its result. -/
+mp cost scan ≤ ((scan.exp N hN).withCount (result.1.toNat - lo.toNat + 2)).cost κ .copy := by
+  intro N hN κ ω w s sl lo hi k want h
+  have hp := scan.post N hN s sl lo hi k want (by simpa [scan.req] using h)
+  simp only [scan.exp_denote]
+  rw [← hp.2.2]
+  exact scan.costFirst N hN κ ω want k hi lo sl s w (by simp [scan.req] at h; omega)
+
+/-- The static cost of a search whose loop runs `m` times, which does not depend on the
+capacity of the slice. -/
+def scanAt (κ : CostModel) (m : Nat) : Nat := ((scan.exp 0 (by decide)).withCount m).cost κ .copy
+
+theorem scanAt_eq (N : Nat) (hN : N < 2 ^ 64) (κ : CostModel) (m : Nat) :
+    ((scan.exp N hN).withCount m).cost κ .copy = scanAt κ m := rfl
+
+theorem scanAt_mono (κ : CostModel) {a b : Nat} (h : a ≤ b) : scanAt κ a ≤ scanAt κ b :=
+  Exp.withCount_cost_mono κ h .copy _
+
+/-- A search charged as one whose loop runs `m` times. -/
+abbrev scanOv (κ : CostModel) (m : Nat) : String → Option Nat := ovAt "Httpd.scan" (scanAt κ m)
+
+/-- The steps of a search from `lo` to `hi` are at most those of one whose loop runs
+`hi - lo + 2` times. -/
+theorem scan_steps_le (N : Nat) (hN : N < 2 ^ 64) (κ : CostModel) (ω : Oracle) (hb : Hb)
+    (want : Bool) (k : Cls) (hi lo sl : UInt64) (s : Slots UInt8 N) (w : World) {m : Nat}
+    (h : lo.toNat ≤ hi.toNat) (hm : hi.toNat - lo.toNat + 2 ≤ m) (hhb : hb = .copy) :
+    ((scan.exp N hN).exec ω κ hb
+        (.cons want (.cons k (.cons hi (.cons lo (.cons sl (.cons s .nil)))))) w).steps ≤
+      scanAt κ m := by
+  subst hhb
+  exact Nat.le_trans (scan.costWithin N hN κ ω want k hi lo _ w h)
+    (by rw [scanAt_eq]; exact scanAt_mono κ hm)
 
 /-! ## Checks
 
@@ -79,11 +161,8 @@ def scanSteps (lo hi : UInt64) : Nat :=
   ((scan.exp 64 (by decide)).exec ⟨fun _ _ => ⟨0, []⟩⟩ X64.κ .copy
     (.cons true (.cons (Cls.byte 13) (.cons hi (.cons lo (.cons 64 (.cons costBuf .nil)))))) World.init).steps
 
-/-- The static cost of `scan` with its loop's count `m`, under `X64.κ`. -/
-def scanAt (m : Nat) : Nat := ((scan.exp 64 (by decide)).withCount m).cost X64.κ .copy
-
-#guard scanSteps 3 40 ≤ scanAt (40 - 3 + 2)
-#guard !(scanSteps 3 40 ≤ scanAt 2)
-#guard 10 * scanAt (5 - 3 + 2) < (scan.exp 64 (by decide)).cost X64.κ .copy
+#guard scanSteps 3 40 ≤ scanAt X64.κ (40 - 3 + 2)
+#guard !(scanSteps 3 40 ≤ scanAt X64.κ 2)
+#guard 10 * scanAt X64.κ (5 - 3 + 2) < (scan.exp 64 (by decide)).cost X64.κ .copy
 
 end Httpd

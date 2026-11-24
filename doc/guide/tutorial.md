@@ -394,7 +394,7 @@ mp def finish (r : &mut Br) requires BrInv r ensures BrInv r' : Unit := do
   if r.d.cur == 0 then
     r.out[0] := digit r.d.max
     let _w := bWrite 1 "balanced, max depth "
-    let _v := bWriteS 1 (&r.out[0..2])
+    let _v := bWriteS 1 (&r.out[0...<2])
     let _x := bExit 0
   else fail 12
 /-- One input byte. -/
@@ -416,7 +416,7 @@ mp def brStep (r : &mut Br) requires BrInv r ensures BrInv r' : Unit := do
 ```
 
 A string can be passed only to an extern, which is why `fail` chooses among four calls to
-`bWrite`. `bWriteS` writes a slice of a byte array, `&r.out[0..2]`. `brStep` is proved from its
+`bWrite`. `bWriteS` writes a slice of a byte array, `&r.out[0...<2]`. `brStep` is proved from its
 callees' contracts. When `underBudget` returns `true`, fewer than 1024 bytes have been seen, so
 `r.seen + 1` cannot overflow. The program itself is declared with `mp program`:
 

@@ -153,12 +153,12 @@ from `lo` up to, but not including, `hi`. A slice is only borrowed or passed by 
 its elements, so `&a` for `a : Arr T n` passes `&a[0...<n]`.
 
 ```lean
-mp def sumToks (a : Arr UInt8 64) (len : UInt64) requires len.toNat ≤ 64 : UInt64 := do
+mp def sumToks (a : Arr UInt8 64) (len : UInt64) requires len ≤ 64 : UInt64 := do
   let mut pos := 0
   let mut sum := 0
   for k in 0...<64 do
     if pos ≥ len then break
-    let e := tokEnd (&a[0..len]) pos
+    let e := tokEnd (&a[0...<len]) pos
     let v := if pos ≤ e && e ≤ len then parseNum (&a[pos...<e]) else 0
     sum := sum +% v
     pos := e +% 1
@@ -190,7 +190,7 @@ obligation `i ≠ j`. The callee receives a reference to a pair and uses its fie
 
 ```lean
 mp def swapVia (a0 : Arr UInt64 4) (i j : UInt64)
-    requires i.toNat < 4 ∧ j.toNat < 4 ∧ i.toNat ≠ j.toNat : Arr UInt64 4 := do
+    requires i < 4 ∧ j < 4 ∧ i ≠ j : Arr UInt64 4 := do
   let mut a := a0
   let _ := swapPair (&mut (a[i], a[j]))
   a

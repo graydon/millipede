@@ -24,8 +24,8 @@ gives the cost of each kind of operation. `#mp_cost f with κ` prints the value 
 the given cost model. From `Tests/MpDef.lean`:
 
 ```lean
-#mp_cost clampAdd                      -- cost clampAdd ≤ κ.atom + κ.ite + 2 * κ.let_ + 2 * κ.prim + 2 * κ.word
-#mp_cost clampAdd with CostModel.ones  -- cost clampAdd ≤ 8
+#mp_cost clampAdd                      -- cost clampAdd ≤ κ.atom + κ.ite + 2 * κ.let_ + 2 * κ.prim + κ.word
+#mp_cost clampAdd with CostModel.ones  -- cost clampAdd ≤ 7
 ```
 
 ## #mp_analyse
@@ -86,7 +86,10 @@ message that names the construct. From `Tests/Tutorial.lean`:
 The options `mp.opt.inline`, `mp.opt.fold`, `mp.opt.dce` and `mp.opt.strength` switch the Core
 optimisation pass of that name on or off, and all four are on by default. The option
 `mp.regalloc`, also on by default, controls register allocation before instruction selection. The
-correctness theorem covers every setting of these options.
+correctness theorem covers every setting of these options. The option `mp.fnTable`, on by default,
+makes `mp program` build the table of the program's named functions, from which the compiler
+checks, optimises and lowers each function once; without the table, a callee is lowered at each of
+its calls.
 
 ## #mp_emit
 

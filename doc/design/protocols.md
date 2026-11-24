@@ -1,8 +1,8 @@
 # Protocols
 
 This document describes how Millipede states and checks that a program follows a protocol, such
-as the lifecycle of a file handle or the exchange of messages with a peer. Typestate on handles is
-built, and the rest is a plan.
+as the lifecycle of a file handle or the exchange of messages with a peer. Typestate on handles
+and the refinement of a machine by a reactor are built, and global types are a plan.
 
 A protocol position can live in a type or in run-time data. A position in a type is checked by
 the type checker at each operation, which suits a lifecycle that starts and ends inside one

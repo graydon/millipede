@@ -14,3 +14,9 @@ import Examples.Httpd.Main
 import Examples.Httpd.Flow
 import Examples.Httpd.Cost
 import Examples.Httpd.Policy
+import Examples.Httpd.LineCost
+import Examples.Httpd.HeaderCost
+import Examples.Httpd.ParseCost
+import Examples.Httpd.HeadersCost
+import Examples.Httpd.CostCalls
+import Examples.Httpd.StepCost

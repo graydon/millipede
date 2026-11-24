@@ -26,9 +26,11 @@ def CompileSound.Statement (compile : Program → Target → Except String ByteA
 Two theorems prove it for Millipede's compiler `compile`. `Millipede.compile_sound` proves
 `CompileSound.Statement compile x64Linux`, and `Millipede.compile_sound_arm64` proves
 `CompileSound.Statement compile arm64Linux`. Neither has hypotheses. A third theorem,
-`Millipede.compileWith_sound`, proves the statement on both targets for every setting of the
-compiler's options, so it also covers code compiled with the optimisation passes or register
-allocation turned off.
+`Millipede.compileWith_sound`, proves the statement on both Linux targets for every setting of
+the compiler's options, so it also covers code compiled with the optimisation passes or register
+allocation turned off. For arm64 macOS the statement is open. For x64 Windows it is false, because every failed call
+returns `2^64 - 1`, and a statement restricted to the oracles whose results the Windows
+functions can report is open.
 
 ## Programs, oracles and traces
 
@@ -37,7 +39,7 @@ which runs once and builds the root, and `step`, which then runs forever and upd
 each time. One run of `init` or of `step` is a reactor step, and the reactor steps are numbered
 from 0, which is `init`. A program stops only when it calls `exit`.
 
-A program affects the world only through extern calls, which today are the Linux system calls
+A program affects the world only through extern calls, which today are the system calls
 `read`, `write` and `exit`. An event is the record of one extern call: its name, its word
 arguments, the bytes of the buffers it reads, its result word and the bytes it writes. The trace
 of a run is the list of its events in order.
@@ -168,8 +170,8 @@ below except scripts/x64-encode-check.sh is shown to catch seeded bugs, either w
 | instruction-set model | scripts/cosim.sh runs random instruction sequences, with every addressing form the selector emits, on the host's x64 processor and compares the registers, flags and memory with the model | scripts/a64-cosim.sh runs random instruction sequences under `qemu-aarch64`, some with system calls, and compares the registers, flags, memory, faults, output and exit code with the model |
 | instruction encodings | scripts/x64-encode-check.sh checks that GNU objdump reads the bytes as the model does | scripts/a64-encode-check.sh checks the bytes against `llvm-mc` and objdump |
 | loader model | scripts/elf-check.sh checks files with `readelf`, runs them natively and under `qemu-x86_64`, and checks that corrupted files are refused | scripts/a64-elf-check.sh checks files with `readelf`, `eu-elflint`, ld.lld and GNU ld; scripts/loader-a64.sh compares the model's initial state with that of `qemu-aarch64` under gdb |
-| PE32+ loader model, which no target uses yet | scripts/pe-check.sh compares files with `llvm-readobj` and with files made by `lld-link`, runs them under wine, and checks that corrupted files are refused; no file has run on Windows, and wine accepts files that Windows refuses | none |
-| Mach-O loader model, used by no target yet | none | scripts/macho-check.sh checks files with `llvm-readobj`, `llvm-otool`, `llvm-objdump`, an independent Python checker that recomputes the signature, and ld64.lld, and checks that corrupted files are refused; the three good files ran as expected on an arm64 Mac once, by hand |
+| PE32+ loader model and the model of kernel32.dll | scripts/pe-check.sh compares files with `llvm-readobj` and with files made by `lld-link`, runs them under wine, and checks that corrupted files are refused; no file has run on Windows, and wine accepts files that Windows refuses | none |
+| Mach-O loader model and the macOS system-call model | none | scripts/macho-check.sh checks files with `llvm-readobj`, `llvm-otool`, `llvm-objdump`, an independent Python checker that recomputes the signature, and ld64.lld, and checks that corrupted files are refused; the three good files ran as expected on an arm64 Mac once, by hand |
 | system linker on Millipede's relocatable objects, not modelled | scripts/elfrel-check.sh links three programs with GNU ld and ld.lld, runs them natively and compares them with Millipede's own executables; the files are checked with `readelf`, `llvm-readobj`, an independent Python reader and the section flags GNU as gives | the same with GNU ld and ld.lld, run under `qemu-aarch64`; a C object calls into Millipede code and a hand-made object calls a C function on both machines |
 | system-call model | scripts/mpc-check.sh and scripts/differential.sh run compiled programs natively | `MP_TARGET=arm64-linux scripts/mpc-check.sh` and scripts/differential-a64.sh run compiled programs under `qemu-aarch64` |
 | Lean's compiler | the differential suites compare compiled functions with independent reference implementations | the same suites, compiled for arm64 |

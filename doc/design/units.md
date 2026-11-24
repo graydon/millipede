@@ -59,7 +59,7 @@ from the tutorial compares a count of bytes with a budget given in kibibytes:
 
 ```lean
 mp def underBudget (seen : Q byte) (cap : Q KiB) requires cap ≤ 64
-    ensures result = true → seen.toNat < cap.toNat * 1024 : Bool :=
+    ensures result = true → seen < cap * 1024 : Bool :=
   seen < cap.to byte
 ```
 

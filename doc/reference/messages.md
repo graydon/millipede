@@ -67,7 +67,7 @@ The tests are in `Tests/MpDef.lean`, `Tests/MpDef2.lean` and `Tests/Bytes.lean`.
 ## Places, references and linear values
 
 The tests are in `Tests/Tutorial.lean`, `Tests/MpDef.lean`, `Tests/MpDef2.lean`,
-`Tests/LoopRef.lean` and `Tests/Lib.lean`.
+`Tests/LoopRef.lean`, `Tests/Lib.lean` and `Tests/Sugar.lean`.
 
 | message | meaning |
 |---|---|
@@ -83,6 +83,8 @@ The tests are in `Tests/Tutorial.lean`, `Tests/MpDef.lean`, `Tests/MpDef2.lean`,
 | `` `x` is not mutable: declare it with `let mut` … `` | only a `let mut` variable or an `&mut` reference can be assigned |
 | ``cannot write `x` here: it is bound outside the current block …`` | write the assignment as a statement, not inside the value of a `let` |
 | `` `p` shadows the reference `p`; choose another name `` | a reference cannot be shadowed |
+| ``the slice `a[lo:hi]` is written `a[lo...<hi]` `` | a slice is written with the range `lo...<hi` |
+| `` `&mut` needs a place; a call's value can only be passed by a shared reference `` | a call's value is held in a temporary, which only `&` can borrow |
 
 ## Capabilities and handles
 
@@ -101,12 +103,13 @@ The tests are in `Tests/Tokens.lean`.
 
 ## Blocks and loops
 
-The tests are in `Tests/DoNotation.lean` and `Tests/MpDef.lean`.
+The tests are in `Tests/DoNotation.lean`, `Tests/MpDef.lean` and `Tests/Sugar.lean`.
 
 | message | meaning |
 |---|---|
 | `the upper bound of a loop must be a size expression …` | write a literal, a constant, `s.len`, arithmetic of those, or `min e N` |
 | `an inclusive upper bound must be below 2^64 - 1 …` | the counter would wrap around |
+| ``the loop range `lo...hi` is written `lo...<hi` `` | a loop runs over `lo...<hi` or `lo...=hi` |
 | ``the counter `i` shadows the variable `i`, which the loop body assigns …`` | rename the counter |
 | ``linear variable `e` is bound outside this loop and used inside it …`` | a loop may run any number of times |
 | ``the loop condition must not use the linear variable `x` `` | the leading `if c then break` reads a linear variable |
@@ -145,5 +148,5 @@ The tests are in `Tests/Driver.lean`.
 |---|---|
 | ``refused: `p.safe` is not proved. … Missing: …`` | prove what the message names |
 | ``refused: `p.safe` depends on [sorryAx] …`` | the proof is incomplete or has errors |
-| `unknown target 'arm65' (known: x64-linux, arm64-linux)` | the third argument of `#mp_compile` names no target |
+| `unknown target 'arm65' (known: x64-linux, arm64-linux, x64-windows, arm64-macos)` | the third argument of `#mp_compile` names no target |
 | ``compile refused `p`: …`` | the compiler cannot translate a construct of the program, named in the message |

@@ -2,7 +2,8 @@
 
 Millipede is an experiment and a proof of concept in the design of low-level programming
 languages. It consists of a small language embedded in Lean 4, a compiler from that language to
-static x64 and arm64 Linux executables, and a proof in Lean that the compiler is correct.
+static x64 and arm64 Linux executables and to x64 Windows and arm64 macOS executables, and a
+proof in Lean that the compiler is correct for the Linux targets.
 
 ## Motivation and hypotheses
 
@@ -72,12 +73,13 @@ rests on a trusted base, which is the models of the two instruction sets, of the
 calls and of the ELF loader, Lean's kernel, and Lean's compiler, which runs `compile`. Tests compare
 each model with qemu, GNU and LLVM tools, and the host's x64 processor and kernel. No page of
 an image is both writable and executable, which the proof uses and the Linux kernel also enforces,
-so an error in an instruction-set model cannot make the code change. The images import nothing.
+so an error in an instruction-set model cannot make the code change. The Linux images import
+nothing.
 
 The ledger names the program, the system calls it makes, the trusted models with the evidence
 for each, the theorem that covers the bytes, and the stack and instruction bounds. The compiler
 favours code that is simple to prove over code that is small or fast. On a small filter its code
-is 7 to 12 times the size of the code of `gcc -O2`, and on arm64 it executes 5.6 times as many
+is 3.9 to 5.3 times the size of the code of `gcc -O2`, and it executes 1.7 to 1.9 times as many
 instructions.
 
 ## Proofs of programs

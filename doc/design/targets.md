@@ -1,13 +1,17 @@
 # Targets
 
-Millipede compiles for two targets, x64 Linux and arm64 Linux. A target is a Lean value of type
-`Target` that bundles an instruction-set model, a model of the Linux system calls on that
-instruction set, an executable format with its loader model, a cost model and a frame model. The
+Millipede compiles for four targets, x64 Linux, arm64 Linux, x64 Windows and arm64 macOS. A
+target is a Lean value of type `Target` that bundles an instruction-set model, a model of the
+system calls on that instruction set, an executable format with its loader model, a cost model
+and a frame model. The
 compiler and its proofs are written once for every target, so this document describes only what
 each target supplies.
 
-Both targets produce static ELF executables that call the kernel directly with three system
-calls, `read`, `write` and `exit`. They use no C library and no dynamic linking.
+A program reaches the system only through three system calls, `read`, `write` and `exit`. The two Linux targets
+produce static ELF executables that call the kernel directly and use no C library and no dynamic
+linking. The Windows target writes a PE32+ console image and the macOS target a Mach-O
+executable, and each reaches the system through a routine that the compiler adds to the
+program.
 
 ## ISA models
 
@@ -56,7 +60,7 @@ from memory, passes the call to the oracle, writes the bytes the oracle returns 
 buffer, and writes the result word back. A call with an unknown number, or a buffer the program
 cannot read, leaves the machine stuck. After `exit` the machine stays where it is.
 
-The two targets differ only in where these things are.
+The two Linux targets differ only in where these things are.
 
 | | x64 Linux | arm64 Linux |
 |---|---|---|
@@ -71,10 +75,21 @@ address, `0x7ffffffff000` on x64 and `0x7fffff0000` on arm64. Linux places the s
 address, but compiled code never observes an address, so the model's fixed choice cannot be
 seen.
 
+The x64 Windows and arm64 macOS targets select every program as for the Linux target of the same
+instruction set and then replace each system-call instruction by a call of a routine, so
+selection, register allocation and the budget check are those of Linux. On Windows, which has
+no stable system-call numbers, each `syscall` becomes `call mp_win_sys`. That routine takes the
+Linux number and arguments and calls `ExitProcess`, `GetStdHandle`, `WriteFile` or `ReadFile` of
+kernel32.dll through the import address table by the Windows x64 calling convention, and it
+returns the count on success and `2^64 - 1` on any failure. On macOS each `svc #0` becomes
+`bl mp_mac_sys`, which makes the macOS call with `svc #0x80`, the macOS number in `x16`, and
+negates the result when the call fails, so the result is the Linux one. Both images start with a
+sequence that sets every register but the stack pointer to zero and then jumps to `main`.
+
 ## The internal calling convention
 
 Calls between Millipede functions use a convention of Millipede's own, which is the same in
-shape on both targets. A function with a frame of `F` slots reserves its frame on entry, and slot
+shape on both instruction sets. A function with a frame of `F` slots reserves its frame on entry, and slot
 `x` is the word at `sp + 8x`. On x64 the return address lies just above the frame. On arm64 the
 frame also holds the saved link register `x30`, and its size is rounded up to a multiple of 16
 bytes, or of 4 KiB from 510 slots on, so that one instruction can reserve it.
@@ -90,7 +105,7 @@ locations. x64 returns up to eight words in `rax`, `rcx`, `rdx`, `rsi`, `rdi`, `
 A register location is a frame slot that register allocation has placed in a machine register.
 The preserved ones are `rbx`, `rbp` and `r12` to `r14` on x64 and `x19` to `x28` on arm64, which
 nothing else uses, and they are saved through the callee's frame. The caller-saved ones are
-`r8`, `r9`, `r10`, `rdi`, `rsi` and `rdx` on x64 and `x4` to `x7`, `x10` to `x14`, `x8` and `x3`
+`r8`, `r9`, `r10`, `rdi`, `rsi` and `rdx` on x64 and `x4` to `x7`, `x10` to `x14`, `x8` and
 `x0` to `x3` on arm64. A call destroys them all; an extern call destroys `rdi rsi rdx` on x64 (its
 arguments) and `x8`, `x0` to `x2` on arm64 (its number, arguments and result); a division
 destroys `rdx` and a remainder `rdi rsi rdx` on x64. Each holds only values live across no
@@ -128,8 +143,8 @@ bound by a theorem. Both are described in [resources.md](resources.md).
 
 A format has a writer, which turns a linked image into the bytes of a file, and a loader model,
 which says what the operating system does with such a file. Three formats are built. Static
-ELF64 is the Linux format, which both targets use. PE32+ for x64 Windows and Mach-O for arm64
-macOS are built as formats only, and no target uses them yet. The ELF
+ELF64 is the format of both Linux targets, PE32+ that of x64 Windows, and Mach-O that of arm64
+macOS. The ELF
 writer emits an ELF header, one `PT_LOAD` program header per segment, and a `PT_GNU_STACK`
 header whose size is the stack the program needs and whose flags make the stack readable,
 writable and not executable. The file has no section headers.
@@ -144,7 +159,7 @@ valid, and loading the written bytes gives exactly the image's initial state.
 An image has up to three segments, each with one set of permissions: code that is readable and
 executable, constants that are only readable, and the static data that is readable and writable.
 No page is both writable and executable, so code never changes. The text starts at `0x400000` on
-both targets. x64 lays out segments in pages of 4 KiB. arm64 lays them out in pages of 64 KiB
+both Linux targets. x64 lays out segments in pages of 4 KiB. arm64 lays them out in pages of 64 KiB
 and pads each code and constant segment in the file to a whole page, so that kernels with 4, 16
 or 64 KiB pages all map the same bytes. The writable segment comes last, and its trailing zeros
 are left out of the file, since every kernel fills them with zeros.
@@ -217,7 +232,7 @@ entry symbol can be called from C.
 
 ## Adding a target
 
-A third target needs a `Target` value and a backend. The target needs an ISA model with its
+Another target needs a `Target` value and a backend. The target needs an ISA model with its
 laws, a system-call model, a format with its laws, a cost model and a frame model. The backend
 needs a selector that gives the block of each Lin instruction and the entry sequence of each
 function, a proof that each block simulates its Lin instruction, the instruction counts that
@@ -227,10 +242,9 @@ the correctness theorem for the new target.
 
 ## Planned
 
-The design calls for the C calling conventions of each platform, calls to and from C, Mach-O and PE
-executables, relocatable objects for a system linker, and macOS and Windows targets. Of these the
-PE32+ and Mach-O formats are built, and no target uses them, and ELF relocatable objects are
-built for the two Linux targets, with no driver option that writes them. See [../roadmap.md](../roadmap.md) and
+The design calls for the C calling conventions of each platform, calls to and from C, and
+relocatable objects for a system linker. ELF relocatable objects are built for the two Linux
+targets, with no driver option that writes them. See [../roadmap.md](../roadmap.md) and
 [deviations.md](deviations.md).
 
 ## Where this lives
@@ -243,7 +257,9 @@ built for the two Linux targets, with no driver option that writes them. See [..
 | x64: `X64.isa`, `X64.linux`, `X64.κ`, `X64.φ`, selection | Millipede/Target/X64/ |
 | arm64: `A64.isa`, `A64.linux`, `A64.κ`, `A64.φ` | Millipede/Target/A64/ |
 | arm64 selector with register locations | Millipede/RegAlloc/A64Reg.lean |
-| `x64Linux`, `arm64Linux`, `backends` | Millipede/Top/Compile.lean |
+| `x64Linux`, `arm64Linux`, `x64Windows`, `arm64MacOS`, `backends` | Millipede/Top/Compile.lean |
+| x64 Windows: `X64.Win.windows`, `mp_win_sys` | Millipede/Target/X64/Windows.lean |
+| arm64 macOS: `A64.Mac.macos`, `mp_mac_sys` | Millipede/Target/A64/MacOS.lean |
 | `Format`, ELF writer and loader model | Millipede/Object/Format.lean, Millipede/Object/Elf/ |
 | PE32+ writer and loader model, `Pe.win64` | Millipede/Object/Pe/ |
 | Mach-O writer, loader model and SHA-256 | Millipede/Object/MachO/ |

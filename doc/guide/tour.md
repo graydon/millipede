@@ -9,16 +9,13 @@ guide and the code disagree, the code is right.
 Each section after the first two has a part called "Currently works", on the code as it is, and a
 part called "Planned", on what the design asks for and the code does not have yet.
 
-Since the previous revision the guide adds what the theorem does not say (Section 2), capability
-tokens and typestate (5, 7), formats and a key-value server (11), new backend code (16, 17), three
-object formats (19) and how loose the bounds are (20).
-
 ## 1. The system at a glance
 
 Millipede is an experiment in the design of low-level languages for a time when language models
 write software and search it for bugs, and [goals.md](../design/goals.md) states its hypotheses.
-It consists of a small systems language embedded in Lean 4, a compiler from it to x64 and arm64
-Linux executables, and a proof that the compiler is correct. The compiler is an ordinary Lean
+It consists of a small systems language embedded in Lean 4, a compiler from it to executables for
+x64 and arm64 Linux, x64 Windows and arm64 macOS, and a proof that the compiler is correct for the
+two Linux targets. The compiler is an ordinary Lean
 function, and Lean checks the theorem that the bytes it produces make the same system calls as the
 source, with no C compiler, assembler, linker or runtime library in between. What the source should
 do is a separate theorem about each program, which Section 2.3 describes.
@@ -67,8 +64,8 @@ once for each target, and everything above it is shared.
 | `Millipede/Compile/` | the simulation framework, Flat, Lin, Asm, `lower`, `linearize`, the generic assembler, and their proofs |
 | `Millipede/RegAlloc/` | the register allocator, its checker, the live sets the selectors use, and the arm64 selector with register locations |
 | `Millipede/Target/` | the machine, ISA, ABI and target interfaces, the parts of selection shared by both ISAs, and in `X64/` and `A64/` each ISA's model, laws, selector and proof |
-| `Millipede/Object/` | `Obj`, `Image`, the linker, the ELF writer and its loader model, and the PE32+, Mach-O and ELF relocatable-object formats, which no target uses yet |
-| `Millipede/Lib/` | the allocator interface, arenas, a byte buffer, slice loops and capability tokens written in Millipede, and the standard units |
+| `Millipede/Object/` | `Obj`, `Image`, the linker, the ELF writer and its loader model, and the PE32+ and Mach-O formats of the Windows and macOS targets, and ELF relocatable objects |
+| `Millipede/Lib/` | the allocator interface, arenas, a byte buffer, slice loops, UTF-8 validation, decoding and encoding, and capability tokens written in Millipede, and the standard units |
 | `Millipede/Format/` | format descriptions, their parser and writer with theorems, and Millipede code for their leaves |
 | `Millipede/Top/` | the statement, `compile` and its backends, the soundness theorems, the driver's entries, examples, the ledger |
 | `Mpc.lean`, `Tests/`, `scripts/` | the driver, the Lean tests, and scripts that build and run binaries |
@@ -115,16 +112,20 @@ is assumed about the oracle, and everything else is the trusted base of Section 
 
 ### 2.3 Currently works
 
-There are two targets, `x64Linux` and `arm64Linux`, each an ISA model, Linux's system calls on that
-ISA, and static ELF64. `compile p t` runs the shared passes and checks, then the backend of `t`,
-which allocates registers, selects, checks the budget, assembles, links and writes the ELF file.
+There are four targets. `x64Linux` and `arm64Linux` are each an ISA model, Linux's system calls
+on that ISA, and static ELF64. `x64Windows` and `arm64MacOS` reuse the Linux backend of their ISA,
+replace each system call by a call of a routine that makes the platform's call, and write a PE32+
+or Mach-O image. `compile p t` runs the shared passes and checks, then the backend of `t`,
+which allocates registers, selects, checks the budget, assembles, links and writes the image file.
 
 The soundness proof is written once. A backend proves a short list of laws, chiefly that its
 writer's output loads back as the image's initial state and that its selected code simulates the
 lowered program from that state within the budget. One theorem composes these laws with the shared
 passes. The two headline theorems, `Millipede.compile_sound` and `Millipede.compile_sound_arm64`,
 are that theorem at the two backends. Both are proved with no hypotheses, so the compiler is correct
-on every program it accepts, for both targets, with no assumption beyond `Safe`. The audit checks
+on every program it accepts, for both Linux targets, with no assumption beyond `Safe`. For the macOS target the same statement is an open claim. For the Windows target it is false,
+because every failed call returns `2^64 - 1`, and a version restricted to the oracles that the
+Windows functions can report is open. The audit checks
 that both headlines have exactly the statement as their type. The x64 headline depends only on
 Lean's three standard axioms, and the arm64 one also on the axioms that `bv_decide` adds for its
 encoding lemmas.
@@ -176,7 +177,7 @@ theorems cannot check.
 The loader model places the stack below a fixed top, because compiled code never observes an address
 and address randomisation is not modelled. The oracle is not an assumption, but the kernel's effect
 on memory is, so for `read` the model assumes that the kernel writes at most the requested number of
-bytes. The x64 evidence comes from qemu, so it is evidence about qemu as much as about the model.
+bytes. The arm64 evidence comes from qemu, so it is evidence about qemu as much as about the model.
 The loader models of PE32+ and Mach-O, and the system linkers that link Millipede's relocatable
 objects, are trusted as well, but no theorem about a target rests on them yet. Every other part,
 from the elaborator to the ELF writer, is proved, or its output is checked by the kernel or by a
@@ -283,12 +284,16 @@ bound and the footprint are computed from the syntax. Every reactor step stays w
 its stack, and the trace only grows and stops growing after `exit`. Each step terminates, because
 there is no recursion and every loop is bounded, so the reactor step is the unit of cost.
 
-Where this lives: `Millipede/Core/Program.lean`.
+An abstract machine is a type of states with the calls and replies that each state allows. A theorem proved once shows
+that a program refines a machine, so every trace of the program is a trace of the machine, when a
+simulation relates the root to the machine's state and the contracts of `init` and `step` keep it.
+
+Where this lives: `Millipede/Core/Program.lean`, `Millipede/Top/Refine.lean`
+(`Program.Simulation.refines`).
 
 ### 6.2 Planned
 
-A blocking wait at the start of each step, and refinement, in which every trace of a program is
-proved to be a trace of an abstract machine, described in [protocols.md](../design/protocols.md).
+A blocking wait at the start of each step, described in [protocols.md](../design/protocols.md).
 
 ## 7. The checker: linearity and borrowing
 
@@ -326,7 +331,7 @@ positions; `Tests/Log.lean`.
 
 ### 7.2 Planned
 
-Transitions of a handle to one of several states, and a separate checker of information flow.
+Transitions of a handle to one of several states.
 
 ## 8. Types, layouts and quantities
 
@@ -371,7 +376,9 @@ mp def kindOf (c : UInt64) ensures result ≤ 3 : UInt64 := do
 
 Lean's parser reads the block, and Millipede translates it into Core. The one loop form is `for i
 in lo...<hi do`, whose upper bound has a static cap, and a jump out of a loop becomes a flag that
-the loop carries. Other forms of Lean's `do` blocks, such as `while`, are refused.
+the loop carries. Other forms of Lean's `do` blocks, such as `while`, are refused. Character
+literals, Lean constants of a word type, `match` on numerals and characters with a last arm `_`,
+and `==` on enums are elaborated to the terms that would be written without them.
 
 The elaborator converts the body to a named A-normal form, runs the checks of linearity and
 borrowing on names so that errors point at the source, and emits the Core term `f.exp`. It then
@@ -406,7 +413,9 @@ loops and uses the callees' contracts, then `mp_auto`, which calls `grind`. A go
 open is left for `mp prove f.safe := …`.
 
 A clause `ensures Q` states a postcondition over the result and the final values of the `&mut`
-parameters. It is proved as a `Std.WP` triple about `f` and registered for `vcgen`, so a caller's
+parameters, in which a word reads as the natural number it stands for, so `x + y ≤ n` is a
+statement about the mathematical sum. It is proved as a `Std.WP` triple about `f` and registered
+for `vcgen`, so a caller's
 proof uses the contract at each call and never unfolds the callee. The obligations and the contract
 are separate proofs, because the Core term carries the obligations and `f` does not.
 
@@ -430,8 +439,8 @@ Overflow, Analyse; `Millipede/Analysis/Sound.lean` (`Exp.an_sound`, `Exp.safe_of
 
 ### 10.2 Planned
 
-The obligations and the contract in one proof, contracts about events, and inputs to the analyser
-that it does not read yet. The limits of the automation are listed in
+The obligations and the contract in one proof, and inputs to the analyser that it does not read
+yet. The limits of the automation are listed in
 [open-claims.md](../open-claims.md).
 
 ## 11. Generic code, interfaces and the arena library
@@ -464,22 +473,24 @@ A format description `Fmt` describes a binary message built from integers, byte 
 pairs, counted repetitions and unions selected by a tag, and the model gives it a parser, a writer
 and a validator. For every description the parser reads back what the writer wrote, written bytes
 stay within a static size, a canonical description's parse consumes exactly the value's bytes, and
-the validator accepts what the parser accepts. Millipede code for the integer and length-prefixed
-leaves is proved against the model, and a key-value server `kvsrv` composed from it by hand is
-proved to answer each request as the model's parser, the store and the model's writer say. It runs
-on both targets against an independent reference, and its event trace is not specified.
+the validator accepts what the parser accepts. Millipede code for every leaf is proved against the
+model, and the command `mp format` generates the parser, writer and validator of a structure from
+a description and proves their contracts against it. A key-value server `kvsrv` built on generated
+code is proved to refine an abstract key-value store for every behaviour of its peer, and this is
+carried to the bytes. An HTTP server in Examples/Httpd is proved safe, and its parsers of the
+request line and the headers are proved to return what their specifications say.
 
 Where this lives: `Millipede/Meta/Iface.lean`; `Millipede/Lib/`: Alloc, Pool, Bump, Bitmap,
 ByteBuf, Slice; `Millipede/Top/`: Requests, Tally; `Millipede/Format/`: Model, Theorems
-(`Fmt.parse_write`, `Fmt.valid_iff`), Code; `Tests/FormatKVSrv.lean` (`srvStep.spec`);
+(`Fmt.parse_write`, `Fmt.valid_iff`), Code; `Millipede/Meta/FormatGen.lean`;
+`Tests/FormatKVSrv.lean` (`srvStep.spec`), `Tests/KVRefine.lean` (`kvsrv_refines`);
 [modules.md](../design/modules.md).
 
 ### 11.2 Planned
 
 Brands for each arena value, the analyser and the numeric figures for generic code, which exist
-only at closed instances, and relations of cost and size in interfaces. For formats, code and its
-proof generated from a description, Millipede code for the other leaves, and the server's trace
-against its protocol. These are listed in [open-claims.md](../open-claims.md).
+only at closed instances, and relations of cost and size in interfaces. For formats, step bounds
+of generated code under every cost model. These are listed in [open-claims.md](../open-claims.md).
 
 ## 12. The simulation framework
 
@@ -513,7 +524,8 @@ Nothing beyond the passes that later sections plan, each of which comes with its
 
 Before lowering, `compile` rewrites the program with four Core passes. `inline` replaces a call
 whose body only reads its parameters with the body, the arguments substituted. `fold` evaluates a
-`let` of a constant, an `if` on a literal and a `match` on a literal. `dce` removes a `let` whose
+`let` of a constant and an `if`, `match` or `case` on a constant, which may be a literal, a
+primitive of literals or a small constructor of literals such as an enum variant. `dce` removes a `let` whose
 variable is unused and whose value has no effect. `strength` replaces division and remainder by a
 power of two with a shift and a mask.
 
@@ -521,6 +533,8 @@ Each pass proves two laws for every oracle, environment and world. The rewritten
 meaning as the original, value and world alike, and its obligations follow from the original's, so
 a pass may drop an obligation but never add one. A pass's result is kept only when its static cost
 and stack bound are no larger than the input's, which is decided when the program is compiled.
+The passes are also proved never to add steps to a run, so a bound on the steps the source takes
+holds for the optimised program too.
 
 A relation between the optimised program and the source transfers the four clauses back, so the
 theorem still speaks of the program the user wrote. If the rest of the pipeline refuses the
@@ -570,6 +584,11 @@ and slots that represent the environment, the lowered code reaches a state with 
 cost semantics, the clock advanced by exactly its steps, the destination representing the value, and
 everything outside the destination and the term's writable variables unchanged, or else it halts
 after `exit`. The proof is by induction on the term, with one lemma for each construct.
+
+A program made by `mp program` carries a table of its named functions, and the frontend checks,
+optimises and lowers each of them once. A reference parameter is passed as one address, or as two
+when it is a pair that the callee uses only through its fields, so the callee alone fixes how its
+parameters are passed and it is lowered once whatever places its callers pass.
 
 `compile` refuses a few constructs rather than make a claim about them, each with a message that
 names it, and [open-claims.md](../open-claims.md) lists them.
@@ -623,12 +642,10 @@ function, position, memory, world and clock at every step and every mapped slot'
 location. Its stack bound is no larger. When the checker refuses, `compile` keeps the program as it
 was, so a bug in the allocator costs speed, never correctness.
 
-The default is six register locations on both targets. Against allocation off, it removes about two
-fifths of the static instructions on x64 and a third on arm64, a quarter of the executed
-instructions, and two thirds of the stack. On arm64 an option adds up to nine caller-saved
-registers as locations for values that are not live across a call, and a check refuses a value
-live in a register that an instruction destroys. This is proved and off by default, and the same
-for x64 is in progress.
+By default `compile` uses six preserved register locations on arm64 and five on x64, where `r15`
+holds the data region's address, and caller-saved registers, six on x64 and fourteen on arm64, as
+locations for values that are not live across a call. A check refuses a value live in a register
+that an instruction destroys.
 
 Where this lives: `Millipede/RegAlloc/`: Alloc (the allocator), Check, Sound
 (`RegAlloc.lockOfCheck`, `check_stackBytes`), Lock (`Lock.id`); figures in
@@ -645,10 +662,11 @@ Nothing specific beyond the backend work of Section 17.
 Each Lin instruction becomes a fixed block of machine instructions. An operand or result in a
 register location is used in place, and any other goes through a scratch register to or from its
 frame word. Lin's data region becomes a zero-initialised region called `mp_mem`, externs
-become Linux system calls, and every reference to code or data is relative to the program counter.
+become Linux system calls, which the Windows and macOS targets then replace by calls of a routine,
+and every reference to code or data is relative to the program counter.
 
-The register locations are `rbx`, `rbp` and `r12` to `r14` on x64, and `x19` onwards on arm64, and
-nothing else in the selected code writes them. Before a call, the caller saves each register that
+The preserved register locations are `rbx`, `rbp` and `r12` to `r14` on x64, and `x19` onwards on
+arm64, and nothing else in the selected code writes them. Before a call, the caller saves each register that
 the callee may use and that holds a value live after the call, into the callee's frame word of the
 same number, which the callee leaves unused. The callee's return restores them from its own frame.
 Every activation therefore sees the registers as Lin sees its slots, and the frames do not grow. A
@@ -676,9 +694,8 @@ Select, SelectProof, SelectCall; `Millipede/Target/A64/`: Select, SelectProof;
 
 ### 17.2 Planned
 
-Stores of an immediate on x64, compare-and-branch fusion, bit-field forms for fields smaller than a
-word, caller-saved locations on x64 and by default, and more sharing of the cases that each ISA
-proves for itself.
+Bit-field forms for fields smaller than a word, an arm64 field access without a separate addition
+of its offset, and more sharing of the cases that each ISA proves for itself.
 
 ## 18. The machine models and their laws
 
@@ -694,7 +711,9 @@ The x64 model has sixteen registers, four flags and 21 instruction forms. Its me
 on non-canonical addresses, and `div` faults on a zero divisor. The arm64 model has thirty-one
 registers, `sp` and four flags, and the instructions that selection needs in their 64-bit and
 32-bit forms. An access based on `sp` faults when `sp` is not a multiple of 16, as Linux configures
-the CPU. The subsets are listed in [targets.md](../design/targets.md).
+the CPU. The subsets are listed in [targets.md](../design/targets.md). The Windows system model
+is the Linux one together with a page of model code for the four functions of kernel32.dll that
+compiled programs call, and the macOS model makes system calls with macOS's numbers and registers.
 
 Each ISA proves the same laws. Decoding an encoded instruction gives it back, the decoder accepts
 only canonical encodings, and an instruction other than the system call changes only the registers
@@ -706,7 +725,7 @@ Exec and Laws in `Millipede/Target/X64/` and `Millipede/Target/A64/`.
 
 ### 18.2 Planned
 
-The ABIs of macOS and Windows, in phase 5.
+The C calling conventions of macOS and Windows, in phase 5.
 
 ## 19. Assemble, link, write, load
 
@@ -727,9 +746,9 @@ The writer emits a static ELF executable. The loader model is a Lean function th
 `execve` does, and the format law says that loading the written bytes gives exactly the image's
 initial state, which a last theorem shows is a correct start for the simulation of selection.
 
-Three more formats have a writer, a model of their loader or reader, and the same kind of law, and
-no target uses them yet. PE32+ is the Windows format, and its test files run under wine. Mach-O is
-the macOS format, whose loader model recomputes the SHA-256 of each page that the code signature
+Three more formats have a writer, a model of their loader or reader, and the same kind of law.
+PE32+ is the format of the Windows target, and its test files run under wine. Mach-O is
+the format of the macOS target, whose loader model recomputes the SHA-256 of each page that the code signature
 records, and good files ran on a Mac. ELF relocatable objects, for both ISAs, read back as the
 object written, and a program's object links to the same image as its executable. System linkers
 link these objects in tests, and no theorem covers a program they link.
@@ -741,8 +760,8 @@ AssembleProof, AssembleWord; `Millipede/Object/`: Link, LinkProof, `Elf/` (`Elf.
 
 ### 19.2 Planned
 
-Smaller arm64 images, whose argument is in [targets.md](../design/targets.md), the macOS and
-Windows targets that use these writers, and a driver option that writes relocatable objects.
+Smaller arm64 images, whose argument is in [targets.md](../design/targets.md), and a driver option
+that writes relocatable objects.
 
 ## 20. Cost accounting: instructions per reactor step
 
@@ -762,18 +781,18 @@ An untrusted fixed-point iteration computes the certificate, and `compile` refus
 the check fails, so each target's weights `X64.κ` and `A64.κ` are validated for each program.
 
 The bound is sound but loose, because it charges every construct its most expensive code and every
-loop its largest count. Measured under qemu, the step bounds of the registered programs are 3 to 45
-times the instructions they run and their stack bounds 5 to 56 times the stack they use, and for
-two larger programs the step bound is 154 to 361 times the largest step. Part of the gap is that the
-cost semantics charges words that lowering never copies, and a fix of that is in progress.
+loop its largest count. Measured under qemu, the step bounds of the registered programs are 3.2 to
+26 times the largest step they run, and for two larger programs 11 to 17 times. A tighter bound,
+on the steps that the source actually takes in a reactor step, can be proved from cost contracts
+on the functions it calls, and `compile_path` carries it to the machine's instructions.
 
 Where this lives: `Millipede/Target/Budget.lean`, `Millipede/Target/SelSim.lean`
-(`Sel.select_lower_cost`); `scripts/bound-check.sh`; [measurements.md](../measurements.md).
+(`Sel.select_lower_cost`), `Millipede/Top/PathBound.lean` (`compile_path`);
+`scripts/bound-check.sh`; [measurements.md](../measurements.md).
 
 ### 20.2 Planned
 
-Weights proved valid once for all programs, and a cost semantics that charges only the words that
-lowering copies.
+Weights proved valid once for all programs.
 
 ## 21. The stack bound
 
@@ -785,7 +804,10 @@ bytes. Core computes from the syntax the slots of each frame, with 16 scratch sl
 compiler uses besides those of the values, and the deepest chain of callee frames, which is finite
 because there is no recursion. The Lin bound is within the source bound for every frame model,
 register allocation never enlarges a frame, and the machine's stack pointer stays within the Lin
-bound, so no check is run for each program. The linker records the bound in `PT_GNU_STACK`.
+bound, so no check is run for each program. The compiler also computes a smaller bound from the
+selected code, which the linker records in `PT_GNU_STACK`, and `compile_stack_tight` shows that
+the machine stays within it and that it is at most the source bound. Measured, the image asks for
+1.0 to 1.5 times the stack it uses.
 
 Where this lives: `Millipede/Core/Stack.lean` (`Exp.stackUse_le`),
 `Millipede/Compile/LowerStack.lean` (`Lin.lower_linearize_stackBytes_le`),
@@ -805,7 +827,8 @@ the theorem of each.
 
 The driver compiles only an entry, which is a program together with the proof that it is `Safe`,
 checked by the kernel and the audit when the entry is built. `lake exe mpc [--target T] NAME -o
-FILE` compiles a registered entry for `x64-linux`, the default, or for `arm64-linux`, and
+FILE` compiles a registered entry for `x64-linux`, the default, or for `arm64-linux`,
+`x64-windows` or `arm64-macos`, and
 `#mp_compile p "out"` does the same for any program with a proof of safety. Both write the
 executable and an assumption ledger, which names the externs, the target and its trusted models,
 the theorems that cover these bytes, the options used, the evaluated bounds and the evidence for
@@ -813,6 +836,13 @@ each trusted part.
 
 The registered programs are `exit42`, `hello`, `sum`, `ticks`, `readcount`, `revchunks`,
 `pooltally`, `reqspool` and `reqsbump`.
+
+A program can also be compiled module by module. `#mp_emit_modules` writes one unit for each Lean
+module that declares a function of the program, `mpc --module` compiles a unit to an object from
+its own functions and the signatures of the functions it calls, and `mpc --link` links the
+objects, so a module whose functions and imported signatures are unchanged is not compiled again.
+`compileModular_sound` proves the statement on both Linux targets for a program compiled this
+way, though not for the link of objects that `mpc --link` reads from files.
 
 Where this lives: `Millipede/Top/`: Sound, Driver, Examples, Ledger; `Millipede/Meta/Emit.lean`;
 `Mpc.lean`.
@@ -833,8 +863,10 @@ two arm64 encoding modules. `scripts/audit.sh` also checks the two headline theo
 
 An open claim is a statement that cannot be proved yet. It is written as a `Prop` with no proof and
 registered in [open-claims.md](../open-claims.md), and the audit fails when such a statement is
-neither proved nor registered. One claim is open, that `compile` accepts `revchunks` with the
-default options, which the kernel does not finish evaluating.
+neither proved nor registered. Five statements are open: that `compile` accepts `revchunks` with
+the default options, which the kernel does not finish evaluating, the soundness of the Windows
+target for oracles whose results it can report, the soundness of the macOS target and the run it
+reduces to, and a step bound of the HTTP server.
 
 Where this lives: `Millipede/Meta/Audit.lean`, `scripts/audit.sh`, `Tests/Audit.lean`.
 
@@ -860,6 +892,8 @@ source, is slow and is not in the gate.
 | Co-simulation and encoding, `scripts/cosim.sh`, `scripts/a64-cosim.sh`, `scripts/x64-encode-check.sh`, `scripts/a64-encode-check.sh` | random instruction sequences run and the machine state compared with the model; instructions against independent assemblers and disassemblers | each ISA model and encoder |
 | ELF and loader checks, `scripts/elf-check.sh`, `scripts/a64-elf-check.sh`, `scripts/loader-a64.sh` | good and corrupted files against the loader model and system tools; arm64's initial state against the kernel's | the loader models |
 | Other formats, `scripts/pe-check.sh`, `scripts/macho-check.sh`, `scripts/elfrel-check.sh` | good and corrupted files against system tools and independent readers; runs under wine, links by GNU ld and ld.lld | the writers and reader models of Section 19 |
+| Windows and macOS targets, `scripts/win-check.sh`, `scripts/macos-check.sh` | the images of registered programs checked by system tools; the Windows images run under wine against the x64 Linux images | the targets whose soundness is open |
+| Modules, `scripts/modules-check.sh`, `scripts/unit-check.sh` | programs compiled module by module and relinked after edits, and units compiled by `mpc` against `compile` in process | modular compilation and the unit files |
 | Bound check, `scripts/bound-check.sh` | registered programs run under qemu on both ISAs, instructions and stack against the proved bounds | that the bounds hold, and how loose they are |
 | Format check, `scripts/format-check.sh` | `kvsrv` on generated request sequences against an independent reference | the formats and the server |
 | Layout check, `scripts/layout-check.sh` | Lean layouts against gcc | C-compatible layout |
@@ -877,14 +911,15 @@ The tests of Section 3.2, and a configuration for continuous integration.
 The [roadmap](../roadmap.md) gives the exit criteria of each phase.
 
 Phases 4b, 5 and 6 are partly built, as the Planned parts above describe. Phase 5 still has to add
-C externs, the macOS and Windows targets and platform bindings. Phase 6 has proved that the key-value
-server refines an abstract store, and still has to derive code from format descriptions, add
-information-flow labels with noninterference, and give machines a general type with one refinement
-theorem. Phase 7, global types among several processes projected to each role, is not started.
+C externs and platform bindings. Phase 6 has built code generated from format descriptions, information-flow labels with
+noninterference, and machines with one refinement theorem of which the
+key-value server's is an instance, and it still has to carry the step bounds of generated code to
+every cost model. Phase 7, global types among several processes projected to each role, is not started.
 
 ## 26. Limitations of the system as a whole
 
-The theorem covers every program that `compile` accepts, with no hypothesis beyond `Safe`. What it
+On the Linux targets the theorem covers every program that `compile` accepts, with no hypothesis
+beyond `Safe`. What it
 does not say, such as what a program should do and how close the bounds are, is collected in
 [limits.md](../design/limits.md). What `compile` refuses, and what the language lacks, is listed in
 [open-claims.md](../open-claims.md). Safety is the user's proof, and `compile` called directly does
@@ -897,4 +932,5 @@ the reactor, no reference that is stored or returned, no closure, no global vari
 undefined behaviour, and execution is sequential. These limits make the source total and
 deterministic, the stack bound static, and forward simulation sufficient. Other limits are those
 of the current code: arithmetic is on words and bytes, the three externs take byte buffers, the
-targets are two Linux ones, and brands are per type of arena rather than per arena.
+theorem is proved for the two Linux targets only, and brands are per type of arena rather than per
+arena.

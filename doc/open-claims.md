@@ -15,7 +15,6 @@ a theorem proves it or when it is listed here.
 - `X64Windows.Sound.Statement` — Millipede/Top/Platforms.lean — `compile_sound` for x64 Windows, for oracles whose result words are below `2^63` or `2^64 - 1` and programs whose data region is shorter than `2^31` bytes; the unrestricted statement is false because the routine returns `2^64 - 1` for every failure (Tests/Platforms.lean, `statusTrace`): not proved that a call of the routine `mp_win_sys` through the model of `kernel32.dll` does what `syscall` does in the x64 Linux simulation, which takes straight-line system-call code (`Sel.Ops.SysRun`) and keeps in memory only the selected program (`Sel.MatchAt`), so a call of the routine needs `MatchAt` to carry it, that the start sequence leaves the loader model's registers, nor the loader start for `Pe.loadSys`. Tested by scripts/win-check.sh.
 - `A64MacOS.Sound.Statement` — Millipede/Top/Platforms.lean — `compile_sound` for arm64 macOS: it follows from `A64MacOS.Run.Statement` (`A64.Mac.sound_of_run`), the run of the patched image from the Mach-O loader state. Proved towards it: the routine step against one Linux `svc #0`, up to `x16`, `x17`, `x30` and the flags (`A64.Mac.sys_ok`, `A64.Mac.sys_exit`), and that a Linux run whose memory has execute-only code and `svc #0` at the call sites is, while it leaves the trace unchanged, a macOS run step for step (`A64.Mac.run_rel`, Millipede/Target/A64/MacOSRun.lean). Open: the extern-call blocks. The shared extern proofs take straight-line system-call code (`Sel.Ops.SysRun`), such as `svc #0x80` followed by `csneg x0, x0, x0, cc` with the macOS number in `x16`, and the selection simulation keeps in memory only the selected program (`Sel.MatchAt`), so `bl mp_mac_sys` is reached only through the Linux run of `A64.Mac.run_rel`, where the code after `svc #0` must not read `x16`, `x17`, `x30` or the flags. Also open: the arm64 start state for that Linux memory, that the routine is `A64.Mac.sysIs` at every address, `startAt` of the linked image, and the cost at `A64.Mac.κ`. Tested by scripts/macos-check.sh.
 - `A64MacOS.Run.Statement` — Millipede/Top/Platforms.lean — the run of a linked image of the patched arm64 program from the Mach-O loader state, from which `A64MacOS.Sound.Statement` follows (`A64.Mac.sound_of_run`); blocked by what that line lists.
-- `httpd.stepBound.Statement` — Examples/Httpd/Cost.lean — that each reactor step of the server takes at most 100,000,000 steps under `X64.κ`: it needs a cost contract for each function on the path from `step` to `scan` and the sum of the bytes that the scans of one request search, which is about seven times the request; the source semantics takes 1,474,266 steps in the largest step of a request with 18 headers.
 
 ## Still refused by `compile` (open)
 
@@ -76,8 +75,8 @@ Surface and tooling:
   statement that hands back a structure raises each of its fields by the label of its condition.
 - The HTTP server in Examples/Httpd/ has no refinement theorem: its responder and router have no
   contracts about content, and a root invariant cannot be carried across a callee whose contract
-  is about events. Its proved stack bound is 4,000 times the stack it uses and its proved step
-  bound 100,000 times the steps it takes.
+  is about events. Its proved stack bound is five to six times the stack it uses and its proved step
+  bound over 300,000 times the instructions of its largest step.
 - Whether an endorsement's reason and cited theorem justify trusting its results is not checked.
   The checker checks that they are given, that the theorem is proved and mentions the endorser or
   a function it calls, and that the endorsement lowers a label.

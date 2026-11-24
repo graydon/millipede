@@ -128,7 +128,7 @@ code, and `Cap.drop c t` consumes the token `t`. Capability classes are describe
 `Slice.fill s v` sets every element of a slice to `v`, `Slice.copy dst src` copies as many
 elements as both slices have, and `Slice.reverse s` reverses a slice in place. Each works on
 slices `&mut [T; n]` of any element type and any `n < 2 ^ 64`, which are inferred at the call,
-as in `Slice.reverse (&mut b.bytes[0..n])`. Each contract says what every element of the result
+as in `Slice.reverse (&mut b.bytes[0...<n])`. Each contract says what every element of the result
 holds.
 
 ## UTF-8

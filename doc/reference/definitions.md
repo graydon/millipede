@@ -60,7 +60,7 @@ fields:
 
 ```lean
 mp def enter (d : &mut Depth) requires d.cur < 8 ∧ d.max ≤ 8
-    ensures d'.cur = d.cur + 1 ∧ d'.max ≤ 8 : Unit := do
+    ensures d'.cur = d.cur +% 1 ∧ d'.max ≤ 8 : Unit := do
   d.cur := d.cur + 1
   if d.max < d.cur then d.max := d.cur
 ```
@@ -484,8 +484,8 @@ and proved once. A variable is one of four kinds. A type is `(T : Type) [Data T]
 
 ```lean
 variable (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat)
-mp def Log.add (l : &mut Log T n) (v : T) requires l.len.toNat < n
-    ensures l'.len = l.len + 1 : Unit := do
+mp def Log.add (l : &mut Log T n) (v : T) requires l.len < n
+    ensures l'.len = l.len +% 1 : Unit := do
   l.items[l.len] := v
   l.len := l.len +% 1
 ```

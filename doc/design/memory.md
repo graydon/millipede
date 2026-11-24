@@ -108,7 +108,7 @@ following function, `swapPair` swaps the two fields of the pair it is given:
 
 ```lean
 mp def swapVia (a0 : Arr UInt64 4) (i j : UInt64)
-    requires i.toNat < 4 ∧ j.toNat < 4 ∧ i.toNat ≠ j.toNat : Arr UInt64 4 := do
+    requires i < 4 ∧ j < 4 ∧ i ≠ j : Arr UInt64 4 := do
   let mut a := a0
   let _ := swapPair (&mut (a[i], a[j]))
   a
@@ -140,7 +140,7 @@ function, `Depth` is a structure with the fields `cur` and `max`:
 
 ```lean
 mp def enter (d : &mut Depth) requires d.cur < 8 ∧ d.max ≤ 8
-    ensures d'.cur = d.cur + 1 ∧ d'.max ≤ 8 : Unit := do
+    ensures d'.cur = d.cur +% 1 ∧ d'.max ≤ 8 : Unit := do
   d.cur := d.cur + 1
   if d.max < d.cur then d.max := d.cur
 ```

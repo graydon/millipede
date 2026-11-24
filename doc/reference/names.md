@@ -59,6 +59,12 @@ after the function's own result. `f.safe` exists only once the obligations are p
 | `p.events_reach` | the same for the trace, `∀ ω n, ∃ r, p.Reach … n (r, ⟨p.events ω n, p.halted ω n⟩)` |
 | `p.init` | the `init` that mints the tokens, when the given `init` takes tokens |
 | `p.noCalls` | the proof that no trace calls a symbol of a capability class `init` is not granted, when one is declared |
+| `p.fnTable` | the named functions that `init` and `step` reach, each of which the compiler lowers once |
+| `p.coh` | the proof that every call site of the program and of its named functions carries the body that `p.fnTable` gives its name |
+| `p.table` | `p.fnTable` and `p.coh` together, which the compiler's frontend reads |
+
+`mp cost f ≤ C := proof` adds `f.cost`, the theorem that, for every cost model, a run of `f` from
+arguments that meet its precondition takes at most `C` steps of the instrumented semantics.
 
 `mp capability C` adds the token type `C` and the list `C.syms` of the class's extern symbols.
 

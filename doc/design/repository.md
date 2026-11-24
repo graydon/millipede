@@ -13,7 +13,7 @@ The library is under `Millipede/`, one directory per part:
 | `Millipede/Core/` | types, layouts, terms, the value and instrumented semantics, the borrow checker, obligations, cost, stack and footprint, quantities |
 | `Millipede/Analysis/` | the verified interval analyser and its soundness |
 | `Millipede/Meta/` | the elaborators: `mp def`, `deriving Data`, contracts, `mp program`, interfaces, units, the proof tactics, `#audit` and the `#mp_` commands |
-| `Millipede/Lib/` | code written in Millipede with its proofs: pool and bump arenas, the allocator interface, byte buffers, bitmaps, slice helpers, units |
+| `Millipede/Lib/` | code written in Millipede with its proofs: pool and bump arenas, the allocator interface, byte buffers, bitmaps, slice helpers, UTF-8 validation, decoding and encoding, units |
 | `Millipede/Opt/` | the Core optimisation passes |
 | `Millipede/Compile/` | the simulation framework, the Flat, Lin and Asm representations, `lower`, `linearize` and `assemble`, and their proofs |
 | `Millipede/RegAlloc/` | the register allocator, its checker and the checker's proof, and the arm64 selector with register locations |
@@ -57,7 +57,7 @@ messages without a full build.
 ## Compiling a program
 
 `scripts/units.sh` writes the unit file of each registered program to `.lake/units`, and `mpc`
-compiles a unit to an ELF file and writes the assumption ledger next to it. These commands write
+compiles a unit to an executable file and writes the assumption ledger next to it. These commands write
 the units, list them and compile one for each target.
 
 ```
@@ -68,7 +68,7 @@ lake exe mpc --target arm64-linux revchunks -o revchunks-arm64
 ```
 
 The target is x64 Linux unless `--target` or the environment variable `MP_TARGET` names
-`arm64-linux`. The option `--no-regalloc` turns register allocation off, and `--no-opt` turns the
+`arm64-linux`, `x64-windows` or `arm64-macos`. The option `--no-regalloc` turns register allocation off, and `--no-opt` turns the
 Core passes off. A program that is not registered is compiled from Lean with
 `#mp_compile p "out"`, or written as a unit file with `#mp_emit p "file"` and compiled with
 `lake exe mpc file -o out`. Both commands require a proof of the program's safety.

@@ -14,6 +14,9 @@ capping a run-time value. No function calls itself, directly or through another,
 allocated while the program runs. The program reaches the world only through the Linux system
 calls `read`, `write` and `exit`, so it cannot open files, use the network, read the clock or
 call C. Programs outside this class cannot be written, and the theorem says nothing about them.
+The theorem is proved for the two Linux targets. For arm64 macOS it is an open claim, and for x64
+Windows the open claim is restricted to oracles whose results the Windows functions can report,
+because every failed call there returns `2^64 - 1`.
 
 ## Correctness is refinement of the source trace
 
@@ -77,19 +80,21 @@ passes by address or writes in place are not charged as copies: a conditional's 
 result, and the `&mut` parameters, borrowed values and loop-carried variables that a body hands
 back. Each weight is the most instructions of its construct's selected code in any allocation
 setting ([resources.md](resources.md)). Measured under qemu, the step bounds of the registered
-programs are 1.7 to 8.6 times the largest step they run, and for two larger programs, the audit's
+programs are 3.2 to 26 times the largest step they run, and for two larger programs, the audit's
 `upper` and the key-value server of Tests/FormatKVSrv.lean, 11 to 17 times. The reasons are each
 loop charged at its full count (`upper`'s write loop 64 times, run once), each branch at its dearer
 arm, a byte array charged one word per byte, a copied word charged as one iteration of the fill or
 copy loop (32 instructions on x64, against 14 for a straight copy), and each weight at its
 construct's worst case: a primitive is charged as if both operands were read through references with
 allocation off, 32 instructions on x64, while with registers it takes 4. The tables are in
-[../measurements.md](../measurements.md), "Bounds against measured runs".
+[../measurements.md](../measurements.md), "Bounds against measured runs". A tighter bound
+on the steps the source actually takes in a reactor step, proved from cost contracts on the
+functions it calls, carries to the machine's instructions by `compile_path`.
 
 There are two stack bounds. The clause of `compile_sound` is `p.stackBytes`, computed from the
 source, which charges every value of every frame a stack slot, while the compiled code keeps
-values in its data region and in registers; it is 2 to 50 times the stack used by the registered
-programs and 160 to 1,340 times for the two larger ones. `compile_stack_tight` and
+values in its data region and in registers; it is 2.5 to 10 times the stack used by the
+registered programs and 3.4 to 4.7 times for the two larger ones. `compile_stack_tight` and
 `compile_stack_tight_arm64` (Millipede/Top/StackTight.lean) bound the stack by the size the image
 asks the kernel for, which the compiler computes from the selected code after register
 allocation; it is at most `p.stackBytes`, and measured it is 1.0 to 1.5 times the stack used.

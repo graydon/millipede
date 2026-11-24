@@ -25,10 +25,11 @@ what Linux and the processor do with the file, and they are where the correctnes
 its claims. Every stage that can fail returns an error, and `compile` stops at the first error,
 so it never returns bytes that the proofs do not cover.
 
-The stages after `lower` are grouped as a backend, one per target, so that the two targets
-share everything before it. The backends of x64 Linux and arm64 Linux differ in the machine
-registers that register allocation may use, in instruction selection, the budget check, the
-assembler and the linker settings.
+The stages after `lower` are grouped as a backend, one per target, so that the targets share
+everything before it. The backends of x64 Linux and arm64 Linux differ in the machine registers
+that register allocation may use, in instruction selection, the budget check, the assembler and
+the linker settings. The backends of x64 Windows and arm64 macOS are those of Linux with each
+system call replaced by a call of a routine that makes the platform's call.
 
 The compiler is split at the same place into a frontend and a backend. The frontend runs the
 checks, the Core passes and `lower`, and it gives the Flat program of each configuration of
@@ -159,7 +160,9 @@ address plus offset as the index (`Options.memBase`; off, every access computes 
 into a scratch register). The proof carries the base register as an invariant of the relation
 (`Conv.regOk` in `MatchAt`), kept by every straight-line instruction (`StraightC`). A forward jump whose target the code
 reaches by falling through ticks, moves of a location to itself and other such jumps is selected
-as no code (`Sel.jumpSilent`, `Options.jumps`).
+as no code (`Sel.jumpSilent`, `Options.jumps`). A system call is selected as the target's trap instruction alone. The shared proof of the extern
+calls (`Sel.Ops.SysRun`) also admits straight-line code after the trap that turns the system's
+answer into the Linux one, which no target emits.
 
 The budget check counts the machine instructions that the selected code can execute in each
 reactor step and compares them with the cost model of the target. A program whose code would
@@ -173,7 +176,8 @@ data. Each function and data item gets a symbol, which is global when the object
 and local otherwise, and the object of a whole program exports only its entry function. `link`
 takes a list of objects, places their sections at addresses, resolves each name first among the
 symbols of the object that refers to it and then among the global symbols of all objects, applies
-the relocations, and sets the entry point and the stack size. `write` serialises the image as a static ELF file.
+the relocations, and sets the entry point and the stack size. `write` serialises the image in the
+target's format, a static ELF file on Linux.
 
 ## Proof method
 
@@ -286,9 +290,9 @@ scratch slots and a slot for each word of a binder of at most four words, sharin
 binders that are not live together, and nothing for a larger value, which lives in the static
 data region, or for the root, which lives in static storage. A theorem shows, for every frame model, that
 the static stack bound of the Lin program is at most the source bound `p.stackBytes φ`. The
-linker asks for exactly the Lin bound as the stack size, which the ELF writer records in the
-file. `compile_stack_tight` shows that the machine stays within that size, the bound of the
-selected program after register allocation, which is at most the source bound.
+linker asks for the stack bound of the selected program after register allocation, which the
+writer records in the file, and `compile_stack_tight` shows that the machine stays within that
+size and that it is at most the source bound.
 
 ## The shape of the generated code
 
@@ -306,9 +310,8 @@ itself is selected as no instructions. On arm64 an addition or subtraction of an
 4096 uses the immediate form of `add`/`sub`, a comparison with such an immediate uses `cmp n, #imm`,
 and a zero is stored from `xzr`; the shared
 selection layer takes such immediate forms where an ISA has them (the fields `binI` and `stI` of
-`Sel.Ops`). No location is placed in a register that a call or a system call destroys, because
-giving such registers to values that are not live across a call saved less than half a percent
-of the instructions in measurement (decision 30).
+`Sel.Ops`). A location in a register that a call or a system call destroys holds only values that are not
+live across such an instruction.
 
 Every value that is not kept in frame slots or registers lives in byte memory, and a structure is
 never split into separate fields. An operation on a value in memory loads it into a scratch
@@ -327,7 +330,7 @@ transformations, vectorisation and profile-guided optimisation are not planned. 
 
 | item | location |
 |---|---|
-| `compile`, `compileWith`, `Compile.front`, `Compile.back`, `Backend`, the two backends | Millipede/Top/Compile.lean |
+| `compile`, `compileWith`, `Compile.front`, `Compile.back`, `Backend`, the four backends | Millipede/Top/Compile.lean |
 | the compilation unit and its file, `UnitFile.read_write` | Millipede/Compile/Unit.lean, UnitFile.lean |
 | composition, `compile_sound_of_backend`, `Backend.Laws` | Millipede/Top/Sound.lean |
 | `Sem`, `FwdSim`, `TraceEq` | Millipede/Compile/Sem.lean |
