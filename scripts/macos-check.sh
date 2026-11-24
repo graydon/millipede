@@ -65,14 +65,16 @@ check3() {
 cmn x0, #0x1
 b 0x"
   [ "$(sed 's/ *;.*//; s/ *<.*>$//; s/^b 0x[0-9a-f]*$/b 0x/' <<<"$seq")" = "$want" ] || why="$why entry does not hold the start sequence;"
-  rt=$(awk '$2 == "cmp" && $3 == "x8," && $4 == "#0x5d" {on = 1} on && n < 10 {print $2, $3, $4, $5; n++}' <<<"$dis" \
+  rt=$(awk '$2 == "cmp" && $3 == "x8," && $4 == "#0x5d" {on = 1} on && n < 12 {print $2, $3, $4, $5; n++}' <<<"$dis" \
     | sed 's/ *;.*//; s/ 0x[0-9a-f]* <.*//; s/ *$//')
   want="cmp x8, #0x5d
 b.eq
 sub x16, x8, #0x3c
+mov x17, x1
 svc #0x80
 b.lo
 neg x0, x0
+mov x1, x17
 ret
 mov x16, #0x1
 svc #0x80

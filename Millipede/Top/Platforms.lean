@@ -1,4 +1,4 @@
-import Millipede.Top.Compile
+import Millipede.Top.SoundA64
 import Millipede.Object.Pe.Laws
 import Millipede.Object.MachO.Laws
 import Millipede.Target.A64.MacOSProof
@@ -15,12 +15,11 @@ Their loader models start the process after the start sequence, and on Windows t
 This module proves what the loader models give for a file the writers made: the import slots
 resolve to the model functions, and loading gives the linked image with the system's memory added
 and the entry moved past the start sequence. The soundness of each target is open. On macOS its
-statement is `CompileSound.Statement compile` at the target. The machine-level step is proved:
-from any state at `bl mp_mac_sys`, the macOS machine ends where one Linux step through `svc #0`
-ends, up to three registers that the selected code does not keep live. The statement would follow
-from the shared composition of `Top/Sound.lean` once that step is used in the simulation of an
-extern call, whose shared proof takes the system call to be one instruction, and once the start
-sequence and the loader start of `A64.init_of_link` are proved for the new format.
+statement is `CompileSound.Statement compile` at the target, and it follows from
+`A64MacOS.Run.Statement`, the run of a linked image of the patched program from the loader's state,
+through the passes that all backends share. From any state at `bl mp_mac_sys`, the macOS machine
+ends where one Linux step through `svc #0` ends, up to `x16`, `x17`, `x30` and the flags, which
+hold nothing live at a system call.
 
 On Windows that statement is false, because `WriteFile` and `ReadFile` report a failure as false
 and the routine then returns `2^64 - 1`, where the Linux model hands the program whatever result
@@ -85,5 +84,62 @@ def X64Windows.Sound.Statement : Prop :=
 /-- The soundness of the compiler for arm64 macOS, the statement of `compile_sound` at
 `arm64MacOS`. -/
 def A64MacOS.Sound.Statement : Prop := CompileSound.Statement compile arm64MacOS
+
+/-- The machine-level part of the soundness on arm64 macOS. Take a program `p` that lowers to
+`fp`, whose linearized program the arm64 backend selects as `A` within its budget, and link
+objects of `patch A` with the macOS settings. Then the start sequence at the image's entry
+branches to some `e`, and the macOS machine from the image's initial state with entry `e` never
+gets stuck, has the source trace, keeps its stack within the Lin bound and runs each reactor step
+within the steps that the source semantics takes in it at `arm64MacOS.κ`. -/
+def A64MacOS.Run.Statement : Prop :=
+  ∀ {p : Program} {fp : Flat.Prog} {A : Asm.Prog A64.arch} {objs : List Obj} {img : Image},
+    Flat.lower p = .ok fp → Flat.MemHyp p →
+    (a64Backend {}).select ((macBackend {}).prep (Lin.linearize fp p.memBytes)) = .ok A →
+    (macBackend {}).budgetOk ((macBackend {}).prep (Lin.linearize fp p.memBytes)) = true →
+    Asm.ObjectsOf (macBackend {}).asm (A64.Mac.patch A) objs →
+    Link.link ((macBackend {}).linkConfig ((macBackend {}).prep (Lin.linearize fp p.memBytes)))
+      objs = .ok img →
+    ∃ e, A64.Mac.startAt (MachO.padImage (2 ^ 14) img) = some e ∧ ∀ ω : Oracle,
+      let m := Machine.run arm64MacOS ({ img with entry := e }.init A64.Mac.macos) ω
+      m.NeverStuck ∧ TraceEq m.trace (p.events ω) ∧
+      m.StackWithin ((Lin.linearize fp p.memBytes).stackBytes arm64MacOS.φ) ∧
+      m.StepsWithin (p.events ω) (fun k => p.stepSteps ω arm64MacOS.κ k)
+
+namespace A64.Mac
+
+/-- The macOS backend selects the patched program of what the arm64 backend selects. -/
+theorem select_mac {P : Lin.Prog} {AP : Asm.Prog arch} (h : (macBackend {}).select P = .ok AP) :
+    ∃ A, (a64Backend {}).select P = .ok A ∧ patch A = AP := by
+  have e : (macBackend {}).select P = ((a64Backend {}).select P).map patch := rfl
+  rw [e] at h
+  revert h
+  cases (a64Backend {}).select P with
+  | error => intro h; cases h
+  | ok A => intro h; cases h; exact ⟨A, rfl, rfl⟩
+
+/-- The soundness on arm64 macOS follows from its machine-level part, through the passes that all
+backends share. -/
+theorem sound_of_run (h : A64MacOS.Run.Statement) : A64MacOS.Sound.Statement := by
+  intro p b hc hs
+  obtain ⟨B, hB, -, q, hq, hb⟩ := Compile.compile_spec hc
+  have hreg : Backend.of? arm64MacOS {} = some (macBackend {}) := rfl
+  rw [hreg] at hB; cases hB
+  obtain ⟨fp, AP, obj, img, hm, hl, hA, hbud, ho, hk, hw⟩ := Compile.bytesOf_spec hb
+  obtain ⟨A, hA', rfl⟩ := select_mac hA
+  have hL := checks_lawful hm
+  simp only [Compile.checks, Bool.and_eq_true] at hm
+  have hH : Flat.MemHyp q := Flat.MemHyp.of_checks hl hm.2 hL (Opt.Sim.safe hq hs)
+  have hst := Lin.lower_linearize_stackBytes_le arm64MacOS.φ hl q.memBytes
+  have hw' : fmt.write img = .ok b.data.toList := hw
+  obtain ⟨e, he, hrun⟩ := h hl hH hA' hbud (Asm.objectsOf_assemble ho) hk
+  refine ⟨_, fmt_load_write hw' he, fun ω => ?_⟩
+  obtain ⟨h1, h2, h3, h4⟩ := hrun ω
+  refine ⟨h1, Opt.Sim.events hq ω ▸ h2,
+    Machine.Exec.StackWithin.mono h3 (Nat.le_trans hst (Opt.Sim.stackBytes_le hq)), ?_⟩
+  rw [← Opt.Sim.events hq ω]
+  exact h4.mono fun k => Nat.le_trans (q.stepSteps_le_stepCost ω arm64MacOS.κ k)
+    (Opt.Sim.stepCost_le hq k ω)
+
+end A64.Mac
 
 end Millipede

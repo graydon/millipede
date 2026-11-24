@@ -20,10 +20,11 @@ program, so selection, register allocation and the budget check are those of Lin
 
 `mp_mac_sys` makes the macOS call whose number belongs to the Linux one in `x8`: `exit` is 1,
 and `read` 63 and `write` 64 become 3 and 4 by subtracting 60. After the call it negates `x0` when
-the carry flag is set, so the result is the Linux one. It changes only `x0`, `x1`, `x16`, `x30`
-and the flags. The selector already treats `x0` to `x2` and `x8` as destroyed by an extern call,
-and `x16` as a scratch register, while `x30` holds nothing between a function's entry, which saves
-it in the frame, and its return, which reloads it.
+the carry flag is set, so the result is the Linux one, and it restores `x1`, which it keeps in
+`x17` across the call. It changes only `x0`, `x16`, `x17`, `x30` and the flags. The selector
+treats `x0` as destroyed by an extern call and `x16` and `x17` as scratch registers, while `x30`
+holds nothing between a function's entry, which saves it in the frame, and its return, which
+reloads it.
 
 The model of the system is `macos`, the Linux-shaped system-call model with macOS's numbers and
 registers, in which a failed call sets the carry flag and puts the negated result word in `x0`.
@@ -61,16 +62,16 @@ def startAt (img : Image) : Option UInt64 :=
 
 /-! ## The system-call routine -/
 
-/-- `mp_mac_sys`. Block 0 returns, block 1 makes `exit`, and block 2 is a branch to itself after
-it. -/
+/-- `mp_mac_sys`. It keeps `x1` in `x17` across the call, because the kernel clears `x1`. Block 0
+restores `x1` and returns, block 1 makes `exit`, and block 2 is a branch to itself after it. -/
 def sysFn : Asm.Fn arch where
   name := sysSym
   entry :=
     ops [.addImm true true true 31 8 93 false] ++ [.fix .cond19 (.bcond .eq 0) (.label 1)] ++
-    ops [.addImm true true false 16 8 60 false, .svc 0x80] ++
+    ops [.addImm true true false 16 8 60 false, .logReg .orr true 17 31 1, .svc 0x80] ++
     [.fix .cond19 (.bcond .cc 0) (.label 0)] ++ ops [.addReg true true false 0 31 0]
   blocks := [
-    ops [.ret 30],
+    ops [.logReg .orr true 1 31 17, .ret 30],
     ops [.mov .z true 16 1 0, .svc 0x80],
     [.fix .branch26 (.b false 0) (.label 2)]]
 
@@ -134,8 +135,8 @@ def linkConfig (stackSize : Nat) : Link.Config :=
     stackSize := (stackSize + 2 ^ 14 - 1) / 2 ^ 14 * 2 ^ 14, fullPages := true }
 
 /-- The instructions a system call adds to its block on macOS: `bl` and the routine's longest
-path. -/
-def sysInstrs : Nat := 7
+path, less the `svc` they replace. -/
+def sysInstrs : Nat := 9
 
 /-- The macOS cost model, which is `A64.κ` with `ext` raised by `sysInstrs`. -/
 def κ : CostModel := { A64.κ with ext := A64.κ.ext + sysInstrs }
