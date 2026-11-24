@@ -1,5 +1,6 @@
 import Millipede.Top.Compile
 import Std.Data.HashMap
+import Millipede.Object.Renumber
 
 /-!
 # Modules compiled one at a time
@@ -187,6 +188,9 @@ structure Tgt where
   linkCfg : String → Nat → Link.Config
   /-- a description of the target and options, which `link` compares -/
   opts : String
+  /-- the whole-program backend after allocation: selection at `(k, c)`, the budget check,
+  assembly into one object, the link and the file -/
+  whole : Lin.Prog → Except String (List UInt8)
 
 /-- The x64 backend's part of a module compile under options `o`. -/
 def x64Tgt (o : Compile.Options) : Tgt :=
@@ -203,7 +207,13 @@ def x64Tgt (o : Compile.Options) : Tgt :=
     insFast := fun lvo T frs rls V => X64.instrsArr k c o.sel lvo T frs rls V
     κ := X64.κ
     linkCfg := Link.Config.x64Linux
-    opts := s!"x64-linux k={k} c={c} membase={o.memBase} idops={o.idOps} copies={o.copies} jumps={o.jumps} branches={o.branches} regalloc={o.regalloc}" }
+    opts := s!"x64-linux k={k} c={c} membase={o.memBase} idops={o.idOps} copies={o.copies} jumps={o.jumps} branches={o.branches} regalloc={o.regalloc}"
+    whole := fun P => do
+      let A ← X64.select k c P o.sel
+      unless X64.budgetAt (k, c) X64.κ P o.sel do throw "modules: the program fails the budget check"
+      let obj ← Asm.assemble X64.asm A
+      let img ← Link.link (Compile.linkConfigW k c P) [obj]
+      x64Linux.fmt.write img }
 
 /-- The arm64 backend's part of a module compile under options `o`. A module refuses a frame of
 more than 4096 slots, so that no function of the linked program has one and the arm64 return
@@ -223,7 +233,13 @@ def a64Tgt (o : Compile.Options) : Tgt :=
     insFast := fun lvo T frs rls V => RegAlloc.A64Reg.instrsArr k c o.sel lvo false T frs rls V
     κ := A64.κ
     linkCfg := Link.Config.a64Linux
-    opts := s!"arm64-linux k={k} c={c} membase={o.memBase} idops={o.idOps} copies={o.copies} jumps={o.jumps} branches={o.branches} regalloc={o.regalloc}" }
+    opts := s!"arm64-linux k={k} c={c} membase={o.memBase} idops={o.idOps} copies={o.copies} jumps={o.jumps} branches={o.branches} regalloc={o.regalloc}"
+    whole := fun P => do
+      let A ← RegAlloc.A64Reg.select k c P o.sel
+      unless RegAlloc.A64Reg.budgetAt (k, c) P o.sel do throw "modules: the program fails the budget check"
+      let obj ← Asm.assemble A64.asm A
+      let img ← Link.link (Compile.linkConfigA64W k c P) [obj]
+      arm64Linux.fmt.write img }
 
 /-- The module backend of target `t` under options `o`. -/
 def Tgt.of? (t : Target) (o : Compile.Options) : Option Tgt :=
@@ -563,5 +579,71 @@ def linkImage (T : Tgt) (ms : List Out) : Except String Image := do
 def link (T : Tgt) (ms : List Out) : Except String (List UInt8) := do
   let img ← linkImage T ms
   T.target.fmt.write img
+
+/-! ## The check against the whole program
+
+The driver checks that the modules' compiles agree with one run of the whole-program backend on
+the program the modules make together. It runs the passes of each module again, puts the
+functions they give into the numbering of that program, and checks the rewrites of the branch
+pass and the allocation with the whole-program checkers. The whole-program backend then selects,
+checks the budget of, assembles and links the allocated program, and the driver compares the
+bytes with those of the linked modules. -/
+
+/-- The functions `fns` of the modules `srcs`, one list for each module in that module's numbering,
+renumbered into the program the modules make together: each module's functions follow those of the
+modules before it, and a call names its callee's number in this program. A function keeps the name
+of the function of `Src.lin` at its position. With them come the numbers of the functions by
+name. -/
+def renumber (srcs : List Src) (fns : List (List Lin.Fn)) : List Lin.Fn × Std.HashMap String Nat :=
+  Id.run do
+  let mut idx : Std.HashMap String Nat := {}
+  let mut off := 0
+  let mut funs : Array Lin.Fn := #[]
+  for (s, own) in srcs.zip fns do
+    let base := s.imports.length
+    let impA := (s.imports.map fun n => idx.getD n 0).toArray
+    let at_ := fun g => if g < base then impA[g]?.getD 0 else off + (g - base)
+    for (f, n) in own.zip (s.lin.map (·.name)) do
+      idx := idx.insert n funs.size
+      funs := funs.push (f.renN at_ n)
+    off := funs.size
+  return (funs.toList, idx)
+
+/-- The passes of each module `s` of `srcs`, run again against the signatures that its compile
+`out` of `outs` imported. -/
+def passesAll (T : Tgt) (o : Compile.Options) (srcs : List Src) (outs : List Out) :
+    Except String (List Passes) :=
+  (srcs.zip outs).mapM fun (s, out) =>
+    let impA := out.imports.toArray
+    passes T o (impA[·]?) out.imports.length s.lin
+
+/-- The rows of the modules' own functions in arrays indexed by the numbers of a module's view,
+one after another. -/
+def ownRows {α : Type} (srcs : List Src) (rows : List (Array α)) : Array α :=
+  (srcs.zip rows).foldl (fun acc (s, a) => acc ++ a.extract s.imports.length a.size) #[]
+
+/-- The allocated program that the modules' passes `pss` give for the program `Q` the modules
+`srcs` make together, when the whole-program checkers accept each pass: the branch checker the
+modules' rewrites of the program after the identity operations, and the allocation checker and the
+frame check at `(k, c)` the modules' allocations of those rewrites. -/
+def allocated (o : Compile.Options) (k c : Nat) (srcs : List Src) (pss : List Passes)
+    (Q : Lin.Prog) : Except String Lin.Prog :=
+  let Q1 := if o.idOps then RegAlloc.idOps Q else Q
+  let Qb := if branchesOn o then { Q with funs := (renumber srcs (pss.map (·.q))).1 } else Q1
+  let P' := if o.regalloc then { Q with funs := (renumber srcs (pss.map (·.p))).1 } else Qb
+  if (!branchesOn o || RegAlloc.Branch.check Q1 Qb (ownRows srcs (pss.map (·.fs)))) &&
+      (!o.regalloc || (RegAlloc.check Qb P' (ownRows srcs (pss.map (·.maps))) &&
+        RegAlloc.frameOk k c Qb P'))
+  then .ok P'
+  else .error "modules: the passes of the modules fail the checks of the whole program"
+
+/-- The check that the modules `srcs`, compiled to `outs` and linked to the bytes `bs`, agree with
+the whole-program backend on the program `Q` they make together. -/
+def agree (T : Tgt) (o : Compile.Options) (srcs : List Src) (outs : List Out) (Q : Lin.Prog)
+    (bs : List UInt8) : Except String Unit := do
+  let pss ← passesAll T o srcs outs
+  let P' ← allocated o T.k T.c srcs pss Q
+  let bs' ← T.whole P'
+  unless bs' == bs do throw "modules: the linked modules differ from the whole program's image"
 
 end Millipede.Mod

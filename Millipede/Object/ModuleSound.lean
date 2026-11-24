@@ -2,22 +2,24 @@ import Millipede.Top.SoundA64
 import Millipede.Object.ModuleProof
 
 /-!
-# Soundness of the compiler that compiles module by module, from the agreement of the modules
+# Soundness of the compiler that compiles module by module
 
-`compileModular` lowers a program, splits it into modules, checks that the program the modules make
-together renumbers the linearized program, compiles each module and links the objects.
-`compileModular_spec` says what a successful run did. The lowering's soundness, the renumbering's
-refinement `Lin.Renum.lock` and the backend's theorems for a target then give every clause of
-`compile_sound` for the linked image, once the modules' compiles are shown to be one run of the
-backend's passes on the program they make together: a refinement of it by an allocated program
-whose selection, budget check, objects and link give the image. `Mod.modulesX64.Statement` and
-`Mod.modulesA64.Statement` state that agreement for each target, and `compileModular_sound_of`
-derives the statement of soundness from them.
+`compileModular` lowers a program, splits it into modules, checks that the program the modules
+make together renumbers the linearized program, compiles each module, links the objects, and
+checks with `Mod.agree` that the linked bytes are those of the whole-program backend after
+allocation on that program. `compileModular_spec` says what a successful run did. The checks of
+`Mod.agree` give a refinement of the program the modules make together by an allocated program,
+together with the selection, budget check, object, link and file of that allocated program. The
+lowering's soundness, the renumbering's refinement `Lin.Renum.lock` and the backend's theorems for
+a target then give every clause of `compile_sound` for the linked bytes, which is
+`compileModular_sound`.
 -/
 
 namespace Millipede
 
 open Millipede.Mod
+
+/-! ## The checks of the driver -/
 
 /-- What a successful `compileModular` did. -/
 theorem compileModular_spec {o : Compile.Options} {modOf : String → String} {top : String}
@@ -25,8 +27,7 @@ theorem compileModular_spec {o : Compile.Options} {modOf : String → String} {t
     (h : compileModular o modOf top extras p t = .ok b) :
     ∃ T srcs Q π outs bs fp, Tgt.of? t o = some T ∧ Compile.checks p = true ∧
       Flat.lower p = .ok fp ∧ Lin.Renum (Lin.linearize fp p.memBytes) Q π ∧ Q.Wf ∧
-      (Mod.combined srcs).1 = Q ∧ Mod.compileAll T o srcs = .ok outs ∧ Mod.link T outs = .ok bs ∧
-      b = ⟨bs.toArray⟩ := by
+      Mod.agree T o srcs outs Q bs = .ok () ∧ b = ⟨bs.toArray⟩ := by
   unfold compileModular at h
   cases hT : Tgt.of? t o with
   | none => rw [hT] at h; cases h
@@ -46,41 +47,119 @@ theorem compileModular_spec {o : Compile.Options} {modOf : String → String} {t
       split at h
       · rename_i hck
         simp only [Bool.and_eq_true] at hck
-        obtain ⟨outs, ho, h⟩ := Link.bind_ok h
-        obtain ⟨bs, hb, h⟩ := Link.bind_ok h
+        obtain ⟨outs, -, h⟩ := Link.bind_ok h
+        obtain ⟨bs, -, h⟩ := Link.bind_ok h
+        obtain ⟨u, hu, h⟩ := Link.bind_ok h
         cases h
         exact ⟨T, srcs, _, _, outs, bs, fp, rfl, rfl, hfp, Lin.Renum.of_check hck.1,
-          RegAlloc.wfCheck_sound hck.2, rfl, ho, hb, rfl⟩
+          RegAlloc.wfCheck_sound hck.2, hu, rfl⟩
       · cases h
 
-/-! ## The modules as one run of the backend -/
+/-- A program `P'` refines `Q` when it comes from a refinement `Q1` of `Q` by a branch rewrite
+`Qb` and an allocation, each of which is the identity when it is off (`b`, `r`) and is accepted
+by its whole-program checker when it is on. -/
+theorem Mod.lock_seq {Q Q1 Qb P' : Lin.Prog} {k c : Nat} {FS : Array (Array (List RegAlloc.Branch.Fact))}
+    {maps : Array (Array RegAlloc.LocMap)} (L1 : RegAlloc.Lock Q Q1 0 0) {b r : Bool}
+    (hb : b = false → Qb = Q1) (hr : r = false → P' = Qb)
+    (hc : ((!b || RegAlloc.Branch.check Q1 Qb FS) &&
+      (!r || (RegAlloc.check Qb P' maps && RegAlloc.frameOk k c Qb P'))) = true) :
+    Nonempty (RegAlloc.Lock Q P' k c) := by
+  have L2 : RegAlloc.Lock Q1 Qb 0 0 := by
+    cases b
+    · rw [hb rfl]; exact RegAlloc.Lock.id Q1 0 0
+    · simp only [Bool.and_eq_true, Bool.not_true, Bool.false_or] at hc
+      exact RegAlloc.Branch.lockOfCheck hc.1
+  have L3 : RegAlloc.Lock Qb P' k c := by
+    cases r
+    · rw [hr rfl]; exact RegAlloc.Lock.id Qb k c
+    · simp only [Bool.and_eq_true, Bool.not_true, Bool.false_or] at hc
+      exact RegAlloc.lockOfCheck hc.2.1 hc.2.2
+  exact ⟨L1.trans (L2.trans L3)⟩
 
-/-- The modules' compiles for x64 are one run of the x64 backend's passes on the program the
-modules make together: a refinement of it by an allocated program, with register locations the
-selector accepts, whose selection, budget check against some certificate, objects and link give
-the bytes that `Mod.link` writes. -/
-def Mod.modulesX64.Statement : Prop :=
-  ∀ (o : Compile.Options) (T : Tgt) (srcs : List Src) (outs : List Out) (bs : List UInt8),
-    Tgt.of? x64Linux o = some T → Mod.compileAll T o srcs = .ok outs → Mod.link T outs = .ok bs →
-    (Mod.combined srcs).1.Wf →
-    ∃ (k c : Nat) (P' : Lin.Prog) (A : Asm.Prog X64.arch) (objs : List Obj) (img : Image)
-      (N : Sel.Cert), X64.KC k c ∧ Nonempty (RegAlloc.Lock (Mod.combined srcs).1 P' k c) ∧
-      X64.select k c P' o.sel = .ok A ∧
-      Sel.budgetOk (X64.counts k c o.sel (RegAlloc.Live.of P')) X64.κ P' N = true ∧
-      Asm.ObjectsOf X64.asm A objs ∧ Link.link (Compile.linkConfigW k c P') objs = .ok img ∧
-      x64Linux.fmt.write img = .ok bs
+/-- A conditional whose result is `.ok y` took its first branch, which gives `y`. -/
+theorem Mod.ite_ok {α : Type} {c : Prop} [Decidable c] {x y : α} {e : String}
+    (h : (if c then Except.ok x else Except.error e) = Except.ok y) : c ∧ x = y := by
+  split at h
+  · cases h; exact ⟨‹_›, rfl⟩
+  · cases h
 
-/-- The same agreement for arm64. -/
-def Mod.modulesA64.Statement : Prop :=
-  ∀ (o : Compile.Options) (T : Tgt) (srcs : List Src) (outs : List Out) (bs : List UInt8),
-    Tgt.of? arm64Linux o = some T → Mod.compileAll T o srcs = .ok outs → Mod.link T outs = .ok bs →
-    (Mod.combined srcs).1.Wf →
-    ∃ (k c : Nat) (P' : Lin.Prog) (A : Asm.Prog A64.arch) (objs : List Obj) (img : Image)
-      (N : Sel.Cert), k ≤ 10 ∧ c ≤ 14 ∧ Nonempty (RegAlloc.Lock (Mod.combined srcs).1 P' k c) ∧
-      RegAlloc.A64Reg.select k c P' o.sel = .ok A ∧
-      Sel.budgetOk (RegAlloc.A64Reg.counts k c o.sel (RegAlloc.Live.of P')) A64.κ P' N = true ∧
-      Asm.ObjectsOf A64.asm A objs ∧ Link.link (Compile.linkConfigA64W k c P') objs = .ok img ∧
-      arm64Linux.fmt.write img = .ok bs
+/-- The program that `Mod.allocated` accepts refines the program the modules make together. -/
+theorem Mod.lock_of_allocated {o : Compile.Options} {k c : Nat} {srcs : List Src}
+    {pss : List Passes} {Q P' : Lin.Prog} (h : Mod.allocated o k c srcs pss Q = .ok P') :
+    Nonempty (RegAlloc.Lock Q P' k c) := by
+  obtain ⟨hc, rfl⟩ := Mod.ite_ok h
+  have L1 : RegAlloc.Lock Q (if o.idOps then RegAlloc.idOps Q else Q) 0 0 := by
+    split
+    · exact RegAlloc.Lock.idOps Q
+    · exact RegAlloc.Lock.id Q 0 0
+  exact Mod.lock_seq L1 (fun h => by simp [h]) (fun h => by simp [h]) hc
+
+/-- A check by `Mod.agree` gives an allocated program that refines the program the modules make
+together and from which the whole-program backend makes the linked bytes. -/
+theorem Mod.agree_ok {T : Tgt} {o : Compile.Options} {srcs : List Src} {outs : List Out}
+    {Q : Lin.Prog} {bs : List UInt8} (h : Mod.agree T o srcs outs Q bs = .ok ()) :
+    ∃ P', Nonempty (RegAlloc.Lock Q P' T.k T.c) ∧ T.whole P' = .ok bs := by
+  unfold Mod.agree at h
+  obtain ⟨pss, -, h⟩ := Link.bind_ok h
+  obtain ⟨P', hP, h⟩ := Link.bind_ok h
+  obtain ⟨bs', hw, h⟩ := Link.bind_ok h
+  split at h
+  · rename_i he
+    simp only [beq_iff_eq] at he
+    exact ⟨P', Mod.lock_of_allocated hP, he ▸ hw⟩
+  · cases h
+
+/-- What the whole-program x64 backend did when it made `bs` from `P`. -/
+theorem Mod.x64_whole {o : Compile.Options} {P : Lin.Prog} {bs : List UInt8}
+    (h : (x64Tgt o).whole P = .ok bs) :
+    ∃ (A : Asm.Prog X64.arch) (N : Sel.Cert) (obj : Obj) (img : Image),
+      X64.select (Compile.x64K o) (Compile.x64C o) P o.sel = .ok A ∧
+      Sel.budgetOk (X64.counts (Compile.x64K o) (Compile.x64C o) o.sel (RegAlloc.Live.of P))
+        X64.κ P N = true ∧
+      Asm.assemble X64.asm A = .ok obj ∧
+      Link.link (Compile.linkConfigW (Compile.x64K o) (Compile.x64C o) P) [obj] = .ok img ∧
+      x64Linux.fmt.write img = .ok bs := by
+  obtain ⟨A, hA, h⟩ := Link.bind_ok h
+  dsimp only at h
+  split at h
+  case isFalse => cases h
+  rename_i hb
+  obtain ⟨obj, ho, h⟩ := Link.bind_ok h
+  obtain ⟨img, hi, h⟩ := Link.bind_ok h
+  have hok : (X64.select (Compile.x64K o) (Compile.x64C o) P o.sel).isOk = true := by rw [hA]; rfl
+  have hb' : X64.budgetOk (Compile.x64K o) (Compile.x64C o) X64.κ P o.sel = true := by
+    rw [X64.budgetOk_eq_fast]; unfold X64.budgetOkFast; rw [X64.kcUsed_of_ok hok]
+    simpa using hb
+  unfold X64.budgetOk at hb'
+  rw [X64.kcUsed_of_ok hok] at hb'
+  exact ⟨A, _, obj, img, hA, hb', ho, hi, h⟩
+
+/-- What the whole-program arm64 backend did when it made `bs` from `P`. -/
+theorem Mod.a64_whole {o : Compile.Options} {P : Lin.Prog} {bs : List UInt8}
+    (h : (a64Tgt o).whole P = .ok bs) :
+    ∃ (A : Asm.Prog A64.arch) (N : Sel.Cert) (obj : Obj) (img : Image),
+      RegAlloc.A64Reg.select (Compile.a64K o) (Compile.a64C o) P o.sel = .ok A ∧
+      Sel.budgetOk (RegAlloc.A64Reg.counts (Compile.a64K o) (Compile.a64C o) o.sel
+        (RegAlloc.Live.of P)) A64.κ P N = true ∧
+      Asm.assemble A64.asm A = .ok obj ∧
+      Link.link (Compile.linkConfigA64W (Compile.a64K o) (Compile.a64C o) P) [obj] = .ok img ∧
+      arm64Linux.fmt.write img = .ok bs := by
+  obtain ⟨A, hA, h⟩ := Link.bind_ok h
+  dsimp only at h
+  split at h
+  case isFalse => cases h
+  rename_i hb
+  obtain ⟨obj, ho, h⟩ := Link.bind_ok h
+  obtain ⟨img, hi, h⟩ := Link.bind_ok h
+  have hok : (RegAlloc.A64Reg.select (Compile.a64K o) (Compile.a64C o) P o.sel).isOk = true := by
+    rw [hA]; rfl
+  have hb' : RegAlloc.A64Reg.budgetOk (Compile.a64K o) (Compile.a64C o) P o.sel = true := by
+    rw [RegAlloc.A64Reg.budgetOk_eq_fast]; unfold RegAlloc.A64Reg.budgetOkFast
+    rw [RegAlloc.A64Reg.kcUsed_of_ok hok]
+    simpa using hb
+  unfold RegAlloc.A64Reg.budgetOk at hb'
+  rw [RegAlloc.A64Reg.kcUsed_of_ok hok] at hb'
+  exact ⟨A, _, obj, img, hA, hb', ho, hi, h⟩
 
 /-! ## The image of a run of the backend's passes -/
 
@@ -154,26 +233,31 @@ theorem a64_sound_of_parts {p : Program} {fp : Flat.Prog} {k c : Nat} {P' : Lin.
   rw [hI.sp]
   exact Nat.le_trans (h3 n t ht) (L.stackBytes _)
 
-/-! ## The statement from the agreement of the modules -/
+/-! ## The statement -/
 
 /-- The compiler that compiles module by module is sound on both targets, for every setting of the
-options, every assignment of functions to modules and every set of further functions, when the
-modules' compiles are one run of the backend's passes on the program they make together. -/
-theorem compileModular_sound_of (hx : Mod.modulesX64.Statement) (ha : Mod.modulesA64.Statement) :
-    Mod.compileModular_sound.Statement := by
+options, every assignment of functions to modules and every set of further functions. -/
+theorem compileModular_sound : Mod.compileModular_sound.Statement := by
   intro o modOf top extras
   constructor
   · intro p b hc hs
-    obtain ⟨T, srcs, Q, π, outs, bs, fp, hT, hm, hl, hR, hQ, rfl, ho, hb, rfl⟩ :=
-      compileModular_spec hc
-    obtain ⟨k, c, P', A, objs, img, N, hk, ⟨L⟩, hA, hbud, hob, hlk, hw⟩ :=
-      hx o T srcs outs bs hT ho hb hQ
-    exact x64_sound_of_parts hm hl hs hk ((hR.lock fun _ => hQ).trans L) hA hbud hob hlk hw
+    obtain ⟨T, srcs, Q, π, outs, bs, fp, hT, hm, hl, hR, hQ, hag, rfl⟩ := compileModular_spec hc
+    obtain rfl : T = x64Tgt o := by simpa [Tgt.of?] using hT.symm
+    obtain ⟨P', ⟨L⟩, hw⟩ := Mod.agree_ok hag
+    obtain ⟨A, N, obj, img, hA, hbud, hob, hlk, hwr⟩ := Mod.x64_whole hw
+    have hk : X64.KC (Compile.x64K o) (Compile.x64C o) :=
+      ⟨by unfold Compile.x64K; split <;> (try split) <;> omega,
+        by unfold Compile.x64C; split <;> omega⟩
+    exact x64_sound_of_parts hm hl hs hk ((hR.lock fun _ => hQ).trans L) hA hbud
+      (Asm.objectsOf_assemble hob) hlk hwr
   · intro p b hc hs
-    obtain ⟨T, srcs, Q, π, outs, bs, fp, hT, hm, hl, hR, hQ, rfl, ho, hb, rfl⟩ :=
-      compileModular_spec hc
-    obtain ⟨k, c, P', A, objs, img, N, hk1, hk2, ⟨L⟩, hA, hbud, hob, hlk, hw⟩ :=
-      ha o T srcs outs bs hT ho hb hQ
-    exact a64_sound_of_parts hm hl hs ⟨hk1, hk2⟩ ((hR.lock fun _ => hQ).trans L) hA hbud hob hlk hw
+    obtain ⟨T, srcs, Q, π, outs, bs, fp, hT, hm, hl, hR, hQ, hag, rfl⟩ := compileModular_spec hc
+    obtain rfl : T = a64Tgt o := by simpa [Tgt.of?, x64Linux, arm64Linux] using hT.symm
+    obtain ⟨P', ⟨L⟩, hw⟩ := Mod.agree_ok hag
+    obtain ⟨A, N, obj, img, hA, hbud, hob, hlk, hwr⟩ := Mod.a64_whole hw
+    have hk : Compile.a64K o ≤ 10 ∧ Compile.a64C o ≤ 14 :=
+      ⟨by unfold Compile.a64K; split <;> omega, by unfold Compile.a64C; split <;> omega⟩
+    exact a64_sound_of_parts hm hl hs hk ((hR.lock fun _ => hQ).trans L) hA hbud
+      (Asm.objectsOf_assemble hob) hlk hwr
 
 end Millipede

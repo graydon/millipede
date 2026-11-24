@@ -234,8 +234,10 @@ def Mod.ledger (ms : List Mod.Out) (t : Target) (size : Nat) : String :=
     s!"safety    : {if info.safeThm.isEmpty then "NOT CHECKED" else info.safeThm ++ " : p.Safe"}",
     "",
     "== What is proved about these bytes ==",
-    "NOT PROVED: the statement CompileSound.Statement (compileModular o mod top) for x64-linux and",
-    "  arm64-linux is open; the tests of scripts/modules-check.sh compare these images with compile's. The",
+    "NOT PROVED for these bytes: compileModular_sound proves CompileSound.Statement for compileModular, which",
+    "  links the same objects and then checks that the bytes are those the whole-program backend makes from",
+    "  the modules' allocated functions; this link does not run that check. The tests of",
+    "  scripts/modules-check.sh compare these images with compile's. The",
     "  pipeline lowers the program without Core passes, compiles each module against the signatures",
     "  that the modules it calls export, and links the objects; the stack bound the image asks for is",
     "  computed from every function's frame and callees (Mod.stackOf_eq).",
@@ -271,27 +273,16 @@ def Entry.writeModules (e : Entry) (mods : List (String × String)) (top dir : S
 follow those of the modules before it, a call names its callee's number in this program, the entry
 function comes last, and the data region is the top module's. With it come the numbers of the
 functions by name. -/
-def Mod.combined (srcs : List Src) : Lin.Prog × Std.HashMap String Nat := Id.run do
-  let mut idx : Std.HashMap String Nat := {}
-  let mut off := 0
-  let mut funs : Array Lin.Fn := #[]
-  let mut mem := 0
-  for s in srcs do
-    let own := s.lin
-    let base := s.imports.length
-    let impA := (s.imports.map fun n => idx.getD n 0).toArray
-    let at_ := fun g => if g < base then impA[g]?.getD 0 else off + (g - base)
-    for f in own do
-      idx := idx.insert f.name funs.size
-      funs := funs.push (f.renN at_ f.name)
-    off := funs.size
-    if let some (_, _, M) := s.top then mem := M
-  return ({ funs := funs.toList, main := funs.size - 1, mem }, idx)
+def Mod.combined (srcs : List Src) : Lin.Prog × Std.HashMap String Nat :=
+  let (funs, idx) := Mod.renumber srcs (srcs.map (·.lin))
+  ({ funs, main := funs.length - 1, mem := (srcs.filterMap fun s => s.top.map (·.2.2)).getLastD 0 },
+    idx)
 
 /-- The compiler that compiles program `p` module by module, as the driver does: it lowers the
 program without Core passes, adds the functions `extras`, splits it with `modOf` and `top` as
 `Mod.split` does, checks that the program the modules make together renumbers the linearized
-program, compiles each module and links the objects. -/
+program, compiles each module, links the objects, and checks that the linked bytes are those of
+the whole-program backend after allocation on that program, as `Mod.agree` does. -/
 def compileModular (o : Compile.Options) (modOf : String → String) (top : String)
     (extras : FnTable) (p : Program) (t : Target) : Except String ByteArray := do
   let some T := Mod.Tgt.of? t o | throw ("compile: unsupported target " ++ t.name)
@@ -306,6 +297,7 @@ def compileModular (o : Compile.Options) (modOf : String → String) (top : Stri
     throw "modules: the modules' functions do not renumber the program's"
   let outs ← Mod.compileAll T o srcs
   let bs ← Mod.link T outs
+  Mod.agree T o srcs outs Q bs
   pure ⟨bs.toArray⟩
 
 end Millipede
