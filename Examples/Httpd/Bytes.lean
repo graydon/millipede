@@ -8,10 +8,9 @@ import Examples.Httpd.Policy
 HTTP is text whose parts are separated by delimiters, so its parsers spend most of their work
 looking for the first byte of some class: the space that ends a method, the colon that ends a
 header name, the first byte that is not a token character. This module gives one search for all of
-them. A class is named by a word `k`, and `inCls k c` says whether the byte `c` is in it. A word
-below 256 is the class of that one byte, and the words from 256 to 260 name the token characters,
-the visible characters, the bytes of a header value, the two whitespace bytes and the digits,
-as RFC 9110 defines them.
+them. A class `k : Cls` is one byte, or the token characters, the visible characters, the bytes of
+a header value, the two whitespace bytes or the digits, as RFC 9110 defines them, and `inCls k c`
+says whether the byte `c` is in it.
 
 `scan s lo hi k want` returns the first index in `[lo, hi)` whose byte is in class `k` when `want`
 is true, or not in it when `want` is false, and `hi` when there is none. Its contract states the
@@ -53,16 +52,28 @@ def ows (c : UInt8) : Bool := c = 32 || c = 9
 /-- A decimal digit. -/
 def digit (c : UInt8) : Bool := 48 ≤ c && c ≤ 57
 
-/-- The class named by the word `k`: below 256 the byte `k` alone, then the token characters,
-the visible characters, the bytes of a header value, whitespace and digits. -/
-def inCls (k : UInt64) (c : UInt8) : Bool :=
-  if k < 256 then c.toUInt64 = k
-  else if k = 256 then tchar c
-  else if k = 257 then vchar c
-  else if k = 258 then fchar c
-  else if k = 259 then ows c
-  else if k = 260 then digit c
-  else false
+/-- A class of bytes that `scan` searches for. -/
+inductive Cls where
+  | byte (b : UInt8)
+  | tchar
+  | vchar
+  | fchar
+  | ows
+  | digit
+deriving Data
+
+/-- Whether the byte `c` is in the class `k`. -/
+def inCls (k : Cls) (c : UInt8) : Bool :=
+  match k with
+  | .byte b => c == b
+  | .tchar => tchar c
+  | .vchar => vchar c
+  | .fchar => fchar c
+  | .ows => ows c
+  | .digit => digit c
+
+/-- The class of one byte, as a search for it uses it. -/
+theorem inCls_byte (b c : UInt8) : (inCls (.byte b) c == true) = (c == b) := by simp [inCls]
 
 /-- The byte with upper-case ASCII letters folded to lower case. -/
 def lower (c : UInt8) : UInt8 := if 65 ≤ c && c ≤ 90 then c + 32 else c
@@ -74,13 +85,16 @@ def foldB (fold : Bool) (c : UInt8) : UInt8 := if fold then lower c else c
 there is none. -/
 def firstFrom (B : List UInt8) (lo : Nat) (p : UInt8 → Bool) : Nat := lo + (B.drop lo).findIdx p
 
+/-- The bytes of `B` in the window `[lo, hi)`. -/
+abbrev win (B : List UInt8) (lo hi : Nat) : List UInt8 := (B.take hi).drop lo
+
 /-! ## The classes, as code -/
 
 /-- Whether `c` is a token character, as `tchar`. -/
 mp def isTchar (c : UInt8) : Bool :=
-  (48 <= c && c <= 57) || (65 <= c && c <= 90) || (97 <= c && c <= 122) ||
-  c == 33 || (35 <= c && c <= 39) || c == 42 || c == 43 || c == 45 || c == 46 ||
-  c == 94 || c == 95 || c == 96 || c == 124 || c == 126
+  ('0' <= c && c <= '9') || ('A' <= c && c <= 'Z') || ('a' <= c && c <= 'z') ||
+  c == '!' || ('#' <= c && c <= '\'') || c == '*' || c == '+' || c == '-' || c == '.' ||
+  c == '^' || c == '_' || c == '`' || c == '|' || c == '~'
 
 /-- A fact about every byte, checked by evaluation on the 256 bytes. -/
 theorem forall_byte {P : UInt8 → Prop} (h : ∀ n, n < 256 → P n.toUInt8) (c : UInt8) : P c := by
@@ -92,38 +106,24 @@ theorem isTchar_eq (c : UInt8) : (isTchar c).run = tchar c :=
 
 set_option mp.autoSpec false in
 /-- Whether `c` is in the class `k`, as `inCls`. -/
-mp def clsHas (k : UInt64) (c : UInt8) ensures result = inCls k c : Bool :=
-  if k < 256 then c.toUInt64 == k
-  else if k == 256 then isTchar c
-  else if k == 257 then 33 <= c && c <= 126
-  else if k == 258 then c == 9 || (32 <= c && c <= 126) || 128 <= c
-  else if k == 259 then c == 32 || c == 9
-  else if k == 260 then 48 <= c && c <= 57
-  else false
-
-theorem clsHas_eq (k : UInt64) (c : UInt8) : (clsHas k c).run = inCls k c := by
-  unfold clsHas inCls
-  by_cases h0 : k < 256
-  · simp [h0]
-  by_cases h1 : k = 256
-  · simp [h1, isTchar_eq]
-  by_cases h2 : k = 257
-  · simp [h2, vchar]
-  by_cases h3 : k = 258
-  · simp [h3, fchar]
-  by_cases h4 : k = 259
-  · simp [h4, ows]
-  by_cases h5 : k = 260
-  · simp [h5, digit]
-  simp [h0, h1, h2, h3, h4, h5]
+mp def clsHas (k : Cls) (c : UInt8) ensures result = inCls k c : Bool :=
+  match k with
+  | .byte b => c == b
+  | .tchar => isTchar c
+  | .vchar => '!' <= c && c <= '~'
+  | .fchar => c == '\t' || (' ' <= c && c <= '~') || 128 <= c
+  | .ows => c == ' ' || c == '\t'
+  | .digit => '0' <= c && c <= '9'
 
 mp prove clsHas.spec := by
-  intro k c; exact Spec.triple_of_run fun _ => clsHas_eq k c
+  intro k c
+  exact Spec.triple_of_run fun _ => by
+    cases k <;> simp [clsHas, inCls, isTchar_eq, vchar, fchar, ows, digit] <;> rfl
 
 set_option mp.autoSpec false in
 /-- The byte with upper-case letters folded to lower case, as `lower`. -/
 mp def lowerB (c : UInt8) ensures result = lower c : UInt8 :=
-  if 65 <= c && c <= 90 then c +% 32 else c
+  if 'A' <= c && c <= 'Z' then c +% 32 else c
 
 mp prove lowerB.spec := by mp_auto [lower]
 
@@ -227,12 +227,12 @@ include hN
 set_option mp.autoSpec false in
 /-- The first index in `[lo, hi)` whose byte is in the class `k` (when `want`) or not in it (when
 not `want`), or `hi` when there is none. -/
-mp def scan (s : &[UInt8; N]) (lo hi k : UInt64) (want : Bool)
+mp def scan (s : &[UInt8; N]) (lo hi : UInt64) (k : Cls) (want : Bool)
     requires lo ≤ hi ∧ hi ≤ s.len
     ensures lo ≤ result ∧ result ≤ hi ∧
       firstFrom ((Slots.bytes s s.len).take hi) lo
         (fun c => inCls k c == want) = result : UInt64 := do
-  for i in lo...s.len do
+  for i in lo...<s.len do
     if i >= hi then return hi
     if clsHas k s[i] == want then return i
   return hi
@@ -325,7 +325,7 @@ mp def eqAt (s : &[UInt8; N]) (lo : UInt64) (p : &[UInt8; M]) (fold : Bool)
     requires lo + p.len ≤ s.len
     ensures result = decide (((Slots.bytes s s.len).drop lo |>.take p.len).map
       (foldB fold) = Slots.bytes p p.len) : Bool := do
-  for i in 0...p.len do
+  for i in 0...<p.len do
     let c := foldBy fold s[lo +% i]
     if c != p[i] then return false
   return true

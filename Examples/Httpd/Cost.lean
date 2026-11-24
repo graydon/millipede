@@ -25,7 +25,7 @@ open Millipede
 /-- `scan` searches at most the bytes from `lo` to `hi`: a run takes at most the steps that the
 static cost charges the same term with its loop's count `hi - lo + 2`, for every cost model. -/
 theorem scan.costWithin (N : Nat) (hN : N < 2 ^ 64) (κ : CostModel) (ω : Oracle)
-    (want : Bool) (k hi lo : UInt64) (rest : Env [Ty.u64, (⟨UInt8⟩ : Ty).view N]) (w : World)
+    (want : Bool) (k : Cls) (hi lo : UInt64) (rest : Env [Ty.u64, (⟨UInt8⟩ : Ty).view N]) (w : World)
     (h : lo.toNat ≤ hi.toNat) :
     ((scan.exp N hN).exec ω κ .copy (.cons want (.cons k (.cons hi (.cons lo rest)))) w).steps ≤
       ((scan.exp N hN).withCount (hi.toNat - lo.toNat + 2)).cost κ .copy := by
@@ -77,7 +77,7 @@ def costBuf : Slots UInt8 64 := Vector.replicate 64 (some 65)
 /-- The steps of `scan` for a CR from `lo` to `hi` in `costBuf`, under `X64.κ`. -/
 def scanSteps (lo hi : UInt64) : Nat :=
   ((scan.exp 64 (by decide)).exec ⟨fun _ _ => ⟨0, []⟩⟩ X64.κ .copy
-    (.cons true (.cons 13 (.cons hi (.cons lo (.cons 64 (.cons costBuf .nil)))))) World.init).steps
+    (.cons true (.cons (Cls.byte 13) (.cons hi (.cons lo (.cons 64 (.cons costBuf .nil)))))) World.init).steps
 
 /-- The static cost of `scan` with its loop's count `m`, under `X64.κ`. -/
 def scanAt (m : Nat) : Nat := ((scan.exp 64 (by decide)).withCount m).cost X64.κ .copy

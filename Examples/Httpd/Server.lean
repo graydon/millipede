@@ -38,15 +38,17 @@ set_option experimental.vcgen true
 
 mp extern noreturn "exit" hExit (code : UInt64) : UInt64
 
-/-- What `classify` decided: whether a request is there to answer (`kind` 1) or more input is
-needed (0), and for an answer its status, the method's number (3 for none), the resource's
-number (4 for none), whether it is a HEAD request, whether the connection closes after it, and
-how many bytes of input it used. -/
+/-- `inCap`, the size of the input buffer, as a word. -/
+@[mp_auto] def inCapW : UInt64 := inCap.toUInt64
+
+/-- What `classify` decided: whether a request is there to answer (`send`) or more input is
+needed, and for an answer its status, the method, the resource, whether it is a HEAD request,
+whether the connection closes after it, and how many bytes of input it used. -/
 structure Dec where
-  kind : UInt64
+  send : Bool
   code : UInt64
-  meth : UInt64
-  res : UInt64
+  meth : Method
+  res : Res
   head : Bool
   close : Bool
   used : UInt64
@@ -54,42 +56,48 @@ deriving Data
 
 /-- More input is needed. -/
 mp def Dec.more : Dec :=
-  { kind := 0, code := 0, meth := 3, res := 4, head := false, close := false, used := 0 }
+  { send := false, code := 0, meth := .other, res := .missing, head := false, close := false,
+    used := 0 }
 
 /-- Refuse the request with `code`, which closes the connection. -/
-mp def Dec.refuse (code meth : UInt64) : Dec :=
-  { kind := 1, code := code, meth := meth, res := 4, head := false, close := true, used := 0 }
+mp def Dec.refuse (code : UInt64) (meth : Method) : Dec :=
+  { send := true, code := code, meth := meth, res := .missing, head := false, close := true,
+    used := 0 }
 
-/-- What to do with the bytes at the front of the input buffer. -/
-mp def classify (b : &InBuf 1024) requires InBuf.Inv b : Sec .untrusted Dec := do
+/-- What to do with the bytes at the front of the input buffer. The request's header block ends
+at `hdrEnd`, its request line at `lineEnd` with the LF at `lf`. -/
+mp def classify (b : &InBuf 1024)
+    requires InBuf.Inv b
+    : Sec .untrusted Dec := do
   let n := b.len
-  let e := findEnd (&b.bytes[0..n])
-  if e >= n then
-    if n == 1024 then return Dec.refuse 431 3
+  let blank := findEnd (&b.bytes[0...<n])
+  if blank >= n then
+    if n == inCapW then return Dec.refuse 431 .other
     return Dec.more
-  if n -% e < 4 then return Dec.more
-  let hb := e +% 4
-  let le := scan (&b.bytes[0..n]) 0 hb 13 true
-  let le1 := le +% 1
-  if le1 >= hb || le1 >= 1024 then return Dec.refuse 400 3
-  if b.bytes[le1] != 10 then return Dec.refuse 400 3
-  if le > n || hb > n then return Dec.refuse 400 3
-  let rl := parseReqLine (&b.bytes[0..n]) le
-  if rl.status != 0 then return Dec.refuse rl.status 3
-  if le1 +% 1 > hb then return Dec.refuse 400 3
-  let h := parseHeaders (&b.bytes[0..n]) (le1 +% 1) hb
+  if n -% blank < 4 then return Dec.more
+  let hdrEnd := blank +% 4
+  let lineEnd := scan (&b.bytes[0...<n]) 0 hdrEnd (.byte '\r') true
+  let lf := lineEnd +% 1
+  if lf >= hdrEnd || lf >= inCapW then return Dec.refuse 400 .other
+  if b.bytes[lf] != '\n' then return Dec.refuse 400 .other
+  if lineEnd > n || hdrEnd > n then return Dec.refuse 400 .other
+  let rl := parseReqLine (&b.bytes[0...<n]) lineEnd
+  if rl.status != 0 then return Dec.refuse rl.status .other
+  if lf +% 1 > hdrEnd then return Dec.refuse 400 .other
+  let h := parseHeaders (&b.bytes[0...<n]) (lf +% 1) hdrEnd
   if h.status != 0 then return Dec.refuse h.status rl.meth
   if rl.minor == 1 && !h.host then return Dec.refuse 400 rl.meth
   let cl := if h.hasCl then h.cl else 0
-  if cl > 1024 -% hb then return Dec.refuse 413 rl.meth
-  let used := hb +% cl
+  if cl > inCapW -% hdrEnd then return Dec.refuse 413 rl.meth
+  let used := hdrEnd +% cl
   if n < used then return Dec.more
-  if rl.tlo > rl.thi || rl.thi > n then return Dec.refuse 400 3
-  let res := routeAt (&b.bytes[0..n]) rl.tlo rl.thi
+  if rl.tlo > rl.thi || rl.thi > n then return Dec.refuse 400 .other
+  let res := routeAt (&b.bytes[0...<n]) rl.tlo rl.thi
   let close := h.close || (rl.minor == 0 && !h.keep)
-  let code := if res == 4 then 404 else if rl.meth == 2 then 405 else 200
-  { kind := 1, code := code, meth := rl.meth, res := if code == 200 then res else 4,
-    head := rl.meth == 1, close := close, used := used }
+  let code := if res == .missing then 404 else if rl.meth == .post then 405 else 200
+  let sent := if code == 200 then res else .missing
+  { send := true, code := code, meth := rl.meth, res := sent, head := rl.meth == .head,
+    close := close, used := used }
 
 /-- The server's root. -/
 structure Root where
@@ -109,7 +117,9 @@ mp def initR ensures RootInv result : Root :=
 
 /-- Answer as `d` says: write the response and the log line, drop the request's bytes, and record
 whether the connection closes. -/
-mp def apply (r : &mut Root) (d : &Dec) requires RootInv r ensures RootInv r' : Unit := do
+mp def apply (r : &mut Root) (d : &Dec)
+    requires RootInv r
+    ensures RootInv r' : Unit := do
   r.count := r.count +% 1
   respond (&mut r.out) d.code d.res d.head d.close r.count
   let blen := if d.head then 0 else bodyLen d.res r.count
@@ -119,21 +129,27 @@ mp def apply (r : &mut Root) (d : &Dec) requires RootInv r ensures RootInv r' : 
   r.closing := d.close
 
 /-- Write the response's next bytes, and exit with 1 when the write fails. -/
-mp def writeOut (r : &mut Root) requires RootInv r ensures RootInv r' : Unit := do
+mp def writeOut (r : &mut Root)
+    requires RootInv r
+    ensures RootInv r' : Unit := do
   let ok := OutBuf.flush (&mut r.out) 1
   if !ok then
     let _ := hExit 1
 
 /-- Write the log line's next bytes, and drop the rest of the line when the write fails. -/
-mp def writeLog (r : &mut Root) requires RootInv r ensures RootInv r' : Unit := do
+mp def writeLog (r : &mut Root)
+    requires RootInv r
+    ensures RootInv r' : Unit := do
   let ok := OutBuf.flush (&mut r.log) 2
   if !ok then r.log.pos := r.log.len
 
 /-- Answer the request at the front of the input and write the response's first bytes, or exit
 at the end of the input, or read more input. -/
-mp def serveNext (r : &mut Root) requires RootInv r ensures RootInv r' : Unit := do
+mp def serveNext (r : &mut Root)
+    requires RootInv r
+    ensures RootInv r' : Unit := do
   let d := classify (&r.inb)
-  if d.kind == 1 then
+  if d.send then
     apply (&mut r) (&d)
     writeOut (&mut r)
   else if r.inb.eof then
@@ -142,7 +158,9 @@ mp def serveNext (r : &mut Root) requires RootInv r ensures RootInv r' : Unit :=
     InBuf.fill (&mut r.inb)
 
 /-- One step of the server, which makes exactly one system call. -/
-mp def stepR (r : &mut Root) requires RootInv r ensures RootInv r' : Unit := do
+mp def stepR (r : &mut Root)
+    requires RootInv r
+    ensures RootInv r' : Unit := do
   if r.out.pos < r.out.len then writeOut (&mut r)
   else if r.log.pos < r.log.len then writeLog (&mut r)
   else if r.closing then

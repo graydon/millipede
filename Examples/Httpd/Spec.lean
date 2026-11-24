@@ -24,12 +24,17 @@ closes after it.
 
 namespace Httpd
 
+open Millipede
+
 /-! ## Request line -/
 
 /-- The methods the server tells apart. -/
 inductive Method where
-  | get | head | post | other
-deriving DecidableEq, Repr
+  | get
+  | head
+  | post
+  | other
+deriving DecidableEq, Repr, Data
 
 /-- The method a token names. -/
 def methodOf (m : List UInt8) : Method :=

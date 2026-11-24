@@ -1,6 +1,7 @@
 import Examples.Httpd.Bytes
 import Examples.Httpd.Spec
 import Examples.Httpd.Text
+import Examples.Httpd.ParseSteps
 import Examples.Httpd.OutBuf
 import Examples.Httpd.InBuf
 import Examples.Httpd.Decimal

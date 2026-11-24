@@ -25,7 +25,7 @@ set_option mp.autoSpec false in
 mp def decLen (v : UInt64) ensures 1 ≤ result ∧ result ≤ 20 : UInt64 := do
   let mut x := v
   let mut c : UInt64 := 0
-  for _ in 0...20 do
+  for _ in 0...<20 do
     x := x / 10
     c := c +% 1
     if x == 0 then break
@@ -42,19 +42,20 @@ include hcap
 
 set_option mp.autoSpec false in
 /-- Append the decimal digits of `v`, when they fit. -/
-mp def OutBuf.putDec (o : &mut OutBuf cap) (v : UInt64) requires OutBuf.Inv o
-    ensures OutBuf.Inv o' ∧ o'.pos = o.pos : Unit := do
+mp def OutBuf.putDec (o : &mut OutBuf cap) (v : UInt64)
+    requires o.Inv
+    ensures o'.Inv ∧ o'.pos = o.pos : Unit := do
   let mut d : Arr UInt8 20 := Vector.replicate 20 0
   let mut c : UInt64 := 0
   let mut x := v
-  for i in 0...20 do
-    d[i] := (x % 10 +% 48).toUInt8
+  for i in 0...<20 do
+    d[i] := (x % 10).toUInt8 +% '0'
     x := x / 10
     c := i +% 1
     if x == 0 then break
   let m := if c > 20 then 20 else c
-  let _ := Slice.reverse (&mut d[0..m])
-  OutBuf.put (&mut o) (&d[0..m])
+  let _ := Slice.reverse (&mut d[0...<m])
+  OutBuf.put (&mut o) (&d[0...<m])
 
 mp prove OutBuf.putDec.spec := by
   intro o v

@@ -6,9 +6,9 @@ import Examples.Httpd.Text
 
 The resources are compiled into the program: each path, content type and body is an `mp_text`
 constant, which `n.bytes` ties to the specification's `resources`. `routeAt` maps the path of a
-target, the bytes before the first `?`, to the number of a resource: 0 for the home page, which
-has two paths, 1 for `/hello.txt`, 2 for `/style.css`, 3 for the request counter `/count` and 4
-when no resource has the path.
+target, the bytes before the first `?`, to a resource `Res`: the home page, which has two paths,
+`/hello.txt`, `/style.css`, the request counter `/count`, or `missing` when no resource has the
+path.
 -/
 
 namespace Httpd
@@ -51,34 +51,37 @@ mp_text bIndex := "<!doctype html>\n<html><head><title>millipede</title></head>\
 mp_text bHello := "Hello, world!\n"
 mp_text bStyle := "body { font-family: sans-serif; }\n"
 
-/-! ## The log -/
+/-! ## The log, which writes `-` for the method of a refused request line -/
 
-mp_text mGet := "GET"
-mp_text mHead := "HEAD"
-mp_text mPost := "POST"
-mp_text mNone := "-"
+mp_text tDash := "-"
+
+/-! ## Routing -/
+
+/-- The server's resources. -/
+inductive Res where
+  | index
+  | hello
+  | style
+  | count
+  | missing
+deriving Data
 
 section
 variable (N : Nat) (hN : N < 2 ^ 64)
 include hN
 
-/-- The resource that the path of the target in `[tlo, thi)` names: 0 the home page, 1
-`/hello.txt`, 2 `/style.css`, 3 the counter, 4 none. -/
+/-- The resource that the path of the target in `[tlo, thi)` names. -/
 mp def routeAt (s : &[UInt8; N]) (tlo thi : UInt64)
-    requires tlo ≤ thi ∧ thi ≤ s.len : UInt64 := do
-  let q := scan (&s) tlo thi 63 true
+    requires tlo ≤ thi ∧ thi ≤ s.len
+    : Res := do
+  let q := scan (&s) tlo thi (.byte '?') true
   let n := q -% tlo
-  let a := pRoot
-  let b := pIndex
-  let c := pHello
-  let d := pStyle
-  let e := pCount
-  if n == 1 && eqAt (&s) tlo (&a[0..1]) false then return 0
-  if n == 11 && eqAt (&s) tlo (&b[0..11]) false then return 0
-  if n == 10 && eqAt (&s) tlo (&c[0..10]) false then return 1
-  if n == 10 && eqAt (&s) tlo (&d[0..10]) false then return 2
-  if n == 6 && eqAt (&s) tlo (&e[0..6]) false then return 3
-  4
+  if n == pRootLen && eqAt (&s) tlo (&pRoot) false then return .index
+  if n == pIndexLen && eqAt (&s) tlo (&pIndex) false then return .index
+  if n == pHelloLen && eqAt (&s) tlo (&pHello) false then return .hello
+  if n == pStyleLen && eqAt (&s) tlo (&pStyle) false then return .style
+  if n == pCountLen && eqAt (&s) tlo (&pCount) false then return .count
+  .missing
 
 end
 

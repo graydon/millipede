@@ -145,7 +145,7 @@ mp def OutBuf.flush (o : &mut OutBuf cap) (fd : UInt64) requires OutBuf.Inv o
       (result = true → o.pos < o'.pos) ∧ (result = false → o' = o) : Bool := do
   let p := o.pos
   let n := o.len
-  let k := obWrite fd (&o.bytes[p..n])
+  let k := obWrite fd (&o.bytes[p...<n])
   if k == 0 || k > n - p then return false
   o.pos := p + k
   true
@@ -163,7 +163,7 @@ mp def OutBuf.append (o : &mut OutBuf cap) (src : &[UInt8; M])
     ensures OutBuf.Inv o' ∧ o'.pos = o.pos ∧ o'.len = o.len + src.len ∧
       OutBuf.content o' = OutBuf.content o ++ Slots.bytes src src.len : Unit := do
   let n := o.len
-  for i in 0...src.len do
+  for i in 0...<src.len do
     o.bytes[n +% i] := src[i]
   o.len := n + src.len
 
@@ -225,7 +225,7 @@ set_option mp.autoSpec false in
 mp def OutBuf.putArr (o : &mut OutBuf cap) (a : &Arr UInt8 M) requires OutBuf.Inv o
     ensures OutBuf.Inv o' ∧ o'.pos = o.pos ∧ (o.len + M ≤ cap →
       OutBuf.content o' = OutBuf.content o ++ a.toList) : Unit :=
-  OutBuf.put (&mut o) (&a[0..M])
+  OutBuf.put (&mut o) (&a[0...<M])
 
 mp prove OutBuf.putArr.spec := by
   intro o a
