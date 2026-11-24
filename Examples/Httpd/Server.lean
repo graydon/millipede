@@ -60,7 +60,6 @@ mp def Dec.more : Dec :=
 mp def Dec.refuse (code meth : UInt64) : Dec :=
   { kind := 1, code := code, meth := meth, res := 4, head := false, close := true, used := 0 }
 
-set_option mp.autoSafe.maxHeartbeats 3000000 in
 /-- What to do with the bytes at the front of the input buffer. -/
 mp def classify (b : &InBuf 1024) requires InBuf.Inv b : Sec .untrusted Dec := do
   let n := b.len
@@ -130,7 +129,6 @@ mp def writeLog (r : &mut Root) requires RootInv r ensures RootInv r' : Unit := 
   let ok := OutBuf.flush (&mut r.log) 2
   if !ok then r.log.pos := r.log.len
 
-set_option mp.autoSafe.maxHeartbeats 3000000 in
 /-- Answer the request at the front of the input and write the response's first bytes, or exit
 at the end of the input, or read more input. -/
 mp def serveNext (r : &mut Root) requires RootInv r ensures RootInv r' : Unit := do
@@ -143,7 +141,6 @@ mp def serveNext (r : &mut Root) requires RootInv r ensures RootInv r' : Unit :=
   else
     InBuf.fill (&mut r.inb)
 
-set_option mp.autoSafe.maxHeartbeats 3000000 in
 /-- One step of the server, which makes exactly one system call. -/
 mp def stepR (r : &mut Root) requires RootInv r ensures RootInv r' : Unit := do
   if r.out.pos < r.out.len then writeOut (&mut r)

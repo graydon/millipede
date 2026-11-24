@@ -180,7 +180,10 @@ Each of the following is provable but not proved automatically.
   large array, which the kernel does not check within `mp.autoSafe.kernelHeartbeats`; the
   obligations are then left for `mp prove` (Tests/Overflow.lean, `fillOff`). The attempt's own
   cost grows with the variables in scope, and a long function can exceed
-  `mp.autoSafe.maxHeartbeats`, which the message names (Tests/AutoHints.lean). The normal form
+  `mp.autoSafe.maxHeartbeats`, which the message names (Tests/AutoHints.lean). A function that
+  chains many calls of callees with contracts is proved after plain `mp_auto` fails, by
+  `mp_auto_calls`, which proves a chain of forty calls within the default budget
+  (Tests/AutoScale.lean). The normal form
   is checked at a cost independent of the loop bounds (Tests/LoopBounds.lean).
   
 

@@ -3756,6 +3756,30 @@ elab "mp_check_terms " ts:term,+ : tactic => Lean.Elab.Tactic.withMainContext do
   for t in ts.getElems do
     let _ ← Term.withoutErrToSorry <| Term.withSynthesize <| Term.elabTerm t none
 
+/-- `mp_safe_close [c, …]` closes a goal about the obligations of a callee's term,
+`Exp.safe ω g.exp …`, by `apply c <;> assumption` with the closers `c` named `g.Safe'` first, and
+only then with the others. A closer whose conclusion is about another callee fails to unify only
+after unfolding both callees' terms, so trying every closer at every callee's goal costs time
+that grows with the square of the number of callees. A goal with no such term fails at once. -/
+elab "mp_safe_close " "[" cs:term,* "]" : tactic => Lean.Elab.Tactic.withMainContext do
+  let tgt ← instantiateMVars (← Lean.Elab.Tactic.getMainTarget)
+  let some se := tgt.find? (·.isAppOf ``Exp.safe) | throwError "mp_safe_close: no obligations"
+  let callee? : Option Name :=
+    if se.getAppNumArgs > 3 then (se.getArg! 3).getAppFn.constName?.map Name.getPrefix else none
+  let named (c : Term) : Bool := match c.raw, callee? with
+    | .ident _ _ n pre, some g =>
+      let n := (pre.findSome? fun | .decl d _ => some d | _ => none).getD n.eraseMacroScopes
+      n.getPrefix.isSuffixOf g
+    | _, _ => false
+  let cs := cs.getElems
+  for c in cs.filter named ++ cs.filter (!named ·) do
+    let s ← saveState
+    try
+      Lean.Elab.Tactic.evalTactic (← `(tactic| (apply $c <;> assumption)))
+      return
+    catch _ => s.restore
+  throwError "mp_safe_close: no closer applies"
+
 /-- The automatic discharge of obligations. It unfolds the term and its obligations, splits every
 loop by its counter and every conjunction, and closes the pieces with `simp`, `omega`, `grind`
 and `decide`, using the hypotheses in context such as the `requires` clause. Only `∧` is split,
@@ -3766,15 +3790,52 @@ syntax (name := mpSafeTac) "mp_safe" (" [" Lean.Parser.Tactic.simpLemma,* "]")?
   (" using " term,+)? (" grind " "[" Lean.Parser.Tactic.grindParam,* "]")?
   (ppSpace Lean.Parser.Tactic.invariantAlts)? : tactic
 
+/-- `mp_safe_split …` takes the same arguments as `mp_safe` and does its first part: it unfolds
+the obligations, splits them and closes the callees' own obligations, but does not run the
+closing steps, which `mp_safe_finish` runs. Between the two, a tactic can prove the goals about
+the callees' `requires` from their contracts, call by call, where the closing steps would try
+each one with every contract and fail at a cost that grows with the number of calls. -/
+syntax (name := mpSafeSplitTac) "mp_safe_split" (" [" Lean.Parser.Tactic.simpLemma,* "]")?
+  (" using " term,+)? (" grind " "[" Lean.Parser.Tactic.grindParam,* "]")?
+  (ppSpace Lean.Parser.Tactic.invariantAlts)? : tactic
+
+/-- `mp_safe_finish [simp lemmas] grind [lemmas]` runs the closing steps of `mp_safe` on every
+goal: `simp_all`, `omega`, `grind`, the splitting of a loop body's branches, and `decide`. -/
+syntax (name := mpSafeFinishTac) "mp_safe_finish" " [" Lean.Parser.Tactic.simpLemma,* "]"
+  " grind " "[" Lean.Parser.Tactic.grindParam,* "]" : tactic
+
+macro_rules
+  | `(tactic| mp_safe_finish [$ls,*] grind [$gs,*]) =>
+    `(tactic| set_option maxRecDepth 8192 in (
+      all_goals (try (set_option linter.unusedSimpArgs false in
+        simp_all [UInt64.toNat_ofNat', Nat.mod_eq_of_lt, $ls,*]))
+      all_goals (try omega)
+      all_goals (try grind [$gs,*])
+      -- For the invariant's goal of a loop body that writes a carried slice view, an inner loop's
+      -- final state is generalised, since each inner iteration keeps the invariant, and the
+      -- body's nested `match` and `if` are split.
+      all_goals (try ((repeat' (first | mp_loop_lift | intro _)) <;> (repeat' split) <;>
+        (set_option linter.unusedSimpArgs false in
+          simp_all [UInt64.toNat_ofNat', Nat.mod_eq_of_lt, $ls,*]) <;> grind [$gs,*]))
+      all_goals (try decide)))
+
 macro_rules
   | `(tactic| mp_safe $[[$ls,*]]? $[using $cs,*]? $[grind [$gs,*]]? $[$inv:invariantAlts]?) => do
     let ls : Array (TSyntax ``Lean.Parser.Tactic.simpLemma) := (ls.map (·.getElems)).getD #[]
-    let cs : Array Term := (cs.map (·.getElems)).getD #[]
-    -- The callees' contracts `g.post`, for `grind`.
     let gs : Array (TSyntax ``Lean.Parser.Tactic.grindParam) := (gs.map (·.getElems)).getD #[]
+    let split ← match cs, inv with
+      | some cs, some i => `(tactic| mp_safe_split [$ls,*] using $cs,* grind [$gs,*] $i)
+      | some cs, none => `(tactic| mp_safe_split [$ls,*] using $cs,* grind [$gs,*])
+      | none, some i => `(tactic| mp_safe_split [$ls,*] grind [$gs,*] $i)
+      | none, none => `(tactic| mp_safe_split [$ls,*] grind [$gs,*])
+    `(tactic| ($split:tactic; mp_safe_finish [$ls,*] grind [$gs,*]))
+
+macro_rules
+  | `(tactic| mp_safe_split $[[$ls,*]]? $[using $cs,*]? $[grind [$gs,*]]? $[$inv:invariantAlts]?) => do
+    let ls : Array (TSyntax ``Lean.Parser.Tactic.simpLemma) := (ls.map (·.getElems)).getD #[]
+    let cs : Array Term := (cs.map (·.getElems)).getD #[]
     -- The callees' safety theorems close their obligations, taking their `requires` from context.
-    let close ← cs.foldrM (fun c acc => `(tactic| first | (apply $c <;> assumption) | $acc:tactic))
-      (← `(tactic| fail))
+    let close ← if cs.isEmpty then `(tactic| fail) else `(tactic| mp_safe_close [$cs,*])
     let check ← if cs.isEmpty then `(tactic| skip) else `(tactic| mp_check_terms $cs,*)
     let setup ← match inv with
       | some i => `(tactic| mp_safe_setup $i)
@@ -3799,30 +3860,20 @@ macro_rules
         | $close:tactic
         | mp_loop_split
         | apply And.intro
-        | intro _)
-      all_goals (try (set_option linter.unusedSimpArgs false in
-        simp_all [UInt64.toNat_ofNat', Nat.mod_eq_of_lt, $ls,*]))
-      all_goals (try omega)
-      all_goals (try grind [$gs,*])
-      -- For the invariant's goal of a loop body that writes a carried slice view, an inner loop's
-      -- final state is generalised, since each inner iteration keeps the invariant, and the
-      -- body's nested `match` and `if` are split.
-      all_goals (try ((repeat' (first | mp_loop_lift | intro _)) <;> (repeat' split) <;>
-        (set_option linter.unusedSimpArgs false in
-          simp_all [UInt64.toNat_ofNat', Nat.mod_eq_of_lt, $ls,*]) <;> grind [$gs,*]))
-      all_goals (try decide)))
+        | intro _)))
 
 /-- The `mp_safe` call of an automatic attempt at the obligations of `term`, which is `f.exp` or
 the relaxed `f.expR`, when it calls `callees`. It passes the callees' `Safe'` as simp lemmas and
 closers and their `req`, and for those with a contract their `exp_denote`, so that their results
 appear in the goal as normal forms, and their `post` for `grind`. With `contracts := false` the
 calls are left as they are, so that `mp_safe` sees the callees' terms instead of contracts that
-may say less than the term, as `ensures True` does. -/
+may say less than the term, as `ensures True` does. With `split := true` it runs `mp_safe_split`
+instead of `mp_safe`, leaving the closing steps to the caller. -/
 def safeCall (callees : Array FnInfo) (term : Name)
     (extraSimp : Array (TSyntax ``Lean.Parser.Tactic.simpLemma) := #[])
     (extraGrind : Array (TSyntax ``Lean.Parser.Tactic.grindParam) := #[])
-    (invs : Option (TSyntax ``Lean.Parser.Tactic.invariantAlts) := none) (contracts := true) :
-    TermElabM Syntax := do
+    (invs : Option (TSyntax ``Lean.Parser.Tactic.invariantAlts) := none) (contracts := true)
+    (split := false) : TermElabM Syntax := do
   let env ← getEnv
   let simpLemma (n : Name) := `(Lean.Parser.Tactic.simpLemma| $(mkCIdent n):ident)
   -- A `post` that concludes with `∃`, as that of a contract about events does, has no pattern
@@ -3839,13 +3890,25 @@ def safeCall (callees : Array FnInfo) (term : Name)
     if g.hasSafe then some (mkCIdent (g.declName ++ `Safe')) else none
   let posts := (← withPost.mapM fun g =>
     `(Lean.Parser.Tactic.grindParam| $(mkCIdent (g.declName ++ `post)):ident)) ++ extraGrind
-  if closers.isEmpty then `(tactic| (intros; mp_safe [$lemmas,*] grind [$posts,*] $[$invs]?))
+  if split then
+    if closers.isEmpty then `(tactic| (intros; mp_safe_split [$lemmas,*] grind [$posts,*] $[$invs]?))
+    else `(tactic| (intros; mp_safe_split [$lemmas,*] using $closers,* grind [$posts,*] $[$invs]?))
+  else if closers.isEmpty then `(tactic| (intros; mp_safe [$lemmas,*] grind [$posts,*] $[$invs]?))
   else `(tactic| (intros; mp_safe [$lemmas,*] using $closers,* grind [$posts,*] $[$invs]?))
 
 /-- The tactic `mp_auto` without arguments, built by its syntax kind, because it is defined later,
 in Millipede/Meta/Auto.lean. -/
 def mpAutoSyntax : Syntax :=
   Syntax.node .none `Millipede.Meta.mpAutoTac #[Syntax.atom .none "mp_auto", mkNullNode, mkNullNode]
+
+/-- The tactic `mp_auto_calls`, built by its syntax kind like `mpAutoSyntax`: `mp_auto` that
+threads the callees' contracts through the calls, which fails at once on a small function. -/
+def mpAutoCallsSyntax : Syntax :=
+  Syntax.node .none `Millipede.Meta.mpAutoCallsTac #[Syntax.atom .none "mp_auto_calls"]
+
+/-- Whether the next `mp_auto` threads the callees' contracts through the calls, which
+`mp_auto_calls` sets for the `mp_auto` it runs. -/
+initialize autoCallsRef : IO.Ref Bool ← IO.mkRef false
 
 /-- Elaborate the parameters, `requires` clause, result type and body of `mp def`, run the
 source-level checkers, and hand back the final values of the `&mut` parameters. -/
@@ -4481,6 +4544,10 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
         -- Then `mp_auto` runs with the libraries' `@[mp_auto]` facts. It is elaborated by name
         -- because it is defined later, and the message shows the first attempt's goal.
         match ← attempt mpAutoSyntax with
+        | .ok p => pure (.ok p)
+        | .error _ =>
+        -- Then `mp_auto_calls`, for a function with many calls or branches.
+        match ← attempt mpAutoCallsSyntax with
         | .ok p => pure (.ok p)
         | .error _ =>
           -- Then loop invariants from the contract are tried at each loop's state: `requires`,

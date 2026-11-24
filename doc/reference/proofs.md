@@ -12,11 +12,15 @@ that affect them.
 | `mp prove p.inv_init := proof`, `mp prove p.inv_step := proof` | proves a program's invariant |
 | `mp_auto`, `mp_auto [lemmas]` | the usual proof of a contract or of obligations |
 | `mp_auto invariants · I₁ · I₂` | the same, with an invariant for each loop |
+| `mp_auto_calls` | `mp_auto` for a function with many calls, which takes the callees' contracts in the order of the calls |
 | `mp_safe [lemmas] using closers grind [lemmas] invariants · I₁` | the proof of obligations, step by step |
 | `mp_inst_posts [g, …]` | adds each callee's contract at its calls |
 | `mp_vcgen_post [f, …]` | `vcgen`, with each loop's invariant guessed from the postcondition |
 | `mp_history` | begins a proof of a contract about events from the history `history` |
 | `mp_world_branch` | the case of a callee's contract about events for a live or an exited world |
+| `mp_safe_split …`, `mp_safe_finish [lemmas] grind [lemmas]` | the splitting and the closing steps of `mp_safe` |
+| `mp_posts [g, …] grind [lemmas]` | proves each goal from the contracts of its calls, taken in order, with a small context |
+| `mp_small [lemmas]` | proves each goal by grind with only the facts that matter to its target |
 | `mp_safe_setup`, `mp_loop_split`, `mp_loop_inv`, `mp_loop_lift`, `mp_check_terms` | steps of `mp_safe` |
 | `@[mp_auto]`, `@[mp_auto_fwd]` | lemmas and predicates for `mp_auto` |
 | `@[spec]` | a contract that `vcgen` uses |
@@ -90,6 +94,12 @@ as the automatic attempt sets it up. In both cases it passes to `grind` the call
 the lemmas tagged `@[mp_auto]`, the contract's predicates and the lemmas or definitions given as
 `mp_auto [L, …]`. It also reads word comparisons as comparisons of natural numbers, and it knows
 that `x % n < n` when `0 < n`.
+
+`mp_auto_calls` is `mp_auto` for a function with many calls of callees with contracts. On
+obligations it stops `mp_safe` after splitting and takes the calls of each goal in order. It
+proves each call's `requires` from the contracts of the calls before it, then runs `mp_safe`'s
+closing steps on what is left. On a contract without a loop, `vcgen` drops the branches that the
+facts of a path rule out. The automatic attempts of `mp def` run it after plain `mp_auto` fails.
 
 `mp_auto` fails when a goal is left, and its message shows the goal. The proof can then pass
 more lemmas, or continue by hand with ordinary tactics.

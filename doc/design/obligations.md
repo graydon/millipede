@@ -69,12 +69,17 @@ them intact.
 
 ## How proofs are found
 
-When a function is defined, `mp def` first tries to prove its obligations itself. It runs the
-analyser, a verified interval analysis, then the tactic `mp_safe`, which splits the obligations by branch and
-loop and closes them with `simp`, `omega` and `grind`, and last the tactic `mp_auto`. It tries to
-prove the contract with `vcgen` and `grind`, and then with `mp_auto`. These attempts use the
-contracts of the callees and unfold the predicates that the contract mentions when they are
-defined in the same file.
+When a function is defined, `mp def` first tries to prove its obligations itself. It runs
+the analyser, a verified interval analysis, then the tactic `mp_safe`, which splits the
+obligations by branch and loop and closes them with `simp`, `omega` and `grind`, and last
+the tactic `mp_auto`. When `mp_auto` fails on a function with eight or more calls, `mp def`
+tries `mp_auto_calls`, which proves each call's `requires` from the contracts of the calls
+before it, one call after another. It tries to prove the contract with `vcgen` and `grind`,
+and then with `mp_auto`. When both fail on a function with six or more branches or eight or
+more calls and no loop, it tries `vcgen` again, this time dropping the branches that the facts
+of a path rule out, and proves each condition with only the facts that matter to it. After
+that it tries `mp_auto_calls`. These attempts use the contracts of the callees and unfold
+the predicates that the contract mentions when they are defined in the same file.
 
 When an attempt fails, `mp def` reports it with a message that shows the goal left, and the
 function is still defined. The programmer then proves the goal with `mp prove f.safe := …` or

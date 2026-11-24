@@ -37,7 +37,9 @@ f ω x… ⦃Q⦄`, about a live world. `f.spec` adds that from a halted world n
 the world `⟨h, false⟩` (`Spec.runE_of_triple`). The design is in doc/phases/ensures-events.md.
 
 The specification is proved automatically with `vcgen [f]`, which uses the specifications of the
-callees that have one and unfolds the others, followed by `grind`. When that fails, because a loop
+callees that have one and unfolds the others, followed by `grind`. Without a loop, `vcgen` drops a
+branch that the facts of its path rule out, and each condition left is proved by `grind` with
+only the facts that matter to it (`mp_small`). When that fails, because a loop
 needs an invariant or a fact needs a lemma, the goal is left as `f.SpecGoal` with a message, for
 `mp prove f.spec := …`, as for `f.safe`. The option `mp.autoSpec false` skips the attempt.
 -/
@@ -45,6 +47,281 @@ needs an invariant or a fact needs a lemma, the goal is left as `f.SpecGoal` wit
 namespace Millipede.Meta
 
 open Lean Elab Command Term Meta Std.WP
+
+section
+open Lean.Elab.Tactic
+
+/-! ## Small goals
+
+A verification condition after `vcgen`, or a goal left by `mp_safe`, holds every fact gathered on
+its path: the `requires`, the branch conditions taken and each callee's contract. Most of them do
+not matter to its target, and `grind` slows down with each one it is given, so the tactics below
+give `grind` a goal with only the facts that share a variable with the target, and they prove a
+goal that recurs, as the same condition does on many paths, once. -/
+
+/-- The variables and hypotheses of the local context that matter to the target of `g`: the free
+variables of the target, the hypotheses that mention one of them, and so on until nothing is added,
+together with the hypotheses that mention no free variable. Each variable that is kept also keeps
+the variables of its type. -/
+def relevantFVars (g : MVarId) : MetaM (Std.HashSet FVarId) := g.withContext do
+  let lctx ← getLCtx
+  let fvarsOf (e : Expr) : Array FVarId := (collectFVars {} e).fvarIds
+  let mut rel : Std.HashSet FVarId := {}
+  let mut todo := fvarsOf (← instantiateMVars (← g.getType))
+  let mut decls : Array (LocalDecl × Array FVarId × Bool) := #[]
+  for d in lctx do
+    if d.isImplementationDetail then continue
+    let ty ← instantiateMVars d.type
+    let fvs := fvarsOf ty ++ (d.value?.map fvarsOf).getD #[]
+    let prop ← isProp ty
+    if prop && fvs.isEmpty then todo := todo.push d.fvarId
+    decls := decls.push (d, fvs, prop)
+  let mut changed := true
+  while changed do
+    changed := false
+    while !todo.isEmpty do
+      let f := todo.back!
+      todo := todo.pop
+      if rel.contains f then continue
+      rel := rel.insert f
+      changed := true
+      if let some (_, fvs, _) := decls.find? (·.1.fvarId == f) then todo := todo ++ fvs
+    for (d, fvs, prop) in decls do
+      if prop && !rel.contains d.fvarId && fvs.any rel.contains then todo := todo.push d.fvarId
+  return rel
+
+/-- `g` with the hypotheses that do not matter to its target cleared (`relevantFVars`), and whether
+any was. -/
+def smallGoal (g : MVarId) : MetaM (MVarId × Bool) := g.withContext do
+  let rel ← relevantFVars g
+  let drop := (← getLCtx).foldl (init := #[]) fun acc d =>
+    if d.isImplementationDetail || rel.contains d.fvarId then acc else acc.push d.fvarId
+  if drop.isEmpty then return (g, false)
+  let (g', cleared) ← g.tryClearMany' drop
+  return (g', !cleared.isEmpty)
+
+/-- `g` as one closed statement `∀ x…, t` over its local context, which is the key under which its
+proof is remembered, with the variables `x…`. It is `none` when the statement has a metavariable,
+a variable that is an implementation detail, or the context a `let` variable. -/
+def goalStatement (g : MVarId) : MetaM (Option (Expr × Array Expr)) := g.withContext do
+  -- A `let` variable is not a binder that an argument fills.
+  if (← getLCtx).any fun d => !d.isImplementationDetail && d.value?.isSome then return none
+  let xs := (← getLCtx).foldl (init := #[]) fun acc d =>
+    if d.isImplementationDetail then acc else acc.push d.toExpr
+  let st ← instantiateMVars (← mkForallFVars xs (← instantiateMVars (← g.getType)))
+  if st.hasMVar || st.hasFVar then return none
+  return some (st, xs)
+
+/-- Run `tac` on the goal `g`, and say whether it closed it. -/
+def closesBy (g : MVarId) (tac : TSyntax `tactic) : TacticM Bool := do
+  try
+    let rest ← Elab.Term.withoutErrToSorry <| Elab.Tactic.run g (evalTactic tac)
+    pure rest.isEmpty
+  catch _ => pure false
+
+/-- A procedure that tries to prove a goal and says whether it did; on failure the goal is left
+as it was. -/
+abbrev Closer := MVarId → TacticM Bool
+
+/-- `grind [lemmas]` as a `Closer`. The lemmas are elaborated once, and so are `grind`'s other
+parameters, for all the goals it runs on. -/
+def grindCloser (ps : Array (TSyntax ``Lean.Parser.Tactic.grindParam)) : TacticM Closer := do
+  let m ← mkFreshExprMVar (mkConst ``True)
+  let params ← Lean.Elab.Tactic.mkGrindParams {} false ps m.mvarId!
+  return fun g => do
+    let s ← saveState
+    let ok ← try
+        Grind.withProtectedMCtx params.config g fun g' => do
+          return !(← Grind.main g' params).hasFailed
+      catch _ => pure false
+    unless ok do s.restore
+    return ok
+
+/-- The closed statement `st` as an auxiliary theorem with the proof `prf`, applied to its
+universe parameters. `mkAuxTheorem` first abstracts the free variables of the proof, whose
+traversal costs more than the proof's check when the proof is large, so a closed proof skips
+it. -/
+def auxTheorem (st prf : Expr) : MetaM Expr := do
+  if st.hasFVar || st.hasMVar || prf.hasFVar || prf.hasMVar then return ← mkAuxTheorem st prf
+  let ps := ((collectLevelParams {} st).collect prf).params
+  let n ← mkAuxLemma ps.toList st prf
+  return mkConst n (ps.toList.map mkLevelParam)
+
+/-- Prove the closed statement `st` by `close`, outside any local context, as an auxiliary
+theorem, so that the goals that need it share one proof that the kernel checks once. -/
+def proveStatement (st : Expr) (n : Nat) (close : Closer) : TacticM (Option Expr) := do
+  let m ← withLCtx {} {} (mkFreshExprMVar st)
+  let (_, g) ← m.mvarId!.introNP n
+  unless ← close g do return none
+  let prf ← instantiateMVars m
+  if prf.hasMVar || prf.hasSyntheticSorry then return none
+  some <$> auxTheorem st prf
+
+/-- Whether `e` is the value of a call of an `mp def`, `(g a…).run` or `(g ω a…).run w`. -/
+def isCallRun (env : Environment) (e : Expr) : Bool :=
+  let isFn (f : Expr) : Bool := match f.getAppFn.constName? with
+    | some c => match lookupEntry env c with | some (.fn _) => true | _ => false
+    | none => false
+  !e.hasLooseBVars && ((e.isAppOfArity ``Id.run 2 && isFn (e.getArg! 1)) ||
+    (e.isAppOfArity ``StateT.run 6 && isFn (e.getArg! 4)))
+
+/-- Take apart every variable among `xs` whose type is a pair, and the pairs inside it. -/
+partial def splitPairs (g : MVarId) : List FVarId → MetaM MVarId
+  | [] => pure g
+  | x :: rest => g.withContext do
+    if (← whnfD (← x.getType)).isAppOfArity ``Prod 2 then
+      let #[sg] ← g.cases x | return g
+      splitPairs sg.mvarId (sg.fields.toList.filterMap (·.fvarId?) ++ rest)
+    else splitPairs g rest
+
+/-- The goal `g` with each call's value replaced by a variable, which is taken apart into the
+components of its pairs, then the pairs reduced and the variables defined by an equation
+substituted. A chain of calls whose contracts state their results as equations becomes one term,
+`v + 1 + 1` for two calls that each add one. It is `none` when this closes the goal. -/
+def prepareSmall (g : MVarId) : TacticM (Option MVarId) := do
+  let env ← getEnv
+  let g ← g.withContext do
+    let hyps := (← getLCtx).foldl (init := #[]) fun acc d =>
+      if d.isImplementationDetail then acc else acc.push d.fvarId
+    let calls ← IO.mkRef (#[] : Array Expr)
+    for t in #[← g.getType] ++ (← hyps.mapM (·.getType)) do
+      (← instantiateMVars t).forEachWhere (isCallRun env) fun x =>
+        calls.modify fun cs => if cs.contains x then cs else cs.push x
+    -- The outer calls first, so that a call's value in the argument of another stays in the
+    -- variable of the outer call, as the argument of that call's contract.
+    let calls := (← calls.get).qsort fun a b => a.approxDepth > b.approxDepth
+    let mut g := g
+    for e in calls do
+      try
+        let hyps := (← g.getDecl).lctx.foldl (init := #[]) fun acc d =>
+          if d.isImplementationDetail then acc else acc.push d.fvarId
+        let (_, xs, g') ← g.generalizeHyp #[{ expr := e, xName? := `r }] hyps
+        g ← splitPairs g' xs.toList
+      catch _ => pure ()
+    return g
+  let prep ← `(tactic| ((try simp only [Id.run] at *); (try subst_vars)))
+  let rest ← try Elab.Term.withoutErrToSorry <| Elab.Tactic.run g (evalTactic prep)
+    catch _ => pure [g]
+  return rest.head?
+
+/-- Prove the goal `g` by `close` with a small context. The facts that do not matter to the target
+are cleared, and a goal whose statement was proved before, as the `requires` of one call is in
+every goal after the call, is closed by that proof. Otherwise each call's value becomes a
+variable and variables defined by an equation are substituted (`prepareSmall`), the facts that do
+not matter are cleared again, and `close` proves what is left, whose proof is kept for the
+statements before and after this preparation. With `full`, when `close` fails on the small goal it
+runs on the goal as it was, since a fact about a call that is lost in a variable or a
+contradiction among the cleared facts may close it. On failure the goal is left as it was. -/
+def closeSmall (g : MVarId) (close : Closer)
+    (cache : IO.Ref (Std.HashMap Expr Expr)) (full := true) : TacticM Bool := do
+  let s ← saveState
+  let (g0, _) ← smallGoal g
+  let key? ← goalStatement g0
+  if let some (st, xs) := key? then
+    if let some p := (← cache.get)[st]? then
+      g0.assign (mkAppN p xs)
+      return true
+  -- Whether the goal was proved, and whether the goal tried differs from `g`.
+  let (closed, changed) ← do
+    let some g1 ← prepareSmall g0 | pure (true, true)
+    let (g2, _) ← smallGoal g1
+    let size (g : MVarId) : MetaM Nat := return (← g.getDecl).lctx.foldl (fun n _ => n + 1) 0
+    let changed := (← instantiateMVars (← g2.getType)) != (← instantiateMVars (← g.getType)) ||
+      (← size g2) != (← size g)
+    match ← goalStatement g2 with
+    | some (st, xs) =>
+      if let some p := (← cache.get)[st]? then
+        g2.assign (mkAppN p xs)
+        pure (true, changed)
+      else if let some p ← proveStatement st xs.size close then
+        cache.modify (·.insert st p)
+        g2.assign (mkAppN p xs)
+        pure (true, changed)
+      else pure (false, changed)
+    | none => pure (← close g2, changed)
+  if closed then
+    -- The proof is kept for the statement before the preparation too.
+    if let some (st, xs) := key? then
+      let prf ← instantiateMVars (← g0.withContext do mkLambdaFVars xs (mkMVar g0))
+      unless prf.hasMVar || prf.hasFVar do
+        let p ← auxTheorem st prf
+        cache.modify (·.insert st p)
+    return true
+  s.restore
+  if full && changed then
+    if ← close g then return true
+    s.restore
+  return false
+
+/-- `mp_small [lemmas]` proves each goal by `grind [lemmas]` with a small context (`closeSmall`),
+and leaves those it does not prove as they were. `mp_small only [lemmas]` does not try again with
+all the facts of a goal. -/
+syntax (name := mpSmall) "mp_small" (&" only")? (" [" Lean.Parser.Tactic.grindParam,* "]")? : tactic
+
+@[tactic mpSmall] def evalMpSmall : Tactic := fun stx => do
+  let ps : Array (TSyntax ``Lean.Parser.Tactic.grindParam) :=
+    if stx[2].isNone then #[] else stx[2][1].getSepArgs.map (⟨·⟩)
+  let close ← grindCloser ps
+  let cache ← IO.mkRef {}
+  let mut left := #[]
+  for g in ← getGoals do
+    if ← g.isAssigned then continue
+    unless ← closeSmall g close cache (full := stx[1].isNone) do left := left.push g
+  setGoals left.toList
+
+end
+
+/-- Whether one of the definitions `ns` that `vcgen` unfolds has a loop, whose invariant is open
+while `vcgen` runs. -/
+def unfoldsLoop (env : Environment) (ns : Array Name) : Bool :=
+  ns.any fun n => ((env.find? n).bind (·.value?)).any (·.getUsedConstants.contains ``forIn)
+
+/-- The branches (`if` or `match`) of the normal form `f`, and its calls of the constants that
+satisfy `p`, each application counted once at the head of its spine. -/
+def branchesAndCalls (env : Environment) (f : Name) (p : Name → Bool) : Nat × Nat := Id.run do
+  let some v := (env.find? f).bind (·.value?) | return (0, 0)
+  let mut branches := 0
+  let mut calls := 0
+  let mut todo := [v]
+  let mut fuel := 100000
+  while fuel > 0 do
+    fuel := fuel - 1
+    let e :: rest := todo | break
+    todo := rest
+    match e with
+    | .app .. =>
+      let fn := e.getAppFn
+      if let some c := fn.constName? then
+        if c == ``ite || c == ``dite || isMatcherCore env c then branches := branches + 1
+        else if p c then calls := calls + 1
+      else todo := fn :: todo
+      todo := e.getAppArgs.toList ++ todo
+    | .lam _ d b _ | .forallE _ d b _ => todo := d :: b :: todo
+    | .letE _ t x b _ => todo := t :: x :: b :: todo
+    | .mdata _ b | .proj _ _ b => todo := b :: todo
+    | _ => pure ()
+  return (branches, calls)
+
+/-- Whether the constant `c` is an `mp def` other than `f`. -/
+def isCallee (env : Environment) (f c : Name) : Bool :=
+  c != f && match lookupEntry env c with
+    | some (.fn _) => true
+    | _ => false
+
+/-- Whether the normal form `f` has six or more branches or eight or more calls of `mp def`s, the
+size from which the automatic attempts at its contract and obligations take the paths that scale:
+dropping the branches ruled out on the way, proving each condition with a small context and
+threading the callees' contracts through the calls. A smaller function keeps the plain path,
+which costs less when there are few conditions. -/
+def isLarge (env : Environment) (f : Name) : Bool :=
+  let (branches, calls) := branchesAndCalls env f (isCallee env f)
+  branches ≥ 6 || calls ≥ 8
+
+/-- Whether the normal form `f` has eight or more calls of `mp def`s, the size from which the
+automatic attempts at its obligations thread the callees' contracts through the calls. Branches
+alone do not count, since the obligations are split by branch anyway. -/
+def hasManyCalls (env : Environment) (f : Name) : Bool :=
+  (branchesAndCalls env f (isCallee env f)).2 ≥ 8
 
 /-- `mp def f (x : T) (p : &mut S) requires P ensures Q : R := body` defines a function with a
 contract, where `Q` is stated over the parameters, `result`, and `p'`, the final value of `p`. It
@@ -482,6 +759,22 @@ def addContractDecls (info : FnInfo) (specTy prf : Expr) : TermElabM Unit := do
       | .error left =>
         -- Then `mp_auto`, with the callees' contracts as facts and the `@[mp_auto]` lemmas.
         match ← attempt mpAutoSyntax with
+        | .ok p => pure (.ok p)
+        | .error _ =>
+        -- Then, for a large function (`isLarge`) without a loop, the conditions are generated
+        -- with the facts of each path handed to `grind` as they are gathered, so a branch that
+        -- the facts so far rule out is dropped where it splits instead of multiplying the paths
+        -- after it, and each condition left is proved with a small context (`mp_small`). A
+        -- loop's invariant is still open while `vcgen` runs, so a function with a loop, or that
+        -- unfolds a callee with one, is left out. Last, `mp_auto` threads the contracts.
+        if (← eventParts' specTy).isSome || unfoldsLoop env (#[declName] ++ unfold) ||
+            !isLarge env declName then
+          pure (.error left)
+        else
+        match ← attempt (← `(tactic| (intros; vcgen [$ids,*] with skip; mp_small [$preds,*]))) with
+        | .ok p => pure (.ok p)
+        | .error _ =>
+        match ← attempt mpAutoCallsSyntax with
         | .ok p => pure (.ok p)
         | .error _ => pure (.error left)
     match prfE with
