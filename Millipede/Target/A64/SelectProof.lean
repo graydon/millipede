@@ -55,6 +55,15 @@ variable {trap : State → Option State} {s : State} {n : Nat}
         (imm.toNat.toUInt64 <<< (if sh then 12 else 0))).1) (s.regs.pc + 4)) := by
   simp [exec, h]
 
+theorem exec_bcond (h : s.regs.pc % 4 = 0) (c : Cond) (imm : BitVec 19) :
+    exec trap (.bcond c imm) n s = some (s.goto s.regs
+      (if c.holds s.regs.flags then s.regs.pc + (sext imm <<< 2) else s.regs.pc + 4)) := by
+  simp [exec, h]
+
+theorem exec_b (h : s.regs.pc % 4 = 0) (imm : BitVec 26) :
+    exec trap (.b false imm) n s = some (s.goto s.regs (s.regs.pc + (sext imm <<< 2))) := by
+  simp [exec, h]
+
 @[simp] theorem exec_logReg (h : s.regs.pc % 4 = 0) (op : LogOp) (sf : Bool) (d a b : Reg)
     (hop : op ≠ .ands) : exec trap (.logReg op sf d a b) n s =
     some (s.goto (s.regs.setZ d (bin sf op.eval (s.regs.getZ a) (s.regs.getZ b))) (s.regs.pc + 4)) := by

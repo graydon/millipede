@@ -37,24 +37,6 @@ open A64
     (ops l).map (Asm.WSI.ren f) = ops l := by
   simp [ops, Asm.WSI.ren]
 
-theorem jcmpIs_ren (f : String → String) (k c l : Nat) :
-    ∀ cs, (jcmpIs k c l cs).map (·.map (Asm.WSI.ren f)) = jcmpIs k c l cs
-  | [] => rfl
-  | q :: qs => by
-    simp only [jcmpIs]
-    cases cmpIs k c q with
-    | none => rfl
-    | some r =>
-      have ih := jcmpIs_ren f k c l qs
-      revert ih
-      cases jcmpIs k c l qs <;> simp [Asm.WSI.ren, Asm.Ref.ren]
-
-theorem jcmpIs_some_ren {k c l : Nat} {cs : List Lin.Cmp} {b : List SI} (h : jcmpIs k c l cs = some b)
-    (f : String → String) : b.map (Asm.WSI.ren f) = b := by
-  have := jcmpIs_ren f k c l cs
-  rw [h] at this
-  simpa using this
-
 theorem memX_ren {f g : String → String} (h : f Sel.memSym = g Sel.memSym) (k c : Nat) (mb : Bool)
     (a : Flat.Operand) (off : UInt64) :
     (memX k c mb a off).map (Asm.WSI.ren f) = (memX k c mb a off).map (Asm.WSI.ren g) := by
@@ -75,24 +57,6 @@ def SI.ren (f : String → String) : SI → SI
 @[simp] theorem ops_ren (f : String → String) (l : List Instr) : (ops l).map (SI.ren f) = ops l := by
   simp [ops, SI.ren]
 
-theorem jcmpIs_ren (f : String → String) (k c l : Nat) :
-    ∀ cs, (jcmpIs k c l cs).map (·.map (SI.ren f)) = jcmpIs k c l cs
-  | [] => rfl
-  | q :: qs => by
-    simp only [jcmpIs]
-    cases cmpIs k c q with
-    | none => rfl
-    | some r =>
-      have ih := jcmpIs_ren f k c l qs
-      revert ih
-      cases jcmpIs k c l qs <;> simp [SI.ren, Asm.Ref.ren]
-
-theorem jcmpIs_some_ren {k c l : Nat} {cs : List Lin.Cmp} {b : List SI} (h : jcmpIs k c l cs = some b)
-    (f : String → String) : b.map (SI.ren f) = b := by
-  have := jcmpIs_ren f k c l cs
-  rw [h] at this
-  simpa using this
-
 theorem memX_ren {f g : String → String} (h : f Sel.memSym = g Sel.memSym) (k c : Nat) (mb : Bool)
     (a : Flat.Operand) (off : UInt64) : (memX k c mb a off).map (SI.ren f) = (memX k c mb a off).map (SI.ren g) := by
   unfold memX memAddrR; split <;> simp [SI.ren, Asm.Ref.ren, h]
@@ -110,6 +74,22 @@ def renB {SI : Type} (ren : (String → String) → SI → SI) (f : String → S
   (r.1.map (ren f), r.2.map fun d => (f d.1, d.2))
 
 variable {V P' : Lin.Prog} {lv lv' : LiveSets} {i i' : Nat} {π : Nat → Nat} {fn : Lin.Fn}
+
+/-- A renaming that keeps every embedded instruction, branch and jump keeps the blocks of `jmp`
+and `jcmp`. -/
+theorem brBlock_ren {A : Asm.Arch} {R : Type} (B : Sel.BrOps A R)
+    {ren : (String → String) → A.SInstr → A.SInstr} {f : String → String}
+    (hop : ∀ i, ren f (B.op i) = B.op i) (hbr : ∀ swap op r o l, ren f (B.br swap op r o l) = B.br swap op r o l)
+    (hj : ∀ l, ren f (B.jmp l) = B.jmp l) (s : Bool) (cs : List Lin.Cmp) (l : Nat) :
+    (B.jcmpBlock s cs l).map (renB ren f) = B.jcmpBlock s cs l ∧
+      (B.jmpBlock s l).map (renB ren f) = B.jmpBlock s l := by
+  have hb := B.jcmpIs_map hop hbr l cs
+  refine ⟨?_, by cases s <;> simp [Sel.BrOps.jmpBlock, Except.map, renB, hj]⟩
+  cases s
+  · simp only [Sel.BrOps.jcmpBlock, Bool.false_eq_true, ite_false]
+    revert hb
+    cases B.jcmpIs l cs <;> cases cs <;> simp [Except.map, renB]
+  · simp [Sel.BrOps.jcmpBlock, Except.map, renB]
 
 /-- On x64, the block of a call is the same after renaming for two callees with the same frame,
 returned words and live set at the entry, when the renamings agree on the callees' names. -/
@@ -147,23 +127,18 @@ theorem x64_selInstr_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv'
   | ext s nr y as =>
     simp only [X64.selInstr, X64.selInstrArr, Sel.jumpLabel, Lin.Instr.ren]
     split <;> (try split) <;> simp [Except.map, renB, X64.SI.ren, Asm.Ref.ren, hdat, X64.memAddrR, hmem]
-  | jcmp cs l =>
+  | jmp l | jz o l | jcmp cs l =>
+    have h := fun s cs => brBlock_ren (X64.brOps k c) (ren := X64.SI.ren) (f := ρ) (fun _ => rfl)
+      (fun _ _ _ _ _ => rfl) (fun _ => rfl) s cs l
+    have h' := fun s cs => brBlock_ren (X64.brOps k c) (ren := X64.SI.ren) (f := ρ') (fun _ => rfl)
+      (fun _ _ _ _ _ => rfl) (fun _ => rfl) s cs l
     simp only [X64.selInstr, X64.selInstrArr, Sel.jumpLabel, Sel.jumpSilentAt_eq H.self,
       Lin.Instr.ren, Lin.Fn.renN, jumpSilent_ren]
-    split
+    first | rw [(h' _ [] ).2] | rw [(h' _ _).1]
+    cases hs : (mb.jumps && Sel.jumpSilent fn.code pc l)
+    · simp only [Bool.false_eq_true, ↓reduceIte, Bool.false_and]
+      first | rw [(h _ []).2] | rw [(h _ _).1]
     · rfl
-    · split
-      · rename_i hb
-        simp [Except.map, renB, X64.jcmpIs_some_ren hb]
-      · rfl
-  | jmp l | jz o l =>
-    simp only [X64.selInstr, X64.selInstrArr, Sel.jumpLabel, Sel.jumpSilentAt_eq H.self,
-      Lin.Instr.ren, Lin.Fn.renN, jumpSilent_ren]
-    split
-    · rfl
-    · try simp only [X64.selInstr]
-      try split
-      all_goals simp_all [Except.map, renB, X64.SI.ren, Asm.Ref.ren]
   | _ =>
     simp only [X64.selInstr, X64.selInstrArr, Sel.jumpLabel, Lin.Instr.ren, Lin.Fn.renN]
     all_goals (try split) <;> (try split) <;>
@@ -209,16 +184,19 @@ theorem a64_selInstr_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv'
     simp only [RegAlloc.A64Reg.selInstr, RegAlloc.A64Reg.selInstrArr, Sel.jumpLabel, Lin.Instr.ren]
     split <;> (try split) <;> simp [Except.map, renB, Asm.WSI.ren, Asm.Ref.ren, hdat,
       RegAlloc.A64Reg.memAddrR, A64.symAddr, hmem]
-  | jcmp cs l =>
+  | jmp l | jcmp cs l =>
+    have h := fun s cs => brBlock_ren (RegAlloc.A64Reg.brOps k c) (ren := Asm.WSI.ren) (f := ρ)
+      (fun _ => rfl) (fun _ _ _ _ _ => rfl) (fun _ => rfl) s cs l
+    have h' := fun s cs => brBlock_ren (RegAlloc.A64Reg.brOps k c) (ren := Asm.WSI.ren) (f := ρ')
+      (fun _ => rfl) (fun _ _ _ _ _ => rfl) (fun _ => rfl) s cs l
     simp only [RegAlloc.A64Reg.selInstr, RegAlloc.A64Reg.selInstrArr, Sel.jumpLabel,
       Sel.jumpSilentAt_eq H.self, Lin.Instr.ren, Lin.Fn.renN, jumpSilent_ren]
-    split
+    first | erw [(h' _ [] ).2] | erw [(h' _ _).1]
+    cases hs : (mb.jumps && Sel.jumpSilent fn.code pc l)
+    · simp only [Bool.false_eq_true, ↓reduceIte, Bool.false_and]
+      first | erw [(h _ []).2] | erw [(h _ _).1]
     · rfl
-    · split
-      · rename_i hb
-        simp [Except.map, renB, RegAlloc.A64Reg.jcmpIs_some_ren hb]
-      · rfl
-  | jmp l | jz o l =>
+  | jz o l =>
     simp only [RegAlloc.A64Reg.selInstr, RegAlloc.A64Reg.selInstrArr, Sel.jumpLabel,
       Sel.jumpSilentAt_eq H.self, Lin.Instr.ren, Lin.Fn.renN, jumpSilent_ren]
     split

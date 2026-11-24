@@ -376,6 +376,12 @@ theorem Laws.src0_ne (hO : O.Laws abi C D cnt) (o : Operand) : (O.src O.r0 o).2 
   · exact hO.r01.symm
   · exact hO.ne_r1 y hy
 
+/-- The register of `src r0` may be loaded. -/
+theorem Laws.ldOk_src0 (hO : O.Laws abi C D cnt) (o : Operand) : O.ldOk (O.src O.r0 o).2 := by
+  rcases hO.src_reg O.r0 o with h | ⟨y, hy, h⟩ <;> rw [h]
+  · exact hO.ld0
+  · exact hO.ld_preg y hy
+
 theorem Laws.ldOk_dst (hO : O.Laws abi C D cnt) (x : Nat) : O.ldOk (O.dst (C.k + C.c) x) := by
   unfold dst; split
   · exact hO.ld_preg x ‹_›

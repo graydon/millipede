@@ -2,6 +2,7 @@ module
 
 public import Millipede.Compile.AssembleProof
 public import Millipede.Target.SelExt
+public import Millipede.Target.SelBr
 public import Millipede.Target.PMove
 public import Millipede.Target.X64.Budget
 public import Millipede.Target.X64.MemData
@@ -19,13 +20,14 @@ proved in `SelectCall.lean`, which assembles all the cases into the laws of the 
 
 x64 is an instance of the operations shared by both ISAs, so this module defines `selOps k`, the
 convention `conv k` and the relation `MatchAt` at that convention, and proves the laws the shared
-proofs of moves, binary operations, loads, stores and system calls need. Each law also states how
+proofs of moves, binary operations, loads, stores, system calls, jumps and branches need. A `jz` is
+selected as the branch on one comparison with zero. Each law also states how
 many machine instructions the step takes, which is `instrs k c mb lvo P 0 0 fn ins`. Lin's memory is a
 block of bytes below the stack region, and the stores of frames, calls and returns never touch it.
 
 The main declarations are `binR_correct`, which says every Lin binary operation on registers has
 a correct lowering, the operand fetches `run_ldTo` and `run_src`, `selOps_laws`, `selOps_ext`,
-`sim_jmp` and `sim_jz`.
+`brOps_laws`.
 
 See doc/design/compiler.md.
 -/
@@ -738,12 +740,6 @@ whose frame starts at word `j`. The state `t` keeps the region, `m`'s words from
 `rsp` and `m`'s location registers, and it has not halted. -/
 structure Fetch (k c lo N j : Nat) (m t : State) : Prop extends FetchW lo N j m t where
   regs : ∀ x, x < k + c → t.regs.gpr (loc k x) = m.regs.gpr (loc k x)
-
-/-- A state with `m`'s memory, `rsp` and location registers satisfies `Fetch`. -/
-theorem Fetch.of_mem (hM : MatchAt k c mb P AP σ lo N s m fn f a j) {t : State} (hm : t.mem = m.mem)
-    (hsp : t.regs.gpr .rsp = m.regs.gpr .rsp) (hh : t.world.halted = false)
-    (hK : ∀ x, x < k + c → t.regs.gpr (loc k x) = m.regs.gpr (loc k x)) : Fetch k c lo N j m t :=
-  ⟨⟨hm ▸ hM.region, fun _ _ _ => by rw [hm], hsp, hh⟩, hK⟩
 
 /-- A register location holds its Lin value in a state that keeps its register. -/
 theorem reg_of_keep (hM : MatchAt k c mb P AP σ lo N s m fn f a j) {t : State} {y : Nat}
@@ -2085,126 +2081,34 @@ theorem selOps_ext {k c : Nat} (hk : KC k c) :
       exact ⟨by simpa using hx, rfl, by simp [selOps, ops, stTo, hx]; rfl⟩
   cnt_read P fn x o := rfl
 
-/-- A jump to label `l` resolves to a `jmp` whose rel32 displacement reaches the label. -/
-theorem resolve_jmp {f : Asm.Fn arch} {σ : String → Option UInt64} {a addr : UInt64} {l : Nat}
-    (hl : l ≤ f.blocks.length) {i : Instr} (h : SI.resolve (f.refAddr σ a) addr (.jmp (.label l)) = some i) :
-    ∃ r, i = .jmp r ∧ addr + 5 + sext32 r = a + UInt64.ofNat (f.labelOff l) := by
-  simp only [SI.resolve, label_addr hl, Option.bind_some] at h
-  cases hr : rel32 (a + UInt64.ofNat (f.labelOff l)) (addr + 5) with
-  | none => rw [hr] at h; cases h
-  | some r => rw [hr] at h; cases h; exact ⟨r, rfl, rel32_spec hr⟩
+/-! ## Jumps and branches (`Sel.Ops.BrLaws`) -/
 
-theorem resolve_jcc {f : Asm.Fn arch} {σ : String → Option UInt64} {a addr : UInt64} {l : Nat}
-    {cc : Cond} (hl : l ≤ f.blocks.length) {i : Instr}
-    (h : SI.resolve (f.refAddr σ a) addr (.jcc cc (.label l)) = some i) :
-    ∃ r, i = .jcc cc r ∧ addr + 6 + sext32 r = a + UInt64.ofNat (f.labelOff l) := by
-  simp only [SI.resolve, label_addr hl, Option.bind_some] at h
-  cases hr : rel32 (a + UInt64.ofNat (f.labelOff l)) (addr + 6) with
-  | none => rw [hr] at h; cases h
-  | some r => rw [hr] at h; cases h; exact ⟨r, rfl, rel32_spec hr⟩
-
-section Jumps
-variable {k c : Nat} {P : Lin.Prog} {A : Asm.Prog arch} {σ : String → Option UInt64} {lo N : Nat}
-
-/-- The Lin instruction `jmp l` takes one machine step, a jump to the label of `l`, and keeps
-the relation. -/
-theorem sim_jmp (hsel : select k c P mb = .ok A) (hwf : P.Wf) {ω : Oracle} {κ : CostModel}
-    {s : Lin.State} {m : State} {fn : Lin.Fn} {f : Asm.Fn arch} {a : UInt64} {j : Nat}
-    (hM : MatchAt k c mb P A σ lo N s m fn f a j) {l : Nat}
-    (hi : fn.code[s.pc]? = some (.jmp l))
-    (hns : (mb.jumps && Sel.jumpSilent fn.code s.pc l) = false) (cy : Nat) :
-    ∃ m', M.run ω (m, cy) 1 = some (m', cy + 1) ∧
-      MatchAt k c mb P A σ lo N (Lin.exec κ ω fn (.jmp l) s |>.getD s) m' fn f a j ∧
-      RunAll ω (fun x => x.regs.gpr .rsp = m.regs.gpr .rsp) (m, cy) 1 := by
-  obtain ⟨b, hC⟩ := ctx_of asmLaws (select_ok hsel) hwf hM hi
-  obtain ⟨d, hsi, _⟩ := hC.instr
-  simp only [selector, selInstr, hns, Bool.false_eq_true, ite_false, Except.ok.injEq,
-    Prod.mk.injEq] at hsi
-  obtain ⟨rfl, rfl⟩ := hsi
-  have hl : l < fn.code.length := hC.wf
-  obtain ⟨ins, hr, hcode⟩ := seqAt_x64 hC.code
-  obtain ⟨i', is', h₁, h₂, rfl⟩ := Asm.resolveAt_cons_inv hr
-  cases h₂
-  obtain ⟨r, rfl, hrt⟩ := resolve_jmp (by rw [hC.nblocks]; omega) h₁
-  have he : exec (linux.trap ω) (.jmp r) (encode (.jmp r)).length m =
-      some (m.jump (a + UInt64.ofNat (f.labelOff l))) := by
-    simp only [exec, hM.rip]
-    rw [← hrt]; rfl
-  have hst := step_exec (c := cy) hM.halted (by rw [hM.rip]; simpa using hcode) he
-  exact ⟨_, Sem.run_one hst, matchAt_keep hM rfl rfl rfl rfl rfl rfl rfl rfl
-    (by show l ≤ _; omega) rfl (fun _ _ => rfl) hM.regOk, RunAll.one rfl hst rfl⟩
-
-/-- The Lin instruction `jz o l` puts the operand in a register with `src`, compares it with
-zero and jumps on equality, and the machine state after it is related to the Lin state. -/
-theorem sim_jz (hsel : select k c P mb = .ok A) (hwf : P.Wf) {ω : Oracle} {κ : CostModel}
-    {s : Lin.State} {m : State} {fn : Lin.Fn} {f : Asm.Fn arch} {a : UInt64} {j : Nat}
-    (hM : MatchAt k c mb P A σ lo N s m fn f a j) {o : Operand} {l : Nat}
-    (hi : fn.code[s.pc]? = some (.jz o l))
-    (hns : (mb.jumps && Sel.jumpSilent fn.code s.pc l) = false) (cy : Nat) :
-    ∃ m', M.run ω (m, cy) ((src k c .rax o).1.length + 1 + 1) =
-        some (m', cy + ((src k c .rax o).1.length + 1 + 1)) ∧
-      MatchAt k c mb P A σ lo N (Lin.exec κ ω fn (.jz o l) s |>.getD s) m' fn f a j ∧
-      RunAll ω (fun x => x.regs.gpr .rsp = m.regs.gpr .rsp) (m, cy) ((src k c .rax o).1.length + 1 + 1) := by
-  obtain ⟨b, hC⟩ := ctx_of asmLaws (select_ok hsel) hwf hM hi
-  obtain ⟨d, hsi, _⟩ := hC.instr
-  simp only [selector, selInstr, hns, Bool.false_eq_true, ite_false, Except.ok.injEq,
-    Prod.mk.injEq] at hsi
-  obtain ⟨rfl, rfl⟩ := hsi
-  obtain ⟨ho, hl⟩ := hC.wf
-  have hsm := (fnOk_iff.1 hC.sel.ok).1.1
-  have hlt := pc_lt hi
-  obtain ⟨ins, hr, hcode⟩ := seqAt_x64 hC.code
-  obtain ⟨ins', rfl, hr'⟩ := resolveAt_ops_append ((src k c .rax o).1 ++ [.aluRI .cmp (src k c .rax o).2 0])
-    _ _ _ (by simpa [ops] using hr)
-  obtain ⟨i', is', h₁, h₂, rfl⟩ := Asm.resolveAt_cons_inv hr'
-  cases h₂
-  obtain ⟨r, rfl, hrt⟩ := resolve_jcc (by rw [hC.nblocks]; omega) h₁
-  have hnext := next_rip hC.blk hr
-  rw [List.flatMap_append, List.length_append, UInt64.ofNat_add, ← UInt64.add_assoc] at hnext
-  rw [List.flatMap_append] at hcode
-  obtain ⟨hc₁, hc₂⟩ := codeAt_append _ _ _ _ hcode
-  -- the operand and `cmp r, 0`
-  obtain ⟨t1, h1, hm1, hw1, hsp1, hv1, hk1⟩ := run_src (ω := ω) hM hsm (Fetch.of_mem hM rfl rfl hM.halted
-    fun _ _ => rfl).toFetchW (r := .rax) (by decide) ho (fun _ _ _ => rfl)
-  obtain ⟨t2, h2, hm2, hw2, hsp2, hfl2, hk2⟩ : ∃ t2 : State,
-      runIs (A := arch) linux ω [.aluRI .cmp (src k c .rax o).2 0] t1 = some t2 ∧ t2.mem = m.mem ∧
-      t2.world = m.world ∧ t2.regs.gpr .rsp = m.regs.gpr .rsp ∧
-      t2.regs.flags = (Alu.eval .cmp (o.eval s.frame) 0).2 ∧ t2.regs.gpr = t1.regs.gpr :=
-    ⟨_, runIs_one (by rw [hw1]; exact hM.halted) (exec_aluRI _ _), hm1, hw1, hsp1,
-      by simp [hv1], by simp [Alu.writes]⟩
-  have hrun : runIs (A := arch) linux ω ((src k c .rax o).1 ++ [.aluRI .cmp (src k c .rax o).2 0]) m =
-      some t2 := by rw [runIs_append, h1, Option.bind_some, h2]
-  obtain ⟨hrun', hF', -, hrip', hall⟩ := run_straight cy hM.wx (by rw [hM.rip]; exact hc₁)
-    (by
-      intro i hi
-      rcases List.mem_append.1 hi with hi | hi
-      · exact ⟨(src_ok k c .rax o i hi).2.1, by simp [Instr.keepsSp, (src_ok k c .rax o i hi).2.2.2]⟩
-      · simp at hi; subst hi; simp [Instr.keepsSp, Instr.writes, Instr.branches, Alu.writes])
-    hrun
-  -- the conditional jump
-  have he3 : exec (linux.trap ω) (.jcc .e r) (encode (.jcc .e r)).length t2 = some (t2.jump
-      (a + UInt64.ofNat (f.labelOff (if o.eval s.frame = 0 then l else s.pc + 1)))) := by
-    have h6 : UInt64.ofNat (encode (Instr.jcc .e r)).length = 6 := rfl
-    simp only [exec, hfl2, (cond_cmp _ _).1, hrip', hM.rip, h6]
-    by_cases hz : o.eval s.frame = 0
-    · simp only [hz, decide_true, ite_true, hrt]
-    · simp [hz, ← hnext]; rfl
-  have hst := step_exec (c := cy + ((src k c .rax o).1.length + 1)) (by rw [hw2]; exact hM.halted)
-    (by rw [hrip', hM.rip]; exact codeAt_frame hM.wx hF' _ _ hc₂) he3
-  have hlen : ((src k c .rax o).1 ++ [Instr.aluRI .cmp (src k c .rax o).2 0]).length =
-      (src k c .rax o).1.length + 1 := by simp
-  rw [hlen] at hrun' hall
-  refine ⟨_, Sem.run_add_of hrun' 1 |>.trans (Sem.run_one hst), ?_,
-    RunAll.add hall hrun' (RunAll.one hsp2 hst hsp2)⟩
-  refine matchAt_keep hM rfl rfl rfl rfl rfl hm2 hw2 hsp2
-    (by show (if o.eval s.frame = 0 then l else s.pc + 1) ≤ _; split <;> omega) rfl (fun x hx => ?_)
-    (fun hm D hD => by
-      show t2.regs.gpr baseR = D
-      rw [hk2, hk1 _ (show baseR ≠ .rax by decide)]; exact hM.regOk hm D hD)
-  show t2.regs.gpr (loc k x) = m.regs.gpr (loc k x)
-  rw [hk2]; exact hk1 _ (loc_ne_rax k x)
-
-/-! ### Branches on comparisons -/
+/-- With silent jumps on, every silent instruction is selected to no code: a `tick`, a move of a
+location to itself and a silent jump. -/
+theorem selInstr_silent {k c : Nat} (hj : mb.jumps = true) {P : Lin.Prog} {i q : Nat}
+    {fn : Lin.Fn} {ins : Lin.Instr} {b : List SI} {d : List (String × List UInt8)}
+    (hc : fn.code[q]? = some ins) (hs : Sel.silentAt fn.code q = true)
+    (h : (selector k c mb lvo).instr P i q fn ins = .ok (b, d)) : b = [] := by
+  have hh := Sel.silentHead_of hc hs
+  simp only [selector] at h
+  cases ins with
+  | mov x o =>
+    cases o with
+    | slot y =>
+      simp only [Sel.silentHead, beq_iff_eq] at hh
+      subst hh
+      simp only [selInstr] at h
+      split at h
+      · simp [ldTo, *] at h; obtain ⟨rfl, -⟩ := h; rfl
+      · simp at h; obtain ⟨rfl, -⟩ := h; rfl
+    | imm => simp [Sel.silentHead] at hh
+  | jmp l | jz o l | jcmp cs l =>
+    simp only [Sel.silentHead] at hh
+    simp only [selInstr, hj, Sel.jumpSilent, hh, Bool.true_and, Sel.BrOps.jmpBlock,
+      Sel.BrOps.jcmpBlock, ite_true, Except.ok.injEq, Prod.mk.injEq] at h
+    exact h.1.symm
+  | tick t => simp [selInstr] at h; exact h.1
+  | _ => simp [Sel.silentHead] at hh
 
 /-- The conditions of `brCond`, for which `Cond.not` is the opposite condition. -/
 def BrCond (cc : Cond) : Prop := cc = .e ∨ cc = .ne ∨ cc = .b ∨ cc = .ae ∨ cc = .be ∨ cc = .a
@@ -2216,8 +2120,8 @@ theorem cond_not (fl : Flags) {cc : Cond} (h : BrCond cc) :
 /-- After `cmp x, y`, the condition `brCond swap op` holds exactly when the comparison of `x`
 with `y`, or of `y` with `x` when `swap`, holds. -/
 theorem cond_br {swap : Bool} {op : BinOp} {cc : Cond} (h : brCond swap op = some cc) (x y : UInt64) :
-    Cond.eval (Alu.eval .cmp x y).2 cc = ((if swap then op.eval y x else op.eval x y) != 0) ∧
-      BrCond cc := by
+    Cond.eval (Alu.eval .cmp x y).2 cc = cmpVal swap op x y ∧ BrCond cc := by
+  unfold cmpVal
   have hc := cond_cmp x y
   have ha : Cond.eval (Alu.eval .cmp x y).2 .a = !Cond.eval (Alu.eval .cmp x y).2 .be := by
     simp [Cond.eval]
@@ -2227,232 +2131,66 @@ theorem cond_br {swap : Bool} {op : BinOp} {cc : Cond} (h : brCond swap op = som
     cases swap <;> simp only [ite_true, ite_false, Bool.false_eq_true, BinOp.eval, ha, hae, hc]
   all_goals (refine ⟨?_, by simp [BrCond]⟩; clear hc ha hae; simp only [apply_ite (· != (0 : UInt64))]; simp; try grind)
 
-/-- `cmpReg` compares `r` with an operand, which it puts in some register by `rcx`, and keeps
-every register but `rcx`, the memory, the world and `rsp`. -/
-theorem run_cmpReg {ω : Oracle} (hM : MatchAt k c mb P A σ lo N s m fn f a j) (hsm : fn.frame < 2 ^ 24)
-    {t : State} (hm : t.mem = m.mem) (hsp : t.regs.gpr .rsp = m.regs.gpr .rsp)
-    (hh : t.world.halted = false) (hK : ∀ x, x < k + c → t.regs.gpr (loc k x) = m.regs.gpr (loc k x))
-    {r : Reg} (hr : r ≠ .rcx) {o : Operand} (ho : Lin.OpsBelow [o] fn.frame) :
-    ∃ t', runIs (A := arch) linux ω (cmpReg k c r o) t = some t' ∧ t'.mem = t.mem ∧
-      t'.world = t.world ∧ t'.regs.gpr .rsp = t.regs.gpr .rsp ∧
-      t'.regs.flags = (Alu.eval .cmp (t.regs.gpr r) (o.eval s.frame)).2 ∧
-      ∀ r', r' ≠ .rcx → t'.regs.gpr r' = t.regs.gpr r' := by
-  obtain ⟨t1, h1, hm1, hw1, hsp1, hv1, hk1⟩ := run_src (ω := ω) hM hsm
-    (Fetch.of_mem hM hm hsp hh hK).toFetchW (r := .rcx) (by decide) ho (fun y _ hy => hK y hy)
-  obtain ⟨t2, h2, hm2, hw2, hsp2, hfl2, hk2⟩ : ∃ t2 : State,
-      runIs (A := arch) linux ω [.aluRR .cmp r (src k c .rcx o).2] t1 = some t2 ∧ t2.mem = t1.mem ∧
-      t2.world = t1.world ∧ t2.regs.gpr .rsp = t1.regs.gpr .rsp ∧
-      t2.regs.flags = (Alu.eval .cmp (t1.regs.gpr r) (t1.regs.gpr (src k c .rcx o).2)).2 ∧
-      t2.regs.gpr = t1.regs.gpr :=
-    ⟨_, runIs_one (by rw [hw1]; exact hh) (exec_aluRR _), rfl, rfl, by simp [Alu.writes], rfl,
-      by simp [Alu.writes]⟩
-  refine ⟨t2, by rw [cmpReg, runIs_append, h1, Option.bind_some, h2], hm2.trans hm1, hw2.trans hw1,
-    hsp2.trans hsp1, by rw [hfl2, hv1, hk1 r hr], fun r' hr' => by rw [hk2]; exact hk1 r' hr'⟩
+/-- A `jcc` on the opposite of the condition of a comparison, after a `cmp` of `x` with `y`,
+falls through when the comparison holds and reaches its label otherwise. -/
+theorem brRun_jcc {k c : Nat} {ω : Oracle} {swap : Bool} {op : BinOp} {cc : Cond}
+    (hcc : brCond swap op = some cc) {t : State} {x y : UInt64}
+    (hfl : t.regs.flags = (Alu.eval .cmp x y).2) (r : Reg) (o : Operand) :
+    (selOps k c mb).BrRun (conv k c mb) linux ω ((brOps k c).br swap op r o) (cmpVal swap op x y) t := by
+  intro ρ p q l i e hri hρ hei hpc
+  simp only [brOps, Asm.Arch.resolve, SI.resolve, hρ, Option.bind_some, Option.map_eq_some_iff,
+    hcc, Option.getD_some] at hri
+  obtain ⟨r', hr', rfl⟩ := hri
+  cases hei
+  obtain ⟨hcv, hbr⟩ := cond_br hcc x y
+  refine ⟨_, rfl, rfl, rfl, rfl, fun _ => rfl, fun _ h => h, ?_, fun _ => trivial⟩
+  have h6 : UInt64.ofNat (encode (Instr.jcc cc.not r')).length = 6 := rfl
+  show (if Cond.eval t.regs.flags cc.not then _ else _) = _
+  rw [cond_not _ hbr, hfl, hcv, ← rel32_spec hr', ← hpc, h6]
+  cases cmpVal swap op x y <;> rfl
 
-theorem cmpReg_ok (k c : Nat) (r : Reg) (o : Operand) :
-    ∀ i ∈ cmpReg k c r o, i.branches = false ∧ i.keepsSp = true := by
-  intro i hi
-  rcases List.mem_append.1 hi with hi | hi
-  · exact ⟨(src_ok k c .rcx o i hi).2.1, by simp [Instr.keepsSp, (src_ok k c .rcx o i hi).2.2.2]⟩
-  · simp at hi; subst hi; simp [Instr.writes, Instr.branches, Alu.writes]
-
-/-- The code of one comparison leaves the flags so that the opposite of its condition holds
-exactly when the comparison does not, and keeps every register but `rax` and `rcx`, the memory,
-the world and `rsp`. -/
-theorem run_cmpIs {ω : Oracle} (hM : MatchAt k c mb P A σ lo N s m fn f a j) (hsm : fn.frame < 2 ^ 24)
-    {t : State} (hm : t.mem = m.mem) (hsp : t.regs.gpr .rsp = m.regs.gpr .rsp)
-    (hh : t.world.halted = false) (hK : ∀ x, x < k + c → t.regs.gpr (loc k x) = m.regs.gpr (loc k x))
-    {q : Lin.Cmp} {is : List Instr} {cc : Cond} (hq : cmpIs k c q = some (is, cc))
-    (ho : Lin.OpsBelow [q.a, q.b] fn.frame) :
-    ∃ t' : State, runIs (A := arch) linux ω is t = some t' ∧ t'.mem = t.mem ∧ t'.world = t.world ∧
-      t'.regs.gpr .rsp = t.regs.gpr .rsp ∧ Cond.eval t'.regs.flags cc.not = !q.holds s.frame ∧
-      (∀ r, r ≠ .rax → r ≠ .rcx → t'.regs.gpr r = t.regs.gpr r) ∧
-      ∀ i ∈ is, i.branches = false ∧ i.keepsSp = true := by
-  obtain ⟨op, qa, qb⟩ := q
-  simp only [cmpIs, Option.map_eq_some_iff, Prod.mk.injEq] at hq
-  obtain ⟨cc', hcc, rfl, rfl⟩ := hq
-  generalize Lin.Cmp.swap ⟨op, qa, qb⟩ = swap at hcc ⊢
-  -- the first operand, `n`, and the second, `m'`
-  have hn : Lin.OpsBelow [if swap then qb else qa] fn.frame := fun y hy => by
-    split at hy <;> exact ho y (by simp_all)
-  have hm' : Lin.OpsBelow [if swap then qa else qb] fn.frame := fun y hy => by
-    split at hy <;> exact ho y (by simp_all)
-  obtain ⟨t1, h1, hm1, hw1, hsp1, hv1, hk1⟩ := run_src (ω := ω) hM hsm
-    (Fetch.of_mem hM hm hsp hh hK).toFetchW (r := .rax) (by decide) hn (fun y _ hy => hK y hy)
-  have hK1 : ∀ x, x < k + c → t1.regs.gpr (loc k x) = m.regs.gpr (loc k x) := fun x hx => by
-    rw [hk1 _ (loc_ne_rax k x)]; exact hK x hx
-  have hrc : (src k c .rax (if swap then qb else qa)).2 ≠ .rcx := by
-    rcases src_reg k c .rax (if swap then qb else qa) with h | ⟨y, -, h⟩ <;> rw [h]
-    · decide
-    · exact loc_ne_rcx k y
-  -- the comparison leaves the flags of `cmp n, m'`
-  obtain ⟨t2, h2, hm2, hw2, hsp2, hfl2, hk2, hok2⟩ : ∃ t2 : State,
-      runIs (A := arch) linux ω (cmpWith k c (src k c .rax (if swap then qb else qa)).2
-        (if swap then qa else qb)) t1 = some t2 ∧ t2.mem = t1.mem ∧ t2.world = t1.world ∧
-      t2.regs.gpr .rsp = t1.regs.gpr .rsp ∧
-      t2.regs.flags = (Alu.eval .cmp ((if swap then qb else qa).eval s.frame)
-        ((if swap then qa else qb).eval s.frame)).2 ∧
-      (∀ r', r' ≠ .rcx → t2.regs.gpr r' = t1.regs.gpr r') ∧
-      ∀ i ∈ cmpWith k c (src k c .rax (if swap then qb else qa)).2 (if swap then qa else qb),
-        i.branches = false ∧ i.keepsSp = true := by
-    have hreg := run_cmpReg (ω := ω) hM hsm (hm1.trans hm) (hsp1.trans hsp) (by rw [hw1]; exact hh)
-      hK1 hrc hm'
-    rw [hv1] at hreg
-    generalize hmo : (if swap then qa else qb) = mo at hreg ⊢
-    cases mo with
-    | imm w =>
-      simp only [cmpWith]
-      split
-      · rename_i hf
-        have hw' : sext32 w.toUInt32 = w := by simp [fitsI32] at hf; exact hf
-        refine ⟨_, runIs_one (by rw [hw1]; exact hh) (exec_aluRI _ _), rfl, rfl, ?_, ?_, ?_, ?_⟩
-        · simp [Alu.writes]
-        · simp [hv1, hw']
-        · intro r' _; simp [Alu.writes]
-        · simp [Instr.writes, Instr.branches, Alu.writes]
-      · obtain ⟨t2, h⟩ := hreg
-        exact ⟨t2, h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1, h.2.2.2.2.2, cmpReg_ok k c _ _⟩
-    | slot y =>
-      obtain ⟨t2, h⟩ := hreg
-      exact ⟨t2, h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1, h.2.2.2.2.2, cmpReg_ok k c _ _⟩
-  obtain ⟨hcv, hbr⟩ := cond_br hcc ((if swap then qb else qa).eval s.frame)
-    ((if swap then qa else qb).eval s.frame)
-  refine ⟨t2, by rw [runIs_append, h1, Option.bind_some, h2], hm2.trans hm1, hw2.trans hw1,
-    hsp2.trans hsp1, ?_, fun r h₁ h₂ => (hk2 r h₂).trans (hk1 r h₁), ?_⟩
-  · rw [cond_not _ hbr, hfl2, hcv]
-    cases swap <;> simp [Lin.Cmp.holds]
-  · intro i hi
-    rcases List.mem_append.1 hi with hi | hi
-    · exact ⟨(src_ok k c .rax _ i hi).2.1, by simp [Instr.keepsSp, (src_ok k c .rax _ i hi).2.2.2]⟩
-    · exact hok2 i hi
-
-/-- The code of the comparisons of a `jcmp` to `l`, from a state that keeps `m`'s memory, world,
-`rsp` and every register but `rax` and `rcx`, falls through to its end when every comparison
-holds and jumps to the label of `l` otherwise, in at most one machine step per instruction, and
-keeps those. -/
-theorem run_jcmp {ω : Oracle} (hM : MatchAt k c mb P A σ lo N s m fn f a j) (hsm : fn.frame < 2 ^ 24)
-    {l : Nat} (hl : l ≤ f.blocks.length) :
-    ∀ (cs : List Lin.Cmp) (b : List SI) (p : UInt64) (ins : List Instr) (t : State) (cy : Nat),
-      jcmpIs k c l cs = some b → Asm.resolveAt arch (f.refAddr σ a) p b = some ins →
-      t.mem.CodeAt p (ins.flatMap encode) → t.regs.rip = p → t.mem = m.mem →
-      t.world = m.world → t.regs.gpr .rsp = m.regs.gpr .rsp →
-      (∀ r, r ≠ .rax → r ≠ .rcx → t.regs.gpr r = m.regs.gpr r) →
-      Lin.OpsBelow (Lin.Cmp.ops cs) fn.frame →
-      ∃ n t', M.run ω (t, cy) n = some (t', cy + n) ∧ n ≤ b.length ∧ t'.mem = m.mem ∧
-        t'.world = m.world ∧ t'.regs.gpr .rsp = m.regs.gpr .rsp ∧
-        (∀ r, r ≠ .rax → r ≠ .rcx → t'.regs.gpr r = m.regs.gpr r) ∧
-        t'.regs.rip = (if cs.all (Lin.Cmp.holds s.frame) then
-          p + UInt64.ofNat (ins.flatMap encode).length else a + UInt64.ofNat (f.labelOff l)) ∧
-        RunAll ω (fun x => x.regs.gpr .rsp = m.regs.gpr .rsp) (t, cy) n ∧ (0 < n ∨ cs = [])
-  | [], b, p, ins, t, cy, hb, hr, _, hrip, hm, hw, hsp, hK, _ => by
-    simp only [jcmpIs, Option.some.injEq] at hb; subst hb
-    simp only [Asm.resolveAt, Option.some.injEq] at hr; subst hr
-    exact ⟨0, t, rfl, Nat.le_refl _, hm, hw, hsp, hK, by simp [hrip], RunAll.zero hsp, .inr rfl⟩
-  | q :: qs, b, p, ins, t, cy, hb, hr, hc, hrip, hm, hw, hsp, hK, ho => by
-    simp only [jcmpIs, Option.bind_eq_some_iff, Option.map_eq_some_iff] at hb
-    obtain ⟨⟨is, cc⟩, hq, rest, hrest, rfl⟩ := hb
-    have ho' : Lin.OpsBelow [q.a, q.b] fn.frame := fun y hy => ho y (by
-      simp only [Lin.Cmp.ops, List.mem_cons] at hy ⊢; rcases hy with h | h | h <;> simp_all)
-    have hos : Lin.OpsBelow (Lin.Cmp.ops qs) fn.frame := fun y hy => ho y (by
-      simp only [Lin.Cmp.ops, List.mem_cons]; exact Or.inr (Or.inr hy))
-    have hh : t.world.halted = false := by rw [hw]; exact hM.halted
-    -- the comparison
-    obtain ⟨t1, h1, hm1, hw1, hsp1, hfl1, hk1, hok1⟩ := run_cmpIs (ω := ω) hM hsm hm hsp hh
-      (fun x _ => hK _ (loc_ne_rax k x) (loc_ne_rcx k x)) hq ho'
-    obtain ⟨ins', rfl, hr'⟩ := resolveAt_ops_append is _ _ _ (by simpa [ops] using hr)
-    obtain ⟨i', is', h₁, h₂, rfl⟩ := Asm.resolveAt_cons_inv hr'
-    obtain ⟨r, rfl, hrt⟩ := resolve_jcc hl h₁
-    rw [List.flatMap_append] at hc
-    obtain ⟨hc₁, hc₂⟩ := codeAt_append _ _ _ _ hc
-    obtain ⟨hrun, hF, -, hrip1, hall⟩ := run_straight cy (hm ▸ hM.wx) (by rw [hrip]; exact hc₁)
-      hok1 h1
-    -- the jump
-    have hc₃ : t1.mem.CodeAt (p + UInt64.ofNat (is.flatMap encode).length)
-        (encode (.jcc cc.not r) ++ is'.flatMap encode) := by
-      rw [hm1]; simpa using hc₂
-    obtain ⟨hc₄, hc₅⟩ := codeAt_append _ _ _ _ hc₃
-    have h6 : UInt64.ofNat (encode (Instr.jcc cc.not r)).length = 6 := rfl
-    by_cases hq' : q.holds s.frame = true
-    · -- the comparison holds: fall through to the rest
-      have he : exec (linux.trap ω) (.jcc cc.not r) (encode (.jcc cc.not r)).length t1 =
-          some (t1.jump (p + UInt64.ofNat (is.flatMap encode).length + 6)) := by
-        simp only [exec, hfl1, hq', Bool.not_true, Bool.false_eq_true, ite_false, hrip1, hrip, h6]
-      have hst := step_exec (c := cy + is.length) (by rw [hw1]; exact hh) (by rw [hrip1, hrip]; exact hc₄) he
-      have h1run := (Sem.run_add_of hrun 1).trans (Sem.run_one hst)
-      have h1all := RunAll.add (RunAll.mono (fun x h => h.trans hsp) hall) hrun
-          (RunAll.one (hsp1.trans hsp) hst (by simp [State.jump, hsp1, hsp]))
-      obtain ⟨n, t', hrun', hn, hm', hw', hsp', hK', hrip', hall', -⟩ :=
-        run_jcmp hM hsm hl qs rest _ is' (t1.jump (p + UInt64.ofNat (is.flatMap encode).length + 6))
-          (cy + is.length + 1) hrest h₂
-          (by rw [h6] at hc₅; simpa [SI.size, State.jump] using hc₅)
-          (by simp [State.jump]; rfl) (by simp [State.jump, hm1, hm]) (by simp [State.jump, hw1, hw])
-          (by simp [State.jump, hsp1, hsp])
-          (fun r' h₁ h₂ => by simp only [State.jump]; rw [hk1 r' h₁ h₂]; exact hK r' h₁ h₂) hos
-      refine ⟨is.length + 1 + n, t', ?_, ?_, hm', hw', hsp', hK', ?_, RunAll.add h1all h1run hall',
-        .inl (by omega)⟩
-      · rw [Sem.run_add_of h1run]; simpa [Nat.add_assoc] using hrun'
-      · simp only [ops, List.length_append, List.length_map, List.length_singleton]; omega
-      · rw [hrip']
-        simp only [List.all_cons, hq', Bool.true_and, List.flatMap_append, List.flatMap_cons,
-          List.length_append, UInt64.ofNat_add, h6]
-        split <;> simp [UInt64.add_assoc] <;> rfl
-    · -- the comparison fails: jump to `l`
-      have he : exec (linux.trap ω) (.jcc cc.not r) (encode (.jcc cc.not r)).length t1 =
-          some (t1.jump (a + UInt64.ofNat (f.labelOff l))) := by
-        simp only [Bool.not_eq_true] at hq'
-        simp only [exec, hfl1, hq', Bool.not_false, ite_true, hrip1, hrip, h6]
-        rw [← hrt]
-      have hst := step_exec (c := cy + is.length) (by rw [hw1]; exact hh) (by rw [hrip1, hrip]; exact hc₄) he
-      refine ⟨is.length + 1, _, (Sem.run_add_of hrun 1).trans (Sem.run_one hst), ?_, by simp [State.jump, hm1, hm],
-        by simp [State.jump, hw1, hw], by simp [State.jump, hsp1, hsp],
-        fun r' h₁ h₂ => by simp only [State.jump]; rw [hk1 r' h₁ h₂]; exact hK r' h₁ h₂, ?_,
-        RunAll.add (RunAll.mono (fun x h => h.trans hsp) hall) hrun
-          (RunAll.one (hsp1.trans hsp) hst (by simp [State.jump, hsp1, hsp])), .inl (by omega)⟩
-      · simp only [ops, List.length_append, List.length_map, List.length_singleton]; omega
-      · simp only [Bool.not_eq_true] at hq'
-        simp [State.jump, List.all_cons, hq']
-
-/-- The Lin instruction `jcmp cs l` runs each comparison and jumps to the label of `l` at the
-first that fails, and the machine state after it is related to the Lin state. -/
-theorem sim_jcmp (hsel : select k c P mb = .ok A) (hwf : P.Wf) {ω : Oracle} {κ : CostModel}
-    {s : Lin.State} {m : State} {fn : Lin.Fn} {f : Asm.Fn arch} {a : UInt64} {j : Nat}
-    (hM : MatchAt k c mb P A σ lo N s m fn f a j) {cs : List Lin.Cmp} {l : Nat}
-    (hi : fn.code[s.pc]? = some (.jcmp cs l))
-    (hns : (mb.jumps && Sel.jumpSilent fn.code s.pc l) = false) (cy : Nat) :
-    ∃ n m', M.run ω (m, cy) n = some (m', cy + n) ∧ 0 < n ∧
-      n ≤ ((jcmpIs k c l cs).getD []).length ∧
-      MatchAt k c mb P A σ lo N (Lin.exec κ ω fn (.jcmp cs l) s |>.getD s) m' fn f a j ∧
-      RunAll ω (fun x => x.regs.gpr .rsp = m.regs.gpr .rsp) (m, cy) n := by
-  obtain ⟨b, hC⟩ := ctx_of asmLaws (select_ok hsel) hwf hM hi
-  obtain ⟨d, hsi, _⟩ := hC.instr
-  simp only [selector, selInstr, hns, Bool.false_eq_true, ite_false] at hsi
-  split at hsi
-  rotate_left
-  · cases hsi
-  rename_i q qs b' hb
-  simp only [Except.ok.injEq, Prod.mk.injEq] at hsi
-  obtain ⟨rfl, rfl⟩ := hsi
-  obtain ⟨ho, hl⟩ := hC.wf
-  have hsm := (fnOk_iff.1 hC.sel.ok).1.1
-  have hlt := pc_lt hi
-  obtain ⟨ins, hr, hcode⟩ := seqAt_x64 hC.code
-  have hnext := next_rip hC.blk hr
-  obtain ⟨n, t', hrun, hn, hm', hw', hsp', hK', hrip', hall, hpos⟩ :=
-    run_jcmp (ω := ω) hM hsm (show l ≤ f.blocks.length by rw [hC.nblocks]; omega) (q :: qs) b' _ ins m cy
-      hb hr hcode hM.rip rfl rfl rfl (fun _ _ _ => rfl) ho
-  have hpos : 0 < n := hpos.resolve_right (by simp)
-  refine ⟨n, t', hrun, hpos, by simpa [hb] using hn, ?_, hall⟩
-  refine matchAt_keep hM rfl rfl rfl rfl rfl hm' hw' hsp'
-    (by show (if (q :: qs).all (Lin.Cmp.holds s.frame) then s.pc + 1 else l) ≤ _; split <;> omega)
-    ?_ (fun x hx => hK' _ (loc_ne_rax k x) (loc_ne_rcx k x))
-    (fun hm D hD => by
-      show t'.regs.gpr baseR = D
-      rw [hK' _ (by decide) (by decide)]; exact hM.regOk hm D hD)
-  show t'.regs.rip = a + UInt64.ofNat (f.labelOff (if (q :: qs).all (Lin.Cmp.holds s.frame) then s.pc + 1 else l))
-  rw [hrip']; split
-  · rw [← hnext]
-  · rfl
-
-end Jumps
+/-- x64's jumps and branches are lawful. -/
+theorem brOps_laws {k c : Nat} :
+    (selOps k c mb).BrLaws (brOps k c) linux (conv k c mb) (selector k c mb lvo)
+      (fun P => instrs k c mb lvo P) mb.jumps where
+  r0 := rfl
+  r1 := rfl
+  op := rfl
+  src := rfl
+  sel_jmp _ _ _ _ _ := rfl
+  sel_jcmp _ _ _ _ _ _ := rfl
+  cnt_jmp _ _ _ _ _ := rfl
+  cnt_jcmp _ _ _ _ _ _ := rfl
+  sel_silent hj _ _ _ _ _ _ _ hc hs h := selInstr_silent hj hc hs h
+  straight_cmpI _ swap op r w c h := by
+    simp only [brOps, Option.ite_none_right_eq_some, Option.map_eq_some_iff] at h
+    obtain ⟨-, _, -, rfl⟩ := h
+    exact scw fun i hi => by
+      simp at hi; subst hi; simp [Instr.writes, Instr.branches, Alu.writes]
+  straight_cmpR _ swap op r r' c h := by
+    simp only [brOps, Option.map_eq_some_iff] at h
+    obtain ⟨_, -, rfl⟩ := h
+    exact scw fun i hi => by
+      simp at hi; subst hi; simp [Instr.writes, Instr.branches, Alu.writes]
+  run_cmpI {ω swap op r w c t} h _ hh _ := by
+    simp only [brOps, Option.ite_none_right_eq_some, Option.map_eq_some_iff] at h
+    obtain ⟨hf, cc, hcc, rfl⟩ := h
+    have hw : sext32 w.toUInt32 = w := by simp [fitsI32] at hf; exact hf
+    exact ⟨_, runIs_one hh (exec_aluRI _ _), rfl, rfl, trivial, fun _ _ => rfl,
+      brRun_jcc hcc (by simp [hw]; rfl) r (.imm w)⟩
+  run_cmpR {ω swap op r o c t} h _ hh _ := by
+    simp only [brOps, Option.map_eq_some_iff] at h
+    obtain ⟨cc, hcc, rfl⟩ := h
+    exact ⟨_, runIs_one hh (exec_aluRR _), rfl, rfl, trivial, fun _ _ => rfl,
+      brRun_jcc hcc rfl r o⟩
+  run_jmp {ω t} _ := by
+    intro ρ p q l i e hri hρ hei hpc
+    simp only [brOps, Asm.Arch.resolve, SI.resolve, hρ, Option.bind_some,
+      Option.map_eq_some_iff] at hri
+    obtain ⟨r', hr', rfl⟩ := hri
+    cases hei
+    refine ⟨_, rfl, rfl, rfl, rfl, fun _ => rfl, fun _ h => h, ?_, nofun⟩
+    show _ + _ + sext32 r' = _
+    rw [← rel32_spec hr', ← hpc]; rfl
 
 end Millipede.X64

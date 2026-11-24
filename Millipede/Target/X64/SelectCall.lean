@@ -1424,43 +1424,6 @@ theorem selInstr_ext {P : Lin.Prog} {i pc : Nat} {fn : Lin.Fn} {sym : String} {n
   · exact Or.inr (Or.inr (Or.inr (Or.inr ⟨_, _, _, rfl, rfl, rfl⟩)))
   · cases h
 
-/-- With silent jumps on, every silent instruction is selected to no code: a `tick`, a move of a
-location to itself and a silent jump. -/
-theorem selInstr_silent {lvo : Option RegAlloc.LiveSets} (hj : mb.jumps = true) {P : Lin.Prog}
-    {i q : Nat} {fn : Lin.Fn} {ins : Lin.Instr} {b : List SI} {d : List (String × List UInt8)}
-    (hc : fn.code[q]? = some ins) (hs : Sel.silentAt fn.code q = true)
-    (h : (selector k c mb lvo).instr P i q fn ins = .ok (b, d)) : b = [] := by
-  have hh := Sel.silentHead_of hc hs
-  simp only [selector] at h
-  cases ins with
-  | mov x o =>
-    cases o with
-    | slot y =>
-      simp only [Sel.silentHead, beq_iff_eq] at hh
-      subst hh
-      simp only [selInstr] at h
-      split at h
-      · simp [ldTo, *] at h; obtain ⟨rfl, -⟩ := h; rfl
-      · simp at h; obtain ⟨rfl, -⟩ := h; rfl
-    | imm => simp [Sel.silentHead] at hh
-  | jmp l =>
-    simp only [selInstr, hj, Sel.jumpSilent, Bool.true_and] at h
-    simp only [Sel.silentHead] at hh
-    simp only [hh, ite_true, Except.ok.injEq, Prod.mk.injEq] at h
-    exact h.1.symm
-  | jz o l =>
-    simp only [selInstr, hj, Sel.jumpSilent, Bool.true_and] at h
-    simp only [Sel.silentHead] at hh
-    simp only [hh, ite_true, Except.ok.injEq, Prod.mk.injEq] at h
-    exact h.1.symm
-  | jcmp cs l =>
-    simp only [selInstr, hj, Sel.jumpSilent, Bool.true_and] at h
-    simp only [Sel.silentHead] at hh
-    simp only [hh, ite_true, Except.ok.injEq, Prod.mk.injEq] at h
-    exact h.1.symm
-  | tick t => simp [selInstr] at h; exact h.1
-  | _ => simp [Sel.silentHead] at hh
-
 /-- x64's cases of one Lin step with `k ≤ 6` register locations, one for each kind of Lin
 instruction. -/
 theorem cases (hk : KC k c) (hsel : select k c P mb = .ok A) (hwf : P.Wf)
@@ -1477,42 +1440,15 @@ theorem cases (hk : KC k c) (hsel : select k c P mb = .ok A) (hwf : P.Wf)
   store := ((Ops.sim_store (selOps_laws (lvo := RegAlloc.Live.of P) hk (base_of_select hsel))
     (selOps_memLaws (lvo := RegAlloc.Live.of P) hk (base_of_select hsel)) asmLaws laws (select_ok hsel) hwf).step.at
     _).of_eq fun _ _ _ _ ⟨_, _, _, _, h⟩ => by subst h; rfl
-  jmp ω κ s s' m cy fn f a j _ hM hi := fun ⟨l, he⟩ hs => by
-    subst he
-    by_cases hj : (mb.jumps && Sel.jumpSilent fn.code s.pc l) = true
-    · obtain ⟨hj1, hj2⟩ := Bool.and_eq_true_iff.1 hj
-      obtain ⟨h1, h2, h3, h4⟩ := Sel.silent_jump asmLaws (select_ok hsel) _ (fun _ _ _ _ _ _ hc hs h => selInstr_silent hj1 hc hs h) hM
-        hi (Or.inl rfl) hj2 hs
-      exact ⟨0, m, h1, Or.inl h2, fun _ => h3, h4, Nat.zero_le _⟩
-    · obtain ⟨rfl, -⟩ := step_getD hM hi hs
-      obtain ⟨m', h1, h2, h3⟩ := sim_jmp hsel hwf (κ := κ) hM hi (by simpa using hj) cy
-      exact ⟨1, m', h1, Or.inl ⟨_, (RegAlloc.Live.flex P).refl _, fn, f, a, j, h2⟩,
-        fun h => absurd h (by omega), RunAll.mono (fun _ => spBound_of_keep hM) h3,
-        by simp only [Bool.not_eq_true] at hj; simp [counts, instrs, hj]⟩
-  jz ω κ s s' m cy fn f a j _ hM hi := fun ⟨o, l, he⟩ hs => by
-    subst he
-    by_cases hj : (mb.jumps && Sel.jumpSilent fn.code s.pc l) = true
-    · obtain ⟨hj1, hj2⟩ := Bool.and_eq_true_iff.1 hj
-      obtain ⟨h1, h2, h3, h4⟩ := Sel.silent_jump asmLaws (select_ok hsel) _ (fun _ _ _ _ _ _ hc hs h => selInstr_silent hj1 hc hs h) hM
-        hi (Or.inr (Or.inl ⟨o, rfl⟩)) hj2 hs
-      exact ⟨0, m, h1, Or.inl h2, fun _ => h3, h4, Nat.zero_le _⟩
-    · obtain ⟨rfl, -⟩ := step_getD hM hi hs
-      obtain ⟨m', h1, h2, h3⟩ := sim_jz hsel hwf (κ := κ) hM hi (by simpa using hj) cy
-      exact ⟨_, m', h1, Or.inl ⟨_, (RegAlloc.Live.flex P).refl _, fn, f, a, j, h2⟩,
-        fun h => absurd h (by omega), RunAll.mono (fun _ => spBound_of_keep hM) h3,
-        by simp only [Bool.not_eq_true] at hj; simp [counts, instrs, hj]⟩
-  jcmp ω κ s s' m cy fn f a j _ hM hi := fun ⟨cs, l, he⟩ hs => by
-    subst he
-    by_cases hj : (mb.jumps && Sel.jumpSilent fn.code s.pc l) = true
-    · obtain ⟨hj1, hj2⟩ := Bool.and_eq_true_iff.1 hj
-      obtain ⟨h1, h2, h3, h4⟩ := Sel.silent_jump asmLaws (select_ok hsel) _ (fun _ _ _ _ _ _ hc hs h => selInstr_silent hj1 hc hs h) hM
-        hi (Or.inr (Or.inr ⟨cs, rfl⟩)) hj2 hs
-      exact ⟨0, m, h1, Or.inl h2, fun _ => h3, h4, Nat.zero_le _⟩
-    · obtain ⟨rfl, -⟩ := step_getD hM hi hs
-      obtain ⟨n, m', h1, hpos, hn, h2, h3⟩ := sim_jcmp hsel hwf (κ := κ) hM hi (by simpa using hj) cy
-      exact ⟨n, m', h1, Or.inl ⟨_, (RegAlloc.Live.flex P).refl _, fn, f, a, j, h2⟩,
-        fun h => absurd h (by omega), RunAll.mono (fun _ => spBound_of_keep hM) h3,
-        by simp only [Bool.not_eq_true] at hj; simpa [counts, instrs, hj] using hn⟩
+  jmp := (brOps_laws (lvo := RegAlloc.Live.of P)).sim_jmp
+    (selOps_laws (lvo := RegAlloc.Live.of P) hk (base_of_select hsel)) asmLaws laws (select_ok hsel)
+    hwf _
+  jz := (brOps_laws (lvo := RegAlloc.Live.of P)).sim_cmp
+    (selOps_laws (lvo := RegAlloc.Live.of P) hk (base_of_select hsel)) asmLaws laws (select_ok hsel)
+    hwf _ fun _ ⟨o, l, h⟩ => ⟨_, l, h ▸ Ops.cmpAs_jz (fun _ _ _ => rfl) (fun _ _ _ => rfl)⟩
+  jcmp := (brOps_laws (lvo := RegAlloc.Live.of P)).sim_jcmp
+    (selOps_laws (lvo := RegAlloc.Live.of P) hk (base_of_select hsel)) asmLaws laws (select_ok hsel)
+    hwf _
   call ω κ s s' m cy fn f a j _ hM hi := fun ⟨g, args, d, he⟩ hs => by
     subst he
     obtain ⟨rfl, -⟩ := step_getD hM hi hs

@@ -143,6 +143,7 @@ public import Millipede.Meta.Iface
 public import Millipede.Target.SelCases
 public import Millipede.Target.SelOps
 public import Millipede.Target.SelExt
+public import Millipede.Target.SelBr
 public import Millipede.RegAlloc.Check
 public import Millipede.RegAlloc.Lock
 public import Millipede.RegAlloc.Sound

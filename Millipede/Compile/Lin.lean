@@ -205,6 +205,11 @@ abbrev sem (κ : CostModel) (P : Prog) : Sem where
   events s := s.world.events
   clock s := s.clock
 
+/-- `jz c l` steps as the branch on the one comparison `c ≠ 0`. -/
+theorem exec_jz (κ : CostModel) (ω : Oracle) (fn : Fn) (c : Operand) (l : Nat) (s : State) :
+    exec κ ω fn (.jz c l) s = exec κ ω fn (.jcmp [⟨.ne, c, .imm 0⟩] l) s := by
+  by_cases h : c.eval s.frame = 0 <;> simp [exec, Cmp.holds, Flat.BinOp.eval, h]
+
 theorem exec_mono (κ : CostModel) (ω : Oracle) (fn : Fn) (i : Instr) (s s' : State)
     (h : exec κ ω fn i s = some s') :
     s.world.events <+: s'.world.events ∧ s.clock ≤ s'.clock := by

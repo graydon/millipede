@@ -437,31 +437,18 @@ def brCond (swap : Bool) : BinOp → Option Cond
 def Cond.not : Cond → Cond
   | .e => .ne | .ne => .e | .b => .ae | .ae => .b | .be => .a | .a => .be | c => c
 
-/-- `cmp r, m` with `m` in some register, loaded into `rcx` unless it is in a register location. -/
-def cmpReg (k c : Nat) (r : Reg) (o : Operand) : List Instr :=
-  (src k c .rcx o).1 ++ [.aluRR .cmp r (src k c .rcx o).2]
-
-/-- `cmp r, m`: an immediate that is a sign-extended 32-bit value directly, any other operand in
-some register. -/
-def cmpWith (k c : Nat) (r : Reg) : Operand → List Instr
-  | .imm w => if fitsI32 w then [.aluRI .cmp r w.toUInt32] else cmpReg k c r (.imm w)
-  | o => cmpReg k c r o
-
-/-- The code of comparison `q` and the condition that holds after it exactly when `q` holds. It
-compares `a` with `b`, or `b` with `a` when only `a` is an immediate, so that the immediate is the
-instruction's operand. -/
-def cmpIs (k c : Nat) (q : Lin.Cmp) : Option (List Instr × Cond) :=
-  let swap := Lin.Cmp.swap q
-  let n := if swap then q.b else q.a
-  let m := if swap then q.a else q.b
-  (brCond swap q.op).map fun cc => ((src k c .rax n).1 ++ cmpWith k c (src k c .rax n).2 m, cc)
-
-/-- The code of the comparisons `qs` of a `jcmp` to `l`: each comparison and a jump to `l` when
-it fails. -/
-def jcmpIs (k c l : Nat) : List Lin.Cmp → Option (List SI)
-  | [] => some []
-  | q :: qs => (cmpIs k c q).bind fun (is, cc) =>
-    (jcmpIs k c l qs).map fun rest => ops is ++ [.jcc cc.not (.label l)] ++ rest
+/-- x64's jumps and branches: a comparison is `cmp` with a sign-extended 32-bit immediate or with
+a register, and the branch is the `jcc` on the opposite of its condition. -/
+def brOps (k c : Nat) : Sel.BrOps arch Reg where
+  r0 := .rax
+  r1 := .rcx
+  op := .op
+  src := src k c
+  cmpI swap op r w :=
+    if fitsI32 w then (brCond swap op).map fun _ => [.aluRI .cmp r w.toUInt32] else none
+  cmpR swap op r r' := (brCond swap op).map fun _ => [.aluRR .cmp r r']
+  br swap op _ _ l := .jcc ((brCond swap op).getD .e).not (.label l)
+  jmp l := .jmp (.label l)
 
 /-- Puts the machine address of the Lin address `a + off` into `rax` by `rax := a; rcx := off;
 rax += rcx; rcx := &mp_mem; rax += rcx`. Every step wraps, as Lin's address arithmetic does. -/
@@ -706,15 +693,9 @@ def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : 
     .ok (memX k c mb a off ++ ops (ldWR w (dreg k c x) (memM k c mb a off) :: fin k c x (dreg k c x)), [])
   | .store w a off b =>
     .ok (memX k c mb a off ++ ops (storeCode k c mb w a off b), [])
-  | .jmp l => if mb.jumps && Sel.jumpSilent fn.code pc l then .ok ([], []) else .ok ([.jmp (.label l)], [])
-  | .jz o l =>
-    if mb.jumps && Sel.jumpSilent fn.code pc l then .ok ([], []) else
-    .ok (ops ((src k c .rax o).1 ++ [.aluRI .cmp (src k c .rax o).2 0]) ++ [.jcc .e (.label l)], [])
-  | .jcmp cs l =>
-    if mb.jumps && Sel.jumpSilent fn.code pc l then .ok ([], []) else
-    match cs, jcmpIs k c l cs with
-    | _ :: _, some b => .ok (b, [])
-    | _, _ => .error "select: a branch on no comparison or on an operation that is not one"
+  | .jmp l => (brOps k c).jmpBlock (mb.jumps && Sel.jumpSilent fn.code pc l) l
+  | .jz o l => (brOps k c).jcmpBlock (mb.jumps && Sel.jumpSilent fn.code pc l) [⟨.ne, o, .imm 0⟩] l
+  | .jcmp cs l => (brOps k c).jcmpBlock (mb.jumps && Sel.jumpSilent fn.code pc l) cs l
   | .call g args d => callBlock k c lvo g args d (RegAlloc.Live.callKeep lvo P i pc g d args) P.funs[g]?
   | .ret =>
     match retLd k c fn.ret with
@@ -817,7 +798,8 @@ theorem selInstrArr_eq (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveS
     selInstrArr k c mb lvo (Sel.ticksOf P) P.funs.toArray P.frames P.retLens P i pc fn ins =
       selInstr k c mb lvo P i pc fn ins := by
   cases ins <;> simp [selInstrArr, selInstr, Sel.jumpLabel, Sel.jumpSilentAt_eq hfn,
-    RegAlloc.Live.callKeep, Sel.calleeFrame, RegAlloc.retLen]
+    RegAlloc.Live.callKeep, Sel.calleeFrame, RegAlloc.retLen, Sel.BrOps.jmpBlock,
+    Sel.BrOps.jcmpBlock]
 
 /-- `select` with the selector of `selInstrArr` on arrays built once, which is what the compiled
 code runs. -/

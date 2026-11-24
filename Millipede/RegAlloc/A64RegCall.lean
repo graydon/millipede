@@ -1602,9 +1602,11 @@ theorem cases (hk : k ≤ 10 ∧ c ≤ 14) (hsel : select k c P mb = .ok A) (hwf
   store := ((Sel.Ops.sim_store (selOps_laws (lvo := Live.of P) hk) (selOps_memLaws (lvo := Live.of P) hk)
     A64.asm_laws A64.laws (select_ok hsel) hwf).step.at _).of_eq
     fun _ _ _ _ ⟨_, _, _, _, h⟩ => by subst h; rfl
-  jmp := simJmp (lvo := Live.of P) hsel hwf
+  jmp := (brOps_laws (lvo := Live.of P)).sim_jmp (selOps_laws (lvo := Live.of P) hk) A64.asm_laws
+    A64.laws (select_ok hsel) hwf _
   jz := simJz (lvo := Live.of P) hsel hwf
-  jcmp := simJcmp (lvo := Live.of P) hsel hwf
+  jcmp := (brOps_laws (lvo := Live.of P)).sim_jcmp (selOps_laws (lvo := Live.of P) hk) A64.asm_laws
+    A64.laws (select_ok hsel) hwf _
   call := simCall hk hsel hwf hB
   ret := (simRet hk hsel hwf).of_eq fun _ _ _ _ h => by subst h; rfl
   exit := ((Sel.Ops.sim_exit (selOps_laws (lvo := Live.of P) hk) (selOps_ext (lvo := Live.of P) hk) A64.asm_laws A64.laws (select_ok hsel) hwf).step.at

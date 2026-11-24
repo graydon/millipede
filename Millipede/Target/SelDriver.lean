@@ -14,7 +14,8 @@ named `fnSym i`, whose entry sequence sets up its frame and whose block `pc` is 
 instruction `pc`. The data items the blocks need are collected, and the data region becomes the
 zero-initialised writable region `mp_mem`. An ISA supplies a `Selector`, which gives the block of
 one Lin instruction, the entry sequence and the functions it can select. `select_spec` describes
-what `select D P` produces, and both ISAs' selections are instances of it.
+what `select D P` produces, and both ISAs' selections are instances of it. The blocks of jumps
+and of branches on comparisons are built the same way on every ISA from the pieces in `BrOps`.
 -/
 
 namespace Millipede.Sel
@@ -262,5 +263,89 @@ theorem kcUsed_of_ok {k c : Nat} {P : Lin.Prog} {mb : F} (h : (sel k c P mb).isO
   · rename_i e he; rw [he] at h; cases h
 
 end Fallback
+
+/-! ## Branches -/
+
+/-- The pieces of an ISA's code for jumps and for branches on comparisons. `src r o` puts operand
+`o` into some register by way of `r`, as `Ops.src` does, and `op` embeds an instruction without
+references. A comparison of register `r` with an operand, by `op` and the other way round when
+`swap`, is `cmpI` with an immediate where the ISA has a form for it and otherwise `cmpR` with the
+operand put into a register by way of `r1`. After that code, `br swap op r o l` jumps to label `l`
+exactly when the comparison fails. `cmpR` is `none` for an operation that is not a comparison the
+ISA branches on, and `jmp l` jumps to label `l`. -/
+structure BrOps (A : Asm.Arch) (Reg : Type) where
+  r0 : Reg
+  r1 : Reg
+  op : A.isa.Instr → A.SInstr
+  src : Reg → Flat.Operand → List A.isa.Instr × Reg
+  cmpI : Bool → Flat.BinOp → Reg → UInt64 → Option (List A.isa.Instr)
+  cmpR : Bool → Flat.BinOp → Reg → Reg → Option (List A.isa.Instr)
+  br : Bool → Flat.BinOp → Reg → Flat.Operand → Nat → A.SInstr
+  jmp : Nat → A.SInstr
+
+namespace BrOps
+
+variable {Reg : Type} (B : BrOps A Reg)
+
+/-- The code of the comparison of register `r` with operand `o`: the immediate form where there is
+one, and otherwise `o` in some register and `cmpR`. -/
+def cmpWith (swap : Bool) (op : Flat.BinOp) (r : Reg) : Flat.Operand → Option (List A.isa.Instr)
+  | .imm w => match B.cmpI swap op r w with
+    | some c => some c
+    | none => (B.cmpR swap op r (B.src B.r1 (.imm w)).2).map ((B.src B.r1 (.imm w)).1 ++ ·)
+  | o => (B.cmpR swap op r (B.src B.r1 o).2).map ((B.src B.r1 o).1 ++ ·)
+
+/-- The code of comparison `q` and a branch to label `l` when it fails. It compares `a` with `b`,
+or `b` with `a` when only `a` is an immediate (`Lin.Cmp.swap`), so that the immediate is the
+instruction's operand. -/
+def brIs (q : Lin.Cmp) (l : Nat) : Option (List A.SInstr) :=
+  let n := if q.swap then q.b else q.a
+  let m := if q.swap then q.a else q.b
+  (B.cmpWith q.swap q.op (B.src B.r0 n).2 m).map fun c =>
+    ((B.src B.r0 n).1 ++ c).map B.op ++ [B.br q.swap q.op (B.src B.r0 n).2 m l]
+
+/-- The code of the comparisons `qs` of a `jcmp` to `l`: each comparison and a branch to `l` when
+it fails. -/
+def jcmpIs (l : Nat) : List Lin.Cmp → Option (List A.SInstr)
+  | [] => some []
+  | q :: qs => (B.brIs q l).bind fun b => (jcmpIs l qs).map (b ++ ·)
+
+/-- The block of `jmp l`, which is empty when the jump is `silent`. -/
+def jmpBlock (silent : Bool) (l : Nat) : Except String (List A.SInstr × List (String × List UInt8)) :=
+  if silent then .ok ([], []) else .ok ([B.jmp l], [])
+
+/-- The block of `jcmp cs l`, which is empty when the branch is `silent`. -/
+def jcmpBlock (silent : Bool) (cs : List Lin.Cmp) (l : Nat) :
+    Except String (List A.SInstr × List (String × List UInt8)) :=
+  if silent then .ok ([], []) else
+  match cs, B.jcmpIs l cs with
+  | _ :: _, some b => .ok (b, [])
+  | _, _ => .error "select: a branch on no comparison or on an operation that is not one"
+
+theorem jcmpBlock_ok {cs : List Lin.Cmp} {l : Nat} {b : List A.SInstr}
+    {d : List (String × List UInt8)} (h : B.jcmpBlock false cs l = .ok (b, d)) :
+    cs ≠ [] ∧ B.jcmpIs l cs = some b := by
+  simp only [jcmpBlock, Bool.false_eq_true, ite_false] at h
+  split at h
+  · cases h; exact ⟨List.cons_ne_nil _ _, ‹_›⟩
+  · cases h
+
+/-- A map of the symbolic instructions that keeps every embedded instruction and every branch
+keeps the code of a `jcmp`. -/
+theorem jcmpIs_map {g : A.SInstr → A.SInstr} (hop : ∀ i, g (B.op i) = B.op i)
+    (hbr : ∀ swap op r o l, g (B.br swap op r o l) = B.br swap op r o l) (l : Nat) :
+    ∀ cs, (B.jcmpIs l cs).map (·.map g) = B.jcmpIs l cs
+  | [] => rfl
+  | q :: qs => by
+    have ih := jcmpIs_map hop hbr l qs
+    have hc : g ∘ B.op = B.op := funext hop
+    simp only [jcmpIs, brIs]
+    cases B.cmpWith _ _ _ _ with
+    | none => rfl
+    | some c =>
+      revert ih
+      cases B.jcmpIs l qs <;> simp [hc, hbr]
+
+end BrOps
 
 end Millipede.Sel

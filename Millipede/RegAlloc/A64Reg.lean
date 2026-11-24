@@ -156,32 +156,19 @@ def brCond (swap : Bool) : BinOp → Option Cond
   | .ule => some (if swap then .cs else .ls)
   | _ => none
 
-/-- `cmp r, m` with `m` in some register, loaded into `x17` unless it is in a register location. -/
-def cmpReg (k c : Nat) (r : Reg) (o : Operand) : List Instr :=
-  (src k c 17 o).1 ++ [.addReg true true true 31 r (src k c 17 o).2]
-
-/-- `cmp r, m`: an immediate below 4096 directly, any other operand in some register. -/
-def cmpWith (k c : Nat) (r : Reg) : Operand → List Instr
-  | .imm w =>
-    if w.toNat < 4096 then [.addImm true true true 31 r (BitVec.ofNat 12 w.toNat) false]
-    else cmpReg k c r (.imm w)
-  | o => cmpReg k c r o
-
-/-- The code of comparison `q` and the condition that holds after it exactly when `q` holds. It
-compares `a` with `b`, or `b` with `a` when only `a` is an immediate, so that the immediate is the
-instruction's operand. -/
-def cmpIs (k c : Nat) (q : Lin.Cmp) : Option (List Instr × Cond) :=
-  let swap := Lin.Cmp.swap q
-  let n := if swap then q.b else q.a
-  let m := if swap then q.a else q.b
-  (brCond swap q.op).map fun cnd => ((src k c 16 n).1 ++ cmpWith k c (src k c 16 n).2 m, cnd)
-
-/-- The code of the comparisons `qs` of a `jcmp` to `l`: each comparison and a `b.cond` to `l`
-when it fails. -/
-def jcmpIs (k c l : Nat) : List Lin.Cmp → Option (List SI)
-  | [] => some []
-  | q :: qs => (cmpIs k c q).bind fun (is, cnd) =>
-    (jcmpIs k c l qs).map fun rest => ops is ++ [.fix .cond19 (.bcond cnd.invert 0) (.label l)] ++ rest
+/-- arm64's jumps and branches: a comparison is `cmp` with an immediate below 4096 or with a
+register, and the branch is the `b.cond` on the opposite of its condition. -/
+def brOps (k c : Nat) : Sel.BrOps arch Reg where
+  r0 := 16
+  r1 := 17
+  op := .op
+  src := src k c
+  cmpI swap op r w := if w.toNat < 4096 then
+    (brCond swap op).map fun _ => [.addImm true true true 31 r (BitVec.ofNat 12 w.toNat) false]
+    else none
+  cmpR swap op r r' := (brCond swap op).map fun _ => [.addReg true true true 31 r r']
+  br swap op _ _ l := .fix .cond19 (.bcond ((brCond swap op).getD .eq).invert 0) (.label l)
+  jmp l := .fix .branch26 (.b false 0) (.label l)
 
 /-- The store of a zero to `ad`, from `xzr`. -/
 def stImm (w : Flat.Width) (ad : Addr) (v : UInt64) : Option (List Instr) :=
@@ -371,18 +358,12 @@ def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (P : Lin.Prog)
   | .load w x a off =>
     .ok (memX k c mb a off ++ ops (.ldr (size w) (dreg k c x 16) (memAd k c mb a off) :: fin k c x 16), [])
   | .store w a off b => .ok (memX k c mb a off ++ ops (storeOps k c w (memAd k c mb a off) b), [])
-  | .jmp l =>
-    if mb.jumps && Sel.jumpSilent fn.code pc l then .ok ([], [])
-    else .ok ([.fix .branch26 (.b false 0) (.label l)], [])
+  | .jmp l => (brOps k c).jmpBlock (mb.jumps && Sel.jumpSilent fn.code pc l) l
   | .jz o l =>
     if mb.jumps && Sel.jumpSilent fn.code pc l then .ok ([], []) else
     let (cc, rc) := src k c 16 o
     .ok (ops cc ++ [.fix .cond19 (.cbz true false rc 0) (.label l)], [])
-  | .jcmp cs l =>
-    if mb.jumps && Sel.jumpSilent fn.code pc l then .ok ([], []) else
-    match cs, jcmpIs k c l cs with
-    | _ :: _, some b => .ok (b, [])
-    | _, _ => .error "select: a branch on no comparison or on an operation that is not one"
+  | .jcmp cs l => (brOps k c).jcmpBlock (mb.jumps && Sel.jumpSilent fn.code pc l) cs l
   | .call g args d => callBlock k c lvo (farProg P) g args d (Live.callKeep lvo P i pc g d args) P.funs[g]?
   | .ret =>
     match retLd k c fn.ret with
@@ -468,7 +449,8 @@ def instrs (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (P : Lin.Prog) (
       [Instr.addImm true true true 31 0 1 false, Instr.csel .csinv true 16 16 31 .eq]) ++ stTo k c x 16).length
   | .jmp l => if mb.jumps && Sel.jumpSilent fn.code pc l then 0 else 1
   | .jz o l => if mb.jumps && Sel.jumpSilent fn.code pc l then 0 else (src k c 16 o).1.length + 1
-  | .jcmp cs l => if mb.jumps && Sel.jumpSilent fn.code pc l then 0 else ((jcmpIs k c l cs).getD []).length
+  | .jcmp cs l => if mb.jumps && Sel.jumpSilent fn.code pc l then 0
+    else (((brOps k c).jcmpIs l cs).getD []).length
   | ins => match selInstr k c mb none P 0 0 fn ins with | .ok (b, _) => b.length | .error _ => 0
 
 /-- The counts at the live sets `lvo`, which the caller computes once as `Live.of P`. -/
@@ -503,7 +485,7 @@ theorem selInstrArr_eq (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) {P :
     selInstrArr k c mb lvo (farProg P) (Sel.ticksOf P) P.funs.toArray P.frames P.retLens P i pc fn
       ins = selInstr k c mb lvo P i pc fn ins := by
   cases ins <;> simp [selInstrArr, selInstr, Sel.jumpLabel, Sel.jumpSilentAt_eq hfn,
-    Live.callKeep, Sel.calleeFrame, retLen]
+    Live.callKeep, Sel.calleeFrame, retLen, Sel.BrOps.jmpBlock, Sel.BrOps.jcmpBlock] <;> rfl
 
 /-- `select` with the selector of `selInstrArr` on arrays built once, which is what the compiled
 code runs. -/

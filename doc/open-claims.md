@@ -199,9 +199,10 @@ The following duplication is kept on purpose.
 
 - `Flat.LoopG` in LowerLoop.lean is generic although it has one instance, because the generic
   statements are shorter.
-- Each ISA proves for itself its operations' laws, jumps, the entry sequence and the call and
-  return sequences with register locations, in Millipede/Target/X64/, Millipede/Target/A64/ and
-  Millipede/RegAlloc/, and everything else of selection is shared in Millipede/Target/.
+- Each ISA proves for itself the laws of its operations and branches, arm64's `jz` by `cbz`, the
+  entry sequence and the call and return sequences with register locations, in
+  Millipede/Target/X64/, Millipede/Target/A64/ and Millipede/RegAlloc/, and everything else of
+  selection is shared in Millipede/Target/.
 - `IfaceOp.declare` in `Meta/Iface.lean` defines an interface operation's `req` from the
   structure's `_req` field, beside the one `mp def` defines from its `requires` clause.
 - `scripts/differential.sh` and `scripts/differential-a64.sh` share only `scripts/difflib.sh`.
