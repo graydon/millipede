@@ -97,6 +97,11 @@ if [ "$havewine" = 1 ]; then
   for p in $progs; do
     w=$(wstatus "$work/$p.exe" "$work/input")
     l=$(lrun "$work/$p.x64.elf" "$work/input")
+    # wine that fails to start under load exits nonzero with no output; run such a case once more
+    if [ "$w" != "$l" ] && [ "${w#*|}" = "" ] && [ "${w%%|*}" != 0 ]; then
+      note "$p.exe: wine exited ${w%%|*} with no output, run again"
+      w=$(wstatus "$work/$p.exe" "$work/input")
+    fi
     if [ "$w" = "$l" ]; then note "$p.exe under wine: exit ${w%%|*}, the output of the Linux image"
     else bad "$p.exe under wine: got '$w', the Linux image '$l'"; fi
   done

@@ -10,6 +10,10 @@
 # The default bound is measured on the x86_64 host: a compile takes 2.1 to 2.9 s of CPU time on an
 # idle machine and 5.4 to 7.3 s while the rest of scripts/run-tests.sh runs beside it, which
 # inflates CPU time, and the bound is 1.5 times the largest of these.
+# The check also times the unit reader alone: `mpc` on the unit without its last byte reads all of it
+# and refuses it as truncated before any pass runs. The read takes about 0.25 s of CPU time, and it
+# must stay within `READ_BOUND` seconds (1.5 by default), which a reader that is quadratic in the
+# size of the file exceeds.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/host.sh
@@ -40,13 +44,27 @@ check() {
   return "$fail"
 }
 
+# read_check BOUND: the reader refuses the truncated unit within BOUND seconds of CPU time
+read_check() {
+  local bound="$1" secs
+  head -c "$(( $(stat -c %s .lake/test-scale.mpu) - 1 ))" .lake/test-scale.mpu > "$tmp/trunc.mpu"
+  /usr/bin/time -f %U -o "$tmp/time-read" "$MPC" --no-opt "$tmp/trunc.mpu" -o "$tmp/img-read" \
+    > /dev/null 2> "$tmp/err-read" || true
+  grep -q truncated "$tmp/err-read" || { echo "scale-check: reader: not refused as truncated"; return 1; }
+  secs="$(tail -n 1 "$tmp/time-read")"
+  echo "scale-check: reader: ${secs}s of CPU time"
+  awk -v s="$secs" -v b="$bound" 'BEGIN { exit !(s <= b) }' ||
+    { echo "scale-check: reader: ${secs}s is over the bound of ${bound}s"; return 1; }
+}
+
 want="$(cat .lake/test-scale.expect)"
 if [ "$mode" = --selftest ]; then
   fail=0
+  if read_check 0.01 > "$tmp/out0"; then echo "scale-check selftest: a read bound of 0.01s passed"; fail=1; fi
   if check 0.01 "$want" > "$tmp/out1"; then echo "scale-check selftest: a bound of 0.01s passed"; fail=1; fi
   if check "${SCALE_BOUND:-11}" "$(( (want + 1) % 256 ))" > "$tmp/out2"; then
     echo "scale-check selftest: a wrong exit status passed"; fail=1; fi
   [ "$fail" = 0 ] && echo "scale-check selftest: OK (a tight bound and a wrong exit status are caught)"
   exit "$fail"
 fi
-check "${SCALE_BOUND:-11}" "$want" && echo "scale-check: OK (12,000 functions on both targets within ${SCALE_BOUND:-11}s each)"
+read_check "${READ_BOUND:-1.5}" && check "${SCALE_BOUND:-11}" "$want" && echo "scale-check: OK (12,000 functions on both targets within ${SCALE_BOUND:-11}s each)"

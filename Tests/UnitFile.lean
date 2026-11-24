@@ -104,4 +104,18 @@ def file : List UInt8 := match units with
 -- a word of 2^64 is refused
 #guard (UnitFile.decU64 (UnitFile.encNat UInt64.size [])).toBool == false
 
+/-! ## The reader that `mpc` runs
+
+`UnitFile.readBytes` reads a byte array in place, and it gives the result of `read` on every
+input: the units of the registry, and each of the files above that the reader refuses. -/
+
+#guard units.all fun u => UnitFile.readBytes (UnitFile.writeBytes u) == .ok u
+
+#guard [file, [], 0x7F :: file.drop 1, file.dropLast, file ++ [0],
+    UnitFile.magic ++ [3] ++ file.drop 5, file.take 6 ++ [0xFF] ++ file.drop 7].all fun bs =>
+  (UnitFile.readBytes ⟨bs.toArray⟩).toOption.isSome == (UnitFile.read bs).toOption.isSome &&
+  (match UnitFile.readBytes ⟨bs.toArray⟩, UnitFile.read bs with
+    | .error a, .error b => a == b
+    | _, _ => true)
+
 end Millipede.Tests.UnitFile
