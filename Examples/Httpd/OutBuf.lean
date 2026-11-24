@@ -1,5 +1,6 @@
 import Millipede.Meta.MpDef
 import Millipede.Format.Code
+import Examples.Httpd.Policy
 
 /-!
 # A bounded output buffer that survives short writes
@@ -20,6 +21,8 @@ the rest for the next call. A count of 0, or one above the bytes offered, is an 
 namespace Httpd
 
 open Millipede Millipede.Format Std.WP
+
+mp policy httpdPol
 
 set_option experimental.vcgen true
 

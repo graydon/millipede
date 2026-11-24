@@ -1,53 +1,61 @@
 import Examples.Httpd.Server
-import Millipede.Meta.Label
 
 /-!
 # Information flow in the server
 
-The policy `httpdPol` labels the bytes that `read` delivers untrusted and everything else the
-server receives trusted, and every extern is a trusted sink, so the bytes the server writes and
-the status it exits with must be trusted. It makes `classify` an endorser: `classify` computes the
-decision `Dec` from the untrusted input, and the policy says why its decision may be trusted and
-cites the contracts of the parsers that `classify` calls.
+The policy `httpdPol` of Examples/Httpd/Policy.lean is in force in the server's modules, so each
+function is checked as it is defined, and a call cites its callee's derivation. The input buffer
+`InBuf` declares its bytes untrusted, and its length and end flag, which come from the counts that
+`read` returns, are trusted; the root holds the buffer with its labels, and its other fields are
+trusted. `classify` is the one endorser, and `mp program` checks the program and proves
+`httpd.flow_sound`.
 
-`apply` checks with the input buffer `inb` untrusted and the decision `d`, the output buffer, the
-log buffer, the flag and the counter trusted. So `apply` writes the response and the log line, and
-counts the request, from the decision alone.
-
-The whole step does not check, although `classify`'s decision is trusted. The flag `eof` and the
-length `len` of the input buffer are set only from the counts that `read` returns and the lengths
-that `classify` decides, so they carry no byte of the input, but they are fields of the input
-buffer, whose label is untrusted as a whole, since labels follow the fields of one structure type.
-The step tests `eof` before it exits or reads, and `InBuf.fill` passes `read` a length computed
-from `len`, and both are refused. The rejection is kept below as a test.
+The theorem says that for two oracles that agree on everything a trusted observer sees, which is
+everything but the bytes `read` delivers, after any number of steps either `classify` returned
+different decisions to the two runs, or the trusted fields of the roots agree and the traces
+contain the same events with their trusted parts. So the bytes a client sends reach the
+responses, the log, the exit status, the counter and the buffer's length only through the
+decisions of `classify`.
 -/
 
 namespace Httpd
 
 open Millipede Millipede.Flow
 
-/-- The labels of the server's externs: `read` returns a trusted count and untrusted bytes, and
-every extern is a trusted sink. -/
-def httpdExt : Policy Integ where
-  ext s := match s with
-    | "read" => ⟨.trusted, .trusted, .untrusted⟩
-    | _ => ⟨.trusted, .trusted, .trusted⟩
+/-- The theorem of the server's flow check, stated for the response buffer and the trace: either
+`classify` returned different decisions to the two runs, or the response buffers agree and the
+traces contain the same trusted events. -/
+example (ω₁ ω₂ : Oracle) (hω : OAgree .trusted httpdPol ω₁ ω₂) (n : Nat)
+    (hlog : httpd.elog ["Httpd.classify"] ω₁ n = httpd.elog ["Httpd.classify"] ω₂ n) :
+    (httpd.run ω₁ n).1.out = (httpd.run ω₂ n).1.out ∧
+      (httpd.events ω₁ n).filterMap (Event.view .trusted httpdPol) =
+        (httpd.events ω₂ n).filterMap (Event.view .trusted httpdPol) := by
+  rcases httpd.flow_sound .trusted ω₁ ω₂ hω n with hd | ⟨_, hr, hw⟩
+  · exact absurd hlog hd.ne
+  · exact ⟨hr.2.1 rfl, hw.2⟩
 
-/-- The integrity policy of the server. -/
-mp policy httpdPol := httpdExt
-  endorse classify from .untrusted to .trusted
-    because "the decision answers the request at the front of the input: its request line and \
-      headers are read by `parseReqLine` and `parseHeaders`, which are proved against the \
-      specification's `reqLine` and `hdrs`, and an input they refuse gets a refusal; that the \
-      whole decision agrees with the specification is not proved"
-    by parseReqLine.spec, parseHeaders.spec
+-- The derivations cite those of their callees instead of checking their bodies again: the step
+-- cites `serveNext`'s, which cites `classify`'s and `InBuf.fill`'s, the latter checked at `InBuf`
+-- for every capacity and cited at 1024.
+open Lean in
+run_cmd do
+  let uses (n c : Name) : Elab.Command.CommandElabM Bool := do
+    let some v := ((← getEnv).find? n).bind (·.value? (allowOpaque := true))
+      | throwError "no {n}"
+    return v.getUsedConstants.contains c
+  for (n, c) in [(``stepR.flows, ``serveNext.flows), (``stepR.flows, ``writeOut.flows),
+      (``serveNext.flows, ``apply.flows), (``serveNext.flows, ``classify.flows),
+      (``serveNext.flows, ``InBuf.fill.flows), (``apply.flows, ``InBuf.consume.flows),
+      (``httpd.flows_step, ``stepR.flows)] do
+    unless ← uses n c do throwError "`{n}` does not cite `{c}`"
 
-mp flow apply under httpdPol (d : .trusted)
-  {r : inb := .untrusted, out := .trusted, log := .trusted, closing := .trusted, count := .trusted}
-
-/-- error: the extern "exit" is called under a test of data labelled Integ.untrusted, above its sink, which is labelled Integ.trusted; the data comes from field `inb` of `r` -/
+/-- info: policy `httpdPol`: 1 endorsement(s)
+endorse Httpd.classify from Integ.untrusted to Integ.trusted
+  because "the decision answers the request at the front of the input: its request line and headers are read by `parseReqLine` and `parseHeaders`, which are proved against the specification's `reqLine` and `hdrs`, and an input they refuse gets a refusal; that the whole decision agrees with the specification is not proved"
+  by parseReqLine.spec, parseHeaders.spec
+  declared in `Httpd.httpdPol` at Examples.Httpd.Policy:31
+  used by the checks of `Httpd.serveNext`, `Httpd.stepR`, `Httpd.httpd` -/
 #guard_msgs in
-mp flow stepR under httpdPol
-  {r : inb := .untrusted, out := .trusted, log := .trusted, closing := .trusted, count := .trusted}
+#mp_endorsements httpdPol
 
 end Httpd

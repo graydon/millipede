@@ -12,3 +12,4 @@ import Examples.Httpd.Server
 import Examples.Httpd.Main
 import Examples.Httpd.Flow
 import Examples.Httpd.Cost
+import Examples.Httpd.Policy

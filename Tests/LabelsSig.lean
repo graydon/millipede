@@ -8,8 +8,10 @@ From then on each `mp def` is checked as it is defined, with the labels its sign
 `Sec ℓ T` and the least label `pub` elsewhere. The tests accept a function whose secret result
 depends on a secret parameter, and a function that calls it and one that calls a public helper;
 they reject a callee whose body breaks its own declared labels, a caller that passes a secret
-argument for a public parameter, a secret byte sent to an extern, and a signature with labels where
-no policy is in force.
+argument for a parameter declared public, a secret byte sent to an extern, and a signature with
+labels where no policy is in force. A secret passed to a helper whose signature declares no labels
+is checked through the helper's body, so its secret sum is accepted as secret and rejected as
+public.
 
 A call cites the derivation of its callee, which a `run_cmd` checks on the theorems. A helper that
 reaches no extern is checked at every context label and may be called under a secret test, while
@@ -49,7 +51,7 @@ mp def addS (x : Sec .secret UInt64) (y : UInt64) : Sec .secret UInt64 := x + y
 mp def addP (x : UInt64) (y : UInt64) : UInt64 := x + y
 
 /-- The derivation of a function that reaches no extern holds at every context label. -/
-example : ∀ (T : Ty) (D : Decomp T) (pc : Conf), Flows cpol none D pc
+example : ∀ (pc : Conf), Flows cpol none pc
     (.cons (.whole .pub) (.cons (.whole .secret) .nil)) addS.exp (.whole .secret) :=
   addS.flows
 
@@ -84,10 +86,21 @@ run_cmd do
 /-- Returns its secret parameter as a public result. -/
 mp def selfBad (x : Sec .secret UInt64) : UInt64 := x
 
-/-- error: the argument for parameter `x` of `addP` has label Conf.secret, above its declared label Conf.pub; the data comes from parameter `x` -/
+/-- A helper whose signature declares its parameter public. -/
+mp def pubOnly (x : Sec .pub UInt64) : UInt64 := x
+
+/-- error: the argument for parameter `x` of `pubOnly` has label Conf.secret, above its declared label Conf.pub; the data comes from parameter `x` -/
 #guard_msgs in
-/-- Passes a secret for a public parameter. -/
-mp def leakArg (x : Sec .secret UInt64) : UInt64 := addP x 1
+/-- Passes a secret for a parameter declared public. -/
+mp def leakArg (x : Sec .secret UInt64) : UInt64 := pubOnly x
+
+/-- A secret passed to `addP`, whose signature declares no labels, is checked through its body. -/
+mp def addSecret (x : Sec .secret UInt64) : Sec .secret UInt64 := addP x 1
+
+/-- error: the result of `leakAdd` has label Conf.secret when the function returns, above its declared label Conf.pub; the data comes from parameter `x` -/
+#guard_msgs in
+/-- Returns as public the sum of a secret, through a helper without labels. -/
+mp def leakAdd (x : Sec .secret UInt64) : UInt64 := addP x 1
 
 /-- error: the extern "send" receives data labelled Conf.secret at its sink, which is labelled Conf.pub; the data comes from parameter `x` -/
 #guard_msgs in

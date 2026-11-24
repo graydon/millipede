@@ -353,7 +353,7 @@ and the command stops when one does not hold, which happens when a byte string o
 `mp flow f under pol (x : ℓ) … {r : f₁ := ℓ₁, …} returns ℓ` checks the flows of the `mp def` `f`
 under the policy `pol : Flow.Policy L`, which labels the externs by symbol and lists the
 endorsements. Each parameter gets a label, the length of a slice parameter takes the label of its
-slice, and one structure parameter may be labelled field by field. A `&mut` parameter must end
+slice, and a structure parameter may be labelled field by field. A `&mut` parameter must end
 at most at its declared label, and `returns ℓ` bounds the result. With `constant_time b` after
 the policy, every test, `match`, loop condition, index and divisor must also be at most `b`.
 `mp flow program p under pol {root : …}` checks a program's `init` and `step`. The key-value
@@ -366,9 +366,11 @@ mp flow srvStep under kvPol {r : inb := .untrusted, inLen := .trusted, pos := .t
 
 `mp policy pol`, optionally with `constant_time b`, puts a policy in force for the rest of the
 section, and each later `mp def` is checked as it is defined. A parameter or result of type
-`Sec ℓ T` has label `ℓ`, a parameter whose structure has fields of type `Sec ℓ T` is labelled
-field by field, and everything else has the least label. A call whose argument is above the
-declared label of its parameter is an error at that argument. `mp program` under a policy checks
+`Sec ℓ T` has label `ℓ`, a structure value is labelled field by field wherever it occurs, and
+everything else has the least label. A generic definition is checked over its variables, and an
+endorser may be named before it is defined. A call whose argument is above the declared label of
+its parameter is an error at that argument. When the callee's signature declares no labels, the
+checker walks the callee's body instead. `mp program` under a policy checks
 the program with its root labelled as its structure declares, and the key-value server in
 `Tests/LabelsKVSec.lean` declares `inb : Sec .untrusted (Arr UInt8 256)` in its root.
 
@@ -386,8 +388,9 @@ The option `mp.flow.maxHeartbeats` is the heartbeat budget, in thousands, of the
 `mp def` or `mp program` under `mp policy`. The option `mp.flow.seedBug` exists for the checker's
 own tests. `1` makes it forget to raise the result of an `if` by the label of its condition, `2`
 makes it cite a callee's derivation under a context label above the callee's, and `3` makes it
-treat as an endorser every function that any `mp policy` declares one, and the kernel rejects all
-three.
+treat as an endorser every function that any `mp policy` declares one, and `4` makes it read a
+field at the least label. The kernel rejects all four. The option `trace.mp.flow` prints the time and
+heartbeats of each check.
 
 ## Programs
 

@@ -16,6 +16,8 @@ namespace Httpd
 
 open Millipede Millipede.Format Millipede.Lib Std.WP
 
+mp policy httpdPol
+
 set_option experimental.vcgen true
 
 set_option mp.autoSpec false in

@@ -21,7 +21,9 @@ failed write of the response exits with 1, and a failed write of the log line dr
 the line.
 
 `classify` is the only function that reads the input's bytes, and its result `Dec` is all that
-`apply` learns of them, which Examples/Httpd/Flow.lean checks. A few of its tests can never fail,
+`apply` learns of them. Its result is labelled untrusted, and the policy `httpdPol`, in force in
+every module of the server, makes it the endorser whose decision is trusted; Examples/Httpd/Flow.lean
+states what the program's check proves. A few of its tests can never fail,
 since the positions they test come from searches that stay within their bounds; they stand in for
 proofs of those bounds, which the automatic attempts did not find.
 -/
@@ -29,6 +31,8 @@ proofs of those bounds, which the automatic attempts did not find.
 namespace Httpd
 
 open Millipede Millipede.Format Std.WP
+
+mp policy httpdPol
 
 set_option experimental.vcgen true
 
@@ -58,7 +62,7 @@ mp def Dec.refuse (code meth : UInt64) : Dec :=
 
 set_option mp.autoSafe.maxHeartbeats 3000000 in
 /-- What to do with the bytes at the front of the input buffer. -/
-mp def classify (b : &InBuf 1024) requires InBuf.Inv b : Dec := do
+mp def classify (b : &InBuf 1024) requires InBuf.Inv b : Sec .untrusted Dec := do
   let n := b.len
   let e := findEnd (&b.bytes[0..n])
   if e >= n then

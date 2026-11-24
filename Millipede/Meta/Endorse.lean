@@ -37,6 +37,9 @@ structure EndorseDecl where
   /-- the module and line of the declaration -/
   module : Name
   line : Nat
+  /-- the endorser was not defined when the endorsement was declared, so its cited theorems are
+  the names written, not yet checked; a second record without the flag follows once it is -/
+  pending : Bool := false
 deriving Inhabited
 
 /-- The endorsements declared so far, in the order of their declarations. -/
@@ -66,7 +69,8 @@ initialize flowUses : SimplePersistentEnvExtension FlowUse (Array FlowUse) ←
 
 /-- The declaration of the endorsement of `fn` from `src` to `dst`, if there is one. -/
 def findDecl (env : Environment) (fn : String) (src dst : Expr) : Option EndorseDecl :=
-  (endorseDecls.getState env).find? fun d => d.fn.toString == fn && d.src == src && d.dst == dst
+  -- the last record, which is the checked one of an endorsement declared before its endorser
+  (endorseDecls.getState env).findRev? fun d => d.fn.toString == fn && d.src == src && d.dst == dst
 
 /-- The last two components of a declaration name, such as `KReq.parseAt`. -/
 def short (s : String) : String :=

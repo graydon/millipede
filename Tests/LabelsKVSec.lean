@@ -153,7 +153,7 @@ example (ω₁ ω₂ : Oracle) (hω : OAgree .trusted kvPol ω₁ ω₂) (n : Na
         (kvsrv.events ω₂ n).filterMap (Event.view .trusted kvPol) := by
   rcases kvsrv.flow_sound .trusted ω₁ ω₂ hω n with hd | ⟨_, hr, hw⟩
   · exact absurd hlog hd.ne
-  · exact ⟨hr 4 .trusted _ _ rfl rfl rfl, hw.2⟩
+  · exact ⟨hr.2.2.2.2.1 rfl, hw.2⟩
 
 -- The step's derivation cites those of `fill` and `handle`, and `handle`'s cites `serve`'s,
 -- instead of checking their bodies again.

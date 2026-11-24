@@ -28,9 +28,8 @@ parameter or a precondition, and some names exist only for such functions.
 | `f.expR`, `f.relaxed` | the term with the obligations the analyser certified removed, and its equation |
 | `f.SpecGoal` | the contract as a `Std.WP` triple |
 | `f.spec` | the proof of `f.SpecGoal`, tagged `@[spec]`; for a contract about events, `f.SpecGoal` is about a world that has not exited, and `f.spec` also says that from one that has, nothing changes |
-| `f.flows` | the derivation of the flow judgment for `f` under the labels that `mp flow` or its signature under `mp policy` declares |
-| `f.flowLawful` | the laws of the fields declared for a parameter labelled by fields |
-| `f.flow_sound` | noninterference of `f`; its statement lists the policy's endorsers by name |
+| `f.flows` | the derivation of the flow judgment for `f` under the labels that `mp flow` or its signature under `mp policy` declares, for every value of a generic function's variables |
+| `f.flow_sound` | noninterference of `f`, for every value of a generic function's variables; its statement lists the policy's endorsers by name |
 | `f.ct_sound` | equal step counts of `f` at the source, with `constant_time` |
 | `p.flows_init`, `p.flows_step`, `p.flow_sound` | the derivations for a program's `init` and `step` and its noninterference, from `mp flow program` or from `mp program` under `mp policy`; `p.flow_sound` lists the policy's endorsers by name |
 | `f.post` | the contract as a fact about the result of `f`; for a contract about events, about the run from a world with any history that has not exited |

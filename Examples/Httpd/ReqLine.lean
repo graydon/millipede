@@ -18,6 +18,8 @@ namespace Httpd
 
 open Millipede Millipede.Format Std.WP
 
+mp policy httpdPol
+
 set_option experimental.vcgen true
 
 /-- The result of the request-line parser: a status (0 when the line is accepted), the method's

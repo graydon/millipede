@@ -20,8 +20,10 @@ The checker walks the Core term of a function and builds a derivation of the flo
 the kernel checks, so the checker is not trusted. A call of a function checked with labels cites
 the callee's derivation at its declared labels, so a check costs the same at any depth of calls. The rules join the labels
 of an operation's operands and raise the result of a test by the label of its condition. They
-keep the components of a pair and the fields of the root apart, and they allow an extern call only
-when its arguments and every test around it are at most its sink.
+keep the components of a pair and the fields of every structure, nested ones included, apart, and
+they allow an extern call only when its arguments and every test around it are at most its sink.
+A generic function is checked once for every value of its variables and cited at its instances.
+The HTTP server's program is checked with `classify` as its endorser.
 
 A theorem proved once shows noninterference. Two runs whose inputs and oracles agree on
 everything visible at the observer's label produce results, events and exits that agree at that

@@ -1,5 +1,6 @@
 import Millipede.Meta.MpDef
 import Millipede.Format.Code
+import Examples.Httpd.Policy
 
 /-!
 # Byte classes and searches over byte slices
@@ -23,6 +24,8 @@ equation too. All functions are generic over the capacity of the slice.
 namespace Httpd
 
 open Millipede Millipede.Format Std.WP
+
+mp policy httpdPol
 
 set_option experimental.vcgen true
 

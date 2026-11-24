@@ -16,6 +16,8 @@ namespace Httpd
 
 open Millipede
 
+mp policy httpdPol
+
 /-- `mp_text n := "s"` defines `n` as an `mp def` returning the bytes of `s`, and `n.bytes`. -/
 syntax "mp_text " ident " := " str : command
 

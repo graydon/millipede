@@ -15,6 +15,8 @@ namespace Httpd
 
 open Millipede Millipede.Format Std.WP
 
+mp policy httpdPol
+
 set_option experimental.vcgen true
 set_option maxRecDepth 16384
 

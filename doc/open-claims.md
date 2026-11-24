@@ -71,19 +71,14 @@ Surface and tooling:
   program reaches, so a client that changes those recompiles the module that defines the function.
   The linker keeps every function of an object, so a program linked from modules holds functions
   it never calls.
-- Information-flow labels follow the fields of one structure type in each check. A parameter of a
-  second structure with labelled fields gets the join of their labels, and a labelled structure
-  inside another is not read. There is no label polymorphism, a generic definition cannot have
-  labels, and a call of a function checked at another root or under another policy checks the
-  callee's body again. An `if` statement that hands back the root raises every field by the label
-  of its condition.
+- There is no label polymorphism: a function whose signature declares labels may be called only
+  with arguments at most those labels, and one that declares none is checked again through its
+  body. A call of a function checked under another policy checks the callee's body again. An `if`
+  statement that hands back a structure raises each of its fields by the label of its condition.
 - The HTTP server in Examples/Httpd/ has no refinement theorem: its responder and router have no
   contracts about content, and a root invariant cannot be carried across a callee whose contract
   is about events. Its proved stack bound is 4,000 times the stack it uses and its proved step
   bound 100,000 times the steps it takes.
-- The HTTP server's step does not pass its flow check: its input buffer's `eof` and `len` carry no
-  input byte but lie in a structure labelled untrusted as a whole, because labels follow the
-  fields of one structure type.
 - Whether an endorsement's reason and cited theorem justify trusting its results is not checked.
   The checker checks that they are given, that the theorem is proved and mentions the endorser or
   a function it calls, and that the endorsement lowers a label.

@@ -24,6 +24,8 @@ namespace Httpd
 
 open Millipede Millipede.Format Std.WP
 
+mp policy httpdPol
+
 set_option experimental.vcgen true
 
 /-- What the header lines said: a status (0 while every line is accepted), whether `Host` came,

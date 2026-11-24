@@ -162,16 +162,15 @@ set_option mp.flow.seedBug 1 in
 mp flow pick under pol (c : .untrusted) (x : .trusted) returns .trusted
 
 /-- The labels of `pick` with an untrusted condition. -/
-abbrev pickΛ : LEnv Integ Ty.unit [Ty.u64, Ty.bool] :=
+abbrev pickΛ : LEnv Integ [Ty.u64, Ty.bool] :=
   .cons (.whole .trusted) (.cons (.whole .untrusted) .nil)
 
 /-- No derivation gives `pick` a trusted result when its condition is untrusted: two runs that
 differ only in the condition return different values, which noninterference forbids. -/
-theorem pick_leaks (pc : Integ) : ¬ Flows pol none [] pc pickΛ pick.exp (.whole .trusted) := by
+theorem pick_leaks (pc : Integ) : ¬ Flows pol none pc pickΛ pick.exp (.whole .trusted) := by
   intro h
   let ω : Oracle := ⟨fun _ _ => ⟨0, []⟩⟩
-  have hD : Lawful ([] : Decomp Ty.unit) := Lawful.ofL trivial
-  have := (Flows.ni hD (o := .trusted) (ω₁ := ω) (ω₂ := ω) (fun _ _ _ _ _ => ⟨fun _ => rfl,
+  have := (Flows.ni (o := .trusted) (ω₁ := ω) (ω₂ := ω) (fun _ _ _ _ _ => ⟨fun _ => rfl,
     fun _ => rfl⟩) h (e₁ := .cons (5 : UInt64) (.cons true .nil))
     (e₂ := .cons (5 : UInt64) (.cons false .nil)) (w₁ := World.init) (w₂ := World.init)
     (.cons (fun _ => rfl) (.cons (fun h => absurd h (by decide)) trivial)) (WAgree.refl _)

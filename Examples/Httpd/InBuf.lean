@@ -1,4 +1,5 @@
 import Examples.Httpd.Spec
+import Examples.Httpd.Policy
 
 /-!
 # A bounded input buffer for a byte stream
@@ -18,14 +19,18 @@ namespace Httpd
 
 open Millipede Millipede.Format Std.WP
 
+mp policy httpdPol
+
 set_option experimental.vcgen true
 
 /-- `read(fd, buf, len)` into a mutable byte slice. -/
 mp extern "read" ibRead (fd : UInt64) (buf : &mut [U8]) : UInt64
 
-/-- An input buffer of `cap` bytes: the first `len` are the bytes read and not yet used. -/
+/-- An input buffer of `cap` bytes: the first `len` are the bytes read and not yet used. The bytes
+are a client's, so they are untrusted; the length and the end flag come from the counts `read`
+returns. -/
 structure InBuf (cap : Nat) where
-  bytes : Arr UInt8 cap
+  bytes : Sec .untrusted (Arr UInt8 cap)
   len : UInt64
   eof : Bool
 deriving Data

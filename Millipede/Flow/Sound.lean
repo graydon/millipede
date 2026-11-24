@@ -9,7 +9,7 @@ result and the bytes it wrote where their labels are at most `o` (`WAgree`). Two
 the observer when they give answers that agree on what the observer sees to calls the observer
 sees after histories that agree for the observer (`OAgree`).
 
-`Flows.sound` is the noninterference theorem. For a term with a derivation of `Flows pol cap D pc Λ e
+`Flows.sound` is the noninterference theorem. For a term with a derivation of `Flows pol cap pc Λ e
 r`, two runs from environments and worlds that agree for the observer, under oracles that agree
 for the observer, either receive different values from an endorser at the same position of their
 endorse logs, or have equal endorse logs and produce results that agree under `r` and worlds that
@@ -24,125 +24,126 @@ takes or the memory it touches.
 
 namespace Millipede.Flow
 
-variable {L : Type} [Lat L] {T : Ty} (D : Decomp T) (o : L)
+variable {L : Type} [Lat L] (o : L)
 
 /-- Two values agree for the observer at `o` under the label `r`. -/
-def RL.Agree : {t : Ty} → RL L T t → t.carrier → t.carrier → Prop
+def RL.Agree : {t : Ty} → RL L t → t.carrier → t.carrier → Prop
   | _, .whole ℓ, x, y => lo o ℓ → x = y
-  | _, .parts ℓs, x, y => ∀ (i : Nat) (ℓ : L) (u : Ty) (l : Lens T u), ℓs[i]? = some ℓ →
-      D[i]? = some ⟨u, l⟩ → lo o ℓ → l.get x = l.get y
   | _, .pair r₁ r₂, x, y => RL.Agree r₁ x.1 y.1 ∧ RL.Agree r₂ x.2 y.2
+  | _, .field l r rest, x, y => RL.Agree r (l.get x) (l.get y) ∧ RL.Agree rest x y
+  | _, .any, _, _ => True
 
 /-- Two environments agree for the observer at `o` under the labels `Λ`. -/
-def EnvAgree : {Γ : List Ty} → LEnv L T Γ → Env Γ → Env Γ → Prop
+def EnvAgree : {Γ : List Ty} → LEnv L Γ → Env Γ → Env Γ → Prop
   | _, .nil, _, _ => True
-  | _, .cons r Λ, .cons x e₁, .cons y e₂ => RL.Agree D o r x y ∧ EnvAgree Λ e₁ e₂
+  | _, .cons r Λ, .cons x e₁, .cons y e₂ => RL.Agree o r x y ∧ EnvAgree Λ e₁ e₂
 
-variable {D o}
+variable {o}
 
-theorem RL.Agree.refl {t : Ty} (r : RL L T t) (x : t.carrier) : RL.Agree D o r x x := by
+theorem RL.Agree.refl {t : Ty} (r : RL L t) (x : t.carrier) : RL.Agree o r x x := by
   induction r with
   | whole => intro; rfl
-  | parts => intro _ _ _ _ _ _ _; rfl
   | pair _ _ ih₁ ih₂ => exact ⟨ih₁ _, ih₂ _⟩
+  | field _ _ _ ih₁ ih₂ => exact ⟨ih₁ _, ih₂ _⟩
+  | any => trivial
 
-theorem partsLe_get {ℓs ℓs' : List L} (h : partsLe ℓs ℓs' = true) {i : Nat} {b : L}
-    (hb : ℓs'[i]? = some b) : ∃ a, ℓs[i]? = some a ∧ Lat.le a b = true := by
-  induction ℓs generalizing ℓs' i with
-  | nil => cases ℓs' <;> simp_all [partsLe]
-  | cons a as ih =>
-    cases ℓs' with
-    | nil => simp [partsLe] at h
-    | cons b' bs =>
-      simp only [partsLe, Bool.and_eq_true] at h
-      cases i with
-      | zero => simp_all
-      | succ i => exact ih h.2 (by simpa using hb)
-
-theorem RL.Le.agree {t : Ty} {r r' : RL L T t} (h : RL.Le r r') {x y : t.carrier}
-    (hxy : RL.Agree D o r x y) : RL.Agree D o r' x y := by
+theorem RL.Le.agree {t : Ty} {r r' : RL L t} (h : RL.Le r r') {x y : t.carrier}
+    (hxy : RL.Agree o r x y) : RL.Agree o r' x y := by
   induction h with
   | whole hab => exact fun hb => hxy (lo_of_le hab hb)
-  | parts hle =>
-    intro i ℓ u l hi hd hl
-    obtain ⟨a, ha, hab⟩ := partsLe_get hle hi
-    exact hxy i a u l ha hd (lo_of_le hab hl)
   | pair _ _ ih₁ ih₂ => exact ⟨ih₁ hxy.1, ih₂ hxy.2⟩
-  | wholeParts hall =>
-    intro i ℓ u l hi _ hl
-    have : Lat.le _ ℓ = true := List.all_eq_true.mp hall ℓ (List.mem_of_getElem? hi)
-    rw [hxy (lo_of_le this hl)]
   | wholePair _ _ ih₁ ih₂ => exact ⟨ih₁ fun h => by rw [hxy h], ih₂ fun h => by rw [hxy h]⟩
   | pairWhole _ _ ih₁ ih₂ =>
     intro h
     exact Prod.ext (ih₁ hxy.1 h) (ih₂ hxy.2 h)
+  | field _ _ ih₁ ih₂ => exact ⟨ih₁ hxy.1, ih₂ hxy.2⟩
+  | wholeField _ _ ih₁ ih₂ => exact ⟨ih₁ fun h => by rw [hxy h], ih₂ hxy⟩
+  | any => trivial
+
+theorem RL.GetField.agree {t u : Ty} {l : Lens t u} {r : RL L t} {r' : RL L u}
+    (h : RL.GetField l r r') {x y : t.carrier} (hxy : RL.Agree o r x y) :
+    RL.Agree o r' (l.get x) (l.get y) := by
+  induction h with
+  | here => exact hxy.1
+  | there _ ih => exact ih hxy.2
+
+theorem RL.Indep.agree {t u : Ty} {l : Lens t u} {r : RL L t} (h : RL.Indep l r)
+    {x y : t.carrier} (hxy : RL.Agree o r x y) (a b : u.carrier) :
+    RL.Agree o r (l.set x a) (l.set y b) := by
+  induction h with
+  | any => trivial
+  | field hs _ ih => exact ⟨by rw [hs, hs]; exact hxy.1, ih hxy.2⟩
+
+theorem RL.SetField.agree {t u : Ty} {l : Lens t u} {r' : RL L u} {r r'' : RL L t}
+    (h : RL.SetField l r' r r'') {x y : t.carrier} (hxy : RL.Agree o r x y) {a b : u.carrier}
+    (hab : RL.Agree o r' a b) : RL.Agree o r'' (l.set x a) (l.set y b) := by
+  induction h with
+  | here hg hi => exact ⟨by rw [hg, hg]; exact hab, hi.agree hxy.2 a b⟩
+  | there hs _ ih => exact ⟨by rw [hs, hs]; exact hxy.1, ih hxy.2⟩
 
 /-- Values whose label lies above a label the observer does not see agree for the observer. -/
-theorem RL.Le.high {t : Ty} {ℓ : L} {r : RL L T t} (h : RL.Le (.whole ℓ) r) (hℓ : ¬ lo o ℓ)
-    (x y : t.carrier) : RL.Agree D o r x y :=
+theorem RL.Le.high {t : Ty} {ℓ : L} {r : RL L t} (h : RL.Le (.whole ℓ) r) (hℓ : ¬ lo o ℓ)
+    (x y : t.carrier) : RL.Agree o r x y :=
   h.agree (fun hl => absurd hl hℓ)
 
-theorem EnvAgree.cons {Γ : List Ty} {t : Ty} {r : RL L T t} {Λ : LEnv L T Γ} {x y : t.carrier}
-    {e₁ e₂ : Env Γ} (h : RL.Agree D o r x y) (h' : EnvAgree D o Λ e₁ e₂) :
-    EnvAgree D o (.cons r Λ) (.cons x e₁) (.cons y e₂) := ⟨h, h'⟩
+theorem EnvAgree.cons {Γ : List Ty} {t : Ty} {r : RL L t} {Λ : LEnv L Γ} {x y : t.carrier}
+    {e₁ e₂ : Env Γ} (h : RL.Agree o r x y) (h' : EnvAgree o Λ e₁ e₂) :
+    EnvAgree o (.cons r Λ) (.cons x e₁) (.cons y e₂) := ⟨h, h'⟩
 
-theorem EnvAgree.get {Γ : List Ty} {Λ : LEnv L T Γ} {e₁ e₂ : Env Γ} (h : EnvAgree D o Λ e₁ e₂)
-    {t : Ty} (m : Mem t Γ) : RL.Agree D o (Λ.get m) (e₁.get m) (e₂.get m) := by
+theorem EnvAgree.get {Γ : List Ty} {Λ : LEnv L Γ} {e₁ e₂ : Env Γ} (h : EnvAgree o Λ e₁ e₂)
+    {t : Ty} (m : Mem t Γ) : RL.Agree o (Λ.get m) (e₁.get m) (e₂.get m) := by
   induction m with
   | here => cases Λ; cases e₁; cases e₂; exact h.1
   | there m ih => cases Λ; cases e₁; cases e₂; exact ih h.2
 
-theorem EnvAgree.set {Γ : List Ty} {Λ : LEnv L T Γ} {e₁ e₂ : Env Γ} (h : EnvAgree D o Λ e₁ e₂)
-    {t : Ty} (m : Mem t Γ) {r : RL L T t} {v₁ v₂ : t.carrier} (hv : RL.Agree D o r v₁ v₂) :
-    EnvAgree D o (Λ.set m r) (e₁.set m v₁) (e₂.set m v₂) := by
+theorem EnvAgree.set {Γ : List Ty} {Λ : LEnv L Γ} {e₁ e₂ : Env Γ} (h : EnvAgree o Λ e₁ e₂)
+    {t : Ty} (m : Mem t Γ) {r : RL L t} {v₁ v₂ : t.carrier} (hv : RL.Agree o r v₁ v₂) :
+    EnvAgree o (Λ.set m r) (e₁.set m v₁) (e₂.set m v₂) := by
   induction m with
   | here => cases Λ; cases e₁; cases e₂; exact ⟨hv, h.2⟩
   | there m ih => cases Λ; cases e₁; cases e₂; exact ⟨h.1, ih h.2⟩
 
-theorem ALab.agree {Γ : List Ty} {Λ : LEnv L T Γ} {e₁ e₂ : Env Γ} (h : EnvAgree D o Λ e₁ e₂)
-    {t : Ty} {a : Atom Γ t} {r : RL L T t} (ha : ALab Λ a r) :
-    RL.Agree D o r (a.denote e₁) (a.denote e₂) := by
+theorem ALab.agree {Γ : List Ty} {Λ : LEnv L Γ} {e₁ e₂ : Env Γ} (h : EnvAgree o Λ e₁ e₂)
+    {t : Ty} {a : Atom Γ t} {r : RL L t} (ha : ALab Λ a r) :
+    RL.Agree o r (a.denote e₁) (a.denote e₂) := by
   induction ha with
   | var m => exact h.get m
   | lit v => exact RL.Agree.refl _ _
   | sub _ hle ih => exact hle.agree ih
 
-theorem ALab.eq {Γ : List Ty} {Λ : LEnv L T Γ} {e₁ e₂ : Env Γ} (h : EnvAgree D o Λ e₁ e₂)
+theorem ALab.eq {Γ : List Ty} {Λ : LEnv L Γ} {e₁ e₂ : Env Γ} (h : EnvAgree o Λ e₁ e₂)
     {t : Ty} {a : Atom Γ t} {ℓ : L} (ha : ALab Λ a (.whole ℓ)) (hl : lo o ℓ) :
     a.denote e₁ = a.denote e₂ :=
   ha.agree h hl
 
-theorem ArgsEnv.agree {Γ ps : List Ty} {Λ : LEnv L T Γ} {e₁ e₂ : Env Γ}
-    (h : EnvAgree D o Λ e₁ e₂) {args : Args Γ ps} {Λ' : LEnv L T ps} (ha : ArgsEnv Λ args Λ') :
-    EnvAgree D o Λ' (args.denote e₁) (args.denote e₂) := by
+theorem ArgsEnv.agree {Γ ps : List Ty} {Λ : LEnv L Γ} {e₁ e₂ : Env Γ}
+    (h : EnvAgree o Λ e₁ e₂) {args : Args Γ ps} {Λ' : LEnv L ps} (ha : ArgsEnv Λ args Λ') :
+    EnvAgree o Λ' (args.denote e₁) (args.denote e₂) := by
   induction ha with
   | nil => trivial
   | cons ha _ ih => exact ⟨ha.agree h, ih⟩
 
-theorem ArgsLe.eq {Γ ps : List Ty} {Λ : LEnv L T Γ} {e₁ e₂ : Env Γ}
-    (h : EnvAgree D o Λ e₁ e₂) {args : Args Γ ps} {ℓ : L} (ha : ArgsLe Λ args ℓ) (hl : lo o ℓ) :
+theorem ArgsLe.eq {Γ ps : List Ty} {Λ : LEnv L Γ} {e₁ e₂ : Env Γ}
+    (h : EnvAgree o Λ e₁ e₂) {args : Args Γ ps} {ℓ : L} (ha : ArgsLe Λ args ℓ) (hl : lo o ℓ) :
     args.denote e₁ = args.denote e₂ := by
   induction ha with
   | nil => rfl
   | cons ha _ ih => simp only [Args.denote, ha.eq h hl, ih hl]
 
-theorem LEnv.toRL_agree {ps : List Ty} {Λ : LEnv L T ps} {v₁ v₂ : Env ps}
-    (h : EnvAgree D o Λ v₁ v₂) :
-    RL.Agree D o Λ.toRL (Flat.tupBuild ps v₁) (Flat.tupBuild ps v₂) := by
+theorem LEnv.toRL_agree {ps : List Ty} {Λ : LEnv L ps} {v₁ v₂ : Env ps}
+    (h : EnvAgree o Λ v₁ v₂) :
+    RL.Agree o Λ.toRL (Flat.tupBuild ps v₁) (Flat.tupBuild ps v₂) := by
   induction Λ with
   | nil => cases v₁; cases v₂; intro; rfl
   | cons r Λ ih => cases v₁; cases v₂; exact ⟨h.1, ih h.2⟩
 
 
-theorem PRead.agree {Γ : List Ty} {Λ : LEnv L T Γ} {e₁ e₂ : Env Γ} (h : EnvAgree D o Λ e₁ e₂)
-    {t : Ty} {p : Place Γ t} {r : RL L T t} (hp : PRead D Λ p r) :
-    RL.Agree D o r (p.get e₁) (p.get e₂) := by
+theorem PRead.agree {Γ : List Ty} {Λ : LEnv L Γ} {e₁ e₂ : Env Γ} (h : EnvAgree o Λ e₁ e₂)
+    {t : Ty} {p : Place Γ t} {r : RL L t} (hp : PRead Λ p r) :
+    RL.Agree o r (p.get e₁) (p.get e₂) := by
   induction hp with
   | var m => exact h.get m
-  | part m l hm hi hd =>
-    have := h.get m
-    rw [hm] at this
-    exact this _ _ _ l hi hd
+  | part _ _ hg ih => exact hg.agree ih
   | field l _ ih => intro hl; simp only [Place.get, ih hl]
   | fst _ ih => exact ih.1
   | snd _ ih => exact ih.2
@@ -158,8 +159,15 @@ theorem PRead.agree {Γ : List Ty} {Λ : LEnv L T Γ} {e₁ e₂ : Env Γ} (h : 
     simp only [Place.get, this, hi.eq h hl, hj.eq h hl]
   | sub _ hle ih => exact hle.agree ih
 
-theorem PCheck.eq {Γ : List Ty} {Λ : LEnv L T Γ} {e₁ e₂ : Env Γ} (h : EnvAgree D o Λ e₁ e₂)
-    {t : Ty} {p : Place Γ t} {ℓ : L} (hp : PCheck D Λ p ℓ) (hl : lo o ℓ) :
+theorem RL.Built.agree {ps : List Ty} {t : Ty} {build : Env ps → t.carrier} {Λ : LEnv L ps}
+    {r : RL L t} (h : RL.Built build Λ r) {v₁ v₂ : Env ps} (hv : EnvAgree o Λ v₁ v₂) :
+    RL.Agree o r (build v₁) (build v₂) := by
+  induction h with
+  | any => trivial
+  | field hg hle _ ih => exact ⟨by rw [hg, hg]; exact hle.agree (hv.get _), ih⟩
+
+theorem PCheck.eq {Γ : List Ty} {Λ : LEnv L Γ} {e₁ e₂ : Env Γ} (h : EnvAgree o Λ e₁ e₂)
+    {t : Ty} {p : Place Γ t} {ℓ : L} (hp : PCheck Λ p ℓ) (hl : lo o ℓ) :
     p.check e₁ = p.check e₂ := by
   induction hp with
   | var => rfl
@@ -175,46 +183,13 @@ theorem PCheck.eq {Γ : List Ty} {Λ : LEnv L T Γ} {e₁ e₂ : Env Γ} (h : En
     have := hm.eq h hl; simp only [Atom.denote] at this
     simp only [Place.check, this, hi.eq h hl, hj.eq h hl]
 
-theorem Lawful.getset {D : Decomp T} (hD : Lawful D) {i : Nat} {u : Ty} {l : Lens T u}
-    (hd : D[i]? = some ⟨u, l⟩) (x : T.carrier) (v : u.carrier) : l.get (l.set x v) = v :=
-  hD.1 ⟨u, l⟩ (List.mem_of_getElem? hd) x v
-
-theorem Lawful.sep {D : Decomp T} (hD : Lawful D) {i j : Nat} {u v : Ty} {l : Lens T u}
-    {l' : Lens T v} (hd : D[i]? = some ⟨u, l⟩) (hd' : D[j]? = some ⟨v, l'⟩) (hij : i ≠ j)
-    (x : T.carrier) (a : u.carrier) : l'.get (l.set x a) = l'.get x := by
-  have hp := hD.2
-  rw [List.pairwise_iff_getElem] at hp
-  obtain ⟨hi, hdi⟩ := List.getElem?_eq_some_iff.mp hd
-  obtain ⟨hj, hdj⟩ := List.getElem?_eq_some_iff.mp hd'
-  rcases Nat.lt_or_gt_of_ne hij with h | h
-  · have := (hp i j hi hj h).1; rw [hdi, hdj] at this; exact this x a
-  · have := (hp j i hj hi h).2; rw [hdi, hdj] at this; exact this x a
-
-theorem PWrite.agree (hD : Lawful D) {Γ : List Ty} {Λ Λ' : LEnv L T Γ} {t : Ty} {p : Place Γ t}
-    {r : RL L T t} (hp : PWrite D Λ p r Λ') : ∀ {e₁ e₂ : Env Γ}, EnvAgree D o Λ e₁ e₂ →
-    ∀ {v₁ v₂ : t.carrier}, RL.Agree D o r v₁ v₂ →
-      EnvAgree D o Λ' (p.set e₁ v₁) (p.set e₂ v₂) := by
+theorem PWrite.agree {Γ : List Ty} {Λ Λ' : LEnv L Γ} {t : Ty} {p : Place Γ t}
+    {r : RL L t} (hp : PWrite Λ p r Λ') : ∀ {e₁ e₂ : Env Γ}, EnvAgree o Λ e₁ e₂ →
+    ∀ {v₁ v₂ : t.carrier}, RL.Agree o r v₁ v₂ →
+      EnvAgree o Λ' (p.set e₁ v₁) (p.set e₂ v₂) := by
   induction hp <;> intro e₁ e₂ h v₁ v₂ hv
   case var m _ => exact h.set m hv
-  case part u m l ℓs i ℓ hm hd =>
-    refine h.set m ?_
-    have hold := h.get m
-    rw [hm] at hold
-    intro j ℓj u' l' hj hd' hl
-    by_cases hij : i = j
-    · subst hij
-      rw [hd] at hd'
-      cases hd'
-      rw [hD.getset hd, hD.getset hd]
-      by_cases hlt : i < ℓs.length
-      · rw [List.getElem?_set_self hlt] at hj
-        cases hj
-        exact hv hl
-      · rw [List.set_eq_of_length_le (by omega), List.getElem?_eq_none (by omega)] at hj
-        cases hj
-    · rw [hD.sep hd hd' hij, hD.sep hd hd' hij]
-      rw [List.getElem?_set_ne hij] at hj
-      exact hold j ℓj u' l' hj hd' hl
+  case part hr hs _ ih => exact ih h (hs.agree (hr.agree h) hv)
   case field hr _ ih =>
     exact ih h fun hl => by simp only [hr.agree h hl, hv hl]
   case fst hr _ ih =>
@@ -239,29 +214,29 @@ theorem PWrite.agree (hD : Lawful D) {Γ : List Ty} {Λ Λ' : LEnv L T Γ} {t : 
     simp only [this, hv hl, hi.eq h hl, hj.eq h hl]
   case sub hle _ ih => exact ih h (hle.agree hv)
 
-theorem RArgsEnv.agree {Γ ps os : List Ty} {Λ : LEnv L T Γ} {e₁ e₂ : Env Γ}
-    (h : EnvAgree D o Λ e₁ e₂) {args : RArgs Γ ps os} {Λ' : LEnv L T ps}
-    (ha : RArgsEnv D Λ args Λ') : EnvAgree D o Λ' (args.denote e₁) (args.denote e₂) := by
+theorem RArgsEnv.agree {Γ ps os : List Ty} {Λ : LEnv L Γ} {e₁ e₂ : Env Γ}
+    (h : EnvAgree o Λ e₁ e₂) {args : RArgs Γ ps os} {Λ' : LEnv L ps}
+    (ha : RArgsEnv Λ args Λ') : EnvAgree o Λ' (args.denote e₁) (args.denote e₂) := by
   induction ha with
   | nil => trivial
   | own ha _ ih => exact ⟨ha.agree h, ih⟩
   | shr hp _ ih => exact ⟨hp.agree h, ih⟩
   | «mut» hp _ ih => exact ⟨hp.agree h, ih⟩
 
-theorem RArgsWB.agree (hD : Lawful D) {Γ ps os : List Ty} {Λ Λ' : LEnv L T Γ}
-    {args : RArgs Γ ps os} {r : RL L T (Ty.tup os)} (hw : RArgsWB D Λ args r Λ')
-    {e₁ e₂ : Env Γ} (h : EnvAgree D o Λ e₁ e₂) {v₁ v₂ : (Ty.tup os).carrier}
-    (hv : RL.Agree D o r v₁ v₂) :
-    EnvAgree D o Λ' (args.writeBack e₁ v₁) (args.writeBack e₂ v₂) := by
+theorem RArgsWB.agree {Γ ps os : List Ty} {Λ Λ' : LEnv L Γ}
+    {args : RArgs Γ ps os} {r : RL L (Ty.tup os)} (hw : RArgsWB Λ args r Λ')
+    {e₁ e₂ : Env Γ} (h : EnvAgree o Λ e₁ e₂) {v₁ v₂ : (Ty.tup os).carrier}
+    (hv : RL.Agree o r v₁ v₂) :
+    EnvAgree o Λ' (args.writeBack e₁ v₁) (args.writeBack e₂ v₂) := by
   induction hw generalizing e₁ e₂ with
   | nil => exact h
   | own _ ih => exact ih h hv
   | shr _ ih => exact ih h hv
-  | «mut» hp _ ih => exact ih (hp.agree hD h hv.1) hv.2
+  | «mut» hp _ ih => exact ih (hp.agree h hv.1) hv.2
   | sub hle _ ih => exact ih h (hle.agree hv)
 
-theorem EIn.parts_eq {Γ : List Ty} {Λ : LEnv L T Γ} {e₁ e₂ : Env Γ} (h : EnvAgree D o Λ e₁ e₂)
-    {ℓ : L} (hl : lo o ℓ) {ps : List ExtParam} {as : EArgs Γ ps} (ha : EIn D Λ as ℓ) :
+theorem EIn.parts_eq {Γ : List Ty} {Λ : LEnv L Γ} {e₁ e₂ : Env Γ} (h : EnvAgree o Λ e₁ e₂)
+    {ℓ : L} (hl : lo o ℓ) {ps : List ExtParam} {as : EArgs Γ ps} (ha : EIn Λ as ℓ) :
     as.words e₁ = as.words e₂ ∧ as.bytesIn e₁ = as.bytesIn e₂ ∧ as.outCaps e₁ = as.outCaps e₂ := by
   induction ha with
   | nil => exact ⟨rfl, rfl, rfl⟩
@@ -282,38 +257,38 @@ theorem EIn.parts_eq {Γ : List Ty} {Λ : LEnv L T Γ} {e₁ e₂ : Env Γ} (h :
     obtain ⟨h1, h2, h3⟩ := ih hl
     simp only [EArgs.words, EArgs.bytesIn, EArgs.outCaps, h1, h2, h3, hc.eq h hl, and_self]
 
-theorem EIn.call_eq {Γ : List Ty} {Λ : LEnv L T Γ} {e₁ e₂ : Env Γ} (h : EnvAgree D o Λ e₁ e₂)
-    {sig : ExtSig} {args : EArgs Γ sig.params} {ℓ : L} (ha : EIn D Λ args ℓ) (hl : lo o ℓ) :
+theorem EIn.call_eq {Γ : List Ty} {Λ : LEnv L Γ} {e₁ e₂ : Env Γ} (h : EnvAgree o Λ e₁ e₂)
+    {sig : ExtSig} {args : EArgs Γ sig.params} {ℓ : L} (ha : EIn Λ args ℓ) (hl : lo o ℓ) :
     sig.call args e₁ = sig.call args e₂ := by
   obtain ⟨h1, h2, h3⟩ := EIn.parts_eq h hl ha
   simp only [ExtSig.call, h1, h2, h3]
 
-theorem EFill.agree (hD : Lawful D) {Γ : List Ty} {Λ₀ Λ Λ' : LEnv L T Γ} {ps : List ExtParam}
-    {args : EArgs Γ ps} {ℓ : L} (hf : EFill D Λ₀ args ℓ Λ Λ') {e₁ e₂ : Env Γ}
-    (h₀ : EnvAgree D o Λ₀ e₁ e₂) {f₁ f₂ : Env Γ} (h : EnvAgree D o Λ f₁ f₂)
+theorem EFill.agree {Γ : List Ty} {Λ₀ Λ Λ' : LEnv L Γ} {ps : List ExtParam}
+    {args : EArgs Γ ps} {ℓ : L} (hf : EFill Λ₀ args ℓ Λ Λ') {e₁ e₂ : Env Γ}
+    (h₀ : EnvAgree o Λ₀ e₁ e₂) {f₁ f₂ : Env Γ} (h : EnvAgree o Λ f₁ f₂)
     {b₁ b₂ : List (List UInt8)} (hb : lo o ℓ → b₁ = b₂) :
-    EnvAgree D o Λ' (args.fill e₁ f₁ b₁) (args.fill e₂ f₂ b₂) := by
+    EnvAgree o Λ' (args.fill e₁ f₁ b₁) (args.fill e₂ f₂ b₂) := by
   induction hf generalizing f₁ f₂ b₁ b₂ with
   | nil => exact h
   | word _ ih => exact ih h hb
   | bufIn _ ih => exact ih h hb
   | bufOut _ ih => exact ih h fun hl => by rw [hb hl]
   | sliceOut hr hlo hle hw _ ih =>
-    refine ih (hw.agree hD h fun hl => ?_) fun hl => by rw [hb hl]
+    refine ih (hw.agree h fun hl => ?_) fun hl => by rw [hb hl]
     simp only [(hr.agree h) hl, hlo.eq h₀ hl, hb (lo_of_le hle hl)]
 
-theorem CarryRead.agree {Γ ts : List Ty} {Λ : LEnv L T Γ} {e₁ e₂ : Env Γ}
-    (h : EnvAgree D o Λ e₁ e₂) {cs : Carry Γ ts} {r : RL L T (Ty.tup ts)}
-    (hc : CarryRead Λ cs r) : RL.Agree D o r (cs.get e₁) (cs.get e₂) := by
+theorem CarryRead.agree {Γ ts : List Ty} {Λ : LEnv L Γ} {e₁ e₂ : Env Γ}
+    (h : EnvAgree o Λ e₁ e₂) {cs : Carry Γ ts} {r : RL L (Ty.tup ts)}
+    (hc : CarryRead Λ cs r) : RL.Agree o r (cs.get e₁) (cs.get e₂) := by
   induction hc with
   | nil => intro; rfl
   | cons m _ ih => exact ⟨h.get m, ih⟩
   | sub _ hle ih => exact hle.agree ih
 
-theorem CarryWB.agree {Γ ts : List Ty} {Λ Λ' : LEnv L T Γ} {cs : Carry Γ ts}
-    {r : RL L T (Ty.tup ts)} (hc : CarryWB Λ cs r Λ') {e₁ e₂ : Env Γ}
-    (h : EnvAgree D o Λ e₁ e₂) {v₁ v₂ : (Ty.tup ts).carrier} (hv : RL.Agree D o r v₁ v₂) :
-    EnvAgree D o Λ' (cs.set e₁ v₁) (cs.set e₂ v₂) := by
+theorem CarryWB.agree {Γ ts : List Ty} {Λ Λ' : LEnv L Γ} {cs : Carry Γ ts}
+    {r : RL L (Ty.tup ts)} (hc : CarryWB Λ cs r Λ') {e₁ e₂ : Env Γ}
+    (h : EnvAgree o Λ e₁ e₂) {v₁ v₂ : (Ty.tup ts).carrier} (hv : RL.Agree o r v₁ v₂) :
+    EnvAgree o Λ' (cs.set e₁ v₁) (cs.set e₂ v₂) := by
   induction hc generalizing e₁ e₂ with
   | nil => exact h
   | cons m _ ih => exact ih (h.set m hv.1) hv.2
@@ -550,12 +525,12 @@ theorem not_lo_of_bot {pc : L} (h : ¬ lo o pc) (hb : Lat.le pc Lat.bot = true) 
 
 /-- A term whose context label the observer does not see adds nothing to the world that the
 observer sees, does not exit, and calls no endorser. -/
-theorem Flows.confined {Γ : List Ty} {t : Ty} {pc : L} {Λ : LEnv L T Γ} {e : Exp Γ t}
-    {r : RL L T t} (h : Flows pol cap D pc Λ e r) (hpc : ¬ lo o pc) :
+theorem Flows.confined {Γ : List Ty} {t : Ty} {pc : L} {Λ : LEnv L Γ} {e : Exp Γ t}
+    {r : RL L t} (h : Flows pol cap pc Λ e r) (hpc : ¬ lo o pc) :
     ∀ (ω : Oracle) (env : Env Γ) (w : World),
       WAgree o pol w (e.denote ω env w).2 ∧ e.elog pol.endorsers ω env w = [] := by
   induction h with
-  | atom | prim | ok | err | mk | mkTup | mkPair | read | guard =>
+  | atom | prim | ok | err | mk | mkFields | mkTup | mkPair | read | guard =>
     intro ω env w; exact ⟨WAgree.refl _, rfl⟩
   | let_ _ _ ih₁ ih₂ =>
     intro ω env w
@@ -675,25 +650,25 @@ theorem loop_sound {σ : Type} (R : σ → σ → Prop) {ℓ : L} (hℓ : lo o �
 /-- Two runs of a loop with a flow derivation, given noninterference of its condition and body,
 from environments and worlds that agree for the observer. -/
 theorem loop_agree {ω₁ ω₂ : Oracle} (hω : OAgree o pol ω₁ ω₂) {Γ ts : List Ty} {s : Ty} {pc : L}
-    {Λ Λi : LEnv L T Γ} {n : Nat} {cs : Carry Γ ts} {init : Atom Γ s}
+    {Λ Λi : LEnv L Γ} {n : Nat} {cs : Carry Γ ts} {init : Atom Γ s}
     {c : Exp (.u64 :: s :: Γ) .bool} {body : Exp (.u64 :: s :: Γ) (.pair s (.tup ts))}
-    {ra : RL L T s} {rc0 rc : RL L T (Ty.tup ts)} {ℓ : L}
+    {ra : RL L s} {rc0 rc : RL L (Ty.tup ts)} {ℓ : L}
     (hinit : ALab Λ init ra) (hcr : CarryRead Λ cs rc0) (hle : RL.Le rc0 rc)
     (hcw : CarryWB Λ cs rc Λi)
-    (hc : Flows pol cap D (Lat.join pc ℓ) (.cons (.whole Lat.bot) (.cons ra Λi)) c (.whole ℓ))
-    (hb : Flows pol cap D (Lat.join pc ℓ) (.cons (.whole Lat.bot) (.cons ra Λi)) body (.pair ra rc))
+    (hc : Flows pol cap (Lat.join pc ℓ) (.cons (.whole Lat.bot) (.cons ra Λi)) c (.whole ℓ))
+    (hb : Flows pol cap (Lat.join pc ℓ) (.cons (.whole Lat.bot) (.cons ra Λi)) body (.pair ra rc))
     (hra : RL.Le (.whole ℓ) ra) (hrc : RL.Le (.whole ℓ) rc)
     (ihc : ∀ {e₁ e₂ : Env (.u64 :: s :: Γ)} {w₁ w₂ : World},
-      EnvAgree D o (.cons (.whole Lat.bot) (.cons ra Λi)) e₁ e₂ → WAgree o pol w₁ w₂ →
+      EnvAgree o (.cons (.whole Lat.bot) (.cons ra Λi)) e₁ e₂ → WAgree o pol w₁ w₂ →
       Outcome (c.elog pol.endorsers ω₁ e₁ w₁) (c.elog pol.endorsers ω₂ e₂ w₂)
-        (RL.Agree D o (.whole ℓ) (c.denote ω₁ e₁ w₁).1 (c.denote ω₂ e₂ w₂).1 ∧
+        (RL.Agree o (.whole ℓ) (c.denote ω₁ e₁ w₁).1 (c.denote ω₂ e₂ w₂).1 ∧
           WAgree o pol (c.denote ω₁ e₁ w₁).2 (c.denote ω₂ e₂ w₂).2))
     (ihb : ∀ {e₁ e₂ : Env (.u64 :: s :: Γ)} {w₁ w₂ : World},
-      EnvAgree D o (.cons (.whole Lat.bot) (.cons ra Λi)) e₁ e₂ → WAgree o pol w₁ w₂ →
+      EnvAgree o (.cons (.whole Lat.bot) (.cons ra Λi)) e₁ e₂ → WAgree o pol w₁ w₂ →
       Outcome (body.elog pol.endorsers ω₁ e₁ w₁) (body.elog pol.endorsers ω₂ e₂ w₂)
-        (RL.Agree D o (.pair ra rc) (body.denote ω₁ e₁ w₁).1 (body.denote ω₂ e₂ w₂).1 ∧
+        (RL.Agree o (.pair ra rc) (body.denote ω₁ e₁ w₁).1 (body.denote ω₂ e₂ w₂).1 ∧
           WAgree o pol (body.denote ω₁ e₁ w₁).2 (body.denote ω₂ e₂ w₂).2))
-    {e₁ e₂ : Env Γ} {w₁ w₂ : World} (he : EnvAgree D o Λ e₁ e₂) (hw : WAgree o pol w₁ w₂) :
+    {e₁ e₂ : Env Γ} {w₁ w₂ : World} (he : EnvAgree o Λ e₁ e₂) (hw : WAgree o pol w₁ w₂) :
     Outcome
       (loopLog (fun i st w => c.denote ω₁ (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
         (fun i st w => body.denote ω₁ (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
@@ -705,7 +680,7 @@ theorem loop_agree {ω₁ ω₂ : Oracle} (hω : OAgree o pol ω₁ ω₂) {Γ t
         (fun i st w => c.elog pol.endorsers ω₂ (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
         (fun i st w => body.elog pol.endorsers ω₂ (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
         n 0 (init.denote e₂, cs.get e₂) w₂)
-      (RL.Agree D o (.pair ra rc)
+      (RL.Agree o (.pair ra rc)
         (loopDenote (fun i st w => c.denote ω₁ (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
           (fun i st w => body.denote ω₁ (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
           n 0 (init.denote e₁, cs.get e₁) w₁).1
@@ -719,12 +694,12 @@ theorem loop_agree {ω₁ ω₂ : Oracle} (hω : OAgree o pol ω₁ ω₂) {Γ t
         (loopDenote (fun i st w => c.denote ω₂ (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
           (fun i st w => body.denote ω₂ (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
           n 0 (init.denote e₂, cs.get e₂) w₂).2) := by
-  have hR : ∀ st₁ st₂, RL.Agree D o (.pair ra rc) st₁ st₂ →
-      ∀ i : UInt64, EnvAgree D o (.cons (t := Ty.u64) (.whole Lat.bot) (.cons ra Λi))
+  have hR : ∀ st₁ st₂, RL.Agree o (.pair ra rc) st₁ st₂ →
+      ∀ i : UInt64, EnvAgree o (.cons (t := Ty.u64) (.whole Lat.bot) (.cons ra Λi))
         (.cons i (.cons st₁.1 (cs.set e₁ st₁.2))) (.cons i (.cons st₂.1 (cs.set e₂ st₂.2))) :=
     fun st₁ st₂ h i => .cons (RL.Agree.refl _ _) (.cons h.1 (hcw.agree he h.2))
   by_cases hl : lo o ℓ
-  · exact loop_sound (RL.Agree D o (.pair ra rc)) hl _ _ _ _ _ _ _ _
+  · exact loop_sound (RL.Agree o (.pair ra rc)) hl _ _ _ _ _ _ _ _
       (fun i _ _ _ _ hR' hw' => ihc (hR _ _ hR' i) hw')
       (fun i _ _ _ _ hR' hw' => ihb (hR _ _ hR' i) hw')
       n 0 _ _ w₁ w₂ ⟨hinit.agree he, hle.agree (hcr.agree he)⟩ hw
@@ -738,12 +713,12 @@ theorem loop_agree {ω₁ ω₂ : Oracle} (hω : OAgree o pol ω₁ ω₂) {Γ t
 
 /-- Two runs of an extern call that writes into the program's buffers continue in environments
 and worlds that agree for the observer. -/
-theorem extMut_agree (hD : Lawful D) {ω₁ ω₂ : Oracle} (hω : OAgree o pol ω₁ ω₂)
-    {Γ : List Ty} {Λ Λ' : LEnv L T Γ} {sig : ExtSig} {args : EArgs Γ sig.params} {ℓ : L}
-    (hin : EIn D Λ args ℓ) (hl : Lat.le ℓ (pol.ext sig.sym).sink = true)
-    (hf : EFill D Λ args (Lat.join (pol.ext sig.sym).sink (pol.ext sig.sym).out) Λ Λ')
-    {e₁ e₂ : Env Γ} {w₁ w₂ : World} (he : EnvAgree D o Λ e₁ e₂) (hw : WAgree o pol w₁ w₂) :
-    EnvAgree D o (.cons (t := Ty.u64) (.whole (Lat.join (pol.ext sig.sym).sink (pol.ext sig.sym).result)) Λ')
+theorem extMut_agree {ω₁ ω₂ : Oracle} (hω : OAgree o pol ω₁ ω₂)
+    {Γ : List Ty} {Λ Λ' : LEnv L Γ} {sig : ExtSig} {args : EArgs Γ sig.params} {ℓ : L}
+    (hin : EIn Λ args ℓ) (hl : Lat.le ℓ (pol.ext sig.sym).sink = true)
+    (hf : EFill Λ args (Lat.join (pol.ext sig.sym).sink (pol.ext sig.sym).out) Λ Λ')
+    {e₁ e₂ : Env Γ} {w₁ w₂ : World} (he : EnvAgree o Λ e₁ e₂) (hw : WAgree o pol w₁ w₂) :
+    EnvAgree o (.cons (t := Ty.u64) (.whole (Lat.join (pol.ext sig.sym).sink (pol.ext sig.sym).result)) Λ')
       (.cons (t := Ty.u64) (w₁.ask ω₁ (sig.call args e₁) sig.noreturn).1.result
         (args.fill e₁ e₁ (fitOut (sig.call args e₁).outCaps
           (w₁.ask ω₁ (sig.call args e₁) sig.noreturn).1.bytesOut)))
@@ -757,21 +732,21 @@ theorem extMut_agree (hD : Lawful D) {ω₁ ω₂ : Oracle} (hω : OAgree o pol 
     rw [hc]
     obtain ⟨hw', hr, ho⟩ := ask_agree hω hw (sig.call args e₂) sig.noreturn hsk
     exact ⟨⟨fun hlab => hr (lo_join.mp hlab).2,
-      hf.agree hD he he fun hlab => ho (lo_join.mp hlab).2⟩, hw'⟩
+      hf.agree he he fun hlab => ho (lo_join.mp hlab).2⟩, hw'⟩
   · exact ⟨⟨fun hlab => absurd (lo_join.mp hlab).1 hsk,
-      hf.agree hD he he fun hlab => absurd (lo_join.mp hlab).1 hsk⟩,
+      hf.agree he he fun hlab => absurd (lo_join.mp hlab).1 hsk⟩,
       ask_agree_high (c₁ := sig.call args e₁) (c₂ := sig.call args e₂) hw rfl _ hsk⟩
 
 /-- **Noninterference.** Two runs of a term with a flow derivation, from environments and worlds
 that agree for the observer at `o` and under oracles that agree for the observer, either receive
 different values from an endorser at the same position of their endorse logs, or have equal endorse
 logs, results that agree under the derived label and worlds that agree for the observer. -/
-theorem Flows.sound (hD : Lawful D) {ω₁ ω₂ : Oracle} (hω : OAgree o pol ω₁ ω₂)
-    {Γ : List Ty} {t : Ty} {pc : L} {Λ : LEnv L T Γ} {e : Exp Γ t} {r : RL L T t}
-    (h : Flows pol cap D pc Λ e r) :
-    ∀ {e₁ e₂ : Env Γ} {w₁ w₂ : World}, EnvAgree D o Λ e₁ e₂ → WAgree o pol w₁ w₂ →
+theorem Flows.sound {ω₁ ω₂ : Oracle} (hω : OAgree o pol ω₁ ω₂)
+    {Γ : List Ty} {t : Ty} {pc : L} {Λ : LEnv L Γ} {e : Exp Γ t} {r : RL L t}
+    (h : Flows pol cap pc Λ e r) :
+    ∀ {e₁ e₂ : Env Γ} {w₁ w₂ : World}, EnvAgree o Λ e₁ e₂ → WAgree o pol w₁ w₂ →
       Outcome (e.elog pol.endorsers ω₁ e₁ w₁) (e.elog pol.endorsers ω₂ e₂ w₂)
-        (RL.Agree D o r (e.denote ω₁ e₁ w₁).1 (e.denote ω₂ e₂ w₂).1 ∧
+        (RL.Agree o r (e.denote ω₁ e₁ w₁).1 (e.denote ω₂ e₂ w₂).1 ∧
           WAgree o pol (e.denote ω₁ e₁ w₁).2 (e.denote ω₂ e₂ w₂).2) := by
   induction h with
   | atom ha => intro e₁ e₂ w₁ w₂ he hw; exact .of _ ⟨ha.agree he, hw⟩
@@ -787,7 +762,7 @@ theorem Flows.sound (hD : Lawful D) {ω₁ ω₂ : Oracle} (hω : OAgree o pol �
       · exact ih₂ he hw
       · exact ih₁ he hw
     · have hpc' := fun pc' => not_lo_join_r (o := o) (pc := pc') hl
-      have hh := hle.high (D := D) hl
+      have hh := hle.high hl
       cases hc1 : c.denote e₁ <;> cases hc2 : c.denote e₂ <;>
         simp only [Exp.denote, Exp.elog, hc1, hc2]
       · exact outcome_high (h₂.confined (hpc' _) ω₁ e₁ w₁) (h₂.confined (hpc' _) ω₂ e₂ w₂) hw (hh _ _)
@@ -822,7 +797,7 @@ theorem Flows.sound (hD : Lawful D) {ω₁ ω₂ : Oracle} (hω : OAgree o pol �
       · exact ih₁ ⟨fun _ => rfl, he⟩ hw
       · exact ih₂ ⟨fun _ => rfl, he⟩ hw
     · have hpc' := fun pc' => not_lo_join_r (o := o) (pc := pc') hl
-      have hh := hle.high (D := D) hl
+      have hh := hle.high hl
       cases hc1 : (s.denote e₁ : Except _ _) <;> cases hc2 : (s.denote e₂ : Except _ _) <;>
         simp only [Exp.denote, Exp.elog, hc1, hc2, Except.elim_error, Except.elim_ok]
       · exact outcome_high (h₁.confined (hpc' _) ω₁ _ w₁) (h₁.confined (hpc' _) ω₂ _ w₂) hw (hh _ _)
@@ -849,7 +824,7 @@ theorem Flows.sound (hD : Lawful D) {ω₁ ω₂ : Oracle} (hω : OAgree o pol �
   | @extMut _ _ _ _ _ sig args _ _ _ hin hl _ _ hf _ ih =>
     intro e₁ e₂ w₁ w₂ he hw
     simp only [Exp.denote, Exp.elog]
-    obtain ⟨h1, h2⟩ := extMut_agree hD hω (sig := sig) (args := args) hin hl hf he hw
+    obtain ⟨h1, h2⟩ := extMut_agree hω (sig := sig) (args := args) hin hl hf he hw
     exact ih h1 h2
   | mk ha =>
     intro e₁ e₂ w₁ w₂ he hw
@@ -857,6 +832,9 @@ theorem Flows.sound (hD : Lawful D) {ω₁ ω₂ : Oracle} (hω : OAgree o pol �
   | mkTup ha =>
     intro e₁ e₂ w₁ w₂ he hw
     exact .of _ ⟨LEnv.toRL_agree (ha.agree he), hw⟩
+  | mkFields ha hb =>
+    intro e₁ e₂ w₁ w₂ he hw
+    exact .of _ ⟨hb.agree (ha.agree he), hw⟩
   | @mkPair _ _ _ _ _ args _ _ ha =>
     intro e₁ e₂ w₁ w₂ he hw
     have hh := ha.agree he
@@ -872,7 +850,7 @@ theorem Flows.sound (hD : Lawful D) {ω₁ ω₂ : Oracle} (hω : OAgree o pol �
     exact .of _ ⟨hp.agree he, hw⟩
   | assign ha hp _ ih =>
     intro e₁ e₂ w₁ w₂ he hw
-    exact ih (hp.agree hD he (ha.agree he)) hw
+    exact ih (hp.agree he (ha.agree he)) hw
   | @case _ _ _ _ _ _ _ s sp _ _ ℓ _ hs _ h₁ h₂ hle ih₁ ih₂ =>
     intro e₁ e₂ w₁ w₂ he hw
     by_cases hl : lo o ℓ
@@ -882,7 +860,7 @@ theorem Flows.sound (hD : Lawful D) {ω₁ ω₂ : Oracle} (hω : OAgree o pol �
       · exact ih₁ ⟨fun _ => rfl, he⟩ hw
       · exact ih₂ ⟨fun _ => rfl, he⟩ hw
     · have hpc' := fun pc' => not_lo_join_r (o := o) (pc := pc') hl
-      have hh := hle.high (D := D) hl
+      have hh := hle.high hl
       cases hc1 : sp.split (s.denote e₁) <;> cases hc2 : sp.split (s.denote e₂) <;>
         simp only [Exp.denote, Exp.elog, hc1, hc2, Sum.elim_inl, Sum.elim_inr]
       · exact outcome_high (h₁.confined (hpc' _) ω₁ _ w₁) (h₁.confined (hpc' _) ω₂ _ w₂) hw (hh _ _)
@@ -891,12 +869,12 @@ theorem Flows.sound (hD : Lawful D) {ω₁ ω₂ : Oracle} (hω : OAgree o pol �
       · exact outcome_high (h₂.confined (hpc' _) ω₁ _ w₁) (h₂.confined (hpc' _) ω₂ _ w₂) hw (hh _ _)
   | put hp hi ha hw' _ ih =>
     intro e₁ e₂ w₁ w₂ he hw
-    exact ih (hw'.agree hD he fun hl => by
+    exact ih (hw'.agree he fun hl => by
       simp only [hp.agree he hl, hi.eq he hl, ha.eq he hl]) hw
   | take hp hi hw' _ ih =>
     intro e₁ e₂ w₁ w₂ he hw
     exact ih ⟨fun hl => by simp only [hp.agree he hl, hi.eq he hl],
-      hw'.agree hD he fun hl => by simp only [hp.agree he hl, hi.eq he hl]⟩ hw
+      hw'.agree he fun hl => by simp only [hp.agree he hl, hi.eq he hl]⟩ hw
   | @borrowShr _ _ _ _ _ _ p _ _ _ _ _ hp _ _ ih₁ ih₂ =>
     intro e₁ e₂ w₁ w₂ he hw
     exact (ih₁ (e₁ := .cons (p.get e₁) e₁) (e₂ := .cons (p.get e₂) e₂) ⟨hp.agree he, he⟩
@@ -904,18 +882,18 @@ theorem Flows.sound (hD : Lawful D) {ω₁ ω₂ : Oracle} (hω : OAgree o pol �
   | @borrowMut _ _ _ _ _ _ _ p _ _ _ _ _ _ hp _ hpw _ ih₁ ih₂ =>
     intro e₁ e₂ w₁ w₂ he hw
     exact (ih₁ (e₁ := .cons (p.get e₁) e₁) (e₂ := .cons (p.get e₂) e₂) ⟨hp.agree he, he⟩
-      hw).bind fun ⟨hr, hw'⟩ => ih₂ ⟨hr.1, hpw.agree hD he hr.2⟩ hw'
+      hw).bind fun ⟨hr, hw'⟩ => ih₂ ⟨hr.1, hpw.agree he hr.2⟩ hw'
   | callRef hn ha _ hwb _ ih₁ ih₂ =>
     intro e₁ e₂ w₁ w₂ he hw
     simp only [Exp.denote, Exp.elog, find_none hn, Bool.false_eq_true, ↓reduceIte,
       List.nil_append]
-    exact (ih₁ (ha.agree he) hw).bind fun ⟨hr, hw'⟩ => ih₂ ⟨hr.1, hwb.agree hD he hr.2⟩ hw'
+    exact (ih₁ (ha.agree he) hw).bind fun ⟨hr, hw'⟩ => ih₂ ⟨hr.1, hwb.agree he hr.2⟩ hw'
   | callRefE hs _ ha _ _ hwb _ ih₁ ih₂ =>
     intro e₁ e₂ w₁ w₂ he hw
     simp only [Exp.denote, Exp.elog, find_some hs, ↓reduceIte]
     refine (ih₁ (ha.agree he) hw).bind fun ⟨_, hw'⟩ => (Outcome.entry _ _).bind fun heq => ?_
     have hv := eq_of_heq (Sigma.mk.inj heq).2
-    exact ih₂ ⟨fun _ => by rw [hv], hwb.agree hD he fun _ => by rw [hv]⟩ hw'
+    exact ih₂ ⟨fun _ => by rw [hv], hwb.agree he fun _ => by rw [hv]⟩ hw'
   | guard hp =>
     intro e₁ e₂ w₁ w₂ he hw
     refine .of _ ⟨fun hl => ?_, hw⟩
@@ -933,14 +911,14 @@ theorem Flows.sound (hD : Lawful D) {ω₁ ω₂ : Oracle} (hω : OAgree o pol �
 
 /-- Noninterference when the two runs receive the same values from their endorsers: the results
 agree under the derived label and the worlds agree for the observer. -/
-theorem Flows.ni (hD : Lawful D) {ω₁ ω₂ : Oracle} (hω : OAgree o pol ω₁ ω₂)
-    {Γ : List Ty} {t : Ty} {pc : L} {Λ : LEnv L T Γ} {e : Exp Γ t} {r : RL L T t}
-    (h : Flows pol cap D pc Λ e r) {e₁ e₂ : Env Γ} {w₁ w₂ : World} (he : EnvAgree D o Λ e₁ e₂)
+theorem Flows.ni {ω₁ ω₂ : Oracle} (hω : OAgree o pol ω₁ ω₂)
+    {Γ : List Ty} {t : Ty} {pc : L} {Λ : LEnv L Γ} {e : Exp Γ t} {r : RL L t}
+    (h : Flows pol cap pc Λ e r) {e₁ e₂ : Env Γ} {w₁ w₂ : World} (he : EnvAgree o Λ e₁ e₂)
     (hw : WAgree o pol w₁ w₂)
     (hlog : e.elog pol.endorsers ω₁ e₁ w₁ = e.elog pol.endorsers ω₂ e₂ w₂) :
-    RL.Agree D o r (e.denote ω₁ e₁ w₁).1 (e.denote ω₂ e₂ w₂).1 ∧
+    RL.Agree o r (e.denote ω₁ e₁ w₁).1 (e.denote ω₂ e₂ w₂).1 ∧
       WAgree o pol (e.denote ω₁ e₁ w₁).2 (e.denote ω₂ e₂ w₂).2 := by
-  rcases h.sound hD hω he hw with hd | ⟨_, hp⟩
+  rcases h.sound hω he hw with hd | ⟨_, hp⟩
   · exact absurd hlog hd.ne
   · exact hp
 
@@ -956,34 +934,34 @@ for `step`, with the root labelled `rt`, whose results have labels at most `rt`,
 oracles that agree for the observer at `o` either receive different values from an endorser at the
 same position of their endorse logs, or have equal endorse logs, roots that agree under `rt` and
 worlds that agree for the observer, after `init` and every number of steps. -/
-theorem _root_.Millipede.Program.flow_sound (p : Program) {D : Decomp p.State} (hD : Lawful D)
-    {rt ri rs : RL L p.State p.State} {pc pc' : L}
-    (hi : Flows pol cap D pc .nil p.init ri) (hri : RL.Le ri rt)
-    (hs : Flows pol cap D pc' (.cons rt .nil) p.step rs) (hrs : RL.Le rs rt)
+theorem _root_.Millipede.Program.flow_sound (p : Program)
+    {rt ri rs : RL L p.State} {pc pc' : L}
+    (hi : Flows pol cap pc .nil p.init ri) (hri : RL.Le ri rt)
+    (hs : Flows pol cap pc' (.cons rt .nil) p.step rs) (hrs : RL.Le rs rt)
     {ω₁ ω₂ : Oracle} (hω : OAgree o pol ω₁ ω₂) (n : Nat) :
     Outcome (p.elog pol.endorsers ω₁ n) (p.elog pol.endorsers ω₂ n)
-      (RL.Agree D o rt (p.run ω₁ n).1 (p.run ω₂ n).1 ∧
+      (RL.Agree o rt (p.run ω₁ n).1 (p.run ω₂ n).1 ∧
         WAgree o pol (p.run ω₁ n).2 (p.run ω₂ n).2) := by
   induction n with
   | zero =>
-    exact ((hi.sub hri).sound hD hω (e₁ := .nil) (e₂ := .nil) trivial (WAgree.refl _))
+    exact ((hi.sub hri).sound hω (e₁ := .nil) (e₂ := .nil) trivial (WAgree.refl _))
   | succ n ih =>
     exact ih.bind fun ⟨hr, hw⟩ =>
-      (hs.sub hrs).sound hD hω (e₁ := .cons (p.run ω₁ n).1 .nil)
+      (hs.sub hrs).sound hω (e₁ := .cons (p.run ω₁ n).1 .nil)
         (e₂ := .cons (p.run ω₂ n).1 .nil) ⟨hr, trivial⟩ hw
 
 /-- Noninterference of a program whose two runs receive the same values from their endorsers: the
 roots agree under `rt` and the traces show the observer the same events. -/
-theorem _root_.Millipede.Program.flow_ni (p : Program) {D : Decomp p.State} (hD : Lawful D)
-    {rt ri rs : RL L p.State p.State} {pc pc' : L}
-    (hi : Flows pol cap D pc .nil p.init ri) (hri : RL.Le ri rt)
-    (hs : Flows pol cap D pc' (.cons rt .nil) p.step rs) (hrs : RL.Le rs rt)
+theorem _root_.Millipede.Program.flow_ni (p : Program)
+    {rt ri rs : RL L p.State} {pc pc' : L}
+    (hi : Flows pol cap pc .nil p.init ri) (hri : RL.Le ri rt)
+    (hs : Flows pol cap pc' (.cons rt .nil) p.step rs) (hrs : RL.Le rs rt)
     {ω₁ ω₂ : Oracle} (hω : OAgree o pol ω₁ ω₂) (n : Nat)
     (hlog : p.elog pol.endorsers ω₁ n = p.elog pol.endorsers ω₂ n) :
-    RL.Agree D o rt (p.run ω₁ n).1 (p.run ω₂ n).1 ∧
+    RL.Agree o rt (p.run ω₁ n).1 (p.run ω₂ n).1 ∧
       (p.events ω₁ n).filterMap (Event.view o pol) =
         (p.events ω₂ n).filterMap (Event.view o pol) := by
-  rcases p.flow_sound hD hi hri hs hrs hω n with hd | ⟨_, hr, hw⟩
+  rcases p.flow_sound hi hri hs hrs hω n with hd | ⟨_, hr, hw⟩
   · exact absurd hlog hd.ne
   · exact ⟨hr, hw.2⟩
 

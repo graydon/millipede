@@ -238,7 +238,7 @@ proof burden are in [measurements.md](measurements.md).
 
 | feature | state | evidence |
 |---|---|---|
-| flow judgment `Flows` on Core terms: labels that follow pairs and the fields of one root type, extern sinks and sources by symbol, endorsers | proved once: noninterference for every derivation and every pair of oracles that agree for the observer, unless the endorsers return different values | `Flows.sound`, `Flows.ni`, `Flows.confined` (Millipede/Flow/Sound.lean) |
+| flow judgment `Flows` on Core terms: labels that follow pairs and the fields of every structure, nested ones included, extern sinks and sources by symbol, endorsers | proved once: noninterference for every derivation and every pair of oracles that agree for the observer, unless the endorsers return different values | `Flows.sound`, `Flows.ni`, `Flows.confined` (Millipede/Flow/Sound.lean) |
 | noninterference of a program after every step | proved once | `Program.flow_sound`, `Program.flow_ni` (Millipede/Flow/Sound.lean) |
 | constant time at the source: equal step counts of `Exp.exec` when every test is at most a public label | proved once, about the source only | `Flows.steps` (Millipede/Flow/CT.lean) |
 | `mp flow`, `mp flow program`: derivations built by the checker and checked by the kernel; each callee body walked once per check and labels | per definition | Millipede/Meta/Label.lean; Tests/Labels.lean (rejections, a seeded checker hole that the kernel rejects, `pick_leaks`) |
@@ -247,8 +247,9 @@ proof burden are in [measurements.md](measurements.md).
 | labels in signatures and structure fields (`Sec ℓ T`, `mp policy`), checked as each `mp def` is defined; a call cites the callee's derivation | per definition; the call rule derived once | `Flows.mono`, `Flows.callAt`, `Flows.callRefAt` (Millipede/Flow/Modular.lean); Tests/LabelsSig.lean (rejections, seeded hole), Tests/LabelsChain.lean |
 | the key-value server with its labels in its types | proved for every function and the program | `kvsrv.flow_sound` (Tests/LabelsKVSec.lean) |
 | refusal of secret indices and divisors in constant-time mode | checked by the checker, no theorem | Tests/Labels.lean |
-| the HTTP server: `apply` writes from the decision alone; the step's check is refused because `eof` and `len` lie in the untrusted input buffer | `apply.flow_sound`; rejection test | Examples/Httpd/Flow.lean |
-| constant time of compiled code, labels by field on more than one type | not built | doc/open-claims.md "Not built" |
+| the HTTP server: client bytes reach responses, log, exit and counter only through `classify`'s decisions | proved for every function and the program | `Httpd.httpd.flow_sound` (Examples/Httpd/Flow.lean) |
+| nested labels: a nested leak, a write into an unlabelled nested field, an exit on an input byte, a copy from a buffer parameter and a root built with an input byte are refused | rejection tests, a seeded checker bug rejected by the kernel | Tests/LabelsNested.lean |
+| constant time of compiled code | not built | doc/open-claims.md "Not built" |
 
 ## Discrepancies
 

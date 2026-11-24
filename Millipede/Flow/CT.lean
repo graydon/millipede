@@ -20,7 +20,7 @@ proof would need, but no theorem covers them yet.
 
 namespace Millipede.Flow
 
-variable {L : Type} [Lat L] {T : Ty} {D : Decomp T} {o : L} {pol : Policy L}
+variable {L : Type} [Lat L] {o : L} {pol : Policy L}
 
 theorem Outcome.and {l₁ l₂ : List Entry} {P Q : Prop} (h₁ : Outcome l₁ l₂ P)
     (h₂ : Outcome l₁ l₂ Q) : Outcome l₁ l₂ (P ∧ Q) := by
@@ -110,19 +110,19 @@ labelled at most `b`, and an observer at `o` who sees `b`, two runs from environ
 that agree for the observer, under oracles that agree for the observer, either receive different
 values from an endorser at the same position of their endorse logs, or count the same steps of
 `Exp.exec`, for every cost model and mode. -/
-theorem Flows.steps (hD : Lawful D) {ω₁ ω₂ : Oracle} (hω : OAgree o pol ω₁ ω₂) {b : L}
-    (hob : lo o b) (κ : CostModel) {Γ : List Ty} {t : Ty} {pc : L} {Λ : LEnv L T Γ}
-    {e : Exp Γ t} {r : RL L T t} (h : Flows pol (some b) D pc Λ e r) :
-    ∀ (m : Hb) {e₁ e₂ : Env Γ} {w₁ w₂ : World}, EnvAgree D o Λ e₁ e₂ → WAgree o pol w₁ w₂ →
+theorem Flows.steps {ω₁ ω₂ : Oracle} (hω : OAgree o pol ω₁ ω₂) {b : L}
+    (hob : lo o b) (κ : CostModel) {Γ : List Ty} {t : Ty} {pc : L} {Λ : LEnv L Γ}
+    {e : Exp Γ t} {r : RL L t} (h : Flows pol (some b) pc Λ e r) :
+    ∀ (m : Hb) {e₁ e₂ : Env Γ} {w₁ w₂ : World}, EnvAgree o Λ e₁ e₂ → WAgree o pol w₁ w₂ →
       Outcome (e.elog pol.endorsers ω₁ e₁ w₁) (e.elog pol.endorsers ω₂ e₂ w₂)
         ((e.exec ω₁ κ m e₁ w₁).steps = (e.exec ω₂ κ m e₂ w₂).steps) := by
   induction h with
-  | atom | prim | ok | err | mk | mkTup | mkPair | read | guard | ext =>
+  | atom | prim | ok | err | mk | mkFields | mkTup | mkPair | read | guard | ext =>
     intro m e₁ e₂ w₁ w₂ _ _; exact .of _ rfl
   | let_ h₁ _ ih₁ ih₂ =>
     intro m e₁ e₂ w₁ w₂ he hw
     simp only [Exp.exec, Exp.elog, Exp.exec_val, Exp.exec_world]
-    exact ((ih₁ .copy he hw).and (h₁.sound hD hω he hw)).bind fun ⟨hs, hr, hw'⟩ =>
+    exact ((ih₁ .copy he hw).and (h₁.sound hω he hw)).bind fun ⟨hs, hr, hw'⟩ =>
       (ih₂ m.up (.cons hr he) hw').mono fun h => by omega
   | @ite _ _ _ _ c _ _ _ _ hc hcap _ _ _ ih₁ ih₂ =>
     intro m e₁ e₂ w₁ w₂ he hw
@@ -157,60 +157,60 @@ theorem Flows.steps (hD : Lawful D) {ω₁ ω₂ : Oracle} (hω : OAgree o pol �
   | @extMut _ _ _ _ _ sig args _ _ _ hin hl _ _ hf _ ih =>
     intro m e₁ e₂ w₁ w₂ he hw
     simp only [Exp.exec, Exp.elog]
-    obtain ⟨h1, h2⟩ := extMut_agree hD hω (sig := sig) (args := args) hin hl hf he hw
+    obtain ⟨h1, h2⟩ := extMut_agree hω (sig := sig) (args := args) hin hl hf he hw
     exact (ih m.up h1 h2).mono fun h => by omega
   | assign ha hp _ ih =>
     intro m e₁ e₂ w₁ w₂ he hw
     simp only [Exp.exec, Exp.elog]
-    exact (ih m (hp.agree hD he (ha.agree he)) hw).mono fun h => by omega
+    exact (ih m (hp.agree he (ha.agree he)) hw).mono fun h => by omega
   | put hp hi ha hw' _ ih =>
     intro m e₁ e₂ w₁ w₂ he hw
     simp only [Exp.exec, Exp.elog]
-    exact (ih m (hw'.agree hD he fun hl => by
+    exact (ih m (hw'.agree he fun hl => by
       simp only [hp.agree he hl, hi.eq he hl, ha.eq he hl]) hw).mono fun h => by omega
   | take hp hi hw' _ ih =>
     intro m e₁ e₂ w₁ w₂ he hw
     simp only [Exp.exec, Exp.elog]
     exact (ih m.up (.cons (fun hl => by simp only [hp.agree he hl, hi.eq he hl])
-      (hw'.agree hD he fun hl => by simp only [hp.agree he hl, hi.eq he hl])) hw).mono
+      (hw'.agree he fun hl => by simp only [hp.agree he hl, hi.eq he hl])) hw).mono
       fun h => by omega
   | @borrowShr _ _ _ _ _ _ p _ _ _ _ _ hp hb _ ih₁ ih₂ =>
     intro m e₁ e₂ w₁ w₂ he hw
     simp only [Exp.exec, Exp.elog, Exp.exec_val, Exp.exec_world]
-    have he' : EnvAgree D o (.cons _ _) (.cons (p.get e₁) e₁) (.cons (p.get e₂) e₂) :=
+    have he' : EnvAgree o (.cons _ _) (.cons (p.get e₁) e₁) (.cons (p.get e₂) e₂) :=
       .cons (hp.agree he) he
-    exact ((ih₁ .copy he' hw).and (hb.sound hD hω he' hw)).bind fun ⟨hs, hr, hw'⟩ =>
+    exact ((ih₁ .copy he' hw).and (hb.sound hω he' hw)).bind fun ⟨hs, hr, hw'⟩ =>
       (ih₂ m.up (.cons hr he) hw').mono fun h => by omega
   | @borrowMut _ _ _ _ _ _ _ p _ _ _ _ _ _ hp hb hpw _ ih₁ ih₂ =>
     intro m e₁ e₂ w₁ w₂ he hw
     simp only [Exp.exec, Exp.elog, Exp.exec_val, Exp.exec_world]
-    have he' : EnvAgree D o (.cons _ _) (.cons (p.get e₁) e₁) (.cons (p.get e₂) e₂) :=
+    have he' : EnvAgree o (.cons _ _) (.cons (p.get e₁) e₁) (.cons (p.get e₂) e₂) :=
       .cons (hp.agree he) he
-    exact ((ih₁ .split he' hw).and (hb.sound hD hω he' hw)).bind fun ⟨hs, hr, hw'⟩ =>
-      (ih₂ m.up (.cons hr.1 (hpw.agree hD he hr.2)) hw').mono fun h => by omega
+    exact ((ih₁ .split he' hw).and (hb.sound hω he' hw)).bind fun ⟨hs, hr, hw'⟩ =>
+      (ih₂ m.up (.cons hr.1 (hpw.agree he hr.2)) hw').mono fun h => by omega
   | @callRef _ _ os _ _ _ _ _ _ _ _ _ _ _ _ _ _ hn ha hb hwb _ ih₁ ih₂ =>
     intro m e₁ e₂ w₁ w₂ he hw
     simp only [Exp.exec, Exp.elog, Exp.exec_val, Exp.exec_world, find_none hn,
       Bool.false_eq_true, ↓reduceIte, List.nil_append]
-    exact ((ih₁ (Hb.of !os.isEmpty) (ha.agree he) hw).and (hb.sound hD hω (ha.agree he) hw)).bind
-      fun ⟨hs, hr, hw'⟩ => (ih₂ m.up (.cons hr.1 (hwb.agree hD he hr.2)) hw').mono fun h => by omega
+    exact ((ih₁ (Hb.of !os.isEmpty) (ha.agree he) hw).and (hb.sound hω (ha.agree he) hw)).bind
+      fun ⟨hs, hr, hw'⟩ => (ih₂ m.up (.cons hr.1 (hwb.agree he hr.2)) hw').mono fun h => by omega
   | @callRefE _ _ os _ _ _ _ _ _ _ _ _ _ _ _ _ _ hs _ ha _ hb hwb _ ih₁ ih₂ =>
     intro m e₁ e₂ w₁ w₂ he hw
     simp only [Exp.exec, Exp.elog, Exp.exec_val, Exp.exec_world, find_some hs, ↓reduceIte]
-    refine ((ih₁ (Hb.of !os.isEmpty) (ha.agree he) hw).and (hb.sound hD hω (ha.agree he) hw)).bind
+    refine ((ih₁ (Hb.of !os.isEmpty) (ha.agree he) hw).and (hb.sound hω (ha.agree he) hw)).bind
       fun ⟨hs, _, hw'⟩ => (Outcome.entry _ _).bind fun heq => ?_
     have hv := eq_of_heq (Sigma.mk.inj heq).2
-    exact (ih₂ m.up (.cons (fun _ => by rw [hv]) (hwb.agree hD he fun _ => by rw [hv])) hw').mono
+    exact (ih₂ m.up (.cons (fun _ => by rw [hv]) (hwb.agree he fun _ => by rw [hv])) hw').mono
       fun h => by omega
   | @loop _ ts s _ _ _ Λi n cs init c body _ ra _ rc ℓ _ hinit hcr hle hcw hcap hc hb hra hrc _
       ihc ihb ihk =>
     intro m e₁ e₂ w₁ w₂ he hw
-    have hR : ∀ st₁ st₂, RL.Agree D o (.pair ra rc) st₁ st₂ →
-        ∀ i : UInt64, EnvAgree D o (.cons (t := Ty.u64) (.whole Lat.bot) (.cons ra Λi))
+    have hR : ∀ st₁ st₂, RL.Agree o (.pair ra rc) st₁ st₂ →
+        ∀ i : UInt64, EnvAgree o (.cons (t := Ty.u64) (.whole Lat.bot) (.cons ra Λi))
           (.cons i (.cons st₁.1 (cs.set e₁ st₁.2))) (.cons i (.cons st₂.1 (cs.set e₂ st₂.2))) :=
       fun st₁ st₂ h i => .cons (RL.Agree.refl _ _) (.cons h.1 (hcw.agree he h.2))
     have hl := lo_of_cap hob hcap
-    have hst := loop_steps (o := o) (pol := pol) (RL.Agree D o (.pair ra rc))
+    have hst := loop_steps (o := o) (pol := pol) (RL.Agree o (.pair ra rc))
       { κ with iter := κ.iter + s.words * κ.word }
       (fun i st w => c.exec ω₁ κ .copy (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
       (fun i st w => c.exec ω₂ κ .copy (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
@@ -221,16 +221,16 @@ theorem Flows.steps (hD : Lawful D) {ω₁ ω₂ : Oracle} (hω : OAgree o pol �
       (fun i st w => body.elog pol.endorsers ω₁ (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
       (fun i st w => body.elog pol.endorsers ω₂ (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
       (fun i _ _ _ _ hR' hw' => ((ihc .copy (hR _ _ hR' i) hw').and
-        (hc.sound hD hω (hR _ _ hR' i) hw')).mono fun ⟨hs, hv, hw''⟩ =>
+        (hc.sound hω (hR _ _ hR' i) hw')).mono fun ⟨hs, hv, hw''⟩ =>
           ⟨by simpa using hv hl, hs, by simpa using hw''⟩)
       (fun i _ _ _ _ hR' hw' => ((ihb _ (hR _ _ hR' i) hw').and
-        (hb.sound hD hω (hR _ _ hR' i) hw')).mono fun ⟨hs, hv, hw''⟩ =>
+        (hb.sound hω (hR _ _ hR' i) hw')).mono fun ⟨hs, hv, hw''⟩ =>
           ⟨by simpa using hv, hs, by simpa using hw''⟩)
       n 0 (init.denote e₁, cs.get e₁) (init.denote e₂, cs.get e₂) w₁ w₂
       ⟨hinit.agree he, hle.agree (hcr.agree he)⟩ hw
     have hag := loop_agree (n := n) hω hinit hcr hle hcw hc hb hra hrc
-      (fun h h' => hc.sound hD hω h h')
-      (fun h h' => hb.sound hD hω h h') he hw
+      (fun h h' => hc.sound hω h h')
+      (fun h h' => hb.sound hω h h') he hw
     simp only [Exp.exec_val, Exp.exec_world, Prod.eta] at hst
     simp only [Exp.exec, Exp.elog, loopExec_val, loopExec_world, Exp.exec_val, Exp.exec_world,
       Prod.eta]
