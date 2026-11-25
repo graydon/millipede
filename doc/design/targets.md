@@ -46,7 +46,8 @@ check for user code. Every function's entry sets `x29` to the data region's addr
 (`adrp`, `add`), nothing else writes it, and a load or store of the data region is `[x29, a]` or
 `add x16, a, #off; [x29, x16]`.
 
-An RV64 model is built for a future RISC-V target, which has no selector yet. It has the registers
+An RV64 model and an instruction selector for it are built for a RISC-V target, which the compiler
+does not offer yet. The model has the registers
 `x0` to `x31` and the program counter and no flags, where `x0` reads as zero and ignores writes.
 Every instruction is one 32-bit word, since the compressed extension C is left out. The subset
 has `lui`, `auipc`, the register and immediate arithmetic, logical, shift and comparison
@@ -56,7 +57,9 @@ gives all ones for `div` and `divu` and the dividend for `rem` and `remu`. A mis
 store succeeds, because Linux completes such accesses for user code, while a jump to an address
 that is not a multiple of 4 faults. Its Linux model takes the call number in `a7`, the arguments
 in `a0` to `a5` and returns the result in `a0`, with the numbers of arm64, and its ELF files have
-the machine `EM_RISCV` and pages of 4 KiB.
+the machine `EM_RISCV` and pages of 4 KiB. The selector makes an extern call one `ecall` with its number in `a7` and its
+arguments in `a0` to `a2`, and a one-byte `read` reads into the destination slot, which the code
+after the call sets to all ones unless the call returned 1.
 
 Each model proves the same laws. Decoding an encoded instruction gives the instruction back with
 its length. An instruction other than the system call changes only the registers and memory

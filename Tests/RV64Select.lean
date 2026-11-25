@@ -12,7 +12,7 @@ meta import Millipede.Target.RV64.Select
 
 These tests select Core terms for RV64, with slot locations and with register locations, place the
 code from `0x400000` and the data region at `0x900000`, and run them on the RV64 model with the
-RV64 Linux ABI. The selector refuses extern calls, so a term's code ends at the `ret` of `main`,
+RV64 Linux ABI. The terms make no extern calls, so a term's code ends at the `ret` of `main`,
 where both Lin and the machine are stuck. Each side therefore runs until it is stuck, and the
 result bytes in the data region must agree. Every `U64` primitive agrees on a range of arguments,
 including a division by zero, which RISC-V's `divu` answers with all ones and the selector masks
@@ -144,7 +144,7 @@ def asmAgrees (P : Lin.Prog) (k c : Nat) : Bool :=
     | .ok A => (Asm.assemble RV64.asm A).toOption.map (fun o => (o.relocs.filter (·.sym != memSym)).length)
     | .error _ => none) == some 2
 
--- Extern calls are refused.
-#guard (RV64.Select.select 0 0 (Lin.linearize (lowerProg hello) hello.memBytes)).toOption.isNone
+-- A program with extern calls is selected.
+#guard (RV64.Select.select 0 0 (Lin.linearize (lowerProg hello) hello.memBytes)).toOption.isSome
 
 end Millipede.Tests.RV64Select

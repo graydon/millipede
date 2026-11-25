@@ -8,6 +8,7 @@ public import Millipede.RegAlloc.Live
 public import Millipede.Target.PMove
 public import Millipede.Target.SelCode
 public import Millipede.Target.SelMem
+public import Millipede.Target.SelExt
 
 @[expose] public section
 
@@ -40,8 +41,11 @@ which reaches 1 MiB, and the callee's entry `addi sp, sp, -fsize W; sd ra, 8W(sp
 address in word `W` of its frame. A return reloads `ra`, frees the frame and returns through
 `jalr x0, 0(ra)`.
 
-The selector refuses every extern call, so no system call is selected on RV64 yet, and the fields
-of the shared operations that describe system calls are not used.
+An extern call is a Linux system call through `ecall`, with its number in `a7`, its arguments in
+`a0`, `a1` and `a2`, and its result in `a0`. The selector accepts `exit`, `write` of constant
+bytes or of a data-region buffer, and `read` of one byte or into a data-region buffer. A one-byte
+`read` reads into the destination slot, which it clears first, and then loads the slot into `t0`
+and sets `t0` to all ones unless the call returned 1.
 -/
 
 namespace Millipede.RV64.Select
@@ -69,6 +73,9 @@ def creg (i : Nat) : Reg :=
 
 /-- The register of location `x < k + c`. -/
 def loc (k x : Nat) : Reg := if x < k then preg x else creg (x - k)
+
+/-- The register `a_i` of argument `i` of a system call. -/
+def aR (i : Nat) : Reg := BitVec.ofNat 5 (10 + i)
 
 /-- The scratch registers `t0`, `t1`, `t2`, `t3` and `t4`. -/
 def t0 : Reg := 5
@@ -203,8 +210,18 @@ def srcZ (k c : Nat) : Operand → List Instr × Reg
   | .imm 0 => ([], 0)
   | o => src k c t0 o
 
-/-- The RV64 selector's operations, with `t0` and `t1` as scratch registers. The fields that
-describe system calls are not used, since the selector refuses extern calls. -/
+/-- The code before the `ecall` of a one-byte `read` into slot `x`: clear the slot, point `a1` at
+it, and set `a2 := 1` and the number 63 into `a7`. -/
+def rdPre (c x : Nat) : List Instr :=
+  [sdw 0 Reg.sp (x - c), addi (aR 1) Reg.sp (wo (x - c)), addi (aR 2) 0 1, addi Reg.a7 0 63]
+
+/-- The code after the `ecall` of a one-byte `read` into slot `x`: load the slot into `t0`, and
+or into it the mask `t1 := -(a0 ≠ 1)`, which is all ones unless the call returned 1. -/
+def rdFix (c x : Nat) : List Instr :=
+  [ldw t0 Reg.sp (x - c), addi t1 Reg.a0 0xFFF, .op .sltu t1 0 t1, .op .sub t1 0 t1,
+    .op .or t0 t0 t1]
+
+/-- The RV64 selector's operations, with `t0` and `t1` as scratch registers. -/
 def selOps (k c : Nat) : Sel.Ops arch where
   Reg := Reg
   get r x := r.get x
@@ -230,14 +247,14 @@ def selOps (k c : Nat) : Sel.Ops arch where
   Ok t := t.regs.pc % 4 = 0
   nums := LinuxNums.a64
   nrR := Reg.a7
-  argR i := BitVec.ofNat 5 (10 + i)
+  argR := aR
   res := Reg.a0
   trapSI := .op .ecall
   mv d r := [mv d r]
   symA := symAddr
   symLen := 2
-  rdPre _ := []
-  rdFix _ := []
+  rdPre := rdPre c
+  rdFix := rdFix c
   rdRes := t0
 
 /-! ## Branches -/
@@ -320,8 +337,7 @@ def calls (k c : Nat) : Sel.CallOps arch (selOps k c) where
 /-- Whether a function's frame is below `maxFrame` slots and its returned words fit `a0 … a7`. -/
 def fnOk (fn : Lin.Fn) : Bool := fn.frame < maxFrame && fn.ret.length ≤ 8
 
-/-- The block of one Lin instruction, with the data it adds to the image. Extern calls are
-refused. -/
+/-- The block of one Lin instruction, with the data it adds to the image. -/
 def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (P : Lin.Prog) (i pc : Nat)
     (fn : Lin.Fn) : Lin.Instr → Except String (List SI × List (String × List UInt8))
   | .mov x a =>
@@ -341,7 +357,29 @@ def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (P : Lin.Prog)
   | .call g args d => (calls k c).callBlock k c g args d
       (Live.callKeep lvo P i pc g d args) (Live.liveIn lvo g 0) P.funs[g]?
   | .ret => (calls k c).retBlock k c fn
-  | .ext sym _ _ _ => .error ("select: extern calls are not selected on RV64: " ++ sym)
+  | .ext sym nr x args =>
+    match sym, nr, args with
+    | "exit", true, [.word a] =>
+      .ok (ops (ldTo k c (aR 0) a ++ li Reg.a7 93) ++ .op .ecall :: ops (stTo k c x Reg.a0), [])
+    | "write", false, [.word a, .bytes bs] =>
+      if bs.length < 2 ^ 32 then
+        .ok (ops (ldTo k c (aR 0) a) ++ symAddr (aR 1) (dataSym i pc) ++
+          (ops (li (aR 2) (UInt64.ofNat bs.length) ++ li Reg.a7 64) ++
+            .op .ecall :: ops (stTo k c x Reg.a0)), [(dataSym i pc, bs)])
+      else .error "select: constant buffer too large"
+    | "write", false, [.word a, .mem p l] =>
+      match (selOps k c).memMv (k + c) 64 a l with
+      | some mv => .ok (memAddr k c p 0 ++ (ops mv ++ .op .ecall :: ops (stTo k c x Reg.a0)), [])
+      | none => .error "select: no sequence for the parallel move of the arguments"
+    | "read", false, [.word a, .out 1] =>
+      if x < k + c then .error "select: read into a register location"
+      else .ok (ops (ldTo k c (aR 0) a ++ rdPre c x) ++ .op .ecall :: ops (rdFix c x ++ stTo k c x t0),
+        [])
+    | "read", false, [.word a, .outMem p l] =>
+      match (selOps k c).memMv (k + c) 63 a l with
+      | some mv => .ok (memAddr k c p 0 ++ (ops mv ++ .op .ecall :: ops (stTo k c x Reg.a0)), [])
+      | none => .error "select: no sequence for the parallel move of the arguments"
+    | _, _, _ => .error ("select: unsupported extern " ++ sym)
   | .tick _ => .ok ([], [])
 
 /-- The RV64 selector with `k` preserved and `c` caller-saved register locations and the live
@@ -351,7 +389,8 @@ def selector (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) : Sel.Selector
   entry fn := (calls k c).entry (Sel.frameW k c fn.frame)
   fnOk fn := fnOk fn && k ≤ 12 && c ≤ 10 && (c == 0 || fn.ret.length ≤ 4)
 
-/-- The register classes of RV64 for the allocator. A call destroys every caller-saved register.
+/-- The register classes of RV64 for the allocator. A call destroys every caller-saved register,
+and an extern call destroys `a7`, `a0`, `a1` and `a2`, caller-saved registers 5 to 8.
 The `i`-th result is in `a_i`, caller-saved register `6 + i`, which the allocator tries first for
 such a value. -/
 def cls (k c : Nat) : Alloc.Classes :=
@@ -376,7 +415,8 @@ def select (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) : Except String (As
 def entryLen : Nat := 2
 
 /-- The machine instructions of one Lin step, which the budget check counts. A call runs through
-`jal` and the callee's entry, and a `ret` includes the caller's result stores. -/
+`jal` and the callee's entry, a `ret` includes the caller's result stores, and `exit` stops at its
+`ecall`. -/
 def instrs (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (P : Lin.Prog) (i pc : Nat)
     (fn : Lin.Fn) (ins : Lin.Instr) : Nat :=
   match ins with
@@ -385,6 +425,11 @@ def instrs (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (P : Lin.Prog) (
       (Live.liveIn lvo g 0)).length + entryLen
   | .ret => (match (calls k c).retBlock k c fn with
       | .ok (b, _) => b.length | .error _ => 0) + Sel.CallOps.resFuel fn.ret.length
+  | .ext "exit" true _ [.word a] => (ldTo k c (aR 0) a).length + 2
+  | .ext "write" false x [.word a, .bytes bs] => (ldTo k c (aR 0) a).length + 2 +
+      ((li (aR 2) (UInt64.ofNat bs.length) ++ li Reg.a7 64).length + 1 + (stTo k c x Reg.a0).length)
+  | .ext "read" false x [.word a, .out 1] =>
+      (ldTo k c (aR 0) a ++ rdPre c x).length + 1 + (rdFix c x ++ stTo k c x t0).length
   | .jmp l => if mb.jumps && Sel.jumpSilent fn.code pc l then 0 else 1
   | .jz o l => if mb.jumps && Sel.jumpSilent fn.code pc l then 0
     else (((brOps k c).jcmpIs l [⟨.ne, o, .imm 0⟩]).getD []).length
