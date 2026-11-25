@@ -3,6 +3,8 @@ module
 public import Millipede.Target.A64.Select
 public import Millipede.RegAlloc.Live
 public import Millipede.Target.PMove
+public import Millipede.Target.SelCode
+public import Millipede.Target.SelMem
 
 @[expose] public section
 
@@ -30,8 +32,8 @@ Before `bl g`, where `g` has a frame of `G` words, the caller stores each regist
 arguments while its registers still hold its own values, then the preserved register arguments,
 reading an argument whose register it has already overwritten back from its save word, and then
 the caller-saved register arguments: those in caller-saved registers by a parallel move through
-`x9` (`cSeq`, `Sel.PMove.seq`), the others after it. Of `g`'s locations it writes only those live
-at `g`'s entry. The `ret` of `g` moves the returned words into `x0, …` (`retLd`), reloads the
+`x9` (`Sel.CallOps.cSeq`), the others after it. Of `g`'s locations it writes only those live
+at `g`'s entry. The `ret` of `g` moves the returned words into `x0, …` (`Sel.CallOps.retLd`), reloads the
 saved registers from its own frame and returns, so every activation sees its preserved registers as Lin sees its
 slots and frames do not grow.
 
@@ -205,48 +207,6 @@ def srcZ (k c : Nat) : Operand → List Instr × Reg
   | .imm 0 => ([], 31)
   | o => src k c 16 o
 
-/-- Store operand `o` into location `j` of the callee frame at `x17`, a slot and so word
-`j - c`, a zero from `xzr`. -/
-def argMem (k c : Nat) (j : Nat) (o : Operand) : List Instr :=
-  (srcZ k c o).1 ++ farPre 15 17 (j - c) ++ [.str .x (srcZ k c o).2 (farA 15 17 (j - c))]
-
-/-- Load operand `o` into the register of location `j`. The preserved registers of the locations
-below `n` are already overwritten, so an operand in one of them is read back from its save word
-in the callee frame at `x17`. -/
-def argReg (k c : Nat) (n j : Nat) (o : Operand) : List Instr :=
-  match o with
-  | .slot y =>
-    if y < k then
-      if y < n then [.ldr .x (loc k j) (.uimm 17 (BitVec.ofNat 12 y))]
-      else if y = j then [] else [mv (loc k j) (preg y)]
-    else if y < k + c then [mv (loc k j) (loc k y)]
-    else ldIsC c (loc k j) (.slot y)
-  | .imm w => immIs (loc k j) w
-
-/-- The memory arguments `j, j+1, …`, each only when `ent` names its word. -/
-def argMems (k c : Nat) (ent : Nat → Bool) : Nat → List Operand → List Instr
-  | _, [] => []
-  | j, o :: os => (if ent j then argMem k c j o else []) ++ argMems k c ent (j + 1) os
-
-/-- The preserved register arguments `j, j+1, …`, each only when `ent` names its location. -/
-def argRegs (k c : Nat) (ent : Nat → Bool) : Nat → List Operand → List Instr
-  | _, [] => []
-  | j, o :: os => (if ent j then argReg k c j j o else []) ++ argRegs k c ent (j + 1) os
-
-/-- The other caller-saved register arguments `j, j+1, …` that `ent` names, after the preserved
-registers below `n` are overwritten. -/
-def cLoads (k c n : Nat) (ent : Nat → Bool) : Nat → List Operand → List Instr
-  | _, [] => []
-  | j, o :: os => (if ent j && !isC k c o then argReg k c n j o else []) ++ cLoads k c n ent (j + 1) os
-
-/-- The parallel move of the caller-saved register arguments in caller-saved registers. -/
-abbrev cMoves (k c G : Nat) (args : List Operand) (ent : Nat → Bool) : List (Reg × Reg) :=
-  Sel.cMoves (loc k) 31 k c ent k (cArgs k c G args)
-
-/-- The sequential moves of the caller-saved register arguments, through `x9`. -/
-def cSeq (k c G : Nat) (args : List Operand) (ent : Nat → Bool) : Option (List (Reg × Reg)) :=
-  Sel.PMove.seq 9 (2 * c + 1) (cMoves k c G args ent)
-
 /-- A place a parallel move reads or writes: a register, or an operand in no register. -/
 abbrev Place := Sel.Place Reg
 
@@ -259,39 +219,6 @@ def emit (k c : Nat) : Place × Place → List Instr
   | (.inl d, .inr o) => ldTo k c d o
   | (.inr _, _) => []
 
-/-- The code of one move after a call: a copy into a register, or the store of a register into
-slot `x`, word `x - c`, which is word `x - c - bs` above the base `b`. -/
-def emitW (c : Nat) (b : Reg) (bs : Nat) : Place × Place → List Instr
-  | (.inl d, .inl r) => [mv d r]
-  | (.inr (.slot x), .inl r) => [.str .x r (.uimm b (BitVec.ofNat 12 (x - c - bs)))]
-  | _ => []
-
-/-- The moves of `ret`: operand `i` into `x_i`. -/
-abbrev retMoves (k c : Nat) (os : List Operand) : List (Place × Place) :=
-  Sel.retMoves (fun i => BitVec.ofNat 5 i) (place k c) 0 os
-
-/-- The moves after a call: `x_i` into location `d + i`, for `i < n`. -/
-abbrev resMoves (k c d n : Nat) : List (Place × Place) :=
-  Sel.resMoves (fun i => BitVec.ofNat 5 i) (place k c) d 0 n
-
-/-- The fuel of the result moves, which bounds their number: `n` moves and one more for each
-cycle, of which there are at most `n / 2`. -/
-def resFuel (n : Nat) : Nat := n + n / 2
-
-/-- The caller's moves of the returned words `x0, …` into the locations `d, …`, sequentialised
-through `x16`. In a program with a frame of more than 4,096 slots the slot words are addressed
-through `x15 := sp + 4096 ⌊(d - c) / 512⌋`, which `far` tells. -/
-def retR (k c : Nat) (far : Bool) (d n : Nat) : Option (List Instr) :=
-  (Sel.PMove.seq (.inl 16) (resFuel n) (resMoves k c d n)).map fun l =>
-    if far then
-      .addImm true false false 15 31 (BitVec.ofNat 12 ((d - c) / 512)) true ::
-        l.flatMap (emitW c 15 (512 * ((d - c) / 512)))
-    else l.flatMap (emitW c 31 0)
-
-/-- The moves of the returned operands into `x0, x1, …`, sequentialised through `x16`. -/
-def retLd (k c : Nat) (os : List Operand) : Option (List Instr) :=
-  (Sel.PMove.seq (.inl 16) (2 * os.length + 1) (retMoves k c os)).map (·.flatMap (emit k c))
-
 /-- The moves of a `write` or `read` of a buffer: the address from `x16` into `x1`, the
 descriptor `a` into `x0`, the length `l` into `x2` and the number into `x8`. -/
 abbrev memMoves (k c : Nat) (nr : UInt64) (a l : Operand) : List (Place × Place) :=
@@ -303,47 +230,83 @@ def memTail (k c : Nat) (nr : UInt64) (x : Nat) (a l : Operand) : Option (List I
   (Sel.PMove.seq (.inl 17) 9 (memMoves k c nr a l)).map fun ms =>
     ms.flatMap (emit k c) ++ [.svc 0] ++ stTo k c x 0
 
-/-- Load the `n` registers `x_r, …` from the words `o, o+1, …` above the base `b`. -/
-def ldWords (b : Reg) (o : Nat) : Nat → Nat → List Instr
-  | _, 0 => []
-  | r, n + 1 => .ldr .x (BitVec.ofNat 5 r) (.uimm b (BitVec.ofNat 12 o)) :: ldWords b (o + 1) (r + 1) n
+/-- The register selector's operations, with `x16` and `x17` as scratch registers. Operands and
+results go through `ldTo`, `src` and `stTo` over the locations, a binary operation is `binR` on
+any registers, and the system calls are those of `A64.selOps`. -/
+def selOps (k c : Nat) (mb : Bool) : Sel.Ops arch where
+  Reg := Reg
+  get r x := r.getZ x
+  r0 := 16
+  r1 := 17
+  op := .op
+  ld := ldTo k c
+  src := src k c
+  st := stTo k c
+  bin op d n m := binR d n m op
+  binRes _ d := d
+  preg := loc k
+  memX := memX k c mb
+  memXLen a off := (memX k c mb a off).length
+  ea r a off := if mb then r.x 29 + r.getZ (memIx k c a off).2 else r.getZ 16
+  ldW w d a off := [.ldr (size w) d (memAd k c mb a off)]
+  stW w r a off := [.str (size w) r (memAd k c mb a off)]
+  binI := binImm
+  stI w v a off := stImm w (memAd k c mb a off) v
+  ldOk r := r ≠ 31 ∧ r ≠ 29
+  stOk r := r ≠ 15
+  binOk n m := n ≠ 9 ∧ m ≠ 9
+  Ok t := t.regs.pc % 4 = 0
+  nums := LinuxNums.a64
+  nrR := 8
+  argR i := BitVec.ofNat 5 i
+  res := 0
+  trap := .svc 0
+  mv d r := [mv d r]
+  symA := symAddr
+  symLen := 2
+  rdPre x := stIs (x - c) 31 ++ A64.slotAddr 1 (x - c) ++ immIs 2 1 ++ immIs 8 63
+  rdFix x := ldIs 16 (.slot (x - c)) ++
+    [.addImm true true true 31 0 1 false, .csel .csinv true 16 16 31 .eq]
+  rdRes := 16
 
-/-- The saves of the location registers `x, x+1, …` (`n` of them) that `keep` names, each into
-word `x` of the callee frame at `x17`. -/
-def saves (keep : Nat → Bool) : Nat → Nat → List Instr
-  | _, 0 => []
-  | x, n + 1 => (if keep x then [.str .x (preg x) (.uimm 17 (BitVec.ofNat 12 x))] else []) ++
-      saves keep (x + 1) n
+/-- The base register of the result stores into the locations from `d` on: `x15` in a program
+with far frames, else `sp`. -/
+def resB (far : Bool) : Reg := if far then 15 else 31
 
-/-- The call sequence before `bl`: the callee frame's address into `x17` (its `frameW k c G`
-words), the saves of the
-registers `x19, …` (`x < min k G`) that `keep` names, the memory arguments, the preserved
-register arguments, and the caller-saved register arguments, by the parallel move of those in
-caller-saved registers and then the others. Of the callee's locations it writes only those that
-`ent` names. -/
-def callOps (k c G : Nat) (args : List Operand) (keep ent : Nat → Bool) : List Instr :=
-  frameI true 17 31 (Sel.frameW k c G) :: saves keep 0 (min k G) ++
-    argMems k c ent (min (k + c) G) ((padArgs G args).drop (min (k + c) G)) ++
-    argRegs k c ent 0 ((padArgs G args).take (min k G)) ++
-    ((cSeq k c G args ent).getD []).map (fun p => mv p.1 p.2) ++
-    cLoads k c (min k G) ent k (cArgs k c G args)
+/-- The word of the base `resB far` above `sp`. -/
+def resBs (c : Nat) (far : Bool) (d : Nat) : Nat := if far then 512 * ((d - c) / 512) else 0
 
-/-- The call sequence up to and including `bl g`. -/
-def callIs (k c : Nat) (g G : Nat) (args : List Operand) (keep ent : Nat → Bool) : List SI :=
-  ops (callOps k c G args keep ent) ++ [.fix .branch26 (.b true 0) (.sym (fnSym g))]
-
-/-- The block of a call to function `g`, whose code is `gf?`, with the argument words `args`, the
-results going to the locations from `d` on, and the save set `keep`, in a program whose frames
-are far, beyond 4,096 slots, when `far` holds. -/
-def callBlock (k c : Nat) (lvo : Option LiveSets) (far : Bool) (g : Nat) (args : List Operand)
-    (d : Nat) (keep : Nat → Bool) : Option Lin.Fn → Except String (List SI × List (String × List UInt8))
-  | none => .error "select: call to a missing function"
-  | some gf =>
-    if args.length ≤ gf.frame then
-      match (cSeq k c gf.frame args (Live.liveIn lvo g 0)).isSome, retR k c far d gf.ret.length with
-      | true, some rr => .ok (callIs k c g gf.frame args keep (Live.liveIn lvo g 0) ++ ops rr, [])
-      | _, _ => .error "select: no sequence for a parallel move of the arguments or results"
-    else .error "select: more arguments than the callee's frame"
+/-- arm64's call operations with `k` preserved and `c` caller-saved register locations, in a
+program whose frames are far, beyond 4,096 slots, when `far` holds. A callee's frame of `W` words
+is addressed through `x17 := sp - fsize W`, set before the call, and a word beyond the scaled
+12-bit offset through `x15`. `bl` leaves the return address in `x30`, and the callee's entry
+`sub sp, sp, #fsize W; str x30, [sp, #8W]` saves it in word `W` of its frame, followed by
+`adrp x29, mp_mem; add x29, x29, :lo12:mp_mem` with the option `memBase`. A return reloads `x30`
+from that word, frees the frame and returns through `x30`. Returned words travel in `x0 … x13`,
+and the moves of the arguments and of the returned words use `x9` and `x16` as temporaries. With
+far frames the caller stores the returned words through `x15 := sp + 4096 ⌊(d - c) / 512⌋`, set
+once before the stores into the locations from `d` on. Only those stores depend on `far`. -/
+def calls (k c : Nat) (mb far : Bool) : Sel.CallOps arch (selOps k c mb) where
+  pre W := [frameI true 17 31 W]
+  stC _ x r := farPre 15 17 x ++ [.str .x r (farA 15 17 x)]
+  ldC _ x r := farPre r 17 x ++ [.ldr .x r (farA r 17 x)]
+  ldF x r := ldIs r (.slot x)
+  srcA := srcZ k c
+  xfer g := .fix .branch26 (.b true 0) (.sym (fnSym g))
+  entry W := ops (entryIs W) ++ (if mb then symAddr 29 memSym else [])
+  tail W := ldIs 30 (.slot W) ++ [frameI false 31 31 W, .ret 30]
+  resR i := BitVec.ofNat 5 i
+  maxRet := 14
+  tmpA := (9 : Reg)
+  tmpR := (16 : Reg)
+  resPre d :=
+    if far then [.addImm true false false 15 31 (BitVec.ofNat 12 ((d - c) / 512)) true] else []
+  stR d x r := [.str .x r (.uimm (resB far) (BitVec.ofNat 12 (x - c - resBs c far d)))]
+  CBase lo j' W r := r.x 17 = Sel.wa lo j' ∧ r.x 31 = Sel.wa lo (j' + A64.fw W) ∧ W < maxFrame
+  cbRegs := [(17 : Reg)]
+  RaAt lo j' W t ra := t.regs.x 30 = ra ∧ t.regs.x 31 = Sel.wa lo (j' + A64.fw W) ∧ W < maxFrame
+  RBase lo jc d r := r.x 31 % 16 = 0 ∧
+    (far = true → (d - c) / 512 < 4096 → r.x 15 = Sel.wa lo (jc + 512 * ((d - c) / 512)))
 
 /-- The block of one Lin instruction, with the data it adds to the image. -/
 def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (P : Lin.Prog) (i pc : Nat) (fn : Lin.Fn) :
@@ -364,14 +327,9 @@ def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (P : Lin.Prog)
     let (cc, rc) := src k c 16 o
     .ok (ops cc ++ [.fix .cond19 (.cbz true false rc 0) (.label l)], [])
   | .jcmp cs l => (brOps k c).jcmpBlock (mb.jumps && Sel.jumpSilent fn.code pc l) cs l
-  | .call g args d => callBlock k c lvo (farProg P) g args d (Live.callKeep lvo P i pc g d args) P.funs[g]?
-  | .ret =>
-    match retLd k c fn.ret with
-    | none => .error "select: no sequence for the parallel move of the returned words"
-    | some rl =>
-      .ok (ops (rl ++ ldWords 31 0 19 (min k fn.frame) ++
-        ldIs 30 (.slot (Sel.frameW k c fn.frame)) ++ [frameI false 31 31 (Sel.frameW k c fn.frame),
-        .ret 30]), [])
+  | .call g args d => (calls k c mb (farProg P)).callBlock k c g args d
+      (Live.callKeep lvo P i pc g d args) (Live.liveIn lvo g 0) P.funs[g]?
+  | .ret => (calls k c mb (farProg P)).retBlock k c fn
   | .ext sym nr x args =>
     match sym, nr, args with
     | "exit", true, [.word a] => .ok (ops (ldTo k c 0 a ++ immIs 8 93 ++ [.svc 0] ++ stTo k c x 0), [])
@@ -403,7 +361,7 @@ sets `lvo`. With caller-saved locations a function returns at most four words, i
 which are no location's registers. -/
 def selector (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) : Sel.Selector arch where
   instr := selInstr k c mb lvo
-  entry fn := ops (entryIs (Sel.frameW k c fn.frame)) ++ (if mb then symAddr 29 memSym else [])
+  entry fn := (calls k c mb false).entry (Sel.frameW k c fn.frame)
   fnOk fn := A64.fnOk fn && k ≤ 10 && c ≤ 14 && (c == 0 || fn.ret.length ≤ 4)
 
 /-- The register classes of arm64 for the allocator. A call destroys every caller-saved
@@ -436,11 +394,12 @@ def instrs (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (P : Lin.Prog) (
     (ins : Lin.Instr) : Nat :=
   match ins with
   | .call g args d =>
-    (callIs k c g (Sel.calleeFrame P g) args (Live.callKeep lvo P i pc g d args)
+    ((calls k c mb (farProg P)).callIs k c g (Sel.calleeFrame P g) args (Live.callKeep lvo P i pc g d args)
       (Live.liveIn lvo g 0)).length +
       entryLen (Sel.frameW k c (Sel.calleeFrame P g)) + (if mb then 2 else 0)
-  | .ret => (match selInstr k c mb none P 0 0 fn .ret with | .ok (b, _) => b.length | .error _ => 0) +
-      resFuel fn.ret.length + (if farProg P then 1 else 0)
+  | .ret => (match (calls k c mb (farProg P)).retBlock k c fn with
+      | .ok (b, _) => b.length | .error _ => 0) +
+      Sel.CallOps.resFuel fn.ret.length + (if farProg P then 1 else 0)
   | .ext "exit" true _ [.word a] => (ldTo k c 0 a).length + 2
   | .ext "write" false x [.word a, .bytes bs] => (ldTo k c 0 a).length + 2 +
       (immIs 2 (UInt64.ofNat bs.length) ++ immIs 8 64 ++ [Instr.svc 0] ++ stTo k c x 0).length
@@ -471,9 +430,10 @@ arrays `fs` of the functions, `frs` of their frames and `rls` of their returned 
 a jump is silent from the tick prefixes `T`. -/
 def selInstrArr (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (far : Bool)
     (T : Array (Array Nat)) (fs : Array Lin.Fn) (frs rls : Array Nat) (P : Lin.Prog) (i pc : Nat)
-    (fn : Lin.Fn) : Lin.Instr → Except String (List SI × List (String × List UInt8))
-  | .call g args d => callBlock k c lvo far g args d
-      (Live.keepCall lvo i pc (Lin.natAt frs i) d (Lin.natAt rls g) args) fs[g]?
+    (fn : Lin.Fn) : Lin.Instr → Except String (List arch.SInstr × List (String × List UInt8))
+  | .call g args d => (calls k c mb far).callBlock k c g args d
+      (Live.keepCall lvo i pc (Lin.natAt frs i) d (Lin.natAt rls g) args) (Live.liveIn lvo g 0) fs[g]?
+  | .ret => (calls k c mb far).retBlock k c fn
   | ins => match Sel.jumpLabel ins with
     | some l =>
       if mb.jumps && Sel.jumpSilentAt T i pc l then .ok ([], [])
@@ -513,11 +473,11 @@ def instrsArr (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (far : Bool)
     (T : Array (Array Nat)) (frs rls : Array Nat) (P : Lin.Prog) (i pc : Nat) (fn : Lin.Fn) :
     Lin.Instr → Nat
   | .call g args d =>
-    (callIs k c g (Lin.natAt frs g) args (Live.keepCall lvo i pc (Lin.natAt frs i) d (Lin.natAt rls g) args)
-      (Live.liveIn lvo g 0)).length +
+    ((calls k c mb far).callIs k c g (Lin.natAt frs g) args
+      (Live.keepCall lvo i pc (Lin.natAt frs i) d (Lin.natAt rls g) args) (Live.liveIn lvo g 0)).length +
       entryLen (Sel.frameW k c (Lin.natAt frs g)) + (if mb then 2 else 0)
-  | .ret => (match selInstr k c mb none P 0 0 fn .ret with | .ok (b, _) => b.length | .error _ => 0) +
-      resFuel fn.ret.length + (if far then 1 else 0)
+  | .ret => (match (calls k c mb far).retBlock k c fn with | .ok (b, _) => b.length | .error _ => 0) +
+      Sel.CallOps.resFuel fn.ret.length + (if far then 1 else 0)
   | ins => match Sel.jumpLabel ins with
     | some l =>
       if mb.jumps && Sel.jumpSilentAt T i pc l then 0 else instrs k c { mb with jumps := false } lvo P i pc fn ins

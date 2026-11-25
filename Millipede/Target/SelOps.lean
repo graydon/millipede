@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Target.SelCases
+public import Millipede.Target.SelCode
 
 @[expose] public section
 
@@ -43,74 +44,11 @@ namespace Millipede.Sel
 
 open Flat (Operand BinOp)
 
-/-- The operations that an ISA's selected code for frame-local instructions is made of. -/
-structure Ops (A : Asm.Arch) where
-  Reg : Type
-  deq : DecidableEq Reg := by infer_instance
-  get : A.isa.Regs → Reg → UInt64
-  r0 : Reg
-  r1 : Reg
-  /-- An instruction without references, as an Asm instruction. -/
-  op : A.isa.Instr → A.SInstr
-  /-- Puts an operand into a given register. -/
-  ld : Reg → Operand → List A.isa.Instr
-  /-- Puts an operand into some register, and returns the code and the register. -/
-  src : Reg → Operand → List A.isa.Instr × Reg
-  /-- Puts a register into a location. -/
-  st : Nat → Reg → List A.isa.Instr
-  /-- Puts `n op m` into `binRes op d`. -/
-  bin : BinOp → Reg → Reg → Reg → List A.isa.Instr
-  binRes : BinOp → Reg → Reg
-  /-- The registers besides the destination that `bin op` may destroy, such as a division's. -/
-  binKill : BinOp → List Reg := fun _ => []
-  /-- The register of register location `x`. -/
-  preg : Nat → Reg
-  /-- The address code of a `load` or `store` of the data address `o + off`, and its length
-  once resolved. -/
-  memX : Operand → UInt64 → List A.SInstr
-  memXLen : Operand → UInt64 → Nat
-  /-- The machine address that the accesses after `memX o off` reach in a register file. -/
-  ea : A.isa.Regs → Operand → UInt64 → UInt64
-  /-- Load from and store to the address that `memX o off` set up, at a width, into or from a
-  register. -/
-  ldW : Flat.Width → Reg → Operand → UInt64 → List A.isa.Instr
-  stW : Flat.Width → Reg → Operand → UInt64 → List A.isa.Instr
-  /-- An immediate form of `bin`, which puts `n op w` into `binRes op d`, where the ISA has one. -/
-  binI : BinOp → Reg → Reg → UInt64 → Option (List A.isa.Instr)
-  /-- An immediate form of `stW`, which stores `v` to the address `memX o off` set up, where the
-  ISA has one. -/
-  stI : Flat.Width → UInt64 → Operand → UInt64 → Option (List A.isa.Instr)
-  /-- The registers `ld` may load and `st` may store, and the operand registers of `bin`. -/
-  ldOk : Reg → Prop
-  stOk : Reg → Prop
-  binOk : Reg → Reg → Prop
-  /-- An invariant of the states the code runs through. -/
-  Ok : MState A.isa.Regs → Prop
-  /-- The Linux system calls: the numbers, the registers of the number, the arguments and the
-  result, and the system-call instruction. -/
-  nums : LinuxNums
-  nrR : Reg
-  argR : Nat → Reg
-  res : Reg
-  trap : A.isa.Instr
-  /-- `mv d s` copies register `s` into `d`. -/
-  mv : Reg → Reg → List A.isa.Instr
-  /-- Puts the address of a symbol into a register, with the code's length once resolved. -/
-  symA : Reg → String → List A.SInstr
-  symLen : Nat
-  /-- The code of `read(fd, slot x, 1)` between the descriptor and the trap, which clears the
-  slot and sets up its address, the length and the number, and the code after the trap, which
-  puts the call's value into `rdRes`. -/
-  rdPre : Nat → List A.isa.Instr
-  rdFix : Nat → List A.isa.Instr
-  rdRes : Reg
 
 variable {A : Asm.Arch}
 
 namespace Ops
 variable (O : Ops A) (k : Nat)
-
-instance : DecidableEq O.Reg := O.deq
 
 /-- The register a result for location `x` is computed in. -/
 def dst (x : Nat) : O.Reg := if x < k then O.preg x else O.r0

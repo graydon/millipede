@@ -37,6 +37,9 @@ open A64
     (ops l).map (Asm.WSI.ren f) = ops l := by
   simp [ops, Asm.WSI.ren]
 
+@[simp] theorem ren_comp_op (f : String → String) :
+    Asm.WSI.ren f ∘ (Asm.WSI.op : A64.Instr → A64.SI) = Asm.WSI.op := rfl
+
 theorem memX_ren {f g : String → String} (h : f Sel.memSym = g Sel.memSym) (k c : Nat) (mb : Bool)
     (a : Flat.Operand) (off : UInt64) :
     (memX k c mb a off).map (Asm.WSI.ren f) = (memX k c mb a off).map (Asm.WSI.ren g) := by
@@ -56,6 +59,8 @@ def SI.ren (f : String → String) : SI → SI
 
 @[simp] theorem ops_ren (f : String → String) (l : List Instr) : (ops l).map (SI.ren f) = ops l := by
   simp [ops, SI.ren]
+
+@[simp] theorem ren_comp_op (f : String → String) : SI.ren f ∘ SI.op = SI.op := rfl
 
 theorem memX_ren {f g : String → String} (h : f Sel.memSym = g Sel.memSym) (k c : Nat) (mb : Bool)
     (a : Flat.Operand) (off : UInt64) : (memX k c mb a off).map (SI.ren f) = (memX k c mb a off).map (SI.ren g) := by
@@ -91,24 +96,35 @@ theorem brBlock_ren {A : Asm.Arch} {R : Type} (B : Sel.BrOps A R)
     cases B.jcmpIs l cs <;> cases cs <;> simp [Except.map, renB]
   · simp [Sel.BrOps.jcmpBlock, Except.map, renB]
 
+set_option allowUnsafeReducibility true in
+attribute [local reducible] X64.isa A64.isa A64.W Asm.wordArch
+
 /-- On x64, the block of a call is the same after renaming for two callees with the same frame,
 returned words and live set at the entry, when the renamings agree on the callees' names. -/
-theorem x64_callBlock_ren (k c : Nat) {lvo lvo' : Option LiveSets} {g g' : Nat}
+theorem x64_callBlock_ren (k c : Nat) (mb : Sel.Flags) {lvo lvo' : Option LiveSets} {g g' : Nat}
     (a : List Flat.Operand) (d : Nat) (keep : Nat → Bool) {gf gf' : Option Lin.Fn}
     {ρ ρ' : String → String} (hg : gf'.map (fun f => (f.frame, f.ret.length)) =
       gf.map (fun f => (f.frame, f.ret.length)))
     (hl : RegAlloc.Live.liveIn lvo' g' 0 = RegAlloc.Live.liveIn lvo g 0)
     (hs : ρ' (Sel.fnSym g') = ρ (Sel.fnSym g)) :
-    (X64.callBlock k c lvo' g' a d keep gf').map (renB X64.SI.ren ρ') =
-      (X64.callBlock k c lvo g a d keep gf).map (renB X64.SI.ren ρ) := by
+    ((X64.calls k c mb).callBlock k c g' a d keep (RegAlloc.Live.liveIn lvo' g' 0) gf').map
+        (renB X64.SI.ren ρ') =
+      ((X64.calls k c mb).callBlock k c g a d keep (RegAlloc.Live.liveIn lvo g 0) gf).map
+        (renB X64.SI.ren ρ) := by
   cases gf <;> cases gf' <;> simp only [Option.map_none, Option.map_some, reduceCtorEq,
     Option.some.injEq, Prod.mk.injEq] at hg
   · rfl
   rename_i f f'
-  simp only [X64.callBlock, hl, hg.1, hg.2]
+  simp only [Sel.CallOps.callBlock, hl, hg.1, hg.2]
   split
-  · split <;> simp [Except.map, renB, X64.callIs, X64.SI.ren, Asm.Ref.ren, hs]
+  · split <;> simp [Except.map, renB, Sel.CallOps.callIs, X64.calls, X64.selOps,
+      X64.SI.ren, Asm.Ref.ren, hs]
   · rfl
+
+/-- On x64, renaming leaves the block of a `ret` unchanged. -/
+theorem x64_retBlock_ren (k c : Nat) (mb : Sel.Flags) (fn : Lin.Fn) (ρ : String → String) :
+    ((X64.calls k c mb).retBlock k c fn).map (renB X64.SI.ren ρ) = (X64.calls k c mb).retBlock k c fn := by
+  unfold Sel.CallOps.retBlock; split <;> simp [Except.map, renB, X64.selOps]
 
 /-- On x64, the selected code of a renamed instruction of a renamed function, renamed by `ρ'`, is
 the code its module selects from the arrays of its view, renamed by `ρ`, when the renamings agree on
@@ -123,7 +139,10 @@ theorem x64_selInstr_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv'
   cases x with
   | call g a d =>
     simp only [X64.selInstr, X64.selInstrArr, Lin.Instr.ren, H.keep hx, List.getElem?_toArray]
-    exact x64_callBlock_ren k c a d _ (H.callee g a d hx).1 (H.liveIn_g hx) (hfun g a d hx)
+    exact x64_callBlock_ren k c mb a d _ (H.callee g a d hx).1 (H.liveIn_g hx) (hfun g a d hx)
+  | ret =>
+    simp only [X64.selInstr, X64.selInstrArr, Sel.jumpLabel, Lin.Instr.ren, x64_retBlock_ren]
+    rfl
   | ext s nr y as =>
     simp only [X64.selInstr, X64.selInstrArr, Sel.jumpLabel, Lin.Instr.ren]
     split <;> (try split) <;> simp [Except.map, renB, X64.SI.ren, Asm.Ref.ren, hdat, X64.memAddrR, hmem]
@@ -140,28 +159,37 @@ theorem x64_selInstr_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv'
       first | rw [(h _ []).2] | rw [(h _ _).1]
     · rfl
   | _ =>
-    simp only [X64.selInstr, X64.selInstrArr, Sel.jumpLabel, Lin.Instr.ren, Lin.Fn.renN]
+    simp only [X64.selInstr, X64.selInstrArr, Sel.jumpLabel, Lin.Instr.ren]
     all_goals (try split) <;> (try split) <;>
       simp [Except.map, renB, X64.memX_ren hmem, List.map_append]
 
 /-- On arm64, the block of a call is the same after renaming for two callees with the same frame,
 returned words and live set at the entry, when the renamings agree on the callees' names. -/
-theorem a64_callBlock_ren (k c : Nat) {lvo lvo' : Option LiveSets} (far : Bool) {g g' : Nat}
+theorem a64_callBlock_ren (k c : Nat) {lvo lvo' : Option LiveSets} (mb far : Bool) {g g' : Nat}
     (a : List Flat.Operand) (d : Nat) (keep : Nat → Bool) {gf gf' : Option Lin.Fn}
     {ρ ρ' : String → String} (hg : gf'.map (fun f => (f.frame, f.ret.length)) =
       gf.map (fun f => (f.frame, f.ret.length)))
     (hl : RegAlloc.Live.liveIn lvo' g' 0 = RegAlloc.Live.liveIn lvo g 0)
     (hs : ρ' (Sel.fnSym g') = ρ (Sel.fnSym g)) :
-    (RegAlloc.A64Reg.callBlock k c lvo' far g' a d keep gf').map (renB Asm.WSI.ren ρ') =
-      (RegAlloc.A64Reg.callBlock k c lvo far g a d keep gf).map (renB Asm.WSI.ren ρ) := by
+    ((RegAlloc.A64Reg.calls k c mb far).callBlock k c g' a d keep (RegAlloc.Live.liveIn lvo' g' 0)
+        gf').map (renB Asm.WSI.ren ρ') =
+      ((RegAlloc.A64Reg.calls k c mb far).callBlock k c g a d keep (RegAlloc.Live.liveIn lvo g 0)
+        gf).map (renB Asm.WSI.ren ρ) := by
   cases gf <;> cases gf' <;> simp only [Option.map_none, Option.map_some, reduceCtorEq,
     Option.some.injEq, Prod.mk.injEq] at hg
   · rfl
   rename_i f f'
-  simp only [RegAlloc.A64Reg.callBlock, hl, hg.1, hg.2]
+  simp only [Sel.CallOps.callBlock, hl, hg.1, hg.2]
   split
-  · split <;> simp [Except.map, renB, RegAlloc.A64Reg.callIs, Asm.WSI.ren, Asm.Ref.ren, hs]
+  · split <;> simp [Except.map, renB, Sel.CallOps.callIs, RegAlloc.A64Reg.calls,
+      RegAlloc.A64Reg.selOps, Asm.WSI.ren, Asm.Ref.ren, hs]
   · rfl
+
+/-- On arm64, renaming leaves the block of a `ret` unchanged. -/
+theorem a64_retBlock_ren (k c : Nat) (mb far : Bool) (fn : Lin.Fn) (ρ : String → String) :
+    ((RegAlloc.A64Reg.calls k c mb far).retBlock k c fn).map (renB Asm.WSI.ren ρ) =
+      (RegAlloc.A64Reg.calls k c mb far).retBlock k c fn := by
+  unfold Sel.CallOps.retBlock; split <;> simp [Except.map, renB, RegAlloc.A64Reg.selOps]
 
 /-- On arm64, the selected code of a renamed instruction of a renamed function, renamed by `ρ'`,
 is the code its module selects from the arrays of its view, renamed by `ρ`, when no frame of `P'`
@@ -179,7 +207,11 @@ theorem a64_selInstr_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv'
   | call g a d =>
     simp only [RegAlloc.A64Reg.selInstr, RegAlloc.A64Reg.selInstrArr, Lin.Instr.ren, H.keep hx,
       List.getElem?_toArray, hfar]
-    exact a64_callBlock_ren k c false a d _ (H.callee g a d hx).1 (H.liveIn_g hx) (hfun g a d hx)
+    exact a64_callBlock_ren k c mb false a d _ (H.callee g a d hx).1 (H.liveIn_g hx) (hfun g a d hx)
+  | ret =>
+    simp only [RegAlloc.A64Reg.selInstr, RegAlloc.A64Reg.selInstrArr, Lin.Instr.ren, hfar]
+    erw [a64_retBlock_ren, a64_retBlock_ren]
+    rfl
   | ext s nr y as =>
     simp only [RegAlloc.A64Reg.selInstr, RegAlloc.A64Reg.selInstrArr, Sel.jumpLabel, Lin.Instr.ren]
     split <;> (try split) <;> simp [Except.map, renB, Asm.WSI.ren, Asm.Ref.ren, hdat,
@@ -206,7 +238,7 @@ theorem a64_selInstr_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv'
       all_goals simp_all [Except.map, renB, Asm.WSI.ren, Asm.Ref.ren]
   | _ =>
     simp only [RegAlloc.A64Reg.selInstr, RegAlloc.A64Reg.selInstrArr, Sel.jumpLabel,
-      Lin.Instr.ren, Lin.Fn.renN]
+      Lin.Instr.ren]
     all_goals (try split) <;> (try split) <;>
       simp [Except.map, renB, RegAlloc.A64Reg.memX_ren hmem, List.map_append]
 

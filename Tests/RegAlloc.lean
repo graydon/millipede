@@ -284,7 +284,7 @@ def runMv (f : Nat → Nat) : List A64.Instr → Nat → Nat
   | _ :: is => runMv f is
 
 /-- `ret` of locations 11 and 10, which are `x1` and `x0` with 14 caller-saved locations. -/
-def swapRet : List A64.Instr := (RegAlloc.A64Reg.retLd 0 14 [.slot 11, .slot 10]).getD []
+def swapRet : List A64.Instr := ((RegAlloc.A64Reg.calls 0 14 true false).retLd 0 14 [.slot 11, .slot 10]).getD []
 
 #guard swapRet.length == 3
 #guard runMv id swapRet 0 == 1 && runMv id swapRet 1 == 0
@@ -312,7 +312,7 @@ def xId : X64.Reg → Nat
 /-- x64 `ret` of three words whose operands are in `rsi`, `rdx` and `rdi` (locations 4, 5, 3 with
 six caller-saved locations), results 2, 3, 4 being `rdx`, `rsi`, `rdi`: a cycle. -/
 def swapRetX : List X64.Instr :=
-  (X64.retLd 0 6 [.imm 7, .imm 8, .slot 4, .slot 5, .slot 3]).getD []
+  ((X64.calls 0 6 {}).retLd 0 6 [.imm 7, .imm 8, .slot 4, .slot 5, .slot 3]).getD []
 
 #guard runMvX xId swapRetX .rdx == xId .rsi && runMvX xId swapRetX .rsi == xId .rdx &&
   runMvX xId swapRetX .rdi == xId .rdi

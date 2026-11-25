@@ -197,7 +197,7 @@ theorem sim_entry (hsel : select k c P mb = .ok A) {ω : Oracle} {m₀ : State}
   · show m₂.regs.rip = m₀.regs.rip + UInt64.ofNat (f.labelOff 0)
     rw [hrip2]
     simp only [Asm.Fn.labelOff, hsf.entry, Asm.blocksOff, Nat.add_zero, selector, hW]
-    simp [Asm.seqSize, SI.size, UInt64.ofNat_add, UInt64.add_assoc]
+    simp [calls, Asm.seqSize, SI.size, UInt64.ofNat_add, UInt64.add_assoc]
   · show Frames (conv k c mb) P A σ lo N m₂.mem P.main Flat.Frame.zero [] (N - W) _
     refine ⟨show N - W + Sel.frameW k c (calleeFrame P P.main) = N by
       rw [calleeFrame_eq hfn, hW]; omega, fun x hx => ?_⟩

@@ -118,8 +118,8 @@ theorem a64_instrs_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv' i
   cases x with
   | call g a d =>
     simp only [Lin.Instr.ren, RegAlloc.A64Reg.instrs, RegAlloc.A64Reg.instrsArr, H.keep hx,
-      H.frame_g hx, H.liveIn_g hx, Sel.natAt_frames_eq]
-    simp [RegAlloc.A64Reg.callIs]
+      H.frame_g hx, H.liveIn_g hx, Sel.natAt_frames_eq, hfar]
+    simp [Sel.CallOps.callIs]
   | ret => simp only [Lin.Instr.ren, RegAlloc.A64Reg.instrs, RegAlloc.A64Reg.instrsArr, hfar]; rfl
   | jmp l => simp [RegAlloc.A64Reg.instrs, RegAlloc.A64Reg.instrsArr, Sel.jumpLabel,
       Sel.jumpSilentAt_eq H.self, Lin.Instr.ren, Lin.Fn.renN, jumpSilent_ren]

@@ -366,9 +366,6 @@ slot `x` is word `j + x`, the saved `x30` is word `j + F`, and the caller's fram
 `j + fw F`. The saved `x30` of a suspended activation is the address right after the `bl` of its
 call block. -/
 
-/-- The number of words of a frame of `F` slots. -/
-def fw (F : Nat) : Nat := fsize F / 8
-
 theorem fw_gt (F : Nat) : F < fw F := by unfold fw fsize; split <;> omega
 
 section Rel

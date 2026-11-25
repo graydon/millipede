@@ -87,7 +87,7 @@ theorem entry_ok (k c : Nat) (mb : Sel.Flags) (hk : k ≤ 10 ∧ c ≤ 14) (P : 
     · show t.regs.pc = m₀.regs.pc + UInt64.ofNat (f.labelOff 0)
       rw [hpc, hlen, Asm.Fn.labelOff, hsf.entry]
       obtain ⟨b, _⟩ := mb
-      cases b <;> simp [Asm.blocksOff, selector, A64.seqSize_si, A64.ops, List.length_map,
+      cases b <;> simp [Asm.blocksOff, selector, calls, A64.seqSize_si, A64.ops, List.length_map,
         A64.symAddr, hW] <;> omega
     · show _ ∧ _
       rw [show Sel.calleeFrame P P.init.fn = fn.frame from Sel.calleeFrame_eq hfn]

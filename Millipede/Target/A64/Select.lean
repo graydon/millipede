@@ -70,6 +70,9 @@ rounded up to 16, and from 510 slots on up to whole 4 KiB, so that `sub sp, sp, 
 instruction. -/
 def fsize (F : Nat) : Nat := if F < 510 then 16 * ((F + 2) / 2) else 4096 * ((8 * F + 4103) / 4096)
 
+/-- The number of words of a frame of `F` slots. -/
+def fw (F : Nat) : Nat := fsize F / 8
+
 /-- The arm64 frame model, under which an activation of `w` slots takes `fsize w` bytes. -/
 def φ : FrameModel := ⟨fsize, fun h => by unfold fsize; split <;> split <;> omega⟩
 

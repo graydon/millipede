@@ -46,15 +46,6 @@ def ldAll (O : Ops A) (L : List (O.Reg × Operand)) : List A.isa.Instr :=
 @[simp] theorem ldAll_cons (O : Ops A) (r : O.Reg) (o : Operand) (L : List (O.Reg × Operand)) :
     O.ldAll ((r, o) :: L) = O.ld r o ++ O.ldAll L := rfl
 
-/-- The place of operand `o` with `k` register locations: its register for a register location. -/
-abbrev place (O : Ops A) (k : Nat) : Operand → Place O.Reg := Sel.place O.preg k
-
-/-- The code of one move into a register: a copy from a register, or a load of an operand. -/
-def emit (O : Ops A) : Place O.Reg × Place O.Reg → List A.isa.Instr
-  | (.inl d, .inl r) => O.mv d r
-  | (.inl d, .inr o) => O.ld d o
-  | (.inr _, _) => []
-
 /-- The value at a place in registers `t`: a register's, or an operand's in frame `fr`. -/
 def view (O : Ops A) (fr : Flat.Frame) (t : A.isa.Regs) : Place O.Reg → UInt64
   | .inl r => O.get t r

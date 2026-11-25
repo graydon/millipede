@@ -254,3 +254,4 @@ public import Millipede.Lib.SliceView
 public import Millipede.Object.PruneSel
 public import Millipede.Target.A64.MacLib
 public import Millipede.Core.Word
+public import Millipede.Target.SelCode

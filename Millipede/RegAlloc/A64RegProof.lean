@@ -43,7 +43,7 @@ def conv (k c : Nat) (mb : Bool) : Sel.Conv A64.arch where
   next F := fw (Sel.frameW k c F)
   last F := fw (Sel.frameW k c F)
   retOff P i pc g args d :=
-    4 * (callIs k c 0 (Sel.calleeFrame P g) args (Live.callKeep (Live.of P) P i pc g d args)
+    4 * ((calls k c mb (A64.farProg P)).callIs k c 0 (Sel.calleeFrame P g) args (Live.callKeep (Live.of P) P i pc g d args)
       (Live.liveIn (Live.of P) g 0)).length
   dtop := 0
   ok a lo j := a % 4 = 0 ∧ lo % 16 = 0 ∧ j % 2 = 0
@@ -343,45 +343,6 @@ theorem run_src (hM : Sel.MatchAt (conv k c mb) P AP σ lo N s m fn f a j) (hk :
 end Operands
 
 /-! ## The operations (`Sel.Ops`) -/
-
-/-- The register selector's operations, with `x16` and `x17` as scratch registers. Operands and
-results go through `ldTo`, `src` and `stTo` over the locations, a binary operation is `binR` on
-any registers, and the system calls are those of `A64.selOps`. -/
-def selOps (k c : Nat) (mb : Bool) : Sel.Ops arch where
-  Reg := Reg
-  get r x := r.getZ x
-  r0 := 16
-  r1 := 17
-  op := .op
-  ld := ldTo k c
-  src := src k c
-  st := stTo k c
-  bin op d n m := binR d n m op
-  binRes _ d := d
-  preg := loc k
-  memX := memX k c mb
-  memXLen a off := (memX k c mb a off).length
-  ea r a off := if mb then r.x 29 + r.getZ (memIx k c a off).2 else r.getZ 16
-  ldW w d a off := [.ldr (size w) d (memAd k c mb a off)]
-  stW w r a off := [.str (size w) r (memAd k c mb a off)]
-  binI := binImm
-  stI w v a off := stImm w (memAd k c mb a off) v
-  ldOk r := r ≠ 31 ∧ r ≠ 29
-  stOk r := r ≠ 15
-  binOk n m := n ≠ 9 ∧ m ≠ 9
-  Ok t := t.regs.pc % 4 = 0
-  nums := LinuxNums.a64
-  nrR := 8
-  argR i := BitVec.ofNat 5 i
-  res := 0
-  trap := .svc 0
-  mv d r := [mv d r]
-  symA := symAddr
-  symLen := 2
-  rdPre x := stIs (x - c) 31 ++ A64.slotAddr 1 (x - c) ++ immIs 2 1 ++ immIs 8 63
-  rdFix x := ldIs 16 (.slot (x - c)) ++
-    [.addImm true true true 31 0 1 false, .csel .csinv true 16 16 31 .eq]
-  rdRes := 16
 
 theorem fnOk_iff {k c : Nat} {fn : Lin.Fn} :
     (selector k c mb lvo).fnOk fn = true ↔

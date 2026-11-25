@@ -8,20 +8,10 @@ public import Millipede.Target.SelCall
 /-!
 # arm64's call operations
 
-arm64 addresses a callee's frame of `W` words through `x17 := sp - fsize W`, which `sub x17, sp`
-sets before the call, and a word beyond the scaled 12-bit offset through `x15`. `bl` leaves the
-return address in `x30`, and the callee's entry `sub sp, sp, #fsize W; str x30, [sp, #8W]` saves
-it in word `W` of its frame, followed by `adrp x29, mp_mem; add x29, x29, :lo12:mp_mem` with the
-option `memBase`. A return reloads `x30` from that word, frees the frame and returns through
-`x30`. Returned words travel in `x0 … x13`, and the moves of the arguments and of the returned
-words use `x9` and `x16` as temporaries. In a program with a frame of more than 4,096 slots the
-caller stores the returned words through `x15 := sp + 4096 ⌊(d - c) / 512⌋`, set once before
-the stores into the locations from `d` on.
-
-This module gives these pieces as the call operations `calls k c mb far` and proves their laws,
-`calls_laws`, against the selector's own definitions, so the selected code is the code the shared
-proofs of `call` and `ret` speak about. With them, `cases` collects every case of the simulation
-proof of the register selector.
+The selector builds its call and return blocks from arm64's call operations `calls k c mb far`,
+and this module proves their laws, `calls_laws`, so the shared proofs of `call` and `ret` hold of
+the selected code. With them, `cases` collects every case of the simulation proof of the register
+selector.
 -/
 
 namespace Millipede.RegAlloc.A64Reg
@@ -33,134 +23,6 @@ open Sel (fnSym memSym)
 
 set_option allowUnsafeReducibility true in
 attribute [local reducible] A64.isa A64.W Asm.wordArch
-
-/-- The base register of the result stores into the locations from `d` on: `x15` in a program
-with far frames, else `sp`. -/
-def resB (far : Bool) : Reg := if far then 15 else 31
-
-/-- The word of the base `resB far` above `sp`. -/
-def resBs (c : Nat) (far : Bool) (d : Nat) : Nat := if far then 512 * ((d - c) / 512) else 0
-
-/-- arm64's call operations with `k` preserved and `c` caller-saved register locations, in a
-program whose frames are far, beyond 4,096 slots, when `far` holds. -/
-def calls (k c : Nat) (mb : Sel.Flags) (far : Bool) : Sel.CallOps arch (selOps k c mb) where
-  pre W := [frameI true 17 31 W]
-  stC _ x r := farPre 15 17 x ++ [.str .x r (farA 15 17 x)]
-  ldC _ x r := farPre r 17 x ++ [.ldr .x r (farA r 17 x)]
-  ldF x r := ldIs r (.slot x)
-  srcA := srcZ k c
-  xfer g := .fix .branch26 (.b true 0) (.sym (fnSym g))
-  entry W := ops (entryIs W) ++ (if mb then symAddr 29 memSym else [])
-  tail W := ldIs 30 (.slot W) ++ [frameI false 31 31 W, .ret 30]
-  resR i := BitVec.ofNat 5 i
-  maxRet := 14
-  tmpA := (9 : Reg)
-  tmpR := (16 : Reg)
-  resPre d :=
-    if far then [.addImm true false false 15 31 (BitVec.ofNat 12 ((d - c) / 512)) true] else []
-  stR d x r := [.str .x r (.uimm (resB far) (BitVec.ofNat 12 (x - c - resBs c far d)))]
-  CBase lo j' W r := r.x 17 = Sel.wa lo j' ∧ r.x 31 = Sel.wa lo (j' + fw W) ∧ W < maxFrame
-  cbRegs := [(17 : Reg)]
-  RaAt lo j' W t ra := t.regs.x 30 = ra ∧ t.regs.x 31 = Sel.wa lo (j' + fw W) ∧ W < maxFrame
-  RBase lo jc d r := r.x 31 % 16 = 0 ∧
-    (far = true → (d - c) / 512 < 4096 → r.x 15 = Sel.wa lo (jc + 512 * ((d - c) / 512)))
-
-section Eq
-variable (k c : Nat) (mb : Sel.Flags) (far : Bool)
-
-theorem calls_saves (W : Nat) (keep : Nat → Bool) :
-    ∀ x n, x + n ≤ k → k ≤ 10 → (calls k c mb far).saves W keep x n = saves keep x n
-  | _, 0, _, _ => rfl
-  | x, n + 1, h, hk => by
-    simp only [Sel.CallOps.saves, saves, calls_saves W keep (x + 1) n (by omega) hk]
-    show (if keep x then farPre 15 17 x ++ [.str .x (loc k x) (farA 15 17 x)] else []) ++ _ = _
-    simp [loc_of_lt (show x < k by omega), farPre, farA, show x < 4096 by omega]
-
-theorem calls_argMems (W : Nat) (ent : Nat → Bool) :
-    ∀ (l : Nat) (os : List Operand),
-      (calls k c mb far).argMems c W ent l os = argMems k c ent l os
-  | _, [] => rfl
-  | l, o :: os => by
-    simp only [Sel.CallOps.argMems, argMems, calls_argMems W ent (l + 1) os]
-    simp [Sel.CallOps.argMem, argMem, calls]
-
-theorem calls_argReg (W n x : Nat) (o : Operand) (hk : k ≤ 10) :
-    (calls k c mb far).argReg k c W n x o = argReg k c n x o := by
-  cases o with
-  | imm w => rfl
-  | slot y =>
-    simp only [Sel.CallOps.argReg, argReg]
-    by_cases hy : y < k
-    · by_cases hyn : y < n
-      · simp [hy, hyn, calls, farPre, farA, show y < 4096 by omega]; rfl
-      · simp only [hy, hyn, ite_true, ite_false]
-        show (if y = x then [] else [mv (loc k x) (loc k y)]) = _
-        rw [loc_of_lt hy]
-    · simp only [hy, ite_false]; rfl
-
-theorem calls_argRegs (W : Nat) (ent : Nat → Bool) (hk : k ≤ 10) :
-    ∀ (l : Nat) (os : List Operand),
-      (calls k c mb far).argRegs k c W ent l os = argRegs k c ent l os
-  | _, [] => rfl
-  | l, o :: os => by
-    simp only [Sel.CallOps.argRegs, argRegs, calls_argRegs W ent hk (l + 1) os,
-      calls_argReg k c mb far W l l o hk]
-
-theorem calls_cLoads (W n : Nat) (ent : Nat → Bool) (hk : k ≤ 10) :
-    ∀ (l : Nat) (os : List Operand),
-      (calls k c mb far).cLoads k c W n ent l os = cLoads k c n ent l os
-  | _, [] => rfl
-  | l, o :: os => by
-    simp only [Sel.CallOps.cLoads, cLoads, calls_cLoads W n ent hk (l + 1) os,
-      calls_argReg k c mb far W n l o hk]
-
-theorem calls_cSeq (G : Nat) (args : List Operand) (ent : Nat → Bool) :
-    (calls k c mb far).cSeq k c G args ent = cSeq k c G args ent := by
-  show Sel.PMove.seq (9 : Reg) (2 * c + 1) (Sel.cMoves (loc k) (9 : Reg) k c ent k _) = _
-  rw [Sel.cMoves_d (9 : Reg) (31 : Reg)]
-  rfl
-
-theorem calls_cSeq_isSome (G : Nat) (args : List Operand) (ent : Nat → Bool) :
-    ((calls k c mb far).cSeq k c G args ent).isSome = (cSeq k c G args ent).isSome := by
-  rw [calls_cSeq]; rfl
-
-theorem calls_callOps (G : Nat) (args : List Operand) (keep ent : Nat → Bool) (hk : k ≤ 10) :
-    (calls k c mb far).callOps k c G args keep ent = callOps k c G args keep ent := by
-  simp only [Sel.CallOps.callOps, callOps, calls_saves k c mb far _ keep 0 (min k G) (by omega) hk,
-    calls_argMems, calls_argRegs k c mb far _ ent hk, calls_cLoads k c mb far _ _ ent hk,
-    calls_cSeq, List.map_eq_flatMap]
-  rfl
-
-theorem calls_callIs (g G : Nat) (args : List Operand) (keep ent : Nat → Bool) (hk : k ≤ 10) :
-    (calls k c mb far).callIs k c g G args keep ent = callIs k c g G args keep ent := by
-  simp only [Sel.CallOps.callIs, callIs, calls_callOps k c mb far G args keep ent hk]; rfl
-
-theorem calls_emitW (d : Nat) :
-    (calls k c mb far).emitW d = emitW c (resB far) (resBs c far d) := by
-  funext p
-  rcases p with ⟨r | o, r' | o'⟩
-  · rfl
-  · rfl
-  · rcases o with x | w <;> rfl
-  · rcases o with x | w <;> rfl
-
-theorem calls_retW (d n : Nat) : (calls k c mb far).retW k c d n = retR k c far d n := by
-  simp only [Sel.CallOps.retW, retR, calls_emitW, Sel.CallOps.resFuel, resFuel]
-  cases far <;> rfl
-
-theorem calls_retLd (os : List Operand) : (calls k c mb far).retLd k c os = retLd k c os := by
-  simp only [Sel.CallOps.retLd, retLd, emit_eq]
-  rfl
-
-theorem calls_restores : ∀ x n, x + n ≤ k → k ≤ 10 →
-    (calls k c mb far).restores x n = ldWords 31 x (19 + x) n
-  | _, 0, _, _ => rfl
-  | x, n + 1, h, hk => by
-    simp only [Sel.CallOps.restores, ldWords, calls_restores (x + 1) n (by omega) hk]
-    show ldIs (loc k x) (.slot x) ++ _ = _
-    simp [ldIs, loc_of_lt (show x < k by omega), farPre, farA, show x < 4096 by omega, preg, Nat.add_assoc]
-
-end Eq
 
 /-! ## Pieces of the runs -/
 
@@ -195,8 +57,6 @@ theorem srcZ_straight {k c : Nat} {mb : Sel.Flags} {ω : Oracle} (o : Operand) :
   · simp
   · exact straightC_all (src_plain k c (by decide) _) (src_k29 k c (by decide) _)
 
-@[simp] theorem selOps_op (k c : Nat) (mb : Bool) : (selOps k c mb).op = Asm.WSI.op := rfl
-
 section Laws
 variable {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog}
 
@@ -204,40 +64,18 @@ variable {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog}
 theorem calls_laws (hk : k ≤ 10 ∧ c ≤ 14) :
     (calls k c mb (farProg P)).Laws linux (conv k c mb) (selector k c mb (Live.of P)) P
       ((counts k c mb (Live.of P)).ins P) where
-  sel_call i pc fn g args d := by
-    show selInstr k c mb (Live.of P) P i pc fn (.call g args d) = _
-    simp only [selInstr]
-    cases P.funs[g]? with
-    | none => rfl
-    | some gf =>
-      simp only [callBlock, Sel.CallOps.callBlock, conv_k, conv_c, calls_retW,
-        calls_callIs k c mb _ _ _ _ _ _ hk.1, calls_cSeq_isSome]
-      split
-      · cases (cSeq k c gf.frame args (Live.liveIn (Live.of P) g 0)).isSome <;>
-          cases retR k c (farProg P) d gf.ret.length <;> rfl
-      · rfl
-  sel_ret i pc fn := by
-    show selInstr k c mb (Live.of P) P i pc fn .ret = _
-    simp only [selInstr, Sel.CallOps.retBlock, conv_k, conv_c, calls_retLd,
-      calls_restores k c mb _ 0 (min k fn.frame) (by omega) hk.1]
-    cases retLd k c fn.ret with
-    | none => rfl
-    | some rl => exact congrArg (fun l => Except.ok (l, [])) (by
-        simp only [ops, calls, List.map_append, List.append_assoc, Nat.add_zero, selOps_op])
+  sel_call _ _ _ _ _ _ := rfl
+  sel_ret _ _ _ := rfl
   sel_entry _ := rfl
   cnt_call i pc fn g args d gf hgf := by
-    simp only [counts, instrs, conv_k, conv_c, Sel.calleeFrame_eq hgf,
-      calls_callOps k c mb _ _ _ _ _ hk.1]
-    simp [calls, callIs, ops, A64.entryLen, symAddr]
+    simp only [counts, instrs, conv_k, conv_c, Sel.calleeFrame_eq hgf]
+    simp [calls, Sel.CallOps.callIs, ops, A64.entryLen, symAddr]
     split <;> simp <;> omega
   cnt_ret i pc fn rl d hrl := by
-    simp only [conv_k, conv_c, calls_retLd] at hrl ⊢
-    simp only [counts, instrs, selInstr, hrl,
-      calls_restores k c mb _ 0 (min k fn.frame) (by omega) hk.1]
-    cases farProg P <;> simp [calls, ops, Sel.CallOps.resFuel, resFuel, List.length_append] <;> grind
-  retOff i pc g args d := by
-    simp only [conv, calls_callIs k c mb _ _ _ _ _ _ hk.1, A64.seqSize_eq]
-    simp [callIs, ops]
+    simp only [conv_k, conv_c] at hrl ⊢
+    simp only [counts, instrs, Sel.CallOps.retBlock, hrl]
+    cases farProg P <;> simp [calls, Sel.CallOps.resFuel, List.length_append] <;> grind
+  retOff _ _ _ _ _ := by simp [conv, A64.seqSize_eq, Sel.CallOps.callIs]
   phi_next _ := by simp [conv, A64.φ, A64.fsize_eq, FrameModel.words]
   ok_call h hag hle := ⟨hag, h.2.1, by
     have := h.2.2; have := A64.fw_even (Sel.frameW k c ‹Nat›); simp only [conv] at hle ⊢; omega⟩

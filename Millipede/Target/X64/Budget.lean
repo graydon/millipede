@@ -28,11 +28,11 @@ def instrs (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : Li
     (ins : Lin.Instr) : Nat :=
   match ins with
   | .call g args d =>
-    (callOps k c (calleeFrame P g) args (RegAlloc.Live.callKeep lvo P i pc g d args)
+    ((calls k c mb).callOps k c (calleeFrame P g) args (RegAlloc.Live.callKeep lvo P i pc g d args)
       (RegAlloc.Live.liveIn lvo g 0)).length + 2 + (entryBase mb).length
-  | .ret => ((retLd k c fn.ret).getD [] ++ restores 0 (min k fn.frame) ++
-      retTail (Sel.frameW k c fn.frame)).length +
-      resFuel fn.ret.length
+  | .ret => (((calls k c mb).retLd k c fn.ret).getD [] ++ (calls k c mb).restores 0 (min k fn.frame) ++
+      (calls k c mb).tail (Sel.frameW k c fn.frame)).length +
+      Sel.CallOps.resFuel fn.ret.length
   | .ext "exit" true _ [.word a] => (ldTo k c .rdi a).length + 2
   | .ext "write" false x [.word a, .bytes _] =>
     (ldTo k c .rdi a).length + 1 + ([Instr.movRI .rdx 0, .movRI .rax 1, .syscall] ++ stTo k c x .rax).length
@@ -66,7 +66,7 @@ arrays `frs` and `rls`, and whether a jump is silent from the tick prefixes `T`.
 def instrsArr (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (T : Array (Array Nat))
     (frs rls : Array Nat) (P : Lin.Prog) (i pc : Nat) (fn : Lin.Fn) : Lin.Instr → Nat
   | .call g args d =>
-    (callOps k c (Lin.natAt frs g) args
+    ((calls k c mb).callOps k c (Lin.natAt frs g) args
       (RegAlloc.Live.keepCall lvo i pc (Lin.natAt frs i) d (Lin.natAt rls g) args)
       (RegAlloc.Live.liveIn lvo g 0)).length + 2 + (entryBase mb).length
   | ins => match Sel.jumpLabel ins with

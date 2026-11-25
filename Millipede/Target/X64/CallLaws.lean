@@ -8,15 +8,9 @@ public import Millipede.Target.SelCall
 /-!
 # x64's call operations
 
-x64 addresses a callee's frame of `W` words below `rsp` before the call, at `[rsp - 8(W - x) - 8]`
-for word `x`, because `call` pushes the return address into the word right above that frame. The
-entry is `sub rsp, 8W`, followed by `lea r15, [rip + mp_mem]` with the option `memBase`, and a
-return ends with `add rsp, 8W; ret`. Returned words travel in `rax rcx rdx rsi rdi r8 r9 r10`, and
-the moves of the arguments and of the returned words use `rax` and `r11` as temporaries.
-
-This module gives these pieces as the call operations `calls k c mb` and proves their laws,
-`calls_laws`, against the selector's own definitions, so the selected code is the code the shared
-proofs of `call` and `ret` speak about.
+The selector builds its call and return blocks from x64's call operations `calls k c mb`, and
+this module proves their laws, `calls_laws`, so the shared proofs of `call` and `ret` hold of the
+selected code.
 -/
 
 namespace Millipede.X64
@@ -112,115 +106,6 @@ theorem run_entryBase {mb : Bool} {ω : Oracle} {ρ : Asm.Ref → Option UInt64}
         fun _ D' hD' => ?_, RunAll.one rfl hst (by simp)⟩
       cases hD'; simp [hd]
 
-/-! ## The call operations -/
-
-/-- x64's call operations with `k` preserved and `c` caller-saved register locations. -/
-def calls (k c : Nat) (mb : Sel.Flags) : CallOps arch (selOps k c mb) where
-  pre _ := []
-  stC W x r := [.store (calleeMem W x) r]
-  ldC W x r := [.load r (calleeMem W x)]
-  ldF x r := [.load r (slotMem x)]
-  srcA := src k c .rax
-  xfer g := .call (.sym (fnSym g))
-  entry W := [SI.op (.aluRI .sub .rsp (UInt32.ofNat (8 * W)))] ++ entryBase mb
-  tail := retTail
-  resR := retReg
-  maxRet := 8
-  tmpA := .rax
-  tmpR := .r11
-  resPre _ := []
-  stR _ x r := [.store (slotMem (x - c)) r]
-  CBase lo j' W r := r.gpr .rsp = wa lo (j' + W + 1) ∧ 8 * (W + 1) ≤ 2 ^ 31
-  cbRegs := []
-  RaAt lo j' W t ra :=
-    t.regs.gpr .rsp = wa lo (j' + W) ∧ word t.mem lo (j' + W) = ra ∧ 8 * (W + 1) ≤ 2 ^ 31
-  RBase _ _ _ _ := True
-
-section Eq
-variable (k c : Nat) (mb : Sel.Flags)
-
-theorem calls_saves (W : Nat) (keep : Nat → Bool) :
-    ∀ x n, x + n ≤ k → (calls k c mb).saves W keep x n = saves W keep x n
-  | _, 0, _ => rfl
-  | x, n + 1, h => by
-    simp only [CallOps.saves, saves, calls_saves W keep (x + 1) n (by omega)]
-    show (if keep x then [Instr.store (calleeMem W x) (loc k x)] else []) ++ _ = _
-    rw [loc_of_lt (by omega)]
-
-theorem calls_argMems (G : Nat) (ent : Nat → Bool) :
-    ∀ (l : Nat) (os : List Operand),
-      (calls k c mb).argMems c (Sel.frameW k c G) ent l os = argMems k c G ent l os
-  | _, [] => rfl
-  | l, o :: os => by
-    simp only [CallOps.argMems, argMems, calls_argMems G ent (l + 1) os]; rfl
-
-theorem calls_argReg (G n x : Nat) (o : Operand) :
-    (calls k c mb).argReg k c (Sel.frameW k c G) n x o = argReg k c G n x o := by
-  cases o with
-  | imm w => rfl
-  | slot y =>
-    simp only [CallOps.argReg, argReg]
-    by_cases hy : y < k
-    · have e : (selOps k c mb).preg y = preg y := loc_of_lt hy
-      simp only [hy, ite_true, e]; rfl
-    · simp only [hy, ite_false]; rfl
-
-theorem calls_argRegs (G : Nat) (ent : Nat → Bool) :
-    ∀ (l : Nat) (os : List Operand),
-      (calls k c mb).argRegs k c (Sel.frameW k c G) ent l os = argRegs k c G ent l os
-  | _, [] => rfl
-  | l, o :: os => by
-    simp only [CallOps.argRegs, argRegs, calls_argRegs G ent (l + 1) os, calls_argReg]
-
-theorem calls_cLoads (G n : Nat) (ent : Nat → Bool) :
-    ∀ (l : Nat) (os : List Operand),
-      (calls k c mb).cLoads k c (Sel.frameW k c G) n ent l os = cLoads k c G n ent l os
-  | _, [] => rfl
-  | l, o :: os => by
-    simp only [CallOps.cLoads, cLoads, calls_cLoads G n ent (l + 1) os, calls_argReg]
-
-theorem calls_callOps (G : Nat) (args : List Operand) (keep ent : Nat → Bool) :
-    (calls k c mb).callOps k c G args keep ent = callOps k c G args keep ent := by
-  simp only [CallOps.callOps, callOps, calls_saves k c mb _ keep 0 (min k G) (by omega), calls_argMems,
-    calls_argRegs, calls_cLoads, List.map_eq_flatMap]
-  rfl
-
-theorem calls_callIs (g G : Nat) (args : List Operand) (keep ent : Nat → Bool) :
-    (calls k c mb).callIs k c g G args keep ent = callIs k c g G args keep ent := by
-  simp only [CallOps.callIs, callIs, calls_callOps]; rfl
-
-theorem calls_cSeq (G : Nat) (args : List Operand) (ent : Nat → Bool) :
-    ((calls k c mb).cSeq k c G args ent).isSome = (cSeq k c G args ent).isSome := rfl
-
-theorem calls_emitW (d : Nat) : (calls k c mb).emitW d = emitW c := by
-  funext p
-  rcases p with ⟨r | o, r' | o'⟩
-  · rfl
-  · rfl
-  · rcases o with x | w <;> rfl
-  · rcases o with x | w <;> rfl
-
-theorem calls_emit : (selOps k c mb).emit = emit k c := by
-  funext p
-  rcases p with ⟨r | o, r' | o'⟩ <;> rfl
-
-theorem calls_retW (d n : Nat) : (calls k c mb).retW k c d n = retW k c d n := by
-  simp only [CallOps.retW, retW, calls_emitW, CallOps.resFuel, resFuel]
-  rfl
-
-theorem calls_retLd (os : List Operand) : (calls k c mb).retLd k c os = retLd k c os := by
-  simp only [CallOps.retLd, retLd, calls_emit]
-  rfl
-
-theorem calls_restores : ∀ x n, x + n ≤ k → (calls k c mb).restores x n = restores x n
-  | _, 0, _ => rfl
-  | x, n + 1, h => by
-    simp only [CallOps.restores, restores, calls_restores (x + 1) n (by omega)]
-    show [Instr.load (loc k x) (slotMem x)] ++ _ = _
-    rw [loc_of_lt (by omega)]; rfl
-
-end Eq
-
 /-- An instruction that does not branch, is no `syscall` and writes only registers `ld` may
 load is straight-line code of the convention. -/
 theorem sc1 {k c : Nat} {mb : Bool} {ω : Oracle} {i : Instr} (h1 : i ≠ .syscall)
@@ -259,33 +144,18 @@ option `memBase`. -/
 theorem calls_laws (hb : mb.memBase = true → k < maxK) :
     (calls k c mb).Laws linux (conv k c mb) (selector k c mb (RegAlloc.Live.of P)) P
       ((counts k c mb (RegAlloc.Live.of P)).ins P) where
-  sel_call i pc fn g args d := by
-    simp only [selector, selInstr]
-    cases P.funs[g]? with
-    | none => rfl
-    | some gf =>
-      simp only [callBlock, CallOps.callBlock, conv_k, conv_c, calls_retW, calls_callIs, calls_cSeq]
-      split
-      · cases (cSeq k c gf.frame args (RegAlloc.Live.liveIn (RegAlloc.Live.of P) g 0)).isSome <;>
-          cases retW k c d gf.ret.length <;> rfl
-      · rfl
-  sel_ret i pc fn := by
-    simp only [selector, selInstr, CallOps.retBlock, conv_k, conv_c, calls_retLd,
-      calls_restores k c mb 0 (min k fn.frame) (by omega)]
-    cases retLd k c fn.ret <;> rfl
+  sel_call _ _ _ _ _ _ := rfl
+  sel_ret _ _ _ := rfl
   sel_entry _ := rfl
   cnt_call i pc fn g args d gf hgf := by
-    simp only [counts, instrs, conv_k, conv_c, calleeFrame_eq hgf, calls_callOps]
+    simp only [counts, instrs, conv_k, conv_c, calleeFrame_eq hgf]
     simp [calls]
     omega
   cnt_ret i pc fn rl d hrl := by
-    simp only [conv_k, conv_c, calls_retLd] at hrl ⊢
-    simp only [counts, instrs, hrl, Option.getD_some, calls_restores k c mb 0 (min k fn.frame) (by omega)]
-    simp [calls, CallOps.resFuel, resFuel]
-  retOff i pc g args d := by
-    simp only [conv, calls_callIs, callIs]
-    rw [Asm.seqSize_append]
-    rfl
+    simp only [conv_k, conv_c] at hrl ⊢
+    simp only [counts, instrs, hrl, Option.getD_some]
+    simp [calls]
+  retOff _ _ _ _ _ := rfl
   phi_next _ := by simp [conv, φ, FrameModel.words]
   ok_call _ _ _ := trivial
   ok_ret _ _ := trivial

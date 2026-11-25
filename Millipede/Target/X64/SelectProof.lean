@@ -364,9 +364,9 @@ def conv (k c : Nat) (mb : Bool) : Sel.Conv arch where
   φ := φ.words k c
   next F := Sel.frameW k c F + 1
   last F := Sel.frameW k c F
-  retOff P i pc g args d := Asm.seqSize arch (ops (callOps k c (Sel.calleeFrame P g) args
-    (RegAlloc.Live.callKeep (RegAlloc.Live.of P) P i pc g d args)
-    (RegAlloc.Live.liveIn (RegAlloc.Live.of P) g 0))) + 5
+  retOff P i pc g args d := Asm.seqSize arch ((calls k c { memBase := mb }).callIs k c g
+    (Sel.calleeFrame P g) args (RegAlloc.Live.callKeep (RegAlloc.Live.of P) P i pc g d args)
+    (RegAlloc.Live.liveIn (RegAlloc.Live.of P) g 0))
   dtop := 8
   ok _ _ _ := True
   fnAddr _ := True
@@ -460,13 +460,6 @@ theorem loc_eq_creg {k c x i : Nat} (hk : KC k c) (hx : x < k + c) (hi : i < max
 
 /-- The scratch registers of selected code are `rax rcx`. -/
 def Reg.scratch (r : Reg) : Bool := r ∈ [Reg.rax, .rcx]
-
-/-- The registers `binR op` writes besides its destination and the scratch registers: `rdx` for a
-division, `rdi rsi rdx` for a remainder. -/
-def binKill : BinOp → List Reg
-  | .udiv => [.rdx]
-  | .umod => [.rdi, .rsi, .rdx]
-  | _ => []
 
 theorem binKill_ne_rsp {op : BinOp} {r : Reg} (h : r ∈ binKill op) : r ≠ .rsp := by
   cases op <;> simp [binKill] at h <;> (try rcases h with rfl | rfl | rfl) <;> (try subst h) <;> decide
@@ -1180,52 +1173,6 @@ theorem resolveAt_lea_sym {ρ : Asm.Ref → Option UInt64} {D : UInt64}
   obtain ⟨i, is, h₁, h₂, rfl⟩ := Asm.resolveAt_cons_inv h'
   obtain ⟨r, rfl, hr⟩ := resolve_lea_sym hD h₁
   exact ⟨r, by rw [resolveAt_ops_inv h₂], hr⟩
-
-/-- The Linux system-call argument registers. -/
-def sysArg : Nat → Reg
-  | 0 => .rdi
-  | 1 => .rsi
-  | _ => .rdx
-
-/-- x64's operations for the shared selection proofs, with `k` register locations. The scratch
-registers are `rax` and `rcx`. An operand in a register location is used in place by `src` or
-copied by `ldTo`, a result is copied into a location by `stTo`, and `binR` computes on any
-registers. -/
-def selOps (k c : Nat) (mb : Sel.Flags) : Sel.Ops arch where
-  Reg := Reg
-  get r x := r.gpr x
-  r0 := .rax
-  r1 := .rcx
-  op := .op
-  ld := ldTo k c
-  src := src k c
-  st := stTo k c
-  bin op d n m := binR d n m op
-  binRes := binRes
-  binKill := binKill
-  preg := loc k
-  memX := memX k c mb
-  memXLen a off := (memX k c mb a off).length
-  ea r o off := if disp mb off then r.gpr baseR + r.gpr (ixR k c o) + off else r.gpr .rax
-  ldW w d o off := [ldWR w d (memM k c mb o off)]
-  stW w r o off := [stWR w r (memM k c mb o off)]
-  binI op d n w := binImm mb op d n w
-  stI w v o off := stImm k c mb w v o off
-  ldOk r := r ≠ .rsp ∧ (mb.memBase = true → r ≠ baseR)
-  stOk _ := True
-  binOk n m := n ≠ .rcx ∧ m ≠ .rax
-  Ok _ := True
-  nums := LinuxNums.x64
-  nrR := .rax
-  argR := sysArg
-  res := .rax
-  trap := .syscall
-  mv d r := [.movRR d r]
-  symA r ds := [.lea r (.sym ds)]
-  symLen := 1
-  rdPre x := rdPre (x - c)
-  rdFix x := rdFix (x - c)
-  rdRes := .rcx
 
 theorem fnOk_iff {k c : Nat} {fn : Lin.Fn} :
     (selector k c mb lvo).fnOk fn = true ↔
