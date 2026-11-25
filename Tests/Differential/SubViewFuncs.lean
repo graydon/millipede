@@ -109,7 +109,7 @@ mp def svInc (s : &mut [UInt64; 8]) : Unit := do
 /-- Reversal with the loop bound `s.len / 2`, swapping through pairs of cells. -/
 mp def svReverse (s : &mut [UInt64; 8]) : Unit := do
   for i in 0...<s.len / 2 do
-    svSwap (&mut (s[i], s[s.len -% 1 -% i]))
+    svSwap (&mut (s[i], s[(s.len : UInt64) -% 1 -% i]))
 
 /-- The tail `s[1..]` incremented in place, through a sub-slice borrow passed on whole. -/
 mp def svTail (s : &mut [UInt64; 8]) : Unit :=

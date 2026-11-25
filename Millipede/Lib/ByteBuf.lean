@@ -45,7 +45,7 @@ mp extern "read" ByteBuf.sysRead (fd : UInt64) (buf : &mut [U8]) : UInt64
 /-- A byte buffer of `cap` bytes for I/O, with the bytes and the number held. -/
 structure ByteBuf (cap : Nat) where
   bytes : Arr UInt8 cap
-  len : UInt64
+  len : usize
 deriving Data
 
 section
@@ -178,10 +178,12 @@ mp prove ByteBuf.append.spec := by
   all_goals obtain ⟨h, hsl, hf⟩ := ‹ByteBuf.Inv cap b ∧ _›; simp only [ByteBuf.Inv] at h
   all_goals simp only [UInt64.lt_iff_toNat_lt, ByteBuf.toNat_free cap hcap b h] at *
   all_goals try exact ⟨⟨by omega, fun k hk => by simp; omega⟩, hsl, hf⟩
-  · exact ByteBuf.append_post cap hcap b src _ sl sl h hf (by omega) ‹_›
+  · have := ByteBuf.append_post cap hcap b src _ sl sl h hf (by omega) ‹_›
+    exact ⟨this.1, this.2.1, trivial, this.2.2.2⟩
   · have := ByteBuf.append_post cap hcap b src _ sl (UInt64.ofNat cap - b.len) h hf
       (by rw [ByteBuf.toNat_free cap hcap b h]; omega) ‹_›
-    rwa [ByteBuf.toNat_free cap hcap b h] at this
+    rw [ByteBuf.toNat_free cap hcap b h] at this
+    exact ⟨this.1, this.2.1, trivial, this.2.2.2⟩
 
 end
 

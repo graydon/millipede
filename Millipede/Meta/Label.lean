@@ -528,31 +528,31 @@ partial def pread (Λ : LC) (t p : Expr) : FM (MRL × Expr) := do
   | ``Place.index | ``Place.slot =>
     let (bt, base, i) := (← baseTy n xs, xs[4]!, xs[5]!)
     let (rb, hb) ← pread Λ bt base
-    let (ri, _) ← atomR Λ (mkConst ``Ty.u64) i
+    let (ri, _) ← atomR Λ (mkConst ``Ty.usize) i
     ctCheck (← flat ri m!"an index") "an index"
     let l ← joinL (← flat rb m!"an element access") (← flat ri m!"an index")
     let hb' ← preadSub Λ bt base rb (.whole l) hb
-    let hi ← atomW Λ (mkConst ``Ty.u64) i l
+    let hi ← atomW Λ (mkConst ``Ty.usize) i l
     let r := MRL.whole l
     return (r, ← rule (if n == ``Place.index then ``PRead.index else ``PRead.slot)
       (← mkPRead Λ t p r) #[hb', hi])
   | ``Place.range =>
     let (bt, base, lo, len) := (mkApp2 (mkConst ``Ty.arr) xs[1]! xs[2]!, xs[3]!, xs[4]!, xs[5]!)
     let (rb, hb) ← pread Λ bt base
-    let l ← joinLs [← flat rb m!"a slice", ← flat (← atomR Λ (mkConst ``Ty.u64) lo).1 m!"a bound",
-      ← flat (← atomR Λ (mkConst ``Ty.u64) len).1 m!"a bound"]
+    let l ← joinLs [← flat rb m!"a slice", ← flat (← atomR Λ (mkConst ``Ty.usize) lo).1 m!"a bound",
+      ← flat (← atomR Λ (mkConst ``Ty.usize) len).1 m!"a bound"]
     let hb' ← preadSub Λ bt base rb (.whole l) hb
     return (.whole l, ← rule ``PRead.range (← mkPRead Λ t p (.whole l))
-      #[hb', ← atomW Λ (mkConst ``Ty.u64) lo l, ← atomW Λ (mkConst ``Ty.u64) len l])
+      #[hb', ← atomW Λ (mkConst ``Ty.usize) lo l, ← atomW Λ (mkConst ``Ty.usize) len l])
   | ``Place.pair2 =>
     let (bt, base, i, j) := (mkApp2 (mkConst ``Ty.arr) xs[1]! xs[2]!, xs[4]!, xs[5]!, xs[6]!)
     let (rb, hb) ← pread Λ bt base
     let l ← joinLs [← flat rb m!"an element access",
-      ← flat (← atomR Λ (mkConst ``Ty.u64) i).1 m!"an index",
-      ← flat (← atomR Λ (mkConst ``Ty.u64) j).1 m!"an index"]
+      ← flat (← atomR Λ (mkConst ``Ty.usize) i).1 m!"an index",
+      ← flat (← atomR Λ (mkConst ``Ty.usize) j).1 m!"an index"]
     let hb' ← preadSub Λ bt base rb (.whole l) hb
     return (.whole l, ← rule ``PRead.pair2 (← mkPRead Λ t p (.whole l))
-      #[hb', ← atomW Λ (mkConst ``Ty.u64) i l, ← atomW Λ (mkConst ``Ty.u64) j l])
+      #[hb', ← atomW Λ (mkConst ``Ty.usize) i l, ← atomW Λ (mkConst ``Ty.usize) j l])
   | ``Place.rangeS | ``Place.pair2S =>
     let isR := n == ``Place.rangeS
     let st := mkApp2 (mkConst ``Ty.slots) xs[1]! xs[2]!
@@ -560,11 +560,11 @@ partial def pread (Λ : LC) (t p : Expr) : FM (MRL × Expr) := do
     let (a, b) := if isR then (xs[4]!, xs[5]!) else (xs[5]!, xs[6]!)
     let mv := mkApp3 (mkConst ``Atom.var) Λ.gam st m
     let l ← joinLs [← flat (← atomR Λ st mv).1 m!"a slice",
-      ← flat (← atomR Λ (mkConst ``Ty.u64) a).1 m!"an index",
-      ← flat (← atomR Λ (mkConst ``Ty.u64) b).1 m!"an index"]
+      ← flat (← atomR Λ (mkConst ``Ty.usize) a).1 m!"an index",
+      ← flat (← atomR Λ (mkConst ``Ty.usize) b).1 m!"an index"]
     return (.whole l, ← rule (if isR then ``PRead.rangeS else ``PRead.pair2S)
       (← mkPRead Λ t p (.whole l))
-      #[← atomW Λ st mv l, ← atomW Λ (mkConst ``Ty.u64) a l, ← atomW Λ (mkConst ``Ty.u64) b l])
+      #[← atomW Λ st mv l, ← atomW Λ (mkConst ``Ty.usize) a l, ← atomW Λ (mkConst ``Ty.usize) b l])
   | _ => throwError "internal error: not a place{indentExpr p}"
 
 /-- The type of the base of an `index` or `slot` place. -/
@@ -618,34 +618,34 @@ partial def pwrite (Λ : LC) (t p : Expr) (rv : MRL) : FM (LC × Expr) := do
     let bt ← baseTy n xs
     let (base, i) := (xs[4]!, xs[5]!)
     let (rb, hb) ← pread Λ bt base
-    let l ← joinLs [← flat rb m!"an element write", ← flat (← atomR Λ (mkConst ``Ty.u64) i).1
+    let l ← joinLs [← flat rb m!"an element write", ← flat (← atomR Λ (mkConst ``Ty.usize) i).1
       m!"an index", ← flat rv m!"an element write"]
     let hb' ← preadSub Λ bt base rb (.whole l) hb
     let (Λ', hw) ← pwrite Λ bt base (.whole l)
     finish Λ' l (← rule (if n == ``Place.index then ``PWrite.index else ``PWrite.slot)
-      (← mkPWrite Λ t p (.whole l) Λ') #[hb', ← atomW Λ (mkConst ``Ty.u64) i l, hw])
+      (← mkPWrite Λ t p (.whole l) Λ') #[hb', ← atomW Λ (mkConst ``Ty.usize) i l, hw])
   | ``Place.range =>
     let bt := mkApp2 (mkConst ``Ty.arr) xs[1]! xs[2]!
     let (base, lo, len) := (xs[3]!, xs[4]!, xs[5]!)
     let (rb, hb) ← pread Λ bt base
     let l ← joinLs [← flat rb m!"a slice write",
-      ← flat (← atomR Λ (mkConst ``Ty.u64) lo).1 m!"a bound",
-      ← flat (← atomR Λ (mkConst ``Ty.u64) len).1 m!"a bound", ← flat rv m!"a slice write"]
+      ← flat (← atomR Λ (mkConst ``Ty.usize) lo).1 m!"a bound",
+      ← flat (← atomR Λ (mkConst ``Ty.usize) len).1 m!"a bound", ← flat rv m!"a slice write"]
     let hb' ← preadSub Λ bt base rb (.whole l) hb
     let (Λ', hw) ← pwrite Λ bt base (.whole l)
     finish Λ' l (← rule ``PWrite.range (← mkPWrite Λ t p (.whole l) Λ')
-      #[hb', ← atomW Λ (mkConst ``Ty.u64) lo l, ← atomW Λ (mkConst ``Ty.u64) len l, hw])
+      #[hb', ← atomW Λ (mkConst ``Ty.usize) lo l, ← atomW Λ (mkConst ``Ty.usize) len l, hw])
   | ``Place.pair2 =>
     let bt := mkApp2 (mkConst ``Ty.arr) xs[1]! xs[2]!
     let (base, i, j) := (xs[4]!, xs[5]!, xs[6]!)
     let (rb, hb) ← pread Λ bt base
     let l ← joinLs [← flat rb m!"an element write",
-      ← flat (← atomR Λ (mkConst ``Ty.u64) i).1 m!"an index",
-      ← flat (← atomR Λ (mkConst ``Ty.u64) j).1 m!"an index", ← flat rv m!"an element write"]
+      ← flat (← atomR Λ (mkConst ``Ty.usize) i).1 m!"an index",
+      ← flat (← atomR Λ (mkConst ``Ty.usize) j).1 m!"an index", ← flat rv m!"an element write"]
     let hb' ← preadSub Λ bt base rb (.whole l) hb
     let (Λ', hw) ← pwrite Λ bt base (.whole l)
     finish Λ' l (← rule ``PWrite.pair2 (← mkPWrite Λ t p (.whole l) Λ')
-      #[hb', ← atomW Λ (mkConst ``Ty.u64) i l, ← atomW Λ (mkConst ``Ty.u64) j l, hw])
+      #[hb', ← atomW Λ (mkConst ``Ty.usize) i l, ← atomW Λ (mkConst ``Ty.usize) j l, hw])
   | ``Place.rangeS | ``Place.pair2S =>
     let isR := n == ``Place.rangeS
     let st := mkApp2 (mkConst ``Ty.slots) xs[1]! xs[2]!
@@ -653,12 +653,12 @@ partial def pwrite (Λ : LC) (t p : Expr) (rv : MRL) : FM (LC × Expr) := do
     let (a, b) := if isR then (xs[4]!, xs[5]!) else (xs[5]!, xs[6]!)
     let mv := mkApp3 (mkConst ``Atom.var) Λ.gam st m
     let l ← joinLs [← flat (← atomR Λ st mv).1 m!"a slice write",
-      ← flat (← atomR Λ (mkConst ``Ty.u64) a).1 m!"an index",
-      ← flat (← atomR Λ (mkConst ``Ty.u64) b).1 m!"an index", ← flat rv m!"a slice write"]
+      ← flat (← atomR Λ (mkConst ``Ty.usize) a).1 m!"an index",
+      ← flat (← atomR Λ (mkConst ``Ty.usize) b).1 m!"an index", ← flat rv m!"a slice write"]
     let Λ' ← Λ.set (← memIdx m) (.whole l)
     finish Λ' l (← rule (if isR then ``PWrite.rangeS else ``PWrite.pair2S)
       (← mkPWrite Λ t p (.whole l) Λ')
-      #[← atomW Λ st mv l, ← atomW Λ (mkConst ``Ty.u64) a l, ← atomW Λ (mkConst ``Ty.u64) b l])
+      #[← atomW Λ st mv l, ← atomW Λ (mkConst ``Ty.usize) a l, ← atomW Λ (mkConst ``Ty.usize) b l])
   | _ => throwError "internal error: not a place{indentExpr p}"
 
 /-- The label of whether a place's obligations hold. -/

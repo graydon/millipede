@@ -107,24 +107,24 @@ mp def slFill (s : &mut [UInt64; 8]) (v : UInt64) : Unit := do
 mp def slRev (s : &mut [UInt64; 8]) : Unit := do
   if 1 < s.len then
     let a := s[0]
-    let b := s[s.len -% 1]
+    let b := s[(s.len : UInt64) -% 1]
     s[0] := b
-    s[s.len -% 1] := a
+    s[(s.len : UInt64) -% 1] := a
     if 3 < s.len then
       let a := s[1]
-      let b := s[s.len -% 2]
+      let b := s[(s.len : UInt64) -% 2]
       s[1] := b
-      s[s.len -% 2] := a
+      s[(s.len : UInt64) -% 2] := a
       if 5 < s.len then
         let a := s[2]
-        let b := s[s.len -% 3]
+        let b := s[(s.len : UInt64) -% 3]
         s[2] := b
-        s[s.len -% 3] := a
+        s[(s.len : UInt64) -% 3] := a
         if 7 < s.len then
           let a := s[3]
-          let b := s[s.len -% 4]
+          let b := s[(s.len : UInt64) -% 4]
           s[3] := b
-          s[s.len -% 4] := a
+          s[(s.len : UInt64) -% 4] := a
           ()
         else ()
       else ()
@@ -293,7 +293,7 @@ mp def subBump (a : &mut Arr UInt64 8) (k : UInt64) : UInt64 := do
     r[0] := r[1] +% r[2]
     r[2] := r[0] *% 2
     ())
-  let q := (let q := &a[1...<m +% 2]; q.len +% q[0])
+  let q := (let q := &a[1...<m +% 2]; (q.len : UInt64) +% q[0])
   q +% a[0]
 
 mp def sSub (x y : UInt64) : UInt64 := do

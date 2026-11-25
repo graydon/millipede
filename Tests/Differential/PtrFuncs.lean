@@ -503,7 +503,7 @@ mp def sumLen (s : &[UInt64; 6]) : UInt64 := do
 
 mp def bumpLast (s : &mut [UInt64; 6]) (d : UInt64) : Unit := do
   if 0 < s.len then
-    s[s.len -% 1] := s[s.len -% 1] +% d
+    s[(s.len : UInt64) -% 1] := s[(s.len : UInt64) -% 1] +% d
     ()
   else ()
 

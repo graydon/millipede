@@ -262,7 +262,7 @@ theorem loopEval_forIn {σ : Type} (cond : UInt64 → σ → Bool) (body : UInt6
 /-- A loop writing carried variables is `forIn` over the accumulator and the carried variables'
 values, followed by the continuation with the final accumulator and the carried values stored. -/
 theorem Exp.run_loop {Γ ts : List Ty} {s u : Ty} (n : Nat) (cs : Carry Γ ts) (init : Atom Γ s)
-    (c : Exp (.u64 :: s :: Γ) .bool) (body : Exp (.u64 :: s :: Γ) (.pair s (.tup ts)))
+    (c : Exp (.usize :: s :: Γ) .bool) (body : Exp (.usize :: s :: Γ) (.pair s (.tup ts)))
     (k : Exp (s :: Γ) u) (env : Env Γ) :
     (Exp.loop n cs init c body k).run env = (do
       let r ← forIn (upto n) ((init.denote env, cs.get env) : s.carrier × (Ty.tup ts).carrier)
@@ -300,7 +300,7 @@ theorem map_ite {m : Type → Type} [Functor m] {α β : Type} (f : α → β) (
 normal form of a plain loop, in which the body's handed-back `(acc', ())` is projected at its
 tails. -/
 theorem Exp.run_loop_nil {Γ : List Ty} {s u : Ty} (n : Nat) (init : Atom Γ s)
-    (c : Exp (.u64 :: s :: Γ) .bool) (body : Exp (.u64 :: s :: Γ) (.pair s (.tup [])))
+    (c : Exp (.usize :: s :: Γ) .bool) (body : Exp (.usize :: s :: Γ) (.pair s (.tup [])))
     (k : Exp (s :: Γ) u) (env : Env Γ) :
     (Exp.loop n .nil init c body k).run env = (do
       let r ← forIn (upto n) (init.denote env) (fun i acc => do
@@ -554,16 +554,16 @@ theorem Prim.denote_leW (x y : Word) :
     Prim.denote .leW (.cons x (.cons y .nil)) = decide (x ≤ y) := rfl
 
 theorem Prim.denote_wordOfU64 (x : UInt64) :
-    Prim.denote .wordOfU64 (.cons x .nil) = Word.ofUInt64 x := rfl
+    Prim.denote .wordOfU64 (.cons x .nil) = x := rfl
 
 theorem Prim.denote_wordToU64 (x : Word) :
-    Prim.denote .wordToU64 (.cons x .nil) = x.toUInt64 := rfl
+    Prim.denote .wordToU64 (.cons x .nil) = x := rfl
 
 theorem Prim.denote_wordOfU8 (x : UInt8) :
-    Prim.denote .wordOfU8 (.cons x .nil) = Word.ofUInt64 x.toUInt64 := rfl
+    Prim.denote .wordOfU8 (.cons x .nil) = x.toUInt64 := rfl
 
 theorem Prim.denote_wordToU8 (x : Word) :
-    Prim.denote .wordToU8 (.cons x .nil) = x.toUInt64.toUInt8 := rfl
+    Prim.denote .wordToU8 (.cons x .nil) = x.toUInt8 := rfl
 
 theorem loopDenote_forIn {σ : Type} (cond : UInt64 → σ → StateM World Bool)
     (body : UInt64 → σ → StateM World σ) :
@@ -589,8 +589,8 @@ theorem loopDenote_forIn {σ : Type} (cond : UInt64 → σ → StateM World Bool
 
 /-- A loop writing carried variables, in `StateM World`, as `Exp.run_loop` states it in `Id`. -/
 theorem Exp.denoteM_loop (ω : Oracle) {Γ ts : List Ty} {s u : Ty} (n : Nat) (cs : Carry Γ ts)
-    (init : Atom Γ s) (c : Exp (.u64 :: s :: Γ) .bool)
-    (body : Exp (.u64 :: s :: Γ) (.pair s (.tup ts))) (k : Exp (s :: Γ) u) (env : Env Γ) :
+    (init : Atom Γ s) (c : Exp (.usize :: s :: Γ) .bool)
+    (body : Exp (.usize :: s :: Γ) (.pair s (.tup ts))) (k : Exp (s :: Γ) u) (env : Env Γ) :
     (Exp.loop n cs init c body k).denoteM ω env = (do
       let r ← forIn (upto n) ((init.denote env, cs.get env) : s.carrier × (Ty.tup ts).carrier)
         (fun i st => do
@@ -607,7 +607,7 @@ theorem Exp.denoteM_loop (ω : Oracle) {Γ ts : List Ty} {s u : Ty} (n : Nat) (c
 
 /-- A loop carrying nothing, in `StateM World`, as `Exp.run_loop_nil` states it in `Id`. -/
 theorem Exp.denoteM_loop_nil (ω : Oracle) {Γ : List Ty} {s u : Ty} (n : Nat) (init : Atom Γ s)
-    (c : Exp (.u64 :: s :: Γ) .bool) (body : Exp (.u64 :: s :: Γ) (.pair s (.tup [])))
+    (c : Exp (.usize :: s :: Γ) .bool) (body : Exp (.usize :: s :: Γ) (.pair s (.tup [])))
     (k : Exp (s :: Γ) u) (env : Env Γ) :
     (Exp.loop n .nil init c body k).denoteM ω env = (do
       let r ← forIn (upto n) (init.denote env) (fun i acc => do

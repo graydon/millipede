@@ -215,7 +215,7 @@ mp def irRot (s : &mut [UInt64; 8]) (k : UInt64) requires 1 ≤ s.len.toNat : UI
     for j in 0...<s.len do
       if j +% 1 ≥ s.len then break
       s[j] := s[j +% 1]
-    s[s.len -% 1] := first
+    s[(s.len : UInt64) -% 1] := first
     c := c +% first
   c
 

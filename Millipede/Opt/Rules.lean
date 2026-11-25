@@ -23,7 +23,8 @@ passes are the following:
 * `dce` replaces `let x := e; k` by `k` when `x` does not occur in `k` and `e` is pure, which
   means that it calls no extern and writes nothing. The obligations of `e` are dropped, which
   `safe` allows.
-* `strength` replaces the unsigned `x / 2^k` and `x % 2^k` by `x >>> k` and `x &&& (2^k - 1)`.
+* `strength` replaces the unsigned `x / 2^k` and `x % 2^k`, on words and on sizes, by `x >>> k` and
+  `x &&& (2^k - 1)`, which on sizes are the word operations, because a size is a word.
 
 The passes are described in doc/design/compiler.md.
 -/
@@ -441,6 +442,12 @@ def strengthPrim : {ps : List Ty} → {r : Ty} → Prim ps r → Args Γ ps → 
   | _, _, .umodNz, args => match pow2Args? args with
     | some (x, d, _) => .prim .band (.cons x (.cons (.lit (d - 1)) .nil))
     | none => .prim .umodNz args
+  | _, _, .divW, args => match pow2Args? args with
+    | some (x, _, k) => .prim .shr (.cons x (.cons (.lit k) .nil))
+    | none => .prim .divW args
+  | _, _, .modW, args => match pow2Args? args with
+    | some (x, d, _) => .prim .band (.cons x (.cons (.lit (d - 1)) .nil))
+    | none => .prim .modW args
   | _, _, p, args => .prim p args
 
 /-- The `strength` rule at one node. -/
@@ -460,8 +467,8 @@ def strengthPass : Pass := Pass.bu {
       simp only [strengthRule, strengthPrim]; split
       · rename_i x d k hk; obtain ⟨h1, hd, hk'⟩ := pow2Args?_spec hk
         subst h1
-        simp only [Exp.denote, Prim.denote, Args.denote, Atom.denote, udiv_pow2 _ _ _ hd hk',
-          umod_pow2 _ _ _ hd]
+        simp only [Exp.denote, Prim.denote, Args.denote, Atom.denote, Env.get_here, Env.get_there,
+          udiv_pow2 _ _ _ hd hk', umod_pow2 _ _ _ hd]
       · rfl
   safe := fun ω _ _ e env w hs => by
     cases e <;> try exact hs

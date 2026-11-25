@@ -145,7 +145,7 @@ mp def runCase (r : &mut UT) (k : UInt64) requires k < 31 : Unit := do
     let v := validate (&r.inp[lo...<hi])
     let d := decodeAt (&r.inp[lo...<hi]) 0
     r.out.bytes[2 * k] := if v then 49 else 48
-    r.out.bytes[2 * k + 1] := d.len.toUInt8 +% 48
+    r.out.bytes[2 * k + 1] := d.len.toUInt64.toUInt8 +% 48
 
 /-- Scalar value `j`: the length of its encoding and four bytes holding it, at `62 + 5 * j`. -/
 mp def runEnc (r : &mut UT) (j : UInt64) requires j < 8 : Unit := do
@@ -241,7 +241,7 @@ mp def badCase (r : &mut UT) (k : UInt64) requires k < 31 : Unit := do
     let v := validate (&r.inp[lo...<hi])
     let d := decodeBad (&r.inp[lo...<hi]) 0
     r.out.bytes[2 * k] := if v then 49 else 48
-    r.out.bytes[2 * k + 1] := d.len.toUInt8 +% 48
+    r.out.bytes[2 * k + 1] := d.len.toUInt64.toUInt8 +% 48
 
 set_option mp.autoSafe false in
 mp def badStep (r : &mut UT) : Unit := do

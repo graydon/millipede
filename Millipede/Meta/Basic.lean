@@ -133,6 +133,14 @@ def fmtArgs (cs : Array Expr) : String :=
       | .const m _ => if c.getAppNumArgs == 0 then toString m.componentsRev.head! else "_"
       | _ => "_") ""
 
+/-- Whether one type is a size and the other a word. The elaborator accepts either where the other
+is expected, with the same value, because a size is held in a word, and an operation on a size
+and a word is one on words. This rule is temporary and goes with phase U1, which bounds a size
+by 2^32: an operation mixing a size and a word is a word operation, so its result escapes that
+bound. -/
+def STy.sizeCompat (a b : STy) : Bool :=
+  (a == .usize && b == .u64) || (a == .u64 && b == .usize)
+
 /-- The value of a size term, if it is a numeral, as in a closed type. -/
 def STy.natOf? (n : Expr) : Option Nat := n.nat? <|> n.rawNatLit?
 
@@ -195,7 +203,8 @@ partial def STy.toTy : STy → Expr
 `Vector T n`. -/
 partial def STy.carrier : STy → Expr
   | .u64 => mkConst ``UInt64
-  | .usize => mkConst ``Word
+  -- A size's carrier is written `UInt64`, the type it abbreviates, which `omega` recognises.
+  | .usize => mkConst ``UInt64
   | .bool => mkConst ``Bool
   | .unit => mkConst ``Unit
   | .result e a => mkApp2 (mkConst ``Except [0, 0]) e.carrier a.carrier
@@ -208,10 +217,8 @@ partial def STy.carrier : STy → Expr
   | .tup ts => ts.foldr (fun t acc => mkApp2 (mkConst ``Prod [0, 0]) t.carrier acc) (mkConst ``Unit)
   | .qty .. => mkConst ``UInt64
 
-/-- The size literal `v`, as the numeral `(v : Word)`. -/
-def wordLit (v : Nat) : Expr :=
-  mkApp3 (mkConst ``OfNat.ofNat [0]) (mkConst ``Word) (mkRawNatLit v)
-    (mkApp (mkConst ``Word.instOfNat) (mkRawNatLit v))
+/-- The size literal `v`, which is the word numeral `v`, because a size is a word. -/
+def wordLit (v : Nat) : Expr := toExpr (UInt64.ofNat v)
 
 /-- The `List Ty` term for a list of surface types. -/
 def tyList (ts : List STy) : Expr :=
@@ -398,6 +405,8 @@ def lookupAdt (env : Environment) (n : Name) : Option AdtInfo :=
 /-- The surface type of a Lean carrier type `e`, if it has a `Data` instance. -/
 partial def exprToSTy (e : Expr) : MetaM (Option STy) := do
   let e0 ← instantiateMVars e
+  -- `usize` and `Word` are reducible names for `UInt64`, so they are recognised before `whnfR`.
+  if e0.isConstOf ``usize || e0.isConstOf ``Word then return some .usize
   let e ← whnfR e0
   -- An open type, such as `A.S` for an implementation variable `A`, is kept as written, because
   -- `whnfR` turns a projection function into a kernel projection that `vcgen` and `grind` do not
@@ -405,7 +414,6 @@ partial def exprToSTy (e : Expr) : MetaM (Option STy) := do
   let e := if e0.hasFVar && !e.getAppFn.isConst then e0 else e
   match e.getAppFn, e.getAppArgs with
   | .const ``UInt64 _, #[] => return some .u64
-  | .const ``Word _, #[] => return some .usize
   | .const ``Bool _, #[] => return some .bool
   | .const ``Unit _, #[] | .const ``PUnit _, #[_] => return some .unit
   | .const ``Except _, #[ε, α] =>

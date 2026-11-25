@@ -16,7 +16,7 @@ provides the common uses `Slice.fill s v`, `Slice.copy dst src` and `Slice.rever
 writes `Slice.reverse (&mut b.bytes[0...<n])`, and the element type, the bound and `n < 2 ^ 64` are
 inferred at the call.
 
-Every loop is `for i in 0...<s.len do …`, so `mp def` discharges the obligations, which are that
+Every loop is `for i in (0 : usize)...<s.len do …`, so `mp def` discharges the obligations, which are that
 `s[i]` is accessed under `i < s.len` and that the cells of a view below its length are full and
 stay full. The contracts describe cell `k < n` of the result.
 - After `fill`, a cell below the length is `some v`, and a cell above it is unchanged.
@@ -44,14 +44,14 @@ set_option mp.autoSpec false
 /-- Fill a slice with `v`. -/
 mp def Slice.fill (s : &mut [T; n]) (v : T)
     ensures ∀ k < n, s'.cell k = if k < s.len then some v else s.cell k : Unit := do
-  for i in 0...<s.len do
+  for i in (0 : usize)...<s.len do
     s[i] := v
 
 /-- Copy `src` into `dst`, as many cells as both have. -/
 mp def Slice.copy (dst : &mut [T; n]) (src : &[T; n])
     ensures ∀ k < n, dst'.cell k =
       if k < dst.len ∧ k < src.len then src.cell k else dst.cell k : Unit := do
-  for i in 0...<dst.len do
+  for i in (0 : usize)...<dst.len do
     if i ≥ src.len then break
     dst[i] := src[i]
 
@@ -59,7 +59,7 @@ mp def Slice.copy (dst : &mut [T; n]) (src : &[T; n])
 mp def Slice.reverse (s : &mut [T; n])
     ensures ∀ k < n, s'.cell k =
       if k < s.len then s.cell (s.len - 1 - k) else s.cell k : Unit := do
-  for i in 0...<s.len do
+  for i in (0 : usize)...<s.len do
     if i ≥ s.len / 2 then break
     let j := s.len - 1 - i
     let a := s[i]

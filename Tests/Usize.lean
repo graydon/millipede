@@ -2,8 +2,10 @@ module
 
 public import Millipede.Meta.MpDef
 public import Tests.A64Select
+public import Millipede.Opt.Rules
 meta import Millipede.Meta.MpDef
 meta import Tests.A64Select
+meta import Millipede.Opt.Rules
 
 @[expose] public section
 
@@ -15,7 +17,9 @@ A `usize` is a size, length, index or offset, held in a 64-bit word. It has the 
 `.toUInt8` and `.toUsize`. This suite elaborates functions over sizes, runs them in Lean and on
 both machine models, and checks that each run agrees with the Lean function. It shows that the
 obligations of size arithmetic are real, since a sum of arbitrary sizes has no `f.safe`, and that
-the operations a size does not have are refused. A copy of a function elaborated with the seeded
+the operations a size does not have are refused. It also checks that a size `/` or `%` by a power
+of two becomes a shift or a mask, and that an obligation the analyser certifies is relaxed before
+`mp_safe` runs. A copy of a function elaborated with the seeded
 bug `size-sub-swap`, which swaps the operands of `-` on sizes, computes a different value, which
 the runs catch.
 -/
@@ -102,9 +106,9 @@ def runsGive {Γ : List Ty} {t : Ty} (e : Exp Γ t) (env : Env Γ) (v : t.carrie
 
 -- `a + b` on arbitrary sizes may overflow, so `addO.safe` is missing.
 /-- info: the obligations of `addO` were not discharged automatically; prove them with `mp prove addO.safe := …` (the goal is `addO.SafeGoal`); left:
-a : Word
-b : Word
-⊢ a.toNat + b.toNat < 18446744073709551616 -/
+a : UInt64
+b : UInt64
+⊢ ↑a + ↑b < 18446744073709551616 -/
 #guard_msgs in
 mp def addO (a b : usize) : usize := a + b
 
@@ -119,7 +123,51 @@ mp def subO (a b : usize) : usize := a - b
 /-- A difference below zero refutes the obligation of `-`. -/
 example (ω : Oracle) (w : World) :
     ¬ subO.exp.safe ω (.cons (5 : Word) (.cons (3 : Word) .nil)) w := by
-  simp [subO.exp, Exp.safe, Prim.ok, Args.denote, Atom.denote, Word.toNat_ofNat]
+  simp [subO.exp, Exp.safe, Prim.ok, Args.denote, Atom.denote]
+
+/-! ## Division by a power of two
+
+The pass `strength` replaces a size `/` or `%` by a power of two with a shift or a mask, as it
+does on words, because a size is held in a word and the divisor is not zero. A divisor that is
+not a power of two stays. -/
+
+/-- `x / d` on a size, with `x` the only variable. -/
+def sizeDiv (d : UInt64) : Exp [.usize] .usize := .prim .divW (.cons v0 (.cons (.lit d) .nil))
+
+/-- `x % d` on a size. -/
+def sizeMod (d : UInt64) : Exp [.usize] .usize := .prim .modW (.cons v0 (.cons (.lit d) .nil))
+
+example : Opt.strengthPass.run (sizeDiv 8) = .prim .shr (.cons v0 (.cons (.lit 3) .nil)) := rfl
+example : Opt.strengthPass.run (sizeMod 8) = .prim .band (.cons v0 (.cons (.lit 7) .nil)) := rfl
+example : Opt.strengthPass.run (sizeDiv 6) = sizeDiv 6 := rfl
+
+/-- The sum of the quotient and the remainder of a size by 8. -/
+mp def eighth (x : usize) : usize := x / 8 + x % 8
+
+-- The reduced term is cheaper on x64 and computes the same value.
+example : (Opt.strengthPass.run eighth.exp).cost X64.κ .copy < eighth.exp.cost X64.κ .copy := by
+  decide
+example : ((Opt.strengthPass.run eighth.exp).denote ω0 (.cons (100 : Word) .nil) World.init).1 = 16 := by
+  decide +kernel
+
+/-! ## Certified size obligations
+
+When the interval analyser certifies an obligation of size arithmetic, the obligated operation is
+replaced by the word operation in the relaxed term that `mp_safe` receives, so `mp_safe` does not
+see that obligation. The analyser never certifies a `Slots` cell, so the function `cellNext`
+below reaches `mp_safe` with the cell's obligation alone. -/
+
+/-- A full cell plus the next index, where `k ≤ 2` bounds `k + 1`. -/
+mp def cellNext (s : Slots UInt64 4) (k : usize) requires s.isFull k = true ∧ k ≤ 2 :
+    UInt64 :=
+  s[k] +% (k + 1).toUInt64
+example := @cellNext.relaxed
+example := @cellNext.safe
+-- The addition of sizes is the one obligated primitive of the term. The analyser certifies it,
+-- and the relaxed term has no obligated primitive left.
+example : cellNext.exp.nuwCount = 1 := by decide
+example : (cellNext.exp.relax true (Analysis.AEnv.ofItvs [⟨0, 2⟩])).2 = [true] := by decide
+example : cellNext.expR.nuwCount = 0 := by decide
 
 /-! ## Refused operations
 
@@ -138,7 +186,7 @@ mp def andO (a b : usize) : usize := a &&& b
 #guard_msgs in
 mp def chkO (a b : usize) : Result Unit usize := a +? b
 
-/-- error: type mismatch: expected UInt64, but this has type usize -/
+/-- error: `~~~` is not an operation on usize, which has only the checked `+ - * / %` and the comparisons: convert with `.toUInt64` for wrapping or bitwise arithmetic -/
 #guard_msgs in
 mp def notO (a : usize) : usize := ~~~a
 

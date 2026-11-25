@@ -358,8 +358,9 @@ def loopAn {s : Ty} {ts : List Ty} (n : Nat) (cs : Carry Γ ts) (a0 : AVal Γ)
 
 /-! ## Relaxing the certified overflow obligations -/
 
-/-- The wrapping twin of an obligated primitive. Every other primitive is its own twin, which
-includes the primitives on sizes, because sizes have no wrapping operations. -/
+/-- The wrapping twin of an obligated primitive. Every other primitive is its own twin. A size is
+a word, so the twin of an obligated primitive on sizes is the word primitive, which the surface
+language does not offer on sizes but which has the same value wherever the obligation holds. -/
 def _root_.Millipede.Prim.wrap : {ps : List Ty} → {r : Ty} → Prim ps r → Prim ps r
   | _, _, .addNuw => .add
   | _, _, .subNuw => .sub
@@ -367,6 +368,13 @@ def _root_.Millipede.Prim.wrap : {ps : List Ty} → {r : Ty} → Prim ps r → P
   | _, _, .trunc8Nuw => .trunc8
   | _, _, .udivNz => .udiv
   | _, _, .umodNz => .umod
+  | _, _, .addW => .add
+  | _, _, .subW => .sub
+  | _, _, .mulW => .mul
+  | _, _, .divW => .udiv
+  | _, _, .modW => .umod
+  | _, _, .wordOfU64 => .wordToU64
+  | _, _, .wordToU8 => .trunc8
   | _, _, p => p
 
 /-- Whether a primitive is an obligated one. -/

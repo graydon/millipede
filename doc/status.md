@@ -49,7 +49,7 @@ proof burden are in [measurements.md](measurements.md).
 | `deriving Data` (structs, enums, certified lenses, constructors, splits) | proved per type | Millipede/Meta/Derive.lean; Tests/Derive.lean, Tests/Layout.lean, scripts/layout-check.sh |
 | loops, `let mut`, assignment, borrows, slices, pairs of places | proved per definition | Tests/LoopRef.lean, Tests/Slice.lean, Tests/PairRef.lean, Tests/Bytes.lean |
 | statements in `do` notation: `for i in lo...<hi`/`lo...=hi`, `break`, `continue`, `return`, place assignment | proved per definition; tested on both targets (differential, seeded translation bugs) | Tests/DoNotation.lean, Tests/Differential/DoFuncs.lean |
-| the size type `usize` (`Word`, a 64-bit word): checked `+ - * / %`, comparisons, conversions, loops over sizes | proved per definition; tested on both targets, with a seeded translation bug | Millipede/Core/Word.lean; Tests/Usize.lean |
+| the size type `usize` (`Word`, a 64-bit word): checked `+ - * / %`, comparisons, conversions, loops over sizes; Core's indices, slice bounds and lengths, loop counter, and the lengths and indices of `Slice`, `ByteBuf` and `Utf8` are sizes; `/ %` by a power of two become a shift or a mask, and certified obligations are relaxed as on words | proved per definition; tested on both targets, with a seeded translation bug | Millipede/Core/Word.lean; Tests/Usize.lean |
 | `mp extern` (`write`, `read`, `exit`) | proved per definition | Tests/MpDef.lean, Tests/ByteBuf.lean |
 | sealed structs (private constructor: unforgeable keys) | tested | Tests/Brands.lean |
 | `#mp_cost` | tested | Tests/MpDef.lean |

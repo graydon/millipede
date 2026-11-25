@@ -42,6 +42,9 @@ for each arena value.
 Each of the following is described in the design or a plan and does not exist in the code.
 
 Surface and tooling:
+- A size and a word mix in one operation, which is then a word operation (`STy.sizeCompat`,
+  Millipede/Meta/Basic.lean). The rule is temporary and goes with phase U1, because the result of
+  such an operation escapes the 2^32 bound on sizes.
 - `a == b` on two enum variables runs the `match` on `a` before one test of `b`. One comparison of
   the two tags needs a charge that depends on the tags, because Flat's ticks are fixed when the
   program is compiled and must equal Core's steps. A value of 2 bytes, such as `Cls` in

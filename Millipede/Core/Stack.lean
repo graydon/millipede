@@ -178,6 +178,6 @@ def Exp.footprint : {Γ : List Ty} → {t : Ty} → Exp Γ t → Nat
   | _, _, .callRef (r := r) _ _ body args k => max (args.bytes + body.footprint) (r.size + k.footprint)
   | _, _, .guard _ => 0
   | _, _, .loop (s := s) _ _ _ c body k =>
-    max (Ty.u64.size + s.size + max c.footprint body.footprint) (s.size + k.footprint)
+    max (Ty.usize.size + s.size + max c.footprint body.footprint) (s.size + k.footprint)
 
 end Millipede

@@ -34,7 +34,7 @@ set_option experimental.vcgen true
 /-- A decoded scalar value and the length of its encoding, which is 0 when there is none. -/
 structure Decoded where
   val : UInt64
-  len : UInt64
+  len : usize
 deriving Data, DecidableEq, Repr, Inhabited
 
 /-- A character's value and the length of its encoding, or `⟨0, 0⟩`. -/
@@ -435,7 +435,7 @@ include hN
 set_option mp.autoSpec false in
 set_option mp.autoSafe false in
 /-- The scalar value whose encoding starts at `i`, and the length of the encoding, or `⟨0, 0⟩`. -/
-mp def decodeAt (s : &[UInt8; N]) (i : UInt64)
+mp def decodeAt (s : &[UInt8; N]) (i : usize)
     ensures result = decodeSpec (Slots.bytes s s.len).toByteArray i : Decoded :=
   if i >= s.len then Decoded.mk 0 0 else
   let w := s[i]
@@ -566,7 +566,7 @@ mp prove validate.spec := by
 set_option mp.autoSpec false in
 set_option mp.autoSafe false in
 /-- Write the encoding of the scalar value `c` at `pos`, and return its length. -/
-mp def encode (out : &mut [UInt8; N]) (pos c : UInt64)
+mp def encode (out : &mut [UInt8; N]) (pos : usize) (c : UInt64)
     requires Nat.isValidChar c ∧ pos + scalarSize c ≤ out.len
     ensures result = (Char.ofNat c).utf8Size ∧
       Writes out out' pos (String.utf8EncodeChar (Char.ofNat c)) : UInt64 := do

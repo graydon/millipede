@@ -166,7 +166,7 @@ def isLenParam (ps : Array (Name × STy × PMode)) (k : Nat) : Bool :=
   match k with
   | 0 => false
   | k + 1 => match ps[k]?, ps[k + 1]? with
-    | some (s, .slice _ _, m), some (l, .u64, .own) => m != .own && l == lenParamName s
+    | some (s, .slice _ _, m), some (l, .usize, .own) => m != .own && l == lenParamName s
     | _, _ => false
 
 /-- The elaboration monad: a counter for fresh temporaries. -/
@@ -308,7 +308,7 @@ partial def unparen (stx : Syntax) : Syntax :=
 /-- Fail with a type mismatch at `stx` unless `t` is the expected type. -/
 def expect (stx : Syntax) (exp? : Option STy) (t : STy) : M Unit := do
   if let some e := exp? then
-    unless e == t do
+    unless e == t || STy.sizeCompat e t do
       throwErrorAt stx "type mismatch: expected {e}, but this has type {t}{qtyHint e t}"
 
 /-- A binder must not shadow a reference, because the write-back of a `&mut` reads it by name. -/
@@ -773,12 +773,12 @@ where
   | `($a + $b) => do
     let (some (x, p, a'), some (y, q, b')) := (← go a, ← go b) | return none
     match STy.natOf? x, STy.natOf? y with
-    | some x, some y => ok (x + y) (p || q) (← `(($a' +% $b')))
+    | some x, some y => ok (x + y) (p || q) (← `((($a' : UInt64) +% ($b' : UInt64))))
     | _, _ => if p || q then return none else sym (← mkAppM ``HAdd.hAdd #[x, y]) stx
   | `($a * $b) => do
     let (some (x, p, a'), some (y, q, b')) := (← go a, ← go b) | return none
     match STy.natOf? x, STy.natOf? y with
-    | some x, some y => ok (x * y) (p || q) (← `(($a' *% $b')))
+    | some x, some y => ok (x * y) (p || q) (← `((($a' : UInt64) *% ($b' : UInt64))))
     | _, _ => if p || q then return none else sym (← mkAppM ``HMul.hMul #[x, y]) stx
   | `($a - $b) => do
     let (some (x, p, a'), some (y, q, b')) := (← go a, ← go b) | return none
@@ -786,7 +786,8 @@ where
     | some x, some y =>
       -- A dynamic difference is at most `x`, since it truncates; a static one is the `Nat`
       -- difference.
-      ok (if p || q then x else x - y) (p || q) (← `((if $b' ≤ $a' then $a' -% $b' else 0)))
+      ok (if p || q then x else x - y) (p || q)
+        (← `((if $b' ≤ $a' then ($a' : UInt64) -% ($b' : UInt64) else 0)))
     | _, _ => if p || q then return none else sym (← mkAppM ``HSub.hSub #[x, y]) stx
   | `($a / $b) => match b.raw.isNatLit? with
     | some k => if k == 0 then return none else do
@@ -1145,8 +1146,8 @@ partial def elabAtom (ctx : Ctx) (stx : Syntax) (exp? : Option STy) : M (Binds �
       expect stx exp? l.ty
       return (#[], .var l.name stx, l.ty)
     if let some a := viewLen? ctx x.getId then
-      expect stx exp? .u64
-      return (#[], (match a with | .var n _ => .var n stx | a => a), .u64)
+      expect stx exp? .usize
+      return (#[], (match a with | .var n _ => .var n stx | a => a), .usize)
     if x.getId == `true || x.getId == `false then
       expect stx exp? .bool
       return (#[], .lit .bool (toExpr (x.getId == `true)), .bool)
@@ -1206,7 +1207,7 @@ partial def elabPlace (ctx : Ctx) (stx : Syntax) : M (Binds × SPlace × STy) :=
     let (bs, p, t) ← elabPlace ctx a
     let some (e, _, sel) := selOf t
       | throwErrorAt a "`[…]` needs an array, `Slots` or slice, but this has type {t}"
-    let (bi, ia, _) ← elabAtom ctx i (some .u64)
+    let (bi, ia, _) ← elabAtom ctx i (some .usize)
     let p := if sel == `index then SPlace.index p ia stx
       else if sel == `slot then .slot p ia stx else .elem p ia stx
     return (bs ++ bi, p, e)
@@ -1218,7 +1219,7 @@ partial def elabPlace (ctx : Ctx) (stx : Syntax) : M (Binds × SPlace × STy) :=
       let e ← match t with
         | .arr e _ | .slice e _ => pure e
         | _ => throwErrorAt f "`pair` needs an array or a slice, but this has type {t}"
-      let (b, as) ← elabAtoms ctx [i, j] [some .u64, some .u64]
+      let (b, as) ← elabAtoms ctx [i, j] [some .usize, some .usize]
       return (b, .pair2 p as[0]!.1 as[1]!.1 stx, .pair e e)
     throwErrorAt stx "expected a place: a variable, `p.f`, `a[i]`, `a[lo...<hi]` or `a.pair i j`"
   | `(($x, $y)) =>
@@ -1239,7 +1240,7 @@ partial def elabPlace (ctx : Ctx) (stx : Syntax) : M (Binds × SPlace × STy) :=
           itself (a slice parameter or binder), not a place inside another value"
       | _, _ => throwErrorAt b₁ "a pair `(a[i], a[j])` needs an array or a slice, but this has \
           type {t}"
-    let (b, as) ← elabAtoms ctx [i, j] [some .u64, some .u64]
+    let (b, as) ← elabAtoms ctx [i, j] [some .usize, some .usize]
     return (bs ++ b, .pair2 p as[0]!.1 as[1]!.1 stx, .pair e e)
   | _ => elabPlaceRange stx
 
@@ -1325,19 +1326,19 @@ partial def elabSlice (ctx : Ctx) (stx a lo hi : Syntax) : M (Binds × SPlace ×
     if lo.isNatLit? == some 0 && t matches .slice .. && a'.isIdent && hi'.isIdent &&
         hi'.getId == lenParamName a'.getId then
       return (bs, p, t)
-    let (b₁, loA, _) ← elabAtom ctx lo (some .u64)
+    let (b₁, loA, _) ← elabAtom ctx lo (some .usize)
     match lo.isNatLit?, hi.isNatLit? with
     | some l, some h =>
       unless l ≤ h do throwErrorAt stx "empty or reversed range"
-      return (bs ++ b₁, .range p loA (.lit .u64 (toExpr (UInt64.ofNat (h - l)))) stx, .slice e n)
+      return (bs ++ b₁, .range p loA (.lit .usize (wordLit (h - l))) stx, .slice e n)
     | some 0, _ =>
-      let (b₂, hiA, _) ← elabAtom ctx hi (some .u64)
+      let (b₂, hiA, _) ← elabAtom ctx hi (some .usize)
       return (bs ++ b₁ ++ b₂, .range p loA hiA stx, .slice e n)
     | _, _ =>
-      let (b₂, hiA, _) ← elabAtom ctx hi (some .u64)
+      let (b₂, hiA, _) ← elabAtom ctx hi (some .usize)
       let len ← fresh
-      let lenE := AExp.prim ⟨``Prim.sub, [.u64, .u64], .u64⟩ [hiA, loA]
-      return (bs ++ b₁ ++ b₂ ++ #[(len, .u64, lenE)], .range p loA (.var len .missing) stx,
+      let lenE := AExp.prim ⟨``Prim.sub, [.usize, .usize], .usize⟩ [hiA, loA]
+      return (bs ++ b₁ ++ b₂ ++ #[(len, .usize, lenE)], .range p loA (.var len .missing) stx,
         .slice e n)
 
 /-- A slice `a[lo...<hi]` of a byte array `Arr U8 n`, used as an extern's buffer. -/
@@ -1378,7 +1379,9 @@ partial def elabE (ctx : Ctx) (stx : Syntax) (exp? : Option STy) : M (AExp × ST
   | `(($e : $ty)) =>
     let t ← elabTy ty
     expect stx exp? t
-    elabE ctx e (some t)
+    -- An ascription turns a size into a word and a word into a size, with the same value.
+    let (a, t') ← elabE ctx e (some t)
+    return (a, if STy.sizeCompat t t' then t else t')
   | `($_:num) | `($_:char) | `(()) =>
     let (_, a, t) ← elabAtom ctx stx exp?
     return (.atom a, t)
@@ -1426,6 +1429,9 @@ partial def elabE (ctx : Ctx) (stx : Syntax) (exp? : Option STy) : M (AExp × ST
     return (wrap bs (.prim ⟨``Prim.not, [.bool], .bool⟩ (as.map (·.1))), .bool)
   | `(~~~$c) =>
     let (bs, as) ← elabAtoms ctx [c] [some .u64]
+    if as.any (·.2 == .usize) then
+      throwErrorAt stx "`~~~` is not an operation on usize, which has only the checked \
+        `+ - * / %` and the comparisons: convert with `.toUInt64` for wrapping or bitwise arithmetic"
     expect stx exp? .u64
     return (wrap bs (.prim ⟨``Prim.bnot, [.u64], .u64⟩ (as.map (·.1))), .u64)
   | `(⟨$args,*⟩) =>
@@ -1637,6 +1643,8 @@ partial def elabOperands (ctx : Ctx) (l r : Syntax) (check : Syntax → STy → 
   check l t
   let (bs₂, b, tb) ← elabAtom ctx r (other t r)
   same t tb r
+  -- A size and a word together compute as words.
+  let t := if STy.sizeCompat t tb && t != tb then .u64 else t
   return (bs₁ ++ bs₂, a, b, t, tb)
 
 /-- The quantity forms, which are erased to `UInt64`. They are a count `U e` of a unit `U`, the
@@ -1897,7 +1905,7 @@ partial def elabApp (ctx : Ctx) (stx : Syntax) (f : TSyntax `ident) (args : Arra
       | throwErrorAt f "`{meth}` is an operation on `Slots`, but `{pid.getId}` has type {pt}"
     let arity := if meth == `put then 2 else 1
     unless args.size == arity do throwErrorAt stx "`{meth}` takes {arity} argument(s)"
-    let (bi, ia, _) ← elabAtom ctx args[0]! (some .u64)
+    let (bi, ia, _) ← elabAtom ctx args[0]! (some .usize)
     match meth.toString with
     | "put" =>
       requireMutable ctx p "write"
@@ -2646,17 +2654,11 @@ partial def elabFor (j : DoJ) (ctx : Ctx) (stx : Syntax)
     | _ =>
       let (la, lt) ← elabE ctx loStx (if overW then some .usize else none)
       let t ← fresh
-      if lt == .usize then
-        -- The counter runs over words, and the lower bound is converted to one.
-        overW := true
-        let tw ← fresh
-        pre := (pre.push (tw, .usize, la)).push
-          (t, .u64, .prim ⟨``Prim.wordToU64, [.usize], .u64⟩ [.var tw .missing])
-        ctx := { name := t, ty := .u64 } :: { name := tw, ty := .usize } :: ctx
-      else
-        expect loStx (some .u64) lt
-        pre := pre.push (t, .u64, la)
-        ctx := { name := t, ty := .u64 } :: ctx
+      -- A lower bound of type `usize` makes the loop one over sizes.
+      if lt == .usize then overW := true else expect loStx (some .u64) lt
+      let ct : STy := if overW then .usize else .u64
+      pre := pre.push (t, ct, la)
+      ctx := { name := t, ty := ct } :: ctx
       pure (none, SAtom.var t .missing)
   -- A symbolic size `c` over size variables, as a word evaluated before the loop.
   let wordOf (c : Expr) : M (Name × AExp) := do
@@ -2702,9 +2704,7 @@ partial def elabFor (j : DoJ) (ctx : Ctx) (stx : Syntax)
     | some l, some c => pure (toExpr (c - l))
     | some 0, none | none, _ => pure cap
     | some l, none => mkAppM ``HSub.hSub #[cap, toExpr l]
-  -- Over sizes the bound is tested on the word `iu`, from which the counter `i` is converted.
-  let iu ← if overW then fresh else pure iSrc
-  let iI := mkIdentFrom iStx iu
+  let iI := mkIdentFrom iStx iSrc
   -- A symbolic bound tested at run time, when `lo` is a run-time value, as a word.
   let hiE ← if !hdyn && lo?.isNone && (STy.natOf? hc).isNone then do
       let (t, e) ← wordOf hc
@@ -2781,25 +2781,18 @@ partial def elabFor (j : DoJ) (ctx : Ctx) (stx : Syntax)
     | none, some l => pure (l.name, l.srcName, l.ty, .var l.name .missing)
     | none, none => do let a ← fresh; pure (a, a, .unit, unitAtom)
   -- The counter is the user's `i` when `lo` is 0, and otherwise a fresh `k` with `let i := k + lo`.
-  -- Over sizes the counter is a fresh word `k`, with `let iu := k + lo` unless `lo` is 0, and
-  -- `let i := iu.toUsize`.
+  -- Core's counter is a size, and the user's `i` is a word unless the loop is over sizes.
   let zeroLo := lo? == some 0
+  let ct : STy := if overW then .usize else .u64
   let i' ← bindName ctx iSrc
-  let kc ← if zeroLo && !overW then pure i' else if zeroLo then pure iu else fresh
-  let ctxL := (if zeroLo && !overW then { mkLocal iSrc i' .u64 with bound := some cap }
-    else { name := kc, ty := .u64 : Local }) ::
+  let kc ← if zeroLo then pure i' else fresh
+  let ctxL := (if zeroLo then { mkLocal iSrc i' ct with bound := some cap }
+    else { name := kc, ty := ct : Local }) ::
       { mkLocal accSrc acc accTy (if accTy == .unit then .own else .ownMut) with } :: ctx
-  let ctxU := if zeroLo || !overW then ctxL else { name := iu, ty := .u64 : Local } :: ctxL
-  let ctxI := if zeroLo && !overW then ctxL
-    else { mkLocal iSrc i' (if overW then .usize else .u64) with bound := some cap } :: ctxU
+  let ctxI := if zeroLo then ctxL else { mkLocal iSrc i' ct with bound := some cap } :: ctxL
   let loA := if ← doMutant "lo-ignored" then SAtom.lit .u64 (toExpr (0 : UInt64)) else loA
-  let withI (e : AExp) : AExp :=
-    let e := if overW then
-      .let_ i' .missing .usize (.prim ⟨``Prim.wordOfU64, [.u64], .usize⟩ [.var iu .missing]) e
-      else e
-    if zeroLo then e else
-    .let_ (if overW then iu else i') .missing .u64
-      (.prim ⟨``Prim.add, [.u64, .u64], .u64⟩ [.var kc .missing, loA]) e
+  let withI (e : AExp) : AExp := if zeroLo then e else
+    .let_ i' .missing ct (.prim ⟨``Prim.add, [ct, ct], ct⟩ [.var kc .missing, loA]) e
   -- The condition tests the flags first, then the run-time bound, then the user's condition.
   let flagConds ← ((retVars?.filter (fun _ => hasReturn) |>.map (·.1)).toList ++ brk?.toList)
     |>.mapM fun z => do pure (← `(!$(mkIdentFrom stx z))).raw
@@ -4157,12 +4150,9 @@ macro_rules
   | `(tactic| mp_safe_finish [$ls,*] grind [$gs,*]) =>
     `(tactic| set_option maxRecDepth 8192 in (
       all_goals (try (set_option linter.unusedSimpArgs false in
-        simp_all [UInt64.toNat_ofNat', Nat.mod_eq_of_lt, Millipede.Word.lt_iff_toNat_lt,
-          Millipede.Word.le_iff_toNat_le, Millipede.Word.toNat_ofNat, Millipede.Word.toNat_div,
-          Millipede.Word.toNat_mod, Millipede.Word.toNat_sub_of_le, Millipede.Word.toNat_add_of_lt,
-          Millipede.Word.toNat_mul_of_lt, $ls,*]))
+        simp_all [UInt64.toNat_ofNat', Nat.mod_eq_of_lt, $ls,*]))
       all_goals (try omega)
-      all_goals (try grind [Millipede.Word.toNat_lt, $gs,*])
+      all_goals (try grind [$gs,*])
       -- For the invariant's goal of a loop body that writes a carried slice view, an inner loop's
       -- final state is generalised, since each inner iteration keeps the invariant, and the
       -- body's nested `match` and `if` are split.
@@ -4277,7 +4267,7 @@ def elabHeaderBody (stx : Syntax) :
       params := params.push (x.getId, t, m, x)
       -- A slice parameter carries its length in the hidden parameter `x.len` after it.
       if let .slice _ _ := t then
-        if m != .own then params := params.push (lenParamName x.getId, .u64, .own, x)
+        if m != .own then params := params.push (lenParamName x.getId, .usize, .own, x)
   let req? := if stx[5].getNumArgs == 2 then some stx[5][1] else none
   let ret ← elabTy stx[7]
   let kindOf : PMode → LKind | .own => .own | .shr => .shr | .mut => .mut

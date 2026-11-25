@@ -251,7 +251,7 @@ mp def bad9 (a : Q byte) : UInt64 := a
 #guard_msgs in
 mp def bad10 (a : Q KiB) : Q byte := a.toFloor byte
 
-/-- error: type mismatch: expected UInt64, but this has type Q byte: a quantity is not a UInt64; take its count with `.val` -/
+/-- error: type mismatch: expected usize, but this has type Q byte -/
 #guard_msgs in
 mp def bad11 (tbl : Arr UInt64 8) (i : Q byte) requires i < 8 : UInt64 := tbl[i]
 

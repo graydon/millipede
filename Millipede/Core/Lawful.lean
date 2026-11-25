@@ -872,8 +872,8 @@ def Ctor.tupMk (t : Ty) (ts : List Ty) : Ctor (t :: ts) (.tup (t :: ts)) :=
 /-- The loop `Exp.loop` with no carried variables, whose body hands back only its new
 accumulator and whose continuation returns the final accumulator. It denotes
 `for i in [0:n] do if !c then break; acc := body`, followed by `acc`. -/
-abbrev Exp.loop0 {Γ : List Ty} {s : Ty} (n : Nat) (init : Atom Γ s) (c : Exp (.u64 :: s :: Γ) .bool)
-    (body : Exp (.u64 :: s :: Γ) s) : Exp Γ s :=
+abbrev Exp.loop0 {Γ : List Ty} {s : Ty} (n : Nat) (init : Atom Γ s) (c : Exp (.usize :: s :: Γ) .bool)
+    (body : Exp (.usize :: s :: Γ) s) : Exp Γ s :=
   .loop n .nil init c (.let_ body (.mk (Ctor.tupMk s []) (.cons (.var .here) .nil)))
     (.atom (.var .here))
 

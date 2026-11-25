@@ -161,7 +161,7 @@ mp def isort (s : &mut [UInt64; 8]) : Unit := do
 whose run-time condition is `i < s.len / 2`. -/
 mp def rev (s : &mut [UInt64; 8]) : Unit := do
   for i in 0...<s.len / 2 do
-    swapP (&mut (s[i], s[s.len -% 1 -% i]))
+    swapP (&mut (s[i], s[(s.len : UInt64) -% 1 -% i]))
 
 /-- A size parameter as a loop bound. -/
 def half : Nat := 4

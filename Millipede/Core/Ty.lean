@@ -211,11 +211,6 @@ instance : Data.Canonical Int32 := Data.scalar_canonical _ _
 instance : Data.Canonical Int64 := Data.scalar_canonical _ _
 instance (n : Nat) : Data.Canonical (Fin n) := Data.scalar_canonical _ _
 
-/-- A size has a word's layout. -/
-instance : Data Word := inferInstanceAs (Data UInt64)
-instance : Data.Determinate Word := inferInstanceAs (Data.Determinate UInt64)
-instance : Data.Canonical Word := inferInstanceAs (Data.Canonical UInt64)
-
 /-! ## Sums: shared byte layout -/
 
 /-- The bytes of variant `i` of `sum vs` with payload `p`, which are the tag, zero padding, the

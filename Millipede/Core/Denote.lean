@@ -156,7 +156,7 @@ theorem loopDenote_unit {σ : Type} (cond : UInt64 → σ × Unit → World → 
 
 /-- A loop carrying nothing denotes the loop driver on its accumulator alone. -/
 theorem Exp.denote_loop0 (ω : Oracle) {Γ : List Ty} {s : Ty} (n : Nat) (init : Atom Γ s)
-    (c : Exp (.u64 :: s :: Γ) .bool) (body : Exp (.u64 :: s :: Γ) s) (env : Env Γ) (w : World) :
+    (c : Exp (.usize :: s :: Γ) .bool) (body : Exp (.usize :: s :: Γ) s) (env : Env Γ) (w : World) :
     (Exp.loop0 n init c body).denote ω env w =
       loopDenote (fun i a w => c.denote ω (.cons i (.cons a env)) w)
         (fun i a w => body.denote ω (.cons i (.cons a env)) w) n 0 (init.denote env) w := by

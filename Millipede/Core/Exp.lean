@@ -227,10 +227,10 @@ def Prim.denote : {ps : List Ty} → {r : Ty} → Prim ps r → Env ps → r.car
   | _, _, .neW, env => decide ((env.get .here : Word) ≠ env.get (.there .here))
   | _, _, .ltW, env => decide ((env.get .here : Word) < env.get (.there .here))
   | _, _, .leW, env => decide ((env.get .here : Word) ≤ env.get (.there .here))
-  | _, _, .wordOfU64, env => Word.ofUInt64 (env.get .here)
-  | _, _, .wordToU64, env => (env.get .here : Word).toUInt64
-  | _, _, .wordOfU8, env => Word.ofUInt64 (env.get .here : UInt8).toUInt64
-  | _, _, .wordToU8, env => (env.get .here : Word).toUInt64.toUInt8
+  | _, _, .wordOfU64, env => (env.get .here : UInt64)
+  | _, _, .wordToU64, env => (env.get .here : Word)
+  | _, _, .wordOfU8, env => (env.get .here : UInt8).toUInt64
+  | _, _, .wordToU8, env => (env.get .here : Word).toUInt8
 
 -- `+ - *`, the narrowing, their `Nuw` twins and the primitives on sizes read their operands with
 -- `Env.get` instead of matching the environment, because `simp` unfolds that form several times
@@ -557,29 +557,29 @@ inductive Place (Γ : List Ty) : Ty → Type 1 where
   | var {t : Ty} : Mem t Γ → Place Γ t
   | field {s t : Ty} : Place Γ s → Lens s t → Place Γ t
   /-- `p[i]`, with the obligation `i < n` -/
-  | index {t : Ty} {n : Nat} [dflt : Inhabited t.carrier] : Place Γ (.arr t n) → Atom Γ .u64 → Place Γ t
+  | index {t : Ty} {n : Nat} [dflt : Inhabited t.carrier] : Place Γ (.arr t n) → Atom Γ .usize → Place Γ t
   /-- the content of the `Slots` cell `s[i]`, with the obligation that `i < n` and the cell is
   full -/
-  | slot {t : Ty} {n : Nat} [dflt : Inhabited t.carrier] : Place Γ (.slots t n) → Atom Γ .u64 →
+  | slot {t : Ty} {n : Nat} [dflt : Inhabited t.carrier] : Place Γ (.slots t n) → Atom Γ .usize →
       Place Γ t
   /-- the slice `p[lo..lo+len]`, with the obligation `lo + len ≤ n`; it is a view of `len`
   elements, which is only borrowed or passed by reference, and its elements are its full cells -/
-  | range {t : Ty} {n : Nat} : Place Γ (.arr t n) → Atom Γ .u64 → Atom Γ .u64 →
+  | range {t : Ty} {n : Nat} : Place Γ (.arr t n) → Atom Γ .usize → Atom Γ .usize →
       Place Γ (.view t n)
   /-- the elements `p[i]` and `p[j]` together, with the obligation that `i < n`, `j < n` and
   `i ≠ j` -/
-  | pair2 {t : Ty} {n : Nat} [dflt : Inhabited t.carrier] : Place Γ (.arr t n) → Atom Γ .u64 →
-      Atom Γ .u64 → Place Γ (.pair t t)
+  | pair2 {t : Ty} {n : Nat} [dflt : Inhabited t.carrier] : Place Γ (.arr t n) → Atom Γ .usize →
+      Atom Γ .usize → Place Γ (.pair t t)
   /-- the sub-slice `s[lo..lo+len]` of a slice view or `Slots` variable `s`, a view of `len`
   elements whose cell `k` is `s`'s cell `lo + k`. Its obligation is `lo + len ≤ n` with the cells
   below `lo + len` full, and since a view's full cells are its first `s.len`, this means
   `lo + len ≤ s.len`. -/
-  | rangeS {t : Ty} {n : Nat} : Mem (.slots t n) Γ → Atom Γ .u64 → Atom Γ .u64 →
+  | rangeS {t : Ty} {n : Nat} : Mem (.slots t n) Γ → Atom Γ .usize → Atom Γ .usize →
       Place Γ (.view t n)
   /-- the cells `s[i]` and `s[j]` of a slice view or `Slots` variable together, with the
   obligation that both are full and `i ≠ j` -/
-  | pair2S {t : Ty} {n : Nat} [dflt : Inhabited t.carrier] : Mem (.slots t n) Γ → Atom Γ .u64 →
-      Atom Γ .u64 → Place Γ (.pair t t)
+  | pair2S {t : Ty} {n : Nat} [dflt : Inhabited t.carrier] : Mem (.slots t n) Γ → Atom Γ .usize →
+      Atom Γ .usize → Place Γ (.pair t t)
 
 /-- Whether a place's obligations can be decided at run time. This holds for every selector but a
 `Slots` cell, whose occupancy has no run-time representation, and the checked form
@@ -616,7 +616,7 @@ inductive Guard (Γ : List Ty) : Type 1 where
 pointer and a length. -/
 inductive Buf (Γ : List Ty) : Type 1 where
   | const (bs : List UInt8)
-  | slice {n : Nat} (a : Place Γ (.arr .u8 n)) (lo len : Atom Γ .u64)
+  | slice {n : Nat} (a : Place Γ (.arr .u8 n)) (lo len : Atom Γ .usize)
 
 /-- Extern arguments, matched to a parameter list. -/
 inductive EArgs (Γ : List Ty) : List ExtParam → Type 1 where
@@ -625,7 +625,7 @@ inductive EArgs (Γ : List Ty) : List ExtParam → Type 1 where
   | bufIn {ps : List ExtParam} : Buf Γ → EArgs Γ ps → EArgs Γ (.bufIn :: ps)
   | bufOut {ps : List ExtParam} {cap : Nat} : EArgs Γ ps → EArgs Γ (.bufOut cap :: ps)
   /-- the mutable slice `a[lo..lo+cap]` of a byte array, with the obligation `lo + cap ≤ n` -/
-  | sliceOut {ps : List ExtParam} {n : Nat} (a : Place Γ (.arr .u8 n)) (lo cap : Atom Γ .u64) :
+  | sliceOut {ps : List ExtParam} {n : Nat} (a : Place Γ (.arr .u8 n)) (lo cap : Atom Γ .usize) :
       EArgs Γ ps → EArgs Γ (.sliceOut :: ps)
 
 /-- The arguments contain no mutable slice, as for a plain `Exp.ext` call. -/
@@ -695,12 +695,12 @@ inductive Exp : List Ty → Ty → Type 1 where
       Exp (q :: Γ) u → Exp Γ u
   /-- `s.put i a; k`, which fills the empty cell `i`, with the obligation that `i < n` and the
   cell is empty -/
-  | put {Γ : List Ty} {t : Ty} {n : Nat} {u : Ty} : Place Γ (.slots t n) → Atom Γ .u64 →
+  | put {Γ : List Ty} {t : Ty} {n : Nat} {u : Ty} : Place Γ (.slots t n) → Atom Γ .usize →
       Atom Γ t → Exp Γ u → Exp Γ u
   /-- `let x := s.take i; k`, which empties the full cell `i` and owns its value, with the
   obligation that `i < n` and the cell is full -/
   | take {Γ : List Ty} {t : Ty} {n : Nat} {u : Ty} [dflt : Inhabited t.carrier] :
-      Place Γ (.slots t n) → Atom Γ .u64 → Exp (t :: Γ) u → Exp Γ u
+      Place Γ (.slots t n) → Atom Γ .usize → Exp (t :: Γ) u → Exp Γ u
   /-- `let x := { let r = &p; body }; k` -/
   | borrowShr {Γ : List Ty} {t u v : Ty} : Place Γ t → Exp (t :: Γ) u → Exp (u :: Γ) v → Exp Γ v
   /-- `let x := { let r = &mut p; body }; k`, where `body` returns its result and the final value
@@ -714,12 +714,12 @@ inductive Exp : List Ty → Ty → Type 1 where
   /-- the checked test of an obligation, which is `ok ()` when it holds and `err ()` otherwise -/
   | guard {Γ : List Ty} : Guard Γ → Exp Γ (.result .unit .unit)
   /-- `let x := (for i in 0...<n do (if !c then break); acc := body); k`, which may write the
-  loop-carried variables `cs`. In `c` and `body`, index 0 is `i : U64` and index 1 is `acc`. The
-  body may assign the carried variables and hands back the new accumulator with their values,
-  which they hold in the next iteration and, after the loop, in `k`, where index 0 is the final
-  accumulator. The condition writes nothing. -/
+  loop-carried variables `cs`. In `c` and `body`, index 0 is the counter `i : usize` and index 1
+  is `acc`. The body may assign the carried variables and hands back the new accumulator with
+  their values, which they hold in the next iteration and, after the loop, in `k`, where index 0
+  is the final accumulator. The condition writes nothing. -/
   | loop {Γ ts : List Ty} {s u : Ty} (n : Nat) (cs : Carry Γ ts) : Atom Γ s →
-      Exp (.u64 :: s :: Γ) .bool → Exp (.u64 :: s :: Γ) (.pair s (.tup ts)) →
+      Exp (.usize :: s :: Γ) .bool → Exp (.usize :: s :: Γ) (.pair s (.tup ts)) →
       Exp (s :: Γ) u → Exp Γ u
 
 /-- A function, with its name, parameter types `ps`, result type `r` and body. `ps` is the body's

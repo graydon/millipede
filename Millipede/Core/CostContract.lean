@@ -119,8 +119,8 @@ loop with the count `m + 1`. `P i st` is an invariant of the accumulator and the
 at iteration `i`, which holds at the start, which each iteration that runs keeps, and from which
 the condition is false once `i ≥ m`. -/
 theorem Exp.loop_steps_le_count {Γ ts : List Ty} {s u : Ty} (ω : Oracle) (κ : CostModel) (hb : Hb)
-    (n : Nat) (cs : Carry Γ ts) (init : Atom Γ s) (c : Exp (.u64 :: s :: Γ) .bool)
-    (body : Exp (.u64 :: s :: Γ) (.pair s (.tup ts))) (k : Exp (s :: Γ) u) (env : Env Γ)
+    (n : Nat) (cs : Carry Γ ts) (init : Atom Γ s) (c : Exp (.usize :: s :: Γ) .bool)
+    (body : Exp (.usize :: s :: Γ) (.pair s (.tup ts))) (k : Exp (s :: Γ) u) (env : Env Γ)
     (w : World) (m : Nat) (P : Nat → s.carrier × (Ty.tup ts).carrier → Prop)
     (h0 : P 0 (init.denote env, cs.get env))
     (hstep : ∀ i st w, P i st →

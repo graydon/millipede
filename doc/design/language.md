@@ -63,7 +63,10 @@ A `usize` is a size, a length, an index or an offset, and it is held in a 64-bit
 `+`, `-` and `*` with the obligation that the result fits, `/` and `%` with a nonzero divisor, and
 the comparisons. A size converts to a word with `x.toUInt64` and to a byte with `x.toUInt8`, which
 carries the obligation that the size is below 256, and a word or a byte converts to a size with
-`x.toUsize`. Lengths and indices are still `UInt64` in the library and the examples.
+`x.toUsize`. An index, the bounds of a slice, a slice's length and a loop's counter are sizes in
+Core. A word is accepted where a size is expected and a size where a word is expected, with the
+same value, and an operation on a size and a word is one on words, so a program may still index
+with words.
 
 A quantity `Q u` is a `UInt64` tagged with a unit `u`, such as bytes or kibibytes. Lean checks
 that the units of an expression agree, and the tag costs nothing at run time. Units are described

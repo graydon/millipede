@@ -35,7 +35,7 @@ mp extern noreturn "exit" ioExit (code : UInt64) : UInt64
 
 /-- Swap the first and the last cell of a slice. -/
 mp def swapEnds (s : &mut [UInt8; 16]) requires 1 ≤ s.len.toNat : Unit := do
-  let j := s.len -% 1
+  let j := (s.len : UInt64) -% 1
   let a := s[0]
   let b := s[j]
   s[0] := b

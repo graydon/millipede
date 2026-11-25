@@ -307,7 +307,7 @@ example (ω : Oracle) (w : World) (s : Slots UInt64 8) (n : UInt64) (h : n.toNat
 /-- Adds `d` to the last element of a `&mut` slice, guarded by `0 < s.len`. -/
 mp def bumpLast (s : &mut [UInt64; 8]) (d : UInt64) : Unit := do
   if 0 < s.len then
-    s[s.len -% 1] := s[s.len -% 1] +% d
+    s[(s.len : UInt64) -% 1] := s[(s.len : UInt64) -% 1] +% d
     ()
   else ()
 

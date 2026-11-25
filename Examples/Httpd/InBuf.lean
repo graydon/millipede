@@ -92,7 +92,7 @@ set_option mp.autoSpec false in
 mp def findEnd (s : &[UInt8; N])
     ensures result ≤ s.len ∧ (result < s.len → result + 4 ≤ s.len) : UInt64 := do
   for i in 0...<s.len do
-    if s.len -% i > 3 then
+    if (s.len : UInt64) -% i > 3 then
       if s[i] == '\r' && s[i +% 1] == '\n' && s[i +% 2] == '\r' && s[i +% 3] == '\n' then
         return i
   return s.len

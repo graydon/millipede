@@ -197,7 +197,7 @@ theorem loopSafe_unit {σ : Type} (condS bodyS : UInt64 → σ × Unit → World
 /-- The obligations of a loop that carries nothing are those of its condition and body, iteration
 by iteration. -/
 theorem Exp.safe_loop0 (ω : Oracle) {Γ : List Ty} {s : Ty} (n : Nat) (init : Atom Γ s)
-    (c : Exp (.u64 :: s :: Γ) .bool) (body : Exp (.u64 :: s :: Γ) s) (env : Env Γ) (w : World) :
+    (c : Exp (.usize :: s :: Γ) .bool) (body : Exp (.usize :: s :: Γ) s) (env : Env Γ) (w : World) :
     (Exp.loop0 n init c body).safe ω env w ↔
       loopSafe (fun i a w => c.safe ω (.cons i (.cons a env)) w)
         (fun i a w => body.safe ω (.cons i (.cons a env)) w)

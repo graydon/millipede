@@ -49,7 +49,7 @@ mp def fillS (s : &mut [UInt64; 8]) (v : UInt64) : Unit := do
 mp def revS (s : &mut [UInt64; 8]) : Unit := do
   for i in 0...<s.len do
     if i ≥ s.len / 2 then break
-    let j := s.len -% 1 -% i
+    let j := (s.len : UInt64) -% 1 -% i
     let a := s[i]
     let b := s[j]
     s[i] := b

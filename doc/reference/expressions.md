@@ -255,8 +255,10 @@ fits, `/` and `%` with the obligation that the divisor is not zero, and the comp
 wrapping, checked, bitwise or shift operators, which are refused with a message that names the
 type. `x.toUInt64` turns a size into a word, `x.toUInt8` takes its low byte with the obligation
 that it is below 256, and `x.toUsize` turns a word or a byte into a size. A `for` loop runs over
-sizes when its lower bound is a size, as in `for i in (0 : usize)...<10`. `Tests/Usize.lean` has
-a midpoint whose obligations follow from its precondition:
+sizes when its lower bound is a size, as in `for i in (0 : usize)...<10`. A slice's length
+`s.len` is a size. A word is accepted where a size is expected and the reverse, an operation on a
+size and a word is one on words, and the ascription `(x : UInt64)` turns a size into a word.
+`Tests/Usize.lean` has a midpoint whose obligations follow from its precondition:
 
 ```lean
 mp def mid (lo hi : usize) requires lo ≤ hi : usize := lo + (hi - lo) / 2
