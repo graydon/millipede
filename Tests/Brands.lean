@@ -4,6 +4,9 @@ public import Millipede.Lib.Pool
 public import Millipede.Lib.Bump
 meta import Millipede.Lib.Pool
 meta import Millipede.Lib.Bump
+-- The checks below evaluate functions defined in these modules.
+import all Millipede.Lib.Pool
+import all Millipede.Lib.Bump
 
 @[expose] public section
 

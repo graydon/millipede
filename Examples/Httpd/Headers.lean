@@ -4,10 +4,6 @@ public import Examples.Httpd.Spec
 public import Examples.Httpd.Text
 public import Examples.Httpd.ReqLine
 public import Examples.Httpd.ParseSteps
-meta import Examples.Httpd.Spec
-meta import Examples.Httpd.Text
-meta import Examples.Httpd.ReqLine
-meta import Examples.Httpd.ParseSteps
 
 @[expose] public section
 

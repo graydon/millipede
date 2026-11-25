@@ -8,6 +8,14 @@ meta import Millipede.Format.ServeCode
 meta import Millipede.Meta.FormatGen
 meta import Millipede.Meta.Emit
 meta import Millipede.Top.Behaviour
+-- A proof below unfolds functions of these modules.
+import all Millipede.Format.ServeCode
+-- The static cost of a generated parser reads the bodies of the library's parsers.
+import all Millipede.Format.Leaves
+import all Millipede.Format.Seq
+import all Millipede.Format.Code
+import all Millipede.Format.Nested
+import all Millipede.Format.Field
 
 @[expose] public section
 

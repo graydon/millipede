@@ -8,6 +8,12 @@ public import Millipede.Lib.Slice
 public import Millipede.Top.Requests
 public import Millipede.Top.Tally
 public import Millipede.Meta.Emit
+-- The programs declared here read the bodies of all their functions.
+import all Millipede.Lib.Pool
+import all Millipede.Lib.Bump
+import all Millipede.Lib.Slice
+import all Millipede.Top.Requests
+import all Millipede.Top.Tally
 
 @[expose] public section
 
@@ -146,7 +152,8 @@ structure Chunk where
   len : UInt64
 deriving Data
 
-mp def chunkInit : Chunk := { bytes := Vector.replicate 16 0, len := 0 }
+mp def chunkInit ensures result.bytes = Vector.replicate 16 0 : Chunk :=
+  { bytes := Vector.replicate 16 0, len := 0 }
 
 namespace RevChunks
 

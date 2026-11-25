@@ -31,6 +31,8 @@ The analyser treats each kind of term as follows.
   iteration, the bound `c0 + d · i` affine in the counter, with the loop bound as the widening
   limit. The third uses top. Each attempt is checked by `Cand.ok`, so the soundness proof never
   trusts the widening.
+- A call is analysed through the callee's body when the flag `deep` is set. Without it, the
+  call's result is unknown and its obligations, the callee's, are left to the caller's proof.
 - `put` and `take`, whose obligation is a `Slots` cell's occupancy, `callRef`, whose obligation is
   the callee's `requires`, a loop of `2^64` iterations or more, and a loop carrying a variable
   twice are not certified.
@@ -380,22 +382,24 @@ def keep {Γ : List Ty} {t : Ty} (e : Exp Γ t) : Exp Γ t × List Bool :=
 /-- The analyser, which interprets `e` from the abstract environment `A`. The first component is
 the analysis `Exp.an`. The second is `e` with the obligated primitives it certifies replaced by
 their wrapping twins, together with a flag per obligated primitive of `e` in order, from which
-the elaborator rebuilds the relaxed term. -/
-def _root_.Millipede.Exp.anR : {Γ : List Ty} → {t : Ty} → Exp Γ t → AEnv Γ →
+the elaborator rebuilds the relaxed term. With `deep` a call is analysed through the callee's
+body, and without it the result of a call is unknown and its obligations are not certified, which
+is how a term whose callees' bodies the kernel cannot see is analysed. -/
+def _root_.Millipede.Exp.anR (deep : Bool) : {Γ : List Ty} → {t : Ty} → Exp Γ t → AEnv Γ →
     Res Γ × (Exp Γ t × List Bool)
   | _, _, .atom a, A => (⟨true, A.atomV a, []⟩, keep (.atom a))
   | _, _, .let_ e₁ e₂, A =>
-    let r₁ := e₁.anR A
-    let r₂ := e₂.anR (A.push r₁.1.v.shift)
+    let r₁ := e₁.anR deep A
+    let r₂ := e₂.anR deep (A.push r₁.1.v.shift)
     (⟨r₁.1.ok && r₂.1.unshift.ok, r₂.1.unshift.v, r₂.1.unshift.cs⟩,
       (.let_ r₁.2.1 r₂.2.1, r₁.2.2 ++ r₂.2.2))
   | _, _, .ite c e₁ e₂, A =>
     match c with
-    | .lit true => ((e₁.anR A).1, keep (.ite c e₁ e₂))
-    | .lit false => ((e₂.anR A).1, keep (.ite c e₁ e₂))
+    | .lit true => ((e₁.anR deep A).1, keep (.ite c e₁ e₂))
+    | .lit false => ((e₂.anR deep A).1, keep (.ite c e₁ e₂))
     | .var m =>
-      let r₁ := e₁.anR (A.assumeAll (A.get m.idx).t)
-      let r₂ := e₂.anR (A.assumeAll (A.get m.idx).f)
+      let r₁ := e₁.anR deep (A.assumeAll (A.get m.idx).t)
+      let r₂ := e₂.anR deep (A.assumeAll (A.get m.idx).f)
       (r₁.1.join r₂.1, (.ite (.var m) r₁.2.1 r₂.2.1, r₁.2.2 ++ r₂.2.2))
   | _, _, .prim p args, A =>
     (⟨(anPrim A p args).1, (anPrim A p args).2, []⟩,
@@ -403,69 +407,71 @@ def _root_.Millipede.Exp.anR : {Γ : List Ty} → {t : Ty} → Exp Γ t → AEnv
         if (anPrim A p args).1 then (.prim p.wrap args, [true]) else (.prim p args, [false])
       else (.prim p args, []))
   | _, _, .call f body args, A =>
-    (⟨(body.anR ⟨argsAVals A args, []⟩).1.ok, (body.anR ⟨argsAVals A args, []⟩).1.v.plain, []⟩,
-      keep (.call f body args))
+    if deep then
+      (⟨(body.anR deep ⟨argsAVals A args, []⟩).1.ok, (body.anR deep ⟨argsAVals A args, []⟩).1.v.plain,
+        []⟩, keep (.call f body args))
+    else (⟨false, {}, []⟩, keep (.call f body args))
   | _, _, .ok a, _ => (⟨true, {}, []⟩, keep (.ok a))
   | _, _, .err a, _ => (⟨true, {}, []⟩, keep (.err a))
   | _, _, .match_ s eE eO, A =>
-    let rE := eE.anR (A.push {})
-    let rO := eO.anR (A.push {})
+    let rE := eE.anR deep (A.push {})
+    let rO := eO.anR deep (A.push {})
     let r := rE.1.unshift.join rO.1.unshift
     (⟨r.ok, r.v, []⟩, (.match_ s rE.2.1 rO.2.1, rE.2.2 ++ rO.2.2))
   | _, _, .ext sig args, A => (⟨EArgs.okA A args, {}, []⟩, keep (.ext sig args))
   | _, _, .extMut sig args k, A =>
-    let r := k.anR ((A.kill (EArgs.outRoots args)).push {})
+    let r := k.anR deep ((A.kill (EArgs.outRoots args)).push {})
     (⟨EArgs.okA A args && r.1.unshift.ok, r.1.unshift.v.forget (EArgs.outRoots args), []⟩,
       (.extMut sig args r.2.1, r.2.2))
   | _, _, .mk c args, A =>
     (⟨true, {}, if c.kind == .tuple then argsAVals' A args else []⟩, keep (.mk c args))
   | _, _, .read p, A => (⟨Place.okA A p, Place.readV A p, []⟩, keep (.read p))
   | _, _, .assign p a k, A =>
-    let r := k.anR (A.write p (A.atomV a))
+    let r := k.anR deep (A.write p (A.atomV a))
     (⟨Place.okA A p && r.1.ok, r.1.v.forget [p.root], r.1.cs.map (AVal.forget [p.root])⟩,
       (.assign p a r.2.1, r.2.2))
   | _, _, .case s sp eP eQ, A =>
-    let rP := eP.anR (A.push {})
-    let rQ := eQ.anR (A.push {})
+    let rP := eP.anR deep (A.push {})
+    let rQ := eQ.anR deep (A.push {})
     let r := rP.1.unshift.join rQ.1.unshift
     (⟨r.ok, r.v, []⟩, (.case s sp rP.2.1 rQ.2.1, rP.2.2 ++ rQ.2.2))
   -- Not certified, since the obligation is a `Slots` cell's occupancy. The continuation is still
   -- analysed, for its value and the overflow obligations it relaxes.
   | _, _, .put p i a k, A =>
-    let r := k.anR (A.kill [p.root])
+    let r := k.anR deep (A.kill [p.root])
     (⟨false, r.1.v.forget [p.root], []⟩, (.put p i a r.2.1, r.2.2))
   | _, _, .take (dflt := _) p i k, A =>
-    let r := k.anR ((A.kill [p.root]).push {})
+    let r := k.anR deep ((A.kill [p.root]).push {})
     (⟨false, r.1.unshift.v.forget [p.root], []⟩, (.take p i r.2.1, r.2.2))
   | _, _, .borrowShr p body k, A =>
-    let rb := body.anR (A.push (Place.readV A p).shift)
-    let rk := k.anR (A.push rb.1.v.unshift.shift)
+    let rb := body.anR deep (A.push (Place.readV A p).shift)
+    let rk := k.anR deep (A.push rb.1.v.unshift.shift)
     (⟨Place.okA A p && rb.1.ok && rk.1.unshift.ok, rk.1.unshift.v, []⟩,
       (.borrowShr p rb.2.1 rk.2.1, rb.2.2 ++ rk.2.2))
   | _, _, .borrowMut p body k, A =>
-    let rb := body.anR (A.push (Place.readV A p).shift)
-    let rk := k.anR ((A.kill [p.root]).push {})
+    let rb := body.anR deep (A.push (Place.readV A p).shift)
+    let rk := k.anR deep ((A.kill [p.root]).push {})
     (⟨Place.okA A p && rb.1.ok && rk.1.unshift.ok, rk.1.unshift.v.forget [p.root], []⟩,
       (.borrowMut p rb.2.1 rk.2.1, rb.2.2 ++ rk.2.2))
   -- Not certified, since the obligation is the callee's `requires`. The continuation is still
   -- analysed.
   | _, _, .callRef name req body args k, A =>
-    let r := k.anR ((A.kill (RArgs.mutRoots args)).push {})
+    let r := k.anR deep ((A.kill (RArgs.mutRoots args)).push {})
     (⟨false, r.1.unshift.v.forget (RArgs.mutRoots args), []⟩,
       (.callRef name req body args r.2.1, r.2.2))
   | _, _, .guard g, _ => (⟨true, {}, []⟩, keep (.guard g))
   | _, _, .loop n cs init c body k, A =>
-    (loopAn n cs (A.atomV init) (fun B => (c.anR B).1) (fun B => (body.anR B).1)
-      (fun B => (k.anR B).1) A,
-      let att := loopPick n cs A (A.atomV init) (fun B => (c.anR B).1) (fun B => (body.anR B).1)
+    (loopAn n cs (A.atomV init) (fun B => (c.anR deep B).1) (fun B => (body.anR deep B).1)
+      (fun B => (k.anR deep B).1) A,
+      let att := loopPick n cs A (A.atomV init) (fun B => (c.anR deep B).1) (fun B => (body.anR deep B).1)
       if n < 2 ^ 64 && cs.distinct && att.valid then
         let B := bodyA n A cs att.ca att.cc
-        let rc := (c.anR B).2
-        let rb := (body.anR (B.assumeAll (c.anR B).1.v.t)).2
-        let rk := (k.anR (stateA A cs n att.ca att.cc)).2
+        let rc := (c.anR deep B).2
+        let rb := (body.anR deep (B.assumeAll (c.anR deep B).1.v.t)).2
+        let rk := (k.anR deep (stateA A cs n att.ca att.cc)).2
         (.loop n cs init rc.1 rb.1 rk.1, rc.2 ++ rb.2 ++ rk.2)
       else
-        let rk := (k.anR ((A.kill cs.idxs).push {})).2
+        let rk := (k.anR deep ((A.kill cs.idxs).push {})).2
         (.loop n cs init c body rk.1, (keep c).2 ++ (keep body).2 ++ rk.2))
 where
   /-- The descriptions of a constructor's arguments, which are the components of a tuple. -/
@@ -474,14 +480,15 @@ where
     | _, .cons a as => A.atomV a :: argsAVals' A as
 
 /-- The analysis of `e` from `A`, the first component of `Exp.anR`. -/
-abbrev _root_.Millipede.Exp.an {Γ : List Ty} {t : Ty} (e : Exp Γ t) (A : AEnv Γ) : Res Γ :=
-  (e.anR A).1
+abbrev _root_.Millipede.Exp.an (deep : Bool) {Γ : List Ty} {t : Ty} (e : Exp Γ t) (A : AEnv Γ) :
+    Res Γ :=
+  (e.anR deep A).1
 
 /-- `e` with the obligated primitives that the analyser certifies from `A` relaxed to their
 wrapping twins, and the flags, the second component of `Exp.anR`. -/
-abbrev _root_.Millipede.Exp.relax {Γ : List Ty} {t : Ty} (e : Exp Γ t) (A : AEnv Γ) :
-    Exp Γ t × List Bool :=
-  (e.anR A).2
+abbrev _root_.Millipede.Exp.relax (deep : Bool) {Γ : List Ty} {t : Ty} (e : Exp Γ t)
+    (A : AEnv Γ) : Exp Γ t × List Bool :=
+  (e.anR deep A).2
 
 /-! ## The hypothesis on hand-back constructors -/
 
@@ -499,20 +506,20 @@ def _root_.Millipede.Exp.TailsOk {s : Ty} {ts : List Ty} :
   | _, _, _, _ => True
 
 /-- Every loop's body satisfies `TailsOk`, which `rfl` proves for the terms of `mp def`. -/
-def _root_.Millipede.Exp.LoopsOk : {Γ : List Ty} → {t : Ty} → Exp Γ t → Prop
-  | _, _, .let_ e₁ e₂ => e₁.LoopsOk ∧ e₂.LoopsOk
-  | _, _, .ite _ e₁ e₂ => e₁.LoopsOk ∧ e₂.LoopsOk
-  | _, _, .call _ body _ => body.LoopsOk
-  | _, _, .match_ _ eE eO => eE.LoopsOk ∧ eO.LoopsOk
-  | _, _, .extMut _ _ k => k.LoopsOk
-  | _, _, .assign _ _ k => k.LoopsOk
-  | _, _, .case _ _ eP eQ => eP.LoopsOk ∧ eQ.LoopsOk
-  | _, _, .borrowShr _ body k => body.LoopsOk ∧ k.LoopsOk
-  | _, _, .borrowMut _ body k => body.LoopsOk ∧ k.LoopsOk
-  | _, _, .put _ _ _ k => k.LoopsOk
-  | _, _, .take (dflt := _) _ _ k => k.LoopsOk
-  | _, _, .callRef _ _ _ _ k => k.LoopsOk
-  | _, _, .loop _ _ _ c body k => c.LoopsOk ∧ body.LoopsOk ∧ body.TailsOk rfl ∧ k.LoopsOk
+def _root_.Millipede.Exp.LoopsOk (deep : Bool) : {Γ : List Ty} → {t : Ty} → Exp Γ t → Prop
+  | _, _, .let_ e₁ e₂ => e₁.LoopsOk deep ∧ e₂.LoopsOk deep
+  | _, _, .ite _ e₁ e₂ => e₁.LoopsOk deep ∧ e₂.LoopsOk deep
+  | _, _, .call _ body _ => cond deep (body.LoopsOk deep) True
+  | _, _, .match_ _ eE eO => eE.LoopsOk deep ∧ eO.LoopsOk deep
+  | _, _, .extMut _ _ k => k.LoopsOk deep
+  | _, _, .assign _ _ k => k.LoopsOk deep
+  | _, _, .case _ _ eP eQ => eP.LoopsOk deep ∧ eQ.LoopsOk deep
+  | _, _, .borrowShr _ body k => body.LoopsOk deep ∧ k.LoopsOk deep
+  | _, _, .borrowMut _ body k => body.LoopsOk deep ∧ k.LoopsOk deep
+  | _, _, .put _ _ _ k => k.LoopsOk deep
+  | _, _, .take (dflt := _) _ _ k => k.LoopsOk deep
+  | _, _, .callRef _ _ _ _ k => k.LoopsOk deep
+  | _, _, .loop _ _ _ c body k => c.LoopsOk deep ∧ body.LoopsOk deep ∧ body.TailsOk rfl ∧ k.LoopsOk deep
   | _, _, _ => True
 
 end Millipede.Analysis

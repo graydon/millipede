@@ -13,7 +13,10 @@ public meta import Millipede.Meta.Basic
 
 The automatic attempt of `mp def` at the obligations `f.safe` tries the verified analyser first.
 It skips a term that the analyser cannot help, which is one with no overflow obligation and an
-operation the analyser never certifies. Otherwise `analyse` takes the following steps.
+operation the analyser never certifies. The analyser looks into the bodies of the callees when
+the kernel sees all of them, and otherwise, when a callee is defined in a module imported without
+`all`, takes the result of every call as unknown and leaves its obligations to `mp_safe`, which
+cites the callee's `safe`. When the analyser can help, `analyse` takes the following steps.
 
 1. It reads bounds on word parameters from the conjuncts of the function's `requires`, such as
    `x.toNat < c`, `c ≤ x.toNat` or `x < c` with numerals, and uses them as input intervals. The
@@ -120,17 +123,38 @@ def memTac (units : Array Name := #[]) : MetaM Syntax := do
       $us,*] at *; omega))
 
 /-- A tactic proving `f.exp.LoopsOk`, which unfolds the term and shows that every hand-back
-constructor is a tuple by `rfl`. -/
+constructor is a tuple by `rfl`. It unfolds `f.exp` by `delta`, since an equation lemma of it would
+state the body in the module's public part. -/
 def loopsOkTac (expName : Name) : MetaM Syntax := do
   let e := mkCIdent expName
-  `(tactic| (simp only [$e:ident, Millipede.Exp.LoopsOk, Millipede.Exp.TailsOk, and_true, true_and,
+  `(tactic| (delta $e:ident; simp only [Millipede.Exp.LoopsOk, Millipede.Exp.TailsOk, and_true, true_and,
+              Bool.cond_true, Bool.cond_false,
               reduceCtorEq, false_implies, imp_self, forall_const, implies_true]
              repeat' (first | trivial | exact ⟨rfl, fun _ => rfl⟩ | (intro _) | constructor)))
 
+/-- Whether the kernel sees the bodies of all functions that the term `f.exp` reaches through
+calls, which decides whether the analyser looks into callees (`deep`). A callee defined in a
+module that is imported without `all` has no visible body. -/
+def deepFor (expName : Name) : MetaM Bool := do
+  let env ← getEnv
+  let rec go (fuel : Nat) (todo : List Name) (seen : NameSet) : Bool :=
+    match fuel, todo with
+    | 0, _ => false
+    | _, [] => true
+    | fuel + 1, n :: rest =>
+      if seen.contains n then go fuel rest seen else
+      match (env.find? n).bind (·.value? (allowOpaque := false)) with
+      | none => false
+      | some v =>
+        let cs := v.getUsedConstants.toList.filter fun c =>
+          c.componentsRev.head? == some `exp && c != n
+        go fuel (cs ++ rest) (seen.insert n)
+  return go 100000 [expName] {}
+
 /-- The counts of overflow obligations and of other partial operations of a term, from
 `Exp.oblCount` reduced, for reports. -/
-def oblCounts (Γ expT e : Expr) : MetaM (Nat × Nat) := do
-  let r ← withTransparency .all <| reduce (mkApp3 (mkConst ``Exp.oblCount) Γ expT e)
+def oblCounts (deep : Bool) (Γ expT e : Expr) : MetaM (Nat × Nat) := do
+  let r ← withTransparency .all <| reduce (mkApp4 (mkConst ``Exp.oblCount) (toExpr deep) Γ expT e)
   if r.isAppOfArity ``Prod.mk 4 then
     if let (some a, some b) := (r.appFn!.appArg!.nat?, r.appArg!.nat?) then return (a, b)
     if let (.lit (.natVal a), .lit (.natVal b)) := (r.appFn!.appArg!, r.appArg!) then return (a, b)
@@ -231,17 +255,19 @@ def analyse (declName : Name) (goalTy Γ expT : Expr) (expName : Name) (nParams 
   unless mp.analyser.get (← getOptions) do return .none
   let trace := mp.analyser.trace.get (← getOptions)
   let expC := mkConst expName
+  let deep ← deepFor expName
+  let dE := toExpr deep
   let kTrue (b : Expr) : MetaM Bool := return Kernel.isDefEqGuarded (← getEnv) {} b (mkConst ``Bool.true)
   -- Skip a term it cannot help with, which has no overflow obligation and an operation it never
   -- certifies.
-  unless ← kTrue (mkApp3 (mkConst ``Exp.anWorth) Γ expT expC) do return .none
+  unless ← kTrue (mkApp4 (mkConst ``Exp.anWorth) dE Γ expT expC) do return .none
   -- The hand-back constructors of loop bodies, with nothing to prove by the kernel when there is
   -- no loop.
-  let hasLoop := mkApp3 (mkConst ``Exp.hasLoop) Γ expT expC
+  let hasLoop := mkApp4 (mkConst ``Exp.hasLoop) dE Γ expT expC
   let hL? ← if Kernel.isDefEqGuarded (← getEnv) {} hasLoop (mkConst ``Bool.false) then
-      pure (some (mkApp4 (mkConst ``Exp.loopsOk_of_hasLoop) Γ expT expC
+      pure (some (mkApp5 (mkConst ``Exp.loopsOk_of_hasLoop) dE Γ expT expC
         (mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) (mkConst ``Bool.false))))
-    else Millipede.Meta.tryProve (mkApp3 (mkConst ``Exp.LoopsOk) Γ expT expC) (← loopsOkTac expName)
+    else Millipede.Meta.tryProve (mkApp4 (mkConst ``Exp.LoopsOk) dE Γ expT expC) (← loopsOkTac expName)
   let some hL := hL? | do
     if trace then logInfo m!"analyser: `{declName}`: could not prove `LoopsOk`"
     return .none
@@ -275,9 +301,9 @@ def analyse (declName : Name) (goalTy Γ expT : Expr) (expName : Name) (nParams 
     let hI ← holdsPrf items.toList env
     -- The kernel's verdict, computed synchronously. The declarations below are checked again,
     -- possibly asynchronously.
-    let safeBy := mkApp4 (mkConst ``Exp.safeBy) Γ expT isList expC
+    let safeBy := mkApp5 (mkConst ``Exp.safeBy) dE Γ expT isList expC
     let ok := Kernel.isDefEqGuarded (← getEnv) {} safeBy (mkConst ``Bool.true)
-    let (nOv, nOther) ← if trace then oblCounts Γ expT expC else pure (0, 0)
+    let (nOv, nOther) ← if trace then oblCounts deep Γ expT expC else pure (0, 0)
     if ok then
       if trace then
         logInfo m!"analyser: `{declName}`: certified all ({nOv} overflow obligations, {nOther} \
@@ -292,11 +318,11 @@ def analyse (declName : Name) (goalTy Γ expT : Expr) (expName : Name) (nParams 
       addDocStringCore anName s!"The verified analyser certifies the obligations of `{declName}` \
         (kernel evaluation of `Exp.safeBy`)."
       let body := mkAppN (mkConst ``Exp.safe_of_safeBy)
-        #[Γ, expT, isList, expC, hL, mkConst anName, ω, env, w, hI]
+        #[dE, Γ, expT, isList, expC, hL, mkConst anName, ω, env, w, hI]
       return .full (← mkLambdaFVars ys body)
     -- Partial certification relaxes the overflow obligations it certifies.
     let aEnv := mkApp2 (mkConst ``AEnv.ofItvs) Γ isList
-    let relax := mkApp4 (mkConst ``Exp.relax) Γ expT expC aEnv
+    let relax := mkApp5 (mkConst ``Exp.relax) dE Γ expT expC aEnv
     let flagsE := mkApp3 (mkConst ``Prod.snd [1, 0]) (mkApp2 (mkConst ``Exp) Γ expT)
       (mkApp (mkConst ``List [0]) (mkConst ``Bool)) relax
     let some flags := kernelBools (← getEnv) flagsE | return .none
@@ -315,7 +341,7 @@ def analyse (declName : Name) (goalTy Γ expT : Expr) (expName : Name) (nParams 
       { name := expRName, levelParams := [], type := ci.type, value := valR,
         hints := .regular (getMaxHeight (← getEnv) valR + 1),
         safety := .safe }
-    addDecl decl (forceExpose := true)
+    addDecl decl
     enableRealizationsForConst expRName
     let lhs := mkApp3 (mkConst ``Prod.fst [1, 0]) (mkApp2 (mkConst ``Exp) Γ expT)
       (mkApp (mkConst ``List [0]) (mkConst ``Bool)) relax
@@ -330,7 +356,7 @@ def analyse (declName : Name) (goalTy Γ expT : Expr) (expName : Name) (nParams 
       else none
     let conv ← withLocalDeclD `p goalR fun p => do
       let inner := mkAppN (mkConst ``Exp.safe_of_relax)
-        #[Γ, expT, isList, expC, mkConst expRName, hL, mkConst relName, ω, env, w, hI,
+        #[dE, Γ, expT, isList, expC, mkConst expRName, hL, mkConst relName, ω, env, w, hI,
           mkAppN p ys]
       mkLambdaFVars #[p] (← mkLambdaFVars ys inner)
     return .relaxed goalR expRName conv
@@ -351,7 +377,8 @@ def certified (f : Name) : MetaM (Option (Option Nat × Nat × Nat)) := do
   let env ← getEnv
   let some ci := env.find? (f ++ `exp) | return none
   let ty ← whnf ci.type
-  let (nOv, nOther) ← oblCounts ty.appFn!.appArg! ty.appArg! (mkConst (f ++ `exp))
+  let (nOv, nOther) ← oblCounts (← deepFor (f ++ `exp)) ty.appFn!.appArg! ty.appArg!
+    (mkConst (f ++ `exp))
   if env.contains (f ++ `analysed) then return some (some (nOv + nOther), nOv, nOther)
   if let some rc := env.find? (f ++ `relaxed) then
     -- In `(Exp.relax f.exp is).1 = f.expR` the flags are the second component.

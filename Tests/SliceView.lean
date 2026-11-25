@@ -4,6 +4,9 @@ public import Examples.Httpd.ReqLine
 public import Millipede.Lib.SliceView
 meta import Examples.Httpd.ReqLine
 meta import Millipede.Lib.SliceView
+-- A proof below unfolds functions of these modules.
+import all Examples.Httpd.ReqLine
+import all Examples.Httpd.Text
 
 @[expose] public section
 

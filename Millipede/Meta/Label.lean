@@ -47,9 +47,12 @@ in one of its fields, is labelled field by field wherever it is, and everything 
 label. A function that was checked this way has a flow signature, and a call of it cites its
 derivation through `Flows.callAt`, `Flows.callRefAt` or, for an endorser, `Flows.callEAt` and
 `Flows.callRefEAt`, at the arguments of a generic function's instance, when the arguments have
-labels at most the declared ones. A call whose arguments are above the labels of a signature that
-declares none, and a call of a function checked otherwise, walk the callee's body as `mp flow`
-does. An error is placed at the statement or argument of the body where the flow ends, or at the
+labels at most the declared ones. A function whose signature declares no labels is also checked
+with every parameter at the policy's top label, which gives `f.flowsTop`. A call whose arguments
+are above the least label that such a signature gives them walks the callee's body as `mp flow`
+does when the body is visible, which it is in the callee's module and in one that imports it with
+`import all`, and otherwise cites `f.flowsTop`. A call of a function checked otherwise walks the
+callee's body. An error is placed at the statement or argument of the body where the flow ends, or at the
 result type or `&mut` parameter whose declared label the function breaks.
 -/
 
@@ -1012,6 +1015,10 @@ structure FlowSig where
   labelled : Bool := true
   /-- the endorsements `f.flows` uses, each with the function whose body calls the endorser -/
   uses : Array (String × String) := #[]
+  /-- for a signature that declares no labels, the signature of `f.flowsTop`, the derivation with
+  every parameter at the policy's top label, which a caller cites when an argument is above the
+  least label and `f`'s body is not visible to it -/
+  top : Option FlowSig := none
 deriving Inhabited
 
 /-- Apply `f` to every term in a label. -/
@@ -1043,12 +1050,14 @@ is cited at and a proof that `pc` is at most that label, when a call in context 
 derivation: the callee was checked under the same policy, at a context label at least `pc` or at
 every one, and under a ceiling the caller's admits. A generic callee's derivation is cited at the
 arguments of its instance. -/
-def citable? (pc : Lab) (body : Expr) : FM (Option (Name × FlowSig × Expr × Expr × Expr)) := do
+def citable? (pc : Lab) (body : Expr) (top := false) :
+    FM (Option (Name × FlowSig × Expr × Expr × Expr)) := do
   let c ← read
   let .const bn _ := body.getAppFn | return none
   let g := bn.getPrefix
   unless bn == g ++ `exp do return none
   let some sig := (flowSigs.getState (← getEnv)).find? g | return none
+  let some sig := if top then sig.top else some sig | return none
   let args := body.getAppArgs
   unless args.size == sig.nvars do return none
   unless sig.pol == c.pol do return none
@@ -1056,7 +1065,7 @@ def citable? (pc : Lab) (body : Expr) : FM (Option (Name × FlowSig × Expr × E
   -- the signature of a generic function at the arguments of the call
   let inst (e : Expr) : Expr := e.instantiateRev args
   let sig := { sig with params := sig.params.map (MRL.mapE inst), result := sig.result.mapE inst }
-  let hg := mkAppN (mkConst (g ++ `flows)) args
+  let hg := mkAppN (mkConst (g ++ if top then `flowsTop else `flows)) args
   match sig.pcg with
   | none =>
     -- `g.flows` holds at every context label
@@ -1068,6 +1077,25 @@ def citable? (pc : Lab) (body : Expr) : FM (Option (Name × FlowSig × Expr × E
       let some r := c.pcBounds | return none
       r.modify (·.push p)
     return some (g, sig, hg, p, ← leProofE pc.e p)
+
+/-- Whether the body of a call, `g.exp` or an instance of it, is visible here, which it is when `g`
+is defined in this module or in one imported with `import all`. -/
+def bodyVisible (body : Expr) : MetaM Bool := do
+  let some n := body.getAppFn.constName? | return true
+  return ((← getEnv).find? n).any (·.value?.isSome)
+
+/-- The derivation a call cites when its arguments are above the least label that the signature
+of its callee `g`, which declares no labels, gives them: none when `g`'s body is visible, which the
+checker then walks, and otherwise `g.flowsTop`, at the policy's top label. -/
+def citeTop (pc : Lab) (body : Expr) (g : Name) :
+    FM (Option (FlowSig × Expr × Expr)) := do
+  if ← bodyVisible body then return none
+  let some (_, sig, hg, _, hpc) ← citable? pc body (top := true)
+    | throwError "an argument of `{g.componentsRev.head!}` is above the least label, which its \
+        signature gives it, and the body of `{g.componentsRev.head!}` is in a module imported \
+        without `all`, so the checker cites its derivation at the policy's top label, which \
+        `{g.componentsRev.head!}` does not have"
+  return some (sig, hg, hpc)
 
 /-- Refuse an argument whose label `r` is above the label `rg` declared for the parameter `x` of
 `g`. -/
@@ -1226,10 +1254,17 @@ partial def exprNode (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := do
     -- the callee's declaration, which the policy names and messages show
     let name := siteBase (← siteNameShow nameE)
     if let some (g, sig, hg, _, hpc) ← citable? pc body then
-      -- a callee whose signature declares no labels is walked when an argument is above them
+      -- a callee whose signature declares no labels is walked when an argument is above them, or
+      -- cited at the top label when its body is not visible
       let cited ← try some <$> argsTo Λ ps args sig.params sig.pnames g
         catch ex => if sig.labelled then throw ex else pure none
-      if let some (Λg, ha) := cited then
+      let cited ← match cited with
+        | some x => pure (some (x, sig, hg, hpc))
+        | none => match ← citeTop pc body g with
+          | some (sigT, hgT, hpcT) =>
+            pure (some (← argsTo Λ ps args sigT.params sigT.pnames g, sigT, hgT, hpcT))
+          | none => pure none
+      if let some ((Λg, ha), sig, hg, hpc) := cited then
         for u in sig.uses do c.uses.modify fun us => if us.contains u then us else us.push u
         match c.endorse.lookup name with
         | none =>
@@ -1389,10 +1424,17 @@ partial def exprNode (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := do
     -- the callee's declaration, which the policy names and messages show
     let name := siteBase (← siteNameShow nameE)
     if let some (g, sig, hg, _, hpc) ← citable? pc body then
-      -- a callee whose signature declares no labels is walked when an argument is above them
+      -- a callee whose signature declares no labels is walked when an argument is above them, or
+      -- cited at the top label when its body is not visible
       let cited ← try some <$> rargsTo Λ ps os args sig.params sig.pnames g
         catch ex => if sig.labelled then throw ex else pure none
-      if let some (Λg, ha) := cited then
+      let cited ← match cited with
+        | some x => pure (some (x, sig, hg, hpc))
+        | none => match ← citeTop pc body g with
+          | some (sigT, hgT, hpcT) =>
+            pure (some (← rargsTo Λ ps os args sigT.params sigT.pnames g, sigT, hgT, hpcT))
+          | none => pure none
+      if let some ((Λg, ha), sig, hg, hpc) := cited then
         for u in sig.uses do c.uses.modify fun us => if us.contains u then us else us.push u
         match c.endorse.lookup name with
         | none =>
@@ -1473,7 +1515,13 @@ partial def exprNode (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := do
       ← subFlows Λb (mkConst ``Ty.bool) pc' cnd rcnd (.whole lc) hc,
       ← subFlows Λb pt pc' body rb (.pair s tupTs ra rc) hb,
       ← leProof s (.whole lc) ra, ← leProof tupTs (.whole lc) rc, hk]
-  | _ => throwError "internal error: not a Core term{indentExpr e}"
+  | _ =>
+    -- A body that another module keeps private reduces no further.
+    if ((← getEnv).find? n).any (·.value?.isNone) then
+      throwError "the body of `{n}` is private to its module, and the flow checker walks it \
+        because the function has no flow derivation it can cite; import its module with \
+        `import all`{indentExpr e}"
+    throwError "internal error: not a Core term{indentExpr e}"
 where
   /-- The label of the tuple of a context's values. -/
   tupR (ps : Expr) (labs : List MRL) : FM MRL := do
@@ -1703,6 +1751,26 @@ def addThmChecked (name : Name) (type value : Expr) (what : MessageData) : MetaM
   catch _ =>
     throwError "the kernel rejects the flow derivation that the checker built for {what}"
 
+/-- The policy's top label, for a label type whose values are its constructors, none of which
+takes an argument, or a pair of such types: the join of all of them. -/
+partial def topLabel? (L inst : Expr) : MetaM (Option Expr) := do
+  let L' ← whnf L
+  if L'.isAppOfArity ``Prod 2 then
+    let (A, B) := (L'.appFn!.appArg!, L'.appArg!)
+    let some iA ← (synthInstance? (mkApp (mkConst ``Lat) A)) | return none
+    let some iB ← (synthInstance? (mkApp (mkConst ``Lat) B)) | return none
+    let (some a, some b) := (← topLabel? A iA, ← topLabel? B iB) | return none
+    return some (← normL (mkAppN (mkConst ``Prod.mk [0, 0]) #[A, B, a, b]))
+  let .const n _ := L'.getAppFn | return none
+  let some (.inductInfo iv) := (← getEnv).find? n | return none
+  unless iv.numParams == 0 && iv.numIndices == 0 do return none
+  let mut acc := mkApp2 (mkConst ``Lat.bot) L inst
+  for c in iv.ctors do
+    let some (.ctorInfo ci) := (← getEnv).find? c | return none
+    unless ci.numFields == 0 do return none
+    acc := mkApp4 (mkConst ``Lat.join) L inst acc (mkConst c)
+  return some (← normL acc)
+
 /-- The configuration of a check. -/
 def mkCfg (pol L inst : Expr) (endorse : List (String × Expr × Expr))
     (capB : Option Expr := none) : MetaM Cfg := do
@@ -1724,7 +1792,7 @@ partial def tyElems (l : Expr) : MetaM (List Expr) := do
 result with the label `ret`, given the computed label `r`, and for a function with `&mut`
 parameters each of them with its label `mutLab`, with a description of each part. -/
 def declaredResult (cfg : Cfg) (fi : FnInfo) (short : Name) (t : Expr) (r : MRL)
-    (ret : MRL → MRL) (mutLab : Name → MRL) : TermElabM (MRL × List String) := do
+    (ret : MRL → MRL) (mutLab : Name → MRL → MRL) : TermElabM (MRL × List String) := do
   let run {α : Type} (m : FM α) : TermElabM α := m.run cfg
   if fi.isRef then
     let .pair a b rr rt ← run (splitPair (← pairTys t).1 (← pairTys t).2 r)
@@ -1736,8 +1804,8 @@ def declaredResult (cfg : Cfg) (fi : FnInfo) (short : Name) (t : Expr) (r : MRL)
       | [] => return rc
       | m :: ms =>
         let (a, rest) ← pairTys ty
-        let .pair _ _ _ rc₂ ← run (splitPair a rest rc) | throwError "internal error: result"
-        return .pair a rest (mutLab m) (← tup ms rest rc₂)
+        let .pair _ _ rm rc₂ ← run (splitPair a rest rc) | throwError "internal error: result"
+        return .pair a rest (mutLab m rm) (← tup ms rest rc₂)
     let (_, tupTy) ← pairTys t
     return (MRL.pair a b (ret rr) (← tup muts tupTy rt),
       s!"the result of `{short}`" :: muts.map fun m => s!"the parameter `{m}`")
@@ -1859,7 +1927,7 @@ def emitFlowThms (cfg : Cfg) (declName short : Name) (gen : String) (gvars : Arr
   let retR (computed : MRL) : MRL := match declRet with
     | some e => .whole { e }
     | none => computed
-  let mutLab (m : Name) : MRL := byName[m]?.getD (.whole { e := cfg.bot })
+  let mutLab (m : Name) (_ : MRL) : MRL := byName[m]?.getD (.whole { e := cfg.bot })
   let (expected, rdescs) ← declaredResult cfg fi short t r retR mutLab
   run (checkLe r expected (rdescs.headD "") rdescs)
   let h ← run (subFlows Λ t bot expC r expected h)
@@ -2089,8 +2157,8 @@ partial def MRL.leaves : MRL → List Expr
   | .fields _ fs => fs.flatMap fun (_, _, _, r) => r.leaves
 
 /-- Check `f` under the policy in force, with the labels its signature declares, and add `f.flows`,
-`f.flow_sound` and the flow signature of `f`. A generic `f` is checked for every value of its
-variables. -/
+`f.flow_sound` and the flow signature of `f`, and for a signature that declares no labels also
+`f.flowsTop`. A generic `f` is checked for every value of its variables. -/
 def checkDef (stx : Syntax) (P : PolicyEntry) : TermElabM Unit := do
   let declName := (← getCurrNamespace) ++ stx[3].getId
   if (← getEnv).contains (declName ++ `flows) then return
@@ -2136,46 +2204,74 @@ def checkDef (stx : Syntax) (P : PolicyEntry) : TermElabM Unit := do
         if x.getId == m then return x
     return stx[3]
   let refs := stx[7] :: (fi.params.toList.reverse.filter (·.2.2 == .mut)).map (binder ·.1)
-  let attempt (pc : Lab) (bounds : Option (IO.Ref (Array Expr))) : TermElabM (MRL × Expr) := do
+  -- A run of the checker at the parameters' labels `Λ` and the context label `pc`. With `top`, the
+  -- result and the `&mut` parameters keep the labels computed for them.
+  let attempt (Λ : LC) (top : Bool) (cfg : Cfg) (pc : Lab) (bounds : Option (IO.Ref (Array Expr))) :
+      TermElabM (MRL × Expr) := do
     let nodes ← IO.mkRef #[]
     let (r, h) ← try (expr pc Λ expC).run { cfg with pcBounds := bounds, errNodes := some nodes }
       catch ex => throw (← placeError stx declName gvars (← nodes.get) ex)
     -- an unlabelled `Unit` result carries nothing, so it keeps the label it has
-    let retOf (computed : MRL) : MRL := if ret.isNone && fi.ret == .unit then computed else retLab
-    let (expected, rdescs) ← declaredResult cfg fi short t r retOf lab
-    (checkLe r expected (rdescs.headD "") rdescs refs).run cfg
+    let retOf (computed : MRL) : MRL :=
+      if top || (ret.isNone && fi.ret == .unit) then computed else retLab
+    let (expected, rdescs) ← declaredResult cfg fi short t r retOf fun m rm => if top then rm else lab m
+    unless top do (checkLe r expected (rdescs.headD "") rdescs refs).run cfg
     return (expected, ← (subFlows Λ t pc expC r expected h).run cfg)
   -- The first run is at a variable context label, and records the bounds that the externs,
   -- endorsers and cited callees put on it. With none, its derivation holds at every context
-  -- label. Otherwise the second run is at the highest of the labels the signature and the
-  -- policy name that is below every bound.
+  -- label. Otherwise the second run is at the highest of the labels `cands` that is below every
+  -- bound.
   withLocalDeclD `pc L fun pcv => do
-  let ref ← IO.mkRef #[]
-  -- a failure after a bound was recorded is reported by the second run, in the order of the body
-  let first ← try some <$> attempt { e := pcv } (some ref)
-    catch ex => if (← ref.get).isEmpty then throw ex else pure none
-  let bounds ← ref.get
-  let (pcg, expected, h, pcVar) ← do
+  let derive (Λ : LC) (top : Bool) (cfg : Cfg) (cands : List Expr) :
+      TermElabM (Expr × MRL × Expr × Option Expr × Bool) := do
+    let ref ← IO.mkRef #[]
+    -- a failure after a bound was recorded is reported by the second run, in the order of the body
+    let first ← try some <$> attempt Λ top cfg { e := pcv } (some ref)
+      catch ex => if (← ref.get).isEmpty then throw ex else pure none
+    let bounds ← ref.get
     if let (some (expected₀, h₀), true) := (first, bounds.isEmpty) then
-      pure (pcv, expected₀, h₀, some pcv)
-    else
-      let cands := [bot] ++ labs.flatMap (·.leaves) ++ ret.toList ++ P.endorse.map (·.2.2)
-      let mut ok : List Lab := []
-      for c in cands do
-        if ← bounds.allM fun b => run (leB c b) then ok := ok ++ [{ e := c }]
-      let pcg ← run (joinLs ok)
-      let (ex, h) ← attempt pcg none
-      pure (pcg.e, ex, h, none)
+      return (pcv, expected₀, h₀, some pcv, true)
+    let mut ok : List Lab := []
+    for c in cands do
+      if ← bounds.allM fun b => run (leB c b) then ok := ok ++ [{ e := c }]
+    let pcg ← run (joinLs ok)
+    let (ex, h) ← attempt Λ top cfg pcg none
+    return (pcg.e, ex, h, none, false)
+  let (pcg, expected, h, pcVar, free) ← derive Λ false cfg
+    ([bot] ++ labs.flatMap (·.leaves) ++ ret.toList ++ P.endorse.map (·.2.2))
   let ty ← run (mkFlows Λ t { e := pcg } expC expected)
   emitFlowThms cfg declName short "mp def` under `mp policy" gvars pcVar ty h Λ.env expC
   let src (m : MRL) : MRL :=
     m.mapLabs fun l => { l with srcs := [(s!"the result of `{short}`", l.e)] }
   let abs (m : MRL) : MRL := m.mapE (·.abstract gvars)
+  let pnames := (List.range n).map fun j => (fi.params[n - 1 - j]!.1).toString
+  let labelled := hasSec stx || (retLab :: labs).any fun | .fields .. => true | _ => false
+  -- A function whose signature declares no labels is also checked with every parameter at the
+  -- policy's top label, so that a caller that does not see its body can cite `f.flowsTop` when an
+  -- argument is above the least label. A function for which this check fails has no `flowsTop`.
+  let top? ← if labelled || n == 0 then pure none else do
+    let some topE ← topLabel? L P.inst | pure none
+    let cfgT := { cfg with uses := ← IO.mkRef #[], memo := ← IO.mkRef {} }
+    let labsT := labs.map fun _ => MRL.whole { e := topE }
+    let ΛT ← run (LC.ofLists tys labsT descs)
+    try
+      let (pcgT, expectedT, hT, pcVarT, freeT) ← derive ΛT true cfgT
+        ([bot, topE] ++ P.endorse.map (·.2.2))
+      let tyT ← run (mkFlows ΛT t { e := pcgT } expC expectedT)
+      let vars := gvars ++ pcVarT.toArray
+      let nT := declName ++ `flowsTop
+      addThmChecked nT (← mkForallFVars vars tyT) (← mkLambdaFVars vars hT) m!"`{short}`"
+      addDocStringCore nT s!"The flow derivation of `{short}` with every parameter at the \
+        policy's top label (generated by `mp def` under `mp policy`)."
+      pure (some ({
+        pol := P.pol, cap := cfg.cap, pcg := if freeT then none else some pcgT,
+        params := labsT.map abs, pnames, result := abs (src expectedT), nvars := gvars.size,
+        uses := ← cfgT.uses.get, labelled := true } : FlowSig))
+    catch _ => pure none
   modifyEnv (flowSigs.addEntry · (declName, {
-    pol := P.pol, cap := cfg.cap, pcg := if bounds.isEmpty then none else some pcg,
-    params := labs.map abs, pnames := (List.range n).map fun j => (fi.params[n - 1 - j]!.1).toString,
-    result := abs (src expected), nvars := gvars.size, uses := ← cfg.uses.get,
-    labelled := hasSec stx || (retLab :: labs).any fun | .fields .. => true | _ => false }))
+    pol := P.pol, cap := cfg.cap, pcg := if free then none else some pcg,
+    params := labs.map abs, pnames, result := abs (src expected), nvars := gvars.size,
+    uses := ← cfg.uses.get, labelled, top := top? }))
 
 /-- The `mp def` or `mp def … ensures` command without its `ensures` clause. -/
 def defBase (stx : Syntax) : Syntax :=

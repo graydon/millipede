@@ -6,6 +6,8 @@ public import Millipede.Top.Behaviour
 import all Init.Data.Repr
 import all Init.Data.Array.Basic
 import all Init.Data.Range.Basic
+-- It evaluates the programs, which reads the bodies of their functions.
+import all Millipede.Top.Examples
 
 @[expose] public section
 

@@ -81,6 +81,7 @@ proof burden are in [measurements.md](measurements.md).
 | `+ - *` and `/ %` obligated, `+% -% *%` wrapping, `+? -? *?` and `/? %?` checked; `a[i]` and `.to` obligated | proved per definition | Millipede/Meta/Overflow.lean; Tests/Overflow.lean, Tests/Differential/OverflowFuncs.lean |
 | verified analyser (intervals, loop growth bounds) | proved | `Exp.an_sound`, `Exp.safe_of_safeBy` (Millipede/Analysis/Sound.lean) |
 | partial certification (relaxed term, computed with the analysis by `Exp.anR`) | proved | `Exp.relax_denote`, `Exp.safe_of_relax` (Millipede/Analysis/Sound.lean) |
+| analyser over a callee whose body the kernel does not see: the call's result is unknown and its obligations go to `mp_safe`, which cites the callee's `safe` | proved | `Exp.an_sound` (Millipede/Analysis/Sound.lean); `deepFor` (Millipede/Meta/Analyse.lean) |
 | analyser certifies programs and refuses wrong ones | tested | Tests/Analysis.lean, Tests/Overflow.lean |
 | `Exp.LoopsOk`, the analyser's hypothesis | proved per definition (`rfl`), not decided | doc/open-claims.md "Automation limits" |
 | `f.safe` and `f.spec` in one `vcgen` run | not built (two proofs) | doc/open-claims.md "Not built" |
@@ -94,6 +95,7 @@ proof burden are in [measurements.md](measurements.md).
 | feature | state | evidence |
 |---|---|---|
 | generic definitions under `variable` binders (types, sizes, hypotheses, implementations): Core term, `wf`, `safe`, contract, program safety, each one theorem | proved | Millipede/Meta/Elab.lean; Tests/Generic.lean; Millipede/Lib/Pool.lean, Bump.lean |
+| `mp def f` exports `f.fn` or `f.fnRef`, `f.req`, `f.SafeGoal`, `f.SpecGoal` and the statements of its theorems, and keeps `f.exp`, the normal form `f`, `f.expR` and its proofs private; a program lives in a module that imports the program's modules with `import all` | built | Millipede/Meta/Elab.lean `addDef`; Examples/Httpd/Main.lean (`mp program httpd`), Millipede/Top/Examples.lean |
 | `deriving Data` for parameterised structures and enums | proved (layout laws once) | Millipede/Meta/Derive.lean; Tests/Generic.lean `GBump`, `Opt`, `Tri` |
 | interfaces (`mp interface`, generated hygienically), implementations (`mp implementation`, an operation's contract its `mp def`'s), clients proved once, instances by application | proved | Millipede/Meta/Iface.lean; Tests/Modules.lean, Tests/Tutorial.lean (`Counter`); Millipede/Lib/Alloc.lean; Millipede/Top/Requests.lean, Tally.lean |
 | a generic callee's variables at a call: from the expected type, the arguments, instances, hypotheses, the one context variable of its type; else named in the error | tested | Millipede/Meta/Elab.lean `inferGen`; Tests/Generic.lean (`Ctx.twice`, `outside`), Tests/Ring.lean (`rInit`) |
@@ -250,6 +252,7 @@ proof burden are in [measurements.md](measurements.md).
 | endorsements declared in `mp policy` with a reason and cited theorems, for any `mp def` and both lattices; flow theorems name their endorsers; `#mp_endorsements` and `#mp_report` list them with their call sites | per definition | Millipede/Meta/Endorse.lean; Tests/LabelsEndorse.lean (every refusal, an argument above the bound, undeclared endorsements, a seeded hole the kernel rejects, the listings) |
 | the key-value server: bytes read reach the store and the trusted sinks only through `KReq.parseAt`, which its policy declares an endorser citing `KReq.parseAt.spec` | proved for `handle`, the unchanged `srvStep` and the program | `handle.flow_sound`, `srvStep.flow_sound`, `kvsrv.flow_sound` (Tests/LabelsKV.lean) |
 | labels in signatures and structure fields (`Sec ℓ T`, `mp policy`), checked as each `mp def` is defined; a call cites the callee's derivation | per definition; the call rule derived once | `Flows.mono`, `Flows.callAt`, `Flows.callRefAt` (Millipede/Flow/Modular.lean); Tests/LabelsSig.lean (rejections, seeded hole), Tests/LabelsChain.lean |
+| a call in another module of a function whose signature declares no labels, cited at the policy's top label (`f.flowsTop`), for label types that are enumerations or pairs of them | per definition | `citeTop`, `topLabel?` (Millipede/Meta/Label.lean); Examples/Httpd/Flow.lean |
 | the key-value server with its labels in its types | proved for every function and the program | `kvsrv.flow_sound` (Tests/LabelsKVSec.lean) |
 | refusal of secret indices and divisors in constant-time mode | checked by the checker, no theorem | Tests/Labels.lean |
 | the HTTP server: client bytes reach responses, log, exit and counter only through `classify`'s decisions | proved for every function and the program | `Httpd.httpd.flow_sound` (Examples/Httpd/Flow.lean) |

@@ -309,7 +309,7 @@ mp def sumParts (s : &[UInt8; 4]) (i : UInt64) requires 1 ≤ i ∧ i ≤ s.len 
 -- `s[0...<i]` is the view of the first `i` cells with the length `i`, `s[1...<i]` the view from 1
 -- with the length `i - 1`, and `s[0...<s.len]` is `s` itself.
 /--
-info: @[expose] def Millipede.Tests.Sugar.sumParts : Slots UInt8 4 → UInt64 → UInt64 → Id (UInt64 × Unit) :=
+info: def Millipede.Tests.Sugar.sumParts : Slots UInt8 4 → UInt64 → UInt64 → Id (UInt64 × Unit) :=
 fun s s.len i => do
   let v ←
     do

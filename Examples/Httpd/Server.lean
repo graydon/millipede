@@ -4,17 +4,13 @@ public import Examples.Httpd.InBuf
 public import Examples.Httpd.ReqLine
 public import Examples.Httpd.Headers
 public import Examples.Httpd.Response
-meta import Examples.Httpd.InBuf
-meta import Examples.Httpd.ReqLine
-meta import Examples.Httpd.Headers
-meta import Examples.Httpd.Response
 
 @[expose] public section
 
 /-!
 # The server
 
-`httpd` serves one connection on standard input and output, as a server run from inetd does. The
+The server serves one connection on standard input and output, as a server run from inetd does. The
 root holds the input buffer of 1024 bytes, the output buffer of 512 bytes for the response, the
 log buffer of 128 bytes for the access-log line, whether the connection closes after the
 response being written, and the number of requests answered.
@@ -176,8 +172,5 @@ mp def stepR (r : &mut Root)
   else if r.closing then
     let _ := hExit 0
   else serveNext (&mut r)
-
-set_option maxRecDepth 8192 in
-mp program httpd (root : Root) init initR step stepR invariant RootInv
 
 end Httpd

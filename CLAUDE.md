@@ -109,6 +109,12 @@ faults, before it lands.
    `module`, imports with `public import`, and puts its declarations in `@[expose] public section`.
    A file of elaborators uses `@[expose] public meta section` and also `public meta import`s the
    modules its code calls, and a test file `meta import`s its imports so that `#eval` can run them.
+   `mp def f` keeps `f.exp`, the normal form `f` and all proofs private, so another module cites
+   `f`'s contract (rule 10); a module that reads another module's bodies, such as the module of an
+   `mp program` or a cost proof, imports it with `import all`. A theorem about a private body
+   proved by `rfl` is written `:= (rfl)`, which keeps it out of `dsimp`'s exported lemmas.
+   A `meta import` reads the whole imported module, private part included, so a module of
+   `mp def`s does not `meta import` the modules it calls, or each of their body edits rebuilds it.
 6. Your training data lags the toolchain. Check every API name against the installed source
    (`~/.elan/toolchains/*/src/lean`) or `#check`. Deprecation warnings are work items.
 7. Tests need teeth: each test suite must be shown to catch a seeded bug.

@@ -2,6 +2,8 @@ module
 
 public import Examples.Httpd.ParseCost
 meta import Examples.Httpd.ParseCost
+-- The cost theorems read the bodies of the functions they bound.
+import all Examples.Httpd.Headers
 
 @[expose] public section
 

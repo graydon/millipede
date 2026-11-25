@@ -4,6 +4,9 @@ public import Millipede.Lib.ByteBuf
 public import Millipede.Top.Sound
 meta import Millipede.Lib.ByteBuf
 meta import Millipede.Top.Sound
+-- The checks below evaluate functions defined in these modules.
+import all Millipede.Lib.Slice
+import all Millipede.Lib.ByteBuf
 
 @[expose] public section
 

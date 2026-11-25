@@ -6,6 +6,8 @@ public import Millipede.Top.Behaviour
 meta import Tests.KVSpec
 meta import Tests.FormatKVSrv
 meta import Millipede.Top.Behaviour
+-- A proof below evaluates the server's `init`.
+import all Tests.FormatKVSrv
 
 @[expose] public section
 

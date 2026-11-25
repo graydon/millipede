@@ -8,6 +8,8 @@ meta import Tests.FormatKV
 meta import Millipede.Meta.Emit
 meta import Millipede.Meta.Report
 meta import Millipede.Format.ServeCode
+-- A proof below unfolds functions of these modules.
+import all Millipede.Format.ServeCode
 
 @[expose] public section
 

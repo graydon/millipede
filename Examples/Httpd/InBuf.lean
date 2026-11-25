@@ -2,8 +2,6 @@ module
 
 public import Examples.Httpd.Spec
 public import Examples.Httpd.Policy
-meta import Examples.Httpd.Spec
-meta import Examples.Httpd.Policy
 
 @[expose] public section
 

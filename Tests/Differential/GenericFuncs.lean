@@ -6,6 +6,9 @@ public import Millipede.Lib.Bump
 meta import Tests.Differential.DoFuncs
 meta import Millipede.Lib.Pool
 meta import Millipede.Lib.Bump
+-- The generic functions below are checked by evaluating the arenas' operations.
+import all Millipede.Lib.Pool
+import all Millipede.Lib.Bump
 
 @[expose] public section
 

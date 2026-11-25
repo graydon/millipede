@@ -8,6 +8,10 @@ meta import Millipede.Lib.Pool
 meta import Millipede.Lib.Bump
 meta import Millipede.Top.Requests
 meta import Millipede.Meta.Report
+-- The reports and the checks below read the bodies of the programs' functions.
+import all Millipede.Lib.Pool
+import all Millipede.Lib.Bump
+import all Millipede.Top.Requests
 
 @[expose] public section
 

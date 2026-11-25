@@ -6,6 +6,8 @@ public import Millipede.Top.Tally
 meta import Millipede.Lib.Pool
 meta import Millipede.Lib.Units
 meta import Millipede.Top.Tally
+-- A proof below unfolds the step of `tally`.
+import all Millipede.Top.Tally
 
 @[expose] public section
 

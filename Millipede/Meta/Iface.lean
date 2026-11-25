@@ -300,7 +300,7 @@ def implOpFields (x : Name) (isRef : Bool) (f : Term) :
   let (fnRef, req) := (mkIdentFrom hd (hd.getId ++ `fnRef), mkIdentFrom hd (hd.getId ++ `req))
   let fld (s : String) := Name.mkSimple (x.toString ++ s)
   return #[(fld "F", c (if isRef then `fnRef else `fn)), (fld "", c .anonymous),
-    (fld "_run", c `exp_run), (fld "_safe", c `Safe), (fld "_pure", ← `(rfl)),
+    (fld "_run", c `exp_run), (fld "_safe", c `Safe), (fld "_pure", c `isPure),
     (fld "_req", ← `(fun _ h => by
       first
       | exact h

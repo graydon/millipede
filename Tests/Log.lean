@@ -10,6 +10,8 @@ meta import Millipede.Lib.Cap
 meta import Millipede.Top.Sound
 meta import Millipede.Top.NoCalls
 meta import Tests.RevChunks
+-- The program's check of its capabilities reads the bodies of its functions.
+import all Millipede.Lib.ByteBuf
 
 @[expose] public section
 
@@ -80,6 +82,9 @@ structure Log (s : LogSt) where
   st : LogTok s
 deriving Data
 
+-- It builds a value with the private constructor and is exported with its body.
+set_option backward.privateInPublic true in
+set_option backward.privateInPublic.warn false in
 instance {s : LogSt} : Inhabited (Log s) := ⟨⟨0, ⟨Vector.replicate 16 0, 0⟩, ⟨⟨⟩⟩⟩⟩
 
 /-- End a log. -/

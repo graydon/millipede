@@ -153,3 +153,26 @@ which writes one unit for each Lean module that declares a function of the progr
 whose functions and imported signatures are unchanged keeps its object and is relinked. A function
 with reference parameters is compiled once, whatever places its callers pass, so a client that
 passes a reference argument in another way is the only module compiled again.
+
+## Lean modules
+
+Every file is a module of Lean's module system, whose public part holds what its importers see,
+and Lake rebuilds an importer only when that part changes. `mp def f` makes public what a caller
+may unfold, which is `f.fn` or `f.fnRef`, `f.req`, `f.SafeGoal` and `f.SpecGoal`, and keeps the
+Core term `f.exp`, the normal form `f` and every proof private. A caller sees the types of `f.exp`
+and `f` and the statements of their theorems, such as `f.exp_run`, `f.safe`, `f.spec` and
+`f.flows`, so a change of a body that keeps those statements rebuilds only its own module.
+
+The checks of a caller cite these summaries instead of the callee's body. The verified analyser
+looks into the callees' bodies when the kernel sees all of them, and otherwise takes the result of
+each call as unknown and leaves its obligations to `mp_safe`, which cites the callee's `safe`.
+Under a policy, a function whose signature declares no labels is also checked with every
+parameter at the policy's top label, and a caller in another module whose arguments are above the
+least label cites that derivation, `f.flowsTop`.
+
+`mp program`, `#mp_emit` and the cost theorems of a program read the bodies of all its functions,
+so a program is declared in a module of its own that imports every module of the program with
+`import all`. The server of Examples/Httpd declares `httpd` in Examples/Httpd/Main.lean. Code
+that runs while a module is elaborated needs a `meta import`, which depends on the whole imported
+module as `import all` does, so a module of functions imports the modules it calls with
+`public import` alone.

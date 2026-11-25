@@ -145,15 +145,17 @@ syntax (name := mpEntry) "mp_entry% " str ppSpace str ppSpace ident : term
 
 @[term_elab mpEntry] def elabMpEntry : TermElab := fun stx _ => do
   let p ← realizeGlobalConstNoOverloadWithInfo stx[3]
-  addTableOf p
+  -- The entry is elaborated inside an exported definition, where the bodies of the program's
+  -- functions are hidden; the table is built from them as `mp program` builds it.
+  withoutExporting (addTableOf p)
   mkEntry p (stx[1].isStrLit?.getD "") (stx[2].isStrLit?.getD "")
 
-private unsafe def evalEmitUnsafe (e : Expr) : TermElabM (IO (Except String Nat)) :=
+unsafe def evalEmitUnsafe (e : Expr) : TermElabM (IO (Except String Nat)) :=
   evalExpr (IO (Except String Nat)) (mkApp (mkConst ``IO) (mkApp2 (mkConst ``Except [0, 0])
     (mkConst ``String) (mkConst ``Nat))) e
 
 @[implemented_by evalEmitUnsafe]
-private opaque evalEmit (e : Expr) : TermElabM (IO (Except String Nat))
+opaque evalEmit (e : Expr) : TermElabM (IO (Except String Nat))
 
 register_option mp.regalloc : Bool := {
   defValue := true
@@ -209,11 +211,11 @@ def emitArgs (stx : Syntax) (all : Bool) : TermElabM (Name × String × Expr × 
 as the module doc describes. -/
 syntax (name := mpEmitModules) "#mp_emit_modules " ident ppSpace str : command
 
-private unsafe def evalNamesUnsafe (e : Expr) : TermElabM (List String) :=
+unsafe def evalNamesUnsafe (e : Expr) : TermElabM (List String) :=
   evalExpr (List String) (mkApp (mkConst ``List [0]) (mkConst ``String)) e
 
 @[implemented_by evalNamesUnsafe]
-private opaque evalNames (e : Expr) : TermElabM (List String)
+opaque evalNames (e : Expr) : TermElabM (List String)
 
 /-- The functions of the modules `mods` that a module unit holds besides those the program calls:
 every closed `mp def` declared in one of them with value parameters only and a proof of its

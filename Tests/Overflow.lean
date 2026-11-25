@@ -194,7 +194,7 @@ mp def counted (a : Arr UInt64 8) : UInt64 := do
   for i in 0...<8 do
     acc := acc + (a[i] &&& 255)
   acc
-example : counted.exp.safeBy [] = true := counted.analysed
+example : counted.exp.safeBy true [] = true := counted.analysed
 example (ω : Oracle) (w : World) (a : Vector UInt64 8) : counted.exp.safe ω (.cons a .nil) w :=
   counted.safe ω w a
 
@@ -218,7 +218,7 @@ mp def cellPlus (s : Slots UInt64 4) (k : UInt64) requires s.isFull k = true ∧
 example := @cellPlus.relaxed
 example := @cellPlus.safe
 -- The relaxed term has no obligation for the addition.
-example : (cellPlus.exp.relax (Analysis.AEnv.ofItvs [⟨0, 2⟩])).2 = [true] := by decide
+example : (cellPlus.exp.relax true (Analysis.AEnv.ofItvs [⟨0, 2⟩])).2 = [true] := by decide
 
 
 /-- An operation with an obligation in the right operand of `&&` is evaluated only when the left

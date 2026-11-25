@@ -8,6 +8,8 @@ meta import Examples.Httpd.Server
 meta import Millipede.Meta.Cost
 meta import Millipede.Top.Compile
 meta import Examples.Httpd.CostLib
+-- The cost theorems read the bodies of the functions they bound.
+import all Examples.Httpd.Bytes
 
 @[expose] public section
 
@@ -135,7 +137,7 @@ capacity of the slice. -/
 def scanAt (κ : CostModel) (m : Nat) : Nat := ((scan.exp 0 (by decide)).withCount m).cost κ .copy
 
 theorem scanAt_eq (N : Nat) (hN : N < 2 ^ 64) (κ : CostModel) (m : Nat) :
-    ((scan.exp N hN).withCount m).cost κ .copy = scanAt κ m := rfl
+    ((scan.exp N hN).withCount m).cost κ .copy = scanAt κ m := (rfl)
 
 theorem scanAt_mono (κ : CostModel) {a b : Nat} (h : a ≤ b) : scanAt κ a ≤ scanAt κ b :=
   Exp.withCount_cost_mono κ h .copy _

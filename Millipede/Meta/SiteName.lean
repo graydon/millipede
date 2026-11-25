@@ -48,7 +48,7 @@ namespace Meta
 open Lean Meta
 
 /-- The term with its metadata removed, so that its hash depends only on its structure. -/
-private partial def stripMData (e : Expr) : Expr :=
+partial def stripMData (e : Expr) : Expr :=
   e.replace fun
     | .mdata _ b => some (stripMData b)
     | _ => none
@@ -96,7 +96,7 @@ def siteNameExpr (declName : Name) (args : Array Expr) : MetaM Expr := do
   return mkApp2 (mkConst ``instName) (mkStrLit base) lst
 
 /-- The elements of a list literal. -/
-private partial def listElems? (e : Expr) : Option (List Expr) :=
+partial def listElems? (e : Expr) : Option (List Expr) :=
   if e.isAppOfArity ``List.cons 3 then (e.appFn!.appArg! :: ·) <$> listElems? e.appArg!
   else if e.isAppOfArity ``List.nil 1 then some [] else none
 

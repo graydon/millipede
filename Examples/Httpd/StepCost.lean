@@ -1,11 +1,25 @@
 module
 
 public import Examples.Httpd.HeadersCost
+public import Examples.Httpd.Main
 public import Examples.Httpd.CostCalls
 public import Millipede.Top.PathBound
 meta import Examples.Httpd.HeadersCost
+meta import Examples.Httpd.Main
 meta import Examples.Httpd.CostCalls
 meta import Millipede.Top.PathBound
+-- The cost theorems read the bodies of the functions they bound.
+import all Examples.Httpd.Bytes
+import all Examples.Httpd.Text
+import all Examples.Httpd.OutBuf
+import all Examples.Httpd.InBuf
+import all Examples.Httpd.Decimal
+import all Examples.Httpd.ParseSteps
+import all Examples.Httpd.ReqLine
+import all Examples.Httpd.Headers
+import all Examples.Httpd.Content
+import all Examples.Httpd.Response
+import all Examples.Httpd.Server
 
 @[expose] public section
 

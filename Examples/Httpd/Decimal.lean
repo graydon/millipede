@@ -3,9 +3,9 @@ module
 public import Examples.Httpd.OutBuf
 public import Examples.Httpd.Spec
 public import Millipede.Lib.Slice
-meta import Examples.Httpd.OutBuf
-meta import Examples.Httpd.Spec
 meta import Millipede.Lib.Slice
+-- The flow checker walks the body of `Slice.reverse`, which is checked under no policy.
+import all Millipede.Lib.Slice
 
 @[expose] public section
 

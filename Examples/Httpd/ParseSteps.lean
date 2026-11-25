@@ -1,7 +1,6 @@
 module
 
 public import Examples.Httpd.Spec
-meta import Examples.Httpd.Spec
 
 @[expose] public section
 

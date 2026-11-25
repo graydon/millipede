@@ -8,6 +8,9 @@ meta import Millipede.Lib.Pool
 meta import Millipede.Lib.Bump
 meta import Tests.Link
 meta import Tests.Lower
+-- The checks below evaluate programs whose functions are defined in these modules.
+import all Millipede.Lib.Pool
+import all Millipede.Lib.Bump
 
 @[expose] public section
 

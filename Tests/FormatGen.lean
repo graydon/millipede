@@ -2,6 +2,12 @@ module
 
 public import Millipede.Meta.FormatGen
 meta import Millipede.Meta.FormatGen
+-- The static cost of a generated parser reads the bodies of the library's parsers.
+import all Millipede.Format.Leaves
+import all Millipede.Format.Seq
+import all Millipede.Format.Code
+import all Millipede.Format.Nested
+import all Millipede.Format.Field
 
 @[expose] public section
 

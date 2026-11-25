@@ -519,7 +519,13 @@ def deriveEnum (E : Name) (ind : InductiveVal) : CommandElabM Unit := do
           cases $sId:ident <;> rfl))
 
 /-- The handler of `deriving Data`. -/
-def mkDataHandler (declNames : Array Name) : CommandElabM Bool := do
+def mkDataHandler (declNames : Array Name) : CommandElabM Bool :=
+  -- The laws' proofs and the eliminator's `match` compile to private auxiliary declarations that
+  -- the exported instance, lenses and eliminator mention, so these are exported too. They depend
+  -- only on the type's declaration.
+  withScope (fun sc =>
+    let o := sc.opts.setBool `backward.privateInPublic true
+    { sc with opts := o.setBool `backward.privateInPublic.warn false }) do
   for n in declNames do
     let some (.inductInfo ind) := (← getEnv).find? n | return false
     unless ind.numIndices == 0 && ind.levelParams.isEmpty do

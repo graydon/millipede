@@ -27,10 +27,10 @@ open Millipede
 /-- The word type. -/
 abbrev U : Ty := .u64
 
-private def v0 {Γ : List Ty} : Atom (U :: Γ) U := .var .here
-private def add {Γ : List Ty} (a b : Atom Γ U) : Exp Γ U := .prim .add (.cons a (.cons b .nil))
-private def mul {Γ : List Ty} (a b : Atom Γ U) : Exp Γ U := .prim .mul (.cons a (.cons b .nil))
-private def lit {Γ : List Ty} (n : Nat) : Atom Γ U := .lit (UInt64.ofNat n)
+def v0 {Γ : List Ty} : Atom (U :: Γ) U := .var .here
+def add {Γ : List Ty} (a b : Atom Γ U) : Exp Γ U := .prim .add (.cons a (.cons b .nil))
+def mul {Γ : List Ty} (a b : Atom Γ U) : Exp Γ U := .prim .mul (.cons a (.cons b .nil))
+def lit {Γ : List Ty} (n : Nat) : Atom Γ U := .lit (UInt64.ofNat n)
 
 /-- Function `i` of the tree of `n` functions, with `fuel` bounding the depth. A leaf returns
 `x + i`, a function with one child `f(x) + 1`, and one with two children `3 r(l(x)) + i`. -/

@@ -147,6 +147,9 @@ structure Pool.Key (T : Type) (n W : Nat) where
   tok : LinTok
 deriving Data
 
+-- It builds a value with the private constructor and is exported with its body.
+set_option backward.privateInPublic true in
+set_option backward.privateInPublic.warn false in
 /-- The value of a `take` or a read `s[i]` of an empty `Slots Key` cell. Only the Core model reads
 it, and only when the access's obligation that the cell is full fails, which `safe` excludes.
 Programs cannot name it, so it does not forge keys. -/
@@ -342,10 +345,10 @@ mp def Pool.count (p : &Pool T n W) ensures result = p.live : UInt64 := p.live
 
 theorem Pool.findFree_eq (p : Pool T n W) :
     Pool.findFree T n W hW hn p =
-      (do let v ← findFreeLoop n (UInt64.ofNat n) p.bits; pure (v, ())) := rfl
+      (do let v ← findFreeLoop n (UInt64.ofNat n) p.bits; pure (v, ())) := (rfl)
 
 theorem Pool.findFree_run (p : Pool T n W) :
-    (Pool.findFree T n W hW hn p).run.1 = (findFreeLoop n (UInt64.ofNat n) p.bits).run := rfl
+    (Pool.findFree T n W hW hn p).run.1 = (findFreeLoop n (UInt64.ofNat n) p.bits).run := (rfl)
 
 mp prove Pool.new.spec := by mp_auto [PoolInv.empty, PoolInv.live_pos, PoolInv.live_lt, Slots.lt_of_isFull, shr6_toNat]
 

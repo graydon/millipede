@@ -3,7 +3,6 @@ module
 public import Millipede.Meta.MpDef
 public import Examples.Httpd.Bytes
 meta import Millipede.Meta.MpDef
-meta import Examples.Httpd.Bytes
 
 @[expose] public section
 
@@ -42,7 +41,7 @@ macro_rules
       mp def $n ensures Vector.toList $res = bs $s : Arr UInt8 $len := #v[$lits,*]
       /-- The bytes of the text. -/
       mp prove $spec:ident := Spec.triple_of_run fun _ => rfl
-      theorem $thm : ($n).run.toList = bs $s := rfl
+      theorem $thm : ($n).run.toList = bs $s := (rfl)
       /-- The number of bytes of the text. -/
       def $lenId : UInt64 := $len)
 

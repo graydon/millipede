@@ -107,7 +107,9 @@ theorem revProg_reach (ω : Oracle) (n : Nat) (s : revProg.State.carrier × Worl
     s.2 = ⟨(spec ω n).1, (spec ω n).2.1⟩ ∧
       ((spec ω n).2.1 = false → (s.1 : Chunk).bytes.toList = (spec ω n).2.2) := by
   induction h with
-  | init r evs e hi => obtain ⟨rfl, rfl, rfl⟩ := hi; exact ⟨rfl, fun _ => rfl⟩
+  | init r evs e hi =>
+    obtain ⟨rfl, rfl, rfl⟩ := hi
+    exact ⟨rfl, fun _ => by simp [chunkInit.post, spec]⟩
   | step n r r' h evs e _ hE ih =>
     change Chunk at r r'
     obtain ⟨hw, hb⟩ := ih

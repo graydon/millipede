@@ -146,11 +146,11 @@ def programFigures (p : Program) : String :=
   s!"  arm64           stack ≤ {img arm64Linux ca}{p.stackBytes A64.φ} bytes (p.stackBytes A64.φ), each step ≤ \
     {p.stepCost 1 ω0 A64.κ} instructions (A64.κ); code {codeA}"
 
-private unsafe def evalStringUnsafe (e : Expr) : TermElabM String :=
+unsafe def evalStringUnsafe (e : Expr) : TermElabM String :=
   evalExpr String (mkConst ``String) e
 
 @[implemented_by evalStringUnsafe]
-private opaque evalString (e : Expr) : TermElabM String
+opaque evalString (e : Expr) : TermElabM String
 
 /-- How a theorem `f.safe` or `f.spec` was established. -/
 def proofStatus (f : Name) (what : Name) : CoreM String := do

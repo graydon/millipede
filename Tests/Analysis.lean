@@ -63,7 +63,7 @@ mp def sumSmall : UInt64 := do
   for i in 0...<100 do
     acc := acc + i
   acc
-example : sumSmall.exp.safeBy [] = true := by decide
+example : sumSmall.exp.safeBy true [] = true := by decide
 
 /-- A sum of arbitrary words, which can really overflow and is not certified. -/
 mp def sumAny (a : Arr UInt64 8) : UInt64 := do
@@ -71,7 +71,7 @@ mp def sumAny (a : Arr UInt64 8) : UInt64 := do
   for i in 0...<8 do
     acc := acc + a[i]
   acc
-example : sumAny.exp.safeBy [] = false := by decide
+example : sumAny.exp.safeBy true [] = false := by decide
 
 /-- Sixteen additions of values below `2^60`, which stay at most `2^64 - 16` and are certified. -/
 mp def growOk (a : Arr UInt64 16) : UInt64 := do
@@ -79,7 +79,7 @@ mp def growOk (a : Arr UInt64 16) : UInt64 := do
   for i in 0...<16 do
     acc := acc + (a[i] &&& 1152921504606846975)
   acc
-example : growOk.exp.safeBy [] = true := by decide
+example : growOk.exp.safeBy true [] = true := by decide
 
 /-- Seventeen such additions can exceed `2^64`, so they are not certified. -/
 mp def overGrow (a : Arr UInt64 17) : UInt64 := do
@@ -87,11 +87,11 @@ mp def overGrow (a : Arr UInt64 17) : UInt64 := do
   for i in 0...<17 do
     acc := acc + (a[i] &&& 1152921504606846975)
   acc
-example : overGrow.exp.safeBy [] = false := by decide
+example : overGrow.exp.safeBy true [] = false := by decide
 
 /-- A product of bounded values. -/
 mp def mulBound (x y : UInt64) : UInt64 := (x &&& 65535) * (y &&& 65535)
-example : mulBound.exp.safeBy [] = true := by decide
+example : mulBound.exp.safeBy true [] = true := by decide
 
 /-- Nine iterations over an array of eight, whose last index is out of range. -/
 mp def offByOne (a : Arr UInt64 8) : UInt64 := do
@@ -99,34 +99,34 @@ mp def offByOne (a : Arr UInt64 8) : UInt64 := do
   for i in 0...<9 do
     acc := acc +% a[i]
   acc
-example : offByOne.exp.safeBy [] = false := by decide
+example : offByOne.exp.safeBy true [] = false := by decide
 
 mp def inRange (a : Arr UInt64 8) : UInt64 := do
   let mut acc := 0
   for i in 0...<8 do
     acc := acc +% a[i]
   acc
-example : inRange.exp.safeBy [] = true := by decide
+example : inRange.exp.safeBy true [] = true := by decide
 
 /-- At a branch the condition `i < 8` refines the interval and bounds the index. -/
 mp def guarded (a : Arr UInt64 8) (i : UInt64) : UInt64 := if i < 8 then a[i] else 0
-example : guarded.exp.safeBy [] = true := by decide
+example : guarded.exp.safeBy true [] = true := by decide
 
 /-- `i ≤ 8` does not. -/
 mp def guardedOff (a : Arr UInt64 8) (i : UInt64) : UInt64 := if i ≤ 8 then a[i] else 0
-example : guardedOff.exp.safeBy [] = false := by decide
+example : guardedOff.exp.safeBy true [] = false := by decide
 
 /-- `y ≤ x` on the path certifies `x - y`, which is not certified without it. -/
 mp def subGuard (x y : UInt64) : UInt64 := if y ≤ x then x - y else 0
-example : subGuard.exp.safeBy [] = true := by decide
+example : subGuard.exp.safeBy true [] = true := by decide
 mp def subBad (x y : UInt64) : UInt64 := if y ≤ x +% 1 then x - y else 0
-example : subBad.exp.safeBy [] = false := by decide
+example : subBad.exp.safeBy true [] = false := by decide
 
 /-- An input interval, which is how `requires` enters the analysis, certifies `x * 1000` when
 `x ≤ 1000`. -/
 mp def scaled (x : UInt64) : UInt64 := x * 1000
-example : scaled.exp.safeBy [⟨0, 1000⟩] = true := by decide
-example : scaled.exp.safeBy [] = false := by decide
+example : scaled.exp.safeBy true [⟨0, 1000⟩] = true := by decide
+example : scaled.exp.safeBy true [] = false := by decide
 
 /-- A nested loop over the pages of a buffer, in which `k * 1024 + j < 4096`. -/
 mp def zeroKiB (buf : Arr UInt8 4096) (n : UInt64) : Arr UInt8 4096 := do
@@ -136,21 +136,21 @@ mp def zeroKiB (buf : Arr UInt8 4096) (n : UInt64) : Arr UInt8 4096 := do
     for j in 0...<1024 do
       a[k * 1024 + j] := 0
   a
-example : zeroKiB.exp.safeBy [] = true := by decide
+example : zeroKiB.exp.safeBy true [] = true := by decide
 
 /-- In byte arithmetic the obligation is the narrowing of the word result. -/
 mp def byteMask (b : UInt8) : UInt8 := (b &&& 127) + 100
-example : byteMask.exp.safeBy [] = true := by decide
+example : byteMask.exp.safeBy true [] = true := by decide
 mp def byteOver (b : UInt8) : UInt8 := (b &&& 127) + 200
-example : byteOver.exp.safeBy [] = false := by decide
+example : byteOver.exp.safeBy true [] = false := by decide
 
 /-! ## Values -/
 
 /-- A constant expression is a point. -/
 mp def constant : UInt64 := let x := 6; let y := x * 7; y + 0
-example : (constant.exp.an {}).v.w = ⟨42, 42⟩ := by decide
+example : (constant.exp.an true {}).v.w = ⟨42, 42⟩ := by decide
 
 /-- The accumulator of `sumSmall` after the loop is at most `0 + 99 · 100`. -/
-example : (sumSmall.exp.an {}).v.w.hi ≤ 9900 := by decide
+example : (sumSmall.exp.an true {}).v.w.hi ≤ 9900 := by decide
 
 end Millipede.Tests.Analysis

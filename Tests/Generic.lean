@@ -6,6 +6,8 @@ public import Millipede.Meta.Emit
 meta import Millipede.Lib.Bump
 meta import Millipede.Top.Sound
 meta import Millipede.Meta.Emit
+-- `outside8` is checked by evaluating the bump arena's operations, which have no `wf` theorem.
+import all Millipede.Lib.Bump
 
 @[expose] public section
 

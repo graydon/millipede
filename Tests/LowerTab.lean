@@ -4,6 +4,9 @@ public import Tests.Hoist
 public import Tests.Differential.Main
 meta import Tests.Hoist
 meta import Tests.Differential.Main
+-- `mp program gProg` walks the bodies of the functions it calls.
+import all Tests.Differential.ShareFuncs
+import all Tests.Differential.GenericFuncs
 
 @[expose] public section
 

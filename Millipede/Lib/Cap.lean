@@ -27,6 +27,9 @@ structure Cap (c : String) where
   tok : LinTok
 deriving Data
 
+-- It builds a value with the private constructor and is exported with its body.
+set_option backward.privateInPublic true in
+set_option backward.privateInPublic.warn false in
 /-- The value of an access to an empty `Slots (Cap c)` cell, which only the Core model reads, and
 only when the access's obligation fails. Programs cannot name it. -/
 instance {c : String} : Inhabited (Cap c) := ⟨⟨⟨⟩⟩⟩
@@ -39,6 +42,9 @@ instance {c : String} : Inhabited (Cap c) := ⟨⟨⟨⟩⟩⟩
 /-- A token is linear. -/
 @[simp] theorem Cap.linear (c : String) : Data.linear (Cap c) = true := rfl
 
+-- It builds a value with the private constructor and is exported with its body.
+set_option backward.privateInPublic true in
+set_option backward.privateInPublic.warn false in
 /-- Mint a token of class `c`. Only the `init` wrapper of `mp program` may apply it. The layout of
 a token does not depend on its class, so its law is the one for the class `""`, transported. -/
 def Cap.mint (c : String) : Ctor [] ⟨Cap c⟩ :=

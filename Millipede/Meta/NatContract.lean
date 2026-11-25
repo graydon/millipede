@@ -281,8 +281,13 @@ assume, which for an `ensures` is the `requires`. -/
 def elabContract (stx : Syntax) (expected : Option Expr := some (mkSort .zero))
     (facts : Array Expr := #[]) (warn : Bool := true) : TermElabM Expr := do
   let stx' ← wrapOps stx
-  let e ← elabTermEnsuringType stx' expected
-  synthesizeSyntheticMVarsNoPostponing
+  -- Elaborated as a public term, so that a `match` or a proof in it compiles to public auxiliary
+  -- declarations, named under the module, which the exported `requires` and contract statements
+  -- may mention.
+  let e ← withExporting <| withDeclNameForAuxNaming ((← getMainModule) ++ `_mpContract) do
+    let e ← elabTermEnsuringType stx' expected
+    synthesizeSyntheticMVarsNoPostponing
+    pure e
   let e ← instantiateMVars e
   let e ← natify e
   if warn && mp.warnContractSub.get (← getOptions) then

@@ -2,6 +2,9 @@ module
 
 public import Examples.Httpd.LineCost
 meta import Examples.Httpd.LineCost
+-- The cost theorems read the bodies of the functions they bound.
+import all Examples.Httpd.Bytes
+import all Examples.Httpd.Headers
 
 @[expose] public section
 

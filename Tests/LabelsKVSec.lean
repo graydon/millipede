@@ -2,6 +2,9 @@ module
 
 public import Tests.LabelsKV
 meta import Tests.LabelsKV
+-- `mp flow` and the analyser read the bodies of the functions of these modules.
+import all Tests.FormatKV
+import all Tests.FormatKVSrv
 
 @[expose] public section
 

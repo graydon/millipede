@@ -4,6 +4,9 @@ public import Millipede.Meta.MpDef
 public import Millipede.Top.Sound
 public import Millipede.Lib.Pool
 public import Millipede.Lib.Bump
+-- The programs declared here read the bodies of all their functions.
+import all Millipede.Lib.Pool
+import all Millipede.Lib.Bump
 
 @[expose] public section
 

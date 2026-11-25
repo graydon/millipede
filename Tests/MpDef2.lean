@@ -544,7 +544,7 @@ caller's `vcgen` uses as it is. -/
 
 /-- `bump` in `StateM Pt`. -/
 def bumpS : StateM Pt Unit := modify fun p => { p with x := p.x + 1 }
-theorem bumpS_eq (p : Pt) : (bump p).run = ((bumpS.run p).1, ((bumpS.run p).2, ())) := rfl
+theorem bumpS_eq (p : Pt) : (bump p).run = ((bumpS.run p).1, ((bumpS.run p).2, ())) := (rfl)
 theorem bumpS_spec (p₀ : Pt) :
     ⦃fun s => s = p₀⦄ bumpS ⦃fun _ s => s.x = p₀.x + 1 ∧ s.y = p₀.y⦄ := by
   vcgen [bumpS]
@@ -557,7 +557,7 @@ def fillS (v : UInt64) : StateM (Vector UInt64 4) Unit := do
     pure (ForInStep.yield (vset acc (UInt64.ofNat i).toNat v))
   set a'
 theorem fillS_eq (a : Vector UInt64 4) (v : UInt64) :
-    (fill a v).run = (((fillS v).run a).1, (((fillS v).run a).2, ())) := rfl
+    (fill a v).run = (((fillS v).run a).1, (((fillS v).run a).2, ())) := (rfl)
 
 /-! ## Rejections: one per checker -/
 

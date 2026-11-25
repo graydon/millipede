@@ -3,9 +3,6 @@ module
 public import Examples.Httpd.Content
 public import Examples.Httpd.Decimal
 public import Examples.Httpd.ReqLine
-meta import Examples.Httpd.Content
-meta import Examples.Httpd.Decimal
-meta import Examples.Httpd.ReqLine
 
 @[expose] public section
 
@@ -70,14 +67,18 @@ mp def putType (o : &mut OutBuf 512) (res : Res)
     | _ => emit (&mut o) cPlain
     emit (&mut o) tCrlf
 
+set_option mp.autoSpec false in
 /-- The length of the body of the resource `res`, where the counter's body is `n` and a line end. -/
-mp def bodyLen (res : Res) (n : UInt64) : UInt64 :=
+mp def bodyLen (res : Res) (n : UInt64) ensures result ≤ 200 : UInt64 :=
   match res with
   | .index => bIndexLen
   | .hello => bHelloLen
   | .style => bStyleLen
   | .count => decLen n +% 1
   | .missing => 0
+
+mp prove bodyLen.spec := by
+  mp_auto [bIndexLen, bHelloLen, bStyleLen]
 
 /-- The body of the resource `res`. -/
 mp def putBody (o : &mut OutBuf 512) (res : Res) (n : UInt64)

@@ -5,7 +5,6 @@ public import Millipede.Format.Code
 public import Examples.Httpd.Policy
 meta import Millipede.Meta.MpDef
 meta import Millipede.Format.Code
-meta import Examples.Httpd.Policy
 
 @[expose] public section
 

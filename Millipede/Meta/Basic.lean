@@ -556,12 +556,33 @@ def contractPreds (e : Expr) : MetaM (Array Name) := do
     else todo := todo ++ (ofFn c).toList
   return out
 
+/-- `e` with every private theorem of this module that it mentions, which elaboration makes of a
+proof in a term, replaced by its proof, so that a definition exported with its body mentions no
+private name, which importers cannot see. -/
+partial def inlinePrivate (e : Expr) (fuel : Nat := 64) : CoreM Expr := do
+  if fuel == 0 then return e
+  let env ← getEnv
+  let isAux (c : Name) : Bool := isPrivateName c && match env.find? c with
+    | some (.thmInfo _) => true
+    | _ => false
+  unless e.getUsedConstants.any isAux do return e
+  let e' := e.replace fun
+    | .const c us =>
+      if isAux c then
+        match env.find? c with
+        | some (.thmInfo t) => some (t.value.instantiateLevelParams t.levelParams us)
+        | _ => none
+      else none
+    | _ => none
+  inlinePrivate e'.headBeta (fuel - 1)
+
 /-- Add a theorem and wait for the kernel's check of it, which runs in the background with its own
 heartbeats, and throw an error if the kernel rejected it. Lean reports the kernel's error and still
 keeps the name, as a constant that depends on itself, so without the wait a later command could
 cite it. The `mp` commands add their generated theorems with it, so that a rejected one stops the
 command that generates it. -/
 def addThmChecked (n : Name) (type value : Expr) : CoreM Unit := do
+  let type ← inlinePrivate type
   addDecl (.thmDecl { name := n, levelParams := [], type := type, value := value })
   unless ((← getEnv).toKernelEnv.find? n).any (·.isTheorem) do
     throwError "the kernel rejected the generated theorem `{n}`; its error follows"

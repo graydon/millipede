@@ -1,7 +1,6 @@
 module
 
 public import Examples.Httpd.Bytes
-meta import Examples.Httpd.Bytes
 
 @[expose] public section
 

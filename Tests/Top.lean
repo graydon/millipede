@@ -8,6 +8,8 @@ meta import Millipede.Top.Ledger
 meta import Millipede.Top.Examples
 meta import Millipede.Top.SoundA64
 meta import Tests.Lin
+-- The checks below evaluate programs whose functions are defined in these modules.
+import all Millipede.Top.Examples
 
 @[expose] public section
 

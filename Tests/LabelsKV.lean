@@ -4,6 +4,9 @@ public import Tests.FormatKVSrv
 public import Millipede.Meta.Label
 meta import Tests.FormatKVSrv
 meta import Millipede.Meta.Label
+-- `mp flow` checks functions of this module through their bodies.
+import all Tests.FormatKVSrv
+import all Tests.FormatKV
 
 @[expose] public section
 
