@@ -249,7 +249,7 @@ def a64FixType : Fixup → Option Nat
   | .lo12 2 => some R_AARCH64_LDST32_ABS_LO12_NC
   | .lo12 3 => some R_AARCH64_LDST64_ABS_LO12_NC
   | .lo12 4 => some R_AARCH64_LDST128_ABS_LO12_NC
-  | .lo12 _ => none
+  | _ => none
 
 /-- The relocation kind of an AArch64 relocation type, from the table of ARM IHI 0056. `JUMP26`
 and `CALL26` compute the same field, as do `LD_PREL_LO19` and `CONDBR19`, and `LDST8_ABS_LO12_NC`
@@ -297,6 +297,6 @@ theorem a64_lawful : a64.Lawful := by
     | lo12 s =>
       match s, h with
       | 0, h | 1, h | 2, h | 3, h | 4, h => cases h; decide
-    | _ => cases h; decide
+    | _ => cases h <;> decide
 
 end Millipede.ElfRel

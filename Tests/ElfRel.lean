@@ -307,6 +307,10 @@ def relocName : RelocKind → String
   | .word .adr21 => "adr21"
   | .word .page21 => "page21"
   | .word (.lo12 s) => s!"lo12.{s}"
+  | .word .rvB12 => "rvB12"
+  | .word .rvJ20 => "rvJ20"
+  | .word .rvHi20 => "rvHi20"
+  | .word .rvLo12 => "rvLo12"
 
 /-- One line per section, symbol and relocation, in the reader model's order. -/
 def describe (o : Obj) : String :=

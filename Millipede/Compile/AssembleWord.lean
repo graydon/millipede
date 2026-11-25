@@ -70,7 +70,7 @@ inductive WSI (I : Type) where
 
 /-- The fixups whose value depends only on the distance from the instruction to the target. -/
 def _root_.Millipede.Fixup.pcrel : Fixup → Bool
-  | .branch26 | .cond19 | .adr21 => true
+  | .branch26 | .cond19 | .adr21 | .rvB12 | .rvJ20 | .rvHi20 | .rvLo12 => true
   | .page21 | .lo12 _ => false
 
 variable (W : WordIsa)

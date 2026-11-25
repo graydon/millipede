@@ -212,16 +212,22 @@ def encRKind : RelocKind → List UInt8 → List UInt8
   | .word .adr21, r => encNat 4 r
   | .word .page21, r => encNat 5 r
   | .word (.lo12 s), r => encNat 6 (encNat s r)
+  | .word .rvB12, r => encNat 7 r
+  | .word .rvJ20, r => encNat 8 r
+  | .word .rvHi20, r => encNat 9 r
+  | .word .rvLo12, r => encNat 10 r
 
 /-- Reads a relocation kind. -/
 def decRKind : Dec RelocKind := Dec.bind decNat fun
   | 0 => Dec.pure .pc32 | 1 => Dec.pure .abs64 | 2 => Dec.pure (.word .branch26)
   | 3 => Dec.pure (.word .cond19) | 4 => Dec.pure (.word .adr21) | 5 => Dec.pure (.word .page21)
   | 6 => Dec.bind decNat fun s => Dec.pure (.word (.lo12 s))
+  | 7 => Dec.pure (.word .rvB12) | 8 => Dec.pure (.word .rvJ20) | 9 => Dec.pure (.word .rvHi20)
+  | 10 => Dec.pure (.word .rvLo12)
   | _ => Dec.fail "bad relocation kind"
 
 theorem decRKind_encRKind (k : RelocKind) (r : List UInt8) : decRKind (encRKind k r) = .ok (k, r) := by
-  rcases k with _ | _ | (_ | _ | _ | _ | _) <;> simp [decRKind, encRKind, Dec.bind, decNat_encNat, Dec.pure]
+  rcases k with _ | _ | (_ | _ | _ | _ | _ | _ | _ | _ | _) <;> simp [decRKind, encRKind, Dec.bind, decNat_encNat, Dec.pure]
 
 /-- A relocation. -/
 def encReloc (x : Reloc) (r : List UInt8) : List UInt8 :=

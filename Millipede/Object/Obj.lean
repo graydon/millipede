@@ -12,8 +12,8 @@ An `Obj` is the output of the assembler, independent of the file format. It hold
 bytes, symbols defined at section offsets, and relocations that the linker patches. All code is
 position-independent, since code refers to code and data with pc-relative relocations, which the
 linker resolves once addresses are assigned, so a linked image needs no relocation at load time.
-On x64 these are `pc32` relocations, and on arm64 they are `word` fixups of the branch, `adrp` and
-`lo12` fields of instruction words.
+On x64 these are `pc32` relocations, and on arm64 and RISC-V they are `word` fixups of the
+immediate fields of instruction words.
 
 A section has a kind, which fixes its permissions, an alignment, its bytes, and a number of zero
 bytes appended after them for `bss`. A symbol names an offset in a section, and a relocation names
@@ -77,13 +77,30 @@ those of the AArch64 ELF relocations named below, from ARM IHI 0056. The fixups 
   and access size `2^s`, puts `imm12 = (T mod 4096) / 2^s` at bits `[10, 22)`, where `T mod 4096`
   must be a multiple of `2^s`, as `R_AARCH64_ADD_ABS_LO12_NC` and
   `R_AARCH64_LDST{8,16,32,64,128}_ABS_LO12_NC` do. Together with `page21` it materialises an
-  address as `adrp x, T; add x, x, :lo12:T`. -/
+  address as `adrp x, T; add x, x, :lo12:T`.
+
+The RISC-V fixups follow, where `d = T - P` and the immediate fields are those of the RISC-V
+unprivileged specification:
+* `rvB12`, for a conditional branch, puts `imm = d / 2` as a 12-bit field into the split
+  immediate of the B format, where `d` must be a multiple of 4 within ±4 KiB.
+* `rvJ20`, for `jal`, puts `imm = d / 2` as a 20-bit field into the split immediate of the J
+  format, where `d` must be a multiple of 4 within ±1 MiB.
+* `rvHi20`, for `auipc`, puts `⌊(d + 2048) / 4096⌋`, which must fit 20 signed bits, at bits
+  `[12, 32)`.
+* `rvLo12`, for the `addi` or `jalr` that follows an `auipc` with the same target, puts
+  `(d + 4) mod 4096` at bits `[20, 32)`. The distance is measured from the `auipc` four bytes
+  earlier, so the sign-extended field and the `auipc`'s upper part add up to `T` minus the
+  address of the `auipc`. -/
 inductive Fixup where
   | branch26
   | cond19
   | adr21
   | page21
   | lo12 (scale : Nat)
+  | rvB12
+  | rvJ20
+  | rvHi20
+  | rvLo12
 deriving DecidableEq, Repr, Inhabited
 
 /-- `w` with the bits `[lo, lo + n)` replaced by the low `n` bits of `v`, computed on `Nat`. -/
@@ -98,6 +115,28 @@ def wordsField (n : Nat) (d : Int) : Option Nat :=
 def field21 (d : Int) : Option Nat :=
   if -2 ^ 20 ≤ d ∧ d < 2 ^ 20 then some (d % 2 ^ 21).toNat else none
 
+/-- A pc-relative distance in halfwords, `d / 2` as an `n`-bit field, when `d` is a multiple of 4
+and fits in `n + 1` signed bits. -/
+def halvesField (n : Nat) (d : Int) : Option Nat :=
+  if d % 4 = 0 ∧ -2 ^ n ≤ d ∧ d < 2 ^ n then some ((d / 2) % 2 ^ n).toNat else none
+
+/-- The upper 20 bits of a distance `d` for `auipc`, rounded so that the sign-extended low 12 bits
+make up the rest, if they fit in 20 signed bits. -/
+def hi20Field (d : Int) : Option Nat :=
+  if -2 ^ 19 ≤ (d + 2048) / 4096 ∧ (d + 2048) / 4096 < 2 ^ 19 then
+    some (((d + 2048) / 4096) % 2 ^ 20).toNat
+  else none
+
+/-- The B-format immediate of a RISC-V branch at its places in the word: field bit 10 at 7, bits 3
+to 0 at 8, bits 9 to 4 at 25 and bit 11 at 31. -/
+def rvB (v : Nat) : Nat :=
+  v / 1024 % 2 * 128 + v % 16 * 256 + v / 16 % 64 * 33554432 + v / 2048 % 2 * 2147483648
+
+/-- The J-format immediate of `jal` at its places in the word: field bits 18 to 11 at 12, bit 10 at
+20, bits 9 to 0 at 21 and bit 19 at 31. -/
+def rvJ (v : Nat) : Nat :=
+  v / 2048 % 256 * 4096 + v / 1024 % 2 * 1048576 + v % 1024 * 2097152 + v / 524288 % 2 * 2147483648
+
 /-- The field value of fixup `k` for target `T` and instruction address `P`. It is `none` when the
 target is out of reach or misaligned, and the linker and the assembler then refuse. -/
 def Fixup.value : Fixup → UInt64 → UInt64 → Option Nat
@@ -106,6 +145,10 @@ def Fixup.value : Fixup → UInt64 → UInt64 → Option Nat
   | .adr21, T, P => field21 ((T.toNat : Int) - P.toNat)
   | .page21, T, P => field21 (((T.toNat / 4096 : Nat) : Int) - (P.toNat / 4096 : Nat))
   | .lo12 s, T, _ => if T.toNat % 4096 % 2 ^ s = 0 then some (T.toNat % 4096 / 2 ^ s) else none
+  | .rvB12, T, P => halvesField 12 ((T.toNat : Int) - P.toNat)
+  | .rvJ20, T, P => halvesField 20 ((T.toNat : Int) - P.toNat)
+  | .rvHi20, T, P => hi20Field ((T.toNat : Int) - P.toNat)
+  | .rvLo12, T, P => some ((((T.toNat : Int) - P.toNat) + 4) % 4096).toNat
 
 /-- Inserts the field value `v` of fixup `k` into the instruction word `w`. -/
 def Fixup.insert : Fixup → Nat → Nat → Nat
@@ -114,6 +157,10 @@ def Fixup.insert : Fixup → Nat → Nat → Nat
   | .adr21, w, v => setBits (setBits w 29 2 v) 5 19 (v / 4)
   | .page21, w, v => setBits (setBits w 29 2 v) 5 19 (v / 4)
   | .lo12 _, w, v => setBits w 10 12 v
+  | .rvB12, w, v => w % 128 + w / 4096 % 8192 * 4096 + rvB v
+  | .rvJ20, w, v => w % 4096 + rvJ v
+  | .rvHi20, w, v => w % 4096 + v % 2 ^ 20 * 4096
+  | .rvLo12, w, v => w % 1048576 + v % 4096 * 1048576
 
 /-- Applies fixup `k` for target `T` to the instruction word `w` at `P`. -/
 def Fixup.apply (k : Fixup) (T P : UInt64) (w : Nat) : Option Nat :=
@@ -126,7 +173,7 @@ inductive RelocKind where
   | pc32
   /-- a 64-bit little-endian `S + A` -/
   | abs64
-  /-- an arm64 fixup of a field inside the 32-bit little-endian instruction word at `P`, with the
+  /-- an arm64 or RISC-V fixup of a field inside the 32-bit little-endian instruction word at `P`, with the
   target `S + A` -/
   | word (k : Fixup)
 deriving DecidableEq, Repr, Inhabited

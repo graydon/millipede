@@ -261,3 +261,6 @@ public import Millipede.Target.RV64.Decode
 public import Millipede.Target.RV64.Exec
 public import Millipede.Target.RV64.Laws
 public import Millipede.Target.RV64.Isa
+public import Millipede.Target.RV64.Word
+public import Millipede.Target.RV64.Select
+public import Millipede.Target.RV64.SelectProof
