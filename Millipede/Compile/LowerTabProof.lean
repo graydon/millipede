@@ -11,9 +11,9 @@ public import Millipede.Compile.LowerTab
 from every state whose memo is right. A memo entry for key `k` is right for a list of functions
 `fs` when hoisting the lowering of `k`'s callee against `fs` adds nothing and finds its function
 at the entry's index. Hoisting only extends `fs`, and an entry stays right when `fs` grows, so
-every combinator of the table lowering keeps the memo right. `lowerT_sim` proves by induction on
-the term that `lowerT` simulates `lowerM` when the term and the table satisfy `Exp.Coh` and
-`FnTable.Coh`, and `hoistTab_eq` concludes that `hoistTab T p` is `hoist (lowerProg p)`.
+every combinator of the table lowering keeps the memo right. `lowerTA_sim` proves by induction on
+the term that `lowerTA` simulates `lowerMA` when the term and the table satisfy `Exp.Coh` and
+`FnTable.Coh`, `lowerT_sim` gives the same of `lowerT` and `lowerM`, and `hoistTab_eq` concludes that `hoistTab T p` is `hoist (lowerProg p)`.
 -/
 
 namespace Millipede.Flat.LT
@@ -150,99 +150,108 @@ theorem call_sim {T : FnTable} {k : CallKey} {b : LM} {B : Flat.Stmt} (hb : Sim 
       · exact (a4.2 k' g (a3 ▸ hk)).mono (List.prefix_refl _)
 
 /-- The table lowering of a term hoists its inline lowering. -/
-theorem lowerT_sim (T : FnTable) (hT : T.Coh) : ∀ {Γ : List Ty} {t : Ty} (e : Exp Γ t),
-    e.Coh T → ∀ (tm : Tl) (ρ : List Loc) (n d : Nat), Sim T (lowerT T e tm ρ n d) (lowerM e tm ρ n d) := by
+theorem lowerTA_sim (T : FnTable) (hT : T.Coh) : ∀ {Γ : List Ty} {t : Ty} (e : Exp Γ t),
+    e.Coh T → ∀ (an : SBT) (tm : Tl) (ρ : List Loc) (sρ n d : Nat),
+      Sim T (lowerTA T e an tm ρ sρ n d) (lowerMA e an tm ρ sρ n d) := by
   intro Γ t e
   induction e with
   | atom | prim | ok | err | ext | mk | read | guard =>
-    intro _ tm ρ n d; simp only [lowerT]; exact emit_sim _ _
+    intro _ an tm ρ sρ n d; simp only [lowerTA]; exact emit_sim _ _
   | let_ e₁ e₂ ih₁ ih₂ =>
-    intro h tm ρ n d; simp only [lowerT, lowerM]
-    exact if_sim (fun _ => seq_sim (emit_sim _ _) (seq_sim (if_sim (fun _ => ih₁ h.1 _ _ _ _)
-        (fun _ => seq_sim (ih₁ h.1 _ _ _ _) (emit_sim _ _))) (ih₂ h.2 _ _ _ _)))
-      (fun _ => seq_sim (emit_sim _ _) (seq_sim (ih₁ h.1 _ _ _ _) (ih₂ h.2 _ _ _ _)))
+    intro h an tm ρ sρ n d; simp only [lowerTA, lowerMA]
+    exact if_sim (fun _ => seq_sim (emit_sim _ _) (seq_sim (if_sim (fun _ => ih₁ h.1 _ _ _ _ _ _)
+        (fun _ => seq_sim (ih₁ h.1 _ _ _ _ _ _) (emit_sim _ _))) (ih₂ h.2 _ _ _ _ _ _)))
+      (fun _ => seq_sim (emit_sim _ _) (seq_sim (ih₁ h.1 _ _ _ _ _ _) (ih₂ h.2 _ _ _ _ _ _)))
   | ite c e₁ e₂ ih₁ ih₂ =>
-    intro h tm ρ n d; simp only [lowerT, lowerM]
-    exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (ite_sim (ih₁ h.1 _ _ _ _) (ih₂ h.2 _ _ _ _)))
+    intro h an tm ρ sρ n d; simp only [lowerTA, lowerMA]
+    exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (ite_sim (ih₁ h.1 _ _ _ _ _ _) (ih₂ h.2 _ _ _ _ _ _)))
   | call name body args ih =>
-    intro h tm ρ n d; simp only [lowerT, lowerM]
+    intro h an tm ρ sρ n d; simp only [lowerTA, lowerMA]
     have hc : body.Coh T := by
       simp only [Exp.Coh] at h
       split at h
       · rename_i f hf; subst h; exact hT _ _ hf
       · exact h
-    have hB : ∀ tm' ρ' n' d', ∀ f, T.get? name = some f → lowerM f.body tm' ρ' n' d' = lowerM body tm' ρ' n' d' := by
+    have hB : ∀ tm' ρ' n' d', ∀ f, T.get? name = some f →
+        lowerM f.body tm' ρ' n' d' = lowerMA body body.sbt tm' ρ' (slotsIn ρ') n' d' := by
       intro tm' ρ' n' d' f hf
       simp only [Exp.Coh, hf] at h
-      subst h; rfl
+      subst h; exact (lowerMA_eq _ _ _ _ _).symm
     refine seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _)
       (if_sim (fun _ => seq_sim ?_ (emit_sim _ _)) (fun _ => seq_sim ?_ (emit_sim _ _)))))
-    · exact call_sim (ih hc _ _ _ _) (hB _ _ _ _) _ _
-    · exact call_sim (ih hc _ _ _ _) (hB _ _ _ _) _ _
+    · exact call_sim (ih hc _ _ _ _ _ _) (hB _ _ _ _) _ _
+    · exact call_sim (ih hc _ _ _ _ _ _) (hB _ _ _ _) _ _
   | match_ s eE eO ihE ihO =>
-    intro h tm ρ n d; simp only [lowerT, lowerM]
+    intro h an tm ρ sρ n d; simp only [lowerTA, lowerMA]
     split <;> rename_i hk <;> simp only [hk]
     · exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (ite_sim
-        (slotArm_sim _ _ _ _ _ _ fun _ => ihO h.2 _ _ _ _) (slotArm_sim _ _ _ _ _ _ fun _ => ihE h.1 _ _ _ _)))
+        (slotArm_sim _ _ _ _ _ _ fun _ => ihO h.2 _ _ _ _ _ _) (slotArm_sim _ _ _ _ _ _ fun _ => ihE h.1 _ _ _ _ _ _)))
     · exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (ite_sim
-        (memArm_sim _ _ _ _ _ _ fun _ => ihO h.2 _ _ _ _) (memArm_sim _ _ _ _ _ _ fun _ => ihE h.1 _ _ _ _))))
+        (memArm_sim _ _ _ _ _ _ fun _ => ihO h.2 _ _ _ _ _ _) (memArm_sim _ _ _ _ _ _ fun _ => ihE h.1 _ _ _ _ _ _))))
   | extMut sig args k ih =>
-    intro h tm ρ n d; simp only [lowerT, lowerM]
+    intro h an tm ρ sρ n d; simp only [lowerTA, lowerMA]
     exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (if_sim
-      (fun _ => seq_sim (emit_sim _ _) (ih h _ _ _ _))
-      (fun _ => seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (ih h _ _ _ _)))))
+      (fun _ => seq_sim (emit_sim _ _) (ih h _ _ _ _ _ _))
+      (fun _ => seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (ih h _ _ _ _ _ _)))))
   | assign p a k ih =>
-    intro h tm ρ n d; simp only [lowerT, lowerM]
+    intro h an tm ρ sρ n d; simp only [lowerTA, lowerMA]
     split <;> rename_i hk <;> simp only [hk]
-    · exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (ih h _ _ _ _))
+    · exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (ih h _ _ _ _ _ _))
     · split <;> rename_i hk <;> simp only [hk]
-      · exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (ih h _ _ _ _))
-      · exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (ih h _ _ _ _)))
+      · exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (ih h _ _ _ _ _ _))
+      · exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (ih h _ _ _ _ _ _)))
   | case s sp eP eQ ihP ihQ =>
-    intro h tm ρ n d; simp only [lowerT, lowerM]
+    intro h an tm ρ sρ n d; simp only [lowerTA, lowerMA]
     split <;> rename_i hk <;> simp only [hk]
     · exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (ite_sim
-        (slotArm_sim _ _ _ _ _ _ fun _ => ihP h.1 _ _ _ _) (slotArm_sim _ _ _ _ _ _ fun _ => ihQ h.2 _ _ _ _))))
+        (slotArm_sim _ _ _ _ _ _ fun _ => ihP h.1 _ _ _ _ _ _) (slotArm_sim _ _ _ _ _ _ fun _ => ihQ h.2 _ _ _ _ _ _))))
     · exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _)
-        (seq_sim (emit_sim _ _) (ite_sim (memArm_sim _ _ _ _ _ _ fun _ => ihP h.1 _ _ _ _)
-          (restArm_sim _ _ _ _ _ _ _ _ fun _ => ihQ h.2 _ _ _ _)))))
+        (seq_sim (emit_sim _ _) (ite_sim (memArm_sim _ _ _ _ _ _ fun _ => ihP h.1 _ _ _ _ _ _)
+          (restArm_sim _ _ _ _ _ _ _ _ fun _ => ihQ h.2 _ _ _ _ _ _)))))
   | put p i a k ih =>
-    intro h tm ρ n d; simp only [lowerT, lowerM]
+    intro h an tm ρ sρ n d; simp only [lowerTA, lowerMA]
     exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _)
-      (seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (ih h _ _ _ _)))))
+      (seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (ih h _ _ _ _ _ _)))))
   | take p i k ih =>
-    intro h tm ρ n d; simp only [lowerT, lowerM]
+    intro h an tm ρ sρ n d; simp only [lowerTA, lowerMA]
     exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _)
-      (memArm_sim _ _ _ _ _ _ fun _ => ih h _ _ _ _)))
+      (memArm_sim _ _ _ _ _ _ fun _ => ih h _ _ _ _ _ _)))
   | borrowShr p body k ihb ihk =>
-    intro h tm ρ n d; simp only [lowerT, lowerM]
+    intro h an tm ρ sρ n d; simp only [lowerTA, lowerMA]
     exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _)
-      (seq_sim (ihb h.1 _ _ _ _) (ihk h.2 _ _ _ _))))
+      (seq_sim (ihb h.1 _ _ _ _ _ _) (ihk h.2 _ _ _ _ _ _))))
   | borrowMut p body k ihb ihk =>
-    intro h tm ρ n d; simp only [lowerT, lowerM]
+    intro h an tm ρ sρ n d; simp only [lowerTA, lowerMA]
     exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _)
-      (seq_sim (ihb h.1 _ _ _ _) (ihk h.2 _ _ _ _))))
+      (seq_sim (ihb h.1 _ _ _ _ _ _) (ihk h.2 _ _ _ _ _ _))))
   | callRef name req body args k ihb ihk =>
-    intro h tm ρ n d; simp only [lowerT, lowerM]
+    intro h an tm ρ sρ n d; simp only [lowerTA, lowerMA]
     have hc : body.Coh T := by
       have h1 := h.1
       split at h1
       · rename_i f hf; subst h1; exact hT _ _ hf
       · exact h1
-    have hB : ∀ tm' ρ' n' d', ∀ f, T.get? name = some f → lowerM f.body tm' ρ' n' d' = lowerM body tm' ρ' n' d' := by
+    have hB : ∀ tm' ρ' n' d', ∀ f, T.get? name = some f →
+        lowerM f.body tm' ρ' n' d' = lowerMA body body.sbt tm' ρ' (slotsIn ρ') n' d' := by
       intro tm' ρ' n' d' f hf
       have h1 := h.1
       simp only [hf] at h1
-      subst h1; rfl
+      subst h1; exact (lowerMA_eq _ _ _ _ _).symm
     exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _)
-      (seq_sim (call_sim (ihb hc _ _ _ _) (hB _ _ _ _) _ _) (ihk h.2 _ _ _ _))))
+      (seq_sim (call_sim (ihb hc _ _ _ _ _ _) (hB _ _ _ _) _ _) (ihk h.2 _ _ _ _ _ _))))
   | loop N cs init c body k ihc ihb ihk =>
-    intro h tm ρ n d; simp only [lowerT, lowerM]
+    intro h an tm ρ sρ n d; simp only [lowerTA, lowerMA]
     exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim
-      (while_sim (seq_sim (emit_sim _ _) (ite_sim (seq_sim (emit_sim _ _) (seq_sim (ihc h.1 _ _ _ _)
+      (while_sim (seq_sim (emit_sim _ _) (ite_sim (seq_sim (emit_sim _ _) (seq_sim (ihc h.1 _ _ _ _ _ _)
         (seq_sim (emit_sim _ _) (emit_sim _ _)))) (emit_sim _ _)))
-        (seq_sim (emit_sim _ _) (seq_sim (ihb h.2.1 _ _ _ _) (emit_sim _ _))))
-      (ihk h.2.2 _ _ _ _))))
+        (seq_sim (emit_sim _ _) (seq_sim (ihb h.2.1 _ _ _ _ _ _) (emit_sim _ _))))
+      (ihk h.2.2 _ _ _ _ _ _))))
+
+/-- The table lowering of a term, with the answers of `slotBind` computed for it, hoists its inline
+lowering. -/
+theorem lowerT_sim (T : FnTable) (hT : T.Coh) {Γ : List Ty} {t : Ty} (e : Exp Γ t) (h : e.Coh T)
+    (tm : Tl) (ρ : List Loc) (n d : Nat) : Sim T (lowerT T e tm ρ n d) (lowerM e tm ρ n d) := by
+  rw [← lowerMA_eq]; exact lowerTA_sim T hT e h _ _ _ _ _ _
 
 end LT
 
