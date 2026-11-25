@@ -255,3 +255,9 @@ public import Millipede.Object.PruneSel
 public import Millipede.Target.A64.MacLib
 public import Millipede.Core.Word
 public import Millipede.Target.SelCode
+public import Millipede.Target.RV64.Instr
+public import Millipede.Target.RV64.Encode
+public import Millipede.Target.RV64.Decode
+public import Millipede.Target.RV64.Exec
+public import Millipede.Target.RV64.Laws
+public import Millipede.Target.RV64.Isa

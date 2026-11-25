@@ -120,6 +120,18 @@ def Config.a64Linux : Config where
   maxStack := 2 ^ 22
   fullPages := true
 
+/-- Linux on RV64, with `EM_RISCV` (243), 4 KiB pages, which is the only page size of RISC-V
+Linux, an `mmap_min_addr` of 64 KiB, a user space of 38 bits, which is that of Sv39, the smallest
+configuration, and at most 4 MiB of stack. The header flags are 0, which declares the soft-float
+ABI and no compressed instructions, and that fits code that uses no floating point and no
+compressed instructions. -/
+def Config.rv64Linux : Config where
+  machine := 243
+  osPageBits := 12
+  minAddr := 0x10000
+  maxAddr := 2 ^ 38 - 2 ^ 12
+  maxStack := 2 ^ 22
+
 /-! ### ELF header -/
 
 /-- The fields of the ELF header after `e_ident`, all little-endian. -/

@@ -46,6 +46,18 @@ check for user code. Every function's entry sets `x29` to the data region's addr
 (`adrp`, `add`), nothing else writes it, and a load or store of the data region is `[x29, a]` or
 `add x16, a, #off; [x29, x16]`.
 
+An RV64 model is built for a future RISC-V target, which has no selector yet. It has the registers
+`x0` to `x31` and the program counter and no flags, where `x0` reads as zero and ignores writes.
+Every instruction is one 32-bit word, since the compressed extension C is left out. The subset
+has `lui`, `auipc`, the register and immediate arithmetic, logical, shift and comparison
+operations of RV64I, `addiw`, the multiplications and divisions of the M extension, loads and
+stores of every width, `jal`, `jalr`, the six conditional branches and `ecall`. Division by zero
+gives all ones for `div` and `divu` and the dividend for `rem` and `remu`. A misaligned load or
+store succeeds, because Linux completes such accesses for user code, while a jump to an address
+that is not a multiple of 4 faults. Its Linux model takes the call number in `a7`, the arguments
+in `a0` to `a5` and returns the result in `a0`, with the numbers of arm64, and its ELF files have
+the machine `EM_RISCV` and pages of 4 KiB.
+
 Each model proves the same laws. Decoding an encoded instruction gives the instruction back with
 its length. An instruction other than the system call changes only the registers and memory
 bytes it names, and leaves the world unchanged. Instruction fetch reads only executable memory,
@@ -266,6 +278,7 @@ targets, with no driver option that writes them. See [../roadmap.md](../roadmap.
 | x64: `X64.isa`, `X64.linux`, `X64.κ`, `X64.φ`, selection | Millipede/Target/X64/ |
 | arm64: `A64.isa`, `A64.linux`, `A64.κ`, `A64.φ` | Millipede/Target/A64/ |
 | arm64 selector with register locations | Millipede/RegAlloc/A64Reg.lean |
+| RV64: `RV64.isa`, `RV64.laws`, `RV64.linux` | Millipede/Target/RV64/ |
 | `x64Linux`, `arm64Linux`, `x64Windows`, `arm64MacOS`, `backends` | Millipede/Top/Compile.lean |
 | x64 Windows: `X64.Win.windows`, `mp_win_sys` | Millipede/Target/X64/Windows.lean |
 | arm64 macOS: `A64.Mac.macos`, `mp_mac_sys` | Millipede/Target/A64/MacOS.lean |

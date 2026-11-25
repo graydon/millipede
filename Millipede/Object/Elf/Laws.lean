@@ -215,6 +215,11 @@ def a64Linux {isa : Isa} (abi : Abi isa) : Format isa abi := format Config.a64Li
 
 theorem a64Linux_laws {isa : Isa} (abi : Abi isa) : (a64Linux abi).Laws := laws _ abi
 
+/-- Static ELF64 for RV64 Linux. -/
+def rv64Linux {isa : Isa} (abi : Abi isa) : Format isa abi := format Config.rv64Linux abi
+
+theorem rv64Linux_laws {isa : Isa} (abi : Abi isa) : (rv64Linux abi).Laws := laws _ abi
+
 /-! ### Accepted files: segments are disjoint, memory is W^X -/
 
 /-- Whatever the loader model accepts passes the image check. -/
