@@ -129,4 +129,6 @@ public import Tests.RaStats
 public import Tests.Usize
 public import Tests.RV64
 public import Tests.RV64CoSim
+public import Tests.Thumb
+public import Tests.ThumbCoSim
 public import Tests.RV64Select

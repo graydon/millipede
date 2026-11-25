@@ -61,6 +61,19 @@ the machine `EM_RISCV` and pages of 4 KiB. The selector makes an extern call one
 arguments in `a0` to `a2`, and a one-byte `read` reads into the destination slot, which the code
 after the call sets to all ones unless the call returned 1.
 
+A Thumb-2 model of ARMv7-M is built for a future 32-bit Cortex-M target, which has no selector
+yet. It has sixteen 32-bit registers, with `sp` as `r13` and `lr` as `r14`, the program counter
+and the flags N, Z, C and V, and the shared ISA interface reads each register zero-extended to 64
+bits. The subset has the modified-immediate and register forms of `and`, `orr`, `eor`, `add`,
+`sub` and `rsb`, `addw` and `subw`, `mov`, `movw` and `movt`, shifts by an immediate and by a
+register, `cmp` and `cmn`, `mul`, `udiv` and `sdiv`, loads and stores of bytes, halfwords and
+words, `b`, `b<c>`, `bl`, `bx` and `svc #0`. The encoder emits the 32-bit form of every
+instruction except `bx` and `svc`, while the decoder also reads the common 16-bit forms. Division
+by zero gives 0, which is what the processor does while its trap on division by zero is clear,
+so the model assumes that the trap is off. Its Linux model follows the EABI, which takes the call number in `r7`, the
+arguments in `r0` to `r6` and returns the result in `r0`, and its ELF files are 32-bit with the
+machine `EM_ARM` and pages of 4 KiB.
+
 Each model proves the same laws. Decoding an encoded instruction gives the instruction back with
 its length. An instruction other than the system call changes only the registers and memory
 bytes it names, and leaves the world unchanged. Instruction fetch reads only executable memory,
@@ -282,6 +295,7 @@ targets, with no driver option that writes them. See [../roadmap.md](../roadmap.
 | arm64: `A64.isa`, `A64.linux`, `A64.κ`, `A64.φ` | Millipede/Target/A64/ |
 | arm64 selector with register locations | Millipede/RegAlloc/A64Reg.lean |
 | RV64: `RV64.isa`, `RV64.laws`, `RV64.linux` | Millipede/Target/RV64/ |
+| Thumb-2: `Thumb.isa`, `Thumb.laws`, `Thumb.linux`; ELF32: `Elf.armLinux` | Millipede/Target/Thumb/, Millipede/Object/Elf/Elf32.lean |
 | `x64Linux`, `arm64Linux`, `x64Windows`, `arm64MacOS`, `backends` | Millipede/Top/Compile.lean |
 | x64 Windows: `X64.Win.windows`, `mp_win_sys` | Millipede/Target/X64/Windows.lean |
 | arm64 macOS: `A64.Mac.macos`, `mp_mac_sys` | Millipede/Target/A64/MacOS.lean |
