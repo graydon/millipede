@@ -141,8 +141,11 @@ for p in $progs; do
   [ "$r" = "$(cat "$m")" ] || bad "$p.lib.macho: llvm-readobj, llvm-otool and llvm-objdump --bind give '$r'"
   why=$(check3lib "$f")
   [ -z "$why" ] || bad "$p.lib.macho:$why"
+  chmod +x "$work/$p.a64.elf"
   rc=0; timeout 60 $RUN_A64 "$work/$p.a64.elf" < "$work/input" > "$work/$p.out" 2>/dev/null || rc=$?
   echo "$rc|$(od -An -tx1 "$work/$p.out" | tr -d ' \n')" > "$work/$p.expect"
+  [ "$rc" != 1 ] || ! grep -q 'Error while loading' "$work/$p.out" 2>/dev/null \
+    || bad "$p.a64.elf: qemu refused the arm64 Linux image, so $p.expect is not its output"
 done
 note "$(wc -w <<<"$progs") programs, two images each: the checker (signature rebuilt, bind opcodes decoded) and llvm-readobj/llvm-otool/llvm-objdump --bind agree with the loader model, llvm-objdump shows the start sequence, the routine, no other svc in NAME.macho and no svc in NAME.lib.macho"
 
