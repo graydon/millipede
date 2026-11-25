@@ -32,7 +32,7 @@ in the surface language into a Core term and a set of declarations about it, in 
    every operand of an operation is an atom and each compound operand is bound to a fresh
    temporary. Types are checked on the way, and an error is reported at the subterm that causes
    it.
-2. Linearity is checked by `AExp.uses` and borrowing by `AExp.check`, which mirrors `Exp.check` on
+2. Linearity and borrowing are checked by `AExp.check`, which mirrors `Exp.check` on
    names, so that errors point at source positions.
 3. `emit` turns the ANF term into the typed de Bruijn term `f.exp`, resolving variables by name.
    The last parameter is index 0.
@@ -1048,7 +1048,7 @@ def joinStmt (j : DoJ) (ctx : Ctx) (ref : Syntax) (jumping : Bool)
     let some l := lookupVar ctxS z | throwErrorAt ref "internal error: unbound `{z}`"
     pure l
   if outer.any (fun l => l.ty.linear || l.kind != .ownMut) ||
-      ctx.any (fun l => l.ty.linear && !(sa.uses l.name matches .n 0)) then
+      ctx.any (fun l => l.ty.linear && sa.atomVars.contains l.name) then
     return ← copy
   let (ka, kt) ← next
   let (sz, br) := ka.size
@@ -1710,7 +1710,6 @@ partial def elabLet (ctx : Ctx) (x : TSyntax `ident) (ty? : Option Syntax) (v : 
   let (va, vt) ← elabE ctx v vt?
   let x' ← bindName ctx x.getId
   let (ba, bt) ← body (mkLocal x.getId x' vt kind :: ctx)
-  checkOnce x' vt x "let" ba
   return (splice va x' vt ba, bt)
 
 /-- `let r := &mut p; b` or `let r := &p; b`, where the borrow lasts for `b`, the rest of the
@@ -1726,7 +1725,6 @@ partial def elabBorrow (ctx : Ctx) (r : TSyntax `ident) (excl : Bool) (ref pStx 
   let body ← if excl then
       mapTail ba u fun a => pure (mkPairE u t a (.var r' .missing))
     else pure ba
-  if excl then checkOnce r' t r "reference" body
   let y ← fresh
   return (wrap bs (.borrow ref excl p t r' r body u y (.atom (.var y .missing))), u)
 
@@ -2184,8 +2182,6 @@ partial def elabMatch (ctx : Ctx) (stx s : Syntax) (alts : Array (TSyntax ``Pars
       let (ea, t) ← arm (mkLocal e e' ε :: ctx) eRhs exp?
       let (eo, _) ← arm (mkLocal a a' α :: ctx) aRhs (some t)
       pure (ea, eo, t)
-  checkOnce e' ε eRef "match payload" ea
-  checkOnce a' α aRef "match payload" eo
   return (wrap bs (.match_ stx ε α sa e' ea a' eo), t)
 
 /-- `match s with | 200 => … | 400 | 401 => … | _ => …` on a word or a byte, whose patterns are
@@ -2303,7 +2299,6 @@ partial def elabEnumMatch (ctx : Ctx) (stx : Syntax) (bs : Binds) (sa : SAtom) (
     let x' ← bindName ctx x
     arms := arms.set! j (some (x', xRef, rhs))
     let (e, t) ← arm (mkLocal x x' vs[j]!.payload :: ctx) rhs resTy
-    checkOnce x' vs[j]!.payload xRef "match payload" e
     resTy := some t
     elabd := elabd.set! j (some e)
   let some t := resTy | throwErrorAt stx "internal error: no arm"
@@ -2417,7 +2412,6 @@ partial def elabSeq (j : DoJ) (ctx : Ctx) (items : List Syntax) (k? : Option (M 
             old value would be dropped)"
       let (va, _) ← elabE ctx v (some t)
       let (ka, kt) ← elabSeq j ctx rest k? exp? iterEnd
-      if j.loop?.isNone then checkOnce x t lhs "variable" ka
       return (wrap bp (splice va x t ka), kt)
     let s0 ← Term.saveState
     let (bv, a, _) ← elabAtom ctx v (some t)
@@ -2752,10 +2746,6 @@ partial def elabFor (j : DoJ) (ctx : Ctx) (stx : Syntax)
   let j' : DoJ := { j with loop? := some lj, retVars?, join? := none, outer? := j.loop? }
   let (ba, _) ← elabSeq j' ctxI body (some (pure (endOf lj, accTy))) none true
   let ba := withI ba
-  for l in ctx do
-    if l.ty.linear && !(ca.uses l.name matches .n 0) then
-      throwErrorAt ((ca.firstUse l.name).getD stx)
-        "the loop condition must not use the linear variable `{l.srcName}`"
   let loopA ← loopOf ctx stx n accTy accInit kc acc ca ba
   -- In the rest of the block an absorbed variable is the loop's result, and another accumulating
   -- variable is assigned it.
@@ -2793,7 +2783,7 @@ accumulator, a word variable or `()`, followed by the carried variables of the p
 order they are declared, and then the flag and value of `return`. -/
 partial def loopOf (ctx : Ctx) (stx : Syntax) (n : Expr) (s : STy) (ia : SAtom) (i acc : Name)
     (ca ba : AExp) : M AExp := do
-  let moved := ctx.filter (fun l => l.ty.linear && l.kind == .ownMut && !(ba.uses l.name matches .n 0))
+  let moved := ctx.filter (fun l => l.ty.linear && l.kind == .ownMut && ba.atomVars.contains l.name)
   let ws := (ba.writes ++ ca.writes ++ moved.map (·.name)).filter fun z => z != i && z != acc
   let names := ws.foldl (fun l z => if l.contains z then l else l ++ [z]) []
   -- Declaration order, since the context is innermost first, with the flags last.
@@ -4225,10 +4215,6 @@ def elabHeaderBody (stx : Syntax) :
   let muts := params.toList.reverse.filterMap fun (x, t, m, _) =>
     if m == .mut then some (x, t) else none
   let body ← if isRef then mapTail body ret fun a => tupleE ret a muts else pure body
-  for (x, t, m, ref) in params do
-    -- A shared reference is never moved, since `BS.done` holds for `shr` binders.
-    unless m == .shr do
-      checkOnce x t ref (if m == .mut then "`&mut` parameter" else "parameter") body
   -- Borrowing by place. A slice parameter is a view binder, since every caller passes a view
   -- place for it.
   let st : List NB := params.toList.reverse.map fun (x, t, m, _) =>
@@ -4237,7 +4223,8 @@ def elabHeaderBody (stx : Syntax) :
   | .error (r, msg) => throwErrorAt (if r.getPos?.isSome then r else stx[3]) msg
   | .ok st =>
     if let some b := st.find? (!·.done) then
-      throwErrorAt stx[3] "the linear parameter `{b.name}` is not consumed"
+      let ref := (params.find? (·.1 == b.name)).map (·.2.2.2) |>.getD stx[3]
+      throwErrorAt ref b.unconsumed
   return (params, ret, body, req?)
 
 /-! ## Options of `mp def`

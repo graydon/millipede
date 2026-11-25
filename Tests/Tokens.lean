@@ -83,14 +83,14 @@ mp def retarget (fs : &Fs) : Unit := do
 
 /-! ## Linearity of tokens -/
 
-/-- error: linear parameter `fs` of type Millipede.Lib.Cap _ is used 2 times; it must be used exactly once -/
+/-- error: use of `fs` after it was moved (a linear value is used once) -/
 #guard_msgs in
 mp def dup (fs : Fs) : Unit := do
   let _ := Cap.drop "Millipede.Tests.Log.Fs" fs
   let _ := Cap.drop "Millipede.Tests.Log.Fs" fs
   ()
 
-/-- error: unused linear parameter `fs` of type Millipede.Lib.Cap _: a linear value must be used exactly once (consume it with `match`) -/
+/-- error: the linear value `fs` of type Millipede.Lib.Cap _ is not consumed on every path; a linear value must be used exactly once (consume it with `match`) -/
 #guard_msgs in
 mp def lose (fs : Fs) : Unit := ()
 
@@ -106,7 +106,7 @@ mp def outOfBorrow (t : &Fs) : Fs := t
 #guard_msgs in
 mp def fromArr (a : &Arr Fs 2) : Fs := a[0]
 
-/-- error: linear variable `t` is used 1 time(s) in the then-branch but 0 time(s) in the else-branch; a linear value must be used the same number of times on every path -/
+/-- error: the two branches leave `t` in different states; a linear value must be used the same number of times on every path -/
 #guard_msgs in
 mp def dropOneArm (t : Fs) (b : Bool) : Unit :=
   if b then
@@ -114,7 +114,7 @@ mp def dropOneArm (t : Fs) (b : Bool) : Unit :=
     ()
   else ()
 
-/-- error: linear variable `t` is bound outside this loop and used inside it; a loop may run any number of times -/
+/-- error: the loop body must not move a variable bound outside the loop -/
 #guard_msgs in
 mp def inLoop (t : Fs) : Unit := do
   for i in 0...<2 do
@@ -232,7 +232,7 @@ mp capability Clock2 for "clock_gettime"
 
 /-! ## Typestate of the log -/
 
-/-- error: linear let `h` of type Millipede.Tests.Log.Log clean is used 2 times; it must be used exactly once -/
+/-- error: use of `h` after it was moved (a linear value is used once) -/
 #guard_msgs in
 mp def doubleClose (fs : &Fs) : Unit := do
   let h := Log.open (&fs) 1
@@ -240,7 +240,7 @@ mp def doubleClose (fs : &Fs) : Unit := do
   let _ := Log.close h
   ()
 
-/-- error: linear let `h` of type Millipede.Tests.Log.Log clean is used 2 times; it must be used exactly once -/
+/-- error: use of `h` after it was moved (a linear value is used once) -/
 #guard_msgs in
 mp def useAfterClose (fs : &Fs) (src : &ByteBuf 16) requires ByteBuf.Inv 16 src : Unit := do
   let h := Log.open (&fs) 1
@@ -249,7 +249,7 @@ mp def useAfterClose (fs : &Fs) (src : &ByteBuf 16) requires ByteBuf.Inv 16 src 
   let h2 := Log.sync (&fs) h1
   Log.close h2
 
-/-- error: unused linear let `h` of type Millipede.Tests.Log.Log clean: a linear value must be used exactly once (consume it with `match`) -/
+/-- error: the linear value `h` of type Millipede.Tests.Log.Log clean is not consumed on every path; a linear value must be used exactly once (consume it with `match`) -/
 #guard_msgs in
 mp def leak (fs : &Fs) : Unit := do
   let h := Log.open (&fs) 1

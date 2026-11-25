@@ -391,7 +391,7 @@ mp def badBorrowed (x0 : UInt64) : UInt64 := do
     x := x +% i
   r +% x
 
-/-- error: linear variable `e` is bound outside this loop and used inside it; a loop may run any number of times -/
+/-- error: the loop body must not move a variable bound outside the loop (except handing back the variables it writes) -/
 #guard_msgs in
 mp def badLin (e : Result UInt64 UInt64) : Result UInt64 UInt64 := do
   let mut n := 0

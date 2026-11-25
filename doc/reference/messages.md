@@ -73,9 +73,8 @@ The tests are in `Tests/Tutorial.lean`, `Tests/MpDef.lean`, `Tests/MpDef2.lean`,
 |---|---|
 | `` `Slots` have no checked forms … `` | use `put`, `take` and `s[i]`, or an arena's checked operations |
 | ``use of `k` after it was moved (a linear value is used once)`` | a linear value was used again after it was given away |
-| ``linear … `k` … is used 2 times; it must be used exactly once`` | a linear value was used twice |
-| ``unused linear … `k` …: a linear value must be used exactly once …`` | a linear value was dropped. Consume it, store it or free it. |
-| ``linear variable `r` is used 1 time(s) in the then-branch but 0 time(s) in the else-branch …`` | every path must use a linear value the same number of times |
+| ``the linear value `k` of type T is not consumed on every path; a linear value must be used exactly once …`` | a linear value was dropped on some path. Consume it, store it or free it. |
+| ``the two branches leave `k` in different states; a linear value must be used the same number of times on every path`` | every path must use a linear value the same number of times |
 | ``cannot copy the linear value … out of a place …`` | move a whole variable, or `take` it out of `Slots` |
 | `` `d` is used here while an overlapping place is borrowed with `&mut` by `r` … `` | while an exclusive borrow is live, use the place only through it |
 | `` `x` is written here while an overlapping place is borrowed with `&` … `` | a shared borrow allows only reads |
@@ -111,8 +110,8 @@ The tests are in `Tests/DoNotation.lean`, `Tests/MpDef.lean` and `Tests/Sugar.le
 | `an inclusive upper bound must be below 2^64 - 1 …` | the counter would wrap around |
 | ``the loop range `lo...hi` is written `lo...<hi` `` | a loop runs over `lo...<hi` or `lo...=hi` |
 | ``the counter `i` shadows the variable `i`, which the loop body assigns …`` | rename the counter |
-| ``linear variable `e` is bound outside this loop and used inside it …`` | a loop may run any number of times |
-| ``the loop condition must not use the linear variable `x` `` | the leading `if c then break` reads a linear variable |
+| ``the loop body must not move a variable bound outside the loop …`` | a loop may run any number of times |
+| ``the loop condition must not move or borrow anything, but it uses `x` that way`` | the leading `if c then break` moves a linear variable |
 | ``the value of this statement (of type T) would be discarded …`` | bind it with `let _ := …`, or make it the last statement |
 | ``unreachable: a statement after `return` in the same block`` | delete the statements after `break`, `continue` or `return` |
 | ``… is not supported in `mp def` …`` | a form of Lean's `do` notation outside the language, such as `while`, `try`, `←` or `unless` |

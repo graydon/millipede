@@ -503,6 +503,30 @@ def generatedPred (n : Name) : Bool :=
   | .str _ s => s ∈ ["SafeGoal", "SpecGoal", "InvInitGoal", "InvStepGoal", "req", "invariant"]
   | _ => false
 
+/-- The constants of a definition's value, or none. -/
+def valueConsts (env : Environment) (c : Name) : Array Name :=
+  ((env.find? c).bind (·.value?)).map (·.getUsedConstants) |>.getD #[]
+
+/-- The constants reached from `start`, breadth first, each visited once and at most `fuel` of
+them. `step c` says whether `c` is collected and which constants to visit after it. The result
+lists the collected ones in the order they were reached. -/
+def constClosure (start : List Name) (step : Name → MetaM (Bool × Array Name))
+    (fuel : Nat := 100000) : MetaM (Array Name) := do
+  let mut out : Array Name := #[]
+  let mut seen : NameSet := {}
+  let mut todo := start
+  let mut fuel := fuel
+  while fuel > 0 do
+    fuel := fuel - 1
+    let c :: rest := todo | break
+    todo := rest
+    if seen.contains c then continue
+    seen := seen.insert c
+    let (keep, next) ← step c
+    if keep then out := out.push c
+    todo := todo ++ next.toList
+  return out
+
 /-- The predicates of a contract, which the automatic attempts and `mp_auto` unfold by passing
 them to `grind`. They are the definitions that occur in `e`, or in the body of one found, that are
 not recursive, not reducible and have a `Prop` result, and that are defined in the current file
@@ -540,21 +564,8 @@ def contractPreds (e : Expr) : MetaM (Array Name) := do
         out := out ++ (if useType then ci.type.getUsedConstants
           else (ci.value?.map (·.getUsedConstants)).getD #[])
     return out
-  let mut out : Array Name := #[]
-  let mut seen : NameSet := {}
-  let mut todo := e.getUsedConstants.toList
-  let mut fuel := 100000
-  while fuel > 0 do
-    fuel := fuel - 1
-    let c :: rest := todo | break
-    todo := rest
-    if seen.contains c then continue
-    seen := seen.insert c
-    if ← isPred c then
-      out := out.push c
-      if let some v := (env.find? c).bind (·.value?) then todo := todo ++ v.getUsedConstants.toList
-    else todo := todo ++ (ofFn c).toList
-  return out
+  constClosure e.getUsedConstants.toList fun c => do
+    if ← isPred c then pure (true, valueConsts env c) else pure (false, ofFn c)
 
 /-- `e` with every private theorem of this module that it mentions, which elaboration makes of a
 proof in a term, replaced by its proof, so that a definition exported with its body mentions no

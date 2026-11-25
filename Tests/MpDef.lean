@@ -353,14 +353,14 @@ mp def bad11 (x : UInt64) : UInt64 := -x
 mp def bad12 (r : Result UInt64 UInt64) : Bool := r == r
 
 -- An unused linear `let`
-/-- error: unused linear let `r` of type Result UInt64 UInt64: a linear value must be used exactly once (consume it with `match`) -/
+/-- error: the linear value `r` of type Result UInt64 UInt64 is not consumed on every path; a linear value must be used exactly once (consume it with `match`) -/
 #guard_msgs in
 mp def bad13 (x : UInt64) : UInt64 :=
   let r : Result UInt64 UInt64 := ok x
   x
 
 -- An unused linear parameter
-/-- error: unused linear parameter `r` of type Result UInt64 UInt64: a linear value must be used exactly once (consume it with `match`) -/
+/-- error: the linear value `r` of type Result UInt64 UInt64 is not consumed on every path; a linear value must be used exactly once (consume it with `match`) -/
 #guard_msgs in
 mp def bad14 (r : Result UInt64 UInt64) : UInt64 := 3
 
@@ -371,7 +371,7 @@ mp def useR (r : Result UInt64 UInt64) : UInt64 :=
   | err e => e
 
 -- A linear value used twice
-/-- error: linear parameter `r` of type Result UInt64 UInt64 is used 2 times; it must be used exactly once -/
+/-- error: use of `r` after it was moved (a linear value is used once) -/
 #guard_msgs in
 mp def bad15 (r : Result UInt64 UInt64) : UInt64 :=
   let a := useR r
@@ -379,13 +379,13 @@ mp def bad15 (r : Result UInt64 UInt64) : UInt64 :=
   a +% b
 
 -- Branches that use a linear value differently
-/-- error: linear variable `r` is used 1 time(s) in the then-branch but 0 time(s) in the else-branch; a linear value must be used the same number of times on every path -/
+/-- error: the two branches leave `r` in different states; a linear value must be used the same number of times on every path -/
 #guard_msgs in
 mp def bad16 (c : Bool) (r : Result UInt64 UInt64) : Result UInt64 UInt64 :=
   if c then r else ok 1
 
 -- A linear variable from outside a loop, used inside it
-/-- error: linear variable `r` is bound outside this loop and used inside it; a loop may run any number of times -/
+/-- error: the loop body must not move a variable bound outside the loop -/
 #guard_msgs in
 mp def bad17 (r : Result UInt64 UInt64) : UInt64 := do
   let mut acc := 0
@@ -396,7 +396,7 @@ mp def bad17 (r : Result UInt64 UInt64) : UInt64 := do
   acc
 
 -- A linear carried variable, used by the loop condition
-/-- error: the loop condition must not use the linear variable `acc` -/
+/-- error: the loop condition must not move or borrow anything, but it uses `acc` that way -/
 #guard_msgs in
 mp def bad18 (r : Result UInt64 Bool) : Result UInt64 Bool := do
   let mut acc := r
@@ -406,7 +406,7 @@ mp def bad18 (r : Result UInt64 Bool) : Result UInt64 Bool := do
   acc
 
 -- A linear `match` payload that is dropped
-/-- error: unused linear match payload `inner` of type Result UInt64 UInt64: a linear value must be used exactly once (consume it with `match`) -/
+/-- error: the linear value `inner` of type Result UInt64 UInt64 is not consumed on every path; a linear value must be used exactly once (consume it with `match`) -/
 #guard_msgs in
 mp def bad19 (r : Result UInt64 (Result UInt64 UInt64)) : UInt64 :=
   match r with

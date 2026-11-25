@@ -184,13 +184,6 @@ theorem Spec.eventSpec_of_hist {α : Type} {P : Prop} {x : StateM World α}
   revert he hQ; generalize (x.run ⟨h, false⟩).2 = w'; rcases w' with ⟨h', e'⟩
   intro he; simp only at he; subst he; exact id
 
-/-- A triple from the one world `w₀`, from a fact about the run from it. After `mp_history` it
-turns the goal into a fact about `(x.run ⟨history, false⟩)`, for a proof by a lemma about the
-run. -/
-theorem Spec.triple_of_run_at {α : Type} {x : StateM World α} {w₀ : World}
-    {Q : α → World → Prop} (h : Q (x.run w₀).1 (x.run w₀).2) : ⦃fun w => w = w₀⦄ x ⦃Q⦄ :=
-  Triple.iff.mpr fun _ hw => hw ▸ h
-
 /-- The length `i + 1 - i` of a slice `a[i..i+1]` of one cell. -/
 theorem UInt64.ofNat_add_one_sub (k : Nat) : UInt64.ofNat k + 1 - UInt64.ofNat k = 1 := by
   rw [UInt64.add_comm, UInt64.add_sub_cancel]

@@ -1517,7 +1517,7 @@ mp def consume (r : Result UInt64 UInt64) : UInt64 :=
   | ok v => v
   | err e => e
 
-/-- error: linear parameter `r` of type Result UInt64 UInt64 is used 2 times; it must be used exactly once -/
+/-- error: use of `r` after it was moved (a linear value is used once) -/
 #guard_msgs in
 mp def dupCallee (r : Result UInt64 UInt64) : UInt64 := consume r +% consume r
 

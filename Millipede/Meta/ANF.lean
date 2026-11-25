@@ -11,17 +11,12 @@ public meta import Millipede.Meta.Basic
 
 The elaborator first turns the body of an `mp def` into `AExp`, a named mirror of `Exp` in which
 variables are names instead of de Bruijn indices, each use carrying its syntax for error
-positions. Two checkers run on it before any term is emitted.
-
-1. The linearity checker `AExp.uses` and `checkOnce` makes sure that a linear binder is used
-   exactly once on every path and never from inside a loop. Its errors point at the binder when
-   it is unused or used twice, and otherwise at the use.
-2. The borrow checker `AExp.check` mirrors `Exp.check` line by line on names, with the same state
-   per binder: mode, linearity, whether it was moved, whether it is writable in this block, and
-   its live loans. Its errors say which rule failed and where, such as a use after a move, a
-   place used while it is borrowed with `&mut`, a write or move while it is borrowed with `&`, a
-   write through `&`, a write to a binder of an enclosing block, or a linear value copied or
-   overwritten in a place.
+positions. The checker `AExp.check` runs on it before any term is emitted. It mirrors
+`Exp.check` line by line on names, with the same state per binder: mode, linearity, whether it
+was moved, whether it is writable in this block, and its live loans. Its errors say which rule
+failed and where, such as a linear value used twice or not consumed, a place used while it is
+borrowed with `&mut`, a write or move while it is borrowed with `&`, a write through `&`, a write
+to a binder of an enclosing block, or a linear value copied or overwritten in a place.
 
 The kernel checks every accepted term again through `f.wf`, by `decide`, so these checkers only
 give the errors their positions and wording.
@@ -238,145 +233,42 @@ partial def AExp.writes : AExp → List Name
     args.filterMap (fun | .mut p => some p.root | _ => none) ++ k.writes.filter (· != y)
   | _ => []
 
-/-! ## Linearity, mirroring the moves of `Exp.check` with source positions -/
+/-- The variable an atom names, as a list of at most one name. -/
+def SAtom.vars : SAtom → List Name
+  | .var n _ => [n]
+  | .lit .. => []
 
-/-- A use count that is the same on every path, or the reason it is not. -/
-inductive UseR where
-  | n (k : Nat)
-  | bad (ref : Syntax) (msg : String)
-deriving Inhabited
+/-- The variables an extern argument uses as atoms. A word moves, and the atoms of a slice's place
+are words, while the place itself is not moved. -/
+def EArg.vars : EArg → List Name
+  | .word a => a.vars
+  | .slice p | .sliceOut p => p.atoms.flatMap (·.vars)
+  | _ => []
 
-/-- Sequential composition of use counts. -/
-def UseR.add : UseR → UseR → UseR
-  | .n a, .n b => .n (a + b)
-  | .bad r m, _ => .bad r m
-  | _, .bad r m => .bad r m
-
-/-- Uses of `x` in an atom. -/
-def SAtom.uses (x : Name) : SAtom → Nat
-  | .var n _ => if n == x then 1 else 0
-  | .lit _ _ => 0
-
-/-- Uses of `x` in a list of atoms. -/
-def atomsUses (x : Name) (as : List SAtom) : Nat :=
-  as.foldl (fun k a => k + a.uses x) 0
-
-/-- The syntax of the first use of `x` in `e`, respecting shadowing. -/
-partial def AExp.firstUse (x : Name) : AExp → Option Syntax
-  | .atom a => atomRef a
-  | .let_ y _ _ e₁ e₂ => e₁.firstUse x <|> (if y == x then none else e₂.firstUse x)
-  | .ite _ c e₁ e₂ => atomRef c <|> e₁.firstUse x <|> e₂.firstUse x
-  | .prim _ as | .call _ as | .mk _ _ _ as => as.findSome? atomRef
-  | .ok _ _ a | .err _ _ a => atomRef a
+/-- The variables bound outside `e` that `e` uses as an atom, with repetitions. An atom of linear
+type moves its variable, while a place, which is only read, does not. -/
+partial def AExp.atomVars : AExp → List Name
+  | .atom a => a.vars
+  | .let_ y _ _ e₁ e₂ => e₁.atomVars ++ e₂.atomVars.filter (· != y)
+  | .ite _ c e₁ e₂ => c.vars ++ e₁.atomVars ++ e₂.atomVars
+  | .prim _ as | .call _ as | .mk _ _ _ as => as.flatMap (·.vars)
+  | .ok _ _ a | .err _ _ a => a.vars
+  | .ext _ args => args.flatMap EArg.vars
+  | .extMut _ _ args y k => args.flatMap EArg.vars ++ k.atomVars.filter (· != y)
   | .match_ _ _ _ s e eE a eO =>
-    atomRef s <|> (if e == x then none else eE.firstUse x) <|> (if a == x then none else eO.firstUse x)
+    s.vars ++ eE.atomVars.filter (· != e) ++ eO.atomVars.filter (· != a)
   | .case _ s _ _ _ _ y _ eP z eQ =>
-    atomRef s <|> (if y == x then none else eP.firstUse x) <|> (if z == x then none else eQ.firstUse x)
-  | .ext _ args => args.findSome? eargRef
-  | .extMut _ _ args y k => args.findSome? eargRef <|> (if y == x then none else k.firstUse x)
-  | .read _ p _ | .guard _ (.valid p) => placeRef p
-  | .assign _ p _ a k => atomRef a <|> placeRef p <|> k.firstUse x
-  | .put _ p i a k => atomRef i <|> atomRef a <|> placeRef p <|> k.firstUse x
-  | .take _ p i y _ _ k => atomRef i <|> placeRef p <|> (if y == x then none else k.firstUse x)
-  | .borrow _ _ p _ r _ body _ y k =>
-    placeRef p <|> (if r == x then none else body.firstUse x) <|> (if y == x then none else k.firstUse x)
+    s.vars ++ eP.atomVars.filter (· != y) ++ eQ.atomVars.filter (· != z)
+  | .read .. | .guard .. => []
+  | .assign _ _ _ a k => a.vars ++ k.atomVars
+  | .put _ _ i a k => i.vars ++ a.vars ++ k.atomVars
+  | .take _ _ i y _ _ k => i.vars ++ k.atomVars.filter (· != y)
+  | .borrow _ _ _ _ r _ body _ y k => body.atomVars.filter (· != r) ++ k.atomVars.filter (· != y)
   | .callRef _ _ args y k =>
-    args.findSome? (fun | .own a => atomRef a | .shr p | .mut p => placeRef p) <|>
-      (if y == x then none else k.firstUse x)
+    args.flatMap (fun | .own a => a.vars | _ => []) ++ k.atomVars.filter (· != y)
   | .loop _ _ _ init i acc _ c b y k =>
-    atomRef init <|> (if x == i || x == acc then none else c.firstUse x <|> b.firstUse x) <|>
-      (if y == x then none else k.firstUse x)
-where
-  atomRef : SAtom → Option Syntax
-    | .var n r => if n == x then some r else none
-    | .lit _ _ => none
-  placeRef (p : SPlace) : Option Syntax :=
-    if p.root == x then some p.ref else p.atoms.findSome? atomRef
-  eargRef : EArg → Option Syntax
-    | .word a => atomRef a
-    | .slice p | .sliceOut p => placeRef p
-    | _ => none
-
-/-- Moves of `x` by extern arguments. Word atoms move, while a slice's atoms are words and its
-place is not moved. -/
-def eargsUses (x : Name) (as : List EArg) : Nat :=
-  as.foldl (fun k a => match a with
-    | .word a => k + a.uses x
-    | .slice p | .sliceOut p => k + atomsUses x p.atoms
-    | _ => k) 0
-
-/-- The two arms of a branch must use `x` equally often. -/
-def UseR.same (x : Name) (ref : Syntax) (l₁ l₂ : String) : UseR → UseR → UseR
-  | .n a, .n b =>
-    if a == b then .n a
-    else .bad ref s!"linear variable `{x}` is used {a} time(s) in the {l₁} but {b} time(s) in \
-      the {l₂}; a linear value must be used the same number of times on every path"
-  | .bad r m, _ => .bad r m
-  | _, .bad r m => .bad r m
-
-/-- The number of moves of `x` in `e`, the same on every path, or why it is not. Atoms of linear
-type move their variable and places do not. A use of `x` inside a loop's condition or body, when
-`x` is bound outside the loop, is rejected, as in `Exp.check`. -/
-partial def AExp.uses (x : Name) : AExp → UseR
-  | .atom a => .n (a.uses x)
-  | .let_ y _ _ e₁ e₂ => (e₁.uses x).add (if y == x then .n 0 else e₂.uses x)
-  | .ite ref c e₁ e₂ =>
-    (UseR.n (c.uses x)).add
-      (UseR.same x ref "then-branch" "else-branch" (e₁.uses x) (e₂.uses x))
-  | .prim _ as | .call _ as | .mk _ _ _ as => .n (atomsUses x as)
-  | .ok _ _ a | .err _ _ a => .n (a.uses x)
-  | .ext _ args => .n (eargsUses x args)
-  | .extMut _ _ args y k => (UseR.n (eargsUses x args)).add (if y == x then .n 0 else k.uses x)
-  | .match_ ref _ _ s e eE a eO =>
-    (UseR.n (s.uses x)).add
-      (UseR.same x ref "`err` arm" "`ok` arm"
-        (if e == x then .n 0 else eE.uses x) (if a == x then .n 0 else eO.uses x))
-  | .case ref s _ _ _ _ y _ eP z eQ =>
-    (UseR.n (s.uses x)).add
-      (UseR.same x ref "first arm" "other arms"
-        (if y == x then .n 0 else eP.uses x) (if z == x then .n 0 else eQ.uses x))
-  | .read .. | .guard .. => .n 0
-  | .assign _ _ _ a k => (UseR.n (a.uses x)).add (k.uses x)
-  | .put _ _ i a k => (UseR.n (i.uses x + a.uses x)).add (k.uses x)
-  | .take _ _ i y _ _ k => (UseR.n (i.uses x)).add (if y == x then .n 0 else k.uses x)
-  | .borrow _ _ _ _ r _ body _ y k =>
-    (if r == x then .n 0 else body.uses x).add (if y == x then .n 0 else k.uses x)
-  | .callRef _ _ args y k =>
-    (UseR.n (atomsUses x (args.filterMap fun | .own a => some a | _ => none))).add
-      (if y == x then .n 0 else k.uses x)
-  | .loop ref _ _ init i acc carried c b y k =>
-    -- A carried variable is handed back by the body once per iteration and restored for the next
-    -- iteration and the continuation, so the loop does not consume it.
-    let inner : UseR :=
-      if x == i || x == acc then .n 0 else
-      match (c.uses x), (b.uses x) with
-      | .bad r m, _ => .bad r m
-      | _, .bad r m => .bad r m
-      | .n 0, .n 0 => .n 0
-      | .n 0, .n 1 => if carried.any (·.1 == x) then .n 0 else
-        .bad ((b.firstUse x).getD ref) s!"linear variable `{x}` is bound outside this loop and \
-          used inside it; a loop may run any number of times"
-      | _, _ =>
-        let r := (c.firstUse x <|> b.firstUse x).getD ref
-        .bad r s!"linear variable `{x}` is bound outside this loop and used inside it; a loop \
-          may run any number of times"
-    (UseR.n (init.uses x)).add (inner.add (if y == x then .n 0 else k.uses x))
-
-/-- Check that the linear binder `x`, bound at `ref`, is used exactly once in `body`. -/
-def checkOnce (x : Name) (ty : STy) (ref : Syntax) (kind : String) (body : AExp) :
-    CoreM Unit := do
-  unless ty.linear do return
-  match body.uses x with
-  | .n 1 => pure ()
-  | .n 0 =>
-    let how := if (match ty with | .adt n .. => n.toString.endsWith "Key" | _ => false) then "an arena key: free it with the arena's \
-        `free`, or store it, e.g. in `Slots` with `put`" else "consume it with `match`"
-    throwErrorAt ref "unused linear {kind} `{x}` of type {ty}: a linear value must be used \
-      exactly once ({how})"
-  | .n k =>
-    throwErrorAt ref "linear {kind} `{x}` of type {ty} is used {k} times; it must be used \
-      exactly once"
-  | .bad r m => throwErrorAt r m
+    init.vars ++ (c.atomVars ++ b.atomVars).filter (fun z => z != i && z != acc) ++
+      k.atomVars.filter (· != y)
 
 /-! ## Borrowing by place, mirroring `Exp.check` with source positions -/
 
@@ -451,6 +343,12 @@ def NB.same (a b : NB) : Bool :=
 
 /-- Whether two states are equal, as `==` on `List BS` decides. -/
 def sameSt (a b : List NB) : Bool := a.length == b.length && (a.zip b).all fun (x, y) => x.same y
+
+/-- The names of the binders in which two states differ, for a message about branches. -/
+def stDiff (a b : List NB) : String :=
+  match ((a.zip b).filter fun (x, y) => !x.same y).map (fun (x, _) => s!"`{x.name}`") with
+  | [] => "a variable"
+  | ns => ", ".intercalate ns
 
 /-- The checker's errors, each with where and why. -/
 abbrev ChkM := Except (Syntax × String)
@@ -527,11 +425,18 @@ def stCarry (xs : List Name) (out : Bool) : List NB → List NB
     { b with wr := b.wr && c, moved := b.moved || (out && c && b.lin) } ::
       stCarry (xs.filter (· != b.name)) out bs
 
+/-- The message for a linear binder that goes out of scope unused, with what to do with a value of
+its type. -/
+def NB.unconsumed (b : NB) : String :=
+  let how := if (match b.ty with | .adt n .. => n.toString.endsWith "Key" | _ => false) then
+    "free it with the arena's `free`, or store it, e.g. in `Slots` with `put`"
+    else "consume it with `match`"
+  s!"the linear {if b.mode == .mut then "`&mut` reference" else "value"} `{b.name}` of type \
+    {b.ty} is not consumed on every path; a linear value must be used exactly once ({how})"
+
 /-- Pop a binder going out of scope, as `popDone` does. -/
 def stPop (ref : Syntax) : List NB → ChkM (List NB)
-  | b :: bs =>
-    if b.done then return bs
-    else throw (ref, s!"the linear value `{b.name}` of type {b.ty} is not consumed on every path")
+  | b :: bs => if b.done then return bs else throw (ref, b.unconsumed)
   | [] => throw (ref, "internal error: empty state")
 
 /-- Use an atom, moving a linear variable and reading any other, as `Atom.use` does. -/
@@ -589,7 +494,8 @@ partial def AExp.check : AExp → List NB → ChkM (List NB)
     let s₁ ← e₁.check st
     let s₂ ← e₂.check st
     if sameSt s₁ s₂ then return s₁
-    throw (ref, "the two branches leave their variables in different states")
+    throw (ref, s!"the two branches leave {stDiff s₁ s₂} in different states; a linear value must be \
+      used the same number of times on every path")
   | .prim _ as, st | .call _ as, st | .mk _ _ _ as, st => stUseAtoms st as
   | .ok _ _ a, st | .err _ _ a, st => stUseAtom st a
   | .match_ ref ε α s e eE a eO, st => do
@@ -597,7 +503,8 @@ partial def AExp.check : AExp → List NB → ChkM (List NB)
     let sE ← stPop ref (← eE.check (NB.fresh e .own ε :: st))
     let sO ← stPop ref (← eO.check (NB.fresh a .own α :: st))
     if sameSt sE sO then return sE
-    throw (ref, "the arms leave their variables in different states")
+    throw (ref, s!"the arms leave {stDiff sE sO} in different states; a linear value must be \
+      used the same number of times on every path")
   | .ext _ args, st => stEArgs st args
   | .extMut ref _ args x k, st => do
     let st ← stEArgs st args
@@ -620,7 +527,8 @@ partial def AExp.check : AExp → List NB → ChkM (List NB)
     let sP ← stPop ref (← eP.check (NB.fresh x .own pt :: st))
     let sQ ← stPop ref (← eQ.check (NB.fresh y .own qt :: st))
     if sameSt sP sQ then return sP
-    throw (ref, "the arms leave their variables in different states")
+    throw (ref, s!"the arms leave {stDiff sP sQ} in different states; a linear value must be \
+      used the same number of times on every path")
   | .put _ p i a k, st => do
     NB.noWholeView st p "the target of `put`"
     let st ← stUseAtom st i
@@ -648,7 +556,10 @@ partial def AExp.check : AExp → List NB → ChkM (List NB)
     let ci := { NB.fresh i .own .u64 with wr := false } :: { NB.fresh acc .own s with wr := false } ::
       stEnter st
     let sc ← c.check ci
-    unless sameSt sc ci do throw (ref, "the loop condition must not move or borrow anything")
+    unless sameSt sc ci do
+      let who := ((sc.zip ci).find? fun (a, b) => !a.same b).map fun (a, _) => s!" `{a.name}`"
+      throw (ref, s!"the loop condition must not move or borrow anything, but it uses\
+        {who.getD " a variable"} that way")
     let names := carried.map (·.1)
     let bi := NB.fresh i .own .u64 :: NB.fresh acc .own s :: stCarry names false st
     let sb ← body.check bi

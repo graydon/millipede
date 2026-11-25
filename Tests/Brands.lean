@@ -83,7 +83,7 @@ example (ω : Oracle) : ¬ mix2.SafeGoal := fun h => by
 
 section
 variable (A : Alloc UInt64)
-/-- error: linear let `k` of type A.K is used 2 times; it must be used exactly once -/
+/-- error: use of `k` after it was moved (a linear value is used once) -/
 #guard_msgs in
 /-- A double free in a generic client, which is rejected for every implementation because the key
 type of an implementation variable is linear. -/

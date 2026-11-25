@@ -493,23 +493,13 @@ def contractDefs (e : Expr) : MetaM (Array Name) := do
     if v.value.getUsedConstants.any (fun c => c == n || (c.isStr && c.getString! == "fix")) then
       return false
     forallTelescopeReducing v.type fun _ b => return !b.isProp
-  let mut out : Array Name := #[]
-  let mut seen : Array Name := #[]
-  let mut todo := e.getUsedConstants.toList
-  let mut fuel := 1024
-  while fuel > 0 do
-    fuel := fuel - 1
-    let c :: rest := todo | break
-    todo := rest
-    if seen.contains c then continue
-    seen := seen.push c
-    -- The definitions found are followed, and so are the auxiliary definitions of this file
-    -- that a recursion or a `match` compiles to.
+  -- The definitions found are followed, and so are the auxiliary definitions of this file
+  -- that a recursion or a `match` compiles to.
+  constClosure e.getUsedConstants.toList (fuel := 1024) fun c => do
     let isAux := (env.getModuleIdxFor? c).isNone && (c.isInternal || isMatcherCore env c)
-    if ← isDef c then out := out.push c
-    else unless isAux do continue
-    if let some v := (env.find? c).bind (·.value?) then todo := todo ++ v.getUsedConstants.toList
-  return out
+    if ← isDef c then pure (true, valueConsts env c)
+    else if isAux then pure (false, valueConsts env c)
+    else pure (false, #[])
 
 /-- The conjuncts of `e`. -/
 partial def eventConjuncts (e : Expr) : List Expr := match e.and? with

@@ -76,7 +76,7 @@ mp def retarget (k : &mut Pool8.Key) : Unit := do
   k.idx := 5
   ()
 
-/-- error: unused linear parameter `k` of type Millipede.Lib.Pool.Key UInt64 8 1: a linear value must be used exactly once (an arena key: free it with the arena's `free`, or store it, e.g. in `Slots` with `put`) -/
+/-- error: the linear value `k` of type Millipede.Lib.Pool.Key UInt64 8 1 is not consumed on every path; a linear value must be used exactly once (free it with the arena's `free`, or store it, e.g. in `Slots` with `put`) -/
 #guard_msgs in
 mp def dropKey (k : Pool8.Key) : Unit := ()
 
@@ -84,7 +84,7 @@ mp def dropKey (k : Pool8.Key) : Unit := ()
 #guard_msgs in
 mp def burnKey (k : Pool8.Key) : Unit := Pool8.Key.burn k
 
-/-- error: linear parameter `k` of type Millipede.Lib.Pool.Key UInt64 8 1 is used 2 times; it must be used exactly once -/
+/-- error: use of `k` after it was moved (a linear value is used once) -/
 #guard_msgs in
 mp def doubleFree (p : &mut Pool8) (k : Pool8.Key) requires p.Inv : UInt64 :=
   let a := Pool8.free (&mut p) k
@@ -97,7 +97,7 @@ mp def useAfterFree (p : &mut Pool8) (k : Pool8.Key) requires p.Inv : UInt64 :=
   let a := Pool8.free (&mut p) k
   Pool8.get (&p) (&k)
 
-/-- error: linear variable `k` is used 1 time(s) in the then-branch but 0 time(s) in the else-branch; a linear value must be used the same number of times on every path -/
+/-- error: the two branches leave `k` in different states; a linear value must be used the same number of times on every path -/
 #guard_msgs in
 mp def leakOnePath (p : &mut Pool8) (k : Pool8.Key) (c : Bool) requires p.Inv : UInt64 :=
   if c then Pool8.free (&mut p) k else 0

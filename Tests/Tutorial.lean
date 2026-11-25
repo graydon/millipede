@@ -233,7 +233,7 @@ mp def popTwice (r : &mut Br) requires BrInv r ∧ 0 < r.d.cur : UInt64 :=
   let v := Pool8.free (&mut r.pool) k
   v +% Pool8.get (&r.pool) (&k)
 -- [/tutorial:linear]
-/-- error: unused linear let `k` of type Millipede.Lib.Pool.Key UInt64 8 1: a linear value must be used exactly once (an arena key: free it with the arena's `free`, or store it, e.g. in `Slots` with `put`) -/
+/-- error: the linear value `k` of type Millipede.Lib.Pool.Key UInt64 8 1 is not consumed on every path; a linear value must be used exactly once (free it with the arena's `free`, or store it, e.g. in `Slots` with `put`) -/
 #guard_msgs in
 mp def popLeak (r : &mut Br) requires BrInv r ∧ 0 < r.d.cur : Unit :=
   let k := r.keys.take (r.d.cur - 1)
