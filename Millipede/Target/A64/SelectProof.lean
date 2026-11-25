@@ -450,24 +450,6 @@ theorem straight_all {is : List Instr} (h : ∀ i ∈ is, plain i = true) :
   simp only [plain, Bool.and_eq_true, Bool.not_eq_true', decide_eq_false_iff_not] at this
   exact straight this.1.1.1 (by simpa using this.1.1.2) (by simpa using this.1.2) this.2
 
-/-- Plain instructions none of which writes `x29` keep it. -/
-theorem runA_k29 {ω : Oracle} : ∀ {is : List Instr} {t t' : State}, (∀ i ∈ is, plain i = true) →
-    (∀ i ∈ is, (29 : Reg) ∉ i.writes) → runA ω is t = some t' → t'.regs.x 29 = t.regs.x 29
-  | [], _, _, _, _, h => by cases h; rfl
-  | i :: is, t, t', hp, h29, h => by
-    rw [runA_cons_eq] at h
-    split at h
-    · cases h
-    · cases hx : exec (linux.trap ω) i (if i.valid then 4 else 0) t with
-      | none => rw [hx] at h; cases h
-      | some t₁ =>
-        rw [hx, Option.bind_some] at h
-        have ht : i.isTrap = false := by
-          have := hp i List.mem_cons_self
-          simp only [plain, Bool.and_eq_true, Bool.not_eq_true'] at this; exact this.1.2
-        rw [runA_k29 (fun j hj => hp j (List.mem_cons_of_mem _ hj))
-          (fun j hj => h29 j (List.mem_cons_of_mem _ hj)) h, exec_x ht hx 29 (h29 i List.mem_cons_self)]
-
 theorem immIs_plain {d : Reg} (hd : d ≠ 31) (w : UInt64) : ∀ i ∈ immIs d w, plain i = true := by
   have h1 : ¬ d = 31#5 := hd
   have h2 : ¬ 31#5 = d := fun h => hd h.symm
@@ -544,12 +526,13 @@ theorem run_farPre {t : State} (hh : t.world.halted = false) (ha : t.regs.pc % 4
     simp only [Bool.false_eq_true, ite_false, ite_true, addSub_add, imm_lsl12 (x / 512) (by omega)]
     rfl
 
-/-- After `farPre s b x`, with `b` at word `i`, the address `farA s b x` is word `i + x`. -/
-theorem farA_ea {r : Regs} {s b : Reg} {lo i x : Nat} (hb : r.x b = wa lo i)
+/-- After `farPre s b x`, the address `farA s b x` is word `i + x` when `b` is at word `i` and
+the word is near, or when `s` is at word `i + 4096 ⌊x / 512⌋` and the word is far. -/
+theorem farA_ea {r : Regs} {s b : Reg} {lo i x : Nat} (hb : x < 4096 → r.x b = wa lo i)
     (hs : 4096 ≤ x → r.x s = wa lo i + UInt64.ofNat (4096 * (x / 512))) :
     (farA s b x).ea r .x = wa lo (i + x) := by
   unfold farA; split
-  · simp only [Addr.ea, hb, Size.bytes, ← Sel.wa_add_words]
+  · simp only [Addr.ea, hb ‹_›, Size.bytes, ← Sel.wa_add_words]
     congr 1; apply UInt64.toNat_inj.mp
     simp [UInt64.toNat_mul, BitVec.toNat_ofNat]; omega
   · simp only [Addr.ea, hs (by omega), Size.bytes, ← Sel.wa_add_words]
@@ -576,26 +559,40 @@ theorem exec_str_x {trap : State → Option State} {t : State} {n : Nat} {d : Re
     exec trap (.str .x d ad) n t = some { t.goto t.regs (t.regs.pc + 4) with mem := mem' } := by
   simp only [Regs.getZ] at hw; simp [exec, ha, hal, Size.bytes]; exact hw
 
+/-- Loading word `x` above the base `b`, which is at word `i`, into `d`, which serves itself as
+the scratch register of a far word. -/
+theorem run_ldAt {t : State} {lo N i x : Nat} {d b : Reg} (hd : d ≠ 31)
+    (hh : t.world.halted = false) (ha : t.regs.pc % 4 = 0) (hb : t.regs.x b = wa lo i)
+    (hal : b = 31 → t.regs.x 31 % 16 = 0) (hx : x < 2 ^ 21) (hR : Region t.mem lo N)
+    (hk : i + x < N) :
+    runA ω (farPre d b x ++ [.ldr .x d (farA d b x)]) t =
+      some (t.goto (t.regs.set d (word t.mem lo (i + x)))
+        (t.regs.pc + UInt64.ofNat (4 * (farPre d b x ++ [Instr.ldr .x d (farA d b x)]).length))) := by
+  have hd' : ¬ d = 31#5 := hd
+  have ha1 := aligned_add (k := 4 * (farPre d b x).length) ha (Nat.mul_mod_right 4 _)
+  rw [runA_append, run_farPre hh ha hx, Option.bind_some,
+    runA_cons (by simpa using hh) rfl (exec_ldr_x (v := word t.mem lo (i + x))
+      (by simpa using ha1)
+      (farA_aligned hd x (fun _ h => by
+        subst h; simp only [goto_regs, Regs.set_x]
+        rw [ite_eq_right (fun e => hd' e.symm)]; exact hal rfl))
+      (by
+        rw [farA_ea (lo := lo) (i := i)
+          (fun h => by simp [farV, h, hb]; rintro rfl; exact hb)
+          (fun h => by simp [farV, show ¬ x < 4096 by omega, hb])]
+        simpa using Sel.readWord_wa hR hk)), runA_nil]
+  simp only [goto_regs, setZ_ne _ hd, set_pc', set_set, goto_goto, List.length_append,
+    List.length_singleton]
+  rw [UInt64.add_assoc, show (4 : UInt64) = UInt64.ofNat 4 from rfl, ← UInt64.ofNat_add]; rfl
+
 /-- Running `ldIs d (.slot y)` loads slot `y` into `d`, using `d` itself as the scratch register
 when the slot is far. -/
 theorem run_ldSlot {t : State} {lo N j y : Nat} {d : Reg} (hd : d ≠ 31)
     (hh : t.world.halted = false) (ha : t.regs.pc % 4 = 0) (hsp : t.regs.x 31 = wa lo j)
     (h16 : t.regs.x 31 % 16 = 0) (hy : y < 2 ^ 21) (hR : Region t.mem lo N) (hk : j + y < N) :
     runA ω (ldIs d (.slot y)) t = some (t.goto (t.regs.set d (word t.mem lo (j + y)))
-      (t.regs.pc + UInt64.ofNat (4 * (ldIs d (.slot y)).length))) := by
-  have hd' : ¬ 31#5 = d := fun h => hd h.symm
-  have hsp' : t.regs.x 31#5 = wa lo j := hsp
-  have h16' : t.regs.x 31#5 % 16 = 0 := h16
-  have ha1 := aligned_add (k := 4 * (farPre d 31 y).length) ha (Nat.mul_mod_right 4 _)
-  rw [ldIs, runA_append, run_farPre hh ha hy, Option.bind_some,
-    runA_cons (by simpa using hh) rfl (exec_ldr_x (v := word t.mem lo (j + y)) (by simpa using ha1)
-      (farA_aligned hd y (fun _ _ => by simpa [hd'] using h16'))
-      (by rw [farA_ea (lo := lo) (i := j) (by simp [hd', hsp'])
-            (fun h => by simp [farV, hsp', show ¬ y < 4096 by omega])]
-          simpa using Sel.readWord_wa hR hk)), runA_nil]
-  simp only [goto_regs, setZ_ne _ hd, set_pc', set_set, goto_goto, List.length_append,
-    List.length_singleton]
-  rw [UInt64.add_assoc, show (4 : UInt64) = UInt64.ofNat 4 from rfl, ← UInt64.ofNat_add]; rfl
+      (t.regs.pc + UInt64.ofNat (4 * (ldIs d (.slot y)).length))) :=
+  run_ldAt hd hh ha hsp (fun _ => h16) hy hR hk
 
 theorem getZ_goto_set {t : State} {k r : Reg} (h : r ≠ k) (v a : UInt64) :
     (t.goto (t.regs.set k v) a).regs.getZ r = t.regs.getZ r := by
@@ -620,7 +617,7 @@ theorem run_stW {t : State} {lo i x : Nat} {r b : Reg} {mem' : Memory} (hr : r �
   rw [runA_append, run_farPre hh ha hx, Option.bind_some,
     runA_cons (by simpa using hh) rfl (exec_str_x (d := r) (mem' := mem') (by simpa using ha1)
       (farA_aligned (by decide) x (fun _ h => by subst h; simpa using hal rfl))
-      (by rw [farA_ea (lo := lo) (i := i) (by simp [hb', hbv])
+      (by rw [farA_ea (lo := lo) (i := i) (fun _ => by simp [hb', hbv])
             (fun h => by simp [farV, hbv, show ¬ x < 4096 by omega])]
           rw [getZ_goto_set hr]; exact hw)), runA_nil]
   simp only [goto_regs, goto_goto, List.length_append, List.length_singleton]
@@ -940,52 +937,6 @@ theorem uimm_aligned {r : Regs} {b : Reg} (imm : BitVec 12) (h : b = 31 → r.x 
   · subst hb; simp [Addr.aligned, Addr.base]; exact h rfl
   · simp [Addr.aligned, Addr.base]; exact Or.inl hb
 
-theorem retStores_plain (b : Reg) : ∀ (n o k : Nat), ∀ i ∈ retStores b o k n, plain i = true
-  | 0, _, _ => by simp [retStores]
-  | n + 1, o, k => by
-    simp only [retStores, List.forall_mem_cons]
-    exact ⟨rfl, retStores_plain b n (o + 1) (k + 1)⟩
-
-/-- Running `retStores b o k n`, with the base `b` at word `i`, stores the registers `x_k, …` into
-the words `i + o, …`. It changes no register but `pc` and no other word of the region. -/
-theorem run_retStores {lo N i : Nat} {b : Reg} : ∀ (n o k : Nat) (t : State),
-    t.regs.x b = wa lo i → (b = 31 → t.regs.x 31 % 16 = 0) → Region t.mem lo N →
-    o + n ≤ 4096 → i + o + n ≤ N → k + n ≤ 31 → t.world.halted = false → t.regs.pc % 4 = 0 →
-    ∃ t', runA ω (retStores b o k n) t = some t' ∧
-      t'.regs = { t.regs with pc := t.regs.pc + UInt64.ofNat (4 * n) } ∧ t'.world = t.world ∧
-      Memory.Frame t.mem t'.mem ∧ Sel.LowSame lo t.mem t'.mem ∧ Region t'.mem lo N ∧
-      ∀ q, q < N → word t'.mem lo q = if i + o ≤ q ∧ q < i + o + n
-        then t.regs.x (BitVec.ofNat 5 (k + (q - i - o))) else word t.mem lo q
-  | 0, o, k, t, _, _, hR, _, _, _, _, _ => ⟨t, rfl, by simp, rfl, Memory.Frame.refl _,
-      Sel.LowSame.refl _ _, hR, fun q _ => by simp; omega⟩
-  | n + 1, o, k, t, hb, h16, hR, ho, hiN, hk, hh, ha => by
-    obtain ⟨mem1, hw1, hR1, hF1, hv1, hr1⟩ := Sel.writeWord_wa hR (show i + o < N by omega)
-      (t.regs.x (BitVec.ofNat 5 k))
-    have hk31 : ¬ BitVec.ofNat 5 k = 31#5 := reg_ne (k' := 31) (by omega) (by omega) (by omega)
-    have x1 := exec_str_x (trap := linux.trap ω) (n := 4) (d := BitVec.ofNat 5 k) (t := t)
-      (ad := .uimm b (BitVec.ofNat 12 o)) ha (uimm_aligned _ h16)
-      (by rw [ea_uimm hb (by omega)]; simpa [getZ_eq, hk31] using hw1)
-    obtain ⟨t', h2, hregs, hw, hF', hl', hR', hq⟩ := run_retStores n (o + 1) (k + 1)
-      { t.goto t.regs (t.regs.pc + 4) with mem := mem1 } (by simpa using hb)
-      (fun e => by simpa using h16 e) hR1 (by omega) (by omega) (by omega) (by simpa using hh)
-      (by simpa using aligned_add4 ha)
-    refine ⟨t', by rw [retStores, runA_cons hh rfl x1, h2], ?_, by simpa using hw,
-      hF1.trans hF', (Sel.writeWord_wa_low hR (by omega) hw1).trans hl', hR', fun q hq' => ?_⟩
-    · rw [hregs]; simp only [goto_regs, pc_add, show (4 : UInt64) = UInt64.ofNat 4 from rfl]
-      rw [show 4 + 4 * n = 4 * (n + 1) by omega]
-    · rw [hq q hq']
-      by_cases h1 : i + (o + 1) ≤ q ∧ q < i + (o + 1) + n
-      · rw [ite_eq_left h1, ite_eq_left (by omega)]; simp; congr 2; omega
-      · rw [ite_eq_right h1]
-        by_cases h2 : q = i + o
-        · subst h2; rw [hv1, ite_eq_left (by omega)]; simp
-        · rw [hr1 q hq' h2, ite_eq_right (by omega)]
-
-theorem farProg_le {P : Lin.Prog} (h : farProg P = false) {g : Nat} {fa : Lin.Fn}
-    (hfa : P.funs[g]? = some fa) : fa.frame ≤ 4096 := by
-  have := List.any_eq_false.1 h fa (List.mem_of_getElem? hfa)
-  simpa using this
-
 end Proofs
 
 section Cases
@@ -1073,7 +1024,7 @@ theorem run_entryB {t : State} {lo N k F : Nat} {mb : Bool} {ρ : Asm.Ref → Op
     {D : UInt64} {ie : List Instr} {code : List UInt8} (c : Nat) (hF : F < maxFrame)
     (hk : fw F ≤ k) (hkN : k ≤ N) (hR : Region t.mem lo N) (hsp : t.regs.x 31 = wa lo k)
     (hlo : lo % 16 = 0) (hk2 : k % 2 = 0) (hh : t.world.halted = false) (ha : t.regs.pc % 4 = 0)
-    (hwx : t.mem.WxorX) (hD : ρ (.sym Sel.memSym) = some D)
+    (hwx : t.mem.WxorX) (hD : mb = true → ρ (.sym Sel.memSym) = some D)
     (hr : Asm.resolveAt arch ρ t.regs.pc
       (ops (entryIs F) ++ (if mb then symAddr 29 Sel.memSym else [])) = some ie)
     (he : Asm.encodeAll isa ie = some code) (hc : t.mem.CodeAt t.regs.pc code) :
@@ -1101,7 +1052,7 @@ theorem run_entryB {t : State} {lo N k F : Nat} {mb : Bool} {ρ : Asm.Ref → Op
     rw [show ops (entryIs F) ++ symAddr 29 Sel.memSym =
       (entryIs F).map Asm.WSI.op ++ symAddr 29 Sel.memSym ++ ([] : List Instr).map Asm.WSI.op by
         simp [ops]] at hr
-    obtain ⟨pre, rfl, hplen, hpre, hrun⟩ := ops_run_sym (ω := ω) (show (29 : Reg) ≠ 31 by decide) hD hr
+    obtain ⟨pre, rfl, hplen, hpre, hrun⟩ := ops_run_sym (ω := ω) (show (29 : Reg) ≠ 31 by decide) (hD rfl) hr
     rw [List.append_nil] at he ⊢
     obtain ⟨c₁, c₂, rfl, he₁, he₂⟩ := Sel.encodeAll_append _ _ _ he
     obtain ⟨hc₁, hc₂⟩ := Sel.codeAt_append _ _ _ _ hc

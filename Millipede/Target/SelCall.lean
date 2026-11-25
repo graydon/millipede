@@ -281,8 +281,8 @@ structure CallOps.Laws {O : Ops A} (CO : CallOps A O) (abi : Abi A.isa) (C : Con
       A.isa.sp t'.regs = A.isa.sp t.regs ∧ O.Ok t' ∧ O.get t'.regs r = word t.mem lo (j' + x) ∧
       ∀ r', r' ≠ r → O.get t'.regs r' = O.get t.regs r'
   /-- The running frame. -/
-  run_ldF : ∀ {ω lo N j x r} {fn : Lin.Fn} {t : MState A.isa.Regs}, D.fnOk fn = true →
-    x < fn.frame → A.isa.sp t.regs = wa lo j → j + x < N → Region t.mem lo N →
+  run_ldF : ∀ {ω lo N j x r} {a : UInt64} {fn : Lin.Fn} {t : MState A.isa.Regs}, D.fnOk fn = true →
+    x < fn.frame → A.isa.sp t.regs = wa lo j → C.ok a lo j → j + x < N → Region t.mem lo N →
     t.world.halted = false → O.Ok t → O.ldOk r →
     ∃ t', runIs abi ω (CO.ldF x r) t = some t' ∧ t'.mem = t.mem ∧ t'.world = t.world ∧
       A.isa.sp t'.regs = A.isa.sp t.regs ∧ O.Ok t' ∧ O.get t'.regs r = word t.mem lo (j + x) ∧
@@ -299,8 +299,8 @@ structure CallOps.Laws {O : Ops A} (CO : CallOps A O) (abi : Abi A.isa) (C : Con
     ∃ t', runIs abi ω (CO.srcA o).1 t = some t' ∧ t'.mem = t.mem ∧ t'.world = t.world ∧
       A.isa.sp t'.regs = A.isa.sp t.regs ∧ O.Ok t' ∧ O.get t'.regs (CO.srcA o).2 = o.eval s.frame ∧
       ∀ r', r' ≠ O.r0 → O.get t'.regs r' = O.get t.regs r'
-  run_resPre : ∀ {ω lo N jc d} {fa : Lin.Fn} {t : MState A.isa.Regs}, fa ∈ P.funs →
-    D.fnOk fa = true → A.isa.sp t.regs = wa lo jc → jc + frameW C.k C.c fa.frame ≤ N →
+  run_resPre : ∀ {ω lo N jc d} {a : UInt64} {fa : Lin.Fn} {t : MState A.isa.Regs}, fa ∈ P.funs →
+    D.fnOk fa = true → A.isa.sp t.regs = wa lo jc → C.ok a lo jc → jc + frameW C.k C.c fa.frame ≤ N →
     Region t.mem lo N → t.world.halted = false → O.Ok t →
     ∃ t', runIs abi ω (CO.resPre d) t = some t' ∧ t'.mem = t.mem ∧ t'.world = t.world ∧
       A.isa.sp t'.regs = A.isa.sp t.regs ∧ O.Ok t' ∧ CO.RBase lo jc d t'.regs ∧
@@ -317,9 +317,10 @@ structure CallOps.Laws {O : Ops A} (CO : CallOps A O) (abi : Abi A.isa) (C : Con
       A.isa.sp t'.regs = A.isa.sp t.regs ∧ O.Ok t' ∧ CO.RBase lo jc d t'.regs ∧
       ∀ r', O.get t'.regs r' = O.get t.regs r'
   /-- The transfer to a callee, its entry and the end of a return, as machine runs. -/
-  run_xfer : ∀ {ω lo N j' W g cy} {ag p : UInt64} {ρ : Asm.Ref → Option UInt64}
+  run_xfer : ∀ {ω lo N j' W F g cy} {ag p : UInt64} {ρ : Asm.Ref → Option UInt64}
       {t : MState A.isa.Regs}, CO.CBase lo j' W t.regs → SeqAt t.mem ρ p [CO.xfer g] →
-    ρ (.sym (fnSym g)) = some ag → A.isa.pc t.regs = p → j' + W < N → Region t.mem lo N →
+    ρ (.sym (fnSym g)) = some ag → A.isa.pc t.regs = p → frameW C.k C.c F = W →
+    j' + C.next F ≤ N → Region t.mem lo N →
     t.mem.WxorX → t.world.halted = false → O.Ok t →
     ∃ t', Leg abi ω (SpFrom lo N j') t cy 1 t' ∧ A.isa.pc t'.regs = ag ∧
       CO.RaAt lo j' W t' (p + UInt64.ofNat (Asm.seqSize A [CO.xfer g])) ∧ t'.world = t.world ∧
@@ -327,10 +328,10 @@ structure CallOps.Laws {O : Ops A} (CO : CallOps A O) (abi : Abi A.isa) (C : Con
       (∀ q, q < N → q ≠ j' + W → word t'.mem lo q = word t.mem lo q) ∧
       (∀ y, y < C.k + C.c → O.get t'.regs (O.preg y) = O.get t.regs (O.preg y)) ∧
       ∀ σ, C.regOk σ t.regs → C.regOk σ t'.regs
-  run_entry : ∀ {ω lo N j' W cy} {σ : String → Option UInt64} {ra p : UInt64}
+  run_entry : ∀ {ω lo N j' W F cy} {σ : String → Option UInt64} {ra p : UInt64}
       {ρ : Asm.Ref → Option UInt64} {t : MState A.isa.Regs}, CO.RaAt lo j' W t ra →
     SeqAt t.mem ρ p (CO.entry W) → (∀ s, ρ (.sym s) = σ s) → A.isa.pc t.regs = p →
-    C.fnAddr p → j' + W < N → Region t.mem lo N → t.mem.WxorX → t.world.halted = false →
+    C.fnAddr p → C.ok p lo j' → frameW C.k C.c F = W → j' + C.next F ≤ N → Region t.mem lo N → t.mem.WxorX → t.world.halted = false →
     ∃ t', Leg abi ω (SpFrom lo N j') t cy (CO.entry W).length t' ∧
       A.isa.pc t'.regs = p + UInt64.ofNat (Asm.seqSize A (CO.entry W)) ∧
       A.isa.sp t'.regs = wa lo j' ∧ word t'.mem lo (j' + W) = ra ∧ t'.world = t.world ∧
@@ -340,8 +341,8 @@ structure CallOps.Laws {O : Ops A} (CO : CallOps A O) (abi : Abi A.isa) (C : Con
       C.regOk σ t'.regs
   tail_ne : ∀ W, CO.tail W ≠ []
   run_tail : ∀ {ω lo N j cy} {ra : UInt64} {fn : Lin.Fn} {code : List UInt8}
-      {t : MState A.isa.Regs}, D.fnOk fn = true → A.isa.sp t.regs = wa lo j →
-    j + C.next fn.frame ≤ N → word t.mem lo (j + frameW C.k C.c fn.frame) = ra →
+      {t : MState A.isa.Regs} {a : UInt64}, D.fnOk fn = true → A.isa.sp t.regs = wa lo j →
+    C.ok a lo j → j + C.next fn.frame ≤ N → word t.mem lo (j + frameW C.k C.c fn.frame) = ra →
     Asm.encodeAll A.isa (CO.tail (frameW C.k C.c fn.frame)) = some code →
     t.mem.CodeAt (A.isa.pc t.regs) code → t.mem.WxorX → Region t.mem lo N →
     t.world.halted = false → O.Ok t →
@@ -600,7 +601,7 @@ theorem Laws.run_argReg (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
       · have hyW := slot_lt_frameW (k := C.k) (c := C.c) hy (by omega)
         have hroom := hM.room
         obtain ⟨t', h1, h2, h3, h4, h5, h6, h7⟩ := hL.run_ldF (ω := ω) (x := y - C.c)
-          (r := O.preg x) hok (by omega) (hS.sp.trans hM.sp) (by omega) (hS.hmem ▸ hS.region)
+          (r := O.preg x) hok (by omega) (hS.sp.trans hM.sp) hM.ok (by omega) (hS.hmem ▸ hS.region)
           hS.halted hS.ok hd
         refine ⟨t', by simpa [argReg, hyk, hyc] using h1, h2, h3, h4, h5, ?_, h7⟩
         have hl := hM.locs y hy
@@ -1129,14 +1130,17 @@ theorem Laws.sim_call (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
     obtain ⟨ins, code, h1, h2, h3⟩ := hc₂; exact ⟨ins, code, h1, h2, codeAt_frame hM.wx hFA _ _ h3⟩
   obtain ⟨t₂, L₂, hpc₂, hra₂, hw₂, hF₂, hlow₂, hR₂, hq₂, hk₂, hB₂⟩ := hL.run_xfer (ω := ω)
     (cy := cy + (CO.callOps C.k C.c gf.frame args keep ent).length) (ag := ag) (N := N)
-    (hW ▸ hCS.cbase) hc₂' (by rw [← hsfg.name]; exact hag) hpcA (by omega) hR₁ hwx₁ hh₁ hCS.ok
+    (hW ▸ hCS.cbase) hc₂' (by rw [← hsfg.name]; exact hag) hpcA hW (by omega) hR₁ hwx₁ hh₁ hCS.ok
   -- the callee's entry
   have hF₀₂ : Memory.Frame m.mem t₂.mem := hFA.trans hF₂
   have hentry' : SeqAt t₂.mem (fg.refAddr σ ag) ag (CO.entry W) := by
     obtain ⟨ins, code, h1, h2, h3⟩ := hentry; exact ⟨ins, code, h1, h2, codeAt_frame hM.wx hF₀₂ _ _ h3⟩
+  have hokg : C.ok ag lo j' := by
+    rw [show j' = j - C.next gf.frame by omega]
+    exact hL.ok_call hM.ok (hM.syms fg (List.mem_of_getElem? hfg) ag hag) hnext
   obtain ⟨t₃, L₃, hpc₃, hsp₃, hra₃, hw₃, hF₃, hlow₃, hR₃, hq₃, hk₃, hB₃⟩ := hL.run_entry (ω := ω)
     (cy := cy + (CO.callOps C.k C.c gf.frame args keep ent).length + 1) (σ := σ) hra₂ hentry'
-    (fun _ => rfl) hpc₂ (hM.syms fg (List.mem_of_getElem? hfg) ag hag) (by omega) hR₂
+    (fun _ => rfl) hpc₂ (hM.syms fg (List.mem_of_getElem? hfg) ag hag) hokg hW (by omega) hR₂
     (hF₂.wxorx hwx₁) (hw₂ ▸ hh₁)
   have L : Leg abi ω (SpFrom lo N j') m cy
       ((CO.callOps C.k C.c gf.frame args keep ent).length + 1 + (CO.entry W).length) t₃ :=
@@ -1155,8 +1159,7 @@ theorem Laws.sim_call (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
       s.world, s.clock⟩ t₃ gf fg ag j' := by
     refine matchAt_call hM hi hg hgf hfg hag hj (hL.phi_next _)
       (by rw [hw₃, hw₂, hCS.stored.world]) hFm (hCS.stored.low.trans (hlow₂.trans hlow₃)) hR₃
-      (by rw [show j' = j - C.next gf.frame by omega]
-          exact hL.ok_call hM.ok (hM.syms fg (List.mem_of_getElem? hfg) ag hag) hnext)
+      hokg
       (by rw [hpc₃]; simp only [Asm.Fn.labelOff, hsfg.entry, hL.sel_entry, hW, Asm.blocksOff,
             Nat.add_zero]) hsp₃ (fun x hx => ?_) ?_
       (fun q hq hq' => by rw [hwd q hq' (by omega)]; exact hCS.keep q hq hq')
@@ -1190,7 +1193,7 @@ theorem Laws.sim_call (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
 /-- The restores load the `n` location registers from `x` on from the running frame's words from
 `j + x` on, and keep every other register. -/
 theorem Laws.run_restores (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt') {ω : Oracle}
-    {fn : Lin.Fn} (hok : D.fnOk fn = true) {j : Nat} :
+    {fn : Lin.Fn} (hok : D.fnOk fn = true) {j : Nat} {a : UInt64} (hokj : C.ok a lo j) :
     ∀ (n x : Nat) (t : MState A.isa.Regs), Region t.mem lo N → A.isa.sp t.regs = wa lo j →
     t.world.halted = false → O.Ok t → x + n ≤ min C.k fn.frame → j + x + n ≤ N →
     ∃ t', runIs abi ω (CO.restores x n) t = some t' ∧ t'.mem = t.mem ∧ t'.world = t.world ∧
@@ -1201,8 +1204,8 @@ theorem Laws.run_restores (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt'
       fun _ _ => rfl⟩
   | n + 1, x, t, hR, hsp, hh, hOk, hx, hxN => by
     obtain ⟨t₁, h1, m1, w1, sp1, ok1, v1, k1⟩ := hL.run_ldF (ω := ω) (x := x) (r := O.preg x) hok
-      (by omega) hsp (by omega) hR hh hOk (hO.ld_preg x (by omega))
-    obtain ⟨t', h2, m2, w2, sp2, ok2, v2, k2⟩ := Laws.run_restores hL hO hok n (x + 1) t₁
+      (by omega) hsp hokj (by omega) hR hh hOk (hO.ld_preg x (by omega))
+    obtain ⟨t', h2, m2, w2, sp2, ok2, v2, k2⟩ := Laws.run_restores hL hO hok hokj n (x + 1) t₁
       (m1 ▸ hR) (sp1.trans hsp) (w1 ▸ hh) ok1 (by omega) (by omega)
     refine ⟨t', by rw [restores, runIs_append, h1, Option.bind_some, h2], m2.trans m1, w2.trans w1,
       sp2.trans sp1, ok2, fun l hl => ?_, fun r hr => ?_⟩
@@ -1377,7 +1380,7 @@ theorem Laws.run_retW (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
     (hfa : fa ∈ P.funs) (hok : D.fnOk fa = true) (hN : jc + frameW C.k C.c fa.frame ≤ N)
     (hdn : d + n ≤ fa.frame) (hn : n ≤ CO.maxRet) {rw : List A.isa.Instr}
     (hrw : CO.retW C.k C.c d n = some rw) {t : MState A.isa.Regs} (hR : Region t.mem lo N)
-    (hsp : A.isa.sp t.regs = wa lo jc) (hh : t.world.halted = false) (hOk : O.Ok t) :
+    (hsp : A.isa.sp t.regs = wa lo jc) {a : UInt64} (hokc : C.ok a lo jc) (hh : t.world.halted = false) (hOk : O.Ok t) :
     ∃ t', runIs abi ω rw t = some t' ∧ (∀ i ∈ rw, StraightC C abi ω i) ∧
       rw.length ≤ (CO.resPre d).length + resFuel n ∧ Stored lo N t t' ∧
       A.isa.sp t'.regs = A.isa.sp t.regs ∧
@@ -1389,7 +1392,7 @@ theorem Laws.run_retW (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
         if d ≤ x ∧ x < d + n then O.get t.regs (CO.resR (x - d)) else O.get t.regs (O.preg x) := by
   simp only [retW, Option.map_eq_some_iff] at hrw
   obtain ⟨l, hseq, rfl⟩ := hrw
-  obtain ⟨t₀, h0, m0, w0, sp0, ok0, hB0, hres0, hpr0⟩ := hL.run_resPre (ω := ω) (d := d) hfa hok hsp
+  obtain ⟨t₀, h0, m0, w0, sp0, ok0, hB0, hres0, hpr0⟩ := hL.run_resPre (ω := ω) (d := d) hfa hok hsp hokc
     hN hR hh hOk
   have hmem : ∀ {p : Place O.Reg × Place O.Reg},
       p ∈ Sel.resMoves CO.resR (O.place (C.k + C.c)) d 0 n ↔ ∃ i, i < n ∧
@@ -1520,7 +1523,7 @@ theorem Laws.run_retBlock (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt'
   have hgt := C.next_gt fn.frame
   have hmF : min C.k fn.frame ≤ frameW C.k C.c fn.frame := by unfold frameW; omega
   obtain ⟨t1, h1, hs1, hm1, hw1, hsp1, ok1, hk1, hv1⟩ := hL.run_retLd hO hE hM hok hbelow hrl
-  obtain ⟨t2, h2, hm2, hw2, hsp2, ok2, hv2, hk2⟩ := hL.run_restores hO hok (j := j)
+  obtain ⟨t2, h2, hm2, hw2, hsp2, ok2, hv2, hk2⟩ := hL.run_restores hO hok (j := j) hM.ok
     (min C.k fn.frame) 0 t1 (hm1 ▸ hM.region) (hsp1.trans hM.sp) (hw1 ▸ hM.halted) ok1
     (by omega) (by omega)
   have hs : ∀ i ∈ rl ++ CO.restores 0 (min C.k fn.frame), StraightC C abi ω i :=
@@ -1536,7 +1539,7 @@ theorem Laws.run_retBlock (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt'
   have hm₂ : t2.mem = m.mem := hm2.trans hm1
   obtain ⟨t, L₃, hpc₃, hsp₃, hm₃, hw₃, hres₃, hpreg₃, hB₃⟩ := hL.run_tail (ω := ω)
     (cy := cy + (rl ++ CO.restores 0 (min C.k fn.frame)).length) hok (hsp2.trans (hsp1.trans hM.sp))
-    hjN (by first | rfl | rw [hm₂]) he (by rw [hpcA, hm₂]; exact hcd) (hm₂ ▸ hM.wx) (hm₂ ▸ hM.region)
+    hM.ok hjN (by first | rfl | rw [hm₂]) he (by rw [hpcA, hm₂]; exact hcd) (hm₂ ▸ hM.wx) (hm₂ ▸ hM.region)
     (by rw [hw2, hw1]; exact hM.halted) ok2
   refine ⟨t, Leg.trans ⟨hrunA, hallA.mono fun x hx => ⟨j, Nat.le_refl _, by omega, hx.trans hM.sp⟩⟩
     L₃, hpc₃.trans (by rw [hm₂]), hsp₃, hm₃.trans hm₂, by rw [hw₃, hw2, hw1], fun i hi => ?_,
@@ -1603,7 +1606,7 @@ theorem Laws.sim_ret (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
   rw [hL.retOff, calleeFrame_eq hM.hfn] at hra
   have hOk₃ : O.Ok m₃ := hL.ok_pc haddrOk (by rw [hpc₃, hra])
   obtain ⟨m₄, hr₄, hs₄, hlen₄, hS₄, hsp₄, hslot₄, hq₄, hp₄⟩ := hL.run_retW (ω := ω) hO hE
-    (List.mem_of_getElem? hfa) hsfc.ok hroomc hdst hret hrw (hmem₃ ▸ hM.region) hsp₃
+    (List.mem_of_getElem? hfa) hsfc.ok hroomc hdst hret hrw (hmem₃ ▸ hM.region) hsp₃ (hL.ok_ret hM.ok haddrOk)
     (by rw [hw₃]; exact hM.halted) hOk₃
   obtain ⟨hrunS, hFS, hpcS, hallS⟩ := run_ops (ω := ω) hO hl hil
     (cy + ((rl ++ CO.restores 0 (min C.k fn.frame)).length +

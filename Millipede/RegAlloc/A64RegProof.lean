@@ -20,7 +20,7 @@ its frame slot. The convention's clobber set is every caller-saved location at a
 Once `selOps_laws`, `selOps_ext` and `brOps_laws` show that the operations and branches are
 lawful, the shared proofs give the cases of `mov`, `bin`, `load`, `store`, the extern calls, `jmp`
 and `jcmp`. This module proves the case of `jz`, which branches with `cbz`, itself, and
-`A64RegCall` proves those of `call` and `ret`.
+`A64CallLaws` gives the call operations whose laws give those of `call` and `ret`.
 -/
 
 namespace Millipede.RegAlloc.A64Reg
@@ -72,8 +72,6 @@ theorem preg_ne {x : Nat} (hx : x < 10) {r : Reg} (hr : r.toNat < 19 ∨ 29 ≤ 
 
 theorem preg_inj {x y : Nat} (hx : x < 10) (hy : y < 10) (h : preg x = preg y) : x = y := by
   have := congrArg BitVec.toNat h; rw [preg_toNat hx, preg_toNat hy] at this; omega
-
-theorem preg_ne31 {x : Nat} (hx : x < 10) : preg x ≠ 31 := preg_ne hx (by decide)
 
 theorem loc_toNat {k c x : Nat} (hk : k ≤ 10 ∧ c ≤ 14) (hx : x < k + c) :
     (loc k x).toNat = if x < k then 19 + x else if x - k < 4 then 4 + (x - k)

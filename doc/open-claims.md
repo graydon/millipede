@@ -222,9 +222,9 @@ The following duplication is kept on purpose.
 - Each ISA proves for itself the laws of its operations and branches, arm64's `jz` by `cbz`, and
   the entry sequence, in Millipede/Target/X64/, Millipede/Target/A64/ and Millipede/RegAlloc/, and
   everything else of selection is shared in Millipede/Target/. Target/SelCall.lean proves the call
-  and return cases once from an ISA's `CallOps.Laws`, which x64 instantiates in
-  X64/CallLaws.lean. arm64 still proves its own call and return sequences in
-  RegAlloc/A64RegCall.lean until its instance replaces them, so the call sequence is proved twice.
+  and return cases once from an ISA's `CallOps.Laws`, and each ISA proves its call laws, x64 in
+  X64/CallLaws.lean and arm64 in RegAlloc/A64CallLaws.lean, against its selector's own builders,
+  which the selectors still use in place of the shared ones.
 - `IfaceOp.declare` in `Meta/Iface.lean` defines an interface operation's `req` from the
   structure's `_req` field, beside the one `mp def` defines from its `requires` clause.
 - `scripts/differential.sh` and `scripts/differential-a64.sh` share only `scripts/difflib.sh`.

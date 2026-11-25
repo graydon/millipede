@@ -341,7 +341,7 @@ theorem calls_laws (hb : mb.memBase = true → k < maxK) :
     obtain ⟨h1, h2, h3, h4, h5⟩ := upd_facts hr.1 (word t.mem lo (j' + x))
       (encode (.load r (calleeMem W x))).length
     exact ⟨_, runIs_one hh e, h1, h2, h3, trivial, h4, h5⟩
-  run_ldF {ω lo N j x r fn t} hok hx hsp hjN hR hh _ hr := by
+  run_ldF {ω lo N j x r _ fn t} hok hx hsp _ hjN hR hh _ hr := by
     have := (fnOk_iff.1 hok).1.1
     have e := exec_load_word (trap := linux.trap ω) (r := r) (q := j + x)
       (n := (encode (.load r (slotMem x))).length) hR hsp (slot_addr (by omega)) (by omega)
@@ -356,7 +356,7 @@ theorem calls_laws (hb : mb.memBase = true → k < maxK) :
     obtain ⟨t', h1, h2, h3, h4, h5, h6⟩ := run_src (ω := ω) hM (fnOk_iff.1 hok).1.1
       ⟨hR, hw, hsp, hh⟩ (show Reg.rax ≠ .rsp by decide) ho hK
     exact ⟨t', h1, h2, h3, h4, trivial, h5, h6⟩
-  run_resPre {ω lo N jc d fa t} _ _ _ _ _ _ _ :=
+  run_resPre {ω lo N jc d _ fa t} _ _ _ _ _ _ _ _ :=
     ⟨t, rfl, rfl, rfl, rfl, trivial, trivial, fun _ _ => rfl, fun _ _ => rfl⟩
   run_stR {ω lo N jc d x r fa t} _ hok _ hsp hkx _ _ hx hN hR hh _ _ := by
     simp only [conv_k, conv_c] at hkx hN
@@ -367,7 +367,9 @@ theorem calls_laws (hb : mb.memBase = true → k < maxK) :
       (slotW_addr (by omega) (by omega)) (by omega)
     exact ⟨t', runIs_one hh e1, hw1, hF1, hl1, hR1, hv1, congrFun hg1 _, trivial, trivial,
       fun r' => congrFun hg1 _⟩
-  run_xfer {ω lo N j' W g cy ag p ρ t} hB hc hag hpc hjN hR hwx hh _ := by
+  run_xfer {ω lo N j' W F g cy ag p ρ t} hB hc hag hpc hFW hjN' hR hwx hh _ := by
+    have hjN : j' + W < N := by
+      simp only [conv_k, conv_c] at hFW; subst hFW; simp only [conv] at hjN'; omega
     obtain ⟨ins, hr, hcode⟩ := seqAt_x64 hc
     obtain ⟨ic, isc, hc₁, hc₂, rfl⟩ := Asm.resolveAt_cons_inv hr
     cases hc₂
@@ -389,7 +391,9 @@ theorem calls_laws (hb : mb.memBase = true → k < maxK) :
       fun q hq hne => by rw [hmem2]; exact hrest₂ q hq hne, fun y _ => ?_, fun σ hB' hm D hD => ?_⟩
     · exact exec_gpr (by nofun) e2 _ (fun h => loc_ne_rsp k y (List.mem_singleton.1 h))
     · rw [exec_gpr (by nofun) e2 _ (by simp [Instr.writes])]; exact hB' hm D hD
-  run_entry {ω lo N j' W cy σ ra p ρ t} hra hc hρ hpc _ hjN hR hwx hh := by
+  run_entry {ω lo N j' W F cy σ ra p ρ t} hra hc hρ hpc _ _ hFW hjN' hR hwx hh := by
+    have hjN : j' + W < N := by
+      simp only [conv_k, conv_c] at hFW; subst hFW; simp only [conv] at hjN'; omega
     obtain ⟨ie, he, hecode⟩ := seqAt_x64 hc
     obtain ⟨ie₀, ieb, rfl, he₀, heb⟩ := resolveAt_append (A := arch) _ _ _ _ he
     obtain rfl := resolveAt_ops_inv (is := [Instr.aluRI .sub .rsp (UInt32.ofNat (8 * W))]) he₀
@@ -422,7 +426,7 @@ theorem calls_laws (hb : mb.memBase = true → k < maxK) :
       rw [hk2 _ (fun hm => loc_ne_base (hb hm) y),
         exec_gpr (by nofun) e1 _ (by simp [Instr.writes, Alu.writes])]
   tail_ne _ := by simp [calls, retTail]
-  run_tail {ω lo N j cy ra fn code t} hok hsp hjN hra he hc _ hR hh _ := by
+  run_tail {ω lo N j cy ra fn code t _} hok hsp _ hjN hra he hc _ hR hh _ := by
     have := (fnOk_iff.1 hok).1.1
     have := Sel.frameW_le k c fn.frame
     obtain ⟨t', L, h1, h2, h3, h4, h5⟩ := run_retTail (ω := ω) (cy := cy) hsp hjN (by omega) hra he hc

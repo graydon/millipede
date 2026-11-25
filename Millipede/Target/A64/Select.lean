@@ -137,11 +137,6 @@ def size : Flat.Width → Size
   | .w8 => .b
   | .w64 => .x
 
-/-- Store the `n` registers `x_k, …` into the words `o, o+1, …` above the base `b`. -/
-def retStores (b : Reg) (o : Nat) : Nat → Nat → List Instr
-  | _, 0 => []
-  | k, n + 1 => .str .x (BitVec.ofNat 5 k) (.uimm b (BitVec.ofNat 12 o)) :: retStores b (o + 1) (k + 1) n
-
 /-- Whether a frame of `P` has slots beyond the 4,096 that `[sp, #8x]` reaches. -/
 def farProg (P : Lin.Prog) : Bool := P.funs.any fun f => 4096 < f.frame
 

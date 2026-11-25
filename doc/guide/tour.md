@@ -690,7 +690,7 @@ buffers of 2^32 bytes or more.
 Where this lives: `Millipede/Target/`: SelDriver, SelFrame, SelSim (`Sel.selectSim`,
 `Sel.select_lower_sound`), SelCases, SelOps, SelExt, SelRun, SelMem; `Millipede/Target/X64/`:
 Select, SelectProof, SelectCall; `Millipede/Target/A64/`: Select, SelectProof;
-`Millipede/RegAlloc/`: A64Reg, A64RegProof, A64RegCall, A64RegSound.
+`Millipede/RegAlloc/`: A64Reg, A64RegProof, A64CallLaws, A64RegSound.
 
 ### 17.2 Planned
 

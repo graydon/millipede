@@ -1,6 +1,6 @@
 module
 
-public import Millipede.RegAlloc.A64RegCall
+public import Millipede.RegAlloc.A64CallLaws
 public import Millipede.Target.SelInit
 
 @[expose] public section
@@ -75,7 +75,7 @@ theorem entry_ok (k c : Nat) (mb : Sel.Flags) (hk : k ≤ 10 ∧ c ≤ 14) (P : 
   obtain ⟨t, hrun, hlen, hsp, hpc, hw, hF, hwx, hlow, hR', -, hrest, hall, hregs, h29⟩ :=
     A64.run_entryB (ω := ω) (mb := mb) cy (F := W) (by unfold A64.maxFrame at hsm ⊢; omega) hfit
       (Nat.le_refl _) hI.region hI.sp hI.lo16 hI.even
-      (by rw [hI.world]; rfl) ha4 hI.wx (show f.refAddr σ m₀.regs.pc (.sym Sel.memSym) = some Dm from hDm)
+      (by rw [hI.world]; rfl) ha4 hI.wx (fun _ => show f.refAddr σ m₀.regs.pc (.sym Sel.memSym) = some Dm from hDm)
       (by rw [← hW]; exact hr) hen hcode
   have hj2 : (N - A64.fw W) % 2 = 0 := by
     have := hI.even; have := A64.fw_even W; omega
