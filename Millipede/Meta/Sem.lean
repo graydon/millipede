@@ -526,6 +526,45 @@ theorem Prim.denote_or (x y : Bool) :
 theorem Prim.denote_beq (x y : Bool) :
     Prim.denote .beq (.cons x (.cons y .nil)) = (x == y) := rfl
 
+theorem Prim.denote_addW (x y : Word) :
+    Prim.denote .addW (.cons x (.cons y .nil)) = x + y := rfl
+
+theorem Prim.denote_subW (x y : Word) :
+    Prim.denote .subW (.cons x (.cons y .nil)) = x - y := rfl
+
+theorem Prim.denote_mulW (x y : Word) :
+    Prim.denote .mulW (.cons x (.cons y .nil)) = x * y := rfl
+
+theorem Prim.denote_divW (x y : Word) :
+    Prim.denote .divW (.cons x (.cons y .nil)) = x / y := rfl
+
+theorem Prim.denote_modW (x y : Word) :
+    Prim.denote .modW (.cons x (.cons y .nil)) = x % y := rfl
+
+theorem Prim.denote_eqW (x y : Word) :
+    Prim.denote .eqW (.cons x (.cons y .nil)) = decide (x = y) := rfl
+
+theorem Prim.denote_neW (x y : Word) :
+    Prim.denote .neW (.cons x (.cons y .nil)) = decide (x ≠ y) := rfl
+
+theorem Prim.denote_ltW (x y : Word) :
+    Prim.denote .ltW (.cons x (.cons y .nil)) = decide (x < y) := rfl
+
+theorem Prim.denote_leW (x y : Word) :
+    Prim.denote .leW (.cons x (.cons y .nil)) = decide (x ≤ y) := rfl
+
+theorem Prim.denote_wordOfU64 (x : UInt64) :
+    Prim.denote .wordOfU64 (.cons x .nil) = Word.ofUInt64 x := rfl
+
+theorem Prim.denote_wordToU64 (x : Word) :
+    Prim.denote .wordToU64 (.cons x .nil) = x.toUInt64 := rfl
+
+theorem Prim.denote_wordOfU8 (x : UInt8) :
+    Prim.denote .wordOfU8 (.cons x .nil) = Word.ofUInt64 x.toUInt64 := rfl
+
+theorem Prim.denote_wordToU8 (x : Word) :
+    Prim.denote .wordToU8 (.cons x .nil) = x.toUInt64.toUInt8 := rfl
+
 theorem loopDenote_forIn {σ : Type} (cond : UInt64 → σ → StateM World Bool)
     (body : UInt64 → σ → StateM World σ) :
     ∀ n i acc, (fun w => loopDenote (fun j a w => cond j a w) (fun j a w => body j a w)

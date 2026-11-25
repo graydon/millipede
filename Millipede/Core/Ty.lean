@@ -2,6 +2,7 @@ module
 
 public import Millipede.Core.Shape
 public import Millipede.Core.LE
+public import Millipede.Core.Word
 
 @[expose] public section
 
@@ -210,6 +211,11 @@ instance : Data.Canonical Int32 := Data.scalar_canonical _ _
 instance : Data.Canonical Int64 := Data.scalar_canonical _ _
 instance (n : Nat) : Data.Canonical (Fin n) := Data.scalar_canonical _ _
 
+/-- A size has a word's layout. -/
+instance : Data Word := inferInstanceAs (Data UInt64)
+instance : Data.Determinate Word := inferInstanceAs (Data.Determinate UInt64)
+instance : Data.Canonical Word := inferInstanceAs (Data.Canonical UInt64)
+
 /-! ## Sums: shared byte layout -/
 
 /-- The bytes of variant `i` of `sum vs` with payload `p`, which are the tag, zero padding, the
@@ -306,5 +312,7 @@ abbrev Ty.unit : Ty := ⟨Unit⟩
 /-- The linear `Result ε α`. -/
 abbrev Ty.result (ε α : Ty) : Ty := ⟨Except ε.carrier α.carrier⟩
 abbrev Ty.u8 : Ty := ⟨UInt8⟩
+/-- Sizes, `usize` at the surface, whose carrier is `Word`. -/
+abbrev Ty.usize : Ty := ⟨Word⟩
 
 end Millipede

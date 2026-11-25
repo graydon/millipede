@@ -77,6 +77,8 @@ partial def bounds (p : Expr) : MetaM (List (FVarId × Bool × Nat)) := do
   -- which is `x.toNat * u.scale`.
   let var? (e : Expr) : MetaM (Option (FVarId × Nat)) := do
     if e.isAppOfArity ``UInt64.toNat 1 && e.appArg!.isFVar then return some (e.appArg!.fvarId!, 1)
+    if e.isAppOfArity ``Millipede.Word.toNat 1 && e.appArg!.isFVar then
+      return some (e.appArg!.fvarId!, 1)
     if e.isFVar then return some (e.fvarId!, 1)
     if e.isAppOfArity `Millipede.QUnit.inBase 2 && e.appArg!.isFVar then
       let some s ← numeral? (← whnf (mkApp (mkConst `Millipede.QUnit.scale) e.appFn!.appArg!))
@@ -116,10 +118,12 @@ def memTac (units : Array Name := #[]) : MetaM Syntax := do
   if units.isEmpty then
     `(tactic| (intro _; simp only [Millipede.Analysis.Itv.mem, Nat.zero_le, true_and,
       UInt64.lt_iff_toNat_lt, UInt64.le_iff_toNat_le, UInt64.toNat_ofNat',
-      UInt64.reduceToNat] at *; omega))
+      UInt64.reduceToNat, Millipede.Word.lt_iff_toNat_lt, Millipede.Word.le_iff_toNat_le,
+      Millipede.Word.toNat_ofNat] at *; omega))
   else
     `(tactic| (intro _; simp only [Millipede.Analysis.Itv.mem, Nat.zero_le, true_and,
       UInt64.lt_iff_toNat_lt, UInt64.le_iff_toNat_le, UInt64.toNat_ofNat', UInt64.reduceToNat,
+      Millipede.Word.lt_iff_toNat_lt, Millipede.Word.le_iff_toNat_le, Millipede.Word.toNat_ofNat,
       $us,*] at *; omega))
 
 /-- A tactic proving `f.exp.LoopsOk`, which unfolds the term and shows that every hand-back
@@ -220,7 +224,8 @@ partial def kernelBools (env : Environment) (e : Expr) : Option (List Bool) := d
     else if b.isConstOf ``Bool.false then some false else none
   return bv :: (← kernelBools env v.appArg!)
 
-/-- The wrapping twin of an obligated primitive's constant. -/
+/-- The wrapping twin of an obligated primitive's constant. A primitive on sizes has no wrapping
+twin and is its own, so it keeps its obligation but still takes its flag. -/
 def nuwTwin : Name → Option Name
   | ``Prim.addNuw => some ``Prim.add
   | ``Prim.subNuw => some ``Prim.sub
@@ -228,6 +233,13 @@ def nuwTwin : Name → Option Name
   | ``Prim.trunc8Nuw => some ``Prim.trunc8
   | ``Prim.udivNz => some ``Prim.udiv
   | ``Prim.umodNz => some ``Prim.umod
+  | ``Prim.addW => some ``Prim.addW
+  | ``Prim.subW => some ``Prim.subW
+  | ``Prim.mulW => some ``Prim.mulW
+  | ``Prim.divW => some ``Prim.divW
+  | ``Prim.modW => some ``Prim.modW
+  | ``Prim.wordOfU64 => some ``Prim.wordOfU64
+  | ``Prim.wordToU8 => some ``Prim.wordToU8
   | _ => none
 
 /-- Replace the obligated primitives of a term that are flagged `true`, in the order of the flags
@@ -283,15 +295,19 @@ def analyse (declName : Name) (goalTy Γ expT : Expr) (expName : Name) (nParams 
     for i in [0:nParams] do
       let x := xs[nParams - 1 - i]!
       let isWord ← isDefEq (← inferType x) (mkConst ``UInt64)
+      -- A size is a word, whose number is `Word.toNat`.
+      let isSize := (← whnfR (← instantiateMVars (← inferType x))).isConstOf ``Millipede.Word
+      let (toN, toNLt) := if isSize then (``Millipede.Word.toNat, ``Millipede.Word.toNat_lt)
+        else (``UInt64.toNat, ``UInt64.toNat_lt)
       let mine := bs.filter (·.1 == x.fvarId!)
       let hi := ((mine.filter (·.2.1)).map (·.2.2)).min?.getD wmax
       let lo := ((mine.filter (!·.2.1)).map (·.2.2)).max?.getD 0
       if isWord && !mine.isEmpty && lo ≤ hi then
         let itv := mkApp2 (mkConst ``Itv.mk) (mkNatLit lo) (mkNatLit hi)
-        let goal := mkApp2 (mkConst ``Itv.mem) itv (mkApp (mkConst ``UInt64.toNat) x)
-        let lt ← mkAppM ``LT.lt #[mkApp (mkConst ``UInt64.toNat) x, mkNatLit (2 ^ 64)]
+        let goal := mkApp2 (mkConst ``Itv.mem) itv (mkApp (mkConst toN) x)
+        let lt ← mkAppM ``LT.lt #[mkApp (mkConst toN) x, mkNatLit (2 ^ 64)]
         match ← Millipede.Meta.tryProve (← mkArrow lt goal) (← memTac units) with
-        | some p => items := items.push (some (lo, hi, mkApp p (mkApp (mkConst ``UInt64.toNat_lt) x)))
+        | some p => items := items.push (some (lo, hi, mkApp p (mkApp (mkConst toNLt) x)))
         | none => items := items.push none
       else items := items.push none
     -- Drop trailing parameters without an interval.

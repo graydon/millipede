@@ -60,6 +60,8 @@ def mpKw : Lean.ParserDescr := Lean.ParserDescr.nonReservedSymbol "mp" true
 /-- Surface object types. -/
 inductive STy where
   | u64
+  /-- `usize`, a size, whose carrier is `Word`. -/
+  | usize
   | bool
   | unit
   | result (ε α : STy)
@@ -138,6 +140,7 @@ mutual
 /-- Source spelling of a surface type, for messages. -/
 partial def STy.fmt : STy → String
   | .u64 => "UInt64"
+  | .usize => "usize"
   | .bool => "Bool"
   | .unit => "Unit"
   | .result e a => s!"Result {e.fmtArg} {a.fmtArg}"
@@ -159,6 +162,7 @@ partial def STy.fmtArg : STy → String
   | .pair a b => s!"({a.fmtArg} × {b.fmtArg})"
   | .other _ _ _ s => if s.any (· == ' ') then s!"({s})" else s
   | .u64 => "UInt64"
+  | .usize => "usize"
   | .bool => "Bool"
   | .unit => "Unit"
   | .adt n _ cs _ => if cs.isEmpty then n.toString else s!"({n}{fmtArgs cs})"
@@ -171,6 +175,7 @@ instance : ToString STy := ⟨STy.fmt⟩
 /-- The `Ty` term denoted by a surface type. -/
 partial def STy.toTy : STy → Expr
   | .u64 => mkConst ``Ty.u64
+  | .usize => mkConst ``Ty.usize
   | .bool => mkConst ``Ty.bool
   | .unit => mkConst ``Ty.unit
   | .result e a => mkApp2 (mkConst ``Ty.result) e.toTy a.toTy
@@ -190,6 +195,7 @@ partial def STy.toTy : STy → Expr
 `Vector T n`. -/
 partial def STy.carrier : STy → Expr
   | .u64 => mkConst ``UInt64
+  | .usize => mkConst ``Word
   | .bool => mkConst ``Bool
   | .unit => mkConst ``Unit
   | .result e a => mkApp2 (mkConst ``Except [0, 0]) e.carrier a.carrier
@@ -201,6 +207,11 @@ partial def STy.carrier : STy → Expr
   | .other _ c _ _ => c
   | .tup ts => ts.foldr (fun t acc => mkApp2 (mkConst ``Prod [0, 0]) t.carrier acc) (mkConst ``Unit)
   | .qty .. => mkConst ``UInt64
+
+/-- The size literal `v`, as the numeral `(v : Word)`. -/
+def wordLit (v : Nat) : Expr :=
+  mkApp3 (mkConst ``OfNat.ofNat [0]) (mkConst ``Word) (mkRawNatLit v)
+    (mkApp (mkConst ``Word.instOfNat) (mkRawNatLit v))
 
 /-- The `List Ty` term for a list of surface types. -/
 def tyList (ts : List STy) : Expr :=
@@ -394,6 +405,7 @@ partial def exprToSTy (e : Expr) : MetaM (Option STy) := do
   let e := if e0.hasFVar && !e.getAppFn.isConst then e0 else e
   match e.getAppFn, e.getAppArgs with
   | .const ``UInt64 _, #[] => return some .u64
+  | .const ``Word _, #[] => return some .usize
   | .const ``Bool _, #[] => return some .bool
   | .const ``Unit _, #[] | .const ``PUnit _, #[_] => return some .unit
   | .const ``Except _, #[ε, α] =>

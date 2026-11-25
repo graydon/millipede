@@ -58,6 +58,13 @@ compiled for it. A field whose type is a Lean proposition is ghost data, and so 
 `Ghost α` for any Lean type `α`. Millipede code can neither build a structure that has a
 proposition field nor read or write that field.
 
+A `usize` is a size, a length, an index or an offset, and it is held in a 64-bit word like a
+`UInt64`. It has only the arithmetic whose result does not depend on the width of a word, which is
+`+`, `-` and `*` with the obligation that the result fits, `/` and `%` with a nonzero divisor, and
+the comparisons. A size converts to a word with `x.toUInt64` and to a byte with `x.toUInt8`, which
+carries the obligation that the size is below 256, and a word or a byte converts to a size with
+`x.toUsize`. Lengths and indices are still `UInt64` in the library and the examples.
+
 A quantity `Q u` is a `UInt64` tagged with a unit `u`, such as bytes or kibibytes. Lean checks
 that the units of an expression agree, and the tag costs nothing at run time. Units are described
 in [units.md](units.md).

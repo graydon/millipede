@@ -126,11 +126,11 @@ mp program tProg (root : T) init tInit step tStep
 #guard_msgs in
 mp def shift8 (a : UInt8) : UInt8 := a <<< 1
 
-/-- error: `.toUInt64` converts between UInt8 and UInt64, not from Bool -/
+/-- error: `.toUInt64` converts between UInt8, UInt64 and usize, not from Bool -/
 #guard_msgs in
 mp def convBool (b : Bool) : UInt64 := b.toUInt64
 
-/-- error: `+%` needs UInt64 or UInt8 operands, but this has type Bool -/
+/-- error: `+%` needs UInt64, usize or UInt8 operands, but this has type Bool -/
 #guard_msgs in
 mp def addBool (b : Bool) : UInt64 := b +% 1
 

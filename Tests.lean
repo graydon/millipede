@@ -126,3 +126,4 @@ public import Tests.Prune
 public import Tests.SliceView
 public import Tests.BackOk
 public import Tests.RaStats
+public import Tests.Usize

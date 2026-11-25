@@ -108,7 +108,9 @@ the meaning of the source operators `/` and `%`. -/
 /-- The primitives on `U64` and `Bool`, and the conversions between `U8` and `U64`. `zext8` widens
 a byte and `trunc8` keeps the low byte of a word, and the elaborator wraps the `U64` operations in
 these conversions to compute on bytes. The machine loads a byte zero-extended and stores it with
-a byte store, so `zext8` is a move and `trunc8` a mask. -/
+a byte store, so `zext8` is a move and `trunc8` a mask. The primitives on sizes, whose names end in
+`W`, are the checked arithmetic and the comparisons of `Word`, and the conversions between sizes,
+words and bytes. -/
 inductive Prim : List Ty → Ty → Type 1 where
   | add : Prim [.u64, .u64] .u64
   | sub : Prim [.u64, .u64] .u64
@@ -146,6 +148,28 @@ inductive Prim : List Ty → Ty → Type 1 where
   | udivNz : Prim [.u64, .u64] .u64
   /-- `x % y` with the obligation `y ≠ 0` -/
   | umodNz : Prim [.u64, .u64] .u64
+  /-- the size `x + y` with the obligation `x + y < 2^64` -/
+  | addW : Prim [.usize, .usize] .usize
+  /-- the size `x - y` with the obligation `y ≤ x` -/
+  | subW : Prim [.usize, .usize] .usize
+  /-- the size `x * y` with the obligation `x * y < 2^64` -/
+  | mulW : Prim [.usize, .usize] .usize
+  /-- the size `x / y` with the obligation `y ≠ 0` -/
+  | divW : Prim [.usize, .usize] .usize
+  /-- the size `x % y` with the obligation `y ≠ 0` -/
+  | modW : Prim [.usize, .usize] .usize
+  | eqW : Prim [.usize, .usize] .bool
+  | neW : Prim [.usize, .usize] .bool
+  | ltW : Prim [.usize, .usize] .bool
+  | leW : Prim [.usize, .usize] .bool
+  /-- a word as a size, with the obligation that it fits -/
+  | wordOfU64 : Prim [.u64] .usize
+  /-- a size as a word -/
+  | wordToU64 : Prim [.usize] .u64
+  /-- a byte as a size -/
+  | wordOfU8 : Prim [.u8] .usize
+  /-- the low byte of a size, with the obligation `x < 2^8` -/
+  | wordToU8 : Prim [.usize] .u8
 
 /-- The source-level name of a primitive. -/
 def Prim.name {ps : List Ty} {r : Ty} : Prim ps r → String
@@ -157,6 +181,10 @@ def Prim.name {ps : List Ty} {r : Ty} : Prim ps r → String
   | .zext8 => "toUInt64" | .trunc8 => "toUInt8"
   | .addNuw => "+" | .subNuw => "-" | .mulNuw => "*" | .trunc8Nuw => "toUInt8!"
   | .udivNz => "/" | .umodNz => "%"
+  | .addW => "+" | .subW => "-" | .mulW => "*" | .divW => "/" | .modW => "%"
+  | .eqW => "==" | .neW => "!=" | .ltW => "<" | .leW => "<="
+  | .wordOfU64 => "toUsize" | .wordToU64 => "toUInt64" | .wordOfU8 => "toUsize"
+  | .wordToU8 => "toUInt8"
 
 /-- The meaning of a primitive. It is total, because Lean's `UInt64` operations already wrap, give
 `x / 0 = 0` and `x % 0 = x`, and take shift amounts modulo 64. -/
@@ -190,11 +218,25 @@ def Prim.denote : {ps : List Ty} → {r : Ty} → Prim ps r → Env ps → r.car
   | _, _, .trunc8Nuw, env => (env.get .here : UInt64).toUInt8
   | _, _, .udivNz, .cons (x : UInt64) (.cons (y : UInt64) .nil) => x / y
   | _, _, .umodNz, .cons (x : UInt64) (.cons (y : UInt64) .nil) => x % y
+  | _, _, .addW, env => (env.get .here : Word) + env.get (.there .here)
+  | _, _, .subW, env => (env.get .here : Word) - env.get (.there .here)
+  | _, _, .mulW, env => (env.get .here : Word) * env.get (.there .here)
+  | _, _, .divW, env => (env.get .here : Word) / env.get (.there .here)
+  | _, _, .modW, env => (env.get .here : Word) % env.get (.there .here)
+  | _, _, .eqW, env => decide ((env.get .here : Word) = env.get (.there .here))
+  | _, _, .neW, env => decide ((env.get .here : Word) ≠ env.get (.there .here))
+  | _, _, .ltW, env => decide ((env.get .here : Word) < env.get (.there .here))
+  | _, _, .leW, env => decide ((env.get .here : Word) ≤ env.get (.there .here))
+  | _, _, .wordOfU64, env => Word.ofUInt64 (env.get .here)
+  | _, _, .wordToU64, env => (env.get .here : Word).toUInt64
+  | _, _, .wordOfU8, env => Word.ofUInt64 (env.get .here : UInt8).toUInt64
+  | _, _, .wordToU8, env => (env.get .here : Word).toUInt64.toUInt8
 
--- `+ - *`, the narrowing and their `Nuw` twins read their operands with `Env.get` instead of
--- matching the environment, because `simp` unfolds that form several times faster in the normal
--- form of `mp def` and in `mp_safe`. The other primitives keep the matching form, in which the
--- normal forms of existing programs are stated.
+-- `+ - *`, the narrowing, their `Nuw` twins and the primitives on sizes read their operands with
+-- `Env.get` instead of matching the environment, because `simp` unfolds that form several times
+-- faster in the normal form of `mp def` and in `mp_safe`, and because a match on the environment
+-- of a primitive on sizes does not reduce. The other primitives keep the matching form, in which
+-- the normal forms of existing programs are stated.
 
 /-- The obligation of a primitive, which says that the mathematical result of a `Nuw` primitive
 fits its width and is `True` for every other primitive. -/
@@ -207,11 +249,19 @@ def Prim.ok : {ps : List Ty} → {r : Ty} → Prim ps r → Env ps → Prop
   | _, _, .trunc8Nuw, env => (env.get .here : UInt64).toNat < 2 ^ 8
   | _, _, .udivNz, env => (env.get (.there .here) : UInt64) ≠ 0
   | _, _, .umodNz, env => (env.get (.there .here) : UInt64) ≠ 0
+  | _, _, .addW, env => (env.get .here : Word).toNat + (env.get (.there .here) : Word).toNat < 2 ^ 64
+  | _, _, .subW, env => (env.get (.there .here) : Word).toNat ≤ (env.get .here : Word).toNat
+  | _, _, .mulW, env => (env.get .here : Word).toNat * (env.get (.there .here) : Word).toNat < 2 ^ 64
+  | _, _, .divW, env => (env.get (.there .here) : Word) ≠ 0
+  | _, _, .modW, env => (env.get (.there .here) : Word) ≠ 0
+  | _, _, .wordOfU64, env => (env.get .here : UInt64).toNat < 2 ^ 64
+  | _, _, .wordToU8, env => (env.get .here : Word).toNat < 2 ^ 8
   | _, _, _, _ => True
 
 /-- Whether a primitive has no obligation, which holds for every primitive but the `Nuw` ones. -/
 def Prim.total {ps : List Ty} {r : Ty} : Prim ps r → Bool
   | .addNuw | .subNuw | .mulNuw | .trunc8Nuw | .udivNz | .umodNz => false
+  | .addW | .subW | .mulW | .divW | .modW | .wordOfU64 | .wordToU8 => false
   | _ => true
 
 theorem Prim.ok_of_total {ps : List Ty} {r : Ty} (p : Prim ps r) (h : p.total = true)

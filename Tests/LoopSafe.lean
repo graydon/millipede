@@ -82,6 +82,8 @@ section
 variable (A : Alloc UInt64) (h4 : 4 ≤ A.cap)
 include h4
 
+-- The elaboration takes a little over the default 200000 heartbeats.
+set_option maxHeartbeats 250000 in
 #guard_msgs (drop info) in
 /-- Sums, through the arena, at most four nonzero values of `xs` before the first 99, and returns
 7000 at once when it sees a 7. -/

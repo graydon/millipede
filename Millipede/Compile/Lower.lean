@@ -136,6 +136,19 @@ def primCode {ps : List Ty} {r : Ty} (p : Prim ps r) (as : List Operand) :
   | .trunc8Nuw => (.prim, .band, a, .imm 0xFF)
   | .udivNz => (.div, .udiv, a, b)
   | .umodNz => (.div, .umod, a, b)
+  | .addW => (.prim, .add, a, b)
+  | .subW => (.prim, .sub, a, b)
+  | .mulW => (.prim, .mul, a, b)
+  | .divW => (.div, .udiv, a, b)
+  | .modW => (.div, .umod, a, b)
+  | .eqW => (.prim, .eq, a, b)
+  | .neW => (.prim, .ne, a, b)
+  | .ltW => (.prim, .ult, a, b)
+  | .leW => (.prim, .ule, a, b)
+  | .wordOfU64 => (.prim, .bor, a, .imm 0)
+  | .wordToU64 => (.prim, .bor, a, .imm 0)
+  | .wordOfU8 => (.prim, .bor, a, .imm 0)
+  | .wordToU8 => (.prim, .band, a, .imm 0xFF)
 
 /-! ## Registers and constants -/
 

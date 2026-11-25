@@ -63,11 +63,14 @@ chosen for it. -/
 theorem mod_lt_of_pos {x n : Nat} (h : 0 < n) : x % n < n := Nat.mod_lt x h
 grind_pattern mod_lt_of_pos => x % n
 
-/-- Word comparisons as comparisons of naturals, since `requires` and `ensures` use both, and the
-bound of a remainder. -/
+/-- Word and size comparisons as comparisons of naturals, since `requires` and `ensures` use both,
+size numerals as numbers, and the bound of a remainder. -/
 def u64Params : MetaM (Array (TSyntax ``Lean.Parser.Tactic.grindParam)) := do
   return #[← `(Lean.Parser.Tactic.grindParam| UInt64.lt_iff_toNat_lt),
     ← `(Lean.Parser.Tactic.grindParam| UInt64.le_iff_toNat_le),
+    ← `(Lean.Parser.Tactic.grindParam| Millipede.Word.lt_iff_toNat_lt),
+    ← `(Lean.Parser.Tactic.grindParam| Millipede.Word.le_iff_toNat_le),
+    ← `(Lean.Parser.Tactic.grindParam| Millipede.Word.toNat_ofNat),
     ← `(Lean.Parser.Tactic.grindParam| Millipede.Meta.mod_lt_of_pos)]
 
 /-- The closed subterms `g a₁ … aₙ` of `e`, each once, in the order of a traversal that visits a

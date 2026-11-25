@@ -22,7 +22,7 @@ Millipede gives them their meaning and accepts only the forms described here.
 | `a / b`, `a % b`, `a /? b`, `a %? b` | division with an obligation, or checked |
 | `&&& \|\|\| ^^^ <<< >>>` | bitwise operations and shifts |
 | `== != < <= > >=`, `&&`, `\|\|`, `!` | comparisons and logic, and equality of enums |
-| `x.toUInt64`, `x.toUInt8` | widening and narrowing |
+| `x.toUInt64`, `x.toUInt8`, `x.toUsize` | widening, narrowing and conversion to a size |
 | `KiB e`, `q.val`, `q.to u`, `q.toWrap u`, `q.to? u`, `q.toFloor u`, `q.toCeil u` | quantities |
 | `let x := e; k`, `if c then a else b`, `match` | as in a block |
 | `f x (&mut y)` | a call |
@@ -246,6 +246,21 @@ mp def shortInc (i : UInt64) : Bool := i < 100 && i + 1 < 50
 
 `x.toUInt64` widens a byte to a word, and `x.toUInt8` narrows a word to its low byte. Neither
 applies to a `Bool`.
+
+## Sizes
+
+A `usize` is a size, a length, an index or an offset, held in a 64-bit word. A numeral is a size
+where a size is expected. Sizes have the plain `+`, `-` and `*` with the obligation that the result
+fits, `/` and `%` with the obligation that the divisor is not zero, and the comparisons, and no
+wrapping, checked, bitwise or shift operators, which are refused with a message that names the
+type. `x.toUInt64` turns a size into a word, `x.toUInt8` takes its low byte with the obligation
+that it is below 256, and `x.toUsize` turns a word or a byte into a size. A `for` loop runs over
+sizes when its lower bound is a size, as in `for i in (0 : usize)...<10`. `Tests/Usize.lean` has
+a midpoint whose obligations follow from its precondition:
+
+```lean
+mp def mid (lo hi : usize) requires lo ≤ hi : usize := lo + (hi - lo) / 2
+```
 
 ## Quantities
 

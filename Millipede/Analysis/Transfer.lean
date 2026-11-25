@@ -149,15 +149,23 @@ theorem sat_or {a b : AVal Γ} {env : Env Γ} {v w : Bool} (ha : a.sat env (t :=
 
 /-! ## Primitives -/
 
-theorem anPrim_sound {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) {ps : List Ty} {r : Ty}
-    (p : Prim ps r) (args : Args Γ ps) :
+/-- Whether a primitive is one on sizes. -/
+def _root_.Millipede.Prim.onWord {ps : List Ty} {r : Ty} : Prim ps r → Bool
+  | .addW | .subW | .mulW | .divW | .modW | .eqW | .neW | .ltW | .leW | .wordOfU64 | .wordToU64
+  | .wordOfU8 | .wordToU8 => true
+  | _ => false
+
+/-- `anPrim_sound` for the primitives on words, bytes and booleans. -/
+theorem anPrim_sound_base {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) {ps : List Ty} {r : Ty}
+    (p : Prim ps r) (hp : p.onWord = false) (args : Args Γ ps) :
     (anPrim A p args).2.sat env (p.denote (args.denote env)) ∧
       ((anPrim A p args).1 = true → p.ok (args.denote env)) := by
   have hW := A.atomW_mem hA
   have hV := fun {t : Ty} (a : Atom Γ t) => A.atomV_sat hA a
   have ofW := fun {w : Itv} {v : UInt64} (h : w.mem v.toNat) =>
     (AVal.sat_ofW (Γ := Γ) (env := env) (ub := [])).mpr ⟨h, by simp⟩
-  cases p <;> rcases args with _ | ⟨x, _ | ⟨y, _ | _⟩⟩ <;>
+  cases p <;> simp only [Prim.onWord, Bool.true_eq_false] at hp <;>
+    rcases args with _ | ⟨x, _ | ⟨y, _ | _⟩⟩ <;>
     simp only [anPrim, Prim.denote, Prim.ok, Args.denote, Env.get_here, Env.get_there,
       Args.a0_cons, Args.a1_cons, imp_self, and_true]
   all_goals first
@@ -196,6 +204,39 @@ theorem anPrim_sound {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) {ps : List Ty
     | exact sat_not (hV x)
     | exact sat_and (hV x) (hV y)
     | exact sat_or (hV x) (hV y)
+
+/-- The description of a primitive's value holds, and a certified obligation holds. A primitive
+on sizes is analysed as its twin on words, since a size is a word. -/
+theorem anPrim_sound {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) {ps : List Ty} {r : Ty}
+    (p : Prim ps r) (args : Args Γ ps) :
+    (anPrim A p args).2.sat env (p.denote (args.denote env)) ∧
+      ((anPrim A p args).1 = true → p.ok (args.denote env)) := by
+  cases hp : p.onWord
+  · exact anPrim_sound_base hA p hp args
+  cases p <;> simp only [Prim.onWord, Bool.false_eq_true] at hp
+  · exact anPrim_sound_base hA .addNuw rfl args
+  · exact anPrim_sound_base hA .subNuw rfl args
+  · exact anPrim_sound_base hA .mulNuw rfl args
+  · rcases args with _ | ⟨x, _ | ⟨y, _ | _⟩⟩
+    exact anPrim_sound_base hA .udivNz rfl (.cons x (.cons y .nil))
+  · rcases args with _ | ⟨x, _ | ⟨y, _ | _⟩⟩
+    exact anPrim_sound_base hA .umodNz rfl (.cons x (.cons y .nil))
+  · rcases args with _ | ⟨x, _ | ⟨y, _ | _⟩⟩
+    exact anPrim_sound_base hA .eq rfl (.cons x (.cons y .nil))
+  · rcases args with _ | ⟨x, _ | ⟨y, _ | _⟩⟩
+    exact anPrim_sound_base hA .ne rfl (.cons x (.cons y .nil))
+  · rcases args with _ | ⟨x, _ | ⟨y, _ | _⟩⟩
+    exact anPrim_sound_base hA .ult rfl (.cons x (.cons y .nil))
+  · rcases args with _ | ⟨x, _ | ⟨y, _ | _⟩⟩
+    exact anPrim_sound_base hA .ule rfl (.cons x (.cons y .nil))
+  · rcases args with _ | ⟨x, _ | _⟩
+    exact ⟨A.atomV_sat hA x, fun _ => UInt64.toNat_lt _⟩
+  · rcases args with _ | ⟨x, _ | _⟩
+    exact ⟨A.atomV_sat hA x, fun _ => trivial⟩
+  · rcases args with _ | ⟨x, _ | _⟩
+    exact anPrim_sound_base hA .zext8 rfl (.cons x .nil)
+  · rcases args with _ | ⟨x, _ | _⟩
+    exact anPrim_sound_base hA .trunc8Nuw rfl (.cons x .nil)
 
 /-! ## Places and extern arguments -/
 

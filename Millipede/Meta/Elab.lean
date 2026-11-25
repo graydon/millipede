@@ -196,9 +196,11 @@ and `scripts/audit.sh` checks the sources for it too. -/
 def doMutant (m : String) : M Bool := do
   let v := mp.selftest.doMutant.get (← getOptions)
   if v.isEmpty then return false
-  unless [`Tests.Differential.DoFuncs, `Tests.Overflow, `Tests.Sugar].contains (← getMainModule) do
+  unless [`Tests.Differential.DoFuncs, `Tests.Overflow, `Tests.Sugar, `Tests.Usize].contains
+      (← getMainModule) do
     throwError "`mp.selftest.doMutant` seeds a bug into the translation of `mp def`: it is \
-      allowed only in Tests/Differential/DoFuncs.lean, Tests/Overflow.lean and Tests/Sugar.lean"
+      allowed only in Tests/Differential/DoFuncs.lean, Tests/Overflow.lean, Tests/Sugar.lean and \
+      Tests/Usize.lean"
   return v == m
 
 /-- The ANF name of a new binder with source name `x`, which is `x` itself, or a fresh variant of
@@ -532,6 +534,20 @@ def binOps : List (String × PrimInfo) :=
    (">", cmp ``Prim.ugt), ("≥", cmp ``Prim.uge), (">=", cmp ``Prim.uge),
    ("&&", b ``Prim.and), ("||", b ``Prim.or)]  -- `elabE` handles `&&` and `||` before this table
 
+/-- The operators on sizes, each with its source spelling, `Prim` and whether its operands are
+swapped, as `a > b` is `b < a`. Sizes have no wrapping, bitwise or shift operators. -/
+def wordOps : List (String × PrimInfo × Bool) :=
+  let w (c : Name) : PrimInfo := ⟨c, [.usize, .usize], .usize⟩
+  let cmp (c : Name) : PrimInfo := ⟨c, [.usize, .usize], .bool⟩
+  [("+", w ``Prim.addW, false), ("-", w ``Prim.subW, false), ("*", w ``Prim.mulW, false),
+   ("/", w ``Prim.divW, false), ("%", w ``Prim.modW, false),
+   ("<", cmp ``Prim.ltW, false), ("≤", cmp ``Prim.leW, false), ("<=", cmp ``Prim.leW, false),
+   (">", cmp ``Prim.ltW, true), ("≥", cmp ``Prim.leW, true), (">=", cmp ``Prim.leW, true)]
+
+/-- A hint for an operand of type `usize` where a checked form needs a word or a byte. -/
+def wordHint (t : STy) : String :=
+  if t == .usize then ": sizes have no checked forms `+? -? *?`; convert with `.toUInt64`" else ""
+
 /-- The UTF-8 bytes of a string literal. -/
 def strBytes (s : String) : List UInt8 := s.toUTF8.toList
 
@@ -639,13 +655,16 @@ def u8STy : M STy := do
   let some t ← (exprToSTy (mkConst ``UInt8) : MetaM _) | throwError "internal: no `Data UInt8`"
   return t
 
-/-- The atom of the numeral `v`, which is a byte where a `UInt8` is expected and a word
-otherwise, and must fit. -/
+/-- The atom of the numeral `v`, which is a byte where a `UInt8` is expected, a size where a
+`usize` is expected and a word otherwise, and must fit. -/
 def numAtom (stx : Syntax) (v : Nat) (exp? : Option STy) : M (SAtom × STy) := do
   if let some t := exp? then
     if t.isU8 then
       unless v < 256 do throwErrorAt stx "literal {v} does not fit in UInt8"
       return (.lit t (toExpr (UInt8.ofNat v)), t)
+    if t == .usize then
+      unless v < 2 ^ 64 do throwErrorAt stx "literal {v} does not fit in usize"
+      return (.lit .usize (wordLit v), .usize)
   unless v < 2 ^ 64 do throwErrorAt stx "literal {v} does not fit in UInt64"
   expect stx exp? .u64
   return (.lit .u64 (toExpr (UInt64.ofNat v)), .u64)
@@ -962,6 +981,7 @@ def isUnitLit (stx : Syntax) : Bool :=
 def defaultAtom (ref : Syntax) (t : STy) : M SAtom := do
   match t with
   | .u64 => return .lit .u64 (toExpr (0 : UInt64))
+  | .usize => return .lit .usize (wordLit 0)
   | .bool => return .lit .bool (toExpr false)
   | .unit => return unitAtom
   | _ =>
@@ -992,7 +1012,7 @@ where
 
 /-- A type whose values take one word. A join copies the variables of such types. -/
 def STy.slotSized : STy → Bool
-  | .u64 | .bool | .unit | .qty .. => true
+  | .u64 | .usize | .bool | .unit | .qty .. => true
   | t => t.isU8
 
 /-- The size budget of a statement `if` or `match` with the rest of its block, in `AExp` nodes. -/
@@ -1390,7 +1410,7 @@ partial def elabE (ctx : Ctx) (stx : Syntax) (exp? : Option STy) : M (AExp × ST
     -- `g.toUInt8.toUInt64`.
     match f.getId.components.reverse with
     | c :: rest =>
-      if c == `toUInt64 || c == `toUInt8 then
+      if c == `toUInt64 || c == `toUInt8 || c == `toUsize then
         let base ← if rest.isEmpty then pure e.raw
           else `($e.$(mkIdentFrom f (rest.reverse.foldl (· ++ ·) .anonymous)):ident)
         elabConv ctx stx base c exp?
@@ -1466,7 +1486,7 @@ partial def elabEOther (ctx : Ctx) (stx : Syntax) (exp? : Option STy) : M (AExp 
     if (checkedOps.lookup op).isSome then
       let (bs, a, b, t, _) ← elabOperands ctx stx[0] stx[2] (op := op) fun s t => do
         unless t == .u64 || t.isU8 do
-          throwErrorAt s "`{op}` needs UInt64 or UInt8 operands, but this has type {t}"
+          throwErrorAt s "`{op}` needs UInt64 or UInt8 operands, but this has type {t}{wordHint t}"
       expect stx exp? (.result .unit t)
       let some e ← checkedAExp fresh op t (if t.isU8 then some (zext8Info t, trunc8Info t) else none)
         a b | throwErrorAt stx "internal error: checked operator {op}"
@@ -1479,8 +1499,17 @@ partial def elabEOther (ctx : Ctx) (stx : Syntax) (exp? : Option STy) : M (AExp 
         expect stx exp? p.out
         return (wrap bs (.prim p (as.map (·.1))), p.out)
       let (bs, a, b, t, tb) ← elabOperands ctx stx[0] stx[2] (op := op) fun s t => do
-        unless t == .u64 || t.isU8 || t.isQty do
-          throwErrorAt s "`{op}` needs UInt64 or UInt8 operands, but this has type {t}"
+        unless t == .u64 || t.isU8 || t.isQty || t == .usize do
+          throwErrorAt s "`{op}` needs UInt64, usize or UInt8 operands, but this has type {t}"
+      if t == .usize then
+        let some (pw, swap) := wordOps.lookup op
+          | throwErrorAt stx "`{op}` is not an operation on usize, which has only the checked \
+              `+ - * / %` and the comparisons: convert with `.toUInt64` for wrapping or bitwise \
+              arithmetic"
+        expect stx exp? pw.out
+        -- The seeded bug `size-sub-swap` swaps the operands of `-`, which Tests/Usize.lean catches.
+        let swap := swap != (op == "-" && (← doMutant "size-sub-swap"))
+        return (wrap bs (.prim pw (if swap then [b, a] else [a, b])), pw.out)
       if t.isQty || tb.isQty then
         let out ← ofExceptAt stx (qtyBinOp op t tb)
         expect stx exp? out
@@ -1520,10 +1549,14 @@ partial def elabEOther (ctx : Ctx) (stx : Syntax) (exp? : Option STy) : M (AExp 
         let (zb, x, y) ← widen8 t a b
         let p := if op == "==" then ``Prim.eq else ``Prim.ne
         return (wrap (bs ++ zb) (.prim ⟨p, [.u64, .u64], .bool⟩ [x, y]), .bool)
+      if t == .usize then
+        let p := if op == "==" then ``Prim.eqW else ``Prim.neW
+        return (wrap bs (.prim ⟨p, [.usize, .usize], .bool⟩ [a, b]), .bool)
       let p : PrimInfo ← match t with
         | .u64 => pure ⟨``Prim.eq, [.u64, .u64], .bool⟩
         | .bool => pure ⟨``Prim.beq, [.bool, .bool], .bool⟩
-        | _ => throwErrorAt stx "equality is only available on UInt64, UInt8, Bool and enums, not {t}"
+        | _ => throwErrorAt stx "equality is only available on UInt64, usize, UInt8, Bool and enums, \
+            not {t}"
       let e := AExp.prim p [a, b]
       if op == "==" then return (wrap bs e, .bool)
       if t == .u64 then
@@ -1648,24 +1681,36 @@ partial def widen8 (u8 : STy) (a b : SAtom) : M (Binds × SAtom × SAtom) := do
   return (#[(x, .u64, .prim (zext8Info u8) [a]), (y, .u64, .prim (zext8Info u8) [b])],
     .var x .missing, .var y .missing)
 
-/-- The conversions `e.toUInt64`, which widens a `UInt8` with `Prim.zext8` and is the identity on
-`UInt64`, and `e.toUInt8`, which takes the low byte of a `UInt64` with `Prim.trunc8` and is the
-identity on `UInt8`. On any other type `e.toUInt64` is read as a field of a place. -/
+/-- The conversions `e.toUInt64`, which widens a `UInt8` with `Prim.zext8`, turns a `usize` into a
+word and is the identity on `UInt64`, `e.toUInt8`, which takes the low byte of a `UInt64` with
+`Prim.trunc8`, takes that of a `usize` with the obligation that it fits, and is the identity on
+`UInt8`, and `e.toUsize`, which turns a `UInt64` into a size with the obligation that it fits,
+widens a `UInt8` and is the identity on `usize`. On any other type `e.toUInt64` is read as a field
+of a place. -/
 partial def elabConv (ctx : Ctx) (stx base : Syntax) (conv : Name) (exp? : Option STy) :
     M (AExp × STy) := do
   let (bs, a, t) ← elabAtom ctx base none
+  let prim (c : Name) (out : STy) : M (AExp × STy) := do
+    expect stx exp? out
+    return (wrap bs (.prim ⟨c, [t], out⟩ [a]), out)
   if conv == `toUInt64 then
     if t == .u64 then expect stx exp? .u64; return (wrap bs (.atom a), .u64)
     if t.isU8 then expect stx exp? .u64; return (wrap bs (.prim (zext8Info t) [a]), .u64)
+    if t == .usize then return ← prim ``Prim.wordToU64 .u64
+  else if conv == `toUsize then
+    if t == .usize then expect stx exp? .usize; return (wrap bs (.atom a), .usize)
+    if t == .u64 then return ← prim ``Prim.wordOfU64 .usize
+    if t.isU8 then return ← prim ``Prim.wordOfU8 .usize
   else
     if t.isU8 then expect stx exp? t; return (wrap bs (.atom a), t)
     if t == .u64 then
       let u8 ← u8STy
       expect stx exp? u8
       return (wrap bs (.prim (trunc8Info u8) [a]), u8)
+    if t == .usize then return ← prim ``Prim.wordToU8 (← u8STy)
   match t with
   | .adt .. | .pair .. => readPlace ctx stx exp?
-  | _ => throwErrorAt stx "`.{conv}` converts between UInt8 and UInt64, not from {t}"
+  | _ => throwErrorAt stx "`.{conv}` converts between UInt8, UInt64 and usize, not from {t}"
 
 /-- An identifier, which is a local, a field path of a local that is read, `true` or `false`, a
 constructor without a field, or a call of a function without parameters. -/
@@ -1678,7 +1723,7 @@ partial def elabIdent (ctx : Ctx) (stx : Syntax) (x : TSyntax `ident) (exp? : Op
   if let some h := n.components.head? then
     if n.components.length ≥ 2 && (lookupLocal ctx h).isSome then
       if let some c := n.components.getLast? then
-        if c == `toUInt64 || c == `toUInt8 then
+        if c == `toUInt64 || c == `toUInt8 || c == `toUsize then
           let base := mkIdentFrom x (n.components.dropLast.foldl (· ++ ·) .anonymous)
           return ← elabConv ctx stx base c exp?
       return ← readPlace ctx stx exp?
@@ -2576,7 +2621,12 @@ partial def elabFor (j : DoJ) (ctx : Ctx) (stx : Syntax)
     | _ => throwErrorAt range "a `for` loop in `mp def` runs over a range of words `lo...<hi` \
         (upper bound excluded) or `lo...=hi` (included)"
   let incl := incl && !(← doMutant "incl-off-by-one")
-  let loStx := range[0]
+  -- A range over sizes has a lower bound of type `usize`, such as `(0 : usize)`.
+  let (loStx, overW) ← match range[0] with
+    | `(($l:term : $ty)) => do
+      if (← elabTy ty) == .usize then pure (l.raw, true) else pure (range[0], false)
+    | l => pure (l, false)
+  let mut overW := overW
   let hiStx := range[2]
   checkShadow ctx iSrc iStx
   if let some l := lookupLocal ctx iSrc then
@@ -2594,10 +2644,19 @@ partial def elabFor (j : DoJ) (ctx : Ctx) (stx : Syntax)
       | none => throwErrorAt loStx "the lower bound of a loop is a word or a numeral, not a \
           size variable"
     | _ =>
-      let (la, _) ← elabE ctx loStx (some .u64)
+      let (la, lt) ← elabE ctx loStx (if overW then some .usize else none)
       let t ← fresh
-      pre := pre.push (t, .u64, la)
-      ctx := { name := t, ty := .u64 } :: ctx
+      if lt == .usize then
+        -- The counter runs over words, and the lower bound is converted to one.
+        overW := true
+        let tw ← fresh
+        pre := (pre.push (tw, .usize, la)).push
+          (t, .u64, .prim ⟨``Prim.wordToU64, [.usize], .u64⟩ [.var tw .missing])
+        ctx := { name := t, ty := .u64 } :: { name := tw, ty := .usize } :: ctx
+      else
+        expect loStx (some .u64) lt
+        pre := pre.push (t, .u64, la)
+        ctx := { name := t, ty := .u64 } :: ctx
       pure (none, SAtom.var t .missing)
   -- A symbolic size `c` over size variables, as a word evaluated before the loop.
   let wordOf (c : Expr) : M (Name × AExp) := do
@@ -2643,7 +2702,9 @@ partial def elabFor (j : DoJ) (ctx : Ctx) (stx : Syntax)
     | some l, some c => pure (toExpr (c - l))
     | some 0, none | none, _ => pure cap
     | some l, none => mkAppM ``HSub.hSub #[cap, toExpr l]
-  let iI := mkIdentFrom iStx iSrc
+  -- Over sizes the bound is tested on the word `iu`, from which the counter `i` is converted.
+  let iu ← if overW then fresh else pure iSrc
+  let iI := mkIdentFrom iStx iu
   -- A symbolic bound tested at run time, when `lo` is a run-time value, as a word.
   let hiE ← if !hdyn && lo?.isNone && (STy.natOf? hc).isNone then do
       let (t, e) ← wordOf hc
@@ -2720,16 +2781,25 @@ partial def elabFor (j : DoJ) (ctx : Ctx) (stx : Syntax)
     | none, some l => pure (l.name, l.srcName, l.ty, .var l.name .missing)
     | none, none => do let a ← fresh; pure (a, a, .unit, unitAtom)
   -- The counter is the user's `i` when `lo` is 0, and otherwise a fresh `k` with `let i := k + lo`.
+  -- Over sizes the counter is a fresh word `k`, with `let iu := k + lo` unless `lo` is 0, and
+  -- `let i := iu.toUsize`.
   let zeroLo := lo? == some 0
   let i' ← bindName ctx iSrc
-  let kc ← if zeroLo then pure i' else fresh
-  let ctxL := (if zeroLo then { mkLocal iSrc i' .u64 with bound := some cap }
+  let kc ← if zeroLo && !overW then pure i' else if zeroLo then pure iu else fresh
+  let ctxL := (if zeroLo && !overW then { mkLocal iSrc i' .u64 with bound := some cap }
     else { name := kc, ty := .u64 : Local }) ::
       { mkLocal accSrc acc accTy (if accTy == .unit then .own else .ownMut) with } :: ctx
-  let ctxI := if zeroLo then ctxL else { mkLocal iSrc i' .u64 with bound := some cap } :: ctxL
+  let ctxU := if zeroLo || !overW then ctxL else { name := iu, ty := .u64 : Local } :: ctxL
+  let ctxI := if zeroLo && !overW then ctxL
+    else { mkLocal iSrc i' (if overW then .usize else .u64) with bound := some cap } :: ctxU
   let loA := if ← doMutant "lo-ignored" then SAtom.lit .u64 (toExpr (0 : UInt64)) else loA
-  let withI (e : AExp) : AExp := if zeroLo then e else
-    .let_ i' .missing .u64 (.prim ⟨``Prim.add, [.u64, .u64], .u64⟩ [.var kc .missing, loA]) e
+  let withI (e : AExp) : AExp :=
+    let e := if overW then
+      .let_ i' .missing .usize (.prim ⟨``Prim.wordOfU64, [.u64], .usize⟩ [.var iu .missing]) e
+      else e
+    if zeroLo then e else
+    .let_ (if overW then iu else i') .missing .u64
+      (.prim ⟨``Prim.add, [.u64, .u64], .u64⟩ [.var kc .missing, loA]) e
   -- The condition tests the flags first, then the run-time bound, then the user's condition.
   let flagConds ← ((retVars?.filter (fun _ => hasReturn) |>.map (·.1)).toList ++ brk?.toList)
     |>.mapM fun z => do pure (← `(!$(mkIdentFrom stx z))).raw
@@ -3115,7 +3185,11 @@ def commonLemmas : List Name :=
    ``Prim.denote_ule, ``Prim.denote_ugt, ``Prim.denote_uge, ``Prim.denote_addNuw,
    ``Prim.denote_subNuw, ``Prim.denote_mulNuw, ``Prim.denote_bnot, ``Prim.denote_not,
    ``Prim.denote_zext8, ``Prim.denote_trunc8, ``Prim.denote_trunc8Nuw, ``Prim.denote_and,
-   ``Prim.denote_or, ``Prim.denote_beq, ``Prim.denote_udivNz, ``Prim.denote_umodNz]
+   ``Prim.denote_or, ``Prim.denote_beq, ``Prim.denote_udivNz, ``Prim.denote_umodNz,
+   ``Prim.denote_addW, ``Prim.denote_subW, ``Prim.denote_mulW, ``Prim.denote_divW,
+   ``Prim.denote_modW, ``Prim.denote_eqW, ``Prim.denote_neW, ``Prim.denote_ltW, ``Prim.denote_leW,
+   ``Prim.denote_wordOfU64, ``Prim.denote_wordToU64, ``Prim.denote_wordOfU8,
+   ``Prim.denote_wordToU8]
 
 /-- Definitions the normal-form simp set unfolds. -/
 def commonUnfolds : List Name :=
@@ -4083,9 +4157,12 @@ macro_rules
   | `(tactic| mp_safe_finish [$ls,*] grind [$gs,*]) =>
     `(tactic| set_option maxRecDepth 8192 in (
       all_goals (try (set_option linter.unusedSimpArgs false in
-        simp_all [UInt64.toNat_ofNat', Nat.mod_eq_of_lt, $ls,*]))
+        simp_all [UInt64.toNat_ofNat', Nat.mod_eq_of_lt, Millipede.Word.lt_iff_toNat_lt,
+          Millipede.Word.le_iff_toNat_le, Millipede.Word.toNat_ofNat, Millipede.Word.toNat_div,
+          Millipede.Word.toNat_mod, Millipede.Word.toNat_sub_of_le, Millipede.Word.toNat_add_of_lt,
+          Millipede.Word.toNat_mul_of_lt, $ls,*]))
       all_goals (try omega)
-      all_goals (try grind [$gs,*])
+      all_goals (try grind [Millipede.Word.toNat_lt, $gs,*])
       -- For the invariant's goal of a loop body that writes a carried slice view, an inner loop's
       -- final state is generalised, since each inner iteration keeps the invariant, and the
       -- body's nested `match` and `if` are split.
