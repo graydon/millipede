@@ -539,6 +539,19 @@ theorem MatchAt.caller (hM : MatchAt C P AP σ lo N s m fn f a j) {act : Lin.Act
   rw [calleeFrame_eq hfa] at this
   exact ⟨fa, args, fc, addr, hfa, hfc, hσ, hpc0, hcall, hra, this⟩
 
+/-- The caller of the running activation holds its frame in its locations, in a view that agrees
+below `k` with the `callerView` of the machine's registers. -/
+theorem MatchAt.callerLocs (hM : MatchAt C P AP σ lo N s m fn f a j) {act : Lin.Act}
+    {st : List Lin.Act} (hst : s.stack = act :: st) {fa : Lin.Fn} (hfa : P.funs[act.fn]? = some fa) :
+    ∃ rv₀ : RegView, (∀ x, x < C.k → rv₀ x = callerView lo C.k m.mem j fn.frame (C.reg m.regs) x) ∧
+      LocsOk lo C.k C.c rv₀ m.mem (j + C.next fn.frame) fa.frame act.frame := by
+  have hFr := hM.frames
+  rw [hst] at hFr
+  obtain ⟨rv₀, hv, hL⟩ := frames_caller hFr
+  rw [calleeFrame_eq hM.hfn, calleeFrame_eq hfa] at hL
+  rw [calleeFrame_eq hM.hfn] at hv
+  exact ⟨rv₀, hv, hL⟩
+
 /-- The relation back in the caller, for any number `k` of register locations. After a return
 sequence and the caller's result stores, the caller's frame at `j' = j + next F` holds `fr'` in
 its locations, read in the registers. Its save words and every word above it are unchanged, and

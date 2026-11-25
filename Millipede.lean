@@ -52,6 +52,7 @@ public import Millipede.Compile.AssembleLaws
 public import Millipede.Compile.AssembleProof
 public import Millipede.Compile.AssembleWord
 public import Millipede.Target.X64.SelectProof
+public import Millipede.Target.X64.CallLaws
 public import Millipede.Target.X64.SelectCall
 public import Millipede.Object.Link
 public import Millipede.Object.LinkProof
@@ -144,6 +145,7 @@ public import Millipede.Target.SelCases
 public import Millipede.Target.SelOps
 public import Millipede.Target.SelExt
 public import Millipede.Target.SelBr
+public import Millipede.Target.SelCall
 public import Millipede.RegAlloc.Check
 public import Millipede.RegAlloc.Lock
 public import Millipede.RegAlloc.Sound

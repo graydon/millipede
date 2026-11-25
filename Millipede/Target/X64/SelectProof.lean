@@ -15,8 +15,9 @@ public import Millipede.Target.X64.MemData
 This module proves that the code the x64 selector emits for one Lin instruction behaves as the
 instruction does, for any number `k ≤ 6` of register locations. Location `x < k` of the running
 function lives in one of `rbx rbp r12 r13 r14 r15`, and every other location in a frame slot, so
-`k = 0` keeps every location on the stack. The call sequence, the return and `main`'s entry are
-proved in `SelectCall.lean`, which assembles all the cases into the laws of the shared simulation.
+`k = 0` keeps every location on the stack. The call and return code satisfies the shared call
+laws by `CallLaws.lean`, and `SelectCall.lean` assembles all the cases and `main`'s entry into the
+laws of the shared simulation.
 
 x64 is an instance of the operations shared by both ISAs, so this module defines `selOps k`, the
 convention `conv k` and the relation `MatchAt` at that convention, and proves the laws the shared
