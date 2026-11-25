@@ -265,3 +265,9 @@ public import Millipede.Target.RV64.Isa
 public import Millipede.Target.RV64.Word
 public import Millipede.Target.RV64.Select
 public import Millipede.Target.RV64.SelectProof
+public import Millipede.Target.RV64.Reach
+public import Millipede.Target.RV64.OpsProof
+public import Millipede.Target.RV64.OpsLaws
+public import Millipede.Target.RV64.CallLaws
+public import Millipede.Target.RV64.BrLaws
+public import Millipede.Target.RV64.Cases

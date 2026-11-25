@@ -1208,7 +1208,7 @@ theorem brOps_laws {k c : Nat} {mb : Sel.Flags} :
       fun _ _ => rfl, ?_⟩
     rw [show (selOps k c mb).get t.regs r = t.regs.x r from A64.getZ_ne hr.1]
     exact brRun_bcond hcc (A64.aligned_add4 ha) rfl r (.imm w)
-  run_cmpR {ω swap op r o c t} h _ hh ha := by
+  run_cmpR {ω swap op r o c t} h _ hh ha _ := by
     simp only [brOps, Option.map_eq_some_iff] at h
     obtain ⟨cnd, hcc, rfl⟩ := h
     have e : A64.exec (linux.trap ω) (.addReg true true true 31 r (src k c 17 o).2) 4 t =

@@ -345,7 +345,7 @@ theorem calls_laws (hk : k ≤ 10 ∧ c ≤ 14) :
     · rw [h29, ite_eq_left hm]
       have := hD hm; rw [hρ, hD'] at this; exact (Option.some.inj this).symm
   tail_ne _ := by simp [calls]
-  run_tail {ω lo N j cy ra fn code t a} hok hsp hokj hjN hra he hc hwx hR hh ha := by
+  run_tail {ω lo N j cy ra fn code t a} hok hsp hokj hjN hra he hc hwx hR hh ha _ := by
     obtain ⟨⟨hsm, -⟩, -⟩ := fnOk_iff.1 hok
     have hWF := Sel.frameW_le k c fn.frame
     have htop := hR.top

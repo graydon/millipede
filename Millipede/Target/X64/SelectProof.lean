@@ -2140,7 +2140,7 @@ theorem brOps_laws {k c : Nat} :
     have hw : sext32 w.toUInt32 = w := by simp [fitsI32] at hf; exact hf
     exact ⟨_, runIs_one hh (exec_aluRI _ _), rfl, rfl, trivial, fun _ _ => rfl,
       brRun_jcc hcc (by simp [hw]; rfl) r (.imm w)⟩
-  run_cmpR {ω swap op r o c t} h _ hh _ := by
+  run_cmpR {ω swap op r o c t} h _ hh _ _ := by
     simp only [brOps, Option.map_eq_some_iff] at h
     obtain ⟨cc, hcc, rfl⟩ := h
     exact ⟨_, runIs_one hh (exec_aluRR _), rfl, rfl, trivial, fun _ _ => rfl,

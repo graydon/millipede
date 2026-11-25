@@ -296,7 +296,7 @@ theorem calls_laws (hb : mb.memBase = true → k < maxK) :
       rw [hk2 _ (fun hm => loc_ne_base (hb hm) y),
         exec_gpr (by nofun) e1 _ (by simp [Instr.writes, Alu.writes])]
   tail_ne _ := by simp [calls, retTail]
-  run_tail {ω lo N j cy ra fn code t _} hok hsp _ hjN hra he hc _ hR hh _ := by
+  run_tail {ω lo N j cy ra fn code t _} hok hsp _ hjN hra he hc _ hR hh _ _ := by
     have := (fnOk_iff.1 hok).1.1
     have := Sel.frameW_le k c fn.frame
     obtain ⟨t', L, h1, h2, h3, h4, h5⟩ := run_retTail (ω := ω) (cy := cy) hsp hjN (by omega) hra he hc

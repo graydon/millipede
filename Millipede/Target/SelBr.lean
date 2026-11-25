@@ -80,8 +80,9 @@ structure Ops.BrLaws (O : Ops A) (B : BrOps A O.Reg) (abi : Abi A.isa) (C : Conv
   run_cmpI : ∀ {ω swap op r w c} {t : MState A.isa.Regs}, B.cmpI swap op r w = some c →
     O.ldOk r → t.world.halted = false → O.Ok t →
     O.CmpRun C abi ω (B.br swap op r (.imm w)) c t (cmpVal swap op (O.get t.regs r) w)
+  /-- `cmpR` decides the comparison with an operand that `cmpI` does not take as an immediate. -/
   run_cmpR : ∀ {ω swap op r o c} {t : MState A.isa.Regs}, B.cmpR swap op r (O.src O.r1 o).2 = some c →
-    O.ldOk r → t.world.halted = false → O.Ok t →
+    O.ldOk r → t.world.halted = false → O.Ok t → (∀ w, o = .imm w → B.cmpI swap op r w = none) →
     O.CmpRun C abi ω (B.br swap op r o) c t
       (cmpVal swap op (O.get t.regs r) (O.get t.regs (O.src O.r1 o).2))
   run_jmp : ∀ {ω} {t : MState A.isa.Regs}, O.Ok t → O.BrRun C abi ω B.jmp false t
@@ -107,29 +108,32 @@ theorem BrLaws.run_cmpWith (hO : O.Laws abi C D cnt') (hB : O.BrLaws B abi C D c
       ∀ i ∈ c, StraightC C abi ω i := by
   -- the operand in a register by `r1` and `cmpR`
   have hreg : ∀ {c'}, B.cmpR swap op r (O.src O.r1 o).2 = some c' →
+      (∀ w, o = .imm w → B.cmpI swap op r w = none) →
       O.CmpRun C abi ω (B.br swap op r o) ((O.src O.r1 o).1 ++ c') t
         (cmpVal swap op (O.get t.regs r) (o.eval s.frame)) ∧
-      ∀ i ∈ (O.src O.r1 o).1 ++ c', StraightC C abi ω i := fun {c'} h' => by
+      ∀ i ∈ (O.src O.r1 o).1 ++ c', StraightC C abi ω i := fun {c'} h' hI => by
     obtain ⟨t₀, h0, hm0, hw0, -, hOk0, hv0, hk0⟩ :=
       hO.run_src (ω := ω) hM hok hO.ld1 ho hm hsp hh hOk hK
-    obtain ⟨t₁, h1, hm1, hw1, hOk1, hk1, hbr⟩ := hB.run_cmpR (ω := ω) h' hrl (hw0 ▸ hh) hOk0
+    obtain ⟨t₁, h1, hm1, hw1, hOk1, hk1, hbr⟩ := hB.run_cmpR (ω := ω) h' hrl (hw0 ▸ hh) hOk0 hI
     rw [hv0, hk0 r hr] at hbr
     exact ⟨⟨t₁, by rw [runIs_append, h0, Option.bind_some, h1], hm1.trans hm0, hw1.trans hw0, hOk1,
       fun r' h => (hk1 r' h).trans (hk0 r' h), hbr⟩,
       List.forall_mem_append.2 ⟨hO.straight_src ω _ o hO.ld1, hB.straight_cmpR ω _ _ _ _ _ h'⟩⟩
-  have hR : (B.cmpR swap op r (O.src O.r1 o).2).map ((O.src O.r1 o).1 ++ ·) = some c →
+  have hR : (∀ w, o = .imm w → B.cmpI swap op r w = none) →
+      (B.cmpR swap op r (O.src O.r1 o).2).map ((O.src O.r1 o).1 ++ ·) = some c →
       O.CmpRun C abi ω (B.br swap op r o) c t (cmpVal swap op (O.get t.regs r) (o.eval s.frame)) ∧
         ∀ i ∈ c, StraightC C abi ω i := by
-    rw [Option.map_eq_some_iff]; rintro ⟨c', h', rfl⟩; exact hreg h'
+    intro hI; rw [Option.map_eq_some_iff]; rintro ⟨c', h', rfl⟩; exact hreg h' hI
   cases o with
-  | slot y => simp only [BrOps.cmpWith, hB.src, hB.r1] at hc; exact hR hc
+  | slot y => simp only [BrOps.cmpWith, hB.src, hB.r1] at hc; exact hR (fun _ e => nomatch e) hc
   | imm w =>
     simp only [BrOps.cmpWith] at hc
     split at hc
     · rename_i c' h'
       cases hc
       exact ⟨hB.run_cmpI h' hrl hh hOk, hB.straight_cmpI ω _ _ _ _ _ h'⟩
-    · rw [hB.src, hB.r1] at hc; exact hR hc
+    · rename_i hn
+      rw [hB.src, hB.r1] at hc; exact hR (fun _ e => by cases e; exact hn) hc
 
 /-- The code of comparison `q` and its branch to label `l`, at the `pc` of a state with the
 memory, world, stack pointer and location registers of a related state, runs one machine step per

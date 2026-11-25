@@ -19,9 +19,9 @@ registers. Locations `0 … k-1` are in the preserved registers `s1, s2 … s11,
 `preg`), locations `k … k+c-1` are in the caller-saved registers `t5, t6, a4 … a7, a0 … a3`
 (`c ≤ 10`, `creg`), and every other location is its frame word, so `k = c = 0` selects with slot
 locations only. The scratch registers are `t0` and `t1`, which are `r0` and `r1` of the shared
-operations, `t2`, which holds the mask of an unsigned division and is the temporary of the
-parallel moves of arguments, and `t3`, which addresses a callee's frame before a call. No
-location is in `x0`, `ra`, `sp`, `gp`, `tp` or `t4`.
+operations, `t2`, which holds the mask of an unsigned division, `t3`, which addresses a callee's
+frame before a call, and `t4`, the temporary of the parallel moves of arguments. No location is in
+`x0`, `ra`, `sp`, `gp` or `tp`.
 
 An operand in a register location is used in place, a result whose location is a register is
 computed into it, and an immediate is built by `li`: one `addi` from `x0` for a value within 12
@@ -65,16 +65,17 @@ def preg (x : Nat) : Reg := BitVec.ofNat 5 (if x < 1 then 9 else if x < 11 then 
 `a0 … a3`, the registers of the first returned words, so that consecutive locations can hold
 consecutive results in place. -/
 def creg (i : Nat) : Reg :=
-  BitVec.ofNat 5 (if i < 2 then 30 + i else if i < 6 then 10 + i else 4 + i)
+  BitVec.ofNat 5 (if i < 2 then 30 + i else if i < 6 then 12 + i else 4 + i)
 
 /-- The register of location `x < k + c`. -/
 def loc (k x : Nat) : Reg := if x < k then preg x else creg (x - k)
 
-/-- The scratch registers `t0`, `t1`, `t2` and `t3`. -/
+/-- The scratch registers `t0`, `t1`, `t2`, `t3` and `t4`. -/
 def t0 : Reg := 5
 def t1 : Reg := 6
 def t2 : Reg := 7
 def t3 : Reg := 28
+def t4 : Reg := 29
 
 /-! ## Instructions -/
 
@@ -223,7 +224,7 @@ def selOps (k c : Nat) : Sel.Ops arch where
   stW w r _ _ := [.store (width w) r t0 0]
   binI := binImm
   stI w v _ _ := stImm w v
-  ldOk r := r ≠ 0 ∧ r ≠ Reg.sp
+  ldOk r := r ≠ 0 ∧ r ≠ Reg.sp ∧ r ≠ t2
   stOk _ := True
   binOk n m := n ≠ t2 ∧ m ≠ t2
   Ok t := t.regs.pc % 4 = 0
@@ -307,7 +308,7 @@ def calls (k c : Nat) : Sel.CallOps arch (selOps k c) where
   tail W := [ldw Reg.ra Reg.sp W, frameI false Reg.sp Reg.sp W, .jalr 0 Reg.ra 0]
   resR i := BitVec.ofNat 5 (10 + i)
   maxRet := 8
-  tmpA := t2
+  tmpA := t4
   tmpR := t0
   resPre _ := []
   stR _ x r := [sdw r Reg.sp (x - c)]
