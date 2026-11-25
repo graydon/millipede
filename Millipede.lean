@@ -253,6 +253,7 @@ public import Millipede.Lib.Utf8
 public import Millipede.Lib.SliceView
 public import Millipede.Object.PruneSel
 public import Millipede.Target.A64.MacLib
+public import Millipede.Target.A64.MacLibRun
 public import Millipede.Core.Word
 public import Millipede.Target.SelCode
 public import Millipede.Target.RV64.Instr

@@ -146,8 +146,9 @@ the call that the model's handler makes from that state. When the call halts the
 machine reaches a state with that world after `exitSteps` steps. Otherwise it reaches the
 instruction after the code after `sysSteps` steps, with the call's world, the call's memory up to
 the bytes that `C.scr` names, the call's result `v` in `res`, `sp` unchanged, every location
-register outside the system-call registers kept, and the register invariant kept. Every state of
-the run has the same `sp`. -/
+register outside the system-call registers kept, and the register invariant kept, provided the
+call's buffer, the bytes from argument 1 on that argument 2 counts, lies outside those bytes.
+Every state of the run has the same `sp`. -/
 def Ops.SysCall (O : Ops A) (abi : Abi A.isa) (C : Conv A) (D : Selector A) (R : LinuxRegs A.isa) :
     Prop :=
   ∀ ω (P : Lin.Prog) (AP : Asm.Prog A) (σ : String → Option UInt64) (lo N : Nat) (s : Lin.State)
@@ -157,7 +158,9 @@ def Ops.SysCall (O : Ops A) (abi : Abi A.isa) (C : Conv A) (D : Selector A) (R :
     abi.trap ω t = some { regs := R.setRet v t.regs, mem := mem', world := w' } →
     (w'.halted = true → ∃ t', Leg abi ω (fun x => A.isa.sp x.regs = A.isa.sp t.regs) t cy
       O.exitSteps t' ∧ t'.world = w') ∧
-    (w'.halted = false → ∃ t', Seg abi ω C σ t cy O.sysSteps t' ∧ O.SysAfter C σ lo t t' mem' w' v)
+    (w'.halted = false → (∀ i < (R.arg 2 t.regs).toNat,
+        ¬ C.scr σ lo (A.isa.sp t.regs) (R.arg 1 t.regs + UInt64.ofNat i)) →
+      ∃ t', Seg abi ω C σ t cy O.sysSteps t' ∧ O.SysAfter C σ lo t t' mem' w' v)
 
 /-- The laws an ISA's system-call code satisfies beyond `Ops.Laws`. -/
 structure Ops.ExtLaws (O : Ops A) (abi : Abi A.isa) (C : Conv A) (D : Selector A)
@@ -497,7 +500,7 @@ theorem SysCall.one {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.Laws)
   have hL : Leg abi ω (fun x => A.isa.sp x.regs = A.isa.sp t.regs) t cy 1 t'' := Leg.one hst rfl hsp
   have hsz := (Asm.resolveAt_size hl _ _ _ _ (Asm.resolveAt_cons_some (is := []) (hres ρ (A.isa.pc t.regs)) rfl) hen).1
   have hF := (hil.exec_respects (abi.trap ω) i _ t t'' (abi.trap_respects ω) hx).1
-  refine ⟨fun _ => ⟨t'', h1' ▸ hL, hw⟩, fun _ => ⟨t'', ⟨h1 ▸ hL, hF, (hs ω).2 σ t t'' hx⟩, ?_,
+  refine ⟨fun _ => ⟨t'', h1' ▸ hL, hw⟩, fun _ _ => ⟨t'', ⟨h1 ▸ hL, hF, (hs ω).2 σ t t'' hx⟩, ?_,
     ⟨by rw [hm]; exact Memory.Frame.refl _, fun _ _ => by rw [hm]⟩, hw, by rw [hv, hret], hOk, hK⟩⟩
   rw [hpc, hop, ← hsz, hlen]; simp
 
@@ -526,7 +529,8 @@ theorem ExtLaws.sys_write (hE : O.ExtLaws abi C D cnt) (hsel : select D P = .ok 
     (hT : O.TrapAt C P AP σ lo N s m fn f a j ρ t) {bs : List UInt8}
     (hn : O.get t.regs O.nrR = O.nums.write)
     (hrd : t.mem.read (O.get t.regs (O.argR 1)) (O.get t.regs (O.argR 2)).toNat = some bs)
-    (cy : Nat) :
+    (hbuf : ∀ i < (O.get t.regs (O.argR 2)).toNat,
+      ¬ C.scr σ lo (A.isa.sp t.regs) (O.get t.regs (O.argR 1) + UInt64.ofNat i)) (cy : Nat) :
     ∃ t', Seg abi ω C σ t cy O.sysSteps t' ∧ O.SysAfter C σ lo t t' t.mem
       (t.world.call ω ⟨"write", [O.get t.regs (O.argR 0)], [bs], []⟩ false).2
       (t.world.call ω ⟨"write", [O.get t.regs (O.argR 0)], [bs], []⟩ false).1 := by
@@ -537,6 +541,7 @@ theorem ExtLaws.sys_write (hE : O.ExtLaws abi C D cnt) (hsel : select D P = .ok 
     (by simp [Abi.trap, Abi.linux, hnr, hn, harg 0 t.regs (by omega), harg 1 t.regs (by omega),
       harg 2 t.regs (by omega), hrd, hE.nums.2.2, Ne.symm hE.nums.2.1, Memory.writeAll, fitOut])
   obtain ⟨t', h1, h2⟩ := hS2 (by simp [World.ask, hT.halted])
+    (by rw [harg 1 t.regs (by omega), harg 2 t.regs (by omega)]; exact hbuf)
   exact ⟨t', h1, h2.pc, h2.mem, by rw [h2.world, World.ask_snd], by rw [h2.res, World.ask_fst_nil],
     h2.ok, h2.keeps⟩
 
@@ -549,7 +554,9 @@ theorem ExtLaws.sys_read (hE : O.ExtLaws abi C D cnt) (hsel : select D P = .ok A
     (hn : O.get t.regs O.nrR = O.nums.read)
     (hw : t.mem.write (O.get t.regs (O.argR 1)) ((fitOut [(O.get t.regs (O.argR 2)).toNat]
       (t.world.ask ω ⟨"read", [O.get t.regs (O.argR 0)], [], [(O.get t.regs (O.argR 2)).toNat]⟩
-        false).1.bytesOut).headD []) = some m') (cy : Nat) :
+        false).1.bytesOut).headD []) = some m')
+    (hbuf : ∀ i < (O.get t.regs (O.argR 2)).toNat,
+      ¬ C.scr σ lo (A.isa.sp t.regs) (O.get t.regs (O.argR 1) + UInt64.ofNat i)) (cy : Nat) :
     ∃ t', Seg abi ω C σ t cy O.sysSteps t' ∧ O.SysAfter C σ lo t t' m'
       (t.world.ask ω ⟨"read", [O.get t.regs (O.argR 0)], [],
         [(O.get t.regs (O.argR 2)).toNat]⟩ false).2
@@ -565,6 +572,52 @@ theorem ExtLaws.sys_read (hE : O.ExtLaws abi C D cnt) (hsel : select D P = .ok A
       rw [fitOut_single]
       simp only [Memory.writeAll, hw, Option.bind_some, Option.map_some])
   exact hS2 (by simp [World.ask, hT.halted])
+    (by rw [harg 1 t.regs (by omega), harg 2 t.regs (by omega)]; exact hbuf)
+
+/-- A byte that a system call made from a related state may write besides its own is below the
+running frame, outside the data region and writable. -/
+theorem _root_.Millipede.Sel.MatchAt.scrAt {C : Conv A} {P : Lin.Prog} {AP : Asm.Prog A}
+    {σ : String → Option UInt64} {lo N : Nat} {s : Lin.State} {m : MState A.isa.Regs} {fn : Lin.Fn}
+    {f : Asm.Fn A} {a : UInt64} {j : Nat} (hM : MatchAt C P AP σ lo N s m fn f a j) {sp y : UInt64}
+    (hsp : sp = A.isa.sp m.regs) (h : C.scr σ lo sp y) :
+    y.toNat < lo + 8 * j ∧ (∀ D, σ memSym = some D → y.toNat < D.toNat ∨ D.toNat + P.mem ≤ y.toNat) ∧
+      m.mem.writable y = true := by
+  rw [hsp, hM.sp] at h; exact hM.scr j y h
+
+/-- A buffer in the data region lies outside the bytes a system call may write besides its own. -/
+theorem _root_.Millipede.Sel.MatchAt.not_scr_data {C : Conv A} {P : Lin.Prog} {AP : Asm.Prog A}
+    {σ : String → Option UInt64} {lo N : Nat} {s : Lin.State} {m : MState A.isa.Regs} {fn : Lin.Fn}
+    {f : Asm.Fn A} {a : UInt64} {j : Nat} (hM : MatchAt C P AP σ lo N s m fn f a j) {sp : UInt64}
+    (hsp : sp = A.isa.sp m.regs) {Dm p l : UInt64} (hDm : σ memSym = some Dm)
+    (hDlo : Dm.toNat + P.mem ≤ lo) (hb : p.toNat + l.toNat ≤ P.mem) :
+    ∀ i < l.toNat, ¬ C.scr σ lo sp (Dm + p + UInt64.ofNat i) := by
+  intro i hi hs
+  have h := (hM.scrAt hsp hs).2.1 Dm hDm
+  have := hM.region.top
+  rw [UInt64.toNat_add, UInt64.toNat_add, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (a := i) (by omega),
+    Nat.mod_eq_of_lt (a := Dm.toNat + p.toNat) (by omega), Nat.mod_eq_of_lt (by omega)] at h
+  omega
+
+/-- A buffer of stack words at or above the running frame lies outside the bytes a system call
+may write besides its own. -/
+theorem _root_.Millipede.Sel.MatchAt.not_scr_stack {C : Conv A} {P : Lin.Prog} {AP : Asm.Prog A}
+    {σ : String → Option UInt64} {lo N : Nat} {s : Lin.State} {m : MState A.isa.Regs} {fn : Lin.Fn}
+    {f : Asm.Fn A} {a : UInt64} {j : Nat} (hM : MatchAt C P AP σ lo N s m fn f a j) {sp : UInt64}
+    (hsp : sp = A.isa.sp m.regs) {k n : Nat} (hjk : j ≤ k) (hk : k < N) (hn : n ≤ 8) :
+    ∀ i < n, ¬ C.scr σ lo sp (wa lo k + UInt64.ofNat i) := by
+  intro i hi hs
+  have h := (hM.scrAt hsp hs).1
+  have := hM.region.top
+  rw [wa_add, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)] at h
+  omega
+
+/-- A buffer of bytes that are not writable lies outside the bytes a system call may write
+besides its own. -/
+theorem _root_.Millipede.Sel.MatchAt.not_scr_ro {C : Conv A} {P : Lin.Prog} {AP : Asm.Prog A}
+    {σ : String → Option UInt64} {lo N : Nat} {s : Lin.State} {m : MState A.isa.Regs} {fn : Lin.Fn}
+    {f : Asm.Fn A} {a : UInt64} {j : Nat} (hM : MatchAt C P AP σ lo N s m fn f a j) {sp y : UInt64}
+    (hsp : sp = A.isa.sp m.regs) (hw : m.mem.writable y = false) : ¬ C.scr σ lo sp y := fun hs => by
+  have := (hM.scrAt hsp hs).2.2; rw [hw] at this; cases this
 
 /-- The bytes that a system call writes besides its own are below the running frame and outside
 the data region, so memory after the call agrees with the call's own memory on the stack words
@@ -582,7 +635,7 @@ theorem _root_.Millipede.Sel.MatchAt.sysMem {C : Conv A} {P : Lin.Prog} {AP : As
   · have := (hM.scr j _ hs).1
     rw [wa_add] at this; simp only [UInt64.toNat_ofNat'] at this
     rw [Nat.mod_eq_of_lt (by omega)] at this; omega
-  · have := (hM.scr j _ hs).2 D hD
+  · have := (hM.scr j _ hs).2.1 D hD
     rw [UInt64.toNat_add] at this; simp only [UInt64.toNat_ofNat'] at this
     have h1 : k % 2 ^ 64 = k := Nat.mod_eq_of_lt (by omega)
     have hDt := D.toNat_lt
@@ -902,7 +955,7 @@ theorem sim_write (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl : a
   obtain ⟨hx, ho, -⟩ := hC.wf
   have hok := hC.sel.ok
   have hne := hE.regs_ne
-  obtain ⟨Dd, hDd, hread, -⟩ := hM.loaded.2 _ (hdata _ List.mem_cons_self)
+  obtain ⟨Dd, hDd, hread, hro⟩ := hM.loaded.2 _ (hdata _ List.mem_cons_self)
   have hb : (O.ld (O.argR 0) o).map O.op ++ O.symA (O.argR 1) (dataSym s.fn s.pc) ++
       ((O.ldAll [(O.argR 2, .imm (UInt64.ofNat bs.length)), (O.nrR, .imm O.nums.write)]).map O.op ++
         O.trapSI :: (O.st x O.res).map O.op) =
@@ -940,7 +993,11 @@ theorem sim_write (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl : a
   have htm : t3.mem = m.mem := by rw [hm3, hm2, hm1]
   obtain ⟨t4, S2, hA⟩ := hE.sys_write hsel hT (bs := bs) (hv3 (O.nrR, .imm O.nums.write) (by simp))
     (by rw [e1, hv3 (O.argR 2, .imm (UInt64.ofNat bs.length)) (by simp), htm]
-        simpa [Nat.mod_eq_of_lt (show bs.length < 2 ^ 64 by omega)] using hread) _
+        simpa [Nat.mod_eq_of_lt (show bs.length < 2 ^ 64 by omega)] using hread)
+    (by rw [e1, hv3 (O.argR 2, .imm (UInt64.ofNat bs.length)) (by simp)]
+        intro i hi
+        have hl : bs.length < 2 ^ 64 := by omega
+        exact hM.not_scr_ro S1.sp (hro i (by simpa [Nat.mod_eq_of_lt hl] using hi))) _
   obtain ⟨hwd, hDk⟩ := hM.sysMem S1.sp hA.mem
   have hn : cnt P fn (.ext "write" false x [.word o, .bytes bs]) =
       ((O.ld (O.argR 0) o ++ pre) ++
@@ -1066,7 +1123,8 @@ theorem sim_writeMem (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl 
     hE.mem_pre hO hl hil (ω := ω) hM hC.sel.ok (ho o (by simp)) (hml p l (by simp)) hDm hmv hC.code c
   obtain ⟨t2, S2, hA⟩ := hE.sys_write hsel hT hn1
     (bs := s.mem.read (p.eval s.frame) (l.eval s.frame).toNat)
-    (by rw [ha1, ha2, hm1]; exact read_data hDR (by have := hM.region.top; omega) _ _ hb) _
+    (by rw [ha1, ha2, hm1]; exact read_data hDR (by have := hM.region.top; omega) _ _ hb)
+    (by rw [ha1, ha2]; exact hM.not_scr_data S1.sp hDm hDlo hb) _
   obtain ⟨hwd, hDk⟩ := hM.sysMem S1.sp hA.mem
   rw [hE.cnt_writeMem _ _ _ _ _ _ _ hmv, ← Nat.add_assoc, ← Nat.add_assoc]
   refine ⟨by have := hE.sys_pos.1; omega, sim_sys hO hl hil hM hC.sel.ok hC.blk hi hx hclob
@@ -1105,7 +1163,8 @@ theorem sim_readMem (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl :
   obtain ⟨mem', hwr, hR', hF, hout⟩ :=
     write_data hDR (by have := hM.region.top; omega) bs (p.eval s.frame) (by omega)
   obtain ⟨t2, S2, hA⟩ := hE.sys_read hsel hT (m' := mem') hn1
-    (by rw [ha0, ha1, ha2, hm1, hw1, hM.world, hq, hbs]; exact hwr) _
+    (by rw [ha0, ha1, ha2, hm1, hw1, hM.world, hq, hbs]; exact hwr)
+    (by rw [ha1, ha2]; exact hM.not_scr_data S1.sp hDm hDlo hb) _
   have hw2 := hA.world
   have hv2 := hA.res
   rw [ha0, ha2, hw1, hM.world, hq] at hw2 hv2
@@ -1161,7 +1220,8 @@ theorem sim_read (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl : as
       exact (hRz.rw (8 * (j + x - C.c) + 0) (by omega)).2)
   obtain ⟨hRb, hFb, hwordb, hrestb, hlowb⟩ := byte_word hRz hk hzb (fitOut_one_le 1 _) hwb
   obtain ⟨t3, S2, hA⟩ := hE.sys_read hsel hT (m' := mb) hn2
-    (by rw [hm2, ha1, ha2, ha0, hv1, hw2, hw1, hM.world]; exact hwb) _
+    (by rw [hm2, ha1, ha2, ha0, hv1, hw2, hw1, hM.world]; exact hwb)
+    (by rw [ha1, ha2]; exact hM.not_scr_stack S1.sp (by omega) hk (by simp)) _
   have hw3 := hA.world
   have hv3 := hA.res
   rw [ha2, ha0, hv1, hw2, hw1, hM.world, UInt64.toNat_one] at hw3 hv3

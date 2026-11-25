@@ -131,8 +131,9 @@ def patch (rt : Rt := {}) (A : Asm.Prog arch) : Asm.Prog arch :=
 `sp` is zero, which is what the start sequence makes true. -/
 def macos : Abi isa := { linux with pageBits := 14, stackTop := Mac.stackTop }
 
-/-- The address of the page of model code that stands for libSystem. -/
-def libBase : UInt64 := 0x7ff800000000
+/-- The address of the page of model code that stands for libSystem. It lies in the 4 GiB that the
+file reserves as `__PAGEZERO`, so the model's pages lie below the image and below the stack. -/
+def libBase : UInt64 := 0xffff8000
 
 /-- The address of the page that holds the model's `errno`, the page after `libPage`. -/
 def errnoAddr : UInt64 := libBase + 0x4000
@@ -146,11 +147,14 @@ def clobber : List Instr :=
   (List.range 17).map (fun k => .mov .z true (BitVec.ofNat 5 (k + 1)) 0x5a5a 0) ++
     [.addReg true true true 31 31 31]
 
-/-- A model function placed at `at`: unless `sp` is a multiple of 16 the model is stuck; then
-`body` runs. The stuck word follows the function. -/
-def aligned (body : List Instr) : List UInt8 :=
-  ([Instr.addImm true false false 9 31 0 false, .bfm false true 9 9 0 3,
-    .cbz true true 9 (BitVec.ofNat 19 (body.length + 1))] ++ body).flatMap bytes ++ stuck
+/-- The instructions of a model function, which branch to the stuck word after the function unless
+`sp` is a multiple of 16 and then run `body`. -/
+def alignedIs (body : List Instr) : List Instr :=
+  [Instr.addImm true false false 9 31 0 false, .bfm false true 9 9 0 3,
+    .cbz true true 9 (BitVec.ofNat 19 (body.length + 1))] ++ body
+
+/-- The bytes of a model function, `alignedIs body` followed by the stuck word. -/
+def aligned (body : List Instr) : List UInt8 := (alignedIs body).flatMap bytes ++ stuck
 
 /-- `adr d, errno` at instruction `k` of the model function at `libBase + 512 n`. -/
 def adrErrno (n k : Nat) (d : Reg) : Instr :=
@@ -159,17 +163,23 @@ def adrErrno (n k : Nat) (d : Reg) : Instr :=
 /-- `write(fd, buf, n)` or `read` (Linux number `nr`, model function `n`): the Linux call; when it
 returns an error word `-e`, `errno` becomes `e` and the result `-1`; then the registers the
 convention lets a callee change get a fixed value, and the function returns. -/
-def fileIo (n : Nat) (nr : BitVec 16) : List UInt8 :=
-  aligned ([.mov .z true 8 nr 0, .svc 0, .addImm true false true 31 0 4095 false,
+def fileIoBody (n : Nat) (nr : BitVec 16) : List Instr :=
+  [.mov .z true 8 nr 0, .svc 0, .addImm true false true 31 0 4095 false,
     .addReg true true false 9 31 0, adrErrno n 7 10, .ldr .w 11 (.uimm 10 0),
     .csel .csel true 11 9 11 .cs, .str .w 11 (.uimm 10 0), .mov .n true 9 0 0,
-    .csel .csel true 0 9 0 .cs] ++ clobber ++ [.ret 30])
+    .csel .csel true 0 9 0 .cs] ++ clobber
+
+/-- The bytes of `write` or `read`. -/
+def fileIo (n : Nat) (nr : BitVec 16) : List UInt8 := aligned (fileIoBody n nr ++ [.ret 30])
 
 /-- `_exit(code)`: the Linux call `exit(x0)`, after which the model is stuck. -/
 def exitFn : List UInt8 := aligned [.mov .z true 8 93 0, .svc 0]
 
 /-- `__error()`: the address of `errno`. -/
-def errorFn : List UInt8 := ([adrErrno 3 0 0] ++ clobber ++ [Instr.ret 30]).flatMap bytes
+def errorBody : List Instr := [adrErrno 3 0 0] ++ clobber
+
+/-- The bytes of `__error`. -/
+def errorFn : List UInt8 := (errorBody ++ [Instr.ret 30]).flatMap bytes
 
 /-- The model functions in the order of the imports, `write`, `read`, `_exit` and `__error`,
 each at a multiple of 512 bytes from `libBase`. -/

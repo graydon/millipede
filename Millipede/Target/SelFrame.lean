@@ -179,10 +179,11 @@ structure MatchAt (s : Lin.State) (m : MState A.isa.Regs) (fn : Lin.Fn) (f : Asm
   syms : ∀ g ∈ AP.funs, ∀ b, σ g.name = some b → C.fnAddr b
   regOk : C.regOk σ m.regs
   sys : C.sys m.mem
-  /-- A system call made with `sp` at stack word `i` writes its extra bytes below that word and
-  outside the data region. -/
+  /-- A system call made with `sp` at stack word `i` writes its extra bytes below that word,
+  outside the data region and where memory is writable, so never in the program's constants. -/
   scr : ∀ i y, C.scr σ lo (wa lo i) y → y.toNat < lo + 8 * i ∧
-    ∀ D, σ memSym = some D → y.toNat < D.toNat ∨ D.toNat + P.mem ≤ y.toNat
+    (∀ D, σ memSym = some D → y.toNat < D.toNat ∨ D.toNat + P.mem ≤ y.toNat) ∧
+    m.mem.writable y = true
 
 /-- `sp` is within the static stack bound below the top of the stack region. -/
 def SpBound (x : MState A.isa.Regs) : Prop := (wa lo N - A.isa.sp x.regs).toNat ≤ P.stackBytes C.φ
@@ -194,6 +195,21 @@ variable {A : Asm.Arch} {C : Conv A} {P : Lin.Prog} {AP : Asm.Prog A}
 
 theorem calleeFrame_eq {g : Nat} {fn : Lin.Fn} (h : P.funs[g]? = some fn) : calleeFrame P g = fn.frame := by
   simp [calleeFrame, h]
+
+/-- Stores keep which bytes are writable. -/
+theorem writable_frame {m m' : Memory} (h : Memory.Frame m m') (a : UInt64) :
+    m'.writable a = m.writable a := by
+  simp [Memory.writable, Memory.permAt, Memory.page, h.1, h.2.1]
+
+/-- The bytes a system call may write besides its own stay where they were across stores. -/
+theorem scr_frame {m m' : Memory}
+    (h : ∀ i y, C.scr σ lo (wa lo i) y → y.toNat < lo + 8 * i ∧
+      (∀ D, σ memSym = some D → y.toNat < D.toNat ∨ D.toNat + P.mem ≤ y.toNat) ∧
+      m.writable y = true) (hF : Memory.Frame m m') :
+    ∀ i y, C.scr σ lo (wa lo i) y → y.toNat < lo + 8 * i ∧
+      (∀ D, σ memSym = some D → y.toNat < D.toNat ∨ D.toNat + P.mem ≤ y.toNat) ∧
+      m'.writable y = true := fun i y hy =>
+  ⟨(h i y hy).1, (h i y hy).2.1, (writable_frame hF y).trans (h i y hy).2.2⟩
 
 /-- `LocsOk` depends on the view only below `k + c`. -/
 theorem locsOk_view {k c : Nat} {rv rv' : RegView} {m : Memory} {j F : Nat} {fr : Flat.Frame}
@@ -425,7 +441,7 @@ theorem matchAt_local (hM : MatchAt C P AP σ lo N s m fn f a j)
   have hfr := calleeFrame_eq hM.hfn
   have hdepth : s'.depth C.φ P = s.depth C.φ P := by simp [Lin.State.depth, hfn, hst]
   refine ⟨hw, hh, hwx, loaded_frame hM.loaded hM.wx hF, hR, hfn ▸ hM.hfn, hfn ▸ hM.hf, hM.addr,
-    hM.ok, hpc, hrip, hsp, ?_, by rw [hdepth]; exact hM.depth, by rw [hfn, hst]; exact hM.chain, hD, hM.syms, hB, C.sys_frame _ _ hM.sys hF, hM.scr⟩
+    hM.ok, hpc, hrip, hsp, ?_, by rw [hdepth]; exact hM.depth, by rw [hfn, hst]; exact hM.chain, hD, hM.syms, hB, C.sys_frame _ _ hM.sys hF, scr_frame hM.scr hF⟩
   rw [hfn, hst]
   exact frames_update hM.frames (hfr ▸ hS) (hfr ▸ hsave) (hfr ▸ hc) (hfr ▸ hreg)
 
@@ -515,7 +531,7 @@ theorem matchAt_call (hM : MatchAt C P AP σ lo N s m fn f a j) {g : Nat} {args 
       (hfr ▸ hreg), ?_,
     ⟨Lin.need_call C.φ P s.fn fn hM.hfn g args d (List.mem_of_getElem? hi) hg, hM.chain⟩,
     dataOk_keep (by have := hR.top; omega) hM.data hF hlow, hM.syms, hB,
-    C.sys_frame _ _ hM.sys hF, hM.scr⟩
+    C.sys_frame _ _ hM.sys hF, scr_frame hM.scr hF⟩
   · rw [hfr] at hx; rw [hfn]
     simp only [savedFrame]
     cases hk : keep x
@@ -599,7 +615,7 @@ theorem matchAt_ret (hM : MatchAt C P AP σ lo N s m fn f a j) {act : Lin.Act}
       (fun x h1 h2 => by rw [hfr] at h1; exact (hreg x h1 h2).trans (hv₀ x h2).symm), ?_,
     by have := hM.chain; rw [hst] at this; exact this.2,
     dataOk_keep (by have := hR.top; omega) hM.data hF hlow, hM.syms, hB,
-    C.sys_frame _ _ hM.sys hF, hM.scr⟩
+    C.sys_frame _ _ hM.sys hF, scr_frame hM.scr hF⟩
   have hd := hM.depth
   simp only [Lin.State.depth, hst, List.map_cons, List.sum_cons, Lin.Prog.frameBytes,
     hM.hfn] at hd ⊢
