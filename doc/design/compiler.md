@@ -167,9 +167,10 @@ address plus offset as the index (`Options.memBase`; off, every access computes 
 into a scratch register). The proof carries the base register as an invariant of the relation
 (`Conv.regOk` in `MatchAt`), kept by every straight-line instruction (`StraightC`). A forward jump whose target the code
 reaches by falling through ticks, moves of a location to itself and other such jumps is selected
-as no code (`Sel.jumpSilent`, `Options.jumps`). A system call is selected as the target's trap instruction alone. The shared proof of the extern
-calls (`Sel.Ops.SysRun`) also admits straight-line code after the trap that turns the system's
-answer into the Linux one, which no target emits.
+as no code (`Sel.jumpSilent`, `Options.jumps`). A system call is selected as the target's trap, which on Linux is one instruction. The shared proof
+of the extern calls takes the trap as a run of the machine from the call site to the next
+instruction (`Sel.Ops.SysCall`), so a target may make it a call of a routine that calls library
+code.
 
 The budget check counts the machine instructions that the selected code can execute in each
 reactor step and compares them with the cost model of the target. A program whose code would

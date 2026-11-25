@@ -34,7 +34,7 @@ theorem x64_init {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog X64.a
     ∃ σ lo N, X64.Init k c P A σ lo N (img.init X64.linux) := by
   have st := Sel.link_start X64.asmLaws ha hk X64.linux hpg.symm htop.symm (by rw [hpg]; decide)
     (by rw [htop]; decide)
-  obtain ⟨hmain, hml, _, hfk⟩ := Sel.select_spec (X64.select_ok hs)
+  obtain ⟨hmain, hml, _, hfk, -⟩ := Sel.select_spec (X64.select_ok hs)
   refine ⟨_, _, _, ⟨st.world, st.wx, loaded_ren x64_renLaws st.loaded, st.region, ?_, ?_,
     fun fn hfn x hx => ?_, hsz ▸ st.size, bssAt_ren st.bss, fun b hb D hD => ?_, fun r hr => ?_⟩⟩
   · obtain ⟨fn, hfn⟩ : ∃ fn, P.funs[P.main]? = some fn := ⟨_, List.getElem?_eq_getElem hml⟩
@@ -65,7 +65,7 @@ theorem a64_init {k c : Nat} {P : Lin.Prog} {A : Asm.Prog A64.arch} {D : Sel.Sel
     ∃ σ lo N, A64.Init P A σ lo N k c (img.init A64.linux) := by
   have st := Sel.link_start A64.asm_laws ha hk A64.linux hpg.symm htop.symm (by rw [hpg]; decide)
     (by rw [htop]; decide)
-  obtain ⟨-, hml, _, hfk⟩ := Sel.select_spec hs
+  obtain ⟨-, hml, _, hfk, -⟩ := Sel.select_spec hs
   have hpg' : A64.linux.pageBits = 16 := rfl
   refine ⟨_, _, _, ⟨st.world, st.wx, loaded_ren a64_renLaws st.loaded, st.region, ?_,
     fun f hf a h => ?_, st.top.symm, ?_, ?_, fun fn hfn x hx => ?_, hsz ▸ st.size, bssAt_ren st.bss,

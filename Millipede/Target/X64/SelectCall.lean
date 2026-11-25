@@ -143,7 +143,7 @@ theorem sim_entry (hsel : select k c P mb = .ok A) {ω : Oracle} {m₀ : State}
         some (m₁, cy + (1 + (entryBase mb).length)) ∧ MatchAt k c mb P A σ lo N P.init m₁ fn f a j ∧
       RunAll ω (fun x => x.regs.gpr .rsp = m₀.regs.gpr .rsp ∨ x.regs.gpr .rsp = m₁.regs.gpr .rsp)
         (m₀, cy) (1 + (entryBase mb).length) := by
-  obtain ⟨hmain, hml, _, hk⟩ := Sel.select_spec (select_ok hsel)
+  obtain ⟨hmain, hml, _, hk, -⟩ := Sel.select_spec (select_ok hsel)
   obtain ⟨fn, hfn⟩ : ∃ fn, P.funs[P.main]? = some fn := ⟨_, List.getElem?_eq_getElem hml⟩
   obtain ⟨f, hf, hsf⟩ := hk P.main fn hfn
   obtain ⟨f', hf', hσ⟩ := hI.entry
@@ -193,7 +193,7 @@ theorem sim_entry (hsel : select k c P mb = .ok A) {ω : Oracle} {m₀ : State}
     by rw [hmem]; exact hI.loaded, by rw [hmem]; exact hI.region, hfn, hf, hσ, trivial,
     Nat.zero_le _, ?_, hsp, ?_, ?_, rfl,
     by rw [hmem]; exact dataOk_init (Sel.select_bss (select_ok hsel)) hI.bss hI.below, fun _ _ _ _ => trivial,
-    fun hm D hD => hb2 hm D (by simpa [Asm.Fn.refAddr] using hD)⟩
+    fun hm D hD => hb2 hm D (by simpa [Asm.Fn.refAddr] using hD), trivial, fun _ _ h => h.elim⟩
   · show m₂.regs.rip = m₀.regs.rip + UInt64.ofNat (f.labelOff 0)
     rw [hrip2]
     simp only [Asm.Fn.labelOff, hsf.entry, Asm.blocksOff, Nat.add_zero, selector, hW]

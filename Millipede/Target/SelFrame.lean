@@ -72,6 +72,14 @@ structure Conv (A : Asm.Arch) where
   regOk : (String → Option UInt64) → A.isa.Regs → Prop := fun _ _ => True
   next_gt : ∀ F, frameW k c F < next F
   last_ge : ∀ F, frameW k c F ≤ last F
+  /-- An invariant of memory that system calls rely on, such as library code at a fixed address.
+  It speaks only of permissions and of bytes that are not writable, so stores keep it. -/
+  sys : Memory → Prop := fun _ => True
+  sys_frame : ∀ m m', sys m → Memory.Frame m m' → sys m' := by intros; trivial
+  /-- The bytes that a system call made with stack pointer `sp` may write besides those the call
+  itself writes, given the symbol map and the base `lo` of the stack region, such as the region
+  where a routine saves registers. -/
+  scr : (String → Option UInt64) → Nat → UInt64 → UInt64 → Prop := fun _ _ _ _ => False
 
 /-- An instruction that falls through, keeps the stack pointer and keeps the register invariant
 `C.regOk`. -/
@@ -170,6 +178,11 @@ structure MatchAt (s : Lin.State) (m : MState A.isa.Regs) (fn : Lin.Fn) (f : Asm
   data : DataOk P σ lo m.mem s.mem
   syms : ∀ g ∈ AP.funs, ∀ b, σ g.name = some b → C.fnAddr b
   regOk : C.regOk σ m.regs
+  sys : C.sys m.mem
+  /-- A system call made with `sp` at stack word `i` writes its extra bytes below that word and
+  outside the data region. -/
+  scr : ∀ i y, C.scr σ lo (wa lo i) y → y.toNat < lo + 8 * i ∧
+    ∀ D, σ memSym = some D → y.toNat < D.toNat ∨ D.toNat + P.mem ≤ y.toNat
 
 /-- `sp` is within the static stack bound below the top of the stack region. -/
 def SpBound (x : MState A.isa.Regs) : Prop := (wa lo N - A.isa.sp x.regs).toNat ≤ P.stackBytes C.φ
@@ -412,7 +425,7 @@ theorem matchAt_local (hM : MatchAt C P AP σ lo N s m fn f a j)
   have hfr := calleeFrame_eq hM.hfn
   have hdepth : s'.depth C.φ P = s.depth C.φ P := by simp [Lin.State.depth, hfn, hst]
   refine ⟨hw, hh, hwx, loaded_frame hM.loaded hM.wx hF, hR, hfn ▸ hM.hfn, hfn ▸ hM.hf, hM.addr,
-    hM.ok, hpc, hrip, hsp, ?_, by rw [hdepth]; exact hM.depth, by rw [hfn, hst]; exact hM.chain, hD, hM.syms, hB⟩
+    hM.ok, hpc, hrip, hsp, ?_, by rw [hdepth]; exact hM.depth, by rw [hfn, hst]; exact hM.chain, hD, hM.syms, hB, C.sys_frame _ _ hM.sys hF, hM.scr⟩
   rw [hfn, hst]
   exact frames_update hM.frames (hfr ▸ hS) (hfr ▸ hsave) (hfr ▸ hc) (hfr ▸ hreg)
 
@@ -501,7 +514,8 @@ theorem matchAt_call (hM : MatchAt C P AP σ lo N s m fn f a j) {g : Nat} {args 
         by rw [hfr]; simpa using hra⟩ hkeep (fun x hx => ?_) (fun x hx hx' => ?_)
       (hfr ▸ hreg), ?_,
     ⟨Lin.need_call C.φ P s.fn fn hM.hfn g args d (List.mem_of_getElem? hi) hg, hM.chain⟩,
-    dataOk_keep (by have := hR.top; omega) hM.data hF hlow, hM.syms, hB⟩
+    dataOk_keep (by have := hR.top; omega) hM.data hF hlow, hM.syms, hB,
+    C.sys_frame _ _ hM.sys hF, hM.scr⟩
   · rw [hfr] at hx; rw [hfn]
     simp only [savedFrame]
     cases hk : keep x
@@ -584,7 +598,8 @@ theorem matchAt_ret (hM : MatchAt C P AP σ lo N s m fn f a j) {act : Lin.Act}
     frames_update hFr' (hfr ▸ hL) (hfr ▸ hsave) (hfr ▸ hc)
       (fun x h1 h2 => by rw [hfr] at h1; exact (hreg x h1 h2).trans (hv₀ x h2).symm), ?_,
     by have := hM.chain; rw [hst] at this; exact this.2,
-    dataOk_keep (by have := hR.top; omega) hM.data hF hlow, hM.syms, hB⟩
+    dataOk_keep (by have := hR.top; omega) hM.data hF hlow, hM.syms, hB,
+    C.sys_frame _ _ hM.sys hF, hM.scr⟩
   have hd := hM.depth
   simp only [Lin.State.depth, hst, List.map_cons, List.sum_cons, Lin.Prog.frameBytes,
     hM.hfn] at hd ⊢
@@ -615,7 +630,7 @@ theorem ctx_of {asm : Asm.Assembler A} (hl : asm.Laws) (hsel : select D P = .ok 
     {s : Lin.State} {m : MState A.isa.Regs} {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64} {j : Nat}
     (hM : MatchAt C P AP σ lo N s m fn f a j) {ins : Lin.Instr} (hi : fn.code[s.pc]? = some ins) :
     ∃ b, Ctx D P AP σ s m fn f a ins b := by
-  obtain ⟨_, _, _, hk⟩ := select_spec hsel
+  obtain ⟨_, _, _, hk, -⟩ := select_spec hsel
   obtain ⟨f', hf', hsf⟩ := hk s.fn fn hM.hfn
   rw [hM.hf] at hf'; cases hf'
   obtain ⟨d, hc, hd⟩ := hsf.code
@@ -636,7 +651,7 @@ theorem block_at {asm : Asm.Assembler A} (hl : asm.Laws) (hsel : select D P = .o
     {ins : Lin.Instr} (hi : fa.code[p]? = some ins) :
     ∃ b d, fc.blocks[p]? = some b ∧ D.instr P g p fa ins = .ok (b, d) ∧
       SeqAt m (fc.refAddr σ addr) (addr + UInt64.ofNat (fc.labelOff p)) b ∧ SelFn D P g fa fc AP.data := by
-  obtain ⟨_, _, _, hk⟩ := select_spec hsel
+  obtain ⟨_, _, _, hk, -⟩ := select_spec hsel
   obtain ⟨f', hf', hsf⟩ := hk g fa hfa
   rw [hfc] at hf'; cases hf'
   obtain ⟨d, hc, -⟩ := hsf.code
@@ -650,9 +665,33 @@ end Ctx
 
 /-! ## Straight-line blocks -/
 
-/-- A block of straight-line code that runs from a related state to a state whose locations hold
-the next Lin state's frame, with the words above the frame and the data region as required, is
-matched. The machine reaches the next label in a related state and keeps `sp` throughout. -/
+/-- A run of `n` machine steps that keeps `sp` from a related state to a state at the next label
+whose locations hold the next Lin state's frame, with the words above the frame and the data
+region as required, is matched. The run changes memory only by stores and keeps the register
+invariant. -/
+theorem sim_leg {abi : Abi A.isa}
+    {ω : Oracle} {s s' : Lin.State} {m m' : MState A.isa.Regs} {fn : Lin.Fn} {f : Asm.Fn A}
+    {a : UInt64} {j : Nat} (hM : MatchAt C P AP σ lo N s m fn f a j) {b : List A.SInstr}
+    (hblk : f.blocks[s.pc]? = some b) (hlt : s.pc < fn.code.length) {c n : Nat}
+    (hL : Leg abi ω (fun x => A.isa.sp x.regs = A.isa.sp m.regs) m c n m')
+    (hF : Memory.Frame m.mem m'.mem)
+    (hpc' : A.isa.pc m'.regs = a + UInt64.ofNat (f.labelOff s.pc) + UInt64.ofNat (Asm.seqSize A b))
+    (hB : C.regOk σ m'.regs)
+    (hw : m'.world = s'.world) (hh : s'.world.halted = false) (hfn : s'.fn = s.fn)
+    (hst : s'.stack = s.stack) (hpc : s'.pc = s.pc + 1)
+    (hS : LocsOk lo C.k C.c (C.reg m'.regs) m'.mem j fn.frame s'.frame)
+    (hsave : ∀ x, x < min C.k fn.frame → word m'.mem lo (j + x) = word m.mem lo (j + x))
+    (hc : ∀ k, j + frameW C.k C.c fn.frame ≤ k → k < N → word m'.mem lo k = word m.mem lo k)
+    (hreg : ∀ x, fn.frame ≤ x → x < C.k → C.reg m'.regs x = C.reg m.regs x)
+    (hD : DataOk P σ lo m'.mem s'.mem) :
+    MatchAt C P AP σ lo N s' m' fn f a j := by
+  have hsp : A.isa.sp m'.regs = A.isa.sp m.regs := hL.all _ (Nat.le_refl _) _ hL.run
+  refine matchAt_local hM hfn hst hw hh (hF.wxorx hM.wx) hF (region_frame hM.region hF)
+    (by rw [hpc]; omega) ?_ (hsp.trans hM.sp) hS hsave hc hreg hD hB
+  rw [hpc', hpc, labelOff_succ f hblk, UInt64.ofNat_add, UInt64.add_assoc]
+
+/-- `sim_leg` for a block of straight-line code: the machine reaches the next label in a related
+state and keeps `sp` throughout. -/
 theorem sim_straight {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.Laws) {abi : Abi A.isa}
     {ω : Oracle} {s s' : Lin.State} {m m' : MState A.isa.Regs} {fn : Lin.Fn} {f : Asm.Fn A}
     {a : UInt64} {j : Nat} (hM : MatchAt C P AP σ lo N s m fn f a j) {b : List A.SInstr}
@@ -672,11 +711,10 @@ theorem sim_straight {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.Laws) 
     (M abi).run ω (m, c) is.length = some (m', c + is.length) ∧
       MatchAt C P AP σ lo N s' m' fn f a j ∧
       RunAll abi ω (fun x => A.isa.sp x.regs = A.isa.sp m.regs) (m, c) is.length := by
-  obtain ⟨hrun', hF, hwx', hpc', hall⟩ :=
+  obtain ⟨hrun', hF, -, hpc', hall⟩ :=
     run_straight (abi := abi) hil c hM.wx he (by rw [hM.rip]; exact hcode) (fun i h => (hs i h).1) hrun
-  have hsp : A.isa.sp m'.regs = A.isa.sp m.regs := hall _ (Nat.le_refl _) _ hrun'
-  refine ⟨hrun', matchAt_local hM hfn hst hw hh hwx' hF (region_frame hM.region hF)
-    (by rw [hpc]; omega) ?_ (hsp.trans hM.sp) hS hsave hc hreg hD (runIs_regOk hs hrun hM.regOk), hall⟩
-  rw [hpc', hM.rip, hpc]; exact next_pc hl hblk hr he
+  refine ⟨hrun', sim_leg hM hblk hlt ⟨hrun', hall⟩ hF ?_ (runIs_regOk hs hrun hM.regOk) hw hh hfn
+    hst hpc hS hsave hc hreg hD, hall⟩
+  rw [hpc', hM.rip, (Asm.resolveAt_size hl _ _ _ _ hr he).1]
 
 end Millipede.Sel

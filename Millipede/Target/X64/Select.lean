@@ -617,7 +617,7 @@ def selOps (k c : Nat) (mb : Sel.Flags) : Sel.Ops arch where
   nrR := .rax
   argR := sysArg
   res := .rax
-  trap := .syscall
+  trapSI := .op .syscall
   mv d r := [.movRR d r]
   symA r ds := [.lea r (.sym ds)]
   symLen := 1
@@ -787,7 +787,7 @@ def selectFast (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) : Except String
   funext k c P mb
   simp only [select, selectFast]
   congr 2
-  exact Sel.select_congr (fun i fn hfn pc ins => (selInstrArr_eq k c mb _ hfn pc ins).symm) rfl rfl
+  exact Sel.select_congr (fun i fn hfn pc ins => (selInstrArr_eq k c mb _ hfn pc ins).symm) rfl rfl rfl rfl
 
 /-- The number of preserved register locations `compile` uses on x64 by default, the one that
 executes the fewest instructions in measurement. -/

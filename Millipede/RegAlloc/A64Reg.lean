@@ -260,7 +260,7 @@ def selOps (k c : Nat) (mb : Bool) : Sel.Ops arch where
   nrR := 8
   argR i := BitVec.ofNat 5 i
   res := 0
-  trap := .svc 0
+  trapSI := .op (.svc 0)
   mv d r := [mv d r]
   symA := symAddr
   symLen := 2
@@ -464,7 +464,7 @@ def selectFast (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) : Except String
   funext k c P mb
   simp only [select, selectFast]
   congr 1
-  exact Sel.select_congr (fun i fn hfn pc ins => (selInstrArr_eq k c mb _ hfn pc ins).symm) rfl rfl
+  exact Sel.select_congr (fun i fn hfn pc ins => (selInstrArr_eq k c mb _ hfn pc ins).symm) rfl rfl rfl rfl
 
 /-- `instrs` with `far` for `farProg P`, the frames and returned words of a call's callee and
 caller taken from the arrays `frs` and `rls`, and whether a jump is silent from the tick prefixes

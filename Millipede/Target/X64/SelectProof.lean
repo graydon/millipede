@@ -1904,8 +1904,16 @@ theorem emit_eq (k c : Nat) : (selOps k c mb).emit = emit k c := by
   funext p; rcases p with ⟨d | d, r | r⟩ <;> rfl
 
 theorem memTail_eq (k c : Nat) (n : UInt64) (x : Nat) (o l : Operand) :
-    (selOps k c mb).memTail (k + c) n x o l = memTail k c n x o l := by
-  simp only [Sel.Ops.memTail, memTail, emit_eq]; rfl
+    ((selOps k c mb).memMv (k + c) n o l).map (· ++ [.syscall] ++ stTo k c x .rax) =
+      memTail k c n x o l := by
+  simp only [Sel.Ops.memMv, memTail, emit_eq, Option.map_map]; rfl
+
+theorem sel_memMv {k c : Nat} {n : UInt64} {x : Nat} {o l : Operand} {tl : List Instr}
+    (h : memTail k c n x o l = some tl) : ∃ mv, (selOps k c mb).memMv (k + c) n o l = some mv ∧
+      ops tl = mv.map SI.op ++ (selOps k c mb).trapSI :: (stTo k c x .rax).map SI.op := by
+  rw [← memTail_eq (mb := mb)] at h
+  obtain ⟨mv, h1, rfl⟩ := Option.map_eq_some_iff.1 h
+  exact ⟨mv, h1, by simp [ops, selOps]⟩
 
 /-- The code of a `write` or `read` of a buffer is the data address and `memTail`. -/
 theorem sel_memTail {k c : Nat} {P : Lin.Prog} {i pc : Nat} {fn : Lin.Fn} {x : Nat}
@@ -1935,12 +1943,14 @@ theorem straightC_syscall {k c : Nat} {ω : Oracle} :
 
 /-- x64's system calls satisfy the shared laws for any `k ≤ 6` register locations. -/
 theorem selOps_ext {k c : Nat} (hk : KC k c) :
-    (selOps k c mb).ExtLaws linux (conv k c mb) (selector k c mb lvo) (fun P => instrs k c mb lvo P 0 0) [] where
+    (selOps k c mb).ExtLaws linux (conv k c mb) (selector k c mb lvo) (fun P => instrs k c mb lvo P 0 0) where
   linux := ⟨12, 0x7ffffffff000, _, ⟨fun r => r.gpr .rax, fun i r => r.gpr (sysArg i),
     fun v r => r.set .rax v⟩, rfl, fun _ => rfl, fun _ _ _ => rfl,
-    Sel.Ops.SysRun.one (fun _ _ => by simp [selOps]) (fun _ => straightC_syscall) fun ω t t' _ h => by
+    Sel.Ops.SysCall.one asmLaws laws (i := .syscall) rfl (fun _ _ => rfl) rfl rfl
+      (fun _ _ => by simp [selOps]) (fun _ => straightC_syscall) fun ω t t' _ h => by
       obtain ⟨t'', h1, h2, h3, h4, h5⟩ := ops_run_trap ω t t' h
       exact ⟨t'', h1, h2, h3, h4, trivial, fun z _ _ => h5 k z⟩⟩
+  sys_pos := ⟨Nat.one_pos, Nat.one_pos⟩
   nums := by simp only [selOps]; decide
   r1_sys := show Reg.rcx ∉ [Reg.rax, .rdi, .rsi, .rdx, .rax] by decide
   nodup := show [Reg.rax, .rdi, .rsi, .rdx].Nodup by decide
@@ -1958,8 +1968,6 @@ theorem selOps_ext {k c : Nat} (hk : KC k c) :
     match i, hi with | 0, _ | 1, _ | 2, _ => exact ⟨by decide, fun _ => by decide⟩
   st_res := trivial
   st_rd := trivial
-  straight_trap _ i hi := by
-    obtain rfl : i = _ := List.mem_singleton.1 hi; exact straightC_syscall
   straight_mv _ d _ hd := by
     exact scw fun i hi => by
       rw [List.mem_singleton.1 hi]; exact ⟨nofun, rfl, fun r' h => wr1 hd r' (by simpa [Instr.writes] using h)⟩
@@ -1995,29 +2003,35 @@ theorem selOps_ext {k c : Nat} (hk : KC k c) :
       refine ⟨by assumption, rfl, ?_⟩
       simp [Sel.Ops.ldAll, selOps, ops, sysArg, ldTo, ldI, LinuxNums.x64]
     · cases h
-  cnt_write P fn x o bs := by simp [instrs, Sel.Ops.ldAll, selOps, sysArg, ldTo, ldI]
+  cnt_write P fn x o bs := by simp [instrs, Sel.Ops.ldAll, selOps, sysArg, ldTo, ldI]; omega
   sel_writeMem P i pc fn x o p l b d h := by
     obtain ⟨tl, h1, rfl, rfl⟩ := (sel_memTail (lvo := lvo) (mb := mb) (P := P) (i := i) (pc := pc) (fn := fn)
       (Or.inl ⟨rfl, rfl, rfl⟩)).1 h
-    exact ⟨tl, (memTail_eq k c _ x o l).trans h1, by rw [memA_eq (mb := mb)]; rfl, rfl⟩
+    obtain ⟨mv, h2, h3⟩ := sel_memMv h1
+    exact ⟨mv, h2, by rw [memA_eq (mb := mb), h3]; rfl, rfl⟩
   sel_readMem P i pc fn x o p l b d h := by
     obtain ⟨tl, h1, rfl, rfl⟩ := (sel_memTail (lvo := lvo) (mb := mb) (P := P) (i := i) (pc := pc) (fn := fn)
       (Or.inr ⟨rfl, rfl, rfl⟩)).1 h
-    exact ⟨tl, (memTail_eq k c _ x o l).trans h1, by rw [memA_eq (mb := mb)]; rfl, rfl⟩
-  cnt_writeMem P fn x o p l is h := by
+    obtain ⟨mv, h2, h3⟩ := sel_memMv h1
+    exact ⟨mv, h2, by rw [memA_eq (mb := mb), h3]; rfl, rfl⟩
+  cnt_writeMem P fn x o p l mv h := by
     have e := (sel_memTail (lvo := none) (mb := mb) (k := k) (c := c) (P := P) (i := 0) (pc := 0) (fn := fn)
-      (x := x) (p := p) (Or.inl ⟨rfl, rfl, rfl⟩)).2 ⟨is, (memTail_eq k c _ x o l).symm.trans h, rfl, rfl⟩
+      (x := x) (p := p) (Or.inl ⟨rfl, rfl, rfl⟩)).2 ⟨mv ++ [.syscall] ++ stTo k c x .rax,
+        by rw [← memTail_eq (mb := mb), show (selOps k c mb).memMv (k + c) 1 o l = some mv from h]; rfl,
+        rfl, rfl⟩
     show (match selInstr k c mb none P 0 0 fn _ with | .ok (b, _) => b.length | .error _ => 0) = _
-    rw [e]; show (memAddrR k c mb p 0 ++ ops is).length = _
+    rw [e]; show (memAddrR k c mb p 0 ++ ops (mv ++ [.syscall] ++ stTo k c x .rax)).length = _
     rw [List.length_append, ← memA_eq (mb := mb)]
-    simp [Sel.Ops.memA, Sel.Ops.memLen, ops]; rfl
-  cnt_readMem P fn x o p l is h := by
+    simp [Sel.Ops.memA, Sel.Ops.memLen, ops, selOps]; omega
+  cnt_readMem P fn x o p l mv h := by
     have e := (sel_memTail (lvo := none) (mb := mb) (k := k) (c := c) (P := P) (i := 0) (pc := 0) (fn := fn)
-      (x := x) (p := p) (Or.inr ⟨rfl, rfl, rfl⟩)).2 ⟨is, (memTail_eq k c _ x o l).symm.trans h, rfl, rfl⟩
+      (x := x) (p := p) (Or.inr ⟨rfl, rfl, rfl⟩)).2 ⟨mv ++ [.syscall] ++ stTo k c x .rax,
+        by rw [← memTail_eq (mb := mb), show (selOps k c mb).memMv (k + c) 0 o l = some mv from h]; rfl,
+        rfl, rfl⟩
     show (match selInstr k c mb none P 0 0 fn _ with | .ok (b, _) => b.length | .error _ => 0) = _
-    rw [e]; show (memAddrR k c mb p 0 ++ ops is).length = _
+    rw [e]; show (memAddrR k c mb p 0 ++ ops (mv ++ [.syscall] ++ stTo k c x .rax)).length = _
     rw [List.length_append, ← memA_eq (mb := mb)]
-    simp [Sel.Ops.memA, Sel.Ops.memLen, ops]; rfl
+    simp [Sel.Ops.memA, Sel.Ops.memLen, ops, selOps]; omega
   sel_read P i pc fn x o b d h := by
     change selInstr k c mb lvo P i pc fn (.ext "read" false x [.word o, .out 1]) = _ at h
     simp only [selInstr] at h
@@ -2027,7 +2041,7 @@ theorem selOps_ext {k c : Nat} (hk : KC k c) :
       simp only [Except.ok.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
       exact ⟨by simpa using hx, rfl, by simp [selOps, ops, stTo, hx]; rfl⟩
-  cnt_read P fn x o := rfl
+  cnt_read P fn x o := by simp [instrs, selOps, sysArg, stTo, rdPre, rdFix]; omega
 
 /-! ## Jumps and branches (`Sel.Ops.BrLaws`) -/
 

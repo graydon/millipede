@@ -27,7 +27,7 @@ dispatch on the instruction, so this module states the cases and does the dispat
 * `Cases` has one `StepOkAt` field for each kind of instruction, together with what the dispatch
   needs of the selector: a `tick` has an empty block, and every extern call it selects has one of
   the five accepted shapes. `Cases.step` proves the law `SimPkg.Laws.step` from them.
-* `sim_straight_kill` is `sim_straight` for a block that destroys the locations of the
+* `sim_leg_kill` is `sim_leg` for a block that destroys the locations of the
   convention's clobber set: the machine is matched to the next Lin state with those locations,
   dead there by the clobber check, reading what the machine holds (`killFrame`).
 * `pkg` is the package of an ISA, in which the machine is related at the ISA's convention to a
@@ -418,20 +418,19 @@ theorem R_killFrame (hclob : ClobOk C P)
   · have : killFrame C P ins lo m j fr = fr := funext fun y => by simp [killFrame, hnil]
     rw [this]; exact (RegAlloc.Live.flex P).refl _
 
-/-- A block of straight-line code that destroys the locations of `C.kill ins`: when the clobber
-check holds and the machine's locations hold the next Lin state's frame at every location the
-block does not destroy or defines, the machine is matched to a state related to the next Lin state
-up to dead locations. -/
-theorem sim_straight_kill {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.Laws)
+/-- `sim_leg` for a block that destroys the locations of `C.kill ins`: when the clobber check
+holds and the machine's locations hold the next Lin state's frame at every location the block does
+not destroy or defines, the machine is matched to a state related to the next Lin state up to dead
+locations. -/
+theorem sim_leg_kill
     {abi : Abi A.isa} {ω : Oracle} {s s' : Lin.State} {m m' : MState A.isa.Regs} {fn : Lin.Fn}
     {f : Asm.Fn A} {a : UInt64} {j : Nat} (hM : MatchAt C P AP σ lo N s m fn f a j)
     {ins : Lin.Instr} (hi : fn.code[s.pc]? = some ins)
-    (hclob : ClobOk C P) {b : List A.SInstr}
-    (hblk : f.blocks[s.pc]? = some b) {is : List A.isa.Instr} {code : List UInt8}
-    (hr : Asm.resolveAt A (f.refAddr σ a) (a + UInt64.ofNat (f.labelOff s.pc)) b = some is)
-    (he : Asm.encodeAll A.isa is = some code)
-    (hcode : m.mem.CodeAt (a + UInt64.ofNat (f.labelOff s.pc)) code)
-    (hs : ∀ i ∈ is, StraightC C abi ω i) (hrun : runIs abi ω is m = some m')
+    (hclob : ClobOk C P) {b : List A.SInstr} (hblk : f.blocks[s.pc]? = some b) {c n : Nat}
+    (hL : Leg abi ω (fun x => A.isa.sp x.regs = A.isa.sp m.regs) m c n m')
+    (hF : Memory.Frame m.mem m'.mem)
+    (hpc' : A.isa.pc m'.regs = a + UInt64.ofNat (f.labelOff s.pc) + UInt64.ofNat (Asm.seqSize A b))
+    (hB : C.regOk σ m'.regs)
     (hw : m'.world = s'.world) (hh : s'.world.halted = false) (hfn : s'.fn = s.fn)
     (hst : s'.stack = s.stack) (hpc : s'.pc = s.pc + 1)
     (hS : ∀ y, y < fn.frame → (C.kill ins y = false ∨ RegAlloc.Live.defs P ins y = true) →
@@ -439,14 +438,10 @@ theorem sim_straight_kill {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.L
     (hsave : ∀ x, x < min C.k fn.frame → word m'.mem lo (j + x) = word m.mem lo (j + x))
     (hc : ∀ k, j + frameW C.k C.c fn.frame ≤ k → k < N → word m'.mem lo k = word m.mem lo k)
     (hreg : ∀ x, fn.frame ≤ x → x < C.k → C.reg m'.regs x = C.reg m.regs x)
-    (hD : DataOk P σ lo m'.mem s'.mem) (c : Nat) :
-    (M abi).run ω (m, c) is.length = some (m', c + is.length) ∧
-      (∃ s'', (RegAlloc.Live.flex P).R s' s'' ∧ MatchAt C P AP σ lo N s'' m' fn f a j) ∧
-      RunAll abi ω (fun x => A.isa.sp x.regs = A.isa.sp m.regs) (m, c) is.length := by
-  obtain ⟨r1, r2, r3⟩ := sim_straight (s' := { s' with frame := killFrame C P ins lo m' j s'.frame })
-    hl hil hM hblk (pc_lt hi) hr he hcode hs hrun hw hh hfn hst hpc (locsOk_kill hS) hsave hc hreg
-    hD c
-  refine ⟨r1, ⟨_, ?_, r2⟩, r3⟩
+    (hD : DataOk P σ lo m'.mem s'.mem) :
+    ∃ s'', (RegAlloc.Live.flex P).R s' s'' ∧ MatchAt C P AP σ lo N s'' m' fn f a j := by
+  refine ⟨_, ?_, sim_leg (s' := { s' with frame := killFrame C P ins lo m' j s'.frame })
+    hM hblk (pc_lt hi) hL hF hpc' hB hw hh hfn hst hpc (locsOk_kill hS) hsave hc hreg hD⟩
   obtain ⟨fn', pc', fr', st', mem', w', clk'⟩ := s'
   simp only at hfn hpc ⊢
   subst hfn hpc

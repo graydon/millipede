@@ -224,7 +224,7 @@ namespace CallOps
 
 variable {O : Ops A} {CO : CallOps A O} {abi : Abi A.isa} {C : Conv A} {D : Selector A}
   {P : Lin.Prog} {cnt : Nat → Nat → Lin.Fn → Lin.Instr → Nat}
-  {cnt' : Lin.Prog → Lin.Fn → Lin.Instr → Nat} {fix : List A.isa.Instr}
+  {cnt' : Lin.Prog → Lin.Fn → Lin.Instr → Nat}
   {AP : Asm.Prog A} {σ : String → Option UInt64} {lo N : Nat}
 
 /-! ## The call sequence -/
@@ -393,7 +393,7 @@ theorem Laws.argSt_next (hL : CO.Laws abi C D P cnt) {j j' W g l l' : Nat} {keep
 caller-saved one, to the operand's value. It reads the value from the caller's slot, from a
 register not yet overwritten, or from the save word of a preserved one that was. -/
 theorem Laws.run_argReg (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
-    (hE : O.ExtLaws abi C D cnt' fix) {ω : Oracle} {s : Lin.State} {m : MState A.isa.Regs}
+    (hE : O.ExtLaws abi C D cnt') {ω : Oracle} {s : Lin.State} {m : MState A.isa.Regs}
     {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64} {j : Nat}
     (hM : MatchAt C P AP σ lo N s m fn f a j) (hok : D.fnOk fn = true) {j' W g n x : Nat}
     {keep : Nat → Bool} {mem : Memory} {t : MState A.isa.Regs}
@@ -451,7 +451,7 @@ theorem Laws.run_argReg (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
 `l + i`, for preserved locations below `g`. It writes no memory and keeps the other location
 registers and every register of no location. -/
 theorem Laws.run_argRegs (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
-    (hE : O.ExtLaws abi C D cnt' fix) {ω : Oracle} {s : Lin.State} {m : MState A.isa.Regs}
+    (hE : O.ExtLaws abi C D cnt') {ω : Oracle} {s : Lin.State} {m : MState A.isa.Regs}
     {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64} {j : Nat}
     (hM : MatchAt C P AP σ lo N s m fn f a j) (hok : D.fnOk fn = true) {j' W g : Nat}
     {keep : Nat → Bool} {mem : Memory} (hjW : j' + W < j) (hg : g ≤ C.k) (hgW : g ≤ W)
@@ -527,7 +527,7 @@ theorem Laws.run_argRegs (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
 in no caller-saved location into the register of location `l + i` when `ent` names it. It writes
 no memory and changes no other register. -/
 theorem Laws.run_cLoads (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
-    (hE : O.ExtLaws abi C D cnt' fix) {ω : Oracle} {s : Lin.State} {m : MState A.isa.Regs}
+    (hE : O.ExtLaws abi C D cnt') {ω : Oracle} {s : Lin.State} {m : MState A.isa.Regs}
     {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64} {j : Nat}
     (hM : MatchAt C P AP σ lo N s m fn f a j) (hok : D.fnOk fn = true) {j' W g : Nat}
     {keep : Nat → Bool} {mem : Memory} (hjW : j' + W < j) (hgW : g ≤ W) (ent : Nat → Bool) :
@@ -586,7 +586,7 @@ theorem Laws.run_cLoads (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
           k1 r fun e => hr 0 (by simp) (by simpa using he.1) (by simpa using he.2) e.symm]
 
 /-- Register copies run one after another leave the registers as `PMove.run` does. -/
-theorem run_mvs (hE : O.ExtLaws abi C D cnt' fix) {ω : Oracle} :
+theorem run_mvs (hE : O.ExtLaws abi C D cnt') {ω : Oracle} :
     ∀ (mvs : List (O.Reg × O.Reg)) (t : MState A.isa.Regs), (∀ p ∈ mvs, O.ldOk p.1) →
     t.world.halted = false → O.Ok t →
     ∃ t', runIs abi ω (mvs.flatMap fun p => O.mv p.1 p.2) t = some t' ∧ t'.mem = t.mem ∧
@@ -611,7 +611,7 @@ theorem run_mvs (hE : O.ExtLaws abi C D cnt' fix) {ω : Oracle} :
 registers, through `tmpA`, then `cLoads`. Each caller-saved location of the callee that `ent`
 names gets its argument, and no register but `tmpA` and those locations' changes. -/
 theorem Laws.run_cArgs (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
-    (hE : O.ExtLaws abi C D cnt' fix) {ω : Oracle} {s : Lin.State} {m : MState A.isa.Regs}
+    (hE : O.ExtLaws abi C D cnt') {ω : Oracle} {s : Lin.State} {m : MState A.isa.Regs}
     {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64} {j : Nat}
     (hM : MatchAt C P AP σ lo N s m fn f a j) (hok : D.fnOk fn = true) {j' W G : Nat}
     {args : List Operand} {keep ent : Nat → Bool} {mem : Memory} {mvs : List (O.Reg × O.Reg)}
@@ -683,7 +683,7 @@ theorem Laws.run_cArgs (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
 
 /-- The code of an argument load is straight-line code. -/
 theorem Laws.straight_argReg (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
-    (hE : O.ExtLaws abi C D cnt' fix) (ω : Oracle) {W n x : Nat} (hx : x < C.k + C.c)
+    (hE : O.ExtLaws abi C D cnt') (ω : Oracle) {W n x : Nat} (hx : x < C.k + C.c)
     (o : Operand) : ∀ i ∈ CO.argReg C.k C.c W n x o, StraightC C abi ω i := by
   have hd := hO.ld_preg x hx
   cases o with
@@ -702,7 +702,7 @@ theorem Laws.straight_argReg (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D c
 
 /-- The instructions of a call sequence are straight-line code. -/
 theorem Laws.straight_callOps (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
-    (hE : O.ExtLaws abi C D cnt' fix) (ω : Oracle) (G : Nat) (args : List Operand)
+    (hE : O.ExtLaws abi C D cnt') (ω : Oracle) (G : Nat) (args : List Operand)
     (keep ent : Nat → Bool) : ∀ i ∈ CO.callOps C.k C.c G args keep ent, StraightC C abi ω i := by
   have hs : ∀ W x n, x + n ≤ C.k → ∀ i ∈ CO.saves W keep x n, StraightC C abi ω i := by
     intro W x n; induction n generalizing x with
@@ -790,7 +790,7 @@ structure CallSt (lo N j j' G : Nat) (args : List Operand) (keep ent : Nat → B
 the memory arguments while the caller's registers are in place, then the preserved register
 arguments and the caller-saved ones, and leaves the state `CallSt` describes. -/
 theorem Laws.run_callOps (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
-    (hE : O.ExtLaws abi C D cnt' fix) {ω : Oracle} {s : Lin.State} {m : MState A.isa.Regs}
+    (hE : O.ExtLaws abi C D cnt') {ω : Oracle} {s : Lin.State} {m : MState A.isa.Regs}
     {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64} {j : Nat}
     (hM : MatchAt C P AP σ lo N s m fn f a j) (hok : D.fnOk fn = true) {gf : Lin.Fn}
     (hgok : D.fnOk gf = true) {j' : Nat} (hj : j' + C.next gf.frame = j) {args : List Operand}
@@ -891,28 +891,11 @@ theorem Laws.run_callOps (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
           hk3 x hx (Or.inr (Or.inl (by simp [hlen]; omega)))]
         exact hK2' x hx
 
-/-- A sequence of straight-line instructions placed at the `pc` of a state runs one machine step
-per instruction, keeps the stack pointer and leaves the `pc` where the sequence ends. -/
-theorem run_ops (hO : O.Laws abi C D cnt') {asm : Asm.Assembler A} (hl : asm.Laws)
-    (hil : A.isa.Laws) {ω : Oracle} {is : List A.isa.Instr} {ρ : Asm.Ref → Option UInt64}
-    {p : UInt64} {t t' : MState A.isa.Regs} (cy : Nat) (hc : SeqAt t.mem ρ p (is.map O.op))
-    (hpc : A.isa.pc t.regs = p) (hwx : t.mem.WxorX) (hs : ∀ i ∈ is, StraightC C abi ω i)
-    (h : runIs abi ω is t = some t') :
-    (M abi).run ω (t, cy) is.length = some (t', cy + is.length) ∧ Memory.Frame t.mem t'.mem ∧
-      A.isa.pc t'.regs = p + UInt64.ofNat (Asm.seqSize A (is.map O.op)) ∧
-      RunAll abi ω (fun x => A.isa.sp x.regs = A.isa.sp t.regs) (t, cy) is.length := by
-  obtain ⟨ins, code, hr, he, hcd⟩ := hc
-  rw [hO.resolveAt_op] at hr; cases hr
-  obtain ⟨h1, h2, -, h4, h5⟩ := run_straight (abi := abi) hil cy hwx he (by rw [hpc]; exact hcd)
-    (fun i hi => (hs i hi).1) h
-  refine ⟨h1, h2, ?_, h5⟩
-  rw [h4, hpc, (Asm.resolveAt_size hl _ _ _ _ (hO.resolveAt_op (ρ := ρ) is p) he).1]
-
 /-- The case `call g args d`. The call block and the callee's entry run from a related state to
 the callee's first label, related to the Lin state after the call up to the locations that the
 call does not keep. -/
 theorem Laws.sim_call (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
-    (hE : O.ExtLaws abi C D cnt' fix) {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.Laws)
+    (hE : O.ExtLaws abi C D cnt') {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.Laws)
     (hsel : select D P = .ok AP) (hwf : P.Wf) (hB : P.stackBytes C.φ ≤ 8 * N) :
     StepOkAt abi C P AP σ lo N (RegAlloc.Live.flex P) cnt fun i => ∃ g args d, i = .call g args d := by
   intro ω κ s s' m cy fn f a j ins hM hi ⟨g, args, d, he⟩ hs
@@ -930,7 +913,7 @@ theorem Laws.sim_call (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
   obtain ⟨mvs, hseq⟩ := Option.isSome_iff_exists.1 hsome
   simp only [Except.ok.injEq, Prod.mk.injEq] at hsi
   obtain ⟨rfl, rfl⟩ := hsi
-  obtain ⟨_, _, _, hk'⟩ := select_spec hsel
+  obtain ⟨_, _, _, hk', -⟩ := select_spec hsel
   obtain ⟨fg, hfg, hsfg⟩ := hk' g gf hgf
   obtain ⟨ag, hag, hentry, _⟩ := fn_code hl hM.loaded (List.mem_of_getElem? hfg)
   rw [hsfg.entry, hL.sel_entry] at hentry
@@ -955,7 +938,7 @@ theorem Laws.sim_call (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
   simp only [callIs, List.append_assoc] at hcode
   obtain ⟨hc₁, hc₂⟩ := seqAt_append hl hcode
   obtain ⟨hc₂, -⟩ := seqAt_append hl hc₂
-  obtain ⟨hrunA, hFA, hpcA, hallA⟩ := run_ops (ω := ω) hO hl hil cy hc₁ hM.rip hM.wx
+  obtain ⟨hrunA, hFA, hpcA, hallA⟩ := Ops.run_ops (ω := ω) hO hl hil cy hc₁ hM.rip hM.wx
     (hL.straight_callOps hO hE ω _ _ _ _) hrun
   have hsp₁ : A.isa.sp t.regs = wa lo j := hCS.sp.trans hM.sp
   have hR₁ := hCS.stored.region
@@ -1070,7 +1053,7 @@ theorem Laws.straight_restores (hO : O.Laws abi C D cnt') (hL : CO.Laws abi C D 
 /-- The code of `retLd` puts the returned operands into the result registers by one parallel
 move and changes no other register but `tmpR`. -/
 theorem Laws.run_retLd (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
-    (hE : O.ExtLaws abi C D cnt' fix) {ω : Oracle} {s : Lin.State} {m : MState A.isa.Regs}
+    (hE : O.ExtLaws abi C D cnt') {ω : Oracle} {s : Lin.State} {m : MState A.isa.Regs}
     {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64} {j : Nat}
     (hM : MatchAt C P AP σ lo N s m fn f a j) (hok : D.fnOk fn = true)
     (hbelow : Lin.OpsBelow fn.ret fn.frame) {rl : List A.isa.Instr}
@@ -1141,7 +1124,7 @@ def ResDst (d F : Nat) : Place O.Reg → Prop
 
 /-- Running the moves `l` after a call, copies into registers and stores of registers into
 slots, follows `PMove.run` on the places `ResOk` admits and changes no other word. -/
-theorem Laws.run_emitW (hL : CO.Laws abi C D P cnt) (hE : O.ExtLaws abi C D cnt' fix)
+theorem Laws.run_emitW (hL : CO.Laws abi C D P cnt) (hE : O.ExtLaws abi C D cnt')
     {ω : Oracle} {jc d : Nat} {fa : Lin.Fn} (hfa : fa ∈ P.funs) (hok : D.fnOk fa = true)
     (hN : jc + frameW C.k C.c fa.frame ≤ N) :
     ∀ (l : List (Place O.Reg × Place O.Reg)) (t : MState A.isa.Regs),
@@ -1214,7 +1197,7 @@ theorem Laws.run_emitW (hL : CO.Laws abi C D P cnt) (hE : O.ExtLaws abi C D cnt'
 frame at word `jc`, as one parallel move: a copy into a register location, a store into a slot.
 It keeps every other location and every other word. -/
 theorem Laws.run_retW (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
-    (hE : O.ExtLaws abi C D cnt' fix) {ω : Oracle} {jc d n : Nat} {fa : Lin.Fn}
+    (hE : O.ExtLaws abi C D cnt') {ω : Oracle} {jc d n : Nat} {fa : Lin.Fn}
     (hfa : fa ∈ P.funs) (hok : D.fnOk fa = true) (hN : jc + frameW C.k C.c fa.frame ≤ N)
     (hdn : d + n ≤ fa.frame) (hn : n ≤ CO.maxRet) {rw : List A.isa.Instr}
     (hrw : CO.retW C.k C.c d n = some rw) {t : MState A.isa.Regs} (hR : Region t.mem lo N)
@@ -1340,7 +1323,7 @@ theorem Laws.run_retW (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
 are in the result registers, the location registers below `k` hold what the caller sees, and
 memory, the world and the convention's register invariant are kept. -/
 theorem Laws.run_retBlock (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
-    (hE : O.ExtLaws abi C D cnt' fix) {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.Laws)
+    (hE : O.ExtLaws abi C D cnt') {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.Laws)
     {ω : Oracle} {s : Lin.State} {m : MState A.isa.Regs} {fn : Lin.Fn} {f : Asm.Fn A}
     {a : UInt64} {j : Nat} (hM : MatchAt C P AP σ lo N s m fn f a j) (hok : D.fnOk fn = true)
     (hbelow : Lin.OpsBelow fn.ret fn.frame) {rl : List A.isa.Instr}
@@ -1370,7 +1353,7 @@ theorem Laws.run_retBlock (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt'
     rw [runIs_append, h1, Option.bind_some, h2]
   rw [List.map_append] at hcode
   obtain ⟨hc₁, hc₂⟩ := seqAt_append hl hcode
-  obtain ⟨hrunA, hFA, hpcA, hallA⟩ := run_ops (ω := ω) hO hl hil cy hc₁ hM.rip hM.wx hs hrun
+  obtain ⟨hrunA, hFA, hpcA, hallA⟩ := Ops.run_ops (ω := ω) hO hl hil cy hc₁ hM.rip hM.wx hs hrun
   obtain ⟨ins, code, hr, he, hcd⟩ := hc₂
   rw [hO.resolveAt_op] at hr
   cases hr
@@ -1401,7 +1384,7 @@ moves of the returned words into their locations. The machine state after them i
 state related to the Lin state after the return, up to the caller-saved locations that the call
 destroys and does not define. -/
 theorem Laws.sim_ret (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
-    (hE : O.ExtLaws abi C D cnt' fix) {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.Laws)
+    (hE : O.ExtLaws abi C D cnt') {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.Laws)
     (hsel : select D P = .ok AP) (hwf : P.Wf) (hclob : ClobOk C P) :
     StepOkAt abi C P AP σ lo N (RegAlloc.Live.flex P) cnt fun i => i = .ret := by
   intro ω κ s s' m cy fn f a j ins hM hi he hs
@@ -1446,7 +1429,7 @@ theorem Laws.sim_ret (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
   obtain ⟨m₄, hr₄, hs₄, hlen₄, hS₄, hsp₄, hslot₄, hq₄, hp₄⟩ := hL.run_retW (ω := ω) hO hE
     (List.mem_of_getElem? hfa) hsfc.ok hroomc hdst hret hrw (hmem₃ ▸ hM.region) hsp₃ (hL.ok_ret hM.ok haddrOk)
     (by rw [hw₃]; exact hM.halted) hOk₃
-  obtain ⟨hrunS, hFS, hpcS, hallS⟩ := run_ops (ω := ω) hO hl hil
+  obtain ⟨hrunS, hFS, hpcS, hallS⟩ := Ops.run_ops (ω := ω) hO hl hil
     (cy + ((rl ++ CO.restores 0 (min C.k fn.frame)).length +
       (CO.tail (frameW C.k C.c fn.frame)).length)) (by rw [hmem₃]; exact hc₂)
     (by rw [hpc₃, hra, UInt64.ofNat_add, UInt64.add_assoc]) (hmem₃ ▸ hM.wx) hs₄ hr₄

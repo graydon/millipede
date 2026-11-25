@@ -71,13 +71,19 @@ structure Ops (A : Asm.Arch) where
   binOk : Reg → Reg → Prop
   /-- An invariant of the states the code runs through. -/
   Ok : MState A.isa.Regs → Prop
-  /-- The Linux system calls: the numbers, the registers of the number, the arguments and the
-  result, and the system-call instruction. -/
+  /-- The Linux system calls: the numbers and the registers of the number, the arguments and
+  the result. -/
   nums : LinuxNums
   nrR : Reg
   argR : Nat → Reg
   res : Reg
-  trap : A.isa.Instr
+  /-- The code of a system call, one symbolic instruction: the system-call instruction where the
+  program enters the system itself, or a call of a routine that calls library code. -/
+  trapSI : A.SInstr
+  /-- The machine steps from `trapSI` to the instruction after it, and to a halted state when the
+  call is `exit`. -/
+  sysSteps : Nat := 1
+  exitSteps : Nat := 1
   /-- `mv d s` copies register `s` into `d`. -/
   mv : Reg → Reg → List A.isa.Instr
   /-- Puts the address of a symbol into a register, with the code's length once resolved. -/

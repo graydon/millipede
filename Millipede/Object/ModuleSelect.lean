@@ -434,7 +434,8 @@ theorem Run.x64_select (R : Run (x64Tgt o) o srcs outs pss) (Q0 : Lin.Prog)
   have hsel : Sel.select (X64.selector (Compile.x64K o) (Compile.x64C o) o.sel
       (RegAlloc.Live.of { Q0 with funs := funsP srcs pss })) { Q0 with funs := funsP srcs pss } =
       .ok { funs := fs, data := ds, main := Q0.main, bss := [(Sel.memSym, Q0.mem)] } := by
-    simp only [Sel.select, hmain, ↓reduceIte]; erw [h]; rfl
+    simp only [Sel.select, hmain, ↓reduceIte]; erw [h]
+    simp [bind, Except.bind, pure, Except.pure, X64.selector]; erw [List.append_nil]
   simp only [X64.select, hg', hcl, ↓reduceIte]
   exact hsel
 
@@ -463,7 +464,8 @@ theorem Run.a64_select (R : Run (a64Tgt o) o srcs outs pss) (Q0 : Lin.Prog)
   have hsel : Sel.select (RegAlloc.A64Reg.selector (Compile.a64K o) (Compile.a64C o) o.sel
       (RegAlloc.Live.of { Q0 with funs := funsP srcs pss })) { Q0 with funs := funsP srcs pss } =
       .ok { funs := fs, data := ds, main := Q0.main, bss := [(Sel.memSym, Q0.mem)] } := by
-    simp only [Sel.select, hmain, ↓reduceIte]; erw [h]; rfl
+    simp only [Sel.select, hmain, ↓reduceIte]; erw [h]
+    simp [bind, Except.bind, pure, Except.pure, RegAlloc.A64Reg.selector]; erw [List.append_nil]
   simp only [RegAlloc.A64Reg.select, hcl, ↓reduceIte]
   exact hsel
 

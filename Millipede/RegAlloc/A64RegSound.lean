@@ -47,7 +47,7 @@ theorem entry_ok (k c : Nat) (mb : Sel.Flags) (hk : k ≤ 10 ∧ c ≤ 14) (P : 
       Sel.RunAll (A := A64.arch) A64.linux ω (Sel.SpBound (conv k c mb) P lo N) (m₀, cy)
         ((counts k c mb (Live.of P)).entry P) := by
   obtain ⟨hI, hz⟩ := hI0
-  obtain ⟨-, hml, _, hk'⟩ := Sel.select_spec (select_ok hsel)
+  obtain ⟨-, hml, _, hk', -⟩ := Sel.select_spec (select_ok hsel)
   obtain ⟨fn, hfn⟩ : ∃ fn, P.funs[P.main]? = some fn := ⟨_, List.getElem?_eq_getElem hml⟩
   obtain ⟨f, hf, hsf⟩ := hk' P.main fn hfn
   obtain ⟨f', hf', hσ⟩ := hI.entry
@@ -83,7 +83,8 @@ theorem entry_ok (k c : Nat) (mb : Sel.Flags) (hk : k ≤ 10 ∧ c ≤ 14) (P : 
     refine ⟨hw.trans hI.world, rfl, hwx, Sel.loaded_frame hI.loaded hI.wx hF, hR', hfn, hf, hσ,
       ⟨ha4, hI.lo16, hj2⟩, Nat.zero_le _, ?_, hsp, ?_, ?_, rfl,
       Sel.dataOk_keep (by omega) (Sel.dataOk_init (Sel.select_bss (select_ok hsel)) hI.bss hI.below) hF hlow,
-      hI.aligned, fun hmb D hD => by rw [h29, ite_eq_left hmb]; rw [hDm] at hD; exact Option.some.inj hD⟩
+      hI.aligned, fun hmb D hD => by rw [h29, ite_eq_left hmb]; rw [hDm] at hD; exact Option.some.inj hD,
+      trivial, fun _ _ h => h.elim⟩
     · show t.regs.pc = m₀.regs.pc + UInt64.ofNat (f.labelOff 0)
       rw [hpc, hlen, Asm.Fn.labelOff, hsf.entry]
       obtain ⟨b, _⟩ := mb

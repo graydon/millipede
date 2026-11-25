@@ -39,6 +39,11 @@ structure Selector (A : Asm.Arch) where
   entry : Lin.Fn → List A.SInstr
   /-- The functions the ISA can select, within its limits on frames and returned words. -/
   fnOk : Lin.Fn → Bool
+  /-- Functions and zero-initialised regions of the platform that every selected program
+  contains after its own, such as a routine that makes system calls through library code and
+  the region where it saves registers. -/
+  extraFns : List (Asm.Fn A) := []
+  extraBss : List (String × Nat) := []
 
 variable {A : Asm.Arch} (D : Selector A)
 
@@ -73,7 +78,7 @@ def selFns (P : Lin.Prog) :
 def select (P : Lin.Prog) : Except String (Asm.Prog A) := do
   if P.main < P.funs.length then
     let (fs, ds) ← selFns D P 0 P.funs
-    pure { funs := fs, data := ds, main := P.main, bss := [(memSym, P.mem)] }
+    pure ⟨fs ++ D.extraFns, ds, P.main, (memSym, P.mem) :: D.extraBss⟩
   else .error "select: no main function"
 
 /-- Two selectors that give the same blocks for the functions of `P` and agree on entry sequences
@@ -81,7 +86,8 @@ and selectable functions select `P` alike, which lets compiled code select with 
 reads tables built once for `P`. -/
 theorem select_congr {D D' : Selector A} {P : Lin.Prog}
     (hi : ∀ i fn, P.funs[i]? = some fn → ∀ pc ins, D.instr P i pc fn ins = D'.instr P i pc fn ins)
-    (he : D.entry = D'.entry) (hf : D.fnOk = D'.fnOk) : select D P = select D' P := by
+    (he : D.entry = D'.entry) (hf : D.fnOk = D'.fnOk) (hx : D.extraFns = D'.extraFns)
+    (hb : D.extraBss = D'.extraBss) : select D P = select D' P := by
   have hc : ∀ i fn, (∀ pc ins, D.instr P i pc fn ins = D'.instr P i pc fn ins) →
       ∀ pc code, selCode D P i fn pc code = selCode D' P i fn pc code := by
     intro i fn h pc code
@@ -100,7 +106,7 @@ theorem select_congr {D D' : Selector A} {P : Lin.Prog}
         rw [show i + 1 + k = i + (k + 1) by omega]; exact h (k + 1) fn' hk
       simp only [selFns, selFn, he, hf, h0, h1]
   simp only [select]
-  rw [hs 0 P.funs (fun k fn hk => by rw [Nat.zero_add]; exact hi k fn hk)]
+  rw [hs 0 P.funs (fun k fn hk => by rw [Nat.zero_add]; exact hi k fn hk), hx, hb]
 
 /-! ## The shape of selected code -/
 
@@ -185,10 +191,11 @@ theorem selFns_spec : ∀ (fs : List Lin.Fn) (i0 : Nat) (afs : List (Asm.Fn A))
             ⟨d', hc, fun x hx => List.mem_append_right _ (hd x hx)⟩⟩
 
 /-- `select` keeps `main` and its index, and produces one Asm function for each Lin function,
-as `SelFn` describes. -/
+as `SelFn` describes, followed by the selector's extra functions. -/
 theorem select_spec {AP : Asm.Prog A} (h : select D P = .ok AP) :
-    AP.main = P.main ∧ P.main < P.funs.length ∧ AP.funs.length = P.funs.length ∧
-      ∀ k fn, P.funs[k]? = some fn → ∃ f, AP.funs[k]? = some f ∧ SelFn D P k fn f AP.data := by
+    AP.main = P.main ∧ P.main < P.funs.length ∧ AP.funs.length = P.funs.length + D.extraFns.length ∧
+      (∀ k fn, P.funs[k]? = some fn → ∃ f, AP.funs[k]? = some f ∧ SelFn D P k fn f AP.data) ∧
+      ∀ g ∈ D.extraFns, g ∈ AP.funs := by
   simp only [select, bind, Except.bind] at h
   split at h
   · rename_i hm
@@ -198,11 +205,19 @@ theorem select_spec {AP : Asm.Prog A} (h : select D P = .ok AP) :
       obtain ⟨fs, ds⟩ := q
       cases h
       obtain ⟨hl, hk⟩ := selFns_spec P.funs 0 fs ds hq
-      exact ⟨rfl, hm, hl, fun k fn h => by simpa using hk k fn h⟩
+      refine ⟨rfl, hm, by simp [hl], fun k fn h => ?_, fun g hg => List.mem_append_right _ hg⟩
+      obtain ⟨f, hf, hs⟩ := hk k fn h
+      have hlt : k < fs.length := by
+        rcases Nat.lt_or_ge k fs.length with h' | h'
+        · exact h'
+        · simp [List.getElem?_eq_none h'] at hf
+      exact ⟨f, by simpa [List.getElem?_append_left hlt] using hf, by simpa using hs⟩
   · cases h
 
-/-- The only writable region of `select`'s output is the data region. -/
-theorem select_bss {AP : Asm.Prog A} (h : select D P = .ok AP) : AP.bss = [(memSym, P.mem)] := by
+/-- The writable regions of `select`'s output are the data region and the selector's extra
+regions. -/
+theorem select_bss {AP : Asm.Prog A} (h : select D P = .ok AP) :
+    AP.bss = (memSym, P.mem) :: D.extraBss := by
   simp only [select, bind, Except.bind] at h
   split at h
   · split at h
