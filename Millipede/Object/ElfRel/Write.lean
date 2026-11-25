@@ -53,8 +53,7 @@ The writer refuses an `Obj` that the format cannot represent exactly. These are 
 
 namespace Millipede.ElfRel
 
-open Elf (fits zeros)
-open Link (alignUp)
+open Elf (fits zeros encodeW decodeW fitsW encodeW_length decodeW_encodeW encodeTab decodeTab encodeTab_length decodeTab_encodeTab)
 
 /-- One section of the output, with its contents in the file. -/
 structure Out where
@@ -79,17 +78,17 @@ alignment, with zeros in the gaps. -/
 def lay : Nat → List Out → List UInt8
   | _, [] => []
   | cur, o :: os =>
-    zeros (alignUp cur o.align - cur) ++ o.bytes ++ lay (alignUp cur o.align + o.bytes.length) os
+    zeros (Link.alignUp cur o.align - cur) ++ o.bytes ++ lay (Link.alignUp cur o.align + o.bytes.length) os
 
 /-- The file offset just after the contents placed from `cur`. -/
 def layEnd : Nat → List Out → Nat
   | cur, [] => cur
-  | cur, o :: os => layEnd (alignUp cur o.align + o.bytes.length) os
+  | cur, o :: os => layEnd (Link.alignUp cur o.align + o.bytes.length) os
 
 /-- The section headers of the sections placed from `cur`, with their names at the offsets `ns`. -/
 def mkHdrs : Nat → List Nat → List Out → List Shdr
   | cur, n :: ns, o :: os =>
-    o.hdr n (alignUp cur o.align) :: mkHdrs (alignUp cur o.align + o.bytes.length) ns os
+    o.hdr n (Link.alignUp cur o.align) :: mkHdrs (Link.alignUp cur o.align + o.bytes.length) ns os
   | _, _, _ => []
 
 /-- The output section of an `Obj` section. -/
@@ -219,7 +218,7 @@ def shstrtab (m : Mach) (o : Obj) : List UInt8 := strtab ((secNames m o).map str
 def outs (m : Mach) (o : Obj) : List Out := outsWith m o (shstrtab m o)
 
 /-- The offset of the section-header table. -/
-def shoff (m : Mach) (o : Obj) : Nat := alignUp (layEnd 64 (outs m o)) 8
+def shoff (m : Mach) (o : Obj) : Nat := Link.alignUp (layEnd 64 (outs m o)) 8
 
 /-- The section-header table. -/
 def hdrs (m : Mach) (o : Obj) : List Shdr :=

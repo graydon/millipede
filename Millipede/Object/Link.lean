@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Object.Image
+public import Millipede.Core.Shape
 public import Millipede.Object.Obj
 public import Std.Data.HashMap
 public import Std.Data.HashSet
@@ -56,8 +57,9 @@ structure Config where
   fullPages : Bool := false
 deriving Repr, Inhabited
 
-/-- Rounds `a` up to a multiple of `k`, where `k = 0` leaves `a` unchanged. -/
-def alignUp (a k : Nat) : Nat := if k = 0 then a else (a + k - 1) / k * k
+/-- Rounds `a` up to a multiple of `k` as `Millipede.alignUp` does, except that `k = 0` leaves `a`
+unchanged, because a section's alignment may be zero. -/
+def alignUp (a k : Nat) : Nat := if k = 0 then a else Millipede.alignUp a k
 
 /-- The output groups, each of which becomes at most one segment. -/
 inductive Group where

@@ -324,7 +324,7 @@ def describe (img : Image) (c : Config := Config.a64Macos) : String :=
   let segs := img.segments.map fun sg =>
     s!"segment 0x{hex sg.vaddr.toNat} {sg.memSize} {sg.bytes.length} {protOf sg.perm}\n"
   let got := if c.imports = [] then ""
-    else s!"got 0x{hex (lastEnd img.segments)} {Elf.chunkLen (2 ^ c.pageBits) (gotSize c)}\n" ++
+    else s!"got 0x{hex (lastEnd img.segments)} {alignUp (gotSize c) (2 ^ c.pageBits)}\n" ++
       String.join (c.imports.map fun nm => s!"import {String.ofList (nm.map (Char.ofNat ·.toNat))}\n")
   String.join segs ++ s!"entry 0x{hex img.entry.toNat}\n" ++ s!"stack {img.stackSize}\n" ++ got
 

@@ -25,7 +25,7 @@ valid images.
 
 namespace Millipede.Pe
 
-open Millipede.Elf (zeros zeros_length chunkLen pad blob le_chunkLen chunkLen_mod pad_add
+open Millipede.Elf (zeros zeros_length blob pad pad_add decodeW
   all_zeros)
 
 /-! ### Strings and lookup tables -/
@@ -120,8 +120,8 @@ theorem parseImports_idata (c : Config) (R : Nat) (h : idataFits c R) :
       (thunks R offs ++ (dllEntry c.dll ++ nameTable c.funcs)))) := by
     simp [sec, idata, offs]
   have hdl : (putFields (descOf c R)).length = DESC_LEN := by simp [descOf, descFields, DESC_LEN]
-  have hg : getFields descWidths sec = [R + 40, 0, 0, R + dllOff n, R + iatOff n] := by
-    rw [hsec]; exact getFields_putFields (descOf c R) hfit _
+  have hg : decodeW descWidths sec = [R + 40, 0, 0, R + dllOff n, R + iatOff n] := by
+    rw [hsec]; exact decodeW_putFields (descOf c R) hfit _
   have hz : (sec.drop DESC_LEN).take DESC_LEN = zeros DESC_LEN := by
     rw [hsec, List.drop_left' hdl, List.take_left' (zeros_length _)]
   have hilt : sec.drop 40 = thunks R offs ++ (thunks R offs ++ (dllEntry c.dll ++ nameTable c.funcs)) := by
@@ -160,7 +160,7 @@ theorem parseImports_idata (c : Config) (R : Nat) (h : idataFits c R) :
 padding, up to its size in memory. -/
 def filed (sg : Segment) : Segment :=
   { sg with
-    bytes := List.take (min (chunkLen FA sg.bytes.length) sg.memSize)
+    bytes := List.take (min (alignUp sg.bytes.length FA) sg.memSize)
       (sg.bytes ++ zeros (pad FA sg.bytes.length)) }
 
 theorem zero_tail (p k : Nat) (rest : List UInt8) :
@@ -183,13 +183,13 @@ theorem secSeg_secShdr {base : Nat} (pre rest : List UInt8) (sg : Segment)
   have hc := pad_add FA_pos sg.bytes.length
   have hz : ((List.drop (pre.length + sg.memSize)
       (pre ++ (sg.bytes ++ (zeros (pad FA sg.bytes.length) ++ rest)))).take
-        (chunkLen FA sg.bytes.length - sg.memSize)).all (· == 0) = true := by
+        (alignUp sg.bytes.length FA - sg.memSize)).all (· == 0) = true := by
     rw [← List.drop_drop, List.drop_left' rfl, List.drop_append, List.drop_eq_nil_of_le hle,
-      List.nil_append, show chunkLen FA sg.bytes.length - sg.memSize =
+      List.nil_append, show alignUp sg.bytes.length FA - sg.memSize =
         pad FA sg.bytes.length - (sg.memSize - sg.bytes.length) by omega]
     exact zero_tail _ _ _
   unfold secSeg
-  rw [ite_eq_left ⟨Nat.le_refl _, hoff, chunkLen_mod _ _, by simp [secShdr]; omega, charsOk_permChars _, hz⟩]
+  rw [ite_eq_left ⟨Nat.le_refl _, hoff, alignUp_mod _ _, by simp [secShdr]; omega, charsOk_permChars _, hz⟩]
   simp only [secShdr, filed, List.drop_left' rfl, charsPerm_permChars,
     show base + (sg.vaddr.toNat - base) = sg.vaddr.toNat by omega, UInt64.ofNat_toNat]
   rw [← List.append_assoc, List.take_append_of_le_length (by simp; omega)]
@@ -211,10 +211,10 @@ theorem secSegs_shdrsOf {base : Nat} : ∀ (segs : List Segment) (pre : List UIn
         (pre ++ (sg.bytes ++ zeros (pad FA sg.bytes.length))) ++ blob FA sgs := by
       simp [blob]
     have hl : (pre ++ (sg.bytes ++ zeros (pad FA sg.bytes.length))).length =
-        pre.length + chunkLen FA sg.bytes.length := by
+        pre.length + alignUp sg.bytes.length FA := by
       simp [List.length_append, ← pad_add FA_pos sg.bytes.length]
     have hoff' : (pre ++ (sg.bytes ++ zeros (pad FA sg.bytes.length))).length % FA = 0 := by
-      rw [hl, Nat.add_mod, hoff, chunkLen_mod, Nat.zero_mod]
+      rw [hl, Nat.add_mod, hoff, alignUp_mod, Nat.zero_mod]
     have ih := secSegs_shdrsOf sgs _ hoff' (fun s hs => hok s (List.mem_cons_of_mem _ hs))
     rw [hl, ← e] at ih
     have h1 : secSeg base (pre ++ blob FA (sg :: sgs)) pre.length (secShdr base pre.length sg) =
@@ -223,7 +223,7 @@ theorem secSegs_shdrsOf {base : Nat} : ∀ (segs : List Segment) (pre : List UIn
         (hok sg List.mem_cons_self).1 (hok sg List.mem_cons_self).2
       simpa [blob] using this
     simp only [shdrsOf, secSegs, h1, show (secShdr base pre.length sg).rawPtr +
-        (secShdr base pre.length sg).rawSize = pre.length + chunkLen FA sg.bytes.length from rfl,
+        (secShdr base pre.length sg).rawSize = pre.length + alignUp sg.bytes.length FA from rfl,
       ih, List.map_cons]
 
 theorem splitLast_append {α : Type} : ∀ (l : List α) (a : α), splitLast (l ++ [a]) = some (l, a)
@@ -239,28 +239,14 @@ theorem filed_getD (sg : Segment) (hle : sg.bytes.length ≤ sg.memSize) (i : Na
     (filed sg).bytes.getD i 0 = sg.bytes.getD i 0 := by
   simp only [filed, List.getD_eq_getElem?_getD, List.getElem?_take, List.getElem?_append]
   by_cases hi : i < sg.bytes.length
-  · have := le_chunkLen FA_pos sg.bytes.length
-    have : i < min (chunkLen FA sg.bytes.length) sg.memSize := by omega
+  · have := le_alignUp sg.bytes.length _ FA_pos
+    have : i < min (alignUp sg.bytes.length FA) sg.memSize := by omega
     simp [hi, this]
   · split <;> simp [hi, zeros, List.getElem?_replicate] <;> split <;> simp <;>
       exact (List.getElem?_eq_none (by omega)).symm ▸ rfl
 
-theorem segByte_map_filed : ∀ (sgs : List Segment), (∀ sg ∈ sgs, sg.bytes.length ≤ sg.memSize) →
-    ∀ a, Image.segByte (sgs.map filed) a = Image.segByte sgs a
-  | [], _, _ => rfl
-  | sg :: sgs, h, a => by
-    simp only [List.map_cons, Image.segByte]
-    rw [segByte_map_filed sgs (fun s hs => h s (List.mem_cons_of_mem _ hs)) a]
-    simp only [Segment.contains, Segment.byteAt, filed_getD sg (h sg List.mem_cons_self)]
-    rfl
-
-theorem segPerm_map_filed (pb : Nat) : ∀ (sgs : List Segment) (p : Nat),
-    Image.segPerm pb (sgs.map filed) p = Image.segPerm pb sgs p
-  | [], _ => rfl
-  | sg :: sgs, p => by
-    simp only [List.map_cons, Image.segPerm]
-    rw [segPerm_map_filed pb sgs p]
-    rfl
+theorem filed_pads (sg : Segment) (hle : sg.bytes.length ≤ sg.memSize) : (filed sg).Pads sg :=
+  ⟨rfl, rfl, rfl, filed_getD sg hle⟩
 
 /-- The image with each segment's bytes padded as the loader model reads them. -/
 def padImg (img : Image) : Image := { img with segments := img.segments.map filed }
@@ -269,20 +255,8 @@ def padImg (img : Image) : Image := { img with segments := img.segments.map file
 theorem init_padImg {isa : Isa} (abi : Abi isa) (img : Image)
     (h : ∀ sg ∈ img.segments, sg.bytes.length ≤ sg.memSize) :
     (padImg img).init abi = img.init abi := by
-  have hb : (padImg img).byteAt = img.byteAt := funext (segByte_map_filed _ h)
-  have hp : (padImg img).pagePerm abi.pageBits abi.stackTop = img.pagePerm abi.pageBits abi.stackTop := by
-    funext p; simp only [Image.pagePerm, padImg, segPerm_map_filed]; rfl
-  simp only [Image.init, Image.mem, hb, hp]
-  rfl
-
-theorem sortedDisjoint_map_filed (pb : Nat) : ∀ sgs : List Segment,
-    Image.sortedDisjoint pb (sgs.map filed) = Image.sortedDisjoint pb sgs
-  | [] => rfl
-  | [_] => rfl
-  | a :: b :: rest => by
-    simp only [List.map_cons, Image.sortedDisjoint]
-    rw [← List.map_cons, sortedDisjoint_map_filed pb (b :: rest)]
-    rfl
+  simpa [padImg] using
+    Image.init_map_pads abi img img.segments [] (fun sg hs => filed_pads sg (h sg hs))
 
 theorem contig_map_filed : ∀ (cur : Nat) (sgs : List Segment),
     contig cur (sgs.map filed) = contig cur sgs
@@ -304,8 +278,12 @@ theorem segOk_filed {pb lim : Nat} {sg : Segment} (h : Image.segOk pb lim sg = t
 
 theorem imgOk_padImg {c : Config} {pb : Nat} {top : UInt64} {base : Nat} {img : Image}
     (h : imgOk c pb top base img = true) : imgOk c pb top base (padImg img) = true := by
+  have hle := h
+  simp only [imgOk, Bool.and_eq_true] at hle
+  have hle := Elf.validAt_bytes_le hle.1.1.1.1.1.1.2
+  simp only [List.all_eq_true, decide_eq_true_eq] at hle
   simp only [imgOk, Elf.validAt, padImg, List.all_map, contig_map_filed,
-    sortedDisjoint_map_filed, List.isEmpty_map, Image.stackPages, Bool.and_eq_true,
+    Image.sortedDisjoint_map_pads _ _ (fun sg hs => filed_pads sg (hle sg hs)), List.isEmpty_map, Image.stackPages, Bool.and_eq_true,
     List.all_eq_true, Function.comp] at h ⊢
   obtain ⟨⟨⟨⟨⟨⟨⟨h1, ⟨⟨⟨⟨hA, hB⟩, hC⟩, hD⟩, hE⟩⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩ := h
   exact ⟨⟨⟨⟨⟨⟨⟨h1, ⟨⟨⟨⟨hA, hB⟩, hC⟩, (fun sg hs => segOk_filed (hD sg hs))⟩, hE⟩⟩, h3⟩, h4⟩, h5⟩,
@@ -313,7 +291,6 @@ theorem imgOk_padImg {c : Config} {pb : Nat} {top : UInt64} {base : Nat} {img : 
 
 /-! ### Facts from the image check -/
 
-theorem le_pageUp (a : Nat) : a ≤ pageUp a := le_chunkLen (by decide) a
 
 theorem contig_ge : ∀ (cur : Nat) (sgs : List Segment), contig cur sgs = true →
     ∀ sg ∈ sgs, cur ≤ sg.vaddr.toNat
@@ -323,7 +300,7 @@ theorem contig_ge : ∀ (cur : Nat) (sgs : List Segment), contig cur sgs = true 
     rcases List.mem_cons.mp hs with rfl | hs
     · omega
     · have := contig_ge _ sgs h.2 s hs
-      have := le_pageUp (sg.vaddr.toNat + sg.memSize)
+      have := le_alignUp (sg.vaddr.toNat + sg.memSize) SA (by decide)
       omega
 
 theorem nextAddr_ge : ∀ (cur : Nat) (sgs : List Segment), contig cur sgs = true →
@@ -332,7 +309,7 @@ theorem nextAddr_ge : ∀ (cur : Nat) (sgs : List Segment), contig cur sgs = tru
   | cur, sg :: sgs, h => by
     simp only [contig, Bool.and_eq_true, beq_iff_eq] at h
     have := nextAddr_ge _ sgs h.2
-    have := le_pageUp (sg.vaddr.toNat + sg.memSize)
+    have := le_alignUp (sg.vaddr.toNat + sg.memSize) SA (by decide)
     simp only [nextAddr]; omega
 
 
@@ -341,7 +318,7 @@ theorem nextAddr_ge : ∀ (cur : Nat) (sgs : List Segment), contig cur sgs = tru
 /-- How `parse` succeeds, step by step. -/
 theorem parse_of {c : Config} {pb : Nat} {top : UInt64} {bs : List UInt8} {h : Hdr}
     {shs : List Shdr} {segs prog : List Segment} {id : Segment} {im : Imports}
-    (h1 : getFields hdrWidths bs = (hdrFields h).map Prod.snd)
+    (h1 : decodeW hdrWidths bs = (hdrFields h).map Prod.snd)
     (h2 : hdrOk c h bs.length = true)
     (h3 : decodeShdrs h.nsec (bs.drop HDR_LEN) = some shs)
     (h4 : secSegs h.base bs h.sizeOfHeaders shs = some segs)
@@ -371,12 +348,12 @@ def expected (c : Config) (img : Image) : Parsed where
   imports := ⟨c.dll, c.funcs, idataRva img + iatOff c.funcs.length⟩
 
 theorem filed_idataSeg (c : Config) (img : Image) : filed (idataSeg c img) = idataSeg c img := by
-  have := le_chunkLen FA_pos (idata c (idataRva img)).length
+  have := le_alignUp (idata c (idataRva img)).length _ FA_pos
   simp only [filed, idataSeg, Nat.min_eq_right this]
   rw [List.take_left' rfl]
 
-theorem chunkLen_FA_le {x : Nat} (h : x ≤ SA) : chunkLen FA x ≤ SA := by
-  simp only [chunkLen, FA, SA] at h ⊢; omega
+theorem alignUp_FA_le {x : Nat} (h : x ≤ SA) : alignUp x FA ≤ SA := by
+  simp only [alignUp, FA, SA] at h ⊢; omega
 
 /-- The loader model parses what the writer wrote into the image the writer was given, with each
 section's bytes followed by its file padding, and the configured imports. -/
@@ -396,7 +373,7 @@ theorem parse_write {c : Config} {pb : Nat} {top : UInt64} {img : Image} {bs : L
     unfold stackBottom SA
     exact Nat.le_trans (Nat.mul_le_mul_right _ (Nat.sub_le _ _)) (Nat.div_mul_le_self _ _)
   have htop := top.toNat_lt
-  have hpu := le_pageUp (idata c (idataRva img)).length
+  have hpu := le_alignUp (idata c (idataRva img)).length SA (by decide)
   have hidv : (idataSeg c img).vaddr.toNat = baseOf img + idataRva img := by
     simp only [hdrOf] at hbelow
     exact UInt64.toNat_ofNat_of_lt' (by simp only [UInt64.size]; omega)
@@ -409,7 +386,7 @@ theorem parse_write {c : Config} {pb : Nat} {top : UInt64} {img : Image} {bs : L
   have hfile : fileBytes c img =
       putFields (hdrFields hd) ++ (encodeShdrs shs ++ (gap ++ blob FA secs)) := by
     simp [fileBytes, hd, shs, secs, gap, H]
-  have hHle : HDR_LEN + SHDR_LEN * nsecOf img ≤ H := le_chunkLen FA_pos _
+  have hHle : HDR_LEN + SHDR_LEN * nsecOf img ≤ H := le_alignUp _ _ FA_pos
   have hhdl : (putFields (hdrFields hd)).length = HDR_LEN := by
     rw [putFields_length, hdrFields_widths]; rfl
   have hns : shs.length = nsecOf img := by simp [shs, secs, sectionsOf, nsecOf]
@@ -420,11 +397,11 @@ theorem parse_write {c : Config} {pb : Nat} {top : UInt64} {img : Image} {bs : L
       rw [hfile]; simp only [List.length_append] at hpre ⊢; omega
     omega
   -- 1, 2: the headers
-  have h1 : getFields hdrWidths (fileBytes c img) = (hdrFields hd).map Prod.snd := by
-    rw [hfile, ← hdrFields_widths hd]; exact getFields_putFields _ hfh _
+  have h1 : decodeW hdrWidths (fileBytes c img) = (hdrFields hd).map Prod.snd := by
+    rw [hfile, ← hdrFields_widths hd]; exact decodeW_putFields _ hfh _
   have h2 : hdrOk c hd (fileBytes c img).length = true := by
     simp only [hdrOk, hd, hdrOf, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq]
-    exact ⟨⟨⟨⟨⟨chunkLen_mod _ _, hHle⟩, chunkLen_FA_le hhl⟩, hlen⟩, trivial⟩, by omega⟩
+    exact ⟨⟨⟨⟨⟨alignUp_mod _ _, hHle⟩, alignUp_FA_le hhl⟩, hlen⟩, trivial⟩, by omega⟩
   -- 3: the section table
   have h3 : decodeShdrs hd.nsec ((fileBytes c img).drop HDR_LEN) = some shs := by
     rw [hfile, List.drop_left' hhdl, show hd.nsec = shs.length from hns.symm]
@@ -432,7 +409,7 @@ theorem parse_write {c : Config} {pb : Nat} {top : UInt64} {img : Image} {bs : L
   -- 4: the sections
   have h4 : secSegs hd.base (fileBytes c img) hd.sizeOfHeaders shs = some (secs.map filed) := by
     have := secSegs_shdrsOf (base := baseOf img) secs
-      (putFields (hdrFields hd) ++ (encodeShdrs shs ++ gap)) (by rw [hpre]; exact chunkLen_mod _ _)
+      (putFields (hdrFields hd) ++ (encodeShdrs shs ++ gap)) (by rw [hpre]; exact alignUp_mod _ _)
       (by
         intro sg hs
         simp only [secs, sectionsOf, List.mem_append, List.mem_singleton] at hs
@@ -531,12 +508,12 @@ theorem contig_end : ∀ (cur : Nat) (sgs : List Segment), contig cur sgs = true
     simp only [contig, Bool.and_eq_true, beq_iff_eq] at h
     have := nextAddr_ge _ sgs h.2
     rcases List.mem_cons.mp hs with rfl | hs
-    · have := le_pageUp (s.vaddr.toNat + s.memSize); simp only [nextAddr]; omega
+    · have := le_alignUp (s.vaddr.toNat + s.memSize) SA (by decide); simp only [nextAddr]; omega
     · exact contig_end _ sgs h.2 s hs
 
 theorem nextAddr_mod : ∀ (cur : Nat) (sgs : List Segment), cur % SA = 0 → nextAddr cur sgs % SA = 0
   | _, [], h => h
-  | _, _ :: sgs, _ => nextAddr_mod _ sgs (chunkLen_mod _ _)
+  | _, _ :: sgs, _ => nextAddr_mod _ sgs (alignUp_mod _ _)
 
 theorem init_permAt {isa : Isa} (abi : Abi isa) (img : Image) (a : UInt64) :
     (img.init abi).mem.permAt a = img.pagePerm abi.pageBits abi.stackTop (a.toNat / 2 ^ abi.pageBits) :=
@@ -581,14 +558,14 @@ theorem idata_place {c : Config} {pb : Nat} {top : UInt64} {img : Image} {bs : L
     unfold stackBottom SA
     exact Nat.le_trans (Nat.mul_le_mul_right _ (Nat.sub_le _ _)) (Nat.div_mul_le_self _ _)
   have htop := top.toNat_lt
-  have hpu := le_pageUp (idata c (idataRva img)).length
+  have hpu := le_alignUp (idata c (idataRva img)).length SA (by decide)
   simp only [hdrOf] at hbelow
   refine ⟨hpb, by rw [← hBR]; exact nextAddr_mod _ _ (by simp only [SA] at *; omega),
     by omega, ?_⟩
   intro sg hsg
   simp only [List.mem_cons, expected, padImg, List.mem_map] at hsg
   rcases hsg with rfl | ⟨sg', hm, rfl⟩
-  · have := chunkLen_FA_le hhl
+  · have := alignUp_FA_le hhl
     have : (UInt64.ofNat (baseOf img)).toNat = baseOf img := UInt64.toNat_ofNat_of_lt' (by
       simp only [UInt64.size] at htop ⊢; omega)
     simp only [this]; simp only [headerSize] at *; omega

@@ -12,15 +12,15 @@ This file describes what the writer and the reader of ELF64 relocatable objects 
 files) share. The numbers come from the System V gABI and the two processor supplements, the
 x86-64 psABI and ARM IHI 0056, "ELF for the Arm 64-bit Architecture". A record of the file, such
 as a section header, a symbol or a relocation entry, is a list of little-endian fields whose
-widths a list of numbers gives. `encodeW` writes such a record and `decodeW` reads it back, and
-`decodeW_encodeW` proves the two inverse when every field fits its width. The file also defines
+widths a list of numbers gives, written and read with the codec of the ELF executable format.
+The file also defines
 string tables, which hold NUL-terminated names, and `Mach`, which gives a machine's `e_machine`
 and the relocation types that correspond to each `RelocKind`.
 -/
 
 namespace Millipede.ElfRel
 
-open Elf (fits mod_of_fits zeros)
+open Elf (fits mod_of_fits zeros encodeW decodeW fitsW encodeW_length decodeW_encodeW encodeTab decodeTab encodeTab_length decodeTab_encodeTab)
 
 /-! ### Constants of the gABI and the psABIs -/
 
@@ -86,69 +86,6 @@ suffix. A system linker places an input section by its name, so a section named 
 writable would land in the read-only and executable segment, and a name such as `.tdata` or
 `.init_array` would give the section a meaning that its kind does not have. -/
 def nameFits (k : SecKind) (n : String) : Bool := n == stdName k || n.startsWith (stdName k ++ ".")
-
-/-! ### Records of little-endian fields -/
-
-/-- Writes the values `vs` as little-endian fields of the widths `ws`. -/
-def encodeW : List Nat → List Nat → List UInt8
-  | w :: ws, v :: vs => natBytes w v ++ encodeW ws vs
-  | _, _ => []
-
-/-- Reads one little-endian field of each width in `ws`, reading missing bytes as zero. -/
-def decodeW : List Nat → List UInt8 → List Nat
-  | [], _ => []
-  | w :: ws, bs => natOfBytes (bs.take w) :: decodeW ws (bs.drop w)
-
-/-- Each value fits its width, and there is one value per width. -/
-def fitsW : List Nat → List Nat → Bool
-  | [], [] => true
-  | w :: ws, v :: vs => fits w v && fitsW ws vs
-  | _, _ => false
-
-theorem encodeW_length : ∀ (ws vs : List Nat), fitsW ws vs = true →
-    (encodeW ws vs).length = ws.sum
-  | [], [], _ => rfl
-  | w :: ws, v :: vs, h => by
-    simp only [fitsW, Bool.and_eq_true] at h
-    simp [encodeW, encodeW_length ws vs h.2]
-  | [], _ :: _, h | _ :: _, [], h => by simp [fitsW] at h
-
-theorem decodeW_encodeW : ∀ (ws vs : List Nat), fitsW ws vs = true → ∀ rest : List UInt8,
-    decodeW ws (encodeW ws vs ++ rest) = vs
-  | [], [], _, _ => rfl
-  | w :: ws, v :: vs, h, rest => by
-    simp only [fitsW, Bool.and_eq_true] at h
-    simp only [encodeW, decodeW, List.append_assoc, List.take_left' (natBytes_length w v),
-      List.drop_left' (natBytes_length w v), natOfBytes_natBytes, mod_of_fits h.1,
-      decodeW_encodeW ws vs h.2]
-  | [], _ :: _, h, _ | _ :: _, [], h, _ => by simp [fitsW] at h
-
-/-- A table of records, one after the other. -/
-def encodeTab (ws : List Nat) : List (List Nat) → List UInt8
-  | [] => []
-  | e :: es => encodeW ws e ++ encodeTab ws es
-
-/-- Reads `n` consecutive records of widths `ws`. -/
-def decodeTab (ws : List Nat) : Nat → List UInt8 → List (List Nat)
-  | 0, _ => []
-  | n + 1, bs => decodeW ws bs :: decodeTab ws n (bs.drop ws.sum)
-
-theorem encodeTab_length (ws : List Nat) : ∀ es : List (List Nat), es.all (fitsW ws) = true →
-    (encodeTab ws es).length = ws.sum * es.length
-  | [], _ => rfl
-  | e :: es, h => by
-    simp only [List.all_cons, Bool.and_eq_true] at h
-    simp [encodeTab, encodeW_length ws e h.1, encodeTab_length ws es h.2, Nat.mul_succ,
-      Nat.add_comm]
-
-theorem decodeTab_encodeTab (ws : List Nat) : ∀ es : List (List Nat), es.all (fitsW ws) = true →
-    ∀ rest, decodeTab ws es.length (encodeTab ws es ++ rest) = es
-  | [], _, _ => rfl
-  | e :: es, h, rest => by
-    simp only [List.all_cons, Bool.and_eq_true] at h
-    simp only [List.length_cons, decodeTab, encodeTab, List.append_assoc,
-      decodeW_encodeW ws e h.1, List.drop_left' (encodeW_length ws e h.1),
-      decodeTab_encodeTab ws es h.2]
 
 /-! ### Section headers, symbols and relocation entries -/
 

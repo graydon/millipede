@@ -236,4 +236,86 @@ theorem segByte_past {pb : Nat} (a : UInt64) (e : Nat) (he : e % 2 ^ pb = 0) (ha
 
 end Image
 
+/-! ### Segments extended with zeros
+
+A writer that pads each segment's bytes with zeros, for example to whole pages, changes no byte
+of memory, because `byteAt` reads past a segment's bytes as zero. The lemmas below say so for any
+map on segments that only extends the bytes in this way. -/
+
+/-- `sg'` is `sg` with its bytes extended by zeros, so the two have the same address, size in
+memory and permissions, and every offset reads the same byte when a missing byte reads as zero. -/
+structure Segment.Pads (sg' sg : Segment) : Prop where
+  vaddr : sg'.vaddr = sg.vaddr
+  memSize : sg'.memSize = sg.memSize
+  perm : sg'.perm = sg.perm
+  getD : ∀ i, sg'.bytes.getD i 0 = sg.bytes.getD i 0
+
+theorem getD_append_replicate (l : List UInt8) (k i : Nat) :
+    (l ++ List.replicate k 0)[i]?.getD 0 = l[i]?.getD 0 := by
+  by_cases h : i < l.length
+  · rw [List.getElem?_append_left h]
+  · rw [List.getElem?_append_right (by omega), List.getElem?_eq_none (show l.length ≤ i by omega)]
+    simp only [List.getElem?_replicate]
+    split <;> rfl
+
+theorem Segment.pads_append (sg : Segment) (k : Nat) :
+    Segment.Pads { sg with bytes := sg.bytes ++ List.replicate k 0 } sg :=
+  ⟨rfl, rfl, rfl, fun i => by simp only [List.getD_eq_getElem?_getD, getD_append_replicate]⟩
+
+namespace Image
+
+variable {f : Segment → Segment}
+
+theorem segByte_map_pads (t : List Segment) : ∀ (sgs : List Segment),
+    (∀ sg ∈ sgs, (f sg).Pads sg) → ∀ a, segByte (sgs.map f ++ t) a = segByte (sgs ++ t) a
+  | [], _, _ => rfl
+  | sg :: sgs, h, a => by
+    have hp := h sg List.mem_cons_self
+    simp only [List.map_cons, List.cons_append, segByte,
+      segByte_map_pads t sgs (fun s hs => h s (List.mem_cons_of_mem _ hs)) a]
+    simp only [Segment.contains, Segment.byteAt, hp.vaddr, hp.memSize, hp.getD]
+    rfl
+
+theorem segPerm_map_pads (pb : Nat) (t : List Segment) : ∀ (sgs : List Segment),
+    (∀ sg ∈ sgs, (f sg).Pads sg) → ∀ p, segPerm pb (sgs.map f ++ t) p = segPerm pb (sgs ++ t) p
+  | [], _, _ => rfl
+  | sg :: sgs, h, p => by
+    have hp := h sg List.mem_cons_self
+    simp only [List.map_cons, List.cons_append, segPerm,
+      segPerm_map_pads pb t sgs (fun s hs => h s (List.mem_cons_of_mem _ hs)) p]
+    simp only [Segment.coversPage, Segment.firstPage, Segment.lastPage, hp.vaddr, hp.memSize,
+      hp.perm]
+    rfl
+
+theorem sortedDisjoint_map_pads (pb : Nat) : ∀ (sgs : List Segment),
+    (∀ sg ∈ sgs, (f sg).Pads sg) → sortedDisjoint pb (sgs.map f) = sortedDisjoint pb sgs
+  | [], _ => rfl
+  | [_], _ => rfl
+  | a :: b :: rest, h => by
+    have ih := sortedDisjoint_map_pads pb (b :: rest)
+      (fun s hs => h s (List.mem_cons_of_mem _ hs))
+    have ha := h a List.mem_cons_self
+    have hb := h b (List.mem_cons_of_mem _ List.mem_cons_self)
+    simp only [List.map_cons] at ih ⊢
+    simp only [sortedDisjoint, ih, Segment.firstPage, Segment.lastPage, ha.vaddr, ha.memSize,
+      hb.vaddr]
+    rfl
+
+/-- Extending segments' bytes with zeros does not change the initial machine state, also when
+other segments `t` follow them. -/
+theorem init_map_pads {isa : Isa} (abi : Abi isa) (img : Image) (sgs t : List Segment)
+    (h : ∀ sg ∈ sgs, (f sg).Pads sg) :
+    ({ img with segments := sgs.map f ++ t } : Image).init abi =
+      ({ img with segments := sgs ++ t } : Image).init abi := by
+  have hb : ({ img with segments := sgs.map f ++ t } : Image).byteAt =
+      ({ img with segments := sgs ++ t } : Image).byteAt := funext (segByte_map_pads t sgs h)
+  have hp : pagePerm abi.pageBits abi.stackTop { img with segments := sgs.map f ++ t } =
+      pagePerm abi.pageBits abi.stackTop { img with segments := sgs ++ t } := by
+    funext p
+    simp only [pagePerm, segPerm_map_pads _ t sgs h]
+    rfl
+  simp only [init, mem, hb, hp]
+
+end Image
+
 end Millipede

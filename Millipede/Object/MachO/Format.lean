@@ -48,7 +48,7 @@ writer and the loader model, and scripts/macho-check.sh checks it independently 
 
 namespace Millipede.MachO
 
-open Millipede.Elf (takeNat zeros chunkLen pad validAt)
+open Millipede.Elf (takeNat zeros validAt pad encodeW decodeW fitsW)
 
 /-! ### Constants -/
 
@@ -221,31 +221,33 @@ structure SegCmd where
   sects : List UInt8
 deriving DecidableEq, Repr
 
+/-- The widths of the numeric fields of a segment command after its 16-byte name: `vmaddr`,
+`vmsize`, `fileoff`, `filesize`, `maxprot`, `initprot`, `nsects` and `flags`. -/
+def segW : List Nat := [8, 8, 8, 8, 4, 4, 4, 4]
+
+def SegCmd.toList (s : SegCmd) : List Nat :=
+  [s.vmaddr, s.vmsize, s.fileoff, s.filesize, s.maxprot, s.initprot, s.nsects, s.flags]
+
+/-- The segment command with name `name`, section headers `sects` and the numeric fields of a
+record of `segW`, with zeros for missing fields. -/
+def SegCmd.ofList (name sects : List UInt8) : List Nat → SegCmd
+  | [vmaddr, vmsize, fileoff, filesize, maxprot, initprot, nsects, flags] =>
+    { name, vmaddr, vmsize, fileoff, filesize, maxprot, initprot, nsects, flags, sects }
+  | _ => ⟨name, 0, 0, 0, 0, 0, 0, 0, 0, sects⟩
+
+@[simp] theorem SegCmd.ofList_toList (s : SegCmd) : SegCmd.ofList s.name s.sects s.toList = s :=
+  rfl
+
 /-- The body of an `LC_SEGMENT_64` command. -/
-def encodeSeg (s : SegCmd) : List UInt8 :=
-  s.name ++ natBytes 8 s.vmaddr ++ natBytes 8 s.vmsize ++ natBytes 8 s.fileoff ++
-    natBytes 8 s.filesize ++ natBytes 4 s.maxprot ++ natBytes 4 s.initprot ++
-    natBytes 4 s.nsects ++ natBytes 4 s.flags ++ s.sects
+def encodeSeg (s : SegCmd) : List UInt8 := s.name ++ encodeW segW s.toList ++ s.sects
 
 /-- Decodes the body of an `LC_SEGMENT_64` command, reading missing bytes as zero. -/
 def decodeSeg (bs : List UInt8) : SegCmd :=
-  let name := bs.take 16
-  let bs := bs.drop 16
-  let (vmaddr, bs) := takeNat 8 bs
-  let (vmsize, bs) := takeNat 8 bs
-  let (fileoff, bs) := takeNat 8 bs
-  let (filesize, bs) := takeNat 8 bs
-  let (maxprot, bs) := takeNat 4 bs
-  let (initprot, bs) := takeNat 4 bs
-  let (nsects, bs) := takeNat 4 bs
-  let (flags, bs) := takeNat 4 bs
-  { name, vmaddr, vmsize, fileoff, filesize, maxprot, initprot, nsects, flags, sects := bs }
+  let fs := bs.drop 16
+  SegCmd.ofList (bs.take 16) (fs.drop 48) (decodeW segW fs)
 
 /-- The fields of a segment command fit their widths. -/
-def SegCmd.fits (s : SegCmd) : Bool :=
-  s.name.length == 16 && Elf.fits 8 s.vmaddr && Elf.fits 8 s.vmsize && Elf.fits 8 s.fileoff &&
-    Elf.fits 8 s.filesize && Elf.fits 4 s.maxprot && Elf.fits 4 s.initprot &&
-    Elf.fits 4 s.nsects && Elf.fits 4 s.flags
+def SegCmd.fits (s : SegCmd) : Bool := s.name.length == 16 && fitsW segW s.toList
 
 /-- The section header of the one section of a segment with permission `p`, covering `size`
 bytes at address `addr` and file offset `off`. -/
@@ -317,8 +319,8 @@ def gotSect (c : Config) (addr off : Nat) : List UInt8 :=
 whole pages in memory and in the file. -/
 def gotCmds (c : Config) (P addr off : Nat) : List Cmd :=
   if c.imports = [] then []
-  else [⟨LC_SEGMENT_64, encodeSeg ⟨nDATA_CONST, addr, chunkLen P (gotSize c), off,
-    chunkLen P (gotSize c), 3, 3, 1, SG_READ_ONLY, gotSect c addr off⟩⟩]
+  else [⟨LC_SEGMENT_64, encodeSeg ⟨nDATA_CONST, addr, alignUp (gotSize c) P, off,
+    alignUp (gotSize c) P, 3, 3, 1, SG_READ_ONLY, gotSect c addr off⟩⟩]
 
 /-- The bind opcodes for the GOT in segment number `seg`, padded with zeros to a multiple of 16
 bytes, and none without imports. They set library ordinal 1, which is libSystem, the pointer
@@ -410,7 +412,7 @@ def imageOk (c : Config) (pageBits : Nat) (stackTop : UInt64) (img : Image) : Bo
     img.stackSize % P == 0 && decide (img.stackSize + c.stackReserve ≤ c.maxStack) &&
     decide (stackTop.toNat ≤ c.maxAddr) && decide (headerSize c img.segments.length ≤ P) &&
     decide (img.segments.length < 15) &&
-    decide (lastEnd img.segments + chunkLen P (gotSize c) ≤
+    decide (lastEnd img.segments + alignUp (gotSize c) P ≤
       (stackTop.toNat / P - img.stackPages pageBits) * P)
 
 end Millipede.MachO

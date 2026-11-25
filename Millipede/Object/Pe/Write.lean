@@ -50,7 +50,7 @@ fields do not fit their widths.
 
 namespace Millipede.Pe
 
-open Millipede.Elf (zeros chunkLen pad blob)
+open Millipede.Elf (zeros blob pad)
 
 /-! ### The import section -/
 
@@ -100,7 +100,7 @@ def idata (c : Config) (R : Nat) : List UInt8 :=
 def nsecOf (img : Image) : Nat := img.segments.length + 1
 
 /-- `SizeOfHeaders`: the headers and the section table, rounded up to 512. -/
-def headerSize (img : Image) : Nat := chunkLen FA (HDR_LEN + SHDR_LEN * nsecOf img)
+def headerSize (img : Image) : Nat := alignUp (HDR_LEN + SHDR_LEN * nsecOf img) FA
 
 /-- The RVA of the import section, the page after the last segment. -/
 def idataRva (img : Image) : Nat := nextAddr (baseOf img + SA) img.segments - baseOf img
@@ -120,21 +120,21 @@ def secShdr (base off : Nat) (sg : Segment) : Shdr where
   name := permName sg.perm
   vsize := sg.memSize
   rva := sg.vaddr.toNat - base
-  rawSize := chunkLen FA sg.bytes.length
+  rawSize := alignUp sg.bytes.length FA
   rawPtr := off
   chars := permChars sg.perm
 
 /-- The section headers, with the first section's bytes at file offset `off`. -/
 def shdrsOf (base : Nat) : Nat → List Segment → List Shdr
   | _, [] => []
-  | off, sg :: sgs => secShdr base off sg :: shdrsOf base (off + chunkLen FA sg.bytes.length) sgs
+  | off, sg :: sgs => secShdr base off sg :: shdrsOf base (off + alignUp sg.bytes.length FA) sgs
 
 /-- The varying header fields. -/
 def hdrOf (c : Config) (img : Image) : Hdr where
   nsec := nsecOf img
   entry := img.entry.toNat - baseOf img
   base := baseOf img
-  sizeOfImage := idataRva img + pageUp (idata c (idataRva img)).length
+  sizeOfImage := idataRva img + alignUp (idata c (idataRva img)).length SA
   sizeOfHeaders := headerSize img
   stackReserve := img.stackSize + c.stackMargin
   stackCommit := img.stackSize + c.stackMargin

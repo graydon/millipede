@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Object.Image
+public import Millipede.Core.Shape
 
 @[expose] public section
 
@@ -8,10 +9,11 @@ public import Millipede.Object.Image
 # The ELF64 file format
 
 This file describes the shape of a static ELF64 executable as far as the writer and the loader
-model need it. Fixed-width little-endian fields are byte lists, read with `takeNat`. The ELF
-header `Ehdr`, 64 bytes long, and the program header `Phdr`, 56 bytes long, are records of `Nat`
-fields with encoders and sequential decoders, which are proved inverse for headers whose fields
-fit their widths. `Config` holds the facts about the operating system on which the loader model
+model need it. A header is a record of little-endian fields whose widths a list of numbers
+gives, so `encodeW` writes a record and `decodeW` reads it back, and `decodeW_encodeW` proves the
+two inverse when every field fits its width. The ELF header `Ehdr`, 64 bytes long, and the
+program header `Phdr`, 56 bytes long, are such records, and the relocatable, PE and Mach-O
+formats write their headers with the same codec. `Config` holds the facts about the operating system on which the loader model
 depends. Everything is defined over `List UInt8` and `Nat` by structural recursion.
 -/
 
@@ -34,6 +36,69 @@ def fits (k n : Nat) : Bool := n < 256 ^ k
 
 theorem mod_of_fits {k n : Nat} (h : fits k n = true) : n % 256 ^ k = n :=
   Nat.mod_eq_of_lt (by simpa [fits] using h)
+
+/-! ### Records of little-endian fields -/
+
+/-- Writes the values `vs` as little-endian fields of the widths `ws`. -/
+def encodeW : List Nat → List Nat → List UInt8
+  | w :: ws, v :: vs => natBytes w v ++ encodeW ws vs
+  | _, _ => []
+
+/-- Reads one little-endian field of each width in `ws`, reading missing bytes as zero. -/
+def decodeW : List Nat → List UInt8 → List Nat
+  | [], _ => []
+  | w :: ws, bs => natOfBytes (bs.take w) :: decodeW ws (bs.drop w)
+
+/-- Each value fits its width, and there is one value per width. -/
+def fitsW : List Nat → List Nat → Bool
+  | [], [] => true
+  | w :: ws, v :: vs => fits w v && fitsW ws vs
+  | _, _ => false
+
+theorem encodeW_length : ∀ (ws vs : List Nat), fitsW ws vs = true →
+    (encodeW ws vs).length = ws.sum
+  | [], [], _ => rfl
+  | w :: ws, v :: vs, h => by
+    simp only [fitsW, Bool.and_eq_true] at h
+    simp [encodeW, encodeW_length ws vs h.2]
+  | [], _ :: _, h | _ :: _, [], h => by simp [fitsW] at h
+
+theorem decodeW_encodeW : ∀ (ws vs : List Nat), fitsW ws vs = true → ∀ rest : List UInt8,
+    decodeW ws (encodeW ws vs ++ rest) = vs
+  | [], [], _, _ => rfl
+  | w :: ws, v :: vs, h, rest => by
+    simp only [fitsW, Bool.and_eq_true] at h
+    simp only [encodeW, decodeW, List.append_assoc, List.take_left' (natBytes_length w v),
+      List.drop_left' (natBytes_length w v), natOfBytes_natBytes, mod_of_fits h.1,
+      decodeW_encodeW ws vs h.2]
+  | [], _ :: _, h, _ | _ :: _, [], h, _ => by simp [fitsW] at h
+
+/-- A table of records, one after the other. -/
+def encodeTab (ws : List Nat) : List (List Nat) → List UInt8
+  | [] => []
+  | e :: es => encodeW ws e ++ encodeTab ws es
+
+/-- Reads `n` consecutive records of widths `ws`. -/
+def decodeTab (ws : List Nat) : Nat → List UInt8 → List (List Nat)
+  | 0, _ => []
+  | n + 1, bs => decodeW ws bs :: decodeTab ws n (bs.drop ws.sum)
+
+theorem encodeTab_length (ws : List Nat) : ∀ es : List (List Nat), es.all (fitsW ws) = true →
+    (encodeTab ws es).length = ws.sum * es.length
+  | [], _ => rfl
+  | e :: es, h => by
+    simp only [List.all_cons, Bool.and_eq_true] at h
+    simp [encodeTab, encodeW_length ws e h.1, encodeTab_length ws es h.2, Nat.mul_succ,
+      Nat.add_comm]
+
+theorem decodeTab_encodeTab (ws : List Nat) : ∀ es : List (List Nat), es.all (fitsW ws) = true →
+    ∀ rest, decodeTab ws es.length (encodeTab ws es ++ rest) = es
+  | [], _, _ => rfl
+  | e :: es, h, rest => by
+    simp only [List.all_cons, Bool.and_eq_true] at h
+    simp only [List.length_cons, decodeTab, encodeTab, List.append_assoc,
+      decodeW_encodeW ws e h.1, List.drop_left' (encodeW_length ws e h.1),
+      decodeTab_encodeTab ws es h.2]
 
 /-- `n` zero bytes. -/
 def zeros (n : Nat) : List UInt8 := List.replicate n 0
@@ -151,55 +216,44 @@ structure Ehdr where
   shstrndx : Nat
 deriving DecidableEq, Repr
 
+/-- The widths of the fields of the ELF header after `e_ident`: `e_type`, `e_machine`,
+`e_version`, `e_entry`, `e_phoff`, `e_shoff`, `e_flags`, `e_ehsize`, `e_phentsize`, `e_phnum`,
+`e_shentsize`, `e_shnum` and `e_shstrndx`. -/
+def ehdrW : List Nat := [2, 2, 4, 8, 8, 8, 4, 2, 2, 2, 2, 2, 2]
+
+def Ehdr.toList (h : Ehdr) : List Nat :=
+  [h.type, h.machine, h.version, h.entry, h.phoff, h.shoff, h.flags, h.ehsize, h.phentsize,
+    h.phnum, h.shentsize, h.shnum, h.shstrndx]
+
+/-- The header of a record of `ehdrW`, with zeros for missing fields. -/
+def Ehdr.ofList : List Nat → Ehdr
+  | [type, machine, version, entry, phoff, shoff, flags, ehsize, phentsize, phnum, shentsize,
+      shnum, shstrndx] =>
+    { type, machine, version, entry, phoff, shoff, flags, ehsize, phentsize, phnum, shentsize,
+      shnum, shstrndx }
+  | _ => ⟨0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0⟩
+
+@[simp] theorem Ehdr.ofList_toList (h : Ehdr) : Ehdr.ofList h.toList = h := rfl
+
 /-- Every field fits its width. -/
-def Ehdr.fits (h : Ehdr) : Bool :=
-  Elf.fits 2 h.type && Elf.fits 2 h.machine && Elf.fits 4 h.version && Elf.fits 8 h.entry &&
-  Elf.fits 8 h.phoff && Elf.fits 8 h.shoff && Elf.fits 4 h.flags && Elf.fits 2 h.ehsize &&
-  Elf.fits 2 h.phentsize && Elf.fits 2 h.phnum && Elf.fits 2 h.shentsize &&
-  Elf.fits 2 h.shnum && Elf.fits 2 h.shstrndx
+def Ehdr.fits (h : Ehdr) : Bool := fitsW ehdrW h.toList
 
 /-- The 64-byte ELF header. -/
-def encodeEhdr (h : Ehdr) : List UInt8 :=
-  ident ++ natBytes 2 h.type ++ natBytes 2 h.machine ++ natBytes 4 h.version ++
-  natBytes 8 h.entry ++ natBytes 8 h.phoff ++ natBytes 8 h.shoff ++ natBytes 4 h.flags ++
-  natBytes 2 h.ehsize ++ natBytes 2 h.phentsize ++ natBytes 2 h.phnum ++
-  natBytes 2 h.shentsize ++ natBytes 2 h.shnum ++ natBytes 2 h.shstrndx
+def encodeEhdr (h : Ehdr) : List UInt8 := ident ++ encodeW ehdrW h.toList
 
-/-- Decodes the fields after `e_ident`, reading missing bytes as zero. -/
-def decodeFields (bs : List UInt8) : Ehdr :=
-  let (type, bs) := takeNat 2 bs
-  let (machine, bs) := takeNat 2 bs
-  let (version, bs) := takeNat 4 bs
-  let (entry, bs) := takeNat 8 bs
-  let (phoff, bs) := takeNat 8 bs
-  let (shoff, bs) := takeNat 8 bs
-  let (flags, bs) := takeNat 4 bs
-  let (ehsize, bs) := takeNat 2 bs
-  let (phentsize, bs) := takeNat 2 bs
-  let (phnum, bs) := takeNat 2 bs
-  let (shentsize, bs) := takeNat 2 bs
-  let (shnum, bs) := takeNat 2 bs
-  let (shstrndx, _) := takeNat 2 bs
-  { type, machine, version, entry, phoff, shoff, flags, ehsize, phentsize, phnum, shentsize,
-    shnum, shstrndx }
-
-/-- Decodes the ELF header, which is `none` unless the file starts with exactly `ident`. -/
+/-- Decodes the ELF header, which is `none` unless the file starts with exactly `ident`, and
+reads missing bytes as zero. -/
 def decodeEhdr (bs : List UInt8) : Option Ehdr :=
-  if bs.take 16 = ident then some (decodeFields (bs.drop 16)) else none
+  if bs.take 16 = ident then some (Ehdr.ofList (decodeW ehdrW (bs.drop 16))) else none
 
 @[simp] theorem encodeEhdr_length (h : Ehdr) : (encodeEhdr h).length = EHDR_SIZE := by
-  simp [encodeEhdr, ident, EHDR_SIZE]
+  simp [encodeEhdr, encodeW, ehdrW, Ehdr.toList, ident, EHDR_SIZE]
 
 theorem decodeEhdr_encodeEhdr (h : Ehdr) (hf : h.fits = true) (rest : List UInt8) :
     decodeEhdr (encodeEhdr h ++ rest) = some h := by
-  simp only [Ehdr.fits, Bool.and_eq_true] at hf
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, h9⟩, h10⟩, h11⟩, h12⟩, h13⟩ := hf
   have hi : ident.length = 16 := rfl
-  simp only [decodeEhdr, encodeEhdr, List.append_assoc, List.take_left' hi,
-    List.drop_left' hi, ite_true, decodeFields, takeNat_natBytes, mod_of_fits h1,
-    mod_of_fits h2, mod_of_fits h3, mod_of_fits h4, mod_of_fits h5, mod_of_fits h6,
-    mod_of_fits h7, mod_of_fits h8, mod_of_fits h9, mod_of_fits h10, mod_of_fits h11,
-    mod_of_fits h12, mod_of_fits h13]
+  simp only [decodeEhdr, encodeEhdr, List.append_assoc, List.take_left' hi, List.drop_left' hi,
+    ite_true, decodeW_encodeW _ _ hf, Ehdr.ofList_toList]
 
 /-! ### Program headers -/
 
@@ -215,63 +269,46 @@ structure Phdr where
   align : Nat
 deriving DecidableEq, Repr
 
+/-- The widths of the fields of `Elf64_Phdr`: `p_type`, `p_flags`, `p_offset`, `p_vaddr`,
+`p_paddr`, `p_filesz`, `p_memsz` and `p_align`. -/
+def phdrW : List Nat := [4, 4, 8, 8, 8, 8, 8, 8]
+
+def Phdr.toList (p : Phdr) : List Nat :=
+  [p.type, p.flags, p.offset, p.vaddr, p.paddr, p.filesz, p.memsz, p.align]
+
+/-- The header of a record of `phdrW`, with zeros for missing fields. -/
+def Phdr.ofList : List Nat → Phdr
+  | [type, flags, offset, vaddr, paddr, filesz, memsz, align] =>
+    { type, flags, offset, vaddr, paddr, filesz, memsz, align }
+  | _ => ⟨0, 0, 0, 0, 0, 0, 0, 0⟩
+
+@[simp] theorem Phdr.ofList_toList (p : Phdr) : Phdr.ofList p.toList = p := rfl
+
 /-- Every field fits its width. -/
-def Phdr.fits (p : Phdr) : Bool :=
-  Elf.fits 4 p.type && Elf.fits 4 p.flags && Elf.fits 8 p.offset && Elf.fits 8 p.vaddr &&
-  Elf.fits 8 p.paddr && Elf.fits 8 p.filesz && Elf.fits 8 p.memsz && Elf.fits 8 p.align
+def Phdr.fits (p : Phdr) : Bool := fitsW phdrW p.toList
 
-/-- The 56-byte program header. -/
-def encodePhdr (p : Phdr) : List UInt8 :=
-  natBytes 4 p.type ++ natBytes 4 p.flags ++ natBytes 8 p.offset ++ natBytes 8 p.vaddr ++
-  natBytes 8 p.paddr ++ natBytes 8 p.filesz ++ natBytes 8 p.memsz ++ natBytes 8 p.align
+/-- The program-header table, 56 bytes per header. -/
+def encodePhdrs (ps : List Phdr) : List UInt8 := encodeTab phdrW (ps.map Phdr.toList)
 
-/-- Decodes one program header, reading missing bytes as zero. -/
-def decodePhdr (bs : List UInt8) : Phdr :=
-  let (type, bs) := takeNat 4 bs
-  let (flags, bs) := takeNat 4 bs
-  let (offset, bs) := takeNat 8 bs
-  let (vaddr, bs) := takeNat 8 bs
-  let (paddr, bs) := takeNat 8 bs
-  let (filesz, bs) := takeNat 8 bs
-  let (memsz, bs) := takeNat 8 bs
-  let (align, _) := takeNat 8 bs
-  { type, flags, offset, vaddr, paddr, filesz, memsz, align }
-
-/-- The program-header table. -/
-def encodePhdrs : List Phdr → List UInt8
-  | [] => []
-  | p :: ps => encodePhdr p ++ encodePhdrs ps
-
-/-- Decodes `n` consecutive program headers. -/
-def decodePhdrs : Nat → List UInt8 → List Phdr
-  | 0, _ => []
-  | n + 1, bs => decodePhdr bs :: decodePhdrs n (bs.drop PHDR_SIZE)
-
-@[simp] theorem encodePhdr_length (p : Phdr) : (encodePhdr p).length = PHDR_SIZE := by
-  simp [encodePhdr, PHDR_SIZE]
+/-- Decodes `n` consecutive program headers, reading missing bytes as zero. -/
+def decodePhdrs (n : Nat) (bs : List UInt8) : List Phdr := (decodeTab phdrW n bs).map Phdr.ofList
 
 @[simp] theorem encodePhdrs_length : ∀ ps : List Phdr,
     (encodePhdrs ps).length = PHDR_SIZE * ps.length
   | [] => rfl
   | p :: ps => by
-    simp [encodePhdrs, encodePhdrs_length ps, Nat.mul_succ, Nat.add_comm]
+    have ih := encodePhdrs_length ps
+    simp only [encodePhdrs] at ih
+    simp only [encodePhdrs, List.map_cons, encodeTab, List.length_append, ih, List.length_cons]
+    simp [encodeW, phdrW, Phdr.toList, PHDR_SIZE, Nat.mul_succ]
+    omega
 
-theorem decodePhdr_encodePhdr (p : Phdr) (hf : p.fits = true) (rest : List UInt8) :
-    decodePhdr (encodePhdr p ++ rest) = p := by
-  simp only [Phdr.fits, Bool.and_eq_true] at hf
-  obtain ⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩ := hf
-  simp only [decodePhdr, encodePhdr, List.append_assoc, takeNat_natBytes, mod_of_fits h1,
-    mod_of_fits h2, mod_of_fits h3, mod_of_fits h4, mod_of_fits h5, mod_of_fits h6,
-    mod_of_fits h7, mod_of_fits h8]
-
-theorem decodePhdrs_encodePhdrs : ∀ (ps : List Phdr), ps.all Phdr.fits = true →
-    ∀ rest, decodePhdrs ps.length (encodePhdrs ps ++ rest) = ps
-  | [], _, _ => rfl
-  | p :: ps, hf, rest => by
-    simp only [List.all_cons, Bool.and_eq_true] at hf
-    simp only [List.length_cons, decodePhdrs, encodePhdrs, List.append_assoc,
-      decodePhdr_encodePhdr p hf.1, List.drop_left' (encodePhdr_length p),
-      decodePhdrs_encodePhdrs ps hf.2]
+theorem decodePhdrs_encodePhdrs (ps : List Phdr) (hf : ps.all Phdr.fits = true)
+    (rest : List UInt8) : decodePhdrs ps.length (encodePhdrs ps ++ rest) = ps := by
+  have := decodeTab_encodeTab phdrW (ps.map Phdr.toList) (by simpa [List.all_map, Phdr.fits] using hf) rest
+  simp only [List.length_map] at this
+  simp only [decodePhdrs, encodePhdrs, this, List.map_map]
+  exact List.map_id'' Phdr.ofList_toList ps
 
 end Millipede.Elf
 
@@ -279,20 +316,8 @@ namespace Millipede.Elf
 
 /-! ### Page arithmetic and image checks shared by writer and loader -/
 
-/-- `l` rounded up to a multiple of `P`, which is the file space that a segment's bytes occupy. -/
-def chunkLen (P l : Nat) : Nat := (l + P - 1) / P * P
-
 /-- The zero padding after `l` bytes up to the next multiple of `P`. -/
-def pad (P l : Nat) : Nat := chunkLen P l - l
-
-theorem le_chunkLen {P : Nat} (hP : 0 < P) (l : Nat) : l ≤ chunkLen P l := by
-  unfold chunkLen
-  have h1 := Nat.div_add_mod (l + P - 1) P
-  have h2 := Nat.mod_lt (l + P - 1) hP
-  rw [Nat.mul_comm] at h1
-  omega
-
-theorem chunkLen_mod (P l : Nat) : chunkLen P l % P = 0 := Nat.mul_mod_left _ _
+def pad (P l : Nat) : Nat := alignUp l P - l
 
 /-- `Image.valid` with only the two ABI fields it reads, so that `Image.valid abi = validAt ..`
 holds by `rfl`. -/

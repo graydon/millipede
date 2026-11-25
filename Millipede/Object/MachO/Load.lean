@@ -68,7 +68,7 @@ page, `__LINKEDIT`, dyld, libSystem and the rest of the process, which only make
 
 namespace Millipede.MachO
 
-open Millipede.Elf (takeNat zeros chunkLen)
+open Millipede.Elf (takeNat zeros)
 
 /-- An image segment from its segment command, or `none` if it breaks a rule of rule 3. `limit`
 is the file offset of `__LINKEDIT`. -/
@@ -113,7 +113,7 @@ def parseCmds (c : Config) (P : Nat) (bs : List UInt8) (t : SegCmd) (rest : List
     | none => none
     | some lk =>
       let L := lk.fileoff
-      let g := chunkLen P (gotSize c)
+      let g := alignUp (gotSize c) P
       let G := L - g
       match textSeg P G bs t, loadSegs P G bs (mids.take k) with
       | some s0, some sgs =>
@@ -175,7 +175,7 @@ addresses `addrs` in its slots and zeros to the end of its pages. -/
 def gotSeg (c : Config) (P : Nat) (img : Image) (addrs : List UInt64) : Segment where
   vaddr := UInt64.ofNat (lastEnd img.segments)
   bytes := addrs.flatMap fun a => natBytes 8 a.toNat
-  memSize := chunkLen P (gotSize c)
+  memSize := alignUp (gotSize c) P
   perm := Perm.r_
 
 /-- The loader model of a whole process, as the module documentation describes. `start img`

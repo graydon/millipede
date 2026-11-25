@@ -29,8 +29,8 @@ namespace Millipede.Elf
 theorem all_zeros (n : Nat) : (zeros n).all (· == 0) = true := by
   simp [zeros, List.all_replicate]
 
-theorem pad_add {P : Nat} (hP : 0 < P) (l : Nat) : l + pad P l = chunkLen P l := by
-  have := le_chunkLen hP l
+theorem pad_add {P : Nat} (hP : 0 < P) (l : Nat) : l + pad P l = alignUp l P := by
+  have := le_alignUp l _ hP
   unfold pad; omega
 
 /-- A segment's `PT_LOAD` header, read against a file that holds the segment's padded bytes at its
@@ -65,10 +65,10 @@ theorem loadSegs_layout {P : Nat} (hP : 0 < P) : ∀ (segs : List Segment) (pre 
         (pre ++ (sg.bytes ++ zeros (pad P sg.bytes.length))) ++ blob P sgs := by
       simp [blob]
     have hl : (pre ++ (sg.bytes ++ zeros (pad P sg.bytes.length))).length =
-        pre.length + chunkLen P sg.bytes.length := by
+        pre.length + alignUp sg.bytes.length P := by
       simp [List.length_append, ← pad_add hP sg.bytes.length]
     have hoff' : (pre ++ (sg.bytes ++ zeros (pad P sg.bytes.length))).length % P = 0 := by
-      rw [hl, Nat.add_mod, hoff, chunkLen_mod, Nat.zero_mod]
+      rw [hl, Nat.add_mod, hoff, alignUp_mod, Nat.zero_mod]
     have ih := loadSegs_layout hP sgs _ hoff' hle.2
     rw [hl, ← e] at ih
     have h1 : loadSeg P (pre ++ blob P (sg :: sgs)) (segPhdr P pre.length sg) = some sg := by
@@ -143,13 +143,13 @@ theorem parse_write {c : Config} {pageBits : Nat} {stackTop : UInt64} {img : Ima
   let gap := zeros (dataStart P img - headerSize phs.length)
   have hn : phs.length = img.segments.length + 1 := by simp [phs, phdrsOf]
   have hhs : headerSize phs.length ≤ dataStart P img := by
-    rw [hn]; exact le_chunkLen hP _
+    rw [hn]; exact le_alignUp _ _ hP
   have hfile : fileBytes c P img =
       encodeEhdr eh ++ (encodePhdrs phs ++ (gap ++ blob P img.segments)) := by
     simp [fileBytes, eh, phs, gap]
   have hpre : (encodeEhdr eh ++ (encodePhdrs phs ++ gap)).length = dataStart P img := by
     simp [gap, headerSize, EHDR_SIZE] at hhs ⊢; omega
-  have hsegs := loadSegs_layout hP img.segments _ (by rw [hpre]; exact chunkLen_mod _ _)
+  have hsegs := loadSegs_layout hP img.segments _ (by rw [hpre]; exact alignUp_mod _ _)
     (validAt_bytes_le (imageOk_valid hok'))
   rw [hpre] at hsegs
   simp only [List.append_assoc] at hsegs
@@ -320,7 +320,7 @@ theorem load_wxorx {c : Config} {isa : Isa} {abi : Abi isa} {bs : List UInt8}
 /-! ### Completeness of the writer -/
 
 @[simp] theorem blob_length {P : Nat} (hP : 0 < P) : ∀ segs : List Segment,
-    (blob P segs).length = (segs.map (fun sg => chunkLen P sg.bytes.length)).sum
+    (blob P segs).length = (segs.map (fun sg => alignUp sg.bytes.length P)).sum
   | [] => rfl
   | sg :: sgs => by
     simp [blob, blob_length hP sgs, ← pad_add hP sg.bytes.length, Nat.add_assoc]
@@ -337,8 +337,8 @@ theorem layout_fits {P : Nat} (hP : 0 < P) (hP64 : P < 2 ^ 64) : ∀ (off : Nat)
     · have := hm sg List.mem_cons_self
       have := permFlags_lt sg.perm
       have := sg.vaddr.toNat_lt
-      have := le_chunkLen hP sg.bytes.length
-      simp only [Phdr.fits, Bool.and_eq_true, fits_iff]
+      have := le_alignUp sg.bytes.length _ hP
+      simp only [Phdr.fits, Phdr.toList, phdrW, fitsW, Bool.and_true, Bool.and_eq_true, fits_iff]
       simp only [segPhdr, PT_LOAD, Nat.reducePow]
       omega
     · simp only [blob_length hP]; omega
@@ -370,7 +370,7 @@ theorem write_ok {c : Config} {pageBits : Nat} {stackTop : UInt64} {img : Image}
   have hn' : (phdrsOf (2 ^ pageBits) img).length = img.segments.length + 1 := by
     simp [phdrsOf]
   have hhs : headerSize (img.segments.length + 1) ≤ dataStart (2 ^ pageBits) img :=
-    le_chunkLen hP _
+    le_alignUp _ _ hP
   have hlen : (fileBytes c (2 ^ pageBits) img).length =
       dataStart (2 ^ pageBits) img + (blob (2 ^ pageBits) img.segments).length := by
     simp only [fileBytes, List.length_append, encodeEhdr_length, encodePhdrs_length, hn',
@@ -378,13 +378,13 @@ theorem write_ok {c : Config} {pageBits : Nat} {stackTop : UInt64} {img : Image}
     simp only [headerSize, EHDR_SIZE] at hhs ⊢; omega
   have hfe : (ehdrOf c img (phdrsOf (2 ^ pageBits) img).length).fits = true := by
     have := img.entry.toNat_lt
-    simp only [Ehdr.fits, Bool.and_eq_true, fits_iff]
+    simp only [Ehdr.fits, Ehdr.toList, ehdrW, fitsW, Bool.and_true, Bool.and_eq_true, fits_iff]
     simp only [ehdrOf, hn', Nat.reducePow, ET_EXEC, EV_CURRENT, EHDR_SIZE, PHDR_SIZE, SHDR_SIZE]
     omega
   have hfp : (phdrsOf (2 ^ pageBits) img).all Phdr.fits = true := by
     simp only [phdrsOf, List.all_append, Bool.and_eq_true]
     refine ⟨layout_fits hP hP64 _ _ hmem (by omega), ?_⟩
-    simp only [List.all_cons, List.all_nil, Bool.and_true, Phdr.fits, Bool.and_eq_true,
+    simp only [List.all_cons, List.all_nil, Bool.and_true, Phdr.fits, Phdr.toList, phdrW, fitsW, Bool.and_eq_true,
       fits_iff]
     simp only [stackPhdr, Nat.reducePow, PT_GNU_STACK, PF_R, PF_W]
     omega

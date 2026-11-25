@@ -24,7 +24,7 @@ reader model only: what a system linker does with the file is not modelled.
 
 namespace Millipede.ElfRel
 
-open Elf (fits zeros zeros_length)
+open Elf (fits zeros zeros_length encodeW decodeW fitsW encodeW_length decodeW_encodeW encodeTab decodeTab encodeTab_length decodeTab_encodeTab)
 
 /-! ### Placing contents in the file -/
 

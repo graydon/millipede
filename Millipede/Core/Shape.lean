@@ -206,6 +206,21 @@ theorem le_alignUp (n a : Nat) (h : 0 < a) : n ≤ alignUp n a := by
 
 theorem dvd_alignUp (n a : Nat) : a ∣ alignUp n a := Nat.dvd_mul_left _ _
 
+theorem alignUp_mod (n a : Nat) : alignUp n a % a = 0 := Nat.mul_mod_left _ _
+
+/-- For a multiple `m` of `a`, rounding `n` up stays at or below `m` exactly when `n` does. -/
+theorem alignUp_le_iff {a m : Nat} (ha : 0 < a) (hm : m % a = 0) (n : Nat) :
+    alignUp n a ≤ m ↔ n ≤ m := by
+  have hn := le_alignUp n a ha
+  refine ⟨fun h => by omega, fun h => ?_⟩
+  obtain ⟨q, rfl⟩ : ∃ q, m = a * q := ⟨m / a, (Nat.mul_div_cancel' (Nat.dvd_of_mod_eq_zero hm)).symm⟩
+  unfold alignUp
+  rw [Nat.mul_comm a q]
+  apply Nat.mul_le_mul_right
+  rw [Nat.div_le_iff_le_mul_add_pred ha]
+  have : n ≤ q * a := by rw [Nat.mul_comm]; exact h
+  omega
+
 theorem alignUp_of_dvd {n a : Nat} (h : a ∣ n) (ha : 0 < a) : alignUp n a = n := by
   obtain ⟨k, rfl⟩ := h
   unfold alignUp

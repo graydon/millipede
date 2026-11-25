@@ -70,7 +70,7 @@ model does not grant that, which again only makes it stricter.
 
 namespace Millipede.Pe
 
-open Millipede.Elf (zeros chunkLen pad)
+open Millipede.Elf (zeros pad decodeW)
 
 /-! ### Sections -/
 
@@ -133,7 +133,7 @@ deriving DecidableEq, Repr
 
 /-- Reads the import section `sec` at RVA `R`, as listed in the module documentation. -/
 def parseImports (R : Nat) (sec : List UInt8) : Option Imports :=
-  match getFields descWidths sec with
+  match decodeW descWidths sec with
   | [ilt, ts, fwd, name, iat] =>
     if ts = 0 ∧ fwd = 0 ∧ (sec.drop DESC_LEN).take DESC_LEN = zeros DESC_LEN ∧
         R + 2 * DESC_LEN ≤ ilt ∧ R ≤ iat ∧ R ≤ name then
@@ -175,12 +175,12 @@ def idataOk (stackTop : UInt64) (h : Hdr) (img : Image) (id : Segment)
   id.vaddr.toNat == nextAddr (h.base + SA) img.segments && id.perm == Perm.r_ &&
     id.bytes.length == id.memSize && h.importRva == R && h.importSize == 2 * DESC_LEN &&
     h.iatRva == im.iat && h.iatSize == 8 * (im.funcs.length + 1) &&
-    h.sizeOfImage == R + pageUp id.memSize &&
+    h.sizeOfImage == R + alignUp id.memSize SA &&
     decide (h.base + h.sizeOfImage ≤ stackBottom stackTop img)
 
 /-- Parses a PE32+ executable, or returns `none`. -/
 def parse (c : Config) (pageBits : Nat) (stackTop : UInt64) (bs : List UInt8) : Option Parsed :=
-  let vs := getFields hdrWidths bs
+  let vs := decodeW hdrWidths bs
   let h := Hdr.ofFields vs
   if (hdrFields h).map Prod.snd = vs ∧ hdrOk c h bs.length = true then
     match decodeShdrs h.nsec (bs.drop HDR_LEN) with

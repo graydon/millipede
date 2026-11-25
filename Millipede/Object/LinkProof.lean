@@ -94,34 +94,20 @@ theorem link_ok {cfg : Config} {objs : List Obj} {img : Image} (h : link cfg obj
 
 /-! ## Arithmetic of the layout -/
 
+theorem alignUp_of_pos {a k : Nat} (hk : 0 < k) : alignUp a k = Millipede.alignUp a k := by
+  simp [alignUp, Nat.ne_of_gt hk]
+
 theorem le_alignUp (a k : Nat) : a ≤ alignUp a k := by
-  unfold alignUp
-  split
+  unfold alignUp; split
   · exact Nat.le_refl a
-  · rename_i hk
-    have h1 := Nat.mod_add_div (a + k - 1) k
-    have h2 := Nat.mod_lt (a + k - 1) (Nat.pos_of_ne_zero hk)
-    rw [Nat.mul_comm] at h1
-    omega
+  · exact Millipede.le_alignUp a k (by omega)
 
 theorem alignUp_mod (a k : Nat) (hk : 0 < k) : alignUp a k % k = 0 := by
-  unfold alignUp
-  have : k ≠ 0 := by omega
-  simp only [this, ↓reduceIte]
-  exact Nat.mul_mod_left _ _
+  rw [alignUp_of_pos hk]; exact Millipede.alignUp_mod a k
 
 /-- Rounding up to a multiple of `k` stays at or below any multiple of `k` above. -/
 theorem alignUp_le {a b k : Nat} (hk : 0 < k) (hb : b % k = 0) (h : a ≤ b) : alignUp a k ≤ b := by
-  unfold alignUp
-  have : k ≠ 0 := by omega
-  simp only [this, ↓reduceIte]
-  have h1 : (a + k - 1) / k < b / k + 1 := (Nat.div_lt_iff_lt_mul hk).2 (by
-    have := Nat.div_add_mod b k
-    rw [Nat.add_mul, Nat.one_mul, Nat.mul_comm]; omega)
-  have := Nat.div_add_mod b k
-  have h2 : (a + k - 1) / k * k ≤ b / k * k := Nat.mul_le_mul_right _ (by omega)
-  rw [Nat.mul_comm k (b / k)] at this
-  omega
+  rw [alignUp_of_pos hk]; exact (alignUp_le_iff hk hb a).2 h
 
 /-- Dropping trailing zeros keeps every byte, because `Segment.byteAt` reads 0 past the end. -/
 theorem dropZeros_getD : ∀ (bs : List UInt8) (i : Nat), (dropZeros bs)[i]?.getD 0 = bs[i]?.getD 0

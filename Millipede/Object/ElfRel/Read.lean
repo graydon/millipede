@@ -59,6 +59,8 @@ names are unique, because Millipede's linker refuses objects that break these.
 
 namespace Millipede.ElfRel
 
+open Elf (decodeTab)
+
 /-- What a section header is, by its type and flags. -/
 inductive Cls where
   /-- a section of the `Obj`, of the given kind -/

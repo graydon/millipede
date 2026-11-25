@@ -9,8 +9,8 @@ public import Millipede.Object.Elf.Format
 
 This file describes the shape of a Windows x64 console executable as far as the writer and the
 loader model need it. The headers are sequences of little-endian fields, each a width in bytes
-and a value. `putFields` encodes such a sequence and `getFields` decodes one from its widths, and
-the two are proved inverse for values that fit their widths. A header record lists the fields
+and a value. `putFields` encodes such a sequence with the ELF record codec, which decodes it from its
+widths, and the two are proved inverse for values that fit their widths. A header record lists the fields
 that vary between files, and its field list (`hdrFields`, `shdrFields`, `descFields`) gives every
 field of the header in file order, with the required value of each fixed field. The loader model
 accepts a header only if the decoded fields are exactly the field list of the record it reads
@@ -23,37 +23,27 @@ and the loader both make.
 
 namespace Millipede.Pe
 
-open Millipede.Elf (zeros chunkLen pad fits)
+open Millipede.Elf (zeros fits pad encodeW decodeW fitsW decodeW_encodeW)
 
 /-! ### Field sequences -/
 
 /-- Encodes fields, each a width in bytes and a value, little-endian and in order. -/
-def putFields : List (Nat × Nat) → List UInt8
-  | [] => []
-  | (w, v) :: fs => natBytes w v ++ putFields fs
-
-/-- Decodes fields of the given widths, reading missing bytes as zero. -/
-def getFields : List Nat → List UInt8 → List Nat
-  | [], _ => []
-  | w :: ws, bs => natOfBytes (bs.take w) :: getFields ws (bs.drop w)
+def putFields (fs : List (Nat × Nat)) : List UInt8 := encodeW (fs.map Prod.fst) (fs.map Prod.snd)
 
 /-- Every value fits its width. -/
-def fieldsFit (fs : List (Nat × Nat)) : Bool := fs.all (fun f => fits f.1 f.2)
+def fieldsFit (fs : List (Nat × Nat)) : Bool := fitsW (fs.map Prod.fst) (fs.map Prod.snd)
 
 @[simp] theorem putFields_length : ∀ fs : List (Nat × Nat),
     (putFields fs).length = (fs.map Prod.fst).sum
   | [] => rfl
-  | (w, v) :: fs => by simp [putFields, putFields_length fs]
+  | (w, v) :: fs => by
+    have ih := putFields_length fs
+    simp only [putFields] at ih
+    simp [putFields, encodeW, ih]
 
-theorem getFields_putFields : ∀ (fs : List (Nat × Nat)), fieldsFit fs = true →
-    ∀ rest, getFields (fs.map Prod.fst) (putFields fs ++ rest) = fs.map Prod.snd
-  | [], _, _ => rfl
-  | (w, v) :: fs, hf, rest => by
-    simp only [fieldsFit, List.all_cons, Bool.and_eq_true] at hf
-    have hl : (natBytes w v).length = w := natBytes_length w v
-    simp only [List.map_cons, getFields, putFields, List.append_assoc, List.take_left' hl,
-      List.drop_left' hl, natOfBytes_natBytes, Elf.mod_of_fits hf.1,
-      getFields_putFields fs hf.2 rest]
+theorem decodeW_putFields (fs : List (Nat × Nat)) (hf : fieldsFit fs = true) (rest : List UInt8) :
+    decodeW (fs.map Prod.fst) (putFields fs ++ rest) = fs.map Prod.snd :=
+  decodeW_encodeW _ _ hf rest
 
 /-! ### Constants -/
 
@@ -250,7 +240,7 @@ def encodeShdrs : List Shdr → List UInt8
 def decodeShdrs : Nat → List UInt8 → Option (List Shdr)
   | 0, _ => some []
   | n + 1, bs =>
-    let vs := getFields shdrWidths bs
+    let vs := decodeW shdrWidths bs
     let s := Shdr.ofFields vs
     if (shdrFields s).map Prod.snd = vs then (decodeShdrs n (bs.drop SHDR_LEN)).map (s :: ·)
     else none
@@ -271,9 +261,9 @@ theorem decodeShdrs_encodeShdrs : ∀ (ss : List Shdr), ss.all (fieldsFit ∘ sh
   | [], _, _ => rfl
   | s :: ss, hf, rest => by
     simp only [List.all_cons, Bool.and_eq_true, Function.comp] at hf
-    have hg : getFields shdrWidths (putFields (shdrFields s) ++ (encodeShdrs ss ++ rest)) =
+    have hg : decodeW shdrWidths (putFields (shdrFields s) ++ (encodeShdrs ss ++ rest)) =
         (shdrFields s).map Prod.snd := by
-      rw [← shdrFields_widths s]; exact getFields_putFields _ hf.1 _
+      rw [← shdrFields_widths s]; exact decodeW_putFields _ hf.1 _
     simp only [List.length_cons, decodeShdrs, encodeShdrs, List.append_assoc, hg,
       Shdr.ofFields_shdrFields, ite_true, List.drop_left' (putFields_shdr_length s),
       decodeShdrs_encodeShdrs ss hf.2 rest, Option.map_some]
@@ -287,19 +277,16 @@ def descWidths : List Nat := [4, 4, 4, 4, 4]
 
 /-! ### Page arithmetic and the image check -/
 
-/-- `a` rounded up to a page. -/
-def pageUp (a : Nat) : Nat := chunkLen SA a
-
 /-- The segments follow one another without a gap from address `cur`: each starts at the page
 after the end of the previous one. -/
 def contig : Nat → List Segment → Bool
   | _, [] => true
-  | cur, sg :: sgs => sg.vaddr.toNat == cur && contig (pageUp (sg.vaddr.toNat + sg.memSize)) sgs
+  | cur, sg :: sgs => sg.vaddr.toNat == cur && contig (alignUp (sg.vaddr.toNat + sg.memSize) SA) sgs
 
 /-- The page after the last of the segments laid out from `cur`. -/
 def nextAddr : Nat → List Segment → Nat
   | cur, [] => cur
-  | _, sg :: sgs => nextAddr (pageUp (sg.vaddr.toNat + sg.memSize)) sgs
+  | _, sg :: sgs => nextAddr (alignUp (sg.vaddr.toNat + sg.memSize) SA) sgs
 
 /-- The image base for an image: the page before its first segment, where the headers lie. -/
 def baseOf (img : Image) : Nat := (img.segments.headD default).vaddr.toNat - SA

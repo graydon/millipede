@@ -45,7 +45,7 @@ def segPhdr (P off : Nat) (sg : Segment) : Phdr where
 /-- The `PT_LOAD` headers for the segments, with the first one's bytes at file offset `off`. -/
 def layout (P : Nat) : Nat → List Segment → List Phdr
   | _, [] => []
-  | off, sg :: sgs => segPhdr P off sg :: layout P (off + chunkLen P sg.bytes.length) sgs
+  | off, sg :: sgs => segPhdr P off sg :: layout P (off + alignUp sg.bytes.length P) sgs
 
 /-- The file contents of the segments, each one's bytes padded with zeros to a multiple of the
 page size. -/
@@ -85,7 +85,7 @@ def ehdrOf (c : Config) (img : Image) (phnum : Nat) : Ehdr where
   shstrndx := 0
 
 /-- The file offset of the first segment's bytes, which is the headers rounded up to a page. -/
-def dataStart (P : Nat) (img : Image) : Nat := chunkLen P (headerSize (img.segments.length + 1))
+def dataStart (P : Nat) (img : Image) : Nat := alignUp (headerSize (img.segments.length + 1)) P
 
 /-- All the program headers of the file. -/
 def phdrsOf (P : Nat) (img : Image) : List Phdr :=

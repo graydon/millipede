@@ -44,7 +44,7 @@ of 4 GiB or more, since signature and table offsets are 32 bits.
 
 namespace Millipede.MachO
 
-open Millipede.Elf (zeros chunkLen pad blob)
+open Millipede.Elf (zeros blob pad)
 
 /-- The segment command of an image segment whose bytes start at file offset `off`. -/
 def segCmdOf (P off : Nat) (sg : Segment) : SegCmd where
@@ -52,7 +52,7 @@ def segCmdOf (P off : Nat) (sg : Segment) : SegCmd where
   vmaddr := sg.vaddr.toNat
   vmsize := sg.memSize
   fileoff := off
-  filesize := chunkLen P sg.bytes.length
+  filesize := alignUp sg.bytes.length P
   maxprot := protOf sg.perm
   initprot := protOf sg.perm
   nsects := 1
@@ -63,12 +63,12 @@ def segCmdOf (P off : Nat) (sg : Segment) : SegCmd where
 def textCmdOf (P : Nat) (s0 : Segment) : SegCmd :=
   { segCmdOf P P s0 with
     vmaddr := s0.vaddr.toNat - P, vmsize := P + s0.memSize, fileoff := 0,
-    filesize := P + chunkLen P s0.bytes.length }
+    filesize := P + alignUp s0.bytes.length P }
 
 /-- The segment commands of the segments, the first one's bytes at file offset `off`. -/
 def layout (P : Nat) : Nat → List Segment → List SegCmd
   | _, [] => []
-  | off, sg :: sgs => segCmdOf P off sg :: layout P (off + chunkLen P sg.bytes.length) sgs
+  | off, sg :: sgs => segCmdOf P off sg :: layout P (off + alignUp sg.bytes.length P) sgs
 
 /-- A segment command as a load command. -/
 def segLC (s : SegCmd) : Cmd := ⟨LC_SEGMENT_64, encodeSeg s⟩
@@ -81,7 +81,7 @@ def linkeditSeg (vmaddr L size : Nat) : SegCmd :=
 def gotOff (P : Nat) (img : Image) : Nat := P + (blob P img.segments).length
 
 /-- The file offset of `__LINKEDIT`, after the GOT. -/
-def linkOff (c : Config) (P : Nat) (img : Image) : Nat := gotOff P img + chunkLen P (gotSize c)
+def linkOff (c : Config) (P : Nat) (img : Image) : Nat := gotOff P img + alignUp (gotSize c) P
 
 /-- The bind opcodes of an image. -/
 def bindOf (c : Config) (img : Image) : List UInt8 := bindStream c (img.segments.length + 1)
@@ -93,9 +93,9 @@ def cmdsOf (c : Config) (P : Nat) (img : Image) (s0 : Segment) (rest : List Segm
   let B := (bindOf c img).length
   let sz := sigSize (L + B + 16)
   pageZeroCmd c :: segLC (textCmdOf P s0) ::
-    ((layout P (P + chunkLen P s0.bytes.length) rest).map segLC ++
+    ((layout P (P + alignUp s0.bytes.length P) rest).map segLC ++
       gotCmds c P (lastEnd img.segments) (gotOff P img) ++
-      [segLC (linkeditSeg (lastEnd img.segments + chunkLen P (gotSize c)) L (B + 16 + sz)),
+      [segLC (linkeditSeg (lastEnd img.segments + alignUp (gotSize c) P) L (B + 16 + sz)),
        dyldInfoCmd (bindOff (bindOf c img) L) B, symtabCmd (L + B),
        dysymtabCmd, dylinkerCmd, ⟨LC_UUID, (Sha256.hash (blob P img.segments)).take 16⟩,
        buildCmd, mainCmd (img.entry.toNat - (s0.vaddr.toNat - P)) (img.stackSize + c.stackReserve),
@@ -111,7 +111,7 @@ def hdrBytes (c : Config) (P : Nat) (img : Image) (s0 : Segment) (rest : List Se
 def unsigned (c : Config) (P : Nat) (img : Image) (s0 : Segment) (rest : List Segment) :
     List UInt8 :=
   let hdr := hdrBytes c P img s0 rest
-  hdr ++ zeros (P - hdr.length) ++ blob P img.segments ++ zeros (chunkLen P (gotSize c)) ++
+  hdr ++ zeros (P - hdr.length) ++ blob P img.segments ++ zeros (alignUp (gotSize c) P) ++
     bindOf c img ++ linkeditPre
 
 /-- The file, assuming that the checks passed. -/
@@ -120,7 +120,7 @@ def fileBytes (c : Config) (P : Nat) (img : Image) : List UInt8 :=
   | [] => []
   | s0 :: rest =>
     let u := unsigned c P img s0 rest
-    u ++ codeSignature u (P + chunkLen P s0.bytes.length)
+    u ++ codeSignature u (P + alignUp s0.bytes.length P)
 
 /-- The fields of the file that are 64 bits wide fit: the segment commands, the end of the code
 segment and of the GOT or the last segment, and the stack size asked for. -/
@@ -128,9 +128,9 @@ def fitsOk (c : Config) (P : Nat) (img : Image) : Bool :=
   match img.segments with
   | [] => false
   | s0 :: rest =>
-    (textCmdOf P s0).fits && (layout P (P + chunkLen P s0.bytes.length) rest).all SegCmd.fits &&
+    (textCmdOf P s0).fits && (layout P (P + alignUp s0.bytes.length P) rest).all SegCmd.fits &&
       decide (s0.vaddr.toNat + s0.memSize < 2 ^ 64) &&
-      decide (lastEnd img.segments + chunkLen P (gotSize c) < 2 ^ 64) &&
+      decide (lastEnd img.segments + alignUp (gotSize c) P < 2 ^ 64) &&
       decide (img.stackSize + c.stackReserve < 2 ^ 64)
 
 /-- The Mach-O writer, which refuses images that are not valid for the platform or whose fields
