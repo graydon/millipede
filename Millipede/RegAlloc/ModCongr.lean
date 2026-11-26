@@ -49,20 +49,26 @@ theorem reaches_ren (code : Nat → Option Instr) (F : List Fact) (k : Taken) :
       cases i <;> simp only [Option.map_some, Instr.ren, reaches_ren code F k fuel]
       all_goals rfl
 
-theorem instrRw_ren {code : Nat → Option Instr} {F : List Fact} {ins ins' : Instr}
-    (h : instrRw code F ins ins' = true) :
-    instrRw (fun l => (code l).map (Instr.ren π)) F (ins.ren π) (ins'.ren π) = true := by
+theorem instrRw_ren {code : Nat → Option Instr} {F : List Fact} {pc : Nat} {ins ins' : Instr}
+    (h : instrRw code F pc ins ins' = true) :
+    instrRw (fun l => (code l).map (Instr.ren π)) F pc (ins.ren π) (ins'.ren π) = true := by
   unfold instrRw at h ⊢
   rw [Bool.or_eq_true] at h ⊢
   rcases h with h | h
   · left; simp only [beq_iff_eq] at h ⊢; rw [h]
   · right
     cases ins <;> cases ins' <;> simp_all [Instr.ren, reaches_ren]
+    obtain ⟨⟨⟨rfl, -⟩, -⟩, h⟩ := h; exact h
 
 theorem succOk_ren {FS FS' : Array (Array (List Fact))} {i j pc : Nat} {ins' : Instr}
     (hrow : ∀ l, factsOf FS' j l = factsOf FS i l) :
     succOk FS' j pc (ins'.ren π) = succOk FS i pc ins' := by
   cases ins' <;> simp [succOk, transfer, dest, Instr.ren, hrow]
+
+theorem succOkN_ren {FS FS' : Array (Array (List Fact))} {i j pc : Nat} {ins' : Instr}
+    (hrow : ∀ l, factsOf FS' j l = factsOf FS i l) :
+    succOkN FS' j pc (ins'.ren π) = succOkN FS i pc ins' := by
+  simp only [succOkN, succOk_ren hrow, hrow]
 
 /-- The branch checker's check of one function passes for the function renamed by `π`, under any
 name for both, at a number whose facts are those of its own number. -/
@@ -75,7 +81,7 @@ theorem fnOk_ren {FS FS' : Array (Array (List Fact))} {i j : Nat} {fn fn' : Lin.
   simp only [Lin.Fn.renN]
   refine all2_map_imp (Instr.ren π) (fun pc a b hab => ?_) 0 fn.code fn'.code hall
   simp only [Bool.and_eq_true] at hab ⊢
-  refine ⟨?_, by rw [succOk_ren hrow]; exact hab.2⟩
+  refine ⟨?_, by rw [succOkN_ren hrow]; exact hab.2⟩
   rw [hrow]
   have := instrRw_ren (π := π) hab.1
   simpa only [List.getElem?_map] using this

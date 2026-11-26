@@ -1,6 +1,7 @@
 module
 
 public import Millipede.RegAlloc.Sound
+public import Millipede.RegAlloc.IdOps
 
 @[expose] public section
 
@@ -16,24 +17,35 @@ compare and a conditional jump.
 
 What the pass knows about a slot before an instruction is a list of facts. A fact says that slot
 `x` holds 1 when every comparison of a list holds and 0 otherwise (`Fact.cond`), that it holds
-a word (`Fact.const`), or that it holds the value of another slot (`Fact.copy`). A comparison `op a b` of `eq`, `ne`, `ult` or `ule` makes a `cond` fact
-about its destination, a conjunction `band` of two such slots makes one about the conjunction, a
-negation `bxor y 1` of a single comparison makes one about the opposite comparison, a move of an
-immediate makes a `const` fact, and a move of a slot copies the slot's facts and makes a `copy`
-fact. A comparison names an operand by the slot it is a copy of, so that its fact outlives the
-moves between them. An instruction that writes a slot forgets every fact that mentions it.
+a word (`Fact.const`), that it holds the value of another slot (`Fact.copy`), that it holds an
+operation of two operands (`Fact.val`), or that the position is never reached (`Fact.never`). A
+comparison `op a b` of `eq`, `ne`, `ult` or `ule` makes a `cond` fact about its destination, a
+conjunction `band` of two slots with conditions makes one about the conjunction, a negation
+`bxor y 1` of a slot with a condition makes one about the opposite comparison or about `y = 0`, a
+move of an immediate makes a `const` fact, a mask `band y 255` makes a `val` fact, and a move of a
+slot copies the slot's facts and makes a `copy` fact. A slot that holds 1 or 0 has the condition
+that it is not 0, so a flag set to 0 on one path and to 1 on another keeps a condition after the
+join. A comparison names an operand by the slot it is a copy of, so that its fact outlives the
+moves between them, unless that slot is the comparison's destination. An instruction that writes
+a slot forgets every fact that mentions it.
+
+Besides replacing an operand slot by its constant, the rewrite turns a `jz` on a slot known to be
+0 into a jump to its target and one on a slot known not to be 0 into a jump to the next position,
+a `jz` on a slot that holds 1 exactly when slot `z` is not 0 into a `jz` on `z`, an operation whose right operand is known to be its identity into a move of its left operand, and
+a byte store of a slot masked to its low byte into a store of the unmasked operand, which writes
+the same byte.
 
 A jump whose target is a jump sure to be taken goes to that jump's target instead. A jump is sure
-to be taken when it is a `jmp`, or when the edge it is reached by tells that its condition fails:
-the taken edge of `jcmp cs` tells that not every comparison of `cs` holds, and so that a slot with
-the condition `cs` is 0.
+to be taken when it is a `jmp`, when it is a `jz` on a slot known to be 0, or when the edge it is
+reached by tells that its condition fails: the taken edge of `jcmp cs` tells that not every
+comparison of `cs` holds, and so that a slot with the condition `cs` is 0.
 
 The facts are those that hold on every path to a position, computed by iteration from the
 function's entry, where nothing is known, and they are validated by a checker, as the allocation
 is. The checker requires the facts of every successor to follow from those of the instruction
-(`transfer`), the facts at entry and after a call to be empty, and each rewritten instruction to be
-the original with its operands replaced by known constants, a `jz` replaced by a `jcmp` on a known
-condition, or a jump's target replaced by a position the source reaches from it by jumps sure to
+(`transfer`) unless the position is never reached, the facts at entry and after a call to be
+empty, and each rewritten instruction to be one of the rewrites above of the original, or the
+original with a jump's target replaced by a position the source reaches from it by jumps sure to
 be taken (`reaches`). When it accepts, the rewritten program steps as the original from every
 state in which the facts hold, except that after a threaded jump the source takes the jumps it
 skipped while the rewritten program waits (`step_sync`). The pass is therefore a refinement whose
@@ -55,6 +67,11 @@ inductive Fact where
   | const (x : Nat) (w : UInt64)
   /-- Slot `x` holds the value of slot `y`. -/
   | copy (x y : Nat)
+  /-- Slot `x` holds `op a b`. -/
+  | val (x : Nat) (op : BinOp) (a b : Operand)
+  /-- The position is never reached, which is what the pass knows of code that no edge from the
+  entry reaches. -/
+  | never
 deriving DecidableEq, Repr
 
 /-- Whether a fact holds in frame `f`. -/
@@ -62,12 +79,16 @@ def Fact.holds (f : Frame) : Fact → Bool
   | .cond x cs => f x == if cs.all (Cmp.holds f) then 1 else 0
   | .const x w => f x == w
   | .copy x y => f x == f y
+  | .val x op a b => f x == op.eval (a.eval f) (b.eval f)
+  | .never => false
 
 /-- Whether a fact mentions slot `y`, as its subject or in an operand. -/
 def Fact.mentions (y : Nat) : Fact → Bool
   | .cond x cs => x == y || (Cmp.ops cs).contains (.slot y)
   | .const x _ => x == y
   | .copy x z => x == y || z == y
+  | .val x _ a b => x == y || a == .slot y || b == .slot y
+  | .never => false
 
 /-- The four comparisons, whose value is always 1 or 0. -/
 def isCmp : BinOp → Bool
@@ -83,10 +104,24 @@ def Cmp.neg (c : Cmp) : Option Cmp :=
   | .ule => some ⟨.ult, c.b, c.a⟩
   | _ => none
 
-/-- The condition of slot `y` in the facts `F`, if one is known. -/
+/-- The fact that slot `x` holds 1 or 0, as the condition that `x` is not 0. -/
+def isBool (x : Nat) : Fact := .cond x [⟨.ne, .slot x, .imm 0⟩]
+
+/-- The condition of slot `y` in the facts `F`, if one is known, preferring one that does not
+mention `y`, which is one that outlives a write of `y`. -/
 def condOf (F : List Fact) (y : Nat) : Option (List Cmp) :=
-  F.findSome? fun fa => match fa with
+  match F.findSome? fun fa => match fa with
+    | .cond z cs => if z = y ∧ (Cmp.ops cs).contains (.slot y) = false then some cs else none
+    | _ => none with
+  | some cs => some cs
+  | none => F.findSome? fun fa => match fa with
     | .cond z cs => if z = y then some cs else none
+    | _ => none
+
+/-- The operand that slot `y` is known to hold masked to its low byte, if one is known. -/
+def maskOf (F : List Fact) (y : Nat) : Option Operand :=
+  F.findSome? fun fa => match fa with
+    | .val z .band a (.imm 255) => if z = y then some a else none
     | _ => none
 
 /-- The constant of slot `y` in the facts `F`, if one is known. -/
@@ -110,28 +145,44 @@ def canon (F : List Fact) : Operand → Operand
     | none => .slot y
   | o => o
 
+/-- `canon`, unless that is slot `x`, which an instruction writing `x` would make stale. -/
+def canonAvoid (F : List Fact) (x : Nat) (o : Operand) : Operand :=
+  if canon F o = .slot x then o else canon F o
+
 /-- The condition fact about `x` for the comparisons `cs`, unless they mention `x`. -/
 def condFact (x : Nat) (cs : List Cmp) : List Fact :=
   if (Cmp.ops cs).contains (.slot x) then [] else [.cond x cs]
 
+/-- The comparisons that hold exactly when slot `y`, which holds 1 when every comparison of `cs`
+holds and 0 otherwise, is 0: the opposite comparison of a single one, or else `y = 0`. -/
+def negOf (y : Operand) : List Cmp → List Cmp
+  | [c] => match Cmp.neg c with
+    | some c' => [c']
+    | none => [⟨.eq, y, .imm 0⟩]
+  | _ => [⟨.eq, y, .imm 0⟩]
+
 /-- The facts that instruction `ins` makes true of its destination, from the facts `F` before it. -/
 def gen (F : List Fact) : Instr → List Fact
-  | .mov x (.imm w) => [.const x w]
+  | .mov x (.imm w) => .const x w :: if w = 0 ∨ w = 1 then [isBool x] else []
   | .mov x (.slot y) =>
-    if x = y then [] else
-      ((condOf F y).map (condFact x)).getD [] ++ ((constOf F y).map fun w => [.const x w]).getD [] ++
+    if x = y then F.filter (·.mentions x) else
+      ((condOf F y).map fun cs => condFact x cs ++ [isBool x]).getD [] ++
+        ((constOf F y).map fun w => [.const x w]).getD [] ++
         ((y :: copiesOf F y).filter (· != x)).map (.copy x)
   | .bin op x a b =>
-    if isCmp op then condFact x [⟨op, canon F a, canon F b⟩] else
+    if isCmp op then condFact x [⟨op, canonAvoid F x a, canonAvoid F x b⟩] ++ [isBool x] else
     match op, a, b with
     | .band, .slot y, .slot z =>
       match condOf F y, condOf F z with
-      | some c₁, some c₂ => condFact x (c₁ ++ c₂)
+      | some c₁, some c₂ => condFact x (c₁ ++ c₂) ++ [isBool x]
       | _, _ => []
+    | .band, .slot y, .imm 255 =>
+      if canonAvoid F x (.slot y) = .slot x then [] else
+        [.val x .band (canonAvoid F x (.slot y)) (.imm 255)]
     | .bxor, .slot y, .imm 1 =>
       match condOf F y with
-      | some [c] => ((Cmp.neg c).map fun c' => condFact x [c']).getD []
-      | _ => []
+      | some cs => condFact x (negOf (canonAvoid F x (.slot y)) cs) ++ [isBool x]
+      | none => []
     | _, _, _ => []
   | _ => []
 
@@ -157,6 +208,40 @@ def opRw (F : List Fact) (o o' : Operand) : Bool :=
     | .slot y, .imm w => F.contains (.const y w)
     | _, _ => false
 
+/-- The stored operand of a byte store rewritten with the facts `F`: as `opRw`, or the operand a
+slot is known to hold masked to its low byte, which a byte store writes the same. -/
+def byteRw (F : List Fact) (w : Flat.Width) (b b' : Operand) : Bool :=
+  opRw F b b' || (w == .w8 && match b with
+    | .slot y => F.contains (.val y .band b' (.imm 255))
+    | _ => false)
+
+/-- Operand `o` is known to be 0 with the facts `F`. -/
+def isZero (F : List Fact) : Operand → Bool
+  | .imm w => w == 0
+  | .slot y => F.contains (.const y 0)
+
+/-- Slot operand `o` is known not to be 0 with the facts `F`. An immediate is not, so that the
+reactor loop's `jz` on a non-zero constant, which marks a reactor step, stays. -/
+def nonZero (F : List Fact) : Operand → Bool
+  | .imm _ => false
+  | .slot y => match constOf F y with
+    | some w => w != 0
+    | none => false
+
+/-- Operand `b` is known to hold a right identity of `op` with the facts `F`. -/
+def idImm (F : List Fact) (op : BinOp) : Operand → Bool
+  | .imm w => op.rightId w
+  | .slot y => match constOf F y with
+    | some w => op.rightId w
+    | none => false
+
+/-- The operand of a `jz` rewritten with the facts `F`: the same operand, or a slot `z` in place
+of a slot known to hold 1 when `z` is not 0 and 0 otherwise, which is 0 exactly when `z` is. -/
+def jzSame (F : List Fact) (c c' : Operand) : Bool :=
+  c == c' || match c, c' with
+    | .slot x, .slot z => F.contains (.cond x [⟨.ne, .slot z, .imm 0⟩])
+    | _, _ => false
+
 /-- `opRw` on the operands of two lists of comparisons with the same operations. -/
 def cmpsRw (F : List Fact) : List Cmp → List Cmp → Bool
   | [], [] => true
@@ -176,10 +261,11 @@ def Taken.of : Instr → Taken
   | _ => .none
 
 /-- Slot `y` is 0 on a taken edge with the facts `F`. -/
-def Taken.zeroes (F : List Fact) (y : Nat) : Taken → Bool
-  | .zero x => x == y
-  | .fails cs => F.contains (.cond y cs)
-  | .none => false
+def Taken.zeroes (F : List Fact) (y : Nat) (k : Taken) : Bool :=
+  F.contains (.const y 0) || match k with
+    | .zero x => x == y
+    | .fails cs => F.contains (.cond y cs)
+    | .none => false
 
 /-- Not every comparison of `cs` holds on a taken edge with the facts `F`. -/
 def Taken.fails' (F : List Fact) (cs : List Cmp) : Taken → Bool
@@ -201,16 +287,22 @@ def reaches (code : Nat → Option Instr) (F : List Fact) (k : Taken) : Nat → 
 /-- How many jumps deep a jump may be threaded. -/
 abbrev fuel : Nat := 8
 
-/-- Whether `ins'` is `ins` of the code `code`, by position, rewritten with the facts `F`: the same
-instruction, a binary operation or store with operands replaced by known constants, a `jcmp` with
-comparisons so rewritten, or a `jz` on a slot with a known condition as a `jcmp` on that
-condition, where a jump may go to a position its target reaches by jumps sure to be taken. -/
-def instrRw (code : Nat → Option Instr) (F : List Fact) (ins ins' : Instr) : Bool :=
+/-- Whether `ins'` is `ins` of the code `code` at position `pc` rewritten with the facts `F`: the
+same instruction, a binary operation or store with operands replaced by known constants, a binary
+operation whose right operand is known to be its identity as a move of its left operand, a byte
+store of a value masked to its low byte as a store of the unmasked value, a `jcmp` with
+comparisons so rewritten, a `jz` on a slot with a known condition as a `jcmp` on that condition,
+or a `jz` on an operand known to be 0 or not 0 as a jump to its target or to the next position,
+where a jump may go to a position its target reaches by jumps sure to be taken. -/
+def instrRw (code : Nat → Option Instr) (F : List Fact) (pc : Nat) (ins ins' : Instr) : Bool :=
   ins == ins' || match ins, ins' with
     | .bin op x a b, .bin op' x' a' b' => op == op' && x == x' && opRw F a a' && opRw F b b'
-    | .store w a off b, .store w' a' off' b' => w == w' && a == a' && off == off' && opRw F b b'
+    | .bin op x a b, .mov x' a' => x == x' && opRw F a a' && idImm F op b
+    | .store w a off b, .store w' a' off' b' => w == w' && a == a' && off == off' && byteRw F w b b'
     | .jmp l, .jmp l' => reaches code F .none fuel l l'
-    | .jz c l, .jz c' l' => c == c' && reaches code F (Taken.of ins') fuel l l'
+    | .jz c l, .jmp l' =>
+      (isZero F c && reaches code F .none fuel l l') || (nonZero F c && l' == pc + 1)
+    | .jz c l, .jz c' l' => jzSame F c c' && reaches code F (Taken.of ins') fuel l l'
     | .jcmp cs l, .jcmp cs' l' => cmpsRw F cs cs' && reaches code F (.fails cs') fuel l l'
     | .jz (.slot x) l, .jcmp cs l' =>
       !cs.isEmpty && F.contains (.cond x cs) && reaches code F (.fails cs) fuel l l'
@@ -230,13 +322,17 @@ def succOk (FS : Array (Array (List Fact))) (i pc : Nat) (ins' : Instr) : Bool :
   | .ret => true
   | ins' => sub (pc + 1) (transfer F ins')
 
+/-- `succOk`, or the position is never reached. -/
+def succOkN (FS : Array (Array (List Fact))) (i pc : Nat) (ins' : Instr) : Bool :=
+  (factsOf FS i pc).contains .never || succOk FS i pc ins'
+
 /-- The check of one function: the same name, frame, returned operands and length, no facts at
 entry, and every instruction rewritten with the facts at its position, whose successors' facts
-follow. -/
+follow unless it is never reached. -/
 def fnOk (FS : Array (Array (List Fact))) (i : Nat) (fn fn' : Lin.Fn) : Bool :=
   fn'.name == fn.name && fn'.frame == fn.frame && fn'.ret == fn.ret &&
     (factsOf FS i 0).isEmpty &&
-    all2 (fun pc ins ins' => instrRw (fn.code[·]?) (factsOf FS i pc) ins ins' && succOk FS i pc ins') 0
+    all2 (fun pc ins ins' => instrRw (fn.code[·]?) (factsOf FS i pc) pc ins ins' && succOkN FS i pc ins') 0
       fn.code fn'.code
 
 /-- `fnOk` with the source code in an array, which is what the compiled code runs, since a jump is
@@ -245,7 +341,7 @@ def fnOkFast (FS : Array (Array (List Fact))) (i : Nat) (fn fn' : Lin.Fn) : Bool
   let code := fn.code.toArray
   fn'.name == fn.name && fn'.frame == fn.frame && fn'.ret == fn.ret &&
     (factsOf FS i 0).isEmpty &&
-    all2 (fun pc ins ins' => instrRw (code[·]?) (factsOf FS i pc) ins ins' && succOk FS i pc ins') 0
+    all2 (fun pc ins ins' => instrRw (code[·]?) (factsOf FS i pc) pc ins ins' && succOkN FS i pc ins') 0
       fn.code fn'.code
 
 @[csimp] theorem fnOk_eq_fast : @fnOk = @fnOkFast := by
@@ -263,15 +359,34 @@ def rwOp (F : List Fact) : Operand → Operand
   | .slot y => match constOf F y with | some w => .imm w | none => .slot y
   | o => o
 
-/-- An instruction rewritten with the facts `F` before it. -/
-def rwInstr (F : List Fact) : Instr → Instr
-  | .bin op x a b => .bin op x (rwOp F a) (rwOp F b)
-  | .store w a off b => .store w a off (rwOp F b)
+/-- The stored operand of a store of width `w` rewritten with the facts `F`. -/
+def rwStored (F : List Fact) (w : Flat.Width) (b : Operand) : Operand :=
+  match w, b with
+  | .w8, .slot y => match maskOf F y with
+    | some a => a
+    | none => rwOp F b
+  | _, _ => rwOp F b
+
+/-- An instruction at position `pc` rewritten with the facts `F` before it. -/
+def rwInstr (F : List Fact) (pc : Nat) : Instr → Instr
+  | .bin op x a b =>
+    match rwOp F b with
+    | .imm w => if op.rightId w then .mov x (rwOp F a) else .bin op x (rwOp F a) (.imm w)
+    | b' => .bin op x (rwOp F a) b'
+  | .store w a off b => .store w a off (rwStored F w b)
   | .jcmp cs l => .jcmp (cs.map fun c => ⟨c.op, rwOp F c.a, rwOp F c.b⟩) l
-  | .jz (.slot x) l =>
-    match condOf F x with
-    | some cs@(_ :: _) => .jcmp cs l
-    | _ => .jz (.slot x) l
+  | .jz c l =>
+    if isZero F c then .jmp l else if nonZero F c then .jmp (pc + 1) else
+    match c with
+    | .slot x =>
+      match condOf F x with
+      | some cs@(_ :: _) =>
+        if (Cmp.ops cs).contains (.slot x) then .jz c l else
+        match cs with
+        | [⟨.ne, .slot z, .imm 0⟩] => .jz (.slot z) l
+        | _ => .jcmp cs l
+      | _ => .jz c l
+    | _ => .jz c l
   | i => i
 
 /-- The edges out of instruction `ins` at position `pc` with the facts `F` before it, each with
@@ -299,7 +414,7 @@ def arrive (code : Array Instr) (fin : Array (Option (List Fact))) (q : Nat) :
   | p :: ps, acc =>
     let acc := match fin[p]! with
       | none => acc
-      | some F => (edges F p (rwInstr F code[p]!)).foldl (fun acc (t, G) =>
+      | some F => (edges F p (rwInstr F p code[p]!)).foldl (fun acc (t, G) =>
           if t == q then some (match acc with
             | none => G
             | some H => H.filter (G.contains ·)) else acc) acc
@@ -337,7 +452,7 @@ def flow (code : Array Instr) : Array (List Fact) := Id.run do
         if q ≤ n && seen[q]! != round + 1 then
           seen := seen.set! q (round + 1)
           dirty := q :: dirty
-  return (fin.extract 0 n).map (·.getD [])
+  return (fin.extract 0 n).map (·.getD [.never])
 
 /-- The position a jump to `l` reaches on a taken edge `k`, with the facts `F`, by following the
 jumps at `l` that are sure to be taken, at most `fuel` of them. -/
@@ -365,26 +480,27 @@ def rwFn (fn : Lin.Fn) : Lin.Fn × Array (List Fact) := Id.run do
   let F₀ := flow code
   let mut cur := code
   for h : pc in [0:code.size] do
-    let i := rwInstr (F₀[pc]?.getD []) code[pc]
-    match i with
-    | .jmp l | .jz _ l | .jcmp _ l =>
+    let i := rwInstr (F₀[pc]?.getD []) pc code[pc]
+    match i, code[pc] with
+    | .jmp l, .jmp l₀ | .jmp l, .jz _ l₀ | .jz _ l, .jz _ l₀ | .jcmp _ l, .jz _ l₀
+    | .jcmp _ l, .jcmp _ l₀ =>
       let l' := thread code (F₀[pc]?.getD []) (Taken.of i) fuel l
-      if l' != l then cur := cur.set! pc (retarget l' code[pc])
-    | _ => pure ()
+      if l' != l && l == l₀ then cur := cur.set! pc (retarget l' code[pc])
+    | _, _ => pure ()
   let mut FS := flow cur
   for _ in [0:3] do
     let mut undo := false
     for h : pc in [0:code.size] do
       match code[pc], cur[pc]! with
       | .jmp l, .jmp l' | .jz _ l, .jz _ l' | .jcmp _ l, .jcmp _ l' =>
-        let i := rwInstr (FS[pc]?.getD []) cur[pc]!
+        let i := rwInstr (FS[pc]?.getD []) pc cur[pc]!
         if l' != l && thread code (FS[pc]?.getD []) (Taken.of i) fuel l != l' then
           cur := cur.set! pc code[pc]
           undo := true
       | _, _ => pure ()
     if !undo then break
     FS := flow cur
-  let out := (Array.range code.size).map fun pc => rwInstr (FS[pc]?.getD []) cur[pc]!
+  let out := (Array.range code.size).map fun pc => rwInstr (FS[pc]?.getD []) pc cur[pc]!
   return ({ fn with code := out.toList }, FS)
 
 /-- The pass: every function rewritten, kept only when the checker accepts. -/
@@ -437,6 +553,10 @@ theorem holds_set {f : Frame} {x : Nat} {v : UInt64} {fa : Fact} (h : fa.mention
   | copy y z =>
     simp only [Fact.mentions, Bool.or_eq_false_iff, beq_eq_false_iff_ne, ne_eq] at h
     simp only [Fact.holds, Frame.set_ne _ _ h.1, Frame.set_ne _ _ h.2]
+  | val y op a b =>
+    simp only [Fact.mentions, Bool.or_eq_false_iff, beq_eq_false_iff_ne, ne_eq] at h
+    simp only [Fact.holds, Frame.set_ne _ _ h.1.1, eval_set h.1.2, eval_set h.2]
+  | never => rfl
 
 theorem cond_val {F : List Fact} {f : Frame} (hF : Holds F f) {y : Nat} {cs : List Cmp}
     (h : Fact.cond y cs ∈ F) : f y = if cs.all (Cmp.holds f) then 1 else 0 := by
@@ -444,8 +564,21 @@ theorem cond_val {F : List Fact} {f : Frame} (hF : Holds F f) {y : Nat} {cs : Li
 
 theorem condOf_mem {F : List Fact} {y : Nat} {cs : List Cmp} (h : condOf F y = some cs) :
     Fact.cond y cs ∈ F := by
+  unfold condOf at h
+  split at h
+  · rename_i h'
+    cases h
+    obtain ⟨fa, hm, he⟩ := List.exists_of_findSome?_eq_some h'
+    cases fa <;> simp at he; obtain ⟨⟨rfl, -⟩, rfl⟩ := he; exact hm
+  · obtain ⟨fa, hm, he⟩ := List.exists_of_findSome?_eq_some h
+    cases fa <;> simp at he; obtain ⟨rfl, rfl⟩ := he; exact hm
+
+theorem maskOf_mem {F : List Fact} {y : Nat} {a : Operand} (h : maskOf F y = some a) :
+    Fact.val y .band a (.imm 255) ∈ F := by
   obtain ⟨fa, hm, he⟩ := List.exists_of_findSome?_eq_some h
-  cases fa <;> simp at he; obtain ⟨rfl, rfl⟩ := he; exact hm
+  split at he
+  · split at he <;> cases he; subst_vars; exact hm
+  · cases he
 
 theorem constOf_mem {F : List Fact} {y : Nat} {w : UInt64} (h : constOf F y = some w) :
     Fact.const y w ∈ F := by
@@ -469,6 +602,72 @@ theorem canon_eval {F : List Fact} {f : Frame} (hF : Holds F f) (o : Operand) :
       have := hF _ hm; simp only [Fact.holds, beq_iff_eq] at this; exact this.symm
     · rfl
 
+theorem canonAvoid_eval {F : List Fact} {f : Frame} (hF : Holds F f) (x : Nat) (o : Operand) :
+    (canonAvoid F x o).eval f = o.eval f := by
+  unfold canonAvoid; split
+  · rfl
+  · exact canon_eval hF o
+
+/-- A slot with a condition holds 1 or 0. -/
+theorem cond_bool {F : List Fact} {f : Frame} (hF : Holds F f) {y : Nat} {cs : List Cmp}
+    (h : Fact.cond y cs ∈ F) : f y = 0 ∨ f y = 1 := by
+  rw [cond_val hF h]; split <;> simp
+
+theorem holds_isBool {f : Frame} {x : Nat} {v : UInt64} (h : v = 0 ∨ v = 1) :
+    (isBool x).holds (f.set x v) = true := by
+  rcases h with rfl | rfl <;> simp [isBool, Fact.holds, Cmp.holds, BinOp.eval]
+
+theorem set_self (f : Frame) (x : Nat) : f.set x (f x) = f := by
+  funext y; simp only [Frame.set]; split <;> simp_all
+
+theorem isZero_eval {F : List Fact} {f : Frame} (hF : Holds F f) {o : Operand}
+    (h : isZero F o = true) : o.eval f = 0 := by
+  cases o with
+  | imm w => simpa [isZero] using h
+  | slot y =>
+    simp only [isZero, List.contains_iff_mem] at h
+    simpa [Fact.holds] using hF _ h
+
+theorem nonZero_eval {F : List Fact} {f : Frame} (hF : Holds F f) {o : Operand}
+    (h : nonZero F o = true) : o.eval f ≠ 0 := by
+  cases o with
+  | imm w => cases h
+  | slot y =>
+    simp only [nonZero] at h
+    split at h
+    · rename_i w hc
+      have := hF _ (constOf_mem hc); simp only [Fact.holds, beq_iff_eq] at this
+      simpa [this] using h
+    · cases h
+
+theorem jzSame_zero {F : List Fact} {f : Frame} (hF : Holds F f) {c c' : Operand}
+    (h : jzSame F c c' = true) : (c'.eval f = 0 ↔ c.eval f = 0) := by
+  simp only [jzSame, Bool.or_eq_true, beq_iff_eq] at h
+  rcases h with rfl | h
+  · exact Iff.rfl
+  · cases c with
+    | imm => cases h
+    | slot x =>
+    cases c' with
+    | imm => cases h
+    | slot z =>
+    have := cond_val hF (List.contains_iff_mem.1 h)
+    simp only [List.all_cons, List.all_nil, Bool.and_true, Cmp.holds, BinOp.eval,
+      Flat.eval_slot, Flat.eval_imm] at this ⊢
+    rw [this]; by_cases hz : f z = 0 <;> simp [hz]
+
+theorem idImm_eval {F : List Fact} {f : Frame} (hF : Holds F f) {op : BinOp} {b : Operand}
+    (h : idImm F op b = true) (a : UInt64) : op.eval a (b.eval f) = a := by
+  cases b with
+  | imm w => exact BinOp.eval_rightId h a
+  | slot y =>
+    simp only [idImm] at h
+    split at h
+    · rename_i w hc
+      have := hF _ (constOf_mem hc); simp only [Fact.holds, beq_iff_eq] at this
+      simp only [Flat.eval_slot, this]; exact BinOp.eval_rightId h a
+    · cases h
+
 theorem opRw_eval {F : List Fact} {f : Frame} (hF : Holds F f) {o o' : Operand}
     (h : opRw F o o' = true) : o'.eval f = o.eval f := by
   simp only [opRw, Bool.or_eq_true, beq_iff_eq] at h
@@ -476,6 +675,23 @@ theorem opRw_eval {F : List Fact} {f : Frame} (hF : Holds F f) {o o' : Operand}
   · rfl
   · cases o <;> cases o' <;> simp at h
     have := hF _ h; simp only [Fact.holds, beq_iff_eq] at this; exact this.symm
+
+theorem toUInt8_band (v : UInt64) : (v &&& 255).toUInt8 = v.toUInt8 := by
+  rw [UInt64.toUInt8_and]; exact UInt8.toBitVec_inj.1 (by simp; exact BitVec.and_allOnes ..)
+
+/-- A store of a rewritten operand writes the same memory. -/
+theorem byteRw_store {F : List Fact} {f : Frame} (hF : Holds F f) {w : Flat.Width} {b b' : Operand}
+    (h : byteRw F w b b' = true) (m : Flat.Heap) (a : UInt64) :
+    m.store w a (b'.eval f) = m.store w a (b.eval f) := by
+  simp only [byteRw, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at h
+  rcases h with h | ⟨rfl, h⟩
+  · rw [opRw_eval hF h]
+  · cases b with
+    | imm => cases h
+    | slot y =>
+      simp only [List.contains_iff_mem] at h
+      have := hF _ h; simp only [Fact.holds, beq_iff_eq, Flat.eval_imm] at this
+      simp only [Flat.Heap.store, Flat.eval_slot, this, BinOp.eval, toUInt8_band]
 
 theorem cmpsRw_all {F : List Fact} {f : Frame} (hF : Holds F f) :
     ∀ {cs cs' : List Cmp}, cmpsRw F cs cs' = true → cs'.all (Cmp.holds f) = cs.all (Cmp.holds f)
@@ -529,19 +745,28 @@ theorem gen_mov {F : List Fact} {f : Frame} (hF : Holds F f) {x : Nat} {a : Oper
     ∀ fa ∈ gen F (.mov x a), fa.holds (f.set x (a.eval f)) = true := by
   intro fa hm
   cases a with
-  | imm w => simp only [gen, List.mem_singleton] at hm; subst hm; simp [Fact.holds]
+  | imm w =>
+    simp only [gen, List.mem_cons] at hm
+    rcases hm with rfl | hm
+    · simp [Fact.holds]
+    · split at hm
+      · simp only [List.mem_singleton] at hm; subst hm; exact holds_isBool (by assumption)
+      · cases hm
   | slot y =>
     simp only [gen] at hm
     split at hm
-    · simp at hm
+    · rename_i hxy; subst hxy
+      simp only [Flat.eval_slot, set_self]; exact hF _ (List.mem_filter.1 hm).1
     rename_i hxy
     simp only [List.mem_append] at hm
     rcases hm with (hm | hm) | hm
     · cases hc : condOf F y with
       | none => simp [hc] at hm
       | some cs =>
-        simp only [hc, Option.map_some, Option.getD_some] at hm
-        exact holds_condFact hm (by simpa using cond_val hF (condOf_mem hc))
+        simp only [hc, Option.map_some, Option.getD_some, List.mem_append, List.mem_singleton] at hm
+        rcases hm with hm | rfl
+        · exact holds_condFact hm (by simpa using cond_val hF (condOf_mem hc))
+        · exact holds_isBool (cond_bool hF (condOf_mem hc))
     · cases hc : constOf F y with
       | none => simp [hc] at hm
       | some w =>
@@ -556,6 +781,23 @@ theorem gen_mov {F : List Fact} {f : Frame} (hF : Holds F f) {x : Nat} {a : Oper
       · rfl
       · have := hF _ (copiesOf_mem hz); simpa [Fact.holds] using this
 
+theorem eqZero_val {f : Frame} {o : Operand} {A : Bool} (hv : o.eval f = if A then 1 else 0) :
+    (o.eval f ^^^ 1) = if [(⟨.eq, o, .imm 0⟩ : Cmp)].all (Cmp.holds f) then 1 else 0 := by
+  cases A <;> simp [hv, Cmp.holds, BinOp.eval] <;> decide
+
+theorem negOf_val {f : Frame} {o : Operand} {cs : List Cmp}
+    (hv : o.eval f = if cs.all (Cmp.holds f) then 1 else 0) :
+    (o.eval f ^^^ 1) = if (negOf o cs).all (Cmp.holds f) then 1 else 0 := by
+  match cs, hv with
+  | [c], hv =>
+    cases hn : Cmp.neg c with
+    | some c' =>
+      simp only [negOf, hn, List.all_cons, List.all_nil, Bool.and_true, neg_holds hn] at hv ⊢
+      rw [hv]; exact bxor_val _
+    | none => simp only [negOf, hn]; exact eqZero_val hv
+  | [], hv => exact eqZero_val hv
+  | _ :: _ :: _, hv => exact eqZero_val hv
+
 theorem gen_bin {F : List Fact} {f : Frame} (hF : Holds F f) {op : BinOp} {x : Nat}
     {a b : Operand} :
     ∀ fa ∈ gen F (.bin op x a b), fa.holds (f.set x (op.eval (a.eval f) (b.eval f))) = true := by
@@ -563,34 +805,43 @@ theorem gen_bin {F : List Fact} {f : Frame} (hF : Holds F f) {op : BinOp} {x : N
   simp only [gen] at hm
   split at hm
   · rename_i hc
-    refine holds_condFact hm ?_
-    simp only [List.all_cons, List.all_nil, Bool.and_true, Cmp.holds, canon_eval hF]
-    exact isCmp_val hc _ _
+    rcases List.mem_append.1 hm with hm | hm
+    · refine holds_condFact hm ?_
+      simp only [List.all_cons, List.all_nil, Bool.and_true, Cmp.holds, canonAvoid_eval hF]
+      exact isCmp_val hc _ _
+    · simp only [List.mem_singleton] at hm; subst hm
+      refine holds_isBool ?_
+      rw [isCmp_val hc]; split <;> simp
   · split at hm
     · rename_i y z _
       cases h₁ : condOf F y <;> cases h₂ : condOf F z <;> simp only [h₁, h₂] at hm <;>
         try simp at hm
       rename_i c₁ c₂
-      refine holds_condFact hm ?_
-      simp only [Operand.eval, cond_val hF (condOf_mem h₁), cond_val hF (condOf_mem h₂),
-        BinOp.eval, band_val, List.all_append]
+      have hv : (BinOp.band.eval ((Operand.slot y).eval f) ((Operand.slot z).eval f)) =
+          if (c₁ ++ c₂).all (Cmp.holds f) then 1 else 0 := by
+        simp only [Operand.eval, cond_val hF (condOf_mem h₁), cond_val hF (condOf_mem h₂),
+          BinOp.eval, band_val, List.all_append]
+      rcases hm with hm | rfl
+      · exact holds_condFact hm hv
+      · exact holds_isBool (by rw [hv]; split <;> simp)
+    · rename_i y _
+      split at hm
+      · cases hm
+      · rename_i hne
+        simp only [List.mem_singleton] at hm; subst hm
+        simp only [Fact.holds, Frame.set_same, eval_set hne, canonAvoid_eval hF, Flat.eval_imm,
+          beq_self_eq_true]
     · rename_i y _
       cases h₁ : condOf F y with
       | none => simp [h₁] at hm
       | some cs =>
-        simp only [h₁] at hm
-        split at hm
-        · rename_i c hcs
-          cases hcs
-          cases hn : Cmp.neg c with
-          | none => simp [hn] at hm
-          | some c' =>
-            simp only [hn, Option.map_some, Option.getD_some] at hm
-            refine holds_condFact hm ?_
-            simp only [Operand.eval, cond_val hF (condOf_mem h₁), BinOp.eval, List.all_cons,
-              List.all_nil, Bool.and_true, neg_holds hn]
-            exact bxor_val _
-        · simp at hm
+        simp only [h₁, List.mem_append, List.mem_singleton] at hm
+        have hv := negOf_val (o := canonAvoid F x (.slot y))
+          (by rw [canonAvoid_eval hF]; exact cond_val hF (condOf_mem h₁))
+        rw [canonAvoid_eval hF] at hv
+        rcases hm with hm | rfl
+        · exact holds_condFact hm hv
+        · exact holds_isBool (by simp only [Operand.eval, BinOp.eval] at hv ⊢; rw [hv]; split <;> simp)
     · simp at hm
 
 /-- The facts after an instruction that writes `v` to its destination `x` hold, when those before
@@ -657,13 +908,16 @@ def Taken.Means (f : Frame) : Taken → Prop
 
 theorem Taken.zeroes_spec {F : List Fact} {f : Frame} (hF : Holds F f) {k : Taken} {y : Nat}
     (hk : k.Means f) (h : k.zeroes F y = true) : f y = 0 := by
-  cases k with
-  | none => cases h
-  | zero x => simp only [Taken.zeroes, beq_iff_eq] at h; subst h; exact hk
-  | fails cs =>
-    simp only [Taken.zeroes, List.contains_iff_mem] at h
-    simp only [Taken.Means] at hk
-    rw [cond_val hF h, hk]; rfl
+  simp only [Taken.zeroes, Bool.or_eq_true, List.contains_iff_mem] at h
+  rcases h with h | h
+  · simpa [Fact.holds] using hF _ h
+  · cases k with
+    | none => cases h
+    | zero x => simp only [beq_iff_eq] at h; subst h; exact hk
+    | fails cs =>
+      simp only [List.contains_iff_mem] at h
+      simp only [Taken.Means] at hk
+      rw [cond_val hF h, hk]; rfl
 
 theorem Taken.fails_spec {F : List Fact} {f : Frame} (hF : Holds F f) {k : Taken} {cs : List Cmp}
     (hk : k.Means f) (h : k.fails' F cs = true) : cs.all (Cmp.holds f) = false := by
@@ -718,7 +972,7 @@ theorem fnOk_spec {i : Nat} {fn fn' : Lin.Fn} (h : fnOk FS i fn fn' = true) :
     fn'.frame = fn.frame ∧ fn'.ret = fn.ret ∧ factsOf FS i 0 = [] ∧
       fn'.code.length = fn.code.length ∧
       ∀ pc ins, fn.code[pc]? = some ins → ∃ ins', fn'.code[pc]? = some ins' ∧
-        instrRw (fn.code[·]?) (factsOf FS i pc) ins ins' = true ∧ succOk FS i pc ins' = true := by
+        instrRw (fn.code[·]?) (factsOf FS i pc) pc ins ins' = true ∧ succOkN FS i pc ins' = true := by
   simp only [fnOk, Bool.and_eq_true, beq_iff_eq, List.isEmpty_iff] at h
   obtain ⟨⟨⟨⟨-, hfr⟩, hr⟩, he⟩, hc⟩ := h
   obtain ⟨hl, hk⟩ := all2_spec hc
@@ -793,6 +1047,9 @@ theorem step_sync (hc : Checked P P' FS) {κ : CostModel} {ω : Oracle} {s s' : 
   obtain ⟨hfr, hret, -, -, hcode⟩ := fnOk_spec hok
   obtain ⟨ins', hi', hrw, hsucc⟩ := hcode _ _ hi
   have hF := hI.1 fn hf
+  replace hsucc : succOk FS s.fn s.pc ins' = true := by
+    simp only [succOkN, Bool.or_eq_true] at hsucc
+    exact hsucc.resolve_left fun h => by simpa [Fact.holds] using hF _ (List.contains_iff_mem.1 h)
   rw [← hc.mem] at hmo
   cases ins <;> cases ins' <;> simp only [instrRw, beq_iff_eq, Bool.or_eq_true, Bool.and_eq_true,
     Lin.Instr.mov.injEq, Lin.Instr.bin.injEq, Lin.Instr.load.injEq, Lin.Instr.store.injEq,
@@ -812,16 +1069,33 @@ theorem step_sync (hc : Checked P P' FS) {κ : CostModel} {ω : Oracle} {s s' : 
     simp only [Lin.exec, Option.some.injEq] at hex; subst hex
     refine ⟨0, _, Lin.step_fetch hh hf' hi' rfl, ?_, inv_next hf hI hsucc rfl (gen_bin hF) rfl⟩
     rw [ha, hb]; exact .refl _
+  case bin.mov op x a b x' a' =>
+    obtain ⟨⟨rfl, ha⟩, hb⟩ := hrw
+    simp only [Lin.exec, Option.some.injEq] at hex; subst hex
+    refine ⟨0, _, Lin.step_fetch hh hf' hi' rfl, ?_, inv_next hf hI hsucc rfl (gen_mov hF) rfl⟩
+    rw [opRw_eval hF ha, idImm_eval hF hb]; exact .refl _
+  case jz.jmp c l l' =>
+    simp only [Lin.exec, Option.some.injEq] at hex; subst hex
+    have hst := Lin.step_fetch (κ := κ) (ω := ω) hh hf' hi' rfl
+    simp only [Lin.exec] at hst
+    simp only [succOk] at hsucc
+    rcases hrw with ⟨hz, hr⟩ | ⟨hn, rfl⟩
+    · simp only [isZero_eval hF hz, ite_true]
+      obtain ⟨m, hm⟩ := reaches_hops (P := P) (k := .none) hh hf hF trivial fuel l l' hr
+      exact ⟨m, _, hst, hm, inv_jump hf hI hsucc⟩
+    · simp only [nonZero_eval hF hn, ite_false]
+      exact ⟨0, _, hst, .refl _, inv_jump hf hI hsucc⟩
   case load.load w x a off w' x' a' off' =>
     obtain ⟨rfl, rfl, rfl, rfl⟩ := hrw
     simp only [Lin.exec, Option.some.injEq] at hex; subst hex
     exact ⟨0, _, Lin.step_fetch hh hf' hi' hmo, .refl _,
       inv_next hf hI hsucc rfl (fun _ h => by simp [gen] at h) rfl⟩
   case store.store w a off b w' a' off' b' =>
-    have e : w' = w ∧ a' = a ∧ off' = off ∧ b'.eval s.frame = b.eval s.frame := by
+    have e : w' = w ∧ a' = a ∧ off' = off ∧ ∀ (m : Flat.Heap) (ad : UInt64),
+        m.store w ad (b'.eval s.frame) = m.store w ad (b.eval s.frame) := by
       rcases hrw with ⟨rfl, rfl, rfl, rfl⟩ | ⟨⟨⟨rfl, rfl⟩, rfl⟩, hb⟩
-      · exact ⟨rfl, rfl, rfl, rfl⟩
-      · exact ⟨rfl, rfl, rfl, opRw_eval hF hb⟩
+      · exact ⟨rfl, rfl, rfl, fun _ _ => rfl⟩
+      · exact ⟨rfl, rfl, rfl, byteRw_store hF hb⟩
     obtain ⟨rfl, rfl, rfl, hb⟩ := e
     simp only [Lin.exec, Option.some.injEq] at hex; subst hex
     refine ⟨0, _, Lin.step_fetch hh hf' hi' (by simpa [Lin.Instr.memOk] using hmo), ?_,
@@ -835,19 +1109,21 @@ theorem step_sync (hc : Checked P P' FS) {κ : CostModel} {ω : Oracle} {s s' : 
   case jz.jz c l c' l' =>
     have hr : reaches (fn.code[·]?) (factsOf FS s.fn s.pc) (Taken.of (.jz c' l')) fuel l l' = true :=
       hrw.elim (fun e => e.2 ▸ reaches_self _ _ _ _) (·.2)
-    have hcc : c' = c := by rcases hrw with ⟨rfl, _⟩ | ⟨rfl, _⟩ <;> rfl
-    subst hcc
+    have hcc : (c'.eval s.frame = 0 ↔ c.eval s.frame = 0) := by
+      rcases hrw with ⟨rfl, _⟩ | ⟨h, _⟩
+      · exact Iff.rfl
+      · exact jzSame_zero hF h
     simp only [Lin.exec, Option.some.injEq] at hex; subst hex
     simp only [succOk, Bool.and_eq_true] at hsucc
     have hst := Lin.step_fetch (κ := κ) (ω := ω) hh hf' hi' rfl
     simp only [Lin.exec] at hst
     by_cases hz : c'.eval s.frame = 0
-    · simp only [hz, ite_true] at hst ⊢
+    · simp only [hz, hcc.1 hz, ite_true] at hst ⊢
       have hk : (Taken.of (.jz c' l')).Means s.frame := by
         cases c' <;> simp_all [Taken.of, Taken.Means]
       obtain ⟨m, hm⟩ := reaches_hops (P := P) hh hf hF hk fuel l l' hr
       exact ⟨m, _, hst, hm, inv_jump hf hI hsucc.1⟩
-    · simp only [hz, ite_false] at hst ⊢
+    · simp only [hz, mt hcc.2 hz, ite_false] at hst ⊢
       exact ⟨0, _, hst, .refl _, inv_jump hf hI hsucc.2⟩
   case jz.jcmp c l cs l' =>
     cases c with
@@ -968,10 +1244,10 @@ def lockOfCheck (h : check P P' FS = true) : Lock P P' 0 0 where
     obtain ⟨fn', hf', hok⟩ := (checked_of h).fn _ _ hf
     obtain ⟨ins', hi', hrw, -⟩ := (fnOk_spec hok).2.2.2.2 _ _ hi
     cases ins' <;> simp only [instrRw, beq_iff_eq, Bool.or_eq_true, Bool.and_eq_true,
-      reduceCtorEq, false_or, Bool.false_eq_true, Lin.Instr.jz.injEq] at hrw
-    all_goals first
-      | (rcases hrw with ⟨rfl, rfl⟩ | ⟨rfl, -⟩ <;> exact ⟨hs, fn', _, hf', hi'⟩)
-      | simp at hrw
+      reduceCtorEq, false_or, Bool.false_eq_true, Lin.Instr.jz.injEq, isZero, nonZero, jzSame, or_false] at hrw
+    case jz c l' =>
+      have e := hrw.elim (·.1) (·.1); subst e; exact ⟨hs, fn', _, hf', hi'⟩
+    all_goals simp at hrw
   stackBytes φ := by
     rw [FrameModel.words_zero]
     exact (checked_of h).stackBytes_le fun _ _ _ _ _ hok =>
