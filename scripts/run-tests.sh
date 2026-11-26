@@ -17,6 +17,10 @@ stages=(
   "scripts/rv64-encode-check.sh --selftest"
   "scripts/rv64-cosim.sh"
   "scripts/rv64-cosim.sh --selftest"
+  "scripts/rv32-encode-check.sh"
+  "scripts/rv32-encode-check.sh --selftest"
+  "scripts/rv32-cosim.sh"
+  "scripts/rv32-cosim.sh --selftest"
   "scripts/thumb-encode-check.sh"
   "scripts/thumb-encode-check.sh --selftest"
   "scripts/thumb-cosim.sh"
@@ -75,7 +79,7 @@ stages=(
   "scripts/modules-check.sh"   # a program of three modules compiled one at a time, rebuilt after edits, both targets
   "scripts/modules-check.sh --selftest"
 )
-lake build differential cosim a64cosim mpc Tests.Elf Tests.X64 Tests.A64 Tests.RV64 Tests.RV64CoSim Tests.Thumb Tests.ThumbCoSim Tests.X86 Tests.X86CoSim Tests.M68k Tests.M68kCoSim Tests.Layout Tests.A64Obj Tests.Pe Tests.MachO Tests.Platforms Tests.FormatKVSrv Tests.ElfRelEmit Tests.UnitFile Tests.Scale Tests.Sep.C >/dev/null
+lake build differential cosim a64cosim mpc Tests.Elf Tests.X64 Tests.A64 Tests.RV64 Tests.RV64CoSim Tests.RV32 Tests.RV32CoSim Tests.Thumb Tests.ThumbCoSim Tests.X86 Tests.X86CoSim Tests.M68k Tests.M68kCoSim Tests.Layout Tests.A64Obj Tests.Pe Tests.MachO Tests.Platforms Tests.FormatKVSrv Tests.ElfRelEmit Tests.UnitFile Tests.Scale Tests.Sep.C >/dev/null
 scripts/units.sh >/dev/null
 logs="$(mktemp -d)"
 trap 'rm -rf "$logs"' EXIT

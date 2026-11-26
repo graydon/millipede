@@ -113,6 +113,12 @@ def Config32.m68kLinux : Config32 where
   eflags := 0
   bigEndian := true
 
+/-- Linux on RV32, with `EM_RISCV` (243), 4 KiB pages, an `mmap_min_addr` of 64 KiB, user space up
+to `0x7F000000` and at most 4 MiB of stack. The header flags are 0, which declares the soft-float
+ABI and no compressed instructions, and that fits code that uses no floating point and no
+compressed instructions. -/
+def Config32.rv32Linux : Config32 := { Config32.armLinux with machine := 243, eflags := 0 }
+
 /-! ### Headers -/
 
 /-- The widths of the fields of the ELF32 header after `e_ident`. -/
@@ -372,5 +378,10 @@ theorem i386Linux_laws {isa : Isa} (abi : Abi isa) : (i386Linux abi).Laws := law
 def m68kLinux {isa : Isa} (abi : Abi isa) : Format isa abi := format32 Config32.m68kLinux abi
 
 theorem m68kLinux_laws {isa : Isa} (abi : Abi isa) : (m68kLinux abi).Laws := laws32 _ abi
+
+/-- Static ELF32 for RV32 Linux. -/
+def rv32Linux {isa : Isa} (abi : Abi isa) : Format isa abi := format32 Config32.rv32Linux abi
+
+theorem rv32Linux_laws {isa : Isa} (abi : Abi isa) : (rv32Linux abi).Laws := laws32 _ abi
 
 end Millipede.Elf

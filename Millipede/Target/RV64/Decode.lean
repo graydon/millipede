@@ -241,6 +241,18 @@ theorem encode_toNat (i : Instr) : (encode i).toNat = encN i := by
 theorem decodeWord_encode {i : Instr} (h : i.valid = true) : decodeWord (encode i) = some i := by
   simp [decodeWord, encode_toNat, parse_encode, h]
 
+/-- A decoded word is the encoding of an encodable instruction. -/
+theorem decodeWord_some {w : BitVec 32} {i : Instr} (h : decodeWord w = some i) :
+    i.valid = true ∧ encode i = w := by
+  unfold decodeWord at h
+  cases hp : parse w.toNat with
+  | none => simp [hp] at h
+  | some i' =>
+    simp only [hp, Option.bind_some] at h
+    split at h
+    · cases h; rename_i hv; simp only [Bool.and_eq_true, beq_iff_eq] at hv; exact hv
+    · cases h
+
 /-- The four bytes of an instruction read back as its word. -/
 theorem word4_bytes (i : Instr) :
     ∃ b0 b1 b2 b3, bytes i = [b0, b1, b2, b3] ∧ word4 b0 b1 b2 b3 = encode i := by
@@ -266,21 +278,15 @@ theorem decode_spec {bs : List UInt8} {i : Instr} {n : Nat} (h : decode bs = som
   | b0 :: b1 :: b2 :: b3 :: rest, h =>
     simp only [decode, Option.map_eq_some_iff, Prod.mk.injEq] at h
     obtain ⟨i', hd, rfl, rfl⟩ := h
-    simp only [decodeWord, Option.bind_eq_some_iff] at hd
-    obtain ⟨_, _, hc⟩ := hd
-    split at hc
-    · rename_i hv
-      cases hc
-      simp only [Bool.and_eq_true, beq_iff_eq] at hv
-      refine ⟨rfl, hv.1, ?_⟩
-      have : bytes i' = [b0, b1, b2, b3] := by
-        rw [bytes, hv.2, word4, BitVec.toNat_ofNat]
-        have := natBytes_natOfBytes [b0, b1, b2, b3]
-        simp only [List.length_cons, List.length_nil] at this
-        rw [Nat.mod_eq_of_lt (by have := natOfBytes_lt [b0, b1, b2, b3]; simpa using this)]
-        exact this
-      simp [this]
-    · cases hc
+    obtain ⟨hv, he⟩ := decodeWord_some hd
+    refine ⟨rfl, hv, ?_⟩
+    have : bytes i' = [b0, b1, b2, b3] := by
+      rw [bytes, he, word4, BitVec.toNat_ofNat]
+      have := natBytes_natOfBytes [b0, b1, b2, b3]
+      simp only [List.length_cons, List.length_nil] at this
+      rw [Nat.mod_eq_of_lt (by have := natOfBytes_lt [b0, b1, b2, b3]; simpa using this)]
+      exact this
+    simp [this]
 
 /-- A decoded instruction uses four of the available bytes. -/
 theorem decode_length {bs : List UInt8} {i : Instr} {n : Nat} (h : decode bs = some (i, n)) :

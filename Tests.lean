@@ -137,3 +137,5 @@ public import Tests.M68k
 public import Tests.M68kCoSim
 public import Tests.RV64Select
 public import Tests.IfaceSlice
+public import Tests.RV32
+public import Tests.RV32CoSim

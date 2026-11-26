@@ -294,3 +294,9 @@ public import Millipede.Target.RV64.ExtLaws
 public import Millipede.Target.RV64.Cases
 public import Millipede.Target.RV64.Init
 public import Millipede.Target.RV64.Backend
+public import Millipede.Target.RV32.Instr
+public import Millipede.Target.RV32.Encode
+public import Millipede.Target.RV32.Decode
+public import Millipede.Target.RV32.Exec
+public import Millipede.Target.RV32.Laws
+public import Millipede.Target.RV32.Isa

@@ -61,6 +61,18 @@ the machine `EM_RISCV` and pages of 4 KiB. The selector makes an extern call one
 arguments in `a0` to `a2`, and a one-byte `read` reads into the destination slot, which the code
 after the call sets to all ones unless the call returned 1.
 
+An RV32 model is built for a future 32-bit RISC-V target, which has no selector yet. Its
+instructions are those of the RV64 model without `addiw`, the doubleword accesses and `lwu`, and a
+shift by an immediate takes an amount below 32. These instructions have the same words on both
+machines, so RV32 encodes and decodes through the RV64 codec and only adds a check that the
+decoded instruction exists on RV32. It has 32-bit registers, which the shared ISA interface reads
+zero-extended to 64 bits, and it computes addresses modulo 2³². The base configuration RV32E has
+only the registers `x0` to `x15`, so an instruction that names `x16` to `x31` neither encodes nor
+decodes there. Its Linux model, on RV32I only, takes the call number in `a7`, the arguments in
+`a0` to `a5` and returns the result in `a0`, with the numbers of RV64 and 94 for `exit_group`, and
+its ELF files are 32-bit with the machine `EM_RISCV`, header flags 0 for the soft-float ABI and
+pages of 4 KiB.
+
 A Thumb-2 model of ARMv7-M is built for a future 32-bit Cortex-M target, which has no selector
 yet. It has sixteen 32-bit registers, with `sp` as `r13` and `lr` as `r14`, the program counter
 and the flags N, Z, C and V, and the shared ISA interface reads each register zero-extended to 64
@@ -331,6 +343,7 @@ targets, with no driver option that writes them. See [../roadmap.md](../roadmap.
 | arm64: `A64.isa`, `A64.linux`, `A64.κ`, `A64.φ` | Millipede/Target/A64/ |
 | arm64 selector with register locations | Millipede/RegAlloc/A64Reg.lean |
 | RV64: `RV64.isa`, `RV64.laws`, `RV64.linux` | Millipede/Target/RV64/ |
+| RV32: `RV32.isa`, `RV32.laws`, `RV32.linux`; ELF32: `Elf.rv32Linux` | Millipede/Target/RV32/, Millipede/Object/Elf/Elf32.lean |
 | Thumb-2: `Thumb.isa`, `Thumb.laws`, `Thumb.linux`; ELF32: `Elf.armLinux` | Millipede/Target/Thumb/, Millipede/Object/Elf/Elf32.lean |
 | i386: `X86.isa`, `X86.laws`, `X86.linux`; ELF32: `Elf.i386Linux` | Millipede/Target/X86/, Millipede/Object/Elf/Elf32.lean |
 | 68020: `M68k.isa`, `M68k.laws`, `M68k.linux`; big-endian ELF32: `Elf.m68kLinux` | Millipede/Target/M68k/, Millipede/Object/Elf/Elf32.lean |

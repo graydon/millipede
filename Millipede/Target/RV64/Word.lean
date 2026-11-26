@@ -51,17 +51,6 @@ theorem ofWord_encN {i : Instr} (h : i.valid = true) : ofWord (encN i) = some i 
   rw [show BitVec.ofNat 32 (encN i) = encode i from rfl]
   exact decodeWord_encode h
 
-theorem decodeWord_some {w : BitVec 32} {i : Instr} (h : decodeWord w = some i) :
-    i.valid = true ∧ encode i = w := by
-  unfold decodeWord at h
-  cases hp : parse w.toNat with
-  | none => simp [hp] at h
-  | some i' =>
-    simp only [hp, Option.bind_some] at h
-    split at h
-    · cases h; rename_i hv; simp only [Bool.and_eq_true, beq_iff_eq] at hv; exact hv
-    · cases h
-
 theorem rvB_encB (v : Nat) : Millipede.rvB v = encB (BitVec.ofNat 12 v) := by
   simp only [Millipede.rvB, encB, BitVec.toNat_ofNat]; omega
 
