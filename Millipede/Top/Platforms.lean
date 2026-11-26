@@ -85,10 +85,23 @@ def arm64MacOSLib : Target where
   κ := A64.MacLib.κ
   φ := A64.φ
 
-/-- The backend of `arm64MacOSLib`, which is the arm64 backend with `svc #0` replaced by calls of
-the routine of `A64.MacLib.patch` with settings `rt`, linked by `A64.MacLib.linkConfig`. -/
-def macLibBackend (o : Compile.Options := {}) (rt : A64.MacLib.Rt := {}) : Backend :=
-  (a64Backend o).platform arm64MacOSLib (A64.MacLib.patch rt) A64.MacLib.linkConfig
+/-- The backend of `arm64MacOSLib`, which is the arm64 backend with the selector's platform
+`A64.MacLib.plat rt`: a system call is `bl mp_mac_sys`, the routine of settings `rt` and the start
+function follow the selected functions, the start function is the one the object exports, the budget is checked at `A64.MacLib.κ`, and the program
+is linked by `A64.MacLib.linkConfig`. -/
+def macLibBackend (o : Compile.Options := {}) (rt : A64.MacLib.Rt := {}) : Backend where
+  target := arm64MacOSLib
+  arch := A64.arch
+  prep := Compile.a64Prep o
+  select P := (RegAlloc.A64Reg.selectFb (Compile.a64K o) (Compile.a64C o) P o.sel (A64.MacLib.plat rt)).map
+    A64.MacLib.startMain
+  budgetOk P := RegAlloc.A64Reg.budgetOk (Compile.a64K o) (Compile.a64C o) P o.sel (A64.MacLib.plat rt)
+    A64.MacLib.κ
+  budgetMsg := "compile: the selected code needs more instructions per reactor step than the cost model A64.MacLib.κ charges"
+  asm := A64.asm
+  linkConfig P := A64.MacLib.linkConfig (Compile.linkConfigA64W
+    (RegAlloc.A64Reg.kcUsed (Compile.a64K o) (Compile.a64C o) P o.sel (A64.MacLib.plat rt)).1
+    (RegAlloc.A64Reg.kcUsed (Compile.a64K o) (Compile.a64C o) P o.sel (A64.MacLib.plat rt)).2 P).stackSize
 
 namespace A64.MacLib
 

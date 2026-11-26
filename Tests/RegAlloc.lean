@@ -293,7 +293,7 @@ def swapRet : List A64.Instr := ((RegAlloc.A64Reg.calls 0 14 true false).retLd 0
 /-- `write(x2, buf, x0)`: the descriptor in location 12 (`x2`) and the length in location 10
 (`x0`), the address in `x16`. -/
 def swapWrite : List A64.Instr :=
-  (RegAlloc.A64Reg.memTail 0 14 64 20 (.slot 12) (.slot 10)).getD []
+  (RegAlloc.A64Reg.memTail 0 14 64 (.slot 12) (.slot 10)).getD []
 
 #guard runMv id swapWrite 0 == 2 && runMv id swapWrite 2 == 0 && runMv id swapWrite 1 == 16
 #guard !(runMv id swapWrite.reverse 0 == 2 && runMv id swapWrite.reverse 2 == 0)

@@ -52,18 +52,18 @@ theorem srcZ_ne15 {k c : Nat} (hk : k ≤ 10 ∧ c ≤ 14) (o : Operand) : (srcZ
       · show (16 : Reg) ≠ 15; decide
 
 theorem srcZ_straight {k c : Nat} {mb : Sel.Flags} {ω : Oracle} (o : Operand) :
-    ∀ i ∈ (srcZ k c o).1, Sel.StraightC (conv k c mb) linux ω i := by
+    ∀ i ∈ (srcZ k c o).1, Sel.StraightC (conv k c mb pl) linux ω i := by
   unfold srcZ; split
   · simp
   · exact straightC_all (src_plain k c (by decide) _) (src_k29 k c (by decide) _)
 
 section Laws
-variable {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog}
+variable {k c : Nat} {mb : Sel.Flags} {pl : Plat} {P : Lin.Prog}
 
 /-- arm64's call operations satisfy the call laws for `k ≤ 10` and `c ≤ 14`. -/
 theorem calls_laws (hk : k ≤ 10 ∧ c ≤ 14) :
-    (calls k c mb (farProg P)).Laws linux (conv k c mb) (selector k c mb (Live.of P)) P
-      ((counts k c mb (Live.of P)).ins P) where
+    (calls k c mb (farProg P) pl).Laws linux (conv k c mb pl) (selector k c mb (Live.of P) pl (Sel.fnSym P.main)) P
+      ((counts k c mb (Live.of P) pl).ins P) where
   sel_call _ _ _ _ _ _ := rfl
   sel_ret _ _ _ := rfl
   sel_entry _ := rfl
@@ -327,7 +327,7 @@ theorem calls_laws (hk : k ≤ 10 ∧ c ≤ 14) :
       A64.run_entryB (ω := ω) (mb := mb) cy (F := W) hra.2.2 (show fw W ≤ j' + fw W by omega) hjN
         hR hra.2.1 hokp.2.1 (by have := hokp.2.2; omega) hh (by rw [hpc']; exact hfa) hwx hD hr'
         he (by rw [hpc']; exact hcode)
-    have hlenE : ((calls k c mb (farProg P)).entry W).length = ie.length := by
+    have hlenE : ((calls k c mb (farProg P) pl).entry W).length = ie.length := by
       rw [hlen]; simp only [calls, ops, List.length_append, List.length_map]
       split <;> simp [symAddr]
     rw [Nat.add_sub_cancel] at hsp hra' hrest hall
@@ -359,7 +359,7 @@ theorem calls_laws (hk : k ≤ 10 ∧ c ≤ 14) :
     have he' : Asm.encodeAll isa ((farPre 30 31 (Sel.frameW k c fn.frame) ++
         [Instr.ldr .x 30 (farA 30 31 (Sel.frameW k c fn.frame))]) ++
         [frameI false 31 31 (Sel.frameW k c fn.frame), .ret 30]) = some code := he
-    have hlen : ((calls k c mb (farProg P)).tail (Sel.frameW (conv k c mb).k (conv k c mb).c fn.frame)).length =
+    have hlen : ((calls k c mb (farProg P) pl).tail (Sel.frameW (conv k c mb pl).k (conv k c mb pl).c fn.frame)).length =
         (farPre 30 31 (Sel.frameW k c fn.frame) ++
           [Instr.ldr .x 30 (farA 30 31 (Sel.frameW k c fn.frame))]).length + (1 + 1) := by
       simp [calls, ldIs]
@@ -411,14 +411,15 @@ end Laws
 /-! ## The cases -/
 
 section Cases
-variable {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog arch} {σ : String → Option UInt64}
+variable {k c : Nat} {mb : Sel.Flags} {pl : Plat} {P : Lin.Prog} {A : Asm.Prog arch} {σ : String → Option UInt64}
   {lo N : Nat}
 
-/-- The cases of the simulation proof for the register selector at the convention `conv k c`. -/
-theorem cases (hk : k ≤ 10 ∧ c ≤ 14) (hsel : select k c P mb = .ok A) (hwf : P.Wf)
-    (hB : P.stackBytes (conv k c mb).φ ≤ 8 * N) :
-    Sel.Cases (A := arch) linux (conv k c mb) P A σ lo N (Live.flex P) ((counts k c mb (Live.of P)).ins P)
-      (selector k c mb (Live.of P)) where
+/-- The cases of the simulation proof for the register selector at the convention `conv k c`, for a
+platform whose system-call code is lawful. -/
+theorem casesP (hk : k ≤ 10 ∧ c ≤ 14) (hpl : PlatOk pl) (hsel : select k c P mb pl = .ok A) (hwf : P.Wf)
+    (hB : P.stackBytes (conv k c mb pl).φ ≤ 8 * N) :
+    Sel.Cases (A := arch) linux (conv k c mb pl) P A σ lo N (Live.flex P) ((counts k c mb (Live.of P) pl).ins P)
+      (selector k c mb (Live.of P) pl (Sel.fnSym P.main)) where
   mov := ((Sel.Ops.sim_mov (selOps_laws (lvo := Live.of P) hk) A64.asm_laws A64.laws (select_ok hsel) hwf).at _).of_eq
     fun _ _ _ _ ⟨_, _, h⟩ => by subst h; rfl
   bin := ((Sel.Ops.sim_bin (selOps_laws (lvo := Live.of P) hk) A64.asm_laws A64.laws (select_ok hsel) hwf
@@ -436,22 +437,29 @@ theorem cases (hk : k ≤ 10 ∧ c ≤ 14) (hsel : select k c P mb = .ok A) (hwf
   jcmp := (brOps_laws (lvo := Live.of P)).sim_jcmp (selOps_laws (lvo := Live.of P) hk) A64.asm_laws
     A64.laws (select_ok hsel) hwf _
   call := (calls_laws hk).sim_call (selOps_laws (lvo := Live.of P) hk)
-    (selOps_ext (lvo := Live.of P) hk) A64.asm_laws A64.laws (select_ok hsel) hwf hB
+    (selOps_ext (lvo := Live.of P) hk hpl) A64.asm_laws A64.laws (select_ok hsel) hwf hB
   ret := (calls_laws hk).sim_ret (selOps_laws (lvo := Live.of P) hk)
-    (selOps_ext (lvo := Live.of P) hk) A64.asm_laws A64.laws (select_ok hsel) hwf (clob_of_select hsel)
-  exit := ((Sel.Ops.sim_exit (selOps_laws (lvo := Live.of P) hk) (selOps_ext (lvo := Live.of P) hk) A64.asm_laws A64.laws (select_ok hsel) hwf).step.at
+    (selOps_ext (lvo := Live.of P) hk hpl) A64.asm_laws A64.laws (select_ok hsel) hwf (clob_of_select hsel)
+  exit := ((Sel.Ops.sim_exit (selOps_laws (lvo := Live.of P) hk) (selOps_ext (lvo := Live.of P) hk hpl) A64.asm_laws A64.laws (select_ok hsel) hwf).step.at
     _).of_eq fun _ _ _ _ ⟨_, _, h⟩ => by subst h; rfl
-  write := ((Sel.Ops.sim_write (selOps_laws (lvo := Live.of P) hk) (selOps_ext (lvo := Live.of P) hk) A64.asm_laws A64.laws (select_ok hsel) hwf
+  write := ((Sel.Ops.sim_write (selOps_laws (lvo := Live.of P) hk) (selOps_ext (lvo := Live.of P) hk hpl) A64.asm_laws A64.laws (select_ok hsel) hwf
     (clob_of_select hsel)).stepAt).of_eq fun _ _ _ _ ⟨_, _, _, h⟩ => by subst h; rfl
-  writeMem := ((Sel.Ops.sim_writeMem (selOps_laws (lvo := Live.of P) hk) (selOps_ext (lvo := Live.of P) hk) A64.asm_laws A64.laws (select_ok hsel)
+  writeMem := ((Sel.Ops.sim_writeMem (selOps_laws (lvo := Live.of P) hk) (selOps_ext (lvo := Live.of P) hk hpl) A64.asm_laws A64.laws (select_ok hsel)
     hwf (clob_of_select hsel)).stepAt).of_eq fun _ _ _ _ ⟨_, _, _, _, h⟩ => by subst h; rfl
-  read := ((Sel.Ops.sim_read (selOps_laws (lvo := Live.of P) hk) (selOps_ext (lvo := Live.of P) hk) A64.asm_laws A64.laws (select_ok hsel) hwf
+  read := ((Sel.Ops.sim_read (selOps_laws (lvo := Live.of P) hk) (selOps_ext (lvo := Live.of P) hk hpl) A64.asm_laws A64.laws (select_ok hsel) hwf
     (clob_of_select hsel)).stepAt).of_eq fun _ _ _ _ ⟨_, _, h⟩ => by subst h; rfl
-  readMem := ((Sel.Ops.sim_readMem (selOps_laws (lvo := Live.of P) hk) (selOps_ext (lvo := Live.of P) hk) A64.asm_laws A64.laws (select_ok hsel)
+  readMem := ((Sel.Ops.sim_readMem (selOps_laws (lvo := Live.of P) hk) (selOps_ext (lvo := Live.of P) hk hpl) A64.asm_laws A64.laws (select_ok hsel)
     hwf (clob_of_select hsel)).stepAt).of_eq fun _ _ _ _ ⟨_, _, _, _, h⟩ => by subst h; rfl
   tick _ _ _ _ := ⟨by simp [counts, instrs, selInstr], fun _ _ _ _ h => by
     simp only [selector, selInstr] at h; cases h; rfl⟩
   ext _ _ _ _ _ _ _ _ _ h := selInstr_ext h
+
+/-- The cases of the simulation proof for the register selector on Linux. -/
+theorem cases (hk : k ≤ 10 ∧ c ≤ 14) (hsel : select k c P mb = .ok A) (hwf : P.Wf)
+    (hB : P.stackBytes (conv k c mb).φ ≤ 8 * N) :
+    Sel.Cases (A := arch) linux (conv k c mb) P A σ lo N (Live.flex P) ((counts k c mb (Live.of P)).ins P)
+      (selector k c mb (Live.of P) {} (Sel.fnSym P.main)) :=
+  casesP hk platOk_linux hsel hwf hB
 
 end Cases
 

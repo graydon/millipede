@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Target.A64.MacOS
+public import Millipede.RegAlloc.A64Reg
 
 @[expose] public section
 
@@ -10,17 +11,16 @@ public import Millipede.Target.A64.MacOS
 This target reaches the system through the functions `write`, `read`, `_exit` and `__error` of
 libSystem, which the program calls through the global offset table, or GOT, that the Mach-O
 writer adds and that dyld fills (Millipede/Object/MachO/Format.lean). The backend selects every
-program as for arm64 Linux and then makes three changes to the selected program, so selection,
-register allocation and the budget check are those of Linux:
+program with the arm64 register selector on the platform `plat`, which differs from Linux in
+three things, so register allocation and the shape of every other block are those of Linux:
 
-* every `svc #0` becomes `bl mp_mac_sys`, a routine that the backend adds to the program and that
-  takes the Linux call number in `x8` and the arguments in `x0` to `x2`, as `svc #0` does on
-  Linux;
-* the entry function is `mp_mac_start`, the start sequence of `A64.Mac.startIs` followed by a
-  branch to the program's `main`;
-* two zero-initialised regions end the program's data, `mp_mac_save` of 96 bytes and
-  `mp_mac_end` of 16 bytes. The GOT starts at `mp_mac_end + 16` rounded up to a 16 KiB page,
-  because the writer puts it on the page after the image.
+* a system call is `bl mp_mac_sys` in place of `svc #0`, a call of a routine that takes the Linux
+  call number in `x8` and the arguments in `x0` to `x2`, as `svc #0` does on Linux;
+* two functions follow the selected ones, the routine and `mp_mac_start`, the start sequence of
+  `A64.Mac.startIs` followed by a branch to the program's `main`, which is the entry point;
+* two zero-initialised regions follow `mp_mem`, `mp_mac_save` of 96 bytes and `mp_mac_end` of 16
+  bytes. The GOT starts at `mp_mac_end + 16` rounded up to a 16 KiB page, because the writer puts
+  it on the page after the image.
 
 `mp_mac_sys` saves `x3` to `x7`, `x10` to `x14` and its return address `x30` in `mp_mac_save`,
 because a libSystem function may change `x0` to `x17` and `x30`, and the selector keeps values in
@@ -112,18 +112,6 @@ def sysFn (rt : Rt := {}) : Asm.Fn arch where
     -- 3
     [.fix .branch26 (.b false 0) (.label 3)]]
 
-/-! ## The program for macOS -/
-
-/-- The program for macOS: every `svc #0` replaced by a call of `mp_mac_sys`, the routine and
-the start function added, the start function as the entry, and `mp_mac_save` and `mp_mac_end`
-last among the regions. -/
-def patch (rt : Rt := {}) (A : Asm.Prog arch) : Asm.Prog arch :=
-  let mainSym := ((A.funs[A.main]?).map (·.name)).getD ""
-  { funs := A.funs.map Mac.patchFn ++ [Mac.startFn mainSym, sysFn rt]
-    data := A.data
-    main := A.funs.length
-    bss := A.bss ++ [(saveSym, saveSize), (endSym, endSize)] }
-
 /-! ## The model of the system -/
 
 /-- The macOS process model: the Linux system calls of `A64.linux`, which only the model code of
@@ -213,6 +201,95 @@ def libResolve (lib f : List UInt8) : Option UInt64 :=
     | some (_, k) => some (libAddr k)
     | none => none
   else none
+
+/-! ## The platform of the selector -/
+
+/-- The address of the GOT of an image whose region `mp_mac_end` is at `e`, which is
+`e + endSize` rounded up to 16 KiB, as `gotBase` computes it. -/
+def gotAt (e : UInt64) : UInt64 := (e + 0x400f) >>> 14 <<< 14
+
+/-- The bytes of the GOT: the addresses of the four model functions, in order. -/
+def gotBytes : List UInt8 := (List.range 4).flatMap fun k => natBytes 8 (libAddr k).toNat
+
+/-- The bytes `bs` at `a` in `m`, readable and not writable, so that no store changes them. -/
+def Fixed (m : Memory) (a : UInt64) (bs : List UInt8) : Prop :=
+  ∀ i < bs.length, m.readable (a + UInt64.ofNat i) = true ∧ m.writable (a + UInt64.ofNat i) = false ∧
+    m.bytes (a + UInt64.ofNat i) = bs.getD i 0
+
+theorem Fixed.frame {m m' : Memory} {a : UInt64} {bs : List UInt8} (h : Fixed m a bs)
+    (hF : Memory.Frame m m') : Fixed m' a bs := fun i hi => by
+  obtain ⟨h1, h2, h3⟩ := h i hi
+  have hw : m'.writable (a + UInt64.ofNat i) = m.writable (a + UInt64.ofNat i) := by
+    simp [Memory.writable, Memory.permAt, Memory.page, hF.1, hF.2.1]
+  have hr : m'.readable (a + UInt64.ofNat i) = m.readable (a + UInt64.ofNat i) := by
+    simp [Memory.readable, Memory.permAt, Memory.page, hF.1, hF.2.1]
+  exact ⟨hr.trans h1, hw.trans h2, (hF.2.2 _ h2).trans h3⟩
+
+/-- What the routine relies on in memory: the model code at `libBase`, executable and fixed, the
+GOT after the image holding the model functions' addresses, and the `errno` word readable and
+writable. -/
+def Sys (σ : String → Option UInt64) (m : Memory) : Prop :=
+  (m.CodeAt libBase libPage.bytes ∧ Fixed m libBase libPage.bytes) ∧
+    (∀ e, σ endSym = some e → Fixed m (gotAt e) gotBytes) ∧
+    ∀ i < 4, m.readable (errnoAddr + UInt64.ofNat i) = true ∧ m.writable (errnoAddr + UInt64.ofNat i) = true
+
+theorem Sys.frame {σ : String → Option UInt64} {m m' : Memory} (h : Sys σ m) (hF : Memory.Frame m m') :
+    Sys σ m' := by
+  obtain ⟨⟨hc, hx⟩, hg, he⟩ := h
+  refine ⟨⟨?_, hx.frame hF⟩, fun e he' => (hg e he').frame hF, fun i hi => ?_⟩
+  · have key : ∀ (bs : List UInt8) (a : UInt64), m.CodeAt a bs →
+        (∀ i < bs.length, m.writable (a + UInt64.ofNat i) = false) → m'.CodeAt a bs := by
+      intro bs
+      induction bs with
+      | nil => intro _ _ _; trivial
+      | cons b bs ih =>
+        intro a ⟨hxa, hb, hr⟩ hw
+        have hx' : m'.executable a = m.executable a := by
+          simp [Memory.executable, Memory.permAt, Memory.page, hF.1, hF.2.1]
+        have hw0 := hw 0 (by simp)
+        rw [show UInt64.ofNat 0 = 0 from rfl, UInt64.add_zero] at hw0
+        refine ⟨hx'.trans hxa, (hF.2.2 a hw0).trans hb, ih (a + 1) hr fun i hi => ?_⟩
+        have := hw (i + 1) (by simp; omega)
+        rw [show a + 1 + UInt64.ofNat i = a + UInt64.ofNat (i + 1) by
+          rw [UInt64.add_assoc]; congr 1; simp [UInt64.add_comm]]
+        exact this
+    exact key _ _ hc fun i hi => (hx i hi).2.1
+  · have hw : m'.writable (errnoAddr + UInt64.ofNat i) = m.writable (errnoAddr + UInt64.ofNat i) := by
+      simp [Memory.writable, Memory.permAt, Memory.page, hF.1, hF.2.1]
+    have hr : m'.readable (errnoAddr + UInt64.ofNat i) = m.readable (errnoAddr + UInt64.ofNat i) := by
+      simp [Memory.readable, Memory.permAt, Memory.page, hF.1, hF.2.1]
+    exact ⟨hr.trans (he i hi).1, hw.trans (he i hi).2⟩
+
+/-- The bytes a system call writes besides its own: `mp_mac_save` and the `errno` word. -/
+def Scr (σ : String → Option UInt64) (_lo : Nat) (_sp y : UInt64) : Prop :=
+  (∃ b, σ saveSym = some b ∧ ∃ i < saveSize, y = b + UInt64.ofNat i) ∨
+    ∃ i < 4, y = errnoAddr + UInt64.ofNat i
+
+/-- The longest run of the routine and the model code, from `bl mp_mac_sys` to the instruction
+after it: `bl`, the routine's entry (28), `write` or `read` (32), the routine's block 0 (12),
+`__error` (20) and block 1 (19). -/
+def sysSteps : Nat := 112
+
+/-- The run of `exit`: `bl`, the entry up to the branch to block 2 (21), block 2 (3) and `_exit`
+up to its system call (5). -/
+def exitSteps : Nat := 30
+
+/-- The macOS platform of the register selector, with the routine of settings `rt`: a system call
+is `bl mp_mac_sys`, the routine and the start function are added after the selected functions,
+and `mp_mac_save` and `mp_mac_end` after `mp_mem`. -/
+def plat (rt : Rt := {}) : RegAlloc.A64Reg.Plat where
+  trap := .fix .branch26 (.b true 0) (.sym Mac.sysSym)
+  sysSteps := sysSteps
+  exitSteps := exitSteps
+  extraFns ms := [Mac.startFn ms, sysFn rt]
+  extraBss := [(saveSym, saveSize), (endSym, endSize)]
+  sys := Sys
+  sys_frame _ _ _ h hF := h.frame hF
+  scr := Scr
+
+/-- A program selected on `plat` with the start function, which `plat` adds first of its two
+functions, as the entry function, so that its object exports `mp_mac_start`. -/
+def startMain (A : Asm.Prog arch) : Asm.Prog arch := { A with main := A.funs.length - 2 }
 
 /-- The format of arm64 macOS through libSystem: the Mach-O writer with the four imports, and as
 loader model `MachO.loadSys`, which maps the program, its GOT filled with the addresses of the

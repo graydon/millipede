@@ -72,10 +72,11 @@ structure Conv (A : Asm.Arch) where
   regOk : (String → Option UInt64) → A.isa.Regs → Prop := fun _ _ => True
   next_gt : ∀ F, frameW k c F < next F
   last_ge : ∀ F, frameW k c F ≤ last F
-  /-- An invariant of memory that system calls rely on, such as library code at a fixed address.
-  It speaks only of permissions and of bytes that are not writable, so stores keep it. -/
-  sys : Memory → Prop := fun _ => True
-  sys_frame : ∀ m m', sys m → Memory.Frame m m' → sys m' := by intros; trivial
+  /-- An invariant of memory that system calls rely on given the symbol map, such as library code
+  at a fixed address and a table of its addresses after the image. It speaks only of permissions
+  and of bytes that are not writable, so stores keep it. -/
+  sys : (String → Option UInt64) → Memory → Prop := fun _ _ => True
+  sys_frame : ∀ σ m m', sys σ m → Memory.Frame m m' → sys σ m' := by intros; trivial
   /-- The bytes that a system call made with stack pointer `sp` may write besides those the call
   itself writes, given the symbol map and the base `lo` of the stack region, such as the region
   where a routine saves registers. -/
@@ -178,7 +179,7 @@ structure MatchAt (s : Lin.State) (m : MState A.isa.Regs) (fn : Lin.Fn) (f : Asm
   data : DataOk P σ lo m.mem s.mem
   syms : ∀ g ∈ AP.funs, ∀ b, σ g.name = some b → C.fnAddr b
   regOk : C.regOk σ m.regs
-  sys : C.sys m.mem
+  sys : C.sys σ m.mem
   /-- A system call made with `sp` at stack word `i` writes its extra bytes below that word,
   outside the data region and where memory is writable, so never in the program's constants. -/
   scr : ∀ i y, C.scr σ lo (wa lo i) y → y.toNat < lo + 8 * i ∧
@@ -374,12 +375,16 @@ theorem dataOk_keep {m m' : Memory} {h : Flat.Heap} (hlo : lo ≤ 2 ^ 47) (hD : 
   rw [h1, Nat.mod_eq_of_lt (by omega)]; omega
 
 /-- At the start, the zero-initialised data region `mp_mem` holds Lin's memory of zeros. -/
-theorem dataOk_init {m : Memory} (hbss : AP.bss = [(memSym, P.mem)]) (hB : AP.BssAt σ m)
+theorem dataOk_init_mem {m : Memory} (hb : (memSym, P.mem) ∈ AP.bss) (hB : AP.BssAt σ m)
     (hbelow : ∀ b ∈ AP.bss, ∀ D, σ b.1 = some D → D.toNat + b.2 ≤ lo) :
     DataOk P σ lo m (fun _ => 0) := by
-  have hb : (memSym, P.mem) ∈ AP.bss := by simp [hbss]
   obtain ⟨D, hD, hz⟩ := hB _ hb
   exact ⟨D, hD, hbelow _ hb D hD, fun i hi => hz i hi⟩
+
+theorem dataOk_init {m : Memory} (hbss : AP.bss = [(memSym, P.mem)]) (hB : AP.BssAt σ m)
+    (hbelow : ∀ b ∈ AP.bss, ∀ D, σ b.1 = some D → D.toNat + b.2 ≤ lo) :
+    DataOk P σ lo m (fun _ => 0) :=
+  dataOk_init_mem (by simp [hbss]) hB hbelow
 
 section Match
 variable {s s' : Lin.State} {m m' : MState A.isa.Regs} {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64}
@@ -441,7 +446,7 @@ theorem matchAt_local (hM : MatchAt C P AP σ lo N s m fn f a j)
   have hfr := calleeFrame_eq hM.hfn
   have hdepth : s'.depth C.φ P = s.depth C.φ P := by simp [Lin.State.depth, hfn, hst]
   refine ⟨hw, hh, hwx, loaded_frame hM.loaded hM.wx hF, hR, hfn ▸ hM.hfn, hfn ▸ hM.hf, hM.addr,
-    hM.ok, hpc, hrip, hsp, ?_, by rw [hdepth]; exact hM.depth, by rw [hfn, hst]; exact hM.chain, hD, hM.syms, hB, C.sys_frame _ _ hM.sys hF, scr_frame hM.scr hF⟩
+    hM.ok, hpc, hrip, hsp, ?_, by rw [hdepth]; exact hM.depth, by rw [hfn, hst]; exact hM.chain, hD, hM.syms, hB, C.sys_frame _ _ _ hM.sys hF, scr_frame hM.scr hF⟩
   rw [hfn, hst]
   exact frames_update hM.frames (hfr ▸ hS) (hfr ▸ hsave) (hfr ▸ hc) (hfr ▸ hreg)
 
@@ -531,7 +536,7 @@ theorem matchAt_call (hM : MatchAt C P AP σ lo N s m fn f a j) {g : Nat} {args 
       (hfr ▸ hreg), ?_,
     ⟨Lin.need_call C.φ P s.fn fn hM.hfn g args d (List.mem_of_getElem? hi) hg, hM.chain⟩,
     dataOk_keep (by have := hR.top; omega) hM.data hF hlow, hM.syms, hB,
-    C.sys_frame _ _ hM.sys hF, scr_frame hM.scr hF⟩
+    C.sys_frame _ _ _ hM.sys hF, scr_frame hM.scr hF⟩
   · rw [hfr] at hx; rw [hfn]
     simp only [savedFrame]
     cases hk : keep x
@@ -615,7 +620,7 @@ theorem matchAt_ret (hM : MatchAt C P AP σ lo N s m fn f a j) {act : Lin.Act}
       (fun x h1 h2 => by rw [hfr] at h1; exact (hreg x h1 h2).trans (hv₀ x h2).symm), ?_,
     by have := hM.chain; rw [hst] at this; exact this.2,
     dataOk_keep (by have := hR.top; omega) hM.data hF hlow, hM.syms, hB,
-    C.sys_frame _ _ hM.sys hF, scr_frame hM.scr hF⟩
+    C.sys_frame _ _ _ hM.sys hF, scr_frame hM.scr hF⟩
   have hd := hM.depth
   simp only [Lin.State.depth, hst, List.map_cons, List.sum_cons, Lin.Prog.frameBytes,
     hM.hfn] at hd ⊢
