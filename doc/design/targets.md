@@ -74,6 +74,22 @@ so the model assumes that the trap is off. Its Linux model follows the EABI, whi
 arguments in `r0` to `r6` and returns the result in `r0`, and its ELF files are 32-bit with the
 machine `EM_ARM` and pages of 4 KiB.
 
+An i386 model of 32-bit x86 is built for a future target, which has no selector yet. It has the
+eight 32-bit registers `eax` to `edi`, the instruction pointer `eip` and the flags CF, ZF, SF and
+OF, and it reads each register zero-extended to 64 bits, as the Thumb-2 model does. The subset
+has 32-bit moves, loads and stores, zero-extending byte and word loads, byte and word stores,
+`lea`, `add`, `or`, `adc`, `sbb`, `and`, `sub`, `xor` and `cmp` with a register, a 32-bit
+immediate or a memory operand, `imul` with two or three operands, `mul` and `div` on `edx:eax`,
+shifts by an immediate and by `cl`, `setcc`, `movzx`, `jcc` and `jmp` with 8-bit and 32-bit
+displacements, `call`, `ret`, `push`, `pop` and `int 0x80`. A memory operand is a base with a
+32-bit displacement, a base plus a scaled index with a 32-bit displacement, or an absolute
+address. A byte-register operand names `al` to `bl` or `ah` to `bh`, as on the processor. A shift
+count is taken modulo 32. `div` faults when the divisor is zero or the quotient does not fit in
+32 bits, which the processor reports as a divide error. Where Intel leaves a flag undefined the
+model follows `qemu-i386`. Its Linux model takes the call number in `eax`, the arguments in
+`ebx`, `ecx` and `edx` and returns the result in `eax`, and its ELF files are 32-bit with the
+machine `EM_386` and pages of 4 KiB.
+
 Each model proves the same laws. Decoding an encoded instruction gives the instruction back with
 its length. An instruction other than the system call changes only the registers and memory
 bytes it names, and leaves the world unchanged. Instruction fetch reads only executable memory,
@@ -297,6 +313,7 @@ targets, with no driver option that writes them. See [../roadmap.md](../roadmap.
 | arm64 selector with register locations | Millipede/RegAlloc/A64Reg.lean |
 | RV64: `RV64.isa`, `RV64.laws`, `RV64.linux` | Millipede/Target/RV64/ |
 | Thumb-2: `Thumb.isa`, `Thumb.laws`, `Thumb.linux`; ELF32: `Elf.armLinux` | Millipede/Target/Thumb/, Millipede/Object/Elf/Elf32.lean |
+| i386: `X86.isa`, `X86.laws`, `X86.linux`; ELF32: `Elf.i386Linux` | Millipede/Target/X86/, Millipede/Object/Elf/Elf32.lean |
 | RV64 backend: `RV64.κ`, `RV64.Select.selectFb`, `RV64.Select.init_of_link` | Millipede/Target/RV64/Backend.lean, Init.lean |
 | `x64Linux`, `arm64Linux`, `rv64Linux`, `x64Windows`, `arm64MacOS`, `backends` | Millipede/Top/Compile.lean |
 | x64 Windows: `X64.Win.windows`, `mp_win_sys` | Millipede/Target/X64/Windows.lean |

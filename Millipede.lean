@@ -272,6 +272,12 @@ public import Millipede.Target.Thumb.Decode
 public import Millipede.Target.Thumb.Exec
 public import Millipede.Target.Thumb.Laws
 public import Millipede.Target.Thumb.Isa
+public import Millipede.Target.X86.Instr
+public import Millipede.Target.X86.Encode
+public import Millipede.Target.X86.Decode
+public import Millipede.Target.X86.Exec
+public import Millipede.Target.X86.Laws
+public import Millipede.Target.X86.Isa
 public import Millipede.Object.Elf.Elf32
 public import Millipede.Target.RV64.Reach
 public import Millipede.Target.RV64.OpsProof

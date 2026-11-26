@@ -48,6 +48,10 @@ def Config32.armLinux : Config32 where
   maxStack := 2 ^ 22
   eflags := 0x05000200
 
+/-- Linux on i386, with `EM_386` (3), no header flags, and otherwise the facts of 32-bit ARM
+Linux. -/
+def Config32.i386Linux : Config32 := { Config32.armLinux with machine := 3, eflags := 0 }
+
 /-! ### Headers -/
 
 /-- The widths of the fields of the ELF32 header after `e_ident`. -/
@@ -277,5 +281,10 @@ theorem laws32 (c : Config32) {isa : Isa} (abi : Abi isa) : (format32 c abi).Law
 def armLinux {isa : Isa} (abi : Abi isa) : Format isa abi := format32 Config32.armLinux abi
 
 theorem armLinux_laws {isa : Isa} (abi : Abi isa) : (armLinux abi).Laws := laws32 _ abi
+
+/-- Static ELF32 for i386 Linux. -/
+def i386Linux {isa : Isa} (abi : Abi isa) : Format isa abi := format32 Config32.i386Linux abi
+
+theorem i386Linux_laws {isa : Isa} (abi : Abi isa) : (i386Linux abi).Laws := laws32 _ abi
 
 end Millipede.Elf

@@ -131,5 +131,7 @@ public import Tests.RV64
 public import Tests.RV64CoSim
 public import Tests.Thumb
 public import Tests.ThumbCoSim
+public import Tests.X86
+public import Tests.X86CoSim
 public import Tests.RV64Select
 public import Tests.IfaceSlice
