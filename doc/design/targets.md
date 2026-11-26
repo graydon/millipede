@@ -90,6 +90,25 @@ model follows `qemu-i386`. Its Linux model takes the call number in `eax`, the a
 `ebx`, `ecx` and `edx` and returns the result in `eax`, and its ELF files are 32-bit with the
 machine `EM_386` and pages of 4 KiB.
 
+A model of the Motorola 68020 is built for a future big-endian 32-bit target, which has no
+selector yet. It models the 68020 rather than the 68000 because the 68020 has 32-bit
+multiplication and division, 32-bit branch displacements and a scaled index register. It has
+eight data registers, eight address registers with `sp` as `a7`, the program counter and the
+condition codes X, N, Z, V and C. The subset has `move` of bytes, words and longs, `movea`,
+`moveq` and `lea`, the long forms of `add`, `sub`, `and`, `or`, `eor` and `cmp` with a data
+register as destination and their immediate forms, `addq` and `subq`, `addx` and `subx`, `neg`,
+`not`, `swap`, the shifts `lsl`, `lsr` and `asr` and the rotations `rol` and `ror`, `mulu.l`,
+`muls.l` and `divu.l`, `ext` and `extb`, `tst`, `s<c>`, `bra`, `b<c>`, `bsr`, `jsr`, `jmp`, `rts`,
+`link`, `unlk` and `trap #0`. An operand is a data or address register, an address register
+holding the address, an address register plus a 16-bit displacement, an address register plus
+an 8-bit displacement and a scaled index register, an absolute address or an immediate. The
+machine is big-endian, so its loads and stores reverse the byte order of `Memory`'s
+little-endian words, and a selector for it will have to reverse every multi-byte value of the
+little-endian Core layout. Division by zero raises an exception, which the model treats as a
+fault. Its Linux model takes the call number in `d0` and the arguments in `d1` to `d5`, and
+returns the result in `d0`, and its ELF files are 32-bit and big-endian with the machine
+`EM_68K` and pages of 4 KiB.
+
 Each model proves the same laws. Decoding an encoded instruction gives the instruction back with
 its length. An instruction other than the system call changes only the registers and memory
 bytes it names, and leaves the world unchanged. Instruction fetch reads only executable memory,
@@ -314,6 +333,7 @@ targets, with no driver option that writes them. See [../roadmap.md](../roadmap.
 | RV64: `RV64.isa`, `RV64.laws`, `RV64.linux` | Millipede/Target/RV64/ |
 | Thumb-2: `Thumb.isa`, `Thumb.laws`, `Thumb.linux`; ELF32: `Elf.armLinux` | Millipede/Target/Thumb/, Millipede/Object/Elf/Elf32.lean |
 | i386: `X86.isa`, `X86.laws`, `X86.linux`; ELF32: `Elf.i386Linux` | Millipede/Target/X86/, Millipede/Object/Elf/Elf32.lean |
+| 68020: `M68k.isa`, `M68k.laws`, `M68k.linux`; big-endian ELF32: `Elf.m68kLinux` | Millipede/Target/M68k/, Millipede/Object/Elf/Elf32.lean |
 | RV64 backend: `RV64.κ`, `RV64.Select.selectFb`, `RV64.Select.init_of_link` | Millipede/Target/RV64/Backend.lean, Init.lean |
 | `x64Linux`, `arm64Linux`, `rv64Linux`, `x64Windows`, `arm64MacOS`, `backends` | Millipede/Top/Compile.lean |
 | x64 Windows: `X64.Win.windows`, `mp_win_sys` | Millipede/Target/X64/Windows.lean |

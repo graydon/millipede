@@ -25,6 +25,10 @@ stages=(
   "scripts/x86-encode-check.sh --selftest"
   "scripts/x86-cosim.sh"
   "scripts/x86-cosim.sh --selftest"
+  "scripts/m68k-encode-check.sh"
+  "scripts/m68k-encode-check.sh --selftest"
+  "scripts/m68k-cosim.sh"
+  "scripts/m68k-cosim.sh --selftest"
   "scripts/mpc-check.sh"
   "scripts/mpc-check.sh --selftest"
   "scripts/differential.sh"
@@ -71,7 +75,7 @@ stages=(
   "scripts/modules-check.sh"   # a program of three modules compiled one at a time, rebuilt after edits, both targets
   "scripts/modules-check.sh --selftest"
 )
-lake build differential cosim a64cosim mpc Tests.Elf Tests.X64 Tests.A64 Tests.RV64 Tests.RV64CoSim Tests.Thumb Tests.ThumbCoSim Tests.X86 Tests.X86CoSim Tests.Layout Tests.A64Obj Tests.Pe Tests.MachO Tests.Platforms Tests.FormatKVSrv Tests.ElfRelEmit Tests.UnitFile Tests.Scale Tests.Sep.C >/dev/null
+lake build differential cosim a64cosim mpc Tests.Elf Tests.X64 Tests.A64 Tests.RV64 Tests.RV64CoSim Tests.Thumb Tests.ThumbCoSim Tests.X86 Tests.X86CoSim Tests.M68k Tests.M68kCoSim Tests.Layout Tests.A64Obj Tests.Pe Tests.MachO Tests.Platforms Tests.FormatKVSrv Tests.ElfRelEmit Tests.UnitFile Tests.Scale Tests.Sep.C >/dev/null
 scripts/units.sh >/dev/null
 logs="$(mktemp -d)"
 trap 'rm -rf "$logs"' EXIT

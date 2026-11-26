@@ -279,6 +279,12 @@ public import Millipede.Target.X86.Exec
 public import Millipede.Target.X86.Laws
 public import Millipede.Target.X86.Isa
 public import Millipede.Object.Elf.Elf32
+public import Millipede.Target.M68k.Instr
+public import Millipede.Target.M68k.Encode
+public import Millipede.Target.M68k.Decode
+public import Millipede.Target.M68k.Exec
+public import Millipede.Target.M68k.Laws
+public import Millipede.Target.M68k.Isa
 public import Millipede.Target.RV64.Reach
 public import Millipede.Target.RV64.OpsProof
 public import Millipede.Target.RV64.OpsLaws

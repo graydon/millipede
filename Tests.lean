@@ -133,5 +133,7 @@ public import Tests.Thumb
 public import Tests.ThumbCoSim
 public import Tests.X86
 public import Tests.X86CoSim
+public import Tests.M68k
+public import Tests.M68kCoSim
 public import Tests.RV64Select
 public import Tests.IfaceSlice
