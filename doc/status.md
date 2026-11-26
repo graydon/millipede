@@ -105,6 +105,7 @@ proof burden are in [measurements.md](measurements.md).
 | held-key accounting proved once (`Alloc.Holds`, `Alloc.KeyStack`) | proved | Millipede/Lib/Alloc.lean, Millipede/Lib/Bump.lean |
 | per-value brands, ghost set of outstanding keys | not built | doc/open-claims.md "Not built" |
 | analyser, numeric figures and `Program.wf` of code over an implementation variable | closed instances only; decided per instance | doc/open-claims.md "Modules and brands" |
+| slice parameters of interface operations; a generic callee's contract cited at an implementation (`f.g_at`) | proved | Millipede/Meta/Iface.lean, Millipede/Meta/Elab.lean (`specialiseCallee`); Tests/IfaceSlice.lean |
 | interface relations between operations; `footprint` syntax | not built | doc/open-claims.md "Not built" |
 | `mp dimension`, `mp unit`, `Q u` erased to `U64` | proved (`inBase` lemmas); tested | Millipede/Core/Quantity.lean, Millipede/Meta/Units.lean; Tests/Units.lean, Tests/Differential/UnitFuncs.lean |
 | a size computation in mixed units, all obligations by the analyser | proved | Tests/Units.lean ("The exit example of phase 3") |

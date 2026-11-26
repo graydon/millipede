@@ -188,7 +188,8 @@ needs.
 A function may be generic over types, sizes and implementations of interfaces, which are
 declared as Lean `variable` binders before it. A generic function is checked and proved once
 for every value of its variables, and a call supplies the variables, usually by inferring them
-from the arguments. Generic functions are described in [modules.md](modules.md).
+from the arguments. An operation of an interface takes its parameters as a function does,
+slices included. Generic functions are described in [modules.md](modules.md).
 
 ## Errors and obligations
 

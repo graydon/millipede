@@ -529,6 +529,21 @@ obligations and contract are proved once, from the interface's contracts, and so
 every implementation. Such code treats a value of an abstract type as linear, because the
 implementation's type may be, so it passes the counter's state by reference.
 
+An operation may take a slice `&[T; n]` or `&mut [T; n]`, as a function may, and its `requires`
+then includes what every caller guarantees of a slice argument, which is that its length is at
+most `n` and its cells below the length are full. `Tests/IfaceSlice.lean` declares an interface
+whose operations weigh a byte slice and fill one:
+
+```lean
+mp interface Weigh (n : Nat) where
+  w : List UInt8 → UInt64
+  op weigh (s : &[UInt8; n]) ensures result = w (Slots.bytes s s.len) : UInt64
+  op fill (s : &mut [UInt8; n]) (v : UInt8)
+    ensures ∀ k < n, s'.cell k = if k < s.len then some v else s.cell k : Unit
+```
+
+A client passes a whole slice or a sub-slice, as in `A.weigh (&s[k...<s.len])`.
+
 ## Implementations
 
 An implementation is a value of an interface, declared with `mp implementation`. An item
@@ -545,6 +560,26 @@ mp implementation Ctr.impl : Counter where
   op read := Ctr.read
 ```
 
+An operation that takes a slice is given by an `mp def` that takes the same slice, and an
+`mp def` that takes a parameter by value, by reference or as a slice where the operation takes it
+otherwise, or with the other mutability, is rejected.
+
 The implementation is a reducible Lean definition, so a client applied to it, such as
 `bumpTwice Ctr.impl`, computes with the implementation's functions. The library's arenas are
 implementations of the interface `Alloc`, described in [library.md](library.md).
+
+A closed function that calls a generic function at an implementation cites the generic
+function's contract at that implementation. The following caller from `Tests/IfaceSlice.lean`
+has its contract proved automatically from that of the generic `twoParts`:
+
+```lean
+mp def lenParts (s : &[UInt8; 16]) requires 3 ≤ s.len
+    ensures result = (Slots.bytes s 3).length.toUInt64 +%
+      ((Slots.bytes s s.len).drop 3).length.toUInt64 : UInt64 :=
+  twoParts (A := Len.impl 16 (by decide)) (&s) 3
+```
+
+Its normal form calls `twoParts` through `lenParts.twoParts_at`, which is `twoParts` at
+`Len.impl 16` with the implementation's types, and whose contract is that of `twoParts` there. A
+result of the implementation's abstract type, such as a struct, then has the struct's type in
+both the call and the contract, so the contract applies.

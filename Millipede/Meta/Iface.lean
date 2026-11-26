@@ -86,9 +86,13 @@ partial def tyStx (t : Term) : CommandElabM Term := do
   | `(Slots $e $n) => `(Millipede.Ty.slots $(← tyStx e) $n)
   | `($a × $b) => `(Millipede.Ty.pair $(← tyStx a) $(← tyStx b))
   | `(UInt64) => `(Millipede.Ty.u64)
+  | `(usize) => `(Millipede.Ty.usize)
   | `(Bool) => `(Millipede.Ty.bool)
   | `(Unit) => `(Millipede.Ty.unit)
-  | _ => `(Millipede.Ty.mk $t)
+  | _ =>
+    if t.raw.getKind == ``mpSliceTy then
+      `(Millipede.Ty.view $(← tyStx ⟨t.raw[1]⟩) $(⟨t.raw[3]⟩))
+    else `(Millipede.Ty.mk $t)
 
 /-- The carrier of a surface type, so that `Result E A` is `Except E A`. -/
 partial def carStx (t : Term) : CommandElabM Term := do
@@ -96,9 +100,14 @@ partial def carStx (t : Term) : CommandElabM Term := do
   | `(($u)) => carStx u
   | `(Result $e $a) => `(Except $(← carStx e) $(← carStx a))
   | `($a × $b) => `($(← carStx a) × $(← carStx b))
-  | _ => pure t
+  | `(usize) => `(UInt64)
+  | _ =>
+    if t.raw.getKind == ``mpSliceTy then `(Millipede.Slots $(⟨t.raw[1]⟩) $(⟨t.raw[3]⟩))
+    else pure t
 
-/-- An operation of an interface, read off its syntax. -/
+/-- An operation of an interface, read off its syntax. A slice parameter `s : &[T; n]` is
+followed in `params` by its hidden length, a word bound as `«s.len»`, since a binder name is
+atomic. -/
 structure IfaceOp where
   stx : Syntax
   name : Name
@@ -107,16 +116,43 @@ structure IfaceOp where
   ens? : Option Term
   ret : Term
   isRef : Bool
+  /-- The slice parameters with their bounds, which every caller's argument satisfies, so that
+  they are part of the operation's `requires` as they are of an `mp def`'s. -/
+  slices : Array (Ident × Ident × Term) := #[]
+
+/-- The binder of the hidden length of the slice parameter `s`, the atomic name `«s.len»`. -/
+def sliceLenIdent (s : Ident) : Ident := mkIdentFrom s (Name.mkSimple s!"{s.getId}.len")
+
+/-- `s.len` in a contract, and any name with that prefix such as `s.len.toNat`, refers to the
+binder `«s.len»` of each slice parameter `s`. -/
+def renameSliceLens (ss : Array Name) (t : Term) : Term :=
+  ⟨Id.run <| t.raw.replaceM fun stx => pure do
+    let .ident _ _ n _ := stx | none
+    let cs := n.componentsRev.reverse
+    let (s :: `len :: rest) := cs | none
+    unless ss.contains s do none
+    let n' := rest.foldl (· ++ ·) (Name.mkSimple s!"{s}.len")
+    some (mkIdentFrom stx n')⟩
 
 /-- The operation of an `mpIfaceOp` item. -/
-def IfaceOp.ofStx (it : Syntax) : IfaceOp :=
-  let params := it[2].getArgs.flatMap fun b =>
+def IfaceOp.ofStx (it : Syntax) : CommandElabM IfaceOp := do
+  let mut params := #[]
+  let mut slices := #[]
+  for b in it[2].getArgs do
     let (m, t) := ifaceMode b[3]
-    b[1].getArgs.map fun x => (⟨x⟩, m, t)
-  let req? := if it[3].isNone then none else some ⟨it[3][1]⟩
-  let ens? := if it[4].isNone then none else some ⟨it[4][1]⟩
-  { stx := it, name := it[1].getId, params, req?, ens?, ret := ⟨it[6]⟩,
-    isRef := req?.isSome || params.any (·.2.1 != .own) }
+    for x in b[1].getArgs do
+      let x : Ident := ⟨x⟩
+      params := params.push (x, m, t)
+      if t.raw.getKind == ``mpSliceTy then
+        if m == .own then
+          throwErrorAt b[3] "a slice is passed by reference: `&{t}` or `&mut {t}`"
+        params := params.push (sliceLenIdent x, .own, ← `(usize))
+        slices := slices.push (x, sliceLenIdent x, (⟨t.raw[3]⟩ : Term))
+  let ss := slices.map (·.1.getId)
+  let req? := if it[3].isNone then none else some (renameSliceLens ss ⟨it[3][1]⟩)
+  let ens? := if it[4].isNone then none else some (renameSliceLens ss ⟨it[4][1]⟩)
+  let isRef := req?.isSome || params.any (·.2.1 != .own)
+  return { stx := it, name := it[1].getId, params, req?, ens?, ret := ⟨it[6]⟩, isRef, slices }
 
 open Std.WP in
 /-- `⦃P⦄ prog ⦃Q⦄`, which elaborates without `open Std.WP` at the use. -/
@@ -141,9 +177,14 @@ def IfaceOp.fields (op : IfaceOp) : CommandElabM (Array Syntax) := withRef op.st
     (fun c acc => `($c × $acc)) (← `(Unit))
   let resC ← if op.isRef then `($(← carStx op.ret) × $tupC) else carStx op.ret
   -- The contract reads words as naturals, like that of `mp def`.
-  let req ← match op.req? with
-    | some r => `(contract% $r)
-    | none => `(True)
+  -- A slice argument's length is at most its bound and its cells below the length are full.
+  let views ← op.slices.mapM fun (x, l, n) =>
+    `(UInt64.toNat $l ≤ $n ∧ ∀ k, k < UInt64.toNat $l → Millipede.Slots.isFull $x k = true)
+  let user ← op.req?.mapM fun r => `(contract% $r)
+  -- Nested to the right, `P ∧ (V₁ ∧ V₂)`, as `mp def` states its `requires`.
+  let req ← match (user.toList ++ views.toList).reverse with
+    | [] => `(True)
+    | last :: rest => rest.foldlM (fun acc p => `($p ∧ $acc)) last
   let (fnTy, body, reqFn, safe) ← if op.isRef then
       pure (← `(Millipede.FnRef [$psT,*] [$osT,*] $rT), ← `(Millipede.FnRef.body $xF),
         ← `(Millipede.FnRef.requires $xF), ← `(Millipede.FnRef.Safe $xF))
@@ -232,7 +273,11 @@ def IfaceOp.declare (I : Name) (op : IfaceOp) : TermElabM Unit := do
     let mut params : Array (Name × STy × PMode) := #[]
     for (t, (n, m, _)) in ts.reverse.zip op.params.toList do
       let some st ← tyExprToSTy t | throwError "parameter `{n}` of `{x}`: no surface type"
-      params := params.push (n.getId, st, m)
+      -- A hidden length is registered as `s.len`, which marks it for callers.
+      let n := match op.slices.find? (·.2.1.getId == n.getId) with
+        | some (s, _) => lenParamName s.getId
+        | none => n.getId
+      params := params.push (n, st, m)
     let bt ← inferType body
     let r := if op.isRef then bt.appArg!.appFn!.appArg! else bt.appArg!
     let some ret ← tyExprToSTy r | throwError "the result of `{x}`: no surface type"
@@ -255,7 +300,7 @@ def IfaceOp.declare (I : Name) (op : IfaceOp) : TermElabM Unit := do
   for it0 in stx[6].getArgs do
     let it := it0[0]
     if it.getKind == ``mpIfaceOp then
-      let op := IfaceOp.ofStx it
+      let op ← IfaceOp.ofStx it
       ops := ops.push op
       fields := fields ++ (← op.fields)
     else
@@ -308,6 +353,34 @@ def implOpFields (x : Name) (isRef : Bool) (f : Term) :
         first | exact h | exact h.2 | exact h.1 | simp_all | grind
       | simp_all))]
 
+/-- How a parameter is passed, in words, for the message of `checkImplParams`. -/
+def paramKind (t : STy) (m : PMode) : String :=
+  match t, m with
+  | .slice .., .mut => "a mutable slice `&mut [T; n]`"
+  | .slice .., _ => "a shared slice `&[T; n]`"
+  | _, .mut => "a mutable reference `&mut T`"
+  | _, .shr => "a shared reference `&T`"
+  | _, .own => "a value"
+
+/-- Check that the `mp def` given for the operation `x` of `I` takes each parameter as the
+operation does, by value, by reference or as a slice, and with the same mutability. -/
+def checkImplParams (I x : Name) (f : Term) : CommandElabM Unit := do
+  let hd ← match f with
+    | `($h:ident $_*) | `($h:ident) => pure h
+    | _ => return
+  let env ← getEnv
+  let some (.fn op) := lookupEntry env (I ++ x) | return
+  let some fn ← (try some <$> liftTermElabM (realizeGlobalConstNoOverload hd) catch _ => pure none)
+    | return
+  let some (.fn impl) := lookupEntry env fn | return
+  let vis (ps : Array (Name × STy × PMode)) :=
+    (List.range ps.size).filter (!isLenParam ps ·) |>.map (ps[·]!)
+  for (n, t, m) in vis op.params, (_, t', m') in vis impl.params do
+    let (k, k') := (paramKind t m, paramKind t' m')
+    unless k == k' do
+      throwErrorAt f "the operation `{x}` of `{I}` takes `{n}` as {k}, but `{hd.getId}` takes \
+        it as {k'}"
+
 @[command_elab mpImplementation] def elabMpImplementation : CommandElab := fun stx => do
   let n := stx[3]
   let ty := stx[5]
@@ -326,6 +399,7 @@ def implOpFields (x : Name) (isRef : Bool) (f : Term) :
       let some ci := env.find? (I ++ Name.mkSimple (x.toString ++ "F"))
         | throwErrorAt it[1] "`{I}` has no operation `{x}`"
       let isRef := ci.type.getForallBody.isAppOf ``FnRef
+      checkImplParams I x ⟨it[3]⟩
       for (f, v) in ← implOpFields x isRef ⟨it[3]⟩ do
         if given.contains f then continue
         fields := fields.push (← withRef it[3] `(Lean.Parser.Term.structInstField|

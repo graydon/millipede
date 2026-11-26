@@ -474,6 +474,12 @@ partial def tyExprToSTy (t : Expr) : MetaM (Option STy) := do
   -- `⟨C, inst⟩` gives the carrier as written, because an open `A.S` must not become a kernel
   -- projection.
   if t.isAppOfArity ``Ty.mk 2 && t.hasFVar then return ← exprToSTy t.appFn!.appArg!
+  -- A slice view and a size are recognised before their carriers, `Slots` and `UInt64`.
+  if t.isConstOf ``Ty.usize then return some .usize
+  if t.isConstOf ``Ty.unit then return some .unit
+  if t.isAppOfArity ``Ty.view 2 then
+    let some e ← tyExprToSTy t.appFn!.appArg! | return none
+    return some (.slice e t.appArg!)
   -- `Ty.result ε α` and `Ty.pair a b` over open types give their parts as written.
   if t.hasFVar then
     if t.isAppOfArity ``Ty.result 2 then
@@ -3452,6 +3458,66 @@ def addThm (n : Name) (type value : Expr) : TermElabM Unit := do
     else value
   addThmChecked n type value
 
+/-- `e` with each projection of an implementation that reduces reducibly to a structure value
+replaced by the field, so that `(Impl.impl 64).A` becomes the implementation's type. A projection
+of a class instance, such as `Monad.toBind`, is kept. -/
+def reduceAtInstance (e : Expr) : MetaM Expr := do
+  let e ← Meta.transform e (post := fun e => do
+    let .const c _ := e.getAppFn | return .done e
+    let some pi ← getProjectionFnInfo? c | return .done e
+    if pi.fromClass then return .done e
+    let args := e.getAppArgs
+    let some s := args[pi.numParams]? | return .done e
+    let s ← whnfR s
+    unless s.isAppOfArity pi.ctorName (pi.numParams + (getStructureFields (← getEnv)
+        (pi.ctorName.getPrefix)).size) do return .done e
+    return .visit (mkAppN (s.getArg! (pi.numParams + pi.i)) (args.extract (pi.numParams + 1))).headBeta)
+  Core.betaReduce e
+
+/-- Whether a call of the generic `g` is at an implementation of an interface, which is a
+generic argument that is a structure value and not a variable. -/
+def atImplementation (g : FnInfo) : MetaM Bool := do
+  let env ← getEnv
+  if g.nGen == 0 || env.isProjectionFn g.declName then return false
+  g.genArgs.anyM fun a => do
+    if a.isFVar then return false
+    let some C := (← whnfR (← inferType a)).getAppFn.constName? | return false
+    return isStructure env C && !Lean.isClass env C
+
+/-- `e` with every call `g gs xs` of the generic `g` at its arguments `gs` replaced by `fn xs`. -/
+def callAt (g : FnInfo) (fn e : Expr) : Expr :=
+  e.replace fun e =>
+    if e.getAppNumArgs ≥ g.genArgs.size && e.getAppFn.isConstOf g.declName &&
+        e.getAppArgs.extract 0 g.genArgs.size == g.genArgs then
+      some (mkAppN fn (e.getAppArgs.extract g.genArgs.size))
+    else none
+
+/-- A callee `g` at an implementation, as the function `f.g_at` whose types are the
+implementation's own, with the contract `f.g_at.spec` of `g` there, tagged `@[spec]`.
+
+The caller's normal form calls `f.g_at`. `vcgen` applies a contract to a call only when the
+result type it infers for the call is the type the caller binds, without reducing a projection.
+In the caller the result of `g` has the implementation's type, such as a struct, while the type
+of `g` at the implementation is the interface's field of it, so `g.spec` does not apply and the
+contract of `f.g_at` does. A second callee at an implementation of the same name `g` gets
+`f.g_at_2`, and so on. -/
+def specialiseCallee (f : Name) (g : FnInfo) (gApp : Expr) (k : Nat) : TermElabM Expr := do
+  let short := g.declName.componentsRev.head!.toString
+  let gAt := f ++ Name.mkSimple (if k == 1 then s!"{short}_at" else s!"{short}_at_{k}")
+  addDef gAt (← reduceAtInstance (← inferType gApp)) gApp
+  addDocStringCore gAt s!"`{g.declName}` at the implementation that `{f.componentsRev.head!}` \
+    calls it with."
+  let fn ← gc gAt
+  -- The contract, with the program `g gs xs` replaced by `f.g_at xs`.
+  if let some sc := (← getEnv).find? (g.declName ++ `spec) then
+    if sc.levelParams.isEmpty then
+      let ty := callAt g fn (← instantiateForall sc.type g.genArgs)
+      addThm (gAt ++ `spec) (← reduceAtInstance ty) (mkAppN (mkConst (g.declName ++ `spec)) g.genArgs)
+      addDocStringCore (gAt ++ `spec) s!"The contract of `{g.declName}` at the implementation."
+      Lean.Elab.Tactic.VCGen.SpecAttr.specAttr.addSpecTheoremFromConst (gAt ++ `spec)
+        (eval_prio default) .global
+  return fn
+
 /-- Add a theorem found by an automatic attempt, checked by the kernel now within `budget`
 thousands of heartbeats. It returns `false` and adds nothing if the kernel gives up. A proof that
 is cheap to find can be very expensive to check, for example when the kernel unfolds a long loop
@@ -4737,17 +4803,27 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
       | some ω => mkApp5 (mkConst ``Exp.denoteM) ω Γ t e env
     let lhs := lhsOf expT (gcn expName)
     let env1 ← getEnv
-    let callees := body.callees.toArray.filterMap fun (g : FnInfo) =>
+    let mut callees : Array CalleeEq := #[]
+    let mut atCount : NameMap Nat := {}
+    let mut ats : Array (FnInfo × Expr) := #[]
+    for g in body.callees do
       let eqN := if isPure then `exp_run else `exp_denoteM
-      if env1.contains (g.declName ++ eqN) && env1.contains g.declName then
-        some { exp := g.const `exp, fn := g.const .anonymous, eq := g.const eqN : CalleeEq }
-      else none
+      unless env1.contains (g.declName ++ eqN) && env1.contains g.declName do continue
+      let c : CalleeEq := { exp := g.const `exp, fn := g.const .anonymous, eq := g.const eqN }
+      if callees.any (·.exp == c.exp) then continue
+      -- A generic callee at an implementation is called through its specialisation.
+      if ← atImplementation g then
+        let k := (atCount.find? g.declName).getD 0 + 1
+        atCount := atCount.insert g.declName k
+        ats := ats.push (g, ← specialiseCallee declName g c.fn k)
+      callees := callees.push c
     let (nf, prf) ← normalFormOfExp (← instantiateMVars expVal) callees (lhsOf expX) (lhsOf expT)
       (lemmas.filter fun n => !callees.any (·.eq.getAppFn.constName? == some n)) unfolds fun nf => do if enums.isEmpty then pure nf else
         Core.betaReduce (← deltaExpand nf fun n => enums.any (· ++ `mpMatch == n))
     if mentionsCore nf then
       throwErrorAt nameStx "internal error: the denotation of `{short}` did not reach a \
         normal form:{indentExpr nf}"
+    let nf := ats.foldl (fun nf (g, gAt) => callAt g gAt nf) nf
     let fTy ← mkForallFVars xs resTy
     let fVal ← mkLambdaFVars xs nf
     addDef declName fTy fVal (expose := false)

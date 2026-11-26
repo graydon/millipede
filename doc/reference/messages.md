@@ -43,6 +43,8 @@ The tests are in `Tests/MpDef.lean`, `Tests/MpDef2.lean`, `Tests/Usability.lean`
 | `` `f` expects 2 argument(s), got 1 `` | a call has the wrong number of arguments |
 | ``parameter `p` of `bump` is `&mut Pt`: pass `&mut p` for a place `p` `` | a reference parameter needs a reference argument |
 | `` `f` takes its arguments by value; drop the `&` `` | a value parameter got a reference |
+| ``a slice is passed by reference: `&[UInt8; n]` or `&mut [UInt8; n]` `` | an operation of `mp interface` declares a slice parameter by value |
+| ``the operation `fill` of `Weigh` takes `s` as a mutable slice `&mut [T; n]`, but `lenW` takes it as a shared slice `&[T; n]` `` | an `mp implementation` gives an operation by an `mp def` that takes a parameter otherwise than the operation does |
 | ``a string (`Bytes`) can only be passed to an extern …`` | an `mp def` cannot take or return a string. Choose the string at the extern's call, or pass a byte slice. |
 | ``a function with `ensures` cannot have a parameter named `result` …`` | `result` names the returned value in `ensures` |
 | ``a function with `ensures` cannot have a parameter named `exited` …`` | `history`, `events` and `exited` name the events of the call in `ensures` |

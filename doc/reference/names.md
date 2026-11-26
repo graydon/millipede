@@ -96,4 +96,11 @@ function, `op`, its normal form, `op_run`, `op_req`, `op_safe`, `op_pure` and, w
 `mp interface` also adds `I.op.exp`, `I.op.req`, `I.op.exp_run`, `I.op.isPure`,
 `I.op.exp_denote`, `I.op.exp_denoteM`, `I.op.Safe'`, `I.op.spec` and `I.op.post`. These are the
 declarations `mp def` generates for a callee, stated over the interface's parameters and an
-implementation.
+implementation. A slice parameter `s` of an operation is followed by its length, which these
+declarations bind as `«s.len»`, since a Lean binder name has one component.
+
+When a function `f` calls a generic function `g` at an implementation of an interface, `mp def`
+adds `f.g_at`, which is `g` at that implementation stated with the implementation's types, and
+`f.g_at.spec`, the contract of `g` there, tagged `@[spec]` when `g.spec` exists. The normal form
+of `f` calls `f.g_at`. A second generic callee named `g` called at an implementation gets
+`f.g_at_2`.
