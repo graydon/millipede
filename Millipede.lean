@@ -138,6 +138,7 @@ public import Millipede.Target.A64.Word
 public import Millipede.Target.A64.Select
 public import Millipede.Target.A64.SelectProof
 public import Millipede.Top.SoundA64
+public import Millipede.Top.SoundRV64
 public import Millipede.Meta.Emit
 public import Millipede.Meta.GenericLaws
 public import Millipede.Meta.Iface
@@ -279,3 +280,5 @@ public import Millipede.Target.RV64.CallLaws
 public import Millipede.Target.RV64.BrLaws
 public import Millipede.Target.RV64.ExtLaws
 public import Millipede.Target.RV64.Cases
+public import Millipede.Target.RV64.Init
+public import Millipede.Target.RV64.Backend

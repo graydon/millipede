@@ -18,6 +18,8 @@ source scripts/host.sh
 # arm64 image names Millipede.compile_sound_arm64.
 RUN="$RUN_X64"; ARCH="X86-64"; LEDGER="Millipede.compile_sound (no hypotheses)"
 if [ "${MP_TARGET:-}" = arm64-linux ]; then RUN="$RUN_A64"; ARCH="AArch64"; LEDGER="Millipede.compile_sound_arm64 (no hypotheses)"; fi
+# MP_TARGET=rv64-linux runs the images under qemu-riscv64 without compressed instructions.
+if [ "${MP_TARGET:-}" = rv64-linux ]; then RUN="${QEMU_RV64:-qemu-riscv64 -cpu rv64,c=false}"; ARCH="RISC-V"; LEDGER="Millipede.compile_sound_rv64 (no hypotheses)"; fi
 lake build mpc >/dev/null
 scripts/units.sh >/dev/null
 tmp="$(mktemp -d)"

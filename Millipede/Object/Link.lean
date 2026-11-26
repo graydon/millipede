@@ -443,4 +443,9 @@ def Config.a64Linux (entry : String) (stackSize : Nat) : Config :=
   { pageBits := 16, stackTop := Abi.a64LinuxStackTop, base := 0x400000, entry, stackSize,
     fullPages := true }
 
+/-- The linker settings for RV64 Linux, with 4 KiB pages, the stack top `0x3ffffff000` of
+`RV64.linux`, which is `2^38 - 2^12`, and text at `0x10000`. -/
+def Config.rv64Linux (entry : String) (stackSize : Nat) : Config :=
+  { pageBits := 12, stackTop := 0x3ffffff000, base := 0x10000, entry, stackSize }
+
 end Millipede.Link

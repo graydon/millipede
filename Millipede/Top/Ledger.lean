@@ -131,6 +131,27 @@ def LedgerTarget.of (t : Target) : LedgerTarget :=
         "  - the process starts after the start sequence at the entry point, with every register 0 but sp;",
         "  - the stack is LC_MAIN's stack size less 512 KiB for dyld directly below 0x7ff000000000;"],
       trustedEnc := "the AArch64 encode/decode lemmas of Millipede/Target/A64/Word.lean and Decode.lean" }
+  else if t.name == rv64Linux.name then
+    { thm := "Millipede.compile_sound_rv64", proved := true, isa := "Millipede.RV64.isa",
+      abi := "Millipede.RV64.linux", fmt := "static ELF64 Millipede.Elf.rv64Linux",
+      loaderFile := "Millipede/Object/Elf/Load.lean", phi := RV64.Select.φ,
+      phiName := "RV64.Select.phi", kappa := RV64.κ, kappaName := "RV64.kappa", sp := "sp",
+      abiText := [
+        "- ABI model Millipede.RV64.linux: ecall with the number in a7: exit = 93 (a0), write = 64 (a0, a1, a2),",
+        "  read = 63 (a0, a1, a2; the kernel writes the bytes the oracle supplies to [a1, a1 + a2));",
+        "  result in a0; all registers 0 at entry except sp."],
+      isaText := [
+        "- ISA model (Millipede/Target/RV64/*): an RV64IM subset without compressed instructions. Evidence:",
+        "  llvm-mc and objdump cross-check of the encodings (scripts/rv64-encode-check.sh) and co-simulation",
+        "  of hand-written cases with qemu-riscv64 (scripts/rv64-cosim.sh)."],
+      runText := [
+        "  Evidence: MP_TARGET=rv64-linux scripts/mpc-check.sh runs the images under qemu-riscv64 -cpu rv64,c=false."],
+      loaderText := [
+        "  - the OS page size is 4096 (2^abi.pageBits);",
+        "  - the stack is the PT_GNU_STACK p_memsz bytes (rounded up to pages, at most 4 MiB) directly below",
+        "    0x3ffffff000; address randomisation is not modelled (Linux grows the stack on demand up to RLIMIT_STACK);",
+        "  - segments start at or above mmap_min_addr = 0x10000 and end below the user-space top 2^38 - 2^12 of Sv39;"],
+      trustedEnc := "the AArch64 encode/decode lemmas of Millipede/Target/A64/Word.lean and Decode.lean, none of which this target uses" }
   else if t.name == arm64Linux.name then
     { thm := "Millipede.compile_sound_arm64", proved := true, isa := "Millipede.A64.isa",
       abi := "Millipede.A64.linux", fmt := "static ELF64 Millipede.Elf.a64Linux",
@@ -193,6 +214,18 @@ def backendText (t : Target) (o : Compile.Options) : String :=
     let sel := if c = 0 then s!"select (A64Reg.select {k}; slot locations if it refuses)"
       else s!"select (A64Reg.select {k} {c}; if it refuses, allocation again with {k} and no caller-saved register locations, then A64Reg.select {k} {c}, A64Reg.select {k} 0 or slot locations)"
     alloc ++ sel
+  else if t.name == rv64Linux.name then
+    let k := Compile.rv64K o
+    let c := Compile.rv64C o
+    let pregs := ["s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10", "s11", "s0"]
+    let cregs := ["t5", "t6", "a4", "a5", "a6", "a7", "a0", "a1", "a2", "a3"]
+    let cs := if c = 0 then "" else s!" and {c} caller-saved register locations ({" ".intercalate (cregs.take c)}, not live across an instruction that destroys them)"
+    let alloc := if !o.regalloc then "no register allocation (frame slots as linearized), "
+      else if k + c = 0 then "validated register allocation with 0 register locations (frame slots only; RegAlloc.check, a refused proposal is not used), "
+      else s!"validated register allocation with {k} register locations {" ".intercalate (pregs.take k)}{cs}, the rest frame slots (RegAlloc.check, a refused proposal is not used), "
+    let sel := if c = 0 then s!"select (RV64.Select.select {k}; slot locations if it refuses)"
+      else s!"select (RV64.Select.select {k} {c}; if it refuses, allocation again with {k} and no caller-saved register locations, then RV64.Select.select {k} {c}, RV64.Select.select {k} 0 or slot locations)"
+    alloc ++ sel
   else
     let k := Compile.x64K o
     let c := Compile.x64C o
@@ -231,6 +264,9 @@ def imageStack (t : Target) (b : ByteArray) : Option Nat :=
   if t.name == arm64Linux.name then
     (Elf.parse Elf.Config.a64Linux A64.linux.pageBits A64.linux.stackTop b.data.toList).map
       (·.stackSize)
+  else if t.name == rv64Linux.name then
+    (Elf.parse Elf.Config.rv64Linux RV64.linux.pageBits RV64.linux.stackTop b.data.toList).map
+      (·.stackSize)
   else
     (Elf.parse Elf.Config.x64Linux X64.linux.pageBits X64.linux.stackTop b.data.toList).map
       (·.stackSize)
@@ -238,6 +274,7 @@ def imageStack (t : Target) (b : ByteArray) : Option Nat :=
 /-- The theorem that bounds the stack of an image compiled for `t` by the image's stack size. -/
 def stkThm (t : Target) : String :=
   if t.name == arm64Linux.name then "Millipede.compile_stack_tight_arm64"
+  else if t.name == rv64Linux.name then "Millipede.compile_stack_tight_rv64"
   else "Millipede.compile_stack_tight"
 
 /-- The ledger for the instance `name` described by `desc`, with the facts `f`, compiled for `t`

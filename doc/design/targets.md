@@ -1,13 +1,14 @@
 # Targets
 
-Millipede compiles for four targets, x64 Linux, arm64 Linux, x64 Windows and arm64 macOS. A
+Millipede compiles for five targets, x64 Linux, arm64 Linux, RV64 Linux, x64 Windows and arm64
+macOS. A
 target is a Lean value of type `Target` that bundles an instruction-set model, a model of the
 system calls on that instruction set, an executable format with its loader model, a cost model
 and a frame model. The
 compiler and its proofs are written once for every target, so this document describes only what
 each target supplies.
 
-A program reaches the system only through three system calls, `read`, `write` and `exit`. The two Linux targets
+A program reaches the system only through three system calls, `read`, `write` and `exit`. The three Linux targets
 produce static ELF executables that call the kernel directly and use no C library and no dynamic
 linking. The Windows target writes a PE32+ console image and the macOS target a Mach-O
 executable, and each reaches the system through a routine that the compiler adds to the
@@ -46,8 +47,7 @@ check for user code. Every function's entry sets `x29` to the data region's addr
 (`adrp`, `add`), nothing else writes it, and a load or store of the data region is `[x29, a]` or
 `add x16, a, #off; [x29, x16]`.
 
-An RV64 model and an instruction selector for it are built for a RISC-V target, which the compiler
-does not offer yet. The model has the registers
+The RV64 model has the registers
 `x0` to `x31` and the program counter and no flags, where `x0` reads as zero and ignores writes.
 Every instruction is one 32-bit word, since the compressed extension C is left out. The subset
 has `lui`, `auipc`, the register and immediate arithmetic, logical, shift and comparison
@@ -88,18 +88,19 @@ from memory, passes the call to the oracle, writes the bytes the oracle returns 
 buffer, and writes the result word back. A call with an unknown number, or a buffer the program
 cannot read, leaves the machine stuck. After `exit` the machine stays where it is.
 
-The two Linux targets differ only in where these things are.
+The three Linux targets differ only in where these things are.
 
-| | x64 Linux | arm64 Linux |
-|---|---|---|
-| instruction | `syscall` | `svc #0` |
-| call number | `rax`: `read` 0, `write` 1, `exit` 60 | `x8`: `read` 63, `write` 64, `exit` 93 |
-| arguments | `rdi`, `rsi`, `rdx` | `x0`, `x1`, `x2` |
-| result | `rax` | `x0` |
-| registers changed | `rax`, and `rcx` and `r11` by the instruction | `x0` only |
+| | x64 Linux | arm64 Linux | RV64 Linux |
+|---|---|---|---|
+| instruction | `syscall` | `svc #0` | `ecall` |
+| call number | `rax`: `read` 0, `write` 1, `exit` 60 | `x8`: `read` 63, `write` 64, `exit` 93 | `a7`: `read` 63, `write` 64, `exit` 93 |
+| arguments | `rdi`, `rsi`, `rdx` | `x0`, `x1`, `x2` | `a0`, `a1`, `a2` |
+| result | `rax` | `x0` | `a0` |
+| registers changed | `rax`, and `rcx` and `r11` by the instruction | `x0` only | `a0` only |
 
 At process entry every register is zero except the stack pointer. The stack lies below a fixed
-address, `0x7ffffffff000` on x64 and `0x7fffff0000` on arm64. Linux places the stack at a random
+address, `0x7ffffffff000` on x64, `0x7fffff0000` on arm64 and `0x3ffffff000` on RV64, which is
+the end of the smallest RISC-V user address space less one page. Linux places the stack at a random
 address, but compiled code never observes an address, so the model's fixed choice cannot be
 seen.
 
@@ -180,7 +181,7 @@ bound by a theorem. Both are described in [resources.md](resources.md).
 
 A format has a writer, which turns a linked image into the bytes of a file, and a loader model,
 which says what the operating system does with such a file. Three formats are built. Static
-ELF64 is the format of both Linux targets, PE32+ that of x64 Windows, and Mach-O that of arm64
+ELF64 is the format of the Linux targets, PE32+ that of x64 Windows, and Mach-O that of arm64
 macOS. The ELF
 writer emits an ELF header, one `PT_LOAD` program header per segment, and a `PT_GNU_STACK`
 header whose size is the stack the program needs and whose flags make the stack readable,
@@ -296,7 +297,8 @@ targets, with no driver option that writes them. See [../roadmap.md](../roadmap.
 | arm64 selector with register locations | Millipede/RegAlloc/A64Reg.lean |
 | RV64: `RV64.isa`, `RV64.laws`, `RV64.linux` | Millipede/Target/RV64/ |
 | Thumb-2: `Thumb.isa`, `Thumb.laws`, `Thumb.linux`; ELF32: `Elf.armLinux` | Millipede/Target/Thumb/, Millipede/Object/Elf/Elf32.lean |
-| `x64Linux`, `arm64Linux`, `x64Windows`, `arm64MacOS`, `backends` | Millipede/Top/Compile.lean |
+| RV64 backend: `RV64.κ`, `RV64.Select.selectFb`, `RV64.Select.init_of_link` | Millipede/Target/RV64/Backend.lean, Init.lean |
+| `x64Linux`, `arm64Linux`, `rv64Linux`, `x64Windows`, `arm64MacOS`, `backends` | Millipede/Top/Compile.lean |
 | x64 Windows: `X64.Win.windows`, `mp_win_sys` | Millipede/Target/X64/Windows.lean |
 | arm64 macOS: `A64.Mac.macos`, `mp_mac_sys` | Millipede/Target/A64/MacOS.lean |
 | `Format`, ELF writer and loader model | Millipede/Object/Format.lean, Millipede/Object/Elf/ |

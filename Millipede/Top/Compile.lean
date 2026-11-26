@@ -17,6 +17,7 @@ public import Millipede.Compile.Unit
 public import Millipede.Compile.LowerTabFold
 public import Millipede.Target.X64.Windows
 public import Millipede.Target.A64.MacOS
+public import Millipede.Target.RV64.Backend
 public import Millipede.Opt.TabOpt
 public import Millipede.Compile.WfTab
 
@@ -97,6 +98,16 @@ def arm64Linux : Target where
   fmt := Elf.a64Linux A64.linux
   κ := A64.κ
   φ := A64.φ
+
+/-- The RV64 Linux target, which bundles the RV64 ISA model, the Linux system-call ABI and static
+ELF64 with 4 KiB pages. -/
+def rv64Linux : Target where
+  name := "rv64-linux"
+  isa := RV64.isa
+  abi := RV64.linux
+  fmt := Elf.rv64Linux RV64.linux
+  κ := RV64.κ
+  φ := RV64.Select.φ
 
 /-- A backend, which is what `compile` runs for one target after lowering. It holds the passes
 before selection, instruction selection into an assembly program of its symbolic layer `arch`,
@@ -261,6 +272,11 @@ def linkConfigW (k c : Nat) (P : Lin.Prog) : Link.Config :=
 locations: the stack bound under `A64.φ.words k c`. -/
 def linkConfigA64W (k c : Nat) (P : Lin.Prog) : Link.Config :=
   Link.Config.a64Linux (Sel.fnSym P.main) (P.stackBytes (A64.φ.words k c))
+
+/-- The RV64 linker settings for code selected with `k` preserved and `c` caller-saved register
+locations: the stack bound under `RV64.Select.φ.words k c`. -/
+def linkConfigRV64W (k c : Nat) (P : Lin.Prog) : Link.Config :=
+  Link.Config.rv64Linux (Sel.fnSym P.main) (P.stackBytes (RV64.Select.φ.words k c))
 
 /-- The checks before lowering, which are the certificates of the building blocks and the borrow
 checker. -/
@@ -457,6 +473,37 @@ def a64Backend (o : Compile.Options := {}) : Backend where
         RegAlloc.A64Reg.budgetOk_eq_fast, RegAlloc.A64Reg.budgetOkFast]
       rfl)
 
+/-- The register locations of RV64 under options `o` (none with allocation off). -/
+def Compile.rv64K (o : Compile.Options) : Nat :=
+  if o.regalloc then min (o.regs.getD RV64.Select.kDefault) 12 else 0
+
+/-- The caller-saved register locations of RV64 under options `o` (none with allocation off). -/
+def Compile.rv64C (o : Compile.Options) : Nat :=
+  if o.regalloc then min (o.cregs.getD RV64.Select.cDefault) 10 else 0
+
+/-- The Lin pass of the RV64 backend: allocation at `(rv64K o, rv64C o)`, or at `(rv64K o, 0)` when
+the selector refuses that. -/
+def Compile.rv64Prep (o : Compile.Options) : Lin.Prog → Lin.Prog :=
+  Compile.prep o (RV64.Select.cls (Compile.rv64K o) (Compile.rv64C o))
+    (RV64.Select.cls (Compile.rv64K o) 0)
+    (fun Q => (RV64.Select.select (Compile.rv64K o) (Compile.rv64C o) Q o.sel).isOk)
+
+/-- The RV64 backend, which allocates with `rv64K o` preserved and `rv64C o` caller-saved register
+locations, selects with `RV64.Select.selectFb`, which falls back to preserved locations only and
+then to slot locations when the register selector refuses, checks its budget at `RV64.κ`, and
+assembles with `RV64.asm`. -/
+def rv64Backend (o : Compile.Options := {}) : Backend where
+  target := rv64Linux
+  arch := RV64.arch
+  prep := Compile.rv64Prep o
+  select P := RV64.Select.selectFb (Compile.rv64K o) (Compile.rv64C o) P o.sel
+  budgetOk P := RV64.Select.budgetOk (Compile.rv64K o) (Compile.rv64C o) P o.sel
+  budgetMsg := "compile: the selected code needs more instructions per reactor step than the cost model RV64.κ charges"
+  asm := RV64.asm
+  linkConfig P := Compile.linkConfigRV64W
+    (RV64.Select.kcUsed (Compile.rv64K o) (Compile.rv64C o) P o.sel).1
+    (RV64.Select.kcUsed (Compile.rv64K o) (Compile.rv64C o) P o.sel).2 P
+
 /-- The x64 Windows target, which bundles the x64 ISA model, the Windows process model
 `X64.Win.windows`, PE32+ with the process model of `X64.Win.fmt`, and the cost and frame models
 of x64 with the system-call routine added. -/
@@ -508,7 +555,7 @@ def macBackend (o : Compile.Options := {}) : Backend :=
 
 /-- The backends, one per target name. -/
 def backends (o : Compile.Options := {}) : List Backend :=
-  [x64Backend o, a64Backend o, winBackend o, macBackend o]
+  [x64Backend o, a64Backend o, winBackend o, macBackend o, rv64Backend o]
 
 /-- The backend of a target, which is the one registered under its name. -/
 def Backend.of? (t : Target) (o : Compile.Options := {}) : Option Backend :=

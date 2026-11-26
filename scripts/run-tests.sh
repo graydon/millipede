@@ -41,6 +41,8 @@ stages=(
   "env MP_REGALLOC=slots scripts/differential-a64.sh"     # arm64 slot locations only (no registers)
   "env MP_TARGET=arm64-linux scripts/mpc-check.sh"
   "env MP_TARGET=arm64-linux scripts/mpc-check.sh --selftest"
+  "env MP_TARGET=rv64-linux scripts/mpc-check.sh"         # RV64 images under qemu-riscv64
+  "env MP_TARGET=rv64-linux scripts/mpc-check.sh --selftest"
   "scripts/loader-a64.sh"
   "scripts/loader-a64.sh --selftest"
   "scripts/opt-compare.sh --sample"   # Core passes on versus off, x64 (doc/phases/phase-4b-core.md)

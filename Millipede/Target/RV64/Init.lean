@@ -1,0 +1,167 @@
+module
+
+public import Millipede.Target.RV64.Cases
+public import Millipede.Target.SelInit
+
+@[expose] public section
+
+/-!
+# The RV64 loader's start and `main`'s entry
+
+The start state `Init` is what the RV64 Linux loader provides at the entry of a linked image: the
+program loaded in W^X memory, a zero stack region whose top is `sp`, the data region below it, and
+every register but `sp` zero, so in particular the registers of the locations. `init_of_link`
+derives it from the link of the program's objects. `entry_ok` says that `main`'s entry sequence
+establishes the relation of the selection at the convention `conv k c`, and with the cases of the
+selector it makes the simulation package `pkg` lawful.
+-/
+
+namespace Millipede.RV64.Select
+
+open Millipede.RegAlloc
+open Sel (wa)
+
+section Rel
+variable (P : Lin.Prog) (A : Asm.Prog arch) (σ : String → Option UInt64) (lo N : Nat)
+
+/-- What the loader provides at the start of a run, for a selection with `k` preserved and `c`
+caller-saved register locations. `sp` is the top of a stack region of `N` words from `lo`, it is
+16-byte aligned because `lo` is a multiple of 16 and `N` is even, every function's symbol is
+4-byte aligned, the words of `main`'s frame below the top are zero, and so are the registers of
+the locations. -/
+structure Init (k c : Nat) (m₀ : State) : Prop where
+  world : m₀.world = World.init
+  wx : m₀.mem.WxorX
+  loaded : A.Loaded σ m₀.mem
+  region : Sel.Region m₀.mem lo N
+  entry : ∃ f, A.funs[P.main]? = some f ∧ σ f.name = some m₀.regs.pc
+  aligned : ∀ f ∈ A.funs, ∀ a, σ f.name = some a → a % 4 = 0
+  sp : m₀.regs.x Reg.sp = wa lo N
+  lo16 : lo % 16 = 0
+  even : N % 2 = 0
+  zero : ∀ fn, P.funs[P.main]? = some fn → ∀ x, x < fw (Sel.frameW k c fn.frame) →
+    Sel.word m₀.mem lo (N - fw (Sel.frameW k c fn.frame) + x) = 0
+  bound : P.stackBytes (φ.words k c) ≤ 8 * N
+  bss : A.BssAt σ m₀.mem
+  below : ∀ b ∈ A.bss, ∀ D, σ b.1 = some D → D.toNat + b.2 ≤ lo
+  locs : ∀ x, x < k + c → m₀.regs.get (loc k x) = 0
+
+end Rel
+
+/-- The simulation package of the selector. -/
+abbrev pkg (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (A : Asm.Prog arch)
+    (σ : String → Option UInt64) (lo N : Nat) : Sel.SimPkg (A := arch) linux P :=
+  Sel.pkg linux (conv k c) P A σ lo N (Live.flex P) (Init P A σ lo N k c) (counts k c mb (Live.of P))
+
+/-- Linking the objects of a selected program with the RV64 Linux settings gives `Init`. -/
+theorem init_of_link {k c : Nat} {P : Lin.Prog} {A : Asm.Prog arch} {D : Sel.Selector arch}
+    {objs : List Obj} {img : Image} (hk : k ≤ 12 ∧ c ≤ 10) (hs : Sel.select D P = .ok A)
+    (ha : Asm.ObjectsOf asm A objs)
+    (hl : Link.link (Link.Config.rv64Linux (Sel.fnSym P.main) (P.stackBytes (φ.words k c))) objs =
+      .ok img) :
+    ∃ σ lo N, Init P A σ lo N k c (img.init linux) := by
+  have st := Sel.link_start asm_laws ha hl linux rfl rfl (by show 3 ≤ 12; decide)
+    (by show (0x3ffffff000 : UInt64).toNat ≤ 2 ^ 47; decide)
+  obtain ⟨-, hml, _, hfk, -⟩ := Sel.select_spec hs
+  have hpg : linux.pageBits = 12 := rfl
+  refine ⟨_, _, _, ⟨st.world, st.wx, st.loaded, st.region, ?_, fun f hf a h => ?_, st.top.symm,
+    ?_, ?_, fun fn hfn x hx => ?_, st.size, st.bss, st.below, fun x hx => ?_⟩⟩
+  · obtain ⟨fn, hfn⟩ : ∃ fn, P.funs[P.main]? = some fn := ⟨_, List.getElem?_eq_getElem hml⟩
+    obtain ⟨f, hf, hsf⟩ := hfk P.main fn hfn
+    exact ⟨f, hf, st.entry f (List.mem_of_getElem? hf) (by rw [hsf.name]; rfl)⟩
+  · have := Asm.link_fn_dvd asm_laws (k := 4) (fun _ => Nat.dvd_refl 4) (Nat.dvd_refl 4)
+      (by decide) (by decide) ha hl f hf a h
+    apply UInt64.toNat_inj.mp
+    simp only [UInt64.toNat_mod]
+    exact Nat.mod_eq_zero_of_dvd this
+  · have := st.lo_page
+    rw [hpg] at this
+    omega
+  · rw [st.words, hpg]
+    show 2 ^ 9 * _ % 2 = 0
+    omega
+  · have h1 := Lin.frameBytes_le (φ.words k c) P P.main
+    have h2 : P.frameBytes (φ.words k c) P.main = fsize (Sel.frameW k c fn.frame) := by
+      simp [Lin.Prog.frameBytes, hfn, φ, FrameModel.words]
+    have h3 : P.stackBytes (φ.words k c) = (Lin.needs (φ.words k c) P.funs).getD P.main 0 :=
+      rfl
+    have : P.stackBytes (φ.words k c) ≤ 8 * Sel.stackWords _ := st.size
+    have := fsize_eq (Sel.frameW k c fn.frame)
+    exact st.zero _ (by omega)
+  · have hne : loc k x ≠ Reg.sp := loc_ne hk hx (show Free Reg.sp by decide)
+    simp only [Image.init, linux, Abi.linux, entryRegs, Regs.get]
+    split <;> simp_all
+
+/-- `main`'s entry sequence establishes the relation, because `main`'s register locations start
+zero and the loader zeroes its frame words. -/
+theorem entry_ok (k c : Nat) (mb : Sel.Flags) (hk : k ≤ 12 ∧ c ≤ 10) (P : Lin.Prog) (A : Asm.Prog arch)
+    (σ : String → Option UInt64) (lo N : Nat) (hsel : select k c P mb = .ok A) (ω : Oracle)
+    (m₀ : State) (cy : Nat) (hI : Init P A σ lo N k c m₀) :
+    ∃ m₁, (Sel.M (A := arch) linux).run ω (m₀, cy) ((counts k c mb (Live.of P)).entry P) =
+        some (m₁, cy + (counts k c mb (Live.of P)).entry P) ∧
+      (∃ fn f a j, Sel.MatchAt (conv k c) P A σ lo N P.init m₁ fn f a j) ∧
+      Sel.RunAll (A := arch) linux ω (Sel.SpBound (conv k c) P lo N) (m₀, cy)
+        ((counts k c mb (Live.of P)).entry P) := by
+  obtain ⟨-, hml, _, hk', -⟩ := Sel.select_spec (select_ok hsel)
+  obtain ⟨fn, hfn⟩ : ∃ fn, P.funs[P.main]? = some fn := ⟨_, List.getElem?_eq_getElem hml⟩
+  obtain ⟨f, hf, hsf⟩ := hk' P.main fn hfn
+  obtain ⟨f', hf', hσ⟩ := hI.entry
+  rw [hf] at hf'; cases hf'
+  have hmem : f ∈ A.funs := List.mem_of_getElem? hf
+  obtain ⟨a, ha, hen, _⟩ := Sel.fn_code asm_laws hI.loaded hmem
+  rw [hσ] at ha; cases ha
+  rw [hsf.entry] at hen
+  obtain ⟨⟨hsm, -⟩, -⟩ := fnOk_iff.1 hsf.ok
+  obtain ⟨W, hW⟩ : ∃ W, Sel.frameW k c fn.frame = W := ⟨_, rfl⟩
+  have hWF : W ≤ fn.frame := hW ▸ Sel.frameW_le k c fn.frame
+  have hfit : fw W ≤ N := by
+    have h1 := Lin.frameBytes_le (φ.words k c) P P.main
+    simp only [Lin.Prog.frameBytes, hfn] at h1
+    have h2 := hI.bound
+    simp only [Lin.Prog.stackBytes] at h2
+    have : (φ.words k c).frame fn.frame = fsize W := by
+      simp [FrameModel.words, φ, hW]
+    rw [fsize_eq] at this; omega
+  have hgt := fw_gt W
+  have htop := hI.region.top
+  have ha4 : m₀.regs.pc % 4 = 0 := hI.aligned f hmem _ hσ
+  obtain ⟨t, hleg, hpc, hsp, hra, hw, hF, hlow, hR', hrest, hregs⟩ :=
+    run_entryT (ω := ω) (cy := cy) (j' := N - fw W) (W := W) rfl
+      (by rw [hI.sp, Nat.sub_add_cancel hfit]) (by unfold maxFrame at hsm ⊢; omega)
+      (by rw [← hW]; exact hen) rfl ha4 (by omega) hI.region (by rw [hI.world]; rfl)
+  have hj2 : (N - fw W) % 2 = 0 := by
+    have := hI.even; have := fw_even W; omega
+  have hD0 := Sel.dataOk_init (Sel.select_bss (select_ok hsel)) hI.bss hI.below (P := P) (lo := lo)
+  have hM : Sel.MatchAt (conv k c) P A σ lo N P.init t fn f m₀.regs.pc (N - fw W) := by
+    refine ⟨hw.trans hI.world, rfl, ?_, Sel.loaded_frame hI.loaded hI.wx hF, hR', hfn, hf, hσ,
+      ⟨ha4, hI.lo16, hj2⟩, Nat.zero_le _, ?_, hsp, ?_, ?_, rfl,
+      Sel.dataOk_keep (by omega) hD0 hF hlow, hI.aligned, trivial, trivial, fun _ _ h => h.elim⟩
+    · exact hF.wxorx hI.wx
+    · show t.regs.pc = m₀.regs.pc + UInt64.ofNat (f.labelOff 0)
+      rw [hpc, Asm.Fn.labelOff, hsf.entry, seqSize_eq]
+      simp only [selector, calls, ops, entryIs, List.map, List.length, Asm.blocksOff]; rfl
+    · show _ ∧ _
+      rw [show Sel.calleeFrame P P.init.fn = fn.frame from Sel.calleeFrame_eq hfn]
+      refine ⟨by show N - fw W + fw (Sel.frameW k c fn.frame) = N; rw [hW]; omega,
+        fun x hx => ?_⟩
+      show (if x < k + c then t.regs.get (loc k x) else _) = 0
+      split
+      · rename_i hxk
+        rw [hregs _ (loc_ne hk hxk (show Free Reg.sp by decide)), hI.locs x hxk]
+      · rename_i hxk
+        have := Sel.slot_lt_frameW (c := c) hx (by simp at hxk; omega)
+        rw [hW] at this
+        have hz' := hI.zero fn hfn (x - c) (by rw [hW]; omega); rw [hW] at hz'
+        show Sel.word t.mem lo (N - fw W + x - c) = 0
+        rw [show N - fw W + x - c = N - fw W + (x - c) by omega,
+          hrest _ (by omega) (by omega), hz']
+    · simp only [Lin.State.depth, Lin.Prog.init, List.map_nil, List.sum_nil,
+        Lin.Prog.frameBytes, hfn]
+      show 8 * (N - fw W) + (fsize (Sel.frameW k c fn.frame) + 0) = 8 * N + 0
+      rw [hW, fsize_eq]; omega
+  have hcf : (counts k c mb (Live.of P)).entry P = 2 := rfl
+  rw [hcf]
+  refine ⟨t, hleg.run, ⟨_, _, _, _, hM⟩, hleg.all.mono fun x ⟨i, h1, h2, h3⟩ => ?_⟩
+  exact Sel.spBound_of_match hM h1 h2 h3
+
+end Millipede.RV64.Select
