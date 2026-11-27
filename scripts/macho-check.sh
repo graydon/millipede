@@ -32,6 +32,7 @@
 # Exit status 0 means every check passed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/host.sh
 selftest=0
 [ "${1:-}" = "--selftest" ] && selftest=1
 
@@ -60,7 +61,7 @@ def main (args : List String) : IO UInt32 := do
   | dir :: _ => Tests.emit dir
   | [] => return 1
 LEAN
-emit() { lake env lean --run "$src/MachOEmit.lean" "$@"; }
+emit() { mp_lean --run "$src/MachOEmit.lean" "$@"; }
 
 # The independent checker is scripts/macho.py.
 py() { python3 -I scripts/macho.py "$@"; }
@@ -277,7 +278,7 @@ def main (fs : List String) : IO Unit := do
     IO.println s!"{String.join d}  {f}"
 LEAN
   cmp -s "$src/BadSha.lean" Millipede/Object/MachO/Sha256.lean && bad "the SHA-256 mutation did not apply"
-  badsha=$(lake env lean --run "$src/BadSha.lean" "${shafiles[@]}")
+  badsha=$(mp_lean --run "$src/BadSha.lean" "${shafiles[@]}")
   if [ "$badsha" != "$refsha" ]; then note "seeded bug sha-constant caught (differs from sha256sum)"
   else bad "seeded bug sha-constant NOT caught"; fi
   # a writer that hashes the last, partial page padded with zeros to 4 KiB must be refused by the
@@ -298,7 +299,7 @@ def main (args : List String) : IO UInt32 := do
 LEAN
   } > "$src/BadSig.lean"
   grep -q 'zeros (CS_PAGE - bs.length)' "$src/BadSig.lean" || bad "the page-hash mutation did not apply"
-  lake env lean --run "$src/BadSig.lean" "$work/seed-lastpage.bin"
+  mp_lean --run "$src/BadSig.lean" "$work/seed-lastpage.bin"
   d=$(py describe "$work/seed-lastpage.bin")
   case $d in
     "refused: code signature") note "seeded bug last-page-hash caught (checker: code signature)" ;;

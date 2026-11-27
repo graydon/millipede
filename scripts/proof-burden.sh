@@ -10,6 +10,7 @@
 # measure a git revision, for example `HEAD~3:Tests/Lib.lean`.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/host.sh
 file="$1"; from="${2:-}"; to="${3:-}"
 if [[ "$file" == *:* ]]; then src="$(git show "$file")"; else src="$(cat "$file")"; fi
 lake build -q Millipede.Meta.Burden >/dev/null
@@ -17,4 +18,4 @@ awk -v from="$from" -v to="$to" '
   BEGIN { on = (from == "") }
   { if (!on && $0 ~ from) { on = 1; print; next }
     if (on && from != "" && to != "" && $0 ~ to) exit
-    if (on) print }' <<<"$src" | lake env lean --run scripts/burden.lean
+    if (on) print }' <<<"$src" | mp_lean --run scripts/burden.lean

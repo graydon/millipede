@@ -7,12 +7,13 @@
 # count. Exit status 0 means every check passed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/host.sh
 export PATH="$HOME/tools/bin:$PATH"
 
 lake build Millipede Millipede.Meta.Audit >/dev/null
 
 echo "-- #audit (all of Millipede) --"
-out=$(lake env lean --stdin <<'LEAN' 2>&1
+out=$(mp_lean --stdin <<'LEAN' 2>&1
 import Millipede
 import Millipede.Meta.Audit
 #audit
@@ -28,7 +29,7 @@ echo "-- headline theorems: CompileSound.Statement for each target, and their ax
 # Each headline theorem has exactly the statement's type at its target, which the kernel checks,
 # and depends only on propext, Classical.choice, Quot.sound and the axioms `bv_decide` adds for
 # encode/decode lemmas (`…._native.bv_decide.ax_…`).
-hl=$(lake env lean --stdin <<'LEAN' 2>&1
+hl=$(mp_lean --stdin <<'LEAN' 2>&1
 import Millipede
 open Millipede
 example : CompileSound.Statement compile x64Linux := compile_sound

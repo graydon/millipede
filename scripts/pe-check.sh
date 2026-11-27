@@ -50,7 +50,7 @@ def main (args : List String) : IO UInt32 :=
   | dir :: _ => Millipede.Pe.Tests.emit dir
   | [] => Millipede.Pe.Tests.emit "."
 LEAN
-lean_run() { lake env lean --run "$src/PeEmit.lean" "$@"; }
+lean_run() { mp_lean --run "$src/PeEmit.lean" "$@"; }
 
 # 1. the Lean writer and loader model
 if ! lean_run "$work" > "$work/emit.log"; then

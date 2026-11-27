@@ -80,7 +80,7 @@ emit() {  # emit <bug>: the listing with seeded encoder bug <bug> (0: none)
 import Tests.A64
 def main : IO Unit := Millipede.A64.Tests.printListing $1
 LEAN
-  lake env lean --run "$src/A64Emit.lean"
+  mp_lean --run "$src/A64Emit.lean"
 }
 
 if [ -n "${A64_LISTING:-}" ]; then

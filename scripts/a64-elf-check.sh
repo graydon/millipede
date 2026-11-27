@@ -32,7 +32,7 @@ import Tests.A64Obj
 def main (args : List String) : IO UInt32 :=
   Millipede.Tests.A64Obj.emit (args.headD ".")
 LEAN
-if ! lake env lean --run "$src/A64Emit.lean" "$work"; then
+if ! mp_lean --run "$src/A64Emit.lean" "$work"; then
   bad "Lean emitter failed or the loader model gave unexpected verdicts"
 fi
 elf="$work/echo.elf"

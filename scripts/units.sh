@@ -6,10 +6,11 @@
 # concurrent `mpc` reads either the old file or the new one.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/host.sh
 dir="${MP_UNITS:-.lake/units}"
 lake build Millipede >/dev/null
 mkdir -p "$dir"
 new="$(mktemp -d "$dir.new.XXXXXX")"
 trap 'rm -rf "$new"' EXIT
-MP_UNITS="$new" lake env lean scripts/units.lean
+MP_UNITS="$new" mp_lean scripts/units.lean
 for f in "$new"/*.mpu; do mv -f "$f" "$dir/"; done

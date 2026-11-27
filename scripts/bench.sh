@@ -64,15 +64,15 @@ lake build mpc >/dev/null
 for p in $PROGS; do
   case "$p" in
     upper|frame)
-      if ! newer "$OUT/$p.mpu" "bench/mp/${p^}.lean"; then lake env lean "bench/mp/${p^}.lean" >/dev/null; fi
+      if ! newer "$OUT/$p.mpu" "bench/mp/${p^}.lean"; then mp_lean "bench/mp/${p^}.lean" >/dev/null; fi
       unit="$OUT/$p.mpu" ;;
     kvsrv)
       lake build Tests.FormatKVSrv >/dev/null
-      if ! newer "$OUT/$p.mpu" bench/mp/Kvsrv.lean; then lake env lean bench/mp/Kvsrv.lean >/dev/null; fi
+      if ! newer "$OUT/$p.mpu" bench/mp/Kvsrv.lean; then mp_lean bench/mp/Kvsrv.lean >/dev/null; fi
       unit="$OUT/$p.mpu" ;;
     httpd)
       lake build Examples.Httpd.Main >/dev/null
-      if [ ! -f .lake/httpd.mpu ]; then lake env lean Examples/Httpd/Main.lean >/dev/null; fi
+      if [ ! -f .lake/httpd.mpu ]; then mp_lean Examples/Httpd/Main.lean >/dev/null; fi
       unit=.lake/httpd.mpu ;;
     revchunks)
       scripts/units.sh >/dev/null

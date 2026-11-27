@@ -35,13 +35,13 @@ cd "$(dirname "$0")/.."
 source scripts/host.sh
 lake build Tests.FormatKVSrv Tests.KVRefine Tests.FormatGenProg Tests.FormatPtSrv >/dev/null
 if [ ! -x .lake/kvsrv-x64 ] || [ ! -x .lake/kvsrv-a64 ]; then
-  lake env lean Tests/FormatKVSrv.lean >/dev/null
+  mp_lean Tests/FormatKVSrv.lean >/dev/null
 fi
 if [ ! -x .lake/batch-x64 ] || [ ! -x .lake/batch-a64 ]; then
-  lake env lean Tests/FormatGenProg.lean >/dev/null
+  mp_lean Tests/FormatGenProg.lean >/dev/null
 fi
 if [ ! -x .lake/ptsrv-x64 ] || [ ! -x .lake/ptsrv-a64 ]; then
-  lake env lean Tests/FormatPtSrv.lean >/dev/null
+  mp_lean Tests/FormatPtSrv.lean >/dev/null
 fi
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
@@ -145,7 +145,7 @@ n=0
 for img in x64 a64; do
   for in in $inputs; do run "$img" "$in" "" || fail=1; n=$((n + 1)); done
 done
-lake env lean --run scripts/kvspec.lean "$tmp" $inputs
+mp_lean --run scripts/kvspec.lean "$tmp" $inputs
 for in in $inputs; do
   want="$(python3 "$tmp/ref.py" "$tmp/$in" "$tmp/$in.want")"
   if [ "$(cat "$tmp/$in.speccode")" != "$want" ] || ! cmp -s "$tmp/$in.spec" "$tmp/$in.want"; then

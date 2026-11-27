@@ -13,6 +13,7 @@
 #   scripts/rv64-encode-check.sh --selftest    require each seeded encoder bug to be caught
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/host.sh
 LLVM_MC="${LLVM_MC:-llvm-mc}"
 LLVM_OBJDUMP="${LLVM_OBJDUMP:-llvm-objdump}"
 LLVM_OBJCOPY="${LLVM_OBJCOPY:-llvm-objcopy}"
@@ -82,7 +83,7 @@ emit() {  # emit <bug>: the listing with seeded encoder bug <bug> (0: none)
 import Tests.RV64
 def main : IO Unit := Millipede.RV64.Tests.printListing $1
 LEAN
-  lake env lean --run "$src/RV64Emit.lean"
+  mp_lean --run "$src/RV64Emit.lean"
 }
 
 lake build Tests.RV64 >/dev/null

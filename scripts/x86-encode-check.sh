@@ -14,6 +14,7 @@
 #   scripts/x86-encode-check.sh --selftest    require each seeded encoder bug to be caught
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/host.sh
 LLVM_MC="${LLVM_MC:-llvm-mc}"
 LLVM_OBJDUMP="${LLVM_OBJDUMP:-llvm-objdump}"
 GNU_OBJDUMP="${GNU_OBJDUMP:-i686-linux-gnu-objdump}"
@@ -153,7 +154,7 @@ emit() {  # emit <bug>: the listing with seeded encoder bug <bug> (0: none)
 import Tests.X86
 def main : IO Unit := Millipede.X86.Tests.printListing $1
 LEAN
-  lake env lean --run "$src/X86Emit.lean"
+  mp_lean --run "$src/X86Emit.lean"
 }
 
 lake build Tests.X86 >/dev/null

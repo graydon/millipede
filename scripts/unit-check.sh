@@ -17,12 +17,12 @@ mode="${1:-}"
 lake build mpc Millipede Tests.UnitFile >/dev/null
 if [ ! -s .lake/test-unitfile-prog.mpu ] || [ ! -x .lake/test-unitfile-prog-x64 ] ||
    [ ! -x .lake/test-unitfile-prog-a64 ]; then
-  lake env lean Tests/UnitFile.lean >/dev/null
+  mp_lean Tests/UnitFile.lean >/dev/null
 fi
 MPC=.lake/build/bin/mpc
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-MP_UNIT_CHECK="$tmp" lake env lean scripts/unit-check.lean
+MP_UNIT_CHECK="$tmp" mp_lean scripts/unit-check.lean
 fail=0
 targets="x64-linux arm64-linux"
 

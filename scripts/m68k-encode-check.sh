@@ -16,6 +16,7 @@
 #   scripts/m68k-encode-check.sh --selftest    require each seeded encoder bug to be caught
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/host.sh
 GNU_AS="${GNU_AS:-m68k-linux-gnu-as}"
 GNU_OBJDUMP="${GNU_OBJDUMP:-m68k-linux-gnu-objdump}"
 LLVM_MC="${LLVM_MC:-llvm-mc}"
@@ -104,7 +105,7 @@ emit() {  # emit <bug>: the listing with seeded encoder bug <bug> (0: none)
 import Tests.M68k
 def main : IO Unit := Millipede.M68k.Tests.printListing $1
 LEAN
-  lake env lean --run "$src/M68kEmit.lean"
+  mp_lean --run "$src/M68kEmit.lean"
 }
 
 lake build Tests.M68k >/dev/null

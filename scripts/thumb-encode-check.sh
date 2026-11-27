@@ -12,6 +12,7 @@
 #   scripts/thumb-encode-check.sh --selftest    require each seeded encoder bug to be caught
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/host.sh
 LLVM_MC="${LLVM_MC:-llvm-mc}"
 LLVM_OBJDUMP="${LLVM_OBJDUMP:-llvm-objdump}"
 GNU_OBJDUMP="${GNU_OBJDUMP:-arm-linux-gnueabihf-objdump}"
@@ -106,7 +107,7 @@ emit() {  # emit <bug>: the listing with seeded encoder bug <bug> (0: none)
 import Tests.Thumb
 def main : IO Unit := Millipede.Thumb.Tests.printListing $1
 LEAN
-  lake env lean --run "$src/ThumbEmit.lean"
+  mp_lean --run "$src/ThumbEmit.lean"
 }
 
 lake build Tests.Thumb >/dev/null

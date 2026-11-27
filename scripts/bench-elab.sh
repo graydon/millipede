@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # Elaborates every bench/mp/*.lean, so that the bench sources stay valid between runs of
-# scripts/bench.sh. Fails on the first file that does not elaborate.
+# scripts/bench.sh. Elaborates the files concurrently and fails if any does not.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/host.sh
 mkdir -p .lake/bench
-for f in bench/mp/*.lean; do
-  lake env lean "$f" > /dev/null || { echo "bench-elab: $f does not elaborate"; exit 1; }
+pids=(); files=(bench/mp/*.lean)
+for f in "${files[@]}"; do mp_lean "$f" > /dev/null & pids+=($!); done
+for i in "${!pids[@]}"; do
+  wait "${pids[$i]}" || { echo "bench-elab: ${files[$i]} does not elaborate"; exit 1; }
 done
 echo "bench-elab: $(ls bench/mp/*.lean | wc -l) files elaborate"

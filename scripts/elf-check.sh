@@ -28,7 +28,7 @@ fail=0
 note() { echo "elf-check: $*"; }
 bad() { echo "elf-check: FAIL: $*"; fail=1; }
 
-if ! lake env lean --run "$src/ElfEmit.lean" "$work"; then
+if ! mp_lean --run "$src/ElfEmit.lean" "$work"; then
   bad "Lean loader model gave unexpected verdicts"
 fi
 

@@ -47,7 +47,7 @@ cat > "$src/Plat.lean" <<'LEAN'
 import Tests.Platforms
 def main (args : List String) : IO UInt32 := Millipede.Tests.Platforms.main args
 LEAN
-plat() { lake env lean --run "$src/Plat.lean" "$@"; }
+plat() { mp_lean --run "$src/Plat.lean" "$@"; }
 py() { python3 -I scripts/macho.py "$@"; }
 
 plat emit "$work" || bad "the emitter failed"

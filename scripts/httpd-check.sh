@@ -22,7 +22,7 @@ cd "$(dirname "$0")/.."
 source scripts/host.sh
 mode="${1:-}"
 lake build mpc Examples.Httpd.Main >/dev/null
-if [ ! -f .lake/httpd.mpu ]; then lake env lean Examples/Httpd/Main.lean >/dev/null; fi
+if [ ! -f .lake/httpd.mpu ]; then mp_lean Examples/Httpd/Main.lean >/dev/null; fi
 MPC=.lake/build/bin/mpc
 "$MPC" .lake/httpd.mpu -o .lake/httpd-x64 >/dev/null
 "$MPC" --target arm64-linux .lake/httpd.mpu -o .lake/httpd-a64 >/dev/null

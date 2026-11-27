@@ -12,6 +12,7 @@
 #                                      4 branch and `jal` offsets counted in words
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/host.sh
 QEMU="${QEMU_RV64:-qemu-riscv64 -cpu rv64,c=false}"
 lake build Tests.RV64CoSim >/dev/null
 ulimit -c 0
@@ -28,7 +29,7 @@ run() {
 import Tests.RV64CoSim
 def main : IO Unit := Millipede.RV64.CoSim.emit "$dir" $bug
 LEAN
-  lake env lean --run "$src/RV64CoSimEmit.lean"
+  mp_lean --run "$src/RV64CoSimEmit.lean"
   for elf in "$dir"/*.elf; do
     local name="${elf%.elf}"
     chmod +x "$elf"

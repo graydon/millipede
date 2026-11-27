@@ -13,6 +13,7 @@
 #                                     modulo 64 instead of 32
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/host.sh
 QEMU="${QEMU_I386:-qemu-i386}"
 lake build Tests.X86CoSim >/dev/null
 ulimit -c 0
@@ -27,7 +28,7 @@ run() {
 import Tests.X86CoSim
 def main : IO Unit := Millipede.X86.CoSim.emit "$dir" $bug
 LEAN
-  lake env lean --run "$src/X86CoSimEmit.lean"
+  mp_lean --run "$src/X86CoSimEmit.lean"
   for elf in "$dir"/*.elf; do
     local name="${elf%.elf}"
     chmod +x "$elf"

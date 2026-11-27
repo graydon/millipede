@@ -26,7 +26,7 @@ else
 import Tests.X64
 def main : IO Unit := Millipede.X64.Tests.printListing
 LEAN
-  lake env lean --run "$src/X64Emit.lean" > "$work/listing.tsv"
+  mp_lean --run "$src/X64Emit.lean" > "$work/listing.tsv"
 fi
 
 python3 -I - "$work/listing.tsv" "$work/blob.bin" <<'PY'

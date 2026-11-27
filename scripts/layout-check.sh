@@ -24,12 +24,12 @@ if "$CC_X64" -static -std=gnu11 -O0 -o "$tmp/c-x64" scripts/layout-check.c 2> "$
 else
   echo "layout-check: SKIPPED x64: $CC_X64 cannot link a static C program: $(head -1 "$tmp/x64.err")"
 fi
-lake env lean --run scripts/layout-dump.lean > "$tmp/lean.txt"
+mp_lean --run scripts/layout-dump.lean > "$tmp/lean.txt"
 
 if [ "${1:-}" = "--selftest" ]; then
   $RUN_A64 "$tmp/c-packed" > "$tmp/c-packed.txt"
-  lake env lean --run scripts/layout-dump.lean notail > "$tmp/notail.txt"
-  lake env lean --run scripts/layout-dump.lean noalign > "$tmp/noalign.txt"
+  mp_lean --run scripts/layout-dump.lean notail > "$tmp/notail.txt"
+  mp_lean --run scripts/layout-dump.lean noalign > "$tmp/noalign.txt"
   ok=1
   for pair in "c-packed.txt lean.txt" "c.txt notail.txt" "c.txt noalign.txt"; do
     set -- $pair

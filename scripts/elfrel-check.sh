@@ -296,7 +296,7 @@ printf '.text\n.section .rodata\n.data\n.bss\n' > "$src/std.s"
 
 # 1. constants against <elf.h>
 seedarg=(); [ "$selftest" = 1 ] && seedarg=(--seeds)
-lake env lean --run "$src/Emit.lean" "$work" "${seedarg[@]}" >"$work/emit.log" 2>&1 || {
+mp_lean --run "$src/Emit.lean" "$work" "${seedarg[@]}" >"$work/emit.log" 2>&1 || {
   cat "$work/emit.log"; note "FAIL: emit"; exit 1; }
 [ "$selftest" = 1 ] && base="$work/none" || base="$work"
 bad_consts=$(python3 -I - "$work/consts.txt" <<'PY'

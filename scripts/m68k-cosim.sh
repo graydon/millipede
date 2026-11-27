@@ -15,6 +15,7 @@
 #                                      decoded as (An)
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/host.sh
 QEMU="${QEMU_M68K:-qemu-m68k}"
 lake build Tests.M68kCoSim >/dev/null
 ulimit -c 0
@@ -29,7 +30,7 @@ run() {
 import Tests.M68kCoSim
 def main : IO Unit := Millipede.M68k.CoSim.emit "$dir" $bug
 LEAN
-  lake env lean --run "$src/M68kCoSimEmit.lean"
+  mp_lean --run "$src/M68kCoSimEmit.lean"
   for elf in "$dir"/*.elf; do
     local name="${elf%.elf}"
     chmod +x "$elf"

@@ -15,6 +15,11 @@ case "$(uname -m)" in
   aarch64|arm64) HOST_ARCH=arm64 ;;
   *) HOST_ARCH="$(uname -m)" ;;
 esac
+# Lean code run by a script calls the precompiled Millipede library natively; without --load-dynlib every library function is interpreted, which is 10 to 20 times slower.
+mp_lean() {
+  local so; so="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/.lake/build/lib/libmillipede_Millipede.so"
+  if [ -f "$so" ]; then lake env lean --load-dynlib="$so" "$@"; else lake env lean "$@"; fi
+}
 # host_pick NAME... -> the first NAME on PATH, else the first NAME (so that a failure names it)
 host_pick() {
   local t

@@ -16,6 +16,7 @@
 #   scripts/rv32-encode-check.sh --selftest    require each seeded encoder bug to be caught
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/host.sh
 LLVM_MC="${LLVM_MC:-llvm-mc}"
 LLVM_OBJDUMP="${LLVM_OBJDUMP:-llvm-objdump}"
 LLVM_OBJCOPY="${LLVM_OBJCOPY:-llvm-objcopy}"
@@ -110,7 +111,7 @@ emit() {  # emit <e> <bug>: the listing of RV32E (1) or RV32I (0) with seeded en
 import Tests.RV32
 def main : IO Unit := Millipede.RV32.Tests.printListing $e $2
 LEAN
-  lake env lean --run "$src/RV32Emit.lean"
+  mp_lean --run "$src/RV32Emit.lean"
 }
 
 lake build Tests.RV32 >/dev/null

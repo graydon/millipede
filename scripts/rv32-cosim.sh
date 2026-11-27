@@ -12,6 +12,7 @@
 #                                      4 `mulh`, `mulhsu` and `mulhu` give the low half
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/host.sh
 QEMU="${QEMU_RV32:-qemu-riscv32 -cpu rv32,c=false}"
 lake build Tests.RV32CoSim >/dev/null
 ulimit -c 0
@@ -28,7 +29,7 @@ run() {
 import Tests.RV32CoSim
 def main : IO Unit := Millipede.RV32.CoSim.emit "$dir" $bug
 LEAN
-  lake env lean --run "$src/RV32CoSimEmit.lean"
+  mp_lean --run "$src/RV32CoSimEmit.lean"
   for elf in "$dir"/*.elf; do
     local name="${elf%.elf}"
     chmod +x "$elf"

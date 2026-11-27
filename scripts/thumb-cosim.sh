@@ -14,6 +14,7 @@
 #                                       instead of pc + 4, 4 a 32-bit prefix decoded as 16 bits
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/host.sh
 QEMU="${QEMU_ARM:-qemu-arm -cpu cortex-m3}"
 lake build Tests.ThumbCoSim >/dev/null
 ulimit -c 0
@@ -28,7 +29,7 @@ run() {
 import Tests.ThumbCoSim
 def main : IO Unit := Millipede.Thumb.CoSim.emit "$dir" $bug
 LEAN
-  lake env lean --run "$src/ThumbCoSimEmit.lean"
+  mp_lean --run "$src/ThumbCoSimEmit.lean"
   for elf in "$dir"/*.elf; do
     local name="${elf%.elf}"
     chmod +x "$elf"
