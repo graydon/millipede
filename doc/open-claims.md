@@ -19,11 +19,13 @@ a theorem proves it or when it is listed here.
   charges the bytes it searches (Examples/Httpd/FindCost.lean). Open: a contract of `classify` by
   the bytes it examines, which needs such contracts for `parseReqLine`, `routeAt` and `decAt`, whose
   contracts are their static costs over the whole buffer, and one of `parseHeaders` tighter than its
-  51,966 steps per byte; and the step bound itself. A potential that charges only the bytes read
-  does not reach 10,000, because the step that answers a pipelined request of 27 bytes takes more
-  than 27 × 10,000 steps, so the argument must also credit the response bytes that later steps
-  write. Checked after every step of four runs by `#guard` in
-  Tests/HttpdAmplify.lean.
+  51,966 steps per byte; a contract of `InBuf.fill` that charges its compaction by the bytes it
+  moves, since the server moves each byte at most once; and the step
+  bound itself. The steps that complete a request's body reuse the decision stored in the root, so
+  no request is parsed twice. A potential that charges only the bytes read does not reach 10,000,
+  because the step that answers a pipelined request of 27 bytes takes about 274,000 steps, so the argument must also credit the response bytes that later steps write.
+  Checked after every step of four runs by `#guard` in Tests/HttpdAmplify.lean, which need at most
+  4,549 steps per byte with 6,000 per call.
 - `A64.MacLib.Fixed` — Millipede/Target/A64/MacLib.lean — duplicates `Load.Fixed` (Millipede/Object/LoadExt.lean); the macOS files should use the shared one, which needs an edit of MacLib.lean outside the Windows task.
 
 ## Still refused by `compile` (open)

@@ -9,8 +9,8 @@ public import Millipede.Top.Amplify
 # The server's amplification bound
 
 A peer that sends one byte per `read` makes the server examine only the new bytes in each step,
-because the root records where the search for the end of the header block stopped and how long a
-request whose header block is complete must be. `Httpd.Amplify.Statement` says that the server
+because the root records where the search for the end of the header block stopped and the decision
+on a request whose header block is complete. `Httpd.Amplify.Statement` says that the server
 meets `Program.Amplification` under `X64.κ` with `ampA` steps per byte moved and `ampC` steps per
 extern call. A constant per call that covered a whole step's static bound would make the statement
 hold for any server, since every step that runs makes a call, so `ampC` is set near the cost of a

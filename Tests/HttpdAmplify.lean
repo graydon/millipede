@@ -15,8 +15,8 @@ input buffer again. This suite runs the server under an oracle that delivers a r
 per `read` and accepts every `write` whole, and counts the steps that the source semantics takes
 under `X64.κ` until the server exits. It does so for a request of 1024 bytes without a body, for
 one whose body follows a header block of 1000 bytes, and for one whose header block is made of
-lines of 5 bytes. A fourth run delivers 37 short requests in one `read`, so that each answer moves
-the requests behind it to the front of the buffer. The suite checks that the steps stay within
+lines of 5 bytes. A fourth run delivers 37 short requests in one `read`, so that every request
+after the first waits in the buffer while those before it are answered. The suite checks that the steps stay within
 `A` steps per byte moved and `C` per extern call for the constants of `Httpd.ampA` and
 `Httpd.ampC`, and that a server that searches the input from its start in every step, as it would
 if `serveNext` dropped where `classify` stopped, exceeds them.
@@ -37,7 +37,8 @@ def request : List UInt8 :=
     "\r\n").toUTF8.toList
 
 /-- A request of 1024 bytes whose header block of 1000 bytes announces a body of 24 bytes, so
-that the server parses the header block once when it is complete and again when the body is. -/
+that the server decides on the request when its header block is complete and answers it when the
+body is. -/
 def requestBody : List UInt8 :=
   ("GET / HTTP/1.1\r\nHost: x\r\nContent-Length: 24\r\n" ++
     String.join ((List.range 11).map (pad · 72)) ++ pad 11 17 ++ "\r\n" ++
@@ -68,8 +69,8 @@ def trickle (input : List UInt8) : Oracle where
     else ⟨(c.bytesIn.headD []).length.toUInt64, []⟩
 
 /-- Delivers `input` in reads as large as the free space of the buffer, then the end of the input,
-and accepts every `write` whole. Every request after the first waits in the buffer, so each
-answer moves the bytes behind it to the front. -/
+and accepts every `write` whole. Every request after the first waits in the buffer while those
+before it are answered. -/
 def burst (input : List UInt8) : Oracle where
   answer h c :=
     if c.sym = "read" then
@@ -110,10 +111,8 @@ set_option mp.autoSafe false
 mp def serveNextOld (r : &mut Root)
     requires RootInv r
     ensures RootInv r' : Unit := do
-  let d := classify (&r.inb) 0
-  if d.send then
-    apply (&mut r) (&d)
-    writeOut (&mut r)
+  let d := classify (&r.inb.bytes[r.inb.start.toUsize...<r.inb.len.toUsize]) 0
+  if d.send then serveDec (&mut r) (&d)
   else readMore (&mut r)
 
 /-- The step with the seeded bug. -/
