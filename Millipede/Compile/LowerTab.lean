@@ -4,6 +4,7 @@ public import Millipede.Compile.Lower
 public import Millipede.Compile.Hoist
 public import Millipede.Core.SiteFacts
 public import Millipede.Compile.SlotBind
+public import Millipede.Compile.FoldMemo
 
 @[expose] public section
 
@@ -27,7 +28,10 @@ The inputs of a callee's lowering are its tail mode, the locations of its parame
 watermark and destination, its frame size and its return operands. They follow from the
 callee's body and parameters, and not from the places a caller passes, because a reference
 parameter takes one or two addresses by the callee's calling convention, `callConv`, and the
-caller passes each place in that form. `CallKey` holds all of them.
+caller passes each place in that form. `CallKey` holds all of them. A function of the table also
+records its memory need, the bytes from its base pointer that it and its callees use, which is
+the key's watermark plus the memory need of the callee's body. The lowering computes it by
+`memNeedT` with a memo of its own, so it too visits each callee of the table once.
 -/
 
 namespace Millipede
@@ -53,11 +57,12 @@ deriving instance Hashable for Loc
 deriving instance Hashable for Tl
 deriving instance Hashable for CallKey
 
-/-- The state of the table lowering: the functions made so far and the memo from keys to their
-indices. -/
+/-- The state of the table lowering: the functions made so far, the memo from keys to their
+indices, and the memo of `memNeedT` from callee names to the memory need of their bodies. -/
 structure LSt where
   t : FnTab
   memo : Std.HashMap CallKey Nat
+  mm : Std.HashMap String Nat
 
 /-- A step of the table lowering, which gives a statement of the table form. -/
 abbrev LM := LSt → Tab.Stmt × LSt
@@ -81,23 +86,27 @@ def whileM (a : LM) (c : Operand) (b : LM) : LM := fun st =>
   let rb := b ra.2
   (.while ra.1 c rb.1, rb.2)
 
-/-- The function of key `k` with body `b`, added to the functions of `st` unless an equal one is
-there. -/
-def addKeyM (k : CallKey) (b : LM) (st : LSt) : Nat × LSt :=
+/-- The function of key `k` with memory need `mem` and body `b`, added to the functions of `st`
+unless an equal one is there. -/
+def addKeyM (k : CallKey) (mem : Nat) (b : LM) (st : LSt) : Nat × LSt :=
   let rb := b st
-  let r := addFnT ⟨k.name, k.fr, rb.1, k.ret⟩ rb.2.t
+  let r := addFnT ⟨k.name, k.fr, mem, rb.1, k.ret⟩ rb.2.t
   (r.1, { rb.2 with t := r.2 })
 
-/-- A call of the callee of key `k`, whose body lowers by `b`. A callee of the table is lowered
-the first time its key is seen and found in the memo after that, and any other callee is lowered
-at its site. -/
-def callM (T : FnTable) (k : CallKey) (b : LM) (args : List Operand) (dst : Nat) : LM := fun st =>
+/-- A call of the callee of key `k`, whose body lowers by `b` and whose memory need folds by
+`mb`. A callee of the table is lowered the first time its key is seen and found in the memo after
+that, and any other callee is lowered at its site. -/
+def callM (T : FnTable) (k : CallKey) (mb : FM String Nat) (b : LM) (args : List Operand)
+    (dst : Nat) : LM := fun st =>
+  let addM := fun (st : LSt) =>
+    let rm := FM.callee T k.name k.name mb st.mm
+    addKeyM k (k.n + rm.1) b { st with mm := rm.2 }
   match T.get? k.name with
-  | none => let r := addKeyM k b st; (.call r.1 args dst, r.2)
+  | none => let r := addM st; (.call r.1 args dst, r.2)
   | some _ => match st.memo[k]? with
     | some g => (.call g args dst, st)
     | none =>
-      let r := addKeyM k b st
+      let r := addM st
       (.call r.1 args dst, { r.2 with memo := r.2.memo.insert k r.1 })
 
 /-- `memArm` with its rest lowered into the table form. -/
@@ -143,14 +152,14 @@ def lowerTA (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp Γ t → SBT →
       (seqM (emitM (.bin .add RX (.slot BP) (.imm (UInt64.ofNat n))))
       (if body.Conf (.word (FR + q)) then
         seqM (callM T ⟨name, .word (FR + q), ρc, P + r.size, P, FR + q + max r.slotN body.slotNeed,
-              retSlots (FR + q) r.slotN⟩
+              retSlots (FR + q) r.slotN⟩ (memNeedT T body)
             (lowerTA T body body.sbt (.word (FR + q)) ρc q (P + r.size) P)
             (callOps body.wordParam ps) (match tm with | .word k => k | _ => REXT))
           (emitM (match tm with
            | .word _ => .skip
            | _ => stSlots (scalarWidth r.size) (.slot BP) d REXT r.slotN))
       else
-        seqM (callM T ⟨name, .none, ρc, P + r.size, P, FR + q + body.slotNeed, []⟩
+        seqM (callM T ⟨name, .none, ρc, P + r.size, P, FR + q + body.slotNeed, []⟩ (memNeedT T body)
             (lowerTA T body body.sbt .none ρc q (P + r.size) P) (callOps body.wordParam ps) 0)
           (emitM (match tm with
            | .word k => ldSlots (scalarWidth r.size) k (.slot BP) (n + P) r.slotN
@@ -244,6 +253,7 @@ def lowerTA (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp Γ t → SBT →
       (seqM (emitM (rargsPass args cs ρ n))
       (seqM (emitM (.bin .add RX (.slot BP) (.imm (UInt64.ofNat n))))
       (seqM (callM T ⟨name, callTl r args, args.locs cs 0, P + r.size, P, FR + body.slotNeed, []⟩
+          (memNeedT T body)
           (lowerTA T body body.sbt (callTl r args) (args.locs cs 0) (slotsIn (args.locs cs 0)) (P + r.size) P) [.slot RX] 0)
         (lowerTA T k (an.c 0) tm.up (.own (n + P) :: ρ) (Loc.nw (.own (n + P)) + sρ) (n + P + r.size) d))))
   | _, _, .loop (s := s) N cs init c body k, an, tm, ρ, sρ, n, d =>
@@ -286,7 +296,7 @@ def mainT (T : FnTable) (p : Program) : LM :=
 
 /-- The table form of the lowered program, with each callee of the table lowered once per key. -/
 def hoistTab (T : FnTable) (p : Program) : Tab.Prog :=
-  let r := mainT T p ⟨⟨#[], ∅⟩, ∅⟩
+  let r := mainT T p ⟨⟨#[], ∅⟩, ∅, ∅⟩
   ⟨nameFns r.2.t.fns.toList, r.1, FR + max p.init.slotNeed p.step.slotNeed⟩
 
 end Flat

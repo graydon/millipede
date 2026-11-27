@@ -93,7 +93,7 @@ def Stmt.callBytes (φ : FrameModel) : Stmt → Nat
   | .seq a b => max (Stmt.callBytes φ a) (Stmt.callBytes φ b)
   | .ite _ t e => max (Stmt.callBytes φ t) (Stmt.callBytes φ e)
   | .while pre _ body => max (Stmt.callBytes φ pre) (Stmt.callBytes φ body)
-  | .call _ fr body _ _ _ => φ.frame fr + Stmt.callBytes φ body
+  | .call _ fr _ body _ _ _ => φ.frame fr + Stmt.callBytes φ body
   | _ => 0
 
 theorem getElem?_of_prefix {α : Type} {xs ys : List α} {i : Nat} {a : α} (h : xs <+: ys)

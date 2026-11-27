@@ -129,7 +129,7 @@ namespace Millipede.Mod
 and the exports they give. -/
 structure ModRun (T : Tgt) (o : Compile.Options) (s : Src) (out : Out) (ps : Passes) : Prop where
   passes : passes T o (out.imports.toArray[·]?) out.imports.length s.lin = .ok ps
-  exports : out.exports = expsOf out.imports.length s.lin ps ps.pot.get
+  exports : out.exports = expsOf out.imports.length s.lin s.mems ps ps.pot.get
   base : out.imports.length = s.imports.length
   emit : emit T s out.imports ps out.exports = .ok ((out.fobjs, out.dobj), out.calls)
   guard : T.guard = true
@@ -213,8 +213,8 @@ end Millipede.Mod
 
 namespace Millipede.Mod
 
-theorem expsOf_get {base : Nat} {own : List Lin.Fn} {ps : Passes} {N : Sel.Cert} {j : Nat}
-    {sg : Sig} (h : (expsOf base own ps N)[j]? = some sg) :
+theorem expsOf_get {base : Nat} {own : List Lin.Fn} {mems : List Nat} {ps : Passes} {N : Sel.Cert} {j : Nat}
+    {sg : Sig} (h : (expsOf base own mems ps N)[j]? = some sg) :
     ∃ fo fq fp, own[j]? = some fo ∧ ps.q[j]? = some fq ∧ ps.p[j]? = some fp ∧
       sg.frame0 = fq.frame ∧ sg.frame = fp.frame ∧ sg.rets = fp.ret.length ∧
       sg.entry = RegAlloc.mapOf ps.maps (base + j) 0 ∧ sg.live = RegAlloc.liveAt ps.lv (base + j) 0 := by
@@ -317,9 +317,9 @@ structure Run (T : Tgt) (o : Compile.Options) (srcs : List Src) (outs : List Out
     outs[m]? = some out → out.imports[g]? = some sg →
     atM srcs m s g < offAt Src.len srcs m ∧ (outs.flatMap (·.exports))[atM srcs m s g]? = some sg
 
-theorem expsOf_names {base : Nat} {own : List Lin.Fn} {ps : Passes} {N : Sel.Cert}
+theorem expsOf_names {base : Nat} {own : List Lin.Fn} {mems : List Nat} {ps : Passes} {N : Sel.Cert}
     (hq : ps.q.length = own.length) (hp : ps.p.length = own.length) :
-    (expsOf base own ps N).map (·.name) = own.map (·.name) := by
+    (expsOf base own mems ps N).map (·.name) = own.map (·.name) := by
   simp only [expsOf, List.map_map]
   apply List.ext_getElem?
   intro j

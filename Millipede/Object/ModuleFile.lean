@@ -149,14 +149,14 @@ theorem decSrc_encSrc (s : Mod.Src) (r : List UInt8) : decSrc (encSrc s r) = .ok
 /-- A signature. -/
 def encSig (s : Mod.Sig) (r : List UInt8) : List UInt8 :=
   encStr s.name (encNat s.rets (encNat s.frame0 (encNat s.frame
-    (encList encNN s.entry (encNats s.live (encOpt encInt s.pot r))))))
+    (encList encNN s.entry (encNats s.live (encNat s.memNeed (encOpt encInt s.pot r)))))))
 
 /-- Reads a signature. -/
 def decSig : Dec Mod.Sig :=
   Dec.bind decStr fun name => Dec.bind decNat fun rets =>
   Dec.bind decNat fun frame0 => Dec.bind decNat fun frame => Dec.bind (decList decNN) fun entry =>
-  Dec.bind decNats fun live => Dec.bind (decOpt decInt) fun pot =>
-  Dec.pure { name, rets, frame0, frame, entry, live, pot }
+  Dec.bind decNats fun live => Dec.bind decNat fun memNeed => Dec.bind (decOpt decInt) fun pot =>
+  Dec.pure { name, rets, frame0, frame, entry, live, memNeed, pot }
 
 theorem decSig_encSig (s : Mod.Sig) (r : List UInt8) : decSig (encSig s r) = .ok (s, r) := by
   simp [decSig, encSig, Dec.bind, decStr_encStr, decNat_encNat, decNats_encNats,
@@ -285,7 +285,7 @@ theorem decOut_encOut (m : Mod.Out) (r : List UInt8) : decOut (encOut m r) = .ok
 /-! ## Files -/
 
 /-- The version of the three formats. -/
-def version : Nat := 3
+def version : Nat := 4
 
 /-- A file of kind `tag`: the magic bytes `MP`, the tag, a zero byte, the version and the value
 `enc` writes. -/

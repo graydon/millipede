@@ -1743,6 +1743,34 @@ def _root_.Millipede.Exp.slotNeed : {Γ : List Ty} → {t : Ty} → Exp Γ t →
           (if Exp.bodyW c body k then max s.slotN body.slotNeed else body.slotNeed))
       (A + k.slotNeed)
 
+/-- The bytes that a term needs above its watermark, callees included. -/
+def _root_.Millipede.Exp.memNeed : {Γ : List Ty} → {t : Ty} → Exp Γ t → Nat
+  | _, _, .atom _ => 0
+  | _, _, .let_ (s := s) e₁ e₂ => s.size + max e₁.memNeed e₂.memNeed
+  | _, _, .ite _ e₁ e₂ => max e₁.memNeed e₂.memNeed
+  | _, _, .prim _ _ => 0
+  | _, _, .call (ps := ps) (r := r) _ body _ => ctxSize ps + r.size + body.memNeed
+  | _, _, .ok _ => 0
+  | _, _, .err _ => 0
+  | _, _, .match_ (ε := ε) (α := α) _ eE eO =>
+    (Ty.result ε α).size + max (ε.size + eE.memNeed) (α.size + eO.memNeed)
+  | _, _, .ext _ _ => 0
+  | _, _, .extMut _ _ k => 8 + k.memNeed
+  | _, _, .mk _ _ => 0
+  | _, _, .read _ => 0
+  | _, _, .assign (t := t) _ _ k => max t.size k.memNeed
+  | _, _, .case (t := t) (p := pt) (q := qt) _ _ eP eQ =>
+    t.size + max (pt.size + eP.memNeed) (qt.size + eQ.memNeed)
+  | _, _, .put (t := t) _ _ _ k => max t.size k.memNeed
+  | _, _, .take (t := t) (dflt := _) _ _ k => t.size + k.memNeed
+  | _, _, .borrowShr (u := u) p body k => p.slotW + u.size + max body.memNeed k.memNeed
+  | _, _, .borrowMut (u := u) p body k => p.slotW + u.size + max body.memNeed k.memNeed
+  | _, _, .callRef (r := r) _ _ body args k =>
+    args.frame (callConv body args) + r.size + max body.memNeed k.memNeed
+  | _, _, .guard _ => 0
+  | _, _, .loop (s := s) _ _ _ c body k =>
+    s.size + max (17 + s.size + max c.memNeed body.memNeed) k.memNeed
+
 /-- The memory lowering of a term in tail mode `tm`: write its value at offset `d` from the base
 pointer, using memory from offset `n` up. -/
 def lowerM : {Γ : List Ty} → {t : Ty} → Exp Γ t → Tl → List Loc → Nat → Nat → Stmt
@@ -1786,14 +1814,14 @@ def lowerM : {Γ : List Ty} → {t : Ty} → Exp Γ t → Tl → List Loc → Na
         -- a result of slot-resident type is returned as words: the callee computes it into its slots from
         -- `FR + q`, and the return writes them to the destination slots, or to the scratch slots from
         -- `REXT` before they are stored
-        .seq (.call name (FR + q + max r.slotN body.slotNeed)
+        .seq (.call name (FR + q + max r.slotN body.slotNeed) (P + r.size + body.memNeed)
             (lowerM body (.word (FR + q)) ρc (P + r.size) P) (retSlots (FR + q) r.slotN)
             (callOps body.wordParam ps) (match tm with | .word k => k | _ => REXT))
           (match tm with
            | .word _ => .skip
            | _ => stSlots (scalarWidth r.size) (.slot BP) d REXT r.slotN)
       else
-        .seq (.call name (FR + q + body.slotNeed)
+        .seq (.call name (FR + q + body.slotNeed) (P + r.size + body.memNeed)
             (lowerM body .none ρc (P + r.size) P) [] (callOps body.wordParam ps) 0)
           (match tm with
            | .word k => ldSlots (scalarWidth r.size) k (.slot BP) (n + P) r.slotN
@@ -1929,7 +1957,7 @@ def lowerM : {Γ : List Ty} → {t : Ty} → Exp Γ t → Tl → List Loc → Na
     .seq (.tick (.callR args.depth args.refs args.ownWords))
       (.seq (rargsPass args cs ρ n)
       (.seq (.bin .add RX (.slot BP) (.imm (UInt64.ofNat n)))
-      (.seq (.call name (FR + body.slotNeed) (lowerM body (callTl r args) (args.locs cs 0) (P + r.size) P) [] [.slot RX] 0)
+      (.seq (.call name (FR + body.slotNeed) (P + r.size + body.memNeed) (lowerM body (callTl r args) (args.locs cs 0) (P + r.size) P) [] [.slot RX] 0)
         (lowerM k tm.up (.own (n + P) :: ρ) (n + P + r.size) d))))
   | _, _, .guard g, _, ρ, _, d => .seq (.tick (.mem g.depth 0)) (guardCode g ρ d)
   | _, _, .loop (s := s) N cs init c body k, tm, ρ, n, d =>
@@ -1960,34 +1988,6 @@ def lowerM : {Γ : List Ty} → {t : Ty} → Exp Γ t → Tl → List Loc → Na
         (.seq (.tick (.iter (width s))) (.seq (lowerM body tmb ρ' m (a + 17))
           (.seq (accNext la (bodyLoc tmb a s.slotN) s.size) (cntNext lc a)))))
         (lowerM k tm.up (la :: ρ) a d))))
-
-/-- The bytes that a term needs above its watermark, callees included. -/
-def _root_.Millipede.Exp.memNeed : {Γ : List Ty} → {t : Ty} → Exp Γ t → Nat
-  | _, _, .atom _ => 0
-  | _, _, .let_ (s := s) e₁ e₂ => s.size + max e₁.memNeed e₂.memNeed
-  | _, _, .ite _ e₁ e₂ => max e₁.memNeed e₂.memNeed
-  | _, _, .prim _ _ => 0
-  | _, _, .call (ps := ps) (r := r) _ body _ => ctxSize ps + r.size + body.memNeed
-  | _, _, .ok _ => 0
-  | _, _, .err _ => 0
-  | _, _, .match_ (ε := ε) (α := α) _ eE eO =>
-    (Ty.result ε α).size + max (ε.size + eE.memNeed) (α.size + eO.memNeed)
-  | _, _, .ext _ _ => 0
-  | _, _, .extMut _ _ k => 8 + k.memNeed
-  | _, _, .mk _ _ => 0
-  | _, _, .read _ => 0
-  | _, _, .assign (t := t) _ _ k => max t.size k.memNeed
-  | _, _, .case (t := t) (p := pt) (q := qt) _ _ eP eQ =>
-    t.size + max (pt.size + eP.memNeed) (qt.size + eQ.memNeed)
-  | _, _, .put (t := t) _ _ _ k => max t.size k.memNeed
-  | _, _, .take (t := t) (dflt := _) _ _ k => t.size + k.memNeed
-  | _, _, .borrowShr (u := u) p body k => p.slotW + u.size + max body.memNeed k.memNeed
-  | _, _, .borrowMut (u := u) p body k => p.slotW + u.size + max body.memNeed k.memNeed
-  | _, _, .callRef (r := r) _ _ body args k =>
-    args.frame (callConv body args) + r.size + max body.memNeed k.memNeed
-  | _, _, .guard _ => 0
-  | _, _, .loop (s := s) _ _ _ c body k =>
-    s.size + max (17 + s.size + max c.memNeed body.memNeed) k.memNeed
 
 /-- The place has no `Slots` cell selector. -/
 def _root_.Millipede.Place.noSlot {Γ : List Ty} : {t : Ty} → Place Γ t → Bool

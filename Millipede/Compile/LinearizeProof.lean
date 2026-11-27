@@ -139,13 +139,13 @@ theorem Compiled.single {P : Prog} {f pc : Nat} {s : Stmt} {i : Instr}
     (hs : ∀ fs, linT (hoistS s fs).1 pc = [i]) (h : Compiled P f pc s) : CodeAt P f pc [i] := by
   obtain ⟨fs, _, hc⟩ := h; rw [hs] at hc; exact hc
 
-theorem Compiled.call {P : Prog} {f pc : Nat} {name : String} {fr : Nat} {body : Stmt}
-    {ret args : List Operand} {d : Nat} (h : Compiled P f pc (.call name fr body ret args d)) :
+theorem Compiled.call {P : Prog} {f pc : Nat} {name : String} {fr mem : Nat} {body : Stmt}
+    {ret args : List Operand} {d : Nat} (h : Compiled P f pc (.call name fr mem body ret args d)) :
     ∃ g fn, CodeAt P f pc [.call g args d] ∧ P.funs[g]? = some fn ∧ fn.ret = ret ∧
       Compiled P g 0 body ∧ CodeAt P g (Stmt.len body) [.ret] := by
   obtain ⟨fs, hp, hc⟩ := h
   simp only [hoistS, linT] at hp hc
-  obtain ⟨fn, hg, -, hcode, hret⟩ := hp _ _ (addFn_get ⟨name, fr, (hoistS body fs).1, ret⟩ _)
+  obtain ⟨fn, hg, -, hcode, hret⟩ := hp _ _ (addFn_get ⟨name, fr, mem, (hoistS body fs).1, ret⟩ _)
   refine ⟨_, fn, hc, hg, hret, ⟨fs, hp.mono (addFn_prefix _ _), fn, hg, [.ret], by simp [hcode]⟩,
     fn, hg, [], ?_⟩
   rw [hcode, List.append_nil, ← len_hoistS body fs, ← linT_length _ 0]
@@ -509,13 +509,13 @@ theorem hoist_callMax (φ : FrameModel) (P : Prog) : ∀ (s : Stmt) (pc : Nat) (
     rw [hoist_callMax φ P pre _ fs hd (h.mono (hoistS_prefix body _)),
       hoist_callMax φ P body _ _ (Flat.Tab.hoistS_down pre fs hd).1 h]
     simp only [callMax]; omega
-  | .call name fr body ret args d, _, fs, hd, h => by
+  | .call name fr mem body ret args d, _, fs, hd, h => by
     simp only [hoistS, linT, Stmt.callBytes] at h ⊢
     have hb := Flat.Tab.hoistS_down body fs hd
-    have ha := addFn_down ⟨name, fr, (hoistS body fs).1, ret⟩ _ hb.1 hb.2
-    obtain ⟨fn, hg, hfr, hcode, -⟩ := h _ _ (addFn_get ⟨name, fr, (hoistS body fs).1, ret⟩ _)
+    have ha := addFn_down ⟨name, fr, mem, (hoistS body fs).1, ret⟩ _ hb.1 hb.2
+    obtain ⟨fn, hg, hfr, hcode, -⟩ := h _ _ (addFn_get ⟨name, fr, mem, (hoistS body fs).1, ret⟩ _)
     have hc : ∀ g' a d, Instr.call g' a d ∈ linT (hoistS body fs).1 0 ++ [.ret] →
-        g' < (addFn ⟨name, fr, (hoistS body fs).1, ret⟩ (hoistS body fs).2).1 := by
+        g' < (addFn ⟨name, fr, mem, (hoistS body fs).1, ret⟩ (hoistS body fs).2).1 := by
       intro g' a d hm
       simp only [List.mem_append, List.mem_singleton, reduceCtorEq, or_false] at hm
       exact linT_calls _ _ ha.2.1 g' a d hm
@@ -586,18 +586,18 @@ theorem hoist_wf (P : Prog) : ∀ (s : Stmt) (pc : Nat) (fs : List Flat.Tab.Fn) 
   | .skip, _, _, _, _, _, hw, _, _, _ => by
     simp only [hoistS, linT, Stmt.Within, List.mem_singleton, forall_eq] at *
     grind [Instr.Wf, opsBelow_flat]
-  | .call name fr' body ret args d, pc, fs, i, fr, len, hw, hp, hi, hl => by
+  | .call name fr' mem body ret args d, pc, fs, i, fr, len, hw, hp, hi, hl => by
     obtain ⟨hwb, hret, hargs, hargsb, hdst⟩ := hw
     simp only [hoistS, linT] at hp hi ⊢
     have hlt := (List.getElem?_eq_some_iff.1
-      (addFn_get ⟨name, fr', (hoistS body fs).1, ret⟩ (hoistS body fs).2)).1
+      (addFn_get ⟨name, fr', mem, (hoistS body fs).1, ret⟩ (hoistS body fs).2)).1
     obtain ⟨fn, hg, hfr, hcode, hret'⟩ := hp _ _ (addFn_get _ _)
     have ih := hoist_wf P body 0 fs (hoistS body fs).2.length fr' (Stmt.len body + 1) hwb
       (hp.mono (addFn_prefix _ _)) (Nat.le_refl _) (by omega)
     refine ⟨fun ins hm => ?_, fun j f hj1 hj2 hjf => ?_⟩
     · simp only [List.mem_singleton] at hm; subst hm
       exact ⟨by omega, hargsb, _, hg, by rw [hfr]; exact hargs, by rw [hret']; exact hdst⟩
-    · rcases addFn_cases ⟨name, fr', (hoistS body fs).1, ret⟩ (hoistS body fs).2 with
+    · rcases addFn_cases ⟨name, fr', mem, (hoistS body fs).1, ret⟩ (hoistS body fs).2 with
         ⟨h1, _⟩ | ⟨h1, h2⟩
       · rw [h1] at hj2; exact ih.2 j f hj1 hj2 hjf
       · rw [h1, List.length_append, List.length_singleton] at hj2
@@ -708,7 +708,7 @@ def withinB : Stmt → Nat → Bool
   | .store _ a _ b, n => opsBelowB [a, b] n
   | .ite c a b, n => opsBelowB [c] n && withinB a n && withinB b n
   | .while p c b, n => withinB p n && opsBelowB [c] n && withinB b n
-  | .call _ fr body ret args d, n =>
+  | .call _ fr _ body ret args d, n =>
     withinB body fr && opsBelowB ret fr && decide (args.length ≤ fr) && opsBelowB args n &&
       decide (d + ret.length ≤ n)
   | .ext _ _ x args, n =>
@@ -741,7 +741,7 @@ theorem withinB_spec : ∀ (s : Stmt) (n : Nat), withinB s n = true → s.Within
   | .while p c b, n, h => by
     simp only [withinB, Bool.and_eq_true] at h
     exact ⟨withinB_spec p n h.1.1, opsBelowB_spec h.1.2, withinB_spec b n h.2⟩
-  | .call _ fr body ret args d, n, h => by
+  | .call _ fr _ body ret args d, n, h => by
     simp only [withinB, Bool.and_eq_true, decide_eq_true_eq] at h
     exact ⟨withinB_spec body fr h.1.1.1.1, opsBelowB_spec h.1.1.1.2, h.1.1.2,
       opsBelowB_spec h.1.2, h.2⟩

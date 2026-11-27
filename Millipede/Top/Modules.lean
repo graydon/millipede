@@ -170,7 +170,7 @@ def Mod.withExtras (T : FnTable) (extras : FnTable) (l : Compile.Lowered) : Comp
   -- the table's names without their suffixes `#h`, which the lowering below does not give, so
   -- that a function it lowers again is found, and the functions are named again at the end
   let st0 : Flat.LSt := ⟨l.tab.funs.foldl (fun t f =>
-    (Flat.Tab.addFnT { f with name := (f.name.splitOn "#").headD f.name } t).2) ⟨#[], ∅⟩, ∅⟩
+    (Flat.Tab.addFnT { f with name := (f.name.splitOn "#").headD f.name } t).2) ⟨#[], ∅⟩, ∅, ∅⟩
   let st := extras.foldl (fun st f =>
     if f.body.memOk then
       (Flat.lowerT (T ++ extras) (.call f.name f.body (varArgs f.ps f.ps id)) .none

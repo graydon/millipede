@@ -18,7 +18,7 @@ function of the table by its index. Every call in the body of function `g` names
 `hoist fp` makes the table form of a Flat program. It walks the program in execution order, and
 at a call it first hoists the callee's body, which adds the body's own callees to the table, and
 then adds the callee. When an equal function is already in the table, the call names that one
-instead, so two call sites share a function exactly when their callees have the same name, frame,
+instead, so two call sites share a function exactly when their callees have the same name, frame, memory need,
 hoisted body and return operands. `Prog.Down` states the order of the table, and `hoist_down`
 proves it of every hoisted program.
 
@@ -54,11 +54,13 @@ inductive Stmt where
   | tick (t : Tick)
 deriving Repr, Inhabited, DecidableEq
 
-/-- A function of the table: its name, its declared frame size in words, its body and the
-operands it returns, which are evaluated in its frame. -/
+/-- A function of the table: its name, its declared frame size in words, the number of bytes
+from its base pointer that it and its callees use, its body and the operands it returns, which
+are evaluated in its frame. -/
 structure Fn where
   name : String
   frame : Nat
+  mem : Nat
   body : Stmt
   ret : List Operand
 deriving Repr, Inhabited, DecidableEq
@@ -124,9 +126,9 @@ def hoistS : Flat.Stmt → List Fn → Stmt × List Fn
     let rp := hoistS pre fs
     let rb := hoistS body rp.2
     (.while rp.1 c rb.1, rb.2)
-  | .call name fr body ret args d, fs =>
+  | .call name fr mem body ret args d, fs =>
     let rb := hoistS body fs
-    let r := addFn ⟨name, fr, rb.1, ret⟩ rb.2
+    let r := addFn ⟨name, fr, mem, rb.1, ret⟩ rb.2
     (.call r.1 args d, r.2)
   | .ext sym nr x args, fs => (.ext sym nr x args, fs)
   | .tick t, fs => (.tick t, fs)
@@ -210,7 +212,7 @@ theorem addFn_get (fn : Fn) (fs : List Fn) : (addFn fn fs).2[(addFn fn fs).1]? =
 theorem hoistS_prefix : ∀ (s : Flat.Stmt) (fs : List Fn), fs <+: (hoistS s fs).2
   | .seq a b, fs | .ite _ a b, fs | .while a _ b, fs =>
     (hoistS_prefix a fs).trans (hoistS_prefix b _)
-  | .call _ _ body _ _ _, fs => (hoistS_prefix body fs).trans (addFn_prefix _ _)
+  | .call _ _ _ body _ _ _, fs => (hoistS_prefix body fs).trans (addFn_prefix _ _)
   | .skip, _ | .mov .., _ | .bin .., _ | .load .., _ | .store .., _ | .ext .., _ | .tick _, _ =>
     List.prefix_refl _
 
@@ -240,9 +242,9 @@ theorem hoistS_down : ∀ (s : Flat.Stmt) (fs : List Fn), Down fs →
     have ha := hoistS_down a fs h
     have hb := hoistS_down b _ ha.1
     exact ⟨hb.1, ha.2.mono (hoistS_prefix b _).length_le, hb.2⟩
-  | .call name fr body ret args d, fs, h => by
+  | .call name fr mem body ret args d, fs, h => by
     have hb := hoistS_down body fs h
-    have ha := addFn_down ⟨name, fr, (hoistS body fs).1, ret⟩ _ hb.1 hb.2
+    have ha := addFn_down ⟨name, fr, mem, (hoistS body fs).1, ret⟩ _ hb.1 hb.2
     exact ⟨ha.1, by simpa only [hoistS, Stmt.CallsBelow] using ha.2.2⟩
   | .skip, _, h | .mov .., _, h | .bin .., _, h | .load .., _, h | .store .., _, h
   | .ext .., _, h | .tick _, _, h => ⟨h, trivial⟩
@@ -302,9 +304,9 @@ def hoistT : Flat.Stmt → FnTab → Stmt × FnTab
     let rp := hoistT pre t
     let rb := hoistT body rp.2
     (.while rp.1 c rb.1, rb.2)
-  | .call name fr body ret args d, t =>
+  | .call name fr mem body ret args d, t =>
     let rb := hoistT body t
-    let r := addFnT ⟨name, fr, rb.1, ret⟩ rb.2
+    let r := addFnT ⟨name, fr, mem, rb.1, ret⟩ rb.2
     (.call r.1 args d, r.2)
   | .ext sym nr x args, t => (.ext sym nr x args, t)
   | .tick tk, t => (.tick tk, t)
@@ -345,9 +347,9 @@ theorem hoistT_spec : ∀ (s : Flat.Stmt) (t : FnTab), t.Good →
     obtain ⟨b1, b2, b3⟩ := hoistT_spec b _ a3
     simp only [hoistT, hoistS]
     rw [a1, b1, b2, a2]; exact ⟨rfl, rfl, b3⟩
-  | .call name fr body ret args d, t, h => by
+  | .call name fr mem body ret args d, t, h => by
     obtain ⟨a1, a2, a3⟩ := hoistT_spec body t h
-    obtain ⟨b1, b2, b3⟩ := addFnT_spec ⟨name, fr, (hoistT body t).1, ret⟩ _ a3
+    obtain ⟨b1, b2, b3⟩ := addFnT_spec ⟨name, fr, mem, (hoistT body t).1, ret⟩ _ a3
     simp only [hoistT, hoistS]
     rw [a1] at b1 b2 b3 ⊢
     rw [b1, b2, a2]; exact ⟨rfl, rfl, b3⟩
@@ -390,7 +392,7 @@ theorem hoistS_ext : ∀ (s : Flat.Stmt) {fs fs' : List Fn}, fs <+: fs' → (hoi
     have ha := hoistS_ext a h1 ((hoistS_prefix b _).trans h2)
     have hb := hoistS_ext b ((hoistS_prefix b _).trans h2) h2
     simp only [hoistS, ha, hb]
-  | .call name fr body ret args d, fs, fs', h1, h2 => by
+  | .call name fr mem body ret args d, fs, fs', h1, h2 => by
     have hp : (hoistS body fs).2 <+: fs' := (addFn_prefix _ _).trans h2
     have hb := hoistS_ext body h1 hp
     simp only [hoistS] at h2 ⊢

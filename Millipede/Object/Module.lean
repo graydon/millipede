@@ -22,7 +22,8 @@ name, which is its symbol. A function's numbers in other modules do not enter a 
 
 The backend reads of a callee only what its signature `Sig` records. These are the callee's table
 name, the number of words it returns, its frame before and after register allocation, the map
-from its parameters to their locations at its entry, the locations live at its entry, and a bound
+from its parameters to their locations at its entry, the locations live at its entry, its memory
+need, which is the number of bytes from its base pointer that it and its callees use, and a bound
 on the instructions that may run from its entry before its own ticks pay for them, which the
 budget check of every caller adds at the call. The bound is recorded rounded up by `slack`, so
 that a small change in the callee's body keeps the recorded value, and the module that defines the
@@ -56,7 +57,8 @@ open RegAlloc (LocMap LiveSets)
 
 /-- The backend signature of a function, which is what a caller in another module reads of it.
 `frame0` is its frame before register allocation and `frame` after it, `entry` the locations of
-its parameters at its entry, `live` the locations live at its entry, and `pot` the recorded bound
+its parameters at its entry, `live` the locations live at its entry, `memNeed` its memory need, and
+`pot` the recorded bound
 on the instructions that run from its entry before its ticks pay for them, rounded up by `slack`,
 or `none` when its entry is never reached. -/
 structure Sig where
@@ -66,6 +68,7 @@ structure Sig where
   frame : Nat
   entry : List (Nat × Nat)
   live : List Nat
+  memNeed : Nat
   pot : Option Int
 deriving Repr, DecidableEq, Inhabited
 
@@ -126,6 +129,14 @@ def Src.lin (s : Src) : List Lin.Fn :=
   s.fns.map Lin.linFn ++
     match s.top with
     | some (m, fr, _) => [⟨entrySym, fr, Lin.linT m 0 ++ [.jmp m.len], []⟩]
+    | none => []
+
+/-- The memory needs of the module's Lin functions, in the order of `Src.lin`: each function's of
+the table, and the data region's size for the entry function. -/
+def Src.mems (s : Src) : List Nat :=
+  s.fns.map (·.mem) ++
+    match s.top with
+    | some (_, _, M) => [M]
     | none => []
 
 /-- A compiled module: its objects and what the linker and the compiles of other modules read.
@@ -492,11 +503,12 @@ def mapOfList {β : Type} (l : List (String × β)) : Std.HashMap String β :=
 /-- The signatures a module exports, from its own functions `own` and the functions after the
 branch pass `q` and after allocation `p`, the maps, live sets and potentials `N` of its passes `ps`,
 numbered from `base`. -/
-def expsOf (base : Nat) (own : List Lin.Fn) (ps : Passes) (N : Sel.Cert) : List Sig :=
+def expsOf (base : Nat) (own : List Lin.Fn) (mems : List Nat) (ps : Passes) (N : Sel.Cert) :
+    List Sig :=
   ((own.zip ps.q).zip ps.p).zipIdx base |>.map fun (((fo, fq), fp), i) =>
     { name := fo.name, rets := fp.ret.length, frame0 := fq.frame, frame := fp.frame,
       entry := RegAlloc.mapOf ps.maps i 0, live := RegAlloc.liveAt ps.lv i 0,
-      pot := (N i 0).map slack : Sig }
+      memNeed := mems.getD (i - base) 0, pot := (N i 0).map slack : Sig }
 
 /-- The names that program `P` defines. -/
 def _root_.Millipede.Asm.Prog.defNames {A : Asm.Arch} (P : Asm.Prog A) : List String :=
@@ -565,7 +577,7 @@ def compile (T : Tgt) (o : Compile.Options) (s : Src) (sigs : String → Option 
   if s.lin.isEmpty then throw s!"module {s.name}: no functions"
   -- only the signatures of the imports are read, by their number in the view
   let ps ← passes T o (imps.toArray[·]?) imps.length s.lin
-  let exps := expsOf imps.length s.lin ps ps.pot.get
+  let exps := expsOf imps.length s.lin s.mems ps ps.pot.get
   let ((fobjs, dobj), calls) ← emit T s imps ps exps
   pure { prog := s.prog, name := s.name, opts := T.opts,
          mem := s.top.map fun (_, _, M) => M,

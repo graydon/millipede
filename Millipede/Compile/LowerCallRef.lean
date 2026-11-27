@@ -1828,7 +1828,7 @@ theorem msound_callRef {Γ ps os : List Ty} {r u : Ty} (name : String) (req : En
       (fun j hj => body.hbx_exact ω j _ hj _ w (H.safe.2.2.1 _ _ H.safe.2.1))
     have := args.vsafe_mok 0 j hvs.1 hj
     simp only [Nat.zero_add, Bool.and_eq_true] at this; exact this.2
-  have hstep := MSim.call_step (name := name) (fr := FR + body.slotNeed) (k := kk) (Q := TQ tm bp d ρ S u)
+  have hstep := MSim.call_step (name := name) (fr := FR + body.slotNeed) (mem := P + r.size + body.memNeed) (k := kk) (Q := TQ tm bp d ρ S u)
     (ops := [.slot RX]) (ret := []) (dst := 0)
     (pf := SProt ρ W)
     (prot := Prot bp n d (tm.dsz u) Γ S W) (prot₂ := Prot bp n d (tm.dsz u) Γ S W)

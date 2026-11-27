@@ -730,14 +730,14 @@ def lowerMA : {Γ : List Ty} → {t : Ty} → Exp Γ t → SBT → Tl → List L
         -- a result of slot-resident type is returned as words: the callee computes it into its slots from
         -- `FR + q`, and the return writes them to the destination slots, or to the scratch slots from
         -- `REXT` before they are stored
-        .seq (.call name (FR + q + max r.slotN body.slotNeed)
+        .seq (.call name (FR + q + max r.slotN body.slotNeed) (P + r.size + body.memNeed)
             (lowerMA body body.sbt (.word (FR + q)) ρc q (P + r.size) P) (retSlots (FR + q) r.slotN)
             (callOps body.wordParam ps) (match tm with | .word k => k | _ => REXT))
           (match tm with
            | .word _ => .skip
            | _ => stSlots (scalarWidth r.size) (.slot BP) d REXT r.slotN)
       else
-        .seq (.call name (FR + q + body.slotNeed)
+        .seq (.call name (FR + q + body.slotNeed) (P + r.size + body.memNeed)
             (lowerMA body body.sbt .none ρc q (P + r.size) P) [] (callOps body.wordParam ps) 0)
           (match tm with
            | .word k => ldSlots (scalarWidth r.size) k (.slot BP) (n + P) r.slotN
@@ -873,7 +873,7 @@ def lowerMA : {Γ : List Ty} → {t : Ty} → Exp Γ t → SBT → Tl → List L
     .seq (.tick (.callR args.depth args.refs args.ownWords))
       (.seq (rargsPass args cs ρ n)
       (.seq (.bin .add RX (.slot BP) (.imm (UInt64.ofNat n)))
-      (.seq (.call name (FR + body.slotNeed) (lowerMA body body.sbt (callTl r args) (args.locs cs 0) (slotsIn (args.locs cs 0)) (P + r.size) P) [] [.slot RX] 0)
+      (.seq (.call name (FR + body.slotNeed) (P + r.size + body.memNeed) (lowerMA body body.sbt (callTl r args) (args.locs cs 0) (slotsIn (args.locs cs 0)) (P + r.size) P) [] [.slot RX] 0)
         (lowerMA k (an.c 0) tm.up (.own (n + P) :: ρ) (Loc.nw (.own (n + P)) + sρ) (n + P + r.size) d))))
   | _, _, .guard g, _, _, ρ, _, _, d => .seq (.tick (.mem g.depth 0)) (guardCode g ρ d)
   | _, _, .loop (s := s) N cs init c body k, an, tm, ρ, sρ, n, d =>

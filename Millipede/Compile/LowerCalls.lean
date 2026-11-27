@@ -148,7 +148,7 @@ theorem argsPass_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Boo
 /-- Entering and returning from a call. The callee runs from a fresh frame holding its base
 pointer and returns to the caller's frame with the words of `ret` written to `dst…`, and the
 caller continues with `c₂`. -/
-theorem MSim.call_step {α β : Type} {name : String} {fr : Nat} {body : Stmt} {ret : List Operand}
+theorem MSim.call_step {α β : Type} {name : String} {fr mem : Nat} {body : Stmt} {ret : List Operand}
     {ops : List Operand} {dst : Nat} {k : List Kont} {c₂ : Stmt} {f : Frame} {h : Heap} {w : World} {cl : Nat}
     {Q₁ : α → Frame → Heap → Prop} {Q : β → Frame → Heap → Prop}
     {prot prot₁ prot₂ pf₁ pf : Nat → Prop} {r₁ : Out α} {r₂ : Out β} (hw : w.halted = false)
@@ -162,9 +162,9 @@ theorem MSim.call_step {α β : Type} {name : String} {fr : Nat} {body : Stmt} {
       (∀ a, prot₁ a → m₁ (UInt64.ofNat a) = h (UInt64.ofNat a)) → r₁.world.halted = false →
       MSim κ ω L ⟨c₂, k, f.writes dst (ret.map (Operand.eval f₁)), m₁, r₁.world, cl + r₁.steps⟩ k
         Q prot₂ r₂ pf) :
-    MSim κ ω L ⟨.seq (.call name fr body ret ops dst) c₂, k, f, h, w, cl⟩ k Q prot
+    MSim κ ω L ⟨.seq (.call name fr mem body ret ops dst) c₂, k, f, h, w, cl⟩ k Q prot
       ⟨r₂.val, r₂.world, r₁.steps + r₂.steps⟩ pf := by
-  have hent : ReachL κ ω L ⟨.seq (.call name fr body ret ops dst) c₂, k, f, h, w, cl⟩
+  have hent : ReachL κ ω L ⟨.seq (.call name fr mem body ret ops dst) c₂, k, f, h, w, cl⟩
       ⟨body, .ret ret dst f :: .seq c₂ :: k, Frame.ofList (ops.map (Operand.eval f)), h, w, cl⟩ :=
     ReachL.step' hw (by simp only [exec1]; exact ReachL.step' hw (by
       simp only [exec1]; exact ReachL.refl _))
@@ -180,7 +180,7 @@ theorem MSim.call_step {α β : Type} {name : String} {fr : Nat} {body : Stmt} {
     simp only at hcur hk hcl hf hv hm hw₁
     subst hcur hk hcl hw₁
     obtain ⟨s₂, hr₂, hw₂, hc₂, h5⟩ := h₂ f₁ m₁ hv hm hh
-    have hr : ReachL κ ω L ⟨.seq (.call name fr body ret ops dst) c₂, k, f, h, w, cl⟩ s₂ :=
+    have hr : ReachL κ ω L ⟨.seq (.call name fr mem body ret ops dst) c₂, k, f, h, w, cl⟩ s₂ :=
       (hent.trans hr₁).trans (ReachL.step' hh (by
         simp only [exec1]; exact ReachL.step' hh (by
           simp only [exec1]; exact hr₂)))
@@ -347,7 +347,7 @@ theorem call_sim {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp ps r) (a
     {tm : Tl} (H : MHyp ω (.call name body args) tm L W ρ S n d bp env f h w)
     (tmc : Tl) (hCc : body.Conf tmc = true)
     (hOc : tmc.Ok (allW ps) (paramLocs body.wordParam ps 0 0)) (hvc : tmc.vars = [])
-    (hhc : tmc.hb = .copy) (hdc : tmc.dsz r ≤ r.size) (fr : Nat) (ret : List Operand) (dst : Nat) {β : Type} {c₂ : Stmt}
+    (hhc : tmc.hb = .copy) (hdc : tmc.dsz r ≤ r.size) (fr mem : Nat) (ret : List Operand) (dst : Nat) {β : Type} {c₂ : Stmt}
     {k : List Kont} {c : Nat} {Q : β → Frame → Heap → Prop} {prot pf : Nat → Prop} {r₂ : Out β}
     (hp : ∀ a, prot a → a < bp + n)
     (hhalt : (body.exec ω κ .copy (args.denote env) w).world.halted = true →
@@ -366,14 +366,14 @@ theorem call_sim {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp ps r) (a
         k Q prot r₂ pf) :
     MSim κ ω L ⟨.seq (.tick (.call (ctxWords ps + width r))) (.seq (argsPass body.wordParam args ρ n 0)
         (.seq (.bin .add RX (.slot BP) (.imm (UInt64.ofNat n)))
-        (.seq (.call name fr (lowerM body tmc (paramLocs body.wordParam ps 0 0)
+        (.seq (.call name fr mem (lowerM body tmc (paramLocs body.wordParam ps 0 0)
           (ctxSize ps + r.size) (ctxSize ps)) ret (callOps body.wordParam ps) dst) c₂))),
         k, f, h, w, c⟩ k Q prot
       ⟨r₂.val, r₂.world, (Tick.call (ctxWords ps + width r)).cost κ +
         ((body.exec ω κ .copy (args.denote env) w).steps + r₂.steps)⟩ pf := by
   obtain ⟨f₁, f₂, h₁, hr₁, hrun₂, hb₁, hf₂f, hk₂, hout₁, Hc⟩ :=
     call_entry (κ := κ) name body args H tmc hCc hOc hvc hdc
-  have hstep := MSim.call_step (name := name) (fr := fr) (k := k) (Q := Q) (pf := pf)
+  have hstep := MSim.call_step (name := name) (fr := fr) (mem := mem) (k := k) (Q := Q) (pf := pf)
     (prot := prot) (prot₂ := prot) (r₂ := r₂) H.run
     (hhc ▸ ih.app Hc (.ret ret dst f₂ :: .seq c₂ :: k) (c + (Tick.call (ctxWords ps + width r)).cost κ))
     hhalt (fun a ha => by
@@ -449,6 +449,7 @@ theorem call_ret_word {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp ps 
     MSim κ ω L ⟨.seq (.tick (.call (ctxWords ps + width r))) (.seq (argsPass body.wordParam args ρ n 0)
         (.seq (.bin .add RX (.slot BP) (.imm (UInt64.ofNat n)))
         (.seq (.call name (FR + slotsIn (paramLocs body.wordParam ps 0 0) + max r.slotN body.slotNeed)
+          (ctxSize ps + r.size + body.memNeed)
           (lowerM body (.word (FR + slotsIn (paramLocs body.wordParam ps 0 0)))
             (paramLocs body.wordParam ps 0 0) (ctxSize ps + r.size) (ctxSize ps))
           (retSlots (FR + slotsIn (paramLocs body.wordParam ps 0 0)) r.slotN)
@@ -460,7 +461,7 @@ theorem call_ret_word {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp ps 
         (Operand.eval f₁))) x = f₂ x := fun f₂ f₁ x hx =>
     Frame.writes_out _ _ _ _ (by rw [(retSlots_eval f₁ _ _).1]; exact hx)
   exact call_sim (κ := κ) name body args ih H (.word _) hwc (word_ok_params _) rfl rfl
-    (by simp [Tl.dsz]) _ _ dst hp hhalt (fun f₂ f₁ hf => (hout f₂ f₁ BP (Or.inl hdst)).trans hf)
+    (by simp [Tl.dsz]) _ _ _ dst hp hhalt (fun f₂ f₁ hf => (hout f₂ f₁ BP (Or.inl hdst)).trans hf)
     (fun f₂ f₁ x hk hx hpx => (hout f₂ f₁ x (hpf x hx hpx)).trans (hk x hx))
     fun f₁ f₂ m₁ hf₂ hk₂ hv hm hh => h₂ _ m₁ ((hout f₂ f₁ BP (Or.inl hdst)).trans hf₂)
       (fun x hx hxd => (hout f₂ f₁ x hxd).trans (hk₂ x hx)) (by
@@ -485,11 +486,12 @@ theorem call_ret_mem {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp ps r
     MSim κ ω L ⟨.seq (.tick (.call (ctxWords ps + width r))) (.seq (argsPass body.wordParam args ρ n 0)
         (.seq (.bin .add RX (.slot BP) (.imm (UInt64.ofNat n)))
         (.seq (.call name (FR + slotsIn (paramLocs body.wordParam ps 0 0) + body.slotNeed)
+          (ctxSize ps + r.size + body.memNeed)
           (lowerM body .none (paramLocs body.wordParam ps 0 0) (ctxSize ps + r.size) (ctxSize ps))
           [] (callOps body.wordParam ps) 0) c₂))), k, f, h, w, c⟩ k Q prot
       ⟨r₂.val, r₂.world, (Tick.call (ctxWords ps + width r)).cost κ +
         ((body.exec ω κ .copy (args.denote env) w).steps + r₂.steps)⟩ pf :=
-  call_sim (κ := κ) name body args ih H .none (by simp) trivial rfl rfl (by simp [Tl.dsz]) _ [] 0 hp hhalt
+  call_sim (κ := κ) name body args ih H .none (by simp) trivial rfl rfl (by simp [Tl.dsz]) _ _ [] 0 hp hhalt
     (fun _ _ h => by simpa [Frame.writes] using h) (fun _ _ x hk hx _ => by simpa [Frame.writes] using hk x hx)
     fun _ f₂ m₁ hf₂ hk₂ hv hm hh => h₂ f₂ m₁ hf₂ (fun x hx _ => hk₂ x hx)
       (by simpa [TQ, Nat.add_assoc] using hv) hm hh

@@ -95,8 +95,8 @@ open RegAlloc (LiveSets)
 
 variable {T : Tgt} {o : Compile.Options} {srcs : List Src} {outs : List Out} {pss : List Passes}
 
-theorem expsOf_pot {base : Nat} {own : List Lin.Fn} {ps : Passes} {N : Sel.Cert} {j : Nat}
-    {sg : Sig} (h : (expsOf base own ps N)[j]? = some sg) : sg.pot = (N (base + j) 0).map slack := by
+theorem expsOf_pot {base : Nat} {own : List Lin.Fn} {mems : List Nat} {ps : Passes} {N : Sel.Cert} {j : Nat}
+    {sg : Sig} (h : (expsOf base own mems ps N)[j]? = some sg) : sg.pot = (N (base + j) 0).map slack := by
   simp only [expsOf, List.getElem?_map, List.getElem?_zipIdx, Option.map_map] at h
   cases h1 : own[j]? <;> cases h2 : ps.q[j]? <;> cases h3 : ps.p[j]? <;>
     simp [List.zip, List.getElem?_zipWith, h1, h2, h3] at h

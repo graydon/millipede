@@ -151,8 +151,9 @@ inductive Stmt where
   writes the words of `ret`, evaluated in the callee's frame, to the caller's slots
   `dst, dst+1, …`. `name` is used only for symbols. `frame` is the callee's declared frame size in
   words, which the semantics does not consult; the lowering guarantees that `body` and `ret` use
-  only slots below it. -/
-  | call (name : String) (frame : Nat) (body : Stmt) (ret : List Operand) (args : List Operand)
+  only slots below it. `mem` is the number of bytes from the callee's base pointer that the callee
+  and its own callees use, which the semantics does not consult either. -/
+  | call (name : String) (frame : Nat) (mem : Nat) (body : Stmt) (ret : List Operand) (args : List Operand)
       (dst : Nat)
   /-- An extern call, whose result word goes to slot `x`. -/
   | ext (sym : String) (noreturn : Bool) (x : Nat) (args : List ExtArg)
@@ -329,7 +330,7 @@ def exec1 (κ : CostModel) (ω : Oracle) (s : State) : State :=
     { s with cur := .skip, mem := s.mem.store w (a.eval s.frame + off) (b.eval s.frame) }
   | .ite c t e, _ => { s with cur := if c.eval s.frame = 0 then e else t }
   | .while pre c body, k => { s with cur := pre, kont := .loop pre c body :: k }
-  | .call _ _ body ret args d, k =>
+  | .call _ _ _ body ret args d, k =>
     { s with cur := body, kont := .ret ret d s.frame :: k,
              frame := Frame.ofList (args.map (Operand.eval s.frame)) }
   | .ext sym nr x args, _ =>
@@ -427,7 +428,7 @@ def Stmt.Within : Stmt → Nat → Prop
   | .store _ a _ b, n => OpsBelow [a, b] n
   | .ite c a b, n => OpsBelow [c] n ∧ a.Within n ∧ b.Within n
   | .while p c b, n => p.Within n ∧ OpsBelow [c] n ∧ b.Within n
-  | .call _ fr body ret args d, n =>
+  | .call _ fr _ body ret args d, n =>
     body.Within fr ∧ OpsBelow ret fr ∧ args.length ≤ fr ∧ OpsBelow args n ∧ d + ret.length ≤ n
   | .ext _ _ x args, n => x < n ∧ (∀ o, ExtArg.word o ∈ args → OpsBelow [o] n) ∧
     (∀ a l, ExtArg.mem a l ∈ args → OpsBelow [a, l] n) ∧

@@ -162,7 +162,7 @@ theorem compile_ok {T : Tgt} {o : Compile.Options} {s : Src} {sigs : String → 
     {out : Out} (h : compile T o s sigs = .ok out) :
     ∃ imps ps, importSigs s sigs = .ok imps ∧
       passes T o (imps.toArray[·]?) imps.length s.lin = .ok ps ∧ out.imports = imps ∧
-      out.exports = expsOf imps.length s.lin ps ps.pot.get ∧
+      out.exports = expsOf imps.length s.lin s.mems ps ps.pot.get ∧
       emit T s imps ps out.exports = .ok ((out.fobjs, out.dobj), out.calls) ∧ T.guard = true := by
   simp only [compile] at h
   cases hg : T.guard
