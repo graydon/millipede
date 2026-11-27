@@ -10,8 +10,6 @@ Read the documents relevant to your task before writing code:
 | surface syntax, options, tactics, generated names | `doc/reference/surface.md` |
 | open items, refusals, unproved statements | `doc/open-claims.md` |
 | what is next | `doc/roadmap.md` |
-| old `MILLIPEDE.md §N` citations (history, commit messages) | `doc/history/section-map.md` |
-| past phases, dead ends | `doc/history/`: only when changing or revisiting a past decision |
 
 During a phase, write status only to your stream's file `doc/phases/<phase>-<stream>.md`; do not
 edit README.md, `doc/design/`, `doc/status.md`, doc/open-claims.md (except a `.Statement` line) or
@@ -57,8 +55,8 @@ Toolchain: Lean 4.35.0 (pinned in `lean-toolchain`). No Mathlib; core + Std only
   you need a change upstream, put a local lemma in your own directory and report the request.
 - Add new modules to `Millipede.lean` / `Tests.lean` import lists (append a line; keep others).
 - Do not `git commit` unless your task says so. Never `git add -A` from a parallel task.
-- Docs: move text you replace to `doc/history/`, do not delete it; a status line names its
-  evidence (a theorem, a test file or a script).
+- Docs: delete text you replace; git holds the history, so no document keeps old versions or says
+  how things used to be. A status line names its evidence (a theorem, a test file or a script).
 
 ## Writing
 Docs and comments (design files, module and declaration docs, messages, reports) are read by
@@ -70,8 +68,7 @@ someone who knows Lean but not this project. Write them like doc/design/language
 - A paragraph is one to four sentences on one thing. Tell behaviour in the order it happens.
   Introduce an example with one flat sentence and take it from a test, so it is known to compile.
 - Leave out history (the phase that built it, what it replaced, who decided it) and detail the
-  reader does not need to use the thing (Core constructors, lemma and file names). History goes
-  to `doc/history/`, plan against build to `doc/design/deviations.md`, unbuilt work to
+  reader does not need to use the thing (Core constructors, lemma and file names). History is left out entirely, plan against build to `doc/design/deviations.md`, unbuilt work to
   `doc/open-claims.md`, each with at most one closing pointer.
 - No parenthetical asides, inline cross-references, slogans, triads, "X, not Y", colon-led
   openers, bold lead-ins, rhetorical questions or closing summaries. Headings are noun phrases.
@@ -99,7 +96,7 @@ Four faults from this repository, rewritten:
 Prose is read cold by a second agent, who reports false claims, forward references and these
 faults, before it lands.
 
-## Lean style (the binding version; background in `doc/history/embedding-2026-11-19.md`, "Rules for writing the Lean")
+## Lean style (the binding version)
 1. Recurse structurally over plain inductive types; well-founded recursion does not unfold in
    the kernel and `decide` gets stuck.
 2. No functions that compute types where `simp` must see through them (`Env` is an inductive).

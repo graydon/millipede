@@ -85,7 +85,7 @@ against 4 with both in registers); `upper` runs 1,348 primitives a step.
 | httpd-mixed, arm64 | 161,426 | 34,119 | 29,638 | 4.73 |  |  |  |  |  |
 | httpd-mixed, rv64 | 293,951 | 30,080 | 31,050 | 9.77 |  |  |  |  |  |
 
-No program is within 2 times of `gcc -O1` on executed instructions: `upper` is nearest at 2.1 on x64 and 2.3 on arm64, `revchunks`, `frame` and `httpd` are 4 to 6 times on x64 and arm64, and `kvsrv` is 13 and 16 times. On rv64 the ratios are 5 to 29 against clang. Code is 3.6 to 12 times larger than gcc's on x64 and arm64 and 6 to 26 times larger than clang's on rv64. The script also prints hyperfine's wall-clock for the x64 images, which varies between runs and is dominated by process start. The figures of the earlier comparison are in doc/history/gcc-comparison-2026-11-26.md.
+No program is within 2 times of `gcc -O1` on executed instructions: `upper` is nearest at 2.1 on x64 and 2.3 on arm64, `revchunks`, `frame` and `httpd` are 4 to 6 times on x64 and arm64, and `kvsrv` is 13 and 16 times. On rv64 the ratios are 5 to 29 against clang. Code is 3.6 to 12 times larger than gcc's on x64 and arm64 and 6 to 26 times larger than clang's on rv64. The script also prints hyperfine's wall-clock for the x64 images, which varies between runs and is dominated by process start.
 
 ## Register allocation
 

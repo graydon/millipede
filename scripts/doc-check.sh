@@ -2,8 +2,8 @@
 # The documentation check. It only greps and runs no Lean. For now it is warn-only: it prints its
 # findings and always exits 0, and scripts/run-tests.sh runs it as a stage that never fails the
 # gate. It checks the documents README.md, doc/open-claims.md, doc/status.md, doc/roadmap.md,
-# doc/measurements.md, doc/reference/*.md, doc/design/*.md, doc/guide/*.md, doc/phases/README.md
-# and doc/history/README.md, those that exist; the rest of doc/history/ is never checked.
+# doc/measurements.md, doc/reference/*.md, doc/design/*.md, doc/guide/*.md and doc/phases/README.md,
+# those that exist.
 #
 #  (a) names: every backticked dotted Lean identifier (`Namespace.name`) and every file path cited
 #      in a checked document exists in the tree. A path is tried as written, under Millipede/,
@@ -21,9 +21,8 @@
 #      open-claims 220, measurements 150, tour 900, tutorial 500, a design file 300; the decision
 #      log design/decisions.md 400, as it only grows; design/limits.md 170, so that the limits of
 #      the claim stay short enough to read whole).
-#  (d) section references: any `§<digit>` citation outside doc/history/ draws a warning, because
-#      a citation names a file and a heading. The old numbers are mapped in
-#      doc/history/section-map.md.
+#  (d) section references: any `§<digit>` citation draws a warning, because a citation names a
+#      file and a heading.
 #  (e) surface coverage: every command or term `syntax`/`elab` token, `register_option` and
 #      attribute declared in Millipede/Meta/ is mentioned in the surface reference, which is
 #      doc/reference/surface.md and the parts it indexes (doc/reference/*.md except the glossary).
@@ -39,7 +38,7 @@ if [ "$#" -gt 0 ]; then
 else
   docs=()
   for f in README.md doc/open-claims.md doc/status.md doc/roadmap.md doc/measurements.md \
-           doc/reference/*.md doc/design/*.md doc/guide/*.md doc/phases/README.md doc/history/README.md; do
+           doc/reference/*.md doc/design/*.md doc/guide/*.md doc/phases/README.md; do
     [ -f "$f" ] && docs+=("$f")
   done
 fi
@@ -158,9 +157,8 @@ if [ -f "$surf" ]; then
 fi
 
 # (d) section-number references: citations name a file and a heading (`doc/design/obligations.md`)
-# and never a section sign and a number. Any such reference outside doc/history/ draws a warning;
-# the old numbers are mapped by doc/history/section-map.md.
-refs=$(rg -n --no-ignore -g '!doc/history/**' -g '!scratch/**' -g '!.lake/**' -g '!.claude/**' \
+# and never a section sign and a number. Any such reference draws a warning.
+refs=$(rg -n --no-ignore -g '!scratch/**' -g '!.lake/**' -g '!.claude/**' \
           -g '!.git/**' '§[0-9]' . 2>/dev/null || true)
 if [ -n "$refs" ]; then
   while IFS= read -r line; do say "section-number reference (cite the file and heading instead): ${line:0:140}"; done <<< "$refs"
