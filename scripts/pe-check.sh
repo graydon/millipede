@@ -33,7 +33,7 @@ source scripts/host.sh
 selftest=0
 [ "${1:-}" = --selftest ] && selftest=1
 
-lake build Tests.Pe >/dev/null
+mp_build Tests.Pe >/dev/null
 
 work=$(mktemp -d)
 src=$(mktemp -d)

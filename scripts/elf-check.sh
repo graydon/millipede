@@ -12,7 +12,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/host.sh
 
-lake build Tests.Elf >/dev/null
+mp_build Tests.Elf >/dev/null
 
 work=$(mktemp -d)
 src=$(mktemp -d)

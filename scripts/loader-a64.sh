@@ -16,7 +16,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/host.sh
-lake build differential >/dev/null
+mp_build differential >/dev/null
 EXE=.lake/build/bin/differential
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

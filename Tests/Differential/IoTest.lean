@@ -76,6 +76,7 @@ mp def rev16 (b : &mut ByteBuf 16) (r : UInt64) requires 1 ≤ r.toNat ∧ r.toN
 
 set_option maxHeartbeats 4000000 in
 set_option maxRecDepth 16384 in
+set_option mp.autoSafe false in
 /-- One step, which reads into the free space, reverses what came in place through a slice and
 writes it. -/
 mp def ioStep (b : &mut ByteBuf 16) : Unit := do

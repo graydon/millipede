@@ -20,6 +20,11 @@ mp_lean() {
   local so; so="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/.lake/build/lib/libmillipede_Millipede.so"
   if [ -f "$so" ]; then lake env lean --load-dynlib="$so" "$@"; else lake env lean "$@"; fi
 }
+# mp_build TARGET... builds the lake targets a script needs. scripts/run-tests.sh builds every
+# stage's targets once before it starts the stages and sets MP_BUILT, so the stages do not each run lake.
+mp_build() {
+  if [ -z "${MP_BUILT:-}" ]; then lake build "$@"; fi
+}
 # host_pick NAME... -> the first NAME on PATH, else the first NAME (so that a failure names it)
 host_pick() {
   local t

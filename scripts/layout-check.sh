@@ -14,7 +14,7 @@ cd "$(dirname "$0")/.."
 source scripts/host.sh
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-lake build Tests.Layout >/dev/null
+mp_build Tests.Layout >/dev/null
 "$CC_A64" -static -std=gnu11 -O0 -o "$tmp/c" scripts/layout-check.c
 "$CC_A64" -static -std=gnu11 -O0 -DPACKED -o "$tmp/c-packed" scripts/layout-check.c
 $RUN_A64 "$tmp/c" > "$tmp/c.txt"

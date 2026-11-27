@@ -3,8 +3,9 @@
 # each natively on a host of its architecture and under qemu elsewhere, and compares its output,
 # its access log and its exit status byte for byte with a reference written here in Python,
 # independently of the Lean specification.
-# Building Examples.Httpd.Main writes the unit file .lake/httpd.mpu with `#mp_emit`, and `mpc`
-# compiles it for both targets into .lake/httpd-x64 and .lake/httpd-a64.
+# Building Examples.Httpd.Main writes the unit file .lake/httpd.mpu with `#mp_emit`, and
+# scripts/gen-images.sh compiles it with `mpc` for both targets into .lake/httpd-x64 and
+# .lake/httpd-a64.
 #
 # The server reads requests on descriptor 0, writes responses on descriptor 1 and one log line per
 # request on descriptor 2, and exits with 0 when the peer closes or a response closes the
@@ -21,11 +22,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/host.sh
 mode="${1:-}"
-lake build mpc Examples.Httpd.Main >/dev/null
-if [ ! -f .lake/httpd.mpu ]; then mp_lean Examples/Httpd/Main.lean >/dev/null; fi
-MPC=.lake/build/bin/mpc
-"$MPC" .lake/httpd.mpu -o .lake/httpd-x64 >/dev/null
-"$MPC" --target arm64-linux .lake/httpd.mpu -o .lake/httpd-a64 >/dev/null
+mp_build mpc Examples.Httpd.Main >/dev/null
+scripts/gen-images.sh httpd
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 

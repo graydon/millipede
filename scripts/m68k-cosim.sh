@@ -17,7 +17,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/host.sh
 QEMU="${QEMU_M68K:-qemu-m68k}"
-lake build Tests.M68kCoSim >/dev/null
+mp_build Tests.M68kCoSim >/dev/null
 ulimit -c 0
 work=$(mktemp -d)
 src=$(mktemp -d)

@@ -87,7 +87,7 @@ if [ -n "${A64_LISTING:-}" ]; then
   check "$A64_LISTING"
   exit
 fi
-lake build Tests.A64 >/dev/null
+mp_build Tests.A64 >/dev/null
 if [ "${1:-}" = "--selftest" ]; then
   ok=0
   for bug in 1 2 3 4 5 6; do

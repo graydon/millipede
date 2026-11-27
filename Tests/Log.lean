@@ -95,6 +95,8 @@ private def Log.burn (s : LogSt) : Ctor [⟨Log s⟩] Ty.unit :=
 mp def Log.open (fs : &Fs) (fd : UInt64) ensures ByteBuf.Inv 16 result.buf : Log .clean :=
   { fd := fd, buf := ByteBuf.new, st := LogTok.mint .clean }
 
+set_option mp.autoSafe false in
+set_option mp.autoSpec false in
 /-- Append the bytes that `src` holds to a clean log's buffer, which makes it dirty. -/
 mp def Log.write (h : Log .clean) (src : &ByteBuf 16)
     requires ByteBuf.Inv 16 h.buf ∧ ByteBuf.Inv 16 src
@@ -110,6 +112,7 @@ mp prove Log.write.safe := by mp_auto [ByteBuf.Inv]
 
 mp prove Log.write.spec := by mp_auto [ByteBuf.Inv, vview_isFull]
 
+set_option mp.autoSafe false in
 /-- Write the buffer of a dirty log and empty it, which makes it clean. -/
 mp def Log.sync (fs : &Fs) (h : Log .dirty) requires ByteBuf.Inv 16 h.buf
     ensures result.buf.len = 0 : Log .clean := do
@@ -138,6 +141,7 @@ deriving Data
 /-- `init` receives the program's `Fs` token and keeps it in the root. -/
 mp def logInit (fs : Fs) : LogRoot := { fs := fs, inb := ByteBuf.new }
 
+set_option mp.autoSafe false in
 /-- One step: read up to 16 bytes and pass them through a log on standard output. -/
 mp def logStep (r : &mut LogRoot) : Unit := do
   r.inb.len := 0

@@ -33,16 +33,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/host.sh
-lake build Tests.FormatKVSrv Tests.KVRefine Tests.FormatGenProg Tests.FormatPtSrv >/dev/null
-if [ ! -x .lake/kvsrv-x64 ] || [ ! -x .lake/kvsrv-a64 ]; then
-  mp_lean Tests/FormatKVSrv.lean >/dev/null
-fi
-if [ ! -x .lake/batch-x64 ] || [ ! -x .lake/batch-a64 ]; then
-  mp_lean Tests/FormatGenProg.lean >/dev/null
-fi
-if [ ! -x .lake/ptsrv-x64 ] || [ ! -x .lake/ptsrv-a64 ]; then
-  mp_lean Tests/FormatPtSrv.lean >/dev/null
-fi
+mp_build Tests.FormatKVSrv Tests.KVRefine Tests.FormatGenProg Tests.FormatPtSrv >/dev/null
+scripts/gen-images.sh format
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 fail=0

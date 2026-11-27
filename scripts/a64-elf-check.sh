@@ -18,7 +18,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/host.sh
-lake build Tests.A64Obj >/dev/null
+mp_build Tests.A64Obj >/dev/null
 
 work=$(mktemp -d)
 src=$(mktemp -d)

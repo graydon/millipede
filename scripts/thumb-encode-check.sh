@@ -110,7 +110,7 @@ LEAN
   mp_lean --run "$src/ThumbEmit.lean"
 }
 
-lake build Tests.Thumb >/dev/null
+mp_build Tests.Thumb >/dev/null
 if [ "${1:-}" = "--selftest" ]; then
   ok=0
   for bug in 1 2 3 4; do

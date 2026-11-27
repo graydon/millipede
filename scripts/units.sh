@@ -8,7 +8,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/host.sh
 dir="${MP_UNITS:-.lake/units}"
-lake build Millipede >/dev/null
+# Under scripts/run-tests.sh the unit files are written once, before the stages start.
+if [ -n "${MP_BUILT:-}" ] && [ -d "$dir" ]; then exit 0; fi
+mp_build Millipede >/dev/null
 mkdir -p "$dir"
 new="$(mktemp -d "$dir.new.XXXXXX")"
 trap 'rm -rf "$new"' EXIT

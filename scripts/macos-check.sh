@@ -34,7 +34,7 @@ selftest=0
 for t in llvm-readobj llvm-objdump llvm-otool-19 python3; do
   command -v "$t" >/dev/null || { echo "macos-check: SKIPPED: $t not installed"; exit 0; }
 done
-lake build Tests.Platforms >/dev/null
+mp_build Tests.Platforms >/dev/null
 
 work=$(mktemp -d)
 src=$(mktemp -d)

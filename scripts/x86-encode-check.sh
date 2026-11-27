@@ -157,7 +157,7 @@ LEAN
   mp_lean --run "$src/X86Emit.lean"
 }
 
-lake build Tests.X86 >/dev/null
+mp_build Tests.X86 >/dev/null
 if [ "${1:-}" = "--selftest" ]; then
   ok=0
   for bug in 1 2; do

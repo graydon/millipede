@@ -20,7 +20,8 @@ RUN="$RUN_X64"; ARCH="X86-64"; LEDGER="Millipede.compile_sound (no hypotheses)"
 if [ "${MP_TARGET:-}" = arm64-linux ]; then RUN="$RUN_A64"; ARCH="AArch64"; LEDGER="Millipede.compile_sound_arm64 (no hypotheses)"; fi
 # MP_TARGET=rv64-linux runs the images under qemu-riscv64 without compressed instructions.
 if [ "${MP_TARGET:-}" = rv64-linux ]; then RUN="${QEMU_RV64:-qemu-riscv64 -cpu rv64,c=false}"; ARCH="RISC-V"; LEDGER="Millipede.compile_sound_rv64 (no hypotheses)"; fi
-lake build mpc >/dev/null
+mp_build mpc >/dev/null
+MPC=.lake/build/bin/mpc
 scripts/units.sh >/dev/null
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
@@ -28,7 +29,7 @@ fail=0
 # each line of the table: instance, expected exit status, expected stdout (a printf format)
 check() {
   local name="$1" code="$2" out="$3"
-  lake exe mpc "$name" -o "$tmp/$name" >/dev/null
+  "$MPC" "$name" -o "$tmp/$name" >/dev/null
   [ -s "$tmp/$name.ledger.txt" ] || { echo "mpc-check: $name: no ledger"; fail=1; }
   grep -q "$LEDGER" "$tmp/$name.ledger.txt" || { echo "mpc-check: $name: ledger lacks the theorem"; fail=1; }
   grep -q "^safety    : .*\.safe : p.Safe" "$tmp/$name.ledger.txt" || { echo "mpc-check: $name: ledger lacks the safety theorem"; fail=1; }
@@ -54,16 +55,16 @@ check hello 0 'hello, world\n'
 check sum 45 ''
 check ticks 3 'tick\ntick\ntick\ntick\n'
 # readcount reads its input through `read`; its exit status is the number of input bytes
-lake exe mpc readcount -o "$tmp/readcount" >/dev/null
+"$MPC" readcount -o "$tmp/readcount" >/dev/null
 grep -q "$LEDGER" "$tmp/readcount.ledger.txt" || { echo "mpc-check: readcount: ledger lacks the theorem"; fail=1; }
-if lake exe mpc nosuch -o "$tmp/x" >/dev/null 2>&1; then echo "mpc-check: unknown instance accepted"; fail=1; fi
+if "$MPC" nosuch -o "$tmp/x" >/dev/null 2>&1; then echo "mpc-check: unknown instance accepted"; fail=1; fi
 # Every instance compiles with every Core pass on, without the fallback to a shorter prefix of
 # the passes, and the ledger names the passes that ran. `--no-opt` compiles it unoptimised.
-for name in $(lake exe mpc --list | cut -f1); do
-  lake exe mpc "$name" -o "$tmp/opt-$name" >/dev/null || { echo "mpc-check: $name: refused"; fail=1; continue; }
+for name in $("$MPC" --list | cut -f1); do
+  "$MPC" "$name" -o "$tmp/opt-$name" >/dev/null || { echo "mpc-check: $name: refused"; fail=1; continue; }
   { grep -q "^optimised : " "$tmp/opt-$name.ledger.txt" && ! grep -q "^optimised : none\|FALLBACK" "$tmp/opt-$name.ledger.txt"; } ||
     { echo "mpc-check: $name: not compiled with every pass: $(grep '^optimised' "$tmp/opt-$name.ledger.txt")"; fail=1; }
-  lake exe mpc --no-opt "$name" -o "$tmp/noopt-$name" >/dev/null || { echo "mpc-check: $name --no-opt: refused"; fail=1; continue; }
+  "$MPC" --no-opt "$name" -o "$tmp/noopt-$name" >/dev/null || { echo "mpc-check: $name --no-opt: refused"; fail=1; continue; }
   grep -q "^optimised : none (" "$tmp/noopt-$name.ledger.txt" || { echo "mpc-check: $name --no-opt: ledger names passes"; fail=1; }
 done
 
@@ -71,7 +72,7 @@ printf 'hello' > "$tmp/c5"; check_in readcount "$tmp/c5" 5 || fail=1
 head -c 200 /dev/urandom > "$tmp/c200"; check_in readcount "$tmp/c200" 200 || fail=1
 
 # The pool in the root: pooltally on its inputs.
-lake exe mpc pooltally -o "$tmp/pooltally" >/dev/null
+"$MPC" pooltally -o "$tmp/pooltally" >/dev/null
 readelf -h "$tmp/pooltally" | grep -q "$ARCH" || { echo "mpc-check: pooltally: not an $ARCH ELF"; fail=1; }
 readelf -lW "$tmp/pooltally" | grep -q "LOAD.*RW" || { echo "mpc-check: pooltally: no read-write data segment"; fail=1; }
 grep -q "$LEDGER" "$tmp/pooltally.ledger.txt" || { echo "mpc-check: pooltally: ledger lacks the theorem"; fail=1; }
@@ -92,7 +93,7 @@ rc=0; $RUN "$tmp/pooltally" <&- >/dev/null 2>&1 || rc=$?
 # chunk in place through a slice passed to a helper, writes it out (`write` of a slice), and
 # exits 0 at end of input. The expected output, computed here independently, is each 16-byte
 # block of the input reversed, because a regular file is read in full blocks.
-lake exe mpc revchunks -o "$tmp/revchunks" >/dev/null
+"$MPC" revchunks -o "$tmp/revchunks" >/dev/null
 grep -q "$LEDGER" "$tmp/revchunks.ledger.txt" || { echo "mpc-check: revchunks: ledger lacks the theorem"; fail=1; }
 grep -A1 "== Open claims" "$tmp/revchunks.ledger.txt" | grep -qx "none" || { echo "mpc-check: revchunks: ledger lists open claims"; fail=1; }
 revexp() { python3 -c 'import sys; d=open(sys.argv[1],"rb").read(); sys.stdout.buffer.write(b"".join(d[i:i+16][::-1] for i in range(0,len(d),16)))' "$1"; }
@@ -123,7 +124,7 @@ rc=0; $RUN "$tmp/revchunks" <&- > "$tmp/revout" 2>/dev/null || rc=$?
 sumreq() { od -An -v -tu1 "$1" | awk '{for(i=1;i<=NF;i++) s+=3*$i+3} END {print s % 256}'; }
 nq=0
 for impl in reqspool reqsbump; do
-  lake exe mpc "$impl" -o "$tmp/$impl" >/dev/null
+  "$MPC" "$impl" -o "$tmp/$impl" >/dev/null
   grep -q "$LEDGER" "$tmp/$impl.ledger.txt" || { echo "mpc-check: $impl: ledger lacks the theorem"; fail=1; }
   grep -A1 "== Open claims" "$tmp/$impl.ledger.txt" | grep -qx "none" || { echo "mpc-check: $impl: ledger lists open claims"; fail=1; }
 done

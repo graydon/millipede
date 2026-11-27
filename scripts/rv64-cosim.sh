@@ -14,7 +14,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/host.sh
 QEMU="${QEMU_RV64:-qemu-riscv64 -cpu rv64,c=false}"
-lake build Tests.RV64CoSim >/dev/null
+mp_build Tests.RV64CoSim >/dev/null
 ulimit -c 0
 work=$(mktemp -d)
 src=$(mktemp -d)

@@ -45,7 +45,7 @@ selftest=0
 # Every program is compiled with the passes of $MP_OPT (default: all) and must be accepted as
 # optimised, with no fallback to a shorter prefix of the passes (`compileRun`).
 [ "$selftest" = 0 ] && export MP_OPT_STRICT=1
-lake build differential >/dev/null
+mp_build differential >/dev/null
 EXE=".lake/build/bin/differential"
 # Constructs outside the pipeline's fragment must be refused with an error and never produce a binary.
 if [ "${1:-}" != "--selftest" ]; then $EXE refuse >/dev/null || { echo "differential: refusal test failed"; exit 1; }; fi

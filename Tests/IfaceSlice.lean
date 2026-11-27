@@ -60,10 +60,12 @@ example : ∀ (n : Nat) (A : Weigh n) (s : Slots UInt8 n) (l : UInt64),
 section
 variable (n : Nat) (hn : n < 2 ^ 32)
 
+set_option mp.autoSpec false in
 /-- The length of a slice. -/
 mp def lenW (s : &[UInt8; n]) ensures result = (Slots.bytes s s.len).length.toUInt64 : UInt64 :=
   s.len.toUInt64
 
+set_option mp.autoSpec false in
 /-- The first byte of a slice, or 0. -/
 mp def firstW (s : &[UInt8; n]) ensures result = ((Slots.bytes s s.len).headD 0).toUInt64 :
     UInt64 :=
@@ -105,6 +107,7 @@ mp def twoParts (s : &[UInt8; n]) (k : usize) requires k ≤ s.len
   let b := A.weigh (&s[k...<s.len])
   a +% b
 
+set_option mp.autoSpec false in
 /-- Fills the first `k` cells with `v` and weighs the whole slice. -/
 mp def fillWeigh (s : &mut [UInt8; n]) (k : usize) (v : UInt8) requires k ≤ s.len
     ensures result = A.w (Slots.bytes s' s.len) : UInt64 := do
@@ -164,6 +167,7 @@ deriving Data
 def tallyF (t : Tally) (l : List UInt8) : Tally :=
   { parts := t.parts + 1, bytes := t.bytes + l.length.toUInt64 }
 
+set_option mp.autoSpec false in
 mp def tallyStep (t : Tally) (x : &[UInt8; 16]) ensures result = tallyF t (Slots.bytes x x.len) :
     Tally :=
   { parts := t.parts +% 1, bytes := t.bytes +% x.len.toUInt64 }
@@ -199,6 +203,7 @@ mp extern noreturn "exit" wExit (code : UInt64) : UInt64
 section
 variable (A : Weigh 16)
 
+set_option mp.autoSafe false in
 /-- Reads up to 16 bytes and exits with `a + 16 * c` modulo 256, where `a` weighs the bytes in
 two parts at 1 and `c` weighs them after the first is set to 5. It exits with 0 at the end of
 input and with 1 when fewer than two bytes arrive. -/

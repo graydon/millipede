@@ -16,7 +16,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/host.sh
 QEMU="${QEMU_ARM:-qemu-arm -cpu cortex-m3}"
-lake build Tests.ThumbCoSim >/dev/null
+mp_build Tests.ThumbCoSim >/dev/null
 ulimit -c 0
 work=$(mktemp -d)
 src=$(mktemp -d)

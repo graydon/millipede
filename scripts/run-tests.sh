@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # The script-level tests that scripts/check.sh runs. Each subsystem appends its line to `stages`.
-# The stages are independent. What they build is built first by one lake process, so that no two
-# lake builds race in the tree; then they run concurrently, each into its own log. The logs are
-# printed in order with each stage's wall time, and the script fails if any stage failed.
+# The stages are independent. What they build is built first by one lake process, which also
+# writes the unit files of scripts/units.sh and the images of scripts/gen-images.sh, and MP_BUILT
+# tells the stages that this is done, so no stage runs lake. Then the stages run concurrently, each
+# into its own log. The logs are printed in order with each stage's wall time, and the script fails
+# if any stage failed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/host.sh
@@ -84,9 +86,17 @@ stages=(
   "scripts/scale-check.sh --selftest"
   "scripts/modules-check.sh"   # a program of three modules compiled one at a time, rebuilt after edits, both targets
   "scripts/modules-check.sh --selftest"
+  "scripts/httpd-check.sh"   # the HTTP server of Examples/Httpd against a reference, both targets
+  "scripts/httpd-check.sh --selftest"
 )
-lake build differential cosim a64cosim mpc Tests.Elf Tests.X64 Tests.A64 Tests.RV64 Tests.RV64CoSim Tests.RV32 Tests.RV32CoSim Tests.Thumb Tests.ThumbCoSim Tests.X86 Tests.X86CoSim Tests.M68k Tests.M68kCoSim Tests.Layout Tests.A64Obj Tests.Pe Tests.MachO Tests.Platforms Tests.FormatKVSrv Tests.ElfRelEmit Tests.UnitFile Tests.Scale Tests.Sep.C >/dev/null
+lake build Millipede differential cosim a64cosim mpc Examples.Httpd.Main Tests.Elf Tests.X64 Tests.A64 \
+  Tests.RV64 Tests.RV64CoSim Tests.RV32 Tests.RV32CoSim Tests.Thumb Tests.ThumbCoSim Tests.X86 \
+  Tests.X86CoSim Tests.M68k Tests.M68kCoSim Tests.Layout Tests.A64Obj Tests.Pe Tests.MachO \
+  Tests.Platforms Tests.FormatKVSrv Tests.KVRefine Tests.FormatGenProg Tests.FormatPtSrv \
+  Tests.ElfRelEmit Tests.UnitFile Tests.Scale Tests.Sep.C >/dev/null
 scripts/units.sh >/dev/null
+scripts/gen-images.sh format httpd
+export MP_BUILT=1
 logs="$(mktemp -d)"
 trap 'rm -rf "$logs"' EXIT
 pids=()
@@ -105,10 +115,3 @@ for k in "${!stages[@]}"; do
   [ "$rc" = 0 ] || fail=1
 done
 if [ "$fail" != 0 ]; then echo "run-tests: a stage failed"; exit 1; fi
-# The HTTP server of Examples/Httpd against a reference, on both targets. Its build is the longest
-# of the stages, so it runs last, after every other stage has passed.
-for st in "scripts/httpd-check.sh" "scripts/httpd-check.sh --selftest"; do
-  s=$(date +%s); rc=0; $st || rc=$?
-  echo "== $st ($(( $(date +%s) - s ))s, exit $rc)"
-  [ "$rc" = 0 ] || { echo "run-tests: a stage failed"; exit 1; }
-done

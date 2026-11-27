@@ -84,6 +84,7 @@ deriving Data
 
 instance : Inhabited Arena := ⟨⟨0, Slots.empty 4, 0⟩⟩
 
+set_option mp.autoSafe false in
 /-- The cell's `Slots` lies behind an array element, where occupancy is not tracked. -/
 mp def deepAt (o0 : Outer) (i k : usize)
     requires i < 2 ∧ (o0.xs[i.toNat]!).cells.isFull k = true : Outer := do

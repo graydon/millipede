@@ -55,6 +55,7 @@ mp def sumToks (a : Arr UInt8 64) (len : UInt64) requires len ≤ 64 : UInt64 :=
     pos := e +% 1
   sum
 
+set_option mp.autoSafe false in
 /-- Byte arithmetic and bitwise operations, which wrap modulo 2^8, comparisons and conversions. -/
 mp def bops (a : UInt8) (b : UInt8) : UInt8 :=
   let c := a +% b *% 3 -% 1
@@ -111,6 +112,7 @@ structure T where
 deriving Data, Inhabited
 
 mp def tInit : T := { buf := Vector.replicate 64 49, len := 10, out := 0 }
+set_option mp.autoSafe false in
 mp def tStep (t : &mut T) : Unit := do
   let l := t.len % 65
   let v := sumToks t.buf l

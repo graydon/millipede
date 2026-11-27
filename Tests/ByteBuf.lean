@@ -27,6 +27,7 @@ open Millipede Millipede.Lib
 
 mp extern noreturn "exit" bbExit (code : UInt64) : UInt64
 
+set_option mp.autoSafe false in
 /-- One step of `cat` through the buffer. -/
 mp def catStep (b : &mut ByteBuf 16) : Unit := do
   b.len := 0

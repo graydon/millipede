@@ -21,7 +21,7 @@ trap 'rm -rf "$work" "$src"' EXIT
 if [ -n "${X64_LISTING:-}" ]; then
   cp "$X64_LISTING" "$work/listing.tsv"
 else
-  lake build Tests.X64 >/dev/null
+  mp_build Tests.X64 >/dev/null
   cat > "$src/X64Emit.lean" <<'LEAN'
 import Tests.X64
 def main : IO Unit := Millipede.X64.Tests.printListing

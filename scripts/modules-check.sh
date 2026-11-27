@@ -34,7 +34,7 @@ cd "$(dirname "$0")/.."
 . scripts/host.sh
 selftest=0
 [ "${1:-}" = "--selftest" ] && selftest=1
-lake build mpc Tests.Sep.C >/dev/null
+mp_build mpc Tests.Sep.C >/dev/null
 lp="$(lake env printenv LEAN_PATH)"
 lean="$(lake env which lean)"
 T="$(mktemp -d)"

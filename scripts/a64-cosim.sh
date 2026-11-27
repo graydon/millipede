@@ -24,7 +24,7 @@ N="${A64_COSIM_N:-20000}"
 source scripts/host.sh
 echo "a64-cosim: seed $SEED${RUN_A64:+, under $RUN_A64}"
 if [ -n "$RUN_A64" ]; then export A64_COSIM_SP_ALIGN=0; fi
-lake build a64cosim >/dev/null
+mp_build a64cosim >/dev/null
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 "$CC_A64" -static -O1 -fno-stack-protector -o "$tmp/run" Tests/A64CoSim/harness.c Tests/A64CoSim/stub.S

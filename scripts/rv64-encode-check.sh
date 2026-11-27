@@ -86,7 +86,7 @@ LEAN
   mp_lean --run "$src/RV64Emit.lean"
 }
 
-lake build Tests.RV64 >/dev/null
+mp_build Tests.RV64 >/dev/null
 if [ "${1:-}" = "--selftest" ]; then
   ok=0
   for bug in 1 2 3 4 5 6; do

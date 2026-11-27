@@ -27,7 +27,7 @@ SEED="${1:-${COSIM_SEED:-$(date +%s)}}"
 echo "cosim: seed $SEED${RUN_X64:+, under $RUN_X64}"
 CHUNKS="${COSIM_CHUNKS:-12}"
 PER="${COSIM_PER:-200}"
-lake build cosim >/dev/null
+mp_build cosim >/dev/null
 EXE=".lake/build/bin/cosim"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT

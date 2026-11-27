@@ -25,7 +25,7 @@ A64=0; RUN="$RUN_X64"
 if [ "${MP_TARGET:-}" = arm64-linux ]; then A64=1; RUN="$RUN_A64"; fi
 JOBS="${JOBS:-8}"
 OPT="${OPT:-all}"
-lake build differential >/dev/null
+mp_build differential >/dev/null
 EXE=.lake/build/bin/differential
 export RUN EXE
 source scripts/difflib.sh

@@ -28,7 +28,7 @@ source scripts/host.sh
 selftest=0
 [ "${1:-}" = "--selftest" ] && selftest=1
 
-lake build Tests.ElfRelEmit >/dev/null
+mp_build Tests.ElfRelEmit >/dev/null
 
 work=$(mktemp -d)
 src=$(mktemp -d)

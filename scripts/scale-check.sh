@@ -18,7 +18,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/host.sh
 mode="${1:-}"
-lake build mpc Tests.Scale >/dev/null
+mp_build mpc Tests.Scale >/dev/null
 [ -s .lake/test-scale.mpu ] && [ -s .lake/test-scale.expect ] || mp_lean Tests/Scale.lean >/dev/null
 MPC=.lake/build/bin/mpc
 # A compile that runs longer than WALL seconds of wall-clock time is killed and counts as refused,

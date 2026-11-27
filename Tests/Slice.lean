@@ -86,6 +86,8 @@ example : (ByteBuf.append.exp 16 (by decide)).memOk = true := by decide
 
 /-! ## A caller's contract from the helpers' contracts -/
 
+set_option mp.autoSafe false in
+set_option mp.autoSpec false in
 /-- Fills a slice twice, passing the view on whole to the helper. The contract and the
 obligations follow from the callee's contract, since the first call keeps the cells below the
 length full. -/

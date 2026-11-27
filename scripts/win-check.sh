@@ -29,7 +29,7 @@ selftest=0
 for t in llvm-readobj llvm-objdump; do
   command -v "$t" >/dev/null || { echo "win-check: SKIPPED: $t not installed (Debian package llvm)"; exit 0; }
 done
-lake build Tests.Platforms differential >/dev/null
+mp_build Tests.Platforms differential >/dev/null
 
 work=$(mktemp -d)
 src=$(mktemp -d)

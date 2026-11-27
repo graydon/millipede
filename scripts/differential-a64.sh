@@ -13,14 +13,14 @@
 # Exit status 0 means every function passed, or in the self-test every mutant was caught.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/host.sh
 JOBS="${JOBS:-8}"
 selftest=0
 [ "${1:-}" = "--selftest" ] && selftest=1
-lake build differential >/dev/null
+mp_build differential >/dev/null
 EXE=".lake/build/bin/differential"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-source scripts/host.sh
 RUN="$RUN_A64"        # run images
 QCOUNT="$QEMU_A64"    # count instructions (cost programs)
 export RUN EXE

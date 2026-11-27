@@ -14,7 +14,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/host.sh
 mode="${1:-}"
-lake build mpc Millipede Tests.UnitFile >/dev/null
+mp_build mpc Millipede Tests.UnitFile >/dev/null
 if [ ! -s .lake/test-unitfile-prog.mpu ] || [ ! -x .lake/test-unitfile-prog-x64 ] ||
    [ ! -x .lake/test-unitfile-prog-a64 ]; then
   mp_lean Tests/UnitFile.lean >/dev/null

@@ -27,7 +27,7 @@ cd "$(dirname "$0")/.."
 selftest=0
 [ "${1:-}" = "--selftest" ] && selftest=1
 source scripts/host.sh
-lake build mpc differential >/dev/null
+mp_build mpc differential >/dev/null
 scripts/units.sh >/dev/null
 MPC=.lake/build/bin/mpc
 EXE=.lake/build/bin/differential

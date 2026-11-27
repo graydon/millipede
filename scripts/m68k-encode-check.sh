@@ -108,7 +108,7 @@ LEAN
   mp_lean --run "$src/M68kEmit.lean"
 }
 
-lake build Tests.M68k >/dev/null
+mp_build Tests.M68k >/dev/null
 if [ "${1:-}" = "--selftest" ]; then
   ok=0
   for bug in 1 2 3 4; do
