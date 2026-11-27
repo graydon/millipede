@@ -163,7 +163,8 @@ theorem compile_ok {T : Tgt} {o : Compile.Options} {s : Src} {sigs : String → 
     ∃ imps ps, importSigs s sigs = .ok imps ∧
       passes T o (imps.toArray[·]?) imps.length s.lin = .ok ps ∧ out.imports = imps ∧
       out.exports = expsOf imps.length s.lin s.mems ps ps.pot.get ∧
-      emit T s imps ps out.exports = .ok ((out.fobjs, out.dobj), out.calls) ∧ T.guard = true := by
+      emit T s imps ps out.exports = .ok ((out.fobjs, out.dobj), out.calls) ∧ T.guard = true ∧
+      out.mem = s.top.map (·.2.2) := by
   simp only [compile] at h
   cases hg : T.guard
   case false => simp [hg] at h; cases h
@@ -175,7 +176,7 @@ theorem compile_ok {T : Tgt} {o : Compile.Options} {s : Src} {sigs : String → 
   obtain ⟨ps, hp, h⟩ := Link.bind_ok h
   obtain ⟨r, hr, h⟩ := Link.bind_ok h
   cases h
-  exact ⟨imps, ps, hi, hp, rfl, rfl, hr, rfl⟩
+  exact ⟨imps, ps, hi, hp, rfl, rfl, hr, rfl, rfl⟩
 
 end Millipede.Mod
 

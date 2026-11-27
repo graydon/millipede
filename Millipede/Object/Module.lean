@@ -45,9 +45,12 @@ its module exports, modules that import from one another in a cycle, a number of
 other than one, and modules compiled for another target or with other options. It orders the
 modules so that each comes after those it imports from, computes the stack bound from the frames
 and calls of every function, which needs no recompiling, and marks the functions that the entry
-reaches through calls. It links the object of each marked function and each module's object of
-buffers with Millipede's linker, so a function that nothing calls takes no space in the
-executable, and writes the executable.
+reaches through calls. It sizes the data region from the memory needs that the modules export,
+because the module that holds the entry records that size as a form over the entry's call sites,
+each naming a callee whose memory need enters at the site's offset. It links the object of each
+marked function, each module's object of buffers and an object of its own that holds the data
+region with Millipede's linker, so a function that nothing calls takes no space in the executable,
+and writes the executable.
 -/
 
 namespace Millipede.Mod
@@ -108,15 +111,16 @@ deriving Repr, Inhabited, DecidableEq
 functions in table form, the table names of the functions outside the module that they call, in
 the order of their names, and the modules the imports belong to. A call names import `g` by `g`
 and the module's own function `j` by the number of imports plus `j`. The module that holds the
-entry function has `top`, which gives the main statement, its frame and the size of the data
-region, and `info`; the entry function then comes after the module's other functions. -/
+entry function has `top`, which gives the main statement, its frame and the data region's size
+as a form over the main statement's call sites, which names each callee by its table name, and
+`info`; the entry function then comes after the module's other functions. -/
 structure Src where
   prog : String
   name : String
   fns : List Flat.Tab.Fn
   imports : List String
   deps : List String
-  top : Option (Flat.Tab.Stmt × Nat × Nat)
+  top : Option (Flat.Tab.Stmt × Nat × MemForm)
   info : Option Info
 deriving Repr, Inhabited, DecidableEq
 
@@ -132,25 +136,31 @@ def Src.lin (s : Src) : List Lin.Fn :=
     | none => []
 
 /-- The memory needs of the module's Lin functions, in the order of `Src.lin`: each function's of
-the table, and the data region's size for the entry function. -/
+the table, and zero for the entry function, which no function calls. -/
 def Src.mems (s : Src) : List Nat :=
   s.fns.map (·.mem) ++
     match s.top with
-    | some (_, _, M) => [M]
+    | some _ => [0]
     | none => []
+
+/-- The names of the module's Lin functions, each with its memory need. -/
+def Src.memList (s : Src) : List (String × Nat) := (s.lin.map (·.name)).zip s.mems
+
+/-- The data region's size that the form `f` gives, where `mems` maps a function's name to its
+memory need. -/
+def regionOf (mems : Std.HashMap String Nat) (f : MemForm) : Nat := f.eval fun n => mems.getD n 0
 
 /-- A compiled module: its objects and what the linker and the compiles of other modules read.
 `fobjs` holds one object for each of the module's functions, in order, and `dobj` the module's
-constant buffers and, in the module that holds the entry, the data region, so the linker can leave
-out the object of a function that nothing calls.
-`mem` is the data region's size in the module that holds the entry, `imports` the signatures it
+constant buffers, so the linker can leave out the object of a function that nothing calls.
+`mem` is the data region's size as a form in the module that holds the entry, `imports` the signatures it
 was compiled against, `exports` those of its own functions, in order, and `calls` the table names
 of the callees of each of its functions. `opts` names the target and the backend options. -/
 structure Out where
   prog : String
   name : String
   opts : String
-  mem : Option Nat
+  mem : Option MemForm
   imports : List Sig
   exports : List Sig
   calls : List (List String)
@@ -524,15 +534,17 @@ def asmPart (T : Tgt) (mod : String) (fwd : String → String) (part : Asm.Prog 
     throw s!"module {mod}: two functions or buffers would get one name"
   pure (obj.rename fwd)
 
-/-- The part of a module that holds its constant buffers `data` and, in the module that holds the
-entry, the data region. -/
-def dataPart {A : Asm.Arch} (s : Src) (data : List (String × List UInt8)) : Asm.Prog A :=
-  { funs := [], data, main := 0,
-    bss := match s.top with | some (_, _, M) => [(Sel.memSym, M)] | none => [] }
+/-- The part of a module that holds its constant buffers `data`. -/
+def dataPart {A : Asm.Arch} (data : List (String × List UInt8)) : Asm.Prog A :=
+  { funs := [], data, main := 0, bss := [] }
+
+/-- The part that holds the data region of `M` bytes, which the link adds. -/
+def regionPart {A : Asm.Arch} (M : Nat) : Asm.Prog A :=
+  { funs := [], data := [], main := 0, bss := [(Sel.memSym, M)] }
 
 /-- Selects, checks the budget of and assembles the functions of module `s` after its passes `ps`,
 against the imported signatures `imps`, into one object for each function and one for the
-module's buffers and data region, each exporting every name it defines, and names the callees of
+module's buffers, each exporting every name it defines, and names the callees of
 each function, where `exps` are the module's exports. -/
 def emit (T : Tgt) (s : Src) (imps : List Sig) (ps : Passes) (exps : List Sig) :
     Except String ((List Obj × Obj) × List (List String)) := do
@@ -562,7 +574,7 @@ def emit (T : Tgt) (s : Src) (imps : List Sig) (ps : Passes) (exps : List Sig) :
   let names := (imps.map (·.name) ++ exps.map (·.name)).toArray
   let fwd := fwdName s.name base names
   let fobjs ← sel.mapM fun r => asmPart T s.name fwd { funs := [r.1], data := [], main := 0, bss := [] }
-  let dobj ← asmPart T s.name fwd (dataPart s (sel.flatMap (·.2)))
+  let dobj ← asmPart T s.name fwd (dataPart (sel.flatMap (·.2)))
   let nameAt := fun g => names[g]?.getD ""
   pure ((fobjs, dobj), ps.p.map fun fn => (callees fn).map nameAt)
 
@@ -580,7 +592,7 @@ def compile (T : Tgt) (o : Compile.Options) (s : Src) (sigs : String → Option 
   let exps := expsOf imps.length s.lin s.mems ps ps.pot.get
   let ((fobjs, dobj), calls) ← emit T s imps ps exps
   pure { prog := s.prog, name := s.name, opts := T.opts,
-         mem := s.top.map fun (_, _, M) => M,
+         mem := s.top.map (·.2.2),
          imports := imps, exports := exps, calls, fobjs, dobj, info := s.info }
 
 /-! ## Linking -/
@@ -653,6 +665,13 @@ each module's object of buffers. -/
 def keptObjs (kept : String → Bool) (ms : List Out) : List Obj :=
   ms.flatMap fun m => m.fobjs.filter (fun o => o.symbols.any fun sy => kept sy.name) ++ [m.dobj]
 
+/-- The memory needs of the functions of the modules `ms`, by name. -/
+def memsOf (ms : List Out) : Std.HashMap String Nat :=
+  mapOfList ((ms.flatMap (·.exports)).map fun s => (s.name, s.memNeed))
+
+/-- The form of the data region's size of the modules `ms`, from the module that holds the entry. -/
+def formOf (ms : List Out) : Option MemForm := (ms.flatMap (·.mem.toList)).getLast?
+
 /-- Links the compiled modules `ms` for target `T`, as the module documentation describes, and
 returns the image. The modules are linked in the given order when each comes after the modules it
 imports from, and otherwise in an order in which they do. -/
@@ -682,7 +701,13 @@ def linkImage (T : Tgt) (ms : List Out) : Except String Image := do
   let fc := fcOf fns
   let keep := reachFc fc main
   unless keepFcOk fc keep main do throw "link: a function calls one that comes after it"
-  let objs := keptObjs (keptName fns keep) oms
+  -- the data region, sized by the memory needs that the modules export
+  let mems := memsOf oms
+  let some form := formOf oms | throw "link: no module holds the entry function"
+  unless form.sites.all (mems.contains ·.2) do
+    throw "link: the data region's size names a function that no module exports"
+  let region ← Asm.assembleObj T.asm [Sel.memSym] (regionPart (regionOf mems form))
+  let objs := keptObjs (keptName fns keep) oms ++ [region]
   unless Link.namesNodup (objs.flatMap fun o => o.symbols.map (·.name)) do
     throw "link: two objects define one name"
   let stack := stackOf (T.target.φ.words T.k T.c) fc main

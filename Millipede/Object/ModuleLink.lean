@@ -23,10 +23,12 @@ theorem linkImage_ok {T : Tgt} {ms : List Out} {img : Image} (h : linkImage T ms
     (inOrder ms (fun n => ((mapOfList (expList ms))[n]?).map (·.1)) = true →
       ∃ main, (idxOf (fnsOf ms))[entrySym]? = some main ∧
         keepFcOk (fcOf (fnsOf ms)) (reachFc (fcOf (fnsOf ms)) main) main = true ∧
-        ((keptObjs (keptName (fnsOf ms) (reachFc (fcOf (fnsOf ms)) main)) ms).flatMap
+        ∃ form region, formOf ms = some form ∧
+        Asm.assembleObj T.asm [Sel.memSym] (regionPart (regionOf (memsOf ms) form)) = .ok region ∧
+        ((keptObjs (keptName (fnsOf ms) (reachFc (fcOf (fnsOf ms)) main)) ms ++ [region]).flatMap
           fun o => o.symbols.map (·.name)).Nodup ∧
         Link.link (T.linkCfg entrySym (stackOf (T.target.φ.words T.k T.c) (fcOf (fnsOf ms)) main))
-          (keptObjs (keptName (fnsOf ms) (reachFc (fcOf (fnsOf ms)) main)) ms) = .ok img) := by
+          (keptObjs (keptName (fnsOf ms) (reachFc (fcOf (fnsOf ms)) main)) ms ++ [region]) = .ok img) := by
   unfold linkImage at h
   simp only at h
   split at h
@@ -53,11 +55,20 @@ theorem linkImage_ok {T : Tgt} {ms : List Out} {img : Image} (h : linkImage T ms
     by_cases hk : keepFcOk (fcOf (fnsOf ms)) (reachFc (fcOf (fnsOf ms)) main) main = true
     case neg => rw [ite_eq_right_of_eq_false _ _ (eq_false hk)] at h; cases h
     rw [ite_eq_left_of_eq_true _ _ (eq_true hk)] at h
+    split at h
+    case h_2 => cases h
+    rename_i form hform
+    by_cases hs : (form.sites.all fun x => (memsOf ms).contains x.2) = true
+    case neg => rw [ite_eq_right_of_eq_false _ _ (eq_false hs)] at h; cases h
+    rw [ite_eq_left_of_eq_true _ _ (eq_true hs)] at h
+    split at h
+    case h_1 => cases h
+    rename_i region hr
     by_cases hob : Link.namesNodup ((keptObjs (keptName (fnsOf ms) (reachFc (fcOf (fnsOf ms)) main))
-      ms).flatMap fun o => o.symbols.map (·.name)) = true
+      ms ++ [region]).flatMap fun o => o.symbols.map (·.name)) = true
     case neg => rw [ite_eq_right_of_eq_false _ _ (eq_false hob)] at h; cases h
     rw [ite_eq_left_of_eq_true _ _ (eq_true hob)] at h
-    exact ⟨hk, by simpa [Link.namesNodup] using hob, h⟩
+    exact ⟨hk, form, region, hform, hr, by simpa [Link.namesNodup] using hob, h⟩
   · cases h
 
 /-! ## Lookups by name -/
@@ -289,12 +300,56 @@ theorem Run.main_lt (R : Run T o srcs outs pss) {s : Src} (hlast : srcs.getLast?
   have := R.main_succ hlast ht
   omega
 
-/-- The data region of the program the modules make together is that of the last module, when it
-holds the entry. -/
-theorem combined_mem {s : Src} (hlast : srcs.getLast? = some s) {mn : Flat.Tab.Stmt} {fr M : Nat}
-    (ht : s.top = some (mn, fr, M)) : (combined srcs).1.mem = M := by
-  obtain ⟨ys, rfl⟩ := List.getLast?_eq_some_iff.1 hlast
-  simp [combined, ht]
+theorem expsOf_mems {base : Nat} {own : List Lin.Fn} {mems : List Nat} {ps : Passes}
+    {N : Sel.Cert} (hq : ps.q.length = own.length) (hp : ps.p.length = own.length)
+    (hm : mems.length = own.length) :
+    (expsOf base own mems ps N).map (fun sg => (sg.name, sg.memNeed)) = (own.map (·.name)).zip mems := by
+  simp only [expsOf, List.map_map]
+  apply List.ext_getElem?
+  intro j
+  simp only [List.getElem?_map, List.getElem?_zipIdx, Option.map_map]
+  cases h1 : own[j]? with
+  | none => simp [List.zip, List.getElem?_zipWith, h1]
+  | some f =>
+    have hj := (List.getElem?_eq_some_iff.1 h1).1
+    simp [List.zip, List.getElem?_zipWith, h1, List.getElem?_eq_getElem (show j < ps.q.length by omega),
+      List.getElem?_eq_getElem (show j < ps.p.length by omega),
+      List.getElem?_eq_getElem (show j < mems.length by omega)]
+
+theorem Src.mems_length (s : Src) : s.mems.length = s.lin.length := by
+  simp only [Src.mems, Src.lin, List.length_append, List.length_map]
+  cases s.top <;> simp
+
+/-- The memory needs that the link reads from the modules are those of the modules' functions. -/
+theorem Run.memsOf_eq (R : Run T o srcs outs pss) :
+    memsOf outs = mapOfList (srcs.flatMap Src.memList) := by
+  unfold memsOf
+  rw [List.map_flatMap]
+  congr 1
+  refine flatMap_congr2 outs srcs R.hOuts.length fun m out s ho hs => ?_
+  obtain ⟨ps, hp⟩ : ∃ ps, pss[m]? = some ps :=
+    ⟨_, List.getElem?_eq_getElem (by rw [R.pss_len]; exact (List.getElem?_eq_some_iff.1 hs).1)⟩
+  have M := R.run m s out ps hs ho hp
+  have L := (PassFacts.of M.passes).lengths
+  rw [M.exports]
+  exact expsOf_mems L.2.1 L.2.2.1 s.mems_length
+
+/-- The form of the data region's size that the link reads is the one the program the modules
+make together evaluates. -/
+theorem Run.formOf_eq (R : Run T o srcs outs pss) :
+    formOf outs = (srcs.flatMap fun s => (s.top.map (·.2.2)).toList).getLast? := by
+  unfold formOf
+  congr 1
+  refine flatMap_congr2 outs srcs R.hOuts.length fun m out s ho hs => ?_
+  obtain ⟨ps, hp⟩ : ∃ ps, pss[m]? = some ps :=
+    ⟨_, List.getElem?_eq_getElem (by rw [R.pss_len]; exact (List.getElem?_eq_some_iff.1 hs).1)⟩
+  rw [(R.run m s out ps hs ho hp).mem]
+
+/-- The data region that the link sizes is that of the program the modules make together. -/
+theorem Run.combined_mem (R : Run T o srcs outs pss) {f : MemForm} (hf : formOf outs = some f) :
+    (combined srcs).1.mem = regionOf (memsOf outs) f := by
+  rw [R.formOf_eq] at hf
+  simp only [combined, hf, R.memsOf_eq]
 
 /-- An object that `asmPart` made is the part renamed by the renaming, assembled. -/
 theorem asmPart_ren {ren : (String → String) → T.arch.SInstr → T.arch.SInstr} (RL : RenLaws T.asm ren)
@@ -329,17 +384,18 @@ theorem Run.objectsKept (R : Run T o srcs outs pss)
     (hd : ∀ d ∈ A.data, ∃ m s out ps sel, ModSel T srcs outs pss m s out ps sel ∧
       ∃ r ∈ sel, ∃ e ∈ r.2, (ρ d.1, d.2) = (fwdOf s out e.1, e.2))
     (hb : A.bss = [(Sel.memSym, (combined srcs).1.mem)]) (hmem : ρ Sel.memSym = Sel.memSym)
-    {s : Src} (hlast : srcs.getLast? = some s) (ht : s.top.isSome = true)
-    (hnames : ((keptObjs kept outs).flatMap fun o => o.symbols.map (·.name)).Nodup) :
-    Asm.ObjectsOf T.asm (renP ren ρ A) (keptObjs kept outs) := by
+    {region : Obj} {ex : List String}
+    (hr : Asm.assembleObj T.asm ex (regionPart (combined srcs).1.mem) = .ok region)
+    (hnames : ((keptObjs kept outs ++ [region]).flatMap fun o => o.symbols.map (·.name)).Nodup) :
+    Asm.ObjectsOf T.asm (renP ren ρ A) (keptObjs kept outs ++ [region]) := by
   have hdobj : ∀ m s out ps sel, ModSel T srcs outs pss m s out ps sel →
-      ∃ j, Asm.PartObj T.asm (keptObjs kept outs)
-        (renP ren (fwdOf s out) (dataPart s (sel.flatMap (·.2)))) j out.dobj := by
+      ∃ j, Asm.PartObj T.asm (keptObjs kept outs ++ [region])
+        (renP ren (fwdOf s out) (dataPart (sel.flatMap (·.2)))) j out.dobj := by
     intro m s out ps sel ⟨hs, ho, hp, hsel⟩
     obtain ⟨sel', hsel', -, hdo, -⟩ := (R.run m s out ps hs ho hp).emit_inv
     rw [hsel] at hsel'; cases hsel'
-    have hm : out.dobj ∈ keptObjs kept outs :=
-      List.mem_flatMap.2 ⟨out, List.mem_of_getElem? ho, by simp⟩
+    have hm : out.dobj ∈ keptObjs kept outs ++ [region] :=
+      List.mem_append_left _ (List.mem_flatMap.2 ⟨out, List.mem_of_getElem? ho, by simp⟩)
     obtain ⟨j, hj⟩ := List.mem_iff_getElem?.1 hm
     exact ⟨j, hj, (asmPart_ren RL hdo).1⟩
   refine ⟨fun f hf' => ?_, fun d hd' => ?_, fun b hb' => ?_, hnames⟩
@@ -356,8 +412,8 @@ theorem Run.objectsKept (R : Run T o srcs outs pss)
     obtain ⟨hasm, hsym⟩ := asmPart_ren RL hro
     have hname : ρ f.name = fwdOf s out r.1.name := by
       have := congrArg Asm.Fn.name he; simpa [renFn] using this
-    have hm : ob ∈ keptObjs kept outs := by
-      refine List.mem_flatMap.2 ⟨out, List.mem_of_getElem? ho, List.mem_append_left _ ?_⟩
+    have hm : ob ∈ keptObjs kept outs ++ [region] := by
+      refine List.mem_append_left _ (List.mem_flatMap.2 ⟨out, List.mem_of_getElem? ho, List.mem_append_left _ ?_⟩)
       refine List.mem_filter.2 ⟨List.mem_of_getElem? hob, List.any_eq_true.2 ?_⟩
       have : fwdOf s out r.1.name ∈ ob.symbols.map (·.name) := by
         rw [hsym]; simp [Asm.Prog.defNames]
@@ -374,13 +430,8 @@ theorem Run.objectsKept (R : Run T o srcs outs pss)
     exact ⟨e, ⟨r, hr, he⟩, rfl⟩
   · simp only [renP, hb, List.map_cons, List.map_nil, hmem, List.mem_singleton] at hb'
     subst hb'
-    have hs : srcs[srcs.length - 1]? = some s := by rw [← List.getLast?_eq_getElem?]; exact hlast
-    obtain ⟨out, ps, ho, hp, M, -⟩ := R.at hs
-    obtain ⟨sel, hsel, -⟩ := M.emit_inv
-    obtain ⟨⟨mn, fr, Mm⟩, htop⟩ := Option.isSome_iff_exists.1 ht
-    obtain ⟨j, hj⟩ := hdobj _ _ out ps sel ⟨hs, ho, hp, hsel⟩
-    refine ⟨_, j, out.dobj, hj, ?_⟩
-    simp [renP, dataPart, htop, combined_mem hlast htop]
+    refine ⟨_, (keptObjs kept outs).length, region, ⟨by simp, _, hr⟩, ?_⟩
+    simp [regionPart]
 
 end
 

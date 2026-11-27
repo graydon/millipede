@@ -215,3 +215,145 @@ theorem memNeedT_spec (T : FnTable) (hT : T.Coh) : ∀ {Γ : List Ty} {t : Ty} (
 end Flat
 
 end Millipede
+
+namespace Millipede
+
+/-! ## The memory need as a form over the call sites
+
+`Exp.memNeed` is built from constants by `+` and `max`, and a call site enters it through its
+callee's memory need, the bytes from the callee's base pointer that the callee and its own callees
+use. Because `c + max a b = max (c + a) (c + b)`, the memory need is the largest of a call-free
+constant and, for each call site, the site's offset plus its callee's memory need. `MemForm`
+records that constant and the sites, each with the callee's name, so a linker that knows each
+callee's memory need evaluates the form without the callees' bodies. -/
+
+/-- A memory need as a form over call sites: `base`, the bytes needed apart from the calls, and
+for each call site the offset at which its callee's memory need enters and the callee's name. -/
+structure MemForm where
+  base : Nat
+  sites : List (Nat × String)
+deriving Repr, Inhabited, DecidableEq
+
+namespace MemForm
+
+/-- The largest of `b` and each site's offset plus the value `val` gives its callee. -/
+def sitesMax (val : String → Nat) : List (Nat × String) → Nat → Nat
+  | [], b => b
+  | (o, n) :: l, b => max (o + val n) (sitesMax val l b)
+
+/-- The memory need that the form gives when `val` gives each callee's memory need. -/
+def eval (val : String → Nat) (f : MemForm) : Nat := sitesMax val f.sites f.base
+
+/-- The form of a constant need. -/
+def const (c : Nat) : MemForm := ⟨c, []⟩
+
+/-- The form of one call site at offset zero. -/
+def site (n : String) : MemForm := ⟨0, [(0, n)]⟩
+
+/-- The form `f` with `k` added to its value. -/
+def shift (k : Nat) (f : MemForm) : MemForm := ⟨k + f.base, f.sites.map fun (o, n) => (k + o, n)⟩
+
+/-- The form of the larger of two needs. -/
+def union (a b : MemForm) : MemForm := ⟨max a.base b.base, a.sites ++ b.sites⟩
+
+/-- The form of the larger of `c` and the need of `f`. -/
+def atLeast (c : Nat) (f : MemForm) : MemForm := ⟨max c f.base, f.sites⟩
+
+variable (val : String → Nat)
+
+theorem sitesMax_mono (l : List (Nat × String)) (b : Nat) : b ≤ sitesMax val l b := by
+  induction l with
+  | nil => exact Nat.le_refl _
+  | cons x l ih => simp only [sitesMax]; omega
+
+theorem sitesMax_max (l : List (Nat × String)) (b c : Nat) :
+    sitesMax val l (max b c) = max (sitesMax val l b) c := by
+  induction l with
+  | nil => rfl
+  | cons x l ih => simp only [sitesMax, ih]; omega
+
+@[simp] theorem eval_const (c : Nat) : (const c).eval val = c := rfl
+
+@[simp] theorem eval_site (n : String) : (site n).eval val = val n := by
+  simp [eval, site, sitesMax]
+
+@[simp] theorem eval_shift (k : Nat) (f : MemForm) : (shift k f).eval val = k + f.eval val := by
+  obtain ⟨b, l⟩ := f
+  simp only [eval, shift]
+  induction l with
+  | nil => rfl
+  | cons x l ih => simp only [List.map_cons, sitesMax, ih]; omega
+
+@[simp] theorem eval_union (a b : MemForm) : (union a b).eval val = max (a.eval val) (b.eval val) := by
+  obtain ⟨ba, la⟩ := a
+  obtain ⟨bb, lb⟩ := b
+  simp only [eval, union]
+  induction la with
+  | nil =>
+    simp only [List.nil_append, sitesMax]
+    rw [Nat.max_comm, sitesMax_max, Nat.max_comm]
+  | cons x l ih => simp only [List.cons_append, sitesMax, ih]; omega
+
+@[simp] theorem eval_atLeast (c : Nat) (f : MemForm) : (atLeast c f).eval val = max c (f.eval val) := by
+  simp only [eval, atLeast]
+  rw [Nat.max_comm, sitesMax_max, Nat.max_comm]
+
+end MemForm
+
+/-- The memory need of a term as a form over its call sites, which does not enter callee
+bodies. A call's site has offset zero, and a call by reference adds the need of its rest. -/
+def Exp.memForm : {Γ : List Ty} → {t : Ty} → Exp Γ t → MemForm
+  | _, _, .let_ (s := s) e₁ e₂ => .shift s.size (.union e₁.memForm e₂.memForm)
+  | _, _, .ite _ e₁ e₂ => .union e₁.memForm e₂.memForm
+  | _, _, .call name _ _ => .site name
+  | _, _, .match_ (ε := ε) (α := α) _ eE eO =>
+    .shift (Ty.result ε α).size (.union (.shift ε.size eE.memForm) (.shift α.size eO.memForm))
+  | _, _, .extMut _ _ k => .shift 8 k.memForm
+  | _, _, .assign (t := t) _ _ k => .atLeast t.size k.memForm
+  | _, _, .case (t := t) (p := pt) (q := qt) _ _ eP eQ =>
+    .shift t.size (.union (.shift pt.size eP.memForm) (.shift qt.size eQ.memForm))
+  | _, _, .put (t := t) _ _ _ k => .atLeast t.size k.memForm
+  | _, _, .take (t := t) (dflt := _) _ _ k => .shift t.size k.memForm
+  | _, _, .borrowShr (u := u) p body k => .shift (p.slotW + u.size) (.union body.memForm k.memForm)
+  | _, _, .borrowMut (u := u) p body k => .shift (p.slotW + u.size) (.union body.memForm k.memForm)
+  | _, _, .callRef (r := r) name _ body args k =>
+    .union (.site name) (.shift (args.frame (Flat.callConv body args) + r.size) k.memForm)
+  | _, _, .loop (s := s) _ _ _ c body k =>
+    .shift s.size (.union (.shift (17 + s.size) (.union c.memForm body.memForm)) k.memForm)
+  | _, _, _ => .const 0
+
+/-- `val` gives the callee of every call site of the term its memory need, the bytes from the
+callee's base pointer that the callee and its own callees use. -/
+def Exp.SiteVals (val : String → Nat) : {Γ : List Ty} → {t : Ty} → Exp Γ t → Prop
+  | _, _, .let_ e₁ e₂ => e₁.SiteVals val ∧ e₂.SiteVals val
+  | _, _, .ite _ e₁ e₂ => e₁.SiteVals val ∧ e₂.SiteVals val
+  | _, _, .call (ps := ps) (r := r) name body _ => val name = Flat.ctxSize ps + r.size + body.memNeed
+  | _, _, .match_ _ eE eO => eE.SiteVals val ∧ eO.SiteVals val
+  | _, _, .extMut _ _ k => k.SiteVals val
+  | _, _, .assign _ _ k => k.SiteVals val
+  | _, _, .case _ _ eP eQ => eP.SiteVals val ∧ eQ.SiteVals val
+  | _, _, .put _ _ _ k => k.SiteVals val
+  | _, _, .take (dflt := _) _ _ k => k.SiteVals val
+  | _, _, .borrowShr _ body k => body.SiteVals val ∧ k.SiteVals val
+  | _, _, .borrowMut _ body k => body.SiteVals val ∧ k.SiteVals val
+  | _, _, .callRef (r := r) name _ body args k =>
+    val name = args.frame (Flat.callConv body args) + r.size + body.memNeed ∧ k.SiteVals val
+  | _, _, .loop _ _ _ c body k => c.SiteVals val ∧ body.SiteVals val ∧ k.SiteVals val
+  | _, _, _ => True
+
+/-- The form of a term gives its memory need when `val` gives each callee's. -/
+theorem Exp.memForm_eval (val : String → Nat) {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
+    e.SiteVals val → e.memForm.eval val = e.memNeed := by
+  induction e <;> intro h <;>
+    simp_all [Exp.memForm, Exp.SiteVals, Exp.memNeed] <;> omega
+
+/-- The data region's size of a program as a form over the call sites of `init` and `step`. -/
+def Program.memForm (p : Program) : MemForm :=
+  .shift p.State.size (.union p.init.memForm (.shift p.stepTmp p.step.memForm))
+
+/-- The form of a program gives `Program.memBytes` when `val` gives each callee's memory need. -/
+theorem Program.memForm_eval (val : String → Nat) (p : Program) (hi : p.init.SiteVals val)
+    (hs : p.step.SiteVals val) : p.memForm.eval val = p.memBytes := by
+  simp [Program.memForm, Program.memBytes, Exp.memForm_eval val _ hi, Exp.memForm_eval val _ hs]
+
+end Millipede

@@ -126,18 +126,19 @@ end Millipede.Mod
 namespace Millipede.Mod
 
 /-- What the compile of module `s` to `out` ran: the passes `ps` against the imported signatures,
-and the exports they give. -/
+the exports they give and the form of the data region's size that it records. -/
 structure ModRun (T : Tgt) (o : Compile.Options) (s : Src) (out : Out) (ps : Passes) : Prop where
   passes : passes T o (out.imports.toArray[·]?) out.imports.length s.lin = .ok ps
   exports : out.exports = expsOf out.imports.length s.lin s.mems ps ps.pot.get
   base : out.imports.length = s.imports.length
   emit : emit T s out.imports ps out.exports = .ok ((out.fobjs, out.dobj), out.calls)
   guard : T.guard = true
+  mem : out.mem = s.top.map (·.2.2)
 
 theorem ModRun.of_compile {T : Tgt} {o : Compile.Options} {s : Src} {sigs : String → Option Sig}
     {out : Out} (h : compile T o s sigs = .ok out) : ∃ ps, ModRun T o s out ps := by
-  obtain ⟨imps, ps, hi, hp, rfl, he, hm, hg⟩ := compile_ok h
-  exact ⟨ps, ⟨hp, he, importSigs_length hi, hm, hg⟩⟩
+  obtain ⟨imps, ps, hi, hp, rfl, he, hm, hg, hmem⟩ := compile_ok h
+  exact ⟨ps, ⟨hp, he, importSigs_length hi, hm, hg, hmem⟩⟩
 
 /-- The facts of a module's passes that the checks of the program read. -/
 structure PassFacts (T : Tgt) (o : Compile.Options) (sigs : Nat → Option Sig) (base : Nat)
@@ -353,7 +354,7 @@ theorem Run.of_compileAll {T : Tgt} {o : Compile.Options} {srcs : List Src} {out
     fun m s out g sg hs ho hg => ?_⟩
   obtain ⟨out', ho', hco⟩ := hm m s hs
   rw [ho] at ho'; cases ho'
-  obtain ⟨imps, ps, hi, -, rfl, -, -, -⟩ := compile_ok hco
+  obtain ⟨imps, ps, hi, -, rfl, -, -, -, -⟩ := compile_ok hco
   obtain ⟨n, hn, hsig⟩ := importSigs_get hi hg
   have hA := hO.agree m (by have := (List.getElem?_eq_some_iff.1 hs).1; omega) n
   rcases hA with ⟨-, h0⟩ | ⟨G, h1, h2, h3⟩

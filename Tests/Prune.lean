@@ -76,7 +76,7 @@ whether the link succeeds. -/
 def textBytes (ex : FnTable) (all : Bool) (t : Target) : Option (Nat × Bool) :=
   match Mod.Tgt.of? t {}, Compile.lowerAt Sep.C.prog with
   | some T, .ok l =>
-    match Mod.split Sep.Modular.modOfName "top" "program" ⟨"", "", [], []⟩ (Mod.withExtras [] ex l) with
+    match Mod.split Sep.Modular.modOfName "top" "program" ⟨"", "", [], []⟩ Sep.C.prog.memForm (Mod.withExtras [] ex l) with
     | .ok srcs => match Mod.compileAll T {} srcs with
       | .ok outs =>
         let fns := Mod.fnsOf outs

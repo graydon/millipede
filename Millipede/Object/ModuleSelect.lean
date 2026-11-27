@@ -141,7 +141,7 @@ theorem ModRun.emit_inv {T : Tgt} {o : Compile.Options} {s : Src} {out : Out} {p
         = .ok sel ∧
       sel.mapM (fun r => asmPart T s.name (fwdOf s out)
         { funs := [r.1], data := [], main := 0, bss := [] }) = .ok out.fobjs ∧
-      asmPart T s.name (fwdOf s out) (dataPart s (sel.flatMap (·.2))) = .ok out.dobj ∧
+      asmPart T s.name (fwdOf s out) (dataPart (sel.flatMap (·.2))) = .ok out.dobj ∧
       out.calls = ps.p.map fun fn => (callees fn).map fun g =>
         (out.imports.map (·.name) ++ out.exports.map (·.name)).toArray[g]?.getD "" := by
   have h := M.emit

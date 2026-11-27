@@ -101,11 +101,14 @@ as a separate word.
 A program can also be compiled module by module. Each Lean module that declares functions of the
 program becomes a module unit, and its backend compile reads only the signatures of the functions
 it calls in other modules. A signature holds the number of words returned, the frames before and
-after register allocation, the parameters' locations, the locations live at entry, and a bound on
-the instructions that run from the entry, rounded up so that a small change of the callee keeps it.
+after register allocation, the parameters' locations, the locations live at entry, a bound on
+the instructions that run from the entry, rounded up so that a small change of the callee keeps it,
+and the function's memory need, which is the bytes from its base pointer that it and its callees use.
 A module names other modules' functions by symbol and compiles to one object for each of its
-functions and one for its constant buffers and data region, so its objects depend only on its own
-functions and the signatures it imports. The linker checks that every module was compiled against
+functions and one for its constant buffers, so its objects depend only on its own functions and the
+signatures it imports. The top module records the entry's memory need as a constant plus the
+callees it calls at each offset, and the link evaluates that form with the memory needs the modules
+export and emits the data region itself. The linker checks that every module was compiled against
 the signatures the others export, and the compiler checks that the program the modules make
 together refines the linearized program. The link keeps only the objects of functions that the
 entry reaches, so a library function that nothing calls takes no space in the executable.

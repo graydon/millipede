@@ -177,7 +177,8 @@ theorem Run.link (R : Run T o srcs outs pss) {s : Src} (hlast : srcs.getLast? = 
         Link.link (T.linkCfg entrySym (({ (combined srcs).1 with funs := funsP srcs pss }.keepOnly
           keep).stackBytes (T.target.φ.words T.k T.c))) objs = .ok img := by
   obtain ⟨hcl, hnd, hio⟩ := linkImage_ok hli
-  obtain ⟨main, hmn, hkf, hnames, hlink⟩ := hio (R.in_order hnd)
+  obtain ⟨main, hmn, hkf, form, region, hform, hreg, hnames, hlink⟩ := hio (R.in_order hnd)
+  rw [← R.combined_mem hform] at hreg
   rw [expList_names] at hnd
   have he := R.entry_name hlast ht
   have hmain : main = (combined srcs).1.main := by
@@ -204,7 +205,7 @@ theorem Run.link (R : Run T o srcs outs pss) {s : Src} (hlast : srcs.getLast? = 
       rw [← hflat, List.getElem?_map, hsg]; rfl
     simp [keptName, idxOf_get (by rw [← hflat]; exact hnd) this]
   refine ⟨keep, hk, _, fun A' KS => ⟨R.objectsKept RL (fun f hf' => ?_) (fun d hd' => ?_)
-    (by rw [KS.bss, hb]) (by simp) hlast ht hnames, ?_, hlink⟩⟩
+    (by rw [KS.bss, hb]) (by simp) hreg hnames, ?_, hlink⟩⟩
   · obtain ⟨i, g, hki, hil, hg, hgn, hfe⟩ := KS.funs f hf'
     obtain ⟨m, s, out, ps, sel, H, r, hr, hre⟩ := hf g (List.mem_of_getElem? hg)
     refine ⟨m, s, out, ps, sel, H, r, hr, hfe.trans hre, ?_⟩

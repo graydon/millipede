@@ -17,7 +17,10 @@ another module. Each module gets the table names of the functions it calls in ot
 the order of their names, and its own functions in an order that depends only on them: a function
 comes after its callees, and otherwise the functions follow the order of their names. The calls
 are renumbered to the module's own numbers, so a module's unit depends only on its own functions
-and the names it imports.
+and the names it imports. The module of the program also gets the data region's size as a form
+over the call sites of `init` and `step`, in which each site names the table functions that the
+main statement calls under the site's callee name, so the link sizes the region from the memory
+needs that the modules export.
 
 `compileModular o mod p t` lowers `p` without Core passes, splits it, compiles the modules in
 order, each against the signatures that the modules before it export, and links them. It is the
@@ -83,11 +86,15 @@ def tableNames (fs : Array Flat.Tab.Fn) : Except String (Array String) := do
   unless seen.size == names.size do throw "modules: two functions with one name"
   return names
 
+/-- Whether `n` is a table name of the callee named `cn`: that name, or that name with a hash. -/
+def tableNameOf (cn n : String) : Bool := n == cn || n.startsWith (cn ++ "#")
+
 /-- Splits the lowered program `l`, named `prog`, into modules, where `modOf n` is the module of
 the function with table name `n` and `top` the module of the program, which holds the entry
-function. -/
-def split (modOf : String → String) (top prog : String) (info : Info) (l : Compile.Lowered) :
-    Except String (List Src) := do
+function. `form` is the program's `Program.memForm`, whose sites name callees by their names in
+Core; each site names instead every function that the main statement calls under that name. -/
+def split (modOf : String → String) (top prog : String) (info : Info) (form : MemForm)
+    (l : Compile.Lowered) : Except String (List Src) := do
   let fs := l.tab.funs.toArray
   let modArr := fs.map fun f => modOf f.name
   let _ ← tableNames fs
@@ -109,6 +116,14 @@ def split (modOf : String → String) (top prog : String) (info : Info) (l : Com
   let ord ← order names (edges.getD · [])
   unless ord.getLast? == some top do
     throw s!"modules: a function of the program's module {top} is called from another module"
+  let mainCalls := l.tab.main.calls.eraseDups
+  let mut sites : List (Nat × String) := []
+  for (o, cn) in form.sites do
+    let gs := mainCalls.filter fun g => tableNameOf cn (nameAt g)
+    if gs.isEmpty then
+      throw s!"modules: the program calls {cn}, which the main statement does not call"
+    sites := sites ++ gs.map fun g => (o, nameAt g)
+  let topForm : MemForm := { form with sites }
   let byMod : Std.HashMap String (List Nat) := (List.range n).foldr (fun i h =>
     h.insert (modAt i) (i :: h.getD (modAt i) [])) {}
   let mut out : Array Src := #[]
@@ -125,7 +140,7 @@ def split (modOf : String → String) (top prog : String) (info : Info) (l : Com
     let own := mine.map fun i => { fs[i]! with body := fs[i]!.body.mapCalls π }
     let deps := ext.foldl (fun acc g => let d := modAt g; if acc.contains d then acc else acc ++ [d]) []
     out := out.push { prog, name := m, fns := own, imports := ext.map nameAt, deps,
-                      top := if m == top then some (l.tab.main.mapCalls π, l.tab.frame, l.memBytes) else none,
+                      top := if m == top then some (l.tab.main.mapCalls π, l.tab.frame, topForm) else none,
                       info := if m == top then some info else none }
   return out.toList
 
@@ -195,6 +210,12 @@ def Entry.info (e : Entry) : Mod.Info :=
   { desc := e.desc, safeThm := e.safeThm, externs := e.externs,
     facts := targets.map fun t => let f := e.facts t; (t.name, f.stack, f.cost0, f.cost1) }
 
+/-- The modules of entry `e` with the functions `extras` added, where `modOf` gives the module of
+each table name and `top` the module of the program. -/
+def Entry.split (e : Entry) (modOf : String → String) (top : String) (extras : FnTable := []) :
+    Except String (List Mod.Src) :=
+  (e.loweredWith extras).bind (Mod.split modOf top e.name e.info e.prog.memForm)
+
 /-- The assumption ledger of a program linked from the module objects `ms` for target `t` into
 `size` bytes. It names the theorem that covers module compilation and the facts of the top
 module's `Info`, and refers to the ledger of the whole-program compile for what is trusted, which
@@ -236,7 +257,7 @@ followed by the modules it calls into. It returns the number of modules. -/
 def Entry.writeModules (e : Entry) (mods : List (String × String)) (top dir : String)
     (extras : FnTable := []) : IO (Except String Nat) := do
   let m : Std.HashMap String String := mods.foldl (fun m (n, d) => m.insert n d) {}
-  match (e.loweredWith extras).bind (Mod.split (m.getD · top) top e.name e.info) with
+  match e.split (m.getD · top) top extras with
   | .error err => return .error err
   | .ok srcs =>
     IO.FS.createDirAll dir
@@ -250,11 +271,15 @@ def Entry.writeModules (e : Entry) (mods : List (String × String)) (top dir : S
 
 /-- The Lin program that the modules `srcs` make together, in their order: each module's functions
 follow those of the modules before it, a call names its callee's number in this program, the entry
-function comes last, and the data region is the top module's. With it come the numbers of the
+function comes last, and the data region's size is what the top module's form gives with the
+memory needs of the modules' functions, as the link computes it. With it come the numbers of the
 functions by name. -/
 def Mod.combined (srcs : List Src) : Lin.Prog × Std.HashMap String Nat :=
   let (funs, idx) := Mod.renumber srcs (srcs.map (·.lin))
-  ({ funs, main := funs.length - 1, mem := (srcs.filterMap fun s => s.top.map (·.2.2)).getLastD 0 },
+  ({ funs, main := funs.length - 1,
+     mem := match (srcs.flatMap fun s => (s.top.map (·.2.2)).toList).getLast? with
+       | some f => Mod.regionOf (Mod.mapOfList (srcs.flatMap Src.memList)) f
+       | none => 0 },
     idx)
 
 /-- The compiler that compiles program `p` module by module, as the driver does: it lowers the
@@ -267,7 +292,7 @@ def compileModular (o : Compile.Options) (modOf : String → String) (top : Stri
   let some T := Mod.Tgt.of? t o | throw ("compile: unsupported target " ++ t.name)
   let l ← Compile.lowerAt p
   let le := Mod.withExtras [] extras l
-  let srcs ← Mod.split modOf top "program" ⟨"", "", [], []⟩ le
+  let srcs ← Mod.split modOf top "program" ⟨"", "", [], []⟩ p.memForm le
   let names ← Mod.tableNames le.tab.funs.toArray
   let (Q, idx) := Mod.combined srcs
   let n := l.tab.funs.length

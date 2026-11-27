@@ -112,18 +112,39 @@ theorem decInfo_encInfo (i : Mod.Info) (r : List UInt8) : decInfo (encInfo i r) 
     decList_encList _ (fun x _ r => decStr_encStr x r),
     decList_encList _ (fun x _ r => decFact_encFact x r), Dec.pure]
 
-/-- The main statement, its frame and the data region. -/
-def encTop (x : Flat.Tab.Stmt × Nat × Nat) (r : List UInt8) : List UInt8 :=
-  UnitFile.encTop x.1 (encNat x.2.1 (encNat x.2.2 r))
+/-- A call site of a memory form: its offset and its callee's name. -/
+def encSite (x : Nat × String) (r : List UInt8) : List UInt8 := encNat x.1 (encStr x.2 r)
 
-/-- Reads the main statement, its frame and the data region. -/
-def decTop : Dec (Flat.Tab.Stmt × Nat × Nat) :=
-  Dec.bind UnitFile.decTop fun m => Dec.bind decNat fun f => Dec.bind decNat fun M =>
+/-- Reads a call site of a memory form. -/
+def decSite : Dec (Nat × String) :=
+  Dec.bind decNat fun o => Dec.bind decStr fun n => Dec.pure (o, n)
+
+theorem decSite_encSite (x : Nat × String) (r : List UInt8) : decSite (encSite x r) = .ok (x, r) := by
+  simp [decSite, encSite, Dec.bind, decNat_encNat, decStr_encStr, Dec.pure]
+
+/-- A memory form. -/
+def encForm (f : MemForm) (r : List UInt8) : List UInt8 := encNat f.base (encList encSite f.sites r)
+
+/-- Reads a memory form. -/
+def decForm : Dec MemForm :=
+  Dec.bind decNat fun base => Dec.bind (decList decSite) fun sites => Dec.pure { base, sites }
+
+theorem decForm_encForm (f : MemForm) (r : List UInt8) : decForm (encForm f r) = .ok (f, r) := by
+  simp [decForm, encForm, Dec.bind, decNat_encNat,
+    decList_encList _ (fun x _ r => decSite_encSite x r), Dec.pure]
+
+/-- The main statement, its frame and the data region's form. -/
+def encTop (x : Flat.Tab.Stmt × Nat × MemForm) (r : List UInt8) : List UInt8 :=
+  UnitFile.encTop x.1 (encNat x.2.1 (encForm x.2.2 r))
+
+/-- Reads the main statement, its frame and the data region's form. -/
+def decTop : Dec (Flat.Tab.Stmt × Nat × MemForm) :=
+  Dec.bind UnitFile.decTop fun m => Dec.bind decNat fun f => Dec.bind decForm fun M =>
   Dec.pure (m, f, M)
 
-theorem decTop_encTop (x : Flat.Tab.Stmt × Nat × Nat) (r : List UInt8) :
+theorem decTop_encTop (x : Flat.Tab.Stmt × Nat × MemForm) (r : List UInt8) :
     decTop (encTop x r) = .ok (x, r) := by
-  simp [decTop, encTop, Dec.bind, UnitFile.decTop_encTop, decNat_encNat, Dec.pure]
+  simp [decTop, encTop, Dec.bind, UnitFile.decTop_encTop, decNat_encNat, decForm_encForm, Dec.pure]
 
 /-- A module unit's fields. -/
 def encSrc (s : Mod.Src) (r : List UInt8) : List UInt8 :=
@@ -259,14 +280,14 @@ theorem decObj_encObj (o : Obj) (r : List UInt8) : decObj (encObj o r) = .ok (o,
 
 /-- A compiled module's fields. -/
 def encOut (m : Mod.Out) (r : List UInt8) : List UInt8 :=
-  encStr m.prog (encStr m.name (encStr m.opts (encOpt encNat m.mem
+  encStr m.prog (encStr m.name (encStr m.opts (encOpt encForm m.mem
     (encList encSig m.imports (encList encSig m.exports (encList (encList encStr) m.calls
     (encList encObj m.fobjs (encObj m.dobj (encOpt encInfo m.info r)))))))))
 
 /-- Reads a compiled module's fields. -/
 def decOut : Dec Mod.Out :=
   Dec.bind decStr fun prog => Dec.bind decStr fun name => Dec.bind decStr fun opts =>
-  Dec.bind (decOpt decNat) fun mem =>
+  Dec.bind (decOpt decForm) fun mem =>
   Dec.bind (decList decSig) fun imports => Dec.bind (decList decSig) fun exports =>
   Dec.bind (decList (decList decStr)) fun calls => Dec.bind (decList decObj) fun fobjs =>
   Dec.bind decObj fun dobj =>
@@ -275,7 +296,7 @@ def decOut : Dec Mod.Out :=
 
 theorem decOut_encOut (m : Mod.Out) (r : List UInt8) : decOut (encOut m r) = .ok (m, r) := by
   simp [decOut, encOut, Dec.bind, decStr_encStr, decObj_encObj,
-    decOpt_encOpt _ (fun x _ r => decNat_encNat x r),
+    decOpt_encOpt _ (fun x _ r => decForm_encForm x r),
     decOpt_encOpt _ (fun x _ r => decInfo_encInfo x r),
     decList_encList _ (fun x _ r => decSig_encSig x r),
     decList_encList _ (fun x _ r => decObj_encObj x r),
@@ -285,7 +306,7 @@ theorem decOut_encOut (m : Mod.Out) (r : List UInt8) : decOut (encOut m r) = .ok
 /-! ## Files -/
 
 /-- The version of the three formats. -/
-def version : Nat := 4
+def version : Nat := 5
 
 /-- A file of kind `tag`: the magic bytes `MP`, the tag, a zero byte, the version and the value
 `enc` writes. -/

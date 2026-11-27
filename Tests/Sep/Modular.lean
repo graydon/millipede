@@ -15,7 +15,10 @@ program before it compiles the modules, and then links them. This file runs it o
 Tests/Sep/C.lean, with each function in the module named by its declaration's namespace, on both
 targets and under several settings of the options. It shows that the check refuses a numbering
 that does not renumber the program, and that the link keeps the order of compilation, in which
-each module comes after the modules it imports from, and reorders the modules otherwise.
+each module comes after the modules it imports from, and reorders the modules otherwise. The link
+sizes the data region from the modules' exported memory needs to `Program.memBytes`, and a wrong
+offset or a missing call site in the top module's form, a callee that no module exports and a
+lowered exported memory need are each refused.
 -/
 
 namespace Millipede.Tests.Sep.Modular
@@ -43,7 +46,7 @@ def modOfName (n : String) : String :=
 reversed. -/
 def orderOn (t : Target) : List Bool :=
   match Mod.Tgt.of? t {}, Compile.lowerAt C.prog with
-  | some T, .ok l => match Mod.split modOfName "top" "program" ⟨"", "", [], []⟩ l with
+  | some T, .ok l => match Mod.split modOfName "top" "program" ⟨"", "", [], []⟩ C.prog.memForm l with
     | .ok srcs => match Mod.compileAll T {} srcs with
       | .ok outs =>
         let ok := fun ms : List Mod.Out =>
@@ -61,7 +64,7 @@ def orderOn (t : Target) : List Bool :=
 def parts : Option (Lin.Prog × Lin.Prog × (Nat → Nat)) :=
   match Compile.lowerAt C.prog with
   | .error _ => none
-  | .ok l => match Mod.split modOfName "top" "program" ⟨"", "", [], []⟩ l, Mod.tableNames l.tab.funs.toArray with
+  | .ok l => match Mod.split modOfName "top" "program" ⟨"", "", [], []⟩ C.prog.memForm l, Mod.tableNames l.tab.funs.toArray with
     | .ok srcs, .ok names =>
       let (Q, idx) := Mod.combined srcs
       let π := fun i => if i < l.tab.funs.length then idx.getD (names[i]?.getD "") 0
@@ -77,5 +80,74 @@ def parts : Option (Lin.Prog × Lin.Prog × (Nat → Nat)) :=
     (Lin.Renum.check P Q π, Lin.Renum.check P Q (π · + 1),
       Lin.Renum.check P Q fun i => if i = 0 then π 1 else if i = 1 then π 0 else π i)
   | none => (false, true, true)
+
+/-- The lowered program, its modules and their compiles for target `t`. -/
+def mods (t : Target) : Option (Compile.Lowered × List Mod.Src × List Mod.Out) :=
+  match Mod.Tgt.of? t {}, Compile.lowerAt C.prog with
+  | some T, .ok l => match Mod.split modOfName "top" "program" ⟨"", "", [], []⟩ C.prog.memForm l with
+    | .ok srcs => match Mod.compileAll T {} srcs with
+      | .ok outs => some (l, srcs, outs)
+      | .error _ => none
+    | .error _ => none
+  | _, _ => none
+
+/-- The data region's size that the link computes from the modules' exported memory needs, and
+`Program.memBytes`. -/
+def regions (t : Target) : Option (Nat × Nat) := do
+  let (l, _, outs) ← mods t
+  let f ← Mod.formOf outs
+  pure (Mod.regionOf (Mod.memsOf outs) f, l.memBytes)
+
+-- The link's data region is the program's on both targets, and the form has call sites at nonzero
+-- offsets.
+/-- info: [true, true] -/
+#guard_msgs in
+#eval [x64Linux, arm64Linux].map fun t => match regions t, mods t with
+  | some (a, b), some (_, _, outs) =>
+    a == b && b > 0 && ((Mod.formOf outs).map fun (f : MemForm) => f.sites.any (·.1 > 0)).getD false
+  | _, _ => false
+
+/-- The modules `srcs` with the form `f` of the top module changed by `g`. -/
+def withForm (g : MemForm → MemForm) (srcs : List Mod.Src) : List Mod.Src :=
+  srcs.map fun s => { s with top := s.top.map fun (m, fr, f) => (m, fr, g f) }
+
+/-- The form with every call site at offset zero. -/
+def zeroOffsets (f : MemForm) : MemForm := { f with sites := f.sites.map fun (_, n) => (0, n) }
+
+/-- The form without its call sites at a nonzero offset. -/
+def dropSites (f : MemForm) : MemForm := { f with sites := f.sites.filter (·.1 == 0) }
+
+-- A wrong offset or a missing call site in the top module's form gives a data region smaller than
+-- the program's, and the check of `compileModular` refuses the program the modules make together.
+/-- info: [(true, false, true), (true, false, true)] -/
+#guard_msgs in
+#eval [zeroOffsets, dropSites].map fun g => match parts, Compile.lowerAt C.prog with
+  | some (P, _, π), .ok l =>
+    match Mod.split modOfName "top" "program" ⟨"", "", [], []⟩ C.prog.memForm l with
+    | .ok srcs =>
+      let Q' := (Mod.combined (withForm g srcs)).1
+      (Lin.Renum.check P (Mod.combined srcs).1 π, Lin.Renum.check P Q' π, decide (Q'.mem < P.mem))
+    | .error _ => (false, true, false)
+  | _, _ => (false, true, false)
+
+/-- The modules `outs` with the top module's form changed by `g`. -/
+def outsWithForm (g : MemForm → MemForm) (outs : List Mod.Out) : List Mod.Out :=
+  outs.map fun m => { m with mem := m.mem.map g }
+
+/-- The modules `outs` with the memory need of every exported function lowered by one byte. -/
+def lowerNeeds (outs : List Mod.Out) : List Mod.Out :=
+  outs.map fun m => if m.mem.isSome then m else
+    { m with exports := m.exports.map fun s => { s with memNeed := s.memNeed - 1 } }
+
+-- The link refuses a form that names a function no module exports, and a module whose exported
+-- memory needs are smaller than those its callers were compiled against.
+/-- info: [[true, false, false], [true, false, false]] -/
+#guard_msgs in
+#eval [x64Linux, arm64Linux].map fun t => match Mod.Tgt.of? t {}, mods t with
+  | some T, some (_, _, outs) =>
+    [(Mod.link T outs).toBool,
+     (Mod.link T (outsWithForm (fun f => { f with sites := (0, "nosuch") :: f.sites }) outs)).toBool,
+     (Mod.link T (lowerNeeds outs)).toBool]
+  | _, _ => []
 
 end Millipede.Tests.Sep.Modular
