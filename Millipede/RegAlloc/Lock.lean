@@ -8,9 +8,10 @@ public import Millipede.Compile.Lin
 # Refinements of Lin programs
 
 A refinement `Lock P P' k c` is a relation of Lin states under which `P'` takes at most one step
-for each step of `P`, with the same world and clock. The relation carries an index, which must
-decrease on a step of `P` that `P'` matches with none, so `P'` cannot fall behind forever; a
-lock-step refinement (`LockStep`), in which `P'` always takes one step, has the index `Unit`. A
+for each step of `P`, with the same world, and the step of `P'` advances its clock no more than
+the step of `P` advances `P`'s. The relation carries an index, which must decrease on a step of
+`P` that `P'` matches with none, so `P'` cannot fall behind forever; a lock-step refinement
+(`LockStep`), in which `P'` always takes one step with an equal clock, has the index `Unit`. A
 refinement also preserves the reactor boundary, makes the stack bound no larger when `P'`'s frames
 are counted in the words of a selection with `k` preserved and `c` caller-saved register locations
 (`Sel.frameW`, a caller-saved location has no word), and keeps well-formedness. The Lin-to-Lin
@@ -155,8 +156,9 @@ theorem stackBytes_le_of {φ φ' : FrameModel} {P P' : Prog} (hmain : P'.main = 
 /-! ## Refinements -/
 
 /-- A refinement of Lin program `P` by `P'`. It is an indexed relation of states that holds
-initially and is preserved by every step, which `P'` matches with one step or, when the index
-decreases, with none, with equal worlds and clocks. It maps a reactor-step boundary, which is the
+initially and is preserved by every step, which `P'` matches with one step that advances its clock
+no more than the step of `P` advances `P`'s, or, when the index decreases, with none. Related states
+have equal worlds. It maps a reactor-step boundary, which is the
 reactor loop's `jz` on a non-zero constant with an empty stack, to one, and keeps
 well-formedness. It makes the stack bound no larger when `P'`'s frames are counted in the words of
 a selection with `k` preserved and `c` caller-saved register locations (`Sel.frameW`). -/
@@ -167,9 +169,9 @@ structure Lock (P P' : Prog) (k c : Nat) where
   R : Idx → Lin.State → Lin.State → Prop
   init : ∃ i, R i P.init P'.init
   step : ∀ {κ ω i s t s'}, R i s t → Lin.step κ P ω s = some s' →
-    (∃ j t', Lin.step κ P' ω t = some t' ∧ R j s' t') ∨ (∃ j, lt j i ∧ R j s' t)
+    (∃ j t', Lin.step κ P' ω t = some t' ∧ R j s' t' ∧ t'.clock + s.clock ≤ t.clock + s'.clock) ∨
+      (∃ j, lt j i ∧ R j s' t)
   world : ∀ {i s t}, R i s t → t.world = s.world
-  clock : ∀ {i s t}, R i s t → t.clock = s.clock
   boundary : ∀ {i s t}, R i s t → s.stack = [] →
     (∃ fn l, P.funs[s.fn]? = some fn ∧ fn.code[s.pc]? = some (.jz (.imm 1) l)) →
     t.stack = [] ∧ ∃ fn l, P'.funs[t.fn]? = some fn ∧ fn.code[t.pc]? = some (.jz (.imm 1) l)
@@ -198,9 +200,9 @@ def LockStep.lock {P P' : Prog} {k c : Nat} (L : LockStep P P' k c) : Lock P P' 
   ltWf := ⟨fun _ => ⟨_, fun _ h => h.elim⟩⟩
   R _ := L.R
   init := ⟨(), L.init⟩
-  step h hs := let ⟨t', ht, hR⟩ := L.step h hs; .inl ⟨(), t', ht, hR⟩
+  step h hs := let ⟨t', ht, hR⟩ := L.step h hs
+    .inl ⟨(), t', ht, hR, by rw [L.clock hR, L.clock h]; omega⟩
   world := L.world
-  clock := L.clock
   boundary := L.boundary
   stackBytes := L.stackBytes
   wf := L.wf
@@ -243,7 +245,6 @@ def weaken (L : Lock Q Q' k c) {k' c' : Nat} (h : ∀ F, Sel.frameW k' c' F ≤ 
   init := L.init
   step := L.step
   world := L.world
-  clock := L.clock
   boundary := L.boundary
   stackBytes φ := Nat.le_trans (Sel.stackBytes_mono (φ₁ := φ.words k' c') (φ₂ := φ.words k c)
     (fun F => φ.mono (h F)) Q') (L.stackBytes φ)
@@ -262,13 +263,12 @@ def trans {Q'' : Prog} (L₁ : Lock Q Q' 0 0) (L₂ : Lock Q' Q'' k c) : Lock Q 
   init := let ⟨i₁, h₁⟩ := L₁.init; let ⟨i₂, h₂⟩ := L₂.init; ⟨(i₂, i₁), _, h₁, h₂⟩
   step {_ _ i _ _ _} h hs := by
     obtain ⟨t, h₁, h₂⟩ := h
-    rcases L₁.step h₁ hs with ⟨j₁, t', ht, h₁'⟩ | ⟨j₁, hlt, h₁'⟩
-    · rcases L₂.step h₂ ht with ⟨j₂, u', hu, h₂'⟩ | ⟨j₂, hlt, h₂'⟩
-      · exact .inl ⟨(j₂, j₁), u', hu, t', h₁', h₂'⟩
+    rcases L₁.step h₁ hs with ⟨j₁, t', ht, h₁', hc₁⟩ | ⟨j₁, hlt, h₁'⟩
+    · rcases L₂.step h₂ ht with ⟨j₂, u', hu, h₂', hc₂⟩ | ⟨j₂, hlt, h₂'⟩
+      · exact .inl ⟨(j₂, j₁), u', hu, ⟨t', h₁', h₂'⟩, by omega⟩
       · exact .inr ⟨(j₂, j₁), Prod.Lex.left _ _ hlt, t', h₁', h₂'⟩
     · exact .inr ⟨(i.1, j₁), Prod.Lex.right _ hlt, t, h₁', h₂⟩
   world h := by obtain ⟨t, h₁, h₂⟩ := h; rw [L₂.world h₂, L₁.world h₁]
-  clock h := by obtain ⟨t, h₁, h₂⟩ := h; rw [L₂.clock h₂, L₁.clock h₁]
   boundary h h1 h2 := by
     obtain ⟨t, h₁, h₂⟩ := h
     obtain ⟨ht1, ht2⟩ := L₁.boundary h₁ h1 h2
@@ -289,13 +289,13 @@ def sim (κ : CostModel) (ω : Oracle) : FwdSim (Lin.sem κ Q) (Lin.sem κ Q') �
   factor := 1
   events_eq {_ s t} h := by show s.world.events = t.world.events; rw [L.world h]
   step {_ s t s'} hR hs := by
-    rcases L.step hR hs with ⟨j, t', ht, hR'⟩ | ⟨j, hlt, hR'⟩
+    rcases L.step hR hs with ⟨j, t', ht, hR', hc⟩ | ⟨j, hlt, hR'⟩
     · refine ⟨j, t', 1, Sem.run_one ht, hR', Or.inl Nat.one_pos, ?_⟩
       show t'.clock + 1 * s.clock ≤ t.clock + 1 * s'.clock
-      rw [L.clock hR', L.clock hR]; omega
+      omega
     · refine ⟨j, t, 0, rfl, hR', Or.inr hlt, ?_⟩
       show t.clock + 1 * s.clock ≤ t.clock + 1 * s'.clock
-      rw [← L.clock hR', ← L.clock hR]; omega
+      have := (Lin.step_mono κ Q ω s s' hs).2; omega
 
 theorem neverStuck (L : Lock Q Q' k c) (κ : CostModel) (ω : Oracle) (hs : (Lin.sem κ Q).NeverStuck ω Q.init) :
     (Lin.sem κ Q').NeverStuck ω Q'.init :=

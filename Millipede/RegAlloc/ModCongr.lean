@@ -37,28 +37,31 @@ namespace Branch
 
 variable {π : Nat → Nat}
 
-theorem reaches_ren (code : Nat → Option Instr) (F : List Fact) (k : Taken) :
-    ∀ (fuel l l' : Nat),
-      reaches (fun l => (code l).map (Instr.ren π)) F k fuel l l' = reaches code F k fuel l l'
-  | 0, _, _ => rfl
-  | fuel + 1, l, l' => by
-    simp only [reaches]
+theorem walk_ren (code : Nat → Option Instr) :
+    ∀ (fuel : Nat) (F : List Fact) (k : Taken) (l l' : Nat),
+      walk (fun l => (code l).map (Instr.ren π)) F k fuel l l' = walk code F k fuel l l'
+  | 0, _, _, _, _ => rfl
+  | fuel + 1, F, k, l, l' => by
+    simp only [walk]
     cases code l with
     | none => rfl
     | some i =>
-      cases i <;> simp only [Option.map_some, Instr.ren, reaches_ren code F k fuel]
-      all_goals rfl
+      cases i <;> simp only [Option.map_some, Instr.ren, walk_ren code fuel]
 
-theorem instrRw_ren {code : Nat → Option Instr} {F : List Fact} {pc : Nat} {ins ins' : Instr}
-    (h : instrRw code F pc ins ins' = true) :
-    instrRw (fun l => (code l).map (Instr.ren π)) F pc (ins.ren π) (ins'.ren π) = true := by
-  unfold instrRw at h ⊢
-  rw [Bool.or_eq_true] at h ⊢
-  rcases h with h | h
-  · left; simp only [beq_iff_eq] at h ⊢; rw [h]
-  · right
-    cases ins <;> cases ins' <;> simp_all [Instr.ren, reaches_ren]
-    obtain ⟨⟨⟨rfl, -⟩, -⟩, h⟩ := h; exact h
+theorem reaches_ren (code : Nat → Option Instr) (G : Nat → List Fact) (F : List Fact) (k : Taken)
+    (fuel l l' : Nat) :
+    reaches (fun l => (code l).map (Instr.ren π)) G F k fuel l l' = reaches code G F k fuel l l' := by
+  simp only [reaches, walk_ren]
+
+theorem instrRw_ren {code : Nat → Option Instr} {G : Nat → List Fact} {pc : Nat} {ins ins' : Instr}
+    (h : instrRw code G pc ins ins' = true) :
+    instrRw (fun l => (code l).map (Instr.ren π)) G pc (ins.ren π) (ins'.ren π) = true := by
+  cases ins <;> cases ins' <;> simp_all [instrRw, Instr.ren, reaches_ren]
+  obtain ⟨⟨⟨rfl, -⟩, -⟩, h⟩ := h; exact h
+
+theorem clean_ren {F : List Fact} {ret : List Flat.Operand} {ins : Instr} :
+    clean F ret (ins.ren π) = clean F ret ins := by
+  cases ins <;> rfl
 
 theorem succOk_ren {FS FS' : Array (Array (List Fact))} {i j pc : Nat} {ins' : Instr}
     (hrow : ∀ l, factsOf FS' j l = factsOf FS i l) :
@@ -81,9 +84,9 @@ theorem fnOk_ren {FS FS' : Array (Array (List Fact))} {i j : Nat} {fn fn' : Lin.
   simp only [Lin.Fn.renN]
   refine all2_map_imp (Instr.ren π) (fun pc a b hab => ?_) 0 fn.code fn'.code hall
   simp only [Bool.and_eq_true] at hab ⊢
-  refine ⟨?_, by rw [succOkN_ren hrow]; exact hab.2⟩
-  rw [hrow]
-  have := instrRw_ren (π := π) hab.1
+  refine ⟨⟨?_, by rw [clean_ren, hrow]; exact hab.1.2⟩, by rw [succOkN_ren hrow]; exact hab.2⟩
+  rw [show factsOf FS' j = factsOf FS i from funext hrow]
+  have := instrRw_ren (π := π) hab.1.1
   simpa only [List.getElem?_map] using this
 
 end Branch

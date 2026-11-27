@@ -35,21 +35,32 @@ a `jz` on a slot that holds 1 exactly when slot `z` is not 0 into a `jz` on `z`,
 a byte store of a slot masked to its low byte into a store of the unmasked operand, which writes
 the same byte.
 
-A jump whose target is a jump sure to be taken goes to that jump's target instead. A jump is sure
+A jump whose target starts a path the original code is sure to take goes to the end of that path
+instead. The path passes jumps sure to be taken, ticks, moves and binary operations. A jump is sure
 to be taken when it is a `jmp`, when it is a `jz` on a slot known to be 0, or when the edge it is
 reached by tells that its condition fails: the taken edge of `jcmp cs` tells that not every
-comparison of `cs` holds, and so that a slot with the condition `cs` is 0.
+comparison of `cs` holds, and so that a slot with the condition `cs` is 0. A move on the path
+tracks facts as it does when it runs, so the `jz` that tests a flag set to 0 on the false arm of a
+conjunction is sure to be taken, and a failed test of the conjunction jumps straight past the join.
+
+The rewritten program does not run the moves it skips, so their destinations may hold other values
+there. A fact `stale x` marks such a slot `x`, which the rewritten program may not read until it
+writes it again, and it may not call or make an extern call while any slot is stale. The pass
+first threads past moves, and threads only past ticks and jumps when that leaves a stale slot that
+is read.
 
 The facts are those that hold on every path to a position, computed by iteration from the
 function's entry, where nothing is known, and they are validated by a checker, as the allocation
-is. The checker requires the facts of every successor to follow from those of the instruction
-(`transfer`) unless the position is never reached, the facts at entry and after a call to be
-empty, and each rewritten instruction to be one of the rewrites above of the original, or the
-original with a jump's target replaced by a position the source reaches from it by jumps sure to
-be taken (`reaches`). When it accepts, the rewritten program steps as the original from every
-state in which the facts hold, except that after a threaded jump the source takes the jumps it
-skipped while the rewritten program waits (`step_sync`). The pass is therefore a refinement whose
-index counts those jumps (`lockOfCheck`).
+is. A slot is stale at a position when it is stale on some edge into it. The checker requires the
+facts of every successor to follow from those of the instruction (`transfer`, `follows`) unless the
+position is never reached, the facts at entry and after a call to be empty, each rewritten
+instruction to read no stale slot, and each to be one of the rewrites above of the original, or
+the original with a jump's target replaced by the end of a path the source is sure to take from it
+(`reaches`). When it accepts, the rewritten program steps as the original from every state in
+which the facts hold and that agrees with it off the stale slots, except that after a threaded jump
+the source runs the path it skipped while the rewritten program waits (`step_sync`). The rewritten
+program's clock then falls behind, by the ticks of the path. The pass is therefore a refinement
+whose index counts the steps of those paths (`lockOfCheck`).
 -/
 
 namespace Millipede.RegAlloc
@@ -72,6 +83,9 @@ inductive Fact where
   /-- The position is never reached, which is what the pass knows of code that no edge from the
   entry reaches. -/
   | never
+  /-- The rewritten program's slot `x` may differ from the original's, which is not a fact about
+  the original's frame and so holds in every frame. -/
+  | stale (x : Nat)
 deriving DecidableEq, Repr
 
 /-- Whether a fact holds in frame `f`. -/
@@ -81,6 +95,7 @@ def Fact.holds (f : Frame) : Fact → Bool
   | .copy x y => f x == f y
   | .val x op a b => f x == op.eval (a.eval f) (b.eval f)
   | .never => false
+  | .stale _ => true
 
 /-- Whether a fact mentions slot `y`, as its subject or in an operand. -/
 def Fact.mentions (y : Nat) : Fact → Bool
@@ -89,6 +104,12 @@ def Fact.mentions (y : Nat) : Fact → Bool
   | .copy x z => x == y || z == y
   | .val x _ a b => x == y || a == .slot y || b == .slot y
   | .never => false
+  | .stale x => x == y
+
+/-- Whether a fact is a `stale` one. -/
+def Fact.isStale : Fact → Bool
+  | .stale _ => true
+  | _ => false
 
 /-- The four comparisons, whose value is always 1 or 0. -/
 def isCmp : BinOp → Bool
@@ -254,6 +275,12 @@ inductive Taken where
   | zero (x : Nat)
   | fails (cs : List Cmp)
 
+/-- What a taken edge still tells after slot `x` is written. -/
+def Taken.kill (x : Nat) : Taken → Taken
+  | .zero y => if y = x then .none else .zero y
+  | .fails cs => if (Cmp.ops cs).contains (.slot x) then .none else .fails cs
+  | .none => .none
+
 /-- What the taken edge of instruction `ins` tells. -/
 def Taken.of : Instr → Taken
   | .jz (.slot x) _ => .zero x
@@ -273,67 +300,121 @@ def Taken.fails' (F : List Fact) (cs : List Cmp) : Taken → Bool
   | .zero x => F.contains (.cond x cs)
   | .none => false
 
-/-- Whether a jump to `l` may go to `l'` instead, on a taken edge `k` with the facts `F`: `l'` is
-`l`, or the instruction `code l` at `l` is a jump sure to be taken, to a position from which `l'`
-is so reached, at most `fuel` jumps deep. -/
-def reaches (code : Nat → Option Instr) (F : List Fact) (k : Taken) : Nat → Nat → Nat → Bool
-  | 0, l, l' => l == l'
-  | fuel + 1, l, l' => l == l' || match code l with
-    | some (.jmp l₂) => reaches code F k fuel l₂ l'
-    | some (.jz (.slot y) l₂) => k.zeroes F y && reaches code F k fuel l₂ l'
-    | some (.jcmp cs l₂) => k.fails' F cs && reaches code F k fuel l₂ l'
-    | _ => false
+/-- The facts after skipping instruction `ins`, which writes slot `x`: those after `ins`, and that
+`x` is stale, since the rewritten program does not write it. -/
+def skipFacts (F : List Fact) (ins : Instr) (x : Nat) : List Fact := transfer F ins ++ [.stale x]
 
-/-- How many jumps deep a jump may be threaded. -/
-abbrev fuel : Nat := 8
+/-- The facts on arrival at `l'` of the path from `l` that the original code `code` takes, on a
+taken edge `k` with the facts `F`, through at most `fuel` instructions: jumps sure to be taken,
+ticks, and moves and binary operations, whose destinations become stale. -/
+def walk (code : Nat → Option Instr) (F : List Fact) (k : Taken) :
+    Nat → Nat → Nat → Option (List Fact)
+  | 0, l, l' => if l = l' then some F else none
+  | fuel + 1, l, l' => if l = l' then some F else
+    match code l with
+    | some (.jmp l₂) => walk code F k fuel l₂ l'
+    | some (.jz (.slot y) l₂) => if k.zeroes F y then walk code F k fuel l₂ l' else none
+    | some (.jcmp cs l₂) => if k.fails' F cs then walk code F k fuel l₂ l' else none
+    | some (.mov x a) => walk code (skipFacts F (.mov x a) x) (k.kill x) fuel (l + 1) l'
+    | some (.bin op x a b) => walk code (skipFacts F (.bin op x a b) x) (k.kill x) fuel (l + 1) l'
+    | some (.tick _) => walk code F k fuel (l + 1) l'
+    | _ => none
 
-/-- Whether `ins'` is `ins` of the code `code` at position `pc` rewritten with the facts `F`: the
-same instruction, a binary operation or store with operands replaced by known constants, a binary
-operation whose right operand is known to be its identity as a move of its left operand, a byte
-store of a value masked to its low byte as a store of the unmasked value, a `jcmp` with
-comparisons so rewritten, a `jz` on a slot with a known condition as a `jcmp` on that condition,
-or a `jz` on an operand known to be 0 or not 0 as a jump to its target or to the next position,
-where a jump may go to a position its target reaches by jumps sure to be taken. -/
-def instrRw (code : Nat → Option Instr) (F : List Fact) (pc : Nat) (ins ins' : Instr) : Bool :=
-  ins == ins' || match ins, ins' with
-    | .bin op x a b, .bin op' x' a' b' => op == op' && x == x' && opRw F a a' && opRw F b b'
-    | .bin op x a b, .mov x' a' => x == x' && opRw F a a' && idImm F op b
-    | .store w a off b, .store w' a' off' b' => w == w' && a == a' && off == off' && byteRw F w b b'
-    | .jmp l, .jmp l' => reaches code F .none fuel l l'
-    | .jz c l, .jmp l' =>
-      (isZero F c && reaches code F .none fuel l l') || (nonZero F c && l' == pc + 1)
-    | .jz c l, .jz c' l' => jzSame F c c' && reaches code F (Taken.of ins') fuel l l'
-    | .jcmp cs l, .jcmp cs' l' => cmpsRw F cs cs' && reaches code F (.fails cs') fuel l l'
-    | .jz (.slot x) l, .jcmp cs l' =>
-      !cs.isEmpty && F.contains (.cond x cs) && reaches code F (.fails cs) fuel l l'
-    | _, _ => false
+/-- The facts `H` of a position follow from the facts `G` on an edge into it: the edge is never
+taken, or every fact of `H` other than a `stale` one is one of `G` and every slot stale in `G` is
+stale in `H`. -/
+def follows (H G : List Fact) : Bool :=
+  G.contains .never || H.all (fun fa => fa.isStale || G.contains fa) && G.all (fun fa => !fa.isStale || H.contains fa)
+
+/-- Whether a jump to `l` may go to `l'` instead, on a taken edge `k` with the facts `F`, where
+`G` gives the facts of each position: the path that the original code takes from `l` reaches `l'`
+and the facts of `l'` follow from those on arrival. -/
+def reaches (code : Nat → Option Instr) (G : Nat → List Fact) (F : List Fact) (k : Taken)
+    (fuel l l' : Nat) : Bool :=
+  match walk code F k fuel l l' with
+  | some H => follows (G l') H
+  | none => false
+
+/-- How many instructions deep a jump may be threaded. -/
+abbrev fuel : Nat := 24
+
+/-- Operand `o` is a slot that the facts `F` mark stale. -/
+def staleOp (F : List Fact) : Operand → Bool
+  | .slot y => F.contains (.stale y)
+  | .imm _ => false
+
+/-- Some slot is stale in the facts `F`. -/
+def anyStale (F : List Fact) : Bool := F.any (·.isStale)
+
+/-- Instruction `ins` reads no slot that the facts `F` mark stale, where a return reads the
+returned operands `ret`, and a call or an extern call happens with no stale slot. -/
+def clean (F : List Fact) (ret : List Operand) : Instr → Bool
+  | .mov _ a | .load _ _ a _ | .jz a _ => !staleOp F a
+  | .bin _ _ a b | .store _ a _ b => !staleOp F a && !staleOp F b
+  | .jcmp cs _ => (Cmp.ops cs).all (!staleOp F ·)
+  | .jmp _ | .tick _ => true
+  | .ret => ret.all (!staleOp F ·)
+  | .call .. | .ext .. => !anyStale F
+
+/-- Whether `ins'` is `ins` of the code `code` at position `pc` rewritten with the facts `G pc`,
+where `G` gives the facts of each position: the same instruction, a binary operation or store
+with operands replaced by known constants, a binary operation whose right operand is known to be
+its identity as a move of its left operand, a byte store of a value masked to its low byte as a
+store of the unmasked value, a `jcmp` with comparisons so rewritten, a `jz` on a slot with a known
+condition as a `jcmp` on that condition, or a `jz` on an operand known to be 0 or not 0 as a jump
+to its target or to the next position. A jump may go to a position that its target reaches by
+the path of `walk`, and the facts there must follow from those on arrival. -/
+def instrRw (code : Nat → Option Instr) (G : Nat → List Fact) (pc : Nat) (ins ins' : Instr) :
+    Bool :=
+  let F := G pc
+  match ins, ins' with
+  | .bin op x a b, .bin op' x' a' b' => op == op' && x == x' && opRw F a a' && opRw F b b'
+  | .bin op x a b, .mov x' a' => x == x' && opRw F a a' && idImm F op b
+  | .store w a off b, .store w' a' off' b' => w == w' && a == a' && off == off' && byteRw F w b b'
+  | .jmp l, .jmp l' => reaches code G F .none fuel l l'
+  | .jz c l, .jmp l' =>
+    (isZero F c && reaches code G F .none fuel l l') ||
+      (nonZero F c && l' == pc + 1 && follows (G (pc + 1)) F)
+  | .jz c l, .jz c' l' => jzSame F c c' && reaches code G F (Taken.of ins') fuel l l'
+  | .jcmp cs l, .jcmp cs' l' => cmpsRw F cs cs' && reaches code G F (.fails cs') fuel l l'
+  | .jz (.slot x) l, .jcmp cs l' =>
+    !cs.isEmpty && F.contains (.cond x cs) && reaches code G F (.fails cs) fuel l l'
+  | ins, ins' => ins == ins'
 
 /-- The facts of function `i` at position `pc`, which are `[]` when absent. -/
 def factsOf (FS : Array (Array (List Fact))) (i pc : Nat) : List Fact := (FS.getD i #[]).getD pc []
 
-/-- The facts at the successors of `ins'` at position `pc` of function `i` follow from those at
-`pc`. -/
+/-- The facts on the fall-through edge of instruction `ins` with the facts `F` before it: those of
+`F`, and for a `jcmp cs`, whose comparisons then all hold, that a slot with the condition `cs`
+holds 1. -/
+def fallFacts (F : List Fact) : Instr → List Fact
+  | .jcmp cs _ => F ++ F.filterMap fun fa => match fa with
+    | .cond x cs' => if cs' = cs then some (.const x 1) else none
+    | _ => none
+  | _ => F
+
+/-- The facts at the next position after `ins'` at position `pc` of function `i` follow from those
+at `pc`, and a call returns to a position with no facts. `instrRw` checks a jump's taken edge. -/
 def succOk (FS : Array (Array (List Fact))) (i pc : Nat) (ins' : Instr) : Bool :=
   let F := factsOf FS i pc
-  let sub (l : Nat) (G : List Fact) := (factsOf FS i l).all (G.contains ·)
   match ins' with
-  | .jmp l => sub l F
-  | .jz _ l | .jcmp _ l => sub l F && sub (pc + 1) F
-  | .ret => true
-  | ins' => sub (pc + 1) (transfer F ins')
+  | .jmp _ | .ret => true
+  | .jz _ _ | .jcmp _ _ => follows (factsOf FS i (pc + 1)) (fallFacts F ins')
+  | .call .. => (factsOf FS i (pc + 1)).isEmpty
+  | ins' => follows (factsOf FS i (pc + 1)) (transfer F ins')
 
 /-- `succOk`, or the position is never reached. -/
 def succOkN (FS : Array (Array (List Fact))) (i pc : Nat) (ins' : Instr) : Bool :=
   (factsOf FS i pc).contains .never || succOk FS i pc ins'
 
 /-- The check of one function: the same name, frame, returned operands and length, no facts at
-entry, and every instruction rewritten with the facts at its position, whose successors' facts
-follow unless it is never reached. -/
+entry, and every instruction rewritten with the facts at its position, reading no stale slot,
+whose successors' facts follow unless it is never reached. -/
 def fnOk (FS : Array (Array (List Fact))) (i : Nat) (fn fn' : Lin.Fn) : Bool :=
   fn'.name == fn.name && fn'.frame == fn.frame && fn'.ret == fn.ret &&
     (factsOf FS i 0).isEmpty &&
-    all2 (fun pc ins ins' => instrRw (fn.code[·]?) (factsOf FS i pc) pc ins ins' && succOkN FS i pc ins') 0
-      fn.code fn'.code
+    all2 (fun pc ins ins' => instrRw (fn.code[·]?) (factsOf FS i) pc ins ins' &&
+      clean (factsOf FS i pc) fn'.ret ins' && succOkN FS i pc ins') 0 fn.code fn'.code
 
 /-- `fnOk` with the source code in an array, which is what the compiled code runs, since a jump is
 checked by looking up the instructions it may skip. -/
@@ -341,8 +422,8 @@ def fnOkFast (FS : Array (Array (List Fact))) (i : Nat) (fn fn' : Lin.Fn) : Bool
   let code := fn.code.toArray
   fn'.name == fn.name && fn'.frame == fn.frame && fn'.ret == fn.ret &&
     (factsOf FS i 0).isEmpty &&
-    all2 (fun pc ins ins' => instrRw (code[·]?) (factsOf FS i pc) pc ins ins' && succOkN FS i pc ins') 0
-      fn.code fn'.code
+    all2 (fun pc ins ins' => instrRw (code[·]?) (factsOf FS i) pc ins ins' &&
+      clean (factsOf FS i pc) fn'.ret ins' && succOkN FS i pc ins') 0 fn.code fn'.code
 
 @[csimp] theorem fnOk_eq_fast : @fnOk = @fnOkFast := by
   funext FS i fn fn'; simp only [fnOk, fnOkFast, List.getElem?_toArray]
@@ -389,12 +470,23 @@ def rwInstr (F : List Fact) (pc : Nat) : Instr → Instr
     | _ => .jz c l
   | i => i
 
-/-- The edges out of instruction `ins` at position `pc` with the facts `F` before it, each with
-the facts on arrival. -/
-def edges (F : List Fact) (pc : Nat) (ins : Instr) : List (Nat × List Fact) :=
+/-- The target of a jump. -/
+def jumpTarget : Instr → Option Nat
+  | .jmp l | .jz _ l | .jcmp _ l => some l
+  | _ => none
+
+/-- The edges out of instruction `ins` at position `pc` of the threaded code, with the facts `F`
+before it, each with the facts on arrival. A taken edge whose target differs from that of the
+original instruction `orig` arrives with the facts at the end of the original code's path to it
+(`walk` in `code`). -/
+def edges (code : Nat → Option Instr) (orig : Instr) (F : List Fact) (pc : Nat) (ins : Instr) :
+    List (Nat × List Fact) :=
+  let tk (l : Nat) : List Fact := match jumpTarget orig with
+    | some l₀ => if l₀ == l then F else (walk code F (Taken.of ins) fuel l₀ l).getD F
+    | none => F
   match ins with
-  | .jmp l => [(l, F)]
-  | .jz _ l | .jcmp _ l => [(l, F), (pc + 1, F)]
+  | .jmp l => [(l, tk l)]
+  | .jz _ l | .jcmp _ l => [(l, tk l), (pc + 1, fallFacts F ins)]
   | .ret => []
   | ins => [(pc + 1, transfer F ins)]
 
@@ -406,28 +498,34 @@ def targets (pc : Nat) : Instr → List Nat
   | .ret => []
   | _ => [pc + 1]
 
+/-- The meet of the facts on two edges into a position: the facts of both, and the slots stale on
+either. -/
+def meet (H G : List Fact) : List Fact :=
+  H.filter (fun fa => fa.isStale || G.contains fa) ++ G.filter (fun fa => fa.isStale && !H.contains fa)
+
 /-- The facts on arrival at position `q`, met over the edges into it from the positions `ps` in
-order, each with the facts `fin` before it, starting from `acc`. -/
-def arrive (code : Array Instr) (fin : Array (Option (List Fact))) (q : Nat) :
+order, each with the facts `fin` before it, starting from `acc`. The threaded code is `code` and
+the original `orig`. -/
+def arrive (orig code : Array Instr) (fin : Array (Option (List Fact))) (q : Nat) :
     List Nat → Option (List Fact) → Option (List Fact)
   | [], acc => acc
   | p :: ps, acc =>
     let acc := match fin[p]! with
       | none => acc
-      | some F => (edges F p (rwInstr F p code[p]!)).foldl (fun acc (t, G) =>
+      | some F => (edges (orig[·]?) orig[p]! F p (rwInstr F p code[p]!)).foldl (fun acc (t, G) =>
           if t == q then some (match acc with
             | none => G
-            | some H => H.filter (G.contains ·)) else acc) acc
-    arrive code fin q ps acc
+            | some H => meet H G) else acc) acc
+    arrive orig code fin q ps acc
 
-/-- The facts that hold on every path to each position of `code`, by iteration from the entry,
-where nothing is known: each round meets, at every position, the facts on arrival along each edge
-from a position reached in the round before. `none` stands for a position not reached. Each
-instruction is rewritten with the facts before it.
+/-- The facts that hold on every path to each position of the threaded code `code`, by iteration
+from the entry, where nothing is known: each round meets, at every position, the facts on arrival
+along each edge from a position reached in the round before. `none` stands for a position not
+reached. Each instruction is rewritten with the facts before it.
 
 A round recomputes only the positions with an edge from a position that the round before changed,
 because the facts at every other position are those of the round before. -/
-def flow (code : Array Instr) : Array (List Fact) := Id.run do
+def flow (orig code : Array Instr) : Array (List Fact) := Id.run do
   let n := code.size
   let start : Array (Option (List Fact)) := (Array.replicate (n + 1) none).set! 0 (some [])
   -- The positions with an edge into each position, in increasing order.
@@ -442,7 +540,7 @@ def flow (code : Array Instr) : Array (List Fact) := Id.run do
   let mut seen : Array Nat := Array.replicate (n + 1) 0
   for round in [0:2 * n + 8] do
     let upd := dirty.filterMap fun q =>
-      let v := arrive code fin q (preds[q]!) (start[q]!)
+      let v := arrive orig code fin q (preds[q]!) (start[q]!)
       if v == fin[q]! then none else some (q, v)
     if upd.isEmpty then break
     fin := upd.foldl (fun a (q, v) => a.set! q v) fin
@@ -454,16 +552,68 @@ def flow (code : Array Instr) : Array (List Fact) := Id.run do
           dirty := q :: dirty
   return (fin.extract 0 n).map (·.getD [.never])
 
+/-- The slot of operand `o` as a bit mask. -/
+def opMask : Operand → Nat
+  | .slot y => 1 <<< y
+  | .imm _ => 0
+
+/-- The slots that instruction `ins` reads, as a bit mask, where a return reads `ret` and a call
+or an extern call counts as reading every slot below `all`. -/
+def useMask (all : Nat) (ret : List Operand) : Instr → Nat
+  | .mov _ a | .load _ _ a _ | .jz a _ => opMask a
+  | .bin _ _ a b | .store _ a _ b => opMask a ||| opMask b
+  | .jcmp cs _ => (Cmp.ops cs).foldl (· ||| opMask ·) 0
+  | .ret => ret.foldl (· ||| opMask ·) 0
+  | .call .. | .ext .. => all
+  | _ => 0
+
+/-- The slots that a move, a binary operation or a load writes, as a bit mask. -/
+def defMask : Instr → Nat
+  | .mov x _ | .bin _ x _ _ | .load _ x _ _ => 1 <<< x
+  | _ => 0
+
+/-- The slots live before each position of `code`, as bit masks, by backward iteration. The pass
+uses them only to choose where threads end; the checker does not read them. -/
+def liveMasks (fn : Lin.Fn) (code : Array Instr) : Array Nat := Id.run do
+  let n := code.size
+  let all := (1 <<< (fn.frame + 1)) - 1
+  let mut live : Array Nat := Array.replicate (n + 1) 0
+  for _ in [0:64] do
+    let mut changed := false
+    for idx in [0:n] do
+      let pc := n - 1 - idx
+      let ins := code[pc]!
+      let out := (targets pc ins).foldl (fun acc q => acc ||| live[q]?.getD 0) 0
+      let v := useMask all fn.ret ins ||| (out ^^^ (out &&& defMask ins))
+      if v != live[pc]! then
+        live := live.set! pc v
+        changed := true
+    if !changed then break
+  return live
+
 /-- The position a jump to `l` reaches on a taken edge `k`, with the facts `F`, by following the
-jumps at `l` that are sure to be taken, at most `fuel` of them. -/
-def thread (code : Array Instr) (F : List Fact) (k : Taken) : Nat → Nat → Nat
-  | 0, l => l
+path of `walk` through at most `fuel` instructions: the last target of a jump on the path at which
+no slot the path has written (`w`, a bit mask) is live (`live`), or else `best`. Moves and binary
+operations are passed only when `wr`. -/
+def thread (code : Array Instr) (live : Array Nat) (wr : Bool) (F : List Fact) (k : Taken)
+    (w best : Nat) : Nat → Nat → Nat
+  | 0, _ => best
   | fuel + 1, l =>
+    let go (l₂ : Nat) : Nat :=
+      thread code live wr F k w (if w &&& live[l₂]?.getD 0 == 0 then l₂ else best) fuel l₂
     match code[l]? with
-    | some (.jmp l₂) => if l₂ == l then l else thread code F k fuel l₂
-    | some (.jz (.slot y) l₂) => if k.zeroes F y && l₂ != l then thread code F k fuel l₂ else l
-    | some (.jcmp cs l₂) => if k.fails' F cs && l₂ != l then thread code F k fuel l₂ else l
-    | _ => l
+    | some (.jmp l₂) => if l₂ == l then best else go l₂
+    | some (.jz (.slot y) l₂) => if k.zeroes F y && l₂ != l then go l₂ else best
+    | some (.jcmp cs l₂) => if k.fails' F cs && l₂ != l then go l₂ else best
+    | some (.tick _) => thread code live wr F k w best fuel (l + 1)
+    | some (.mov x a) =>
+      if wr then thread code live wr (skipFacts F (.mov x a) x) (k.kill x) (w ||| 1 <<< x) best fuel (l + 1)
+      else best
+    | some (.bin op x a b) =>
+      if wr then
+        thread code live wr (skipFacts F (.bin op x a b) x) (k.kill x) (w ||| 1 <<< x) best fuel (l + 1)
+      else best
+    | _ => best
 
 /-- An instruction with its jump target `l'`. -/
 def retarget (l' : Nat) : Instr → Instr
@@ -472,36 +622,52 @@ def retarget (l' : Nat) : Instr → Instr
   | .jcmp cs _ => .jcmp cs l'
   | i => i
 
-/-- One function rewritten, with the facts at each position. A jump whose target is a jump sure to
-be taken goes to that jump's target instead, the facts are computed for the code so threaded, and
-each instruction is rewritten with them. A threading the final facts do not support is undone. -/
-def rwFn (fn : Lin.Fn) : Lin.Fn × Array (List Fact) := Id.run do
+/-- One function rewritten, with the facts at each position, passing moves and binary operations
+in threads when `wr`. A jump whose target is a jump sure to be taken goes to that jump's target
+instead, the facts are computed for the code so threaded, and each instruction is rewritten with
+them. A threading the final facts do not support is undone. -/
+def rwFnWith (wr : Bool) (fn : Lin.Fn) : Lin.Fn × Array (List Fact) := Id.run do
   let code := fn.code.toArray
-  let F₀ := flow code
+  let live := liveMasks fn code
+  let F₀ := flow code code
   let mut cur := code
   for h : pc in [0:code.size] do
     let i := rwInstr (F₀[pc]?.getD []) pc code[pc]
     match i, code[pc] with
     | .jmp l, .jmp l₀ | .jmp l, .jz _ l₀ | .jz _ l, .jz _ l₀ | .jcmp _ l, .jz _ l₀
     | .jcmp _ l, .jcmp _ l₀ =>
-      let l' := thread code (F₀[pc]?.getD []) (Taken.of i) fuel l
+      let l' := thread code live wr (F₀[pc]?.getD []) (Taken.of i) 0 l fuel l
       if l' != l && l == l₀ then cur := cur.set! pc (retarget l' code[pc])
     | _, _ => pure ()
-  let mut FS := flow cur
+  let mut FS := flow code cur
   for _ in [0:3] do
     let mut undo := false
     for h : pc in [0:code.size] do
       match code[pc], cur[pc]! with
       | .jmp l, .jmp l' | .jz _ l, .jz _ l' | .jcmp _ l, .jcmp _ l' =>
         let i := rwInstr (FS[pc]?.getD []) pc cur[pc]!
-        if l' != l && thread code (FS[pc]?.getD []) (Taken.of i) fuel l != l' then
+        if l' != l && thread code live wr (FS[pc]?.getD []) (Taken.of i) 0 l fuel l != l' then
           cur := cur.set! pc code[pc]
           undo := true
       | _, _ => pure ()
     if !undo then break
-    FS := flow cur
+    FS := flow code cur
   let out := (Array.range code.size).map fun pc => rwInstr (FS[pc]?.getD []) pc cur[pc]!
   return ({ fn with code := out.toList }, FS)
+
+/-- Whether the stale slots of a rewrite `fn'` with facts `FS` meet what the checker asks: none at
+entry or after a call, and no rewritten instruction reads one. -/
+def staleOk (fn' : Lin.Fn) (FS : Array (List Fact)) : Bool :=
+  (FS.getD 0 []).isEmpty && (fn'.code.zipIdx.all fun (ins, pc) =>
+    clean (FS.getD pc []) fn'.ret ins && match ins with
+      | .call .. => (FS.getD (pc + 1) []).isEmpty
+      | _ => true)
+
+/-- One function rewritten, with the facts at each position: with moves and binary operations
+passed in threads when the stale slots that leaves are never read, and otherwise without. -/
+def rwFn (fn : Lin.Fn) : Lin.Fn × Array (List Fact) :=
+  let r := rwFnWith true fn
+  if staleOk r.1 r.2 then r else rwFnWith false fn
 
 /-- The pass: every function rewritten, kept only when the checker accepts. -/
 def branches (P : Prog) : Prog :=
@@ -557,6 +723,7 @@ theorem holds_set {f : Frame} {x : Nat} {v : UInt64} {fa : Fact} (h : fa.mention
     simp only [Fact.mentions, Bool.or_eq_false_iff, beq_eq_false_iff_ne, ne_eq] at h
     simp only [Fact.holds, Frame.set_ne _ _ h.1.1, eval_set h.1.2, eval_set h.2]
   | never => rfl
+  | stale _ => rfl
 
 theorem cond_val {F : List Fact} {f : Frame} (hF : Holds F f) {y : Nat} {cs : List Cmp}
     (h : Fact.cond y cs ∈ F) : f y = if cs.all (Cmp.holds f) then 1 else 0 := by
@@ -837,21 +1004,170 @@ theorem gen_bin {F : List Fact} {f : Frame} (hF : Holds F f) {op : BinOp} {x : N
         · exact holds_isBool (by simp only [Operand.eval, BinOp.eval] at hv ⊢; rw [hv]; split <;> simp)
     · simp at hm
 
+theorem transfer_eq {F : List Fact} {ins : Instr} {x : Nat} (hd : dest ins = some x) :
+    transfer F ins = F.filter (!·.mentions x) ++ gen F ins := by
+  cases ins <;> simp_all [transfer, dest]
+
 /-- The facts after an instruction that writes `v` to its destination `x` hold, when those before
 it hold and those it makes hold after the write. -/
 theorem transfer_holds {F : List Fact} {f : Frame} (hF : Holds F f) {ins : Instr} {x : Nat}
     {v : UInt64} (hd : dest ins = some x) (hg : ∀ fa ∈ gen F ins, fa.holds (f.set x v) = true) :
     Holds (transfer F ins) (f.set x v) := by
-  have e : transfer F ins = F.filter (!·.mentions x) ++ gen F ins := by
-    cases ins <;> simp_all [transfer, dest]
-  rw [e]
+  rw [transfer_eq hd]
   intro fa hm
   rcases List.mem_append.1 hm with hm | hm
   · simp only [List.mem_filter, Bool.not_eq_true'] at hm
     rw [holds_set hm.2]; exact hF _ hm.1
   · exact hg _ hm
 
-/-! ## Jumps ahead -/
+/-! ## Stale slots -/
+
+/-- The slots that the facts `F` mark stale. -/
+def StaleIn (F : List Fact) (y : Nat) : Prop := Fact.stale y ∈ F
+
+theorem staleIn_transfer {F : List Fact} {ins : Instr} {y : Nat} (hc : ∀ g a d, ins ≠ .call g a d)
+    (h : StaleIn F y) (hd : dest ins ≠ some y) : StaleIn (transfer F ins) y := by
+  unfold StaleIn at *
+  cases hx : dest ins with
+  | none => cases ins <;> simp_all [transfer, dest]
+  | some x =>
+    rw [transfer_eq hx]
+    refine List.mem_append_left _ (List.mem_filter.2 ⟨h, ?_⟩)
+    simp only [Fact.mentions, Bool.not_eq_eq_eq_not, Bool.not_true, beq_eq_false_iff_ne, ne_eq]
+    exact fun e => hd (e ▸ hx)
+
+theorem follows_holds {H G : List Fact} {f : Frame} (h : follows H G = true) (hG : Holds G f) :
+    Holds H f := fun fa hm => by
+  simp only [follows, Bool.or_eq_true, Bool.and_eq_true, List.all_eq_true,
+    List.contains_iff_mem] at h
+  rcases h with h | h
+  · exact absurd (hG _ h) (by simp [Fact.holds])
+  rcases h.1 fa hm with h1 | h1
+  · cases fa <;> simp_all [Fact.isStale, Fact.holds]
+  · exact hG fa h1
+
+theorem follows_stale {H G : List Fact} {f : Frame} {y : Nat} (h : follows H G = true)
+    (hG : Holds G f) (hy : StaleIn G y) : StaleIn H y := by
+  simp only [follows, Bool.or_eq_true, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true',
+    List.contains_iff_mem] at h
+  rcases h with h | h
+  · exact absurd (hG _ h) (by simp [Fact.holds])
+  exact (h.2 _ hy).resolve_left (by simp [Fact.isStale])
+
+theorem not_staleIn {F : List Fact} (h : anyStale F = false) (y : Nat) : ¬ StaleIn F y := fun hy => by
+  simp only [anyStale, List.any_eq_false] at h; exact absurd rfl (h _ hy)
+
+/-- `t` is `u` except in the clock and the slots of `S`. -/
+structure Agree (S : Nat → Prop) (u t : Lin.State) : Prop where
+  fn : t.fn = u.fn
+  pc : t.pc = u.pc
+  stack : t.stack = u.stack
+  mem : t.mem = u.mem
+  world : t.world = u.world
+  frame : ∀ y, ¬ S y → t.frame y = u.frame y
+
+theorem Agree.refl (S : Nat → Prop) (u : Lin.State) : Agree S u u :=
+  ⟨rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl⟩
+
+theorem Agree.frame_eq {F : List Fact} {u t : Lin.State} (h : Agree (StaleIn F) u t)
+    (hn : anyStale F = false) : t.frame = u.frame := funext fun y => h.frame y (not_staleIn hn y)
+
+theorem Agree.eval {F : List Fact} {u t : Lin.State} (h : Agree (StaleIn F) u t) {o : Operand}
+    (ho : staleOp F o = false) : o.eval t.frame = o.eval u.frame := by
+  cases o with
+  | imm => rfl
+  | slot y => exact h.frame y (by simpa [staleOp, StaleIn] using ho)
+
+theorem Agree.all {F : List Fact} {u t : Lin.State} (h : Agree (StaleIn F) u t) :
+    ∀ {cs : List Cmp}, (Cmp.ops cs).all (!staleOp F ·) = true →
+      cs.all (Cmp.holds t.frame) = cs.all (Cmp.holds u.frame)
+  | [], _ => rfl
+  | c :: cs, hc => by
+    simp only [Cmp.ops, List.all_cons, Bool.and_eq_true, Bool.not_eq_true'] at hc
+    simp only [List.all_cons, Cmp.holds, h.eval hc.1, h.eval hc.2.1, h.all hc.2.2]
+
+/-- An instruction that reads no stale slot steps states that agree off the stale slots to states
+that agree off the stale slots it does not write, and advances their clocks alike. -/
+theorem exec_agree {κ : CostModel} {ω : Oracle} {fn : Lin.Fn} {ins : Instr} {F : List Fact}
+    {u t v : Lin.State} (hA : Agree (StaleIn F) u t) (hc : clean F fn.ret ins = true)
+    (he : Lin.exec κ ω fn ins u = some v) :
+    ∃ t', Lin.exec κ ω fn ins t = some t' ∧
+      Agree (fun y => StaleIn F y ∧ dest ins ≠ some y ∧ ins ≠ .ret) v t' ∧ t'.clock + u.clock = t.clock + v.clock := by
+  have hset : ∀ {x : Nat} {a b : UInt64} {i : Instr}, i ≠ .ret → a = b →
+      ∀ y, ¬ (StaleIn F y ∧ some x ≠ some y ∧ i ≠ .ret) →
+      t.frame.set x a y = u.frame.set x b y := fun {x} {a} {b} {i} hi hab y hy => by
+    subst hab; simp only [Frame.set]
+    split
+    · rfl
+    · exact hA.frame y fun h => hy ⟨h, by simp_all, hi⟩
+  have keep : ∀ {d : Option Nat} {i : Instr}, i ≠ .ret → ∀ y, ¬ (StaleIn F y ∧ d ≠ some y ∧ i ≠ .ret) →
+      t.frame y = u.frame y ∨ d = some y :=
+    fun {d} {i} hi y hy => by
+      by_cases h : StaleIn F y
+      · exact .inr (by simpa [h, hi] using hy)
+      · exact .inl (hA.frame y h)
+  have ⟨hfn, hpc, hst, hm, hw, _⟩ := hA
+  cases ins <;> simp only [Lin.exec, Option.some.injEq] at he <;> (try subst he) <;>
+    simp only [clean, Bool.and_eq_true, Bool.not_eq_true'] at hc
+  case mov x a =>
+    exact ⟨_, rfl, ⟨hfn, by simp [hpc], hst, hm, hw, hset (by simp) (hA.eval hc)⟩, by simp⟩
+  case bin op x a b =>
+    exact ⟨_, rfl, ⟨hfn, by simp [hpc], hst, hm, hw, hset (by simp) (by rw [hA.eval hc.1, hA.eval hc.2])⟩,
+      by simp⟩
+  case load w x a off =>
+    exact ⟨_, rfl, ⟨hfn, by simp [hpc], hst, hm, hw, hset (by simp) (by rw [hA.eval hc, hm])⟩, by simp⟩
+  case store w a off b =>
+    refine ⟨_, rfl, ⟨hfn, by simp [hpc], hst, by simp [hm, hA.eval hc.1, hA.eval hc.2], hw,
+      fun y hy => ?_⟩, by simp⟩
+    rcases keep (by simp) y hy with h | h
+    · exact h
+    · cases h
+  case jmp l =>
+    refine ⟨_, rfl, ⟨hfn, rfl, hst, hm, hw, fun y hy => ?_⟩, by simp⟩
+    rcases keep (by simp) y hy with h | h
+    · exact h
+    · cases h
+  case jz c l =>
+    refine ⟨_, rfl, ⟨hfn, by simp [hpc, hA.eval hc], hst, hm, hw, fun y hy => ?_⟩, by simp⟩
+    rcases keep (by simp) y hy with h | h
+    · exact h
+    · cases h
+  case jcmp cs l =>
+    refine ⟨_, rfl, ⟨hfn, by simp [hpc, hA.all hc], hst, hm, hw, fun y hy => ?_⟩, by simp⟩
+    rcases keep (by simp) y hy with h | h
+    · exact h
+    · cases h
+  case call g args d =>
+    have e := hA.frame_eq hc
+    exact ⟨_, rfl, ⟨rfl, rfl, by simp [e, hfn, hpc, hst], hm, hw, fun y _ => by simp [e]⟩, by simp⟩
+  case ret =>
+    have e : fn.ret.map (Operand.eval t.frame) = fn.ret.map (Operand.eval u.frame) :=
+      List.map_congr_left fun o ho => hA.eval (by simpa using List.all_eq_true.1 hc o ho)
+    split at he
+    · cases he
+    rename_i a st hs
+    cases he
+    simp only [Lin.exec, hst, hs, e]
+    exact ⟨_, rfl, ⟨rfl, rfl, rfl, hm, hw, fun y _ => rfl⟩, by simp⟩
+  case ext sym nr x args =>
+    have e := hA.frame_eq hc
+    exact ⟨_, rfl, ⟨hfn, by simp [hpc], hst, by simp [e, hm, hw], by simp [e, hm, hw],
+      fun y _ => by simp [e, hm, hw]⟩, by simp⟩
+  case tick tk =>
+    refine ⟨_, rfl, ⟨hfn, by simp [hpc], hst, hm, hw, fun y hy => ?_⟩, by simp; omega⟩
+    rcases keep (by simp) y hy with h | h
+    · exact h
+    · cases h
+
+theorem memOk_agree {F : List Fact} {u t : Lin.State} (hA : Agree (StaleIn F) u t) {ins : Instr}
+    {ret : List Operand} (hc : clean F ret ins = true) (M : Nat) : ins.memOk M t.frame = ins.memOk M u.frame := by
+  cases ins <;> simp only [clean, Bool.and_eq_true, Bool.not_eq_true'] at hc <;>
+    simp only [Lin.Instr.memOk]
+  · rw [hA.eval hc]
+  · rw [hA.eval hc.1]
+  · rw [hA.frame_eq hc]
+
+/-! ## Paths ahead -/
 
 /-- The position instruction `i` jumps to in frame `f`, when it is a jump that is taken. -/
 def jumpTo : Instr → Frame → Option Nat
@@ -860,44 +1176,83 @@ def jumpTo : Instr → Frame → Option Nat
   | .jcmp cs l, f => if cs.all (Cmp.holds f) then none else some l
   | _, _ => none
 
-/-- `t` is `s` after `n` steps of `P`, each a jump that is taken, which change only the
-position. -/
+/-- The position and the frame after instruction `i` at position `pc` with frame `f`, when it is
+a move, a binary operation, a tick or a jump that is taken, which change only the position, the
+frame and the clock. -/
+def silent (pc : Nat) (i : Instr) (f : Frame) : Option (Nat × Frame) :=
+  match i with
+  | .mov x a => some (pc + 1, f.set x (a.eval f))
+  | .bin op x a b => some (pc + 1, f.set x (op.eval (a.eval f) (b.eval f)))
+  | .tick _ => some (pc + 1, f)
+  | i => (jumpTo i f).map (·, f)
+
+theorem exec_silent {κ : CostModel} {ω : Oracle} {fn : Lin.Fn} {i : Instr} {s : Lin.State}
+    {l : Nat} {f : Frame} (h : silent s.pc i s.frame = some (l, f)) :
+    ∃ c, Lin.exec κ ω fn i s = some { s with pc := l, frame := f, clock := c } := by
+  cases i <;> simp only [silent, jumpTo, Option.map_none, Option.map_some, reduceCtorEq,
+    Option.some.injEq, Prod.mk.injEq] at h
+  case jz c l' =>
+    split at h <;> simp only [Option.map_some, Option.map_none, reduceCtorEq, Option.some.injEq,
+      Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h; exact ⟨s.clock, by simp [Lin.exec, *]⟩
+  case jcmp cs l' =>
+    split at h <;> simp only [Option.map_some, Option.map_none, reduceCtorEq, Option.some.injEq,
+      Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h; exact ⟨s.clock, by simp [Lin.exec, *]⟩
+  all_goals obtain ⟨rfl, rfl⟩ := h; exact ⟨_, rfl⟩
+
+theorem memOk_silent {pc : Nat} {i : Instr} {f : Frame} {l : Nat} {f' : Frame}
+    (h : silent pc i f = some (l, f')) (M : Nat) (g : Frame) : i.memOk M g = true := by
+  cases i <;> simp_all [silent, jumpTo, Lin.Instr.memOk]
+
+/-- `t` is `s` after `n` steps of `P` that `silent` describes, with the clock of `s`. -/
 inductive Hops (P : Prog) : Nat → Lin.State → Lin.State → Prop
   | refl (s : Lin.State) : Hops P 0 s s
-  | jump {n : Nat} {s t : Lin.State} {fn : Lin.Fn} {i : Instr} {l : Nat} :
+  | hop {n : Nat} {s t : Lin.State} {fn : Lin.Fn} {i : Instr} {l : Nat} {f : Frame} :
       s.world.halted = false → P.funs[s.fn]? = some fn → fn.code[s.pc]? = some i →
-      jumpTo i s.frame = some l → Hops P n { s with pc := l } t → Hops P (n + 1) s t
+      silent s.pc i s.frame = some (l, f) → Hops P n { s with pc := l, frame := f } t →
+      Hops P (n + 1) s t
 
-theorem exec_jumpTo {κ : CostModel} {ω : Oracle} {fn : Lin.Fn} {i : Instr} {s : Lin.State}
-    {l : Nat} (h : jumpTo i s.frame = some l) : Lin.exec κ ω fn i s = some { s with pc := l } := by
-  cases i <;> simp only [jumpTo, Option.some.injEq, reduceCtorEq] at h
-  · subst h; rfl
-  · split at h <;> cases h; simp [Lin.exec, *]
-  · split at h <;> cases h; simp [Lin.exec, *]
-
-theorem memOk_jumpTo {i : Instr} {f : Frame} {l : Nat} (h : jumpTo i f = some l) (M : Nat)
-    (g : Frame) : i.memOk M g = true := by
-  cases i <;> simp_all [jumpTo, Lin.Instr.memOk]
-
-/-- Jumps change only the position. -/
+/-- The steps change only the position and the frame. -/
 theorem Hops.same {P : Prog} {n : Nat} {s t : Lin.State} (h : Hops P n s t) :
-    t = { s with pc := t.pc } := by
+    t = { s with pc := t.pc, frame := t.frame } := by
   induction h with
   | refl => rfl
-  | jump _ _ _ _ _ ih => rw [ih]
+  | hop _ _ _ _ _ ih => exact ih
+
+theorem Hops.clock {P : Prog} {n : Nat} {s t : Lin.State} (h : Hops P n s t) (c : Nat) :
+    Hops P n { s with clock := c } { t with clock := c } := by
+  induction h with
+  | refl => exact .refl _
+  | hop hw hf hi hj _ ih => exact .hop hw hf hi hj ih
 
 theorem Hops.step {P : Prog} {κ : CostModel} {ω : Oracle} {n : Nat} {s t s' : Lin.State}
-    (h : Hops P (n + 1) s t) (hs : Lin.step κ P ω s = some s') : Hops P n s' t := by
+    (h : Hops P (n + 1) s t) (hs : Lin.step κ P ω s = some s') :
+    Hops P n s' { t with clock := s'.clock } := by
   cases h with
-  | jump hw hf hi hj h =>
-    rw [Lin.step_fetch hw hf hi (memOk_jumpTo hj _ _), exec_jumpTo hj] at hs
-    cases hs; exact h
+  | hop hw hf hi hj h =>
+    obtain ⟨c, he⟩ := exec_silent (κ := κ) (ω := ω) hj
+    rw [Lin.step_fetch hw hf hi (memOk_silent hj _ _), he] at hs
+    cases hs; exact h.clock c
 
 /-- What a taken edge tells holds in frame `f`. -/
 def Taken.Means (f : Frame) : Taken → Prop
   | .none => True
   | .zero x => f x = 0
   | .fails cs => cs.all (Cmp.holds f) = false
+
+theorem Taken.kill_means {f : Frame} {k : Taken} (hk : k.Means f) (x : Nat) (v : UInt64) :
+    (k.kill x).Means (f.set x v) := by
+  cases k with
+  | none => trivial
+  | zero y =>
+    simp only [Taken.kill]; split
+    · trivial
+    · rename_i h; simpa [Taken.Means, Frame.set_ne _ _ h] using hk
+  | fails cs =>
+    simp only [Taken.kill]; split
+    · trivial
+    · rename_i h; simpa [Taken.Means, all_set (Bool.eq_false_iff.2 h)] using hk
 
 theorem Taken.zeroes_spec {F : List Fact} {f : Frame} (hF : Holds F f) {k : Taken} {y : Nat}
     (hk : k.Means f) (h : k.zeroes F y = true) : f y = 0 := by
@@ -926,29 +1281,74 @@ theorem Taken.fails_spec {F : List Fact} {f : Frame} (hF : Holds F f) {k : Taken
     · rename_i hn; simpa using hn
   | fails cs' => simp only [Taken.fails', beq_iff_eq] at h; subst h; exact hk
 
-/-- A jump threaded through jumps sure to be taken reaches its new target by such jumps. -/
-theorem reaches_hops {P : Prog} {F : List Fact} {k : Taken} {s : Lin.State} {fn : Lin.Fn}
-    (hw : s.world.halted = false) (hf : P.funs[s.fn]? = some fn) (hF : Holds F s.frame)
-    (hk : k.Means s.frame) :
-    ∀ (n l l' : Nat), reaches (fn.code[·]?) F k n l l' = true →
-      ∃ m, Hops P m { s with pc := l } { s with pc := l' }
-  | 0, l, l', h => by simp only [reaches, beq_iff_eq] at h; subst h; exact ⟨0, .refl _⟩
-  | n + 1, l, l', h => by
-    simp only [reaches, Bool.or_eq_true, beq_iff_eq] at h
-    rcases h with rfl | h
-    · exact ⟨0, .refl _⟩
+/-- The facts after skipping an instruction that writes `v` to its destination `x` hold. -/
+theorem skip_holds {F : List Fact} {f : Frame} (hF : Holds F f) {ins : Instr} {x : Nat}
+    {v : UInt64} (hd : dest ins = some x) (hg : ∀ fa ∈ gen F ins, fa.holds (f.set x v) = true) :
+    Holds (skipFacts F ins x) (f.set x v) := fun fa hm => by
+  rcases List.mem_append.1 hm with hm | hm
+  · exact transfer_holds hF hd hg fa hm
+  · simp only [List.mem_singleton] at hm; subst hm; rfl
+
+theorem staleIn_skip {F : List Fact} {ins : Instr} {x y : Nat} (hd : dest ins = some x)
+    (h : StaleIn F y) : StaleIn (skipFacts F ins x) y := by
+  by_cases hy : y = x
+  · subst hy; exact List.mem_append_right _ (List.mem_singleton_self _)
+  · exact List.mem_append_left _
+      (staleIn_transfer (by intro g a d e; subst e; cases hd) h (by rw [hd]; simpa using Ne.symm hy))
+
+theorem ne_of_not_staleIn_skip {F : List Fact} {ins : Instr} {x y : Nat}
+    (h : ¬ StaleIn (skipFacts F ins x) y) : y ≠ x := fun e =>
+  h (e ▸ List.mem_append_right _ (List.mem_singleton_self _))
+
+/-- The path of `walk` is a run of steps that `silent` describes, which ends in a frame in which
+the facts on arrival hold and that differs from the first only in the slots stale on arrival. -/
+theorem walk_hops {P : Prog} {s : Lin.State} {fn : Lin.Fn} (hw : s.world.halted = false)
+    (hf : P.funs[s.fn]? = some fn) :
+    ∀ (n l l' : Nat) (F : List Fact) (k : Taken) (f : Frame) (H : List Fact), Holds F f →
+      k.Means f → walk (fn.code[·]?) F k n l l' = some H →
+      ∃ m f', Hops P m { s with pc := l, frame := f } { s with pc := l', frame := f' } ∧
+        Holds H f' ∧ (∀ y, ¬ StaleIn H y → f' y = f y) ∧ ∀ y, StaleIn F y → StaleIn H y
+  | 0, l, l', F, k, f, H, hF, _, h => by
+    simp only [walk] at h; split at h
+    · cases h; subst l; exact ⟨0, f, .refl _, hF, fun _ _ => rfl, fun _ h => h⟩
+    · cases h
+  | n + 1, l, l', F, k, f, H, hF, hk, h => by
+    simp only [walk] at h
+    split at h
+    · cases h; subst l; exact ⟨0, f, .refl _, hF, fun _ _ => rfl, fun _ h => h⟩
+    have step : ∀ {i : Instr} {l₂ : Nat} {f₂ : Frame} {F₂ : List Fact} {k₂ : Taken},
+        fn.code[l]? = some i → silent l i f = some (l₂, f₂) → Holds F₂ f₂ → k₂.Means f₂ →
+        (∀ y, ¬ StaleIn F₂ y → f₂ y = f y) → (∀ y, StaleIn F y → StaleIn F₂ y) →
+        walk (fn.code[·]?) F₂ k₂ n l₂ l' = some H →
+        ∃ m f', Hops P m { s with pc := l, frame := f } { s with pc := l', frame := f' } ∧
+          Holds H f' ∧ (∀ y, ¬ StaleIn H y → f' y = f y) ∧ ∀ y, StaleIn F y → StaleIn H y :=
+      fun {i} {l₂} {f₂} {F₂} {k₂} hi hj hF₂ hk₂ hfr hst hw' => by
+        obtain ⟨m, f', hm, hH, hfr', hst'⟩ := walk_hops hw hf n l₂ l' F₂ k₂ f₂ H hF₂ hk₂ hw'
+        exact ⟨m + 1, f', .hop hw hf hi hj hm, hH, fun y hy => (hfr' y hy).trans
+          (hfr y fun h => hy (hst' y h)), fun y hy => hst' y (hst y hy)⟩
     split at h
     · rename_i l₂ hc
-      obtain ⟨m, hm⟩ := reaches_hops hw hf hF hk n l₂ l' h
-      exact ⟨m + 1, .jump hw hf hc rfl hm⟩
+      exact step hc rfl hF hk (fun _ _ => rfl) (fun _ h => h) h
     · rename_i y l₂ hc
-      simp only [Bool.and_eq_true] at h
-      obtain ⟨m, hm⟩ := reaches_hops hw hf hF hk n l₂ l' h.2
-      exact ⟨m + 1, .jump hw hf hc (by simp [jumpTo, Taken.zeroes_spec hF hk h.1]) hm⟩
+      split at h
+      · rename_i hz
+        exact step hc (by simp [silent, jumpTo, Taken.zeroes_spec hF hk hz]) hF hk
+          (fun _ _ => rfl) (fun _ h => h) h
+      · cases h
     · rename_i cs l₂ hc
-      simp only [Bool.and_eq_true] at h
-      obtain ⟨m, hm⟩ := reaches_hops hw hf hF hk n l₂ l' h.2
-      exact ⟨m + 1, .jump hw hf hc (by simp [jumpTo, Taken.fails_spec hF hk h.1]) hm⟩
+      split at h
+      · rename_i hz
+        exact step hc (by simp [silent, jumpTo, Taken.fails_spec hF hk hz]) hF hk
+          (fun _ _ => rfl) (fun _ h => h) h
+      · cases h
+    · rename_i x a hc
+      exact step hc rfl (skip_holds hF rfl (gen_mov hF)) (Taken.kill_means hk x _)
+        (fun y hy => Frame.set_ne _ _ (ne_of_not_staleIn_skip hy)) (fun _ h => staleIn_skip rfl h) h
+    · rename_i op x a b hc
+      exact step hc rfl (skip_holds hF rfl (gen_bin hF)) (Taken.kill_means hk x _)
+        (fun y hy => Frame.set_ne _ _ (ne_of_not_staleIn_skip hy)) (fun _ h => staleIn_skip rfl h) h
+    · rename_i t hc
+      exact step hc rfl hF hk (fun _ _ => rfl) (fun _ h => h) h
     · cases h
 
 /-! ## The refinement -/
@@ -965,11 +1365,12 @@ theorem fnOk_spec {i : Nat} {fn fn' : Lin.Fn} (h : fnOk FS i fn fn' = true) :
     fn'.frame = fn.frame ∧ fn'.ret = fn.ret ∧ factsOf FS i 0 = [] ∧
       fn'.code.length = fn.code.length ∧
       ∀ pc ins, fn.code[pc]? = some ins → ∃ ins', fn'.code[pc]? = some ins' ∧
-        instrRw (fn.code[·]?) (factsOf FS i pc) pc ins ins' = true ∧ succOkN FS i pc ins' = true := by
+        instrRw (fn.code[·]?) (factsOf FS i) pc ins ins' = true ∧
+        clean (factsOf FS i pc) fn'.ret ins' = true ∧ succOkN FS i pc ins' = true := by
   simp only [fnOk, Bool.and_eq_true, beq_iff_eq, List.isEmpty_iff] at h
   obtain ⟨⟨⟨⟨-, hfr⟩, hr⟩, he⟩, hc⟩ := h
   obtain ⟨hl, hk⟩ := all2_spec hc
-  exact ⟨hfr, hr, he, hl, fun pc ins h => by simpa using hk pc ins h⟩
+  exact ⟨hfr, hr, he, hl, fun pc ins h => by simpa [and_assoc] using hk pc ins h⟩
 
 variable (P FS) in
 /-- The facts of the running position hold in a state, and every suspended activation returns to
@@ -980,56 +1381,91 @@ def Inv (t : Lin.State) : Prop :=
 
 theorem holds_nil (f : Frame) : Holds [] f := fun _ h => by cases h
 
-/-- The facts of a successor that follow from facts that hold, hold. -/
-theorem holds_sub {G F : List Fact} {f : Frame} (h : G.all (F.contains ·) = true) (hF : Holds F f) :
-    Holds G f := fun fa hm => hF fa (by
-  simp only [List.all_eq_true, List.contains_iff_mem] at h; exact h fa hm)
+variable (P FS) in
+/-- What a step of `P'` from a state `u` of `P` to `v` does, in a function whose facts at `u` are
+`F`, when `u` steps to `s'` in `P`: `s'` reaches a state `w` by steps that `silent` describes, the
+facts hold in `w`, `v` agrees with `w` off the slots stale at `w`, and a slot stale in `F` that
+`ins'` does not write is stale at `w` unless `ins'` is a return. -/
+def Sync (F : List Fact) (ins' : Instr) (s' v : Lin.State) : Prop :=
+  ∃ m w, Hops P m s' w ∧ Inv P FS w ∧ Agree (StaleIn (factsOf FS w.fn w.pc)) w v ∧
+    v.clock = w.clock ∧
+    ∀ y, StaleIn F y → dest ins' ≠ some y → ins' ≠ .ret → StaleIn (factsOf FS w.fn w.pc) y
 
-/-- After an instruction that falls through and writes `v` to its destination `x`, the facts of
-the next position hold and the stack keeps its positions without facts. -/
-theorem inv_next {s : Lin.State} {fn : Lin.Fn} (hf : P.funs[s.fn]? = some fn) (hI : Inv P FS s)
-    {ins' : Instr} (hsucc : succOk FS s.fn s.pc ins' = true) {x : Nat} {v : UInt64}
-    (hd : dest ins' = some x)
-    (hg : ∀ fa ∈ gen (factsOf FS s.fn s.pc) ins', fa.holds (s.frame.set x v) = true)
-    {st : List Lin.Act} (hst : st = s.stack) {mem : Flat.Heap} {w : World} {clk : Nat} :
-    Inv P FS ⟨s.fn, s.pc + 1, s.frame.set x v, st, mem, w, clk⟩ := by
-  refine ⟨fun _ _ => ?_, hst ▸ hI.2⟩
-  have e : succOk FS s.fn s.pc ins' =
-      (factsOf FS s.fn (s.pc + 1)).all ((transfer (factsOf FS s.fn s.pc) ins').contains ·) := by
-    cases ins' <;> simp_all [succOk, dest]
-  rw [e] at hsucc
-  exact holds_sub hsucc (transfer_holds (hI.1 fn hf) hd hg)
+/-- After an instruction other than a call that falls through, whose successor's facts follow,
+the facts of the next position hold when those of `transfer` do. -/
+theorem sync_next {s : Lin.State} {ins' : Instr} (hc : ∀ g a d, ins' ≠ .call g a d)
+    (hsucc : follows (factsOf FS s.fn (s.pc + 1)) (transfer (factsOf FS s.fn s.pc) ins') = true)
+    {f : Frame} (hT : Holds (transfer (factsOf FS s.fn s.pc) ins') f) {st : List Lin.Act}
+    (hst : ∀ a ∈ st, factsOf FS a.fn a.pc = []) {mem : Flat.Heap} {w : World} {clk : Nat} :
+    Sync P FS (factsOf FS s.fn s.pc) ins' ⟨s.fn, s.pc + 1, f, st, mem, w, clk⟩
+      ⟨s.fn, s.pc + 1, f, st, mem, w, clk⟩ :=
+  ⟨0, _, .refl _, ⟨fun _ _ => follows_holds hsucc hT, hst⟩, Agree.refl _ _, rfl,
+    fun _ hy hd _ => follows_stale hsucc hT (staleIn_transfer hc hy hd)⟩
 
-/-- At position `l` of the same function with the same frame and stack, reached by a jump whose
-facts at `l` follow from those at its position, the facts hold. -/
-theorem inv_jump {s : Lin.State} {fn : Lin.Fn} (hf : P.funs[s.fn]? = some fn) (hI : Inv P FS s)
-    {l : Nat} (h : (factsOf FS s.fn l).all ((factsOf FS s.fn s.pc).contains ·) = true)
-    {mem : Flat.Heap} {w : World} {clk : Nat} :
-    Inv P FS ⟨s.fn, l, s.frame, s.stack, mem, w, clk⟩ :=
-  ⟨fun _ _ => holds_sub h (hI.1 fn hf), hI.2⟩
-
-/-- After an instruction that falls through, keeps the frame and writes no slot, the facts of
-the next position hold. -/
-theorem inv_same {s : Lin.State} {fn : Lin.Fn} (hf : P.funs[s.fn]? = some fn) (hI : Inv P FS s)
-    {ins' : Instr} (hsucc : succOk FS s.fn s.pc ins' = true) (hd : dest ins' = none)
-    (hn : ∀ l, ins' ≠ .jmp l) (hc : ∀ g a d, ins' ≠ .call g a d) (hr : ins' ≠ .ret)
-    {mem : Flat.Heap} {w : World} {clk : Nat} :
-    Inv P FS ⟨s.fn, s.pc + 1, s.frame, s.stack, mem, w, clk⟩ := by
-  refine inv_jump hf hI ?_
+/-- The facts of the successor of an instruction that writes no slot and falls through. -/
+theorem succ_same {s : Lin.State} {ins' : Instr} (hsucc : succOk FS s.fn s.pc ins' = true)
+    (hd : dest ins' = none) (hn : ∀ l, ins' ≠ .jmp l) (hc : ∀ g a d, ins' ≠ .call g a d)
+    (hr : ins' ≠ .ret) (hz : ∀ c l, ins' ≠ .jz c l) (hj : ∀ cs l, ins' ≠ .jcmp cs l) :
+    follows (factsOf FS s.fn (s.pc + 1)) (transfer (factsOf FS s.fn s.pc) ins') = true := by
   cases ins' <;> simp_all [succOk, transfer, dest]
 
-theorem reaches_self (code : Nat → Option Instr) (F : List Fact) (k : Taken) (l : Nat) :
-    reaches code F k fuel l l = true := by simp [reaches]
+theorem succ_next {s : Lin.State} {ins' : Instr} (hsucc : succOk FS s.fn s.pc ins' = true)
+    {x : Nat} (hd : dest ins' = some x) :
+    follows (factsOf FS s.fn (s.pc + 1)) (transfer (factsOf FS s.fn s.pc) ins') = true := by
+  cases ins' <;> simp_all [succOk, dest]
 
-/-- From a state in which the facts hold, a step of `P` is matched by a step of `P'` to a state
-that the source reaches by jumps sure to be taken, in which the facts hold. -/
-theorem step_sync (hc : Checked P P' FS) {κ : CostModel} {ω : Oracle} {s s' : Lin.State}
-    (hI : Inv P FS s) (hs : Lin.step κ P ω s = some s') :
-    ∃ m t', Lin.step κ P' ω s = some t' ∧ Hops P m s' t' ∧ Inv P FS t' := by
+/-- A jump that goes to `l'` where the source goes to `l`, checked by `reaches`. -/
+theorem sync_jump {s : Lin.State} {fn : Lin.Fn} (hh : s.world.halted = false)
+    (hf : P.funs[s.fn]? = some fn) (hI : Inv P FS s) {k : Taken} (hk : k.Means s.frame)
+    {l l' : Nat} {ins' : Instr}
+    (hr : reaches (fn.code[·]?) (factsOf FS s.fn) (factsOf FS s.fn s.pc) k fuel l l' = true) :
+    Sync P FS (factsOf FS s.fn s.pc) ins' { s with pc := l } { s with pc := l' } := by
+  unfold reaches at hr
+  split at hr
+  · rename_i H hw
+    obtain ⟨m, f', hm, hH, hfr, hst⟩ := walk_hops hh hf fuel l l' _ k s.frame H (hI.1 fn hf) hk hw
+    refine ⟨m, _, hm, ⟨fun _ _ => follows_holds hr hH, hI.2⟩,
+      ⟨rfl, rfl, rfl, rfl, rfl, fun y hy => (hfr y fun h => hy (follows_stale hr hH h)).symm⟩, rfl,
+      fun y hy _ _ => follows_stale hr hH (hst y hy)⟩
+  · cases hr
+
+theorem fall_sub {F : List Fact} {ins : Instr} {fa : Fact} (h : fa ∈ F) : fa ∈ fallFacts F ins := by
+  cases ins <;> simp_all [fallFacts]
+
+theorem fall_holds {F : List Fact} {f : Frame} (hF : Holds F f) {ins : Instr}
+    (hc : ∀ cs l, ins = .jcmp cs l → cs.all (Cmp.holds f) = true) : Holds (fallFacts F ins) f := by
+  cases ins <;> try exact hF
+  rename_i cs l
+  intro fa hm
+  simp only [fallFacts, List.mem_append, List.mem_filterMap] at hm
+  rcases hm with hm | ⟨fb, hb, he⟩
+  · exact hF _ hm
+  · cases fb <;> simp at he
+    obtain ⟨rfl, rfl⟩ := he
+    have := hc _ _ rfl
+    simp only [Fact.holds, cond_val hF hb, this, ite_true, beq_self_eq_true]
+
+/-- The fall-through edge of a jump, with the facts `G` on it. -/
+theorem sync_fall {s : Lin.State} {G : List Fact} (hI : Inv P FS s)
+    (hG : Holds G s.frame) (hsub : ∀ fa ∈ factsOf FS s.fn s.pc, fa ∈ G) {ins' : Instr}
+    (h : follows (factsOf FS s.fn (s.pc + 1)) G = true) :
+    Sync P FS (factsOf FS s.fn s.pc) ins' { s with pc := s.pc + 1 } { s with pc := s.pc + 1 } :=
+  ⟨0, _, .refl _, ⟨fun _ _ => follows_holds h hG, hI.2⟩, Agree.refl _ _, rfl,
+    fun _ hy _ _ => follows_stale h hG (hsub _ hy)⟩
+
+/-- From a state `s` in which the facts hold, a step of `P` is matched by a step of `P'` from any
+state that agrees with `s` off the stale slots, which advances the clock alike, to a state that
+agrees off the stale slots with a state that the source reaches by steps that `silent` describes,
+in which the facts hold. -/
+theorem step_sync (hc : Checked P P' FS) {κ : CostModel} {ω : Oracle} {s t s' : Lin.State}
+    (hI : Inv P FS s) (hA : Agree (StaleIn (factsOf FS s.fn s.pc)) s t)
+    (hs : Lin.step κ P ω s = some s') :
+    ∃ m w t', Lin.step κ P' ω t = some t' ∧ Hops P m s' w ∧ Inv P FS w ∧
+      Agree (StaleIn (factsOf FS w.fn w.pc)) w t' ∧ t'.clock + s.clock = t.clock + s'.clock := by
   cases hh : s.world.halted
   case true =>
     rw [Lin.step_halted κ P ω s hh] at hs; cases hs
-    exact ⟨0, s, Lin.step_halted κ P' ω s hh, .refl _, hI⟩
+    exact ⟨0, s, t, Lin.step_halted κ P' ω t (hA.world ▸ hh), .refl _, hI, hA, by omega⟩
   case false =>
   obtain ⟨fn, hf⟩ : ∃ fn, P.funs[s.fn]? = some fn := by
     cases h : P.funs[s.fn]? with
@@ -1038,86 +1474,84 @@ theorem step_sync (hc : Checked P P' FS) {κ : CostModel} {ω : Oracle} {s s' : 
   obtain ⟨ins, hi, hmo, hex⟩ := Sel.step_fetch_inv hh hf hs
   obtain ⟨fn', hf', hok⟩ := hc.fn _ _ hf
   obtain ⟨hfr, hret, -, -, hcode⟩ := fnOk_spec hok
-  obtain ⟨ins', hi', hrw, hsucc⟩ := hcode _ _ hi
+  obtain ⟨ins', hi', hrw, hcl, hsucc⟩ := hcode _ _ hi
   have hF := hI.1 fn hf
   replace hsucc : succOk FS s.fn s.pc ins' = true := by
     simp only [succOkN, Bool.or_eq_true] at hsucc
     exact hsucc.resolve_left fun h => by simpa [Fact.holds] using hF _ (List.contains_iff_mem.1 h)
   rw [← hc.mem] at hmo
+  -- the step of `P'` from `s`, matched with that of `P`
+  suffices key : (ins'.memOk P'.mem s.frame = true) ∧ ∃ v, Lin.exec κ ω fn' ins' s = some v ∧
+      Sync P FS (factsOf FS s.fn s.pc) ins' s' v by
+    obtain ⟨hmo', v, hv, m, w, hm, hIw, hAw, hcl', hcarry⟩ := key
+    obtain ⟨t', ht', hA', hclk⟩ := exec_agree hA hcl hv
+    have hw : w.clock = s'.clock := by have e := congrArg Lin.State.clock hm.same; exact e
+    refine ⟨m, w, t', ?_, hm, hIw, ⟨by rw [hA'.fn, hAw.fn], by rw [hA'.pc, hAw.pc],
+      by rw [hA'.stack, hAw.stack], by rw [hA'.mem, hAw.mem], by rw [hA'.world, hAw.world],
+      fun y hy => ?_⟩, by omega⟩
+    · rw [Lin.step_fetch (hA.world ▸ hh) (hA.fn ▸ hf') (hA.pc ▸ hi')
+        ((memOk_agree hA hcl _).trans hmo')]
+      exact ht'
+    · rw [hA'.frame y fun h => hy (hcarry y h.1 h.2.1 h.2.2), hAw.frame y hy]
   cases ins <;> cases ins' <;> simp only [instrRw, beq_iff_eq, Bool.or_eq_true, Bool.and_eq_true,
-    Lin.Instr.mov.injEq, Lin.Instr.bin.injEq, Lin.Instr.load.injEq, Lin.Instr.store.injEq,
-    Lin.Instr.jmp.injEq, Lin.Instr.jz.injEq, Lin.Instr.jcmp.injEq, Lin.Instr.call.injEq,
-    Lin.Instr.ext.injEq, Lin.Instr.tick.injEq, reduceCtorEq, false_or, or_false] at hrw
+    Lin.Instr.mov.injEq, Lin.Instr.load.injEq, Lin.Instr.call.injEq, Lin.Instr.ext.injEq,
+    Lin.Instr.tick.injEq, reduceCtorEq] at hrw
   case mov.mov x a x' a' =>
     obtain ⟨rfl, rfl⟩ := hrw
     simp only [Lin.exec, Option.some.injEq] at hex; subst hex
-    exact ⟨0, _, Lin.step_fetch hh hf' hi' hmo, .refl _, inv_next hf hI hsucc rfl (gen_mov hF) rfl⟩
+    exact ⟨hmo, _, rfl, sync_next (by simp) (succ_next hsucc rfl)
+      (transfer_holds hF rfl (gen_mov hF)) hI.2⟩
   case bin.bin op x a b op' x' a' b' =>
-    have e : op' = op ∧ x' = x ∧ a'.eval s.frame = a.eval s.frame ∧
-        b'.eval s.frame = b.eval s.frame := by
-      rcases hrw with ⟨rfl, rfl, rfl, rfl⟩ | ⟨⟨⟨rfl, rfl⟩, ha⟩, hb⟩
-      · exact ⟨rfl, rfl, rfl, rfl⟩
-      · exact ⟨rfl, rfl, opRw_eval hF ha, opRw_eval hF hb⟩
-    obtain ⟨rfl, rfl, ha, hb⟩ := e
+    obtain ⟨⟨⟨rfl, rfl⟩, ha⟩, hb⟩ := hrw
     simp only [Lin.exec, Option.some.injEq] at hex; subst hex
-    refine ⟨0, _, Lin.step_fetch hh hf' hi' rfl, ?_, inv_next hf hI hsucc rfl (gen_bin hF) rfl⟩
-    rw [ha, hb]; exact .refl _
+    refine ⟨rfl, _, rfl, ?_⟩
+    have hT := transfer_holds hF rfl (gen_bin hF (op := op) (x := x) (a := a') (b := b'))
+    rw [opRw_eval hF ha, opRw_eval hF hb] at hT ⊢
+    exact sync_next (by simp) (succ_next hsucc rfl) hT hI.2
   case bin.mov op x a b x' a' =>
     obtain ⟨⟨rfl, ha⟩, hb⟩ := hrw
     simp only [Lin.exec, Option.some.injEq] at hex; subst hex
-    refine ⟨0, _, Lin.step_fetch hh hf' hi' rfl, ?_, inv_next hf hI hsucc rfl (gen_mov hF) rfl⟩
-    rw [opRw_eval hF ha, idImm_eval hF hb]; exact .refl _
+    refine ⟨rfl, _, rfl, ?_⟩
+    have hT := transfer_holds hF rfl (gen_mov hF (x := x) (a := a'))
+    rw [opRw_eval hF ha] at hT ⊢
+    rw [idImm_eval hF hb]
+    exact sync_next (by simp) (succ_next hsucc rfl) hT hI.2
   case jz.jmp c l l' =>
     simp only [Lin.exec, Option.some.injEq] at hex; subst hex
-    have hst := Lin.step_fetch (κ := κ) (ω := ω) hh hf' hi' rfl
-    simp only [Lin.exec] at hst
-    simp only [succOk] at hsucc
-    rcases hrw with ⟨hz, hr⟩ | ⟨hn, rfl⟩
+    refine ⟨rfl, _, rfl, ?_⟩
+    rcases hrw with ⟨hz, hr⟩ | ⟨⟨hn, rfl⟩, hfo⟩
     · simp only [isZero_eval hF hz, ite_true]
-      obtain ⟨m, hm⟩ := reaches_hops (P := P) (k := .none) hh hf hF trivial fuel l l' hr
-      exact ⟨m, _, hst, hm, inv_jump hf hI hsucc⟩
+      exact sync_jump (k := .none) hh hf hI trivial hr
     · simp only [nonZero_eval hF hn, ite_false]
-      exact ⟨0, _, hst, .refl _, inv_jump hf hI hsucc⟩
+      exact sync_fall hI hF (fun _ h => h) hfo
   case load.load w x a off w' x' a' off' =>
     obtain ⟨rfl, rfl, rfl, rfl⟩ := hrw
     simp only [Lin.exec, Option.some.injEq] at hex; subst hex
-    exact ⟨0, _, Lin.step_fetch hh hf' hi' hmo, .refl _,
-      inv_next hf hI hsucc rfl (fun _ h => by simp [gen] at h) rfl⟩
+    exact ⟨hmo, _, rfl, sync_next (by simp) (succ_next hsucc rfl)
+      (transfer_holds hF rfl (fun _ h => by simp [gen] at h)) hI.2⟩
   case store.store w a off b w' a' off' b' =>
-    have e : w' = w ∧ a' = a ∧ off' = off ∧ ∀ (m : Flat.Heap) (ad : UInt64),
-        m.store w ad (b'.eval s.frame) = m.store w ad (b.eval s.frame) := by
-      rcases hrw with ⟨rfl, rfl, rfl, rfl⟩ | ⟨⟨⟨rfl, rfl⟩, rfl⟩, hb⟩
-      · exact ⟨rfl, rfl, rfl, fun _ _ => rfl⟩
-      · exact ⟨rfl, rfl, rfl, byteRw_store hF hb⟩
-    obtain ⟨rfl, rfl, rfl, hb⟩ := e
+    obtain ⟨⟨⟨rfl, rfl⟩, rfl⟩, hb⟩ := hrw
     simp only [Lin.exec, Option.some.injEq] at hex; subst hex
-    refine ⟨0, _, Lin.step_fetch hh hf' hi' (by simpa [Lin.Instr.memOk] using hmo), ?_,
-      inv_same hf hI hsucc rfl (by simp) (by simp) (by simp)⟩
-    rw [hb]; exact .refl _
+    refine ⟨by simpa [Lin.Instr.memOk] using hmo, _, rfl, ?_⟩
+    rw [byteRw_store hF hb]
+    exact sync_next (by simp) (succ_same hsucc rfl (by simp) (by simp) (by simp) (by simp) (by simp))
+      (by simpa [transfer, dest] using hF) hI.2
   case jmp.jmp l l' =>
     simp only [Lin.exec, Option.some.injEq] at hex; subst hex
-    obtain ⟨m, hm⟩ := reaches_hops (P := P) (k := .none) hh hf hF trivial fuel l l'
-      (hrw.elim (fun e => e ▸ reaches_self _ _ _ _) id)
-    exact ⟨m, _, Lin.step_fetch hh hf' hi' rfl, hm, inv_jump hf hI (by simpa [succOk] using hsucc)⟩
+    exact ⟨rfl, _, rfl, sync_jump (k := .none) hh hf hI trivial hrw⟩
   case jz.jz c l c' l' =>
-    have hr : reaches (fn.code[·]?) (factsOf FS s.fn s.pc) (Taken.of (.jz c' l')) fuel l l' = true :=
-      hrw.elim (fun e => e.2 ▸ reaches_self _ _ _ _) (·.2)
-    have hcc : (c'.eval s.frame = 0 ↔ c.eval s.frame = 0) := by
-      rcases hrw with ⟨rfl, _⟩ | ⟨h, _⟩
-      · exact Iff.rfl
-      · exact jzSame_zero hF h
+    obtain ⟨hj, hr⟩ := hrw
+    have hcc := jzSame_zero hF hj
     simp only [Lin.exec, Option.some.injEq] at hex; subst hex
-    simp only [succOk, Bool.and_eq_true] at hsucc
-    have hst := Lin.step_fetch (κ := κ) (ω := ω) hh hf' hi' rfl
-    simp only [Lin.exec] at hst
+    simp only [succOk] at hsucc
+    refine ⟨rfl, _, rfl, ?_⟩
     by_cases hz : c'.eval s.frame = 0
-    · simp only [hz, hcc.1 hz, ite_true] at hst ⊢
+    · simp only [hz, hcc.1 hz, ite_true]
       have hk : (Taken.of (.jz c' l')).Means s.frame := by
         cases c' <;> simp_all [Taken.of, Taken.Means]
-      obtain ⟨m, hm⟩ := reaches_hops (P := P) hh hf hF hk fuel l l' hr
-      exact ⟨m, _, hst, hm, inv_jump hf hI hsucc.1⟩
-    · simp only [hz, mt hcc.2 hz, ite_false] at hst ⊢
-      exact ⟨0, _, hst, .refl _, inv_jump hf hI hsucc.2⟩
+      exact sync_jump hh hf hI hk hr
+    · simp only [hz, mt hcc.2 hz, ite_false]
+      exact sync_fall hI hF (fun _ h => h) hsucc
   case jz.jcmp c l cs l' =>
     cases c with
     | imm => simp at hrw
@@ -1127,42 +1561,38 @@ theorem step_sync (hc : Checked P P' FS) {κ : CostModel} {ω : Oracle} {s s' : 
     obtain ⟨⟨-, hm⟩, hr⟩ := hrw
     have hv := cond_val hF hm
     simp only [Lin.exec, Option.some.injEq] at hex; subst hex
-    simp only [succOk, Bool.and_eq_true] at hsucc
-    have hst := Lin.step_fetch (κ := κ) (ω := ω) hh hf' hi' rfl
-    simp only [Lin.exec] at hst
+    simp only [succOk] at hsucc
+    refine ⟨rfl, _, rfl, ?_⟩
     cases ha : cs.all (Cmp.holds s.frame)
-    · simp only [ha] at hv hst
-      simp only [Flat.eval_slot, hv, ite_true, Bool.false_eq_true, ite_false] at hst ⊢
-      obtain ⟨m, hm⟩ := reaches_hops (P := P) hh hf hF (k := .fails cs) ha fuel l l' hr
-      exact ⟨m, _, hst, hm, inv_jump hf hI hsucc.1⟩
-    · simp only [ha] at hv hst
-      simp only [Flat.eval_slot, hv, ite_true] at hst ⊢
-      exact ⟨0, _, hst, .refl _, inv_jump hf hI hsucc.2⟩
+    · simp only [ha] at hv
+      simp only [Flat.eval_slot, hv, ite_true, Bool.false_eq_true, ite_false]
+      exact sync_jump (k := .fails cs) hh hf hI ha hr
+    · simp only [ha] at hv
+      simp only [Flat.eval_slot, hv, ite_true]
+      exact sync_fall hI (fall_holds hF fun _ _ e => by cases e; exact ha) (fun _ h => fall_sub h) hsucc
   case jcmp.jcmp cs l cs' l' =>
-    have hr : reaches (fn.code[·]?) (factsOf FS s.fn s.pc) (.fails cs') fuel l l' = true :=
-      hrw.elim (fun e => e.2 ▸ reaches_self _ _ _ _) (·.2)
-    have hall : cs'.all (Cmp.holds s.frame) = cs.all (Cmp.holds s.frame) :=
-      hrw.elim (fun e => e.1 ▸ rfl) (fun h => cmpsRw_all hF h.1)
+    obtain ⟨hcs, hr⟩ := hrw
+    have hall : cs'.all (Cmp.holds s.frame) = cs.all (Cmp.holds s.frame) := cmpsRw_all hF hcs
     simp only [Lin.exec, Option.some.injEq] at hex; subst hex
-    simp only [succOk, Bool.and_eq_true] at hsucc
-    have hst := Lin.step_fetch (κ := κ) (ω := ω) hh hf' hi' rfl
-    simp only [Lin.exec, hall] at hst
+    simp only [succOk] at hsucc
+    refine ⟨rfl, _, rfl, ?_⟩
+    simp only [hall]
     cases ha : cs.all (Cmp.holds s.frame)
-    · simp only [ha, Bool.false_eq_true, ite_false] at hst ⊢
-      obtain ⟨m, hm⟩ := reaches_hops (P := P) hh hf hF (k := .fails cs') (hall.trans ha) fuel l l' hr
-      exact ⟨m, _, hst, hm, inv_jump hf hI hsucc.1⟩
-    · simp only [ha, ite_true] at hst ⊢
-      exact ⟨0, _, hst, .refl _, inv_jump hf hI hsucc.2⟩
+    · simp only [Bool.false_eq_true, ite_false]
+      exact sync_jump (k := .fails cs') hh hf hI (hall.trans ha) hr
+    · simp only [ite_true]
+      exact sync_fall hI (fall_holds hF fun _ _ e => by cases e; exact hall.trans ha)
+        (fun _ h => fall_sub h) hsucc
   case call.call g args d g' args' d' =>
     obtain ⟨rfl, rfl, rfl⟩ := hrw
     simp only [Lin.exec, Option.some.injEq] at hex; subst hex
-    refine ⟨0, _, Lin.step_fetch hh hf' hi' rfl, .refl _, fun gf hg => ?_, fun a ha => ?_⟩
+    refine ⟨rfl, _, rfl, 0, _, .refl _, ⟨fun gf hg => ?_, fun a ha => ?_⟩, Agree.refl _ _, rfl,
+      fun y hy _ _ => absurd hy (not_staleIn (by simpa [clean] using hcl) y)⟩
     · obtain ⟨gf', -, hgok⟩ := hc.fn _ _ hg
       rw [(fnOk_spec hgok).2.2.1]; exact holds_nil _
     · simp only [List.mem_cons] at ha
       rcases ha with rfl | ha
-      · simp only [succOk, transfer, List.contains_nil, List.all_eq_true] at hsucc
-        exact List.eq_nil_iff_forall_not_mem.mpr fun fa hm => by simpa using hsucc fa hm
+      · simpa [succOk] using hsucc
       · exact hI.2 a ha
   case ret.ret =>
     simp only [Lin.exec] at hex
@@ -1170,21 +1600,21 @@ theorem step_sync (hc : Checked P P' FS) {κ : CostModel} {ω : Oracle} {s s' : 
     · cases hex
     rename_i a st hst
     cases hex
-    refine ⟨0, _, (Lin.step_fetch hh hf' hi' rfl).trans (by simp only [Lin.exec, hst, hret]),
-      .refl _, fun _ _ => ?_, fun b hb => hI.2 b ?_⟩
+    refine ⟨rfl, _, by simp only [Lin.exec, hst, hret], 0, _, .refl _, ⟨fun _ _ => ?_,
+      fun b hb => hI.2 b ?_⟩, Agree.refl _ _, rfl, fun _ _ _ h => absurd rfl h⟩
     · show Holds (factsOf FS a.fn a.pc) _
       rw [hI.2 a (by rw [hst]; exact List.mem_cons_self)]; exact holds_nil _
     · rw [hst]; exact List.mem_cons_of_mem _ hb
   case ext.ext sym nr x args sym' nr' x' args' =>
     obtain ⟨rfl, rfl, rfl, rfl⟩ := hrw
     simp only [Lin.exec, Option.some.injEq] at hex; subst hex
-    exact ⟨0, _, Lin.step_fetch hh hf' hi' hmo, .refl _,
-      inv_next hf hI hsucc rfl (fun _ h => by simp [gen] at h) rfl⟩
+    exact ⟨hmo, _, rfl, sync_next (by simp) (succ_next hsucc rfl)
+      (transfer_holds hF rfl (fun _ h => by simp [gen] at h)) hI.2⟩
   case tick.tick t t' =>
     subst hrw
     simp only [Lin.exec, Option.some.injEq] at hex; subst hex
-    exact ⟨0, _, Lin.step_fetch hh hf' hi' rfl, .refl _,
-      inv_same hf hI hsucc rfl (by simp) (by simp) (by simp)⟩
+    exact ⟨rfl, _, rfl, sync_next (by simp) (succ_same hsucc rfl (by simp) (by simp) (by simp) (by simp) (by simp))
+      (by simpa [transfer, dest] using hF) hI.2⟩
 
 /-- The rewrite keeps every call. -/
 theorem call_of_rw {i : Nat} {fn fn' : Lin.Fn} (h : fnOk FS i fn fn' = true) {g : Nat}
@@ -1206,40 +1636,45 @@ theorem inv_init (hc : Checked P P' FS) : Inv P FS P.init :=
     rw [show P.init.pc = 0 from rfl, (fnOk_spec hok).2.2.1]; exact holds_nil _,
    fun _ h => by cases h⟩
 
-/-- An accepted check gives a refinement counted in whole frames. Its index counts the jumps
-that the source still has to take to reach the target's position. -/
+/-- An accepted check gives a refinement counted in whole frames. The source runs ahead to a state
+`u` by the steps the target skipped, which the index counts, and the target agrees with `u` off
+the slots stale there. -/
 def lockOfCheck (h : check P P' FS = true) : Lock P P' 0 0 where
   Idx := Nat
   lt := (· < ·)
   ltWf := Nat.lt_wfRel.wf
-  R n s t := Hops P n s t ∧ Inv P FS t
-  init := ⟨0, by
+  R n s t := ∃ u, Hops P n s u ∧ Inv P FS u ∧ Agree (StaleIn (factsOf FS u.fn u.pc)) u t
+  init := ⟨0, P.init, .refl _, inv_init (checked_of h), by
     rw [show P'.init = P.init by simp [Lin.Prog.init, (checked_of h).main]]
-    exact ⟨.refl _, inv_init (checked_of h)⟩⟩
+    exact Agree.refl _ _⟩
   step {κ ω n s t s'} hR hs := by
-    obtain ⟨hH, hI⟩ := hR
+    obtain ⟨u, hH, hI, hA⟩ := hR
     cases n with
     | zero =>
       cases hH
-      obtain ⟨m, t', ht, hm, hI'⟩ := step_sync (checked_of h) hI hs
-      exact .inl ⟨m, t', ht, hm, hI'⟩
-    | succ n => exact .inr ⟨n, Nat.lt_succ_self n, hH.step hs, hI⟩
-  world hR := by have e := congrArg Lin.State.world hR.1.same; exact e
-  clock hR := by have e := congrArg Lin.State.clock hR.1.same; exact e
+      obtain ⟨m, w, t', ht, hm, hI', hA', hclk⟩ := step_sync (checked_of h) hI hA hs
+      exact .inl ⟨m, t', ht, ⟨w, hm, hI', hA'⟩, by omega⟩
+    | succ n =>
+      exact .inr ⟨n, Nat.lt_succ_self n, _, hH.step hs, hI,
+        ⟨hA.fn, hA.pc, hA.stack, hA.mem, hA.world, hA.frame⟩⟩
+  world hR := by
+    obtain ⟨u, hH, -, hA⟩ := hR
+    have e := congrArg Lin.State.world hH.same; exact hA.world.trans e
   boundary {n s t} hR hs hb := by
     obtain ⟨fn, l, hf, hi⟩ := hb
-    obtain ⟨hH, -⟩ := hR
+    obtain ⟨u, hH, -, hA⟩ := hR
     cases hH with
-    | jump _ hf' hi' hj _ =>
+    | hop _ hf' hi' hj _ =>
       rw [hf] at hf'; cases hf'; rw [hi] at hi'; cases hi'
-      simp [jumpTo] at hj
+      simp [silent, jumpTo] at hj
     | refl =>
     obtain ⟨fn', hf', hok⟩ := (checked_of h).fn _ _ hf
     obtain ⟨ins', hi', hrw, -⟩ := (fnOk_spec hok).2.2.2.2 _ _ hi
+    refine ⟨hA.stack.trans hs, fn', ?_⟩
+    rw [hA.fn, hA.pc]
     cases ins' <;> simp only [instrRw, beq_iff_eq, Bool.or_eq_true, Bool.and_eq_true,
-      reduceCtorEq, false_or, Bool.false_eq_true, Lin.Instr.jz.injEq, isZero, nonZero, jzSame, or_false] at hrw
-    case jz c l' =>
-      have e := hrw.elim (·.1) (·.1); subst e; exact ⟨hs, fn', _, hf', hi'⟩
+      reduceCtorEq, Bool.false_eq_true, isZero, nonZero, jzSame, or_false] at hrw
+    case jz c l' => obtain ⟨rfl, -⟩ := hrw; exact ⟨_, hf', hi'⟩
     all_goals simp at hrw
   stackBytes φ := by
     rw [FrameModel.words_zero]
