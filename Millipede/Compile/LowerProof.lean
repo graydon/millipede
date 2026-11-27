@@ -13,10 +13,10 @@ This module holds the byte-level facts that the memory refinement uses:
   the heap is indexed by `UInt64.ofNat a`, with laws for reading back, slicing and splicing below
   `2^64`;
 * `ReachL κ ω L s s'` says that `s'` is reachable from `s` and that every state on the way accesses
-  memory only below `L`;
+  memory only in the span `L`, an address range `[L.lo, L.hi)`;
 * `Runs L st f h f' h'` says that the statement `st`, which touches neither the clock nor the world,
-  runs from frame `f` and heap `h` to `f'` and `h'` in any continuation, accessing memory only below
-  `L`, and such runs compose with `Runs.seq`;
+  runs from frame `f` and heap `h` to `f'` and `h'` in any continuation, accessing memory only in
+  the span `L`, and such runs compose with `Runs.seq`;
 * the copy primitives `copyB` and `writeB`, the scalar loads and stores, and the decoding of
   little-endian words.
 -/
@@ -148,28 +148,42 @@ theorem rd_splice {h h' : Heap} {a n o m : Nat} (hle : o + m ≤ n)
 
 /-! ## Bounded runs -/
 
-/-- The memory buffers of an extern call lie below address `L`. -/
-def ExtAccIn (L : Nat) (f : Frame) : List ExtArg → Prop
+/-- An address range `[lo, hi)` below `2^64`, the part of memory that a run may access. -/
+structure Span where
+  lo : Nat
+  hi : Nat
+  hi_lt : hi < UInt64.size
+
+/-- An address at most the span's end is a word without wrapping. -/
+theorem Span.toNat_ofNat (L : Span) {a : Nat} (h : a ≤ L.hi) : (UInt64.ofNat a).toNat = a := by
+  have := L.hi_lt; rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by unfold UInt64.size at this; omega)]
+
+/-- The memory buffers of an extern call lie in the span `L`. -/
+def ExtAccIn (L : Span) (f : Frame) : List ExtArg → Prop
   | [] => True
-  | .mem a n :: as => (a.eval f).toNat + (n.eval f).toNat ≤ L ∧ ExtAccIn L f as
-  | .outMem a n :: as => (a.eval f).toNat + (n.eval f).toNat ≤ L ∧ ExtAccIn L f as
+  | .mem a n :: as =>
+    (L.lo ≤ (a.eval f).toNat ∧ (a.eval f).toNat + (n.eval f).toNat ≤ L.hi) ∧ ExtAccIn L f as
+  | .outMem a n :: as =>
+    (L.lo ≤ (a.eval f).toNat ∧ (a.eval f).toNat + (n.eval f).toNat ≤ L.hi) ∧ ExtAccIn L f as
   | _ :: as => ExtAccIn L f as
 
-/-- The memory access that the state `s` is about to make, if any, lies below address `L`. -/
-def AccIn (L : Nat) (s : State) : Prop :=
+/-- The memory access that the state `s` is about to make, if any, lies in the span `L`. -/
+def AccIn (L : Span) (s : State) : Prop :=
   match s.cur with
-  | .load w _ a off => (a.eval s.frame + off).toNat + w.bytes ≤ L
-  | .store w a off _ => (a.eval s.frame + off).toNat + w.bytes ≤ L
+  | .load w _ a off =>
+    L.lo ≤ (a.eval s.frame + off).toNat ∧ (a.eval s.frame + off).toNat + w.bytes ≤ L.hi
+  | .store w a off _ =>
+    L.lo ≤ (a.eval s.frame + off).toNat ∧ (a.eval s.frame + off).toNat + w.bytes ≤ L.hi
   | .ext _ _ _ args => ExtAccIn L s.frame args
   | _ => True
 
-/-- `s'` is reachable from `s`, and every state of the run before `s'` accesses memory only below
-`L`. -/
-def ReachL (κ : CostModel) (ω : Oracle) (L : Nat) (s s' : State) : Prop :=
+/-- `s'` is reachable from `s`, and every state of the run before `s'` accesses memory only in the
+span `L`. -/
+def ReachL (κ : CostModel) (ω : Oracle) (L : Span) (s s' : State) : Prop :=
   ∃ n, nextN κ ω n s = s' ∧ ∀ m, m < n → AccIn L (nextN κ ω m s)
 
 section ReachL
-variable {κ : CostModel} {ω : Oracle} {L : Nat}
+variable {κ : CostModel} {ω : Oracle} {L : Span}
 
 theorem ReachL.refl (s : State) : ReachL κ ω L s s := ⟨0, rfl, fun _ h => absurd h (Nat.not_lt_zero _)⟩
 
@@ -191,29 +205,30 @@ theorem ReachL.head {s s₁ s' : State} (h₁ : next κ ω s = s₁) (ha : AccIn
   | zero => exact ha
   | succ m => simp only [nextN, h₁]; exact hn m (by omega)
 
-/-- One transition of a running state, whose access, if any, is below `L`. -/
+/-- One transition of a running state, whose access, if any, is in the span `L`. -/
 theorem ReachL.step' {s s' : State} (hw : s.world.halted = false)
     (h : ReachL κ ω L (exec1 κ ω s) s') (ha : AccIn L s := by trivial) : ReachL κ ω L s s' :=
   ReachL.head (next_run hw) ha h
 
-theorem ExtAccIn.mono {L L' : Nat} {f : Frame} (hL : L ≤ L') :
+theorem ExtAccIn.mono {L L' : Span} {f : Frame} (h0 : L'.lo ≤ L.lo) (hL : L.hi ≤ L'.hi) :
     ∀ (as : List ExtArg), ExtAccIn L f as → ExtAccIn L' f as
   | [], _ => trivial
-  | .mem _ _ :: as, h | .outMem _ _ :: as, h => ⟨by have := h.1; omega, ExtAccIn.mono hL as h.2⟩
-  | .word _ :: as, h | .bytes _ :: as, h | .out _ :: as, h => ExtAccIn.mono (f := f) hL as h
+  | .mem _ _ :: as, h | .outMem _ _ :: as, h =>
+    ⟨by have := h.1; omega, ExtAccIn.mono h0 hL as h.2⟩
+  | .word _ :: as, h | .bytes _ :: as, h | .out _ :: as, h => ExtAccIn.mono (f := f) h0 hL as h
 
-theorem ReachL.mono {L' : Nat} {s s' : State} (h : ReachL κ ω L s s') (hL : L ≤ L') :
-    ReachL κ ω L' s s' := by
+theorem ReachL.mono {L' : Span} {s s' : State} (h : ReachL κ ω L s s') (h0 : L'.lo ≤ L.lo)
+    (hL : L.hi ≤ L'.hi) : ReachL κ ω L' s s' := by
   obtain ⟨n, h1, h2⟩ := h
   refine ⟨n, h1, fun m hm => ?_⟩
   have := h2 m hm
   unfold AccIn at this ⊢
   split <;> simp_all
-  all_goals first | omega | exact ExtAccIn.mono hL _ this
+  all_goals first | omega | exact ExtAccIn.mono h0 hL _ this
 
-/-- The address `A` of an access, as a word, is below `L`. -/
-theorem acc_ofNat {A b : Nat} (h1 : A + b ≤ L) (h2 : A < UInt64.size) :
-    (UInt64.ofNat A).toNat + b ≤ L := by
+/-- The address `A` of an access, as a word, is in the span `L`. -/
+theorem acc_ofNat {A b : Nat} (h1 : L.lo ≤ A ∧ A + b ≤ L.hi) (h2 : A < UInt64.size) :
+    L.lo ≤ (UInt64.ofNat A).toNat ∧ (UInt64.ofNat A).toNat + b ≤ L.hi := by
   simp only [UInt64.toNat_ofNat', Nat.mod_eq_of_lt h2]; exact h1
 
 end ReachL
@@ -221,22 +236,23 @@ end ReachL
 /-! ## Tick-free, world-free code -/
 
 /-- `st` runs from frame `f` and heap `h` to `f'` and `h'` in every continuation, touching neither
-the world nor the clock and accessing memory only below `L`. -/
-def Reaches (κ : CostModel) (ω : Oracle) (L : Nat) (st : Stmt) (f : Frame) (h : Heap) (f' : Frame)
+the world nor the clock and accessing memory only in the span `L`. -/
+def Reaches (κ : CostModel) (ω : Oracle) (L : Span) (st : Stmt) (f : Frame) (h : Heap) (f' : Frame)
     (h' : Heap) : Prop :=
   ∀ (k : List Kont) (w : World) (c : Nat), w.halted = false →
     ReachL κ ω L ⟨st, k, f, h, w, c⟩ ⟨.skip, k, f', h', w, c⟩
 
 /-- Scratch code runs: it reaches `f'` and `h'` and keeps every frame slot from `FR` on, where the
 slot-resident variables live. -/
-structure Runs (κ : CostModel) (ω : Oracle) (L : Nat) (st : Stmt) (f : Frame) (h : Heap) (f' : Frame)
+structure Runs (κ : CostModel) (ω : Oracle) (L : Span) (st : Stmt) (f : Frame) (h : Heap)
+    (f' : Frame)
     (h' : Heap) : Prop where
   run : Reaches κ ω L st f h f' h'
   /-- The slots from `FR` on are unchanged. -/
   keep : ∀ x, FR ≤ x → f' x = f x
 
 section Runs
-variable {κ : CostModel} {ω : Oracle} {L : Nat}
+variable {κ : CostModel} {ω : Oracle} {L : Span}
 
 theorem Runs.skip (f : Frame) (h : Heap) : Runs κ ω L .skip f h f h :=
   ⟨fun _ _ _ _ => ReachL.refl _, fun _ _ => rfl⟩
@@ -262,7 +278,7 @@ theorem Reaches.bin (op : BinOp) (x : Nat) (a b : Operand) (f : Frame) (h : Heap
   fun _ _ _ hw => ReachL.step' hw (by simp only [exec1]; exact ReachL.refl _)
 
 theorem Reaches.load (w : Width) (x : Nat) (a : Operand) (off : UInt64) (f : Frame) (h : Heap)
-    (ha : (a.eval f + off).toNat + w.bytes ≤ L) :
+    (ha : L.lo ≤ (a.eval f + off).toNat ∧ (a.eval f + off).toNat + w.bytes ≤ L.hi) :
     Reaches κ ω L (.load w x a off) f h (f.set x (h.load w (a.eval f + off))) h :=
   fun _ _ _ hw => ReachL.step' hw (by simp only [exec1]; exact ReachL.refl _) ha
 
@@ -288,13 +304,14 @@ theorem Runs.bin (op : BinOp) (x : Nat) (a b : Operand) (f : Frame) (h : Heap)
     Frame.set_keep f _ hx⟩
 
 theorem Runs.load (w : Width) (x : Nat) (a : Operand) (off : UInt64) (f : Frame) (h : Heap)
-    (ha : (a.eval f + off).toNat + w.bytes ≤ L) (hx : x < FR := by decide) :
+    (ha : L.lo ≤ (a.eval f + off).toNat ∧ (a.eval f + off).toNat + w.bytes ≤ L.hi)
+    (hx : x < FR := by decide) :
     Runs κ ω L (.load w x a off) f h (f.set x (h.load w (a.eval f + off))) h :=
   ⟨fun _ _ _ hw => ReachL.step' hw (by simp only [exec1]; exact ReachL.refl _) ha,
     Frame.set_keep f _ hx⟩
 
 theorem Runs.store (w : Width) (a : Operand) (off : UInt64) (b : Operand) (f : Frame) (h : Heap)
-    (ha : (a.eval f + off).toNat + w.bytes ≤ L) :
+    (ha : L.lo ≤ (a.eval f + off).toNat ∧ (a.eval f + off).toNat + w.bytes ≤ L.hi) :
     Runs κ ω L (.store w a off b) f h f (h.store w (a.eval f + off) (b.eval f)) :=
   ⟨fun _ _ _ hw => ReachL.step' hw (by simp only [exec1]; exact ReachL.refl _) ha,
     fun _ _ => rfl⟩
@@ -350,9 +367,9 @@ theorem wr_append : ∀ (h : Heap) (a : Nat) (xs ys : List UInt8),
     rw [wr_append _ _ xs ys, show a + 1 + xs.length = a + (xs.length + 1) by omega]
 
 /-- `writeB1` writes constant bytes and leaves the frame unchanged. -/
-theorem writeB1_runs {κ : CostModel} {ω : Oracle} {L : Nat} (db : Operand) :
+theorem writeB1_runs {κ : CostModel} {ω : Oracle} {L : Span} (db : Operand) :
     ∀ (bs : List UInt8) (d D : Nat) (f : Frame) (h : Heap), db.eval f = UInt64.ofNat D →
-      D + d + bs.length ≤ L → D + d + bs.length ≤ UInt64.size →
+      L.lo ≤ D + d ∧ D + d + bs.length ≤ L.hi → D + d + bs.length ≤ UInt64.size →
       Runs κ ω L (writeB1 db d bs) f h f (wr h (D + d) bs)
   | [], _, _, f, h, _, _, _ => Runs.skip _ _
   | b :: bs, d, D, f, h, hD, hL, hU => by
@@ -369,9 +386,9 @@ theorem writeB1_runs {κ : CostModel} {ω : Oracle} {L : Nat} (db : Operand) :
     rw [show D + (d + 1) = D + d + 1 by omega]
 
 /-- `writeB` writes constant bytes and leaves the frame unchanged. -/
-theorem writeB_runs {κ : CostModel} {ω : Oracle} {L : Nat} (db : Operand) :
+theorem writeB_runs {κ : CostModel} {ω : Oracle} {L : Span} (db : Operand) :
     ∀ (bs : List UInt8) (d D : Nat) (f : Frame) (h : Heap), db.eval f = UInt64.ofNat D →
-      D + d + bs.length ≤ L → D + d + bs.length ≤ UInt64.size →
+      L.lo ≤ D + d ∧ D + d + bs.length ≤ L.hi → D + d + bs.length ≤ UInt64.size →
       Runs κ ω L (writeB db d bs) f h f (wr h (D + d) bs)
   | b0 :: b1 :: b2 :: b3 :: b4 :: b5 :: b6 :: b7 :: bs, d, D, f, h, hD, hL, hU => by
     simp only [List.length_cons] at hL hU
@@ -402,13 +419,13 @@ theorem writeB_runs {κ : CostModel} {ω : Oracle} {L : Nat} (db : Operand) :
   | [_, _, _, _, _, _, _], d, D, f, h, hD, hL, hU => writeB1_runs db _ d D f h hD hL hU
 
 /-- `copyB` copies `len` bytes between disjoint ranges, and changes only `RT` in the frame. -/
-theorem copyB_runs {κ : CostModel} {ω : Oracle} {L : Nat} (sb db : Operand) (hsb : sb ≠ .slot RT)
+theorem copyB_runs {κ : CostModel} {ω : Oracle} {L : Span} (sb db : Operand) (hsb : sb ≠ .slot RT)
     (hdb : db ≠ .slot RT) :
     ∀ (len so d S D : Nat) (f : Frame) (h : Heap),
       sb.eval f = UInt64.ofNat S → db.eval f = UInt64.ofNat D →
       S + so + len ≤ UInt64.size → D + d + len ≤ UInt64.size →
       (S + so + len ≤ D + d ∨ D + d + len ≤ S + so) →
-      S + so + len ≤ L → D + d + len ≤ L →
+      (L.lo ≤ S + so ∧ S + so + len ≤ L.hi) → (L.lo ≤ D + d ∧ D + d + len ≤ L.hi) →
       ∃ f', (∀ x, x ≠ RT → f' x = f x) ∧
         Runs κ ω L (copyB sb so db d len) f h f' (wr h (D + d) (rd h (S + so) len)) := by
   intro len so d

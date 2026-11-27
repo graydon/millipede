@@ -25,7 +25,7 @@ namespace Millipede.Flat
 /-! ## Word loops -/
 
 section
-variable {κ : CostModel} {ω : Oracle} {L : Nat}
+variable {κ : CostModel} {ω : Oracle} {L : Span}
 
 /-- A word loop with `m` iterations left, from byte offset `8 j`, whose body `B` takes the heap
 from `H j` to `H (j + 1)` when `RB` holds `bp + 8 j`, changing only `RT`: it reaches `H k`, charges
@@ -144,7 +144,8 @@ theorem wordLoop_reach (k w bp : Nat) (B : Stmt) (H : Nat → Heap) (hk8 : 8 * k
 /-- The fill loop: it writes the word `P` `k` times from `bp + d`. -/
 theorem fillLoop_reach (d k : Nat) (P : UInt64) (w bp : Nat) (hk8 : 8 * k < UInt64.size)
     (hk : bp + d + 8 * k ≤ UInt64.size)
-    (hL : bp + d + 8 * k ≤ L) (b : Stmt) (K : List Kont) (wo : World) (hw : wo.halted = false)
+    (hL : L.lo ≤ bp + d ∧ bp + d + 8 * k ≤ L.hi) (b : Stmt) (K : List Kont) (wo : World)
+    (hw : wo.halted = false)
     (f : Frame) (h : Heap) (c : Nat) (hB : f BP = UInt64.ofNat bp) :
     ∃ f', (∀ x, x ≠ RA → x ≠ RB → x ≠ RX → x ≠ RT → f' x = f x) ∧
       ReachL κ ω L ⟨.seq (fillLoop d k P w) b, K, f, h, wo, c⟩
@@ -167,8 +168,8 @@ theorem fillLoop_reach (d k : Nat) (P : UInt64) (w bp : Nat) (hk8 : 8 * k < UInt
 /-- The copy loop: it copies `k` words from `bp + so` to `bp + dd`, two disjoint ranges. -/
 theorem copyLoop_reach (so dd k w bp : Nat) (hk8 : 8 * k < UInt64.size)
     (hs : bp + so + 8 * k ≤ UInt64.size) (hd : bp + dd + 8 * k ≤ UInt64.size)
-    (hdisj : so + 8 * k ≤ dd ∨ dd + 8 * k ≤ so) (hsL : bp + so + 8 * k ≤ L)
-    (hdL : bp + dd + 8 * k ≤ L) (b : Stmt) (K : List Kont) (wo : World)
+    (hdisj : so + 8 * k ≤ dd ∨ dd + 8 * k ≤ so) (hsL : L.lo ≤ bp + so ∧ bp + so + 8 * k ≤ L.hi)
+    (hdL : L.lo ≤ bp + dd ∧ bp + dd + 8 * k ≤ L.hi) (b : Stmt) (K : List Kont) (wo : World)
     (hw : wo.halted = false) (f : Frame) (h : Heap) (c : Nat) (hB : f BP = UInt64.ofNat bp) :
     ∃ f', (∀ x, x ≠ RA → x ≠ RB → x ≠ RX → x ≠ RT → f' x = f x) ∧
       ReachL κ ω L ⟨.seq (copyLoop so dd k w) b, K, f, h, wo, c⟩
@@ -256,7 +257,8 @@ theorem fillCode_msim {α : Type} {d k w W bp : Nat} {P : UInt64} {T : List UInt
     {f : Frame} {h : Heap} {wo : World} {c : Nat} {Q : α → Frame → Heap → Prop}
     {prot pf : Nat → Prop} {r : Out α} (hw : wo.halted = false) (hB : f BP = UInt64.ofNat bp)
     (hkw : k * w ≤ W) (hk8 : 8 * k < UInt64.size) (hU : bp + d + 8 * k + T.length ≤ UInt64.size)
-    (hL : bp + d + 8 * k + T.length ≤ L) (hrw : r.world = wo) (hrs : r.steps = (Tick.ctor W).cost κ)
+    (hL : L.lo ≤ bp + d ∧ bp + d + 8 * k + T.length ≤ L.hi) (hrw : r.world = wo) (hrs : r.steps =
+    (Tick.ctor W).cost κ)
     (hv : ∀ f', f' BP = f BP → (∀ x, FR ≤ x → f' x = f x) →
       Q r.val f' (wr h (bp + d) (reps k (natBytes 8 P.toNat) ++ T)))
     (hm : ∀ a, prot a → wr h (bp + d) (reps k (natBytes 8 P.toNat) ++ T) (UInt64.ofNat a) =

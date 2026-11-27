@@ -202,7 +202,7 @@ theorem heap_read_eq (h : Heap) : ∀ (A n : Nat), h.read (UInt64.ofNat A) n = r
     rw [show A + (i + 1) = A + 1 + i by omega]
 
 section
-variable {κ : CostModel} {ω : Oracle} {L : Nat}
+variable {κ : CostModel} {ω : Oracle} {L : Span}
 
 /-- A slice argument puts the address of element `lo` in slot `x` and the length in `x + 1`, and
 only `RA`, `RX` and those two slots change. -/
@@ -210,17 +210,17 @@ theorem sliceArg_runs {Γ : List Ty} {N : Nat} (a : Place Γ (.arr .u8 N)) (lo l
     {ρ : List Loc} {S : List SI} {W : List Bool} {n bp : Nat} {env : Env Γ} {f : Frame} {h : Heap}
     {x : Nat} (hx : RX < x) (hxF : x + 1 < FR) (hf : f BP = UInt64.ofNat bp)
     (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ)
-    (hl : Lay bp n Γ ρ S W) (hs : SliceOk ρ S env a lo len) (hnL : bp + n ≤ L)
-    (hnU : bp + n ≤ UInt64.size) :
+    (hl : Lay bp n Γ ρ S W) (hs : SliceOk ρ S env a lo len) (hnL : L.lo ≤ bp ∧ bp + n ≤ L.hi)
+    (hnU : bp + n ≤ UInt64.size) (hab : Above L.lo S) :
     ∃ f', Runs κ ω L (extArgs.sliceArg a lo len ρ x) f h f' h ∧
       (∀ y, y < x → y ≠ RA → y ≠ RX → f' y = f y) ∧
       f' x = UInt64.ofNat (placeA a S env + (lo.denote env).toNat) ∧
       f' (x + 1) = len.denote env ∧ placeA a S env + N ≤ bp + n ∧
       rd h (placeA a S env) N = (a.get env).toList := by
   obtain ⟨f₁, hr₁, hb₁, ha₁, hx₁⟩ := placeAddr_runs (κ := κ) (ω := ω) (L := L) a hs.contig hf henv
-    hfe hl hs.nh.1 hs.lawful (hs.ext.notPair hl) hnL hnU
+    hfe hl hs.nh.1 hs.lawful (hs.ext.notPair hl) hnL hnU hab
   obtain ⟨f₂, hr₂, hb₂, ha₂, hx₂⟩ := elemAddr_runs (κ := κ) (ω := ω) (L := L) lo Ty.u8.size _
-    (hb₁.trans hf) ha₁ henv (hfe.keep hr₁.keep) hl hs.lo hnL hnU
+    (hb₁.trans hf) ha₁ henv (hfe.keep hr₁.keep) hl hs.lo hnL hnU hab
   have hg := place_get a hs.contig hs.lawful hs.ok henv hl hs.nh.2 hs.ext hs.ns
   rw [arr_u8_size] at hg
   have hx0 : BP ≠ x := by unfold BP RX at *; omega
@@ -230,7 +230,7 @@ theorem sliceArg_runs {Γ : List Ty} {N : Nat} (a : Place Γ (.arr .u8 N)) (lo l
   refine ⟨_, Runs.seq (Runs.seq hr₁ hr₂) (Runs.seq (Runs.mov _ _ _ _ (by omega))
       (atomWord_u64 len (x + 1) hbf henv (hfe.keep fun y hy => by
         rw [Frame.set_ne _ _ (by omega)]; exact (hr₂.keep y hy).trans (hr₁.keep y hy))
-        hl hs.len hnL hnU hxF)), fun y hy h1 h2 => ?_, ?_, ?_, hg.1,
+        hl hs.len hnL hnU hab hxF)), fun y hy h1 h2 => ?_, ?_, ?_, hg.1,
     (bytes_repr_iff _ _).1 hg.2⟩
   · simp only [eval_slot]
     rw [Frame.set_ne _ _ (by omega), Frame.set_ne _ _ (by omega), hx₂ y h1 h2, hx₁ y h1 h2]
@@ -240,11 +240,11 @@ theorem sliceArg_runs {Γ : List Ty} {N : Nat} (a : Place Γ (.arr .u8 N)) (lo l
   · simp [Frame.set_same]
 
 /-- The argument code of an extern call loads the words and the slices' addresses and lengths into
-slots from `x`. The Flat call record it builds is the Core one, its memory buffers lie below `L`,
-and its first output buffer in memory is at the first mutable slice's address. -/
+slots from `x`. The Flat call record it builds is the Core one, its memory buffers lie in the span
+`L`, and its first output buffer in memory is at the first mutable slice's address. -/
 theorem extArgs_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool} {n bp : Nat}
-    {env : Env Γ} {h : Heap} (hl : Lay bp n Γ ρ S W) (hnL : bp + n ≤ L)
-    (hnU : bp + n ≤ UInt64.size) {ps : List ExtParam} (args : EArgs Γ ps) :
+    {env : Env Γ} {h : Heap} (hl : Lay bp n Γ ρ S W) (hnL : L.lo ≤ bp ∧ bp + n ≤ L.hi)
+    (hnU : bp + n ≤ UInt64.size) (hab : Above L.lo S) {ps : List ExtParam} (args : EArgs Γ ps) :
     ∀ (x : Nat) (f : Frame), RX < x → x + args.wordCount ≤ FR → f BP = UInt64.ofNat bp →
       MEnvRel h bp env ρ S → FEnvRel f env ρ → args.MOk ρ S env →
       ∃ f', Runs κ ω L (extArgs args ρ x).1 f h f' h ∧
@@ -270,7 +270,7 @@ theorem extArgs_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool
     have hfx : f' x = a.denote env := by
       rw [hlt x (by omega) (by unfold RA RX at *; omega) (by unfold RX at *; omega)]
       simp [Frame.set]
-    refine ⟨f', Runs.seq (atomWord_u64 a x hf henv hfe hl hm.1 hnL hnU (by omega)) hr,
+    refine ⟨f', Runs.seq (atomWord_u64 a x hf henv hfe hl hm.1 hnL hnU hab (by omega)) hr,
       fun y hy h1 h2 => by
       rw [hlt y (by omega) h1 h2, Frame.set_ne _ _ (by omega)], ?_, ?_, ?_, ?_, ?_⟩
     · simp only [extArgs, extWords, eval_slot, EArgs.words, hw, hfx]
@@ -298,7 +298,7 @@ theorem extArgs_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool
       intro x f hx hxF hf henv hfe hm
       simp only [EArgs.wordCount] at hxF
       obtain ⟨f₁, hr₁, hlt₁, hx₁, hx₁', hA, hrd⟩ := sliceArg_runs (κ := κ) (ω := ω) (L := L) a lo len
-        hx (by omega) hf henv hfe hl hm.1 hnL hnU
+        hx (by omega) hf henv hfe hl hm.1 hnL hnU hab
       have hbf : f₁ BP = UInt64.ofNat bp := by
         rw [hlt₁ BP (by unfold BP RX at *; omega) (by decide) (by decide), hf]
       obtain ⟨f', hr, hlt, hw, hb, hc, hacc, hout⟩ := ih (x + 2) f₁ (by omega) (by omega) hbf henv
@@ -317,8 +317,8 @@ theorem extArgs_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool
       · simpa [extArgs, extCaps, EArgs.outCaps] using hc
       · simp only [extArgs, ExtAccIn, eval_slot, e1, e2, hx₁, hx₁']
         refine ⟨?_, hacc⟩
-        have := Nat.mod_le (placeA a S env + (lo.denote env).toNat) UInt64.size
-        rw [UInt64.toNat_ofNat']; omega
+        have := placeA_above a S env (hab.root hl a)
+        rw [L.toNat_ofNat (by omega)]; omega
       · intro o c ho
         simp only [extArgs, extOutArg] at ho
         simpa [EArgs.outAddr] using hout o c ho
@@ -338,7 +338,7 @@ theorem extArgs_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool
     intro x f hx hxF hf henv hfe hm
     simp only [EArgs.wordCount] at hxF
     obtain ⟨f₁, hr₁, hlt₁, hx₁, hx₁', hA, hrd⟩ := sliceArg_runs (κ := κ) (ω := ω) (L := L) a lo cap
-      hx (by omega) hf henv hfe hl hm.1 hnL hnU
+      hx (by omega) hf henv hfe hl hm.1 hnL hnU hab
     have hbf : f₁ BP = UInt64.ofNat bp := by
       rw [hlt₁ BP (by unfold BP RX at *; omega) (by decide) (by decide), hf]
     obtain ⟨f', hr, hlt, hw, hb, hc, hacc, -⟩ := ih (x + 2) f₁ (by omega) (by omega) hbf henv
@@ -355,8 +355,8 @@ theorem extArgs_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool
     · simp [extArgs, extCaps, EArgs.outCaps, hc, e2, hx₁']
     · simp only [extArgs, ExtAccIn, eval_slot, e1, e2, hx₁, hx₁']
       refine ⟨?_, hacc⟩
-      have := Nat.mod_le (placeA a S env + (lo.denote env).toNat) UInt64.size
-      rw [UInt64.toNat_ofNat']; omega
+      have := placeA_above a S env (hab.root hl a)
+      rw [L.toNat_ofNat (by omega)]; omega
     · intro o c ho
       simp only [extArgs, extOutArg, Option.some.injEq, Prod.mk.injEq] at ho
       obtain ⟨rfl, rfl⟩ := ho
@@ -434,7 +434,7 @@ theorem ext_reach {Γ : List Ty} (sig : ExtSig) (args : EArgs Γ sig.params)
   have hM : args.MOk ρ S env := args.mOk_of (fun i H' h' => H.hole i H' h') H.lawful H.safe hm H.vs
     (fun i h => by simpa [Exp.VSafe] using h) fun i h => by simpa [Exp.noAddr] using (H.sl.na i h).1
   obtain ⟨f₁, hr₁, hlt, hws, hbs, hcs, hacc, -⟩ := extArgs_runs (κ := κ) (ω := ω) H.lay (L := L)
-    (by omega) (by omega) args REXT f (by decide) (by simp only [REXT, FR] at hwc ⊢; omega)
+    (by omega) (by omega) H.above args REXT f (by decide) (by simp only [REXT, FR] at hwc ⊢; omega)
     H.bpOk H.envRel H.sl.rel hM
   have hcall : (⟨sig.sym, extWords f₁ (extArgs args ρ REXT).2, extBytes h f₁ (extArgs args ρ REXT).2,
       extCaps f₁ (extArgs args ρ REXT).2⟩ : Call) = sig.call args env := by
@@ -484,7 +484,9 @@ theorem msound_ext {Γ : List Ty} (sig : ExtSig) (args : EArgs Γ sig.params)
       hreach.trans (ReachL.step' hh (by simp only [exec1]; exact ReachL.step' hh (by
         simp only [exec1, eval_slot, Frame.set, ↓reduceIte, show (BP = RX) = False by decide,
           hf₁', ofNat_add_ofNat, hBs]; exact ReachL.refl _) (by
-        show ((Operand.slot BP).eval (f₁.set RX r.val) + UInt64.ofNat d).toNat + Width.bytes .w64 ≤ L
+        show L.lo ≤ ((Operand.slot BP).eval (f₁.set RX r.val) + UInt64.ofNat d).toNat ∧
+          ((Operand.slot BP).eval
+            (f₁.set RX r.val) + UInt64.ofNat d).toNat + Width.bytes .w64 ≤ L.hi
         rw [eval_slot, Frame.set_ne _ _ (by decide), hf₁', ofNat_add_ofNat]
         exact acc_ofNat (by simp only [Width.bytes]; have : Ty.u64.size = 8 := rfl; omega)
           (by have : Ty.u64.size = 8 := rfl; omega)))), rfl, Nat.le_refl _,
@@ -502,7 +504,7 @@ theorem msound_extMut {Γ : List Ty} {u : Ty} (sig : ExtSig) (args : EArgs Γ si
     (k : Exp (.u64 :: Γ) u) (h1 : args.oneOut = true) (hm : args.memOk = true)
     (hwc : args.wordCount ≤ FR - REXT) (ih : MSoundAt κ ω k) : MSoundAt κ ω (.extMut sig args k) := by
   refine .intro fun tm L W ρ S n d bp env kk f h w c H => ?_
-  have hb := H.size; have hbL := H.room
+  have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above
   simp only [Exp.memNeed] at hb hbL
   have A : ArmOk (.extMut sig args k) k tm W :=
     { conf := by cases tm <;> first | exact k.conf_none | simpa [Exp.Conf] using H.conf,
@@ -513,7 +515,7 @@ theorem msound_extMut {Γ : List Ty} {u : Ty} (sig : ExtSig) (args : EArgs Γ si
       have := (H.sl.na i h).1; simp only [Exp.noAddr, Bool.and_eq_true] at this; exact this.1
   obtain ⟨N, a, lo, cap, hs, hW, hoa, hcaps, hfill⟩ := args.oneOut_spec h1 hM H.restr.1
   obtain ⟨f₁, hr₁, hlt, hws, hbs, hcs, hacc, hout⟩ := extArgs_runs (κ := κ) (ω := ω) H.lay (L := L)
-    (by omega) (by omega) args REXT f (by decide) (by simp only [REXT, FR] at hwc ⊢; omega)
+    (by omega) (by omega) H.above args REXT f (by decide) (by simp only [REXT, FR] at hwc ⊢; omega)
     H.bpOk H.envRel H.sl.rel hM
   have hf₁ : f₁ BP = UInt64.ofNat bp := (hlt BP (by decide) (by decide) (by decide)).trans H.bpOk
   obtain ⟨o, c', hoc⟩ := extArgs_out (ρ := ρ) args (args.noOut_of_oneOut h1) REXT
@@ -611,8 +613,9 @@ theorem msound_extMut {Γ : List Ty} {u : Ty} (sig : ExtSig) (args : EArgs Γ si
         simp only [exec1]; exact ReachL.step' hh (by
         simp only [exec1, eval_slot, hf₂, ofNat_add_ofNat, Frame.set_same, hBs]
         exact ReachL.step' hh (by simp only [exec1]; exact ReachL.refl _)) (by
-          show ((Operand.slot BP).eval (f₁.set RX q.1.result) + UInt64.ofNat n).toNat +
-            Width.bytes .w64 ≤ L
+          show L.lo ≤ ((Operand.slot BP).eval (f₁.set RX q.1.result) + UInt64.ofNat n).toNat ∧
+            ((Operand.slot BP).eval (f₁.set RX q.1.result) + UInt64.ofNat n).toNat +
+            Width.bytes .w64 ≤ L.hi
           rw [eval_slot, hf₂, ofNat_add_ofNat]
           exact acc_ofNat (by simp only [Width.bytes]; omega) (by omega))))
     refine (MSim.pre ((hreach _ _).trans hreach₂) rfl (hf₂.trans H.bpOk.symm) (fun x hx => ?_)

@@ -32,7 +32,9 @@ four kinds of hypothesis:
   that hold its arguments at its plan's offsets, and a split's tag test and payloads match the sum
   layout. `compile` refuses a building block without a certificate.
 
-A destination is a region away from every slot and every value. The proof method is described in
+A run may access only a span of memory, and `Above D S` says that every variable's storage starts
+at or above the span's start `D`. A destination is a region away from every slot and every
+value. The proof method is described in
 doc/design/compiler.md.
 -/
 
@@ -183,6 +185,31 @@ theorem SI.Below.lt {s : SI} {t : Ty} {L x : Nat} (h : s.Below t L) (hx : s.In t
   cases hs : s.snd with
   | none => simp only [hs] at h ⊢; omega
   | some p => obtain ⟨f, A2⟩ := p; simp only [hs] at h ⊢; split <;> omega
+
+/-- The storage of a variable, both pieces for a pair reference, starts at or above `D`. -/
+def SI.Above (s : SI) (D : Nat) : Prop :=
+  D ≤ s.A ∧ ∀ f A2, s.snd = some (f, A2) → D ≤ A2
+
+/-- Every variable's storage starts at or above `D`. -/
+def Above (D : Nat) (S : List SI) : Prop := ∀ s ∈ S, s.Above D
+
+theorem Above.cons {D : Nat} {s : SI} {S : List SI} (hs : s.Above D) (hS : Above D S) :
+    Above D (s :: S) := by
+  intro x hx; rcases List.mem_cons.1 hx with rfl | hx
+  · exact hs
+  · exact hS x hx
+
+/-- Storage at an offset from the base pointer starts at or above `D` when the base pointer does. -/
+theorem SI.Above.base {D bp : Nat} (h : D ≤ bp) (o : Nat) :
+    (⟨bp + o, none, none, none⟩ : SI).Above D :=
+  ⟨by simp only; omega, fun _ _ e => by cases e⟩
+
+theorem Above.tail {D : Nat} {s : SI} {S : List SI} (h : Above D (s :: S)) : Above D S :=
+  fun x hx => h x (List.mem_cons_of_mem _ hx)
+
+theorem Above.get {D : Nat} {S : List SI} (h : Above D S) {i : Nat} (hi : i < S.length) :
+    (S.getD i default).Above D := by
+  rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hi]; exact h _ (List.getElem_mem hi)
 
 /-- `[a, a + len)` lies inside one piece of a variable's storage. -/
 def SI.Holds (s : SI) (t : Ty) (a len : Nat) : Prop :=

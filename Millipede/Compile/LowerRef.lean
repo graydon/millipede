@@ -139,6 +139,12 @@ def setHoleAt : List SI → Nat → Hole → List SI
   | s :: S, 0, H => { s with hole := some H } :: S
   | s :: S, i + 1, H => s :: setHoleAt S i H
 
+theorem Above.setHoleAt {D : Nat} : ∀ {S : List SI} (i : Nat) (H : Hole), Above D S →
+    Above D (setHoleAt S i H)
+  | [], _, _, h => h
+  | s :: _, 0, _, h => h.tail.cons ⟨(h s List.mem_cons_self).1, (h s List.mem_cons_self).2⟩
+  | s :: _, i + 1, H, h => (Above.setHoleAt i H h.tail).cons (h s List.mem_cons_self)
+
 theorem setHoleAt_getD_A : ∀ (S : List SI) (i j : Nat) (H : Hole),
     ((setHoleAt S i H).getD j default).A = (S.getD j default).A
   | [], _, _, _ => rfl
@@ -260,10 +266,6 @@ theorem MEnvRel.setHole {h : Heap} {bp : Nat} : ∀ {Γ : List Ty} {env : Env Γ
   | _, .cons _ _, [], _, _, _, _, hr => hr.elim
   | _, .cons _ _, _ :: _, [], _, _, _, hr => hr.elim
 
-theorem _root_.Millipede.Mem.idx_lt : ∀ {t : Ty} {Γ : List Ty} (m : Mem t Γ), m.idx < Γ.length
-  | _, _ :: _, .here => by simp [Mem.idx]
-  | _, _ :: _, .there m => by have := Mem.idx_lt m; simp [Mem.idx]; omega
-
 /-! ## Visible storage, by variable -/
 
 theorem Vis.mem {bp : Nat} : ∀ {Γ : List Ty} {ρ : List Loc} {S : List SI} {x : Nat},
@@ -289,11 +291,12 @@ theorem RefsAway.not_refSlot {bp A sz : Nat} : ∀ {Γ : List Ty} {ρ : List Loc
   | _ :: _, [], _, _, _, h => h
 
 section
-variable {κ : CostModel} {ω : Oracle} {L : Nat}
+variable {κ : CostModel} {ω : Oracle} {L : Span}
 
 /-- Storing the address in `RA` into the slot at `bp + n`. -/
 theorem store_ptr {n bp A : Nat} {f : Frame} {h : Heap} (hf : f BP = UInt64.ofNat bp)
-    (hRA : f RA = UInt64.ofNat A) (hL : bp + n + 8 ≤ L) (hU : bp + n + 8 ≤ UInt64.size) :
+    (hRA : f RA = UInt64.ofNat A) (hL : L.lo ≤ bp ∧ bp + n + 8 ≤ L.hi)
+    (hU : bp + n + 8 ≤ UInt64.size) :
     Runs κ ω L (.store .w64 (.slot BP) (UInt64.ofNat n) (.slot RA)) f h f
       (wr h (bp + n) (natBytes 8 (UInt64.ofNat A).toNat)) :=
   Runs.congr (Runs.store _ _ _ _ _ _ (acc_off (b := 8) hL (by omega) hf)) rfl (by
@@ -319,7 +322,7 @@ theorem _root_.Millipede.Place.refLoc_contig {Γ : List Ty} {t : Ty} (p : Place 
   cases p <;> first | rfl | simp [Place.contig] at hc
 
 section
-variable {Γ : List Ty} {t u v : Ty} {p : Place Γ t} {k : Exp (u :: Γ) v} {tm : Tl} {L : Nat}
+variable {Γ : List Ty} {t u v : Ty} {p : Place Γ t} {k : Exp (u :: Γ) v} {tm : Tl} {L : Span}
   {W : List Bool} {ρ : List Loc} {S : List SI} {n d bp : Nat} {env : Env Γ} {f : Frame} {h : Heap}
   {w : World}
 
@@ -362,6 +365,7 @@ structure BorrowSetup (p : Place Γ t) (lr : Nat → Loc) (wd : Nat) (b : Bool) 
   lay : Lay bp (n + wd) (t :: Γ) (lr n :: ρ) (s₀ :: S') (b :: noW W)
   nohole : s₀.hole = none
   envRel : MEnvRel H₁ bp (.cons (p.get env) env) (lr n :: ρ) (s₀ :: S')
+  above : Above L.lo (s₀ :: S')
 
 theorem BorrowSetup.runs {p : Place Γ t} {lr : Nat → Loc} {wd : Nat} {b : Bool} {ρ : List Loc}
     {S S' : List SI} {W : List Bool} {n bp : Nat} {env : Env Γ} {f : Frame} {h : Heap}
@@ -394,7 +398,7 @@ theorem msound_borrowShr_of {Γ : List Ty} {t u v : Ty} (p : Place Γ t) (body :
     (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
     MSoundAt κ ω (.borrowShr p body k) := by
   refine .intro fun tm L W ρ S n d bp env kk f h w c H => ?_
-  have hb := H.size; have hbL := H.room
+  have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above
   simp only [lowerM, hW, hloc]
   simp only [Exp.memNeed, hW] at hb hbL
   have hmb := Nat.le_max_left body.memNeed k.memNeed
@@ -411,7 +415,7 @@ theorem msound_borrowShr_of {Γ : List Ty} {t u v : Ty} (p : Place Γ t) (body :
       hV0.elim (fun e => VS.push _ e hV) (fun e => VS.push_view _ e hV),
       H.sl.pushT (lr n) (by simp [hlr.slot?]) ⟨hlr.slotRel n _ _ _, hfe₂⟩ (by simp [Loc.isSlot_iff, hlr.slot?])
         (fun i h => by simp only [Exp.noAddr, Bool.and_eq_true] at h; exact h.1.2)
-        (by simp [Tl.vars])⟩
+        (by simp [Tl.vars]), H.lo, B.above⟩
     (.seq (lowerM k tm.up (.own (n + wd) :: ρ) (n + wd + u.size) d) :: kk)
     (c + (Tick.ref p.depth).cost κ)
   have hbind := MSim.bindF (pf := SProt ρ W) (prot := Prot bp n d (tm.dsz v) Γ S W)
@@ -450,17 +454,18 @@ theorem msound_borrowShr {Γ : List Ty} {t u v : Ty} (p : Place Γ t) (body : Ex
     MSoundAt κ ω (.borrowShr p body k) := by
   refine msound_borrowShr_of p body k (p.slotW_contig hc) (p.refLoc_contig · hc)
     (fun _ => .inl rfl) (fun {tm L W ρ S n d bp env f h w} H => ?_) ihb ihk
-  have hb := H.size; have hbL := H.room
+  have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above
   simp only [Exp.memNeed, p.slotW_contig hc] at hb hbL
   have hnh := p.nh_of .read fun i H' h' => (H.hole i H' h').1
   have hpv : p.ExtOk S := VS.place p H.vs fun i h => by
     simp only [Exp.VSafe, Bool.and_eq_true] at h; exact Place.VSafe_isVarAt h.1.1
   have hns : (ρ.getD p.root default).isSlot = false := H.sl.ns_of_addr (by simp [Exp.noAddr])
   obtain ⟨f₁, hr₁, hb₁, ha₁, _⟩ := placeAddr_runs (κ := κ) (ω := ω) (L := L) p hc H.bpOk H.envRel
-    H.sl.rel H.lay hnh.1 H.lawful.1 (hpv.notPair H.lay) (by omega) (by omega)
+    H.sl.rel H.lay hnh.1 H.lawful.1 (hpv.notPair H.lay) (by omega) (by omega) hab
   have hg := place_get p hc H.lawful.1 H.safe.1 H.envRel H.lay hnh.2 hpv hns
   have hhold := (place_at p hc H.lawful.1 H.safe.1 H.envRel H.lay hpv).2.2.2
-  generalize placeA p S env = A at hg ha₁ hhold
+  have hA0 := placeA_above p S env (hab.root H.lay p)
+  generalize placeA p S env = A at hg ha₁ hhold hA0
   have hst := store_ptr (κ := κ) (ω := ω) (L := L) (h := h) (n := n) (hb₁.trans H.bpOk) ha₁
     (by omega) (by omega)
   have hH₁o : ∀ x, x < bp + n → wr h (bp + n) (natBytes 8 (UInt64.ofNat A).toNat) (UInt64.ofNat x) =
@@ -468,7 +473,8 @@ theorem msound_borrowShr {Γ : List Ty} {t u v : Ty} (p : Place Γ t) (body : Ex
   refine ⟨_, _, ⟨A, none, none, none⟩, ⟨⟨f₁, hr₁, hb₁, by rw [refStore_contig p ρ n hc]; exact hst, hb₁⟩,
     hH₁o, Lay.pushRef t false H.lay.noW (Nat.le_refl _) (Nat.le_refl _) hg.1
       (H.lay.refsAway p.rootMem (by simpa only [Place.rootMem_idx] using hhold)) (fun e => by cases e),
-    rfl, ⟨fun _ => VarRel.of_exact ?_, ?_, H.envRel.above H.lay hH₁o⟩⟩, .inl rfl⟩
+    rfl, ⟨fun _ => VarRel.of_exact ?_, ?_, H.envRel.above H.lay hH₁o⟩,
+    hab.cons ⟨hA0, fun _ _ e => by cases e⟩⟩, .inl rfl⟩
   · show Data.reprBytes _ (rd _ A t.size)
     rw [rd_congr fun j hj => hH₁o _ (by omega)]; exact hg.2
   · exact ptr_bytes h bp n A (by omega)
@@ -484,7 +490,7 @@ theorem Lay.lend {bp n : Nat} {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : 
     (hXh : ∀ x, X x → InR Hl.a Hl.len x) (hXs : ∀ x, X x → ¬ RefSlot bp Γ ρ x) :
     Lay bp n Γ ρ (setHoleAt S p.root Hl) (Flat.noW W) ∧
       ∀ x, X x → ¬ Vis bp Γ ρ (setHoleAt S p.root Hl) x := by
-  have hlt : p.root < S.length := by rw [hl.length.2, ← Place.rootMem_idx]; exact Mem.idx_lt _
+  have hlt : p.root < S.length := by rw [hl.length.2]; exact p.root_lt
   refine ⟨by simpa only [Place.rootMem_idx] using (Lay.setHole p.rootMem Hl hl
     (by simpa only [Place.rootMem_idx] using hin)
     (by simp only [Place.rootMem_idx]; exact fun {_ _} => hok)),
@@ -521,7 +527,7 @@ theorem msound_borrowMut_of {Γ : List Ty} {t u v : Ty} (p : Place Γ t)
     (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
     MSoundAt κ ω (.borrowMut p body k) := by
   refine .intro fun tm L W ρ S n d bp env kk f h w c H => ?_
-  have hb := H.size; have hbL := H.room
+  have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above
   simp only [lowerM, hW, hloc]
   simp only [Exp.memNeed, hW] at hb hbL
   have hmb := Nat.le_max_left body.memNeed k.memNeed
@@ -531,7 +537,7 @@ theorem msound_borrowMut_of {Γ : List Ty} {t u v : Ty} (p : Place Γ t)
   have hfb₂ : f₂ BP = UInt64.ofNat bp := (B.addr.choose_spec.2.2.2).trans H.bpOk
   have hfe₂ := H.sl.rel.keep B.keep
   have hlt : p.root < S.length := by
-    rw [H.lay.length.2, ← Place.rootMem_idx]; exact Mem.idx_lt _
+    rw [H.lay.length.2]; exact p.root_lt
   have hHb : HoleAv body (s₀ :: setHoleAt S p.root Hl) := by
     intro i H' hH'
     cases i with
@@ -553,7 +559,7 @@ theorem msound_borrowMut_of {Γ : List Ty} {t u v : Ty} (p : Place Γ t)
       H.run, by omega, hV0.elim (fun e => VS.push _ e hV) (fun e => VS.push_view _ e hV),
       H.sl.pushT (lr n) (by simp [hlr.slot?]) ⟨hlr.slotRel n _ _ _, hfe₂⟩ (by simp [Loc.isSlot_iff, hlr.slot?])
         (fun i h => by simp only [Exp.noAddr, Bool.and_eq_true] at h; exact h.1.2)
-        (by simp [Tl.vars])⟩
+        (by simp [Tl.vars]), H.lo, B.above⟩
     (.seq (lowerM k tm.up (.own (n + wd) :: ρ) (n + wd + u.size) d) :: kk)
     (c + (Tick.ref p.depth).cost κ)
   rw [show (borrowTl u t).hb = .split from rfl] at hB
@@ -604,19 +610,20 @@ theorem msound_borrowMut {Γ : List Ty} {t u v : Ty} (p : Place Γ t) (body : Ex
     MSoundAt κ ω (.borrowMut p body k) := by
   refine msound_borrowMut_of p body k (p.slotW_contig hc) (p.refLoc_contig · hc)
     (fun _ => .inl rfl) hCb (fun {tm L W ρ S n d bp env f h w} H => ?_) ihb ihk
-  have hb := H.size; have hbL := H.room
+  have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above
   simp only [Exp.memNeed, p.slotW_contig hc] at hb hbL
   have hnh := p.nh_of .write fun i H' h' => (H.hole i H' h').1
   have hpv : p.ExtOk S := VS.place p H.vs fun i h => by
     simp only [Exp.VSafe, Bool.and_eq_true] at h; exact Place.VSafe_isVarAt h.1.1
   have hns : (ρ.getD p.root default).isSlot = false := H.sl.ns_of_addr (by simp [Exp.noAddr])
   obtain ⟨f₁, hr₁, hb₁, ha₁, _⟩ := placeAddr_runs (κ := κ) (ω := ω) (L := L) p hc H.bpOk H.envRel
-    H.sl.rel H.lay hnh.1 H.lawful.1 (hpv.notPair H.lay) (by omega) (by omega)
+    H.sl.rel H.lay hnh.1 H.lawful.1 (hpv.notPair H.lay) (by omega) (by omega) hab
   have hg := place_get p hc H.lawful.1 H.safe.1 H.envRel H.lay hnh.2 hpv hns
   obtain ⟨-, -, hat, hhold⟩ := place_at p hc H.lawful.1 H.safe.1 H.envRel H.lay hpv
   have hin := fun x (hx : InR (placeA p S env) t.size x) =>
     place_in p hc H.lawful.1 H.safe.1 H.envRel H.lay hpv hx
-  generalize hA : placeA p S env = A at hg ha₁ hat hhold hin
+  have hA0 := placeA_above p S env (hab.root H.lay p)
+  generalize hA : placeA p S env = A at hg ha₁ hat hhold hin hA0
   have hst := store_ptr (κ := κ) (ω := ω) (L := L) (h := h) (n := n) (hb₁.trans H.bpOk) ha₁
     (by omega) (by omega)
   have hH₁o : ∀ x, x < bp + n → wr h (bp + n) (natBytes 8 (UInt64.ofNat A).toNat) (UInt64.ofNat x) =
@@ -630,7 +637,8 @@ theorem msound_borrowMut {Γ : List Ty} {t u v : Ty} (p : Place Γ t) (body : Ex
     ⟨⟨f₁, hr₁, hb₁, by rw [refStore_contig p ρ n hc]; exact hst, hb₁⟩, hH₁o,
       Lay.pushRef t true hlh (Nat.le_refl _) (Nat.le_refl _) hg.1 hrA (fun _ => hvis), rfl,
       ⟨fun _ => VarRel.of_exact ?_, ptr_bytes h bp n A (by omega),
-        (H.envRel.above H.lay hH₁o).setHole _ _ ((H.lay.root p).2.2.1 H.restr.1)⟩⟩,
+        (H.envRel.above H.lay hH₁o).setHole _ _ ((H.lay.root p).2.2.1 H.restr.1)⟩,
+      (hab.setHoleAt _ _).cons ⟨hA0, fun _ _ e => by cases e⟩⟩,
     rfl, .inl rfl, fun x hx => InW.place p H.restr.1 (hin x (by simpa using hx)) H.lay.length.2,
     fun m bs hm hv hsc => ?_⟩
   · show Data.reprBytes _ (rd _ A t.size)

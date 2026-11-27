@@ -20,7 +20,7 @@ See doc/design/compiler.md.
 namespace Millipede.Flat
 
 section
-variable {κ : CostModel} {ω : Oracle} {L : Nat}
+variable {κ : CostModel} {ω : Oracle} {L : Span}
 
 theorem bword_and (a b : Bool) : (bword a &&& bword b) = bword (a && b) := by
   cases a <;> cases b <;> decide
@@ -72,12 +72,13 @@ theorem checkLt_runs {Γ : List Ty} (i : Atom Γ .u64) {ρ : List Loc} {S : List
     {f : Frame} {h : Heap} {b : Bool} (hn : n < UInt64.size) (hf : f BP = UInt64.ofNat bp)
     (hY : f RY = bword b) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ)
     (hl : Lay bp nn Γ ρ S W)
-    (hnh : ∀ m, i = .var m → (S.getD m.idx default).hole = none) (hnL : bp + nn ≤ L)
-    (hnU : bp + nn ≤ UInt64.size) :
+    (hnh : ∀ m, i = .var m → (S.getD m.idx default).hole = none) (hnL : L.lo ≤ bp ∧ bp + nn ≤ L.hi)
+    (hnU : bp + nn ≤ UInt64.size) (hab : Above L.lo S) :
     ∃ f', Runs κ ω L (.seq (atomWord i ρ RX) (.seq (.bin .ult RX (.slot RX) (.imm (UInt64.ofNat n)))
         (.bin .band RY (.slot RY) (.slot RX)))) f h f' h ∧ f' BP = f BP ∧
       f' RY = bword (b && decide ((i.denote env).toNat < n)) ∧ ∀ x, x ≠ RX → x ≠ RY → f' x = f x := by
-  refine ⟨_, Runs.seq (atomWord_u64 i RX hf henv hfe hl hnh hnL hnU) (Runs.seq (Runs.bin _ _ _ _ _ _)
+  refine ⟨_, Runs.seq (atomWord_u64 i RX hf henv hfe hl hnh hnL hnU hab) (Runs.seq
+    (Runs.bin _ _ _ _ _ _)
     (Runs.bin _ _ _ _ _ _)), ?_, ?_, ?_⟩
   · simp [Frame.set]
   · simp only [Frame.set_same, eval_slot, eval_imm, BinOp.eval]
@@ -87,8 +88,8 @@ theorem checkLt_runs {Γ : List Ty} (i : Atom Γ .u64) {ρ : List Loc} {S : List
 /-- The run-time check of a place computes `Place.check` into `RY` and leaves memory unchanged. -/
 theorem placeCheck_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool} {bp nn : Nat}
     {env : Env Γ} {h : Heap}
-    (henv : MEnvRel h bp env ρ S) (hl : Lay bp nn Γ ρ S W) (hnL : bp + nn ≤ L)
-    (hnU : bp + nn ≤ UInt64.size) :
+    (henv : MEnvRel h bp env ρ S) (hl : Lay bp nn Γ ρ S W) (hnL : L.lo ≤ bp ∧ bp + nn ≤ L.hi)
+    (hnU : bp + nn ≤ UInt64.size) (hab : Above L.lo S) :
     ∀ {t : Ty} (p : Place Γ t) (c : Stmt) (f : Frame), f BP = UInt64.ofNat bp → FEnvRel f env ρ →
       placeCheck p ρ = some c → p.IdxNH S →
       ∃ f', Runs κ ω L c f h f' h ∧ f' BP = f BP ∧ f' RY = bword (p.check env) := by
@@ -109,7 +110,7 @@ theorem placeCheck_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List B
       obtain ⟨c₀, h₀, rfl⟩ := Option.map_eq_some_iff.mp hc
       obtain ⟨f₁, hr₁, hb₁, hy₁⟩ := ih c₀ f hf hfe h₀ hnh.1
       obtain ⟨f₂, hr₂, hb₂, hy₂, _⟩ := checkLt_runs (κ := κ) (ω := ω) i hn (hb₁.trans hf) hy₁ henv
-        (hfe.keep hr₁.keep) hl hnh.2 hnL hnU
+        (hfe.keep hr₁.keep) hl hnh.2 hnL hnU hab
       exact ⟨f₂, Runs.seq hr₁ hr₂, hb₂.trans hb₁, by rw [hy₂]; rfl⟩
     · cases hc
   | slot p i ih => intro c f _ _ hc; simp [placeCheck] at hc
@@ -121,7 +122,8 @@ theorem placeCheck_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List B
       obtain ⟨c₀, h₀, rfl⟩ := Option.map_eq_some_iff.mp hc
       obtain ⟨f₁, hr₁, hb₁, hy₁⟩ := ih c₀ f hf hfe h₀ hnh.1
       have hfe₁ := hfe.keep hr₁.keep
-      have hr₂ := atomWord_u64 (κ := κ) (ω := ω) lo RX (hb₁.trans hf) henv hfe₁ hl hnh.2.1 hnL hnU
+      have hr₂ := atomWord_u64 (κ := κ) (ω := ω) lo RX
+        (hb₁.trans hf) henv hfe₁ hl hnh.2.1 hnL hnU hab
       let f₂ := f₁.set RX (lo.denote env)
       have hr₃ := Runs.bin (κ := κ) (ω := ω) (L := L) .ule RT (.slot RX) (.imm (UInt64.ofNat n)) f₂ h
       let f₃ := f₂.set RT (BinOp.ule.eval ((Operand.slot RX).eval f₂)
@@ -133,7 +135,7 @@ theorem placeCheck_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List B
         ((Operand.slot RX).eval f₄))
       have hb₅ : f₅ BP = UInt64.ofNat bp := by simp [f₅, f₄, f₃, f₂, Frame.set, hb₁, hf]
       have hfe₅ := hfe₁.keep (Runs.seq hr₂ (Runs.seq hr₃ (Runs.seq hr₄ hr₅))).keep
-      have hr₆ := atomWord_u64 (κ := κ) (ω := ω) len RT hb₅ henv hfe₅ hl hnh.2.2 hnL hnU
+      have hr₆ := atomWord_u64 (κ := κ) (ω := ω) len RT hb₅ henv hfe₅ hl hnh.2.2 hnL hnU hab
       let f₆ := f₅.set RT (len.denote env)
       have hr₇ := Runs.bin (κ := κ) (ω := ω) (L := L) .ule RX (.slot RT) (.slot RX) f₆ h
       let f₇ := f₆.set RX (BinOp.ule.eval ((Operand.slot RT).eval f₆) ((Operand.slot RX).eval f₆))
@@ -157,7 +159,8 @@ theorem placeCheck_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List B
       obtain ⟨c₀, h₀, rfl⟩ := Option.map_eq_some_iff.mp hc
       obtain ⟨f₁, hr₁, hb₁, hy₁⟩ := ih c₀ f hf hfe h₀ hnh.1
       have hfe₁ := hfe.keep hr₁.keep
-      have hr₂ := atomWord_u64 (κ := κ) (ω := ω) i RX (hb₁.trans hf) henv hfe₁ hl hnh.2.1 hnL hnU
+      have hr₂ := atomWord_u64 (κ := κ) (ω := ω) i RX
+        (hb₁.trans hf) henv hfe₁ hl hnh.2.1 hnL hnU hab
       let f₂ := f₁.set RX (i.denote env)
       have hr₃ := Runs.bin (κ := κ) (ω := ω) (L := L) .ult RX (.slot RX) (.imm (UInt64.ofNat n)) f₂ h
       let f₃ := f₂.set RX (BinOp.ult.eval ((Operand.slot RX).eval f₂)
@@ -169,7 +172,7 @@ theorem placeCheck_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List B
         simp only [f₄, f₃, f₂, Frame.set_same, eval_slot, eval_imm, BinOp.eval]
         rw [Frame.set_ne _ _ (by decide), Frame.set_ne _ _ (by decide), hy₁, ult_bword _ hn, bword_and]
       have hfe₄ := hfe₁.keep (Runs.seq hr₂ (Runs.seq hr₃ hr₄)).keep
-      have hr₅ := atomWord_u64 (κ := κ) (ω := ω) j RX hb₄ henv hfe₄ hl hnh.2.2 hnL hnU
+      have hr₅ := atomWord_u64 (κ := κ) (ω := ω) j RX hb₄ henv hfe₄ hl hnh.2.2 hnL hnU hab
       let f₅ := f₄.set RX (j.denote env)
       have hr₆ := Runs.bin (κ := κ) (ω := ω) (L := L) .ult RX (.slot RX) (.imm (UInt64.ofNat n)) f₅ h
       let f₆ := f₅.set RX (BinOp.ult.eval ((Operand.slot RX).eval f₅)
@@ -182,11 +185,11 @@ theorem placeCheck_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List B
         simp only [f₇, f₆, f₅, Frame.set_same, eval_slot, eval_imm, BinOp.eval]
         rw [Frame.set_ne _ _ (by decide), Frame.set_ne _ _ (by decide), hy₄, ult_bword _ hn, bword_and]
       have hfe₇ := hfe₄.keep (Runs.seq hr₅ (Runs.seq hr₆ hr₇)).keep
-      have hr₈ := atomWord_u64 (κ := κ) (ω := ω) i RX hb₇ henv hfe₇ hl hnh.2.1 hnL hnU
+      have hr₈ := atomWord_u64 (κ := κ) (ω := ω) i RX hb₇ henv hfe₇ hl hnh.2.1 hnL hnU hab
       let f₈ := f₇.set RX (i.denote env)
       have hb₈ : f₈ BP = UInt64.ofNat bp := by simp [f₈, Frame.set, hb₇]
       have hr₉ := atomWord_u64 (κ := κ) (ω := ω) j RT hb₈ henv (hfe₇.keep hr₈.keep) hl hnh.2.2 hnL
-        hnU
+        hnU hab
       let f₉ := f₈.set RT (j.denote env)
       have hr₁₀ := Runs.bin (κ := κ) (ω := ω) (L := L) .ne RX (.slot RX) (.slot RT) f₉ h
       let f₁₀ := f₉.set RX (BinOp.ne.eval ((Operand.slot RX).eval f₉) ((Operand.slot RT).eval f₉))
@@ -231,7 +234,7 @@ theorem msound_guard {Γ : List Ty} {t : Ty} (p : Place Γ t) (hck : p.checkable
   rw [placeCheck_isSome [] ρ, Option.isSome_iff_exists] at hp
   obtain ⟨c₀, h₀⟩ := hp
   obtain ⟨f₁, hr₁, hb₁, hy₁⟩ := placeCheck_runs (κ := κ) (ω := ω) (L := L) H.envRel H.lay (by omega)
-    (by omega) p c₀ f H.bpOk H.sl.rel h₀ (p.nh_of .read fun i H' h' => H.hole i H' h').1
+    (by omega) H.above p c₀ f H.bpOk H.sl.rel h₀ (p.nh_of .read fun i H' h' => H.hole i H' h').1
   have hst : Runs κ ω L (.store .w8 (.slot BP) (UInt64.ofNat d) (.slot RY)) f₁ h f₁
       (h.store8 (UInt64.ofNat (bp + d)) (bword (p.check env)).toUInt8) :=
     Runs.congr (Runs.store _ _ _ _ _ _ (acc_off (b := 1) (by omega) (by omega) (hb₁.trans H.bpOk))) rfl

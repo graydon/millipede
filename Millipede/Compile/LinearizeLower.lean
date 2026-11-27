@@ -25,22 +25,22 @@ See doc/design/compiler.md.
 
 namespace Millipede.Lin
 
-theorem extMemOk_of_extAccIn {M : Nat} {f : Flat.Frame} :
-    ∀ (as : List Flat.ExtArg), Flat.ExtAccIn M f as → extMemOk M f as = true
+theorem extMemOk_of_extAccIn {L : Flat.Span} {f : Flat.Frame} :
+    ∀ (as : List Flat.ExtArg), Flat.ExtAccIn L f as → extMemOk L.hi f as = true
   | [], _ => rfl
   | .mem _ _ :: as, h | .outMem _ _ :: as, h => by
     simp only [extMemOk, inDataN, Bool.and_eq_true, decide_eq_true_eq]
-    exact ⟨h.1, extMemOk_of_extAccIn as h.2⟩
+    exact ⟨h.1.2, extMemOk_of_extAccIn as h.2⟩
   | .word _ :: as, h | .bytes _ :: as, h | .out _ :: as, h => extMemOk_of_extAccIn (f := f) as h
 
-/-- A bounded access lies in the data region. -/
-theorem memIn_of_accIn {M : Nat} {s : Flat.State} (h : Flat.AccIn M s) : MemIn M s := by
+/-- An access in a span lies in the data region below the span's end. -/
+theorem memIn_of_accIn {L : Flat.Span} {s : Flat.State} (h : Flat.AccIn L s) : MemIn L.hi s := by
   obtain ⟨cur, kont, frame, mem, world, clock⟩ := s
   cases cur with
   | load w x a off =>
-    cases w <;> simpa [Flat.AccIn, MemIn, inData, Flat.Width.bytes] using h
+    cases w <;> simpa [Flat.AccIn, MemIn, inData, Flat.Width.bytes] using h.2
   | store w a off b =>
-    cases w <;> simpa [Flat.AccIn, MemIn, inData, Flat.Width.bytes] using h
+    cases w <;> simpa [Flat.AccIn, MemIn, inData, Flat.Width.bytes] using h.2
   | ext _ _ _ args => exact extMemOk_of_extAccIn args h
   | _ => simp [MemIn]
 

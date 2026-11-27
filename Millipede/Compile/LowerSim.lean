@@ -12,10 +12,11 @@ The run reaches the same world, and so the same events, with the clock advanced 
 `r.steps`, and it returns to the continuation `k` with the base pointer unchanged. Its final frame
 and memory satisfy `Q` for `r.val`, and every protected address in `prot` keeps its byte. When the
 program calls `exit`, the Flat run instead stops in the same halted world, having spent at most
-`r.steps`. Every state of the run accesses memory only below `L`.
+`r.steps`. Every state of the run accesses memory only in the span `L`.
 
 `MSoundAt κ ω e` is the refinement property of one term: in every tail mode the term conforms to,
-and for every `L` above the term's memory, its lowered code satisfies `MSim`. This module also
+and for every span `L` that starts at or below the base pointer and every variable's storage and
+ends above the term's memory, its lowered code satisfies `MSim`. This module also
 holds the composition lemmas `MSim.pre`, `MSim.bind` and `MSim.done`, and the lemmas about the
 layout and the frame relation that the cases of the proof use. The method is described in
 doc/design/compiler.md.
@@ -25,7 +26,7 @@ namespace Millipede.Flat
 
 /-- The simulation predicate, described in the module doc. `pf` marks the frame slots from `FR` on,
 which hold the slot-resident variables, that the run must not change. -/
-def MSim (κ : CostModel) (ω : Oracle) (L : Nat) {α : Type} (s : State) (k : List Kont)
+def MSim (κ : CostModel) (ω : Oracle) (L : Span) {α : Type} (s : State) (k : List Kont)
     (Q : α → Frame → Heap → Prop) (prot : Nat → Prop) (r : Out α) (pf : Nat → Prop := fun _ => False) :
     Prop :=
   ∃ s', ReachL κ ω L s s' ∧ s'.world = r.world ∧ s'.clock ≤ s.clock + r.steps ∧
@@ -199,18 +200,18 @@ From any state whose frame holds the base pointer and whose memory represents th
 under the hypotheses on layout, restraint, lawfulness, borrows, safety and the address space, and
 with every slice view used only through its elements, the lowered code simulates `exec`. -/
 def MSoundAt (κ : CostModel) (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Γ t) : Prop :=
-  ∀ (tm : Tl) (L : Nat) (W : List Bool) (ρ : List Loc) (S : List SI) (n d bp : Nat) (env : Env Γ)
+  ∀ (tm : Tl) (L : Span) (W : List Bool) (ρ : List Loc) (S : List SI) (n d bp : Nat) (env : Env Γ)
     (k : List Kont) (f : Frame) (h : Heap) (w : World) (c : Nat),
     e.Conf tm = true → tm.Ok W ρ → e.Restr W → e.Lawful → e.Frozen → HoleAv e S →
     Lay bp n Γ ρ S W → d + tm.dsz t ≤ n → Away bp d (tm.dsz t) Γ ρ S →
     bp + n + e.memNeed ≤ UInt64.size → f BP = UInt64.ofNat bp → MEnvRel h bp env ρ S →
-    e.safe ω env w → w.halted = false → bp + n + e.memNeed ≤ L →
-    VS S (e.VSafe · tm) → SlotHyp e tm ρ env f →
+    e.safe ω env w → w.halted = false → bp + n + e.memNeed ≤ L.hi →
+    VS S (e.VSafe · tm) → SlotHyp e tm ρ env f → L.lo ≤ bp → Above L.lo S →
     MSim κ ω L ⟨lowerM e tm ρ n d, k, f, h, w, c⟩ k (TQ tm bp d ρ S t)
       (Prot bp n d (tm.dsz t) Γ S W) (e.exec ω κ tm.hb env w) (SProt ρ W)
 
 /-- The hypotheses of `MSoundAt` for `e`, as named fields. -/
-structure MHyp (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Γ t) (tm : Tl) (L : Nat)
+structure MHyp (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Γ t) (tm : Tl) (L : Span)
     (W : List Bool) (ρ : List Loc) (S : List SI) (n d bp : Nat) (env : Env Γ) (f : Frame)
     (h : Heap) (w : World) : Prop where
   conf : e.Conf tm = true
@@ -227,9 +228,11 @@ structure MHyp (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Γ t) (tm : Tl) (L
   envRel : MEnvRel h bp env ρ S
   safe : e.safe ω env w
   run : w.halted = false
-  room : bp + n + e.memNeed ≤ L
+  room : bp + n + e.memNeed ≤ L.hi
   vs : VS S (e.VSafe · tm)
   sl : SlotHyp e tm ρ env f
+  lo : L.lo ≤ bp
+  above : Above L.lo S
 
 /-- The static facts about a term `k` in the same context as a term `e₀`, which `e₀`'s hypotheses
 pass on to `k` when `k` runs in `e₀`'s place. The term `k` conforms to `e₀`'s tail mode, avoids
@@ -263,21 +266,22 @@ structure ArmOk {Γ : List Ty} {s u : Ty} (e₀ : Exp Γ u) (k : Exp (s :: Γ) u
     intro i h; simp only [Exp.noAddr, Bool.and_eq_true] at h; simp_all
 
 theorem msoundAt_iff {κ : CostModel} {ω : Oracle} {Γ : List Ty} {t : Ty} {e : Exp Γ t} :
-    MSoundAt κ ω e ↔ ∀ (tm : Tl) (L : Nat) (W : List Bool) (ρ : List Loc) (S : List SI)
+    MSoundAt κ ω e ↔ ∀ (tm : Tl) (L : Span) (W : List Bool) (ρ : List Loc) (S : List SI)
       (n d bp : Nat) (env : Env Γ) (k : List Kont) (f : Frame) (h : Heap) (w : World) (c : Nat),
       MHyp ω e tm L W ρ S n d bp env f h w →
       MSim κ ω L ⟨lowerM e tm ρ n d, k, f, h, w, c⟩ k (TQ tm bp d ρ S t)
         (Prot bp n d (tm.dsz t) Γ S W) (e.exec ω κ tm.hb env w) (SProt ρ W) :=
   ⟨fun H _ _ _ _ _ _ _ _ _ _ _ _ _ _ x =>
     H _ _ _ _ _ _ _ _ _ _ _ _ _ _ x.1 x.2 x.3 x.4 x.5 x.6 x.7 x.8 x.9 x.10 x.11 x.12 x.13 x.14 x.15 x.16
-      x.17,
-   fun H _ _ _ _ _ _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 h17 =>
+      x.17 x.18 x.19,
+   fun H _ _ _ _ _ _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 h17 h18
+      h19 =>
     H _ _ _ _ _ _ _ _ _ _ _ _ _ _ ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16,
-      h17⟩⟩
+      h17, h18, h19⟩⟩
 
 /-- Prove `MSoundAt` from the bundled hypotheses. -/
 theorem MSoundAt.intro {κ : CostModel} {ω : Oracle} {Γ : List Ty} {t : Ty} {e : Exp Γ t}
-    (H : ∀ (tm : Tl) (L : Nat) (W : List Bool) (ρ : List Loc) (S : List SI)
+    (H : ∀ (tm : Tl) (L : Span) (W : List Bool) (ρ : List Loc) (S : List SI)
       (n d bp : Nat) (env : Env Γ) (k : List Kont) (f : Frame) (h : Heap) (w : World) (c : Nat),
       MHyp ω e tm L W ρ S n d bp env f h w →
       MSim κ ω L ⟨lowerM e tm ρ n d, k, f, h, w, c⟩ k (TQ tm bp d ρ S t)
@@ -286,7 +290,7 @@ theorem MSoundAt.intro {κ : CostModel} {ω : Oracle} {Γ : List Ty} {t : Ty} {e
 
 /-- Use `MSoundAt` on one bundle of hypotheses. -/
 theorem MSoundAt.app {κ : CostModel} {ω : Oracle} {Γ : List Ty} {t : Ty} {e : Exp Γ t}
-    (ih : MSoundAt κ ω e) {tm : Tl} {L : Nat} {W : List Bool} {ρ : List Loc} {S : List SI}
+    (ih : MSoundAt κ ω e) {tm : Tl} {L : Span} {W : List Bool} {ρ : List Loc} {S : List SI}
     {n d bp : Nat} {env : Env Γ} {f : Frame} {h : Heap} {w : World}
     (H : MHyp ω e tm L W ρ S n d bp env f h w) (k : List Kont) (c : Nat) :
     MSim κ ω L ⟨lowerM e tm ρ n d, k, f, h, w, c⟩ k (TQ tm bp d ρ S t)
@@ -294,14 +298,14 @@ theorem MSoundAt.app {κ : CostModel} {ω : Oracle} {Γ : List Ty} {t : Ty} {e :
   msoundAt_iff.1 ih _ _ _ _ _ _ _ _ _ k _ _ _ c H
 
 section
-variable {ω : Oracle} {Γ : List Ty} {t : Ty} {e : Exp Γ t} {tm : Tl} {L : Nat} {W : List Bool}
+variable {ω : Oracle} {Γ : List Ty} {t : Ty} {e : Exp Γ t} {tm : Tl} {L : Span} {W : List Bool}
   {ρ : List Loc} {S : List SI} {n d bp : Nat} {env : Env Γ} {f : Frame} {h : Heap} {w : World}
 
 theorem MHyp.nU (H : MHyp ω e tm L W ρ S n d bp env f h w) : bp + n ≤ UInt64.size := by
   have := H.size; omega
 
-theorem MHyp.nL (H : MHyp ω e tm L W ρ S n d bp env f h w) : bp + n ≤ L := by
-  have := H.room; omega
+theorem MHyp.nL (H : MHyp ω e tm L W ρ S n d bp env f h w) : L.lo ≤ bp ∧ bp + n ≤ L.hi := by
+  have := H.room; have := H.lo; omega
 
 theorem MHyp.dn0 (H : MHyp ω e .none L W ρ S n d bp env f h w) : d + t.size ≤ n := H.dn
 
@@ -327,7 +331,7 @@ theorem wordsRel_one {t : Ty} {v : t.carrier} {f : Frame} {k : Nat} (h1 : t.slot
     exact ⟨B, hB, by rw [h1, wordsAt_one (by rw [Data.reprBytes_length hB]; exact hle)]; exact hw.symm⟩
 
 section
-variable {κ : CostModel} {ω : Oracle} {L : Nat} {α β : Type} {pf : Nat → Prop}
+variable {κ : CostModel} {ω : Oracle} {L : Span} {α β : Type} {pf : Nat → Prop}
 
 theorem MSim.of_eq {s : State} {k : List Kont} {Q : α → Frame → Heap → Prop} {prot : Nat → Prop}
     {r r' : Out α} (h : MSim κ ω L s k Q prot r pf) (hv : r'.val = r.val) (hw : r'.world = r.world)
@@ -918,6 +922,16 @@ theorem Away.push {o sz : Nat} (s : Ty) {Γ : List Ty} {ρ : List Loc} {S : List
   Away.pushL s ⟨rfl, rfl⟩ ha ho
 
 end Layout
+
+theorem _root_.Millipede.Mem.idx_lt {t : Ty} : {Γ : List Ty} → (m : Mem t Γ) → m.idx < Γ.length
+  | _ :: _, .here => by simp [Mem.idx]
+  | _ :: _, .there m => by simp only [Mem.idx, List.length_cons]; have := m.idx_lt; omega
+
+/-- The storage of variable `m` starts at or above `D`. -/
+theorem Above.var {D bp n : Nat} {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool}
+    (hab : Above D S) (hl : Lay bp n Γ ρ S W) {s : Ty} (m : Mem s Γ) :
+    (S.getD m.idx default).Above D :=
+  hab.get (by rw [hl.length.2]; exact m.idx_lt)
 
 /-! ## Representation lemmas -/
 

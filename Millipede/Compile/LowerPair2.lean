@@ -21,7 +21,7 @@ so the array's bytes afterwards represent `vset (vset a i x) j y`.
 namespace Millipede.Flat
 
 section
-variable {κ : CostModel} {ω : Oracle} {L : Nat}
+variable {κ : CostModel} {ω : Oracle} {L : Span}
 
 theorem fieldOffset_zero (fs : List Shape) : Shape.fieldOffset fs 0 = 0 := by
   cases fs with
@@ -49,7 +49,8 @@ theorem elemStep_runs {Γ : List Ty} (i : Atom Γ .u64) {ρ : List Loc} {S : Lis
     (hf : f BP = UInt64.ofNat bp) (hA : f R = UInt64.ofNat A) (henv : MEnvRel h bp env ρ S)
     (hfe : FEnvRel f env ρ)
     (hl : Lay bp nn Γ ρ S W) (hnh : ∀ m, i = .var m → (S.getD m.idx default).hole = none)
-    (hnL : bp + nn ≤ L) (hnU : bp + nn ≤ UInt64.size) (hRF : R < FR)
+    (hnL : L.lo ≤ bp ∧ bp + nn ≤ L.hi) (hnU : bp + nn ≤ UInt64.size) (hab : Above L.lo S)
+    (hRF : R < FR)
     {rest : Stmt} {P : Frame → Heap → Prop}
     (k : ∀ f₃, f₃ BP = f BP → f₃ R = UInt64.ofNat (A + (i.denote env).toNat * sz) →
       (∀ x, x ≠ R → x ≠ RX → f₃ x = f x) → FEnvRel f₃ env ρ →
@@ -57,7 +58,7 @@ theorem elemStep_runs {Γ : List Ty} (i : Atom Γ .u64) {ρ : List Loc} {S : Lis
     ∃ f' h', Runs κ ω L (.seq (atomWord i ρ RX) (.seq (.bin .mul RX (.slot RX)
         (.imm (UInt64.ofNat sz))) (.seq (.bin .add R (.slot R) (.slot RX)) rest))) f h f' h' ∧
       P f' h' := by
-  have hr₁ := atomWord_u64 (κ := κ) (ω := ω) i RX hf henv hfe hl hnh hnL hnU
+  have hr₁ := atomWord_u64 (κ := κ) (ω := ω) i RX hf henv hfe hl hnh hnL hnU hab
   let f₁ := f.set RX (i.denote env)
   have hr₂ := Runs.bin (κ := κ) (ω := ω) (L := L) .mul RX (.slot RX) (.imm (UInt64.ofNat sz)) f₁ h
   let f₂ := f₁.set RX (BinOp.mul.eval ((Operand.slot RX).eval f₁) ((Operand.imm (UInt64.ofNat sz)).eval f₁))
@@ -81,7 +82,8 @@ theorem placeRead_pair2_runs {Γ : List Ty} {t : Ty} {n : Nat} [Inhabited t.carr
     (hd : Away bp d (Ty.pair t t).size Γ ρ S)
     (hdn : d + (Ty.pair t t).size ≤ n') (hb : bp + n' ≤ UInt64.size)
     (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ)
-    (hns : (ρ.getD p.root default).isSlot = false) (hbL : bp + n' ≤ L) :
+    (hns : (ρ.getD p.root default).isSlot = false) (hbL : L.lo ≤ bp ∧ bp + n' ≤ L.hi)
+    (hab : Above L.lo S) :
     ∃ f' h', Runs κ ω L (placeRead (.pair2 p i j) ρ d) f h f' h' ∧ f' BP = f BP ∧
       (∀ a, a < UInt64.size → ¬ (bp + d ≤ a ∧ a < bp + d + (Ty.pair t t).size) →
         h' (UInt64.ofNat a) = h (UInt64.ofNat a)) ∧
@@ -109,7 +111,9 @@ theorem placeRead_pair2_runs {Γ : List Ty} {t : Ty} {n : Nat} [Inhabited t.carr
   have hdj := disj_of_pt2 fun x h1 h2 =>
     Away.place qj hd hl henv hc hL ⟨hok, hj⟩ (Or.inr rfl) h1 h2
   obtain ⟨f₁, hr₁, hb₁, ha₁, _⟩ := placeAddr_runs (κ := κ) (ω := ω) (L := L) p hc hf henv hfe hl
-    hnh.1.1 hL (p.notPair_of_ty hl (arr_not_prod t n)) hbL hb
+    hnh.1.1 hL (p.notPair_of_ty hl (arr_not_prod t n)) hbL hb hab
+  have hAi0 := placeA_above qi S env (hab.root hl qi)
+  have hAj0 := placeA_above qj S env (hab.root hl qj)
   have hgi2 := hgi.2
   have hgj2 := hgj.2
   have hgi1 := hgi.1
@@ -131,7 +135,7 @@ theorem placeRead_pair2_runs {Γ : List Ty} {t : Ty} {n : Nat} [Inhabited t.carr
     rd_congr fun x hx => hH₄ _ (by omega) (by omega)
   obtain ⟨f₆, h₆, hr, hf₆, hh₆⟩ := elemStep_runs (κ := κ) (ω := ω) (P := fun f' h' =>
       f' BP = UInt64.ofNat bp ∧ h' = H₆) i RA t.size (placeA p S env) (by decide) (by decide)
-      hb₂ ha₂ henv (hfe.keep (Runs.seq hr₁ hr₂).keep) hl hnh.1.2.1 hbL hb (by decide)
+      hb₂ ha₂ henv (hfe.keep (Runs.seq hr₁ hr₂).keep) hl hnh.1.2.1 hbL hb hab (by decide)
       (fun f₃ hb₃ ha₃ hx₃ hfe₃ => by
     rw [← hAi] at ha₃
     have hB₃ : f₃ RB = UInt64.ofNat (placeA p S env) := (hx₃ RB (by decide) (by decide)).trans hB₂
@@ -145,7 +149,7 @@ theorem placeRead_pair2_runs {Γ : List Ty} {t : Ty} {n : Nat} [Inhabited t.carr
         f' BP = UInt64.ofNat bp ∧ h' = H₆) j RB t.size (placeA p S env) (by decide)
         (by decide) hb₄ hB₄ (henv.wr_away hl (by omega) _
           (hd.sub (Nat.le_refl _) (by rw [rd_length]; omega)) (by rw [rd_length]; omega))
-        (hfe₃.keep hr₄.keep) hl hnh.1.2.2 hbL hb (by decide) (fun f₅ hb₅ hB₅ _ _ => by
+        (hfe₃.keep hr₄.keep) hl hnh.1.2.2 hbL hb hab (by decide) (fun f₅ hb₅ hB₅ _ _ => by
       rw [← hAj] at hB₅
       obtain ⟨f₆, hf₆, hr₆⟩ := copyB_runs (κ := κ) (ω := ω) (L := L) (.slot RB) (.slot BP) (by decide)
         (by decide) t.size 0 (d + sndOff t t) (Aj) bp f₅ H₄ hB₅ (hb₅.trans hb₄)
@@ -188,6 +192,7 @@ theorem msound_read_pair2 {Γ : List Ty} {t : Ty} {n : Nat} [Inhabited t.carrier
     placeRead_pair2_runs (κ := κ) (ω := ω) (L := L) p i j hc H.lawful H.safe
       ((Place.pair2 p i j).nh_of .read fun i' H' h' => H.hole i' H' h') H.lay hd hdn (by omega) H.bpOk H.envRel
       H.sl.rel (H.sl.ns_of_addr (by simp [Exp.noAddr, Place.root, Place.wordField])) (by omega)
+      H.above
   refine MSim.tick_done H.run hr rfl (by simp [Exp.exec, Tick.cost]) hf' hv ?_
   intro x hx; unfold Prot InR at hx
   exact hout x (by omega) (by omega)
@@ -227,7 +232,7 @@ theorem place_set_pair2 {Γ : List Ty} {t : Ty} {N : Nat} [Inhabited t.carrier]
   generalize (i.denote env).toNat = a at *
   generalize (j.denote env).toNat = b at *
   have hsz : (Ty.arr t N).size = N * t.size := rfl
-  have hab := elem_bound (sz := t.size) hi
+  have hia := elem_bound (sz := t.size) hi
   have hbb := elem_bound (sz := t.size) hj
   refine place_set p hc hL hok henv hl hW hbn (extOk_parent_arr p henv hl) hns h' _ (fun x hx hn => hout x (by omega) (by
       unfold InR at hn; omega) (by unfold InR at hn; omega))
@@ -262,7 +267,7 @@ theorem placeWrite_pair2_runs {Γ : List Ty} {t : Ty} {N : Nat} [Inhabited t.car
     (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ)
     (hns : (ρ.getD p.root default).isSlot = false) (v : (Ty.pair t t).carrier)
     (hv : Data.reprBytes v (rd h (bp + src) (Ty.pair t t).size))
-    (hbL : bp + src + (Ty.pair t t).size ≤ L) :
+    (hbL : L.lo ≤ bp ∧ bp + src + (Ty.pair t t).size ≤ L.hi) (hab : Above L.lo S) :
     ∃ f' h', Runs κ ω L (placeWrite (.pair2 p i j) ρ src) f h f' h' ∧ f' BP = f BP ∧
       (∀ a, a < UInt64.size → ¬ (S.getD p.root default).In p.rootTy a →
         h' (UInt64.ofNat a) = h (UInt64.ofNat a)) ∧
@@ -282,7 +287,7 @@ theorem placeWrite_pair2_runs {Γ : List Ty} {t : Ty} {N : Nat} [Inhabited t.car
   have hg := place_get p hc hL hokp henv hl (fun H hH => by
     rw [(hl.root p).2.2.1 hW] at hH; cases hH) (extOk_parent_arr p henv hl) hns
   have hsz' : (Ty.arr t N).size = N * t.size := rfl
-  have hab := elem_bound (sz := t.size) hi
+  have hia := elem_bound (sz := t.size) hi
   have hbb := elem_bound (sz := t.size) hj
   have hset := place_set_pair2 p i j hc hL hok henv hl hW hns (by omega)
   have hregion : ∀ x, x < UInt64.size → ¬ (S.getD p.root default).In p.rootTy x →
@@ -290,7 +295,8 @@ theorem placeWrite_pair2_runs {Γ : List Ty} {t : Ty} {N : Nat} [Inhabited t.car
     intro x _ hn ⟨h1, h2⟩
     exact hn (place_in p hc hL hokp henv hl (extOk_parent_arr p henv hl) ⟨h1, h2⟩)
   obtain ⟨f₁, hr₁, hb₁, ha₁, _⟩ := placeAddr_runs (κ := κ) (ω := ω) (L := L) p hc hf henv hfe hl
-    hnh.1.1 hL (p.notPair_of_ty hl (arr_not_prod t N)) (by omega) (by omega)
+    hnh.1.1 hL (p.notPair_of_ty hl (arr_not_prod t N)) (by omega) (by omega) hab
+  have hA0 := placeA_above p S env (hab.root hl p)
   have hr₂ := Runs.mov (κ := κ) (ω := ω) (L := L) RB (.slot RA) f₁ h
   let f₂ := f₁.set RB ((Operand.slot RA).eval f₁)
   have hb₂ : f₂ BP = UInt64.ofNat bp := by simp [f₂, Frame.set, hb₁, hf]
@@ -314,14 +320,15 @@ theorem placeWrite_pair2_runs {Γ : List Ty} {t : Ty} {N : Nat} [Inhabited t.car
     rd_congr fun x hx => hH₄ _ (by omega) (by omega)
   obtain ⟨f₆, h₆, hr, hf₆, hh₆⟩ := elemStep_runs (κ := κ) (ω := ω) (L := L) (P := fun f' h' =>
       f' BP = UInt64.ofNat bp ∧ h' = H₆) i RA t.size (placeA p S env) (by decide) (by decide)
-      hb₂ ha₂ henv (hfe.keep (Runs.seq hr₁ hr₂).keep) hl hnh.1.2.1 (by omega) (by omega) (by decide)
+      hb₂ ha₂ henv (hfe.keep (Runs.seq hr₁ hr₂).keep) hl hnh.1.2.1 (by omega) (by omega) hab
+        (by decide)
       (fun f₃ hb₃ ha₃ hx₃ hfe₃ => by
     rw [hAi] at ha₃
     have hB₃ : f₃ RB = UInt64.ofNat (placeA p S env) :=
       (hx₃ RB (by decide) (by decide)).trans hB₂
     obtain ⟨f₆, h₆, hr₆, hP⟩ := elemStep_runs (κ := κ) (ω := ω) (L := L) (P := fun f' h' =>
         f' BP = UInt64.ofNat bp ∧ h' = H₆) j RB t.size (placeA p S env) (by decide)
-        (by decide) (hb₃.trans hb₂) hB₃ henv hfe₃ hl hnh.1.2.2 (by omega) (by omega) (by decide)
+        (by decide) (hb₃.trans hb₂) hB₃ henv hfe₃ hl hnh.1.2.2 (by omega) (by omega) hab (by decide)
         (fun f₅ hb₅ hB₅ hx₅ _ => by
       rw [hAj] at hB₅
       have ha₅ : f₅ RA = UInt64.ofNat Ai := (hx₅ RA (by decide) (by decide)).trans ha₃
@@ -361,7 +368,7 @@ theorem msound_assign_pair2 {Γ : List Ty} {t : Ty} {N : Nat} {u : Ty} [Inhabite
     (p : Place Γ (.arr t N)) (i j : Atom Γ .u64) (a : Atom Γ (.pair t t)) (k : Exp Γ u)
     (hc : p.contig = true) (ih : MSoundAt κ ω k) : MSoundAt κ ω (.assign (.pair2 p i j) a k) := by
   refine .intro fun tm L W ρ S n d bp env kk f h w c H => ?_
-  have hb := H.size; have hbL := H.room
+  have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above
   simp only [Exp.memNeed] at hb hbL
   have hmt := Nat.le_max_left (Ty.pair t t).size k.memNeed
   have hmk := Nat.le_max_right (Ty.pair t t).size k.memNeed
@@ -372,7 +379,7 @@ theorem msound_assign_pair2 {Γ : List Ty} {t : Ty} {N : Nat} {u : Ty} [Inhabite
     (H.lay.away (Nat.le_refl _)) (by omega) (by omega) H.bpOk H.envRel H.sl.rel
     (a.noHole fun i' H' h' => (H.hole i' H' h').1)
     (by omega) (by omega) (H.vs.atom a fun i h => by
-      simp only [Exp.VSafe, Bool.and_eq_true, Bool.not_eq_true'] at h; exact h.1.2)
+      simp only [Exp.VSafe, Bool.and_eq_true, Bool.not_eq_true'] at h; exact h.1.2) hab
   have hbB : bp + n + B.length ≤ UInt64.size := by omega
   have henv₁ : MEnvRel (wr h (bp + n) B) bp env ρ S :=
     H.envRel.above H.lay fun x hx => wr_out (by omega) (by omega) (by omega)
@@ -381,7 +388,7 @@ theorem msound_assign_pair2 {Γ : List Ty} {t : Ty} {N : Nat} {u : Ty} [Inhabite
     have := rd_wr h (bp + n) B (by omega); rwa [hBl] at this
   obtain ⟨f₂, H₂, hr₂, hb₂, hout₂, henv₂⟩ := placeWrite_pair2_runs (κ := κ) (ω := ω) (L := L) p i j
     hc H.lawful.1 H.safe.1 hnh H.lay H.restr.1 (Nat.le_refl _) (by omega) hfb₁ henv₁
-    (H.sl.rel.keep hr₁.keep) hns (a.denote env) (by rw [hB]; exact hBr) (by omega)
+    (H.sl.rel.keep hr₁.keep) hns (a.denote env) (by rw [hB]; exact hBr) (by omega) hab
   have hK := ih.app (H.cont H.assignK
     (hb₂.trans hfb₁) henv₂ ((H.sl.rel.keep fun x hx => (hr₂.keep x hx).trans (hr₁.keep x hx)).place_set
       (.pair2 p i j) hns _) H.safe.2) kk

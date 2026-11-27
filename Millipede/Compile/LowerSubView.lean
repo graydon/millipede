@@ -363,8 +363,9 @@ theorem pair2S_at (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S) {T : 
   have hH := hole_none_of_dyn (p := Place.pair2S m i j) rfl hnh.2
   have hsn := slots_snd hl m
   obtain ⟨hd, hbi, hbj, hhi, hhj, hgi, hgj⟩ := pair2S_facts hl henv m i j hok hH
-  refine ⟨fun κ ω L f hf hfe hnL hnU => pairAddr_runs hl T (.var m) i j f h hf henv hfe rfl trivial
-      ((Place.var m).notPair_of_ty hl (slots_not_prod T N)) trivial hnh.1.1 hnh.1.2 hnL hnU,
+  refine ⟨fun κ ω L f hf hfe hnL hnU hab => pairAddr_runs hl T
+    (.var m) i j f h hf henv hfe rfl trivial
+      ((Place.var m).notPair_of_ty hl (slots_not_prod T N)) trivial hnh.1.1 hnh.1.2 hnL hnU hab,
     fun _ => rfl, hd, hbi, hbj, hhi, hhj, hgi, hgj, rfl,
     fun x hx => (SI.In_none hsn).2 hx, ?_, ?_,
     fun hW hbn m' v hm hv1 hv2 => pair2S_set_rel hl henv hbn m i j hok hH hW m' v hm hv1 hv2⟩
@@ -377,7 +378,7 @@ theorem pair2S_at (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S) {T : 
 end
 
 section
-variable {κ : CostModel} {ω : Oracle} {L : Nat}
+variable {κ : CostModel} {ω : Oracle} {L : Span}
 
 /-- `let x := { let r = &(s[i], s[j]); body }; k` for a view variable `s`. -/
 theorem msound_borrowShr_pair2S {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty} [Inhabited T.carrier]

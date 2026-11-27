@@ -18,7 +18,7 @@ after the proofs for calls and externs.
 namespace Millipede.Flat
 
 section
-variable {κ : CostModel} {ω : Oracle} {L : Nat}
+variable {κ : CostModel} {ω : Oracle} {L : Span}
 
 /-! ## `let` -/
 
@@ -53,7 +53,7 @@ theorem msim_slotInit {Γ : List Ty} {s β : Ty} (e₁ : Exp Γ s) (ih₁ : MSou
           (ldSlots (scalarWidth s.size) (FR + slotsIn ρ) (.slot BP) n s.slotN)) rest,
       k, f, h, w, c⟩ k Q prot ⟨r₂.val, r₂.world, (e₁.exec ω κ .copy env w).steps + r₂.steps⟩ pf := by
   have hok := H₁.sl.ok
-  have hroom := H₁.room
+  have hroom := H₁.room; have hlo := H₁.lo
   have hsz := H₁.size
   -- the bound term's code leaves its value in the slots from `K`
   have hX : MSim κ ω L ⟨if e₁.Conf (.word (FR + slotsIn ρ)) then
@@ -69,7 +69,7 @@ theorem msim_slotInit {Γ : List Ty} {s β : Ty} (e₁ : Exp Γ s) (ih₁ : MSou
         H₁.frozen, H₁.hole, H₁.lay,
         by simp [Tl.dsz], H₁.away.sub (Nat.le_refl _) (by simp [Tl.dsz]), H₁.size, H₁.bpOk, H₁.envRel,
         H₁.safe, H₁.run, H₁.room, H₁.vs.mono fun i h => by rw [Exp.VSafe_word]; exact h,
-        H₁.sl.sub H₁.sl.rel fun i h _ => ⟨h, by simp [Tl.vars]⟩⟩ _ c).weaken
+        H₁.sl.sub H₁.sl.rel fun i h _ => ⟨h, by simp [Tl.vars]⟩, H₁.lo, H₁.above⟩ _ c).weaken
         (fun a (ha : Prot bp (n + s.size) n s.size Γ S (noW W) a) =>
           ⟨ha.1, by simp [Tl.dsz, InR], ha.2.2⟩)
     · exact (MSim.seq_intro H₁.run (MSim.bindKF (r₂ := ⟨(e₁.exec ω κ .copy env w).val,
@@ -92,7 +92,8 @@ for a slot-resident binder, its frame slots, and then the body under the binder.
 theorem msound_let {Γ : List Ty} {s t : Ty} (e₁ : Exp Γ s) (e₂ : Exp (s :: Γ) t)
     (ih₁ : MSoundAt κ ω e₁) (ih₂ : MSoundAt κ ω e₂) : MSoundAt κ ω (.let_ e₁ e₂) := by
   refine .intro fun tm L W ρ S n d bp env k f h w c H => ?_
-  have hb := H.size; have hbL := H.room; have hdn := H.dn; have hs := H.safe
+  have hb := H.size; have hbL := H.room
+  have hlo := H.lo; have hab := H.above; have hdn := H.dn; have hs := H.safe
   simp only [Exp.memNeed] at hb hbL
   simp only [Exp.safe] at hs
   have hm₁ := Nat.le_max_left e₁.memNeed e₂.memNeed
@@ -107,7 +108,7 @@ theorem msound_let {Γ : List Ty} {s t : Ty} (e₁ : Exp Γ s) (e₂ : Exp (s ::
       H.lay.noW.mono (by omega), by simp [Tl.dsz], H.lay.away (Nat.le_refl _), by omega, H.bpOk,
       H.envRel, hs.1, H.run, by omega,
       H.vs.mono (fun i h => by simp only [Exp.VSafe, Bool.and_eq_true] at h; exact h.1),
-      H.sl.sub H.sl.rel fun i h _ => ⟨hna₁ i h, by simp [Tl.vars]⟩⟩
+      H.sl.sub H.sl.rel fun i h _ => ⟨hna₁ i h, by simp [Tl.vars]⟩, H.lo, H.above⟩
   have hp : ∀ a, Prot bp n d (tm.dsz t) Γ S W a → Prot bp (n + s.size) n s.size Γ S (noW W) a :=
     fun a ha => ⟨by unfold Prot at ha; omega,
       fun e => by unfold InR at e; unfold Prot at ha; omega, InW.noW⟩

@@ -42,7 +42,7 @@ the handed-back value and that nothing else below the watermark changed.
 namespace Millipede.Flat
 
 section
-variable {κ : CostModel} {ω : Oracle} {L : Nat}
+variable {κ : CostModel} {ω : Oracle} {L : Span}
 
 /-- After the condition, load the flag into `RX`, and charge the iteration here if the condition
 failed. If it held, the body charges the iteration. -/
@@ -147,7 +147,7 @@ theorem AccAt.congr {s : Ty} {la : Loc} {bp : Nat} {v : s.carrier} {f f' : Frame
 /-- The counter test: `RX := counter < N`. -/
 theorem cnt_test {lc : Loc} {bp a i N K : Nat} {f : Frame} {hh : Heap} (hlc : CntLoc lc a K)
     (hf : f BP = UInt64.ofNat bp) (hc : CntAt lc bp a f hh i) (hN : N < UInt64.size) (hi : i ≤ N)
-    (hbL : bp + a + 8 ≤ L) (hbU : bp + a + 8 ≤ UInt64.size) :
+    (hbL : L.lo ≤ bp ∧ bp + a + 8 ≤ L.hi) (hbU : bp + a + 8 ≤ UInt64.size) :
     Runs κ ω L (cntTest lc a N) f hh (f.set RX (if i < N then 1 else 0)) hh := by
   have hlt : (UInt64.ofNat i < UInt64.ofNat N) ↔ i < N := ofNat_lt_ofNat hN hi
   rcases hlc with rfl | ⟨-, rfl⟩
@@ -166,7 +166,7 @@ theorem cnt_test {lc : Loc} {bp a i N K : Nat} {f : Frame} {hh : Heap} (hlc : Cn
 /-- Entering an iteration makes the counter variable hold the counter. Only the counter variable's
 8 bytes in memory change. -/
 theorem cnt_enter {lc : Loc} {bp a i K : Nat} {f : Frame} {h : Heap} (hlc : CntLoc lc a K)
-    (hf : f BP = UInt64.ofNat bp) (hc : CntAt lc bp a f h i) (hbL : bp + a + 16 ≤ L)
+    (hf : f BP = UInt64.ofNat bp) (hc : CntAt lc bp a f h i) (hbL : L.lo ≤ bp ∧ bp + a + 16 ≤ L.hi)
     (hbU : bp + a + 16 ≤ UInt64.size) :
     ∃ f' h', Runs κ ω L (cntEnter lc a) f h f' h' ∧ f' BP = f BP ∧
       (∀ x, x < UInt64.size → ¬ InR (bp + (a + 8)) 8 x →
@@ -198,7 +198,8 @@ theorem cnt_enter {lc : Loc} {bp a i K : Nat} {f : Frame} {h : Heap} (hlc : CntL
 
 /-- Incrementing the counter changes only the counter, which is its slot or the 8 bytes at `a`. -/
 theorem cnt_next {lc : Loc} {bp a i K : Nat} {f : Frame} {h : Heap} (hlc : CntLoc lc a K)
-    (hK : FR ≤ K) (hf : f BP = UInt64.ofNat bp) (hc : CntAt lc bp a f h i) (hbL : bp + a + 8 ≤ L)
+    (hK : FR ≤ K) (hf : f BP = UInt64.ofNat bp) (hc : CntAt lc bp a f h i)
+    (hbL : L.lo ≤ bp ∧ bp + a + 8 ≤ L.hi)
     (hbU : bp + a + 8 ≤ UInt64.size) :
     ∃ f' h', Reaches κ ω L (cntNext lc a) f h f' h' ∧ f' BP = f BP ∧
       (∀ x, FR ≤ x → lc.slot? ≠ some x → f' x = f x) ∧
@@ -248,7 +249,8 @@ def BodyLoc (s : Ty) (la lb : Loc) (a : Nat) : Prop :=
 its slots or its bytes at `n`. -/
 theorem acc_next {s : Ty} {la lb : Loc} {bp n a K : Nat} {v : s.carrier} {f : Frame} {h : Heap}
     (hla : AccLoc s la n K) (hlb : BodyLoc s la lb a) (hK : FR ≤ K) (ha : a = n + s.size)
-    (hf : f BP = UInt64.ofNat bp) (hv : AccAt s lb bp f h v) (hbL : bp + (a + 17 + s.size) ≤ L)
+    (hf : f BP = UInt64.ofNat bp) (hv : AccAt s lb bp f h v) (hbL : L.lo ≤ bp ∧ bp +
+    (a + 17 + s.size) ≤ L.hi)
     (hbU : bp + (a + 17 + s.size) ≤ UInt64.size) :
     ∃ f' h', Reaches κ ω L (accNext la lb s.size) f h f' h' ∧ f' BP = f BP ∧
       (∀ x, FR ≤ x → la.holds x = false → f' x = f x) ∧
@@ -326,6 +328,10 @@ abbrev loopρ (lc la : Loc) (ρ : List Loc) : List Loc := lc :: la :: ρ
 abbrev loopS (bp a n : Nat) (S : List SI) : List SI :=
   ⟨bp + (a + 8), none, none, none⟩ :: ⟨bp + n, none, none, none⟩ :: S
 
+theorem Above.loopS {D bp a n : Nat} {S : List SI} (hb : D ≤ bp) (hS : Above D S) :
+    Above D (loopS bp a n S) :=
+  (hS.cons (SI.Above.base hb n)).cons (SI.Above.base hb (a + 8))
+
 /-- The environment of the condition and the body, with counter `i` and loop state `st`. -/
 abbrev loopEnv {Γ : List Ty} {s t : Ty} (fst : t.carrier → s.carrier) (E : t.carrier → Env Γ)
     (i : UInt64) (st : t.carrier) : Env (.u64 :: s :: Γ) :=
@@ -379,13 +385,14 @@ theorem loop_prot {bp a n m o sz x : Nat} {Γ : List Ty} {s : Ty} {S : List SI} 
 variables, the simulations of the condition and the body from any iteration's environment, and how
 the body's value gives the next loop state. The body may write the counter variable only when it
 is in memory. The condition's value is in its byte or in a frame slot. -/
-structure LoopG (κ : CostModel) (ω : Oracle) (L : Nat) {Γ : List Ty} {s t : Ty} (N : Nat)
+structure LoopG (κ : CostModel) (ω : Oracle) (L : Span) {Γ : List Ty} {s t : Ty} (N : Nat)
     (c : Exp (.u64 :: s :: Γ) .bool) (body : Exp (.u64 :: s :: Γ) t)
     (fst : t.carrier → s.carrier) (E : t.carrier → Env Γ) (tmc tmb : Tl) (lc la : Loc) (wc : Bool)
     (bp n a : Nat) (ρ : List Loc) (S : List SI) (W Wb : List Bool) : Prop where
   lay : Lay bp n Γ ρ S W
   na : a = n + s.size
-  room : bp + (a + 17 + s.size) ≤ L
+  room : bp + (a + 17 + s.size) ≤ L.hi
+  lo : L.lo ≤ bp
   size : bp + (a + 17 + s.size) ≤ UInt64.size
   hN : N < UInt64.size
   /-- The slot-resident variables, none of which is carried, keep their slots. -/
@@ -434,7 +441,7 @@ abbrev LoopPost {Γ : List Ty} (s : Ty) (la : Loc) (bp : Nat) (ρ : List Loc) (S
 
 /-- The loop invariant at the loop head, with `mm` iterations left from counter `i`: the memory and
 the frame represent the environment `E st`, and they hold the counter and the accumulator. -/
-def LoopAt (κ : CostModel) (ω : Oracle) (L : Nat) (κi : CostModel) {Γ : List Ty} {s t : Ty}
+def LoopAt (κ : CostModel) (ω : Oracle) (L : Span) (κi : CostModel) {Γ : List Ty} {s t : Ty}
     (N : Nat) (c : Exp (.u64 :: s :: Γ) .bool) (body : Exp (.u64 :: s :: Γ) t)
     (fst : t.carrier → s.carrier) (E : t.carrier → Env Γ) (tmc tmb : Tl) (lc la : Loc)
     (bp n a : Nat) (ρ : List Loc) (S : List SI) (Wb : List Bool) (K : List Kont) (mm i : Nat) :
@@ -541,7 +548,7 @@ theorem enter (G : LoopG κ ω L N c body fst E tmc tmb lc la wc bp n a ρ S W W
         ⟨lowerM c tmc (loopρ lc la ρ) (a + 17 + s.size) (a + 16),
           .seq (loopTestM s a tmc) :: .loop (loopPreG N a lc la c tmc ρ) (.slot RX)
             (loopBodyG a lc la body tmb ρ) :: K, f₃, h₃, w, clk⟩ := by
-  have := G.room; have := G.size; have := G.na
+  have := G.room; have := G.lo; have := G.size; have := G.na
   have hH := G.off_le
   have hr₁ := cnt_test (κ := κ) (ω := ω) (L := L) G.lcOk hf hcnt G.hN (by omega) (by omega)
     (by omega)
@@ -602,7 +609,7 @@ theorem iter (G : LoopG κ ω L N c body fst E tmc tmb lc la wc bp n a ρ S W Wb
           (fun i st w => body.exec ω κ tmb.hb (loopEnv fst E i st) w) mm (i + 1)
           (body.exec ω κ tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).val
           (body.exec ω κ tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).world).steps⟩ (SProt ρ Wb) := by
-  have := G.room; have := G.size; have := G.na; have hH := G.off_le
+  have := G.room; have := G.lo; have := G.size; have := G.na; have hH := G.off_le
   refine MSim.bindKF (G.bodyS _ st f h w _ clk hf hfe henv hsb hw)
     (fun hh' => loopExec_halted κi _ _ (fun _ _ _ h => exec_halted ω κ c _ _ h)
       (fun _ _ _ h => exec_halted ω κ body _ _ h) _ _ _ _ hh')
@@ -619,7 +626,7 @@ theorem iter (G : LoopG κ ω L N c body fst E tmc tmb lc la wc bp n a ρ S W Wb
       simp [G.wcOk (by rw [e]; rfl)]⟩
   obtain ⟨f₇, m₇, hr₇, hf₇, hk₇, hm₇, hacc₇⟩ := acc_next (κ := κ) (ω := ω) (L := L)
     (v := fst (body.exec ω κ tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).val) G.laOk G.lbOk (by omega) G.na
-    (hf₆.trans hf) hacc₆ G.room G.size
+    (hf₆.trans hf) hacc₆ ⟨G.lo, G.room⟩ G.size
   have hcnt₇ : CntAt lc bp a f₇ m₇ i := hcnt₆.congr
     (fun j hj => hm₇ _ (by omega) (by unfold InR; omega))
     fun k hk => hk₇ k (G.lc_ge hk) (G.lc_ne_la hk)
@@ -681,7 +688,7 @@ theorem test (G : LoopG κ ω L N c body fst E tmc tmb lc la wc bp n a ρ S W Wb
             (body.exec ω κ tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).val
             (body.exec ω κ tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).world).steps⟩
       else ⟨st, w, (Tick.iter (width s)).cost κ⟩) (SProt ρ Wb) := by
-  have := G.room; have := G.size; have := G.na
+  have := G.room; have := G.lo; have := G.size; have := G.na
   have hf₅ : (f.set RX (bword b)) BP = UInt64.ofNat bp := by
     simp only [Frame.set, show (BP = RX) = False by decide, ite_false]; exact hf
   have hk₅ := Frame.set_keep f (bword b) (show RX < FR by decide)
@@ -717,7 +724,7 @@ theorem succ (G : LoopG κ ω L N c body fst E tmc tmb lc la wc bp n a ρ S W Wb
     (ih : LoopAt κ ω L κi N c body fst E tmc tmb lc la bp n a ρ S Wb K mm (i + 1)) :
     LoopAt κ ω L κi N c body fst E tmc tmb lc la bp n a ρ S Wb K (mm + 1) i := by
   intro st f hh wd clk hf hfe henv hcnt hacc hwd hsafe
-  have := G.room; have := G.size; have := G.na; have hH := G.off_le
+  have := G.room; have := G.lo; have := G.size; have := G.na; have hH := G.off_le
   obtain ⟨f₃, h₃, hf₃, hk₃, hout, hcnt₃, hacc₃, hfe₃, henv₃, hhead⟩ :=
     G.enter (K := K) (clk := clk) hwd hf hfe henv hcnt hacc hi
   have hC := G.condS _ st f₃ h₃ wd (.seq (loopTestM s a tmc) :: .loop (loopPreG N a lc la c tmc ρ) (.slot RX)
@@ -767,7 +774,7 @@ theorem head (G : LoopG κ ω L N c body fst E tmc tmb lc la wc bp n a ρ S W Wb
   induction mm with
   | zero =>
     intro i hi st f hh wd clk hf hfe henv hcnt hacc hwd _
-    have := G.room; have := G.size; have := G.na
+    have := G.room; have := G.lo; have := G.size; have := G.na
     have hr₁ := cnt_test (κ := κ) (ω := ω) (L := L) G.lcOk hf hcnt G.hN (by omega) (by omega)
       (by omega)
     have hx0 : (f.set RX (if i < N then 1 else 0)) RX = 0 := by simp [Frame.set]; omega
@@ -999,7 +1006,7 @@ end
 /-! ## The loop -/
 
 section
-variable {κ : CostModel} {ω : Oracle} {L : Nat}
+variable {κ : CostModel} {ω : Oracle} {L : Span}
 
 /-- The facts about slot-resident variables inside a loop's condition, or inside its body in a tail
 mode that hands back nothing whole. The counter's variable and the accumulator are slot-resident
@@ -1043,7 +1050,7 @@ theorem cntLoc_ok (b : Bool) (ρ : List Loc) (a : Nat) : CntLoc (cntLoc b ρ a) 
 
 /-- Zeroing the counter. -/
 theorem cnt_init {lc : Loc} {bp a K : Nat} {f : Frame} {h : Heap} (hlc : CntLoc lc a K)
-    (hK : FR ≤ K) (hf : f BP = UInt64.ofNat bp) (hbL : bp + a + 8 ≤ L)
+    (hK : FR ≤ K) (hf : f BP = UInt64.ofNat bp) (hbL : L.lo ≤ bp ∧ bp + a + 8 ≤ L.hi)
     (hbU : bp + a + 8 ≤ UInt64.size) :
     ∃ f' h', Reaches κ ω L (cntInit lc a) f h f' h' ∧ f' BP = f BP ∧
       (∀ x, FR ≤ x → lc.slot? ≠ some x → f' x = f x) ∧
@@ -1069,9 +1076,10 @@ accumulator's slots. Only the accumulator and the scratch slots change. -/
 theorem acc_init {Γ : List Ty} {s : Ty} (init : Atom Γ s) {la : Loc} {ρ : List Loc} {S : List SI}
     {W : List Bool} {n bp K : Nat} {env : Env Γ} {f : Frame} {h : Heap} (hla : AccLoc s la n K)
     (hK : FR + slotsIn ρ ≤ K) (hok : SlotsOk ρ) (hl : Lay bp n Γ ρ S W) (hbn : bp + n + s.size ≤ UInt64.size)
-    (hbL : bp + n + s.size ≤ L) (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S)
+    (hbL : L.lo ≤ bp ∧ bp + n + s.size ≤ L.hi) (hf : f BP = UInt64.ofNat bp)
+    (henv : MEnvRel h bp env ρ S)
     (hfe : FEnvRel f env ρ) (hnh : ∀ m, init = .var m → (S.getD m.idx default).hole = none)
-    (hne : ∀ m, init = .var m → (S.getD m.idx default).ext = none) :
+    (hne : ∀ m, init = .var m → (S.getD m.idx default).ext = none) (hab : Above L.lo S) :
     ∃ f' h', Reaches κ ω L (accInit la init ρ) f h f' h' ∧ f' BP = f BP ∧
       (∀ x, FR ≤ x → la.holds x = false → f' x = f x) ∧
       (∀ x, x < UInt64.size → ¬ InR (bp + n) s.size x → h' (UInt64.ofNat x) = h (UInt64.ofNat x)) ∧
@@ -1079,14 +1087,15 @@ theorem acc_init {Γ : List Ty} {s : Ty} (init : Atom Γ s) {la : Loc} {ρ : Lis
   have hKBP : BP ≠ K := by simp only [FR, BP] at hK ⊢; omega
   rcases hla with rfl | ⟨hts, rfl⟩
   · obtain ⟨f₁, B, hf₁, hBl, hBr, hr₁⟩ := atomTo_runs (κ := κ) (ω := ω) (L := L) init (d := n) hl
-      (hl.away (Nat.le_refl _)) (by omega) (by omega) hf henv hfe hnh (by omega) (by omega) hne
+      (hl.away (Nat.le_refl _)) (by omega) (by omega) hf henv hfe hnh (by omega) (by omega) hne hab
     refine ⟨f₁, _, hr₁.run, hf₁ BP (by decide) (by decide), fun x hx _ => hr₁.keep x hx,
       fun x hx hn => wr_out (by omega) hx (by rw [hBl]; unfold InR at hn; omega), ?_⟩
     show Data.reprBytes _ (rd (wr h (bp + n) B) (bp + n) s.size)
     have := rd_wr h (bp + n) B (by omega)
     rw [hBl] at this; rw [this]; exact hBr
   · obtain ⟨f', hr, hfb, hout, hw⟩ := atomSlots_reach (κ := κ) (ω := ω) (L := L) init K hts hf
-      henv hfe hl hnh hne (by omega) (by omega) (by simp only [FR, RP] at hK ⊢; omega) fun m k' _ hk' => Or.inr (by
+      henv hfe hl hnh hne (by omega) (by omega) hab
+        (by simp only [FR, RP] at hK ⊢; omega) fun m k' _ hk' => Or.inr (by
         have := hok.range m.idx k' hk'
         obtain ⟨_, hn, _⟩ := hfe.get m hk'
         omega)
@@ -1191,7 +1200,8 @@ theorem loopG_of_loop {Γ ts : List Ty} {s u : Ty} {N : Nat} {cs : Carry Γ ts} 
   have hmb := Nat.le_max_right c.memNeed body.memNeed
   have hmk := Nat.le_max_left (17 + s.size + max c.memNeed body.memNeed) k.memNeed
   have hl := H.lay; have hR := H.restr
-  have hb := H.size; have hbL := H.room; simp only [Exp.memNeed] at hb hbL
+  have hb := H.size; have hbL := H.room
+  have hlo := H.lo; have hab := H.above; simp only [Exp.memNeed] at hb hbL
   have hV : ∀ i, (S.getD i default).ext ≠ none →
       c.VSafe (i + 2) .none = true ∧ body.VSafe (i + 2) (loopTl s cs) = true ∧
         (cs.idxs.contains i = true → body.HBx (i + 2) ((cs.after i).map (· + 2)) = true) :=
@@ -1242,7 +1252,7 @@ theorem loopG_of_loop {Γ ts : List Ty} {s u : Ty} {N : Nat} {cs : Carry Γ ts} 
   have hbT := bodyTl_ok cs c body k (W := (!Exp.cntSlot c body) :: true :: selW cs.idxs 0 W)
     H.lay.length.2 hok' hCb
     (loopTl_ok cs hR.1 _ _ _) fun i hi => (hV i hi).2.1
-  refine ⟨hl, rfl, by omega, by omega, hN, H.sl.ok, hlaOk, hlcOk, fun h => by simp [hcs h], ?_, ?_,
+  refine ⟨hl, rfl, by omega, H.lo, by omega, hN, H.sl.ok, hlaOk, hlcOk, fun h => by simp [hcs h], ?_, ?_,
     fun i st f h w K clk hf hfe henv hs hw => flagTl_hb c _ ▸ ihc.app (W := false :: false :: noW W)
       (n := n + s.size + 17 + s.size) (d := n + s.size + 16) ⟨hcT.1, hcT.2.1, hR.2.1,
       H.lawful.1, H.frozen.1, HoleAv.push2 _ _ rfl rfl H.hole fun _ _ h => h.2.2.1,
@@ -1250,7 +1260,7 @@ theorem loopG_of_loop {Γ ts : List Ty} {s u : Ty} {N : Nat} {cs : Carry Γ ts} 
       (hlay hWc false false _ (Nat.le_refl _)).away (Nat.le_refl _), by omega, hf, henv, hs, hw,
       by omega, VS.push2 _ _ rfl rfl hcT.2.2.2.2,
       H.sl.loop hcT.2.2.1 (fun i h => (hna i h).1) hla' hlc' (fun h => (hcs' h).1.1)
-        (fun h => (has' h).1.1.2) hfe⟩ K clk,
+        (fun h => (has' h).1.1.2) hfe, H.lo, H.above.loopS H.lo⟩ K clk,
     fun i st f h w K clk hf hfe henv hs hw => ihb.app
       (W := (!Exp.cntSlot c body) :: true :: selW cs.idxs 0 W) (n := n + s.size + 17 + s.size)
       (d := n + s.size + 17) ⟨hbT.1, hbT.2.1, hRb, H.lawful.2.1, H.frozen.2.1,
@@ -1258,7 +1268,7 @@ theorem loopG_of_loop {Γ ts : List Ty} {s u : Ty} {N : Nat} {cs : Carry Γ ts} 
       by have := hbT.2.2.2.1; omega, (hlay hWc false false _ (Nat.le_refl _)).away (by omega),
       by omega, hf, henv, hs, hw, by omega, VS.push2 _ _ rfl rfl hbT.2.2.2.2,
       H.sl.loop hbT.2.2.1 (fun i h => (hna i h).2) hla' hlc' (fun h => (hcs' h).1.2)
-        (fun h => (has' h).1.2) hfe⟩ K clk,
+        (fun h => (has' h).1.2) hfe, H.lo, H.above.loopS H.lo⟩ K clk,
     fun i st w f f' h h' henv hfe hsb hv hm hfk => ?_⟩
   · unfold flagTl; split
     · exact Or.inr ⟨_, rfl⟩
@@ -1305,7 +1315,8 @@ theorem msound_loop {Γ ts : List Ty} {s u : Ty} (N : Nat) (cs : Carry Γ ts) (i
     (ihk : MSoundAt κ ω k) : MSoundAt κ ω (.loop N cs init c body k) := by
   refine .intro fun tm L W ρ S n d bp env kk f h w clk H => ?_
   have hl := H.lay
-  have hb := H.size; have hbL := H.room; simp only [Exp.memNeed] at hb hbL
+  have hb := H.size; have hbL := H.room
+  have hlo := H.lo; have hab := H.above; simp only [Exp.memNeed] at hb hbL
   have hmk := Nat.le_max_right (17 + s.size + max c.memNeed body.memNeed) k.memNeed
   simp only [lowerM]
   generalize hla : accLoc (Exp.accSlot c body k) ρ n s.slotN = la
@@ -1317,7 +1328,7 @@ theorem msound_loop {Γ ts : List Ty} {s u : Ty} (N : Nat) (cs : Carry Γ ts) (i
     (Nat.le_refl _) H.sl.ok hl
     (by omega) (by omega) H.bpOk H.envRel H.sl.rel (init.noHole fun i H' h' => (H.hole i H' h').1)
     (H.vs.atom init fun i h => by
-      simp only [Exp.VSafe, Bool.and_eq_true, Bool.not_eq_true'] at h; exact h.1.1.1.1)
+      simp only [Exp.VSafe, Bool.and_eq_true, Bool.not_eq_true'] at h; exact h.1.1.1.1) H.above
   have hH₁o : ∀ x, x < bp + n → H₁ (UInt64.ofNat x) = h (UInt64.ofNat x) := fun x hx =>
     hm₂ x (by omega) (by unfold InR; omega)
   -- the counter

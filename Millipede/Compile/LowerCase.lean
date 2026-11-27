@@ -24,7 +24,7 @@ See doc/design/compiler.md.
 namespace Millipede.Flat
 
 section
-variable {κ : CostModel} {ω : Oracle} {L : Nat}
+variable {κ : CostModel} {ω : Oracle} {L : Span}
 
 theorem rd_headD {h : Heap} {A S : Nat} (hS : 1 ≤ S) : (rd h A S).headD 0 = h (UInt64.ofNat A) := by
   cases S with
@@ -42,7 +42,7 @@ theorem restCode_runs (tag ls po n' po' m qsize S bp : Nat) {f : Frame} {h : Hea
     (hf : f BP = UInt64.ofNat bp) (hS : 1 ≤ S) (hls : ls + S ≤ n')
     (hb : bp + n' + qsize ≤ UInt64.size)
     (hmode : 1 ≤ po' ∧ po' + m ≤ qsize ∧ po + m ≤ S)
-    (hbL : bp + n' + qsize ≤ L) :
+    (hbL : L.lo ≤ bp ∧ bp + n' + qsize ≤ L.hi) :
     ∃ f' h', f' BP = f BP ∧ Runs κ ω L (restCode tag ls po n' po' m) f h f' h' ∧
       (∀ y, y < bp + n' → h' (UInt64.ofNat y) = h (UInt64.ofNat y)) ∧
       RestOk (.retag po' m) tag po qsize (rd h (bp + ls) S) (rd h' (bp + n') qsize) := by
@@ -105,7 +105,7 @@ theorem case_arm {Γ : List Ty} {a u : Ty} (eA : Exp (a :: Γ) u) (ihA : MSoundA
     (hm : ∀ y, y < bp + n' → h₂ (UInt64.ofNat y) = h₁ (UInt64.ofNat y))
     (hx : Data.reprBytes x (rd h₂ (bp + n') a.size)) (henv : MEnvRel h₁ bp env ρ S)
     (hfe : FEnvRel f₁ env ρ) (hs : eA.safe ω (.cons x env) w)
-    (hbL : bp + n' + (a.size + eA.memNeed) ≤ L) :
+    (hbL : L.lo ≤ bp ∧ bp + n' + (a.size + eA.memNeed) ≤ L.hi) :
     MSim κ ω L ⟨.seq pre (lowerM eA tm.up (.own n' :: ρ) (n' + a.size) d), k, f₁, h₁, w, c⟩ k
       (TQ tm bp d ρ S u) (Prot bp n d (tm.dsz u) Γ S W) (eA.exec ω κ tm.up.hb (.cons x env) w) (SProt ρ W) :=
   MSim.runs H.run hr hf₂ (fun y hy => hm y (by unfold Prot at hy; omega))
@@ -150,7 +150,7 @@ theorem case_slot {Γ : List Ty} {t p q u : Ty} (s : Atom Γ t) (sp : Split t p 
   obtain ⟨m, rfl, hna, hnw, B, hB, hBl, hwB, hts, hFRK, hran, hr₁, hRT⟩ :=
     slot_scrut (κ := κ) (ω := ω) (L := L) (h := h) H.sl hso
   simp only [lowerM, hso]
-  have hb := H.size; have hbL := H.room; have hs := H.safe
+  have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above; have hs := H.safe
   simp only [Exp.memNeed] at hb hbL; simp only [Exp.safe] at hs
   obtain ⟨hLp, hLs, hLm, hLx⟩ := H.lawful.1
   have hmP := Nat.le_max_left (p.size + eP.memNeed) (q.size + eQ.memNeed)
@@ -235,7 +235,7 @@ theorem msound_case {Γ : List Ty} {t p q u : Ty} (s : Atom Γ t) (sp : Split t 
   | some K => exact case_slot s sp eP eQ ihP ihQ H hso
   | none =>
   simp only [lowerM, hso]
-  have hb := H.size; have hbL := H.room; have hs := H.safe
+  have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above; have hs := H.safe
   simp only [Exp.memNeed] at hb hbL; simp only [Exp.safe] at hs
   obtain ⟨hLp, hLs, hLm, hLx⟩ := H.lawful.1
   have hmP := Nat.le_max_left (p.size + eP.memNeed) (q.size + eQ.memNeed)
@@ -245,7 +245,7 @@ theorem msound_case {Γ : List Ty} {t p q u : Ty} (s : Atom Γ t) (sp : Split t 
     (H.vs.atom s fun i h => by
       simp only [Exp.VSafe, Bool.and_eq_true, Bool.not_eq_true'] at h; exact h.1.1)
     (fun m e => by subst e; unfold Loc.isSlot; simp only [Atom.slotOf] at hso; rw [hso]; rfl)
-    H.run hLs
+    H.above H.run hLs
   have hfe₂ : ∀ v, FEnvRel (f₁.set RX v) env ρ := fun v =>
     H.sl.rel.keep fun x hx => (Frame.set_keep f₁ v (by decide) x hx).trans (hfk₁ x hx)
   have henv₁ := H.envRel.above H.lay hm₁

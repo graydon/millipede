@@ -571,7 +571,7 @@ theorem _root_.Millipede.Place.arg_set' (hl : Lay bp n Γ ρ S W) (henv : MEnvRe
 end
 
 section
-variable {κ : CostModel} {ω : Oracle} {L : Nat}
+variable {κ : CostModel} {ω : Oracle} {L : Span}
 
 /-- Passing a slice of a contiguous base place `q`, an array or a view variable, stores the
 address of element `lo` at `bp + d`. Only the slot changes. -/
@@ -581,15 +581,16 @@ theorem slicePass_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bo
     (hfe : FEnvRel f env ρ)
     (hc : q.contig = true) (hL : q.Lawful) (hnp : q.NotPair S) (hnq : q.IdxNH S)
     (hnlo : ∀ m, lo = .var m → (S.getD m.idx default).hole = none)
-    (hdn : n ≤ d) (hU : bp + d + 8 ≤ UInt64.size) (hL8 : bp + d + 8 ≤ L) :
+    (hdn : n ≤ d) (hU : bp + d + 8 ≤ UInt64.size) (hL8 : L.lo ≤ bp ∧ bp + d + 8 ≤ L.hi)
+    (hab : Above L.lo S):
     ∃ f' h', Runs κ ω L (.seq (.seq (placeAddr q ρ) (elemAddr lo ρ T.size))
         (.store .w64 (.slot BP) (UInt64.ofNat d) (.slot RA))) f h f' h' ∧ f' BP = f BP ∧
       (∀ a, a < UInt64.size → ¬ InR (bp + d) 8 a → h' (UInt64.ofNat a) = h (UInt64.ofNat a)) ∧
       decodeLE (rd h' (bp + d) 8) = UInt64.ofNat (placeA q S env + (lo.denote env).toNat * T.size) := by
   obtain ⟨f₁, hr₁, hb₁, ha₁, _⟩ := placeAddr_runs (κ := κ) (ω := ω) (L := L) q hc hf henv hfe hl
-    hnq hL hnp (by omega) (by omega)
+    hnq hL hnp (by omega) (by omega) hab
   obtain ⟨f₂, hr₂, hb₂, ha₂, _⟩ := elemAddr_runs (κ := κ) (ω := ω) (L := L) lo _ _
-    (hb₁.trans hf) ha₁ henv (hfe.keep hr₁.keep) hl hnlo (by omega) (by omega)
+    (hb₁.trans hf) ha₁ henv (hfe.keep hr₁.keep) hl hnlo (by omega) (by omega) hab
   have hfb₂ : f₂ BP = UInt64.ofNat bp := hb₂.trans (hb₁.trans hf)
   have hst := store_ptr (κ := κ) (ω := ω) (L := L) (h := h) (n := d) hfb₂ ha₂ (by omega) (by omega)
   refine ⟨_, _, Runs.seq (Runs.seq hr₁ hr₂) hst, by rw [hb₂, hb₁], fun a ha hn => ?_,
@@ -604,7 +605,8 @@ theorem argPass_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool
     {env : Env Γ} (hl : Lay bp n Γ ρ S W) {t : Ty} (p : Place Γ t) (d : Nat) (f : Frame) (h : Heap)
     (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ)
     (hg : p.ArgGood ρ S env) (hnp : p.NotPair S)
-    (hdn : n ≤ d) (hU : bp + d + p.slotW ≤ UInt64.size) (hL : bp + d + p.slotW ≤ L) :
+    (hdn : n ≤ d) (hU : bp + d + p.slotW ≤ UInt64.size)
+    (hL : L.lo ≤ bp ∧ bp + d + p.slotW ≤ L.hi)  (hab : Above L.lo S):
     ∃ f' h', Runs κ ω L (.seq (placeAddr p ρ) (refStore p ρ d)) f h f' h' ∧ f' BP = f BP ∧
       (∀ a, a < UInt64.size → ¬ InR (bp + d) p.slotW a → h' (UInt64.ofNat a) = h (UInt64.ofNat a)) ∧
       decodeLE (rd h' (bp + d) 8) = UInt64.ofNat (p.argSI S env).A ∧
@@ -615,16 +617,17 @@ theorem argPass_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool
   | @range T N q lo len =>
     obtain ⟨f', h', hr, hb', hout, hp1⟩ := slicePass_runs (κ := κ) (ω := ω) (L := L) hl T q lo
       d f h hf henv hfe hb hL' (q.notPair_of_ty hl (arr_not_prod T N)) hnh.range.1 hnh.1.2.1
-      hdn hU hL
+      hdn hU hL hab
     exact ⟨f', h', hr, hb', hout, hp1, fun _ _ e => by cases e⟩
   | @rangeS T N m lo len =>
     obtain ⟨f', h', hr, hb', hout, hp1⟩ := slicePass_runs (κ := κ) (ω := ω) (L := L) hl T (.var m)
       lo d f h hf henv hfe rfl trivial ((Place.var m).notPair_of_ty hl (slots_not_prod T N)) trivial
-      hnh.1.1 hdn hU hL
+      hnh.1.1 hdn hU hL hab
     exact ⟨f', h', hr, hb', hout, hp1, fun _ _ e => by cases e⟩
   | @pair2 T N _ q i j =>
     obtain ⟨f₁, hr₁, hb₁, ha₁, hB₁⟩ := pairAddr_runs (κ := κ) (ω := ω) (L := L) hl T q i j f h hf henv
-      hfe hb hL' (q.notPair_of_ty hl (arr_not_prod T N)) hnh.1.1 hnh.1.2.1 hnh.1.2.2 (by omega) (by omega)
+      hfe hb hL' (q.notPair_of_ty hl (arr_not_prod T N)) hnh.1.1 hnh.1.2.1 hnh.1.2.2 (by omega)
+        (by omega) hab
     obtain ⟨h', hr₂, hout, hp1, hp2⟩ := pairStore_runs (κ := κ) (ω := ω) (L := L) (d := d)
       (hb₁.trans hf) ha₁ hB₁ hU hL
     refine ⟨f₁, h', Runs.seq hr₁ hr₂, hb₁, hout, hp1, fun f'' A2 e => ?_⟩
@@ -633,7 +636,7 @@ theorem argPass_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool
   | @pair2S T N _ m i j =>
     obtain ⟨f₁, hr₁, hb₁, ha₁, hB₁⟩ := pairAddr_runs (κ := κ) (ω := ω) (L := L) hl T (.var m) i j f h
       hf henv hfe rfl trivial ((Place.var m).notPair_of_ty hl (slots_not_prod T N)) trivial hnh.1.1
-      hnh.1.2 (by omega) (by omega)
+      hnh.1.2 (by omega) (by omega) hab
     obtain ⟨h', hr₂, hout, hp1, hp2⟩ := pairStore_runs (κ := κ) (ω := ω) (L := L) (d := d)
       (hb₁.trans hf) ha₁ hB₁ hU hL
     refine ⟨f₁, h', Runs.seq hr₁ hr₂, hb₁, hout, hp1, fun f'' A2 e => ?_⟩
@@ -645,7 +648,7 @@ theorem argPass_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool
     rw [refStore_contig _ ρ d hb, Place.argSI_A _ _ _ hb, hs8]
     rw [hs8] at hU hL
     obtain ⟨f₁, hr₁, hb₁, ha₁, _⟩ := placeAddr_runs (κ := κ) (ω := ω) (L := L) _ hb hf henv hfe hl
-      hnh.1 hL' hnp (by omega) (by omega)
+      hnh.1 hL' hnp (by omega) (by omega) hab
     have hst := store_ptr (κ := κ) (ω := ω) (L := L) (h := h) (n := d) (hb₁.trans hf) ha₁
       (by omega) (by omega)
     refine ⟨_, _, Runs.seq hr₁ hst, hb₁, fun a ha hn => ?_, ptr_bytes h bp d _ (by omega),
@@ -763,7 +766,7 @@ theorem _root_.Millipede.Place.argSIc_pair (hc : p.ConvOk c S env)
 end
 
 section
-variable {κ : CostModel} {ω : Oracle} {L : Nat}
+variable {κ : CostModel} {ω : Oracle} {L : Span}
 
 /-- Passing one reference argument in the convention `c` stores one address at `bp + d`, or two
 at `bp + d` and `bp + d + 8`, those of the pieces of the parameter's storage. Only the slot
@@ -772,7 +775,8 @@ theorem refArg_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool}
     {env : Env Γ} (hl : Lay bp n Γ ρ S W) {t : Ty} (c : Bool) (p : Place Γ t) (d : Nat) (f : Frame)
     (h : Heap) (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ)
     (hg : p.ArgGood ρ S env) (hnp : p.NotPair S) (hc : p.ConvOk c S env)
-    (hdn : n ≤ d) (hU : bp + d + refW c ≤ UInt64.size) (hL : bp + d + refW c ≤ L) :
+    (hdn : n ≤ d) (hU : bp + d + refW c ≤ UInt64.size) (hL : L.lo ≤ bp ∧ bp + d + refW c ≤ L.hi)
+    (hab : Above L.lo S):
     ∃ f' h', Runs κ ω L (refArg c p ρ d) f h f' h' ∧ f' BP = f BP ∧
       (∀ a, a < UInt64.size → ¬ InR (bp + d) (refW c) a → h' (UInt64.ofNat a) = h (UInt64.ofNat a)) ∧
       PtrOk h' bp (refLocC c d) (p.argSIc c S env) := by
@@ -786,7 +790,7 @@ theorem refArg_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool}
       · have : p.slotW = 16 := by cases p <;> simp_all [Place.isPair2, Place.slotW]
         rw [hc.1 hp]; simpa [refW] using this
     obtain ⟨f', h', hr, hb, hout, hp1, hp2⟩ := argPass_runs (κ := κ) (ω := ω) (L := L) hl p d f h hf
-      henv hfe hg hnp hdn (by omega) (by omega)
+      henv hfe hg hnp hdn (by omega) (by omega) hab
     refine ⟨f', h', by simpa [refArg, hcp] using hr, hb, by rw [← hw]; exact hout, ?_⟩
     cases c
     · exact hp1
@@ -806,7 +810,7 @@ theorem refArg_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool}
       | _ => simpa [Place.refOk, Place.borrowOk] using hb
     simp only [refW, ↓reduceIte] at hU hL
     obtain ⟨f₁, hr₁, hb₁, ha₁, _⟩ := placeAddr_runs (κ := κ) (ω := ω) (L := L) _ hct hf henv hfe hl
-      hnh.1 hL' hnp (by omega) (by omega)
+      hnh.1 hL' hnp (by omega) (by omega) hab
     have hrun₂ := Runs.bin (κ := κ) (ω := ω) (L := L) .add RB (.slot RA)
       (.imm (UInt64.ofNat (t.size / 2))) f₁ h (by decide)
     have hfb : (f₁.set RB (BinOp.eval .add ((Operand.slot RA).eval f₁)
@@ -942,17 +946,17 @@ theorem _root_.Millipede.RArgs.good_of {Γ : List Ty} {ρ : List Loc} {S : List 
         have := hna i h; simp only [RArgs.noAddr, Bool.and_eq_true] at this; exact this.2⟩
 
 section
-variable {κ : CostModel} {ω : Oracle} {L : Nat}
+variable {κ : CostModel} {ω : Oracle} {L : Span}
 
 /-- Passing the arguments in the convention `cs` copies the owned ones into the callee's region
 and stores the references as one or two addresses. Only the parameter slots change, and afterwards
 the callee's parameters are represented. -/
 theorem rargsPass_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool} {n bp : Nat}
-    {env : Env Γ} (hl : Lay bp n Γ ρ S W) :
+    {env : Env Γ} (hl : Lay bp n Γ ρ S W) (hab : Above L.lo S) :
     ∀ {ps os : List Ty} (args : RArgs Γ ps os) (cs : List Bool) (o : Nat) (f : Frame) (h : Heap),
       f BP = UInt64.ofNat bp → MEnvRel h bp env ρ S → FEnvRel f env ρ → args.Good ρ S env →
       args.ExtOk S → args.ConvOk S env cs →
-      bp + n + o + args.frame cs ≤ UInt64.size → bp + n + o + args.frame cs ≤ L →
+      bp + n + o + args.frame cs ≤ UInt64.size → L.lo ≤ bp ∧ bp + n + o + args.frame cs ≤ L.hi →
       ∃ f' h', Runs κ ω L (rargsPass args cs ρ (n + o)) f h f' h' ∧ f' BP = f BP ∧
         (∀ a, a < UInt64.size → ¬ InR (bp + n + o) (args.frame cs) a →
           h' (UInt64.ofNat a) = h (UInt64.ofNat a)) ∧
@@ -962,10 +966,10 @@ theorem rargsPass_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bo
   | _, _, .own (t := t) a as, cs, o, f, h, hf, henv, hfe, hg, hx, hcv, hb, hbL => by
     simp only [RArgs.frame] at hb hbL
     obtain ⟨f₁, B, hf₁, hBl, hBr, hr₁⟩ := atomTo_runs (κ := κ) (ω := ω) (L := L) a (d := n + o) hl
-      (hl.away (by omega)) (by omega) (by omega) hf henv hfe hg.1 (by omega) (by omega) hx.1
+      (hl.away (by omega)) (by omega) (by omega) hf henv hfe hg.1 (by omega) (by omega) hx.1 hab
     have henv₁ : MEnvRel (wr h (bp + (n + o)) B) bp env ρ S :=
       henv.above hl fun x hx => wr_out (by omega) (by omega) (by omega)
-    obtain ⟨f', h', hr, hb', hout, hrel⟩ := rargsPass_runs hl as cs.tail (o + t.size) f₁
+    obtain ⟨f', h', hr, hb', hout, hrel⟩ := rargsPass_runs hl hab as cs.tail (o + t.size) f₁
       (wr h (bp + (n + o)) B) ((hf₁ BP (by decide) (by decide)).trans hf) henv₁ (hfe.keep hr₁.keep)
       hg.2 hx.2 hcv (by omega) (by omega)
     refine ⟨f', h', Runs.seq hr₁ (by rw [show n + o + t.size = n + (o + t.size) by omega]; exact hr),
@@ -981,10 +985,11 @@ theorem rargsPass_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bo
     simp only [RArgs.frame] at hb hbL
     have hsw : 8 ≤ refW (cs.headD false) := by unfold refW; split <;> omega
     obtain ⟨f₁, h₁, hr₁, hb₁, hout₁, hptr⟩ := refArg_runs (κ := κ) (ω := ω) (L := L) hl
-      (cs.headD false) p (n + o) f h hf henv hfe hg.1 hx.1 hcv.1 (by omega) (by omega) (by omega)
+      (cs.headD false) p (n + o) f h hf henv hfe hg.1 hx.1 hcv.1 (by omega) (by omega)
+        (by omega) hab
     have henv₁ : MEnvRel h₁ bp env ρ S :=
       henv.above hl fun x hx => hout₁ x (by omega) (by unfold InR; omega)
-    obtain ⟨f', h', hr, hb', hout, hrel⟩ := rargsPass_runs hl as cs.tail
+    obtain ⟨f', h', hr, hb', hout, hrel⟩ := rargsPass_runs hl hab as cs.tail
       (o + refW (cs.headD false)) f₁ h₁ (hb₁.trans hf) henv₁ (hfe.keep hr₁.keep) hg.2 hx.2 hcv.2
       (by omega) (by omega)
     have hout' : ∀ a, a < UInt64.size →
@@ -1544,7 +1549,7 @@ theorem _root_.Millipede.RArgs.backOk_of {Γ : List Ty} (env : Env Γ) :
 /-! ## The case lemma -/
 
 section
-variable {κ : CostModel} {ω : Oracle} {L : Nat}
+variable {κ : CostModel} {ω : Oracle} {L : Span}
 
 theorem MHyp.callRefK {Γ ps os : List Ty} {r u : Ty} {name : String} {req : Env ps → Prop}
     {body : Exp ps (.pair r (.tup os))} {args : RArgs Γ ps os} {k : Exp (r :: Γ) u} {tm : Tl}
@@ -1553,6 +1558,52 @@ theorem MHyp.callRefK {Γ ps os : List Ty} {r u : Ty} {name : String} {req : Env
     ArmOk (.callRef name req body args k) k tm W :=
   { conf := by have := H.conf; cases tm <;> first | exact k.conf_none | simpa [Exp.Conf] using this,
     restr := H.restr.2.2, lawful := H.lawful.2.2, frozen := H.frozen.2.2, avoids := fun _ _ h => h.2 }
+
+/-- An argument's run-time knowledge starts at or above `D` when its root's storage does. -/
+theorem _root_.Millipede.Place.argSI_above {D : Nat} {Γ : List Ty} {t : Ty} (p : Place Γ t)
+    (S : List SI) (env : Env Γ) (hr : (S.getD p.root default).Above D) :
+    (p.argSI S env).Above D := by
+  have hA := placeA_above p S env hr
+  cases p with
+  | range q lo len =>
+    have := placeA_above q S env hr
+    exact ⟨by simp only [Place.argSI]; omega, fun _ _ e => by simp [Place.argSI] at e⟩
+  | pair2 q i j =>
+    have := placeA_above q S env hr
+    refine ⟨by simp only [Place.argSI, pairSI]; omega, fun _ _ e => ?_⟩
+    simp only [Place.argSI, pairSI, Option.some.injEq, Prod.mk.injEq] at e; omega
+  | rangeS m lo len =>
+    have := hr.1
+    exact ⟨by simp only [Place.argSI]; simp only [Place.root] at this; omega,
+      fun _ _ e => by simp [Place.argSI] at e⟩
+  | pair2S m i j =>
+    have := hr.1
+    refine ⟨by simp only [Place.argSI, pairSI]; simp only [Place.root] at this; omega, fun _ _ e => ?_⟩
+    simp only [Place.argSI, pairSI, Option.some.injEq, Prod.mk.injEq] at e
+    simp only [Place.root] at this; omega
+  | var m => exact ⟨hA, fun _ _ e => by simp [Place.argSI] at e⟩
+  | field => exact ⟨hA, fun _ _ e => by simp [Place.argSI] at e⟩
+  | index => exact ⟨hA, fun _ _ e => by simp [Place.argSI] at e⟩
+  | slot => exact ⟨hA, fun _ _ e => by simp [Place.argSI] at e⟩
+
+theorem _root_.Millipede.Place.argSIc_above {D : Nat} {Γ : List Ty} {t : Ty} (c : Bool)
+    (p : Place Γ t) (S : List SI) (env : Env Γ) (hr : (S.getD p.root default).Above D) :
+    (p.argSIc c S env).Above D := by
+  have h := p.argSI_above S env hr
+  unfold Place.argSIc; split
+  · exact ⟨h.1, fun _ _ e => by simp only [Option.some.injEq, Prod.mk.injEq] at e; have := h.1; omega⟩
+  · exact h
+
+/-- The callee's parameters start at or above `D` when the callee's base and every argument's root
+do. -/
+theorem _root_.Millipede.RArgs.semS_above {D bp' : Nat} {Γ : List Ty} {S : List SI} {env : Env Γ}
+    (hS : ∀ {t : Ty} (p : Place Γ t), (S.getD p.root default).Above D) (hb : D ≤ bp') :
+    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (cs : List Bool) (o : Nat),
+      Above D (as.semS bp' S env cs o)
+  | _, _, .nil, _, _ => fun _ h => by cases h
+  | _, _, .own _ as, cs, o => (RArgs.semS_above hS hb as _ _).cons (SI.Above.base hb o)
+  | _, _, .shr p as, cs, o | _, _, .mut p as, cs, o =>
+    (RArgs.semS_above hS hb as _ _).cons (p.argSIc_above _ S env (hS p))
 
 theorem semS_hole {Γ : List Ty} {S : List SI} {env : Env Γ} {bp' : Nat} :
     ∀ {ps os : List Ty} (as : RArgs Γ ps os) (cs : List Bool) (o i : Nat),
@@ -1756,7 +1807,7 @@ theorem msound_callRef {Γ ps os : List Ty} {r u : Ty} (name : String) (req : En
     (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
     MSoundAt κ ω (.callRef name req body args k) := by
   refine .intro fun tm L W ρ S n d bp env kk f h w c H => ?_
-  have hb := H.size; have hbL := H.room
+  have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above
   simp only [Exp.memNeed] at hb hbL
   have hmb := Nat.le_max_left body.memNeed k.memNeed
   have hmk := Nat.le_max_right body.memNeed k.memNeed
@@ -1775,7 +1826,8 @@ theorem msound_callRef {Γ ps os : List Ty} {r u : Ty} (name : String) (req : En
   have hcv : args.ConvOk S env (callConv body args) := args.convOk_of H.lay H.envRel _ 0 hg hxo (by
     simp only [RArgs.viewsOk, Bool.and_eq_true] at hvw; exact hvw.2)
   let P := args.frame (callConv body args)
-  obtain ⟨f₁, h₁, hr₁, hb₁, hout₁, hrel⟩ := rargsPass_runs (κ := κ) (ω := ω) (L := L) H.lay args (callConv body args) 0
+  obtain ⟨f₁, h₁, hr₁, hb₁, hout₁, hrel⟩ := rargsPass_runs (κ := κ) (ω := ω)
+    (L := L) H.lay H.above args (callConv body args) 0
     f h H.bpOk H.envRel H.sl.rel hg hxo hcv (by omega) (by omega)
   simp only [Nat.add_zero] at hr₁ hout₁
   let f₂ := f₁.set RX (UInt64.ofNat (bp + n))
@@ -1803,7 +1855,9 @@ theorem msound_callRef {Γ ps os : List Ty} {r u : Ty} (name : String) (req : En
           rcases hv _ _ 0 this.1 with h' | h'
           · simpa using h'
           · simp only [Nat.zero_add, Bool.and_eq_true] at h'; exact h'.1,
-      SlotHyp.of_none (args.locs_length (callConv body args) 0) (args.locs_slot? (callConv body args) 0)⟩
+      SlotHyp.of_none (args.locs_length (callConv body args) 0) (args.locs_slot?
+        (callConv body args) 0),
+      by omega, RArgs.semS_above (fun p => hab.root H.lay p) (by omega) args _ _⟩
     (.ret [] 0 f₂ :: .seq (lowerM k tm.up (.own (n + P) :: ρ) (n + P + r.size) d) :: kk)
     (c + (Tick.callR args.depth args.refs args.ownWords).cost κ)
   -- the write-back conditions of the slice arguments
