@@ -162,6 +162,21 @@ def macBugs : List (String × A64.MacLib.Rt × Bool) :=
    ("errno-sign", { negate := false }, true),
    ("start", {}, false)]
 
+/-- The backend `B` at target `t` with the selected program rewritten by `patch` and linked with
+the settings `cfg` of the stack size `B` asks for. -/
+def Backend.platform (B : Backend) (t : Target) (patch : Asm.Prog B.arch → Asm.Prog B.arch)
+    (cfg : Nat → Link.Config) : Backend where
+  target := t
+  arch := B.arch
+  prep := B.prep
+  select P := (B.select P).map patch
+  budgetOk := B.budgetOk
+  budgetMsg := B.budgetMsg
+  asm := B.asm
+  linkConfig P := cfg (B.linkConfig P).stackSize
+  run P := (B.run P).map fun (A, ok, c) => (patch A, ok, cfg c.stackSize)
+  run_eq P := by rw [B.run_eq]; cases B.select (B.prep P) <;> rfl
+
 /-- The program `A` with the start sequence dropped from its start function. -/
 def dropStart (A : Asm.Prog A64.arch) : Asm.Prog A64.arch :=
   { A with funs := A.funs.map fun f =>
@@ -171,15 +186,15 @@ def dropStart (A : Asm.Prog A64.arch) : Asm.Prog A64.arch :=
 unless `start`, which the compiler with the default options makes as it makes the image of a
 registered target. -/
 def macImage (rt : A64.MacLib.Rt) (start : Bool) (p : Program) : Except String (List UInt8) :=
-  let B := (macBackend {} rt).platform arm64MacOS (if start then id else dropStart)
+  let B := Backend.platform (macBackend {} rt) arm64MacOS (if start then id else dropStart)
     fun n => { A64.MacLib.linkConfig 0 with stackSize := n }
   (Compile.runCands Thunk.get B (Compile.front {} p arm64MacOS).cands
     (.error "compile: no program to compile")).map (·.1)
 
 /-- The image of `p` for x64 Windows with routine settings `rt`. -/
 def winImage (rt : X64.Win.Rt) (p : Program) : Except String (List UInt8) :=
-  Compile.bytesOf ((x64Backend {}).platform x64Windows (X64.Win.patch rt)
-    (fun n => X64.Win.linkConfig (n + X64.Win.sysStack))) p
+  Compile.bytesOf (winBackend {} rt) p
+
 
 open Examples in
 mp def statusInit : Unit :=

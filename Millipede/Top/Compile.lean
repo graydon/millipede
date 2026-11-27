@@ -71,11 +71,10 @@ for exactly the Lin stack bound as the stack size, which the ELF writer records 
 `x64Linux` bundles the x64 ISA model, the Linux system-call model, the static ELF64 format with its
 loader model, the cost model `X64.κ` and the frame model `X64.φ`, and `arm64Linux` does the same
 for arm64. The soundness theorem is proved once for every lawful backend in `Top/Sound.lean`.
-`x64Windows` takes the backend of x64 Linux through `Backend.platform`, which rewrites the
-selected program so that it makes its system calls through a routine of the platform and links it
-with the platform's settings. `arm64MacOS` selects with the arm64 register selector on the macOS
-platform of `A64.MacLib`, whose system calls are calls of a routine that calls libSystem. Their
-soundness is open, as `Top/Platforms.lean` describes.
+`x64Windows` selects with the x64 selector on the Windows platform of `X64.Win`, and `arm64MacOS`
+with the arm64 register selector on the macOS platform of `A64.MacLib`. On both platforms a system
+call is a call of a routine that the platform adds, which calls the system library. Their
+soundness is described in `Top/Platforms.lean`.
 -/
 
 namespace Millipede
@@ -527,27 +526,31 @@ def arm64MacOS : Target where
   κ := A64.MacLib.κ
   φ := A64.φ
 
-/-- The backend of a platform whose code differs from that of a Linux backend `B` only in how it
-makes system calls: it runs `B`'s passes up to the selection and the budget check, rewrites the
-selected program by `patch`, and links with the settings `cfg` of the stack size `B` asks for. -/
-def Backend.platform (B : Backend) (t : Target) (patch : Asm.Prog B.arch → Asm.Prog B.arch)
-    (cfg : Nat → Link.Config) : Backend where
-  target := t
-  arch := B.arch
-  prep := B.prep
-  select P := (B.select P).map patch
-  budgetOk := B.budgetOk
-  budgetMsg := B.budgetMsg
-  asm := B.asm
-  linkConfig P := cfg (B.linkConfig P).stackSize
-  run P := (B.run P).map fun (A, ok, c) => (patch A, ok, cfg c.stackSize)
-  run_eq P := by rw [B.run_eq]; cases B.select (B.prep P) <;> rfl
+/-- The Lin pass of the x64 Windows backend with routine settings `rt`: the pass of `x64Prep`,
+with the selection on the Windows platform deciding between the register classes. -/
+def Compile.x64WinPrep (o : Compile.Options) (rt : X64.Win.Rt := {}) : Lin.Prog → Lin.Prog :=
+  Compile.prep o (X64.cls (Compile.x64K o) (Compile.x64C o)) (X64.cls (Compile.x64K o) 0)
+    (fun Q => (X64.select (Compile.x64K o) (Compile.x64C o) Q o.sel (X64.Win.plat rt)).isOk)
 
-/-- The x64 Windows backend, which is the x64 backend with `syscall` replaced by calls of the
-routine of `X64.Win.patch`, linked by `X64.Win.linkConfig` with the routine's stack added. -/
-def winBackend (o : Compile.Options := {}) : Backend :=
-  (x64Backend o).platform x64Windows (X64.Win.patch {})
-    (fun n => X64.Win.linkConfig (n + X64.Win.sysStack))
+/-- The x64 Windows backend with routine settings `rt`, which is the x64 backend with the
+selector's platform `X64.Win.plat rt`: a system call is `call mp_win_sys`, the start function and
+the routine follow the selected functions, the start function is the entry, the budget is checked
+at `X64.Win.κ`, and the program is linked by `X64.Win.linkConfig` with the routine's stack
+added. -/
+def winBackend (o : Compile.Options := {}) (rt : X64.Win.Rt := {}) : Backend where
+  target := x64Windows
+  arch := X64.arch
+  prep := Compile.x64WinPrep o rt
+  select P := (X64.selectFb (Compile.x64K o) (Compile.x64C o) P o.sel (X64.Win.plat rt)).map
+    X64.Win.startMain
+  budgetOk P := X64.budgetOk (Compile.x64K o) (Compile.x64C o) X64.Win.κ P o.sel (X64.Win.plat rt)
+  budgetMsg := "compile: the selected code needs more instructions per reactor step than the cost model X64.Win.κ charges"
+  asm := X64.asm
+  linkConfig P := X64.Win.linkConfig ((Compile.linkConfigW
+    (X64.kcUsed (Compile.x64K o) (Compile.x64C o) P o.sel (X64.Win.plat rt)).1
+    (X64.kcUsed (Compile.x64K o) (Compile.x64C o) P o.sel (X64.Win.plat rt)).2 P).stackSize +
+      X64.Win.sysStack)
+
 
 /-- The Lin pass of the arm64 macOS backend with routine settings `rt`: the pass of `a64Prep`,
 with the selection on the macOS platform deciding between the register classes. -/

@@ -11,9 +11,9 @@ public import Millipede.Target.A64.MacLibCall
 /-!
 # The Windows and macOS targets: what is proved and what is open
 
-`x64Windows` compiles a program as x64 Linux does and then replaces each system-call instruction
-by a call of a routine that the backend adds, with a start sequence at the entry point
-(Millipede/Target/X64/Windows.lean). `arm64MacOS` selects with the arm64 register selector on the
+`x64Windows` selects with the x64 selector on the Windows platform, whose system calls are calls
+of a routine that calls `ExitProcess`, `GetStdHandle`, `WriteFile` and `ReadFile` of kernel32.dll
+through the import address table of its PE file (Millipede/Target/X64/Windows.lean). `arm64MacOS` selects with the arm64 register selector on the
 macOS platform, whose system calls are calls of a routine that calls `write`, `read`, `_exit` and
 `__error` of libSystem through the GOT of its Mach-O file (Millipede/Target/A64/MacLib.lean). The
 loader models start the process after the start sequence and map a model of the system library on

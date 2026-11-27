@@ -83,6 +83,10 @@ pointing at the slot, and computes the call's value without branches, which is t
 when the result is 1 and `2^64 - 1` otherwise. `write` from a buffer in the data region and
 `read` into one pass `rsi := &mp_mem + p` and the length. Other externs are refused.
 
+A platform `Plat` says how the selected code makes a system call: the code `trap` in place of
+`syscall`, which runs for `sysSteps` machine steps, and the functions and zero regions added to
+every program. Linux is the default platform, on which every selection is as described above.
+
 `X64.linux` is the matching ABI model, with the number in `rax`, the arguments in `rdi rsi rdx`
 and the result in `rax`. It produces exactly the `Call` records that Lin and the source produce.
 
@@ -559,11 +563,10 @@ abbrev memMoves (k c : Nat) (nr : UInt64) (a l : Operand) : List (Place × Place
   [(.inl .rsi, .inl .rax), (.inl .rdi, place k c a), (.inl .rdx, place k c l),
     (.inl .rax, .inr (.imm nr))]
 
-/-- The rest of a `write` or `read` of the `l` bytes at the address in `rax`: the moves of
-`memMoves` through `rcx`, `syscall`, and the result into location `x`. -/
-def memTail (k c : Nat) (nr : UInt64) (x : Nat) (a l : Operand) : Option (List Instr) :=
-  (Sel.PMove.seq (.inl .rcx) 9 (memMoves k c nr a l)).map fun ms =>
-    ms.flatMap (emit k c) ++ [.syscall] ++ stTo k c x .rax
+/-- The moves of a `write` or `read` of the `l` bytes at the address in `rax`, the moves of
+`memMoves` sequentialised through `rcx`, which run before the system call. -/
+def memTail (k c : Nat) (nr : UInt64) (a l : Operand) : Option (List Instr) :=
+  (Sel.PMove.seq (.inl .rcx) 9 (memMoves k c nr a l)).map fun ms => ms.flatMap (emit k c)
 
 /-- The registers `rdi rsi rdx`, which a system call reads its arguments from, the remainder
 writes, and which carry returned words 4, 3 and 2. -/
@@ -585,11 +588,29 @@ def sysArg : Nat → Reg
 /-- The end of every entry sequence with the option `mb`, which puts `&mp_mem` into `r15`. -/
 def entryBase (mb : Bool) : List SI := if mb then [.lea baseR (.sym memSym)] else []
 
+/-- How a platform makes system calls and what it adds to every program. `trap` is the code of a
+system call, which runs for `sysSteps` machine steps, or `exitSteps` for `exit`, with the Linux
+call number in `rax` and the arguments in `rdi`, `rsi` and `rdx`. `extraFns` are functions added
+after the selected ones, given the symbol of `main`, and `extraBss` are zero regions added after
+`mp_mem`. `sys` is an invariant of memory that the system-call code relies on, which only
+permissions and bytes that are not writable decide, and `scr` names the bytes besides the call's
+own that the code writes, given the symbol map, the base of the stack region and `rsp`. On Linux
+`trap` is `syscall` and the rest is empty. -/
+structure Plat where
+  trap : SI := .op .syscall
+  sysSteps : Nat := 1
+  exitSteps : Nat := 1
+  extraFns : String → List (Asm.Fn arch) := fun _ => []
+  extraBss : List (String × Nat) := []
+  sys : (String → Option UInt64) → Memory → Prop := fun _ _ => True
+  sys_frame : ∀ σ m m', sys σ m → Memory.Frame m m' → sys σ m' := by intros; trivial
+  scr : (String → Option UInt64) → Nat → UInt64 → UInt64 → Prop := fun _ _ _ _ => False
+
 /-- x64's operations for the shared selection proofs, with `k` register locations. The scratch
 registers are `rax` and `rcx`. An operand in a register location is used in place by `src` or
 copied by `ldTo`, a result is copied into a location by `stTo`, and `binR` computes on any
 registers. -/
-def selOps (k c : Nat) (mb : Sel.Flags) : Sel.Ops arch where
+def selOps (k c : Nat) (mb : Sel.Flags) (pl : Plat := {}) : Sel.Ops arch where
   Reg := Reg
   get r x := r.gpr x
   r0 := .rax
@@ -617,7 +638,9 @@ def selOps (k c : Nat) (mb : Sel.Flags) : Sel.Ops arch where
   nrR := .rax
   argR := sysArg
   res := .rax
-  trapSI := .op .syscall
+  trapSI := pl.trap
+  sysSteps := pl.sysSteps
+  exitSteps := pl.exitSteps
   mv d r := [.movRR d r]
   symA r ds := [.lea r (.sym ds)]
   symLen := 1
@@ -655,8 +678,9 @@ def calls (k c : Nat) (mb : Sel.Flags) : Sel.CallOps arch (selOps k c mb) where
 /-- The block of one Lin instruction at position `pc` of function number `i`, whose code is
 `fn`, with `k` preserved and `c` caller-saved register locations, together with the data
 items it needs. -/
-def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : Lin.Prog) (i pc : Nat) (fn : Lin.Fn) :
-    Lin.Instr → Except String (List SI × List (String × List UInt8))
+def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : Lin.Prog) (i pc : Nat) (fn : Lin.Fn)
+    (ins : Lin.Instr) (pl : Plat := {}) : Except String (List SI × List (String × List UInt8)) :=
+  match ins with
   | .mov x a =>
     if x < k + c then .ok (ops (ldTo k c (loc k x) a), [])
     else if a = .slot x then .ok ([], [])
@@ -677,24 +701,24 @@ def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : 
   | .ext sym nr x args =>
     match sym, nr, args with
     | "exit", true, [.word a] =>
-      .ok (ops (ldTo k c .rdi a ++ [.movRI .rax 60, .syscall] ++ stTo k c x .rax), [])
+      .ok (ops (ldTo k c .rdi a ++ [.movRI .rax 60]) ++ pl.trap :: ops (stTo k c x .rax), [])
     | "write", false, [.word a, .bytes bs] =>
       if bs.length < 2 ^ 32 then
         .ok (ops (ldTo k c .rdi a) ++ [.lea .rsi (.sym (dataSym i pc))] ++
-          ops ([.movRI .rdx (UInt64.ofNat bs.length), .movRI .rax 1, .syscall] ++ stTo k c x .rax),
+          (ops [.movRI .rdx (UInt64.ofNat bs.length), .movRI .rax 1] ++ pl.trap :: ops (stTo k c x .rax)),
           [(dataSym i pc, bs)])
       else .error "select: constant buffer too large"
     | "write", false, [.word a, .mem p l] =>
-      match memTail k c 1 x a l with
-      | some tl => .ok (memAddrR k c mb p 0 ++ ops tl, [])
+      match memTail k c 1 a l with
+      | some mv => .ok (memAddrR k c mb p 0 ++ (ops mv ++ pl.trap :: ops (stTo k c x .rax)), [])
       | none => .error "select: no sequence for the parallel move of the arguments"
     | "read", false, [.word a, .out 1] =>
       if x < k + c then .error "select: read into a register location"
-      else .ok (ops (ldTo k c .rdi a ++ rdPre (x - c) ++ [.syscall] ++ rdFix (x - c) ++
+      else .ok (ops (ldTo k c .rdi a ++ rdPre (x - c)) ++ pl.trap :: ops (rdFix (x - c) ++
         [.store (slotMem (x - c)) .rcx]), [])
     | "read", false, [.word a, .outMem p l] =>
-      match memTail k c 0 x a l with
-      | some tl => .ok (memAddrR k c mb p 0 ++ ops tl, [])
+      match memTail k c 0 a l with
+      | some mv => .ok (memAddrR k c mb p 0 ++ (ops mv ++ pl.trap :: ops (stTo k c x .rax)), [])
       | none => .error "select: no sequence for the parallel move of the arguments"
     | _, _, _ => .error ("select: unsupported extern " ++ sym)
   | .tick _ => .ok ([], [])
@@ -707,10 +731,13 @@ def fnOk (fn : Lin.Fn) : Bool := fn.frame < 2 ^ 24 && fn.ret.length ≤ 8
 locations: the blocks, the entry `sub rsp, 8F`, and the limits on frames and returned words. With
 caller-saved locations a function returns at most five words, in `rax rcx rdx rsi rdi`; the last
 three are also locations' registers, which `Sel.CallOps.retLd` and `Sel.CallOps.retW` handle as parallel moves. -/
-def selector (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) : Sel.Selector arch where
-  instr := selInstr k c mb lvo
+def selector (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (pl : Plat := {})
+    (ms : String := "") : Sel.Selector arch where
+  instr P i pc fn ins := selInstr k c mb lvo P i pc fn ins pl
   entry fn := (calls k c mb).entry (Sel.frameW k c fn.frame)
   fnOk fn := fnOk fn && decide (k ≤ maxK) && decide (c ≤ maxC) && (c == 0 || fn.ret.length ≤ 5)
+  extraFns := pl.extraFns ms
+  extraBss := pl.extraBss
 
 /-- The register classes of x64 for the allocator. A call destroys every caller-saved register;
 an extern call destroys `rdi rsi rdx` (caller-saved registers 3, 4, 5), its arguments; a
@@ -733,10 +760,11 @@ where `k = c = 0` puts every location in a frame slot. The data region becomes t
 zero-initialised writable region `mp_mem`. With caller-saved locations it refuses a program in
 which a location live after a call is a caller-saved one that the call does not define
 (`Live.clobOk`). -/
-def select (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) : Except String (Asm.Prog arch) :=
+def select (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat := {}) :
+    Except String (Asm.Prog arch) :=
   if mb.memBase ∧ maxK ≤ k then .error "select: r15 holds the data region's address"
   else if c = 0 ∨ RegAlloc.Live.clobOk (cls k c).across (RegAlloc.Live.of P) P = true then
-    Sel.select (selector k c mb (RegAlloc.Live.of P)) P
+    Sel.select (selector k c mb (RegAlloc.Live.of P) pl (Sel.fnSym P.main)) P
   else .error "select: a caller-saved location is live across a call"
 
 /-! ## Selection in compiled code
@@ -751,27 +779,30 @@ functions, `frs` of their frames and `rls` of their returned words, and whether 
 from the tick prefixes `T`. -/
 def selInstrArr (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets)
     (T : Array (Array Nat)) (fs : Array Lin.Fn) (frs rls : Array Nat) (P : Lin.Prog) (i pc : Nat)
-    (fn : Lin.Fn) : Lin.Instr → Except String (List SI × List (String × List UInt8))
+    (fn : Lin.Fn) (ins : Lin.Instr) (pl : Plat := {}) :
+    Except String (List SI × List (String × List UInt8)) :=
+  match ins with
   | .call g args d => (calls k c mb).callBlock k c g args d
       (RegAlloc.Live.keepCall lvo i pc (Lin.natAt frs i) d (Lin.natAt rls g) args)
       (RegAlloc.Live.liveIn lvo g 0) fs[g]?
   | ins => match Sel.jumpLabel ins with
     | some l =>
       if mb.jumps && Sel.jumpSilentAt T i pc l then .ok ([], [])
-      else selInstr k c { mb with jumps := false } lvo P i pc fn ins
-    | none => selInstr k c mb lvo P i pc fn ins
+      else selInstr k c { mb with jumps := false } lvo P i pc fn ins pl
+    | none => selInstr k c mb lvo P i pc fn ins pl
 
 theorem selInstrArr_eq (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) {P : Lin.Prog}
-    {i : Nat} {fn : Lin.Fn} (hfn : P.funs[i]? = some fn) (pc : Nat) (ins : Lin.Instr) :
-    selInstrArr k c mb lvo (Sel.ticksOf P) P.funs.toArray P.frames P.retLens P i pc fn ins =
-      selInstr k c mb lvo P i pc fn ins := by
+    {i : Nat} {fn : Lin.Fn} (hfn : P.funs[i]? = some fn) (pc : Nat) (ins : Lin.Instr) (pl : Plat := {}) :
+    selInstrArr k c mb lvo (Sel.ticksOf P) P.funs.toArray P.frames P.retLens P i pc fn ins pl =
+      selInstr k c mb lvo P i pc fn ins pl := by
   cases ins <;> simp [selInstrArr, selInstr, Sel.jumpLabel, Sel.jumpSilentAt_eq hfn,
     RegAlloc.Live.callKeep, Sel.calleeFrame, RegAlloc.retLen, Sel.BrOps.jmpBlock,
     Sel.BrOps.jcmpBlock]
 
 /-- `select` with the selector of `selInstrArr` on arrays built once, which is what the compiled
 code runs. -/
-def selectFast (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) : Except String (Asm.Prog arch) :=
+def selectFast (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat := {}) :
+    Except String (Asm.Prog arch) :=
   if mb.memBase ∧ maxK ≤ k then .error "select: r15 holds the data region's address"
   else
     let lvo := RegAlloc.Live.of P
@@ -780,14 +811,15 @@ def selectFast (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) : Except String
       let fs := P.funs.toArray
       let frs := P.frames
       let rls := P.retLens
-      Sel.select { selector k c mb lvo with instr := fun P => selInstrArr k c mb lvo T fs frs rls P } P
+      Sel.select { selector k c mb lvo pl (Sel.fnSym P.main) with
+        instr := fun P i pc fn ins => selInstrArr k c mb lvo T fs frs rls P i pc fn ins pl } P
     else .error "select: a caller-saved location is live across a call"
 
 @[csimp] theorem select_eq_fast : @select = @selectFast := by
-  funext k c P mb
+  funext k c P mb pl
   simp only [select, selectFast]
   congr 2
-  exact Sel.select_congr (fun i fn hfn pc ins => (selInstrArr_eq k c mb _ hfn pc ins).symm) rfl rfl rfl rfl
+  exact Sel.select_congr (fun i fn hfn pc ins => (selInstrArr_eq k c mb _ hfn pc ins pl).symm) rfl rfl rfl rfl
 
 /-- The number of preserved register locations `compile` uses on x64 by default, the one that
 executes the fewest instructions in measurement. -/
@@ -799,25 +831,30 @@ def cDefault : Nat := 6
 
 /-- The numbers of preserved and caller-saved register locations used for `P`, with the fallbacks
 of `Sel.kcUsed`. -/
-abbrev kcUsed (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) : Nat × Nat :=
-  Sel.kcUsed (fun k c P mb => select k c P mb) k c P mb
+abbrev kcUsed (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat := {}) : Nat × Nat :=
+  Sel.kcUsed (fun k c P mb => select k c P mb pl) k c P mb
 
 /-- The x64 selection that `compile` runs, which is `select` at `kcUsed k c P`. -/
-abbrev selectFb (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) : Except String (Asm.Prog arch) :=
-  Sel.selectFb (fun k c P mb => select k c P mb) k c P mb
+abbrev selectFb (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat := {}) :
+    Except String (Asm.Prog arch) :=
+  Sel.selectFb (fun k c P mb => select k c P mb pl) k c P mb
 
 /-- `selectFb` together with `kcUsed`, with each selection run once. -/
-abbrev selKc (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) :
+abbrev selKc (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat := {}) :
     Except String (Asm.Prog arch) × (Nat × Nat) :=
-  Sel.selKc (fun k c P mb => select k c P mb) k c P mb
+  Sel.selKc (fun k c P mb => select k c P mb pl) k c P mb
 
-theorem selKc_eq (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags) :
-    selKc k c P mb = (selectFb k c P mb, kcUsed k c P mb) := Sel.selKc_eq (fun k c P mb => select k c P mb) k c P mb
+theorem selKc_eq (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags) (pl : Plat := {}) :
+    selKc k c P mb pl = (selectFb k c P mb pl, kcUsed k c P mb pl) :=
+  Sel.selKc_eq (fun k c P mb => select k c P mb pl) k c P mb
 
-theorem kcUsed_le (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags) :
-    (kcUsed k c P mb).1 ≤ k ∧ (kcUsed k c P mb).2 ≤ c := Sel.kcUsed_le (fun k c P mb => select k c P mb) k c P mb
+theorem kcUsed_le (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags) (pl : Plat := {}) :
+    (kcUsed k c P mb pl).1 ≤ k ∧ (kcUsed k c P mb pl).2 ≤ c :=
+  Sel.kcUsed_le (fun k c P mb => select k c P mb pl) k c P mb
 
-theorem kcUsed_of_ok {k c : Nat} {P : Lin.Prog} {mb : Sel.Flags} (h : (select k c P mb).isOk = true) :
-    kcUsed k c P mb = (k, c) := Sel.kcUsed_of_ok (fun k c P mb => select k c P mb) h
+theorem kcUsed_of_ok {k c : Nat} {P : Lin.Prog} {mb : Sel.Flags} {pl : Plat}
+    (h : (select k c P mb pl).isOk = true) : kcUsed k c P mb pl = (k, c) :=
+  Sel.kcUsed_of_ok (fun k c P mb => select k c P mb pl) h
+
 
 end Millipede.X64

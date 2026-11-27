@@ -12,15 +12,15 @@ public import Millipede.Object.Link
 
 Windows has no stable system-call numbers, so a program reaches the system through the functions
 that `kernel32.dll` exports, which it calls by the Windows x64 calling convention through the
-import address table that the PE loader fills. The x64 Windows backend selects every program as
-for x64 Linux and then makes three changes to the selected program, so selection, register
-allocation and the budget check are those of Linux:
+import address table that the PE loader fills. The x64 Windows backend selects every program with the x64
+selector on the Windows platform `plat`, which differs from Linux in three ways:
 
-* every `syscall` becomes `call mp_win_sys`, a routine that the backend adds to the program and
-  that takes the Linux call number in `rax` and the arguments in `rdi`, `rsi` and `rdx`, as
-  `syscall` does;
-* the entry function is `mp_win_start`, the start sequence `startIs`, which sets the flags and
-  every register but `rsp` to zero, followed by a jump to the program's `main`;
+* a system call is `call mp_win_sys`, a routine that the platform adds to the program and that
+  takes the Linux call number in `rax` and the arguments in `rdi`, `rsi` and `rdx`, as `syscall`
+  does;
+* the platform also adds the start function `mp_win_start`, which is the entry function and runs
+  the start sequence `startIs`, which sets the flags and every register but `rsp` to zero, followed
+  by a jump to the program's `main`;
 * a zero-initialised region `mp_win_end` of 16 bytes ends the image, so that the import section,
   which the PE writer puts on the page after the image, starts at `mp_win_end + 16` rounded up to
   a page.
@@ -141,26 +141,31 @@ def startFn (mainSym : String) : Asm.Fn arch where
   entry := ops startIs ++ [.jmp (.sym mainSym)]
   blocks := []
 
-/-! ## The program for Windows -/
+/-! ## The platform -/
 
-/-- A symbolic instruction with `syscall` replaced by a call of `mp_win_sys`. -/
-def patchSI : SI → SI
-  | .op .syscall => .call (.sym sysSym)
-  | i => i
+/-- The machine steps of a `write` or `read` through the routine: the call, the routine's longest
+path, which is that of `write` or `read` (55 instructions), and the model code of `GetStdHandle`
+(16) and of `WriteFile` or `ReadFile` (32). -/
+def sysSteps : Nat := 104
 
-/-- A function with every `syscall` replaced. -/
-def patchFn (f : Asm.Fn arch) : Asm.Fn arch :=
-  { f with entry := f.entry.map patchSI, blocks := f.blocks.map (·.map patchSI) }
+/-- The machine steps of an `exit` through the routine until the world halts: the call, the
+routine's 19 instructions up to the call of `ExitProcess`, and the 11 instructions of its model
+code up to and including the system call. -/
+def exitSteps : Nat := 31
 
-/-- The program for Windows: every `syscall` replaced by a call of `mp_win_sys`, the routine
-and the start function added, the start function as the entry, and `mp_win_end` last among the
-regions. -/
-def patch (rt : Rt := {}) (A : Asm.Prog arch) : Asm.Prog arch :=
-  let mainSym := ((A.funs[A.main]?).map (·.name)).getD ""
-  { funs := A.funs.map patchFn ++ [startFn mainSym, sysFn rt]
-    data := A.data
-    main := A.funs.length
-    bss := A.bss ++ [(endSym, endSize)] }
+/-- The Windows platform of the x64 selector, with the routine of settings `rt`: a system call is
+`call mp_win_sys`, the start function and the routine are added after the selected functions, and
+`mp_win_end` after `mp_mem`. -/
+def plat (rt : Rt := {}) : Plat where
+  trap := .call (.sym sysSym)
+  sysSteps := sysSteps
+  exitSteps := exitSteps
+  extraFns ms := [startFn ms, sysFn rt]
+  extraBss := [(endSym, endSize)]
+
+/-- A program selected on `plat` with the start function, which `plat` adds first of its two
+functions, as the entry function, so that its object exports `mp_win_start`. -/
+def startMain (A : Asm.Prog arch) : Asm.Prog arch := { A with main := A.funs.length - 2 }
 
 /-! ## The model of the system -/
 
@@ -286,10 +291,10 @@ def sysStack : Nat := 8 + 40 + 8 + 80 + 16
 stack bound covers a system call made from the deepest frame. -/
 def φ : FrameModel := ⟨fun w => 8 * (w + 1) + sysStack, fun h => by omega⟩
 
-/-- The instructions a system call adds to its block on Windows: the call, the routine's longest
-path, which is that of `write` or `read` (55 instructions), and the model code of `GetStdHandle`
-(16) and of `WriteFile` or `ReadFile` (32), less the `syscall` that the call replaces. -/
-def sysInstrs : Nat := 103
+/-- The instructions a system call adds to its block on Windows, the steps of `sysSteps` less the
+`syscall` that the call replaces. -/
+def sysInstrs : Nat := sysSteps - 1
+
 
 /-- The Windows cost model, which is `X64.κ` with `ext` raised by `sysInstrs`. -/
 def κ : CostModel := { X64.κ with ext := X64.κ.ext + sysInstrs }
