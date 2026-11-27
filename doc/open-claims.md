@@ -15,18 +15,12 @@ a theorem proves it or when it is listed here.
 - `X64.Win.SysCall.Statement` — Millipede/Target/X64/WinSys.lean — that `call mp_win_sys` with the model of `kernel32.dll` satisfies `Sel.Ops.SysCall` with the window `sysStack`, for `Oracle.WinResults` and lengths below `2^31`; the run of the routine's blocks and the model functions is not proved.
 - `Httpd.Amplify.Statement` — Examples/Httpd/Amplify.lean — that the server takes at most 10,000
   steps per byte moved and 6,000 per extern call under `X64.κ`. `Program.amplification_of_potential`
-  reduces it to a bound on each reactor step with a potential on the root, and `findEnd`'s contract
-  charges the bytes it searches (Examples/Httpd/FindCost.lean). Open: a contract of `classify` by
-  the bytes it examines, which needs such contracts for `parseReqLine`, `routeAt` and `decAt`, whose
-  contracts are their static costs over the whole buffer, and one of `parseHeaders` tighter than its
-  51,966 steps per byte; a contract of `InBuf.fill` that charges its compaction by the bytes it
-  moves, since the server moves each byte at most once; and the step
-  bound itself. The steps that complete a request's body reuse the decision stored in the root, so
-  no request is parsed twice. A potential that charges only the bytes read does not reach 10,000,
-  because the step that answers a pipelined request of 27 bytes takes about 274,000 steps, so the argument must also credit the response bytes that later steps write.
-  Checked after every step of four runs by `#guard` in Tests/HttpdAmplify.lean, which need at most
-  4,549 steps per byte with 6,000 per call.
-- `A64.MacLib.Fixed` — Millipede/Target/A64/MacLib.lean — duplicates `Load.Fixed` (Millipede/Object/LoadExt.lean); the macOS files should use the shared one, which needs an edit of MacLib.lean outside the Windows task.
+  reduces it to a bound on each step with a potential on the root, and `findEnd`'s contract charges
+  the bytes it searches. Open: contracts by the bytes examined for `classify`, `parseReqLine`,
+  `routeAt` and `decAt`, whose contracts are static costs over the whole buffer, and for
+  `parseHeaders`, whose bound is 51,966 steps per byte; a contract of `InBuf.fill` that charges its
+  compaction by the bytes it moves; a potential that also credits the response bytes later steps
+  write; and the step bound itself. Checked after every step of four runs by Tests/HttpdAmplify.lean.
 
 ## Still refused by `compile` (open)
 
@@ -53,12 +47,10 @@ each arena value.
 Each of the following is described in the design or a plan and does not exist in the code.
 
 Surface and tooling:
-- Three sources of sizes are not checked against `Word.max`. A size variable `n` of a generic
-  definition becomes the literal `UInt64.ofNat n` without a check, the length of an array type
-  `Arr T n`, which bounds every slice length and index taken from it, is not checked below `2^32`,
-  and a loop over sizes whose bound is symbolic is not checked below `2^32` when it is defined.
-  Literals, the checked primitives, conversions, `for` counters with a numeral bound and the
-  results of externs, which are words, are checked (Millipede/Meta/Elab.lean, Tests/Usize.lean).
+- Three sources of sizes are not checked against `Word.max`: a size variable of a generic
+  definition, which becomes a literal, the length of an array type `Arr T n`, and the symbolic
+  bound of a loop over sizes. Literals, the checked primitives, conversions and `for` counters with
+  a numeral bound are checked (Tests/Usize.lean).
 - A proof does not know that a size parameter or a size field is at most `Word.max`, because a
   size is a 64-bit word in Lean. A function whose result grows with a size parameter bounds it in
   its `requires`, as `mid` in Tests/Usize.lean does with `hi ≤ Word.max`.
@@ -78,23 +70,19 @@ Surface and tooling:
   generic definition's `wf` is still decided by the first checker for each instance.
 - The commands `#mp_asm` and `#mp_bytes` do not exist.
 - The `Usage` record of the design is not built: `Exp.exec` returns a value, a world and steps; frame depth is the static `Exp.stack`.
-- There is no configuration for continuous integration, and `scripts/check.sh` is run by hand.
 - `inline` definitions with block parameters are not built, because no client needed one.
 - Contracts about events: `p.reach` is not derived for an effectful `init` whose contract is not about events.
 - `mp format`'s step from the text to the description and `T.toVal` is trusted. A reader of one
   field does not read a union's tag or an element of a repetition. The step bounds of
   `mp format steps` count steps under `CostModel.ones` and hold only when each byte string and
   repetition has as many cells as its bound.
-- A program without a table of named functions, which is one not made by `mp program` or
-  `mp_entry%`, is lowered and optimised with each callee's body at every call site, so its
-  frontend's time grows with the call tree. Inside a generic definition, a call whose argument is
-  neither a natural number nor closed, such as an implementation of an interface passed on, has no
-  key for that argument in its site's name, so instances of the caller that differ only there share
-  the name; `mp program` leaves such a name out of the table and the frontend lowers it at each call
-  site. That a table name carries one body is checked by `mp program` and proved by the kernel's
-  check of `p.coh`, not proved of the naming. After `inline` without a following `fold`, a program
-  in which `fold` would change the call sites of an inlined body is lowered at each call site. The
-  kernel's checks of `p.distinct` and `p.coh` grow linearly in the number of functions.
+- A program not made by `mp program` or `mp_entry%` has no table of named functions, so it is
+  lowered and optimised with each callee's body at every call site. Inside a generic definition, a
+  call whose argument is neither a natural number nor closed has no key for that argument in its
+  site's name, so `mp program` leaves the name out of the table and the frontend lowers it at each
+  call site. That a table name carries one body is proved by the kernel's check of `p.coh`, which
+  grows linearly in the number of functions, not of the naming. After `inline` without a following
+  `fold`, a program in which `fold` would change an inlined body's call sites is lowered at each.
 - A generic function is lowered only at the instances the program reaches, so a client that reaches
   a new instance recompiles the module that defines the function. The link of modules leaves out the
   functions that the entry does not reach, but it keeps the constant buffers of every function of a
@@ -107,23 +95,17 @@ Surface and tooling:
   callee's body again, so its caller imports the callee's module with `import all`
   (Examples/Httpd/Decimal.lean). An `if` statement that hands back a structure raises each of its
   fields by the label of its condition.
-- The HTTP server in Examples/Httpd/ has no refinement theorem. Its request-line and header parsers
-  are proved against the specification, but `classify` and the router have no contract about their
-  result, and the responder and the buffer operations have contracts about bounds only, none about
-  the bytes they produce or the calls they make. The machine of Millipede/Format/Serve.lean does not
-  describe the server either, because that machine reads the whole input before it answers and
-  writes each response in one call, while the server reads and answers in turn and writes a
-  response over several steps when a write is short.
-- Whether an endorsement's reason and cited theorem justify trusting its results is not checked.
-  The checker checks that they are given, that the theorem is proved and mentions the endorser or
-  a function it calls, and that the endorsement lowers a label.
+- The HTTP server in Examples/Httpd/ has no refinement theorem. `classify` and the router have no
+  contract about their result, and the responder and the buffer operations have contracts about
+  bounds only. The machine of Millipede/Format/Serve.lean does not describe the server, because it
+  reads the whole input before it answers and writes each response in one call.
+- Whether an endorsement's reason and cited theorem justify trusting its results is not checked,
+  only that they are given, that the theorem mentions the endorser or a function it calls.
 - Constant time is a statement about the source: nothing relates the steps of `Exp.exec` to the
   instructions or memory accesses of the compiled code, the refusal of secret indices and divisors
   has no theorem, and `mp flow program` has no constant-time mode.
-- Images pad their headers and each text and read-only segment to a page in the file, 64 KiB on
-  arm64 and 4 KiB on x64: the loader model needs page-aligned file offsets and segment addresses,
-  and a layout with segments inside pages, as `ld`'s, needs a model whose mapped pages hold the
-  file's neighbouring bytes.
+- Images pad their headers and each text and read-only segment to a page in the file, because the
+  loader models need page-aligned file offsets and segment addresses.
 - Only constructors of 64 bytes or more with one large argument in memory, or a fill with a
   literal whose element divides 8 bytes, are written by loops; a literal atom, a second large
   argument and other copies are one store per word, and the root's zeros are stored by `init`
@@ -135,10 +117,13 @@ Surface and tooling:
   get no `f.noCalls`, and no handle has a transition to a sum of states.
 
 Optimisation:
-- Analyser-driven constant propagation and check elimination: the analyser needs `e.LoopsOk`, which `compile` cannot decide.
+- Constant propagation and check elimination by the analyser are not built, because the analyser
+  needs `e.LoopsOk`, which `compile` cannot decide.
 - Common-subexpression elimination is not built, because no opportunity was measured.
-- Inlining does not apply to callees that write or borrow a parameter, nor to `callRef`.
-- `r11` holds no location, because qemu does not destroy it at `syscall`, so the differential suite could not test it.
+- Inlining does not apply to callees that write or borrow a value parameter, nor to a call whose
+  reference arguments are other than one `&mut` reference to a value that is not a view.
+- `r11` holds no location, because qemu does not destroy it at `syscall`, so no test could catch
+  a location kept in it.
 
 Modules and brands:
 - The analyser and the stack, cost and footprint figures exist only for closed definitions.
@@ -155,19 +140,19 @@ Modules and brands:
 - A generic function over an implementation variable has no `f.wf`, so a closed caller of it in
   another module is checked by evaluating the implementation's operations, which reads their bodies
   (Tests/Generic.lean and Tests/Differential/GenericFuncs.lean import the arenas with `import all`).
-- The cost proofs of Examples/Httpd/ still walk the bodies of Examples/Httpd/Headers.lean, which they
-  import with `import all`, so an edit of a body there rebuilds them. An edit of a body in
-  Examples/Httpd/Bytes.lean rebuilds only Bytes, Main, Flow and StepCost, about 290 s, because the
-  cost proofs cite its functions' contracts through `Exp.costSum`.
+- The cost proofs of Examples/Httpd/ walk the bodies of Examples/Httpd/Headers.lean, which they
+  import with `import all`, so an edit of a body there rebuilds them.
 - A proof that unfolds the normal form `f` in `f`'s own module, as the proof of a contract does,
   makes Lean add `f`'s equation lemmas to the module's public part, and their statements hold the
   body, so an edit of the body of such a function rebuilds the modules that import it.
 - The static cost of a parser generated by `mp format` reads the bodies of the library's parsers,
   so a module that bounds the cost of a generated parser imports `Millipede.Format` modules with
   `import all` (Tests/FormatGen.lean, Tests/FormatKV.lean).
+<!-- doc-check: off -->
 - The exported value of a sealed type, such as the `Inhabited` instances of `Cap`, `Pool.Key` and
   the log of Tests/Log.lean and the body of `Cap.mint`, uses the type's private constructor, and so
   does the code that `deriving Data` adds, so each sets `backward.privateInPublic` locally.
+<!-- doc-check: on -->
 
 Contracts and quantities:
 - `f.safe` and `f.spec` are two proofs, where obligations.md asks for one `vcgen` run.
@@ -191,9 +176,8 @@ Each of the following is provable but not proved automatically.
 - Under a contract about events, the automatic attempt finds a loop's invariant only when the
   contract is `events = t` with `t` naming the loop's bound (Tests/EnsuresEvents.lean, `putEach`),
   and `mp_auto` reports a wrong invariant as the goal `False` rather than at the invariant.
-  `mp_auto` on obligations passes the `post` of a callee's contract about events to `grind`,
-  which rejects it, so it fails on such a caller (`mp_safe` and the automatic attempt leave it
-  out). Both are in Millipede/Meta/Auto.lean.
+  `mp_auto` on obligations fails on a caller of a function with a contract about events, because
+  `grind` rejects that contract's `post` (Millipede/Meta/Auto.lean).
 - The analyser reads only `requires` on word parameters, not bounds on fields of reference
   parameters or a callee's `ensures`. It does not handle `Slots` cells, `put` and `take`, or a
   callee's `requires`, widens bytes twice, loses growth through an inner loop, and relates by one
@@ -206,7 +190,6 @@ Each of the following is provable but not proved automatically.
 - `inBase_def` does not fire on a variable of type `Q u`, so specifications state it as `UInt64`.
 - In a proof by hand, the goals of `vcgen` have anonymous hypotheses, which the messages of the
   automatic attempts name.
-- No simp lemma covers `&&` or `||` with a call on the right, a case that was not reproduced.
 - A contract's predicates are unfolded only when they are defined in the current file or tagged
   `@[mp_auto]`.
 - When `p.safe` was not generated, `example : p.Safe := p.safe` fails with Lean's own message
@@ -222,15 +205,13 @@ Each of the following is provable but not proved automatically.
 
 ## Redundancy kept
 
-The following duplication is kept on purpose.
+The following duplication is kept on purpose, except the first, which is to be merged.
+- `A64.MacLib.Fixed` in Millipede/Target/A64/MacLib.lean duplicates `Load.Fixed` of
+  Millipede/Object/LoadExt.lean, which the macOS proofs do not use yet.
 - `Flat.LoopG` in LowerLoop.lean is generic although it has one instance, because the generic
   statements are shorter.
-- Each ISA proves for itself the laws of its operations and branches, arm64's `jz` by `cbz`, and
-  the entry sequence, in Millipede/Target/X64/, Millipede/Target/RV64/, Millipede/Target/A64/ and
-  Millipede/RegAlloc/, and everything else of selection is shared in Millipede/Target/. The
-  selectors build their call and return blocks with the shared builders of Target/SelCode.lean,
-  Target/SelCall.lean proves the call and return cases once from an ISA's `CallOps.Laws`, and each
-  ISA proves its call laws, in X64/CallLaws.lean, RV64/CallLaws.lean and RegAlloc/A64CallLaws.lean.
+- Each ISA proves for itself the laws of its operations, branches, calls and entry sequence, and
+  everything else of selection, the call and return cases among it, is shared in Millipede/Target/.
 - `scripts/differential.sh` and `scripts/differential-a64.sh` share only `scripts/difflib.sh`.
 - `IfaceOp.declare` in `Meta/Iface.lean` defines an interface operation's `req` from the
   structure's `_req` field, beside the one `mp def` defines from its `requires` clause.

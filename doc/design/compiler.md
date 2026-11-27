@@ -19,14 +19,16 @@ Program ──checks──▶ Program ──Core passes──▶ Program ──l
    ──write──▶ bytes ──load──▶ machine state ──run──▶ events
 ```
 
-The stages up to `write` are the compiler. Loading and running are models of what Linux and the
-processor do with the file, and they are where the correctness theorem makes its claims. A stage
-that fails returns an error, and `compile` stops at the first one.
+The stages up to `write` are the compiler. Loading and running are models of what the system and
+the processor do with the file, where the correctness theorem makes its claims. `compile` stops
+at the first stage that fails.
 
 The stages after `lower` are grouped as a backend, one per target, so that the targets share
 everything before it. The backends of the three Linux targets differ in the registers that
-allocation may use, in selection, the budget check, the assembler and the linker settings. The backends of x64 Windows and arm64 macOS are those of Linux with each
-system call replaced by a call of a routine that makes the platform's call.
+allocation may use, in selection, the budget check, the assembler and the linker settings. The
+backends of x64 Windows and arm64 macOS select each system call as a call of a routine that makes
+the platform's call, and are otherwise those of Linux. A target also fixes the width of a size,
+and the driver refuses a unit whose program is not proved safe at that width.
 
 The compiler is split at the same place into a frontend and a backend. The frontend runs the
 checks, the Core passes and `lower`, and it gives the Flat program of each configuration of passes
@@ -129,8 +131,9 @@ identity, such as `bor` by 0 or `mul` by 1, becomes a move, which steps exactly 
 
 The branch pass runs next. A test of a slot that holds a condition becomes `jcmp`, a branch on
 the comparisons the condition was computed from. A slot known to hold a constant is replaced by
-the constant where it is an operand, and a jump whose target is a jump sure to be taken goes to
-that jump's target. A checker validates what the pass knows at each position, as it validates an
+the constant where it is an operand, and a jump goes past the jumps sure to be taken from its
+target, and past ticks and moves or operations whose results are written again before they are
+read, so the failed test of a `&&` jumps past the join. A checker validates what the pass knows at each position, as it validates an
 allocation, and the allocator then drops every move or operation whose value is never used. A loop test such as `i < 64 && i < len` therefore selects to compares and conditional jumps
 (`mpc --no-branches` turns the pass off).
 
@@ -138,7 +141,7 @@ allocation, and the allocator then drops every move or operation whose value is 
 instructions. An operand in a register location is used in place, and any other operand is
 loaded into a scratch register. If the selector refuses a program with caller-saved locations, it
 selects it again with preserved ones only, and then with slot locations only. A load or store of
-the data region takes its address code and access form from the ISA. On x64 and arm64 every
+the data region takes its address code and access form from the ISA. On every Linux target each
 function's entry puts the data region's address in a register that nothing else writes, and an
 access adds the Lin address to it, while `mpc --no-membase` makes every access compute its full
 address. A forward jump whose target the code reaches by falling through ticks, moves of a
@@ -146,9 +149,8 @@ location to itself and other such jumps is selected as no code (`mpc --no-jumps`
 off). A system call is selected as the target's trap, which on Linux is one instruction and on other
 platforms may be a call of a routine that calls library code.
 
-The budget check counts the machine instructions that the selected code can execute in each
-reactor step and compares them with the cost model of the target. A program whose code would
-need more instructions than the cost model allows is refused. The check is described under cost and stack bounds below.
+The budget check, described under cost and stack bounds below, refuses a program whose selected
+code may run more instructions in a reactor step than the target's cost model allows.
 
 `assemble` encodes the instructions into a `.text` section and the constant data into a
 `.rodata` section, and records the static data region as a `.bss` section. It resolves the jumps
@@ -177,9 +179,11 @@ needed.
 
 Each simulation also relates the work counters, which is how the instruction bound reaches the
 machine. Flat and Lin count work in ticks, one per Core construct, weighted by the cost model, so
-the Flat counter equals the step count of Core's instrumented semantics exactly. Lin and the
-register-allocated Lin run in lock-step, with equal counters at every step. Where the branch pass
-threaded a jump, the source takes the skipped jumps while the rewritten program waits.
+the Flat counter equals the step count of Core's instrumented semantics exactly. A Lin-to-Lin
+pass is a refinement in which the rewritten program takes at most one step for each step of the
+source and advances its counter by no more than the source's step does. Allocation runs in
+lock-step with equal counters, and where the branch pass threaded a jump, the source takes the
+skipped jumps and ticks while the rewritten program waits.
 
 The proof of each stage is as follows:
 
@@ -223,12 +227,13 @@ repeated for two rounds so that a later pass can use what an earlier one exposed
   more frame slots than the call's arguments and result. A larger body of at most 256 nodes is also
   inlined when it needs no more slots than the callee's frame. Every constructor in a tail
   position of the body must also have a first component no wider than its value, so that the
-  inlined body takes no more steps than the call.
+  inlined body takes no more steps than the call. A call that passes one `&mut` argument and owned
+  atoms for the others becomes a mutable borrow of the argument's place whose body is the callee's
+  body, each tail constructor replaced by the pair of the result and the parameter's last value.
 - `fold` replaces a `let` of a constant by the constant in the rest of the term, and replaces an
   `if`, `match` or `case` on a constant by the branch it takes. A constant is a literal, a
   primitive of literals, or a constructor of literals whose value may be copied and is at most 32
-  words. A `let` whose constant
-  cannot be substituted, because its variable is written, stays as it is.
+  words. A `let` whose variable is written stays as it is.
 - `dce` drops a `let` whose variable is unused and whose bound term has no effect, meaning no
   extern call, no write and nothing linear.
 - `strength` replaces unsigned division and remainder by a power of two with a shift and a mask.
@@ -279,12 +284,6 @@ immediate below 4096 and stores of zero from `xzr`.
 Every value that is not kept in frame slots or registers lives in byte memory, and an operation
 on it loads it into a scratch register, computes, and stores the result back.
 
-## Planned
-
-Constant propagation and check elimination driven by the verified analyser, common-subexpression
-elimination, keeping more values out of memory and better instruction selection are designed and
-not built; [../open-claims.md](../open-claims.md) says what blocks each.
-
 ## Where this lives
 
 | item | location |
@@ -295,9 +294,7 @@ not built; [../open-claims.md](../open-claims.md) says what blocks each.
 | `Sem`, `FwdSim`, `TraceEq` | Millipede/Compile/Sem.lean |
 | Core passes, `Opt.Pass`, `Program.Sim` | Millipede/Opt/ |
 | `lower` and `Flat.lowerM_sound` | Millipede/Compile/Lower.lean, LowerSound.lean |
-
 | `linearize` and `Lin.linearize_sound` | Millipede/Compile/Linearize.lean, LinearizeProof.lean |
-
 | register allocation, `RegAlloc.lockOfCheck` | Millipede/RegAlloc/ |
 | selection skeleton, `Sel.select_lower_sound`, budget check | Millipede/Target/SelSim.lean, Budget.lean |
 | assembler, linker, ELF | Millipede/Compile/Assemble.lean, Millipede/Object/ |

@@ -36,6 +36,6 @@ behind them, while Millipede was built in days and has compiled only small test 
 - Verified static analysis: Verasco by Jourdan et al., and Astrée for the abstract domains.
 - Units: Kennedy, and F#. Resources: AARA by Hoffmann; time credits by Atkey and by Charguéraud
   and Pottier; Haslbeck and Lammich; Dependent ML.
-- Lean: a search on 2026-11-07 found no library for linear or quantitative types. Related work
+- Lean: a search found no library for linear or quantitative types. Related work
   is Iris-Lean, the tick monad `TimeM` of CSLib, and Huisinga's thesis on uniqueness types in
   Lean's intermediate representation.

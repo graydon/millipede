@@ -32,7 +32,7 @@ The rest of the repository is laid out as follows.
 | `Tests/` | test modules, the differential harnesses in `Tests/Differential/`, and the co-simulation generators |
 | `Examples/` | programs of several modules; `Examples/Httpd/` is an HTTP server |
 | `scripts/` | the gate, the script-level tests, measurement and inspection tools |
-| `doc/` | the design, the reference, the guides, status, roadmap, measurements and history |
+| `doc/` | the design, the reference, the guides, status, roadmap and measurements |
 | `scratch/` | experiments, ignored by git |
 
 ## Building and testing
@@ -44,8 +44,10 @@ while working is `scripts/quick.sh`, which builds the library and a cheap subset
 prints what it skipped. There is no continuous-integration configuration, so the gate is run by
 hand.
 
-The script-level tests are listed in `scripts/run-tests.sh`. They include the differential
-suites for both targets, the co-simulations of the instruction-set models, the encoder, ELF
+The script-level tests are listed in `scripts/run-tests.sh`, which builds what every stage needs
+with one lake process and then runs the stages concurrently. A script that runs Lean code loads
+the precompiled library with `--load-dynlib`, so the library's functions run natively rather than
+in the interpreter. The stages include the differential suites for each Linux target, the co-simulations of the instruction-set models, the encoder, ELF
 and Mach-O cross-checks, the system-linker runs of relocatable objects, and the end-to-end runs of the compiler driver. scripts/audit.sh checks that no
 proof uses `sorry` or an unexpected axiom, prints the axioms of the headline theorems, and checks
 that every unproved claim is listed in [../open-claims.md](../open-claims.md).
@@ -68,7 +70,7 @@ lake exe mpc --target arm64-linux revchunks -o revchunks-arm64
 ```
 
 The target is x64 Linux unless `--target` or the environment variable `MP_TARGET` names
-`arm64-linux`, `x64-windows` or `arm64-macos`. The option `--no-regalloc` turns register allocation off, and `--no-opt` turns the
+`arm64-linux`, `rv64-linux`, `x64-windows` or `arm64-macos`. The option `--no-regalloc` turns register allocation off, and `--no-opt` turns the
 Core passes off. A program that is not registered is compiled from Lean with
 `#mp_compile p "out"`, or written as a unit file with `#mp_emit p "file"` and compiled with
 `lake exe mpc file -o out`. Both commands require a proof of the program's safety.

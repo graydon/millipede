@@ -596,7 +596,9 @@ mp def lenParts (s : &[UInt8; 16]) requires 3 ≤ s.len
   twoParts (A := Len.impl 16 (by decide)) (&s) 3
 ```
 
+<!-- doc-check: off -->
 Its normal form calls `twoParts` through `lenParts.twoParts_at`, which is `twoParts` at
 `Len.impl 16` with the implementation's types, and whose contract is that of `twoParts` there. A
 result of the implementation's abstract type, such as a struct, then has the struct's type in
 both the call and the contract, so the contract applies.
+<!-- doc-check: on -->

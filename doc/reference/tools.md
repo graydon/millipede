@@ -73,7 +73,7 @@ them (figures: at a closed instance, `#mp_report` of a program)
 
 `#mp_compile p "out"` compiles the program `p` for x64 Linux. It writes the executable file `out`, and
 next to it the assumption ledger, a list of what the binary relies on, in a file whose name ends
-in `.ledger.txt`. A third argument names the target, `"x64-linux"`, `"arm64-linux"`, `"x64-windows"` or
+in `.ledger.txt`. A third argument names the target, `"x64-linux"`, `"arm64-linux"`, `"rv64-linux"`, `"x64-windows"` or
 `"arm64-macos"`, and an unknown name is refused before anything is written. The Windows target
 writes a PE32+ console image and the macOS target a Mach-O executable with an ad-hoc signature.
 
@@ -134,7 +134,7 @@ mp_entry% "exit42" "exit(42)" exit42
 `lake exe mpc UNIT -o FILE` compiles a unit file and writes the ELF file and its ledger. `UNIT`
 is a path, or the name of a unit in `.lake/units`, which `scripts/units.sh` fills with the units
 of the registry and `lake exe mpc --list` lists. `--target T` selects the target, which is
-`x64-linux`, `arm64-linux`, `x64-windows` or `arm64-macos`, and whose default is `x64-linux` or
+`x64-linux`, `arm64-linux`, `rv64-linux`, `x64-windows` or `arm64-macos`, and whose default is `x64-linux` or
 the value of the environment variable `MP_TARGET`; any other name is refused. `--no-opt` and
 `--no-opt-PASS` choose a configuration of Core passes whose program the unit holds, and
 `--no-regalloc` turns register allocation off. `--no-membase`, `--no-idops`, `--no-copies`,

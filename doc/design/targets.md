@@ -50,6 +50,13 @@ while a jump to an address that is not a multiple of 4 faults. Its Linux model t
 number in `a7`, the arguments in `a0` to `a5` and returns the result in `a0`, with the numbers of
 arm64, and its ELF files have the machine `EM_RISCV` and pages of 4 KiB.
 
+The RV64 selector puts the data region's address into `gp` at every function's entry, so a load or
+store of the data region is an `add` and the access. A compare-and-branch reaches 4 KiB, and when
+some branch of a program would not reach its label, every conditional branch of the program
+becomes a branch over a `jal` to the label, which reaches 1 MiB. Calls
+are `jal` too, so a program whose code exceeds 1 MiB is refused, and so is a function with 250
+frame slots or more, whose words a 12-bit offset from `sp` would not reach.
+
 Four models of 32-bit machines are built for future targets, which have no selector yet. Each
 reads its 32-bit registers zero-extended to 64 bits through the shared ISA interface, and its
 Linux model has 32-bit ELF files with pages of 4 KiB.
@@ -123,10 +130,9 @@ address, `0x7ffffffff000` on x64, `0x7fffff0000` on arm64 and `0x3ffffff000` on 
 the end of the smallest RISC-V user address space less one page. Linux places the stack at a random
 address, but compiled code never observes one, so the fixed choice cannot be seen.
 
-The x64 Windows target selects every program as for x64 Linux and then replaces each
-system-call instruction by a call of a routine, so selection, register allocation and the budget
-check are those of Linux. Because Windows has no stable system-call numbers, each `syscall`
-becomes `call mp_win_sys`. That routine takes the Linux number and arguments and calls `ExitProcess`,
+The x64 Windows target selects every program with the x64 selector on a platform whose system
+call is `call mp_win_sys`, because Windows has no stable system-call numbers, so register
+allocation and the shape of every other block are those of Linux. That routine takes the Linux number and arguments and calls `ExitProcess`,
 `GetStdHandle`, `WriteFile` or `ReadFile` of kernel32.dll through the import address table, and it
 returns the count on success and `2^64 - 1` on any failure.
 
@@ -203,8 +209,8 @@ gives exactly the image's initial state.
 
 An image has up to three segments: code that is readable and executable, constants that are only
 readable, and the static data that is readable and writable. No page is both writable and
-executable, so code never changes. The text starts at `0x400000` on
-both Linux targets. x64 lays out segments in pages of 4 KiB. arm64 lays them out in pages of 64 KiB
+executable, so code never changes. The text starts at `0x400000` on x64 and arm64 Linux and
+at `0x10000` on RV64. x64 and RV64 lay out segments in pages of 4 KiB. arm64 lays them out in pages of 64 KiB
 and pads each code and constant segment in the file to a whole page, so that kernels with 4, 16
 or 64 KiB pages all map the same bytes. The writable segment comes last, and its trailing zeros are left out of the file.
 
@@ -277,24 +283,18 @@ changes, and once the backend proves its laws the shared composition gives the c
 The C calling conventions of each platform, calls to and from C, and a driver option that writes
 ELF relocatable objects are not built; see [../roadmap.md](../roadmap.md).
 
-
-
 ## Where this lives
 
 | item | location |
 |---|---|
 | `Target`, `Machine.run`; `Isa`, `Isa.Laws`; `Abi`, `Abi.linux` | Millipede/Target/Target.lean, Isa.lean, Abi.lean |
-
 | x64: `X64.isa`, `X64.linux`, `X64.κ`, `X64.φ`, selection | Millipede/Target/X64/ |
 | arm64: `A64.isa`, `A64.linux`, `A64.κ`, `A64.φ`; its selector with register locations | Millipede/Target/A64/, Millipede/RegAlloc/A64Reg.lean |
 | RV64: `RV64.isa`, `RV64.laws`, `RV64.linux`, `RV64.κ`, `RV64.Select.selectFb` | Millipede/Target/RV64/ |
-
 | RV32, Thumb-2, i386, 68020: `RV32.isa`, `Thumb.isa`, `X86.isa`, `M68k.isa` with `.laws` and `.linux`; ELF32: `Elf.rv32Linux`, `Elf.armLinux`, `Elf.i386Linux`, `Elf.m68kLinux` | Millipede/Target/RV32/, Thumb/, X86/, M68k/, Millipede/Object/Elf/Elf32.lean |
-
 | `x64Linux`, `arm64Linux`, `rv64Linux`, `x64Windows`, `arm64MacOS`, `backends` | Millipede/Top/Compile.lean |
 | x64 Windows: `X64.Win.windows`, `mp_win_sys` | Millipede/Target/X64/Windows.lean |
 | arm64 macOS: `A64.MacLib.macos`, `A64.MacLib.plat`, `mp_mac_sys`, the start sequence | Millipede/Target/A64/MacLib.lean, MacOS.lean |
 | `Format`, ELF writer and loader model | Millipede/Object/Format.lean, Millipede/Object/Elf/ |
 | PE32+ writer and loader model, `Pe.win64`; Mach-O writer, loader model and SHA-256 | Millipede/Object/Pe/, Millipede/Object/MachO/ |
-
 | `Image`, `link`; ELF relocatable objects, `Compile.objects` | Millipede/Object/Image.lean, Link.lean, Millipede/Object/ElfRel/ |

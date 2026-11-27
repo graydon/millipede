@@ -23,11 +23,11 @@ def CompileSound.Statement (compile : Program → Target → Except String ByteA
         m.StepsWithin (p.events ω) (fun k => p.stepCost k ω t.κ)
 ```
 
-Two theorems prove it for Millipede's compiler `compile`. `Millipede.compile_sound` proves
-`CompileSound.Statement compile x64Linux`, and `Millipede.compile_sound_arm64` proves
-`CompileSound.Statement compile arm64Linux`. Neither has hypotheses. A third theorem,
-`Millipede.compileWith_sound`, proves the statement on both Linux targets for every setting of
-the compiler's options, so it also covers code compiled with the optimisation passes or register
+Three theorems prove it for Millipede's compiler `compile`, with no hypotheses:
+`Millipede.compile_sound` at `x64Linux`, `Millipede.compile_sound_arm64` at `arm64Linux` and
+`Millipede.compile_sound_rv64` at `rv64Linux`. `Millipede.compileWith_sound` and
+`Millipede.compileWith_sound_rv64` prove the statement on the Linux targets for every setting of
+the compiler's options, so they also cover code compiled with the optimisation passes or register
 allocation turned off. For arm64 macOS, `Millipede.compile_sound_macos` proves it for the default options. For x64 Windows it is false, because every failed call
 returns `2^64 - 1`, and a statement restricted to the oracles whose results the Windows
 functions can report is open.

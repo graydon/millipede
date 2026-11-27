@@ -65,7 +65,8 @@ only the arithmetic whose result does not depend on the width of a word, which i
 `*` with the obligation that the result is at most `Word.max`, `/` and `%` with a nonzero divisor,
 and the comparisons. `Word.max` is the largest size of the target, `2^32 - 1` or `2^64 - 1`, and
 a proof knows only that it is one of the two, so a function that needs 64-bit sizes states
-`requires Word.max = 2^64 - 1`. A numeral is a size where a size is expected, and it must be
+`requires Word.max = 2^64 - 1`. A program that calls such a function is proved safe only for
+64-bit sizes, and the compiler refuses it for a target with 32-bit sizes. A numeral is a size where a size is expected, and it must be
 below `2^32`.
 
 A size converts to a word with `x.toUInt64` and to a byte with `x.toUInt8`, which carries the

@@ -725,7 +725,7 @@ Exec and Laws in `Millipede/Target/X64/` and `Millipede/Target/A64/`.
 
 ### 18.2 Planned
 
-The C calling conventions of macOS and Windows, in phase 5.
+The C calling conventions of macOS and Windows.
 
 ## 19. Assemble, link, write, load
 
@@ -905,15 +905,11 @@ source, is slow and is not in the gate.
 
 The tests of Section 3.2, and a configuration for continuous integration.
 
-## 25. Later phases
+## 25. Later work
 
-The [roadmap](../roadmap.md) gives the exit criteria of each phase.
-
-Phases 4b, 5 and 6 are partly built, as the Planned parts above describe. Phase 5 still has to add
-C externs and platform bindings. Phase 6 has built code generated from format descriptions, information-flow labels with
-noninterference, and machines with one refinement theorem of which the
-key-value server's is an instance, and it still has to carry the step bounds of generated code to
-every cost model. Phase 7, global types among several processes projected to each role, is not started.
+The [roadmap](../roadmap.md) lists what comes next with the test that ends each part: C externs
+and platform bindings, the step bounds of generated code under every cost model, and global types
+among several processes projected to each role, which are not started.
 
 ## 26. Limitations of the system as a whole
 
@@ -931,5 +927,5 @@ the reactor, no reference that is stored or returned, no closure, no global vari
 undefined behaviour, and execution is sequential. These limits make the source total and
 deterministic, the stack bound static, and forward simulation sufficient. Other limits are those
 of the current code: arithmetic is on words and bytes, the three externs take byte buffers, the
-theorem is proved for the two Linux targets only, and brands are per type of arena rather than per
+theorem is proved for the three Linux targets and arm64 macOS only, and brands are per type of arena rather than per
 arena.

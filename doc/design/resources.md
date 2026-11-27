@@ -50,6 +50,11 @@ arguments. `mp cost f ≤ C := proof` proves the cost contract `f.cost`, in whic
 the parameters of `f`, the cost model and `result`, and a caller cites it for the steps of a call.
 `scan` of the HTTP server has one, by the bytes from `lo` to `hi`.
 
+A bound on each reactor step does not stop a peer that sends one byte per `read` from buying a
+whole buffer's work per byte. `Program.Amplification p κ A C` bounds the steps of a run by `A` per
+byte its extern calls move plus `C` per call, and `Program.amplification_of_potential` proves it
+from a potential on the root that pays for each step's work beyond what its bytes and calls pay.
+
 A caller's bound can charge its callees without reading their terms. A cost summary `σ` maps a
 call's site name to a charge, which is a function of the callee's parameter types and so of its
 size arguments, and `Exp.costSum κ σ hb e` is the static cost with each summarised call charged

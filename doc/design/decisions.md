@@ -30,7 +30,7 @@ Part of the design ([index](README.md)).
 
 - **Context.** A `&mut H s` that changes `s` needs more than linearity.
 - **Decision.** Typestate changes only on owned values (doc/design/protocols.md).
-- **Consequence.** Belongs to phase 5 of [the roadmap](../roadmap.md).
+- **Consequence.** Built for handles, with tokens `Cap c` (Tests/Log.lean).
 
 ### 5. Position-independent code; optimisation late
 
@@ -42,13 +42,13 @@ Part of the design ([index](README.md)).
 
 - **Context.** The whole C ABI is large and platform-specific.
 - **Decision.** ABI subset: 8 integer-class parameters, one result, no callbacks (doc/design/world.md).
-- **Consequence.** Belongs to phase 5 of [the roadmap](../roadmap.md).
+- **Consequence.** Not built; the C calling convention is part of the world in [the roadmap](../roadmap.md).
 
 ### 7. Only our linker is verified
 
 - **Context.** Relocatable objects for C programs go through a system linker.
 - **Decision.** Relocatable objects trust the system linker; only our own `link` is verified (doc/design/targets.md, Object formats and loaders).
-- **Consequence.** Belongs to phase 5 of [the roadmap](../roadmap.md).
+- **Consequence.** Built as `Compile.objects`, which tests link with GNU ld and ld.lld.
 
 ### 8. `bv_decide` only for encodings
 
@@ -60,7 +60,7 @@ Part of the design ([index](README.md)).
 
 - **Context.** A model stronger than reality makes theorems false about the real system.
 - **Decision.** World models default to the weakest assumption; anything stronger is a ledger entry (doc/design/world.md).
-- **Consequence.** Belongs to phase 5 of [the roadmap](../roadmap.md).
+- **Consequence.** Platform bindings are part of the world in [the roadmap](../roadmap.md).
 
 ### 10. Units: dimension tags with scales
 
@@ -72,19 +72,19 @@ Part of the design ([index](README.md)).
 
 - **Context.** A typed token cannot comfortably span reactor steps (the root's type is fixed).
 - **Decision.** Protocols that span reactor steps are stated as refinement of a machine, not as typestate; typestate is for handle lifecycles (doc/design/protocols.md).
-- **Consequence.** Belongs to phase 6 of [the roadmap](../roadmap.md).
+- **Consequence.** Built as machines and `Program.Simulation.refines` ([protocols.md](protocols.md)).
 
 ### 12. Global types only where we own every role
 
 - **Context.** Against an uncontrolled peer only one side can be guaranteed.
 - **Decision.** Global types assume we own every role (privilege separation); against an uncontrolled peer only one-sided conformance is claimed (doc/design/protocols.md, Global types).
-- **Consequence.** Belongs to phase 7 of [the roadmap](../roadmap.md).
+- **Consequence.** Not built; global types are in [the roadmap](../roadmap.md).
 
 ### 13. Derived parsers
 
 - **Context.** Hand-written parsers are where parser differentials come from.
 - **Decision.** Parsers of untrusted input are derived from format descriptions; hand-written ones are the exception and are listed by `#audit` (doc/design/security.md, Format descriptions).
-- **Consequence.** Belongs to phase 6 of [the roadmap](../roadmap.md).
+- **Consequence.** Built as `mp format` ([security.md](security.md)).
 
 ### 14. No wrapping arithmetic on sizes
 

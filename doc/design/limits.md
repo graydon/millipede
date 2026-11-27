@@ -132,7 +132,7 @@ same object. scripts/elfrel-check.sh links the objects of three programs with GN
 and compares the programs' runs with those of Millipede's executables, which is evidence about
 those three programs and those linkers.
 
-The differential suites compile 170 test functions for both targets and compare 115,587 results
+The differential suites compile their test functions for each Linux target and compare the results
 with independent references. They test Lean's compiler, which runs `compile`, and the models
 together, and a passing run is evidence about those, not a proof. The test functions are
 compiled with their obligations unproved, so they lie outside the theorem's premise, which a test
