@@ -21,6 +21,9 @@ mode="${1:-}"
 lake build mpc Tests.Scale >/dev/null
 [ -s .lake/test-scale.mpu ] && [ -s .lake/test-scale.expect ] || lake env lean Tests/Scale.lean >/dev/null
 MPC=.lake/build/bin/mpc
+# A compile that runs longer than WALL seconds of wall-clock time is killed and counts as refused,
+# so a backend that no longer terminates in reasonable time fails the check instead of hanging it.
+WALL="${SCALE_WALL:-300}"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
@@ -28,7 +31,7 @@ trap 'rm -rf "$tmp"' EXIT
 check() {
   local bound="$1" want="$2" fail=0 t secs rc
   for t in x64-linux arm64-linux; do
-    if ! /usr/bin/time -f %U -o "$tmp/time-$t" "$MPC" --no-opt --target "$t" .lake/test-scale.mpu \
+    if ! /usr/bin/time -f %U -o "$tmp/time-$t" timeout "$WALL" "$MPC" --no-opt --target "$t" .lake/test-scale.mpu \
         -o "$tmp/img-$t" > /dev/null; then
       echo "scale-check: $t: refused"; fail=1; continue; fi
     secs="$(tail -n 1 "$tmp/time-$t")"
@@ -48,7 +51,7 @@ check() {
 read_check() {
   local bound="$1" secs
   head -c "$(( $(stat -c %s .lake/test-scale.mpu) - 1 ))" .lake/test-scale.mpu > "$tmp/trunc.mpu"
-  /usr/bin/time -f %U -o "$tmp/time-read" "$MPC" --no-opt "$tmp/trunc.mpu" -o "$tmp/img-read" \
+  /usr/bin/time -f %U -o "$tmp/time-read" timeout "$WALL" "$MPC" --no-opt "$tmp/trunc.mpu" -o "$tmp/img-read" \
     > /dev/null 2> "$tmp/err-read" || true
   grep -q truncated "$tmp/err-read" || { echo "scale-check: reader: not refused as truncated"; return 1; }
   secs="$(tail -n 1 "$tmp/time-read")"

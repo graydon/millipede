@@ -98,8 +98,11 @@ theorem instrsArr_agree (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.Live
 /-- The budget check at the register locations `kc`, with the counts of `instrsArr` on arrays built
 once. -/
 def budgetAt (kc : Nat × Nat) (κ : CostModel) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat := {}) : Bool :=
-  let ins := fun i pc fn x => instrsArr kc.1 kc.2 mb (RegAlloc.Live.of P) (Sel.ticksOf P) P.frames P.retLens P
-    i pc fn x pl
+  let lvo := RegAlloc.Live.of P
+  let T := Sel.ticksOf P
+  let frs := P.frames
+  let rls := P.retLens
+  let ins := fun i pc fn x => instrsArr kc.1 kc.2 mb lvo T frs rls P i pc fn x pl
   let rl := Lin.natAt P.retLens
   let N := (Sel.potentialOf ins rl κ P.funs).get
   (match N P.main 0 with
