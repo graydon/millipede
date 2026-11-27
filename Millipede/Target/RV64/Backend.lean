@@ -11,32 +11,41 @@ public import Millipede.Target.RV64.Select
 locations, then `k` preserved ones only, and then slot locations only, and it checks the selected
 code against the cost model `κ` with `budgetOk` at the locations actually used.
 
-The weights of `κ` are provisional: each is twice the arm64 weight of the same construct, which
-covers RV64's longer constants (up to twelve instructions where arm64 needs four), its division
-guard of three instructions and its data-region addresses of two. The budget check proves every
-accepted program within them, so the weights decide only which programs are accepted and how
-loose the stated bound is.
+The weights of `κ` are those of `A64.κ` but for `word` and `div`: each weight is the most
+instructions that the selected code of its construct takes in any register-allocation setting,
+fitted with scripts/kappa.lean over the test programs, the examples and the key-value server in
+each setting and every Core pass configuration, and rounded up after a margin of 10%. RV64 takes
+the arm64 counts for every construct but two, because a data-region access, a frame slot access and
+a comparison with its branch take the same instructions on both. A word of a copy loop takes 27
+instructions, where arm64's takes 29, and a division with operands read through references takes 35
+where arm64's takes 33, because of the division guard of three instructions and the mask. `word`
+and `iter` carry no margin. The budget check proves every accepted program within the weights, so
+they decide which programs are accepted and how loose the stated bound is.
 -/
 
 namespace Millipede.RV64
 
-/-- The provisional RV64 cost model, twice `A64.κ` in every weight but `match_`. -/
+/-- The RV64 cost model. `word` 27: element address 4, load 7, store 7, counter step 3, back jump 1,
+test 3 and branch 2. `iter` 59, `loop` 13 (11), `prim` 36 (32: two operands through references),
+`div` 39 (35: the same with the guarded `divu`), `mem` 27 (24), `place` 5 (4 per selector), `ref` 39
+(35), `call` 18 (16), `ext` 19 (17), `ite` 10 (9), `ctor` 9 (8), `atom` 5 (4), `let_` 3 (2) and
+`match_` 0, which the scrutinee's words pay; in brackets the count before the margin. -/
 def κ : CostModel where
-  atom := 10
-  let_ := 6
-  ite := 20
-  prim := 72
-  div := 74
-  loop := 26
-  iter := 118
-  call := 36
-  ctor := 18
+  atom := 5
+  let_ := 3
+  ite := 10
+  prim := 36
+  div := 39
+  loop := 13
+  iter := 59
+  call := 18
+  ctor := 9
   match_ := 0
-  ext := 38
-  word := 58
-  place := 10
-  mem := 54
-  ref := 78
+  ext := 19
+  word := 27
+  place := 5
+  mem := 27
+  ref := 39
 
 namespace Select
 

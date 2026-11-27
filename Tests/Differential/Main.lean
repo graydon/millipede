@@ -22,6 +22,7 @@ public import Tests.Differential.Harness
 public import Tests.Differential.Mutants
 public import Tests.Select
 public import Tests.Differential.A64Mutants
+public import Tests.Differential.RV64Mutants
 public import Tests.Differential.X64RegMutants
 public import Tests.Differential.LoaderA64
 public import Tests.RaStats
@@ -47,6 +48,7 @@ meta import Tests.Differential.Harness
 meta import Tests.Differential.Mutants
 meta import Tests.Select
 meta import Tests.Differential.A64Mutants
+meta import Tests.Differential.RV64Mutants
 meta import Tests.Differential.X64RegMutants
 meta import Tests.Differential.LoaderA64
 meta import Tests.RaStats
@@ -208,12 +210,17 @@ def envOpts : IO Compile.Options := do
 def compileEnv (p : Program) (t : Target) : IO (Except String ByteArray) := do
   return compileWith (← envOpts) p t
 
-/-- Generate for `arm64Linux` if the environment variable `MP_TARGET` is `arm64-linux`, for
-`x64Linux` if it is unset or `x64-linux`; any other value is refused. -/
-def envA64 : IO Bool := do
+/-- The name of the Linux target that `MP_TARGET` names among x64, arm64 and RV64, `x64-linux` when
+it is unset; any other value is refused. -/
+def envLinuxName : IO String := do
   match Target.ofOption (← IO.getEnv "MP_TARGET") with
-  | .ok t => return t.name == arm64Linux.name
+  | .ok t => return if t.name == arm64Linux.name || t.name == rv64Linux.name then t.name
+      else x64Linux.name
   | .error e => throw (IO.userError e)
+
+/-- The Linux target of that name. -/
+def linuxOf (n : String) : Target :=
+  if n == arm64Linux.name then arm64Linux else if n == rv64Linux.name then rv64Linux else x64Linux
 
 /-- The oracle of Linux running a program on the file `inp`: `read` returns the next bytes, at most
 the capacity, and `write` reports every byte written. -/
@@ -295,7 +302,7 @@ def main (args : List String) : IO UInt32 := do
   | ["fires"] =>
     -- for each function, the Core passes that each lower the Core cost of its first test program
     -- on their own; scripts/opt-compare.sh samples functions where each pass fires
-    let t := if (← envA64) then arm64Linux else x64Linux
+    let t := linuxOf (← envLinuxName)
     for f in allFuncs do
       let p := f.program
       let cost (q : Program) := q.init.cost t.κ .copy + q.step.cost t.κ q.stepHb
@@ -329,10 +336,10 @@ def main (args : List String) : IO UInt32 := do
   | "cost" :: dir :: only =>
     -- the programs of the cost regression, each written to `<dir>/cost.<tag>.elf`
     IO.FS.createDirAll dir
-    let a64 ← envA64
+    let t := linuxOf (← envLinuxName)
     for (tag, prog) in costProgs do
      if only.isEmpty || only.contains tag then
-      match ← compileEnv prog (if a64 then arm64Linux else x64Linux) with
+      match ← compileEnv prog t with
       | .error e => IO.eprintln s!"differential cost: {tag}: compile failed: {e}"; return 1
       | .ok b =>
         let path := s!"{dir}/cost.{tag}.elf"
@@ -346,14 +353,14 @@ def main (args : List String) : IO UInt32 := do
     -- the program of `IoTest.lean` that reads, processes and writes, as `<dir>/io.elf` and
     -- `<dir>/io.script`; `differential io <dir> <mutant>` compiles it with a seeded bug
     IO.FS.createDirAll dir
-    let a64 ← envA64
+    let t := linuxOf (← envLinuxName)
     let o ← envOpts
     let comp : Except String ByteArray :=
       match rest with
       | [mt] => match Mutant.ofName mt with
         | some m => compileMut m ioProg o
         | none => .error s!"unknown mutant {mt}"
-      | _ => compileWith o ioProg (if a64 then arm64Linux else x64Linux)
+      | _ => compileWith o ioProg t
     match comp with
     | .error e => IO.eprintln s!"differential io: compile failed: {e}"; return 1
     | .ok b =>
@@ -404,6 +411,22 @@ def main (args : List String) : IO UInt32 := do
       let ok ← genHarness (compileA64Mut m · o) dir 1000000 f f.step
       return if ok then 0 else 1
     | _, _ => IO.eprintln "usage: differential genmut-a64 <dir> <mutant> <function>"; return 2
+  | ["list-rv64-mutants"] =>
+    for m in rv64Mutants do IO.println m.name
+    return 0
+  | ["list-rv64-mutant-funcs", mt] =>
+    match rv64Mutants.find? (·.name == mt) with
+    | some m => for f in m.funcs do IO.println f
+                return 0
+    | none => IO.eprintln s!"unknown RV64 mutant {mt}"; return 2
+  | ["genmut-rv64", dir, mt, name] =>
+    match rv64Mutants.find? (·.name == mt), allFuncs.find? (·.name == name) with
+    | some m, some f =>
+      IO.FS.createDirAll dir
+      let o ← envOpts
+      let ok ← genHarness (compileRV64Mut m · o) dir 1000000 f f.step
+      return if ok then 0 else 1
+    | _, _ => IO.eprintln "usage: differential genmut-rv64 <dir> <mutant> <function>"; return 2
   | ["list-areg-mutants"] =>
     for m in aregMutants do IO.println m.name
     return 0
@@ -481,7 +504,7 @@ def main (args : List String) : IO UInt32 := do
     -- each construct outside the pipeline's fragment must be refused with an error
     let mut bad := false
     for f in refusedFuncs ++ refusedPtrFuncs ++ refusedSliceFuncs ++ refusedInPlaceFuncs do
-      match ← compileEnv f.program (if (← envA64) then arm64Linux else x64Linux) with
+      match ← compileEnv f.program (linuxOf (← envLinuxName)) with
       | .error e =>
         -- a refusal of the pipeline naming the construct, not some other failure
         if (e.splitOn "lower").length < 2 then
@@ -520,7 +543,7 @@ def main (args : List String) : IO UInt32 := do
     match Examples.registry.find? (·.name == name) with
     | none => IO.eprintln s!"unknown program {name}"; return 2
     | some e =>
-      let t := if (← envA64) then arm64Linux else x64Linux
+      let t := linuxOf (← envLinuxName)
       let κ := t.κ
       let inp := (← IO.FS.readBinFile input).toList
       let ω := inputOracle inp

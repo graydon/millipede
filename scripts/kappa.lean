@@ -8,7 +8,7 @@ import Millipede.Top.Examples
 import Tests
 import Tests.Differential.Main
 
-/-! # The calibration of `X64.κ` and `A64.κ`
+/-! # The calibration of `X64.κ`, `A64.κ` and `RV64.κ`
 
 Each target's cost model (`X64.κ` in Millipede/Target/X64/Select.lean, `A64.κ` in
 Millipede/Target/A64/Select.lean) charges machine instructions per Core construct, and `compile`
@@ -31,7 +31,7 @@ least value of each weight in the descent and `KAPPA_PASSES` the number of passe
 `fields` it checks those, on the programs optimised at those weights.
 
 Run it after `lake build Tests` with `KAPPA_FULL=1 lake env lean scripts/kappa.lean`, which takes
-about half an hour. For arm64 set `MP_TARGET=arm64-linux`. It is not part of the build. -/
+about half an hour. For arm64 set `MP_TARGET=arm64-linux`, for RV64 `MP_TARGET=rv64-linux`. It is not part of the build. -/
 
 open Millipede Millipede.Tests.Differential
 
@@ -44,16 +44,20 @@ def progs : List (String × Program) :=
    ("dropResult", Tests.Top.dropResult), ("tally", Examples.PoolTally.prog),
    ("kvsrv", Tests.FormatKV.kvsrv)]
 
-/-- The target calibrated: arm64 if the environment variable `MP_TARGET` is `arm64-linux`, else x64. -/
-def a64 : Bool := (unsafe unsafeIO (IO.getEnv "MP_TARGET")).toOption.join == some "arm64-linux"
+/-- The environment variable `MP_TARGET`: `arm64-linux` or `rv64-linux`, else x64 is calibrated. -/
+def tname : Option String := (unsafe unsafeIO (IO.getEnv "MP_TARGET")).toOption.join
+
+/-- Whether the target calibrated is arm64, and whether it is RV64. -/
+def a64 : Bool := tname == some "arm64-linux"
+def rv64 : Bool := tname == some "rv64-linux"
 
 /-- The weights that `KAPPA` gives (fifteen comma-separated numbers in the order of `fields`). -/
 def given : Option (List Nat) :=
   (unsafe unsafeIO (IO.getEnv "KAPPA")).toOption.join.map fun ks => (ks.splitOn ",").map String.toNat!
 
 /-- The target's installed cost model and frame model. -/
-def installed : CostModel := if a64 then A64.κ else X64.κ
-def φ : FrameModel := if a64 then A64.φ else X64.φ
+def installed : CostModel := if a64 then A64.κ else if rv64 then RV64.κ else X64.κ
+def φ : FrameModel := if a64 then A64.φ else if rv64 then RV64.Select.φ else X64.φ
 
 /-- The register-allocation settings that the gate compiles with: the default, slot locations only
 (`MP_REGALLOC=slots`) and allocation off (`MP_REGALLOC=0`). `KAPPA_MODES` selects some of them by
@@ -71,31 +75,52 @@ def configs : List (String × Opt.Config) :=
   [("", Opt.Config.none), ("+opt", Opt.Config.all)] ++
     Opt.names.map fun n => (s!"+opt-{n}", Opt.Config.all.off n)
 
+/-- `l.map f` with the elements computed on parallel tasks, in chunks of `n`, since the search
+evaluates thousands of programs at each weighting. -/
+def pmap {α β : Type} (f : α → β) (l : List α) (n : Nat := 8) : List β :=
+  ((List.range ((l.length + n - 1) / n)).map fun i =>
+    Task.spawn fun _ => ((l.drop (i * n)).take n).map f).flatMap fun t => t.get
+
 /-- Each program in each configuration of `configs`, optimised at cost model `κ0` (`compile`
 optimises at the cost model it then checks), linearized and allocated as `compile` does in each
 mode of `modes`. -/
 def lins (κ0 : CostModel) : List (String × Lin.Prog × Compile.Options) :=
-  modes.flatMap fun (mn, o) =>
-    (progs.flatMap fun (n, p) => configs.map fun (cn, c) => (n ++ cn, c.optimize κ0 φ p)).filterMap
-      fun (n, p) =>
-        match Flat.lower p with
-        | .ok fp => some (s!"{n}/{mn}", (if a64 then Compile.a64Prep o else Compile.x64Prep o)
-            (Lin.linearize fp p.memBytes), o)
-        | .error _ => none
+  let jobs := (List.range modes.length).flatMap fun mi => (List.range progs.length).flatMap fun pi =>
+    (List.range configs.length).map fun ci => (mi, pi, ci)
+  (pmap (fun ((mi, pi, ci) : Nat × Nat × Nat) =>
+    match modes[mi]?, progs[pi]?, configs[ci]? with
+    | some (mn, o), some (n, p), some (cn, c) =>
+     let q := c.optimize κ0 φ p
+     match Flat.lower q with
+     | .ok fp => some (s!"{n}{cn}/{mn}", (if a64 then Compile.a64Prep o else if rv64 then Compile.rv64Prep o else Compile.x64Prep o)
+        (Lin.linearize fp q.memBytes), o)
+     | .error _ => none
+    | _, _, _ => none) jobs 4).filterMap id
 
 /-- Each program with its instruction counts as `compile` uses them, computed once: at the
 register locations it selects with (`kcUsed`) and its validated live sets (`RegAlloc.Live.of`). -/
 def countsOf (κ0 : CostModel) : List (String × Lin.Prog × Sel.Counts) :=
-  (lins κ0).map fun (n, P, o) =>
+  pmap (fun (n, P, o) =>
     let lvo := RegAlloc.Live.of P
     (n, P, if a64 then
         let kc := RegAlloc.A64Reg.kcUsed (Compile.a64K o) (Compile.a64C o) P o.sel
         RegAlloc.A64Reg.counts kc.1 kc.2 o.sel lvo
+      else if rv64 then
+        let kc := RV64.Select.kcUsed (Compile.rv64K o) (Compile.rv64C o) P o.sel
+        RV64.Select.counts kc.1 kc.2 o.sel lvo
       else let kx := X64.kcUsed (Compile.x64K o) (Compile.x64C o) P o.sel
-        X64.counts kx.1 kx.2 o.sel lvo)
+        X64.counts kx.1 kx.2 o.sel lvo)) (lins κ0) 4
+
+/-- The counts `c` of program `P` read from a table built once, which the search evaluates at
+many weights, and not selected again at each evaluation. -/
+def memo (P : Lin.Prog) (c : Sel.Counts) : Sel.Counts :=
+  let tab : Array (Array Nat) :=
+    (P.funs.mapIdx fun i fn => (fn.code.mapIdx fun pc ins => c.ins P i pc fn ins).toArray).toArray
+  { c with ins := fun _ i pc _ _ => (tab[i]?.bind (·[pc]?)).getD 0 }
 
 /-- The programs of the search, optimised at the installed weights. -/
-def withCounts : List (String × Lin.Prog × Sel.Counts) := countsOf installed
+def withCounts : List (String × Lin.Prog × Sel.Counts) :=
+  pmap (fun (n, P, c) => (n, P, memo P c)) (countsOf installed) 4
 
 /-- The target's budget check on the program as `compile` selects it, which is after the validated
 allocation (`Compile.x64Prep`, `Compile.a64Prep`), at the counts of `withCounts`. -/
@@ -103,7 +128,7 @@ def budgetOk (κ : CostModel) (P : Lin.Prog) (c : Sel.Counts) : Bool :=
   Sel.budgetOk c κ P (Sel.potential c κ P).get
 
 def okWith (κ : CostModel) : List String :=
-  withCounts.filterMap fun (n, P, c) => if budgetOk κ P c then none else some n
+  (pmap (fun (n, P, c) => if budgetOk κ P c then none else some n) withCounts 16).filterMap id
 
 def fields : List String :=
   ["word", "mem", "place", "ref", "ctor", "atom", "let_", "ite", "prim", "div", "call", "match_",
@@ -184,12 +209,12 @@ partial def leastScaleS (lo hi : Nat) : Nat :=
     if (okWith (scaleS mid)).isEmpty then leastScaleS lo mid else leastScaleS (mid + 1) hi
 
 def calibrate : IO Unit := do
-  IO.println s!"target {if a64 then "arm64" else "x64"}, modes {modes.map (·.1)}, {withCounts.length} programs"
+  IO.println s!"target {if a64 then "arm64" else if rv64 then "rv64" else "x64"}, modes {modes.map (·.1)}, {withCounts.length} programs"
   -- `KAPPA` = fifteen comma-separated weights in the order of `fields`: check those instead, on
   -- the programs optimised at those weights
   if let some vs := given then
     let κ := (fields.zip vs).foldl (fun κ (f, v) => setF κ f v) installed
-    let refused := (countsOf κ).filterMap fun (n, P, c) => if budgetOk κ P c then none else some n
+    let refused := (pmap (fun (n, P, c) => if budgetOk κ P (memo P c) then none else some n) (countsOf κ) 4).filterMap id
     IO.println s!"κ ({showK κ}) refuses: {refused}"
     return
   IO.println s!"installed κ ({showK installed}) refuses: {okWith installed}"

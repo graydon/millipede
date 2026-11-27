@@ -11,7 +11,7 @@ icount() {
   local tr="$tmp/trace.$1"
   rm -f "$tr"
   local st=0
-  "$QCOUNT" -one-insn-per-tb -d exec,nochain -D "$tr" "$tmp/cost.$1.elf" < /dev/null > /dev/null || st=$?
+  $QCOUNT -one-insn-per-tb -d exec,nochain -D "$tr" "$tmp/cost.$1.elf" < /dev/null > /dev/null || st=$?
   # each program exits with the status its source computes, the same for both sizes; any
   # other status (a fault, a wrong value) is a failure and not a measurement
   local want
