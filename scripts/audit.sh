@@ -78,7 +78,9 @@ while IFS= read -r name; do
        --include='*.lean' Millipede; then
     echo "proved: $name"; continue
   fi
-  if grep -qxF "$name" <<<"$listed"; then echo "open (listed): $name"; continue; fi
+  # a def written inside a namespace is listed by its qualified name, which ends in the written one
+  if grep -qxF "$name" <<<"$listed" || grep -qE "\.${name//./\\.}$" <<<"$listed"; then
+    echo "open (listed): $name"; continue; fi
   echo "audit: '$name' is a .Statement def but is neither proved nor an entry of the open-claims list of doc/open-claims.md"
   missing=1
 done < <(grep -rhoE '^\s*(private |protected )?(noncomputable )?def [A-Za-z0-9_.'"'"']+\.Statement\b' \
