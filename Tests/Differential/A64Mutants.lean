@@ -122,7 +122,8 @@ function with one, under the options that the environment selects. The mutants a
   `b.hs`/`b.hi`/`b.lo`/`b.ls`);
 * `abr-drop` leaves out the last comparison of every `jcmp` of two or more (`dropCmp`);
 * `abr-thread` threads every `jmp` and the taken edge of every `jcmp` through the jump at its
-  target, whether that jump is taken or not (`threadAll`).
+  target, or after the ticks and moves of a register to itself there, whether that jump is taken
+  or not (`threadAll`).
 -/
 
 /-- The Lin program with every forward jump over code that is not silent replaced by a jump to the
@@ -143,11 +144,17 @@ def dropCmp (P : Lin.Prog) : Lin.Prog :=
 
 /-- The Lin program with every `jmp` and the taken edge of every `jcmp` threaded through the
 `jcmp` or `jz` at its target, as a pass that threaded a jump without knowing that the second jump
-is taken would (`abr-thread`, `xbr-thread`). -/
+is taken would (`abr-thread`, `xbr-thread`). The second jump may follow ticks and moves of a
+register to itself, which select as nothing. -/
 def threadAll (P : Lin.Prog) : Lin.Prog :=
-  let thr (code : List Lin.Instr) (l : Nat) : Nat := match code[l]? with
-    | some (.jcmp _ l₂) | some (.jz (.slot _) l₂) => l₂
-    | _ => l
+  let rec find (code : List Lin.Instr) : Nat → Nat → Option Nat
+    | 0, _ => none
+    | n + 1, l => match code[l]? with
+      | some (.jcmp _ l₂) | some (.jz (.slot _) l₂) => some l₂
+      | some (.tick _) => find code n (l + 1)
+      | some (.mov x (.slot y)) => if x == y then find code n (l + 1) else none
+      | _ => none
+  let thr (code : List Lin.Instr) (l : Nat) : Nat := (find code 8 l).getD l
   { P with funs := P.funs.map fun fn => { fn with code := fn.code.map fun
     | .jcmp cs l => .jcmp cs (thr fn.code l)
     | .jmp l => .jmp (thr fn.code l)
@@ -239,7 +246,7 @@ def aregMutants : List ARegMutant := [
     | .ldr .x r (.uimm 31 y) => if isLoc r then [.ldr .x r (.uimm 31 (y + 1))] else [.ldr .x r (.uimm 31 y)]
     | i => [i]⟩,
   ⟨"areg-scratch", ["addClamp", "arith", "bigImm"], perInstr fun i => [mapReg (fun r => if r = 19 || r = 4 then 16 else r) i]⟩,
-  ⟨"areg-syscall", ["addClamp", "arith", "cmps"], perInstr fun i => [mapReg (fun r => if r = 19 then 1 else r) i]⟩,
+  ⟨"areg-syscall", ["mop", "mShape", "pRoot"], perInstr fun i => [mapReg (fun r => if r = 19 then 1 else r) i]⟩,
   ⟨"areg-wrong-reg", ["arith", "cmps", "divmod"], perInstr fun
     | .addReg sf sub setf d n m => [.addReg sf sub setf d (if n = 19 then 20 else n) m]
     | i => [i]⟩,
@@ -260,7 +267,7 @@ def aregMutants : List ARegMutant := [
   ⟨"areg-clobber", ["hpCall", "clamp3", "lcg"], id⟩,
   ⟨"areg-sys-clobber", ["addClamp", "arith", "cmps"], id⟩,
   ⟨"areg-res-clobber", ["hpCall", "clamp3", "lcg"], id⟩,
-  ⟨"areg-pmove", ["hpCall", "arith", "cmps"], revMoves⟩,
+  ⟨"areg-pmove", ["clamp3", "sLoop"], revMoves⟩,
   ⟨"amem-disp", ["mBump", "sRev", "bCopy"], perInstr fun
     | .ldr sz d (.reg b m) =>
       if b = 29 then [.addImm true false false 16 m 8 false, .ldr sz d (.reg 29 16)]

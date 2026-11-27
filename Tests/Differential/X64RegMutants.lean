@@ -63,7 +63,8 @@ requires each run to fail. The mutants are these:
   `jae`/`ja`/`jb`/`jbe`);
 * `xbr-drop` leaves out the last comparison of every `jcmp` of two or more (`dropCmp`);
 * `xbr-thread` threads every `jmp` and the taken edge of every `jcmp` through the jump at its
-  target, whether that jump is taken or not (`threadAll`).
+  target, or after the ticks and moves of a register to itself there, whether that jump is taken
+  or not (`threadAll`).
 
 A location in `r11`, which `syscall` clobbers on hardware, is not tested here, because
 `qemu-x86_64` does not clobber it.
@@ -213,7 +214,7 @@ def xregMutants : List XRegMutant := [
   ⟨"xreg-div-clobber", ["divmod", "divc", "sRev"], id⟩,
   ⟨"xreg-sys-clobber", ["addClamp", "arith", "cmps"], id⟩,
   ⟨"xreg-res-clobber", ["hpCall", "pRet", "sLoop"], id⟩,
-  ⟨"xreg-pmove", ["hpCall", "arith", "cmps"], xRevMoves⟩,
+  ⟨"xreg-pmove", ["divmod", "divc", "mop"], xRevMoves⟩,
   ⟨"xmem-disp", ["mBump", "sRev", "bCopy"], xPerInstr fun
     | .load d (.sib .r15 x e) => [.load d (.sib .r15 x (if e ≥ 8 then e - 8 else e))]
     | .load8 d (.sib .r15 x e) => [.load8 d (.sib .r15 x (if e ≥ 8 then e - 8 else e))]
