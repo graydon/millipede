@@ -54,7 +54,7 @@ declared() {  # is the name $1 (one component) declared in a .lean file?
   local n
   n=$(printf '%s' "$1" | sed 's/[][\.*^$?+(){}|]/\\&/g')
   rg -q -g '*.lean' --no-ignore -e "${decl} +([A-Za-z0-9_.!?'₀-₉]*\.)?${n}([^A-Za-z0-9_!?'₀-₉]|$)" \
-    Millipede Tests Mpc.lean scripts 2>/dev/null
+    Millipede Tests Examples Mpc.lean scripts 2>/dev/null
 }
 
 resolve_path() {  # $1 path, $2 document: exists as written, under Millipede/, or next to the doc?
@@ -88,7 +88,7 @@ for doc in "${docs[@]}"; do
     rest=${s%.*}; prev=${rest##*.}
     if declared "$last"; then continue; fi
     rg -q -g '*.lean' -e "^\s*\| *${last}\b" Millipede 2>/dev/null && continue
-    rg -q -g '*.lean' -e "^\s+${last} *:[^=]" Millipede/Core 2>/dev/null && continue  # a structure or class field
+    rg -q -g '*.lean' -e "^\s+${last} *:[^=]" Millipede 2>/dev/null && continue  # a structure or class field
     if [[ "$last" =~ ^(${gen})$ ]] && declared "$prev"; then continue; fi
     say "$doc: identifier \`$s\` not found as a declaration"
   done <<< "$spans"

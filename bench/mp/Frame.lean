@@ -45,7 +45,7 @@ mp def feed (p : &mut P) (c : UInt8) requires PInv p ensures PInv p' : Unit := d
     if c == 0 then p.ph := Ph.sum else p.ph := Ph.body
   | .body =>
     if p.pos < p.len then
-      p.pay[p.pos] := c
+      p.pay[p.pos.toUsize] := c
       p.acc := p.acc +% c
       p.pos := p.pos + 1
     if p.pos >= p.len then p.ph := Ph.sum
@@ -53,7 +53,7 @@ mp def feed (p : &mut P) (c : UInt8) requires PInv p ensures PInv p' : Unit := d
     p.ph := Ph.hdr
     if c == p.acc then
       let n := p.len
-      let _w := fWrite 1 (&p.pay[0...<n])
+      let _w := fWrite 1 (&p.pay[0...<n.toUsize])
       ()
     else
       let _w := fWriteS 1 "!"

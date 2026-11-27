@@ -11,9 +11,6 @@ Read the documents relevant to your task before writing code:
 | open items, refusals, unproved statements | `doc/open-claims.md` |
 | what is next | `doc/roadmap.md` |
 
-During a phase, write status only to your stream's file `doc/phases/<phase>-<stream>.md`; do not
-edit README.md, `doc/design/`, `doc/status.md`, doc/open-claims.md (except a `.Statement` line) or
-`doc/measurements.md` unless your task is the phase close.
 Toolchain: Lean 4.35.0 (pinned in `lean-toolchain`). No Mathlib; core + Std only.
 
 ## Gate

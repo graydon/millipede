@@ -148,7 +148,7 @@ mp def ranges (x : UInt64) : UInt64 := do
   a
 ```
 
-The lower bound may be any word. The upper bound must be a size expression, so that the number
+The counter is a size unless the lower bound is a word, such as `(0 : UInt64)` or a word variable, which makes the counter a word. A size counter stays below 2^32, the largest size on every target, so a loop that counts higher uses a word counter. The upper bound must be a size expression, so that the number
 of iterations has a limit known before the program runs. A size expression is a numeric literal,
 a `Nat` constant or variable, the length `s.len` of a slice, or a combination of these by `+`,
 `-` and `*`, or by `/` and `%` with a positive literal. These operations have their meaning on

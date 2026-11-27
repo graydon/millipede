@@ -34,7 +34,7 @@ mp def writeAll (s : &St) (n : UInt64) requires n.toNat ≤ 64 : UInt64 := do
   let mut bad : UInt64 := 0
   for k in 0...<64 do
     if off >= n then break
-    let w := uWrite 1 (&s.buf[off...<n])
+    let w := uWrite 1 (&s.buf[off.toUsize...<n.toUsize])
     if w == 0 || w > n - off then
       bad := 1
       break
@@ -49,7 +49,7 @@ mp def uStep (s : &mut St) requires StInv s ensures StInv s' : Unit := do
   else if r <= 64 then
     s.len := r
     let n := s.len
-    let _ := upcase (&mut s.buf[0...<n])
+    let _ := upcase (&mut s.buf[0...<n.toUsize])
     let bad := writeAll (&s) n
     if bad != 0 then
       let _x := uExit 2

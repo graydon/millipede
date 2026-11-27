@@ -68,6 +68,7 @@ stages=(
   "scripts/bound-check.sh --selftest"
   "scripts/leanq selftest"   # a seeded error must be reported by `leanq diag`
   "scripts/doc-check.sh"   # documentation findings; warn-only, always exits 0
+  "scripts/bench-elab.sh"   # every bench/mp source elaborates
   "scripts/format-check.sh"   # the key-value server over format descriptions, both targets
   "scripts/format-check.sh --selftest"
   "scripts/pe-check.sh --selftest"   # PE32+ writer and loader model: llvm tools, lld-link, wine

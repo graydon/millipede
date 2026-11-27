@@ -28,10 +28,10 @@ affected.
 - On arm64, a frame of 2,096,640 slots or more, data more than 4 GiB from the code, and a
   constant `write` buffer of 2^32 bytes or more are refused. On x64 the frame limit is 2^24 slots.
 
-Some refusals are not gaps but the design or a resource limit. They are terms the borrow checker
-rejects, building blocks without a certificate, forms outside the language, the limits of the
-64-bit targets and of the cost model, externs other than `write`, `read` and `exit`, and brands
-for each arena value.
+Other refusals follow from the design or a resource limit: terms the borrow checker rejects,
+building blocks without a certificate, forms outside the language, the limits of the 64-bit
+targets and of the cost model, externs other than `write`, `read` and `exit`, and brands for
+each arena value.
 
 ## Not built
 
@@ -69,35 +69,32 @@ Surface and tooling:
 - A program without a table of named functions, which is one not made by `mp program` or
   `mp_entry%`, is lowered and optimised with each callee's body at every call site, so its
   frontend's time grows with the call tree. Inside a generic definition, a call whose argument is
-  neither a natural number nor closed, such as an implementation of an interface passed on, has
-  no key for that argument in its site's name, so instances of the caller that differ only there
-  share the name; `mp program` leaves such a name out of the table and the frontend lowers it at
-  each call site. That a table name carries one body is checked by `mp program` and proved by the
-  kernel's check of `p.coh`, not proved of the naming. After `inline` without a following `fold`, a program
+  neither a natural number nor closed, such as an implementation of an interface passed on, has no
+  key for that argument in its site's name, so instances of the caller that differ only there share
+  the name; `mp program` leaves such a name out of the table and the frontend lowers it at each call
+  site. That a table name carries one body is checked by `mp program` and proved by the kernel's
+  check of `p.coh`, not proved of the naming. After `inline` without a following `fold`, a program
   in which `fold` would change the call sites of an inlined body is lowered at each call site. The
-  kernel's checks of `p.distinct` and `p.coh` grow linearly in the number of functions, about 5 ms
-  each for names of sixty characters, 3 ms of it in `p.distinct` and 2 ms in `p.coh`.
+  kernel's checks of `p.distinct` and `p.coh` grow linearly in the number of functions.
 - A generic function is lowered only at the instances the program reaches, so a client that reaches
-  a new instance recompiles the module that defines the function. The link of modules leaves out
-  the functions that the entry does not reach, but it keeps the constant buffers of every function
-  of a module, so a program linked from modules holds buffers it never reads.
-- There is no label polymorphism: a function whose signature declares labels may be called only
-  with arguments at most those labels, and one that declares none is checked again through its
-  body in its own module and cited at the policy's top label, `f.flowsTop`, from another module.
-  `f.flowsTop` exists only when every parameter's label type is an enumeration or a pair of them.
-  A call of a function checked under another policy or under none, such as `Slice.reverse`,
-  checks the callee's body again, so its caller imports the callee's module with `import all`
-  (Examples/Httpd/Decimal.lean). An `if`
-  statement that hands back a structure raises each of its fields by the label of its condition.
-- The HTTP server in Examples/Httpd/ has no refinement theorem. Its request-line and header
-  parsers are proved against the specification, but `classify` and the router have no contract
-  about their result, and the responder and the buffer operations have contracts about bounds
-  only, none about the bytes they produce or the calls they make. The machine of Millipede/Format/Serve.lean does not describe the server either,
-  because that machine reads the whole input into 256 bytes before it answers and writes each
-  response in one call, while the server reads and answers in turn over 1024 bytes, writes a
-  response over several steps when a write is short and writes a log line to descriptor 2. Its
-  proved stack bound is five to six times the stack it uses and its proved step bound over
-  300,000 times the instructions of its largest step.
+  a new instance recompiles the module that defines the function. The link of modules leaves out the
+  functions that the entry does not reach, but it keeps the constant buffers of every function of a
+  module, so a program linked from modules holds buffers it never reads.
+- There is no label polymorphism: a function whose signature declares labels may be called only with
+  arguments at most those labels, and one that declares none is checked again through its body in
+  its own module and cited at the policy's top label, `f.flowsTop`, from another module.
+  `f.flowsTop` exists only when every parameter's label type is an enumeration or a pair of them. A
+  call of a function checked under another policy or under none, such as `Slice.reverse`, checks the
+  callee's body again, so its caller imports the callee's module with `import all`
+  (Examples/Httpd/Decimal.lean). An `if` statement that hands back a structure raises each of its
+  fields by the label of its condition.
+- The HTTP server in Examples/Httpd/ has no refinement theorem. Its request-line and header parsers
+  are proved against the specification, but `classify` and the router have no contract about their
+  result, and the responder and the buffer operations have contracts about bounds only, none about
+  the bytes they produce or the calls they make. The machine of Millipede/Format/Serve.lean does not
+  describe the server either, because that machine reads the whole input before it answers and
+  writes each response in one call, while the server reads and answers in turn and writes a
+  response over several steps when a write is short.
 - Whether an endorsement's reason and cited theorem justify trusting its results is not checked.
   The checker checks that they are given, that the theorem is proved and mentions the endorser or
   a function it calls, and that the endorsement lowers a label.
@@ -137,9 +134,8 @@ Modules and brands:
 - Keys are branded by the type of their arena, not by the arena value, so two arenas of one type
   share a key type.
 - A generic function over an implementation variable has no `f.wf`, so a closed caller of it in
-  another module is checked by evaluating the implementation's operations, which reads their
-  bodies (Tests/Generic.lean and Tests/Differential/GenericFuncs.lean import the arenas with
-  `import all`).
+  another module is checked by evaluating the implementation's operations, which reads their bodies
+  (Tests/Generic.lean and Tests/Differential/GenericFuncs.lean import the arenas with `import all`).
 - The cost proofs of Examples/Httpd/ still walk the bodies of Examples/Httpd/Headers.lean, which they
   import with `import all`, so an edit of a body there rebuilds them. An edit of a body in
   Examples/Httpd/Bytes.lean rebuilds only Bytes, Main, Flow and StepCost, about 290 s, because the
@@ -156,20 +152,18 @@ Modules and brands:
 
 Contracts and quantities:
 - `f.safe` and `f.spec` are two proofs, where obligations.md asks for one `vcgen` run.
-- `exactTo` and `cmp` across scales are not built.
-- The casts `KiB n` and `q.val` are not listed by `#mp_report`, a unit cannot have a scale given
-  by a size parameter, and the only carrier is `U64`.
-- The listing of wrapping operators covers indices and slice bounds only, not loop bounds,
-  conversions of quantities, or flows through fields and arguments, and `scripts/audit.sh` does
-  not check it.
+- `exactTo` and `cmp` across scales are not built, the casts `KiB n` and `q.val` are not listed by
+  `#mp_report`, a unit cannot have a scale given by a size parameter, and the only carrier is `U64`.
+- The listing of wrapping operators covers indices and slice bounds only, not loop bounds, conversions
+  of quantities, or flows through fields and arguments, and `scripts/audit.sh` does not check it.
 
 Values that stay in memory, which is sound and costs only code size:
-- A field smaller than a word, which shares a word with other fields, keeps its variable in memory.
-- A `case` with a renumbered rest keeps its value in memory, which only hand-written splits use.
+- A field smaller than a word, which shares a word with other fields, keeps its variable in
+  memory, and so does a `case` with a renumbered rest, which only hand-written splits use.
 - Only scalar parameters of one word are passed as words. Parameters of several words, and those
   beyond the first `FR - REXT`, are copied into the callee's region.
-- The accumulator of a loop body with carried variables goes through memory.
-- A loop body's value goes to slots after the loop variables' and is moved one word at a time.
+- The accumulator of a loop body with carried variables goes through memory, and the body's value
+  goes to slots after the loop variables' and is moved one word at a time.
 - The binders of borrow continuations and of a reference call's result stay in memory.
 
 ## Automation limits
@@ -181,10 +175,10 @@ Each of the following is provable but not proved automatically.
   `mp_auto` on obligations passes the `post` of a callee's contract about events to `grind`,
   which rejects it, so it fails on such a caller (`mp_safe` and the automatic attempt leave it
   out). Both are in Millipede/Meta/Auto.lean.
-- The analyser does not read bounds on fields of reference parameters or a callee's `ensures`,
-  only `requires` on word parameters.
-- The analyser does not handle `Slots` cells, `put` and `take`, or a callee's `requires`.
-- The analyser widens bytes twice, loses growth through an inner loop, and relates by one comparison.
+- The analyser reads only `requires` on word parameters, not bounds on fields of reference
+  parameters or a callee's `ensures`. It does not handle `Slots` cells, `put` and `take`, or a
+  callee's `requires`, widens bytes twice, loses growth through an inner loop, and relates by one
+  comparison.
 - Automatic loop invariants are only the postcondition and then `True` for a contract, and
   `requires`, `ensures` and both for obligations. Other invariants are written by hand, and
   loops are matched to invariants by position.
@@ -196,20 +190,16 @@ Each of the following is provable but not proved automatically.
 - No simp lemma covers `&&` or `||` with a call on the right, a case that was not reproduced.
 - A contract's predicates are unfolded only when they are defined in the current file or tagged
   `@[mp_auto]`.
-- `Bump`'s proofs pass the `BumpInv` lemmas to `mp_auto` by hand, to keep them out of other calls.
 - When `p.safe` was not generated, `example : p.Safe := p.safe` fails with Lean's own message
   "Invalid field `safe`", and only the info of `mp program` above it names what is missing.
 - There is no `#mp_explain` of a goal, and an `mp def` cannot take a string, so a function that
   chooses among messages chooses at each extern call.
-- The automatic attempt at a function's obligations can find a proof that unfolds a loop over a
-  large array, which the kernel does not check within `mp.autoSafe.kernelHeartbeats`; the
-  obligations are then left for `mp prove` (Tests/Overflow.lean, `fillOff`). The attempt's own
-  cost grows with the variables in scope, and a long function can exceed
-  `mp.autoSafe.maxHeartbeats`, which the message names (Tests/AutoHints.lean). A function that
-  chains many calls of callees with contracts is proved after plain `mp_auto` fails, by
-  `mp_auto_calls`, which proves a chain of forty calls within the default budget
-  (Tests/AutoScale.lean). The normal form
-  is checked at a cost independent of the loop bounds (Tests/LoopBounds.lean).
+- The automatic attempt at a function's obligations can find a proof that unfolds a loop over a large
+  array, which the kernel does not check within `mp.autoSafe.kernelHeartbeats`; the obligations are
+  then left for `mp prove` (Tests/Overflow.lean, `fillOff`). The attempt's own cost grows with the
+  variables in scope, and a long function can exceed `mp.autoSafe.maxHeartbeats`, which the message
+  names (Tests/AutoHints.lean). A function that chains many calls of callees with contracts is proved
+  by `mp_auto_calls` after plain `mp_auto` fails (Tests/AutoScale.lean).
 
 ## Redundancy kept
 
@@ -222,9 +212,9 @@ The following duplication is kept on purpose.
   selectors build their call and return blocks with the shared builders of Target/SelCode.lean,
   Target/SelCall.lean proves the call and return cases once from an ISA's `CallOps.Laws`, and each
   ISA proves its call laws, in X64/CallLaws.lean, RV64/CallLaws.lean and RegAlloc/A64CallLaws.lean.
+- `scripts/differential.sh` and `scripts/differential-a64.sh` share only `scripts/difflib.sh`.
 - `IfaceOp.declare` in `Meta/Iface.lean` defines an interface operation's `req` from the
   structure's `_req` field, beside the one `mp def` defines from its `requires` clause.
-- `scripts/differential.sh` and `scripts/differential-a64.sh` share only `scripts/difflib.sh`.
 - The key-value server keeps its own machine, trace, simulation and read loop in
   Tests/KVSpec.lean, Tests/KVRefine.lean and Tests/FormatKVSrv.lean, which repeat those of
   Millipede/Format/Serve.lean, because its machine is stated over the abstract store.

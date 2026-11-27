@@ -9,6 +9,7 @@ that tests compare with the real thing. A tested feature has tests and no theore
 that is refused by `compile` is rejected with a message, so the correctness theorem never has to
 cover it. What is not built is listed in [open-claims.md](open-claims.md) and
 [roadmap.md](roadmap.md), and a row here says so only where a feature is partly built.
+Differences of substance between the design and the code are in [design/deviations.md](design/deviations.md).
 
 There are no unproved statements: scripts/audit.sh finds no `.Statement` that is neither proved
 nor listed in [open-claims.md](open-claims.md). Figures such as code size, instruction counts and
@@ -18,9 +19,7 @@ proof burden are in [measurements.md](measurements.md).
 
 | feature | state | evidence |
 |---|---|---|
-| `CompileSound.Statement compile x64Linux` | proved, no hypotheses | `Millipede.compile_sound` (Millipede/Top/Sound.lean) |
-| `CompileSound.Statement compile arm64Linux` | proved, no hypotheses | `Millipede.compile_sound_arm64` (Millipede/Top/SoundA64.lean) |
-| `CompileSound.Statement compile rv64Linux` | proved, no hypotheses | `Millipede.compile_sound_rv64` (Millipede/Top/SoundRV64.lean) |
+| `CompileSound.Statement compile t` for `x64Linux`, `arm64Linux` and `rv64Linux` | proved, no hypotheses | `Millipede.compile_sound`, `compile_sound_arm64`, `compile_sound_rv64` (Millipede/Top/Sound.lean, SoundA64.lean, SoundRV64.lean) |
 | the statement for every setting of the options | proved | `compileWith_sound` (Millipede/Top/SoundA64.lean), `compileWith_sound_rv64` (Millipede/Top/SoundRV64.lean) |
 | one composition for every backend | proved | `compile_sound_of_backend` (Millipede/Top/Sound.lean) |
 | `compile` refuses what the checker rejects | proved | `compile_wf` (Millipede/Top/Sound.lean) |
@@ -44,8 +43,7 @@ proof burden are in [measurements.md](measurements.md).
 
 | feature | state | evidence |
 |---|---|---|
-| `mp def`: Core term, normal form `f`, `f.exp_denote` | proved per definition (kernel) | Millipede/Meta/Elab.lean; Tests/MpDef.lean, Tests/MpDef2.lean |
-| `mp def` on long bodies: a loop of 32 statements, 24 of them `continue`, `break` or `return`, within a quarter of the default heartbeats | tested; a seeded return to definitional steps fails | Tests/LongBodies.lean |
+| `mp def`: Core term, normal form `f`, `f.exp_denote` | proved per definition (kernel); a loop of 32 statements, 24 of them `continue`, `break` or `return`, elaborates within a quarter of the default heartbeats | Millipede/Meta/Elab.lean; Tests/MpDef.lean, Tests/MpDef2.lean, Tests/LongBodies.lean |
 | bodies in Lean's `do` notation, `mp program` | proved per definition | Millipede/Meta/Syntax.lean, Millipede/Meta/Program.lean; Tests/DoNotation.lean |
 | linearity and borrow check with source positions | tested; the kernel re-checks `f.wf` by evaluating `Exp.chk`, which `Exp.chk_sound` relates to the checker | Millipede/Meta/ANF.lean; Tests/MpDef2.lean |
 | the checks of `mp def` in time proportional to the function's own body, with each callee's `wf`, `isPure`, `total` and `syms` standing for its body | proved (`Exp.chk_sound`, `Fn.wf_of_chk`, `Program.wf_of_chk`, `Exp.isPure_of_sites`, `Exp.total_of_sites`, `Exp.syms_sub_of_sites`); tested on a 300-statement body and a 40-deep chain under heartbeat limits | Millipede/Core/WfFast.lean, WfFastSound.lean, SiteFacts.lean; Tests/CheckScale.lean |
@@ -53,11 +51,8 @@ proof burden are in [measurements.md](measurements.md).
 | loops, `let mut`, assignment, borrows, slices, pairs of places | proved per definition | Tests/LoopRef.lean, Tests/Slice.lean, Tests/PairRef.lean, Tests/Bytes.lean |
 | statements in `do` notation: `for i in lo...<hi`/`lo...=hi`, `break`, `continue`, `return`, place assignment | proved per definition; tested on both targets (differential, seeded translation bugs) | Tests/DoNotation.lean, Tests/Differential/DoFuncs.lean |
 | the size type `usize` (`Word`, a 64-bit word): checked `+ - *` whose obligations bound the result by the opaque `Word.max`, which is `2^32 - 1` or `2^64 - 1`, `/ %`, comparisons, checked conversions, literals below `2^32`, `for` counters as sizes by default; sizes and words never mix; Core's indices, slice bounds and lengths, loop counter, and the lengths and indices of `Slice`, `ByteBuf`, `Utf8` and `Bump` are sizes; `requires Word.max = 2^64 - 1` for 64-bit sizes, suggested by `mp def` when it is what the obligations need; `/ %` by a power of two become a shift or a mask, and the analyser certifies size obligations below `2^32` | proved per definition; tested on both targets, with seeded bugs in the translation, the product's bound and the literal's bound | Millipede/Core/Word.lean; Tests/Usize.lean |
-| `mp extern` (`write`, `read`, `exit`) | proved per definition | Tests/MpDef.lean, Tests/ByteBuf.lean |
-| sealed structs (private constructor: unforgeable keys) | tested | Tests/Brands.lean |
-| `#mp_cost` | tested | Tests/MpDef.lean |
-| `#mp_report` | tested; lists the stack per target | Millipede/Meta/Report.lean; Tests/Modules.lean |
-| `#mp_analyse` | tested | Millipede/Meta/Analyse.lean; Tests/Tutorial.lean (`closerOf`, `digit`) |
+| `mp extern` (`write`, `read`, `exit`); sealed structs (private constructor: unforgeable keys) | proved per definition; tested | Tests/MpDef.lean, Tests/ByteBuf.lean; Tests/Brands.lean |
+| `#mp_cost`, `#mp_report` (lists the stack per target), `#mp_analyse` | tested | Tests/MpDef.lean; Millipede/Meta/Report.lean, Tests/Modules.lean; Millipede/Meta/Analyse.lean, Tests/Tutorial.lean (`closerOf`, `digit`) |
 
 ## Core semantics and checker
 
@@ -121,10 +116,10 @@ proof burden are in [measurements.md](measurements.md).
 | values kept in memory that could be in slots | sound, not optimised | doc/open-claims.md "Not built" (values that stay in memory) |
 | bounds of lowered accesses | proved | `Lin.lowerInBounds` (Millipede/Compile/LinearizeLower.lean) |
 | `hoist` and `linearize`: Flat → a table with one function per distinct callee → Lin | proved; sharing tested | `Lin.linearize_sim`, `Lin.lower_linearize_sound`, `Flat.Tab.hoist_down` (Millipede/Compile/Hoist.lean, LinearizeProof.lean, LinearizeLower.lean); Tests/Lin.lean; Tests/Hoist.lean (two seeded hoisting bugs); Tests/Differential/ShareFuncs.lean and the mutant `lin-share-name` |
-| `lowerTab`: each named function of the table of `mp program` checked, optimised by each Core pass and lowered once | proved | `Flat.hoistTab_eq`, `Flat.lowerTab_eq`, `Compile.frontT_eq`, `Opt.Config.optimizeT_prog`, `Program.wfT_eq`, `Ledger.Facts.ofT_eq` (Millipede/Compile/LowerTab*.lean, WfTab.lean, Millipede/Opt/Tab*.lean, Millipede/Top/LedgerTab.lean); Tests/LowerTab.lean (doubling at depth 24 with and without the passes, equality with the inline path on the registry, `wProg` and the differential suite, a call site against the table, a seeded memo keyed by name, the program after `inline` alone against its table) |
+| `lowerTab`: each named function of the table of `mp program` checked, optimised by each Core pass and lowered once | proved | `Flat.hoistTab_eq`, `Flat.lowerTab_eq`, `Compile.frontT_eq`, `Opt.Config.optimizeT_prog`, `Program.wfT_eq`, `Ledger.Facts.ofT_eq` (Millipede/Compile/LowerTab.lean, LowerTabProof.lean, WfTab.lean, Millipede/Opt/TabOpt.lean, TabPass.lean, TabInline.lean, Millipede/Top/LedgerTab.lean); Tests/LowerTab.lean (doubling at depth 24 with and without the passes, equality with the inline path on the registry, `wProg` and the differential suite, a call site against the table, a seeded memo keyed by name, the program after `inline` alone against its table) |
 | a call of a generic instance named by its arguments (`g$4`), so every instance at natural-number or closed arguments is a function of the table and has one name in every module; table names by content hash | names distinct by `p.distinct` (`FnTable.distinct_of_codes`) and call sites by `p.coh`; distinct instances get distinct names checked by `mp program`'s walk | Millipede/Meta/SiteName.lean; Tests/LowerTab.lean, Tests/Hoist.lean, Tests/TableScale.lean, scripts/modules-check.sh (j) |
 | slot-resident binders found in one pass; lowering and the borrow checker linear in a function's size | proved | `Exp.sbFast_eq`, `Flat.lowerMA_eq`, `Flat.LT.lowerTA_sim`, `Exp.slotNeedA_eq`, `Program.wfT_eq`, with `@[csimp]` (Millipede/Compile/SlotBind.lean, LowerTabProof.lean, WfTab.lean); Tests/SlotBind.lean (agreement on the registry and the differential suite, 16,000 lets within 20 s, a seeded tree) |
-| a program compiled module by module (`#mp_emit_modules`, `mpc --module`, `mpc --link`, scripts/modules.sh): each Lean module to its own object from its own functions and the signatures it imports, relinked without recompiling an unchanged module | tested; proved sound for `compileModular` with only the checks of each module's compile and of the link; `mpc --link` links objects read from files and is not covered; a module's unit holds every closed `mp def` of its module with value parameters, except a program's `init` that nothing calls, and the instances of a generic function are named by their contents; proved: a module's compile reads only its imports' signatures, and the linker's stack bound is the program's | `Mod.compile_congr`, `Mod.stackOf_eq`, `ModuleFile.read_write`, `readOut_writeOut`, `readSigs_writeSigs`, `compileModular_sound`, `Mod.Run.link`, `Mod.Run.lock`, `Mod.Run.x64_select`, `Mod.Run.a64_select`, `x64_sound_of_parts`, `a64_sound_of_parts`, `Lin.Renum.lock`, `Lin.Renum.of_check` (Millipede/Object/Module*.lean, Renumber.lean, Millipede/Top/Modules.lean); scripts/modules-check.sh, Tests/Sep/ |
+| a program compiled module by module (`#mp_emit_modules`, `mpc --module`, `mpc --link`, scripts/modules.sh): each Lean module to its own object from its own functions and the signatures it imports, relinked without recompiling an unchanged module | tested; proved sound for `compileModular` with only the checks of each module's compile and of the link; `mpc --link` links objects read from files and is not covered; a module's unit holds every closed `mp def` of its module with value parameters, except a program's `init` that nothing calls, and the instances of a generic function are named by their contents; proved: a module's compile reads only its imports' signatures, and the linker's stack bound is the program's | `Mod.compile_congr`, `Mod.stackOf_eq`, `ModuleFile.read_write`, `readOut_writeOut`, `readSigs_writeSigs`, `compileModular_sound`, `Mod.Run.link`, `Mod.Run.lock`, `Mod.Run.x64_select`, `Mod.Run.a64_select`, `x64_sound_of_parts`, `a64_sound_of_parts`, `Lin.Renum.lock`, `Lin.Renum.of_check` (the Module files of Millipede/Object/, Renumber.lean, Millipede/Top/Modules.lean); scripts/modules-check.sh, Tests/Sep/ |
 | the link of modules leaves out the functions the entry does not reach: one object per function and one for the module's buffers and data region; the link marks the reached functions from the recorded callees, checks the marks and links the kept objects | proved | `compileModular_sound` through `Mod.Run.link`, `Mod.x64_select_keepOnly`, `Mod.a64_select_keepOnly`, `Mod.x64_budget_keepOnly`, `Mod.a64_budget_keepOnly` (Millipede/Object/PruneSel.lean), `Lin.Renum.lockAfter`; Tests/Prune.lean |
 | a function with reference parameters lowered once, by a calling convention fixed by its parameters; a client that changes the kind of reference argument it passes recompiles only itself | proved | `Flat.msound_callRef`, `RArgs.convOk_of` (Millipede/Compile/LowerCallRef.lean); scripts/modules-check.sh (i) |
 | Lin stack within Core's bound; frame discipline | proved | `Lin.lower_linearize_stackBytes_le`, `Lin.lower_linearize_wf` (Millipede/Compile/LowerStack.lean) |
@@ -214,21 +209,16 @@ proof burden are in [measurements.md](measurements.md).
 | scripts/elfrel-check.sh | ELF relocatable objects vs `<elf.h>`, readelf, llvm-readobj, an independent Python reader and GNU as's section flags; three programs linked by GNU ld and ld.lld and run on both machines; links with C | `--selftest`: seven bugs seeded into the written files; Tests/ElfRel.lean: 29 corrupted files |
 | scripts/loader-a64.sh | the arm64 loader model's initial state vs the kernel's (gdb) | `--selftest`: a seeded model error |
 | scripts/pe-check.sh | PE32+ files vs llvm-readobj and lld-link's files, disassembly, runs under wine without a display | `--selftest`: eight bugs seeded into a file; Tests/Pe.lean: 36 corrupted files |
-| `MP_TARGET=arm64-linux scripts/mpc-check.sh` | every `mpc` instance on arm64 under qemu-aarch64 | `--selftest` |
 | Tests/Top.lean | compiled images run on each target's machine model: trace, instructions ≤ κ, stack ≤ φ | a zero cost model fails on both targets |
-| Tests/Ledger.lean | each target's ledger names evidence that exists, and `#audit`'s `bv_decide` modules | three guards fail on an earlier arm64 ledger that named no co-simulation |
-| `#guard_msgs` negatives in Tests/*.lean | refusals and failed proofs | each suite's own negatives |
+| Tests/Ledger.lean | each target's ledger names evidence that exists, and `#audit`'s `bv_decide` modules | three guards fail on an arm64 ledger that names no co-simulation |
 
 ## Tooling
 
 | tool | state | evidence |
 |---|---|---|
 | `#audit`, `#audit_ledger` | tested, with seeded axioms | Millipede/Meta/Audit.lean; Tests/Audit.lean |
-| scripts/audit.sh (`.Statement` ledger) | in the gate | scripts/check.sh |
 | `mpc`, the backend executable, which compiles unit files, and the assumption ledger | tested | Mpc.lean, Millipede/Top/Ledger.lean; scripts/mpc-check.sh, scripts/unit-check.sh |
 | proof-burden classifier | shared by `#mp_report` and the script | Millipede/Meta/Burden.lean; scripts/proof-burden.sh |
-| measurements | scripts | scripts/measure.sh, scripts/kappa.lean |
-| `scripts/leanq` | tool | scripts/leanq.py |
 
 ## Capabilities and typestate
 
@@ -259,9 +249,3 @@ proof burden are in [measurements.md](measurements.md).
 | refusal of secret indices and divisors in constant-time mode | checked by the checker, no theorem | Tests/Labels.lean |
 | the HTTP server: client bytes reach responses, log, exit and counter only through `classify`'s decisions | proved for every function and the program | `Httpd.httpd.flow_sound` (Examples/Httpd/Flow.lean) |
 | nested labels: a nested leak, a write into an unlabelled nested field, an exit on an input byte, a copy from a buffer parameter and a root built with an input byte are refused | rejection tests, a seeded checker bug rejected by the kernel | Tests/LabelsNested.lean |
-
-## Discrepancies
-
-Differences of substance between the design and the code are listed in
-[design/deviations.md](design/deviations.md). One discrepancy found by the documentation audit is
-still open: the module documentation of Millipede/Meta/Syntax.lean.
