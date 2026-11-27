@@ -131,6 +131,8 @@ structure Local where
   /-- For a slice parameter or slice borrow, its length `r.len`. That is the hidden parameter
   `s.len` of a slice parameter, or the length atom of the borrowed slice. -/
   len? : Option SAtom := none
+  /-- For the upper bound `x.hi` of a cursor `x`, the variable of the slice the cursor views. -/
+  cursor? : Option Name := none
 deriving Inhabited
 
 /-- A typing context, innermost (de Bruijn index 0) first. -/
@@ -157,6 +159,35 @@ def viewLen? (ctx : Ctx) (n : Name) : Option SAtom :=
   match n with
   | .str v "len" => (lookupLocal ctx v).bind (·.len?)
   | _ => none
+
+/-- The upper-bound variable `x.hi` of the cursor `x` in scope. A variable named `x` bound after
+the cursor hides it. -/
+def cursorOf? (ctx : Ctx) (x : Name) : Option Local :=
+  (ctx.findSome? fun l =>
+    if l.srcName == x then some none
+    else if l.srcName == .str x "hi" && l.cursor?.isSome then some (some l)
+    else none).join
+
+/-- The cursor and the field of `x.len` or `x.offset` for a cursor `x` in scope. -/
+def cursorField? (ctx : Ctx) (n : Name) : Option (Name × String) :=
+  match n with
+  | .str c f => if (f == "len" || f == "offset") && (cursorOf? ctx c).isSome then some (c, f)
+    else none
+  | _ => none
+
+/-- The kind of the node that wraps the root of a place built from a cursor. A write through the
+cursor is allowed, while a write that names the root directly is refused while the cursor is in
+scope. -/
+def cursorRootKind : SyntaxNodeKind := `Millipede.Meta.cursorRoot
+
+/-- The hidden bound `x.lo` or `x.hi` of the cursor `x`, as an identifier. -/
+def cursorId (ref : Syntax) (x : Name) (b : String) : Ident := mkIdentFrom ref (.str x b)
+
+/-- The expansion of `x.len`, which is `x.hi - x.lo`, or of `x.offset`, which is `x.lo`. -/
+def cursorFieldStx {m : Type → Type} [Monad m] [MonadQuotation m] (ref : Syntax) (x : Name)
+    (f : String) : m Syntax := do
+  if f == "len" then `(($(cursorId ref x "hi") - $(cursorId ref x "lo")))
+  else return cursorId ref x "lo"
 
 /-- The hidden length parameter of a slice parameter `s` is named `s.len`. -/
 def lenParamName (s : Name) : Name := .str s "len"
@@ -196,11 +227,11 @@ and `scripts/audit.sh` checks the sources for it too. -/
 def doMutant (m : String) : M Bool := do
   let v := mp.selftest.doMutant.get (← getOptions)
   if v.isEmpty then return false
-  unless [`Tests.Differential.DoFuncs, `Tests.Overflow, `Tests.Sugar, `Tests.Usize].contains
-      (← getMainModule) do
+  unless [`Tests.Differential.DoFuncs, `Tests.Overflow, `Tests.Sugar, `Tests.Usize,
+      `Tests.Cursor].contains (← getMainModule) do
     throwError "`mp.selftest.doMutant` seeds a bug into the translation of `mp def`: it is \
-      allowed only in Tests/Differential/DoFuncs.lean, Tests/Overflow.lean, Tests/Sugar.lean and \
-      Tests/Usize.lean"
+      allowed only in Tests/Differential/DoFuncs.lean, Tests/Overflow.lean, Tests/Sugar.lean, \
+      Tests/Usize.lean and Tests/Cursor.lean"
   return v == m
 
 /-- The ANF name of a new binder with source name `x`, which is `x` itself, or a fresh variant of
@@ -230,6 +261,11 @@ initialize flagRolesRef : IO.Ref (NameMap String) ← IO.mkRef {}
 variables and flags. Loops are listed in pre-order of the Core term, so a loop comes before its
 body's loops and those before its continuation's. `emit` fills it. -/
 initialize loopNamesRef : IO.Ref (Array (Array String)) ← IO.mkRef #[]
+
+/-- The cursors of the `mp def` being elaborated, as the source names of their bounds `x.lo` and
+`x.hi` and of the slice they view. The automatic attempt adds their bounds to its loop
+invariants. -/
+initialize cursorsRef : IO.Ref (Array (String × String × String)) ← IO.mkRef #[]
 
 /-- The loop state names of each `mp def`, saved when it is emitted. `mp_safe` names a loop's
 state components after them and takes its loop invariants in this order. -/
@@ -649,6 +685,15 @@ def requireMutable (ctx : Ctx) (p : SPlace) (what : String) : M Unit := do
   | .shr => throwErrorAt p.ref "cannot {what} through the shared reference `{l.srcName}`"
   | .own => throwErrorAt p.ref "`{l.srcName}` is not mutable: declare it with `let mut` (or take \
       it as `&mut`) to {what} it"
+  -- The slice under a cursor is written only through the cursor while the cursor is in scope.
+  unless (rootRef p).isOfKind cursorRootKind do
+    if let some c := ctx.find? (·.cursor? == some p.root) then
+      throwErrorAt p.ref "cannot {what} `{l.srcName}` while the cursor `{c.srcName.getPrefix}` \
+        over it is in scope: write through the cursor"
+where
+  rootRef : SPlace → Syntax
+    | .var _ r => r
+    | .field q .. | .index q .. | .slot q .. | .range q .. | .elem q .. | .pair2 q .. => rootRef q
 
 /-- Whether a surface type is `UInt8`. A byte is computed on and compared through the conversions
 `Prim.zext8` and `Prim.trunc8`. -/
@@ -1157,6 +1202,8 @@ partial def elabAtom (ctx : Ctx) (stx : Syntax) (exp? : Option STy) : M (Binds �
     expect stx exp? .unit
     return (#[], .lit .unit (mkConst ``Unit.unit), .unit)
   | `($x:ident) =>
+    if let some (c, f) := cursorField? ctx x.getId then
+      return ← elabAtom ctx (← cursorFieldStx x c f) exp?
     if let some l := lookupLocal ctx x.getId then
       expect stx exp? l.ty
       return (#[], .var l.name stx, l.ty)
@@ -1205,7 +1252,9 @@ partial def elabAtoms (ctx : Ctx) (stxs : List Syntax) (tys : List (Option STy))
 partial def elabPlace (ctx : Ctx) (stx : Syntax) : M (Binds × SPlace × STy) := do
   match stx with
   | `(($e)) => elabPlace ctx e
-  | `($x:ident) => let (p, t) ← placeOfIdent ctx x; return (#[], p, t)
+  | `($x:ident) =>
+    if let some c := cursorOf? ctx x.getId then return ← cursorPlace ctx c x.getId stx
+    let (p, t) ← placeOfIdent ctx x; return (#[], p, t)
   | `($e.$f:ident) =>
     let (bs, p, t) ← elabPlace ctx e
     let (p, t) ← fieldOf p t f.getId f
@@ -1217,6 +1266,12 @@ partial def elabPlace (ctx : Ctx) (stx : Syntax) : M (Binds × SPlace × STy) :=
   | `($a[$i]) =>
     if i.raw.getKind == `Std.«term_..._» then
       throwErrorAt i "the slice `a[lo...hi]` is written `a[lo...<hi]`"
+    let a' := unparen a
+    if a'.isIdent then
+      if let some c := cursorOf? ctx a'.getId then
+        if isExclRange i then
+          return ← cursorPlace ctx c a'.getId stx (some (i.raw[0], i.raw[2]))
+        return ← cursorElem ctx c a'.getId i stx
     if isExclRange i then return ← elabSlice ctx stx a i.raw[0] i.raw[2]
     -- The element of an array carries the obligation that the index is in range, and the cell
     -- of a `Slots` that it is full. A slice element is a cell of the slice's view, which is full
@@ -1297,7 +1352,7 @@ where
     let stx := unparen stx
     if stx.isIdent then
       match stx.getId.components.head? with
-      | some h => (lookupLocal ctx h).isSome
+      | some h => (lookupLocal ctx h).isSome || (cursorOf? ctx stx.getId).isSome
       | none => false
     else if stx.getKind == ``Lean.Parser.Term.proj || stx.getKind == `Array.«term__[_:_]» ||
         (match stx with | `($_[$_]) => true | _ => false) then
@@ -1357,6 +1412,149 @@ partial def elabSlice (ctx : Ctx) (stx a lo hi : Syntax) : M (Binds × SPlace ×
       let lenE := AExp.prim ⟨``Prim.sub, [.usize, .usize], .usize⟩ [hiA, loA]
       return (bs ++ b₁ ++ b₂ ++ #[(len, .usize, lenE)], .range p loA (.var len .missing) stx,
         .slice e n)
+
+/-- The value of `stx` as a size, elaborated once, and syntax that names it. -/
+partial def sizeIdent (ctx : Ctx) (stx : Syntax) : M (Binds × Ctx × Syntax) := do
+  if isNumLit stx then return (#[], ctx, (← `(($(⟨stx⟩) : usize))).raw)
+  let (b, a, t) ← elabAtom ctx stx (some .usize)
+  let (b', ctx', x) ← atomIdent ctx stx a t
+  return (b ++ b', ctx', x)
+
+/-- The obligation `a ≤ b` on sizes, as the subtraction `b - a`, whose value is unused. -/
+partial def sizeLe (ctx : Ctx) (a b : Syntax) : M Binds := do
+  let (bs, _, _) ← elabAtom ctx (← `($(⟨b⟩) - $(⟨a⟩))) (some .usize)
+  return bs
+
+/-- The root of the cursor whose upper bound is `hi`, as a place, with the root's type. -/
+partial def cursorRoot (ctx : Ctx) (hi : Local) (ref : Syntax) : M (SPlace × STy) := do
+  let some r := hi.cursor? | throwErrorAt ref "internal error: not a cursor"
+  let some rl := lookupVar ctx r | throwErrorAt ref "internal error: a cursor's slice is out of scope"
+  return (.var r (Syntax.node .none cursorRootKind #[ref]), rl.ty)
+
+/-- The part `x[a...<b]` of the cursor `x`, as the slice `r[x.lo + a...<x.lo + b]` of its root
+`r`, with the obligation `a ≤ b ≤ x.len`. Without `a` and `b` it is all of `x`, the slice
+`r[x.lo...<x.hi]`. -/
+partial def cursorPlace (ctx : Ctx) (hi : Local) (x : Name) (ref : Syntax)
+    (ab? : Option (Syntax × Syntax) := none) : M (Binds × SPlace × STy) := do
+  let (root, rt) ← cursorRoot ctx hi ref
+  let lo := cursorId ref x "lo"
+  let h := cursorId ref x "hi"
+  match ab? with
+  | none =>
+    let (b, lenA, _) ← elabAtom ctx (← `($h - $lo)) (some .usize)
+    let (b', loA, _) ← elabAtom ctx lo (some .usize)
+    return (b ++ b', .range root loA lenA ref, rt)
+  | some (a, b) =>
+    let (ba, ctx, a) ← sizeIdent ctx a
+    let (bb, ctx, b) ← sizeIdent ctx b
+    let c₁ ← sizeLe ctx b (← `($h - $lo))
+    let (bl, lenA, _) ← elabAtom ctx (← `($(⟨b⟩) - $(⟨a⟩))) (some .usize)
+    let (b', loA, _) ← elabAtom ctx (← `($lo + $(⟨a⟩))) (some .usize)
+    return (ba ++ bb ++ c₁ ++ bl ++ b', .range root loA lenA ref, rt)
+
+/-- The element `x[i]` of the cursor `x`, as the element `r[x.lo + i]` of its root `r`, with the
+obligation `i < x.len`. -/
+partial def cursorElem (ctx : Ctx) (hi : Local) (x : Name) (i ref : Syntax) :
+    M (Binds × SPlace × STy) := do
+  let (root, rt) ← cursorRoot ctx hi ref
+  let lo := cursorId ref x "lo"
+  let h := cursorId ref x "hi"
+  -- The first element `x[0]` is `r[x.lo]`.
+  let i0 := i.isNatLit? == some 0
+  let (bi, ctx, i) ← sizeIdent ctx i
+  let c ← sizeLe ctx (← `($(⟨i⟩) + 1)) (← `($h - $lo))
+  let ie : Syntax ← if i0 then pure lo.raw else pure (← `($lo + $(⟨i⟩))).raw
+  let (b, ia, _) ← elabAtom ctx ie (some .usize)
+  let some (e, _, sel) := selOf rt | throwErrorAt ref "internal error: a cursor over {rt}"
+  let p := if sel == `index then SPlace.index root ia ref
+    else if sel == `slot then .slot root ia ref else .elem root ia ref
+  return (bi ++ c ++ b, p, e)
+
+/-- `let mut x := v` for a slice `v`, which binds the cursor `x`. The value `v` is a slice
+variable `s`, which gives the bounds `0` and `s.len`; another cursor `y`, which gives `y.lo` and
+`y.hi`; or a part `s[a...<b]` or `y[a...<b]` of either, with the obligation that it lies inside
+`s` or `y`. Returns `none` when `v` is not a slice. -/
+partial def elabCursorDecl? (ctx : Ctx) (x : TSyntax `ident) (v : Syntax)
+    (body : Ctx → M (AExp × STy)) : M (Option (AExp × STy)) := do
+  let v := unparen v
+  -- The slice under `v` and the syntax of `v`'s bounds, before the obligation on a part.
+  let whole? (s : Syntax) : M (Option (Name × Syntax × Syntax)) := do
+    let s := unparen s
+    unless s.isIdent do return none
+    if let some c := cursorOf? ctx s.getId then
+      return some (c.cursor?.get!, cursorId s s.getId "lo", cursorId s s.getId "hi")
+    match lookupLocal ctx s.getId with
+    | some l => if l matches { ty := .slice .., .. } then
+        return some (l.name, ← `(0), mkIdentFrom s (lenParamName s.getId)) else return none
+    | none => return none
+  let mut bs : Binds := #[]
+  let mut ctx' := ctx
+  let mut loS : Syntax := v
+  let mut hiS : Syntax := v
+  let mut root := Name.anonymous
+  if let `($a[$r]) := v then
+    unless isExclRange r do return none
+    let some (rt, lo, hi) ← whole? a | return none
+    let (ba, c, a') ← sizeIdent ctx r.raw[0]
+    let (bb, c, b') ← sizeIdent c r.raw[2]
+    let c₁ ← sizeLe c b' (← `($(⟨hi⟩) - $(⟨lo⟩)))
+    let c₂ ← sizeLe c a' b'
+    bs := ba ++ bb ++ c₁ ++ c₂; ctx' := c; root := rt
+    loS := (← `($(⟨lo⟩) + $(⟨a'⟩))).raw
+    hiS := (← `($(⟨lo⟩) + $(⟨b'⟩))).raw
+  else
+    let some (rt, lo, hi) ← whole? v | return none
+    root := rt; loS := lo; hiS := hi
+  let (bl, loA, _) ← elabAtom ctx' loS (some .usize)
+  let (bh, hiA, _) ← elabAtom ctx' hiS (some .usize)
+  let loN := Name.str x.getId "lo"
+  let hiN := Name.str x.getId "hi"
+  let lo' ← bindName ctx' loN
+  let ctx₁ := mkLocal loN lo' .usize .ownMut :: ctx'
+  let hi' ← bindName ctx₁ hiN
+  let ctx₂ := { mkLocal hiN hi' .usize .ownMut with cursor? := some root } :: ctx₁
+  if let some rl := lookupVar ctx root then
+    cursorsRef.modify (·.push (lo'.toString, hi'.toString, rl.srcName.toString))
+  let (ba, bt) ← body ctx₂
+  return some (wrap (bs ++ bl ++ bh) (splice (.atom loA) lo' .usize
+    (splice (.atom hiA) hi' .usize ba)), bt)
+
+/-- A narrowing of the cursor `x` to its part from `a` up to `b`, where a missing `a` is `0` and a
+missing `b` is `x.len`, with the obligation `a ≤ b ≤ x.len`. The statement `x.advance k` is the
+part from `k`, `x.truncate k` the part up to `k`, and `x := x[a...<b]` the part from `a` up to
+`b`. -/
+partial def elabNarrow (ctx : Ctx) (it : Syntax) (x : Name) (a? b? : Option Syntax)
+    (k : Ctx → M (AExp × STy)) : M (AExp × STy) := do
+  let lo := cursorId it x "lo"
+  let h := cursorId it x "hi"
+  let len ← `($h - $lo)
+  let mut bs : Binds := #[]
+  let mut ctx := ctx
+  let mut a? := a?
+  let mut b? := b?
+  if let some a := a? then
+    let (b', ctx', a') ← sizeIdent ctx a
+    bs := bs ++ b'; ctx := ctx'; a? := some a'
+  if let some b := b? then
+    let (b', ctx', b'') ← sizeIdent ctx b
+    bs := bs ++ b'; ctx := ctx'; b? := some b''
+  -- The seeded bug `cursor-unchecked` drops the obligation, which Tests/Cursor.lean catches.
+  unless ← doMutant "cursor-unchecked" do
+    match a?, b? with
+    | some a, some b => bs := bs ++ (← sizeLe ctx b len) ++ (← sizeLe ctx a b)
+    | some a, none => bs := bs ++ (← sizeLe ctx a len)
+    | none, some b => bs := bs ++ (← sizeLe ctx b len)
+    | none, none => pure ()
+  -- Both new bounds are computed from the old `x.lo` before either is assigned.
+  let mut sets : Array (Name × SAtom) := #[]
+  if let some b := b? then
+    let (b', hA, _) ← elabAtom ctx (← `($lo + $(⟨b⟩))) (some .usize)
+    bs := bs ++ b'; sets := sets.push (ctxVar ctx (.str x "hi"), hA)
+  if let some a := a? then
+    let (b', lA, _) ← elabAtom ctx (← `($lo + $(⟨a⟩))) (some .usize)
+    bs := bs ++ b'; sets := sets.push (ctxVar ctx (.str x "lo"), lA)
+  let (ka, kt) ← k ctx
+  return (wrap bs (sets.foldr (fun (z, v) e => .assign it (.var z it) .usize v e) ka), kt)
 
 /-- A slice `a[lo...<hi]` of a byte array `Arr U8 n`, used as an extern's buffer. -/
 partial def elabByteSlice (ctx : Ctx) (stx : Syntax) (excl : Bool) :
@@ -1752,6 +1950,12 @@ constructor without a field, or a call of a function without parameters. -/
 partial def elabIdent (ctx : Ctx) (stx : Syntax) (x : TSyntax `ident) (exp? : Option STy) :
     M (AExp × STy) := do
   let n := x.getId
+  if (cursorField? ctx n).isSome then
+    let (bs, a, t) ← elabAtom ctx stx exp?
+    return (wrap bs (.atom a), t)
+  if (cursorOf? ctx n).isSome then
+    throwErrorAt x "the cursor `{n}` is a view of a slice and has no value of its own: pass it as \
+      `&{n}`, or read `{n}.len` or `{n}[i]`"
   if (lookupLocal ctx n).isSome || (viewLen? ctx n).isSome || n == `true || n == `false then
     let (_, a, t) ← elabAtom ctx stx exp?
     return (.atom a, t)
@@ -2462,6 +2666,9 @@ partial def elabSeq (j : DoJ) (ctx : Ctx) (items : List Syntax) (k? : Option (M 
     let ty? := if d[2].getNumArgs == 0 then none else some d[2][0][1]
     let x : TSyntax `ident ← if d[0][0].isIdent then pure ⟨d[0][0]⟩ else pure (mkIdentFrom d (← fresh))
     let isMut := !it[1].isNone
+    if isMut && ty?.isNone && d[0][0].isIdent then
+      if let some r ← elabCursorDecl? ctx x d[4] (fun ctx' => elabSeq j ctx' rest k? exp? iterEnd) then
+        return r
     -- For `let mut x := v` right before a loop that assigns `x` and whose counter is not `x`, `v`
     -- is the initial value of the loop's accumulator when `x` is a word.
     if isMut then
@@ -2477,6 +2684,20 @@ partial def elabSeq (j : DoJ) (ctx : Ctx) (items : List Syntax) (k? : Option (M 
     let lhs := if d.getKind == ``Lean.Parser.Term.letIdDeclNoBinders then d[0][0] else d[0]
     unless d[2].getNumArgs == 0 do throwErrorAt d[2] "an assignment takes no type ascription"
     let v := d[4]
+    if lhs.isIdent then
+      if (cursorOf? ctx lhs.getId).isSome then
+        let x := lhs.getId
+        match unparen v with
+        | `($y:ident[$r]) =>
+          unless y.getId == x && isExclRange r do
+            throwErrorAt v "a cursor only narrows: assign it a part of itself, `{x} := {x}[a...<b]`"
+          return ← elabNarrow ctx it x (some r.raw[0]) (some r.raw[2])
+            (fun ctx' => elabSeq j ctx' rest k? exp? iterEnd)
+        | _ => throwErrorAt v "a cursor only narrows: assign it a part of itself, \
+            `{x} := {x}[a...<b]`, or use `{x}.advance k` or `{x}.truncate k`"
+      if let .str c b := lhs.getId then
+        if (b == "lo" || b == "hi") && (cursorOf? ctx c).isSome then
+          throwErrorAt lhs "the bounds of the cursor `{c}` change only by narrowing it"
     -- The last assignment of the loop's accumulator is the iteration's value.
     if last && iterEnd && lhs.isIdent then
       if let some l := j.loop? then
@@ -2513,6 +2734,11 @@ partial def elabSeq (j : DoJ) (ctx : Ctx) (items : List Syntax) (k? : Option (M 
     return (wrap (bp ++ bv) (.assign it p t a ka), kt)
   | ``Lean.Parser.Term.doExpr =>
     let e := it[0]
+    if let `($f:ident $n) := e then
+      if let .str x m := f.getId then
+        if (m == "advance" || m == "truncate") && (cursorOf? ctx x).isSome then
+          let (a?, b?) := if m == "advance" then (some n.raw, none) else (none, some n.raw)
+          return ← elabNarrow ctx it x a? b? (fun ctx' => elabSeq j ctx' rest k? exp? iterEnd)
     if valuePos then return ← elabE ctx e exp?
     if unitEnd then return ← elabE ctx e (some .unit)
     if isUnitLit (unparen e) then return ← elabSeq j ctx rest k? exp? iterEnd
@@ -4533,9 +4759,21 @@ the states `loops`. They are the `requires` clause, the `ensures` clause unless 
 `result`, and both together, each stated at every loop's state as `fun _ _ (acc, x, …, _) => …`
 with the components named after the variables. A `&mut` parameter `p` among `muts` is read as
 `p'`. -/
-def invCandidates (loops : Array (Array String)) (muts : Array String) (req? ens? : Option Syntax) :
-    TermElabM (Array Syntax) := do
+def invCandidates (loops : Array (Array String)) (muts : Array String) (req? ens? : Option Syntax)
+    (cursors : Array (String × String × String) := #[]) : TermElabM (Array Syntax) := do
   if loops.isEmpty then return #[]
+  -- The bounds of each cursor `x` over a slice parameter `s` that a loop carries:
+  -- `x.lo ≤ x.hi ∧ x.hi ≤ s.len`, or `x.lo ≤ s.len` when the loop does not change `x.hi`.
+  let cursorInv (ns : Array String) : TermElabM (Option Term) := do
+    let id (x : String) : Ident := mkIdent (Name.mkSimple x)
+    let mut out : Option Term := none
+    for (lo, hi, r) in cursors do
+      unless ns.contains lo || ns.contains hi do continue
+      let rl := mkIdent (lenParamName r.toName)
+      let c ← if ns.contains lo && ns.contains hi then `($(id lo) ≤ $(id hi) ∧ $(id hi) ≤ $rl)
+        else if ns.contains lo then `($(id lo) ≤ $rl) else `($(id hi) ≤ $rl)
+      out := some (← match out with | some o => `($o ∧ $c) | none => pure c)
+    return out
   let flags := ["returned", "returned value", "left the loop", "_"]
   let pat (ns : Array String) (prime : Bool) : TermElabM Term := do
     let ps : Array Term ← (ns.push "_").mapM fun x =>
@@ -4545,10 +4783,16 @@ def invCandidates (loops : Array (Array String)) (muts : Array String) (req? ens
   let alts (body : Syntax) (prime : Bool) : TermElabM Syntax := do
     let ts ← loops.mapM fun ns => do
       let p ← pat ns prime
-      `(Lean.Parser.Tactic.invariantDotAlt| · fun _ _ $p => $(⟨body⟩))
+      let body : Term ← match ← cursorInv ns with
+        | some c => if body.isMissing then pure c else `($c ∧ $(⟨body⟩))
+        | none => pure ⟨body⟩
+      `(Lean.Parser.Tactic.invariantDotAlt| · fun _ _ $p => $body)
     `(Lean.Parser.Tactic.invariantAlts| invariants $ts*)
   let ens? := ens?.filter fun e => (e.find? (·.getId == `result)).isNone
   let mut out := #[]
+  if !cursors.isEmpty then
+    if let some _ ← loops.findSomeM? cursorInv then
+      out := out.push (← alts .missing false)
   if let some r := req? then out := out.push (← alts r false)
   if let some e := ens? then out := out.push (← alts e true)
   if let (some r, some e) := (req?, ens?) then
@@ -4655,6 +4899,7 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
   if (← getEnv).contains declName then
     throwErrorAt nameStx "`{declName}` is already declared"
   flagRolesRef.set {}
+  cursorsRef.set #[]
   let (params, ret, body, req?) ← (elabHeaderBody stx).run' 0
   let ctx0 : Ctx := params.toList.reverse.map fun (x, t, _, _) => { name := x, ty := t }
   -- A generic definition takes the variables it uses.
@@ -5028,7 +5273,9 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
           let muts := params.filterMap fun (x, _, m, _) => if m == .mut then some x.toString else none
           let ens? ← ensuresStxRef.get
           let mut r := .error left
-          for alts in ← invCandidates loops muts req? ens? do
+          let paramNames := params.map fun (x, _, _, _) => x.toString
+          let cursors := (← cursorsRef.get).filter fun (_, _, r) => paramNames.contains r
+          for alts in ← invCandidates loops muts req? ens? cursors do
             if let .ok p ← attempt (Syntax.node .none `Millipede.Meta.mpAutoTac
                 #[Syntax.atom .none "mp_auto", mkNullNode, mkNullNode #[alts]]) then
               r := .ok p; break
