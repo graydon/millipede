@@ -12,7 +12,8 @@ A pass `Opt.Pass` rewrites Core terms and proves two laws for every oracle, envi
 trace. `safe` says that the input's obligations imply the result's, so a pass may drop
 obligations but never add one.
 
-The resource laws are not proved for each pass. `Pass.apply κ φ p` keeps a pass's result only when
+A pass runs only under the cost models that its `costOk` admits, which for most passes is every
+model. The resource laws are not proved for each pass. `Pass.apply κ φ p` keeps a pass's result only when
 its static step bounds and its stack bound are at most those of the input, which is decided at
 compile time like the budget check, and otherwise returns the input. Every applied pass therefore
 relates its output `q` to its input `p` by `Program.Sim κ φ q p`, which says that they have the
@@ -38,9 +39,13 @@ structure Pass where
     (run e).denote ω env w = e.denote ω env w
   safe : ∀ (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Γ t) (env : Env Γ) (w : World),
     e.safe ω env w → (run e).safe ω env w
+  /-- the cost models under which the pass runs -/
+  costOk : CostModel → Bool := fun _ => true
+  /-- the name of the switch that turns the pass on, which several passes may share -/
+  switch : String := name
 
 /-- The identity pass. -/
-def Pass.id : Pass := ⟨"id", fun e => e, fun _ _ _ _ _ _ => rfl, fun _ _ _ _ _ _ h => h⟩
+def Pass.id : Pass := ⟨"id", fun e => e, fun _ _ _ _ _ _ => rfl, fun _ _ _ _ _ _ h => h, fun _ => true, "id"⟩
 
 /-- The pass that runs `Q` after `P`. -/
 def Pass.comp (P Q : Pass) : Pass where
@@ -48,6 +53,8 @@ def Pass.comp (P Q : Pass) : Pass where
   run e := Q.run (P.run e)
   denote ω _ _ e env w := (Q.denote ω _ env w).trans (P.denote ω e env w)
   safe ω _ _ e env w h := Q.safe ω _ env w (P.safe ω e env w h)
+  costOk κ := P.costOk κ && Q.costOk κ
+  switch := P.switch
 
 /-- `P` run `n + 1` times, for a rewrite that exposes another at a parent node. -/
 def Pass.iter (P : Pass) : Nat → Pass

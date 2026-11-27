@@ -15,8 +15,8 @@ the rest of the node runs with, is unchanged. `Exp.subst_steps` says that a subs
 exactly the steps of the original, because substitution keeps every construct and every place
 selector.
 
-Each of the four passes has this property, `strength` when a division costs at least another
-primitive. A program's step runs in a mode that depends on whether its tails are all the root
+Each pass has this property, `strength` when a division costs at least another primitive and
+`shortc` under the cost models that `scCostOk` admits, which are the only ones it runs under. A program's step runs in a mode that depends on whether its tails are all the root
 variable, and every pass keeps such a tail variable. So an applied pass, and the optimiser as a
 whole, gives a program each of whose reactor steps takes at most the steps of the source's
 (`Config.optimize_pathLe`).
@@ -616,16 +616,203 @@ theorem strengthPass_stepsOk (κ : CostModel) (hκ : κ.prim ≤ κ.div) : stren
 theorem inlinePass_stepsOk (κ : CostModel) : inlinePass.StepsOk κ :=
   Pass.bu_stepsOk (fun e => inlineRule_stepsLe κ e)
 
+/-! ## `shortc` -/
+
+section
+variable {Γ : List Ty}
+
+theorem atomW_bool_le (hb : Hb) : hb.atomW Ty.bool ≤ 1 := by
+  cases hb <;> simp [Hb.atomW]
+
+/-- The hypotheses on the bound term `b` of a short circuit: a run in any mode takes at most the
+steps of a run that copies its value, and a conditional and a literal take at most a `let`, a
+primitive and the steps of `b`. -/
+def ScLow (ω : Oracle) (κ : CostModel) {s : Ty} (b : Exp Γ s) : Prop :=
+  (∀ hb env w, (b.exec ω κ hb env w).steps ≤ (b.exec ω κ .copy env w).steps) ∧
+    ∀ env w, κ.ite + κ.atom + κ.word ≤ κ.let_ + κ.prim + (b.exec ω κ .copy env w).steps
+
+section
+variable (ω : Oracle) (κ : CostModel) {s : Ty} {b : Exp Γ s} (hl : ScLow ω κ b)
+  (h₁ : κ.ite ≤ κ.let_ + κ.prim)
+include hl h₁
+
+theorem scPrim?_steps {ps : List Ty} {r : Ty} {p : Prim ps r} {args : Args (s :: Γ) ps}
+    {h : Exp Γ r} (hh : scPrim? b p args = some h) (hb : Hb) (env : Env Γ) (w : World) :
+    (h.exec ω κ hb env w).steps ≤ κ.let_ + (b.exec ω κ .copy env w).steps + p.cost κ := by
+  have hw := Nat.mul_le_mul_right κ.word (atomW_bool_le hb)
+  unfold scPrim? at hh
+  split at hh
+  · simp only [Option.map_eq_some_iff] at hh
+    obtain ⟨ab, hab, rfl⟩ := hh
+    revert hl
+    refine scArgs?_elim hab (fun b _ ab => ScLow ω κ b →
+      ((Exp.ite ab.1 (.atom (.lit true)) ab.2).exec ω κ hb env w).steps ≤
+        κ.let_ + (b.exec ω κ .copy env w).steps + Prim.or.cost κ) ?_
+    intro b a a' ha hl
+    have := hl.1 hb env w
+    have := hl.2 env w
+    simp only [Exp.exec, Prim.cost]
+    split <;> dsimp only <;> omega
+  · simp only [Option.map_eq_some_iff] at hh
+    obtain ⟨ab, hab, rfl⟩ := hh
+    revert hl
+    refine scArgs?_elim hab (fun b _ ab => ScLow ω κ b →
+      ((Exp.ite ab.1 ab.2 (.atom (.lit false))).exec ω κ hb env w).steps ≤
+        κ.let_ + (b.exec ω κ .copy env w).steps + Prim.and.cost κ) ?_
+    intro b a a' ha hl
+    have := hl.1 hb env w
+    have := hl.2 env w
+    simp only [Exp.exec, Prim.cost]
+    split <;> dsimp only <;> omega
+  · cases hh
+
+theorem scBody_steps (hbw : ∀ env w, (b.denote ω env w).2 = w) {t : Ty} {e₂ : Exp (s :: Γ) t}
+    {e' : Exp Γ t} (he : scBody b e₂ = some e') (hb : Hb) (env : Env Γ) (w : World) :
+    (e'.exec ω κ hb env w).steps ≤ ((Exp.let_ b e₂).exec ω κ hb env w).steps := by
+  have hw := hbw env w
+  have hr : (Sub.under (none : Option (Atom Γ s))).Rel (.cons (b.denote ω env w).1 env) env :=
+    under_rel_none _ _
+  unfold scBody at he
+  split at he
+  · have := scPrim?_steps ω κ hl h₁ he hb env w
+    simp only [Exp.exec]
+    omega
+  · simp only [Option.bind_eq_some_iff, Option.map_eq_some_iff] at he
+    obtain ⟨h, hh, k', hk, rfl⟩ := he
+    have := scPrim?_steps ω κ hl h₁ hh .copy env w
+    simp only [Exp.exec, Exp.exec_val, Exp.exec_world, scPrim?_denote ω hh hbw]
+    rw [Exp.subst_steps ω κ _ _ _ (Sub.skip_inj _ _) hk _ _ _ (Sub.skip_rel _ (b.denote ω env w).1 _), hw,
+      Exp.exec_steps_up ω κ _ hb.up]
+    omega
+  · split at he
+    · rename_i c' k' hc' hk
+      have hcd := Atom.subst_denote hc' hr
+      split at he <;> cases he
+      all_goals
+        rename_i hx
+        simp only [Exp.exec, Exp.exec_val, Exp.exec_world, hcd]
+        rw [Exp.subst_steps ω κ _ _ _ (Sub.skip_inj _ _) hk _ _ _ (Sub.skip_rel _ (b.denote ω env w).1 _),
+          Exp.exec_steps_up ω κ _ hb.up]
+        simp only [hw]
+        split <;> (try simp only [Hb.up]) <;>
+          (try rw [Exp.subst_steps ω κ _ _ _ under_inj_none hx _ _ _ hr]) <;>
+          (try rw [Exp.subst_denote ω _ _ _ under_inj_none hx _ _ hr]) <;> omega
+    · cases he
+  · split at he
+    · rename_i c' hc'
+      have hcd := Atom.subst_denote hc' hr
+      split at he <;> cases he
+      all_goals
+        rename_i hx
+        simp only [Exp.exec, Exp.exec_val, Exp.exec_world, hcd, hw]
+        split <;> (try rw [Exp.subst_steps ω κ _ _ _ under_inj_none hx _ _ _ hr]) <;>
+          (try rw [Exp.exec_steps_up ω κ _ hb]) <;> dsimp only <;> omega
+    · cases he
+  · cases he
+
+end
+
+theorem scOp_mkOk {t : Ty} (e : Exp Γ t) (h : e.scOp = true) : e.mkOk = true := by
+  induction e <;> simp only [Exp.scOp, Bool.and_eq_true, Bool.or_eq_true, reduceCtorEq] at h <;>
+    simp only [Exp.mkOk, Bool.and_eq_true]
+  case let_ ih₁ ih₂ => exact ih₂ h.2
+  case ite e₁ e₂ ih₁ ih₂ =>
+    exact ⟨h.1.elim (fun h => by cases e₁ <;> simp_all [Exp.isAtom, Exp.mkOk]) ih₁,
+      h.2.elim (fun h => by cases e₂ <;> simp_all [Exp.isAtom, Exp.mkOk]) ih₂⟩
+
+/-- A run of a term that `Exp.scOp` admits takes at least a primitive's steps or a conditional's
+and an atom's. -/
+theorem scOp_steps (ω : Oracle) (κ : CostModel) (hd : κ.prim ≤ κ.div) {t : Ty} (e : Exp Γ t)
+    (h : e.scOp = true) : ∀ env w, min κ.prim (κ.ite + κ.atom) ≤ (e.exec ω κ .copy env w).steps := by
+  induction e <;> intro env w <;>
+    simp only [Exp.scOp, Bool.and_eq_true, Bool.or_eq_true, reduceCtorEq] at h
+  case prim p args => simp only [Exp.exec]; cases p <;> simp [Prim.cost] <;> omega
+  case let_ e₁ e₂ ih₁ ih₂ =>
+    have := ih₂ h.2 (.cons (e₁.exec ω κ .copy env w).val env) (e₁.exec ω κ .copy env w).world
+    simp only [Exp.exec, Hb.up]; omega
+  case ite c e₁ e₂ ih₁ ih₂ =>
+    simp only [Exp.exec]
+    split
+    · rcases h.1 with h₁ | h₁
+      · cases e₁ <;> simp_all [Exp.isAtom, Exp.exec] <;> omega
+      · have := ih₁ h₁ env w; dsimp only; omega
+    · rcases h.2 with h₂ | h₂
+      · cases e₂ <;> simp_all [Exp.isAtom, Exp.exec] <;> omega
+      · have := ih₂ h₂ env w; dsimp only; omega
+
+/-- `shortc` never adds steps under a cost model that `scCostOk` admits. -/
+theorem scRule_stepsLe (κ : CostModel) (hκ : scCostOk κ = true) {t : Ty} (e : Exp Γ t) :
+    (scRule e).StepsLe κ e := by
+  simp only [scCostOk, Bool.and_eq_true, decide_eq_true_eq] at hκ
+  obtain ⟨⟨⟨hd, h₁⟩, h₂⟩, h₃⟩ := hκ
+  intro ω hb env w
+  unfold scRule; split
+  · rename_i e₁ e₂
+    split
+    · rename_i ho
+      cases h : scBody e₁ e₂ with
+      | none => exact Nat.le_refl _
+      | some e' =>
+        refine scBody_steps ω κ ⟨fun hb env w => ?_, fun env w => ?_⟩ h₁ (e₁.scOp_world ω ho) h hb
+          env w
+        · exact e₁.exec_steps_le_copy ω κ hb (fun _ => scOp_mkOk e₁ ho) env w
+        · have := scOp_steps ω κ hd e₁ ho env w
+          omega
+    · exact Nat.le_refl _
+  · exact Nat.le_refl _
+
+theorem scBody_tailVar {s t : Ty} {b : Exp Γ s} {e₂ : Exp (s :: Γ) t} {e' : Exp Γ t}
+    (he : scBody b e₂ = some e') (x : Nat) (ht : e₂.tailVar (x + 1) = true) :
+    e'.tailVar x = true := by
+  have hσ := Sub.TailTo.lift (Sub.under_tailTo (Γ := Γ) (s := s) none x)
+  unfold scBody at he
+  split at he
+  · simp [Exp.tailVar] at ht
+  · simp only [Option.bind_eq_some_iff, Option.map_eq_some_iff] at he
+    obtain ⟨h, hh, k', hk, rfl⟩ := he
+    simp only [Exp.tailVar] at ht ⊢; exact Exp.subst_tailVar _ _ _ _ _ (hσ _) hk ht
+  · split at he
+    · rename_i c' k' hc hk
+      split at he <;> cases he <;> (simp only [Exp.tailVar] at ht ⊢; exact Exp.subst_tailVar _ _ _ _ _ (hσ _) hk ht)
+    · cases he
+  · split at he
+    · split at he <;> cases he <;> rename_i hsub <;>
+        simp only [Exp.tailVar, Bool.and_eq_true] at ht ⊢ <;>
+        exact ⟨by first | exact Exp.subst_tailVar _ _ _ _ _ (Sub.under_tailTo none x) hsub ht.1 | exact ht.1,
+          by first | exact Exp.subst_tailVar _ _ _ _ _ (Sub.under_tailTo none x) hsub ht.2 | exact ht.2⟩
+    · cases he
+  · cases he
+
+theorem scPass_keepsTail : scPass.KeepsTail := by
+  refine Pass.iter_keepsTail (Pass.bu_keepsTail ?_) 1
+  intro Γ t e x hx
+  show (scRule e).tailVar x = true
+  unfold scRule; split
+  · rename_i e₁ e₂
+    split
+    · cases h : scBody e₁ e₂ with
+      | none => exact hx
+      | some e' => exact scBody_tailVar h x hx
+    · exact hx
+  · exact hx
+
+theorem scPass_stepsOk (κ : CostModel) (hκ : scCostOk κ = true) : scPass.StepsOk κ :=
+  Pass.iter_stepsOk (Pass.bu_stepsOk (fun e => scRule_stepsLe κ hκ e)) 1
+
+end
+
 /-- Every registered pass never adds steps and keeps tail variables, when a division costs at
 least another primitive. -/
-theorem registry_pathOk (κ : CostModel) (hκ : κ.prim ≤ κ.div) : ∀ P ∈ registry, P.PathOk κ := by
-  intro P hP
+theorem registry_pathOk (κ : CostModel) (hκ : κ.prim ≤ κ.div) :
+    ∀ P ∈ registry, P.costOk κ = true → P.PathOk κ := by
+  intro P hP hc
   simp only [registry, List.mem_cons, List.not_mem_nil, or_false] at hP
-  rcases hP with rfl | rfl | rfl | rfl
+  rcases hP with rfl | rfl | rfl | rfl | rfl
   · exact ⟨inlinePass_stepsOk κ, inlinePass_keepsTail⟩
   · exact ⟨foldPass_stepsOk κ, foldPass_keepsTail⟩
   · exact ⟨dcePass_stepsOk κ, dcePass_keepsTail⟩
   · exact ⟨strengthPass_stepsOk κ hκ, strengthPass_keepsTail⟩
+  · exact ⟨scPass_stepsOk κ hc, scPass_keepsTail⟩
 
 /-- The optimised program's reactor steps take at most the source's steps, when a division costs
 at least another primitive. -/
@@ -633,6 +820,8 @@ theorem Config.optimize_pathLe (o : Config) (κ : CostModel) (φ : FrameModel) (
     (p : Program) : (o.optimize κ φ p).PathLe κ p := by
   unfold Config.optimize; split
   · exact Program.PathLe.refl κ p
-  · exact rounds_pathLe κ φ _ (fun P hP => registry_pathOk κ hκ P (List.mem_filter.mp hP).1) _ p
+  · refine rounds_pathLe κ φ _ (fun P hP => ?_) _ p
+    obtain ⟨hP, hc⟩ := List.mem_filter.mp hP
+    exact registry_pathOk κ hκ P (List.mem_filter.mp hP).1 hc
 
 end Millipede.Opt

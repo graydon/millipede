@@ -43,15 +43,24 @@ structure PassT where
 /-- The registry of passes with their table forms. -/
 def registryT : List PassT :=
   [⟨inlinePass, .inline, fun _ => rfl⟩, ⟨foldPass, .fold, fun _ => rfl⟩,
-   ⟨dcePass, .sweeps [dceSweep], fun _ => rfl⟩, ⟨strengthPass, .sweeps [strengthSweep], fun _ => rfl⟩]
+   ⟨dcePass, .sweeps [dceSweep], fun _ => rfl⟩, ⟨strengthPass, .sweeps [strengthSweep], fun _ => rfl⟩,
+   ⟨scPass, .sweeps [scSweep, scSweep], fun _ => rfl⟩]
 
 theorem registryT_pass : registryT.map (·.pass) = registry := rfl
 
 /-- The passes of a configuration with their table forms. -/
-def Config.passesT (o : Config) : List PassT := registryT.filter (o.on.contains ·.pass.name)
+def Config.passesT (o : Config) : List PassT := registryT.filter (o.on.contains ·.pass.switch)
+
+/-- The passes of a configuration that run under `κ`, with their table forms. -/
+def Config.passesTAt (o : Config) (κ : CostModel) : List PassT := o.passesT.filter (·.pass.costOk κ)
 
 theorem Config.passesT_map (o : Config) : o.passesT.map (·.pass) = o.passes := by
   simp only [Config.passesT, Config.passes, ← registryT_pass, List.filter_map]
+  rfl
+
+theorem Config.passesTAt_map (o : Config) (κ : CostModel) :
+    (o.passesTAt κ).map (·.pass) = o.passesAt κ := by
+  simp only [Config.passesTAt, Config.passesAt, ← o.passesT_map, List.filter_map]
   rfl
 
 /-! ## A program after `inline` -/
@@ -374,7 +383,7 @@ table once while the program stays in a table. -/
 def Config.optimizeT (o : Config) (κ : CostModel) (φ : FrameModel) (p : Program) (T : FnTable)
     (h : p.Coh T) (hd : T.Distinct) : OptSt κ φ :=
   if o.passes.isEmpty then OptSt.start κ φ p T h hd
-  else OptSt.rounds o.passesT o.rounds (OptSt.start κ φ p T h hd)
+  else OptSt.rounds (o.passesTAt κ) o.rounds (OptSt.start κ φ p T h hd)
 
 theorem Config.optimizeT_prog (o : Config) (κ : CostModel) (φ : FrameModel) (p : Program)
     (T : FnTable) (h : p.Coh T) (hd : T.Distinct) :
@@ -382,6 +391,6 @@ theorem Config.optimizeT_prog (o : Config) (κ : CostModel) (φ : FrameModel) (p
   unfold Config.optimizeT Config.optimize
   split
   · exact OptSt.start_prog κ φ p T h hd
-  · rw [OptSt.rounds_prog, OptSt.start_prog, Config.passesT_map]
+  · rw [OptSt.rounds_prog, OptSt.start_prog, Config.passesTAt_map]
 
 end Millipede.Opt

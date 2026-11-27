@@ -341,4 +341,117 @@ theorem Exp.tailVar_mapCalls (g : BodyMap) {Γ : List Ty} {t : Ty} (e : Exp Γ t
   induction e <;> intro x <;> simp only [Exp.mapCalls, Exp.tailVar, *]
   all_goals rename_i a; cases a <;> rfl
 
+/-! ## The rule of `shortc` reads no body -/
+
+theorem scArgs?_mapCalls (g : BodyMap) {Γ : List Ty} {s : Ty} (b : Exp Γ s)
+    (args : Args (s :: Γ) [.bool, .bool]) :
+    scArgs? (b.mapCalls g) args = (scArgs? b args).map fun ab => (ab.1, ab.2.mapCalls g) := by
+  rcases args with _ | ⟨a, _ | ⟨y, _ | _⟩⟩
+  cases y with
+  | lit => rfl
+  | var m =>
+    cases m with
+    | there => rfl
+    | here => simp only [scArgs?, Option.map_map]; rfl
+
+theorem scPrim?_mapCalls (g : BodyMap) {Γ ps : List Ty} {s r : Ty} (b : Exp Γ s) (p : Prim ps r)
+    (args : Args (s :: Γ) ps) :
+    scPrim? (b.mapCalls g) p args = (scPrim? b p args).map (·.mapCalls g) := by
+  cases p <;> simp only [scPrim?, scArgs?_mapCalls, Option.map_map] <;> rfl
+
+theorem scBody_mapCalls (g : BodyMap) {Γ : List Ty} {s t : Ty} (b : Exp Γ s) (e₂ : Exp (s :: Γ) t) :
+    scBody (b.mapCalls g) (e₂.mapCalls g) = (scBody b e₂).map (·.mapCalls g) := by
+  cases e₂ <;> try rfl
+  case prim args p => exact scPrim?_mapCalls g b p args
+  case let_ e k =>
+    cases e <;> try rfl
+    case prim args p =>
+      simp only [Exp.mapCalls, scBody, scPrim?_mapCalls, Exp.subst_mapCalls]
+      cases scPrim? b p args <;> cases k.subst _ <;> simp [Option.bind, Option.map, Exp.mapCalls]
+    case ite c x f =>
+      simp only [Exp.mapCalls, scBody, Exp.subst_mapCalls]
+      cases c.subst _ <;> cases k.subst _ <;> try rfl
+      cases x.subst _ <;> cases f.subst _ <;> rfl
+  case ite c x f =>
+    simp only [Exp.mapCalls, scBody, Exp.subst_mapCalls]
+    cases c.subst _ <;> try rfl
+    cases x.subst _ <;> cases f.subst _ <;> rfl
+
+theorem Exp.isAtom_mapCalls (g : BodyMap) {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
+    (e.mapCalls g).isAtom = e.isAtom := by
+  induction e <;> rfl
+
+theorem Exp.scOp_mapCalls (g : BodyMap) {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
+    (e.mapCalls g).scOp = e.scOp := by
+  induction e <;> simp only [Exp.mapCalls, Exp.scOp, Exp.isAtom_mapCalls, *]
+
+theorem Exp.scOp_calls {Γ : List Ty} {t : Ty} (e : Exp Γ t) (h : e.scOp = true) : e.calls = [] := by
+  induction e <;> simp only [Exp.scOp, Bool.and_eq_true, Bool.or_eq_true, reduceCtorEq] at h <;>
+    simp only [Exp.calls, List.append_eq_nil_iff]
+  case let_ ih₁ ih₂ => exact ⟨ih₁ h.1, ih₂ h.2⟩
+  case ite e₁ e₂ ih₁ ih₂ =>
+    exact ⟨h.1.elim (fun h => by cases e₁ <;> simp_all [Exp.isAtom, Exp.calls]) ih₁,
+      h.2.elim (fun h => by cases e₂ <;> simp_all [Exp.isAtom, Exp.calls]) ih₂⟩
+
+theorem scRule_mapCalls (g : BodyMap) {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
+    scRule (e.mapCalls g) = (scRule e).mapCalls g := by
+  cases e <;> try rfl
+  rename_i e₁ e₂
+  simp only [Exp.mapCalls, scRule, Exp.scOp_mapCalls, scBody_mapCalls]
+  split
+  · cases scBody e₁ e₂ <;> rfl
+  · rfl
+
+theorem scPrim?_calls {Γ ps : List Ty} {s r : Ty} {b : Exp Γ s} {p : Prim ps r}
+    {args : Args (s :: Γ) ps} {h : Exp Γ r} (hh : scPrim? b p args = some h) :
+    ∀ f ∈ h.calls, f ∈ b.calls := by
+  unfold scPrim? at hh
+  split at hh
+  · simp only [Option.map_eq_some_iff] at hh
+    obtain ⟨ab, hab, rfl⟩ := hh
+    exact scArgs?_elim hab (fun b _ ab => ∀ f ∈ (Exp.ite ab.1 (.atom (.lit true)) ab.2).calls,
+      f ∈ b.calls) (fun _ _ _ _ => by simp [Exp.calls])
+  · simp only [Option.map_eq_some_iff] at hh
+    obtain ⟨ab, hab, rfl⟩ := hh
+    exact scArgs?_elim hab (fun b _ ab => ∀ f ∈ (Exp.ite ab.1 ab.2 (.atom (.lit false))).calls,
+      f ∈ b.calls) (fun _ _ _ _ => by simp [Exp.calls])
+  · cases hh
+
+theorem scBody_calls {Γ : List Ty} {s t : Ty} {b : Exp Γ s} (hb : b.calls = []) {e₂ : Exp (s :: Γ) t}
+    {e' : Exp Γ t} (he : scBody b e₂ = some e') : ∀ f ∈ e'.calls, f ∈ e₂.calls := by
+  intro f hf
+  unfold scBody at he
+  split at he
+  · have := scPrim?_calls he f hf; simp [hb] at this
+  · simp only [Option.bind_eq_some_iff, Option.map_eq_some_iff] at he
+    obtain ⟨h, hh, k', hk, rfl⟩ := he
+    simp only [Exp.calls, List.mem_append, Exp.calls_subst _ _ hk] at hf ⊢
+    rcases hf with hf | hf
+    · have := scPrim?_calls hh f hf; simp [hb] at this
+    · exact .inr hf
+  · split at he
+    · rename_i c' k' hc hk
+      split at he <;> cases he <;> rename_i hsub <;>
+        simp_all [Exp.calls, Exp.calls_subst _ _ hk, Exp.calls_subst _ _ hsub]
+    · cases he
+  · split at he
+    · split at he <;> cases he <;> rename_i hsub <;>
+        simp_all [Exp.calls, Exp.calls_subst _ _ hsub]
+    · cases he
+  · cases he
+
+theorem scRule_keeps : KeepsCalls scRule := by
+  intro Γ t e f hf
+  cases e <;> try exact hf
+  rename_i e₁ e₂
+  simp only [scRule] at hf
+  split at hf
+  · rename_i ho
+    cases h : scBody e₁ e₂ with
+    | none => simpa [h] using hf
+    | some e' =>
+      simp only [h, Option.getD_some] at hf
+      simpa [Exp.calls] using .inr (scBody_calls (e₁.scOp_calls ho) h f hf)
+  · exact hf
+
 end Millipede

@@ -64,6 +64,7 @@ public import Tests.A64SelectLoops
 public import Tests.LoopSafe
 public import Tests.Opt
 public import Tests.OptRef
+public import Tests.ShortC
 public import Tests.RegAlloc
 public import Tests.Branch
 public import Tests.Ring

@@ -218,6 +218,10 @@ def strengthSweep : Sweep :=
   ⟨strengthRule, fun _ => strengthRule, fun _ => strengthRule_keeps,
     fun _ _ _ x _ => strengthRule_mapCalls _ x⟩
 
+/-- The sweep of `shortc`, of which `scPass` makes two. -/
+def scSweep : Sweep :=
+  ⟨scRule, fun _ => scRule, fun _ => scRule_keeps, fun _ _ _ x _ => scRule_mapCalls _ x⟩
+
 /-- The sweep of `dce`. -/
 def dceSweep : Sweep := ⟨dceRule, dceRuleN, dceRuleN_keeps, fun w _ _ x hw => dceRule_mapCalls _ w x hw⟩
 

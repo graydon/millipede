@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Opt.Rules
+public import Millipede.Opt.ShortC
 
 @[expose] public section
 
@@ -9,9 +9,9 @@ public import Millipede.Opt.Rules
 
 `Config` has one switch per pass, all on by default, and the number of rounds for which the list
 of passes is repeated, so that a later round folds what an earlier one exposed, such as a constant
-that inlining produced. `Config.optimize κ φ p` runs the enabled passes, each applied under the
-resource guard. With every switch off it returns `p` itself, so `Config.none` gives the
-unoptimised compiler.
+that inlining produced. The pass `shortc` shares the switch of `strength`. `Config.optimize κ φ p`
+runs the enabled passes that admit `κ`, each applied under the resource guard. With every switch
+off it returns `p` itself, so `Config.none` gives the unoptimised compiler.
 
 `Config.parse` reads the option string of the drivers, from `MP_OPT` or `mpc --opt`. It is `all`,
 `none`, or a comma-separated list of pass names, each optionally prefixed with `-`. Names alone
@@ -29,10 +29,10 @@ structure Config where
 deriving Repr, BEq
 
 /-- The registered passes, in the order they run within a round. -/
-def registry : List Pass := [inlinePass, foldPass, dcePass, strengthPass]
+def registry : List Pass := [inlinePass, foldPass, dcePass, strengthPass, scPass]
 
-/-- The names of the registered passes. -/
-def names : List String := registry.map (·.name)
+/-- The names of the switches of the registered passes. -/
+def names : List String := (registry.map (·.switch)).eraseDups
 
 /-- Every pass on. -/
 def Config.all : Config := { on := names }
@@ -41,12 +41,15 @@ def Config.all : Config := { on := names }
 def Config.none : Config := { on := [] }
 
 /-- The enabled passes, in registry order. -/
-def Config.passes (o : Config) : List Pass := registry.filter (o.on.contains ·.name)
+def Config.passes (o : Config) : List Pass := registry.filter (o.on.contains ·.switch)
 
-/-- The optimiser, which runs the enabled passes `o.rounds` times at cost model `κ` and frame model
-`φ`, each under the resource guard. -/
+/-- The enabled passes that run under cost model `κ`. -/
+def Config.passesAt (o : Config) (κ : CostModel) : List Pass := o.passes.filter (·.costOk κ)
+
+/-- The optimiser, which runs the enabled passes that `κ` admits `o.rounds` times at cost model `κ`
+and frame model `φ`, each under the resource guard. -/
 def Config.optimize (o : Config) (κ : CostModel) (φ : FrameModel) (p : Program) : Program :=
-  if o.passes.isEmpty then p else Opt.rounds κ φ o.passes o.rounds p
+  if o.passes.isEmpty then p else Opt.rounds κ φ (o.passesAt κ) o.rounds p
 
 /-- The optimised program is an optimisation of the source. -/
 theorem Config.optimize_sim (o : Config) (κ : CostModel) (φ : FrameModel) (p : Program) :

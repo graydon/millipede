@@ -70,6 +70,7 @@ public import Millipede.Opt.Subst
 public import Millipede.Opt.Rewrite
 public import Millipede.Opt.RefSite
 public import Millipede.Opt.Rules
+public import Millipede.Opt.ShortC
 public import Millipede.Top.Compile
 public import Millipede.Top.Sound
 public import Millipede.Top.Examples
