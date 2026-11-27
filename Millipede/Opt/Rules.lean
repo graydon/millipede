@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Opt.Rewrite
+public import Millipede.Opt.RefSite
 
 @[expose] public section
 
@@ -15,7 +15,10 @@ passes are the following:
 
 * `inline` replaces a call `f(as)` whose body reads its parameters only as atoms, and so never
   writes one, by the body with the arguments substituted and then folded, when that needs no more
-  frame slots than the call and the body passes `Exp.mkOk`.
+  frame slots than the call and the body passes `Exp.mkOk`. It replaces a call with one `&mut`
+  argument and owned others by a mutable borrow of the argument's place, whose body is the
+  callee's body with its parameters substituted, when that needs no more frame slots than the
+  call.
 * `fold` replaces `let x := v; k`, where `v` is a constant that can be evaluated now, by `k` with
   `x` replaced by the literal. It replaces an `if` on a literal by the branch taken, and a `match`
   or `case` on a literal by the arm taken with the payload substituted. A node whose substitution
@@ -336,9 +339,61 @@ abbrev INL_NODES : Nat := 256
 /-- Whether the body `b`, inlined for a call of `body` with parameters `ps` and result `r`, is
 admitted by its frame slots: it needs no more than the call's arguments and result, or no more than
 the callee's frame, which the call no longer pushes, and then it has at most `INL_NODES` nodes. -/
-def inlFits {Γ ps : List Ty} {r : Ty} (b : Exp Γ r) (body : Exp ps r) : Bool :=
+def inlFits {Γ ps : List Ty} {r r' : Ty} (b : Exp Γ r') (body : Exp ps r) : Bool :=
   decide (b.slotWords ≤ r.words + ctxWords ps) ||
     (decide (b.slotWords ≤ calleeWords body) && decide (b.nodes ≤ INL_NODES))
+
+/-- A borrow's place and body, of the borrowed type `t`, whose body hands back a pair of the result
+`r` and the final value of the binder. -/
+abbrev RefBody (Γ : List Ty) (r : Ty) := (t : Ty) × Place Γ t × Exp (t :: Γ) (.pair r t)
+
+/-- The mutable borrow of a `RefBody` with the continuation `k`. -/
+def RefBody.borrow {Γ : List Ty} {r u : Ty} : RefBody Γ r → Exp (r :: Γ) u → Exp Γ u
+  | ⟨_, p, b⟩, k => .borrowMut p b k
+
+/-- The borrow that replaces a call with one `&mut` argument and owned others, when the callee's
+body has its parameters substituted, its tail constructors replaced by `Exp.retail`, and
+`inlFits` admits the result. -/
+def refBody {Γ ps os : List Ty} {r : Ty} (body : Exp ps (.pair r (.tup os))) (args : RArgs Γ ps os) :
+    Option (RefBody Γ r) :=
+  args.oneMut?.bind fun om => (body.subst om.σ).bind fun b =>
+    (b.retail (congrArg (fun os => Ty.pair r (Ty.tup os)) om.hos)).bind fun b' =>
+      if inlFits b' body then some ⟨om.t, om.p, b'⟩ else none
+
+theorem refBody_denote (ω : Oracle) {Γ ps os : List Ty} {r u : Ty} {body : Exp ps (.pair r (.tup os))}
+    {args : RArgs Γ ps os} {rb : RefBody Γ r} (h : refBody body args = some rb) (n : String)
+    (req : Env ps → Prop) (k : Exp (r :: Γ) u) (env : Env Γ) (w : World) :
+    (rb.borrow k).denote ω env w = (Exp.callRef n req body args k).denote ω env w := by
+  simp only [refBody, Option.bind_eq_some_iff] at h
+  obtain ⟨om, hom, b, hb, b', hb', h⟩ := h
+  split at h
+  · cases h
+    have g := args.oneMut?_good om hom
+    obtain ⟨t, hos, p, σ⟩ := om
+    subst hos
+    simp only [RefBody.borrow, Exp.denote]
+    rw [Exp.retail_denote ω b _ hb', Exp.subst_denote ω body σ b g.inj hb _ _ (g.rel env), g.back]
+    rfl
+  · cases h
+
+theorem refBody_safe (ω : Oracle) {Γ ps os : List Ty} {r u : Ty} {body : Exp ps (.pair r (.tup os))}
+    {args : RArgs Γ ps os} {rb : RefBody Γ r} (h : refBody body args = some rb) (n : String)
+    (req : Env ps → Prop) (k : Exp (r :: Γ) u) (env : Env Γ) (w : World)
+    (hs : (Exp.callRef n req body args k).safe ω env w) : (rb.borrow k).safe ω env w := by
+  simp only [refBody, Option.bind_eq_some_iff] at h
+  obtain ⟨om, hom, b, hb, b', hb', h⟩ := h
+  split at h
+  · cases h
+    have g := args.oneMut?_good om hom
+    obtain ⟨t, hos, p, σ⟩ := om
+    subst hos
+    obtain ⟨ho, hr, hbs, hk⟩ := hs
+    simp only [RefBody.borrow, Exp.safe]
+    rw [Exp.retail_denote ω b _ hb', Exp.subst_denote ω body σ b g.inj hb _ _ (g.rel env)]
+    refine ⟨g.ok env ho, Exp.retail_safe ω b _ hb' _ _ ?_, ?_⟩
+    · exact Exp.subst_safe ω body σ b g.inj hb _ _ (g.rel env) w (hbs _ w hr)
+    · rw [g.back] at hk; simpa only [untupV, cast_eq] using hk
+  · cases h
 
 /-- The `inline` rule at one node, which gives the callee's body with the arguments substituted
 and folded. It applies when that succeeds and `inlFits` admits the result. The rule only proposes,
@@ -354,6 +409,10 @@ def inlineRule : {Γ : List Ty} → {t : Ty} → Exp Γ t → Exp Γ t
       if inlFits b' body && body.mkOk then b'
       else .call n body args
     | none => .call n body args
+  | _, _, .callRef n req body args k =>
+    match refBody body args with
+    | some rb => rb.borrow k
+    | none => .callRef n req body args k
   | _, _, e => e
 
 /-- Inlining. -/
@@ -371,6 +430,9 @@ def inlinePass : Pass := Pass.bu {
         · rw [foldPass.denote]; simp only [Exp.denote]
           exact Exp.subst_denote ω body _ _ (Sub.args_inj args) h _ _ (Sub.args_rel args env) w
         · rfl
+    · split
+      · rename_i h; exact refBody_denote ω h _ _ _ env w
+      · rfl
     · rfl
   safe := fun ω _ _ e env w hs => by
     revert hs; unfold inlineRule; split
@@ -383,6 +445,9 @@ def inlinePass : Pass := Pass.bu {
         · intro hs; apply foldPass.safe
           exact Exp.subst_safe ω body _ _ (Sub.args_inj args) h _ _ (Sub.args_rel args env) w hs
         · exact id
+    · split
+      · rename_i h; exact refBody_safe ω h _ _ _ env w
+      · exact id
     · exact id }
 
 /-! ## Strength reduction -/

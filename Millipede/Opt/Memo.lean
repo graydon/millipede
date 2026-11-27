@@ -186,11 +186,13 @@ end
 /-- A replacement for call nodes. -/
 abbrev CallMap := ∀ {Γ ps : List Ty} {r : Ty}, String → Exp ps r → Args Γ ps → Exp Γ r
 
-/-- A replacement for the bodies of calls with references. -/
-abbrev RefMap := ∀ {ps : List Ty} {r : Ty}, String → Exp ps r → Exp ps r
+/-- A replacement for call nodes with references, given the continuation already rebuilt. -/
+abbrev RefMap := ∀ {Γ ps os : List Ty} {r u : Ty}, String → (Env ps → Prop) →
+  Exp ps (.pair r (.tup os)) → RArgs Γ ps os → Exp (r :: Γ) u → Exp Γ u
 
-/-- Replaces each call node `.call n b args` by `gc n b args` and the body `b` of each call with
-references by `gr n b`, without entering bodies. -/
+/-- Replaces each call node `.call n b args` by `gc n b args` and each call with references
+`.callRef n req b args k` by `gr n req b args k'`, where `k'` is `k` rebuilt, without entering
+bodies. -/
 def Exp.replCalls (gc : CallMap) (gr : RefMap) : {Γ : List Ty} → {t : Ty} → Exp Γ t → Exp Γ t
   | _, _, .atom a => .atom a
   | _, _, .let_ e₁ e₂ => .let_ (e₁.replCalls gc gr) (e₂.replCalls gc gr)
@@ -210,13 +212,14 @@ def Exp.replCalls (gc : CallMap) (gr : RefMap) : {Γ : List Ty} → {t : Ty} →
   | _, _, .take (dflt := _) p i k => .take p i (k.replCalls gc gr)
   | _, _, .borrowShr p b k => .borrowShr p (b.replCalls gc gr) (k.replCalls gc gr)
   | _, _, .borrowMut p b k => .borrowMut p (b.replCalls gc gr) (k.replCalls gc gr)
-  | _, _, .callRef n req b args k => .callRef n req (gr n b) args (k.replCalls gc gr)
+  | _, _, .callRef n req b args k => gr n req b args (k.replCalls gc gr)
   | _, _, .guard g => .guard g
   | _, _, .loop n cs init c b k =>
     .loop n cs init (c.replCalls gc gr) (b.replCalls gc gr) (k.replCalls gc gr)
 
 theorem Exp.mapCalls_eq_repl (g : BodyMap) {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
-    e.mapCalls g = e.replCalls (fun n b args => .call n (g b) args) (fun _ b => g b) := by
+    e.mapCalls g = e.replCalls (fun n b args => .call n (g b) args)
+      (fun n req b args k => .callRef n req (g b) args k) := by
   induction e <;> simp only [Exp.mapCalls, Exp.replCalls, *]
 
 /-- A term built to be `spec`, with a flag that, when set, says that the term is in `T`. -/
@@ -235,12 +238,34 @@ theorem Exp.InT.two {T : FnTable} {Γ Γ₁ Γ₂ : List Ty} {t t₁ t₂ : Ty} 
   rw [h, List.mem_append] at hf
   exact hf.elim (ha f) (hb f)
 
+/-- A call with references rebuilt from its rebuilt body and continuation. -/
+def Built.callRef {T : FnTable} {Γ ps os : List Ty} {r u : Ty} (n : String) (req : Env ps → Prop)
+    {b : Exp ps (.pair r (.tup os))} (args : RArgs Γ ps os) {k : Exp (r :: Γ) u}
+    (a : {p : Exp ps (.pair r (.tup os)) × Bool //
+      p.1 = b ∧ (p.2 = true → T.get? n = some ⟨n, ps, .pair r (.tup os), p.1⟩)})
+    (c : Built T k) : Built T (.callRef n req b args k) :=
+  ⟨(.callRef n req a.1.1 args c.1.1, a.1.2 && c.1.2), by rw [a.2.1, c.2.1], fun hk => by
+    simp only [Bool.and_eq_true] at hk
+    intro f hf
+    simp only [Exp.calls, List.mem_cons] at hf
+    rcases hf with rfl | hf
+    · exact a.2.2 hk.1
+    · exact c.2.2 hk.2 f hf⟩
+
+/-- A mutable borrow rebuilt from its rebuilt body and continuation. -/
+def Built.borrowMut {T : FnTable} {Γ : List Ty} {t u v : Ty} (p : Place Γ t)
+    {b : Exp (t :: Γ) (.pair u t)} {k : Exp (u :: Γ) v} (a : Built T b) (c : Built T k) :
+    Built T (.borrowMut p b k) :=
+  ⟨(.borrowMut p a.1.1 c.1.1, a.1.2 && c.1.2), by rw [a.2.1, c.2.1], fun hk => by
+    simp only [Bool.and_eq_true] at hk; exact Exp.InT.two rfl (a.2.2 hk.1) (c.2.2 hk.2)⟩
+
 section
 variable (T : FnTable) (P : FnDef → Prop) (gc : CallMap) (gr : RefMap)
   (hc : ∀ {Γ ps : List Ty} {r : Ty} (n : String) (b : Exp ps r) (args : Args Γ ps),
     P ⟨n, ps, r, b⟩ → Built T (gc n b args))
-  (hr : ∀ {ps : List Ty} {r : Ty} (n : String) (b : Exp ps r), P ⟨n, ps, r, b⟩ →
-    {p : Exp ps r × Bool // p.1 = gr n b ∧ (p.2 = true → T.get? n = some ⟨n, ps, r, p.1⟩)})
+  (hr : ∀ {Γ ps os : List Ty} {r u : Ty} {k : Exp (r :: Γ) u} (n : String) (req : Env ps → Prop)
+    (b : Exp ps (.pair r (.tup os))) (args : RArgs Γ ps os),
+    P ⟨n, ps, .pair r (.tup os), b⟩ → Built T k → Built T (gr n req b args k))
 
 /-- `Exp.replCalls` with each replacement given by a handler, for a term whose call sites satisfy
 `P`. The flag says that every handler set its own. -/
@@ -292,20 +317,11 @@ def Exp.replCallsM : {Γ : List Ty} → {t : Ty} → (e : Exp Γ t) → (∀ f �
     ⟨(.borrowShr p a.1.1 b.1.1, a.1.2 && b.1.2), by rw [a.2.1, b.2.1]; rfl, fun hk => by
       simp only [Bool.and_eq_true] at hk; exact Exp.InT.two rfl (a.2.2 hk.1) (b.2.2 hk.2)⟩
   | _, _, .borrowMut p body k, h =>
-    let a := body.replCallsM (fun f hf => h f (List.mem_append_left _ hf))
-    let b := k.replCallsM (fun f hf => h f (List.mem_append_right _ hf))
-    ⟨(.borrowMut p a.1.1 b.1.1, a.1.2 && b.1.2), by rw [a.2.1, b.2.1]; rfl, fun hk => by
-      simp only [Bool.and_eq_true] at hk; exact Exp.InT.two rfl (a.2.2 hk.1) (b.2.2 hk.2)⟩
+    Built.borrowMut p (body.replCallsM (fun f hf => h f (List.mem_append_left _ hf)))
+      (k.replCallsM (fun f hf => h f (List.mem_append_right _ hf)))
   | _, _, .callRef n req body args k, h =>
-    let a := hr n body (h _ (List.mem_cons_self ..))
-    let b := k.replCallsM (fun f hf => h f (List.mem_cons_of_mem _ hf))
-    ⟨(.callRef n req a.1.1 args b.1.1, a.1.2 && b.1.2), by rw [a.2.1, b.2.1]; rfl, fun hk => by
-      simp only [Bool.and_eq_true] at hk
-      intro f hf
-      simp only [Exp.calls, List.mem_cons] at hf
-      rcases hf with rfl | hf
-      · exact a.2.2 hk.1
-      · exact b.2.2 hk.2 f hf⟩
+    hr n req body args (h _ (List.mem_cons_self ..))
+      (k.replCallsM (fun f hf => h f (List.mem_cons_of_mem _ hf)))
   | _, _, .guard g, _ => ⟨(.guard g, true), rfl, fun _ => Exp.InT.nil rfl⟩
   | _, _, .loop n cs init c body k, h =>
     let a := c.replCallsM (fun f hf => h f (List.mem_append_left _ (List.mem_append_left _ hf)))

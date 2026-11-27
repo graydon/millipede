@@ -101,9 +101,10 @@ def topFast {T : FnTable} (look : String → Option (FnDef × Bool)) (hl : Memo.
   let x := e.buNC (S.Rn w)
   have hx : ∀ f ∈ x.calls, f ∈ e.calls := Exp.calls_buNC (S.keeps w) e
   let y := x.replCallsM [] (fun f => T.get? f.name = some f)
-    (fun n b args => .call n (S.G b) args) (fun _ b => S.G b)
+    (fun n b args => .call n (S.G b) args) (fun n req b args k => .callRef n req (S.G b) args k)
     (fun n b args h => let r := S.site look hl n b h; ⟨(.call n r.1 args, false), by rw [r.2], nofun⟩)
-    (fun n b h => let r := S.site look hl n b h; ⟨(r.1, false), r.2, nofun⟩)
+    (fun n req b args h c => let r := S.site look hl n b h
+      ⟨(.callRef n req r.1 args c.1.1, false), by rw [r.2, c.2.1], nofun⟩)
     (fun f hf => he f (hx f hf))
   ⟨(y.1.1, x.pureN w), by
     have he' := S.bu_eq w e hw

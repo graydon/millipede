@@ -379,12 +379,43 @@ theorem foldRule_stepsLe (κ : CostModel) {Γ : List Ty} {t : Ty} (e : Exp Γ t)
 theorem foldPass_stepsOk (κ : CostModel) : foldPass.StepsOk κ :=
   Pass.iter_stepsOk (Pass.bu_stepsOk (fun e => foldRule_stepsLe κ e)) 2
 
+/-- A borrow that replaces a call with one `&mut` argument never takes more steps than the call.
+Its body takes the steps of the callee's body, which runs in mode `split` in both, and the borrow
+costs `κ.ref` and the selectors of its place, which the call's arguments also cost. -/
+theorem refBody_stepsLe (κ : CostModel) {Γ ps os : List Ty} {r u : Ty}
+    {body : Exp ps (.pair r (.tup os))} {args : RArgs Γ ps os} {rb : RefBody Γ r}
+    (h : refBody body args = some rb) (n : String) (req : Env ps → Prop) (k : Exp (r :: Γ) u) :
+    (rb.borrow k).StepsLe κ (.callRef n req body args k) := by
+  intro ω hb env w
+  simp only [refBody, Option.bind_eq_some_iff] at h
+  obtain ⟨om, hom, b, hsb, b', hb', h⟩ := h
+  split at h
+  · cases h
+    have g := args.oneMut?_good om hom
+    obtain ⟨t, hos, p, σ⟩ := om
+    subst hos
+    simp only [RefBody.borrow, Exp.exec, List.isEmpty_cons, Bool.not_false, Hb.of, ite_true]
+    rw [Exp.retail_steps ω κ b _ hb', Exp.subst_steps ω κ body σ b g.inj hsb .split _ _ (g.rel env)]
+    have hv := Exp.retail_denote ω b _ hb' (.cons (p.get env) env) w
+    rw [Exp.subst_denote ω body σ b g.inj hsb _ _ (g.rel env)] at hv
+    simp only [Exp.exec_val, Exp.exec_world, hv, g.back, untupV, cast_eq]
+    have hc : κ.ref + p.depth * κ.place ≤ κ.call + args.cost κ := by
+      have h1 := Nat.mul_le_mul_right κ.place (show p.depth ≤ args.depth from g.depth)
+      have h2 := Nat.mul_le_mul_right κ.ref g.refs
+      simp only [RArgs.cost]; omega
+    omega
+  · cases h
+
 /-- `inline` never adds steps. The inlined body takes the steps of the callee's body run in the
 call's mode, which are at most those of the body run in the mode that copies, by `Exp.mkOk`. -/
 theorem inlineRule_stepsLe (κ : CostModel) {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
     (inlineRule e).StepsLe κ e := by
   intro ω hb env w
   cases e <;> simp only [inlineRule] <;> try exact Nat.le_refl _
+  case callRef n req body args k =>
+    split
+    · rename_i h; exact refBody_stepsLe κ h n req k ω hb env w
+    · exact Nat.le_refl _
   rename_i n args body
   cases h : body.subst (Sub.args args) with
   | none => exact Nat.le_refl _
@@ -538,6 +569,11 @@ theorem inlinePass_keepsTail : inlinePass.KeepsTail := by
   refine Pass.bu_keepsTail ?_
   intro Γ t e x hx
   cases e <;> first | exact hx | simp [Exp.tailVar] at hx
+  dsimp only
+  simp only [inlineRule]
+  split
+  · rename_i rb _; obtain ⟨_, _, _⟩ := rb; exact hx
+  · exact hx
 
 /-- The step of a program rewritten by a pass that keeps tail variables runs in the original's
 mode, or the original copies its value. -/

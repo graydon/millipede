@@ -112,16 +112,86 @@ theorem mapCalls_F3_self {Γ : List Ty} {r : Ty} {x : Exp Γ r}
     x.mapCalls F3 = x := by
   rw [Exp.mapCalls_congr x (g₂ := fun b => b) fun f hf => by rw [hs f hf]; rfl, Exp.mapCalls_self]
 
+/-! ## `inline` at a call with references -/
+
+theorem _root_.Millipede.Exp.retail_mapCalls (g : BodyMap) {r m : Ty} {Γ : List Ty} {t : Ty}
+    (e : Exp Γ t) : ∀ (h : t = .pair r (.tup [m])),
+      (e.mapCalls g).retail h = (e.retail h).map (·.mapCalls g) := by
+  induction e <;> intro h <;> simp only [Exp.mapCalls, Exp.retail, *, Option.map_map,
+    Option.map_bind, Option.bind_map, Function.comp_def] <;> try rfl
+  case mk => split <;> rfl
+
+theorem _root_.Millipede.Exp.retail_calls {r m : Ty} {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
+    ∀ (h : t = .pair r (.tup [m])) {e' : Exp Γ (.pair r m)}, e.retail h = some e' →
+      e'.calls = e.calls := by
+  induction e <;> intro h e' he <;> simp only [Exp.retail, Option.map_eq_some_iff,
+    Option.bind_eq_some_iff] at he
+  case mk => split at he <;> cases he; rfl
+  all_goals first
+    | (cases he; done)
+    | (obtain ⟨k', hk, rfl⟩ := he; simp only [Exp.calls, *]; done)
+    | (obtain ⟨a, ha, b, hb, rfl⟩ := he; simp only [Exp.calls, *]; done)
+    | (obtain ⟨k', hk, rfl⟩ := he; grind [Exp.calls])
+
+/-- A `RefBody` with its call sites rebuilt by `g`. -/
+def RefBody.mapCalls (g : BodyMap) {Γ : List Ty} {r : Ty} : RefBody Γ r → RefBody Γ r
+  | ⟨t, p, b⟩ => ⟨t, p, b.mapCalls g⟩
+
+theorem inlFits_mapCalls (g : BodyMap) {Γ ps : List Ty} {r r' : Ty} (b : Exp Γ r')
+    (body : Exp ps r) : inlFits (b.mapCalls g) (body.mapCalls g) = inlFits b body := by
+  simp only [inlFits, Exp.slotWords_mapCalls, Exp.nodes_mapCalls, calleeWords]; rfl
+
+theorem refBody_mapCalls (g : BodyMap) {Γ ps os : List Ty} {r : Ty}
+    (B : Exp ps (.pair r (.tup os))) (args : RArgs Γ ps os) :
+    refBody (B.mapCalls g) args = (refBody B args).map (RefBody.mapCalls g) := by
+  simp only [refBody, Exp.subst_mapCalls, Option.map_bind, Option.bind_map, Function.comp_def,
+    Exp.retail_mapCalls, inlFits_mapCalls]
+  congr 1; funext om; congr 1; funext b; congr 1; funext b'
+  split <;> rfl
+
+theorem refBody_calls {Γ ps os : List Ty} {r : Ty} {B : Exp ps (.pair r (.tup os))}
+    {args : RArgs Γ ps os} {rb : RefBody Γ r} (h : refBody B args = some rb) :
+    rb.2.2.calls = B.calls := by
+  simp only [refBody, Option.bind_eq_some_iff] at h
+  obtain ⟨om, -, b, hb, b', hb', h⟩ := h
+  split at h
+  · cases h; rw [Exp.retail_calls _ _ hb', Exp.calls_subst _ _ hb]
+  · cases h
+
+/-- `inline` at a call with references, with the call sites of the result rebuilt by `g`, given
+the continuation with its call sites rebuilt. -/
+def refSite (g : BodyMap) {Γ ps os : List Ty} {r u : Ty} (n : String) (req : Env ps → Prop)
+    (B : Exp ps (.pair r (.tup os))) (args : RArgs Γ ps os) (k : Exp (r :: Γ) u) : Exp Γ u :=
+  match refBody (B.mapCalls g) args with
+  | some rb => rb.borrow k
+  | none => .callRef n req (g B) args k
+
+theorem inlineRule_callRef (g : BodyMap) {Γ ps os : List Ty} {r u : Ty} (n : String)
+    (req : Env ps → Prop) (B : Exp ps (.pair r (.tup os))) (args : RArgs Γ ps os)
+    (K : Exp (r :: Γ) u) :
+    (inlineRule (.callRef n req B args K)).mapCalls g = refSite g n req B args (K.mapCalls g) := by
+  simp only [inlineRule, refSite, refBody_mapCalls]
+  cases refBody B args with
+  | none => rfl
+  | some rb => obtain ⟨_, _, _⟩ := rb; rfl
+
+/-- The region of a call with references: the borrow's body has the call sites of the callee's
+body. -/
+theorem RefBody.borrow_calls {Γ : List Ty} {r u : Ty} (rb : RefBody Γ r) (k : Exp (r :: Γ) u) :
+    (rb.borrow k).calls = rb.2.2.calls ++ k.calls := by
+  obtain ⟨_, _, _⟩ := rb; rfl
+
 /-- `bu inline` rebuilt at the call sites. -/
 theorem inline_bu_repl {Γ : List Ty} {t : Ty} (g : BodyMap) (e : Exp Γ t) :
     (e.bu inlineRule).mapCalls g = e.replCalls
       (fun n b args => (inlineRule (.call n (b.bu inlineRule) args)).mapCalls g)
-      (fun _ b => g (b.bu inlineRule)) := by
-  induction e <;> simp only [Exp.bu, Exp.replCalls] <;> first | rfl | simp only [inlineRule, Exp.mapCalls, *]
+      (fun n req b args k => refSite g n req (b.bu inlineRule) args k) := by
+  induction e <;> simp only [Exp.bu, Exp.replCalls] <;>
+    first | rfl | simp only [inlineRule_callRef, *] | simp only [inlineRule, Exp.mapCalls, *]
 
 theorem inline_bu_repl' {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
     e.bu inlineRule = e.replCalls (fun n b args => inlineRule (.call n (b.bu inlineRule) args))
-      (fun _ b => b.bu inlineRule) := by
+      (fun n req b args k => refSite (fun b => b) n req (b.bu inlineRule) args k) := by
   have := inline_bu_repl (fun b => b) e
   simp only [Exp.mapCalls_self] at this
   exact this
@@ -407,11 +477,39 @@ def jc {Γ ps : List Ty} {r : Ty} (n : String) (b : Exp ps r) (args : Args Γ ps
           subst hf
           rw [T1_get? h, t.2]; rfl⟩
 
-/-- The body of a call with references after `inline` and `F3`. -/
-def jr {ps : List Ty} {r : Ty} (n : String) (b : Exp ps r) (h : T.get? n = some ⟨n, ps, r, b⟩) :
-    {p : Exp ps r × Bool // p.1 = F3 (BI b) ∧ (p.2 = true → (T1 T).get? n = some ⟨n, ps, r, p.1⟩)} :=
-  let t := L.t1 n b h
-  ⟨(t.1, true), t.2, fun _ => by rw [T1_get? h, t.2]; rfl⟩
+/-- Whether the call sites of the body after `inline` of the function of name `n`, folded by
+`F3`, are good. -/
+def okOf (n : String) : Bool := (L.look n).any (·.ok)
+
+theorem okOf_inT {ps : List Ty} {r : Ty} {n : String} {b : Exp ps r}
+    (h : T.get? n = some ⟨n, ps, r, b⟩) (hk : L.okOf n = true) : ((BI b).mapCalls F3).InT (T1 T) := by
+  unfold okOf at hk
+  cases hv : L.look n with
+  | none => simp [hv] at hk
+  | some v => simp only [hv, Option.any_some] at hk; exact (L.sound n v hv _ h).ok hk
+
+/-- A call with references after `inline`, with its call sites folded by `F3`. When it is
+inlined, the borrow's body has the call sites of the callee's body after `inline` folded by
+`F3`, which are good when the callee's entry says so. -/
+def jr {Γ ps os : List Ty} {r u : Ty} {k : Exp (r :: Γ) u} (n : String) (req : Env ps → Prop)
+    (b : Exp ps (.pair r (.tup os))) (args : RArgs Γ ps os)
+    (h : T.get? n = some ⟨n, ps, .pair r (.tup os), b⟩) (c : Built (T1 T) k) :
+    Built (T1 T) (refSite F3 n req (BI b) args k) :=
+  let x := L.j n b h
+  match hx : refBody x.1 args with
+  | some rb =>
+    ⟨(rb.borrow c.1.1, L.okOf n && c.1.2), by
+      have hx' := hx; rw [x.2] at hx'; simp only [refSite, hx', c.2.1], fun hk => by
+      simp only [Bool.and_eq_true] at hk
+      intro f hf
+      rw [RefBody.borrow_calls, List.mem_append, refBody_calls hx, x.2] at hf
+      rcases hf with hf | hf
+      · exact L.okOf_inT h hk.1 f hf
+      · exact c.2.2 hk.2 f hf⟩
+  | none =>
+    let t := L.t1 n b h
+    let y := Built.callRef n req args ⟨(t.1, true), t.2, fun _ => by rw [T1_get? h, t.2]; rfl⟩ c
+    ⟨y.1, by rw [y.2.1]; have hx' := hx; rw [x.2] at hx'; simp only [refSite, hx'], y.2.2⟩
 
 /-- A term after `inline`, with its call sites folded by `F3`, and whether its call sites are
 good. -/
@@ -419,8 +517,8 @@ def jt {Γ : List Ty} {t : Ty} (e : Exp Γ t) (he : e.InT T) :
     Built (T1 T) ((e.bu inlineRule).mapCalls F3) :=
   let y := e.replCallsM (T1 T) (fun g => T.get? g.name = some g)
     (fun n b args => (inlineRule (.call n (b.bu inlineRule) args)).mapCalls F3)
-    (fun _ b => F3 (b.bu inlineRule)) (fun n b args h => L.jc n b args h)
-    (fun n b h => L.jr n b h) he
+    (fun n req b args k => refSite F3 n req (b.bu inlineRule) args k)
+    (fun n b args h => L.jc n b args h) (fun n req b args h c => L.jr n req b args h c) he
   ⟨y.1, by rw [y.2.1, inline_bu_repl], y.2.2⟩
 
 /-- The body after `inline` of a function of the table. -/
@@ -440,6 +538,61 @@ theorem T0_get?_inv {g : FnDef} (hg : (T.mapDefs BI).get? g.name = some g) :
   rw [FnTable.get?_mapDefs, Option.map_eq_some_iff] at hg
   obtain ⟨f, hf, rfl⟩ := hg
   exact ⟨f, hf, rfl⟩
+
+/-- Whether the call sites of the body after `inline` of the function of name `n` are in the
+table after `inline`. -/
+def ok0Of (n : String) : Bool := (L.look n).any (·.ok0)
+
+theorem ok0Of_inT {ps : List Ty} {r : Ty} {n : String} {b : Exp ps r}
+    (h : T.get? n = some ⟨n, ps, r, b⟩) (hk : L.ok0Of n = true) : (BI b).InT (T.mapDefs BI) := by
+  unfold ok0Of at hk
+  cases hv : L.look n with
+  | none => simp [hv] at hk
+  | some v => simp only [hv, Option.any_some] at hk; exact (L.sound n v hv _ h).ok0 hk
+
+/-- The step bound of a function of the table after `inline`. -/
+def cb0 (g : FnDef) (b : Bool) : Nat :=
+  match L.look g.name with
+  | some v => pick v.c0 b
+  | none => g.body.cost κ (Hb.of b)
+
+theorem cb0_eq {g : FnDef} (hg : (T.mapDefs BI).get? g.name = some g) (b : Bool) :
+    L.cb0 g b = g.body.cost κ (Hb.of b) := by
+  obtain ⟨f, hf, rfl⟩ := T0_get?_inv hg
+  unfold cb0
+  split
+  · rename_i v hv; exact (L.sound _ v hv f hf).c0 b
+  · rfl
+
+/-- The stack of a call site of a function of the table after `inline`. -/
+def sb0 (g : FnDef) : Nat :=
+  match L.look g.name with
+  | some v => v.s0
+  | none => siteStack φ g
+
+theorem sb0_eq {g : FnDef} (hg : (T.mapDefs BI).get? g.name = some g) : L.sb0 g = siteStack φ g := by
+  obtain ⟨f, hf, rfl⟩ := T0_get?_inv hg
+  unfold sb0
+  split
+  · rename_i v hv; exact (L.sound _ v hv f hf).s0
+  · rfl
+
+/-- The step bound of a term whose call sites are those of the body after `inline` of the
+function of name `n`. -/
+def rcost {Δ ps : List Ty} {r t' : Ty} (n : String) (b : Exp ps r) (h : T.get? n = some ⟨n, ps, r, b⟩)
+    (y : Exp Δ t') (hy : y.calls = (BI b).calls) (hb : Hb) : {c : Nat // c = y.cost κ hb} :=
+  if hok : L.ok0Of n then
+    ⟨y.costN κ L.cb0 hb,
+      y.costN_eq κ L.cb0 (fun f hf b => L.cb0_eq (L.ok0Of_inT h hok f (hy ▸ hf)) b) hb⟩
+  else ⟨y.cost κ hb, rfl⟩
+
+/-- The stack of a term whose call sites are those of the body after `inline` of the function of
+name `n`. -/
+def rstack {Δ ps : List Ty} {r t' : Ty} (n : String) (b : Exp ps r) (h : T.get? n = some ⟨n, ps, r, b⟩)
+    (y : Exp Δ t') (hy : y.calls = (BI b).calls) : {c : Nat // c = y.stackBytes φ} :=
+  if hok : L.ok0Of n then
+    ⟨y.stackN φ L.sb0, y.stackN_eq φ L.sb0 (fun f hf => L.sb0_eq (L.ok0Of_inT h hok f (hy ▸ hf)))⟩
+  else ⟨y.stackBytes φ, rfl⟩
 
 theorem fix0_F3 {g : FnDef} (hg : (T.mapDefs BI).get? g.name = some g)
     (hx : L.fix0Of g.name = true) : g.map F3 = g := by
@@ -483,13 +636,37 @@ def bc {Γ ps : List Ty} {r : Ty} (n : String) (b : Exp ps r) (args : Args Γ ps
           subst hf
           rw [get?_T0 h, t.2]⟩
 
+/-- A call with references after `inline`, with a flag that says that it is in the table after
+`inline`. -/
+def br {Γ ps os : List Ty} {r u : Ty} {k : Exp (r :: Γ) u} (n : String) (req : Env ps → Prop)
+    (b : Exp ps (.pair r (.tup os))) (args : RArgs Γ ps os)
+    (h : T.get? n = some ⟨n, ps, .pair r (.tup os), b⟩) (c : Built (T.mapDefs BI) k) :
+    Built (T.mapDefs BI) (refSite (fun b => b) n req (BI b) args k) :=
+  let x := L.b1 n b h
+  match hx : refBody x.1 args with
+  | some rb =>
+    ⟨(rb.borrow c.1.1, L.ok0Of n && c.1.2), by
+      have hx' := hx; rw [x.2] at hx'; simp only [refSite, Exp.mapCalls_self, hx', c.2.1],
+      fun hk => by
+      simp only [Bool.and_eq_true] at hk
+      intro f hf
+      rw [RefBody.borrow_calls, List.mem_append, refBody_calls hx, x.2] at hf
+      rcases hf with hf | hf
+      · exact L.ok0Of_inT h hk.1 f hf
+      · exact c.2.2 hk.2 f hf⟩
+  | none =>
+    let y := Built.callRef n req args ⟨(x.1, true), x.2, fun _ => by rw [get?_T0 h, x.2]⟩ c
+    ⟨y.1, by
+      rw [y.2.1]; have hx' := hx; rw [x.2] at hx'; simp only [refSite, Exp.mapCalls_self, hx'],
+      y.2.2⟩
+
 /-- A term after `inline`, with a flag that says that it is in the table after `inline`. -/
 def bt {Γ : List Ty} {t : Ty} (e : Exp Γ t) (he : e.InT T) :
     Built (T.mapDefs BI) (e.bu inlineRule) :=
   let y := e.replCallsM (T.mapDefs BI) (fun g => T.get? g.name = some g)
     (fun n b args => inlineRule (.call n (b.bu inlineRule) args))
-    (fun _ b => b.bu inlineRule) (fun n b args h => L.bc n b args h)
-    (fun n b h => let t := L.b1 n b h; ⟨(t.1, true), t.2, fun _ => by rw [get?_T0 h, t.2]⟩) he
+    (fun n req b args k => refSite (fun b => b) n req (b.bu inlineRule) args k)
+    (fun n b args h => L.bc n b args h) (fun n req b args h c => L.br n req b args h c) he
   ⟨y.1, by rw [y.2.1, inline_bu_repl'], y.2.2⟩
 
 /-- The step bound of a call site after `inline`. -/
@@ -564,10 +741,25 @@ def cost : {Γ : List Ty} → {t : Ty} → (hb : Hb) → (e : Exp Γ t) → e.In
     let a := cost .split body (fun f hf => h f (List.mem_append_left _ hf))
     let b := cost hb.up k (fun f hf => h f (List.mem_append_right _ hf))
     ⟨κ.ref + p.depth * κ.place + a.1 + b.1, by rw [a.2, b.2]; rfl⟩
-  | _, _, hb, .callRef (os := os) n _ body args k, h =>
-    let a := L.c0 n body (h _ (List.mem_cons_self ..)) (!os.isEmpty)
+  | _, _, hb, .callRef (os := os) n req body args k, h =>
+    let hn := h _ (List.mem_cons_self ..)
     let b := cost hb.up k (fun f hf => h f (List.mem_cons_of_mem _ hf))
-    ⟨κ.call + args.cost κ + a.1 + b.1, by rw [a.2, b.2]; rfl⟩
+    let x := L.b1 n body hn
+    match hx : refBody x.1 args with
+    | some rb =>
+      let c := L.rcost n body hn rb.2.2 (by rw [refBody_calls hx, x.2]) .split
+      ⟨κ.ref + rb.2.1.depth * κ.place + c.1 + b.1, by
+        have hx' := hx; rw [x.2] at hx'
+        rw [c.2, b.2]
+        show _ = (inlineRule (.callRef n req (BI body) args (k.bu inlineRule))).cost κ hb
+        simp only [inlineRule, hx']; obtain ⟨_, _, _⟩ := rb; rfl⟩
+    | none =>
+      let a := L.c0 n body hn (!os.isEmpty)
+      ⟨κ.call + args.cost κ + a.1 + b.1, by
+        have hx' := hx; rw [x.2] at hx'
+        rw [a.2, b.2]
+        show _ = (inlineRule (.callRef n req (BI body) args (k.bu inlineRule))).cost κ hb
+        simp only [inlineRule, hx']; rfl⟩
   | _, _, hb, .loop (ts := ts) (s := s) n _ _ c body k, h =>
     let a := cost .copy c (fun f hf => h f (List.mem_append_left _ (List.mem_append_left _ hf)))
     let b := cost (Hb.of !ts.isEmpty) body
@@ -648,10 +840,25 @@ def stack : {Γ : List Ty} → {t : Ty} → (e : Exp Γ t) → e.InT T →
     let a := stack body (fun f hf => h f (List.mem_append_left _ hf))
     let b := stack k (fun f hf => h f (List.mem_append_right _ hf))
     ⟨max a.1 b.1, by rw [a.2, b.2]; rfl⟩
-  | _, _, .callRef n _ body _ k, h =>
-    let a := L.s0 n body (h _ (List.mem_cons_self ..))
+  | _, _, .callRef n req body args k, h =>
+    let hn := h _ (List.mem_cons_self ..)
     let b := stack k (fun f hf => h f (List.mem_cons_of_mem _ hf))
-    ⟨max a.1 b.1, by rw [a.2, b.2]; rfl⟩
+    let x := L.b1 n body hn
+    match hx : refBody x.1 args with
+    | some rb =>
+      let c := L.rstack n body hn rb.2.2 (by rw [refBody_calls hx, x.2])
+      ⟨max c.1 b.1, by
+        have hx' := hx; rw [x.2] at hx'
+        rw [c.2, b.2]
+        show _ = (inlineRule (.callRef n req (BI body) args (k.bu inlineRule))).stackBytes φ
+        simp only [inlineRule, hx']; obtain ⟨_, _, _⟩ := rb; rfl⟩
+    | none =>
+      let a := L.s0 n body hn
+      ⟨max a.1 b.1, by
+        have hx' := hx; rw [x.2] at hx'
+        rw [a.2, b.2]
+        show _ = (inlineRule (.callRef n req (BI body) args (k.bu inlineRule))).stackBytes φ
+        simp only [inlineRule, hx']; rfl⟩
   | _, _, .loop _ _ _ c body k, h =>
     let a := stack c (fun f hf => h f (List.mem_append_left _ (List.mem_append_left _ hf)))
     let b := stack body (fun f hf => h f (List.mem_append_left _ (List.mem_append_right _ hf)))
