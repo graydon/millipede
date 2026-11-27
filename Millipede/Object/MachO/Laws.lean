@@ -715,17 +715,6 @@ theorem write_valid {c : Config} {isa : Isa} {abi : Abi isa} {img : Image} {bs :
     (h : write c abi.pageBits abi.stackTop img = .ok bs) : img.valid abi = true := by
   rw [Elf.valid_eq]; exact imageOk_valid (write_inv h).1
 
-/-- Loading what the Mach-O writer produced, with a start sequence that branches to `e`, gives the
-image's initial machine state with the entry `e`. -/
-theorem loadStart_write {c : Config} {isa : Isa} {abi : Abi isa} {img : Image} {bs : List UInt8}
-    {start : Image → Option UInt64} {e : UInt64}
-    (h : write c abi.pageBits abi.stackTop img = .ok bs)
-    (hs : start (padImage (2 ^ abi.pageBits) img) = some e) :
-    loadStart c abi start bs = some ({ img with entry := e }.init abi) := by
-  have := init_padImage abi (2 ^ abi.pageBits) { img with entry := e }
-  simp only [loadStart, parse_write h, Option.bind_some, hs, Option.map_some]
-  exact congrArg some this
-
 /-! ### The process model -/
 
 /-- With the imports resolved to `addrs`, the process model of a written file is the image the
@@ -742,31 +731,6 @@ theorem loadSys_write {c : Config} {isa : Isa} {abi : Abi isa} {img : Image} {bs
   have hg : gotSeg c (2 ^ abi.pageBits) (padImage (2 ^ abi.pageBits) img) addrs =
       gotSeg c (2 ^ abi.pageBits) img addrs := by simp [gotSeg, padImage, lastEnd_pad]
   simp only [loadSys, parse_write h, hr, hs, hg, init_pad_withSystem]
-
-theorem segByte_append_empty {sg : Segment} (h : sg.memSize = 0) :
-    ∀ (l : List Segment) (a : UInt64), Image.segByte (l ++ [sg]) a = Image.segByte l a
-  | [], a => by simp [Image.segByte, Segment.contains, h]; omega
-  | s :: l, a => by simp only [List.cons_append, Image.segByte, segByte_append_empty h l a]
-
-theorem segPerm_append_empty {sg : Segment} (h : sg.memSize = 0) (pb : Nat) :
-    ∀ (l : List Segment) (p : Nat), Image.segPerm pb (l ++ [sg]) p = Image.segPerm pb l p
-  | [], p => by simp [Image.segPerm, Segment.coversPage, h]
-  | s :: l, p => by simp only [List.cons_append, Image.segPerm, segPerm_append_empty h pb l p]
-
-/-- A segment of no bytes in memory changes nothing in the initial state. -/
-theorem init_withSystem_empty {isa : Isa} (abi : Abi isa) (img : Image) (sg : Segment)
-    (e : UInt64) (h : sg.memSize = 0) :
-    (img.withSystem [sg] e).init abi = { img with entry := e }.init abi := by
-  have hb : (img.withSystem [sg] e).byteAt = { img with entry := e }.byteAt :=
-    funext (segByte_append_empty h img.segments)
-  have hp : Image.pagePerm abi.pageBits abi.stackTop (img.withSystem [sg] e) =
-      Image.pagePerm abi.pageBits abi.stackTop { img with entry := e } := by
-    funext p
-    simp only [Image.pagePerm, Image.withSystem, segPerm_append_empty h, Image.isStackPage,
-      Image.stackPages]
-    rfl
-  simp only [Image.init, Image.mem, hb, hp]
-  rfl
 
 /-- Segments that `sortedDisjoint` orders and that are not empty end at or before `lastEnd`. -/
 theorem le_lastEnd {pb : Nat} : ∀ (segs : List Segment), Image.sortedDisjoint pb segs = true →

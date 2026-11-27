@@ -16,7 +16,7 @@ public import Millipede.RegAlloc.Branch
 public import Millipede.Compile.Unit
 public import Millipede.Compile.LowerTabFold
 public import Millipede.Target.X64.Windows
-public import Millipede.Target.A64.MacOS
+public import Millipede.Target.A64.MacLib
 public import Millipede.Target.RV64.Backend
 public import Millipede.Opt.TabOpt
 public import Millipede.Compile.WfTab
@@ -71,10 +71,11 @@ for exactly the Lin stack bound as the stack size, which the ELF writer records 
 `x64Linux` bundles the x64 ISA model, the Linux system-call model, the static ELF64 format with its
 loader model, the cost model `X64.κ` and the frame model `X64.φ`, and `arm64Linux` does the same
 for arm64. The soundness theorem is proved once for every lawful backend in `Top/Sound.lean`.
-`x64Windows` and `arm64MacOS` take the backend of the Linux target of their ISA through
-`Backend.platform`, which rewrites the selected program so that it makes its system calls through
-a routine of the platform and links it with the platform's settings. Their soundness is open, as
-`Top/Platforms.lean` describes.
+`x64Windows` takes the backend of x64 Linux through `Backend.platform`, which rewrites the
+selected program so that it makes its system calls through a routine of the platform and links it
+with the platform's settings. `arm64MacOS` selects with the arm64 register selector on the macOS
+platform of `A64.MacLib`, whose system calls are calls of a routine that calls libSystem. Their
+soundness is open, as `Top/Platforms.lean` describes.
 -/
 
 namespace Millipede
@@ -515,15 +516,15 @@ def x64Windows : Target where
   κ := X64.Win.κ
   φ := X64.Win.φ
 
-/-- The arm64 macOS target, which bundles the arm64 ISA model, the macOS system-call model
-`A64.Mac.macos`, Mach-O with the start sequence, and the cost and frame models of arm64 with the
-system-call routine added. -/
+/-- The arm64 macOS target, which bundles the arm64 ISA model, the process model
+`A64.MacLib.macos`, Mach-O with the GOT and the model of libSystem, and the cost and frame models
+of arm64 with the system-call routine added. -/
 def arm64MacOS : Target where
   name := "arm64-macos"
   isa := A64.isa
-  abi := A64.Mac.macos
-  fmt := A64.Mac.fmt
-  κ := A64.Mac.κ
+  abi := A64.MacLib.macos
+  fmt := A64.MacLib.fmt
+  κ := A64.MacLib.κ
   φ := A64.φ
 
 /-- The backend of a platform whose code differs from that of a Linux backend `B` only in how it
@@ -548,10 +549,30 @@ def winBackend (o : Compile.Options := {}) : Backend :=
   (x64Backend o).platform x64Windows (X64.Win.patch {})
     (fun n => X64.Win.linkConfig (n + X64.Win.sysStack))
 
-/-- The arm64 macOS backend, which is the arm64 backend with `svc #0` replaced by calls of the
-routine of `A64.Mac.patch`, linked by `A64.Mac.linkConfig`. -/
-def macBackend (o : Compile.Options := {}) : Backend :=
-  (a64Backend o).platform arm64MacOS A64.Mac.patch A64.Mac.linkConfig
+/-- The Lin pass of the arm64 macOS backend with routine settings `rt`: the pass of `a64Prep`,
+with the selection on the macOS platform deciding between the register classes. -/
+def Compile.a64MacPrep (o : Compile.Options) (rt : A64.MacLib.Rt := {}) : Lin.Prog → Lin.Prog :=
+  Compile.prep o (RegAlloc.A64Reg.cls (Compile.a64K o) (Compile.a64C o))
+    (RegAlloc.A64Reg.cls (Compile.a64K o) 0)
+    (fun Q => (RegAlloc.A64Reg.select (Compile.a64K o) (Compile.a64C o) Q o.sel (A64.MacLib.plat rt)).isOk)
+
+/-- The arm64 macOS backend with routine settings `rt`, which is the arm64 backend with the
+selector's platform `A64.MacLib.plat rt`: a system call is `bl mp_mac_sys`, the routine and the
+start function follow the selected functions, the start function is the entry, the budget is
+checked at `A64.MacLib.κ`, and the program is linked by `A64.MacLib.linkConfig`. -/
+def macBackend (o : Compile.Options := {}) (rt : A64.MacLib.Rt := {}) : Backend where
+  target := arm64MacOS
+  arch := A64.arch
+  prep := Compile.a64MacPrep o rt
+  select P := (RegAlloc.A64Reg.selectFb (Compile.a64K o) (Compile.a64C o) P o.sel (A64.MacLib.plat rt)).map
+    A64.MacLib.startMain
+  budgetOk P := RegAlloc.A64Reg.budgetOk (Compile.a64K o) (Compile.a64C o) P o.sel (A64.MacLib.plat rt)
+    A64.MacLib.κ
+  budgetMsg := "compile: the selected code needs more instructions per reactor step than the cost model A64.MacLib.κ charges"
+  asm := A64.asm
+  linkConfig P := A64.MacLib.linkConfig (Compile.linkConfigA64W
+    (RegAlloc.A64Reg.kcUsed (Compile.a64K o) (Compile.a64C o) P o.sel (A64.MacLib.plat rt)).1
+    (RegAlloc.A64Reg.kcUsed (Compile.a64K o) (Compile.a64C o) P o.sel (A64.MacLib.plat rt)).2 P).stackSize
 
 /-- The backends, one per target name. -/
 def backends (o : Compile.Options := {}) : List Backend :=

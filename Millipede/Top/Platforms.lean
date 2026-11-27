@@ -3,7 +3,6 @@ module
 public import Millipede.Top.SoundA64
 public import Millipede.Object.Pe.Laws
 public import Millipede.Object.MachO.Laws
-public import Millipede.Target.A64.MacOSProof
 public import Millipede.Target.A64.MacLib
 
 @[expose] public section
@@ -11,25 +10,23 @@ public import Millipede.Target.A64.MacLib
 /-!
 # The Windows and macOS targets: what is proved and what is open
 
-`x64Windows` and `arm64MacOS` compile a program as the Linux target of their ISA does and then
-replace each system-call instruction by a call of a routine that the backend adds, with a start
-sequence at the entry point (Millipede/Target/X64/Windows.lean, Millipede/Target/A64/MacOS.lean).
-Their loader models start the process after the start sequence, and on Windows the model of
-`kernel32.dll` lies on a page of its own, where the loader model points the import slots.
-
-`arm64MacOSLib` is a second arm64 macOS target, which calls `write`, `read`, `_exit` and `__error`
-of libSystem through the GOT that its Mach-O file holds (Millipede/Target/A64/MacLib.lean). Its
-loader model maps the model of libSystem on a page of its own and fills the GOT with the addresses
-of the model functions. No driver offers it, and no soundness statement names it yet.
+`x64Windows` compiles a program as x64 Linux does and then replaces each system-call instruction
+by a call of a routine that the backend adds, with a start sequence at the entry point
+(Millipede/Target/X64/Windows.lean). `arm64MacOS` selects with the arm64 register selector on the
+macOS platform, whose system calls are calls of a routine that calls `write`, `read`, `_exit` and
+`__error` of libSystem through the GOT of its Mach-O file (Millipede/Target/A64/MacLib.lean). The
+loader models start the process after the start sequence and map a model of the system library on
+a page of its own, where the import slots point.
 
 This module proves what the loader models give for a file the writers made: the import slots
 resolve to the model functions, and loading gives the linked image with the system's memory added
-and the entry moved past the start sequence. The soundness of each target is open. On macOS its
-statement is `CompileSound.Statement compile` at the target, and it follows from
-`A64MacOS.Run.Statement`, the run of a linked image of the patched program from the loader's state,
-through the passes that all backends share. From any state at `bl mp_mac_sys`, the macOS machine
-ends where one Linux step through `svc #0` ends, up to `x16`, `x17`, `x30` and the flags, which
-hold nothing live at a system call.
+and the entry moved past the start sequence. The soundness of each target is open.
+
+On macOS the statement is `A64MacOS.Sound.Statement`, which is `CompileSound.Statement compile` at
+the target. `A64.MacLib.sound` proves it from two statements about the platform. The first,
+`A64.MacLib.SysCall.Statement`, says that the code of a system call runs as the shared extern
+proofs require. The second, `A64.MacLib.Init.Statement`, says that the loader's state of a linked
+image is a start of the simulation.
 
 On Windows that statement is false, because `WriteFile` and `ReadFile` report a failure as false
 and the routine then returns `2^64 - 1`, where the Linux model hands the program whatever result
@@ -61,47 +58,6 @@ theorem fmt_load_write {img : Image} {bs : List UInt8} {e : UInt64}
   Pe.loadSys_write h resolve_k32 hs
 
 end X64.Win
-
-namespace A64.Mac
-
-/-- Loading a file that the Mach-O writer made from `img`, whose entry holds the start sequence
-that branches to `e`, gives the image's initial state with the entry `e`. -/
-theorem fmt_load_write {img : Image} {bs : List UInt8} {e : UInt64}
-    (h : fmt.write img = .ok bs) (hs : startAt (MachO.padImage (2 ^ 14) img) = some e) :
-    fmt.load bs = some ({ img with entry := e }.init macos) :=
-  MachO.loadStart_write h hs
-
-end A64.Mac
-
-/-- The arm64 macOS target through libSystem, which bundles the arm64 ISA model, the process model
-`A64.MacLib.macos`, Mach-O with the GOT and the model of libSystem, and the cost and frame models
-of arm64 with the system-call routine added. No driver offers it yet: it is the format that the
-arm64 macOS target will take once its soundness is proved through it. -/
-def arm64MacOSLib : Target where
-  name := "arm64-macos-lib"
-  isa := A64.isa
-  abi := A64.MacLib.macos
-  fmt := A64.MacLib.fmt
-  κ := A64.MacLib.κ
-  φ := A64.φ
-
-/-- The backend of `arm64MacOSLib`, which is the arm64 backend with the selector's platform
-`A64.MacLib.plat rt`: a system call is `bl mp_mac_sys`, the routine of settings `rt` and the start
-function follow the selected functions, the start function is the one the object exports, the budget is checked at `A64.MacLib.κ`, and the program
-is linked by `A64.MacLib.linkConfig`. -/
-def macLibBackend (o : Compile.Options := {}) (rt : A64.MacLib.Rt := {}) : Backend where
-  target := arm64MacOSLib
-  arch := A64.arch
-  prep := Compile.a64Prep o
-  select P := (RegAlloc.A64Reg.selectFb (Compile.a64K o) (Compile.a64C o) P o.sel (A64.MacLib.plat rt)).map
-    A64.MacLib.startMain
-  budgetOk P := RegAlloc.A64Reg.budgetOk (Compile.a64K o) (Compile.a64C o) P o.sel (A64.MacLib.plat rt)
-    A64.MacLib.κ
-  budgetMsg := "compile: the selected code needs more instructions per reactor step than the cost model A64.MacLib.κ charges"
-  asm := A64.asm
-  linkConfig P := A64.MacLib.linkConfig (Compile.linkConfigA64W
-    (RegAlloc.A64Reg.kcUsed (Compile.a64K o) (Compile.a64C o) P o.sel (A64.MacLib.plat rt)).1
-    (RegAlloc.A64Reg.kcUsed (Compile.a64K o) (Compile.a64C o) P o.sel (A64.MacLib.plat rt)).2 P).stackSize
 
 namespace A64.MacLib
 
@@ -146,41 +102,86 @@ def X64Windows.Sound.Statement : Prop :=
 `arm64MacOS`. -/
 def A64MacOS.Sound.Statement : Prop := CompileSound.Statement compile arm64MacOS
 
-/-- The machine-level part of the soundness on arm64 macOS. Take a program `p` that lowers to
-`fp`, whose linearized program the arm64 backend selects as `A` within its budget, and link
-objects of `patch A` with the macOS settings. Then the start sequence at the image's entry
-branches to some `e`, and the macOS machine from the image's initial state with entry `e` never
-gets stuck, has the source trace, keeps its stack within the Lin bound and runs each reactor step
-within the steps that the source semantics takes in it at `arm64MacOS.κ`. -/
-def A64MacOS.Run.Statement : Prop :=
-  ∀ {p : Program} {fp : Flat.Prog} {A : Asm.Prog A64.arch} {objs : List Obj} {img : Image},
-    Flat.lower p = .ok fp → Flat.MemHyp p →
-    (a64Backend {}).select ((macBackend {}).prep (Lin.linearize fp p.memBytes)) = .ok A →
-    (macBackend {}).budgetOk ((macBackend {}).prep (Lin.linearize fp p.memBytes)) = true →
-    Asm.ObjectsOf (macBackend {}).asm (A64.Mac.patch A) objs →
-    Link.link ((macBackend {}).linkConfig ((macBackend {}).prep (Lin.linearize fp p.memBytes)))
-      objs = .ok img →
-    ∃ e, A64.Mac.startAt (MachO.padImage (2 ^ 14) img) = some e ∧ ∀ ω : Oracle,
-      let m := Machine.run arm64MacOS ({ img with entry := e }.init A64.Mac.macos) ω
-      m.NeverStuck ∧ TraceEq m.trace (p.events ω) ∧
-      m.StackWithin ((Lin.linearize fp p.memBytes).stackBytes arm64MacOS.φ) ∧
-      m.StepsWithin (p.events ω) (fun k => p.stepSteps ω arm64MacOS.κ k)
+/-- The code of a system call on the macOS platform, `bl mp_mac_sys`, runs the routine and the
+model of libSystem as `Sel.Ops.SysCall` requires of the selector at every number of register
+locations it allows. -/
+def A64.MacLib.SysCall.Statement : Prop :=
+  RegAlloc.A64Reg.PlatOk (A64.MacLib.plat {})
 
-namespace A64.Mac
+/-- The loader's state of an image linked from objects of a program selected on the macOS platform,
+with the start function as entry, is a start of the simulation. The start sequence at the image's
+entry branches to some `e`, and the state that `fmt_load_write` gives for `e` satisfies `InitP` for
+some symbol map, stack region and number of stack words. -/
+def A64.MacLib.Init.Statement : Prop :=
+  open A64.MacLib RegAlloc.A64Reg in
+  ∀ {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog A64.arch} {objs : List Obj} {img : Image},
+    k ≤ 10 ∧ c ≤ 14 → select k c P mb (plat {}) = .ok A →
+    Asm.ObjectsOf A64.asm (startMain A) objs →
+    Link.link (linkConfig (Compile.linkConfigA64W k c P).stackSize) objs = .ok img →
+    ∃ e, A64.Mac.startAt (MachO.padImage (2 ^ 14) img) = some e ∧ ∃ σ lo N,
+      InitP (plat {}) k c P A σ lo N
+        ((img.withSystem [MachO.gotSeg MachO.Config.a64MacosLib (2 ^ 14) img
+          [libAddr 0, libAddr 1, libAddr 2, libAddr 3], libPage, libData] e).init macos)
 
-/-- The macOS backend selects the patched program of what the arm64 backend selects. -/
+namespace A64.MacLib
+
+open RegAlloc.A64Reg
+
+/-- From any start of the simulation on the macOS platform, the macOS machine running the code
+that the register selector selected for a lowered program never gets stuck, produces the source
+program's events, keeps its stack within the bound of the selected program and runs each reactor
+step within `p.stepSteps ω κ k` instructions, provided that the system-call code is lawful. -/
+theorem run_of_init (hpl : SysCall.Statement) {k c : Nat} {mb : Sel.Flags} (hk : k ≤ 10 ∧ c ≤ 14)
+    {p : Program} {fp : Flat.Prog} (hl : Flat.lower p = .ok fp) (hH : Flat.MemHyp p) {P' : Lin.Prog}
+    (L : RegAlloc.Lock (Lin.linearize fp p.memBytes) P' k c) {A : Asm.Prog arch}
+    (hA : select k c P' mb (plat {}) = .ok A) {C : Sel.Cert}
+    (hb : Sel.budgetOk (counts k c mb (RegAlloc.Live.of P') (plat {})) κ P' C = true)
+    {σ : String → Option UInt64} {lo N : Nat} {s₀ : State}
+    (hI : InitP (plat {}) k c P' A σ lo N s₀) (ω : Oracle) :
+    let m := Machine.run arm64MacOS s₀ ω
+    m.NeverStuck ∧ TraceEq m.trace (p.events ω) ∧
+      m.StackWithin (P'.stackBytes (A64.φ.words k c)) ∧
+      m.StepsWithin (p.events ω) (fun k => p.stepSteps ω κ k) := by
+  have hA' := select_ok (k := k) (c := c) (mb := mb) hA
+  have hwf := L.wf (Lin.lower_linearize_wf hl p.memBytes)
+  have hS : (pkgP (plat {}) k c mb _ A σ lo N).Laws :=
+    Sel.pkg_laws A64.asm_laws hA' hwf (casesP hk hpl hA hwf hI.1.1.bound) (fun _ h => h.1.1.world)
+      (fun _ h => by
+        show (Sel.wa lo N - (_ : State).regs.x 31).toNat ≤ _; rw [h.1.1.sp]; simp)
+      (by simp only [counts, A64.entryLen, A64.entryIs, List.length_cons]; omega)
+      (entry_okP (plat {}) k c mb hk _ A σ lo N hA hI.1.1.bound)
+  obtain ⟨h1, h2, h3⟩ := Sel.select_lower_sound (S' := pkgP (plat {}) k c mb _ A σ lo N) κ A64.laws
+    hl hH L hS hI ω
+  refine ⟨h1, h2, fun n s hn => ?_,
+    Sel.select_lower_cost (S' := pkgP (plat {}) k c mb _ A σ lo N) hl hH L hS hb hI ω⟩
+  obtain ⟨t, ht, rfl⟩ := Option.map_eq_some_iff.mp hn
+  show (s₀.regs.x 31 - t.1.regs.x 31).toNat ≤ _
+  rw [hI.1.1.sp]
+  exact h3 n t ht
+
+/-- The selection of the macOS backend is the platform's selection with the start function as
+entry. -/
 theorem select_mac {P : Lin.Prog} {AP : Asm.Prog arch} (h : (macBackend {}).select P = .ok AP) :
-    ∃ A, (a64Backend {}).select P = .ok A ∧ patch A = AP := by
-  have e : (macBackend {}).select P = ((a64Backend {}).select P).map patch := rfl
+    ∃ A, selectFb (Compile.a64K {}) (Compile.a64C {}) P {} (plat {}) = .ok A ∧ startMain A = AP := by
+  have e : (macBackend {}).select P =
+      (selectFb (Compile.a64K {}) (Compile.a64C {}) P {} (plat {})).map startMain := rfl
   rw [e] at h
   revert h
-  cases (a64Backend {}).select P with
+  cases selectFb (Compile.a64K {}) (Compile.a64C {}) P {} (plat {}) with
   | error => intro h; cases h
   | ok A => intro h; cases h; exact ⟨A, rfl, rfl⟩
 
-/-- The soundness on arm64 macOS follows from its machine-level part, through the passes that all
-backends share. -/
-theorem sound_of_run (h : A64MacOS.Run.Statement) : A64MacOS.Sound.Statement := by
+/-- The Lin pass of the macOS backend, as a lock-step refinement at the register locations the
+selection on the macOS platform uses. -/
+def prep_lock (P : Lin.Prog) :
+    RegAlloc.Lock P (Compile.a64MacPrep {} {} P)
+      (kcUsed (Compile.a64K {}) (Compile.a64C {}) (Compile.a64MacPrep {} {} P) {} (plat {})).1
+      (kcUsed (Compile.a64K {}) (Compile.a64C {}) (Compile.a64MacPrep {} {} P) {} (plat {})).2 :=
+  Compile.prep_lock {} _ _ _ _ (fun _ h => kcUsed_of_ok h) rfl P
+
+/-- The compiler is sound for arm64 macOS when the system-call code of the macOS platform is
+lawful and the loader's state of a linked image is a start of the simulation. -/
+theorem sound (hS : SysCall.Statement) (hI : Init.Statement) : A64MacOS.Sound.Statement := by
   intro p b hc hs
   obtain ⟨B, hB, -, q, hq, hb⟩ := Compile.compile_spec hc
   have hreg : Backend.of? arm64MacOS {} = some (macBackend {}) := rfl
@@ -191,16 +192,32 @@ theorem sound_of_run (h : A64MacOS.Run.Statement) : A64MacOS.Sound.Statement := 
   simp only [Compile.checks, Bool.and_eq_true] at hm
   have hH : Flat.MemHyp q := Flat.MemHyp.of_checks hl hm.2 hL (Opt.Sim.safe hq hs)
   have hst := Lin.lower_linearize_stackBytes_le arm64MacOS.φ hl q.memBytes
+  let L := prep_lock (Lin.linearize fp q.memBytes)
+  let kc := kcUsed (Compile.a64K {}) (Compile.a64C {})
+    (Compile.a64MacPrep {} {} (Lin.linearize fp q.memBytes)) {} (plat {})
+  have hkc : kc.1 ≤ 10 ∧ kc.2 ≤ 14 := by
+    obtain ⟨h1, h2⟩ := kcUsed_le (Compile.a64K {}) (Compile.a64C {})
+      (Compile.a64MacPrep {} {} (Lin.linearize fp q.memBytes)) {} (plat {})
+    have e1 : Compile.a64K {} ≤ 10 := by unfold Compile.a64K; split <;> omega
+    have e2 : Compile.a64C {} ≤ 14 := by unfold Compile.a64C; split <;> omega
+    exact ⟨Nat.le_trans h1 e1, Nat.le_trans h2 e2⟩
   have hw' : fmt.write img = .ok b.data.toList := hw
-  obtain ⟨e, he, hrun⟩ := h hl hH hA' hbud (Asm.objectsOf_assemble ho) hk
+  obtain ⟨e, he, σ, lo, N, hI0⟩ := hI hkc hA' (Asm.objectsOf_assemble ho) hk
   refine ⟨_, fmt_load_write hw' he, fun ω => ?_⟩
-  obtain ⟨h1, h2, h3, h4⟩ := hrun ω
+  have hb : Sel.budgetOk (counts kc.1 kc.2 {} (RegAlloc.Live.of (Compile.a64MacPrep {} {}
+      (Lin.linearize fp q.memBytes))) (plat {})) κ (Compile.a64MacPrep {} {} (Lin.linearize fp q.memBytes))
+      (Sel.potential (counts kc.1 kc.2 {} (RegAlloc.Live.of (Compile.a64MacPrep {} {}
+        (Lin.linearize fp q.memBytes))) (plat {})) κ (Compile.a64MacPrep {} {} (Lin.linearize fp q.memBytes))).get
+      = true := by
+    simp only [macBackend, budgetOk] at hbud; exact hbud
+  obtain ⟨h1, h2, h3, h4⟩ := run_of_init hS hkc hl hH L hA' hb hI0 ω
   refine ⟨h1, Opt.Sim.events hq ω ▸ h2,
-    Machine.Exec.StackWithin.mono h3 (Nat.le_trans hst (Opt.Sim.stackBytes_le hq)), ?_⟩
+    Machine.Exec.StackWithin.mono h3 (Nat.le_trans (L.stackBytes A64.φ)
+      (Nat.le_trans hst (Opt.Sim.stackBytes_le hq))), ?_⟩
   rw [← Opt.Sim.events hq ω]
   exact h4.mono fun k => Nat.le_trans (q.stepSteps_le_stepCost ω arm64MacOS.κ k)
     (Opt.Sim.stepCost_le hq k ω)
 
-end A64.Mac
+end A64.MacLib
 
 end Millipede

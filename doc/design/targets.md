@@ -151,25 +151,24 @@ the end of the smallest RISC-V user address space less one page. Linux places th
 address, but compiled code never observes an address, so the model's fixed choice cannot be
 seen.
 
-The x64 Windows and arm64 macOS targets select every program as for the Linux target of the same
-instruction set and then replace each system-call instruction by a call of a routine, so
-selection, register allocation and the budget check are those of Linux. On Windows, which has
-no stable system-call numbers, each `syscall` becomes `call mp_win_sys`. That routine takes the
-Linux number and arguments and calls `ExitProcess`, `GetStdHandle`, `WriteFile` or `ReadFile` of
-kernel32.dll through the import address table by the Windows x64 calling convention, and it
-returns the count on success and `2^64 - 1` on any failure. On macOS each `svc #0` becomes
-`bl mp_mac_sys`, which makes the macOS call with `svc #0x80`, the macOS number in `x16`, and
-negates the result when the call fails, so the result is the Linux one. Both images start with a
-sequence that sets every register but the stack pointer to zero and then jumps to `main`.
+The x64 Windows target selects every program as for x64 Linux and then replaces each
+system-call instruction by a call of a routine, so selection, register allocation and the budget
+check are those of Linux. Windows has no stable system-call numbers, so each `syscall` becomes
+`call mp_win_sys`. That routine takes the Linux number and arguments and calls `ExitProcess`,
+`GetStdHandle`, `WriteFile` or `ReadFile` of kernel32.dll through the import address table by the
+Windows x64 calling convention, and it returns the count on success and `2^64 - 1` on any failure.
 
-A second arm64 macOS target calls libSystem's `write`, `read`, `_exit` and `__error` through a
-global offset table that dyld fills from bind opcodes, so its images contain no system-call
+The arm64 macOS target selects every program with the arm64 register selector on a platform whose
+system call is `bl mp_mac_sys`, so register allocation and the shape of every other block are
+those of Linux. The routine calls libSystem's `write`, `read`, `_exit` and `__error` through a
+global offset table that dyld fills from bind opcodes, so the images contain no system-call
 instruction. The table lies in a segment `__DATA_CONST` after the program's segments, which dyld
-makes read-only after binding. The routine `mp_mac_sys` keeps the registers that the selector
-uses across a call in the static region `mp_mac_save`, so `sp` does not move, and it turns a
-result of `-1` into the negated `errno` without a branch, so it returns the Linux result word in
-every case. Its loader model maps a page of arm64 model functions where the table points, and
-these make the Linux calls and set a model `errno`.
+makes read-only after binding. The routine keeps the registers that the selector uses across a
+call in the static region `mp_mac_save`, so `sp` does not move, and it turns a result of `-1`
+into the negated `errno` without a branch, so it returns the Linux result word in every case. Its
+loader model maps a page of arm64 model functions where the table points, and these make the
+Linux calls and set a model `errno`. Both the Windows and the macOS images start with a sequence
+that sets every register but the stack pointer to zero and then jumps to `main`.
 
 ## The internal calling convention
 
@@ -272,8 +271,8 @@ read-only page. No file has run on Windows. The files run under wine, whose load
 that Windows refuses, so a run under wine shows only that the code does what it should.
 
 The Mach-O format is a position-independent executable for arm64 macOS. macOS runs no fully static
-executable, so the file names dyld as its dynamic linker and imports libSystem without binding any
-symbol from it, and the program makes raw system calls. The writer puts the header in a page of its
+executable, so the file names dyld as its dynamic linker and imports libSystem, and its bind
+opcodes bind the slots of the offset table to the functions the program calls. The writer puts the header in a page of its
 own and each segment in whole 16 KiB pages above a 4 GiB `__PAGEZERO`, and it ends the file with an
 ad-hoc code signature that holds the SHA-256 hash of every 4 KiB page before it. `LC_MAIN` gives the
 entry point and a stack size that adds 512 KiB for dyld and the arguments to what the image asks
@@ -350,7 +349,7 @@ targets, with no driver option that writes them. See [../roadmap.md](../roadmap.
 | RV64 backend: `RV64.κ`, `RV64.Select.selectFb`, `RV64.Select.init_of_link` | Millipede/Target/RV64/Backend.lean, Init.lean |
 | `x64Linux`, `arm64Linux`, `rv64Linux`, `x64Windows`, `arm64MacOS`, `backends` | Millipede/Top/Compile.lean |
 | x64 Windows: `X64.Win.windows`, `mp_win_sys` | Millipede/Target/X64/Windows.lean |
-| arm64 macOS: `A64.Mac.macos`, `mp_mac_sys` | Millipede/Target/A64/MacOS.lean |
+| arm64 macOS: `A64.MacLib.macos`, `A64.MacLib.plat`, `mp_mac_sys`, the start sequence | Millipede/Target/A64/MacLib.lean, MacOS.lean |
 | `Format`, ELF writer and loader model | Millipede/Object/Format.lean, Millipede/Object/Elf/ |
 | PE32+ writer and loader model, `Pe.win64` | Millipede/Object/Pe/ |
 | Mach-O writer, loader model and SHA-256 | Millipede/Object/MachO/ |

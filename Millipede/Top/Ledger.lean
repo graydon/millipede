@@ -110,14 +110,16 @@ def LedgerTarget.of (t : Target) : LedgerTarget :=
       trustedEnc := "the AArch64 encode/decode lemmas of Millipede/Target/A64/Word.lean and Decode.lean, none of which this target uses" }
   else if t.name == arm64MacOS.name then
     { thm := "Millipede.A64MacOS.Sound.Statement", proved := false, isa := "Millipede.A64.isa",
-      abi := "Millipede.A64.Mac.macos", fmt := "Mach-O Millipede.A64.Mac.fmt",
-      loaderFile := "Millipede/Object/MachO/Load.lean, MachO.loadStart", phi := A64.φ,
-      phiName := "A64.phi", kappa := A64.Mac.κ, kappaName := "A64.Mac.kappa", sp := "sp",
+      abi := "Millipede.A64.MacLib.macos", fmt := "Mach-O Millipede.A64.MacLib.fmt",
+      loaderFile := "Millipede/Object/MachO/Load.lean, MachO.loadSys", phi := A64.φ,
+      phiName := "A64.phi", kappa := A64.MacLib.κ, kappaName := "A64.MacLib.kappa", sp := "sp",
       abiText := [
-        "- ABI model Millipede.A64.Mac.macos: svc with the number in x16: exit = 1 (x0), write = 4 (x0, x1, x2),",
-        "  read = 3 (x0, x1, x2); result in x0, negated with the carry flag set for an error; x1 = 0 after",
-        "  the call; all registers 0 at entry except sp. Evidence: scripts/macos-check.sh compares the",
-        "  model's runs with the arm64 Linux model's; no image has run on a Mac (scripts/macos-run.sh)."],
+        "- System model Millipede.A64.MacLib.macos with the model of libSystem (A64.MacLib.libPage): the program",
+        "  calls write, read, _exit and __error through the GOT that dyld fills; each model function checks",
+        "  that sp is 16-byte aligned, makes the Linux-shaped call, stores the error number in errno and",
+        "  returns -1 on an error, and overwrites x1 to x17 and the flags. All registers are 0 at entry except",
+        "  sp. Evidence: scripts/macos-check.sh compares the model's runs with the arm64 Linux model's;",
+        "  scripts/macos-run.sh runs the images on a Mac."],
       isaText := [
         "- ISA model (Millipede/Target/A64/*): an AArch64 subset, one 32-bit word per instruction. Evidence:",
         "  llvm-mc and objdump cross-check of the encodings (scripts/a64-encode-check.sh) and native",
@@ -128,8 +130,11 @@ def LedgerTarget.of (t : Target) : LedgerTarget :=
       loaderText := [
         "  - the model maps memory in pages of 16384 bytes, the program at the addresses in the file",
         "    (macOS slides it), and checks the ad-hoc code signature;",
+        "  - the GOT holds the addresses of the model functions of libSystem, mapped at 0xffff8000 with",
+        "    the page of errno after them;",
         "  - the process starts after the start sequence at the entry point, with every register 0 but sp;",
-        "  - the stack is LC_MAIN's stack size less 512 KiB for dyld directly below 0x7ff000000000;"],
+        "  - the stack is LC_MAIN's stack size less 512 KiB for dyld directly below 0x7ff000000000, and the",
+        "    file asks for 64 KiB more for the frames of libSystem;"],
       trustedEnc := "the AArch64 encode/decode lemmas of Millipede/Target/A64/Word.lean and Decode.lean" }
   else if t.name == rv64Linux.name then
     { thm := "Millipede.compile_sound_rv64", proved := true, isa := "Millipede.RV64.isa",

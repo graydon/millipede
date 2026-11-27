@@ -246,8 +246,6 @@ public import Millipede.Object.ModuleSelect
 public import Millipede.Object.ModuleAsm
 public import Millipede.Object.ModuleInit
 public import Millipede.Object.ModuleLink
-public import Millipede.Target.A64.MacOSProof
-public import Millipede.Target.A64.MacOSRun
 public import Millipede.Object.Prune
 public import Millipede.Meta.SiteName
 public import Millipede.Lib.Utf8
