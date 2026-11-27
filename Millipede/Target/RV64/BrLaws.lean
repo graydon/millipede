@@ -19,7 +19,7 @@ namespace Millipede.RV64.Select
 open Flat (Operand BinOp)
 open Millipede.RegAlloc
 
-variable {k c : Nat} {lvo : Option LiveSets}
+variable {k c : Nat} {mb : Bool} {lvo : Option LiveSets}
 
 /-- With silent jumps on, every silent instruction is selected to no code: a `tick`, a move of a
 location to itself and a silent jump. -/
@@ -61,7 +61,7 @@ theorem cond_br {swap : Bool} {op : BinOp} (hop : op = .eq ∨ op = .ne ∨ op =
 reaches the label otherwise. -/
 theorem brRun_branch {ω : Oracle} {cd : BrCond} {a b : Reg} {v : Bool} {t : State}
     (ha : t.regs.pc % 4 = 0) (hv : cd.holds (t.regs.get a) (t.regs.get b) = !v) :
-    (selOps k c).BrRun (conv k c) linux ω (fun l => .fix .rvB12 (.branch cd a b 0) (.label l)) v t := by
+    (selOps k c mb).BrRun (conv k c mb) linux ω (fun l => .fix .rvB12 (.branch cd a b 0) (.label l)) v t := by
   intro ρ p q l i e hri hρ hei hpc
   obtain ⟨T, w, hT, hf, rfl⟩ := resolve_branch hri
   rw [hρ] at hT; cases hT
@@ -70,7 +70,7 @@ theorem brRun_branch {ω : Oracle} {cd : BrCond} {a b : Reg} {v : Bool} {t : Sta
   have hq : p + (sext (BitVec.ofNat 12 w) <<< 1) = q := halves_reach (by decide) hf rfl
   have hq4 : q % 4 = 0 := halves_aligned hf rfl (hp ▸ ha)
   refine ⟨t.goto t.regs (if v then t.regs.pc + 4 else q), ?_, rfl, rfl, rfl, fun _ => rfl,
-    fun _ _ => trivial, ?_, fun hv' => ?_⟩
+    fun _ h => h, ?_, fun hv' => ?_⟩
   · have x : ∀ n, exec (linux.trap ω) (.branch cd a b (BitVec.ofNat 12 w)) n t =
         some (t.goto t.regs (if v then t.regs.pc + 4 else q)) := by
       have ha' : p % 4 = 0 := hp ▸ ha
@@ -86,18 +86,18 @@ theorem brRun_branch {ω : Oracle} {cd : BrCond} {a b : Reg} {v : Bool} {t : Sta
 comparison of the value of `r` with that of the register `cmpReg` names for `o`. -/
 theorem brRun_br {ω : Oracle} {swap : Bool} {op : BinOp} {r : Reg} {o : Operand} {t : State}
     (hop : op = .eq ∨ op = .ne ∨ op = .ult ∨ op = .ule) (ha : t.regs.pc % 4 = 0) :
-    (selOps k c).BrRun (conv k c) linux ω ((brOps k c).br swap op r o)
+    (selOps k c mb).BrRun (conv k c mb) linux ω ((brOps k c).br swap op r o)
       (Sel.cmpVal swap op (t.regs.get r) (t.regs.get (cmpReg k c o))) t := by
   have h := cond_br (swap := swap) hop (t.regs.get r) (t.regs.get (cmpReg k c o))
   simp only [brOps]
   generalize brCond swap op = p at h ⊢
   obtain ⟨cd, fl⟩ := p
   cases fl <;> simp only [Bool.false_eq_true, ↓reduceIte] at h ⊢ <;>
-    exact @brRun_branch k c ω _ _ _ _ t ha (by rw [h])
+    exact @brRun_branch k c _ ω _ _ _ _ t ha (by rw [h])
 
 /-- `jal x0` to a label reaches the label and changes no register. -/
 theorem brRun_jal {ω : Oracle} {t : State} (ha : t.regs.pc % 4 = 0) :
-    (selOps k c).BrRun (conv k c) linux ω (brOps k c).jmp false t := by
+    (selOps k c mb).BrRun (conv k c mb) linux ω (brOps k c).jmp false t := by
   intro ρ p q l i e hri hρ hei hpc
   obtain ⟨T, w, hT, hf, rfl⟩ := resolve_jal hri
   rw [hρ] at hT; cases hT
@@ -108,11 +108,11 @@ theorem brRun_jal {ω : Oracle} {t : State} (ha : t.regs.pc % 4 = 0) :
   have x : ∀ n, exec (linux.trap ω) (.jal 0 (BitVec.ofNat 20 w)) n t = some (t.goto t.regs q) := by
     have ha' : p % 4 = 0 := hp ▸ ha
     intro n; simp [exec, State.jump, Regs.set, hp, hq, hq4, ha']
-  exact ⟨_, x 4, rfl, rfl, rfl, fun _ => rfl, fun _ _ => trivial, rfl, nofun⟩
+  exact ⟨_, x 4, rfl, rfl, rfl, fun _ => rfl, fun _ h => h, rfl, nofun⟩
 
 /-- RV64's jumps and branches are lawful. -/
 theorem brOps_laws {mb : Sel.Flags} :
-    (selOps k c).BrLaws (brOps k c) linux (conv k c) (selector k c mb lvo)
+    (selOps k c mb).BrLaws (brOps k c) linux (conv k c mb) (selector k c mb lvo)
       (fun P => instrs k c mb lvo P) mb.jumps where
   r0 := rfl
   r1 := rfl
@@ -135,7 +135,7 @@ theorem brOps_laws {mb : Sel.Flags} :
     · rename_i hw
       cases h
       obtain ⟨rfl, hop⟩ := hw
-      have hb := @brRun_br k c ω swap op r (.imm 0) t hop ha
+      have hb := @brRun_br k c mb.memBase ω swap op r (.imm 0) t hop ha
       simp only [cmpReg, Regs.get_zero] at hb
       exact ⟨t, rfl, rfl, rfl, ha, fun _ _ => rfl, hb⟩
     · cases h
@@ -153,10 +153,10 @@ theorem brOps_laws {mb : Sel.Flags} :
             have := hI 0 rfl
             simp [brOps, hop] at this
           · simp [cmpReg, hw]
-      have hb := @brRun_br k c ω swap op r o t hop ha
+      have hb := @brRun_br k c mb.memBase ω swap op r o t hop ha
       rw [hm] at hb
       exact ⟨t, rfl, rfl, rfl, ha, fun _ _ => rfl, hb⟩
     · cases h
-  run_jmp {ω t} ha := @brRun_jal k c ω t ha
+  run_jmp {ω t} ha := @brRun_jal k c mb.memBase ω t ha
 
 end Millipede.RV64.Select

@@ -29,7 +29,7 @@ theorem select_ok {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog arch
 
 /-- An accepted selection with caller-saved locations passed the clobber check. -/
 theorem clob_of_select {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog arch}
-    (h : select k c P mb = .ok A) : Sel.ClobOk (conv k c) P := by
+    (h : select k c P mb = .ok A) : Sel.ClobOk (conv k c mb) P := by
   unfold select at h; split at h
   · rename_i hc
     rcases hc with rfl | hc
@@ -59,8 +59,8 @@ theorem selInstr_ext {i pc : Nat} {fn : Lin.Fn} {sym : String} {nr : Bool} {x : 
 
 /-- The cases of the RV64 selector at the convention `conv k c`. -/
 theorem cases (hk : k ≤ 12 ∧ c ≤ 10) (hsel : select k c P mb = .ok A) (hwf : P.Wf)
-    (hB : P.stackBytes (conv k c).φ ≤ 8 * N) :
-    Sel.Cases (A := arch) linux (conv k c) P A σ lo N (Live.flex P)
+    (hB : P.stackBytes (conv k c mb).φ ≤ 8 * N) :
+    Sel.Cases (A := arch) linux (conv k c mb) P A σ lo N (Live.flex P)
       ((counts k c mb (Live.of P)).ins P) (selector k c mb (Live.of P)) where
   mov := ((Sel.Ops.sim_mov (selOps_laws (mb := mb) (lvo := Live.of P) hk) asm_laws laws
     (select_ok hsel) hwf).at _).of_eq fun _ _ _ _ ⟨_, _, h⟩ => by subst h; rfl

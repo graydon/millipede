@@ -41,7 +41,7 @@ theorem RV64.run_of_init {k c : Nat} {mb : Sel.Flags} (hk : k ≤ 12 ∧ c ≤ 1
     Sel.pkg_laws RV64.asm_laws (select_ok hA) hwf (cases hk hA hwf hI.bound) (fun _ h => h.world)
       (fun _ h => by
         show (Sel.wa lo N - (_ : RV64.State).regs.x RV64.Reg.sp).toNat ≤ _; rw [h.sp]; simp)
-      (by simp [counts, entryLen]) (entry_ok k c mb hk _ A σ lo N hA)
+      (by simp [counts, entryLen]; omega) (entry_ok k c mb hk _ A σ lo N hA)
   obtain ⟨h1, h2, h3⟩ := Sel.select_lower_sound (S' := pkg k c mb _ A σ lo N) RV64.κ RV64.laws hl hH
     L hS hI ω
   refine ⟨h1, h2, fun n s hn => ?_,

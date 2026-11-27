@@ -51,7 +51,7 @@ end Rel
 /-- The simulation package of the selector. -/
 abbrev pkg (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (A : Asm.Prog arch)
     (σ : String → Option UInt64) (lo N : Nat) : Sel.SimPkg (A := arch) linux P :=
-  Sel.pkg linux (conv k c) P A σ lo N (Live.flex P) (Init P A σ lo N k c) (counts k c mb (Live.of P))
+  Sel.pkg linux (conv k c mb) P A σ lo N (Live.flex P) (Init P A σ lo N k c) (counts k c mb (Live.of P))
 
 /-- Linking the objects of a selected program with the RV64 Linux settings gives `Init`. -/
 theorem init_of_link {k c : Nat} {P : Lin.Prog} {A : Asm.Prog arch} {D : Sel.Selector arch}
@@ -99,8 +99,8 @@ theorem entry_ok (k c : Nat) (mb : Sel.Flags) (hk : k ≤ 12 ∧ c ≤ 10) (P : 
     (m₀ : State) (cy : Nat) (hI : Init P A σ lo N k c m₀) :
     ∃ m₁, (Sel.M (A := arch) linux).run ω (m₀, cy) ((counts k c mb (Live.of P)).entry P) =
         some (m₁, cy + (counts k c mb (Live.of P)).entry P) ∧
-      (∃ fn f a j, Sel.MatchAt (conv k c) P A σ lo N P.init m₁ fn f a j) ∧
-      Sel.RunAll (A := arch) linux ω (Sel.SpBound (conv k c) P lo N) (m₀, cy)
+      (∃ fn f a j, Sel.MatchAt (conv k c mb) P A σ lo N P.init m₁ fn f a j) ∧
+      Sel.RunAll (A := arch) linux ω (Sel.SpBound (conv k c mb) P lo N) (m₀, cy)
         ((counts k c mb (Live.of P)).entry P) := by
   obtain ⟨-, hml, _, hk', -⟩ := Sel.select_spec (select_ok hsel)
   obtain ⟨fn, hfn⟩ : ∃ fn, P.funs[P.main]? = some fn := ⟨_, List.getElem?_eq_getElem hml⟩
@@ -125,21 +125,22 @@ theorem entry_ok (k c : Nat) (mb : Sel.Flags) (hk : k ≤ 12 ∧ c ≤ 10) (P : 
   have hgt := fw_gt W
   have htop := hI.region.top
   have ha4 : m₀.regs.pc % 4 = 0 := hI.aligned f hmem _ hσ
-  obtain ⟨t, hleg, hpc, hsp, hra, hw, hF, hlow, hR', hrest, hregs⟩ :=
-    run_entryT (ω := ω) (cy := cy) (j' := N - fw W) (W := W) rfl
+  obtain ⟨t, hleg, hpc, hsp, hra, hw, hF, hlow, hR', hrest, hregs, hgp⟩ :=
+    run_entryM (k := k) (c := c) (mb := mb) (ω := ω) (cy := cy) (j' := N - fw W) (W := W) rfl
       (by rw [hI.sp, Nat.sub_add_cancel hfit]) (by unfold maxFrame at hsm ⊢; omega)
-      (by rw [← hW]; exact hen) rfl ha4 (by omega) hI.region (by rw [hI.world]; rfl)
+      (by rw [← hW]; exact hen) rfl ha4 (by omega) hI.region hI.wx (by rw [hI.world]; rfl)
   have hj2 : (N - fw W) % 2 = 0 := by
     have := hI.even; have := fw_even W; omega
   have hD0 := Sel.dataOk_init (Sel.select_bss (select_ok hsel)) hI.bss hI.below (P := P) (lo := lo)
-  have hM : Sel.MatchAt (conv k c) P A σ lo N P.init t fn f m₀.regs.pc (N - fw W) := by
+  have hM : Sel.MatchAt (conv k c mb) P A σ lo N P.init t fn f m₀.regs.pc (N - fw W) := by
     refine ⟨hw.trans hI.world, rfl, ?_, Sel.loaded_frame hI.loaded hI.wx hF, hR', hfn, hf, hσ,
       ⟨ha4, hI.lo16, hj2⟩, Nat.zero_le _, ?_, hsp, ?_, ?_, rfl,
-      Sel.dataOk_keep (by omega) hD0 hF hlow, hI.aligned, trivial, trivial, fun _ _ h => h.elim⟩
+      Sel.dataOk_keep (by omega) hD0 hF hlow, hI.aligned, fun hm D hD => hgp hm D hD, trivial,
+      fun _ _ h => h.elim⟩
     · exact hF.wxorx hI.wx
     · show t.regs.pc = m₀.regs.pc + UInt64.ofNat (f.labelOff 0)
       rw [hpc, Asm.Fn.labelOff, hsf.entry, seqSize_eq]
-      simp only [selector, calls, ops, entryIs, List.map, List.length, Asm.blocksOff]; rfl
+      simp only [selector, Asm.blocksOff, Nat.add_zero, hW]
     · show _ ∧ _
       rw [show Sel.calleeFrame P P.init.fn = fn.frame from Sel.calleeFrame_eq hfn]
       refine ⟨by show N - fw W + fw (Sel.frameW k c fn.frame) = N; rw [hW]; omega,
@@ -147,7 +148,7 @@ theorem entry_ok (k c : Nat) (mb : Sel.Flags) (hk : k ≤ 12 ∧ c ≤ 10) (P : 
       show (if x < k + c then t.regs.get (loc k x) else _) = 0
       split
       · rename_i hxk
-        rw [hregs _ (loc_ne hk hxk (show Free Reg.sp by decide)), hI.locs x hxk]
+        rw [hregs _ (loc_nesp hk hxk) (loc_ne hk hxk (by decide)), hI.locs x hxk]
       · rename_i hxk
         have := Sel.slot_lt_frameW (c := c) hx (by simp at hxk; omega)
         rw [hW] at this
@@ -159,7 +160,8 @@ theorem entry_ok (k c : Nat) (mb : Sel.Flags) (hk : k ≤ 12 ∧ c ≤ 10) (P : 
         Lin.Prog.frameBytes, hfn]
       show 8 * (N - fw W) + (fsize (Sel.frameW k c fn.frame) + 0) = 8 * N + 0
       rw [hW, fsize_eq]; omega
-  have hcf : (counts k c mb (Live.of P)).entry P = 2 := rfl
+  have hcf : (counts k c mb (Live.of P)).entry P = ((calls k c mb).entry W).length := by
+    rcases mb with ⟨_ | _, _⟩ <;> rfl
   rw [hcf]
   refine ⟨t, hleg.run, ⟨_, _, _, _, hM⟩, hleg.all.mono fun x ⟨i, h1, h2, h3⟩ => ?_⟩
   exact Sel.spBound_of_match hM h1 h2 h3

@@ -37,18 +37,25 @@ theorem exec_ecall {t t' : State} (ha : t.regs.pc % 4 = 0) (h : linux.trap ω t 
     (n : Nat) : exec (linux.trap ω) .ecall n t = some (t'.goto t'.regs (t.regs.pc + 4)) := by
   simp [exec, ha, h]
 
-theorem straightC_ecall {k c : Nat} : Sel.StraightC (conv k c) linux ω .ecall := by
-  refine ⟨fun s s' h => ?_, fun _ _ _ _ _ => trivial⟩
-  rw [ilen_valid rfl] at h ⊢
-  refine ⟨exec_pc (trap := linux.trap ω) (i := Instr.ecall) (n := 4) rfl h, ?_⟩
-  change exec (linux.trap ω) .ecall 4 s = some s' at h
+/-- An `ecall` changes no register but `a0`. -/
+theorem ecall_get {s s' : State} (h : exec (linux.trap ω) .ecall 4 s = some s') :
+    ∀ q, q ≠ Reg.a0 → s'.regs.get q = s.regs.get q := by
+  intro q hq
   simp only [exec] at h
   split at h
   · cases h
   obtain ⟨t', ht, rfl⟩ := Option.map_eq_some_iff.1 h
   obtain ⟨v, hv⟩ := trap_regs ht
-  show (t'.goto t'.regs (s.regs.pc + 4)).regs.get Reg.sp = s.regs.get Reg.sp
-  rw [goto_get, hv]; exact get_set_ne (by decide)
+  show (t'.goto t'.regs (s.regs.pc + 4)).regs.get q = s.regs.get q
+  rw [goto_get, hv]; exact get_set_ne hq
+
+theorem straightC_ecall {k c : Nat} {mb : Bool} : Sel.StraightC (conv k c mb) linux ω .ecall := by
+  refine ⟨fun s s' h => ?_, fun σ s s' h hB => regOk_of_gp ?_ hB⟩
+  · rw [ilen_valid rfl] at h ⊢
+    exact ⟨exec_pc (trap := linux.trap ω) (i := Instr.ecall) (n := 4) rfl h,
+      ecall_get h Reg.sp (by decide)⟩
+  · rw [ilen_valid rfl] at h
+    exact ecall_get h gp (by decide)
 
 /-- The mask of a one-byte `read`: `w` when the call returned 1, else all ones. -/
 theorem rd_mask (v w : UInt64) :
@@ -110,7 +117,7 @@ def sysR : LinuxRegs isa := ⟨fun r => r.get Reg.a7, fun i r => r.get (aR i), f
 /-- On RV64 Linux, `ecall` runs the handler, writes the result into `a0` and keeps every other
 location register. -/
 theorem sysCall (k c : Nat) :
-    (selOps k c).SysCall linux (conv k c) (selector k c mb lvo) sysR :=
+    (selOps k c mb).SysCall linux (conv k c mb) (selector k c mb lvo) sysR :=
   Sel.Ops.SysCall.one asm_laws laws (i := .ecall) rfl (fun _ _ => rfl) rfl rfl
     (fun _ r => get_set_eq (r := r) (d := Reg.a0) (by decide) rfl) (fun _ => straightC_ecall) fun ω (t : State) (t' : State) ha h => by
     obtain ⟨v, hv⟩ := trap_regs h
@@ -126,7 +133,7 @@ theorem sysCall (k c : Nat) :
 /-- A location in a system-call register is a caller-saved one that every extern call destroys. -/
 theorem kill_sys {k c x : Nat} (hk : k ≤ 12 ∧ c ≤ 10) (hx : x < k + c)
     (h : loc k x ∈ [Reg.a7, aR 0, aR 1, aR 2, Reg.a0]) :
-    k ≤ x ∧ ∀ sym nr y args, (conv k c).kill (.ext sym nr y args) x = true := by
+    k ≤ x ∧ ∀ sym nr y args, (conv k c mb).kill (.ext sym nr y args) x = true := by
   have e : (loc k x).toNat = 17 ∨ (loc k x).toNat = 10 ∨ (loc k x).toNat = 11 ∨
       (loc k x).toNat = 12 := by
     simp only [List.mem_cons, List.not_mem_nil, or_false] at h
@@ -143,7 +150,7 @@ theorem kill_sys {k c x : Nat} (hk : k ≤ 12 ∧ c ≤ 10) (hx : x < k + c)
 region, at `sp + 8 (x - c)`. -/
 theorem slot_addr {k c : Nat} {P : Lin.Prog} {AP : Asm.Prog arch} {σ : String → Option UInt64}
     {lo N : Nat} {s : Lin.State} {m : State} {fn : Lin.Fn} {f : Asm.Fn arch} {a : UInt64} {j x : Nat}
-    (hM : Sel.MatchAt (conv k c) P AP σ lo N s m fn f a j) (hkx : k + c ≤ x) {t : State}
+    (hM : Sel.MatchAt (conv k c mb) P AP σ lo N s m fn f a j) (hkx : k + c ≤ x) {t : State}
     (hsp : t.regs.get Reg.sp = m.regs.get Reg.sp) :
     t.regs.get Reg.sp + UInt64.ofNat (8 * (x - c)) = Sel.wa lo (j + x - c) := by
   rw [hsp, ← x_sp, show m.regs.x Reg.sp = Sel.wa lo j from hM.sp, wa_off,
@@ -151,7 +158,7 @@ theorem slot_addr {k c : Nat} {P : Lin.Prog} {AP : Asm.Prog arch} {σ : String �
 
 /-- The RV64 selector's system calls are lawful at `conv k c` for `k ≤ 12` and `c ≤ 10`. -/
 theorem selOps_ext {k c : Nat} (hk : k ≤ 12 ∧ c ≤ 10) :
-    (selOps k c).ExtLaws linux (conv k c) (selector k c mb lvo) (fun P => instrs k c mb lvo P 0 0) where
+    (selOps k c mb).ExtLaws linux (conv k c mb) (selector k c mb lvo) (fun P => instrs k c mb lvo P 0 0) where
   linux := ⟨12, rv64LinuxStackTop, entryRegs, sysR, rfl, fun _ => rfl, fun _ _ _ => rfl, sysCall k c⟩
   sys_pos := ⟨Nat.one_pos, Nat.one_pos⟩
   nums := show LinuxNums.a64.read ≠ LinuxNums.a64.exit ∧ LinuxNums.a64.read ≠ LinuxNums.a64.write ∧
@@ -160,9 +167,9 @@ theorem selOps_ext {k c : Nat} (hk : k ≤ 12 ∧ c ≤ 10) :
   r1_sys := show t1 ∉ [Reg.a7, aR 0, aR 1, aR 2, Reg.a0] by decide
   preg_rd x hx := loc_ne hk hx (r := t0) (by decide)
   kill_sys x hx h := kill_sys hk hx h
-  ld_nr := show Reg.a7 ≠ 0 ∧ Reg.a7 ≠ Reg.sp ∧ Reg.a7 ≠ t2 by decide
+  ld_nr := show Reg.a7 ≠ 0 ∧ Wr Reg.a7 ∧ Reg.a7 ≠ t2 by decide
   ld_arg i hi := by
-    show aR i ≠ 0 ∧ aR i ≠ Reg.sp ∧ aR i ≠ t2
+    show aR i ≠ 0 ∧ Wr (aR i) ∧ aR i ≠ t2
     match i, hi with | 0, _ | 1, _ | 2, _ => decide
   st_res := trivial
   st_rd := trivial
@@ -170,7 +177,7 @@ theorem selOps_ext {k c : Nat} (hk : k ≤ 12 ∧ c ≤ 10) :
     obtain rfl : i = _ := List.mem_singleton.1 hi; exact (plain_mv ..).2 hd.2.1
   run_mv {ω t d r} hd hh ha := by
     obtain ⟨t', h1, h2, h3, h4, h5, h6⟩ := run_mv (ω := ω) (t := t) (s := r) hd.1 hh ha
-    exact ⟨t', h1, h2, h3, h6 _ (Ne.symm hd.2.1), h4, h5, h6⟩
+    exact ⟨t', h1, h2, h3, h6 _ (Ne.symm hd.2.1.1), h4, h5, h6⟩
   straight_rdPre _ x := straightC_all (by simp (config := { decide := true }) [selOps, rdPre, aR, Reg.a7])
   straight_rdFix _ x := straightC_all (by simp (config := { decide := true }) [selOps, rdFix, t0, t1])
   run_rdPre {ω _ _ _ lo N _ m fn _ _ j t x _} hM hok hkx hx hm hsp hh hOk hwz := by
@@ -216,35 +223,35 @@ theorem selOps_ext {k c : Nat} (hk : k ≤ 12 ∧ c ≤ 10) :
   sel_writeMem P i pc fn x o p l b d h := by
     simp only [selector, selInstr] at h
     split at h
-    · cases h; exact ⟨_, ‹_›, by rw [← memX_eq]; rfl, rfl⟩
+    · cases h; exact ⟨_, ‹_›, by rw [memA_eq]; rfl, rfl⟩
     · cases h
   sel_readMem P i pc fn x o p l b d h := by
     simp only [selector, selInstr] at h
     split at h
-    · cases h; exact ⟨_, ‹_›, by rw [← memX_eq]; rfl, rfl⟩
+    · cases h; exact ⟨_, ‹_›, by rw [memA_eq]; rfl, rfl⟩
     · cases h
   cnt_writeMem P fn x o p l mv h := by
-    have h' : (selOps k c).memMv (k + c) 64 o l = some mv := h
+    have h' : (selOps k c mb).memMv (k + c) 64 o l = some mv := h
     have e : selInstr k c mb none P 0 0 fn (.ext "write" false x [.word o, .mem p l]) =
-        .ok ((selOps k c).memA p 0 ++ (mv.map (selOps k c).op ++ (selOps k c).trapSI ::
-          (stTo k c x Reg.a0).map (selOps k c).op), []) := by
-      simp only [selInstr, h', ← memX_eq]; rfl
+        .ok ((selOps k c mb).memA p 0 ++ (mv.map (selOps k c mb).op ++ (selOps k c mb).trapSI ::
+          (stTo k c x Reg.a0).map (selOps k c mb).op), []) := by
+      simp only [selInstr, h', memA_eq]; rfl
     show (match selInstr k c mb none P 0 0 fn _ with | .ok (b, _) => b.length | .error _ => 0) = _
     rw [e, ← memA_length]
-    show ((selOps k c).memA p 0 ++ (mv.map (selOps k c).op ++ (selOps k c).trapSI ::
-      ((selOps k c).st x (selOps k c).res).map (selOps k c).op)).length = _
+    show ((selOps k c mb).memA p 0 ++ (mv.map (selOps k c mb).op ++ (selOps k c mb).trapSI ::
+      ((selOps k c mb).st x (selOps k c mb).res).map (selOps k c mb).op)).length = _
     simp only [List.length_append, List.length_cons, List.length_map]
     show _ = _ + (_ + 1 + _); omega
   cnt_readMem P fn x o p l mv h := by
-    have h' : (selOps k c).memMv (k + c) 63 o l = some mv := h
+    have h' : (selOps k c mb).memMv (k + c) 63 o l = some mv := h
     have e : selInstr k c mb none P 0 0 fn (.ext "read" false x [.word o, .outMem p l]) =
-        .ok ((selOps k c).memA p 0 ++ (mv.map (selOps k c).op ++ (selOps k c).trapSI ::
-          (stTo k c x Reg.a0).map (selOps k c).op), []) := by
-      simp only [selInstr, h', ← memX_eq]; rfl
+        .ok ((selOps k c mb).memA p 0 ++ (mv.map (selOps k c mb).op ++ (selOps k c mb).trapSI ::
+          (stTo k c x Reg.a0).map (selOps k c mb).op), []) := by
+      simp only [selInstr, h', memA_eq]; rfl
     show (match selInstr k c mb none P 0 0 fn _ with | .ok (b, _) => b.length | .error _ => 0) = _
     rw [e, ← memA_length]
-    show ((selOps k c).memA p 0 ++ (mv.map (selOps k c).op ++ (selOps k c).trapSI ::
-      ((selOps k c).st x (selOps k c).res).map (selOps k c).op)).length = _
+    show ((selOps k c mb).memA p 0 ++ (mv.map (selOps k c mb).op ++ (selOps k c mb).trapSI ::
+      ((selOps k c mb).st x (selOps k c mb).res).map (selOps k c mb).op)).length = _
     simp only [List.length_append, List.length_cons, List.length_map]
     show _ = _ + (_ + 1 + _); omega
   sel_read P i pc fn x o b d h := by
