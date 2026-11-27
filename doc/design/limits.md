@@ -115,7 +115,7 @@ grows, which the theorem does not cover.
 
 ## Tests of the trusted models
 
-The models of the two instruction sets, of the system calls and of the loaders are trusted, and
+The models of the instruction sets, of the system calls and of the loaders are trusted, and
 tests compare them with the real thing. scripts/cosim.sh runs random instruction sequences on the
 host's x64 processor. The sequences use every
 addressing form that the selector emits and a new seed on each run, and seeded bugs in the

@@ -135,7 +135,7 @@ following parts of the argument are trusted:
   checker, of the budget check and of the linker's symbol resolution, and it selects instructions
   once for the selection, the budget check and the linker settings, all of which `@[csimp]`
   lemmas prove equal to the list definitions;
-- the models of the two instruction sets, x64 and arm64, each restricted to the instructions
+- the models of the instruction sets x64, arm64 and RV64, each restricted to the instructions
   Millipede emits;
 - the loader models, which say what state a Linux process starts in when it is given an ELF
   file. The model puts the stack at a fixed address, while Linux chooses a random one. Compiled

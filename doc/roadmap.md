@@ -35,7 +35,7 @@ recorded in [measurements.md](measurements.md). The following remain:
 ## Phase 5: the world
 
 Phase 5 connects programs to the operating system beyond three system calls. Capability tokens,
-typestate on handles, ELF relocatable objects for both Linux targets, and the targets
+typestate on handles, ELF relocatable objects for the x64 and arm64 Linux targets, and the targets
 `x64-windows` and `arm64-macos`, which write PE32+ and Mach-O images checked against loader
 models, are built. What remains is externs in
 the C calling convention and imports, exports, a driver option that writes relocatable objects,

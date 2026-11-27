@@ -1,18 +1,16 @@
 # Targets
 
 Millipede compiles for five targets, x64 Linux, arm64 Linux, RV64 Linux, x64 Windows and arm64
-macOS. A
-target is a Lean value of type `Target` that bundles an instruction-set model, a model of the
-system calls on that instruction set, an executable format with its loader model, a cost model
-and a frame model. The
-compiler and its proofs are written once for every target, so this document describes only what
-each target supplies.
+macOS. A target is a Lean value of type `Target` that bundles an instruction-set model, a model of
+the system calls on that instruction set, an executable format with its loader model, a cost model
+and a frame model. The compiler and its proofs are written once for every target, so this
+document describes only what each target supplies.
 
-A program reaches the system only through three system calls, `read`, `write` and `exit`. The three Linux targets
-produce static ELF executables that call the kernel directly and use no C library and no dynamic
-linking. The Windows target writes a PE32+ console image and the macOS target a Mach-O
-executable, and each reaches the system through a routine that the compiler adds to the
-program.
+A program reaches the system only through three system calls, `read`, `write` and `exit`. The
+three Linux targets produce static ELF executables that call the kernel directly and use no C
+library and no dynamic linking. The Windows target writes a PE32+ console image and the macOS
+target a Mach-O executable, and each reaches the system through a routine that the compiler adds
+to the program.
 
 ## ISA models
 
@@ -30,12 +28,12 @@ The x64 model has the 16 general registers, the instruction pointer `rip`, and t
 SF and OF. Its instructions are 64-bit moves, loads and stores, byte loads and stores, `lea`,
 `add`, `sub`, `and`, `or`, `xor`, `cmp`, `imul`, `div`, shifts by `cl`, `setcc`, `movzx`, the
 conditional and unconditional jumps, `call`, `ret`, `push`, `pop` and `syscall`. A memory operand
-is a base, optionally plus an index (scale 1), with a 32-bit displacement, or relative to `rip`;
-a data access is `[r15 + a + off]`, and every function's entry puts the data region's address
-into `r15` by `lea r15, [rip + mp_mem]`. Stores of immediates
-(`mov qword [m], imm32`, `mov byte [m], imm8`) and `op r, imm32` take sign-extended 32-bit values. `div` faults when
-the divisor is zero, and an access to a non-canonical address faults. Where Intel leaves a flag
-undefined the model makes a fixed choice, and compiled code never reads such a flag.
+is a base, optionally plus an index (scale 1), with a 32-bit displacement, or relative to `rip`; a
+data access is `[r15 + a + off]`, and every function's entry puts the data region's address into
+`r15` by `lea r15, [rip + mp_mem]`. Stores of immediates (`mov qword [m], imm32`, `mov byte [m],
+imm8`) and `op r, imm32` take sign-extended 32-bit values. `div` faults when the divisor is zero,
+and an access to a non-canonical address faults. Where Intel leaves a flag undefined the model
+makes a fixed choice, and compiled code never reads such a flag.
 
 The arm64 model has the registers `x0` to `x30`, the stack pointer, the program counter and the
 flags N, Z, C and V. Every instruction is one 32-bit word. The subset has `movz`, `movn` and
@@ -47,48 +45,47 @@ check for user code. Every function's entry sets `x29` to the data region's addr
 (`adrp`, `add`), nothing else writes it, and a load or store of the data region is `[x29, a]` or
 `add x16, a, #off; [x29, x16]`.
 
-The RV64 model has the registers
-`x0` to `x31` and the program counter and no flags, where `x0` reads as zero and ignores writes.
-Every instruction is one 32-bit word, since the compressed extension C is left out. The subset
-has `lui`, `auipc`, the register and immediate arithmetic, logical, shift and comparison
-operations of RV64I, `addiw`, the multiplications and divisions of the M extension, loads and
-stores of every width, `jal`, `jalr`, the six conditional branches and `ecall`. Division by zero
-gives all ones for `div` and `divu` and the dividend for `rem` and `remu`. A misaligned load or
-store succeeds, because Linux completes such accesses for user code, while a jump to an address
-that is not a multiple of 4 faults. Its Linux model takes the call number in `a7`, the arguments
-in `a0` to `a5` and returns the result in `a0`, with the numbers of arm64, and its ELF files have
-the machine `EM_RISCV` and pages of 4 KiB. The selector makes an extern call one `ecall` with its number in `a7` and its
-arguments in `a0` to `a2`, and a one-byte `read` reads into the destination slot, which the code
-after the call sets to all ones unless the call returned 1.
+The RV64 model has the registers `x0` to `x31` and the program counter and no flags, where `x0`
+reads as zero and ignores writes. Every instruction is one 32-bit word, since the compressed
+extension C is left out. The subset has `lui`, `auipc`, the register and immediate arithmetic,
+logical, shift and comparison operations of RV64I, `addiw`, the multiplications and divisions of
+the M extension, loads and stores of every width, `jal`, `jalr`, the six conditional branches and
+`ecall`. Division by zero gives all ones for `div` and `divu` and the dividend for `rem` and
+`remu`. A misaligned load or store succeeds, because Linux completes such accesses for user code,
+while a jump to an address that is not a multiple of 4 faults. Its Linux model takes the call
+number in `a7`, the arguments in `a0` to `a5` and returns the result in `a0`, with the numbers of
+arm64, and its ELF files have the machine `EM_RISCV` and pages of 4 KiB. The selector makes an
+extern call one `ecall` with its number in `a7` and its arguments in `a0` to `a2`, and a one-byte
+`read` reads into the destination slot, which the code after the call sets to all ones unless the
+call returned 1.
 
-An RV32 model is built for a future 32-bit RISC-V target, which has no selector yet. Its
-instructions are those of the RV64 model without `addiw`, the doubleword accesses and `lwu`, and a
-shift by an immediate takes an amount below 32. These instructions have the same words on both
-machines, so RV32 encodes and decodes through the RV64 codec and only adds a check that the
-decoded instruction exists on RV32. It has 32-bit registers, which the shared ISA interface reads
-zero-extended to 64 bits, and it computes addresses modulo 2³². The base configuration RV32E has
-only the registers `x0` to `x15`, so an instruction that names `x16` to `x31` neither encodes nor
-decodes there. Its Linux model, on RV32I only, takes the call number in `a7`, the arguments in
-`a0` to `a5` and returns the result in `a0`, with the numbers of RV64 and 94 for `exit_group`, and
-its ELF files are 32-bit with the machine `EM_RISCV`, header flags 0 for the soft-float ABI and
-pages of 4 KiB.
+Four models of 32-bit machines are built for future targets, which have no selector yet. Each
+reads its 32-bit registers zero-extended to 64 bits through the shared ISA interface, and its
+Linux model has 32-bit ELF files with pages of 4 KiB.
 
-A Thumb-2 model of ARMv7-M is built for a future 32-bit Cortex-M target, which has no selector
-yet. It has sixteen 32-bit registers, with `sp` as `r13` and `lr` as `r14`, the program counter
-and the flags N, Z, C and V, and the shared ISA interface reads each register zero-extended to 64
-bits. The subset has the modified-immediate and register forms of `and`, `orr`, `eor`, `add`,
-`sub` and `rsb`, `addw` and `subw`, `mov`, `movw` and `movt`, shifts by an immediate and by a
-register, `cmp` and `cmn`, `mul`, `udiv` and `sdiv`, loads and stores of bytes, halfwords and
-words, `b`, `b<c>`, `bl`, `bx` and `svc #0`. The encoder emits the 32-bit form of every
-instruction except `bx` and `svc`, while the decoder also reads the common 16-bit forms. Division
-by zero gives 0, which is what the processor does while its trap on division by zero is clear,
-so the model assumes that the trap is off. Its Linux model follows the EABI, which takes the call number in `r7`, the
-arguments in `r0` to `r6` and returns the result in `r0`, and its ELF files are 32-bit with the
-machine `EM_ARM` and pages of 4 KiB.
+The RV32 model's instructions are those of the RV64 model without `addiw`, the doubleword accesses
+and `lwu`, and a shift by an immediate takes an amount below 32. These instructions have the same
+words on both machines, so RV32 encodes and decodes through the RV64 codec and only adds a check
+that the decoded instruction exists on RV32. It computes addresses modulo 2³². The base
+configuration RV32E has only the registers `x0` to `x15`, so an instruction that names `x16` to
+`x31` neither encodes nor decodes there. Its Linux model, on RV32I only, takes the call number in
+`a7`, the arguments in `a0` to `a5` and returns the result in `a0`, with the numbers of RV64 and
+94 for `exit_group`, and its ELF files have the machine `EM_RISCV` and header flags 0 for the
+soft-float ABI.
 
-An i386 model of 32-bit x86 is built for a future target, which has no selector yet. It has the
-eight 32-bit registers `eax` to `edi`, the instruction pointer `eip` and the flags CF, ZF, SF and
-OF, and it reads each register zero-extended to 64 bits, as the Thumb-2 model does. The subset
+The Thumb-2 model of ARMv7-M, for Cortex-M, has sixteen registers, with `sp` as `r13` and `lr` as
+`r14`, the program counter and the flags N, Z, C and V. The subset has the modified-immediate and
+register forms of `and`, `orr`, `eor`, `add`, `sub` and `rsb`, `addw` and `subw`, `mov`, `movw`
+and `movt`, shifts by an immediate and by a register, `cmp` and `cmn`, `mul`, `udiv` and `sdiv`,
+loads and stores of bytes, halfwords and words, `b`, `b<c>`, `bl`, `bx` and `svc #0`. The encoder
+emits the 32-bit form of every instruction except `bx` and `svc`, while the decoder also reads the
+common 16-bit forms. Division by zero gives 0, which is what the processor does while its trap on
+division by zero is clear, so the model assumes that the trap is off. Its Linux model follows the
+EABI, which takes the call number in `r7`, the arguments in `r0` to `r6` and returns the result in
+`r0`, and its ELF files have the machine `EM_ARM`.
+
+The i386 model of 32-bit x86 has the eight registers `eax` to `edi`, the instruction pointer
+`eip` and the flags CF, ZF, SF and OF. The subset
 has 32-bit moves, loads and stores, zero-extending byte and word loads, byte and word stores,
 `lea`, `add`, `or`, `adc`, `sbb`, `and`, `sub`, `xor` and `cmp` with a register, a 32-bit
 immediate or a memory operand, `imul` with two or three operands, `mul` and `div` on `edx:eax`,
@@ -99,27 +96,25 @@ address. A byte-register operand names `al` to `bl` or `ah` to `bh`, as on the p
 count is taken modulo 32. `div` faults when the divisor is zero or the quotient does not fit in
 32 bits, which the processor reports as a divide error. Where Intel leaves a flag undefined the
 model follows `qemu-i386`. Its Linux model takes the call number in `eax`, the arguments in
-`ebx`, `ecx` and `edx` and returns the result in `eax`, and its ELF files are 32-bit with the
-machine `EM_386` and pages of 4 KiB.
+`ebx`, `ecx` and `edx` and returns the result in `eax`, and its ELF files have the machine
+`EM_386`.
 
-A model of the Motorola 68020 is built for a future big-endian 32-bit target, which has no
-selector yet. It models the 68020 rather than the 68000 because the 68020 has 32-bit
-multiplication and division, 32-bit branch displacements and a scaled index register. It has
-eight data registers, eight address registers with `sp` as `a7`, the program counter and the
-condition codes X, N, Z, V and C. The subset has `move` of bytes, words and longs, `movea`,
-`moveq` and `lea`, the long forms of `add`, `sub`, `and`, `or`, `eor` and `cmp` with a data
-register as destination and their immediate forms, `addq` and `subq`, `addx` and `subx`, `neg`,
-`not`, `swap`, the shifts `lsl`, `lsr` and `asr` and the rotations `rol` and `ror`, `mulu.l`,
-`muls.l` and `divu.l`, `ext` and `extb`, `tst`, `s<c>`, `bra`, `b<c>`, `bsr`, `jsr`, `jmp`, `rts`,
-`link`, `unlk` and `trap #0`. An operand is a data or address register, an address register
-holding the address, an address register plus a 16-bit displacement, an address register plus
-an 8-bit displacement and a scaled index register, an absolute address or an immediate. The
-machine is big-endian, so its loads and stores reverse the byte order of `Memory`'s
-little-endian words, and a selector for it will have to reverse every multi-byte value of the
-little-endian Core layout. Division by zero raises an exception, which the model treats as a
-fault. Its Linux model takes the call number in `d0` and the arguments in `d1` to `d5`, and
-returns the result in `d0`, and its ELF files are 32-bit and big-endian with the machine
-`EM_68K` and pages of 4 KiB.
+The Motorola 68020 model is big-endian. It models the 68020 rather than the 68000 because the
+68020 has 32-bit multiplication and division, 32-bit branch displacements and a scaled index
+register. It has eight data registers, eight address registers with `sp` as `a7`, the program
+counter and the condition codes X, N, Z, V and C. The subset has `move` of bytes, words and longs,
+`movea`, `moveq` and `lea`, the long forms of `add`, `sub`, `and`, `or`, `eor` and `cmp` with a
+data register as destination and their immediate forms, `addq` and `subq`, `addx` and `subx`,
+`neg`, `not`, `swap`, the shifts `lsl`, `lsr` and `asr` and the rotations `rol` and `ror`,
+`mulu.l`, `muls.l` and `divu.l`, `ext` and `extb`, `tst`, `s<c>`, `bra`, `b<c>`, `bsr`, `jsr`,
+`jmp`, `rts`, `link`, `unlk` and `trap #0`. An operand is a data or address register, an address
+register holding the address, an address register plus a 16-bit displacement, an address register
+plus an 8-bit displacement and a scaled index register, an absolute address or an immediate. The
+machine is big-endian, so its loads and stores reverse the byte order of `Memory`'s little-endian
+words, and a selector for it will have to reverse every multi-byte value of the little-endian Core
+layout. Division by zero raises an exception, which the model treats as a fault. Its Linux model
+takes the call number in `d0` and the arguments in `d1` to `d5`, and returns the result in `d0`,
+and its ELF files are big-endian with the machine `EM_68K`.
 
 Each model proves the same laws. Decoding an encoded instruction gives the instruction back with
 its length. An instruction other than the system call changes only the registers and memory
@@ -172,47 +167,43 @@ that sets every register but the stack pointer to zero and then jumps to `main`.
 
 ## The internal calling convention
 
-Calls between Millipede functions use a convention of Millipede's own, which is the same in
-shape on both instruction sets. A function with a frame of `F` slots reserves its frame on entry, and slot
-`x` is the word at `sp + 8x`. On x64 the return address lies just above the frame. On arm64 the
+Calls between Millipede functions use a convention of Millipede's own, which has the same shape
+on every instruction set. A function with a frame of `F` slots reserves its frame on entry, and
+slot `x` is the word at `sp + 8x`. On x64 the return address lies just above the frame. On arm64 the
 frame also holds the saved link register `x30`, and its size is rounded up to a multiple of 16
-bytes, or of 4 KiB from 510 slots on, so that one instruction can reserve it.
+bytes, or of 4 KiB from 510 slots on, so that one instruction can reserve it. On RV64 the frame
+holds the return address `ra` in the word after its slots.
 
 To call a function with a frame of `G` slots, the caller writes the arguments and zeros directly
 into the words that will be the callee's frame, then calls it. It writes only the words of the
 callee's locations that are live at the callee's entry, since the callee writes the others before
-it reads them. The callee's return loads the
-returned words into registers and frees the frame, and the caller stores them into its own
-locations. x64 returns up to eight words in `rax`, `rcx`, `rdx`, `rsi`, `rdi`, `r8`, `r9` and
-`r10`. arm64 returns up to fourteen in `x0` to `x13`.
+it reads them. The callee's return loads the returned words into registers and frees the frame,
+and the caller stores them into its own locations. x64 returns up to eight words in `rax`, `rcx`,
+`rdx`, `rsi`, `rdi`, `r8`, `r9` and `r10`. arm64 returns up to fourteen in `x0` to `x13`.
 
-A register location is a frame slot that register allocation has placed in a machine register.
-The preserved ones are `rbx`, `rbp` and `r12` to `r14` on x64 and `x19` to `x28` on arm64, which
-nothing else uses, and they are saved through the callee's frame. The caller-saved ones are
-`r8`, `r9`, `r10`, `rdi`, `rsi` and `rdx` on x64 and `x4` to `x7`, `x10` to `x14`, `x8` and
-`x0` to `x3` on arm64. A call destroys them all; an extern call destroys `rdi rsi rdx` on x64 (its
-arguments) and `x8`, `x0` to `x2` on arm64 (its number, arguments and result); a division
-destroys `rdx` and a remainder `rdi rsi rdx` on x64. Each holds only values live across no
-instruction that destroys it (`Live.clobOk` over the clobber set `cls`). A `ret` loads the
-result registers, the caller moves the results into their locations and a `write` or `read` of a
-buffer sets its argument registers each by one parallel move (`Sel.PMove.seq`, through `r11` or
-`rcx` on x64 and `x16` or `x17` on arm64), so an operand may sit in any argument or result register
-and a result may stay in the register it arrives in.
-They are never saved, so they have no frame word: slot `x` of a frame is its word `x - c`
-(`Sel.frameW`). A
-callee's caller-saved locations receive their arguments in registers, by a parallel move
-through a temporary (`rax`, `x9`). With caller-saved locations a function returns at most five
-words on x64 and four on arm64. Before a call, the
-caller stores each register the callee may use into the matching word of the callee's frame,
-which the callee leaves free for this purpose, and the callee's return restores them. The caller
-skips a register whose value is dead after the call, unless the register belongs to a deeper
-activation or holds an argument; the restore of a skipped register loads a value nobody reads. A frame
-therefore does not grow when registers are used, and the stack bound is no larger with registers
-than without: the linker reserves `P.stackBytes (φ.words k c)`, which charges each frame only its
-words, and register allocation compares frames in words (`RegAlloc.frameOk`). The scratch
-registers every block uses hold no location (x64 `rax rcx`, arm64 `x9`, `x15` to `x17`), nor does
-`r11`, which `syscall` destroys on hardware but not under qemu. The register `x18`
-is never used, because Apple platforms reserve it.
+A register location is a frame slot that register allocation has placed in a machine register. The
+preserved ones are `rbx`, `rbp` and `r12` to `r14` on x64 and `x19` to `x28` on arm64, which
+nothing else uses, and they are saved through the callee's frame. The caller-saved ones are `r8`,
+`r9`, `r10`, `rdi`, `rsi` and `rdx` on x64 and `x4` to `x7`, `x10` to `x14`, `x8` and `x0` to `x3`
+on arm64. On RV64 the preserved ones are `s0` to `s11` and the caller-saved ones `t5`, `t6` and
+`a0` to `a7`. A call destroys every caller-saved register. An extern call destroys its number,
+argument and result registers, which are `rdi rsi rdx` on x64, `x8` and `x0` to `x2` on arm64 and
+`a7` and `a0` to `a2` on RV64, and on x64 a division destroys `rdx` and a remainder `rdi rsi rdx`.
+Each caller-saved register holds only values live across no instruction that destroys it. A `ret`
+loads the result registers, the caller moves the results into their locations and a `write` or
+`read` of a buffer sets its argument registers each by one parallel move, so an operand may sit in
+any argument or result register and a result may stay in the register it arrives in. Caller-saved
+locations are never saved, so they have no frame word. A callee's caller-saved locations receive
+their arguments in registers, by a parallel move through a temporary. With caller-saved locations
+a function returns at most five words on x64 and four on arm64 and RV64. Before a call, the caller
+stores each register the callee may use into the matching word of the callee's frame, which the
+callee leaves free for this purpose, and the callee's return restores them. The caller skips a
+register whose value is dead after the call, unless the register belongs to a deeper activation or
+holds an argument, and the restore of a skipped register loads a value nobody reads. A frame
+therefore does not grow when registers are used, so the stack bound is no larger with registers
+than without. The scratch registers that every block uses hold no location, which are `rax rcx` on
+x64, `x9` and `x15` to `x17` on arm64 and `t0` to `t4` on RV64. Neither does `r11`, which
+`syscall` destroys on hardware but not under qemu, nor `x18`, which Apple platforms reserve.
 
 ## Cost and frame models
 
@@ -226,12 +217,11 @@ bound by a theorem. Both are described in [resources.md](resources.md).
 ## Object formats and loaders
 
 A format has a writer, which turns a linked image into the bytes of a file, and a loader model,
-which says what the operating system does with such a file. Three formats are built. Static
-ELF64 is the format of the Linux targets, PE32+ that of x64 Windows, and Mach-O that of arm64
-macOS. The ELF
-writer emits an ELF header, one `PT_LOAD` program header per segment, and a `PT_GNU_STACK`
-header whose size is the stack the program needs and whose flags make the stack readable,
-writable and not executable. The file has no section headers.
+which says what the operating system does with such a file. Static ELF64 is the format of the
+Linux targets, PE32+ that of x64 Windows and Mach-O that of arm64 macOS, and the 32-bit models
+have an ELF32 writer and loader. The ELF64 writer emits an ELF header, one `PT_LOAD` program
+header per segment, and a `PT_GNU_STACK` header whose size is the stack the program needs and
+whose flags make the stack readable, writable and not executable. The file has no section headers.
 
 The loader model is a Lean function from bytes to the initial machine state. It is stricter than
 the kernel, because it accepts only files of the shape the writer produces, and for such a file it
@@ -284,14 +274,11 @@ section, the entry point inside `__TEXT`, and the signature, whose page hashes i
 the file's bytes. It is stricter than macOS, which checks a page's hash only when the page is
 first touched and runs a file with a trailing byte after the signature. The model ignores the
 contents of `LC_UUID` and of the header page after the commands, and it places the program at the
-addresses in the file, while macOS slides it. The good files ran as expected on an arm64 Mac.
-Corrupted files with a recomputed signature were run there too. macOS refused those with a wrong
-magic, processor type, dyld path, command count, PIE flag, `__PAGEZERO` size, data alignment or
-overlap, or text file offset, and a file with too small a stack crashed. It ran files with a
-section outside its segment, a wrong `sizeofcmds`, an executable read-only segment or a writable
-text segment, all of which the model refuses.
+addresses in the file, while macOS slides it. Written files run as expected on an arm64 Mac, and
+macOS also runs some corrupted files that the model refuses, such as one with a section outside
+its segment or a writable text segment.
 
-Every target that runs on Linux can also write its object as an ELF64 relocatable object, a `.o`
+The x64 and arm64 Linux targets can also write their object as an ELF64 relocatable object, a `.o`
 file that a system linker links with other objects. The file holds the object's sections, with
 code as `SHT_PROGBITS` that is allocated and executable and zero-initialised data as
 `SHT_NOBITS`, a symbol table with the local symbols first, an undefined global symbol for every
@@ -311,7 +298,7 @@ the one its executable is linked from, which is proved. What a system linker doe
 is not modelled and no theorem covers a program it links. Tests link the objects of three
 programs with GNU ld and ld.lld on both machines and compare the programs' behaviour with
 Millipede's own executables, and they link Millipede code with C objects. Compiled code cannot
-call C or be called from C yet, because its calling convention differs from C's, so only the
+call C or be called from C, because its calling convention differs from C's, so only the
 entry symbol can be called from C.
 
 ## Adding a target
@@ -326,9 +313,8 @@ the correctness theorem for the new target.
 
 ## Planned
 
-The design calls for the C calling conventions of each platform, calls to and from C, and
-relocatable objects for a system linker. ELF relocatable objects are built for the two Linux
-targets, with no driver option that writes them. See [../roadmap.md](../roadmap.md) and
+The design calls for the C calling conventions of each platform and calls to and from C. No
+driver option writes the ELF relocatable objects. See [../roadmap.md](../roadmap.md) and
 [deviations.md](deviations.md).
 
 ## Where this lives

@@ -239,7 +239,7 @@ Part of the design ([index](README.md)).
 - **Context.** Modules were syntax templates (`mp module M (params) where … mp end`, re-elaborated per `mp instance I := M args`): a module over a type or size was checked and proved only per instance. The owner: the module system "doesn't actually use checked Lean terms and types for modularity", to be fixed "before it becomes a big thing".
 - **Decision.** Generic code is ordinary Lean under `variable` binders: every declaration `mp def` generates is one Lean term over the variables, proved once; `deriving Data` covers parameterised structures and enums; interfaces are Lean structures of Core functions, normal forms and contracts (`mp interface`); implementations are values (`mp implementation`); instances are applications. The template mechanism (`mp module`, `mp end`, `mp instance`, `@[mp_interface]`) is removed.
 - **Route taken.** The feasibility spike on branch `generic-spike`, redone on the `do` surface. Core, `compile` and `compile_sound` are unchanged: they see closed programs. The registry programs compile to the same bytes as before.
-- **Consequence.** [modules.md](modules.md); deviation 5 in [deviations.md](deviations.md) resolved; Millipede/Meta/Iface.lean, Millipede/Lib/Alloc.lean, Pool.lean, Bump.lean, Millipede/Top/Requests.lean, Tally.lean; Tests/Generic.lean, Tests/Modules.lean.
+- **Consequence.** [modules.md](modules.md); Millipede/Meta/Iface.lean, Millipede/Lib/Alloc.lean, Pool.lean, Bump.lean, Millipede/Top/Requests.lean, Tally.lean; Tests/Generic.lean, Tests/Modules.lean.
 - **Date, where.** 2026-11-18; branch `generic`.
 - **Who.** Owner decision (relayed by the orchestrator).
 

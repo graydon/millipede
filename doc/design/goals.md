@@ -69,7 +69,7 @@ and run each reactor step within an instruction bound. [trust.md](trust.md) quot
 The statement is about an oracle, a function that supplies every input byte and every answer the
 environment gives, and it holds for every oracle. Memory safety, the integrity of control flow and
 the resource bounds are consequences of it, so they assume nothing about the input. The theorem
-rests on a trusted base, which is the models of the two instruction sets, of the Linux system
+rests on a trusted base, which is the models of the targets' instruction sets, of the Linux system
 calls and of the ELF loader, Lean's kernel, and Lean's compiler, which runs `compile`. Tests compare
 each model with qemu, GNU and LLVM tools, and the host's x64 processor and kernel. No page of
 an image is both writable and executable, which the proof uses and the Linux kernel also enforces,

@@ -16,8 +16,8 @@ The library is under `Millipede/`, one directory per part:
 | `Millipede/Lib/` | code written in Millipede with its proofs: pool and bump arenas, the allocator interface, byte buffers, bitmaps, slice helpers, UTF-8 validation, decoding and encoding, units |
 | `Millipede/Opt/` | the Core optimisation passes |
 | `Millipede/Compile/` | the simulation framework, the Flat, Lin and Asm representations, `lower`, `linearize` and `assemble`, and their proofs |
-| `Millipede/RegAlloc/` | the register allocator, its checker and the checker's proof, and the arm64 selector with register locations |
-| `Millipede/Target/` | ISA and ABI models, targets, the selection proof shared by both instruction sets, the budget check; `X64/` and `A64/` for each instruction set |
+| `Millipede/RegAlloc/` | the register allocator, its checker and the checker's proof, and the arm64 selector |
+| `Millipede/Target/` | ISA and ABI models, targets, the selection proof shared by every instruction set, the budget check; `X64/`, `A64/` and `RV64/` for each target's instruction set, and `RV32/`, `Thumb/`, `X86/` and `M68k/` for the models without a selector |
 | `Millipede/Object/` | relocatable objects, images, the linker, and the writers and loader models of each format: `Elf/`, `Pe/`, and `MachO/` with SHA-256, and the writer and reader model of ELF relocatable objects in `ElfRel/` |
 | `Millipede/Extern/` | extern events and oracles |
 | `Millipede/Top/` | `compile`, the correctness theorem and its proof, the registered example programs, the assumption ledger |

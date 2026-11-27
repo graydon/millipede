@@ -1,14 +1,13 @@
 # Open claims
 
 This file lists what is stated but not proved, what the compiler refuses, what is not built, what
-the automation cannot do, and the redundancy kept on purpose. 
+the automation cannot do, and the redundancy kept on purpose.
 
 ## Open statements
 
 An open statement is a `def X.Statement : Prop` with no proof, listed on a line of the form
 `- \`X.Statement\` — file — what blocks it`. `scripts/audit.sh` accepts such a definition only when
 a theorem proves it or when it is listed here.
-
 - `CompileAccepts.Statement` — Millipede/Top/Accept.lean — that the default `compile` accepts
   `revchunks`: the kernel does not finish the budget potential `Sel.potential` (20 minutes).
   Checked by `#guard` in Tests/Witness.lean.
@@ -21,7 +20,6 @@ a theorem proves it or when it is listed here.
 
 `compile` refuses each of the following with an error that names it, so `compile_sound` is not
 affected.
-
 - A reference to a pair of elements is refused when it is used other than through its fields.
 - A `&mut` borrow body or reference callee is refused when it does not hand back its references
   in place, which only Core terms written by hand can do.
@@ -44,8 +42,8 @@ Each of the following is described in the design or a plan and does not exist in
 
 Surface and tooling:
 - A size and a word mix in one operation, which is then a word operation (`STy.sizeCompat`,
-  Millipede/Meta/Basic.lean). The rule is temporary and goes with phase U1, because the result of
-  such an operation escapes the 2^32 bound on sizes.
+  Millipede/Meta/Basic.lean). The rule is temporary, because the result of such an operation
+  escapes the 2^32 bound on sizes.
 - `a == b` on two enum variables runs the `match` on `a` before one test of `b`. One comparison of
   the two tags needs a charge that depends on the tags, because Flat's ticks are fixed when the
   program is compiled and must equal Core's steps. A value of 2 bytes, such as `Cls` in
@@ -103,37 +101,35 @@ Surface and tooling:
 - Images pad their headers and each text and read-only segment to a page in the file, 64 KiB on
   arm64 and 4 KiB on x64: the loader model needs page-aligned file offsets and segment addresses,
   and a layout with segments inside pages, as `ld`'s, needs a model whose mapped pages hold the
-  file's neighbouring bytes. 
+  file's neighbouring bytes.
 - Only constructors of 64 bytes or more with one large argument in memory, or a fill with a
   literal whose element divides 8 bytes, are written by loops; a literal atom, a second large
   argument and other copies are one store per word, and the root's zeros are stored by `init`
-  rather than taken from the zero-filled data region. 
+  rather than taken from the zero-filled data region.
 - In `do` blocks, `return` inside a loop needs a result type that is not linear and has a
   default, two or more large variables written in a joined statement are copied, and Lean's
   `for … invariant`, `while`, `repeat`, `try` and `←` are refused.
-  
 - Capability classes are sets of extern symbols and tokens cannot be split, generic definitions
   get no `f.noCalls`, and no handle has a transition to a sum of states.
 
-Core optimisation:
+Optimisation:
 - Analyser-driven constant propagation and check elimination: the analyser needs `e.LoopsOk`, which `compile` cannot decide.
 - Common-subexpression elimination is not built, because no opportunity was measured.
 - Inlining does not apply to callees that write or borrow a parameter, nor to `callRef`.
-- `r11` holds no location, because qemu does not destroy it at `syscall`, so the differential suite could not test it. 
+- `r11` holds no location, because qemu does not destroy it at `syscall`, so the differential suite could not test it.
 
 Modules and brands:
 - The analyser and the stack, cost and footprint figures exist only for closed definitions.
-  
-- `compile` decides `Program.wf` of code over an implementation variable per instance. Same link.
+- `compile` decides `Program.wf` of code over an implementation variable per instance.
 - An implementation variable that unification does not find must be named at the call, as in
-  `f (A := impl) …`. Same link.
+  `f (A := impl) …`.
 - `mp prove` of a generic program's invariant goals is not supported, so its invariant comes from
-  the contracts of `init` and `step`. Same link.
+  the contracts of `init` and `step`.
 - Interfaces state no relations of cost or size between operations, and there is no syntax for
-  the footprint of each arena. Same link.
+  the footprint of each arena.
 - `#mp_report` lists a generic client's interface operations, not the functions behind them.
 - Keys are branded by the type of their arena, not by the arena value, so two arenas of one type
-  share a key type. 
+  share a key type.
 - A generic function over an implementation variable has no `f.wf`, so a closed caller of it in
   another module is checked by evaluating the implementation's operations, which reads their
   bodies (Tests/Generic.lean and Tests/Differential/GenericFuncs.lean import the arenas with
@@ -154,17 +150,14 @@ Modules and brands:
 
 Contracts and quantities:
 - `f.safe` and `f.spec` are two proofs, where obligations.md asks for one `vcgen` run.
-  
 - `exactTo` and `cmp` across scales are not built.
-  
 - The casts `KiB n` and `q.val` are not listed by `#mp_report`, a unit cannot have a scale given
-  by a size parameter, and the only carrier is `U64`. Same link.
+  by a size parameter, and the only carrier is `U64`.
 - The listing of wrapping operators covers indices and slice bounds only, not loop bounds,
   conversions of quantities, or flows through fields and arguments, and `scripts/audit.sh` does
-  not check it. 
+  not check it.
 
 Values that stay in memory, which is sound and costs only code size:
-
 - A field smaller than a word, which shares a word with other fields, keeps its variable in memory.
 - A `case` with a renumbered rest keeps its value in memory, which only hand-written splits use.
 - Only scalar parameters of one word are passed as words. Parameters of several words, and those
@@ -176,17 +169,14 @@ Values that stay in memory, which is sound and costs only code size:
 ## Automation limits
 
 Each of the following is provable but not proved automatically.
-
-
 - Under a contract about events, the automatic attempt finds a loop's invariant only when the
   contract is `events = t` with `t` naming the loop's bound (Tests/EnsuresEvents.lean, `putEach`),
   and `mp_auto` reports a wrong invariant as the goal `False` rather than at the invariant.
   `mp_auto` on obligations passes the `post` of a callee's contract about events to `grind`,
   which rejects it, so it fails on such a caller (`mp_safe` and the automatic attempt leave it
   out). Both are in Millipede/Meta/Auto.lean.
-
 - The analyser does not read bounds on fields of reference parameters or a callee's `ensures`,
-  only `requires` on word parameters. 
+  only `requires` on word parameters.
 - The analyser does not handle `Slots` cells, `put` and `take`, or a callee's `requires`.
 - The analyser widens bytes twice, loses growth through an inner loop, and relates by one comparison.
 - Automatic loop invariants are only the postcondition and then `True` for a contract, and
@@ -196,9 +186,8 @@ Each of the following is provable but not proved automatically.
 - With `mp.autoSafe false` the analyser does not run.
 - `inBase_def` does not fire on a variable of type `Q u`, so specifications state it as `UInt64`.
 - In a proof by hand, the goals of `vcgen` have anonymous hypotheses, which the messages of the
-  automatic attempts name. 
+  automatic attempts name.
 - No simp lemma covers `&&` or `||` with a call on the right, a case that was not reproduced.
-  Same link.
 - A contract's predicates are unfolded only when they are defined in the current file or tagged
   `@[mp_auto]`.
 - `Bump`'s proofs pass the `BumpInv` lemmas to `mp_auto` by hand, to keep them out of other calls.
@@ -215,20 +204,18 @@ Each of the following is provable but not proved automatically.
   `mp_auto_calls`, which proves a chain of forty calls within the default budget
   (Tests/AutoScale.lean). The normal form
   is checked at a cost independent of the loop bounds (Tests/LoopBounds.lean).
-  
 
 ## Redundancy kept
 
-The following duplication is kept on purpose. 
-
+The following duplication is kept on purpose.
 - `Flat.LoopG` in LowerLoop.lean is generic although it has one instance, because the generic
   statements are shorter.
 - Each ISA proves for itself the laws of its operations and branches, arm64's `jz` by `cbz`, and
-  the entry sequence, in Millipede/Target/X64/, Millipede/Target/A64/ and Millipede/RegAlloc/, and
-  everything else of selection is shared in Millipede/Target/. Both selectors build their call and
-  return blocks with the shared builders of Target/SelCode.lean, Target/SelCall.lean proves the
-  call and return cases once from an ISA's `CallOps.Laws`, and each ISA proves its call laws, x64
-  in X64/CallLaws.lean and arm64 in RegAlloc/A64CallLaws.lean.
+  the entry sequence, in Millipede/Target/X64/, Millipede/Target/RV64/, Millipede/Target/A64/ and
+  Millipede/RegAlloc/, and everything else of selection is shared in Millipede/Target/. The
+  selectors build their call and return blocks with the shared builders of Target/SelCode.lean,
+  Target/SelCall.lean proves the call and return cases once from an ISA's `CallOps.Laws`, and each
+  ISA proves its call laws, in X64/CallLaws.lean, RV64/CallLaws.lean and RegAlloc/A64CallLaws.lean.
 - `IfaceOp.declare` in `Meta/Iface.lean` defines an interface operation's `req` from the
   structure's `_req` field, beside the one `mp def` defines from its `requires` clause.
 - `scripts/differential.sh` and `scripts/differential-a64.sh` share only `scripts/difflib.sh`.

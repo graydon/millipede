@@ -37,28 +37,28 @@ mode `whole`; otherwise it is charged as a copy, mode `copy`, like `init`.
 
 A frame model `φ` gives the bytes of stack that a call with `w` frame slots occupies. The stack
 bound of a term is the frame of the term itself plus the deepest chain of calls inside it, which
-is finite because there is no recursion. Each frame is charged 16 scratch slots, because the compiler uses that many in every frame. A
-binder of at most four words takes that many frame slots, binders in sequence share them, and
-intermediate results and larger values take none.
+is finite because there is no recursion. Each frame is charged 16 scratch slots, because the
+compiler uses that many in every frame. A binder of at most four words takes that many frame
+slots, binders that are not live together share them, and intermediate results and larger values
+take none, because a larger value lives in the static data region.
 
 The reactor semantics counts the steps of the path a step takes, `p.stepSteps ω κ k`, and
-`p.stepCost` bounds them. `Exp.CostWithin e κ hb C` says that every run of `e` from an environment `env` takes at most
-`C env` steps, and a call is charged its callee's contract at its arguments. The static cost is
-such a contract, and a function may be given a smaller one that depends on its arguments.
-`mp cost f ≤ C := proof` proves the cost contract `f.cost`, in which `C` may mention the
-parameters of `f`, the cost model and `result`, and a caller cites it for the steps of a call.
+`p.stepCost` bounds them. `Exp.CostWithin e κ hb C` says that every run of `e` from an environment
+`env` takes at most `C env` steps, and a call is charged its callee's contract at its arguments.
+The static cost is such a contract, and a function may be given a smaller one that depends on its
+arguments. `mp cost f ≤ C := proof` proves the cost contract `f.cost`, in which `C` may mention
+the parameters of `f`, the cost model and `result`, and a caller cites it for the steps of a call.
 `scan` of the HTTP server has one, by the bytes from `lo` to `hi`.
 
 Theorems about the source hold for every cost model and every frame model. Each target supplies
 its own `κ` and `φ`, which turn steps into machine instructions and frames into bytes. For the
 stack, a theorem shows that the compiled code stays within the source bound for every `φ`. The
-source bound charges a frame its scratch slots and its small binders, while the compiled code
-also keeps values in registers. The compiler therefore
-computes a second, smaller bound from the selected code and asks the kernel for exactly that much
-stack; `compile_stack_tight` (Millipede/Top/StackTight.lean) shows that the machine stays within
-it and that it is at most the source bound. For
-instructions, the compiler checks each program's selected code against the target's `κ` and
-refuses a program that exceeds it, as described in [compiler.md](compiler.md).
+source bound charges a frame its scratch slots and its small binders, while the compiled code also
+keeps values in registers. The compiler therefore computes a second, smaller bound from the
+selected code and asks the kernel for exactly that much stack, and a theorem shows that the
+machine stays within it and that it is at most the source bound. For instructions, the compiler
+checks each program's selected code against the target's `κ` and refuses a program that exceeds
+it, as described in [compiler.md](compiler.md).
 
 Each weight of `X64.κ` and `A64.κ` is the most machine instructions that the selected code of its
 construct takes, in every register-allocation setting `compile` offers. Allocation off is the
@@ -125,5 +125,6 @@ is built. See [../open-claims.md](../open-claims.md).
 | `CostModel`, `Exp.cost`, `Exp.exec`, `Exp.exec_sound` | Millipede/Core/Cost.lean |
 | `FrameModel`, `Exp.stackBytes`, `Exp.footprint`, their soundness | Millipede/Core/Stack.lean |
 | `Program.stackBytes`, `Program.footprint`, `Program.stepCost` | Millipede/Core/Program.lean |
+| the machine's stack within the image's request, `compile_stack_tight` | Millipede/Top/StackTight.lean |
 | `#mp_report` | Millipede/Meta/Report.lean |
 | figures for the example programs | [../measurements.md](../measurements.md) |

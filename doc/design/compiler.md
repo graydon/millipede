@@ -1,10 +1,10 @@
 # The compiler
 
-Millipede's compiler turns a program into an executable file for x64 Linux or arm64 Linux. It
-is a Lean function, `compile p t`, which either returns the bytes of the file or refuses the
-program with a message. This document describes the stages of the compiler in the order they
-run, what each stage is proved to do, and how those proofs combine into the correctness theorem
-stated in [trust.md](trust.md).
+Millipede's compiler turns a program into an executable file for one of the targets described in
+[targets.md](targets.md). It is a Lean function, `compile p t`, which either returns the bytes of
+the file or refuses the program with a message. This document describes the stages of the compiler
+in the order they run, what each stage is proved to do, and how those proofs combine into the
+correctness theorem stated in [trust.md](trust.md).
 
 The compiler sees only closed, first-order terms. Generic code, modules and size parameters are
 written in Lean and are applied before the compiler runs, so no stage of the compiler deals with
@@ -26,18 +26,18 @@ its claims. Every stage that can fail returns an error, and `compile` stops at t
 so it never returns bytes that the proofs do not cover.
 
 The stages after `lower` are grouped as a backend, one per target, so that the targets share
-everything before it. The backends of x64 Linux and arm64 Linux differ in the machine registers
+everything before it. The backends of the three Linux targets differ in the machine registers
 that register allocation may use, in instruction selection, the budget check, the assembler and
 the linker settings. The backends of x64 Windows and arm64 macOS are those of Linux with each
 system call replaced by a call of a routine that makes the platform's call.
 
 The compiler is split at the same place into a frontend and a backend. The frontend runs the
-checks, the Core passes and `lower`, and it gives the Flat program of each configuration of
-passes that the compiler may try, as a table of functions. The backend compiles the first of these that it accepts. A
-compilation unit holds the Flat programs as plain data, with one section per target because the
-Core passes weigh their rewrites with the target's cost model. `#mp_emit` writes a unit to a
-file, and `mpc`, which does not load the frontend, compiles the file to the bytes that `compile`
-gives.
+checks, the Core passes and `lower`, and it gives the Flat program of each configuration of passes
+that the compiler may try, as a table of functions. The backend compiles the first of these that
+it accepts. A compilation unit holds the Flat programs as plain data, with one section per target
+because the Core passes weigh their rewrites with the target's cost model. `#mp_emit` writes a
+unit to a file, and `mpc`, which does not load the frontend, compiles the file to the bytes that
+`compile` gives.
 
 ## Representations and passes
 
@@ -56,20 +56,19 @@ from Flat down has its own semantics, which the proof of each pass relates to th
 The checks come first. The compiler runs the borrow checker on the program, and it checks that
 every field accessor, constructor and variant test of a structure or enum carries a certificate,
 a proof that its Lean functions agree with the data layout. A program that fails either check is
-refused. The Core optimisation passes
-then rewrite the program, as described below.
+refused. The Core optimisation passes then rewrite the program, as described below.
 
 `lower` translates Core to Flat. It lays out every value in byte memory according to its type,
 turns references into pointers, compiles a `match` into a test of the tag, and erases ghost data
 and proofs. A small value that is never borrowed is kept in frame slots instead of memory. On a
 scrutinee in memory, the other arm of a `case` takes the rest of the value as it takes a payload,
-so a rest that fits in frame slots is loaded into them. The
-root lives in static storage, and each reactor step runs on it in place. A constructor of at
-least 64 bytes that fills an array with a literal, such as `Vector.replicate n 0`, or that takes
-a large variable from memory, is written by a loop of 8-byte stores or copies rather than by one
-store per word. Each iteration of such a loop charges the tick `words`, and the constructor's own
-tick charges the rest of its cost, so the clock still equals Core's step count. `lower` refuses the
-constructs it cannot lower, each with a message naming the construct.
+so a rest that fits in frame slots is loaded into them. The root lives in static storage, and each
+reactor step runs on it in place. A constructor of at least 64 bytes that fills an array with a
+literal, such as `Vector.replicate n 0`, or that takes a large variable from memory, is written by
+a loop of 8-byte stores or copies rather than by one store per word. Each iteration of such a loop
+charges the tick `words`, and the constructor's own tick charges the rest of its cost, so the
+clock still equals Core's step count. `lower` refuses the constructs it cannot lower, each with a
+message naming the construct.
 
 `hoist` turns a Flat program, which carries a callee's code at every call site, into a table with
 one function for each distinct callee, in which a call names a function of the table. Two calls
@@ -77,21 +76,20 @@ share a function when their callees have the same name, frame, body and return o
 function called from many sites has one body that every caller enters. A function keeps its
 callee's name when no other function of the table carries it, and otherwise it is named `n#h`,
 where `h` is a hash of the function and its callees, so a function's name does not depend on the
-order in which the program reaches it. `linearize` translates the
-table to Lin. Structured control becomes labels and jumps, and each function of the table becomes
-a Lin function with a fixed frame size. A callee always has a smaller
-index than its caller, so a Lin program has no recursion, and its stack depth has a static bound.
+order in which the program reaches it. `linearize` translates the table to Lin. Structured control
+becomes labels and jumps, and each function of the table becomes a Lin function with a fixed frame
+size. A callee always has a smaller index than its caller, so a Lin program has no recursion, and
+its stack depth has a static bound.
 
 A program made by `mp program` comes with a table of its named functions, a proof that their names
 are distinct, and a proof that every call site of a name in the table carries the table's body.
-The kernel checks the names distinct from their code points, so the check costs a few
-milliseconds per function. The frontend lowers a call to such a
-function by looking up its key, which is the callee's name with the tail mode, parameter
-locations, watermark, frame and return operands of the site, and lowers the body only for a new
-key. The result is the table that `hoist` makes, so a callee reached along many call paths is
-lowered once. The Core passes run on such a program through the same table: each pass rewrites
-every function of the table once, and the rewritten program is lowered from the table of
-rewritten bodies.
+The kernel checks the names distinct from their code points, so the check costs a few milliseconds
+per function. The frontend lowers a call to such a function by looking up its key, which is the
+callee's name with the tail mode, parameter locations, watermark, frame and return operands of the
+site, and lowers the body only for a new key. The result is the table that `hoist` makes, so a
+callee reached along many call paths is lowered once. The Core passes run on such a program
+through the same table: each pass rewrites every function of the table once, and the rewritten
+program is lowered from the table of rewritten bodies.
 
 A call of an instance of a generic definition carries the instance in its name. The name of `g`
 at the arguments `a₁ … aₖ` is `g$k₁$…$kₖ`, where a natural number's key is its numeral, a
@@ -137,13 +135,12 @@ call preserves and the next `c` in registers a call destroys (caller-saved); the
 caller-saved register only to a value live across no call, and the selector refuses a program in
 which a caller-saved location is live after a call that does not define it (`Live.clobOk`). The
 allocator first tries, for a value, the register in which its next use or its definition needs
-it: the result register of a `ret` or a call, or the argument register of a system call. `k` is 6
-on arm64 and 5 on x64, where `r15` holds the data region's address, and `c` is 6 on x64 and 14 on
-arm64 by default (`Compile.Options.regs`, `cregs`). Two values that copies make equal may share a
-location, so the copies that the lowering emits select to no code (`Compile.Options.copies`);
-the option `mpc --no-regalloc` turns the pass off. Before it, `RegAlloc.idOps` rewrites an
-operation by a right identity (`bor` by 0, `mul` by 1, …) to a move, which steps exactly alike
-(`step_idOps`, `Lock.idOps`), so the lowering's `bor x, x, 0` and `mul i, i, 1` select to no code.
+it: the result register of a `ret` or a call, or the argument register of a system call. The
+numbers `k` and `c` are options whose defaults each target gives. Two values that copies make
+equal may share a location, so the copies that the lowering emits select to no code, and the
+option `mpc --no-regalloc` turns the pass off. Before allocation, an operation by a right
+identity, such as `bor` by 0 or `mul` by 1, becomes a move, which steps exactly alike, so the
+lowering's `bor x, x, 0` and `mul i, i, 1` select to no code.
 
 The branch pass runs next. A test of a slot that holds a condition becomes `jcmp`, a branch on
 the comparisons the condition was computed from. A slot known to hold a constant is replaced by
@@ -156,21 +153,15 @@ loop test such as `i < 64 && i < len` therefore selects to compares and conditio
 `select` translates Lin to Asm. Each Lin instruction becomes a fixed block of machine
 instructions. An operand in a register location is used in place, and any other operand is
 loaded into a scratch register. If the selector refuses a program with caller-saved locations, it
-selects it again with preserved ones only, and then with slot locations only. A load or store of the
-data region takes its address code and access form from the ISA (`Sel.Ops.memX`): on x64 the
-address kept in `r15`, which every entry sets by `lea r15, [rip + mp_mem]`, and the access
-`[r15 + a + off]`, with the
-Lin address's register as the index and the offset as the displacement, and an immediate stored
-or used as an ALU operand directly when it is a sign-extended 32-bit value (`Sel.Ops.stI`,
-`Sel.Ops.binI`); on arm64 the address kept in `x29`, which every entry sets, with the Lin
-address plus offset as the index (`Options.memBase`; off, every access computes its full address
-into a scratch register). The proof carries the base register as an invariant of the relation
-(`Conv.regOk` in `MatchAt`), kept by every straight-line instruction (`StraightC`). A forward jump whose target the code
-reaches by falling through ticks, moves of a location to itself and other such jumps is selected
-as no code (`Sel.jumpSilent`, `Options.jumps`). A system call is selected as the target's trap, which on Linux is one instruction. The shared proof
-of the extern calls takes the trap as a run of the machine from the call site to the next
-instruction (`Sel.Ops.SysCall`), so a target may make it a call of a routine that calls library
-code.
+selects it again with preserved ones only, and then with slot locations only. A load or store of
+the data region takes its address code and access form from the ISA. On x64 and arm64 every
+function's entry puts the data region's address in a register that nothing else writes, and an
+access adds the Lin address to it, while `mpc --no-membase` makes every access compute its full
+address. A forward jump whose target the code reaches by falling through ticks, moves of a
+location to itself and other such jumps is selected as no code (`mpc --no-jumps` turns this
+off). A system call is selected as the target's trap, which on Linux is one instruction. The
+shared proof of the extern calls takes the trap as a run of the machine from the call site to the
+next instruction, so a target may make it a call of a routine that calls library code.
 
 The budget check counts the machine instructions that the selected code can execute in each
 reactor step and compares them with the cost model of the target. A program whose code would
@@ -292,15 +283,11 @@ is the steps that the source semantics takes in that step, which are at most its
 No Core pass adds steps to a run, so a bound on the source's steps in a step is a bound on the
 machine's instructions in that step for every option set.
 
-The stack bound needs no check. The frame model `φ` of a target gives the bytes of stack that a
-call with a given number of frame slots occupies. The source bound charges each activation the
-scratch slots and a slot for each word of a binder of at most four words, sharing slots between
-binders that are not live together, and nothing for a larger value, which lives in the static
-data region, or for the root, which lives in static storage. A theorem shows, for every frame model, that
-the static stack bound of the Lin program is at most the source bound `p.stackBytes φ`. The
-linker asks for the stack bound of the selected program after register allocation, which the
-writer records in the file, and `compile_stack_tight` shows that the machine stays within that
-size and that it is at most the source bound.
+The stack bound needs no check. A theorem shows, for every frame model, that the static stack
+bound of the Lin program is at most the source bound `p.stackBytes φ` described in
+[resources.md](resources.md). The linker asks for the stack bound of the selected program after
+register allocation, which the writer records in the file, and the machine stays within that
+size.
 
 ## The shape of the generated code
 
@@ -309,17 +296,9 @@ is relative to the program counter, so a linked image needs no relocation when i
 the loader models stay simple.
 
 Internal calls use a convention of Millipede's own, which is described with each target in
-[targets.md](targets.md). The registers that hold register locations are saved by the caller
-into the callee's frame and restored by the callee's return, so frames do not grow when
-registers are used. A caller saves only the registers that are live after the call, that belong
-to a deeper activation, or that it reads back as arguments (`RegAlloc.Live.callKeep`), and it
-writes only the callee's locations that are live at the callee's entry. A move of a location to
-itself is selected as no instructions. On arm64 an addition or subtraction of an immediate below
-4096 uses the immediate form of `add`/`sub`, a comparison with such an immediate uses `cmp n, #imm`,
-and a zero is stored from `xzr`; the shared
-selection layer takes such immediate forms where an ISA has them (the fields `binI` and `stI` of
-`Sel.Ops`). A location in a register that a call or a system call destroys holds only values that are not
-live across such an instruction.
+[targets.md](targets.md). The shared selection layer uses an ISA's immediate forms where it has
+them, such as x64's sign-extended 32-bit immediates and arm64's `add`, `sub` and `cmp` with an
+immediate below 4096 and stores of zero from `xzr`.
 
 Every value that is not kept in frame slots or registers lives in byte memory, and a structure is
 never split into separate fields. An operation on a value in memory loads it into a scratch
@@ -338,7 +317,7 @@ transformations, vectorisation and profile-guided optimisation are not planned. 
 
 | item | location |
 |---|---|
-| `compile`, `compileWith`, `Compile.front`, `Compile.back`, `Backend`, the four backends | Millipede/Top/Compile.lean |
+| `compile`, `compileWith`, `Compile.front`, `Compile.back`, `Backend`, the five backends | Millipede/Top/Compile.lean |
 | the compilation unit and its file, `UnitFile.read_write` | Millipede/Compile/Unit.lean, UnitFile.lean |
 | composition, `compile_sound_of_backend`, `Backend.Laws` | Millipede/Top/Sound.lean |
 | `Sem`, `FwdSim`, `TraceEq` | Millipede/Compile/Sem.lean |
