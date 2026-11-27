@@ -67,7 +67,8 @@ abbrev selectFb (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) :
 
 /-- The budget check at the counts of `kcUsed k c P` and the cost model `κ`. -/
 def budgetOk (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) : Bool :=
-  let C := counts (kcUsed k c P mb).1 (kcUsed k c P mb).2 mb (RegAlloc.Live.of P)
+  let kc := kcUsed k c P mb
+  let C := counts kc.1 kc.2 mb (RegAlloc.Live.of P) (farOf kc.1 kc.2 P mb)
   Sel.budgetOk C κ P (Sel.potential C κ P).get
 
 theorem kcUsed_le (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags) :

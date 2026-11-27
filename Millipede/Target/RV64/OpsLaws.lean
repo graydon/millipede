@@ -142,8 +142,8 @@ end Match
 
 /-! ## Operands -/
 
-theorem fnOk_iff {k c : Nat} {mb : Sel.Flags} {lvo : Option LiveSets} {fn : Lin.Fn} :
-    (selector k c mb lvo).fnOk fn = true ↔
+theorem fnOk_iff {k c : Nat} {mb : Sel.Flags} {lvo : Option LiveSets} {far : Bool} {fn : Lin.Fn} :
+    (selector k c mb lvo far).fnOk fn = true ↔
       (fn.frame < maxFrame ∧ fn.ret.length ≤ 8) ∧ (k ≤ 12 ∧ c ≤ 10) ∧ (c = 0 ∨ fn.ret.length ≤ 4) := by
   simp [selector, fnOk, and_assoc]
 
@@ -234,25 +234,25 @@ end Operands
 /-! ## The blocks as `Sel.Ops` blocks -/
 
 section Blocks
-variable {mb : Sel.Flags} {lvo : Option LiveSets}
+variable {mb : Sel.Flags} {lvo : Option LiveSets} {far : Bool}
 
 theorem binOps_eq (k c : Nat) (op : BinOp) (d n : Reg) (o : Operand) :
     (selOps k c mb).binOps op d n o = binOps k c op d n o := by
   cases o <;> rfl
 
 theorem sel_mov (k c : Nat) (P : Lin.Prog) (i pc : Nat) (fn : Lin.Fn) (x : Nat) (o : Operand) :
-    (selector k c mb lvo).instr P i pc fn (.mov x o) =
+    (selector k c mb lvo far).instr P i pc fn (.mov x o) =
       .ok (((selOps k c mb).movIs (k + c) x o).map (selOps k c mb).op, []) := by
-  show selInstr k c mb lvo P i pc fn (.mov x o) = Except.ok (ops ((selOps k c mb).movIs (k + c) x o), [])
+  show selInstr k c mb lvo far P i pc fn (.mov x o) = Except.ok (ops ((selOps k c mb).movIs (k + c) x o), [])
   by_cases hx : x < k + c <;> by_cases ho : o = .slot x <;>
     simp [selInstr, Sel.Ops.movIs, selOps, hx, ho, ops] <;>
     first | rfl | exact (List.map_append ..).symm
 
 theorem sel_bin (k c : Nat) (P : Lin.Prog) (i pc : Nat) (fn : Lin.Fn) (op : BinOp) (x : Nat)
-    (a b : Operand) : (selector k c mb lvo).instr P i pc fn (.bin op x a b) =
+    (a b : Operand) : (selector k c mb lvo far).instr P i pc fn (.bin op x a b) =
       .ok (((selOps k c mb).binIs (k + c) op x a b).map (selOps k c mb).op, []) := by
   simp only [Sel.Ops.binIs, binOps_eq]
-  show selInstr k c mb lvo P i pc fn (.bin op x a b) = Except.ok (ops ((src k c t0 a).1 ++
+  show selInstr k c mb lvo far P i pc fn (.bin op x a b) = Except.ok (ops ((src k c t0 a).1 ++
     binOps k c op (dreg k c x t0) (src k c t0 a).2 b ++
     (if x < k + c then [] else stTo k c x (dreg k c x t0))), [])
   simp only [selInstr]
@@ -272,43 +272,43 @@ theorem memA_length (k c : Nat) (a : Operand) (off : UInt64) :
   simp only [Sel.Ops.memA, Sel.Ops.memLen, List.length_append, List.length_map]; rfl
 
 theorem sel_load (k c : Nat) (P : Lin.Prog) (i pc : Nat) (fn : Lin.Fn) (w : Flat.Width) (x : Nat)
-    (a : Operand) (off : UInt64) : (selector k c mb lvo).instr P i pc fn (.load w x a off) =
+    (a : Operand) (off : UInt64) : (selector k c mb lvo far).instr P i pc fn (.load w x a off) =
       .ok ((selOps k c mb).memX a off ++ ((selOps k c mb).loadIs (k + c) w x a off).map (selOps k c mb).op, []) := by
-  show selInstr k c mb lvo P i pc fn (.load w x a off) = Except.ok (memX k c mb a off ++
+  show selInstr k c mb lvo far P i pc fn (.load w x a off) = Except.ok (memX k c mb a off ++
     ops ([.load (width w) (unsig w) (dreg k c x t0) (memB k c mb a off) (memD k c mb a off)] ++
       (if x < k + c then [] else stTo k c x (dreg k c x t0))), [])
   by_cases hx : x < k + c <;> simp [selInstr, hx, dreg, fin, ops]
 
 theorem sel_store (k c : Nat) (P : Lin.Prog) (i pc : Nat) (fn : Lin.Fn) (w : Flat.Width)
-    (a : Operand) (off : UInt64) (b : Operand) : (selector k c mb lvo).instr P i pc fn (.store w a off b) =
+    (a : Operand) (off : UInt64) (b : Operand) : (selector k c mb lvo far).instr P i pc fn (.store w a off b) =
       .ok ((selOps k c mb).memX a off ++ ((selOps k c mb).storeIs w a off b).map (selOps k c mb).op, []) := by
   have e : (selOps k c mb).storeIs w a off b = storeOps k c mb w a off b := by cases b <;> rfl
   rw [e]; rfl
 
 theorem cnt_mov (k c : Nat) (P : Lin.Prog) (fn : Lin.Fn) (x : Nat) (o : Operand) :
-    instrs k c mb lvo P 0 0 fn (.mov x o) = ((selOps k c mb).movIs (k + c) x o).length := by
-  have h := sel_mov (lvo := none) (mb := mb) k c P 0 0 fn x o
+    instrs k c mb lvo far P 0 0 fn (.mov x o) = ((selOps k c mb).movIs (k + c) x o).length := by
+  have h := sel_mov (lvo := none) (far := far) (mb := mb) k c P 0 0 fn x o
   simp only [selector] at h
   simp only [instrs, h]; exact List.length_map ..
 
 theorem cnt_bin (k c : Nat) (P : Lin.Prog) (fn : Lin.Fn) (op : BinOp) (x : Nat) (a b : Operand) :
-    instrs k c mb lvo P 0 0 fn (.bin op x a b) = ((selOps k c mb).binIs (k + c) op x a b).length := by
-  have h := sel_bin (lvo := none) (mb := mb) k c P 0 0 fn op x a b
+    instrs k c mb lvo far P 0 0 fn (.bin op x a b) = ((selOps k c mb).binIs (k + c) op x a b).length := by
+  have h := sel_bin (lvo := none) (far := far) (mb := mb) k c P 0 0 fn op x a b
   simp only [selector] at h
   simp only [instrs, h]; exact List.length_map ..
 
 theorem cnt_load (k c : Nat) (P : Lin.Prog) (fn : Lin.Fn) (w : Flat.Width) (x : Nat) (a : Operand)
-    (off : UInt64) : instrs k c mb lvo P 0 0 fn (.load w x a off) =
+    (off : UInt64) : instrs k c mb lvo far P 0 0 fn (.load w x a off) =
       (selOps k c mb).memXLen a off + ((selOps k c mb).loadIs (k + c) w x a off).length := by
-  have h := sel_load (lvo := none) (mb := mb) k c P 0 0 fn w x a off
+  have h := sel_load (lvo := none) (far := far) (mb := mb) k c P 0 0 fn w x a off
   simp only [selector] at h
   simp only [instrs, h]
   exact (List.length_append (as := (selOps k c mb).memX a off)).trans (by rw [List.length_map]; rfl)
 
 theorem cnt_store (k c : Nat) (P : Lin.Prog) (fn : Lin.Fn) (w : Flat.Width) (a : Operand)
-    (off : UInt64) (b : Operand) : instrs k c mb lvo P 0 0 fn (.store w a off b) =
+    (off : UInt64) (b : Operand) : instrs k c mb lvo far P 0 0 fn (.store w a off b) =
       (selOps k c mb).memXLen a off + ((selOps k c mb).storeIs w a off b).length := by
-  have h := sel_store (lvo := none) (mb := mb) k c P 0 0 fn w a off b
+  have h := sel_store (lvo := none) (far := far) (mb := mb) k c P 0 0 fn w a off b
   simp only [selector] at h
   simp only [instrs, h]
   exact (List.length_append (as := (selOps k c mb).memX a off)).trans (by rw [List.length_map]; rfl)
@@ -539,11 +539,11 @@ end MemIx
 /-! ## The laws -/
 
 section Laws
-variable {mb : Sel.Flags} {lvo : Option LiveSets}
+variable {mb : Sel.Flags} {lvo : Option LiveSets} {far : Bool}
 
 /-- The RV64 selector's operations are lawful at `conv k c` for `k ≤ 12` and `c ≤ 10`. -/
 theorem selOps_laws {k c : Nat} (hk : k ≤ 12 ∧ c ≤ 10) :
-    (selOps k c mb).Laws linux (conv k c mb) (selector k c mb lvo) (fun P => instrs k c mb lvo P 0 0) where
+    (selOps k c mb).Laws linux (conv k c mb) (selector k c mb lvo far) (fun P => instrs k c mb lvo far P 0 0) where
   resolve_op _ _ _ := rfl
   sel_mov := sel_mov k c
   sel_bin := sel_bin k c
@@ -660,7 +660,7 @@ theorem dst_ne {k c : Nat} (hk : k ≤ 12 ∧ c ≤ 10) (x : Nat) {q : Reg} (hq 
 
 /-- The RV64 selector's `load` and `store` blocks are lawful at `conv k c mb`. -/
 theorem selOps_memLaws {k c : Nat} (hk : k ≤ 12 ∧ c ≤ 10) :
-    (selOps k c mb).MemLaws linux (conv k c mb) (selector k c mb lvo) (fun P => instrs k c mb lvo P 0 0) where
+    (selOps k c mb).MemLaws linux (conv k c mb) (selector k c mb lvo far) (fun P => instrs k c mb lvo far P 0 0) where
   sel_load := sel_load k c
   sel_store := sel_store k c
   cnt_load := cnt_load k c

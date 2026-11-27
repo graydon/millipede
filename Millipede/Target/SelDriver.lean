@@ -285,8 +285,8 @@ end Fallback
 `o` into some register by way of `r`, as `Ops.src` does, and `op` embeds an instruction without
 references. A comparison of register `r` with an operand, by `op` and the other way round when
 `swap`, is `cmpI` with an immediate where the ISA has a form for it and otherwise `cmpR` with the
-operand put into a register by way of `r1`. After that code, `br swap op r o l` jumps to label `l`
-exactly when the comparison fails. `cmpR` is `none` for an operation that is not a comparison the
+operand put into a register by way of `r1`. After that code, the instructions `br swap op r o l`
+jump to label `l` exactly when the comparison fails. `cmpR` is `none` for an operation that is not a comparison the
 ISA branches on, and `jmp l` jumps to label `l`. -/
 structure BrOps (A : Asm.Arch) (Reg : Type) where
   r0 : Reg
@@ -295,7 +295,7 @@ structure BrOps (A : Asm.Arch) (Reg : Type) where
   src : Reg → Flat.Operand → List A.isa.Instr × Reg
   cmpI : Bool → Flat.BinOp → Reg → UInt64 → Option (List A.isa.Instr)
   cmpR : Bool → Flat.BinOp → Reg → Reg → Option (List A.isa.Instr)
-  br : Bool → Flat.BinOp → Reg → Flat.Operand → Nat → A.SInstr
+  br : Bool → Flat.BinOp → Reg → Flat.Operand → Nat → List A.SInstr
   jmp : Nat → A.SInstr
 
 namespace BrOps
@@ -317,7 +317,7 @@ def brIs (q : Lin.Cmp) (l : Nat) : Option (List A.SInstr) :=
   let n := if q.swap then q.b else q.a
   let m := if q.swap then q.a else q.b
   (B.cmpWith q.swap q.op (B.src B.r0 n).2 m).map fun c =>
-    ((B.src B.r0 n).1 ++ c).map B.op ++ [B.br q.swap q.op (B.src B.r0 n).2 m l]
+    ((B.src B.r0 n).1 ++ c).map B.op ++ B.br q.swap q.op (B.src B.r0 n).2 m l
 
 /-- The code of the comparisons `qs` of a `jcmp` to `l`: each comparison and a branch to `l` when
 it fails. -/
@@ -348,7 +348,7 @@ theorem jcmpBlock_ok {cs : List Lin.Cmp} {l : Nat} {b : List A.SInstr}
 /-- A map of the symbolic instructions that keeps every embedded instruction and every branch
 keeps the code of a `jcmp`. -/
 theorem jcmpIs_map {g : A.SInstr → A.SInstr} (hop : ∀ i, g (B.op i) = B.op i)
-    (hbr : ∀ swap op r o l, g (B.br swap op r o l) = B.br swap op r o l) (l : Nat) :
+    (hbr : ∀ swap op r o l, (B.br swap op r o l).map g = B.br swap op r o l) (l : Nat) :
     ∀ cs, (B.jcmpIs l cs).map (·.map g) = B.jcmpIs l cs
   | [] => rfl
   | q :: qs => by

@@ -22,15 +22,22 @@ open Flat (Operand BinOp)
 open Millipede.RegAlloc
 
 theorem select_ok {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog arch}
-    (h : select k c P mb = .ok A) : Sel.select (selector k c mb (Live.of P)) P = .ok A := by
-  unfold select at h; split at h
-  · exact h
+    (h : select k c P mb = .ok A) :
+    Sel.select (selector k c mb (Live.of P) (farOf k c P mb)) P = .ok A := by
+  unfold select at h; simp only [] at h; split at h
+  · unfold farOf
+    split at h
+    · rename_i A' hA
+      split at h
+      · rename_i hn; cases h; simpa [hn] using hA
+      · rename_i hn; simpa [hn] using h
+    · cases h
   · cases h
 
 /-- An accepted selection with caller-saved locations passed the clobber check. -/
 theorem clob_of_select {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog arch}
     (h : select k c P mb = .ok A) : Sel.ClobOk (conv k c mb) P := by
-  unfold select at h; split at h
+  unfold select at h; simp only [] at h; split at h
   · rename_i hc
     rcases hc with rfl | hc
     · exact Or.inr fun ins y => by
@@ -46,7 +53,8 @@ variable {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog arch} {σ : S
 /-- Every extern call the selector accepts has one of the five shapes. -/
 theorem selInstr_ext {i pc : Nat} {fn : Lin.Fn} {sym : String} {nr : Bool} {x : Nat}
     {args : List Flat.ExtArg} {b : List SI} {d : List (String × List UInt8)}
-    (h : (selector k c mb (Live.of P)).instr P i pc fn (.ext sym nr x args) = .ok (b, d)) :
+    (h : (selector k c mb (Live.of P) (farOf k c P mb)).instr P i pc fn (.ext sym nr x args) =
+      .ok (b, d)) :
     Sel.ExtShape sym nr args := by
   simp only [selector, selInstr] at h
   split at h
@@ -61,7 +69,8 @@ theorem selInstr_ext {i pc : Nat} {fn : Lin.Fn} {sym : String} {nr : Bool} {x : 
 theorem cases (hk : k ≤ 12 ∧ c ≤ 10) (hsel : select k c P mb = .ok A) (hwf : P.Wf)
     (hB : P.stackBytes (conv k c mb).φ ≤ 8 * N) :
     Sel.Cases (A := arch) linux (conv k c mb) P A σ lo N (Live.flex P)
-      ((counts k c mb (Live.of P)).ins P) (selector k c mb (Live.of P)) where
+      ((counts k c mb (Live.of P) (farOf k c P mb)).ins P)
+      (selector k c mb (Live.of P) (farOf k c P mb)) where
   mov := ((Sel.Ops.sim_mov (selOps_laws (mb := mb) (lvo := Live.of P) hk) asm_laws laws
     (select_ok hsel) hwf).at _).of_eq fun _ _ _ _ ⟨_, _, h⟩ => by subst h; rfl
   bin := ((Sel.Ops.sim_bin (selOps_laws (mb := mb) (lvo := Live.of P) hk) asm_laws laws

@@ -35,11 +35,11 @@ def cmpVal (swap : Bool) (op : BinOp) (x y : UInt64) : Bool :=
 namespace Ops
 variable (O : Ops A) (C : Conv A) (abi : Abi A.isa) (ω : Oracle)
 
-/-- The branch `br` to a label, resolved where the label is at `q` and placed at the `pc` of
-`t`, executes in one step, which falls through when `v` and reaches `q` otherwise. It keeps the
+/-- The jump `br` to a label, resolved where the label is at `q` and placed at the `pc` of `t`,
+executes in one step, which falls through when `v` and reaches `q` otherwise. It keeps the
 memory, the world, the stack pointer, every register and the register invariant, and after
 falling through `Ok` holds. -/
-def BrRun (br : Nat → A.SInstr) (v : Bool) (t : MState A.isa.Regs) : Prop :=
+def BrStep (br : Nat → A.SInstr) (v : Bool) (t : MState A.isa.Regs) : Prop :=
   ∀ {ρ : Asm.Ref → Option UInt64} {p q : UInt64} {l : Nat} {i : A.isa.Instr} {e : List UInt8},
     A.resolve ρ p (br l) = some i → ρ (.label l) = some q → A.isa.encode i = some e →
     A.isa.pc t.regs = p →
@@ -48,11 +48,42 @@ def BrRun (br : Nat → A.SInstr) (v : Bool) (t : MState A.isa.Regs) : Prop :=
       (∀ σ, C.regOk σ t.regs → C.regOk σ t'.regs) ∧
       A.isa.pc t'.regs = (if v then p + UInt64.ofNat e.length else q) ∧ (v = true → O.Ok t')
 
+/-- The branch `br` to a label, resolved where the label is at `q`, encoded and placed in memory at
+the `pc` of `t`, runs from `t` in at least one and at most one machine step per instruction, and
+it falls through when `v` and reaches `q` otherwise. It keeps the memory, the world, the stack
+pointer, every register and the register invariant, and after falling through `Ok` holds. -/
+def BrRun (br : Nat → List A.SInstr) (v : Bool) (t : MState A.isa.Regs) : Prop :=
+  ∀ {ρ : Asm.Ref → Option UInt64} {p q : UInt64} {l : Nat} {is : List A.isa.Instr}
+    {code : List UInt8} (cy : Nat),
+    Asm.resolveAt A ρ p (br l) = some is → Asm.encodeAll A.isa is = some code →
+    t.mem.CodeAt p code → ρ (.label l) = some q → A.isa.pc t.regs = p →
+    t.world.halted = false →
+    ∃ n t', Leg abi ω (fun x => A.isa.sp x.regs = A.isa.sp t.regs) t cy n t' ∧ 0 < n ∧
+      n ≤ (br l).length ∧ t'.mem = t.mem ∧ t'.world = t.world ∧
+      (∀ r, O.get t'.regs r = O.get t.regs r) ∧ (∀ σ, C.regOk σ t.regs → C.regOk σ t'.regs) ∧
+      A.isa.pc t'.regs = (if v then p + UInt64.ofNat code.length else q) ∧ (v = true → O.Ok t')
+
 /-- The comparison code `c` runs from `t` to a state from which the branch `br` decides on `v`.
 It keeps the memory, the world and every register but `r1`. -/
-def CmpRun (br : Nat → A.SInstr) (c : List A.isa.Instr) (t : MState A.isa.Regs) (v : Bool) : Prop :=
+def CmpRun (br : Nat → List A.SInstr) (c : List A.isa.Instr) (t : MState A.isa.Regs) (v : Bool) :
+    Prop :=
   ∃ t₁, runIs abi ω c t = some t₁ ∧ t₁.mem = t.mem ∧ t₁.world = t.world ∧ O.Ok t₁ ∧
     (∀ r, r ≠ O.r1 → O.get t₁.regs r = O.get t.regs r) ∧ O.BrRun C abi ω br v t₁
+
+variable {O C abi ω}
+
+/-- A branch of one instruction that steps as `BrStep` says runs as `BrRun` says. -/
+theorem BrStep.run (hil : A.isa.Laws) {br : Nat → A.SInstr} {v : Bool} {t : MState A.isa.Regs}
+    (h : O.BrStep C abi ω br v t) : O.BrRun C abi ω (fun l => [br l]) v t := by
+  intro ρ p q l is code cy hr he hcd hρ hpc hh
+  obtain ⟨i, is', hri, hr', rfl⟩ := Asm.resolveAt_cons_inv hr
+  cases hr'
+  obtain ⟨e, es, hei, hes, rfl⟩ := Asm.encodeAll_cons_inv he
+  cases hes
+  obtain ⟨t', hx, hm, hw, hsp, hk, hR, hpc', hOk⟩ := h hri hρ hei hpc
+  rw [List.append_nil] at hcd ⊢
+  have hst := step_exec abi hil (c := cy) hh hei (by rw [hpc]; exact hcd) hx
+  exact ⟨1, t', Leg.one hst rfl hsp, Nat.one_pos, Nat.le_refl _, hm, hw, hk, hR, hpc', hOk⟩
 
 end Ops
 
@@ -85,7 +116,7 @@ structure Ops.BrLaws (O : Ops A) (B : BrOps A O.Reg) (abi : Abi A.isa) (C : Conv
     O.ldOk r → t.world.halted = false → O.Ok t → (∀ w, o = .imm w → B.cmpI swap op r w = none) →
     O.CmpRun C abi ω (B.br swap op r o) c t
       (cmpVal swap op (O.get t.regs r) (O.get t.regs (O.src O.r1 o).2))
-  run_jmp : ∀ {ω} {t : MState A.isa.Regs}, O.Ok t → O.BrRun C abi ω B.jmp false t
+  run_jmp : ∀ {ω} {t : MState A.isa.Regs}, O.Ok t → O.BrStep C abi ω B.jmp false t
 
 namespace Ops
 
@@ -136,9 +167,9 @@ theorem BrLaws.run_cmpWith (hO : O.Laws abi C D cnt') (hB : O.BrLaws B abi C D c
       rw [hB.src, hB.r1] at hc; exact hR (fun _ e => by cases e; exact hn) hc
 
 /-- The code of comparison `q` and its branch to label `l`, at the `pc` of a state with the
-memory, world, stack pointer and location registers of a related state, runs one machine step per
-instruction and keeps all of these. It falls through to its end when the comparison holds and
-reaches the label otherwise. -/
+memory, world, stack pointer and location registers of a related state, runs at least one and at
+most one machine step per instruction and keeps all of these. It falls through to its end when the
+comparison holds and reaches the label otherwise. -/
 theorem BrLaws.run_brIs (hO : O.Laws abi C D cnt') (hB : O.BrLaws B abi C D cnt jumps)
     {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.Laws) {ω : Oracle} {s : Lin.State}
     {m : MState A.isa.Regs} {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64} {j : Nat}
@@ -148,8 +179,8 @@ theorem BrLaws.run_brIs (hO : O.Laws abi C D cnt') (hB : O.BrLaws B abi C D cnt 
     (hc : SeqAt m.mem ρ p b) {t : MState A.isa.Regs} (cy : Nat) (hpc : A.isa.pc t.regs = p)
     (hm : t.mem = m.mem) (hw : t.world = m.world) (hsp : A.isa.sp t.regs = A.isa.sp m.regs)
     (hOk : O.Ok t) (hK : O.Keeps (C.k + C.c) m.regs t.regs) (hR : C.regOk σ t.regs) :
-    ∃ t', Leg abi ω (fun x => A.isa.sp x.regs = A.isa.sp m.regs) t cy b.length t' ∧
-      t'.mem = m.mem ∧ t'.world = m.world ∧ O.Keeps (C.k + C.c) m.regs t'.regs ∧
+    ∃ n t', Leg abi ω (fun x => A.isa.sp x.regs = A.isa.sp m.regs) t cy n t' ∧ 0 < n ∧
+      n ≤ b.length ∧ t'.mem = m.mem ∧ t'.world = m.world ∧ O.Keeps (C.k + C.c) m.regs t'.regs ∧
       C.regOk σ t'.regs ∧
       A.isa.pc t'.regs = (if q.holds s.frame then p + UInt64.ofNat (Asm.seqSize A b) else tgt) ∧
       (q.holds s.frame = true → O.Ok t') := by
@@ -188,34 +219,17 @@ theorem BrLaws.run_brIs (hO : O.Laws abi C D cnt') (hB : O.BrLaws B abi C D cnt 
   have hsp₁ : A.isa.sp t₁.regs = A.isa.sp m.regs := (hall₁ _ (Nat.le_refl _) _ hrun₁).trans hsp
   -- the branch
   obtain ⟨is₂, code₂, hr₂, he₂, hcd₂⟩ := hc₂
-  obtain ⟨i, is', hri, hr', rfl⟩ := Asm.resolveAt_cons_inv hr₂
-  cases hr'
-  obtain ⟨e, es, hei, hes, rfl⟩ := Asm.encodeAll_cons_inv he₂
-  cases hes
-  have hsz := (Asm.resolveAt_size hl _ _ _ _ hr₂ he₂).1
+  have hsz₂ := (Asm.resolveAt_size hl _ _ _ _ hr₂ he₂).1
   have hsz₁ := (Asm.resolveAt_size hl _ _ _ _ (hO.resolveAt_op (ρ := ρ) _ p) he₁).1
-  obtain ⟨t₂, hx, hm2, hw2, hsp2, hk2, hR2, hpc2, hOk2⟩ := hbr hri hρ hei
-    (by rw [hpc₁, hpc, hsz₁])
-  rw [List.append_nil] at hcd₂
-  have hstep := step_exec abi hil (c := cy + L.length) (hw1 ▸ hw0 ▸ hh) hei
-    (by rw [hm1, hm0, hm, hpc₁, hpc, hsz₁]; exact hcd₂) hx
-  refine ⟨t₂, ?_, hm2.trans (hm1.trans (hm0.trans hm)), hw2.trans (hw1.trans (hw0.trans hw)),
+  obtain ⟨n, t₂, hleg, hpos, hn, hm2, hw2, hk2, hR2, hpc2, hOk2⟩ := hbr (cy + L.length) hr₂ he₂
+    (by rw [hm1, hm0, hm]; exact hcd₂) hρ (by rw [hpc₁, hpc, hsz₁]) (hw1 ▸ hw0 ▸ hh)
+  refine ⟨L.length + n, t₂, ?_, by omega, by simp; omega, hm2.trans (hm1.trans (hm0.trans hm)),
+    hw2.trans (hw1.trans (hw0.trans hw)),
     fun x hx => (hk2 _).trans ((hk1 _ (hO.ne_r1 x hx)).trans (hK0 x hx)),
     hR2 σ (runIs_regOk hst hrun hR), ?_, hOk2⟩
-  · have hlen : (List.map O.op L ++
-        [B.br swap op (O.src O.r0 (if swap then qb else qa)).2 (if swap then qa else qb) l]).length =
-        L.length + 1 := by simp
-    rw [hlen]
-    exact Leg.trans ⟨hrun₁, RunAll.mono (fun x h => h.trans hsp) hall₁⟩
-      (Leg.one hstep hsp₁ (hsp2.trans hsp₁))
-  · rw [hpc2, Asm.seqSize_append, ← hsz₁, ← hsz, List.append_nil, UInt64.ofNat_add,
-      UInt64.add_assoc]
-
-theorem brIs_pos {q : Lin.Cmp} {l : Nat} {b : List A.SInstr} (h : B.brIs q l = some b) :
-    0 < b.length := by
-  simp only [BrOps.brIs, Option.map_eq_some_iff] at h
-  obtain ⟨_, -, rfl⟩ := h
-  simp only [List.length_append, List.length_map, List.length_singleton]; omega
+  · exact Leg.trans ⟨hrun₁, RunAll.mono (fun x h => h.trans hsp) hall₁⟩
+      (Leg.mono (fun x h => h.trans hsp₁) hleg)
+  · rw [hpc2, Asm.seqSize_append, ← hsz₁, ← hsz₂, UInt64.ofNat_add, UInt64.add_assoc]
 
 /-- The code of the comparisons of a `jcmp` to label `l`, at the `pc` of a state with the memory,
 world, stack pointer and location registers of a related state, keeps all of these in at most one
@@ -247,19 +261,18 @@ theorem BrLaws.run_jcmp (hO : O.Laws abi C D cnt') (hB : O.BrLaws B abi C D cnt 
     have hos : Lin.OpsBelow (Lin.Cmp.ops qs) fn.frame := fun y hy => ho y (by
       simp only [Lin.Cmp.ops, List.mem_cons]; exact Or.inr (Or.inr hy))
     obtain ⟨hc₁, hc₂⟩ := seqAt_append hl hc
-    obtain ⟨t₁, hleg, hm1, hw1, hK1, hR1, hpc1, hOk1⟩ :=
+    obtain ⟨n₁, t₁, hleg, hpos, hn₁, hm1, hw1, hK1, hR1, hpc1, hOk1⟩ :=
       hB.run_brIs hO hl hil hM hok hq ho' hρ hc₁ cy hpc hm hw hsp hOk hK hR
-    have hpos := brIs_pos hq
     by_cases hq' : q.holds s.frame = true
     · simp only [hq', ↓reduceIte] at hpc1
       obtain ⟨n, t', hleg', hn, -, hm', hw', hK', hR', hpc'⟩ :=
-        run_jcmp hO hB hl hil hM hok hρ qs rest _ t₁ (cy + b₁.length) hrest hc₂ hpc1 hm1 hw1
+        run_jcmp hO hB hl hil hM hok hρ qs rest _ t₁ (cy + n₁) hrest hc₂ hpc1 hm1 hw1
           (hleg.all _ (Nat.le_refl _) _ hleg.run) (hOk1 hq') hK1 hR1 hos
-      refine ⟨b₁.length + n, t', hleg.trans hleg', by simp; omega, .inl (by omega), hm', hw', hK',
+      refine ⟨n₁ + n, t', hleg.trans hleg', by simp; omega, .inl (by omega), hm', hw', hK',
         hR', ?_⟩
       rw [hpc', Asm.seqSize_append]
       simp only [List.all_cons, hq', Bool.true_and, UInt64.ofNat_add, UInt64.add_assoc]
-    · exact ⟨b₁.length, t₁, hleg, by simp, .inl hpos, hm1, hw1, hK1, hR1,
+    · exact ⟨n₁, t₁, hleg, by simp; omega, .inl hpos, hm1, hw1, hK1, hR1,
         by simp only [Bool.not_eq_true] at hq'; simpa [hq'] using hpc1⟩
 
 /-- A silent jump, when the selector gives every silent instruction no code, is a step of no

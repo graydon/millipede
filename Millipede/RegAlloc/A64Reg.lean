@@ -173,7 +173,7 @@ def brOps (k c : Nat) : Sel.BrOps arch Reg where
     (brCond swap op).map fun _ => [.addImm true true true 31 r (BitVec.ofNat 12 w.toNat) false]
     else none
   cmpR swap op r r' := (brCond swap op).map fun _ => [.addReg true true true 31 r r']
-  br swap op _ _ l := .fix .cond19 (.bcond ((brCond swap op).getD .eq).invert 0) (.label l)
+  br swap op _ _ l := [.fix .cond19 (.bcond ((brCond swap op).getD .eq).invert 0) (.label l)]
   jmp l := .fix .branch26 (.b false 0) (.label l)
 
 /-- The store of a zero to `ad`, from `xzr`. -/

@@ -107,7 +107,7 @@ def countsOf (κ0 : CostModel) : List (String × Lin.Prog × Sel.Counts) :=
         RegAlloc.A64Reg.counts kc.1 kc.2 o.sel lvo
       else if rv64 then
         let kc := RV64.Select.kcUsed (Compile.rv64K o) (Compile.rv64C o) P o.sel
-        RV64.Select.counts kc.1 kc.2 o.sel lvo
+        RV64.Select.counts kc.1 kc.2 o.sel lvo (RV64.Select.farOf kc.1 kc.2 P o.sel)
       else let kx := X64.kcUsed (Compile.x64K o) (Compile.x64C o) P o.sel
         X64.counts kx.1 kx.2 o.sel lvo)) (lins κ0) 4
 

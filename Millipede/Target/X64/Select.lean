@@ -453,7 +453,7 @@ def brOps (k c : Nat) : Sel.BrOps arch Reg where
   cmpI swap op r w :=
     if fitsI32 w then (brCond swap op).map fun _ => [.aluRI .cmp r w.toUInt32] else none
   cmpR swap op r r' := (brCond swap op).map fun _ => [.aluRR .cmp r r']
-  br swap op _ _ l := .jcc ((brCond swap op).getD .e).not (.label l)
+  br swap op _ _ l := [.jcc ((brCond swap op).getD .e).not (.label l)]
   jmp l := .jmp (.label l)
 
 /-- Puts the machine address of the Lin address `a + off` into `rax` by `rax := a; rcx := off;

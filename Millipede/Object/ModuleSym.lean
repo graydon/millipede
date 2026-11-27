@@ -84,7 +84,8 @@ variable {V P' : Lin.Prog} {lv lv' : LiveSets} {i i' : Nat} {π : Nat → Nat} {
 and `jcmp`. -/
 theorem brBlock_ren {A : Asm.Arch} {R : Type} (B : Sel.BrOps A R)
     {ren : (String → String) → A.SInstr → A.SInstr} {f : String → String}
-    (hop : ∀ i, ren f (B.op i) = B.op i) (hbr : ∀ swap op r o l, ren f (B.br swap op r o l) = B.br swap op r o l)
+    (hop : ∀ i, ren f (B.op i) = B.op i)
+    (hbr : ∀ swap op r o l, (B.br swap op r o l).map (ren f) = B.br swap op r o l)
     (hj : ∀ l, ren f (B.jmp l) = B.jmp l) (s : Bool) (cs : List Lin.Cmp) (l : Nat) :
     (B.jcmpBlock s cs l).map (renB ren f) = B.jcmpBlock s cs l ∧
       (B.jmpBlock s l).map (renB ren f) = B.jmpBlock s l := by

@@ -384,8 +384,8 @@ variable {mb : Sel.Flags} {P : Lin.Prog}
 
 /-- RV64's call operations satisfy the call laws for `k ≤ 12` and `c ≤ 10`. -/
 theorem calls_laws (hk : k ≤ 12 ∧ c ≤ 10) :
-    (calls k c mb).Laws linux (conv k c mb) (selector k c mb (Live.of P)) P
-      ((counts k c mb (Live.of P)).ins P) where
+    (calls k c mb).Laws linux (conv k c mb) (selector k c mb (Live.of P) (farOf k c P mb)) P
+      ((counts k c mb (Live.of P) (farOf k c P mb)).ins P) where
   sel_call _ _ _ _ _ _ := rfl
   sel_ret _ _ _ := rfl
   sel_entry _ := rfl

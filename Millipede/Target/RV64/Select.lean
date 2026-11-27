@@ -38,8 +38,10 @@ the displacement. Without the option, an access computes the full address into `
 RISC-V's `divu` gives all ones for a zero divisor where Lin's `udiv` gives zero, so a division is
 `sltiu t2, m, 1; addi t2, t2, -1; divu d, n, m; and d, d, t2`, which masks the quotient to zero
 exactly when the divisor is zero. A comparison and its branch are one compare-and-branch
-instruction on the opposite condition, which reaches 4 KiB either way, and the assembler refuses a
-branch whose label is farther. `jz o l` is the branch `beq o, x0, l`. A call is `jal ra, g`,
+instruction on the opposite condition, which reaches 4 KiB either way. When some branch of a
+program would not reach its label, the program is selected far, and each branch becomes a
+compare-and-branch on the comparison itself over the next instruction followed by a `jal x0` to
+the label, which reaches 1 MiB. `jz o l` branches to `l` when `o` is zero. A call is `jal ra, g`,
 which reaches 1 MiB, and the callee's entry `addi sp, sp, -fsize W; sd ra, 8W(sp)` saves the return
 address in word `W` of its frame. A return reloads `ra`, frees the frame and returns through
 `jalr x0, 0(ra)`.
@@ -311,9 +313,20 @@ def cmpReg (k c : Nat) : Operand → Reg
   | .imm 0 => 0
   | o => (src k c t1 o).2
 
-/-- RV64's jumps and branches. A comparison has no code of its own, a zero is compared from `x0`,
-and the branch is the compare-and-branch instruction on the opposite condition. -/
-def brOps (k c : Nat) : Sel.BrOps arch Reg where
+/-- The condition that holds exactly when `cd` fails, for the conditions of `brCond`. -/
+def invCond : BrCond → BrCond
+  | .beq => .bne | .bne => .beq | .blt => .bge | .bge => .blt | .bltu => .bgeu | .bgeu => .bltu
+
+/-- The branch to label `l` on condition `cd` of `a` with `b`. Near, it is one compare-and-branch.
+Far, it is a compare-and-branch on the opposite condition over the next instruction, which is a
+`jal x0` to the label. -/
+def brTo (far : Bool) (cd : BrCond) (a b : Reg) (l : Nat) : List SI :=
+  if far then [.op (.branch (invCond cd) a b 4), .fix .rvJ20 (.jal 0 0) (.label l)]
+  else [.fix .rvB12 (.branch cd a b 0) (.label l)]
+
+/-- RV64's jumps and branches, far or near. A comparison has no code of its own, a zero is
+compared from `x0`, and the branch is `brTo` on the opposite condition. -/
+def brOps (k c : Nat) (far : Bool) : Sel.BrOps arch Reg where
   r0 := t0
   r1 := t1
   op := .op
@@ -323,7 +336,7 @@ def brOps (k c : Nat) : Sel.BrOps arch Reg where
   br swap op r o l :=
     let (cd, flip) := brCond swap op
     let m := cmpReg k c o
-    .fix .rvB12 (if flip then .branch cd m r 0 else .branch cd r m 0) (.label l)
+    if flip then brTo far cd m r l else brTo far cd r m l
   jmp l := .fix .rvJ20 (.jal 0 0) (.label l)
 
 /-! ## Frames and calls -/
@@ -376,8 +389,8 @@ def calls (k c : Nat) (mb : Bool) : Sel.CallOps arch (selOps k c mb) where
 def fnOk (fn : Lin.Fn) : Bool := fn.frame < maxFrame && fn.ret.length ≤ 8
 
 /-- The block of one Lin instruction, with the data it adds to the image. -/
-def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (P : Lin.Prog) (i pc : Nat)
-    (fn : Lin.Fn) : Lin.Instr → Except String (List SI × List (String × List UInt8))
+def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (far : Bool) (P : Lin.Prog)
+    (i pc : Nat) (fn : Lin.Fn) : Lin.Instr → Except String (List SI × List (String × List UInt8))
   | .mov x a =>
     if x < k + c then .ok (ops (ldTo k c (loc k x) a), [])
     else if a = .slot x then .ok ([], [])
@@ -389,9 +402,9 @@ def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (P : Lin.Prog)
     .ok (memX k c mb a off ++ ops (.load (width w) (unsig w) (dreg k c x t0) (memB k c mb a off)
       (memD k c mb a off) :: fin k c x t0), [])
   | .store w a off b => .ok (memX k c mb a off ++ ops (storeOps k c mb w a off b), [])
-  | .jmp l => (brOps k c).jmpBlock (mb.jumps && Sel.jumpSilent fn.code pc l) l
-  | .jz o l => (brOps k c).jcmpBlock (mb.jumps && Sel.jumpSilent fn.code pc l) [⟨.ne, o, .imm 0⟩] l
-  | .jcmp cs l => (brOps k c).jcmpBlock (mb.jumps && Sel.jumpSilent fn.code pc l) cs l
+  | .jmp l => (brOps k c far).jmpBlock (mb.jumps && Sel.jumpSilent fn.code pc l) l
+  | .jz o l => (brOps k c far).jcmpBlock (mb.jumps && Sel.jumpSilent fn.code pc l) [⟨.ne, o, .imm 0⟩] l
+  | .jcmp cs l => (brOps k c far).jcmpBlock (mb.jumps && Sel.jumpSilent fn.code pc l) cs l
   | .call g args d => (calls k c mb).callBlock k c g args d
       (Live.callKeep lvo P i pc g d args) (Live.liveIn lvo g 0) P.funs[g]?
   | .ret => (calls k c mb).retBlock k c fn
@@ -420,10 +433,12 @@ def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (P : Lin.Prog)
     | _, _, _ => .error ("select: unsupported extern " ++ sym)
   | .tick _ => .ok ([], [])
 
-/-- The RV64 selector with `k` preserved and `c` caller-saved register locations and the live
-sets `lvo`. With caller-saved locations a function returns at most four words, in `a0 … a3`. -/
-def selector (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) : Sel.Selector arch where
-  instr := selInstr k c mb lvo
+/-- The RV64 selector with `k` preserved and `c` caller-saved register locations, the live
+sets `lvo`, and far branches when `far`. With caller-saved locations a function returns at most
+four words, in `a0 … a3`. -/
+def selector (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (far : Bool) :
+    Sel.Selector arch where
+  instr := selInstr k c mb lvo far
   entry fn := (calls k c mb).entry (Sel.frameW k c fn.frame)
   fnOk fn := fnOk fn && k ≤ 12 && c ≤ 10 && (c == 0 || fn.ret.length ≤ 4)
 
@@ -439,12 +454,39 @@ def cls (k c : Nat) : Alloc.Classes :=
     resReg := fun i => if i < 4 then some (6 + i) else none
     argReg := fun i => if i < 3 then some (6 + i) else none }
 
-/-- Selection with `k` preserved and `c` caller-saved register locations. With caller-saved
-locations it refuses a program in which a location live after a call is a caller-saved one that
-the call does not define. -/
+/-- Whether an instruction at offset `o` of a function's blocks, whose labels are at `offs`,
+reaches its label. Only a compare-and-branch can fail to, when its label is more than 4094 bytes
+ahead or 4096 bytes back. -/
+def reachesAt (offs : Array Nat) (o : Nat) : SI → Bool
+  | .fix .rvB12 _ (.label l) => decide (o ≤ offs[l]?.getD 0 + 4096 ∧ offs[l]?.getD 0 ≤ o + 4094)
+  | _ => true
+
+/-- Whether every compare-and-branch of `f` reaches its label. -/
+def reaches (f : Asm.Fn arch) : Bool :=
+  let offs := Asm.labelOffs arch f.blocks 0 #[]
+  (f.blocks.foldl (fun acc b => b.foldl (fun (ok, o) i =>
+    (ok && reachesAt offs o i, o + arch.size i)) acc) (true, 0)).1
+
+/-- Whether every compare-and-branch of `A` reaches its label. -/
+def nearOk (A : Asm.Prog arch) : Bool := A.funs.all reaches
+
+/-- Whether `P` is selected far, which is when its near selection succeeds and some branch does
+not reach its label. -/
+def farOf (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags) : Bool :=
+  match Sel.select (selector k c mb (Live.of P) false) P with
+  | .ok A => !nearOk A
+  | .error _ => false
+
+/-- Selection with `k` preserved and `c` caller-saved register locations, near, and far again
+when some branch of the near code does not reach its label. With caller-saved locations it
+refuses a program in which a location live after a call is a caller-saved one that the call does
+not define. -/
 def select (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) : Except String (Asm.Prog arch) :=
-  if c = 0 ∨ Live.clobOk (cls k c).across (Live.of P) P = true then
-    Sel.select (selector k c mb (Live.of P)) P
+  let lv := Live.of P
+  if c = 0 ∨ Live.clobOk (cls k c).across lv P = true then
+    match Sel.select (selector k c mb lv false) P with
+    | .ok A => if nearOk A then .ok A else Sel.select (selector k c mb lv true) P
+    | .error e => .error e
   else .error "select: a caller-saved location is live across a call"
 
 /-! ## Instruction counts -/
@@ -455,8 +497,8 @@ def entryLen : Nat := 2
 /-- The machine instructions of one Lin step, which the budget check counts. A call runs through
 `jal` and the callee's entry, a `ret` includes the caller's result stores, and `exit` stops at its
 `ecall`. -/
-def instrs (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (P : Lin.Prog) (i pc : Nat)
-    (fn : Lin.Fn) (ins : Lin.Instr) : Nat :=
+def instrs (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (far : Bool) (P : Lin.Prog)
+    (i pc : Nat) (fn : Lin.Fn) (ins : Lin.Instr) : Nat :=
   match ins with
   | .call g args d =>
     ((calls k c mb).callIs k c g (Sel.calleeFrame P g) args (Live.callKeep lvo P i pc g d args)
@@ -470,13 +512,13 @@ def instrs (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (P : Lin.Prog) (
       (ldTo k c (aR 0) a ++ rdPre c x).length + 1 + (rdFix c x ++ stTo k c x t0).length
   | .jmp l => if mb.jumps && Sel.jumpSilent fn.code pc l then 0 else 1
   | .jz o l => if mb.jumps && Sel.jumpSilent fn.code pc l then 0
-    else (((brOps k c).jcmpIs l [⟨.ne, o, .imm 0⟩]).getD []).length
+    else (((brOps k c far).jcmpIs l [⟨.ne, o, .imm 0⟩]).getD []).length
   | .jcmp cs l => if mb.jumps && Sel.jumpSilent fn.code pc l then 0
-    else (((brOps k c).jcmpIs l cs).getD []).length
-  | ins => match selInstr k c mb none P 0 0 fn ins with | .ok (b, _) => b.length | .error _ => 0
+    else (((brOps k c far).jcmpIs l cs).getD []).length
+  | ins => match selInstr k c mb none far P 0 0 fn ins with | .ok (b, _) => b.length | .error _ => 0
 
-/-- The counts at the live sets `lvo`. -/
-def counts (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) : Sel.Counts :=
-  ⟨fun P => instrs k c mb lvo P, fun _ => entryLen + (if mb.memBase then 2 else 0)⟩
+/-- The counts at the live sets `lvo`, far when `far`. -/
+def counts (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (far : Bool) : Sel.Counts :=
+  ⟨fun P => instrs k c mb lvo far P, fun _ => entryLen + (if mb.memBase then 2 else 0)⟩
 
 end Millipede.RV64.Select

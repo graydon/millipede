@@ -46,11 +46,17 @@ def linOut {Γ : List Ty} {t : Ty} (e : Exp Γ t) (env : Env Γ) (fuel : Nat) : 
 /-- A change made to the selected program, for seeding bugs. -/
 abbrev Mutation := Asm.Prog RV64.arch → Asm.Prog RV64.arch
 
+/-- The selection of `P` with `k` preserved and `c` caller-saved register locations, with far
+branches when `far` and otherwise as `select` decides. -/
+def selFar (far : Bool) (k c : Nat) (P : Lin.Prog) : Except String (Asm.Prog RV64.arch) :=
+  if far then Sel.select (RV64.Select.selector k c {} (RegAlloc.Live.of P) true) P
+  else RV64.Select.select k c P
+
 /-- The result bytes of a term selected for RV64 with `k` preserved and `c` caller-saved register
-locations, run on the model until stuck. -/
-def rvOut (k c : Nat) (mu : Mutation) {Γ : List Ty} {t : Ty} (e : Exp Γ t) (env : Env Γ)
-    (fuel : Nat) : Option (List UInt8) := do
-  let A ← (RV64.Select.select k c (linOf e)).toOption
+locations, far when `far`, run on the model until stuck. -/
+def rvOut (far : Bool) (k c : Nat) (mu : Mutation) {Γ : List Ty} {t : Ty} (e : Exp Γ t)
+    (env : Env Γ) (fuel : Nat) : Option (List UInt8) := do
+  let A ← (selFar far k c (linOf e)).toOption
   let img ← imageOf (mu A)
   let s₀ := img.init RV64.linux
   let mem ← s₀.mem.write (UInt64.ofNat bssBase) (envBytes env)
@@ -58,40 +64,43 @@ def rvOut (k c : Nat) (mu : Mutation) {Γ : List Ty} {t : Ty} (e : Exp Γ t) (en
   pure (bytesFrom s.1.mem (UInt64.ofNat (bssBase + ctxSize Γ)) t.size)
 
 /-- The machine agrees with Lin on every `U64` primitive for the arguments `x y`. -/
-def rvPrimsAgree (k c : Nat) (mu : Mutation) (x y : UInt64) : Bool :=
+def rvPrimsAgree (far : Bool) (k c : Nat) (mu : Mutation) (x y : UInt64) : Bool :=
   let env : Env [.u64, .u64] := .cons y (.cons x .nil)
   [binU .add, binU .sub, binU .mul, binU .udiv, binU .umod, binU .band, binU .bor, binU .bxor,
-    binU .shl, binU .shr].all (fun e => rvOut k c mu e env 400 == some (linOut e env 400)) &&
+    binU .shl, binU .shr].all (fun e => rvOut far k c mu e env 400 == some (linOut e env 400)) &&
   [binU .eq, binU .ne, binU .ult, binU .ule, binU .ugt, binU .uge].all
-    (fun e => rvOut k c mu e env 400 == some (linOut e env 400))
+    (fun e => rvOut far k c mu e env 400 == some (linOut e env 400))
 
 /-- The names of the checks that fail. -/
-def rvFailing (k c : Nat) (mu : Mutation) : List String :=
+def rvFailing (far : Bool) (k c : Nat) (mu : Mutation) : List String :=
   let w (n : UInt64) := some (Data.encodeBytes n)
   let checks : List (String × Bool) := [
-    ("f 7 = 50", rvOut k c mu f_exp (.cons 7 .nil) 2000 == w 50),
-    ("f 7", rvOut k c mu f_exp (.cons 7 .nil) 2000 == some (linOut f_exp (.cons 7 .nil) 2000)),
-    ("f 2^32", rvOut k c mu f_exp (.cons 4294967296 .nil) 2000 ==
+    ("f 7 = 50", rvOut far k c mu f_exp (.cons 7 .nil) 2000 == w 50),
+    ("f 7", rvOut far k c mu f_exp (.cons 7 .nil) 2000 == some (linOut f_exp (.cons 7 .nil) 2000)),
+    ("f 2^32", rvOut far k c mu f_exp (.cons 4294967296 .nil) 2000 ==
       some (linOut f_exp (.cons 4294967296 .nil) 2000)),
-    ("clamp3 = 6", rvOut k c mu clamp3 (.cons 1 (.cons 2 (.cons 3 .nil))) 4000 == w 6),
-    ("clamp3", rvOut k c mu clamp3 (.cons 5 (.cons 7 (.cons 18446744073709551610 .nil))) 4000 ==
+    ("clamp3 = 6", rvOut far k c mu clamp3 (.cons 1 (.cons 2 (.cons 3 .nil))) 4000 == w 6),
+    ("clamp3", rvOut far k c mu clamp3 (.cons 5 (.cons 7 (.cons 18446744073709551610 .nil))) 4000 ==
       some (linOut clamp3 (.cons 5 (.cons 7 (.cons 18446744073709551610 .nil))) 4000)),
-    ("useDiv", rvOut k c mu useDiv (.cons 3 (.cons 20 .nil)) 4000 ==
+    ("useDiv", rvOut far k c mu useDiv (.cons 3 (.cons 20 .nil)) 4000 ==
       some (linOut useDiv (.cons 3 (.cons 20 .nil)) 4000)),
-    ("useDiv 0", rvOut k c mu useDiv (.cons 0 (.cons 20 .nil)) 4000 ==
+    ("useDiv 0", rvOut far k c mu useDiv (.cons 0 (.cons 20 .nil)) 4000 ==
       some (linOut useDiv (.cons 0 (.cons 20 .nil)) 4000)),
-    ("sumWhile", rvOut k c mu sumWhile .nil 20000 == some (linOut sumWhile .nil 20000)),
+    ("sumWhile", rvOut far k c mu sumWhile .nil 20000 == some (linOut sumWhile .nil 20000)),
     ("prims", [(3, 5), (7, 0), (0, 0), (18446744073709551615, 2),
       (18446744073709551615, 18446744073709551615), (1, 65), (12345678901, 64),
       (0x123456789abcdef0, 0xfedcba9876543210), (2047, 2048), (0x7fffffff, 0x80000000)].all
-        fun (x, y) => rvPrimsAgree k c mu x y),
-    ("9 / 0", rvOut k c mu (binU .udiv) (.cons 0 (.cons 9 .nil)) 400 == w 0),
-    ("9 % 0", rvOut k c mu (binU .umod) (.cons 0 (.cons 9 .nil)) 400 == w 9)]
+        fun (x, y) => rvPrimsAgree far k c mu x y),
+    ("9 / 0", rvOut far k c mu (binU .udiv) (.cons 0 (.cons 9 .nil)) 400 == w 0),
+    ("9 % 0", rvOut far k c mu (binU .umod) (.cons 0 (.cons 9 .nil)) 400 == w 9)]
   checks.filterMap fun (n, b) => if b then none else some n
 
-#guard rvFailing 0 0 id == []
-#guard rvFailing 6 0 id == []
-#guard rvFailing 6 10 id == []
+#guard rvFailing false 0 0 id == []
+#guard rvFailing false 6 0 id == []
+#guard rvFailing false 6 10 id == []
+-- Far branches, each a branch on the comparison over a `jal` to the label.
+#guard rvFailing true 0 0 id == []
+#guard rvFailing true 6 10 id == []
 
 /-! ## Seeded bugs -/
 
@@ -116,15 +125,44 @@ def badBranch : Mutation := mapInstrs fun
   | RV64.Instr.branch .bne s t imm => RV64.Instr.branch .beq s t imm
   | i => i
 
-#guard (rvFailing 0 0 noMask).contains "9 / 0"
-#guard rvFailing 6 0 badBranch != []
+/-- A far branch that skips to the `jal` instead of over it, so it always jumps. -/
+def shortSkip : Mutation := mapInstrs fun
+  | RV64.Instr.branch c s t 4 => RV64.Instr.branch c s t 2
+  | i => i
+
+#guard (rvFailing false 0 0 noMask).contains "9 / 0"
+#guard rvFailing false 6 0 badBranch != []
+#guard rvFailing true 6 0 badBranch != []
+#guard rvFailing true 6 10 shortSkip != []
+#guard rvFailing false 6 10 shortSkip == []
+
+/-! ## Far branches -/
+
+/-- `n` additions of a constant that takes twelve instructions to build. -/
+def addChain {Γ : List Ty} : Nat → Exp (.u64 :: Γ) .u64
+  | 0 => .atom v0
+  | n + 1 => .let_ (bin .add v0 (.lit 0x123456789abcdef1)) (addChain n)
+
+/-- A loop of three rounds whose body is 100 additions of `addChain`, too long for its branches
+to reach near. -/
+def bigLoop : Exp [] .u64 :=
+  .loop0 100 (.lit 0) (bin .ult v0 (.lit 3)) (.let_ (bin .add v1 v0) (addChain 100))
+
+-- `select` chooses far for it, and the code agrees with Lin.
+#guard RV64.Select.farOf 0 0 (linOf bigLoop) {}
+#guard rvOut false 0 0 id bigLoop .nil 100000 == some (linOut bigLoop .nil 100000)
+-- Near, its branches do not reach and the assembler refuses it.
+#guard (match Sel.select (RV64.Select.selector 0 0 {} (RegAlloc.Live.of (linOf bigLoop)) false)
+    (linOf bigLoop) with
+  | .ok A => (Asm.assemble RV64.asm A).toOption.isNone
+  | .error _ => false)
 
 /-! ## The assembler -/
 
 /-- Assembles, applies the relocations for the test placement and compares the result with the
 code the machine ran. -/
-def asmAgrees (P : Lin.Prog) (k c : Nat) : Bool :=
-  match RV64.Select.select k c P with
+def asmAgrees (P : Lin.Prog) (k c : Nat) (far : Bool := false) : Bool :=
+  match selFar far k c P with
   | .error _ => false
   | .ok A =>
     match Asm.assemble RV64.asm A with
@@ -139,6 +177,7 @@ def asmAgrees (P : Lin.Prog) (k c : Nat) : Bool :=
 #guard asmAgrees (linOf clamp3) 0 0
 #guard asmAgrees (linOf sumWhile) 6 10
 #guard asmAgrees (linOf useDiv) 6 0
+#guard asmAgrees (linOf sumWhile) 6 10 (far := true)
 -- A call to another function is a `jal` relocation, and so is every access to `mp_mem`.
 #guard (match RV64.Select.select 0 0 (linOf clamp3) with
     | .ok A => (Asm.assemble RV64.asm A).toOption.map (fun o => (o.relocs.filter (·.sym != memSym)).length)

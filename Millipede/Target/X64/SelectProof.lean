@@ -2088,7 +2088,8 @@ falls through when the comparison holds and reaches its label otherwise. -/
 theorem brRun_jcc {k c : Nat} {ω : Oracle} {swap : Bool} {op : BinOp} {cc : Cond}
     (hcc : brCond swap op = some cc) {t : State} {x y : UInt64}
     (hfl : t.regs.flags = (Alu.eval .cmp x y).2) (r : Reg) (o : Operand) :
-    (selOps k c mb).BrRun (conv k c mb) linux ω ((brOps k c).br swap op r o) (cmpVal swap op x y) t := by
+    (selOps k c mb).BrStep (conv k c mb) linux ω
+      (fun l => .jcc ((brCond swap op).getD .e).not (.label l)) (cmpVal swap op x y) t := by
   intro ρ p q l i e hri hρ hei hpc
   simp only [brOps, Asm.Arch.resolve, SI.resolve, hρ, Option.bind_some, Option.map_eq_some_iff,
     hcc, Option.getD_some] at hri
@@ -2129,12 +2130,12 @@ theorem brOps_laws {k c : Nat} :
     obtain ⟨hf, cc, hcc, rfl⟩ := h
     have hw : sext32 w.toUInt32 = w := by simp [fitsI32] at hf; exact hf
     exact ⟨_, runIs_one hh (exec_aluRI _ _), rfl, rfl, trivial, fun _ _ => rfl,
-      brRun_jcc hcc (by simp [hw]; rfl) r (.imm w)⟩
+      Sel.Ops.BrStep.run laws (brRun_jcc hcc (by simp [hw]; rfl) r (.imm w))⟩
   run_cmpR {ω swap op r o c t} h _ hh _ _ := by
     simp only [brOps, Option.map_eq_some_iff] at h
     obtain ⟨cc, hcc, rfl⟩ := h
     exact ⟨_, runIs_one hh (exec_aluRR _), rfl, rfl, trivial, fun _ _ => rfl,
-      brRun_jcc hcc rfl r o⟩
+      Sel.Ops.BrStep.run laws (brRun_jcc hcc rfl r o)⟩
   run_jmp {ω t} _ := by
     intro ρ p q l i e hri hρ hei hpc
     simp only [brOps, Asm.Arch.resolve, SI.resolve, hρ, Option.bind_some,

@@ -51,7 +51,8 @@ end Rel
 /-- The simulation package of the selector. -/
 abbrev pkg (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (A : Asm.Prog arch)
     (σ : String → Option UInt64) (lo N : Nat) : Sel.SimPkg (A := arch) linux P :=
-  Sel.pkg linux (conv k c mb) P A σ lo N (Live.flex P) (Init P A σ lo N k c) (counts k c mb (Live.of P))
+  Sel.pkg linux (conv k c mb) P A σ lo N (Live.flex P) (Init P A σ lo N k c)
+    (counts k c mb (Live.of P) (farOf k c P mb))
 
 /-- Linking the objects of a selected program with the RV64 Linux settings gives `Init`. -/
 theorem init_of_link {k c : Nat} {P : Lin.Prog} {A : Asm.Prog arch} {D : Sel.Selector arch}
@@ -97,11 +98,11 @@ zero and the loader zeroes its frame words. -/
 theorem entry_ok (k c : Nat) (mb : Sel.Flags) (hk : k ≤ 12 ∧ c ≤ 10) (P : Lin.Prog) (A : Asm.Prog arch)
     (σ : String → Option UInt64) (lo N : Nat) (hsel : select k c P mb = .ok A) (ω : Oracle)
     (m₀ : State) (cy : Nat) (hI : Init P A σ lo N k c m₀) :
-    ∃ m₁, (Sel.M (A := arch) linux).run ω (m₀, cy) ((counts k c mb (Live.of P)).entry P) =
-        some (m₁, cy + (counts k c mb (Live.of P)).entry P) ∧
+    ∃ m₁, (Sel.M (A := arch) linux).run ω (m₀, cy) ((counts k c mb (Live.of P) (farOf k c P mb)).entry P) =
+        some (m₁, cy + (counts k c mb (Live.of P) (farOf k c P mb)).entry P) ∧
       (∃ fn f a j, Sel.MatchAt (conv k c mb) P A σ lo N P.init m₁ fn f a j) ∧
       Sel.RunAll (A := arch) linux ω (Sel.SpBound (conv k c mb) P lo N) (m₀, cy)
-        ((counts k c mb (Live.of P)).entry P) := by
+        ((counts k c mb (Live.of P) (farOf k c P mb)).entry P) := by
   obtain ⟨-, hml, _, hk', -⟩ := Sel.select_spec (select_ok hsel)
   obtain ⟨fn, hfn⟩ : ∃ fn, P.funs[P.main]? = some fn := ⟨_, List.getElem?_eq_getElem hml⟩
   obtain ⟨f, hf, hsf⟩ := hk' P.main fn hfn
@@ -160,7 +161,7 @@ theorem entry_ok (k c : Nat) (mb : Sel.Flags) (hk : k ≤ 12 ∧ c ≤ 10) (P : 
         Lin.Prog.frameBytes, hfn]
       show 8 * (N - fw W) + (fsize (Sel.frameW k c fn.frame) + 0) = 8 * N + 0
       rw [hW, fsize_eq]; omega
-  have hcf : (counts k c mb (Live.of P)).entry P = ((calls k c mb).entry W).length := by
+  have hcf : (counts k c mb (Live.of P) (farOf k c P mb)).entry P = ((calls k c mb).entry W).length := by
     rcases mb with ⟨_ | _, _⟩ <;> rfl
   rw [hcf]
   refine ⟨t, hleg.run, ⟨_, _, _, _, hM⟩, hleg.all.mono fun x ⟨i, h1, h2, h3⟩ => ?_⟩

@@ -1162,7 +1162,9 @@ theorem brRun_bcond {k c : Nat} {mb : Sel.Flags} {ω : Oracle} {swap : Bool} {op
     {cnd : A64.Cond} (hcc : brCond swap op = some cnd) {t : State} {x y : UInt64}
     (ha : t.regs.pc % 4 = 0) (hfl : t.regs.flags = (A64.addSub true true x y).2) (r : Reg)
     (o : Operand) :
-    (selOps k c mb pl).BrRun (conv k c mb pl) linux ω ((brOps k c).br swap op r o) (Sel.cmpVal swap op x y) t := by
+    (selOps k c mb pl).BrStep (conv k c mb pl) linux ω
+      (fun l => .fix .cond19 (.bcond ((brCond swap op).getD .eq).invert 0) (.label l))
+      (Sel.cmpVal swap op x y) t := by
   intro ρ p q l i e hri hρ hei hpc
   simp only [brOps, hcc, Option.getD_some] at hri
   obtain ⟨T, imm, hT, rfl, hreach⟩ := A64.resolve_bcond hri
@@ -1220,7 +1222,7 @@ theorem brOps_laws {k c : Nat} {mb : Sel.Flags} :
     refine ⟨_, (runA_cons hh rfl e).trans (A64.runA_nil ω _), rfl, rfl, A64.aligned_add4 ha,
       fun _ _ => rfl, ?_⟩
     rw [show (selOps k c mb pl).get t.regs r = t.regs.x r from A64.getZ_ne hr.1]
-    exact brRun_bcond hcc (A64.aligned_add4 ha) rfl r (.imm w)
+    exact Sel.Ops.BrStep.run A64.laws (brRun_bcond hcc (A64.aligned_add4 ha) rfl r (.imm w))
   run_cmpR {ω swap op r o c t} h _ hh ha _ := by
     simp only [brOps, Option.map_eq_some_iff] at h
     obtain ⟨cnd, hcc, rfl⟩ := h
@@ -1229,8 +1231,8 @@ theorem brOps_laws {k c : Nat} {mb : Sel.Flags} :
           (t.regs.getZ (src k c 17 o).2)).2 } (t.regs.pc + 4)) := by
       simp only [A64.exec, show t.regs.pc % 4 = 0 from ha]; rfl
     exact ⟨_, (runA_cons hh rfl e).trans (A64.runA_nil ω _), rfl, rfl, A64.aligned_add4 ha,
-      fun _ _ => rfl, brRun_bcond (x := t.regs.getZ r) (y := t.regs.getZ (src k c 17 o).2) hcc
-        (A64.aligned_add4 ha) rfl r o⟩
+      fun _ _ => rfl, Sel.Ops.BrStep.run A64.laws (brRun_bcond (x := t.regs.getZ r)
+        (y := t.regs.getZ (src k c 17 o).2) hcc (A64.aligned_add4 ha) rfl r o)⟩
   run_jmp {ω t} ha := by
     intro ρ p q l i e hri hρ hei hpc
     obtain ⟨T, imm, hT, rfl, hreach⟩ := A64.resolve_b hri

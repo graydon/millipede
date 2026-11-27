@@ -32,16 +32,12 @@ if [ "$selftest" = 0 ]; then
   export MP_OPT_STRICT=1
   names="$($EXE list)"
   echo "$names" | MP_TARGET=rv64-linux xargs -P "$JOBS" -I{} sh -c "$EXE gen '$tmp' {} 2> '$tmp/{}.err' || echo {} >> '$tmp/gen-failed'"
-  # A compare-and-branch reaches 4 KiB, so the assembler refuses the functions whose branches
-  # span more (never an image). Any other failure of generation fails the suite.
-  far=""
+  # any failure of generation fails the suite
   if [ -e "$tmp/gen-failed" ]; then
     for n in $(cat "$tmp/gen-failed"); do
-      if grep -q 'assemble: branch out of range' "$tmp/$n.err"; then far="$far $n"
-      else echo "differential-rv64: generation failed for $n: $(cat "$tmp/$n.err")"; exit 1; fi
+      echo "differential-rv64: generation failed for $n: $(cat "$tmp/$n.err")"
     done
-    names="$(echo "$names" | grep -vxF -f "$tmp/gen-failed")"
-    echo "differential-rv64: refused for a branch out of range:$far"
+    exit 1
   fi
   # the test programs read their cases at run time, so the images of the dividing functions divide
   div_guard "$OBJDUMP_RV64 -D -b binary -mriscv:rv64" 'div|divu|rem|remu' || exit 1

@@ -29,7 +29,7 @@ theorem RV64.run_of_init {k c : Nat} {mb : Sel.Flags} (hk : k ≤ 12 ∧ c ≤ 1
     {fp : Flat.Prog} (hl : Flat.lower p = .ok fp) (hH : Flat.MemHyp p) {P' : Lin.Prog}
     (L : Lock (Lin.linearize fp p.memBytes) P' k c) {A : Asm.Prog RV64.arch}
     (hA : select k c P' mb = .ok A) {C : Sel.Cert}
-    (hb : Sel.budgetOk (counts k c mb (Live.of P')) RV64.κ P' C = true)
+    (hb : Sel.budgetOk (counts k c mb (Live.of P') (farOf k c P' mb)) RV64.κ P' C = true)
     {σ : String → Option UInt64} {lo N : Nat} {img : Image}
     (hI : Init P' A σ lo N k c (img.init RV64.linux)) (ω : Oracle) :
     let m := Machine.run rv64Linux (img.init RV64.linux) ω
