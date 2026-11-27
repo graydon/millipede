@@ -29,10 +29,11 @@ attribute [local reducible] isa W
 def Run (ω : Oracle) (sp : UInt64) (s : State) (c n : Nat) (s' : State) : Prop :=
   Sel.Leg (A := arch) macos ω (fun x => x.regs.x 31 = sp) s c n s' ∧ Memory.Frame s.mem s'.mem
 
-/-- A run is a leg of the Linux machine, whose system calls are those of `macos`. -/
-theorem Run.leg {ω : Oracle} {s s' : State} {c n : Nat} (h : Run ω (s.regs.x 31) s c n s') :
-    Sel.Leg (A := arch) linux ω (fun x => arch.isa.sp x.regs = arch.isa.sp s.regs) s c n s' :=
-  ⟨h.1.run, fun k hk t' ht => h.1.all k hk t' ht⟩
+/-- A run is a leg of the Linux machine, whose system calls are those of `macos`, in which `sp`
+stays where it was. -/
+theorem Run.leg {ω : Oracle} {s s' : State} {c n : Nat} (h : Run ω (s.regs.x 31) s c n s')
+    {w : Nat} : Sel.Leg (A := arch) linux ω (Sel.SpWin w s) s c n s' :=
+  ⟨h.1.run, fun k hk t' ht => Sel.spWin_of_eq (h.1.all k hk t' ht)⟩
 
 theorem Run.trans {ω : Oracle} {sp : UInt64} {s s₁ s₂ : State} {c n₁ n₂ : Nat}
     (h₁ : Run ω sp s c n₁ s₁) (h₂ : Run ω sp s₁ (c + n₁) n₂ s₂) : Run ω sp s c (n₁ + n₂) s₂ :=
@@ -709,7 +710,7 @@ theorem sysCall_mac {k c : Nat} {mb : Sel.Flags} {lvo : Option RegAlloc.LiveSets
     (hk : k ≤ 10 ∧ c ≤ 14) :
     (selOps k c mb (plat {})).SysCall linux (conv k c mb (plat {})) (selector k c mb lvo (plat {}) ms)
       linuxRegs := by
-  intro ω P AP σ lo N s m fn f a j ρ t mem' w' v cy hsel hT htrap
+  intro ω P AP σ lo N s m fn f a j ρ t mem' w' v cy _ _ hsel hT htrap
   have hh := hT.halted
   have hwx : t.mem.WxorX := hT.frame.wxorx hT.rel.wx
   have hmem : sysFn {} ∈ AP.funs := (Sel.select_spec hsel).2.2.2.2 _ (by simp [selector, plat])
@@ -731,13 +732,14 @@ theorem sysCall_mac {k c : Nat} {mb : Sel.Flags} {lvo : Option RegAlloc.LiveSets
     run_one cy hwx (Memory.Frame.refl _) hh (hv _ List.mem_cons_self) (by simpa using hcd') rfl
       (by simp [exec, hpc4]; rw [← hreach]; rfl) (by simp [State.goto, Regs.set])
   have htr : macos.trap ω t = some ⟨t.regs.set 0 v, mem', w'⟩ := htrap
-  refine ⟨fun hw => ?_, fun hw hbuf => ?_⟩
+  refine ⟨fun hw => ?_, fun hw _ hbuf => ?_⟩
   · have h8 := trap_halt hh htr hw
     obtain ⟨u, hR, hwu⟩ := run_exit (ω := ω) (c := cy + 1) hc hh ha4 hsp16 h8
     rw [trap_exit (show t.regs.x 8#5 = 93 from h8)] at htr
     obtain ⟨-, -, rfl⟩ := MState.mk.inj (Option.some.inj htr)
     exact ⟨u, (hR₀.trans hR).leg, hwu⟩
-  · have hbuf' : ∀ i < (t.regs.x 2).toNat, ¬ Scr σ lo (t.regs.x 31) (t.regs.x 1 + UInt64.ofNat i) := hbuf
+  · have hbuf' : ∀ i < (t.regs.x 2).toNat, ¬ Scr σ lo (t.regs.x 31) (t.regs.x 1 + UInt64.ofNat i) :=
+      fun i hi h => hbuf i hi (Or.inl h)
     obtain ⟨u, mem'', hR, hpc, hwu, h0, hps, hfar, hA, hFu, hbu⟩ :=
       run_live (S := Scr σ lo (t.regs.x 31)) (c := cy + 1) hc hh ha4 hsp16 htr hw
         (fun b hb i hi => Or.inl ⟨b, hb, i, hi, rfl⟩) (fun i hi => Or.inr ⟨i, hi, rfl⟩) hbuf'
@@ -745,8 +747,10 @@ theorem sysCall_mac {k c : Nat} {mb : Sel.Flags} {lvo : Option RegAlloc.LiveSets
     have hSw : ∀ y, Scr σ lo (t.regs.x 31) y → mem'.writable y = true := fun y hy => by
       rw [Sel.writable_frame (macos.trap_respects ω _ _ htr).1, Sel.writable_frame hT.frame]
       exact (hT.rel.scr j y hy).2.2
-    refine ⟨u, ⟨hR'.leg, hR'.2, regOk_of_x29 (hfar 29 (by unfold Far; decide))⟩,
-      ⟨?_, ⟨(hA.frame hSw).trans hFu, fun y hy => (hbu y hy).trans (hA.2.2 y hy)⟩, hwu, ?_, ?_,
+    refine ⟨_, u, show 0 < sysSteps by decide, Nat.le_refl _, ⟨hR'.leg, hR'.1.all _ (Nat.le_refl _) _ hR'.1.run, hR'.2,
+      regOk_of_x29 (hfar 29 (by unfold Far; decide))⟩,
+      ⟨?_, ⟨(hA.frame hSw).trans hFu, fun y hy => (hbu y fun h => hy (Or.inl h)).trans
+        (hA.2.2 y fun h => hy (Or.inl h))⟩, hwu, ?_, ?_,
         fun x hx hs => ?_⟩⟩
     · show u.regs.pc = t.regs.pc + 4
       exact hpc

@@ -359,8 +359,10 @@ callee's. `main`'s frame ends at the top of the stack, and the depth counts the 
 `main`'s own call as 8 bytes. Location `x < k + c` of the running activation is the register
 `loc k x`, and a call destroys the caller-saved ones, `k ≤ x`. -/
 
-/-- x64's frame convention with `k` preserved and `c` caller-saved register locations. -/
-def conv (k c : Nat) (mb : Bool) : Sel.Conv arch where
+/-- x64's frame convention with `k` preserved and `c` caller-saved register locations, on
+platform `pl`, which supplies the memory invariant of its system-call code and the bytes that code
+writes besides the call's own. -/
+def conv (k c : Nat) (mb : Bool) (pl : Plat := {}) : Sel.Conv arch where
   φ := φ.words k c
   next F := Sel.frameW k c F + 1
   last F := Sel.frameW k c F
@@ -375,6 +377,9 @@ def conv (k c : Nat) (mb : Bool) : Sel.Conv arch where
   c := c
   kill := (cls k c).across
   regOk σ r := mb = true → ∀ D, σ memSym = some D → r.gpr baseR = D
+  sys := pl.sys
+  sys_frame := pl.sys_frame
+  scr := pl.scr
   next_gt _F := Nat.lt_succ_self _
   last_ge _F := Nat.le_refl _
 

@@ -686,16 +686,14 @@ end Ctx
 
 /-! ## Straight-line blocks -/
 
-/-- A run of `n` machine steps that keeps `sp` from a related state to a state at the next label
-whose locations hold the next Lin state's frame, with the words above the frame and the data
-region as required, is matched. The run changes memory only by stores and keeps the register
-invariant. -/
-theorem sim_leg {abi : Abi A.isa}
-    {ω : Oracle} {s s' : Lin.State} {m m' : MState A.isa.Regs} {fn : Lin.Fn} {f : Asm.Fn A}
+/-- A state that a block's code reached from a related state is matched when it has the same
+`sp`, is at the next label, its locations hold the next Lin state's frame, and the words above
+the frame and the data region are as required. The code changed memory only by stores and kept
+the register invariant. -/
+theorem sim_leg {s s' : Lin.State} {m m' : MState A.isa.Regs} {fn : Lin.Fn} {f : Asm.Fn A}
     {a : UInt64} {j : Nat} (hM : MatchAt C P AP σ lo N s m fn f a j) {b : List A.SInstr}
-    (hblk : f.blocks[s.pc]? = some b) (hlt : s.pc < fn.code.length) {c n : Nat}
-    (hL : Leg abi ω (fun x => A.isa.sp x.regs = A.isa.sp m.regs) m c n m')
-    (hF : Memory.Frame m.mem m'.mem)
+    (hblk : f.blocks[s.pc]? = some b) (hlt : s.pc < fn.code.length)
+    (hsp : A.isa.sp m'.regs = A.isa.sp m.regs) (hF : Memory.Frame m.mem m'.mem)
     (hpc' : A.isa.pc m'.regs = a + UInt64.ofNat (f.labelOff s.pc) + UInt64.ofNat (Asm.seqSize A b))
     (hB : C.regOk σ m'.regs)
     (hw : m'.world = s'.world) (hh : s'.world.halted = false) (hfn : s'.fn = s.fn)
@@ -706,7 +704,6 @@ theorem sim_leg {abi : Abi A.isa}
     (hreg : ∀ x, fn.frame ≤ x → x < C.k → C.reg m'.regs x = C.reg m.regs x)
     (hD : DataOk P σ lo m'.mem s'.mem) :
     MatchAt C P AP σ lo N s' m' fn f a j := by
-  have hsp : A.isa.sp m'.regs = A.isa.sp m.regs := hL.all _ (Nat.le_refl _) _ hL.run
   refine matchAt_local hM hfn hst hw hh (hF.wxorx hM.wx) hF (region_frame hM.region hF)
     (by rw [hpc]; omega) ?_ (hsp.trans hM.sp) hS hsave hc hreg hD hB
   rw [hpc', hpc, labelOff_succ f hblk, UInt64.ofNat_add, UInt64.add_assoc]
@@ -734,7 +731,7 @@ theorem sim_straight {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.Laws) 
       RunAll abi ω (fun x => A.isa.sp x.regs = A.isa.sp m.regs) (m, c) is.length := by
   obtain ⟨hrun', hF, -, hpc', hall⟩ :=
     run_straight (abi := abi) hil c hM.wx he (by rw [hM.rip]; exact hcode) (fun i h => (hs i h).1) hrun
-  refine ⟨hrun', sim_leg hM hblk hlt ⟨hrun', hall⟩ hF ?_ (runIs_regOk hs hrun hM.regOk) hw hh hfn
+  refine ⟨hrun', sim_leg hM hblk hlt (hall _ (Nat.le_refl _) _ hrun') hF ?_ (runIs_regOk hs hrun hM.regOk) hw hh hfn
     hst hpc hS hsave hc hreg hD, hall⟩
   rw [hpc', hM.rip, (Asm.resolveAt_size hl _ _ _ _ hr he).1]
 

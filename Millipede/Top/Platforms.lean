@@ -76,11 +76,6 @@ theorem fmt_load_write {img : Image} {bs : List UInt8} {e : UInt64}
 
 end A64.MacLib
 
-/-- An oracle whose result words a Windows function can report through `mp_win_sys`: each is
-a count below `2^63`, or `2^64 - 1` for a failure. -/
-def Oracle.WinResults (ω : Oracle) : Prop :=
-  ∀ h c, (ω.answer h c).result.toNat < 2 ^ 63 ∨ (ω.answer h c).result = 0 - 1
-
 /-- The soundness of the compiler for x64 Windows, the statement of `compile_sound` at
 `x64Windows` for programs whose data region is shorter than `2^31` bytes and for the oracles of
 `Oracle.WinResults`. -/

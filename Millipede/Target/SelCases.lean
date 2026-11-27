@@ -39,6 +39,21 @@ namespace Millipede.Sel
 
 open Flat (Operand)
 
+/-- The stack pointer of `x` is at most `w` bytes below that of `t`. -/
+def SpWin {A : Asm.Arch} (w : Nat) (t x : MState A.isa.Regs) : Prop :=
+  (A.isa.sp t.regs - A.isa.sp x.regs).toNat ≤ w
+
+theorem spWin_of_eq {A : Asm.Arch} {w : Nat} {t x : MState A.isa.Regs}
+    (h : A.isa.sp x.regs = A.isa.sp t.regs) : SpWin w t x := by
+  simp [SpWin, h]
+
+theorem SpWin.zero {A : Asm.Arch} {t x : MState A.isa.Regs} (h : SpWin 0 t x) :
+    A.isa.sp x.regs = A.isa.sp t.regs := by
+  have h0 : (A.isa.sp t.regs - A.isa.sp x.regs).toNat = 0 := by simp only [SpWin] at h; omega
+  rw [UInt64.toNat_sub] at h0
+  have := (A.isa.sp t.regs).toNat_lt; have := (A.isa.sp x.regs).toNat_lt
+  apply UInt64.toNat_inj.mp; omega
+
 section Statements
 variable {A : Asm.Arch} (abi : Abi A.isa) (C : Conv A) (P : Lin.Prog) (AP : Asm.Prog A)
   (σ : String → Option UInt64) (lo N : Nat) (cnt : Lin.Fn → Lin.Instr → Nat)
@@ -69,16 +84,18 @@ def LocalOk (pred : Lin.Instr → Prop) : Prop :=
       MatchAt C P AP σ lo N ((Lin.exec κ ω fn ins s).getD s) m' fn f a j ∧
       RunAll abi ω (fun x => A.isa.sp x.regs = A.isa.sp m.regs) (m, c) (cnt fn ins)
 
-/-- A halting step takes `cnt fn ins` machine steps, at least one, that keep the stack pointer,
-to a halted state with the next Lin state's world, which has halted too. -/
-def HaltOk (pred : Lin.Instr → Prop) : Prop :=
+/-- A halting step, under an oracle that satisfies `Q`, takes `cnt fn ins` machine steps, at
+least one, to a halted state with the next Lin state's world, which has halted too. Every state
+of the run has its stack pointer at most `w` bytes below the related state's, which is at least
+`w` bytes above the bottom of the stack region. -/
+def HaltOk (pred : Lin.Instr → Prop) (w : Nat := 0) (Q : Oracle → Prop := fun _ => True) : Prop :=
   ∀ (ω : Oracle) (κ : CostModel) (s : Lin.State) (m : MState A.isa.Regs) (c : Nat)
-    (fn : Lin.Fn) (f : Asm.Fn A) (a : UInt64) (j : Nat) (ins : Lin.Instr),
+    (fn : Lin.Fn) (f : Asm.Fn A) (a : UInt64) (j : Nat) (ins : Lin.Instr), Q ω → w ≤ 8 * j →
     MatchAt C P AP σ lo N s m fn f a j → fn.code[s.pc]? = some ins → pred ins →
     0 < cnt fn ins ∧ ∃ m', (M abi).run ω (m, c) (cnt fn ins) = some (m', c + cnt fn ins) ∧
       ((Lin.exec κ ω fn ins s).getD s).world.halted = true ∧
       m'.world = ((Lin.exec κ ω fn ins s).getD s).world ∧
-      RunAll abi ω (fun x => A.isa.sp x.regs = A.isa.sp m.regs) (m, c) (cnt fn ins)
+      RunAll abi ω (SpWin w m) (m, c) (cnt fn ins)
 
 /-- One Lin step up to dead locations, the form of the fields of `Cases`. It is `StepOk`, except
 that the machine may reach a state related to one that differs from the next Lin state only in
@@ -96,18 +113,20 @@ def StepOkAt (F : RegAlloc.Flex P) (cnt : Nat → Nat → Lin.Fn → Lin.Instr �
       (n = 0 → ticksAt P s' < ticksAt P s) ∧ RunAll abi ω (SpBound C P lo N) (m, c) n ∧
       n ≤ cnt s.fn s.pc fn ins
 
-/-- `LocalOk` up to dead locations: the machine reaches a state related to one that agrees with
-the next Lin state on the locations live there, as the validated live sets say. It is the
-statement for a block that destroys locations, such as a system call. -/
-def LocalOkK (pred : Lin.Instr → Prop) : Prop :=
+/-- `LocalOk` up to dead locations, for a block that destroys locations, such as a system call.
+Under an oracle that satisfies `Q`, the machine takes at least one and at most `cnt fn ins` steps
+to a state related to one that agrees with the next Lin state on the locations live there, as the
+validated live sets say. Every state of the run has its stack pointer at most `w` bytes below the
+related state's, which is at least `w` bytes above the bottom of the stack region. -/
+def LocalOkK (pred : Lin.Instr → Prop) (w : Nat := 0) (Q : Oracle → Prop := fun _ => True) : Prop :=
   ∀ (ω : Oracle) (κ : CostModel) (s : Lin.State) (m : MState A.isa.Regs) (c : Nat)
-    (fn : Lin.Fn) (f : Asm.Fn A) (a : UInt64) (j : Nat) (ins : Lin.Instr),
+    (fn : Lin.Fn) (f : Asm.Fn A) (a : UInt64) (j : Nat) (ins : Lin.Instr), Q ω → w ≤ 8 * j →
     MatchAt C P AP σ lo N s m fn f a j → fn.code[s.pc]? = some ins → pred ins →
     ins.memOk P.mem s.frame = true →
-    0 < cnt fn ins ∧ ∃ m', (M abi).run ω (m, c) (cnt fn ins) = some (m', c + cnt fn ins) ∧
+    ∃ n, 0 < n ∧ n ≤ cnt fn ins ∧ ∃ m', (M abi).run ω (m, c) n = some (m', c + n) ∧
       (∃ s'', (RegAlloc.Live.flex P).R ((Lin.exec κ ω fn ins s).getD s) s'' ∧
         MatchAt C P AP σ lo N s'' m' fn f a j) ∧
-      RunAll abi ω (fun x => A.isa.sp x.regs = A.isa.sp m.regs) (m, c) (cnt fn ins)
+      RunAll abi ω (SpWin w m) (m, c) n
 
 /-- The five extern calls a selector accepts. -/
 def ExtShape (sym : String) (nr : Bool) (args : List Flat.ExtArg) : Prop :=
@@ -172,17 +191,18 @@ theorem HaltOk.step {pred : Lin.Instr → Prop} (h : HaltOk abi C P AP σ lo N c
     StepOk abi C P AP σ lo N cnt pred := by
   intro ω κ s s' m c fn f a j ins hM hi hp hs
   obtain ⟨rfl, -⟩ := step_getD hM hi hs
-  obtain ⟨hpos, m', h1, h2, h3, h4⟩ := h ω κ s m c fn f a j ins hM hi hp
+  obtain ⟨hpos, m', h1, h2, h3, h4⟩ := h ω κ s m c fn f a j ins trivial (Nat.zero_le _) hM hi hp
   exact ⟨_, m', h1, Or.inr ⟨h2, h3⟩, fun h => absurd h (by omega),
-    RunAll.mono (fun _ => spBound_of_keep hM) h4, rfl⟩
+    RunAll.mono (fun _ h => spBound_of_keep hM h.zero) h4, rfl⟩
 
 theorem LocalOkK.stepAt {pred : Lin.Instr → Prop} (h : LocalOkK abi C P AP σ lo N cnt pred) :
     StepOkAt abi C P AP σ lo N (RegAlloc.Live.flex P) (fun _ _ => cnt) pred := by
   intro ω κ s s' m c fn f a j ins hM hi hp hs
   obtain ⟨rfl, hmo⟩ := step_getD hM hi hs
-  obtain ⟨hpos, m', h1, ⟨s'', hR, h2⟩, h3⟩ := h ω κ s m c fn f a j ins hM hi hp hmo
-  exact ⟨_, m', h1, Or.inl ⟨s'', hR, fn, f, a, j, h2⟩, fun h => absurd h (by omega),
-    RunAll.mono (fun _ => spBound_of_keep hM) h3, Nat.le_refl _⟩
+  obtain ⟨n, hpos, hn, m', h1, ⟨s'', hR, h2⟩, h3⟩ :=
+    h ω κ s m c fn f a j ins trivial (Nat.zero_le _) hM hi hp hmo
+  exact ⟨n, m', h1, Or.inl ⟨s'', hR, fn, f, a, j, h2⟩, fun h => absurd h (by omega),
+    RunAll.mono (fun _ h => spBound_of_keep hM h.zero) h3, hn⟩
 
 /-- A step that reaches the next Lin state itself, at a count that ignores the position. -/
 theorem StepOk.at {pred : Lin.Instr → Prop} {cnt : Lin.Fn → Lin.Instr → Nat} (F : RegAlloc.Flex P)
@@ -423,12 +443,11 @@ holds and the machine's locations hold the next Lin state's frame at every locat
 not destroy or defines, the machine is matched to a state related to the next Lin state up to dead
 locations. -/
 theorem sim_leg_kill
-    {abi : Abi A.isa} {ω : Oracle} {s s' : Lin.State} {m m' : MState A.isa.Regs} {fn : Lin.Fn}
+    {s s' : Lin.State} {m m' : MState A.isa.Regs} {fn : Lin.Fn}
     {f : Asm.Fn A} {a : UInt64} {j : Nat} (hM : MatchAt C P AP σ lo N s m fn f a j)
     {ins : Lin.Instr} (hi : fn.code[s.pc]? = some ins)
-    (hclob : ClobOk C P) {b : List A.SInstr} (hblk : f.blocks[s.pc]? = some b) {c n : Nat}
-    (hL : Leg abi ω (fun x => A.isa.sp x.regs = A.isa.sp m.regs) m c n m')
-    (hF : Memory.Frame m.mem m'.mem)
+    (hclob : ClobOk C P) {b : List A.SInstr} (hblk : f.blocks[s.pc]? = some b)
+    (hsp : A.isa.sp m'.regs = A.isa.sp m.regs) (hF : Memory.Frame m.mem m'.mem)
     (hpc' : A.isa.pc m'.regs = a + UInt64.ofNat (f.labelOff s.pc) + UInt64.ofNat (Asm.seqSize A b))
     (hB : C.regOk σ m'.regs)
     (hw : m'.world = s'.world) (hh : s'.world.halted = false) (hfn : s'.fn = s.fn)
@@ -441,7 +460,7 @@ theorem sim_leg_kill
     (hD : DataOk P σ lo m'.mem s'.mem) :
     ∃ s'', (RegAlloc.Live.flex P).R s' s'' ∧ MatchAt C P AP σ lo N s'' m' fn f a j := by
   refine ⟨_, ?_, sim_leg (s' := { s' with frame := killFrame C P ins lo m' j s'.frame })
-    hM hblk (pc_lt hi) hL hF hpc' hB hw hh hfn hst hpc (locsOk_kill hS) hsave hc hreg hD⟩
+    hM hblk (pc_lt hi) hsp hF hpc' hB hw hh hfn hst hpc (locsOk_kill hS) hsave hc hreg hD⟩
   obtain ⟨fn', pc', fr', st', mem', w', clk'⟩ := s'
   simp only at hfn hpc ⊢
   subst hfn hpc

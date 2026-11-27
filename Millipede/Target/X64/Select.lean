@@ -589,13 +589,15 @@ def sysArg : Nat → Reg
 def entryBase (mb : Bool) : List SI := if mb then [.lea baseR (.sym memSym)] else []
 
 /-- How a platform makes system calls and what it adds to every program. `trap` is the code of a
-system call, which runs for `sysSteps` machine steps, or `exitSteps` for `exit`, with the Linux
-call number in `rax` and the arguments in `rdi`, `rsi` and `rdx`. `extraFns` are functions added
-after the selected ones, given the symbol of `main`, and `extraBss` are zero regions added after
-`mp_mem`. `sys` is an invariant of memory that the system-call code relies on, which only
-permissions and bytes that are not writable decide, and `scr` names the bytes besides the call's
-own that the code writes, given the symbol map, the base of the stack region and `rsp`. On Linux
-`trap` is `syscall` and the rest is empty. -/
+system call, which runs for at most `sysSteps` machine steps, or `exitSteps` for `exit`, with the
+Linux call number in `rax` and the arguments in `rdi`, `rsi` and `rdx`, and which may move `rsp`
+down by up to `sysWin` bytes and write those bytes. It reports a call as the Linux model does for
+the oracles of `oracleOk` and the lengths of `lenOk`. `extraFns` are functions added after the
+selected ones, given the symbol of `main`, and `extraBss` are zero regions added after `mp_mem`.
+`sys` is an invariant of memory that the system-call code relies on, which only permissions and
+bytes that are not writable decide, and `scr` names other bytes besides the call's own that the
+code writes, given the symbol map, the base of the stack region and `rsp`. On Linux `trap` is
+`syscall` and the rest is empty. -/
 structure Plat where
   trap : SI := .op .syscall
   sysSteps : Nat := 1
@@ -605,6 +607,9 @@ structure Plat where
   sys : (String → Option UInt64) → Memory → Prop := fun _ _ => True
   sys_frame : ∀ σ m m', sys σ m → Memory.Frame m m' → sys σ m' := by intros; trivial
   scr : (String → Option UInt64) → Nat → UInt64 → UInt64 → Prop := fun _ _ _ _ => False
+  sysWin : Nat := 0
+  oracleOk : Oracle → Prop := fun _ => True
+  lenOk : Nat → Prop := fun _ => True
 
 /-- x64's operations for the shared selection proofs, with `k` register locations. The scratch
 registers are `rax` and `rcx`. An operand in a register location is used in place by `src` or
@@ -641,6 +646,9 @@ def selOps (k c : Nat) (mb : Sel.Flags) (pl : Plat := {}) : Sel.Ops arch where
   trapSI := pl.trap
   sysSteps := pl.sysSteps
   exitSteps := pl.exitSteps
+  sysWin := pl.sysWin
+  oracleOk := pl.oracleOk
+  lenOk := pl.lenOk
   mv d r := [.movRR d r]
   symA r ds := [.lea r (.sym ds)]
   symLen := 1

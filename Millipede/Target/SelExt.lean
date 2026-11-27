@@ -12,12 +12,15 @@ the descriptor and the other arguments into its ABI's argument registers and the
 `nrR`, runs the system-call code `trapSI`, and stores the result register `res` into the
 destination location. The system-call code is one symbolic instruction: the system-call
 instruction on Linux, or a call of a routine of the program that calls library code, which the
-machine runs for `sysSteps` steps. `Ops.ExtLaws` states what the proofs need beyond `Ops.Laws`:
+machine runs for at most `sysSteps` steps. `Ops.ExtLaws` states what the proofs need beyond
+`Ops.Laws`:
 
 * The ABI has the shape of `Abi.linux`, with the number and the arguments in `nrR` and `argR`.
   From a state at `trapSI` the machine runs to the instruction after it with the call's world,
   its memory up to the bytes the convention's `scr` names, and its result in `res`, keeping `sp`
-  and every location register outside the system-call registers, as `Ops.SysCall` says. A
+  and every location register outside the system-call registers, as `Ops.SysCall` says. On the
+  way `sp` may go down by up to `sysWin` bytes, and the law may hold only for the oracles of
+  `oracleOk` and the lengths of `lenOk`, which every length the selector passes satisfies. A
   register copy `mv` and a symbol's address `symA` run as stated, where `symA` is `pc`-relative
   and so runs from where the code before it ends.
 * The selector's blocks and counts for the five calls are built from `ldAll`, which loads
@@ -92,33 +95,43 @@ by stores and differs from it only on bytes that `S` names. -/
 def SysMem (S : UInt64 → Prop) (mem' m : Memory) : Prop :=
   Memory.Frame mem' m ∧ ∀ y, ¬ S y → m.bytes y = mem'.bytes y
 
-/-- A run of `n` machine steps from `t` at clock `c` to `t'` that keeps `sp`, changes memory only
-by stores and keeps the register invariant. The runs of a block are composed from segments. -/
-structure Seg (abi : Abi A.isa) (ω : Oracle) (C : Conv A) (σ : String → Option UInt64)
+/-- Byte `y` is one of the `w` bytes below `sp`. -/
+def SpBelow (w : Nat) (sp y : UInt64) : Prop := 0 < (sp - y).toNat ∧ (sp - y).toNat ≤ w
+
+/-- The bytes that the system-call code made with stack pointer `sp` may write besides those the
+call writes: those that the convention's `scr` names and the `sysWin` bytes below `sp`. -/
+def Ops.SysScr (O : Ops A) (C : Conv A) (σ : String → Option UInt64) (lo : Nat) (sp y : UInt64) :
+    Prop :=
+  C.scr σ lo sp y ∨ SpBelow O.sysWin sp y
+
+/-- A run of `n` machine steps from `t` at clock `c` to `t'` that changes memory only by stores
+and keeps the register invariant, in which every state has its `sp` at most `w` bytes below
+`t`'s and `t'` has `t`'s `sp`. The runs of a block are composed from segments. -/
+structure Seg (abi : Abi A.isa) (ω : Oracle) (C : Conv A) (σ : String → Option UInt64) (w : Nat)
     (t : MState A.isa.Regs) (c n : Nat) (t' : MState A.isa.Regs) : Prop where
-  leg : Leg abi ω (fun x => A.isa.sp x.regs = A.isa.sp t.regs) t c n t'
+  leg : Leg abi ω (SpWin w t) t c n t'
+  sp : A.isa.sp t'.regs = A.isa.sp t.regs
   frame : Memory.Frame t.mem t'.mem
   regOk : C.regOk σ t.regs → C.regOk σ t'.regs
 
-theorem Seg.sp {abi : Abi A.isa} {ω : Oracle} {C : Conv A} {σ : String → Option UInt64}
-    {t t' : MState A.isa.Regs} {c n : Nat} (h : Seg abi ω C σ t c n t') :
-    A.isa.sp t'.regs = A.isa.sp t.regs :=
-  h.leg.all _ (Nat.le_refl _) _ h.leg.run
+theorem spWin_congr {w : Nat} {t t' x : MState A.isa.Regs} (h : A.isa.sp t'.regs = A.isa.sp t.regs)
+    (hx : SpWin w t' x) : SpWin w t x := by
+  unfold SpWin at hx ⊢; rw [← h]; exact hx
 
 theorem Seg.trans {abi : Abi A.isa} {ω : Oracle} {C : Conv A} {σ : String → Option UInt64}
-    {t t' t'' : MState A.isa.Regs} {c n₁ n₂ : Nat} (h₁ : Seg abi ω C σ t c n₁ t')
-    (h₂ : Seg abi ω C σ t' (c + n₁) n₂ t'') : Seg abi ω C σ t c (n₁ + n₂) t'' :=
-  ⟨h₁.leg.trans (h₂.leg.mono fun _ hx => hx.trans h₁.sp), h₁.frame.trans h₂.frame,
-    fun h => h₂.regOk (h₁.regOk h)⟩
+    {w : Nat} {t t' t'' : MState A.isa.Regs} {c n₁ n₂ : Nat} (h₁ : Seg abi ω C σ w t c n₁ t')
+    (h₂ : Seg abi ω C σ w t' (c + n₁) n₂ t'') : Seg abi ω C σ w t c (n₁ + n₂) t'' :=
+  ⟨h₁.leg.trans (h₂.leg.mono fun _ hx => spWin_congr h₁.sp hx), h₂.sp.trans h₁.sp,
+    h₁.frame.trans h₂.frame, fun h => h₂.regOk (h₁.regOk h)⟩
 
 /-- What the system-call code leaves in a state `t'` that it reached from `t`, for a call whose own
 memory, world and result are `mem'`, `w'` and `v`: `pc` after the code, the call's memory up to
-the bytes that `C.scr` names, its world and its result in `res`, `sp` unchanged and the location
+the bytes that `O.SysScr` names, its world and its result in `res`, `sp` unchanged and the location
 registers outside the system-call registers kept. -/
 structure Ops.SysAfter (O : Ops A) (C : Conv A) (σ : String → Option UInt64) (lo : Nat)
     (t t' : MState A.isa.Regs) (mem' : Memory) (w' : World) (v : UInt64) : Prop where
   pc : A.isa.pc t'.regs = A.isa.pc t.regs + UInt64.ofNat (Asm.seqSize A [O.trapSI])
-  mem : SysMem (C.scr σ lo (A.isa.sp t.regs)) mem' t'.mem
+  mem : SysMem (O.SysScr C σ lo (A.isa.sp t.regs)) mem' t'.mem
   world : t'.world = w'
   res : O.get t'.regs O.res = v
   ok : O.Ok t'
@@ -141,26 +154,30 @@ structure Ops.TrapAt (O : Ops A) (C : Conv A) (P : Lin.Prog) (AP : Asm.Prog A)
   regOk : C.regOk σ t.regs
 
 /-- What the system-call code `O.trapSI` does under a Linux-shaped system-call model whose
-registers are `R`. From a state at the code, in a program that `D` selected, the machine follows
-the call that the model's handler makes from that state. When the call halts the world, the
-machine reaches a state with that world after `exitSteps` steps. Otherwise it reaches the
-instruction after the code after `sysSteps` steps, with the call's world, the call's memory up to
-the bytes that `C.scr` names, the call's result `v` in `res`, `sp` unchanged, every location
-register outside the system-call registers kept, and the register invariant kept, provided the
-call's buffer, the bytes from argument 1 on that argument 2 counts, lies outside those bytes.
-Every state of the run has the same `sp`. -/
+registers are `R`, for an oracle of `O.oracleOk`. From a state at the code, in a program that `D`
+selected, whose running frame is at least `O.sysWin` bytes above the bottom of the stack region,
+the machine follows the call that the model's handler makes from that state. When the call halts
+the world, the machine reaches a state with that world after `exitSteps` steps. Otherwise, when
+the call's length, argument 2, satisfies `O.lenOk` and the call's buffer, the bytes from
+argument 1 on that argument 2 counts, lies outside the bytes that `O.SysScr` names, it reaches the
+instruction after the code after at least one and at most `sysSteps` steps. It arrives there
+with the call's world, the call's memory up to the bytes that `O.SysScr` names, the call's result
+`v` in `res`, `sp` unchanged, every location register outside the system-call registers kept, and
+the register invariant kept. Every state of either run has its `sp` at most `O.sysWin` bytes
+below the starting state's. -/
 def Ops.SysCall (O : Ops A) (abi : Abi A.isa) (C : Conv A) (D : Selector A) (R : LinuxRegs A.isa) :
     Prop :=
   ∀ ω (P : Lin.Prog) (AP : Asm.Prog A) (σ : String → Option UInt64) (lo N : Nat) (s : Lin.State)
     (m : MState A.isa.Regs) (fn : Lin.Fn) (f : Asm.Fn A) (a : UInt64) (j : Nat)
     (ρ : Asm.Ref → Option UInt64) (t : MState A.isa.Regs) (mem' : Memory) (w' : World) (v : UInt64)
-    (cy : Nat), select D P = .ok AP → O.TrapAt C P AP σ lo N s m fn f a j ρ t →
+    (cy : Nat), O.oracleOk ω → O.sysWin ≤ 8 * j → select D P = .ok AP →
+    O.TrapAt C P AP σ lo N s m fn f a j ρ t →
     abi.trap ω t = some { regs := R.setRet v t.regs, mem := mem', world := w' } →
-    (w'.halted = true → ∃ t', Leg abi ω (fun x => A.isa.sp x.regs = A.isa.sp t.regs) t cy
-      O.exitSteps t' ∧ t'.world = w') ∧
-    (w'.halted = false → (∀ i < (R.arg 2 t.regs).toNat,
-        ¬ C.scr σ lo (A.isa.sp t.regs) (R.arg 1 t.regs + UInt64.ofNat i)) →
-      ∃ t', Seg abi ω C σ t cy O.sysSteps t' ∧ O.SysAfter C σ lo t t' mem' w' v)
+    (w'.halted = true → ∃ t', Leg abi ω (SpWin O.sysWin t) t cy O.exitSteps t' ∧ t'.world = w') ∧
+    (w'.halted = false → O.lenOk (R.arg 2 t.regs).toNat → (∀ i < (R.arg 2 t.regs).toNat,
+        ¬ O.SysScr C σ lo (A.isa.sp t.regs) (R.arg 1 t.regs + UInt64.ofNat i)) →
+      ∃ n t', 0 < n ∧ n ≤ O.sysSteps ∧ Seg abi ω C σ O.sysWin t cy n t' ∧
+        O.SysAfter C σ lo t t' mem' w' v)
 
 /-- The laws an ISA's system-call code satisfies beyond `Ops.Laws`. -/
 structure Ops.ExtLaws (O : Ops A) (abi : Abi A.isa) (C : Conv A) (D : Selector A)
@@ -170,6 +187,13 @@ structure Ops.ExtLaws (O : Ops A) (abi : Abi A.isa) (C : Conv A) (D : Selector A
     (∀ r, R.nr r = O.get r O.nrR) ∧ (∀ i r, i < 3 → R.arg i r = O.get r (O.argR i)) ∧
     O.SysCall abi C D R
   sys_pos : 0 < O.sysSteps ∧ 0 < O.exitSteps
+  /-- The lengths of the calls the selector makes satisfy `O.lenOk`: the bytes of a `write` of
+  constant bytes, a buffer within the data region, and one byte. -/
+  len_write : ∀ P i pc fn x o bs b d,
+    D.instr P i pc fn (.ext "write" false x [.word o, .bytes bs]) = .ok (b, d) → O.lenOk bs.length :=
+    by intros; trivial
+  len_mem : ∀ P AP n, select D P = .ok AP → n ≤ P.mem → O.lenOk n := by intros; trivial
+  len_one : O.lenOk 1 := by trivial
   nums : O.nums.read ≠ O.nums.exit ∧ O.nums.read ≠ O.nums.write ∧ O.nums.write ≠ O.nums.exit
   nodup : [O.nrR, O.argR 0, O.argR 1, O.argR 2].Nodup
   /-- The temporary of the moves of `memMv` is no system-call register. -/
@@ -250,7 +274,7 @@ namespace Ops
 
 variable {O : Ops A} {abi : Abi A.isa} {C : Conv A} {D : Selector A}
   {cnt : Lin.Prog → Lin.Fn → Lin.Instr → Nat} {P : Lin.Prog} {AP : Asm.Prog A}
-  {σ : String → Option UInt64} {lo N : Nat}
+  {σ : String → Option UInt64} {lo N : Nat} {w : Nat}
 
 theorem KeepsExc.trans {k : Nat} {t₁ t₂ t₃ : A.isa.Regs} {S : List O.Reg}
     (h₁ : O.KeepsExc k S t₁ t₂) (h₂ : O.KeepsExc k S t₂ t₃) : O.KeepsExc k S t₁ t₃ :=
@@ -466,13 +490,14 @@ theorem seg_straight {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.Laws) 
     {is : List A.isa.Instr} {ρ : Asm.Ref → Option UInt64} {t t' : MState A.isa.Regs} (cy : Nat)
     (hc : SeqAt t.mem ρ (A.isa.pc t.regs) b)
     (hr : Asm.resolveAt A ρ (A.isa.pc t.regs) b = some is) (hwx : t.mem.WxorX)
-    (hs : ∀ i ∈ is, StraightC C abi ω i) (h : runIs abi ω is t = some t') :
-    Seg abi ω C σ t cy is.length t' ∧
+    (hs : ∀ i ∈ is, StraightC C abi ω i) (h : runIs abi ω is t = some t') {w : Nat} :
+    Seg abi ω C σ w t cy is.length t' ∧
       A.isa.pc t'.regs = A.isa.pc t.regs + UInt64.ofNat (Asm.seqSize A b) := by
   obtain ⟨ins, code, hr', he, hcd⟩ := hc
   rw [hr] at hr'; cases hr'
   obtain ⟨h1, h2, -, h4, h5⟩ := run_straight (abi := abi) hil cy hwx he hcd (fun i hi => (hs i hi).1) h
-  exact ⟨⟨⟨h1, h5⟩, h2, runIs_regOk hs h⟩, by rw [h4, (Asm.resolveAt_size hl _ _ _ _ hr he).1]⟩
+  exact ⟨⟨⟨h1, RunAll.mono (fun _ h => spWin_of_eq h) h5⟩, h5 _ (Nat.le_refl _) _ h1, h2,
+    runIs_regOk hs h⟩, by rw [h4, (Asm.resolveAt_size hl _ _ _ _ hr he).1]⟩
 
 /-! ## The system calls -/
 
@@ -488,7 +513,7 @@ theorem SysCall.one {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.Laws)
         t''.world = t'.world ∧ O.get t''.regs O.res = O.get t'.regs O.res ∧ O.Ok t'' ∧
         O.KeepsExc (C.k + C.c) O.sysRegs t.regs t''.regs) :
     O.SysCall abi C D R := by
-  intro ω P AP σ lo N s m fn f a j ρ t mem' w' v cy _ hT h
+  intro ω P AP σ lo N s m fn f a j ρ t mem' w' v cy _ _ _ hT h
   obtain ⟨t'', hx, hm, hw, hv, hOk, hK⟩ := hrun ω t _ hT.ok h
   obtain ⟨ins, code, hr, hen, hc⟩ := hT.code
   rw [hop, Asm.resolveAt_cons_some (is := []) (hres ρ _) rfl] at hr; cases hr
@@ -497,10 +522,12 @@ theorem SysCall.one {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.Laws)
   have hlen := ilen_of (A := A) he
   obtain ⟨hpc, hsp⟩ := (hs ω).1 t t'' hx
   have hst := step_exec abi hil (c := cy) hT.halted he (by simpa using hc) (hlen ▸ hx)
-  have hL : Leg abi ω (fun x => A.isa.sp x.regs = A.isa.sp t.regs) t cy 1 t'' := Leg.one hst rfl hsp
+  have hL : Leg abi ω (SpWin O.sysWin t) t cy 1 t'' :=
+    Leg.one hst (spWin_of_eq rfl) (spWin_of_eq hsp)
   have hsz := (Asm.resolveAt_size hl _ _ _ _ (Asm.resolveAt_cons_some (is := []) (hres ρ (A.isa.pc t.regs)) rfl) hen).1
   have hF := (hil.exec_respects (abi.trap ω) i _ t t'' (abi.trap_respects ω) hx).1
-  refine ⟨fun _ => ⟨t'', h1' ▸ hL, hw⟩, fun _ _ => ⟨t'', ⟨h1 ▸ hL, hF, (hs ω).2 σ t t'' hx⟩, ?_,
+  refine ⟨fun _ => ⟨t'', h1' ▸ hL, hw⟩, fun _ _ _ => ⟨1, t'', Nat.one_pos, Nat.le_of_eq h1.symm,
+    ⟨hL, hsp, hF, (hs ω).2 σ t t'' hx⟩, ?_,
     ⟨by rw [hm]; exact Memory.Frame.refl _, fun _ _ => by rw [hm]⟩, hw, by rw [hv, hret], hOk, hK⟩⟩
   rw [hpc, hop, ← hsz, hlen]; simp
 
@@ -508,14 +535,14 @@ theorem SysCall.one {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.Laws)
 theorem ExtLaws.sys_exit (hE : O.ExtLaws abi C D cnt) (hsel : select D P = .ok AP) {ω : Oracle}
     {s : Lin.State} {m : MState A.isa.Regs} {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64} {j : Nat}
     {ρ : Asm.Ref → Option UInt64} {t : MState A.isa.Regs}
-    (hT : O.TrapAt C P AP σ lo N s m fn f a j ρ t) (hn : O.get t.regs O.nrR = O.nums.exit)
-    (cy : Nat) :
-    ∃ t', Leg abi ω (fun x => A.isa.sp x.regs = A.isa.sp t.regs) t cy O.exitSteps t' ∧
+    (hT : O.TrapAt C P AP σ lo N s m fn f a j ρ t) (hQ : O.oracleOk ω) (hwin : O.sysWin ≤ 8 * j)
+    (hn : O.get t.regs O.nrR = O.nums.exit) (cy : Nat) :
+    ∃ t', Leg abi ω (SpWin O.sysWin t) t cy O.exitSteps t' ∧
       t'.world = (t.world.call ω ⟨"exit", [O.get t.regs (O.argR 0)], [], []⟩ true).2 := by
   obtain ⟨pb, st, er, R, rfl, hnr, harg, hS⟩ := hE.linux
   obtain ⟨h1, -⟩ := hS ω P AP σ lo N s m fn f a j ρ t t.mem
     (t.world.ask ω ⟨"exit", [O.get t.regs (O.argR 0)], [], []⟩ true).2
-    (t.world.ask ω ⟨"exit", [O.get t.regs (O.argR 0)], [], []⟩ true).1.result cy hsel hT
+    (t.world.ask ω ⟨"exit", [O.get t.regs (O.argR 0)], [], []⟩ true).1.result cy hQ hwin hsel hT
     (by simp [Abi.trap, Abi.linux, hnr, hn, harg 0 t.regs (by omega), Ne.symm hE.nums.1,
       Memory.writeAll, fitOut])
   obtain ⟨t', h1, h2⟩ := h1 (by simp [World.ask, hT.halted])
@@ -526,23 +553,25 @@ argument 2 says, and leaves the call's result in `res`. -/
 theorem ExtLaws.sys_write (hE : O.ExtLaws abi C D cnt) (hsel : select D P = .ok AP) {ω : Oracle}
     {s : Lin.State} {m : MState A.isa.Regs} {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64} {j : Nat}
     {ρ : Asm.Ref → Option UInt64} {t : MState A.isa.Regs}
-    (hT : O.TrapAt C P AP σ lo N s m fn f a j ρ t) {bs : List UInt8}
-    (hn : O.get t.regs O.nrR = O.nums.write)
+    (hT : O.TrapAt C P AP σ lo N s m fn f a j ρ t) (hQ : O.oracleOk ω) (hwin : O.sysWin ≤ 8 * j)
+    {bs : List UInt8} (hn : O.get t.regs O.nrR = O.nums.write)
+    (hlen : O.lenOk (O.get t.regs (O.argR 2)).toNat)
     (hrd : t.mem.read (O.get t.regs (O.argR 1)) (O.get t.regs (O.argR 2)).toNat = some bs)
     (hbuf : ∀ i < (O.get t.regs (O.argR 2)).toNat,
-      ¬ C.scr σ lo (A.isa.sp t.regs) (O.get t.regs (O.argR 1) + UInt64.ofNat i)) (cy : Nat) :
-    ∃ t', Seg abi ω C σ t cy O.sysSteps t' ∧ O.SysAfter C σ lo t t' t.mem
+      ¬ O.SysScr C σ lo (A.isa.sp t.regs) (O.get t.regs (O.argR 1) + UInt64.ofNat i)) (cy : Nat) :
+    ∃ n t', 0 < n ∧ n ≤ O.sysSteps ∧ Seg abi ω C σ O.sysWin t cy n t' ∧ O.SysAfter C σ lo t t' t.mem
       (t.world.call ω ⟨"write", [O.get t.regs (O.argR 0)], [bs], []⟩ false).2
       (t.world.call ω ⟨"write", [O.get t.regs (O.argR 0)], [bs], []⟩ false).1 := by
   obtain ⟨pb, st, er, R, rfl, hnr, harg, hS⟩ := hE.linux
   obtain ⟨-, hS2⟩ := hS ω P AP σ lo N s m fn f a j ρ t t.mem
     (t.world.ask ω ⟨"write", [O.get t.regs (O.argR 0)], [bs], []⟩ false).2
-    (t.world.ask ω ⟨"write", [O.get t.regs (O.argR 0)], [bs], []⟩ false).1.result cy hsel hT
+    (t.world.ask ω ⟨"write", [O.get t.regs (O.argR 0)], [bs], []⟩ false).1.result cy hQ hwin hsel hT
     (by simp [Abi.trap, Abi.linux, hnr, hn, harg 0 t.regs (by omega), harg 1 t.regs (by omega),
       harg 2 t.regs (by omega), hrd, hE.nums.2.2, Ne.symm hE.nums.2.1, Memory.writeAll, fitOut])
-  obtain ⟨t', h1, h2⟩ := hS2 (by simp [World.ask, hT.halted])
+  obtain ⟨n, t', hn0, hn1, h1, h2⟩ := hS2 (by simp [World.ask, hT.halted])
+    (by rw [harg 2 t.regs (by omega)]; exact hlen)
     (by rw [harg 1 t.regs (by omega), harg 2 t.regs (by omega)]; exact hbuf)
-  exact ⟨t', h1, h2.pc, h2.mem, by rw [h2.world, World.ask_snd], by rw [h2.res, World.ask_fst_nil],
+  exact ⟨n, t', hn0, hn1, h1, h2.pc, h2.mem, by rw [h2.world, World.ask_snd], by rw [h2.res, World.ask_fst_nil],
     h2.ok, h2.keeps⟩
 
 /-- The system-call code with the number of `read` writes at most argument 2 bytes into the
@@ -550,14 +579,15 @@ buffer at argument 1 and leaves the call's result in `res`. -/
 theorem ExtLaws.sys_read (hE : O.ExtLaws abi C D cnt) (hsel : select D P = .ok AP) {ω : Oracle}
     {s : Lin.State} {m : MState A.isa.Regs} {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64} {j : Nat}
     {ρ : Asm.Ref → Option UInt64} {t : MState A.isa.Regs}
-    (hT : O.TrapAt C P AP σ lo N s m fn f a j ρ t) {m' : Memory}
-    (hn : O.get t.regs O.nrR = O.nums.read)
+    (hT : O.TrapAt C P AP σ lo N s m fn f a j ρ t) (hQ : O.oracleOk ω) (hwin : O.sysWin ≤ 8 * j)
+    {m' : Memory} (hn : O.get t.regs O.nrR = O.nums.read)
+    (hlen : O.lenOk (O.get t.regs (O.argR 2)).toNat)
     (hw : t.mem.write (O.get t.regs (O.argR 1)) ((fitOut [(O.get t.regs (O.argR 2)).toNat]
       (t.world.ask ω ⟨"read", [O.get t.regs (O.argR 0)], [], [(O.get t.regs (O.argR 2)).toNat]⟩
         false).1.bytesOut).headD []) = some m')
     (hbuf : ∀ i < (O.get t.regs (O.argR 2)).toNat,
-      ¬ C.scr σ lo (A.isa.sp t.regs) (O.get t.regs (O.argR 1) + UInt64.ofNat i)) (cy : Nat) :
-    ∃ t', Seg abi ω C σ t cy O.sysSteps t' ∧ O.SysAfter C σ lo t t' m'
+      ¬ O.SysScr C σ lo (A.isa.sp t.regs) (O.get t.regs (O.argR 1) + UInt64.ofNat i)) (cy : Nat) :
+    ∃ n t', 0 < n ∧ n ≤ O.sysSteps ∧ Seg abi ω C σ O.sysWin t cy n t' ∧ O.SysAfter C σ lo t t' m'
       (t.world.ask ω ⟨"read", [O.get t.regs (O.argR 0)], [],
         [(O.get t.regs (O.argR 2)).toNat]⟩ false).2
       (t.world.ask ω ⟨"read", [O.get t.regs (O.argR 0)], [],
@@ -566,33 +596,50 @@ theorem ExtLaws.sys_read (hE : O.ExtLaws abi C D cnt) (hsel : select D P = .ok A
   obtain ⟨-, hS2⟩ := hS ω P AP σ lo N s m fn f a j ρ t m'
     (t.world.ask ω ⟨"read", [O.get t.regs (O.argR 0)], [], [(O.get t.regs (O.argR 2)).toNat]⟩ false).2
     (t.world.ask ω ⟨"read", [O.get t.regs (O.argR 0)], [],
-      [(O.get t.regs (O.argR 2)).toNat]⟩ false).1.result cy hsel hT (by
+      [(O.get t.regs (O.argR 2)).toNat]⟩ false).1.result cy hQ hwin hsel hT (by
       simp only [Abi.trap, Abi.linux, hnr, hn, harg 0 t.regs (by omega), harg 1 t.regs (by omega),
         harg 2 t.regs (by omega), hE.nums.1, hE.nums.2.1, ite_false, ite_true]
       rw [fitOut_single]
       simp only [Memory.writeAll, hw, Option.bind_some, Option.map_some])
-  exact hS2 (by simp [World.ask, hT.halted])
+  exact hS2 (by simp [World.ask, hT.halted]) (by rw [harg 2 t.regs (by omega)]; exact hlen)
     (by rw [harg 1 t.regs (by omega), harg 2 t.regs (by omega)]; exact hbuf)
 
-/-- A byte that a system call made from a related state may write besides its own is below the
-running frame, outside the data region and writable. -/
+/-- A byte that a system call made from a related state may write besides its own, one that the
+convention's `scr` names or one of the `w` bytes below `sp`, is below the running frame, outside
+the data region and writable, when the running frame is at least `w` bytes above the bottom of
+the stack region. -/
 theorem _root_.Millipede.Sel.MatchAt.scrAt {C : Conv A} {P : Lin.Prog} {AP : Asm.Prog A}
     {σ : String → Option UInt64} {lo N : Nat} {s : Lin.State} {m : MState A.isa.Regs} {fn : Lin.Fn}
     {f : Asm.Fn A} {a : UInt64} {j : Nat} (hM : MatchAt C P AP σ lo N s m fn f a j) {sp y : UInt64}
-    (hsp : sp = A.isa.sp m.regs) (h : C.scr σ lo sp y) :
+    {w : Nat} (hw : w ≤ 8 * j) (hsp : sp = A.isa.sp m.regs) (h : C.scr σ lo sp y ∨ SpBelow w sp y) :
     y.toNat < lo + 8 * j ∧ (∀ D, σ memSym = some D → y.toNat < D.toNat ∨ D.toNat + P.mem ≤ y.toNat) ∧
       m.mem.writable y = true := by
-  rw [hsp, hM.sp] at h; exact hM.scr j y h
+  rw [hsp, hM.sp] at h
+  rcases h with h | ⟨h1, h2⟩
+  · exact hM.scr j y h
+  have hroom := matchAt_room hM
+  have htop := hM.region.top
+  obtain ⟨D, hD, hDlo, -⟩ := hM.data
+  have hwa : (wa lo j).toNat = lo + 8 * j := by
+    simp only [wa, UInt64.toNat_ofNat']; exact Nat.mod_eq_of_lt (by omega)
+  rw [UInt64.toNat_sub, hwa] at h1 h2
+  have hy := y.toNat_lt
+  have hy' : y.toNat = lo + (8 * j - (wa lo j - y).toNat) := by
+    rw [UInt64.toNat_sub, hwa]; omega
+  refine ⟨by omega, fun D' hD' => ?_, ?_⟩
+  · rw [hD] at hD'; cases hD'; omega
+  · have := (hM.region.rw (8 * j - (wa lo j - y).toNat) (by omega)).2
+    rwa [← hy', UInt64.ofNat_toNat] at this
 
 /-- A buffer in the data region lies outside the bytes a system call may write besides its own. -/
 theorem _root_.Millipede.Sel.MatchAt.not_scr_data {C : Conv A} {P : Lin.Prog} {AP : Asm.Prog A}
     {σ : String → Option UInt64} {lo N : Nat} {s : Lin.State} {m : MState A.isa.Regs} {fn : Lin.Fn}
     {f : Asm.Fn A} {a : UInt64} {j : Nat} (hM : MatchAt C P AP σ lo N s m fn f a j) {sp : UInt64}
-    (hsp : sp = A.isa.sp m.regs) {Dm p l : UInt64} (hDm : σ memSym = some Dm)
-    (hDlo : Dm.toNat + P.mem ≤ lo) (hb : p.toNat + l.toNat ≤ P.mem) :
-    ∀ i < l.toNat, ¬ C.scr σ lo sp (Dm + p + UInt64.ofNat i) := by
+    {w : Nat} (hw : w ≤ 8 * j) (hsp : sp = A.isa.sp m.regs) {Dm p l : UInt64}
+    (hDm : σ memSym = some Dm) (hDlo : Dm.toNat + P.mem ≤ lo) (hb : p.toNat + l.toNat ≤ P.mem) :
+    ∀ i < l.toNat, ¬ (C.scr σ lo sp (Dm + p + UInt64.ofNat i) ∨ SpBelow w sp (Dm + p + UInt64.ofNat i)) := by
   intro i hi hs
-  have h := (hM.scrAt hsp hs).2.1 Dm hDm
+  have h := (hM.scrAt hw hsp hs).2.1 Dm hDm
   have := hM.region.top
   rw [UInt64.toNat_add, UInt64.toNat_add, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (a := i) (by omega),
     Nat.mod_eq_of_lt (a := Dm.toNat + p.toNat) (by omega), Nat.mod_eq_of_lt (by omega)] at h
@@ -603,10 +650,11 @@ may write besides its own. -/
 theorem _root_.Millipede.Sel.MatchAt.not_scr_stack {C : Conv A} {P : Lin.Prog} {AP : Asm.Prog A}
     {σ : String → Option UInt64} {lo N : Nat} {s : Lin.State} {m : MState A.isa.Regs} {fn : Lin.Fn}
     {f : Asm.Fn A} {a : UInt64} {j : Nat} (hM : MatchAt C P AP σ lo N s m fn f a j) {sp : UInt64}
-    (hsp : sp = A.isa.sp m.regs) {k n : Nat} (hjk : j ≤ k) (hk : k < N) (hn : n ≤ 8) :
-    ∀ i < n, ¬ C.scr σ lo sp (wa lo k + UInt64.ofNat i) := by
+    {w : Nat} (hw : w ≤ 8 * j) (hsp : sp = A.isa.sp m.regs) {k n : Nat} (hjk : j ≤ k) (hk : k < N)
+    (hn : n ≤ 8) :
+    ∀ i < n, ¬ (C.scr σ lo sp (wa lo k + UInt64.ofNat i) ∨ SpBelow w sp (wa lo k + UInt64.ofNat i)) := by
   intro i hi hs
-  have h := (hM.scrAt hsp hs).1
+  have h := (hM.scrAt hw hsp hs).1
   have := hM.region.top
   rw [wa_add, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)] at h
   omega
@@ -616,26 +664,27 @@ besides its own. -/
 theorem _root_.Millipede.Sel.MatchAt.not_scr_ro {C : Conv A} {P : Lin.Prog} {AP : Asm.Prog A}
     {σ : String → Option UInt64} {lo N : Nat} {s : Lin.State} {m : MState A.isa.Regs} {fn : Lin.Fn}
     {f : Asm.Fn A} {a : UInt64} {j : Nat} (hM : MatchAt C P AP σ lo N s m fn f a j) {sp y : UInt64}
-    (hsp : sp = A.isa.sp m.regs) (hw : m.mem.writable y = false) : ¬ C.scr σ lo sp y := fun hs => by
-  have := (hM.scrAt hsp hs).2.2; rw [hw] at this; cases this
+    {w : Nat} (hwj : w ≤ 8 * j) (hsp : sp = A.isa.sp m.regs) (hw : m.mem.writable y = false) :
+    ¬ (C.scr σ lo sp y ∨ SpBelow w sp y) := fun hs => by
+  have := (hM.scrAt hwj hsp hs).2.2; rw [hw] at this; cases this
 
 /-- The bytes that a system call writes besides its own are below the running frame and outside
 the data region, so memory after the call agrees with the call's own memory on the stack words
 from the running frame up and on the data region. -/
 theorem _root_.Millipede.Sel.MatchAt.sysMem {C : Conv A} {P : Lin.Prog} {AP : Asm.Prog A} {σ : String → Option UInt64}
     {lo N : Nat} {s : Lin.State} {m : MState A.isa.Regs} {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64}
-    {j : Nat} (hM : MatchAt C P AP σ lo N s m fn f a j) {sp : UInt64} (hsp : sp = A.isa.sp m.regs)
-    {mem' m' : Memory} (hS : SysMem (C.scr σ lo sp) mem' m') :
+    {j : Nat} (hM : MatchAt C P AP σ lo N s m fn f a j) {sp : UInt64} {w : Nat} (hw : w ≤ 8 * j)
+    (hsp : sp = A.isa.sp m.regs) {mem' m' : Memory}
+    (hS : SysMem (fun y => C.scr σ lo sp y ∨ SpBelow w sp y) mem' m') :
     (∀ i, j ≤ i → i < N → word m' lo i = word mem' lo i) ∧
       ∀ h, DataOk P σ lo mem' h → DataOk P σ lo m' h := by
-  rw [hsp, hM.sp] at hS
   have htop := hM.region.top
   refine ⟨fun i hji hi => word_congr fun k hk => hS.2 _ fun hs => ?_,
     fun h ⟨D, hD, hle, hR⟩ => ⟨D, hD, hle, dataRel_congr hR hS.1 fun k hk => hS.2 _ fun hs => ?_⟩⟩
-  · have := (hM.scr j _ hs).1
+  · have := (hM.scrAt hw hsp hs).1
     rw [wa_add] at this; simp only [UInt64.toNat_ofNat'] at this
     rw [Nat.mod_eq_of_lt (by omega)] at this; omega
-  · have := (hM.scr j _ hs).2.1 D hD
+  · have := (hM.scrAt hw hsp hs).2.1 D hD
     rw [UInt64.toNat_add] at this; simp only [UInt64.toNat_ofNat'] at this
     have h1 : k % 2 ^ 64 = k := Nat.mod_eq_of_lt (by omega)
     have hDt := D.toNat_lt
@@ -648,7 +697,7 @@ theorem seg_pre {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.Laws) {ω :
     (hcode : SeqAt m.mem (f.refAddr σ a) (a + UInt64.ofNat (f.labelOff s.pc)) (X ++ rest))
     (hr : Asm.resolveAt A (f.refAddr σ a) (a + UInt64.ofNat (f.labelOff s.pc)) X = some pre)
     (hs : ∀ i ∈ pre, StraightC C abi ω i) (hrun : runIs abi ω pre m = some t) (c : Nat) :
-    Seg abi ω C σ m c pre.length t ∧
+    Seg abi ω C σ w m c pre.length t ∧
       A.isa.pc t.regs = a + UInt64.ofNat (f.labelOff s.pc) + UInt64.ofNat (Asm.seqSize A X) := by
   obtain ⟨hc, -⟩ := seqAt_append hl hcode
   rw [← hM.rip] at hc hr ⊢
@@ -661,7 +710,7 @@ theorem trapAt_of {asm : Asm.Assembler A} (hl : asm.Laws) {ω : Oracle} {s : Lin
     (hM : MatchAt C P AP σ lo N s m fn f a j) {X rest : List A.SInstr} {c n : Nat}
     (hcode : SeqAt m.mem (f.refAddr σ a) (a + UInt64.ofNat (f.labelOff s.pc))
       (X ++ O.trapSI :: rest))
-    (hS : Seg abi ω C σ m c n t)
+    (hS : Seg abi ω C σ w m c n t)
     (hpc : A.isa.pc t.regs = a + UInt64.ofNat (f.labelOff s.pc) + UInt64.ofNat (Asm.seqSize A X))
     (hOk : O.Ok t) (hh : t.world.halted = false) :
     O.TrapAt C P AP σ lo N s m fn f a j (f.refAddr σ a) t ∧
@@ -678,12 +727,12 @@ theorem trapAt_of {asm : Asm.Assembler A} (hl : asm.Laws) {ω : Oracle} {s : Lin
 /-- Straight-line code after the system-call code runs as a segment. -/
 theorem seg_post {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.Laws) {ω : Oracle}
     {s : Lin.State} {m t t' : MState A.isa.Regs} {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64} {j : Nat}
-    (hM : MatchAt C P AP σ lo N s m fn f a j) {c n : Nat} (hS : Seg abi ω C σ m c n t)
+    (hM : MatchAt C P AP σ lo N s m fn f a j) {c n : Nat} (hS : Seg abi ω C σ w m c n t)
     {p : UInt64} {Y rest : List A.SInstr} {is : List A.isa.Instr}
     (hc : SeqAt t.mem (f.refAddr σ a) p (Y ++ rest)) (hpc : A.isa.pc t.regs = p)
     (hr : Asm.resolveAt A (f.refAddr σ a) p Y = some is)
     (hs : ∀ i ∈ is, StraightC C abi ω i) (hrun : runIs abi ω is t = some t') :
-    Seg abi ω C σ t (c + n) is.length t' ∧
+    Seg abi ω C σ w t (c + n) is.length t' ∧
       A.isa.pc t'.regs = p + UInt64.ofNat (Asm.seqSize A Y) := by
   obtain ⟨hc1, -⟩ := seqAt_append hl hc
   rw [← hpc] at hc1 hr ⊢
@@ -708,7 +757,7 @@ theorem sim_setK (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.Law
     (hpost : (post = O.st x r ∧ O.stOk r) ∨ (x < C.k + C.c ∧ post = [] ∧ r = O.preg x))
     (hb : b = X ++ post.map O.op)
     (hcode : SeqAt m.mem (f.refAddr σ a) (a + UInt64.ofNat (f.labelOff s.pc)) b)
-    {t : MState A.isa.Regs} {c n : Nat} (hS : Seg abi ω C σ m c n t)
+    {t : MState A.isa.Regs} {c n : Nat} (hS : Seg abi ω C σ w m c n t)
     (hpc : A.isa.pc t.regs = a + UInt64.ofNat (f.labelOff s.pc) + UInt64.ofNat (Asm.seqSize A X))
     (hR : Region t.mem lo N)
     (hwd : ∀ i, j ≤ i → i < N → ((C.k + C.c) ≤ x → i ≠ j + x - C.c) →
@@ -723,7 +772,7 @@ theorem sim_setK (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.Law
     ∃ m', (M abi).run ω (m, c) (n + post.length) = some (m', c + (n + post.length)) ∧
       (∃ s'', (RegAlloc.Live.flex P).R ((Lin.exec κ ω fn ins s).getD s) s'' ∧
         MatchAt C P AP σ lo N s'' m' fn f a j) ∧
-      RunAll abi ω (fun y => A.isa.sp y.regs = A.isa.sp m.regs) (m, c) (n + post.length) := by
+      RunAll abi ω (SpWin w m) (m, c) (n + post.length) := by
   rw [he]
   have hroom := hM.room; unfold frameW at hroom
   have hsp := hS.sp
@@ -761,7 +810,7 @@ theorem sim_setK (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.Law
   refine ⟨t2, S.leg.run, ?_, S.leg.all⟩
   exact sim_leg_kill
     (s' := { s with pc := s.pc + 1, frame := s.frame.set x v, mem := h', world := w' })
-    hM hi hclob hblk S.leg S.frame
+    hM hi hclob hblk S.sp S.frame
     (by rw [hpc2, hpc, hb, Asm.seqSize_append, UInt64.ofNat_add, UInt64.add_assoc])
     (S.regOk hM.regOk) (hw2.trans hw) hh rfl rfl rfl
     (fun y hy hk => by
@@ -793,7 +842,7 @@ destroys the locations in the registers `binKill op`, which the clobber check sh
 theorem sim_bin (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.Laws)
     (hil : A.isa.Laws) (hsel : select D P = .ok AP) (hwf : P.Wf) (hclob : ClobOk C P) :
     LocalOkK abi C P AP σ lo N (cnt P) fun i => ∃ op x a b, i = .bin op x a b := by
-  intro ω κ s m c fn f a j ins hM hi ⟨op, x, o₁, o₂, he⟩ _
+  intro ω κ s m c fn f a j ins _ _ hM hi ⟨op, x, o₁, o₂, he⟩ _
   subst he
   obtain ⟨hok, hblk, hcode, hx, ho⟩ :=
     case_start hl hsel hwf hM hi (hO.sel_bin P · s.pc fn op x o₁ o₂)
@@ -807,7 +856,7 @@ theorem sim_bin (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.Laws
   rw [hO.cnt_bin]
   have hpos : 0 < (O.binIs (C.k + C.c) op x o₁ o₂).length := by
     have := hO.binOps_pos op (O.dst (C.k + C.c) x) (O.src O.r0 o₁).2 o₂; simp [binIs]; omega
-  refine ⟨hpos, ?_⟩
+  refine ⟨_, hpos, Nat.le_refl _, ?_⟩
   have hbI : O.binIs (C.k + C.c) op x o₁ o₂ = ((O.src O.r0 o₁).1 ++
       O.binOps op (O.dst (C.k + C.c) x) (O.src O.r0 o₁).2 o₂) ++
       O.fin (C.k + C.c) x (O.binRes op (O.dst (C.k + C.c) x)) := rfl
@@ -889,7 +938,7 @@ theorem sim_sys (hO : O.Laws abi C D cnt) (hl : asm.Laws) (hil : A.isa.Laws) {ω
     (hx : x < fn.frame) (hclob : ClobOk C P) {X Y : List A.SInstr} {r : O.Reg} (hr : O.stOk r)
     (hb : b = (X ++ O.trapSI :: Y) ++ (O.st x r).map O.op)
     (hcode : SeqAt m.mem (f.refAddr σ a) (a + UInt64.ofNat (f.labelOff s.pc)) b)
-    {t : MState A.isa.Regs} {c n : Nat} (hS : Seg abi ω C σ m c n t)
+    {t : MState A.isa.Regs} {c n : Nat} (hS : Seg abi ω C σ w m c n t)
     (hpc : A.isa.pc t.regs = a + UInt64.ofNat (f.labelOff s.pc) +
       UInt64.ofNat (Asm.seqSize A (X ++ O.trapSI :: Y)))
     (hwd : ∀ i, j ≤ i → i < N → ((C.k + C.c) ≤ x → i ≠ j + x - C.c) →
@@ -903,15 +952,16 @@ theorem sim_sys (hO : O.Laws abi C D cnt) (hl : asm.Laws) (hil : A.isa.Laws) {ω
         some (m', c + (n + (O.st x r).length)) ∧
       (∃ s'', (RegAlloc.Live.flex P).R ((Lin.exec κ ω fn (.ext sym nr x args) s).getD s) s'' ∧
         MatchAt C P AP σ lo N s'' m' fn f a j) ∧
-      RunAll abi ω (fun y => A.isa.sp y.regs = A.isa.sp m.regs) (m, c) (n + (O.st x r).length) :=
+      RunAll abi ω (SpWin w m) (m, c) (n + (O.st x r).length) :=
   sim_setK hO hl hil hM hok hblk hi hx (fun y h => by simpa [RegAlloc.Live.defs] using h) hclob
     (Or.inl ⟨rfl, hr⟩) hb hcode hS hpc (region_frame hM.region hS.frame) hwd
     (fun z hz _ hk => hE.keep_kill hK z hz hk) (by simp [Lin.exec, hext]) hD hOk hw hh hv
 
 theorem sim_exit (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl : asm.Laws)
     (hil : A.isa.Laws) (hsel : select D P = .ok AP) (hwf : P.Wf) :
-    HaltOk abi C P AP σ lo N (cnt P) fun i => ∃ x o, i = .ext "exit" true x [.word o] := by
-  intro ω κ s m c fn f a j ins hM hi ⟨x, o, he⟩
+    HaltOk abi C P AP σ lo N (cnt P) (fun i => ∃ x o, i = .ext "exit" true x [.word o]) O.sysWin
+      O.oracleOk := by
+  intro ω κ s m c fn f a j ins hQ hwin hM hi ⟨x, o, he⟩
   subst he
   obtain ⟨hok, -, hcode, -, ho, -⟩ :=
     case_start hl hsel hwf hM hi (hE.sel_exit P · s.pc fn x o)
@@ -924,12 +974,12 @@ theorem sim_exit (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl : as
       rintro q (rfl | rfl)
       · exact (Keeps.refl _).op _
       · exact KeepsOp.imm _)
-  obtain ⟨S, hpc⟩ := seg_pre hl hil hM hcode (hO.resolveAt_op _ _)
+  obtain ⟨S, hpc⟩ := seg_pre (w := O.sysWin) hl hil hM hcode (hO.resolveAt_op _ _)
     (hO.straight_ldAll ω _ (by simp [hE.ld_nr, hE.ld_arg 0])) h1 c
   obtain ⟨hT, -⟩ := trapAt_of hl hM hcode S hpc hOk1 (hw1 ▸ hM.halted)
-  obtain ⟨t', L, hw2⟩ := hE.sys_exit hsel hT (hv1 (O.nrR, .imm O.nums.exit) (by simp))
+  obtain ⟨t', L, hw2⟩ := hE.sys_exit hsel hT hQ hwin (hv1 (O.nrR, .imm O.nums.exit) (by simp))
     (c + _)
-  have L' := S.leg.trans (L.mono fun _ h => h.trans S.sp)
+  have L' := S.leg.trans (L.mono fun _ h => spWin_congr S.sp h)
   rw [hE.cnt_exit]
   refine ⟨by have := hE.sys_pos.2; omega, t', L'.run,
     by simp [Lin.exec, Flat.extRun, Flat.extOutArg, World.call, hM.run], ?_, L'.all⟩
@@ -946,8 +996,9 @@ with `symA`, the length and the number, runs the system-call code and stores the
 location `x`. -/
 theorem sim_write (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl : asm.Laws)
     (hil : A.isa.Laws) (hsel : select D P = .ok AP) (hwf : P.Wf) (hclob : ClobOk C P) :
-    LocalOkK abi C P AP σ lo N (cnt P) fun i => ∃ x o bs, i = .ext "write" false x [.word o, .bytes bs] := by
-  intro ω κ s m c fn f a j ins hM hi ⟨x, o, bs, he⟩ _
+    LocalOkK abi C P AP σ lo N (cnt P)
+      (fun i => ∃ x o bs, i = .ext "write" false x [.word o, .bytes bs]) O.sysWin O.oracleOk := by
+  intro ω κ s m c fn f a j ins hQ hwin hM hi ⟨x, o, bs, he⟩ _
   subst he
   obtain ⟨b, hC⟩ := ctx_of hl hsel hwf hM hi
   obtain ⟨d, hsi, hdata⟩ := hC.instr
@@ -984,27 +1035,31 @@ theorem sim_write (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl : a
     rw [hk3 _ (by simp [hne.1.symm, hne.2.2.2.2.1]), hk2 _ hne.2.2.2.1, hv1]
   have e1 : O.get t3.regs (O.argR 1) = Dd := by
     rw [hk3 _ (by simp [hne.2.1.symm, hne.2.2.2.2.2]), hv2]
-  obtain ⟨S1, hpc1⟩ := seg_pre hl hil hM hcode hrX
+  obtain ⟨S1, hpc1⟩ := seg_pre (w := O.sysWin) hl hil hM hcode hrX
     (List.forall_mem_append.2 ⟨List.forall_mem_append.2
       ⟨hO.straight_ld ω _ o (hE.ld_arg 0 (by omega)), hpre⟩,
       hO.straight_ldAll ω _ (by simp [hE.ld_nr, hE.ld_arg 2])⟩)
     (by rw [runIs_append, runIs_append, h1, Option.bind_some, h2, Option.bind_some, h3]) c
   obtain ⟨hT, -⟩ := trapAt_of hl hM hcode S1 hpc1 hOk3 (by rw [hw3, hw2, hw1]; exact hM.halted)
   have htm : t3.mem = m.mem := by rw [hm3, hm2, hm1]
-  obtain ⟨t4, S2, hA⟩ := hE.sys_write hsel hT (bs := bs) (hv3 (O.nrR, .imm O.nums.write) (by simp))
+  obtain ⟨n2, t4, hn0, hn2, S2, hA⟩ := hE.sys_write hsel hT hQ hwin (bs := bs)
+    (hv3 (O.nrR, .imm O.nums.write) (by simp))
+    (by rw [hv3 (O.argR 2, .imm (UInt64.ofNat bs.length)) (by simp)]
+        simpa [Nat.mod_eq_of_lt (show bs.length < 2 ^ 64 by omega)] using
+          hE.len_write _ _ _ _ _ _ _ _ _ hsi)
     (by rw [e1, hv3 (O.argR 2, .imm (UInt64.ofNat bs.length)) (by simp), htm]
         simpa [Nat.mod_eq_of_lt (show bs.length < 2 ^ 64 by omega)] using hread)
     (by rw [e1, hv3 (O.argR 2, .imm (UInt64.ofNat bs.length)) (by simp)]
         intro i hi
         have hl : bs.length < 2 ^ 64 := by omega
-        exact hM.not_scr_ro S1.sp (hro i (by simpa [Nat.mod_eq_of_lt hl] using hi))) _
-  obtain ⟨hwd, hDk⟩ := hM.sysMem S1.sp hA.mem
+        exact hM.not_scr_ro hwin S1.sp (hro i (by simpa [Nat.mod_eq_of_lt hl] using hi))) _
+  obtain ⟨hwd, hDk⟩ := hM.sysMem hwin S1.sp hA.mem
   have hn : cnt P fn (.ext "write" false x [.word o, .bytes bs]) =
       ((O.ld (O.argR 0) o ++ pre) ++
         O.ldAll [(O.argR 2, .imm (UInt64.ofNat bs.length)), (O.nrR, .imm O.nums.write)]).length +
         O.sysSteps + (O.st x O.res).length := by rw [hE.cnt_write]; simp [hplen]; omega
   rw [hn]
-  refine ⟨by have := hE.sys_pos.1; omega, sim_sys hO hl hil hM hok hC.blk hi hx hclob hE.st_res
+  refine ⟨_, by omega, by omega, sim_sys hO hl hil hM hok hC.blk hi hx hclob hE.st_res
     hb (hb ▸ hC.code) (S1.trans S2) (by rw [hA.pc, hpc1]; simp [Asm.seqSize_append,
       UInt64.add_assoc]) (fun i hji hi _ => by rw [hwd i hji hi, htm])
     (((KeepsExc.of_one (by simp [sysRegs]) hk1).trans (KeepsExc.of_one (by simp [sysRegs]) hk2)).trans
@@ -1088,7 +1143,7 @@ theorem ExtLaws.mem_pre (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (
     (hmv : O.memMv (C.k + C.c) nr o l = some mv)
     (hcode : SeqAt m.mem (f.refAddr σ a) (a + UInt64.ofNat (f.labelOff s.pc))
       (O.memA p 0 ++ (mv.map O.op ++ O.trapSI :: (O.st x O.res).map O.op))) (c : Nat) :
-    ∃ t, Seg abi ω C σ m c (O.memLen p 0 + mv.length) t ∧
+    ∃ t, Seg abi ω C σ w m c (O.memLen p 0 + mv.length) t ∧
       A.isa.pc t.regs = a + UInt64.ofNat (f.labelOff s.pc) +
         UInt64.ofNat (Asm.seqSize A (O.memA p 0 ++ mv.map O.op)) ∧
       O.TrapAt C P AP σ lo N s m fn f a j (f.refAddr σ a) t ∧ t.mem = m.mem ∧ t.world = m.world ∧
@@ -1109,8 +1164,9 @@ theorem ExtLaws.mem_pre (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (
 bytes from the data region and the result is stored into location `x`. -/
 theorem sim_writeMem (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl : asm.Laws)
     (hil : A.isa.Laws) (hsel : select D P = .ok AP) (hwf : P.Wf) (hclob : ClobOk C P) :
-    LocalOkK abi C P AP σ lo N (cnt P) fun i => ∃ x o p l, i = .ext "write" false x [.word o, .mem p l] := by
-  intro ω κ s m c fn f a j ins hM hi ⟨x, o, p, l, he⟩ hmo
+    LocalOkK abi C P AP σ lo N (cnt P)
+      (fun i => ∃ x o p l, i = .ext "write" false x [.word o, .mem p l]) O.sysWin O.oracleOk := by
+  intro ω κ s m c fn f a j ins hQ hwin hM hi ⟨x, o, p, l, he⟩ hmo
   subst he
   obtain ⟨b, hC⟩ := ctx_of hl hsel hwf hM hi
   obtain ⟨d, hsi, -⟩ := hC.instr
@@ -1120,14 +1176,15 @@ theorem sim_writeMem (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl 
   have hb : (p.eval s.frame).toNat + (l.eval s.frame).toNat ≤ P.mem := by
     simpa [Lin.Instr.memOk, Lin.extMemOk, Lin.inDataN] using hmo
   obtain ⟨t, S1, hpc1, hT, hm1, hw1, hn1, ha0, ha1, ha2, hK1⟩ :=
-    hE.mem_pre hO hl hil (ω := ω) hM hC.sel.ok (ho o (by simp)) (hml p l (by simp)) hDm hmv hC.code c
-  obtain ⟨t2, S2, hA⟩ := hE.sys_write hsel hT hn1
+    hE.mem_pre (w := O.sysWin) hO hl hil (ω := ω) hM hC.sel.ok (ho o (by simp)) (hml p l (by simp)) hDm hmv hC.code c
+  obtain ⟨n2, t2, hn0, hn2, S2, hA⟩ := hE.sys_write hsel hT hQ hwin hn1
+    (by rw [ha2]; exact hE.len_mem _ _ _ hsel (by omega))
     (bs := s.mem.read (p.eval s.frame) (l.eval s.frame).toNat)
     (by rw [ha1, ha2, hm1]; exact read_data hDR (by have := hM.region.top; omega) _ _ hb)
-    (by rw [ha1, ha2]; exact hM.not_scr_data S1.sp hDm hDlo hb) _
-  obtain ⟨hwd, hDk⟩ := hM.sysMem S1.sp hA.mem
+    (by rw [ha1, ha2]; exact hM.not_scr_data hwin S1.sp hDm hDlo hb) _
+  obtain ⟨hwd, hDk⟩ := hM.sysMem hwin S1.sp hA.mem
   rw [hE.cnt_writeMem _ _ _ _ _ _ _ hmv, ← Nat.add_assoc, ← Nat.add_assoc]
-  refine ⟨by have := hE.sys_pos.1; omega, sim_sys hO hl hil hM hC.sel.ok hC.blk hi hx hclob
+  refine ⟨_, by omega, by omega, sim_sys hO hl hil hM hC.sel.ok hC.blk hi hx hclob
     hE.st_res (X := O.memA p 0 ++ mv.map O.op) (Y := []) (by simp) hC.code (S1.trans S2)
     (by rw [hA.pc, hpc1]; simp [Asm.seqSize_append, UInt64.add_assoc])
     (fun i hji hi _ => by rw [hwd i hji hi, hm1]) (hK1.trans hA.keeps) hE
@@ -1144,9 +1201,9 @@ bytes the oracle supplies, as Lin writes the same bytes, and the result is store
 `x`. -/
 theorem sim_readMem (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl : asm.Laws)
     (hil : A.isa.Laws) (hsel : select D P = .ok AP) (hwf : P.Wf) (hclob : ClobOk C P) :
-    LocalOkK abi C P AP σ lo N (cnt P) fun i =>
-      ∃ x o p l, i = .ext "read" false x [.word o, .outMem p l] := by
-  intro ω κ s m c fn f a j ins hM hi ⟨x, o, p, l, he⟩ hmo
+    LocalOkK abi C P AP σ lo N (cnt P) (fun i =>
+      ∃ x o p l, i = .ext "read" false x [.word o, .outMem p l]) O.sysWin O.oracleOk := by
+  intro ω κ s m c fn f a j ins hQ hwin hM hi ⟨x, o, p, l, he⟩ hmo
   subst he
   obtain ⟨b, hC⟩ := ctx_of hl hsel hwf hM hi
   obtain ⟨d, hsi, -⟩ := hC.instr
@@ -1156,22 +1213,23 @@ theorem sim_readMem (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl :
   have hb : (p.eval s.frame).toNat + (l.eval s.frame).toNat ≤ P.mem := by
     simpa [Lin.Instr.memOk, Lin.extMemOk, Lin.inDataN] using hmo
   obtain ⟨t, S1, hpc1, hT, hm1, hw1, hn1, ha0, ha1, ha2, hK1⟩ :=
-    hE.mem_pre hO hl hil (ω := ω) hM hC.sel.ok (ho o (by simp)) (hml p l (by simp)) hDm hmv hC.code c
+    hE.mem_pre (w := O.sysWin) hO hl hil (ω := ω) hM hC.sel.ok (ho o (by simp)) (hml p l (by simp)) hDm hmv hC.code c
   generalize hq : s.world.ask ω ⟨"read", [o.eval s.frame], [], [(l.eval s.frame).toNat]⟩ false = q
   generalize hbs : (fitOut [(l.eval s.frame).toNat] q.1.bytesOut).headD [] = bs
   have hbl : bs.length ≤ (l.eval s.frame).toNat := hbs ▸ fitOut_one_le _ _
   obtain ⟨mem', hwr, hR', hF, hout⟩ :=
     write_data hDR (by have := hM.region.top; omega) bs (p.eval s.frame) (by omega)
-  obtain ⟨t2, S2, hA⟩ := hE.sys_read hsel hT (m' := mem') hn1
+  obtain ⟨n2, t2, hn0, hn2, S2, hA⟩ := hE.sys_read hsel hT hQ hwin (m' := mem') hn1
+    (by rw [ha2]; exact hE.len_mem _ _ _ hsel (by omega))
     (by rw [ha0, ha1, ha2, hm1, hw1, hM.world, hq, hbs]; exact hwr)
-    (by rw [ha1, ha2]; exact hM.not_scr_data S1.sp hDm hDlo hb) _
+    (by rw [ha1, ha2]; exact hM.not_scr_data hwin S1.sp hDm hDlo hb) _
   have hw2 := hA.world
   have hv2 := hA.res
   rw [ha0, ha2, hw1, hM.world, hq] at hw2 hv2
   obtain ⟨hwd, hDok⟩ := hM.data_write hDm hR' (high_of_out hDlo (by omega) hout)
-  obtain ⟨hwd', hDk⟩ := hM.sysMem S1.sp hA.mem
+  obtain ⟨hwd', hDk⟩ := hM.sysMem hwin S1.sp hA.mem
   rw [hE.cnt_readMem _ _ _ _ _ _ _ hmv, ← Nat.add_assoc, ← Nat.add_assoc]
-  refine ⟨by have := hE.sys_pos.1; omega, sim_sys hO hl hil hM hC.sel.ok hC.blk hi hx hclob
+  refine ⟨_, by omega, by omega, sim_sys hO hl hil hM hC.sel.ok hC.blk hi hx hclob
     hE.st_res (X := O.memA p 0 ++ mv.map O.op) (Y := []) (by simp) hC.code (S1.trans S2)
     (by rw [hA.pc, hpc1]; simp [Asm.seqSize_append, UInt64.add_assoc])
     (fun i hji hi _ => by rw [hwd' i hji hi, hwd i hi]) (hK1.trans hA.keeps) hE
@@ -1186,8 +1244,9 @@ which clears the slot and loads its address, the length and the number. The call
 one byte into the slot, and `rdFix` makes the call's value, which is stored into slot `x`. -/
 theorem sim_read (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl : asm.Laws)
     (hil : A.isa.Laws) (hsel : select D P = .ok AP) (hwf : P.Wf) (hclob : ClobOk C P) :
-    LocalOkK abi C P AP σ lo N (cnt P) fun i => ∃ x o, i = .ext "read" false x [.word o, .out 1] := by
-  intro ω κ s m c fn f a j ins hM hi ⟨x, o, he⟩ _
+    LocalOkK abi C P AP σ lo N (cnt P) (fun i => ∃ x o, i = .ext "read" false x [.word o, .out 1])
+      O.sysWin O.oracleOk := by
+  intro ω κ s m c fn f a j ins hQ hwin hM hi ⟨x, o, he⟩ _
   subst he
   obtain ⟨b, hC⟩ := ctx_of hl hsel hwf hM hi
   obtain ⟨d, hsi, -⟩ := hC.instr
@@ -1208,7 +1267,7 @@ theorem sim_read (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl : as
   have hzb := writeWord_wa_bytes hM.region hk hwz
   obtain ⟨t2, h2, hm2, hw2, hsp2, hOk2, hn2, ha1, ha2, ha0, hk2⟩ := hE.run_rdPre (ω := ω) hM hok hxk hx hm1
     hsp1 (hw1 ▸ hM.halted) hOk1 hwz
-  obtain ⟨S1, hpc1⟩ := seg_pre hl hil hM hcode (hO.resolveAt_op _ _)
+  obtain ⟨S1, hpc1⟩ := seg_pre (w := O.sysWin) hl hil hM hcode (hO.resolveAt_op _ _)
     (List.forall_mem_append.2 ⟨hO.straight_ld ω _ o (hE.ld_arg 0 (by omega)), hE.straight_rdPre ω x⟩)
     (by rw [runIs_append, h1, Option.bind_some, h2]) c
   obtain ⟨hT, hcY⟩ := trapAt_of hl hM hcode S1 hpc1 hOk2 (by rw [hw2, hw1]; exact hM.halted)
@@ -1219,13 +1278,14 @@ theorem sim_read (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl : as
       rw [show i = 0 by omega, wa_add, Nat.add_assoc]
       exact (hRz.rw (8 * (j + x - C.c) + 0) (by omega)).2)
   obtain ⟨hRb, hFb, hwordb, hrestb, hlowb⟩ := byte_word hRz hk hzb (fitOut_one_le 1 _) hwb
-  obtain ⟨t3, S2, hA⟩ := hE.sys_read hsel hT (m' := mb) hn2
+  obtain ⟨n3, t3, hn30, hn3, S2, hA⟩ := hE.sys_read hsel hT hQ hwin (m' := mb) hn2
+    (by rw [ha2]; exact hE.len_one)
     (by rw [hm2, ha1, ha2, ha0, hv1, hw2, hw1, hM.world]; exact hwb)
-    (by rw [ha1, ha2]; exact hM.not_scr_stack S1.sp (by omega) hk (by simp)) _
+    (by rw [ha1, ha2]; exact hM.not_scr_stack hwin S1.sp (by omega) hk (by simp)) _
   have hw3 := hA.world
   have hv3 := hA.res
   rw [ha2, ha0, hv1, hw2, hw1, hM.world, UInt64.toNat_one] at hw3 hv3
-  obtain ⟨hwd3, hDk⟩ := hM.sysMem S1.sp hA.mem
+  obtain ⟨hwd3, hDk⟩ := hM.sysMem hwin S1.sp hA.mem
   have S12 := S1.trans S2
   obtain ⟨t4, h4, hm4, hw4, hsp4, hOk4, hv4, hk4⟩ := hE.run_rdFix (ω := ω) (x := x) hM hok hxk hx
     (region_frame hM.region S12.frame) (S12.sp)
@@ -1241,7 +1301,7 @@ theorem sim_read (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl : as
       (O.ld (O.argR 0) o ++ O.rdPre x).length + O.sysSteps + (O.rdFix x).length +
         (O.st x O.rdRes).length := by rw [hE.cnt_read, List.length_append (as := O.rdFix x)]; omega
   rw [hn]
-  refine ⟨by have := hE.sys_pos.1; omega, sim_sys hO hl hil hM hok hC.blk hi hx hclob hE.st_rd
+  refine ⟨_, by omega, by omega, sim_sys hO hl hil hM hok hC.blk hi hx hclob hE.st_rd
     hb (hb ▸ hC.code) (S12.trans S3)
     (by rw [hpc3, hpc1]; simp [Asm.seqSize_append, Asm.seqSize, UInt64.ofNat_add, UInt64.add_assoc])
     (fun k hjk hk' hne => by rw [htm, hwd3 k hjk hk', hrestb k hk' (hne hxk), hrestz k hk' (hne hxk)])

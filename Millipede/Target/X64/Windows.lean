@@ -262,9 +262,21 @@ theorem Sys.frame {σ : String → Option UInt64} {m m' : Memory} (h : Sys σ m)
     (hF : Memory.Frame m m') : Sys σ m' :=
   ⟨⟨Load.codeAt_frame h.1.2 h.1.1 hF, h.1.2.frame hF⟩, fun D hD => (h.2 D hD).frame hF⟩
 
+/-- The bytes of stack below the deepest frame that a system call of the routine and the model code
+use: the return address, five saved registers, up to 8 bytes of alignment, the 80-byte frame, and
+the two words pushed to enter a function. -/
+def sysStack : Nat := 8 + 40 + 8 + 80 + 16
+
+/-- An oracle whose result words a Windows function can report through `mp_win_sys`: each is
+a count below `2^63`, or `2^64 - 1` for a failure. -/
+def _root_.Millipede.Oracle.WinResults (ω : Oracle) : Prop :=
+  ∀ h c, (ω.answer h c).result.toNat < 2 ^ 63 ∨ (ω.answer h c).result = 0 - 1
+
 /-- The Windows platform of the x64 selector, with the routine of settings `rt`: a system call is
 `call mp_win_sys`, the start function and the routine are added after the selected functions, and
-`mp_win_end` after `mp_mem`. -/
+`mp_win_end` after `mp_mem`. The routine and the model code use `sysStack` bytes below `rsp`.
+They report the result of a call as the Linux model does when the oracle's result words are those
+of `Oracle.WinResults`, and they pass on whole a length below `2^31`. -/
 def plat (rt : Rt := {}) : Plat where
   trap := .call (.sym sysSym)
   sysSteps := sysSteps
@@ -273,6 +285,9 @@ def plat (rt : Rt := {}) : Plat where
   extraBss := [(endSym, endSize)]
   sys := Sys
   sys_frame _ _ _ h hF := h.frame hF
+  sysWin := sysStack
+  oracleOk := Oracle.WinResults
+  lenOk n := n < 2 ^ 31
 
 /-- The address where the start sequence at the entry of `img` jumps to, or `none` when the bytes
 at the entry are not the start sequence followed by `jmp rel32`. -/
@@ -306,11 +321,6 @@ def linkConfig (stackSize : Nat) : Link.Config :=
     stackSize := stackSize + k32Stack }
 
 /-! ## Resource hooks -/
-
-/-- The bytes of stack below the deepest frame that a system call of the routine and the model code
-use: the return address, five saved registers, up to 8 bytes of alignment, the 80-byte frame, and
-the two words pushed to enter a function. -/
-def sysStack : Nat := 8 + 40 + 8 + 80 + 16
 
 /-- The Windows frame model, which charges each activation the routine's stack as well, so that a
 stack bound covers a system call made from the deepest frame. -/
