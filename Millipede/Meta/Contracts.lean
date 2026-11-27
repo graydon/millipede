@@ -122,11 +122,14 @@ def goalStatement (g : MVarId) : MetaM (Option (Expr × Array Expr)) := g.withCo
   if st.hasMVar || st.hasFVar then return none
   return some (st, xs)
 
-/-- Run `tac` on the goal `g`, and say whether it closed it. -/
+/-- Run `tac` on the goal `g`, and say whether it closed it. The tactic runs without error
+recovery, which would otherwise log the error of a step such as `omega` in `simp <;> omega` and
+close its goal with a placeholder, and a proof that still contains a placeholder does not
+count. -/
 def closesBy (g : MVarId) (tac : TSyntax `tactic) : TacticM Bool := do
   try
-    let rest ← Elab.Term.withoutErrToSorry <| Elab.Tactic.run g (evalTactic tac)
-    pure rest.isEmpty
+    let rest ← Elab.Term.withoutErrToSorry <| Elab.Tactic.run g (withoutRecover (evalTactic tac))
+    pure (rest.isEmpty && !(← instantiateMVars (.mvar g)).hasSorry)
   catch _ => pure false
 
 /-- A procedure that tries to prove a goal and says whether it did; on failure the goal is left

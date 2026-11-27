@@ -99,7 +99,7 @@ The tests are in `Tests/Cursor.lean` and `Tests/CursorParam.lean`.
 | ``the cursor `rest` is a view of a slice and has no value of its own …`` | pass a cursor as `&rest`, or read its length or elements |
 | ``the cursor `m` does not narrow: bind it with `let mut` to narrow it`` | a cursor bound with `let` from a view result is read-only |
 | ``the cursor `m` does not narrow: bind it with `let mut` to pass it as `&mut` `` | only a cursor bound with `let mut` is passed to a cursor parameter |
-| ``a cursor parameter narrows the caller's cursor: write `&mut cursor [T; n]` `` | a cursor parameter is always `&mut` |
+| ``a cursor parameter narrows the caller's cursor: write `&mut cursor [T; n]`, or take the slice `&[T; n]` …`` | a cursor parameter is always `&mut`, and a function that only reads a cursor takes a slice |
 | ``parameter `rest` of `skip` is a cursor: pass `&mut x` for a cursor `x` …`` | a cursor parameter takes a caller's cursor, not a slice |
 | ``a result `view s` is a view of a slice or cursor parameter `s` `` | `view` names a parameter of the function |
 | ``the result is a view of `s`: return a cursor over `s` `` | the cursor returned as a view is over another slice |

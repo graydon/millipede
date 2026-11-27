@@ -132,12 +132,16 @@ def postCalls (c : PostCallee) (t : Expr) (skip : Expr → Bool := fun _ => fals
       out := out.push (call, pargs)
   return out
 
-/-- A proof of a closed `requires` `R` by `decide`, `simp` or `omega`, as `cap ≤ 64` is at
-`cap := 1`. -/
+/-- A proof of a closed `requires` `R`, as `cap ≤ 64` is at `cap := 1`. It is tried by `decide`,
+by `omega`, and by `simp` alone or followed by `omega`, as `(k % 10).toNat ≤ 64` needs. -/
 def closedPremise (R : Expr) : TacticM (Option Expr) := do
   if R.hasLooseBVars || !(← isProp R) then return none
   let m ← mkFreshExprMVar R
-  if ← closesBy m.mvarId! (← `(tactic| first | decide | simp | omega)) then
+  -- The seeded bug `premise-simp-first` stops at a `simp` that does not close the premise, which
+  -- Tests/Usability.lean catches.
+  let tac ← if ← doMutant "premise-simp-first" then `(tactic| first | decide | simp | omega)
+    else `(tactic| first | decide | omega | (simp; done) | (simp <;> omega))
+  if ← closesBy m.mvarId! tac then
     return some (← instantiateMVars m)
   return none
 

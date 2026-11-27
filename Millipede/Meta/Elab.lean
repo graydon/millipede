@@ -257,20 +257,22 @@ register_option mp.selftest.doMutant : String := {
   descr := "test only: seed a bug in the `do` translation: break-ignored, \
     continue-falls-through, return-lost, return-falls-through, incl-off-by-one, lo-ignored, join-lost, \
     jump-join-lost, bind-name, neg-cond, acc-lost, inner-break-outer, char-off-by-one, const-zero, \
-    temp-wrong, whole-short, match-lit-ne, enum-default-first, enum-eq-ne, rco-incl"
+    temp-wrong, whole-short, match-lit-ne, enum-default-first, enum-eq-ne, rco-incl, \
+    cursor-unchecked, cursor-arg-swap, cursor-whole-from-0, and in `mp_inst_posts` premise-simp-first"
 }
 
 /-- Whether the seeded bug `m` is on. The option is refused outside the module of the self-test,
 and `scripts/audit.sh` checks the sources for it too. -/
-def doMutant (m : String) : M Bool := do
+def doMutant {m : Type → Type} [Monad m] [MonadOptions m] [MonadEnv m] [MonadError m]
+    (mu : String) : m Bool := do
   let v := mp.selftest.doMutant.get (← getOptions)
   if v.isEmpty then return false
   unless [`Tests.Differential.DoFuncs, `Tests.Overflow, `Tests.Sugar, `Tests.Usize,
-      `Tests.Cursor, `Tests.CursorParam].contains (← getMainModule) do
+      `Tests.Cursor, `Tests.CursorParam, `Tests.Usability].contains (← getMainModule) do
     throwError "`mp.selftest.doMutant` seeds a bug into the translation of `mp def`: it is \
       allowed only in Tests/Differential/DoFuncs.lean, Tests/Overflow.lean, Tests/Sugar.lean, \
-      Tests/Usize.lean, Tests/Cursor.lean and Tests/CursorParam.lean"
-  return v == m
+      Tests/Usize.lean, Tests/Cursor.lean, Tests/CursorParam.lean and Tests/Usability.lean"
+  return v == mu
 
 /-- The ANF name of a new binder with source name `x`, which is `x` itself, or a fresh variant of
 it when `x` is already in scope. -/
@@ -342,10 +344,20 @@ def AExp.isInert : AExp → Bool
   | .let_ _ _ _ e₁ e₂ => e₁.isInert && e₂.isInert
   | _ => false
 
+/-- Whether the continuation `k` of a call returns the call's result `y`. -/
+def returnsVar (y : Name) : AExp → Bool
+  | .atom (.var z _) => y == z
+  | _ => false
+
+/-- Whether a call's arguments include a `&mut` borrow, which writes a place of the caller. -/
+def borrowsMut (args : List RArg) : Bool := args.any fun | .mut _ => true | _ => false
+
 /-- Whether `a` ends, after temporary `let`s, in a statement-like term, which is a call or borrow
-returning its result, an assignment, a `put` or a `take`. Only such terms are spliced. -/
+returning its result, an assignment, a `put` or a `take`, or starts with a call that borrows
+an argument with `&mut`. Only such terms are spliced. -/
 partial def needsSplice : AExp → Bool
-  | .callRef _ _ _ y (.atom (.var z _)) | .borrow _ _ _ _ _ _ _ _ y (.atom (.var z _))
+  | .callRef _ _ args y k => borrowsMut args || returnsVar y k
+  | .borrow _ _ _ _ _ _ _ _ y (.atom (.var z _))
   | .take _ _ _ y _ _ (.atom (.var z _)) | .extMut _ _ _ y (.atom (.var z _))
   | .loop _ _ _ _ _ _ _ _ _ y (.atom (.var z _)) => y == z
   | .assign .. | .put .. => true
@@ -354,14 +366,15 @@ partial def needsSplice : AExp → Bool
 
 /-- `let x := a; rest`, with the statement-like terms of `a` spliced in front of `rest`. A call or
 borrow whose continuation just returns its result binds `x` directly, and assignments, `put` and
-temporary `let`s float out. `Exp.wf` makes the enclosing binders read-only inside a `let`'s bound
-term, so splicing keeps these statements at block level, with the same value. -/
+temporary `let`s float out. A call that borrows an argument with `&mut` and is followed by more,
+as in `!rest.skip c`, floats out too, and `x` is bound to the rest of `a`. `Exp.wf` makes the
+enclosing binders read-only inside a `let`'s bound term, so splicing keeps these statements at block level, with the same value. -/
 partial def splice (a : AExp) (x : Name) (s : STy) (rest : AExp) : AExp :=
   let dflt := AExp.let_ x .missing s a rest
   if !needsSplice a then dflt else
   match a with
-  | .callRef ref f args y (.atom (.var z _)) =>
-    if y == z then .callRef ref f args x rest else dflt
+  | .callRef ref f args y k =>
+    if returnsVar y k then .callRef ref f args x rest else .callRef ref f args y (splice k x s rest)
   | .extMut ref f args y (.atom (.var z _)) =>
     if y == z then .extMut ref f args x rest else dflt
   | .borrow ref ex p t r rr body u y (.atom (.var z _)) =>
@@ -1484,7 +1497,10 @@ partial def cursorPlace (ctx : Ctx) (hi : Local) (x : Name) (ref : Syntax)
   match ab? with
   | none =>
     let (b, lenA, _) ← elabAtom ctx (← `($h - $lo)) (some .usize)
-    let (b', loA, _) ← elabAtom ctx lo (some .usize)
+    -- The seeded bug `cursor-whole-from-0` starts the slice at the root's first element, which
+    -- Tests/CursorParam.lean catches.
+    let lo' ← if ← doMutant "cursor-whole-from-0" then `(0) else pure lo
+    let (b', loA, _) ← elabAtom ctx lo' (some .usize)
     return (b ++ b', .range root loA lenA ref, rt)
   | some (a, b) =>
     let (ba, ctx, a) ← sizeIdent ctx a
@@ -4743,7 +4759,9 @@ def elabHeaderBody (stx : Syntax) :
     let inner := if b[3].getKind == ``mpRefMut || b[3].getKind == ``mpRefShr then b[3][1] else b[3]
     if let some st := cursorTy? inner then
       unless b[3].getKind == ``mpRefMut do
-        throwErrorAt b[3] "a cursor parameter narrows the caller's cursor: write `&mut cursor {st}`"
+        throwErrorAt b[3] "a cursor parameter narrows the caller's cursor: write `&mut cursor {st}`, \
+          or take the slice `&{st}`, to which a caller passes `&x` for a cursor `x`, when the \
+          function only reads it"
       -- A cursor parameter `c` is the slice `c.root` under it, that slice's length and the
       -- bounds `c.lo` and `c.hi` of `c` in it.
       let t ← elabTy st

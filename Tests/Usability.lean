@@ -16,7 +16,7 @@ A predicate defined in the file with a `Prop` result and used in `requires`, `en
 `invariant` is unfolded by the automatic attempts, so it needs no `mp_auto [P]`. With
 `mp.unfoldPreds false` the same definition leaves its obligation open, which shows the test has
 teeth. A callee's contract is used when its `requires` is closed at the call, and the test shows
-that `grind` alone does not get there.
+that `grind` alone does not get there and that a seeded bug in closing the `requires` is caught.
 
 For a loop, the postcondition at the carried value is tried as the invariant, and when it is not
 inductive the message gives the shape of the proof. A goal left about an arena's cells in use
@@ -89,6 +89,26 @@ example (n : UInt64) (h : (underBudget n 1).run.fst = true) : n.toNat < 1024 := 
   fail_if_success grind [underBudget.post, UInt64.le_iff_toNat_le, UInt64.lt_iff_toNat_lt]
   mp_inst_posts [underBudget]
   grind
+
+/-! A `requires` that `simp` only rewrites is closed by `omega` after it. At the cap `k % 10`,
+`simp` turns `(k % 10).toNat ≤ 64` into `k.toNat % 10 ≤ 64`, which `omega` proves. With the
+seeded bug `premise-simp-first`, `mp_inst_posts` stops at that `simp`, and the contract it adds
+keeps its premise. -/
+
+example (n k : UInt64) (h : (underBudget n (k % 10)).run.fst = true) : n.toNat < 10240 := by
+  mp_inst_posts [underBudget]
+  have := hpost h
+  simp at this
+  omega
+
+#guard_msgs in
+set_option mp.selftest.doMutant "premise-simp-first" in
+example (n k : UInt64) (h : (underBudget n (k % 10)).run.fst = true) : n.toNat < 10240 := by
+  mp_inst_posts [underBudget]
+  fail_if_success have := hpost h
+  have := hpost (by simp; omega) h
+  simp at this
+  omega
 
 /-! ## Loop invariants
 

@@ -211,10 +211,14 @@ A parameter `(rest : &mut cursor [T; n])` takes a caller's cursor, which the cal
 narrows like its own, and the caller passes it as `&mut x` for a cursor `x` bound with `let mut`.
 The callee only narrows it, because the parameter requires `rest.lo ≤ rest.hi` and that the
 bounds lie in the slice under it, and it ensures that the final bounds lie inside the initial
-ones. A cursor parameter is read-only, and a call `x.f a` for a cursor `x` is the call
-`f (&mut x) a`. Such a call narrows the caller's cursor, so it stands as a statement or as the
-value of a `let`, and `let ok := rest.skip ' '` comes before `if !ok then …`. A function with a
-cursor parameter always has a contract, which states these bounds.
+ones. The slice under a cursor parameter is read-only, and a call `x.f a` for a cursor `x` is
+the call `f (&mut x) a`. Such a call narrows the caller's cursor before the expression around it
+is evaluated, so it may be an operand, as in `if !rest.skip ' ' then return 0`. The right operand
+of `&&` or `||` is evaluated only sometimes, so a call there is refused in a condition or in the
+value of a `let`. A function with a cursor parameter
+always has a contract, which states these bounds, and a caller's automatic attempt at its
+obligations uses them at each call. A function that only reads a cursor takes it as a slice
+parameter `&[T; n]`, to which the caller passes `&x`.
 
 A function declared with the result type `view s` returns a view of its slice or cursor parameter
 `s`, which it writes as a cursor over the slice under `s` in tail or `return` position. The
