@@ -63,13 +63,17 @@ structure UnitSec (β : Type) where
   code : Compile.Code β
 deriving Repr, DecidableEq
 
-/-- A compilation unit whose candidates are held as `β`. `opt` is the configuration of Core passes
+/-- A compilation unit whose candidates are held as `β`. `widths` are the widths of a size in bits
+of the targets the program is proved safe for, and `narrow` is the chain of `requires` that keeps
+it from the others, empty when it is proved for both. `opt` is the configuration of Core passes
 that the frontend was asked for, `externs` the extern symbols the program calls and `memBytes` the
 source program's static memory. -/
 structure UnitOf (β : Type) where
   name : String
   desc : String
   safeThm : String
+  widths : List Nat
+  narrow : String
   externs : List String
   memBytes : Nat
   opt : Opt.Config

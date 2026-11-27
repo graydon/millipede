@@ -40,6 +40,8 @@ structure Target where
   κ : CostModel
   /-- The frame sizes. -/
   φ : FrameModel
+  /-- The width of a size in bits, so the target's largest size `Word.max` is `2^wordBits - 1`. -/
+  wordBits : Nat := 64
 
 /-- The proof obligations of a target. -/
 structure Target.Laws (t : Target) : Prop where

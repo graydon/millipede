@@ -434,8 +434,25 @@ without it.
 The clause `invariant I` names a property `I : T → Prop` of the root. `init` must establish it,
 and every step may assume it and must keep it, so it holds after any number of steps. The
 command tries to prove these two facts from the contracts of `init` and `step`. When `step` has a
-precondition, the invariant must imply it, and a program without an invariant gets no `p.safe`.
-When a fact is not proved, it is left for `mp prove p.inv_init` or `mp prove p.inv_step`.
+precondition, the invariant must imply it, and without an invariant the precondition must hold
+of every root. When a fact is not proved, it is left for `mp prove p.inv_init` or
+`mp prove p.inv_step`.
+
+The proof of `p.safe` holds on every target. When it fails, the command tries it again under each
+value of the target's largest size, `Word.max = 2^32 - 1` and `Word.max = 2^64 - 1`. A program
+proved under both gets `p.safe`, and a program proved under one gets only `p.safe64` or
+`p.safe32`, which the compiler accepts only for targets with sizes of that width. This is how a
+`step` with `requires Word.max = 2^64 - 1` gets a safety proof, and the command's message names
+the chain of `requires` from `step` to the function that needs the wider size. From
+`Tests/Widths.lean`:
+
+```lean
+mp def wideStep (r : &mut WR) requires Word.max = 2 ^ 64 - 1 : Unit := do
+  r.n := big (r.n % 65537)
+  ()
+
+mp program wideProg (root : WR) init wInit step wideStep
+```
 
 When `step` has a contract about events and `init` has one or makes no call, the command states what the contracts allow and proves that the program keeps to it. It
 defines `p.initRel ω r evs e`, the contract of `init` from the empty history, and

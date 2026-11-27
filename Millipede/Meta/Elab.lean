@@ -268,10 +268,12 @@ def doMutant {m : Type → Type} [Monad m] [MonadOptions m] [MonadEnv m] [MonadE
   let v := mp.selftest.doMutant.get (← getOptions)
   if v.isEmpty then return false
   unless [`Tests.Differential.DoFuncs, `Tests.Overflow, `Tests.Sugar, `Tests.Usize,
-      `Tests.Cursor, `Tests.CursorParam, `Tests.Usability].contains (← getMainModule) do
+      `Tests.Cursor, `Tests.CursorParam, `Tests.Usability, `Tests.Widths].contains
+        (← getMainModule) do
     throwError "`mp.selftest.doMutant` seeds a bug into the translation of `mp def`: it is \
       allowed only in Tests/Differential/DoFuncs.lean, Tests/Overflow.lean, Tests/Sugar.lean, \
-      Tests/Usize.lean, Tests/Cursor.lean, Tests/CursorParam.lean and Tests/Usability.lean"
+      Tests/Usize.lean, Tests/Cursor.lean, Tests/CursorParam.lean, Tests/Usability.lean and \
+      Tests/Widths.lean"
   return v == mu
 
 /-- The ANF name of a new binder with source name `x`, which is `x` itself, or a fresh variant of

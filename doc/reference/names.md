@@ -56,6 +56,7 @@ after the function's own result. `f.safe` exists only once the obligations are p
 | `p.InvStepGoal`, `p.inv_step` | the statement that `step` keeps `I`, and its proof |
 | `p.inv` | the proof that `I` holds after any number of steps, `∀ ω n, I (p.run ω n).1` |
 | `p.safe` | the proof of `p.Safe`, which the compiler needs |
+| `p.safe64`, `p.safe32` | the proof of `Word.max = 2^64 - 1 → p.Safe`, or of `Word.max = 2^32 - 1 → p.Safe`, for a program proved safe at one width of a size only |
 | `p.initRel`, `p.stepRel` | the contracts about events of `init` and `step`, as relations of the oracle, the roots, the history, the events and whether the step exited |
 | `p.reach` | the proof that the state after any number of steps is one that `p.initRel` and `p.stepRel` allow, `∀ ω n, p.Reach (p.initRel ω) (p.stepRel ω) n (p.run ω n)` |
 | `p.events_reach` | the same for the trace, `∀ ω n, ∃ r, p.Reach … n (r, ⟨p.events ω n, p.halted ω n⟩)` |

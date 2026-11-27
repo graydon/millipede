@@ -23,7 +23,8 @@ the program cannot be compiled until it is given with `mp prove`. The tests are 
 | ``hint: the pair borrow `(a[i], a[j])` takes two cells of one array …`` | the goal `False` is left of the obligation that the two indices differ. Require `i ≠ j`, or test it before the borrow. |
 | `` `p.inv_init` was not proved automatically ``, `` `p.inv_step` was not proved automatically `` | the program's invariant is not established by `init`, or not kept by `step` |
 | `` `p.safe` is not generated: `g.safe` must be proved first `` | a function of the program has open obligations |
-| `` `p.safe` is not generated: `g` has a `requires`; give the program an `invariant` under which it holds `` | `step` has a precondition and the program has no invariant |
+| `` `p.safe` is not generated: `g` has a `requires`; give the program an `invariant` under which it holds `` | `step` has a precondition that the program cannot show without an invariant |
+| `` `p` is proved safe only for 64-bit sizes, as `p.safe64`, and is compiled only for such targets: `g` requires `Word.max = 2^64 - 1`, through `g` → `h` `` | the program's proof needs the target's largest size, and the chain of `requires` leads to the function `h` that needs it (`Tests/Widths.lean`) |
 | `` `f.safe` was proved with the contract's loop invariants `` | the invariants given for the contract also proved the obligations |
 | `mp_auto: a goal is left: …` | `mp_auto` did not close the goal. Pass lemmas, or continue by hand. |
 | `` `f.spec` is already proved `` | an `mp prove` of something the automatic attempt proved. Delete it. |
@@ -170,3 +171,5 @@ The tests are in `Tests/Driver.lean`.
 | ``refused: `p.safe` depends on [sorryAx] …`` | the proof is incomplete or has errors |
 | `unknown target 'arm65' (known: x64-linux, arm64-linux, x64-windows, arm64-macos)` | the third argument of `#mp_compile` names no target |
 | ``compile refused `p`: …`` | the compiler cannot translate a construct of the program, named in the message |
+| ``compile: the unit u is proved safe only for 64-bit sizes, and the target t has 32-bit sizes: …`` | the program has only `p.safe64`, and the message names the chain of `requires` that needs 64-bit sizes (`Tests/Widths.lean`) |
+| ``refused: `p.safe64` is not a proof of `p.Safe` at the widths of the entry`` | an entry claims widths that its proof does not cover |

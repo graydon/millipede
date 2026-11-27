@@ -24,7 +24,9 @@ The driver refuses to compile a program without a proof of its safety `p.safe`.
 `lake exe mpc` does. It is a command that can be used in any file and from `lake env lean FILE`.
 With a third argument, as in `#mp_compile p "out" "arm64-linux"`, it compiles for the target of
 that name, which may also be `"x64-windows"`, `"arm64-macos"` or `"rv64-linux"`,
-and an unknown name is refused before anything is written. Without `p.safe` it refuses and names
+and an unknown name is refused before anything is written. A program proved safe only for one
+width of a size, by `p.safe64` or `p.safe32`, is compiled only for targets of that width, and for
+another target the refusal names the chain of `requires` that narrows it. Without `p.safe` it refuses and names
 the missing theorem, and for an `mp program` also the obligations of `init` and `step` or the
 invariant goals that are open. `set_option mp.regalloc false` compiles with register allocation
 off, and `set_option mp.opt.<pass> false`, for the passes `inline`, `fold`, `dce` and `strength`,
@@ -50,9 +52,8 @@ against the signature files of the modules it calls into, and links the objects 
 `mpc --link`. It refuses a program as
 `#mp_emit` does, and the units hold the program without Core passes.
 
-`mp_entry% "name" "description" p` is the term `Entry.mk "name" "description" p p.safe "p.safe" tab`
-of `Examples.registry`, with the same refusal, where `tab` is the program's table of named
-functions. `mp program` makes the table of a program without generic parameters, and the entry
+`mp_entry% "name" "description" p` is the driver's entry of `Examples.registry` for `p`, with the
+same refusal. It holds `p.safe` and the program's table of named functions. `mp program` makes the table of a program without generic parameters, and the entry
 makes it for a program constant that has none, such as an instance of a generic `mp program`.
 
 The kernel checks the proof when the entry is built. `p.safe` must have the type `p.Safe`, and
@@ -103,25 +104,35 @@ def safeMissingWhy (p : Name) : MetaM String := do
   return s!" Missing: {", ".intercalate missing.toList} (see the messages at their definitions; \
     prove each with `mp prove`)."
 
-/-- The driver's entry for the program `p`, `Entry.mk name desc p p.safe "p.safe"`, type-checked.
-It is an error naming the missing theorem when `p.safe` is not proved. -/
+/-- The driver's entry for the program `p`, type-checked: `Entry.mk name desc p [32, 64] _ "p.safe"
+"" tab` for a program with `p.safe`, and the entry at the one width `b` of a program with only
+`p.safe32` or `p.safe64`, whose `narrow` is the chain of `requires` that narrows it. It is an
+error naming the missing theorem when none of them is proved. -/
 def mkEntry (p : Name) (name desc : String) : MetaM Expr := do
   let env ← getEnv
   let some ci := env.find? p | throwError "unknown constant `{p}`"
   unless ci.type.isConstOf ``Program do
     throwError "`{p}` is not a program (`mp program`, or a constant of type `Program`)"
-  let thm := p ++ `safe
+  let thm := [p ++ `safe, p ++ `safe64, p ++ `safe32].find? env.contains |>.getD (p ++ `safe)
   unless env.contains thm do
     throwError "refused: `{thm}` is not proved. `compile_sound` needs `{p}.Safe`, so an image of \
       `{p}` would carry no guarantee.{← safeMissingWhy p}"
+  let (widths, safe, narrow) ← if thm == p ++ `safe then
+      pure (Lean.mkConst ``Entry.allWidths, ← mkAppM ``Entry.safe_all #[Lean.mkConst thm], "")
+    else
+      let b : Nat := if thm == p ++ `safe64 then 64 else 32
+      -- The seeded bug `width-both` records both widths for a program proved at one.
+      let ws := if ← doMutant "width-both" then Lean.mkConst ``Entry.allWidths else toExpr [b]
+      pure (ws, mkAppN (Lean.mkConst ``Entry.safe_one) #[Lean.mkConst p, toExpr b, Lean.mkConst thm],
+        ← narrowOf p)
   -- The table of an `mp program`'s named functions, with which the frontend lowers each once.
   let tabTy := mkApp (mkConst ``Compile.Table) (mkConst p)
   let tab ← if env.contains (p ++ `table) then mkAppOptM ``Option.some #[tabTy, mkConst (p ++ `table)]
     else mkAppOptM ``Option.none #[tabTy]
-  let e := mkAppN (mkConst ``Entry.mk) #[toExpr name, toExpr desc, mkConst p, mkConst thm,
-    toExpr thm.toString, tab]
+  let e := mkAppN (mkConst ``Entry.mk) #[toExpr name, toExpr desc, mkConst p, widths, safe,
+    toExpr thm.toString, toExpr narrow, tab]
   try check e catch _ =>
-    throwError "refused: `{thm}` is not a proof of `{p}.Safe`"
+    throwError "refused: `{thm}` is not a proof of `{p}.Safe` at the widths of the entry"
   let bad ← Audit.rejectedAxioms thm
   unless bad.isEmpty do
     let why := if bad.contains ``sorryAx then " (`sorryAx`: an incomplete proof, or one with \

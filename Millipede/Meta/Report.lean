@@ -36,6 +36,11 @@ with the rest proved by `mp_safe` or by hand. Nothing is shown for a term withou
 obligations that the analyser left alone. For a function whose `mp def` stopped with an error it
 says `failed`.
 
+A function whose `requires` states `Word.max = 2^64 - 1` needs 64-bit sizes, and the report lists
+these functions in a line `64-bit only`. For a program it also says for which widths of a size
+`p.safe`, `p.safe64` or `p.safe32` proves it safe, with the chain of `requires` that narrows a
+program to one width.
+
 When the program, or the function, was checked under an information-flow policy, the report
 lists every endorsement that the flow derivation uses, with its labels, its reason, the theorems
 it cites, where it is declared and the functions whose bodies call the endorser, and it names the
@@ -257,6 +262,12 @@ syntax (name := mpReport) "#mp_report " ident : command
         s!"trace from the contracts of init and step: not derived (see the message at \
           `mp prove {g}.spec`)"
       else s!"trace from the contracts of init and step: waits for `mp prove {g}.spec`"
+    let widths := if env.contains (p ++ `safe) then "32 and 64 (`safe`)"
+      else if env.contains (p ++ `safe64) then "64 only (`safe64`)"
+      else if env.contains (p ++ `safe32) then "32 only (`safe32`)" else "none proved"
+    let why ← liftTermElabM (narrowOf p)
+    out := out.push s!"safe for sizes of bits: {widths}{if why.isEmpty || env.contains (p ++ `safe)
+      then "" else s!"; {why}"}"
   let fns' := fns.qsort (·.1.declName.toString < ·.1.declName.toString)
   unless fns'.isEmpty do
     out := out.push "functions (stack ≤ bytes under X64.φ / A64.φ, per target; obligations; contract)"
@@ -292,6 +303,10 @@ syntax (name := mpReport) "#mp_report " ident : command
       catch _ => pure ""
     let once := if f.nGen > 0 && !isOp then " (proved once)" else ""
     out := out.push s!"  {f.declName}: stack {stack}; obligations {safe}{once}; contract {spec}{wraps}"
+  let wide ← fns'.filterM fun (f, _) => liftCoreM (needsWidth f.declName)
+  unless wide.isEmpty do
+    out := out.push s!"64-bit only (requires `Word.max = 2^64 - 1`): \
+      {", ".intercalate (wide.toList.map (·.1.declName.toString))}"
   -- The endorsements that the flow derivation of the program, or of the function, uses.
   for d in if progs.isEmpty then fns.map (·.1.declName) else progs do
     out := out ++ (← liftTermElabM (Endorse.reportLines env d)).toArray

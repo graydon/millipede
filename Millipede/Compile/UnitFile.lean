@@ -9,7 +9,7 @@ public import Millipede.Compile.Unit
 
 `UnitFile.write u` encodes a compilation unit as bytes, and `UnitFile.read` decodes them, refusing
 with a message every input that is not the encoding of a unit. A file starts with the four bytes
-`MPU\0` and the format's version, which is 3, and holds the unit's fields in the order of their
+`MPU\0` and the format's version, which is 4, and holds the unit's fields in the order of their
 declarations with nothing after them.
 
 Every field is a sequence of bytes built from five encodings. A natural number is written in
@@ -453,18 +453,20 @@ theorem decSec_encSec (s : UnitSec (Except String Lowered)) (r : List UInt8) :
 
 /-- The fields of a unit. -/
 def encUnit (u : CompUnit) (r : List UInt8) : List UInt8 :=
-  encStr u.name (encStr u.desc (encStr u.safeThm (encList encStr u.externs
-    (encNat u.memBytes (encConfig u.opt (encList encSec u.secs r))))))
+  encStr u.name (encStr u.desc (encStr u.safeThm (encList encNat u.widths (encStr u.narrow
+    (encList encStr u.externs (encNat u.memBytes (encConfig u.opt (encList encSec u.secs r))))))))
 
 /-- Reads the fields of a unit. -/
 def decUnit : Dec CompUnit :=
   Dec.bind decStr fun name => Dec.bind decStr fun desc => Dec.bind decStr fun safeThm =>
+  Dec.bind (decList decNat) fun widths => Dec.bind decStr fun narrow =>
   Dec.bind (decList decStr) fun externs => Dec.bind decNat fun memBytes =>
   Dec.bind decConfig fun opt => Dec.bind (decList decSec) fun secs =>
-  Dec.pure { name, desc, safeThm, externs, memBytes, opt, secs }
+  Dec.pure { name, desc, safeThm, widths, narrow, externs, memBytes, opt, secs }
 
 theorem decUnit_encUnit (u : CompUnit) (r : List UInt8) : decUnit (encUnit u r) = .ok (u, r) := by
   simp [decUnit, encUnit, Dec.bind, decNat_encNat, decStr_encStr, decConfig_encConfig,
+    decList_encList _ (fun x _ r => decNat_encNat x r),
     decList_encList _ (fun x _ r => decStr_encStr x r),
     decList_encList _ (fun x _ r => decSec_encSec x r), Dec.pure]
 
@@ -472,7 +474,7 @@ theorem decUnit_encUnit (u : CompUnit) (r : List UInt8) : decUnit (encUnit u r) 
 def magic : List UInt8 := [0x4D, 0x50, 0x55, 0x00]
 
 /-- The version of the format that `write` writes and `read` reads. -/
-def version : Nat := 3
+def version : Nat := 4
 
 /-- The unit file of `u`. -/
 def write (u : CompUnit) : List UInt8 := magic ++ encNat version (encUnit u [])
@@ -959,12 +961,14 @@ theorem reads_sec : Reads decSec fSec :=
 /-- Reads the fields of a unit. -/
 def fUnit : FDec CompUnit :=
   FDec.bind fStr fun name => FDec.bind fStr fun desc => FDec.bind fStr fun safeThm =>
+  FDec.bind (fList fNat) fun widths => FDec.bind fStr fun narrow =>
   FDec.bind (fList fStr) fun externs => FDec.bind fNat fun memBytes =>
   FDec.bind fConfig fun opt => FDec.bind (fList fSec) fun secs =>
-  FDec.pure { name, desc, safeThm, externs, memBytes, opt, secs }
+  FDec.pure { name, desc, safeThm, widths, narrow, externs, memBytes, opt, secs }
 
 theorem reads_unit : Reads decUnit fUnit :=
   Reads.bind reads_str fun _ => Reads.bind reads_str fun _ => Reads.bind reads_str fun _ =>
+  Reads.bind (reads_list reads_nat) fun _ => Reads.bind reads_str fun _ =>
   Reads.bind (reads_list reads_str) fun _ => Reads.bind reads_nat fun _ =>
   Reads.bind reads_config fun _ => Reads.bind (reads_list reads_sec) fun _ => Reads.pure _
 

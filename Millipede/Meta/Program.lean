@@ -26,8 +26,16 @@ the following declarations.
   user proof once `f.safe` and `g.safe` are proved. The reactor induction is
   `Program.safe_of_inv`, written once.
 
-Without `invariant`, `p.safe` is derived the same way with the invariant `True`, so `step` must
-have no `requires`. The obligations are described in doc/design/obligations.md.
+Without `invariant`, `p.safe` is derived the same way with the invariant `True`, so the
+`requires` of `step` must hold of every root.
+
+`p.safe` holds on every target. When its proof fails, it is tried again under each value of the
+target's largest size `Word.max`, as the hypothesis `Word.max = 2^32 - 1` or `Word.max = 2^64 - 1`.
+When both succeed `p.safe` is their combination by `Word.max_cases`, and when one succeeds the
+program gets only `p.safe32` or `p.safe64`, say `p.safe64 : Word.max = 2^64 - 1 → p.Safe`, and
+the driver compiles it only for targets of that width. This is how a `step` or `init` with
+`requires Word.max = 2^64 - 1` gets a safety theorem. The obligations are described in
+doc/design/obligations.md.
 -/
 
 namespace Millipede.Meta
@@ -89,6 +97,44 @@ def invTac (f : FnInfo) (step : Bool) (g : Expr) : TermElabM Syntax := do
     by $vc:tactic⟩))
   else `(tactic| (intros; $vc:tactic))
 
+/-- Whether `f`'s `requires` has a conjunct `Word.max = n`, which `requires Word.max = 2^64 - 1`
+states for a function that needs 64-bit sizes. -/
+def needsWidth (f : Name) : CoreM Bool := do
+  let some v := ((← getEnv).find? (f ++ `SafeGoal)).bind (·.value?) | return false
+  return (v.find? fun x => x.isAppOfArity ``Eq 3 && x.appFn!.appArg!.isConstOf ``Word.max).isSome
+
+/-- The chain of calls from `f` down to the function whose own obligations need the `requires
+Word.max = …` that `f` states, each function in it stating the same, or `[]` when `f` does not
+state it. -/
+partial def widthChain (f : Name) (seen : List Name := []) : CoreM (List Name) := do
+  unless ← needsWidth f do return []
+  for c in ← calleesOf f do
+    if seen.contains c then continue
+    let rest ← widthChain c (f :: seen)
+    unless rest.isEmpty do return f :: rest
+  return [f]
+
+/-- The chain of `requires` that keeps a program with `init` `fi` and `step` `fs` from targets
+whose sizes are narrower, for messages and the unit file, or `""`. -/
+def widthWhy (fi fs : Name) : CoreM String := do
+  for f in [fs, fi] do
+    -- The bodies of the functions in the chain are private, so they are read without exporting.
+    let ch ← withoutExporting (widthChain f)
+    unless ch.isEmpty do
+      let names := ch.map fun n => s!"`{n}`"
+      return s!"{names.head!} requires `Word.max = 2^64 - 1`" ++
+        (if ch.length > 1 then s!", through {" → ".intercalate names}" else "")
+  return ""
+
+/-- The chain of `requires` that narrows the program `p` to one width, from its `init` and
+`step`, or `""`. -/
+def narrowOf (p : Name) : MetaM String := do
+  let some (.defnInfo pv) := (← getEnv).find? p | return ""
+  let #[_, initE, stepE] := pv.value.getAppArgs | return ""
+  let some fi ← try some <$> fnOfExp initE catch _ => pure none | return ""
+  let some fs ← try some <$> fnOfExp stepE catch _ => pure none | return ""
+  widthWhy fi.declName fs.declName
+
 /-- Whether `step`'s `requires` is `True`. -/
 def stepReqTrivial (fs : FnInfo) : CoreM Bool := do
   let some v := ((← getEnv).find? (fs.declName ++ `req)).bind (·.value?) | return true
@@ -112,10 +158,7 @@ def deriveProgram (declName : Name) : TermElabM Unit := do
     logInfo m!"`{short}.safe` is not generated: {" and ".intercalate missing} must be proved \
       first"
     return
-  if !hasInv && !(← stepReqTrivial fs) then
-    logInfo m!"`{short}.safe` is not generated: `{fs.declName}` has a `requires`; give the \
-      program an `invariant` under which it holds"
-    return
+  let stepReqT ← stepReqTrivial fs
   let PE := mkAppN (mkConst declName) gvs
   let P := mkCIdent declName
   let PS ← exprToSyntax PE
@@ -128,9 +171,16 @@ def deriveProgram (declName : Name) : TermElabM Unit := do
     Millipede.RArgs.writeBack, Millipede.Place.get, Millipede.Place.set, Millipede.Atom.denote,
     Millipede.Env.get_here, Millipede.Env.get_there, Millipede.Env.set_here,
     $(mkCIdent (fi.declName ++ `exp_denote)):ident, $(mkCIdent (fs.declName ++ `exp_denote)):ident])
+  -- A `requires` of `init` or `step` that the width hypothesis `hw` gives, when there is one.
+  let reqIds ← ([fi, fs].filter (·.isRef)).toArray.flatMapM fun f => do
+    return #[← `(Lean.Parser.Tactic.simpLemma| $(mkCIdent (f.declName ++ `req)):ident),
+      ← `(Lean.Parser.Tactic.simpLemma| $(mkCIdent (f.declName ++ `fnRef)):ident)]
+  let disch ← `(tactic| (first | exact trivial | exact hw | simp [$reqIds,*, hw]))
   let initSafe ← if fi.isRef then
-      `(tactic| (refine Millipede.FnRef.safe_call $fiR $fiS _ _ ω _ _ ?_ ?_ ?_ <;> exact trivial))
-    else `(tactic| exact $fiS0 ω Millipede.World.init)
+      `(tactic| (refine Millipede.FnRef.safe_call $fiR $fiS _ _ ω _ _ ?_ ?_ ?_ <;> $disch:tactic))
+    else `(tactic| first
+      | exact ($fiS0 ω Millipede.World.init)
+      | exact ($fiS0 ω Millipede.World.init (by $disch:tactic)))
   let ii ← if hasInv then exprToSyntax (mkAppN (mkConst (declName ++ `inv_init)) gvs)
     else `(trivial)
   let si ← if hasInv then exprToSyntax (mkAppN (mkConst (declName ++ `inv_step)) gvs)
@@ -138,7 +188,7 @@ def deriveProgram (declName : Name) : TermElabM Unit := do
   let initInv ← if !hasInv then `(tactic| trivial)
     else if fi.isPure then `(tactic| ($unf:tactic; have hh := Millipede.Spec.run_of_triple $ii trivial; exact hh))
     else `(tactic| ($unf:tactic; have hh := Millipede.Spec.runM_of_triple ($ii ω) trivial Millipede.World.init; exact hh))
-  let stepReq ← if !hasInv then `(tactic| exact trivial)
+  let stepReq ← if !hasInv then `(tactic| $disch:tactic)
     else if fs.isPure then `(tactic| exact ($si r).1 h) else `(tactic| exact ($si ω r).1 h)
   let stepInv ← if !hasInv then `(tactic| trivial)
     else if fs.isPure then `(tactic| ($unf:tactic; have hh := Millipede.Spec.run_of_triple ($si r).2 h; exact hh))
@@ -158,16 +208,47 @@ def deriveProgram (declName : Name) : TermElabM Unit := do
     ← withLocalDeclD `ω (mkConst ``Oracle) fun ω => withLocalDeclD `n (mkConst ``Nat) fun n => do
       mkForallFVars #[ω, n] (mkApp Iv (← mkAppM ``Prod.fst #[mkApp3 (mkConst ``Program.run)
         PE ω n]))]
-  match ← tryProve goal tac with
-  | none => logInfo m!"could not derive `{short}.safe` automatically"
-  | some p =>
-    addThm (declName ++ `safe) (goal.getArg! 0) (← mkAppM ``And.left #[p])
-    addDocStringCore (declName ++ `safe) "The program's obligations hold on every run."
-    if hasInv then
-      let invTy := goal.getArg! 1
-      addThm (declName ++ `inv) invTy (← mkAppM ``And.right #[p])
-      addDocStringCore (declName ++ `inv) "The root invariant holds after `init` and every step, \
-        on every run."
+  -- The proof without knowing `Word.max`, and failing that, under each of its values.
+  let p? ← if hasInv || stepReqT then tryProve goal tac else pure none
+  let some p ← (if p?.isSome then pure p? else do
+      let hyp (b : Nat) : TermElabM Expr := do
+        let e ← elabTermEnsuringType (← `(Millipede.Word.max = 2 ^ $(quote b) - 1)) (mkSort .zero)
+        synthesizeSyntheticMVarsNoPostponing
+        instantiateMVars e
+      let under (b : Nat) : TermElabM (Option Expr) := do
+        tryProve (← mkArrow (← hyp b) goal) (← `(tactic| (intro hw; $tac:tactic)))
+      match ← under 32, ← under 64 with
+      | some p32, some p64 =>
+        -- Both widths: the cases of `Word.max_cases`.
+        some <$> mkAppOptM ``Or.elim #[← hyp 32, ← hyp 64, goal, mkConst ``Word.max_cases, p32,
+          p64]
+      | p32?, p64? =>
+        for (b, p?) in [(32, p32?), (64, p64?)] do
+          let some p := p? | continue
+          let nm := declName ++ (if b == 32 then `safe32 else `safe64)
+          let ty ← mkArrow (← hyp b) (goal.getArg! 0)
+          let prf ← withLocalDeclD `hw (← hyp b) fun hw => do
+            mkLambdaFVars #[hw] (← mkAppM ``And.left #[mkApp p hw])
+          addThm nm ty prf
+          addDocStringCore nm s!"The program's obligations hold on every run on a target with \
+            {b}-bit sizes."
+          let why ← widthWhy fi.declName fs.declName
+          logInfo m!"`{short}` is proved safe only for {b}-bit sizes, as `{nm}`, and is compiled \
+            only for such targets{if why.isEmpty then "" else s!": {why}"}"
+        pure none)
+    | do
+      if !(← getEnv).contains (declName ++ `safe64) && !(← getEnv).contains (declName ++ `safe32) then
+        if !hasInv && !stepReqT then
+          logInfo m!"`{short}.safe` is not generated: `{fs.declName}` has a `requires`; give the \
+            program an `invariant` under which it holds"
+        else logInfo m!"could not derive `{short}.safe` automatically"
+  addThm (declName ++ `safe) (goal.getArg! 0) (← mkAppM ``And.left #[p])
+  addDocStringCore (declName ++ `safe) "The program's obligations hold on every run."
+  if hasInv then
+    let invTy := goal.getArg! 1
+    addThm (declName ++ `inv) invTy (← mkAppM ``And.right #[p])
+    addDocStringCore (declName ++ `inv) "The root invariant holds after `init` and every step, \
+      on every run."
 
 /-- The relation of an event contract `E` of `f`, as a function of its parameters `ω x…`:
 `fun ω x… r h evs e => E`, and its `requires` `R`, `fun ω x… => R`, or `none` for `True`. `none`

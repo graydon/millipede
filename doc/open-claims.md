@@ -60,9 +60,13 @@ Surface and tooling:
 - A proof does not know that a size parameter or a size field is at most `Word.max`, because a
   size is a 64-bit word in Lean. A function whose result grows with a size parameter bounds it in
   its `requires`, as `mid` in Tests/Usize.lean does with `hi ≤ Word.max`.
-- `mp program` proves the program's safety once, for the opaque `Word.max`. It does not prove it
-  once per value of `Word.max` or record the proved widths in the unit file, so a function that
-  `requires Word.max = 2^64 - 1` cannot be called from a program.
+- A program with an `invariant` is proved safe for one width only when its invariant goals hold
+  without the width, because `p.inv_init` and `p.inv_step` are stated without a hypothesis about
+  `Word.max`. So a `step` with `requires Word.max = 2^64 - 1` gets `p.safe64` only in a program
+  without an invariant (Millipede/Meta/Program.lean, Tests/Widths.lean).
+- A module unit of `#mp_emit_modules` does not record the widths of its program, so `mpc --module`
+  does not refuse a program proved safe for 64-bit sizes alone; the unit file of `#mp_emit` does
+  (Millipede/Top/Modules.lean, Millipede/Object/Module.lean).
 - `a == b` on two enum variables runs the `match` on `a` before one test of `b`. One comparison of
   the two tags needs a charge that depends on the tags, because Flat's ticks are fixed when the
   program is compiled and must equal Core's steps. A value of 2 bytes, such as `Cls` in

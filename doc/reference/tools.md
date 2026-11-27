@@ -53,6 +53,9 @@ its stack bound on each target and how its obligations and contract were establi
 is one of `none`, for a function with nothing to prove, `automatic`, `mp_auto`, `by hand` or
 `open`. A generic function is marked as proved once. The report also notes how many
 times wrapping arithmetic flows into an index or a slice bound, and what the analyser certified.
+A line after the figures says for which widths of a size the program is proved safe, and for a
+program proved at one width it names the chain of `requires` that needs the wider size. A line
+`64-bit only` lists the functions whose `requires` states `Word.max = 2^64 - 1`.
 When `step` has a contract about events, a line after the figures names the trace theorem
 `p.events_reach`, or says that it waits for `mp prove` of the step's contract.
 
@@ -75,7 +78,9 @@ in `.ledger.txt`. A third argument names the target, `"x64-linux"`, `"arm64-linu
 writes a PE32+ console image and the macOS target a Mach-O executable with an ad-hoc signature.
 
 The command refuses a program whose `p.safe` is not proved, and its message names what is
-missing. It also refuses a `p.safe` that depends on `sorryAx` or on an axiom of the user, which
+missing. A program proved safe only for 64-bit sizes, by `p.safe64`, is compiled only for a target
+whose sizes have 64 bits, and the unit file records the widths, so `mpc` refuses it for another
+target with the chain of `requires` that needs the wider size. It also refuses a `p.safe` that depends on `sorryAx` or on an axiom of the user, which
 `#audit` would reject. The compiler itself may refuse a program it cannot translate, with a
 message that names the construct. From `Tests/Tutorial.lean`:
 

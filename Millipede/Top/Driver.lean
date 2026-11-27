@@ -24,20 +24,39 @@ the backend on an entry's unit gives the bytes of `compileRun`.
 namespace Millipede
 
 /-- A program that the driver may compile, with the proof of `prog.Safe` that `compile_sound`
-needs as its premise. -/
+needs as its premise, on a target whose largest size `Word.max` is `2^b - 1` for one of the
+entry's widths `b`. -/
 structure Entry where
   /-- the name of the image, used by the ledger and by `mpc NAME` for a unit of the registry -/
   name : String
   /-- one line for the ledger -/
   desc : String
   prog : Program
-  /-- every obligation of every step holds, for every oracle -/
-  safe : prog.Safe
+  /-- the widths of a size in bits of the targets that `safe` covers, 32 and 64 for a program
+  proved safe without knowing the target's largest size -/
+  widths : List Nat
+  /-- every obligation of every step holds, for every oracle, on a target of one of `widths` -/
+  safe : ∀ b ∈ widths, Word.max = 2 ^ b - 1 → prog.Safe
   /-- the name of the theorem that `safe` cites, which the ledger shows -/
   safeThm : String
+  /-- the chain of `requires` from the program's `init` or `step` to the function that needs a
+  wider size, empty when `widths` holds both widths -/
+  narrow : String
   /-- the table of the program's named functions, with which the frontend lowers each of them
   once; without it, a callee is lowered at each of its call sites and the copies are hoisted -/
   tab : Option (Compile.Table prog) := none
+
+/-- The widths of a program proved safe for every target, which `Word.max_cases` covers. -/
+def Entry.allWidths : List Nat := [32, 64]
+
+/-- A program proved safe without knowing `Word.max` is safe at both widths. -/
+theorem Entry.safe_all {p : Program} (h : p.Safe) : ∀ b ∈ Entry.allWidths, Word.max = 2 ^ b - 1 →
+    p.Safe := fun _ _ _ => h
+
+/-- A program proved safe for the targets of one width `b` is safe at the widths `[b]`. -/
+theorem Entry.safe_one {p : Program} {b : Nat} (h : Word.max = 2 ^ b - 1 → p.Safe) :
+    ∀ c ∈ [b], Word.max = 2 ^ c - 1 → p.Safe := by
+  intro c hc; rw [List.mem_singleton.mp hc]; exact h
 
 /-- A program whose `init` is safe and whose `step` is safe from every root and world is `Safe`.
 This serves programs without an invariant, such as `Examples.sum`. -/
@@ -95,6 +114,8 @@ def Entry.unitOf (e : Entry) (o : Compile.Options) (ts : List Target) :
   name := e.name
   desc := e.desc
   safeThm := e.safeThm
+  widths := e.widths
+  narrow := e.narrow
   externs := e.externs
   memBytes := e.memBytes
   opt := o.opt
@@ -113,11 +134,20 @@ def UnitOf.codeFor {β : Type} (u : UnitOf β) (s : UnitSec β) (o : Compile.Opt
   else ⟨s.code.cands.dropWhile fun x => !(x.1.on == o.opt.on && x.1.rounds == o.opt.rounds),
     s.code.wrap⟩
 
+/-- The refusal of a unit whose program is not proved safe at the width of target `t`, naming
+the chain of `requires` that narrows it. -/
+def UnitOf.widthMsg {β : Type} (u : UnitOf β) (t : Target) : String :=
+  s!"compile: the unit {u.name} is proved safe only for {" and ".intercalate (u.widths.map
+    (s!"{·}-bit"))} sizes, and the target {t.name} has {t.wordBits}-bit sizes" ++
+    (if u.narrow.isEmpty then "" else s!": {u.narrow}")
+
 /-- The backend on unit `u` for target `t` under options `o`, which returns the image and the
-configuration of Core passes of the candidate it compiled. It refuses a target the unit has no
-section for and passes the unit has no candidate for. -/
+configuration of Core passes of the candidate it compiled. It refuses a target whose width of a
+size is not one of the unit's widths, a target the unit has no section for and passes the unit
+has no candidate for. -/
 def UnitOf.compile {β : Type} (get : β → Except String Compile.Lowered) (o : Compile.Options)
     (t : Target) (u : UnitOf β) : Except String (ByteArray × Opt.Config) :=
+  if t.wordBits ∉ u.widths then .error (u.widthMsg t) else
   match u.sec? t.name with
   | none => .error s!"compile: the unit {u.name} holds no program for the target {t.name}"
   | some s =>
@@ -127,12 +157,15 @@ def UnitOf.compile {β : Type} (get : β → Except String Compile.Lowered) (o :
     else Compile.back o t get c
 
 /-- The unit of an entry for one target, compiled by the backend, gives the bytes of `compileRun`,
-so a unit file made by the frontend and compiled by the backend gives the bytes of `compile`. -/
-theorem Entry.unitOf_compile (e : Entry) (o : Compile.Options) (t : Target) :
+so a unit file made by the frontend and compiled by the backend gives the bytes of `compile`,
+for a target of one of the entry's widths. -/
+theorem Entry.unitOf_compile (e : Entry) (o : Compile.Options) (t : Target)
+    (hw : t.wordBits ∈ e.widths) :
     (e.unitOf o [t]).force.compile id o t = compileRun o e.prog t := by
   have hne : (Compile.front o e.prog t).cands.isEmpty = false := by
     unfold Compile.front; split <;> rfl
-  simp only [Entry.front_eq, UnitOf.compile, UnitOf.force, Entry.unitOf, UnitOf.sec?, UnitOf.codeFor,
+  simp only [Entry.front_eq, UnitOf.compile, UnitOf.force, Entry.unitOf, hw, not_true_eq_false,
+    ite_false, UnitOf.sec?, UnitOf.codeFor,
     List.map_cons, List.map_nil, List.find?_cons, beq_self_eq_true,
     Bool.and_self, ite_true]
   simp only [Compile.Code.force, List.isEmpty_map, hne, Bool.false_eq_true, ite_false]
@@ -159,7 +192,10 @@ def UnitOf.emit {β : Type} (get : β → Except String Compile.Lowered) (u : Un
       { user := { read := true, write := true, execution := true },
         group := { read := true, execution := true },
         other := { read := true, execution := true } }
-    IO.FS.writeFile (out ++ ".ledger.txt") (ledgerOf u.name u.desc (u.facts s) b.size u.safeThm t o opt
+    -- A theorem for one width is cited at the target's largest size.
+    let thm := if u.widths.length < 2 then s!"{u.safeThm} (Word.max = 2^{t.wordBits} - 1)"
+      else u.safeThm
+    IO.FS.writeFile (out ++ ".ledger.txt") (ledgerOf u.name u.desc (u.facts s) b.size thm t o opt
       (imageStack t b))
     return .ok b.size
 

@@ -144,3 +144,4 @@ public import Tests.Cursor
 public import Tests.CursorParam
 public import Tests.CostSum
 public import Tests.HttpdAmplify
+public import Tests.Widths
