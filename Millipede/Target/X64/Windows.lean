@@ -4,6 +4,7 @@ public import Millipede.Target.X64.Select
 public import Millipede.Object.Pe.Load
 public import Millipede.Object.Pe.Write
 public import Millipede.Object.Link
+public import Millipede.Object.LoadExt
 
 @[expose] public section
 
@@ -153,16 +154,6 @@ routine's 19 instructions up to the call of `ExitProcess`, and the 11 instructio
 code up to and including the system call. -/
 def exitSteps : Nat := 31
 
-/-- The Windows platform of the x64 selector, with the routine of settings `rt`: a system call is
-`call mp_win_sys`, the start function and the routine are added after the selected functions, and
-`mp_win_end` after `mp_mem`. -/
-def plat (rt : Rt := {}) : Plat where
-  trap := .call (.sym sysSym)
-  sysSteps := sysSteps
-  exitSteps := exitSteps
-  extraFns ms := [startFn ms, sysFn rt]
-  extraBss := [(endSym, endSize)]
-
 /-- A program selected on `plat` with the start function, which `plat` adds first of its two
 functions, as the entry function, so that its object exports `mp_win_start`. -/
 def startMain (A : Asm.Prog arch) : Asm.Prog arch := { A with main := A.funs.length - 2 }
@@ -175,7 +166,7 @@ def startMain (A : Asm.Prog arch) : Asm.Prog arch := { A with main := A.funs.len
 def windows : Abi isa := { linux with stackTop := 0x7ffffffe0000 }
 
 /-- The address of the page of model code that stands for `kernel32.dll`. -/
-def k32Base : UInt64 := 0x7ff800000000
+def k32Base : UInt64 := 0x100000000
 
 /-- The encoded length of a list of instructions. -/
 def len (is : List Instr) : Nat := (is.flatMap encode).length
@@ -248,6 +239,40 @@ def k32Resolve (dll f : List UInt8) : Option UInt64 :=
     | some (_, k) => some (k32Addr k)
     | none => none
   else none
+
+/-- The address of the import section that the routine computes from the address `D` of
+`mp_win_end`: `D + endSize` rounded up to a page. -/
+def idataAt (D : UInt64) : UInt64 := (D + UInt64.ofNat (endSize + 4095)) &&& 0xFFFFFFFFFFFFF000
+
+/-- The offset of the import address table in the import section. -/
+def iatOff : Nat := Pe.iatOff Pe.Config.win64.funcs.length
+
+/-- The bytes of the import address table after loading: the addresses of the model functions. -/
+def iatBytes : List UInt8 :=
+  [k32Addr 0, k32Addr 1, k32Addr 2, k32Addr 3].flatMap fun a => natBytes 8 a.toNat
+
+/-- What the routine relies on in memory: the model code at `k32Base`, executable and fixed, and
+the import address table, in the import section on the page after `mp_win_end`, holding the
+model functions' addresses and fixed. -/
+def Sys (σ : String → Option UInt64) (m : Memory) : Prop :=
+  (m.CodeAt k32Base k32Page.bytes ∧ Load.Fixed m k32Base k32Page.bytes) ∧
+    ∀ D, σ endSym = some D → Load.Fixed m (idataAt D + UInt64.ofNat iatOff) iatBytes
+
+theorem Sys.frame {σ : String → Option UInt64} {m m' : Memory} (h : Sys σ m)
+    (hF : Memory.Frame m m') : Sys σ m' :=
+  ⟨⟨Load.codeAt_frame h.1.2 h.1.1 hF, h.1.2.frame hF⟩, fun D hD => (h.2 D hD).frame hF⟩
+
+/-- The Windows platform of the x64 selector, with the routine of settings `rt`: a system call is
+`call mp_win_sys`, the start function and the routine are added after the selected functions, and
+`mp_win_end` after `mp_mem`. -/
+def plat (rt : Rt := {}) : Plat where
+  trap := .call (.sym sysSym)
+  sysSteps := sysSteps
+  exitSteps := exitSteps
+  extraFns ms := [startFn ms, sysFn rt]
+  extraBss := [(endSym, endSize)]
+  sys := Sys
+  sys_frame _ _ _ h hF := h.frame hF
 
 /-- The address where the start sequence at the entry of `img` jumps to, or `none` when the bytes
 at the entry are not the start sequence followed by `jmp rel32`. -/

@@ -313,6 +313,12 @@ theorem nextAddr_ge : ∀ (cur : Nat) (sgs : List Segment), contig cur sgs = tru
     simp only [nextAddr]; omega
 
 
+/-- The page after segments that end with `s` is the page after `s`. -/
+theorem nextAddr_snoc : ∀ (cur : Nat) (l : List Segment) (s : Segment),
+    nextAddr cur (l ++ [s]) = alignUp (s.vaddr.toNat + s.memSize) SA
+  | _, [], _ => rfl
+  | _, _ :: l, s => nextAddr_snoc _ l s
+
 /-! ### The round trip -/
 
 /-- How `parse` succeeds, step by step. -/

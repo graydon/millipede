@@ -219,6 +219,7 @@ public import Millipede.Format.Cost
 public import Millipede.Format.Serve
 public import Millipede.Format.ServeCode
 public import Millipede.Target.X64.Windows
+public import Millipede.Target.X64.WinInit
 public import Millipede.Target.A64.MacOS
 public import Millipede.Top.Platforms
 public import Millipede.Core.CostContract
@@ -245,6 +246,7 @@ public import Millipede.Object.ModuleNames
 public import Millipede.Object.ModuleSelect
 public import Millipede.Object.ModuleAsm
 public import Millipede.Object.ModuleInit
+public import Millipede.Object.LoadExt
 public import Millipede.Object.ModuleLink
 public import Millipede.Object.Prune
 public import Millipede.Meta.SiteName

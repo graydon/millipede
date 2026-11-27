@@ -4,6 +4,7 @@ public import Millipede.Target.A64.MacLib
 public import Millipede.RegAlloc.A64RegSound
 public import Millipede.Object.MachO.Laws
 public import Millipede.Object.ModuleInit
+public import Millipede.Object.LoadExt
 
 @[expose] public section
 
@@ -21,175 +22,8 @@ branches to `main`.
 
 namespace Millipede.A64.MacLib
 
-/-! ## Memories that agree on the mapped addresses of the first -/
+open Load
 
-/-- Some access to a page with permissions `pm` is allowed. -/
-def Mapped (pm : Perm) : Prop := pm.r = true ∨ pm.w = true ∨ pm.x = true
-
-/-- `m'` agrees with `m` in permissions and bytes at every address that `m` maps. -/
-def Ext (m m' : Memory) : Prop :=
-  ∀ a, Mapped (m.permAt a) → m'.permAt a = m.permAt a ∧ m'.bytes a = m.bytes a
-
-namespace Ext
-
-variable {m m' : Memory}
-
-theorem readable (h : Ext m m') {a : UInt64} (hr : m.readable a = true) :
-    m'.permAt a = m.permAt a ∧ m'.bytes a = m.bytes a := h a (Or.inl hr)
-
-theorem executable (h : Ext m m') {a : UInt64} (hr : m.executable a = true) :
-    m'.permAt a = m.permAt a ∧ m'.bytes a = m.bytes a := h a (Or.inr (Or.inr hr))
-
-theorem codeAt (h : Ext m m') : ∀ (bs : List UInt8) (a : UInt64), m.CodeAt a bs → m'.CodeAt a bs
-  | [], _, _ => trivial
-  | _ :: bs, a, ⟨hx, hb, hr⟩ => by
-    obtain ⟨hp, hb'⟩ := h.executable hx
-    exact ⟨by simp only [Memory.executable, hp]; exact hx, hb'.trans hb, h.codeAt bs (a + 1) hr⟩
-
-theorem read (h : Ext m m') : ∀ (n : Nat) (a : UInt64) (bs : List UInt8),
-    m.read a n = some bs → m'.read a n = some bs := by
-  intro n a bs hr
-  have hrd := Memory.read_readable n m a bs hr
-  rw [Sel.read_eq m n a hrd] at hr
-  rw [Sel.read_eq m' n a fun i hi => by
-    simp only [Memory.readable, (h.readable (hrd i hi)).1]; exact hrd i hi, hr.symm]
-  exact congrArg some (Sel.bytesFrom_congr m m' n a fun i hi => (h.readable (hrd i hi)).2)
-
-theorem loaded {A : Asm.Arch} {P : Asm.Prog A} {σ : String → Option UInt64} (h : Ext m m')
-    (hL : P.Loaded σ m) : P.Loaded σ m' := by
-  refine ⟨fun f hf => ?_, fun d hd => ?_⟩
-  · obtain ⟨a, bs, h1, h2, h3⟩ := hL.1 f hf
-    exact ⟨a, bs, h1, h2, h.codeAt bs a h3⟩
-  · obtain ⟨a, h1, h2, h3⟩ := hL.2 d hd
-    refine ⟨a, h1, h.read _ a _ h2, fun i hi => ?_⟩
-    have hr := Memory.read_readable _ m a _ h2 i hi
-    simp only [Memory.writable, (h.readable hr).1]; exact h3 i hi
-
-theorem bssAt {A : Asm.Arch} {P : Asm.Prog A} {σ : String → Option UInt64} (h : Ext m m')
-    (hB : P.BssAt σ m) : P.BssAt σ m' := fun b hb => by
-  obtain ⟨a, h1, h2⟩ := hB b hb
-  refine ⟨a, h1, fun i hi => ?_⟩
-  obtain ⟨r, w, z⟩ := h2 i hi
-  obtain ⟨hp, hb'⟩ := h.readable r
-  simp only [Memory.readable, Memory.writable, hp, hb']
-  exact ⟨r, w, z⟩
-
-theorem region (h : Ext m m') {lo N : Nat} (hR : Sel.Region m lo N) : Sel.Region m' lo N :=
-  ⟨fun i hi => by
-    obtain ⟨r, w⟩ := hR.rw i hi
-    simp only [Memory.readable, Memory.writable, (h.readable r).1]
-    exact ⟨r, w⟩, hR.top⟩
-
-theorem word (h : Ext m m') {lo N : Nat} (hR : Sel.Region m lo N) {k : Nat} (hk : k < N) :
-    Sel.word m' lo k = Sel.word m lo k := by
-  unfold Sel.word
-  congr 1
-  refine Sel.bytesFrom_congr m m' 8 _ fun i hi => (h.readable ?_).2
-  rw [Sel.wa_add, Nat.add_assoc]
-  exact (hR.rw (8 * k + i) (by omega)).1
-
-end Ext
-
-/-! ## The segments that the loader adds -/
-
-namespace Seg
-
-theorem covers_of_contains {pb : Nat} {sg : Segment} {a : UInt64} (h : sg.contains a = true) :
-    sg.coversPage pb (a.toNat / 2 ^ pb) = true := by
-  simp only [Segment.contains, Bool.and_eq_true, decide_eq_true_eq] at h
-  have h1 : sg.vaddr.toNat / 2 ^ pb ≤ a.toNat / 2 ^ pb := Nat.div_le_div_right h.1
-  have h2 : a.toNat / 2 ^ pb ≤ (sg.vaddr.toNat + sg.memSize - 1) / 2 ^ pb :=
-    Nat.div_le_div_right (by omega)
-  simp [Segment.coversPage, Segment.firstPage, Segment.lastPage, h1, h2]
-  omega
-
-/-- Segments after those that contain `a` do not change its byte. -/
-theorem segByte_tail {a : UInt64} {r : List Segment} (hr : ∀ sg ∈ r, sg.contains a = false) :
-    ∀ l : List Segment, Image.segByte (l ++ r) a = Image.segByte l a
-  | [] => by
-    induction r with
-    | nil => rfl
-    | cons sg r ih =>
-      simp only [List.nil_append, Image.segByte, hr sg List.mem_cons_self, Bool.false_eq_true,
-        ite_false]
-      exact ih fun s hs => hr s (List.mem_cons_of_mem _ hs)
-  | sg :: l => by simp only [List.cons_append, Image.segByte, segByte_tail hr l]
-
-/-- Segments after those that touch page `p` do not change its permissions. -/
-theorem segPerm_tail {pb p : Nat} {r : List Segment} (hr : ∀ sg ∈ r, sg.coversPage pb p = false) :
-    ∀ l : List Segment, Image.segPerm pb (l ++ r) p = Image.segPerm pb l p
-  | [] => by
-    induction r with
-    | nil => rfl
-    | cons sg r ih =>
-      simp only [List.nil_append, Image.segPerm, hr sg List.mem_cons_self, Bool.false_eq_true,
-        ite_false]
-      exact ih fun s hs => hr s (List.mem_cons_of_mem _ hs)
-  | sg :: l => by simp only [List.cons_append, Image.segPerm, segPerm_tail hr l]
-
-/-- Segments before `r` that do not contain `a` do not change its byte. -/
-theorem segByte_head {a : UInt64} (r : List Segment) :
-    ∀ l : List Segment, (∀ sg ∈ l, sg.contains a = false) →
-      Image.segByte (l ++ r) a = Image.segByte r a
-  | [], _ => rfl
-  | sg :: l, hl => by
-    simp only [List.cons_append, Image.segByte, hl sg List.mem_cons_self, Bool.false_eq_true,
-      ite_false]
-    exact segByte_head r l fun s hs => hl s (List.mem_cons_of_mem _ hs)
-
-/-- Segments before `r` that do not touch page `p` do not change its permissions. -/
-theorem segPerm_head {pb p : Nat} (r : List Segment) :
-    ∀ l : List Segment, (∀ sg ∈ l, sg.coversPage pb p = false) →
-      Image.segPerm pb (l ++ r) p = Image.segPerm pb r p
-  | [], _ => rfl
-  | sg :: l, hl => by
-    simp only [List.cons_append, Image.segPerm, hl sg List.mem_cons_self, Bool.false_eq_true,
-      ite_false]
-    exact segPerm_head r l fun s hs => hl s (List.mem_cons_of_mem _ hs)
-
-end Seg
-
-/-- Adding segments that touch no page the image maps, neither one of its segments nor a stack
-page, gives a memory that agrees with the image's on every address the image maps. -/
-theorem ext_withSystem {img : Image} {sys : List Segment} {e : UInt64} {pb : Nat} {st : UInt64}
-    (h : ∀ sg ∈ sys, ∀ p, sg.coversPage pb p = true → img.pagePerm pb st p = Perm.none) :
-    Ext (img.mem pb st) ((img.withSystem sys e).mem pb st) := by
-  intro a hm
-  have hp : ∀ sg ∈ sys, sg.coversPage pb (a.toNat / 2 ^ pb) = false := fun sg hs => by
-    cases hc : sg.coversPage pb (a.toNat / 2 ^ pb) with
-    | false => rfl
-    | true =>
-      have := h sg hs _ hc
-      simp only [Memory.permAt, Memory.page, Image.mem, this, Mapped, Perm.none] at hm
-      simp at hm
-  have hc : ∀ sg ∈ sys, sg.contains a = false := fun sg hs => by
-    cases hc : sg.contains a with
-    | false => rfl
-    | true => have := hp sg hs; rw [Seg.covers_of_contains hc] at this; cases this
-  refine ⟨?_, ?_⟩
-  · show Image.pagePerm pb st (img.withSystem sys e) (a.toNat / 2 ^ pb) =
-      Image.pagePerm pb st img (a.toNat / 2 ^ pb)
-    simp only [Image.pagePerm, Image.withSystem, Seg.segPerm_tail hp]
-    rfl
-  · show Image.segByte (img.segments ++ sys) a = Image.segByte img.segments a
-    exact Seg.segByte_tail hc _
-
-/-- The memory of an image is W^X when every segment's permissions are. -/
-theorem wxorx_of {img : Image} {pb : Nat} {st : UInt64}
-    (h : ∀ sg ∈ img.segments, ¬ (sg.perm.w = true ∧ sg.perm.x = true)) :
-    (img.mem pb st).WxorX := by
-  intro p ⟨hw, hx⟩
-  change (img.pagePerm pb st p).w = true at hw
-  change (img.pagePerm pb st p).x = true at hx
-  unfold Image.pagePerm at hw hx
-  cases hpm : Image.segPerm pb img.segments p with
-  | none =>
-    rw [hpm] at hx
-    cases hs : img.isStackPage pb st p <;> simp [hs, Perm.rw, Perm.none] at hx
-  | some pm =>
-    rw [hpm] at hw hx
-    obtain ⟨sg, hm, rfl⟩ := Image.segPerm_mem hpm
-    exact h sg hm ⟨hw, hx⟩
 
 /-! ## The start sequence -/
 
@@ -226,14 +60,6 @@ theorem encodeAll_eq : ∀ {is : List Instr} {bs : List UInt8}, Asm.encodeAll is
     obtain ⟨e, es, he, hes, rfl⟩ := Asm.encodeAll_cons_inv h
     obtain ⟨-, rfl⟩ := isa_encode he
     rw [encodeAll_eq hes, List.flatMap_cons]
-
-theorem codeAt_get {m : Memory} : ∀ (bs : List UInt8) (a : UInt64), m.CodeAt a bs →
-    ∀ k (hk : k < bs.length), m.bytes (a + UInt64.ofNat k) = bs[k]
-  | [], _, _, _, hk => absurd hk (Nat.not_lt_zero _)
-  | _ :: _, a, ⟨_, hb, _⟩, 0, _ => by simpa using hb
-  | _ :: bs, a, ⟨_, _, hr⟩, k + 1, hk => by
-    rw [← Sel.add_one_ofNat]
-    exact codeAt_get bs (a + 1) hr k (by simpa using hk)
 
 /-- The start sequence at an image's entry, as `Mac.startFn ms` placed there, branches to the
 address of `ms`. -/
@@ -284,11 +110,6 @@ theorem lastEnd_snoc : ∀ (l : List Segment) (s : Segment),
   | _ :: b :: rest, s => by
     rw [List.cons_append, List.cons_append, MachO.lastEnd, ← List.cons_append, lastEnd_snoc]
 
-theorem lastEnd_filter_snoc (l : List Segment) (s : Segment) (h : 0 < s.memSize) :
-    MachO.lastEnd ((l ++ [s]).filter fun sg => decide (0 < sg.memSize)) = s.vaddr.toNat + s.memSize := by
-  rw [List.filter_append, List.filter_cons_of_pos (by simpa using h), List.filter_nil]
-  exact lastEnd_snoc _ _
-
 /-- Linking the object of a program whose last zero region is `mp_mac_end`, with segments filled
 to whole pages, gives an image whose last segment ends at the first page boundary after the
 region. -/
@@ -302,40 +123,7 @@ theorem link_end {cfg : Link.Config} {P : Asm.Prog arch} {obj : Obj} {img : Imag
       M ≤ o2 ∧ o2 + saveSize ≤ o ∧
       MachO.lastEnd img.segments = Link.alignUp (A + o + endSize) (2 ^ cfg.pageBits) ∧
       A + o + endSize ≤ Link.limit cfg ∧ cfg.base ≤ A := by
-  have hO := Asm.objectsOf_assemble ho
-  obtain ⟨text, relocs, fsyms, -, -, hobj⟩ := Asm.assembleObj_inv ho
-  have hok := Link.link_ok hk
-  obtain ⟨T, R, W, e, -, -, hW, -, himg⟩ := hok.out
-  obtain ⟨bsec, hb⟩ : ∃ s : Section, s = ⟨".bss", .bss, 16, [], (Asm.asmBss P.entryName 0 P.bss).1⟩ :=
-    ⟨_, rfl⟩
-  have hsec : obj.sections = [⟨".text", .text, asm.align, text, 0⟩,
-      ⟨".rodata", .rodata, 8, (Asm.asmData P.entryName 0 P.data).1, 0⟩, bsec] := by subst hb; rw [hobj]
-  have hgW : Link.groupItems .rw [obj] = [⟨0, 2, bsec, obj.relocs⟩] := by
-    simp [Link.groupItems, Link.items, Link.secItems, hsec, SecKind.group, hb]
-  have hgT : ∀ it ∈ Link.groupItems .text [obj], it.idx = 0 := by
-    simp [Link.groupItems, Link.items, Link.secItems, hsec, SecKind.group, hb]
-  have hgR : ∀ it ∈ Link.groupItems .rodata [obj], it.idx = 1 := by
-    simp [Link.groupItems, Link.items, Link.secItems, hsec, SecKind.group, hb]
-  have hE : (Link.layout cfg [obj]).rwEnd = Link.alignUp (Link.layout cfg [obj]).rwBase 16 + bsec.size := by
-    simp only [Link.layout, hgW, Link.placeEnd, hb]
-  obtain ⟨A, hA, hpl⟩ := Link.secAddr_spec (cfg := cfg) (objs := [obj]) (j := 0) (o := obj) rfl
-    (show obj.sections[2]? = some bsec by rw [hsec]; rfl)
-  have hA' : A = Link.alignUp (Link.layout cfg [obj]).rwBase 16 := by
-    simp only [Link.layout, List.mem_append] at hpl
-    rcases hpl with (h | h) | h
-    · have := hgT _ (Link.place_mem _ _ _ h).1; simp at this
-    · have := hgR _ (Link.place_mem _ _ _ h).1; simp at this
-    · rw [hgW] at h; simp [Link.place] at h; rw [hb] at h; exact h
-  have hat : ∀ n off g, (⟨n, Asm.bssSec, off, g⟩ : Symbol) ∈ (Asm.asmBss P.entryName 0 P.bss).2 →
-      Link.defAddr (Link.layout cfg [obj]) [obj] n = some (UInt64.ofNat (A + off)) := by
-    intro n off g hs
-    have hsym : (⟨n, Asm.bssSec, off, g⟩ : Symbol) ∈ obj.symbols := by
-      rw [hobj]; exact List.mem_append_right _ hs
-    obtain ⟨A2, hA2, hres, -⟩ := Link.link_symbol hk (j := 0) (o := obj) (by rfl) hsym
-    have hA3 : Link.secAddr (Link.layout cfg [obj]) 0 2 = some A2 := hA2
-    rw [hA] at hA3; cases hA3
-    exact Link.resolve_defAddr hO.names hres
-  obtain ⟨o2, o, hs1, hs2, hs3, ho2, ho, hsz⟩ : ∃ o2 o,
+  obtain ⟨o2, o, hs1, hs2, hs3, ho2, hoo, hsz⟩ : ∃ o2 o,
       (⟨m0, Asm.bssSec, 0, P.entryName.contains m0⟩ : Symbol) ∈ (Asm.asmBss P.entryName 0 P.bss).2 ∧
       (⟨saveSym, Asm.bssSec, o2, P.entryName.contains saveSym⟩ : Symbol) ∈
         (Asm.asmBss P.entryName 0 P.bss).2 ∧
@@ -346,107 +134,14 @@ theorem link_end {cfg : Link.Config} {P : Asm.Prog arch} {obj : Obj} {img : Imag
     refine ⟨(M + 15) / 16 * 16, ((M + 15) / 16 * 16 + saveSize + 15) / 16 * 16, ?_, ?_, ?_, ?_, ?_, ?_⟩
     all_goals (try simp [Asm.asmBss, saveSize])
     all_goals (try omega)
-  have hE' : (Link.layout cfg [obj]).rwEnd = A + (o + endSize) := by
-    rw [hE, ← hA', hb, ← hsz]; simp [Section.size]
-  have hfit := hok.fits
+  obtain ⟨A, hbase, hlim, hat, l, s, hseg, hend⟩ :=
+    link_bss ho hk (by rw [hsz]; exact Nat.lt_add_left _ (by decide))
   have h0 := hat _ _ _ hs1
   rw [Nat.add_zero] at h0
-  have hAge : (Link.layout cfg [obj]).rwBase ≤ A := hA' ▸ Link.le_alignUp _ _
-  have hord := Link.layout_order cfg [obj]
-  refine ⟨A, o2, o, h0, hat _ _ _ hs2, hat _ _ _ hs3, ho2, ho, ?_, by omega,
-    by simp only at hord; have : (Link.layout cfg [obj]).textBase = cfg.base := rfl; omega⟩
-  have hP := Nat.two_pow_pos cfg.pageBits
-  have he16 : endSize = 16 := rfl
-  have hWl : (Link.layout cfg [obj]).rwBase + W.length = (Link.layout cfg [obj]).rwEnd :=
-    (Link.emit_spec _ (fun _ _ _ h => Link.content_length h) _ _ _ hW).1
-  have hlim := Link.limit_le cfg
-  have hst := cfg.stackTop.toNat_lt
-  have hal := Link.le_alignUp (A + o + endSize) (2 ^ cfg.pageBits)
-  have hfill : (Link.fill cfg (Link.layout cfg [obj]).rwBase W).length =
-      Link.alignUp (A + o + endSize) (2 ^ cfg.pageBits) - (Link.layout cfg [obj]).rwBase := by
-    simp only [Link.fill, hfp, ite_true, List.length_append, List.length_replicate]
-    rw [hWl, hE', ← Nat.add_assoc]; omega
-  have hwb : (UInt64.ofNat (Link.layout cfg [obj]).rwBase).toNat = (Link.layout cfg [obj]).rwBase :=
-    UInt64.toNat_ofNat_of_lt' (show _ < 2 ^ 64 by omega)
-  have hpos : 0 < (Link.fill cfg (Link.layout cfg [obj]).rwBase W).length := by rw [hfill]; omega
-  rw [himg]
-  dsimp only
-  rw [show ∀ a b c : Segment, [a, b, c] = [a, b] ++ [c] from fun _ _ _ => rfl,
-    lastEnd_filter_snoc _ _ (by simpa [Link.mkSeg] using hpos)]
-  simp only [Link.mkSeg, hwb, hfill]
-  omega
+  simp only [hsz, hfp, ite_true, ← Nat.add_assoc] at hend
+  refine ⟨A, o2, o, h0, hat _ _ _ hs2, hat _ _ _ hs3, ho2, hoo, ?_, by omega, hbase⟩
+  rw [hseg, lastEnd_snoc, hend]
 
-/-! ## The pages of the loader's segments -/
-
-/-- A segment that ends at or below page `p`, or starts at or above the next page, does not touch
-page `p`. -/
-theorem covers_false {pb p : Nat} {sg : Segment}
-    (h : sg.vaddr.toNat + sg.memSize ≤ p * 2 ^ pb ∨ (p + 1) * 2 ^ pb ≤ sg.vaddr.toNat) :
-    sg.coversPage pb p = false := by
-  have hP := Nat.two_pow_pos pb
-  cases hc : sg.coversPage pb p with
-  | false => rfl
-  | true =>
-    simp only [Segment.coversPage, Segment.firstPage, Segment.lastPage, Bool.and_eq_true,
-      decide_eq_true_eq] at hc
-    obtain ⟨⟨h0, h1⟩, h2⟩ := hc
-    have a1 := (Nat.div_lt_iff_lt_mul hP).mp (Nat.lt_succ_of_le (of_decide_eq_true h1))
-    have a2 := (Nat.le_div_iff_mul_le hP).mp (of_decide_eq_true h2)
-    have a0 : 0 < sg.memSize := by simpa using h0
-    rw [Nat.succ_mul] at a1
-    rw [Nat.succ_mul] at h
-    omega
-
-/-- In segments that are sorted and disjoint, none starts below the first. -/
-theorem vaddr_ge {pb : Nat} : ∀ (s : Segment) (rest : List Segment),
-    Image.sortedDisjoint pb (s :: rest) = true → (∀ sg ∈ s :: rest, 0 < sg.memSize) →
-    ∀ sg ∈ s :: rest, s.vaddr.toNat ≤ sg.vaddr.toNat
-  | s, [], _, _, sg, h => by simp at h; subst h; exact Nat.le_refl _
-  | s, b :: rest, hd, hp, sg, h => by
-    simp only [Image.sortedDisjoint, Bool.and_eq_true, decide_eq_true_eq] at hd
-    have ih := vaddr_ge b rest hd.2 (fun x hx => hp x (List.mem_cons_of_mem _ hx))
-    have hs := hp s List.mem_cons_self
-    have hb : s.vaddr.toNat ≤ b.vaddr.toNat := by
-      have h1 := hd.1
-      simp only [Segment.lastPage, Segment.firstPage] at h1
-      have h2 := Nat.lt_of_div_lt_div (Nat.lt_of_le_of_lt (Nat.div_le_div_right
-        (c := 2 ^ pb) (show s.vaddr.toNat ≤ s.vaddr.toNat + s.memSize - 1 by omega)) h1)
-      omega
-    rcases List.mem_cons.mp h with rfl | h
-    · exact Nat.le_refl _
-    · exact Nat.le_trans hb (ih sg h)
-
-/-- The bounds of a page that a segment touches. -/
-theorem covers_bounds {pb p : Nat} {sg : Segment} (h : sg.coversPage pb p = true) :
-    p * 2 ^ pb < sg.vaddr.toNat + sg.memSize ∧ sg.vaddr.toNat < (p + 1) * 2 ^ pb := by
-  refine ⟨Nat.lt_of_not_le fun h' => ?_, Nat.lt_of_not_le fun h' => ?_⟩
-  · rw [covers_false (Or.inl h')] at h; cases h
-  · rw [covers_false (Or.inr h')] at h; cases h
-
-/-- A byte of a segment that no earlier segment touches has the segment's permissions and byte. -/
-theorem seg_at {img : Image} {pb : Nat} {st : UInt64} {l r : List Segment} {sg : Segment}
-    (hs : img.segments = l ++ sg :: r)
-    (hl : ∀ s ∈ l, ∀ p, sg.coversPage pb p = true → s.coversPage pb p = false)
-    (hlt : sg.vaddr.toNat + sg.memSize ≤ 2 ^ 64) {i : Nat} (hi : i < sg.memSize) :
-    (img.mem pb st).permAt (sg.vaddr + UInt64.ofNat i) = sg.perm ∧
-      (img.mem pb st).bytes (sg.vaddr + UInt64.ofNat i) = sg.bytes.getD i 0 := by
-  have ha : (sg.vaddr + UInt64.ofNat i).toNat = sg.vaddr.toNat + i := by
-    rw [UInt64.toNat_add, UInt64.toNat_ofNat_of_lt' (by first | omega | (simp only [UInt64.size]; omega))]
-    exact Nat.mod_eq_of_lt (by first | omega | (simp only [UInt64.size]; omega))
-  have hc : sg.contains (sg.vaddr + UInt64.ofNat i) = true := by
-    simp [Segment.contains, ha]; omega
-  have hcv := Seg.covers_of_contains (pb := pb) hc
-  have hl' : ∀ s ∈ l, s.contains (sg.vaddr + UInt64.ofNat i) = false := fun s hm => by
-    cases h : s.contains (sg.vaddr + UInt64.ofNat i) with
-    | false => rfl
-    | true => have := hl s hm _ hcv; rw [Seg.covers_of_contains h] at this; cases this
-  constructor
-  · show Image.pagePerm pb st img ((sg.vaddr + UInt64.ofNat i).toNat / 2 ^ pb) = sg.perm
-    simp only [Image.pagePerm, hs, Seg.segPerm_head _ l (fun s hm => hl s hm _ hcv), Image.segPerm,
-      hcv, ite_true]
-  · show Image.segByte img.segments _ = _
-    simp only [hs, Seg.segByte_head _ l hl', Image.segByte, hc, ite_true, Segment.byteAt, ha,
-      Nat.add_sub_cancel_left]
 
 /-! ## The image that the Mach-O writer accepts -/
 

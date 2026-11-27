@@ -2,6 +2,7 @@ module
 
 public import Millipede.Top.SoundA64
 public import Millipede.Object.Pe.Laws
+public import Millipede.Target.X64.WinInit
 public import Millipede.Object.MachO.Laws
 public import Millipede.Target.A64.MacLibInit
 public import Millipede.Target.A64.MacLibCall
@@ -35,18 +36,13 @@ that answers the `write` with `-9`, exits with status `-9` in the source and `-1
 model, which Tests/Platforms.lean checks. The routine also caps the length of a transfer at
 `2^31 - 1`. So the Windows statement holds only for oracles whose result words are below `2^63` or
 `2^64 - 1`, and for programs whose data region is shorter than `2^31` bytes, so that every buffer
-is shorter than the cap, and that restricted statement is open.
+is shorter than the cap, and that restricted statement is open. The loader's state of a linked
+image is a start of the simulation on Windows as on macOS (`X64.Win.init_win`).
 -/
 
 namespace Millipede
 
 namespace X64.Win
-
-/-- The model's `kernel32.dll` has the four imported functions, at the addresses of the model
-functions in order. -/
-theorem resolve_k32 :
-    Image.resolveAll k32Resolve Pe.Config.win64.dll Pe.Config.win64.funcs =
-      some [k32Addr 0, k32Addr 1, k32Addr 2, k32Addr 3] := by decide
 
 /-- Loading a file that the PE writer made from `img`, whose entry holds the start sequence that
 jumps to `e`, gives the image padded as the writer pads it, with the headers, the import section
