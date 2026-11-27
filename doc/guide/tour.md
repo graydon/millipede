@@ -121,9 +121,9 @@ which allocates registers, selects, checks the budget, assembles, links and writ
 The soundness proof is written once. A backend proves a short list of laws, chiefly that its
 writer's output loads back as the image's initial state and that its selected code simulates the
 lowered program from that state within the budget. One theorem composes these laws with the shared
-passes. The two headline theorems, `Millipede.compile_sound` and `Millipede.compile_sound_arm64`,
-are that theorem at the two backends. Both are proved with no hypotheses, so the compiler is correct
-on every program it accepts, for both Linux targets, with no assumption beyond `Safe`. For the macOS target the same statement is an open claim. For the Windows target it is false,
+passes. The headline theorems `Millipede.compile_sound`, `Millipede.compile_sound_arm64` and
+`Millipede.compile_sound_macos` are that theorem at the three backends. All are proved with no hypotheses, so the compiler is correct
+on every program it accepts, for both Linux targets and the macOS target, with no assumption beyond `Safe`. For the Windows target it is false,
 because every failed call returns `2^64 - 1`, and a version restricted to the oracles that the
 Windows functions can report is open. The audit checks
 that both headlines have exactly the statement as their type. The x64 headline depends only on
@@ -863,10 +863,9 @@ two arm64 encoding modules. `scripts/audit.sh` also checks the two headline theo
 
 An open claim is a statement that cannot be proved yet. It is written as a `Prop` with no proof and
 registered in [open-claims.md](../open-claims.md), and the audit fails when such a statement is
-neither proved nor registered. Five statements are open: that `compile` accepts `revchunks` with
+neither proved nor registered. Three statements are open: that `compile` accepts `revchunks` with
 the default options, which the kernel does not finish evaluating, the soundness of the Windows
-target for oracles whose results it can report, the soundness of the macOS target and the run it
-reduces to, and a step bound of the HTTP server.
+target for oracles whose results it can report, and a step bound of the HTTP server.
 
 Where this lives: `Millipede/Meta/Audit.lean`, `scripts/audit.sh`, `Tests/Audit.lean`.
 
@@ -892,7 +891,7 @@ source, is slow and is not in the gate.
 | Co-simulation and encoding, `scripts/cosim.sh`, `scripts/a64-cosim.sh`, `scripts/x64-encode-check.sh`, `scripts/a64-encode-check.sh` | random instruction sequences run and the machine state compared with the model; instructions against independent assemblers and disassemblers | each ISA model and encoder |
 | ELF and loader checks, `scripts/elf-check.sh`, `scripts/a64-elf-check.sh`, `scripts/loader-a64.sh` | good and corrupted files against the loader model and system tools; arm64's initial state against the kernel's | the loader models |
 | Other formats, `scripts/pe-check.sh`, `scripts/macho-check.sh`, `scripts/elfrel-check.sh` | good and corrupted files against system tools and independent readers; runs under wine, links by GNU ld and ld.lld | the writers and reader models of Section 19 |
-| Windows and macOS targets, `scripts/win-check.sh`, `scripts/macos-check.sh` | the images of registered programs checked by system tools; the Windows images run under wine against the x64 Linux images | the targets whose soundness is open |
+| Windows and macOS targets, `scripts/win-check.sh`, `scripts/macos-check.sh` | the images of registered programs checked by system tools; the Windows images run under wine against the x64 Linux images | the Windows target, whose soundness is open |
 | Modules, `scripts/modules-check.sh`, `scripts/unit-check.sh` | programs compiled module by module and relinked after edits, and units compiled by `mpc` against `compile` in process | modular compilation and the unit files |
 | Bound check, `scripts/bound-check.sh` | registered programs run under qemu on both ISAs, instructions and stack against the proved bounds | that the bounds hold, and how loose they are |
 | Format check, `scripts/format-check.sh` | `kvsrv` on generated request sequences against an independent reference | the formats and the server |

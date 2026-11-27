@@ -11,14 +11,15 @@ opening brackets, or 3 when `c` is not one of them:
 ```lean
 mp def kindOf (c : UInt64) ensures result ≤ 3 : UInt64 := do
   let openers : Arr UInt64 3 := #v[40, 91, 123]
-  for i in 0...<3 do
-    if openers[i] == c then return i
+  for i in (0 : UInt64)...<3 do
+    if openers[i.toUsize] == c then return i
   return 3
 ```
 
 Its body is a block of statements written in the notation of Lean's `do` blocks. The clause
 `ensures result ≤ 3` is a postcondition, a promise about the result which is proved when the
-function is defined.
+function is defined. The counter `i` is a word because its lower bound `(0 : UInt64)` is one, and
+`i.toUsize` converts it to the size that an index must be.
 
 This document describes what a function can compute: its types, expressions, statements and
 loops, how errors are handled or proved absent, and how functions make up a program. How values
@@ -59,14 +60,19 @@ compiled for it. A field whose type is a Lean proposition is ghost data, and so 
 proposition field nor read or write that field.
 
 A `usize` is a size, a length, an index or an offset, and it is held in a 64-bit word like a
-`UInt64`. It has only the arithmetic whose result does not depend on the width of a word, which is
-`+`, `-` and `*` with the obligation that the result fits, `/` and `%` with a nonzero divisor, and
-the comparisons. A size converts to a word with `x.toUInt64` and to a byte with `x.toUInt8`, which
-carries the obligation that the size is below 256, and a word or a byte converts to a size with
-`x.toUsize`. An index, the bounds of a slice, a slice's length and a loop's counter are sizes in
-Core. A word is accepted where a size is expected and a size where a word is expected, with the
-same value, and an operation on a size and a word is one on words, so a program may still index
-with words.
+`UInt64`, but it is a different type, and a size and a word never mix in one operation. It has
+only the arithmetic whose result does not depend on the width of a word, which is `+`, `-` and
+`*` with the obligation that the result is at most `Word.max`, `/` and `%` with a nonzero divisor,
+and the comparisons. `Word.max` is the largest size of the target, `2^32 - 1` or `2^64 - 1`, and
+a proof knows only that it is one of the two, so a function that needs 64-bit sizes states
+`requires Word.max = 2^64 - 1`. A numeral is a size where a size is expected, and it must be
+below `2^32`.
+
+A size converts to a word with `x.toUInt64` and to a byte with `x.toUInt8`, which carries the
+obligation that the size is below 256. A word or a byte converts to a size with `x.toUsize`, which
+for a word carries the obligation that it is at most `Word.max`. An index, the bounds of a slice,
+a slice's length and a loop's counter are sizes, except that a counter is a word when the loop's
+lower bound is one. A program that indexes with a word writes `a[k.toUsize]`.
 
 A quantity `Q u` is a `UInt64` tagged with a unit `u`, such as bytes or kibibytes. Lean checks
 that the units of an expression agree, and the tag costs nothing at run time. Units are described
@@ -74,7 +80,7 @@ in [units.md](units.md).
 
 ## Expressions
 
-Expressions are written as in Lean. Arithmetic and comparison work on words and on bytes. The
+Expressions are written as in Lean. Arithmetic and comparison work on words, bytes and sizes. The
 operators `+`, `-`, `*`, `/` and `%` are partial operations, which the last section describes:
 `+`, `-` and `*` are defined when the result fits, and `/` and `%` when the divisor is not zero.
 The operators `+%`, `-%` and `*%` wrap around when the result does not fit and are defined
@@ -144,7 +150,8 @@ Every loop has a limit on its number of iterations that is known before the prog
 for this reason the upper bound must be a size expression. A size expression is a literal, a
 `Nat` constant or variable, the length `s.len` of a slice, or a combination of these by `+`, `-`
 and `*`, or by `/` and `%` with a positive literal. A bound known only at run time is written
-`min e N`, where `N` is a size expression that caps it. The lower bound may be any word.
+`min e N`, where `N` is a size expression that caps it. The lower bound may be any size or word,
+and the counter has its type, a size when the bound is a numeral.
 
 A loop body may assign variables bound outside the loop, and after the loop each of them holds
 the last value assigned to it. The following loop runs at most five times, even though its body
@@ -227,13 +234,13 @@ obligations. In a contract a machine word reads as the natural number it stands 
 arithmetic modulo the width of a word says so with `wrap`.
 
 The obligations of a function are proved once, for all its calls, and the proof may assume the
-function's precondition. In the following function, the obligation `k < 4` of `closers[k]`
+function's precondition. In the following function, the obligation `k < 4` of `closers[k.toUsize]`
 follows from the precondition `k ≤ 3`:
 
 ```lean
 mp def closerOf (k : UInt64) requires k ≤ 3 : UInt64 :=
   let closers : Arr UInt64 4 := #v[41, 93, 125, 0]
-  closers[k]
+  closers[k.toUsize]
 ```
 
 Most obligations are proved automatically when the function is defined, and a program is

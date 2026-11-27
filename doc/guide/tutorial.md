@@ -46,22 +46,24 @@ proof by computation.
 ## 2. Arrays and obligations
 
 Each opening bracket has a kind, 0, 1 or 2, and kind 3 means "not a bracket". A table maps each
-kind to its closing bracket. A first attempt indexes the table directly:
+kind to its closing bracket. An index is a size, a `usize`, which is a different type from a word, so
+a word `k` is converted with `k.toUsize`. A first attempt indexes the table directly:
 
 ```lean
 -- [tutorial:closer-tries]
 /-- info: the obligations of `closerOf1` were not discharged automatically; prove them with `mp prove closerOf1.safe := …` (the goal is `closerOf1.SafeGoal`); left:
 k : UInt64
-⊢ ↑k < 4 -/
+⊢ ↑k ≤ Word.max -/
 #guard_msgs in
 mp def closerOf1 (k : UInt64) : UInt64 :=
   let closers : Arr UInt64 4 := #v[41, 93, 125, 0]
-  closers[k]
+  closers[k.toUsize]
 ```
 
-`closers[k]` is accepted with an obligation, a fact that must be proved before the program can be
-compiled. Here the fact is false for large `k`, so `mp def` says with an information message that
-it is not proved. `closerOf1` exists and runs, but its proof of safety, `closerOf1.safe`, does
+`closers[k.toUsize]` is accepted with obligations, facts that must be proved before the program can
+be compiled. The conversion needs `k` to fit in a size, which is at most `Word.max`, the largest
+size of the target, and the index must be below 4. Neither follows for every `k`, so `mp def` says
+with an information message that it is not proved. `closerOf1` exists and runs, but its proof of safety, `closerOf1.safe`, does
 not. After `left:` the message shows the hypotheses and, after `⊢`, the goal that could not be
 proved. `↑k` is the word `k` read as a natural number.
 
@@ -73,14 +75,14 @@ precondition, written with `requires`:
 /-- The closing bracket of kind `k` (0, 1, 2), or 0 for kind 3 ("not a bracket"). -/
 mp def closerOf (k : UInt64) requires k ≤ 3 : UInt64 :=
   let closers : Arr UInt64 4 := #v[41, 93, 125, 0]
-  closers[k]
-/-- info: `Millipede.Tests.Tutorial.closerOf`: the analyser certified all (0 overflow, 1 other partial operations); `safe` proved -/
+  closers[k.toUsize]
+/-- info: `Millipede.Tests.Tutorial.closerOf`: the analyser certified all (1 overflow, 1 other partial operations); `safe` proved -/
 #guard_msgs in
 #mp_analyse closerOf
 ```
 
 Every caller of `closerOf` must now establish `k ≤ 3`. `#mp_analyse` reports that the analyser,
-a verified range analysis that reads bounds from the precondition, proved the obligation. When
+a verified range analysis that reads bounds from the precondition, proved the obligations. It counts `k.toUsize` as an overflow check. When
 the analyser cannot prove an obligation, `mp def` tries the tactics `mp_safe` and `mp_auto`, and
 when they fail too, you prove it yourself with `mp prove f.safe := proof`.
 
@@ -127,22 +129,23 @@ the value `i`. Every loop has a bound, and no function calls itself.
 #guard_msgs in
 mp def kindOf (c : UInt64) ensures result ≤ 3 : UInt64 := do
   let openers : Arr UInt64 3 := #v[40, 91, 123]
-  for i in 0...<3 do
-    if openers[i] == c then return i
+  for i in (0 : UInt64)...<3 do
+    if openers[i.toUsize] == c then return i
   return 3
 ```
 
-`openers[i]` needs no `!`, because `i` is the counter of a loop over the array. The clause `ensures
+A `for` counter is a size unless its lower bound is a word, as `(0 : UInt64)` is here, so `i` is a
+word that `return i` can give back and `openers[i.toUsize]` converts to an index. The clause `ensures
 result ≤ 3` is a postcondition, which is proved here with no help. A structure declared with
 `deriving Data` gets a memory layout, the one a C compiler would give it. A parameter `(d : &mut
 Depth)` is an exclusive reference, through which the function may change the caller's value, and
-`d.cur := v` assigns one of its fields:
+`d.cur := v` assigns one of its fields. The fields of `Depth` are sizes, which do not mix with words in arithmetic:
 
 ```lean
 -- [tutorial:depth]
 structure Depth where
-  cur : UInt64
-  max : UInt64
+  cur : usize
+  max : usize
 deriving Data
 /-- One level deeper; `max` follows. -/
 mp def enter (d : &mut Depth) requires d.cur < 8 ∧ d.max ≤ 8
@@ -152,7 +155,7 @@ mp def enter (d : &mut Depth) requires d.cur < 8 ∧ d.max ≤ 8
 ```
 
 The obligation of `d.cur + 1` and the contract are both proved from `requires`. In the
-postcondition, `d'` is the value of `d` at the end of the function. A contract reads words as
+postcondition, `d'` is the value of `d` at the end of the function. A contract reads words and sizes as
 natural numbers, so `d.cur < 8` is a bound on a number, and `d.cur +% 1` states the sum as a
 word, an equation that the proofs of callers can substitute.
 
@@ -163,7 +166,7 @@ checker rejects code that breaks this rule, and the fix is to use the place thro
 -- [tutorial:borrow-bad]
 /-- error: `d` is used here while an overlapping place is borrowed with `&mut` by `r`; while `r` is live, no overlapping place may be used except through `r` -/
 #guard_msgs in
-mp def peek (d : &mut Depth) : UInt64 :=
+mp def peek (d : &mut Depth) : usize :=
   let r := &mut d.cur
   d.cur
 ```
@@ -316,7 +319,8 @@ mp def popTwice (r : &mut Br) requires BrInv r ∧ 0 < r.d.cur : UInt64 :=
 
 A definition can be written once for every element type and size. In the `variable` line below,
 `T` is a type with a memory layout whose values may be copied and have a default, and `n` is a
-size. A structure with such parameters derives its layout for every `T` and `n`. `Log.add` is
+natural number that gives a length. The bound `n < 2 ^ 32` lets the proof see that `l.len + 1`
+fits in a size on every target. A structure with such parameters derives its layout for every `T` and `n`. `Log.add` is
 checked and its contract proved once, and `logBoth` uses it at two instances. Each call infers
 `T` and `n` from the type of its argument.
 
@@ -324,14 +328,14 @@ checked and its contract proved once, and `logBoth` uses it at two instances. Ea
 -- [tutorial:generic]
 structure Log (T : Type) (n : Nat) where
   items : Arr T n
-  len : UInt64
+  len : usize
 deriving Data
 section
 variable (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat)
-mp def Log.add (l : &mut Log T n) (v : T) requires l.len < n
-    ensures l'.len = l.len +% 1 : Unit := do
+mp def Log.add (l : &mut Log T n) (v : T) requires l.len < n ∧ n < 2 ^ 32
+    ensures l'.len = l.len + 1 : Unit := do
   l.items[l.len] := v
-  l.len := l.len +% 1
+  l.len := l.len + 1
 end
 mp def logBoth (a : &mut Log UInt64 4) (b : &mut Log UInt8 16) (c : UInt64)
     requires a.len < 4 ∧ b.len < 16 : Unit := do
@@ -392,7 +396,7 @@ mp def fail (code : UInt64) : Unit :=
 /-- End of input: print the verdict and exit. -/
 mp def finish (r : &mut Br) requires BrInv r ensures BrInv r' : Unit := do
   if r.d.cur == 0 then
-    r.out[0] := digit r.d.max
+    r.out[0] := digit r.d.max.toUInt64
     let _w := bWrite 1 "balanced, max depth "
     let _v := bWriteS 1 (&r.out[0...<2])
     let _x := bExit 0
@@ -416,7 +420,8 @@ mp def brStep (r : &mut Br) requires BrInv r ensures BrInv r' : Unit := do
 ```
 
 A string can be passed only to an extern, which is why `fail` chooses among four calls to
-`bWrite`. `bWriteS` writes a slice of a byte array, `&r.out[0...<2]`. `brStep` is proved from its
+`bWrite`. `bWriteS` writes a slice of a byte array, `&r.out[0...<2]`, and `r.d.max.toUInt64` converts the
+size `r.d.max` to the word that `digit` takes. `brStep` is proved from its
 callees' contracts. When `underBudget` returns `true`, fewer than 1024 bytes have been seen, so
 `r.seen + 1` cannot overflow. The program itself is declared with `mp program`:
 
@@ -480,12 +485,12 @@ nothing about what you meant, so no theorem says that `brackets` checks brackets
 #mp_report brackets
 ```
 
-For `brackets` on x64 the root takes 176 bytes, the stack bound is 15,416 bytes, `init` runs at most
-2,185 instructions and each step at most 7,678, and the code takes 24,576 bytes. The counts are
+For `brackets` on x64 the root takes 176 bytes, the stack bound is 880 bytes, `init` runs at most
+2,185 instructions and each step at most 8,238, and the code takes 16,384 bytes. The counts are
 bounds, not measurements. Each function follows with its stack bound and the status of its proofs,
 where "automatic" means that no line of proof was written, "mp_auto" a one-line
 `mp prove … := by mp_auto`, and "by hand" any other `mp prove`. No function of `brackets` needed a
-written proof, and `scripts/proof-burden.sh` counts 129 lines of program, 33 of contracts and 25 of
+written proof, and `scripts/proof-burden.sh` counts 126 lines of program, 33 of contracts and 25 of
 proofs in the whole file.
 
 ## 12. When something goes wrong

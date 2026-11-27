@@ -110,7 +110,7 @@ following function, `swapPair` swaps the two fields of the pair it is given:
 mp def swapVia (a0 : Arr UInt64 4) (i j : UInt64)
     requires i < 4 ∧ j < 4 ∧ i ≠ j : Arr UInt64 4 := do
   let mut a := a0
-  let _ := swapPair (&mut (a[i], a[j]))
+  let _ := swapPair (&mut (a[i.toUsize], a[j.toUsize]))
   a
 ```
 
@@ -125,11 +125,47 @@ may be passed on whole to another function. The following function fills a slice
 ```lean
 mp def fillS (s : &mut [UInt64; 8]) (v : UInt64) : Unit := do
   for i in 0...<s.len do
-    s[i] := v *% 3 +% i
+    s[i] := v *% 3 +% i.toUInt64
 ```
 
 The library provides `Slice.fill`, `Slice.copy` and `Slice.reverse`, which fill, copy and reverse
 a slice in place, for any length and any element type that may be copied.
+
+## Cursors
+
+A cursor is a local view of a slice that only narrows. `let mut rest := s` binds a cursor over
+the slice `s`, which is read like a slice, with `rest[i]`, `rest.len` and `&rest`, and its
+`offset` is the position of its first element in `s`. A cursor narrows with
+`rest.advance k`, `rest.truncate k` and `rest := rest[a...<b]`, each with the obligation that the
+new bounds lie inside the old ones. A reference in Millipede names a place and cannot be pointed
+at another, so a cursor keeps one known root and only its bounds vary. In the following
+function, which counts the leading spaces of a slice of at most `N` bytes, the cursor skips them
+and its offset is the count:
+
+```lean
+mp def leadSpaces (s : &[UInt8; N]) : usize := do
+  let mut rest := s
+  for _ in 0...<N do
+    if rest.len == 0 then break
+    if rest[0] != ' ' then break
+    rest.advance 1
+  rest.offset
+```
+
+When `s` is a mutable slice, `rest[i] := v` writes through the cursor. The slice under a cursor
+is written only through it, so assigning `s[0]` while `rest` is in scope is rejected. The
+following function clears the bytes after the first `k`:
+
+```lean
+mp def clearAfter (s : &mut [UInt8; N]) (k : usize) requires k ≤ s.len : Unit := do
+  let mut rest := s
+  rest.advance k
+  for i in 0...<N do
+    if i >= rest.len then break
+    rest[i] := 0
+```
+
+In both functions `N` is a `variable` that is a natural number below `2^32`.
 
 ## References in the meaning of a function
 
@@ -140,7 +176,7 @@ function, `Depth` is a structure with the fields `cur` and `max`:
 
 ```lean
 mp def enter (d : &mut Depth) requires d.cur < 8 ∧ d.max ≤ 8
-    ensures d'.cur = d.cur +% 1 ∧ d'.max ≤ 8 : Unit := do
+    ensures d'.cur = d.cur + 1 ∧ d'.max ≤ 8 : Unit := do
   d.cur := d.cur + 1
   if d.max < d.cur then d.max := d.cur
 ```
