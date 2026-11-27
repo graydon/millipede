@@ -96,30 +96,50 @@ def eEntry : Entry := mp_entry% "dbl24" "" eProg
 /-- The options without Core passes, which the table path serves. -/
 def noOpt : Compile.Options := { opt := Opt.Config.none }
 
--- The frontend makes the unit and the backend compiles it within a minute.
+/-- The CPU time in milliseconds that the running thread has used, read from `/proc` in ticks of
+10 ms, so that a loaded machine does not lengthen a measurement. -/
+def cpuMs : IO Nat := do
+  let st ← IO.FS.readFile "/proc/thread-self/stat"
+  -- the fields after the parenthesised name; `utime` and `stime` are the 12th and 13th of them
+  let rest := (st.splitOn ") ").getLast!.splitOn " "
+  let tick (i : Nat) := (rest[i]!).toNat!
+  return (tick 11 + tick 12) * 10
+
+/-- Fails unless `act` uses less than `bound` milliseconds of CPU time. -/
+def withinCpu (what : String) (bound : Nat) (act : IO Unit) : IO Unit := do
+  let t0 ← cpuMs
+  act
+  let dt := (← cpuMs) - t0
+  unless dt < bound do throw (IO.userError s!"{what} took {dt} ms of CPU time")
+
+-- A run that burns more CPU time than its bound is refused.
 #eval show IO Unit from do
-  let t0 ← IO.monoMsNow
+  let r ← (withinCpu "a busy loop" 50 do
+    let mut x : UInt64 := 1
+    for i in [0:200000000] do x := x * 6364136223846793005 + i.toUInt64
+    if x == 0 then IO.println "") |>.toBaseIO
+  match r with
+  | .error _ => pure ()
+  | .ok _ => throw (IO.userError "the CPU-time guard did not fire")
+
+-- The frontend makes the unit and the backend compiles it within a minute of CPU time.
+#eval withinCpu "depth 24" 60000 do
   let u := (eEntry.unitOf noOpt [x64Linux]).force
   let size := (UnitFile.write u).length
   match u.compile id noOpt x64Linux with
   | .error e => throw (IO.userError e)
   | .ok (img, _) =>
-    let dt := (← IO.monoMsNow) - t0
-    unless dt < 60000 do throw (IO.userError s!"depth 24 took {dt} ms")
     unless size < 20000 do throw (IO.userError s!"the unit has {size} bytes")
     unless img.size > 0 do throw (IO.userError "empty image")
 
 -- With every pass and every fallback candidate, the unit is made and compiled within a minute,
 -- and the optimised program stays in a table.
-#eval show IO Unit from do
-  let t0 ← IO.monoMsNow
+#eval withinCpu "depth 24 with the passes" 60000 do
   let u := (eEntry.unitOf {} [x64Linux]).force
   let _ := (UnitFile.write u).length
   match u.compile id {} x64Linux with
   | .error e => throw (IO.userError e)
   | .ok (img, c) =>
-    let dt := (← IO.monoMsNow) - t0
-    unless dt < 60000 do throw (IO.userError s!"depth 24 with the passes took {dt} ms")
     unless c.on == Opt.Config.all.on do throw (IO.userError "a fallback candidate was compiled")
     unless img.size > 0 do throw (IO.userError "empty image")
 
@@ -141,15 +161,12 @@ def inlTab {κ : CostModel} {φ : FrameModel} : Opt.OptSt κ φ → Bool
 -- after `inline` alone the doubling family is lowered through the table of the inlined bodies,
 -- since `fold` changes none of them, and it compiles within a minute
 #guard inlTab (inlOnly.optimizeT x64Linux.κ x64Linux.φ eProg eProg.fnTable eProg.coh eProg.distinct)
-#eval show IO Unit from do
-  let t0 ← IO.monoMsNow
+#eval withinCpu "depth 24 with inline alone" 60000 do
   let o : Compile.Options := { opt := inlOnly }
   let u := (eEntry.unitOf o [x64Linux]).force
   match u.compile id o x64Linux with
   | .error e => throw (IO.userError e)
   | .ok (img, _) =>
-    let dt := (← IO.monoMsNow) - t0
-    unless dt < 60000 do throw (IO.userError s!"depth 24 with inline alone took {dt} ms")
     unless img.size > 0 do throw (IO.userError "empty image")
 
 /-! ## The table path against the inline path -/

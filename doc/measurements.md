@@ -66,26 +66,26 @@ against 4 with both in registers); `upper` runs 1,348 primitives a step.
 
 | program, target | executed mp | O1 | O2 | mp / O1 | code mp | O1 | mp / O1 | stack mp | O1 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| upper, x64 | 1,360,640 | 649,594 | 599,983 | 2.09 | 1,264 | 242 | 5.22 | 128 | 24 |
-| upper, arm64 | 1,604,713 | 713,079 | 671,194 | 2.25 | 900 | 248 | 3.63 | 160 | 0 |
-| upper, rv64 | 3,024,922 | 583,032 | 578,935 | 5.19 | 1,340 | 216 | 6.20 | 160 | - |
-| revchunks, x64 | 97,592 | 22,806 | 21,528 | 4.28 | 1,004 | 246 | 4.08 | 112 | 16 |
-| revchunks, arm64 | 110,416 | 18,965 | 16,397 | 5.82 | 772 | 196 | 3.94 | 144 | 0 |
-| revchunks, rv64 | 222,866 | 19,729 | 18,705 | 11.30 | 1,376 | 168 | 8.19 | 144 | - |
-| frame, x64 | 278,486 | 59,759 | 59,742 | 4.66 | 2,341 | 356 | 6.58 | 120 | 40 |
-| frame, arm64 | 346,770 | 62,700 | 59,601 | 5.53 | 1,764 | 344 | 5.13 | 144 | 0 |
-| frame, rv64 | 695,343 | 53,400 | 50,289 | 13.02 | 3,336 | 368 | 9.07 | 144 | - |
-| kvsrv, x64 | 44,720 | 3,573 | 3,247 | 12.52 | 13,101 | 1,088 | 12.04 | 248 | 56 |
-| kvsrv, arm64 | 56,955 | 3,610 | 3,349 | 15.78 | 11,044 | 1,064 | 10.38 | 288 | 48 |
-| kvsrv, rv64 | 102,946 | 3,528 | 2,598 | 29.18 | 23,340 | 908 | 25.70 | 288 | - |
-| httpd, x64 | 341,530 | 60,827 | 64,690 | 5.61 | 52,038 | 4,373 | 11.90 | 360 | 320 |
-| httpd, arm64 | 359,047 | 68,447 | 66,090 | 5.25 | 43,468 | 4,352 | 9.99 | 416 | 384 |
-| httpd, rv64 | 587,628 | 61,949 | 65,838 | 9.49 | 85,212 | 5,720 | 14.90 | 416 | - |
-| httpd-mixed, x64 | 140,309 | 32,049 | 30,289 | 4.38 |  |  |  |  |  |
-| httpd-mixed, arm64 | 161,426 | 34,119 | 29,638 | 4.73 |  |  |  |  |  |
-| httpd-mixed, rv64 | 293,951 | 30,080 | 31,050 | 9.77 |  |  |  |  |  |
+| upper, x64 | 1,247,080 | 649,594 | 599,983 | 1.92 | 1,214 | 242 | 5.02 | 128 | 24 |
+| upper, arm64 | 1,383,737 | 713,079 | 671,194 | 1.94 | 864 | 248 | 3.48 | 160 | 0 |
+| upper, rv64 | 1,502,989 | 583,032 | 578,935 | 2.58 | 884 | 216 | 4.09 | 160 | - |
+| revchunks, x64 | 88,632 | 22,806 | 21,528 | 3.89 | 947 | 246 | 3.85 | 112 | 16 |
+| revchunks, arm64 | 93,008 | 18,965 | 16,397 | 4.90 | 724 | 196 | 3.69 | 144 | 0 |
+| revchunks, rv64 | 104,017 | 19,729 | 18,705 | 5.27 | 760 | 168 | 4.52 | 144 | - |
+| frame, x64 | 229,413 | 59,759 | 59,742 | 3.84 | 2,021 | 356 | 5.68 | 120 | 40 |
+| frame, arm64 | 318,460 | 62,700 | 59,601 | 5.08 | 1,592 | 344 | 4.63 | 144 | 0 |
+| frame, rv64 | 315,609 | 53,400 | 50,289 | 5.91 | 1,608 | 368 | 4.37 | 144 | - |
+| kvsrv, x64 | 34,832 | 3,573 | 3,247 | 9.75 | 12,560 | 1,088 | 11.54 | 248 | 56 |
+| kvsrv, arm64 | 46,907 | 3,610 | 3,349 | 12.99 | 10,704 | 1,064 | 10.06 | 304 | 48 |
+| kvsrv, rv64 | 48,098 | 3,528 | 2,598 | 13.63 | 10,980 | 908 | 12.09 | 304 | - |
+| httpd, x64 | 314,522 | 60,827 | 64,690 | 5.17 | 49,254 | 4,373 | 11.26 | 360 | 320 |
+| httpd, arm64 | 337,376 | 68,447 | 66,090 | 4.93 | 42,176 | 4,352 | 9.69 | 416 | 384 |
+| httpd, rv64 | 471,274 | 61,949 | 65,838 | 7.61 | 81,040 | 5,720 | 14.17 | 512 | - |
+| httpd-mixed, x64 | 129,833 | 32,049 | 30,289 | 4.05 |  |  |  |  |  |
+| httpd-mixed, arm64 | 147,833 | 34,119 | 29,638 | 4.33 |  |  |  |  |  |
+| httpd-mixed, rv64 | 199,161 | 30,080 | 31,050 | 6.62 |  |  |  |  |  |
 
-No program is within 2 times of `gcc -O1` on executed instructions: `upper` is nearest at 2.1 on x64 and 2.3 on arm64, `revchunks`, `frame` and `httpd` are 4 to 6 times on x64 and arm64, and `kvsrv` is 13 and 16 times. On rv64 the ratios are 5 to 29 against clang. Code is 3.6 to 12 times larger than gcc's on x64 and arm64 and 6 to 26 times larger than clang's on rv64. The script also prints hyperfine's wall-clock for the x64 images, which varies between runs and is dominated by process start.
+`upper` is 1.9 times `gcc -O1` on executed instructions on x64 and arm64, `revchunks`, `frame` and `httpd` are 3.8 to 5.2 times, and `kvsrv` is 9.8 and 13. On rv64 the ratios are 2.6 to 13.6 against clang. Code is 3.5 to 11.5 times larger than gcc's on x64 and arm64 and 4.1 to 14.2 times larger than clang's on rv64. The script also prints hyperfine's wall-clock for the x64 images, which varies between runs and is dominated by process start.
 
 ## Register allocation
 

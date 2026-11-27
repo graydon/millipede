@@ -5,15 +5,6 @@ phase. Every phase also ends with `scripts/check.sh` passing and `#audit` clean.
 recorded in [status.md](status.md), and what is unproved or refused in
 [open-claims.md](open-claims.md).
 
-## Finished
-
-- Phases 0 and 1 built the scaffold and a thin path to bytes, with `compile_sound` stated and
-  proved.
-- Phase 2 added memory, slices, loops through references and one lowering for every program.
-- Phase 2f kept small values in frame slots. 
-- Phase 3 added contracts, the analyser, units, modules and branded keys.
-- Phase 4 added the arm64 target and proved `compile_sound_arm64`.
-
 ## Phase 4b: optimisation
 
 Phase 4b adds optimisations that keep the correctness theorem unchanged. Its exit test has three

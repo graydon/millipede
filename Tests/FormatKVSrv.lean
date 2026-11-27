@@ -56,8 +56,8 @@ mp def keyEq (a : &LBytes 16) (b : &LBytes 16)
     ensures result = decide (a.bytes = b.bytes) : Bool := do
   if a.len != b.len then return false
   let mut eq := true
-  for i in 0...<16 do
-    if i.toUInt64 < a.len && a.data[i] != b.data[i] then eq := false
+  for i in 0...<min a.len 16 do
+    if a.data[i] != b.data[i] then eq := false
   eq
 
 mp prove keyEq.spec := by
@@ -69,24 +69,37 @@ mp prove keyEq.spec := by
     subst ih
     simp only [decide_eq_decide, LBytes.bytes_eq_iff hpre.1 hpre.2, List.length_range, heq, true_and]
     exact ⟨fun h j hj => h j (by omega) hj, fun h j _ hj => h j hj⟩
-  case vc7 hpre hne => simp [LBytes.bytes_eq_iff hpre.1 hpre.2, hne]
-  all_goals
-    rename_i hpre heq pref cur suff hr e ih hc hne
+  case vc9 hpre hne => simp [LBytes.bytes_eq_iff hpre.1 hpre.2, hne]
+  case vc3 =>
+    rename_i A hpre heq pref cur suff hr ih _ hc hne
     obtain ⟨rfl, _⟩ := range_split hr
     rw [Lib.Slice.ofNat_lt_iff _ (by omega)] at hc
     subst ih
     simp only [List.length_append, List.length_singleton, decide_eq_decide,
       UInt64.toNat_ofNat_of_lt' (show pref.length < 2 ^ 64 by omega)] at hne ⊢
-  case vc3 =>
+    have : vget A.data pref.length default = vget b.data pref.length default := by simpa using hne
+    exact ⟨fun h j hj hja => if e : j = pref.length then e ▸ this else h j (by omega) hja,
+      fun h j hj hja => h j (by omega) hja⟩
+  case vc4 =>
+    rename_i hpre heq pref cur suff hr e ih _ hc hne
+    obtain ⟨rfl, _⟩ := range_split hr
+    rw [Lib.Slice.ofNat_lt_iff _ (by omega)] at hc
+    subst ih
+    simp only [List.length_append, List.length_singleton,
+      UInt64.toNat_ofNat_of_lt' (show pref.length < 2 ^ 64 by omega)] at hne ⊢
     have : vget a.data pref.length default ≠ vget b.data pref.length default := by simpa using hne
     simp only [Bool.false_eq, decide_eq_false_iff_not]
     exact fun h => this (h _ (by omega) hc)
-  case vc4 =>
-    have : vget a.data pref.length default = vget b.data pref.length default := by simpa using hne
-    exact ⟨fun h j hj hja => if e : j = pref.length then e ▸ this else h j (by omega) hja,
-      fun h j hj hja => h j (by omega) hja⟩
-  case vc5 => simp at hne
-  case vc6 => exact ⟨fun h j hj hja => h j (by omega) hja, fun h j hj hja => h j (by omega) hja⟩
+  case vc5 =>
+    rename_i hpre heq pref cur suff hr e ih _ hc
+    obtain ⟨rfl, _⟩ := range_split hr
+    rw [Lib.Slice.ofNat_lt_iff _ (by omega)] at hc
+    subst ih
+    simp only [decide_eq_decide, List.length_range]
+    exact ⟨fun h j _ hja => h j (by omega) hja, fun h j _ hja => h j (by omega) hja⟩
+  all_goals
+    obtain ⟨h1, -⟩ := ‹_ ∧ _›
+    exact absurd h1 (by simpa [UInt64.le_iff_toNat_le] using ‹¬ _ ≤ 16›)
 
 /-! ## The store as the specification sees it -/
 
