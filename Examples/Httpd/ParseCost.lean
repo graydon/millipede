@@ -1,9 +1,9 @@
 module
 
 public import Examples.Httpd.HeaderCost
-meta import Examples.Httpd.HeaderCost
--- The cost theorems read the bodies of the functions they bound.
-import all Examples.Httpd.Bytes
+meta import Examples.Httpd.CostLib
+-- The cost theorems read the bodies of the functions they bound, and cite the contracts of the
+-- functions of Examples/Httpd/Bytes.lean without their bodies.
 import all Examples.Httpd.Headers
 
 @[expose] public section
@@ -29,7 +29,7 @@ theorem hdrStep.costLe (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : Oracle
     (h4 : ∀ k, k < sl.toNat → s.isFull k = true) (hbm : Hb) :
     ((hdrStep.exp N hN).exec ω κ hbm
         (.cons done (.cons hd (.cons hb (.cons p (.cons sl (.cons s .nil)))))) w).steps ≤
-      (hdrStep.exp N hN).costOv κ
+      (hdrStep.exp N hN).costSum κ
         (scanOv κ ((scan N hN s sl p hb (.byte 13) true).run.fst.toNat - p.toNat + 2)) hbm := by
   have e1 : Cls.byte.ctor.build (Env.cons 13 Env.nil) = Cls.byte 13 := rfl
   cost_unfold [hdrStep.exp, scan.exp_denote, hdrLineAt.exp_denote, e1]
@@ -38,7 +38,7 @@ theorem hdrStep.costLe (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : Oracle
   simp only [scan.exp_denote, scanAt_eq] at s1
   generalize (scan N hN s sl p hb (.byte 13) true).run.fst = i at *
   have hl := hdrLineAt.costLe N hN κ ω w s sl p i hd p1.1 (by omega) h3 h4 .split
-  simp only [scanOv] at *
+  simp only [scanOv, ovAt] at *
   cost_close
 
 /-- `hdrStep` returns `p`, or the position after the CR LF at `i`, the first CR from `p`, when `i > p`. -/
@@ -69,23 +69,12 @@ theorem hdrStep.res (N : Nat) (hN : N < 2 ^ 32) (s : Slots UInt8 N) (sl p hb : U
       rw [UInt64.toNat_add, Nat.mod_eq_of_lt (by simp; omega)]; simp
   · simp
 
-/-- The cost of a search grows by the same amount with each byte. -/
-theorem scanAt_lin' (κ : CostModel) (m : Nat) : scanAt κ m + m * scanAt κ 0 = scanAt κ 0 + m * scanAt κ 1 := by
-  simp only [scanAt, scan.exp, Exp.withCount, Exp.cost, Nat.zero_mul, Nat.one_mul, Nat.add_zero, Nat.mul_add]
-  omega
-theorem scanAt_lin (κ : CostModel) (m : Nat) : scanAt κ m = scanAt κ 0 + m * (scanAt κ 1 - scanAt κ 0) := by
-  have := scanAt_lin' κ m
-  have := scanAt_mono κ (Nat.zero_le 1)
-  rw [Nat.mul_sub]
-  have := Nat.mul_le_mul_left m this
-  omega
-
 /-- `hdrStep`'s charge of a line of `m` bytes, as a constant and seven searches of `m` bytes. -/
-theorem hdrStep_costOv_lin (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (hbm : Hb) (m : Nat) :
-    (hdrStep.exp N hN).costOv κ (scanOv κ m) hbm ≤ (hdrStep.exp N hN).costOv κ (scanOv κ 0) hbm +
-      (hdrStep.exp N hN).occ "Httpd.scan" * (m * (scanAt κ 1 - scanAt κ 0)) := by
+theorem hdrStep_costSum_lin (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (hbm : Hb) (m : Nat) :
+    (hdrStep.exp N hN).costSum κ (scanOv κ m) hbm ≤ (hdrStep.exp N hN).costSum κ (scanOv κ 0) hbm +
+      (hdrStep.exp N hN).occ siteBase "Httpd.scan" * (m * (scanAt κ 1 - scanAt κ 0)) := by
   simp only [scanOv]
   rw [scanAt_lin κ m]
-  exact Exp.costOv_ovAt_add κ _ _ _ hbm _
+  exact Exp.costSum_at_add κ _ _ _ _ hbm _
 
 end Httpd

@@ -50,6 +50,15 @@ arguments. `mp cost f ≤ C := proof` proves the cost contract `f.cost`, in whic
 the parameters of `f`, the cost model and `result`, and a caller cites it for the steps of a call.
 `scan` of the HTTP server has one, by the bytes from `lo` to `hi`.
 
+A caller's bound can charge its callees without reading their terms. A cost summary `σ` maps a
+call's site name to a charge, which is a function of the callee's parameter types and so of its
+size arguments, and `Exp.costSum κ σ hb e` is the static cost with each summarised call charged
+that number in place of its body's cost. When every summarised call stays within its charge, which
+a callee's cost contract shows, `Exp.exec_steps_le_costSum` bounds every run of `e` that meets
+its obligations by `e.costSum κ σ`. The proof of a caller's bound therefore needs only the
+statements of its callees' contracts, so an edit of a callee's body that keeps its contract does
+not rebuild the modules that prove its callers' bounds.
+
 Theorems about the source hold for every cost model and every frame model. Each target supplies
 its own `κ` and `φ`, which turn steps into machine instructions and frames into bytes. For the
 stack, a theorem shows that the compiled code stays within the source bound for every `φ`. The
@@ -124,6 +133,7 @@ is built. See [../open-claims.md](../open-claims.md).
 |---|---|
 | `CostModel`, `Exp.cost`, `Exp.exec`, `Exp.exec_sound` | Millipede/Core/Cost.lean |
 | `FrameModel`, `Exp.stackBytes`, `Exp.footprint`, their soundness | Millipede/Core/Stack.lean |
+| `Exp.CostWithin`, `Exp.costSum`, `Exp.exec_steps_le_costSum` | Millipede/Core/CostContract.lean, Millipede/Core/CostSum.lean |
 | `Program.stackBytes`, `Program.footprint`, `Program.stepCost` | Millipede/Core/Program.lean |
 | the machine's stack within the image's request, `compile_stack_tight` | Millipede/Top/StackTight.lean |
 | `#mp_report` | Millipede/Meta/Report.lean |

@@ -227,7 +227,7 @@ public import Millipede.Object.Module
 public import Millipede.Object.ModuleFile
 public import Millipede.Top.Modules
 public import Millipede.Object.ModuleProof
-public import Millipede.Core.CostContract
+public import Millipede.Core.CostSum
 public import Millipede.Meta.Cost
 public import Millipede.Opt.Steps
 public import Millipede.Object.Renumber

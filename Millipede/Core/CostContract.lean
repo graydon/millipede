@@ -148,4 +148,69 @@ theorem Exp.loop_steps_le_count {Γ ts : List Ty} {s u : Ty} (ω : Oracle) (κ :
   rw [Nat.succ_mul]
   omega
 
+/-- The static cost of `e.withCount m` grows with `m`. -/
+theorem Exp.withCount_cost_mono (κ : CostModel) {a b : Nat} (h : a ≤ b) {Γ : List Ty} {t : Ty}
+    (hb : Hb) (e : Exp Γ t) : (e.withCount a).cost κ hb ≤ (e.withCount b).cost κ hb := by
+  induction e generalizing hb with
+  | let_ e₁ e₂ _ ih₂ => simp only [Exp.withCount, Exp.cost]; have := ih₂ hb.up; omega
+  | @loop _ ts s _ n cs init c body k =>
+    simp only [Exp.withCount, Exp.cost]
+    have := Nat.mul_le_mul_right
+      (κ.iter + s.words * κ.word + c.cost κ .copy + body.cost κ (Hb.of !ts.isEmpty)) h
+    omega
+  | _ => simp [Exp.withCount]
+
+/-- The steps of a loop bounded by a potential `Φ` of its state: when each iteration that runs costs
+at most what it lowers `Φ` by, the loop takes at most `Φ` of its first state and a last test of the
+condition. -/
+theorem loopExec_steps_pot {σ : Type} (κ : CostModel) (cond : UInt64 → σ → World → Out Bool)
+    (body : UInt64 → σ → World → Out σ) (kc : Nat) (Φ : σ → Nat)
+    (hc : ∀ i a w, (cond i a w).steps ≤ kc)
+    (hstep : ∀ i a w, (cond i a w).val = true →
+      κ.iter + kc + (body i a (cond i a w).world).steps + Φ (body i a (cond i a w).world).val ≤ Φ a) :
+    ∀ n i acc w, (loopExec κ cond body n i acc w).steps ≤ Φ acc + κ.iter + kc := by
+  intro n
+  induction n with
+  | zero => intro i acc w; simp [loopExec]
+  | succ n ih =>
+    intro i acc w
+    simp only [loopExec]
+    have hci := hc (UInt64.ofNat i) acc w
+    cases hcv : (cond (UInt64.ofNat i) acc w).val with
+    | false => simp only; omega
+    | true =>
+      simp only
+      have := hstep (UInt64.ofNat i) acc w hcv
+      have := ih (i + 1) (body (UInt64.ofNat i) acc (cond (UInt64.ofNat i) acc w).world).val
+        (body (UInt64.ofNat i) acc (cond (UInt64.ofNat i) acc w).world).world
+      omega
+
+/-- The steps of a loop term bounded by a potential `Φ` of the accumulator and the carried
+variables, by `loopExec_steps_pot`: each iteration that runs costs at most what it lowers `Φ` by. -/
+theorem Exp.loop_steps_pot {Γ ts : List Ty} {s u : Ty} (ω : Oracle) (κ : CostModel) (hb : Hb)
+    (n : Nat) (cs : Carry Γ ts) (init : Atom Γ s) (c : Exp (.u64 :: s :: Γ) .bool)
+    (body : Exp (.u64 :: s :: Γ) (.pair s (.tup ts))) (k : Exp (s :: Γ) u) (env : Env Γ)
+    (w : World) (Φ : s.carrier × (Ty.tup ts).carrier → Nat)
+    (hstep : ∀ i st w,
+      (c.exec ω κ .copy (.cons i (.cons st.1 (cs.set env st.2))) w).val = true →
+      κ.iter + s.words * κ.word + c.cost κ .copy +
+        (body.exec ω κ (Hb.of !ts.isEmpty) (.cons i (.cons st.1 (cs.set env st.2)))
+          (c.exec ω κ .copy (.cons i (.cons st.1 (cs.set env st.2))) w).world).steps +
+        Φ (body.exec ω κ (Hb.of !ts.isEmpty) (.cons i (.cons st.1 (cs.set env st.2)))
+          (c.exec ω κ .copy (.cons i (.cons st.1 (cs.set env st.2))) w).world).val ≤ Φ st) :
+    ((Exp.loop n cs init c body k).exec ω κ hb env w).steps ≤
+      κ.loop + s.words * κ.word + Φ (init.denote env, cs.get env) +
+        (κ.iter + s.words * κ.word + c.cost κ .copy) + k.cost κ hb.up := by
+  simp only [Exp.exec]
+  have hl := loopExec_steps_pot { κ with iter := κ.iter + s.words * κ.word }
+    (fun i st w => c.exec ω κ .copy (.cons i (.cons st.1 (cs.set env st.2))) w)
+    (fun i st w => body.exec ω κ (Hb.of !ts.isEmpty) (.cons i (.cons st.1 (cs.set env st.2))) w)
+    (c.cost κ .copy) Φ (fun _ _ _ => Exp.exec_steps_le _ _ _ _ _) hstep
+    n 0 (init.denote env, cs.get env) w
+  have hk := Exp.exec_steps_le ω κ (hb := hb.up) k
+  generalize (loopExec _ _ _ n 0 _ w) = r at hl ⊢
+  have := hk (.cons r.val.1 (cs.set env r.val.2)) r.world
+  simp only at hl
+  omega
+
 end Millipede

@@ -14,11 +14,9 @@ public import Examples.Httpd.Response
 public import Examples.Httpd.Server
 public import Examples.Httpd.Main
 public import Examples.Httpd.Flow
-public import Examples.Httpd.Cost
 public import Examples.Httpd.Policy
 public import Examples.Httpd.LineCost
 public import Examples.Httpd.HeaderCost
 public import Examples.Httpd.ParseCost
 public import Examples.Httpd.HeadersCost
-public import Examples.Httpd.CostCalls
 public import Examples.Httpd.StepCost

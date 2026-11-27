@@ -2,11 +2,9 @@ module
 
 public import Examples.Httpd.HeadersCost
 public import Examples.Httpd.Main
-public import Examples.Httpd.CostCalls
 public import Millipede.Top.PathBound
 meta import Examples.Httpd.HeadersCost
 meta import Examples.Httpd.Main
-meta import Examples.Httpd.CostCalls
 meta import Millipede.Top.PathBound
 -- The cost theorems read the bodies of the functions they bound.
 import all Examples.Httpd.Bytes
@@ -29,7 +27,7 @@ import all Examples.Httpd.Server
 A reactor step of the server reads the header block at most once, with one call of `parseHeaders`
 inside `classify`, and on a buffer of 1024 bytes `parseHeaders.costLe` bounds that call by
 53,343,975 steps under `X64.κ`. Every other part of the step is charged its static cost. Since the
-server is safe, every call of `parseHeaders` meets its precondition, so `Exp.exec_steps_le_costOv`
+server is safe, every call of `parseHeaders` meets its precondition, so `Exp.exec_steps_le_costSum`
 bounds the step by its static cost with that call charged 53,343,975, which is 79,468,406 steps.
 `httpd.stepBound` states the round bound of 100,000,000, and `httpd.machineBound` carries it to
 the instructions that the x64 Linux image runs in each reactor step.
@@ -61,39 +59,39 @@ theorem parseHeaders_x64 (ω : Oracle) (env : Env [Ty.u64, Ty.u64, Ty.u64, (⟨U
 
 /-- The functions of a step other than `parseHeaders` that make no call of it. -/
 theorem noPH_findEnd (ω : Oracle) (κ : CostModel) (c : Nat) :
-    (findEnd.exp 1024 (by decide)).CallsWithin ω κ "Httpd.parseHeaders" c :=
-  Exp.callsWithin_of_mentions _ _ _ _ _ (by decide)
+    (findEnd.exp 1024 (by decide)).SumWithin ω κ (ovAt "Httpd.parseHeaders" c) :=
+  Exp.sumWithin_at_of_mentions _ _ _ _ _ _ (by decide)
 theorem noPH_scan (ω : Oracle) (κ : CostModel) (c : Nat) :
-    (scan.exp 1024 (by decide)).CallsWithin ω κ "Httpd.parseHeaders" c :=
-  Exp.callsWithin_of_mentions _ _ _ _ _ (by decide)
+    (scan.exp 1024 (by decide)).SumWithin ω κ (ovAt "Httpd.parseHeaders" c) :=
+  Exp.sumWithin_at_of_mentions _ _ _ _ _ _ (by decide)
 theorem noPH_parseReqLine (ω : Oracle) (κ : CostModel) (c : Nat) :
-    (parseReqLine.exp 1024 (by decide)).CallsWithin ω κ "Httpd.parseHeaders" c :=
-  Exp.callsWithin_of_mentions _ _ _ _ _ (by decide)
+    (parseReqLine.exp 1024 (by decide)).SumWithin ω κ (ovAt "Httpd.parseHeaders" c) :=
+  Exp.sumWithin_at_of_mentions _ _ _ _ _ _ (by decide)
 theorem noPH_routeAt (ω : Oracle) (κ : CostModel) (c : Nat) :
-    (routeAt.exp 1024 (by decide)).CallsWithin ω κ "Httpd.parseHeaders" c :=
-  Exp.callsWithin_of_mentions _ _ _ _ _ (by decide)
+    (routeAt.exp 1024 (by decide)).SumWithin ω κ (ovAt "Httpd.parseHeaders" c) :=
+  Exp.sumWithin_at_of_mentions _ _ _ _ _ _ (by decide)
 theorem noPH_refuse (ω : Oracle) (κ : CostModel) (c : Nat) :
-    Dec.refuse.exp.CallsWithin ω κ "Httpd.parseHeaders" c :=
-  Exp.callsWithin_of_mentions _ _ _ _ _ (by decide)
+    Dec.refuse.exp.SumWithin ω κ (ovAt "Httpd.parseHeaders" c) :=
+  Exp.sumWithin_at_of_mentions _ _ _ _ _ _ (by decide)
 theorem noPH_more (ω : Oracle) (κ : CostModel) (c : Nat) :
-    Dec.more.exp.CallsWithin ω κ "Httpd.parseHeaders" c :=
-  Exp.callsWithin_of_mentions _ _ _ _ _ (by decide)
+    Dec.more.exp.SumWithin ω κ (ovAt "Httpd.parseHeaders" c) :=
+  Exp.sumWithin_at_of_mentions _ _ _ _ _ _ (by decide)
 theorem noPH_apply (ω : Oracle) (κ : CostModel) (c : Nat) :
-    apply.exp.CallsWithin ω κ "Httpd.parseHeaders" c :=
-  Exp.callsWithin_of_mentions _ _ _ _ _ (by decide)
+    apply.exp.SumWithin ω κ (ovAt "Httpd.parseHeaders" c) :=
+  Exp.sumWithin_at_of_mentions _ _ _ _ _ _ (by decide)
 theorem noPH_writeOut (ω : Oracle) (κ : CostModel) (c : Nat) :
-    writeOut.exp.CallsWithin ω κ "Httpd.parseHeaders" c :=
-  Exp.callsWithin_of_mentions _ _ _ _ _ (by decide)
+    writeOut.exp.SumWithin ω κ (ovAt "Httpd.parseHeaders" c) :=
+  Exp.sumWithin_at_of_mentions _ _ _ _ _ _ (by decide)
 theorem noPH_writeLog (ω : Oracle) (κ : CostModel) (c : Nat) :
-    writeLog.exp.CallsWithin ω κ "Httpd.parseHeaders" c :=
-  Exp.callsWithin_of_mentions _ _ _ _ _ (by decide)
+    writeLog.exp.SumWithin ω κ (ovAt "Httpd.parseHeaders" c) :=
+  Exp.sumWithin_at_of_mentions _ _ _ _ _ _ (by decide)
 theorem noPH_fill (ω : Oracle) (κ : CostModel) (c : Nat) :
-    (InBuf.fill.exp 1024 (by decide)).CallsWithin ω κ "Httpd.parseHeaders" c :=
-  Exp.callsWithin_of_mentions _ _ _ _ _ (by decide)
+    (InBuf.fill.exp 1024 (by decide)).SumWithin ω κ (ovAt "Httpd.parseHeaders" c) :=
+  Exp.sumWithin_at_of_mentions _ _ _ _ _ _ (by decide)
 
-/-- Unfolds `Exp.CallsWithin` over a term down to the functions it calls, with the facts given. -/
+/-- Unfolds `Exp.SumWithin` over a term down to the functions it calls, with the facts given. -/
 macro "calls_unfold" "[" ls:Lean.Parser.Tactic.simpLemma,* "]" : tactic =>
-  `(tactic| simp only [Millipede.Exp.CallsWithin, Millipede.siteBase, String.reduceToList,
+  `(tactic| simp only [Millipede.Exp.SumWithin, Millipede.ovAt, Millipede.CostSummary.at, Millipede.siteBase, String.reduceToList,
     Char.reduceBNe, Bool.and_self, Bool.and_true, List.takeWhile_cons_of_pos,
     List.takeWhile_cons_of_neg, List.takeWhile_nil, String.ofList_cons, String.reduceSingleton,
     String.ofList_nil, String.append_empty, String.reduceAppend, String.reduceEq, ite_false,
@@ -102,19 +100,19 @@ macro "calls_unfold" "[" ls:Lean.Parser.Tactic.simpLemma,* "]" : tactic =>
 
 /-- `classify` calls `parseHeaders` once, on a slice of the input buffer. -/
 theorem classify_calls (ω : Oracle) :
-    classify.exp.CallsWithin ω X64.κ "Httpd.parseHeaders" 53343975 := by
+    classify.exp.SumWithin ω X64.κ (ovAt "Httpd.parseHeaders" 53343975) := by
   calls_unfold [classify.exp, noPH_findEnd, noPH_scan, noPH_parseReqLine, noPH_routeAt,
     noPH_refuse, noPH_more]
   exact parseHeaders_x64 ω
 
 /-- `serveNext` calls `parseHeaders` through `classify`. -/
 theorem serveNext_calls (ω : Oracle) :
-    serveNext.exp.CallsWithin ω X64.κ "Httpd.parseHeaders" 53343975 := by
+    serveNext.exp.SumWithin ω X64.κ (ovAt "Httpd.parseHeaders" 53343975) := by
   calls_unfold [serveNext.exp, classify_calls, noPH_apply, noPH_writeOut, noPH_fill]
 
 /-- A reactor step calls `parseHeaders` through `serveNext`. -/
 theorem step_calls (ω : Oracle) :
-    httpd.step.CallsWithin ω X64.κ "Httpd.parseHeaders" 53343975 := by
+    httpd.step.SumWithin ω X64.κ (ovAt "Httpd.parseHeaders" 53343975) := by
   calls_unfold [httpd, stepR.exp, serveNext_calls, noPH_writeOut, noPH_writeLog]
 
 set_option maxRecDepth 100000 in
@@ -122,7 +120,7 @@ set_option maxRecDepth 100000 in
 `X64.κ`, for every oracle: each step makes at most one call of `parseHeaders`, which takes at most
 53,343,975 steps, and the rest of the step at most its static cost. -/
 theorem httpd.stepBound (ω : Oracle) (k : Nat) : httpd.stepSteps ω X64.κ (k + 1) ≤ 100000000 := by
-  have := Exp.exec_steps_le_costOv ω X64.κ "Httpd.parseHeaders" 53343975 httpd.step (step_calls ω)
+  have := Exp.exec_steps_le_costSum ω X64.κ (ovAt "Httpd.parseHeaders" 53343975) httpd.step (step_calls ω)
     httpd.stepHb _ _ ((httpd.safe ω).2 k)
   exact Nat.le_trans this (by decide)
 
@@ -136,5 +134,23 @@ theorem httpd.machineBound (b : ByteArray) (hb : compile httpd x64Linux = .ok b)
     cases k with
     | zero => exact Program.stepSteps_le_stepCost httpd ω X64.κ 0
     | succ k => exact httpd.stepBound ω k
+
+/-! ## Checks
+
+`scan` searches a slice of 64 bytes, none of which is a CR, for a CR from `lo` to `hi`, so its
+loop runs from `lo` up to `hi`. The run stays within the contract, a contract with the count of
+a search of one byte is too small for it, and the static cost charges the whole slice. -/
+
+/-- 64 bytes `A`. -/
+def costBuf : Slots UInt8 64 := Vector.replicate 64 (some 65)
+
+/-- The steps of `scan` for a CR from `lo` to `hi` in `costBuf`, under `X64.κ`. -/
+def scanSteps (lo hi : UInt64) : Nat :=
+  ((scan.exp 64 (by decide)).exec ⟨fun _ _ => ⟨0, []⟩⟩ X64.κ .copy
+    (.cons true (.cons (Cls.byte 13) (.cons hi (.cons lo (.cons 64 (.cons costBuf .nil)))))) World.init).steps
+
+#guard scanSteps 3 40 ≤ scanAt X64.κ (40 - 3 + 2)
+#guard !(scanSteps 3 40 ≤ scanAt X64.κ 2)
+#guard 10 * scanAt X64.κ (5 - 3 + 2) < (scan.exp 64 (by decide)).cost X64.κ .copy
 
 end Httpd

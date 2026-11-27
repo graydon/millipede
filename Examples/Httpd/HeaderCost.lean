@@ -1,9 +1,9 @@
 module
 
 public import Examples.Httpd.LineCost
-meta import Examples.Httpd.LineCost
--- The cost theorems read the bodies of the functions they bound.
-import all Examples.Httpd.Bytes
+meta import Examples.Httpd.CostLib
+-- The cost theorems read the bodies of the functions they bound, and cite the contracts of the
+-- functions of Examples/Httpd/Bytes.lean without their bodies.
 import all Examples.Httpd.Headers
 
 @[expose] public section
@@ -21,15 +21,16 @@ namespace Httpd
 open Millipede
 
 /-- `decAt` costs its static cost whatever a search is charged. -/
-@[simp] theorem decAt_costOv (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (c : Nat) (hb : Hb) :
-    (decAt.exp N hN).costOv κ (ovAt "Httpd.scan" c) hb = (decAt.exp N hN).cost κ hb :=
-  Exp.costOv_ovAt_of_mentions _ _ _ _ _ (by simp [decAt.exp, Exp.mentions])
+@[simp] theorem decAt_costSum (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (c : Nat) (hb : Hb) :
+    (decAt.exp N hN).costSum κ (ovAt "Httpd.scan" c) hb = (decAt.exp N hN).cost κ hb :=
+  Exp.costSum_at_of_mentions _ _ _ _ _ _ (by simp [decAt.exp, Exp.mentions])
 
 /-- `hdrName` costs its static cost whatever a search is charged. -/
-@[simp] theorem hdrName_costOv (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (c : Nat) (hb : Hb) :
-    (hdrName.exp N hN).costOv κ (ovAt "Httpd.scan" c) hb = (hdrName.exp N hN).cost κ hb :=
-  Exp.costOv_ovAt_of_mentions _ _ _ _ _ (by
-    simp [hdrName.exp, eqAt.exp, Exp.mentions, siteBase, instName, foldBy.exp, lowerB.exp, tHost.exp, tCLen.exp, tConn.exp])
+@[simp] theorem hdrName_costSum (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (c : Nat) (hb : Hb) :
+    (hdrName.exp N hN).costSum κ (ovAt "Httpd.scan" c) hb = (hdrName.exp N hN).cost κ hb :=
+  Exp.costSum_at_of_mentions _ _ _ _ _ _ (by
+    simp only [hdrName.exp, Exp.mentions, siteBase, instName, tHost.exp, tCLen.exp, tConn.exp, eqAt_mentions]
+    simp)
 
 set_option maxHeartbeats 1000000 in
 /-- `hdrCl` searches the value from `vp` to `hi` at most twice. -/
@@ -39,10 +40,10 @@ theorem hdrCl.costLe (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : Oracle)
     (h4 : ∀ k, k < sl.toNat → s.isFull k = true) (hb : Hb) :
     ((hdrCl.exp N hN).exec ω κ hb
         (.cons hd (.cons hi (.cons vp (.cons lo (.cons sl (.cons s .nil)))))) w).steps ≤
-      (hdrCl.exp N hN).costOv κ (scanOv κ (hi.toNat - vp.toNat + 2)) hb := by
+      (hdrCl.exp N hN).costSum κ (scanOv κ (hi.toNat - vp.toNat + 2)) hb := by
   have e1 : Cls.digit.ctor.build (Env.cons () Env.nil) = Cls.digit := rfl
   have e2 : Cls.ows.ctor.build (Env.cons () Env.nil) = Cls.ows := rfl
-  cost_unfold [hdrCl.exp, scan.exp_denote, decAt.exp_denote, decAt_costOv, e1, e2]
+  cost_unfold [hdrCl.exp, scan.exp_denote, decAt.exp_denote, decAt_costSum, e1, e2]
   have p1 := scan.post N hN s sl vp hi .digit false ⟨⟨h1, h2⟩, h3, h4⟩
   have s1 := scan_steps_le N hN κ ω .copy false .digit hi vp sl s w
     (m := hi.toNat - vp.toNat + 2) h1 (by omega) rfl
@@ -60,10 +61,10 @@ theorem hdrLineAt.costLe (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : Orac
     (h4 : ∀ k, k < sl.toNat → s.isFull k = true) (hb : Hb) :
     ((hdrLineAt.exp N hN).exec ω κ hb
         (.cons hd (.cons hi (.cons lo (.cons sl (.cons s .nil))))) w).steps ≤
-      (hdrLineAt.exp N hN).costOv κ (scanOv κ (hi.toNat - lo.toNat + 2)) hb := by
+      (hdrLineAt.exp N hN).costSum κ (scanOv κ (hi.toNat - lo.toNat + 2)) hb := by
   have e2 : Cls.ows.ctor.build (Env.cons () Env.nil) = Cls.ows := rfl
   cost_unfold [hdrLineAt.exp, scan.exp_denote, hdrColon.exp_denote, hdrName.exp_denote,
-    hdrCl.exp_denote, hdrConn.exp_denote, hdrName_costOv, e2]
+    hdrCl.exp_denote, hdrConn.exp_denote, hdrName_costSum, e2]
   have hc := hdrColon.costLe N hN κ ω w s sl lo hi ⟨⟨h1, h2⟩, h3, h4⟩
   have p1 := hdrColon.post N hN s sl lo hi ⟨⟨h1, h2⟩, h3, h4⟩
   generalize (hdrColon N hN s sl lo hi).run.fst = c at *
@@ -79,22 +80,22 @@ theorem hdrLineAt.costLe (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : Orac
   generalize (scan N hN s sl (c + 1) hi .ows false).run.fst = vp at *
   have hcl := fun (hv : vp.toNat ≤ hi.toNat) (hl : lo.toNat ≤ vp.toNat) =>
     Nat.le_trans (hdrCl.costLe N hN κ ω w s sl lo vp hi hd hv h2 h3 h4 .split)
-      (Exp.costOv_mono κ "Httpd.scan" (scanAt_mono κ (b := hi.toNat - lo.toNat + 2) (by omega)) .split _)
+      (Exp.costSum_at_mono κ siteBase "Httpd.scan" (scanAt_mono κ (b := hi.toNat - lo.toNat + 2) (by omega)) .split _)
   have hcn := fun (hv : vp.toNat ≤ hi.toNat) (hl : lo.toNat ≤ vp.toNat) =>
     Nat.le_trans (hdrConn.costLe N hN κ ω w s sl vp hi hd hv .split)
-      (Exp.costOv_mono κ "Httpd.scan" (scanAt_mono κ (b := hi.toNat - lo.toNat + 2) (by omega)) .split _)
-  simp only [scanOv] at *
+      (Exp.costSum_at_mono κ siteBase "Httpd.scan" (scanAt_mono κ (b := hi.toNat - lo.toNat + 2) (by omega)) .split _)
+  simp only [scanOv, ovAt] at *
   have := Exp.exec_steps_le ω κ (hb := .copy) (hdrName.exp N hN) (.cons c (.cons lo (.cons sl (.cons s .nil)))) w
   cost_close
 
 /-- `hdrCl`'s cost contract: two searches from `vp` to `hi`. -/
-mp cost hdrCl ≤ (hdrCl.exp N hN).costOv κ (scanOv κ (hi.toNat - vp.toNat + 2)) .copy := by
+mp cost hdrCl ≤ (hdrCl.exp N hN).costSum κ (scanOv κ (hi.toNat - vp.toNat + 2)) .copy := by
   intro N hN κ ω w s sl lo vp hi hd h
   simp only [hdrCl.req, Env.get] at h
   exact hdrCl.costLe N hN κ ω w s sl lo vp hi hd h.1.2.1 h.1.2.2.1 h.2.1 h.2.2 .copy
 
 /-- `hdrLineAt`'s cost contract: six searches of the line. -/
-mp cost hdrLineAt ≤ (hdrLineAt.exp N hN).costOv κ (scanOv κ (hi.toNat - lo.toNat + 2)) .copy := by
+mp cost hdrLineAt ≤ (hdrLineAt.exp N hN).costSum κ (scanOv κ (hi.toNat - lo.toNat + 2)) .copy := by
   intro N hN κ ω w s sl lo hi hd h
   simp only [hdrLineAt.req, Env.get] at h
   exact hdrLineAt.costLe N hN κ ω w s sl lo hi hd h.1.1 h.1.2.1 h.2.1 h.2.2 .copy

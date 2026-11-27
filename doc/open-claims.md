@@ -140,10 +140,10 @@ Modules and brands:
   another module is checked by evaluating the implementation's operations, which reads their
   bodies (Tests/Generic.lean and Tests/Differential/GenericFuncs.lean import the arenas with
   `import all`).
-- The cost proofs of Examples/Httpd/ walk the bodies of the functions of Examples/Httpd/Bytes.lean,
-  so they import it with `import all`, and an edit of a body there rebuilds the five modules of the
-  cost proofs in turn, about 450 of the 470 s that `lake build` then takes. A cost contract that
-  callers cite without the callee's body would leave only the program's module and its step bound.
+- The cost proofs of Examples/Httpd/ still walk the bodies of Examples/Httpd/Headers.lean, which they
+  import with `import all`, so an edit of a body there rebuilds them. An edit of a body in
+  Examples/Httpd/Bytes.lean rebuilds only Bytes, Main, Flow and StepCost, about 290 s, because the
+  cost proofs cite its functions' contracts through `Exp.costSum`.
 - A proof that unfolds the normal form `f` in `f`'s own module, as the proof of a contract does,
   makes Lean add `f`'s equation lemmas to the module's public part, and their statements hold the
   body, so an edit of the body of such a function rebuilds the modules that import it.

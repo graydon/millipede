@@ -141,3 +141,4 @@ public import Tests.IfaceSlice
 public import Tests.RV32
 public import Tests.RV32CoSim
 public import Tests.Cursor
+public import Tests.CostSum
