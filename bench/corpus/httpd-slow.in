@@ -1,0 +1,12 @@
+GET /hello.txt HTTP/1.1
+Host: a
+User-Agent: slow
+
+POST /count HTTP/1.1
+Host: a
+Content-Length: 12
+
+abcdefghijklHEAD / HTTP/1.1
+Host: a
+Connection: close
+

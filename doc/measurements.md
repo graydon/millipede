@@ -60,31 +60,32 @@ against 4 with both in registers); `upper` runs 1,348 primitives a step.
 
 ## Against gcc
 
-The audit's programs and two of the registry's, written in C (`gcc -O2 -nostdlib -static -s`,
-arm64, a direct `svc` loop), on this host. The outputs
-are identical. Code is the executable segment without its trailing zeros; for gcc it is `.text`.
-Executed instructions are qemu's count. "S6 step 3" adds data-region
-addressing, x64 immediates and identity operations as moves (phase-4b-regalloc.md, S5, S6).
+`scripts/bench.sh` compares the images `mpc` makes with C versions of the same programs in bench/c, which are freestanding, make raw system calls, and are built by gcc at `-O1` and `-O2` for x64 and arm64 and by clang for rv64, because no riscv64 gcc is installed. The programs are `upper`, `revchunks`, `frame` (sources in bench/mp), `kvsrv` and the HTTP server of Examples/Httpd. Every image gives the same standard output, standard error and exit status on every input of bench/corpus, including the inputs of `kvsrv` and the server that arrive one byte per read.
 
-| program, input | file x64 / arm64 / gcc | code x64 / arm64 / gcc | executed x64 / arm64 / gcc |
-|---|---:|---:|---:|
-| upper, 64 KiB, audit | 8,192 / 131,072 / 1,184 | 2,831 / 1,688 / 244 | 4,390,771 / 3,521,845 / 626,305 |
-| upper, S6 step 3 | 8,192 / 131,072 | 1,869 / 1,128 | 2,810,704 (4.5×) / 2,203,432 (3.5×) |
-| upper with a 64 KiB buffer, audit | 8,192 / 131,072 / 1,184 | 2,889 / 1,792 / 244 | 4,374,438 / 3,577,245 / 596,638 |
-| revchunks, 4 KiB, audit | 8,192 / 131,072 / 1,096 | 2,775 / 1,600 / 156 | 334,027 / 278,685 / 21,262 |
-| revchunks, S6 step 3 | 8,192 / 131,072 | 1,549 / 904 | 171,094 (8.0×) / 141,911 (6.7×) |
-| upper, shared copies, silent jumps, `r15` base | 8,192 / 131,072 | 1,489 / 1,008 | 2,005,114 (3.2×) / 1,642,028 (2.6×) |
-| revchunks, the same | 8,192 / 131,072 | 1,142 / 848 | 113,724 (5.3×) / 119,125 (5.6×) |
-| upper, branches on comparisons | 8,192 / 131,072 | 1,298 / 940 | 1,069,926 (1.7×) / 1,179,966 (1.9×) |
-| revchunks, the same | 8,192 / 131,072 | 1,061 / 816 | 99,640 (4.7×) / 113,235 (5.3×) |
-| kvsrv, 244 bytes, audit | 61,440 / 131,072 / 2,040 | 53,610 / 31,376 / 1,032 | 98,662 / 79,850 / 2,494 |
-| kvsrv, S6 step 3 | 36,864 / 131,072 | 29,607 / 16,548 | 52,231 (21×) / 45,828 (18×) |
-| frame, 3,000 bytes, audit | 16,384 / 196,608 / 2,176 | 6,562 / 3,768 / 296 | 955,580 / 767,968 / 56,603 |
+"Executed" is qemu's instruction count; "code" is Millipede's executable segment (arm64 without its page padding) against the `.text` of the C image; "stack" is the stack size in the ledger of the image against the deepest chain of `-fstack-usage` frames, which clang does not provide. The ratio is against `-O1`. The inputs are 64 KiB of lower-case text for `upper`, 4 KiB for `revchunks`, 3,123 bytes of frames, 256 bytes of requests for `kvsrv`, three pipelined requests of 18 headers each (1,570 bytes) for `httpd`, and nine requests of varied methods and headers (412 bytes) for `httpd-mixed`, which shares its image with `httpd`.
 
-A data load or store is one instruction on x64 (`[r15 + a + off]`, with `r15` set at each entry)
-and one or two on arm64 (`[x29, a]`, or `add x16, a, #off; [x29, x16]`); x64 stores immediates and
-uses 32-bit ALU immediates directly; `bor x, x, 0` and `mul i, i, 1` select to no code. arm64
-files are at least 128 KiB because the loader model lays out 64 KiB pages.
+| program, target | executed mp | O1 | O2 | mp / O1 | code mp | O1 | mp / O1 | stack mp | O1 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| upper, x64 | 1,360,640 | 649,594 | 599,983 | 2.09 | 1,264 | 242 | 5.22 | 128 | 24 |
+| upper, arm64 | 1,604,713 | 713,079 | 671,194 | 2.25 | 900 | 248 | 3.63 | 160 | 0 |
+| upper, rv64 | 3,024,922 | 583,032 | 578,935 | 5.19 | 1,340 | 216 | 6.20 | 160 | - |
+| revchunks, x64 | 97,592 | 22,806 | 21,528 | 4.28 | 1,004 | 246 | 4.08 | 112 | 16 |
+| revchunks, arm64 | 110,416 | 18,965 | 16,397 | 5.82 | 772 | 196 | 3.94 | 144 | 0 |
+| revchunks, rv64 | 222,866 | 19,729 | 18,705 | 11.30 | 1,376 | 168 | 8.19 | 144 | - |
+| frame, x64 | 278,486 | 59,759 | 59,742 | 4.66 | 2,341 | 356 | 6.58 | 120 | 40 |
+| frame, arm64 | 346,770 | 62,700 | 59,601 | 5.53 | 1,764 | 344 | 5.13 | 144 | 0 |
+| frame, rv64 | 695,343 | 53,400 | 50,289 | 13.02 | 3,336 | 368 | 9.07 | 144 | - |
+| kvsrv, x64 | 44,720 | 3,573 | 3,247 | 12.52 | 13,101 | 1,088 | 12.04 | 248 | 56 |
+| kvsrv, arm64 | 56,955 | 3,610 | 3,349 | 15.78 | 11,044 | 1,064 | 10.38 | 288 | 48 |
+| kvsrv, rv64 | 102,946 | 3,528 | 2,598 | 29.18 | 23,340 | 908 | 25.70 | 288 | - |
+| httpd, x64 | 341,530 | 60,827 | 64,690 | 5.61 | 52,038 | 4,373 | 11.90 | 360 | 320 |
+| httpd, arm64 | 359,047 | 68,447 | 66,090 | 5.25 | 43,468 | 4,352 | 9.99 | 416 | 384 |
+| httpd, rv64 | 587,628 | 61,949 | 65,838 | 9.49 | 85,212 | 5,720 | 14.90 | 416 | - |
+| httpd-mixed, x64 | 140,309 | 32,049 | 30,289 | 4.38 |  |  |  |  |  |
+| httpd-mixed, arm64 | 161,426 | 34,119 | 29,638 | 4.73 |  |  |  |  |  |
+| httpd-mixed, rv64 | 293,951 | 30,080 | 31,050 | 9.77 |  |  |  |  |  |
+
+No program is within 2 times of `gcc -O1` on executed instructions: `upper` is nearest at 2.1 on x64 and 2.3 on arm64, `revchunks`, `frame` and `httpd` are 4 to 6 times on x64 and arm64, and `kvsrv` is 13 and 16 times. On rv64 the ratios are 5 to 29 against clang. Code is 3.6 to 12 times larger than gcc's on x64 and arm64 and 6 to 26 times larger than clang's on rv64. The script also prints hyperfine's wall-clock for the x64 images, which varies between runs and is dominated by process start. The figures of the earlier comparison are in doc/history/gcc-comparison-2026-11-26.md.
 
 ## Register allocation
 

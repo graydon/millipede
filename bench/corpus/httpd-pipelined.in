@@ -1,0 +1,63 @@
+GET /index.html HTTP/1.1
+Host: example.com
+User-Agent: bench/1.0 (x86_64; Linux)
+Accept: text/html,application/xhtml+xml,*/*;q=0.8
+Accept-Language: en-US,en;q=0.5
+Accept-Encoding: gzip, deflate
+Cache-Control: no-cache
+Pragma: no-cache
+DNT: 1
+Upgrade-Insecure-Requests: 1
+X-Request-Id: 0123456789abcdef
+Referer: http://example.com/a/b?c=d
+Cookie: a=1; b=2; c=3
+Origin: http://example.com
+X-Forwarded-For: 10.0.0.1
+X-Trace:	 tab and spaces  
+If-None-Match: "abcdef"
+Keep-Alive: 300
+TE: trailers
+X-Empty:
+
+GET /hello.txt HTTP/1.1
+Host: example.com
+User-Agent: bench/1.0 (x86_64; Linux)
+Accept: text/html,application/xhtml+xml,*/*;q=0.8
+Accept-Language: en-US,en;q=0.5
+Accept-Encoding: gzip, deflate
+Cache-Control: no-cache
+Pragma: no-cache
+DNT: 1
+Upgrade-Insecure-Requests: 1
+X-Request-Id: 0123456789abcdef
+Referer: http://example.com/a/b?c=d
+Cookie: a=1; b=2; c=3
+Origin: http://example.com
+X-Forwarded-For: 10.0.0.1
+X-Trace:	 tab and spaces  
+If-None-Match: "abcdef"
+Keep-Alive: 300
+TE: trailers
+X-Empty:
+
+GET /style.css HTTP/1.1
+Host: example.com
+User-Agent: bench/1.0 (x86_64; Linux)
+Accept: text/html,application/xhtml+xml,*/*;q=0.8
+Accept-Language: en-US,en;q=0.5
+Accept-Encoding: gzip, deflate
+Cache-Control: no-cache
+Pragma: no-cache
+DNT: 1
+Upgrade-Insecure-Requests: 1
+X-Request-Id: 0123456789abcdef
+Referer: http://example.com/a/b?c=d
+Cookie: a=1; b=2; c=3
+Origin: http://example.com
+X-Forwarded-For: 10.0.0.1
+X-Trace:	 tab and spaces  
+If-None-Match: "abcdef"
+Keep-Alive: 300
+TE: trailers
+X-Empty:
+

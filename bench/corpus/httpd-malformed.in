@@ -1,0 +1,12 @@
+GET /hello.txt HTTP/1.1
+Host: a
+
+GET /count HTTP/1.1
+Host: a
+
+GET / HTTP/1.1
+Host a
+
+GET /hello.txt HTTP/1.1
+Host: a
+

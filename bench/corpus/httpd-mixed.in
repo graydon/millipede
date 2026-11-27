@@ -1,0 +1,32 @@
+GET / HTTP/1.1
+Host: a
+
+HEAD /hello.txt HTTP/1.1
+host:b
+Accept: */*
+
+POST /count HTTP/1.1
+HOST: a
+Content-Length: 5
+
+helloGET /count?x=1 HTTP/1.1
+Host: a
+User-Agent: t
+
+GET /missing HTTP/1.1
+Host: a
+
+POST /index.html HTTP/1.1
+Host: a
+Content-Length: 0
+
+GET /style.css HTTP/1.0
+Connection: keep-alive
+
+GET /hello.txt HTTP/1.1
+Host: a
+Connection: close
+
+GET / HTTP/1.1
+Host: never
+
