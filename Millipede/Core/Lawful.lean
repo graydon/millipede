@@ -857,6 +857,55 @@ theorem SplitLaw.pairAt {S : Type} [inst : Data S] (vs : List (Variant S))
     subst hv0 hv1
     exact SplitLaw.pair proj proj' cover hinst split hinl hinr
 
+/-- A pair `(m, ())` is laid out as `m`, with its alignment and size. -/
+theorem pairUnit_shape (m : Ty) : (Ty.pair m Ty.unit).align = m.align ∧
+    (Ty.pair m Ty.unit).size = m.size := by
+  have ha : 0 < m.align := Shape.align_pos _
+  have hd : m.align ∣ m.size := Shape.align_dvd_size _
+  have h1 : (Ty.pair m Ty.unit).align = m.align := by
+    show max m.align (max 1 1) = m.align; omega
+  refine ⟨h1, ?_⟩
+  show alignUp (alignUp (alignUp 0 m.align + m.size) 1 + 0) (max m.align (max 1 1)) = m.size
+  rw [alignUp_zero, Nat.zero_add, alignUp_of_dvd (Nat.one_dvd _) Nat.one_pos, Nat.add_zero,
+    show max m.align (max 1 1) = m.align by omega, alignUp_of_dvd hd ha]
+
+/-- A tuple constructor of `(a, (m, ()))` gives, with the last component projected out, a lawful
+constructor of the pair `(a, m)` with the same placements, because `(m, ())` is laid out as `m`. -/
+theorem CtorLaw.untup {ps : List Ty} {r m : Ty} {b : Env ps → (Ty.pair r (Ty.tup [m])).carrier}
+    (h : CtorLaw ps (.pair r (.tup [m])) .tuple b) :
+    CtorLaw ps (.pair r m) .tuple fun env => ((b env).1, (b env).2.1) := by
+  obtain ⟨hal, hsz⟩ := pairUnit_shape m
+  -- the components of a represented pair
+  have hpr : ∀ {u t : Ty} (x : (Ty.pair u t).carrier) (bs : List UInt8), Data.reprBytes x bs →
+      Data.reprBytes x.1 (slice bs 0 u.size) ∧
+        Data.reprBytes x.2 (slice bs (fieldOff (Data.shape (u.carrier × t.carrier)) 1) t.size) := by
+    intro u t x bs ⟨_, hr⟩
+    refine ⟨?_, Fields.reprAt_field [⟨Prod.fst⟩, ⟨Prod.snd⟩] x bs hr 1 (by simp)⟩
+    simpa [Shape.fieldOffset, Shape.prodOffsets, alignUp_zero] using
+      Fields.reprAt_field [⟨Prod.fst⟩, ⟨Prod.snd⟩] x bs hr 0 (by simp)
+  have hoff : fieldOff (Data.shape (r.carrier × (Ty.tup [m]).carrier)) 1 =
+      fieldOff (Data.shape (r.carrier × m.carrier)) 1 := by
+    show alignUp (alignUp 0 r.align + r.size) (Ty.pair m Ty.unit).align =
+      alignUp (alignUp 0 r.align + r.size) m.align
+    rw [hal]
+  have hT : (Ty.pair r (Ty.tup [m])).size = (Ty.pair r m).size := by
+    show alignUp (alignUp (alignUp 0 r.align + r.size) (Ty.pair m Ty.unit).align +
+        (Ty.pair m Ty.unit).size) (max r.align (max (Ty.pair m Ty.unit).align 1)) =
+      alignUp (alignUp (alignUp 0 r.align + r.size) m.align + m.size) (max r.align (max m.align 1))
+    rw [hal, hsz]
+  have hp : planOf ps (.pair r (.tup [m])) .tuple = planOf ps (.pair r m) .tuple := rfl
+  obtain ⟨h1, h2, h3, h4⟩ := h
+  refine ⟨?_, ?_, ?_, fun env bs hl ht ha => ?_⟩
+  · rw [← hp, ← hT]; exact h1
+  · rw [← hp]; exact h2
+  · rw [← hp, ← hT]; exact h3
+  · rw [← hp] at ht ha
+    obtain ⟨hx, hy⟩ := hpr _ bs (h4 env bs (hl.trans hT.symm) ht ha)
+    have hy1 := (hpr (u := m) (t := Ty.unit) _ _ hy).1
+    rw [slice_slice _ _ _ _ _ (by show 0 + m.size ≤ (Ty.pair m Ty.unit).size; omega),
+      Nat.add_zero, hoff] at hy1
+    exact pair_of_slices _ _ bs hl hx hy1
+
 end Millipede.Flat
 
 namespace Millipede
@@ -868,6 +917,24 @@ because the other values are already in place. -/
 def Ctor.tupMk (t : Ty) (ts : List Ty) : Ctor (t :: ts) (.tup (t :: ts)) :=
   ⟨"tuple", .tuple, Flat.tupBuild (t :: ts), some ⟨Flat.CtorLaw.tuple t ts⟩,
     some ⟨Flat.tupBuild_occs (t :: ts)⟩⟩
+
+/-- The constructor of the pair `(a, m)` that builds what the tuple constructor `c` of
+`(a, (m, ()))` builds, without its last component. A function with one `&mut` parameter hands back
+such a tuple, and a mutable borrow's body hands back such a pair, so inlining the function at a
+call site replaces `c` by `c.untup`. It keeps `c`'s law when `c` is a tuple constructor, and its
+hand-back certificate. -/
+def Ctor.untup {ps : List Ty} {r m : Ty} (c : Ctor ps (.pair r (.tup [m]))) : Ctor ps (.pair r m) where
+  name := c.name
+  kind := .tuple
+  build env := ((c.build env).1, (c.build env).2.1)
+  law := if hk : c.kind = .tuple then
+      c.law.map fun h => ⟨Flat.CtorLaw.untup (hk ▸ h.down)⟩
+    else none
+  occs := c.occs.map fun h => ⟨fun env => by
+    rw [← h.down env]
+    obtain ⟨x, y, ⟨⟩⟩ := c.build env
+    show Data.occs x ++ (Data.occs y ++ []) = Data.occs x ++ (Data.occs y ++ ([] ++ []) ++ [])
+    simp⟩
 
 /-- The loop `Exp.loop` with no carried variables, whose body hands back only its new
 accumulator and whose continuation returns the final accumulator. It denotes
