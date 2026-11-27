@@ -3591,6 +3591,22 @@ partial def emit (ctx : Ctx) (e : AExp) : MetaM (Expr × STy) := do
 
 /-! ## The simp-normal form -/
 
+/-- The equations of `Prim.denote`, one per primitive. A simp set that unfolds `Prim.denote`
+instead tries its match equations one after another at every primitive, which costs `mp_safe`
+about twenty times as much on straight-line arithmetic. -/
+def primDenoteLemmas : List Name :=
+  [``Prim.denote_add, ``Prim.denote_sub, ``Prim.denote_mul, ``Prim.denote_udiv,
+   ``Prim.denote_umod, ``Prim.denote_band, ``Prim.denote_bor, ``Prim.denote_bxor,
+   ``Prim.denote_shl, ``Prim.denote_shr, ``Prim.denote_eq, ``Prim.denote_ne, ``Prim.denote_ult,
+   ``Prim.denote_ule, ``Prim.denote_ugt, ``Prim.denote_uge, ``Prim.denote_addNuw,
+   ``Prim.denote_subNuw, ``Prim.denote_mulNuw, ``Prim.denote_bnot, ``Prim.denote_not,
+   ``Prim.denote_zext8, ``Prim.denote_trunc8, ``Prim.denote_trunc8Nuw, ``Prim.denote_and,
+   ``Prim.denote_or, ``Prim.denote_beq, ``Prim.denote_udivNz, ``Prim.denote_umodNz,
+   ``Prim.denote_addW, ``Prim.denote_subW, ``Prim.denote_mulW, ``Prim.denote_divW,
+   ``Prim.denote_modW, ``Prim.denote_eqW, ``Prim.denote_neW, ``Prim.denote_ltW, ``Prim.denote_leW,
+   ``Prim.denote_wordOfU64, ``Prim.denote_wordToU64, ``Prim.denote_wordOfU8,
+   ``Prim.denote_wordToU8]
+
 /-- Lemmas of the normal-form simp set common to both views. -/
 def commonLemmas : List Name :=
   [``Env.get_here, ``Env.get_there, ``Env.set_here, ``Env.set_there, ``pure_bind, ``bind_assoc,
@@ -3604,19 +3620,7 @@ def commonLemmas : List Name :=
    -- Bytes computed through words with `zext8` and `trunc8` read back as byte operations.
    ``UInt8.toUInt8_toUInt64, ``UInt64.toUInt8_add, ``UInt64.toUInt8_sub, ``UInt64.toUInt8_mul,
    ``UInt64.toUInt8_and, ``UInt64.toUInt8_or, ``UInt64.toUInt8_xor, ``trunc8_div, ``trunc8_mod,
-   ``UInt8.toUInt64_inj, ``UInt8.toUInt64_lt, ``UInt8.toUInt64_le,
-   -- One equation per primitive.
-   ``Prim.denote_add, ``Prim.denote_sub, ``Prim.denote_mul, ``Prim.denote_udiv,
-   ``Prim.denote_umod, ``Prim.denote_band, ``Prim.denote_bor, ``Prim.denote_bxor,
-   ``Prim.denote_shl, ``Prim.denote_shr, ``Prim.denote_eq, ``Prim.denote_ne, ``Prim.denote_ult,
-   ``Prim.denote_ule, ``Prim.denote_ugt, ``Prim.denote_uge, ``Prim.denote_addNuw,
-   ``Prim.denote_subNuw, ``Prim.denote_mulNuw, ``Prim.denote_bnot, ``Prim.denote_not,
-   ``Prim.denote_zext8, ``Prim.denote_trunc8, ``Prim.denote_trunc8Nuw, ``Prim.denote_and,
-   ``Prim.denote_or, ``Prim.denote_beq, ``Prim.denote_udivNz, ``Prim.denote_umodNz,
-   ``Prim.denote_addW, ``Prim.denote_subW, ``Prim.denote_mulW, ``Prim.denote_divW,
-   ``Prim.denote_modW, ``Prim.denote_eqW, ``Prim.denote_neW, ``Prim.denote_ltW, ``Prim.denote_leW,
-   ``Prim.denote_wordOfU64, ``Prim.denote_wordToU64, ``Prim.denote_wordOfU8,
-   ``Prim.denote_wordToU8]
+   ``UInt8.toUInt64_inj, ``UInt8.toUInt64_lt, ``UInt8.toUInt64_le] ++ primDenoteLemmas
 
 /-- Definitions the normal-form simp set unfolds. -/
 def commonUnfolds : List Name :=
@@ -4616,6 +4620,25 @@ elab "mp_safe_close " "[" cs:term,* "]" : tactic => Lean.Elab.Tactic.withMainCon
     catch _ => s.restore
   throwError "mp_safe_close: no closer applies"
 
+/-- The definitions and lemmas with which `mp_safe` unfolds a term's obligations and its
+denotation into a goal about the values it computes. -/
+def safeUnfoldLemmas : List Name :=
+  [``Exp.safe, ``Exp.denote, ``Place.ok, ``Place.get, ``Place.set, ``Atom.denote, ``Env.get_here,
+   ``Env.get_there, ``Env.set_here, ``Env.set_there, ``Args.denote, ``RArgs.ok, ``RArgs.denote,
+   ``RArgs.writeBack, ``EArgs.ok, ``EArgs.fill, ``ExtSig.call, ``EArgs.outCaps, ``Guard.denote,
+   ``Place.check, ``Prim.ok, ``vrange, ``Ctor.pairMk_build, ``vview_isFull,
+   ``Slots.isFull_setCell, ``sview_isFull, ``sunview_isFull, ``Carry.get, ``Carry.set,
+   ``Flat.tupBuild_cons, ``Flat.tupBuild_nil, ``Ctor.tupMk, ``true_and, ``and_true] ++
+  primDenoteLemmas
+
+/-- The simp arguments of `safeUnfoldLemmas` followed by `extra`. -/
+def safeUnfoldSyntax {m : Type → Type} [Monad m] [MonadQuotation m]
+    (extra : Array (TSyntax ``Lean.Parser.Tactic.simpLemma)) :
+    m (Array (TSyntax ``Lean.Parser.Tactic.simpLemma)) := do
+  let base ← safeUnfoldLemmas.toArray.mapM fun n =>
+    `(Lean.Parser.Tactic.simpLemma| $(mkCIdent n):ident)
+  return base ++ extra
+
 /-- The automatic discharge of obligations. It unfolds the term and its obligations, splits every
 loop by its counter and every conjunction, and closes the pieces with `simp`, `omega`, `grind`
 and `decide`, using the hypotheses in context such as the `requires` clause. Only `∧` is split,
@@ -4682,17 +4705,7 @@ macro_rules
       $check:tactic
       $setup:tactic
       set_option linter.unusedSimpArgs false in
-      simp only [Millipede.Exp.safe, Millipede.Exp.denote, Millipede.Place.ok, Millipede.Place.get,
-        Millipede.Place.set, Millipede.Atom.denote, Millipede.Env.get_here, Millipede.Env.get_there,
-        Millipede.Env.set_here, Millipede.Env.set_there, Millipede.Args.denote,
-        Millipede.RArgs.ok, Millipede.RArgs.denote, Millipede.RArgs.writeBack,
-        Millipede.EArgs.ok, Millipede.EArgs.fill, Millipede.ExtSig.call, Millipede.EArgs.outCaps,
-        Millipede.Guard.denote, Millipede.Place.check, Millipede.Prim.denote, Millipede.Prim.ok, Millipede.vrange,
-        Millipede.Ctor.pairMk_build, Millipede.vview_isFull, Millipede.Slots.isFull_setCell,
-        Millipede.sview_isFull, Millipede.sunview_isFull,
-        Millipede.Carry.get, Millipede.Carry.set, Millipede.Flat.tupBuild_cons, Millipede.Flat.tupBuild_nil,
-        Millipede.Ctor.tupMk,
-        true_and, and_true, $ls,*] at *
+      simp only [$(← safeUnfoldSyntax ls),*] at *
       repeat' (first
         | exact trivial
         | $close:tactic
@@ -5450,25 +5463,25 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
       let attempt (tac : Syntax) := (·.map an.convert) <$> (withCurrHeartbeats <|
         withTheReader Core.Context (fun c => { c with maxHeartbeats := budget }) <|
           tryProveE mpGoal tac)
-      -- When a callee has a contract, the attempt cites it, and if that fails, the attempt is
-      -- repeated with the callees' terms, since a contract may say less than the term.
+      -- When a callee has a contract, the attempt cites it. If that fails, `mp_auto` runs with
+      -- the libraries' `@[mp_auto]` facts, and then the first attempt is repeated with the
+      -- callees' terms, since a contract may say less than the term. `mp_auto` comes first
+      -- because it proves most of the functions that the first attempt leaves, while the callees'
+      -- terms rarely help. It is elaborated by name because it is defined later, and the message
+      -- shows the first attempt's goal.
       let viaTerms ← if body.callees.any (fun g => (env0.contains (g.declName ++ `post))) then
           pure (some (← safeCall body.callees.toArray mpExp (extraGrind := preds)
             (contracts := false)))
         else pure none
-      let first ← attempt tac
-      let first ← match first, viaTerms with
-        | .error _, some t => do
-          match ← attempt t with
-          | .ok p => pure (.ok p)
-          | .error _ => pure first
-        | _, _ => pure first
-      match first with
+      match ← attempt tac with
       | .ok p => pure (.ok p)
       | .error left =>
-        -- Then `mp_auto` runs with the libraries' `@[mp_auto]` facts. It is elaborated by name
-        -- because it is defined later, and the message shows the first attempt's goal.
         match ← attempt mpAutoSyntax with
+        | .ok p => pure (.ok p)
+        | .error _ =>
+        match ← (match viaTerms with
+            | some t => attempt t
+            | none => pure (.error "")) with
         | .ok p => pure (.ok p)
         | .error _ =>
         -- Then `mp_auto_calls`, for a function with many calls or branches.

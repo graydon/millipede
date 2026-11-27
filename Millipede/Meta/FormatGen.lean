@@ -100,17 +100,7 @@ syntax (name := fmtSafe) "fmt_safe" " [" ident,* "]" : tactic
     have := Millipede.Word.le_max
     mp_safe_setup
     set_option linter.unusedSimpArgs false in
-    simp only [Millipede.Exp.safe, Millipede.Exp.denote,
-      Millipede.Place.ok, Millipede.Place.get, Millipede.Place.set, Millipede.Atom.denote,
-      Millipede.Env.get_here, Millipede.Env.get_there, Millipede.Env.set_here,
-      Millipede.Env.set_there, Millipede.Args.denote, Millipede.RArgs.ok, Millipede.RArgs.denote,
-      Millipede.RArgs.writeBack, Millipede.EArgs.ok, Millipede.EArgs.fill, Millipede.ExtSig.call,
-      Millipede.EArgs.outCaps, Millipede.Guard.denote, Millipede.Place.check,
-      Millipede.Prim.denote, Millipede.Prim.ok, Millipede.vrange, Millipede.Ctor.pairMk_build,
-      Millipede.vview_isFull, Millipede.Slots.isFull_setCell, Millipede.sview_isFull,
-      Millipede.sunview_isFull, Millipede.Carry.get, Millipede.Carry.set,
-      Millipede.Flat.tupBuild_cons, Millipede.Flat.tupBuild_nil, Millipede.Ctor.tupMk,
-      true_and, and_true, $ls,*] at *
+    simp only [$(← safeUnfoldSyntax ls),*] at *
     repeat' (first
       | exact trivial
       | $close:tactic
