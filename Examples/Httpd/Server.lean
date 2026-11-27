@@ -75,21 +75,22 @@ mp def classify (b : &InBuf 1024)
     requires InBuf.Inv b
     : Sec .untrusted Dec := do
   let n := b.len
-  let blank := findEnd (&b.bytes[0...<n])
+  let ns := n.toUsize
+  let blank := findEnd (&b.bytes[0...<ns])
   if blank >= n then
     if n == inCapW then return Dec.refuse 431 .other
     return Dec.more
   if n -% blank < 4 then return Dec.more
   let hdrEnd := blank +% 4
-  let lineEnd := scan (&b.bytes[0...<n]) 0 hdrEnd (.byte '\r') true
+  let lineEnd := scan (&b.bytes[0...<ns]) 0 hdrEnd (.byte '\r') true
   let lf := lineEnd +% 1
   if lf >= hdrEnd || lf >= inCapW then return Dec.refuse 400 .other
-  if b.bytes[lf] != '\n' then return Dec.refuse 400 .other
+  if b.bytes[lf.toUsize] != '\n' then return Dec.refuse 400 .other
   if lineEnd > n || hdrEnd > n then return Dec.refuse 400 .other
-  let rl := parseReqLine (&b.bytes[0...<n]) lineEnd
+  let rl := parseReqLine (&b.bytes[0...<ns]) lineEnd
   if rl.status != 0 then return Dec.refuse rl.status .other
   if lf +% 1 > hdrEnd then return Dec.refuse 400 .other
-  let h := parseHeaders (&b.bytes[0...<n]) (lf +% 1) hdrEnd
+  let h := parseHeaders (&b.bytes[0...<ns]) (lf +% 1) hdrEnd
   if h.status != 0 then return Dec.refuse h.status rl.meth
   if rl.minor == 1 && !h.host then return Dec.refuse 400 rl.meth
   let cl := if h.hasCl then h.cl else 0
@@ -97,7 +98,7 @@ mp def classify (b : &InBuf 1024)
   let used := hdrEnd +% cl
   if n < used then return Dec.more
   if rl.tlo > rl.thi || rl.thi > n then return Dec.refuse 400 .other
-  let res := routeAt (&b.bytes[0...<n]) rl.tlo rl.thi
+  let res := routeAt (&b.bytes[0...<ns]) rl.tlo rl.thi
   let close := h.close || (rl.minor == 0 && !h.keep)
   let code := if res == .missing then 404 else if rl.meth == .post then 405 else 200
   let sent := if code == 200 then res else .missing

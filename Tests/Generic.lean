@@ -21,7 +21,7 @@ declaration quantified over those variables, and an instance is an application o
 This suite checks generic functions over `Arr T n` and loops whose bounds involve `n`, and
 derives `Data` for a parameterised struct and two parameterised enums, whose lenses,
 constructors and splits are lawful for every `T` and `n`. It proves a bump arena's operations
-once for every `T` and every `n < 2 ^ 64` and compiles a program that uses the arena at
+once for every `T` and every `n < 2 ^ 32` and compiles a program that uses the arena at
 `UInt64` and 8. It also checks how a generic callee's variables are inferred at a call, from the
 arguments' types, the caller's context or a named argument.
 
@@ -43,7 +43,7 @@ section
 variable (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat)
 
 /-- Element `i` of an array, with the obligation `i < n`. -/
-mp def get (a : &Arr T n) (i : UInt64) requires i < n : T := a[i]
+mp def get (a : &Arr T n) (i : usize) requires i < n : T := a[i]
 
 /-- A loop up to a size variable, in which `a[i]` for the counter of `0...n` on `Arr T n` needs no
 obligation. -/
@@ -52,7 +52,7 @@ mp def fill (a : &mut Arr T n) (v : T) : Unit := do
     a[i] := v
 
 /-- A generic caller of a generic callee, with a contract. -/
-mp def get2 (a : &Arr T n) (i : UInt64) requires i < n
+mp def get2 (a : &Arr T n) (i : usize) requires i < n
     ensures result = vget a i default : T :=
   get (&a) i
 
@@ -98,12 +98,12 @@ example : (count 5 9).run = 4 + 6 + 5 := by decide
 /-- A bump arena of `n` cells of `T`, for every `T` and `n`. -/
 structure GBump (T : Type) (n : Nat) where
   slots : Slots T n
-  len : UInt64
+  len : usize
 deriving Data
 
 /-- An index into a bump arena. -/
 structure GIx where
-  idx : UInt64
+  idx : usize
 deriving Data, Repr, DecidableEq, Inhabited
 
 /-- `deriving Data` gives the instance for every `T` with `Data T` and every `n`. -/
@@ -170,7 +170,7 @@ example : (triSum UInt64 3 .empty).run = 0 := by decide
 /-! ## 3. The bump arena, proved once -/
 
 section
-variable (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat) (hn : n < 2 ^ 64)
+variable (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat) (hn : n < 2 ^ 32)
 include hn
 set_option mp.autoSafe false
 set_option mp.autoSpec false
@@ -210,7 +210,7 @@ mp prove GBump.alloc!.spec := by
   have hl : (b.len + 1).toNat = b.len.toNat + 1 := by
     rw [UInt64.toNat_add]; simp only [UInt64.toNat_one]; rw [Nat.mod_eq_of_lt (by omega)]
   and_intros
-  all_goals first | exact h.1.push v h.2 hn | rfl | exact hl
+  all_goals first | exact h.1.push v h.2 (by omega) | rfl | exact hl
 
 mp prove GBump.get!.spec := by
   intro b x
@@ -223,18 +223,18 @@ mp prove GBump.get!.spec := by
 
 end
 
-/-- `alloc!` meets its contract for every `T` and every `n < 2 ^ 64`, by one theorem. -/
-example : ∀ (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat) (_ : n < 2 ^ 64)
+/-- `alloc!` meets its contract for every `T` and every `n < 2 ^ 32`, by one theorem. -/
+example : ∀ (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat) (_ : n < 2 ^ 32)
     (b : GBump T n) (v : T), ⦃GBump.Inv T n b ∧ b.len.toNat < n⦄ GBump.alloc! T n ‹_› b v
     ⦃fun r => GBump.Inv T n r.2.1 ∧ r.1.idx = b.len ∧
       r.2.1.slots = b.slots.setCell b.len.toNat (some v) ∧
       r.2.1.len.toNat = b.len.toNat + 1⦄ := @GBump.alloc!.spec
 /-- Its obligations are discharged once for every `T` and `n`. -/
-example : ∀ (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat) (hn : n < 2 ^ 64)
+example : ∀ (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat) (hn : n < 2 ^ 32)
     (ω : Oracle) (w : World) (b : GBump T n) (v : T), GBump.Inv T n b ∧ b.len.toNat < n →
     Exp.safe ω (GBump.alloc!.exp T n hn) (.cons v (.cons b .nil)) w := @GBump.alloc!.safe
 /-- The equation between the Core term and the normal form holds once for every `T` and `n`. -/
-example : ∀ (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat) (hn : n < 2 ^ 64)
+example : ∀ (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat) (hn : n < 2 ^ 32)
     (b : GBump T n) (v : T),
     (GBump.alloc!.exp T n hn).run (.cons v (.cons b .nil)) = GBump.alloc! T n hn b v :=
   @GBump.alloc!.exp_run
@@ -358,7 +358,7 @@ i : UInt64
 ⊢ ↑i < n
 -/
 #guard_msgs in
-mp def badGet (a : &Arr T n) (i : UInt64) : T := a[i]
+mp def badGet (a : &Arr T n) (i : usize) : T := a[i]
 end
 run_cmd do
   if (← Lean.getEnv).contains `Millipede.Tests.Generic.badGet.safe then

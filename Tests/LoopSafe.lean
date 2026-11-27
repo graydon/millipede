@@ -38,7 +38,7 @@ mp def walk (a : Arr UInt64 4) : UInt64 := do
   let mut t := 0
   for _ in 0...<100 do
     if s == 0 then break
-    t := t +% a[j]
+    t := t +% a[j.toUsize]
     j := j +% 1
     s := s -% 1
   t
@@ -58,14 +58,14 @@ mp def walk2 (a : Arr UInt64 4) : UInt64 := do
   let mut t := 0
   for _ in 0...<100 do
     if s == 0 then break
-    t := t +% a[j]
+    t := t +% a[j.toUsize]
     j := j +% 1
     s := s -% 1
   t
 
 /-- error: mp_auto: this loop invariant does not prove the obligations of its loop or is not kept by an iteration (about `j`); left:
 j : UInt64
-⊢ ↑j < 4
+⊢ ↑j ≤ Word.max
 ---
 error: the proof is incomplete -/
 #guard_msgs in

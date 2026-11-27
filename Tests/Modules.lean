@@ -42,7 +42,7 @@ set_option experimental.vcgen true
 /-! ## An instance is an application -/
 
 theorem h100 : 100 ≤ 64 * 2 := by decide
-theorem h100n : 100 < 2 ^ 64 := by decide
+theorem h100n : 100 < 2 ^ 32 := by decide
 
 example : ∀ (p : Pool100) (v : Cell2), p.Inv →
     (Pool.alloc Cell2 100 2 h100 h100n p v).run.2.1.Inv :=

@@ -28,9 +28,9 @@ import all Examples.Httpd.Server
 
 A reactor step of the server reads the header block at most once, with one call of `parseHeaders`
 inside `classify`, and on a buffer of 1024 bytes `parseHeaders.costLe` bounds that call by
-50,345,695 steps under `X64.κ`. Every other part of the step is charged its static cost. Since the
+53,343,975 steps under `X64.κ`. Every other part of the step is charged its static cost. Since the
 server is safe, every call of `parseHeaders` meets its precondition, so `Exp.exec_steps_le_costOv`
-bounds the step by its static cost with that call charged 50,345,695, which is 75,578,514 steps.
+bounds the step by its static cost with that call charged 53,343,975, which is 79,468,406 steps.
 `httpd.stepBound` states the round bound of 100,000,000, and `httpd.machineBound` carries it to
 the instructions that the x64 Linux image runs in each reactor step.
 -/
@@ -41,22 +41,22 @@ open Millipede
 
 /-- The constants of `parseHeaders`'s bound on a buffer of 1024 bytes under `X64.κ`. -/
 theorem phBase_x64 : phBase 1024 (by decide) X64.κ = 1740 := by decide
-theorem lineA_x64 : lineA 1024 (by decide) X64.κ = 66541 := by decide
-theorem lineB_x64 : lineB 1024 (by decide) X64.κ = 26285 := by decide
-theorem phK_x64 : phK 1024 (by decide) X64.κ = 49046 := by
+theorem lineA_x64 : lineA 1024 (by decide) X64.κ = 73621 := by decide
+theorem lineB_x64 : lineB 1024 (by decide) X64.κ = 26845 := by decide
+theorem phK_x64 : phK 1024 (by decide) X64.κ = 51966 := by
   simp only [phK, phBase_x64, lineA_x64, lineB_x64]
 
 /-- Under `X64.κ`, a run of `parseHeaders` on a slice of the input buffer that meets its
-precondition takes at most 50,345,695 steps. -/
+precondition takes at most 53,343,975 steps. -/
 theorem parseHeaders_x64 (ω : Oracle) (env : Env [Ty.u64, Ty.u64, Ty.u64, (⟨UInt8⟩ : Ty).view 1024])
     (w : World) (h : parseHeaders.req 1024 (by decide) env) :
-    ((parseHeaders.exp 1024 (by decide)).exec ω X64.κ .copy env w).steps ≤ 50345695 := by
+    ((parseHeaders.exp 1024 (by decide)).exec ω X64.κ .copy env w).steps ≤ 53343975 := by
   match env, h with
   | .cons hb (.cons p0 (.cons sl (.cons s .nil))), h =>
     simp only [parseHeaders.req, Env.get] at h
     have := parseHeaders.costLe 1024 (by decide) X64.κ ω w s sl p0 hb h.1.1 h.1.2 h.2.1 h.2.2
     rw [phBase_x64, lineA_x64, lineB_x64, phK_x64] at this
-    have := Nat.mul_le_mul_left 49046 (show hb.toNat - p0.toNat ≤ 1024 by omega)
+    have := Nat.mul_le_mul_left 51966 (show hb.toNat - p0.toNat ≤ 1024 by omega)
     omega
 
 /-- The functions of a step other than `parseHeaders` that make no call of it. -/
@@ -102,27 +102,27 @@ macro "calls_unfold" "[" ls:Lean.Parser.Tactic.simpLemma,* "]" : tactic =>
 
 /-- `classify` calls `parseHeaders` once, on a slice of the input buffer. -/
 theorem classify_calls (ω : Oracle) :
-    classify.exp.CallsWithin ω X64.κ "Httpd.parseHeaders" 50345695 := by
+    classify.exp.CallsWithin ω X64.κ "Httpd.parseHeaders" 53343975 := by
   calls_unfold [classify.exp, noPH_findEnd, noPH_scan, noPH_parseReqLine, noPH_routeAt,
     noPH_refuse, noPH_more]
   exact parseHeaders_x64 ω
 
 /-- `serveNext` calls `parseHeaders` through `classify`. -/
 theorem serveNext_calls (ω : Oracle) :
-    serveNext.exp.CallsWithin ω X64.κ "Httpd.parseHeaders" 50345695 := by
+    serveNext.exp.CallsWithin ω X64.κ "Httpd.parseHeaders" 53343975 := by
   calls_unfold [serveNext.exp, classify_calls, noPH_apply, noPH_writeOut, noPH_fill]
 
 /-- A reactor step calls `parseHeaders` through `serveNext`. -/
 theorem step_calls (ω : Oracle) :
-    httpd.step.CallsWithin ω X64.κ "Httpd.parseHeaders" 50345695 := by
+    httpd.step.CallsWithin ω X64.κ "Httpd.parseHeaders" 53343975 := by
   calls_unfold [httpd, stepR.exp, serveNext_calls, noPH_writeOut, noPH_writeLog]
 
 set_option maxRecDepth 100000 in
 /-- The server's reactor steps each take at most 100,000,000 steps of the source semantics under
 `X64.κ`, for every oracle: each step makes at most one call of `parseHeaders`, which takes at most
-50,345,695 steps, and the rest of the step at most its static cost. -/
+53,343,975 steps, and the rest of the step at most its static cost. -/
 theorem httpd.stepBound (ω : Oracle) (k : Nat) : httpd.stepSteps ω X64.κ (k + 1) ≤ 100000000 := by
-  have := Exp.exec_steps_le_costOv ω X64.κ "Httpd.parseHeaders" 50345695 httpd.step (step_calls ω)
+  have := Exp.exec_steps_le_costOv ω X64.κ "Httpd.parseHeaders" 53343975 httpd.step (step_calls ω)
     httpd.stepHb _ _ ((httpd.safe ω).2 k)
   exact Nat.le_trans this (by decide)
 

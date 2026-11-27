@@ -68,7 +68,7 @@ def refSlMix (l : List UInt64) : UInt64 :=
 mp def slLoop (x y : UInt64) : UInt64 := do
   let k := (y &&& 7) +% 1
   let mut r := x
-  for i in 0...<12 do
+  for i in (0 : UInt64)...<12 do
     let t := (r >>> k) ^^^ i
     let u := if (t &&& 1) == 1 then t *% 3 else t +% k
     r := r +% u
@@ -106,7 +106,7 @@ def refSlAssign (l : List UInt64) : UInt64 :=
 
 mp def slBr (x y : UInt64) : UInt64 := do
   let mut acc := y
-  for i in 0...<10 do
+  for i in (0 : UInt64)...<10 do
     let v := if ((x >>> i) &&& 1) == 1 then
         let p := acc *% 3
         p +% i
@@ -126,9 +126,9 @@ def refSlBr (l : List UInt64) : UInt64 :=
 
 mp def slNest (x y : UInt64) : UInt64 := do
   let mut acc := x
-  for i in 0...<6 do
+  for i in (0 : UInt64)...<6 do
     let mut inner := acc ^^^ i
-    for j in 0...<5 do
+    for j in (0 : UInt64)...<5 do
       inner := (inner *% 3 +% j) ^^^ (y >>> j)
     acc := inner +% i
   acc
@@ -142,9 +142,9 @@ def refSlNest (l : List UInt64) : UInt64 :=
 mp def slRead (x y : UInt64) : UInt64 := do
   let a := mkArr x y
   let mut acc := y
-  for i in 0...<8 do
-    let v := a[i]
-    let w := a[7 -% i]
+  for i in (0 : UInt64)...<8 do
+    let v := a[i.toUsize]
+    let w := a[(7 -% i).toUsize]
     acc := (acc ^^^ v) *% 5 +% (w >>> 3)
   acc
 
@@ -156,7 +156,7 @@ def refSlRead (l : List UInt64) : UInt64 :=
 
 mp def slFlag (x y : UInt64) : UInt64 := do
   let mut f := false
-  for i in 0...<16 do
+  for i in (0 : UInt64)...<16 do
     f := if ((x >>> i) &&& 1) == ((y >>> i) &&& 1) then f == false else f
   if f then x +% y else x ^^^ y
 
@@ -171,7 +171,7 @@ def refSlFlag (l : List UInt64) : UInt64 :=
 mp def slCarry (x y : UInt64) : UInt64 := do
   let mut s := x
   let mut t := y ^^^ 3
-  for i in 0...<9 do
+  for i in (0 : UInt64)...<9 do
     if (t &&& 1023) == 5 then break
     if ((s >>> i) &&& 1) == 1 then
       s := s *% 5 +% t
@@ -196,7 +196,7 @@ mp def slCall (x y : UInt64) : UInt64 := do
   let a := stepMix x y
   let b := if a > y then stepMix a 3 else checked a y
   let mut c := b
-  for i in 0...<4 do
+  for i in (0 : UInt64)...<4 do
     c := stepMix c i ^^^ a
   c +% (a >>> 5)
 

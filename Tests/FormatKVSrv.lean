@@ -57,7 +57,7 @@ mp def keyEq (a : &LBytes 16) (b : &LBytes 16)
   if a.len != b.len then return false
   let mut eq := true
   for i in 0...<16 do
-    if i < a.len && a.data[i] != b.data[i] then eq := false
+    if i.toUInt64 < a.len && a.data[i] != b.data[i] then eq := false
   eq
 
 mp prove keyEq.spec := by
@@ -140,7 +140,7 @@ set_option mp.autoSpec false in
 mp def find (t : &Arr Entry 4) (k : &LBytes 16) requires TabOk t ∧ k.len ≤ 16
     ensures result = lookup (absTab t) k.bytes : UInt64 := do
   for i in 0...<4 do
-    if t[i].used == 1 && keyEq (&t[i].key) (&k) then return i
+    if t[i].used == 1 && keyEq (&t[i].key) (&k) then return i.toUInt64
   return 4
 
 mp prove find.spec := by
@@ -200,7 +200,7 @@ set_option mp.autoSpec false in
 /-- The index of an unused entry, or 4. -/
 mp def freeSlot (t : &Arr Entry 4) ensures result = freeAt (absTab t) : UInt64 := do
   for i in 0...<4 do
-    if t[i].used != 1 then return i
+    if t[i].used != 1 then return i.toUInt64
   return 4
 
 mp prove freeSlot.spec := by
@@ -331,22 +331,22 @@ mp def serve (tab : &mut Arr Entry 4) (q : &KReq) (resp : &mut KResp)
   if op == 1 then
     if i < 4 then
       resp.status := 0
-      resp.val := tab[i].val
+      resp.val := tab[i.toUsize].val
     else
       resp.status := 2
       resp.code := 2
   else if op == 2 then
     let j := if i < 4 then i else freeSlot (&tab)
     if j < 4 then
-      tab[j] := { used := 1, key := q.key, val := q.val }
+      tab[j.toUsize] := { used := 1, key := q.key, val := q.val }
       resp.status := 1
     else
       resp.status := 2
       resp.code := 1
   else if i < 4 then
-    let mut e := tab[i]
+    let mut e := tab[i.toUsize]
     e.used := 0
-    tab[i] := e
+    tab[i.toUsize] := e
     resp.status := 1
   else
     resp.status := 2
@@ -435,7 +435,7 @@ theorem KReq.reqOk {q : KReq} (hok : reqFmt.ok q.toVal = true) (hb : q.Bound) : 
   exact ⟨hok, by omega, by omega⟩
 
 /-- A request that `KReq.parseAt` accepted is one the server answers. -/
-theorem KReq.parseAt_ok {N : Nat} {hN : N < 2 ^ 64} {s : Slots UInt8 N} {sl pos : UInt64} {q : KReq}
+theorem KReq.parseAt_ok {N : Nat} {hN : N < 2 ^ 32} {s : Slots UInt8 N} {sl pos : UInt64} {q : KReq}
     (hpre : pos.toNat ≤ sl.toNat ∧ sl.toNat ≤ N ∧ ∀ k < sl.toNat, s.isFull k = true)
     (h : (KReq.parseAt N hN s sl pos q).run.fst = true) :
     ReqOk (KReq.parseAt N hN s sl pos q).run.snd.fst := by
@@ -536,13 +536,13 @@ mp def srvStep (r : &mut Srv) requires SrvInv r
     let _ := srvExit 0
   else
     let n := r.inLen
-    let m := handle (&r.inb[0...<n]) (&mut r.pos) (&mut r.req) (&mut r.tab) (&mut r.resp)
+    let m := handle (&r.inb[0...<n.toUsize]) (&mut r.pos) (&mut r.req) (&mut r.tab) (&mut r.resp)
       (&mut r.out[0...<64])
     if m == 0 then
       r.pos := n
       let _ := srvExit 1
     else
-      let _ := srvWrite 1 (&r.out[0...<m])
+      let _ := srvWrite 1 (&r.out[0...<m.toUsize])
 
 /-- The precondition of `handle` in a step of the server. -/
 theorem handle_pre {r : Srv} (h : SrvInv r) :

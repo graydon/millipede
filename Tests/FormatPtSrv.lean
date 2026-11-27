@@ -184,7 +184,7 @@ mp def phandle (s : &[UInt8; 256]) (pos : &mut UInt64) (q : &mut PReq) (acc : &m
   p
 
 /-- A request that `PReq.parseAt` accepted is one the server answers. -/
-theorem PReq.parseAt_ok {N : Nat} {hN : N < 2 ^ 64} {s : Slots UInt8 N} {sl pos : UInt64} {q : PReq}
+theorem PReq.parseAt_ok {N : Nat} {hN : N < 2 ^ 32} {s : Slots UInt8 N} {sl pos : UInt64} {q : PReq}
     (hpre : pos.toNat ≤ sl.toNat ∧ sl.toNat ≤ N ∧ ∀ k < sl.toNat, s.isFull k = true)
     (h : (PReq.parseAt N hN s sl pos q).run.fst = true) :
     PReqOk (PReq.parseAt N hN s sl pos q).run.snd.fst := by
@@ -266,13 +266,13 @@ mp def pStep (r : &mut PSrv) requires PInv r
     let _ := srvExit 0
   else
     let n := r.inLen
-    let m := phandle (&r.inb[0...<n]) (&mut r.pos) (&mut r.req) (&mut r.acc) (&mut r.resp)
+    let m := phandle (&r.inb[0...<n.toUsize]) (&mut r.pos) (&mut r.req) (&mut r.acc) (&mut r.resp)
       (&mut r.out[0...<64])
     if m == 0 then
       r.pos := n
       let _ := srvExit 1
     else
-      let _ := srvWrite 1 (&r.out[0...<m])
+      let _ := srvWrite 1 (&r.out[0...<m.toUsize])
 
 /-- The precondition of `phandle` in a step of the server. -/
 theorem handle_pre {r : PSrv} (h : PInv r) :

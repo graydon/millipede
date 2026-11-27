@@ -138,7 +138,7 @@ example (ω : Oracle) (w : World) (a : Vector UInt64 4) :
     sumArr.exp.safe ω (.cons a .nil) w := sumArr.safe ω w a
 
 /-- The obligation of `a[i]` is discharged from the `requires` clause. -/
-mp def getBang (a : Arr UInt64 4) (i : UInt64) requires i < 4 : UInt64 := a[i]
+mp def getBang (a : Arr UInt64 4) (i : UInt64) requires i < 4 : UInt64 := a[i.toUsize]
 
 example (ω : Oracle) (w : World) (a : Vector UInt64 4) (i : UInt64) (h : i.toNat < 4) :
     getBang.exp.safe ω (.cons i (.cons a .nil)) w := getBang.safe ω w a i h
@@ -147,11 +147,11 @@ values. -/
 example : (getBang #v[5, 6, 7, 8] 2).run = (7, ()) := rfl
 
 /-- The checked index `a[i]?` is safe for every `i` and returns an error out of range. -/
-mp def getChk (a : Arr UInt64 4) (i : UInt64) : Result Unit UInt64 := a[i]?
+mp def getChk (a : Arr UInt64 4) (i : usize) : Result Unit UInt64 := a[i]?
 
 example : (getChk #v[5, 6, 7, 8] 2).run = .ok 7 := rfl
 example : (getChk #v[5, 6, 7, 8] 9).run = .error () := rfl
-example (ω : Oracle) (w : World) (a : Vector UInt64 4) (i : UInt64) :
+example (ω : Oracle) (w : World) (a : Vector UInt64 4) (i : usize) :
     getChk.exp.safe ω (.cons i (.cons a .nil)) w := getChk.safe ω w a i
 
 /-- An element assignment to an array that the loop carries. -/
@@ -230,7 +230,7 @@ from `requires`. -/
 mp def swapElems (a0 : Arr UInt64 4) (i j : UInt64)
     requires i < 4 ∧ j < 4 ∧ i ≠ j : Arr UInt64 4 := do
   let mut a := a0
-  let _ := (let r := &mut (a.pair i j); swap (&mut r.fst) (&mut r.snd))
+  let _ := (let r := &mut (a.pair i.toUsize j.toUsize); swap (&mut r.fst) (&mut r.snd))
   a
 
 example : (swapElems #v[1, 2, 3, 4] 0 3).run.1 = #v[4, 2, 3, 1] := by decide
@@ -307,7 +307,7 @@ example (ω : Oracle) (w : World) (s : Slots UInt64 8) (n : UInt64) (h : n.toNat
 /-- Adds `d` to the last element of a `&mut` slice, guarded by `0 < s.len`. -/
 mp def bumpLast (s : &mut [UInt64; 8]) (d : UInt64) : Unit := do
   if 0 < s.len then
-    s[(s.len : UInt64) -% 1] := s[(s.len : UInt64) -% 1] +% d
+    s[s.len - 1] := s[s.len - 1] +% d
     ()
   else ()
 
@@ -317,9 +317,9 @@ automatically. -/
 mp def sliceCaller (x k : UInt64) requires k ≤ 8 : UInt64 := do
   let mut a := Vector.replicate 8 x
   let _ := bumpLast (&mut a[2...<5]) 7
-  let _ := bumpLast (&mut a[0...<k]) 1
+  let _ := bumpLast (&mut a[0...<k.toUsize]) 1
   let t := sliceSum (&a[0...<8])
-  let u := (let r := &a[1...<4]; r[0] +% r.len)
+  let u := (let r := &a[1...<4]; r[0] +% r.len.toUInt64)
   t +% u
 
 example : (sliceCaller 1 8).run.1 = (8 + 7 + 1) + (1 + 3) := by decide
@@ -331,7 +331,7 @@ example (ω : Oracle) (w : World) (x k : UInt64) (h : k.toNat ≤ 8) :
 mp def pairBorrow (a0 : Arr UInt64 4) (i j : UInt64)
     requires i < 4 ∧ j < 4 ∧ i ≠ j : Arr UInt64 4 := do
   let mut a := a0
-  let _ := (do let r := &mut (a[i], a[j]); r.fst := r.snd +% 1; ())
+  let _ := (do let r := &mut (a[i.toUsize], a[j.toUsize]); r.fst := r.snd +% 1; ())
   a
 
 example : (pairBorrow #v[1, 2, 3, 4] 0 3).run.1 = #v[5, 2, 3, 4] := by decide
@@ -378,7 +378,7 @@ mp def useWhileSliced (x : UInt64) : UInt64 := do
 #guard_msgs in
 mp def pairUseWhile (x i j : UInt64) requires i < 4 ∧ j < 4 ∧ i ≠ j : UInt64 := do
   let mut a := Vector.replicate 4 x
-  let _ := (do let r := &mut (a[i], a[j]); r.fst := a[0]; ())
+  let _ := (do let r := &mut (a[i.toUsize], a[j.toUsize]); r.fst := a[0]; ())
   a[0]
 
 /-- error: a pair of places `(a[i], a[j])` needs two elements of the same array -/
@@ -443,17 +443,17 @@ example : slotsDemo.fnRef.Safe := slotsDemo.Safe
 #guard_msgs in
 mp def tryPut (s0 : Slots UInt64 4) (i v : UInt64) : Slots UInt64 4 := do
   let mut s := s0
-  match s.vacant? i with
+  match s.vacant? i.toUsize with
   | ok _ =>
-    let _ := s.put i v
+    let _ := s.put i.toUsize v
     s
   | err _ => s
 
 /-- error: `Slots` have no checked forms (doc/design/arenas.md (Slots): cells have no tags, occupancy is known only to proofs); use `put`/`take`/`s[i]` with their obligations, or an arena's checked operations -/
 #guard_msgs in
 mp def readCell (s : Slots UInt64 4) (i : UInt64) : UInt64 :=
-  match s.full? i with
-  | ok _ => s[i]
+  match s.full? i.toUsize with
+  | ok _ => s[i.toUsize]
   | err _ => 0
 
 /-! ## Reactors -/

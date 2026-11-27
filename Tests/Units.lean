@@ -71,7 +71,7 @@ mp def mixed (a b : Q ms) (k : UInt64) : Bool :=
   let c := a *% 3 +% k *% b -% b / 2 +% ms 1 +% (sec 2).toWrap ms
   c < b || c == a || c != b && c >= ms 0
 
-mp def idx (tbl : Arr UInt64 8) (i : Q byte) requires i < 8 : UInt64 := tbl[i.val]
+mp def idx (tbl : Arr UInt64 8) (i : Q byte) requires i < 8 : UInt64 := tbl[i.val.toUsize]
 
 /-! ## Erasure
 
@@ -135,33 +135,33 @@ mp def regionPages (n : Q page) (hdr : Q KiB) (tail : Q byte)
 
 /-- The table slot of an offset in KiB, one slot per page, with the bound stated in base units. -/
 mp def slotOf (tbl : Arr UInt64 16) (off : Q KiB) requires KiB.inBase off < 16 * 4096 : UInt64 :=
-  tbl[(off.toFloor page).val]
+  tbl[(off.toFloor page).val.toUsize]
 
 /-- Zeroes page `pg` of the arena. -/
 mp def zeroPage (arena : Arr UInt8 16384) (pg : Q page) requires pg < 4 :
     Arr UInt8 16384 := do
   let mut a := arena
   let base := pg.to byte
-  for j in 0...<4096 do
-    a[base.val + j] := 0
+  for j in (0 : UInt64)...<4096 do
+    a[(base.val + j).toUsize] := 0
   a
 
 /-- The byte at page `pg`, KiB `k` of that page, byte `b` of that KiB. -/
 mp def byteAt (arena : Arr UInt8 16384) (pg : Q page) (k : Q KiB) (b : Q byte)
     requires pg < 4 ∧ k < 4 ∧ b < 1024 : UInt8 :=
   let off := pg.to byte + k.to byte + b
-  arena[off.val]
+  arena[off.val.toUsize]
 
 /-- Fills the first `kib` KiB of page `pg` with `v`, one KiB at a time. -/
 mp def fillKiB (arena : Arr UInt8 16384) (pg : Q page) (kib : Q KiB) (v : UInt8)
     requires pg < 4 ∧ kib ≤ 4 : Arr UInt8 16384 := do
   let mut a := arena
   let base := pg.to byte
-  for k in 0...<4 do
+  for k in (0 : UInt64)...<4 do
     if k ≥ kib.val then break
     let start := base + (KiB k).to byte
-    for j in 0...<1024 do
-      a[start.val + j] := v
+    for j in (0 : UInt64)...<1024 do
+      a[(start.val + j).toUsize] := v
   a
 
 /-- The number of whole KiB in `pages` pages and `b` bytes, counting the pages' KiB in a loop,
@@ -169,7 +169,7 @@ whose bound also bounds the count. -/
 mp def countKiB (pages : Q page) (b : Q byte) requires pages ≤ 16 ∧ b < 4096 :
     Q KiB := do
   let mut n := KiB 0
-  for k in 0...<64 do
+  for k in (0 : UInt64)...<64 do
     if k ≥ (pages.to KiB).val then break
     n := n + KiB 1
   n + b.toFloor KiB

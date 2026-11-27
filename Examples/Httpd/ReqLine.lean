@@ -58,7 +58,7 @@ def maxTargetW : UInt64 := maxTarget.toUInt64
 mp def RL.err (code : UInt64) : RL := { status := code, meth := .other, tlo := 0, thi := 0, minor := 0 }
 
 section
-variable (N : Nat) (hN : N < 2 ^ 64)
+variable (N : Nat) (hN : N < 2 ^ 32)
 include hN
 
 set_option mp.autoSpec false in
@@ -101,7 +101,7 @@ mp def targetOk (s : &[UInt8; N]) (i j : UInt64)
     requires i < j ∧ j ≤ s.len
     ensures result = (decide ((win (Slots.bytes s s.len) (i + 1) j).head? =
       some 47) && (win (Slots.bytes s s.len) (i + 1) j).all vchar) : Bool :=
-  j != i +% 1 && s[i +% 1] == '/' && scan (&s) (i +% 1) j .vchar false == j
+  j != i +% 1 && s[(i +% 1).toUsize] == '/' && scan (&s) (i +% 1) j .vchar false == j
 
 set_option mp.autoSpec false in
 /-- The version code of `[j + 1, le)`, as `vcode`. -/
@@ -111,9 +111,9 @@ mp def versionAt (s : &[UInt8; N]) (j le : UInt64)
     : UInt64 := do
   if le -% j != 9 then return 0
   if !eqAt (&s) (j +% 1) (&tHTTP) false then return 0
-  let ma := s[j +% 6]
-  let dot := s[j +% 7]
-  let mi := s[j +% 8]
+  let ma := s[(j +% 6).toUsize]
+  let dot := s[(j +% 7).toUsize]
+  let mi := s[(j +% 8).toUsize]
   if ma < '0' || ma > '9' || dot != '.' || mi < '0' || mi > '9' then return 0
   if ma != '1' || mi > '1' then return 3
   if mi == '0' then 1 else 2

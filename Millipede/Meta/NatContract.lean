@@ -74,10 +74,11 @@ namespace Millipede.Meta
 
 open Lean Elab Term Meta
 
-/-- The word types with their `toNat`. -/
+/-- The word types with their `toNat`. A size, of type `usize` or `Word`, is a word. -/
 def wordToNat : List (Name × Name) :=
   [(``UInt8, ``UInt8.toNat), (``UInt16, ``UInt16.toNat), (``UInt32, ``UInt32.toNat),
-   (``UInt64, ``UInt64.toNat)]
+   (``UInt64, ``UInt64.toNat), (``Millipede.usize, ``UInt64.toNat),
+   (``Millipede.Word, ``UInt64.toNat)]
 
 /-- The `toNat` of the word type `ty`, when it is one. -/
 def wordToNat? (ty : Expr) : Option Name :=

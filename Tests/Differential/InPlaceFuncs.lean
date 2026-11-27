@@ -73,8 +73,8 @@ mp def iLibFill (x y : UInt64) : UInt64 := do
   let mut a := mkArr x y
   let lo := x % 6
   let len := y % 3 +% 1
-  let _ := Slice.fill (&mut a[lo...<lo +% len]) (x *% 3 +% y)
-  let _ := Slice.fill (&mut a[0...<y % 2]) 7
+  let _ := Slice.fill (&mut a[lo.toUsize...<(lo +% len).toUsize]) (x *% 3 +% y)
+  let _ := Slice.fill (&mut a[0...<(y % 2).toUsize]) 7
   hash8 a
 
 def refILibFill (a : List UInt64) : UInt64 :=
@@ -86,8 +86,8 @@ mp def iLibRev (x y : UInt64) : UInt64 := do
   let mut a := mkArr x y
   let lo := y % 5
   let len := x % 4 +% 1
-  let _ := Slice.reverse (&mut a[lo...<lo +% len])
-  let _ := Slice.reverse (&mut a[0...<x % 9])
+  let _ := Slice.reverse (&mut a[lo.toUsize...<(lo +% len).toUsize])
+  let _ := Slice.reverse (&mut a[0...<(x % 9).toUsize])
   hash8 a
 
 def refILibRev (a : List UInt64) : UInt64 :=
@@ -99,7 +99,7 @@ mp def iLibCopy (x y : UInt64) : UInt64 := do
   let b := mkArr y (x +% 1)
   let lo := x % 4
   let n1 := y % 5 +% 1
-  let _ := Slice.copy (&mut a[lo...<lo +% n1]) (&b[y % 3...<y % 3 +% x % 6])
+  let _ := Slice.copy (&mut a[lo.toUsize...<(lo +% n1).toUsize]) (&b[(y % 3).toUsize...<(y % 3 +% x % 6).toUsize])
   hash8 a
 
 def refILibCopy (a : List UInt64) : UInt64 :=
@@ -114,12 +114,12 @@ def refILibCopy (a : List UInt64) : UInt64 :=
 mp def ibPass (s : &mut [UInt64; 8]) : UInt64 := do
   let mut n := 0
   for i in 0...<s.len do
-    if i +% 1 ≥ s.len then break
+    if i + 1 ≥ s.len then break
     let a := s[i]
-    let b := s[i +% 1]
+    let b := s[i + 1]
     if b < a then
       s[i] := b
-      s[i +% 1] := a
+      s[i + 1] := a
       n := n +% 1
     else n := n
   n
@@ -128,8 +128,8 @@ mp def iBubble (x y : UInt64) : UInt64 := do
   let mut a := mkArr x y
   let lo := x % 3
   let len := y % 5 +% 2
-  let n1 := ibPass (&mut a[lo...<lo +% len])
-  let n2 := ibPass (&mut a[lo...<lo +% len])
+  let n1 := ibPass (&mut a[lo.toUsize...<(lo +% len).toUsize])
+  let n2 := ibPass (&mut a[lo.toUsize...<(lo +% len).toUsize])
   let n3 := ibPass (&mut a[0...<8])
   hash8 a *% 17 +% n1 *% 5 +% n2 *% 3 +% n3
 
@@ -143,10 +143,10 @@ def refIBubble (a : List UInt64) : UInt64 :=
 /-- A loop updating two scalar fields and an array field of a `&mut` struct. -/
 mp def ibAcc (b : &mut IBuf) (k : UInt64) : UInt64 := do
   let mut c := 0
-  for i in 0...<8 do
+  for i in (0 : UInt64)...<8 do
     if i ≥ k then break
-    b.total := b.total +% b.data[i]
-    b.data[i] := b.data[i] *% 2 +% b.total
+    b.total := b.total +% b.data[i.toUsize]
+    b.data[i.toUsize] := b.data[i.toUsize] *% 2 +% b.total
     b.cnt := b.cnt +% 1
     c := c +% 1
   c
@@ -174,10 +174,10 @@ def refIStruct (a : List UInt64) : UInt64 :=
 early. -/
 mp def ifFind (b : &mut IBuf) (key rep : UInt64) : UInt64 := do
   let mut found := 0
-  for i in 0...<8 do
+  for i in (0 : UInt64)...<8 do
     if found != 0 then break
-    if b.data[i] == key then
-      b.data[i] := rep
+    if b.data[i.toUsize] == key then
+      b.data[i.toUsize] := rep
       b.cnt := b.cnt +% 1
       found := i +% 1
     else found := 0
@@ -209,13 +209,13 @@ set_option mp.autoSafe true in
 `s[0]` reads a full cell only on a nonempty slice, hence the `requires`. -/
 mp def irRot (s : &mut [UInt64; 8]) (k : UInt64) requires 1 ≤ s.len.toNat : UInt64 := do
   let mut c := 0
-  for r in 0...<8 do
+  for r in (0 : UInt64)...<8 do
     if r ≥ k then break
     let first := s[0]
     for j in 0...<s.len do
-      if j +% 1 ≥ s.len then break
-      s[j] := s[j +% 1]
-    s[(s.len : UInt64) -% 1] := first
+      if j + 1 ≥ s.len then break
+      s[j] := s[j + 1]
+    s[s.len - 1] := first
     c := c +% first
   c
 
@@ -229,7 +229,7 @@ mp def iRot (x y : UInt64) : UInt64 := do
   let mut a := mkArr x y
   let lo := x % 4
   let len := y % 5 +% 1
-  let c := irRot (&mut a[lo...<lo +% len]) (x % 11)
+  let c := irRot (&mut a[lo.toUsize...<(lo +% len).toUsize]) (x % 11)
   hash8 a *% 3 +% c
 
 def rotR (s : List Nat) (k : Nat) : List Nat × Nat :=
@@ -246,10 +246,10 @@ def refIRot (a : List UInt64) : UInt64 :=
 /-- The callee borrows windows of the struct's array and hands them to the library. -/
 mp def isCallee (b : &mut IBuf) (k : UInt64) : UInt64 := do
   let m := k % 5
-  let _ := Slice.reverse (&mut b.data[m...<m +% 3])
-  let _ := Slice.fill (&mut b.data[0...<m]) (b.total +% 1)
+  let _ := Slice.reverse (&mut b.data[m.toUsize...<(m +% 3).toUsize])
+  let _ := Slice.fill (&mut b.data[0...<m.toUsize]) (b.total +% 1)
   b.cnt := b.cnt +% 1
-  slSum (&b.data[1...<m +% 4])
+  slSum (&b.data[1...<(m +% 4).toUsize])
 
 mp def iSubSlice (x y : UInt64) : UInt64 := do
   let mut b := { total := x, data := mkArr x y, cnt := 0 : IBuf }
@@ -271,12 +271,12 @@ def refISubSlice (a : List UInt64) : UInt64 :=
 /-- A library copy from one array of the struct into another, then a loop over both. -/
 mp def itMerge (t : &mut ITwo) (k : UInt64) : UInt64 := do
   let lo := k % 4
-  let _ := Slice.copy (&mut t.a[lo...<lo +% 4]) (&t.b[1...<1 +% k % 6])
+  let _ := Slice.copy (&mut t.a[lo.toUsize...<(lo +% 4).toUsize]) (&t.b[1...<(1 +% k % 6).toUsize])
   let mut acc := 0
-  for i in 0...<8 do
+  for i in (0 : UInt64)...<8 do
     if i ≥ t.n then break
-    t.a[i] := t.a[i] +% t.b[i]
-    acc := acc +% t.a[i]
+    t.a[i.toUsize] := t.a[i.toUsize] +% t.b[i.toUsize]
+    acc := acc +% t.a[i.toUsize]
   acc
 
 mp def iTwo (x y : UInt64) : UInt64 := do
@@ -306,8 +306,8 @@ mp def ppOrder (r : &mut (UInt64 × UInt64)) : UInt64 := do
 /-- A bubble pass whose compare-and-swap takes the pair `(a[i], a[i+1])` by `&mut`. -/
 mp def ipPass (a : &mut Arr UInt64 8) : UInt64 := do
   let mut n := 0
-  for i in 0...<7 do
-    n := n +% ppOrder (&mut (a[i], a[i +% 1]))
+  for i in (0 : UInt64)...<7 do
+    n := n +% ppOrder (&mut (a[i.toUsize], a[(i +% 1).toUsize]))
   n
 
 mp def iPairPass (x y : UInt64) : UInt64 := do
@@ -326,9 +326,9 @@ def refIPairPass (a : List UInt64) : UInt64 :=
 caller's loop. -/
 mp def iPairRev (x y : UInt64) : UInt64 := do
   let mut a := mkArr x y
-  for i in 0...<4 do
+  for i in (0 : UInt64)...<4 do
     if i ≥ x % 5 then break
-    let _ := ppSwap (&mut (a[i], a[7 -% i]))
+    let _ := ppSwap (&mut (a[i.toUsize], a[(7 -% i).toUsize]))
   hash8 a
 
 def refIPairRev (a : List UInt64) : UInt64 :=
@@ -339,7 +339,7 @@ def refIPairRev (a : List UInt64) : UInt64 :=
 
 mp def ipTouch (c : &mut UInt64) (h : &mut UInt64) (d : UInt64) : UInt64 := do
   let mut acc := 0
-  for i in 0...<3 do
+  for i in (0 : UInt64)...<3 do
     c := c +% d +% i
     h := h +% c
     acc := acc +% c
@@ -348,9 +348,9 @@ mp def ipTouch (c : &mut UInt64) (h : &mut UInt64) (d : UInt64) : UInt64 := do
 mp def iSlotLoop (x y : UInt64) : UInt64 := do
   let mut p := { used := x, slots := (Slots.empty 4 : Slots UInt64 4), hits := y : IPool }
   let k := y % 4
-  let _ := p.slots.put k (x +% y)
-  let r := ipTouch (&mut p.slots[k]) (&mut p.hits) x
-  let v := p.slots.take k
+  let _ := p.slots.put k.toUsize (x +% y)
+  let r := ipTouch (&mut p.slots[k.toUsize]) (&mut p.hits) x
+  let v := p.slots.take k.toUsize
   r +% v *% 7 +% p.hits *% 3 +% p.used
 
 def refISlotLoop (a : List UInt64) : UInt64 :=
@@ -372,6 +372,7 @@ mp def irInit : IRoot := { n := 0, data := Vector.replicate 8 0, total := 0 : IR
 
 -- the program's safety proof cites the step's
 set_option mp.autoSafe true in
+set_option mp.autoSafe.kernelHeartbeats 40000 in
 /-- One step reads a case, which is a word `x` and the expected checksum `e`, and exits at the end of
 the input. It runs a loop that updates the root's array and its `total`, and writes `.` when the
 checksum equals `e` and `X` otherwise. -/
@@ -381,11 +382,11 @@ mp def irStep (r : &mut IRoot) : Unit := do
     let x := readWord b0
     let e := readWord (Examples.sysRead 0)
     for i in 0...<8 do
-      if i ≥ x % 9 then break
+      if i.toUInt64 ≥ x % 9 then break
       r.data[i] := r.data[i] +% x +% r.total
       r.total := r.total +% r.data[i]
     r.n := r.n +% 1
-    let c := r.total *% 3 +% r.data[x % 8] +% r.n
+    let c := r.total *% 3 +% r.data[(x % 8).toUsize] +% r.n
     if c == e then
       let _w := Examples.sysWrite 1 "."
       ()
@@ -435,7 +436,7 @@ mp def rPairCopy (x y : UInt64) : UInt64 := do
   let mut a := mkArr x y
   let i := x % 8
   let j := (x +% 1) % 8
-  let s := (do let r := &mut (a[i], a[j]); let c := r; c.fst *% 3 +% c.snd)
+  let s := (do let r := &mut (a[i.toUsize], a[j.toUsize]); let c := r; c.fst *% 3 +% c.snd)
   s +% hash8 a
 
 def refRPairCopy (a : List UInt64) : UInt64 :=
@@ -454,7 +455,7 @@ mp def rPairPass (x y : UInt64) : UInt64 := do
   let mut a := mkArr x y
   let i := x % 8
   let j := (x +% 1) % 8
-  let _ := rpOuter (&mut (a[i], a[j]))
+  let _ := rpOuter (&mut (a[i.toUsize], a[j.toUsize]))
   hash8 a
 
 def refRPairPass (a : List UInt64) : UInt64 :=
@@ -471,10 +472,10 @@ mp def rDeepSlots (x y : UInt64) : UInt64 := do
   let i := x % 2
   let k := y % 4
   let mut c := (Slots.empty 4 : Slots UInt64 4)
-  let _ := c.put k (x +% y)
+  let _ := c.put k.toUsize (x +% y)
   let mut o := { xs := Vector.replicate 2 { count := x, cells := c, tag := y : DArena } : DOuter }
-  let _ := sBump (&mut o.xs[i].cells[k]) (&mut o.xs[i].count) x
-  o.xs[i].count +% o.xs[i].tag
+  let _ := sBump (&mut o.xs[i.toUsize].cells[k.toUsize]) (&mut o.xs[i.toUsize].count) x
+  o.xs[i.toUsize].count +% o.xs[i.toUsize].tag
 
 def refRDeepSlots (a : List UInt64) : UInt64 :=
   let (x, y) := toNat2 a
@@ -486,7 +487,7 @@ mp def rvBorrow (s : &mut [UInt64; 8]) : Unit := do
 
 mp def rViewReborrow (x y : UInt64) : UInt64 := do
   let mut a := mkArr x y
-  let _ := rvBorrow (&mut a[0...<1 +% y % 7])
+  let _ := rvBorrow (&mut a[0...<(1 +% y % 7).toUsize])
   hash8 a
 
 def refRViewReborrow (a : List UInt64) : UInt64 :=
@@ -499,7 +500,7 @@ mp def rvCopy (s : &[UInt64; 8]) : UInt64 :=
 
 mp def rViewCopy (x y : UInt64) : UInt64 :=
   let a := mkArr x y
-  rvCopy (&a[0...<1 +% y % 7])
+  rvCopy (&a[0...<(1 +% y % 7).toUsize])
 
 def refRViewCopy (a : List UInt64) : UInt64 :=
   let (x, _) := toNat2 a
@@ -513,7 +514,7 @@ mp def rvCellOuter (s : &mut [UInt64; 8]) : Unit :=
 
 mp def iViewCellArg (x y : UInt64) : UInt64 := do
   let mut a := mkArr x y
-  let _ := rvCellOuter (&mut a[0...<1 +% y % 7])
+  let _ := rvCellOuter (&mut a[0...<(1 +% y % 7).toUsize])
   hash8 a
 
 def refIViewCellArg (a : List UInt64) : UInt64 :=

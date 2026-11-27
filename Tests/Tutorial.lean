@@ -59,19 +59,19 @@ example : isClose 40 = pure false := rfl
 -- [tutorial:closer-tries]
 /-- info: the obligations of `closerOf1` were not discharged automatically; prove them with `mp prove closerOf1.safe := …` (the goal is `closerOf1.SafeGoal`); left:
 k : UInt64
-⊢ ↑k < 4 -/
+⊢ ↑k ≤ Word.max -/
 #guard_msgs in
 mp def closerOf1 (k : UInt64) : UInt64 :=
   let closers : Arr UInt64 4 := #v[41, 93, 125, 0]
-  closers[k]
+  closers[k.toUsize]
 -- [/tutorial:closer-tries]
 
 -- [tutorial:closerOf]
 /-- The closing bracket of kind `k` (0, 1, 2), or 0 for kind 3 ("not a bracket"). -/
 mp def closerOf (k : UInt64) requires k ≤ 3 : UInt64 :=
   let closers : Arr UInt64 4 := #v[41, 93, 125, 0]
-  closers[k]
-/-- info: `Millipede.Tests.Tutorial.closerOf`: the analyser certified all (0 overflow, 1 other partial operations); `safe` proved -/
+  closers[k.toUsize]
+/-- info: `Millipede.Tests.Tutorial.closerOf`: the analyser certified all (1 overflow, 1 other partial operations); `safe` proved -/
 #guard_msgs in
 #mp_analyse closerOf
 -- [/tutorial:closerOf]
@@ -81,7 +81,7 @@ def IsKind (k : UInt64) : Prop := k ≤ 3
 #guard_msgs in
 mp def closerOf2 (k : UInt64) requires IsKind k : UInt64 :=
   let closers : Arr UInt64 4 := #v[41, 93, 125, 0]
-  closers[k]
+  closers[k.toUsize]
 example : closerOf2.SafeGoal := closerOf2.safe
 -- [/tutorial:closer-named]
 
@@ -111,8 +111,8 @@ mp def digit (m : UInt64) requires m ≤ 8 : UInt8 := (m + 48).toUInt8
 #guard_msgs in
 mp def kindOf (c : UInt64) ensures result ≤ 3 : UInt64 := do
   let openers : Arr UInt64 3 := #v[40, 91, 123]
-  for i in 0...<3 do
-    if openers[i] == c then return i
+  for i in (0 : UInt64)...<3 do
+    if openers[i.toUsize] == c then return i
   return 3
 -- [/tutorial:kindOf]
 
@@ -121,8 +121,8 @@ example : kindOf 7 = pure 3 := rfl
 
 -- [tutorial:depth]
 structure Depth where
-  cur : UInt64
-  max : UInt64
+  cur : usize
+  max : usize
 deriving Data
 /-- One level deeper; `max` follows. -/
 mp def enter (d : &mut Depth) requires d.cur < 8 ∧ d.max ≤ 8
@@ -134,7 +134,7 @@ mp def enter (d : &mut Depth) requires d.cur < 8 ∧ d.max ≤ 8
 -- [tutorial:borrow-bad]
 /-- error: `d` is used here while an overlapping place is borrowed with `&mut` by `r`; while `r` is live, no overlapping place may be used except through `r` -/
 #guard_msgs in
-mp def peek (d : &mut Depth) : UInt64 :=
+mp def peek (d : &mut Depth) : usize :=
   let r := &mut d.cur
   d.cur
 -- [/tutorial:borrow-bad]
@@ -244,14 +244,14 @@ mp def popLeak (r : &mut Br) requires BrInv r ∧ 0 < r.d.cur : Unit :=
 -- [tutorial:generic]
 structure Log (T : Type) (n : Nat) where
   items : Arr T n
-  len : UInt64
+  len : usize
 deriving Data
 section
 variable (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat)
-mp def Log.add (l : &mut Log T n) (v : T) requires l.len < n
-    ensures l'.len = l.len +% 1 : Unit := do
+mp def Log.add (l : &mut Log T n) (v : T) requires l.len < n ∧ n < 2 ^ 32
+    ensures l'.len = l.len + 1 : Unit := do
   l.items[l.len] := v
-  l.len := l.len +% 1
+  l.len := l.len + 1
 end
 mp def logBoth (a : &mut Log UInt64 4) (b : &mut Log UInt8 16) (c : UInt64)
     requires a.len < 4 ∧ b.len < 16 : Unit := do
@@ -304,7 +304,7 @@ mp def fail (code : UInt64) : Unit :=
 /-- End of input: print the verdict and exit. -/
 mp def finish (r : &mut Br) requires BrInv r ensures BrInv r' : Unit := do
   if r.d.cur == 0 then
-    r.out[0] := digit r.d.max
+    r.out[0] := digit r.d.max.toUInt64
     let _w := bWrite 1 "balanced, max depth "
     let _v := bWriteS 1 (&r.out[0...<2])
     let _x := bExit 0

@@ -228,7 +228,7 @@ theorem firstFrom_cells {N : Nat} {s : Slots UInt8 N} {sl hi lo m : Nat} {p : UI
   · rw [hget m (by simp at h; omega)]; exact hf (by simp at h; omega)
 
 section
-variable (N : Nat) (hN : N < 2 ^ 64)
+variable (N : Nat) (hN : N < 2 ^ 32)
 include hN
 
 set_option mp.autoSpec false in
@@ -241,7 +241,7 @@ mp def scan (s : &[UInt8; N]) (lo hi : UInt64) (k : Cls) (want : Bool)
         (fun c => inCls k c == want) = result : UInt64 := do
   for i in lo...<s.len do
     if i >= hi then return hi
-    if clsHas k s[i] == want then return i
+    if clsHas k s[i.toUsize] == want then return i
   return hi
 
 mp prove scan.spec := by
@@ -323,7 +323,7 @@ theorem window_eq_iff {N M : Nat} {s : Slots UInt8 N} {p : Slots UInt8 M} {sl lo
     simp [Slots.bytes, hall j (by omega)]
 
 section
-variable (N : Nat) (hN : N < 2 ^ 64) (M : Nat) (hM : M < 2 ^ 64)
+variable (N : Nat) (hN : N < 2 ^ 32) (M : Nat) (hM : M < 2 ^ 32)
 include hN hM
 
 set_option mp.autoSpec false in
@@ -333,7 +333,7 @@ mp def eqAt (s : &[UInt8; N]) (lo : UInt64) (p : &[UInt8; M]) (fold : Bool)
     ensures result = decide (((Slots.bytes s s.len).drop lo |>.take p.len).map
       (foldB fold) = Slots.bytes p p.len) : Bool := do
   for i in 0...<p.len do
-    let c := foldBy fold s[lo +% i]
+    let c := foldBy fold s[(lo +% i.toUInt64).toUsize]
     if c != p[i] then return false
   return true
 

@@ -31,7 +31,7 @@ theorem toNat_add_one_of_lt {c hi : UInt64} (h : c.toNat < hi.toNat) : (c + 1).t
   have := hi.toNat_lt
   rw [UInt64.toNat_add, UInt64.toNat_one, Nat.mod_eq_of_lt (by omega)]
 
-theorem hdrColon.costLe (N : Nat) (hN : N < 2^64) (κ : CostModel) (ω : Oracle) (w : World) (s : Slots UInt8 N) (sl lo hi : UInt64)
+theorem hdrColon.costLe (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : Oracle) (w : World) (s : Slots UInt8 N) (sl lo hi : UInt64)
    (h : hdrColon.req N hN (.cons hi (.cons lo (.cons sl (.cons s .nil))))) :
    ((hdrColon.exp N hN).exec ω κ .copy (.cons hi (.cons lo (.cons sl (.cons s .nil)))) w).steps ≤
      (hdrColon.exp N hN).costOv κ (scanOv κ (hi.toNat - lo.toNat + 2)) .copy := by
@@ -59,18 +59,18 @@ theorem toNat_add_of_le {a b c : UInt64} (h : a.toNat + b.toNat ≤ c.toNat) :
   rw [UInt64.toNat_add, Nat.mod_eq_of_lt (by omega)]
 
 /-- `eqAt` makes no search. -/
-theorem eqAt_mentions (N : Nat) (hN : N < 2 ^ 64) (M : Nat) (hM : M < 2 ^ 64) :
+theorem eqAt_mentions (N : Nat) (hN : N < 2 ^ 32) (M : Nat) (hM : M < 2 ^ 32) :
     (eqAt.exp N hN M hM).mentions "Httpd.scan" = false := by
   simp [eqAt.exp, Exp.mentions, siteBase, foldBy.exp, lowerB.exp]
 
 /-- `eqAt` costs its static cost whatever a search is charged. -/
-@[simp] theorem eqAt_costOv (N : Nat) (hN : N < 2 ^ 64) (M : Nat) (hM : M < 2 ^ 64) (κ : CostModel)
+@[simp] theorem eqAt_costOv (N : Nat) (hN : N < 2 ^ 32) (M : Nat) (hM : M < 2 ^ 32) (κ : CostModel)
     (c : Nat) (hb : Hb) :
     (eqAt.exp N hN M hM).costOv κ (ovAt "Httpd.scan" c) hb = (eqAt.exp N hN M hM).cost κ hb :=
   Exp.costOv_ovAt_of_mentions _ _ _ _ _ (eqAt_mentions N hN M hM)
 
 /-- `wordAt` searches the bytes from `v` to `hi` once. -/
-theorem wordAt.costLe (N : Nat) (hN : N < 2^64) (M : Nat) (hM : M < 2^64) (κ : CostModel) (ω : Oracle)
+theorem wordAt.costLe (N : Nat) (hN : N < 2 ^ 32) (M : Nat) (hM : M < 2 ^ 32) (κ : CostModel) (ω : Oracle)
     (w : World) (s : Slots UInt8 N) (sl v hi : UInt64) (p : Slots UInt8 M) (pl : UInt64)
     (h1 : v.toNat ≤ hi.toNat) :
     ((wordAt.exp N hN M hM).exec ω κ .copy (.cons pl (.cons p (.cons hi (.cons v (.cons sl (.cons s .nil)))))) w).steps ≤
@@ -94,7 +94,7 @@ theorem wordAt.costLe (N : Nat) (hN : N < 2^64) (M : Nat) (hM : M < 2^64) (κ : 
   Exp.costOv_ovAt_of_mentions _ _ _ _ _ rfl
 
 /-- `hdrConn` searches the value from `vp` to `hi` at most twice. -/
-theorem hdrConn.costLe (N : Nat) (hN : N < 2^64) (κ : CostModel) (ω : Oracle)
+theorem hdrConn.costLe (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : Oracle)
     (w : World) (s : Slots UInt8 N) (sl vp hi : UInt64) (hd : Hd) (h1 : vp.toNat ≤ hi.toNat) (hb : Hb) :
     ((hdrConn.exp N hN).exec ω κ hb (.cons hd (.cons hi (.cons vp (.cons sl (.cons s .nil))))) w).steps ≤
       (hdrConn.exp N hN).costOv κ (scanOv κ (hi.toNat - vp.toNat + 2)) hb := by

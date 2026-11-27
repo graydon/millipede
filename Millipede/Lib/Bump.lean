@@ -15,7 +15,7 @@ them all. A cell is named by a copyable index `Ix`, and access through it is eit
 time by `get`, which returns a `Result`, or carries the obligation `idx < len` with `get!`. A byte
 buffer `Buf16` is `Bump U8 16`, whose `alloc` appends a byte.
 
-The arena is generic over the cell type `T` and the capacity `n < 2 ^ 64`, so its operations,
+The arena is generic over the cell type `T` and the capacity `n < 2 ^ 32`, so its operations,
 obligations and contracts are proved once for every `T` and `n`. `Bump8`, with 8 `UInt64` cells,
 and `Buf16`, with 16 bytes, are instances.
 
@@ -40,12 +40,12 @@ set_option experimental.vcgen true
 /-- A bump arena of `n` cells of `T`. -/
 structure Bump (T : Type) (n : Nat) where
   slots : Slots T n
-  len : UInt64
+  len : usize
 deriving Data
 
 /-- A copyable index into a `Bump T n`, whose type is the arena's brand. -/
 structure Bump.Ix (T : Type) (n : Nat) where
-  idx : UInt64
+  idx : usize
 deriving Data, Repr, DecidableEq, Inhabited
 
 instance {T : Type} [Data T] {n : Nat} : Data.Copy (Bump.Ix T n) := ⟨rfl⟩
@@ -78,7 +78,7 @@ theorem fresh (b b' : Bump T n) (x : Ix T n) (v : T) (hi : b'.Inv) (hx : x.idx =
   rw [Slots.cell_setCell_ne _ _ _ _ (by omega)]
 
 theorem lt_of_ltN {x : UInt64} (hn : n < 2 ^ 64) (h : x < UInt64.ofNat n) : x.toNat < n := by
-  simpa [UInt64.lt_iff_toNat_lt, UInt64.toNat_ofNat, Nat.mod_eq_of_lt hn] using h
+  simpa [UInt64.lt_iff_toNat_lt, UInt64.toNat_ofNat, Nat.mod_eq_of_lt (show n < 2 ^ 64 by omega)] using h
 
 /-- A cell below `len` holds a value. -/
 theorem cell_some (b : Bump T n) (h : b.Inv) (i : Nat) (hi : i < b.len.toNat) :
@@ -91,7 +91,7 @@ end Bump
 end
 
 section
-variable (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat) (hn : n < 2 ^ 64)
+variable (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat) (hn : n < 2 ^ 32)
 include hn
 
 set_option mp.autoSpec false in
@@ -175,8 +175,8 @@ mp prove Bump.alloc.spec := by
   intro b v
   vcgen [Bump.alloc]
   case vc1 h hlt =>
-    have hl := Bump.lt_of_ltN hn hlt
-    have hp := h.push v hl hn
+    have hl := Bump.lt_of_ltN (by omega) hlt
+    have hp := h.push v hl (by omega)
     and_intros
     all_goals first
       | exact hp
@@ -184,7 +184,7 @@ mp prove Bump.alloc.spec := by
       | (rw [UInt64.toNat_add]; simp only [UInt64.toNat_one]; rw [Nat.mod_eq_of_lt (by omega)])
   case vc2 h hlt =>
     have := h.le
-    have : ¬ b.len.toNat < n := fun h => hlt (by simpa [UInt64.lt_iff_toNat_lt, UInt64.toNat_ofNat, Nat.mod_eq_of_lt hn] using h)
+    have : ¬ b.len.toNat < n := fun h => hlt (by simpa [UInt64.lt_iff_toNat_lt, UInt64.toNat_ofNat, Nat.mod_eq_of_lt (show n < 2 ^ 64 by omega)] using h)
     and_intros
     all_goals first | exact h | rfl | omega
 
@@ -195,10 +195,10 @@ mp prove Bump.alloc!.spec := by
   have hl : (b.len + 1).toNat = b.len.toNat + 1 := by
     rw [UInt64.toNat_add]; simp only [UInt64.toNat_one]; rw [Nat.mod_eq_of_lt (by omega)]
   have hf := Bump.fresh b { slots := b.slots.setCell b.len.toNat (some v), len := b.len + 1 }
-    { idx := b.len } v (h.1.push v h.2 hn) rfl rfl hl
+    { idx := b.len } v (h.1.push v h.2 (by omega)) rfl rfl hl
   and_intros
   all_goals first
-    | exact h.1.push v h.2 hn | exact hf.1 | exact hf.2.1 | exact hf.2.2.1 | exact hl
+    | exact h.1.push v h.2 (by omega) | exact hf.1 | exact hf.2.1 | exact hf.2.2.1 | exact hl
     | exact hf.2.2.2 | rfl
 
 mp prove Bump.get.spec := by
@@ -275,7 +275,7 @@ end
 
 -- The interface's view of an instance's model, as equations for the `grind` of `mp_auto`.
 section
-variable {T : Type} [Data T] [Data.Copy T] [Inhabited T] {n : Nat} {hn : n < 2 ^ 64}
+variable {T : Type} [Data T] [Data.Copy T] [Inhabited T] {n : Nat} {hn : n < 2 ^ 32}
 @[mp_auto] theorem Bump.impl_Owns (b : Bump T n) (x : Bump.Ix T n) :
     (Bump.impl T n hn).Owns b x = b.Owns x := rfl
 @[mp_auto] theorem Bump.impl_cell (b : Bump T n) (x : Bump.Ix T n) :

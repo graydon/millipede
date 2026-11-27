@@ -9,7 +9,7 @@ public import Millipede.Format.Theorems
 # Format descriptions: Millipede code for the leaves
 
 The Millipede functions that read and write the leaves of a description over byte slices, each one
-definition for every slice bound `N < 2 ^ 64`, with contracts stated against the model
+definition for every slice bound `N < 2 ^ 32`, with contracts stated against the model
 (`Millipede/Format/Model.lean`). The bytes of a slice `s` are `Slots.bytes s s.len.toNat`.
 
 - `getU s pos k big` reads an integer of `k ≤ 8` bytes at `pos`, in big-endian order when `big`;
@@ -109,7 +109,7 @@ theorem getU_step (big : Bool) (L : List UInt8) (d : Nat) (hd : d < L.length) (h
 /-! ## Reading and writing integers -/
 
 section
-variable (N : Nat) (hN : N < 2 ^ 64)
+variable (N : Nat) (hN : N < 2 ^ 32)
 include hN
 set_option mp.autoSpec false in
 /-- The integer of `k ≤ 8` bytes at `pos`. -/
@@ -117,15 +117,15 @@ mp def getU (s : &[UInt8; N]) (pos : UInt64) (k : UInt64) (big : Bool)
     requires pos.toNat + k.toNat ≤ s.len.toNat ∧ k.toNat ≤ 8
     ensures result.toNat = decUint (endian big) (((Slots.bytes s s.len.toNat).drop pos.toNat).take k.toNat) : UInt64 := do
   let mut acc := 0
-  for i in 0...<8 do
+  for i in (0 : UInt64)...<8 do
     if i ≥ k then break
     let j := if big then pos +% i else pos +% k -% 1 -% i
-    acc := acc *% 256 +% s[j].toUInt64
+    acc := acc *% 256 +% s[j.toUsize].toUInt64
   acc
 end
 
 section
-variable (N : Nat) (hN : N < 2 ^ 64)
+variable (N : Nat) (hN : N < 2 ^ 32)
 include hN
 mp prove getU.spec := by
   intro s sl pos k big
@@ -173,7 +173,7 @@ def Writes {N : Nat} (d d' : Slots UInt8 N) (pos : Nat) (l : List UInt8) : Prop 
   ∀ j < N, d'.cell j = if pos ≤ j ∧ j < pos + l.length then l[j - pos]? else d.cell j
 
 section
-variable (N : Nat) (hN : N < 2 ^ 64)
+variable (N : Nat) (hN : N < 2 ^ 32)
 include hN
 set_option mp.autoSpec false in
 /-- Write the `k ≤ 8` low bytes of `v` at `pos`. -/
@@ -181,10 +181,10 @@ mp def putU (d : &mut [UInt8; N]) (pos : UInt64) (k : UInt64) (big : Bool) (v : 
     requires pos.toNat + k.toNat ≤ d.len.toNat ∧ k.toNat ≤ 8
     ensures Writes d d' pos.toNat (encUint k.toNat (endian big) v.toNat) : Unit := do
   let mut w := v
-  for i in 0...<8 do
+  for i in (0 : UInt64)...<8 do
     if i ≥ k then break
     let j := if big then pos +% k -% 1 -% i else pos +% i
-    d[j] := (w % 256).toUInt8
+    d[j.toUsize] := (w % 256).toUInt8
     w := w / 256
 end
 
@@ -244,7 +244,7 @@ theorem PartW.writes {N : Nat} {d st : Slots UInt8 N} {pos k : Nat} {big : Bool}
   cases big <;> simp
 
 section
-variable (N : Nat) (hN : N < 2 ^ 64)
+variable (N : Nat) (hN : N < 2 ^ 32)
 include hN
 mp prove putU.spec := by
   intro d dl pos k big v
@@ -293,25 +293,25 @@ end
 /-! ## Copying bytes -/
 
 section
-variable (N M : Nat) (hN : N < 2 ^ 64) (hM : M < 2 ^ 64)
+variable (N M : Nat) (hN : N < 2 ^ 32) (hM : M < 2 ^ 32)
 include hN hM
 set_option mp.autoSpec false in
 /-- Copy the `n` bytes at `pos` into the first `n` elements of `out`. -/
 mp def getBytes (s : &[UInt8; N]) (pos n : UInt64) (out : &mut Arr UInt8 M)
     requires pos.toNat + n.toNat ≤ s.len.toNat ∧ n.toNat ≤ M
     ensures ∀ j < n.toNat, vget out' j 0 = (s.cell (pos.toNat + j)).getD 0 : Unit := do
-  for i in 0...<M do
+  for i in (0 : UInt64)...<M do
     if i ≥ n then break
-    out[i] := s[pos +% i]
+    out[i.toUsize] := s[(pos +% i).toUsize]
 
 set_option mp.autoSpec false in
 /-- Write the first `n` elements of `src` at `pos`. -/
 mp def putBytes (d : &mut [UInt8; N]) (pos : UInt64) (src : &Arr UInt8 M) (n : UInt64)
     requires pos.toNat + n.toNat ≤ d.len.toNat ∧ n.toNat ≤ M
     ensures Writes d d' pos.toNat (src.toList.take n.toNat) : Unit := do
-  for i in 0...<M do
+  for i in (0 : UInt64)...<M do
     if i ≥ n then break
-    d[pos +% i] := src[i]
+    d[(pos +% i).toUsize] := src[i.toUsize]
 end
 
 theorem Writes.nil {N : Nat} (d : Slots UInt8 N) (pos : Nat) : Writes d d pos [] := by
@@ -329,7 +329,7 @@ theorem Writes.snoc {N : Nat} {d st : Slots UInt8 N} {pos : Nat} {l : List UInt8
     · rw [ite_eq_right hr, ite_eq_right (by omega)]
 
 section
-variable (N M : Nat) (hN : N < 2 ^ 64) (hM : M < 2 ^ 64)
+variable (N M : Nat) (hN : N < 2 ^ 32) (hM : M < 2 ^ 32)
 include hN hM
 mp prove getBytes.spec := by
   intro s sl pos n out
@@ -648,7 +648,7 @@ theorem WrittenT.isFull_forall {N : Nat} {k : Nat} {e : Endian} {t : Nat} {d d' 
 /-! ## The leaves `uint` and `lbytes` -/
 
 section
-variable (N M : Nat) (hN : N < 2 ^ 64) (hM : M < 2 ^ 64)
+variable (N M : Nat) (hN : N < 2 ^ 32) (hM : M < 2 ^ 32)
 include hN
 
 set_option mp.autoSpec false in
@@ -658,7 +658,7 @@ mp def parseUint (s : &[UInt8; N]) (pos : &mut UInt64) (k : UInt64) (big : Bool)
     ensures Parsed (.uint k.toNat (endian big)) (Slots.bytes s s.len.toNat) pos result pos'
       (.num out'.toNat) ∧ (result = true → pos'.toNat ≤ s.len.toNat) : Bool := do
   let p := pos
-  if s.len -% p < k then return false
+  if s.len.toUInt64 -% p < k then return false
   out := getU (&s) p k big
   pos := p +% k
   true
@@ -683,11 +683,11 @@ mp def parseLBytes (s : &[UInt8; N]) (pos : &mut UInt64) (k : UInt64) (big : Boo
       pos' out'.toVal ∧ (result = true → pos'.toNat ≤ s.len.toNat ∧ out'.len.toNat ≤ max.toNat) :
       Bool := do
   let p := pos
-  if s.len -% p < k then return false
+  if s.len.toUInt64 -% p < k then return false
   let n := getU (&s) p k big
   if n > max then return false
   let q := p +% k
-  if s.len -% q < n then return false
+  if s.len.toUInt64 -% q < n then return false
   out.len := n
   let _ := getBytes (&s) q n (&mut out.data)
   pos := q +% n
@@ -709,14 +709,14 @@ mp def writeLBytes (d : &mut [UInt8; N]) (pos : &mut UInt64) (k : UInt64) (big :
 end
 
 section
-variable (N M : Nat) (hN : N < 2 ^ 64) (hM : M < 2 ^ 64)
+variable (N M : Nat) (hN : N < 2 ^ 32) (hM : M < 2 ^ 32)
 include hN hM
 mp prove writeLBytes.safe := by
   mp_auto [Writes.isFull]
 end
 
 section
-variable (N M : Nat) (hN : N < 2 ^ 64) (hM : M < 2 ^ 64)
+variable (N M : Nat) (hN : N < 2 ^ 32) (hM : M < 2 ^ 32)
 include hN
 mp prove parseUint.spec := by
   intro s sl pos k big out
@@ -768,7 +768,7 @@ theorem take_toList_eq {N M : Nat} {s : Slots UInt8 N} {len q n : Nat} {a : Vect
   simp [Slots.bytes, this]
 
 section
-variable (N M : Nat) (hN : N < 2 ^ 64) (hM : M < 2 ^ 64)
+variable (N M : Nat) (hN : N < 2 ^ 32) (hM : M < 2 ^ 32)
 include hN hM
 mp prove parseLBytes.spec := by
   intro s sl pos k big max out
@@ -916,7 +916,7 @@ theorem CheckedT.unit {t : Nat} {B : List UInt8} {p : UInt64} (hp : p.toNat ≤ 
     CheckedT .unit t B p true p := CheckedT.of_parsed (ParsedT.unit hp)
 
 section
-variable (N : Nat) (hN : N < 2 ^ 64)
+variable (N : Nat) (hN : N < 2 ^ 32)
 include hN
 
 set_option mp.autoSpec false in
@@ -926,7 +926,7 @@ mp def checkUint (s : &[UInt8; N]) (pos : &mut UInt64) (k : UInt64) (big : Bool)
     ensures Checked (.uint k.toNat (endian big)) (Slots.bytes s s.len.toNat) pos result pos' ∧
       (result = true → pos'.toNat ≤ s.len.toNat) : Bool := do
   let p := pos
-  if s.len -% p < k then return false
+  if s.len.toUInt64 -% p < k then return false
   pos := p +% k
   true
 
@@ -938,17 +938,17 @@ mp def checkLBytes (s : &[UInt8; N]) (pos : &mut UInt64) (k : UInt64) (big : Boo
     ensures Checked (.lbytes k.toNat (endian big) max.toNat) (Slots.bytes s s.len.toNat) pos result
       pos' ∧ (result = true → pos'.toNat ≤ s.len.toNat) : Bool := do
   let p := pos
-  if s.len -% p < k then return false
+  if s.len.toUInt64 -% p < k then return false
   let n := getU (&s) p k big
   if n > max then return false
   let q := p +% k
-  if s.len -% q < n then return false
+  if s.len.toUInt64 -% q < n then return false
   pos := q +% n
   true
 end
 
 section
-variable (N : Nat) (hN : N < 2 ^ 64)
+variable (N : Nat) (hN : N < 2 ^ 32)
 include hN
 mp prove checkUint.spec := by
   intro s sl pos k big

@@ -205,16 +205,16 @@ example := @scaledReq.safe
 
 /-- The analyser does not certify this function, because it does not relate the comparison of
 two parameters to the index, but `mp_safe` proves the obligation from `requires`. -/
-mp def viaMpSafe (a : Arr UInt64 8) (i j : UInt64) requires i < j ∧ j ≤ 8 :
+mp def viaMpSafe (a : Arr UInt64 8) (i j : usize) requires i < j ∧ j ≤ 8 :
     UInt64 := a[i]
 example := @viaMpSafe.safe
 
 /-- The analyser never certifies a `Slots` cell, but it certifies the addition `k + 1` from
 `k ≤ 2`. The relaxed term, in which the addition wraps, goes to `mp_safe`, which proves the cell
 full from `requires`. -/
-mp def cellPlus (s : Slots UInt64 4) (k : UInt64) requires s.isFull k = true ∧ k ≤ 2 :
+mp def cellPlus (s : Slots UInt64 4) (k : usize) requires s.isFull k = true ∧ k ≤ 2 :
     UInt64 :=
-  s[k] +% (k + 1)
+  s[k] +% (k.toUInt64 + 1)
 example := @cellPlus.relaxed
 example := @cellPlus.safe
 -- The relaxed term has no obligation for the addition.
@@ -273,11 +273,11 @@ mp def fillOff (arena : Arr UInt8 16384) (pg : UInt64) (kib : UInt64) (v : UInt8
     requires pg < 4 ∧ kib ≤ 4 : Arr UInt8 16384 := do
   let mut a := arena
   let base := pg * 4096
-  for k in 0...<4 do
+  for k in (0 : UInt64)...<4 do
     if k ≥ kib then break
     let start := base + k * 1024
-    for j in 0...<1024 do
-      a[start + j] := v
+    for j in (0 : UInt64)...<1024 do
+      a[(start + j).toUsize] := v
   a
 
 -- A loop of 2^32 iterations has its normal form, checked by the kernel with the bound as a
@@ -285,7 +285,7 @@ mp def fillOff (arena : Arr UInt8 16384) (pg : UInt64) (kib : UInt64) (v : UInt8
 set_option mp.autoSafe false in
 mp def growW : UInt64 := do
   let mut acc := 0
-  for i in 0...<4294967296 do
+  for i in (0 : UInt64)...<4294967296 do
     acc := acc +% i
   acc
 example := @growW.exp_run
@@ -297,20 +297,21 @@ that are the result of a wrapping `+% -% *%`. `nextW` indexes with `i +% 1` and 
 `i + 1`, and `maskW` masks a wrapping sum with `&&&`, which does not count. -/
 
 set_option mp.autoSafe false in
-mp def nextW (a : Arr UInt64 8) (i : UInt64) : UInt64 := let j := i +% 1; a[j]
+mp def nextW (a : Arr UInt64 8) (i : UInt64) : UInt64 := let j := i +% 1; a[j.toUsize]
 set_option mp.autoSafe false in
-mp def nextO (a : Arr UInt64 8) (i : UInt64) : UInt64 := let j := i + 1; a[j]
+mp def nextO (a : Arr UInt64 8) (i : UInt64) : UInt64 := let j := i + 1; a[j.toUsize]
 set_option mp.autoSafe false in
-mp def maskW (a : Arr UInt64 8) (i : UInt64) : UInt64 := let j := (i +% 1) &&& 7; a[j]
+mp def maskW (a : Arr UInt64 8) (i : UInt64) : UInt64 := let j := (i +% 1) &&& 7; a[j.toUsize]
 set_option mp.autoSafe false in
 mp def sliceW (b : Arr UInt8 16) (n : UInt64) : UInt64 :=
   let m := n *% 2
-  let r := &b[0...<m]
-  r.len
+  let r := &b[0...<m.toUsize]
+  r.len.toUInt64
 
 example : Wraps.count nextW.exp = 1 := by decide
+example : Wraps.count sliceW.exp = 1 := by decide
+
 example : Wraps.count nextO.exp = 0 := by decide
 example : Wraps.count maskW.exp = 0 := by decide
-example : Wraps.count sliceW.exp = 1 := by decide
 
 end Millipede.Tests.Overflow

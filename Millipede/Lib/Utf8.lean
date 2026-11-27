@@ -9,7 +9,7 @@ public import Std.WP
 /-!
 # UTF-8 validation, decoding and encoding
 
-This module gives three functions over byte slices `&[U8; N]`, for every `N < 2 ^ 64`, whose
+This module gives three functions over byte slices `&[U8; N]`, for every `N < 2 ^ 32`, whose
 contracts are stated with Lean's own UTF-8 definitions. `validate` returns
 `ByteArray.validateUTF8` of the slice's bytes, which is true exactly when the bytes are
 `List.utf8Encode cs` for some list of characters `cs`. `decodeAt` returns the scalar value whose
@@ -429,7 +429,7 @@ theorem bytes_get {N : Nat} (s : Slots UInt8 N) (len k : Nat)
   simp [List.getElem_toByteArray, Slots.bytes]
 
 section
-variable (N : Nat) (hN : N < 2 ^ 64)
+variable (N : Nat) (hN : N < 2 ^ 32)
 include hN
 
 set_option mp.autoSpec false in
@@ -473,6 +473,7 @@ mp prove decodeAt.safe := by
   mp_safe_setup
   mp_safe_split
   all_goals simp only [decide_eq_false_iff_not, UInt64.le_iff_toNat_le, UInt64.toNat_sub, UInt64.toNat_add, UInt64.reduceToNat] at *
+  all_goals have := Word.le_max
   all_goals first
     | omega
     | (obtain ⟨-, hf⟩ := ‹(_ : Nat) ≤ N ∧ _›; exact hf _ (by omega))
@@ -510,13 +511,13 @@ mp def validate (s : &[UInt8; N])
   let mut p := 0
   let mut ok := true
   for k in 0...<s.len do
-    if p < s.len then
-      let d := decodeAt (&s) p
+    if p < s.len.toUInt64 then
+      let d := decodeAt (&s) p.toUsize
       if d.len == 0 then
         ok := false
-        p := s.len
+        p := s.len.toUInt64
       else
-        p := p +% d.len
+        p := p +% d.len.toUInt64
   ok
 
 mp prove validate.spec := by

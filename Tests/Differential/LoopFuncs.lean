@@ -32,12 +32,12 @@ deriving Data, DecidableEq, Repr, Inhabited
 
 mp def lpFill (s : &mut [UInt64; 8]) (v : UInt64) : Unit := do
   for i in 0...<s.len do
-    s[i] := v +% i
+    s[i] := v +% i.toUInt64
 
 mp def lpRev (s : &mut [UInt64; 8]) : Unit := do
   for i in 0...<s.len do
     if i ≥ s.len / 2 then break
-    let j := (s.len : UInt64) -% 1 -% i
+    let j := s.len - 1 - i
     let a := s[i]
     let b := s[j]
     s[i] := b
@@ -65,14 +65,14 @@ mp def lpFind (s : &mut [UInt64; 8]) (key rep : UInt64) : UInt64 := do
     if found != 0 then break
     if s[i] == key then
       s[i] := rep
-      found := i +% 1
+      found := i.toUInt64 +% 1
     else found := 0
   found
 
 mp def lpPt (p : &mut LPt) (n : UInt64) : Unit := do
   for i in 0...<6 do
     p.x := p.x *% 3 +% n
-    p.y := p.y +% p.x +% i
+    p.y := p.y +% p.x +% i.toUInt64
 
 /-! ## Harness functions and references -/
 
@@ -80,14 +80,14 @@ mp def lFill (x y : UInt64) : UInt64 := do
   let mut a := mkArr x y
   let lo := y % 6
   let len := x % 3 +% 1
-  let _ := lpFill (&mut a[lo...<lo +% len]) y
+  let _ := lpFill (&mut a[lo.toUsize...<(lo +% len).toUsize]) y
   hash8 a
 
 mp def lRev (x y : UInt64) : UInt64 := do
   let mut a := mkArr x y
   let lo := x % 4
   let len := y % 5 +% 1
-  let _ := lpRev (&mut a[lo...<lo +% len])
+  let _ := lpRev (&mut a[lo.toUsize...<(lo +% len).toUsize])
   let _ := lpRev (&mut a[1...<8])
   hash8 a
 
@@ -95,7 +95,7 @@ mp def lPrefix (x y : UInt64) : UInt64 := do
   let mut a := mkArr x y
   let lo := x % 5
   let len := y % 4
-  let t := lpPrefix (&mut a[lo...<lo +% len])
+  let t := lpPrefix (&mut a[lo.toUsize...<(lo +% len).toUsize])
   hash8 a *% 5 +% t
 
 def prefixR (l : List Nat) : List Nat :=
@@ -116,7 +116,7 @@ mp def lCopy (x y : UInt64) : UInt64 := do
   let b := mkArr y (x +% 1)
   let lo := x % 4
   let n1 := y % 4 +% 1
-  let m := lpCopy (&mut a[lo...<lo +% n1]) (&b[y % 3...<y % 3 +% 4])
+  let m := lpCopy (&mut a[lo.toUsize...<(lo +% n1).toUsize]) (&b[(y % 3).toUsize...<(y % 3 +% 4).toUsize])
   hash8 a *% 11 +% m
 
 def refLCopy (a : List UInt64) : UInt64 :=
@@ -132,7 +132,7 @@ mp def lFind (x y : UInt64) : UInt64 := do
   let lo := x % 3
   let len := y % 5 +% 2
   let v := if y % 2 == 0 then x else y *% 3 +% 1
-  let r := lpFind (&mut a[lo...<lo +% len]) v (x +% y)
+  let r := lpFind (&mut a[lo.toUsize...<(lo +% len).toUsize]) v (x +% y)
   hash8 a *% 13 +% r
 
 def refLFind (a : List UInt64) : UInt64 :=
@@ -163,9 +163,9 @@ def refLPt (a : List UInt64) : UInt64 :=
 mp def lNest (x y : UInt64) : UInt64 := do
   let mut s := x
   let mut t := y
-  for i in 0...<5 do
+  for i in (0 : UInt64)...<5 do
     s := s *% 7 +% i
-    for j in 0...<3 do
+    for j in (0 : UInt64)...<3 do
       if j ≥ (x % 4) then break
       t := t +% s +% j
   s ^^^ t

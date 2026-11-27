@@ -82,7 +82,7 @@ mp def sumPt (p : &Pt) : UInt64 := p.x *% 5 +% p.y
 mp def addAt (t : &mut Table) (k d : UInt64) : Unit := do
   t.count := t.count +% 1
   if k < 4 then
-    t.items[k] := d
+    t.items[k.toUsize] := d
     ()
   else ()
 
@@ -168,7 +168,7 @@ def refMBorrow (a : List UInt64) : UInt64 :=
 mp def mChecked (x y : UInt64) : UInt64 := do
   let mut a := Vector.replicate 4 x
   a[1] := y
-  match a[x]? with
+  match a[x.toUsize]? with
   | ok v => v +% 1000
   | err _ => 99
 
@@ -227,7 +227,7 @@ def refMShared (a : List UInt64) : UInt64 :=
 mp def mGuarded (x y : UInt64) : UInt64 := do
   let mut a := Vector.replicate 4 x
   a[3] := y
-  if y < 4 then a[y] else a[3]
+  if y < 4 then a[y.toUsize] else a[3]
 
 def refMGuarded (a : List UInt64) : UInt64 :=
   let arr := [a[0]!, a[0]!, a[0]!, a[1]!]
@@ -379,7 +379,7 @@ def refMOp (a : List UInt64) : UInt64 :=
 /-! ## 16. `Result` from a checked read, matched by the caller -/
 
 mp def lookup (t : &Table) (i : UInt64) : Result UInt64 UInt64 :=
-  match t.items[i]? with
+  match t.items[i.toUsize]? with
   | ok v => ok (v +% t.count)
   | err _ => err i
 
@@ -406,7 +406,7 @@ mp def rPair (x y : UInt64) : UInt64 := do
   a[1] := y
   let i := x % 4
   let j := (x +% 1) % 4
-  let _ := (do let r := &mut (a.pair i j); r.fst := r.fst +% 10; r.snd := r.snd *% 2; ())
+  let _ := (do let r := &mut (a.pair i.toUsize j.toUsize); r.fst := r.fst +% 10; r.snd := r.snd *% 2; ())
   a[0] +% a[1] *% 3 +% a[2] *% 5 +% a[3] *% 7
 
 /-- A loop writing a field of a pair borrow, which is refused because the loop would carry the
@@ -417,8 +417,8 @@ mp def rPairLoop (x y : UInt64) : UInt64 := do
   let i := x % 4
   let j := (x +% 1) % 4
   let _ := (do
-    let r := &mut (a.pair i j)
-    for k in 0...<3 do
+    let r := &mut (a.pair i.toUsize j.toUsize)
+    for k in (0 : UInt64)...<3 do
       r.fst := r.fst +% k)
   a[0] +% a[1] *% 3 +% a[2] *% 5 +% a[3] *% 7
 

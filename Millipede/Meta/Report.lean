@@ -51,7 +51,7 @@ namespace Millipede.Wraps
 /-! ## Wrapping arithmetic into indices
 
 A def-use walk over a Core term marks the variables bound to the result of a wrapping `+%`, `-%` or
-`*%`, directly or through `let x := y`, and counts each index, slice bound or pair index of a place
+`*%`, directly or through `let x := y` or the conversion `x.toUsize`, and counts each index, slice bound or pair index of a place
 or of an extern's slice argument that is such a variable. `#mp_report` prints the count per
 function. A wrapped size or index is an overflow that should be written with `+`, `-` or `*`,
 because even though the place's obligation checks the index again, the program meant something
@@ -92,6 +92,7 @@ def exp {Γ : List Ty} (ms : List Bool) : {t : Ty} → Exp Γ t → Nat × Bool
   | _, .let_ e₁ e₂ => let r := exp ms e₁; let k := exp (r.2 :: ms) e₂; (r.1 + k.1, k.2)
   | _, .ite _ e₁ e₂ => ((exp ms e₁).1 + (exp ms e₂).1, (exp ms e₁).2 || (exp ms e₂).2)
   | _, .prim .add _ | _, .prim .sub _ | _, .prim .mul _ => (0, true)
+  | _, .prim .wordOfU64 (.cons a .nil) => (0, marked ms a == 1)
   | _, .match_ _ eE eO | _, .case _ _ eE eO => ((exp (false :: ms) eE).1 + (exp (false :: ms) eO).1, false)
   | _, .ext _ args => (eargs ms args, false)
   | _, .extMut _ args k => (eargs ms args + (exp (false :: ms) k).1, false)

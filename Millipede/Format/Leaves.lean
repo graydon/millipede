@@ -27,7 +27,7 @@ open Millipede Std.WP
 set_option experimental.vcgen true
 
 section
-variable (N M : Nat) (hN : N < 2 ^ 64) (hM : M < 2 ^ 64)
+variable (N M : Nat) (hN : N < 2 ^ 32) (hM : M < 2 ^ 32)
 include hN hM
 
 set_option mp.autoSpec false in
@@ -37,7 +37,7 @@ mp def parseBytes (s : &[UInt8; N]) (pos : &mut UInt64) (n : UInt64) (out : &mut
     ensures Parsed (.bytes n.toNat) (Slots.bytes s s.len.toNat) pos result pos'
       (.bytes (out'.toList.take n.toNat)) ∧ (result = true → pos'.toNat ≤ s.len.toNat) : Bool := do
   let p := pos
-  if s.len -% p < n then return false
+  if s.len.toUInt64 -% p < n then return false
   let _ := getBytes (&s) p n (&mut out)
   pos := p +% n
   true
@@ -54,7 +54,7 @@ mp def writeBytes (d : &mut [UInt8; N]) (pos : &mut UInt64) (n : UInt64) (src : 
 end
 
 section
-variable (N : Nat) (hN : N < 2 ^ 64)
+variable (N : Nat) (hN : N < 2 ^ 32)
 include hN
 
 set_option mp.autoSpec false in
@@ -64,7 +64,7 @@ mp def checkBytes (s : &[UInt8; N]) (pos : &mut UInt64) (n : UInt64)
     ensures Checked (.bytes n.toNat) (Slots.bytes s s.len.toNat) pos result pos' ∧
       (result = true → pos'.toNat ≤ s.len.toNat) : Bool := do
   let p := pos
-  if s.len -% p < n then return false
+  if s.len.toUInt64 -% p < n then return false
   pos := p +% n
   true
 
@@ -75,14 +75,14 @@ mp def skipBytes (s : &[UInt8; N]) (pos : &mut UInt64) (n : UInt64)
     ensures Parsed (.skip n.toNat) (Slots.bytes s s.len.toNat) pos result pos' .unit ∧
       (result = true → pos'.toNat ≤ s.len.toNat) : Bool := do
   let p := pos
-  if s.len -% p < n then return false
+  if s.len.toUInt64 -% p < n then return false
   pos := p +% n
   true
 
 end
 
 section
-variable (N M : Nat) (hN : N < 2 ^ 64) (hM : M < 2 ^ 64)
+variable (N M : Nat) (hN : N < 2 ^ 32) (hM : M < 2 ^ 32)
 include hN hM
 mp prove parseBytes.spec := by
   intro s sl pos n out
@@ -114,7 +114,7 @@ mp prove writeBytes.spec := by
 end
 
 section
-variable (N : Nat) (hN : N < 2 ^ 64)
+variable (N : Nat) (hN : N < 2 ^ 32)
 include hN
 mp prove checkBytes.spec := by
   intro s sl pos n
@@ -151,7 +151,7 @@ end
 /-! ## Constants and runs of zeros of any length -/
 
 section
-variable (N K : Nat) (hN : N < 2 ^ 64) (hK : K < 2 ^ 64)
+variable (N K : Nat) (hN : N < 2 ^ 32) (hK : K < 2 ^ 32)
 include hN hK
 
 set_option mp.autoSpec false in
@@ -161,9 +161,9 @@ mp def parseConstArr (s : &[UInt8; N]) (pos : &mut UInt64) (c : &Arr UInt8 K)
     ensures Parsed (.const c.toList) (Slots.bytes s s.len.toNat) pos result pos' .unit ∧
       (result = true → pos'.toNat ≤ s.len.toNat) : Bool := do
   let p := pos
-  if s.len -% p < K then return false
-  for i in 0...<K do
-    if s[p +% i] != c[i] then return false
+  if s.len.toUInt64 -% p < K then return false
+  for i in (0 : UInt64)...<K do
+    if s[(p +% i).toUsize] != c[i.toUsize] then return false
   pos := p +% K
   true
 
@@ -173,8 +173,8 @@ mp def writeZeros (d : &mut [UInt8; N]) (pos : &mut UInt64)
     requires pos.toNat + K ≤ d.len.toNat
     ensures pos'.toNat = pos.toNat + K ∧ Written (.skip K) d d' pos pos' .unit : Unit := do
   let p := pos
-  for i in 0...<K do
-    d[p +% i] := 0
+  for i in (0 : UInt64)...<K do
+    d[(p +% i).toUsize] := 0
   pos := p +% K
 
 set_option mp.autoSpec false in
@@ -213,7 +213,7 @@ theorem toNat_add_ofNat {pos len : UInt64} {i K : Nat} (hi : i < K) (h : pos.toN
   rw [UInt64.toNat_add, UInt64.toNat_ofNat_of_lt' (show i < 2 ^ 64 by omega), Nat.mod_eq_of_lt (by omega)]
 
 section
-variable (N K : Nat) (hN : N < 2 ^ 64) (hK : K < 2 ^ 64)
+variable (N K : Nat) (hN : N < 2 ^ 32) (hK : K < 2 ^ 32)
 include hN hK
 mp prove parseConstArr.spec := by
   intro s sl pos c
@@ -224,7 +224,7 @@ mp prove parseConstArr.spec := by
   all_goals try dsimp only at *
   all_goals obtain ⟨hp, -, -⟩ := ‹_ ∧ _ ∧ _›
   all_goals have hsub := UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr hp)
-  all_goals simp only [UInt64.lt_iff_toNat_lt, hsub, UInt64.toNat_ofNat_of_lt' hK] at *
+  all_goals simp only [UInt64.lt_iff_toNat_lt, hsub, UInt64.toNat_ofNat_of_lt' (Nat.lt_trans hK (by decide))] at *
   case vc1 hlt =>
     refine ⟨?_, by simp⟩
     apply ParsedT.of_none
@@ -247,7 +247,7 @@ mp prove parseConstArr.spec := by
     have hall := inv.2 (by simpa using hret)
     simp only [List.length_range] at hall
     have hpk : (pos + UInt64.ofNat K).toNat = pos.toNat + K := by
-      rw [UInt64.toNat_add, UInt64.toNat_ofNat_of_lt' hK, Nat.mod_eq_of_lt (by have := sl.toNat_lt; omega)]
+      rw [UInt64.toNat_add, UInt64.toNat_ofNat_of_lt' (Nat.lt_trans hK (by decide)), Nat.mod_eq_of_lt (by have := sl.toNat_lt; omega)]
     refine ⟨ParsedT.of_some ?_ (by simp; omega), fun _ => by omega⟩
     simp only [Fmt.parseT, Vector.length_toList]
     rw [ite_eq_left ((window_eq_iff s c (by omega)).mpr hall), List.drop_drop, hpk, Nat.add_comm]
@@ -279,7 +279,7 @@ mp prove writeZeros.spec := by
   case vc2 hp _ st _ ih =>
     have hpk : (pos + UInt64.ofNat K).toNat = pos.toNat + K := by
       have := dl.toNat_lt
-      rw [UInt64.toNat_add, UInt64.toNat_ofNat_of_lt' hK, Nat.mod_eq_of_lt (by omega)]
+      rw [UInt64.toNat_add, UInt64.toNat_ofNat_of_lt' (Nat.lt_trans hK (by decide)), Nat.mod_eq_of_lt (by omega)]
     simp only [List.length_range] at ih
     exact ⟨hpk, by simp [Fmt.writeT, hpk], by simpa [Fmt.writeT] using ih⟩
   case vc3 hp pref cur suff hr _ st _ ih =>
@@ -291,11 +291,11 @@ mp prove writeConstArr.spec := by
   vcgen [writeConstArr]
   all_goals try dsimp only at *
   all_goals obtain ⟨hp, hsl, hf⟩ := ‹_ ∧ _ ∧ _›
-  case vc1 => exact ⟨⟨by simpa [UInt64.toNat_ofNat_of_lt' hK] using hp, by simp [UInt64.toNat_ofNat_of_lt' hK]⟩, hsl, hf⟩
+  case vc1 => exact ⟨⟨by simpa [UInt64.toNat_ofNat_of_lt' (Nat.lt_trans hK (by decide))] using hp, by simp [UInt64.toNat_ofNat_of_lt' (Nat.lt_trans hK (by decide))]⟩, hsl, hf⟩
   case vc2 _ st _ hw =>
     have hpk : (pos + UInt64.ofNat K).toNat = pos.toNat + K := by
-      rw [UInt64.toNat_add, UInt64.toNat_ofNat_of_lt' hK, Nat.mod_eq_of_lt (by have := dl.toNat_lt; omega)]
-    simp only [UInt64.toNat_ofNat_of_lt' hK, List.take_of_length_le (show c.toList.length ≤ K by simp)] at hw
+      rw [UInt64.toNat_add, UInt64.toNat_ofNat_of_lt' (Nat.lt_trans hK (by decide)), Nat.mod_eq_of_lt (by have := dl.toNat_lt; omega)]
+    simp only [UInt64.toNat_ofNat_of_lt' (Nat.lt_trans hK (by decide)), List.take_of_length_le (show c.toList.length ≤ K by simp)] at hw
     exact ⟨hpk, by simp [Fmt.writeT, hpk], by simpa [Fmt.writeT] using hw⟩
 end
 

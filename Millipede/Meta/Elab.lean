@@ -308,7 +308,7 @@ partial def unparen (stx : Syntax) : Syntax :=
 /-- Fail with a type mismatch at `stx` unless `t` is the expected type. -/
 def expect (stx : Syntax) (exp? : Option STy) (t : STy) : M Unit := do
   if let some e := exp? then
-    unless e == t || STy.sizeCompat e t do
+    unless e == t do
       throwErrorAt stx "type mismatch: expected {e}, but this has type {t}{qtyHint e t}"
 
 /-- A binder must not shadow a reference, because the write-back of a `&mut` reads it by name. -/
@@ -662,14 +662,20 @@ def u8STy : M STy := do
   return t
 
 /-- The atom of the numeral `v`, which is a byte where a `UInt8` is expected, a size where a
-`usize` is expected and a word otherwise, and must fit. -/
+`usize` is expected and a word otherwise, and must fit. A size must be below `2^32`. -/
 def numAtom (stx : Syntax) (v : Nat) (exp? : Option STy) : M (SAtom × STy) := do
   if let some t := exp? then
     if t.isU8 then
       unless v < 256 do throwErrorAt stx "literal {v} does not fit in UInt8"
       return (.lit t (toExpr (UInt8.ofNat v)), t)
     if t == .usize then
-      unless v < 2 ^ 64 do throwErrorAt stx "literal {v} does not fit in usize"
+      -- A larger size fits only on a 64-bit target, so it is converted with its obligation.
+      -- The seeded bug `size-lit-wide` admits every 64-bit literal as a size, which
+      -- Tests/Usize.lean catches.
+      unless v < (if ← doMutant "size-lit-wide" then 2 ^ 64 else 2 ^ 32) do
+        throwErrorAt stx "the size literal {v} is above 2^32 - 1, the largest \
+        size on every target; write `({v} : UInt64).toUsize`, whose obligation holds when \
+        `Word.max = 2^64 - 1`"
       return (.lit .usize (wordLit v), .usize)
   unless v < 2 ^ 64 do throwErrorAt stx "literal {v} does not fit in UInt64"
   expect stx exp? .u64
@@ -757,10 +763,13 @@ where
   | `($x:ident) =>
     match x.getId, viewLen? ctx x.getId with
     | .str v _, some _ => match (lookupLocal ctx v).map (·.ty) with
-      | some (STy.slice _ m) => match STy.natOf? m with
-        | some m => ok m true stx
+      | some (STy.slice _ m) =>
+        -- The length is a size, and the run-time bound is a word.
+        let w ← `(($stx).$(mkIdent `toUInt64):ident)
+        match STy.natOf? m with
+        | some m => ok m true w
         -- For a slice of a generic length, the length variable is the static cap.
-        | none => return some (m, true, stx)
+        | none => return some (m, true, w)
       | _ => return none
     | _, _ =>
       if (lookupLocal ctx x.getId).isSome then return none
@@ -779,12 +788,12 @@ where
   | `($a + $b) => do
     let (some (x, p, a'), some (y, q, b')) := (← go a, ← go b) | return none
     match STy.natOf? x, STy.natOf? y with
-    | some x, some y => ok (x + y) (p || q) (← `((($a' : UInt64) +% ($b' : UInt64))))
+    | some x, some y => ok (x + y) (p || q) (← `(($a' +% $b')))
     | _, _ => if p || q then return none else sym (← mkAppM ``HAdd.hAdd #[x, y]) stx
   | `($a * $b) => do
     let (some (x, p, a'), some (y, q, b')) := (← go a, ← go b) | return none
     match STy.natOf? x, STy.natOf? y with
-    | some x, some y => ok (x * y) (p || q) (← `((($a' : UInt64) *% ($b' : UInt64))))
+    | some x, some y => ok (x * y) (p || q) (← `(($a' *% $b')))
     | _, _ => if p || q then return none else sym (← mkAppM ``HMul.hMul #[x, y]) stx
   | `($a - $b) => do
     let (some (x, p, a'), some (y, q, b')) := (← go a, ← go b) | return none
@@ -793,7 +802,7 @@ where
       -- A dynamic difference is at most `x`, since it truncates; a static one is the `Nat`
       -- difference.
       ok (if p || q then x else x - y) (p || q)
-        (← `((if $b' ≤ $a' then ($a' : UInt64) -% ($b' : UInt64) else 0)))
+        (← `((if $b' ≤ $a' then $a' -% $b' else 0)))
     | _, _ => if p || q then return none else sym (← mkAppM ``HSub.hSub #[x, y]) stx
   | `($a / $b) => match b.raw.isNatLit? with
     | some k => if k == 0 then return none else do
@@ -1157,11 +1166,13 @@ partial def elabAtom (ctx : Ctx) (stx : Syntax) (exp? : Option STy) : M (Binds �
     if x.getId == `true || x.getId == `false then
       expect stx exp? .bool
       return (#[], .lit .bool (toExpr (x.getId == `true)), .bool)
-    -- A size variable of a generic definition, as a word.
+    -- A size variable of a generic definition, as a size where a size is expected and as a
+    -- word otherwise.
     if let some d := (← getLCtx).findFromUserName? x.getId then
       if (← instantiateMVars d.type) == Lean.mkConst ``Nat then
-        expect stx exp? .u64
-        return (#[], .lit .u64 (mkApp (Lean.mkConst ``UInt64.ofNat) d.toExpr), .u64)
+        let t : STy := if exp? == some .usize then .usize else .u64
+        expect stx exp? t
+        return (#[], .lit t (mkApp (Lean.mkConst ``UInt64.ofNat) d.toExpr), t)
     -- A Lean constant of a word type, which is a literal like a numeral.
     if (← resolveEntry x).isNone then
       if let some (a, t) ← constAtom? x then
@@ -1385,9 +1396,7 @@ partial def elabE (ctx : Ctx) (stx : Syntax) (exp? : Option STy) : M (AExp × ST
   | `(($e : $ty)) =>
     let t ← elabTy ty
     expect stx exp? t
-    -- An ascription turns a size into a word and a word into a size, with the same value.
-    let (a, t') ← elabE ctx e (some t)
-    return (a, if STy.sizeCompat t t' then t else t')
+    elabE ctx e (some t)
   | `($_:num) | `($_:char) | `(()) =>
     let (_, a, t) ← elabAtom ctx stx exp?
     return (.atom a, t)
@@ -1434,10 +1443,11 @@ partial def elabE (ctx : Ctx) (stx : Syntax) (exp? : Option STy) : M (AExp × ST
     expect stx exp? .bool
     return (wrap bs (.prim ⟨``Prim.not, [.bool], .bool⟩ (as.map (·.1))), .bool)
   | `(~~~$c) =>
-    let (bs, as) ← elabAtoms ctx [c] [some .u64]
+    let (bs, as) ← elabAtoms ctx [c] [none]
     if as.any (·.2 == .usize) then
       throwErrorAt stx "`~~~` is not an operation on usize, which has only the checked \
         `+ - * / %` and the comparisons: convert with `.toUInt64` for wrapping or bitwise arithmetic"
+    for (_, t) in as do expect c (some .u64) t
     expect stx exp? .u64
     return (wrap bs (.prim ⟨``Prim.bnot, [.u64], .u64⟩ (as.map (·.1))), .u64)
   | `(⟨$args,*⟩) =>
@@ -1521,6 +1531,10 @@ partial def elabEOther (ctx : Ctx) (stx : Syntax) (exp? : Option STy) : M (AExp 
         expect stx exp? pw.out
         -- The seeded bug `size-sub-swap` swaps the operands of `-`, which Tests/Usize.lean catches.
         let swap := swap != (op == "-" && (← doMutant "size-sub-swap"))
+        -- The seeded bug `size-mul-wide` checks a product of sizes against `2^64` instead of
+        -- `Word.max`, which Tests/Usize.lean catches.
+        let pw := if op == "*" && (← doMutant "size-mul-wide") then
+          { pw with con := ``Prim.mulNuw } else pw
         return (wrap bs (.prim pw (if swap then [b, a] else [a, b])), pw.out)
       if t.isQty || tb.isQty then
         let out ← ofExceptAt stx (qtyBinOp op t tb)
@@ -1640,7 +1654,16 @@ partial def elabOperands (ctx : Ctx) (l r : Syntax) (check : Syntax → STy → 
     else if t == .u64 && (op == "*" || op == "*%") && !isLit s then none else some t
   let same (t tb : STy) (s : Syntax) : M Unit := do
     unless t.isQty || tb.isQty do expect s (some t) tb
-  if isLit l && !isLit r then
+  -- A size variable of a generic definition takes the type of the other operand, as a numeral
+  -- does.
+  let sizeVar (s : Syntax) : M Bool := do
+    let s := unparen s
+    unless s.isIdent && (lookupLocal ctx s.getId).isNone do return false
+    let some d := (← getLCtx).findFromUserName? s.getId | return false
+    return (← instantiateMVars d.type) == Lean.mkConst ``Nat
+  let litL := isLit l || (← sizeVar l)
+  let litR := isLit r || (← sizeVar r)
+  if litL && !litR then
     let (bs₂, b, t) ← elabAtom ctx r none
     check r t
     let (bs₁, a, ta) ← elabAtom ctx l (other t l)
@@ -1649,8 +1672,6 @@ partial def elabOperands (ctx : Ctx) (l r : Syntax) (check : Syntax → STy → 
   check l t
   let (bs₂, b, tb) ← elabAtom ctx r (other t r)
   same t tb r
-  -- A size and a word together compute as words.
-  let t := if STy.sizeCompat t tb && t != tb then .u64 else t
   return (bs₁ ++ bs₂, a, b, t, tb)
 
 /-- The quantity forms, which are erased to `UInt64`. They are a count `U e` of a unit `U`, the
@@ -1745,11 +1766,13 @@ partial def elabIdent (ctx : Ctx) (stx : Syntax) (x : TSyntax `ident) (exp? : Op
     return ← elabCtorApp ctx stx adt c #[] exp?
   if let some r ← elabCtorConst ctx stx x #[] exp? then return r
   if (← resolveEntry x).isNone then
-    -- A size variable `n` of a generic definition, as the word `UInt64.ofNat n`.
+    -- A size variable `n` of a generic definition, as the literal `UInt64.ofNat n`, which is a
+    -- size where a size is expected and a word otherwise.
     if let some d := (← getLCtx).findFromUserName? n then
       if (← instantiateMVars d.type) == Lean.mkConst ``Nat then
-        expect stx exp? .u64
-        return (.atom (.lit .u64 (mkApp (Lean.mkConst ``UInt64.ofNat) d.toExpr)), .u64)
+        let t : STy := if exp? == some .usize then .usize else .u64
+        expect stx exp? t
+        return (.atom (.lit t (mkApp (Lean.mkConst ``UInt64.ofNat) d.toExpr)), t)
     if let some (a, t) ← constAtom? x then
       expect stx exp? t
       return (.atom a, t)
@@ -2635,11 +2658,15 @@ partial def elabFor (j : DoJ) (ctx : Ctx) (stx : Syntax)
     | _ => throwErrorAt range "a `for` loop in `mp def` runs over a range of words `lo...<hi` \
         (upper bound excluded) or `lo...=hi` (included)"
   let incl := incl && !(← doMutant "incl-off-by-one")
-  -- A range over sizes has a lower bound of type `usize`, such as `(0 : usize)`.
-  let (loStx, overW) ← match range[0] with
+  -- The counter is a size unless the lower bound is a word, such as `(0 : UInt64)` or a word
+  -- variable.
+  let (loStx, overW, wordLo) ← match range[0] with
     | `(($l:term : $ty)) => do
-      if (← elabTy ty) == .usize then pure (l.raw, true) else pure (range[0], false)
-    | l => pure (l, false)
+      match ← elabTy ty with
+      | .usize => pure (l.raw, true, false)
+      | .u64 => pure (l.raw, false, true)
+      | _ => pure (range[0], false, false)
+    | l => pure (l, false, false)
   let mut overW := overW
   let hiStx := range[2]
   checkShadow ctx iSrc iStx
@@ -2654,11 +2681,11 @@ partial def elabFor (j : DoJ) (ctx : Ctx) (stx : Syntax)
     match ← sizeBound ctx ⟨loStx⟩ with
     | some (l, false, _) =>
       match STy.natOf? l with
-      | some l => pure (some l, SAtom.lit .u64 (toExpr (UInt64.ofNat l)))
+      | some l => overW := !wordLo; pure (some l, SAtom.lit .u64 (toExpr (UInt64.ofNat l)))
       | none => throwErrorAt loStx "the lower bound of a loop is a word or a numeral, not a \
           size variable"
     | _ =>
-      let (la, lt) ← elabE ctx loStx (if overW then some .usize else none)
+      let (la, lt) ← elabE ctx loStx (if overW then some .usize else if wordLo then some .u64 else none)
       let t ← fresh
       -- A lower bound of type `usize` makes the loop one over sizes.
       if lt == .usize then overW := true else expect loStx (some .u64) lt
@@ -2704,6 +2731,11 @@ partial def elabFor (j : DoJ) (ctx : Ctx) (stx : Syntax)
       unless cap < 2 ^ 64 do
         throwErrorAt hiStx "an inclusive upper bound must be below 2^64 - 1 (the counter would \
           wrap around); this one may be {h}"
+      -- A counter that is a size stays below `2^32`, the largest size on every target.
+      if overW && cap > 2 ^ 32 then
+        throwErrorAt hiStx "the counter of this loop is a size and may reach {cap - 1}, above \
+          2^32 - 1, the largest size on every target; count with a word, as in \
+          `for i in (0 : UInt64)...<…`"
       pure (toExpr cap)
     | none => if incl then mkAppM ``HAdd.hAdd #[hc, toExpr (1 : Nat)] else pure hc
   let n : Expr ← match lo?, STy.natOf? cap with
@@ -2718,8 +2750,10 @@ partial def elabFor (j : DoJ) (ctx : Ctx) (stx : Syntax)
       ctx := { name := t, ty := .u64 } :: ctx
       pure (⟨(mkIdentFrom hiStx t).raw⟩ : Term)
     else pure hiE
+  -- The bound is a word, so a counter that is a size is compared as a word.
+  let iW ← if overW then `(($iI).$(mkIdent `toUInt64):ident) else pure iI
   let condBound : Option Syntax ← if hdyn || lo?.isNone then
-      some <$> (if incl then `($iI ≤ $hiE) else `($iI < $hiE))
+      some <$> (if incl then `($iW ≤ $hiE) else `($iW < $hiE))
     else pure none
   -- An `if c then break` as the first statement gives the condition `¬c`.
   let mut body := doSeqItems stx[5]
@@ -2787,7 +2821,7 @@ partial def elabFor (j : DoJ) (ctx : Ctx) (stx : Syntax)
     | none, some l => pure (l.name, l.srcName, l.ty, .var l.name .missing)
     | none, none => do let a ← fresh; pure (a, a, .unit, unitAtom)
   -- The counter is the user's `i` when `lo` is 0, and otherwise a fresh `k` with `let i := k + lo`.
-  -- Core's counter is a size, and the user's `i` is a word unless the loop is over sizes.
+  -- Core's counter is a size, and the user's `i` is a size unless the lower bound is a word.
   let zeroLo := lo? == some 0
   let ct : STy := if overW then .usize else .u64
   let i' ← bindName ctx iSrc
@@ -4217,7 +4251,9 @@ macro_rules
     `(tactic| set_option maxRecDepth 8192 in (
       all_goals (try (set_option linter.unusedSimpArgs false in
         simp_all [UInt64.toNat_ofNat', Nat.mod_eq_of_lt, $ls,*]))
-      all_goals (try omega)
+      -- `omega` gets the bounds on the largest size, which close the obligations of sizes on
+      -- every target, and `grind` instantiates them by their patterns.
+      all_goals (try (have := Millipede.Word.le_max; have := Millipede.Word.max_le; omega))
       all_goals (try grind [$gs,*])
       -- For the invariant's goal of a loop body that writes a carried slice view, an inner loop's
       -- final state is generalised, since each inner iteration keeps the invariant, and the
@@ -4313,6 +4349,10 @@ def mpAutoSyntax : Syntax :=
 threads the callees' contracts through the calls, which fails at once on a small function. -/
 def mpAutoCallsSyntax : Syntax :=
   Syntax.node .none `Millipede.Meta.mpAutoCallsTac #[Syntax.atom .none "mp_auto_calls"]
+
+/-- The tactic of the first automatic attempt at the obligations of the current `mp def`, which
+is repeated under `Word.max = 2^64 - 1` for the message when the attempt fails. -/
+initialize tac64Ref : IO.Ref (Option Syntax) ← IO.mkRef none
 
 /-- Whether the next `mp_auto` threads the callees' contracts through the calls, which
 `mp_auto_calls` sets for the `mp_auto` it runs. -/
@@ -4936,6 +4976,7 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
         mkLambdaFVars ys (mkAppN (mkConst ``Exp.safe_of_total) #[ω, Γ, expX, gcn expName, tp,
           env, w])
   let autoSafe := mp.autoSafe.get opts
+  tac64Ref.set none
   -- The verified analyser runs first, and `mp_safe` gets what it leaves. The analyser evaluates
   -- a closed term, so it does not run on a generic definition.
   let an ← if totalPrf?.isNone && autoSafe && gvs.isEmpty then
@@ -4950,6 +4991,7 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
       let preds ← (← contractPreds goalTy).mapM fun n =>
         `(Lean.Parser.Tactic.grindParam| $(mkCIdent n):ident)
       let tac ← safeCall body.callees.toArray mpExp (extraGrind := preds)
+      tac64Ref.set (some tac)
       -- The attempt has a budget of its own, so that a failing attempt gives up early.
       let budget := mp.autoSafe.maxHeartbeats.get opts * 1000
       let attempt (tac : Syntax) := (·.map an.convert) <$> (withCurrHeartbeats <|
@@ -5023,9 +5065,23 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
         s!"\n(if they depend on the state of a loop, give an invariant per loop, in source order: \
         `mp prove {short}.safe := by mp_auto invariants" ++
         String.join (loops.toList.map fun ns => s!" · fun _ _ {pat ns} => …") ++ "`)"
+      -- When an obligation left is about `Word.max`, the first attempt is repeated with the
+      -- assumption that sizes are 64-bit, and the message suggests that `requires`.
+      let hint64 ← if (left.splitOn "Word.max").length ≤ 1 then pure "" else
+        match ← tac64Ref.get with
+        | none => pure ""
+        | some tac => do
+          let budget := mp.autoSafe.maxHeartbeats.get opts * 1000
+          let g64 := mkForall `hW64 .default (← mkEq (mkConst ``Word.max)
+            (toExpr (2 ^ 64 - 1 : Nat))) mpGoal
+          match ← withCurrHeartbeats <| withTheReader Core.Context
+              (fun c => { c with maxHeartbeats := budget }) <| tryProveE g64 tac with
+          | .ok _ => pure s!"\nthe obligations hold when sizes are 64-bit: if `{short}` needs \
+              that, add `Word.max = 2^64 - 1` to its `requires`"
+          | .error _ => pure ""
       logInfoAt nameStx m!"the obligations of `{short}` were not discharged automatically; prove \
       them with `mp prove {short}.safe := …` (the goal is `{short}.SafeGoal`){left}\
-      {keyStackHint left}{budgetHint short left}{pairHint stx[9] left}{invHint}"
+      {keyStackHint left}{budgetHint short left}{pairHint stx[9] left}{invHint}{hint64}"
   -- A generic function is registered with its variables abstracted, and instantiated at a use.
   let info := info.abstractGen gvs
   modifyEnv (registry.addEntry · (.fn info))

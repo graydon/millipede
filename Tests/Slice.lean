@@ -29,19 +29,19 @@ set_option experimental.vcgen true
 /-- The bytes `0, 1, …, 15`. -/
 def iota16 : Arr UInt8 16 := Vector.ofFn fun i => UInt8.ofNat i.val
 
-mp def fillMid (a0 : Arr UInt8 16) (lo hi : UInt64) (v : UInt8)
+mp def fillMid (a0 : Arr UInt8 16) (lo hi : usize) (v : UInt8)
     requires lo ≤ hi ∧ hi ≤ 16 : Arr UInt8 16 := do
   let mut a := a0
   let _ := Slice.fill (&mut a[lo...<hi]) v
   a
 
-mp def revMid (a0 : Arr UInt8 16) (lo hi : UInt64)
+mp def revMid (a0 : Arr UInt8 16) (lo hi : usize)
     requires lo ≤ hi ∧ hi ≤ 16 : Arr UInt8 16 := do
   let mut a := a0
   let _ := Slice.reverse (&mut a[lo...<hi])
   a
 
-mp def copyMid (a0 b : Arr UInt8 16) (lo hi : UInt64)
+mp def copyMid (a0 b : Arr UInt8 16) (lo hi : usize)
     requires lo ≤ hi ∧ hi ≤ 16 : Arr UInt8 16 := do
   let mut a := a0
   let _ := Slice.copy (&mut a[lo...<hi]) (&b[0...<3])

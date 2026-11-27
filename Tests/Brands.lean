@@ -33,7 +33,7 @@ open Millipede Millipede.Lib Std.WP
 set_option experimental.vcgen true
 
 theorem h8W : 8 ≤ 64 * 1 := by decide
-theorem h8n : 8 < 2 ^ 64 := by decide
+theorem h8n : 8 < 2 ^ 32 := by decide
 
 /-! ## The brand: a key of one arena is not one of another -/
 

@@ -43,7 +43,7 @@ def LenParsed (k : Nat) (e : Endian) (m : Nat) (B : List UInt8) (pos : UInt64) (
     else ok = false
 
 section
-variable (N : Nat) (hN : N < 2 ^ 64)
+variable (N : Nat) (hN : N < 2 ^ 32)
 include hN
 
 set_option mp.autoSpec false in
@@ -54,11 +54,11 @@ mp def parseLen (s : &[UInt8; N]) (pos : &mut UInt64) (k : UInt64) (big : Bool) 
     ensures LenParsed k.toNat (endian big) max.toNat (Slots.bytes s s.len.toNat) pos result pos'
       fin' ∧ (result = true → pos'.toNat ≤ fin'.toNat ∧ fin'.toNat ≤ s.len.toNat) : Bool := do
   let p := pos
-  if s.len -% p < k then return false
+  if s.len.toUInt64 -% p < k then return false
   let n := getU (&s) p k big
   if n > max then return false
   let q := p +% k
-  if s.len -% q < n then return false
+  if s.len.toUInt64 -% q < n then return false
   pos := q
   fin := q +% n
   true
@@ -76,7 +76,7 @@ mp def writeLen (d : &mut [UInt8; N]) (start : UInt64) (k : UInt64) (big : Bool)
 end
 
 section
-variable (N : Nat) (hN : N < 2 ^ 64)
+variable (N : Nat) (hN : N < 2 ^ 32)
 include hN
 mp prove parseLen.spec := by
   intro s sl pos k big max fin

@@ -36,10 +36,10 @@ mp def parseNum (s : &[UInt8; 64]) : UInt64 := do
 
 /-- The index of the first space at or after `lo`, or the length if there is none. -/
 mp def tokEnd (s : &[UInt8; 64]) (lo : UInt64) : UInt64 := do
-  let mut e := s.len
+  let mut e := s.len.toUInt64
   for i in 0...<s.len do
-    if e != s.len then break
-    e := if i ≥ lo && 32 == s[i] then i else e
+    if e != s.len.toUInt64 then break
+    e := if i.toUInt64 ≥ lo && 32 == s[i] then i.toUInt64 else e
   e
 
 /-- The sum of the space-separated numbers of `a[0..len]`, read through sub-slices of the owned
@@ -49,8 +49,8 @@ mp def sumToks (a : Arr UInt8 64) (len : UInt64) requires len ≤ 64 : UInt64 :=
   let mut sum := 0
   for k in 0...<64 do
     if pos ≥ len then break
-    let e := tokEnd (&a[0...<len]) pos
-    let v := if pos ≤ e && e ≤ len then parseNum (&a[pos...<e]) else 0
+    let e := tokEnd (&a[0...<len.toUsize]) pos
+    let v := if pos ≤ e && e ≤ len then parseNum (&a[pos.toUsize...<e.toUsize]) else 0
     sum := sum +% v
     pos := e +% 1
   sum
@@ -152,16 +152,16 @@ mp def isort (s : &mut [UInt64; 8]) : Unit := do
     let mut j := i
     for k in 0...<8 do
       if j ≤ 0 then break
-      if j < s.len && s[j -% 1] > s[j] then
-        let _ := swapP (&mut (s[j -% 1], s[j]))
-        j := j -% 1
+      if j < s.len && s[j - 1] > s[j] then
+        let _ := swapP (&mut (s[j - 1], s[j]))
+        j := j - 1
       else j := 0
 
 /-- Reversal with the loop bound `s.len / 2`, a size expression whose static bound is `4` and
 whose run-time condition is `i < s.len / 2`. -/
 mp def rev (s : &mut [UInt64; 8]) : Unit := do
   for i in 0...<s.len / 2 do
-    swapP (&mut (s[i], s[(s.len : UInt64) -% 1 -% i]))
+    swapP (&mut (s[i], s[s.len - 1 - i]))
 
 /-- A size parameter as a loop bound. -/
 def half : Nat := 4
@@ -196,7 +196,7 @@ mp def cntStat (a : Arr UInt64 8) : UInt64 := do
   acc
 mp def cnts (n : UInt64) requires n ≤ 8 : UInt64 :=
   let a : Arr UInt64 8 := Vector.replicate 8 0
-  cntM1 (&a[0...<n]) *% 10000 +% cntMix (&a[0...<n]) *% 100 +% cntSub (&a[0...<n])
+  cntM1 (&a[0...<n.toUsize]) *% 10000 +% cntMix (&a[0...<n.toUsize]) *% 100 +% cntSub (&a[0...<n.toUsize])
 
 /-- The sum of the space-separated numbers of a byte slice, read through sub-slices of the slice.
 A sub-slice is the view's address plus `pos`, and nothing is copied. -/
@@ -204,22 +204,22 @@ mp def sumToksS (s : &[UInt8; 64]) : UInt64 := do
   let mut pos := 0
   let mut sum := 0
   for k in 0...<64 do
-    if pos ≥ s.len then break
+    if pos ≥ s.len.toUInt64 then break
     let e := tokEnd (&s) pos
-    let v := if pos ≤ e && e ≤ s.len then parseNum (&s[pos...<e]) else 0
+    let v := if pos ≤ e && e ≤ s.len.toUInt64 then parseNum (&s[pos.toUsize...<e.toUsize]) else 0
     sum := sum +% v
     pos := e +% 1
   sum
 
 mp def sumToks2 (a : Arr UInt8 64) (len : UInt64) requires len ≤ 64 : UInt64 :=
-  sumToksS (&a[0...<len])
+  sumToksS (&a[0...<len.toUsize])
 
 mp def sortRun (x : UInt64) (n : UInt64) requires n ≤ 8 : UInt64 := do
   let mut a : Arr UInt64 8 := Vector.replicate 8 0
   for i in 0...<8 do
-    a[i] := (x >>> (i *% 8)) % 16
-  let _ := isort (&mut a[0...<n])
-  let _ := rev (&mut a[0...<n])
+    a[i] := (x >>> (i.toUInt64 *% 8)) % 16
+  let _ := isort (&mut a[0...<n.toUsize])
+  let _ := rev (&mut a[0...<n.toUsize])
   let mut h := 0
   for i in 0...<8 do
     h := h *% 16 +% a[i]

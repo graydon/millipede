@@ -36,7 +36,7 @@ open Millipede
 
 /-- `scan` searches at most the bytes from `lo` to `hi`: a run takes at most the steps that the
 static cost charges the same term with its loop's count `hi - lo + 2`, for every cost model. -/
-theorem scan.costWithin (N : Nat) (hN : N < 2 ^ 64) (κ : CostModel) (ω : Oracle)
+theorem scan.costWithin (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : Oracle)
     (want : Bool) (k : Cls) (hi lo : UInt64) (rest : Env [Ty.u64, (⟨UInt8⟩ : Ty).view N]) (w : World)
     (h : lo.toNat ≤ hi.toNat) :
     ((scan.exp N hN).exec ω κ .copy (.cons want (.cons k (.cons hi (.cons lo rest)))) w).steps ≤
@@ -70,7 +70,7 @@ theorem scan.costWithin (N : Nat) (hN : N < 2 ^ 64) (κ : CostModel) (ω : Oracl
 /-- `scan` stops at its result: a run takes at most the steps that the static cost charges the same
 term with its loop's count `r - lo + 2`, where `r` is the first index from `lo` whose byte is in
 the class, or `hi`. -/
-theorem scan.costFirst (N : Nat) (hN : N < 2 ^ 64) (κ : CostModel) (ω : Oracle)
+theorem scan.costFirst (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : Oracle)
     (want : Bool) (k : Cls) (hi lo sl : UInt64) (s : Slots UInt8 N) (w : World)
     (h : lo.toNat ≤ hi.toNat ∧ hi.toNat ≤ sl.toNat) :
     ((scan.exp N hN).exec ω κ .copy
@@ -136,7 +136,7 @@ mp cost scan ≤ ((scan.exp N hN).withCount (result.1.toNat - lo.toNat + 2)).cos
 capacity of the slice. -/
 def scanAt (κ : CostModel) (m : Nat) : Nat := ((scan.exp 0 (by decide)).withCount m).cost κ .copy
 
-theorem scanAt_eq (N : Nat) (hN : N < 2 ^ 64) (κ : CostModel) (m : Nat) :
+theorem scanAt_eq (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (m : Nat) :
     ((scan.exp N hN).withCount m).cost κ .copy = scanAt κ m := (rfl)
 
 theorem scanAt_mono (κ : CostModel) {a b : Nat} (h : a ≤ b) : scanAt κ a ≤ scanAt κ b :=
@@ -147,7 +147,7 @@ abbrev scanOv (κ : CostModel) (m : Nat) : String → Option Nat := ovAt "Httpd.
 
 /-- The steps of a search from `lo` to `hi` are at most those of one whose loop runs
 `hi - lo + 2` times. -/
-theorem scan_steps_le (N : Nat) (hN : N < 2 ^ 64) (κ : CostModel) (ω : Oracle) (hb : Hb)
+theorem scan_steps_le (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : Oracle) (hb : Hb)
     (want : Bool) (k : Cls) (hi lo sl : UInt64) (s : Slots UInt8 N) (w : World) {m : Nat}
     (h : lo.toNat ≤ hi.toNat) (hm : hi.toNat - lo.toNat + 2 ≤ m) (hhb : hb = .copy) :
     ((scan.exp N hN).exec ω κ hb

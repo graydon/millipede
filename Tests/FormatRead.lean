@@ -42,7 +42,7 @@ example (q : KReq) (h : q.op.toNat = 4) :
 
 /-- Reading the key of a request in the buffer `s` at `pos` gives the key of the request that
 `Fmt.parse` decodes there. -/
-theorem KReq.read_key_eq {N : Nat} (hN : N < 2 ^ 64) (s : Slots UInt8 N) (sl pos : UInt64)
+theorem KReq.read_key_eq {N : Nat} (hN : N < 2 ^ 32) (s : Slots UInt8 N) (sl pos : UInt64)
     (out : LBytes 16) (hpre : pos.toNat ≤ sl.toNat ∧ sl.toNat ≤ N ∧ ∀ k < sl.toNat, s.isFull k = true)
     (q : KReq) (rest : List UInt8) (hq : q.op.toNat = 1 ∨ q.op.toNat = 2 ∨ q.op.toNat = 3)
     (hp : reqFmt.parse ((Slots.bytes s sl.toNat).drop pos.toNat) = some (q.toVal, rest)) :

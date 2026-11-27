@@ -87,8 +87,8 @@ mp def pSwapArg (x y : UInt64) : UInt64 := do
   let i := x % 8
   let j := (x +% 1) % 8
   let k := (j +% 1 +% y % 6) % 8
-  let _ := ppSwap (&mut (a[i], a[j]))
-  let _ := ppSwap (&mut (a[k], a[j]))
+  let _ := ppSwap (&mut (a[i.toUsize], a[j.toUsize]))
+  let _ := ppSwap (&mut (a[k.toUsize], a[j.toUsize]))
   hash8 a
 
 def swapR (l : List Nat) (i j : Nat) : List Nat :=
@@ -108,7 +108,7 @@ mp def pBumpArg (x y : UInt64) : UInt64 := do
   let mut a := mkArr x y
   let i := y % 8
   let j := (y +% 3) % 8
-  let r := ppBump (&mut (a[i], a[j])) x
+  let r := ppBump (&mut (a[i.toUsize], a[j.toUsize])) x
   hash8 a *% 3 +% r
 
 def refPBumpArg (a : List UInt64) : UInt64 :=
@@ -126,7 +126,7 @@ mp def pSumArg (x y : UInt64) : UInt64 :=
   let a := mkArr x y
   let i := x % 8
   let j := (x +% 5) % 8
-  let s := ppSum (&(a[i], a[j]))
+  let s := ppSum (&(a[i.toUsize], a[j.toUsize]))
   s +% hash8 a
 
 def refPSumArg (a : List UInt64) : UInt64 :=
@@ -141,8 +141,8 @@ mp def pBorrowFields (x y : UInt64) : UInt64 := do
   let mut a := mkArr x y
   let i := (x +% y) % 8
   let j := (x +% y +% 1) % 8
-  let _ := (let r := &mut (a[i], a[j]); ppSwap2 (&mut r.fst) (&mut r.snd))
-  a[i] := a[i] +% 1
+  let _ := (let r := &mut (a[i.toUsize], a[j.toUsize]); ppSwap2 (&mut r.fst) (&mut r.snd))
+  a[i.toUsize] := a[i.toUsize] +% 1
   hash8 a
 
 def refPBorrowFields (a : List UInt64) : UInt64 :=
@@ -158,7 +158,7 @@ mp def pBorrowShr (x y : UInt64) : UInt64 :=
   let a := mkArr y x
   let i := y % 8
   let j := (y +% 7) % 8
-  let s := (let r := &(a[i], a[j]); r.fst *% 9 +% r.snd)
+  let s := (let r := &(a[i.toUsize], a[j.toUsize]); r.fst *% 9 +% r.snd)
   s ^^^ hash8 a
 
 def refPBorrowShr (a : List UInt64) : UInt64 :=
@@ -185,9 +185,9 @@ mp def sBump (x : &mut UInt64) (c : &mut UInt64) (d : UInt64) : UInt64 := do
 mp def sCellArgs (x y : UInt64) : UInt64 := do
   let mut a := { count := x, cells := (Slots.empty 4 : Slots UInt64 4), tag := y : DArena }
   let k := y % 4
-  let _ := a.cells.put k (x +% y)
-  let r := sBump (&mut a.cells[k]) (&mut a.count) x
-  let v := a.cells.take k
+  let _ := a.cells.put k.toUsize (x +% y)
+  let r := sBump (&mut a.cells[k.toUsize]) (&mut a.count) x
+  let v := a.cells.take k.toUsize
   r +% v *% 7 +% a.count *% 3 +% a.tag
 
 def refSCellArgs (a : List UInt64) : UInt64 :=
@@ -209,12 +209,12 @@ mp def sTwoCells (x y : UInt64) : UInt64 := do
   let mut s := (Slots.empty 4 : Slots DCell 4)
   let i := x % 4
   let j := (i +% 1 +% y % 3) % 4
-  let _ := s.put i { v := x, n := y : DCell }
-  let _ := s.put j { v := y, n := x : DCell }
-  let r1 := sBump (&mut s[j].n) (&mut s[i].v) y
-  let r2 := sBump (&mut s[i].n) (&mut s[i].v) y
-  let a := s.take i
-  let b := s.take j
+  let _ := s.put i.toUsize { v := x, n := y : DCell }
+  let _ := s.put j.toUsize { v := y, n := x : DCell }
+  let r1 := sBump (&mut s[j.toUsize].n) (&mut s[i.toUsize].v) y
+  let r2 := sBump (&mut s[i.toUsize].n) (&mut s[i.toUsize].v) y
+  let a := s.take i.toUsize
+  let b := s.take j.toUsize
   r1 +% r2 +% a.v *% 3 +% a.n *% 5 +% b.v *% 7 +% b.n *% 11
 
 def refSTwoCells (a : List UInt64) : UInt64 :=

@@ -31,29 +31,29 @@ namespace Fmt
 
 /-- A bound on the steps of the generated parser of a description. -/
 def parseSteps : Fmt → Nat
-  | uint _ _ => 224
-  | bytes n => 40 + 12 * n
-  | const l => 40 + 26 * l.length
+  | uint _ _ => 256
+  | bytes n => 40 + 16 * n
+  | const l => 40 + 30 * l.length
   | skip _ => 32
   | unit => 0
   | pair a b => parseSteps a + parseSteps b + 16
-  | lbytes _ _ m => 240 + 12 * m
-  | array _ _ m f => 248 + m * (parseSteps f + 16)
-  | sized _ _ _ f => 256 + parseSteps f
+  | lbytes _ _ m => 272 + 16 * m
+  | array _ _ m f => 248 + m * (parseSteps f + 20)
+  | sized _ _ _ f => 272 + parseSteps f
   | union _ _ arms => 240 + parseSteps arms
   | arm _ f rest => 8 + max (parseSteps f) (parseSteps rest)
   | noArm => 8
 
 /-- A bound on the steps of the generated writer of a description. -/
 def writeSteps : Fmt → Nat
-  | uint _ _ => 208
-  | bytes n => 32 + 12 * n
-  | const l => 32 + 14 * l.length
-  | skip n => 24 + 10 * n
+  | uint _ _ => 240
+  | bytes n => 32 + 16 * n
+  | const l => 32 + 18 * l.length
+  | skip n => 24 + 14 * n
   | unit => 0
   | pair a b => writeSteps a + writeSteps b + 16
-  | lbytes _ _ m => 224 + 12 * m
-  | array _ _ m f => 224 + m * (writeSteps f + 16)
+  | lbytes _ _ m => 256 + 16 * m
+  | array _ _ m f => 224 + m * (writeSteps f + 20)
   | sized _ _ _ f => 240 + writeSteps f
   | union _ _ arms => 224 + writeSteps arms
   | arm _ f rest => 8 + max (writeSteps f) (writeSteps rest)
@@ -63,13 +63,13 @@ def writeSteps : Fmt → Nat
 def checkSteps : Fmt → Nat
   | uint _ _ => 32
   | bytes _ => 32
-  | const l => 40 + 26 * l.length
+  | const l => 40 + 30 * l.length
   | skip _ => 32
   | unit => 0
   | pair a b => checkSteps a + checkSteps b + 16
-  | lbytes _ _ _ => 232
+  | lbytes _ _ _ => 248
   | array _ _ m f => 240 + m * (checkSteps f + 16)
-  | sized _ _ _ f => 248 + checkSteps f
+  | sized _ _ _ f => 264 + checkSteps f
   | union _ _ arms => 248 + checkSteps arms
   | arm _ f rest => 8 + max (checkSteps f) (checkSteps rest)
   | noArm => 8

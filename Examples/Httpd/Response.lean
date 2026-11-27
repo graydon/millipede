@@ -29,7 +29,7 @@ mp policy httpdPol
 set_option experimental.vcgen true
 
 section
-variable (cap : Nat) (hcap : cap < 2 ^ 64) (M : Nat) (hM : M < 2 ^ 64)
+variable (cap : Nat) (hcap : cap < 2 ^ 32) (M : Nat) (hM : M < 2 ^ 32)
 include hcap hM
 
 /-- Append the text `a` when it fits. -/

@@ -41,19 +41,19 @@ mp def keyEq (a : &LBytes 16) (b : &LBytes 16) : Bool := do
   if a.len != b.len then return false
   let mut eq := true
   for i in 0...<16 do
-    if i < a.len && a.data[i] != b.data[i] then eq := false
+    if i.toUInt64 < a.len && a.data[i] != b.data[i] then eq := false
   eq
 
 /-- The index of the used entry with key `k`, or 4. -/
 mp def find (t : &Arr FormatKV.Entry 4) (k : &LBytes 16) : UInt64 := do
   for i in 0...<4 do
-    if t[i].used == 1 && keyEq (&t[i].key) (&k) then return i
+    if t[i].used == 1 && keyEq (&t[i].key) (&k) then return i.toUInt64
   return 4
 
 /-- The index of an unused entry, or 4. -/
 mp def freeSlot (t : &Arr FormatKV.Entry 4) : UInt64 := do
   for i in 0...<4 do
-    if t[i].used != 1 then return i
+    if t[i].used != 1 then return i.toUInt64
   return 4
 
 /-- Answer the request `q` from the store `tab` into `resp`. -/
@@ -65,22 +65,22 @@ mp def serve (tab : &mut Arr FormatKV.Entry 4) (q : &KReq) (resp : &mut KResp) :
   if op == 1 then
     if i < 4 then
       resp.status := 0
-      resp.val := tab[i].val
+      resp.val := tab[i.toUsize].val
     else
       resp.status := 2
       resp.code := 2
   else if op == 2 then
     let j := if i < 4 then i else freeSlot (&tab)
     if j < 4 then
-      tab[j] := { used := 1, key := q.key, val := q.val }
+      tab[j.toUsize] := { used := 1, key := q.key, val := q.val }
       resp.status := 1
     else
       resp.status := 2
       resp.code := 1
   else if i < 4 then
-    let mut e := tab[i]
+    let mut e := tab[i.toUsize]
     e.used := 0
-    tab[i] := e
+    tab[i.toUsize] := e
     resp.status := 1
   else
     resp.status := 2
@@ -114,7 +114,7 @@ deriving Data
 mp def fill (inb : &mut Sec .untrusted (Arr UInt8 256)) (inLen : &mut UInt64) (eof : &mut UInt64) :
     Unit := do
   let n := inLen
-  let k := srvRead 0 (&mut inb[n...<256])
+  let k := srvRead 0 (&mut inb[n.toUsize...<256])
   let stop := k == 0 || k > 256 - n
   let m := if stop then n else n + k
   inLen := m
@@ -128,13 +128,13 @@ mp def srvStep (r : &mut Srv) : Unit := do
     let _ := srvExit 0
   else
     let n := r.inLen
-    let m := handle (&r.inb[0...<n]) (&mut r.pos) (&mut r.req) (&mut r.tab) (&mut r.resp)
+    let m := handle (&r.inb[0...<n.toUsize]) (&mut r.pos) (&mut r.req) (&mut r.tab) (&mut r.resp)
       (&mut r.out[0...<64])
     if m == 0 then
       r.pos := n
       let _ := srvExit 1
     else
-      let _ := srvWrite 1 (&r.out[0...<m])
+      let _ := srvWrite 1 (&r.out[0...<m.toUsize])
 
 /-- An empty byte string. -/
 mp def LBytes.empty16 : LBytes 16 := { len := 0, data := Vector.replicate 16 0 }
@@ -192,7 +192,7 @@ mp def badStore (r : &mut Srv) : Unit := do
 /-- Writes the raw input out. -/
 mp def badEcho (r : &mut Srv) : Unit := do
   let n := r.inLen
-  let _ := srvWrite 1 (&r.inb[0...<n])
+  let _ := srvWrite 1 (&r.inb[0...<n.toUsize])
 
 /-- error: fields `inLen`, `pos`, `eof`, `tab`, `req`, `resp`, `out` of the parameter `r` have labels above their declared labels when the function returns; the first, `inLen`, has label Integ.untrusted and is declared Integ.trusted; the data comes from field `inb` of `r` -/
 #guard_msgs in
@@ -209,7 +209,7 @@ mp def badBranch (r : &mut Srv) : Unit := do
 mp def badGate (r : &mut Srv) : Unit := do
   if r.inb[0] == 1 then
     let n := r.inLen
-    let _ := handle (&r.inb[0...<n]) (&mut r.pos) (&mut r.req) (&mut r.tab) (&mut r.resp)
+    let _ := handle (&r.inb[0...<n.toUsize]) (&mut r.pos) (&mut r.req) (&mut r.tab) (&mut r.resp)
       (&mut r.out[0...<64])
 
 /-- error: the argument for parameter `inLen` of `fill` has label Integ.untrusted, above its declared label Integ.trusted; the data comes from field `inb` of `r` -/
@@ -231,13 +231,13 @@ mp def rawStep (r : &mut Srv) : Unit := do
     let _ := srvExit 0
   else
     let n := r.inLen
-    let m := handle (&r.inb[0...<n]) (&mut r.pos) (&mut r.req) (&mut r.tab) (&mut r.resp)
+    let m := handle (&r.inb[0...<n.toUsize]) (&mut r.pos) (&mut r.req) (&mut r.tab) (&mut r.resp)
       (&mut r.out[0...<64])
     if m == 0 then
       r.pos := n
       let _ := srvExit 1
     else
-      let _ := srvWrite 1 (&r.out[0...<m])
+      let _ := srvWrite 1 (&r.out[0...<m.toUsize])
 end
 
 end Millipede.Tests.FormatKVSec

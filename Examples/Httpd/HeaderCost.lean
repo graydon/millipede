@@ -21,19 +21,19 @@ namespace Httpd
 open Millipede
 
 /-- `decAt` costs its static cost whatever a search is charged. -/
-@[simp] theorem decAt_costOv (N : Nat) (hN : N < 2 ^ 64) (κ : CostModel) (c : Nat) (hb : Hb) :
+@[simp] theorem decAt_costOv (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (c : Nat) (hb : Hb) :
     (decAt.exp N hN).costOv κ (ovAt "Httpd.scan" c) hb = (decAt.exp N hN).cost κ hb :=
   Exp.costOv_ovAt_of_mentions _ _ _ _ _ (by simp [decAt.exp, Exp.mentions])
 
 /-- `hdrName` costs its static cost whatever a search is charged. -/
-@[simp] theorem hdrName_costOv (N : Nat) (hN : N < 2 ^ 64) (κ : CostModel) (c : Nat) (hb : Hb) :
+@[simp] theorem hdrName_costOv (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (c : Nat) (hb : Hb) :
     (hdrName.exp N hN).costOv κ (ovAt "Httpd.scan" c) hb = (hdrName.exp N hN).cost κ hb :=
   Exp.costOv_ovAt_of_mentions _ _ _ _ _ (by
     simp [hdrName.exp, eqAt.exp, Exp.mentions, siteBase, instName, foldBy.exp, lowerB.exp, tHost.exp, tCLen.exp, tConn.exp])
 
 set_option maxHeartbeats 1000000 in
 /-- `hdrCl` searches the value from `vp` to `hi` at most twice. -/
-theorem hdrCl.costLe (N : Nat) (hN : N < 2^64) (κ : CostModel) (ω : Oracle)
+theorem hdrCl.costLe (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : Oracle)
     (w : World) (s : Slots UInt8 N) (sl lo vp hi : UInt64) (hd : Hd)
     (h1 : vp.toNat ≤ hi.toNat) (h2 : hi.toNat ≤ sl.toNat) (h3 : sl.toNat ≤ N)
     (h4 : ∀ k, k < sl.toNat → s.isFull k = true) (hb : Hb) :
@@ -54,7 +54,7 @@ theorem hdrCl.costLe (N : Nat) (hN : N < 2^64) (κ : CostModel) (ω : Oracle)
 
 set_option maxHeartbeats 1000000 in
 /-- `hdrLineAt` searches its line at most six times. -/
-theorem hdrLineAt.costLe (N : Nat) (hN : N < 2^64) (κ : CostModel) (ω : Oracle)
+theorem hdrLineAt.costLe (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : Oracle)
     (w : World) (s : Slots UInt8 N) (sl lo hi : UInt64) (hd : Hd)
     (h1 : lo.toNat ≤ hi.toNat) (h2 : hi.toNat ≤ sl.toNat) (h3 : sl.toNat ≤ N)
     (h4 : ∀ k, k < sl.toNat → s.isFull k = true) (hb : Hb) :

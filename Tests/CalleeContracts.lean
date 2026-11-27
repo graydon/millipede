@@ -36,7 +36,7 @@ mp def stp (s : &mut St2) : Unit := do
   if r <= 64 then
     s.len := r
     let n := s.len
-    let _ := upper (&mut s.buf[0...<n])
+    let _ := upper (&mut s.buf[0...<n.toUsize])
     let _b := need (&s) n
     ()
 example : stp.SafeGoal := by
@@ -52,7 +52,7 @@ mp def stpAuto (s : &mut St2) : Unit := do
   if r <= 64 then
     s.len := r
     let n := s.len
-    let _ := upper (&mut s.buf[0...<n])
+    let _ := upper (&mut s.buf[0...<n.toUsize])
     let _b := need (&s) n
     ()
 

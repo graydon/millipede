@@ -56,7 +56,7 @@ mp_seeded "break-ignored" dBreakM in
 mp def dBreak (x y : UInt64) : UInt64 := do
   let mut s := 0
   let mut c := 0
-  for i in 0...<20 do
+  for i in (0 : UInt64)...<20 do
     s := s +% (x >>> i) % 7
     if s > y % 50 then break
     c := c +% 1
@@ -75,7 +75,7 @@ mp def dCont (x y : UInt64) : UInt64 := do
   let mut a := x
   let mut b := y
   let mut n := 0
-  for i in 0...<16 do
+  for i in (0 : UInt64)...<16 do
     if (x >>> i) % 3 == 0 then continue
     a := a *% 3 +% i
     if (y >>> i) % 2 == 1 then continue
@@ -94,8 +94,8 @@ def refDCont (l : List UInt64) : UInt64 :=
 mp_seeded "return-lost" dRetM in
 /-- A `return` from inside an inner loop, which stops both loops, and then a tail `return`. -/
 mp def dRet (x y : UInt64) : UInt64 := do
-  for i in 0...<8 do
-    for j in 0...<8 do
+  for i in (0 : UInt64)...<8 do
+    for j in (0 : UInt64)...<8 do
       if (x >>> (i *% 8 +% j)) % 16 == y % 16 then return i *% 8 +% j +% 1
   return 0
 
@@ -110,7 +110,7 @@ mp_seeded "return-falls-through" dRetMidM, "lo-ignored" dRetMidM2 in
 statements after the loop with a `return` that is not in a loop. -/
 mp def dRetMid (x y : UInt64) : UInt64 := do
   let mut s := x
-  for i in 2...=9 do
+  for i in (2 : UInt64)...=9 do
     s := s *% 5 +% i
     if s % 11 == y % 11 then return s +% i
   if s > y then return s -% y
@@ -155,14 +155,14 @@ def refDLoIncl (l : List UInt64) : UInt64 :=
 a static cap. -/
 mp def dSumFrom (s : &[UInt64; 8]) (lo : UInt64) : UInt64 := do
   let mut acc := 0
-  for i in lo...<s.len do
+  for i in lo.toUsize...<s.len do
     acc := acc *% 3 +% s[i]
   acc
 
 mp def dSlice (x y : UInt64) : UInt64 := do
   let a := mkArr x y
   let n := y % 9
-  dSumFrom (&a[0...<n]) (x % 5)
+  dSumFrom (&a[0...<n.toUsize]) (x % 5)
 
 def refDSlice (l : List UInt64) : UInt64 :=
   let (x, y) := toNat2 l
@@ -173,9 +173,9 @@ def refDSlice (l : List UInt64) : UInt64 :=
 the start of the body. -/
 mp def dNest (x y : UInt64) : UInt64 := do
   let mut t := 0
-  for i in 1...<6 do
+  for i in (1 : UInt64)...<6 do
     if (x >>> i) % 2 == 0 then continue
-    for j in 0...<10 do
+    for j in (0 : UInt64)...<10 do
       t := t *% 3 +% j
       if t % 13 == y % 13 then break
       t := t +% i
@@ -219,7 +219,7 @@ mp_seeded "jump-join-lost" dJumpJoinM in
 mp def dJumpJoin (x y : UInt64) : UInt64 := do
   let mut s := 0
   let mut t := 0
-  for i in 0...<12 do
+  for i in (0 : UInt64)...<12 do
     if (x >>> i) % 3 == 0 then s := s +% i else if (y >>> i) % 3 == 1 then t := t +% i else continue
     if (x >>> (i +% 1)) % 5 == 0 then break else if (y >>> i) % 2 == 0 then s := s *% 3 else t := t +% 1
     if s > y % 1000 +% 50 then return s *% 2 +% t else if t % 2 == 0 then t := t +% 3 else s := s +% 1
@@ -263,8 +263,8 @@ def W' (n : Nat) : Nat := n % 2 ^ 64
 /-- An inner loop left by a leading `break`, while the outer loop goes on. -/
 mp def dNestBrk (x y : UInt64) : UInt64 := do
   let mut t := y % 3
-  for i in 0...<5 do
-    for j in 0...<5 do
+  for i in (0 : UInt64)...<5 do
+    for j in (0 : UInt64)...<5 do
       if j == (x +% i) % 5 then break
       t := t +% 1
     t := t *% 2 +% i
@@ -314,7 +314,7 @@ be captured. -/
 mp def dShNest (x y : UInt64) : UInt64 := do
   let mut s := 1
   let mut t := 0
-  for i in 0...<6 do
+  for i in (0 : UInt64)...<6 do
     if (x >>> i) % 2 == 0 then
       let mut s := 50 +% i
       if (y >>> i) % 2 == 0 then
@@ -362,14 +362,14 @@ mp def dJoinPlaces (x y : UInt64) : UInt64 := do
     q.z := q.z +% y % 10
     v := 9
   else
-    a[(y % 4)] := a[(y % 4)] +% 100
+    a[(y % 4).toUsize] := a[(y % 4).toUsize] +% 100
     q.p.y := 0
   let r1 := q.p.x +% q.p.y
   let r2 := r1 +% q.z
   let r3 := r2 +% a[0] +% a[1] +% a[2] +% a[3]
   let r4 := r3 *% 2 +% v
   let r5 := r4 +% 1
-  r5 *% 10 +% a[(x % 4)] % 10
+  r5 *% 10 +% a[(x % 4).toUsize] % 10
 
 def refDJoinPlaces (l : List UInt64) : UInt64 :=
   let (x, y) := toNat2 l
@@ -383,12 +383,12 @@ def refDJoinPlaces (l : List UInt64) : UInt64 :=
 /-- `a[i].f := e` in a loop, in a statement `if`, then a second loop reading the fields. -/
 mp def dElemField (x y : UInt64) : UInt64 := do
   let mut a : Arr DRP 4 := #v[{ x := 1, y := 2 }, { x := 3, y := 4 }, { x := 5, y := 6 }, { x := 7, y := 8 }]
-  for i in 0...<4 do
-    a[i].x := a[i].x *% (x % 5) +% i
-    if (y >>> i) % 2 == 1 then a[i].y := 0
+  for i in (0 : UInt64)...<4 do
+    a[i.toUsize].x := a[i.toUsize].x *% (x % 5) +% i
+    if (y >>> i) % 2 == 1 then a[i.toUsize].y := 0
   let mut s := 0
-  for i in 0...<4 do
-    s := s *% 100 +% a[i].x *% 10 +% a[i].y
+  for i in (0 : UInt64)...<4 do
+    s := s *% 100 +% a[i.toUsize].x *% 10 +% a[i.toUsize].y
   s
 
 def refDElemField (l : List UInt64) : UInt64 :=
@@ -415,7 +415,7 @@ mp def dMatchJoin (x y : UInt64) : UInt64 := do
   let z := w *% t
   let q := z +% u
   let mut c := 0
-  for i in 0...<10 do
+  for i in (0 : UInt64)...<10 do
     if i % 3 == 0 then c := c +% 1 else c := c +% 10
     if c > q % 40 then break
   q *% 1000 +% c
@@ -440,7 +440,7 @@ mp def dMk (x : UInt64) : Result UInt64 UInt64 := if x % 3 == 0 then ok (x / 3) 
 mp def dMatchJump (x y : UInt64) : UInt64 := do
   let mut s := 0
   let mut e := 100
-  for i in 0...<12 do
+  for i in (0 : UInt64)...<12 do
     match dMk ((x >>> i) +% i) with
     | ok s =>
       if s % 5 == y % 5 then return s *% 1000 +% i
@@ -473,7 +473,7 @@ mp_seeded "neg-cond" dLeadM in
 /-- A leading `if c then break` that reads the accumulator, and a `continue`. -/
 mp def dLead (x y : UInt64) : UInt64 := do
   let mut acc := x % 13
-  for i in 0...<30 do
+  for i in (0 : UInt64)...<30 do
     if acc > 200 +% y % 50 then break
     if i % 4 == 3 then continue
     acc := acc *% 2 +% i
@@ -493,9 +493,9 @@ mp_seeded "inner-break-outer" dNestBrk2M in
 body. The inner `break` leaves only the inner loop. -/
 mp def dNestBrk2 (x y : UInt64) : UInt64 := do
   let mut t := y % 7
-  for i in 0...<6 do
+  for i in (0 : UInt64)...<6 do
     t := t +% i
-    for j in 0...<6 do
+    for j in (0 : UInt64)...<6 do
       t := t *% 2 +% j
       if (t +% x) % 7 == 0 then break
       t := t +% 1
@@ -520,7 +520,7 @@ declared last that the body assigns, and the loop's final value is assigned back
 mp def dAcc (x y : UInt64) : UInt64 := do
   let mut s := x % 100
   let c := y % 7
-  for i in 0...<9 do
+  for i in (0 : UInt64)...<9 do
     s := s *% 3 +% i +% c
   s *% 2 +% c
 

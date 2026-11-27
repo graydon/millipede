@@ -24,7 +24,7 @@ which means each key is freed exactly once. An index `Pool.Ix` is copyable, and 
 is checked and returns a `Result`.
 
 The arena is generic over the cell type `T`, the capacity `n` and the number `W` of bitmap words,
-under the hypotheses `n ≤ 64 * W` and `n < 2 ^ 64`, so its operations, obligations and contracts
+under the hypotheses `n ≤ 64 * W` and `n < 2 ^ 32`, so its operations, obligations and contracts
 are proved once for every `T`, `n` and `W`. The bitmap and counting lemmas and the invariant
 `PoolInv` are in `Millipede/Lib/Bitmap.lean`. `Pool8`, with 8 cells of `UInt64` and one bitmap
 word, and `Pool100`, with 100 cells of a struct and two bitmap words, are instances.
@@ -221,17 +221,17 @@ theorem frame_free (p p' : Pool T n W) (k : Key T n W) (hs : p'.slots = p.slots.
   exact ⟨hk', trivial⟩
 
 theorem lt_of_ltN {x : UInt64} (hn : n < 2 ^ 64) (h : x < UInt64.ofNat n) : x.toNat < n := by
-  simpa [UInt64.lt_iff_toNat_lt, UInt64.toNat_ofNat, Nat.mod_eq_of_lt hn] using h
+  simpa [UInt64.lt_iff_toNat_lt, UInt64.toNat_ofNat, Nat.mod_eq_of_lt (show n < 2 ^ 64 by omega)] using h
 
 theorem ofNat_toNat (hn : n < 2 ^ 64) : (UInt64.ofNat n).toNat = n := by
-  simp [Nat.mod_eq_of_lt hn]
+  simp [Nat.mod_eq_of_lt (show n < 2 ^ 64 by omega)]
 
 end Pool
 end
 
 section
 variable (T : Type) [Data T] [Inhabited T] [Data.Copy T] (n W : Nat) (hW : n ≤ 64 * W)
-  (hn : n < 2 ^ 64)
+  (hn : n < 2 ^ 32)
 include hW hn
 
 set_option mp.autoSpec false in
@@ -245,9 +245,9 @@ mp def Pool.findFree (p : &Pool T n W)
     ensures (result < n ∧ bmBit p.bits result = false) ∨
       (result = UInt64.ofNat n ∧ ∀ i < n, bmBit p.bits i = true) : UInt64 := do
   let mut acc := n
-  for j in 0...<n do
+  for j in (0 : UInt64)...<n do
     if acc != n then break
-    let w := p.bits[j >>> 6]
+    let w := p.bits[(j >>> 6).toUsize]
     acc := if ((w >>> j) &&& 1) == 0 then j else n
   acc
 
@@ -262,10 +262,10 @@ mp def Pool.alloc (p : &mut Pool T n W) (v : T) requires p.Inv
       | .error _ => p' = p ∧ p.live = n : Result Full (Pool.Key T n W) := do
   let i := Pool.findFree (&p)
   if i < n then
-    let wi := i >>> 6
+    let wi := (i >>> 6).toUsize
     let w := p.bits[wi]
     if ((w >>> i) &&& 1) == 0 then
-      let _ := p.slots.put i v
+      let _ := p.slots.put i.toUsize v
       p.bits[wi] := w ||| (1 <<< i)
       p.live := p.live + 1
       ok (Pool.Key.mint T n W i)
@@ -281,8 +281,8 @@ mp def Pool.alloc! (p : &mut Pool T n W) (v : T) requires p.Inv ∧ p.live < n
       p'.used = p.used + 1 ∧ (∀ k', p.Owns k' → p'.Owns k' ∧ p'.cell k' = p.cell k') ∧
       p'.slots = p.slots.setCell result.idx (some v) : Pool.Key T n W := do
   let i := Pool.findFree (&p)
-  let _ := p.slots.put i v
-  let wi := i >>> 6
+  let _ := p.slots.put i.toUsize v
+  let wi := (i >>> 6).toUsize
   let w := p.bits[wi]
   p.bits[wi] := w ||| (1 <<< i)
   p.live := p.live + 1
@@ -298,27 +298,29 @@ mp def Pool.free (p : &mut Pool T n W) (k : Pool.Key T n W) requires p.Inv ∧ p
       p'.slots = p.slots.setCell k.idx none : T := do
   let i := k.idx
   let _ := Pool.Key.burn T n W k
-  let v := p.slots.take i
-  let wi := i >>> 6
+  let v := p.slots.take i.toUsize
+  let wi := (i >>> 6).toUsize
   let w := p.bits[wi]
   p.bits[wi] := w &&& ~~~(1 <<< i)
   p.live := p.live - 1
   v
 
+set_option mp.autoSafe false in
 set_option mp.autoSpec false in
 /-- Read the cell of a key, with no run-time check. -/
 mp def Pool.get (p : &Pool T n W) (k : &Pool.Key T n W) requires p.Owns k
     ensures p.slots.cell k.idx = some result : T :=
   let i := k.idx
-  p.slots[i]
+  p.slots[i.toUsize]
 
+set_option mp.autoSafe false in
 set_option mp.autoSpec false in
 /-- Write the cell of a key, with no run-time check. The invariant and the live count are kept. -/
 mp def Pool.set (p : &mut Pool T n W) (k : &Pool.Key T n W) (v : T) requires p.Owns k
     ensures (p.Inv → p'.Inv) ∧ p'.slots = p.slots.setCell k.idx (some v) ∧
       p'.live = p.live : Unit := do
   let i := k.idx
-  p.slots[i] := v
+  p.slots[i.toUsize] := v
   ()
 
 /-- The copyable index of a key. -/
@@ -334,8 +336,8 @@ mp def Pool.getIx (p : &Pool T n W) (x : Pool.Ix T n W) requires p.Inv
       | .error _ => p.slots.cell x.idx = none : Result Unit T :=
   let i := x.idx
   if i < n then
-    let w := p.bits[i >>> 6]
-    if ((w >>> i) &&& 1) == 0 then err () else ok p.slots[i]
+    let w := p.bits[(i >>> 6).toUsize]
+    if ((w >>> i) &&& 1) == 0 then err () else ok p.slots[i.toUsize]
   else err ()
 
 /-- The live count. -/
@@ -354,17 +356,17 @@ mp prove Pool.new.spec := by mp_auto [PoolInv.empty, PoolInv.live_pos, PoolInv.l
 
 mp prove Pool.findFree.spec := by
   intro p; rw [Pool.findFree_eq T n W hW hn]
-  vcgen [findFreeLoop_spec n (UInt64.ofNat n) p.bits (Pool.ofNat_toNat hn)]
+  vcgen [findFreeLoop_spec n (UInt64.ofNat n) p.bits (Pool.ofNat_toNat (by omega))]
   case vc1 h => exact h
 
 mp prove Pool.alloc.spec := by
   intro p v
   vcgen [Pool.alloc]
   case vc1 h x _ hs hlt ht =>
-    have hx := Pool.lt_of_ltN hn hlt
+    have hx := Pool.lt_of_ltN (by omega) hlt
     have hb : bmBit p.bits x.toNat = false := (bm_test_iff _ _).mp ht
-    exact ⟨h.put x v hx hW hb hn, by simp [hx], hx, h.vacant_of_clear _ hx hb,
-      rfl, h.live_succ _ hx hb hn⟩
+    exact ⟨h.put x v hx hW hb (by omega), by simp [hx], hx, h.vacant_of_clear _ hx hb,
+      rfl, h.live_succ _ hx hb (by omega)⟩
   case vc2 h x _ hs hlt ht =>
     exfalso
     rcases hs with ⟨_, hb⟩ | ⟨rfl, _⟩
@@ -372,7 +374,7 @@ mp prove Pool.alloc.spec := by
     · simp at hlt
   case vc3 h x _ hs hlt =>
     rcases hs with ⟨h1, _⟩ | ⟨_, hall⟩
-    · exact absurd (by simpa [UInt64.lt_iff_toNat_lt, UInt64.toNat_ofNat, Nat.mod_eq_of_lt hn] using h1) hlt
+    · exact absurd (by simpa [UInt64.lt_iff_toNat_lt, UInt64.toNat_ofNat, Nat.mod_eq_of_lt (show n < 2 ^ 64 by omega)] using h1) hlt
     · exact ⟨h, by rw [h.live_eq, cnt_all n _ hall]⟩
 
 /-! ### Obligations, discharged from the invariant and `requires` -/
@@ -383,8 +385,8 @@ mp prove Pool.alloc.safe := by
     using Pool.findFree.Safe'
   all_goals rename_i hlt ht
   all_goals have hb := (bm_test_iff' _ _).mp ht
-  · exact h.vacant_of_clear _ (Pool.lt_of_ltN hn hlt) hb
-  · have := h.live_lt _ (Pool.lt_of_ltN hn hlt) hb; omega
+  · exact h.vacant_of_clear _ (Pool.lt_of_ltN (by omega) hlt) hb
+  · have := h.live_lt _ (Pool.lt_of_ltN (by omega) hlt) hb; omega
 
 /-- `alloc!` compiles to no check, because `live < n` and the invariant make the search
 succeed. -/
@@ -393,23 +395,35 @@ mp prove Pool.alloc!.safe := by
   mp_safe [Pool.alloc!.exp, Pool.findFree.req, Pool.findFree.exp_denote, shr6_toNat]
     using Pool.findFree.Safe'
   all_goals
-    have hf := findFreeLoop_found n (UInt64.ofNat n) p.bits (Pool.ofNat_toNat hn) (by rw [← h.1.live_eq]; exact h.2)
+    have hf := findFreeLoop_found n (UInt64.ofNat n) p.bits (Pool.ofNat_toNat (by omega)) (by rw [← h.1.live_eq]; exact h.2)
     rw [← Pool.findFree_run T n W hW hn] at hf
-  · exact h.1.vacant_of_clear _ hf.1 hf.2
-  all_goals omega
+    have := Word.le_max
+  all_goals first | exact h.1.vacant_of_clear _ hf.1 hf.2 | omega
 
 mp prove Pool.free.safe := by
   intro ω w p k h
   mp_safe [Pool.free.exp, shr6_toNat]
-  all_goals have := Slots.lt_of_isFull h.2
+  all_goals have := Slots.lt_of_isFull h.2; have := Word.le_max
   all_goals have := h.1.live_pos _ h.2
+  all_goals omega
+
+mp prove Pool.get.safe := by
+  intro ω w p k h
+  mp_safe [Pool.get.exp]
+  all_goals have := Slots.lt_of_isFull h; have := Word.le_max
+  all_goals omega
+
+mp prove Pool.set.safe := by
+  intro ω w p k v h
+  mp_safe [Pool.set.exp]
+  all_goals have := Slots.lt_of_isFull h; have := Word.le_max
   all_goals omega
 
 mp prove Pool.getIx.safe := by
   intro ω w p x h
   mp_safe [Pool.getIx.exp, shr6_toNat]
   rename_i hlt ht
-  exact h.full_of_set _ (Pool.lt_of_ltN hn hlt) (by simpa using mt (bm_test_iff' _ _).mpr ht)
+  exact h.full_of_set _ (Pool.lt_of_ltN (by omega) hlt) (by simpa using mt (bm_test_iff' _ _).mpr ht)
 
 /-! ### Contracts -/
 
@@ -417,13 +431,13 @@ mp prove Pool.alloc!.spec := by
   intro p v
   apply Triple.iff.mpr
   intro ⟨h, hl⟩
-  have hf := findFreeLoop_found n (UInt64.ofNat n) p.bits (Pool.ofNat_toNat hn) (by rw [← h.live_eq]; exact hl)
+  have hf := findFreeLoop_found n (UInt64.ofNat n) p.bits (Pool.ofNat_toNat (by omega)) (by rw [← h.live_eq]; exact hl)
   rw [← Pool.findFree_run T n W hW hn] at hf
   have ho : (p.slots.setCell (Pool.findFree T n W hW hn p).run.1.toNat (some v)).isFull
       (Pool.findFree T n W hW hn p).run.1.toNat = true := by simp [hf.1]
   have hfr := Pool.fresh p (Pool.alloc! T n W hW hn p v).run.2.1 (Pool.alloc! T n W hW hn p v).run.1 v
     (h.vacant_of_clear _ hf.1 hf.2) hf.1 rfl
-  exact ⟨h.put _ v hf.1 hW hf.2 hn, hfr.1, ho, hfr.2.2.1, h.live_succ _ hf.1 hf.2 hn,
+  exact ⟨h.put _ v hf.1 hW hf.2 (by omega), hfr.1, ho, hfr.2.2.1, h.live_succ _ hf.1 hf.2 (by omega),
     hfr.2.2.2, rfl⟩
 
 mp prove Pool.free.spec := by
@@ -467,20 +481,20 @@ mp prove Pool.getIx.spec := by
   vcgen [Pool.getIx]
   case vc1 h hlt ht =>
     have hb := (bm_test_iff _ _).mp ht
-    have := h.bit_iff _ (Pool.lt_of_ltN hn hlt)
+    have := h.bit_iff _ (Pool.lt_of_ltN (by omega) hlt)
     rw [hb] at this
     cases hc : p.slots.cell x.idx.toNat with
     | none => rfl
     | some a => simp [hc] at this
   case vc2 h hlt ht =>
-    have hf := h.full_of_set _ (Pool.lt_of_ltN hn hlt) (by simpa using mt (bm_test_iff _ _).mpr ht)
+    have hf := h.full_of_set _ (Pool.lt_of_ltN (by omega) hlt) (by simpa using mt (bm_test_iff _ _).mpr ht)
     simp only [Slots.isFull] at hf
     cases hc : p.slots.cell x.idx.toNat with
     | none => simp [hc] at hf
     | some a => rfl
   case vc3 hlt =>
     simp only [Slots.cell, vget]
-    rw [dite_eq_right_iff.mpr (fun h' => absurd h' (by simpa [UInt64.lt_iff_toNat_lt, UInt64.toNat_ofNat, Nat.mod_eq_of_lt hn] using hlt))]
+    rw [dite_eq_right_iff.mpr (fun h' => absurd h' (by simpa [UInt64.lt_iff_toNat_lt, UInt64.toNat_ofNat, Nat.mod_eq_of_lt (show n < 2 ^ 64 by omega)] using hlt))]
 
 /-! ### The pool as an allocator -/
 
@@ -526,7 +540,7 @@ end
 -- up to reducible unfolding.
 section
 variable {T : Type} [Data T] [Inhabited T] [Data.Copy T] {n W : Nat} {hW : n ≤ 64 * W}
-  {hn : n < 2 ^ 64}
+  {hn : n < 2 ^ 32}
 @[mp_auto] theorem Pool.impl_Owns (p : Pool T n W) (k : Pool.Key T n W) :
     (Pool.impl T n W hW hn).Owns p k = p.Owns k := rfl
 @[mp_auto] theorem Pool.impl_cell (p : Pool T n W) (k : Pool.Key T n W) :

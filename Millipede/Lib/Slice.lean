@@ -12,8 +12,8 @@ public import Std.WP
 When a loop body assigns the cells of a `&mut` slice parameter, the elaborator makes the loop
 carry the view and the compiler updates the cells in place, so nothing is copied. This module
 provides the common uses `Slice.fill s v`, `Slice.copy dst src` and `Slice.reverse s` on slices
-`&mut [T; n]`, each one definition for every element type `T` and bound `n < 2 ^ 64`. A caller
-writes `Slice.reverse (&mut b.bytes[0...<n])`, and the element type, the bound and `n < 2 ^ 64` are
+`&mut [T; n]`, each one definition for every element type `T` and bound `n < 2 ^ 32`. A caller
+writes `Slice.reverse (&mut b.bytes[0...<n])`, and the element type, the bound and `n < 2 ^ 32` are
 inferred at the call.
 
 Every loop is `for i in (0 : usize)...<s.len do …`, so `mp def` discharges the obligations, which are that
@@ -37,7 +37,7 @@ set_option experimental.vcgen true
 /-! ## The functions, for every element type and bound -/
 
 section
-variable (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat) (hn : n < 2 ^ 64)
+variable (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat) (hn : n < 2 ^ 32)
 include hn
 set_option mp.autoSpec false
 
@@ -290,7 +290,7 @@ end Slice
 /-! ## The contracts, proved once -/
 
 section
-variable (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat) (hn : n < 2 ^ 64)
+variable (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat) (hn : n < 2 ^ 32)
 include hn
 
 mp prove Slice.fill.spec := by
@@ -299,8 +299,8 @@ mp prove Slice.fill.spec := by
   · fun done _ st => Slice.FillInv s st.2.1 sl.toNat v done.length
   case vc1 => exact Slice.FillInv.init s _ v
   case vc2 _ _ _ ih k hk => exact Slice.FillInv.post (by simpa using ih) k hk
-  case vc3 _ _ _ hr _ _ _ ih hc => exact Slice.FillInv.yield hn hr ih hc
-  case vc4 _ _ _ hr _ _ _ ih hc => exact Slice.FillInv.brk hn hr ih hc
+  case vc3 _ _ _ hr _ _ _ ih hc => exact Slice.FillInv.yield (by omega) hr ih hc
+  case vc4 _ _ _ hr _ _ _ ih hc => exact Slice.FillInv.brk (by omega) hr ih hc
 
 mp prove Slice.copy.spec := by
   intro dst dl src sl
@@ -308,8 +308,8 @@ mp prove Slice.copy.spec := by
   · fun done _ st => Slice.CopyInv dst src st.2.1 dl.toNat sl.toNat done.length
   case vc1 => exact Slice.CopyInv.init dst src _ _
   case vc2 hp _ _ _ ih k hk => exact Slice.CopyInv.post (by simpa using ih) hp.2.2 k hk
-  case vc3 _ _ _ hr _ _ _ ih hc => exact Slice.CopyInv.yield hn hr ih hc
-  case vc4 _ _ _ hr _ _ _ ih hc => exact Slice.CopyInv.brk hn hr ih hc
+  case vc3 _ _ _ hr _ _ _ ih hc => exact Slice.CopyInv.yield (by omega) hr ih hc
+  case vc4 _ _ _ hr _ _ _ ih hc => exact Slice.CopyInv.brk (by omega) hr ih hc
 
 mp prove Slice.reverse.spec := by
   intro s sl
@@ -317,8 +317,8 @@ mp prove Slice.reverse.spec := by
   · fun done _ st => Slice.RevInv s st.2.1 sl.toNat done.length
   case vc1 => exact Slice.RevInv.init s _
   case vc2 hp _ _ _ ih k hk => exact Slice.RevInv.full (by simpa using ih) hp.1 hp.2 k hk
-  case vc3 _ _ _ hr _ _ _ ih hc => exact Slice.RevInv.yield hn ‹sl.toNat ≤ n ∧ _›.1 hr ih hc
-  case vc4 _ _ _ hr _ _ _ ih hc => exact Slice.RevInv.brk hn hr ih hc
+  case vc3 _ _ _ hr _ _ _ ih hc => exact Slice.RevInv.yield (by omega) ‹sl.toNat ≤ n ∧ _›.1 hr ih hc
+  case vc4 _ _ _ hr _ _ _ ih hc => exact Slice.RevInv.brk (by omega) hr ih hc
 
 end
 

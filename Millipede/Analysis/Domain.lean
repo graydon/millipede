@@ -38,6 +38,10 @@ open Millipede
 /-- The largest word. -/
 abbrev wmax : Nat := 2 ^ 64 - 1
 
+/-- The largest size on every target, below which the analyser certifies the obligations of the
+checked primitives on sizes, since `Word.max` is at least this. -/
+abbrev smax : Nat := 2 ^ 32 - 1
+
 /-! ## Intervals -/
 
 /-- A closed interval of naturals `[lo, hi]`, empty when `hi < lo`. -/

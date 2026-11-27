@@ -33,10 +33,10 @@ info: the obligations of `swap2` were not discharged automatically; prove them w
 hint: the pair borrow `(s.a[i], s.a[j])` takes two cells of one array, so its obligations include that the two indices differ; a goal `False` here usually means that they may be equal. State it in `requires` (as `i ≠ j`) or test it before the borrow
 -/
 #guard_msgs in
-mp def swap2 (s : &mut S) (i j : UInt64) requires i < 8 ∧ j < 8 : Unit :=
+mp def swap2 (s : &mut S) (i j : usize) requires i < 8 ∧ j < 8 : Unit :=
   sw (&mut (s.a[i], s.a[j]))
 
-mp def swap2' (s : &mut S) (i j : UInt64) requires i < 8 ∧ j < 8 ∧ i ≠ j : Unit :=
+mp def swap2' (s : &mut S) (i j : usize) requires i < 8 ∧ j < 8 ∧ i ≠ j : Unit :=
   sw (&mut (s.a[i], s.a[j]))
 example := @swap2'.safe
 

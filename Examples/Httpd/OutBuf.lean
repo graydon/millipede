@@ -99,7 +99,7 @@ theorem bytes_take_succ {M : Nat} (src : Slots UInt8 M) (sl d : Nat) (h : d < sl
   simp [Slots.bytes]
 
 section
-variable (cap : Nat) (hcap : cap < 2 ^ 64)
+variable (cap : Nat) (hcap : cap < 2 ^ 32)
 include hcap
 
 set_option mp.autoSpec false in
@@ -124,7 +124,7 @@ mp def OutBuf.push (o : &mut OutBuf cap) (b : UInt8) requires OutBuf.Inv o ∧ o
     ensures OutBuf.Inv o' ∧ o'.pos = o.pos ∧ o'.len = o.len + 1 ∧
       OutBuf.content o' = OutBuf.content o ++ [b] : Unit := do
   let n := o.len
-  o.bytes[n] := b
+  o.bytes[n.toUsize] := b
   o.len := n + 1
 
 mp prove OutBuf.push.spec := by
@@ -151,7 +151,7 @@ mp def OutBuf.flush (o : &mut OutBuf cap) (fd : UInt64) requires OutBuf.Inv o
       (result = true → o.pos < o'.pos) ∧ (result = false → o' = o) : Bool := do
   let p := o.pos
   let n := o.len
-  let k := obWrite fd (&o.bytes[p...<n])
+  let k := obWrite fd (&o.bytes[p.toUsize...<n.toUsize])
   if k == 0 || k > n - p then return false
   o.pos := p + k
   true
@@ -159,7 +159,7 @@ mp def OutBuf.flush (o : &mut OutBuf cap) (fd : UInt64) requires OutBuf.Inv o
 end
 
 section
-variable (cap : Nat) (hcap : cap < 2 ^ 64) (M : Nat) (hM : M < 2 ^ 64)
+variable (cap : Nat) (hcap : cap < 2 ^ 32) (M : Nat) (hM : M < 2 ^ 32)
 include hcap hM
 
 set_option mp.autoSpec false in
@@ -170,8 +170,8 @@ mp def OutBuf.append (o : &mut OutBuf cap) (src : &[UInt8; M])
       OutBuf.content o' = OutBuf.content o ++ Slots.bytes src src.len : Unit := do
   let n := o.len
   for i in 0...<src.len do
-    o.bytes[n +% i] := src[i]
-  o.len := n + src.len
+    o.bytes[(n +% i.toUInt64).toUsize] := src[i]
+  o.len := n + src.len.toUInt64
 
 mp prove OutBuf.append.spec := by
   intro o src sl
@@ -223,7 +223,7 @@ mp prove OutBuf.append.spec := by
 mp def OutBuf.put (o : &mut OutBuf cap) (src : &[UInt8; M]) requires OutBuf.Inv o
     ensures OutBuf.Inv o' ∧ o'.pos = o.pos ∧ (o.len + src.len ≤ cap →
       OutBuf.content o' = OutBuf.content o ++ Slots.bytes src src.len) : Unit := do
-  if src.len <= cap - o.len then OutBuf.append (&mut o) (&src)
+  if src.len.toUInt64 <= cap - o.len then OutBuf.append (&mut o) (&src)
 
 
 set_option mp.autoSpec false in
@@ -236,7 +236,7 @@ mp def OutBuf.putArr (o : &mut OutBuf cap) (a : &Arr UInt8 M) requires OutBuf.In
 mp prove OutBuf.putArr.spec := by
   intro o a
   vcgen [OutBuf.putArr]
-  all_goals simp only [UInt64.toNat_ofNat_of_lt' hM, Nat.zero_add, vview_isFull, UInt64.sub_zero] at *
+  all_goals simp only [UInt64.toNat_ofNat_of_lt' (Nat.lt_trans hM (by decide)), Nat.zero_add, vview_isFull, UInt64.sub_zero] at *
   · exact ⟨‹_›, by omega, fun k hk => by simp; omega⟩
   · rename_i r h
     refine ⟨h.1, h.2.1, fun hl => ?_⟩

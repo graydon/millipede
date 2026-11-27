@@ -222,7 +222,7 @@ bound, replaced by `done.length`. -/
 mp def putEach (a : Arr UInt8 4) ensures events = byteWrites ω history a 4 ∧ exited = false
     : Unit := do
   for i in 0...<4 do
-    let _w := sysWriteS 1 (&a[i...<i+%1])
+    let _w := sysWriteS 1 (&a[i...<i+1])
   ()
 
 example := @putEach.spec
@@ -232,7 +232,7 @@ set_option mp.autoSpec false in
 mp def putEach2 (a : Arr UInt8 4) ensures events = byteWrites ω history a 4 ∧ exited = false
     : Unit := do
   for i in 0...<4 do
-    let _w := sysWriteS 1 (&a[i...<i+%1])
+    let _w := sysWriteS 1 (&a[i...<i+1])
   ()
 
 mp prove putEach2.spec := by
@@ -244,7 +244,7 @@ set_option mp.autoSpec false in
 mp def putEach' (a : Arr UInt8 4) ensures events = byteWrites ω history a 4 ∧ exited = false
     : Unit := do
   for i in 0...<4 do
-    let _w := sysWriteS 1 (&a[i...<i+%1])
+    let _w := sysWriteS 1 (&a[i...<i+1])
   ()
 
 /-- error: mp_auto: a goal is left:

@@ -46,7 +46,7 @@ def InBuf.content {cap : Nat} (b : InBuf cap) : List UInt8 := b.bytes.toList.tak
 @[mp_auto] def InBuf.Inv {cap : Nat} (b : InBuf cap) : Prop := b.len.toNat ≤ cap
 
 section
-variable (cap : Nat) (hcap : cap < 2 ^ 64)
+variable (cap : Nat) (hcap : cap < 2 ^ 32)
 include hcap
 
 /-- An empty buffer. -/
@@ -59,7 +59,7 @@ mp def InBuf.fill (b : &mut InBuf cap)
     requires b.Inv
     ensures InBuf.Inv b' ∧ b.len ≤ b'.len : Unit := do
   let n := b.len
-  let k := ibRead 0 (&mut b.bytes[n...<cap])
+  let k := ibRead 0 (&mut b.bytes[n.toUsize...<cap])
   if k == 0 || k > cap - n then
     b.eof := true
   else
@@ -71,9 +71,9 @@ mp def InBuf.consume (b : &mut InBuf cap) (n : UInt64)
     requires b.Inv ∧ n ≤ b.len
     ensures InBuf.Inv b' ∧ b'.len = b.len - n ∧ b'.eof = b.eof : Unit := do
   let rem := b.len - n
-  for i in 0...<cap do
+  for i in (0 : UInt64)...<cap do
     if i >= rem then break
-    b.bytes[i] := b.bytes[n +% i]
+    b.bytes[i.toUsize] := b.bytes[(n +% i).toUsize]
   b.len := rem
 
 mp prove InBuf.consume.spec := by
@@ -84,18 +84,19 @@ mp prove InBuf.consume.spec := by
 end
 
 section
-variable (N : Nat) (hN : N < 2 ^ 64)
+variable (N : Nat) (hN : N < 2 ^ 32)
 include hN
 
 set_option mp.autoSpec false in
 /-- The index of the first CR LF CR LF in the slice, or its length. -/
 mp def findEnd (s : &[UInt8; N])
     ensures result ≤ s.len ∧ (result < s.len → result + 4 ≤ s.len) : UInt64 := do
-  for i in 0...<s.len do
-    if (s.len : UInt64) -% i > 3 then
-      if s[i] == '\r' && s[i +% 1] == '\n' && s[i +% 2] == '\r' && s[i +% 3] == '\n' then
+  for i in (0 : UInt64)...<s.len do
+    if s.len.toUInt64 -% i > 3 then
+      if s[i.toUsize] == '\r' && s[(i +% 1).toUsize] == '\n' && s[(i +% 2).toUsize] == '\r' &&
+          s[(i +% 3).toUsize] == '\n' then
         return i
-  return s.len
+  return s.len.toUInt64
 
 mp prove findEnd.spec := by
   intro s sl

@@ -71,7 +71,7 @@ inductive Res where
 deriving Data
 
 section
-variable (N : Nat) (hN : N < 2 ^ 64)
+variable (N : Nat) (hN : N < 2 ^ 32)
 include hN
 
 /-- The resource that the path of the target in `[tlo, thi)` names. -/

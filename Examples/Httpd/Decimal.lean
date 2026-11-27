@@ -44,7 +44,7 @@ mp prove decLen.spec := by
   · fun done _ (c, _, _) => c ≤ done.length
 
 section
-variable (cap : Nat) (hcap : cap < 2 ^ 64)
+variable (cap : Nat) (hcap : cap < 2 ^ 32)
 include hcap
 
 set_option mp.autoSpec false in
@@ -58,11 +58,11 @@ mp def OutBuf.putDec (o : &mut OutBuf cap) (v : UInt64)
   for i in 0...<20 do
     d[i] := (x % 10).toUInt8 +% '0'
     x := x / 10
-    c := i +% 1
+    c := i.toUInt64 +% 1
     if x == 0 then break
   let m := if c > 20 then 20 else c
-  let _ := Slice.reverse (&mut d[0...<m])
-  OutBuf.put (&mut o) (&d[0...<m])
+  let _ := Slice.reverse (&mut d[0...<m.toUsize])
+  OutBuf.put (&mut o) (&d[0...<m.toUsize])
 
 mp prove OutBuf.putDec.spec := by
   intro o v

@@ -296,14 +296,14 @@ example : (isReadM .post).run = true := rfl
 
 /-- A loop over `lo...<hi` and a slice `a[lo...<hi]`, whose contract states membership in a
 range. -/
-mp def sumMid (a : Arr UInt8 4) (lo hi : UInt64) requires lo ≤ hi ∧ hi ≤ 4 : UInt64 :=
+mp def sumMid (a : Arr UInt8 4) (lo hi : usize) requires lo ≤ hi ∧ hi ≤ 4 : UInt64 :=
   sumS (&a[lo...<hi])
 
 example := @sumMid.safe
 example : (sumMid #v[1, 2, 3, 4] 1 3).run.1 = 5 := rfl
 
 /-- Sub-slices of a slice parameter in the three forms the meaning of a function names. -/
-mp def sumParts (s : &[UInt8; 4]) (i : UInt64) requires 1 ≤ i ∧ i ≤ s.len : UInt64 :=
+mp def sumParts (s : &[UInt8; 4]) (i : usize) requires 1 ≤ i ∧ i ≤ s.len : UInt64 :=
   sumS (&s[0...<i]) +% sumS (&s[1...<i]) +% sumS (&s[0...<s.len])
 
 -- `s[0...<i]` is the view of the first `i` cells with the length `i`, `s[1...<i]` the view from 1
@@ -327,7 +327,7 @@ example : (sumParts (vview #v[1, 2, 3, 4] 0 4) 4 2).run.1 = (1 + 2) + 2 + 10 := 
 
 mp def countIn (n : UInt64) : UInt64 := do
   let mut c := 0
-  for i in 2...<12 do
+  for i in (2 : UInt64)...<12 do
     if i ≤ n then c := c +% 1
   c
 
@@ -356,7 +356,7 @@ example (j : UInt64) (h : j ∈ (3 : UInt64)...<10) : 3 ≤ j := by simp at h; e
 set_option mp.selftest.doMutant "rco-incl" in
 mp def countInM (n : UInt64) : UInt64 := do
   let mut c := 0
-  for i in 2...<12 do
+  for i in (2 : UInt64)...<12 do
     if i ≤ n then c := c +% 1
   c
 example : (countInM 12).run = 11 := rfl

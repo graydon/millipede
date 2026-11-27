@@ -120,12 +120,19 @@ mp def roundTrip (p : &mut Pool8) (v : UInt64) requires p.Inv
 example : ∀ ω w (p : Pool8) (v : UInt64), p.Inv → roundTrip.exp.safe ω (.cons v (.cons p .nil)) w :=
   roundTrip.safe
 
+set_option mp.autoSafe false in
 /-- Takes a reference to the key's cell with no run-time check. `p.Owns k` is the obligation of
-`p.slots[i]`, which `mp def` discharges from `requires`. -/
+`p.slots[i]`, which `mp prove` discharges from `requires`. -/
 mp def bumpAt (p : &mut Pool8) (k : &Pool8.Key) requires p.Owns k : Unit := do
-  let i := k.idx
+  let i := k.idx.toUsize
   let _ := (do let r := &mut p.slots[i]; r := r +% 1; ())
   ()
+
+mp prove bumpAt.safe := by
+  intro ω w p k h
+  have := Slots.lt_of_isFull h
+  have := Word.le_max
+  mp_safe
 
 example (ω : Oracle) (w : World) (p : Pool8) (k : Pool8.Key) (h : p.Owns k) :
     bumpAt.exp.safe ω (.cons k (.cons p .nil)) w := bumpAt.safe ω w p k h

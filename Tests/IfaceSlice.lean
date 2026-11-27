@@ -58,11 +58,11 @@ example : ∀ (n : Nat) (A : Weigh n) (s : Slots UInt8 n) (l : UInt64),
   @Weigh.weigh.post
 
 section
-variable (n : Nat) (hn : n < 2 ^ 64)
+variable (n : Nat) (hn : n < 2 ^ 32)
 
 /-- The length of a slice. -/
 mp def lenW (s : &[UInt8; n]) ensures result = (Slots.bytes s s.len).length.toUInt64 : UInt64 :=
-  s.len
+  s.len.toUInt64
 
 /-- The first byte of a slice, or 0. -/
 mp def firstW (s : &[UInt8; n]) ensures result = ((Slots.bytes s s.len).headD 0).toUInt64 :
@@ -166,7 +166,7 @@ def tallyF (t : Tally) (l : List UInt8) : Tally :=
 
 mp def tallyStep (t : Tally) (x : &[UInt8; 16]) ensures result = tallyF t (Slots.bytes x x.len) :
     Tally :=
-  { parts := t.parts +% 1, bytes := t.bytes +% x.len }
+  { parts := t.parts +% 1, bytes := t.bytes +% x.len.toUInt64 }
 
 mp prove tallyStep.spec := by
   intro t x xl; vcgen [tallyStep]; simp_all [tallyF, Slots.bytes]

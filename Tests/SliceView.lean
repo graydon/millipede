@@ -47,14 +47,14 @@ theorem methodOf_len (B : List UInt8) (h : B.length ≠ 3 ∧ B.length ≠ 4) : 
 attribute [local mp_auto] List.take_of_length_le
 
 section
-variable (N : Nat) (hN : N < 2 ^ 64)
+variable (N : Nat) (hN : N < 2 ^ 32)
 include hN
 
 /-- The position of the first space at or after `pos`. -/
 mp def findSpFrom (s : &[UInt8; N]) (pos : UInt64) requires pos ≤ s.len
     ensures pos ≤ result ∧ result ≤ s.len ∧
       firstFrom (Slots.bytes s s.len) pos (fun c => inCls (.byte 32) c == true) = result : UInt64 :=
-  pos + scan (&s[pos...<s.len]) 0 (s.len - pos) (.byte ' ') true
+  pos + scan (&s[pos.toUsize...<s.len]) 0 (s.len.toUInt64 - pos) (.byte ' ') true
 
 /-! ## The request-line parser on sub-slices -/
 
@@ -62,23 +62,23 @@ set_option mp.autoSpec false in
 /-- The method `m`. -/
 mp def methodV (m : &[UInt8; N])
     ensures result = methodOf (Slots.bytes m m.len) : Method := do
-  if m.len == tGETLen && eqAt (&m) 0 (&tGET) false then return .get
-  if m.len == tHEADLen && eqAt (&m) 0 (&tHEAD) false then return .head
-  if m.len == tPOSTLen && eqAt (&m) 0 (&tPOST) false then return .post
+  if m.len.toUInt64 == tGETLen && eqAt (&m) 0 (&tGET) false then return .get
+  if m.len.toUInt64 == tHEADLen && eqAt (&m) 0 (&tHEAD) false then return .head
+  if m.len.toUInt64 == tPOSTLen && eqAt (&m) 0 (&tPOST) false then return .post
   .other
 
 set_option mp.autoSpec false in
 /-- Whether `m` is a method: a non-empty token. -/
 mp def methodOkV (m : &[UInt8; N])
     ensures result = (decide (Slots.bytes m m.len ≠ []) && (Slots.bytes m m.len).all tchar) : Bool :=
-  m.len != 0 && scan (&m) 0 m.len .tchar false == m.len
+  m.len != 0 && scan (&m) 0 m.len.toUInt64 .tchar false == m.len.toUInt64
 
 set_option mp.autoSpec false in
 /-- Whether `t` is a target: a slash and visible characters. -/
 mp def targetOkV (t : &[UInt8; N])
     ensures result = (decide ((Slots.bytes t t.len).head? = some 47) &&
       (Slots.bytes t t.len).all vchar) : Bool :=
-  t.len != 0 && t[0] == '/' && scan (&t) 0 t.len .vchar false == t.len
+  t.len != 0 && t[0] == '/' && scan (&t) 0 t.len.toUInt64 .vchar false == t.len.toUInt64
 
 set_option mp.autoSpec false in
 /-- The version code of `v`, as `vcode`. -/
@@ -103,13 +103,13 @@ mp def parseReqLineV (s : &[UInt8; N]) (le : UInt64)
   if i >= le then return RL.err 400
   let j := scan (&s) (i + 1) le (.byte ' ') true
   if j >= le then return RL.err 400
-  if !methodOkV (&s[0...<i]) then return RL.err 400
-  if !targetOkV (&s[i + 1...<j]) then return RL.err 400
-  let v := versionV (&s[j + 1...<le])
+  if !methodOkV (&s[0...<i.toUsize]) then return RL.err 400
+  if !targetOkV (&s[(i + 1).toUsize...<j.toUsize]) then return RL.err 400
+  let v := versionV (&s[(j + 1).toUsize...<le.toUsize])
   if v == 0 then return RL.err 400
   if j - i - 1 > maxTargetW then return RL.err 414
   if v == 3 then return RL.err 505
-  let m := methodV (&s[0...<i])
+  let m := methodV (&s[0...<i.toUsize])
   if m == .other then return RL.err 501
   { status := 0, meth := m, tlo := i + 1, thi := j, minor := v - 1 }
 

@@ -38,7 +38,7 @@ mp extern noreturn "exit" tallyExit (code : UInt64) : UInt64
 structure TallyRoot (A : Alloc UInt64) where
   arena : A.S
   keys : Slots A.K 8
-  n : UInt64
+  n : usize
   total : UInt64
 deriving Data
 

@@ -137,7 +137,7 @@ def refCmps (a : List UInt64) : UInt64 :=
 
 mp def popcount (x : UInt64) : UInt64 := do
   let mut acc : UInt64 := 0
-  for i in 0...<64 do
+  for i in (0 : UInt64)...<64 do
     acc := acc +% ((x >>> i) &&& 1)
   acc
 
@@ -149,7 +149,7 @@ def refPopcount (a : List UInt64) : UInt64 :=
 
 mp def collatz (x : UInt64) : UInt64 := do
   let mut acc : UInt64 := x
-  for i in 0...<200 do
+  for i in (0 : UInt64)...<200 do
     if acc == 1 then break
     acc := (if acc &&& 1 == 0 then acc >>> 1 else 3 *% acc +% 1)
   acc
@@ -162,7 +162,7 @@ def refCollatz (a : List UInt64) : UInt64 :=
 
 mp def lcg (x : UInt64) : UInt64 := do
   let mut acc : UInt64 := x
-  for i in 0...<20 do
+  for i in (0 : UInt64)...<20 do
     acc := acc *% 6364136223846793005 +% 1442695040888963407 +% i
   acc
 
@@ -175,7 +175,7 @@ def refLcg (a : List UInt64) : UInt64 :=
 
 mp def sumTo (x : UInt64) : UInt64 := do
   let mut acc : UInt64 := 0
-  for i in 0...<100 do
+  for i in (0 : UInt64)...<100 do
     if i ≥ x then break
     acc := acc +% i
   acc
@@ -260,7 +260,7 @@ mp def stepMix (acc i : UInt64) : UInt64 :=
 /-- A loop whose body is a call to a function without a loop. -/
 mp def mixLoop (x : UInt64) : UInt64 := do
   let mut acc : UInt64 := x
-  for i in 0...<8 do
+  for i in (0 : UInt64)...<8 do
     acc := stepMix acc i
   acc
 
@@ -275,13 +275,13 @@ def refMixLoop (a : List UInt64) : UInt64 :=
 /-- The inner loop of `nest`, which is a call containing a loop. -/
 mp def inner (acc j : UInt64) : UInt64 := do
   let mut a : UInt64 := acc
-  for k in 0...<4 do
+  for k in (0 : UInt64)...<4 do
     a := (a +% j) *% 3 +% k
   a
 
 mp def nest (x : UInt64) : UInt64 := do
   let mut acc : UInt64 := x
-  for i in 0...<6 do
+  for i in (0 : UInt64)...<6 do
     acc := inner acc i
   acc
 
@@ -388,7 +388,7 @@ def refHpCall (a : List UInt64) : UInt64 :=
 compiled code tests by branches on the comparisons (`Compile.Options.branches`). -/
 mp def rangeSum (x y : UInt64) : UInt64 := do
   let mut acc : UInt64 := 0
-  for i in 0...<64 do
+  for i in (0 : UInt64)...<64 do
     if i >= (y &&& 63) then break
     let c := (x >>> ((i &&& 7) *% 8)) &&& 255
     if c >= 97 && c <= 122 then

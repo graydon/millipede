@@ -71,7 +71,7 @@ def toNat2 (a : List UInt64) : Nat × Nat := (a[0]!.toNat, a[1]!.toNat)
 mp def slSum (s : &[UInt64; 8]) : UInt64 := do
   let mut acc := 0
   for i in 0...<s.len do
-    acc := acc +% s[i] *% (i +% 1)
+    acc := acc +% s[i] *% (i.toUInt64 +% 1)
   acc
 
 /-- Fill the slice with `v + k` at cell `k`. The cells are unrolled, and each write is guarded
@@ -107,24 +107,24 @@ mp def slFill (s : &mut [UInt64; 8]) (v : UInt64) : Unit := do
 mp def slRev (s : &mut [UInt64; 8]) : Unit := do
   if 1 < s.len then
     let a := s[0]
-    let b := s[(s.len : UInt64) -% 1]
+    let b := s[s.len - 1]
     s[0] := b
-    s[(s.len : UInt64) -% 1] := a
+    s[s.len - 1] := a
     if 3 < s.len then
       let a := s[1]
-      let b := s[(s.len : UInt64) -% 2]
+      let b := s[s.len - 2]
       s[1] := b
-      s[(s.len : UInt64) -% 2] := a
+      s[s.len - 2] := a
       if 5 < s.len then
         let a := s[2]
-        let b := s[(s.len : UInt64) -% 3]
+        let b := s[s.len - 3]
         s[2] := b
-        s[(s.len : UInt64) -% 3] := a
+        s[s.len - 3] := a
         if 7 < s.len then
           let a := s[3]
-          let b := s[(s.len : UInt64) -% 4]
+          let b := s[s.len - 4]
           s[3] := b
-          s[(s.len : UInt64) -% 4] := a
+          s[s.len - 4] := a
           ()
         else ()
       else ()
@@ -136,13 +136,13 @@ mp def slFind (s : &[UInt64; 8]) (v : UInt64) : UInt64 := do
   let mut acc := 99
   for i in 0...<s.len do
     let c := s[i]
-    acc := if acc == 99 then (if c == v then i else acc) else acc
+    acc := if acc == 99 then (if c == v then i.toUInt64 else acc) else acc
   acc
 
 /-- Copy the first `min dst.len src.len` (at most 4) cells, plus one, from `src` to `dst`; returns
 `min dst.len src.len`. -/
 mp def slCopy (dst : &mut [UInt64; 8]) (src : &[UInt64; 8]) : UInt64 := do
-  let n := if dst.len < src.len then dst.len else src.len
+  let n := if dst.len < src.len then dst.len.toUInt64 else src.len.toUInt64
   if 0 < dst.len then
     if 0 < src.len then
       dst[0] := src[0] +% 1
@@ -170,7 +170,7 @@ the weighted sum of `s`. -/
 mp def slAcc (s : &[UInt64; 8]) (c : &mut UInt64) : Unit := do
   let mut t := 0
   for i in 0...<s.len do
-    t := t +% s[i] *% (i +% 1)
+    t := t +% s[i] *% (i.toUInt64 +% 1)
   c := c *% 2 +% t *% 3
   ()
 
@@ -180,7 +180,7 @@ mp def sSum (x y : UInt64) : UInt64 :=
   let a := mkArr x y
   let lo := x % 5
   let len := y % 4
-  slSum (&a[lo...<lo +% len]) *% 3 +% slSum (&a[0...<8])
+  slSum (&a[lo.toUsize...<(lo +% len).toUsize]) *% 3 +% slSum (&a[0...<8])
 
 def refSSum (a : List UInt64) : UInt64 :=
   let (x, y) := toNat2 a
@@ -193,7 +193,7 @@ mp def sFill (x y : UInt64) : UInt64 := do
   let mut a := mkArr x y
   let lo := y % 6
   let len := x % 3 +% 1
-  let _ := slFill (&mut a[lo...<lo +% len]) y
+  let _ := slFill (&mut a[lo.toUsize...<(lo +% len).toUsize]) y
   hash8 a
 
 def refSFill (a : List UInt64) : UInt64 :=
@@ -208,7 +208,7 @@ mp def sRev (x y : UInt64) : UInt64 := do
   let mut a := mkArr x y
   let lo := x % 4
   let len := y % 5 +% 1
-  let _ := slRev (&mut a[lo...<lo +% len])
+  let _ := slRev (&mut a[lo.toUsize...<(lo +% len).toUsize])
   let _ := slRev (&mut a[1...<8])
   hash8 a
 
@@ -228,7 +228,7 @@ mp def sFind (x y : UInt64) : UInt64 :=
   let lo := x % 3
   let len := y % 5 +% 2
   let v := if y % 2 == 0 then x else y *% 3 +% 1
-  slFind (&a[lo...<lo +% len]) v *% 100 +% slFind (&a[0...<8]) (x ^^^ y)
+  slFind (&a[lo.toUsize...<(lo +% len).toUsize]) v *% 100 +% slFind (&a[0...<8]) (x ^^^ y)
 
 def findR (l : List Nat) (v : Nat) : Nat :=
   match (List.range l.length).find? fun i => l[i]! == v with
@@ -248,7 +248,7 @@ mp def sCopy (x y : UInt64) : UInt64 := do
   let b := mkArr y (x +% 1)
   let lo := x % 4
   let n1 := y % 4 +% 1
-  let m := slCopy (&mut a[lo...<lo +% n1]) (&b[y % 3...<y % 3 +% 4])
+  let m := slCopy (&mut a[lo.toUsize...<(lo +% n1).toUsize]) (&b[(y % 3).toUsize...<(y % 3 +% 4).toUsize])
   let m2 := slCopy (&mut a[0...<3]) (&b[5...<8])
   hash8 a *% 11 +% m *% 3 +% m2
 
@@ -269,7 +269,7 @@ mp def sScalar (x y : UInt64) : UInt64 := do
   let a := mkArr x y
   let mut t := y
   let lo := x % 5
-  let _ := slAcc (&a[lo...<lo +% y % 4]) (&mut t)
+  let _ := slAcc (&a[lo.toUsize...<(lo +% y % 4).toUsize]) (&mut t)
   let _ := slAcc (&a[0...<8]) (&mut t)
   let _ := slAcc (&a[7...<8]) (&mut t)
   t
@@ -289,11 +289,11 @@ def refSScalar (a : List UInt64) : UInt64 :=
 mp def subBump (a : &mut Arr UInt64 8) (k : UInt64) : UInt64 := do
   let m := k % 5
   let _ := (do
-    let r := &mut a[m...<m +% 3]
+    let r := &mut a[m.toUsize...<(m +% 3).toUsize]
     r[0] := r[1] +% r[2]
     r[2] := r[0] *% 2
     ())
-  let q := (let q := &a[1...<m +% 2]; (q.len : UInt64) +% q[0])
+  let q := (let q := &a[1...<(m +% 2).toUsize]; q.len.toUInt64 +% q[0])
   q +% a[0]
 
 mp def sSub (x y : UInt64) : UInt64 := do
@@ -321,7 +321,7 @@ mp def sLoop (x y : UInt64) : UInt64 := do
   let a := mkArr x y
   let mut acc := x
   for i in 0...<5 do
-    acc := acc *% 5 +% slSum (&a[i...<i +% 3 +% y % 2])
+    acc := acc *% 5 +% slSum (&a[i...<(i.toUInt64 +% 3 +% y % 2).toUsize])
   acc
 
 def refSLoop (a : List UInt64) : UInt64 :=
@@ -353,7 +353,7 @@ mp def alBElem (x y : UInt64) : UInt64 := do
   let mut a := mkArr x y
   let i := x % 8
   let _ := (do
-    let r := &mut a[i]
+    let r := &mut a[i.toUsize]
     r := r +% y +% 1
     ())
   hash8 a
@@ -436,8 +436,8 @@ mp def bumpDuo (d : &mut Duo) (v : UInt64) : UInt64 := do
 mp def alRElem (x y : UInt64) : UInt64 := do
   let mut a := mkArr x y
   let i := y % 8
-  let _ := addK (&mut a[i]) x
-  let _ := addK (&mut a[(i +% 3) % 8]) y
+  let _ := addK (&mut a[i.toUsize]) x
+  let _ := addK (&mut a[((i +% 3) % 8).toUsize]) y
   hash8 a
 
 def refAlRElem (a : List UInt64) : UInt64 :=
@@ -491,11 +491,11 @@ mp def alSBorrow (x y : UInt64) : UInt64 := do
   let mut a := mkArr x y
   let lo := x % 5
   let _ := (do
-    let r := &mut a[lo...<lo +% 3]
+    let r := &mut a[lo.toUsize...<(lo +% 3).toUsize]
     r[0] := r[1] +% 1
     r[2] := r[0] *% 2
     ())
-  let t := (let q := &a[lo...<lo +% 3]; q[0] +% q[1] *% 3 +% q[2] *% 5)
+  let t := (let q := &a[lo.toUsize...<(lo +% 3).toUsize]; q[0] +% q[1] *% 3 +% q[2] *% 5)
   hash8 a +% t
 
 def refAlSBorrow (a : List UInt64) : UInt64 :=
@@ -541,7 +541,7 @@ the two calls passes the whole array. -/
 mp def alAFill (x y : UInt64) : UInt64 := do
   let mut a := mkArr x y
   let lo := y % 5
-  let _ := slFill (&mut a[lo...<lo +% 3]) x
+  let _ := slFill (&mut a[lo.toUsize...<(lo +% 3).toUsize]) x
   let mid := hash8 a
   let _ := slFill (&mut a[6...<8]) y
   mid *% 3 +% hash8 a
@@ -557,7 +557,7 @@ def refAlAFill (a : List UInt64) : UInt64 :=
 mp def alAScalar (x y : UInt64) : UInt64 := do
   let mut a := mkArr x y
   let mut t := x
-  let _ := slAcc (&a[y % 3...<y % 3 +% 4]) (&mut t)
+  let _ := slAcc (&a[(y % 3).toUsize...<(y % 3 +% 4).toUsize]) (&mut t)
   let _ := slFill (&mut a[0...<2]) t
   t +% hash8 a
 
@@ -596,7 +596,7 @@ mp def passOn (s : &mut [UInt64; 8]) : Unit :=
 
 mp def rPassWhole (x y : UInt64) : UInt64 := do
   let mut a := mkArr x y
-  let _ := passOn (&mut a[0...<y % 8])
+  let _ := passOn (&mut a[0...<(y % 8).toUsize])
   hash8 a
 
 def refRPassWhole (a : List UInt64) : UInt64 :=
@@ -617,7 +617,7 @@ mp def sPassMut (x y : UInt64) : UInt64 := do
   let mut a := mkArr x y
   let lo := x % 5
   let len := y % 4 +% 1
-  let _ := passMut2 (&mut a[lo...<lo +% len]) x
+  let _ := passMut2 (&mut a[lo.toUsize...<(lo +% len).toUsize]) x
   hash8 a
 
 def refSPassMut (a : List UInt64) : UInt64 :=
@@ -641,7 +641,7 @@ mp def tinySum (s : &[UInt64; 8]) : UInt64 := do
 
 mp def rTinyLoop (x y : UInt64) : UInt64 :=
   let a := mkArr x y
-  tinySum (&a[0...<y % 8])
+  tinySum (&a[0...<(y % 8).toUsize])
 
 def refRTinyLoop (a : List UInt64) : UInt64 := UInt64.ofNat (a[1]!.toNat % 8)
 
@@ -659,7 +659,7 @@ mp def arrSum (a : &Arr UInt64 8) : UInt64 := do
 
 mp def rPlainSum (x y : UInt64) : UInt64 :=
   let a := mkArr x y
-  let u := plainSum (&a[0...<y % 8])
+  let u := plainSum (&a[0...<(y % 8).toUsize])
   u *% 3 +% arrSum (&a)
 
 def refRPlainSum (a : List UInt64) : UInt64 :=
@@ -677,13 +677,13 @@ mp def passShr (s : &[UInt64; 8]) : UInt64 :=
   slSum (&s) *% 5 +% plainSum (&s)
 
 mp def passShr2 (s : &[UInt64; 8]) (k : UInt64) : UInt64 :=
-  passShr (&s) +% k *% s.len
+  passShr (&s) +% k *% s.len.toUInt64
 
 mp def sPassShr (x y : UInt64) : UInt64 :=
   let a := mkArr x y
   let lo := x % 5
   let len := y % 4
-  passShr2 (&a[lo...<lo +% len]) x +% passShr (&a[0...<8])
+  passShr2 (&a[lo.toUsize...<(lo +% len).toUsize]) x +% passShr (&a[0...<8])
 
 def refSPassShr (a : List UInt64) : UInt64 :=
   let (x, y) := toNat2 a

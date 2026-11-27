@@ -12,7 +12,7 @@ meta import Millipede.Top.Sound
 
 `Ring T n` is a structure with a type and a size parameter. `Ring.new`, `Ring.size`,
 `Ring.push` and `Ring.pop` are `mp def`s under `variable (T : Type) … (n : Nat)`, each with a
-contract proved once for every `T` and `n < 2 ^ 64`. The index arithmetic is modular, as in
+contract proved once for every `T` and `n < 2 ^ 31`. The index arithmetic is modular, as in
 `(head + len) % n`. Every obligation and contract is proved by the automatic attempt of
 `mp def`, because the default facts of `mp_auto` include `x % n < n` for `0 < n`.
 
@@ -31,12 +31,12 @@ set_option experimental.vcgen true
 /-- A ring buffer of `n` cells of `T`, with the cells, the first element's cell and the count. -/
 structure Ring (T : Type) (n : Nat) where
   buf : Arr T n
-  head : UInt64
-  len : UInt64
+  head : usize
+  len : usize
 deriving Data
 
 section
-variable (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat) (hn : n < 2 ^ 64)
+variable (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat) (hn : n < 2 ^ 31)
 include hn
 
 /-- The invariant, that the head is a cell and at most `n` elements are held. -/
@@ -47,21 +47,21 @@ mp def Ring.new (v : T) ensures result.head = 0 ∧ result.len = 0 : Ring T n :=
   { buf := Vector.replicate n v, head := 0, len := 0 }
 
 /-- The number of elements held. -/
-mp def Ring.size (r : &Ring T n) ensures result = r.len : UInt64 := r.len
+mp def Ring.size (r : &Ring T n) ensures result = r.len : usize := r.len
 
 /-- Appends `v` after the last element. -/
 mp def Ring.push (r : &mut Ring T n) (v : T) requires Ring.Inv T n r ∧ r.len < n
     ensures Ring.Inv T n r' ∧ r'.len = r.len + 1 : Unit := do
-  let i := (r.head +% r.len) % n
+  let i := (r.head + r.len) % n
   r.buf[i] := v
-  r.len := r.len +% 1
+  r.len := r.len + 1
 
 /-- Removes and returns the first element. -/
 mp def Ring.pop (r : &mut Ring T n) requires Ring.Inv T n r ∧ 0 < r.len
     ensures Ring.Inv T n r' ∧ r'.len + 1 = r.len : T := do
   let v := r.buf[r.head]
-  r.head := (r.head +% 1) % n
-  r.len := r.len -% 1
+  r.head := (r.head + 1) % n
+  r.len := r.len - 1
   v
 
 set_option mp.autoSafe false in

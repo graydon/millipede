@@ -214,9 +214,20 @@ theorem anPrim_sound {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) {ps : List Ty
   cases hp : p.onWord
   · exact anPrim_sound_base hA p hp args
   cases p <;> simp only [Prim.onWord, Bool.false_eq_true] at hp
-  · exact anPrim_sound_base hA .addNuw rfl args
+  · rcases args with _ | ⟨x, _ | ⟨y, _ | _⟩⟩
+    refine ⟨(anPrim_sound_base hA .addNuw rfl (.cons x (.cons y .nil))).1, fun h => ?_⟩
+    have hx := A.atomW_mem hA x; have hy := A.atomW_mem hA y; have := Word.le_max
+    simp only [anPrim, Prim.ok, Args.denote, Env.get_here, Env.get_there, Args.a0_cons,
+      Args.a1_cons, Itv.mem] at h hx hy ⊢
+    have h : _ ≤ 2 ^ 32 - 1 := of_decide_eq_true h; omega
   · exact anPrim_sound_base hA .subNuw rfl args
-  · exact anPrim_sound_base hA .mulNuw rfl args
+  · rcases args with _ | ⟨x, _ | ⟨y, _ | _⟩⟩
+    refine ⟨(anPrim_sound_base hA .mulNuw rfl (.cons x (.cons y .nil))).1, fun h => ?_⟩
+    have hx := A.atomW_mem hA x; have hy := A.atomW_mem hA y; have := Word.le_max
+    simp only [anPrim, Prim.ok, Args.denote, Env.get_here, Env.get_there, Args.a0_cons,
+      Args.a1_cons, Itv.mem] at h hx hy ⊢
+    have h : _ ≤ 2 ^ 32 - 1 := of_decide_eq_true h
+    exact Nat.le_trans (Nat.mul_le_mul hx.2 hy.2) (by omega)
   · rcases args with _ | ⟨x, _ | ⟨y, _ | _⟩⟩
     exact anPrim_sound_base hA .udivNz rfl (.cons x (.cons y .nil))
   · rcases args with _ | ⟨x, _ | ⟨y, _ | _⟩⟩
@@ -230,7 +241,10 @@ theorem anPrim_sound {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) {ps : List Ty
   · rcases args with _ | ⟨x, _ | ⟨y, _ | _⟩⟩
     exact anPrim_sound_base hA .ule rfl (.cons x (.cons y .nil))
   · rcases args with _ | ⟨x, _ | _⟩
-    exact ⟨A.atomV_sat hA x, fun _ => UInt64.toNat_lt _⟩
+    refine ⟨A.atomV_sat hA x, fun h => ?_⟩
+    have hx := A.atomW_mem hA x; have := Word.le_max
+    simp only [anPrim, Prim.ok, Args.denote, Env.get_here, Args.a0_cons, Itv.mem] at h hx ⊢
+    have h : _ ≤ 2 ^ 32 - 1 := of_decide_eq_true h; omega
   · rcases args with _ | ⟨x, _ | _⟩
     exact ⟨A.atomV_sat hA x, fun _ => trivial⟩
   · rcases args with _ | ⟨x, _ | _⟩

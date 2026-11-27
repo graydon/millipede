@@ -23,19 +23,19 @@ namespace Httpd
 open Millipede
 
 /-- The steps of `parseHeaders` outside its calls of `hdrStep`, with one iteration of its loop. -/
-def phBase (N : Nat) (hN : N < 2 ^ 64) (κ : CostModel) : Nat :=
+def phBase (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) : Nat :=
   ((parseHeaders.exp N hN).withCount 1).costOv κ (ovAt "Httpd.hdrStep" 0) .copy
 
 /-- What `hdrStep` costs besides its searches. -/
-def lineA (N : Nat) (hN : N < 2 ^ 64) (κ : CostModel) : Nat :=
+def lineA (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) : Nat :=
   (hdrStep.exp N hN).costOv κ (scanOv κ 0) .split
 
 /-- What `hdrStep` costs for each byte of the line it searches. -/
-def lineB (N : Nat) (hN : N < 2 ^ 64) (κ : CostModel) : Nat :=
+def lineB (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) : Nat :=
   (hdrStep.exp N hN).occ "Httpd.scan" * (scanAt κ 1 - scanAt κ 0)
 
 /-- The charge of `parseHeaders` for each byte of the header block. -/
-def phK (N : Nat) (hN : N < 2 ^ 64) (κ : CostModel) : Nat :=
+def phK (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) : Nat :=
   lineB N hN κ + (phBase N hN κ + lineA N hN κ + 2) / 3
 
 /-- `ph_base h N hN κ` adds `h : phBase N hN κ = …`, the steps of `parseHeaders` outside `hdrStep`, unfolded. -/
@@ -53,7 +53,7 @@ macro "ph_base" h:ident N:term:max hN:term:max κ:term:max : tactic => `(tactic|
       ite_false, Option.getD_some, Option.getD_none] at $h:ident))
 
 /-- `parseHeaders` costs at most `phK` steps for each byte of the header block and a constant. -/
-theorem parseHeaders.costLe (N : Nat) (hN : N < 2^64) (κ : CostModel) (ω : Oracle)
+theorem parseHeaders.costLe (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : Oracle)
     (w : World) (s : Slots UInt8 N) (sl p0 hb : UInt64)
     (h1 : p0.toNat ≤ hb.toNat) (h2 : hb.toNat ≤ sl.toNat) (h3 : sl.toNat ≤ N)
     (h4 : ∀ k, k < sl.toNat → s.isFull k = true) :

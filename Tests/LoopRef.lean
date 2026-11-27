@@ -43,17 +43,17 @@ deriving Data, DecidableEq, Repr, Inhabited
 /-- Fills a slice in place, setting cell `i` to `v * 3 + i`. -/
 mp def fillS (s : &mut [UInt64; 8]) (v : UInt64) : Unit := do
   for i in 0...<s.len do
-    s[i] := v *% 3 +% i
+    s[i] := v *% 3 +% i.toUInt64
 
 /-- Reverses a slice in place, leaving the loop at the middle. -/
 mp def revS (s : &mut [UInt64; 8]) : Unit := do
   for i in 0...<s.len do
     if i ≥ s.len / 2 then break
-    let j := (s.len : UInt64) -% 1 -% i
+    let j := s.len.toUInt64 -% 1 -% i.toUInt64
     let a := s[i]
-    let b := s[j]
+    let b := s[j.toUsize]
     s[i] := b
-    s[j] := a
+    s[j.toUsize] := a
 
 /-- Replaces a slice by its prefix sums in place and returns the total. -/
 mp def prefixS (s : &mut [UInt64; 8]) : UInt64 := do
@@ -78,7 +78,7 @@ mp def findRepl (s : &mut [UInt64; 8]) (key rep : UInt64) : UInt64 := do
     if found != 0 then break
     if s[i] == key then
       s[i] := rep
-      found := i +% 1
+      found := i.toUInt64 +% 1
     else found := 0
   found
 
@@ -86,19 +86,19 @@ mp def findRepl (s : &mut [UInt64; 8]) (key rep : UInt64) : UInt64 := do
 mp def bumpPt (p : &mut Pt) (n : UInt64) : Unit := do
   for i in 0...<5 do
     p.x := p.x +% n
-    p.y := p.y *% 3 +% i
+    p.y := p.y *% 3 +% i.toUInt64
 
 /-- Outer `let mut` variables, one of them written from a nested loop. -/
 mp def fibPair (n : UInt64) : UInt64 := do
   let mut a := 0
   let mut b := 1
   let mut c := 0
-  for i in 0...<12 do
+  for i in (0 : UInt64)...<12 do
     if i ≥ n then break
     let t := a +% b
     a := b
     b := t
-    for j in 0...<3 do
+    for j in (0 : UInt64)...<3 do
       c := c +% j
   a *% 1000 +% c
 
@@ -111,9 +111,9 @@ mp def arr8 (x : UInt64) : Arr UInt64 8 := do
   a[5] := 7
   a
 
-mp def useFill (x lo len : UInt64) requires lo + len ≤ 8 : Arr UInt64 8 := do
+mp def useFill (x : UInt64) (lo len : usize) requires lo + len ≤ 8 : Arr UInt64 8 := do
   let mut a := arr8 x
-  let _ := fillS (&mut a[lo...<lo +% len]) 10
+  let _ := fillS (&mut a[lo...<lo + len]) 10
   a
 
 mp def useRev (x : UInt64) : Arr UInt64 8 := do
@@ -196,7 +196,7 @@ theorem fillS_spec (s : Slots UInt64 8) (len v : UInt64) :
 mp def ptInit : Pt := { x := 1, y := 0 }
 
 mp def ptStep (r : &mut Pt) : Unit := do
-  for i in 0...<3 do
+  for i in (0 : UInt64)...<3 do
     r.x := r.x *% 2
     r.y := r.y +% r.x +% i
 
@@ -265,7 +265,7 @@ Each `example := @f.safe` fails to elaborate if `mp def` did not discharge `f`'s
 /-- A carried slice written under two nested `if`s. -/
 mp def q1 (s : &mut [UInt64; 8]) (t : UInt64) : Unit := do
   for k in 0...<s.len do
-    if k > t then
+    if k.toUInt64 > t then
       if k > 3 then
         s[k] := 1
         ()
@@ -278,15 +278,15 @@ example := @q1.safe
 loop over the same slice. -/
 mp def isortS (s : &mut [UInt64; 8]) : Unit := do
   for i in 0...<s.len do
-    let mut j := i
+    let mut j := i.toUInt64
     for k in 0...<8 do
       if j ≤ 0 then break
-      if j < s.len then
-        let a := s[j -% 1]
-        let b := s[j]
+      if j < s.len.toUInt64 then
+        let a := s[(j -% 1).toUsize]
+        let b := s[j.toUsize]
         if a > b then
-          s[j -% 1] := b
-          s[j] := a
+          s[(j -% 1).toUsize] := b
+          s[j.toUsize] := a
           j := j -% 1
         else j := 0
       else j := 0
@@ -298,16 +298,16 @@ slice's cells are full, survives the inner loop. -/
 mp def n1 (s : &mut [UInt64; 8]) : Unit := do
   for i in 0...<s.len do
     for k in 0...<s.len do
-      s[k] := s[k] +% i
+      s[k] := s[k] +% i.toUInt64
 
 mp def n2 (s : &mut [UInt64; 8]) : Unit := do
-  for i in 0...<3 do
+  for i in (0 : UInt64)...<3 do
     for k in 0...<s.len do
       s[k] := s[k] +% i
 
 mp def n3 (s : &mut [UInt64; 8]) : Unit := do
   for i in 0...<s.len do
-    for k in 0...<3 do
+    for k in (0 : UInt64)...<3 do
       s[i] := s[i] +% k
 
 example := @n1.safe
@@ -325,10 +325,10 @@ mp def ck2 (s : &[UInt64; 32]) : UInt64 := do
 
 /-- `j < s.len && s[j] != 0` reads `s[j]` only when `j` is in range, and `c4` does the same
 with `||`. -/
-mp def c3 (s : &[UInt64; 32]) (j : UInt64) : Bool :=
+mp def c3 (s : &[UInt64; 32]) (j : usize) : Bool :=
   j < s.len && s[j] != 0
 
-mp def c4 (s : &[UInt64; 32]) (j : UInt64) : Bool :=
+mp def c4 (s : &[UInt64; 32]) (j : usize) : Bool :=
   j >= s.len || s[j] == 0
 
 example := @ck2.safe
@@ -347,7 +347,7 @@ mp def useSort (x : UInt64) : Arr UInt64 8 := do
   let _ := n2 (&mut a[6...<8])
   a
 
-mp def useCk (x j : UInt64) : UInt64 :=
+mp def useCk (x : UInt64) (j : usize) : UInt64 :=
   let a := arr32 x
   let r := ck2 (&a[1...<20])
   let b := c3 (&a[0...<2]) j
@@ -378,7 +378,7 @@ mp def badShr (s : &[UInt64; 8]) : Unit := do
 /-- error: `x` is not mutable: declare it with `let mut` (or take it as `&mut`) to assign it -/
 #guard_msgs in
 mp def badImm (x : UInt64) : UInt64 := do
-  for i in 0...<3 do
+  for i in (0 : UInt64)...<3 do
     x := x +% i
   x
 
@@ -387,7 +387,7 @@ mp def badImm (x : UInt64) : UInt64 := do
 mp def badBorrowed (x0 : UInt64) : UInt64 := do
   let mut x := x0
   let r := &x
-  for i in 0...<3 do
+  for i in (0 : UInt64)...<3 do
     x := x +% i
   r +% x
 
@@ -395,7 +395,7 @@ mp def badBorrowed (x0 : UInt64) : UInt64 := do
 #guard_msgs in
 mp def badLin (e : Result UInt64 UInt64) : Result UInt64 UInt64 := do
   let mut n := 0
-  for i in 0...<3 do
+  for i in (0 : UInt64)...<3 do
     let r := e
     n := n +% 1
     match r with
@@ -407,7 +407,7 @@ mp def badLin (e : Result UInt64 UInt64) : Result UInt64 UInt64 := do
 #guard_msgs in
 mp def badInLet (c : Bool) : UInt64 := do
   let mut x := 0
-  let _ := if c then (do for i in 0...<3 do x := x +% i) else ()
+  let _ := if c then (do for i in (0 : UInt64)...<3 do x := x +% i) else ()
   x
 
 end Millipede.Tests.LoopRef

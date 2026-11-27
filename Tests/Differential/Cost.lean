@@ -258,7 +258,7 @@ macro "mp_lcost " tag:ident n:num : command => do
         acc := acc +% s[i]
       acc)
   let c4 ← `(mp def $(nm "lgrow") (s : &mut $big) (k : UInt64) : Unit := do
-      for i in 0...<8 do
+      for i in (0 : UInt64)...<8 do
         if i ≥ k then break
         s.count := s.count +% i +% 1
         s.items[1] := s.items[1] +% 1
@@ -298,14 +298,14 @@ macro "mp_lcost " tag:ident n:num : command => do
       let s := { count := 0, items := Vector.replicate $n 7 : $big }
       let mut a := 0
       for i in 0...<2 do
-        a := a +% $(nm "ltake") s i
+        a := a +% $(nm "ltake") s i.toUInt64
       let _x := Examples.sysExit a
       ())
   let c13 ← `(mp def $(nm "lpv6") : Unit := do
       let s := { count := 0, items := Vector.replicate $n 7 : $big }
       let mut a := 0
       for i in 0...<6 do
-        a := a +% $(nm "ltake") s i
+        a := a +% $(nm "ltake") s i.toUInt64
       let _x := Examples.sysExit a
       ())
   return ⟨Lean.mkNullNode (#[c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, c12, c13].map (·.raw))⟩

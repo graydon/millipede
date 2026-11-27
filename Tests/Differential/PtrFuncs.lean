@@ -103,9 +103,9 @@ mp def pElem (x y : UInt64) : UInt64 := do
   let mut a := Vector.replicate 4 x
   a[1] := y
   let i := y % 4
-  let _ := inc (&mut a[i]) 5
+  let _ := inc (&mut a[i.toUsize]) 5
   let j := (x +% y) % 4
-  let _ := inc (&mut a[j]) y
+  let _ := inc (&mut a[j.toUsize]) y
   let mut acc := 0
   for k in 0...<4 do
     acc := acc *% 7 +% a[k]
@@ -235,7 +235,7 @@ mp def pSliceSum (x y : UInt64) : UInt64 := do
   a[4] := y *% 3 +% 1
   let s1 := (let r := &a[1...<4]; r[0] +% r[1] +% r[2])
   let k := y % 5
-  let s2 := (let r := &a[k...<k+%2]; r[0] *% 5 +% r[1])
+  let s2 := (let r := &a[k.toUsize...<(k+%2).toUsize]; r[0] *% 5 +% r[1])
   s1 *% 3 +% s2
 
 def refPSliceSum (a : List UInt64) : UInt64 :=
@@ -252,7 +252,7 @@ def refPSliceSum (a : List UInt64) : UInt64 :=
 mp def pSliceFill (x y : UInt64) : UInt64 := do
   let mut a := Vector.replicate 6 y
   let k := x % 4
-  let _ := (do let r := &mut a[k...<k+%3]; r[0] := x; r[1] := x +% 1; r[2] := r[1] +% r[0]; ())
+  let _ := (do let r := &mut a[k.toUsize...<(k+%3).toUsize]; r[0] := x; r[1] := x +% 1; r[2] := r[1] +% r[0]; ())
   let mut acc := 0
   for i in 0...<6 do
     acc := acc *% 5 +% a[i]
@@ -347,7 +347,7 @@ mp def pLoopShr (x y : UInt64) : UInt64 := do
   let s := { lo := { x := x, y := y : Pt }, hi := { x := y, y := x : Pt } : Seg }
   let mut acc := x
   for i in 0...<5 do
-    acc := acc *% 3 +% sumPt (&s.lo) +% sumPt (&s.hi) +% i
+    acc := acc *% 3 +% sumPt (&s.lo) +% sumPt (&s.hi) +% i.toUInt64
   acc
 
 def refPLoopShr (a : List UInt64) : UInt64 :=
@@ -377,10 +377,10 @@ mp def bigStep (r : &mut Big) : Unit := do
     let x := readWord b0
     let e := readWord (Examples.sysRead 0)
     let i := x % 32
-    r.items[i] := r.items[i] +% x
+    r.items[i.toUsize] := r.items[i.toUsize] +% x
     r.count := r.count +% 1
     let j := (i +% 1) % 32
-    let c := r.items[i] +% r.count *% 3 +% r.items[j]
+    let c := r.items[i.toUsize] +% r.count *% 3 +% r.items[j.toUsize]
     if c == e then
       let _w := Examples.sysWrite 1 "."
       ()
@@ -498,12 +498,12 @@ arguments `&a[lo...<hi]` of run-time length and read the length of a slice borro
 mp def sumLen (s : &[UInt64; 6]) : UInt64 := do
   let mut acc := 0
   for i in 0...<s.len do
-    acc := acc +% s[i] *% (i +% 1)
+    acc := acc +% s[i] *% (i.toUInt64 +% 1)
   acc
 
 mp def bumpLast (s : &mut [UInt64; 6]) (d : UInt64) : Unit := do
   if 0 < s.len then
-    s[(s.len : UInt64) -% 1] := s[(s.len : UInt64) -% 1] +% d
+    s[s.len - 1] := s[s.len - 1] +% d
     ()
   else ()
 
@@ -511,9 +511,9 @@ mp def pSliceLen (x y : UInt64) : UInt64 := do
   let mut a := Vector.replicate 6 x
   a[1] := y
   let k := y % 5 +% 1
-  let _ := bumpLast (&mut a[1...<k +% 1]) 3
-  let t := sumLen (&a[0...<k])
-  t +% a[k] *% 100 +% (let r := &a[2...<6]; r.len)
+  let _ := bumpLast (&mut a[1...<(k +% 1).toUsize]) 3
+  let t := sumLen (&a[0...<k.toUsize])
+  t +% a[k.toUsize] *% 100 +% (let r := &a[2...<6]; r.len.toUInt64)
 
 def refPSliceLen (a : List UInt64) : UInt64 :=
   let x := a[0]!

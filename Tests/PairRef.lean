@@ -10,7 +10,7 @@ meta import Millipede.Top.Sound
 /-!
 # References to a pair of array elements
 
-`&mut (a[i], a[j])` or `&(a[i], a[j])`, also written `a.pair i j`, is a reference to two
+`&mut (a[i.toUsize], a[j.toUsize])` or `&(a[i.toUsize], a[j.toUsize])`, also written `a.pair i j`, is a reference to two
 elements of one array at once, with the obligation `i ≠ j`. `compile` lowers it as two
 addresses, so the reference's fields `r.fst` and `r.snd` are the elements themselves, read and
 written in place, and the whole array is lent while the borrow lives. This holds for scoped
@@ -37,11 +37,11 @@ mp def swapPair (r : &mut (UInt64 × UInt64)) : Unit := do
   r.snd := t
   ()
 
-/-- Swaps two elements of an array through a callee that takes the pair `&mut (a[i], a[j])`. -/
+/-- Swaps two elements of an array through a callee that takes the pair `&mut (a[i.toUsize], a[j.toUsize])`. -/
 mp def swapVia (a0 : Arr UInt64 4) (i j : UInt64)
     requires i < 4 ∧ j < 4 ∧ i ≠ j : Arr UInt64 4 := do
   let mut a := a0
-  let _ := swapPair (&mut (a[i], a[j]))
+  let _ := swapPair (&mut (a[i.toUsize], a[j.toUsize]))
   a
 
 example : (swapVia #v[1, 2, 3, 4] 0 3).run.1 = #v[4, 2, 3, 1] := by decide
@@ -64,7 +64,7 @@ mp def bumpBoth (r : &mut (Cell × Cell)) (d : UInt64) : UInt64 := do
 mp def bumpVia (t0 : Arr Cell 3) (i j : UInt64)
     requires i < 3 ∧ j < 3 ∧ i ≠ j : Arr Cell 3 := do
   let mut t := t0
-  let _ := bumpBoth (&mut (t[i], t[j])) 10
+  let _ := bumpBoth (&mut (t[i.toUsize], t[j.toUsize])) 10
   t
 
 example : (bumpVia #v[⟨1, 2⟩, ⟨3, 4⟩, ⟨5, 6⟩] 2 0).run.1 = #v[⟨1, 3⟩, ⟨3, 4⟩, ⟨15, 1⟩] := by
@@ -115,7 +115,7 @@ mp def loopField (a0 : Arr UInt64 4) : Arr UInt64 4 := do
   let mut a := a0
   let _ := (do
     let r := &mut (a[0], a[1])
-    for k in 0...<3 do
+    for k in (0 : UInt64)...<3 do
       r.fst := r.fst +% k)
   a
 

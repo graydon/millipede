@@ -56,7 +56,7 @@ mp def Hd.none : Hd :=
   { status := 0, host := false, hasCl := false, cl := 0, close := false, keep := false }
 
 section
-variable (N : Nat) (hN : N < 2 ^ 64) (M : Nat) (hM : M < 2 ^ 64)
+variable (N : Nat) (hN : N < 2 ^ 32) (M : Nat) (hM : M < 2 ^ 32)
 include hN hM
 
 set_option mp.autoSpec false in
@@ -65,7 +65,8 @@ mp def wordAt (s : &[UInt8; N]) (v hi : UInt64) (w : &[UInt8; M])
     requires v ≤ hi ∧ hi ≤ s.len
     ensures result = isWord (win (Slots.bytes s s.len) v hi)
       (Slots.bytes w w.len) : Bool :=
-  hi -% v >= w.len && eqAt (&s) v (&w) true && scan (&s) (v +% w.len) hi .ows false == hi
+  hi -% v >= w.len.toUInt64 && eqAt (&s) v (&w) true &&
+    scan (&s) (v +% w.len.toUInt64) hi .ows false == hi
 
 mp prove wordAt.spec := by
   intro s sl v hi w wl
@@ -136,7 +137,7 @@ def Hd.Rel (h' : Hd) (x : Except Nat Hdrs) : Prop :=
   | .ok y => h'.status = 0 ∧ h'.abs = y
 
 section
-variable (N : Nat) (hN : N < 2 ^ 64)
+variable (N : Nat) (hN : N < 2 ^ 32)
 include hN
 
 set_option mp.autoSpec false in
@@ -147,9 +148,9 @@ mp def decAt (s : &[UInt8; N]) (lo hi : UInt64)
     ensures (win (Slots.bytes s s.len) lo hi).all digit = true →
       result = decVal (win (Slots.bytes s s.len) lo hi) : UInt64 := do
   let mut n : UInt64 := 0
-  for k in 0...<9 do
+  for k in (0 : UInt64)...<9 do
     if lo +% k >= hi then break
-    let d := s[lo +% k].toUInt64 -% 48
+    let d := s[(lo +% k).toUsize].toUInt64 -% 48
     n := n *% 10 +% d
   n
 
@@ -441,7 +442,7 @@ mp def hdrStep (s : &[UInt8; N]) (p hb : UInt64) (hd : &mut Hd) (done : &mut Boo
   if hb -% i <= 1 then
     hd.status := 400
     return p
-  if s[i +% 1] != '\n' then
+  if s[(i +% 1).toUsize] != '\n' then
     hd.status := 400
     return p
   if i == p then

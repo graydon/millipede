@@ -67,7 +67,7 @@ mp flow pick under pol (c : .untrusted) (x : .trusted) returns .trusted
 
 mp def countUp (x : UInt64) : UInt64 := do
   let mut acc : UInt64 := 0
-  for i in 0...<8 do
+  for i in (0 : UInt64)...<8 do
     if i < x then acc := acc +% 1
   acc
 
@@ -81,7 +81,7 @@ mp flow countUp under pol (x : .untrusted) returns .trusted
 
 mp def echo (buf : &mut Arr UInt8 16) : Unit := do
   let n := lRead 0 (&mut buf[0...<16])
-  let _ := lWrite 1 (&buf[0...<n])
+  let _ := lWrite 1 (&buf[0...<n.toUsize])
 
 /-- error: the extern "write" receives data labelled Integ.untrusted at its sink, which is labelled Integ.trusted; the data comes from the bytes that extern "read" writes -/
 #guard_msgs in
@@ -145,7 +145,7 @@ mp flow leakyEq under cpol (a : .secret) (b : .pub) returns .secret
 #guard_msgs in
 mp flow leakyEq under cpol constant_time .pub (a : .secret) (b : .pub)
 
-mp def lookupAt (t : &Arr UInt8 16) (i : UInt64) : UInt8 := t[i]
+mp def lookupAt (t : &Arr UInt8 16) (i : usize) : UInt8 := t[i]
 
 /-- error: in constant time, an index depends on data labelled Conf.secret, above the public label Conf.pub; the data comes from parameter `i` -/
 #guard_msgs in

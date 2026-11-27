@@ -41,9 +41,18 @@ for each arena value.
 Each of the following is described in the design or a plan and does not exist in the code.
 
 Surface and tooling:
-- A size and a word mix in one operation, which is then a word operation (`STy.sizeCompat`,
-  Millipede/Meta/Basic.lean). The rule is temporary, because the result of such an operation
-  escapes the 2^32 bound on sizes.
+- Three sources of sizes are not checked against `Word.max`. A size variable `n` of a generic
+  definition becomes the literal `UInt64.ofNat n` without a check, the length of an array type
+  `Arr T n`, which bounds every slice length and index taken from it, is not checked below `2^32`,
+  and a loop over sizes whose bound is symbolic is not checked below `2^32` when it is defined.
+  Literals, the checked primitives, conversions, `for` counters with a numeral bound and the
+  results of externs, which are words, are checked (Millipede/Meta/Elab.lean, Tests/Usize.lean).
+- A proof does not know that a size parameter or a size field is at most `Word.max`, because a
+  size is a 64-bit word in Lean. A function whose result grows with a size parameter bounds it in
+  its `requires`, as `mid` in Tests/Usize.lean does with `hi ≤ Word.max`.
+- `mp program` proves the program's safety once, for the opaque `Word.max`. It does not prove it
+  once per value of `Word.max` or record the proved widths in the unit file, so a function that
+  `requires Word.max = 2^64 - 1` cannot be called from a program.
 - `a == b` on two enum variables runs the `match` on `a` before one test of `b`. One comparison of
   the two tags needs a charge that depends on the tags, because Flat's ticks are fixed when the
   program is compiled and must equal Core's steps. A value of 2 bytes, such as `Cls` in

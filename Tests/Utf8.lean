@@ -83,10 +83,10 @@ def decodeRef (l : List UInt8) : Decoded := decodeSpec l.toByteArray 0
 def arr8 (l : List UInt8) : Arr UInt8 8 := Vector.ofFn fun i => (l ++ List.replicate 8 0)[i.val]!
 
 set_option mp.autoSafe false in
-mp def vArr (a : Arr UInt8 8) (n : UInt64) requires n ≤ 8 : Bool := validate (&a[0...<n])
+mp def vArr (a : Arr UInt8 8) (n : usize) requires n ≤ 8 : Bool := validate (&a[0...<n])
 
 set_option mp.autoSafe false in
-mp def dArr (a : Arr UInt8 8) (n i : UInt64) requires n ≤ 8 : Decoded := decodeAt (&a[0...<n]) i
+mp def dArr (a : Arr UInt8 8) (n i : usize) requires n ≤ 8 : Decoded := decodeAt (&a[0...<n]) i
 
 set_option mp.autoSafe false in
 /-- The encoding of `c` in the first four bytes, and its length in the fifth. -/
@@ -118,7 +118,7 @@ def scalars : List Nat := [0, 0x24, 0x7F, 0x80, 0xA2, 0x7FF, 0x800, 0x20AC, 0xD7
 and the output. -/
 structure UT where
   inp : Arr UInt8 96
-  offs : Arr UInt64 32
+  offs : Arr usize 32
   scal : Arr UInt64 8
   out : ByteBuf 128
 deriving Data
@@ -138,7 +138,7 @@ mp def utInit : UT :=
     out := ByteBuf.new }
 
 /-- Case `k`: whether it is valid and the length of its first scalar value, at `2 * k`. -/
-mp def runCase (r : &mut UT) (k : UInt64) requires k < 31 : Unit := do
+mp def runCase (r : &mut UT) (k : usize) requires k < 31 : Unit := do
   let lo := r.offs[k]
   let hi := r.offs[k + 1]
   if lo <= hi && hi <= 96 then
@@ -148,7 +148,7 @@ mp def runCase (r : &mut UT) (k : UInt64) requires k < 31 : Unit := do
     r.out.bytes[2 * k + 1] := d.len.toUInt64.toUInt8 +% 48
 
 /-- Scalar value `j`: the length of its encoding and four bytes holding it, at `62 + 5 * j`. -/
-mp def runEnc (r : &mut UT) (j : UInt64) requires j < 8 : Unit := do
+mp def runEnc (r : &mut UT) (j : usize) requires j < 8 : Unit := do
   let c := r.scal[j]
   let mut t : Arr UInt8 4 := Vector.replicate 4 0
   let mut m := 0
@@ -162,7 +162,7 @@ mp def runEnc (r : &mut UT) (j : UInt64) requires j < 8 : Unit := do
 
 set_option mp.autoSafe false in
 /-- Sets the length of the output to `n` and writes it to the standard output. -/
-mp def flush (r : &mut UT) (n : UInt64) requires n ≤ 128 : Unit := do
+mp def flush (r : &mut UT) (n : usize) requires n ≤ 128 : Unit := do
   r.out.len := n
   let _ := ByteBuf.writeTo (&r.out) 1
   ()
@@ -222,7 +222,7 @@ def runs (p : Program) (t : Target) (a : Host.Arch) (name : String) (want : List
 
 set_option mp.autoSpec false in
 /-- `decodeAt` without the check that rejects overlong two-byte forms. -/
-mp def decodeBad (s : &[UInt8; 96]) (i : UInt64) : Decoded :=
+mp def decodeBad (s : &[UInt8; 96]) (i : usize) : Decoded :=
   if i >= s.len then Decoded.mk 0 0 else
   let w := s[i]
   if w &&& 0x80 == 0 then Decoded.mk w.toUInt64 1
@@ -234,7 +234,7 @@ mp def decodeBad (s : &[UInt8; 96]) (i : UInt64) : Decoded :=
   else decodeAt (&s) i
 
 /-- `runCase` with the decoder that accepts overlong two-byte forms. -/
-mp def badCase (r : &mut UT) (k : UInt64) requires k < 31 : Unit := do
+mp def badCase (r : &mut UT) (k : usize) requires k < 31 : Unit := do
   let lo := r.offs[k]
   let hi := r.offs[k + 1]
   if lo <= hi && hi <= 96 then

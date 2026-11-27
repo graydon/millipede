@@ -73,7 +73,7 @@ def BInv (r : BRoot) : Prop := r.inLen.toNat ≤ 256 ∧ r.pos.toNat ≤ r.inLen
 mp def bFill (inb : &mut Arr UInt8 256) (inLen : &mut UInt64) (eof : &mut UInt64)
     requires inLen ≤ 256 ensures inLen ≤ inLen' ∧ inLen' ≤ 256 : Unit := do
   let n := inLen
-  let k := bRead 0 (&mut inb[n...<256])
+  let k := bRead 0 (&mut inb[n.toUsize...<256])
   let stop := k == 0 || k > 256 - n
   let m := if stop then n else n + k
   inLen := m
@@ -88,7 +88,7 @@ mp def bStep (r : &mut BRoot) requires BInv r ensures BInv r' : Unit := do
     let _ := bExit 0
   else
     let n := r.inLen
-    let m := echoOne (&r.inb[0...<n]) (&mut r.pos) (&mut r.b) (&mut r.out[0...<64])
+    let m := echoOne (&r.inb[0...<n.toUsize]) (&mut r.pos) (&mut r.b) (&mut r.out[0...<64])
     if m == 0 then
       r.pos := n
       let _ := bExit 1
@@ -96,7 +96,7 @@ mp def bStep (r : &mut BRoot) requires BInv r ensures BInv r' : Unit := do
       r.pos := n
       let _ := bExit 2
     else
-      let _ := bWrite 1 (&r.out[0...<m])
+      let _ := bWrite 1 (&r.out[0...<m.toUsize])
 
 /-- The precondition of `echoOne` in a step. -/
 theorem echo_pre {r : BRoot} (h : BInv r) :

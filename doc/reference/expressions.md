@@ -249,19 +249,25 @@ applies to a `Bool`.
 
 ## Sizes
 
-A `usize` is a size, a length, an index or an offset, held in a 64-bit word. A numeral is a size
-where a size is expected. Sizes have the plain `+`, `-` and `*` with the obligation that the result
-fits, `/` and `%` with the obligation that the divisor is not zero, and the comparisons, and no
-wrapping, checked, bitwise or shift operators, which are refused with a message that names the
+A `usize` is a size, a length, an index or an offset, held in a 64-bit word. The largest size is
+`Word.max`, which is `2^32 - 1` on a 32-bit target and `2^64 - 1` on a 64-bit one, and a proof
+knows only that it is one of the two. A numeral is a size where a size is expected, and it must be
+below `2^32`. Sizes have the plain `+`, `-` and `*` with the obligation that the result is at most
+`Word.max`, `/` and `%` with the obligation that the divisor is not zero, and the comparisons, and
+no wrapping, checked, bitwise or shift operators, which are refused with a message that names the
 type. `x.toUInt64` turns a size into a word, `x.toUInt8` takes its low byte with the obligation
-that it is below 256, and `x.toUsize` turns a word or a byte into a size. A `for` loop runs over
-sizes when its lower bound is a size, as in `for i in (0 : usize)...<10`. A slice's length
-`s.len` is a size. A word is accepted where a size is expected and the reverse, an operation on a
-size and a word is one on words, and the ascription `(x : UInt64)` turns a size into a word.
-`Tests/Usize.lean` has a midpoint whose obligations follow from its precondition:
+that it is below 256, and `x.toUsize` turns a word into a size with the obligation that it is at
+most `Word.max` and widens a byte. A size and a word never mix, so an index that is a word is
+converted with `.toUsize`. A `for` loop's counter is a size unless its lower bound is a word, as in
+`for i in (0 : UInt64)...<10`, and a slice's length `s.len` is a size. A function whose
+obligations hold only with 64-bit sizes states `requires Word.max = 2^64 - 1`, and when the
+automatic attempt fails but would succeed under that assumption, `mp def` says so.
+A proof does not know that a size parameter is at most `Word.max`, so a function whose result
+grows with a parameter bounds it in its `requires`. `Tests/Usize.lean` has a midpoint whose
+obligations follow from its precondition:
 
 ```lean
-mp def mid (lo hi : usize) requires lo ≤ hi : usize := lo + (hi - lo) / 2
+mp def mid (lo hi : usize) requires lo ≤ hi ∧ hi ≤ Word.max : usize := lo + (hi - lo) / 2
 ```
 
 ## Quantities

@@ -148,11 +148,11 @@ inductive Prim : List Ty → Ty → Type 1 where
   | udivNz : Prim [.u64, .u64] .u64
   /-- `x % y` with the obligation `y ≠ 0` -/
   | umodNz : Prim [.u64, .u64] .u64
-  /-- the size `x + y` with the obligation `x + y < 2^64` -/
+  /-- the size `x + y` with the obligation `x + y ≤ Word.max` -/
   | addW : Prim [.usize, .usize] .usize
   /-- the size `x - y` with the obligation `y ≤ x` -/
   | subW : Prim [.usize, .usize] .usize
-  /-- the size `x * y` with the obligation `x * y < 2^64` -/
+  /-- the size `x * y` with the obligation `x * y ≤ Word.max` -/
   | mulW : Prim [.usize, .usize] .usize
   /-- the size `x / y` with the obligation `y ≠ 0` -/
   | divW : Prim [.usize, .usize] .usize
@@ -162,7 +162,7 @@ inductive Prim : List Ty → Ty → Type 1 where
   | neW : Prim [.usize, .usize] .bool
   | ltW : Prim [.usize, .usize] .bool
   | leW : Prim [.usize, .usize] .bool
-  /-- a word as a size, with the obligation that it fits -/
+  /-- a word as a size, with the obligation `x ≤ Word.max` -/
   | wordOfU64 : Prim [.u64] .usize
   /-- a size as a word -/
   | wordToU64 : Prim [.usize] .u64
@@ -239,7 +239,8 @@ def Prim.denote : {ps : List Ty} → {r : Ty} → Prim ps r → Env ps → r.car
 -- the normal forms of existing programs are stated.
 
 /-- The obligation of a primitive, which says that the mathematical result of a `Nuw` primitive
-fits its width and is `True` for every other primitive. -/
+fits its width, that the result of a checked primitive on sizes is at most `Word.max`, that a
+divisor is nonzero, and is `True` for every other primitive. -/
 def Prim.ok : {ps : List Ty} → {r : Ty} → Prim ps r → Env ps → Prop
   | _, _, .addNuw, env =>
     (env.get .here : UInt64).toNat + (env.get (.there .here) : UInt64).toNat < 2 ^ 64
@@ -249,12 +250,14 @@ def Prim.ok : {ps : List Ty} → {r : Ty} → Prim ps r → Env ps → Prop
   | _, _, .trunc8Nuw, env => (env.get .here : UInt64).toNat < 2 ^ 8
   | _, _, .udivNz, env => (env.get (.there .here) : UInt64) ≠ 0
   | _, _, .umodNz, env => (env.get (.there .here) : UInt64) ≠ 0
-  | _, _, .addW, env => (env.get .here : Word).toNat + (env.get (.there .here) : Word).toNat < 2 ^ 64
+  | _, _, .addW, env =>
+    (env.get .here : Word).toNat + (env.get (.there .here) : Word).toNat ≤ Word.max
   | _, _, .subW, env => (env.get (.there .here) : Word).toNat ≤ (env.get .here : Word).toNat
-  | _, _, .mulW, env => (env.get .here : Word).toNat * (env.get (.there .here) : Word).toNat < 2 ^ 64
+  | _, _, .mulW, env =>
+    (env.get .here : Word).toNat * (env.get (.there .here) : Word).toNat ≤ Word.max
   | _, _, .divW, env => (env.get (.there .here) : Word) ≠ 0
   | _, _, .modW, env => (env.get (.there .here) : Word) ≠ 0
-  | _, _, .wordOfU64, env => (env.get .here : UInt64).toNat < 2 ^ 64
+  | _, _, .wordOfU64, env => (env.get .here : UInt64).toNat ≤ Word.max
   | _, _, .wordToU8, env => (env.get .here : Word).toNat < 2 ^ 8
   | _, _, _, _ => True
 

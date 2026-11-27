@@ -87,7 +87,7 @@ def hello : Program := ⟨Ty.unit, helloInit.exp, keepUnit.exp⟩
 
 mp def sumInit : Unit := do
   let mut s : UInt64 := 0
-  for i in 0...<10 do
+  for i in (0 : UInt64)...<10 do
     s := s + i
   let _x := sysExit s
   ()
@@ -217,7 +217,7 @@ theorem vunview_reverse {N : Nat} (v : Vector UInt8 N) (n : Nat) (hn : n ≤ N) 
       congr 1; omega
 
 /-- `Slice.reverse` on the view of the first `n` bytes reverses them in place. -/
-@[simp] theorem reverse_view (B : Vector UInt8 16) (n : UInt64) (hn : n ≤ 16) (hp : 16 < 2 ^ 64) :
+@[simp] theorem reverse_view (B : Vector UInt8 16) (n : UInt64) (hn : n ≤ 16) (hp : 16 < 2 ^ 32) :
     (vunview B 0 n.toNat (Lib.Slice.reverse UInt8 16 hp (vview B 0 n.toNat) n).run.2.1).toList =
       (B.toList.take n.toNat).reverse ++ B.toList.drop n.toNat := by
   have hn' : n.toNat ≤ 16 := by simpa using UInt64.le_iff_toNat_le.mp hn
@@ -227,7 +227,7 @@ theorem vunview_reverse {N : Nat} (v : Vector UInt8 N) (n : Nat) (hn : n ≤ N) 
 
 /-- The first `n` bytes after the reversal are the first `n` before it, reversed. -/
 @[simp] theorem vrange_reverse_view (B : Vector UInt8 16) (n : UInt64) (hn : n ≤ 16)
-    (hp : 16 < 2 ^ 64) :
+    (hp : 16 < 2 ^ 32) :
     vrange (vunview B 0 n.toNat (Lib.Slice.reverse UInt8 16 hp (vview B 0 n.toNat) n).run.2.1) 0
       n.toNat = (B.toList.take n.toNat).reverse := by
   have h : n.toNat ≤ 16 := by simpa using UInt64.le_iff_toNat_le.mp hn
@@ -253,8 +253,8 @@ mp def revStep (r : &mut Chunk)
     ()
   else if n <= 16 then
     r.len := n
-    let _ := Slice.reverse (&mut r.bytes[0...<n])
-    let _w := sysWriteS 1 (&r.bytes[0...<n])
+    let _ := Slice.reverse (&mut r.bytes[0...<n.toUsize])
+    let _w := sysWriteS 1 (&r.bytes[0...<n.toUsize])
     ()
   else
     let _x := sysExit 1

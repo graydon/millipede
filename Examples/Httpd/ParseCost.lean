@@ -23,7 +23,7 @@ open Millipede
 
 set_option maxHeartbeats 1000000 in
 /-- `hdrStep` searches the line at `p` at most seven times, where `i` is the CR that ends it. -/
-theorem hdrStep.costLe (N : Nat) (hN : N < 2^64) (κ : CostModel) (ω : Oracle)
+theorem hdrStep.costLe (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : Oracle)
     (w : World) (s : Slots UInt8 N) (sl p hb : UInt64) (hd : Hd) (done : Bool)
     (h1 : p.toNat ≤ hb.toNat) (h2 : hb.toNat ≤ sl.toNat) (h3 : sl.toNat ≤ N)
     (h4 : ∀ k, k < sl.toNat → s.isFull k = true) (hbm : Hb) :
@@ -42,7 +42,7 @@ theorem hdrStep.costLe (N : Nat) (hN : N < 2^64) (κ : CostModel) (ω : Oracle)
   cost_close
 
 /-- `hdrStep` returns `p`, or the position after the CR LF at `i`, the first CR from `p`, when `i > p`. -/
-theorem hdrStep.res (N : Nat) (hN : N < 2^64) (s : Slots UInt8 N) (sl p hb : UInt64) (hd : Hd) (done : Bool)
+theorem hdrStep.res (N : Nat) (hN : N < 2 ^ 32) (s : Slots UInt8 N) (sl p hb : UInt64) (hd : Hd) (done : Bool)
     (h1 : p.toNat ≤ hb.toNat) (h2 : hb.toNat ≤ sl.toNat) (h3 : sl.toNat ≤ N)
     (h4 : ∀ k, k < sl.toNat → s.isFull k = true) :
     (hdrStep N hN s sl p hb hd done).run.fst = p ∨
@@ -81,7 +81,7 @@ theorem scanAt_lin (κ : CostModel) (m : Nat) : scanAt κ m = scanAt κ 0 + m * 
   omega
 
 /-- `hdrStep`'s charge of a line of `m` bytes, as a constant and seven searches of `m` bytes. -/
-theorem hdrStep_costOv_lin (N : Nat) (hN : N < 2^64) (κ : CostModel) (hbm : Hb) (m : Nat) :
+theorem hdrStep_costOv_lin (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (hbm : Hb) (m : Nat) :
     (hdrStep.exp N hN).costOv κ (scanOv κ m) hbm ≤ (hdrStep.exp N hN).costOv κ (scanOv κ 0) hbm +
       (hdrStep.exp N hN).occ "Httpd.scan" * (m * (scanAt κ 1 - scanAt κ 0)) := by
   simp only [scanOv]

@@ -52,17 +52,18 @@ structure Buf (cap : Nat) where
 deriving Data
 
 section
-variable (cap : Nat) (hcap : cap < 2 ^ 64)
+variable (cap : Nat) (hcap : cap < 2 ^ 32)
 include hcap
 
 /-- Read once into the free space, and record the end of the input at a count of 0. -/
 mp def Buf.fill (b : &mut Buf cap) : Unit := do
-  let n := b.len
-  let k := nRead 0 (&mut b.bytes[n...<cap])
+  let n := b.len.toUsize
+  let k0 := nRead 0 (&mut b.bytes[n...<cap])
+  let k := k0.toUsize
   if k == 0 || k > cap - n then
     b.eof := true
   else
-    b.len := n + k
+    b.len := (n + k).toUInt64
 
 end
 

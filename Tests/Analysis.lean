@@ -60,7 +60,7 @@ set_option mp.autoSafe false
 bound. -/
 mp def sumSmall : UInt64 := do
   let mut acc := 0
-  for i in 0...<100 do
+  for i in (0 : UInt64)...<100 do
     acc := acc + i
   acc
 example : sumSmall.exp.safeBy true [] = true := by decide
@@ -109,11 +109,11 @@ mp def inRange (a : Arr UInt64 8) : UInt64 := do
 example : inRange.exp.safeBy true [] = true := by decide
 
 /-- At a branch the condition `i < 8` refines the interval and bounds the index. -/
-mp def guarded (a : Arr UInt64 8) (i : UInt64) : UInt64 := if i < 8 then a[i] else 0
+mp def guarded (a : Arr UInt64 8) (i : UInt64) : UInt64 := if i < 8 then a[i.toUsize] else 0
 example : guarded.exp.safeBy true [] = true := by decide
 
 /-- `i ≤ 8` does not. -/
-mp def guardedOff (a : Arr UInt64 8) (i : UInt64) : UInt64 := if i ≤ 8 then a[i] else 0
+mp def guardedOff (a : Arr UInt64 8) (i : UInt64) : UInt64 := if i ≤ 8 then a[i.toUsize] else 0
 example : guardedOff.exp.safeBy true [] = false := by decide
 
 /-- `y ≤ x` on the path certifies `x - y`, which is not certified without it. -/
@@ -132,7 +132,7 @@ example : scaled.exp.safeBy true [] = false := by decide
 mp def zeroKiB (buf : Arr UInt8 4096) (n : UInt64) : Arr UInt8 4096 := do
   let mut a := buf
   for k in 0...<4 do
-    if k ≥ n then break
+    if k.toUInt64 ≥ n then break
     for j in 0...<1024 do
       a[k * 1024 + j] := 0
   a

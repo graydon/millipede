@@ -10,7 +10,7 @@ public import Millipede.Lib.Slice
 
 `Buf16` is `Bump U8 16`, whose bytes are `Slots` cells with ghost occupancy, so no slice of it can
 be taken and it cannot be handed to an extern. `ByteBuf cap` is the form of a byte buffer for
-I/O, one definition for every capacity `cap < 2 ^ 64`. It holds an array of `cap` bytes and the
+I/O, one definition for every capacity `cap < 2 ^ 32`. It holds an array of `cap` bytes and the
 number `len` of bytes held, with the invariant `len ≤ cap`. Its contents are slices of the array,
 used in place. The bytes held are `&b.bytes[0...<b.len]`, and the free space is
 `&mut b.bytes[b.len...<cap]`. A function cannot return a reference, so these slices are written
@@ -49,7 +49,7 @@ structure ByteBuf (cap : Nat) where
 deriving Data
 
 section
-variable (cap : Nat) (hcap : cap < 2 ^ 64)
+variable (cap : Nat) (hcap : cap < 2 ^ 32)
 include hcap
 
 /-- The invariant, which says that at most `cap` bytes are held. -/
@@ -86,11 +86,13 @@ mp def ByteBuf.readFrom (b : &mut ByteBuf cap) (fd : UInt64) requires ByteBuf.In
     ensures ByteBuf.Inv cap b' : UInt64 := do
   let n := b.len
   let r := ByteBuf.sysRead fd (&mut b.bytes[n...<cap])
-  if r <= cap - n then
-    b.len := n + r
+  let free : usize := cap - n
+  if r <= free.toUInt64 then
+    b.len := n + r.toUsize
     r
   else r
 
+set_option mp.autoSpec false in
 /-- Reverse the bytes held in place, by `Slice.reverse` on the slice `&mut b.bytes[0...<b.len]`. The
 length is kept and byte `j` becomes byte `len-1-j`. -/
 mp def ByteBuf.reverse (b : &mut ByteBuf cap) requires ByteBuf.Inv cap b
@@ -100,6 +102,7 @@ mp def ByteBuf.reverse (b : &mut ByteBuf cap) requires ByteBuf.Inv cap b
   let _ := Slice.reverse (&mut b.bytes[0...<n])
   ()
 
+set_option mp.autoSpec false in
 /-- Append as many bytes of a slice as fit, copied by `Slice.copy` into the free space
 `&mut b.bytes[b.len...<cap]`. It returns the count appended, `min src.len (cap - len)`, and the
 bytes of `src` follow the bytes held. -/
@@ -109,11 +112,11 @@ mp def ByteBuf.append (b : &mut ByteBuf cap) (src : &[UInt8; cap]) requires Byte
         if b.len ≤ j ∧ j < b'.len then (src.cell (j - b.len)).getD 0
         else vget b.bytes j 0 : UInt64 := do
   let n := b.len
-  let free := cap - n
+  let free : usize := cap - n
   let c := if src.len < free then src.len else free
   let _ := Slice.copy (&mut b.bytes[n...<cap]) (&src)
   b.len := n + c
-  c
+  c.toUInt64
 
 end
 
@@ -124,7 +127,7 @@ theorem ByteBuf.vget_vunview {n : Nat} (v : Vector UInt8 n) (lo len : Nat) (s : 
   simp [vget, vunview, hj]
 
 section
-variable (cap : Nat) (hcap : cap < 2 ^ 64)
+variable (cap : Nat) (hcap : cap < 2 ^ 32)
 include hcap
 
 mp prove ByteBuf.reverse.spec := by
@@ -143,8 +146,8 @@ mp prove ByteBuf.reverse.spec := by
 /-- The free space `cap - len` as a word. -/
 theorem ByteBuf.toNat_free (b : ByteBuf cap) (h : b.len.toNat ≤ cap) :
     (UInt64.ofNat cap - b.len).toNat = cap - b.len.toNat := by
-  rw [UInt64.toNat_sub_of_le _ _ (by rw [UInt64.le_iff_toNat_le, UInt64.toNat_ofNat_of_lt' hcap]; omega),
-    UInt64.toNat_ofNat_of_lt' hcap]
+  rw [UInt64.toNat_sub_of_le _ _ (by rw [UInt64.le_iff_toNat_le, UInt64.toNat_ofNat_of_lt' (Nat.lt_trans hcap (by decide))]; omega),
+    UInt64.toNat_ofNat_of_lt' (Nat.lt_trans hcap (by decide))]
 
 /-- `append`'s postcondition, for a count `c` and the copied view `x`. -/
 theorem ByteBuf.append_post (b : ByteBuf cap) (src x : Slots UInt8 cap) (sl c : UInt64)
@@ -179,11 +182,11 @@ mp prove ByteBuf.append.spec := by
   all_goals simp only [UInt64.lt_iff_toNat_lt, ByteBuf.toNat_free cap hcap b h] at *
   all_goals try exact ⟨⟨by omega, fun k hk => by simp; omega⟩, hsl, hf⟩
   · have := ByteBuf.append_post cap hcap b src _ sl sl h hf (by omega) ‹_›
-    exact ⟨this.1, this.2.1, trivial, this.2.2.2⟩
+    exact ⟨this.1, this.2.1, this.2.2.1, this.2.2.2⟩
   · have := ByteBuf.append_post cap hcap b src _ sl (UInt64.ofNat cap - b.len) h hf
       (by rw [ByteBuf.toNat_free cap hcap b h]; omega) ‹_›
     rw [ByteBuf.toNat_free cap hcap b h] at this
-    exact ⟨this.1, this.2.1, trivial, this.2.2.2⟩
+    exact ⟨this.1, this.2.1, this.2.2.1, this.2.2.2⟩
 
 end
 

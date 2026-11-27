@@ -16,12 +16,14 @@ A `usize` is a size, length, index or offset, held in a 64-bit word. It has the 
 `/` and `%` and the comparisons, and it converts to and from words and bytes with `.toUInt64`,
 `.toUInt8` and `.toUsize`. This suite elaborates functions over sizes, runs them in Lean and on
 both machine models, and checks that each run agrees with the Lean function. It shows that the
-obligations of size arithmetic are real, since a sum of arbitrary sizes has no `f.safe`, and that
-the operations a size does not have are refused. It also checks that a size `/` or `%` by a power
-of two becomes a shift or a mask, and that an obligation the analyser certifies is relaxed before
-`mp_safe` runs. A copy of a function elaborated with the seeded
-bug `size-sub-swap`, which swaps the operands of `-` on sizes, computes a different value, which
-the runs catch.
+obligations of size arithmetic are real, since a sum of arbitrary sizes has no `f.safe`, that a
+product reaching `2^32` or a literal of `2^32` needs `requires Word.max = 2^64 - 1`, and that the
+operations a size does not have are refused. It also checks that a size `/` or `%` by a power of
+two becomes a shift or a mask, and that an obligation the analyser certifies is relaxed before
+`mp_safe` runs. A copy of a function elaborated with the seeded bug `size-sub-swap`, which swaps
+the operands of `-` on sizes, computes a different value, which the runs catch. The seeded bugs
+`size-mul-wide` and `size-lit-wide` check a product or a literal against `2^64` and accept the
+functions that the suite expects to be refused.
 -/
 
 namespace Millipede.Tests.Usize
@@ -30,8 +32,8 @@ open Millipede Millipede.Tests.Core Millipede.Tests.Select Millipede.Tests.A64Se
 
 /-! ## Arithmetic, comparisons and conversions -/
 
-/-- The midpoint of a range, whose obligations follow from `lo ≤ hi`. -/
-mp def mid (lo hi : usize) requires lo ≤ hi : usize := lo + (hi - lo) / 2
+/-- The midpoint of a range, whose obligations follow from `lo ≤ hi ≤ Word.max`. -/
+mp def mid (lo hi : usize) requires lo ≤ hi ∧ hi ≤ Word.max : usize := lo + (hi - lo) / 2
 
 /-- The area of a rectangle, whose product fits by `requires`. -/
 mp def area (w h : usize) requires w < 1000 ∧ h < 1000 : usize := w * h % 7 + 1
@@ -108,13 +110,13 @@ def runsGive {Γ : List Ty} {t : Ty} (e : Exp Γ t) (env : Env Γ) (v : t.carrie
 /-- info: the obligations of `addO` were not discharged automatically; prove them with `mp prove addO.safe := …` (the goal is `addO.SafeGoal`); left:
 a : UInt64
 b : UInt64
-⊢ ↑a + ↑b < 18446744073709551616 -/
+⊢ ↑a + ↑b ≤ Word.max -/
 #guard_msgs in
 mp def addO (a b : usize) : usize := a + b
 
-/-- The obligation is exactly that the sum fits. -/
+/-- The obligation is exactly that the sum is at most the largest size. -/
 example (ω : Oracle) (w : World) (a b : Word) :
-    addO.exp.safe ω (.cons b (.cons a .nil)) w ↔ a.toNat + b.toNat < 2 ^ 64 := by
+    addO.exp.safe ω (.cons b (.cons a .nil)) w ↔ a.toNat + b.toNat ≤ Word.max := by
   simp [addO.exp, Exp.safe, Prim.ok, Args.denote, Atom.denote]
 
 set_option mp.autoSafe false in
@@ -124,6 +126,45 @@ mp def subO (a b : usize) : usize := a - b
 example (ω : Oracle) (w : World) :
     ¬ subO.exp.safe ω (.cons (5 : Word) (.cons (3 : Word) .nil)) w := by
   simp [subO.exp, Exp.safe, Prim.ok, Args.denote, Atom.denote]
+
+/-! ## The largest size
+
+The obligations of sizes bound a result by `Word.max`, which is `2^32 - 1` or `2^64 - 1`, so a
+function proved safe without knowing which is safe on every target. `area16` multiplies by
+`2^16` a size below `2^16`, which fits in 32 bits. `area17` lets the product reach `2^32`, which
+fits only in 64 bits, so its obligations are not discharged and the message suggests the
+`requires`, with which `area64` is safe. -/
+
+mp def area16 (x : usize) requires x < 65536 : usize := x * 65536
+
+example := @area16.safe
+
+/-- info: the obligations of `area17` were not discharged automatically; prove them with `mp prove area17.safe := …` (the goal is `area17.SafeGoal`); left:
+x : UInt64
+h : ↑x < 65537
+⊢ ↑x * 65536 ≤ Word.max
+the obligations hold when sizes are 64-bit: if `area17` needs that, add `Word.max = 2^64 - 1` to its `requires` -/
+#guard_msgs in
+mp def area17 (x : usize) requires x < 65537 : usize := x * 65536
+
+mp def area64 (x : usize) requires x < 65537 ∧ Word.max = 2 ^ 64 - 1 : usize := x * 65536
+
+example := @area64.safe
+
+/-- Without the assumption the obligation of `area17` fails on a 32-bit target, so no proof that
+is ignorant of `Word.max` exists. -/
+example (ω : Oracle) (w : World) (h : Word.max = 2 ^ 32 - 1) :
+    ¬ area17.exp.safe ω (.cons (65536 : Word) .nil) w := by
+  simp [area17.exp, Exp.safe, Prim.ok, Args.denote, Atom.denote, h]
+
+-- A literal size is below `2^32`, and a larger one is a conversion with its obligation.
+/-- error: the size literal 4294967296 is above 2^32 - 1, the largest size on every target; write `(4294967296 : UInt64).toUsize`, whose obligation holds when `Word.max = 2^64 - 1` -/
+#guard_msgs in
+mp def bigLit : usize := 4294967296
+
+mp def bigLit64 requires Word.max = 2 ^ 64 - 1 : usize := (4294967296 : UInt64).toUsize
+
+example := @bigLit64.safe
 
 /-! ## Division by a power of two
 
@@ -142,12 +183,12 @@ example : Opt.strengthPass.run (sizeMod 8) = .prim .band (.cons v0 (.cons (.lit 
 example : Opt.strengthPass.run (sizeDiv 6) = sizeDiv 6 := rfl
 
 /-- The sum of the quotient and the remainder of a size by 8. -/
-mp def eighth (x : usize) : usize := x / 8 + x % 8
+mp def eighth (x : usize) requires x ≤ Word.max : usize := x / 8 + x % 8
 
 -- The reduced term is cheaper on x64 and computes the same value.
 example : (Opt.strengthPass.run eighth.exp).cost X64.κ .copy < eighth.exp.cost X64.κ .copy := by
   decide
-example : ((Opt.strengthPass.run eighth.exp).denote ω0 (.cons (100 : Word) .nil) World.init).1 = 16 := by
+example : ((Opt.strengthPass.run eighth.exp).denote ω0 (.cons (100 : Word) .nil) World.init).1.1 = 16 := by
   decide +kernel
 
 /-! ## Certified size obligations
@@ -205,3 +246,22 @@ mp def midOk (lo hi : usize) : usize := lo + (hi - lo) / 2
 
 #guard runsGive midOk.exp (.cons (10 : Word) (.cons (4 : Word) .nil)) (7 : Word)
 #guard !runsGive midBug.exp (.cons (10 : Word) (.cons (4 : Word) .nil)) (7 : Word)
+
+/-! With the seeded bug `size-mul-wide`, a product of sizes is checked against `2^64`, and the copy
+`area17Bug` of `area17` is proved safe without the assumption of 64-bit sizes, which the message
+expected for `area17` rules out. -/
+
+#guard_msgs in
+set_option mp.selftest.doMutant "size-mul-wide" in
+mp def area17Bug (x : usize) requires x < 65537 : usize := x * 65536
+
+example := @area17Bug.safe
+
+/-! With the seeded bug `size-lit-wide`, a literal of `2^32` is accepted as a size without the
+assumption of 64-bit sizes, which the error expected for `bigLit` rules out. -/
+
+#guard_msgs in
+set_option mp.selftest.doMutant "size-lit-wide" in
+mp def bigLitBug : usize := 4294967296
+
+example : bigLitBug.run = 4294967296 := by decide

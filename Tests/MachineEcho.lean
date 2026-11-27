@@ -106,7 +106,7 @@ mp def echoStep (r : &mut EBuf)
     let _x := sysExit 0
     ()
   else if n <= 16 then
-    let _w := sysWriteS 1 (&r.bytes[0...<n])
+    let _w := sysWriteS 1 (&r.bytes[0...<n.toUsize])
     ()
   else
     let _x := sysExit 1
@@ -127,7 +127,7 @@ mp def badStep (r : &mut EBuf)
     let _x := sysExit 0
     ()
   else if n <= 16 then
-    let _w := sysWriteS 1 (&r.bytes[0...<n])
+    let _w := sysWriteS 1 (&r.bytes[0...<n.toUsize])
     ()
   else
     let _x := sysExit 0

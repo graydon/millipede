@@ -39,7 +39,7 @@ def Twice (k r : UInt64) : Prop := r = k + k ∧ Small k
 #guard_msgs in
 mp def pick (k : UInt64) requires Small k : UInt64 :=
   let t : Arr UInt64 4 := #v[1, 2, 3, 4]
-  t[k]
+  t[k.toUsize]
 
 #guard_msgs in
 mp def dbl (k : UInt64) requires Small k ensures Twice k result : UInt64 := k +% k
@@ -47,12 +47,12 @@ mp def dbl (k : UInt64) requires Small k ensures Twice k result : UInt64 := k +%
 /-- info: the obligations of `pick0` were not discharged automatically; prove them with `mp prove pick0.safe := …` (the goal is `pick0.SafeGoal`); left:
 k : UInt64
 h : Small k
-⊢ ↑k < 4 -/
+⊢ ↑k ≤ Word.max -/
 #guard_msgs in
 set_option mp.unfoldPreds false in
 mp def pick0 (k : UInt64) requires Small k : UInt64 :=
   let t : Arr UInt64 4 := #v[1, 2, 3, 4]
-  t[k]
+  t[k.toUsize]
 
 -- A root invariant given by a predicate is proved automatically for `init` and for each step.
 def Bounded (r : UInt64) : Prop := r ≤ 10
@@ -99,7 +99,7 @@ mp def firstOf (c : UInt64) ensures result ≤ 3 : UInt64 := do
   let t : Arr UInt64 3 := #v[40, 91, 123]
   let mut acc := 3
   for i in 0...<3 do
-    acc := if acc == 3 && t[i] == c then i else acc
+    acc := if acc == 3 && t[i] == c then i.toUInt64 else acc
   acc
 example : ∀ c, (firstOf c).run ≤ 3 := firstOf.post
 
@@ -131,7 +131,7 @@ pool's. -/
 structure Hold where
   pool : Pool8
   keys : Slots Pool8.Key 8
-  n : UInt64
+  n : usize
 deriving Data
 
 def WeakInv (r : Hold) : Prop := r.pool.Inv ∧ r.n.toNat ≤ 8
@@ -173,13 +173,13 @@ The report tells a proof by `mp_auto` apart from one written by hand. -/
 set_option mp.autoSafe false in
 mp def pickA (k : UInt64) requires Small k : UInt64 :=
   let t : Arr UInt64 4 := #v[1, 2, 3, 4]
-  t[k]
+  t[k.toUsize]
 mp prove pickA.safe := by mp_auto
 
 set_option mp.autoSafe false in
 mp def pickH (k : UInt64) requires Small k : UInt64 :=
   let t : Arr UInt64 4 := #v[1, 2, 3, 4]
-  t[k]
+  t[k.toUsize]
 mp prove pickH.safe := by
   mp_auto
 

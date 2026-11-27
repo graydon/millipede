@@ -133,14 +133,6 @@ def fmtArgs (cs : Array Expr) : String :=
       | .const m _ => if c.getAppNumArgs == 0 then toString m.componentsRev.head! else "_"
       | _ => "_") ""
 
-/-- Whether one type is a size and the other a word. The elaborator accepts either where the other
-is expected, with the same value, because a size is held in a word, and an operation on a size
-and a word is one on words. This rule is temporary and goes with phase U1, which bounds a size
-by 2^32: an operation mixing a size and a word is a word operation, so its result escapes that
-bound. -/
-def STy.sizeCompat (a b : STy) : Bool :=
-  (a == .usize && b == .u64) || (a == .u64 && b == .usize)
-
 /-- The value of a size term, if it is a numeral, as in a closed type. -/
 def STy.natOf? (n : Expr) : Option Nat := n.nat? <|> n.rawNatLit?
 

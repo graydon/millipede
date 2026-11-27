@@ -37,7 +37,7 @@ mp extern noreturn "exit" rExit (code : UInt64) : UInt64
 structure Ring where
   pool : Pool8
   keys : Slots Pool8.Key 8
-  n : UInt64
+  n : usize
   seen : UInt64
   sum : UInt64
 deriving Data
