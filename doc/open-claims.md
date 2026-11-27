@@ -13,6 +13,11 @@ a theorem proves it or when it is listed here.
   Checked by `#guard` in Tests/Witness.lean.
 - `X64Windows.Sound.Statement` — Millipede/Top/Platforms.lean — `compile_sound` for x64 Windows, for oracles whose result words are below `2^63` or `2^64 - 1` and programs whose data region is shorter than `2^31` bytes; the unrestricted statement is false because the routine returns `2^64 - 1` for every failure (Tests/Platforms.lean, `statusTrace`). The loader start is proved (`X64.Win.init_win`). Open: the system-call law on the Windows platform (`X64.Win.SysCall.Statement`); the selector's refusal of a constant `write` or a data region of `2^31` bytes or more, which `Sel.Ops.ExtLaws.len_write` and `len_mem` need; and the x64 simulation cases and package stated for a platform other than Linux, including the oracle restriction in `Sel.StepOkAt` and `Sel.SimPkg.Laws` and the room of `sysStack` bytes below every frame. Tested by scripts/win-check.sh.
 - `X64.Win.SysCall.Statement` — Millipede/Target/X64/WinSys.lean — that `call mp_win_sys` with the model of `kernel32.dll` satisfies `Sel.Ops.SysCall` with the window `sysStack`, for `Oracle.WinResults` and lengths below `2^31`; the run of the routine's blocks and the model functions is not proved.
+- `Httpd.Amplify.Statement` — Examples/Httpd/Amplify.lean — that the server takes at most 10,000
+  steps per byte moved and 6,000 per extern call under `X64.κ`: the cost contracts of the parsers
+  charge `parseHeaders` 51,966 steps per byte, and no contract bounds a step by the bytes it
+  examines, so the amortized argument over a run has nothing to cite. Checked after every step of
+  two runs by `#guard` in Tests/HttpdAmplify.lean.
 - `A64.MacLib.Fixed` — Millipede/Target/A64/MacLib.lean — duplicates `Load.Fixed` (Millipede/Object/LoadExt.lean); the macOS files should use the shared one, which needs an edit of MacLib.lean outside the Windows task.
 
 ## Still refused by `compile` (open)

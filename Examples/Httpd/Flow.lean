@@ -43,8 +43,8 @@ example (ω₁ ω₂ : Oracle) (hω : OAgree .trusted httpdPol ω₁ ω₂) (n :
   · exact ⟨hr.2.1 rfl, hw.2⟩
 
 -- The derivations cite those of their callees instead of checking their bodies again: the step
--- cites `serveNext`'s, which cites `classify`'s and `InBuf.fill`'s, the latter checked at `InBuf`
--- for every capacity and cited at 1024.
+-- cites `serveNext`'s, which cites `classify`'s and `readMore`'s, which cites `InBuf.fill`'s,
+-- checked at `InBuf` for every capacity and cited at 1024.
 open Lean in
 run_cmd do
   let uses (n c : Name) : Elab.Command.CommandElabM Bool := do
@@ -53,7 +53,8 @@ run_cmd do
     return v.getUsedConstants.contains c
   for (n, c) in [(``stepR.flows, ``serveNext.flows), (``stepR.flows, ``writeOut.flows),
       (``serveNext.flows, ``apply.flows), (``serveNext.flows, ``classify.flows),
-      (``serveNext.flows, ``InBuf.fill.flows), (``apply.flows, ``InBuf.consume.flows),
+      (``serveNext.flows, ``readMore.flows),
+      (``readMore.flows, ``InBuf.fill.flows), (``apply.flows, ``InBuf.consume.flows),
       (``httpd.flows_step, ``stepR.flows)] do
     unless ← uses n c do throwError "`{n}` does not cite `{c}`"
 

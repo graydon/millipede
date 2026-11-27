@@ -1,0 +1,38 @@
+module
+
+public import Examples.Httpd.Main
+public import Millipede.Top.Amplify
+
+@[expose] public section
+
+/-!
+# The server's amplification bound
+
+A peer that sends one byte per `read` makes the server examine only the new bytes in each step,
+because the root records where the search for the end of the header block stopped and how long a
+request whose header block is complete must be. `Httpd.Amplify.Statement` says that the server
+meets `Program.Amplification` under `X64.κ` with `ampA` steps per byte moved and `ampC` steps per
+extern call. A constant per call that covered a whole step's static bound would make the statement
+hold for any server, since every step that runs makes a call, so `ampC` is set near the cost of a
+step that reads one byte and parses nothing.
+
+Tests/HttpdAmplify.lean runs the server on two requests of 1024 bytes, one of them with a body,
+each delivered one byte per `read`, and checks the bound after every step. A server that searches
+the input from its start in every step exceeds it.
+-/
+
+namespace Httpd
+
+open Millipede
+
+/-- The steps the server may take per byte it moves. -/
+def ampA : Nat := 10000
+
+/-- The steps the server may take per extern call. -/
+def ampC : Nat := 6000
+
+/-- The server takes at most `ampA` steps per byte moved and `ampC` per extern call, under
+`X64.κ`, for every honest oracle. -/
+def Amplify.Statement : Prop := httpd.Amplification X64.κ ampA ampC
+
+end Httpd

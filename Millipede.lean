@@ -305,3 +305,4 @@ public import Millipede.Target.RV32.Laws
 public import Millipede.Target.RV32.Isa
 public import Millipede.Target.X64.WinSys
 public import Millipede.Compile.FoldMemo
+public import Millipede.Top.Amplify

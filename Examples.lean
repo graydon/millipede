@@ -20,3 +20,4 @@ public import Examples.Httpd.HeaderCost
 public import Examples.Httpd.ParseCost
 public import Examples.Httpd.HeadersCost
 public import Examples.Httpd.StepCost
+public import Examples.Httpd.Amplify

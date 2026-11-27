@@ -28,7 +28,7 @@ A reactor step of the server reads the header block at most once, with one call 
 inside `classify`, and on a buffer of 1024 bytes `parseHeaders.costLe` bounds that call by
 53,343,975 steps under `X64.κ`. Every other part of the step is charged its static cost. Since the
 server is safe, every call of `parseHeaders` meets its precondition, so `Exp.exec_steps_le_costSum`
-bounds the step by its static cost with that call charged 53,343,975, which is 79,468,406 steps.
+bounds the step by its static cost with that call charged 53,343,975, which is 79,469,107 steps.
 `httpd.stepBound` states the round bound of 100,000,000, and `httpd.machineBound` carries it to
 the instructions that the x64 Linux image runs in each reactor step.
 -/
@@ -85,8 +85,8 @@ theorem noPH_writeOut (ω : Oracle) (κ : CostModel) (c : Nat) :
 theorem noPH_writeLog (ω : Oracle) (κ : CostModel) (c : Nat) :
     writeLog.exp.SumWithin ω κ (ovAt "Httpd.parseHeaders" c) :=
   Exp.sumWithin_at_of_mentions _ _ _ _ _ _ (by decide)
-theorem noPH_fill (ω : Oracle) (κ : CostModel) (c : Nat) :
-    (InBuf.fill.exp 1024 (by decide)).SumWithin ω κ (ovAt "Httpd.parseHeaders" c) :=
+theorem noPH_readMore (ω : Oracle) (κ : CostModel) (c : Nat) :
+    readMore.exp.SumWithin ω κ (ovAt "Httpd.parseHeaders" c) :=
   Exp.sumWithin_at_of_mentions _ _ _ _ _ _ (by decide)
 
 /-- Unfolds `Exp.SumWithin` over a term down to the functions it calls, with the facts given. -/
@@ -108,7 +108,7 @@ theorem classify_calls (ω : Oracle) :
 /-- `serveNext` calls `parseHeaders` through `classify`. -/
 theorem serveNext_calls (ω : Oracle) :
     serveNext.exp.SumWithin ω X64.κ (ovAt "Httpd.parseHeaders" 53343975) := by
-  calls_unfold [serveNext.exp, classify_calls, noPH_apply, noPH_writeOut, noPH_fill]
+  calls_unfold [serveNext.exp, classify_calls, noPH_apply, noPH_writeOut, noPH_readMore]
 
 /-- A reactor step calls `parseHeaders` through `serveNext`. -/
 theorem step_calls (ω : Oracle) :
