@@ -222,17 +222,12 @@ def Loc.get (r : Regs) : Loc → UInt64
   | .eip => r.eip.toUInt64
   | .flags => r.flags.bits
 
-theorem toUInt64_inj {a b : UInt32} (h : a.toUInt64 = b.toUInt64) : a = b := by
-  have := congrArg UInt64.toNat h
-  simp only [UInt32.toNat_toUInt64] at this
-  exact UInt32.toNat_inj.mp this
-
 /-- Two register files that agree at every location are equal. -/
 theorem regs_ext {r r' : Regs} (h : ∀ l, Loc.get r l = Loc.get r' l) : r = r' := by
   obtain ⟨g, p, f⟩ := r
   obtain ⟨g', p', f'⟩ := r'
-  have hg : g = g' := funext fun x => toUInt64_inj (h (.gpr x))
-  have hp : p = p' := toUInt64_inj (h .eip)
+  have hg : g = g' := funext fun x => UInt32.toUInt64_inj.mp (h (.gpr x))
+  have hp : p = p' := UInt32.toUInt64_inj.mp (h .eip)
   have hf : f = f' := X64.Flags.bits_inj (h .flags)
   subst hg hp hf; rfl
 

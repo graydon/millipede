@@ -573,13 +573,6 @@ theorem condOf_mem {F : List Fact} {y : Nat} {cs : List Cmp} (h : condOf F y = s
   · obtain ⟨fa, hm, he⟩ := List.exists_of_findSome?_eq_some h
     cases fa <;> simp at he; obtain ⟨rfl, rfl⟩ := he; exact hm
 
-theorem maskOf_mem {F : List Fact} {y : Nat} {a : Operand} (h : maskOf F y = some a) :
-    Fact.val y .band a (.imm 255) ∈ F := by
-  obtain ⟨fa, hm, he⟩ := List.exists_of_findSome?_eq_some h
-  split at he
-  · split at he <;> cases he; subst_vars; exact hm
-  · cases he
-
 theorem constOf_mem {F : List Fact} {y : Nat} {w : UInt64} (h : constOf F y = some w) :
     Fact.const y w ∈ F := by
   obtain ⟨fa, hm, he⟩ := List.exists_of_findSome?_eq_some h

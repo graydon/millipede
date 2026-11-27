@@ -683,14 +683,6 @@ theorem exec_call {trap : State → Option State} {s : State} {lo k n : Nat} {r 
   simp only [exec, hsp, wa_pred hk, hst, Option.map_some]
   exact ⟨_, rfl, rfl, rfl, by simp, rfl⟩
 
-/-- The block of instruction `pc` ends at the label of `pc + 1`. -/
-theorem next_rip {f : Asm.Fn arch} {pc : Nat} {b : List SI} (hb : f.blocks[pc]? = some b)
-    {a : UInt64} {ρ : Asm.Ref → Option UInt64} {ins : List Instr}
-    (hr : Asm.resolveAt arch ρ (a + UInt64.ofNat (f.labelOff pc)) b = some ins) :
-    a + UInt64.ofNat (f.labelOff pc) + UInt64.ofNat (ins.flatMap encode).length =
-      a + UInt64.ofNat (f.labelOff (pc + 1)) := by
-  rw [(Asm.resolveAt_size asmLaws _ _ _ _ hr (encodeAll_eq _)).1, labelOff_succ f hb, UInt64.ofNat_add, UInt64.add_assoc]
-
 /-- `runIs_cons` with the instruction's length taken from its encoding. -/
 theorem runIs_cons' {ω : Oracle} {i : Instr} {is : List Instr} {t t₁ : State}
     (hh : t.world.halted = false) (he : exec (linux.trap ω) i (encode i).length t = some t₁) :
@@ -1864,10 +1856,6 @@ theorem ops_run_rdFix {ω : Oracle} {P : Lin.Prog} {AP : Asm.Prog arch}
     load_wa hR (show j + (x - c) < N by omega), -UInt32.ofNat_mul, loc_ne (k := k) (x := _) (r := .rax) rfl,
     loc_ne (k := k) (x := _) (r := .rcx) rfl]
   simpa [Alu.eval] using read_value _ _ _
-
-theorem mv_straight {d r : Reg} (hd : d ≠ .rsp) :
-    (Instr.movRR d r).branches = false ∧ (Instr.movRR d r).keepsSp = true := by
-  simp [Instr.writes, Instr.branches, Ne.symm hd]
 
 theorem ops_run_mv {ω : Oracle} {t : State} {d r : Reg} (hd : d ≠ .rsp)
     (hh : t.world.halted = false) :

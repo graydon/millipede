@@ -373,15 +373,4 @@ theorem label_addr {f : Asm.Fn A} {σ : String → Option UInt64} {a : UInt64} {
     f.refAddr σ a (.label l) = some (a + UInt64.ofNat (f.labelOff l)) := by
   simp [Asm.Fn.refAddr, hl]
 
-/-- The block of instruction `pc` ends at the label of `pc + 1`. -/
-theorem next_pc (hl : asm.Laws) {f : Asm.Fn A} {pc : Nat} {b : List A.SInstr}
-    (hb : f.blocks[pc]? = some b) {a : UInt64} {ρ : Asm.Ref → Option UInt64}
-    {ins : List A.isa.Instr} {code : List UInt8}
-    (hr : Asm.resolveAt A ρ (a + UInt64.ofNat (f.labelOff pc)) b = some ins)
-    (he : Asm.encodeAll A.isa ins = some code) :
-    a + UInt64.ofNat (f.labelOff pc) + UInt64.ofNat code.length =
-      a + UInt64.ofNat (f.labelOff (pc + 1)) := by
-  rw [(Asm.resolveAt_size hl _ _ _ _ hr he).1, labelOff_succ f hb, UInt64.ofNat_add,
-    UInt64.add_assoc]
-
 end Millipede.Sel

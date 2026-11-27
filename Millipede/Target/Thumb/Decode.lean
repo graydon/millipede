@@ -211,12 +211,6 @@ end Millipede.Thumb
 
 namespace Millipede.Thumb
 
-theorem Reg.gen_iff (k : Reg) : k.gen = true ↔ k.toNat ≠ 13 ∧ k.toNat ≠ 15 := by
-  simp only [Reg.gen, Bool.and_eq_true, bne_iff_ne, ne_eq, ← BitVec.toNat_inj]; rfl
-
-theorem ofNat_congr {n x y : Nat} (h : x % 2 ^ n = y % 2 ^ n) : BitVec.ofNat n x = BitVec.ofNat n y :=
-  BitVec.eq_of_toNat_eq (by simpa using h)
-
 theorem ofNat_eq {n w : Nat} {x : BitVec n} (h : w % 2 ^ n = x.toNat) : BitVec.ofNat n w = x :=
   BitVec.eq_of_toNat_eq (by simpa using h)
 
