@@ -195,8 +195,8 @@ def lowerTA (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp Γ t → SBT →
         seqM (emitM (.tick (.mem p.depth (width t)))) (seqM (emitM (atomSlotsS a ρ K (min t.slotN nw)))
           (lowerTA T k (an.c 0) tm ρ sρ n d))
       | none =>
-        seqM (emitM (.tick (.mem p.depth (width t)))) (seqM (emitM (atomTo a ρ n))
-          (seqM (emitM (placeWrite p ρ n)) (lowerTA T k (an.c 0) tm ρ sρ n d)))
+        seqM (emitM (.tick (.mem p.depth (width t)))) (seqM (emitM (assignW p a ρ n))
+          (lowerTA T k (an.c 0) tm ρ sρ n d))
   | _, _, .case (t := t) (p := pt) (q := qt) s sp eP eQ, an, tm, ρ, sρ, n, d =>
     let po := payloadOff t.data.shape
     let ls := scrutLoc s ρ n

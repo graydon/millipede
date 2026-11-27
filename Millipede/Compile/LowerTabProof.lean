@@ -198,8 +198,7 @@ theorem lowerTA_sim (T : FnTable) (hT : T.Coh) : ∀ {Γ : List Ty} {t : Ty} (e 
     split <;> rename_i hk <;> simp only [hk]
     · exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (ih h _ _ _ _ _ _))
     · split <;> rename_i hk <;> simp only [hk]
-      · exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (ih h _ _ _ _ _ _))
-      · exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (ih h _ _ _ _ _ _)))
+      all_goals exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (ih h _ _ _ _ _ _))
   | case s sp eP eQ ihP ihQ =>
     intro h an tm ρ sρ n d; simp only [lowerTA, lowerMA]
     split <;> rename_i hk <;> simp only [hk]

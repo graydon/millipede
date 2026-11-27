@@ -387,13 +387,18 @@ theorem msound_assign_pair2 {Γ : List Ty} {t : Ty} {N : Nat} {u : Ty} [Inhabite
       (.pair2 p i j) hns _) H.safe.2) kk
     (c + (Tick.mem (Place.pair2 p i j).depth (width (.pair t t))).cost κ)
   have hlen := H.lay.length
-  refine (MSim.tick (Q := TQ tm bp d ρ S u) (prot := Prot bp n d (tm.dsz u) Γ S W) H.run (MSim.runs H.run hr₁
-    (hf₁ BP (by decide) (by decide)) (fun x hx => wr_out (by omega) (by unfold Prot at hx; omega)
-      (by unfold Prot at hx; omega))
-    (MSim.runs H.run hr₂ hb₂ (fun x hx => ?_) hK))).of_eq rfl rfl (by simp [Exp.exec, Tick.cost])
+  have hcode : lowerM (.assign (.pair2 p i j) a k) tm ρ n d =
+      .seq (.tick (.mem (Place.pair2 p i j).depth (width (.pair t t))))
+        (.seq (.seq (atomTo a ρ n) (placeWrite (.pair2 p i j) ρ n)) (lowerM k tm ρ n d)) := by
+    rw [← assignW_mem _ a ρ n (Or.inl rfl)]; rfl
+  rw [hcode]
+  refine (MSim.tick (Q := TQ tm bp d ρ S u) (prot := Prot bp n d (tm.dsz u) Γ S W) H.run
+    (MSim.runs H.run (Runs.seq hr₁ hr₂) (hb₂.trans (hf₁ BP (by decide) (by decide)))
+      (fun x hx => ?_) hK)).of_eq rfl rfl (by simp [Exp.exec, Tick.cost])
   obtain ⟨hx1, hx2, hx3⟩ := hx
   have hxn : x < bp + n := hx1
-  exact hout₂ x (by omega) fun hin => hx3 (InW.place p H.restr.1 hin hlen.2)
+  rw [hout₂ x (by omega) fun hin => hx3 (InW.place p H.restr.1 hin hlen.2)]
+  exact wr_out (by omega) (by omega) (by omega)
 
 end
 

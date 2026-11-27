@@ -527,6 +527,24 @@ def placeAddr {Γ : List Ty} : {t : Ty} → Place Γ t → List Loc → Stmt
   | _, .pair2S (t := t) (dflt := _) m i j, ρ =>
     pairAddrCode (varAddr (ρ.getD m.idx default) RA) i j ρ t.size
 
+/-- The address of a place for one access, as code that puts a base address in `RA` and a
+displacement to add to it. A field adds its offset to the displacement, so an access to a field
+needs no addition of its own. -/
+def placeAddrD {Γ : List Ty} : {t : Ty} → Place Γ t → List Loc → Stmt × Nat
+  | _, .var m, ρ => (placeAddr (.var m) ρ, 0)
+  | _, .field p l, ρ =>
+    match p.loc2 ρ with
+    | some _ => (placeAddr (.field p l) ρ, 0)
+    | none => ((placeAddrD p ρ).1, (placeAddrD p ρ).2 + lensOff l)
+  | _, .index (t := t) (dflt := _) p i, ρ =>
+    (.seq (placeAddrD p ρ).1 (elemAddr i ρ t.size), (placeAddrD p ρ).2)
+  | _, .slot (t := t) (dflt := _) p i, ρ =>
+    (.seq (placeAddrD p ρ).1 (elemAddr i ρ t.size), (placeAddrD p ρ).2)
+  | _, .range p lo len, ρ => (placeAddr (.range p lo len) ρ, 0)
+  | _, .pair2 (dflt := dflt) p i j, ρ => (placeAddr (.pair2 (dflt := dflt) p i j) ρ, 0)
+  | _, .rangeS m lo len, ρ => (placeAddr (.rangeS m lo len) ρ, 0)
+  | _, .pair2S (dflt := dflt) m i j, ρ => (placeAddr (.pair2S (dflt := dflt) m i j) ρ, 0)
+
 /-- The size of the slot that a borrow of a place takes: one address, which for a slice is that
 of its first element, or two for the pair `p[i], p[j]`. A slice's length is not stored, because
 the code reaches a slice only through its elements and the obligations bound their indices. -/
@@ -600,7 +618,7 @@ def placeRead {Γ : List Ty} : {t : Ty} → Place Γ t → List Loc → Nat → 
       (.seq (atomWord j ρ RX) (.seq (.bin .mul RX (.slot RX) (.imm (UInt64.ofNat t.size)))
       (.seq (.bin .add RB (.slot RB) (.slot RX))
         (copyB (.slot RB) 0 (.slot BP) (d + fieldOff (Data.shape (t.carrier × t.carrier)) 1) t.size)))))))))
-  | t, p, ρ, d => .seq (placeAddr p ρ) (copyB (.slot RA) 0 (.slot BP) d t.size)
+  | t, p, ρ, d => .seq (placeAddrD p ρ).1 (copyB (.slot RA) (placeAddrD p ρ).2 (.slot BP) d t.size)
 
 /-- Copy the value at offset `src` into a place. For `p[i], p[j]` both element addresses are
 computed before either element is written, because an index variable may live inside the array's
@@ -614,7 +632,20 @@ def placeWrite {Γ : List Ty} : {t : Ty} → Place Γ t → List Loc → Nat →
       (.seq (.bin .add RB (.slot RB) (.slot RX))
       (.seq (copyB (.slot BP) src (.slot RA) 0 t.size)
         (copyB (.slot BP) (src + fieldOff (Data.shape (t.carrier × t.carrier)) 1) (.slot RB) 0 t.size)))))))))
-  | t, p, ρ, src => .seq (placeAddr p ρ) (copyB (.slot BP) src (.slot RA) 0 t.size)
+  | t, p, ρ, src => .seq (placeAddrD p ρ).1 (copyB (.slot BP) src (.slot RA) (placeAddrD p ρ).2 t.size)
+
+/-- Write an atom over a place in memory. An atom in frame slots or a literal is stored straight at
+the place's address. Any other atom, and any atom written to a pair of elements, is first copied
+to offset `n` and from there over the place, because its bytes may overlap the place's. -/
+def assignW {Γ : List Ty} {t : Ty} (p : Place Γ t) (a : Atom Γ t) (ρ : List Loc) (n : Nat) : Stmt :=
+  match p.isPair2, a with
+  | false, .var m =>
+    match ρ.getD m.idx default with
+    | .slot _ k nw =>
+      .seq (placeAddrD p ρ).1 (stSlots (scalarWidth t.size) (.slot RA) (placeAddrD p ρ).2 k nw)
+    | _ => .seq (atomTo a ρ n) (placeWrite p ρ n)
+  | false, .lit v => .seq (placeAddrD p ρ).1 (writeB (.slot RA) (placeAddrD p ρ).2 (Data.encodeBytes v))
+  | true, _ => .seq (atomTo a ρ n) (placeWrite p ρ n)
 
 /-- Compute `Place.check` into `RY` as `1` or `0`. The result is `none` when a selector cannot be
 checked at run time, such as a `Slots` cell, which has no tag, or when an array's length does not
@@ -1836,7 +1867,8 @@ def lowerM : {Γ : List Ty} → {t : Ty} → Exp Γ t → Tl → List Loc → Na
          | _ => stSlots (scalarWidth t.size) (.slot BP) d K (min t.slotN nw)
        | none =>
          match tm with
-         | .word k => .seq (placeAddr p ρ) (ldSlots (scalarWidth t.size) k (.slot RA) 0 t.slotN)
+         | .word k => .seq (placeAddrD p ρ).1
+           (ldSlots (scalarWidth t.size) k (.slot RA) (placeAddrD p ρ).2 t.slotN)
          | _ => placeRead p ρ d)
   | _, _, .assign (t := t) p a k, tm, ρ, n, d =>
     match p.slotOf ρ with
@@ -1849,8 +1881,7 @@ def lowerM : {Γ : List Ty} → {t : Ty} → Exp Γ t → Tl → List Loc → Na
         .seq (.tick (.mem p.depth (width t))) (.seq (atomSlotsS a ρ K (min t.slotN nw))
           (lowerM k tm ρ n d))
       | none =>
-        .seq (.tick (.mem p.depth (width t))) (.seq (atomTo a ρ n) (.seq (placeWrite p ρ n)
-          (lowerM k tm ρ n d)))
+        .seq (.tick (.mem p.depth (width t))) (.seq (assignW p a ρ n) (lowerM k tm ρ n d))
   | _, _, .case (t := t) (p := pt) (q := qt) (u := u) s sp eP eQ, tm, ρ, n, d =>
     let po := payloadOff t.data.shape
     let ls := scrutLoc s ρ n

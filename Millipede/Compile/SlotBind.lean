@@ -811,7 +811,8 @@ def lowerMA : {Γ : List Ty} → {t : Ty} → Exp Γ t → SBT → Tl → List L
          | _ => stSlots (scalarWidth t.size) (.slot BP) d K (min t.slotN nw)
        | none =>
          match tm with
-         | .word k => .seq (placeAddr p ρ) (ldSlots (scalarWidth t.size) k (.slot RA) 0 t.slotN)
+         | .word k => .seq (placeAddrD p ρ).1
+           (ldSlots (scalarWidth t.size) k (.slot RA) (placeAddrD p ρ).2 t.slotN)
          | _ => placeRead p ρ d)
   | _, _, .assign (t := t) p a k, an, tm, ρ, sρ, n, d =>
     match p.slotOf ρ with
@@ -824,8 +825,7 @@ def lowerMA : {Γ : List Ty} → {t : Ty} → Exp Γ t → SBT → Tl → List L
         .seq (.tick (.mem p.depth (width t))) (.seq (atomSlotsS a ρ K (min t.slotN nw))
           (lowerMA k (an.c 0) tm ρ sρ n d))
       | none =>
-        .seq (.tick (.mem p.depth (width t))) (.seq (atomTo a ρ n) (.seq (placeWrite p ρ n)
-          (lowerMA k (an.c 0) tm ρ sρ n d)))
+        .seq (.tick (.mem p.depth (width t))) (.seq (assignW p a ρ n) (lowerMA k (an.c 0) tm ρ sρ n d))
   | _, _, .case (t := t) (p := pt) (q := qt) (u := u) s sp eP eQ, an, tm, ρ, sρ, n, d =>
     let po := payloadOff t.data.shape
     let ls := scrutLoc s ρ n

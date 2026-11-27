@@ -1204,7 +1204,8 @@ theorem msound_put {Γ : List Ty} {t : Ty} {n' : Nat} {u : Ty} (p : Place Γ (.s
   have hjb : j * t.size + t.size ≤ n' * t.size := by
     rw [← Nat.succ_mul]; exact Nat.mul_le_mul_right _ hj
   obtain ⟨f₄, hf₄, hr₄, hH'', hHout⟩ := stash_copy (κ := κ) (ω := ω) (L := L) (h := h) (n := n)
-    (hb₃.trans (hb₂.trans hfb₁)) ha₃ hBl (by omega) (by omega) (by omega)
+    (hb₃.trans (hb₂.trans hfb₁)) (by rw [Nat.sub_zero]; exact ha₃) (Nat.zero_le _) hBl (by omega)
+    (by omega) (by omega)
   generalize hH' : wr (wr h (bp + n) B) ((placeA p S env) + j * t.size) B = H₁ at hr₄ hH'' hHout
   have hrepS := slots_write_repr (τ := t) (v := a.denote env) (p.get env) hj (by omega) hg.2 hHout
     (by

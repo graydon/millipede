@@ -325,6 +325,43 @@ example : pair2Write.memOk = true := by decide
 #guard memRun κ2 ω0 pair2Write (.cons #v[1, 2, 3] .nil) 2000 =
     memCore κ2 ω0 pair2Write (.cons #v[1, 2, 3] .nil)
 
+/-- An atom in a slot or a literal is stored straight at its place, the second field of
+element 1, whose offset is the displacement of the store:
+`a[1].y := 7; let s = a[0].x + 5; a[0].y := s; a`. -/
+def directW : Exp [.arr PT 2] (.arr PT 2) :=
+  .assign (.field (.index (.var .here) (.lit 1)) Pt.ly) (.lit 7)
+    (.let_ (.read (.field (.index (.var .here) (.lit 0)) Pt.lx))
+      (.let_ (bin .add v0 (.lit 5))
+        (.assign (.field (.index (.var (.there (.there .here))) (.lit 0)) Pt.ly) v0 (.atom v2))))
+example : directW.memOk = true := by decide
+#guard memRun κ2 ω0 directW (.cons #v[⟨1, 2⟩, ⟨3, 4⟩] .nil) 3000 =
+    memCore κ2 ω0 directW (.cons #v[⟨1, 2⟩, ⟨3, 4⟩] .nil)
+#guard (memRun κ2 ω0 directW (.cons #v[⟨1, 2⟩, ⟨3, 4⟩] .nil) 3000).1 =
+    Data.encodeBytes (#v[⟨1, 6⟩, ⟨3, 7⟩] : Vector Pt 2)
+/- Each assignment is the place's base address followed by one store, whose displacement is the
+field's offset. -/
+#guard match assignW (Γ := [.arr PT 2]) (.field (.index (.var .here) (.lit 1)) Pt.ly) (.lit 7)
+    [.own 0] 32 with
+  | .seq _ (.seq (.store .w64 (.slot 1) o (.imm v)) .skip) => o == 8 && v == 7
+  | _ => false
+#guard match assignW (Γ := [.u64, .arr PT 2]) (.field (.index (.var (.there .here)) (.lit 0)) Pt.ly)
+    v0 [.slot 32 16 1, .own 0] 40 with
+  | .seq _ (.seq (.store .w64 (.slot 1) o (.slot 16)) .skip) => o == 8
+  | _ => false
+
+/-- The seeded bug of a store through `RA` that drops its displacement. -/
+def dropDisp : Stmt → Stmt
+  | .seq a b => .seq (dropDisp a) (dropDisp b)
+  | .ite c a b => .ite c (dropDisp a) (dropDisp b)
+  | .store w (.slot 1) _ v => .store w (.slot 1) 0 v
+  | s => s
+/- With the seeded bug the run of `directW` writes the first field of each element, and the
+comparison with the source fails. -/
+#guard (let s := nextN κ2 ω0 3000 ⟨dropDisp (lowerM directW .none [.own 0] 48 32), [], Frame.zero,
+      fun a => (envBytes (Env.cons (t := .arr PT 2) #v[⟨1, 2⟩, ⟨3, 4⟩] .nil)).getD a.toNat 0,
+      World.init, 0⟩
+    rd s.mem 32 32) ≠ (memCore κ2 ω0 directW (.cons #v[⟨1, 2⟩, ⟨3, 4⟩] .nil)).1
+
 /- The same comparison fails for code lowered with the parameter at the wrong offset, that of
 its second field. -/
 #guard (let s := nextN κ2 ω0 3000 ⟨lowerM borrowY .none [.own 8] 32 16, [], Frame.zero,
@@ -390,12 +427,12 @@ def rootAfter (κ : CostModel) (ω : Oracle) (p : Program) (fuel : Nat) : List U
   rd (nextN κ ω fuel (lowerProg p).init).mem 0 p.State.size
 
 example : (lower ptProg).toBool = true := by decide +kernel
-/-- After 250 transitions the lowered program has done three steps, and the root's bytes are
+/-- After 180 transitions the lowered program has done three steps, and the root's bytes are
 those of the source root. -/
-example : rootAfter κ2 ω0 ptProg 250 = Data.encodeBytes (ptProg.run ω0 3).1 := by decide +kernel
+example : rootAfter κ2 ω0 ptProg 180 = Data.encodeBytes (ptProg.run ω0 3).1 := by decide +kernel
 example : rootAfter κ2 ω0 bumpProg 230 = Data.encodeBytes (bumpProg.run ω0 2).1 := by decide +kernel
 /-- The root differs from the root after two steps. -/
-example : rootAfter κ2 ω0 ptProg 250 ≠ Data.encodeBytes (ptProg.run ω0 2).1 := by decide +kernel
+example : rootAfter κ2 ω0 ptProg 180 ≠ Data.encodeBytes (ptProg.run ω0 2).1 := by decide +kernel
 /-- A step that does not hand back its root in place writes its result to a temporary above the
 root, which is then copied over the root. -/
 def ptFresh : Program where
@@ -409,10 +446,10 @@ example : (lower ptFresh).toBool = true := by decide +kernel
 example : ptFresh.stepTmp = 16 := by decide
 /-- Each step swaps the fields and increments one, reading the old root while it builds the new
 one. -/
-example : rootAfter κ2 ω0 ptFresh 330 = Data.encodeBytes (ptFresh.run ω0 3).1 := by decide +kernel
+example : rootAfter κ2 ω0 ptFresh 300 = Data.encodeBytes (ptFresh.run ω0 3).1 := by decide +kernel
 example : (ptFresh.run ω0 3).1 = (⟨12, 1⟩ : Pt) := rfl
 /-- The root differs from the root after two steps. -/
-example : rootAfter κ2 ω0 ptFresh 330 ≠ Data.encodeBytes (ptFresh.run ω0 2).1 := by decide +kernel
+example : rootAfter κ2 ω0 ptFresh 300 ≠ Data.encodeBytes (ptFresh.run ω0 2).1 := by decide +kernel
 
 /-! ## The memory refinement for one program
 

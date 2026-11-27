@@ -14,6 +14,8 @@ offset, or the address that its reference slot holds. This module proves that th
 finds, reads and writes that range. Its main theorems are the following:
 
 * `placeAddr_runs`: the address code computes the root's address plus the offset into `RA`;
+* `placeAddrD_runs`: the base code of a single access leaves that address less the access's
+  displacement in `RA`;
 * `place_get`: under the place's obligation, the range represents `Place.get`, also when the root
   is a lender with a hole, as long as the place does not overlap the lent place;
 * `place_set`: writing bytes that represent `v` over the range of a writable root, and nowhere
@@ -338,6 +340,69 @@ theorem placeAddr_runs {Γ : List Ty} {t : Ty} (p : Place Γ t) {ρ : List Loc} 
       (hfe.keep hr.keep) hl hnh.2 hnL hnU
     refine ⟨f₂, Runs.seq hr hr₂, hb₂.trans hb, ?_, fun x h1 h2 => (hx₂ x h1 h2).trans (hx x h1 h2)⟩
     rw [ha₂]; simp only [placeA]
+  | range => simp [Place.contig] at hc
+  | pair2 => simp [Place.contig] at hc
+  | rangeS => simp [Place.contig] at hc
+  | pair2S => simp [Place.contig] at hc
+
+theorem placeAddrD_base {Γ : List Ty} {t : Ty} (p : Place Γ t) {ρ : List Loc} {S : List SI}
+    {W : List Bool} {n bp : Nat} {env : Env Γ} {f : Frame} {h : Heap} (hc : p.contig = true)
+    (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ)
+    (hl : Lay bp n Γ ρ S W)
+    (hnh : p.IdxNH S) (hL : p.Lawful) (hnp : p.NotPair S) (hnL : bp + n ≤ L)
+    (hnU : bp + n ≤ UInt64.size)
+    (he : placeAddrD p ρ = (placeAddr p ρ, 0)) :
+    ∃ f', Runs κ ω L (placeAddrD p ρ).1 f h f' h ∧ f' BP = f BP ∧
+      (placeAddrD p ρ).2 ≤ placeA p S env ∧
+      f' RA = UInt64.ofNat (placeA p S env - (placeAddrD p ρ).2) ∧
+      ∀ x, x ≠ RA → x ≠ RX → f' x = f x := by
+  obtain ⟨f', hr, hb, ha, hx⟩ := placeAddr_runs (κ := κ) (ω := ω) (L := L) p hc hf henv hfe hl
+    hnh hL hnp hnL hnU
+  exact ⟨f', by rw [he]; exact hr, hb, by rw [he]; omega, by rw [he, Nat.sub_zero]; exact ha, hx⟩
+
+/-- The base code of a contiguous place that is not a pair reference as a whole puts in `RA` the
+place's address less the displacement. -/
+theorem placeAddrD_runs {Γ : List Ty} {t : Ty} (p : Place Γ t) {ρ : List Loc} {S : List SI}
+    {W : List Bool} {n bp : Nat} {env : Env Γ} {f : Frame} {h : Heap} (hc : p.contig = true)
+    (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ)
+    (hl : Lay bp n Γ ρ S W)
+    (hnh : p.IdxNH S) (hL : p.Lawful) (hnp : p.NotPair S) (hnL : bp + n ≤ L)
+    (hnU : bp + n ≤ UInt64.size) :
+    ∃ f', Runs κ ω L (placeAddrD p ρ).1 f h f' h ∧ f' BP = f BP ∧
+      (placeAddrD p ρ).2 ≤ placeA p S env ∧
+      f' RA = UInt64.ofNat (placeA p S env - (placeAddrD p ρ).2) ∧
+      ∀ x, x ≠ RA → x ≠ RX → f' x = f x := by
+  induction p generalizing f with
+  | var m => exact placeAddrD_base _ hc hf henv hfe hl hnh hL hnp hnL hnU rfl
+  | @field s t' p l ih =>
+    cases hloc : p.loc2 ρ with
+    | some o =>
+      exact placeAddrD_base _ hc hf henv hfe hl hnh hL hnp hnL hnU (by simp only [placeAddrD, hloc])
+    | none =>
+      have hnp' := p.notPair_of_loc2 hl hloc
+      have hs2 : p.snd2 S = none := by
+        cases p with
+        | var m => exact Place.snd2_none _ (hnp' (by simp [Place.isVarAt, Place.root]))
+        | _ => rfl
+      obtain ⟨f₁, hr, hb, hd, ha, hx⟩ := ih hc hf hfe hnh hL.1 hnp'
+      have hA : placeA (p.field l) S env = placeA p S env + lensOff l := by simp only [placeA, hs2]
+      simp only [placeAddrD, hloc, hA]
+      exact ⟨f₁, hr, hb, by omega, by rw [ha]; congr 1; omega, hx⟩
+  | @index t' n' _ p i ih =>
+    obtain ⟨f₁, hr, hb, hd, ha, hx⟩ := ih hc hf hfe hnh.1 hL (p.notPair_of_ty hl (arr_not_prod t' n'))
+    obtain ⟨f₂, hr₂, hb₂, ha₂, hx₂⟩ := elemAddr_runs (κ := κ) (ω := ω) i _ _ (hb.trans hf) ha henv
+      (hfe.keep hr.keep) hl hnh.2 hnL hnU
+    refine ⟨f₂, Runs.seq hr hr₂, hb₂.trans hb, ?_, ?_, fun x h1 h2 => (hx₂ x h1 h2).trans (hx x h1 h2)⟩
+    · simp only [placeAddrD, placeA]; omega
+    · rw [ha₂]; simp only [placeAddrD, placeA]; congr 1; omega
+  | @slot t' n' _ p i ih =>
+    obtain ⟨f₁, hr, hb, hd, ha, hx⟩ := ih hc hf hfe hnh.1 hL
+      (p.notPair_of_ty hl (slots_not_prod t' n'))
+    obtain ⟨f₂, hr₂, hb₂, ha₂, hx₂⟩ := elemAddr_runs (κ := κ) (ω := ω) i _ _ (hb.trans hf) ha henv
+      (hfe.keep hr.keep) hl hnh.2 hnL hnU
+    refine ⟨f₂, Runs.seq hr hr₂, hb₂.trans hb, ?_, ?_, fun x h1 h2 => (hx₂ x h1 h2).trans (hx x h1 h2)⟩
+    · simp only [placeAddrD, placeA]; omega
+    · rw [ha₂]; simp only [placeAddrD, placeA]; congr 1; omega
   | range => simp [Place.contig] at hc
   | pair2 => simp [Place.contig] at hc
   | rangeS => simp [Place.contig] at hc
@@ -1140,12 +1205,14 @@ theorem place_set {Γ : List Ty} {t : Ty} (p : Place Γ t) {ρ : List Loc} {S : 
 
 theorem placeRead_contig {Γ : List Ty} {t : Ty} (p : Place Γ t) (ρ : List Loc) (d : Nat)
     (hc : p.contig = true) :
-    placeRead p ρ d = .seq (placeAddr p ρ) (copyB (.slot RA) 0 (.slot BP) d t.size) := by
+    placeRead p ρ d =
+      .seq (placeAddrD p ρ).1 (copyB (.slot RA) (placeAddrD p ρ).2 (.slot BP) d t.size) := by
   cases p <;> first | rfl | simp [Place.contig] at hc
 
 theorem placeWrite_contig {Γ : List Ty} {t : Ty} (p : Place Γ t) (ρ : List Loc) (src : Nat)
     (hc : p.contig = true) :
-    placeWrite p ρ src = .seq (placeAddr p ρ) (copyB (.slot BP) src (.slot RA) 0 t.size) := by
+    placeWrite p ρ src =
+      .seq (placeAddrD p ρ).1 (copyB (.slot BP) src (.slot RA) (placeAddrD p ρ).2 t.size) := by
   cases p <;> first | rfl | simp [Place.contig] at hc
 
 /-- A writable root's storage is in `InW`. -/
@@ -1237,17 +1304,18 @@ theorem placeRead_runs {Γ : List Ty} {t : Ty} (p : Place Γ t) {ρ : List Loc} 
     (hnL : bp + n ≤ L) (hpv : p.ExtOk S) (hns : (ρ.getD p.root default).isSlot = false) :
     ∃ f', f' BP = f BP ∧ Runs κ ω L (placeRead p ρ d) f h f'
       (wr h (bp + d) (rd h (placeA p S env) t.size)) := by
-  obtain ⟨f₁, hr₁, hb₁, ha₁, _⟩ := placeAddr_runs (κ := κ) (ω := ω) p hc hf henv hfe hl hnh.1 hL
-    (hpv.notPair hl) hnL hbn
+  obtain ⟨f₁, hr₁, hb₁, hd₁, ha₁, _⟩ := placeAddrD_runs (κ := κ) (ω := ω) p hc hf henv hfe hl
+    hnh.1 hL (hpv.notPair hl) hnL hbn
   have hg := place_get p hc hL hok henv hl hnh.2 hpv hns
   obtain ⟨f₂, hf₂, hr₂⟩ := copyB_runs (κ := κ) (ω := ω) (L := L) (.slot RA) (.slot BP) (by decide)
-    (by decide) t.size 0 d (placeA p S env) bp f₁ h ha₁ (hb₁.trans hf)
+    (by decide) t.size (placeAddrD p ρ).2 d _ bp f₁ h ha₁ (hb₁.trans hf)
     (by omega) (by omega) (by
       have := disj_of_pt fun x h1 h2 => Away.place p hd hl henv hc hL hok hpv h1 h2
       omega)
     (by omega) (by omega)
   rw [placeRead_contig p ρ d hc]
-  exact ⟨f₂, (hf₂ BP (by decide)).trans hb₁, Runs.seq hr₁ (by simpa using hr₂)⟩
+  rw [Nat.sub_add_cancel hd₁] at hr₂
+  exact ⟨f₂, (hf₂ BP (by decide)).trans hb₁, Runs.seq hr₁ hr₂⟩
 
 /-! ## Whole-word fields of slot-resident variables -/
 
@@ -1376,12 +1444,13 @@ theorem msound_read {Γ : List Ty} {t : Ty} (p : Place Γ t) (hc : p.contig = tr
     have hnh := p.nh_of .read H.hole
     have hpv : p.ExtOk S :=
       VS.place p H.vs fun i h => Place.VSafe_isVarAt (by simpa [Exp.VSafe] using h)
-    obtain ⟨f₁, hr₁, hb₁, ha₁, _⟩ := placeAddr_runs (κ := κ) (ω := ω) (L := L) p hc H.bpOk
+    obtain ⟨f₁, hr₁, hb₁, hd₁, ha₁, _⟩ := placeAddrD_runs (κ := κ) (ω := ω) (L := L) p hc H.bpOk
       H.envRel H.sl.rel H.lay hnh.1 H.lawful (hpv.notPair H.lay) H.nL H.nU
     have hg := place_get p hc H.lawful H.safe H.envRel H.lay hnh.2 hpv hns
     have hnL := H.nL; have hnU := H.nU
-    obtain ⟨f', hld, hfb, hlo, hv⟩ := load_words (κ := κ) (ω := ω) (L := L) (K := K) (o := 0)
-      hts ha₁ (by decide) H.tmOk.1 (by simpa using hg.2) (by omega) (by omega)
+    obtain ⟨f', hld, hfb, hlo, hv⟩ := load_words (κ := κ) (ω := ω) (L := L) (K := K)
+      (o := (placeAddrD p ρ).2) hts ha₁ (by decide) H.tmOk.1
+      (by rw [Nat.sub_add_cancel hd₁]; exact hg.2) (by omega) (by omega)
     simp only [lowerM, hsf]
     exact MSim.tick_word H.run (Reaches.seq hr₁.run hld) rfl (by simp [Exp.exec, Tick.cost])
       (hfb.trans hb₁) (fun x hx hlt => (hlo x hlt).trans (hr₁.keep x hx))
@@ -1404,21 +1473,22 @@ theorem msound_read {Γ : List Ty} {t : Ty} (p : Place Γ t) (hc : p.contig = tr
 
 /-- A value `B` staged at the watermark `bp + n` and copied to the address `A` in `RA`, below the
 watermark: the bytes at `A` are then `B`, and nothing outside them changes. -/
-theorem stash_copy {f : Frame} {h : Heap} {B : List UInt8} {n bp A sz : Nat}
-    (hf : f BP = UInt64.ofNat bp) (ha : f RA = UInt64.ofNat A) (hBl : B.length = sz)
+theorem stash_copy {f : Frame} {h : Heap} {B : List UInt8} {n bp A sz o : Nat}
+    (hf : f BP = UInt64.ofNat bp) (ha : f RA = UInt64.ofNat (A - o)) (ho : o ≤ A)
+    (hBl : B.length = sz)
     (hA : A + sz ≤ bp + n) (hU : bp + n + sz ≤ UInt64.size) (hL : bp + n + sz ≤ L) :
     ∃ f', f' BP = f BP ∧
-      Runs κ ω L (copyB (.slot BP) n (.slot RA) 0 sz) f (wr h (bp + n) B) f'
+      Runs κ ω L (copyB (.slot BP) n (.slot RA) o sz) f (wr h (bp + n) B) f'
         (wr (wr h (bp + n) B) A B) ∧
       rd (wr (wr h (bp + n) B) A B) A sz = B ∧
       ∀ x, x < UInt64.size → ¬ InR A sz x →
         wr (wr h (bp + n) B) A B (UInt64.ofNat x) = wr h (bp + n) B (UInt64.ofNat x) := by
   obtain ⟨f', hf', hr⟩ := copyB_runs (κ := κ) (ω := ω) (L := L) (.slot BP) (.slot RA) (by decide)
-    (by decide) sz n 0 bp A f (wr h (bp + n) B) hf ha (by omega) (by omega) (Or.inr (by omega))
-    (by omega) (by omega)
+    (by decide) sz n o bp (A - o) f (wr h (bp + n) B) hf ha (by omega) (by omega)
+    (Or.inr (by omega)) (by omega) (by omega)
   have hB : rd (wr h (bp + n) B) (bp + n) sz = B := by
     have := rd_wr h (bp + n) B (by omega); rwa [hBl] at this
-  rw [hB, Nat.add_zero] at hr
+  rw [hB, Nat.sub_add_cancel ho] at hr
   exact ⟨f', hf' BP (by decide), hr, by rw [← hBl, rd_wr _ _ _ (by omega)],
     fun x hx hn => wr_out (by omega) hx (by unfold InR at hn; omega)⟩
 
@@ -1526,7 +1596,64 @@ theorem msound_assign_field {Γ : List Ty} {t u : Ty} (p : Place Γ t) (a : Atom
   exact this.of_eq (by simp [Exp.exec, Place.set]) (by simp [Exp.exec, Place.set])
     (by simp [Exp.exec, Tick.cost, Place.set])
 
-/-- `p := a; k` writes the atom to a temporary, copies it over the place and continues. -/
+/-- An atom in memory is assigned through a temporary at offset `n`. -/
+theorem assignW_mem {Γ : List Ty} {t : Ty} (p : Place Γ t) (a : Atom Γ t) (ρ : List Loc) (n : Nat)
+    (hd : p.isPair2 = true ∨ ¬ ((∃ v, a = .lit v) ∨ a.slotOf ρ ≠ none)) :
+    assignW p a ρ n = .seq (atomTo a ρ n) (placeWrite p ρ n) := by
+  unfold assignW
+  cases hp : p.isPair2
+  · have hd := hd.resolve_left (by simp [hp])
+    cases a with
+    | lit v => exact absurd (Or.inl ⟨v, rfl⟩) hd
+    | var m =>
+      simp only
+      split
+      · rename_i k w hρ
+        exact absurd (Or.inr (by simp only [Atom.slotOf, hρ, Loc.slot?_slot]; simp)) hd
+      all_goals rfl
+  · rfl
+
+/-- An atom in frame slots or a literal is stored straight at the place's address, as bytes that
+represent its value. -/
+theorem assignW_direct {Γ : List Ty} {t : Ty} (p : Place Γ t) (a : Atom Γ t) {ρ : List Loc}
+    {S : List SI} {W : List Bool} {n bp : Nat} {env : Env Γ} {f : Frame} {h : Heap}
+    (hc : p.contig = true) (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S)
+    (hfe : FEnvRel f env ρ) (hl : Lay bp n Γ ρ S W) (hnh : p.IdxNH S) (hL : p.Lawful)
+    (hnp : p.NotPair S) (hnL : bp + n ≤ L) (hnU : bp + n ≤ UInt64.size)
+    (hA : placeA p S env + t.size ≤ bp + n) (hd : (∃ v, a = .lit v) ∨ a.slotOf ρ ≠ none) :
+    ∃ f' B, Runs κ ω L (assignW p a ρ n) f h f' (wr h (placeA p S env) B) ∧ f' BP = f BP ∧
+      B.length = t.size ∧ Data.reprBytes (a.denote env) B := by
+  have hp2 : p.isPair2 = false := by cases p <;> simp_all [Place.contig, Place.isPair2]
+  obtain ⟨f₂, hr₂, hb₂, hd₂, ha₂, _⟩ := placeAddrD_runs (κ := κ) (ω := ω) (L := L) p hc hf henv
+    hfe hl hnh hL hnp hnL hnU
+  have ha : (Operand.slot RA).eval f₂ = UInt64.ofNat (placeA p S env - (placeAddrD p ρ).2) := by
+    rw [eval_slot, ha₂]
+  cases a with
+  | lit v =>
+    have hlen := Data.reprBytes_length (Data.reprBytes_encode v)
+    have hr := writeB_runs (κ := κ) (ω := ω) (L := L) (.slot RA) (Data.encodeBytes v)
+      (placeAddrD p ρ).2 _ f₂ h ha
+      (by rw [hlen]; unfold Ty.size at hA; omega) (by rw [hlen]; unfold Ty.size at hA; omega)
+    rw [Nat.sub_add_cancel hd₂] at hr
+    exact ⟨f₂, _, by simp only [assignW, hp2]; exact Runs.seq hr₂ hr, hb₂, hlen,
+      Data.reprBytes_encode v⟩
+  | var m =>
+    obtain ⟨k, hk⟩ := Option.ne_none_iff_exists'.mp (hd.resolve_left fun ⟨_, h⟩ => by cases h)
+    simp only [Atom.slotOf] at hk
+    obtain ⟨hty, hnw, hw⟩ := (hfe.keep hr₂.keep).get m hk
+    obtain ⟨B, hBl, hB, hr⟩ := stSlots_words (κ := κ) (ω := ω) (L := L) (o := (placeAddrD p ρ).2)
+      hty ha₂ hw (by omega) (by omega)
+    rw [Nat.sub_add_cancel hd₂] at hr
+    refine ⟨f₂, B, ?_, hb₂, hBl, hB⟩
+    cases hρ : ρ.getD m.idx default with
+    | slot o k' w =>
+      rw [hρ, Loc.slot?_slot] at hk; cases hk
+      rw [hρ, Loc.nw_slot] at hnw
+      simp only [assignW, hp2, hρ, hnw]
+      exact Runs.seq hr₂ hr
+    | _ => rw [hρ] at hk; cases hk
+
+/-- `p := a; k` writes the atom over the place, through a temporary when the atom is in memory, and continues. -/
 theorem msound_assign {Γ : List Ty} {t u : Ty} (p : Place Γ t) (a : Atom Γ t) (k : Exp Γ u)
     (hc : p.contig = true) (ih : MSoundAt κ ω k) : MSoundAt κ ω (.assign p a k) := by
   refine .intro fun tm L W ρ S n d bp env kk f h w c H => ?_
@@ -1559,6 +1686,25 @@ theorem msound_assign {Γ : List Ty} {t u : Ty} (p : Place Γ t) (a : Atom Γ t)
       simp only [Place.slotOf] at hso
       simp only [Place.root]
       cases hl' : ρ.getD m.idx default <;> simp_all [Loc.slot?, Loc.isSlot]
+  by_cases hd : (∃ v, a = .lit v) ∨ a.slotOf ρ ≠ none
+  · have hg := place_get p hc H.lawful.1 hs.1 H.envRel hl hnh.2 hpv hns
+    obtain ⟨f₂, B, hr, hb₂, hBl, hBr⟩ := assignW_direct (κ := κ) (ω := ω) (L := L) p a hc H.bpOk
+      H.envRel H.sl.rel hl hnh.1 H.lawful.1 (hpv.notPair hl) (by omega) (by omega) hg.1 hd
+    have hout : ∀ x, x < UInt64.size → ¬ InR (placeA p S env) t.size x →
+        wr h (placeA p S env) B (UInt64.ofNat x) = h (UInt64.ofNat x) := fun x hx hn =>
+      wr_out (by omega) hx (by unfold InR at hn; omega)
+    have henv₂ := place_set p hc H.lawful.1 hs.1 H.envRel hl H.restr.1 (by omega) hpv hns _
+      (a.denote env) (fun x hx hn => hout x (by omega) hn)
+      (by rw [← hBl, rd_wr _ _ _ (by omega)]; exact hBr)
+    have hK := ih.app (H.cont H.assignK (hb₂.trans H.bpOk) henv₂
+      ((H.sl.rel.keep hr.keep).place_set p hns _) hs.2) kk
+      (c + (Tick.mem p.depth (width t)).cost κ)
+    refine (MSim.tick (Q := TQ tm bp d ρ S u) (prot := Prot bp n d (tm.dsz u) Γ S W) H.run
+      (MSim.runs H.run hr hb₂ (fun x hx => ?_) hK)).of_eq rfl rfl (by simp [Exp.exec, Tick.cost])
+    obtain ⟨hx1, hx2, hx3⟩ := hx
+    exact hout x (by omega) fun hin => hx3 (InW.place p H.restr.1
+      (place_in p hc H.lawful.1 hs.1 H.envRel hl hpv hin) hl.length.2)
+  rw [assignW_mem p a ρ n (Or.inr hd)]
   obtain ⟨f₁, B, hf₁, hBl, hBr, hr₁⟩ := atomTo_runs (κ := κ) (ω := ω) (L := L) a (d := n) hl
     (hl.away (Nat.le_refl _)) (by omega) (by omega) H.bpOk H.envRel H.sl.rel
     (a.noHole fun i H' h' => (H.hole i H' h').1) (by omega) (by omega)
@@ -1566,11 +1712,11 @@ theorem msound_assign {Γ : List Ty} {t u : Ty} (p : Place Γ t) (a : Atom Γ t)
   have henv₁ : MEnvRel (wr h (bp + n) B) bp env ρ S :=
     H.envRel.above hl fun x hx => wr_out (by omega) (by omega) (by omega)
   have hfb₁ : f₁ BP = UInt64.ofNat bp := (hf₁ BP (by decide) (by decide)).trans H.bpOk
-  obtain ⟨f₂, hr₂, hb₂, ha₂, _⟩ := placeAddr_runs (κ := κ) (ω := ω) (L := L) p hc hfb₁ henv₁
+  obtain ⟨f₂, hr₂, hb₂, hd₂, ha₂, _⟩ := placeAddrD_runs (κ := κ) (ω := ω) (L := L) p hc hfb₁ henv₁
     (H.sl.rel.keep hr₁.keep) hl hnh.1 H.lawful.1 (hpv.notPair hl) (by omega) (by omega)
   have hg := place_get p hc H.lawful.1 hs.1 henv₁ hl hnh.2 hpv hns
   obtain ⟨f₃, hf₃, hr₃, hH'', hHout⟩ := stash_copy (κ := κ) (ω := ω) (L := L) (h := h) (n := n)
-    (hb₂.trans hfb₁) ha₂ hBl (by omega) (by omega) (by omega)
+    (hb₂.trans hfb₁) ha₂ hd₂ hBl (by omega) (by omega) (by omega)
   generalize wr (wr h (bp + n) B) (placeA p S env) B = H' at hr₃ hH'' hHout
   have henv₂ := place_set p hc H.lawful.1 hs.1 henv₁ hl H.restr.1 (by omega) hpv hns H'
     (a.denote env) (fun x hx hn => hHout x (by omega) hn) (by rw [hH'']; exact hBr)
@@ -1581,14 +1727,13 @@ theorem msound_assign {Γ : List Ty} {t u : Ty} (p : Place Γ t) (a : Atom Γ t)
     (hf₃.trans (hb₂.trans hfb₁)) henv₂ hfe₃ hs.2) kk
     (c + (Tick.mem p.depth (width t)).cost κ)
   refine (MSim.tick (Q := TQ tm bp d ρ S u) (prot := Prot bp n d (tm.dsz u) Γ S W) H.run
-    (MSim.runs H.run hr₁ (hf₁ BP (by decide) (by decide))
-      (fun x hx => wr_out (by omega) (by unfold Prot at hx; omega) (by unfold Prot at hx; omega))
-    (MSim.runs H.run (by rw [placeWrite_contig p ρ n hc]; exact Runs.seq hr₂ hr₃)
-      (hf₃.trans hb₂) (fun x hx => ?_) hK))).of_eq rfl rfl
+    (MSim.runs H.run (Runs.seq hr₁ (by rw [placeWrite_contig p ρ n hc]; exact Runs.seq hr₂ hr₃))
+      ((hf₃.trans hb₂).trans (hf₁ BP (by decide) (by decide))) (fun x hx => ?_) hK)).of_eq rfl rfl
     (by simp [Exp.exec, Tick.cost])
   obtain ⟨hx1, hx2, hx3⟩ := hx
-  exact hHout x (by omega) fun hin => hx3 (InW.place p H.restr.1
-    (place_in p hc H.lawful.1 hs.1 henv₁ hl hpv hin) hl.length.2)
+  rw [hHout x (by omega) fun hin => hx3 (InW.place p H.restr.1
+    (place_in p hc H.lawful.1 hs.1 henv₁ hl hpv hin) hl.length.2)]
+  exact wr_out (by omega) (by omega) (by omega)
 
 
 end

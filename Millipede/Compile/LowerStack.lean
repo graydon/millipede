@@ -133,6 +133,12 @@ variable (φ : FrameModel)
   | field p l ih => simp only [placeAddr]; split <;> simp_all [Stmt.callBytes]
   | _ => simp_all [placeAddr, pairAddrCode, Stmt.callBytes]
 
+@[simp] theorem placeAddrD_cb {Γ : List Ty} {t : Ty} (p : Place Γ t) (ρ : List Loc) :
+    Stmt.callBytes φ (placeAddrD p ρ).1 = 0 := by
+  induction p with
+  | field p l ih => simp only [placeAddrD]; split <;> simp_all
+  | _ => simp_all [placeAddrD, Stmt.callBytes]
+
 @[simp] theorem refStore_cb {Γ : List Ty} {t : Ty} (p : Place Γ t) (ρ : List Loc) (n : Nat) :
     Stmt.callBytes φ (refStore p ρ n) = 0 := by
   cases p <;> simp [refStore, pairStore, Stmt.callBytes]
@@ -144,6 +150,10 @@ variable (φ : FrameModel)
 @[simp] theorem placeWrite_cb {Γ : List Ty} {t : Ty} (p : Place Γ t) (ρ : List Loc) (d : Nat) :
     Stmt.callBytes φ (placeWrite p ρ d) = 0 := by
   cases p <;> simp [placeWrite, Stmt.callBytes]
+
+@[simp] theorem assignW_cb {Γ : List Ty} {t : Ty} (p : Place Γ t) (a : Atom Γ t) (ρ : List Loc)
+    (n : Nat) : Stmt.callBytes φ (assignW p a ρ n) = 0 := by
+  unfold assignW; split <;> (try split) <;> simp [Stmt.callBytes]
 
 theorem placeCheck_cb {Γ : List Ty} {t : Ty} (p : Place Γ t) (ρ : List Loc) :
     ∀ c, placeCheck p ρ = some c → Stmt.callBytes φ c = 0 := by
@@ -652,6 +662,16 @@ theorem placeAddr_within {Γ : List Ty} {t : Ty} (p : Place Γ t) {ρ : List Loc
   | _ => simp_all [placeAddr, pairAddrCode, withinB, opsBelowB, elemAddr_within hm _ hρ,
     atomWord_within hm _ hρ]
 
+theorem placeAddrD_within {Γ : List Ty} {t : Ty} (p : Place Γ t) {ρ : List Loc}
+    (hρ : SlotsBelow ρ m) : withinB (placeAddrD p ρ).1 m = true := by
+  induction p with
+  | field p l ih =>
+    simp only [placeAddrD]; split
+    · exact placeAddr_within hm _ hρ
+    · exact ih
+  | index p i ih | slot p i ih => simp [placeAddrD, withinB, ih, elemAddr_within hm _ hρ]
+  | _ => exact placeAddr_within hm _ hρ
+
 theorem refStore_within {Γ : List Ty} {t : Ty} (p : Place Γ t) {ρ : List Loc} (_hρ : SlotsBelow ρ m)
     (n : Nat) : withinB (refStore p ρ n) m = true := by
   have hr := regs_lt hm
@@ -663,7 +683,7 @@ theorem placeRead_within {Γ : List Ty} {t : Ty} (p : Place Γ t) {ρ : List Loc
   have hc := fun x y so d len (hx : x < FR) (hy : y < FR) =>
     withinB_mono (copyB_within x so y d len hx hy) hm
   cases p <;> simp [placeRead, withinB, opsBelowB, placeAddr_within hm _ hρ, hc, hr, regs_lt_FR,
-    atomWord_within hm _ hρ RX hr.2.2.2.2.1]
+    atomWord_within hm _ hρ RX hr.2.2.2.2.1, placeAddrD_within hm _ hρ]
 
 theorem placeWrite_within {Γ : List Ty} {t : Ty} (p : Place Γ t) {ρ : List Loc}
     (hρ : SlotsBelow ρ m) (d : Nat) : withinB (placeWrite p ρ d) m = true := by
@@ -671,7 +691,20 @@ theorem placeWrite_within {Γ : List Ty} {t : Ty} (p : Place Γ t) {ρ : List Lo
   have hc := fun x y so d len (hx : x < FR) (hy : y < FR) =>
     withinB_mono (copyB_within x so y d len hx hy) hm
   cases p <;> simp [placeWrite, withinB, opsBelowB, placeAddr_within hm _ hρ, hc, hr, regs_lt_FR,
-    atomWord_within hm _ hρ RX hr.2.2.2.2.1]
+    atomWord_within hm _ hρ RX hr.2.2.2.2.1, placeAddrD_within hm _ hρ]
+
+theorem assignW_within {Γ : List Ty} {t : Ty} (p : Place Γ t) (a : Atom Γ t) {ρ : List Loc}
+    (hρ : SlotsBelow ρ m) (n : Nat) : withinB (assignW p a ρ n) m = true := by
+  have hr := regs_lt hm
+  unfold assignW
+  split
+  · split
+    · rename_i k w heq
+      simp [withinB, placeAddrD_within hm _ hρ, stSlots_within _ RA _ hr.2.1 w k
+        (hρ.slots (by simpa [List.getD_eq_getElem?_getD] using heq))]
+    all_goals simp [withinB, atomTo_within hm _ hρ, placeWrite_within hm _ hρ]
+  · simp [withinB, placeAddrD_within hm _ hρ, withinB_mono (writeB_within RA _ _ (by decide)) hm]
+  · simp [withinB, atomTo_within hm _ hρ, placeWrite_within hm _ hρ]
 
 theorem placeCheck_within {Γ : List Ty} {t : Ty} (p : Place Γ t) {ρ : List Loc}
     (hρ : SlotsBelow ρ m) : ∀ c, placeCheck p ρ = some c → withinB c m = true := by
@@ -960,8 +993,8 @@ theorem within_read {t : Ty} (p : Place Γ t) : WithinAll (.read p) := by
   · split
     · rename_i k
       simp only [Tl.wk] at hw
-      simp [withinB, placeAddr_within hm' p hρ]
-      exact ldSlots_within _ RA 0 (regs_lt hm').2.1 _ k fun j hj => by omega
+      simp [withinB, placeAddrD_within hm' p hρ]
+      exact ldSlots_within _ RA _ (regs_lt hm').2.1 _ k fun j hj => by omega
     · simp [withinB, placeRead_within hm' _ hρ]
 
 theorem within_let {s t : Ty} (e₁ : Exp Γ s) (e₂ : Exp (s :: Γ) t) (ih₁ : WithinAll e₁)
@@ -1260,7 +1293,7 @@ theorem within_assign {t u : Ty} (p : Place Γ t) (a : Atom Γ t) (k : Exp Γ u)
         have := hs (lensOff l / 8 + j) (by omega); omega)
         (Nat.le_trans (Nat.add_le_add_left (Nat.min_le_left _ _) _)
           (by simp only [REXT, FR, SLOT_CAP] at *; omega))
-    · simp [withinB, atomTo_within hm' _ hρ, placeWrite_within hm' _ hρ, ih tm ρ n d m hm hρ hw]
+    · simp [withinB, assignW_within hm' _ _ hρ, ih tm ρ n d m hm hρ hw]
 
 theorem within_case {t p q u : Ty} (sc : Atom Γ t) (sp : Split t p q) (eP : Exp (p :: Γ) u)
     (eQ : Exp (q :: Γ) u) (ihP : WithinAll eP) (ihQ : WithinAll eQ) :

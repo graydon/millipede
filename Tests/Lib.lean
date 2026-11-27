@@ -176,9 +176,9 @@ emptied in `Slots` keeps arbitrary bytes. -/
 def loweredRootTail (fuel : Nat) : List UInt8 :=
   rd (nextN κ2 Tests.Core.ω0 fuel (lowerProg poolProg).init).mem 64 24
 
-#guard loweredRootTail 2400 == (Data.encodeBytes (poolProg.run Tests.Core.ω0 2).1).drop 64
--- After 2400 transitions the reactor has done two steps, and its root is not that after three.
-#guard loweredRootTail 2400 != (Data.encodeBytes (poolProg.run Tests.Core.ω0 3).1).drop 64
+#guard loweredRootTail 2100 == (Data.encodeBytes (poolProg.run Tests.Core.ω0 2).1).drop 64
+-- After 2100 transitions the reactor has done two steps, and its root is not that after three.
+#guard loweredRootTail 2100 != (Data.encodeBytes (poolProg.run Tests.Core.ω0 3).1).drop 64
 
 /-! ## Runs of the operations -/
 
