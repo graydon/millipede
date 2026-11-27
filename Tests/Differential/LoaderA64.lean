@@ -15,8 +15,8 @@ meta import Millipede.Target.SelInit
 A theorem proves that the model's initial state `img.init A64.linux` satisfies `A64.Init`. This
 test checks the model's start against what the Linux kernel gives a real process, on the
 properties that `A64.Init` uses. `differential loader-a64 <dir> [seed]` compiles `ioProg`, a
-reactor with a data region, for `arm64Linux` through the pipeline's passes, checks that the image
-is the one `compile` gives, writes `<dir>/loader.elf` and prints the model's facts as one
+reactor with a data region, for `arm64Linux` through the backend's passes, checks that the image
+is the one `compileWith` gives with the Core passes off, writes `<dir>/loader.elf` and prints the model's facts as one
 `key value` per line:
 * `pc` is the entry pc of the initial state;
 * `sp16` is the initial `sp` modulo 16, and `xzero` is `1` if `x0 … x30` are all zero;
@@ -57,7 +57,7 @@ def loaderA64 (dir : String) (seed : String) : IO UInt32 := do
     let kc := RegAlloc.A64Reg.kcUsed (Compile.a64K {}) (Compile.a64C {}) P
     let img ← Link.link (Compile.linkConfigA64W kc.1 kc.2 P) [obj]
     pure (P, obj, img)
-  match r, compile p arm64Linux with
+  match r, compileWith { opt := Opt.Config.none } p arm64Linux with
   | .error e, _ | _, .error e => IO.eprintln s!"loader-a64: {e}"; return 1
   | .ok (P, obj, img), .ok b =>
     match arm64Linux.fmt.write img with
