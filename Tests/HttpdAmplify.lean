@@ -11,13 +11,15 @@ import all Examples.Httpd.Main
 # The server's work per byte
 
 A peer that delivers one byte per `read` must not make each step of the server examine the whole
-input buffer again. This suite runs the server under an oracle that delivers a request of 1024
-bytes one byte per `read` and accepts every `write` whole, and counts the steps that the source
-semantics takes under `X64.κ` until the server exits. It does so for a request without a body and
-for one whose body follows a header block of 1000 bytes. It checks that
-those steps stay within `A` steps per byte moved and `C` per extern call for the constants of
-`Httpd.ampA` and `Httpd.ampC`, and that a server that searches the input from its start in every
-step, as it would if `serveNext` dropped where `classify` stopped, exceeds them.
+input buffer again. This suite runs the server under an oracle that delivers a request one byte
+per `read` and accepts every `write` whole, and counts the steps that the source semantics takes
+under `X64.κ` until the server exits. It does so for a request of 1024 bytes without a body, for
+one whose body follows a header block of 1000 bytes, and for one whose header block is made of
+lines of 5 bytes. A fourth run delivers 37 short requests in one `read`, so that each answer moves
+the requests behind it to the front of the buffer. The suite checks that the steps stay within
+`A` steps per byte moved and `C` per extern call for the constants of `Httpd.ampA` and
+`Httpd.ampC`, and that a server that searches the input from its start in every step, as it would
+if `serveNext` dropped where `classify` stopped, exceeds them.
 -/
 
 namespace Httpd.AmplifyTest
@@ -41,7 +43,18 @@ def requestBody : List UInt8 :=
     String.join ((List.range 11).map (pad · 72)) ++ pad 11 17 ++ "\r\n" ++
     String.ofList (List.replicate 24 'b')).toUTF8.toList
 
-#guard request.length == 1024 && requestBody.length == 1024
+/-- A request of 947 bytes whose header block of 946 bytes holds 180 header lines of 5 bytes and
+announces a body of one byte, so that each byte of the block costs the parser the most. -/
+def requestLines : List UInt8 :=
+  ("GET / HTTP/1.1\r\nHost: x\r\nContent-Length: 1\r\n" ++
+    String.join (List.replicate 180 "a:b\r\n") ++ "\r\nb").toUTF8.toList
+
+/-- 37 requests of 27 bytes, the shortest that keep the connection open, one after another. -/
+def pipeline : List UInt8 :=
+  (List.replicate 37 "GET / HTTP/1.1\r\nHost: x\r\n\r\n".toUTF8.toList).flatten
+
+#guard request.length == 1024 && requestBody.length == 1024 && requestLines.length == 947 &&
+  pipeline.length == 999
 
 /-- Delivers `input` one byte per `read`, then the end of the input, and accepts every `write`
 whole. -/
@@ -52,6 +65,17 @@ def trickle (input : List UInt8) : Oracle where
       match input[k]? with
       | some b => ⟨1, [[b]]⟩
       | none => ⟨0, []⟩
+    else ⟨(c.bytesIn.headD []).length.toUInt64, []⟩
+
+/-- Delivers `input` in reads as large as the free space of the buffer, then the end of the input,
+and accepts every `write` whole. Every request after the first waits in the buffer, so each
+answer moves the bytes behind it to the front. -/
+def burst (input : List UInt8) : Oracle where
+  answer h c :=
+    if c.sym = "read" then
+      let k := ((h.filter (·.sym = "read")).map (·.result.toNat)).sum
+      let chunk := (input.drop k).take (c.outCaps.headD 0)
+      if chunk.isEmpty then ⟨0, []⟩ else ⟨chunk.length.toUInt64, [chunk]⟩
     else ⟨(c.bytesIn.headD []).length.toUInt64, []⟩
 
 /-- The root and world after `init` and `n` reactor steps, the steps of those begun before
@@ -108,6 +132,15 @@ mp program httpdOld (root : Root) init initR step stepROld
 -- `drive` counts what `Program.liveSteps` counts, on a short run.
 #guard (drive httpd (trickle request) X64.κ 0 0 12).2.2.1 == httpd.liveSteps (trickle request) X64.κ 12
 
+-- All 37 requests of the pipeline are answered.
+#guard (((drive httpd (burst pipeline) X64.κ 0 0 200).2.1.events.filter (·.sym = "write")).length ==
+  2 * 37)
+
+-- The step that answers the first request of the pipeline takes more than `ampA` steps for each
+-- of the request's 27 bytes, so the bound holds only because the responses' bytes count too.
+#guard (drive httpd (burst pipeline) X64.κ 0 0 2).2.2.1 - (drive httpd (burst pipeline) X64.κ 0 0 1).2.2.1 >
+  27 * ampA
+
 -- Each request is answered with 200, after 1024 reads, two writes, the end of the input and `exit`.
 #guard ((drive httpd (trickle request) X64.κ 0 0 1100).2.1.events.map (·.sym)).length == 1028
 #guard ((drive httpd (trickle request) X64.κ 0 0 1100).2.1.events[1024]?.map
@@ -119,6 +152,8 @@ mp program httpdOld (root : Root) init initR step stepROld
 -- steps.
 #guard within httpd (trickle request) 1100
 #guard within httpd (trickle requestBody) 1100
+#guard within httpd (trickle requestLines) 1000
+#guard within httpd (burst pipeline) 200
 #guard !within httpdOld (trickle request) 300
 
 end Httpd.AmplifyTest

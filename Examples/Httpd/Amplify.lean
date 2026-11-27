@@ -16,9 +16,10 @@ extern call. A constant per call that covered a whole step's static bound would 
 hold for any server, since every step that runs makes a call, so `ampC` is set near the cost of a
 step that reads one byte and parses nothing.
 
-Tests/HttpdAmplify.lean runs the server on two requests of 1024 bytes, one of them with a body,
-each delivered one byte per `read`, and checks the bound after every step. A server that searches
-the input from its start in every step exceeds it.
+Tests/HttpdAmplify.lean checks the bound after every step of four runs: three requests delivered
+one byte per `read`, of which one has a body and one a header block of short lines, and 37 short
+requests delivered in one `read`. A server that searches the input from its start in every step
+exceeds it.
 -/
 
 namespace Httpd

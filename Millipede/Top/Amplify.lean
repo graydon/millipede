@@ -22,6 +22,10 @@ because otherwise a `read` could report bytes it never delivered.
 steps that the source semantics took in the reactor steps begun before `exit` are at most `A`
 times the bytes moved plus `C` times the extern calls made. The steps after `exit` are not
 counted, since the image stops there, and `init` is bounded by its static cost alone.
+
+`amplification_of_potential` proves the property from a bound on each reactor step. A potential
+on the root holds the steps paid for in advance, such as a charge for each buffered byte not yet
+examined, and each step may take what its bytes and calls pay plus what the potential drops.
 -/
 
 namespace Millipede
@@ -65,6 +69,42 @@ theorem liveSteps_halted (p : Program) (ω : Oracle) (κ : CostModel) (n : Nat)
       simp only [halted] at h ⊢
       rw [this]; exact h
     rw [← Nat.add_assoc, liveSteps, ite_eq_left hk, Nat.add_zero, ih]
+
+/-- A potential argument proves `Amplification`. `Φ` assigns each root a number of steps paid for
+in advance. When `init` leaves at most what its moves and calls pay for, and each reactor step
+begun before `exit` takes at most its moves and calls plus the drop in `Φ`, the steps up to every
+`n` are within `A` per byte moved and `C` per call. -/
+theorem amplification_of_potential (p : Program) (κ : CostModel) (A C : Nat)
+    (Φ : p.State.carrier → Nat)
+    (h0 : ∀ ω : Oracle, ω.Honest →
+      Φ (p.run ω 0).1 ≤ A * bytesMoved (p.events ω 0) + C * (p.events ω 0).length)
+    (hs : ∀ ω : Oracle, ω.Honest → ∀ k, p.halted ω k = false →
+      p.stepSteps ω κ (k + 1) + Φ (p.run ω (k + 1)).1 +
+          (A * bytesMoved (p.events ω k) + C * (p.events ω k).length) ≤
+        Φ (p.run ω k).1 + (A * bytesMoved (p.events ω (k + 1)) + C * (p.events ω (k + 1)).length)) :
+    p.Amplification κ A C := by
+  intro ω hω n
+  suffices h : p.liveSteps ω κ n ≤ A * bytesMoved (p.events ω n) + C * (p.events ω n).length ∧
+      (p.halted ω n = false → p.liveSteps ω κ n + Φ (p.run ω n).1 ≤
+        A * bytesMoved (p.events ω n) + C * (p.events ω n).length) from h.1
+  induction n with
+  | zero => exact ⟨by simp [liveSteps], fun _ => by simpa [liveSteps] using h0 ω hω⟩
+  | succ n ih =>
+    cases hh : p.halted ω n with
+    | true =>
+      have he : p.events ω (n + 1) = p.events ω n := by
+        simp only [events]; rw [p.run_halted ω n hh]
+      have hh' : p.halted ω (n + 1) = true := by
+        simp only [halted] at hh ⊢; rw [p.run_halted ω n hh]; exact hh
+      simp only [liveSteps, hh, ite_true, Nat.add_zero, he, hh']
+      exact ⟨ih.1, fun h => absurd h (by simp)⟩
+    | false =>
+      have := hs ω hω n hh
+      have := ih.2 hh
+      simp only [liveSteps, hh, Bool.false_eq_true, ite_false]
+      constructor
+      · omega
+      · intro _; omega
 
 end Program
 

@@ -84,7 +84,7 @@ while IFS= read -r name; do
   echo "audit: '$name' is a .Statement def but is neither proved nor an entry of the open-claims list of doc/open-claims.md"
   missing=1
 done < <(grep -rhoE '^\s*(private |protected )?(noncomputable )?def [A-Za-z0-9_.'"'"']+\.Statement\b' \
-           --include='*.lean' Millipede Tests 2>/dev/null \
+           --include='*.lean' Millipede Tests Examples 2>/dev/null \
          | sed -E 's/.* def ([A-Za-z0-9_.'"'"']+)$/\1/; s/^def //' | sort -u)
 [ "$missing" -eq 0 ] || exit 1
 echo "audit: ok"

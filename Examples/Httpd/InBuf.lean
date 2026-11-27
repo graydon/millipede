@@ -87,10 +87,16 @@ section
 variable (N : Nat) (hN : N < 2 ^ 32)
 include hN
 
+/-- Whether the first `sl` cells of `s` hold CR LF CR LF from `j`. -/
+def crlf2At {N : Nat} (s : Slots UInt8 N) (sl j : Nat) : Prop :=
+  j + 4 ≤ sl ∧ (s.cell j).getD 0 = 13 ∧ (s.cell (j + 1)).getD 0 = 10 ∧
+    (s.cell (j + 2)).getD 0 = 13 ∧ (s.cell (j + 3)).getD 0 = 10
+
 set_option mp.autoSpec false in
 /-- The index of the first CR LF CR LF in the slice, or its length. -/
 mp def findEnd (s : &[UInt8; N])
-    ensures result ≤ s.len ∧ (result < s.len → result + 4 ≤ s.len) : UInt64 := do
+    ensures result ≤ s.len ∧ (result < s.len → crlf2At s s.len result.toNat) ∧
+      ∀ j, j < result.toNat → ¬ crlf2At s s.len j : UInt64 := do
   for i in (0 : UInt64)...<s.len do
     if s.len.toUInt64 -% i > 3 then
       if s[i.toUsize] == '\r' && s[(i +% 1).toUsize] == '\n' && s[(i +% 2).toUsize] == '\r' &&
@@ -100,8 +106,33 @@ mp def findEnd (s : &[UInt8; N])
 
 mp prove findEnd.spec := by
   intro s sl
-  mp_auto invariants
-  · fun _ _ (_, fl, v, _) => fl = true → v + 4 ≤ sl
+  vcgen [findEnd] invariants
+  · fun done _ (_, fl, v, _) =>
+      (fl = true → crlf2At s sl.toNat v.toNat ∧ ∀ j, j < v.toNat → ¬ crlf2At s sl.toNat j) ∧
+      (fl = false → ∀ j, j < done.length → ¬ crlf2At s sl.toNat j)
+  case vc1 => simp
+  case vc2 =>
+    rename_i _ _ fl v _ hinv hfl
+    simp only at hinv hfl ⊢
+    obtain ⟨h1, h2⟩ := hinv.1 hfl
+    exact ⟨by simp only [crlf2At] at h1; omega, fun _ => h1, h2⟩
+  case vc3 =>
+    rename_i hpre _ fl v _ hinv hfl
+    simp only [Bool.not_eq_true] at hinv hfl ⊢
+    have := hinv.2 hfl
+    simp only [List.length_range] at this
+    exact ⟨Nat.le_refl _, fun h => absurd h (Nat.lt_irrefl _), fun j hj => this j (by omega)⟩
+  all_goals
+    obtain ⟨hc, hlt⟩ := range_split ‹List.range _ = _ ++ _ :: _›
+    simp only [List.length_append, List.length_cons, List.length_nil] at *
+    have hsl := sl.toNat_lt
+    simp (disch := first | omega | (simp only [UInt64.toNat_ofNat', UInt64.reduceToNat]; omega))
+      only [UInt64.lt_iff_toNat_lt, UInt64.toNat_add, UInt64.toNat_ofNat', UInt64.reduceToNat,
+      Nat.mod_eq_of_lt, decide_eq_true_eq, show (default : UInt8) = 0 from rfl] at *
+    try simp only [UInt64.toNat_sub] at *
+    subst hc
+    simp only [crlf2At] at *
+    grind
 
 end
 
