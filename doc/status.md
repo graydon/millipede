@@ -105,6 +105,7 @@ proof burden are in [measurements.md](measurements.md).
 | analyser, numeric figures and `Program.wf` of code over an implementation variable | closed instances only; decided per instance | doc/open-claims.md "Modules and brands" |
 | slice parameters of interface operations; a generic callee's contract cited at an implementation (`f.g_at`) | proved | Millipede/Meta/Iface.lean, Millipede/Meta/Elab.lean (`specialiseCallee`); Tests/IfaceSlice.lean |
 | cursors over slices: `let mut x := s`, reads, the narrowings `advance`, `truncate` and `x := x[a...<b]` with their obligations, `x.offset`, the write rule on the slice under a cursor, cursor bounds in automatic loop invariants | proved | Millipede/Meta/Elab.lean (`elabCursorDecl?`, `elabNarrow`); Tests/Cursor.lean |
+| cursor parameters `&mut cursor [T; n]` that hand back narrowed bounds, results `view s` received as cursors, `x.toList` and `x.len` of cursors, views and byte slices in contracts, the parsers `takeUntil` and `skip` with proved contracts | proved | Millipede/Meta/Elab.lean (`cursorContract`, `elabViewDecl?`); Millipede/Lib/SliceView.lean (`Slots.bytes_drop_takeWhile`); Tests/CursorParam.lean |
 | `mp dimension`, `mp unit`, `Q u` erased to `U64` | proved (`inBase` lemmas); tested | Millipede/Core/Quantity.lean, Millipede/Meta/Units.lean; Tests/Units.lean, Tests/Differential/UnitFuncs.lean |
 | a size computation in mixed units, all obligations by the analyser | proved | Tests/Units.lean ("A size computation in mixed units") |
 

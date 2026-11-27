@@ -131,6 +131,53 @@ theorem sview_vview {α : Type} {n : Nat} (v : Vector α n) (a l1 b l2 : Nat) (h
     · simp [hn]; omega
   · simp [hk]
 
+/-! ## Cursors
+
+A contract states the contents of a cursor over the byte slice `s` with bounds `lo` and `hi` as
+the list `(Slots.bytes s hi).drop lo`. The lemmas below take such a list apart at its first byte
+and say what a scan for the first byte that fails a test returns. -/
+
+/-- The bytes of a cursor that is not empty start with the byte at its lower bound. -/
+theorem Slots.bytes_drop_cons {N : Nat} (s : Slots UInt8 N) {lo m : Nat} (h : lo < m) :
+    (Slots.bytes s m).drop lo = (s.cell lo).getD 0 :: (Slots.bytes s m).drop (lo + 1) := by
+  rw [List.drop_eq_getElem_cons (by simpa using h)]
+  simp [Slots.bytes]
+
+/-- A cursor whose lower bound is not below its upper bound has no bytes. -/
+theorem Slots.bytes_drop_of_le {N : Nat} (s : Slots UInt8 N) {lo m : Nat} (h : m ≤ lo) :
+    (Slots.bytes s m).drop lo = [] := by
+  simp [List.drop_eq_nil_iff, h]
+
+/-- The first byte of a cursor, which is the byte at its lower bound when it is not empty. -/
+theorem Slots.bytes_drop_head? {N : Nat} (s : Slots UInt8 N) (lo m : Nat) :
+    ((Slots.bytes s m).drop lo).head? = if lo < m then some ((s.cell lo).getD 0) else none := by
+  by_cases h : lo < m
+  · simp [Slots.bytes_drop_cons s h, h]
+  · simp [Slots.bytes_drop_of_le s (Nat.le_of_not_lt h), h]
+
+/-- A scan from `lo` that passes `k` bytes and stops at the end or at a byte that fails `p`
+returns the bytes of `p`'s longest prefix. -/
+theorem Slots.bytes_drop_takeWhile {N : Nat} (s : Slots UInt8 N) (p : UInt8 → Bool) (k : Nat) :
+    ∀ {lo hi : Nat}, lo + k ≤ hi → (∀ i, i < k → p ((s.cell (lo + i)).getD 0) = true) →
+      (lo + k < hi → p ((s.cell (lo + k)).getD 0) = false) →
+      ((Slots.bytes s hi).drop lo).takeWhile p = (Slots.bytes s (lo + k)).drop lo := by
+  induction k with
+  | zero =>
+    intro lo hi _ _ hstop
+    by_cases h : lo < hi
+    · rw [Slots.bytes_drop_cons s h, List.takeWhile_cons_of_neg (by simpa using hstop (by omega))]
+      simp [Slots.bytes_drop_of_le]
+    · simp [Slots.bytes_drop_of_le s (Nat.le_of_not_lt h)]
+  | succ k ih =>
+    intro lo hi hk hp hstop
+    rw [Slots.bytes_drop_cons s (by omega : lo < hi),
+      Slots.bytes_drop_cons s (by omega : lo < lo + (k + 1)),
+      List.takeWhile_cons_of_pos (by simpa using hp 0 (by omega))]
+    have := ih (lo := lo + 1) (hi := hi) (by omega)
+      (fun i h => by simpa [Nat.add_assoc, Nat.add_comm 1 i] using hp (i + 1) (by omega))
+      (fun h => by simpa [Nat.add_assoc, Nat.add_comm 1 k] using hstop (by omega))
+    rw [this, show lo + 1 + k = lo + (k + 1) by omega]
+
 -- `Slots.bytes_sview` and `Slots.bytes_take` are simp lemmas but are not tagged, because the
 -- automatic attempts also unfold with the tagged facts and with these two take about 13 percent
 -- longer on `Tests/SliceView.lean`.

@@ -753,6 +753,8 @@ def addContractDecls (info : FnInfo) (specTy prf : Expr) : TermElabM Bool := do
   unless (← getOpenDecls).any (fun | .simple ns _ => ns == `Std.WP | _ => false) &&
       (← getOptions).getBool `experimental.vcgen do
     return ← elabCommand (← `(set_option experimental.vcgen true in open Std.WP in $(⟨stx⟩):command))
+  -- The contract of cursor parameters and of a `view` result, and the lists of slices.
+  let stx ← cursorContract stx
   -- `result` and `p'` name the result and the final value of `&mut p` in `ensures`, so a
   -- parameter of that name would be shadowed.
   let ps := stx[4].getArgs.flatMap fun b => b[1].getArgs.map (·, b[3].getKind == ``mpRefMut)

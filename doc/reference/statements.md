@@ -16,6 +16,7 @@ its meaning and accepts only the forms described here.
 | `return e` | leaves the function |
 | `(do …)` | a nested block |
 | `e` | a call or other expression |
+| `let mut x := s`, `x.advance k`, `x.truncate k`, `x := x[a...<b]` | binds and narrows a cursor over a slice |
 
 ## Blocks
 
@@ -172,6 +173,83 @@ value assigned to it. The counter may not have the name of a variable the body a
 variable bound outside the loop cannot be used inside it, because the body may run any number of
 times. When `if c then break` is the first statement of the body, `c` must not use a linear
 variable.
+
+## Cursors
+
+A cursor is a local view of a slice that only narrows. `let mut rest := s` binds a cursor `rest`
+over the slice `s`, which is a slice parameter, a slice borrow or another cursor, and
+`let mut rest := s[a...<b]` binds one over a part of it, with the obligation `a ≤ b ≤ s.len`.
+A cursor is read as a slice, with `rest.len`, `rest[i]` and `&rest`, and `rest[i]` and
+`&rest[a...<b]` carry the obligations `i < rest.len` and `a ≤ b ≤ rest.len`. When the slice
+under it is mutable, `rest[i] := v` writes through the cursor.
+
+A cursor changes only by narrowing, and each narrowing carries the obligation that the new bounds
+lie inside the old ones. `rest.advance k` drops the first `k` elements, `rest.truncate k` keeps
+the first `k`, and `rest := rest[a...<b]` keeps the part from `a` up to `b`. `rest.offset` is
+the position of the cursor's first element in the slice under it. While a cursor is in scope,
+the slice under it is written only through the cursor, so `s[0] := 1` after
+`let mut rest := s` is refused. A cursor has no value of its own, so `let mut y := rest` binds a
+second cursor with the same bounds, and a cursor is assigned only a part of itself.
+
+The cursor is two hidden size variables `rest.lo` and `rest.hi`, with `rest` the slice
+`s[rest.lo...<rest.hi]`, and a narrowing assigns them. A loop that narrows a cursor carries them,
+and the automatic attempt adds `rest.lo ≤ rest.hi ∧ rest.hi ≤ s.len` to the invariants it tries
+when `s` is a parameter. The following function from `Tests/Cursor.lean` counts the leading
+spaces of a slice, and its obligations are proved automatically.
+
+```lean
+mp def leadSpaces (s : &[UInt8; N]) : usize := do
+  let mut rest := s
+  for _ in 0...<N do
+    if rest.len == 0 then break
+    if rest[0] != ' ' then break
+    rest.advance 1
+  rest.offset
+```
+
+A parameter `(rest : &mut cursor [T; n])` takes a caller's cursor, which the callee reads and
+narrows like its own, and the caller passes it as `&mut x` for a cursor `x` bound with `let mut`.
+The callee only narrows it, because the parameter requires `rest.lo ≤ rest.hi` and that the
+bounds lie in the slice under it, and it ensures that the final bounds lie inside the initial
+ones. A cursor parameter is read-only, and a call `x.f a` for a cursor `x` is the call
+`f (&mut x) a`. Such a call narrows the caller's cursor, so it stands as a statement or as the
+value of a `let`, and `let ok := rest.skip ' '` comes before `if !ok then …`. A function with a
+cursor parameter always has a contract, which states these bounds.
+
+A function declared with the result type `view s` returns a view of its slice or cursor parameter
+`s`, which it writes as a cursor over the slice under `s` in tail or `return` position. The
+contract ensures that the view lies inside `s`. The caller binds the result with `let x := f …`,
+or `let mut x := f …` when it narrows it, and `x` is then a cursor over the slice of the argument
+it passed for `s`, which is a cursor or a slice variable.
+
+In `requires` and `ensures`, `rest.toList` is the list of the elements of a byte cursor or byte
+slice, `rest'.toList` the elements of a cursor parameter at the return, and `result.toList` the
+elements of a returned view. `rest.len` and `result.len` are their lengths as sizes. The
+following functions from `Tests/CursorParam.lean` are the parsers that split a request line, and
+their contracts are proved there.
+
+```lean
+mp def takeUntil (rest : &mut cursor [UInt8; N]) (c : UInt8)
+    ensures result.toList = rest.toList.takeWhile (· ≠ c) ∧
+      rest'.toList = rest.toList.drop result.len.toNat : view rest := do
+  let mut m := rest
+  let mut k : usize := 0
+  for _ in 0...<N do
+    if k >= rest.len then break
+    if rest[k] == c then break
+    k := k + 1
+  m.truncate k
+  rest.advance k
+  m
+
+mp def skip (rest : &mut cursor [UInt8; N]) (c : UInt8)
+    ensures result = (rest.toList.head? == some c) ∧
+      rest'.toList = (if result then rest.toList.drop 1 else rest.toList) : Bool := do
+  if rest.len == 0 then return false
+  if rest[0] != c then return false
+  rest.advance 1
+  true
+```
 
 ## Break and continue
 

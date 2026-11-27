@@ -87,6 +87,25 @@ The tests are in `Tests/Tutorial.lean`, `Tests/MpDef.lean`, `Tests/MpDef2.lean`,
 | ``the slice `a[lo:hi]` is written `a[lo...<hi]` `` | a slice is written with the range `lo...<hi` |
 | `` `&mut` needs a place; a call's value can only be passed by a shared reference `` | a call's value is held in a temporary, which only `&` can borrow |
 
+## Cursors
+
+The tests are in `Tests/Cursor.lean` and `Tests/CursorParam.lean`.
+
+| message | meaning |
+|---|---|
+| ``cannot assign `s` while the cursor `rest` over it is in scope: write through the cursor`` | the slice under a cursor is written only through the cursor |
+| ``a cursor only narrows: assign it a part of itself, `rest := rest[a...<b]` …`` | a cursor is assigned only a part of itself, or narrowed with `advance` or `truncate` |
+| ``the bounds of the cursor `rest` change only by narrowing it`` | the hidden bounds `rest.lo` and `rest.hi` cannot be assigned |
+| ``the cursor `rest` is a view of a slice and has no value of its own …`` | pass a cursor as `&rest`, or read its length or elements |
+| ``the cursor `m` does not narrow: bind it with `let mut` to narrow it`` | a cursor bound with `let` from a view result is read-only |
+| ``the cursor `m` does not narrow: bind it with `let mut` to pass it as `&mut` `` | only a cursor bound with `let mut` is passed to a cursor parameter |
+| ``a cursor parameter narrows the caller's cursor: write `&mut cursor [T; n]` `` | a cursor parameter is always `&mut` |
+| ``parameter `rest` of `skip` is a cursor: pass `&mut x` for a cursor `x` …`` | a cursor parameter takes a caller's cursor, not a slice |
+| ``a result `view s` is a view of a slice or cursor parameter `s` `` | `view` names a parameter of the function |
+| ``the result is a view of `s`: return a cursor over `s` `` | the cursor returned as a view is over another slice |
+| ``the argument of `s` in this call is a slice variable or a cursor …`` | the caller receives a view as a cursor over the argument it passed, which must have a slice under it |
+| `` `s.toList` is the list of a byte slice's elements; `s` is a slice of UInt64 `` | `toList` in a contract is defined for byte slices and cursors |
+
 ## Capabilities and handles
 
 The tests are in `Tests/Tokens.lean`.

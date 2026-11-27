@@ -277,6 +277,9 @@ structure FnInfo where
   /-- The positions, among the section's `variable`s, of those the generated declarations take,
   in order. Positions are used because instance binders have no stable names. -/
   genIdx : Array Nat := #[]
+  /-- For a function declared `: view s`, the parameter `s`. Its result is the pair of the view's
+  bounds in the coordinates of the slice under `s`, which a caller receives as a new cursor. -/
+  view? : Option Name := none
 deriving Inhabited
 
 /-- The variables of the generic definition being elaborated, which are the `variable`s in scope
