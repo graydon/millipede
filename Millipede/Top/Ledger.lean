@@ -109,7 +109,7 @@ def LedgerTarget.of (t : Target) : LedgerTarget :=
         "    more for the frames of kernel32.dll and 64 KiB more for the loader's);"],
       trustedEnc := "the AArch64 encode/decode lemmas of Millipede/Target/A64/Word.lean and Decode.lean, none of which this target uses" }
   else if t.name == arm64MacOS.name then
-    { thm := "Millipede.A64MacOS.Sound.Statement", proved := false, isa := "Millipede.A64.isa",
+    { thm := "Millipede.compile_sound_macos", proved := true, isa := "Millipede.A64.isa",
       abi := "Millipede.A64.MacLib.macos", fmt := "Mach-O Millipede.A64.MacLib.fmt",
       loaderFile := "Millipede/Object/MachO/Load.lean, MachO.loadSys", phi := A64.φ,
       phiName := "A64.phi", kappa := A64.MacLib.κ, kappaName := "A64.MacLib.kappa", sp := "sp",

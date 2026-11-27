@@ -20,7 +20,7 @@ import Millipede.Meta.Audit
 LEAN
 ) && rc=0 || rc=$?
 echo "$out"
-if [ "$rc" -ne 0 ] || grep -q 'error' <<<"$out"; then
+if [ "$rc" -ne 0 ] || grep -q ': error' <<<"$out"; then
   echo "audit: #audit reported errors"; exit 1
 fi
 

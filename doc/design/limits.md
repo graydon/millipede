@@ -14,7 +14,7 @@ capping a run-time value. No function calls itself, directly or through another,
 allocated while the program runs. The program reaches the world only through the Linux system
 calls `read`, `write` and `exit`, so it cannot open files, use the network, read the clock or
 call C. Programs outside this class cannot be written, and the theorem says nothing about them.
-The theorem is proved for the two Linux targets. For arm64 macOS it is an open claim, and for x64
+The theorem is proved for the Linux targets and for arm64 macOS. For x64
 Windows the open claim is restricted to oracles whose results the Windows functions can report,
 because every failed call there returns `2^64 - 1`.
 

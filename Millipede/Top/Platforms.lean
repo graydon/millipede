@@ -3,7 +3,8 @@ module
 public import Millipede.Top.SoundA64
 public import Millipede.Object.Pe.Laws
 public import Millipede.Object.MachO.Laws
-public import Millipede.Target.A64.MacLib
+public import Millipede.Target.A64.MacLibInit
+public import Millipede.Target.A64.MacLibCall
 
 @[expose] public section
 
@@ -20,22 +21,21 @@ a page of its own, where the import slots point.
 
 This module proves what the loader models give for a file the writers made: the import slots
 resolve to the model functions, and loading gives the linked image with the system's memory added
-and the entry moved past the start sequence. The soundness of each target is open.
+and the entry moved past the start sequence.
 
-On macOS the statement is `A64MacOS.Sound.Statement`, which is `CompileSound.Statement compile` at
-the target. `A64.MacLib.sound` proves it from two statements about the platform. The first,
-`A64.MacLib.SysCall.Statement`, says that the code of a system call runs as the shared extern
-proofs require. The second, `A64.MacLib.Init.Statement`, says that the loader's state of a linked
-image is a start of the simulation.
+On macOS it proves `compile_sound_macos`, which is `CompileSound.Statement compile` at the target.
+The proof rests on two facts about the macOS platform: the loader's state of a linked image is a
+start of the simulation (`A64.MacLib.init_mac`), and the code of a system call runs the routine
+and the model of libSystem as the shared extern proofs require (`A64.MacLib.platOk`).
 
-On Windows that statement is false, because `WriteFile` and `ReadFile` report a failure as false
-and the routine then returns `2^64 - 1`, where the Linux model hands the program whatever result
-word the oracle gives. A program that exits with the result of a `write`, under an oracle that
-answers the `write` with `-9`, exits with status `-9` in the source and `-1` on the Windows model,
-which Tests/Platforms.lean checks. The routine also caps the length of a transfer at `2^31 - 1`.
-So the Windows statement holds only for oracles whose result words are below `2^63` or
+On Windows `CompileSound.Statement` is false, because `WriteFile` and `ReadFile` report a failure
+as false and the routine then returns `2^64 - 1`, where the Linux model hands the program whatever
+result word the oracle gives. A program that exits with the result of a `write`, under an oracle
+that answers the `write` with `-9`, exits with status `-9` in the source and `-1` on the Windows
+model, which Tests/Platforms.lean checks. The routine also caps the length of a transfer at
+`2^31 - 1`. So the Windows statement holds only for oracles whose result words are below `2^63` or
 `2^64 - 1`, and for programs whose data region is shorter than `2^31` bytes, so that every buffer
-is shorter than the cap.
+is shorter than the cap, and that restricted statement is open.
 -/
 
 namespace Millipede
@@ -98,31 +98,6 @@ def X64Windows.Sound.Statement : Prop :=
         m.StackWithin (p.stackBytes x64Windows.φ) ∧
         m.StepsWithin (p.events ω) (fun k => p.stepCost k ω x64Windows.κ)
 
-/-- The soundness of the compiler for arm64 macOS, the statement of `compile_sound` at
-`arm64MacOS`. -/
-def A64MacOS.Sound.Statement : Prop := CompileSound.Statement compile arm64MacOS
-
-/-- The code of a system call on the macOS platform, `bl mp_mac_sys`, runs the routine and the
-model of libSystem as `Sel.Ops.SysCall` requires of the selector at every number of register
-locations it allows. -/
-def A64.MacLib.SysCall.Statement : Prop :=
-  RegAlloc.A64Reg.PlatOk (A64.MacLib.plat {})
-
-/-- The loader's state of an image linked from objects of a program selected on the macOS platform,
-with the start function as entry, is a start of the simulation. The start sequence at the image's
-entry branches to some `e`, and the state that `fmt_load_write` gives for `e` satisfies `InitP` for
-some symbol map, stack region and number of stack words. -/
-def A64.MacLib.Init.Statement : Prop :=
-  open A64.MacLib RegAlloc.A64Reg in
-  ∀ {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog A64.arch} {objs : List Obj} {img : Image},
-    k ≤ 10 ∧ c ≤ 14 → select k c P mb (plat {}) = .ok A →
-    Asm.ObjectsOf A64.asm (startMain A) objs →
-    Link.link (linkConfig (Compile.linkConfigA64W k c P).stackSize) objs = .ok img →
-    ∃ e, A64.Mac.startAt (MachO.padImage (2 ^ 14) img) = some e ∧ ∃ σ lo N,
-      InitP (plat {}) k c P A σ lo N
-        ((img.withSystem [MachO.gotSeg MachO.Config.a64MacosLib (2 ^ 14) img
-          [libAddr 0, libAddr 1, libAddr 2, libAddr 3], libPage, libData] e).init macos)
-
 namespace A64.MacLib
 
 open RegAlloc.A64Reg
@@ -130,8 +105,8 @@ open RegAlloc.A64Reg
 /-- From any start of the simulation on the macOS platform, the macOS machine running the code
 that the register selector selected for a lowered program never gets stuck, produces the source
 program's events, keeps its stack within the bound of the selected program and runs each reactor
-step within `p.stepSteps ω κ k` instructions, provided that the system-call code is lawful. -/
-theorem run_of_init (hpl : SysCall.Statement) {k c : Nat} {mb : Sel.Flags} (hk : k ≤ 10 ∧ c ≤ 14)
+step within `p.stepSteps ω κ k` instructions. -/
+theorem run_of_init {k c : Nat} {mb : Sel.Flags} (hk : k ≤ 10 ∧ c ≤ 14)
     {p : Program} {fp : Flat.Prog} (hl : Flat.lower p = .ok fp) (hH : Flat.MemHyp p) {P' : Lin.Prog}
     (L : RegAlloc.Lock (Lin.linearize fp p.memBytes) P' k c) {A : Asm.Prog arch}
     (hA : select k c P' mb (plat {}) = .ok A) {C : Sel.Cert}
@@ -145,7 +120,7 @@ theorem run_of_init (hpl : SysCall.Statement) {k c : Nat} {mb : Sel.Flags} (hk :
   have hA' := select_ok (k := k) (c := c) (mb := mb) hA
   have hwf := L.wf (Lin.lower_linearize_wf hl p.memBytes)
   have hS : (pkgP (plat {}) k c mb _ A σ lo N).Laws :=
-    Sel.pkg_laws A64.asm_laws hA' hwf (casesP hk hpl hA hwf hI.1.1.bound) (fun _ h => h.1.1.world)
+    Sel.pkg_laws A64.asm_laws hA' hwf (casesP hk platOk hA hwf hI.1.1.bound) (fun _ h => h.1.1.world)
       (fun _ h => by
         show (Sel.wa lo N - (_ : State).regs.x 31).toNat ≤ _; rw [h.1.1.sp]; simp)
       (by simp only [counts, A64.entryLen, A64.entryIs, List.length_cons]; omega)
@@ -179,9 +154,8 @@ def prep_lock (P : Lin.Prog) :
       (kcUsed (Compile.a64K {}) (Compile.a64C {}) (Compile.a64MacPrep {} {} P) {} (plat {})).2 :=
   Compile.prep_lock {} _ _ _ _ (fun _ h => kcUsed_of_ok h) rfl P
 
-/-- The compiler is sound for arm64 macOS when the system-call code of the macOS platform is
-lawful and the loader's state of a linked image is a start of the simulation. -/
-theorem sound (hS : SysCall.Statement) (hI : Init.Statement) : A64MacOS.Sound.Statement := by
+/-- The compiler is sound for arm64 macOS. -/
+theorem _root_.Millipede.compile_sound_macos : CompileSound.Statement compile arm64MacOS := by
   intro p b hc hs
   obtain ⟨B, hB, -, q, hq, hb⟩ := Compile.compile_spec hc
   have hreg : Backend.of? arm64MacOS {} = some (macBackend {}) := rfl
@@ -202,7 +176,7 @@ theorem sound (hS : SysCall.Statement) (hI : Init.Statement) : A64MacOS.Sound.St
     have e2 : Compile.a64C {} ≤ 14 := by unfold Compile.a64C; split <;> omega
     exact ⟨Nat.le_trans h1 e1, Nat.le_trans h2 e2⟩
   have hw' : fmt.write img = .ok b.data.toList := hw
-  obtain ⟨e, he, σ, lo, N, hI0⟩ := hI hkc hA' (Asm.objectsOf_assemble ho) hk
+  obtain ⟨e, he, σ, lo, N, hI0⟩ := init_mac hkc hA' ho hk hw'
   refine ⟨_, fmt_load_write hw' he, fun ω => ?_⟩
   have hb : Sel.budgetOk (counts kc.1 kc.2 {} (RegAlloc.Live.of (Compile.a64MacPrep {} {}
       (Lin.linearize fp q.memBytes))) (plat {})) κ (Compile.a64MacPrep {} {} (Lin.linearize fp q.memBytes))
@@ -210,7 +184,7 @@ theorem sound (hS : SysCall.Statement) (hI : Init.Statement) : A64MacOS.Sound.St
         (Lin.linearize fp q.memBytes))) (plat {})) κ (Compile.a64MacPrep {} {} (Lin.linearize fp q.memBytes))).get
       = true := by
     simp only [macBackend, budgetOk] at hbud; exact hbud
-  obtain ⟨h1, h2, h3, h4⟩ := run_of_init hS hkc hl hH L hA' hb hI0 ω
+  obtain ⟨h1, h2, h3, h4⟩ := run_of_init hkc hl hH L hA' hb hI0 ω
   refine ⟨h1, Opt.Sim.events hq ω ▸ h2,
     Machine.Exec.StackWithin.mono h3 (Nat.le_trans (L.stackBytes A64.φ)
       (Nat.le_trans hst (Opt.Sim.stackBytes_le hq))), ?_⟩

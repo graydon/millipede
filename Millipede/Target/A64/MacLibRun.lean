@@ -246,10 +246,10 @@ theorem low4 (a : UInt64) : bin true (fun w x _ => bfmVal false w x 0 3) a 0 = a
 /-- With `sp` a multiple of 16, the check that starts a model function falls through with `x9`
 zero. -/
 theorem go_aligned {ω : Oracle} {u : State} (hh : u.world.halted = false) (hp : u.regs.pc % 4 = 0)
-    (hsp : u.regs.x 31#5 % 16 = 0) (body : List Instr) :
-    go ω (alignedIs body) u =
+    (hsp : u.regs.x 31#5 % 16 = 0) (off : Nat) (body : List Instr) :
+    go ω (alignPre off ++ body) u =
       go ω body { u with regs := { u.regs.set 9 0 with pc := u.regs.pc + 12 } } := by
-  simp [alignedIs, go, exec, hh, hp, pc_add, State.goto, Regs.setZ, low4, addSub_add, hsp,
+  simp [alignPre, go, exec, hh, hp, pc_add, State.goto, Regs.setZ, low4, addSub_add, hsp,
     UInt64.add_assoc]
   congr 3
   funext k
@@ -364,8 +364,8 @@ theorem go_fileIo {ω : Oracle} {n : Nat} (hn : n < 2) (nr : BitVec 16) {u : Sta
       u₁.regs.x 8 = UInt64.ofNat nr.toNat → macos.trap ω u₁ = some ⟨u₁.regs.set 0 v, mem', w'⟩)
     (hw' : w'.halted = false)
     (hE : ∀ i : Nat, i < 4 → mem'.readable (errnoAddr + UInt64.ofNat i) = true ∧
-      mem'.writable (errnoAddr + UInt64.ofNat i) = true) :
-    ∃ u', go ω (alignedIs (fileIoBody n nr)) u = some u' ∧ u'.world = w' ∧
+      mem'.writable (errnoAddr + UInt64.ofNat i) = true) (off : Nat) :
+    ∃ u', go ω (alignPre off ++ fileIoBody n nr) u = some u' ∧ u'.world = w' ∧
       u'.regs.pc = u.regs.pc + 124 ∧
       u'.regs.x 0 = (if 2 ^ 64 - 4095 ≤ v.toNat then -1 else v) ∧
       mem'.writeWord errnoAddr 4 (if 2 ^ 64 - 4095 ≤ v.toNat then 0 - v
@@ -396,7 +396,7 @@ theorem go_exit {ω : Oracle} {u : State} (hh : u.world.halted = false) (hp : u.
       u₁.regs.x 8 = 93 → macos.trap ω u₁ = some ⟨u₁.regs.set 0 v, mem', w'⟩) :
     ∃ u', go ω (alignedIs [.mov .z true 8 93 0, .svc 0]) u = some u' ∧ u'.world = w' := by
   have hp4 : u.regs.pc % 4 = 0 := by rw [hp]; decide
-  rw [go_aligned hh hp4 hsp]
+  rw [alignedIs, go_aligned hh hp4 hsp]
   simp [go, exec, hh, hp4, pc_add, State.goto, Regs.setZ, UInt64.add_assoc]
   rw [htr]
   rotate_left

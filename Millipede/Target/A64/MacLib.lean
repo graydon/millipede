@@ -67,12 +67,15 @@ deriving Repr, Inhabited
 /-- The word `k` of `mp_mac_save` from `x9`, which holds its address. -/
 def saveAt (k : Nat) : Addr := .uimm 9 (BitVec.ofNat 12 k)
 
+/-- The instructions that round the address in `x16` up from `mp_mac_end` to the GOT: add
+`endSize + 0x3fff`, then clear the low 14 bits by a right and a left shift. -/
+def gotTail : List Instr :=
+  [.addImm true false false 16 16 4 true,
+    .addImm true false false 16 16 (BitVec.ofNat 12 (endSize - 1)) false,
+    .bfm false true 16 16 14 63, .bfm false true 16 16 50 49]
+
 /-- The address of the GOT in `x16`: `mp_mac_end + endSize`, rounded up to 16 KiB. -/
-def gotBase : List SI :=
-  symAddr 16 endSym ++
-    ops [.addImm true false false 16 16 4 true,
-      .addImm true false false 16 16 (BitVec.ofNat 12 (endSize - 1)) false,
-      .bfm false true 16 16 14 63, .bfm false true 16 16 50 49]
+def gotBase : List SI := symAddr 16 endSym ++ ops gotTail
 
 /-- The call of the function at the address in `x16`, which returns to label `back`. -/
 def callX16 (back : Nat) : List SI := [.fix .adr21 (.adr false 30 0) (.label back), .op (.ret 16)]
@@ -81,32 +84,44 @@ def callX16 (back : Nat) : List SI := [.fix .adr21 (.adr false 30 0) (.label bac
 def slot (rt : Rt) (k : Nat) : Instr :=
   .ldr .x 16 (.uimm 16 (BitVec.ofNat 12 (rt.slots.getD k 0 / 8)))
 
+/-- The stores of the saved registers and of `x30` into `mp_mac_save`, whose address is in `x9`. -/
+def saveIs (rt : Rt) : List Instr :=
+  (rt.saved.zipIdx.map fun (r, k) => Instr.str .x (BitVec.ofNat 5 r) (saveAt k)) ++
+    [.str .x 30 (saveAt 10)]
+
+/-- The choice of the GOT slot of `write` or `read` by the number in `x8`, and its load into
+`x16`, which holds the GOT's address. -/
+def pickIs (rt : Rt) : List Instr :=
+  [.mov .z true 17 (BitVec.ofNat 16 (rt.slots.getD 0 0)) 0,
+    .mov .z true 15 (BitVec.ofNat 16 (rt.slots.getD 1 0)) 0,
+    .addImm true true true 31 8 64 false, .csel .csel true 17 17 15 .eq,
+    .ldr .x 16 (.reg 16 17)]
+
+/-- The load of `errno` into `x1` from the address in `x0`, negated. -/
+def errnoIs (rt : Rt) : List Instr :=
+  [.ldr .w 1 (.uimm 0 0)] ++ (if rt.negate then [.addReg true true false 1 31 1] else [])
+
+/-- The choice of the result, the restores and the return, with the address of `mp_mac_save` in
+`x9`. -/
+def restoreIs (rt : Rt) : List Instr :=
+  [.ldr .x 0 (saveAt 11), .addImm true false true 31 0 1 false, .csel .csel true 0 1 0 .eq] ++
+    ((rt.saved.zipIdx.filter fun (r, _) => r ∉ rt.unrestored).map fun (r, k) =>
+      Instr.ldr .x (BitVec.ofNat 5 r) (saveAt k)) ++
+    [.ldr .x 30 (saveAt 10), .ret 30]
+
 /-- `mp_mac_sys`. Block 0 is where `write` or `read` returns, block 1 where `__error` returns,
 block 2 calls `_exit`, and block 3 is a branch to itself after it. -/
 def sysFn (rt : Rt := {}) : Asm.Fn arch where
   name := Mac.sysSym
   entry :=
-    symAddr 9 saveSym ++
-    ops ((rt.saved.zipIdx.map fun (r, k) => Instr.str .x (BitVec.ofNat 5 r) (saveAt k)) ++
-      [.str .x 30 (saveAt 10)]) ++
-    gotBase ++
+    symAddr 9 saveSym ++ ops (saveIs rt) ++ gotBase ++
     ops [.addImm true true true 31 8 93 false] ++ [.fix .cond19 (.bcond .eq 0) (.label 2)] ++
-    ops [.mov .z true 17 (BitVec.ofNat 16 (rt.slots.getD 0 0)) 0,
-      .mov .z true 15 (BitVec.ofNat 16 (rt.slots.getD 1 0)) 0,
-      .addImm true true true 31 8 64 false, .csel .csel true 17 17 15 .eq,
-      .ldr .x 16 (.reg 16 17)] ++
-    callX16 0
+    ops (pickIs rt) ++ callX16 0
   blocks := [
     -- 0: the result of `write` or `read` is in `x0`
     symAddr 9 saveSym ++ ops [.str .x 0 (saveAt 11)] ++ gotBase ++ ops [slot rt 3] ++ callX16 1,
     -- 1: the address of `errno` is in `x0`
-    ops ([.ldr .w 1 (.uimm 0 0)] ++ (if rt.negate then [.addReg true true false 1 31 1] else [])) ++
-      symAddr 9 saveSym ++
-      ops ([.ldr .x 0 (saveAt 11), .addImm true false true 31 0 1 false,
-        .csel .csel true 0 1 0 .eq] ++
-        ((rt.saved.zipIdx.filter fun (r, _) => r ∉ rt.unrestored).map fun (r, k) =>
-          Instr.ldr .x (BitVec.ofNat 5 r) (saveAt k)) ++
-        [.ldr .x 30 (saveAt 10), .ret 30]),
+    ops (errnoIs rt) ++ symAddr 9 saveSym ++ ops (restoreIs rt),
     -- 2
     ops [slot rt 2] ++ callX16 3,
     -- 3
@@ -135,11 +150,20 @@ def clobber : List Instr :=
   (List.range 17).map (fun k => .mov .z true (BitVec.ofNat 5 (k + 1)) 0x5a5a 0) ++
     [.addReg true true true 31 31 31]
 
+/-- The check of `sp` that starts a model function: `x9` gets `sp` modulo 16, and the function
+branches `off` instructions ahead of the `cbnz` unless it is zero. -/
+def alignPre (off : Nat) : List Instr :=
+  [Instr.addImm true false false 9 31 0 false, .bfm false true 9 9 0 3,
+    .cbz true true 9 (BitVec.ofNat 19 off)]
+
 /-- The instructions of a model function, which branch to the stuck word after the function unless
 `sp` is a multiple of 16 and then run `body`. -/
-def alignedIs (body : List Instr) : List Instr :=
-  [Instr.addImm true false false 9 31 0 false, .bfm false true 9 9 0 3,
-    .cbz true true 9 (BitVec.ofNat 19 (body.length + 1))] ++ body
+def alignedIs (body : List Instr) : List Instr := alignPre (body.length + 1) ++ body
+
+theorem flatMap_bytes_length : ∀ is : List Instr, (is.flatMap bytes).length = 4 * is.length
+  | [] => rfl
+  | i :: is => by rw [List.flatMap_cons, List.length_append, bytes_length, flatMap_bytes_length is,
+      List.length_cons]; omega
 
 /-- The bytes of a model function, `alignedIs body` followed by the stuck word. -/
 def aligned (body : List Instr) : List UInt8 := (alignedIs body).flatMap bytes ++ stuck
@@ -225,18 +249,31 @@ theorem Fixed.frame {m m' : Memory} {a : UInt64} {bs : List UInt8} (h : Fixed m 
     simp [Memory.readable, Memory.permAt, Memory.page, hF.1, hF.2.1]
   exact ⟨hr.trans h1, hw.trans h2, (hF.2.2 _ h2).trans h3⟩
 
+/-- The `saveSize` bytes at `b` lie above the first 4 GiB, so above the model's pages, without
+wrapping, and are readable and writable. -/
+def SaveAt (m : Memory) (b : UInt64) : Prop :=
+  2 ^ 32 ≤ b.toNat ∧ b.toNat + saveSize < 2 ^ 64 ∧
+    ∀ i < saveSize, m.readable (b + UInt64.ofNat i) = true ∧ m.writable (b + UInt64.ofNat i) = true
+
+/-- `mp_mac_save` is at a place that `SaveAt` describes. -/
+def SaveOk (σ : String → Option UInt64) (m : Memory) : Prop :=
+  ∀ b, σ saveSym = some b → SaveAt m b
+
 /-- What the routine relies on in memory: the model code at `libBase`, executable and fixed, the
-GOT after the image holding the model functions' addresses, and the `errno` word readable and
-writable. -/
+GOT after the image holding the model functions' addresses, the `errno` word readable and
+writable, and `mp_mac_save` as `SaveOk` says. -/
 def Sys (σ : String → Option UInt64) (m : Memory) : Prop :=
   (m.CodeAt libBase libPage.bytes ∧ Fixed m libBase libPage.bytes) ∧
     (∀ e, σ endSym = some e → Fixed m (gotAt e) gotBytes) ∧
-    ∀ i < 4, m.readable (errnoAddr + UInt64.ofNat i) = true ∧ m.writable (errnoAddr + UInt64.ofNat i) = true
+    (∀ i < 4, m.readable (errnoAddr + UInt64.ofNat i) = true ∧
+      m.writable (errnoAddr + UInt64.ofNat i) = true) ∧ SaveOk σ m
 
 theorem Sys.frame {σ : String → Option UInt64} {m m' : Memory} (h : Sys σ m) (hF : Memory.Frame m m') :
     Sys σ m' := by
-  obtain ⟨⟨hc, hx⟩, hg, he⟩ := h
-  refine ⟨⟨?_, hx.frame hF⟩, fun e he' => (hg e he').frame hF, fun i hi => ?_⟩
+  obtain ⟨⟨hc, hx⟩, hg, he, hs⟩ := h
+  have hpw : ∀ a, m'.writable a = m.writable a ∧ m'.readable a = m.readable a := fun a => by
+    simp [Memory.writable, Memory.readable, Memory.permAt, Memory.page, hF.1, hF.2.1]
+  refine ⟨⟨?_, hx.frame hF⟩, fun e he' => (hg e he').frame hF, fun i hi => ?_, fun b hb => ?_⟩
   · have key : ∀ (bs : List UInt8) (a : UInt64), m.CodeAt a bs →
         (∀ i < bs.length, m.writable (a + UInt64.ofNat i) = false) → m'.CodeAt a bs := by
       intro bs
@@ -259,6 +296,8 @@ theorem Sys.frame {σ : String → Option UInt64} {m m' : Memory} (h : Sys σ m)
     have hr : m'.readable (errnoAddr + UInt64.ofNat i) = m.readable (errnoAddr + UInt64.ofNat i) := by
       simp [Memory.readable, Memory.permAt, Memory.page, hF.1, hF.2.1]
     exact ⟨hr.trans (he i hi).1, hw.trans (he i hi).2⟩
+  · obtain ⟨h1, h2, h3⟩ := hs b hb
+    exact ⟨h1, h2, fun i hi => by rw [(hpw _).1, (hpw _).2]; exact h3 i hi⟩
 
 /-- The bytes a system call writes besides its own: `mp_mac_save` and the `errno` word. -/
 def Scr (σ : String → Option UInt64) (_lo : Nat) (_sp y : UInt64) : Prop :=

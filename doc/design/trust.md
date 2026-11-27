@@ -28,7 +28,7 @@ Two theorems prove it for Millipede's compiler `compile`. `Millipede.compile_sou
 `CompileSound.Statement compile arm64Linux`. Neither has hypotheses. A third theorem,
 `Millipede.compileWith_sound`, proves the statement on both Linux targets for every setting of
 the compiler's options, so it also covers code compiled with the optimisation passes or register
-allocation turned off. For arm64 macOS the statement is open. For x64 Windows it is false, because every failed call
+allocation turned off. For arm64 macOS, `Millipede.compile_sound_macos` proves it for the default options. For x64 Windows it is false, because every failed call
 returns `2^64 - 1`, and a statement restricted to the oracles whose results the Windows
 functions can report is open.
 
