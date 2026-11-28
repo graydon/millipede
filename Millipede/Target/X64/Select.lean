@@ -405,11 +405,12 @@ def cmpI (c : Cond) (d n : Reg) (i : UInt32) : List Instr := [.aluRI .cmp n i, .
 
 /-- The immediate form of `d := n op w`, with the option `mb`, for `w` a sign-extended 32-bit
 value: `add sub and or xor` by `op d, imm32` after `mov d, n` unless `d` is `n`; a comparison by
-`cmp n, imm32`, `setcc` and `movzx`; a multiplication by 1 is a copy. -/
-def binImm (mb : Bool) (op : BinOp) (d n : Reg) (w : UInt64) : Option (List Instr) :=
+`cmp n, imm32`, `setcc` and `movzx`; a multiplication by 1 is a copy, and so is an addition of 0
+when `z` is set, as it is under the standard convention. -/
+def binImm (mb : Bool) (op : BinOp) (d n : Reg) (w : UInt64) (z : Bool := false) : Option (List Instr) :=
   if mb && fitsI32 w then
     match op with
-    | .add => some (aluI .add d n w.toUInt32)
+    | .add => some (if z && w = 0 then [.movRR d n] else aluI .add d n w.toUInt32)
     | .sub => some (aluI .sub d n w.toUInt32)
     | .band => some (aluI .and d n w.toUInt32)
     | .bor => some (aluI .or d n w.toUInt32)
@@ -424,10 +425,10 @@ def binImm (mb : Bool) (op : BinOp) (d n : Reg) (w : UInt64) : Option (List Inst
 
 /-- The code of `d := n op b` with `n` in a register: the immediate form, else `b` in a register
 and `binR`. -/
-def binCodeB (k c : Nat) (mb : Bool) (op : BinOp) (d n : Reg) (b : Operand) : List Instr :=
+def binCodeB (k c : Nat) (mb : Bool) (op : BinOp) (d n : Reg) (b : Operand) (z : Bool := false) : List Instr :=
   let reg := (src k c .rcx b).1 ++ binR d n (src k c .rcx b).2 op
   match b with
-  | .imm w => (binImm mb op d n w).getD reg
+  | .imm w => (binImm mb op d n w z).getD reg
   | _ => reg
 
 /-- The condition under which `n op m` holds after `cmp n, m`, for the comparisons `eq`, `ne`,
@@ -459,8 +460,8 @@ def brOps (k c : Nat) : Sel.BrOps arch Reg where
 /-- Puts the address `a + off` into `rax` by `rax := a; rcx := off; rax += rcx`, or by
 `add rax, off` for a sign-extended 32-bit `off` with the option `mb`. Every step wraps, as Lin's
 address arithmetic does. -/
-def memAddrR (k c : Nat) (mb : Bool) (a : Operand) (off : UInt64) : List SI :=
-  ops ((src k c .rax a).1 ++ binCodeB k c mb .add .rax (src k c .rax a).2 (.imm off))
+def memAddrR (k c : Nat) (mb : Bool) (a : Operand) (off : UInt64) (z : Bool := false) : List SI :=
+  ops ((src k c .rax a).1 ++ binCodeB k c mb .add .rax (src k c .rax a).2 (.imm off) z)
 
 /-- Whether a `load` or `store` of `a + off` uses the displacement form: with the option `mb` on
 and `off` below `2^31`, so that it is its own sign extension as a 32-bit displacement. -/
@@ -472,9 +473,9 @@ abbrev baseR : Reg := .r15
 /-- The address code of a `load` or `store` of `a + off`. With the displacement form it is
 `rax := a`, nothing for a register location, and the access is `[a + off]` (`memM`);
 otherwise it is `memAddrR`, and the access is `[rax]`. -/
-def memX (k c : Nat) (mb : Bool) (a : Operand) (off : UInt64) : List SI :=
+def memX (k c : Nat) (mb : Bool) (a : Operand) (off : UInt64) (z : Bool := false) : List SI :=
   if disp mb off then ops (src k c .rax a).1
-  else memAddrR k c mb a off
+  else memAddrR k c mb a off z
 
 /-- The register that holds the Lin address `a` of a data access after `memX`: `a`'s register,
 or `rax`. -/
@@ -628,12 +629,12 @@ def selOps (k c : Nat) (mb : Sel.Flags) (pl : Plat := {}) : Sel.Ops arch where
   binRes := binRes
   binKill := binKill
   preg := loc k
-  memX := memX k c mb
-  memXLen a off := (memX k c mb a off).length
+  memX a off := memX k c mb a off mb.abi
+  memXLen a off := (memX k c mb a off mb.abi).length
   ea r o off := if disp mb off then r.gpr (ixR k c o) + off else r.gpr .rax
   ldW w d o off := [ldWR w d (memM k c mb o off)]
   stW w r o off := [stWR w r (memM k c mb o off)]
-  binI op d n w := binImm mb op d n w
+  binI op d n w := binImm mb op d n w mb.abi
   stI w v o off := stImm k c mb w v o off
   ldOk r := r ≠ .rsp ∧ (mb.memBase = true → r ≠ baseR)
   stOk _ := True
@@ -758,17 +759,17 @@ def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : 
     else .ok (ops ((src k c .rax a).1 ++ [.store (slotMem (x - c)) (src k c .rax a).2]), [])
   | .base x => .ok (.lea (dreg k c x) (.sym memSym) :: ops (fin k c x (dreg k c x)), [])
   | .bin op x a b =>
-    .ok (ops ((src k c .rax a).1 ++ binCodeB k c mb op (dreg k c x) (src k c .rax a).2 b ++
+    .ok (ops ((src k c .rax a).1 ++ binCodeB k c mb op (dreg k c x) (src k c .rax a).2 b mb.abi ++
       fin k c x (binRes op (dreg k c x))), [])
   | .load w x a off =>
-    .ok (memX k c mb a off ++ ops (ldWR w (dreg k c x) (memM k c mb a off) :: fin k c x (dreg k c x)), [])
+    .ok (memX k c mb a off mb.abi ++ ops (ldWR w (dreg k c x) (memM k c mb a off) :: fin k c x (dreg k c x)), [])
   | .store w a off b =>
-    .ok (memX k c mb a off ++ ops (storeCode k c mb w a off b), [])
+    .ok (memX k c mb a off mb.abi ++ ops (storeCode k c mb w a off b), [])
   | .jmp l => (brOps k c).jmpBlock (mb.jumps && Sel.jumpSilent fn.code pc l) l
   | .jz o l => (brOps k c).jcmpBlock (mb.jumps && Sel.jumpSilent fn.code pc l) [⟨.ne, o, .imm 0⟩] l
   | .jcmp cs l => (brOps k c).jcmpBlock (mb.jumps && Sel.jumpSilent fn.code pc l) cs l
   | .call g args d =>
-    if mb.abi then (abiOps k c mb pl).callBlock k c g args d P.funs[g]?
+    if mb.abi then (abiOps k c mb pl).callBlock k c g args d (RegAlloc.Live.liveIn lvo g 0) P.funs[g]?
     else (calls k c mb pl).callBlock k c g args d (RegAlloc.Live.callKeep lvo P i pc g d args)
       (RegAlloc.Live.liveIn lvo g 0) P.funs[g]?
   | .ret => if mb.abi then abiRet k c mb P fn pl else (calls k c mb pl).retBlock k c fn
@@ -785,7 +786,7 @@ def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : 
     | "write", false, [.word a, .mem p l] =>
       if pl.lenChk P.mem then
         match memTail k c 1 a l with
-        | some mv => .ok (memAddrR k c mb p 0 ++ (ops mv ++ pl.trap :: ops (stTo k c x .rax)), [])
+        | some mv => .ok (memAddrR k c mb p 0 mb.abi ++ (ops mv ++ pl.trap :: ops (stTo k c x .rax)), [])
         | none => .error "select: no sequence for the parallel move of the arguments"
       else .error "select: data region too large for the platform's system calls"
     | "read", false, [.word a, .out 1] =>
@@ -795,7 +796,7 @@ def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : 
     | "read", false, [.word a, .outMem p l] =>
       if pl.lenChk P.mem then
         match memTail k c 0 a l with
-        | some mv => .ok (memAddrR k c mb p 0 ++ (ops mv ++ pl.trap :: ops (stTo k c x .rax)), [])
+        | some mv => .ok (memAddrR k c mb p 0 mb.abi ++ (ops mv ++ pl.trap :: ops (stTo k c x .rax)), [])
         | none => .error "select: no sequence for the parallel move of the arguments"
       else .error "select: data region too large for the platform's system calls"
     | _, _, _ => .error ("select: unsupported extern " ++ sym)
@@ -873,7 +874,7 @@ def selInstrArr (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets)
     Except String (List SI × List (String × List UInt8)) :=
   match ins with
   | .call g args d =>
-    if mb.abi then (abiOps k c mb pl).callBlock k c g args d fs[g]?
+    if mb.abi then (abiOps k c mb pl).callBlock k c g args d (RegAlloc.Live.liveIn lvo g 0) fs[g]?
     else (calls k c mb pl).callBlock k c g args d
       (RegAlloc.Live.keepCall lvo i pc (Lin.natAt frs i) d (Lin.natAt rls g) args)
       (RegAlloc.Live.liveIn lvo g 0) fs[g]?

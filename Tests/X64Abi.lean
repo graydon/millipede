@@ -17,7 +17,9 @@ trace is noticed.
 
 Without the Core passes `callProg` keeps its calls, and `clamp3` reads its last parameter and its
 memory address after a call, so both are copied at its entry; the image runs as the source, and
-the same allocation without the copies is refused by the selector. A Lin program whose `main`
+the same allocation without the copies is refused by the selector. With the caller-saved
+locations tried first for values live across no call, as `mpc --abi` allocates, it also runs as
+the source. A call moves only the argument words its callee reads at entry. A Lin program whose `main`
 reads a slot before writing it gets that slot set to zero at `main`'s entry, so the backend
 accepts it, and the convention's check refuses it without the zeros.
 -/
@@ -91,6 +93,16 @@ def selWith (cl : RegAlloc.Alloc.Classes) : Bool :=
 
 -- Without the copies the parameter leaves its argument location and the selector refuses.
 #guard selWith (Compile.x64Cls oAbi0 (Compile.x64C oAbi0)) && !selWith (noCopy oAbi0)
+
+#guard agreesWith { oAbi0 with callerFirst := none } ω0 callProg 20000
+#guard agreesWith { oAbi0 with callerFirst := none } ωc callProg 20000
+
+-- Of six argument words whose callee reads only location `k + 5`, the call moves one: the five
+-- zeros are not loaded.
+#guard ((X64.abiOps 5 6 { abi := true }).argLd 5 6 0 (· == 10)
+  (List.replicate 5 (.imm 0) ++ [.slot 0])).map List.length == some 1
+#guard ((X64.abiOps 5 6 { abi := true }).argLd 5 6 0 (fun _ => true)
+  (List.replicate 5 (.imm 0) ++ [.slot 0])).map List.length == some 6
 
 -- `useDiv`'s `main` reads a slot before writing it; with the zeros the backend accepts it, and
 -- without them the convention's check refuses its allocation.

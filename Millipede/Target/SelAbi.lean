@@ -85,6 +85,35 @@ theorem mem_saveList {C : Conv A} {P : Lin.Prog} {g x : Nat} :
   simp only [saveList, List.mem_filter, List.mem_range, and_iff_right_iff_imp]
   intro h; have := C.saves_lt P g x h; omega
 
+/-- The moves of `retMoves` whose register index `ent` keeps: operand `l` of `os` into register
+`res (i + l)` when `ent (i + l)` holds. -/
+def keepMoves {R : Type} (ent : Nat → Bool) (res : Nat → R) (pl : Operand → Place R) :
+    Nat → List Operand → List (Place R × Place R)
+  | _, [] => []
+  | i, o :: os => if ent i then (.inl (res i), pl o) :: keepMoves ent res pl (i + 1) os
+    else keepMoves ent res pl (i + 1) os
+
+theorem keepMoves_sublist {R : Type} (ent : Nat → Bool) (res : Nat → R) (pl : Operand → Place R) :
+    ∀ (i : Nat) (os : List Operand), (keepMoves ent res pl i os).Sublist (retMoves res pl i os)
+  | _, [] => by simp [keepMoves, retMoves]
+  | i, _ :: os => by
+    unfold keepMoves retMoves
+    split
+    · exact (keepMoves_sublist ent res pl (i + 1) os).cons₂ _
+    · exact (keepMoves_sublist ent res pl (i + 1) os).cons _
+
+theorem mem_keepMoves {R : Type} {ent : Nat → Bool} {res : Nat → R} {pl : Operand → Place R} :
+    ∀ (i : Nat) (os : List Operand) (l : Nat), l < os.length → ent (i + l) = true →
+      (.inl (res (i + l)), pl (os[l]?.getD (.imm 0))) ∈ keepMoves ent res pl i os
+  | _, [], _, h, _ => by simp at h
+  | i, _ :: os, 0, _, h => by simp only [Nat.add_zero] at h; simp [keepMoves, h]
+  | i, _ :: os, l + 1, hl, h => by
+    have := mem_keepMoves (ent := ent) (res := res) (pl := pl) (i + 1) os l
+      (by simp at hl; omega) (by rw [show i + 1 + l = i + (l + 1) by omega]; exact h)
+    rw [show i + 1 + l = i + (l + 1) by omega] at this
+    unfold keepMoves
+    split <;> simp [this]
+
 /-- The pieces of an ISA's call and return code under the standard convention, over the
 operations `O`. -/
 structure AbiOps (A : Asm.Arch) (O : Ops A) where
@@ -132,10 +161,11 @@ namespace AbiOps
 variable {O : Ops A} (AO : AbiOps A O) (k c : Nat)
 
 /-- The moves of the argument operands `os` into the argument registers from `b` on, as one
-parallel move through `tmpA`. -/
-def argLd (b : Nat) (os : List Operand) : Option (List A.isa.Instr) :=
+parallel move through `tmpA`. The move into argument register `i` is made only when the callee
+reads location `k + i` at its entry, `ent (k + i)`. -/
+def argLd (b : Nat) (ent : Nat → Bool) (os : List Operand) : Option (List A.isa.Instr) :=
   (PMove.seq (.inl AO.tmpA) (2 * os.length + 1)
-    (Sel.retMoves AO.argR (O.place (k + c)) b os)).map (·.flatMap O.emit)
+    (keepMoves (fun i => ent (k + i)) AO.argR (O.place (k + c)) b os)).map (·.flatMap O.emit)
 
 /-- The moves of the returned operands into the result registers, sequentialised through
 `tmpR`. -/
@@ -153,16 +183,17 @@ returning more than `maxRet` words, the address of the result locations from `d`
 def callOps (d n : Nat) (al : List A.isa.Instr) : List A.isa.Instr :=
   al ++ (if AO.maxRet < n then AO.addrF (d - c) AO.sretR else [])
 
-/-- The block of a call to function `g`, whose code is `gf?`, with the argument words `args` and
-the results going to the locations from `d` on. Argument word `x` goes to the callee's location
-`x`, so the words from `k` on go into the argument registers and the words below `k`, which the
-callee does not read at its entry, are not moved. -/
-def callBlock (g : Nat) (args : List Operand) (d : Nat) :
+/-- The block of a call to function `g`, whose code is `gf?` and whose entry reads the locations
+`ent`, with the argument words `args` and the results going to the locations from `d` on.
+Argument word `x` goes to the callee's location `x`, so the words from `k` on go into the
+argument registers. The words below `k` and the words the callee does not read at its entry are
+not moved. -/
+def callBlock (g : Nat) (args : List Operand) (d : Nat) (ent : Nat → Bool) :
     Option Lin.Fn → Except String (List A.SInstr × List (String × List UInt8))
   | none => .error "select: call to a missing function"
   | some gf =>
     if args.length ≤ gf.frame ∧ args.length ≤ k + AO.nArg then
-      match AO.argLd k c 0 (args.drop k), AO.res.retW k c d gf.ret.length with
+      match AO.argLd k c 0 ent (args.drop k), AO.res.retW k c d gf.ret.length with
       | some al, some rw =>
         .ok ((AO.callOps c d gf.ret.length al).map O.op ++ [AO.xfer g] ++ rw.map O.op, [])
       | _, _ => .error "select: no sequence for a parallel move of the arguments or results"
@@ -180,12 +211,12 @@ def retBlock (C : Conv A) (P : Lin.Prog) (g : Nat) (fn : Lin.Fn) :
 structure Laws (abi : Abi A.isa) (C : Conv A) (D : Selector A) (P : Lin.Prog)
     (cnt : Nat → Nat → Lin.Fn → Lin.Instr → Nat) : Prop where
   sel_call : ∀ i pc fn g args d, D.instr P i pc fn (.call g args d) =
-    AO.callBlock C.k C.c g args d P.funs[g]?
+    AO.callBlock C.k C.c g args d (RegAlloc.Live.liveIn (RegAlloc.Live.of P) g 0) P.funs[g]?
   sel_ret : ∀ i pc fn, P.funs[i]? = some fn → D.instr P i pc fn .ret = AO.retBlock C P i fn
   sel_entry : ∀ g fn, P.funs[g]? = some fn →
     D.entry fn = AO.entry (AO.record P g) (frameW C.k C.c fn.frame) (saveList C P g)
   cnt_call : ∀ i pc fn g args d gf al, P.funs[g]? = some gf →
-    AO.argLd C.k C.c 0 (args.drop C.k) = some al →
+    AO.argLd C.k C.c 0 (RegAlloc.Live.liveIn (RegAlloc.Live.of P) g 0) (args.drop C.k) = some al →
     (AO.callOps C.c d gf.ret.length al).length + 1 +
       (AO.entry (AO.record P g) (frameW C.k C.c gf.frame) (saveList C P g)).length ≤
       cnt i pc fn (.call g args d)
@@ -193,7 +224,7 @@ structure Laws (abi : Abi A.isa) (C : Conv A) (D : Selector A) (P : Lin.Prog)
     (rl ++ AO.tail (AO.record P i) (frameW C.k C.c fn.frame) (saveList C P i)).length +
       ((AO.resPre d).length + CallOps.resFuel fn.ret.length) ≤ cnt i pc fn .ret
   retOff : ∀ i pc g args d gf al, P.funs[g]? = some gf →
-    AO.argLd C.k C.c 0 (args.drop C.k) = some al →
+    AO.argLd C.k C.c 0 (RegAlloc.Live.liveIn (RegAlloc.Live.of P) g 0) (args.drop C.k) = some al →
     C.retOff P i pc g args d =
       Asm.seqSize A ((AO.callOps C.c d gf.ret.length al).map O.op ++ [AO.xfer g])
   /-- The convention saves what the callee writes. -/
@@ -286,29 +317,32 @@ variable {AO : AbiOps A O} {abi : Abi A.isa} {C : Conv A} {D : Selector A} {P : 
   {cnt : Nat → Nat → Lin.Fn → Lin.Instr → Nat} {cnt' : Lin.Prog → Lin.Fn → Lin.Instr → Nat}
   {AP : Asm.Prog A} {σ : String → Option UInt64} {lo N : Nat}
 
-/-- The argument moves of a call put argument word `i` into argument register `b + i` by one
-parallel move and change no other register but `tmpA`. -/
+/-- The argument moves of a call put argument word `i` into argument register `b + i`, when the
+callee reads location `k + b + i` at its entry, by one parallel move and change no other register
+but `tmpA`. -/
 theorem Laws.run_argLd (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
     (hE : O.ExtLaws abi C D cnt') {ω : Oracle} {s : Lin.State} {m : MState A.isa.Regs}
     {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64} {j : Nat}
     (hM : MatchAt C P AP σ lo N s m fn f a j) (hok : D.fnOk fn = true) {b : Nat}
     {args : List Operand} (hbelow : Lin.OpsBelow args fn.frame) (hn : b + args.length ≤ AO.nArg)
-    {al : List A.isa.Instr} (hal : AO.argLd C.k C.c b args = some al) :
+    {ent : Nat → Bool} {al : List A.isa.Instr} (hal : AO.argLd C.k C.c b ent args = some al) :
     ∃ t', runIs abi ω al m = some t' ∧ (∀ i ∈ al, StraightC C abi ω i) ∧ t'.mem = m.mem ∧
       t'.world = m.world ∧ A.isa.sp t'.regs = A.isa.sp m.regs ∧ O.Ok t' ∧
       (∀ r, (∀ q, q < args.length → r ≠ AO.argR (b + q)) → r ≠ AO.tmpA →
         O.get t'.regs r = O.get m.regs r) ∧
-      ∀ q, q < args.length →
+      ∀ q, q < args.length → ent (C.k + (b + q)) = true →
         O.get t'.regs (AO.argR (b + q)) = (args.map (Operand.eval s.frame)).getD q 0 := by
   have hc := hL.nArg_le
   have hloc : ∀ i, i < args.length → AO.argR (b + i) = O.preg (C.k + (b + i)) := fun i hi =>
     (hL.argR_loc _ (by omega)).symm
-  exact run_ldMoves hO hE hM hok hbelow
+  obtain ⟨t', h1, h2, h3, h4, h5, h6, h7, h8⟩ := run_ldMovesSub hO hE hM hok hbelow
     (fun i hi => by rw [hloc i hi]; exact hO.ld_preg _ (by omega))
     (fun i i' hi hi' he => by
       rw [hloc i hi, hloc i' hi'] at he
       have := hO.preg_inj _ _ (by omega) (by omega) he; omega)
-    (fun i hi => by rw [hloc i hi]; exact hL.tmpA_ne _ (by omega)) hL.tmpA_ld hal
+    (fun i hi => by rw [hloc i hi]; exact hL.tmpA_ne _ (by omega)) hL.tmpA_ld
+    (keepMoves_sublist _ _ _ b args) hal
+  exact ⟨t', h1, h2, h3, h4, h5, h6, h7, fun q hq he => h8 q hq (mem_keepMoves b args q hq he)⟩
 
 /-- Every call of `P` passes each location live at the callee's entry, so the callee reads no
 location that the call leaves unset. -/
@@ -422,7 +456,8 @@ theorem Laws.sim_call (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
     have hq : x - C.k < (args.drop C.k).length := by simp; omega
     show (if x < C.k + C.c then _ else _) = _
     rw [ite_eq_left (by omega), hO.reg_get _ _ (by omega), hk₂ x (by omega),
-      show x = C.k + (0 + (x - C.k)) by omega, hL.argR_loc _ (by omega), hargv _ hq]
+      show x = C.k + (0 + (x - C.k)) by omega, hL.argR_loc _ (by omega),
+      hargv _ hq (by rwa [← show x = C.k + (0 + (x - C.k)) by omega])]
     simp [Flat.Frame.ofList, List.getD_eq_getElem?_getD]
   · have := hL.cnt_call s.fn s.pc fn g args d gf al hgf hal'
     simp only [callOps, ite_eq_right hnr, List.append_nil] at this ⊢

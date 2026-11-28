@@ -62,7 +62,8 @@ def SI.ren (f : String → String) : SI → SI
 @[simp] theorem ren_comp_op (f : String → String) : SI.ren f ∘ SI.op = SI.op := rfl
 
 theorem memX_ren {f g : String → String} (h : f Sel.memSym = g Sel.memSym) (k c : Nat) (mb : Bool)
-    (a : Flat.Operand) (off : UInt64) : (memX k c mb a off).map (SI.ren f) = (memX k c mb a off).map (SI.ren g) := by
+    (a : Flat.Operand) (off : UInt64) {z : Bool} :
+    (memX k c mb a off z).map (SI.ren f) = (memX k c mb a off z).map (SI.ren g) := by
   unfold memX memAddrR; split <;> simp [SI.ren, Asm.Ref.ren, h]
 
 end Millipede.X64
@@ -122,17 +123,21 @@ theorem x64_callBlock_ren (k c : Nat) (mb : Sel.Flags) {lvo lvo' : Option LiveSe
   · rfl
 
 /-- On x64 under the standard convention, the block of a call is the same after renaming for two
-callees with the same frame and returned words, when the renamings agree on the callees' names. -/
-theorem x64_abiCallBlock_ren (k c : Nat) (mb : Sel.Flags) {g g' : Nat} (a : List Flat.Operand)
-    (d : Nat) {gf gf' : Option Lin.Fn} {ρ ρ' : String → String}
+callees with the same frame, returned words and live set at the entry, when the renamings agree on
+the callees' names. -/
+theorem x64_abiCallBlock_ren (k c : Nat) (mb : Sel.Flags) {lvo lvo' : Option LiveSets} {g g' : Nat}
+    (a : List Flat.Operand) (d : Nat) {gf gf' : Option Lin.Fn} {ρ ρ' : String → String}
     (hg : gf'.map (fun f => (f.frame, f.ret.length)) = gf.map (fun f => (f.frame, f.ret.length)))
+    (hl : RegAlloc.Live.liveIn lvo' g' 0 = RegAlloc.Live.liveIn lvo g 0)
     (hs : ρ' (Sel.fnSym g') = ρ (Sel.fnSym g)) :
-    ((X64.abiOps k c mb).callBlock k c g' a d gf').map (renB X64.SI.ren ρ') =
-      ((X64.abiOps k c mb).callBlock k c g a d gf).map (renB X64.SI.ren ρ) := by
+    ((X64.abiOps k c mb).callBlock k c g' a d (RegAlloc.Live.liveIn lvo' g' 0) gf').map
+        (renB X64.SI.ren ρ') =
+      ((X64.abiOps k c mb).callBlock k c g a d (RegAlloc.Live.liveIn lvo g 0) gf).map
+        (renB X64.SI.ren ρ) := by
   cases gf <;> cases gf' <;> simp only [Option.map_none, Option.map_some, reduceCtorEq,
     Option.some.injEq, Prod.mk.injEq] at hg
   · rfl
-  simp only [Sel.AbiOps.callBlock, hg.1, hg.2]
+  simp only [Sel.AbiOps.callBlock, hl, hg.1, hg.2]
   split
   · split <;> simp [Except.map, renB, X64.abiOps, X64.selOps, X64.SI.ren, Asm.Ref.ren, hs]
   · rfl
@@ -161,7 +166,7 @@ theorem x64_selInstr_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv'
   | call g a d =>
     simp only [X64.selInstr, X64.selInstrArr, Lin.Instr.ren, H.keep hx, List.getElem?_toArray]
     split
-    · exact x64_abiCallBlock_ren k c mb a d (H.callee g a d hx).1 (hfun g a d hx)
+    · exact x64_abiCallBlock_ren k c mb a d (H.callee g a d hx).1 (H.liveIn_g hx) (hfun g a d hx)
     · exact x64_callBlock_ren k c mb a d _ (H.callee g a d hx).1 (H.liveIn_g hx) (hfun g a d hx)
   | ret =>
     simp only [X64.selInstr, X64.selInstrArr, Sel.jumpLabel, Lin.Instr.ren]

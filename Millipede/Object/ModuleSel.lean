@@ -118,7 +118,7 @@ theorem x64_instrs_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv' i
     split
     · cases hv : V.funs[g]? <;> cases hp : P'.funs[π g]? <;> simp only [hv, hp] at hg ⊢ <;>
         simp at hg
-      cases (X64.abiOps k c mb).argLd k c 0 (List.drop k a) <;> simp [hg.1, hg.2]
+      cases (X64.abiOps k c mb).argLd k c 0 (RegAlloc.Live.liveIn (some lv) g 0) (List.drop k a) <;> simp [hg.1, hg.2]
     · rfl
   | ret =>
     simp only [X64.instrs, X64.instrsArr, Sel.jumpLabel, Lin.Instr.ren, H.x64_saveList]
