@@ -338,7 +338,7 @@ theorem Laws.sim_call (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
     (hcov : ArgsCover P) :
     StepOkAt abi C P AP σ lo N (RegAlloc.Live.flex P) cnt
       fun i => ∃ g args d, i = .call g args d := by
-  intro ω κ s s' m cy fn f a j ins hM hi ⟨g, args, d, he⟩ hs
+  intro ω κ s s' m cy fn f a j ins _ hM hi ⟨g, args, d, he⟩ hs
   subst he
   obtain ⟨rfl, -⟩ := step_getD hM hi hs
   obtain ⟨b, hC⟩ := ctx_of hl hsel hwf hM hi
@@ -490,7 +490,7 @@ theorem Laws.sim_ret (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
     (hE : O.ExtLaws abi C D cnt') {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.Laws)
     (hsel : select D P = .ok AP) (hwf : P.Wf) (hclob : ClobOk C P) :
     StepOkAt abi C P AP σ lo N (RegAlloc.Live.flex P) cnt fun i => i = .ret := by
-  intro ω κ s s' m cy fn f a j ins hM hi he hs
+  intro ω κ s s' m cy fn f a j ins _ hM hi he hs
   subst he
   obtain ⟨rfl, -⟩ := step_getD hM hi hs
   cases hst : s.stack with

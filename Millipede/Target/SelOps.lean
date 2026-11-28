@@ -783,7 +783,7 @@ theorem sim_movZ (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.Law
     (hil : A.isa.Laws) (hsel : select D P = .ok AP) (hwf : P.Wf) :
     StepOk abi C P AP σ lo N (cnt P) fun i =>
       ∃ x o, i = .mov x o ∨ (i = .base x ∧ o = .imm 0 ∧ C.absData = false) := by
-  intro ω κ s s' m c fn f a j ins hM hi ⟨x, o, he⟩ hs
+  intro ω κ s s' m c fn f a j ins _ hM hi ⟨x, o, he⟩ hs
   have hsel' : ∀ i, D.instr P i s.pc fn ins = .ok ((O.movIs (C.k + C.c) x o).map O.op, []) := by
     rcases he with rfl | ⟨rfl, rfl, hz⟩
     · exact (hO.sel_mov P · s.pc fn x o)
@@ -862,7 +862,7 @@ theorem sim_movZ (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.Law
 theorem sim_baseAbs (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.Laws)
     (hil : A.isa.Laws) (hsel : select D P = .ok AP) (hwf : P.Wf) :
     StepOk abi C P AP σ lo N (cnt P) fun i => ∃ x, i = .base x ∧ C.absData = true := by
-  intro ω κ s s' m c fn f a j ins hM hi hp hs
+  intro ω κ s s' m c fn f a j ins _ hM hi hp hs
   obtain ⟨x, rfl, habs⟩ := hp
   obtain ⟨rfl, -⟩ := step_getD hM hi hs
   obtain ⟨hok, hblk, ⟨is, code, hr, hen, hc⟩, hx⟩ :=
@@ -894,13 +894,13 @@ theorem sim_baseAbs (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.
 theorem sim_mov (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.Laws)
     (hil : A.isa.Laws) (hsel : select D P = .ok AP) (hwf : P.Wf) :
     StepOk abi C P AP σ lo N (cnt P) fun i => ∃ x o, i = .mov x o ∨ (i = .base x ∧ o = .imm 0) := by
-  intro ω κ s s' m c fn f a j ins hM hi ⟨x, o, he⟩ hs
+  intro ω κ s s' m c fn f a j ins hQ hM hi ⟨x, o, he⟩ hs
   cases habs : C.absData
-  · exact sim_movZ hO hl hil hsel hwf ω κ s s' m c fn f a j ins hM hi
+  · exact sim_movZ hO hl hil hsel hwf ω κ s s' m c fn f a j ins hQ hM hi
       ⟨x, o, he.imp_right fun ⟨h1, h2⟩ => ⟨h1, h2, habs⟩⟩ hs
   · rcases he with rfl | ⟨rfl, rfl⟩
-    · exact sim_movZ hO hl hil hsel hwf ω κ s s' m c fn f a j _ hM hi ⟨x, o, .inl rfl⟩ hs
-    · exact sim_baseAbs hO hl hil hsel hwf ω κ s s' m c fn f a j _ hM hi ⟨x, rfl, habs⟩ hs
+    · exact sim_movZ hO hl hil hsel hwf ω κ s s' m c fn f a j _ hQ hM hi ⟨x, o, .inl rfl⟩ hs
+    · exact sim_baseAbs hO hl hil hsel hwf ω κ s s' m c fn f a j _ hQ hM hi ⟨x, rfl, habs⟩ hs
 
 /-- The case `load w x o off`, whose code is the address code `memX`, `ldW w (dst x)` and
 `fin x`. -/

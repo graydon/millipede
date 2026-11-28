@@ -40,7 +40,7 @@ variable {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog arch} {σ : S
 /-- A state whose `rsp` is at a stack word of the running frame or above it, up to the top,
 satisfies the stack bound. -/
 theorem spBound_of_match' {s : Lin.State} {m : State} {fn : Lin.Fn} {f : Asm.Fn arch}
-    {a : UInt64} {j : Nat} (hM : MatchAt k c mb P A σ lo N s m fn f a j) {x : State}
+    {a : UInt64} {j : Nat} (hM : MatchAt k c mb {} P A σ lo N s m fn f a j) {x : State}
     (h : SpIn lo N j x) : Sel.SpBound (conv k c mb) P lo N x :=
   let ⟨_, h1, h2, h3⟩ := h
   Sel.spBound_of_match hM h1 h2 h3
@@ -161,7 +161,7 @@ theorem sim_entry (hsel : select k c P mb = .ok A) {ω : Oracle} {m₀ : State}
     (hI : Init k c P A σ lo N m₀) (cy : Nat) :
     ∃ m₁ fn f a j, M.run ω (m₀, cy) ((counts k c mb (RegAlloc.Live.of P)).entry P) =
         some (m₁, cy + (counts k c mb (RegAlloc.Live.of P)).entry P) ∧
-      MatchAt k c mb P A σ lo N P.init m₁ fn f a j ∧
+      MatchAt k c mb {} P A σ lo N P.init m₁ fn f a j ∧
       RunAll ω (fun x => x.regs.gpr .rsp = m₀.regs.gpr .rsp ∨ x.regs.gpr .rsp = m₁.regs.gpr .rsp)
         (m₀, cy) ((counts k c mb (RegAlloc.Live.of P)).entry P) := by
   obtain ⟨hmain, hml, _, hk, -⟩ := Sel.select_spec (select_ok hsel)

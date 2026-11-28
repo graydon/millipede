@@ -1260,7 +1260,7 @@ variable {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog arch} {σ : S
 theorem simJz (hsel : select k c P mb pl = .ok A) (hwf : P.Wf) :
     Sel.StepOkAt linux (conv k c mb pl) P A σ lo N (Live.flex P) (fun i pc fn ins => instrs k c mb lvo P i pc fn ins pl)
       fun i => ∃ c l, i = .jz c l := by
-  intro ω κ s s' (m : State) cy fn f a j ins hM hi ⟨o, l, hx⟩ hs
+  intro ω κ s s' (m : State) cy fn f a j ins _ hM hi ⟨o, l, hx⟩ hs
   subst hx
   by_cases hj : (mb.jumps && Sel.jumpSilent fn.code s.pc l) = true
   · exact (brOps_laws (k := k) (c := c)).silent A64.asm_laws (select_ok hsel) _ hM hi

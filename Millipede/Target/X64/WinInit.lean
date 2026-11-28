@@ -371,13 +371,13 @@ end WinImg
 program's bound from the object of a program selected on the Windows platform with the start
 function as entry, is a start of the simulation: the start sequence at the entry jumps to `main`,
 and the state after it satisfies `InitP` at the linker's symbol map, the stack region below the
-stack top and its number of words. -/
+stack top and its number of words `N`, where `8 * N` covers the stack size `S`. -/
 theorem init_win {k c S : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog arch} {obj : Obj}
     {img : Image} {bs : List UInt8} (hs : select k c P mb (plat {}) = .ok A)
     (ho : Asm.assemble asm (startMain A) = .ok obj) (hl : Link.link (linkConfig S) [obj] = .ok img)
     (hS : P.stackBytes (X64.φ.words k c) ≤ S) (hw : fmt.write img = .ok bs) :
     ∃ e, startAt (Pe.padImg img) = some e ∧ ∃ σ lo N,
-      InitP (plat {}) k c P A σ lo N ((loadImg img e).init windows) := by
+      InitP (plat {}) k c P A σ lo N ((loadImg img e).init windows) ∧ S ≤ 8 * N := by
   have hsel := select_okP hs
   obtain ⟨-, hml, -, hfk, hex⟩ := Sel.select_spec hsel
   have hbss : (startMain A).bss = [(Sel.memSym, P.mem), (endSym, endSize)] := Sel.select_bss hsel
@@ -418,9 +418,9 @@ theorem init_win {k c S : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog arc
     have := hI.ext_W.trans (hI.ext_k32 hge hne t)
     rwa [show (Pe.padImg img).mem 12 windows.stackTop = img.mem 12 windows.stackTop from
       congrArg MState.mem (Pe.init_padImg windows img hI.le)] at this
-  refine ⟨⟨rfl, Load.wxorx_of fun sg hsg => ?_, hE.loaded st.loaded, hE.region st.region,
+  refine ⟨⟨⟨rfl, Load.wxorx_of fun sg hsg => ?_, hE.loaded st.loaded, hE.region st.region,
     ⟨f, hf, ht⟩, by rw [st.top]; rfl, fun fn' hfn' x hx => ?_, ?_, hE.bssAt st.bss, st.below,
-    fun r hr => ?_⟩, hI.sys hge hne hw t fun D hD => ?_, fun _ _ h => h.elim⟩
+    fun r hr => ?_⟩, hI.sys hge hne hw t fun D hD => ?_, fun _ _ h => h.elim⟩, ?_⟩
   · rcases List.mem_append.1 hsg with hsg | hsg
     · rw [Pe.withImports_segments] at hsg
       rcases List.mem_append.1 hsg with hsg | hsg
@@ -447,6 +447,31 @@ theorem init_win {k c S : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog arc
     exact ite_eq_right_iff.2 fun h => absurd h hr
   · rw [hat _ _ _ hs2] at hD; cases hD
     rw [idataAt_eq (by omega), hida]
+  · have := st.size
+    have h3 : (linkConfig S).stackSize = S + k32Stack := rfl
+    omega
+
+/-- A frame model that charges every frame at least `K` bytes more raises the stack bound of a
+program with a `main` by at least `K`. -/
+theorem stackBytes_add {φ φ' : FrameModel} {K : Nat} (h : ∀ F, φ.frame F + K ≤ φ'.frame F)
+    {P : Lin.Prog} {fn : Lin.Fn} (hm : P.funs[P.main]? = some fn) :
+    P.stackBytes φ + K ≤ P.stackBytes φ' := by
+  have hmono := Sel.needsFrom_mono (φ₁ := φ) (φ₂ := φ') (fun F => by have := h F; omega) P.funs
+    [] [] rfl (fun _ => Nat.le_refl _)
+  have h3 := Sel.callMax_mono (acc₁ := (Lin.needs φ P.funs).take P.main)
+    (acc₂ := (Lin.needs φ' P.funs).take P.main) (fun i => by
+      have := hmono i
+      simp only [List.getD_eq_getElem?_getD, List.getElem?_take] at this ⊢
+      split <;> simp_all [Lin.needs]) fn.code
+  simp only [Lin.Prog.stackBytes, List.getD_eq_getElem?_getD, Lin.needs_get φ P.funs P.main fn hm,
+    Lin.needs_get φ' P.funs P.main fn hm, Option.getD_some, Lin.fnNeed]
+  have := h fn.frame
+  omega
+
+/-- On Windows every frame has the routine's `sysStack` bytes more than in x64's frame words. -/
+theorem stackBytes_win {k c : Nat} {P : Lin.Prog} {fn : Lin.Fn} (hm : P.funs[P.main]? = some fn) :
+    P.stackBytes (X64.φ.words k c) + sysStack ≤ P.stackBytes (φ.words k c) :=
+  stackBytes_add (fun _ => Nat.le_refl _) hm
 
 end Win
 

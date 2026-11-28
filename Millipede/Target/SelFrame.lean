@@ -85,6 +85,11 @@ structure Conv (A : Asm.Arch) where
   itself writes, given the symbol map and the base `lo` of the stack region, such as the region
   where a routine saves registers. -/
   scr : (String → Option UInt64) → Nat → UInt64 → UInt64 → Prop := fun _ _ _ _ => False
+  /-- The bytes below a frame that system-call code may use for its own stack, which the stack
+  bound adds to the bound of the frames. -/
+  win : Nat := 0
+  /-- The oracles for which the system-call code reports a call as the Linux model does. -/
+  oracleOk : Oracle → Prop := fun _ => True
   /-- Whether Lin's data addresses are the machine's: Lin runs with its data region at the address
   of `mp_mem`, so a Lin address is the machine address itself. Otherwise Lin's data region starts
   at `0` and Lin address `a` is the machine address `mp_mem + a`. -/
@@ -227,8 +232,10 @@ structure MatchAt (s : Lin.State) (m : MState A.isa.Regs) (fn : Lin.Fn) (f : Asm
     (∀ D, σ memSym = some D → y.toNat < D.toNat ∨ D.toNat + P.mem ≤ y.toNat) ∧
     m.mem.writable y = true
 
-/-- `sp` is within the static stack bound below the top of the stack region. -/
-def SpBound (x : MState A.isa.Regs) : Prop := (wa lo N - A.isa.sp x.regs).toNat ≤ P.stackBytes C.φ
+/-- `sp` is within the static stack bound, with the room `C.win` of system-call code, below the
+top of the stack region. -/
+def SpBound (x : MState A.isa.Regs) : Prop :=
+  (wa lo N - A.isa.sp x.regs).toNat ≤ P.stackBytes C.φ + C.win
 
 end Rel
 

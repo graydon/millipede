@@ -331,7 +331,7 @@ theorem BrLaws.sim_cmp (hO : O.Laws abi C D cnt') (hB : O.BrLaws B abi C D cnt j
     (hwf : P.Wf) (F : RegAlloc.Flex P) {pred : Lin.Instr → Prop}
     (h : ∀ ins, pred ins → ∃ cs l, CmpAs B D cnt jumps P ins cs l) :
     StepOkAt abi C P AP σ lo N F (cnt P) pred := by
-  intro ω κ s s' m cy fn f a j ins hM hi hp hs
+  intro ω κ s s' m cy fn f a j ins _ hM hi hp hs
   obtain ⟨cs, l, H⟩ := h ins hp
   by_cases hj : (jumps && jumpSilent fn.code s.pc l) = true
   · exact hB.silent hl hsel F hM hi H.jump hj hs
@@ -374,7 +374,7 @@ theorem BrLaws.sim_jmp (hO : O.Laws abi C D cnt') (hB : O.BrLaws B abi C D cnt j
     {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.Laws) (hsel : select D P = .ok AP)
     (hwf : P.Wf) (F : RegAlloc.Flex P) :
     StepOkAt abi C P AP σ lo N F (cnt P) fun i => ∃ l, i = .jmp l := by
-  intro ω κ s s' m cy fn f a j ins hM hi ⟨l, he⟩ hs
+  intro ω κ s s' m cy fn f a j ins _ hM hi ⟨l, he⟩ hs
   subst he
   by_cases hj : (jumps && jumpSilent fn.code s.pc l) = true
   · exact hB.silent hl hsel F hM hi (.inl rfl) hj hs

@@ -58,13 +58,14 @@ section Statements
 variable {A : Asm.Arch} (abi : Abi A.isa) (C : Conv A) (P : Lin.Prog) (AP : Asm.Prog A)
   (σ : String → Option UInt64) (lo N : Nat) (cnt : Lin.Fn → Lin.Instr → Nat)
 
-/-- One Lin step of an instruction satisfying `pred`, from related states, takes exactly
+/-- One Lin step of an instruction satisfying `pred`, under an oracle of `C.oracleOk`, from
+related states, takes exactly
 `cnt fn ins` machine steps to related states or to two halted states. It takes none only when
 the silent instructions ahead decrease, and the stack pointer stays within the bound
 throughout. -/
 def StepOk (pred : Lin.Instr → Prop) : Prop :=
   ∀ (ω : Oracle) (κ : CostModel) (s s' : Lin.State) (m : MState A.isa.Regs) (c : Nat)
-    (fn : Lin.Fn) (f : Asm.Fn A) (a : UInt64) (j : Nat) (ins : Lin.Instr),
+    (fn : Lin.Fn) (f : Asm.Fn A) (a : UInt64) (j : Nat) (ins : Lin.Instr), C.oracleOk ω →
     MatchAt C P AP σ lo N s m fn f a j → fn.code[s.pc]? = some ins → pred ins →
     Lin.step κ (C.base σ) P ω s = some s' →
     ∃ n m', (M abi).run ω (m, c) n = some (m', c + n) ∧
@@ -99,12 +100,12 @@ def HaltOk (pred : Lin.Instr → Prop) (w : Nat := 0) (Q : Oracle → Prop := fu
 
 /-- One Lin step up to dead locations, the form of the fields of `Cases`. It is `StepOk`, except
 that the machine may reach a state related to one that differs from the next Lin state only in
-dead locations, such as a location a call left unsaved, and the count `cnt i pc fn ins` may
-depend on the position. -/
+dead locations, such as a location a call left unsaved, that the count `cnt i pc fn ins` may
+depend on the position, and that the oracle must satisfy `C.oracleOk`. -/
 def StepOkAt (F : RegAlloc.Flex P) (cnt : Nat → Nat → Lin.Fn → Lin.Instr → Nat)
     (pred : Lin.Instr → Prop) : Prop :=
   ∀ (ω : Oracle) (κ : CostModel) (s s' : Lin.State) (m : MState A.isa.Regs) (c : Nat)
-    (fn : Lin.Fn) (f : Asm.Fn A) (a : UInt64) (j : Nat) (ins : Lin.Instr),
+    (fn : Lin.Fn) (f : Asm.Fn A) (a : UInt64) (j : Nat) (ins : Lin.Instr), C.oracleOk ω →
     MatchAt C P AP σ lo N s m fn f a j → fn.code[s.pc]? = some ins → pred ins →
     Lin.step κ (C.base σ) P ω s = some s' →
     ∃ n m', (M abi).run ω (m, c) n = some (m', c + n) ∧
@@ -181,42 +182,77 @@ theorem step_getD {s s' : Lin.State} {m : MState A.isa.Regs} {fn : Lin.Fn} {f : 
 
 theorem LocalOk.step {pred : Lin.Instr → Prop} (h : LocalOk abi C P AP σ lo N cnt pred) :
     StepOk abi C P AP σ lo N cnt pred := by
-  intro ω κ s s' m c fn f a j ins hM hi hp hs
+  intro ω κ s s' m c fn f a j ins _ hM hi hp hs
   obtain ⟨rfl, hmo⟩ := step_getD hM hi hs
   obtain ⟨hpos, m', h1, h2, h3⟩ := h ω κ s m c fn f a j ins hM hi hp hmo
   exact ⟨_, m', h1, Or.inl ⟨fn, f, a, j, h2⟩, fun h => absurd h (by omega),
     RunAll.mono (fun _ => spBound_of_keep hM) h3, rfl⟩
 
-theorem HaltOk.step {pred : Lin.Instr → Prop} (h : HaltOk abi C P AP σ lo N cnt pred) :
+/-- At a related state, a state whose `sp` is at most `w ≤ C.win` bytes below the related
+state's is within the stack bound. -/
+theorem spBound_of_win {s : Lin.State} {m : MState A.isa.Regs} {fn : Lin.Fn} {f : Asm.Fn A}
+    {a : UInt64} {j : Nat} (hM : MatchAt C P AP σ lo N s m fn f a j) {w : Nat} (hw : w ≤ C.win)
+    {x : MState A.isa.Regs} (h : SpWin w m x) : SpBound C P lo N x := by
+  have hr := matchAt_room hM
+  have htop := hM.region.top
+  unfold SpWin at h; unfold SpBound
+  rw [hM.sp] at h
+  have e : wa lo N - A.isa.sp x.regs = (wa lo N - wa lo j) + (wa lo j - A.isa.sp x.regs) := by
+    grind
+  have hab : (wa lo N - wa lo j).toNat = 8 * (N - j) := by
+    simp only [wa, UInt64.toNat_sub, UInt64.toNat_ofNat']; simp; omega
+  rw [e, UInt64.toNat_add, hab]
+  exact Nat.le_trans (Nat.mod_le _ _) (by omega)
+
+/-- `HaltOk` with a window `w` of the system-call code, under oracles of `Q`, gives `StepOk`
+when the convention's oracles satisfy `Q`, `w ≤ C.win`, and either `w` is zero or every frame has
+`w` bytes of room below it. -/
+theorem HaltOk.stepW {pred : Lin.Instr → Prop} {w : Nat} {Q : Oracle → Prop}
+    (h : HaltOk abi C P AP σ lo N cnt pred w Q) (hQ : ∀ ω, C.oracleOk ω → Q ω) (hw : w ≤ C.win)
+    (hB : w = 0 ∨ P.stackBytes C.φ + w ≤ 8 * N) :
     StepOk abi C P AP σ lo N cnt pred := by
-  intro ω κ s s' m c fn f a j ins hM hi hp hs
+  intro ω κ s s' m c fn f a j ins hO hM hi hp hs
   obtain ⟨rfl, -⟩ := step_getD hM hi hs
-  obtain ⟨hpos, m', h1, h2, h3, h4⟩ := h ω κ s m c fn f a j ins trivial (Nat.zero_le _) hM hi hp
+  have hr := matchAt_room hM
+  obtain ⟨hpos, m', h1, h2, h3, h4⟩ := h ω κ s m c fn f a j ins (hQ ω hO) (by omega) hM hi hp
   exact ⟨_, m', h1, Or.inr ⟨h2, h3⟩, fun h => absurd h (by omega),
-    RunAll.mono (fun _ h => spBound_of_keep hM h.zero) h4, rfl⟩
+    RunAll.mono (fun _ h => spBound_of_win hM hw h) h4, rfl⟩
+
+theorem HaltOk.step {pred : Lin.Instr → Prop} (h : HaltOk abi C P AP σ lo N cnt pred) :
+    StepOk abi C P AP σ lo N cnt pred :=
+  h.stepW (fun _ _ => trivial) (Nat.zero_le _) (.inl rfl)
+
+/-- `LocalOkK` with a window `w`, under oracles of `Q`, gives `StepOkAt` on the same conditions
+as `HaltOk.stepW`. -/
+theorem LocalOkK.stepAtW {pred : Lin.Instr → Prop} {w : Nat} {Q : Oracle → Prop}
+    (h : LocalOkK abi C P AP σ lo N cnt pred w Q) (hQ : ∀ ω, C.oracleOk ω → Q ω) (hw : w ≤ C.win)
+    (hB : w = 0 ∨ P.stackBytes C.φ + w ≤ 8 * N) :
+    StepOkAt abi C P AP σ lo N (RegAlloc.Live.flex P) (fun _ _ => cnt) pred := by
+  intro ω κ s s' m c fn f a j ins hO hM hi hp hs
+  obtain ⟨rfl, hmo⟩ := step_getD hM hi hs
+  have hr := matchAt_room hM
+  obtain ⟨n, hpos, hn, m', h1, ⟨s'', hR, h2⟩, h3⟩ :=
+    h ω κ s m c fn f a j ins (hQ ω hO) (by omega) hM hi hp hmo
+  exact ⟨n, m', h1, Or.inl ⟨s'', hR, fn, f, a, j, h2⟩, fun h => absurd h (by omega),
+    RunAll.mono (fun _ h => spBound_of_win hM hw h) h3, hn⟩
 
 theorem LocalOkK.stepAt {pred : Lin.Instr → Prop} (h : LocalOkK abi C P AP σ lo N cnt pred) :
-    StepOkAt abi C P AP σ lo N (RegAlloc.Live.flex P) (fun _ _ => cnt) pred := by
-  intro ω κ s s' m c fn f a j ins hM hi hp hs
-  obtain ⟨rfl, hmo⟩ := step_getD hM hi hs
-  obtain ⟨n, hpos, hn, m', h1, ⟨s'', hR, h2⟩, h3⟩ :=
-    h ω κ s m c fn f a j ins trivial (Nat.zero_le _) hM hi hp hmo
-  exact ⟨n, m', h1, Or.inl ⟨s'', hR, fn, f, a, j, h2⟩, fun h => absurd h (by omega),
-    RunAll.mono (fun _ h => spBound_of_keep hM h.zero) h3, hn⟩
+    StepOkAt abi C P AP σ lo N (RegAlloc.Live.flex P) (fun _ _ => cnt) pred :=
+  h.stepAtW (fun _ _ => trivial) (Nat.zero_le _) (.inl rfl)
 
 /-- A step that reaches the next Lin state itself, at a count that ignores the position. -/
 theorem StepOk.at {pred : Lin.Instr → Prop} {cnt : Lin.Fn → Lin.Instr → Nat} (F : RegAlloc.Flex P)
     (h : StepOk abi C P AP σ lo N cnt pred) : StepOkAt abi C P AP σ lo N F (fun _ _ => cnt) pred := by
-  intro ω κ s s' m c fn f a j ins hM hi hp hs
-  obtain ⟨n, m', h1, h2, h3, h4, h5⟩ := h ω κ s s' m c fn f a j ins hM hi hp hs
+  intro ω κ s s' m c fn f a j ins hO hM hi hp hs
+  obtain ⟨n, m', h1, h2, h3, h4, h5⟩ := h ω κ s s' m c fn f a j ins hO hM hi hp hs
   exact ⟨n, m', h1, h2.imp_left fun h => ⟨s', F.refl s', h⟩, h3, h4, Nat.le_of_eq h5⟩
 
 theorem StepOkAt.of_eq {pred : Lin.Instr → Prop} {F : RegAlloc.Flex P}
     {c₁ c₂ : Nat → Nat → Lin.Fn → Lin.Instr → Nat} (h : StepOkAt abi C P AP σ lo N F c₁ pred)
     (e : ∀ i pc fn ins, pred ins → c₂ i pc fn ins = c₁ i pc fn ins) :
     StepOkAt abi C P AP σ lo N F c₂ pred := by
-  intro ω κ s s' m c fn f a j ins hM hi hp hs
-  obtain ⟨n, m', h1, h2, h3, h4, h5⟩ := h ω κ s s' m c fn f a j ins hM hi hp hs
+  intro ω κ s s' m c fn f a j ins hO hM hi hp hs
+  obtain ⟨n, m', h1, h2, h3, h4, h5⟩ := h ω κ s s' m c fn f a j ins hO hM hi hp hs
   exact ⟨n, m', h1, h2, h3, h4, Nat.le_trans h5 (Nat.le_of_eq (e _ _ _ _ hp).symm)⟩
 
 /-- The dispatch: given the cases, every Lin step from a state that agrees on its live locations
@@ -225,7 +261,7 @@ theorem Cases.step {asm : Asm.Assembler A} (hl : asm.Laws) {D : Selector A}
     (hsel : select D P = .ok AP) (hwf : P.Wf) {F : RegAlloc.Flex P}
     {cnt : Nat → Nat → Lin.Fn → Lin.Instr → Nat} (h : Cases abi C P AP σ lo N F cnt D)
     (ω : Oracle) (κ : CostModel) (s₀ s' : Lin.State) (m : MState A.isa.Regs) (c : Nat)
-    (hM : ∃ s, F.R s₀ s ∧ ∃ fn f a j, MatchAt C P AP σ lo N s m fn f a j)
+    (hO : C.oracleOk ω) (hM : ∃ s, F.R s₀ s ∧ ∃ fn f a j, MatchAt C P AP σ lo N s m fn f a j)
     (hs₀ : Lin.step κ (C.base σ) P ω s₀ = some s') :
     ∃ n m', (M abi).run ω (m, c) n = some (m', c + n) ∧
       ((∃ s, F.R s' s ∧ ∃ fn f a j, MatchAt C P AP σ lo N s m' fn f a j) ∨
@@ -243,7 +279,7 @@ theorem Cases.step {asm : Asm.Assembler A} (hl : asm.Laws) {D : Selector A}
   obtain ⟨b, hC⟩ := ctx_of hl hsel hwf hM hi
   obtain ⟨d, hsi, -⟩ := hC.instr
   suffices key : StepOkAt abi C P AP σ lo N F cnt (· = ins) by
-    obtain ⟨n, m', h1, h2, h3, h4, h5⟩ := key ω κ s t' m c fn f a j ins hM hi rfl hs
+    obtain ⟨n, m', h1, h2, h3, h4, h5⟩ := key ω κ s t' m c fn f a j ins hO hM hi rfl hs
     refine ⟨n, m', h1, ?_, fun h0 => by rw [← htk hR', ← htk hR]; exact h3 h0, h4,
       fun fn' ins' hf' hi' => ?_⟩
     · rcases h2 with ⟨s'', h, hM'⟩ | ⟨hh, hw⟩
@@ -252,8 +288,8 @@ theorem Cases.step {asm : Asm.Assembler A} (hl : asm.Laws) {D : Selector A}
     · rw [← hfn, hM.hfn] at hf'; cases hf'; rw [← hpc, hi] at hi'; cases hi'
       rw [← hfn, ← hpc]; exact h5
   have mono : ∀ {pred : Lin.Instr → Prop}, StepOkAt abi C P AP σ lo N F cnt pred → pred ins →
-      StepOkAt abi C P AP σ lo N F cnt (· = ins) := fun hp hq ω κ s s' m c fn f a j i hM hi he hs =>
-    hp ω κ s s' m c fn f a j i hM hi (he ▸ hq) hs
+      StepOkAt abi C P AP σ lo N F cnt (· = ins) := fun hp hq ω κ s s' m c fn f a j i hO hM hi he hs =>
+    hp ω κ s s' m c fn f a j i hO hM hi (he ▸ hq) hs
   cases ins with
   | mov x o => exact mono h.mov ⟨x, o, .inl rfl⟩
   | base x => exact mono h.mov ⟨x, .imm 0, .inr ⟨rfl, rfl⟩⟩
@@ -274,7 +310,7 @@ theorem Cases.step {asm : Asm.Assembler A} (hl : asm.Laws) {D : Selector A}
     · exact mono h.read ⟨x, o, rfl⟩
     · exact mono h.readMem ⟨x, o, p, l, rfl⟩
   | tick t =>
-    intro ω κ s s' m c fn f a j i hM hi he hs
+    intro ω κ s s' m c fn f a j i _ hM hi he hs
     subst he
     obtain ⟨b, hC⟩ := ctx_of hl hsel hwf hM hi
     obtain ⟨d, hsi, -⟩ := hC.instr
@@ -363,6 +399,7 @@ def pkg (F : RegAlloc.Flex P) (Init : MState A.isa.Regs → Prop) (counts : Coun
   SpOk := SpBound C P lo N
   counts := counts
   D := C.base σ
+  Q := C.oracleOk
 
 variable {abi C P AP σ lo N}
 
@@ -395,7 +432,7 @@ theorem pkg_laws {asm : Asm.Assembler A} (hl : asm.Laws) {D : Selector A}
   entry ω m₀ c hI := by
     obtain ⟨m₁, h1, h2, h3⟩ := hentry ω m₀ c hI
     exact ⟨m₁, h1, ⟨_, F.refl _, h2⟩, h3⟩
-  step ω κ s s' m c hM hs := hc.step hl hsel hwf ω κ s s' m c hM hs
+  step ω κ s s' m c hO hM hs := hc.step hl hsel hwf ω κ s s' m c hO hM hs
 
 end Pkg
 

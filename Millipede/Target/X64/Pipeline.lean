@@ -41,9 +41,9 @@ theorem run_of_init {k c : Nat} {mb : Sel.Flags} (hk : KC k c) {p : Program} {fp
     m.NeverStuck ∧ TraceEq m.trace (p.events ω) ∧ m.StackWithin (P'.stackBytes (φ.words k c)) ∧
       m.StepsWithin (p.events ω) (fun k => p.stepSteps ω κ k) := by
   have hS : (pkg k c mb P' A σ lo N).Laws := pkg_laws hk hsel (L.wf (Lin.lower_linearize_wf hl p.memBytes)) hI.bound
-  obtain ⟨h1, h2, h3⟩ := Sel.select_lower_sound (S' := pkg k c mb _ A σ lo N) κ laws hl hH L hS (pkg_fits hsel hI hl) hI ω
+  obtain ⟨h1, h2, h3⟩ := Sel.select_lower_sound (S' := pkg k c mb _ A σ lo N) κ laws hl hH L hS (pkg_fits hsel hI hl) hI ω trivial
   refine ⟨h1, h2, fun n s hn => ?_, Sel.select_lower_cost (S' := pkg k c mb _ A σ lo N) hl hH L hS (pkg_fits hsel hI hl) hb
-    hI ω⟩
+    hI ω trivial⟩
   obtain ⟨t, ht, rfl⟩ := Option.map_eq_some_iff.mp hn
   show (m₀.regs.gpr .rsp - t.1.regs.gpr .rsp).toNat ≤ _
   rw [hI.sp]
