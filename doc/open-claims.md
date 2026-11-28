@@ -76,15 +76,15 @@ Surface and tooling:
   the same option passes arguments likewise in the registers of its first six caller-saved
   locations, `x4 … x7, x10, x11`, not in `x0 … x5`, and keeps `x30` in the frame's top word rather
   than a frame record `x29, x30`, because the default location map is unchanged; `x28` is reserved
-  and `x18` and `x29` hold no location. Module compilation and the macOS backend select arm64
-  without the option. RV64's standard convention passes arguments likewise in the registers of its
+  and `x18` and `x29` hold no location. The macOS backend selects arm64 without the option. RV64's standard convention passes arguments likewise in the registers of its
   first six caller-saved locations, `t5, t6, a4 … a7`, not in `a0 … a5`, and keeps `ra` in the
   frame's top word rather than a frame record `ra, s0`; `s11` and `s0` are reserved under the
-  option. A result of more than `maxRet` words has no laws under the standard convention. Module compilation under
-  the option (`mpc --abi`) makes no entry copies and no zeros for `main`, so it refuses a module in
-  which a parameter is live across a call, as in `twist` of Tests/Sep/A.lean and `blend` of
-  Tests/Sep/B.lean; the copies need a pass over each module's functions whose combination is
-  `EntryCopy.insert` of the program the modules make together.
+  option. A result of more than `maxRet` words has no laws under the standard convention. Module
+  compilation under the option makes no zeros for `main`, and RV64 has no module compilation. The
+  option needs allocation with caller-saved locations: with `regalloc := false`, with
+  `cregs := some 0` or after a fallback to the classes without caller-saved locations a function
+  reads its parameters from frame slots at entry, which the convention's check refuses, because
+  no entry stores the argument registers into those slots.
 - Three sources of sizes are not checked against `Word.max`: a size variable of a generic
   definition, which becomes a literal, the length of an array type `Arr T n`, and the symbolic
   bound of a loop over sizes. Literals, the checked primitives, conversions and `for` counters with

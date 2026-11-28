@@ -627,7 +627,16 @@ namespace Millipede.RegAlloc.Alloc
 
 open Lin (Instr Prog)
 
-/-- The parameters copied at the entry of each function of `P` under `cl`, each a pinned slot
+/-- The parameters copied at the entry of function `fn` under `cl`, whose calls pass `w` words and
+whose live sets are `live`: a pinned slot `(y, i)` when it is live at the entry and after an
+instruction that destroys location `cl.k + i`. -/
+def copiesFn (cl : Classes) (w : Nat) (live : Array (List Nat)) (fn : Lin.Fn) : List Nat :=
+  let code := fn.code.toArray
+  ((cl.pins w).filter fun (y, i) => (live.getD 0 []).contains y &&
+    (List.range code.size).any fun pc =>
+      (cl.kill code[pc]!).1.contains i && (live.getD (pc + 1) []).contains y).map (·.1)
+
+/-- The parameters copied at the entry of each function of `P` other than `main` under `cl`, each a pinned slot
 `(y, i)` live at the entry. A parameter is copied when it is live after an instruction that
 destroys location `cl.k + i`. When some position inside a loop has `e` more live slots than
 there are register locations, the `e` other parameters live at such a position with the least
@@ -638,11 +647,12 @@ def entryCopies (cl : Classes) (P : Prog) : Nat → List Nat :=
   let ws := callWords P.funs
   let rl := Lin.natAt P.retLens
   let ys := (P.funs.zipIdx.map fun (fn, i) =>
+    if i = P.main then [] else
     let code := fn.code.toArray
     let live := lv.getD i #[]
-    let pins := (cl.pins (cl.wordsAt ws i)).filter fun (y, _) => (live.getD 0 []).contains y
-    let killed := (pins.filter fun (y, i) => (List.range code.size).any fun pc =>
-      (cl.kill code[pc]!).1.contains i && (live.getD (pc + 1) []).contains y).map (·.1)
+    let w := cl.wordsAt ws i
+    let pins := (cl.pins w).filter fun (y, _) => (live.getD 0 []).contains y
+    let killed := copiesFn cl w live fn
     let depth := loopDepth code
     let inLoop := (List.range code.size).filterMap fun pc =>
       if 0 < depth.getD pc 0 then some (live.getD pc []) else none

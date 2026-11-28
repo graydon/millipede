@@ -21,23 +21,24 @@ namespace Millipede.Mod
 open Lin (Instr)
 
 /-- A program `P'` refines `Q` when it comes from a refinement `Q1` of `Q` by a branch rewrite
-`Qb` and an allocation, each of which is the identity when it is off (`b`, `r`) and is accepted
-by its whole-program checker when it is on. -/
-theorem lock_seq {Q Q1 Qb P' : Lin.Prog} {k c : Nat} {FS : Array (Array (List RegAlloc.Branch.Fact))}
+`Qb`, a refinement `Qc` of `Qb` and an allocation, where the branch rewrite and the allocation are
+each the identity when it is off (`b`, `r`) and accepted by its whole-program checker when it is
+on. -/
+theorem lock_seq {Q Q1 Qb Qc P' : Lin.Prog} {k c : Nat} {FS : Array (Array (List RegAlloc.Branch.Fact))}
     {maps : Array (Array RegAlloc.LocMap)} (L1 : RegAlloc.Lock Q Q1 0 0) {b r : Bool}
     (hb : b = false → Qb = Q1) (hb' : b = true → RegAlloc.Branch.check Q1 Qb FS = true)
-    (hr : r = false → P' = Qb)
-    (hr' : r = true → RegAlloc.check Qb P' maps = true ∧ RegAlloc.frameOk k c Qb P' = true) :
+    (Lc : RegAlloc.Lock Qb Qc 0 0) (hr : r = false → P' = Qc)
+    (hr' : r = true → RegAlloc.check Qc P' maps = true ∧ RegAlloc.frameOk k c Qc P' = true) :
     Nonempty (RegAlloc.Lock Q P' k c) := by
   have L2 : RegAlloc.Lock Q1 Qb 0 0 := by
     cases b
     · rw [hb rfl]; exact RegAlloc.Lock.id Q1 0 0
     · exact RegAlloc.Branch.lockOfCheck (hb' rfl)
-  have L3 : RegAlloc.Lock Qb P' k c := by
+  have L3 : RegAlloc.Lock Qc P' k c := by
     cases r
-    · rw [hr rfl]; exact RegAlloc.Lock.id Qb k c
+    · rw [hr rfl]; exact RegAlloc.Lock.id Qc k c
     · exact RegAlloc.lockOfCheck (hr' rfl).1 (hr' rfl).2
-  exact ⟨L1.trans (L2.trans L3)⟩
+  exact ⟨L1.trans (L2.trans (Lc.trans L3))⟩
 
 /-! ## The identity operations -/
 
@@ -162,15 +163,15 @@ theorem Run.row_eq (R : Run T o srcs outs pss) {α : Type} {sel : Passes → Arr
 identity operations against its rewrite, with the modules' facts. -/
 theorem Run.branch (R : Run T o srcs outs pss) (hb : branchesOn o = true) :
     RegAlloc.all2 (RegAlloc.Branch.fnOk (rowsG srcs pss (·.fs))) 0
-      (renumber srcs (pss.map (·.f1))).1 (renumber srcs (pss.map (·.q))).1 = true := by
-  refine glob_all2 R.pss_len (R.lens _ fun F => F.lengths.1) (R.lens _ fun F => F.lengths.2.1)
+      (renumber srcs (pss.map (·.f1))).1 (renumber srcs (pss.map (·.qb))).1 = true := by
+  refine glob_all2 R.pss_len (R.lens _ fun F => F.lengths.1) (R.lens _ fun F => F.lengths.2.2.2.2)
     fun m s ps j a b n hs hp hj ha hb' _ => ?_
   obtain ⟨out, -, M, F⟩ := R.ps_at hs hp
   have h := all2_get F.front j a b ha hb'
   simp only [hb, Bool.not_true, Bool.false_or, Bool.and_eq_true, Nat.zero_add] at h
   refine RegAlloc.Branch.fnOk_ren n (fun l => ?_) h.1
   simp only [RegAlloc.Branch.factsOf]
-  rw [R.row_eq (fun F => F.lengths.2.2.2) hs hp M hj]
+  rw [R.row_eq (fun F => F.lengths.2.2.2.1) hs hp M hj]
 
 end Millipede.Mod
 
@@ -217,15 +218,28 @@ theorem Run.lens_q (R : Run T o srcs outs pss) : Lens srcs pss (·.q) :=
 theorem Run.lens_p (R : Run T o srcs outs pss) : Lens srcs pss (·.p) :=
   R.lens _ fun F => F.lengths.2.2.1
 
+theorem Run.lens_qb (R : Run T o srcs outs pss) : Lens srcs pss (·.qb) :=
+  R.lens _ fun F => F.lengths.2.2.2.2
+
 /-- Function `j` of a module after the branch pass is well formed in the module's view. -/
-theorem PassFacts.wf_q {sigs : Nat → Option Sig} {base : Nat} {own : List Lin.Fn} {ps : Passes}
-    (F : PassFacts T o sigs base own ps) {j : Nat} {f : Lin.Fn} (hf : ps.q[j]? = some f) :
-    wfFn ((view base (stubAt sigs (·.frame0)) ps.q).funs.toArray[·]?) (base + j) f = true := by
+theorem PassFacts.wf_qb {sigs : Nat → Option Sig} {base : Nat} {own : List Lin.Fn} {ps : Passes}
+    (F : PassFacts T o sigs base own ps) {j : Nat} {f : Lin.Fn} (hf : ps.qb[j]? = some f) :
+    wfFn ((view base (stubAt sigs (·.frame0)) ps.qb).funs.toArray[·]?) (base + j) f = true := by
   obtain ⟨a, ha⟩ : ∃ a, ps.f1[j]? = some a := ⟨_, List.getElem?_eq_getElem (by
     have := (List.getElem?_eq_some_iff.1 hf).1; have := F.lengths; omega)⟩
   have h := all2_get F.front j a f ha hf
   simp only [Bool.and_eq_true, Nat.zero_add] at h
   exact h.2
+
+/-- Function `j` of a module after the entry copies is well formed in the module's view. -/
+theorem PassFacts.wf_q {sigs : Nat → Option Sig} {base : Nat} {own : List Lin.Fn} {ps : Passes}
+    (F : PassFacts T o sigs base own ps) {j : Nat} {f : Lin.Fn} (hf : ps.q[j]? = some f) :
+    wfFn ((view base (stubAt sigs (·.frame0)) ps.q).funs.toArray[·]?) (base + j) f = true := by
+  obtain ⟨b, hb⟩ : ∃ b, ps.p[j]? = some b := ⟨_, List.getElem?_eq_getElem (by
+    have := (List.getElem?_eq_some_iff.1 hf).1; have := F.lengths; omega)⟩
+  have h := all2_get F.alloc j f b hf hb
+  simp only [Bool.and_eq_true, Nat.zero_add, List.getElem?_toArray] at h
+  simpa only [List.getElem?_toArray] using h.1.1.1.1.1.1
 
 /-- Function `j` of a module after allocation is well formed in the module's view. -/
 theorem PassFacts.wf_p {sigs : Nat → Option Sig} {base : Nat} {own : List Lin.Fn} {ps : Passes}
@@ -247,7 +261,7 @@ theorem Run.alloc (R : Run T o srcs outs pss) (hr : o.regalloc = true) (Q0 : Lin
   obtain ⟨out, ho, M, F⟩ := R.ps_at hs hp
   have h := all2_get F.alloc j a b ha hb
   simp only [Bool.and_eq_true, Nat.zero_add] at h
-  refine RegAlloc.fnOk_ren n n (fun q => ?_) (fun g x d hc => ?_) h.1.1.1.1.1
+  refine RegAlloc.fnOk_ren n n (fun q => ?_) (fun g x d hc => ?_) h.1.1.1.1.1.2
   · rw [RegAlloc.mapOf, RegAlloc.mapOf,
       R.row_eq (sel := (·.maps)) (fun F => F.maps_size hr) hs hp M hj]
   · have hw := F.wf_q ha
@@ -309,6 +323,89 @@ theorem Run.length_f1 (R : Run T o srcs outs pss) :
     (renumber srcs (pss.map (·.f1))).1.length = (combined srcs).1.funs.length := by
   rw [R.f1]; split <;> simp [combined]
 
+/-! ## The entry copies -/
+
+theorem startsJz_renN (π : Nat → Nat) (n : String) (fn : Lin.Fn) :
+    startsJz (fn.renN π n) = startsJz fn := by
+  rcases fn with ⟨_, _, _ | ⟨i, _⟩, _⟩
+  · rfl
+  · cases i <;> rfl
+
+theorem mainJumps_of {P : Lin.Prog} {fn : Lin.Fn} (h : P.funs[P.main]? = some fn) :
+    RegAlloc.EntryCopy.mainJumps P = startsJz fn := by
+  unfold RegAlloc.EntryCopy.mainJumps startsJz; rw [h]; rfl
+
+theorem fnWith_copyPre_renN (π : Nat → Nat) (n : String) (ys : List Nat) (b : Bool) (fn : Lin.Fn) :
+    (RegAlloc.EntryCopy.fnWith (if b then [] else RegAlloc.EntryCopy.copyPre ys fn) fn).renN π n =
+      RegAlloc.EntryCopy.fnWith (if b then [] else RegAlloc.EntryCopy.copyPre ys (fn.renN π n))
+        (fn.renN π n) := by
+  have hs : ∀ m (i : Lin.Instr), (RegAlloc.EntryCopy.shift m i).ren π = RegAlloc.EntryCopy.shift m (i.ren π) :=
+    fun m i => by cases i <;> rfl
+  have hc : ∀ y, (RegAlloc.EntryCopy.copyIns y).ren π = RegAlloc.EntryCopy.copyIns y := fun _ => rfl
+  cases b <;>
+  simp only [RegAlloc.EntryCopy.fnWith, RegAlloc.EntryCopy.copyPre, Lin.Fn.renN, List.map_append,
+    List.map_map, Function.comp_def, hs, hc, Bool.false_eq_true, ite_false, ite_true,
+    List.nil_append, List.length_nil] <;> rfl
+
+/-- The slots copied at the entry of function `G` of the program `Pb` the modules make together
+after the branch pass: those of its module's row, and none when it starts with a conditional
+jump. -/
+def copiesG (srcs : List Src) (pss : List Passes) (Pb : List Lin.Fn) (G : Nat) : List Nat :=
+  if (Pb[G]?).any startsJz then [] else (rowsG srcs pss (·.cs)).getD G []
+
+/-- The modules' functions after the entry copies, renumbered, are the entry copies of the program
+the modules make together after the branch pass. -/
+theorem Run.q_eq (R : Run T o srcs outs pss) :
+    { (combined srcs).1 with funs := (renumber srcs (pss.map (·.q))).1 } =
+      RegAlloc.EntryCopy.insert (copiesG srcs pss (renumber srcs (pss.map (·.qb))).1) []
+        { (combined srcs).1 with funs := (renumber srcs (pss.map (·.qb))).1 } := by
+  simp only [RegAlloc.EntryCopy.insert]
+  congr 1
+  apply List.ext_getElem?
+  intro G
+  rw [List.getElem?_mapIdx]
+  cases hb : (renumber srcs (pss.map (·.qb))).1[G]? with
+  | none =>
+    simp only [Option.map_none]
+    rw [List.getElem?_eq_none_iff] at hb ⊢
+    rw [glob_length R.lens_qb R.lens_q]; exact hb
+  | some fb' =>
+    obtain ⟨m, s, ps, j, hs, hp, hj, rfl, hfb⟩ := glob_inv R.pss_len R.lens_qb hb
+    obtain ⟨out, -, M, F⟩ := R.ps_at hs hp
+    rw [glob_get R.pss_len R.lens_q hs hp hj, renBlock_get, F.qc, withCopies_get]
+    rw [renBlock_get] at hfb
+    obtain ⟨fb, hfb1, hfb⟩ := Option.bind_eq_some_iff.1 hfb
+    obtain ⟨n, hn, rfl⟩ := Option.map_eq_some_iff.1 hfb
+    simp only [hfb1, hn, Option.map_some, Option.bind_some, Option.some.injEq]
+    have hrow := R.row_eq (sel := (·.cs)) (fun F => F.cs) hs hp M hj []
+    rw [fnWith_copyPre_renN]
+    congr 1
+    have hcg : copiesG srcs pss (renumber srcs (pss.map (·.qb))).1 (offAt Src.len srcs m + j) =
+        if startsJz fb then [] else ps.cs.getD (out.imports.length + j) [] := by
+      simp only [copiesG, hb, Option.any_some, startsJz_renN, hrow]
+    simp only [RegAlloc.EntryCopy.preOf]
+    rw [hcg]
+    by_cases hm : offAt Src.len srcs m + j = (combined srcs).1.main
+    · have hmj := mainJumps_of (P := { (combined srcs).1 with funs := (renumber srcs (pss.map (·.qb))).1 })
+        (by rw [← hm]; exact hb)
+      rw [startsJz_renN] at hmj
+      cases hz : startsJz fb <;> simp [hm, hmj, hz, RegAlloc.EntryCopy.copyPre]
+    · cases startsJz fb <;> simp [hm, RegAlloc.EntryCopy.copyPre]
+
+/-- Every signature that the outputs export describes the function at its number in the program
+of the functions after the branch pass, with the frame before allocation. -/
+theorem Run.fit_qb (R : Run T o srcs outs pss) : SigsFit srcs outs pss (·.qb) (·.frame0) := by
+  intro G sg h
+  obtain ⟨m, s, ps, j, fq, fp, hs, hp, hj, rfl, h2, -, e1, -, e3, e4, -⟩ := R.sig h
+  obtain ⟨out, -, -, F⟩ := R.ps_at hs hp
+  rw [F.qc, withCopies_get] at h2
+  obtain ⟨fb, hfb, rfl⟩ := Option.map_eq_some_iff.1 h2
+  rw [glob_get R.pss_len R.lens_qb hs hp hj, renBlock_get, hfb]
+  obtain ⟨n, hn⟩ : ∃ n, (s.lin.map (·.name))[j]? = some n :=
+    ⟨_, List.getElem?_eq_getElem (by simpa [Src.len] using hj)⟩
+  exact ⟨fb.renN (atM srcs m s) n, by simp [hn], by simp [Lin.Fn.renN, e1, RegAlloc.EntryCopy.fnWith],
+    by simp only [RegAlloc.EntryCopy.fnWith] at e4; simp [Lin.Fn.renN, e3, e4]⟩
+
 /-- The modules' allocated functions, renumbered, refine the program the modules make together,
 when its entry is one of its functions. -/
 theorem Run.lock (R : Run T o srcs outs pss)
@@ -318,6 +415,8 @@ theorem Run.lock (R : Run T o srcs outs pss)
   have hl1 : Lens srcs pss (·.f1) := R.lens _ fun F => F.lengths.1
   have hlq : (renumber srcs (pss.map (·.q))).1.length = (combined srcs).1.funs.length := by
     rw [glob_length hl1 R.lens_q, R.length_f1]
+  have hlb : (renumber srcs (pss.map (·.qb))).1.length = (combined srcs).1.funs.length := by
+    rw [glob_length hl1 R.lens_qb, R.length_f1]
   have hlp : (renumber srcs (pss.map (·.p))).1.length = (combined srcs).1.funs.length := by
     rw [glob_length R.lens_q R.lens_p, hlq]
   have L1 : RegAlloc.Lock (combined srcs).1
@@ -325,17 +424,20 @@ theorem Run.lock (R : Run T o srcs outs pss)
     rw [R.prog_f1]; split
     · exact RegAlloc.Lock.idOps _
     · exact RegAlloc.Lock.id _ 0 0
+  have Lc : RegAlloc.Lock { (combined srcs).1 with funs := (renumber srcs (pss.map (·.qb))).1 }
+      { (combined srcs).1 with funs := (renumber srcs (pss.map (·.q))).1 } 0 0 := by
+    rw [R.q_eq]; exact RegAlloc.EntryCopy.lock _ _ _
   refine lock_seq (b := branchesOn o) (r := o.regalloc)
-    (Qb := { (combined srcs).1 with funs := (renumber srcs (pss.map (·.q))).1 })
+    (Qb := { (combined srcs).1 with funs := (renumber srcs (pss.map (·.qb))).1 })
     (FS := rowsG srcs pss (·.fs)) (maps := rowsG srcs pss (·.maps)) L1 (fun hb => ?_) (fun hb => ?_)
-    (fun hr => ?_) (fun hr => ?_)
-  · rw [R.map_eq (·.q) (·.f1) fun F => F.noBranch hb]
+    Lc (fun hr => ?_) (fun hr => ?_)
+  · rw [R.map_eq (·.qb) (·.f1) fun F => F.noBranch hb]
   · simp only [RegAlloc.Branch.check, beq_self_eq_true, Bool.true_and, Bool.and_eq_true]
-    refine ⟨R.branch hb, R.wfCheck R.lens_q (R.fit_q R.lens_q)
-      (fun m s out ps j f hs ho hp hf => ?_) _ (by rw [hlq]; exact hmain)⟩
+    refine ⟨R.branch hb, R.wfCheck R.lens_qb R.fit_qb
+      (fun m s out ps j f hs ho hp hf => ?_) _ (by rw [hlb]; exact hmain)⟩
     obtain ⟨out', ho', -, F⟩ := R.ps_at hs hp
     rw [ho] at ho'; cases ho'
-    exact F.wf_q hf
+    exact F.wf_qb hf
   · rw [R.map_eq (·.p) (·.q) fun F => F.noAlloc hr]
   · refine ⟨?_, by simpa [RegAlloc.frameOk] using R.frame⟩
     simp only [RegAlloc.check, beq_self_eq_true, Bool.true_and, Bool.and_eq_true]

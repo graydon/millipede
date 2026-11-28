@@ -263,23 +263,25 @@ def x64Tgt (o : Compile.Options) : Tgt :=
 
 /-- The arm64 backend's part of a module compile under options `o`. A module refuses a frame of
 more than 4096 slots, so that no function of the linked program has one and the arm64 return
-sequence is the short one in every module. -/
+sequence is the short one in every module. Under the standard convention it allocates parameters
+to their argument locations and checks the arguments of each function, as on x64. -/
 def a64Tgt (o : Compile.Options) : Tgt :=
   let k := Compile.a64K o
   let c := Compile.a64C o
   { target := arm64Linux, arch := A64.arch, asm := A64.asm, k, c,
-    cls := RegAlloc.A64Reg.cls k c, cls0 := RegAlloc.A64Reg.cls k 0,
+    cls := RegAlloc.A64Reg.cls k c (Compile.a64Pins o), cls0 := RegAlloc.A64Reg.cls k 0,
     guard := true,
     maxFrame := 4096,
-    selFast := fun lvo _ T fs frs rls =>
-      { RegAlloc.A64Reg.selector k c o.sel lvo with
-        instr := fun P => RegAlloc.A64Reg.selInstrArr k c o.sel lvo false T fs frs rls P }
-    counts := fun lvo => RegAlloc.A64Reg.counts k c o.sel lvo
-    insFast := fun lvo T frs rls V => RegAlloc.A64Reg.instrsArr k c o.sel lvo false T frs rls V
-    argsOk := fun _ _ _ => true
+    selFast := fun lvo V T fs frs rls =>
+      { RegAlloc.A64Reg.selector k c o.selA64 lvo (P := V) with
+        instr := fun P => RegAlloc.A64Reg.selInstrArr k c o.selA64 lvo false T fs frs rls P }
+    counts := fun lvo => RegAlloc.A64Reg.counts k c o.selA64 lvo
+    insFast := fun lvo T frs rls V => RegAlloc.A64Reg.instrsArr k c o.selA64 lvo false T frs rls V
+    argsOk := fun lv base p => !o.abi || (p.zipIdx base).all fun x => argsFn k c lv x.2 x.1
     κ := A64.κ
     linkCfg := Link.Config.a64Linux
-    opts := s!"arm64-linux k={k} c={c} membase={o.memBase} idops={o.idOps} copies={o.copies} jumps={o.jumps} branches={o.branches} regalloc={o.regalloc}" }
+    opts := s!"arm64-linux k={k} c={c} membase={o.memBase} idops={o.idOps} copies={o.copies} jumps={o.jumps} branches={o.branches} regalloc={o.regalloc}" ++
+      (if o.abi then " abi" else "") }
 
 /-- The module backend of target `t` under options `o`. -/
 def Tgt.of? (t : Target) (o : Compile.Options) : Option Tgt :=
@@ -350,16 +352,19 @@ def potIter (ins : Sel.InsCount) (rl : Nat → Nat) (κ : CostModel) (base : Nat
     if T' == T then T else potIter ins rl κ base own fuel T'
 
 /-- The result of the passes before assembly on one module: the functions after each pass, the
-maps of the allocation, the facts of the branch pass, the live sets and the potentials, all
-indexed by the function's number in the program. -/
+maps of the allocation, the facts of the branch pass, the slots copied at each function's entry,
+the live sets and the potentials, all indexed by the function's number in the program. -/
 structure Passes where
   /-- after the identity operations -/
   f1 : List Lin.Fn
   /-- after the branch pass -/
+  qb : List Lin.Fn
+  /-- after the entry copies, which allocation starts from -/
   q : List Lin.Fn
   /-- after allocation -/
   p : List Lin.Fn
   fs : Array (Array (List RegAlloc.Branch.Fact))
+  cs : Array (List Nat)
   maps : Array (Array LocMap)
   lv : LiveSets
   pot : Sel.Table
@@ -395,7 +400,8 @@ def mapsOf (sigs : Nat → Option Sig) (base : Nat) (rs : Array RegAlloc.Alloc.F
 
 /-- The checks of the allocation of the module's functions from `q` to `p` with maps `maps`: the
 check of each function, the frame check, the live sets' check against the module's own code, the
-well-formedness of the allocated functions, the clobber check and the frame limit. -/
+well-formedness of the functions before and after allocation, the clobber check and the frame
+limit. -/
 def allocOk (T : Tgt) (sigs : Nat → Option Sig) (base : Nat) (q p : List Lin.Fn)
     (maps : Array (Array LocMap)) (lv : LiveSets) : Bool :=
   let V := view base (stubAt sigs (·.frame0)) q
@@ -405,7 +411,8 @@ def allocOk (T : Tgt) (sigs : Nat → Option Sig) (base : Nat) (q p : List Lin.F
   let arr := V'.funs.toArray
   let fa := fun g => arr[g]?
   let lmaps := RegAlloc.idMaps lv
-  RegAlloc.all2 (fun j fn fn' => RegAlloc.fnOk rl maps (base + j) fn fn' &&
+  let arq := V.funs.toArray
+  RegAlloc.all2 (fun j fn fn' => wfFn (arq[·]?) (base + j) fn && RegAlloc.fnOk rl maps (base + j) fn fn' &&
       decide (Sel.frameW T.k T.c fn'.frame ≤ fn.frame) &&
       RegAlloc.fnOk rl' lmaps (base + j) fn' fn' &&
       wfFn fa (base + j) fn' &&
@@ -441,6 +448,27 @@ def attempt (T : Tgt) (o : Compile.Options) (sigs : Nat → Option Sig) (base : 
   let maps := if o.regalloc then mapsOf sigs base rs else RegAlloc.idMaps lv
   (p, maps, lv, allocOk T sigs base q p maps lv)
 
+/-- Whether function `fn` starts with a conditional jump, which may be the head of a reactor loop. -/
+def startsJz (fn : Lin.Fn) : Bool :=
+  match fn.code[0]? with
+  | some (Lin.Instr.jz _ _) => true
+  | _ => false
+
+/-- The slots copied at the entry of each function of a view whose own functions `qb`, numbered from
+`base`, follow the imports of signatures `sigs`, where function `g` passes `ws g` argument words:
+the copies that `Alloc.copiesFn` chooses under the classes `cl` from the live sets of `qb`. -/
+def copiesOwn (cl : RegAlloc.Alloc.Classes) (ws : Nat → Nat) (sigs : Nat → Option Sig) (base : Nat)
+    (qb : List Lin.Fn) : Array (List Nat) :=
+  let lv := liveOf sigs base (Lin.natAt (view base (stubAt sigs (·.frame0)) qb).retLens) qb
+  Array.replicate base [] ++
+    ((qb.zipIdx base).map fun (fn, i) => RegAlloc.Alloc.copiesFn cl (ws i) (lv.getD i #[]) fn).toArray
+
+/-- The functions `qb`, numbered from `base`, with the copies of the slots `cs` at their entries.
+A function that starts with a conditional jump gets none. -/
+def withCopies (base : Nat) (cs : Array (List Nat)) (qb : List Lin.Fn) : List Lin.Fn :=
+  qb.mapIdx fun j fn =>
+    RegAlloc.EntryCopy.fnWith (if startsJz fn then [] else RegAlloc.EntryCopy.copyPre (cs.getD (base + j) []) fn) fn
+
 /-- The potentials of the allocated functions `p` of a module with live sets `lv`. -/
 def potOf (T : Tgt) (sigs : Nat → Option Sig) (base : Nat) (p : List Lin.Fn) (lv : LiveSets) :
     Sel.Table :=
@@ -453,20 +481,23 @@ def potOf (T : Tgt) (sigs : Nat → Option Sig) (base : Nat) (p : List Lin.Fn) (
 
 /-- The passes of the backend on one module, up to the budget's potentials, with the module's
 functions `own` before any pass, where function `g` of the view passes `ws g` argument words.
-Allocation is tried with the classes `T.cls` and then `T.cls0`, and the module is refused when
-the checks fail for both. -/
+After the branch pass each function copies at its entry the parameters that a call would destroy
+in their argument locations, as the whole-program allocator does. Allocation is tried with the
+classes `T.cls` and then `T.cls0`, and the module is refused when the checks fail for both. -/
 def passes (T : Tgt) (o : Compile.Options) (sigs : Nat → Option Sig) (base : Nat)
     (ws : Nat → Nat) (own : List Lin.Fn) : Except String Passes := do
   let f1 := if o.idOps then own.map RegAlloc.idOpsFn else own
   let qf := branchStep o base f1
   unless frontOk o sigs base f1 qf.1 qf.2 do
     throw s!"module: the branch pass or the well-formedness check refuses a function"
-  let a := attempt T o sigs base qf.1 { T.cls with words := some ws }
+  let cs := copiesOwn T.cls ws sigs base qf.1
+  let q := withCopies base cs qf.1
+  let a := attempt T o sigs base q { T.cls with words := some ws }
   let a ← if a.2.2.2 then pure a else
-    let a := attempt T o sigs base qf.1 T.cls0
+    let a := attempt T o sigs base q T.cls0
     if a.2.2.2 then pure a
     else throw s!"module: the allocation of a function fails its check"
-  pure { f1, q := qf.1, p := a.1, fs := qf.2, maps := a.2.1, lv := a.2.2.1,
+  pure { f1, qb := qf.1, q, p := a.1, fs := qf.2, cs, maps := a.2.1, lv := a.2.2.1,
          pot := potOf T sigs base a.1 a.2.2.1 }
 
 /-- The signatures that the module `s` imports, looked up by name in `sigs`, or the refusal

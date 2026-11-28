@@ -19,11 +19,11 @@ A function that reads a slot before writing it relies on the frame starting at z
 convention that passes only the arguments does not give at entry. For `main`, whose frame starts
 at zero, the pass therefore puts an instruction `y := 0` for each slot `y` of a list `zs` at its
 entry. It leaves `main` without these when `main` is called, because a call starts it in a frame
-of arguments, or when `main` starts with a conditional jump, which may be the head of a reactor
-loop.
+of arguments. When `main` starts with a conditional jump, which may be the head of a reactor
+loop, it gets no entry instructions at all.
 
-`insert cp zs P` adds the copies of the slots `cp i` to each function `i` other than `main`, and
-the zeros of `zs` to `main`, keeping only slots inside the function's frame. Its result is a
+`insert cp zs P` adds the copies of the slots `cp i` to each function `i`, and before them the
+zeros of `zs` to `main`, keeping only slots inside the function's frame. Its result is a
 refinement of `P` (`lock`). Each step of `P` is matched by the same instruction of the result, a
 call also by the instructions at the callee's entry, and the first step also by those at `main`'s
 entry. These instructions change nothing but the position and cost nothing, so the result has the
@@ -71,13 +71,17 @@ def mainJumps (P : Prog) : Bool :=
   | some (Instr.jz _ _) => true
   | _ => false
 
+/-- The copies of the slots of `ys` inside the frame of `fn`. -/
+def copyPre (ys : List Nat) (fn : Lin.Fn) : List Instr := (ys.filter (· < fn.frame)).map copyIns
+
 /-- The instructions put at the entry of function `i` of `P`, which is `fn`: a copy of each slot of
-`cp i` inside the frame when `i` is not `main`, and for `main` a zero of each slot of `zs` inside
-the frame, unless `main` is called or starts with a conditional jump. -/
+`cp i` inside the frame, and for `main` first a zero of each slot of `zs` inside the frame unless
+`main` is called. `main` gets none of them when it starts with a conditional jump. -/
 def preOf (cp : Nat → List Nat) (zs : List Nat) (P : Prog) (i : Nat) (fn : Lin.Fn) : List Instr :=
   if i = P.main then
-    if callsMain P || mainJumps P then [] else (zs.filter (· < fn.frame)).map zeroIns
-  else ((cp i).filter (· < fn.frame)).map copyIns
+    if mainJumps P then []
+    else (if callsMain P then [] else (zs.filter (· < fn.frame)).map zeroIns) ++ copyPre (cp i) fn
+  else copyPre (cp i) fn
 
 /-- The pass: `P` with the entry instructions of `cp` and `zs` in every function. -/
 def insert (cp : Nat → List Nat) (zs : List Nat) (P : Prog) : Prog :=
@@ -115,17 +119,24 @@ is not called. -/
 theorem mem_preOf {i : Nat} {fn : Lin.Fn} {ins : Instr} (h : ins ∈ preOf cp zs P i fn) :
     ∃ y, y < fn.frame ∧
       (ins = copyIns y ∨ (i = P.main ∧ callsMain P = false ∧ ins = zeroIns y)) := by
+  have hc : ins ∈ copyPre (cp i) fn → ∃ y, y < fn.frame ∧ ins = copyIns y := fun h => by
+    simp only [copyPre, List.mem_map, List.mem_filter, decide_eq_true_eq] at h
+    obtain ⟨y, ⟨-, hy⟩, rfl⟩ := h
+    exact ⟨y, hy, rfl⟩
   unfold preOf at h
   split at h
   · split at h
     · simp at h
-    · rename_i hi hc
-      simp only [List.mem_map, List.mem_filter, decide_eq_true_eq] at h
-      obtain ⟨y, ⟨-, hy⟩, rfl⟩ := h
-      exact ⟨y, hy, .inr ⟨hi, by simp_all, rfl⟩⟩
-  · simp only [List.mem_map, List.mem_filter, decide_eq_true_eq] at h
-    obtain ⟨y, ⟨-, hy⟩, rfl⟩ := h
-    exact ⟨y, hy, .inl rfl⟩
+    · rename_i hi _
+      rcases List.mem_append.1 h with h | h
+      · split at h
+        · simp at h
+        · rename_i hcm
+          simp only [List.mem_map, List.mem_filter, decide_eq_true_eq] at h
+          obtain ⟨y, ⟨-, hy⟩, rfl⟩ := h
+          exact ⟨y, hy, .inr ⟨hi, by simpa using hcm, rfl⟩⟩
+      · obtain ⟨y, hy, rfl⟩ := hc h; exact ⟨y, hy, .inl rfl⟩
+  · obtain ⟨y, hy, rfl⟩ := hc h; exact ⟨y, hy, .inl rfl⟩
 
 /-- Instruction `ins`, run in frame `fr`, changes nothing but the position. -/
 def Keeps (fr : Frame) (ins : Instr) : Prop :=

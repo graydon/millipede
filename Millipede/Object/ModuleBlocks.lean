@@ -186,7 +186,8 @@ namespace Millipede.Mod
 theorem passes_ok {T : Tgt} {o : Compile.Options} {sigs : Nat → Option Sig} {base : Nat}
     {ws : Nat → Nat} {own : List Lin.Fn} {ps : Passes} (h : passes T o sigs base ws own = .ok ps) :
     ∃ cl, ps.f1 = (if o.idOps then own.map RegAlloc.idOpsFn else own) ∧
-      (ps.q, ps.fs) = branchStep o base ps.f1 ∧ frontOk o sigs base ps.f1 ps.q ps.fs = true ∧
+      (ps.qb, ps.fs) = branchStep o base ps.f1 ∧ frontOk o sigs base ps.f1 ps.qb ps.fs = true ∧
+      ps.cs = copiesOwn T.cls ws sigs base ps.qb ∧ ps.q = withCopies base ps.cs ps.qb ∧
       attempt T o sigs base ps.q cl = (ps.p, ps.maps, ps.lv, true) ∧
       ps.pot = potOf T sigs base ps.p ps.lv := by
   simp only [passes] at h
@@ -194,22 +195,24 @@ theorem passes_ok {T : Tgt} {o : Compile.Options} {sigs : Nat → Option Sig} {b
   cases hf : frontOk o sigs base (if o.idOps then own.map RegAlloc.idOpsFn else own) qf.1 qf.2
   case false => simp [hf] at h; cases h
   simp only [hf] at h
-  generalize ha : attempt T o sigs base qf.1 { T.cls with words := some ws } = a at h
+  generalize ha : attempt T o sigs base (withCopies base (copiesOwn T.cls ws sigs base qf.1) qf.1)
+    { T.cls with words := some ws } = a at h
   obtain ⟨p, maps, lv, ok⟩ := a
   cases ok
   case true =>
     simp only [↓reduceIte, pure, Except.pure, bind, Except.bind, Except.ok.injEq] at h
     subst h
-    exact ⟨_, rfl, hq.symm, hf, ha, rfl⟩
+    exact ⟨_, rfl, hq.symm, hf, rfl, rfl, ha, rfl⟩
   case false =>
-    generalize ha' : attempt T o sigs base qf.1 T.cls0 = a at h
+    generalize ha' : attempt T o sigs base (withCopies base (copiesOwn T.cls ws sigs base qf.1) qf.1)
+      T.cls0 = a at h
     obtain ⟨p', maps', lv', ok'⟩ := a
     cases ok'
     · simp at h; cases h
     · simp only [Bool.false_eq_true, ↓reduceIte, pure, Except.pure, bind, Except.bind,
         Except.ok.injEq] at h
       subst h
-      exact ⟨T.cls0, rfl, hq.symm, hf, ha', rfl⟩
+      exact ⟨T.cls0, rfl, hq.symm, hf, rfl, rfl, ha', rfl⟩
 
 theorem branchStep_len (o : Compile.Options) (base : Nat) (f1 : List Lin.Fn) :
     (branchStep o base f1).1.length = f1.length ∧

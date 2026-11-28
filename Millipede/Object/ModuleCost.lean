@@ -321,7 +321,7 @@ modules' potentials, when the module that holds the entry comes last. -/
 theorem Run.a64_budget (R : Run (a64Tgt o) o srcs outs pss) (Q0 : Lin.Prog)
     (hmain : Q0.main + 1 = (funsP srcs pss).length) {s : Src} (hlast : srcs.getLast? = some s)
     (ht : s.top.isSome = true) :
-    Sel.budgetOk (RegAlloc.A64Reg.counts (Compile.a64K o) (Compile.a64C o) o.sel
+    Sel.budgetOk (RegAlloc.A64Reg.counts (Compile.a64K o) (Compile.a64C o) o.selA64
       (RegAlloc.Live.of { Q0 with funs := funsP srcs pss })) A64.κ { Q0 with funs := funsP srcs pss }
       (potG srcs pss) = true := by
   have hfar : A64.farProg { Q0 with funs := funsP srcs pss } = false := by
@@ -330,17 +330,15 @@ theorem Run.a64_budget (R : Run (a64Tgt o) o srcs outs pss) (Q0 : Lin.Prog)
   rw [R.live_of Q0 (by omega)]
   simp only [Sel.budgetOk, Bool.and_eq_true]
   obtain ⟨v, hv, hle⟩ := R.entryOk Q0 hmain hlast ht
-    (A64.entryIs (RegAlloc.A64Reg.leafRa {} (Sel.calleeFn { Q0 with funs := funsP srcs pss } Q0.main))
-      (Sel.frameW (Compile.a64K o) (Compile.a64C o)
-        (Sel.calleeFrame { Q0 with funs := funsP srcs pss } Q0.main))).length
+    ((RegAlloc.A64Reg.counts (Compile.a64K o) (Compile.a64C o) o.selA64 (some (liveP srcs pss))).entry
+      { Q0 with funs := funsP srcs pss })
     (fun V lv π fn n H hg => by
-      show (A64.entryIs (RegAlloc.A64Reg.leafRa {} (Sel.calleeFn V V.main))
-        (Sel.frameW _ _ (Sel.calleeFrame V V.main))).length = _
-      rw [Sel.calleeFrame, Sel.calleeFn_eq H.self, H.self, Option.map_some, Option.getD_some, ← H.frame,
-        Sel.calleeFn_eq (P := { Q0 with funs := funsP srcs pss }) hg, leafRa_renN])
+      simp only [a64Tgt, RegAlloc.A64Reg.counts, Sel.calleeFrame, Sel.calleeFn_eq H.self, H.self,
+        Option.map_some, Option.getD_some, ← H.frame, Sel.calleeFn_eq (P := { Q0 with funs := funsP srcs pss }) hg,
+        leafRa_renN, hg, H.abiSaveList_eq])
   refine ⟨?_, R.funsOk Q0 _ fun V lv i i' π fn H n x pc hx =>
     a64_instrs_ren _ _ _ H hfar n hx pc⟩
-  rw [hv]; exact decide_eq_true (by simpa [RegAlloc.A64Reg.counts, Compile.Options.sel] using hle)
+  rw [hv]; exact decide_eq_true hle
 
 end Millipede.Mod
 

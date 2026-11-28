@@ -144,8 +144,10 @@ theorem ModRun.of_compile {T : Tgt} {o : Compile.Options} {s : Src} {sigs : Stri
 structure PassFacts (T : Tgt) (o : Compile.Options) (sigs : Nat → Option Sig) (base : Nat)
     (own : List Lin.Fn) (ps : Passes) : Prop where
   f1 : ps.f1 = if o.idOps then own.map RegAlloc.idOpsFn else own
-  qf : (ps.q, ps.fs) = branchStep o base ps.f1
-  front : frontOk o sigs base ps.f1 ps.q ps.fs = true
+  qf : (ps.qb, ps.fs) = branchStep o base ps.f1
+  front : frontOk o sigs base ps.f1 ps.qb ps.fs = true
+  cs : ps.cs.size = base + own.length
+  qc : ps.q = withCopies base ps.cs ps.qb
   alloc : allocOk T sigs base ps.q ps.p ps.maps ps.lv = true
   noAlloc : o.regalloc = false → ps.p = ps.q
   maps : o.regalloc = true → ∃ rs : Array RegAlloc.Alloc.FnRes, ps.maps = mapsOf sigs base rs ∧
@@ -153,16 +155,33 @@ structure PassFacts (T : Tgt) (o : Compile.Options) (sigs : Nat → Option Sig) 
   live : ps.lv = liveOf sigs base (Lin.natAt (view base (stubAt sigs (·.frame)) ps.p).retLens) ps.p
   pot : ps.pot = potOf T sigs base ps.p ps.lv
 
+theorem copiesOwn_size (cl : RegAlloc.Alloc.Classes) (ws : Nat → Nat) (sigs : Nat → Option Sig)
+    (base : Nat) (qb : List Lin.Fn) : (copiesOwn cl ws sigs base qb).size = base + qb.length := by
+  simp [copiesOwn]
+
+theorem withCopies_length (base : Nat) (cs : Array (List Nat)) (qb : List Lin.Fn) :
+    (withCopies base cs qb).length = qb.length := by
+  simp [withCopies]
+
+theorem withCopies_get {base : Nat} {cs : Array (List Nat)} {qb : List Lin.Fn} {j : Nat} :
+    (withCopies base cs qb)[j]? = (qb[j]?).map fun fn => RegAlloc.EntryCopy.fnWith
+      (if startsJz fn then [] else RegAlloc.EntryCopy.copyPre (cs.getD (base + j) []) fn) fn := by
+  simp [withCopies, List.getElem?_mapIdx]
+
 theorem PassFacts.of {T : Tgt} {o : Compile.Options} {sigs : Nat → Option Sig} {base : Nat}
     {ws : Nat → Nat} {own : List Lin.Fn} {ps : Passes} (h : passes T o sigs base ws own = .ok ps) :
     PassFacts T o sigs base own ps := by
-  obtain ⟨cl, h1, h2, h3, h4, h5⟩ := passes_ok h
+  obtain ⟨cl, h1, h2, h3, hc, hq, h4, h5⟩ := passes_ok h
   have hp : (attempt T o sigs base ps.q cl).1 = ps.p := by rw [h4]
   have hm : (attempt T o sigs base ps.q cl).2.1 = ps.maps := by rw [h4]
   have hl : (attempt T o sigs base ps.q cl).2.2.1 = ps.lv := by rw [h4]
   have ha : (attempt T o sigs base ps.q cl).2.2.2 = true := by rw [h4]
+  have hcs : ps.cs.size = base + own.length := by
+    have hb := congrArg Prod.fst h2
+    simp only at hb
+    rw [hc, copiesOwn_size, hb, (branchStep_len o base ps.f1).1, h1]; split <;> simp
   dsimp only [attempt] at hp hm hl ha
-  refine ⟨h1, h2, h3, by rw [hm, hl, hp] at ha; exact ha, fun hr => ?_, fun hr => ?_,
+  refine ⟨h1, h2, h3, hcs, hq, by rw [hm, hl, hp] at ha; exact ha, fun hr => ?_, fun hr => ?_,
     by rw [← hp]; exact hl.symm, h5⟩
   · rw [← hp]; simp [hr, Function.comp_def]
   · rw [← hm, ← hp]; simp only [hr, ↓reduceIte]; exact ⟨_, rfl, by simp⟩
@@ -170,14 +189,15 @@ theorem PassFacts.of {T : Tgt} {o : Compile.Options} {sigs : Nat → Option Sig}
 theorem PassFacts.lengths {T : Tgt} {o : Compile.Options} {sigs : Nat → Option Sig} {base : Nat}
     {own : List Lin.Fn} {ps : Passes} (H : PassFacts T o sigs base own ps) :
     ps.f1.length = own.length ∧ ps.q.length = own.length ∧ ps.p.length = own.length ∧
-      ps.fs.size = base + own.length := by
+      ps.fs.size = base + own.length ∧ ps.qb.length = own.length := by
   have hq := congrArg Prod.fst H.qf
   have hfs := congrArg Prod.snd H.qf
   simp only at hq hfs
   have h1 : ps.f1.length = own.length := by rw [H.f1]; split <;> simp
-  have h2 : ps.q.length = own.length := by rw [hq, (branchStep_len o base ps.f1).1, h1]
+  have h2 : ps.qb.length = own.length := by rw [hq, (branchStep_len o base ps.f1).1, h1]
+  have h2' : ps.q.length = own.length := by rw [H.qc, withCopies_length, h2]
   have h3 : ps.p.length = ps.q.length := all2_length H.alloc
-  exact ⟨h1, h2, by omega, by rw [hfs, (branchStep_len o base ps.f1).2, h1]⟩
+  exact ⟨h1, h2', by omega, by rw [hfs, (branchStep_len o base ps.f1).2, h1], h2⟩
 
 theorem PassFacts.maps_size {T : Tgt} {o : Compile.Options} {sigs : Nat → Option Sig}
     {base : Nat} {own : List Lin.Fn} {ps : Passes} (H : PassFacts T o sigs base own ps)
@@ -188,7 +208,7 @@ theorem PassFacts.maps_size {T : Tgt} {o : Compile.Options} {sigs : Nat → Opti
 
 theorem PassFacts.noBranch {T : Tgt} {o : Compile.Options} {sigs : Nat → Option Sig}
     {base : Nat} {own : List Lin.Fn} {ps : Passes} (H : PassFacts T o sigs base own ps)
-    (hb : branchesOn o = false) : ps.q = ps.f1 := by
+    (hb : branchesOn o = false) : ps.qb = ps.f1 := by
   have := congrArg Prod.fst H.qf
   simpa [branchStep, hb] using this
 
@@ -394,7 +414,7 @@ theorem Run.sig {T : Tgt} {o : Compile.Options} {srcs : List Src} {outs : List O
   have hfn := all2_get F.alloc j fq fp h2 h3
   simp only [Bool.and_eq_true, RegAlloc.fnOk, beq_iff_eq] at hfn
   refine ⟨m, s, ps, j, fq, fp, hs, hp, by rw [← R.hOuts.len hs ho]; exact hj,
-    by rw [R.hOuts.off_eq], h2, h3, e1, e2, e3, hfn.1.1.1.1.1.1, by rw [e4, M.base], by rw [e5, M.base]⟩
+    by rw [R.hOuts.off_eq], h2, h3, e1, e2, e3, hfn.1.1.1.1.1.2.1, by rw [e4, M.base], by rw [e5, M.base]⟩
 
 end Millipede.Mod
 

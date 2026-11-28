@@ -26,9 +26,9 @@
 #   (g) after an edit of A's body that changes the recorded bound of `mix`, A, B and C are all
 #       compiled again;
 #   (h) B's object from before (g), linked with the others, is refused at link;
-#   (k) under x64's standard convention (`mpc --abi`), A's functions whose parameters are not live
-#       across a call are accepted, and A is refused naming `twist` alone, whose first parameter
-#       is live across its call of `mix`, because module compilation makes no entry copies.
+#   (k) under the standard convention (`mpc --abi`) the modules compile and link on both targets,
+#       although `twist` keeps its first parameter across its call of `mix`, and the images exit
+#       with the status of (g).
 # With --selftest it shows the checks have teeth: linking after an edit beyond the slack with the
 # old objects of B and C is refused, a truncated object is refused, and a wrong expected status
 # fails the comparison.
@@ -262,11 +262,11 @@ for t in x64-linux arm64-linux; do
 done
 echo "modules-check: (h) B's object compiled against A's old signature is refused at link"
 # (k) the standard convention
-if MPC_FLAGS=--abi scripts/modules.sh --target x64-linux "$T/units" "$T/build-abi" "$T/abi" \
-    > "$T/log-abi" 2>&1; then
-  fail "(k) the modules were compiled under --abi although twist keeps a parameter across a call"
-fi
-grep -q "\[Millipede.Tests.Sep.A.twist\]" "$T/log-abi" ||
-  fail "(k) A was refused for another reason: $(cat "$T/log-abi")"
-echo "modules-check: (k) under --abi A is refused naming only twist, whose parameter is live across a call"
+for t in x64-linux arm64-linux; do
+  MPC_FLAGS=--abi scripts/modules.sh --target "$t" "$T/units" "$T/build-abi" "$T/abi-$t" \
+    > "$T/log-abi" 2>&1 || fail "(k) $t: the modules were refused under --abi: $(cat "$T/log-abi")"
+  got="$(runImg "$T/abi-$t" "$t")"
+  [ "$got" = "$expect" ] || fail "(k) $t: the image exits with $got under --abi, expected $expect"
+done
+echo "modules-check: (k) under --abi the modules compile on both targets, twist included; images exit $expect"
 echo "modules-check: OK"

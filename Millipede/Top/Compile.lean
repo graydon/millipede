@@ -184,9 +184,9 @@ structure Options where
   /-- fall back to fewer passes when the pipeline refuses the optimised program; when `false`, the
   refusal is reported, which the test suites use -/
   fallback : Bool := true
-  /-- on x64 Linux, select calls under the standard convention, in which a callee saves the
-  preserved registers its code writes and the allocator places parameter `i` in argument location
-  `k + i`; when `false`, the caller keeps its values across a call itself -/
+  /-- on x64, arm64 and RV64 Linux, select calls under the standard convention, in which a callee
+  saves the preserved registers its code writes and the allocator places parameter `i` in argument
+  location `k + i`; when `false`, the caller keeps its values across a call itself -/
   abi : Bool := false
 
 /-- The allocator's order of register classes under the options: `callerFirst`, or `none` under

@@ -19,7 +19,9 @@ each module comes after the modules it imports from, and reorders the modules ot
 sizes the data region from the modules' exported memory needs to `Program.memBytes`, and a wrong
 offset or a missing call site in the top module's form, a callee that no module exports and a
 lowered exported memory need are each refused. Under the standard convention a function that
-nothing in its module calls takes its word parameters in the System V argument registers.
+nothing in its module calls takes its word parameters in the System V argument registers, and a
+function whose parameter is live across a call compiles because its module copies the parameter
+at the function's entry.
 -/
 
 namespace Millipede.Tests.Sep.Modular
@@ -172,5 +174,33 @@ def add2Regs (w : Nat) : Option (List X64.Reg) :=
 -- arrive elsewhere.
 #guard add2Regs (Flat.FR + 2) == some [.rdi, .rsi]
 #guard (add2Regs 0).isSome && add2Regs 0 != some [.rdi, .rsi]
+
+/-- On target `t` under the standard convention, the passes of module A, which holds `twist`,
+whose first parameter is live across its call of `mix`: whether an entry copy was inserted,
+whether the allocation passes the convention's argument check, and whether an allocation of the
+functions without the copies would pass it. -/
+def twistCopies (t : Target) : List Bool :=
+  let o : Compile.Options := { abi := true }
+  match Mod.Tgt.of? t o, Compile.lowerAt C.prog with
+  | some T, .ok l => match Mod.split modOfName "top" "program" ⟨"", "", [], []⟩ C.prog.memForm l with
+    | .ok (sA :: _) =>
+      let ws := Mod.argWordsAt sA.words 0
+      match Mod.passes T o (fun _ => none) 0 ws sA.lin with
+      | .ok ps =>
+        let a := Mod.attempt T o (fun _ => none) 0 ps.qb { T.cls with words := some ws }
+        [ps.q != ps.qb, T.argsOk ps.lv 0 ps.p, a.2.2.2 && T.argsOk a.2.2.1 0 a.1]
+      | .error _ => []
+    | _ => []
+  | _, _ => []
+
+-- Under the standard convention the program compiles module by module on both targets. In module
+-- A the copy at `twist`'s entry is what lets the allocation pass the argument check.
+/-- info: [true, true] -/
+#guard_msgs in
+#eval [x64Linux, arm64Linux].map fun t =>
+  (compileModular { abi := true } modOfName "top" [] C.prog t).toBool
+/-- info: [[true, true, false], [true, true, false]] -/
+#guard_msgs in
+#eval [x64Linux, arm64Linux].map twistCopies
 
 end Millipede.Tests.Sep.Modular
