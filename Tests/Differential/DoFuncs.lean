@@ -529,16 +529,16 @@ def refDAcc (l : List UInt64) : UInt64 :=
   let s := loopR 0 9 (x % 100) fun i s => (s * 3 + i + y % 7, false)
   UInt64.ofNat (s * 2 + y % 7)
 
-/-- A loop from a run-time lower bound to an inclusive top bound near `2^64`, left early by a
-leading `break` that reads a carried variable. `differential gen` evaluates the normal form
-lazily, so the huge range is never built. -/
+/-- A loop to an inclusive top bound near `2^64` that skips the counters below a run-time
+bound, left early by a leading `break` that reads a carried variable. -/
 mp def dInclTop (x y : UInt64) : UInt64 := do
   let mut s := 0
   let mut c := 0
-  for i in (18446744073709551600 +% x % 14)...=18446744073709551613 do
+  for i in (18446744073709551600 : UInt64)...=18446744073709551613 do
     if c >= y % 9 then break
-    s := s +% (i -% 18446744073709551600)
-    c := c +% 1
+    if i >= 18446744073709551600 +% x % 14 then
+      s := s +% (i -% 18446744073709551600)
+      c := c +% 1
   s *% 100 +% c
 
 def refDInclTop (l : List UInt64) : UInt64 :=

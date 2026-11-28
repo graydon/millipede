@@ -83,16 +83,17 @@ Surface and tooling:
   a numeral bound are checked (Tests/Usize.lean).
 - A proof does not know that a size parameter or a size field is at most `Word.max`, so the safety
   goal has no `Env.wf` hypothesis and a function whose result grows with a size parameter bounds
-  it in its `requires`, as `mid` in Tests/Usize.lean does. `Exp.denote_wf` shows that safe
-  evaluation keeps values well formed for a term that satisfies `Exp.WfOk`, and
-  `Program.safe_of_wf` reduces `p.Safe` to `step` on a well-formed root
-  (Millipede/Core/DenoteWf.lean), but no elaborated program satisfies `Exp.WfOk` yet. The
-  elaborator computes a slice's length `hi -% lo` and a counter `k +% lo` with wrapping
-  primitives, whose results may exceed `Word.max`, it counts a loop over words with a size that
-  may pass `Word.max`, and derived lenses, constructors and splits carry no proof that they keep
-  values well formed. When the goal assumes well-formed parameters, each call site must also show
-  that its arguments are well formed, which the automatic attempt cannot do for a size bound by
-  `let`.
+  it in its `requires`, as `mid` in Tests/Usize.lean does. The parts in Core are proved
+  (Millipede/Core/DenoteWf.lean): `Exp.denote_wf` shows that safe evaluation keeps values well
+  formed for a term that satisfies `Exp.WfOk`, `Exp.safeWf` states obligations in which a callee
+  assumes well-formed arguments, `Exp.safe_of_safeWf` turns them into those of `Exp.safe` under a
+  well-formed environment, and `Program.safe_of_safeWf` gives `p.Safe` from them. The elaborated
+  terms no longer wrap sizes, loops count at most `2^32` times, and `deriving Data` proves the
+  well-formedness laws of the lenses, constructors and splits of a closed type. What is missing
+  is in Millipede/Meta: `f.SafeGoal`, `f.Safe` and `f.Safe'` are stated with `Exp.safe` and no
+  `Env.wf` hypothesis, `mp_safe` does not unfold `Exp.safeWf`, the `requires` of a call with
+  reference arguments does not include `Env.wf`, which `Exp.WfOk` needs, and `mp program` does not
+  prove `Exp.WfOk` of `init` and `step`.
 - A program with an `invariant` is proved safe for one width only when its invariant goals hold
   without the width, because `p.inv_init` and `p.inv_step` are stated without a hypothesis about
   `Word.max`. So a `step` with `requires Word.max = 2^64 - 1` gets `p.safe64` only in a program

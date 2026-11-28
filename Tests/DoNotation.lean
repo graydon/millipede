@@ -522,23 +522,30 @@ mp def noIfLet (x : UInt64) : UInt64 := do
   if h : x = 0 then return 1
   x
 
-/-! A loop with a run-time lower bound and an inclusive upper bound near `2^64` that stops
-early. Its normal form iterates over `upto n`, which compiled code counts lazily, so the
-evaluation below does not build a list of `n` elements. -/
+/-! A loop with a run-time lower bound and an inclusive upper bound near `2^64` may run nearly
+`2^64` times, more than the largest size, and is refused. -/
+/-- error: this loop may run 18446744073709551614 times, more than 2^32, the largest size on every target: nest two loops -/
+#guard_msgs in
+mp def inclTopDyn (x : UInt64) : UInt64 := do
+  let mut s := 0
+  for i in (18446744073709551600 +% x % 14)...=18446744073709551613 do
+    s := s +% i
+  s
+
+/-! A word loop with a static lower bound and an inclusive upper bound near `2^64` that stops
+early. -/
 set_option mp.autoSafe false in
-mp def inclTop (x y : UInt64) : UInt64 := do
+mp def inclTop (y : UInt64) : UInt64 := do
   let mut s := 0
   let mut c := 0
-  for i in (18446744073709551600 +% x % 14)...=18446744073709551613 do
+  for i in (18446744073709551603 : UInt64)...=18446744073709551613 do
     if c >= y % 9 then break
     s := s +% (i -% 18446744073709551600)
     c := c +% 1
   s *% 100 +% c
 
-#guard (inclTop 3 5).run == 2505
-#guard (inclTop 13 8).run == 1301
-#guard (inclTop 0 0).run == 0
-/-- info: 5505 -/
-#guard_msgs in #eval (inclTop 9 17).run
+#guard (inclTop 5).run == 2505
+#guard (inclTop 8).run == 5208
+#guard (inclTop 0).run == 0
 
 end Millipede.Tests.DoNotation

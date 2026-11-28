@@ -1466,7 +1466,8 @@ partial def elabSlice (ctx : Ctx) (stx a lo hi : Syntax) : M (Binds × SPlace ×
     | _, _ =>
       let (b₂, hiA, _) ← elabAtom ctx hi (some .usize)
       let len ← fresh
-      let lenE := AExp.prim ⟨``Prim.subWrap, [.usize, .usize], .usize⟩ [hiA, loA]
+      -- The length is the checked difference, whose obligation `lo ≤ hi` keeps it a size.
+      let lenE := AExp.prim ⟨``Prim.subW, [.usize, .usize], .usize⟩ [hiA, loA]
       return (bs ++ b₁ ++ b₂ ++ #[(len, .usize, lenE)], .range p loA (.var len .missing) stx,
         .slice e n)
 
@@ -3125,11 +3126,11 @@ partial def elabFor (j : DoJ) (ctx : Ctx) (stx : Syntax)
       unless cap < 2 ^ 64 do
         throwErrorAt hiStx "an inclusive upper bound must be below 2^64 - 1 (the counter would \
           wrap around); this one may be {h}"
-      -- A counter that is a size stays below `2^32`, the largest size on every target.
-      if overW && cap > 2 ^ 32 then
-        throwErrorAt hiStx "the counter of this loop is a size and may reach {cap - 1}, above \
-          2^32 - 1, the largest size on every target; count with a word, as in \
-          `for i in (0 : UInt64)...<…`"
+      -- Core counts every loop with a size, which stays below `2^32`, the largest size on every
+      -- target.
+      if cap - lo?.getD 0 > 2 ^ 32 then
+        throwErrorAt hiStx "this loop may run {cap - lo?.getD 0} times, more than 2^32, the \
+          largest size on every target: nest two loops"
       pure (toExpr cap)
     | none => if incl then mkAppM ``HAdd.hAdd #[hc, toExpr (1 : Nat)] else pure hc
   let n : Expr ← match lo?, STy.natOf? cap with
@@ -3146,7 +3147,17 @@ partial def elabFor (j : DoJ) (ctx : Ctx) (stx : Syntax)
     else pure hiE
   -- The bound is a word, so a counter that is a size is compared as a word.
   let iW ← if overW then `(($iI).$(mkIdent `toUInt64):ident) else pure iI
-  let condBound : Option Syntax ← if hdyn || lo?.isNone then
+  -- With a run-time lower bound `lo` on sizes, Core's counter `k` is compared with `hi - lo`, so
+  -- that `i = k + lo` is bound only after the test, which keeps it below `hi`.
+  let kSize := overW && lo?.isNone
+  let kc0 ← fresh
+  let condBound : Option Syntax ← if kSize then do
+      let .var t _ := loA | throwErrorAt loStx "internal error: lower bound"
+      let loW ← `(($(mkIdentFrom loStx t)).$(mkIdent `toUInt64):ident)
+      let kW ← `(($(mkIdentFrom stx kc0)).$(mkIdent `toUInt64):ident)
+      some <$> (if incl then `($loW ≤ $hiE && $kW ≤ $hiE -% $loW)
+        else `($loW < $hiE && $kW < $hiE -% $loW))
+    else if hdyn || lo?.isNone then
       some <$> (if incl then `($iW ≤ $hiE) else `($iW < $hiE))
     else pure none
   -- An `if c then break` as the first statement gives the condition `¬c`.
@@ -3221,7 +3232,7 @@ partial def elabFor (j : DoJ) (ctx : Ctx) (stx : Syntax)
   let ct : STy := if overW then .usize else .u64
   let direct := zeroLo && overW
   let i' ← bindName ctx iSrc
-  let kc ← if direct then pure i' else fresh
+  let kc := if direct then i' else kc0
   let kw ← fresh
   let ctxL := (if direct then { mkLocal iSrc i' ct with bound := some cap }
     else { name := kc, ty := .usize : Local }) ::
@@ -3240,7 +3251,7 @@ partial def elabFor (j : DoJ) (ctx : Ctx) (stx : Syntax)
   let withI (uses : Bool) (e : AExp) : AExp :=
     if direct || !uses then e
     else if overW then
-      .let_ i' .missing ct (.prim ⟨``Prim.addWrap, [ct, ct], ct⟩ [.var kc .missing, loA]) e
+      .let_ i' .missing ct (.prim ⟨``Prim.addW, [ct, ct], ct⟩ [.var kc .missing, loA]) e
     else if zeroLo then toW i' e
     else toW kw (.let_ i' .missing ct (.prim ⟨``Prim.add, [ct, ct], ct⟩
       [.var kw .missing, loA]) e)
@@ -3249,12 +3260,20 @@ partial def elabFor (j : DoJ) (ctx : Ctx) (stx : Syntax)
     |>.mapM fun z => do pure (← `(!$(mkIdentFrom stx z))).raw
   let userConds ← userCond.toList.mapM fun c => do pure (← `(($(⟨c⟩)))).raw
   let parts : List Syntax := flagConds ++ condBound.toList ++ userConds
-  let (ca, _) ← match parts.getLast?, parts.dropLast with
-    | none, _ => pure (AExp.atom (.lit .bool (toExpr true)), STy.bool)
+  let conj (ps : List Syntax) (ctx : Ctx) : M AExp := do
+    match ps.getLast?, ps.dropLast with
+    | none, _ => pure (AExp.atom (.lit .bool (toExpr true)))
     | some p, ps => do
       let c ← ps.foldrM (fun q acc => `($(⟨q⟩) && $acc)) (⟨p⟩ : Term)
-      let (ca, t) ← elabE ctxI c (some .bool)
-      pure (withI (names parts) ca, t)
+      pure (← elabE ctx c (some .bool)).1
+  -- When `k` is tested against `hi - lo`, the user's condition, which may name `i`, is tested
+  -- after that bound.
+  let ca ← if kSize && !direct && names userConds then do
+      let b ← fresh
+      let ua ← conj userConds ctxI
+      pure (AExp.let_ b .missing .bool (← conj (flagConds ++ condBound.toList) ctxL)
+        (.ite stx (.var b .missing) (withI true ua) (.atom (boolAtom false))))
+    else pure (withI (names parts) (← conj parts ctxI))
   -- The body.
   let lj : LoopJ := { acc, accTy, user, brk? }
   let j' : DoJ := { j with loop? := some lj, retVars?, join? := none, outer? := j.loop? }

@@ -1,7 +1,7 @@
 module
 
-public import Millipede.Core.DenoteWf
-meta import Millipede.Core.DenoteWf
+public import Millipede.Meta.MpDef
+meta import Millipede.Meta.MpDef
 
 @[expose] public section
 
@@ -37,9 +37,49 @@ theorem keep_safe : keep.Safe :=
     simp only [keep, Exp.safe, Prim.ok, Args.denote, Atom.denote]
     exact (Data.word_wf s).1 hs
 
+/-- The same, from the obligations in which callees assume well-formed arguments. -/
+theorem keep_safe' : keep.Safe :=
+  keep.safe_of_safeWf keep_init_ok keep_step_ok (fun _ => trivial) fun _ s _ hs => by
+    simp only [keep, Exp.safeWf, Prim.ok, Args.denote, Atom.denote]
+    exact (Data.word_wf s).1 hs
+
 /-- The seeded bug: the step adds with the wrapping `+%`, which `Exp.WfOk` rejects. -/
 def keepWrap : Exp [] [.usize] .usize := .prim .addWrap (.cons (.var .here) (.cons (.lit 0) .nil))
 
 example : ¬ keepWrap.WfOk := by simp [keepWrap, Exp.WfOk, Prim.keepsWf]
+
+/-! `deriving Data` proves that the lenses, the constructor and the splits of a type keep values
+well formed, so a term that uses them satisfies `Exp.WfOk`. -/
+
+/-- A span of a buffer, whose start is a size. -/
+structure Span where
+  lo : usize
+  n : UInt64
+deriving Data
+
+example : Span.lo.lens.WfLaw := Span.lo.lens_wfLaw
+example : Span.n.lens.WfLaw := Span.n.lens_wfLaw
+example : Span.ctor.WfLaw := Span.ctor_wfLaw
+
+/-- A size or nothing. -/
+inductive Pick where
+  | one (x : usize)
+  | none
+deriving Data
+
+example : Pick.split0.WfLaw := Pick.split0_wfLaw
+
+/-- The seeded bug: a lens whose update stores a size past `Word.max` breaks the law. -/
+def badLens : Lens ⟨Span⟩ .usize where
+  name := "lo"
+  index := 0
+  get s := s.lo
+  set s _ := { s with lo := 0xFFFFFFFFFFFFFFFF }
+
+example (h : Word.max < 2 ^ 64 - 1) : ¬ badLens.WfLaw := by
+  intro hl
+  have := hl.2 ⟨0, 0⟩ 0 (by show Fields.wf _ _; simp [Fields.wf]) (by simp)
+  revert this; show Fields.wf _ _ → False
+  simp [badLens, Fields.wf]; omega
 
 end Millipede.Tests.UsizeWf

@@ -56,15 +56,6 @@ def FRen.id : (Δ : List FSig) → FRen Δ Δ
   | nil => rfl
   | cons c C ih => simp only [FRen.id, CostEnv.pull, CostEnv.get, CostEnv.pull_weaken, ih]
 
-/-- Weaker obligations per iteration give weaker loop obligations. -/
-theorem loopSafe_imp {σ : Type} (cS bS cS' bS' : UInt64 → σ → World → Prop)
-    (cond : UInt64 → σ → World → Bool × World) (body : UInt64 → σ → World → σ × World)
-    (hc : ∀ i st w, cS i st w → cS' i st w) (hb : ∀ i st w, bS i st w → bS' i st w) :
-    ∀ n i st w, loopSafe cS bS cond body n i st w → loopSafe cS' bS' cond body n i st w
-  | 0, _, _, _, _ => trivial
-  | n + 1, _, _, _, ⟨h₁, h₂⟩ => ⟨hc _ _ _ h₁, fun h => ⟨hb _ _ _ (h₂ h).1,
-      loopSafe_imp cS bS cS' bS' cond body hc hb n _ _ _ (h₂ h).2⟩⟩
-
 /-- Moves a term to the callee list `Δ'` along `ρ`. A body carried by `callB` is moved too. -/
 def Exp.rename {Δ Δ' : List FSig} (ρ : FRen Δ Δ') : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t →
     Exp Δ' Γ t

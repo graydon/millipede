@@ -191,6 +191,15 @@ theorem Exp.safe_of_total (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t
       ihk h.2 _ _⟩
   all_goals grind [Exp.total, Exp.safe, Place.ok_of_total, EArgs.ok_of_total, Prim.ok_of_total]
 
+/-- Weaker obligations per iteration give weaker loop obligations. -/
+theorem loopSafe_imp {σ : Type} (cS bS cS' bS' : UInt64 → σ → World → Prop)
+    (cond : UInt64 → σ → World → Bool × World) (body : UInt64 → σ → World → σ × World)
+    (hc : ∀ i st w, cS i st w → cS' i st w) (hb : ∀ i st w, bS i st w → bS' i st w) :
+    ∀ n i st w, loopSafe cS bS cond body n i st w → loopSafe cS' bS' cond body n i st w
+  | 0, _, _, _, _ => trivial
+  | n + 1, _, _, _, ⟨h₁, h₂⟩ => ⟨hc _ _ _ h₁, fun h => ⟨hb _ _ _ (h₂ h).1,
+      loopSafe_imp cS bS cS' bS' cond body hc hb n _ _ _ (h₂ h).2⟩⟩
+
 /-- The obligations of a loop on an accumulator paired with the empty carried tuple are those of
 the loop on the accumulator alone. -/
 theorem loopSafe_unit {σ : Type} (condS bodyS : UInt64 → σ × Unit → World → Prop)
