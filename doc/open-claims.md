@@ -29,6 +29,15 @@ a theorem proves it or when it is listed here.
   address of a function that returns, is an even number of words; the frame relation does not
   carry the residue of `rsp` from `main`'s entry down the activations. Checked on runs by
   Tests/X64Abi.lean.
+- `Comp.X64.SelectAbi.Statement` — Millipede/Link/X64Link.lean — that each function of a program
+  compiled as a whole under `mpc --abi` meets the x64 calling contract with the meaning of its Lin
+  code when it is called from outside the program. The backend's simulation relates the machine
+  to a Lin state only below the entry function, with every suspended activation a Lin call in the
+  same program. Missing are that relation with a caller outside the program whose return address
+  and preserved registers come from the contract's entry state, the callee's entry without the
+  `call` that precedes it, a run of the simulation from that state to the function's `ret`, and the
+  return block's run to the contract's return state. Nothing in the compile yet keeps the region
+  base in `r15`, so the statement reads the base from the last argument word.
 
 ## Still refused by `compile` (open)
 
