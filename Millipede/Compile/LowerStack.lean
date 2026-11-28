@@ -220,9 +220,19 @@ theorem placeCheck_cb {Γ : List Ty} {t : Ty} (p : Place Γ t) (ρ : List Loc) :
     (d : Nat) : Stmt.callBytes φ (refArg c p ρ d) = 0 := by
   simp only [refArg]; split <;> simp [pairStore, Stmt.callBytes]
 
-@[simp] theorem rargsPass_cb {Γ : List Ty} {ps os : List Ty} (args : RArgs Γ ps os)
-    (cs : List Bool) (ρ : List Loc) (d : Nat) : Stmt.callBytes φ (rargsPass args cs ρ d) = 0 := by
-  induction args generalizing d cs <;> simp_all [rargsPass, Stmt.callBytes]
+@[simp] theorem rargsCopy_cb {Γ : List Ty} {ps os : List Ty} (wp : Nat → Bool) (args : RArgs Γ ps os)
+    (cs : List Bool) (ρ : List Loc) (d j : Nat) : Stmt.callBytes φ (rargsCopy wp args cs ρ d j) = 0 := by
+  induction args generalizing d j cs <;> simp only [rargsCopy, Stmt.callBytes] <;> try split
+  all_goals simp_all [Stmt.callBytes]
+
+@[simp] theorem rargsWords_cb {Γ : List Ty} {ps os : List Ty} (wp : Nat → Bool) (args : RArgs Γ ps os)
+    (ρ : List Loc) (j : Nat) : Stmt.callBytes φ (rargsWords wp args ρ j) = 0 := by
+  induction args generalizing j <;> simp only [rargsWords, Stmt.callBytes] <;> try split
+  all_goals simp_all [Stmt.callBytes]
+
+@[simp] theorem rargsPass_cb {Γ : List Ty} {ps os : List Ty} (wp : Nat → Bool) (args : RArgs Γ ps os)
+    (cs : List Bool) (ρ : List Loc) (d : Nat) : Stmt.callBytes φ (rargsPass wp args cs ρ d) = 0 := by
+  simp [rargsPass, Stmt.callBytes]
 
 /-! ## Terms -/
 
@@ -310,6 +320,51 @@ theorem callee_frame_le' {ps : List Ty} {t : Ty} (body : Exp [] ps t) :
     have := body.slotNeed_le_slotWords; have := wordParams_le body
     simp only [calleeWords, frameWords, FR, scratchWords]; omega)
 
+/-- A reference call's word parameters take at most the slots that Core charges its parameters. -/
+theorem slotsIn_rlocs_le {Γ : List Ty} (wp : Nat → Bool) :
+    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (cs : List Bool) (o j : Nat),
+      (∀ i, wp (j + i) = true → (ps.getD i .unit).wordTy = true) →
+      slotsIn (slotW wp (as.locs cs o) j) ≤ ctxSlotW ps
+  | _, _, .nil, _, _, _, _ => by simp [RArgs.locs, slotW, slotsIn]
+  | _, _, .own (t := t) _ as, cs, o, j, h => by
+    have ih := slotsIn_rlocs_le wp as cs.tail (o + t.size) (j + 1) fun i hi => by
+      have := h (i + 1) (by rw [show j + (i + 1) = j + 1 + i by omega]; exact hi)
+      simpa using this
+    simp only [RArgs.locs, slotW, slotsIn_cons, ctxSlotW_cons]
+    split
+    · rename_i hj
+      have ht := Ty.wordTy_slotTy (t := t) (by simpa using h 0 (by simpa using hj))
+      have := Ty.slotN_pos ht; have := slotN_le_slotW ht
+      simp only [Loc.nw_slot]; omega
+    · simp only [Loc.nw_own]; omega
+  | _, _, .shr (t := t) _ as, cs, o, j, h | _, _, .mut (t := t) _ as, cs, o, j, h => by
+    have ih := slotsIn_rlocs_le wp as cs.tail (o + refW (cs.headD false)) (j + 1) fun i hi => by
+      have := h (i + 1) (by rw [show j + (i + 1) = j + 1 + i by omega]; exact hi)
+      simpa using this
+    simp only [RArgs.locs, slotW, slotsIn_cons, ctxSlotW_cons]
+    split
+    · rename_i hj
+      have ht := Ty.wordTy_slotTy (t := t) (by simpa using h 0 (by simpa using hj))
+      have := Ty.slotN_pos ht; have := slotN_le_slotW ht
+      simp only [Loc.nw_slot]; omega
+    · have : (refLocC (cs.headD false) o).nw = 0 := by unfold refLocC; split <;> rfl
+      omega
+
+theorem rlocs_le {Γ ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair r (.tup os)))
+    (args : RArgs Γ ps os) : slotsIn (rlocs body args) ≤ ctxSlotW ps :=
+  slotsIn_rlocs_le _ args _ 0 0 fun i hi => by
+    simp only [RArgs.wp, Exp.wordParam, Nat.zero_add, Bool.and_eq_true] at hi; exact hi.1.1.2
+
+/-- A reference call's callee frame, `FR` scratch slots, its word parameters and then its
+slot-resident binders, is within the slots that Core charges its activation. -/
+theorem callee_frame_le_r {Γ ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair r (.tup os)))
+    (args : RArgs Γ ps os) :
+    φ.frame (FR + slotsIn (rlocs body args) + body.slotNeed) ≤
+      φ.frame (frameWords (calleeWords body)) :=
+  φ.mono (by
+    have := body.slotNeed_le_slotWords; have := rlocs_le body args
+    simp only [calleeWords, frameWords, FR, scratchWords]; omega)
+
 /-- A callee whose body returns words in tail mode `word` declares its result's slots, and stays
 within the slots that Core charges, which include its result's slots. -/
 theorem callee_frame_le_word {ps : List Ty} {t : Ty} (body : Exp [] ps t) {k : Nat}
@@ -369,8 +424,8 @@ theorem lowerM_callBytes {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
     · have := ih₂ tm.up (.own n :: ρ) (n + s.size) d
       simp only [Stmt.callBytes]; omega
   case callRefB ps os r u _ _ body args k ihb ihk =>
-    have := callee_frame_le φ body
-    have := ihb (callTl r args) (args.locs (callConv body args) 0)
+    have := callee_frame_le_r φ body args
+    have := ihb (callTl r args) (rlocs body args)
       (args.frame (callConv body args) + r.size) (args.frame (callConv body args))
     have := ihk tm.up (.own (n + args.frame (callConv body args)) :: ρ)
       (n + args.frame (callConv body args) + r.size) d
@@ -787,10 +842,19 @@ theorem refArg_within {Γ : List Ty} {t : Ty} (c : Bool) (p : Place Γ t) {ρ : 
   simp only [refArg]; split <;>
     simp [pairStore, withinB, opsBelowB, hr, placeAddr_within hm _ hρ, refStore_within hm _ hρ]
 
-theorem rargsPass_within {Γ : List Ty} {ps os : List Ty} (args : RArgs Γ ps os) (cs : List Bool)
-    {ρ : List Loc} (hρ : SlotsBelow ρ m) (d : Nat) : withinB (rargsPass args cs ρ d) m = true := by
-  induction args generalizing d cs <;>
-    simp_all [rargsPass, withinB, atomTo_within hm _ hρ, refArg_within hm _ _ hρ]
+theorem rargsPass_within {Γ : List Ty} {ps os : List Ty} (wp : Nat → Bool) (args : RArgs Γ ps os)
+    (cs : List Bool) {ρ : List Loc} (hρ : SlotsBelow ρ m) (d : Nat)
+    (hwp : ∀ i, wp i = true → REXT + i < FR) : withinB (rargsPass wp args cs ρ d) m = true := by
+  have hc : ∀ {ps os : List Ty} (args : RArgs Γ ps os) cs d j,
+      withinB (rargsCopy wp args cs ρ d j) m = true := by
+    intro ps os args; induction args <;> intro cs d j <;> simp only [rargsCopy, withinB] <;>
+      (try split) <;> simp_all [withinB, atomTo_within hm _ hρ, refArg_within hm _ _ hρ]
+  have hw : ∀ {ps os : List Ty} (args : RArgs Γ ps os) j,
+      withinB (rargsWords wp args ρ j) m = true := by
+    intro ps os args; induction args <;> intro j <;> simp only [rargsWords, withinB] <;>
+      (try split) <;> simp_all [withinB]
+    exact atomWord_within hm _ hρ _ (by have := hwp _ ‹_›; omega)
+  simp [rargsPass, withinB, hc, hw]
 
 end
 
@@ -1094,21 +1158,53 @@ theorem within_call {ps : List Ty} {r : Ty} (name : String) (body : Exp [] ps r)
       | (rename_i k; simp only [Tl.wk] at hw
          exact ldSlots_within _ BP _ (regs_lt hm').1 _ k fun j hj => by omega)
 
+/-- A reference call's callee has its parameters' slots below `FR` plus its word parameters'
+slots. -/
+theorem SlotsBelow.rlocs {Γ ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair r (.tup os)))
+    (args : RArgs Γ ps os) {m : Nat} (hm : FR + slotsIn (rlocs body args) ≤ m) :
+    SlotsBelow (rlocs body args) m := fun i k hk => by
+  have hm : FR + slotsIn (slotW (args.wp body) (args.locs (callConv body args) 0) 0) ≤ m := hm
+  have hn := RArgs.locs_slot? args (callConv body args) 0
+  have := (SlotsOk.slotW (args.wp body) _ 0 hn).range i k hk
+  have h1 := slotW_nw (args.wp body) _ 0 hn i hk
+  have h1' : ((Flat.rlocs body args).getD i default).nw = 1 := h1
+  exact ⟨by omega, by omega⟩
+
+theorem RArgs.wp_lt {Γ ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair r (.tup os)))
+    (args : RArgs Γ ps os) (i : Nat) (hi : args.wp body i = true) : REXT + i < FR := by
+  simp only [RArgs.wp, Exp.wordParam, Bool.and_eq_true, decide_eq_true_eq] at hi
+  simp only [REXT, FR] at hi ⊢; omega
+
 theorem within_callRef {ps os : List Ty} {r u : Ty} (name : String) (req : Env ps → Prop)
     (body : Exp [] ps (.tup (r :: os))) (args : RArgs Γ ps os) (k : Exp [] (r :: Γ) u)
     (ihb : WithinAll body) (ihk : WithinAll k) : WithinAll (.callRefB name req body args k) := by
   intro tm ρ n d m hm hρ hw
   simp only [Exp.slotNeed] at hm
   have hm' : FR ≤ m := by omega
-  have := ihb (callTl r args) (args.locs (callConv body args) 0)
+  have hwp : ∀ i, args.wp body (0 + i) = true → REXT + 0 + i < FR := fun i hi => by
+    simpa using RArgs.wp_lt body args _ hi
+  have hops : opsBelowB (callOps (args.wp body) ps) m = true := by
+    simp only [opsBelowB, callOps, List.all_cons, List.all_append, Bool.and_eq_true,
+      List.all_eq_true]
+    refine ⟨by simp [regs_lt hm'], fun o ho => by rw [List.eq_of_mem_replicate ho], fun o ho => ?_⟩
+    cases o with
+    | slot x => have := paramWords_below _ _ _ hwp x ho; simp; omega
+    | imm _ => rfl
+  have hlen : (callOps (args.wp body) ps).length = FR + slotsIn (rlocs body args) := by
+    simp [callOps, rlocs, slotsIn_rlocs, FR]; omega
+  have := ihb (callTl r args) (rlocs body args)
     (args.frame (callConv body args) + r.size) (args.frame (callConv body args))
-    (FR + body.slotNeed) (by simp) (SlotsBelow.of_none (args.locs_slot? _ 0)) (by simp)
-  have h1 : 1 ≤ FR + body.slotNeed := by simp only [FR]; omega
-  simp [lowerM, withinB, opsBelowB, rargsPass_within hm' _ _ hρ, regs_lt hm',
-    ihk tm.up (.own (n + args.frame (callConv body args)) :: ρ)
-      (n + args.frame (callConv body args) + r.size) d m (by simp; omega)
-      (hρ.cons fun k hk => by simp at hk) (by simpa using hw)]
-  exact ⟨this, h1⟩
+    (FR + slotsIn (rlocs body args) + body.slotNeed) (by simp)
+    (SlotsBelow.rlocs body args (by omega)) (by simp)
+  have hA := rargsPass_within hm' _ args (callConv body args) hρ n fun i hi => RArgs.wp_lt body args i hi
+  have hk := ihk tm.up (.own (n + args.frame (callConv body args)) :: ρ)
+    (n + args.frame (callConv body args) + r.size) d m (by simp; omega)
+    (hρ.cons fun k hk => by simp at hk) (by simpa using hw)
+  simp only [lowerM, withinB, Bool.and_eq_true, decide_eq_true_eq]
+  and_intros
+  all_goals first
+    | trivial | exact hA | exact hops | exact this | exact hk | omega
+    | (simp [opsBelowB, regs_lt hm'] <;> omega)
 
 theorem within_ite {t : Ty} (c : Atom Γ .bool) (e₁ e₂ : Exp [] Γ t) (ih₁ : WithinAll e₁)
     (ih₂ : WithinAll e₂) : WithinAll (.ite c e₁ e₂) := by

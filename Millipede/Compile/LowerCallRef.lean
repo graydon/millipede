@@ -937,53 +937,97 @@ theorem _root_.Millipede.RArgs.good_of {Γ : List Ty} {ρ : List Loc} {S : List 
       RArgs.good_of as hm.2 hL.2 hok.2 (fun i H h' => (hH i H h').2) fun i h => by
         have := hna i h; simp only [RArgs.noAddr, Bool.and_eq_true] at this; exact this.2⟩
 
+/-- The parameters that `wp` marks from number `j` are owned one-word scalars. -/
+def _root_.Millipede.RArgs.WordOk {Γ : List Ty} (wp : Nat → Bool) {ps os : List Ty}
+    (args : RArgs Γ ps os) (j : Nat) : Prop :=
+  ∀ i, wp (j + i) = true → (ps.getD i .unit).wordTy = true ∧ args.owns.getD i false = true
+
+theorem _root_.Millipede.RArgs.WordOk.tail {Γ : List Ty} {wp : Nat → Bool} {ps os : List Ty}
+    {args : RArgs Γ ps os} {j : Nat} {t : Ty} {ps' os' : List Ty} {as : RArgs Γ ps' os'}
+    (hps : ps = t :: ps') (hown : args.owns.tail = as.owns) (h : args.WordOk wp j) :
+    as.WordOk wp (j + 1) := fun i hi => by
+  have := h (i + 1) (by rw [show j + (i + 1) = j + 1 + i by omega]; exact hi)
+  subst hps
+  rw [← hown]
+  cases e : args.owns <;> simp_all
+
+theorem _root_.Millipede.RArgs.WordOk.ref {Γ : List Ty} {wp : Nat → Bool} {ps os : List Ty}
+    {args : RArgs Γ ps os} {j : Nat} (h : args.WordOk wp j) (hown : args.owns.head? = some false) :
+    wp j = false := by
+  cases e : wp j
+  · rfl
+  · have := (h 0 (by simpa using e)).2
+    cases e' : args.owns <;> simp_all
+
 section
 variable {κ : CostModel} {ω : Oracle} {L : Span}
 
 /-- Passing the arguments in the convention `cs` copies the owned ones into the callee's region
 and stores the references as one or two addresses. Only the parameter slots change, and afterwards
 the callee's parameters are represented. -/
-theorem rargsPass_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool} {n bp : Nat}
-    {env : Env Γ} (hl : Lay bp n Γ ρ S W) (hab : Above L.lo S) :
-    ∀ {ps os : List Ty} (args : RArgs Γ ps os) (cs : List Bool) (o : Nat) (f : Frame) (h : Heap),
+theorem rargsCopy_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool} {n bp : Nat}
+    {env : Env Γ} (wp : Nat → Bool) (hl : Lay bp n Γ ρ S W) (hab : Above L.lo S) :
+    ∀ {ps os : List Ty} (args : RArgs Γ ps os) (cs : List Bool) (o j : Nat) (f : Frame) (h : Heap),
+      args.WordOk wp j →
       f BP = UInt64.ofNat bp → MEnvRel h bp env ρ S → FEnvRel f env ρ → args.Good ρ S env →
       args.ExtOk S → args.ConvOk S env cs →
       bp + n + o + args.frame cs ≤ UInt64.size → L.lo ≤ bp ∧ bp + n + o + args.frame cs ≤ L.hi →
-      ∃ f' h', Runs κ ω L (rargsPass args cs ρ (n + o)) f h f' h' ∧ f' BP = f BP ∧
+      ∃ f' h', Runs κ ω L (rargsCopy wp args cs ρ (n + o) j) f h f' h' ∧ f' BP = f BP ∧
         (∀ a, a < UInt64.size → ¬ InR (bp + n + o) (args.frame cs) a →
           h' (UInt64.ofNat a) = h (UInt64.ofNat a)) ∧
-        MEnvRel h' (bp + n) (args.denote env) (args.locs cs o) (args.semS (bp + n) S env cs o)
-  | _, _, .nil, _, _, f, h, _, _, _, _, _, _, _, _ =>
+        MEnvRel h' (bp + n) (args.denote env) (slotW wp (args.locs cs o) j)
+          (args.semS (bp + n) S env cs o)
+  | _, _, .nil, _, _, _, f, h, _, _, _, _, _, _, _, _, _ =>
     ⟨f, h, Runs.skip _ _, rfl, fun _ _ _ => rfl, trivial⟩
-  | _, _, .own (t := t) a as, cs, o, f, h, hf, henv, hfe, hg, hx, hcv, hb, hbL => by
+  | _, _, .own (t := t) a as, cs, o, j, f, h, hwp, hf, henv, hfe, hg, hx, hcv, hb, hbL => by
     simp only [RArgs.frame] at hb hbL
+    have hwp' := hwp.tail rfl rfl
+    cases hj : wp j
+    case true =>
+      -- a word parameter: nothing is copied
+      obtain ⟨f', h', hr, hb', hout, hrel⟩ := rargsCopy_runs wp hl hab as cs.tail (o + t.size) (j + 1)
+        f h hwp' hf henv hfe hg.2 hx.2 hcv (by omega) (by omega)
+      have hts := (hwp 0 (by simpa using hj)).1
+      simp only [List.getD_cons_zero] at hts
+      refine ⟨f', h', ?_, hb', fun x hx hn => hout x hx (by simp only [RArgs.frame, InR] at hn ⊢; omega),
+        ⟨fun hs => ?_, ?_, hrel⟩⟩
+      · simp only [rargsCopy, hj, ite_true]
+        exact Runs.seq (Runs.skip _ _)
+          (by rw [show n + o + t.size = n + (o + t.size) by omega]; exact hr)
+      · simp [hj, Loc.isSlot, Ty.wordTy_slotTy hts] at hs
+      · simp only [hj, ite_true]; trivial
     obtain ⟨f₁, B, hf₁, hBl, hBr, hr₁⟩ := atomTo_runs (κ := κ) (ω := ω) (L := L) a (d := n + o) hl
       (hl.away (by omega)) (by omega) (by omega) hf henv hfe hg.1 (by omega) (by omega) hx.1 hab
     have henv₁ : MEnvRel (wr h (bp + (n + o)) B) bp env ρ S :=
       henv.above hl fun x hx => wr_out (by omega) (by omega) (by omega)
-    obtain ⟨f', h', hr, hb', hout, hrel⟩ := rargsPass_runs hl hab as cs.tail (o + t.size) f₁
-      (wr h (bp + (n + o)) B) ((hf₁ BP (by decide) (by decide)).trans hf) henv₁ (hfe.keep hr₁.keep)
+    obtain ⟨f', h', hr, hb', hout, hrel⟩ := rargsCopy_runs wp hl hab as cs.tail (o + t.size) (j + 1) f₁
+      (wr h (bp + (n + o)) B) hwp' ((hf₁ BP (by decide) (by decide)).trans hf) henv₁ (hfe.keep hr₁.keep)
       hg.2 hx.2 hcv (by omega) (by omega)
-    refine ⟨f', h', Runs.seq hr₁ (by rw [show n + o + t.size = n + (o + t.size) by omega]; exact hr),
-      hb'.trans (hf₁ BP (by decide) (by decide)), fun x hx hn => ?_, ⟨fun _ => ?_, trivial, hrel⟩⟩
+    refine ⟨f', h', ?_, hb'.trans (hf₁ BP (by decide) (by decide)), fun x hx hn => ?_,
+      ⟨fun _ => ?_, by simp only [slotW, hj]; trivial, by simpa only [slotW, hj] using hrel⟩⟩
+    · simp only [rargsCopy, hj]
+      exact Runs.seq hr₁ (by rw [show n + o + t.size = n + (o + t.size) by omega]; exact hr)
     · simp only [RArgs.frame, InR] at hn
       rw [hout x hx (by unfold InR; omega)]; exact wr_out (by omega) hx (by omega)
     · have e : rd h' (bp + n + o) t.size = B := by
         rw [rd_congr fun i hi => hout _ (by omega) (by unfold InR; omega), ← hBl, ← Nat.add_assoc,
           rd_wr _ _ _ (by omega)]
       exact VarRel.of_exact (by show Data.reprBytes _ (rd h' (bp + n + o) t.size); rw [e]; exact hBr)
-  | _, _, .shr (t := t) p as, cs, o, f, h, hf, henv, hfe, hg, hx, hcv, hb, hbL
-  | _, _, .mut (t := t) p as, cs, o, f, h, hf, henv, hfe, hg, hx, hcv, hb, hbL => by
+  | _, _, .shr (t := t) p as, cs, o, j, f, h, hwp, hf, henv, hfe, hg, hx, hcv, hb, hbL
+  | _, _, .mut (t := t) p as, cs, o, j, f, h, hwp, hf, henv, hfe, hg, hx, hcv, hb, hbL => by
     simp only [RArgs.frame] at hb hbL
+    have hwp' := hwp.tail rfl rfl
+    -- a reference parameter is never a word parameter
+    have hj : wp j = false := hwp.ref rfl
     have hsw : 8 ≤ refW (cs.headD false) := by unfold refW; split <;> omega
     obtain ⟨f₁, h₁, hr₁, hb₁, hout₁, hptr⟩ := refArg_runs (κ := κ) (ω := ω) (L := L) hl
       (cs.headD false) p (n + o) f h hf henv hfe hg.1 hx.1 hcv.1 (by omega) (by omega)
         (by omega) hab
     have henv₁ : MEnvRel h₁ bp env ρ S :=
       henv.above hl fun x hx => hout₁ x (by omega) (by unfold InR; omega)
-    obtain ⟨f', h', hr, hb', hout, hrel⟩ := rargsPass_runs hl hab as cs.tail
-      (o + refW (cs.headD false)) f₁ h₁ (hb₁.trans hf) henv₁ (hfe.keep hr₁.keep) hg.2 hx.2 hcv.2
-      (by omega) (by omega)
+    obtain ⟨f', h', hr, hb', hout, hrel⟩ := rargsCopy_runs wp hl hab as cs.tail
+      (o + refW (cs.headD false)) (j + 1) f₁ h₁ hwp' (hb₁.trans hf) henv₁ (hfe.keep hr₁.keep) hg.2
+      hx.2 hcv.2 (by omega) (by omega)
     have hout' : ∀ a, a < UInt64.size →
         ¬ InR (bp + n + o) (refW (cs.headD false) + as.frame cs.tail) a →
         h' (UInt64.ofNat a) = h (UInt64.ofNat a) := fun x hx hn => by
@@ -991,6 +1035,7 @@ theorem rargsPass_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bo
       rw [hout x hx (by unfold InR; omega)]; exact hout₁ x hx (by unfold InR; omega)
     have henv' : MEnvRel h' bp env ρ S :=
       henv.above hl fun x hx => hout' x (by omega) (by unfold InR; omega)
+    simp only [rargsCopy, slotW, hj, Bool.false_eq_true, ite_false]
     refine ⟨f', h', Runs.seq hr₁ (by
         rw [show n + o + refW (cs.headD false) = n + (o + refW (cs.headD false)) by omega]; exact hr),
       hb'.trans hb₁, hout', ⟨fun _ => Place.argSIc_varRel hcv.1 (p.arg_get' hl henv' hg.1 hx.1).2,
@@ -998,7 +1043,7 @@ theorem rargsPass_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bo
     have e1 : rd h' (bp + n + o) 8 = rd h₁ (bp + (n + o)) 8 := by
       rw [rd_congr fun i hi => hout _ (by omega) (by unfold InR; omega), Nat.add_assoc]
     unfold refLocC at hptr ⊢
-    cases hc : cs.headD false <;> simp only [hc, Bool.false_eq_true, ↓reduceIte] at hptr ⊢
+    cases hc : cs.headD false <;> simp only [hc, hj, Bool.false_eq_true, ↓reduceIte] at hptr ⊢
     · show decodeLE (rd h' (bp + n + o) 8) = _
       rw [e1]; exact hptr
     · have h16 : refW (cs.headD false) = 16 := by rw [hc]; rfl
@@ -1008,6 +1053,98 @@ theorem rargsPass_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bo
       refine ⟨by show decodeLE (rd h' (bp + n + o) 8) = _; rw [e1]; exact hptr.1, fun f'' A2 e => ?_⟩
       show decodeLE (rd h' (bp + n + o + 8) 8) = _
       rw [e2]; exact hptr.2 f'' A2 e
+
+/-- Each owned argument that `wp` marks has its word in its scratch slot, counting from parameter
+number `j`. -/
+def _root_.Millipede.RArgs.Words {Γ : List Ty} (wp : Nat → Bool) (env : Env Γ) (f : Frame) :
+    {ps os : List Ty} → RArgs Γ ps os → Nat → Prop
+  | _, _, .nil, _ => True
+  | _, _, .own (t := t) a as, j =>
+    (wp j = true → WordRel t (a.denote env) (f (REXT + j))) ∧ RArgs.Words wp env f as (j + 1)
+  | _, _, .shr _ as, j => RArgs.Words wp env f as (j + 1)
+  | _, _, .mut _ as, j => RArgs.Words wp env f as (j + 1)
+
+theorem _root_.Millipede.RArgs.Words.congr {Γ : List Ty} {wp : Nat → Bool} {env : Env Γ}
+    {f f' : Frame} : ∀ {ps os : List Ty} {args : RArgs Γ ps os} {j : Nat}, args.Words wp env f j →
+      (∀ j', j ≤ j' → f' (REXT + j') = f (REXT + j')) → args.Words wp env f' j
+  | _, _, .nil, _, _, _ => trivial
+  | _, _, .own _ _, j, h, hf => ⟨fun hw => by rw [hf j (Nat.le_refl _)]; exact h.1 hw,
+      RArgs.Words.congr h.2 fun j' hj' => hf j' (by omega)⟩
+  | _, _, .shr _ _, _, h, hf | _, _, .mut _ _, _, h, hf =>
+    RArgs.Words.congr (j := _ + 1) h fun j' hj' => hf j' (by omega)
+
+/-- Loading the marked arguments' words changes only the scratch slots `REXT + j'` for `j' ≥ j`,
+and afterwards each marked argument's word is in its slot. -/
+theorem rargsWords_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool} {n bp : Nat}
+    {env : Env Γ} (wp : Nat → Bool) (hl : Lay bp n Γ ρ S W) (hab : Above L.lo S)
+    (hnL : L.lo ≤ bp ∧ bp + n ≤ L.hi) (hnU : bp + n ≤ UInt64.size) :
+    ∀ {ps os : List Ty} (args : RArgs Γ ps os) (j : Nat) (f : Frame) (h : Heap),
+      args.WordOk wp j → (∀ i, wp (j + i) = true → REXT + j + i < FR) →
+      f BP = UInt64.ofNat bp → MEnvRel h bp env ρ S → FEnvRel f env ρ → args.Good ρ S env →
+      ∃ f', Runs κ ω L (rargsWords wp args ρ j) f h f' h ∧ f' BP = f BP ∧
+        (∀ x, (∀ j', j ≤ j' → x ≠ REXT + j') → f' x = f x) ∧ args.Words wp env f' j
+  | _, _, .nil, _, f, h, _, _, _, _, _, _ => ⟨f, Runs.skip _ _, rfl, fun _ _ => rfl, trivial⟩
+  | _, _, .own (t := t) a as, j, f, h, hwp, hlt, hf, henv, hfe, hg => by
+    have hlt' : ∀ i, wp (j + 1 + i) = true → REXT + (j + 1) + i < FR := fun i hi => by
+      have := hlt (i + 1) (by rw [show j + (i + 1) = j + 1 + i by omega]; exact hi); omega
+    obtain ⟨f₁, hr₁, hf₁, hk₁, hw₁⟩ : ∃ f₁, Runs κ ω L (if wp j then atomWord a ρ (REXT + j) else .skip)
+        f h f₁ h ∧ f₁ BP = f BP ∧ (∀ x, x ≠ REXT + j → f₁ x = f x) ∧
+        (wp j = true → WordRel t (a.denote env) (f₁ (REXT + j))) := by
+      cases hj : wp j
+      · exact ⟨f, by simpa using Runs.skip _ _, rfl, fun _ _ => rfl, fun e => by cases e⟩
+      · have hts := (hwp 0 (by simpa using hj)).1
+        have hl0 := hlt 0 (by simpa using hj)
+        obtain ⟨v, hv, hr⟩ := atomWord_word (κ := κ) (ω := ω) (L := L) a (REXT + j) hf henv hfe hl
+          hg.1 hnL hnU (by simpa using hts) hab
+        refine ⟨f.set (REXT + j) v, ⟨(by simpa using hr), fun x hx => Frame.set_ne _ _ (by
+          simp only [REXT, FR, Nat.add_zero] at hx hl0 ⊢; omega)⟩,
+          Frame.set_ne _ _ (by simp only [REXT, BP]; omega), fun x h3 => Frame.set_ne _ _ h3,
+          fun _ => by simpa using hv⟩
+    obtain ⟨f', hr, hb', hk', hws⟩ := rargsWords_runs wp hl hab hnL hnU as (j + 1) f₁ h
+      (hwp.tail rfl rfl) hlt' (hf₁.trans hf) henv (hfe.keep hr₁.keep) hg.2
+    refine ⟨f', Runs.seq hr₁ hr, hb'.trans hf₁, fun x hx => (hk' x fun j' hj' => hx j' (by omega)).trans
+      (hk₁ x (hx j (Nat.le_refl _))), fun hw => ?_, hws⟩
+    rw [hk' _ fun j' hj' => by omega]; exact hw₁ hw
+  | _, _, .shr p as, j, f, h, hwp, hlt, hf, henv, hfe, hg
+  | _, _, .mut p as, j, f, h, hwp, hlt, hf, henv, hfe, hg => by
+    obtain ⟨f', hr, hb', hk', hws⟩ := rargsWords_runs wp hl hab hnL hnU as (j + 1) f h
+      (hwp.tail rfl rfl) (fun i hi => by
+        have := hlt (i + 1) (by rw [show j + (i + 1) = j + 1 + i by omega]; exact hi); omega)
+      hf henv hfe hg.2
+    exact ⟨f', hr, hb', fun x hx => hk' x fun j' hj' => hx j' (by omega), hws⟩
+
+/-- The callee's frame represents a reference call's word parameters. The word of parameter number
+`j`, held in the caller's scratch slot `REXT + j`, is in the callee's frame slot that `slotW`
+assigns to it. -/
+theorem FEnvRel.rparams {Γ : List Ty} {env : Env Γ} (wp : Nat → Bool) (f G : Frame) :
+    ∀ {ps os : List Ty} (args : RArgs Γ ps os) (cs : List Bool) (o j : Nat),
+      args.WordOk wp j → args.Words wp env f j →
+      (∀ i, i < (paramWords wp ps j).length →
+        G (FR + i) = ((paramWords wp ps j).getD i (.imm 0)).eval f) →
+      FEnvRel G (args.denote env) (slotW wp (args.locs cs o) j)
+  | _, _, .nil, _, _, _, _, _, _ => rfl
+  | _, _, .own (t := t) a as, cs, o, j, hwp, hw, hG => by
+    simp only [RArgs.locs, slotW, RArgs.denote]
+    refine ⟨?_, FEnvRel.rparams wp f G as cs.tail (o + t.size) (j + 1) (hwp.tail rfl rfl) hw.2
+      fun i hi => ?_⟩
+    · split
+      · rename_i hj
+        have := (hwp 0 (by simpa using hj)).1
+        simp only [List.getD_cons_zero] at this
+        refine ⟨Nat.le_add_right _ _, Ty.wordTy_slotTy this, (Ty.wordTy_slotN this).symm,
+          (wordsRel_one (Ty.wordTy_slotN this)).2 ?_⟩
+        rw [slotsIn_rlocs, hG _ (by simp [paramWords, hj])]
+        simpa [paramWords, hj, List.getD_eq_getElem?_getD, List.getElem?_append_right] using hw.1 hj
+      · trivial
+    · rw [hG i (by simp only [paramWords, List.length_append]; omega)]
+      simp only [paramWords, List.getD_eq_getElem?_getD, List.getElem?_append_left hi]
+  | _, _, .shr p as, cs, o, j, hwp, hw, hG
+  | _, _, .mut p as, cs, o, j, hwp, hw, hG => by
+    simp only [RArgs.locs, slotW, RArgs.denote, hwp.ref rfl, Bool.false_eq_true, ite_false]
+    refine ⟨by unfold refLocC; split <;> trivial, FEnvRel.rparams wp f G as cs.tail _ (j + 1)
+      (hwp.tail rfl rfl) hw fun i hi => ?_⟩
+    rw [hG i (by simp only [paramWords, hwp.ref rfl]; simpa using hi)]
+    simp [paramWords, hwp.ref rfl]
 
 end
 
@@ -1041,23 +1178,27 @@ theorem argSIc_below {h : Heap} (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp e
   Place.argSIc_below hc (p.arg_get' hl henv hg hnp).1
 
 theorem compat_own_head {h : Heap} (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S)
-    {t : Ty} {oh : Nat} {w : Bool} :
-    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (cs : List Bool) (o : Nat), oh + t.size ≤ o →
-      as.Good ρ S env → as.ExtOk S → as.ConvOk S env cs →
-      CompatAll (bp + n) t (.own oh) ⟨bp + n + oh, none, none, none⟩ w ps (as.locs cs o)
+    {t : Ty} {oh : Nat} {w : Bool} {lh : Loc} (wp : Nat → Bool) (hlo : lh.off = oh)
+    (hls : lh.size t = t.size) (hlp : lh.ptr = none) :
+    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (cs : List Bool) (o j : Nat), oh + t.size ≤ o →
+      as.WordOk wp j → as.Good ρ S env → as.ExtOk S → as.ConvOk S env cs →
+      CompatAll (bp + n) t lh ⟨bp + n + oh, none, none, none⟩ w ps (slotW wp (as.locs cs o) j)
         (as.semS (bp + n) S env cs o) as.modeW
-  | _, _, .nil, _, _, _, _, _, _ => trivial
-  | _, _, .own (t := t') _ as, cs, o, ho, hg, hx, hcv =>
-    ⟨⟨Or.inl <| Or.inl (by simp only [Loc.off, Loc.size]; omega), (fun _ _ e => by cases e),
-      (fun _ _ e => by cases e),
+  | _, _, .nil, _, _, _, _, _, _, _, _ => trivial
+  | _, _, .own (t := t') _ as, cs, o, j, ho, hwp, hg, hx, hcv =>
+    ⟨⟨Or.inl <| Or.inl (by rw [hlo, hls]; split <;> simp only [Loc.off] <;> omega),
+      (fun _ _ e => by rw [hlp] at e; cases e),
+      (fun _ _ e => by split at e <;> cases e),
       (fun _ x hx hx' => by simp only [SI.In_mk, InR, SI.sz_mk_none] at hx hx'; omega),
       (fun _ x hx hx' => by simp only [SI.In_mk, InR, SI.sz_mk_none] at hx hx'; omega)⟩,
-     compat_own_head hl henv as cs.tail (o + t'.size) (by omega) hg.2 hx.2 hcv⟩
-  | _, _, .shr (t := t') p as, cs, o, ho, hg, hx, hcv
-  | _, _, .mut (t := t') p as, cs, o, ho, hg, hx, hcv => by
+     compat_own_head hl henv wp hlo hls hlp as cs.tail (o + t'.size) (j + 1) (by omega)
+       (hwp.tail rfl rfl) hg.2 hx.2 hcv⟩
+  | _, _, .shr (t := t') p as, cs, o, j, ho, hwp, hg, hx, hcv
+  | _, _, .mut (t := t') p as, cs, o, j, ho, hwp, hg, hx, hcv => by
     have hsw := refW_ge (cs.headD false)
-    exact ⟨⟨Or.inl <| Or.inl (by rw [refLocC_off]; simp only [Loc.off, Loc.size]; omega),
-      (fun _ _ e => by cases e),
+    simp only [RArgs.locs, slotW, hwp.ref rfl, Bool.false_eq_true, ite_false]
+    exact ⟨⟨Or.inl <| Or.inl (by rw [refLocC_off, hlo, hls]; omega),
+      (fun _ _ e => by rw [hlp] at e; cases e),
       (fun o' w' e => by
         obtain ⟨rfl, hw'⟩ := refLocC_ptr e
         rw [SI.Out_mk, SI.sz_mk_none]; unfold Disj; right; omega),
@@ -1067,33 +1208,36 @@ theorem compat_own_head {h : Heap} (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h b
       (fun _ x hy hy' => by
         simp only [SI.In_mk, InR, SI.sz_mk_none] at hy'
         have := argSIc_lt hl henv p hg.1 hx.1 hcv.1 hy; omega)⟩,
-     compat_own_head hl henv as cs.tail (o + refW (cs.headD false)) (by omega) hg.2 hx.2 hcv.2⟩
+     compat_own_head hl henv wp hlo hls hlp as cs.tail (o + refW (cs.headD false)) (j + 1) (by omega)
+       (hwp.tail rfl rfl) hg.2 hx.2 hcv.2⟩
 
 theorem compat_ref_head {h : Heap} (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S)
-    {t : Ty} {oh : Nat} {wh ch : Bool} (ph : Place Γ t) (hgh : ph.ArgGood ρ S env)
+    {t : Ty} {oh : Nat} {wh ch : Bool} (wp : Nat → Bool) (ph : Place Γ t) (hgh : ph.ArgGood ρ S env)
     (hnph : ph.NotPair S) (hch : ph.ConvOk ch S env)
     (hwh : wh = true → W.getD ph.root false = true) :
-    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (cs : List Bool) (o : Nat), oh + refW ch ≤ o →
-      as.Good ρ S env → as.ExtOk S → as.ConvOk S env cs → as.Avoids ph.root ⟨wh, ph.path⟩ →
-      as.mutW W →
-      CompatAll (bp + n) t (refLocC ch oh) (ph.argSIc ch S env) wh ps (as.locs cs o)
+    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (cs : List Bool) (o j : Nat), oh + refW ch ≤ o →
+      as.WordOk wp j → as.Good ρ S env → as.ExtOk S → as.ConvOk S env cs →
+      as.Avoids ph.root ⟨wh, ph.path⟩ → as.mutW W →
+      CompatAll (bp + n) t (refLocC ch oh) (ph.argSIc ch S env) wh ps (slotW wp (as.locs cs o) j)
         (as.semS (bp + n) S env cs o) as.modeW
-  | _, _, .nil, _, _, _, _, _, _, _, _ => trivial
-  | _, _, .own (t := t') _ as, cs, o, ho, hg, hxo, hcv, hav, hmw => by
-    exact ⟨⟨Or.inl <| Or.inl (by rw [refLocC_off, refLocC_size]; simp only [Loc.off]; omega),
+  | _, _, .nil, _, _, _, _, _, _, _, _, _, _ => trivial
+  | _, _, .own (t := t') _ as, cs, o, j, ho, hwp, hg, hxo, hcv, hav, hmw => by
+    exact ⟨⟨Or.inl <| Or.inl (by
+        rw [refLocC_off, refLocC_size]; split <;> simp only [Loc.off] <;> omega),
       (fun o' w' e => by
         obtain ⟨rfl, hw'⟩ := refLocC_ptr e
         rw [SI.Out_mk, SI.sz_mk_none]; unfold Disj; left; omega),
-      (fun _ _ e => by cases e),
+      (fun _ _ e => by split at e <;> cases e),
       (fun _ x hx hx' => by
         have := argSIc_lt hl henv ph hgh hnph hch hx
         simp only [SI.In_mk, InR, SI.sz_mk_none] at hx'; omega),
       (fun _ x hx hx' => by
         have := argSIc_lt hl henv ph hgh hnph hch hx'
         simp only [SI.In_mk, InR, SI.sz_mk_none] at hx; omega)⟩,
-     compat_ref_head hl henv ph hgh hnph hch hwh as cs.tail (o + t'.size) (by omega) hg.2 hxo.2 hcv
-       hav.2 hmw⟩
-  | _, _, .shr (t := t') q as, cs, o, ho, hg, hxo, hcv, hav, hmw => by
+     compat_ref_head hl henv wp ph hgh hnph hch hwh as cs.tail (o + t'.size) (j + 1) (by omega)
+       (hwp.tail rfl rfl) hg.2 hxo.2 hcv hav.2 hmw⟩
+  | _, _, .shr (t := t') q as, cs, o, j, ho, hwp, hg, hxo, hcv, hav, hmw => by
+    simp only [RArgs.locs, slotW, hwp.ref rfl, Bool.false_eq_true, ite_false]
     have h1 := argSIc_below hl henv ph hgh hnph hch
     have h2 := argSIc_below hl henv q hg.1 hxo.1 hcv.1
     have hsw := refW_ge (cs.headD false)
@@ -1103,14 +1247,15 @@ theorem compat_ref_head {h : Heap} (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h b
       (fun o' w' e => by
         obtain ⟨rfl, -⟩ := refLocC_ptr e; exact h1.out (by omega)),
       (fun hw x hx hx' => ?_), (fun hw x hx hx' => by cases hw)⟩,
-     compat_ref_head hl henv ph hgh hnph hch hwh as cs.tail (o + refW (cs.headD false))
-       (by omega) hg.2 hxo.2 hcv.2 hav.2 hmw⟩
+     compat_ref_head hl henv wp ph hgh hnph hch hwh as cs.tail (o + refW (cs.headD false)) (j + 1)
+       (by omega) (hwp.tail rfl rfl) hg.2 hxo.2 hcv.2 hav.2 hmw⟩
     exfalso
     refine arg_disj' hl henv ph q hgh hg.1 hnph hxo.1 (fun hr => ?_)
       (fun _ => Or.inl (hwh hw)) x ((Place.argSIc_In hch).1 hx) ((Place.argSIc_In hcv.1).1 hx')
     have := hav.1.2 hr.symm
     simpa [Loan.blocks, hw] using this
-  | _, _, .mut (t := t') q as, cs, o, ho, hg, hxo, hcv, hav, hmw => by
+  | _, _, .mut (t := t') q as, cs, o, j, ho, hwp, hg, hxo, hcv, hav, hmw => by
+    simp only [RArgs.locs, slotW, hwp.ref rfl, Bool.false_eq_true, ite_false]
     have h1 := argSIc_below hl henv ph hgh hnph hch
     have h2 := argSIc_below hl henv q hg.1 hxo.1 hcv.1
     have hsw := refW_ge (cs.headD false)
@@ -1123,8 +1268,8 @@ theorem compat_ref_head {h : Heap} (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h b
       (fun o' w' e => by
         obtain ⟨rfl, -⟩ := refLocC_ptr e; exact h1.out (by omega)),
       (fun hw x hx hx' => ?_), (fun _ x hx hx' => ?_)⟩,
-     compat_ref_head hl henv ph hgh hnph hch hwh as cs.tail (o + refW (cs.headD false))
-       (by omega) hg.2 hxo.2 hcv.2 hav.2 hmw.2⟩
+     compat_ref_head hl henv wp ph hgh hnph hch hwh as cs.tail (o + refW (cs.headD false)) (j + 1)
+       (by omega) (hwp.tail rfl rfl) hg.2 hxo.2 hcv.2 hav.2 hmw.2⟩
     · exact absurd ((Place.argSIc_In hcv.1).1 hx') (arg_disj' hl henv ph q hgh hg.1 hnph hxo.1 hsame
         (fun _ => Or.inl (hwh hw)) x ((Place.argSIc_In hch).1 hx))
     · exact absurd ((Place.argSIc_In hcv.1).1 hx) (arg_disj' hl henv ph q hgh hg.1 hnph hxo.1 hsame
@@ -1166,30 +1311,39 @@ theorem arg_single {h : Heap} (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env
 
 /-- The callee's layout has its parameters' slots, its owned parameters in its region, and its
 reference parameters at their argument places' storage, which the borrow checker separates. -/
-theorem rargs_lay {h : Heap} (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S) :
-    ∀ {ps os : List Ty} (args : RArgs Γ ps os) (cs : List Bool) (o : Nat), args.Good ρ S env →
-      args.ExtOk S → args.ConvOk S env cs → args.Sep → args.mutW W →
-      Lay (bp + n) (o + args.frame cs) ps (args.locs cs o) (args.semS (bp + n) S env cs o)
-        args.modeW
-  | _, _, .nil, _, _, _, _, _, _, _ => trivial
-  | _, _, .own (t := t) a as, cs, o, hg, hx, hcv, hsep, hmw => by
-    have ih := rargs_lay hl henv as cs.tail (o + t.size) hg.2 hx.2 hcv hsep hmw
+theorem rargs_lay {h : Heap} (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S) (wp : Nat → Bool) :
+    ∀ {ps os : List Ty} (args : RArgs Γ ps os) (cs : List Bool) (o j : Nat), args.WordOk wp j →
+      args.Good ρ S env → args.ExtOk S → args.ConvOk S env cs → args.Sep → args.mutW W →
+      Lay (bp + n) (o + args.frame cs) ps (slotW wp (args.locs cs o) j)
+        (args.semS (bp + n) S env cs o) args.modeW
+  | _, _, .nil, _, _, _, _, _, _, _, _, _ => trivial
+  | _, _, .own (t := t) a as, cs, o, j, hwp, hg, hx, hcv, hsep, hmw => by
+    have ih := rargs_lay hl henv wp as cs.tail (o + t.size) (j + 1) (hwp.tail rfl rfl) hg.2 hx.2 hcv
+      hsep hmw
     simp only [RArgs.frame, ← Nat.add_assoc] at ih ⊢
-    exact ⟨⟨by simp only [Loc.off, Loc.size]; omega, ⟨rfl, rfl, rfl⟩, (fun _ => rfl),
-      (fun H e => by cases e)⟩,
-      compat_own_head hl henv as cs.tail (o + t.size) (Nat.le_refl _) hg.2 hx.2 hcv, ih⟩
-  | _, _, .shr (t := t) p as, cs, o, hg, hx, hcv, hsep, hmw => by
-    have ih := rargs_lay hl henv as cs.tail (o + refW (cs.headD false)) hg.2 hx.2 hcv.2 hsep.2 hmw
+    simp only [RArgs.locs, slotW]
+    refine ⟨?_, compat_own_head hl henv wp (by split <;> rfl) (by split <;> rfl) (by split <;> rfl)
+      as cs.tail (o + t.size) (j + 1) (Nat.le_refl _) (hwp.tail rfl rfl) hg.2 hx.2 hcv, ih⟩
+    split <;> exact ⟨by simp only [Loc.off, Loc.size]; omega, ⟨rfl, rfl, rfl⟩, (fun _ => rfl),
+      (fun H e => by cases e)⟩
+  | _, _, .shr (t := t) p as, cs, o, j, hwp, hg, hx, hcv, hsep, hmw => by
+    have ih := rargs_lay hl henv wp as cs.tail (o + refW (cs.headD false)) (j + 1) (hwp.tail rfl rfl)
+      hg.2 hx.2 hcv.2 hsep.2 hmw
     simp only [RArgs.frame, ← Nat.add_assoc] at ih ⊢
+    simp only [RArgs.locs, slotW, hwp.ref rfl, Bool.false_eq_true, ite_false]
     exact ⟨arg_single hl henv p hg.1 hx.1 hcv.1 o _ false (by omega),
-      compat_ref_head hl henv p hg.1 hx.1 hcv.1 (fun e => by cases e) as cs.tail
-        (o + refW (cs.headD false)) (by omega) hg.2 hx.2 hcv.2 hsep.1 hmw, ih⟩
-  | _, _, .mut (t := t) p as, cs, o, hg, hx, hcv, hsep, hmw => by
-    have ih := rargs_lay hl henv as cs.tail (o + refW (cs.headD false)) hg.2 hx.2 hcv.2 hsep.2 hmw.2
+      compat_ref_head hl henv wp p hg.1 hx.1 hcv.1 (fun e => by cases e) as cs.tail
+        (o + refW (cs.headD false)) (j + 1) (by omega) (hwp.tail rfl rfl) hg.2 hx.2 hcv.2 hsep.1 hmw,
+      ih⟩
+  | _, _, .mut (t := t) p as, cs, o, j, hwp, hg, hx, hcv, hsep, hmw => by
+    have ih := rargs_lay hl henv wp as cs.tail (o + refW (cs.headD false)) (j + 1) (hwp.tail rfl rfl)
+      hg.2 hx.2 hcv.2 hsep.2 hmw.2
     simp only [RArgs.frame, ← Nat.add_assoc] at ih ⊢
+    simp only [RArgs.locs, slotW, hwp.ref rfl, Bool.false_eq_true, ite_false]
     exact ⟨arg_single hl henv p hg.1 hx.1 hcv.1 o _ true (by omega),
-      compat_ref_head hl henv p hg.1 hx.1 hcv.1 (fun _ => hmw.1) as cs.tail
-        (o + refW (cs.headD false)) (by omega) hg.2 hx.2 hcv.2 hsep.1 hmw.2, ih⟩
+      compat_ref_head hl henv wp p hg.1 hx.1 hcv.1 (fun _ => hmw.1) as cs.tail
+        (o + refW (cs.headD false)) (j + 1) (by omega) (hwp.tail rfl rfl) hg.2 hx.2 hcv.2 hsep.1
+        hmw.2, ih⟩
 
 end
 
@@ -1287,6 +1441,23 @@ theorem _root_.Millipede.RArgs.mutIdx_modeW {Γ : List Ty} :
     · have := RArgs.mutIdx_modeW as (j + 1) x h
       refine ⟨by omega, ?_⟩
       rw [show x - j = (x - (j + 1)) + 1 by omega]; simpa [RArgs.modeW] using this.2
+
+/-- The in-place components of a callee are its `&mut` parameters, which are not owned. -/
+theorem _root_.Millipede.RArgs.mutIdx_owns {Γ : List Ty} :
+    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (j x : Nat), x ∈ as.mutIdx j →
+      j ≤ x ∧ as.owns.getD (x - j) false = false
+  | _, _, .nil, _, _, h => by simp [RArgs.mutIdx] at h
+  | _, _, .own _ as, j, x, h | _, _, .shr _ as, j, x, h => by
+    have := RArgs.mutIdx_owns as (j + 1) x h
+    refine ⟨by omega, ?_⟩
+    rw [show x - j = (x - (j + 1)) + 1 by omega]; simpa [RArgs.owns] using this.2
+  | _, _, .mut _ as, j, x, h => by
+    simp only [RArgs.mutIdx, List.mem_cons] at h
+    rcases h with rfl | h
+    · simp [RArgs.owns]
+    · have := RArgs.mutIdx_owns as (j + 1) x h
+      refine ⟨by omega, ?_⟩
+      rw [show x - j = (x - (j + 1)) + 1 by omega]; simpa [RArgs.owns] using this.2
 
 theorem callTl_ok {Γ ps os : List Ty} (r : Ty) (as : RArgs Γ ps os) (ρ : List Loc) :
     (callTl r as).Ok as.modeW ρ := by
@@ -1767,13 +1938,6 @@ theorem _root_.Millipede.RArgs.vsafe_mok {Γ : List Ty} {x : Nat} {vok mok : Nat
       have := RArgs.vsafe_mok as (j + 1) j'' hk.2 hj''
       rwa [show j + 1 + j'' = j + (j'' + 1) by omega] at this
 
-theorem _root_.Millipede.RArgs.locs_length {Γ : List Ty} :
-    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (cs : List Bool) (o : Nat),
-      (as.locs cs o).length = ps.length
-  | _, _, .nil, _, _ => rfl
-  | _, _, .own _ as, cs, o | _, _, .shr _ as, cs, o | _, _, .mut _ as, cs, o => by
-    simp only [RArgs.locs, List.length_cons]; rw [RArgs.locs_length as]
-
 /-- The write-backs of a call leave a variable no argument is rooted at unchanged. -/
 theorem _root_.Millipede.RArgs.writeBack_get_ne {Γ : List Ty} {s : Ty} (m : Mem s Γ) :
     ∀ {ps os : List Ty} (as : RArgs Γ ps os) (env : Env Γ) (vs : (Ty.tup os).carrier),
@@ -1818,10 +1982,22 @@ theorem msound_callRef {Γ ps os : List Ty} {r u : Ty} (name : String) (req : En
   have hcv : args.ConvOk S env (callConv body args) := args.convOk_of H.lay H.envRel _ 0 hg hxo (by
     simp only [RArgs.viewsOk, Bool.and_eq_true] at hvw; exact hvw.2)
   let P := args.frame (callConv body args)
-  obtain ⟨f₁, h₁, hr₁, hb₁, hout₁, hrel⟩ := rargsPass_runs (κ := κ) (ω := ω)
-    (L := L) H.lay H.above args (callConv body args) 0
-    f h H.bpOk H.envRel H.sl.rel hg hxo hcv (by omega) (by omega)
-  simp only [Nat.add_zero] at hr₁ hout₁
+  have hwo : args.WordOk (args.wp body) 0 := fun i hi => by
+    simp only [RArgs.wp, Exp.wordParam, Nat.zero_add, Bool.and_eq_true] at hi
+    exact ⟨hi.1.1.2, hi.2⟩
+  obtain ⟨f₀, h₁, hr₀, hb₀, hout₁, hrel⟩ := rargsCopy_runs (κ := κ) (ω := ω)
+    (L := L) (args.wp body) H.lay H.above args (callConv body args) 0 0
+    f h hwo H.bpOk H.envRel H.sl.rel hg hxo hcv (by omega) (by omega)
+  simp only [Nat.add_zero] at hr₀ hout₁
+  have henv₁ : MEnvRel h₁ bp env ρ S :=
+    H.envRel.above H.lay fun x hx => hout₁ x (by omega) (by unfold InR; omega)
+  obtain ⟨f₁, hr₁', hb₁', -, hws⟩ := rargsWords_runs (κ := κ) (ω := ω) (L := L) (args.wp body)
+    H.lay hab ⟨hlo, by omega⟩ (by omega) args 0 f₀ h₁ hwo (fun i hi => by
+      simp only [RArgs.wp, Exp.wordParam, Nat.zero_add, Bool.and_eq_true, decide_eq_true_eq] at hi
+      simp only [REXT, FR] at hi ⊢; omega) (hb₀.trans H.bpOk) henv₁ (H.sl.rel.keep hr₀.keep) hg
+  have hr₁ : Runs κ ω L (rargsPass (args.wp body) args (callConv body args) ρ n) f h f₁ h₁ :=
+    Runs.seq hr₀ hr₁'
+  have hb₁ : f₁ BP = f BP := hb₁'.trans hb₀
   let f₂ := f₁.set RX (UInt64.ofNat (bp + n))
   have hf₂ : f₂ BP = UInt64.ofNat bp := by
     simp only [f₂, Frame.set, show (BP = RX) = False by decide, ite_false]; rw [hb₁, H.bpOk]
@@ -1829,15 +2005,19 @@ theorem msound_callRef {Γ ps os : List Ty} {r u : Ty} (name : String) (req : En
     Runs.congr (Runs.bin _ _ _ _ _ _) (by
       simp only [f₂, eval_slot, eval_imm, BinOp.eval, hb₁, H.bpOk, ofNat_add_ofNat]) rfl
   have hRX : f₂ RX = UInt64.ofNat (bp + n) := by simp [f₂]
-  have henv₁ : MEnvRel h₁ bp env ρ S :=
-    H.envRel.above H.lay fun x hx => hout₁ x (by omega) (by unfold InR; omega)
-  have hlay0 := rargs_lay H.lay H.envRel args (callConv body args) 0 hg hxo hcv H.frozen.1 H.restr.1
+  have hlay0 := rargs_lay H.lay H.envRel (args.wp body) args (callConv body args) 0 0 hwo hg hxo hcv
+    H.frozen.1 H.restr.1
   simp only [Nat.zero_add] at hlay0
+  -- the callee's frame: its base pointer and its word parameters' words
+  have hws₂ : args.Words (args.wp body) env f₂ 0 := hws.congr fun j' _ => by
+    simp only [f₂]; exact Frame.set_ne _ _ (by simp only [REXT, RX]; omega)
+  have hfe := FEnvRel.rparams (args.wp body) f₂ (Frame.ofList ((callOps (args.wp body) ps).map
+    (Operand.eval f₂))) args (callConv body args) 0 0 hwo hws₂ fun i _ => callOps_frame _ _ _ i
   have hcallee := ihb.app (L := L) (n := P + r.size) (d := P) (env := args.denote env) (h := h₁)
     ⟨hCb, callTl_ok r args _, H.restr.2.1, H.lawful.2.1, H.frozen.2.1,
       HoleAv.none_of (semS_hole args (callConv body args) 0), hlay0.mono (by omega), by simp [Tl.dsz],
       by simp only [Tl.dsz]; exact hlay0.away (Nat.le_refl _), by omega,
-      (by simp [Frame.ofList, hRX] : (Frame.ofList [f₂ RX]) BP = _), hrel,
+      (by rw [callOps_BP, hRX]), hrel,
       H.safe.2.2.1 _ _ H.safe.2.1, H.run, by omega, fun i hi => by
         rcases semS_ext args (callConv body args) 0 i hcv hi with ⟨m, hm⟩ | hp | ⟨x, hxe, hv⟩
         · exact (hvw' _ _ hm).1
@@ -1847,8 +2027,11 @@ theorem msound_callRef {Γ ps os : List Ty} {r u : Ty} (name : String) (req : En
           rcases hv _ _ 0 this.1 with h' | h'
           · simpa using h'
           · simp only [Nat.zero_add, Bool.and_eq_true] at h'; exact h'.1,
-      SlotHyp.of_none (args.locs_length (callConv body args) 0) (args.locs_slot?
-        (callConv body args) 0),
+      ⟨SlotsOk.slotW _ _ 0 (args.locs_slot? _ 0), hfe, fun i hi =>
+        ⟨by have := slotW_slot _ _ 0 i (args.locs_slot? _ 0) hi
+            simp only [RArgs.wp, Exp.wordParam, Nat.zero_add, Bool.and_eq_true] at this
+            exact this.1.2,
+          by simp [Tl.vars]⟩⟩,
       by omega, RArgs.semS_above (fun p => hab.root H.lay p) (by omega) args _ _⟩
     (.ret [] 0 f₂ :: .seq (lowerM k tm.up (.own (n + P) :: ρ) (n + P + r.size) d) :: kk)
     (c + (Tick.callR args.depth args.refs args.ownWords).cost κ)
@@ -1874,8 +2057,8 @@ theorem msound_callRef {Γ ps os : List Ty} {r u : Ty} (name : String) (req : En
       (fun j hj => body.hbx_exact ω j _ hj _ w (H.safe.2.2.1 _ _ H.safe.2.1))
     have := args.vsafe_mok 0 j hvs.1 hj
     simp only [Nat.zero_add, Bool.and_eq_true] at this; exact this.2
-  have hstep := MSim.call_step (name := name) (fr := FR + body.slotNeed) (mem := P + r.size + body.memNeed) (k := kk) (Q := TQ tm bp d ρ S u)
-    (ops := [.slot RX]) (ret := []) (dst := 0)
+  have hstep := MSim.call_step (name := name) (fr := FR + slotsIn (rlocs body args) + body.slotNeed) (mem := P + r.size + body.memNeed) (k := kk) (Q := TQ tm bp d ρ S u)
+    (ops := callOps (args.wp body) ps) (ret := []) (dst := 0)
     (pf := SProt ρ W)
     (prot := Prot bp n d (tm.dsz u) Γ S W) (prot₂ := Prot bp n d (tm.dsz u) Γ S W)
     (r₂ := k.exec ω .nil κ .nil tm.up.hb (.cons rb.val.1 (args.writeBack env rb.val.2)) rb.world) H.run hcallee
@@ -1894,7 +2077,10 @@ theorem msound_callRef {Γ ps os : List Ty} {r u : Ty} (name : String) (req : En
       rw [hs0] at hv1
       have hcomp := args.compAt_of (m := m₁) (SS := args.semS (bp + n) S env (callConv body args) 0) bs (callConv body args) 0 0
         (fieldOff (Data.shape (r.carrier × (Ty.tup os).carrier)) 1) hcv (fun i => by rw [Nat.zero_add])
-        fun c hc => (CompAt.mem (args.locs_slot? (callConv body args) 0 c.1)).1 (hsc c hc)
+        fun c hc => (CompAt.mem (by
+          have := RArgs.mutIdx_owns args 0 c.1 (List.of_mem_zip hc).1
+          rw [slotW_getD _ _ 0 c.1 (by simp only [Nat.sub_zero] at this; simp only [RArgs.wp, Nat.zero_add, this.2, Bool.and_false])]
+          exact args.locs_slot? (callConv body args) 0 c.1)).1 (hsc c hc)
       have hwb := writeBack_rel H.lay (by omega) m₁ args env h₁ rb.val.2 _ [] henv₁ hg.mutGood hxo
         H.frozen.1 H.restr.1 hmo hbk' hvb hv2 hcomp (fun a ha hn => hm a ⟨by omega,
           by simp only [Tl.dsz, InR]; omega,

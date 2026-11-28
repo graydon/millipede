@@ -146,10 +146,10 @@ def rebuild : List Stmt → Stmt
 
 open Flat in
 /-- Whether the statements continue, through straight-line code only, to the address of a callee
-frame and the call, `RX := BP + n; call … [RX]`. When they do, the reference stores just seen are
+frame and the call, `RX := BP + n; call … [RX, …]`. When they do, the reference stores just seen are
 a call's arguments and do not belong to a borrow. -/
 def reachesCall : List Stmt → Bool
-  | .bin .add x (.slot b) (.imm _) :: .call _ _ _ _ [] [.slot y] _ :: _ =>
+  | .bin .add x (.slot b) (.imm _) :: .call _ _ _ _ [] (.slot y :: _) _ :: _ =>
     x == Flat.RX && b == Flat.BP && y == Flat.RX
   | .tick _ :: _ | .ite .. :: _ | .while .. :: _ | .call .. :: _ | .ext .. :: _ => false
   | _ :: rest => reachesCall rest

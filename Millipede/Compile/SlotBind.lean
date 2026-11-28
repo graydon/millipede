@@ -867,13 +867,15 @@ def lowerMA : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → SBT → Tl → Lis
     .seq (.tick (.ref p.depth)) (.seq (borrowSet p ρ n)
       (.seq (lowerMA body (an.c 0) (borrowTl u t) (p.bindLoc ρ n :: ρ) (Loc.nw (p.bindLoc ρ n) + sρ) (n + p.slotW + u.size) (n + p.slotW))
         (lowerMA k (an.c 1) tm.up (.own (n + p.slotW) :: ρ) (Loc.nw (.own (n + p.slotW)) + sρ) (n + p.slotW + u.size) d)))
-  | _, _, .callRefB (r := r) name _ body args k, an, tm, ρ, sρ, n, d =>
+  | _, _, .callRefB (ps := ps) (r := r) name _ body args k, an, tm, ρ, sρ, n, d =>
     let cs := callConv body args
     let P := args.frame cs
     .seq (.tick (.callR args.depth args.refs args.ownWords))
-      (.seq (rargsPass args cs ρ n)
+      (.seq (rargsPass (args.wp body) args cs ρ n)
       (.seq (.bin .add RX (.slot BP) (.imm (UInt64.ofNat n)))
-      (.seq (.call name (FR + body.slotNeed) (P + r.size + body.memNeed) (lowerMA body body.sbt (callTl r args) (args.locs cs 0) (slotsIn (args.locs cs 0)) (P + r.size) P) [] [.slot RX] 0)
+      (.seq (.call name (FR + slotsIn (rlocs body args) + body.slotNeed) (P + r.size + body.memNeed)
+          (lowerMA body body.sbt (callTl r args) (rlocs body args) (slotsIn (rlocs body args)) (P + r.size) P) []
+          (callOps (args.wp body) ps) 0)
         (lowerMA k (an.c 0) tm.up (.own (n + P) :: ρ) (Loc.nw (.own (n + P)) + sρ) (n + P + r.size) d))))
   | _, _, .guard g, _, _, ρ, _, _, d => .seq (.tick (.mem g.depth 0)) (guardCode g ρ d)
   | _, _, .loop (s := s) N cs init c body k, an, tm, ρ, sρ, n, d =>

@@ -941,16 +941,48 @@ def refArg {Γ : List Ty} {t : Ty} (c : Bool) (p : Place Γ t) (ρ : List Loc) (
       .seq (.bin .add RB (.slot RA) (.imm (UInt64.ofNat (t.size / 2)))) (pairStore d)
     else refStore p ρ d)
 
-/-- Pass a reference call's arguments in the convention `cs` at offsets from `d`. Owned atoms are
-copied, and for each `&` or `&mut` argument the reference to its place is stored, so the
-referenced value is not copied. -/
-def rargsPass {Γ : List Ty} : {ps os : List Ty} → RArgs Γ ps os → List Bool → List Loc → Nat → Stmt
-  | _, _, .nil, _, _, _ => .skip
-  | _, _, .own (t := t) a as, cs, ρ, d => .seq (atomTo a ρ d) (rargsPass as cs.tail ρ (d + t.size))
-  | _, _, .shr p as, cs, ρ, d =>
-    .seq (refArg (cs.headD false) p ρ d) (rargsPass as cs.tail ρ (d + refW (cs.headD false)))
-  | _, _, .mut p as, cs, ρ, d =>
-    .seq (refArg (cs.headD false) p ρ d) (rargsPass as cs.tail ρ (d + refW (cs.headD false)))
+/-- Copy a reference call's arguments in the convention `cs` to offsets from `d`, counting
+parameters from `j`. An owned atom is copied unless `wp` marks it as a word parameter, and for each
+`&` or `&mut` argument the reference to its place is stored, so the referenced value is not copied. -/
+def rargsCopy {Γ : List Ty} (wp : Nat → Bool) :
+    {ps os : List Ty} → RArgs Γ ps os → List Bool → List Loc → Nat → Nat → Stmt
+  | _, _, .nil, _, _, _, _ => .skip
+  | _, _, .own (t := t) a as, cs, ρ, d, j =>
+    .seq (if wp j then .skip else atomTo a ρ d) (rargsCopy wp as cs.tail ρ (d + t.size) (j + 1))
+  | _, _, .shr p as, cs, ρ, d, j =>
+    .seq (refArg (cs.headD false) p ρ d) (rargsCopy wp as cs.tail ρ (d + refW (cs.headD false)) (j + 1))
+  | _, _, .mut p as, cs, ρ, d, j =>
+    .seq (refArg (cs.headD false) p ρ d) (rargsCopy wp as cs.tail ρ (d + refW (cs.headD false)) (j + 1))
+
+/-- Load the word of each owned argument that `wp` marks, parameter `j` into scratch slot
+`REXT + j`. -/
+def rargsWords {Γ : List Ty} (wp : Nat → Bool) :
+    {ps os : List Ty} → RArgs Γ ps os → List Loc → Nat → Stmt
+  | _, _, .nil, _, _ => .skip
+  | _, _, .own a as, ρ, j =>
+    .seq (if wp j then atomWord a ρ (REXT + j) else .skip) (rargsWords wp as ρ (j + 1))
+  | _, _, .shr _ as, ρ, j => rargsWords wp as ρ (j + 1)
+  | _, _, .mut _ as, ρ, j => rargsWords wp as ρ (j + 1)
+
+/-- Pass a reference call's arguments in the convention `cs` at offsets from `d`. The arguments
+that `wp` marks are loaded into scratch slots after every other one is passed, so that the code
+passing the others leaves them in place. -/
+def rargsPass {Γ : List Ty} {ps os : List Ty} (wp : Nat → Bool) (args : RArgs Γ ps os) (cs : List Bool)
+    (ρ : List Loc) (d : Nat) : Stmt :=
+  .seq (rargsCopy wp args cs ρ d 0) (rargsWords wp args ρ 0)
+
+/-- Which parameters of a reference call are owned, one flag for each. -/
+def _root_.Millipede.RArgs.owns {Γ : List Ty} : {ps os : List Ty} → RArgs Γ ps os → List Bool
+  | _, _, .nil => []
+  | _, _, .own _ as => true :: as.owns
+  | _, _, .shr _ as => false :: as.owns
+  | _, _, .mut _ as => false :: as.owns
+
+/-- The locations `ls` of parameters numbered from `j`, with each parameter that `wp` marks moved
+to a frame slot, numbered as `SlotsOk` requires so that the last one gets `FR`. -/
+def slotW (wp : Nat → Bool) : List Loc → Nat → List Loc
+  | [], _ => []
+  | l :: ls, j => (if wp j then .slot l.off (FR + slotsIn (slotW wp ls (j + 1))) 1 else l) :: slotW wp ls (j + 1)
 
 /-- The parameter numbers of the `&mut` arguments, counted from `i`. -/
 def _root_.Millipede.RArgs.mutIdx {Γ : List Ty} : {ps os : List Ty} → RArgs Γ ps os → Nat → List Nat
@@ -1509,6 +1541,18 @@ region in memory. -/
 def _root_.Millipede.Exp.wordParam {ps : List Ty} {t : Ty} (body : Exp [] ps t) (j : Nat) : Bool :=
   decide (j < FR - REXT) && (ps.getD j .unit).wordTy && body.noAddr j
 
+/-- The word parameters of a reference call: its owned parameters that the callee takes as
+words. -/
+def _root_.Millipede.RArgs.wp {Γ ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair r (.tup os)))
+    (args : RArgs Γ ps os) (j : Nat) : Bool :=
+  body.wordParam j && args.owns.getD j false
+
+/-- The callee's locations of a reference call's parameters: the word parameters in frame slots,
+and the others where `RArgs.locs` puts them. -/
+abbrev rlocs {Γ ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair r (.tup os)))
+    (args : RArgs Γ ps os) : List Loc :=
+  slotW (args.wp body) (args.locs (callConv body args) 0) 0
+
 /-- A whole-word field of variable `i` is read or assigned in the term. -/
 def _root_.Millipede.Exp.fieldUse : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Nat → Bool
   | _, _, .let_ e₁ e₂, i => e₁.fieldUse i || e₂.fieldUse (i + 1)
@@ -1986,13 +2030,16 @@ def lowerM : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Tl → List Loc →
     .seq (.tick (.ref p.depth)) (.seq (borrowSet p ρ n)
       (.seq (lowerM body (borrowTl u t) (p.bindLoc ρ n :: ρ) (n + p.slotW + u.size) (n + p.slotW))
         (lowerM k tm.up (.own (n + p.slotW) :: ρ) (n + p.slotW + u.size) d)))
-  | _, _, .callRefB (r := r) name _ body args k, tm, ρ, n, d =>
+  | _, _, .callRefB (ps := ps) (r := r) name _ body args k, tm, ρ, n, d =>
+    -- word parameters go in the callee's frame slots from `FR`, the others in its region at the
+    -- watermark, as for a plain call
     let cs := callConv body args
     let P := args.frame cs
     .seq (.tick (.callR args.depth args.refs args.ownWords))
-      (.seq (rargsPass args cs ρ n)
+      (.seq (rargsPass (args.wp body) args cs ρ n)
       (.seq (.bin .add RX (.slot BP) (.imm (UInt64.ofNat n)))
-      (.seq (.call name (FR + body.slotNeed) (P + r.size + body.memNeed) (lowerM body (callTl r args) (args.locs cs 0) (P + r.size) P) [] [.slot RX] 0)
+      (.seq (.call name (FR + slotsIn (rlocs body args) + body.slotNeed) (P + r.size + body.memNeed)
+          (lowerM body (callTl r args) (rlocs body args) (P + r.size) P) [] (callOps (args.wp body) ps) 0)
         (lowerM k tm.up (.own (n + P) :: ρ) (n + P + r.size) d))))
   | _, _, .guard g, _, ρ, _, d => .seq (.tick (.mem g.depth 0)) (guardCode g ρ d)
   | _, _, .loop (s := s) N cs init c body k, tm, ρ, n, d =>

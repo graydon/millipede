@@ -204,6 +204,67 @@ theorem paramLocs_nw (wp : Nat → Bool) :
   | _ :: ts, o, j, i + 1, _, h => by
     simp only [Flat.paramLocs, List.getD_cons_succ] at h ⊢; exact paramLocs_nw wp ts _ _ i h
 
+@[simp] theorem slotW_length (wp : Nat → Bool) :
+    ∀ (ls : List Loc) (j : Nat), (slotW wp ls j).length = ls.length
+  | [], _ => rfl
+  | _ :: ls, j => by simp [slotW, slotW_length wp ls (j + 1)]
+
+/-- Moving marked parameters of locations without slots to frame slots numbers them as `SlotsOk`
+requires. -/
+theorem SlotsOk.slotW (wp : Nat → Bool) :
+    ∀ (ls : List Loc) (j : Nat), (∀ i, (ls.getD i default).slot? = none) → SlotsOk (slotW wp ls j)
+  | [], _, _ => trivial
+  | l :: ls, j, h => by
+    simp only [Flat.slotW]
+    refine ⟨fun k hk => ?_, SlotsOk.slotW wp ls (j + 1) fun i => by simpa using h (i + 1)⟩
+    split at hk
+    · simp at hk; exact hk.symm
+    · have := h 0; simp only [List.getD_cons_zero] at this; rw [this] at hk; cases hk
+
+/-- A parameter that `slotW` moves to a frame slot has one slot. -/
+theorem slotW_nw (wp : Nat → Bool) :
+    ∀ (ls : List Loc) (j : Nat), (∀ i, (ls.getD i default).slot? = none) →
+      ∀ i {k : Nat}, ((slotW wp ls j).getD i default).slot? = some k →
+      ((slotW wp ls j).getD i default).nw = 1
+  | [], _, _, i, _, hk => by simp [Flat.slotW] at hk
+  | l :: ls, j, h, 0, _, hk => by
+    simp only [Flat.slotW, List.getD_cons_zero] at hk ⊢
+    split at hk
+    · rename_i hj; simp [hj]
+    · have := h 0; simp only [List.getD_cons_zero] at this; rw [this] at hk; cases hk
+  | _ :: ls, j, h, i + 1, _, hk => by
+    simp only [Flat.slotW, List.getD_cons_succ] at hk ⊢
+    exact slotW_nw wp ls (j + 1) (fun i => by simpa using h (i + 1)) i hk
+
+/-- `slotW` leaves a parameter that `wp` does not mark where it was. -/
+theorem slotW_getD (wp : Nat → Bool) : ∀ (ls : List Loc) (j i : Nat), wp (j + i) = false →
+    (slotW wp ls j).getD i default = ls.getD i default
+  | [], _, _, _ => rfl
+  | _ :: _, j, 0, h => by simp only [Nat.add_zero] at h; simp [Flat.slotW, h]
+  | _ :: ls, j, i + 1, h => by
+    simp only [Flat.slotW, List.getD_cons_succ]
+    exact slotW_getD wp ls (j + 1) i (by rw [show j + 1 + i = j + (i + 1) by omega]; exact h)
+
+/-- A parameter that `slotW` puts in a frame slot is one that `wp` marks. -/
+theorem slotW_slot (wp : Nat → Bool) (ls : List Loc) (j i : Nat)
+    (hn : ∀ i, (ls.getD i default).slot? = none)
+    (hs : ((slotW wp ls j).getD i default).isSlot = true) : wp (j + i) = true := by
+  cases e : wp (j + i)
+  · rw [slotW_getD wp ls j i e] at hs
+    obtain ⟨k, hk⟩ := Loc.isSlot_iff.1 hs; rw [hn i] at hk; cases hk
+  · rfl
+
+/-- A reference call's word parameters take as many slots as the call passes words. -/
+theorem slotsIn_rlocs {Γ : List Ty} (wp : Nat → Bool) :
+    ∀ {ps os : List Ty} (as : RArgs Γ ps os) (cs : List Bool) (o j : Nat),
+      slotsIn (slotW wp (as.locs cs o) j) = (paramWords wp ps j).length
+  | _, _, .nil, _, _, _ => rfl
+  | _, _, .own _ as, cs, o, j | _, _, .shr _ as, cs, o, j | _, _, .mut _ as, cs, o, j => by
+    simp only [RArgs.locs, slotW, slotsIn_cons, paramWords, List.length_append,
+      slotsIn_rlocs wp as cs.tail _ (j + 1)]
+    split <;> simp only [Loc.nw_slot, Loc.nw_own, List.length_cons, List.length_nil,
+      ite_false, *] <;> (try unfold refLocC) <;> (try split) <;> simp_all <;> omega
+
 theorem Ty.slotN_le {t : Ty} (h : t.slotTy = true) : t.slotN ≤ SLOT_CAP := by
   have := h; unfold Ty.slotTy at this
   simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq] at this

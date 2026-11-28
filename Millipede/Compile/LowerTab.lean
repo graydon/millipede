@@ -244,15 +244,17 @@ def lowerTA (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → SBT 
     seqM (emitM (.tick (.ref p.depth))) (seqM (emitM (borrowSet p ρ n))
       (seqM (lowerTA T body (an.c 0) (borrowTl u t) (p.bindLoc ρ n :: ρ) (Loc.nw (p.bindLoc ρ n) + sρ) (n + p.slotW + u.size) (n + p.slotW))
         (lowerTA T k (an.c 1) tm.up (.own (n + p.slotW) :: ρ) (Loc.nw (.own (n + p.slotW)) + sρ) (n + p.slotW + u.size) d)))
-  | _, _, .callRefB (r := r) name _ body args k, an, tm, ρ, sρ, n, d =>
+  | _, _, .callRefB (ps := ps) (r := r) name _ body args k, an, tm, ρ, sρ, n, d =>
     let cs := callConv body args
     let P := args.frame cs
     seqM (emitM (.tick (.callR args.depth args.refs args.ownWords)))
-      (seqM (emitM (rargsPass args cs ρ n))
+      (seqM (emitM (rargsPass (args.wp body) args cs ρ n))
       (seqM (emitM (.bin .add RX (.slot BP) (.imm (UInt64.ofNat n))))
-      (seqM (callM T ⟨name, callTl r args, args.locs cs 0, P + r.size, P, FR + body.slotNeed, []⟩
+      (seqM (callM T ⟨name, callTl r args, rlocs body args, P + r.size, P,
+            FR + slotsIn (rlocs body args) + body.slotNeed, []⟩
           (memNeedT T body)
-          (lowerTA T body body.sbt (callTl r args) (args.locs cs 0) (slotsIn (args.locs cs 0)) (P + r.size) P) [.slot RX] 0)
+          (lowerTA T body body.sbt (callTl r args) (rlocs body args) (slotsIn (rlocs body args)) (P + r.size) P)
+          (callOps (args.wp body) ps) 0)
         (lowerTA T k (an.c 0) tm.up (.own (n + P) :: ρ) (Loc.nw (.own (n + P)) + sρ) (n + P + r.size) d))))
   | _, _, .loop (s := s) N cs init c body k, an, tm, ρ, sρ, n, d =>
     let a := n + s.size
