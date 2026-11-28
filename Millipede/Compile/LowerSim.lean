@@ -595,7 +595,7 @@ variable {bp n : Nat}
 
 theorem Compat.symm {t t' : Ty} {l l' : Loc} {s s' : SI} {w w' : Bool}
     (h : Compat bp t l s w t' l' s' w') : Compat bp t' l' s' w' t l s w :=
-  ⟨by rcases h.1 with e | e <;> unfold Disj <;> omega, h.2.2.1, h.2.1, h.2.2.2.2, h.2.2.2.1⟩
+  ⟨h.1.imp (fun e => by unfold Disj at *; omega) Loc.Alias.symm, h.2.2.1, h.2.1, h.2.2.2.2, h.2.2.2.1⟩
 
 theorem CompatAll.get {t : Ty} {l : Loc} {s : SI} {w : Bool} {t' : Ty} :
     ∀ {ts : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool} (m : Mem t' ts),
@@ -880,7 +880,7 @@ theorem Lay.pushAtL (s : Ty) (b : Bool) {Γ : List Ty} {ρ : List Loc} {S : List
       | nil => trivial
       | cons s' S =>
         obtain ⟨ha1, ha2, ha3⟩ := ha
-        refine ⟨⟨by rw [hoff.1, hoff.2.1]; exact ha1, (fun o' w e => by rw [hoff.2.2] at e; cases e),
+        refine ⟨⟨.inl (by rw [hoff.1, hoff.2.1]; exact ha1), (fun o' w e => by rw [hoff.2.2] at e; cases e),
           (fun o' w e => ?_), (fun _ x hx hx' => ?_), (fun _ x hx hx' => ?_)⟩, ih hl.2.2 ha3⟩
         · obtain ⟨e1, e2⟩ := Loc.ptr_size e t
           rw [e1, e2] at ha1

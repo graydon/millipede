@@ -109,6 +109,7 @@ proof burden are in [measurements.md](measurements.md).
 |---|---|---|
 | `lower`: Core → Flat, values in byte memory, references as pointers | proved on everything accepted | `Flat.lowerM_sound` (Millipede/Compile/LowerSound.lean); Tests/Lower.lean |
 | hand-back of `&mut` slices | proved | `Exp.hb_sound`, `Exp.hbx_exact` (Millipede/Compile/HandBack.lean) |
+| a borrow of a whole variable that is owned in memory or a reference shares the variable's location, so nothing is stored when it begins and the body reaches the variable directly | proved (same theorem) | `Flat.Lay.pushOwn`, `Flat.Lay.pushRefAlias` (Millipede/Compile/LowerRef.lean); Tests/Lower.lean (`wholeY`) |
 | small never-borrowed values kept in frame slots | proved (same theorem) | `Ty.slotTy` (Millipede/Compile/Lower.lean); Tests/Differential/SlotFuncs.lean |
 | an assignment to a place in memory of a value in frame slots or a literal stores it at the place's address with no temporary; a field's offset, and that of a field of an array element, is the displacement of the access instead of an addition | proved (same theorem) | `Flat.assignW_direct`, `Flat.placeAddrD_runs` (Millipede/Compile/LowerPlace.lean); Tests/Lower.lean (`directW`) |
 | constructs outside `Exp.memOk` | refused by compile (message from `Exp.memWhy`) | doc/open-claims.md "Still refused by `compile`"; refusal step of scripts/differential.sh |

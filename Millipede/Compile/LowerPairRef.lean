@@ -120,7 +120,7 @@ theorem Lay.pushRef2 {bp n : Nat} (T : Ty) (b : Bool) {Γ : List Ty} {ρ : List 
         have h2 := hl.1.below
         have hrest := hl.2.2
         rw [noW_tail] at hrest
-        refine ⟨⟨Or.inr (show l.off + l.size t ≤ o by omega), (fun o' w e => ?_),
+        refine ⟨⟨.inl (Or.inr (show l.off + l.size t ≤ o by omega)), (fun o' w e => ?_),
           (fun o' w e => pairSI_Out.2 ⟨hri.1 o' w e, hrj.1 o' w e⟩),
           (fun hb x hx hx' => ?_), (fun hb x hx hx' => ?_)⟩, ?_⟩
         · simp only [Loc.ptr, Option.some.injEq, Prod.mk.injEq] at e; obtain ⟨rfl, rfl⟩ := e
@@ -345,12 +345,12 @@ variable {κ : CostModel} {ω : Oracle} {L : Span}
 two elements' addresses, and the body reads them in place. -/
 theorem msound_borrowShr_pairG {Γ : List Ty} {T : Ty} {u v : Ty} (p : Place Γ (.pair T T))
     (body : Exp (Ty.pair T T :: Γ) u) (k : Exp (u :: Γ) v) (hW16 : p.slotW = 16)
-    (hloc : ∀ o, p.refLoc o = .ref2 o) (hVb : body.VSafe 0 .none = true)
+    (hloc : ∀ o, p.refLoc o = .ref2 o) (hno : ∀ ρ, p.alias? ρ = none) (hVb : body.VSafe 0 .none = true)
     (hP : ∀ {W ρ S n bp env h}, Lay bp n Γ ρ S W → MEnvRel h bp env ρ S → p.ok env → p.NH S →
       p.Lawful → (ρ.getD p.root default).isSlot = false → ∃ Ai Aj Hl, PairAt p ρ S W n bp env h Ai Aj Hl)
     (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
     MSoundAt κ ω (.borrowShr p body k) := by
-  refine msound_borrowShr_of p body k hW16 hloc (fun o => .inr (hloc o ▸ rfl))
+  refine msound_borrowShr_of p body k hW16
     (fun {tm L W ρ S n d bp env f h w} H => ?_) ihb ihk
   have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above
   simp only [Exp.memNeed, hW16] at hb hbL
@@ -364,7 +364,8 @@ theorem msound_borrowShr_pairG {Γ : List Ty} {T : Ty} {u v : Ty} (p : Place Γ 
     (hb₁.trans H.bpOk) ha₁ hB₁ (by omega) (by omega)
   have hH₁o : ∀ x, x < bp + n → H₁ (UInt64.ofNat x) = h (UInt64.ofNat x) := fun x hx =>
     hH₁out x (by omega) (by unfold InR; omega)
-  refine ⟨_, H₁, pairSI T Ai Aj, ⟨⟨f₁, hr₁, hb₁, by rw [hP.store n]; exact hst, hb₁⟩, hH₁o,
+  rw [p.bindLoc_none (hno ρ) n, hloc n]
+  refine ⟨_, H₁, pairSI T Ai Aj, ⟨borrowSet_ref (hno ρ) hr₁ hb₁ (by rw [hP.store n]; exact hst) hb₁, hH₁o,
     Lay.pushRef2 T false H.lay.noW (Nat.le_refl _) (Nat.le_refl _) hP.disj hP.bi hP.bj hri hrj
       (fun e => by cases e), rfl,
     ⟨fun _ => hP.varRel hH₁o, ⟨hp1, fun f' A2 e => ?_⟩, H.envRel.above H.lay hH₁o⟩,
@@ -377,14 +378,14 @@ the lender's hole is the place's region. When the borrow ends, the memory repres
 of the pair. -/
 theorem msound_borrowMut_pairG {Γ : List Ty} {T : Ty} {u v : Ty} (p : Place Γ (.pair T T))
     (body : Exp (Ty.pair T T :: Γ) (.pair u (Ty.pair T T))) (k : Exp (u :: Γ) v)
-    (hW16 : p.slotW = 16) (hloc : ∀ o, p.refLoc o = .ref2 o)
+    (hW16 : p.slotW = 16) (hloc : ∀ o, p.refLoc o = .ref2 o) (hno : ∀ ρ, p.alias? ρ = none)
     (hCb : body.Conf (borrowTl u (Ty.pair T T)) = true)
     (hVb : body.VSafe 0 (borrowTl u (Ty.pair T T)) = true)
     (hP : ∀ {W ρ S n bp env h}, Lay bp n Γ ρ S W → MEnvRel h bp env ρ S → p.ok env → p.NH S →
       p.Lawful → (ρ.getD p.root default).isSlot = false → ∃ Ai Aj Hl, PairAt p ρ S W n bp env h Ai Aj Hl)
     (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
     MSoundAt κ ω (.borrowMut p body k) := by
-  refine msound_borrowMut_of p body k hW16 hloc (fun o => .inr (hloc o ▸ rfl)) hCb
+  refine msound_borrowMut_of p body k hW16 hCb
     (fun {tm L W ρ S n d bp env f h w} H => ?_) ihb ihk
   have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above
   simp only [Exp.memNeed, hW16] at hb hbL
@@ -402,7 +403,8 @@ theorem msound_borrowMut_pairG {Γ : List Ty} {T : Ty} {u v : Ty} (p : Place Γ 
   obtain ⟨hlh, hvis⟩ := H.lay.lend p Hl hP.holeIn hP.holeOK H.restr.1 _
     (fun x hx => hx.elim (fun h => hP.hi.In h) (fun h => hP.hj.In h)) hP.elemsIn
     (fun x hx => hx.elim (fun h => hri.not_refSlot h) (fun h => hrj.not_refSlot h))
-  refine ⟨_, H₁, pairSI T Ai Aj, Hl, ⟨⟨f₁, hr₁, hb₁, by rw [hP.store n]; exact hst, hb₁⟩, hH₁o,
+  rw [p.bindLoc_none (hno ρ) n, hloc n]
+  refine ⟨_, H₁, pairSI T Ai Aj, Hl, ⟨borrowSet_ref (hno ρ) hr₁ hb₁ (by rw [hP.store n]; exact hst) hb₁, hH₁o,
     Lay.pushRef2 T true hlh (Nat.le_refl _) (Nat.le_refl _) hP.disj hP.bi hP.bj hri hrj
       (fun _ => hvis), rfl,
     ⟨fun _ => hP.varRel hH₁o, ⟨hp1, fun f' A2 e => ?_⟩,
@@ -427,7 +429,7 @@ theorem msound_borrowShr_pair2 {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty} [Inh
     (k : Exp (u :: Γ) v) (hc : q.contig = true) (hVb : body.VSafe 0 .none = true)
     (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
     MSoundAt κ ω (.borrowShr (.pair2 q i j) body k) :=
-  msound_borrowShr_pairG _ body k rfl (fun _ => rfl) hVb
+  msound_borrowShr_pairG _ body k rfl (fun _ => rfl) (fun _ => rfl) hVb
     (fun hl henv hok hnh hL hns => ⟨_, _, _, pair2_at hl henv q i j hc hL hok hnh hns⟩) ihb ihk
 
 /-- `let x := { let r = &mut (q[i], q[j]); body }; k`. The lender's hole is the whole array, and
@@ -438,7 +440,7 @@ theorem msound_borrowMut_pair2 {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty} [Inh
     (hVb : body.VSafe 0 (borrowTl u (Ty.pair T T)) = true)
     (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
     MSoundAt κ ω (.borrowMut (.pair2 q i j) body k) :=
-  msound_borrowMut_pairG _ body k rfl (fun _ => rfl) hCb hVb
+  msound_borrowMut_pairG _ body k rfl (fun _ => rfl) (fun _ => rfl) hCb hVb
     (fun hl henv hok hnh hL hns => ⟨_, _, _, pair2_at hl henv q i j hc hL hok hnh hns⟩) ihb ihk
 
 end

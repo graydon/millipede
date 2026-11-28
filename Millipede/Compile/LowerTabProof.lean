@@ -224,12 +224,12 @@ theorem lowerTA_sim (T : FnTable) (hT : T.Coh) : ∀ {Γ : List Ty} {t : Ty} (e 
       (memArm_sim _ _ _ _ _ _ fun _ => ih h _ _ _ _ _ _)))
   | borrowShr p body k ihb ihk =>
     intro h an tm ρ sρ n d; simp only [lowerTA, lowerMA]
-    exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _)
-      (seq_sim (ihb h.1 _ _ _ _ _ _) (ihk h.2 _ _ _ _ _ _))))
+    exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _)
+      (seq_sim (ihb h.1 _ _ _ _ _ _) (ihk h.2 _ _ _ _ _ _)))
   | borrowMut p body k ihb ihk =>
     intro h an tm ρ sρ n d; simp only [lowerTA, lowerMA]
-    exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _)
-      (seq_sim (ihb h.1 _ _ _ _ _ _) (ihk h.2 _ _ _ _ _ _))))
+    exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _)
+      (seq_sim (ihb h.1 _ _ _ _ _ _) (ihk h.2 _ _ _ _ _ _)))
   | callRef name req body args k ihb ihk =>
     intro h an tm ρ sρ n d; simp only [lowerTA, lowerMA]
     obtain ⟨hc, hf⟩ := coh_body hT h.1

@@ -493,11 +493,23 @@ def Single (bp n : Nat) (t : Ty) (l : Loc) (s : SI) (w : Bool) : Prop :=
   (w = true → s.hole = none) ∧
   (∀ H, s.hole = some H → (∀ x, InR H.a H.len x → s.In t x) ∧ HoleOK s t H)
 
-/-- The facts about two distinct variables: their slots are disjoint, a pointer slot is away from
-the other value, and a writable variable's storage overlaps the other's only in the other's hole. -/
+/-- Two variables share one location: both are owned at the same offset, or both are references
+whose address is in the same pointer slot. A borrow of a whole owned variable is bound at the
+lender's location, so the binder and the lender share it. -/
+def Loc.Alias : Loc → Loc → Prop
+  | .own o, .own o' => o = o'
+  | .ref o, .ref o' => o = o'
+  | _, _ => False
+
+theorem Loc.Alias.symm {l l' : Loc} (h : l.Alias l') : l'.Alias l := by
+  cases l <;> cases l' <;> simp_all [Loc.Alias]
+
+/-- The facts about two distinct variables: their slots are disjoint or they share one location, a
+pointer slot is away from the other value, and a writable variable's storage overlaps the other's
+only in the other's hole. -/
 def Compat (bp : Nat) (t : Ty) (l : Loc) (s : SI) (w : Bool) (t' : Ty) (l' : Loc) (s' : SI)
     (w' : Bool) : Prop :=
-  Disj l.off (l.size t) l'.off (l'.size t') ∧
+  (Disj l.off (l.size t) l'.off (l'.size t') ∨ l.Alias l') ∧
   (∀ o w, l.ptr = some (o, w) → s'.Out t' (bp + o) w) ∧
   (∀ o w, l'.ptr = some (o, w) → s.Out t (bp + o) w) ∧
   (w = true → ∀ x, s.In t x → s'.In t' x → s'.inHole x) ∧

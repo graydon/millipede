@@ -317,6 +317,32 @@ def shrX : Exp [PT] .u64 :=
 example : shrX.wf = true := by decide
 #guard memRun κ2 ω0 shrX (.cons ⟨20, 22⟩ .nil) 2000 = memCore κ2 ω0 shrX (.cons ⟨20, 22⟩ .nil)
 
+/-- The body of a borrow `r` of a whole `Pt`, `r.y := r.x + 5`, which hands `r` back. -/
+def wholeBody : Exp [PT, PT] (.pair .unit PT) :=
+  .let_ (.read (.field (.var .here) Pt.lx))
+    (.let_ (bin .add v0 (.lit 5))
+      (.assign (.field (.var (.there (.there .here))) Pt.ly) v0
+        (.mk (pairC .unit PT) (.cons (.lit ()) (.cons v2 .nil)))))
+
+/-- `{ let r = &mut p; r.y := r.x + 5 }; p.y`. The borrow of the whole owned variable `p` is
+bound at `p`'s own location, so no address is stored when it begins. -/
+def wholeY : Exp [PT] .u64 :=
+  .borrowMut (.var .here) wholeBody (.read (.field (.var (.there .here)) Pt.ly))
+example : wholeY.wf = true := by decide
+example : wholeY.memOk = true := by decide
+#guard memRun κ2 ω0 wholeY (.cons ⟨1, 2⟩ .nil) 3000 = memCore κ2 ω0 wholeY (.cons ⟨1, 2⟩ .nil)
+#guard (memRun κ2 ω0 wholeY (.cons ⟨1, 2⟩ .nil) 3000).1 = Data.encodeBytes (6 : UInt64)
+#guard match lowerM wholeY .none [.own 0] 24 16 with
+  | .seq (.tick _) (.seq .skip _) => true
+  | _ => false
+/- The seeded bug of a binder at the lender's location plus 8 writes past `p`, and the comparison
+with the source fails. -/
+#guard (let s := nextN κ2 0 ω0 3000 ⟨.seq (lowerM wholeBody (borrowTl .unit PT) [.own 8, .own 0] 32 32)
+      (lowerM (.read (.field (.var (.there .here)) Pt.ly) : Exp [.unit, PT] .u64) .none
+        [.own 32, .own 0] 32 16), [], Frame.zero,
+      fun a => (envBytes (Env.cons (t := PT) ⟨1, 2⟩ .nil)).getD a.toNat 0, World.init, 0⟩
+    rd s.mem 16 8) ≠ (memCore κ2 ω0 wholeY (.cons ⟨1, 2⟩ .nil)).1
+
 /-- Writes two elements together, `a[0], a[2] := (7, 9); a`. -/
 def pair2Write : Exp [.arr .u64 3] (.arr .u64 3) :=
   .let_ (.mk (pairC .u64 .u64) (.cons (.lit 7) (.cons (.lit 9) .nil)))

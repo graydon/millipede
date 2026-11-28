@@ -237,15 +237,13 @@ def lowerTA (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp Γ t → SBT →
       (seqM (emitM (placeAddr p ρ)) (seqM (emitM (elemAddr i ρ t.size))
         (memArmM (an.b 0) t (FR + sρ) RA 0 n fun l => lowerTA T k (an.c 0) tm.up (l :: ρ) (Loc.nw (l) + sρ) (n + t.size) d)))
   | _, _, .borrowShr (u := u) p body k, an, tm, ρ, sρ, n, d =>
-    seqM (emitM (.tick (.ref p.depth))) (seqM (emitM (placeAddr p ρ))
-      (seqM (emitM (refStore p ρ n))
-      (seqM (lowerTA T body (an.c 0) .none (p.refLoc n :: ρ) (Loc.nw (p.refLoc n) + sρ) (n + p.slotW + u.size) (n + p.slotW))
-        (lowerTA T k (an.c 1) tm.up (.own (n + p.slotW) :: ρ) (Loc.nw (.own (n + p.slotW)) + sρ) (n + p.slotW + u.size) d))))
+    seqM (emitM (.tick (.ref p.depth))) (seqM (emitM (borrowSet p ρ n))
+      (seqM (lowerTA T body (an.c 0) .none (p.bindLoc ρ n :: ρ) (Loc.nw (p.bindLoc ρ n) + sρ) (n + p.slotW + u.size) (n + p.slotW))
+        (lowerTA T k (an.c 1) tm.up (.own (n + p.slotW) :: ρ) (Loc.nw (.own (n + p.slotW)) + sρ) (n + p.slotW + u.size) d)))
   | _, _, .borrowMut (t := t) (u := u) p body k, an, tm, ρ, sρ, n, d =>
-    seqM (emitM (.tick (.ref p.depth))) (seqM (emitM (placeAddr p ρ))
-      (seqM (emitM (refStore p ρ n))
-      (seqM (lowerTA T body (an.c 0) (borrowTl u t) (p.refLoc n :: ρ) (Loc.nw (p.refLoc n) + sρ) (n + p.slotW + u.size) (n + p.slotW))
-        (lowerTA T k (an.c 1) tm.up (.own (n + p.slotW) :: ρ) (Loc.nw (.own (n + p.slotW)) + sρ) (n + p.slotW + u.size) d))))
+    seqM (emitM (.tick (.ref p.depth))) (seqM (emitM (borrowSet p ρ n))
+      (seqM (lowerTA T body (an.c 0) (borrowTl u t) (p.bindLoc ρ n :: ρ) (Loc.nw (p.bindLoc ρ n) + sρ) (n + p.slotW + u.size) (n + p.slotW))
+        (lowerTA T k (an.c 1) tm.up (.own (n + p.slotW) :: ρ) (Loc.nw (.own (n + p.slotW)) + sρ) (n + p.slotW + u.size) d)))
   | _, _, .callRef (r := r) name _ body args k, an, tm, ρ, sρ, n, d =>
     let cs := callConv body args
     let P := args.frame cs

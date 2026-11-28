@@ -157,6 +157,23 @@ theorem _root_.Millipede.Place.slotField_some {Γ : List Ty} {t : Ty} {p : Place
     (p.refLoc o).slot? = none := by
   cases p <;> rfl
 
+theorem _root_.Millipede.Place.bindLoc_cases {Γ : List Ty} {t : Ty} (p : Place Γ t)
+    (ρ : List Loc) (o : Nat) :
+    (∃ o', p.bindLoc ρ o = .own o') ∨ (∃ o', p.bindLoc ρ o = .ref o') ∨ p.bindLoc ρ o = .ref2 o := by
+  cases p with
+  | var m =>
+    unfold Place.bindLoc Place.alias?
+    cases hl : ρ.getD m.idx default <;> simp only [hl] <;> simp [Place.refLoc]
+  | _ => simp [Place.bindLoc, Place.alias?, Place.refLoc]
+
+@[simp] theorem _root_.Millipede.Place.bindLoc_slot? {Γ : List Ty} {t : Ty} (p : Place Γ t)
+    (ρ : List Loc) (o : Nat) : (p.bindLoc ρ o).slot? = none := by
+  rcases p.bindLoc_cases ρ o with ⟨_, e⟩ | ⟨_, e⟩ | e <;> rw [e] <;> rfl
+
+@[simp] theorem _root_.Millipede.Place.bindLoc_nw {Γ : List Ty} {t : Ty} (p : Place Γ t)
+    (ρ : List Loc) (o : Nat) : (p.bindLoc ρ o).nw = 0 := by
+  rcases p.bindLoc_cases ρ o with ⟨_, e⟩ | ⟨_, e⟩ | e <;> rw [e] <;> rfl
+
 /-- A callee's parameters are in memory, so none is slot-resident. -/
 theorem _root_.Millipede.RArgs.locs_slot? {Γ : List Ty} :
     ∀ {ps os : List Ty} (as : RArgs Γ ps os) (cs : List Bool) (o i : Nat),

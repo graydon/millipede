@@ -51,11 +51,11 @@ def oneWord {Γ : List Ty} : Exp Γ .u64 := .let_ w7 (.atom (.var .here))
 /-- The most that a stack bound may exceed the deepest stack of a run, as a factor. -/
 def stackFactor : Nat := 3
 
-/-- The deepest stack of a run of `p` compiled for `t` with options `o`, under the oracle `ω0`. -/
-def depthWith (o : Compile.Options) (t : Target) (p : Program) : Option Nat := do
+/-- The deepest stack of a run of `p` compiled for `t` with options `o`, under the oracle `ω`. -/
+def depthWith (o : Compile.Options) (t : Target) (p : Program) (ω : Oracle := ω0) : Option Nat := do
   let b ← (compileWith o p t).toOption
   let s₀ ← t.fmt.load b.data.toList
-  let (_, d, _) ← runTrack t ω0 (t.isa.sp s₀.regs) 20000 (s₀, 0) 0 []
+  let (_, d, _) ← runTrack t ω (t.isa.sp s₀.regs) 20000 (s₀, 0) 0 []
   pure d
 
 /-- The options under which the frames hold the slots that the source bound charges. -/
@@ -63,27 +63,30 @@ def slotsOnly : Compile.Options := { regalloc := false, opt := Opt.Config.none }
 
 /-- Whether the source bound `bound` of `p` is within `stackFactor` times the deepest stack of a
 run compiled with `slotsOnly` on `t`. -/
-def sourceOk (t : Target) (p : Program) (bound : Nat) : Bool :=
-  match depthWith slotsOnly t p with
+def sourceOk (t : Target) (p : Program) (bound : Nat) (ω : Oracle := ω0) : Bool :=
+  match depthWith slotsOnly t p ω with
   | some d => 0 < d && bound ≤ stackFactor * d
   | none => false
 
 /-- Whether the stack size of the image that `compile` writes for `p` on `t` is within
 `stackFactor` times the deepest stack of its run. -/
-def imageOk (t : Target) (p : Program) : Bool :=
-  match (compile p t).toOption.bind (imageStack t), depthWith {} t p with
+def imageOk (t : Target) (p : Program) (ω : Oracle := ω0) : Bool :=
+  match (compile p t).toOption.bind (imageStack t), depthWith {} t p ω with
   | some n, some d => 0 < d && n ≤ stackFactor * d
   | _, _ => false
 
-/-- The programs checked: those of Tests/Top.lean, `revchunks`, which calls a helper loop through
-a slice of a buffer in its root, and `pooltally`, which calls the pool's functions. -/
-def programs : List Program :=
-  Tests.Top.programs.map (·.2) ++ [Examples.revProg, Examples.PoolTally.prog]
+/-- The programs checked, each with an oracle under which its run reaches its deepest call: those
+of Tests/Top.lean and `pooltally`, which calls the pool's functions, under `ω0`, and `revchunks`,
+which calls a helper loop through a slice of a buffer in its root only after a read delivers
+bytes, under `Tests.Top.ωabc`. -/
+def programs : List (Program × Oracle) :=
+  (Tests.Top.programs.map (·.2) ++ [Examples.PoolTally.prog]).map (·, ω0) ++
+    [(Examples.revProg, Tests.Top.ωabc)]
 
-#guard programs.all fun p => sourceOk x64Linux p (p.stackBytes x64Linux.φ)
-#guard programs.all fun p => sourceOk arm64Linux p (p.stackBytes arm64Linux.φ)
-#guard programs.all fun p => imageOk x64Linux p
-#guard programs.all fun p => imageOk arm64Linux p
+#guard programs.all fun (p, ω) => sourceOk x64Linux p (p.stackBytes x64Linux.φ) ω
+#guard programs.all fun (p, ω) => sourceOk arm64Linux p (p.stackBytes arm64Linux.φ) ω
+#guard programs.all fun (p, ω) => imageOk x64Linux p ω
+#guard programs.all fun (p, ω) => imageOk arm64Linux p ω
 
 /-- A seeded loosening of `Program.stackBytes`, which also charges the root's words twice to the
 main frame. -/

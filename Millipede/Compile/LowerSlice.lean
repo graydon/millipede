@@ -159,12 +159,13 @@ the first element, and its storage is the viewed run of elements. -/
 theorem msound_borrowShr_slice {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty}
     (p : Place Γ (.view T N)) (len : Atom Γ .u64) (body : Exp (Ty.view T N :: Γ) u)
     (k : Exp (u :: Γ) v) (hW8 : p.slotW = 8) (hloc : ∀ o, p.refLoc o = .ref o)
+    (hno : ∀ ρ, p.alias? ρ = none)
     (hVb : body.VSafe 0 .none = true)
     (hP : ∀ {W ρ S n bp env h}, Lay bp n Γ ρ S W → MEnvRel h bp env ρ S → p.ok env → p.NH S →
       p.Lawful → (ρ.getD p.root default).isSlot = false → ∃ A Hl, SliceAt p len ρ S W n bp env h A Hl)
     (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
     MSoundAt κ ω (.borrowShr p body k) := by
-  refine msound_borrowShr_of p body k hW8 hloc (fun o => .inl (hloc o ▸ rfl))
+  refine msound_borrowShr_of p body k hW8
     (fun {tm L W ρ S n d bp env f h w} H => ?_) ihb ihk
   have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above
   simp only [Exp.memNeed, hW8] at hb hbL
@@ -175,7 +176,8 @@ theorem msound_borrowShr_slice {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty}
     H hP (by omega) (by omega)
   have hle := hP.hle; have hbd := hP.bound; have hhold := hP.holds; have hvok := hP.vok
   generalize (len.denote env).toNat = len' at hle hbd hhold hvok
-  refine ⟨f₂, H₂, ⟨A, none, some (len' * T.size), none⟩, ⟨⟨f₁, hr₁, hb₁, hst, hb₂⟩, hH₂o,
+  rw [p.bindLoc_none (hno ρ) n, hloc n]
+  refine ⟨f₂, H₂, ⟨A, none, some (len' * T.size), none⟩, ⟨borrowSet_ref (hno ρ) hr₁ hb₁ hst hb₂, hH₂o,
     Lay.pushRefE (Ty.view T N) false (some (len' * T.size)) H.lay.noW (Nat.le_refl _) (by omega)
       (by rw [sz_view hle]; exact hbd)
       (by rw [sz_view hle]; exact H.lay.refsAway p.rootMem (by simpa only [Place.rootMem_idx] using hhold))
@@ -192,14 +194,14 @@ by the hand-back condition, so the memory represents the write-back. -/
 theorem msound_borrowMut_slice {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty}
     (p : Place Γ (.view T N)) (len : Atom Γ .u64)
     (body : Exp (Ty.view T N :: Γ) (.pair u (Ty.view T N))) (k : Exp (u :: Γ) v)
-    (hW8 : p.slotW = 8) (hloc : ∀ o, p.refLoc o = .ref o)
+    (hW8 : p.slotW = 8) (hloc : ∀ o, p.refLoc o = .ref o) (hno : ∀ ρ, p.alias? ρ = none)
     (hCb : body.Conf (borrowTl u (Ty.view T N)) = true)
     (hVb : body.VSafe 0 (borrowTl u (Ty.view T N)) = true) (hHB : body.HB 0 = true)
     (hP : ∀ {W ρ S n bp env h}, Lay bp n Γ ρ S W → MEnvRel h bp env ρ S → p.ok env → p.NH S →
       p.Lawful → (ρ.getD p.root default).isSlot = false → ∃ A Hl, SliceAt p len ρ S W n bp env h A Hl)
     (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
     MSoundAt κ ω (.borrowMut p body k) := by
-  refine msound_borrowMut_of p body k hW8 hloc (fun o => .inl (hloc o ▸ rfl)) hCb
+  refine msound_borrowMut_of p body k hW8 hCb
     (fun {tm L W ρ S n d bp env f h w} H => ?_) ihb ihk
   have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above
   simp only [Exp.memNeed, hW8] at hb hbL
@@ -218,7 +220,8 @@ theorem msound_borrowMut_slice {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty}
     H.lay.refsAway p.rootMem (by simpa only [Place.rootMem_idx] using hhold)
   obtain ⟨hlh, hvis⟩ := H.lay.lend p Hl hP.holeIn hP.holeOK H.restr.1 _ (fun x hx => hhold.In hx)
     hel (fun x hx => hrA.not_refSlot hx)
-  refine ⟨f₂, H₂, ⟨A, none, some (len' * T.size), none⟩, Hl, ⟨⟨f₁, hr₁, hb₁, hst, hb₂⟩, hH₂o,
+  rw [p.bindLoc_none (hno ρ) n, hloc n]
+  refine ⟨f₂, H₂, ⟨A, none, some (len' * T.size), none⟩, Hl, ⟨borrowSet_ref (hno ρ) hr₁ hb₁ hst hb₂, hH₂o,
     Lay.pushRefE (Ty.view T N) true (some (len' * T.size)) hlh (Nat.le_refl _) (by omega)
       (by rw [sz_view hle]; exact hbd) (by rw [sz_view hle]; exact hrA)
       (fun _ => by rw [sz_view hle]; exact hvis), rfl,
@@ -242,7 +245,7 @@ theorem msound_borrowShr_range {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty}
     (k : Exp (u :: Γ) v) (hc : q.contig = true) (hVb : body.VSafe 0 .none = true)
     (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
     MSoundAt κ ω (.borrowShr (.range q lo len) body k) :=
-  msound_borrowShr_slice _ len body k rfl (fun _ => rfl) hVb
+  msound_borrowShr_slice _ len body k rfl (fun _ => rfl) (fun _ => rfl) hVb
     (fun hl henv hok hnh hL hns => ⟨_, _, range_at hl henv q lo len hc hL hok hnh hns⟩) ihb ihk
 
 /-- `let x := { let r = &mut q[lo..lo+len]; body }; k`. The hole of the lender covers exactly the
@@ -253,7 +256,7 @@ theorem msound_borrowMut_range {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty}
     (hVb : body.VSafe 0 (borrowTl u (Ty.view T N)) = true) (hHB : body.HB 0 = true)
     (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
     MSoundAt κ ω (.borrowMut (.range q lo len) body k) :=
-  msound_borrowMut_slice _ len body k rfl (fun _ => rfl) hCb hVb hHB
+  msound_borrowMut_slice _ len body k rfl (fun _ => rfl) (fun _ => rfl) hCb hVb hHB
     (fun hl henv hok hnh hL hns => ⟨_, _, range_at hl henv q lo len hc hL hok hnh hns⟩) ihb ihk
 
 /-- `let x := { let r = &s[lo..lo+len]; body }; k` for a view variable `s`. The binder holds `s`'s
@@ -263,7 +266,7 @@ theorem msound_borrowShr_rangeS {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty}
     (k : Exp (u :: Γ) v) (hVb : body.VSafe 0 .none = true)
     (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
     MSoundAt κ ω (.borrowShr (.rangeS m lo len) body k) :=
-  msound_borrowShr_slice _ len body k rfl (fun _ => rfl) hVb
+  msound_borrowShr_slice _ len body k rfl (fun _ => rfl) (fun _ => rfl) hVb
     (fun hl henv hok hnh _ _ => ⟨_, _, rangeS_at hl henv m lo len hok hnh⟩) ihb ihk
 
 /-- `let x := { let r = &mut s[lo..lo+len]; body }; k` for a view variable `s`. The body writes the
@@ -275,7 +278,7 @@ theorem msound_borrowMut_rangeS {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty}
     (hVb : body.VSafe 0 (borrowTl u (Ty.view T N)) = true) (hHB : body.HB 0 = true)
     (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
     MSoundAt κ ω (.borrowMut (.rangeS m lo len) body k) :=
-  msound_borrowMut_slice _ len body k rfl (fun _ => rfl) hCb hVb hHB
+  msound_borrowMut_slice _ len body k rfl (fun _ => rfl) (fun _ => rfl) hCb hVb hHB
     (fun hl henv hok hnh _ _ => ⟨_, _, rangeS_at hl henv m lo len hok hnh⟩) ihb ihk
 
 end

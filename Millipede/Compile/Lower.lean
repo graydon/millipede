@@ -568,6 +568,34 @@ def _root_.Millipede.Place.refLoc {Γ : List Ty} {t : Ty} (p : Place Γ t) (o : 
   | .pair2S (dflt := _) _ _ _ => .ref2 o
   | _ => .ref o
 
+/-- The location of the variable that the place is, when it is a whole variable that is owned in
+memory or a reference. A borrow of such a place is bound at that location. -/
+def _root_.Millipede.Place.alias? {Γ : List Ty} {t : Ty} (p : Place Γ t) (ρ : List Loc) :
+    Option Loc :=
+  match p with
+  | .var m => match ρ.getD m.idx default with
+    | .own o => some (.own o)
+    | .ref o => some (.ref o)
+    | _ => none
+  | _ => none
+
+/-- The location of the binder of a borrow of a place whose slot would be at `o`. A borrow of a
+whole variable that is owned or a reference shares the variable's location, so the binder's
+accesses are the lender's and nothing is stored when the borrow begins. Any other borrow is a
+reference whose slot is at `o`. -/
+def _root_.Millipede.Place.bindLoc {Γ : List Ty} {t : Ty} (p : Place Γ t) (ρ : List Loc) (o : Nat) :
+    Loc :=
+  match p.alias? ρ with
+  | some l => l
+  | none => p.refLoc o
+
+/-- The code that begins a borrow: nothing when the binder shares the lender's location, and
+otherwise the place's address stored in the binder's slot at `n`. -/
+def borrowSet {Γ : List Ty} {t : Ty} (p : Place Γ t) (ρ : List Loc) (n : Nat) : Stmt :=
+  match p.alias? ρ with
+  | some _ => .skip
+  | none => .seq (placeAddr p ρ) (refStore p ρ n)
+
 /-- The place is the pair of elements `p[i], p[j]`. -/
 def _root_.Millipede.Place.isPair2 {Γ : List Ty} : {t : Ty} → Place Γ t → Bool
   | _, .pair2 (dflt := _) _ _ _ => true
@@ -1942,15 +1970,13 @@ def lowerM : {Γ : List Ty} → {t : Ty} → Exp Γ t → Tl → List Loc → Na
       (.seq (placeAddr p ρ) (.seq (elemAddr i ρ t.size)
         (memArm k.slotBind t (FR + slotsIn ρ) RA 0 n fun l => lowerM k tm.up (l :: ρ) (n + t.size) d)))
   | _, _, .borrowShr (u := u) p body k, tm, ρ, n, d =>
-    .seq (.tick (.ref p.depth)) (.seq (placeAddr p ρ)
-      (.seq (refStore p ρ n)
-      (.seq (lowerM body .none (p.refLoc n :: ρ) (n + p.slotW + u.size) (n + p.slotW))
-        (lowerM k tm.up (.own (n + p.slotW) :: ρ) (n + p.slotW + u.size) d))))
+    .seq (.tick (.ref p.depth)) (.seq (borrowSet p ρ n)
+      (.seq (lowerM body .none (p.bindLoc ρ n :: ρ) (n + p.slotW + u.size) (n + p.slotW))
+        (lowerM k tm.up (.own (n + p.slotW) :: ρ) (n + p.slotW + u.size) d)))
   | _, _, .borrowMut (t := t) (u := u) p body k, tm, ρ, n, d =>
-    .seq (.tick (.ref p.depth)) (.seq (placeAddr p ρ)
-      (.seq (refStore p ρ n)
-      (.seq (lowerM body (borrowTl u t) (p.refLoc n :: ρ) (n + p.slotW + u.size) (n + p.slotW))
-        (lowerM k tm.up (.own (n + p.slotW) :: ρ) (n + p.slotW + u.size) d))))
+    .seq (.tick (.ref p.depth)) (.seq (borrowSet p ρ n)
+      (.seq (lowerM body (borrowTl u t) (p.bindLoc ρ n :: ρ) (n + p.slotW + u.size) (n + p.slotW))
+        (lowerM k tm.up (.own (n + p.slotW) :: ρ) (n + p.slotW + u.size) d)))
   | _, _, .callRef (r := r) name _ body args k, tm, ρ, n, d =>
     let cs := callConv body args
     let P := args.frame cs

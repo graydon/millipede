@@ -386,7 +386,7 @@ theorem msound_borrowShr_pair2S {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty} [In
     (k : Exp (u :: Γ) v) (hVb : body.VSafe 0 .none = true)
     (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
     MSoundAt κ ω (.borrowShr (.pair2S m i j) body k) :=
-  msound_borrowShr_pairG _ body k rfl (fun _ => rfl) hVb
+  msound_borrowShr_pairG _ body k rfl (fun _ => rfl) (fun _ => rfl) hVb
     (fun hl henv hok hnh _ _ => ⟨_, _, _, pair2S_at hl henv m i j hok hnh⟩) ihb ihk
 
 /-- `let x := { let r = &mut (s[i], s[j]); body }; k` for a view variable `s`. The two cells are
@@ -398,7 +398,7 @@ theorem msound_borrowMut_pair2S {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty} [In
     (hVb : body.VSafe 0 (borrowTl u (Ty.pair T T)) = true)
     (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
     MSoundAt κ ω (.borrowMut (.pair2S m i j) body k) :=
-  msound_borrowMut_pairG _ body k rfl (fun _ => rfl) hCb hVb
+  msound_borrowMut_pairG _ body k rfl (fun _ => rfl) (fun _ => rfl) hCb hVb
     (fun hl henv hok hnh _ _ => ⟨_, _, _, pair2S_at hl henv m i j hok hnh⟩) ihb ihk
 
 end

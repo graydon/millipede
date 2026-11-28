@@ -83,14 +83,6 @@ theorem _root_.Millipede.Place.set_eqExcept {Γ : List Ty} {t : Ty} (p : Place �
 
 /-! ## Two argument places -/
 
-/-- The type of a variable is determined by its position. -/
-theorem _root_.Millipede.Mem.ty_eq : ∀ {t t' : Ty} {Γ : List Ty} (m : Mem t Γ) (m' : Mem t' Γ),
-    m.idx = m'.idx → t = t'
-  | _, _, _ :: _, .here, .here, _ => rfl
-  | _, _, _ :: _, .there m, .there m', h => Mem.ty_eq m m' (by simpa [Mem.idx] using h)
-  | _, _, _ :: _, .here, .there _, h => by simp [Mem.idx] at h
-  | _, _, _ :: _, .there _, .here, h => by simp [Mem.idx] at h
-
 theorem _root_.Millipede.Place.rootTy_eq {Γ : List Ty} {t t' : Ty} (p : Place Γ t) (q : Place Γ t')
     (h : p.root = q.root) : p.rootTy = q.rootTy :=
   Mem.ty_eq p.rootMem q.rootMem (by simpa using h)
@@ -1056,7 +1048,7 @@ theorem compat_own_head {h : Heap} (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h b
         (as.semS (bp + n) S env cs o) as.modeW
   | _, _, .nil, _, _, _, _, _, _ => trivial
   | _, _, .own (t := t') _ as, cs, o, ho, hg, hx, hcv =>
-    ⟨⟨Or.inl (by simp only [Loc.off, Loc.size]; omega), (fun _ _ e => by cases e),
+    ⟨⟨Or.inl <| Or.inl (by simp only [Loc.off, Loc.size]; omega), (fun _ _ e => by cases e),
       (fun _ _ e => by cases e),
       (fun _ x hx hx' => by simp only [SI.In_mk, InR, SI.sz_mk_none] at hx hx'; omega),
       (fun _ x hx hx' => by simp only [SI.In_mk, InR, SI.sz_mk_none] at hx hx'; omega)⟩,
@@ -1064,7 +1056,7 @@ theorem compat_own_head {h : Heap} (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h b
   | _, _, .shr (t := t') p as, cs, o, ho, hg, hx, hcv
   | _, _, .mut (t := t') p as, cs, o, ho, hg, hx, hcv => by
     have hsw := refW_ge (cs.headD false)
-    exact ⟨⟨Or.inl (by rw [refLocC_off]; simp only [Loc.off, Loc.size]; omega),
+    exact ⟨⟨Or.inl <| Or.inl (by rw [refLocC_off]; simp only [Loc.off, Loc.size]; omega),
       (fun _ _ e => by cases e),
       (fun o' w' e => by
         obtain ⟨rfl, hw'⟩ := refLocC_ptr e
@@ -1088,7 +1080,7 @@ theorem compat_ref_head {h : Heap} (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h b
         (as.semS (bp + n) S env cs o) as.modeW
   | _, _, .nil, _, _, _, _, _, _, _, _ => trivial
   | _, _, .own (t := t') _ as, cs, o, ho, hg, hxo, hcv, hav, hmw => by
-    exact ⟨⟨Or.inl (by rw [refLocC_off, refLocC_size]; simp only [Loc.off]; omega),
+    exact ⟨⟨Or.inl <| Or.inl (by rw [refLocC_off, refLocC_size]; simp only [Loc.off]; omega),
       (fun o' w' e => by
         obtain ⟨rfl, hw'⟩ := refLocC_ptr e
         rw [SI.Out_mk, SI.sz_mk_none]; unfold Disj; left; omega),
@@ -1105,7 +1097,7 @@ theorem compat_ref_head {h : Heap} (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h b
     have h1 := argSIc_below hl henv ph hgh hnph hch
     have h2 := argSIc_below hl henv q hg.1 hxo.1 hcv.1
     have hsw := refW_ge (cs.headD false)
-    refine ⟨⟨Or.inl (by rw [refLocC_off, refLocC_off, refLocC_size]; omega),
+    refine ⟨⟨Or.inl <| Or.inl (by rw [refLocC_off, refLocC_off, refLocC_size]; omega),
       (fun o' w' e => by
         obtain ⟨rfl, -⟩ := refLocC_ptr e; exact h2.out (by omega)),
       (fun o' w' e => by
@@ -1125,7 +1117,7 @@ theorem compat_ref_head {h : Heap} (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h b
     have hsame : ph.root = q.root → Sel.overlap ph.path q.path = false := fun hr => by
       have := hav.1.2 hr.symm
       simpa [Loan.blocks] using this
-    refine ⟨⟨Or.inl (by rw [refLocC_off, refLocC_off, refLocC_size]; omega),
+    refine ⟨⟨Or.inl <| Or.inl (by rw [refLocC_off, refLocC_off, refLocC_size]; omega),
       (fun o' w' e => by
         obtain ⟨rfl, -⟩ := refLocC_ptr e; exact h2.out (by omega)),
       (fun o' w' e => by

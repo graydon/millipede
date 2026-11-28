@@ -143,6 +143,10 @@ variable (φ : FrameModel)
     Stmt.callBytes φ (refStore p ρ n) = 0 := by
   cases p <;> simp [refStore, pairStore, Stmt.callBytes]
 
+@[simp] theorem borrowSet_cb {Γ : List Ty} {t : Ty} (p : Place Γ t) (ρ : List Loc) (n : Nat) :
+    Stmt.callBytes φ (borrowSet p ρ n) = 0 := by
+  unfold borrowSet; split <;> simp [Stmt.callBytes]
+
 @[simp] theorem placeRead_cb {Γ : List Ty} {t : Ty} (p : Place Γ t) (ρ : List Loc) (d : Nat) :
     Stmt.callBytes φ (placeRead p ρ d) = 0 := by
   cases p <;> simp [placeRead, Stmt.callBytes]
@@ -677,6 +681,12 @@ theorem refStore_within {Γ : List Ty} {t : Ty} (p : Place Γ t) {ρ : List Loc}
     (n : Nat) : withinB (refStore p ρ n) m = true := by
   have hr := regs_lt hm
   cases p <;> simp [refStore, pairStore, withinB, opsBelowB, hr]
+
+theorem borrowSet_within {Γ : List Ty} {t : Ty} (p : Place Γ t) {ρ : List Loc} (hρ : SlotsBelow ρ m)
+    (n : Nat) : withinB (borrowSet p ρ n) m = true := by
+  unfold borrowSet; split
+  · rfl
+  · simp [withinB, placeAddr_within hm _ hρ, refStore_within hm _ hρ]
 
 theorem placeRead_within {Γ : List Ty} {t : Ty} (p : Place Γ t) {ρ : List Loc}
     (hρ : SlotsBelow ρ m) (d : Nat) : withinB (placeRead p ρ d) m = true := by
@@ -1356,14 +1366,13 @@ theorem within_borrow {t u v : Ty} (p : Place Γ t) {body : Exp (t :: Γ) u'} {k
     {tmb : Tl} (ihb : WithinAll body) (ihk : WithinAll k) (hb : tmb.wk u' = 0)
     (hm : FR + slotsIn ρ + max body.slotNeed k.slotNeed ≤ m) (hρ : SlotsBelow ρ m) (tm : Tl)
     (hw : tm.wk v ≤ m) (n d : Nat) :
-    withinB (.seq (.tick (.ref p.depth)) (.seq (placeAddr p ρ)
-      (.seq (refStore p ρ n)
-      (.seq (lowerM body tmb (p.refLoc n :: ρ) (n + p.slotW + u.size) (n + p.slotW))
-        (lowerM k tm.up (.own (n + p.slotW) :: ρ) (n + p.slotW + u.size) d))))) m = true := by
+    withinB (.seq (.tick (.ref p.depth)) (.seq (borrowSet p ρ n)
+      (.seq (lowerM body tmb (p.bindLoc ρ n :: ρ) (n + p.slotW + u.size) (n + p.slotW))
+        (lowerM k tm.up (.own (n + p.slotW) :: ρ) (n + p.slotW + u.size) d)))) m = true := by
   have := Nat.le_max_left body.slotNeed k.slotNeed; have := Nat.le_max_right body.slotNeed k.slotNeed
   have hm' : FR ≤ m := by omega
-  simp [withinB, placeAddr_within hm' _ hρ, refStore_within hm' _ hρ,
-    within_push ihb (by omega) hρ _ (Place.refLoc_slot? _ _) tmb _ _ (by omega)]
+  simp [withinB, borrowSet_within hm' _ hρ,
+    within_push ihb (by omega) hρ _ (Place.bindLoc_slot? _ _ _) tmb _ _ (by omega)]
   exact within_push ihk (by omega) hρ (.own _) rfl _ _ _ (by simpa using hw)
 
 /-- The parts of a loop's frame bound. -/

@@ -858,15 +858,13 @@ def lowerMA : {Γ : List Ty} → {t : Ty} → Exp Γ t → SBT → Tl → List L
       (.seq (placeAddr p ρ) (.seq (elemAddr i ρ t.size)
         (memArm (an.b 0) t (FR + sρ) RA 0 n fun l => lowerMA k (an.c 0) tm.up (l :: ρ) (Loc.nw (l) + sρ) (n + t.size) d)))
   | _, _, .borrowShr (u := u) p body k, an, tm, ρ, sρ, n, d =>
-    .seq (.tick (.ref p.depth)) (.seq (placeAddr p ρ)
-      (.seq (refStore p ρ n)
-      (.seq (lowerMA body (an.c 0) .none (p.refLoc n :: ρ) (Loc.nw (p.refLoc n) + sρ) (n + p.slotW + u.size) (n + p.slotW))
-        (lowerMA k (an.c 1) tm.up (.own (n + p.slotW) :: ρ) (Loc.nw (.own (n + p.slotW)) + sρ) (n + p.slotW + u.size) d))))
+    .seq (.tick (.ref p.depth)) (.seq (borrowSet p ρ n)
+      (.seq (lowerMA body (an.c 0) .none (p.bindLoc ρ n :: ρ) (Loc.nw (p.bindLoc ρ n) + sρ) (n + p.slotW + u.size) (n + p.slotW))
+        (lowerMA k (an.c 1) tm.up (.own (n + p.slotW) :: ρ) (Loc.nw (.own (n + p.slotW)) + sρ) (n + p.slotW + u.size) d)))
   | _, _, .borrowMut (t := t) (u := u) p body k, an, tm, ρ, sρ, n, d =>
-    .seq (.tick (.ref p.depth)) (.seq (placeAddr p ρ)
-      (.seq (refStore p ρ n)
-      (.seq (lowerMA body (an.c 0) (borrowTl u t) (p.refLoc n :: ρ) (Loc.nw (p.refLoc n) + sρ) (n + p.slotW + u.size) (n + p.slotW))
-        (lowerMA k (an.c 1) tm.up (.own (n + p.slotW) :: ρ) (Loc.nw (.own (n + p.slotW)) + sρ) (n + p.slotW + u.size) d))))
+    .seq (.tick (.ref p.depth)) (.seq (borrowSet p ρ n)
+      (.seq (lowerMA body (an.c 0) (borrowTl u t) (p.bindLoc ρ n :: ρ) (Loc.nw (p.bindLoc ρ n) + sρ) (n + p.slotW + u.size) (n + p.slotW))
+        (lowerMA k (an.c 1) tm.up (.own (n + p.slotW) :: ρ) (Loc.nw (.own (n + p.slotW)) + sρ) (n + p.slotW + u.size) d)))
   | _, _, .callRef (r := r) name _ body args k, an, tm, ρ, sρ, n, d =>
     let cs := callConv body args
     let P := args.frame cs
