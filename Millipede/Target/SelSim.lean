@@ -50,6 +50,9 @@ structure Flags where
   /-- select a jump whose target the code reaches by falling through silent instructions as no
   code (`Compile.Options.jumps`) -/
   jumps : Bool := true
+  /-- pass arguments and results in the platform's registers and let each callee save the
+  preserved registers it writes (`Compile.Options.abi`) -/
+  abi : Bool := false
 deriving DecidableEq, Repr
 
 /-- The code that depends only on the data region's addressing takes the flags as their

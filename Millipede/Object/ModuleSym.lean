@@ -129,7 +129,7 @@ theorem x64_retBlock_ren (k c : Nat) (mb : Sel.Flags) (fn : Lin.Fn) (ρ : String
 /-- On x64, the selected code of a renamed instruction of a renamed function, renamed by `ρ'`, is
 the code its module selects from the arrays of its view, renamed by `ρ`, when the renamings agree on
 the callees, the instruction's buffer and the data region. -/
-theorem x64_selInstr_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv' i i' π fn)
+theorem x64_selInstr_ren (k c : Nat) (mb : Sel.Flags) (ha : mb.abi = false) (H : CallAgree V P' lv lv' i i' π fn)
     (n : String) {x : Instr} (hx : x ∈ fn.code) (pc : Nat) {ρ ρ' : String → String}
     (hfun : ∀ g a d, Instr.call g a d ∈ fn.code → ρ' (Sel.fnSym (π g)) = ρ (Sel.fnSym g))
     (hdat : ρ' (Sel.dataSym i' pc) = ρ (Sel.dataSym i pc)) (hmem : ρ' Sel.memSym = ρ Sel.memSym) :
@@ -138,10 +138,12 @@ theorem x64_selInstr_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv'
         x).map (renB X64.SI.ren ρ) := by
   cases x with
   | call g a d =>
-    simp only [X64.selInstr, X64.selInstrArr, Lin.Instr.ren, H.keep hx, List.getElem?_toArray]
+    simp only [X64.selInstr, X64.selInstrArr, Lin.Instr.ren, H.keep hx, List.getElem?_toArray, ha,
+      Bool.false_eq_true, if_false]
     exact x64_callBlock_ren k c mb a d _ (H.callee g a d hx).1 (H.liveIn_g hx) (hfun g a d hx)
   | ret =>
-    simp only [X64.selInstr, X64.selInstrArr, Sel.jumpLabel, Lin.Instr.ren, x64_retBlock_ren]
+    simp only [X64.selInstr, X64.selInstrArr, Sel.jumpLabel, Lin.Instr.ren, ha, Bool.false_eq_true,
+      if_false, x64_retBlock_ren]
     rfl
   | ext s nr y as =>
     simp only [X64.selInstr, X64.selInstrArr, Sel.jumpLabel, Lin.Instr.ren]

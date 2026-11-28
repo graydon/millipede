@@ -8,6 +8,7 @@ public import Millipede.Target.SelDriver
 public import Millipede.Target.CallArgs
 public import Millipede.Target.SelCode
 public import Millipede.Target.SelMem
+public import Millipede.Target.SelAbi
 
 @[expose] public section
 
@@ -681,6 +682,60 @@ def calls (k c : Nat) (mb : Sel.Flags) : Sel.CallOps arch (selOps k c mb) where
     t.regs.gpr .rsp = Sel.wa lo (j' + W) ∧ Sel.word t.mem lo (j' + W) = ra ∧ 8 * (W + 1) ≤ 2 ^ 31
   RBase _ _ _ _ := True
 
+/-- The registers of returned words under the standard convention: `rax` and `rdx` for the
+first two, as the System V ABI returns two words, then `rcx rsi rdi r8 r9 r10`. -/
+def abiRegs : List Reg := [.rax, .rdx, .rcx, .rsi, .rdi, .r8, .r9, .r10]
+
+/-- The register of returned word `i` under the standard convention. -/
+def abiRes (i : Nat) : Reg := abiRegs.getD i .rax
+
+/-- The entry of a function under the standard convention whose frame has `W` words: `sub rsp,
+8W`, then a store of the register of each preserved location `x` of `ss` into frame word `x`. -/
+def abiEntry (W : Nat) (ss : List Nat) : List SI :=
+  .op (.aluRI .sub .rsp (UInt32.ofNat (8 * W))) :: ss.map fun x => .op (.store (slotMem x) (preg x))
+
+/-- The return tail under the standard convention: a load of each preserved location `x` of `ss`
+from frame word `x`, then `add rsp, 8W; ret`. -/
+def abiTail (W : Nat) (ss : List Nat) : List Instr :=
+  ss.map (fun x => .load (preg x) (slotMem x)) ++ retTail W
+
+/-- x64's call operations under the standard convention, with `k` preserved and `c` caller-saved
+register locations. Argument word `i` travels in the register of caller-saved location `k + i`,
+so a parameter pinned to that location needs no move, and returned words travel in `abiRes`. A
+call is `call`, the callee's entry `abiEntry` saves the preserved registers its code writes into
+their save words, and its return restores them with `abiTail`. A result of more than eight words
+is refused by `fnOk`, so the result buffer `sretR` is never used. -/
+def abiOps (k c : Nat) (mb : Sel.Flags) : Sel.AbiOps arch (selOps k c mb) where
+  argR := creg
+  nArg := c
+  resR := abiRes
+  maxRet := 8
+  sretR := creg 0
+  sretShift := true
+  record _ _ := false
+  tmpA := .rax
+  tmpR := .r11
+  xfer g := .call (.sym (fnSym g))
+  entry _ W ss := abiEntry W ss
+  tail _ W ss := abiTail W ss
+  ldF x r := [.load r (slotMem x)]
+  addrF x r := [.lea r (slotMem x)]
+  resPre _ := []
+  stR _ x r := [.store (slotMem (x - c)) r]
+  RBase _ _ _ _ := True
+
+/-- The save set of function `fn` of `P` under the standard convention with `k` preserved
+locations: the preserved locations of its frame that its code changes, in increasing order. -/
+def abiSaveList (k : Nat) (P : Lin.Prog) (fn : Lin.Fn) : List Nat :=
+  (List.range k).filter fun x => RegAlloc.Live.saves (RegAlloc.retLen P) P k fn x && decide (x < fn.frame)
+
+/-- The block of `ret` in function `fn` of `P` under the standard convention. -/
+def abiRet (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (fn : Lin.Fn) :
+    Except String (List SI × List (String × List UInt8)) :=
+  match (abiOps k c mb).retLd k c fn.ret with
+  | none => .error "select: no sequence for the parallel move of the returned words"
+  | some rl => .ok (ops (List.append rl (abiTail (Sel.frameW k c fn.frame) (abiSaveList k P fn))), [])
+
 /-- The block of one Lin instruction at position `pc` of function number `i`, whose code is
 `fn`, with `k` preserved and `c` caller-saved register locations, together with the data
 items it needs. -/
@@ -702,9 +757,11 @@ def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : 
   | .jmp l => (brOps k c).jmpBlock (mb.jumps && Sel.jumpSilent fn.code pc l) l
   | .jz o l => (brOps k c).jcmpBlock (mb.jumps && Sel.jumpSilent fn.code pc l) [⟨.ne, o, .imm 0⟩] l
   | .jcmp cs l => (brOps k c).jcmpBlock (mb.jumps && Sel.jumpSilent fn.code pc l) cs l
-  | .call g args d => (calls k c mb).callBlock k c g args d (RegAlloc.Live.callKeep lvo P i pc g d args)
+  | .call g args d =>
+    if mb.abi then (abiOps k c mb).callBlock k c g args d P.funs[g]?
+    else (calls k c mb).callBlock k c g args d (RegAlloc.Live.callKeep lvo P i pc g d args)
       (RegAlloc.Live.liveIn lvo g 0) P.funs[g]?
-  | .ret => (calls k c mb).retBlock k c fn
+  | .ret => if mb.abi then abiRet k c mb P fn else (calls k c mb).retBlock k c fn
   | .ext sym nr x args =>
     match sym, nr, args with
     | "exit", true, [.word a] =>
@@ -743,9 +800,10 @@ locations: the blocks, the entry `sub rsp, 8F`, and the limits on frames and ret
 caller-saved locations a function returns at most five words, in `rax rcx rdx rsi rdi`; the last
 three are also locations' registers, which `Sel.CallOps.retLd` and `Sel.ResOps.retW` handle as parallel moves. -/
 def selector (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (pl : Plat := {})
-    (ms : String := "") : Sel.Selector arch where
+    (ms : String := "") (P : Lin.Prog := default) : Sel.Selector arch where
   instr P i pc fn ins := selInstr k c mb lvo P i pc fn ins pl
-  entry fn := (calls k c mb).entry (Sel.frameW k c fn.frame)
+  entry fn := if mb.abi then abiEntry (Sel.frameW k c fn.frame) (abiSaveList k P fn)
+    else (calls k c mb).entry (Sel.frameW k c fn.frame)
   fnOk fn := fnOk fn && decide (k ≤ maxK) && decide (c ≤ maxC) && (c == 0 || fn.ret.length ≤ 5)
   extraFns := pl.extraFns ms
   extraBss := pl.extraBss
@@ -755,8 +813,8 @@ an extern call destroys `rdi rsi rdx` (caller-saved registers 3, 4, 5), its argu
 division destroys `rdx` and a remainder `rdi rsi rdx`. Returned words 2, 3, 4 are in `rdx rsi
 rdi` and system-call arguments 0, 1, 2 in `rdi rsi rdx`, which the allocator tries first for
 such a value (`resReg`, `argReg`). -/
-def cls (k c : Nat) : RegAlloc.Alloc.Classes :=
-  { k, c, kill := fun
+def cls (k c : Nat) (pin : Nat := 0) : RegAlloc.Alloc.Classes :=
+  { k, c, pinArgs := pin, kill := fun
       | .call .. => (List.range c, [])
       | .ext .. => ([3, 4, 5].filter (· < c), [])
       | .bin .udiv .. => ([5].filter (· < c), [])
@@ -766,6 +824,16 @@ def cls (k c : Nat) : RegAlloc.Alloc.Classes :=
       else none
     argReg := fun i => if i < 3 then some (3 + i) else none }
 
+/-- The check of the standard convention's arguments: every function's entry live set lies in
+the argument locations `[k, k + c)` and every call passes each location live at its callee's
+entry. -/
+def abiArgs (k c : Nat) (lvo : Option RegAlloc.LiveSets) (P : Lin.Prog) : Bool :=
+  RegAlloc.Live.entryIn k c lvo && RegAlloc.Live.argsOk lvo P
+
+/-- The message of a refusal by `abiArgs`. -/
+def abiArgsMsg : String :=
+  "select: under the standard convention a function reads a location at entry that is no argument location or that a call does not pass"
+
 /-- Instruction selection for x64 with `k` preserved and `c` caller-saved register locations,
 where `k = c = 0` puts every location in a frame slot. The data region becomes the
 zero-initialised writable region `mp_mem`. With caller-saved locations it refuses a program in
@@ -774,8 +842,9 @@ which a location live after a call is a caller-saved one that the call does not 
 def select (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat := {}) :
     Except String (Asm.Prog arch) :=
   if mb.memBase ∧ maxK ≤ k then .error "select: the option memBase reserves r15"
+  else if mb.abi ∧ abiArgs k c (RegAlloc.Live.of P) P = false then .error abiArgsMsg
   else if c = 0 ∨ RegAlloc.Live.clobOk (cls k c).across (RegAlloc.Live.of P) P = true then
-    Sel.select (selector k c mb (RegAlloc.Live.of P) pl (Sel.fnSym P.main)) P
+    Sel.select (selector k c mb (RegAlloc.Live.of P) pl (Sel.fnSym P.main) P) P
   else .error "select: a caller-saved location is live across a call"
 
 /-! ## Selection in compiled code
@@ -793,7 +862,9 @@ def selInstrArr (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets)
     (fn : Lin.Fn) (ins : Lin.Instr) (pl : Plat := {}) :
     Except String (List SI × List (String × List UInt8)) :=
   match ins with
-  | .call g args d => (calls k c mb).callBlock k c g args d
+  | .call g args d =>
+    if mb.abi then (abiOps k c mb).callBlock k c g args d fs[g]?
+    else (calls k c mb).callBlock k c g args d
       (RegAlloc.Live.keepCall lvo i pc (Lin.natAt frs i) d (Lin.natAt rls g) args)
       (RegAlloc.Live.liveIn lvo g 0) fs[g]?
   | ins => match Sel.jumpLabel ins with
@@ -817,19 +888,20 @@ def selectFast (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat := {
   if mb.memBase ∧ maxK ≤ k then .error "select: the option memBase reserves r15"
   else
     let lvo := RegAlloc.Live.of P
-    if c = 0 ∨ RegAlloc.Live.clobOk (cls k c).across lvo P = true then
+    if mb.abi ∧ abiArgs k c lvo P = false then .error abiArgsMsg
+    else if c = 0 ∨ RegAlloc.Live.clobOk (cls k c).across lvo P = true then
       let T := Sel.ticksOf P
       let fs := P.funs.toArray
       let frs := P.frames
       let rls := P.retLens
-      Sel.select { selector k c mb lvo pl (Sel.fnSym P.main) with
+      Sel.select { selector k c mb lvo pl (Sel.fnSym P.main) P with
         instr := fun P i pc fn ins => selInstrArr k c mb lvo T fs frs rls P i pc fn ins pl } P
     else .error "select: a caller-saved location is live across a call"
 
 @[csimp] theorem select_eq_fast : @select = @selectFast := by
   funext k c P mb pl
   simp only [select, selectFast]
-  congr 2
+  congr 3
   exact Sel.select_congr (fun i fn hfn pc ins => (selInstrArr_eq k c mb _ hfn pc ins pl).symm) rfl rfl rfl rfl
 
 /-- The number of preserved register locations `compile` uses on x64 by default, the one that

@@ -185,7 +185,7 @@ structure Options where
   fallback : Bool := true
 
 /-- The selection options of the options. -/
-def Options.sel (o : Options) : Sel.Flags := ⟨o.memBase, o.jumps⟩
+def Options.sel (o : Options) : Sel.Flags := { memBase := o.memBase, jumps := o.jumps }
 
 /-- The Lin pass of the options, which is validated allocation with the register classes `cl`, or
 nothing. The allocation's frames are checked in the words of `cl`'s register locations, which

@@ -34,12 +34,14 @@ def InitP (pl : Plat) (k c : Nat) (P : Lin.Prog) (A : Asm.Prog arch) (σ : Strin
 /-- A selection on platform `pl` is the shared driver's selection with the selector on `pl`. -/
 theorem select_okP {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog arch} {pl : Plat}
     (h : select k c P mb pl = .ok A) :
-    Sel.select (selector k c mb (RegAlloc.Live.of P) pl (Sel.fnSym P.main)) P = .ok A := by
+    Sel.select (selector k c mb (RegAlloc.Live.of P) pl (Sel.fnSym P.main) P) P = .ok A := by
   unfold select at h; split at h
   · cases h
   · split at h
-    · exact h
     · cases h
+    · split at h
+      · exact h
+      · cases h
 
 namespace Win
 

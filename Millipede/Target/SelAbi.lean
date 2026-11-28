@@ -223,7 +223,7 @@ structure Laws (abi : Abi A.isa) (C : Conv A) (D : Selector A) (P : Lin.Prog)
   preg_st : ∀ x, x < C.k → O.stOk (O.preg x)
   /-- Every piece of straight-line code falls through and keeps the stack pointer. -/
   straight_ldF : ∀ ω x r, O.ldOk r → ∀ i ∈ AO.ldF x r, StraightC C abi ω i
-  straight_addrF : ∀ ω x r, ∀ i ∈ AO.addrF x r, StraightC C abi ω i
+  straight_addrF : ∀ ω x r, O.ldOk r → ∀ i ∈ AO.addrF x r, StraightC C abi ω i
   /-- The running frame. -/
   run_ldF : ∀ {ω lo N j x r} {a : UInt64} {fn : Lin.Fn} {t : MState A.isa.Regs}, D.fnOk fn = true →
     x < fn.frame → A.isa.sp t.regs = wa lo j → C.ok a lo j → j + x < N → Region t.mem lo N →
@@ -240,12 +240,13 @@ structure Laws (abi : Abi A.isa) (C : Conv A) (D : Selector A) (P : Lin.Prog)
   callee's entry with the stack pointer at the callee's frame `j'`, the return address in word
   `j' + raW F`, the register of each location of the save set in its save word and every
   register location unchanged. Only the callee's frame and its record are written. -/
-  run_call : ∀ {ω lo N j' F g cy} {ag p : UInt64} {σ : String → Option UInt64}
+  run_call : ∀ {ω lo N j' F g cy} {gf : Lin.Fn} {ag p : UInt64} {σ : String → Option UInt64}
       {ρ ρ' : Asm.Ref → Option UInt64} {t : MState A.isa.Regs},
     SeqAt t.mem ρ p [AO.xfer g] → ρ (.sym (fnSym g)) = some ag →
     SeqAt t.mem ρ' ag (AO.entry (AO.record P g) (frameW C.k C.c F) (saveList C P g)) →
     (∀ s, ρ' (.sym s) = σ s) → A.isa.pc t.regs = p → C.fnAddr ag → C.ok ag lo j' →
-    A.isa.sp t.regs = wa lo (j' + C.next F) → calleeFrame P g = F → j' + C.next F ≤ N →
+    A.isa.sp t.regs = wa lo (j' + C.next F) → P.funs[g]? = some gf → D.fnOk gf = true → gf.frame = F →
+    j' + C.next F ≤ N →
     Region t.mem lo N → t.mem.WxorX → t.world.halted = false → O.Ok t → C.regOk σ t.regs →
     ∃ t', Leg abi ω (SpFrom lo N j') t cy
         (1 + (AO.entry (AO.record P g) (frameW C.k C.c F) (saveList C P g)).length) t' ∧
@@ -380,7 +381,7 @@ theorem Laws.sim_call (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
   obtain ⟨t', L₂, hpc₂, hsp₂, hra₂, hsv₂, hw₂, hF₂, hlow₂, hR₂, hq₂, hk₂, hB₂⟩ :=
     hL.run_call (ω := ω) (cy := cy + al.length) (σ := σ) (hmem ▸ hc₂)
       (by rw [← hsfg.name]; exact hag) (hmem ▸ hentry) (fun _ => rfl) hpcA hfa hokg
-      (by rw [hsp, hM.sp, hj]) (calleeFrame_eq hgf) (by omega) (hmem ▸ hM.region)
+      (by rw [hsp, hM.sp, hj]) hgf hsfg.ok rfl (by omega) (hmem ▸ hM.region)
       (hmem ▸ hM.wx) (by rw [hw, hM.world]; exact hM.run) hOk (runIs_regOk hst hrun hM.regOk)
   have L := Leg.trans (⟨hrunA, hallA.mono fun x hx => ⟨j, by omega, hjN, hx.trans hM.sp⟩⟩ :
     Leg abi ω (SpFrom lo N j') m cy al.length t) L₂

@@ -304,8 +304,8 @@ theorem Run.x64_budget (R : Run (x64Tgt o) o srcs outs pss) (Q0 : Lin.Prog)
   simp only [Sel.budgetOk, Bool.and_eq_true]
   obtain ⟨v, hv, hle⟩ := R.entryOk Q0 hmain hlast ht 1
     (fun _ _ _ => rfl)
-  refine ⟨?_, R.funsOk Q0 _ fun V lv i i' π fn H n x pc hx => x64_instrs_ren _ _ _ H n hx pc⟩
-  rw [hv]; exact decide_eq_true (by simpa [X64.counts] using hle)
+  refine ⟨?_, R.funsOk Q0 _ fun V lv i i' π fn H n x pc hx => x64_instrs_ren _ _ _ rfl H n hx pc⟩
+  rw [hv]; exact decide_eq_true (by simpa [X64.counts, Compile.Options.sel] using hle)
 
 /-- On arm64, the allocated program the modules make together passes the budget check with the
 modules' potentials, when the module that holds the entry comes last. -/

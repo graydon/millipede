@@ -30,7 +30,7 @@ gets stuck, produces the source program's events, keeps its stack within the bou
 selected program and runs each reactor step within `p.stepSteps ω κ k` instructions. `P'` is any
 lock-step refinement `L` of the linearized program by the Lin passes before selection, and the
 selected code passes the budget check. -/
-theorem run_of_init {k c : Nat} {mb : Sel.Flags} (hk : KC k c) {p : Program} {fp : Flat.Prog}
+theorem run_of_init {k c : Nat} {mb : Sel.Flags} (hk : KC k c) (ha : mb.abi = false) {p : Program} {fp : Flat.Prog}
     (hl : Flat.lower p = .ok fp) (hH : Flat.MemHyp p) {P' : Lin.Prog}
     (L : RegAlloc.Lock (Lin.linearize fp p.memBytes) P' k c) {A : Asm.Prog arch}
     (hsel : select k c P' mb = .ok A) {C : Sel.Cert}
@@ -40,7 +40,7 @@ theorem run_of_init {k c : Nat} {mb : Sel.Flags} (hk : KC k c) {p : Program} {fp
     let m := Machine.run x64Linux m₀ ω
     m.NeverStuck ∧ TraceEq m.trace (p.events ω) ∧ m.StackWithin (P'.stackBytes (φ.words k c)) ∧
       m.StepsWithin (p.events ω) (fun k => p.stepSteps ω κ k) := by
-  have hS : (pkg k c mb P' A σ lo N).Laws := pkg_laws hk hsel (L.wf (Lin.lower_linearize_wf hl p.memBytes)) hI.bound
+  have hS : (pkg k c mb P' A σ lo N).Laws := pkg_laws hk ha hsel (L.wf (Lin.lower_linearize_wf hl p.memBytes)) hI.bound
   obtain ⟨h1, h2, h3⟩ := Sel.select_lower_sound (S' := pkg k c mb _ A σ lo N) κ laws hl hH L hS (pkg_fits hsel hI hl) hI ω
   refine ⟨h1, h2, fun n s hn => ?_, Sel.select_lower_cost (S' := pkg k c mb _ A σ lo N) hl hH L hS (pkg_fits hsel hI hl) hb
     hI ω⟩

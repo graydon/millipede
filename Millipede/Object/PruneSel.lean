@@ -349,31 +349,33 @@ it selects is one the program selects at a kept number, after renaming symbols. 
 theorem x64_select_keepOnly {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {keep : Nat → Bool}
     {A : Asm.Prog X64.arch} {ρ ρ' : String → String} (hk : keepOk P keep = true)
     (hl : RegAlloc.Live.of P = some (RegAlloc.Live.compute P))
-    (hρ : SymAgree keep P.funs.length ρ ρ') (hA : X64.select k c P mb = .ok A) :
+    (hρ : SymAgree keep P.funs.length ρ ρ') (ha : mb.abi = false) (hA : X64.select k c P mb = .ok A) :
     ∃ A', X64.select k c (P.keepOnly keep) mb = .ok A' ∧ KeptSel X64.SI.ren keep P A A' ρ ρ' := by
   have hl' := liveOf_keepOnly hk hl
-  have hsel : Sel.select (X64.selector k c mb (some (RegAlloc.Live.compute P))) P = .ok A := by
+  have hsel : Sel.select (X64.selector k c mb (some (RegAlloc.Live.compute P)) (P := P)) P = .ok A := by
     have h := hA
     unfold X64.select at h
+    simp only [ha, Bool.false_eq_true, false_and, if_false] at h
     split at h
     · cases h
     · split at h
       · rw [hl] at h; exact h
       · cases h
   obtain ⟨A', h, H⟩ := sel_keepOnly (D' := X64.selector k c mb (some (RegAlloc.Live.compute
-    (P.keepOnly keep)))) (ren := X64.SI.ren) (ρ := ρ) (ρ' := ρ') hk hsel rfl rfl rfl
+    (P.keepOnly keep))) (P := P.keepOnly keep)) (ren := X64.SI.ren) (ρ := ρ) (ρ' := ρ') hk hsel rfl rfl rfl
     fun i fn r hki hf hr => by
       have hi := (List.getElem?_eq_some_iff.1 hf).1
       have Hc := callAgree_keepOnly hk hki hf
       refine selFn_ren fn.name (fun pc x hx => ?_) ?_ rfl (hρ.1 i hki hi).1 hr
-      · have := x64_selInstr_ren k c mb Hc fn.name hx pc (ρ := ρ) (ρ' := ρ')
+      · have := x64_selInstr_ren k c mb ha Hc fn.name hx pc (ρ := ρ) (ρ' := ρ')
           (fun g a d hg => (hρ.1 g (keep_call hk hki hf hg).2.1 (keep_call hk hki hf hg).2.2).1)
           ((hρ.1 i hki hi).2 pc) hρ.2
         rw [X64.selInstrArr_eq k c mb _ hf] at this
         exact this
-      · simp [X64.selector, X64.calls, X64.SI.ren, Asm.Ref.ren, Lin.Fn.renN, hρ.2]
+      · simp [X64.selector, X64.calls, X64.SI.ren, Asm.Ref.ren, Lin.Fn.renN, hρ.2, ha]
   refine ⟨A', ?_, H⟩
   unfold X64.select at hA ⊢
+  simp only [ha, Bool.false_eq_true, false_and, if_false] at hA ⊢
   split at hA
   · cases hA
   · rename_i hm
@@ -507,15 +509,16 @@ theorem budgetOk_keepOnly {C C' : Sel.Counts} {κ : CostModel} {N : Sel.Cert}
     exact codeOk_keepOnly hk hki hf (hins i fn hki hf) fn.code 0 (fun _ h => h) this
 
 /-- On x64, the budget check of the pruned program passes when the program's does. -/
-theorem x64_budget_keepOnly {k c : Nat} {mb : Sel.Flags} {N : Sel.Cert} (hk : keepOk P keep = true)
+theorem x64_budget_keepOnly {k c : Nat} {mb : Sel.Flags} {N : Sel.Cert} (ha : mb.abi = false)
+    (hk : keepOk P keep = true)
     (hl : RegAlloc.Live.of P = some (RegAlloc.Live.compute P))
     (h : Sel.budgetOk (X64.counts k c mb (RegAlloc.Live.of P)) X64.κ P N = true) :
     Sel.budgetOk (X64.counts k c mb (RegAlloc.Live.of (P.keepOnly keep))) X64.κ (P.keepOnly keep)
       (fun g => N (unrank keep P.funs.length g)) = true := by
   rw [liveOf_keepOnly hk hl]
   rw [hl] at h
-  refine budgetOk_keepOnly hk rfl (fun i fn hki hf pc x hx => ?_) h
-  have := x64_instrs_ren k c mb (callAgree_keepOnly hk hki hf) fn.name hx pc
+  refine budgetOk_keepOnly hk (by simp [X64.counts, ha]) (fun i fn hki hf pc x hx => ?_) h
+  have := x64_instrs_ren k c mb ha (callAgree_keepOnly hk hki hf) fn.name hx pc
   simp only [X64.counts]
   rw [this]
   have := X64.instrsArr_agree k c mb (some (RegAlloc.Live.compute P)) P i fn hf pc x

@@ -605,8 +605,8 @@ theorem selOps_memLaws {k c : Nat} (hk : k ≤ 12 ∧ c ≤ 10) :
   run_memX {ω P AP σ lo N s m fn f a j o off Dm L is code} hM hok ho hDm hr hen := by
     have hB : (conv k c mb).base σ = Dm := by simp [Sel.Conv.base_of hDm, conv]
     rw [hB, UInt64.add_comm Dm, UInt64.sub_add_cancel]
-    obtain ⟨b, jb⟩ := mb
-    have hO := selOps_laws (lvo := lvo) (far := far) (mb := ⟨b, jb⟩) hk
+    obtain ⟨b, jb, ab⟩ := mb
+    have hO := selOps_laws (lvo := lvo) (far := far) (mb := ⟨b, jb, ab⟩) hk
     cases b with
     | false =>
       rw [memX_eq] at hr
@@ -614,7 +614,7 @@ theorem selOps_memLaws {k c : Nat} (hk : k ≤ 12 ∧ c ≤ 10) :
       rw [hB, UInt64.add_comm Dm, UInt64.sub_add_cancel] at h9
       refine ⟨pre, t, h1, by
         rw [h2]; show (selOps k c false).memLenAt true o off = (selOps k c false).memXLen o off
-        erw [← memAt_length (mb := ⟨false, jb⟩), ← memX_eq]; rfl, h3, h4, h5, h6, h7, h8, ?_, h10⟩
+        erw [← memAt_length (mb := ⟨false, jb, ab⟩), ← memX_eq]; rfl, h3, h4, h5, h6, h7, h8, ?_, h10⟩
       show t.regs.get t0 + sext 0 = _
       rw [sext_zero, UInt64.add_zero]; exact h9
     | true =>

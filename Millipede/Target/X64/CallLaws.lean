@@ -64,10 +64,37 @@ theorem exec_load_word {trap : State → Option State} {s : State} {lo N j q : N
 
 /-- An instruction that does not branch, is no `syscall` and writes only registers `ld` may
 load is straight-line code of the convention. -/
-theorem sc1 {k c : Nat} {mb : Bool} {ω : Oracle} {i : Instr} (h1 : i ≠ .syscall)
-    (h2 : i.branches = false) (h3 : ∀ r ∈ i.writes, r ≠ .rsp ∧ (mb = true → r ≠ baseR)) :
+theorem sc1 {k c : Nat} {mb : Sel.Flags} {ω : Oracle} {i : Instr} (h1 : i ≠ .syscall)
+    (h2 : i.branches = false) (h3 : ∀ r ∈ i.writes, r ≠ .rsp ∧ (mb.memBase = true → r ≠ baseR)) :
     ∀ i' ∈ [i], Sel.StraightC (conv k c mb) linux ω i' :=
   scw fun i' hi => by rw [List.mem_singleton.1 hi]; exact ⟨h1, h2, h3⟩
+
+/-- `call g` at `p`, with `rsp` at stack word `i + 1`, pushes the return address into word `i`
+and jumps to `g`'s address `ag`, changing no other word and no register but `rsp`. -/
+theorem step_callSym {ω : Oracle} {lo N i cy g : Nat} {ag p : UInt64} {ρ : Asm.Ref → Option UInt64}
+    {t : State} (hc : Sel.SeqAt (A := arch) t.mem ρ p [SI.call (.sym (fnSym g))])
+    (hag : ρ (.sym (fnSym g)) = some ag) (hpc : t.regs.rip = p) (hsp : t.regs.gpr .rsp = wa lo (i + 1))
+    (hiN : i < N) (hR : Region t.mem lo N) (hh : t.world.halted = false) :
+    ∃ t', M.step ω (t, cy) = some (t', cy + 1) ∧ t'.regs.rip = ag ∧ t'.regs.gpr .rsp = wa lo i ∧
+      word t'.mem lo i = p + UInt64.ofNat (Asm.seqSize arch [SI.call (.sym (fnSym g))]) ∧
+      t'.world = t.world ∧ Memory.Frame t.mem t'.mem ∧ LowSame lo t.mem t'.mem ∧
+      Region t'.mem lo N ∧ (∀ q, q < N → q ≠ i → word t'.mem lo q = word t.mem lo q) ∧
+      ∀ r, r ≠ .rsp → t'.regs.gpr r = t.regs.gpr r := by
+  obtain ⟨ins, hr, hcode⟩ := seqAt_x64 hc
+  obtain ⟨ic, isc, hc₁, hc₂, rfl⟩ := Asm.resolveAt_cons_inv hr
+  cases hc₂
+  simp only [SI.resolve, hag, Option.bind_some] at hc₁
+  obtain ⟨r, hrel, rfl⟩ := Option.map_eq_some_iff.1 hc₁
+  obtain ⟨m₂, hst₂, hR₂, hF₂, hv₂, hrest₂⟩ := writeWord_wa hR hiN
+    (t.regs.rip + UInt64.ofNat (encode (Instr.call r)).length)
+  obtain ⟨t', e2, hmem2, hw2, hsp2, hrip2⟩ := exec_call (trap := linux.trap ω) (r := r) hsp
+    (by omega) (by rw [show i + 1 - 1 = i by omega, store64_wa hR hiN]; exact hst₂)
+  have hst := step_exec (c := cy) hh (by rw [hpc]; simpa using hcode) e2
+  rw [show i + 1 - 1 = i by omega] at hsp2
+  refine ⟨t', hst, by rw [hrip2, hpc, ← rel32_spec hrel]; rfl, hsp2,
+    by rw [hmem2, hv₂, hpc]; rfl, hw2, hmem2 ▸ hF₂, hmem2 ▸ writeWord_wa_low hR hiN hst₂,
+    hmem2 ▸ hR₂, fun q hq hne => by rw [hmem2]; exact hrest₂ q hq hne, fun y hy => ?_⟩
+  exact exec_gpr (by nofun) e2 _ (fun h => hy (List.mem_singleton.1 h))
 
 section Laws
 variable {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog}
@@ -97,20 +124,21 @@ theorem run_retTail {ω : Oracle} {lo N j W cy : Nat} {ra : UInt64} {code : List
 
 /-- x64's call operations satisfy the call laws when `r15` is no location's register under the
 option `memBase`. -/
-theorem calls_laws (hb : mb.memBase = true → k < maxK) :
-    (calls k c mb).Laws linux (conv k c mb) (selector k c mb (RegAlloc.Live.of P)) P
+theorem calls_laws (hb : mb.memBase = true → k < maxK) (ha : mb.abi = false) :
+    (calls k c mb).Laws linux (conv k c mb) (selector k c mb (RegAlloc.Live.of P) (P := P)) P
       ((counts k c mb (RegAlloc.Live.of P)).ins P) where
-  sel_call _ _ _ _ _ _ := rfl
-  sel_ret _ _ _ := rfl
-  sel_entry _ := rfl
+  sel_call _ _ _ _ _ _ := by simp [selector, selInstr, ha]
+  sel_ret _ _ _ := by simp [selector, selInstr, ha]
+  sel_entry _ := by simp [selector, ha]
   cnt_call i pc fn g args d gf hgf := by
-    simp only [counts, instrs, conv_k, conv_c, calleeFrame_eq hgf]
+    simp only [counts, instrs, conv_k, conv_c, calleeFrame_eq hgf, ha]
     simp [calls]
   cnt_ret i pc fn rl d hrl := by
     simp only [conv_k, conv_c] at hrl ⊢
-    simp only [counts, instrs, hrl, Option.getD_some]
+    simp only [counts, instrs, hrl, Option.getD_some, ha]
     simp [calls]
-  retOff _ _ _ _ _ := rfl
+  retOff _ _ _ _ _ := by simp [conv, ha]
+  full := conv_full ha
   phi_next _ := by simp [conv, φ, FrameModel.words]
   ok_call _ _ _ := trivial
   ok_ret _ _ := trivial
@@ -195,26 +223,11 @@ theorem calls_laws (hb : mb.memBase = true → k < maxK) :
   run_xfer {ω lo N j' W F g cy ag p ρ t} hB hc hag hpc hFW hjN' hR hwx hh _ := by
     have hjN : j' + W < N := by
       simp only [conv_k, conv_c] at hFW; subst hFW; simp only [conv] at hjN'; omega
-    obtain ⟨ins, hr, hcode⟩ := seqAt_x64 hc
-    obtain ⟨ic, isc, hc₁, hc₂, rfl⟩ := Asm.resolveAt_cons_inv hr
-    cases hc₂
-    simp only [calls, SI.resolve, hag, Option.bind_some] at hc₁
-    obtain ⟨r, hrel, rfl⟩ := Option.map_eq_some_iff.1 hc₁
-    obtain ⟨m₂, hst₂, hR₂, hF₂, hv₂, hrest₂⟩ := writeWord_wa hR (show j' + W < N by omega)
-      (t.regs.rip + UInt64.ofNat (encode (Instr.call r)).length)
-    obtain ⟨t', e2, hmem2, hw2, hsp2, hrip2⟩ := exec_call (trap := linux.trap ω) (r := r) hB.1
-      (by omega) (by rw [show j' + W + 1 - 1 = j' + W by omega, store64_wa hR hjN]; exact hst₂)
-    have hst := step_exec (c := cy) hh (by rw [show t.regs.rip = p from hpc]; simpa using hcode) e2
-    have hsz : Asm.seqSize arch [(calls k c mb).xfer g] = 5 := rfl
-    rw [show j' + W + 1 - 1 = j' + W by omega] at hsp2
-    refine ⟨t', Sel.Leg.one hst ⟨j' + W + 1, by omega, by omega, hB.1⟩ ⟨j' + W, by omega, by omega,
-        hsp2⟩, by
-        show t'.regs.rip = ag
-        rw [hrip2, show t.regs.rip = p from hpc, ← rel32_spec hrel]; rfl,
-      ⟨hsp2, by rw [hmem2, hv₂, show t.regs.rip = p from hpc, hsz]; rfl, hB.2⟩,
-      hw2, hmem2 ▸ hF₂, hmem2 ▸ writeWord_wa_low hR (by omega) hst₂, hmem2 ▸ hR₂,
-      fun q hq hne => by rw [hmem2]; exact hrest₂ q hq hne, fun y _ => ?_, fun _ _ => trivial⟩
-    · exact exec_gpr (by nofun) e2 _ (fun h => loc_ne_rsp k y (List.mem_singleton.1 h))
+    obtain ⟨t', hst, hrip, hsp, hra, hw, hF, hl, hR', hq, hg⟩ :=
+      step_callSym (ω := ω) (cy := cy) hc hag hpc hB.1 hjN hR hh
+    exact ⟨t', Sel.Leg.one hst ⟨j' + W + 1, by omega, by omega, hB.1⟩ ⟨j' + W, by omega, by omega,
+      hsp⟩, hrip, ⟨hsp, hra, hB.2⟩, hw, hF, hl, hR', hq,
+      fun y _ => hg _ (loc_ne_rsp k y), fun _ _ => trivial⟩
   run_entry {ω lo N j' W F cy σ ra p ρ t} hra hc hρ hpc _ _ hFW hjN' hR hwx hh := by
     have hjN : j' + W < N := by
       simp only [conv_k, conv_c] at hFW; subst hFW; simp only [conv] at hjN'; omega

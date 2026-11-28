@@ -8,6 +8,8 @@ the automation cannot do, and the redundancy kept on purpose.
 An open statement is a `def X.Statement : Prop` with no proof, listed on a line of the form
 `- \`X.Statement\` — file — what blocks it`. `scripts/audit.sh` accepts such a definition only when
 a theorem proves it or when it is listed here.
+- `AbiPkg.Statement` — Millipede/Target/X64/SelectCall.lean — x64's simulation package under the
+  selection option `Sel.Flags.abi`: `sim_entry` does not run the stores of `main`'s save set.
 - `CompileAccepts.Statement` — Millipede/Top/Accept.lean — that the default `compile` accepts
   `revchunks`: the kernel does not finish the budget potential `Sel.potential` (20 minutes).
   Checked by `#guard` in Tests/Witness.lean.
@@ -58,6 +60,14 @@ condition and a cost from `FEnv` and `CostEnv`, but `Exp.stackBytes` counts noth
 the lowering does not accept them; every program today uses `callB` and `callRefB` at `Δ = []`.
 
 Surface and tooling:
+- x64's selection option `Sel.Flags.abi` (Millipede/Target/X64/Select.lean) passes arguments in the
+  registers of the caller-saved locations and results in `rax rdx …`, and each callee saves the
+  preserved registers it writes. Every Lin instruction's case of the simulation holds under it
+  (`X64.cases`, from `X64.abiOps_laws`), but the start of `main` does not yet, so the package and
+  the theorems after it take `mb.abi = false` and `compile` never sets it. Its argument registers are not the
+  System V ones, it keeps no frame record and does not align `rsp`, because `rbp` and `r15` are
+  still preserved locations. A program in which a parameter is live across a call fails its
+  argument check, since the allocator inserts no entry copies.
 - Three sources of sizes are not checked against `Word.max`: a size variable of a generic
   definition, which becomes a literal, the length of an array type `Arr T n`, and the symbolic
   bound of a loop over sizes. Literals, the checked primitives, conversions and `for` counters with

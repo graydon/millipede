@@ -29,9 +29,17 @@ def instrs (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : Li
     (ins : Lin.Instr) (pl : Plat := {}) : Nat :=
   match ins with
   | .call g args d =>
-    ((calls k c mb).callOps k c (calleeFrame P g) args (RegAlloc.Live.callKeep lvo P i pc g d args)
+    if mb.abi then
+      match P.funs[g]?, (abiOps k c mb).argLd k c 0 (args.drop k) with
+      | some gf, some al => ((abiOps k c mb).callOps c d gf.ret.length al).length + 1 +
+          (abiEntry (Sel.frameW k c gf.frame) (abiSaveList k P gf)).length
+      | _, _ => 0
+    else ((calls k c mb).callOps k c (calleeFrame P g) args (RegAlloc.Live.callKeep lvo P i pc g d args)
       (RegAlloc.Live.liveIn lvo g 0)).length + 2
-  | .ret => (((calls k c mb).retLd k c fn.ret).getD [] ++ (calls k c mb).restores 0 (min k fn.frame) ++
+  | .ret =>
+    if mb.abi then (List.append (((abiOps k c mb).retLd k c fn.ret).getD [])
+      (abiTail (Sel.frameW k c fn.frame) (abiSaveList k P fn))).length + Sel.CallOps.resFuel fn.ret.length
+    else (((calls k c mb).retLd k c fn.ret).getD [] ++ (calls k c mb).restores 0 (min k fn.frame) ++
       (calls k c mb).tail (Sel.frameW k c fn.frame)).length +
       Sel.CallOps.resFuel fn.ret.length
   | .ext "exit" true _ [.word a] => (ldTo k c .rdi a).length + 1 + pl.exitSteps
@@ -52,9 +60,10 @@ def instrs (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : Li
     | .error _ => 0
 
 /-- x64's instruction counts with `k` preserved and `c` caller-saved register locations, which are `instrs k c` and one for
-`main`'s entry `sub rsp, 8F`. -/
+`main`'s entry `sub rsp, 8F` (with its saves under the standard convention). -/
 def counts (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (pl : Plat := {}) : Sel.Counts :=
-  ⟨fun P i pc fn ins => instrs k c mb lvo P i pc fn ins pl, fun _ => 1⟩
+  ⟨fun P i pc fn ins => instrs k c mb lvo P i pc fn ins pl,
+    fun P => if mb.abi then 1 + (((P.funs[P.main]?).map (abiSaveList k P)).getD []).length else 1⟩
 
 /-- A potential certificate. -/
 abbrev Cert := Sel.Cert
@@ -72,7 +81,8 @@ def instrsArr (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (T :
     Nat :=
   match ins with
   | .call g args d =>
-    ((calls k c mb).callOps k c (Lin.natAt frs g) args
+    if mb.abi then instrs k c mb lvo P i pc fn (.call g args d) pl
+    else ((calls k c mb).callOps k c (Lin.natAt frs g) args
       (RegAlloc.Live.keepCall lvo i pc (Lin.natAt frs i) d (Lin.natAt rls g) args)
       (RegAlloc.Live.liveIn lvo g 0)).length + 2
   | ins => match Sel.jumpLabel ins with
@@ -88,7 +98,7 @@ theorem instrsArr_agreeP (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.Liv
   intro i fn hfn pc ins
   rw [Nat.zero_add]
   cases ins <;> simp [instrsArr, instrs, Sel.jumpLabel, Sel.jumpSilentAt_eq hfn,
-    RegAlloc.Live.callKeep, Sel.calleeFrame, RegAlloc.retLen]
+    RegAlloc.Live.callKeep, Sel.calleeFrame, RegAlloc.retLen] <;> intro h1 h2 <;> simp [h1] at h2
 
 theorem instrsArr_agree (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : Lin.Prog) :
     Sel.InsAgree (instrsArr k c mb lvo (Sel.ticksOf P) P.frames P.retLens P) (instrs k c mb lvo P) 0
@@ -106,7 +116,7 @@ def budgetAt (kc : Nat × Nat) (κ : CostModel) (P : Lin.Prog) (mb : Sel.Flags :
   let rl := Lin.natAt P.retLens
   let N := (Sel.potentialOf ins rl κ P.funs).get
   (match N P.main 0 with
-   | some v => decide ((1 : Int) + v ≤ 0)
+   | some v => decide ((((counts kc.1 kc.2 mb lvo pl).entry P : Nat) : Int) + v ≤ 0)
    | none => false) && Sel.funsOk ins rl κ N 0 P.funs
 
 /-- `budgetOk` through `budgetAt`, which is what the compiled code runs. -/

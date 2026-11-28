@@ -844,18 +844,18 @@ theorem selOps_memLaws {k c : Nat} (hk : k ≤ 10 ∧ c ≤ 14) :
     rw [Sel.Conv.base_of hDm]
     simp only [conv, ite_true]
     rw [UInt64.add_comm Dm, UInt64.sub_add_cancel]
-    obtain ⟨b, jb⟩ := mb
-    have hO := selOps_laws (lvo := lvo) (mb := ⟨b, jb⟩) (pl := pl) (ms := ms) hk
+    obtain ⟨b, jb, ab⟩ := mb
+    have hO := selOps_laws (lvo := lvo) (mb := ⟨b, jb, ab⟩) (pl := pl) (ms := ms) hk
     cases b with
     | false =>
       have e : (selOps k c false pl).memX o off = (selOps k c false pl).memAt true o off := by
-        rw [memAt_eq (mb := ⟨false, jb⟩)]; rfl
+        rw [memAt_eq (mb := ⟨false, jb, ab⟩)]; rfl
       rw [e] at hr
       obtain ⟨pre, t, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩ := hO.run_memAt hM hok ho hDm hr hen
       refine ⟨pre, t, h1, ?_, h3, h4, h5, h6, h7, h8, ?_, h10⟩
       · rw [h2]
         show (selOps k c false pl).memLenAt true o off = _
-        erw [← memAt_length (mb := ⟨false, jb⟩), memAt_eq (mb := ⟨false, jb⟩)]; rfl
+        erw [← memAt_length (mb := ⟨false, jb, ab⟩), memAt_eq (mb := ⟨false, jb, ab⟩)]; rfl
       · rw [Sel.Conv.base_of hDm] at h9
         simp only [conv, ite_true] at h9
         rw [UInt64.add_comm Dm, UInt64.sub_add_cancel] at h9
@@ -865,11 +865,11 @@ theorem selOps_memLaws {k c : Nat} (hk : k ≤ 10 ∧ c ≤ 14) :
       rw [hO.resolveAt_op] at hr'; cases hr'
       obtain ⟨t, h1, h2, h3, h4, h5, h6, h7, h8⟩ := hO.run_ix (ω := ω) hM hok ho (ixOff off)
       refine ⟨_, t, rfl, by simp [selOps, memX, A64.ops]; rfl, ?_, ?_, h3, h4, h5, h6, ?_, h8⟩
-      · rw [memIx_eq (mb := ⟨true, jb⟩) (pl := pl)]; exact h2
-      · rw [memIx_eq (mb := ⟨true, jb⟩) (pl := pl)]; exact h1
+      · rw [memIx_eq (mb := ⟨true, jb, ab⟩) (pl := pl)]; exact h2
+      · rw [memIx_eq (mb := ⟨true, jb, ab⟩) (pl := pl)]; exact h1
       · have e : (selOps k c true pl).ea t.regs o off =
             Regs.getZ t.regs (memIx k c o off).2 + (if dispOk off then off else 0) := rfl
-        rw [e, memIx_eq (mb := ⟨true, jb⟩) (pl := pl)]
+        rw [e, memIx_eq (mb := ⟨true, jb, ab⟩) (pl := pl)]
         dsimp only
         have h7' : Regs.getZ t.regs ((selOps k c true pl).ixReg o (ixOff off)) =
           o.eval s.frame + ixOff off := h7

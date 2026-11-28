@@ -90,14 +90,18 @@ variable {V P' : Lin.Prog} {lv lv' : LiveSets} {i i' : Nat} {π : Nat → Nat} {
 
 /-- On x64, the counts of a renamed instruction of a renamed function equal those its module
 computes from the arrays of its view. -/
-theorem x64_instrs_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv' i i' π fn)
+theorem x64_instrs_ren (k c : Nat) (mb : Sel.Flags) (ha : mb.abi = false) (H : CallAgree V P' lv lv' i i' π fn)
     (n : String) {x : Instr} (hx : x ∈ fn.code) (pc : Nat) :
     X64.instrs k c mb (some lv') P' i' pc (fn.renN π n) (x.ren π) =
       X64.instrsArr k c mb (some lv) (Sel.ticksOf V) V.frames V.retLens V i pc fn x := by
   cases x with
   | call g a d =>
     simp only [Lin.Instr.ren, X64.instrs, X64.instrsArr, H.keep hx, H.frame_g hx, H.liveIn_g hx,
-      Sel.natAt_frames_eq]
+      Sel.natAt_frames_eq, ha, Bool.false_eq_true, if_false]
+  | ret =>
+    simp only [X64.instrs, X64.instrsArr, Sel.jumpLabel, Lin.Instr.ren, ha, Bool.false_eq_true,
+      if_false]
+    rfl
   | jmp l => simp [X64.instrs, X64.instrsArr, Sel.jumpLabel, Sel.jumpSilentAt_eq H.self,
       Lin.Instr.ren, Lin.Fn.renN, jumpSilent_ren]
   | jz o l => simp [X64.instrs, X64.instrsArr, Sel.jumpLabel, Sel.jumpSilentAt_eq H.self,

@@ -259,7 +259,7 @@ theorem x64Backend_laws (o : Compile.Options) : (x64Backend o).Laws where
       exact ⟨Nat.le_trans h1 e1, Nat.le_trans h2 e2⟩
     obtain ⟨σ, lo, N, hI⟩ := X64.init_of_link hA ho hk
     rw [Sel.link_stackSize hk]
-    exact ⟨L.stackBytes _, X64.run_of_init hkc hl hH L hA hbud hI⟩
+    exact ⟨L.stackBytes _, X64.run_of_init hkc rfl hl hH L hA hbud hI⟩
 
 /-- The compiler is sound for x64 Linux, with no hypotheses. For every program that compiles for
 `x64Linux` and is `Safe`, the bytes load, and for every oracle the machine never gets stuck, has

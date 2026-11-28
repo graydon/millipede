@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Target.X64.CallLaws
+public import Millipede.Target.X64.AbiLaws
 public import Millipede.RegAlloc.Live
 
 @[expose] public section
@@ -63,7 +63,7 @@ instruction. -/
 theorem cases (hk : KC k c) (hsel : select k c P mb = .ok A) (hwf : P.Wf)
     (hB : P.stackBytes (conv k c mb).φ ≤ 8 * N) :
     Sel.Cases (A := arch) linux (conv k c mb) P A σ lo N (RegAlloc.Live.flex P)
-      ((counts k c mb (RegAlloc.Live.of P)).ins P) (selector k c mb (RegAlloc.Live.of P)) where
+      ((counts k c mb (RegAlloc.Live.of P)).ins P) (selector k c mb (RegAlloc.Live.of P) (P := P)) where
   mov := ((Ops.sim_mov (selOps_laws (lvo := RegAlloc.Live.of P) hk (base_of_select hsel)) asmLaws laws (select_ok hsel) hwf).at _).of_eq
     fun _ _ _ _ ⟨_, _, h⟩ => by rcases h with rfl | ⟨rfl, rfl⟩ <;> rfl
   bin := ((Ops.sim_bin (selOps_laws (lvo := RegAlloc.Live.of P) hk (base_of_select hsel)) asmLaws laws (select_ok hsel) hwf
@@ -83,12 +83,24 @@ theorem cases (hk : KC k c) (hsel : select k c P mb = .ok A) (hwf : P.Wf)
   jcmp := (brOps_laws (lvo := RegAlloc.Live.of P)).sim_jcmp
     (selOps_laws (lvo := RegAlloc.Live.of P) hk (base_of_select hsel)) asmLaws laws (select_ok hsel)
     hwf _
-  call := (calls_laws (base_of_select hsel)).sim_call
-    (selOps_laws (lvo := RegAlloc.Live.of P) hk (base_of_select hsel)) (selOps_ext hk) asmLaws laws
-    (select_ok hsel) hwf hB
-  ret := (calls_laws (base_of_select hsel)).sim_ret
-    (selOps_laws (lvo := RegAlloc.Live.of P) hk (base_of_select hsel)) (selOps_ext hk) asmLaws laws
-    (select_ok hsel) hwf (clob_of_select hsel)
+  call := by
+    cases ha : mb.abi
+    · exact (calls_laws (base_of_select hsel) ha).sim_call
+        (selOps_laws (lvo := RegAlloc.Live.of P) hk (base_of_select hsel)) (selOps_ext hk) asmLaws laws
+        (select_ok hsel) hwf hB
+    · have h := abiArgs_of_select hsel ha
+      simp only [abiArgs, Bool.and_eq_true] at h
+      exact (abiOps_laws ha).sim_call
+        (selOps_laws (lvo := RegAlloc.Live.of P) hk (base_of_select hsel)) (selOps_ext hk) asmLaws laws
+        (select_ok hsel) hwf hB h.1 (Sel.AbiOps.argsCover_of h.2)
+  ret := by
+    cases ha : mb.abi
+    · exact (calls_laws (base_of_select hsel) ha).sim_ret
+        (selOps_laws (lvo := RegAlloc.Live.of P) hk (base_of_select hsel)) (selOps_ext hk) asmLaws laws
+        (select_ok hsel) hwf (clob_of_select hsel)
+    · exact (abiOps_laws ha).sim_ret
+        (selOps_laws (lvo := RegAlloc.Live.of P) hk (base_of_select hsel)) (selOps_ext hk) asmLaws laws
+        (select_ok hsel) hwf (clob_of_select hsel)
   exit := ((Ops.sim_exit (selOps_laws (lvo := RegAlloc.Live.of P) hk (base_of_select hsel)) (selOps_ext hk) asmLaws laws (select_ok hsel)
     hwf).step.at _).of_eq fun _ _ _ _ ⟨_, _, h⟩ => by subst h; rfl
   write := ((Ops.sim_write (selOps_laws (lvo := RegAlloc.Live.of P) hk (base_of_select hsel)) (selOps_ext hk) asmLaws laws (select_ok hsel)
@@ -137,7 +149,7 @@ structure Init (k c : Nat) (P : Lin.Prog) (A : Asm.Prog arch) (σ : String → O
 
 /-- From the loaded state, `main`'s `sub rsp, 8F` takes one step to a state related to the
 initial Lin state `P.init`. -/
-theorem sim_entry (hsel : select k c P mb = .ok A) {ω : Oracle} {m₀ : State}
+theorem sim_entry (ha : mb.abi = false) (hsel : select k c P mb = .ok A) {ω : Oracle} {m₀ : State}
     (hI : Init k c P A σ lo N m₀) (cy : Nat) :
     ∃ m₁ fn f a j, M.run ω (m₀, cy) 1 = some (m₁, cy + 1) ∧ MatchAt k c mb P A σ lo N P.init m₁ fn f a j ∧
       RunAll ω (fun x => x.regs.gpr .rsp = m₀.regs.gpr .rsp ∨ x.regs.gpr .rsp = m₁.regs.gpr .rsp)
@@ -160,7 +172,7 @@ theorem sim_entry (hsel : select k c P mb = .ok A) {ω : Oracle} {m₀ : State}
     omega
   obtain ⟨ie, he, hecode⟩ := seqAt_x64 hentry
   rw [hsf.entry] at he
-  simp only [selector, hW] at he
+  simp only [selector, hW, ha] at he
   obtain rfl := resolveAt_ops_inv (is := [Instr.aluRI .sub .rsp (UInt32.ofNat (8 * W))]) he
   obtain ⟨m₂, e1, hmem, hw, hsp1, hrip2⟩ := exec_subSp (trap := linux.trap ω) (G := W)
     (n := (encode (Instr.aluRI .sub .rsp (UInt32.ofNat (8 * W)))).length) hI.sp
@@ -179,7 +191,7 @@ theorem sim_entry (hsel : select k c P mb = .ok A) {ω : Oracle} {m₀ : State}
     trivial, trivial, fun _ _ h => h.elim⟩
   · show m₂.regs.rip = m₀.regs.rip + UInt64.ofNat (f.labelOff 0)
     rw [hrip2]
-    simp only [Asm.Fn.labelOff, hsf.entry, Asm.blocksOff, Nat.add_zero, selector, hW]
+    simp only [Asm.Fn.labelOff, hsf.entry, Asm.blocksOff, Nat.add_zero, selector, hW, ha]
     simp [calls, Asm.seqSize, SI.size, UInt64.ofNat_add, UInt64.add_assoc]
   · show Frames (conv k c mb) P A σ lo N m₂.mem P.main Flat.Frame.zero [] (N - W) _
     refine ⟨show N - W + Sel.frameW k c (calleeFrame P P.main) = N by
@@ -206,19 +218,27 @@ abbrev pkg (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (A : Asm.Prog arch) (σ :
 
 /-- x64's package satisfies the laws of the shared simulation, so the shared soundness, stack
 and cost theorems hold for x64. -/
-theorem pkg_laws (hk : KC k c) (hsel : select k c P mb = .ok A) (hwf : P.Wf)
+theorem pkg_laws (hk : KC k c) (ha : mb.abi = false) (hsel : select k c P mb = .ok A) (hwf : P.Wf)
     (hB : P.stackBytes (φ.words k c) ≤ 8 * N) : (pkg k c mb P A σ lo N).Laws :=
   Sel.pkg_laws asmLaws (select_ok hsel) hwf (cases hk hsel hwf hB) (fun _ hI => hI.world)
     (fun m₀ hI => by show (wa lo N - m₀.regs.gpr .rsp).toNat ≤ _; rw [hI.sp]; simp)
-    Nat.one_pos
+    (by simp [counts, ha])
     fun ω m₀ cy hI => by
-      obtain ⟨m₁, fn, f, a, j, hst, hM, hall⟩ := sim_entry hsel hI cy
-      refine ⟨m₁, by simpa [counts, Nat.add_comm] using hst, ⟨fn, f, a, j, hM⟩, ?_⟩
-      have e : (counts k c mb (RegAlloc.Live.of P)).entry P = 1 := rfl
+      have e : (counts k c mb (RegAlloc.Live.of P)).entry P = 1 := by simp [counts, ha]
+      obtain ⟨m₁, fn, f, a, j, hst, hM, hall⟩ := sim_entry ha hsel hI cy
+      refine ⟨m₁, by rw [e]; exact hst, ⟨fn, f, a, j, hM⟩, ?_⟩
       rw [e]
       exact hall.mono fun x hx => hx.elim
         (fun h => show (wa lo N - x.regs.gpr .rsp).toNat ≤ _ by rw [h, hI.sp]; simp)
         (fun h => spBound_of_match' hM ⟨j, Nat.le_refl _, (matchAt_room hM).1, h.trans hM.sp⟩)
+
+/-- x64's package satisfies the laws of the shared simulation under the standard convention.
+The cases of every Lin instruction hold under it (`cases`); the start of `main`, whose entry
+also stores the preserved registers of its save set, is proved only without it. -/
+def AbiPkg.Statement : Prop :=
+  ∀ (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (A : Asm.Prog arch) (σ : String → Option UInt64)
+    (lo N : Nat), KC k c → mb.abi = true → select k c P mb = .ok A → P.Wf →
+    P.stackBytes (φ.words k c) ≤ 8 * N → (pkg k c mb P A σ lo N).Laws
 
 /-- Lin runs at the address of `mp_mem`, which the loader puts below the stack region and so below
 `2^47`, and `lower` accepts only programs of fewer than `2^47` bytes, so the data region ends below
