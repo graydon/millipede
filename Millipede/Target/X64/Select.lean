@@ -588,7 +588,8 @@ def sysArg : Nat → Reg
 system call, which runs for at most `sysSteps` machine steps, or `exitSteps` for `exit`, with the
 Linux call number in `rax` and the arguments in `rdi`, `rsi` and `rdx`, and which may move `rsp`
 down by up to `sysWin` bytes and write those bytes. It reports a call as the Linux model does for
-the oracles of `oracleOk` and the lengths of `lenOk`. `extraFns` are functions added after the
+the oracles of `oracleOk` and the lengths of `lenOk`, which the selector checks with `lenChk`
+before it passes a length to `trap`. `extraFns` are functions added after the
 selected ones, given the symbol of `main`, and `extraBss` are zero regions added after `mp_mem`.
 `sys` is an invariant of memory that the system-call code relies on, which only permissions and
 bytes that are not writable decide, and `scr` names other bytes besides the call's own that the
@@ -606,6 +607,8 @@ structure Plat where
   sysWin : Nat := 0
   oracleOk : Oracle → Prop := fun _ => True
   lenOk : Nat → Prop := fun _ => True
+  lenChk : Nat → Bool := fun _ => true
+  lenChk_ok : ∀ n, lenChk n = true → lenOk n := by intros; trivial
 
 /-- x64's operations for the shared selection proofs, with `k` register locations. The scratch
 registers are `rax` and `rcx`. An operand in a register location is used in place by `src` or
@@ -707,23 +710,27 @@ def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : 
     | "exit", true, [.word a] =>
       .ok (ops (ldTo k c .rdi a ++ [.movRI .rax 60]) ++ pl.trap :: ops (stTo k c x .rax), [])
     | "write", false, [.word a, .bytes bs] =>
-      if bs.length < 2 ^ 32 then
+      if bs.length < 2 ^ 32 ∧ pl.lenChk bs.length then
         .ok (ops (ldTo k c .rdi a) ++ [.lea .rsi (.sym (dataSym i pc))] ++
           (ops [.movRI .rdx (UInt64.ofNat bs.length), .movRI .rax 1] ++ pl.trap :: ops (stTo k c x .rax)),
           [(dataSym i pc, bs)])
-      else .error "select: constant buffer too large"
+      else .error "select: constant buffer too large for the platform's system calls"
     | "write", false, [.word a, .mem p l] =>
-      match memTail k c 1 a l with
-      | some mv => .ok (memAddrR k c mb p 0 ++ (ops mv ++ pl.trap :: ops (stTo k c x .rax)), [])
-      | none => .error "select: no sequence for the parallel move of the arguments"
+      if pl.lenChk P.mem then
+        match memTail k c 1 a l with
+        | some mv => .ok (memAddrR k c mb p 0 ++ (ops mv ++ pl.trap :: ops (stTo k c x .rax)), [])
+        | none => .error "select: no sequence for the parallel move of the arguments"
+      else .error "select: data region too large for the platform's system calls"
     | "read", false, [.word a, .out 1] =>
       if x < k + c then .error "select: read into a register location"
       else .ok (ops (ldTo k c .rdi a ++ rdPre (x - c)) ++ pl.trap :: ops (rdFix (x - c) ++
         [.store (slotMem (x - c)) .rcx]), [])
     | "read", false, [.word a, .outMem p l] =>
-      match memTail k c 0 a l with
-      | some mv => .ok (memAddrR k c mb p 0 ++ (ops mv ++ pl.trap :: ops (stTo k c x .rax)), [])
-      | none => .error "select: no sequence for the parallel move of the arguments"
+      if pl.lenChk P.mem then
+        match memTail k c 0 a l with
+        | some mv => .ok (memAddrR k c mb p 0 ++ (ops mv ++ pl.trap :: ops (stTo k c x .rax)), [])
+        | none => .error "select: no sequence for the parallel move of the arguments"
+      else .error "select: data region too large for the platform's system calls"
     | _, _, _ => .error ("select: unsupported extern " ++ sym)
   | .tick _ => .ok ([], [])
 

@@ -290,6 +290,8 @@ def plat (rt : Rt := {}) : Plat where
   sysWin := sysStack
   oracleOk := Oracle.WinResults
   lenOk n := n < 2 ^ 31
+  lenChk n := decide (n < 2 ^ 31)
+  lenChk_ok _ := of_decide_eq_true
 
 /-- The address where the start sequence at the entry of `img` jumps to, or `none` when the bytes
 at the entry are not the start sequence followed by `jmp rel32`. -/

@@ -188,11 +188,15 @@ structure Ops.ExtLaws (O : Ops A) (abi : Abi A.isa) (C : Conv A) (D : Selector A
     O.SysCall abi C D R
   sys_pos : 0 < O.sysSteps ∧ 0 < O.exitSteps
   /-- The lengths of the calls the selector makes satisfy `O.lenOk`: the bytes of a `write` of
-  constant bytes, a buffer within the data region, and one byte. -/
+  constant bytes, a buffer within the data region of a selected `write` or `read`, and one
+  byte. -/
   len_write : ∀ P i pc fn x o bs b d,
     D.instr P i pc fn (.ext "write" false x [.word o, .bytes bs]) = .ok (b, d) → O.lenOk bs.length :=
     by intros; trivial
-  len_mem : ∀ P AP n, select D P = .ok AP → n ≤ P.mem → O.lenOk n := by intros; trivial
+  len_mem : ∀ P i pc fn x o p l b d,
+    (D.instr P i pc fn (.ext "write" false x [.word o, .mem p l]) = .ok (b, d) ∨
+      D.instr P i pc fn (.ext "read" false x [.word o, .outMem p l]) = .ok (b, d)) →
+    ∀ n, n ≤ P.mem → O.lenOk n := by intros; trivial
   len_one : O.lenOk 1 := by trivial
   nums : O.nums.read ≠ O.nums.exit ∧ O.nums.read ≠ O.nums.write ∧ O.nums.write ≠ O.nums.exit
   nodup : [O.nrR, O.argR 0, O.argR 1, O.argR 2].Nodup
@@ -1175,6 +1179,7 @@ theorem sim_writeMem (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl 
   subst he
   obtain ⟨b, hC⟩ := ctx_of hl hsel hwf hM hi
   obtain ⟨d, hsi, -⟩ := hC.instr
+  have hlm := hE.len_mem _ _ _ _ _ _ _ _ _ _ (Or.inl hsi)
   obtain ⟨mv, hmv, rfl, rfl⟩ := hE.sel_writeMem _ _ _ _ _ _ _ _ _ _ hsi
   obtain ⟨hx, ho, hml, -⟩ := hC.wf
   obtain ⟨Dm, hDm, hDlo, hDR⟩ := hM.data
@@ -1183,7 +1188,7 @@ theorem sim_writeMem (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl 
   obtain ⟨t, S1, hpc1, hT, hm1, hw1, hn1, ha0, ha1, ha2, hK1⟩ :=
     hE.mem_pre (w := O.sysWin) hO hl hil (ω := ω) hM hC.sel.ok (ho o (by simp)) (hml p l (by simp)) hDm hmv hC.code c
   obtain ⟨n2, t2, hn0, hn2, S2, hA⟩ := hE.sys_write hsel hT hQ hwin hn1
-    (by rw [ha2]; exact hE.len_mem _ _ _ hsel (by omega))
+    (by rw [ha2]; exact hlm _ (by omega))
     (bs := s.mem.read (p.eval s.frame) (l.eval s.frame).toNat)
     (by rw [ha1, ha2, hm1, read_data hDR (by have := hM.region.top; omega) _ _ hb, hbytes_shift]; rfl)
     (by rw [ha1, ha2]; exact hM.not_scr_data hwin S1.sp hDm hDlo hb) _
@@ -1212,6 +1217,7 @@ theorem sim_readMem (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl :
   subst he
   obtain ⟨b, hC⟩ := ctx_of hl hsel hwf hM hi
   obtain ⟨d, hsi, -⟩ := hC.instr
+  have hlm := hE.len_mem _ _ _ _ _ _ _ _ _ _ (Or.inr hsi)
   obtain ⟨mv, hmv, rfl, rfl⟩ := hE.sel_readMem _ _ _ _ _ _ _ _ _ _ hsi
   obtain ⟨hx, ho, -, hml⟩ := hC.wf
   obtain ⟨Dm, hDm, hDlo, hDR⟩ := hM.data
@@ -1226,7 +1232,7 @@ theorem sim_readMem (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl :
     write_data hDR (by have := hM.region.top; omega) bs (p.eval s.frame - C.base σ) (by omega)
   rw [← hwrite_shift] at hR'
   obtain ⟨n2, t2, hn0, hn2, S2, hA⟩ := hE.sys_read hsel hT hQ hwin (m' := mem') hn1
-    (by rw [ha2]; exact hE.len_mem _ _ _ hsel (by omega))
+    (by rw [ha2]; exact hlm _ (by omega))
     (by rw [ha0, ha1, ha2, hm1, hw1, hM.world, hq, hbs]; exact hwr)
     (by rw [ha1, ha2]; exact hM.not_scr_data hwin S1.sp hDm hDlo hb) _
   have hw2 := hA.world

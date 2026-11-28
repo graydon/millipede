@@ -1913,11 +1913,12 @@ theorem sel_memTail {k c : Nat} {P : Lin.Prog} {i pc : Nat} {fn : Lin.Fn} {x : N
       (sym = "read" ∧ n = 0 ∧ args = [.word o, .outMem p l])) {b : List SI}
     {d : List (String × List UInt8)} :
     selInstr k c mb lvo P i pc fn (.ext sym false x args) pl = .ok (b, d) ↔
-      ∃ mv, memTail k c n o l = some mv ∧
+      pl.lenChk P.mem = true ∧ ∃ mv, memTail k c n o l = some mv ∧
         b = memAddrR k c mb p 0 ++ (ops mv ++ pl.trap :: ops (stTo k c x .rax)) ∧ d = [] := by
   rcases hs with ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ <;>
   · simp only [selInstr]
-    cases memTail k c _ o l <;> simp [eq_comm]
+    by_cases hc : pl.lenChk P.mem = true <;> simp only [hc, ite_true, Bool.false_eq_true, ite_false,
+      true_and, false_and, reduceCtorEq] <;> cases memTail k c _ o l <;> simp [eq_comm]
 
 theorem straight_rdPre {ω : Oracle} (x : Nat) : ∀ i ∈ rdPre x, Sel.Straight (A := arch) linux ω i := by
   simp only [rdPre, List.mem_cons, List.mem_nil_iff, or_false]
@@ -1992,22 +1993,22 @@ theorem selOps_ext {k c : Nat} (hk : KC k c) :
     split at h
     · simp only [Except.ok.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
-      refine ⟨by assumption, rfl, ?_⟩
+      refine ⟨(by assumption : _ ∧ _).1, rfl, ?_⟩
       simp [Sel.Ops.ldAll, selOps, ops, sysArg, ldTo, ldI, LinuxNums.x64]
     · cases h
   cnt_write P fn x o bs := by simp [instrs, Sel.Ops.ldAll, selOps, sysArg, ldTo, ldI]
   sel_writeMem P i pc fn x o p l b d h := by
-    obtain ⟨mv, h1, rfl, rfl⟩ := (sel_memTail (lvo := lvo) (mb := mb) (P := P) (i := i) (pc := pc) (fn := fn)
-      (Or.inl ⟨rfl, rfl, rfl⟩)).1 h
+    obtain ⟨-, mv, h1, rfl, rfl⟩ := (sel_memTail (lvo := lvo) (mb := mb) (P := P) (i := i) (pc := pc) (fn := fn)
+      (k := k) (c := c) (x := x) (pl := {}) (Or.inl ⟨rfl, rfl, rfl⟩)).1 h
     exact ⟨mv, (memTail_eq k c _ _ _ _).trans h1, by simp only [Sel.Ops.memAt, conv_absData, ite_true]; rw [← memPre_eq (mb := mb)]; rfl, rfl⟩
   sel_readMem P i pc fn x o p l b d h := by
-    obtain ⟨mv, h1, rfl, rfl⟩ := (sel_memTail (lvo := lvo) (mb := mb) (P := P) (i := i) (pc := pc) (fn := fn)
-      (Or.inr ⟨rfl, rfl, rfl⟩)).1 h
+    obtain ⟨-, mv, h1, rfl, rfl⟩ := (sel_memTail (lvo := lvo) (mb := mb) (P := P) (i := i) (pc := pc) (fn := fn)
+      (k := k) (c := c) (x := x) (pl := {}) (Or.inr ⟨rfl, rfl, rfl⟩)).1 h
     exact ⟨mv, (memTail_eq k c _ _ _ _).trans h1, by simp only [Sel.Ops.memAt, conv_absData, ite_true]; rw [← memPre_eq (mb := mb)]; rfl, rfl⟩
   cnt_writeMem P fn x o p l mv h := by
     have e := (sel_memTail (lvo := none) (mb := mb) (k := k) (c := c) (P := P) (i := 0) (pc := 0) (fn := fn)
       (x := x) (p := p) (pl := {}) (Or.inl ⟨rfl, rfl, rfl⟩)).2
-        ⟨mv, (memTail_eq k c {} _ _ _).symm.trans h, rfl, rfl⟩
+        ⟨rfl, mv, (memTail_eq k c {} _ _ _).symm.trans h, rfl, rfl⟩
     show (match selInstr k c mb none P 0 0 fn _ with | .ok (b, _) => b.length + _ | .error _ => 0) = _
     rw [e]; dsimp only; rw [List.length_append, ← memPre_eq (mb := mb)]
     simp only [Sel.Ops.memLenAt, conv_absData, ite_true, ops, List.length_append, List.length_map, List.length_cons,
@@ -2017,7 +2018,7 @@ theorem selOps_ext {k c : Nat} (hk : KC k c) :
   cnt_readMem P fn x o p l mv h := by
     have e := (sel_memTail (lvo := none) (mb := mb) (k := k) (c := c) (P := P) (i := 0) (pc := 0) (fn := fn)
       (x := x) (p := p) (pl := {}) (Or.inr ⟨rfl, rfl, rfl⟩)).2
-        ⟨mv, (memTail_eq k c {} _ _ _).symm.trans h, rfl, rfl⟩
+        ⟨rfl, mv, (memTail_eq k c {} _ _ _).symm.trans h, rfl, rfl⟩
     show (match selInstr k c mb none P 0 0 fn _ with | .ok (b, _) => b.length + _ | .error _ => 0) = _
     rw [e]; dsimp only; rw [List.length_append, ← memPre_eq (mb := mb)]
     simp only [Sel.Ops.memLenAt, conv_absData, ite_true, ops, List.length_append, List.length_map, List.length_cons,

@@ -145,7 +145,8 @@ theorem x64_selInstr_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv'
     rfl
   | ext s nr y as =>
     simp only [X64.selInstr, X64.selInstrArr, Sel.jumpLabel, Lin.Instr.ren]
-    split <;> (try split) <;> simp [Except.map, renB, X64.SI.ren, Asm.Ref.ren, hdat, X64.memAddrR, hmem]
+    split <;> (try split) <;> (try split) <;>
+      simp [Except.map, renB, X64.SI.ren, Asm.Ref.ren, hdat, X64.memAddrR, hmem]
   | jmp l | jz o l | jcmp cs l =>
     have h := fun s cs => brBlock_ren (X64.brOps k c) (ren := X64.SI.ren) (f := ρ) (fun _ => rfl)
       (fun _ _ _ _ _ => rfl) (fun _ => rfl) s cs l

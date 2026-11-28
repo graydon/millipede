@@ -545,4 +545,36 @@ theorem sysCall_win {k c : Nat} {mb : Sel.Flags} {lvo : Option RegAlloc.LiveSets
     show u.regs.gpr .rax = v
     rw [hax, res_win (by rw [hv']; exact hω _ _)]
 
+
+/-- On the Windows platform the selector refuses a constant `write` buffer of `2^31` bytes or
+more, so every length it passes to `WriteFile` fits its 32-bit length argument. -/
+theorem len_write_win {k c : Nat} {mb : Sel.Flags} {lvo : Option RegAlloc.LiveSets} {ms : String}
+    {rt : Rt} : ∀ P i pc fn x o bs b d,
+    (selector k c mb lvo (plat rt) ms).instr P i pc fn (.ext "write" false x [.word o, .bytes bs]) =
+      .ok (b, d) → (selOps k c mb (plat rt)).lenOk bs.length := by
+  intro P i pc fn x o bs b d h
+  change selInstr k c mb lvo P i pc fn (.ext "write" false x [.word o, .bytes bs]) (plat rt) = _ at h
+  simp only [selInstr] at h
+  split at h
+  · exact (plat rt).lenChk_ok _ (by assumption : _ ∧ _).2
+  · cases h
+
+/-- On the Windows platform the selector refuses a `write` or `read` of a data-region buffer
+when the data region has `2^31` bytes or more, so every length within the region fits the
+32-bit length argument of `WriteFile` and `ReadFile`. -/
+theorem len_mem_win {k c : Nat} {mb : Sel.Flags} {lvo : Option RegAlloc.LiveSets} {ms : String}
+    {rt : Rt} : ∀ P i pc fn x o p l b d,
+    ((selector k c mb lvo (plat rt) ms).instr P i pc fn (.ext "write" false x [.word o, .mem p l]) =
+        .ok (b, d) ∨
+      (selector k c mb lvo (plat rt) ms).instr P i pc fn (.ext "read" false x [.word o, .outMem p l]) =
+        .ok (b, d)) →
+    ∀ n, n ≤ P.mem → (selOps k c mb (plat rt)).lenOk n := by
+  intro P i pc fn x o p l b d h n hn
+  have hP : P.mem < 2 ^ 31 := (plat rt).lenChk_ok _ (by
+    rcases h with h | h
+    · exact ((sel_memTail (lvo := lvo) (P := P) (i := i) (pc := pc) (fn := fn) (Or.inl ⟨rfl, rfl, rfl⟩)).1 h).1
+    · exact ((sel_memTail (lvo := lvo) (P := P) (i := i) (pc := pc) (fn := fn) (Or.inr ⟨rfl, rfl, rfl⟩)).1 h).1)
+  show n < 2 ^ 31
+  omega
+
 end Millipede.X64.Win

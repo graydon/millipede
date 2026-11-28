@@ -147,3 +147,4 @@ public import Tests.CursorParam
 public import Tests.CostSum
 public import Tests.HttpdAmplify
 public import Tests.Widths
+public import Tests.WinLen
