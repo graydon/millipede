@@ -27,7 +27,7 @@ number in `errno` when the Linux call returns an error word, and `go_error` and 
 
 namespace Millipede.A64.MacLib
 
-open Sel (wa word Region)
+open Sel (wa word Region Agree)
 
 set_option allowUnsafeReducibility true in
 attribute [local reducible] isa W
@@ -126,72 +126,6 @@ theorem go_leg {ω : Oracle} : ∀ {is : List Instr} {s s' : State} (c : Nat),
           congr 1; omega
         · cases h
 
-/-! ## Memories that differ on a set of bytes -/
-
-/-- `m'` has the page size and permissions of `m` and its bytes outside `S`. -/
-def Agree (S : UInt64 → Prop) (m m' : Memory) : Prop :=
-  m'.pageBits = m.pageBits ∧ m'.perm = m.perm ∧ ∀ a, ¬ S a → m'.bytes a = m.bytes a
-
-namespace Agree
-
-variable {S : UInt64 → Prop}
-
-theorem refl (m : Memory) : Agree S m m := ⟨rfl, rfl, fun _ _ => rfl⟩
-
-theorem trans {m₁ m₂ m₃ : Memory} (h₁ : Agree S m₁ m₂) (h₂ : Agree S m₂ m₃) : Agree S m₁ m₃ :=
-  ⟨h₂.1.trans h₁.1, h₂.2.1.trans h₁.2.1, fun a ha => (h₂.2.2 a ha).trans (h₁.2.2 a ha)⟩
-
-theorem permAt {m m' : Memory} (h : Agree S m m') (a : UInt64) : m'.permAt a = m.permAt a := by
-  unfold Memory.permAt Memory.page; rw [h.1, h.2.1]
-
-theorem set {m m' : Memory} (h : Agree S m m') (a : UInt64) (b : UInt8) :
-    Agree S (m.set a b) (m'.set a b) :=
-  ⟨h.1, h.2.1, fun x hx => by
-    simp only [Memory.set]; split
-    · rfl
-    · exact h.2.2 x hx⟩
-
-/-- The same store succeeds in both memories and keeps them in agreement. -/
-theorem write : ∀ {m m' : Memory}, Agree S m m' → ∀ (bs : List UInt8) (a : UInt64) (m₁ : Memory),
-    m.write a bs = some m₁ → ∃ m₁', m'.write a bs = some m₁' ∧ Agree S m₁ m₁'
-  | _, _, h, [], _, _, e => by cases e; exact ⟨_, rfl, h⟩
-  | m, m', h, b :: bs, a, m₁, e => by
-    simp only [Memory.write] at e ⊢
-    have hw : m'.writable a = m.writable a := by unfold Memory.writable; rw [h.permAt]
-    rw [hw]
-    split at e
-    · rename_i hw'
-      simp only [hw', ite_true]
-      exact write (h.set a b) bs (a + 1) m₁ e
-    · cases e
-
-theorem writeAll : ∀ {m m' : Memory}, Agree S m m' → ∀ (as : List UInt64) (bss : List (List UInt8))
-    (m₁ : Memory), m.writeAll as bss = some m₁ → ∃ m₁', m'.writeAll as bss = some m₁' ∧ Agree S m₁ m₁'
-  | m, m', h, a :: as, bs :: bss, m₁, e => by
-    simp only [Memory.writeAll] at e ⊢
-    obtain ⟨m₂, h₂, e⟩ := Option.bind_eq_some_iff.mp e
-    obtain ⟨m₂', h₂', hA⟩ := write h bs a m₂ h₂
-    rw [h₂', Option.bind_some]
-    exact writeAll hA as bss m₁ e
-  | _, _, h, [], _, _, e => by cases e; exact ⟨_, rfl, h⟩
-  | _, _, h, _ :: _, [], _, e => by cases e; exact ⟨_, rfl, h⟩
-
-/-- A read of bytes outside `S` gives the same bytes in both memories. -/
-theorem read {m m' : Memory} (h : Agree S m m') : ∀ (n : Nat) (a : UInt64),
-    (∀ i, i < n → ¬ S (a + UInt64.ofNat i)) → m'.read a n = m.read a n
-  | 0, _, _ => rfl
-  | n + 1, a, hS => by
-    simp only [Memory.read]
-    have hr : m'.readable a = m.readable a := by unfold Memory.readable; rw [h.permAt]
-    have h0 : m'.bytes a = m.bytes a := h.2.2 a (by simpa using hS 0 (by omega))
-    rw [hr, h0, read h n (a + 1) fun i hi => by
-      have := hS (i + 1) (by omega)
-      have e : a + 1 + UInt64.ofNat i = a + UInt64.ofNat (i + 1) := by
-        rw [UInt64.ofNat_add, UInt64.add_comm (UInt64.ofNat i), ← UInt64.add_assoc]; rfl
-      rwa [e]]
-
-end Agree
-
 /-! ## The system call that the model code makes -/
 
 /-- A system call depends on `x8`, the arguments `x0` to `x2`, the world and, for `read` and
@@ -214,20 +148,11 @@ theorem trap_agree {ω : Oracle} {S : UInt64 → Prop} {t u : State} {v : UInt64
   have ho : macos.sysOut u = macos.sysOut t := by
     show (if u.regs.x 8 = 63 then _ else _) = (if t.regs.x 8 = 63 then _ else _)
     simp only [show (BitVec.ofNat 5 1 : Reg) = 1 from rfl, e1, e8]
-  unfold Abi.trap at h ⊢
-  rw [hc, ho, hw]
-  split at h
-  · obtain ⟨m, hm', he⟩ := Option.map_eq_some_iff.mp h
-    simp only [MState.mk.injEq] at he
-    obtain ⟨hr, rfl, rfl⟩ := he
-    obtain ⟨m'', h'', hA⟩ := hm.writeAll _ _ m hm'
-    refine ⟨m'', ?_, hA⟩
-    simp only [h'', Option.map_some, Option.some.injEq, MState.mk.injEq, and_true]
-    have : ((t.regs.set 0 _ : Regs)).x 0 = (t.regs.set 0 v).x 0 := congrArg (fun r : Regs => r.x 0) hr
-    simp only [Regs.set_x, ite_true] at this
-    show u.regs.set 0 _ = u.regs.set 0 v
-    rw [this]
-  · cases h
+  obtain ⟨v', mem'', hr, h', hA⟩ := Sel.trap_agree macos h hc ho hw hm
+  have : (t.regs.set 0 v).x 0 = (macos.sysRet v' t.regs).x 0 := congrArg (fun r : Regs => r.x 0) hr
+  simp only [macos, Regs.set_x, ite_true] at this
+  refine ⟨mem'', ?_, hA⟩
+  rw [h', this]; rfl
 
 /-! ## The alignment check of the model functions -/
 

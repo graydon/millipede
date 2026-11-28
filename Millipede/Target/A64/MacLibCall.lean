@@ -17,7 +17,7 @@ the platform `plat` satisfies `PlatOk`.
 
 namespace Millipede.A64.MacLib
 
-open Sel (wa word Region)
+open Sel (wa word Region Agree)
 
 set_option allowUnsafeReducibility true in
 attribute [local reducible] isa W
@@ -477,18 +477,6 @@ theorem run_tail {ω : Oracle} {σ : String → Option UInt64} {m : Memory} {a�
     rw [hk₃ k k0 k1 k9 ks, hk₂ k k0 kc, hk₁ k k9 k16 k30]
 
 /-! ## The system call and its result -/
-
-theorem Agree.eq {m m' : Memory} (h : Agree (fun _ => False) m m') : m' = m := by
-  obtain ⟨h1, h2, h3⟩ := h
-  cases m; cases m'
-  simp only at h1 h2 h3
-  subst h1 h2
-  congr; funext a; exact h3 a id
-
-/-- Memories that agree outside bytes that are writable in the first form a frame. -/
-theorem Agree.frame {S : UInt64 → Prop} {m m' : Memory} (h : Agree S m m')
-    (hS : ∀ y, S y → m.writable y = true) : Memory.Frame m m' :=
-  ⟨h.1, h.2.1, fun a ha => h.2.2 a fun hs => by rw [hS a hs] at ha; cases ha⟩
 
 /-- A system call of the model depends on memory, the world, `x0` to `x2` and `x8` only. -/
 theorem trap_congr {ω : Oracle} {u u' : State} {v : UInt64} {M : Memory} {w : World}

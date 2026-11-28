@@ -1641,4 +1641,451 @@ theorem l_cmp0 (v : UInt64) : Cond.eval (Alu.eval .cmp v (sext32 0)).2 .l = msb 
   rw [show sext32 0 = 0 by decide]
   simp [Alu.eval, flagsOf, Cond.eval, show msb 0 = false by decide]
 
+/-- The bytes of `xs ++ ys` at `q`, with the length `k` of the bytes of `xs`. -/
+theorem code_split' {m : Memory} {q : UInt64} {xs ys : List Instr} {k : Nat}
+    (h : m.CodeAt q ((xs ++ ys).flatMap encode)) (hk : (xs.flatMap encode).length = k) :
+    m.CodeAt q (xs.flatMap encode) ∧ m.CodeAt (q + UInt64.ofNat k) (ys.flatMap encode) := by
+  rw [← hk]; exact code_split h
+
+/-- The end of a model function, entered with `rsp` 8 below the frame and the return address `R`
+there: the 6 instructions of `clobber` and the return to `R`. They keep memory, the world, `rax`
+and every register outside `gshRegs`. -/
+theorem run_clobberRet {ω : Oracle} {m : Memory} {sp0 R : UInt64} {lo N : Nat} {t : State}
+    (hwx : m.WxorX) (hF : Memory.Frame m t.mem) (hh : t.world.halted = false)
+    (hcd : m.CodeAt t.regs.rip ((clobber ++ [Instr.ret]).flatMap encode))
+    (hsp : t.regs.gpr .rsp = frameSp sp0 - 8) (hR : Sel.Region t.mem lo N)
+    (hlo : lo + sysStack ≤ sp0.toNat) (htop : sp0.toNat ≤ lo + 8 * N)
+    (hret : Sel.bytesFrom t.mem (frameSp sp0 - 8) 8 = natBytes 8 R.toNat) (c : Nat) :
+    ∃ t', Run ω (fun x => inWin sp0 x = true) t c 7 t' ∧ t'.regs.rip = R ∧
+      t'.regs.gpr .rsp = frameSp sp0 ∧ t'.regs.gpr .rax = t.regs.gpr .rax ∧
+      (∀ r, r ∉ gshRegs → t'.regs.gpr r = t.regs.gpr r) ∧ t'.mem = t.mem ∧ t'.world = t.world := by
+  have hlo' : lo + 159 ≤ sp0.toNat := hlo
+  have hf := frameSp_toNat (sp0 := sp0) (by omega)
+  have t8 := frameSp_sub (sp0 := sp0) (by omega) (d := 8) (by omega)
+  have hq : inWin sp0 t = true := by
+    simp only [inWin, hsp, decide_eq_true_eq]; exact win_sub (d := 8) (by omega) (by omega)
+  obtain ⟨hc₁, hc₂⟩ := code_split hcd
+  have hg : ∃ t₁, go ω (inWin sp0) clobber t = some t₁ ∧ t₁.regs.gpr .rsp = frameSp sp0 - 8 ∧
+      t₁.regs.gpr .rax = t.regs.gpr .rax ∧ (∀ r, r ∉ gshRegs → t₁.regs.gpr r = t.regs.gpr r) ∧
+      t₁.mem = t.mem ∧ t₁.world = t.world := by
+    simp only [clobber, List.map_cons, List.map_nil]
+    refine go_ex hh rfl rfl (by simpa [inWin, State.withRegs, Regs.set] using hq) ?_
+    refine go_ex hh rfl rfl (by simpa [inWin, State.withRegs, Regs.set] using hq) ?_
+    refine go_ex hh rfl rfl (by simpa [inWin, State.withRegs, Regs.set] using hq) ?_
+    refine go_ex hh rfl rfl (by simpa [inWin, State.withRegs, Regs.set] using hq) ?_
+    refine go_ex hh rfl rfl (by simpa [inWin, State.withRegs, Regs.set] using hq) ?_
+    refine go_ex hh rfl rfl (by simpa [inWin, State.withRegs, Regs.set] using hq) ?_
+    refine ⟨_, rfl, by simp [State.withRegs, Regs.set, hsp], by simp [State.withRegs, Regs.set],
+      fun r hr => ?_, rfl, rfl⟩
+    simp only [gshRegs, List.mem_cons, List.not_mem_nil, or_false, not_or] at hr
+    simp [State.withRegs, Regs.set, hr]
+  obtain ⟨t₁, hg, hsp₁, hax₁, hr₁, hm₁, hw₁⟩ := hg
+  obtain ⟨hRun, hpc⟩ := run_go (q := inWin sp0) c hwx hF hc₁ hq hg
+  have hld : load64 t₁.mem (t₁.regs.gpr .rsp) = some R := by
+    have t8' : (frameSp sp0 - 8).toNat = (frameSp sp0).toNat - 8 := t8
+    rw [hsp₁, hm₁]
+    exact load_word hR (by rw [t8']; omega) (by rw [t8']; omega) hret
+  have hR₂ := run_one' (ω := ω) (Q := fun x => inWin sp0 x = true) (i := .ret) (c + 6) hwx
+    (hF.trans hRun.2) (by rw [hw₁]; exact hh) (by rw [hpc]; simpa using hc₂)
+    (s' := t₁.withRegs { t₁.regs.set .rsp (t₁.regs.gpr .rsp + 8) with rip := R })
+    (by simp [exec, hld]) hRun.last
+    (by simp [inWin, State.withRegs, hsp₁, show frameSp sp0 - 8 + 8 = frameSp sp0 by grind]
+        simpa using win_sub (sp0 := sp0) (d := 0) (by omega) (by omega))
+  refine ⟨_, hRun.trans hR₂, rfl, by simp [State.withRegs, hsp₁], by simp [State.withRegs, Regs.set, hax₁],
+    fun r hr => ?_, hm₁, hw₁⟩
+  have : r ≠ .rsp := fun e => hr (by simp [e, gshRegs])
+  simp [State.withRegs, Regs.set, this, hr₁ r hr]
+
+/-- `WriteFile` or `ReadFile` from its system call, whose result is `V`: the count `V` and the
+result 1 when `V` is non-negative as a signed word, else 0 for both; then the clobbered registers
+and the return to the address `R` at `rsp`, in at most 13 steps. -/
+theorem run_fileRest {ω : Oracle} {σ : String → Option UInt64} {m : Memory} {a₀ sp0 R V : UInt64}
+    {lo N : Nat} {u : State} {M : Memory} {W : World} (hc : Ctx σ m a₀) (hF : Memory.Frame m u.mem)
+    (hh : u.world.halted = false) (hcd : m.CodeAt u.regs.rip (fileRest.flatMap encode))
+    (hsp : u.regs.gpr .rsp = frameSp sp0 - 8) (hr9 : u.regs.gpr .r9 = frameSp sp0 + UInt64.ofNat 40)
+    (hR : Sel.Region u.mem lo N) (hlo : lo + sysStack ≤ sp0.toNat) (htop : sp0.toNat ≤ lo + 8 * N)
+    (ht : linux.trap ω u = some ⟨u.regs.set .rax V, M, W⟩) (hW : W.halted = false)
+    (hret : Sel.bytesFrom M (frameSp sp0 - 8) 8 = natBytes 8 R.toNat) (c : Nat) :
+    ∃ u' n, Run ω (fun x => inWin sp0 x = true) u c n u' ∧ 0 < n ∧ n ≤ 13 ∧ u'.regs.rip = R ∧
+      u'.regs.gpr .rsp = frameSp sp0 ∧ u'.regs.gpr .rax = (if msb V then 0 else 1) ∧
+      (∀ r, r ∉ gshRegs → u'.regs.gpr r = u.regs.gpr r) ∧ u'.world = W ∧ Sel.Region u'.mem lo N ∧
+      Sel.bytesFrom u'.mem (frameSp sp0 + UInt64.ofNat 40) 8 =
+        natBytes 8 (if msb V then 0 else V).toNat ∧
+      Keeps M u'.mem ((frameSp sp0).toNat + 40) ((frameSp sp0).toNat + 48) := by
+  have hlo' : lo + 159 ≤ sp0.toNat := hlo
+  have hT := hR.top
+  have hf := frameSp_toNat (sp0 := sp0) (by omega)
+  have hFM : Memory.Frame u.mem M := (linux.trap_respects ω _ _ ht).1
+  have hRM := Sel.region_frame hR hFM
+  have a40 : (frameSp sp0 + UInt64.ofNat 40).toNat = (frameSp sp0).toNat + 40 := by
+    rw [UInt64.toNat_add, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt (by omega)]
+  have t8 : (frameSp sp0 - 8).toNat = (frameSp sp0).toNat - 8 := frameSp_sub (by omega) (d := 8) (by omega)
+  have w8 : inWin sp0 u = true := by
+    simp only [inWin, hsp, decide_eq_true_eq]; exact win_sub (d := 8) (by omega) (by omega)
+  have st : ∀ {mm mm' : Memory} {a a' v v' : UInt64}, store64 mm a v = some mm' → a' = a → v' = v →
+      store64 mm a' v' = some mm' := by intros; subst_vars; assumption
+  -- the code, cut at the jumps
+  have e : fileRest = ([Instr.syscall, .aluRI .cmp .rax 0] ++
+      [jccOver .l (fileOk ++ [.jmp (UInt32.ofNat (len fileBad))])]) ++ (fileOk ++
+      ([Instr.jmp (UInt32.ofNat (len fileBad))] ++ (fileBad ++ (clobber ++ [Instr.ret])))) := by
+    simp [fileRest]
+  rw [e] at hcd
+  obtain ⟨hcA, hcd⟩ := code_split' hcd (k := 15) rfl
+  obtain ⟨hcS, hcJl⟩ := code_split' hcA (k := 9) rfl
+  obtain ⟨hcOk, hcd⟩ := code_split' hcd (k := 17) rfl
+  obtain ⟨hcJm, hcd⟩ := code_split' hcd (k := 5) rfl
+  obtain ⟨hcBad, hcCl⟩ := code_split' hcd (k := 21) rfl
+  simp only [ofNat_add3, List.flatMap_cons, List.flatMap_nil, List.append_nil] at hcOk hcJm hcBad hcCl hcJl
+  -- the system call and the test of its result
+  obtain ⟨s₁, hs₁⟩ : ∃ s₁ : State, s₁ = State.withRegs (⟨u.regs.set .rax V, M, W⟩ : State)
+    { ((u.regs.set .rax V).set .rcx (u.regs.rip + UInt64.ofNat (encode .syscall).length)).set .r11
+      (u.regs.set .rax V).flags.image with rip := u.regs.rip + UInt64.ofNat (encode .syscall).length } :=
+    ⟨_, rfl⟩
+  have hq₁ : inWin sp0 s₁ = true := by simpa [hs₁, inWin, State.withRegs, Regs.set] using w8
+  have hg₁ : ∃ s₂, go ω (inWin sp0) [Instr.syscall, .aluRI .cmp .rax 0] u = some s₂ ∧
+      s₂.regs.gpr = s₁.regs.gpr ∧ s₂.regs.flags = (Alu.eval .cmp V (sext32 0)).2 ∧
+      s₂.mem = M ∧ s₂.world = W := by
+    rw [go_cons hh (by rw [hs₁]; simp [exec, ht]) (by simp [hs₁, State.withRegs]) hq₁]
+    rw [go_cons (by rw [hs₁]; exact hW) rfl rfl (by simpa [inWin, State.withRegs, Alu.writes] using hq₁)]
+    exact ⟨_, rfl, by simp [State.withRegs, Alu.writes],
+      by rw [hs₁]; simp [State.withRegs, Regs.set, Alu.writes, Alu.eval], by rw [hs₁]; rfl, by rw [hs₁]; rfl⟩
+  obtain ⟨s₂, hg₁, hgpr₂, hfl₂, hm₂, hw₂⟩ := hg₁
+  obtain ⟨hRun₁, hpc₁⟩ := run_go (q := inWin sp0) c hc.wx hF hcS w8 hg₁
+  have hpc₁' : s₂.regs.rip = u.regs.rip + UInt64.ofNat 9 := hpc₁
+  have hr₂ : ∀ r, r ∉ gshRegs → s₂.regs.gpr r = u.regs.gpr r := fun r hr => by
+    simp only [gshRegs, List.mem_cons, List.not_mem_nil, or_false, not_or] at hr
+    rw [hgpr₂, hs₁]; simp [State.withRegs, Regs.set, hr]
+  have hsp₂ : s₂.regs.gpr .rsp = frameSp sp0 - 8 := by
+    rw [hgpr₂, hs₁]; simp [State.withRegs, Regs.set, hsp]
+  have hr9₂ : s₂.regs.gpr .r9 = frameSp sp0 + UInt64.ofNat 40 := by
+    rw [hgpr₂, hs₁]; simp [State.withRegs, Regs.set, hr9]
+  have hax₂ : s₂.regs.gpr .rax = V := by rw [hgpr₂, hs₁]; simp [State.withRegs, Regs.set]
+  have hq₂ : inWin sp0 s₂ = true := hRun₁.last
+  -- the jump on the sign of the result
+  obtain ⟨s₃, hs₃⟩ : ∃ s₃ : State,
+      s₃ = s₂.jump (if msb V then u.regs.rip + UInt64.ofNat 37 else u.regs.rip + UInt64.ofNat 15) := ⟨_, rfl⟩
+  have hRun₂ := run_one' (ω := ω) (Q := fun x => inWin sp0 x = true) (c + 2) hc.wx (hF.trans hRun₁.2)
+    (by rw [hw₂]; exact hW) (by rw [hpc₁']; exact hcJl) (s' := s₃)
+    (by
+      rw [hs₃]; simp only [exec, jccOver, hfl₂, l_cmp0, hpc₁']
+      congr 2; split
+      · rw [show sext32 (UInt32.ofNat (len (fileOk ++ [.jmp (UInt32.ofNat (len fileBad))]))) =
+          UInt64.ofNat 22 by decide]
+        simp only [ofNat_add3]; rfl
+      · simp only [ofNat_add3]; rfl) hq₂
+    (by simpa [hs₃, inWin, State.jump] using hq₂)
+  have hRun₃ := hRun₁.trans hRun₂
+  have hq₃ : inWin sp0 s₃ = true := hRun₂.last
+  have hw₃ : s₃.world = W := by rw [hs₃, ← hw₂]; rfl
+  have e0 : sext32 0 = 0 := by decide
+  -- the clobbered registers and the return, from the address of `clobber`
+  have fin : ∀ (t : State) (n : Nat) (w res : UInt64) (m1 : Memory),
+      Run ω (fun x => inWin sp0 x = true) u c n t → n ≤ 6 →
+      t.regs.rip = u.regs.rip + UInt64.ofNat 58 → t.regs.gpr .rax = res →
+      (∀ r, r ∉ gshRegs → t.regs.gpr r = u.regs.gpr r) → t.regs.gpr .rsp = frameSp sp0 - 8 →
+      t.mem = m1 → t.world = W → Sel.Region m1 lo N →
+      Sel.bytesFrom m1 (frameSp sp0 + UInt64.ofNat 40) 8 = natBytes 8 w.toNat →
+      Keeps M m1 ((frameSp sp0 + UInt64.ofNat 40).toNat) ((frameSp sp0 + UInt64.ofNat 40).toNat + 8) →
+      ∃ u' n, Run ω (fun x => inWin sp0 x = true) u c n u' ∧ 0 < n ∧ n ≤ 13 ∧ u'.regs.rip = R ∧
+        u'.regs.gpr .rsp = frameSp sp0 ∧ u'.regs.gpr .rax = res ∧
+        (∀ r, r ∉ gshRegs → u'.regs.gpr r = u.regs.gpr r) ∧ u'.world = W ∧ Sel.Region u'.mem lo N ∧
+        Sel.bytesFrom u'.mem (frameSp sp0 + UInt64.ofNat 40) 8 = natBytes 8 w.toNat ∧
+        Keeps M u'.mem ((frameSp sp0).toNat + 40) ((frameSp sp0).toNat + 48) := by
+    intro t n w res m1 hRun hn hpc hax hr hsp' hm hw hR1 hb1 hK1
+    rw [a40] at hK1
+    obtain ⟨t', hRun', hpc', hsp'', hax', hr', hm', hw'⟩ := run_clobberRet (R := R) (c := c + n) hc.wx
+      (hF.trans hRun.2) (by rw [hw]; exact hW) (by rw [hpc]; exact hcCl) hsp' (by rw [hm]; exact hR1)
+      hlo htop (by rw [hm, hK1.bytesFrom (by rw [t8]; omega) (by rw [t8]; omega)]; exact hret)
+    refine ⟨t', n + 7, hRun.trans hRun', by omega, by omega, hpc', hsp'', by rw [hax', hax],
+      fun r h => by rw [hr' r h, hr r h], by rw [hw', hw], by rw [hm', hm]; exact hR1,
+      by rw [hm', hm]; exact hb1, by rw [hm', hm]; exact hK1.mono (by omega) (by omega)⟩
+  cases hb : msb V
+  · -- the count and the result 1, and the jump over `fileBad`
+    have hpc₃ : s₃.regs.rip = u.regs.rip + UInt64.ofNat 15 := by rw [hs₃, hb]; rfl
+    obtain ⟨m1, hst, hR1, -, hb1, hK1⟩ := store_at hRM (a := frameSp sp0 + UInt64.ofNat 40)
+      (by rw [a40]; omega) (by rw [a40]; omega) V
+    rw [← hm₂] at hst
+    have hg : ∃ s₄, go ω (inWin sp0) fileOk s₃ = some s₄ ∧ s₄.regs.gpr .rax = 1 ∧
+        (∀ r, r ∉ gshRegs → s₄.regs.gpr r = u.regs.gpr r) ∧ s₄.regs.gpr .rsp = frameSp sp0 - 8 ∧
+        s₄.mem = m1 ∧ s₄.world = W := by
+      rw [hs₃]
+      simp only [fileOk]
+      refine go_store (by simp [State.jump, hw₂, hW])
+        (st hst (by simp [Mem.addr, State.jump, hr9₂, e0]) (by simp [State.jump, hax₂]))
+        (by simpa [inWin, State.jump] using hq₂) ?_
+      refine go_ex (by simp [State.jump, hw₂, hW]) rfl rfl (by simpa [inWin, State.jump, State.withRegs, Regs.set] using hq₂) ?_
+      refine ⟨_, rfl, by simp [State.withRegs, Regs.set], fun r hr => ?_,
+        by simp [State.withRegs, State.jump, Regs.set, hsp₂], rfl, by simp [State.withRegs, State.jump, hw₂]⟩
+      have : r ≠ .rax := fun e => hr (by simp [e, gshRegs])
+      simp [State.withRegs, Regs.set, State.jump, this, hr₂ r hr]
+    obtain ⟨s₄, hg, hax₄, hr₄, hsp₄, hm₄, hw₄⟩ := hg
+    obtain ⟨hRun₄, hpc₄⟩ := run_go (q := inWin sp0) (c + 3) hc.wx (hF.trans hRun₃.2)
+      (by rw [hpc₃]; exact hcOk) hq₃ hg
+    have hpc₄' : s₄.regs.rip = u.regs.rip + UInt64.ofNat 32 := by rw [hpc₄, hpc₃, ofNat_add3]; rfl
+    have hRun₅ := run_one' (ω := ω) (Q := fun x => inWin sp0 x = true) (c + 5) hc.wx
+      (hF.trans (hRun₃.trans hRun₄).2) (by rw [hw₄]; exact hW) (by rw [hpc₄']; exact hcJm)
+      (s' := s₄.jump (u.regs.rip + UInt64.ofNat 58))
+      (by
+        simp only [exec, hpc₄']
+        rw [show sext32 (UInt32.ofNat (len fileBad)) = UInt64.ofNat 21 by decide]
+        simp only [ofNat_add3]; rfl) hRun₄.last (show inWin sp0 (s₄.jump _) = true from hRun₄.last)
+    simpa using fin _ 6 V 1 m1 ((hRun₃.trans hRun₄).trans hRun₅) (by omega) rfl hax₄ hr₄ hsp₄ hm₄
+      hw₄ hR1 hb1 hK1
+  · -- the count 0 and the result 0
+    have hpc₃ : s₃.regs.rip = u.regs.rip + UInt64.ofNat 37 := by rw [hs₃, hb]; rfl
+    obtain ⟨m1, hst, hR1, -, hb1, hK1⟩ := store_at hRM (a := frameSp sp0 + UInt64.ofNat 40)
+      (by rw [a40]; omega) (by rw [a40]; omega) 0
+    rw [← hm₂] at hst
+    have hg : ∃ s₄, go ω (inWin sp0) fileBad s₃ = some s₄ ∧ s₄.regs.gpr .rax = 0 ∧
+        (∀ r, r ∉ gshRegs → s₄.regs.gpr r = u.regs.gpr r) ∧ s₄.regs.gpr .rsp = frameSp sp0 - 8 ∧
+        s₄.mem = m1 ∧ s₄.world = W := by
+      rw [hs₃]
+      simp only [fileBad]
+      refine go_storeI (by simp [State.jump, hw₂, hW])
+        (st hst (by simp [Mem.addr, State.jump, hr9₂, e0]) e0)
+        (by simpa [inWin, State.jump] using hq₂) ?_
+      refine go_ex (by simp [State.jump, hw₂, hW]) rfl rfl (by simpa [inWin, State.jump, State.withRegs, Regs.set] using hq₂) ?_
+      refine ⟨_, rfl, by simp [State.withRegs, Regs.set], fun r hr => ?_,
+        by simp [State.withRegs, State.jump, Regs.set, hsp₂], rfl, by simp [State.withRegs, State.jump, hw₂]⟩
+      have : r ≠ .rax := fun e => hr (by simp [e, gshRegs])
+      simp [State.withRegs, Regs.set, State.jump, this, hr₂ r hr]
+    obtain ⟨s₄, hg, hax₄, hr₄, hsp₄, hm₄, hw₄⟩ := hg
+    obtain ⟨hRun₄, hpc₄⟩ := run_go (q := inWin sp0) (c + 3) hc.wx (hF.trans hRun₃.2)
+      (by rw [hpc₃]; exact hcBad) hq₃ hg
+    have hpc₄' : s₄.regs.rip = u.regs.rip + UInt64.ofNat 58 := by rw [hpc₄, hpc₃, ofNat_add3]; rfl
+    simpa using fin _ 5 0 0 m1 (hRun₃.trans hRun₄) (by omega) hpc₄' hax₄ hr₄ hsp₄ hm₄
+      hw₄ hR1 hb1 hK1
+
+/-! ## The system call that the model code makes -/
+
+/-- A Linux system call depends on `rax`, the arguments `rdi`, `rsi` and `rdx`, the world and, for
+`write`, the bytes of the buffer. Made from a state `u` whose memory agrees with that of `t`
+outside `S`, where the buffer lies outside `S`, it has the result, the world and, up to `S`, the
+memory of the call made from `t`. -/
+theorem trap_agree {ω : Oracle} {S : UInt64 → Prop} {t u : State} {v : UInt64} {mem' : Memory}
+    {w' : World} (h : linux.trap ω t = some ⟨t.regs.set .rax v, mem', w'⟩) (hw : u.world = t.world)
+    (hx : ∀ r : Reg, r = .rax ∨ r = .rdi ∨ r = .rsi ∨ r = .rdx → u.regs.gpr r = t.regs.gpr r)
+    (hm : Sel.Agree S t.mem u.mem)
+    (hbuf : ∀ i, i < (t.regs.gpr .rdx).toNat → ¬ S (t.regs.gpr .rsi + UInt64.ofNat i)) :
+    ∃ mem'', linux.trap ω u = some ⟨u.regs.set .rax v, mem'', w'⟩ ∧ Sel.Agree S mem' mem'' := by
+  have e0 := hx .rax (by simp); have e1 := hx .rdi (by simp); have e2 := hx .rsi (by simp)
+  have e3 := hx .rdx (by simp)
+  have hrd := hm.read (t.regs.gpr .rdx).toNat (t.regs.gpr .rsi) hbuf
+  have hc : linux.sysCall u = linux.sysCall t := by
+    show (if u.regs.gpr .rax = 60 then _ else _) = (if t.regs.gpr .rax = 60 then _ else _)
+    simp only [e0, e1, e2, e3, hrd]
+  have ho : linux.sysOut u = linux.sysOut t := by
+    show (if u.regs.gpr .rax = 0 then _ else _) = (if t.regs.gpr .rax = 0 then _ else _)
+    simp only [e0, e2]
+  obtain ⟨v', mem'', hr, h', hA⟩ := Sel.trap_agree linux h hc ho hw hm
+  have : (t.regs.set .rax v).gpr .rax = (linux.sysRet v' t.regs).gpr .rax :=
+    congrArg (fun r : Regs => r.gpr .rax) hr
+  simp only [linux, Regs.set, ite_true] at this
+  refine ⟨mem'', ?_, hA⟩
+  rw [h', this]; rfl
+
+/-! ## The result and the return -/
+
+/-- Block 3 up to its `jne`: the low 32 bits of the model function's result tested for zero, and
+the count word loaded. -/
+def block3Is : List Instr :=
+  [.movRI .rcx 32, .shiftCL .shl .rax, .aluRI .cmp .rax 0, .load .rax (fr 40)]
+
+/-- Block 3 at `a₀ + 233`, whose `jne` jumps to block 4 at `a₀ + 277`. -/
+theorem Ctx.block3 {σ : String → Option UInt64} {m : Memory} {a₀ : UInt64} (hc : Ctx σ m a₀) :
+    ∃ x, a₀ + UInt64.ofNat 233 + UInt64.ofNat (block3Is.flatMap encode).length + 6 + sext32 x =
+        a₀ + UInt64.ofNat 277 ∧
+      m.CodeAt (a₀ + UInt64.ofNat 233)
+        ((block3Is ++ [Instr.jcc .ne x] ++ [Instr.movRI .rax (0 - 1)]).flatMap encode) := by
+  obtain ⟨is, hr, hcd⟩ := hc.blockCode 3 (by omega)
+  rw [labelOff_sys.2.2.2.1] at hr hcd
+  have e : (sysFn {}).blocks[3]'(by simp [sysFn]) =
+      ops block3Is ++ [.jcc .ne (.label 4)] ++ ops [.movRI .rax (0 - 1)] := rfl
+  rw [e] at hr
+  obtain ⟨T, x, hT, hx, rfl⟩ := res_opsJcc hr
+  rw [label_sys (by decide) hT, labelOff_sys.2.2.2.2.1] at hx
+  exact ⟨x, hx, hcd⟩
+
+/-- `jne` after a comparison jumps exactly when the operands differ. -/
+theorem ne_cmp (v w : UInt64) : Cond.eval (Alu.eval .cmp v w).2 .ne = !decide (v = w) := by
+  have := e_cmp v w
+  simp only [Cond.eval] at this ⊢
+  rw [this]
+
+/-- Block 3: the routine's result is the count word at `rsp + 40` when the low 32 bits of the
+model function's result in `rax` are not zero, and `2^64 - 1` otherwise. The run reaches block 4
+at `a₀ + 277` in 5 or 6 steps and changes only `rax`, `rcx` and the flags. -/
+theorem run_block3 {ω : Oracle} {σ : String → Option UInt64} {m : Memory} {a₀ sp0 cnt : UInt64}
+    {lo N : Nat} {u : State} (hc : Ctx σ m a₀) (hF : Memory.Frame m u.mem)
+    (hh : u.world.halted = false) (hp : u.regs.rip = a₀ + UInt64.ofNat 233)
+    (hsp : u.regs.gpr .rsp = frameSp sp0) (hR : Sel.Region u.mem lo N)
+    (hlo : lo + sysStack ≤ sp0.toNat) (htop : sp0.toNat ≤ lo + 8 * N)
+    (hv : Sel.bytesFrom u.mem (frameSp sp0 + UInt64.ofNat 40) 8 = natBytes 8 cnt.toNat) (c : Nat) :
+    ∃ u' n, Run ω (fun x => inWin sp0 x = true) u c n u' ∧ 0 < n ∧ n ≤ 6 ∧
+      u'.regs.rip = a₀ + UInt64.ofNat 277 ∧
+      u'.regs.gpr .rax = (if u.regs.gpr .rax <<< 32 = 0 then 0 - 1 else cnt) ∧
+      (∀ r, r ≠ .rax → r ≠ .rcx → u'.regs.gpr r = u.regs.gpr r) ∧ u'.mem = u.mem ∧
+      u'.world = u.world := by
+  have hlo' : lo + 159 ≤ sp0.toNat := hlo
+  have hT := hR.top
+  have hf := frameSp_toNat (sp0 := sp0) (by omega)
+  have a40 : (frameSp sp0 + UInt64.ofNat 40).toNat = (frameSp sp0).toNat + 40 := by
+    rw [UInt64.toNat_add, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt (by omega)]
+  have hq : inWin sp0 u = true := by
+    simp only [inWin, hsp, decide_eq_true_eq]; simpa using win_sub (sp0 := sp0) (d := 0) (by omega) (by omega)
+  have l40 := load_word hR (by rw [a40]; omega) (by rw [a40]; omega) hv
+  have ld : ∀ {mm : Memory} {a a' v : UInt64}, load64 mm a = some v → a' = a → load64 mm a' = some v := by
+    intros; subst_vars; assumption
+  obtain ⟨x, hx, hcd⟩ := hc.block3
+  rw [List.append_assoc] at hcd
+  obtain ⟨hcS, hc₂₃⟩ := code_split hcd
+  have hsh : (Shift.eval .shl (u.regs.gpr .rax) ((32 : UInt64) &&& 63)).1 = u.regs.gpr .rax <<< 32 := by
+    simp [Shift.eval]; rw [show (32 : UInt64) &&& 63 = 32 by decide]
+  have hg : ∃ s, go ω (inWin sp0) block3Is u = some s ∧ s.regs.gpr .rax = cnt ∧
+      s.regs.flags = (Alu.eval .cmp (Shift.eval .shl (u.regs.gpr .rax) ((32 : UInt64) &&& 63)).1
+        (sext32 0)).2 ∧
+      (∀ r, r ≠ .rax → r ≠ .rcx → s.regs.gpr r = u.regs.gpr r) ∧ s.mem = u.mem ∧
+      s.world = u.world := by
+    simp only [block3Is]
+    refine go_ex hh rfl rfl (by simpa [inWin, State.withRegs, Regs.set] using hq) ?_
+    refine go_shift hh (by simp [State.withRegs, Regs.set]; decide)
+      (by simpa [inWin, State.withRegs, Regs.set] using hq) ?_
+    refine go_ex hh rfl rfl (by simpa [inWin, State.withRegs, Regs.set, Alu.writes] using hq) ?_
+    refine go_load hh (ld l40 (by
+      simp [Mem.addr, fr, State.withRegs, Regs.set, Alu.writes, hsp]; decide))
+      (by simpa [inWin, State.withRegs, Regs.set, Alu.writes] using hq) ?_
+    exact ⟨_, rfl, by simp [Regs.set], rfl, fun r h1 h2 => by
+      simp [State.withRegs, Regs.set, Alu.writes, h1, h2], rfl, rfl⟩
+  obtain ⟨s, hg, hax, hfl, hrs, hms, hws⟩ := hg
+  obtain ⟨hRun₁, hpc₁⟩ := run_go (q := inWin sp0) c hc.wx hF (by rw [hp]; exact hcS) hq hg
+  have hs : s.world.halted = false := by rw [hws]; exact hh
+  have hj := ne_cmp (u.regs.gpr .rax <<< 32) (sext32 0)
+  rw [show sext32 0 = 0 by decide] at hj hfl
+  rw [hsh] at hfl
+  by_cases h0 : u.regs.gpr .rax <<< 32 = 0
+  · have hg' : ∃ s', go ω (inWin sp0) [Instr.jcc .ne x, .movRI .rax (0 - 1)] s = some s' ∧
+        s'.regs = { s.regs.set .rax (0 - 1) with
+          rip := s.regs.rip + UInt64.ofNat ([Instr.jcc .ne x, .movRI .rax (0 - 1)].flatMap encode).length } ∧
+        s'.world = s.world ∧ s'.mem = s.mem := by
+      refine go_jccNot hs (by rw [hfl, hj]; simpa using h0) hRun₁.last ?_
+      refine go_ex hs rfl rfl (by simpa [inWin, State.jump, State.withRegs, Regs.set] using hRun₁.last) ?_
+      refine ⟨_, rfl, ?_, rfl, rfl⟩
+      simp only [State.jump, State.withRegs, Regs.set, UInt64.add_assoc, ← UInt64.ofNat_add]
+      rfl
+    obtain ⟨s', hg', hr', hw', hm'⟩ := hg'
+    obtain ⟨hRun₂, -⟩ := run_go (q := inWin sp0) (c + 4) hc.wx (hF.trans hRun₁.2)
+      (by rw [hpc₁, hp]; simpa using hc₂₃) hRun₁.last hg'
+    refine ⟨s', 4 + 2, hRun₁.trans hRun₂, by omega, by omega, ?_, by simp [hr', Regs.set, h0],
+      fun r h1 h2 => by simp [hr', Regs.set, h1, hrs r h1 h2], by rw [hm', hms], by rw [hw', hws]⟩
+    rw [hr', hpc₁, hp]
+    simp only [UInt64.add_assoc, ← UInt64.ofNat_add]
+    rfl
+  · have hJ := run_one' (ω := ω) (Q := fun x => inWin sp0 x = true) (i := .jcc .ne x) (c + 4) hc.wx
+      (hF.trans hRun₁.2) hs (by rw [hpc₁, hp]; simpa using (code_split hc₂₃).1)
+      (s' := s.jump (a₀ + UInt64.ofNat 277))
+      (by simp only [exec, hfl, hj, h0, hpc₁, hp, decide_false, Bool.not_false, ite_true]; rw [← hx]; rfl)
+      hRun₁.last hRun₁.last
+    exact ⟨_, 4 + 1, hRun₁.trans hJ, by omega, by omega, rfl, by simp [State.jump, hax, h0],
+      fun r h1 h2 => by simpa [State.jump] using hrs r h1 h2, hms, hws⟩
+
+
+/-- Block 4: the restores of the saved registers and the return. -/
+def block4Is : List Instr :=
+  [.lea .rsp (.base .rbp (0 - 32)), .pop .r10, .pop .r9, .pop .r8, .pop .rbx, .pop .rbp]
+
+/-- Block 4 is at `a₀ + 277`. -/
+theorem Ctx.block4 {σ : String → Option UInt64} {m : Memory} {a₀ : UInt64} (hc : Ctx σ m a₀) :
+    m.CodeAt (a₀ + UInt64.ofNat 277) ((block4Is ++ [Instr.ret]).flatMap encode) := by
+  obtain ⟨is, hr, hcd⟩ := hc.blockCode 4 (by omega)
+  rw [labelOff_sys.2.2.2.2.1] at hr hcd
+  have e : (sysFn {}).blocks[4]'(by simp [sysFn]) = ops (block4Is ++ [Instr.ret]) := rfl
+  rw [e] at hr
+  cases resolveAt_ops_inv hr
+  exact hcd
+
+/-- A `pop` in a stretch whose end satisfies `P`. -/
+theorem go_pop {ω : Oracle} {q : State → Bool} {P : State → Prop} {d : Reg} {is : List Instr}
+    {s : State} {v : UInt64} (hh : s.world.halted = false)
+    (hl : load64 s.mem (s.regs.gpr .rsp) = some v)
+    (hq : q (s.withRegs { (s.regs.set .rsp (s.regs.gpr .rsp + 8)).set d v with
+      rip := s.regs.rip + UInt64.ofNat (encode (.pop d)).length }) = true)
+    (h : ∃ u, go ω q is (s.withRegs { (s.regs.set .rsp (s.regs.gpr .rsp + 8)).set d v with
+      rip := s.regs.rip + UInt64.ofNat (encode (.pop d)).length }) = some u ∧ P u) :
+    ∃ u, go ω q (.pop d :: is) s = some u ∧ P u :=
+  go_ex hh (by simp only [exec, hl, Option.bind_some]) rfl hq h
+
+/-- The window holds a state whose `rsp` is at most `sysStack` bytes below `sp0`. -/
+theorem inWin_of {sp0 : UInt64} {s : State} {d : Nat} (hs : s.regs.gpr .rsp = sp0 - UInt64.ofNat d)
+    (hd : d ≤ sysStack) : inWin sp0 s = true := by
+  simp only [inWin, hs, sub_sub_self, decide_eq_true_eq, UInt64.toNat_ofNat']
+  simp [sysStack] at hd ⊢; omega
+
+/-- Block 4, entered with `rbp` 16 below the caller's `rsp` `sp0`: the five saved registers are
+restored and the routine returns to the address `R` at `sp0 - 8`, with `rsp` back at `sp0`, in 7
+steps that change no memory. -/
+theorem run_block4 {ω : Oracle} {σ : String → Option UInt64} {m : Memory} {a₀ sp0 R : UInt64}
+    {lo N : Nat} {u : State} {r0 : Regs} (hc : Ctx σ m a₀) (hF : Memory.Frame m u.mem)
+    (hh : u.world.halted = false) (hp : u.regs.rip = a₀ + UInt64.ofNat 277)
+    (hbp : u.regs.gpr .rbp = sp0 - 16) (hq : inWin sp0 u = true) (hS : Saved u.mem sp0 r0)
+    (hret : Sel.bytesFrom u.mem (sp0 - 8) 8 = natBytes 8 R.toNat) (hR : Sel.Region u.mem lo N)
+    (hlo : lo + sysStack ≤ sp0.toNat) (htop : sp0.toNat ≤ lo + 8 * N) (c : Nat) :
+    ∃ u', Run ω (fun x => inWin sp0 x = true) u c 7 u' ∧ u'.regs.rip = R ∧
+      u'.regs.gpr .rsp = sp0 ∧ (∀ r ∈ savedRegs, u'.regs.gpr r = r0.gpr r) ∧
+      (∀ r, r ∉ savedRegs → r ≠ .rsp → u'.regs.gpr r = u.regs.gpr r) ∧ u'.mem = u.mem ∧
+      u'.world = u.world := by
+  have hlo' : lo + 159 ≤ sp0.toNat := hlo
+  have ldk : ∀ d : Nat, 8 ≤ d → d ≤ 48 → ∀ v : UInt64,
+      Sel.bytesFrom u.mem (sp0 - UInt64.ofNat d) 8 = natBytes 8 v.toNat →
+      load64 u.mem (sp0 - UInt64.ofNat d) = some v := fun d h1 h2 v hb => by
+    have e : (sp0 - UInt64.ofNat d).toNat = sp0.toNat - d := by
+      rw [toNat_sub' (by simp; omega)]; simp; omega
+    exact load_word hR (by rw [e]; omega) (by rw [e]; omega) hb
+  have ld : ∀ {mm : Memory} {a a' v : UInt64}, load64 mm a = some v → a' = a → load64 mm a' = some v := by
+    intros; subst_vars; assumption
+  have l48 := ldk 48 (by omega) (by omega) _ (hS 4 (by omega))
+  have l40 := ldk 40 (by omega) (by omega) _ (hS 3 (by omega))
+  have l32 := ldk 32 (by omega) (by omega) _ (hS 2 (by omega))
+  have l24 := ldk 24 (by omega) (by omega) _ (hS 1 (by omega))
+  have l16 := ldk 16 (by omega) (by omega) _ (hS 0 (by omega))
+  have l8 := ldk 8 (by omega) (by omega) _ hret
+  have e32 : sext32 (-32) = 0 - 32 := by decide
+  have hg : ∃ u₁, go ω (inWin sp0) block4Is u = some u₁ ∧ u₁.regs.gpr .rsp = sp0 - UInt64.ofNat 8 ∧
+      (∀ r ∈ savedRegs, u₁.regs.gpr r = r0.gpr r) ∧
+      (∀ r, r ∉ savedRegs → r ≠ .rsp → u₁.regs.gpr r = u.regs.gpr r) ∧ u₁.mem = u.mem ∧
+      u₁.world = u.world := by
+    simp only [block4Is]
+    refine go_ex hh rfl rfl (inWin_of (d := 48) (by
+      simp [State.withRegs, Regs.set, Mem.addr, hbp, e32]; grind) (by decide)) ?_
+    refine go_pop hh (ld l48 (by simp [State.withRegs, Regs.set, Mem.addr, hbp, e32]; grind))
+      (inWin_of (d := 40) (by simp [State.withRegs, Regs.set, Mem.addr, hbp, e32]; grind) (by decide)) ?_
+    refine go_pop hh (ld l40 (by simp [State.withRegs, Regs.set, Mem.addr, hbp, e32]; grind))
+      (inWin_of (d := 32) (by simp [State.withRegs, Regs.set, Mem.addr, hbp, e32]; grind) (by decide)) ?_
+    refine go_pop hh (ld l32 (by simp [State.withRegs, Regs.set, Mem.addr, hbp, e32]; grind))
+      (inWin_of (d := 24) (by simp [State.withRegs, Regs.set, Mem.addr, hbp, e32]; grind) (by decide)) ?_
+    refine go_pop hh (ld l24 (by simp [State.withRegs, Regs.set, Mem.addr, hbp, e32]; grind))
+      (inWin_of (d := 16) (by simp [State.withRegs, Regs.set, Mem.addr, hbp, e32]; grind) (by decide)) ?_
+    refine go_pop hh (ld l16 (by simp [State.withRegs, Regs.set, Mem.addr, hbp, e32]; grind))
+      (inWin_of (d := 8) (by simp [State.withRegs, Regs.set, Mem.addr, hbp, e32]; grind) (by decide)) ?_
+    refine ⟨_, rfl, by simp [State.withRegs, Regs.set, Mem.addr, hbp, e32]; grind, fun r hr => ?_,
+      fun r h1 h2 => ?_, rfl, rfl⟩
+    · simp only [savedRegs, List.mem_cons, List.not_mem_nil, or_false] at hr
+      rcases hr with rfl | rfl | rfl | rfl | rfl <;> simp [State.withRegs, Regs.set, savedRegs]
+    · simp only [savedRegs, List.mem_cons, List.not_mem_nil, or_false, not_or] at h1
+      simp [State.withRegs, Regs.set, h1, h2]
+  obtain ⟨u₁, hg, hsp₁, hs₁, hk₁, hm₁, hw₁⟩ := hg
+  have hcd := hc.block4
+  obtain ⟨hRun, hpc⟩ := run_go (q := inWin sp0) c hc.wx hF (by rw [hp]; exact (code_split hcd).1) hq hg
+  have hR₂ := run_one' (ω := ω) (Q := fun x => inWin sp0 x = true) (i := .ret) (c + 6) hc.wx
+    (hF.trans hRun.2) (by rw [hw₁]; exact hh) (by rw [hpc, hp]; simpa using (code_split hcd).2)
+    (s' := u₁.withRegs { u₁.regs.set .rsp (u₁.regs.gpr .rsp + 8) with rip := R })
+    (by simp [exec, hsp₁, hm₁]; exact ⟨R, l8, rfl⟩) hRun.last
+    (inWin_of (d := 0) (by simp [State.withRegs, Regs.set, hsp₁]) (by decide))
+  refine ⟨_, hRun.trans hR₂, rfl, by simp [State.withRegs, Regs.set, hsp₁], fun r hr => ?_,
+    fun r h1 h2 => ?_, hm₁, hw₁⟩
+  · have : r ≠ .rsp := by
+      simp only [savedRegs, List.mem_cons, List.not_mem_nil, or_false] at hr
+      rcases hr with rfl | rfl | rfl | rfl | rfl <;> decide
+    simp [State.withRegs, Regs.set, this, hs₁ r hr]
+  · simp [State.withRegs, Regs.set, h2, hk₁ r h1 h2]
+
 end Millipede.X64.Win

@@ -17,7 +17,8 @@ writable bytes from `lo` below `2^47`, its words `word m lo k` at addresses `wa 
 fact that a word store changes exactly that word and no byte below the region. It then relates
 Lin's byte memory to the machine's data region through `DataRel`, so that an in-bounds read or
 write of the data region is Lin's read or write. Last come the remainder identity
-`x - x / y * y = x % y`, by which both ISAs compute a remainder, and lemmas about frames.
+`x - x / y * y = x % y`, by which both ISAs compute a remainder, lemmas about frames, and
+memories that agree outside a set of bytes.
 -/
 
 namespace Millipede.Sel
@@ -560,5 +561,84 @@ theorem writes_apply : ∀ (vs : List UInt64) (f : Flat.Frame) (d y : Nat),
       · subst h2; simp [Flat.Frame.set]
       · simp only [Flat.Frame.set, h2, ite_false]
         rw [ite_eq_right (by omega)]
+
+/-! ## Memories that differ on a set of bytes -/
+
+/-- `m'` has the page size and permissions of `m` and its bytes outside `S`. -/
+def Agree (S : UInt64 → Prop) (m m' : Memory) : Prop :=
+  m'.pageBits = m.pageBits ∧ m'.perm = m.perm ∧ ∀ a, ¬ S a → m'.bytes a = m.bytes a
+
+namespace Agree
+
+variable {S : UInt64 → Prop}
+
+theorem refl (m : Memory) : Agree S m m := ⟨rfl, rfl, fun _ _ => rfl⟩
+
+theorem trans {m₁ m₂ m₃ : Memory} (h₁ : Agree S m₁ m₂) (h₂ : Agree S m₂ m₃) : Agree S m₁ m₃ :=
+  ⟨h₂.1.trans h₁.1, h₂.2.1.trans h₁.2.1, fun a ha => (h₂.2.2 a ha).trans (h₁.2.2 a ha)⟩
+
+theorem permAt {m m' : Memory} (h : Agree S m m') (a : UInt64) : m'.permAt a = m.permAt a := by
+  unfold Memory.permAt Memory.page; rw [h.1, h.2.1]
+
+theorem set {m m' : Memory} (h : Agree S m m') (a : UInt64) (b : UInt8) :
+    Agree S (m.set a b) (m'.set a b) :=
+  ⟨h.1, h.2.1, fun x hx => by
+    simp only [Memory.set]; split
+    · rfl
+    · exact h.2.2 x hx⟩
+
+/-- The same store succeeds in both memories and keeps them in agreement. -/
+theorem write : ∀ {m m' : Memory}, Agree S m m' → ∀ (bs : List UInt8) (a : UInt64) (m₁ : Memory),
+    m.write a bs = some m₁ → ∃ m₁', m'.write a bs = some m₁' ∧ Agree S m₁ m₁'
+  | _, _, h, [], _, _, e => by cases e; exact ⟨_, rfl, h⟩
+  | m, m', h, b :: bs, a, m₁, e => by
+    simp only [Memory.write] at e ⊢
+    have hw : m'.writable a = m.writable a := by unfold Memory.writable; rw [h.permAt]
+    rw [hw]
+    split at e
+    · rename_i hw'
+      simp only [hw', ite_true]
+      exact write (h.set a b) bs (a + 1) m₁ e
+    · cases e
+
+theorem writeAll : ∀ {m m' : Memory}, Agree S m m' → ∀ (as : List UInt64) (bss : List (List UInt8))
+    (m₁ : Memory), m.writeAll as bss = some m₁ → ∃ m₁', m'.writeAll as bss = some m₁' ∧ Agree S m₁ m₁'
+  | m, m', h, a :: as, bs :: bss, m₁, e => by
+    simp only [Memory.writeAll] at e ⊢
+    obtain ⟨m₂, h₂, e⟩ := Option.bind_eq_some_iff.mp e
+    obtain ⟨m₂', h₂', hA⟩ := write h bs a m₂ h₂
+    rw [h₂', Option.bind_some]
+    exact writeAll hA as bss m₁ e
+  | _, _, h, [], _, _, e => by cases e; exact ⟨_, rfl, h⟩
+  | _, _, h, _ :: _, [], _, e => by cases e; exact ⟨_, rfl, h⟩
+
+/-- A read of bytes outside `S` gives the same bytes in both memories. -/
+theorem read {m m' : Memory} (h : Agree S m m') : ∀ (n : Nat) (a : UInt64),
+    (∀ i, i < n → ¬ S (a + UInt64.ofNat i)) → m'.read a n = m.read a n
+  | 0, _, _ => rfl
+  | n + 1, a, hS => by
+    simp only [Memory.read]
+    have hr : m'.readable a = m.readable a := by unfold Memory.readable; rw [h.permAt]
+    have h0 : m'.bytes a = m.bytes a := h.2.2 a (by simpa using hS 0 (by omega))
+    rw [hr, h0, read h n (a + 1) fun i hi => by
+      have := hS (i + 1) (by omega)
+      have e : a + 1 + UInt64.ofNat i = a + UInt64.ofNat (i + 1) := by
+        rw [UInt64.ofNat_add, UInt64.add_comm (UInt64.ofNat i), ← UInt64.add_assoc]; rfl
+      rwa [e]]
+
+/-- Memories that agree outside no byte are equal. -/
+theorem eq {m m' : Memory} (h : Agree (fun _ => False) m m') : m' = m := by
+  obtain ⟨h1, h2, h3⟩ := h
+  cases m; cases m'
+  simp only at h1 h2 h3
+  subst h1 h2
+  congr; funext a; exact h3 a id
+
+/-- Memories that agree outside bytes that are writable in the first form a frame. -/
+theorem frame {m m' : Memory} (h : Agree S m m')
+    (hS : ∀ y, S y → m.writable y = true) : Memory.Frame m m' :=
+  ⟨h.1, h.2.1, fun a ha => h.2.2 a fun hs => by rw [hS a hs] at ha; cases ha⟩
+
+end Agree
 
 end Millipede.Sel

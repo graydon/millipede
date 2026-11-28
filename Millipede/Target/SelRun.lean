@@ -393,4 +393,26 @@ theorem label_addr {f : Asm.Fn A} {σ : String → Option UInt64} {a : UInt64} {
     f.refAddr σ a (.label l) = some (a + UInt64.ofNat (f.labelOff l)) := by
   simp [Asm.Fn.refAddr, hl]
 
+/-- A system call made from `u`, which asks for the same call with the same output buffers from the
+same world as `t` and whose memory agrees with that of `t` outside `S`, has the result word and
+the world of the call made from `t`, and its memory agrees with that call's outside `S`. -/
+theorem trap_agree {isa : Isa} (abi : Abi isa) {ω : Oracle} {S : UInt64 → Prop}
+    {t u : MState isa.Regs} {r : isa.Regs} {mem' : Memory} {w' : World}
+    (h : abi.trap ω t = some ⟨r, mem', w'⟩) (hc : abi.sysCall u = abi.sysCall t)
+    (ho : abi.sysOut u = abi.sysOut t) (hw : u.world = t.world) (hm : Agree S t.mem u.mem) :
+    ∃ v mem'', r = abi.sysRet v t.regs ∧ abi.trap ω u = some ⟨abi.sysRet v u.regs, mem'', w'⟩ ∧
+      Agree S mem' mem'' := by
+  unfold Abi.trap at h ⊢
+  rw [hc, ho, hw]
+  cases e : abi.sysCall t with
+  | none => rw [e] at h; cases h
+  | some p =>
+    rw [e] at h
+    simp only at h ⊢
+    obtain ⟨m, hm', he⟩ := Option.map_eq_some_iff.mp h
+    simp only [MState.mk.injEq] at he
+    obtain ⟨hr, rfl, rfl⟩ := he
+    obtain ⟨m'', h'', hA⟩ := hm.writeAll _ _ m hm'
+    exact ⟨_, m'', hr.symm, by rw [h'']; rfl, hA⟩
+
 end Millipede.Sel
