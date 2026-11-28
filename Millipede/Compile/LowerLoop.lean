@@ -405,7 +405,7 @@ structure LoopG (κ : CostModel) (ω : Oracle) (L : Span) {Γ : List Ty} {s t : 
   /-- The body's new accumulator is at `a + 17`, or in slots after a slot-resident accumulator's. -/
   lbOk : BodyLoc s la (bodyLoc tmb a s.slotN) a
   condS : ∀ (i : UInt64) (st : t.carrier) (f : Frame) (h : Heap) (w : World) (K : List Kont)
-    (clk : Nat), f BP = UInt64.ofNat bp → FEnvRel f (loopEnv fst E i st) (loopρ lc la ρ) →
+    (clk : Nat), f BP = UInt64.ofNat bp → FEnvRel f (loopEnv fst E i st) (loopρ lc la ρ) (loopS bp a n S) →
     MEnvRel h bp (loopEnv fst E i st) (loopρ lc la ρ) (loopS bp a n S) →
     c.safe ω .nil (loopEnv fst E i st) w → w.halted = false →
     MSim κ ω L ⟨lowerM c tmc (loopρ lc la ρ) (a + 17 + s.size) (a + 16), K, f, h, w, clk⟩ K
@@ -414,7 +414,7 @@ structure LoopG (κ : CostModel) (ω : Oracle) (L : Span) {Γ : List Ty} {s t : 
         (false :: false :: noW W)) (c.exec ω .nil κ .nil .copy (loopEnv fst E i st) w)
       (SProt (loopρ lc la ρ) (false :: false :: noW W))
   bodyS : ∀ (i : UInt64) (st : t.carrier) (f : Frame) (h : Heap) (w : World) (K : List Kont)
-    (clk : Nat), f BP = UInt64.ofNat bp → FEnvRel f (loopEnv fst E i st) (loopρ lc la ρ) →
+    (clk : Nat), f BP = UInt64.ofNat bp → FEnvRel f (loopEnv fst E i st) (loopρ lc la ρ) (loopS bp a n S) →
     MEnvRel h bp (loopEnv fst E i st) (loopρ lc la ρ) (loopS bp a n S) →
     body.safe ω .nil (loopEnv fst E i st) w → w.halted = false →
     MSim κ ω L ⟨lowerM body tmb (loopρ lc la ρ) (a + 17 + s.size) (a + 17), K, f, h, w, clk⟩ K
@@ -423,7 +423,7 @@ structure LoopG (κ : CostModel) (ω : Oracle) (L : Span) {Γ : List Ty} {s t : 
         (wc :: true :: Wb)) (body.exec ω .nil κ .nil tmb.hb (loopEnv fst E i st) w)
       (SProt (loopρ lc la ρ) (wc :: true :: Wb))
   step : ∀ (i : UInt64) (st : t.carrier) (w : World) (f f' : Frame) (h h' : Heap),
-    MEnvRel h bp (E st) ρ S → FEnvRel f (E st) ρ → body.safe ω .nil (loopEnv fst E i st) w →
+    MEnvRel h bp (E st) ρ S → FEnvRel f (E st) ρ S → body.safe ω .nil (loopEnv fst E i st) w →
     TQ tmb bp (a + 17) (loopρ lc la ρ) (loopS bp a n S) t
       (body.exec ω .nil κ .nil tmb.hb (loopEnv fst E i st) w).val f' h' →
     (∀ x, Prot bp (a + 17 + s.size) (a + 17) (tmb.dsz t) (.usize :: s :: Γ) (loopS bp a n S)
@@ -431,13 +431,13 @@ structure LoopG (κ : CostModel) (ω : Oracle) (L : Span) {Γ : List Ty} {s t : 
     (∀ x, FR ≤ x → SProt (loopρ lc la ρ) (wc :: true :: Wb) x → f' x = f x) →
     AccAt s (bodyLoc tmb a s.slotN) bp f' h' (fst (body.exec ω .nil κ .nil tmb.hb (loopEnv fst E i st) w).val) ∧
       MEnvRel h' bp (E (body.exec ω .nil κ .nil tmb.hb (loopEnv fst E i st) w).val) ρ S ∧
-      FEnvRel f' (E (body.exec ω .nil κ .nil tmb.hb (loopEnv fst E i st) w).val) ρ
+      FEnvRel f' (E (body.exec ω .nil κ .nil tmb.hb (loopEnv fst E i st) w).val) ρ S
 
 /-- What the loop leaves: the accumulator holds the final state's, and the memory and the frame
 represent the final state's environment. -/
 abbrev LoopPost {Γ : List Ty} (s : Ty) (la : Loc) (bp : Nat) (ρ : List Loc) (S : List SI) {t : Ty}
     (fst : t.carrier → s.carrier) (E : t.carrier → Env Γ) : t.carrier → Frame → Heap → Prop :=
-  fun r f' h' => AccAt s la bp f' h' (fst r) ∧ MEnvRel h' bp (E r) ρ S ∧ FEnvRel f' (E r) ρ
+  fun r f' h' => AccAt s la bp f' h' (fst r) ∧ MEnvRel h' bp (E r) ρ S ∧ FEnvRel f' (E r) ρ S
 
 /-- The loop invariant at the loop head, with `mm` iterations left from counter `i`: the memory and
 the frame represent the environment `E st`, and they hold the counter and the accumulator. -/
@@ -447,7 +447,7 @@ def LoopAt (κ : CostModel) (ω : Oracle) (L : Span) (κi : CostModel) {Γ : Lis
     (bp n a : Nat) (ρ : List Loc) (S : List SI) (Wb : List Bool) (K : List Kont) (mm i : Nat) :
     Prop :=
   ∀ (st : t.carrier) (f : Frame) (h : Heap) (w : World) (clk : Nat),
-    f BP = UInt64.ofNat bp → FEnvRel f (E st) ρ → MEnvRel h bp (E st) ρ S →
+    f BP = UInt64.ofNat bp → FEnvRel f (E st) ρ S → MEnvRel h bp (E st) ρ S →
     CntAt lc bp a f h i → AccAt s la bp f h (fst st) → w.halted = false →
     loopSafe (fun i st w => c.safe ω .nil (loopEnv fst E i st) w)
       (fun i st w => body.safe ω .nil (loopEnv fst E i st) w)
@@ -505,10 +505,10 @@ theorem la_ne_lc (G : LoopG κ ω L N c body fst E tmc tmb lc la wc bp n a ρ S 
 /-- Once the counter variable holds the counter, the frame and the memory relate both loop
 variables. -/
 theorem rels (G : LoopG κ ω L N c body fst E tmc tmb lc la wc bp n a ρ S W Wb) {i : Nat}
-    {st : t.carrier} {f : Frame} {h : Heap} (hfe : FEnvRel f (E st) ρ) (henv : MEnvRel h bp (E st) ρ S)
+    {st : t.carrier} {f : Frame} {h : Heap} (hfe : FEnvRel f (E st) ρ S) (henv : MEnvRel h bp (E st) ρ S)
     (hcnt : CntAt lc bp a f h i) (hacc : AccAt s la bp f h (fst st))
     (hcv : lc = .own (a + 8) → Data.reprBytes (UInt64.ofNat i) (rd h (bp + (a + 8)) 8)) :
-    FEnvRel f (loopEnv fst E (UInt64.ofNat i) st) (loopρ lc la ρ) ∧
+    FEnvRel f (loopEnv fst E (UInt64.ofNat i) st) (loopρ lc la ρ) (loopS bp a n S) ∧
       MEnvRel h bp (loopEnv fst E (UInt64.ofNat i) st) (loopρ lc la ρ) (loopS bp a n S) := by
   have hp1 : PtrOk h bp lc ⟨bp + (a + 8), none, none, none⟩ := by
     rcases G.lcOk with e | ⟨-, e⟩ <;> rw [e] <;> trivial
@@ -535,13 +535,13 @@ theorem rels (G : LoopG κ ω L N c body fst E tmc tmb lc la wc bp n a ρ S W Wb
 counter, and the memory and the frame represent the iteration's environment. -/
 theorem enter (G : LoopG κ ω L N c body fst E tmc tmb lc la wc bp n a ρ S W Wb) {i : Nat}
     {st : t.carrier} {f : Frame} {h : Heap} {w : World} {clk : Nat} {K : List Kont}
-    (hw : w.halted = false) (hf : f BP = UInt64.ofNat bp) (hfe : FEnvRel f (E st) ρ)
+    (hw : w.halted = false) (hf : f BP = UInt64.ofNat bp) (hfe : FEnvRel f (E st) ρ S)
     (henv : MEnvRel h bp (E st) ρ S) (hcnt : CntAt lc bp a f h i)
     (hacc : AccAt s la bp f h (fst st)) (hi : i < N) :
     ∃ f₃ h₃, f₃ BP = f BP ∧ (∀ x, FR ≤ x → f₃ x = f x) ∧
       (∀ x, x < bp + (a + 8) → h₃ (UInt64.ofNat x) = h (UInt64.ofNat x)) ∧
       CntAt lc bp a f₃ h₃ i ∧ AccAt s la bp f₃ h₃ (fst st) ∧
-      FEnvRel f₃ (loopEnv fst E (UInt64.ofNat i) st) (loopρ lc la ρ) ∧
+      FEnvRel f₃ (loopEnv fst E (UInt64.ofNat i) st) (loopρ lc la ρ) (loopS bp a n S) ∧
       MEnvRel h₃ bp (loopEnv fst E (UInt64.ofNat i) st) (loopρ lc la ρ) (loopS bp a n S) ∧
       ReachL κ ω L ⟨.while (loopPreG N a lc la c tmc ρ) (.slot RX) (loopBodyG a lc la body tmb ρ), K,
           f, h, w, clk⟩
@@ -581,7 +581,7 @@ theorem iter (G : LoopG κ ω L N c body fst E tmc tmb lc la wc bp n a ρ S W Wb
     (ih : LoopAt κ ω L κi N c body fst E tmc tmb lc la bp n a ρ S Wb K mm (i + 1)) {st : t.carrier}
     {f : Frame} {h : Heap} {w : World} {clk : Nat} (hw : w.halted = false)
     (hf : f BP = UInt64.ofNat bp)
-    (hfe : FEnvRel f (loopEnv fst E (UInt64.ofNat i) st) (loopρ lc la ρ))
+    (hfe : FEnvRel f (loopEnv fst E (UInt64.ofNat i) st) (loopρ lc la ρ) (loopS bp a n S))
     (henv : MEnvRel h bp (loopEnv fst E (UInt64.ofNat i) st) (loopρ lc la ρ) (loopS bp a n S))
     (hcnt : CntAt lc bp a f h i)
     (hsb : body.safe ω .nil (loopEnv fst E (UInt64.ofNat i) st) w)
@@ -658,7 +658,7 @@ theorem test (G : LoopG κ ω L N c body fst E tmc tmb lc la wc bp n a ρ S W Wb
     (ih : LoopAt κ ω L κi N c body fst E tmc tmb lc la bp n a ρ S Wb K mm (i + 1)) {st : t.carrier}
     {b : Bool} {f : Frame} {h : Heap} {w : World} {clk : Nat} (hw : w.halted = false)
     (hf : f BP = UInt64.ofNat bp)
-    (hfe : FEnvRel f (loopEnv fst E (UInt64.ofNat i) st) (loopρ lc la ρ))
+    (hfe : FEnvRel f (loopEnv fst E (UInt64.ofNat i) st) (loopρ lc la ρ) (loopS bp a n S))
     (hv : TQ tmc bp (a + 16) (loopρ lc la ρ) (loopS bp a n S) .bool b f h)
     (henv : MEnvRel h bp (loopEnv fst E (UInt64.ofNat i) st) (loopρ lc la ρ) (loopS bp a n S))
     (hcnt : CntAt lc bp a f h i) (hacc : AccAt s la bp f h (fst st))
@@ -901,14 +901,14 @@ theorem carry_rel (hl : Lay bp n Γ ρ S W) (hbn : bp + n ≤ UInt64.size) (hok 
     ∀ {ts : List Ty} (cs : Carry Γ ts) (b : Nat) (env : Env Γ) (h : Heap) (f : Frame)
       (vs : (Ty.tup ts).carrier),
       cs.distinct = true → (∀ x ∈ cs.idxs, W.getD x false = true) →
-      MEnvRel h bp env ρ S → FEnvRel f env ρ →
+      MEnvRel h bp env ρ S → FEnvRel f env ρ S →
       Data.reprBytes vs (slice BS b (Ty.tup ts).size) →
       (∀ c ∈ cs.idxs.zip ((tupOffs ts b).zip (ts.map Ty.size)),
         CompAt BS f' m (ρ.getD c.1 default) (S.getD c.1 default) c.2.1 c.2.2) →
       (∀ x ∈ cs.idxs, (S.getD x default).ext ≠ none → (cs.set env vs).occsAt x = env.occsAt x) →
       (∀ a, a < bp + n → ¬ CIn Γ S cs.idxs a → m (UInt64.ofNat a) = h (UInt64.ofNat a)) →
       (∀ i y, (ρ.getD i default).holds y = true → i ∉ cs.idxs → f' y = f y) →
-      MEnvRel m bp (cs.set env vs) ρ S ∧ FEnvRel f' (cs.set env vs) ρ
+      MEnvRel m bp (cs.set env vs) ρ S ∧ FEnvRel f' (cs.set env vs) ρ S
   | _, .nil, _, env, h, f, _, _, _, henv, hfe, _, _, _, hm, hfr =>
     ⟨henv.congr fun x hx => hm x (hl.vis_lt hx) (fun ⟨_, hj, _⟩ => by simp [Carry.idxs] at hj),
       hfe.congr fun i y hy => hfr i y hy (by simp [Carry.idxs])⟩
@@ -936,7 +936,7 @@ theorem carry_rel (hl : Lay bp n Γ ρ S W) (hbn : bp + n ≤ UInt64.size) (hok 
       rw [hm₁ a (by omega), ite_eq_right hn]
     -- `x` is in memory and its storage holds `v`, or in a frame slot that holds `v`'s word
     obtain ⟨f₁, henv₁, hfe₁, hfr₁⟩ : ∃ f₁ : Frame, MEnvRel m₁ bp (env.set x v) ρ S ∧
-        FEnvRel f₁ (env.set x v) ρ ∧ ∀ i y, (ρ.getD i default).holds y = true → i ∉ cs.idxs →
+        FEnvRel f₁ (env.set x v) ρ S ∧ ∀ i y, (ρ.getD i default).holds y = true → i ∉ cs.idxs →
           f' y = f₁ y := by
       cases hk : (ρ.getD x.idx default).slot? with
       | none =>
@@ -1015,15 +1015,16 @@ mode that hands back nothing whole. The counter's variable and the accumulator a
 only where the term does not address them. -/
 theorem SlotHyp.loop {Γ ts : List Ty} {s u t' : Ty} {N : Nat} {cs : Carry Γ ts} {init : Atom Γ s}
     {c : Exp [] (.usize :: s :: Γ) .bool} {body : Exp [] (.usize :: s :: Γ) (.pair s (.tup ts))}
-    {k : Exp [] (s :: Γ) u} {tm : Tl} {ρ : List Loc} {env : Env Γ} {f₀ : Frame}
-    (H : SlotHyp (.loop N cs init c body k) tm ρ env f₀) {e' : Exp [] (.usize :: s :: Γ) t'} {tm' : Tl}
+    {k : Exp [] (s :: Γ) u} {tm : Tl} {ρ : List Loc} {S : List SI} {env : Env Γ} {f₀ : Frame}
+    (H : SlotHyp (.loop N cs init c body k) tm ρ S env f₀) {e' : Exp [] (.usize :: s :: Γ) t'} {tm' : Tl}
     (htm : tm'.vars = [])
     (hna : ∀ i, (Exp.loop N cs init c body k).noAddr i = true → e'.noAddr (i + 2) = true)
     {lc la : Loc} (hla : ∀ k, la.slot? = some k → k = FR + slotsIn ρ)
     (hlc : ∀ k, lc.slot? = some k → k = FR + slotsIn (la :: ρ))
     (h0 : lc.isSlot = true → e'.noAddr 0 = true) (h1 : la.isSlot = true → e'.noAddr 1 = true)
-    {f : Frame} {env₂ : Env (.usize :: s :: Γ)} (hfe : FEnvRel f env₂ (lc :: la :: ρ)) :
-    SlotHyp e' tm' (lc :: la :: ρ) env₂ f := by
+    {f : Frame} {env₂ : Env (.usize :: s :: Γ)} {S₂ : List SI}
+    (hfe : FEnvRel f env₂ (lc :: la :: ρ) S₂) :
+    SlotHyp e' tm' (lc :: la :: ρ) S₂ env₂ f := by
   refine ⟨⟨hlc, hla, H.ok⟩, hfe, fun i hi => ⟨?_, by rw [htm]; exact List.not_mem_nil⟩⟩
   match i, hi with
   | 0, hi => exact h0 (by simpa using hi)
@@ -1080,7 +1081,7 @@ theorem acc_init {Γ : List Ty} {s : Ty} (init : Atom Γ s) {la : Loc} {ρ : Lis
     (hK : FR + slotsIn ρ ≤ K) (hok : SlotsOk ρ) (hl : Lay bp n Γ ρ S W) (hbn : bp + n + s.size ≤ UInt64.size)
     (hbL : L.lo ≤ bp ∧ bp + n + s.size ≤ L.hi) (hf : f BP = UInt64.ofNat bp)
     (henv : MEnvRel h bp env ρ S)
-    (hfe : FEnvRel f env ρ) (hnh : ∀ m, init = .var m → (S.getD m.idx default).hole = none)
+    (hfe : FEnvRel f env ρ S) (hnh : ∀ m, init = .var m → (S.getD m.idx default).hole = none)
     (hne : ∀ m, init = .var m → (S.getD m.idx default).ext = none) (hab : Above L.lo S) :
     ∃ f' h', Reaches κ ω L (accInit la init ρ) f h f' h' ∧ f' BP = f BP ∧
       (∀ x, FR ≤ x → la.holds x = false → f' x = f x) ∧
@@ -1349,7 +1350,7 @@ theorem msound_loop {Γ ts : List Ty} {s u : Ty} (N : Nat) (cs : Carry Γ ts) (i
   have hs := H.safe
   simp only [Exp.safe] at hs
   let κi : CostModel := { κ with iter := κ.iter + s.words * κ.word }
-  have hfe₁ : FEnvRel f₃ (cs.set env (cs.get env)) ρ := by
+  have hfe₁ : FEnvRel f₃ (cs.set env (cs.get env)) ρ S := by
     rw [Carry.set_get]; exact H.sl.rel.congr hfρ₃
   have hHL := G.head κi rfl
     (.seq (lowerM k tm.up (la :: ρ) (n + s.size) d) :: kk)

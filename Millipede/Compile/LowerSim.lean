@@ -189,10 +189,10 @@ theorem VS.atom {Γ : List Ty} {t : Ty} {S : List SI} {P : Nat → Bool} (a : At
 /-- The facts about slot-resident variables: they are numbered from `FR` in binding order,
 represented by the frame, never addressed by the term, and not handed back in place by its tail
 mode. -/
-structure SlotHyp {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (tm : Tl) (ρ : List Loc) (env : Env Γ)
-    (f : Frame) : Prop where
+structure SlotHyp {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (tm : Tl) (ρ : List Loc) (S : List SI)
+    (env : Env Γ) (f : Frame) : Prop where
   ok : SlotsOk ρ
-  rel : FEnvRel f env ρ
+  rel : FEnvRel f env ρ S
   na : ∀ i, (ρ.getD i default).isSlot = true → e.noAddr i = true ∧ i ∉ tm.vars
 
 /-- The refinement property of a term under the memory lowering, in every tail mode it conforms to.
@@ -206,7 +206,7 @@ def MSoundAt (κ : CostModel) (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] 
     Lay bp n Γ ρ S W → d + tm.dsz t ≤ n → Away bp d (tm.dsz t) Γ ρ S →
     bp + n + e.memNeed ≤ UInt64.size → f BP = UInt64.ofNat bp → MEnvRel h bp env ρ S →
     e.safe ω .nil env w → w.halted = false → bp + n + e.memNeed ≤ L.hi →
-    VS S (e.VSafe · tm) → SlotHyp e tm ρ env f → L.lo ≤ bp → Above L.lo S →
+    VS S (e.VSafe · tm) → SlotHyp e tm ρ S env f → L.lo ≤ bp → Above L.lo S →
     MSim κ ω L ⟨lowerM e tm ρ n d, k, f, h, w, c⟩ k (TQ tm bp d ρ S t)
       (Prot bp n d (tm.dsz t) Γ S W) (e.exec ω .nil κ .nil tm.hb env w) (SProt ρ W)
 
@@ -230,7 +230,7 @@ structure MHyp (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (tm : Tl)
   run : w.halted = false
   room : bp + n + e.memNeed ≤ L.hi
   vs : VS S (e.VSafe · tm)
-  sl : SlotHyp e tm ρ env f
+  sl : SlotHyp e tm ρ S env f
   lo : L.lo ≤ bp
   above : Above L.lo S
 
@@ -1155,23 +1155,23 @@ theorem WordsRel.congr {f f' : Frame} {t : Ty} {v : t.carrier} {k : Nat} (h : Wo
 
 /-! ### The frame relation -/
 
-theorem FEnvRel.get {f : Frame} {t : Ty} : ∀ {Γ : List Ty} {env : Env Γ} {ρ : List Loc}
-    (m : Mem t Γ), FEnvRel f env ρ → ∀ {k : Nat}, (ρ.getD m.idx default).slot? = some k →
+theorem FEnvRel.get {f : Frame} {t : Ty} : ∀ {Γ : List Ty} {env : Env Γ} {ρ : List Loc} {S : List SI}
+    (m : Mem t Γ), FEnvRel f env ρ S → ∀ {k : Nat}, (ρ.getD m.idx default).slot? = some k →
     t.slotTy = true ∧ (ρ.getD m.idx default).nw = t.slotN ∧ WordsRel t (env.get m) f k
-  | _, .cons _ _, l :: _, .here, hr, k, hk => by
+  | _, .cons _ _, l :: _, _, .here, hr, k, hk => by
     cases l with
     | slot o k' n =>
       simp only [Mem.idx, List.getD_cons_zero, Loc.slot?_slot, Option.some.injEq] at hk
       subst hk; exact ⟨hr.1.2.1, hr.1.2.2.1, hr.1.2.2.2⟩
     | _ => simp [Mem.idx] at hk
-  | _, .cons _ _, _ :: _, .there m, hr, _, hk => FEnvRel.get m hr.2 (by simpa [Mem.idx] using hk)
-  | _, .cons _ _, [], _, hr, _, _ => hr.elim
+  | _, .cons _ _, _ :: _, _, .there m, hr, _, hk => FEnvRel.get m hr.2 (by simpa [Mem.idx] using hk)
+  | _, .cons _ _, [], _, _, hr, _, _ => hr.elim
 
-theorem FEnvRel.congr {f f' : Frame} : ∀ {Γ : List Ty} {env : Env Γ} {ρ : List Loc},
-    FEnvRel f env ρ → (∀ i x, (ρ.getD i default).holds x = true → f' x = f x) →
-    FEnvRel f' env ρ
-  | _, .nil, _, hr, _ => hr
-  | _, .cons _ _, l :: _, hr, hm => by
+theorem FEnvRel.congr {f f' : Frame} : ∀ {Γ : List Ty} {env : Env Γ} {ρ : List Loc} {S : List SI},
+    FEnvRel f env ρ S → (∀ i x, (ρ.getD i default).holds x = true → f' x = f x) →
+    FEnvRel f' env ρ S
+  | _, .nil, _, _, hr, _ => hr
+  | _, .cons _ _, l :: _, _, hr, hm => by
     refine ⟨?_, FEnvRel.congr hr.2 fun i x hx => hm (i + 1) x (by simpa using hx)⟩
     have h1 := hr.1
     cases l with
@@ -1179,17 +1179,17 @@ theorem FEnvRel.congr {f f' : Frame} : ∀ {Γ : List Ty} {env : Env Γ} {ρ : L
       obtain ⟨h1, h2, h3, hw⟩ := h1
       exact ⟨h1, h2, h3, hw.congr fun x hx1 hx2 => hm 0 x (by simp; omega)⟩
     | _ => trivial
-  | _, .cons _ _, [], hr, _ => hr.elim
+  | _, .cons _ _, [], _, hr, _ => hr.elim
 
 /-- A context without slot-resident variables: any frame represents them. -/
-theorem FEnvRel.of_none {f : Frame} : ∀ {Γ : List Ty} {env : Env Γ} {ρ : List Loc},
-    ρ.length = Γ.length → (∀ i, (ρ.getD i default).slot? = none) → FEnvRel f env ρ
-  | _, .nil, _, hl, _ => List.eq_nil_of_length_eq_zero hl
-  | _, .cons _ _, l :: _, hl, hn => by
+theorem FEnvRel.of_none {f : Frame} : ∀ {Γ : List Ty} {env : Env Γ} {ρ : List Loc} {S : List SI},
+    ρ.length = Γ.length → (∀ i, (ρ.getD i default).slot? = none) → FEnvRel f env ρ S
+  | _, .nil, _, _, hl, _ => List.eq_nil_of_length_eq_zero hl
+  | _, .cons _ _, l :: _, _, hl, hn => by
     refine ⟨?_, FEnvRel.of_none (by simpa using hl) fun i => by simpa using hn (i + 1)⟩
     have := hn 0
     cases l <;> simp_all [SlotRel]
-  | _, .cons _ _, [], hl, _ => by simp at hl
+  | _, .cons _ _, [], _, hl, _ => by simp at hl
 
 theorem SlotsOk.holds {ρ : List Loc} (h : SlotsOk ρ) (i x : Nat)
     (hx : (ρ.getD i default).holds x = true) : FR ≤ x ∧ x < FR + slotsIn ρ := by
@@ -1239,29 +1239,29 @@ theorem SlotsOk.ov {ρ : List Loc} (hok : SlotsOk ρ) {i j x k : Nat}
   subst e; rw [hi] at hj; cases hj; omega
 
 /-- Slot-resident variables' slots are from `FR` on. -/
-theorem FEnvRel.ge {f : Frame} : ∀ {Γ : List Ty} {env : Env Γ} {ρ : List Loc}, FEnvRel f env ρ →
+theorem FEnvRel.ge {f : Frame} : ∀ {Γ : List Ty} {env : Env Γ} {ρ : List Loc} {S : List SI}, FEnvRel f env ρ S →
     ∀ i x, (ρ.getD i default).holds x = true → FR ≤ x
-  | _, .nil, [], _, i, x, hx => by simp at hx
-  | _, .nil, _ :: _, hr, _, _, _ => by cases hr
-  | _, .cons _ _, l :: _, hr, 0, x, hx => by
+  | _, .nil, [], _, _, i, x, hx => by simp at hx
+  | _, .nil, _ :: _, _, hr, _, _, _ => by cases hr
+  | _, .cons _ _, l :: _, _, hr, 0, x, hx => by
     cases l with
     | slot o k n => simp at hx; exact Nat.le_trans hr.1.1 hx.1
     | _ => simp at hx
-  | _, .cons _ _, _ :: _, hr, i + 1, x, hx => FEnvRel.ge hr.2 i x (by simpa using hx)
-  | _, .cons _ _, [], hr, _, _, _ => hr.elim
+  | _, .cons _ _, _ :: _, _, hr, i + 1, x, hx => FEnvRel.ge hr.2 i x (by simpa using hx)
+  | _, .cons _ _, [], _, hr, _, _, _ => hr.elim
 
 /-- The frame represents the slot-resident variables after scratch code, which keeps every slot
 from `FR` on. -/
-theorem FEnvRel.keep {f f' : Frame} {Γ : List Ty} {env : Env Γ} {ρ : List Loc}
-    (hr : FEnvRel f env ρ) (hk : ∀ x, FR ≤ x → f' x = f x) : FEnvRel f' env ρ :=
+theorem FEnvRel.keep {f f' : Frame} {Γ : List Ty} {env : Env Γ} {ρ : List Loc} {S : List SI}
+    (hr : FEnvRel f env ρ S) (hk : ∀ x, FR ≤ x → f' x = f x) : FEnvRel f' env ρ S :=
   hr.congr fun i x h => hk x (hr.ge i x h)
 
 /-- The frame relation depends only on the slot-resident variables' values. -/
-theorem FEnvRel.env_congr {f : Frame} : ∀ {Γ : List Ty} {env env' : Env Γ} {ρ : List Loc},
-    FEnvRel f env ρ → (∀ {s : Ty} (m : Mem s Γ), (ρ.getD m.idx default).isSlot = true →
-      env'.get m = env.get m) → FEnvRel f env' ρ
-  | _, .nil, .nil, _, hr, _ => hr
-  | _, .cons v env, .cons v' env', l :: ρ, hr, h => by
+theorem FEnvRel.env_congr {f : Frame} : ∀ {Γ : List Ty} {env env' : Env Γ} {ρ : List Loc} {S : List SI},
+    FEnvRel f env ρ S → (∀ {s : Ty} (m : Mem s Γ), (ρ.getD m.idx default).isSlot = true →
+      env'.get m = env.get m) → FEnvRel f env' ρ S
+  | _, .nil, .nil, _, _, hr, _ => hr
+  | _, .cons v env, .cons v' env', l :: ρ, _, hr, h => by
     refine ⟨?_, FEnvRel.env_congr hr.2 fun m hm => h (.there m) (by simpa [Mem.idx] using hm)⟩
     have h1 := hr.1
     cases l with
@@ -1269,22 +1269,30 @@ theorem FEnvRel.env_congr {f : Frame} : ∀ {Γ : List Ty} {env env' : Env Γ} {
       have e : v' = v := h .here (by simp [Mem.idx])
       rw [e]; exact h1
     | _ => trivial
-  | _, .cons _ _, .cons _ _, [], hr, _ => hr.elim
+  | _, .cons _ _, .cons _ _, [], _, hr, _ => hr.elim
+
+/-- The frame relation depends on the static facts only through the addresses `A`. -/
+theorem FEnvRel.si_congr {f : Frame} : ∀ {Γ : List Ty} {env : Env Γ} {ρ : List Loc} {S S' : List SI},
+    FEnvRel f env ρ S → (∀ i, (S'.getD i default).A = (S.getD i default).A) → FEnvRel f env ρ S'
+  | _, .nil, _, _, _, hr, _ => hr
+  | _, .cons _ _, _ :: _, S, S', hr, hA => ⟨hr.1, FEnvRel.si_congr hr.2 fun i => by
+      cases S <;> cases S' <;> simpa using hA (i + 1)⟩
+  | _, .cons _ _, [], _, _, hr, _ => hr.elim
 
 /-- Writing a place rooted at a variable in memory keeps the frame relation. -/
-theorem FEnvRel.place_set {f : Frame} {Γ : List Ty} {t : Ty} {env : Env Γ} {ρ : List Loc}
-    (hr : FEnvRel f env ρ) (p : Place Γ t) (hns : (ρ.getD p.root default).isSlot = false)
-    (v : t.carrier) : FEnvRel f (p.set env v) ρ :=
+theorem FEnvRel.place_set {f : Frame} {Γ : List Ty} {t : Ty} {env : Env Γ} {ρ : List Loc} {S : List SI}
+    (hr : FEnvRel f env ρ S) (p : Place Γ t) (hns : (ρ.getD p.root default).isSlot = false)
+    (v : t.carrier) : FEnvRel f (p.set env v) ρ S :=
   hr.env_congr fun m hm => Place.get_set_ne p env v m fun e => by rw [e, hns] at hm; cases hm
 
 /-- Writing a slot-resident variable's slots with its new value, which changes no other variable's
 slot. -/
 theorem FEnvRel.set_slots {f f' : Frame} {t : Ty} : ∀ {Γ : List Ty} {env : Env Γ}
-    {ρ : List Loc} (m : Mem t Γ) (v : t.carrier) {k : Nat}, SlotsOk ρ →
+    {ρ : List Loc} {S : List SI} (m : Mem t Γ) (v : t.carrier) {k : Nat}, SlotsOk ρ →
     (ρ.getD m.idx default).slot? = some k → WordsRel t v f' k →
-    (∀ x, FR ≤ x → (ρ.getD m.idx default).holds x = false → f' x = f x) → FEnvRel f env ρ →
-    FEnvRel f' (env.set m v) ρ
-  | _, .cons _ env, l :: ρ, .here, v, k, hok, hk, hw, hout, hr => by
+    (∀ x, FR ≤ x → (ρ.getD m.idx default).holds x = false → f' x = f x) → FEnvRel f env ρ S →
+    FEnvRel f' (env.set m v) ρ S
+  | _, .cons _ env, l :: ρ, _, .here, v, k, hok, hk, hw, hout, hr => by
     cases l with
     | slot o k' n =>
       simp only [Mem.idx, List.getD_cons_zero, Loc.slot?_slot, Option.some.injEq] at hk; subst hk
@@ -1294,7 +1302,7 @@ theorem FEnvRel.set_slots {f f' : Frame} {t : Ty} : ∀ {Γ : List Ty} {env : En
       have e := hok.1 k' rfl
       simp only [Mem.idx, List.getD_cons_zero, Loc.holds_slot]; simp; omega
     | _ => simp [Mem.idx] at hk
-  | _, .cons x env, l :: ρ, .there m, v, k, hok, hk, hw, hout, hr => by
+  | _, .cons x env, l :: ρ, _, .there m, v, k, hok, hk, hw, hout, hr => by
     have hk' : (ρ.getD m.idx default).slot? = some k := by simpa [Mem.idx] using hk
     refine ⟨?_, FEnvRel.set_slots m v hok.2 hk' hw
       (fun y hy1 hy => hout y hy1 (by simpa [Mem.idx] using hy)) hr.2⟩
@@ -1309,19 +1317,19 @@ theorem FEnvRel.set_slots {f f' : Frame} {t : Ty} : ∀ {Γ : List Ty} {env : En
       | false => simpa [Mem.idx] using hh
       | true => have := hok.2.holds m.idx y hh; subst h3; omega
     | _ => trivial
-  | _, .cons _ _, [], _, _, _, _, _, _, _, hr => hr.elim
+  | _, .cons _ _, [], _, _, _, _, _, _, _, _, hr => hr.elim
 
 /-- The frame relation holds after a subterm that may write none of the slot-resident variables. -/
-theorem FEnvRel.prot {f f' : Frame} {Γ : List Ty} {env : Env Γ} {ρ : List Loc} {W : List Bool}
-    (hr : FEnvRel f env ρ)
-    (hk : ∀ x, FR ≤ x → SProt ρ (noW W) x → f' x = f x) : FEnvRel f' env ρ :=
+theorem FEnvRel.prot {f f' : Frame} {Γ : List Ty} {env : Env Γ} {ρ : List Loc} {S : List SI} {W : List Bool}
+    (hr : FEnvRel f env ρ S)
+    (hk : ∀ x, FR ≤ x → SProt ρ (noW W) x → f' x = f x) : FEnvRel f' env ρ S :=
   hr.congr fun i x h => hk x (hr.ge i x h) ⟨i, h, noW_getD W i⟩
 
 /-- The frame relation holds after code that writes only scratch slots and slots from
 `FR + slotsIn ρ` on, which belong to a new binder. -/
-theorem FEnvRel.below {f f' : Frame} {Γ : List Ty} {env : Env Γ} {ρ : List Loc}
-    (hr : FEnvRel f env ρ) (hok : SlotsOk ρ) (hk : ∀ x, FR ≤ x → x < FR + slotsIn ρ → f' x = f x) :
-    FEnvRel f' env ρ :=
+theorem FEnvRel.below {f f' : Frame} {Γ : List Ty} {env : Env Γ} {ρ : List Loc} {S : List SI}
+    (hr : FEnvRel f env ρ S) (hok : SlotsOk ρ) (hk : ∀ x, FR ≤ x → x < FR + slotsIn ρ → f' x = f x) :
+    FEnvRel f' env ρ S :=
   hr.congr fun i x h => hk x (hok.holds i x h).1 (hok.holds i x h).2
 
 theorem SProt.push {ρ : List Loc} {W : List Bool} {x : Nat} (l : Loc) (b : Bool)
@@ -1339,23 +1347,23 @@ theorem SlotsOk.of_none : ∀ {ρ : List Loc}, (∀ i, (ρ.getD i default).slot?
       SlotsOk.of_none fun i => by simpa using h (i + 1)⟩
 
 /-- A context without slot-resident variables, such as a callee's parameters. -/
-theorem SlotHyp.of_none {Γ : List Ty} {t : Ty} {e : Exp [] Γ t} {tm : Tl} {ρ : List Loc}
+theorem SlotHyp.of_none {Γ : List Ty} {t : Ty} {e : Exp [] Γ t} {tm : Tl} {ρ : List Loc} {S : List SI}
     {env : Env Γ} {f : Frame} (hρ : ρ.length = Γ.length)
-    (h : ∀ i, (ρ.getD i default).slot? = none) : SlotHyp e tm ρ env f :=
+    (h : ∀ i, (ρ.getD i default).slot? = none) : SlotHyp e tm ρ S env f :=
   ⟨SlotsOk.of_none h, FEnvRel.of_none hρ h, fun i hi => by
     obtain ⟨k, hk⟩ := Loc.isSlot_iff.1 hi; rw [h i] at hk; cases hk⟩
 
 /-- A variable the term addresses is in memory. -/
-theorem SlotHyp.ns_of_addr {Γ : List Ty} {t : Ty} {e : Exp [] Γ t} {tm : Tl} {ρ : List Loc}
-    {env : Env Γ} {f : Frame} (H : SlotHyp e tm ρ env f) {i : Nat} (h : e.noAddr i = false) :
+theorem SlotHyp.ns_of_addr {Γ : List Ty} {t : Ty} {e : Exp [] Γ t} {tm : Tl} {ρ : List Loc} {S : List SI}
+    {env : Env Γ} {f : Frame} (H : SlotHyp e tm ρ S env f) {i : Nat} (h : e.noAddr i = false) :
     (ρ.getD i default).isSlot = false := by
   cases hs : (ρ.getD i default).isSlot
   · rfl
   · rw [(H.na i hs).1] at h; cases h
 
 /-- A variable the tail mode hands back in place is in memory. -/
-theorem SlotHyp.ns_of_tm {Γ : List Ty} {t : Ty} {e : Exp [] Γ t} {tm : Tl} {ρ : List Loc}
-    {env : Env Γ} {f : Frame} (H : SlotHyp e tm ρ env f) {i : Nat} (h : i ∈ tm.vars) :
+theorem SlotHyp.ns_of_tm {Γ : List Ty} {t : Ty} {e : Exp [] Γ t} {tm : Tl} {ρ : List Loc} {S : List SI}
+    {env : Env Γ} {f : Frame} (H : SlotHyp e tm ρ S env f) {i : Nat} (h : i ∈ tm.vars) :
     (ρ.getD i default).isSlot = false := by
   cases hs : (ρ.getD i default).isSlot
   · rfl
@@ -1363,23 +1371,23 @@ theorem SlotHyp.ns_of_tm {Γ : List Ty} {t : Ty} {e : Exp [] Γ t} {tm : Tl} {ρ
 
 /-- The slot-resident variables' facts pass to a term in the same context. -/
 theorem SlotHyp.sub {Γ : List Ty} {t t' : Ty} {e : Exp [] Γ t} {e' : Exp [] Γ t'} {tm tm' : Tl}
-    {ρ : List Loc} {env env' : Env Γ} {f f' : Frame} (H : SlotHyp e tm ρ env f)
-    (hrel : FEnvRel f' env' ρ)
+    {ρ : List Loc} {S : List SI} {env env' : Env Γ} {f f' : Frame} (H : SlotHyp e tm ρ S env f)
+    {S₂ : List SI} (hrel : FEnvRel f' env' ρ S₂)
     (hna : ∀ i, e.noAddr i = true → i ∉ tm.vars → e'.noAddr i = true ∧ i ∉ tm'.vars) :
-    SlotHyp e' tm' ρ env' f' :=
+    SlotHyp e' tm' ρ S₂ env' f' :=
   ⟨H.ok, hrel, fun i hi => hna i (H.na i hi).1 (H.na i hi).2⟩
 
 /-- The slot-resident variables' facts pass to a term under one more binder at location `l`. The
 binder is slot-resident only in the next slots, and then not addressed by the term, and the tail
 mode `tm'` hands back in place only the binder or variables that `tm` hands back. -/
 theorem SlotHyp.pushT {Γ : List Ty} {s t t' : Ty} {e : Exp [] Γ t} {e' : Exp [] (s :: Γ) t'} {tm : Tl}
-    {ρ : List Loc} {env : Env Γ} {f : Frame} (H : SlotHyp e tm ρ env f) (l : Loc)
-    (hl : ∀ k, l.slot? = some k → k = FR + slotsIn ρ) {tm' : Tl} {v : s.carrier} {env' : Env Γ}
-    {f' : Frame} (hrel : FEnvRel f' (.cons v env') (l :: ρ))
+    {ρ : List Loc} {S : List SI} {env : Env Γ} {f : Frame} (H : SlotHyp e tm ρ S env f) (l : Loc)
+    (hl : ∀ k, l.slot? = some k → k = FR + slotsIn ρ) {tm' : Tl} {v : s.carrier} {S₂ : List SI} {env' : Env Γ}
+    {f' : Frame} (hrel : FEnvRel f' (.cons v env') (l :: ρ) S₂)
     (h0 : l.isSlot = true → e'.noAddr 0 = true ∧ 0 ∉ tm'.vars)
     (hna : ∀ i, e.noAddr i = true → e'.noAddr (i + 1) = true)
     (htm : ∀ i, i + 1 ∈ tm'.vars → i ∈ tm.vars) :
-    SlotHyp e' tm' (l :: ρ) (.cons v env') f' := by
+    SlotHyp e' tm' (l :: ρ) S₂ (.cons v env') f' := by
   refine ⟨⟨hl, H.ok⟩, hrel, fun i hi => ?_⟩
   cases i with
   | zero => exact h0 (by simpa using hi)
@@ -1389,11 +1397,11 @@ theorem SlotHyp.pushT {Γ : List Ty} {s t t' : Ty} {e : Exp [] Γ t} {e' : Exp [
 
 /-- `SlotHyp.pushT` in the tail mode `tm.up`. -/
 theorem SlotHyp.push {Γ : List Ty} {s t t' : Ty} {e : Exp [] Γ t} {e' : Exp [] (s :: Γ) t'} {tm : Tl}
-    {ρ : List Loc} {env : Env Γ} {f : Frame} (H : SlotHyp e tm ρ env f) (l : Loc)
-    (hl : ∀ k, l.slot? = some k → k = FR + slotsIn ρ) {v : s.carrier} {env' : Env Γ} {f' : Frame}
-    (hrel : FEnvRel f' (.cons v env') (l :: ρ)) (h0 : l.isSlot = true → e'.noAddr 0 = true)
+    {ρ : List Loc} {S : List SI} {env : Env Γ} {f : Frame} (H : SlotHyp e tm ρ S env f) (l : Loc)
+    (hl : ∀ k, l.slot? = some k → k = FR + slotsIn ρ) {v : s.carrier} {S₂ : List SI} {env' : Env Γ} {f' : Frame}
+    (hrel : FEnvRel f' (.cons v env') (l :: ρ) S₂) (h0 : l.isSlot = true → e'.noAddr 0 = true)
     (hna : ∀ i, e.noAddr i = true → e'.noAddr (i + 1) = true) :
-    SlotHyp e' tm.up (l :: ρ) (.cons v env') f' :=
+    SlotHyp e' tm.up (l :: ρ) S₂ (.cons v env') f' :=
   H.pushT l hl hrel (fun h => ⟨h0 h, Tl.zero_not_mem_up tm⟩) hna fun _ h => Tl.succ_mem_up.1 h
 
 /-- A slot protected from a term is protected from a term that may write nothing. -/

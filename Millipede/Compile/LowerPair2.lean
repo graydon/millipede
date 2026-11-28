@@ -47,13 +47,13 @@ theorem elemStep_runs {Γ : List Ty} (i : Atom Γ .usize) {ρ : List Loc} {S : L
     {W : List Bool} {bp nn : Nat} {env : Env Γ}
     {f : Frame} {h : Heap} (R sz A : Nat) (hRX : R ≠ RX) (hRB : R ≠ BP)
     (hf : f BP = UInt64.ofNat bp) (hA : f R = UInt64.ofNat A) (henv : MEnvRel h bp env ρ S)
-    (hfe : FEnvRel f env ρ)
+    (hfe : FEnvRel f env ρ S)
     (hl : Lay bp nn Γ ρ S W) (hnh : ∀ m, i = .var m → (S.getD m.idx default).hole = none)
     (hnL : L.lo ≤ bp ∧ bp + nn ≤ L.hi) (hnU : bp + nn ≤ UInt64.size) (hab : Above L.lo S)
     (hRF : R < FR)
     {rest : Stmt} {P : Frame → Heap → Prop}
     (k : ∀ f₃, f₃ BP = f BP → f₃ R = UInt64.ofNat (A + (i.denote env).toNat * sz) →
-      (∀ x, x ≠ R → x ≠ RX → f₃ x = f x) → FEnvRel f₃ env ρ →
+      (∀ x, x ≠ R → x ≠ RX → f₃ x = f x) → FEnvRel f₃ env ρ S →
       ∃ f' h', Runs κ ω L rest f₃ h f' h' ∧ P f' h') :
     ∃ f' h', Runs κ ω L (.seq (atomWord i ρ RX) (.seq (.bin .mul RX (.slot RX)
         (.imm (UInt64.ofNat sz))) (.seq (.bin .add R (.slot R) (.slot RX)) rest))) f h f' h' ∧
@@ -81,7 +81,7 @@ theorem placeRead_pair2_runs {Γ : List Ty} {t : Ty} {n : Nat} [Inhabited t.carr
     (hs : (Place.pair2 p i j).ok env) (hnh : (Place.pair2 p i j).NH S) (hl : Lay bp n' Γ ρ S W)
     (hd : Away bp d (Ty.pair t t).size Γ ρ S)
     (hdn : d + (Ty.pair t t).size ≤ n') (hb : bp + n' ≤ UInt64.size)
-    (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ)
+    (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ S)
     (hns : (ρ.getD p.root default).isSlot = false) (hbL : L.lo ≤ bp ∧ bp + n' ≤ L.hi)
     (hab : Above L.lo S) :
     ∃ f' h', Runs κ ω L (placeRead (.pair2 p i j) ρ d) f h f' h' ∧ f' BP = f BP ∧
@@ -264,7 +264,7 @@ theorem placeWrite_pair2_runs {Γ : List Ty} {t : Ty} {N : Nat} [Inhabited t.car
     (hok : (Place.pair2 p i j).ok env) (hnh : (Place.pair2 p i j).NH S) (hl : Lay bp n Γ ρ S W)
     (hW : W.getD p.root false = true) (hsrc : n ≤ src)
     (hb : bp + src + (Ty.pair t t).size ≤ UInt64.size) (hf : f BP = UInt64.ofNat bp)
-    (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ)
+    (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ S)
     (hns : (ρ.getD p.root default).isSlot = false) (v : (Ty.pair t t).carrier)
     (hv : Data.reprBytes v (rd h (bp + src) (Ty.pair t t).size))
     (hbL : L.lo ≤ bp ∧ bp + src + (Ty.pair t t).size ≤ L.hi) (hab : Above L.lo S) :

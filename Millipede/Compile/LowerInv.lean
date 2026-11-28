@@ -580,16 +580,17 @@ it. For a one-word scalar this is `WordRel` of slot `k`. -/
 def WordsRel (t : Ty) (v : t.carrier) (f : Frame) (k : Nat) : Prop :=
   ∃ B : List UInt8, Data.reprBytes v B ∧ WordsAt f k B t.slotN
 
-/-- A slot-resident variable has its value in its `t.slotN` frame slots. -/
-def SlotRel (f : Frame) (t : Ty) (v : t.carrier) : Loc → Prop
+/-- A slot-resident variable has its value in its `t.slotN` frame slots. The variable's static
+facts `s` describe where its bytes are. -/
+def SlotRel (f : Frame) (t : Ty) (v : t.carrier) (_s : SI) : Loc → Prop
   | .slot _ k n => FR ≤ k ∧ t.slotTy = true ∧ n = t.slotN ∧ WordsRel t v f k
   | _ => True
 
-/-- The frame represents the slot-resident variables. -/
-def FEnvRel (f : Frame) : {Γ : List Ty} → Env Γ → List Loc → Prop
-  | _, .nil, ρ => ρ = []
-  | _, .cons (t := t) v env, l :: ρ => SlotRel f t v l ∧ FEnvRel f env ρ
-  | _, .cons _ _, [] => False
+/-- The frame represents the slot-resident variables, whose static facts are the list `S`. -/
+def FEnvRel (f : Frame) : {Γ : List Ty} → Env Γ → List Loc → List SI → Prop
+  | _, .nil, ρ, _ => ρ = []
+  | _, .cons (t := t) v env, l :: ρ, S => SlotRel f t v (S.headD default) l ∧ FEnvRel f env ρ S.tail
+  | _, .cons _ _, [], _ => False
 
 /-- The frame slots that a term must not change: those of the slot-resident variables it may not
 write. -/

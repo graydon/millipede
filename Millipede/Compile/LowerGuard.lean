@@ -70,7 +70,7 @@ theorem range_bword (b : Bool) (lo len : UInt64) {n : Nat} (hn : n < UInt64.size
 theorem checkLt_runs {Γ : List Ty} (i : Atom Γ .usize) {ρ : List Loc} {S : List SI}
     {W : List Bool} {bp n nn : Nat} {env : Env Γ}
     {f : Frame} {h : Heap} {b : Bool} (hn : n < UInt64.size) (hf : f BP = UInt64.ofNat bp)
-    (hY : f RY = bword b) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ)
+    (hY : f RY = bword b) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ S)
     (hl : Lay bp nn Γ ρ S W)
     (hnh : ∀ m, i = .var m → (S.getD m.idx default).hole = none) (hnL : L.lo ≤ bp ∧ bp + nn ≤ L.hi)
     (hnU : bp + nn ≤ UInt64.size) (hab : Above L.lo S) :
@@ -90,7 +90,7 @@ theorem placeCheck_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List B
     {env : Env Γ} {h : Heap}
     (henv : MEnvRel h bp env ρ S) (hl : Lay bp nn Γ ρ S W) (hnL : L.lo ≤ bp ∧ bp + nn ≤ L.hi)
     (hnU : bp + nn ≤ UInt64.size) (hab : Above L.lo S) :
-    ∀ {t : Ty} (p : Place Γ t) (c : Stmt) (f : Frame), f BP = UInt64.ofNat bp → FEnvRel f env ρ →
+    ∀ {t : Ty} (p : Place Γ t) (c : Stmt) (f : Frame), f BP = UInt64.ofNat bp → FEnvRel f env ρ S →
       placeCheck p ρ = some c → p.IdxNH S →
       ∃ f', Runs κ ω L c f h f' h ∧ f' BP = f BP ∧ f' RY = bword (p.check env) := by
   intro t p

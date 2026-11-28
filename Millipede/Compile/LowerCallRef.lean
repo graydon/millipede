@@ -570,7 +570,7 @@ address of element `lo` at `bp + d`. Only the slot changes. -/
 theorem slicePass_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool} {n bp : Nat}
     {env : Env Γ} (hl : Lay bp n Γ ρ S W) {t' : Ty} (T : Ty) (q : Place Γ t') (lo : Atom Γ .usize)
     (d : Nat) (f : Frame) (h : Heap) (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S)
-    (hfe : FEnvRel f env ρ)
+    (hfe : FEnvRel f env ρ S)
     (hc : q.contig = true) (hL : q.Lawful) (hnp : q.NotPair S) (hnq : q.IdxNH S)
     (hnlo : ∀ m, lo = .var m → (S.getD m.idx default).hole = none)
     (hdn : n ≤ d) (hU : bp + d + 8 ≤ UInt64.size) (hL8 : L.lo ≤ bp ∧ bp + d + 8 ≤ L.hi)
@@ -595,7 +595,7 @@ theorem slicePass_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bo
 `bp + d + 8`. Only the slot changes. -/
 theorem argPass_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool} {n bp : Nat}
     {env : Env Γ} (hl : Lay bp n Γ ρ S W) {t : Ty} (p : Place Γ t) (d : Nat) (f : Frame) (h : Heap)
-    (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ)
+    (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ S)
     (hg : p.ArgGood ρ S env) (hnp : p.NotPair S)
     (hdn : n ≤ d) (hU : bp + d + p.slotW ≤ UInt64.size)
     (hL : L.lo ≤ bp ∧ bp + d + p.slotW ≤ L.hi)  (hab : Above L.lo S):
@@ -765,7 +765,7 @@ at `bp + d` and `bp + d + 8`, those of the pieces of the parameter's storage. On
 changes. -/
 theorem refArg_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool} {n bp : Nat}
     {env : Env Γ} (hl : Lay bp n Γ ρ S W) {t : Ty} (c : Bool) (p : Place Γ t) (d : Nat) (f : Frame)
-    (h : Heap) (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ)
+    (h : Heap) (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ S)
     (hg : p.ArgGood ρ S env) (hnp : p.NotPair S) (hc : p.ConvOk c S env)
     (hdn : n ≤ d) (hU : bp + d + refW c ≤ UInt64.size) (hL : L.lo ≤ bp ∧ bp + d + refW c ≤ L.hi)
     (hab : Above L.lo S):
@@ -969,7 +969,7 @@ theorem rargsCopy_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bo
     {env : Env Γ} (wp : Nat → Bool) (hl : Lay bp n Γ ρ S W) (hab : Above L.lo S) :
     ∀ {ps os : List Ty} (args : RArgs Γ ps os) (cs : List Bool) (o j : Nat) (f : Frame) (h : Heap),
       args.WordOk wp j →
-      f BP = UInt64.ofNat bp → MEnvRel h bp env ρ S → FEnvRel f env ρ → args.Good ρ S env →
+      f BP = UInt64.ofNat bp → MEnvRel h bp env ρ S → FEnvRel f env ρ S → args.Good ρ S env →
       args.ExtOk S → args.ConvOk S env cs →
       bp + n + o + args.frame cs ≤ UInt64.size → L.lo ≤ bp ∧ bp + n + o + args.frame cs ≤ L.hi →
       ∃ f' h', Runs κ ω L (rargsCopy wp args cs ρ (n + o) j) f h f' h' ∧ f' BP = f BP ∧
@@ -1080,7 +1080,7 @@ theorem rargsWords_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List B
     (hnL : L.lo ≤ bp ∧ bp + n ≤ L.hi) (hnU : bp + n ≤ UInt64.size) :
     ∀ {ps os : List Ty} (args : RArgs Γ ps os) (j : Nat) (f : Frame) (h : Heap),
       args.WordOk wp j → (∀ i, wp (j + i) = true → REXT + j + i < FR) →
-      f BP = UInt64.ofNat bp → MEnvRel h bp env ρ S → FEnvRel f env ρ → args.Good ρ S env →
+      f BP = UInt64.ofNat bp → MEnvRel h bp env ρ S → FEnvRel f env ρ S → args.Good ρ S env →
       ∃ f', Runs κ ω L (rargsWords wp args ρ j) f h f' h ∧ f' BP = f BP ∧
         (∀ x, (∀ j', j ≤ j' → x ≠ REXT + j') → f' x = f x) ∧ args.Words wp env f' j
   | _, _, .nil, _, f, h, _, _, _, _, _, _ => ⟨f, Runs.skip _ _, rfl, fun _ _ => rfl, trivial⟩
@@ -1117,13 +1117,13 @@ theorem rargsWords_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List B
 `j`, held in the caller's scratch slot `REXT + j`, is in the callee's frame slot that `slotW`
 assigns to it. -/
 theorem FEnvRel.rparams {Γ : List Ty} {env : Env Γ} (wp : Nat → Bool) (f G : Frame) :
-    ∀ {ps os : List Ty} (args : RArgs Γ ps os) (cs : List Bool) (o j : Nat),
+    ∀ {ps os : List Ty} (args : RArgs Γ ps os) (cs : List Bool) (o j : Nat) {S' : List SI},
       args.WordOk wp j → args.Words wp env f j →
       (∀ i, i < (paramWords wp ps j).length →
         G (FR + i) = ((paramWords wp ps j).getD i (.imm 0)).eval f) →
-      FEnvRel G (args.denote env) (slotW wp (args.locs cs o) j)
-  | _, _, .nil, _, _, _, _, _, _ => rfl
-  | _, _, .own (t := t) a as, cs, o, j, hwp, hw, hG => by
+      FEnvRel G (args.denote env) (slotW wp (args.locs cs o) j) S'
+  | _, _, .nil, _, _, _, _, _, _, _ => rfl
+  | _, _, .own (t := t) a as, cs, o, j, _, hwp, hw, hG => by
     simp only [RArgs.locs, slotW, RArgs.denote]
     refine ⟨?_, FEnvRel.rparams wp f G as cs.tail (o + t.size) (j + 1) (hwp.tail rfl rfl) hw.2
       fun i hi => ?_⟩
@@ -1138,8 +1138,8 @@ theorem FEnvRel.rparams {Γ : List Ty} {env : Env Γ} (wp : Nat → Bool) (f G :
       · trivial
     · rw [hG i (by simp only [paramWords, List.length_append]; omega)]
       simp only [paramWords, List.getD_eq_getElem?_getD, List.getElem?_append_left hi]
-  | _, _, .shr p as, cs, o, j, hwp, hw, hG
-  | _, _, .mut p as, cs, o, j, hwp, hw, hG => by
+  | _, _, .shr p as, cs, o, j, _, hwp, hw, hG
+  | _, _, .mut p as, cs, o, j, _, hwp, hw, hG => by
     simp only [RArgs.locs, slotW, RArgs.denote, hwp.ref rfl, Bool.false_eq_true, ite_false]
     refine ⟨by unfold refLocC; split <;> trivial, FEnvRel.rparams wp f G as cs.tail _ (j + 1)
       (hwp.tail rfl rfl) hw fun i hi => ?_⟩
@@ -2011,7 +2011,7 @@ theorem msound_callRef {Γ ps os : List Ty} {r u : Ty} (name : String) (req : En
   -- the callee's frame: its base pointer and its word parameters' words
   have hws₂ : args.Words (args.wp body) env f₂ 0 := hws.congr fun j' _ => by
     simp only [f₂]; exact Frame.set_ne _ _ (by simp only [REXT, RX]; omega)
-  have hfe := FEnvRel.rparams (args.wp body) f₂ (Frame.ofList ((callOps (args.wp body) ps).map
+  have hfe := fun S' => FEnvRel.rparams (S' := S') (args.wp body) f₂ (Frame.ofList ((callOps (args.wp body) ps).map
     (Operand.eval f₂))) args (callConv body args) 0 0 hwo hws₂ fun i _ => callOps_frame _ _ _ i
   have hcallee := ihb.app (L := L) (n := P + r.size) (d := P) (env := args.denote env) (h := h₁)
     ⟨hCb, callTl_ok r args _, H.restr.2.1, H.lawful.2.1, H.frozen.2.1,
@@ -2027,7 +2027,7 @@ theorem msound_callRef {Γ ps os : List Ty} {r u : Ty} (name : String) (req : En
           rcases hv _ _ 0 this.1 with h' | h'
           · simpa using h'
           · simp only [Nat.zero_add, Bool.and_eq_true] at h'; exact h'.1,
-      ⟨SlotsOk.slotW _ _ 0 (args.locs_slot? _ 0), hfe, fun i hi =>
+      ⟨SlotsOk.slotW _ _ 0 (args.locs_slot? _ 0), hfe _, fun i hi =>
         ⟨by have := slotW_slot _ _ 0 i (args.locs_slot? _ 0) hi
             simp only [RArgs.wp, Exp.wordParam, Nat.zero_add, Bool.and_eq_true] at this
             exact this.1.2,

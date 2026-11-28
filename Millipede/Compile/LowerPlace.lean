@@ -221,7 +221,7 @@ theorem ofNat_toNat_mul (x : UInt64) (sz : Nat) :
 theorem elemAddr_runs {Γ : List Ty} (i : Atom Γ .usize) {ρ : List Loc} {S : List SI}
     {W : List Bool} {n bp : Nat} {env : Env Γ} {f : Frame} {h : Heap} (sz A : Nat)
     (hf : f BP = UInt64.ofNat bp) (hA : f RA = UInt64.ofNat A) (henv : MEnvRel h bp env ρ S)
-    (hfe : FEnvRel f env ρ)
+    (hfe : FEnvRel f env ρ S)
     (hl : Lay bp n Γ ρ S W) (hnh : ∀ m, i = .var m → (S.getD m.idx default).hole = none)
     (hnL : L.lo ≤ bp ∧ bp + n ≤ L.hi) (hnU : bp + n ≤ UInt64.size) (hab : Above L.lo S) :
     ∃ f', Runs κ ω L (elemAddr i ρ sz) f h f' h ∧ f' BP = f BP ∧
@@ -301,7 +301,7 @@ theorem pair_lens {s t : Ty} {sh : Shape} (l : Lens s t) (hL : l.Lawful)
 /-- The address code of a contiguous place that is not a pair reference as a whole. -/
 theorem placeAddr_runs {Γ : List Ty} {t : Ty} (p : Place Γ t) {ρ : List Loc} {S : List SI}
     {W : List Bool} {n bp : Nat} {env : Env Γ} {f : Frame} {h : Heap} (hc : p.contig = true)
-    (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ)
+    (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ S)
     (hl : Lay bp n Γ ρ S W)
     (hnh : p.IdxNH S) (hL : p.Lawful) (hnp : p.NotPair S) (hnL : L.lo ≤ bp ∧ bp + n ≤ L.hi)
     (hnU : bp + n ≤ UInt64.size) (hab : Above L.lo S) :
@@ -382,7 +382,7 @@ theorem placeAddr_runs {Γ : List Ty} {t : Ty} (p : Place Γ t) {ρ : List Loc} 
 
 theorem placeAddrD_base {Γ : List Ty} {t : Ty} (p : Place Γ t) {ρ : List Loc} {S : List SI}
     {W : List Bool} {n bp : Nat} {env : Env Γ} {f : Frame} {h : Heap} (hc : p.contig = true)
-    (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ)
+    (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ S)
     (hl : Lay bp n Γ ρ S W)
     (hnh : p.IdxNH S) (hL : p.Lawful) (hnp : p.NotPair S) (hnL : L.lo ≤ bp ∧ bp + n ≤ L.hi)
     (hnU : bp + n ≤ UInt64.size) (hab : Above L.lo S)
@@ -399,7 +399,7 @@ theorem placeAddrD_base {Γ : List Ty} {t : Ty} (p : Place Γ t) {ρ : List Loc}
 place's address less the displacement. -/
 theorem placeAddrD_runs {Γ : List Ty} {t : Ty} (p : Place Γ t) {ρ : List Loc} {S : List SI}
     {W : List Bool} {n bp : Nat} {env : Env Γ} {f : Frame} {h : Heap} (hc : p.contig = true)
-    (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ)
+    (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ S)
     (hl : Lay bp n Γ ρ S W)
     (hnh : p.IdxNH S) (hL : p.Lawful) (hnp : p.NotPair S) (hnL : L.lo ≤ bp ∧ bp + n ≤ L.hi)
     (hnU : bp + n ≤ UInt64.size) (hab : Above L.lo S) :
@@ -1336,7 +1336,7 @@ theorem placeRead_runs {Γ : List Ty} {t : Ty} (p : Place Γ t) {ρ : List Loc} 
     {W : List Bool} {n d bp : Nat} {env : Env Γ} {f : Frame} {h : Heap} (hc : p.contig = true)
     (hL : p.Lawful) (hok : p.ok env) (hnh : p.NH S) (hl : Lay bp n Γ ρ S W)
     (hd : Away bp d t.size Γ ρ S) (hdn : d + t.size ≤ n) (hbn : bp + n ≤ UInt64.size)
-    (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ)
+    (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ S)
     (hnL : L.lo ≤ bp ∧ bp + n ≤ L.hi) (hpv : p.ExtOk S) (hns :
     (ρ.getD p.root default).isSlot = false)
     (hab : Above L.lo S) :
@@ -1361,7 +1361,7 @@ theorem placeRead_runs {Γ : List Ty} {t : Ty} (p : Place Γ t) {ρ : List Loc} 
 /-- The words of a whole-word field of a slot-resident structure held from slot `k`: its slots from
 `k + lensOff l / 8` hold the field, by the lens's byte law on the structure's words. -/
 theorem field_words {Γ : List Ty} {s t : Ty} (m : Mem s Γ) (l : Lens s t) {ρ : List Loc}
-    {env : Env Γ} {f : Frame} {o k n : Nat} (hfe : FEnvRel f env ρ)
+    {env : Env Γ} {f : Frame} {o k n : Nat} (hfe : FEnvRel f env ρ S)
     (hρ : ρ.getD m.idx default = .slot o k n) (hL : l.Lawful) (ho : lensOff l % 8 = 0)
     (h8 : t.size % 8 = 0) (hts : t.slotTy = true) :
     lensOff l / 8 + t.slotN ≤ n ∧ s.slotTy = true ∧ n = s.slotN ∧ s.size = 8 * n ∧
@@ -1418,7 +1418,7 @@ theorem _root_.Millipede.Place.slotField_of {Γ : List Ty} {t : Ty} (p : Place �
 /-- A read or write of a place that is not a whole-word field, under a term that addresses its root
 only through whole-word fields, has its root in memory. -/
 theorem SlotHyp.ns_of_field {Γ : List Ty} {t u : Ty} {e : Exp [] Γ u} {tm : Tl} {ρ : List Loc}
-    {env : Env Γ} {f : Frame} (H : SlotHyp e tm ρ env f) (p : Place Γ t)
+    {env : Env Γ} {f : Frame} (H : SlotHyp e tm ρ S env f) (p : Place Γ t)
     (hna : e.noAddr p.root = true → p.wordField p.root = true) (hsf : p.slotField ρ = none) :
     (ρ.getD p.root default).isSlot = false := by
   cases hs : (ρ.getD p.root default).isSlot
@@ -1564,7 +1564,7 @@ theorem msound_assign_slot {Γ : List Ty} {t u : Ty} (m : Mem t Γ) (a : Atom Γ
       obtain ⟨_, hn', _⟩ := H.sl.rel.get m' hk'
       rw [hn'] at this; exact this
   have hxs : (ρ.getD m.idx default).isSlot = true := Loc.isSlot_iff.2 ⟨x, hx⟩
-  have hfe : FEnvRel f' ((Place.var m).set env (a.denote env)) ρ :=
+  have hfe : FEnvRel f' ((Place.var m).set env (a.denote env)) ρ S :=
     H.sl.rel.set_slots m _ H.sl.ok hx hv fun y hy hn => hout y hy (by
       have := Loc.holds_false hx hn; rw [hnw] at this; exact this)
   have hW : W.getD m.idx false = true := H.restr.1
@@ -1620,7 +1620,7 @@ theorem msound_assign_field {Γ : List Ty} {t u : Ty} (p : Place Γ t) (a : Atom
   have hk : (ρ.getD m.idx default).slot? = some k0 := by rw [hρ]; rfl
   have hxs : (ρ.getD m.idx default).isSlot = true := Loc.isSlot_iff.2 ⟨k0, hk⟩
   have hFR := hran.1
-  have hfe : FEnvRel f' ((Place.field (.var m) l).set env (a.denote env)) ρ :=
+  have hfe : FEnvRel f' ((Place.field (.var m) l).set env (a.denote env)) ρ S :=
     H.sl.rel.set_slots m _ H.sl.ok hk hws' fun y hy hn => hout y hy (by
       have := Loc.holds_false hk hn; rw [hρ, Loc.nw_slot] at this; omega)
   have hW : W.getD m.idx false = true := H.restr.1
@@ -1659,7 +1659,7 @@ represent its value. -/
 theorem assignW_direct {Γ : List Ty} {t : Ty} (p : Place Γ t) (a : Atom Γ t) {ρ : List Loc}
     {S : List SI} {W : List Bool} {n bp : Nat} {env : Env Γ} {f : Frame} {h : Heap}
     (hc : p.contig = true) (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S)
-    (hfe : FEnvRel f env ρ) (hl : Lay bp n Γ ρ S W) (hnh : p.IdxNH S) (hL : p.Lawful)
+    (hfe : FEnvRel f env ρ S) (hl : Lay bp n Γ ρ S W) (hnh : p.IdxNH S) (hL : p.Lawful)
     (hnp : p.NotPair S) (hnL : L.lo ≤ bp ∧ bp + n ≤ L.hi) (hnU : bp + n ≤ UInt64.size)
     (hab : Above L.lo S)
     (hA : placeA p S env + t.size ≤ bp + n) (hd : (∃ v, a = .lit v) ∨ a.slotOf ρ ≠ none) :
@@ -1765,7 +1765,7 @@ theorem msound_assign {Γ : List Ty} {t u : Ty} (p : Place Γ t) (a : Atom Γ t)
   generalize wr (wr h (bp + n) B) (placeA p S env) B = H' at hr₃ hH'' hHout
   have henv₂ := place_set p hc H.lawful.1 hs.1 henv₁ hl H.restr.1 (by omega) hpv hns H'
     (a.denote env) (fun x hx hn => hHout x (by omega) hn) (by rw [hH'']; exact hBr)
-  have hfe₃ : FEnvRel f₃ (p.set env (a.denote env)) ρ :=
+  have hfe₃ : FEnvRel f₃ (p.set env (a.denote env)) ρ S :=
     ((H.sl.rel.keep fun x hx => (hr₃.keep x hx).trans ((hr₂.keep x hx).trans (hr₁.keep x hx))).place_set
       p hns _)
   have hK := ih.app (H.cont H.assignK

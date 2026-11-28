@@ -337,7 +337,7 @@ theorem _root_.Millipede.Place.bindLoc_some {Γ : List Ty} {t : Ty} {p : Place �
   simp [Place.bindLoc, h]
 
 theorem _root_.Millipede.Place.bindLoc_slotRel {Γ : List Ty} {t : Ty} (p : Place Γ t)
-    (ρ : List Loc) (o : Nat) (f : Frame) (T : Ty) (v : T.carrier) : SlotRel f T v (p.bindLoc ρ o) := by
+    (ρ : List Loc) (o : Nat) (f : Frame) (T : Ty) (v : T.carrier) (s : SI) : SlotRel f T v s (p.bindLoc ρ o) := by
   rcases p.bindLoc_cases ρ o with ⟨_, e⟩ | ⟨_, e⟩ | e <;> rw [e] <;> trivial
 
 /-- The type of a variable is determined by its position. -/
@@ -551,7 +551,7 @@ theorem msound_borrowShr_of {Γ : List Ty} {t u v : Ty} (p : Place Γ t) (body :
       B.lay.mono (by omega), by simp [Tl.dsz], by simp only [Tl.dsz]; exact B.lay.away (Nat.le_refl _),
       by omega, hfb₂, B.envRel, H.safe.2.1, H.run, by omega,
       hV0.elim (fun e => VS.push _ e hV) (fun e => VS.push_view _ e hV),
-      H.sl.pushT (p.bindLoc ρ n) (by simp) ⟨p.bindLoc_slotRel ρ n _ _ _, hfe₂⟩ (by simp [Loc.isSlot_iff])
+      H.sl.pushT (p.bindLoc ρ n) (by simp) ⟨p.bindLoc_slotRel ρ n _ _ _ _, hfe₂⟩ (by simp [Loc.isSlot_iff])
         (fun i h => by simp only [Exp.noAddr, Bool.and_eq_true] at h; exact h.1.2)
         (by simp [Tl.vars]), H.lo, B.above⟩
     (.seq (lowerM k tm.up (.own (n + wd) :: ρ) (n + wd + u.size) d) :: kk)
@@ -721,7 +721,8 @@ theorem msound_borrowMut_of {Γ : List Ty} {t u v : Ty} (p : Place Γ t)
       H.restr.2.1, H.lawful.2.1, H.frozen.2.1, hHb, B.lay.mono (by omega), by simp [Tl.dsz],
       by simp only [Tl.dsz]; exact B.lay.away (Nat.le_refl _), by omega, hfb₂, B.envRel, H.safe.2.1,
       H.run, by omega, hV0.elim (fun e => VS.push _ e hV) (fun e => VS.push_view _ e hV),
-      H.sl.pushT (p.bindLoc ρ n) (by simp) ⟨p.bindLoc_slotRel ρ n _ _ _, hfe₂⟩ (by simp [Loc.isSlot_iff])
+      H.sl.pushT (p.bindLoc ρ n) (by simp) ⟨p.bindLoc_slotRel ρ n _ _ _ _,
+        hfe₂.si_congr fun i => setHoleAt_getD_A S p.root i Hl⟩ (by simp [Loc.isSlot_iff])
         (fun i h => by simp only [Exp.noAddr, Bool.and_eq_true] at h; exact h.1.2)
         (by simp [Tl.vars]), H.lo, B.above⟩
     (.seq (lowerM k tm.up (.own (n + wd) :: ρ) (n + wd + u.size) d) :: kk)

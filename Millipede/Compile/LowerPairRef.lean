@@ -141,7 +141,7 @@ variable, puts element `i`'s address into `RA` and element `j`'s into `RB`. -/
 theorem pairAddr_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool} {n bp : Nat}
     {env : Env Γ} (hl : Lay bp n Γ ρ S W) {t' : Ty} (T : Ty) (q : Place Γ t') (i j : Atom Γ .usize)
     (f : Frame) (h : Heap) (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S)
-    (hfe : FEnvRel f env ρ) (hc : q.contig = true) (hL : q.Lawful) (hnp : q.NotPair S) (hnq : q.IdxNH S)
+    (hfe : FEnvRel f env ρ S) (hc : q.contig = true) (hL : q.Lawful) (hnp : q.NotPair S) (hnq : q.IdxNH S)
     (hni : ∀ m, i = .var m → (S.getD m.idx default).hole = none)
     (hnj : ∀ m, j = .var m → (S.getD m.idx default).hole = none) (hnL : L.lo ≤ bp ∧ bp + n ≤ L.hi)
     (hnU : bp + n ≤ UInt64.size) (hab : Above L.lo S) :
@@ -236,7 +236,7 @@ and arguments are stated once over `PairAt`. -/
 structure PairAt {Γ : List Ty} {T : Ty} (p : Place Γ (.pair T T)) (ρ : List Loc) (S : List SI)
     (W : List Bool) (n bp : Nat) (env : Env Γ) (h : Heap) (Ai Aj : Nat) (H : Hole) : Prop where
   code : ∀ (κ : CostModel) (ω : Oracle) (L : Span) (f : Frame), f BP = UInt64.ofNat bp →
-    FEnvRel f env ρ → L.lo ≤ bp ∧ bp + n ≤ L.hi → bp + n ≤ UInt64.size → Above L.lo S →
+    FEnvRel f env ρ S → L.lo ≤ bp ∧ bp + n ≤ L.hi → bp + n ≤ UInt64.size → Above L.lo S →
     ∃ f', Runs κ ω L (placeAddr p ρ) f h f' h ∧ f' BP = f BP ∧ f' RA = UInt64.ofNat Ai ∧
       f' RB = UInt64.ofNat Aj
   store : ∀ d, refStore p ρ d = pairStore d

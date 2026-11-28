@@ -45,7 +45,7 @@ structure SliceAt {Γ : List Ty} {T : Ty} {N : Nat} (p : Place Γ (.view T N)) (
     (ρ : List Loc) (S : List SI) (W : List Bool) (n bp : Nat) (env : Env Γ) (h : Heap) (A : Nat)
     (Hl : Hole) : Prop where
   code : ∀ (κ : CostModel) (ω : Oracle) (L : Span) (f : Frame), f BP = UInt64.ofNat bp →
-    FEnvRel f env ρ → L.lo ≤ bp ∧ bp + n ≤ L.hi → bp + n ≤ UInt64.size → Above L.lo S →
+    FEnvRel f env ρ S → L.lo ≤ bp ∧ bp + n ≤ L.hi → bp + n ≤ UInt64.size → Above L.lo S →
     ∃ f', Runs κ ω L (placeAddr p ρ) f h f' h ∧ f' BP = f BP ∧ f' RA = UInt64.ofNat A
   store : ∀ d, refStore p ρ d = .store .w64 (.slot BP) (UInt64.ofNat d) (.slot RA)
   hle : (len.denote env).toNat ≤ N

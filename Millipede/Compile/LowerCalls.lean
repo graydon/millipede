@@ -86,7 +86,7 @@ theorem argsPass_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Boo
     ∀ {ps : List Ty} (args : Args Γ ps) (o j : Nat) (f : Frame) (h : Heap),
       (∀ i, wp (j + i) = true → (ps.getD i .unit).wordTy = true ∧ REXT + j + i < FR) →
       bp + n + o + ctxSize ps ≤ UInt64.size → f BP = UInt64.ofNat bp → MEnvRel h bp env ρ S →
-      FEnvRel f env ρ → args.NoHole S → L.lo ≤ bp ∧ bp + n + o + ctxSize ps ≤ L.hi → args.NoExt S →
+      FEnvRel f env ρ S → args.NoHole S → L.lo ≤ bp ∧ bp + n + o + ctxSize ps ≤ L.hi → args.NoExt S →
       Above L.lo S → ∃ f' h', Runs κ ω L (argsPass wp args ρ (n + o) j) f h f' h' ∧ f' BP = f BP ∧
         (∀ x, x ≠ RT → x ≠ RP → (∀ j', j ≤ j' → x ≠ REXT + j') → f' x = f x) ∧
         (∀ a, a < UInt64.size → ¬ (bp + n + o ≤ a ∧ a < bp + n + o + ctxSize ps) →
@@ -230,13 +230,13 @@ theorem VS.of_none {S : List SI} {P : Nat → Bool} (h : ∀ i, (S.getD i defaul
 the caller's scratch slot `REXT + j`, is in the callee's frame slot that `paramLocs` assigns to
 it. -/
 theorem FEnvRel.params {Γ : List Ty} {env : Env Γ} (wp : Nat → Bool) (f G : Frame) :
-    ∀ {ps : List Ty} (args : Args Γ ps) (o j : Nat),
+    ∀ {ps : List Ty} (args : Args Γ ps) (o j : Nat) {S' : List SI},
       (∀ i, wp (j + i) = true → (ps.getD i .unit).wordTy = true) → args.Words wp env f j →
       (∀ i, i < (paramWords wp ps j).length →
         G (FR + i) = ((paramWords wp ps j).getD i (.imm 0)).eval f) →
-      FEnvRel G (args.denote env) (paramLocs wp ps o j)
-  | _, .nil, _, _, _, _, _ => rfl
-  | _, .cons (t := t) (ts := ts) a as, o, j, hts, hw, hG => by
+      FEnvRel G (args.denote env) (paramLocs wp ps o j) S'
+  | _, .nil, _, _, _, _, _, _ => rfl
+  | _, .cons (t := t) (ts := ts) a as, o, j, _, hts, hw, hG => by
     simp only [Flat.paramLocs, Args.denote]
     have hts' : ∀ i, wp (j + 1 + i) = true → (ts.getD i .unit).wordTy = true := fun i hi => by
       have := hts (i + 1) (by rw [show j + (i + 1) = j + 1 + i by omega]; exact hi)
@@ -329,7 +329,7 @@ theorem call_entry {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp [] ps 
   have hws₂ : args.Words body.wordParam env f₂ 0 := hws.congr fun j' _ => by
     simp only [f₂]; exact Frame.set_ne _ _ (by simp only [REXT, RX]; omega)
   have hfe := FEnvRel.params body.wordParam f₂ (Frame.ofList ((callOps body.wordParam ps).map
-    (Operand.eval f₂))) args 0 0 (fun i hi => (hwp i hi).1) hws₂ fun i _ => callOps_frame _ _ _ i
+    (Operand.eval f₂))) args 0 0 (S' := ownS (bp + n) (paramOffs ps 0)) (fun i hi => (hwp i hi).1) hws₂ fun i _ => callOps_frame _ _ _ i
   refine ⟨f₁, f₂, h₁, hr₁, hrun₂, hb₁, hf₂.trans H.bpOk.symm, fun x hx => ?_,
     fun a ha => hout₁ a (by omega) (by omega),
     ⟨hCc, hOc, H.restr, H.lawful, H.frozen, HoleAv.none_of (ownS_hole _ _),
@@ -589,7 +589,7 @@ theorem copies_runs {Γ : List Ty} {t : Ty} (a : Atom Γ t) {ρ : List Loc} {S :
     (hnh : ∀ m, a = .var m → (S.getD m.idx default).hole = none)
     (hne : ∀ m, a = .var m → (S.getD m.idx default).ext = none) (hab : Above L.lo S) :
     ∀ (os : List Nat) (f : Frame) (h : Heap), f BP = UInt64.ofNat bp → MEnvRel h bp env ρ S →
-      FEnvRel f env ρ → (∀ o ∈ os, o + t.size ≤ Sz) →
+      FEnvRel f env ρ S → (∀ o ∈ os, o + t.size ≤ Sz) →
       (os.map fun o => (o, t.size)).Pairwise (fun a b => Disj a.1 a.2 b.1 b.2) →
       ∃ f' h', Runs κ ω L (os.foldr (fun o c => .seq (atomTo a ρ (d + o)) c) .skip) f h f' h' ∧
         f' BP = f BP ∧ MEnvRel h' bp env ρ S ∧
@@ -648,7 +648,7 @@ theorem argsTo_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool}
     (hl : Lay bp n Γ ρ S W) (hd : Away bp d Sz Γ ρ S) (hdS : d + Sz ≤ n)
     (hbn : bp + n ≤ UInt64.size) (hnL : L.lo ≤ bp ∧ bp + n ≤ L.hi) (hab : Above L.lo S) :
     ∀ {ps : List Ty} (args : Args Γ ps) (oss : List (List Nat)) (f : Frame) (h : Heap),
-      f BP = UInt64.ofNat bp → MEnvRel h bp env ρ S → FEnvRel f env ρ → args.NoHole S →
+      f BP = UInt64.ofNat bp → MEnvRel h bp env ρ S → FEnvRel f env ρ S → args.NoHole S →
       args.NoExtFor S oss →
       (∀ q ∈ placements ps oss, q.1 + q.2 ≤ Sz) →
       (placements ps oss).Pairwise (fun a b => Disj a.1 a.2 b.1 b.2) →
@@ -750,7 +750,7 @@ theorem placements_cs : ∀ {ps : List Ty} (cs : List (Nat × Nat × Nat)),
 /-- The in-place arguments of a tail constructor are represented by bytes that agree with each
 variable's location, which is its storage or the word in its frame slot. -/
 theorem argsAt_vars {Γ : List Ty} {env : Env Γ} {h : Heap} {f : Frame} {bp : Nat} {ρ : List Loc}
-    {S : List SI} (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ) :
+    {S : List SI} (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ S) :
     ∀ {ps : List Ty} (rest : Args Γ ps) (cs : List (Nat × Nat × Nat)),
       rest.areVars (cs.map (·.1)) = true → tySizes ps = cs.map (·.2.2) →
       (∀ c ∈ cs, (S.getD c.1 default).hole = none) →

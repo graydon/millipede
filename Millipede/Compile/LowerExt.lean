@@ -209,7 +209,7 @@ only `RA`, `RX` and those two slots change. -/
 theorem sliceArg_runs {Γ : List Ty} {N : Nat} (a : Place Γ (.arr .u8 N)) (lo len : Atom Γ .usize)
     {ρ : List Loc} {S : List SI} {W : List Bool} {n bp : Nat} {env : Env Γ} {f : Frame} {h : Heap}
     {x : Nat} (hx : RX < x) (hxF : x + 1 < FR) (hf : f BP = UInt64.ofNat bp)
-    (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ)
+    (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ S)
     (hl : Lay bp n Γ ρ S W) (hs : SliceOk ρ S env a lo len) (hnL : L.lo ≤ bp ∧ bp + n ≤ L.hi)
     (hnU : bp + n ≤ UInt64.size) (hab : Above L.lo S) :
     ∃ f', Runs κ ω L (extArgs.sliceArg a lo len ρ x) f h f' h ∧
@@ -246,7 +246,7 @@ theorem extArgs_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool
     {env : Env Γ} {h : Heap} (hl : Lay bp n Γ ρ S W) (hnL : L.lo ≤ bp ∧ bp + n ≤ L.hi)
     (hnU : bp + n ≤ UInt64.size) (hab : Above L.lo S) {ps : List ExtParam} (args : EArgs Γ ps) :
     ∀ (x : Nat) (f : Frame), RX < x → x + args.wordCount ≤ FR → f BP = UInt64.ofNat bp →
-      MEnvRel h bp env ρ S → FEnvRel f env ρ → args.MOk ρ S env →
+      MEnvRel h bp env ρ S → FEnvRel f env ρ S → args.MOk ρ S env →
       ∃ f', Runs κ ω L (extArgs args ρ x).1 f h f' h ∧
         (∀ y, y < x → y ≠ RA → y ≠ RX → f' y = f y) ∧
         extWords f' (extArgs args ρ x).2 = args.words env ∧

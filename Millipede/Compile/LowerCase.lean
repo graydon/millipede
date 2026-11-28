@@ -104,7 +104,7 @@ theorem case_arm {Γ : List Ty} {a u : Ty} (eA : Exp [] (a :: Γ) u) (ihA : MSou
     (hr : Runs κ ω L pre f₁ h₁ f₂ h₂) (hf₂ : f₂ BP = f₁ BP)
     (hm : ∀ y, y < bp + n' → h₂ (UInt64.ofNat y) = h₁ (UInt64.ofNat y))
     (hx : Data.reprBytes x (rd h₂ (bp + n') a.size)) (henv : MEnvRel h₁ bp env ρ S)
-    (hfe : FEnvRel f₁ env ρ) (hs : eA.safe ω .nil (.cons x env) w)
+    (hfe : FEnvRel f₁ env ρ S) (hs : eA.safe ω .nil (.cons x env) w)
     (hbL : L.lo ≤ bp ∧ bp + n' + (a.size + eA.memNeed) ≤ L.hi) :
     MSim κ ω L ⟨.seq pre (lowerM eA tm.up (.own n' :: ρ) (n' + a.size) d), k, f₁, h₁, w, c⟩ k
       (TQ tm bp d ρ S u) (Prot bp n d (tm.dsz u) Γ S W) (eA.exec ω .nil κ .nil tm.up.hb (.cons x env) w) (SProt ρ W) :=
@@ -246,7 +246,7 @@ theorem msound_case {Γ : List Ty} {t p q u : Ty} (s : Atom Γ t) (sp : Split t 
       simp only [Exp.VSafe, Bool.and_eq_true, Bool.not_eq_true'] at h; exact h.1.1)
     (fun m e => by subst e; unfold Loc.isSlot; simp only [Atom.slotOf] at hso; rw [hso]; rfl)
     H.above H.run hLs
-  have hfe₂ : ∀ v, FEnvRel (f₁.set RX v) env ρ := fun v =>
+  have hfe₂ : ∀ v, FEnvRel (f₁.set RX v) env ρ S := fun v =>
     H.sl.rel.keep fun x hx => (Frame.set_keep f₁ v (by decide) x hx).trans (hfk₁ x hx)
   have henv₁ := H.envRel.above H.lay hm₁
   have hx := hLx _ _ hrep
