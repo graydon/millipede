@@ -171,6 +171,10 @@ structure Ops.Laws (O : Ops A) (abi : Abi A.isa) (C : Conv A) (D : Selector A)
   cnt_baseAbs : C.absData = true → ∀ P fn x, cnt P fn (.base x) =
     O.symLen + (O.fin (C.k + C.c) x (O.dst (C.k + C.c) x)).length := by intro h; cases h
   symLen_pos : C.absData = true → 0 < O.symLen := by intro h; cases h
+  /-- The return-address register is neither scratch register, so code that changes no other
+  register keeps it. -/
+  ra_keep : ∀ t t' : A.isa.Regs, (∀ r, r ≠ O.r0 → r ≠ O.r1 → O.get t' r = O.get t r) →
+    C.ra t' = C.ra t := by intros; rfl
   /-- A register location's value is its register's, and the location registers are distinct
   and not scratch. -/
   reg_get : ∀ r x, x < (C.k + C.c) → C.reg r x = O.get r (O.preg x)
@@ -842,7 +846,7 @@ theorem sim_movZ (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.Law
     have hb : O.movIs (C.k + C.c) x (.slot x) = [] := by simp [movIs, hxk]
     rw [hb] at hblk ⊢
     refine ⟨_, m, rfl, Or.inl ⟨fn, f, a, j, matchAt_keep hM rfl rfl (frame_set_self _ _) rfl rfl
-      rfl rfl rfl (by show s.pc + 1 ≤ _; omega) ?_ (fun _ _ => rfl) hM.regOk⟩,
+      rfl rfl rfl (by show s.pc + 1 ≤ _; omega) ?_ (fun _ _ => rfl) hM.regOk rfl⟩,
       fun _ => ticksAt_self hM.hfn (hmov rfl ▸ hi), RunAll.zero (spBound_of_keep hM rfl), rfl⟩
     rw [hM.rip, show ((Lin.exec κ (C.base σ) ω fn (.mov x (.slot x)) s).getD s).pc = s.pc + 1 from rfl,
       labelOff_succ f hblk]; rfl

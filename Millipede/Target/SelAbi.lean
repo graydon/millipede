@@ -251,6 +251,8 @@ structure Laws (abi : Abi A.isa) (C : Conv A) (D : Selector A) (P : Lin.Prog)
       Asm.seqSize A ((AO.callOps C.c d gf.ret.length al).map O.op ++ [AO.xfer g])
   /-- The convention saves what the callee writes. -/
   saves : C.saves = abiSaves C.k
+  /-- Every function stores its return address. -/
+  lra_false : ∀ fn, C.lra fn = false := by intro; rfl
   /-- Frames, alignment and the clobber set of a call. -/
   ok_call : ∀ {a ag : UInt64} {lo j : Nat} {fn : Lin.Fn}, C.ok a lo j → C.fnAddr ag → C.next fn ≤ j →
     C.ok ag lo (j - C.next fn)
@@ -459,7 +461,7 @@ theorem Laws.sim_call (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
       (by rw [hpc₂]; simp only [Asm.Fn.labelOff, hsfg.entry, hL.sel_entry g gf hgf,
             Asm.blocksOff, Nat.add_zero])
       hsp₂ (fun x _ => rfl)
-      (by rw [hra₂, hL.retOff s.fn s.pc g args d gf al hgf hal', callOps, ite_eq_right hnr,
+      (by rw [ite_lra (hL.lra_false gf), hra₂, hL.retOff s.fn s.pc g args d gf al hgf hal', callOps, ite_eq_right hnr,
             List.append_nil, Asm.seqSize_append]
           simp only [UInt64.ofNat_add, UInt64.add_assoc])
       (fun q hq hq' => by rw [hq₂ q hq' (Or.inr (by omega)), hmem])
@@ -565,7 +567,8 @@ theorem Laws.sim_ret (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
   obtain ⟨rv₀, hrv, hCL⟩ := hM.callerLocs hst hfa
   have hok := hC.sel.ok
   have hret := hL.fnOk_ret fn hok
-  have hgt := C.fw_lt_next fn
+  have hgt := C.fw_lt_next (hL.lra_false fn)
+  rw [ite_lra (hL.lra_false fn)] at hra
   have haddrOk : C.fnAddr addr := hM.syms fc (List.mem_of_getElem? hfc) addr haddr
   have R := hL.res
   have hret' : fn.ret.length ≤ AO.res.maxRet := hL.fnOk_ret fn hok

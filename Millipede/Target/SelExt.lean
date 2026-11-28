@@ -113,6 +113,7 @@ structure Seg (abi : Abi A.isa) (ω : Oracle) (C : Conv A) (σ : String → Opti
   sp : A.isa.sp t'.regs = A.isa.sp t.regs
   frame : Memory.Frame t.mem t'.mem
   regOk : C.regOk σ t.regs → C.regOk σ t'.regs
+  ra : C.ra t'.regs = C.ra t.regs
 
 theorem spWin_congr {w : Nat} {t t' x : MState A.isa.Regs} (h : A.isa.sp t'.regs = A.isa.sp t.regs)
     (hx : SpWin w t' x) : SpWin w t x := by
@@ -122,7 +123,7 @@ theorem Seg.trans {abi : Abi A.isa} {ω : Oracle} {C : Conv A} {σ : String → 
     {w : Nat} {t t' t'' : MState A.isa.Regs} {c n₁ n₂ : Nat} (h₁ : Seg abi ω C σ w t c n₁ t')
     (h₂ : Seg abi ω C σ w t' (c + n₁) n₂ t'') : Seg abi ω C σ w t c (n₁ + n₂) t'' :=
   ⟨h₁.leg.trans (h₂.leg.mono fun _ hx => spWin_congr h₁.sp hx), h₂.sp.trans h₁.sp,
-    h₁.frame.trans h₂.frame, fun h => h₂.regOk (h₁.regOk h)⟩
+    h₁.frame.trans h₂.frame, fun h => h₂.regOk (h₁.regOk h), h₂.ra.trans h₁.ra⟩
 
 /-- What the system-call code leaves in a state `t'` that it reached from `t`, for a call whose own
 memory, world and result are `mem'`, `w'` and `v`: `pc` after the code, the call's memory up to
@@ -505,7 +506,7 @@ theorem seg_straight {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.Laws) 
   rw [hr] at hr'; cases hr'
   obtain ⟨h1, h2, -, h4, h5⟩ := run_straight (abi := abi) hil cy hwx he hcd (fun i hi => (hs i hi).1) h
   exact ⟨⟨⟨h1, RunAll.mono (fun _ h => spWin_of_eq h) h5⟩, h5 _ (Nat.le_refl _) _ h1, h2,
-    runIs_regOk hs h⟩, by rw [h4, (Asm.resolveAt_size hl _ _ _ _ hr he).1]⟩
+    runIs_regOk hs h, runIs_ra hs h⟩, by rw [h4, (Asm.resolveAt_size hl _ _ _ _ hr he).1]⟩
 
 /-! ## The system calls -/
 
@@ -535,7 +536,7 @@ theorem SysCall.one {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.Laws)
   have hsz := (Asm.resolveAt_size hl _ _ _ _ (Asm.resolveAt_cons_some (is := []) (hres ρ (A.isa.pc t.regs)) rfl) hen).1
   have hF := (hil.exec_respects (abi.trap ω) i _ t t'' (abi.trap_respects ω) hx).1
   refine ⟨fun _ => ⟨t'', h1' ▸ hL, hw⟩, fun _ _ _ => ⟨1, t'', Nat.one_pos, Nat.le_of_eq h1.symm,
-    ⟨hL, hsp, hF, (hs ω).2 σ t t'' hx⟩, ?_,
+    ⟨hL, hsp, hF, (hs ω).2.1 σ t t'' hx, (hs ω).2.2 t t'' hx⟩, ?_,
     ⟨by rw [hm]; exact Memory.Frame.refl _, fun _ _ => by rw [hm]⟩, hw, by rw [hv, hret], hOk, hK⟩⟩
   rw [hpc, hop, ← hsz, hlen]; simp
 
@@ -847,7 +848,7 @@ theorem sim_setK (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.Law
         subst he; rw [hsv hzk] at hs; cases hs
       rw [hO.reg_get _ _ hzK, hO.reg_get _ _ hzK, hreg2 z hzK hzx,
         hK z hzK hzx (Or.inl hzk)])
-    hD2
+    hD2 (fun _ => S.ra)
 
 
 /-- The case `bin op x o₁ o₂`, whose code is `src r0 o₁`, `binOps op (dst x)` and `fin x`. It

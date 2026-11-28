@@ -534,7 +534,7 @@ theorem sysCall_win {k c : Nat} {mb : Sel.Flags} {lvo : Option RegAlloc.LiveSets
     obtain ⟨-, c', hv⟩ := (trap_cases hh htr).2 hw
     have hv' : v = (ω.answer t.world.events c').result := by
       simpa using congrArg (fun r : Regs => r.gpr .rax) hv
-    refine ⟨n, u, hn, hn', ⟨hRu.1.mono hQ, hspu, hRu.2, fun h => h⟩,
+    refine ⟨n, u, hn, hn', ⟨hRu.1.mono hQ, hspu, hRu.2, fun h => h, rfl⟩,
       ⟨show u.regs.rip = t.regs.rip + 5 from hp, ⟨frame_of_common (linux.trap_respects ω _ _ htr).1 hRu.2,
         fun y hy => (hbu y fun h => hy (Or.inr h)).trans (hA.2.2 y fun h => hy (Or.inr h))⟩,
         hwu, ?_, trivial, fun x _ hx => hregs _ (loc_keep _ hx (loc_ne rfl) (loc_ne rfl) (loc_ne rfl))⟩⟩

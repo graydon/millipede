@@ -92,13 +92,22 @@ structure Conv (A : Asm.Arch) where
   /-- A function that makes a call has all its words, so a frame shrinks only in a leaf. -/
   fw_call : ∀ fn g args d, Lin.Instr.call g args d ∈ fn.code → fw fn = frameW k c fn.frame := by
     intros; rfl
+  /-- Whether an activation of a function keeps its return address in the return-address
+  register `ra` through its body, so that it stores no return address. Only a function that makes
+  no call may. -/
+  lra : Lin.Fn → Bool := fun _ => false
+  lra_call : ∀ fn g args d, Lin.Instr.call g args d ∈ fn.code → lra fn = false := by intros; rfl
+  /-- The value of the return-address register in a register file. -/
+  ra : A.isa.Regs → UInt64 := fun _ => 0
   /-- The word of an activation that holds the return address, counted from the activation's
-  first word. It lies above the activation's words and below the next activation. -/
+  first word. It lies above the activation's words and, unless the function keeps its return
+  address in a register, below the next activation. -/
   raW : Lin.Fn → Nat := fw
   raW_ge : ∀ fn, fw fn ≤ raW fn := by intro; exact Nat.le_refl _
   /-- The words from the start of an activation of a function to its caller's activation. -/
   next : Lin.Fn → Nat
-  next_gt : ∀ fn, raW fn < next fn
+  next_ge : ∀ fn, fw fn ≤ next fn
+  next_gt : ∀ fn, lra fn = false → raW fn < next fn
   /-- The words of the bottom activation, `main`. -/
   last : Lin.Fn → Nat
   last_ge : ∀ fn, fw fn ≤ last fn
@@ -132,9 +141,21 @@ structure Conv (A : Asm.Arch) where
   /-- A save word lies in the callee's words. -/
   save_lt : ∀ P g x, saves P g x = true → x < fw (calleeFn P g)
 
-/-- The next frame starts above the words of a frame. -/
-theorem Conv.fw_lt_next {A : Asm.Arch} (C : Conv A) (fn : Lin.Fn) : C.fw fn < C.next fn :=
-  Nat.lt_of_le_of_lt (C.raW_ge fn) (C.next_gt fn)
+/-- The next frame starts above the words and the return-address word of a function that stores
+its return address. -/
+theorem Conv.fw_lt_next {A : Asm.Arch} (C : Conv A) {fn : Lin.Fn} (h : C.lra fn = false) :
+    C.fw fn < C.next fn :=
+  Nat.lt_of_le_of_lt (C.raW_ge fn) (C.next_gt fn h)
+
+/-- The return address of a function that stores it is read in memory. -/
+theorem ite_lra {A : Asm.Arch} {C : Conv A} {fn : Lin.Fn} (h : C.lra fn = false) {α : Type}
+    (x y : α) : (if C.lra fn then x else y) = y := by
+  simp [h]
+
+/-- A function that makes a call stores its return address. -/
+theorem Conv.lra_of_call {A : Asm.Arch} (C : Conv A) {fn : Lin.Fn} {pc g d : Nat}
+    {args : List Operand} (h : fn.code[pc]? = some (.call g args d)) : C.lra fn = false :=
+  C.lra_call fn g args d (List.mem_of_getElem? h)
 
 /-- A call saves every register location of the caller that is below the callee's frame size,
 whether or not the callee writes it. -/
@@ -158,11 +179,12 @@ theorem Conv.base_of {A : Asm.Arch} {C : Conv A} {σ : String → Option UInt64}
     (h : σ memSym = some D) : C.base σ = if C.absData then D else 0 := by
   simp [Conv.base, h]
 
-/-- An instruction that falls through, keeps the stack pointer and keeps the register invariant
-`C.regOk`. -/
+/-- An instruction that falls through, keeps the stack pointer, the register invariant
+`C.regOk` and the return-address register. -/
 def StraightC {A : Asm.Arch} (C : Conv A) (abi : Abi A.isa) (ω : Oracle) (i : A.isa.Instr) : Prop :=
-  Straight abi ω i ∧ ∀ σ (s s' : MState A.isa.Regs), A.isa.exec (abi.trap ω) i (ilen i) s = some s' →
-    C.regOk σ s.regs → C.regOk σ s'.regs
+  Straight abi ω i ∧ (∀ σ (s s' : MState A.isa.Regs), A.isa.exec (abi.trap ω) i (ilen i) s = some s' →
+    C.regOk σ s.regs → C.regOk σ s'.regs) ∧
+  ∀ s s' : MState A.isa.Regs, A.isa.exec (abi.trap ω) i (ilen i) s = some s' → C.ra s'.regs = C.ra s.regs
 
 /-- Straight-line code of such instructions keeps `C.regOk`. -/
 theorem runIs_regOk {A : Asm.Arch} {C : Conv A} {abi : Abi A.isa} {ω : Oracle} {σ : String → Option UInt64} :
@@ -178,7 +200,23 @@ theorem runIs_regOk {A : Asm.Arch} {C : Conv A} {abi : Abi A.isa} {ω : Oracle} 
       | some s₁ =>
         rw [hx, Option.bind_some] at h
         exact runIs_regOk (fun j hj => hs j (List.mem_cons_of_mem _ hj)) h
-          ((hs i List.mem_cons_self).2 σ s s₁ hx hB)
+          ((hs i List.mem_cons_self).2.1 σ s s₁ hx hB)
+
+/-- Straight-line code of such instructions keeps the return-address register. -/
+theorem runIs_ra {A : Asm.Arch} {C : Conv A} {abi : Abi A.isa} {ω : Oracle} :
+    ∀ {is : List A.isa.Instr} {s s' : MState A.isa.Regs}, (∀ i ∈ is, StraightC C abi ω i) →
+      runIs abi ω is s = some s' → C.ra s'.regs = C.ra s.regs
+  | [], _, _, _, h => by cases h; rfl
+  | i :: is, s, s', hs, h => by
+    simp only [runIs] at h
+    split at h
+    · cases h
+    · cases hx : A.isa.exec (abi.trap ω) i (ilen i) s with
+      | none => rw [hx] at h; cases h
+      | some s₁ =>
+        rw [hx, Option.bind_some] at h
+        exact (runIs_ra (fun j hj => hs j (List.mem_cons_of_mem _ hj)) h).trans
+          ((hs i List.mem_cons_self).2.2 s s₁ hx)
 
 /-- A register view: the value of each register location. -/
 abbrev RegView := Nat → UInt64
@@ -194,13 +232,18 @@ variable {A : Asm.Arch} (C : Conv A) (P : Lin.Prog) (AP : Asm.Prog A) (σ : Stri
 def SlotsOk (m : Memory) (j F : Nat) (fr : Flat.Frame) : Prop :=
   ∀ x, x < F → word m lo (j + x) = fr x
 
-/-- Word `k` holds the return address of the call to `g` that suspended activation `a`, which is
+/-- `v` is the return address of the call to `g` that suspended activation `a`, which is
 `retOff` bytes after the label of its call block. -/
-def RetOk (m : Memory) (a : Lin.Act) (g k : Nat) : Prop :=
+def RetOk (a : Lin.Act) (g : Nat) (v : UInt64) : Prop :=
   ∃ (fa : Lin.Fn) (args : List Operand) (f : Asm.Fn A) (addr : UInt64),
     P.funs[a.fn]? = some fa ∧ 0 < a.pc ∧ fa.code[a.pc - 1]? = some (.call g args a.dst) ∧
     AP.funs[a.fn]? = some f ∧ σ f.name = some addr ∧
-    word m lo k = addr + UInt64.ofNat (f.labelOff (a.pc - 1) + C.retOff P a.fn (a.pc - 1) g args a.dst)
+    v = addr + UInt64.ofNat (f.labelOff (a.pc - 1) + C.retOff P a.fn (a.pc - 1) g args a.dst)
+
+/-- The return address of an activation of function `g` at word `j`: the return-address register's
+value `r` when `g` keeps it there, and word `j + raW` otherwise. -/
+def retVal (m : Memory) (g j : Nat) (r : UInt64) : UInt64 :=
+  if C.lra (calleeFn P g) then r else word m lo (j + C.raW (calleeFn P g))
 
 /-- Locations `0 … F-1` of a frame at word `j` hold `fr`, with location `x < k + c` read in the
 register view `rv` and every other location in its stack word `j + x - c`. -/
@@ -212,22 +255,22 @@ def LocsOk (k c : Nat) (rv : RegView) (m : Memory) (j F : Nat) (fr : Flat.Frame)
 def callerView (sv : Nat → Bool) (m : Memory) (j : Nat) (rv : RegView) : RegView :=
   fun x => if sv x then word m lo (j + x) else rv x
 
-/-- The machine stack holds the Lin activations, with the running frame at word `j`, the return
-address at `j + F`, the caller's frame at `j + next F` and so on, and `main`'s frame ending at
-word `N`. Each activation's locations `x < k` are read in its register view `rv`. The caller of
+/-- The machine stack holds the Lin activations, with the running frame at word `j`, its return
+address `retVal`, read in `r` or in word `j + raW`, the caller's frame at `j + next` and so on,
+and `main`'s frame ending at word `N`. Each activation's locations `x < k` are read in its register view `rv`. The caller of
 an activation of function `g` sees the words `x` of that activation's frame for which
 `C.saves P g x` holds, where the call saved its registers, so a suspended activation's register
 location `x` is in frame word `x` of the nearest deeper activation that saved it, or else still
 in the register. A
 suspended activation's caller-saved locations `k ≤ x < k + c` are read in a view that is free
 there, since a call destroys those registers and no value is live in them across it. -/
-def Frames (m : Memory) : Nat → Flat.Frame → List Lin.Act → Nat → RegView → Prop
-  | g, fr, [], j, rv => j + C.last (calleeFn P g) = N ∧
+def Frames (m : Memory) : Nat → Flat.Frame → List Lin.Act → Nat → RegView → UInt64 → Prop
+  | g, fr, [], j, rv, _ => j + C.last (calleeFn P g) = N ∧
       LocsOk lo C.k C.c rv m j (calleeFrame P g) fr
-  | g, fr, a :: st, j, rv => LocsOk lo C.k C.c rv m j (calleeFrame P g) fr ∧
-      RetOk C P AP σ lo m a g (j + C.raW (calleeFn P g)) ∧
+  | g, fr, a :: st, j, rv, r => LocsOk lo C.k C.c rv m j (calleeFrame P g) fr ∧
+      RetOk C P AP σ a g (retVal C P lo m g j r) ∧
       ∃ rv' : RegView, (∀ x, x < C.k → rv' x = callerView lo (C.saves P g) m j rv x) ∧
-        Frames m a.fn a.frame st (j + C.next (calleeFn P g)) rv'
+        Frames m a.fn a.frame st (j + C.next (calleeFn P g)) rv' 0
 
 /-- The data region `mp_mem` is at some address `D` below the stack region and holds Lin's
 memory from `C.base σ` on. -/
@@ -250,7 +293,7 @@ structure MatchAt (s : Lin.State) (m : MState A.isa.Regs) (fn : Lin.Fn) (f : Asm
   pc : s.pc ≤ fn.code.length
   rip : A.isa.pc m.regs = a + UInt64.ofNat (f.labelOff s.pc)
   sp : A.isa.sp m.regs = wa lo j
-  frames : Frames C P AP σ lo N m.mem s.fn s.frame s.stack j (C.reg m.regs)
+  frames : Frames C P AP σ lo N m.mem s.fn s.frame s.stack j (C.reg m.regs) (C.ra m.regs)
   chain : Lin.Chain C.φ P s.fn s.stack
   data : DataOk C P σ lo m.mem s.mem
   syms : ∀ g ∈ AP.funs, ∀ b, σ g.name = some b → C.fnAddr b
@@ -310,19 +353,39 @@ theorem locsOk_congr {k c : Nat} {rv : RegView} {m m' : Memory} {j F : Nat} {fr 
   · exact this
   · rw [hc x hx (by omega)]; exact this
 
-theorem retOk_congr {m m' : Memory} {a : Lin.Act} {g i : Nat}
-    (hc : word m' lo i = word m lo i) (h : RetOk C P AP σ lo m a g i) : RetOk C P AP σ lo m' a g i := by
-  obtain ⟨fa, args, f, addr, h1, h2, h3, h4, h5, h6⟩ := h
-  exact ⟨fa, args, f, addr, h1, h2, h3, h4, h5, by rw [hc]; exact h6⟩
+/-- The function of a suspended activation makes a call, so it stores its return address. -/
+theorem RetOk.lra {a : Lin.Act} {g : Nat} {v : UInt64} (h : RetOk C P AP σ a g v) :
+    C.lra (calleeFn P a.fn) = false := by
+  obtain ⟨fa, _, _, _, h1, _, h3, _⟩ := h
+  rw [calleeFn_eq h1]; exact C.lra_of_call h3
+
+/-- `retVal` depends on memory only through the words of the activation above its words. -/
+theorem retVal_congr {m m' : Memory} {g j : Nat} {r : UInt64}
+    (hc : ∀ i, j + C.fw (calleeFn P g) ≤ i → i < j + C.next (calleeFn P g) →
+      word m' lo i = word m lo i) :
+    retVal C P lo m' g j r = retVal C P lo m g j r := by
+  unfold retVal; split
+  · rfl
+  · rename_i h
+    have := C.raW_ge (calleeFn P g); have := C.next_gt (calleeFn P g) (by simpa using h)
+    exact hc _ (by omega) (by omega)
+
+/-- `retVal` of a function that stores its return address ignores the register. -/
+theorem retVal_mem {m : Memory} {g j : Nat} {r r' : UInt64}
+    (h : C.lra (calleeFn P g) = true → r' = r) :
+    retVal C P lo m g j r' = retVal C P lo m g j r := by
+  unfold retVal; split
+  · exact h ‹_›
+  · rfl
 
 theorem frames_le {m : Memory} : ∀ (st : List Lin.Act) (g : Nat) (fr : Flat.Frame) (j : Nat)
-    (rv : RegView), Frames C P AP σ lo N m g fr st j rv →
+    (rv : RegView) (r : UInt64), Frames C P AP σ lo N m g fr st j rv r →
       j + C.fw (calleeFn P g) ≤ N ∧ (st ≠ [] → j + C.next (calleeFn P g) ≤ N)
-  | [], g, _, _, _, h => by
+  | [], g, _, _, _, _, h => by
     have := h.1; have := C.last_ge (calleeFn P g); exact ⟨by omega, fun h => absurd rfl h⟩
-  | a :: st, g, _, _, _, ⟨_, _, _, _, h⟩ => by
-    have := (frames_le st a.fn a.frame _ _ h).1
-    have := C.fw_lt_next (calleeFn P g)
+  | a :: st, g, _, _, _, _, ⟨_, _, _, _, h⟩ => by
+    have := (frames_le st a.fn a.frame _ _ _ h).1
+    have := C.next_ge (calleeFn P g)
     exact ⟨by omega, fun _ => by omega⟩
 
 /-- A slot's word lies in the words of its activation. -/
@@ -333,34 +396,34 @@ theorem Conv.slot_lt (C : Conv A) {P : Lin.Prog} {g x : Nat} (hx : x < calleeFra
 /-- The words of the activations from `j` up to `N` fit in the bytes that the stack bound charges
 for them. -/
 theorem frames_depth {m : Memory} : ∀ (st : List Lin.Act) (g : Nat) (fr : Flat.Frame) (j : Nat)
-    (rv : RegView) (fn : Lin.Fn), P.funs[g]? = some fn → Frames C P AP σ lo N m g fr st j rv →
+    (rv : RegView) (r : UInt64) (fn : Lin.Fn), P.funs[g]? = some fn →
+      Frames C P AP σ lo N m g fr st j rv r →
       8 * N + C.dtop ≤ 8 * j + P.frameBytes C.φ g + (st.map (fun a => P.frameBytes C.φ a.fn)).sum
-  | [], g, _, _, _, fn, hg, h => by
+  | [], g, _, _, _, _, fn, hg, h => by
     have := h.1; have := C.last_le fn
     simp only [calleeFn_eq hg] at *
     simp only [Lin.Prog.frameBytes, hg, List.map_nil, List.sum_nil]; omega
-  | a :: st, g, _, _, _, fn, hg, ⟨_, ⟨fa, _, _, _, ha, _⟩, _, _, h⟩ => by
-    have := frames_depth st a.fn a.frame _ _ fa ha h
+  | a :: st, g, _, _, _, _, fn, hg, ⟨_, ⟨fa, _, _, _, ha, _⟩, _, _, h⟩ => by
+    have := frames_depth st a.fn a.frame _ _ _ fa ha h
     have := C.next_le fn
     simp only [calleeFn_eq hg] at *
     simp only [Lin.Prog.frameBytes, hg, List.map_cons, List.sum_cons] at *; omega
 
 /-- `Frames` depends on memory only through the words from `j` up to `N`. -/
 theorem frames_congr {m m' : Memory} : ∀ (st : List Lin.Act) (g : Nat) (fr : Flat.Frame) (j : Nat)
-    (rv : RegView), (∀ i, j ≤ i → i < N → word m' lo i = word m lo i) →
-    Frames C P AP σ lo N m g fr st j rv → Frames C P AP σ lo N m' g fr st j rv
-  | [], g, _, _, _, hc, h => by
+    (rv : RegView) (r : UInt64), (∀ i, j ≤ i → i < N → word m' lo i = word m lo i) →
+    Frames C P AP σ lo N m g fr st j rv r → Frames C P AP σ lo N m' g fr st j rv r
+  | [], g, _, _, _, _, hc, h => by
     have := h.1; have := C.last_ge (calleeFn P g)
     exact ⟨h.1, locsOk_congr (fun x hx hk => by
       have := C.slot_lt hx hk; exact hc _ (by omega) (by omega)) h.2⟩
-  | a :: st, g, _, j, rv, hc, ⟨h1, h2, rv₀, h3, h4⟩ => by
-    have hle := (frames_le st a.fn a.frame _ _ h4).1
-    have := C.fw_lt_next (calleeFn P g)
-    have := C.next_gt (calleeFn P g)
+  | a :: st, g, _, j, rv, _, hc, ⟨h1, h2, rv₀, h3, h4⟩ => by
+    have hle := (frames_le st a.fn a.frame _ _ _ h4).1
+    have := C.next_ge (calleeFn P g)
     refine ⟨locsOk_congr (fun x hx hk => by
       have := C.slot_lt hx hk; exact hc _ (by omega) (by omega)) h1,
-      retOk_congr (hc _ (by omega) (by omega)) h2, rv₀, fun x hx => ?_,
-      frames_congr st a.fn a.frame _ _ (fun i hi hi' => hc i (by omega) hi') h4⟩
+      by rw [retVal_congr (fun i hi hi' => hc i (by omega) (by omega))]; exact h2, rv₀,
+      fun x hx => ?_, frames_congr st a.fn a.frame _ _ _ (fun i hi hi' => hc i (by omega) hi') h4⟩
     rw [h3 x hx]; simp only [callerView]
     split
     · exact (hc _ (by omega)
@@ -368,65 +431,69 @@ theorem frames_congr {m m' : Memory} : ∀ (st : List Lin.Act) (g : Nat) (fr : F
     · rfl
 
 theorem frames_locs {m : Memory} {g : Nat} {fr : Flat.Frame} {st : List Lin.Act} {j : Nat}
-    {rv : RegView} (h : Frames C P AP σ lo N m g fr st j rv) :
+    {rv : RegView} {r : UInt64} (h : Frames C P AP σ lo N m g fr st j rv r) :
     LocsOk lo C.k C.c rv m j (calleeFrame P g) fr := by
   cases st with
   | nil => exact h.2
   | cons _ _ => exact h.1
 
 /-- A slot store or a register write in the running frame keeps `Frames` with the new frame,
-provided the frame's save words `x < min k F`, every word above the frame and the registers of the
-preserved locations that a call to the running function does not save are unchanged. -/
+provided the frame's save words `x < min k F`, every word above the frame, the registers of the
+preserved locations that a call to the running function does not save and, when the function
+keeps its return address in a register, that register are unchanged. -/
 theorem frames_update {m m' : Memory} {g : Nat} {fr fr' : Flat.Frame} {st : List Lin.Act}
-    {j : Nat} {rv rv' : RegView} (h : Frames C P AP σ lo N m g fr st j rv)
+    {j : Nat} {rv rv' : RegView} {r r' : UInt64} (h : Frames C P AP σ lo N m g fr st j rv r)
     (hL : LocsOk lo C.k C.c rv' m' j (calleeFrame P g) fr')
     (hsave : ∀ x, x < min C.k (calleeFrame P g) → x < C.fw (calleeFn P g) →
       word m' lo (j + x) = word m lo (j + x))
     (hc : ∀ i, j + C.fw (calleeFn P g) ≤ i → i < N → word m' lo i = word m lo i)
-    (hreg : ∀ x, x < C.k → C.saves P g x = false → rv' x = rv x) :
-    Frames C P AP σ lo N m' g fr' st j rv' := by
+    (hreg : ∀ x, x < C.k → C.saves P g x = false → rv' x = rv x)
+    (hr : C.lra (calleeFn P g) = true → r' = r) :
+    Frames C P AP σ lo N m' g fr' st j rv' r' := by
   cases st with
   | nil => exact ⟨h.1, hL⟩
   | cons a st =>
     obtain ⟨-, h2, rv₀, h3, h4⟩ := h
-    have := C.fw_lt_next (calleeFn P g)
-    have := C.next_gt (calleeFn P g); have := C.raW_ge (calleeFn P g)
-    have hle := (frames_le st a.fn a.frame _ _ h4).1
-    refine ⟨hL, retOk_congr (hc _ (by omega) (by omega)) h2, rv₀, fun x hx => ?_,
-      frames_congr st a.fn a.frame _ _ (fun i hi hi' => hc i (by omega) hi') h4⟩
+    have := C.next_ge (calleeFn P g)
+    have hle := (frames_le st a.fn a.frame _ _ _ h4).1
+    refine ⟨hL, ?_, rv₀, fun x hx => ?_,
+      frames_congr st a.fn a.frame _ _ _ (fun i hi hi' => hc i (by omega) hi') h4⟩
+    · rw [retVal_mem hr, retVal_congr (fun i hi hi' => hc i hi (by omega))]; exact h2
     rw [h3 x hx]; simp only [callerView]
     cases hs : C.saves P g x
     · simp only [Bool.false_eq_true, ite_false]; exact (hreg x hx hs).symm
     · simp only [ite_true]; rw [hsave x (C.saves_lt _ _ _ hs) (C.save_lt _ _ _ hs)]
 
 /-- A call pushes the callee onto `Frames`. The caller, function `g` with frame `fr` and view
-`rv`, calls function `g'` whose frame is at `j' = j - next G`, where `G` is its frame size. After
-the call sequence the callee's locations hold `fr'` in the view `rv'`, the return address is in
-word `j' + G`, every word from `j` on is unchanged, the caller's registers that the call to `g'`
-saves are in the callee's words `j' + x`, and its other registers are unchanged. A save word
-holds the suspended activation's frame `fc` at a location of `g` that a call to `g` saves too,
-and the register otherwise. The frame `fc` is `fr` except at locations that both calls save,
-where it is whatever the save word holds, since a register that is dead after the call need not
-be saved. -/
+`rv`, makes a call, so it stores its return address, and calls function `g'` whose frame is at
+`j' = j - next G`. After the call sequence the callee's locations hold `fr'` in the view `rv'`,
+its return address `retVal` is right, every word from `j` on is unchanged, the caller's registers
+that the call to `g'` saves are in the callee's words `j' + x`, and its other registers are
+unchanged. A save word holds the suspended activation's frame `fc` at a location of `g` that a
+call to `g` saves too, and the register otherwise. The frame `fc` is `fr` except at locations
+that both calls save, where it is whatever the save word holds, since a register that is dead
+after the call need not be saved. -/
 theorem frames_call {m m' : Memory} {g g' : Nat} {fr fc fr' : Flat.Frame} {st : List Lin.Act}
-    {j j' : Nat} {rv rv' : RegView} {act : Lin.Act} (h : Frames C P AP σ lo N m g fr st j rv)
+    {j j' : Nat} {rv rv' : RegView} {r r' : UInt64} {act : Lin.Act}
+    (h : Frames C P AP σ lo N m g fr st j rv r) (hlra : C.lra (calleeFn P g) = false)
     (hact : act.fn = g ∧ act.frame = fc) (hj : j' + C.next (calleeFn P g') = j)
     (hL : LocsOk lo C.k C.c rv' m' j' (calleeFrame P g') fr')
-    (hra : RetOk C P AP σ lo m' act g' (j' + C.raW (calleeFn P g')))
+    (hra : RetOk C P AP σ act g' (retVal C P lo m' g' j' r'))
     (hkeep : ∀ i, j ≤ i → i < N → word m' lo i = word m lo i)
     (hsave : ∀ x, C.saves P g' x = true →
       word m' lo (j' + x) = if x < calleeFrame P g ∧ C.saves P g x = true then fc x else rv x)
     (hfc : ∀ x, x < calleeFrame P g → (C.saves P g' x = false ∨ C.saves P g x = false) →
       fc x = fr x)
     (hreg : ∀ x, x < C.k → C.saves P g' x = false → rv' x = rv x) :
-    Frames C P AP σ lo N m' g' fr' (act :: st) j' rv' := by
+    Frames C P AP σ lo N m' g' fr' (act :: st) j' rv' r' := by
   obtain ⟨h1, h2⟩ := hact
   refine ⟨hL, hra, fun x => if x < C.k then callerView lo (C.saves P g') m' j' rv' x
     else rv x, fun x hx => by simp only [ite_eq_left hx], ?_⟩
   rw [h1, h2, hj]
-  have hF := frames_congr st _ _ _ _ hkeep h
+  have hF := frames_congr st _ _ _ _ _ hkeep h
   have hl := frames_locs hF
   refine frames_update hF (fun x hx => ?_) (fun _ _ _ => rfl) (fun _ _ _ => rfl) (fun x hxk hs => ?_)
+    (fun h => absurd h (by rw [hlra]; decide))
   · have hlx := hl x hx
     by_cases hxk : x < C.k
     · rw [ite_eq_left (Nat.lt_of_lt_of_le hxk (Nat.le_add_right _ _))] at hlx ⊢
@@ -459,22 +526,23 @@ def savedFrame (lo : Nat) (sv keep : Nat → Bool) (mem : Memory) (j' : Nat) (fr
     Flat.Frame :=
   fun x => if sv x = true ∧ keep x = false then word mem lo (j' + x) else fr x
 
-/-- A return pops the callee from `Frames`: the caller's activation is related in a view that
-agrees below `k` with `callerView`, the saved words for `x < min k G` and the callee's registers
-above. -/
+/-- A return pops the callee from `Frames`: the caller's activation, which stores its return
+address, is related in a view that agrees below `k` with `callerView`, the saved words for
+`x < min k G` and the callee's registers above. -/
 theorem frames_ret {m : Memory} {g : Nat} {fr : Flat.Frame} {act : Lin.Act} {st : List Lin.Act}
-    {j : Nat} {rv : RegView} (h : Frames C P AP σ lo N m g fr (act :: st) j rv) :
+    {j : Nat} {rv : RegView} {r : UInt64} (h : Frames C P AP σ lo N m g fr (act :: st) j rv r) :
+    C.lra (calleeFn P act.fn) = false ∧
     ∃ rv₀ : RegView, (∀ x, x < C.k → rv₀ x = callerView lo (C.saves P g) m j rv x) ∧
-      Frames C P AP σ lo N m act.fn act.frame st (j + C.next (calleeFn P g)) rv₀ :=
-  h.2.2
+      Frames C P AP σ lo N m act.fn act.frame st (j + C.next (calleeFn P g)) rv₀ 0 :=
+  ⟨h.2.1.lra, h.2.2⟩
 
 /-- The suspended caller of the running activation holds its frame in its locations, in a view
 that agrees below `k` with `callerView`. -/
 theorem frames_caller {m : Memory} {g : Nat} {fr : Flat.Frame} {act : Lin.Act} {st : List Lin.Act}
-    {j : Nat} {rv : RegView} (h : Frames C P AP σ lo N m g fr (act :: st) j rv) :
+    {j : Nat} {rv : RegView} {r : UInt64} (h : Frames C P AP σ lo N m g fr (act :: st) j rv r) :
     ∃ rv₀ : RegView, (∀ x, x < C.k → rv₀ x = callerView lo (C.saves P g) m j rv x) ∧
       LocsOk lo C.k C.c rv₀ m (j + C.next (calleeFn P g)) (calleeFrame P act.fn) act.frame :=
-  let ⟨rv₀, h1, h2⟩ := frames_ret h
+  let ⟨rv₀, h1, h2⟩ := (frames_ret h).2
   ⟨rv₀, h1, frames_locs h2⟩
 
 /-- The data region survives machine steps that keep the permissions and every byte below the
@@ -517,18 +585,18 @@ theorem MatchAt.locs (hM : MatchAt C P AP σ lo N s m fn f a j) :
 /-- The words of the running activation and of the suspended ones fit in the stack depth. -/
 theorem MatchAt.depth_le (hM : MatchAt C P AP σ lo N s m fn f a j) :
     8 * N + C.dtop ≤ 8 * j + s.depth C.φ P := by
-  have := frames_depth _ _ _ _ _ fn hM.hfn hM.frames
+  have := frames_depth _ _ _ _ _ _ fn hM.hfn hM.frames
   simp only [Lin.State.depth]; omega
 
 /-- The running frame lies in the region. -/
 theorem MatchAt.room (hM : MatchAt C P AP σ lo N s m fn f a j) : j + C.fw fn ≤ N :=
-  calleeFn_eq hM.hfn ▸ (frames_le _ _ _ _ _ hM.frames).1
+  calleeFn_eq hM.hfn ▸ (frames_le _ _ _ _ _ _ hM.frames).1
 
 /-- At a related state, the frame word `j` is within the region, and the stack below the top
 fits the static bound. -/
 theorem matchAt_room (hM : MatchAt C P AP σ lo N s m fn f a j) :
     j ≤ N ∧ 8 * (N - j) ≤ P.stackBytes C.φ := by
-  have h1 := (frames_le _ _ _ _ _ hM.frames).1
+  have h1 := (frames_le _ _ _ _ _ _ hM.frames).1
   have h2 := Lin.depth_le_of_chain C.φ P s hM.chain
   have h3 := hM.depth_le
   omega
@@ -561,14 +629,15 @@ theorem matchAt_local (hM : MatchAt C P AP σ lo N s m fn f a j)
     (hsave : ∀ x, x < min C.k fn.frame → x < C.fw fn → word m'.mem lo (j + x) = word m.mem lo (j + x))
     (hc : ∀ k, j + C.fw fn ≤ k → k < N → word m'.mem lo k = word m.mem lo k)
     (hreg : ∀ x, x < C.k → C.saves P s.fn x = false → C.reg m'.regs x = C.reg m.regs x)
-    (hD : DataOk C P σ lo m'.mem s'.mem) (hB : C.regOk σ m'.regs) :
+    (hD : DataOk C P σ lo m'.mem s'.mem) (hB : C.regOk σ m'.regs)
+    (hra : C.lra fn = true → C.ra m'.regs = C.ra m.regs) :
     MatchAt C P AP σ lo N s' m' fn f a j := by
   have hfr := calleeFrame_eq hM.hfn
   have hfw := calleeFn_eq hM.hfn
   refine ⟨hw, hh, hwx, loaded_frame hM.loaded hM.wx hF, hR, hfn ▸ hM.hfn, hfn ▸ hM.hf, hM.addr,
     hM.ok, hpc, hrip, hsp, ?_, by rw [hfn, hst]; exact hM.chain, hD, hM.syms, hB, C.sys_frame _ _ _ hM.sys hF, scr_frame hM.scr hF⟩
   rw [hfn, hst]
-  exact frames_update hM.frames (hfr ▸ hS) (hfr ▸ hfw ▸ hsave) (hfw ▸ hc) hreg
+  exact frames_update hM.frames (hfr ▸ hS) (hfr ▸ hfw ▸ hsave) (hfw ▸ hc) hreg (hfw ▸ hra)
 
 /-- A step that changes neither memory, the frame, the world, `sp` nor a location's register
 re-establishes the relation at the new `pc`. -/
@@ -577,12 +646,13 @@ theorem matchAt_keep (hM : MatchAt C P AP σ lo N s m fn f a j)
     (hmemL : s'.mem = s.mem) (hwL : s'.world = s.world) (hmem : m'.mem = m.mem)
     (hw : m'.world = m.world) (hsp : A.isa.sp m'.regs = A.isa.sp m.regs)
     (hpc : s'.pc ≤ fn.code.length) (hrip : A.isa.pc m'.regs = a + UInt64.ofNat (f.labelOff s'.pc))
-    (hreg : ∀ x, x < C.k + C.c → C.reg m'.regs x = C.reg m.regs x) (hB : C.regOk σ m'.regs) :
+    (hreg : ∀ x, x < C.k + C.c → C.reg m'.regs x = C.reg m.regs x) (hB : C.regOk σ m'.regs)
+    (hra : C.ra m'.regs = C.ra m.regs) :
     MatchAt C P AP σ lo N s' m' fn f a j :=
   matchAt_local hM hfn hst (hw.trans (hM.world.trans hwL.symm)) (hwL ▸ hM.run) (hmem ▸ hM.wx)
     (hmem ▸ Memory.Frame.refl _) (hmem ▸ hM.region) hpc hrip (hsp.trans hM.sp)
     (hmem ▸ hfr ▸ locsOk_view hreg hM.locs) (fun _ _ _ => by rw [hmem]) (fun _ _ _ => by rw [hmem])
-    (fun x hx _ => hreg x (by omega)) (hmem ▸ hmemL ▸ hM.data) hB
+    (fun x hx _ => hreg x (by omega)) (hmem ▸ hmemL ▸ hM.data) hB (fun _ => hra)
 
 /-- A `tick` has an empty block, so the relation holds at the next position with no machine
 step. -/
@@ -591,7 +661,7 @@ theorem matchAt_tick (hM : MatchAt C P AP σ lo N s m fn f a j) {κ : CostModel}
     MatchAt C P AP σ lo N (Lin.exec κ (C.base σ) ω fn (.tick t) s |>.getD s) m fn f a j := by
   have hlt := pc_lt hi
   refine matchAt_keep hM rfl rfl rfl rfl rfl rfl rfl rfl (by show s.pc + 1 ≤ _; omega) ?_
-    (fun _ _ => rfl) hM.regOk
+    (fun _ _ => rfl) hM.regOk rfl
   rw [hM.rip, show ((Lin.exec κ (C.base σ) ω fn (.tick t) s).getD s).pc = s.pc + 1 from rfl,
     labelOff_succ f hblk]; rfl
 
@@ -635,7 +705,7 @@ theorem matchAt_call (hM : MatchAt C P AP σ lo N s m fn f a j) {g : Nat} {args 
     (hok : C.ok ag lo j') (hpc : A.isa.pc m'.regs = ag + UInt64.ofNat (fg.labelOff 0))
     (hsp : A.isa.sp m'.regs = wa lo j')
     {cf : Flat.Frame} (hL : LocsOk lo C.k C.c (C.reg m'.regs) m'.mem j' gf.frame cf)
-    (hra : word m'.mem lo (j' + C.raW gf) =
+    (hra : (if C.lra gf then C.ra m'.regs else word m'.mem lo (j' + C.raW gf)) =
       a + UInt64.ofNat (f.labelOff s.pc + C.retOff P s.fn s.pc g args d))
     (hkeep : ∀ k, j ≤ k → k < N → word m'.mem lo k = word m.mem lo k) {keep : Nat → Bool}
     (hkF : ∀ x, x < C.k → ¬(x < fn.frame ∧ C.saves P s.fn x = true) → keep x = true)
@@ -651,9 +721,10 @@ theorem matchAt_call (hM : MatchAt C P AP σ lo N s m fn f a j) {g : Nat} {args 
   have hlocs := hM.locs
   refine ⟨hw.trans hM.world, hM.run, hF.wxorx hM.wx, loaded_frame hM.loaded hM.wx hF, hR, hgf,
     hfg, hag, hok, Nat.zero_le _, hpc, hsp,
-    frames_call hM.frames ⟨rfl, rfl⟩ (by rw [hfw]; exact hj) (hfr ▸ hL)
+    frames_call hM.frames (by rw [calleeFn_eq hM.hfn]; exact C.lra_of_call hi) ⟨rfl, rfl⟩
+      (by rw [hfw]; exact hj) (hfr ▸ hL)
       ⟨fn, args, f, a, hM.hfn, Nat.succ_pos _, by simpa using hi, hM.hf, hM.addr,
-        by rw [hfw]; simpa using hra⟩ hkeep (fun x hx => ?_) (fun x hx hx' => ?_)
+        by simp only [retVal, hfw]; simpa using hra⟩ hkeep (fun x hx => ?_) (fun x hx hx' => ?_)
       hreg,
     ⟨Lin.need_call C.φ P s.fn fn hM.hfn g args d (List.mem_of_getElem? hi) hg, hM.chain⟩,
     dataOk_keep (by have := hR.top; omega) hM.data hF hlow, hM.syms, hB,
@@ -687,13 +758,14 @@ theorem MatchAt.caller (hM : MatchAt C P AP σ lo N s m fn f a j) {act : Lin.Act
     ∃ (fa : Lin.Fn) (args : List Operand) (fc : Asm.Fn A) (addr : UInt64),
       P.funs[act.fn]? = some fa ∧ AP.funs[act.fn]? = some fc ∧ σ fc.name = some addr ∧
       0 < act.pc ∧ fa.code[act.pc - 1]? = some (.call s.fn args act.dst) ∧
-      word m.mem lo (j + C.raW fn) =
+      (if C.lra fn then C.ra m.regs else word m.mem lo (j + C.raW fn)) =
         addr + UInt64.ofNat (fc.labelOff (act.pc - 1) + C.retOff P act.fn (act.pc - 1) s.fn args act.dst) ∧
       j + C.next fn + C.fw fa ≤ N := by
   have hFr := hM.frames
   rw [hst] at hFr
   obtain ⟨-, ⟨fa, args, fc, addr, hfa, hpc0, hcall, hfc, hσ, hra⟩, _, -, hFr'⟩ := hFr
-  have := (frames_le _ _ _ _ _ hFr').1
+  have := (frames_le _ _ _ _ _ _ hFr').1
+  simp only [retVal] at hra
   rw [calleeFn_eq hM.hfn] at hra this
   rw [calleeFn_eq hfa] at this
   exact ⟨fa, args, fc, addr, hfa, hfc, hσ, hpc0, hcall, hra, this⟩
@@ -734,13 +806,14 @@ theorem matchAt_ret (hM : MatchAt C P AP σ lo N s m fn f a j) {act : Lin.Act}
   rw [hst] at hFr
   have hfr := calleeFrame_eq (P := P) hfa
   have hfw := calleeFn_eq (P := P) hfa
-  obtain ⟨rv₀, hv₀, hFr'⟩ := frames_ret hFr
+  obtain ⟨hl, rv₀, hv₀, hFr'⟩ := frames_ret hFr
   rw [calleeFn_eq hM.hfn] at hFr'
   rw [← hj] at hFr'
   refine ⟨hw.trans hM.world, hM.run, hF.wxorx hM.wx, loaded_frame hM.loaded hM.wx hF, hR, hfa,
     hfc, haddr, hok, hpcL, hpc, hsp,
     frames_update hFr' (hfr ▸ hL) (hfr ▸ hfw ▸ hsave) (hfw ▸ hc)
-      (fun x h1 h2 => (hreg x h1 h2).trans (hv₀ x h1).symm),
+      (fun x h1 h2 => (hreg x h1 h2).trans (hv₀ x h1).symm)
+      (fun h => absurd h (by simp [hl])),
     by have := hM.chain; rw [hst] at this; exact this.2,
     dataOk_keep (by have := hR.top; omega) hM.data hF hlow, hM.syms, hB,
     C.sys_frame _ _ _ hM.sys hF, scr_frame hM.scr hF⟩
@@ -821,10 +894,10 @@ theorem sim_leg {s s' : Lin.State} {m m' : MState A.isa.Regs} {fn : Lin.Fn} {f :
     (hsave : ∀ x, x < min C.k fn.frame → x < C.fw fn → word m'.mem lo (j + x) = word m.mem lo (j + x))
     (hc : ∀ k, j + C.fw fn ≤ k → k < N → word m'.mem lo k = word m.mem lo k)
     (hreg : ∀ x, x < C.k → C.saves P s.fn x = false → C.reg m'.regs x = C.reg m.regs x)
-    (hD : DataOk C P σ lo m'.mem s'.mem) :
+    (hD : DataOk C P σ lo m'.mem s'.mem) (hra : C.lra fn = true → C.ra m'.regs = C.ra m.regs) :
     MatchAt C P AP σ lo N s' m' fn f a j := by
   refine matchAt_local hM hfn hst hw hh (hF.wxorx hM.wx) hF (region_frame hM.region hF)
-    (by rw [hpc]; omega) ?_ (hsp.trans hM.sp) hS hsave hc hreg hD hB
+    (by rw [hpc]; omega) ?_ (hsp.trans hM.sp) hS hsave hc hreg hD hB hra
   rw [hpc', hpc, labelOff_succ f hblk, UInt64.ofNat_add, UInt64.add_assoc]
 
 /-- `sim_leg` for a block of straight-line code: the machine reaches the next label in a related
@@ -851,7 +924,7 @@ theorem sim_straight {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.Laws) 
   obtain ⟨hrun', hF, -, hpc', hall⟩ :=
     run_straight (abi := abi) hil c hM.wx he (by rw [hM.rip]; exact hcode) (fun i h => (hs i h).1) hrun
   refine ⟨hrun', sim_leg hM hblk hlt (hall _ (Nat.le_refl _) _ hrun') hF ?_ (runIs_regOk hs hrun hM.regOk) hw hh hfn
-    hst hpc hS hsave hc hreg hD, hall⟩
+    hst hpc hS hsave hc hreg hD (fun _ => runIs_ra hs hrun), hall⟩
   rw [hpc', hM.rip, (Asm.resolveAt_size hl _ _ _ _ hr he).1]
 
 end Millipede.Sel

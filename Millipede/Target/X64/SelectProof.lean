@@ -471,7 +471,8 @@ def conv (k c : Nat) (mb : Sel.Flags) (pl : Plat := {}) : Sel.Conv arch where
     · exact abiSaves_lt_fwX h
     · rename_i ha
       rw [conv_fw_def ha]; exact Sel.save_lt_of (of_decide_eq_true h)
-  next_gt _ := Nat.lt_succ_self _
+  next_ge _ := Nat.le_succ _
+  next_gt _ _ := Nat.lt_succ_self _
   last_ge _ := Nat.le_refl _
   next_le fn := by have := fwX_le k c mb fn; simp [FrameModel.words, φ]; omega
   last_le fn := by have := fwX_le k c mb fn; simp [FrameModel.words, φ]; omega
@@ -1261,7 +1262,7 @@ theorem binR_instrs (op : BinOp) (d n m : Reg) : ∀ i ∈ binR d n m op, i ≠ 
 /-- x64's convention has no register invariant, so every straight instruction is straight under it. -/
 theorem sc {k c : Nat} {mb : Sel.Flags} {ω : Oracle} {i : Instr} (h : Sel.Straight (A := arch) linux ω i) :
     Sel.StraightC (conv k c mb pl) linux ω i :=
-  ⟨h, fun _ _ _ _ _ => trivial⟩
+  ⟨h, fun _ _ _ _ _ => trivial, fun _ _ _ => rfl⟩
 
 @[simp] theorem conv_absData {k c : Nat} {mb : Sel.Flags} {pl : Plat} : (conv k c mb pl).absData = true := rfl
 
@@ -2078,7 +2079,7 @@ theorem straight_rdFix {ω : Oracle} (x : Nat) : ∀ i ∈ rdFix x, Sel.Straight
 theorem straightC_syscall {k c : Nat} {ω : Oracle} :
     Sel.StraightC (conv k c mb pl) linux ω Instr.syscall :=
   ⟨straight_of (show Instr.branches .syscall = false ∧ Instr.keepsSp .syscall = true by decide),
-    fun _ _ _ _ _ => trivial⟩
+    fun _ _ _ _ _ => trivial, fun _ _ _ => rfl⟩
 
 /-- The Linux system-call registers of x64: the number and the result in `rax`, the arguments in
 `rdi`, `rsi` and `rdx`. -/

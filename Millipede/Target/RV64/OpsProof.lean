@@ -47,7 +47,8 @@ def conv (k c : Nat) (mb : Sel.Flags) : Sel.Conv arch where
   c := c
   kill := (cls k c).across
   absData := true
-  next_gt _ := by unfold fw fsize; omega
+  next_ge _ := by unfold fw fsize; omega
+  next_gt _ _ := by unfold fw fsize; omega
   last_ge _ := by unfold fw fsize; omega
   next_le _ := by simp only [FrameModel.words, φ, fw]; omega
   last_le _ := by simp only [FrameModel.words, φ, fw]; omega
@@ -203,7 +204,7 @@ theorem straight_basic {ω : Oracle} {i : Instr} (hv : i.valid = true) (hb : i.b
 /-- A plain instruction is straight, which is all the convention asks of it. -/
 theorem straightC {k c : Nat} {mb : Sel.Flags} {ω : Oracle} {i : Instr} (hp : Plain i) :
     Sel.StraightC (conv k c mb) linux ω i :=
-  ⟨straight_basic hp.1 hp.2.1 hp.2.2.1 hp.2.2.2.1, fun _ _ _ _ _ => trivial⟩
+  ⟨straight_basic hp.1 hp.2.1 hp.2.2.1 hp.2.2.2.1, fun _ _ _ _ _ => trivial, fun _ _ _ => rfl⟩
 
 theorem straightC_all {k c : Nat} {mb : Sel.Flags} {ω : Oracle} {is : List Instr}
     (h : ∀ i ∈ is, Plain i) : ∀ i ∈ is, Sel.StraightC (conv k c mb) linux ω i :=

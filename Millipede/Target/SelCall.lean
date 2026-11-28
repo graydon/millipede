@@ -69,6 +69,8 @@ structure CallOps.Laws {O : Ops A} (CO : CallOps A O) (abi : Abi A.isa) (C : Con
   raW_eq : ∀ fn, C.raW fn = frameW C.k C.c fn.frame := by intro; rfl
   /-- A function's words are its save words and its slots. -/
   fw_eq : ∀ fn, C.fw fn = frameW C.k C.c fn.frame := by intro; rfl
+  /-- Every function stores its return address. -/
+  lra_false : ∀ fn, C.lra fn = false := by intro; rfl
   ok_call : ∀ {a ag : UInt64} {lo j : Nat} {fn : Lin.Fn}, C.ok a lo j → C.fnAddr ag → C.next fn ≤ j →
     C.ok ag lo (j - C.next fn)
   ok_ret : ∀ {a addr : UInt64} {lo j : Nat} {fn : Lin.Fn}, C.ok a lo j → C.fnAddr addr →
@@ -846,7 +848,7 @@ theorem Laws.run_callOps (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
   obtain ⟨W, hW⟩ : ∃ W, frameW C.k C.c gf.frame = W := ⟨_, rfl⟩
   have hWG : W = min gf.frame C.k + (gf.frame - (C.k + C.c)) := by rw [← hW]; rfl
   have hjN := (matchAt_room hM).1
-  have hgt := C.fw_lt_next gf
+  have hgt := C.fw_lt_next (hL.lra_false gf)
   rw [hL.fw_eq, hW] at hgt
   have hjW : j' + W < j := by omega
   have hmm := Nat.min_le_left C.k gf.frame
@@ -968,7 +970,7 @@ theorem Laws.sim_call (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
     have := hM.room_call hB hi hg hgf; have := C.next_le gf; omega
   obtain ⟨j', hj⟩ : ∃ j', j' + C.next gf = j := ⟨j - C.next gf, by omega⟩
   obtain ⟨W, hW⟩ : ∃ W, frameW C.k C.c gf.frame = W := ⟨_, rfl⟩
-  have hgt := C.fw_lt_next gf
+  have hgt := C.fw_lt_next (hL.lra_false gf)
   have hWG : W = min gf.frame C.k + (gf.frame - (C.k + C.c)) := by rw [← hW]; rfl
   rw [hL.fw_eq] at hgt; rw [hW] at hgt hentry
   have hfr := calleeFrame_eq hM.hfn
@@ -1042,7 +1044,7 @@ theorem Laws.sim_call (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
         · have := slot_lt_frameW (k := C.k) (c := C.c) hx (by omega)
           rw [hwd _ (by omega) (by omega), hCS.margs x (by omega) hx hex]
       · rw [ite_eq_right hex]
-    · rw [hL.raW_eq, hW, hra₃, hL.retOff, calleeFrame_eq hgf, hkp, hent, callIs, Asm.seqSize_append]
+    · rw [ite_lra (hL.lra_false gf), hL.raW_eq, hW, hra₃, hL.retOff, calleeFrame_eq hgf, hkp, hent, callIs, Asm.seqSize_append]
       simp only [UInt64.ofNat_add, UInt64.add_assoc]
     · have hx := C.saves_lt _ _ _ hx; rw [calleeFrame_eq hgf] at hx
       rw [hwd _ (by omega) (by omega), hCS.saves x hx hkx, hO.reg_get _ _ (by omega)]
@@ -1468,7 +1470,7 @@ theorem Laws.run_retBlock (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt'
         O.get t.regs (O.preg x) = callerView lo (C.saves P s.fn) m.mem j (C.reg m.regs) x) ∧
       C.regOk σ t.regs := by
   have hret := hL.fnOk_ret fn hok
-  have hgt := C.fw_lt_next fn; rw [hL.fw_eq] at hgt
+  have hgt := C.fw_lt_next (hL.lra_false fn); rw [hL.fw_eq] at hgt
   have hmF : min C.k fn.frame ≤ frameW C.k C.c fn.frame := by unfold frameW; omega
   obtain ⟨t1, h1, hs1, hm1, hw1, hsp1, ok1, hk1, hv1⟩ := hL.run_retLd hO hE hM hok hbelow hrl
   obtain ⟨t2, h2, hm2, hw2, hsp2, ok2, hv2, hk2⟩ := hL.run_restores hO hok (j := j) hM.ok
@@ -1537,9 +1539,9 @@ theorem Laws.sim_ret (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
   obtain ⟨rv₀, hrv, hCL⟩ := hM.callerLocs hst hfa
   have hok := hC.sel.ok
   have hret := hL.fnOk_ret fn hok
-  have hgt := C.fw_lt_next fn
+  have hgt := C.fw_lt_next (hL.lra_false fn)
   have haddrOk : C.fnAddr addr := hM.syms fc (List.mem_of_getElem? hfc) addr haddr
-  rw [hL.retOff, calleeFrame_eq hM.hfn, hL.raW_eq] at hra
+  rw [ite_lra (hL.lra_false fn), hL.retOff, calleeFrame_eq hM.hfn, hL.raW_eq] at hra
   obtain ⟨m₃, L₃, hpc₃, hsp₃, hmem₃, hw₃, hres₃, hcv₃, hB₃⟩ :=
     hL.run_retBlock hO hE hl hil hM hok hC.fwf.1 hrl (by omega) hC.code
       (fun _ h => hL.ok_pc haddrOk (by rw [h, hra])) cy

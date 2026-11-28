@@ -181,7 +181,7 @@ theorem BrLaws.run_brIs (hO : O.Laws abi C D cnt') (hB : O.BrLaws B abi C D cnt 
     (hOk : O.Ok t) (hK : O.Keeps (C.k + C.c) m.regs t.regs) (hR : C.regOk σ t.regs) :
     ∃ n t', Leg abi ω (fun x => A.isa.sp x.regs = A.isa.sp m.regs) t cy n t' ∧ 0 < n ∧
       n ≤ b.length ∧ t'.mem = m.mem ∧ t'.world = m.world ∧ O.Keeps (C.k + C.c) m.regs t'.regs ∧
-      C.regOk σ t'.regs ∧
+      C.regOk σ t'.regs ∧ C.ra t'.regs = C.ra t.regs ∧
       A.isa.pc t'.regs = (if q.holds s.frame then p + UInt64.ofNat (Asm.seqSize A b) else tgt) ∧
       (q.holds s.frame = true → O.Ok t') := by
   obtain ⟨op, qa, qb⟩ := q
@@ -226,7 +226,8 @@ theorem BrLaws.run_brIs (hO : O.Laws abi C D cnt') (hB : O.BrLaws B abi C D cnt 
   refine ⟨L.length + n, t₂, ?_, by omega, by simp; omega, hm2.trans (hm1.trans (hm0.trans hm)),
     hw2.trans (hw1.trans (hw0.trans hw)),
     fun x hx => (hk2 _).trans ((hk1 _ (hO.ne_r1 x hx)).trans (hK0 x hx)),
-    hR2 σ (runIs_regOk hst hrun hR), ?_, hOk2⟩
+    hR2 σ (runIs_regOk hst hrun hR),
+    (hO.ra_keep _ _ fun r _ _ => hk2 r).trans (runIs_ra hst hrun), ?_, hOk2⟩
   · exact Leg.trans ⟨hrun₁, RunAll.mono (fun x h => h.trans hsp) hall₁⟩
       (Leg.mono (fun x h => h.trans hsp₁) hleg)
   · rw [hpc2, Asm.seqSize_append, ← hsz₁, ← hsz₂, UInt64.ofNat_add, UInt64.add_assoc]
@@ -246,12 +247,12 @@ theorem BrLaws.run_jcmp (hO : O.Laws abi C D cnt') (hB : O.BrLaws B abi C D cnt 
       O.Keeps (C.k + C.c) m.regs t.regs → C.regOk σ t.regs → Lin.OpsBelow (Lin.Cmp.ops cs) fn.frame →
       ∃ n t', Leg abi ω (fun x => A.isa.sp x.regs = A.isa.sp m.regs) t cy n t' ∧ n ≤ b.length ∧
         (0 < n ∨ cs = []) ∧ t'.mem = m.mem ∧ t'.world = m.world ∧
-        O.Keeps (C.k + C.c) m.regs t'.regs ∧ C.regOk σ t'.regs ∧
+        O.Keeps (C.k + C.c) m.regs t'.regs ∧ C.regOk σ t'.regs ∧ C.ra t'.regs = C.ra t.regs ∧
         A.isa.pc t'.regs =
           (if cs.all (Lin.Cmp.holds s.frame) then p + UInt64.ofNat (Asm.seqSize A b) else tgt)
   | [], b, p, t, cy, hb, _, hpc, hm, hw, hsp, _, hK, hR, _ => by
     simp only [BrOps.jcmpIs, Option.some.injEq] at hb; subst hb
-    exact ⟨0, t, ⟨rfl, RunAll.zero hsp⟩, Nat.le_refl _, .inr rfl, hm, hw, hK, hR,
+    exact ⟨0, t, ⟨rfl, RunAll.zero hsp⟩, Nat.le_refl _, .inr rfl, hm, hw, hK, hR, rfl,
       by simp [hpc, Asm.seqSize]⟩
   | q :: qs, b, p, t, cy, hb, hc, hpc, hm, hw, hsp, hOk, hK, hR, ho => by
     simp only [BrOps.jcmpIs, Option.bind_eq_some_iff, Option.map_eq_some_iff] at hb
@@ -261,18 +262,18 @@ theorem BrLaws.run_jcmp (hO : O.Laws abi C D cnt') (hB : O.BrLaws B abi C D cnt 
     have hos : Lin.OpsBelow (Lin.Cmp.ops qs) fn.frame := fun y hy => ho y (by
       simp only [Lin.Cmp.ops, List.mem_cons]; exact Or.inr (Or.inr hy))
     obtain ⟨hc₁, hc₂⟩ := seqAt_append hl hc
-    obtain ⟨n₁, t₁, hleg, hpos, hn₁, hm1, hw1, hK1, hR1, hpc1, hOk1⟩ :=
+    obtain ⟨n₁, t₁, hleg, hpos, hn₁, hm1, hw1, hK1, hR1, hra1, hpc1, hOk1⟩ :=
       hB.run_brIs hO hl hil hM hok hq ho' hρ hc₁ cy hpc hm hw hsp hOk hK hR
     by_cases hq' : q.holds s.frame = true
     · simp only [hq', ↓reduceIte] at hpc1
-      obtain ⟨n, t', hleg', hn, -, hm', hw', hK', hR', hpc'⟩ :=
+      obtain ⟨n, t', hleg', hn, -, hm', hw', hK', hR', hra', hpc'⟩ :=
         run_jcmp hO hB hl hil hM hok hρ qs rest _ t₁ (cy + n₁) hrest hc₂ hpc1 hm1 hw1
           (hleg.all _ (Nat.le_refl _) _ hleg.run) (hOk1 hq') hK1 hR1 hos
       refine ⟨n₁ + n, t', hleg.trans hleg', by simp; omega, .inl (by omega), hm', hw', hK',
-        hR', ?_⟩
+        hR', hra'.trans hra1, ?_⟩
       rw [hpc', Asm.seqSize_append]
       simp only [List.all_cons, hq', Bool.true_and, UInt64.ofNat_add, UInt64.add_assoc]
-    · exact ⟨n₁, t₁, hleg, by simp; omega, .inl hpos, hm1, hw1, hK1, hR1,
+    · exact ⟨n₁, t₁, hleg, by simp; omega, .inl hpos, hm1, hw1, hK1, hR1, hra1,
         by simp only [Bool.not_eq_true] at hq'; simpa [hq'] using hpc1⟩
 
 /-- A silent jump, when the selector gives every silent instruction no code, is a step of no
@@ -344,7 +345,7 @@ theorem BrLaws.sim_cmp (hO : O.Laws abi C D cnt') (hB : O.BrLaws B abi C D cnt j
   obtain ⟨q, qs, rfl⟩ := List.exists_cons_of_ne_nil hne
   obtain ⟨ho, hlt⟩ := H.wf _ _ _ hC.wf
   have hpc := pc_lt hi
-  obtain ⟨n, t', hleg, hn, hpos, hm', hw', hK', hR', hpc'⟩ := hB.run_jcmp hO hl hil hM hC.sel.ok
+  obtain ⟨n, t', hleg, hn, hpos, hm', hw', hK', hR', hra', hpc'⟩ := hB.run_jcmp hO hl hil hM hC.sel.ok
     (label_addr (show l ≤ f.blocks.length by rw [hC.nblocks]; omega)) (q :: qs) b _ m cy hb
     hC.code hM.rip rfl rfl rfl (hO.ok_match hM) (Keeps.refl _) hM.regOk ho
   have hpos : 0 < n := hpos.resolve_right (by simp)
@@ -354,7 +355,7 @@ theorem BrLaws.sim_cmp (hO : O.Laws abi C D cnt') (hB : O.BrLaws B abi C D cnt j
     refine matchAt_keep hM rfl rfl rfl rfl rfl hm' hw' (hleg.all _ (Nat.le_refl _) _ hleg.run)
       (by show (if (q :: qs).all (Lin.Cmp.holds s.frame) then s.pc + 1 else l) ≤ _
           split <;> omega) ?_
-      (fun x hx => by rw [hO.reg_get _ _ hx, hO.reg_get _ _ hx]; exact hK' x hx) hR'
+      (fun x hx => by rw [hO.reg_get _ _ hx, hO.reg_get _ _ hx]; exact hK' x hx) hR' hra'
     show A.isa.pc t'.regs = a + UInt64.ofNat (f.labelOff
       (if (q :: qs).all (Lin.Cmp.holds s.frame) then s.pc + 1 else l))
     rw [hpc']; split
@@ -397,7 +398,8 @@ theorem BrLaws.sim_jmp (hO : O.Laws abi C D cnt') (hB : O.BrLaws B abi C D cnt j
   have hst := step_exec abi hil (c := cy) hM.halted hei (by rw [hM.rip]; exact hcd) hx
   refine ⟨1, t, Sem.run_one hst, Or.inl ⟨_, F.refl _, fn, f, a, j, matchAt_keep hM rfl rfl rfl rfl
     rfl hm hw hsp (by show l ≤ _; omega) (by rw [hpc]; rfl)
-    (fun x hx => by rw [hO.reg_get _ _ hx, hO.reg_get _ _ hx, hk]) (hR σ hM.regOk)⟩,
+    (fun x hx => by rw [hO.reg_get _ _ hx, hO.reg_get _ _ hx, hk]) (hR σ hM.regOk)
+    (hO.ra_keep _ _ fun r _ _ => hk r)⟩,
     fun h => absurd h (by omega), RunAll.one (spBound_of_keep hM rfl) hst (spBound_of_keep hM hsp),
     by rw [hB.cnt_jmp]; simp [hj]⟩
 

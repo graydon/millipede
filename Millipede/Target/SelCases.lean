@@ -385,7 +385,7 @@ theorem silent_jump {asm : Asm.Assembler A} (hl : asm.Laws) {D : Selector A}
   rw [show s.pc + (t - s.pc) = t by omega] at hoff
   refine ⟨rfl, ⟨_, F.refl _, fn, f, a, j, matchAt_keep hM rfl rfl rfl rfl rfl rfl rfl rfl
     (by show t ≤ _; simp at hlen; omega) (by rw [hM.rip]; show _ = a + UInt64.ofNat (f.labelOff t); rw [hoff])
-    (fun _ _ => rfl) hM.regOk⟩, ?_, RunAll.zero (spBound_of_keep hM rfl)⟩
+    (fun _ _ => rfl) hM.regOk rfl⟩, ?_, RunAll.zero (spBound_of_keep hM rfl)⟩
   simpa [ticksAt, hM.hfn] using hdec
 
 section Pkg
@@ -503,10 +503,10 @@ theorem sim_leg_kill
     (hsave : ∀ x, x < min C.k fn.frame → x < C.fw fn → word m'.mem lo (j + x) = word m.mem lo (j + x))
     (hc : ∀ k, j + C.fw fn ≤ k → k < N → word m'.mem lo k = word m.mem lo k)
     (hreg : ∀ x, x < C.k → C.saves P s.fn x = false → C.reg m'.regs x = C.reg m.regs x)
-    (hD : DataOk C P σ lo m'.mem s'.mem) :
+    (hD : DataOk C P σ lo m'.mem s'.mem) (hra : C.lra fn = true → C.ra m'.regs = C.ra m.regs) :
     ∃ s'', (RegAlloc.Live.flex P).R s' s'' ∧ MatchAt C P AP σ lo N s'' m' fn f a j := by
   refine ⟨_, ?_, sim_leg (s' := { s' with frame := killFrame C P ins lo m' j s'.frame })
-    hM hblk (pc_lt hi) hsp hF hpc' hB hw hh hfn hst hpc (locsOk_kill hS) hsave hc hreg hD⟩
+    hM hblk (pc_lt hi) hsp hF hpc' hB hw hh hfn hst hpc (locsOk_kill hS) hsave hc hreg hD hra⟩
   obtain ⟨fn', pc', fr', st', mem', w', clk'⟩ := s'
   simp only at hfn hpc ⊢
   subst hfn hpc

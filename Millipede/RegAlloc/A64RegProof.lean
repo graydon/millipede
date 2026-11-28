@@ -58,7 +58,8 @@ def conv (k c : Nat) (mb : Sel.Flags) (pl : Plat := {}) : Sel.Conv A64.arch wher
   c := c
   kill := (cls k c).across
   absData := true
-  next_gt _ := A64.fw_gt _
+  next_ge _ := Nat.le_of_lt (A64.fw_gt _)
+  next_gt _ _ := A64.fw_gt _
   last_ge _ := Nat.le_of_lt (A64.fw_gt _)
   next_le _ := by simp only [FrameModel.words, A64.φ, fw]; omega
   last_le _ := by simp only [FrameModel.words, A64.φ, fw]; omega
@@ -245,7 +246,7 @@ theorem room_fw (hM : Sel.MatchAt (conv k c mb pl) P AP σ lo N s m fn f a j) :
   | nil => rw [hst] at hF; have := hF.1; rw [hfr] at this; exact Nat.le_of_eq this
   | cons a st =>
     rw [hst] at hF
-    have := (Sel.frames_le _ _ _ _ _ hF).2 (by simp)
+    have := (Sel.frames_le _ _ _ _ _ _ hF).2 (by simp)
     rw [hfr] at this; exact this
 
 theorem sp16 (hM : Sel.MatchAt (conv k c mb pl) P AP σ lo N s m fn f a j) : m.regs.x 31 % 16 = 0 := by
@@ -667,14 +668,14 @@ theorem dst_ne {k c : Nat} (hk : k ≤ 10 ∧ c ≤ 14) (x : Nat) : (if x < k + 
 asks of it. -/
 theorem straightC {k c : Nat} {ω : Oracle} {i : Instr} (hp : plain i = true) :
     Sel.StraightC (conv k c mb pl) linux ω i :=
-  ⟨straight_all (is := [i]) (by simpa using hp) i List.mem_cons_self, fun _ _ _ _ _ => trivial⟩
+  ⟨straight_all (is := [i]) (by simpa using hp) i List.mem_cons_self, fun _ _ _ _ _ => trivial, fun _ _ _ => rfl⟩
 
 theorem straightC_all {k c : Nat} {ω : Oracle} {is : List Instr} (h : ∀ i ∈ is, plain i = true) :
     ∀ i ∈ is, Sel.StraightC (conv k c mb pl) linux ω i :=
   fun i hi => straightC (h i hi)
 
 theorem straightC_svc {k c : Nat} {ω : Oracle} : Sel.StraightC (conv k c mb pl) linux ω (.svc 0) :=
-  ⟨A64.straight_svc 0, fun _ _ _ _ _ => trivial⟩
+  ⟨A64.straight_svc 0, fun _ _ _ _ _ => trivial, fun _ _ _ => rfl⟩
 
 /-- The register selector's operations are lawful at `conv k c` for `k ≤ 10`. -/
 theorem selOps_laws {k c : Nat} (hk : k ≤ 10 ∧ c ≤ 14) :
@@ -1362,7 +1363,7 @@ theorem simJz (hsel : select k c P mb pl = .ok A) (hwf : P.Wf) :
     Or.inl ⟨_, (Live.flex P).refl _, fn, f, a, j, Sel.matchAt_keep hM rfl rfl rfl rfl rfl (show t1.mem = m.mem from hm1)
       (show t1.world = m.world from hw1) (show t1.regs.x 31 = m.regs.x 31 from hsp1)
       (by show (if o.eval s.frame = 0 then l else s.pc + 1) ≤ fn.code.length; split <;> omega) rfl
-      (fun x hx => ?_) trivial⟩,
+      (fun x hx => ?_) trivial rfl⟩,
     fun h => absurd h (by omega),
     Sel.RunAll.add (Sel.RunAll.mono (fun _ h => Sel.spBound_of_keep hM h) hall) hrun
       (Sel.RunAll.one (Sel.spBound_of_keep hM hsp1) hst
