@@ -481,7 +481,7 @@ system-call number, and `x0 … x2` (registers 10, 11, 12), its arguments and re
 calls preserve the other registers. The `i`-th result and the `i`-th system-call argument are in
 `x_i`, caller-saved register `10 + i`, which the allocator tries first for such a value. -/
 def cls (k c : Nat) (pins : List (Nat × Nat) := []) : Alloc.Classes :=
-  { k, c, pins, kill := fun
+  { k, c, pins := fun _ => pins, kill := fun
       | .call .. => (List.range c, [])
       | .ext .. => ([9, 10, 11, 12].filter (· < c), [])
       | _ => ([], [])
