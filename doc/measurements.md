@@ -96,10 +96,10 @@ Under the standard calling convention (`mpc --abi`), the programs execute the in
 | revchunks | 64,553 | 61,992 | 54,570 | 50,729 | 49,705 | 45,864 |
 | frame | 122,582 | 122,585 | 122,696 | 122,699 | 100,833 | 100,836 |
 | kvsrv | 30,123 | 28,876 | 31,610 | 26,771 | 29,868 | 25,139 |
-| httpd | 219,649 | 247,889 | 204,968 | 195,468 | 347,705 | 301,164 |
-| httpd-mixed | 83,277 | 85,417 | 79,601 | 71,165 | 127,097 | 109,040 |
+| httpd | 219,649 | 216,573 | 204,968 | 195,468 | 347,705 | 301,164 |
+| httpd-mixed | 83,277 | 79,785 | 79,601 | 71,165 | 127,097 | 109,040 |
 
-The C argument registers include registers that other instructions destroy: x64 `rcx` holds a shift's count and `syscall` overwrites it, and arm64 `x0` to `x2` and RV64 `a0` to `a2` carry system-call arguments. A parameter in one of them that is live across such an instruction is copied at its function's entry. Against argument registers that avoid them, x64 `kvsrv` runs 1.3% more instructions under `--abi`, where its fourth parameter is copied out of `rcx`, RV64 `httpd` 1.2% more and every other program at most 0.8% more. The default x64 `upper` runs 0.2% more, because a value its loop keeps across a system call no longer fits a caller-saved register. Under `--abi`, x64 `httpd` runs 14.5% more instructions than with references of more than four words kept in memory, and `httpd-mixed` 4.9% more, because the address of the buffer that its request-parsing loop reads stays in an argument register and the allocator then keeps a temporary of that loop on the stack, with a store and a load at each use.
+The C argument registers include registers that other instructions destroy: x64 `rcx` holds a shift's count and `syscall` overwrites it, and arm64 `x0` to `x2` and RV64 `a0` to `a2` carry system-call arguments. A parameter in one of them that is live across such an instruction is copied at its function's entry. Against argument registers that avoid them, x64 `kvsrv` runs 1.3% more instructions under `--abi`, where its fourth parameter is copied out of `rcx`, RV64 `httpd` 1.2% more and every other program at most 0.8% more. The default x64 `upper` runs 0.2% more, because a value its loop keeps across a system call no longer fits a caller-saved register. A function with a loop in which more values are live than there are register locations copies, at its entry, as many of the parameters live in the loop as are too many, those with the fewest uses weighted by loop depth, so that the allocator can keep these copies in frame slots and the loop's temporaries in registers. Without these copies x64 `httpd` runs 14.5% more instructions under `--abi`, because the parameters of its request-parsing loop fill the argument registers for the whole loop.
 
 ## Register allocation
 

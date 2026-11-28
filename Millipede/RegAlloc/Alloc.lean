@@ -113,6 +113,20 @@ def info (rl : Nat → Nat) (fn : Lin.Fn) (entry : Nat → List Nat) (pc : Nat) 
   | .tick _ => ([], [], [pc + 1])
   | .base x => ([], [x], [pc + 1])
 
+/-- The loop depth of each position of `code`, which counts the back edges `l ≤ pc` around it. -/
+def loopDepth (code : Array Instr) : Array Nat := Id.run do
+  let mut depth : Array Nat := Array.replicate code.size 0
+  for pc in [0:code.size] do
+    let l? := match code[pc]! with
+      | .jmp l => some l | .jz _ l => some l | .jcmp _ l => some l | _ => none
+    if let some l := l? then
+      if l ≤ pc then
+        for q in [l:pc + 1] do depth := depth.set! q (depth[q]! + 1)
+  return depth
+
+/-- The weight of a use or definition at loop depth `d`, which grows by a factor of 8 a level. -/
+def depthWeight (d : Nat) : Nat := match d with | 0 => 1 | 1 => 8 | 2 => 64 | _ => 512
+
 /-- The live-in slots of every position, by backward iteration in which the sets only grow. -/
 def liveness (infos : Array (List Nat × List Nat × List Nat)) : Array (List Nat) := Id.run do
   let n := infos.size
@@ -355,14 +369,7 @@ def allocFn (rl : Nat → Nat) (cl : Classes) (noC : Bool) (fn : Lin.Fn) (entryL
   -- instruction.
   let mut forbid : Array (List Nat) := Array.replicate cnt []
   let mut crosses : Array Bool := Array.replicate cnt false
-  -- The loop depth of a position counts the back edges `l ≤ pc` around it.
-  let mut depth : Array Nat := Array.replicate n 0
-  for pc in [0:n] do
-    let l? := match code[pc]! with
-      | .jmp l => some l | .jz _ l => some l | .jcmp _ l => some l | _ => none
-    if let some l := l? then
-      if l ≤ pc then
-        for q in [l:pc + 1] do depth := depth.set! q (depth[q]! + 1)
+  let depth := loopDepth code
   -- Slots that hold the same value: within straight-line code, a move `x := y` gives `x` the
   -- value of `y`, and any other definition a new value. The values are forgotten at every jump
   -- target and after every call, so equal values are known only from moves earlier in a block.
@@ -416,7 +423,7 @@ def allocFn (rl : Nat → Nat) (cl : Classes) (noC : Bool) (fn : Lin.Fn) (entryL
     let vs := valsAt.getD pc []
     y == z || (cl.copies && F > max y z && (vs.lookup y).isSome && vs.lookup y == vs.lookup z)
   for pc in [0:n] do
-    let w := match depth[pc]! with | 0 => 1 | 1 => 8 | 2 => 64 | _ => 512
+    let w := depthWeight depth[pc]!
     let (us, ds, ss) := infos[pc]!
     let here := (nodeOf.getD pc []).map fun p => root p.2
     let (cross, inn) := cl.kill code[pc]!
@@ -620,17 +627,36 @@ namespace Millipede.RegAlloc.Alloc
 
 open Lin (Instr Prog)
 
-/-- The parameters copied at the entry of each function of `P` under `cl`: a pinned slot `(y, i)`
-when it is live at the entry and after an instruction that destroys location `cl.k + i`. -/
+/-- The parameters copied at the entry of each function of `P` under `cl`, each a pinned slot
+`(y, i)` live at the entry. A parameter is copied when it is live after an instruction that
+destroys location `cl.k + i`. When some position inside a loop has `e` more live slots than
+there are register locations, the `e` other parameters live at such a position with the least
+weight of uses, by loop depth, are copied too, so that the allocator may keep these seldom used parameters in frame
+slots, which a parameter fixed to its argument location for its whole life cannot be. -/
 def entryCopies (cl : Classes) (P : Prog) : Nat → List Nat :=
   let lv := Live.compute P
-  let cw := callWords P.funs
+  let ws := callWords P.funs
+  let rl := Lin.natAt P.retLens
   let ys := (P.funs.zipIdx.map fun (fn, i) =>
     let code := fn.code.toArray
     let live := lv.getD i #[]
-    ((cl.pins (cl.wordsAt cw i)).filter fun (y, i) => (live.getD 0 []).contains y &&
-      (List.range code.size).any fun pc =>
-        (cl.kill code[pc]!).1.contains i && (live.getD (pc + 1) []).contains y).map (·.1)).toArray
+    let pins := (cl.pins (cl.wordsAt ws i)).filter fun (y, _) => (live.getD 0 []).contains y
+    let killed := (pins.filter fun (y, i) => (List.range code.size).any fun pc =>
+      (cl.kill code[pc]!).1.contains i && (live.getD (pc + 1) []).contains y).map (·.1)
+    let depth := loopDepth code
+    let inLoop := (List.range code.size).filterMap fun pc =>
+      if 0 < depth.getD pc 0 then some (live.getD pc []) else none
+    let excess := inLoop.foldl (fun m l => max m (l.length - (cl.k + cl.c))) 0
+    if excess = 0 then killed else
+    let entry := fun g => (lv.getD g #[]).getD 0 []
+    let weightOf := fun (y : Nat) => (List.range code.size).foldl (fun s pc =>
+      let us := (info rl fn entry pc code[pc]!).1
+      s + depthWeight (depth.getD pc 0) * us.count y) 0
+    let crowded := inLoop.filter fun l => cl.k + cl.c < l.length
+    let rest := (pins.map (·.1)).filter fun y =>
+      !killed.contains y && crowded.any fun l => l.contains y
+    let light := (sortBy (fun a b => weightOf a ≤ weightOf b) rest.length rest).take excess
+    killed ++ light).toArray
   fun i => ys.getD i []
 
 /-- The slots live at `main`'s entry, which `main` reads before writing them. -/
