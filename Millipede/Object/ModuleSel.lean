@@ -77,6 +77,22 @@ theorem CallAgree.keep (H : CallAgree V P' lv lv' i i' π fn) {g : Nat} {a : Lis
   rw [RegAlloc.Live.callKeep, H.frame, H.ret_g h, hf, RegAlloc.natAt_retLens_eq]
   funext x; simp [RegAlloc.Live.keepCall, H.liveIn]
 
+/-- The save set of the renamed function under the standard convention on x64 is its module's,
+because an instruction changes the same locations in both, a call its callee's returned words. -/
+theorem CallAgree.x64_saveList (H : CallAgree V P' lv lv' i i' π fn) (k : Nat) (n : String) :
+    X64.abiSaveList k P' (fn.renN π n) = X64.abiSaveList k V fn := by
+  have key : ∀ x, fn.code.any (fun ins => RegAlloc.Live.changes (RegAlloc.retLen P') P'
+      (ins.ren π) x) = fn.code.any (fun ins => RegAlloc.Live.changes (RegAlloc.retLen V) V ins x) := by
+    intro x
+    rw [Bool.eq_iff_iff, List.any_eq_true, List.any_eq_true]
+    refine exists_congr fun ins => and_congr_right fun hins => ?_
+    cases ins with
+    | call g a d => simp [Lin.Instr.ren, RegAlloc.Live.changes, RegAlloc.Live.defsBy, H.ret_g hins]
+    | _ => rfl
+  simp only [X64.abiSaveList, RegAlloc.Live.saves, Lin.Fn.renN, List.any_map, Function.comp_def,
+    key]
+  rfl
+
 end
 
 end Millipede.Mod
@@ -90,17 +106,22 @@ variable {V P' : Lin.Prog} {lv lv' : LiveSets} {i i' : Nat} {π : Nat → Nat} {
 
 /-- On x64, the counts of a renamed instruction of a renamed function equal those its module
 computes from the arrays of its view. -/
-theorem x64_instrs_ren (k c : Nat) (mb : Sel.Flags) (ha : mb.abi = false) (H : CallAgree V P' lv lv' i i' π fn)
+theorem x64_instrs_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv' i i' π fn)
     (n : String) {x : Instr} (hx : x ∈ fn.code) (pc : Nat) :
     X64.instrs k c mb (some lv') P' i' pc (fn.renN π n) (x.ren π) =
       X64.instrsArr k c mb (some lv) (Sel.ticksOf V) V.frames V.retLens V i pc fn x := by
   cases x with
   | call g a d =>
+    have hg := (H.callee g a d hx).1
     simp only [Lin.Instr.ren, X64.instrs, X64.instrsArr, H.keep hx, H.frame_g hx, H.liveIn_g hx,
-      Sel.natAt_frames_eq, ha, Bool.false_eq_true, if_false]
+      Sel.natAt_frames_eq]
+    split
+    · cases hv : V.funs[g]? <;> cases hp : P'.funs[π g]? <;> simp only [hv, hp] at hg ⊢ <;>
+        simp at hg
+      cases (X64.abiOps k c mb).argLd k c 0 (List.drop k a) <;> simp [hg.1, hg.2]
+    · rfl
   | ret =>
-    simp only [X64.instrs, X64.instrsArr, Sel.jumpLabel, Lin.Instr.ren, ha, Bool.false_eq_true,
-      if_false]
+    simp only [X64.instrs, X64.instrsArr, Sel.jumpLabel, Lin.Instr.ren, H.x64_saveList]
     rfl
   | jmp l => simp [X64.instrs, X64.instrsArr, Sel.jumpLabel, Sel.jumpSilentAt_eq H.self,
       Lin.Instr.ren, Lin.Fn.renN, jumpSilent_ren]

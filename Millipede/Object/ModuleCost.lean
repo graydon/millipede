@@ -249,8 +249,9 @@ depend only on the entry's frame. -/
 theorem Run.entryOk (R : Run T o srcs outs pss) (Q0 : Lin.Prog)
     (hmain : Q0.main + 1 = (funsP srcs pss).length) {s : Src} (hlast : srcs.getLast? = some s)
     (ht : s.top.isSome = true) (e' : Nat)
-    (hent : ∀ (V : Lin.Prog) (lv : LiveSets),
-      Sel.calleeFrame V V.main = Sel.calleeFrame { Q0 with funs := funsP srcs pss } Q0.main →
+    (hent : ∀ (V : Lin.Prog) (lv : LiveSets) (π : Nat → Nat) (fn : Lin.Fn) (n : String),
+      CallAgree V { Q0 with funs := funsP srcs pss } lv (liveP srcs pss) V.main Q0.main π fn →
+      (funsP srcs pss)[Q0.main]? = some (fn.renN π n) →
       (T.counts (some lv)).entry V = e') :
     ∃ v, potG srcs pss Q0.main 0 = some v ∧ (e' : Int) + v ≤ 0 := by
   have hs : srcs[srcs.length - 1]? = some s := by rw [← List.getLast?_eq_getElem?]; exact hlast
@@ -269,12 +270,16 @@ theorem Run.entryOk (R : Run T o srcs outs pss) (Q0 : Lin.Prog)
     simp only [Src.len] at hlen; simp only [viewP, view, hl, Src.len]; omega
   refine ⟨v, ?_, ?_⟩
   · rw [hQ, R.pot_rows hs hp (by omega), ← M.base, ← hV]; exact hv
-  · rw [← hent (viewP out ps) ps.lv ?_]
-    · exact hle
-    obtain ⟨fp, hfp⟩ : ∃ fp, ps.p[s.len - 1]? = some fp :=
+  · obtain ⟨fp, hfp⟩ : ∃ fp, ps.p[s.len - 1]? = some fp :=
       ⟨_, List.getElem?_eq_getElem (by simp only [Src.len] at hlen ⊢; omega)⟩
     have H := R.callAgree Q0 hs ho hp hfp
-    rw [hV, Sel.calleeFrame, H.self, Option.map_some, Option.getD_some, ← H.frame, ← hQ]
+    rw [← hV, ← hQ] at H
+    have hj : s.len - 1 < s.len := by omega
+    obtain ⟨n, hn⟩ : ∃ n, (s.lin.map (·.name))[s.len - 1]? = some n :=
+      ⟨_, List.getElem?_eq_getElem (by simpa [Src.len] using hj)⟩
+    rw [← hent (viewP out ps) ps.lv _ fp n H (by
+      rw [hQ, glob_get R.pss_len R.lens_p hs hp hj, renBlock_get, hfp]; simp [hn])]
+    exact hle
 
 /-- No allocated function of the modules has a frame above the largest the module compile
 accepts. -/
@@ -297,15 +302,19 @@ modules' potentials, when the module that holds the entry comes last. -/
 theorem Run.x64_budget (R : Run (x64Tgt o) o srcs outs pss) (Q0 : Lin.Prog)
     (hmain : Q0.main + 1 = (funsP srcs pss).length) {s : Src} (hlast : srcs.getLast? = some s)
     (ht : s.top.isSome = true) :
-    Sel.budgetOk (X64.counts (Compile.x64K o) (Compile.x64C o) o.sel
+    Sel.budgetOk (X64.counts (Compile.x64K o) (Compile.x64C o) o.selX64
       (RegAlloc.Live.of { Q0 with funs := funsP srcs pss })) X64.κ { Q0 with funs := funsP srcs pss }
       (potG srcs pss) = true := by
   rw [R.live_of Q0 (by omega)]
   simp only [Sel.budgetOk, Bool.and_eq_true]
-  obtain ⟨v, hv, hle⟩ := R.entryOk Q0 hmain hlast ht 1
-    (fun _ _ _ => rfl)
-  refine ⟨?_, R.funsOk Q0 _ fun V lv i i' π fn H n x pc hx => x64_instrs_ren _ _ _ rfl H n hx pc⟩
-  rw [hv]; exact decide_eq_true (by simpa [X64.counts, Compile.Options.sel] using hle)
+  obtain ⟨v, hv, hle⟩ := R.entryOk Q0 hmain hlast ht
+    ((X64.counts (Compile.x64K o) (Compile.x64C o) o.selX64 (some (liveP srcs pss))).entry
+      { Q0 with funs := funsP srcs pss })
+    (fun V lv π fn n H hg => by
+      simp only [x64Tgt, X64.counts, H.self, hg, Option.map_some, Option.getD_some,
+        H.x64_saveList])
+  refine ⟨?_, R.funsOk Q0 _ fun V lv i i' π fn H n x pc hx => x64_instrs_ren _ _ _ H n hx pc⟩
+  rw [hv]; exact decide_eq_true hle
 
 /-- On arm64, the allocated program the modules make together passes the budget check with the
 modules' potentials, when the module that holds the entry comes last. -/
@@ -323,8 +332,9 @@ theorem Run.a64_budget (R : Run (a64Tgt o) o srcs outs pss) (Q0 : Lin.Prog)
   obtain ⟨v, hv, hle⟩ := R.entryOk Q0 hmain hlast ht
     (A64.entryLen (Sel.frameW (Compile.a64K o) (Compile.a64C o)
       (Sel.calleeFrame { Q0 with funs := funsP srcs pss } Q0.main)))
-    (fun V lv h => by
-      show A64.entryLen (Sel.frameW _ _ (Sel.calleeFrame V V.main)) = _; rw [h])
+    (fun V lv π fn n H _ => by
+      show A64.entryLen (Sel.frameW _ _ (Sel.calleeFrame V V.main)) = _
+      rw [Sel.calleeFrame, H.self, Option.map_some, Option.getD_some, ← H.frame])
   refine ⟨?_, R.funsOk Q0 _ fun V lv i i' π fn H n x pc hx =>
     a64_instrs_ren _ _ _ H hfar n hx pc⟩
   rw [hv]; exact decide_eq_true (by simpa [RegAlloc.A64Reg.counts] using hle)

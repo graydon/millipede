@@ -145,7 +145,8 @@ theorem abiOps_laws (ha : mb.abi = true) :
   sel_entry g fn hg := by simp [selector, ha, saveList_abi ha hg]
   cnt_call i pc fn g args d gf al hgf hal := by
     simp only [conv_k, conv_c] at hal ⊢
-    simp [counts, instrs, ha, hgf, hal, saveList_abi ha hgf]
+    have := abiSaveList_length_le k P gf
+    simp [counts, instrs, ha, hgf, hal, saveList_abi ha hgf, abiEntry]; omega
   cnt_ret i pc fn rl d hfn hrl := by
     simp only [conv_k, conv_c] at hrl ⊢
     simp [counts, instrs, ha, hrl, saveList_abi ha hfn]

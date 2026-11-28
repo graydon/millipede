@@ -24,7 +24,9 @@ with `k` register locations. It is the length of the selected block, except that
 runs the callee's entry but not the result moves of its block, a `ret` runs those
 moves after its own block, counted as at most `resFuel` of them, the system-call code of the
 platform `pl` runs for `pl.sysSteps` steps, and `exit` runs for `pl.exitSteps` steps and not the
-store after them. -/
+store after them. Under the standard convention a call counts one store for each preserved
+location of the callee's frame, which bounds the stores of the callee's entry, so a caller's
+counts read of a callee only its frame and returned words. -/
 def instrs (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : Lin.Prog) (i pc : Nat) (fn : Lin.Fn)
     (ins : Lin.Instr) (pl : Plat := {}) : Nat :=
   match ins with
@@ -32,7 +34,7 @@ def instrs (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : Li
     if mb.abi then
       match P.funs[g]?, (abiOps k c mb).argLd k c 0 (args.drop k) with
       | some gf, some al => ((abiOps k c mb).callOps c d gf.ret.length al).length + 1 +
-          (abiEntry (Sel.frameW k c gf.frame) (abiSaveList k P gf)).length
+          (1 + min k gf.frame)
       | _, _ => 0
     else ((calls k c mb).callOps k c (calleeFrame P g) args (RegAlloc.Live.callKeep lvo P i pc g d args)
       (RegAlloc.Live.liveIn lvo g 0)).length + 2

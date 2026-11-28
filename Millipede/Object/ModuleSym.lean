@@ -121,6 +121,27 @@ theorem x64_callBlock_ren (k c : Nat) (mb : Sel.Flags) {lvo lvo' : Option LiveSe
       X64.SI.ren, Asm.Ref.ren, hs]
   · rfl
 
+/-- On x64 under the standard convention, the block of a call is the same after renaming for two
+callees with the same frame and returned words, when the renamings agree on the callees' names. -/
+theorem x64_abiCallBlock_ren (k c : Nat) (mb : Sel.Flags) {g g' : Nat} (a : List Flat.Operand)
+    (d : Nat) {gf gf' : Option Lin.Fn} {ρ ρ' : String → String}
+    (hg : gf'.map (fun f => (f.frame, f.ret.length)) = gf.map (fun f => (f.frame, f.ret.length)))
+    (hs : ρ' (Sel.fnSym g') = ρ (Sel.fnSym g)) :
+    ((X64.abiOps k c mb).callBlock k c g' a d gf').map (renB X64.SI.ren ρ') =
+      ((X64.abiOps k c mb).callBlock k c g a d gf).map (renB X64.SI.ren ρ) := by
+  cases gf <;> cases gf' <;> simp only [Option.map_none, Option.map_some, reduceCtorEq,
+    Option.some.injEq, Prod.mk.injEq] at hg
+  · rfl
+  simp only [Sel.AbiOps.callBlock, hg.1, hg.2]
+  split
+  · split <;> simp [Except.map, renB, X64.abiOps, X64.selOps, X64.SI.ren, Asm.Ref.ren, hs]
+  · rfl
+
+/-- On x64 under the standard convention, renaming leaves the block of a `ret` unchanged. -/
+theorem x64_abiRet_ren (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (fn : Lin.Fn) (ρ : String → String) :
+    (X64.abiRet k c mb P fn).map (renB X64.SI.ren ρ) = X64.abiRet k c mb P fn := by
+  unfold X64.abiRet; split <;> simp [Except.map, renB]
+
 /-- On x64, renaming leaves the block of a `ret` unchanged. -/
 theorem x64_retBlock_ren (k c : Nat) (mb : Sel.Flags) (fn : Lin.Fn) (ρ : String → String) :
     ((X64.calls k c mb).retBlock k c fn).map (renB X64.SI.ren ρ) = (X64.calls k c mb).retBlock k c fn := by
@@ -129,7 +150,7 @@ theorem x64_retBlock_ren (k c : Nat) (mb : Sel.Flags) (fn : Lin.Fn) (ρ : String
 /-- On x64, the selected code of a renamed instruction of a renamed function, renamed by `ρ'`, is
 the code its module selects from the arrays of its view, renamed by `ρ`, when the renamings agree on
 the callees, the instruction's buffer and the data region. -/
-theorem x64_selInstr_ren (k c : Nat) (mb : Sel.Flags) (ha : mb.abi = false) (H : CallAgree V P' lv lv' i i' π fn)
+theorem x64_selInstr_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv' i i' π fn)
     (n : String) {x : Instr} (hx : x ∈ fn.code) (pc : Nat) {ρ ρ' : String → String}
     (hfun : ∀ g a d, Instr.call g a d ∈ fn.code → ρ' (Sel.fnSym (π g)) = ρ (Sel.fnSym g))
     (hdat : ρ' (Sel.dataSym i' pc) = ρ (Sel.dataSym i pc)) (hmem : ρ' Sel.memSym = ρ Sel.memSym) :
@@ -138,13 +159,15 @@ theorem x64_selInstr_ren (k c : Nat) (mb : Sel.Flags) (ha : mb.abi = false) (H :
         x).map (renB X64.SI.ren ρ) := by
   cases x with
   | call g a d =>
-    simp only [X64.selInstr, X64.selInstrArr, Lin.Instr.ren, H.keep hx, List.getElem?_toArray, ha,
-      Bool.false_eq_true, if_false]
-    exact x64_callBlock_ren k c mb a d _ (H.callee g a d hx).1 (H.liveIn_g hx) (hfun g a d hx)
+    simp only [X64.selInstr, X64.selInstrArr, Lin.Instr.ren, H.keep hx, List.getElem?_toArray]
+    split
+    · exact x64_abiCallBlock_ren k c mb a d (H.callee g a d hx).1 (hfun g a d hx)
+    · exact x64_callBlock_ren k c mb a d _ (H.callee g a d hx).1 (H.liveIn_g hx) (hfun g a d hx)
   | ret =>
-    simp only [X64.selInstr, X64.selInstrArr, Sel.jumpLabel, Lin.Instr.ren, ha, Bool.false_eq_true,
-      if_false, x64_retBlock_ren]
-    rfl
+    simp only [X64.selInstr, X64.selInstrArr, Sel.jumpLabel, Lin.Instr.ren]
+    split
+    · erw [x64_abiRet_ren, x64_abiRet_ren]; simp only [X64.abiRet, H.x64_saveList]; rfl
+    · simp only [x64_retBlock_ren]; rfl
   | ext s nr y as =>
     simp only [X64.selInstr, X64.selInstrArr, Sel.jumpLabel, Lin.Instr.ren]
     split <;> (try split) <;> (try split) <;>

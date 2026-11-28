@@ -206,36 +206,51 @@ structure Tgt where
   guard : Bool
   /-- the largest frame the module's compile accepts -/
   maxFrame : Nat
-  selector : Option LiveSets → Sel.Selector arch
-  /-- `selector`, reading a view from the arrays of its tick prefixes, functions, frames and
-  returned words, which the caller builds once -/
-  selFast : Option LiveSets → Array (Array Nat) → Array Lin.Fn → Array Nat → Array Nat →
+  /-- the selector of a view, reading the view from the arrays of its tick prefixes, functions,
+  frames and returned words, which the caller builds once -/
+  selFast : Option LiveSets → Lin.Prog → Array (Array Nat) → Array Lin.Fn → Array Nat → Array Nat →
     Sel.Selector arch
   counts : Option LiveSets → Sel.Counts
   /-- `counts.ins`, reading view `V` from the arrays of its tick prefixes, frames and returned
   words -/
   insFast : Option LiveSets → Array (Array Nat) → Array Nat → Array Nat → Lin.Prog → Sel.InsCount
+  /-- the check of the calling convention's arguments on the module's functions from a number,
+  with the live sets of its view -/
+  argsOk : LiveSets → Nat → List Lin.Fn → Bool
   κ : CostModel
   linkCfg : String → Nat → Link.Config
   /-- a description of the target and options, which `link` compares -/
   opts : String
 
-/-- The x64 backend's part of a module compile under options `o`. -/
+/-- The check of the standard convention's arguments on function `i` of a view with live sets
+`lv`, whose code is `fn`: the locations live at its entry lie in the argument locations
+`[k, k + c)`, and each of its calls passes every location live at the callee's entry. -/
+def argsFn (k c : Nat) (lv : LiveSets) (i : Nat) (fn : Lin.Fn) : Bool :=
+  (RegAlloc.liveAt lv i 0).all (fun x => decide (k ≤ x) && decide (x < k + c)) &&
+    fn.code.all fun
+      | .call g args _ => (RegAlloc.liveAt lv g 0).all fun x => decide (x < args.length)
+      | _ => true
+
+/-- The x64 backend's part of a module compile under options `o`. Under the standard convention
+it allocates parameters to their argument locations, as the whole-program backend does, and
+checks the arguments of each function. -/
 def x64Tgt (o : Compile.Options) : Tgt :=
   let k := Compile.x64K o
   let c := Compile.x64C o
   { target := x64Linux, arch := X64.arch, asm := X64.asm, k, c,
-    cls := X64.cls k c, cls0 := X64.cls k 0,
+    cls := X64.cls k c (Compile.x64Pin o), cls0 := X64.cls k 0,
     guard := !(o.sel.memBase && decide (X64.maxK ≤ k)),
     maxFrame := 2 ^ 24,
-    selector := fun lvo => X64.selector k c o.sel lvo
-    selFast := fun lvo T fs frs rls =>
-      { X64.selector k c o.sel lvo with instr := fun P => X64.selInstrArr k c o.sel lvo T fs frs rls P }
-    counts := fun lvo => X64.counts k c o.sel lvo
-    insFast := fun lvo T frs rls V => X64.instrsArr k c o.sel lvo T frs rls V
+    selFast := fun lvo V T fs frs rls =>
+      { X64.selector k c o.selX64 lvo (P := V) with
+        instr := fun P => X64.selInstrArr k c o.selX64 lvo T fs frs rls P }
+    counts := fun lvo => X64.counts k c o.selX64 lvo
+    insFast := fun lvo T frs rls V => X64.instrsArr k c o.selX64 lvo T frs rls V
+    argsOk := fun lv base p => !o.abi || (p.zipIdx base).all fun x => argsFn k c lv x.2 x.1
     κ := X64.κ
     linkCfg := Link.Config.x64Linux
-    opts := s!"x64-linux k={k} c={c} membase={o.memBase} idops={o.idOps} copies={o.copies} jumps={o.jumps} branches={o.branches} regalloc={o.regalloc}" }
+    opts := s!"x64-linux k={k} c={c} membase={o.memBase} idops={o.idOps} copies={o.copies} jumps={o.jumps} branches={o.branches} regalloc={o.regalloc}" ++
+      (if o.abi then " abi" else "") }
 
 /-- The arm64 backend's part of a module compile under options `o`. A module refuses a frame of
 more than 4096 slots, so that no function of the linked program has one and the arm64 return
@@ -247,12 +262,12 @@ def a64Tgt (o : Compile.Options) : Tgt :=
     cls := RegAlloc.A64Reg.cls k c, cls0 := RegAlloc.A64Reg.cls k 0,
     guard := true,
     maxFrame := 4096,
-    selector := fun lvo => RegAlloc.A64Reg.selector k c o.sel lvo
-    selFast := fun lvo T fs frs rls =>
+    selFast := fun lvo _ T fs frs rls =>
       { RegAlloc.A64Reg.selector k c o.sel lvo with
         instr := fun P => RegAlloc.A64Reg.selInstrArr k c o.sel lvo false T fs frs rls P }
     counts := fun lvo => RegAlloc.A64Reg.counts k c o.sel lvo
     insFast := fun lvo T frs rls V => RegAlloc.A64Reg.instrsArr k c o.sel lvo false T frs rls V
+    argsOk := fun _ _ _ => true
     κ := A64.κ
     linkCfg := Link.Config.a64Linux
     opts := s!"arm64-linux k={k} c={c} membase={o.memBase} idops={o.idOps} copies={o.copies} jumps={o.jumps} branches={o.branches} regalloc={o.regalloc}" }
@@ -557,7 +572,7 @@ def emit (T : Tgt) (s : Src) (imps : List Sig) (ps : Passes) (exps : List Sig) :
   let fsA := V'.funs.toArray
   let frs := V'.frames
   let rls := V'.retLens
-  let D := T.selFast lvo tk fsA frs rls
+  let D := T.selFast lvo V' tk fsA frs rls
   -- selection
   let sel ← (ps.p.zipIdx base).mapM fun (fn, i) => Sel.selFn D V' i fn
   -- the budget
@@ -571,6 +586,8 @@ def emit (T : Tgt) (s : Src) (imps : List Sig) (ps : Passes) (exps : List Sig) :
         | some v => decide (((T.counts lvo).entry V' : Int) + v ≤ 0)
         | none => false) do
       throw s!"module {s.name}: the entry's code exceeds the cost model"
+  unless T.argsOk ps.lv base ps.p do
+    throw s!"module {s.name}: under the calling convention a function reads a location at entry that is no argument location or that a call does not pass: {((ps.p.zipIdx base).filter fun x => !T.argsOk ps.lv x.2 [x.1]).map (·.1.name)}"
   let names := (imps.map (·.name) ++ exps.map (·.name)).toArray
   let fwd := fwdName s.name base names
   let fobjs ← sel.mapM fun r => asmPart T s.name fwd { funs := [r.1], data := [], main := 0, bss := [] }

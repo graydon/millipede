@@ -248,7 +248,7 @@ theorem compileModular_sound : Mod.compileModular_sound.Statement := by
     have hlv' : RegAlloc.Live.of { (combined srcs).1 with funs := funsP srcs pss } =
         some (RegAlloc.Live.compute { (combined srcs).1 with funs := funsP srcs pss }) := by
       rw [hlv, compute_eq]; rfl
-    obtain ⟨A', hA', KS⟩ := x64_select_keepOnly hk hlv' (symAgree_unrank _ _ _) rfl hA
+    obtain ⟨A', hA', KS⟩ := x64_select_keepOnly hk hlv' (symAgree_unrank _ _ _) hA
     obtain ⟨ho, hent, hlink⟩ := H A' KS
     have hk' : X64.KC (Compile.x64K o) (Compile.x64C o) :=
       ⟨by unfold Compile.x64K; split <;> (try split) <;> omega,
@@ -256,7 +256,7 @@ theorem compileModular_sound : Mod.compileModular_sound.Statement := by
     exact x64_sound_of_parts hm hl hs hk'
       (Lin.Renum.lockAfter ((hR.lock fun _ => hQ).trans L) (Lin.keepOnly_renum hk)
         fun hw => (Lin.keepOnly_renum hk).wf (fun _ _ hj => Lin.keepOnly_onto hj) hw) hA'
-      (x64_budget_keepOnly rfl hk hlv' (R.x64_budget _ hmain hs' ht))
+      (x64_budget_keepOnly hk hlv' (R.x64_budget _ hmain hs' ht))
       (x64_init hA' ho hlink rfl rfl hent rfl) hw
   · intro p b hc hs
     obtain ⟨T, srcs, Q, π, outs, bs, fp, hT, hm, hl, hR, hQ, hlast, hca, hlk, rfl, rfl⟩ :=

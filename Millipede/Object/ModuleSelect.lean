@@ -125,7 +125,7 @@ theorem selFns_flatMap {ι : Type} (D : Sel.Selector A) (P : Lin.Prog) (blk : ι
 
 /-- The selector a module's emit selects with, for the view after allocation. -/
 abbrev selOf (T : Tgt) (out : Out) (ps : Passes) : Sel.Selector T.arch :=
-  T.selFast (some ps.lv) (Sel.ticksOf (viewP out ps)) (viewP out ps).funs.toArray
+  T.selFast (some ps.lv) (viewP out ps) (Sel.ticksOf (viewP out ps)) (viewP out ps).funs.toArray
     (viewP out ps).frames (viewP out ps).retLens
 
 /-- The renaming of a module's object. -/
@@ -142,8 +142,9 @@ theorem ModRun.emit_inv {T : Tgt} {o : Compile.Options} {s : Src} {out : Out} {p
       sel.mapM (fun r => asmPart T s.name (fwdOf s out)
         { funs := [r.1], data := [], main := 0, bss := [] }) = .ok out.fobjs ∧
       asmPart T s.name (fwdOf s out) (dataPart (sel.flatMap (·.2))) = .ok out.dobj ∧
-      out.calls = ps.p.map fun fn => (callees fn).map fun g =>
-        (out.imports.map (·.name) ++ out.exports.map (·.name)).toArray[g]?.getD "" := by
+      (out.calls = ps.p.map fun fn => (callees fn).map fun g =>
+        (out.imports.map (·.name) ++ out.exports.map (·.name)).toArray[g]?.getD "") ∧
+      T.argsOk ps.lv out.imports.length ps.p = true := by
   have h := M.emit
   unfold emit at h
   obtain ⟨sel, hsel, h⟩ := Link.bind_ok h
@@ -163,11 +164,12 @@ theorem ModRun.emit_inv {T : Tgt} {o : Compile.Options} {s : Src} {out : Out} {p
     intro b c _ jp e r h; split at h
     · exact (tail h).2
     · exact h
-  obtain ⟨fobjs, hf, h3⟩ := Link.bind_ok (h2 h1)
+  obtain ⟨hargs, h1'⟩ := tail (h2 h1)
+  obtain ⟨fobjs, hf, h3⟩ := Link.bind_ok h1'
   obtain ⟨dobj, hd, h4⟩ := Link.bind_ok h3
   simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h4
   obtain ⟨⟨rfl, rfl⟩, h5⟩ := h4
-  exact ⟨hsel, hf, hd, h5.symm⟩
+  exact ⟨hsel, hf, hd, h5.symm, hargs⟩
 
 /-- Renaming by a map that `renameOk` checks is one to one on the names of the object. -/
 theorem renameOk_inj {f g : String → String} {o : Obj} (h : renameOk f g o = true) :
@@ -272,8 +274,8 @@ theorem Run.x64_block (R : Run (x64Tgt o) o srcs outs pss) (Q0 : Lin.Prog)
     {sel : List (Asm.Fn X64.arch × List (String × List UInt8))}
     (hsel : (ps.p.zipIdx out.imports.length).mapM
       (fun x => Sel.selFn (selOf (x64Tgt o) out ps) (viewP out ps) x.2 x.1) = .ok sel) :
-    ∃ fs ds, Sel.selFns (X64.selector (Compile.x64K o) (Compile.x64C o) o.sel
-        (RegAlloc.Live.of { Q0 with funs := funsP srcs pss })) { Q0 with funs := funsP srcs pss }
+    ∃ fs ds, Sel.selFns (X64.selector (Compile.x64K o) (Compile.x64C o) o.selX64
+        (RegAlloc.Live.of { Q0 with funs := funsP srcs pss }) (P := { Q0 with funs := funsP srcs pss })) { Q0 with funs := funsP srcs pss }
         (offAt Src.len srcs m) (renBlock (atM srcs m s) ps.p (s.lin.map (·.name))) = .ok (fs, ds) ∧
       (∀ f ∈ fs, ∃ r ∈ sel, renFn X64.SI.ren (globName srcs outs) f =
         renFn X64.SI.ren (fwdOf s out) r.1) ∧
@@ -288,11 +290,11 @@ theorem Run.x64_block (R : Run (x64Tgt o) o srcs outs pss) (Q0 : Lin.Prog)
   have H := R.callAgree Q0 hs ho hp hf
   have hw := F.wf_p hf
   refine selFn_ren n (fun pc x hx => ?_) ?_ rfl ?_ h
-  · refine x64_selInstr_ren _ _ _ rfl H n hx pc (fun g a d hc => ?_) ?_ (by simp)
+  · refine x64_selInstr_ren _ _ _ H n hx pc (fun g a d hc => ?_) ?_ (by simp)
     · exact R.fwd_callee hs ho hp (by have := wfFn_call hw hc; omega)
     · exact fwd_data out hs hj pc
-  · simp [X64.selector, X64.calls, selOf, x64Tgt, X64.SI.ren, Asm.Ref.ren, Lin.Fn.renN,
-      Compile.Options.sel]
+  · simp only [X64.selector, selOf, x64Tgt, H.x64_saveList]
+    split <;> simp [X64.calls, X64.abiEntry, X64.SI.ren, Asm.Ref.ren, Lin.Fn.renN]
   · rw [← atM_own srcs m s j, ← M.base]
     exact R.fwd_callee hs ho hp (by omega)
 
@@ -380,7 +382,7 @@ theorem Run.selFns_all {T : Tgt} (R : Run T o srcs outs pss) (Q0 : Lin.Prog)
     rw [modL_get hs hp] at hx
     cases hx
     obtain ⟨out, ho, M, -⟩ := R.ps_at hs hp
-    obtain ⟨sel, hsel, -⟩ := M.emit_inv
+    obtain ⟨sel, hsel, -, -, -⟩ := M.emit_inv
     obtain ⟨fs, ds, h, hf, hd⟩ := hblk k s out ps sel ⟨hs, ho, hp, hsel⟩
     refine ⟨fs, ds, by rw [Nat.zero_add, modL_off R.pss_len]; exact h, fun f hf' => ?_, fun d hd' => ?_⟩
     · exact ⟨k, out, sel, ⟨hs, ho, hp, hsel⟩, hf f hf'⟩
@@ -401,12 +403,62 @@ theorem Run.selFns_all {T : Tgt} (R : Run T o srcs outs pss) (Q0 : Lin.Prog)
     exact ⟨m, _, out, _, sel, hm, hr⟩
 
 
+theorem argsFn_of {k c base : Nat} {lv : LiveSets} {p : List Lin.Fn}
+    (h : (p.zipIdx base).all (fun x => argsFn k c lv x.2 x.1) = true) {j : Nat} {fn : Lin.Fn}
+    (hj : p[j]? = some fn) : argsFn k c lv (base + j) fn = true := by
+  rw [List.all_eq_true] at h
+  exact h (fn, base + j) (List.mem_zipIdx_iff_le_and_getElem?_sub.2 ⟨by omega, by simpa using hj⟩)
+
+/-- On x64 under the standard convention, the allocated program the modules make together passes
+the check of the convention's arguments, because each module checks it on its own functions. -/
+theorem Run.x64_abiArgs (R : Run (x64Tgt o) o srcs outs pss) (ha : o.abi = true) (Q0 : Lin.Prog) :
+    X64.abiArgs (Compile.x64K o) (Compile.x64C o) (some (liveP srcs pss))
+      { Q0 with funs := funsP srcs pss } = true := by
+  have hmod : ∀ {G : Nat} {f : Lin.Fn}, (funsP srcs pss)[G]? = some f → ∃ m s out ps j fp n,
+      srcs[m]? = some s ∧ outs[m]? = some out ∧ pss[m]? = some ps ∧ G = offAt Src.len srcs m + j ∧
+      ps.p[j]? = some fp ∧ f = fp.renN (atM srcs m s) n ∧
+      argsFn (Compile.x64K o) (Compile.x64C o) ps.lv (out.imports.length + j) fp = true := by
+    intro G f hf
+    obtain ⟨m, s, ps, j, hs, hp, -, rfl, hb⟩ := glob_inv R.pss_len R.lens_p hf
+    rw [renBlock_get] at hb
+    obtain ⟨fp, hfp, hb⟩ := Option.bind_eq_some_iff.1 hb
+    obtain ⟨n, -, rfl⟩ := Option.map_eq_some_iff.1 hb
+    obtain ⟨out, ho, M, -⟩ := R.ps_at hs hp
+    obtain ⟨-, -, -, -, -, hargs⟩ := M.emit_inv
+    simp only [x64Tgt, ha, Bool.not_true, Bool.false_or] at hargs
+    exact ⟨m, s, out, ps, j, fp, n, hs, ho, hp, rfl, hfp, rfl, argsFn_of hargs hfp⟩
+  simp only [X64.abiArgs, RegAlloc.Live.entryIn, RegAlloc.Live.argsOk, Bool.and_eq_true]
+  refine ⟨?_, ?_⟩
+  · simp only [RegAlloc.Live.entryOk, Array.all_eq_true]
+    intro G hG
+    have hG' : G < (funsP srcs pss).length := by simpa [liveP, liveOwn_size] using hG
+    obtain ⟨m, s, out, ps, j, fp, n, hs, ho, hp, rfl, hfp, -, hA⟩ :=
+      hmod (List.getElem?_eq_getElem hG')
+    have e := (R.callAgree Q0 hs ho hp hfp).row 0
+    simp only [RegAlloc.liveAt, Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem hG,
+      Option.getD_some] at e
+    rw [Array.getD_eq_getD_getElem?, e]
+    simp only [argsFn, Bool.and_eq_true, RegAlloc.liveAt, Array.getD_eq_getD_getElem?] at hA
+    exact hA.1
+  · simp only [List.all_eq_true]
+    intro f hf ins hins
+    obtain ⟨G, hG⟩ := List.mem_iff_getElem?.1 hf
+    obtain ⟨m, s, out, ps, j, fp, n, hs, ho, hp, rfl, hfp, rfl, hA⟩ := hmod hG
+    have H := R.callAgree Q0 hs ho hp hfp
+    simp only [Lin.Fn.renN, List.mem_map] at hins
+    obtain ⟨x, hx, rfl⟩ := hins
+    simp only [argsFn, Bool.and_eq_true, List.all_eq_true] at hA
+    have := hA.2 x hx
+    cases x with
+    | call g a d => simpa [Lin.Instr.ren, (H.callee g a d hx).2] using this
+    | _ => rfl
+
 /-- On x64, the allocated program the modules make together is selected, and each function and
 buffer of the selected program is, after renaming into the names of the linked program, one that
 a module selected, renamed by the module's renaming. -/
 theorem Run.x64_select (R : Run (x64Tgt o) o srcs outs pss) (Q0 : Lin.Prog)
     (hmain : Q0.main < (funsP srcs pss).length) :
-    ∃ A, X64.select (Compile.x64K o) (Compile.x64C o) { Q0 with funs := funsP srcs pss } o.sel = .ok A ∧
+    ∃ A, X64.select (Compile.x64K o) (Compile.x64C o) { Q0 with funs := funsP srcs pss } o.selX64 = .ok A ∧
       A.main = Q0.main ∧ A.bss = [(Sel.memSym, Q0.mem)] ∧
       (∀ f ∈ A.funs, ∃ m s out ps sel, ModSel (x64Tgt o) srcs outs pss m s out ps sel ∧
         ∃ r ∈ sel, renFn X64.SI.ren (globName srcs outs) f = renFn X64.SI.ren (fwdOf s out) r.1) ∧
@@ -430,12 +482,20 @@ theorem Run.x64_select (R : Run (x64Tgt o) o srcs outs pss) (Q0 : Lin.Prog)
     by_cases hc : Compile.x64C o = 0
     · exact Or.inl hc
     · rw [R.live_of Q0 hmain]; exact Or.inr (R.clob hc (x64_across_ren o) Q0)
-  have hsel : Sel.select (X64.selector (Compile.x64K o) (Compile.x64C o) o.sel
-      (RegAlloc.Live.of { Q0 with funs := funsP srcs pss })) { Q0 with funs := funsP srcs pss } =
+  have hsel : Sel.select (X64.selector (Compile.x64K o) (Compile.x64C o) o.selX64
+      (RegAlloc.Live.of { Q0 with funs := funsP srcs pss }) (P := { Q0 with funs := funsP srcs pss }))
+      { Q0 with funs := funsP srcs pss } =
       .ok { funs := fs, data := ds, main := Q0.main, bss := [(Sel.memSym, Q0.mem)] } := by
     simp only [Sel.select, hmain, ↓reduceIte]; erw [h]
     simp [bind, Except.bind, pure, Except.pure, X64.selector]; erw [List.append_nil]
-  simp only [X64.select, hg', hcl, ↓reduceIte]
+  have hab : ¬(o.selX64.abi = true ∧ X64.abiArgs (Compile.x64K o) (Compile.x64C o)
+      (RegAlloc.Live.of { Q0 with funs := funsP srcs pss }) { Q0 with funs := funsP srcs pss } = false) := by
+    rintro ⟨h1, h2⟩
+    simp only [Compile.Options.selX64] at h1
+    rw [R.live_of Q0 hmain, R.x64_abiArgs h1] at h2
+    cases h2
+  have hg'' : ¬(o.selX64.memBase = true ∧ X64.maxK ≤ Compile.x64K o) := hg'
+  simp only [X64.select, hg'', hab, hcl, ↓reduceIte]
   exact hsel
 
 /-- On arm64, the allocated program the modules make together is selected, and each function and

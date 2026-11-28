@@ -74,9 +74,10 @@ Surface and tooling:
   not align `rsp`, because `rbp` and `r15` are still preserved locations. The allocator's entry
   copies, `main`'s zeros and the argument limit (`Classes.entryCopy`, `Classes.argWords`) exist, but
   `compile` does not turn them on with the option, so a program in which a parameter is live across
-  a call fails its argument check. Module compilation and pruning select without it: their renaming
-  lemmas take `mb.abi = false`, because a call's instruction count includes its callee's save set,
-  which the agreement between a module and its view (`CallAgree`) does not relate.
+  a call fails its argument check. Module compilation under the option (`mpc --abi`) refuses every
+  function of Tests/Sep/A.lean that has a parameter, `mix` included, at the check of the
+  convention's arguments, while `compileWith` accepts the whole program under the option; the cause
+  is not found, so modules-check has no case under the option.
 - Three sources of sizes are not checked against `Word.max`: a size variable of a generic
   definition, which becomes a literal, the length of an array type `Arr T n`, and the symbolic
   bound of a loop over sizes. Literals, the checked primitives, conversions and `for` counters with

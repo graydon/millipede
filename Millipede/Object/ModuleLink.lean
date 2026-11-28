@@ -252,7 +252,7 @@ theorem Run.fc_eq (R : Run T o srcs outs pss) (hl : ∀ m ∈ outs, m.exports.le
     subst hb
     have hje : j < out.exports.length := by rw [R.hOuts.len hs ho]; exact hj
     obtain ⟨sg, hsg⟩ : ∃ sg, out.exports[j]? = some sg := ⟨_, List.getElem?_eq_getElem hje⟩
-    obtain ⟨-, -, -, -, hcalls⟩ := M.emit_inv
+    obtain ⟨-, -, -, -, hcalls, -⟩ := M.emit_inv
     have hcj : out.calls[j]? = some ((callees fp).map fun g =>
         (out.imports.map (·.name) ++ out.exports.map (·.name)).toArray[g]?.getD "") := by
       rw [hcalls, List.getElem?_map, hfp]; rfl
@@ -392,7 +392,7 @@ theorem Run.objectsKept (R : Run T o srcs outs pss)
       ∃ j, Asm.PartObj T.asm (keptObjs kept outs ++ [region])
         (renP ren (fwdOf s out) (dataPart (sel.flatMap (·.2)))) j out.dobj := by
     intro m s out ps sel ⟨hs, ho, hp, hsel⟩
-    obtain ⟨sel', hsel', -, hdo, -⟩ := (R.run m s out ps hs ho hp).emit_inv
+    obtain ⟨sel', hsel', -, hdo, -, -⟩ := (R.run m s out ps hs ho hp).emit_inv
     rw [hsel] at hsel'; cases hsel'
     have hm : out.dobj ∈ keptObjs kept outs ++ [region] :=
       List.mem_append_left _ (List.mem_flatMap.2 ⟨out, List.mem_of_getElem? ho, by simp⟩)
@@ -401,7 +401,7 @@ theorem Run.objectsKept (R : Run T o srcs outs pss)
   refine ⟨fun f hf' => ?_, fun d hd' => ?_, fun b hb' => ?_, hnames⟩
   · obtain ⟨f, hfA, rfl⟩ := List.mem_map.1 hf'
     obtain ⟨m, s, out, ps, sel, ⟨hs, ho, hp, hsel⟩, r, hr, he, hk⟩ := hf f hfA
-    obtain ⟨sel', hsel', hfo, -, -⟩ := (R.run m s out ps hs ho hp).emit_inv
+    obtain ⟨sel', hsel', hfo, -, -, -⟩ := (R.run m s out ps hs ho hp).emit_inv
     rw [hsel] at hsel'; cases hsel'
     obtain ⟨jr, hjr⟩ := List.mem_iff_getElem?.1 hr
     have hlen := length_mapM_ok hfo

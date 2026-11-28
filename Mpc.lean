@@ -204,15 +204,17 @@ def main (args0 : List String) : IO UInt32 := do
   -- `--no-idops` with the identity operations selected as operations (`Options.idOps`), and
   -- `--no-copies` with no location shared by values that copies make equal (`Options.copies`),
   -- `--no-jumps` with every jump selected as a jump (`Options.jumps`), and `--no-branches` with
-  -- every condition computed into a slot and tested (`Options.branches`).
+  -- every condition computed into a slot and tested (`Options.branches`). `--abi` selects x64's
+  -- calls under the standard convention (`Options.abi`).
   let flags := ["--no-regalloc", "--no-membase", "--no-idops", "--no-copies", "--no-jumps",
-    "--no-branches"]
+    "--no-branches", "--abi"]
   let o : Compile.Options := { regalloc := !args.contains "--no-regalloc",
                                memBase := !args.contains "--no-membase",
                                idOps := !args.contains "--no-idops",
                                copies := !args.contains "--no-copies",
                                jumps := !args.contains "--no-jumps",
-                               branches := !args.contains "--no-branches", opt }
+                               branches := !args.contains "--no-branches",
+                               abi := args.contains "--abi", opt }
   let build := fun t n out => build t n out o
   match args.filter (fun a => !flags.contains a) with
   | ["--list"] => list

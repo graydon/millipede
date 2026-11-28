@@ -729,6 +729,16 @@ locations: the preserved locations of its frame that its code changes, in increa
 def abiSaveList (k : Nat) (P : Lin.Prog) (fn : Lin.Fn) : List Nat :=
   (List.range k).filter fun x => RegAlloc.Live.saves (RegAlloc.retLen P) P k fn x && decide (x < fn.frame)
 
+theorem abiSaveList_length_le (k : Nat) (P : Lin.Prog) (fn : Lin.Fn) :
+    (abiSaveList k P fn).length ≤ min k fn.frame := by
+  unfold abiSaveList
+  generalize RegAlloc.Live.saves (RegAlloc.retLen P) P k fn = p
+  induction k with
+  | zero => simp
+  | succ n ih =>
+    rw [List.range_succ, List.filter_append, List.length_append]
+    by_cases h : n < fn.frame <;> cases hp : p n <;> simp [List.filter, h, hp] <;> omega
+
 /-- The block of `ret` in function `fn` of `P` under the standard convention. -/
 def abiRet (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (fn : Lin.Fn) :
     Except String (List SI × List (String × List UInt8)) :=
