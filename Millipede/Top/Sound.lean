@@ -238,7 +238,9 @@ def Compile.x64Prep_lock (o : Compile.Options) (P : Lin.Prog) :
     RegAlloc.Lock P (Compile.x64Prep o P)
       (X64.kcUsed (Compile.x64K o) (Compile.x64C o) (Compile.x64Prep o P) o.selX64).1
       (X64.kcUsed (Compile.x64K o) (Compile.x64C o) (Compile.x64Prep o P) o.selX64).2 :=
-  Compile.prep_lock o _ _ _ _ (fun _ h => X64.kcUsed_of_ok h) rfl P
+  Compile.prep_lock o (Compile.x64Cls o (Compile.x64C o)) (Compile.x64Cls o 0) _
+    (fun Q => X64.kcUsed (Compile.x64K o) (Compile.x64C o) Q o.selX64)
+    (fun _ h => by simpa using X64.kcUsed_of_ok (Compile.guarded_isOk h)) (Compile.x64Cls_c o 0) P
 
 /-- The x64 backend's laws, for every setting of the options. They are the ELF round trip, the
 loader's start, in which the location registers are zero, and the simulation and cost of the
@@ -257,6 +259,7 @@ theorem x64Backend_laws (o : Compile.Options) : (x64Backend o).Laws where
       have e1 : Compile.x64K o ≤ X64.maxK := by unfold Compile.x64K; split <;> (try split) <;> omega
       have e2 : Compile.x64C o ≤ X64.maxC := by unfold Compile.x64C; split <;> omega
       exact ⟨Nat.le_trans h1 e1, Nat.le_trans h2 e2⟩
+    have hA := Compile.guarded_ok hA
     obtain ⟨σ, lo, N, hI⟩ := X64.init_of_link hA ho hk
     rw [Sel.link_stackSize hk]
     exact ⟨L.stackBytes _, X64.run_of_init hkc hl hH L hA hbud hI⟩

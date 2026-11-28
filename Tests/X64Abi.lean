@@ -14,6 +14,12 @@ the trace, the instruction bound and the stack bound. The soundness theorem cove
 and the image differs from the one compiled
 without the option, so the calls are selected under the standard convention. A wrong expected
 trace is noticed.
+
+Without the Core passes `callProg` keeps its calls, and `clamp3` reads its last parameter and its
+memory address after a call, so both are copied at its entry; the image runs as the source, and
+the same allocation without the copies is refused by the selector. A Lin program whose `main`
+reads a slot before writing it gets that slot set to zero at `main`'s entry, so the backend
+accepts it, and the convention's check refuses it without the zeros.
 -/
 
 namespace Millipede.Tests.X64Abi
@@ -60,5 +66,37 @@ example : CompileSound.Statement (compileWith oAbi) x64Linux :=
 #guard (compileWith { oAbi with fallback := false } callProg x64Linux).toBool
 -- A wrong expected trace is noticed.
 #guard !agreesWith oAbi ωc callProg 20000 (fun k => (callProg.events ωc k).drop 1)
+
+/-- The options with the standard convention and no Core pass. -/
+def oAbi0 : Compile.Options := { oAbi with opt := {}, fallback := false }
+
+/-- The linearized program of `p` under options `o`, before the Lin passes. -/
+def linAt (o : Compile.Options) (p : Program) : Lin.Prog :=
+  match Compile.lowerAt (o.opt.optimize x64Linux.κ x64Linux.φ p) with
+  | .ok l => Compile.pre o (Lin.linearizeTab l.tab l.memBytes)
+  | .error _ => default
+
+/-- The x64 classes of options `o` without the entry copies and `main`'s zeros. -/
+def noCopy (o : Compile.Options) : RegAlloc.Alloc.Classes :=
+  { Compile.x64Cls o (Compile.x64C o) with entryCopy := false }
+
+-- `clamp3` (function 1) copies its last parameter, in slot 18, and its memory address at entry.
+#guard RegAlloc.Alloc.entryCopies (Compile.x64Cls oAbi0 6) (linAt oAbi0 callProg) 1 == [18, 0]
+#guard agreesWith oAbi0 ω0 callProg 20000
+#guard agreesWith oAbi0 ωc callProg 20000
+/-- Selects the allocation of `callProg` with the classes `cl` under `oAbi0`. -/
+def selWith (cl : RegAlloc.Alloc.Classes) : Bool :=
+  (X64.select (Compile.x64K oAbi0) (Compile.x64C oAbi0)
+    (RegAlloc.Alloc.allocOrId cl (linAt oAbi0 callProg)) oAbi0.selX64).toBool
+
+-- Without the copies the parameter leaves its argument location and the selector refuses.
+#guard selWith (Compile.x64Cls oAbi0 (Compile.x64C oAbi0)) && !selWith (noCopy oAbi0)
+
+-- `useDiv`'s `main` reads a slot before writing it; with the zeros the backend accepts it, and
+-- without them the convention's check refuses its allocation.
+#guard RegAlloc.Alloc.mainZeros (linOf useDiv) != [] &&
+  ((x64Backend oAbi).run (linOf useDiv)).toBool
+#guard !(RegAlloc.Live.abiCheck (noCopy oAbi)
+  (RegAlloc.Alloc.allocOrId (noCopy oAbi) (Compile.pre oAbi (linOf useDiv)))).toBool
 
 end Millipede.Tests.X64Abi

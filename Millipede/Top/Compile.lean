@@ -393,15 +393,53 @@ def Compile.x64K (o : Compile.Options) : Nat :=
 def Compile.x64C (o : Compile.Options) : Nat :=
   if o.regalloc then min (o.cregs.getD X64.cDefault) X64.maxC else 0
 
-/-- The parameters the x64 allocator places in argument locations: all `x64C o` of them under the
-standard convention, none otherwise. -/
-def Compile.x64Pin (o : Compile.Options) : Nat := if o.abi then Compile.x64C o else 0
+/-- The parameters the x64 allocator fixes to argument locations under the standard convention,
+and none otherwise. The lowering passes a callee's word parameters in its slots from `Flat.FR`,
+and these take the first `x64C o - 1` argument locations, while the address of the callee's memory
+region, in its slot 0, takes the last. -/
+def Compile.x64Pins (o : Compile.Options) : List (Nat × Nat) :=
+  if o.abi && 0 < Compile.x64C o then
+    ((List.range (Compile.x64C o - 1)).map fun m => (Flat.FR + m, m)) ++ [(0, Compile.x64C o - 1)]
+  else []
+
+/-- The x64 register classes with `c` caller-saved register locations under options `o`. Under
+the standard convention the parameters are pinned to their argument locations, a parameter live
+after a call is copied at its function's entry, `main`'s slots read before written are zeroed at
+its entry, and a function may read at most `x64C o` argument words at entry. -/
+def Compile.x64Cls (o : Compile.Options) (c : Nat) : RegAlloc.Alloc.Classes :=
+  let cl := X64.cls (Compile.x64K o) c (if c = 0 then [] else Compile.x64Pins o)
+  if o.abi then { cl with entryCopy := true, argWords := some (Compile.x64C o) } else cl
+
+/-- `x` after the check `chk`, which passes `x` on when the check passes. -/
+def Compile.guarded {ε α : Type} (chk : Except ε Unit) (x : Except ε α) : Except ε α :=
+  chk.bind fun _ => x
+
+theorem Compile.guarded_ok {ε α : Type} {chk : Except ε Unit} {x : Except ε α} {a : α}
+    (h : Compile.guarded chk x = .ok a) : x = .ok a := by
+  cases chk <;> simp_all [Compile.guarded, Except.bind]
+
+theorem Compile.guarded_isOk {ε α : Type} {chk : Except ε Unit} {x : Except ε α}
+    (h : (Compile.guarded chk x).isOk = true) : x.isOk = true := by
+  cases chk <;> simp_all [Compile.guarded, Except.bind, Except.isOk, Except.toBool]
+
+@[simp] theorem Compile.x64Cls_k (o : Compile.Options) (c : Nat) :
+    (Compile.x64Cls o c).k = Compile.x64K o := by
+  unfold Compile.x64Cls; cases o.abi <;> rfl
+
+@[simp] theorem Compile.x64Cls_c (o : Compile.Options) (c : Nat) : (Compile.x64Cls o c).c = c := by
+  unfold Compile.x64Cls; cases o.abi <;> rfl
+
+/-- The check of the standard convention on an allocated program `P`, which passes when `o.abi`
+is off: every function reads at most the `x64C o` argument locations at entry. -/
+def Compile.x64AbiOk (o : Compile.Options) (P : Lin.Prog) : Except String Unit :=
+  RegAlloc.Live.abiCheck (Compile.x64Cls o (Compile.x64C o)) P
 
 /-- The Lin pass of the x64 backend: allocation at `(x64K o, x64C o)`, or at `(x64K o, 0)` when
 the selector refuses that. -/
 def Compile.x64Prep (o : Compile.Options) : Lin.Prog → Lin.Prog :=
-  Compile.prep o (X64.cls (Compile.x64K o) (Compile.x64C o) (Compile.x64Pin o)) (X64.cls (Compile.x64K o) 0)
-    (fun Q => (X64.select (Compile.x64K o) (Compile.x64C o) Q o.selX64).isOk)
+  Compile.prep o (Compile.x64Cls o (Compile.x64C o)) (Compile.x64Cls o 0)
+    (fun Q => (Compile.guarded (Compile.x64AbiOk o Q)
+      (X64.select (Compile.x64K o) (Compile.x64C o) Q o.selX64)).isOk)
 
 /-- The x64 backend, which allocates with `x64K o` preserved and `x64C o` caller-saved register
 locations, selects with `X64.selectFb`, which falls back to preserved locations only and then to
@@ -411,29 +449,42 @@ def x64Backend (o : Compile.Options := {}) : Backend where
   target := x64Linux
   arch := X64.arch
   prep := Compile.x64Prep o
-  select P := X64.selectFb (Compile.x64K o) (Compile.x64C o) P o.selX64
+  select P := Compile.guarded (Compile.x64AbiOk o P)
+    (X64.selectFb (Compile.x64K o) (Compile.x64C o) P o.selX64)
   budgetOk P := X64.budgetOk (Compile.x64K o) (Compile.x64C o) X64.κ P o.selX64
   budgetMsg := "compile: the selected code needs more instructions per reactor step than the cost model X64.κ charges"
   asm := X64.asm
   linkConfig P := Compile.linkConfigW (X64.kcUsed (Compile.x64K o) (Compile.x64C o) P o.selX64).1
     (X64.kcUsed (Compile.x64K o) (Compile.x64C o) P o.selX64).2 P
-  run := Compile.runWith o (X64.cls (Compile.x64K o) (Compile.x64C o) (Compile.x64Pin o)) (X64.cls (Compile.x64K o) 0)
-    (fun Q => X64.select (Compile.x64K o) (Compile.x64C o) Q o.selX64)
-    (fun Q => let (r, kc) := X64.selKc (Compile.x64K o) (Compile.x64C o) Q o.selX64
-      r.map fun A => (A, X64.budgetAt kc X64.κ Q o.selX64, Compile.linkConfigW kc.1 kc.2 Q))
+  run := Compile.runWith o (Compile.x64Cls o (Compile.x64C o)) (Compile.x64Cls o 0)
+    (fun Q => Compile.guarded (Compile.x64AbiOk o Q)
+      (X64.select (Compile.x64K o) (Compile.x64C o) Q o.selX64))
+    (fun Q => Compile.guarded (Compile.x64AbiOk o Q)
+      (let (r, kc) := X64.selKc (Compile.x64K o) (Compile.x64C o) Q o.selX64
+      r.map fun A => (A, X64.budgetAt kc X64.κ Q o.selX64, Compile.linkConfigW kc.1 kc.2 Q)))
     (fun Q A => (A, X64.budgetAt (Compile.x64K o, Compile.x64C o) X64.κ Q o.selX64,
       Compile.linkConfigW (Compile.x64K o) (Compile.x64C o) Q))
   run_eq P := Compile.runWith_eq
-    (F := fun Q => (X64.selectFb (Compile.x64K o) (Compile.x64C o) Q o.selX64).map fun A =>
+    (F := fun Q => (Compile.guarded (Compile.x64AbiOk o Q)
+      (X64.selectFb (Compile.x64K o) (Compile.x64C o) Q o.selX64)).map fun A =>
       (A, X64.budgetOk (Compile.x64K o) (Compile.x64C o) X64.κ Q o.selX64,
         Compile.linkConfigW (X64.kcUsed (Compile.x64K o) (Compile.x64C o) Q o.selX64).1
           (X64.kcUsed (Compile.x64K o) (Compile.x64C o) Q o.selX64).2 Q))
-    (fun Q => by simp only [X64.selKc_eq, X64.budgetOk_eq_fast]; rfl)
+    (fun Q => by
+      simp only [X64.selKc_eq, X64.budgetOk_eq_fast, Compile.guarded]
+      cases Compile.x64AbiOk o Q <;> rfl)
     (fun Q A h => by
+      have h' := Compile.guarded_ok h
       have hok : (X64.select (Compile.x64K o) (Compile.x64C o) Q o.selX64).isOk = true := by
-        rw [h]; rfl
-      simp only [X64.selectFb, Sel.selectFb, X64.kcUsed_of_ok hok, h, X64.budgetOk_eq_fast, X64.budgetOkFast]
-      rfl)
+        rw [h']; rfl
+      revert h
+      simp only [Compile.guarded]
+      cases Compile.x64AbiOk o Q
+      · intro h; cases h
+      · intro _
+        simp only [Except.bind, X64.selectFb, Sel.selectFb, X64.kcUsed_of_ok hok, h',
+          X64.budgetOk_eq_fast, X64.budgetOkFast]
+        rfl)
 
 /-- The register locations of arm64 under options `o` (none with allocation off). -/
 def Compile.a64K (o : Compile.Options) : Nat :=

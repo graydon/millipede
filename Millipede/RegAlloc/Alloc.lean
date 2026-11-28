@@ -36,8 +36,9 @@ entry map of its callee. For each function it takes the following steps:
    across an instruction that destroys a caller-saved register (a call destroys them all) does
    not get that register; a web live across none tries the caller-saved registers first. The
    results of a call get consecutive locations, and the destination of a one-byte `read`, whose
-   buffer is its slot, never gets a register location. When `pinArgs` is set, a parameter `i`
-   live at entry is coloured first, with location `k + i` if its web may take that register.
+   buffer is its slot, never gets a register location. A parameter in a slot `y` that `pins`
+   assigns argument `i` is coloured first when it is live at entry, with location `k + i` if its
+   web may take that register.
 5. It rewrites every instruction through the maps, and a call passes its arguments in the
    positions of the callee's entry map.
 
@@ -235,18 +236,20 @@ structure Classes where
   resReg : Nat → Option Nat := fun _ => none
   /-- The caller-saved register, by index, that holds the `i`-th system-call argument, if any. -/
   argReg : Nat → Option Nat := fun _ => none
-  /-- The number of parameters fixed to argument locations: when a function's parameter `i < pinArgs`
-  is live at its entry, its web gets location `k + i` if that location is allowed for it, so a
-  convention that passes argument `i` in caller-saved register `i` needs no move at entry. -/
-  pinArgs : Nat := 0
-  /-- Whether a parameter `i < pinArgs` that is live after an instruction destroying location
+  /-- The parameters fixed to argument locations, as pairs `(y, i)` of a slot and an argument
+  number: when slot `y` is live at a function's entry, its web gets location `k + i` if that
+  location is allowed for it, so a convention that passes argument `i` in caller-saved register
+  `i` needs no move at entry. -/
+  pins : List (Nat × Nat) := []
+  /-- Whether a pinned parameter `(y, i)` that is live after an instruction destroying location
   `k + i` is first copied at its function's entry (`EntryCopy`), so that the parameter can keep
   its argument location at entry and the copy takes another location. The same option sets to
   zero, at `main`'s entry, each slot that `main` reads before writing it, so that no function
   reads a location outside its arguments at entry. -/
   entryCopy : Bool := false
   /-- The number of argument words a call may pass under the standard calling convention, or
-  `none` for no limit; `Live.abiCheck` refuses a program with a call passing more. -/
+  `none` for no limit; `Live.abiCheck` refuses an allocated program in which a function reads a
+  location outside the first `argWords` argument locations at entry. -/
   argWords : Option Nat := none
 
 /-- The locations instruction `ins` destroys for a value live across it, which is the clobber set
@@ -480,8 +483,11 @@ def allocFn (rl : Nat → Nat) (cl : Classes) (noC : Bool) (fn : Lin.Fn) (entryL
   let inGroup := groups.flatten
   for (y, nd) in nodeOf.getD 0 [] do
     let r := root nd
-    if y < cl.pinArgs && y < cl.c && allowed r (k + y) && !inGroup.contains r then
-      col := col.set! r (some (k + y))
+    match cl.pins.lookup y with
+    | some i =>
+      if i < cl.c && allowed r (k + i) && !inGroup.contains r then
+        col := col.set! r (some (k + i))
+    | none => pure ()
   let forbidden (col : Array (Option Nat)) (r : Nat) : List Nat :=
     (adj[r]!).foldl (fun acc b => match col[b]! with | some c => uni [c] acc | none => acc) []
   for grp in groups do
@@ -579,16 +585,16 @@ namespace Millipede.RegAlloc.Alloc
 
 open Lin (Instr Prog)
 
-/-- The parameters copied at the entry of each function of `P` under `cl`: slot `y < cl.pinArgs`
-when it is live at the entry and after an instruction that destroys location `cl.k + y`. -/
+/-- The parameters copied at the entry of each function of `P` under `cl`: a pinned slot `(y, i)`
+when it is live at the entry and after an instruction that destroys location `cl.k + i`. -/
 def entryCopies (cl : Classes) (P : Prog) : Nat → List Nat :=
   let lv := Live.compute P
   let ys := (P.funs.zipIdx.map fun (fn, i) =>
     let code := fn.code.toArray
     let live := lv.getD i #[]
-    (List.range cl.pinArgs).filter fun y => (live.getD 0 []).contains y &&
+    (cl.pins.filter fun (y, i) => (live.getD 0 []).contains y &&
       (List.range code.size).any fun pc =>
-        (cl.kill code[pc]!).1.contains y && (live.getD (pc + 1) []).contains y).toArray
+        (cl.kill code[pc]!).1.contains i && (live.getD (pc + 1) []).contains y).map (·.1)).toArray
   fun i => ys.getD i []
 
 /-- The slots live at `main`'s entry, which `main` reads before writing them. -/

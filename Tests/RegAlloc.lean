@@ -54,7 +54,7 @@ locations pass it and fail a check counting every location as a word.
 With ten preserved locations, a Lin run in which each function changes a preserved location
 only if it is in the function's `Live.saveSet` passes on every allocated program, and a save set
 without its highest location (seeded bug 6) or an empty one fails on six of the seven. With the
-first four parameters fixed to the caller-saved locations (`pinArgs`), every allocation passes
+first four slots fixed to the caller-saved locations (`pins`), every allocation passes
 the checks and runs as the source when each call scrambles the caller's locations outside
 `Live.keepLive` and, for a callee whose entry set lies in the argument locations, the callee's
 locations outside them. Some callee's parameter lands in its argument location only when pinned,
@@ -64,8 +64,9 @@ entry set then lies in the argument locations, and every allocation runs as the 
 without their jump targets moved (seeded bug 7) change a run. The same option sets to zero, at
 `main`'s entry, each slot `main` reads before writing it, so `useDiv`'s `main` then has an empty
 entry set and every entry set lies in the argument locations; slots set to `2^63` instead (seeded
-bug 8) change a run. With an argument limit of six words, `callProg` and `useDiv` are refused with
-the limit's message, which the checks without the limit (seeded bug 9) do not give.
+bug 8) change a run. With an argument limit of four words, a function that reads five words at
+entry is refused with the limit's message, which the check without the count (seeded bug 9) does
+not give.
 -/
 
 namespace Millipede.Tests.RegAlloc
@@ -364,8 +365,8 @@ def keepsUnsaved (P : Lin.Prog) (k : Nat) (ss : Lin.Fn → List Nat) : Nat → L
   !keepsUnsaved Q 10 (saveSetBug Q 10) 600 Q.init && !keepsUnsaved Q 10 (fun _ => []) 600 Q.init).length
   = 6
 
-/-- The classes of `cls` with the first four parameters fixed to the caller-saved locations. -/
-def clsPin : Alloc.Classes := { cls with pinArgs := 4 }
+/-- The classes of `cls` with the first four slots fixed to the caller-saved locations. -/
+def clsPin : Alloc.Classes := { cls with pins := (List.range 4).map fun y => (y, y) }
 
 /-- Whether function `g`'s entry live set lies in `[k, k + A)`, which `Live.entryIn` checks for
 every function. -/
@@ -479,18 +480,31 @@ def onesBug (P : Lin.Prog) : Lin.Prog :=
     { fn with code := (Alloc.mainZeros P).map (fun y => .mov y (.imm 0x8000000000000000)) ++
         fn.code.map (EntryCopy.shift (Alloc.mainZeros P).length) } else fn }
 
-/-- Seeded bug 9: the convention's checks without the argument limit. -/
+/-- Seeded bug 9: the convention's check without the count of words read at entry. -/
 def abiCheckBug (cl : Alloc.Classes) (P : Lin.Prog) : Except String Unit :=
   match cl.argWords with
   | none => .ok ()
-  | some A => if Live.entryIn cl.k A (Live.of (Alloc.allocOrId cl P)) then .ok () else .error "entry"
+  | some A => if Live.entryIn cl.k A (Live.of P) then .ok () else .error "entry"
 
-/-- Whether a check refuses `P` with the argument limit's message, which suggests a `&T`. -/
+/-- Whether a check refuses the allocation of `P` with the argument limit's message, which
+suggests a `&T`. -/
 def refusesArgs (chk : Alloc.Classes → Lin.Prog → Except String Unit) (cl : Alloc.Classes)
     (P : Lin.Prog) : Bool :=
-  match chk cl P with
+  match chk cl (Alloc.allocOrId cl P) with
   | .error m => (m.splitOn "argument words").length > 1 && (m.splitOn "&T").length > 1
   | .ok () => false
+
+/-- A program whose function 0 reads five parameters, which `main` passes. -/
+def fiveArgs : Lin.Prog where
+  funs := [
+    { name := "sum5", frame := 12, ret := [.slot 0], code := [
+        .bin .add 0 (.slot 0) (.slot 1), .bin .add 0 (.slot 0) (.slot 2),
+        .bin .add 0 (.slot 0) (.slot 3), .bin .add 0 (.slot 0) (.slot 4), .ret] },
+    { name := "main", frame := 12, ret := [], code := [
+        .mov 0 (.imm 1), .call 0 [.slot 0, .slot 0, .slot 0, .slot 0, .slot 0] 1,
+        .jz (.slot 1) 4, .tick .let_] }]
+  main := 1
+  mem := 0
 
 -- `useDiv`'s `main` reads a slot before writing it, so its entry set is empty only with the
 -- zeros, and every entry set then lies in the argument locations.
@@ -500,12 +514,12 @@ def refusesArgs (chk : Alloc.Classes → Lin.Prog → Except String Unit) (cl : 
   Live.entryIn 6 4 (Live.of (Alloc.allocOrId clsCopy progs[6]!))
 -- The allocations with the zeros run as the source (above), and seeded bug 8 changes a run.
 #guard progs.any fun P => runLin (onesBug P) 600 != runLin P 600
--- `callProg` passes more than six argument words and is refused with the limit's message, which
--- seeded bug 9 does not give; without a limit the checks pass. `useDiv` passes 18 words and is
--- refused too, and a program whose calls pass few words is accepted.
-#guard Live.overArgs 6 progs[0]! |>.isSome
-#guard refusesArgs Live.abiCheck (clsAbi 6) progs[0]! && !refusesArgs abiCheckBug (clsAbi 6) progs[0]!
-#guard (Live.abiCheck clsCopy progs[0]!).toBool && refusesArgs Live.abiCheck (clsAbi 6) progs[6]!
-#guard (Live.abiCheck (clsAbi 4) acrossCall).toBool
+-- `sum5` reads five words at entry, more than four, and is refused with the limit's message,
+-- which seeded bug 9 does not give; without a limit the check passes. `acrossCall` reads one
+-- word at entry and is accepted.
+#guard Live.overArgs 6 4 (Alloc.allocOrId (clsAbi 4) fiveArgs) == [(0, 5)]
+#guard refusesArgs Live.abiCheck (clsAbi 4) fiveArgs && !refusesArgs abiCheckBug (clsAbi 4) fiveArgs
+#guard (Live.abiCheck clsCopy (Alloc.allocOrId clsCopy fiveArgs)).toBool
+#guard (Live.abiCheck (clsAbi 4) (Alloc.allocOrId (clsAbi 4) acrossCall)).toBool
 
 end Millipede.Tests.RegAlloc

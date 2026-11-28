@@ -64,15 +64,14 @@ but these gaps remain over libraries:
 Surface and tooling:
 - x64's standard convention, `Compile.Options.abi`, passes arguments in the registers of the
   caller-saved locations, not those of System V, keeps no frame record and does not align `rsp`,
-  because `rbp` is a preserved location. No backend turns on the allocator's entry copies, `main`'s
-  zeros or the argument limit (`Alloc.Classes.entryCopy`, `Alloc.Classes.argWords`,
-  `Live.abiCheck`), so under the option a program in which a parameter is live across a call fails
-  its argument check, and `main` gets no zeros when it starts with a conditional jump or is called.
-  arm64 and RV64 have no standard convention, and a result of more than `maxRet` words has no laws
-  in it. Module compilation under the option (`mpc --abi`) refuses every function of
-  Tests/Sep/A.lean that has a parameter, `mix` included, at the check of the convention's
-  arguments, while `compileWith` accepts the whole program under the option; the cause is not
-  found, so modules-check has no case under the option.
+  because `rbp` is a preserved location; `r15` is reserved and holds no location. The argument
+  registers hold the word parameters in reverse order, as the lowering places them in the callee's
+  slots, and the address of the callee's memory region last. arm64 and RV64 have no standard
+  convention, and a result of more than `maxRet` words has no laws in it. Module compilation under
+  the option (`mpc --abi`) makes no entry copies and no zeros for `main`, so it refuses a module in
+  which a parameter is live across a call, as in `twist` of Tests/Sep/A.lean and `blend` of
+  Tests/Sep/B.lean; the copies need a pass over each module's functions whose combination is
+  `EntryCopy.insert` of the program the modules make together.
 - Three sources of sizes are not checked against `Word.max`: a size variable of a generic
   definition, which becomes a literal, the length of an array type `Arr T n`, and the symbolic
   bound of a loop over sizes. Literals, the checked primitives, conversions and `for` counters with
@@ -152,6 +151,9 @@ Optimisation:
   a location kept in it.
 
 Modules and brands:
+- `main` gets no zeros when it starts with a conditional jump or is called, so `Live.entryIn`
+  fails for such a `main` that reads a slot before writing it. `Live.entryIn` allows `main` the
+  same argument locations as every other function, although nothing passes `main` arguments.
 - The analyser and the stack, cost and footprint figures exist only for closed definitions.
 - `compile` decides `Program.wf` of code over an implementation variable per instance.
 - An implementation variable that unification does not find must be named at the call, as in

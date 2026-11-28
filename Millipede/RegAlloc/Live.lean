@@ -400,38 +400,35 @@ theorem R_call (P : Prog) {g i pc d F : Nat} {args : List Operand} {cf cf' fr fr
 /-! ## The argument limit
 
 A convention that passes a call's argument words in `A` locations cannot pass more, so a program
-whose calls pass more is refused with a message that names the call. The standard calling
-conventions pass six words in registers, and a function that needs more takes a reference `&T` to
-a structure that holds them. -/
+in which a function reads more words at entry is refused with a message that names the function.
+The standard calling conventions pass six words in registers, and a function that needs more
+takes a reference `&T` to a structure that holds them. -/
 
-/-- The first call of `P` that passes more than `A` argument words, as the caller's index, the
-call's position, the callee's index and the number of words. -/
-def overArgs (A : Nat) (P : Prog) : Option (Nat × Nat × Nat × Nat) :=
-  (P.funs.zipIdx.findSome? fun (fn, i) => (fn.code.zipIdx.findSome? fun
-    | (.call g args _, pc) => if A < args.length then some (pc, g, args.length) else none
-    | _ => none).map fun (pc, g, n) => (i, pc, g, n))
+/-- The functions of `P` whose entry live set does not lie in `[k, k + A)`, each with its index
+and the number of locations it reads at entry. -/
+def overArgs (k A : Nat) (P : Prog) : List (Nat × Nat) :=
+  ((compute P).toList.zipIdx.filter fun (l, _) =>
+    !(l.getD 0 []).all fun x => decide (k ≤ x) && decide (x < k + A)).map fun (l, i) =>
+      (i, (l.getD 0 []).length)
 
-/-- The message for a call passing `n` argument words from function `i` to function `g`. -/
-def overArgsMsg (P : Prog) (A i pc g n : Nat) : String :=
+/-- The message for the functions `fs` of `overArgs k A P`. A function that reads more than `A`
+words at entry is told to take its arguments through a reference. -/
+def overArgsMsg (P : Prog) (A : Nat) (fs : List (Nat × Nat)) : String :=
   let name := fun j => ((P.funs[j]?).map (·.name)).getD s!"#{j}"
-  s!"`{name i}` passes {n} argument words to `{name g}` (instruction {pc}), but a call may pass \
-  at most {A} under the standard calling convention; give `{name g}` a parameter `&T` that points \
-  to a structure holding the arguments"
+  match fs.find? (·.2 > A) with
+  | some (i, n) => s!"`{name i}` reads {n} argument words at entry, but a call may pass at most \
+    {A} under the standard calling convention; give `{name i}` a parameter `&T` that points to \
+    a structure holding the arguments"
+  | none => s!"register allocation leaves {fs.map fun (i, _) => name i} reading a location \
+    outside the {A} argument locations at entry"
 
-/-- The checks of the standard calling convention on the allocation of `P` under `cl`, which pass
-when `cl.argWords` is `none`. With `some A`, every call passes at most `A` argument words, and
-after allocation every function's entry live set lies in the argument locations `[cl.k, cl.k + A)`
-(`entryIn`). -/
+/-- The check of the standard calling convention on the allocated program `P` under `cl`, which
+passes when `cl.argWords` is `none`. With `some A`, every function's entry live set lies in the
+argument locations `[cl.k, cl.k + A)` (`entryIn`). -/
 def abiCheck (cl : Alloc.Classes) (P : Prog) : Except String Unit :=
   match cl.argWords with
   | none => .ok ()
-  | some A =>
-    match overArgs A P with
-    | some (i, pc, g, n) => .error (overArgsMsg P A i pc g n)
-    | none =>
-      if entryIn cl.k A (of (Alloc.allocOrId cl P)) then .ok ()
-      else .error s!"register allocation leaves a function reading a location outside its \
-        {A} argument locations at entry"
+  | some A => if entryIn cl.k A (of P) then .ok () else .error (overArgsMsg P A (overArgs cl.k A P))
 
 end Live
 
