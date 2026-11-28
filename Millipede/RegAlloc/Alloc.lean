@@ -33,8 +33,10 @@ entry map of its callee. For each function it takes the following steps:
    `0 … k-1` are the preserved register locations and `k … k+c-1` the caller-saved ones, which
    the selector places in machine registers, so `k = c = 0` only compacts the slots. A web live
    across an instruction that destroys a caller-saved register (a call destroys them all) does
-   not get that register; a web live across none tries the caller-saved registers first. The results of a call get consecutive locations, and the
-   destination of a one-byte `read`, whose buffer is its slot, never gets a register location.
+   not get that register; a web live across none tries the caller-saved registers first. The
+   results of a call get consecutive locations, and the destination of a one-byte `read`, whose
+   buffer is its slot, never gets a register location. When `pinArgs` is set, a parameter `i`
+   live at entry is coloured first, with location `k + i` if its web may take that register.
 5. It rewrites every instruction through the maps, and a call passes its arguments in the
    positions of the callee's entry map.
 
@@ -232,6 +234,10 @@ structure Classes where
   resReg : Nat → Option Nat := fun _ => none
   /-- The caller-saved register, by index, that holds the `i`-th system-call argument, if any. -/
   argReg : Nat → Option Nat := fun _ => none
+  /-- The number of parameters fixed to argument locations: when a function's parameter `i < pinArgs`
+  is live at its entry, its web gets location `k + i` if that location is allowed for it, so a
+  convention that passes argument `i` in caller-saved register `i` needs no move at entry. -/
+  pinArgs : Nat := 0
 
 /-- The locations instruction `ins` destroys for a value live across it, which is the clobber set
 the selectors declare and `Live.clobOk` checks. -/
@@ -460,6 +466,12 @@ def allocFn (rl : Nat → Nat) (cl : Classes) (noC : Bool) (fn : Lin.Fn) (entryL
   let order := sortBy (fun a b => weight[a]! ≥ weight[b]!) rootList.length rootList
   let mut col : Array (Option Nat) := Array.replicate cnt none
   let mut ok := true
+  -- Parameters live at entry take their argument locations, unless their web is a call's result.
+  let inGroup := groups.flatten
+  for (y, nd) in nodeOf.getD 0 [] do
+    let r := root nd
+    if y < cl.pinArgs && y < cl.c && allowed r (k + y) && !inGroup.contains r then
+      col := col.set! r (some (k + y))
   let forbidden (col : Array (Option Nat)) (r : Nat) : List Nat :=
     (adj[r]!).foldl (fun acc b => match col[b]! with | some c => uni [c] acc | none => acc) []
   for grp in groups do

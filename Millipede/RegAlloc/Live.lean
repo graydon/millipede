@@ -28,6 +28,12 @@ site. A register location is saved when it is live after the call and is not one
 results, when the caller's frame does not reach it because it belongs to a deeper activation, or
 when it is an argument, since the call sequence reads arguments back from the save words. A call
 writes only the callee's locations live at its entry (`R_call`).
+
+A convention in which the callee saves what it overwrites needs less. A call then keeps only the
+locations live after it that are not its results (`keepLive`, `R_callLive`), and each function
+saves the preserved locations its own instructions change (`saveSet`). When every function's
+entry live set lies in the argument locations `[k, k + A)`, which `entryIn` checks, a call writes
+only those locations of the callee and does not read the callee's live set (`R_callArgs`).
 -/
 
 namespace Millipede.RegAlloc
@@ -101,6 +107,58 @@ def defs (P : Prog) : Instr → Nat → Bool
   | .call g _ d => fun y => decide (d ≤ y) && decide (y < d + retLen P g)
   | _ => fun _ => false
 
+/-- The save set of a call under a convention in which the callee restores what it overwrites:
+location `x` must survive the call when it is live after the call and is not one of its `n`
+results, and every location must survive without live sets. `keepCall` adds to it what the
+caller-saves convention needs. -/
+def keepLive (lvo : Option LiveSets) (i pc d n : Nat) (x : Nat) : Bool :=
+  lvo.isNone || (liveIn lvo i (pc + 1) x && !(decide (d ≤ x) && decide (x < d + n)))
+
+theorem keepCall_of_keepLive {lvo : Option LiveSets} {i pc F d n : Nat} {args : List Operand}
+    {x : Nat} (h : keepLive lvo i pc d n x = true) : keepCall lvo i pc F d n args x = true := by
+  simp only [keepLive, Bool.or_eq_true] at h
+  simp only [keepCall, Bool.or_eq_true]
+  rcases h with h | h
+  · exact Or.inl (Or.inl (Or.inl h))
+  · exact Or.inl (Or.inr h)
+
+/-! ## Callee entry sets in the argument locations
+
+A convention that passes argument `j` in location `k + j` needs each function's entry live set to
+lie in `[k, k + A)`, where `A` is the number of argument locations. A call then writes only those
+locations of the callee, whatever the callee's live set. -/
+
+/-- Whether every location live at the entry of every function lies in `[k, k + A)`. -/
+def entryOk (k A : Nat) (lv : LiveSets) : Bool :=
+  lv.all fun l => (l.getD 0 []).all fun x => decide (k ≤ x) && decide (x < k + A)
+
+theorem entryOk_spec {k A : Nat} {lv : LiveSets} (h : entryOk k A lv = true) {g x : Nat}
+    (hx : x ∈ liveAt lv g 0) : k ≤ x ∧ x < k + A := by
+  simp only [liveAt, Array.getD_eq_getD_getElem?] at hx
+  cases hg : lv[g]? with
+  | none => simp [hg] at hx
+  | some l =>
+    simp only [hg, Option.getD_some] at hx
+    simp only [entryOk, Array.all_eq_true, List.all_eq_true, Bool.and_eq_true,
+      decide_eq_true_eq] at h
+    obtain ⟨hlt, rfl⟩ := Array.getElem?_eq_some_iff.1 hg
+    exact h g hlt x (by simpa [Array.getD_eq_getD_getElem?] using hx)
+
+/-- The check of `entryOk` on the validated live sets, which fails without them. -/
+def entryIn (k A : Nat) (lvo : Option LiveSets) : Bool :=
+  match lvo with
+  | some lv => entryOk k A lv
+  | none => false
+
+/-- When `entryIn` accepts, a location live at a callee's entry is an argument location. -/
+theorem liveIn_entry {k A : Nat} {P : Prog} (h : entryIn k A (of P) = true) {g x : Nat}
+    (hx : liveIn (of P) g 0 x = true) : k ≤ x ∧ x < k + A := by
+  cases hlv : of P with
+  | none => rw [hlv] at h; cases h
+  | some lv =>
+    rw [hlv] at h hx
+    exact entryOk_spec h (by simpa [liveIn] using hx)
+
 /-- The clobber check: no location live after an instruction is one that the instruction's code
 destroys, `kill ins x`, unless the instruction defines it. "After" is position `pc + 1` of the same
 function, which for a call is its return position, so a location a call destroys is not live
@@ -118,6 +176,46 @@ def defsBy (rl : Nat → Nat) (P : Prog) : Instr → Nat → Bool
 
 theorem defsBy_retLen (P : Prog) : defsBy (retLen P) P = defs P := by
   funext ins; cases ins <;> rfl
+
+/-! ## Save sets of a callee
+
+Under a convention in which a function saves at entry the preserved locations it overwrites and
+restores them at `ret`, function `fn` saves exactly the preserved locations `x < k` that one of
+its instructions changes. A call changes only its result locations in the caller, so the
+locations a deeper activation changes are saved by that activation. -/
+
+/-- Whether instruction `ins` may change location `x`: it defines `x` and is not the move of `x`
+to itself, for which the selectors emit no code. -/
+def changes (rl : Nat → Nat) (P : Prog) (ins : Instr) (x : Nat) : Bool :=
+  match ins with
+  | .mov y (.slot z) => y == x && z != x
+  | _ => defsBy rl P ins x
+
+/-- Whether function `fn` saves preserved location `x`, which holds when `x < k` and some
+instruction of `fn` changes `x`, where function `g` returns `rl g` words. -/
+def saves (rl : Nat → Nat) (P : Prog) (k : Nat) (fn : Lin.Fn) (x : Nat) : Bool :=
+  decide (x < k) && fn.code.any fun ins => changes rl P ins x
+
+/-- The preserved locations function `fn` saves, in increasing order. -/
+def saveSet (rl : Nat → Nat) (P : Prog) (k : Nat) (fn : Lin.Fn) : List Nat :=
+  (List.range k).filter (saves rl P k fn)
+
+theorem mem_saveSet {rl : Nat → Nat} {P : Prog} {k : Nat} {fn : Lin.Fn} {x : Nat} :
+    x ∈ saveSet rl P k fn ↔ saves rl P k fn x = true := by
+  simp only [saveSet, List.mem_filter, List.mem_range, saves, Bool.and_eq_true, decide_eq_true_eq,
+    and_iff_right_iff_imp, and_imp]
+  exact fun h _ => h
+
+/-- A preserved location that function `fn` does not save is defined by none of its instructions
+other than moves of the location to itself, so the code of `fn` leaves it unchanged. -/
+theorem saves_spec {P : Prog} {k : Nat} {fn : Lin.Fn} {x : Nat} (hx : x < k)
+    (h : saves (retLen P) P k fn x = false) {ins : Instr} (hi : ins ∈ fn.code)
+    (hd : defs P ins x = true) : ins = .mov x (.slot x) := by
+  simp only [saves, hx, decide_true, Bool.true_and, List.any_eq_false] at h
+  have h' := h ins hi
+  cases ins <;> simp_all [changes, defsBy, defs]
+  rename_i a
+  cases a <;> simp_all
 
 /-- `clobOk` with the returned words in an array, which is what the compiled code runs. -/
 def clobOkFast (kill : Instr → Nat → Bool) (lvo : Option LiveSets) (P : Prog) : Bool :=
@@ -247,15 +345,15 @@ theorem R_kill (P : Prog) {kill : Instr → Nat → Bool} (hc : clobOk kill (of 
 entry, and whose suspended caller's frame has changed only at locations the call does not keep,
 is related to the true one, so a call need not write those callee locations or save those caller
 locations. -/
-theorem R_call (P : Prog) {g i pc d F : Nat} {args : List Operand} {cf cf' fr fr' : Frame}
+theorem R_callLive (P : Prog) {g i pc d : Nat} {cf cf' fr fr' : Frame}
     {st : List Lin.Act} {mem : Flat.Heap} {w : World} {clk : Nat}
     (hc : ∀ x, liveIn (of P) g 0 x = true → cf' x = cf x)
-    (h : ∀ x, keepCall (of P) i pc F d (retLen P g) args x = true → fr' x = fr x) :
+    (h : ∀ x, keepLive (of P) i pc d (retLen P g) x = true → fr' x = fr x) :
     R P ⟨g, 0, cf, ⟨i, pc + 1, fr, d⟩ :: st, mem, w, clk⟩
       ⟨g, 0, cf', ⟨i, pc + 1, fr', d⟩ :: st, mem, w, clk⟩ := by
   cases hlv : of P with
   | none =>
-    have : fr' = fr := funext fun x => h x (by simp [keepCall, liveIn, hlv])
+    have : fr' = fr := funext fun x => h x (by simp [keepLive, hlv])
     have hcf : cf' = cf := funext fun x => hc x (by simp [liveIn, hlv])
     subst this hcf; simp only [R, hlv]
   | some lv =>
@@ -274,9 +372,28 @@ theorem R_call (P : Prog) {g i pc d F : Nat} {args : List Operand} {cf cf' fr fr
     · rfl
     · rename_i hn
       refine h x ?_
-      simp only [keepCall, liveIn, hlv, Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true',
+      simp only [keepLive, liveIn, hlv, Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true',
         Bool.and_eq_false_iff, decide_eq_false_iff_not, List.contains_iff_mem, hx, true_and]
-      exact Or.inl (Or.inr (by rw [← hl] at *; omega))
+      exact Or.inr (by rw [← hl] at *; omega)
+
+/-- `R_callLive` for the save set `keepCall` of the caller-saves convention. -/
+theorem R_call (P : Prog) {g i pc d F : Nat} {args : List Operand} {cf cf' fr fr' : Frame}
+    {st : List Lin.Act} {mem : Flat.Heap} {w : World} {clk : Nat}
+    (hc : ∀ x, liveIn (of P) g 0 x = true → cf' x = cf x)
+    (h : ∀ x, keepCall (of P) i pc F d (retLen P g) args x = true → fr' x = fr x) :
+    R P ⟨g, 0, cf, ⟨i, pc + 1, fr, d⟩ :: st, mem, w, clk⟩
+      ⟨g, 0, cf', ⟨i, pc + 1, fr', d⟩ :: st, mem, w, clk⟩ :=
+  R_callLive P hc fun x hx => h x (keepCall_of_keepLive hx)
+
+/-- `R_callLive` when `entryIn` accepts, so the callee's frame need agree only on the argument
+locations `[k, k + A)`. -/
+theorem R_callArgs (P : Prog) {k A g i pc d : Nat} (he : entryIn k A (of P) = true)
+    {cf cf' fr fr' : Frame} {st : List Lin.Act} {mem : Flat.Heap} {w : World} {clk : Nat}
+    (hc : ∀ x, k ≤ x → x < k + A → cf' x = cf x)
+    (h : ∀ x, keepLive (of P) i pc d (retLen P g) x = true → fr' x = fr x) :
+    R P ⟨g, 0, cf, ⟨i, pc + 1, fr, d⟩ :: st, mem, w, clk⟩
+      ⟨g, 0, cf', ⟨i, pc + 1, fr', d⟩ :: st, mem, w, clk⟩ :=
+  R_callLive P (fun x hx => have h' := liveIn_entry he hx; hc x h'.1 h'.2) h
 
 end Live
 

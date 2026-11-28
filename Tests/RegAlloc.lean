@@ -51,6 +51,14 @@ do not; so is an x64 `ret` whose operands sit in each other's result registers `
 The allocations with caller-saved classes pass the frame check `frameOk` in frame words
 (`Sel.frameW`, a caller-saved location has none); frames that grow only by caller-saved
 locations pass it and fail a check counting every location as a word.
+With ten preserved locations, a Lin run in which each function changes a preserved location
+only if it is in the function's `Live.saveSet` passes on every allocated program, and a save set
+without its highest location (seeded bug 6) or an empty one fails on six of the seven. With the
+first four parameters fixed to the caller-saved locations (`pinArgs`), every allocation passes
+the checks and runs as the source when each call scrambles the caller's locations outside
+`Live.keepLive` and, for a callee whose entry set lies in the argument locations, the callee's
+locations outside them. Some callee's parameter lands in its argument location only when pinned,
+and scrambling the callee's frame without that check changes a run.
 -/
 
 namespace Millipede.Tests.RegAlloc
@@ -317,5 +325,84 @@ def swapRetX : List X64.Instr :=
 #guard runMvX xId swapRetX .rdx == xId .rsi && runMvX xId swapRetX .rsi == xId .rdx &&
   runMvX xId swapRetX .rdi == xId .rdi
 #guard !(runMvX xId swapRetX.reverse .rdx == xId .rsi && runMvX xId swapRetX.reverse .rsi == xId .rdx)
+
+/-! ## Save sets and argument locations -/
+
+/-- The preserved locations a seeded bug 6 saves, which leave out the highest of `saveSet`. -/
+def saveSetBug (P : Lin.Prog) (k : Nat) (fn : Lin.Fn) : List Nat :=
+  (Live.saveSet (retLen P) P k fn).dropLast
+
+/-- Whether each of `fuel` Lin steps from `s` leaves unchanged, in the frame of the activation it
+returns to or stays in, every location below `k` outside that function's save set `ss`. -/
+def keepsUnsaved (P : Lin.Prog) (k : Nat) (ss : Lin.Fn → List Nat) : Nat → Lin.State → Bool
+  | 0, _ => true
+  | n + 1, s => match Lin.step κ2 0 P ωc s with
+    | none => true
+    | some t =>
+      let before : Option Frame :=
+        if t.stack.length == s.stack.length then some s.frame
+        else if t.stack.length + 1 == s.stack.length then (s.stack.head?).map (·.frame) else none
+      let ok := match before, P.funs[t.fn]? with
+        | some fr, some fn => (List.range k).all fun x => (ss fn).contains x || t.frame x == fr x
+        | _, _ => true
+      ok && keepsUnsaved P k ss n t
+
+-- With ten preserved locations, a function changes only the preserved locations in its save set,
+-- over every allocated program.
+#guard progs.all fun P => let Q := Alloc.allocOrId { k := 10 } P
+  keepsUnsaved Q 10 (Live.saveSet (retLen Q) Q 10) 600 Q.init
+-- Bug 6, and a save set that is always empty, are each seen to miss a changed preserved location
+-- on six of the seven programs.
+#guard (progs.filter fun P => let Q := Alloc.allocOrId { k := 10 } P
+  !keepsUnsaved Q 10 (saveSetBug Q 10) 600 Q.init && !keepsUnsaved Q 10 (fun _ => []) 600 Q.init).length
+  = 6
+
+/-- The classes of `cls` with the first four parameters fixed to the caller-saved locations. -/
+def clsPin : Alloc.Classes := { cls with pinArgs := 4 }
+
+/-- Whether function `g`'s entry live set lies in `[k, k + A)`, which `Live.entryIn` checks for
+every function. -/
+def entryAt (P : Lin.Prog) (k A g : Nat) : Bool :=
+  match Live.of P with
+  | some lv => Live.entryOk k A #[lv.getD g #[]]
+  | none => false
+
+/-- One Lin step that, at a call, scrambles the caller's locations that `Live.keepLive` does not
+keep and, when `chk` is false or the callee's entry set lies in `[k, k + A)`, the callee's
+locations outside `[k, k + A)`. -/
+def argStep (P : Lin.Prog) (k A : Nat) (chk : Bool) (s : Lin.State) : Option Lin.State :=
+  match (P.funs[s.fn]?).bind (·.code[s.pc]?) with
+  | some (.call g _ d) =>
+    let keep := Live.keepLive (Live.of P) s.fn s.pc d (retLen P g)
+    let inArgs := fun x => decide (k ≤ x ∧ x < k + A) || (chk && !entryAt P k A g)
+    (Lin.step κ2 0 P ωc s).map fun t => match t.stack with
+      | a :: st => { t with frame := scramble inArgs t.frame,
+                            stack := { a with frame := scramble keep a.frame } :: st }
+      | [] => t
+  | _ => Lin.step κ2 0 P ωc s
+
+def runArg (P : Lin.Prog) (k A : Nat) (chk : Bool) : Nat → Lin.State → Option Lin.State
+  | 0, s => some s
+  | n + 1, s => (argStep P k A chk s).bind (runArg P k A chk n)
+
+def argEvents (P : Lin.Prog) (k A : Nat) (chk : Bool) (fuel : Nat) : Option (List Event × Nat) :=
+  (runArg P k A chk fuel P.init).map fun s => (s.world.events, s.clock)
+
+-- Pinned allocations pass the checks and run as the source, with each caller's frame scrambled
+-- outside `keepLive` and the frame of each callee whose entry set lies in the argument locations
+-- scrambled outside them.
+#guard progs.all fun P => let Q := Alloc.allocOrId clsPin P
+  clobAccepted clsPin P && kilEvents Q 600 == runLin P 600 && argEvents Q 6 4 true 600 == runLin P 600
+-- Some callee with a live parameter has its entry set in the argument locations only when pinned.
+#guard progs.any fun P => let Q := Alloc.allocOrId clsPin P; let Q₀ := Alloc.allocOrId cls P
+  (List.range Q.funs.length).any fun g => entryAt Q 6 4 g && !entryAt Q₀ 6 1 g &&
+    Q.funs.any fun fn => fn.code.any fun | .call g' .. => g' == g | _ => false
+-- The parameter of `sumTo 10` is in location `k` only when pinned, and `entryIn` with one
+-- argument location tells the two apart.
+#guard Live.entryIn 6 1 (Live.of (Alloc.allocOrId clsPin progs[5]!)) &&
+  !Live.entryIn 6 1 (Live.of (Alloc.allocOrId cls progs[5]!))
+-- Without the entry check, scrambling the callee's frame outside the argument locations changes a
+-- run.
+#guard progs.any fun P => argEvents (Alloc.allocOrId cls P) 6 1 false 600 != runLin P 600
 
 end Millipede.Tests.RegAlloc
