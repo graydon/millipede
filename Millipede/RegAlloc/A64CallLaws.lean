@@ -162,14 +162,16 @@ theorem calls_laws (hk : k ≤ 10 ∧ c ≤ 14) (ha : mb.abi = false) :
   sel_call _ _ _ _ _ _ := by simp [selector, selInstr, ha]
   sel_ret _ _ _ := by simp [selector, selInstr, ha]
   sel_entry _ := by simp [selector, ha, abiEntry, calls, saveIs]
+  leaf_eq _ := rfl
+  fw_lt_next _ := A64.fw_gt _
   full := conv_full ha
   cnt_call i pc fn g args d gf hgf := by
     simp only [counts, instrs, conv_k, conv_c, Sel.calleeFrame_eq hgf, ha]
-    simp [calls, Sel.CallOps.callIs, ops, A64.entryLen]
+    simpa [calls, Sel.CallOps.callIs, ops] using A64.entryIs_length_le _ _
   cnt_ret i pc fn rl d hrl := by
     simp only [conv_k, conv_c] at hrl ⊢
     simp only [counts, instrs, Sel.CallOps.retBlock, hrl, ha]
-    cases farProg P <;> simp [calls, Sel.CallOps.resFuel, List.length_append] <;> grind
+    cases farProg P <;> simp [calls, tailIs, Sel.CallOps.resFuel, List.length_append] <;> grind
   retOff _ _ _ _ _ := by simp [conv, ha, A64.seqSize_eq, Sel.CallOps.callIs]
   ok_call h hag hle := ⟨hag, h.2.1, by
     have := h.2.2; have := A64.fw_even (Sel.frameW k c ‹Lin.Fn›.frame); simp only [conv] at hle ⊢; omega⟩
@@ -321,24 +323,31 @@ theorem calls_laws (hk : k ≤ 10 ∧ c ≤ 14) (ha : mb.abi = false) :
     have hev := A64.fw_even W
     obtain rfl := A64.resolveAt_ops_inv hr
     obtain ⟨t', hrun, hsp, hpc2, hw, hF, -, hlow, hR', hra', hrest, hall, hregs⟩ :=
-      A64.run_entry (ω := ω) cy (F := W) hra.2.2 (show fw W ≤ j' + fw W by omega) hjN
+      A64.run_entry (ω := ω) cy (F := W) (leafRa pl F) hra.2.2 (show fw W ≤ j' + fw W by omega) hjN
         hR hra.2.1 hokp.2.1 (by have := hokp.2.2; omega) hh (by rw [hpc']; exact hfa) hwx
         he (by rw [hpc']; exact hcode)
-    have hlenE : ((calls k c mb (farProg P) pl).entry W).length = (entryIs W).length := by
+    have hlenE : ((calls k c mb (farProg P) pl).entry ((conv k c mb pl).lra F) W).length =
+        (entryIs (leafRa pl F) W).length := by
       simp [calls, ops]
     rw [Nat.add_sub_cancel] at hsp hra' hrest hall
+    have hraE : (if leafRa pl F then (if pl.keepsRa then t'.regs.x 30 else 0)
+        else Sel.word t'.mem lo (j' + W)) = ra := by
+      cases hL : leafRa pl F
+      · simp only [Bool.false_eq_true, ite_false]; rw [hra' hL, hra.1]
+      · have hk : pl.keepsRa = true := by simp only [leafRa, Bool.and_eq_true] at hL; exact hL.1
+        simp only [ite_true, hk]; rw [hregs 30 (by decide) (by decide), hra.1]
     refine ⟨t', by
         rw [hlenE]
         exact ⟨hrun, hall.mono fun x hx => hx.elim (fun h => ⟨j' + fw W, by omega, hjN, h⟩)
           (fun h => ⟨j', Nat.le_refl _, by omega, h⟩)⟩, by
         show t'.regs.pc = _
-        rw [hpc2, hpc', A64.seqSize_eq, hlenE], hsp, by rw [hra', hra.1], hw, hF, hlow, hR',
+        rw [hpc2, hpc', A64.seqSize_eq, hlenE], hsp, hraE, hw, hF, hlow, hR',
       fun q hq hne => hrest q hq hne, fun y hy => ?_, trivial⟩
     have h31 := loc_ne31 hk hy
     show Regs.getZ _ (loc k y) = Regs.getZ _ (loc k y)
     simp only [A64.getZ_eq]
     rw [hregs _ h31 (loc_ne hk hy (show Free (15 : Reg) by decide))]
-  tail_ne _ := by simp [calls]
+  tail_ne _ _ := by simp [calls, tailIs]
   run_tail {ω lo N j cy ra fn code t a} hok hsp hokj hjN hra he hc hwx hR hh ha _ := by
     obtain ⟨⟨hsm, -⟩, -⟩ := fnOk_iff.1 hok
     have hWF := Sel.frameW_le k c fn.frame
@@ -350,13 +359,38 @@ theorem calls_laws (hk : k ≤ 10 ∧ c ≤ 14) (ha : mb.abi = false) :
     have ha' : t.regs.pc % 4 = 0 := ha
     have h16 : t.regs.x 31 % 16 = 0 := by
       rw [hsp']; exact A64.wa16 hokj.2.1 hokj.2.2 (by omega)
+    simp only [conv_lra, conv_k, conv_c] at hra he ⊢
+    cases hL : leafRa pl fn
+    rotate_left
+    · have hkr : pl.keepsRa = true := by simp only [leafRa, Bool.and_eq_true] at hL; exact hL.1
+      simp only [hL, ite_true] at hra
+      have hra' : t.regs.x 30 = ra := by simpa [conv, hkr] using hra
+      have he' : Asm.encodeAll isa [frameI false 31 31 (Sel.frameW k c fn.frame), .ret 30] =
+          some code := by simpa [hL, calls, tailIs] using he
+      have L := A64.run_popRet (ω := ω) (F := Sel.frameW k c fn.frame)
+        (Q := Sel.SpFrom (A := arch) lo N j) (c := cy) (by unfold maxFrame at hsm ⊢; omega) hsp' hh
+        ha' he' hc ⟨j, Nat.le_refl _, by omega, hsp'⟩ (fun x h => ⟨j + fw _, by omega, hjN, h⟩)
+      have hlen2 : ((calls k c mb (farProg P) pl).tail true (Sel.frameW k c fn.frame)).length = 1 + 1 :=
+        by simp [calls, tailIs]
+      rw [hlen2]
+      refine ⟨_, L, by simpa using hra', by simp [conv], rfl, rfl,
+        fun i hi => ?_, fun y hy => ?_, fun _ _ => trivial⟩
+      · have hi' : i < 14 := hi
+        have h31 : ¬ (BitVec.ofNat 5 i : Reg) = 31#5 := A64.reg_ne (by omega) (by omega) (by omega)
+        show Regs.getZ _ (BitVec.ofNat 5 i) = Regs.getZ _ (BitVec.ofNat 5 i)
+        simp [h31]
+      · have h31 : ¬ loc k y = 31#5 := loc_ne31 hk (by omega)
+        show Regs.getZ _ (loc k y) = Regs.getZ _ (loc k y)
+        simp [h31]
+    simp only [hL, Bool.false_eq_true, ite_false] at hra
     have he' : Asm.encodeAll isa ((farPre 30 31 (Sel.frameW k c fn.frame) ++
         [Instr.ldr .x 30 (farA 30 31 (Sel.frameW k c fn.frame))]) ++
-        [frameI false 31 31 (Sel.frameW k c fn.frame), .ret 30]) = some code := he
-    have hlen : ((calls k c mb (farProg P) pl).tail (Sel.frameW (conv k c mb pl).k (conv k c mb pl).c fn.frame)).length =
+        [frameI false 31 31 (Sel.frameW k c fn.frame), .ret 30]) = some code := by
+      simpa [hL, calls, tailIs, ldIs] using he
+    have hlen : ((calls k c mb (farProg P) pl).tail false (Sel.frameW k c fn.frame)).length =
         (farPre 30 31 (Sel.frameW k c fn.frame) ++
           [Instr.ldr .x 30 (farA 30 31 (Sel.frameW k c fn.frame))]).length + (1 + 1) := by
-      simp [calls, ldIs]
+      simp [calls, tailIs, ldIs]
     rw [hlen]
     generalize hW : Sel.frameW k c fn.frame = W at *
     obtain ⟨c₁, c₂, rfl, he₁, he₂⟩ := Sel.encodeAll_append _ _ _ he'
@@ -390,9 +424,9 @@ theorem calls_laws (hk : k ≤ 10 ∧ c ≤ 14) (ha : mb.abi = false) :
       have h31 : ¬ (BitVec.ofNat 5 i : Reg) = 31#5 := A64.reg_ne (by omega) (by omega) (by omega)
       show Regs.getZ _ (BitVec.ofNat 5 i) = Regs.getZ _ (BitVec.ofNat 5 i)
       simp [h31, hx3 _ h30]
-    · have h30 : ¬ loc k y = 30#5 := loc_ne hk (by simp only [conv_k] at hy; omega)
+    · have h30 : ¬ loc k y = 30#5 := loc_ne hk (by omega)
         (show Free (30 : Reg) by decide)
-      have h31 : ¬ loc k y = 31#5 := loc_ne31 hk (by simp only [conv_k] at hy; omega)
+      have h31 : ¬ loc k y = 31#5 := loc_ne31 hk (by omega)
       show Regs.getZ _ (loc k y) = Regs.getZ _ (loc k y)
       simp [h31, hx3 _ h30]
 

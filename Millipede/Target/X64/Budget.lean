@@ -42,7 +42,7 @@ def instrs (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : Li
     if mb.abi then (List.append (((abiOps k c mb pl).retLd k c fn.ret).getD [])
       (abiTail (abiW k c fn) (Sel.abiSaveList k P fn))).length + Sel.CallOps.resFuel fn.ret.length
     else (((calls k c mb pl).retLd k c fn.ret).getD [] ++ (calls k c mb pl).restores 0 (min k fn.frame) ++
-      (calls k c mb pl).tail (Sel.frameW k c fn.frame)).length +
+      (calls k c mb pl).tail false (Sel.frameW k c fn.frame)).length +
       Sel.CallOps.resFuel fn.ret.length
   | .ext "exit" true _ [.word a] => (ldTo k c .rdi a).length + 1 + pl.exitSteps
   | .ext "write" false x [.word a, .bytes _] =>

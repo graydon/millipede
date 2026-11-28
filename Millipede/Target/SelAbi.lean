@@ -152,7 +152,7 @@ structure AbiOps (A : Asm.Arch) (O : Ops A) where
   /-- Whether `sretR` is the first argument register, so that the argument words start at the
   second one when there is a result buffer. -/
   sretShift : Bool
-  /-- Whether a function has a frame record. -/
+  /-- Whether function `g` has a frame record, which holds its return address. -/
   record : Lin.Prog → Nat → Bool := fun _ _ => true
   /-- The temporary of the parallel move of the arguments. -/
   tmpA : O.Reg
@@ -251,8 +251,8 @@ structure Laws (abi : Abi A.isa) (C : Conv A) (D : Selector A) (P : Lin.Prog)
       Asm.seqSize A ((AO.callOps C.c d gf.ret.length al).map O.op ++ [AO.xfer g])
   /-- The convention saves what the callee writes. -/
   saves : C.saves = abiSaves C.k
-  /-- Every function stores its return address. -/
-  lra_false : ∀ fn, C.lra fn = false := by intro; rfl
+  /-- Every frame keeps a word for the return address. -/
+  fw_lt_next : ∀ fn, C.fw fn < C.next fn := by intro fn; exact Millipede.Sel.Conv.fw_lt_next _ (fn := fn) rfl
   /-- Frames, alignment and the clobber set of a call. -/
   ok_call : ∀ {a ag : UInt64} {lo j : Nat} {fn : Lin.Fn}, C.ok a lo j → C.fnAddr ag → C.next fn ≤ j →
     C.ok ag lo (j - C.next fn)
@@ -307,7 +307,8 @@ structure Laws (abi : Abi A.isa) (C : Conv A) (D : Selector A) (P : Lin.Prog)
       A.isa.pc t'.regs = ag + UInt64.ofNat
         (Asm.seqSize A (AO.entry (AO.record P g) (C.fw gf) (saveList C P g))) ∧
       A.isa.sp t'.regs = wa lo j' ∧
-      word t'.mem lo (j' + C.raW gf) = p + UInt64.ofNat (Asm.seqSize A [AO.xfer g]) ∧
+      (if C.lra gf then C.ra t'.regs else word t'.mem lo (j' + C.raW gf)) =
+        p + UInt64.ofNat (Asm.seqSize A [AO.xfer g]) ∧
       (∀ x, C.saves P g x = true → word t'.mem lo (j' + x) = O.get t.regs (O.preg x)) ∧
       t'.world = t.world ∧ Memory.Frame t.mem t'.mem ∧ LowSame lo t.mem t'.mem ∧
       Region t'.mem lo N ∧
@@ -321,7 +322,7 @@ structure Laws (abi : Abi A.isa) (C : Conv A) (D : Selector A) (P : Lin.Prog)
   run_tail : ∀ {ω lo N j g cy} {ra : UInt64} {fn : Lin.Fn} {code : List UInt8}
       {t : MState A.isa.Regs} {a : UInt64}, P.funs[g]? = some fn → D.fnOk fn = true →
     A.isa.sp t.regs = wa lo j → C.ok a lo j → j + C.next fn ≤ N →
-    word t.mem lo (j + C.raW fn) = ra →
+    (if C.lra fn then C.ra t.regs else word t.mem lo (j + C.raW fn)) = ra →
     Asm.encodeAll A.isa (AO.tail (AO.record P g) (C.fw fn) (saveList C P g)) =
       some code →
     t.mem.CodeAt (A.isa.pc t.regs) code → t.mem.WxorX → Region t.mem lo N →
@@ -461,7 +462,7 @@ theorem Laws.sim_call (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
       (by rw [hpc₂]; simp only [Asm.Fn.labelOff, hsfg.entry, hL.sel_entry g gf hgf,
             Asm.blocksOff, Nat.add_zero])
       hsp₂ (fun x _ => rfl)
-      (by rw [ite_lra (hL.lra_false gf), hra₂, hL.retOff s.fn s.pc g args d gf al hgf hal', callOps, ite_eq_right hnr,
+      (by rw [hra₂, hL.retOff s.fn s.pc g args d gf al hgf hal', callOps, ite_eq_right hnr,
             List.append_nil, Asm.seqSize_append]
           simp only [UInt64.ofNat_add, UInt64.add_assoc])
       (fun q hq hq' => by rw [hq₂ q hq' (Or.inr (by omega)), hmem])
@@ -501,11 +502,11 @@ theorem Laws.run_retBlock (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt'
     (hcode : SeqAt m.mem (f.refAddr σ a) (a + UInt64.ofNat (f.labelOff s.pc))
       ((rl ++ AO.tail (AO.record P s.fn) (C.fw fn) (saveList C P s.fn)).map O.op))
     (hraOk : ∀ t : MState A.isa.Regs,
-      A.isa.pc t.regs = word m.mem lo (j + C.raW fn) → O.Ok t)
+      A.isa.pc t.regs = (if C.lra fn then C.ra m.regs else word m.mem lo (j + C.raW fn)) → O.Ok t)
     (cy : Nat) :
     ∃ t, Leg abi ω (SpFrom lo N j) m cy (rl.length +
         (AO.tail (AO.record P s.fn) (C.fw fn) (saveList C P s.fn)).length) t ∧
-      A.isa.pc t.regs = word m.mem lo (j + C.raW fn) ∧
+      A.isa.pc t.regs = (if C.lra fn then C.ra m.regs else word m.mem lo (j + C.raW fn)) ∧
       A.isa.sp t.regs = wa lo (j + C.next fn) ∧ t.mem = m.mem ∧ t.world = m.world ∧
       (∀ i, i < fn.ret.length →
         O.get t.regs (AO.resR i) = (fn.ret.map (Operand.eval s.frame)).getD i 0) ∧
@@ -526,8 +527,8 @@ theorem Laws.run_retBlock (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt'
   rw [hO.resolveAt_op] at hr
   cases hr
   obtain ⟨t, L₃, hpc₃, hsp₃, hm₃, hw₃, hres₃, hpreg₃, hB₃⟩ := hL.run_tail (ω := ω)
-    (cy := cy + rl.length) (ra := word m.mem lo (j + C.raW fn)) hM.hfn hok
-    (hsp1.trans hM.sp) hM.ok hjN (by rw [hm1]) he (by rw [hpcA, hm1]; exact hcd) (hm1 ▸ hM.wx)
+    (cy := cy + rl.length) (ra := if C.lra fn then C.ra m.regs else word m.mem lo (j + C.raW fn)) hM.hfn hok
+    (hsp1.trans hM.sp) hM.ok hjN (by rw [hm1, runIs_ra hs1 h1]) he (by rw [hpcA, hm1]; exact hcd) (hm1 ▸ hM.wx)
     (hm1 ▸ hM.region) (by rw [hw1]; exact hM.halted) ok1 hraOk
   refine ⟨t, Leg.trans ⟨hrunA, hallA.mono fun x hx => ⟨j, Nat.le_refl _, by omega,
     hx.trans hM.sp⟩⟩ L₃, hpc₃, hsp₃, hm₃.trans hm1, by rw [hw₃, hw1], fun i hi => ?_,
@@ -567,8 +568,7 @@ theorem Laws.sim_ret (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
   obtain ⟨rv₀, hrv, hCL⟩ := hM.callerLocs hst hfa
   have hok := hC.sel.ok
   have hret := hL.fnOk_ret fn hok
-  have hgt := C.fw_lt_next (hL.lra_false fn)
-  rw [ite_lra (hL.lra_false fn)] at hra
+  have hgt := hL.fw_lt_next fn
   have haddrOk : C.fnAddr addr := hM.syms fc (List.mem_of_getElem? hfc) addr haddr
   have R := hL.res
   have hret' : fn.ret.length ≤ AO.res.maxRet := hL.fnOk_ret fn hok

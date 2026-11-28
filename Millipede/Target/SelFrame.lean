@@ -147,15 +147,18 @@ theorem Conv.fw_lt_next {A : Asm.Arch} (C : Conv A) {fn : Lin.Fn} (h : C.lra fn 
     C.fw fn < C.next fn :=
   Nat.lt_of_le_of_lt (C.raW_ge fn) (C.next_gt fn h)
 
-/-- The return address of a function that stores it is read in memory. -/
-theorem ite_lra {A : Asm.Arch} {C : Conv A} {fn : Lin.Fn} (h : C.lra fn = false) {α : Type}
-    (x y : α) : (if C.lra fn then x else y) = y := by
-  simp [h]
-
 /-- A function that makes a call stores its return address. -/
 theorem Conv.lra_of_call {A : Asm.Arch} (C : Conv A) {fn : Lin.Fn} {pc g d : Nat}
     {args : List Operand} (h : fn.code[pc]? = some (.call g args d)) : C.lra fn = false :=
   C.lra_call fn g args d (List.mem_of_getElem? h)
+
+/-- Whether a function's code contains a call. A function without one may keep its return address
+in a register. -/
+def hasCall (fn : Lin.Fn) : Bool := fn.code.any fun | .call .. => true | _ => false
+
+theorem hasCall_of_mem {fn : Lin.Fn} {g d : Nat} {args : List Operand}
+    (h : Lin.Instr.call g args d ∈ fn.code) : hasCall fn = true :=
+  List.any_eq_true.2 ⟨_, h, rfl⟩
 
 /-- A call saves every register location of the caller that is below the callee's frame size,
 whether or not the callee writes it. -/

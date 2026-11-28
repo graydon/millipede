@@ -135,10 +135,14 @@ structure CallOps (A : Asm.Arch) (O : Ops A) where
   srcA : Operand → List A.isa.Instr × O.Reg
   /-- The transfer to function `g`. -/
   xfer : Nat → A.SInstr
-  /-- The entry sequence of a frame of `W` words. -/
-  entry : Nat → List A.SInstr
-  /-- Frees the running frame of `W` words and returns. -/
-  tail : Nat → List A.isa.Instr
+  /-- Whether a function keeps its return address in a register instead of in its frame. -/
+  leaf : Lin.Fn → Bool := fun _ => false
+  /-- The entry sequence of a frame of `W` words, which saves the return address in the frame
+  unless the flag says the function keeps it in a register. -/
+  entry : Bool → Nat → List A.SInstr
+  /-- Frees the running frame of `W` words and returns, through the return address saved in the
+  frame or, when the flag holds, through the one kept in a register. -/
+  tail : Bool → Nat → List A.isa.Instr
   /-- The register of returned word `i`, for `i < maxRet`. -/
   resR : Nat → O.Reg
   maxRet : Nat
@@ -296,7 +300,7 @@ def retBlock (fn : Lin.Fn) : Except String (List A.SInstr × List (String × Lis
   match CO.retLd k c fn.ret with
   | none => .error "select: no sequence for the parallel move of the returned words"
   | some rl =>
-    .ok ((rl ++ CO.restores 0 (min k fn.frame) ++ CO.tail (frameW k c fn.frame)).map O.op, [])
+    .ok ((rl ++ CO.restores 0 (min k fn.frame) ++ CO.tail (CO.leaf fn) (frameW k c fn.frame)).map O.op, [])
 
 end CallOps
 

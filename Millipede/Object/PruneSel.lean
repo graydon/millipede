@@ -478,7 +478,7 @@ theorem a64_select_keepOnly {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {keep : 
         rw [hfar] at e
         rw [e] at this
         exact this
-      · simp only [RegAlloc.A64Reg.selector, Hc.abiSaveList_eq, RegAlloc.A64Reg.abiEntry]
+      · simp only [RegAlloc.A64Reg.selector, Hc.abiSaveList_eq, RegAlloc.A64Reg.abiEntry, leafRa_renN]
         exact a64_entry_ren _ _ _
   refine ⟨A', ?_, H⟩
   unfold RegAlloc.A64Reg.select at hA ⊢
@@ -605,7 +605,8 @@ theorem a64_budget_keepOnly {k c : Nat} {mb : Sel.Flags} {N : Sel.Cert} (hk : ke
     simp only [RegAlloc.A64Reg.counts]
     rw [show (P.keepOnly keep).main = rank keep P.main from rfl, keepOnly_frame hm]
     simp only [keepOnly_get hf hm, hf, Option.map_some, Option.getD_some,
-      (callAgree_keepOnly hk hm hf).abiSaveList_eq]
+      (callAgree_keepOnly hk hm hf).abiSaveList_eq, Sel.calleeFn_eq (keepOnly_get hf hm),
+      Sel.calleeFn_eq hf, leafRa_renN]
   have := a64_instrs_ren k c mb (callAgree_keepOnly hk hki hf) hfar' fn.name hx pc
   simp only [RegAlloc.A64Reg.counts]
   rw [this]

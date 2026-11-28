@@ -57,6 +57,8 @@ def conv (k c : Nat) (mb : Sel.Flags) (pl : Plat := {}) : Sel.Conv A64.arch wher
   reg := fun (r : A64.Regs) x => r.x (loc k x)
   c := c
   kill := (cls k c).across
+  lra := leafRa pl
+  lra_call fn _ _ _ h := by simp [leafRa, Sel.hasCall_of_mem h]
   ra r := if pl.keepsRa then r.x 30 else 0
   absData := true
   next_ge _ := Nat.le_of_lt (A64.fw_gt _)
@@ -82,6 +84,8 @@ frame size. -/
 theorem conv_full {k c : Nat} {mb : Sel.Flags} {pl : Plat} (ha : mb.abi = false) :
     (conv k c mb pl).Full := fun _ _ _ h1 h2 => by
   simp only [conv, ha, Bool.false_eq_true, ↓reduceIte] at h1 ⊢; exact decide_eq_true (Nat.lt_min.2 ⟨h1, h2⟩)
+
+@[simp] theorem conv_lra (k c : Nat) (fn : Lin.Fn) : (conv k c mb pl).lra fn = leafRa pl fn := rfl
 
 @[simp] theorem conv_k (k c : Nat) : (conv k c mb pl).k = k := rfl
 

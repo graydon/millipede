@@ -670,8 +670,8 @@ def calls (k c : Nat) (mb : Sel.Flags) (pl : Plat := {}) : Sel.CallOps arch (sel
   ldF x r := [.load r (slotMem x)]
   srcA := src k c .rax
   xfer g := .call (.sym (fnSym g))
-  entry W := [SI.op (.aluRI .sub .rsp (UInt32.ofNat (8 * W)))]
-  tail := retTail
+  entry _ W := [SI.op (.aluRI .sub .rsp (UInt32.ofNat (8 * W)))]
+  tail _ := retTail
   resR := retReg
   maxRet := 8
   tmpA := .rax
@@ -822,7 +822,7 @@ def selector (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (pl :
     (ms : String := "") (P : Lin.Prog := default) : Sel.Selector arch where
   instr P i pc fn ins := selInstr k c mb lvo P i pc fn ins pl
   entry fn := if mb.abi then abiEntry (abiW k c fn) (Sel.abiSaveList k P fn)
-    else (calls k c mb pl).entry (Sel.frameW k c fn.frame)
+    else (calls k c mb pl).entry false (Sel.frameW k c fn.frame)
   fnOk fn := fnOk fn && decide (k ≤ maxK) && decide (c ≤ maxC) && (c == 0 || fn.ret.length ≤ 5)
   extraFns := pl.extraFns ms
   extraBss := pl.extraBss

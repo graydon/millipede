@@ -114,13 +114,13 @@ theorem entry_okP (pl : Plat) (k c : Nat) (mb : Sel.Flags) (hk : k ≤ 10 ∧ c 
         rw [Sel.saveList_of_saves (conv_saves_abi hab) hfn]; simpa using hx
       have := save_bound hfn hx'; rw [hW] at this; exact this
   replace hr : Asm.resolveAt A64.arch (f.refAddr σ m₀.regs.pc) m₀.regs.pc
-      (A64.ops (A64.entryIs W ++ saveIs ss)) = some is := by
+      (A64.ops (A64.entryIs (leafRa pl fn) W ++ saveIs ss)) = some is := by
     rw [← hW, ← hss]; exact hr
   obtain rfl := A64.resolveAt_ops_inv hr
   obtain ⟨c₁, c₂, rfl, he₁, he₂⟩ := Sel.encodeAll_append _ _ _ hen
   obtain ⟨hc₁, hc₂⟩ := Sel.codeAt_append _ _ _ _ hcode
   obtain ⟨t₁, hrun1, hsp1, hpc1, hw1, hF1, hwx1, hlow1, hR1, -, hrest1, hall1, hregs1⟩ :=
-    A64.run_entry (ω := ω) cy (F := W) (by unfold A64.maxFrame at hsm ⊢; omega) hfit
+    A64.run_entry (ω := ω) cy (leafRa pl fn) (F := W) (by unfold A64.maxFrame at hsm ⊢; omega) hfit
       (Nat.le_refl _) hI.region hI.sp hI.lo16 hI.even
       (by rw [hI.world]; rfl) ha4 hI.wx he₁ hc₁
   have hj2 : (N - A64.fw W) % 2 = 0 := by
@@ -130,7 +130,7 @@ theorem entry_okP (pl : Plat) (k c : Nat) (mb : Sel.Flags) (hk : k ≤ 10 ∧ c 
     (by rw [hsp1]; exact A64.wa16 hI.lo16 hj2 (by omega)) hR1 (by rw [hw1, hI.world]; rfl)
     (by rw [hpc1]; exact A64.aligned_add ha4 (Nat.mul_mod_right 4 _))
   obtain ⟨hrun2, -, hwx, hpc2, hall2⟩ := Sel.run_straight (A := A64.arch) (abi := A64.linux) A64.laws
-    (cy + (A64.entryIs W).length) hwx1 he₂
+    (cy + (A64.entryIs (leafRa pl fn) W).length) hwx1 he₂
     (by show t₁.mem.CodeAt t₁.regs.pc c₂
         rw [hpc1, ← A64.encodeAll_length he₁]; exact Sel.codeAt_frame hI.wx hF1 _ _ hc₂)
     (A64.straight_all (saveIs_plain ss)) hr2
@@ -169,9 +169,9 @@ theorem entry_okP (pl : Plat) (k c : Nat) (mb : Sel.Flags) (hk : k ≤ 10 ∧ c 
           hrest1 _ (by omega) (by omega), hz']
   have sb : ∀ x : State, ∀ i, N - A64.fw W ≤ i → i ≤ N → x.regs.x 31 = Sel.wa lo i →
       Sel.SpBound (conv k c mb pl) P lo N x := fun x i h1 h2 h3 => Sel.spBound_of_match hM h1 h2 h3
-  have hcf : (counts k c mb (Live.of P) pl).entry P = (A64.entryIs W).length + (saveIs ss).length := by
+  have hcf : (counts k c mb (Live.of P) pl).entry P = (A64.entryIs (leafRa pl fn) W).length + (saveIs ss).length := by
     rw [saveIs_length fun x hx => by have := hssk x hx; omega, ← hss]
-    simp only [counts, Sel.calleeFrame_eq hfn, hW, hfn, A64.entryLen]
+    simp only [counts, Sel.calleeFrame_eq hfn, Sel.calleeFn_eq hfn, hW, hfn]
     cases mb.abi <;> simp
   have L := (⟨hrun1, Sel.RunAll.mono (fun (x : State)
     (h : x.regs.x 31 = Sel.wa lo N ∨ x.regs.x 31 = Sel.wa lo (N - A64.fw W)) => h.elim
@@ -179,7 +179,7 @@ theorem entry_okP (pl : Plat) (k c : Nat) (mb : Sel.Flags) (hk : k ≤ 10 ∧ c 
       Sel.Leg (A := A64.arch) A64.linux ω (Sel.SpBound (conv k c mb pl) P lo N) m₀ cy _ t₁).trans
     (⟨hrun2, hall2.mono fun x hx => sb x _ (Nat.le_refl _) (by omega) (hx.trans hsp1)⟩ :
       Sel.Leg (A := A64.arch) A64.linux ω (Sel.SpBound (conv k c mb pl) P lo N) t₁
-        (cy + (A64.entryIs W).length) _ t)
+        (cy + (A64.entryIs (leafRa pl fn) W).length) _ t)
   rw [hcf]
   exact ⟨t, L.run, ⟨_, _, _, _, hM⟩, L.all⟩
 

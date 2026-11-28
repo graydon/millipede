@@ -182,7 +182,7 @@ multiple of 4, and frees the frame. -/
 theorem run_tailA {ω : Oracle} {lo N j cy W : Nat} {ra : UInt64} {code : List UInt8} {t : State}
     (hW : W < maxFrame) (hsp : t.regs.x Reg.sp = Sel.wa lo j) (hjN : j + fw W ≤ N)
     (hra : Sel.word t.mem lo (j + W) = ra) (hal : ra % 4 = 0)
-    (he : Asm.encodeAll isa ((calls k c mb).tail W) = some code) (hc : t.mem.CodeAt t.regs.pc code)
+    (he : Asm.encodeAll isa ((calls k c mb).tail false W) = some code) (hc : t.mem.CodeAt t.regs.pc code)
     (hR : Sel.Region t.mem lo N) (hh : t.world.halted = false) (ha : t.regs.pc % 4 = 0) :
     ∃ t', Sel.Leg (A := arch) linux ω (Sel.SpFrom (A := arch) lo N j) t cy 3 t' ∧
       t'.regs.pc = ra ∧ t'.regs.x Reg.sp = Sel.wa lo (j + fw W) ∧ t'.mem = t.mem ∧
@@ -356,7 +356,7 @@ theorem calls_laws (hk : k ≤ 12 ∧ c ≤ 10) (ha : mb.abi = false) :
   cnt_call i pc fn g args d gf hgf := by
     simp only [counts, instrs, ha, Bool.false_eq_true, ite_false, conv_k, conv_c, Sel.calleeFrame_eq hgf]
     simp only [Sel.CallOps.callIs, List.length_append, List.length_map, entryLen]
-    have he : ∀ W, ((calls k c mb).entry W).length = 2 := fun _ => rfl
+    have he : ∀ L W, ((calls k c mb).entry L W).length = 2 := fun _ _ => rfl
     rw [he, List.length_singleton]; omega
   cnt_ret i pc fn rl d hrl := by
     simp only [conv_k, conv_c] at hrl ⊢

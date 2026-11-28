@@ -936,30 +936,31 @@ theorem frame_sub {lo k F : Nat} (hk : fw F ≤ k) (htop : lo + 8 * k < 2 ^ 64) 
 theorem frame_add (lo k F : Nat) : wa lo k + UInt64.ofNat (fsize F) = wa lo (k + fw F) := by
   rw [fsize_eq]; exact Sel.wa_add_words lo k _
 
-theorem entryIs_length (F : Nat) : (entryIs F).length = 1 + (stIs F 30).length := by
+theorem entryIs_length (F : Nat) : (entryIs false F).length = 1 + (stIs F 30).length := by
   simp [entryIs]; omega
 
-/-- The entry sequence `sub sp, sp, #fsize F; str x30, [sp, #8F]`, run with `sp` at word `k`,
-leaves `sp` at word `k - fw F` and `x30` in word `k - fw F + F`, and keeps every other word.
-Throughout the run `sp` is at one of the two words. -/
-theorem run_entry {t : State} {lo N k F : Nat} {code : List UInt8} (c : Nat) (hF : F < maxFrame)
+theorem entryIs_length_le (L : Bool) (F : Nat) : (entryIs L F).length ≤ entryLen F := by
+  cases L <;> simp [entryIs, entryLen]
+
+theorem run_entry_st {t : State} {lo N k F : Nat} {code : List UInt8} (c : Nat) (hF : F < maxFrame)
     (hk : fw F ≤ k) (hkN : k ≤ N) (hR : Region t.mem lo N) (hsp : t.regs.x 31 = wa lo k)
     (hlo : lo % 16 = 0) (hk2 : k % 2 = 0) (hh : t.world.halted = false) (ha : t.regs.pc % 4 = 0)
-    (hwx : t.mem.WxorX) (he : Asm.encodeAll isa (entryIs F) = some code)
+    (hwx : t.mem.WxorX) (he : Asm.encodeAll isa (entryIs false F) = some code)
     (hc : t.mem.CodeAt t.regs.pc code) :
-    ∃ t', (Sel.M (A := arch) linux).run ω (t, c) (entryIs F).length =
-        some (t', c + (entryIs F).length) ∧
+    ∃ t', (Sel.M (A := arch) linux).run ω (t, c) (entryIs false F).length =
+        some (t', c + (entryIs false F).length) ∧
       t'.regs.x 31 = wa lo (k - fw F) ∧
-      t'.regs.pc = t.regs.pc + UInt64.ofNat (4 * (entryIs F).length) ∧ t'.world = t.world ∧
+      t'.regs.pc = t.regs.pc + UInt64.ofNat (4 * (entryIs false F).length) ∧ t'.world = t.world ∧
       Memory.Frame t.mem t'.mem ∧ t'.mem.WxorX ∧ Sel.LowSame lo t.mem t'.mem ∧
       Region t'.mem lo N ∧ word t'.mem lo (k - fw F + F) = t.regs.x 30 ∧
       (∀ q, q < N → q ≠ k - fw F + F → word t'.mem lo q = word t.mem lo q) ∧
       Sel.RunAll (A := arch) linux ω
-        (fun x => x.regs.x 31 = wa lo k ∨ x.regs.x 31 = wa lo (k - fw F)) (t, c) (entryIs F).length ∧
+        (fun x => x.regs.x 31 = wa lo k ∨ x.regs.x 31 = wa lo (k - fw F)) (t, c) (entryIs false F).length ∧
       ∀ r : Reg, r ≠ 31 → r ≠ 15 → t'.regs.x r = t.regs.x r := by
   have hgt := fw_gt F
   have htop := hR.top
   obtain ⟨e1, es1, he1, hes1, rfl⟩ := Asm.encodeAll_cons_inv he
+  simp only [Bool.false_eq_true, ite_false] at hes1
   obtain ⟨hc1, hc2⟩ := Sel.codeAt_append _ _ _ _ hc
   obtain ⟨-, rfl⟩ := isa_encode he1
   have x1 := exec_frameI (ω := ω) ha true 31 31 hF (t := t)
@@ -990,6 +991,44 @@ theorem run_entry {t : State} {lo N k F : Nat} {code : List UInt8} (c : Nat) (hF
   · rw [entryIs_length]
     exact Sel.RunAll.add (Sel.RunAll.one (Or.inl hsp) st1 (Or.inr hsp1)) (Sem.run_one st1)
       (Sel.RunAll.mono (fun x h => Or.inr (h.trans hsp1)) hall2)
+
+/-- The entry sequence `sub sp, sp, #fsize F`, followed by `str x30, [sp, #8F]` unless `L`, run
+with `sp` at word `k`, leaves `sp` at word `k - fw F`, and without `L` also `x30` in word
+`k - fw F + F`. It keeps every other word and every register but `sp` and `x15`, and throughout
+the run `sp` is at one of the two words. -/
+theorem run_entry {t : State} {lo N k F : Nat} {code : List UInt8} (c : Nat) (L : Bool)
+    (hF : F < maxFrame)
+    (hk : fw F ≤ k) (hkN : k ≤ N) (hR : Region t.mem lo N) (hsp : t.regs.x 31 = wa lo k)
+    (hlo : lo % 16 = 0) (hk2 : k % 2 = 0) (hh : t.world.halted = false) (ha : t.regs.pc % 4 = 0)
+    (hwx : t.mem.WxorX) (he : Asm.encodeAll isa (entryIs L F) = some code)
+    (hc : t.mem.CodeAt t.regs.pc code) :
+    ∃ t', (Sel.M (A := arch) linux).run ω (t, c) (entryIs L F).length =
+        some (t', c + (entryIs L F).length) ∧
+      t'.regs.x 31 = wa lo (k - fw F) ∧
+      t'.regs.pc = t.regs.pc + UInt64.ofNat (4 * (entryIs L F).length) ∧ t'.world = t.world ∧
+      Memory.Frame t.mem t'.mem ∧ t'.mem.WxorX ∧ Sel.LowSame lo t.mem t'.mem ∧
+      Region t'.mem lo N ∧ (L = false → word t'.mem lo (k - fw F + F) = t.regs.x 30) ∧
+      (∀ q, q < N → q ≠ k - fw F + F → word t'.mem lo q = word t.mem lo q) ∧
+      Sel.RunAll (A := arch) linux ω
+        (fun x => x.regs.x 31 = wa lo k ∨ x.regs.x 31 = wa lo (k - fw F)) (t, c) (entryIs L F).length ∧
+      ∀ r : Reg, r ≠ 31 → r ≠ 15 → t'.regs.x r = t.regs.x r := by
+  cases L
+  · obtain ⟨t', h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12⟩ :=
+      run_entry_st (ω := ω) c hF hk hkN hR hsp hlo hk2 hh ha hwx he hc
+    exact ⟨t', h1, h2, h3, h4, h5, h6, h7, h8, fun _ => h9, h10, h11, h12⟩
+  have htop := hR.top
+  obtain ⟨e1, es1, he1, hes1, rfl⟩ := Asm.encodeAll_cons_inv he
+  obtain ⟨hc1, -⟩ := Sel.codeAt_append _ _ _ _ hc
+  have x1 := exec_frameI (ω := ω) ha true 31 31 hF (t := t)
+  simp only [ite_true, hsp] at x1
+  rw [frame_sub hk (by omega)] at x1
+  have st1 := step_one (c := c) hh he1 hc1 x1
+  have hsp1 : (t.goto (t.regs.set 31 (wa lo (k - fw F))) (t.regs.pc + 4)).regs.x 31 =
+      wa lo (k - fw F) := by simp
+  refine ⟨_, Sem.run_one st1, hsp1, by simp; rfl, rfl, Memory.Frame.refl _, hwx,
+    Sel.LowSame.refl _ _, hR, fun h => absurd h (by decide), fun _ _ _ => rfl,
+    Sel.RunAll.one (Or.inl hsp) st1 (Or.inr hsp1),
+    fun r h31 _ => by simp [show ¬ r = 31#5 from h31]⟩
 
 /-- The sequence `add sp, sp, #fsize F; ret x30`, run with `sp` at word `j`, takes two steps to
 the address in `x30` with `sp` at word `j + fw F`, and keeps the memory and every other

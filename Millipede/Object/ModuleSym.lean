@@ -270,8 +270,10 @@ theorem a64_selInstr_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv'
   | ret =>
     simp only [RegAlloc.A64Reg.selInstr, RegAlloc.A64Reg.selInstrArr, Lin.Instr.ren, hfar]
     split
-    · erw [a64_abiRet_ren, a64_abiRet_ren]; simp only [RegAlloc.A64Reg.abiRet, H.abiSaveList_eq]; rfl
-    · erw [a64_retBlock_ren, a64_retBlock_ren]; rfl
+    · erw [a64_abiRet_ren, a64_abiRet_ren]
+      simp only [RegAlloc.A64Reg.abiRet, H.abiSaveList_eq, leafRa_renN]; rfl
+    · erw [a64_retBlock_ren, a64_retBlock_ren]
+      simp only [Sel.CallOps.retBlock, RegAlloc.A64Reg.calls_leaf, leafRa_renN]; rfl
   | ext s nr y as =>
     simp only [RegAlloc.A64Reg.selInstr, RegAlloc.A64Reg.selInstrArr, Sel.jumpLabel, Lin.Instr.ren]
     split <;> (try split) <;> simp [Except.map, renB, Asm.WSI.ren, Asm.Ref.ren, hdat,

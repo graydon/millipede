@@ -20,8 +20,11 @@ The programs of `Examples.registry` and `status` are compiled for every target. 
 loads each image with its target's loader model and runs the target's machine model under an
 oracle that reads a fixed input. It requires the trace and the halting of an x64 Windows image to
 be those of the x64 Linux image of the same program, and likewise for arm64 macOS and arm64
-Linux, and it requires the platform's run to take at most the instructions that the
-platform's cost model adds to each extern call more. The Linux images are covered by `compile_sound` and
+Linux. It requires the platform's run to take at most the instructions that the platform's cost
+model adds to each extern call more than a Linux image whose functions are selected as the
+platform's are. On arm64 that image saves the return address in every function, as a macOS image
+does, because the macOS system-call routine is reached by `bl` and so does not keep `x30`. The
+Linux images are covered by `compile_sound` and
 `compile_sound_arm64`, so the comparison tests the platform's routine, start sequence and process
 model against the proved targets.
 
@@ -248,6 +251,29 @@ def live : Program := ⟨Ty.unit, liveInit.exp, Examples.keepUnit.exp⟩
 def imageOf (t : Target) (p : Program) : Except String (List UInt8) :=
   (compile p t).map (·.data.toList)
 
+/-- The arm64 Linux backend on a platform whose system calls do not keep `x30`, as on macOS. Every
+function then saves its return address in its frame, as every function of a macOS image does,
+while an arm64 Linux image keeps it in `x30` in a function that makes no call. -/
+def a64SavesRa : Backend :=
+  let o : Compile.Options := {}
+  let pl : RegAlloc.A64Reg.Plat := { keepsRa := false }
+  { target := arm64Linux
+    arch := A64.arch
+    prep := Compile.prep o (Compile.a64Cls o (Compile.a64C o)) (Compile.a64Cls o 0)
+      (fun Q => (RegAlloc.A64Reg.select (Compile.a64K o) (Compile.a64C o) Q o.selA64 pl).isOk)
+    select P := RegAlloc.A64Reg.selectFb (Compile.a64K o) (Compile.a64C o) P o.selA64 pl
+    budgetOk P := RegAlloc.A64Reg.budgetOk (Compile.a64K o) (Compile.a64C o) P o.selA64 pl
+    budgetMsg := "a64SavesRa: over budget"
+    asm := A64.asm
+    linkConfig P := Compile.linkConfigA64W
+      (RegAlloc.A64Reg.kcUsed (Compile.a64K o) (Compile.a64C o) P o.selA64 pl).1
+      (RegAlloc.A64Reg.kcUsed (Compile.a64K o) (Compile.a64C o) P o.selA64 pl).2 P }
+
+/-- The arm64 Linux image of `p` from `a64SavesRa`, with the Core passes of `compile`. -/
+def imageSavesRa (p : Program) : Except String (List UInt8) :=
+  (Compile.runCands Thunk.get a64SavesRa (Compile.front {} p arm64Linux).cands
+    (.error "compile: no program to compile")).map (·.1)
+
 /-- The trace of the image of `status` for `t` under `ω`, when the model runs it to `exit`. -/
 def statusTrace (t : Target) (ω : Oracle) : Option (List Event) :=
   match imageOf t status with
@@ -273,23 +299,27 @@ def progs : List (String × Program) :=
   Examples.registry.map (fun e => (e.name, e.prog)) ++ [("status", status), ("badfd", badFd), ("live", live)]
 
 /-- Compares the model runs of every program on `plat` with those on `lin`, and returns the number
-of disagreements. The traces and the halting must agree, and the platform's run may execute at
-most `extra` more instructions per event, which is what the platform's cost model adds to an
-extern call. -/
-def compareAll (lin plat : Target) (extra : Nat) : IO Nat := do
+of disagreements. The traces and the halting must agree. The platform's run may execute at most
+`extra` more instructions per event, which is what the platform's cost model adds to an extern
+call, than the run of the Linux image that `cmp` gives, which is a Linux image whose functions
+are selected as the platform's are. -/
+def compareAll (lin plat : Target) (extra : Nat)
+    (cmp : Program → Except String (List UInt8) := imageOf lin) : IO Nat := do
   let ω := inputOracle input
   let mut bad := 0
   for (name, p) in progs do
-    match imageOf lin p, imageOf plat p with
-    | .ok bl, .ok bp =>
+    match imageOf lin p, imageOf plat p, cmp p with
+    | .ok bl, .ok bp, .ok bc =>
       let rl := runImage lin ω bl
       let rp := runImage plat ω bp
-      let same := match rl, rp with
-        | .ok (el, .halted, kl), .ok (ep, .halted, kp) => el == ep && kp ≤ kl + extra * ep.length
-        | _, _ => false
-      IO.println s!"{if same then "same" else "DIFFERENT"} {plat.name} {name}: {describe rp} (Linux: {describe rl})"
+      let rc := runImage lin ω bc
+      let same := match rl, rp, rc with
+        | .ok (el, .halted, _), .ok (ep, .halted, kp), .ok (ec, .halted, kc) =>
+          el == ep && ec == ep && kp ≤ kc + extra * ep.length
+        | _, _, _ => false
+      IO.println s!"{if same then "same" else "DIFFERENT"} {plat.name} {name}: {describe rp} (Linux: {describe rl}; compared: {describe rc})"
       unless same do bad := bad + 1
-    | .error err, _ | _, .error err =>
+    | .error err, _, _ | _, .error err, _ | _, _, .error err =>
       IO.println s!"DIFFERENT {plat.name} {name}: refused: {err}"
       bad := bad + 1
   return bad
@@ -363,7 +393,7 @@ def main (args : List String) : IO UInt32 := do
   | ["model", "win"] =>
     return if (← compareAll x64Linux x64Windows X64.Win.sysInstrs) = 0 then 0 else 1
   | ["model", "mac"] =>
-    return if (← compareAll arm64Linux arm64MacOS A64.MacLib.sysInstrs) = 0 then 0 else 1
+    return if (← compareAll arm64Linux arm64MacOS A64.MacLib.sysInstrs imageSavesRa) = 0 then 0 else 1
   | ["selftest", "win"] => return if (← selftest x64Windows) = 0 then 0 else 1
   | ["selftest", "mac"] => return if (← selftest arm64MacOS) = 0 then 0 else 1
   | _ => IO.eprintln "usage: emit DIR | model win|mac | selftest win|mac"; return 2

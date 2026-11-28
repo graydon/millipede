@@ -328,12 +328,23 @@ def resB (far : Bool) : Reg := if far then 15 else 31
 /-- The word of the base `resB far` above `sp`. -/
 def resBs (c : Nat) (far : Bool) (d : Nat) : Nat := if far then 512 * ((d - c) / 512) else 0
 
+/-- Whether function `fn` keeps its return address in `x30` on platform `pl`: it makes no call,
+and the platform's system calls leave `x30` alone. -/
+def leafRa (pl : Plat) (fn : Lin.Fn) : Bool := pl.keepsRa && !Sel.hasCall fn
+
+/-- The return of a frame of `W` words, `ldr x30, [sp, #8W]; add sp, sp, #fsize W; ret x30`,
+without the load when the function keeps its return address in `x30`, which `L` says. -/
+def tailIs (L : Bool) (W : Nat) : List Instr :=
+  (if L then [] else ldIs 30 (.slot W)) ++ [frameI false 31 31 W, .ret 30]
+
 /-- arm64's call operations with `k` preserved and `c` caller-saved register locations, in a
 program whose frames are far, beyond 4,096 slots, when `far` holds. A callee's frame of `W` words
 is addressed through `x17 := sp - fsize W`, set before the call, and a word beyond the scaled
 12-bit offset through `x15`. `bl` leaves the return address in `x30`, and the callee's entry
 `sub sp, sp, #fsize W; str x30, [sp, #8W]` saves it in word `W` of its frame. A return reloads `x30`
-from that word, frees the frame and returns through `x30`. Returned words travel in `x0 … x13`,
+from that word, frees the frame and returns through `x30`. A function that makes no call keeps its
+return address in `x30` when the platform allows it, so its entry and return leave out the store
+and the load. Returned words travel in `x0 … x13`,
 and the moves of the arguments and of the returned words use `x9` and `x16` as temporaries. With
 far frames the caller stores the returned words through `x15 := sp + 4096 ⌊(d - c) / 512⌋`, set
 once before the stores into the locations from `d` on. Only those stores depend on `far`. -/
@@ -344,8 +355,9 @@ def calls (k c : Nat) (mb far : Bool) (pl : Plat := {}) : Sel.CallOps arch (selO
   ldF x r := ldIs r (.slot x)
   srcA := srcZ k c
   xfer g := .fix .branch26 (.b true 0) (.sym (fnSym g))
-  entry W := ops (entryIs W)
-  tail W := ldIs 30 (.slot W) ++ [frameI false 31 31 W, .ret 30]
+  leaf := leafRa pl
+  entry L W := ops (entryIs L W)
+  tail := tailIs
   resR i := BitVec.ofNat 5 i
   maxRet := 14
   tmpA := (9 : Reg)
@@ -359,6 +371,9 @@ def calls (k c : Nat) (mb far : Bool) (pl : Plat := {}) : Sel.CallOps arch (selO
   RBase lo jc d r := r.x 31 % 16 = 0 ∧
     (far = true → (d - c) / 512 < 4096 → r.x 15 = Sel.wa lo (jc + 512 * ((d - c) / 512)))
 
+@[simp] theorem calls_leaf (k c : Nat) (mb far : Bool) (pl : Plat) :
+    (calls k c mb far pl).leaf = leafRa pl := rfl
+
 /-- The stores of the registers of the preserved locations `ss` into their frame words, each
 location `x` into word `x` of the running frame. -/
 def saveIs (ss : List Nat) : List Instr := ss.flatMap fun x => stIs x (preg x)
@@ -367,13 +382,12 @@ def saveIs (ss : List Nat) : List Instr := ss.flatMap fun x => stIs x (preg x)
 def restoreIs (ss : List Nat) : List Instr := ss.flatMap fun x => ldIs (preg x) (.slot x)
 
 /-- The entry of a function under the standard convention whose frame has `W` words: the entry
-`sub sp, sp, #fsize W; str x30, [sp, #8W]`, then the stores of the preserved locations `ss`. -/
-def abiEntry (W : Nat) (ss : List Nat) : List SI := ops (entryIs W ++ saveIs ss)
+`entryIs L W`, then the stores of the preserved locations `ss`. -/
+def abiEntry (L : Bool) (W : Nat) (ss : List Nat) : List SI := ops (entryIs L W ++ saveIs ss)
 
 /-- The return tail under the standard convention: the loads of the preserved locations `ss`,
-then the reload of `x30`, the release of the frame and `ret`. -/
-def abiTail (W : Nat) (ss : List Nat) : List Instr :=
-  restoreIs ss ++ (ldIs 30 (.slot W) ++ [frameI false 31 31 W, .ret 30])
+then the return `tailIs L W`. -/
+def abiTail (L : Bool) (W : Nat) (ss : List Nat) : List Instr := restoreIs ss ++ tailIs L W
 
 /-- arm64's call operations under the standard convention, with `k` preserved and `c`
 caller-saved register locations, in a program whose frames are far when `far` holds. Argument word
@@ -389,12 +403,12 @@ def abiOps (k c : Nat) (mb far : Bool) (pl : Plat := {}) : Sel.AbiOps arch (selO
   maxRet := 14
   sretR := creg 0
   sretShift := true
-  record _ _ := false
+  record P g := !leafRa pl (Sel.calleeFn P g)
   tmpA := (9 : Reg)
   tmpR := (16 : Reg)
   xfer g := .fix .branch26 (.b true 0) (.sym (fnSym g))
-  entry _ W ss := abiEntry W ss
-  tail _ W ss := abiTail W ss
+  entry r W ss := abiEntry (!r) W ss
+  tail r W ss := abiTail (!r) W ss
   ldF x r := ldIs r (.slot x)
   addrF x r := slotAddr r x
   resPre := (calls k c mb far pl).resPre
@@ -413,7 +427,7 @@ def abiRet (k c : Nat) (mb far : Bool) (P : Lin.Prog) (fn : Lin.Fn) (pl : Plat :
     Except String (List SI × List (String × List UInt8)) :=
   match (abiOps k c mb far pl).retLd k c fn.ret with
   | none => .error "select: no sequence for the parallel move of the returned words"
-  | some rl => .ok (ops (List.append rl (abiTail (Sel.frameW k c fn.frame) (Sel.abiSaveList k P fn))), [])
+  | some rl => .ok (ops (List.append rl (abiTail (leafRa pl fn) (Sel.frameW k c fn.frame) (Sel.abiSaveList k P fn))), [])
 
 /-- The block of one Lin instruction, with the data it adds to the image. -/
 def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (P : Lin.Prog) (i pc : Nat) (fn : Lin.Fn)
@@ -473,7 +487,7 @@ which are no location's registers. -/
 def selector (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (pl : Plat := {}) (ms : String := "")
     (P : Lin.Prog := default) : Sel.Selector arch where
   instr P i pc fn ins := selInstr k c mb lvo P i pc fn ins pl
-  entry fn := abiEntry (Sel.frameW k c fn.frame) (if mb.abi then Sel.abiSaveList k P fn else [])
+  entry fn := abiEntry (leafRa pl fn) (Sel.frameW k c fn.frame) (if mb.abi then Sel.abiSaveList k P fn else [])
   fnOk fn := A64.fnOk fn && k ≤ 10 && c ≤ 14 && (c == 0 || fn.ret.length ≤ 4)
   extraFns := pl.extraFns ms
   extraBss := pl.extraBss
@@ -549,7 +563,7 @@ def instrs (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (P : Lin.Prog) (
 /-- The counts at the live sets `lvo`, which the caller computes once as `Live.of P`. -/
 def counts (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (pl : Plat := {}) : Sel.Counts :=
   ⟨fun P i pc fn ins => instrs k c mb lvo P i pc fn ins pl,
-    fun P => entryLen (Sel.frameW k c (Sel.calleeFrame P P.main)) +
+    fun P => (entryIs (leafRa pl (Sel.calleeFn P P.main)) (Sel.frameW k c (Sel.calleeFrame P P.main))).length +
       (if mb.abi then (((P.funs[P.main]?).map (Sel.abiSaveList k P)).getD []).length else 0)⟩
 
 /-! ## Selection and counts in compiled code

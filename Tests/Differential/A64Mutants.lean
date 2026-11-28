@@ -20,7 +20,9 @@ mutants are these:
 * `a64-movk-shift` puts a constant's `movk` one halfword too low;
 * `a64-byte-sext` sign-extends a byte load instead of zero-extending it;
 * `a64-misaligned` makes frames of `8 (F + 1) - 8` bytes without rounding them to 16, so `sp` is
-  misaligned or the saved `x30` lands on the caller's slot 0.
+  misaligned or the saved `x30` lands on the caller's slot 0. qemu does not check the alignment of
+  `sp`, so the mutant's functions are ones that make a call, whose saved `x30` overwrites a word
+  that their caller reads.
 -/
 
 namespace Millipede.Tests.Differential
@@ -50,7 +52,7 @@ def a64Mutants : List A64Mutant := [
   ⟨"a64-byte-sext", ["bTok", "bOps", "ovByte"], fun
     | .ldr .b d a => [.ldr .b d a, .bfm true true d d 0 7]
     | i => [i]⟩,
-  ⟨"a64-misaligned", ["addClamp", "arith", "mop"], fun
+  ⟨"a64-misaligned", ["sPassMut", "iViewCellArg"], fun
     | .addImm true sub false d 31 imm false =>
       if d = 31 || d = 17 then [.addImm true sub false d 31 (imm - 8) false]
       else [.addImm true sub false d 31 imm false]

@@ -336,7 +336,8 @@ theorem Run.a64_block (R : Run (a64Tgt o) o srcs outs pss) (Q0 : Lin.Prog)
   · refine a64_selInstr_ren _ _ _ H (R.a64_far Q0) n hx pc (fun g a d hc => ?_) ?_ (by simp)
     · exact R.fwd_callee hs ho hp (by have := wfFn_call hw hc; omega)
     · exact fwd_data out hs hj pc
-  · simp [RegAlloc.A64Reg.selector, selOf, a64Tgt, Lin.Fn.renN]
+  · simp only [RegAlloc.A64Reg.selector, selOf, a64Tgt, leafRa_renN]
+    simp [Lin.Fn.renN]
     exact a64_entry_ren _ _ _
   · rw [← atM_own srcs m s j, ← M.base]
     exact R.fwd_callee hs ho hp (by omega)

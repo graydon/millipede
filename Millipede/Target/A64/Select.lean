@@ -143,8 +143,9 @@ def size : Flat.Width → Size
 /-- Whether a frame of `P` has slots beyond the 4,096 that `[sp, #8x]` reaches. -/
 def farProg (P : Lin.Prog) : Bool := P.funs.any fun f => 4096 < f.frame
 
-/-- The entry sequence of a frame of `F` slots: `sub sp, sp, #fsize F; str x30, [sp, #8F]`. -/
-def entryIs (F : Nat) : List Instr := frameI true 31 31 F :: stIs F 30
+/-- The entry sequence of a frame of `F` slots: `sub sp, sp, #fsize F`, then
+`str x30, [sp, #8F]` unless the function keeps its return address in `x30`, which `L` says. -/
+def entryIs (L : Bool) (F : Nat) : List Instr := frameI true 31 31 F :: if L then [] else stIs F 30
 
 /-- Whether a function's frame is below `maxFrame` slots and its returned words fit the
 registers. -/
@@ -153,7 +154,7 @@ def fnOk (fn : Lin.Fn) : Bool := fn.frame < maxFrame && fn.ret.length ≤ 14
 /-! ## Instruction counts -/
 
 /-- The number of instructions of the entry sequence of a frame of `F` slots. -/
-def entryLen (F : Nat) : Nat := (entryIs F).length
+def entryLen (F : Nat) : Nat := (entryIs false F).length
 
 /-- The arm64 cost model, which charges machine instructions per Core construct, derived as
 `X64.κ` is (doc/phases/kappa-install.md): each weight is the most instructions the selected code

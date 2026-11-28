@@ -375,8 +375,8 @@ def calls (k c : Nat) (mb : Bool) : Sel.CallOps arch (selOps k c mb) where
   ldF x r := [ldw r Reg.sp x]
   srcA := srcZ k c
   xfer g := .fix .rvJ20 (.jal Reg.ra 0) (.sym (fnSym g))
-  entry W := ops (entryIs W)
-  tail W := [ldw Reg.ra Reg.sp W, frameI false Reg.sp Reg.sp W, .jalr 0 Reg.ra 0]
+  entry _ W := ops (entryIs W)
+  tail _ W := [ldw Reg.ra Reg.sp W, frameI false Reg.sp Reg.sp W, .jalr 0 Reg.ra 0]
   resR i := BitVec.ofNat 5 (10 + i)
   maxRet := 8
   tmpA := t4

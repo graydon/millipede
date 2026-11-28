@@ -77,6 +77,16 @@ theorem CallAgree.keep (H : CallAgree V P' lv lv' i i' π fn) {g : Nat} {a : Lis
   rw [RegAlloc.Live.callKeep, H.frame, H.ret_g h, hf, RegAlloc.natAt_retLens_eq]
   funext x; simp [RegAlloc.Live.keepCall, H.liveIn]
 
+/-- Renaming the callees keeps whether a function makes a call. -/
+@[simp] theorem hasCall_renN (π : Nat → Nat) (n : String) (fn : Lin.Fn) :
+    Sel.hasCall (fn.renN π n) = Sel.hasCall fn := by
+  simp only [Sel.hasCall, Lin.Fn.renN, List.any_map]
+  congr 1; funext x; cases x <;> rfl
+
+@[simp] theorem leafRa_renN (pl : RegAlloc.A64Reg.Plat) (π : Nat → Nat) (n : String) (fn : Lin.Fn) :
+    RegAlloc.A64Reg.leafRa pl (fn.renN π n) = RegAlloc.A64Reg.leafRa pl fn := by
+  simp [RegAlloc.A64Reg.leafRa]
+
 /-- Renaming keeps a function frameless or not, because it changes only call targets and a
 function with a call is never frameless. -/
 theorem abiW_renN (k c : Nat) (π : Nat → Nat) (n : String) (fn : Lin.Fn) :
@@ -162,7 +172,8 @@ theorem a64_instrs_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv' i
     · simp [Sel.CallOps.callIs]
   | ret =>
     simp only [Lin.Instr.ren, RegAlloc.A64Reg.instrs, RegAlloc.A64Reg.instrsArr, hfar,
-      RegAlloc.A64Reg.abiRet, H.abiSaveList_eq]
+      RegAlloc.A64Reg.abiRet, H.abiSaveList_eq, leafRa_renN, Sel.CallOps.retBlock,
+      RegAlloc.A64Reg.calls_leaf]
     rfl
   | jmp l => simp [RegAlloc.A64Reg.instrs, RegAlloc.A64Reg.instrsArr, Sel.jumpLabel,
       Sel.jumpSilentAt_eq H.self, Lin.Instr.ren, Lin.Fn.renN, jumpSilent_ren]
