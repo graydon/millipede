@@ -107,13 +107,12 @@ end
 
 /-- A substituted term takes exactly the steps of the original, in every mode, when the
 environments are related by the substitution. -/
-theorem _root_.Millipede.Exp.subst_steps (ω : Oracle) (κ : CostModel) {Γ : List Ty} {t : Ty}
-    (e : Exp [] Γ t) :
-    ∀ {Δ : List Ty} (σ : Sub Γ Δ) (e' : Exp [] Δ t), σ.Inj → e.subst σ = some e' →
+theorem _root_.Millipede.Exp.subst_steps {Φ : List FSig} {S : FEnv Φ} {C : CostEnv Φ} (ω : Oracle)
+    (κ : CostModel) {Γ : List Ty} {t : Ty} (e : Exp Φ Γ t) :
+    ∀ {Δ : List Ty} (σ : Sub Γ Δ) (e' : Exp Φ Δ t), σ.Inj → e.subst σ = some e' →
       ∀ (hb : Hb) (env : Env Γ) (env' : Env Δ), σ.Rel env env' → ∀ w,
-        (e'.exec ω .nil κ .nil hb env' w).steps = (e.exec ω .nil κ .nil hb env w).steps := by
+        (e'.exec ω S κ C hb env' w).steps = (e.exec ω S κ C hb env w).steps := by
   induction e
-  fmem_nil
   all_goals intro Δ σ e' hσ h hb env env' hr w
   all_goals simp only [Exp.subst, Option.bind_eq_bind, Option.bind_eq_some_iff,
     Option.some.injEq] at h
@@ -129,6 +128,11 @@ theorem _root_.Millipede.Exp.subst_steps (ω : Oracle) (κ : CostModel) {Γ : Li
     split <;> simp only [ih₁ _ _ hσ ha _ _ _ hr, ih₂ _ _ hσ hb' _ _ _ hr]
   case prim => obtain ⟨a, ha, rfl⟩ := h; rfl
   case callB => obtain ⟨a, ha, rfl⟩ := h; simp only [Exp.exec, Args.subst_denote ha hr]
+  case call => obtain ⟨a, ha, rfl⟩ := h; rfl
+  case callRef ih =>
+    obtain ⟨a, ha, b, hb', rfl⟩ := h
+    simp only [Exp.exec, RArgs.subst_cost κ ha, RArgs.subst_denote ha hr]
+    rw [ih _ _ (hσ.lift _) hb' _ _ _ (Sub.Rel.lift (RArgs.subst_writeBack hσ ha hr _) _)]
   case ok => obtain ⟨a, ha, rfl⟩ := h; rfl
   case err => obtain ⟨a, ha, rfl⟩ := h; rfl
   case match_ ih₁ ih₂ =>
@@ -179,14 +183,14 @@ theorem _root_.Millipede.Exp.subst_steps (ω : Oracle) (κ : CostModel) {Γ : Li
     have hr2 : ∀ (i : UInt64) (st : s₀.carrier × (Ty.tup ts₀).carrier), ((σ.lift s₀).lift Ty.u64).Rel (.cons i (.cons st.1 (cs₀.set env st.2)))
         (.cons i (.cons st.1 (cs.set env' st.2))) := fun i st =>
       Sub.Rel.lift (Sub.Rel.lift (Carry.subst_set hσ hcs hr st.2) _) _
-    have hcf : (fun i (st : _ × _) w => c.exec ω .nil κ .nil .copy (.cons i (.cons st.1 (cs.set env' st.2))) w) =
-        (fun i st w => c₀.exec ω .nil κ .nil .copy (.cons i (.cons st.1 (cs₀.set env st.2))) w) := by
+    have hcf : (fun i (st : _ × _) w => c.exec ω S κ C .copy (.cons i (.cons st.1 (cs.set env' st.2))) w) =
+        (fun i st w => c₀.exec ω S κ C .copy (.cons i (.cons st.1 (cs₀.set env st.2))) w) := by
       funext i st w
       refine Out.ext' ?_ ?_ (ihc _ _ (Sub.Inj.lift (Sub.Inj.lift hσ _) _) hc _ _ _ (hr2 i st) _)
       · rw [Exp.exec_val, Exp.exec_val, Exp.subst_denote ω _ _ _ (Sub.Inj.lift (Sub.Inj.lift hσ _) _) hc _ _ (hr2 i st)]
       · rw [Exp.exec_world, Exp.exec_world, Exp.subst_denote ω _ _ _ (Sub.Inj.lift (Sub.Inj.lift hσ _) _) hc _ _ (hr2 i st)]
-    have hbf : ∀ hb₀, (fun i (st : _ × _) w => b.exec ω .nil κ .nil hb₀ (.cons i (.cons st.1 (cs.set env' st.2))) w) =
-        (fun i st w => b₀.exec ω .nil κ .nil hb₀ (.cons i (.cons st.1 (cs₀.set env st.2))) w) := by
+    have hbf : ∀ hb₀, (fun i (st : _ × _) w => b.exec ω S κ C hb₀ (.cons i (.cons st.1 (cs.set env' st.2))) w) =
+        (fun i st w => b₀.exec ω S κ C hb₀ (.cons i (.cons st.1 (cs₀.set env st.2))) w) := by
       intro hb₀
       funext i st w
       refine Out.ext' ?_ ?_ (ihb _ _ (Sub.Inj.lift (Sub.Inj.lift hσ _) _) hb' _ _ _ (hr2 i st) _)
@@ -223,52 +227,63 @@ theorem loopExec_steps_mono {σ : Type} (κ : CostModel) (c c' : UInt64 → σ �
       simp only [hc2, hb1, hb2]
       exact ⟨h1, h2, by omega⟩
 
+/-- A rule that keeps the denotation and never takes more steps than its input, applied everywhere
+bottom-up, gives a term that never takes more steps than the original, under one function and
+cost environment. -/
+theorem bu_stepsLe_of {Φ : List FSig} {S : FEnv Φ} {C : CostEnv Φ} (ω : Oracle) (κ : CostModel)
+    (f : ∀ {Γ : List Ty} {t : Ty}, Exp Φ Γ t → Exp Φ Γ t)
+    (hf : ∀ {Γ : List Ty} {t : Ty} (e : Exp Φ Γ t) (env : Env Γ) (w : World),
+      (f e).denote ω S env w = e.denote ω S env w)
+    (hR : ∀ {Γ : List Ty} {t : Ty} (e : Exp Φ Γ t) (hb : Hb) (env : Env Γ) (w : World),
+      ((f e).exec ω S κ C hb env w).steps ≤ (e.exec ω S κ C hb env w).steps)
+    {Γ : List Ty} {t : Ty} (e : Exp Φ Γ t) : ∀ (hb : Hb) (env : Env Γ) (w : World),
+      ((e.bu f).exec ω S κ C hb env w).steps ≤ (e.exec ω S κ C hb env w).steps := by
+  induction e
+  all_goals intro hb env w
+  all_goals rw [Exp.bu]
+  all_goals refine Nat.le_trans (hR _ hb env w) ?_
+  case loop Γ₀ ts₀ s₀ u₀ n cs init c b k ihc ihb ihk =>
+    have hl := loopExec_steps_mono { κ with iter := κ.iter + s₀.words * κ.word }
+      (fun i st w => c.exec ω S κ C .copy (.cons i (.cons st.1 (cs.set env st.2))) w)
+      (fun i st w => (c.bu f).exec ω S κ C .copy (.cons i (.cons st.1 (cs.set env st.2))) w)
+      (fun i st w => b.exec ω S κ C (Hb.of !ts₀.isEmpty) (.cons i (.cons st.1 (cs.set env st.2))) w)
+      (fun i st w => (b.bu f).exec ω S κ C (Hb.of !ts₀.isEmpty) (.cons i (.cons st.1 (cs.set env st.2))) w)
+      (fun i a w => ⟨by simp only [Exp.exec_val, bu_denote_of ω f hf],
+        by simp only [Exp.exec_world, bu_denote_of ω f hf], ihc _ _ _⟩)
+      (fun i a w => ⟨by simp only [Exp.exec_val, bu_denote_of ω f hf],
+        by simp only [Exp.exec_world, bu_denote_of ω f hf], ihb _ _ _⟩) n 0 (init.denote env, cs.get env) w
+    obtain ⟨h1, h2, h3⟩ := hl
+    simp only [Exp.exec, h1, h2]
+    exact Nat.add_le_add (Nat.add_le_add_left h3 _) (ihk _ _ _)
+  all_goals simp only [Exp.exec, Exp.exec_val, Exp.exec_world, bu_denote_of ω f hf]
+  all_goals (try split) <;> grind
+
 /-- A rule whose result never takes more steps than its input, applied everywhere bottom-up,
 gives a term that never takes more steps than the original. -/
 theorem bu_stepsLe (R : Pass) (κ : CostModel)
     (hR : ∀ {Γ : List Ty} {t : Ty} (e : Exp [] Γ t), (R.run e).StepsLe κ e) {Γ : List Ty} {t : Ty}
-    (e : Exp [] Γ t) : (e.bu R.run).StepsLe κ e := by
-  induction e
-  fmem_nil
-  all_goals rw [Exp.bu]
-  all_goals refine Exp.StepsLe.trans (hR _) ?_
-  all_goals intro ω hb env w
-  case loop Γ₀ ts₀ s₀ u₀ n cs init c b k ihc ihb ihk =>
-    have hl := loopExec_steps_mono { κ with iter := κ.iter + s₀.words * κ.word }
-      (fun i st w => c.exec ω .nil κ .nil .copy (.cons i (.cons st.1 (cs.set env st.2))) w)
-      (fun i st w => (c.bu R.run).exec ω .nil κ .nil .copy (.cons i (.cons st.1 (cs.set env st.2))) w)
-      (fun i st w => b.exec ω .nil κ .nil (Hb.of !ts₀.isEmpty) (.cons i (.cons st.1 (cs.set env st.2))) w)
-      (fun i st w => (b.bu R.run).exec ω .nil κ .nil (Hb.of !ts₀.isEmpty) (.cons i (.cons st.1 (cs.set env st.2))) w)
-      (fun i a w => ⟨by simp only [Exp.exec_val, bu_denote], by simp only [Exp.exec_world, bu_denote],
-        ihc _ _ _ _⟩)
-      (fun i a w => ⟨by simp only [Exp.exec_val, bu_denote], by simp only [Exp.exec_world, bu_denote],
-        ihb _ _ _ _⟩) n 0 (init.denote env, cs.get env) w
-    obtain ⟨h1, h2, h3⟩ := hl
-    simp only [Exp.exec, h1, h2]
-    exact Nat.add_le_add (Nat.add_le_add_left h3 _) (ihk _ _ _ _)
-  all_goals simp only [Exp.StepsLe] at *
-  all_goals simp only [Exp.exec, Exp.exec_val, Exp.exec_world, bu_denote]
-  all_goals (try split) <;> grind
+    (e : Exp [] Γ t) : (e.bu R.run).StepsLe κ e :=
+  fun ω => bu_stepsLe_of ω κ R.run (R.denote ω) (fun e => hR e ω) e
 
 /-! ## Modes -/
 
 /-- The steps of a run in mode `whole x` do not depend on `x`. -/
-theorem _root_.Millipede.Exp.exec_steps_whole (ω : Oracle) (κ : CostModel) {Γ : List Ty} {t : Ty}
-    (e : Exp [] Γ t) : ∀ (x y : Nat) (env : Env Γ) (w : World),
-      (e.exec ω .nil κ .nil (.whole x) env w).steps = (e.exec ω .nil κ .nil (.whole y) env w).steps := by
+theorem _root_.Millipede.Exp.exec_steps_whole {Φ : List FSig} {S : FEnv Φ} {C : CostEnv Φ}
+    (ω : Oracle) (κ : CostModel) {Γ : List Ty} {t : Ty}
+    (e : Exp Φ Γ t) : ∀ (x y : Nat) (env : Env Γ) (w : World),
+      (e.exec ω S κ C (.whole x) env w).steps = (e.exec ω S κ C (.whole y) env w).steps := by
   induction e
-  fmem_nil
   all_goals intro x y env w
   all_goals simp only [Exp.exec, Hb.up, Hb.atomW, Hb.mkW]
   all_goals (try split) <;> grind
 
 /-- A run in mode `whole x`, or in mode `split` when the term's tail constructors allow it, takes
 at most the steps of a run that copies its value. -/
-theorem _root_.Millipede.Exp.exec_steps_le_copy (ω : Oracle) (κ : CostModel) {Γ : List Ty} {t : Ty}
-    (e : Exp [] Γ t) : ∀ (hb : Hb), (hb = .split → e.mkOk = true) → ∀ (env : Env Γ) (w : World),
-      (e.exec ω .nil κ .nil hb env w).steps ≤ (e.exec ω .nil κ .nil .copy env w).steps := by
+theorem _root_.Millipede.Exp.exec_steps_le_copy {Φ : List FSig} {S : FEnv Φ} {C : CostEnv Φ}
+    (ω : Oracle) (κ : CostModel) {Γ : List Ty} {t : Ty}
+    (e : Exp Φ Γ t) : ∀ (hb : Hb), (hb = .split → e.mkOk = true) → ∀ (env : Env Γ) (w : World),
+      (e.exec ω S κ C hb env w).steps ≤ (e.exec ω S κ C .copy env w).steps := by
   induction e
-  fmem_nil
   all_goals intro hb hok env w
   case mk ps t c args =>
     simp only [Exp.exec]
@@ -290,9 +305,10 @@ theorem _root_.Millipede.Exp.exec_steps_le_copy (ω : Oracle) (κ : CostModel) {
   all_goals (try split) <;> (try cases hb) <;> simp_all <;> grind
 
 /-- The steps of a run do not depend on the mode's variable under one more binder. -/
-theorem _root_.Millipede.Exp.exec_steps_up (ω : Oracle) (κ : CostModel) {Γ : List Ty} {t : Ty}
-    (e : Exp [] Γ t) (hb : Hb) (env : Env Γ) (w : World) :
-    (e.exec ω .nil κ .nil hb.up env w).steps = (e.exec ω .nil κ .nil hb env w).steps := by
+theorem _root_.Millipede.Exp.exec_steps_up {Φ : List FSig} {S : FEnv Φ} {C : CostEnv Φ}
+    (ω : Oracle) (κ : CostModel) {Γ : List Ty} {t : Ty}
+    (e : Exp Φ Γ t) (hb : Hb) (env : Env Γ) (w : World) :
+    (e.exec ω S κ C hb.up env w).steps = (e.exec ω S κ C hb env w).steps := by
   cases hb <;> simp only [Hb.up]
   exact e.exec_steps_whole ω κ _ _ env w
 
@@ -436,7 +452,7 @@ theorem inlineRule_stepsLe (κ : CostModel) {Γ : List Ty} {t : Ty} (e : Exp [] 
     · rename_i hc
       refine Nat.le_trans (foldPass_stepsOk κ b ω hb env w) ?_
       rw [Exp.subst_steps ω κ body _ _ (Sub.args_inj args) h hb _ _ (Sub.args_rel args env) w]
-      have := body.exec_steps_le_copy ω κ hb (fun _ => by simp only [Bool.and_eq_true] at hc; exact hc.2) (args.denote env) w
+      have := body.exec_steps_le_copy (S := .nil) (C := .nil) ω κ hb (fun _ => by simp only [Bool.and_eq_true] at hc; exact hc.2) (args.denote env) w
       simp only [Exp.exec]
       omega
     · exact Nat.le_refl _

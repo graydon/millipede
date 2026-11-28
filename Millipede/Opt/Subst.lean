@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Analysis.Domain
+public import Millipede.Core.LibMap
 
 @[expose] public section
 
@@ -11,7 +12,8 @@ A substitution `σ : Sub Γ Δ` maps each variable of `Γ` to an atom of `Δ` wh
 read, and to a variable of `Δ` where a variable is required, as at the root of a place or for a
 loop-carried variable. Either map may give `none`, which means that the variable must not occur
 in that position. `e.subst σ` replaces every variable of `e` and returns `none` on such an
-occurrence. Callee bodies are closed, so they are left as they are.
+occurrence. Callee bodies are closed, so they are left as they are, and a call by name keeps its
+callee.
 
 Every rewrite of the Core passes that changes contexts uses this one operation. Dropping an unused
 binder and propagating a constant into a binder's scope use `Sub.under`, and inlining a call
@@ -187,14 +189,15 @@ end
 
 /-- Substitution in a term. It returns `none` when a variable that must not occur does, or when a
 literal appears where a variable is required. -/
-def _root_.Millipede.Exp.subst : {Γ Δ : List Ty} → {t : Ty} → Sub Γ Δ → Exp [] Γ t → Option (Exp [] Δ t)
+def _root_.Millipede.Exp.subst {Φ : List FSig} : {Γ Δ : List Ty} → {t : Ty} → Sub Γ Δ → Exp Φ Γ t →
+    Option (Exp Φ Δ t)
   | _, _, _, σ, .atom a => do some (.atom (← a.subst σ))
   | _, _, _, σ, .let_ (s := s) e₁ e₂ => do some (.let_ (← e₁.subst σ) (← e₂.subst (σ.lift s)))
   | _, _, _, σ, .ite c e₁ e₂ => do some (.ite (← c.subst σ) (← e₁.subst σ) (← e₂.subst σ))
   | _, _, _, σ, .prim p args => do some (.prim p (← args.subst σ))
   | _, _, _, σ, .callB name body args => do some (.callB name body (← args.subst σ))
-  | _, _, _, _, .call m _ => nomatch m
-  | _, _, _, _, .callRef m _ _ => nomatch m
+  | _, _, _, σ, .call m args => do some (.call m (← args.subst σ))
+  | _, _, _, σ, .callRef (r := r) m args k => do some (.callRef m (← args.subst σ) (← k.subst (σ.lift r)))
   | _, _, _, σ, .ok a => do some (.ok (← a.subst σ))
   | _, _, _, σ, .err a => do some (.err (← a.subst σ))
   | _, _, _, σ, .match_ (ε := ε) (α := α) s eE eO =>
@@ -349,10 +352,11 @@ end Millipede.Opt
 namespace Millipede.Opt
 
 /-- Substitution preserves the denotation. -/
-theorem _root_.Millipede.Exp.subst_denote (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
-    ∀ {Δ : List Ty} (σ : Sub Γ Δ) (e' : Exp [] Δ t), σ.Inj → e.subst σ = some e' →
+theorem _root_.Millipede.Exp.subst_denote {Φ : List FSig} {S : FEnv Φ} (ω : Oracle) {Γ : List Ty}
+    {t : Ty} (e : Exp Φ Γ t) :
+    ∀ {Δ : List Ty} (σ : Sub Γ Δ) (e' : Exp Φ Δ t), σ.Inj → e.subst σ = some e' →
       ∀ (env : Env Γ) (env' : Env Δ), σ.Rel env env' → ∀ w,
-        e'.denote ω .nil env' w = e.denote ω .nil env w := by
+        e'.denote ω S env' w = e.denote ω S env w := by
   induction e <;> intro Δ σ e' hσ h env env' hr w <;>
     simp only [Exp.subst, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
   case atom => obtain ⟨a, ha, rfl⟩ := h; simp only [Exp.denote, Atom.subst_denote ha hr]
@@ -364,8 +368,11 @@ theorem _root_.Millipede.Exp.subst_denote (ω : Oracle) {Γ : List Ty} {t : Ty} 
     obtain ⟨c, hc, a, ha, b, hb, rfl⟩ := h
     simp only [Exp.denote, Atom.subst_denote hc hr, ih₁ _ _ hσ ha _ _ hr, ih₂ _ _ hσ hb _ _ hr]
   case prim => obtain ⟨a, ha, rfl⟩ := h; simp only [Exp.denote, Args.subst_denote ha hr]
-  case call => exact nomatch ‹FMem _ []›
-  case callRef => exact nomatch ‹FMem _ []›
+  case call => obtain ⟨a, ha, rfl⟩ := h; simp only [Exp.denote, Args.subst_denote ha hr]
+  case callRef ih =>
+    obtain ⟨a, ha, b, hb, rfl⟩ := h
+    simp only [Exp.denote, RArgs.subst_denote ha hr]
+    exact ih _ _ (hσ.lift _) hb _ _ (Sub.Rel.lift (RArgs.subst_writeBack hσ ha hr _) _) _
   case callB => obtain ⟨a, ha, rfl⟩ := h; simp only [Exp.denote, Args.subst_denote ha hr]
   case ok => obtain ⟨a, ha, rfl⟩ := h; simp only [Exp.denote, Atom.subst_denote ha hr]
   case err => obtain ⟨a, ha, rfl⟩ := h; simp only [Exp.denote, Atom.subst_denote ha hr]
@@ -415,12 +422,12 @@ theorem _root_.Millipede.Exp.subst_denote (ω : Oracle) {Γ : List Ty} {t : Ty} 
   case guard => obtain ⟨a, ha, rfl⟩ := h; simp only [Exp.denote, Guard.subst_denote ha hr]
   case loop n cs₀ a₀ c₀ b₀ k₀ ihc ihb ihk =>
     obtain ⟨cs, hcs, a, ha, c, hc, b, hb, k, hk, rfl⟩ := h
-    have hcf : (fun i (st : _ × _) w => c.denote ω .nil (.cons i (.cons st.1 (cs.set env' st.2))) w) =
-        (fun i st w => c₀.denote ω .nil (.cons i (.cons st.1 (cs₀.set env st.2))) w) := by
+    have hcf : (fun i (st : _ × _) w => c.denote ω S (.cons i (.cons st.1 (cs.set env' st.2))) w) =
+        (fun i st w => c₀.denote ω S (.cons i (.cons st.1 (cs₀.set env st.2))) w) := by
       funext i st w
       exact ihc _ _ (Sub.Inj.lift (Sub.Inj.lift hσ _) _) hc _ _ (Sub.Rel.lift (Sub.Rel.lift (Carry.subst_set hσ hcs hr st.2) _) _) _
-    have hbf : (fun i (st : _ × _) w => b.denote ω .nil (.cons i (.cons st.1 (cs.set env' st.2))) w) =
-        (fun i st w => b₀.denote ω .nil (.cons i (.cons st.1 (cs₀.set env st.2))) w) := by
+    have hbf : (fun i (st : _ × _) w => b.denote ω S (.cons i (.cons st.1 (cs.set env' st.2))) w) =
+        (fun i st w => b₀.denote ω S (.cons i (.cons st.1 (cs₀.set env st.2))) w) := by
       funext i st w
       exact ihb _ _ (Sub.Inj.lift (Sub.Inj.lift hσ _) _) hb _ _ (Sub.Rel.lift (Sub.Rel.lift (Carry.subst_set hσ hcs hr st.2) _) _) _
     simp only [Exp.denote, hcf, hbf, Atom.subst_denote ha hr, Carry.subst_get hcs hr]
@@ -430,20 +437,12 @@ end Millipede.Opt
 
 namespace Millipede.Opt
 
-/-- Weaker obligations per iteration give weaker loop obligations. -/
-theorem loopSafe_imp {σ : Type} (cS bS cS' bS' : UInt64 → σ → World → Prop)
-    (cond : UInt64 → σ → World → Bool × World) (body : UInt64 → σ → World → σ × World)
-    (hc : ∀ i st w, cS i st w → cS' i st w) (hb : ∀ i st w, bS i st w → bS' i st w) :
-    ∀ n i st w, loopSafe cS bS cond body n i st w → loopSafe cS' bS' cond body n i st w
-  | 0, _, _, _, _ => trivial
-  | n + 1, _, _, _, ⟨h₁, h₂⟩ => ⟨hc _ _ _ h₁, fun h => ⟨hb _ _ _ (h₂ h).1,
-      loopSafe_imp cS bS cS' bS' cond body hc hb n _ _ _ (h₂ h).2⟩⟩
-
 /-- Substitution keeps the obligations. -/
-theorem _root_.Millipede.Exp.subst_safe (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
-    ∀ {Δ : List Ty} (σ : Sub Γ Δ) (e' : Exp [] Δ t), σ.Inj → e.subst σ = some e' →
+theorem _root_.Millipede.Exp.subst_safe {Φ : List FSig} {S : FEnv Φ} (ω : Oracle) {Γ : List Ty}
+    {t : Ty} (e : Exp Φ Γ t) :
+    ∀ {Δ : List Ty} (σ : Sub Γ Δ) (e' : Exp Φ Δ t), σ.Inj → e.subst σ = some e' →
       ∀ (env : Env Γ) (env' : Env Δ), σ.Rel env env' → ∀ w,
-        e.safe ω .nil env w → e'.safe ω .nil env' w := by
+        e.safe ω S env w → e'.safe ω S env' w := by
   induction e <;> intro Δ σ e' hσ h env env' hr w hs <;>
     simp only [Exp.subst, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
   case atom => obtain ⟨a, ha, rfl⟩ := h; trivial
@@ -456,8 +455,12 @@ theorem _root_.Millipede.Exp.subst_safe (ω : Oracle) {Γ : List Ty} {t : Ty} (e
     simp only [Exp.safe, Atom.subst_denote hc hr] at hs ⊢
     exact ⟨fun h => ih₁ _ _ hσ ha _ _ hr _ (hs.1 h), fun h => ih₂ _ _ hσ hb _ _ hr _ (hs.2 h)⟩
   case prim => obtain ⟨a, ha, rfl⟩ := h; simpa only [Exp.safe, Args.subst_denote ha hr] using hs
-  case call => exact nomatch ‹FMem _ []›
-  case callRef => exact nomatch ‹FMem _ []›
+  case call => obtain ⟨a, ha, rfl⟩ := h; simpa only [Exp.safe, Args.subst_denote ha hr] using hs
+  case callRef ih =>
+    obtain ⟨a, ha, b, hb, rfl⟩ := h
+    simp only [Exp.safe, RArgs.subst_denote ha hr] at hs ⊢
+    exact ⟨(RArgs.subst_ok ha hr).2 hs.1, hs.2.1,
+      ih _ _ (hσ.lift _) hb _ _ (Sub.Rel.lift (RArgs.subst_writeBack hσ ha hr _) _) _ hs.2.2⟩
   case callB => obtain ⟨a, ha, rfl⟩ := h; simpa only [Exp.safe, Args.subst_denote ha hr] using hs
   case ok => obtain ⟨a, ha, rfl⟩ := h; trivial
   case err => obtain ⟨a, ha, rfl⟩ := h; trivial
@@ -514,11 +517,11 @@ theorem _root_.Millipede.Exp.subst_safe (ω : Oracle) {Γ : List Ty} {t : Ty} (e
   case guard => obtain ⟨a, ha, rfl⟩ := h; trivial
   case loop n cs₀ a₀ c₀ b₀ k₀ ihc ihb ihk =>
     obtain ⟨cs, hcs, a, ha, c, hc, b, hb, k, hk, rfl⟩ := h
-    have hcf : (fun i (st : _ × _) w => c.denote ω .nil (.cons i (.cons st.1 (cs.set env' st.2))) w) =
-        (fun i st w => c₀.denote ω .nil (.cons i (.cons st.1 (cs₀.set env st.2))) w) := by
+    have hcf : (fun i (st : _ × _) w => c.denote ω S (.cons i (.cons st.1 (cs.set env' st.2))) w) =
+        (fun i st w => c₀.denote ω S (.cons i (.cons st.1 (cs₀.set env st.2))) w) := by
       funext i st w; exact Exp.subst_denote ω c₀ _ _ (Sub.Inj.lift (Sub.Inj.lift hσ _) _) hc _ _ (Sub.Rel.lift (Sub.Rel.lift (Carry.subst_set hσ hcs hr st.2) _) _) _
-    have hbf : (fun i (st : _ × _) w => b.denote ω .nil (.cons i (.cons st.1 (cs.set env' st.2))) w) =
-        (fun i st w => b₀.denote ω .nil (.cons i (.cons st.1 (cs₀.set env st.2))) w) := by
+    have hbf : (fun i (st : _ × _) w => b.denote ω S (.cons i (.cons st.1 (cs.set env' st.2))) w) =
+        (fun i st w => b₀.denote ω S (.cons i (.cons st.1 (cs₀.set env st.2))) w) := by
       funext i st w; exact Exp.subst_denote ω b₀ _ _ (Sub.Inj.lift (Sub.Inj.lift hσ _) _) hb _ _ (Sub.Rel.lift (Sub.Rel.lift (Carry.subst_set hσ hcs hr st.2) _) _) _
     simp only [Exp.safe, hcf, hbf, Atom.subst_denote ha hr, Carry.subst_get hcs hr] at hs ⊢
     refine ⟨loopSafe_imp _ _ _ _ _ _ (fun i st w h => ?_) (fun i st w h => ?_) _ _ _ _ hs.1,

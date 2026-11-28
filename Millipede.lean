@@ -313,3 +313,5 @@ public import Millipede.Top.Amplify
 public import Millipede.Target.SelAbi
 public import Millipede.Target.X64.AbiLaws
 public import Millipede.RegAlloc.EntryCopy
+public import Millipede.Core.LibMap
+public import Millipede.Opt.LibInline

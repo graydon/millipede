@@ -10,7 +10,8 @@ public import Millipede.Opt.Subst
 
 `Exp.bu f e` rewrites every subterm of `e` bottom-up, the children of a node first, callee bodies
 included, and then `f` at the node. A local rule is a `Pass` whose laws hold at every node, and
-`Pass.bu R` is the pass that applies it everywhere. Its laws follow from `R`'s by one induction,
+`Pass.bu R` is the pass that applies it everywhere. `Exp.bu` rewrites terms over any list of callee
+signatures, and it does not enter a callee named by its signature, whose body is not in the term. Its laws follow from `R`'s by one induction,
 since a node whose children have the same denotations and at most their obligations has the same
 denotation and at most its obligations.
 -/
@@ -20,8 +21,8 @@ namespace Millipede.Opt
 open Millipede
 
 /-- Rewrites bottom-up with `f`. -/
-def _root_.Millipede.Exp.bu (f : ∀ {Γ : List Ty} {t : Ty}, Exp [] Γ t → Exp [] Γ t) :
-    {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Exp [] Γ t
+def _root_.Millipede.Exp.bu {Φ : List FSig} (f : ∀ {Γ : List Ty} {t : Ty}, Exp Φ Γ t → Exp Φ Γ t) :
+    {Γ : List Ty} → {t : Ty} → Exp Φ Γ t → Exp Φ Γ t
   | _, _, .atom a => f (.atom a)
   | _, _, .let_ e₁ e₂ => f (.let_ (e₁.bu f) (e₂.bu f))
   | _, _, .ite c e₁ e₂ => f (.ite c (e₁.bu f) (e₂.bu f))
@@ -43,25 +44,47 @@ def _root_.Millipede.Exp.bu (f : ∀ {Γ : List Ty} {t : Ty}, Exp [] Γ t → Ex
   | _, _, .callRefB n req b args k => f (.callRefB n req (b.bu f) args (k.bu f))
   | _, _, .guard g => f (.guard g)
   | _, _, .loop n cs init c b k => f (.loop n cs init (c.bu f) (b.bu f) (k.bu f))
+  | _, _, .call m args => f (.call m args)
+  | _, _, .callRef m args k => f (.callRef m args (k.bu f))
 
-theorem bu_denote (R : Pass) (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
-    ∀ (env : Env Γ) (w : World), (e.bu R.run).denote ω .nil env w = e.denote ω .nil env w := by
+section
+variable {Φ : List FSig} {S : FEnv Φ} (ω : Oracle) (f : ∀ {Γ : List Ty} {t : Ty}, Exp Φ Γ t → Exp Φ Γ t)
+  (hf : ∀ {Γ : List Ty} {t : Ty} (e : Exp Φ Γ t) (env : Env Γ) (w : World),
+    (f e).denote ω S env w = e.denote ω S env w)
+
+include hf in
+/-- A rule that keeps the denotation at every node keeps it when applied everywhere. -/
+theorem bu_denote_of {Γ : List Ty} {t : Ty} (e : Exp Φ Γ t) :
+    ∀ (env : Env Γ) (w : World), (e.bu f).denote ω S env w = e.denote ω S env w := by
   induction e <;> intro env w
-  fmem_nil
-  all_goals rw [Exp.bu, R.denote]
+  all_goals rw [Exp.bu, hf]
   all_goals simp only [Exp.denote, *]
 
-theorem bu_safe (R : Pass) (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
-    ∀ (env : Env Γ) (w : World), e.safe ω .nil env w → (e.bu R.run).safe ω .nil env w := by
-  induction e <;> intro env w hs
-  fmem_nil
+include hf in
+/-- A rule that keeps the denotation and the obligations at every node keeps them when applied
+everywhere. -/
+theorem bu_safe_of
+    (hs : ∀ {Γ : List Ty} {t : Ty} (e : Exp Φ Γ t) (env : Env Γ) (w : World),
+      e.safe ω S env w → (f e).safe ω S env w) {Γ : List Ty} {t : Ty} (e : Exp Φ Γ t) :
+    ∀ (env : Env Γ) (w : World), e.safe ω S env w → (e.bu f).safe ω S env w := by
+  induction e <;> intro env w h
   all_goals rw [Exp.bu]
-  all_goals apply R.safe
-  all_goals simp only [Exp.safe, bu_denote] at hs ⊢
+  all_goals apply hs
+  all_goals simp only [Exp.safe, bu_denote_of ω f hf] at h ⊢
   case loop ihc ihb ihk =>
     exact ⟨loopSafe_imp _ _ _ _ _ _ (fun _ _ _ h => ihc _ _ h) (fun _ _ _ h => ihb _ _ h) _ _ _ _
-      hs.1, ihk _ _ hs.2⟩
+      h.1, ihk _ _ h.2⟩
   all_goals grind
+
+end
+
+theorem bu_denote (R : Pass) (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
+    ∀ (env : Env Γ) (w : World), (e.bu R.run).denote ω .nil env w = e.denote ω .nil env w :=
+  bu_denote_of ω R.run (R.denote ω) e
+
+theorem bu_safe (R : Pass) (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
+    ∀ (env : Env Γ) (w : World), e.safe ω .nil env w → (e.bu R.run).safe ω .nil env w :=
+  bu_safe_of ω R.run (R.denote ω) (R.safe ω) e
 
 /-- A local rule applied everywhere, bottom-up. -/
 def Pass.bu (R : Pass) : Pass where

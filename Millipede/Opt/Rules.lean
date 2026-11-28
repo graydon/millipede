@@ -298,7 +298,7 @@ def dcePass : Pass := Pass.bu {
 /-- Every constructor in a tail position of the term, where the term's mode reaches it, has a
 first argument no wider than its value, so that handing back the other components in place never
 costs more than writing the whole value. -/
-def _root_.Millipede.Exp.mkOk : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Bool
+def _root_.Millipede.Exp.mkOk {Φ : List FSig} : {Γ : List Ty} → {t : Ty} → Exp Φ Γ t → Bool
   | _, _, .mk (ps := ps) (t := t) _ _ => match ps with
     | p :: _ => decide (p.words ≤ t.words)
     | [] => true
@@ -313,11 +313,12 @@ def _root_.Millipede.Exp.mkOk : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → 
   | _, _, .borrowShr _ _ k => k.mkOk
   | _, _, .borrowMut _ _ k => k.mkOk
   | _, _, .callRefB _ _ _ _ k => k.mkOk
+  | _, _, .callRef _ _ k => k.mkOk
   | _, _, .loop _ _ _ _ _ k => k.mkOk
   | _, _, _ => true
 
 /-- The number of nodes of a term, without entering the bodies of callees. -/
-def _root_.Millipede.Exp.nodes : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Nat
+def _root_.Millipede.Exp.nodes {Φ : List FSig} : {Γ : List Ty} → {t : Ty} → Exp Φ Γ t → Nat
   | _, _, .let_ e₁ e₂ => 1 + e₁.nodes + e₂.nodes
   | _, _, .ite _ e₁ e₂ => 1 + e₁.nodes + e₂.nodes
   | _, _, .match_ _ eE eO => 1 + eE.nodes + eO.nodes
@@ -329,6 +330,7 @@ def _root_.Millipede.Exp.nodes : {Γ : List Ty} → {t : Ty} → Exp [] Γ t →
   | _, _, .borrowShr _ b k => 1 + b.nodes + k.nodes
   | _, _, .borrowMut _ b k => 1 + b.nodes + k.nodes
   | _, _, .callRefB _ _ _ _ k => 1 + k.nodes
+  | _, _, .callRef _ _ k => 1 + k.nodes
   | _, _, .loop _ _ _ c b k => 1 + c.nodes + b.nodes + k.nodes
   | _, _, _ => 1
 
@@ -339,7 +341,7 @@ abbrev INL_NODES : Nat := 256
 /-- Whether the body `b`, inlined for a call of `body` with parameters `ps` and result `r`, is
 admitted by its frame slots: it needs no more than the call's arguments and result, or no more than
 the callee's frame, which the call no longer pushes, and then it has at most `INL_NODES` nodes. -/
-def inlFits {Γ ps : List Ty} {r r' : Ty} (b : Exp [] Γ r') (body : Exp [] ps r) : Bool :=
+def inlFits {Φ : List FSig} {Γ ps : List Ty} {r r' : Ty} (b : Exp Φ Γ r') (body : Exp Φ ps r) : Bool :=
   decide (b.slotWords ≤ r.words + ctxWords ps) ||
     (decide (b.slotWords ≤ calleeWords body) && decide (b.nodes ≤ INL_NODES))
 

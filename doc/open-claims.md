@@ -57,7 +57,17 @@ Each of the following is described in the design or a plan and does not exist in
 
 Calls by signature: `Exp.call` and `Exp.callRef` over an `FMem` of the environment `Δ` have a meaning, a safety
 condition and a cost from `FEnv` and `CostEnv`, but `Exp.stackBytes` counts nothing for them, no pass emits them and
-the lowering does not accept them; every program today uses `callB` and `callRefB` at `Δ = []`.
+the lowering does not accept them; every program today uses `callB` and `callRefB` at `Δ = []`. Inlining reads a
+callee's body from the library and proves meaning, safety and steps (`Exp.inlineL`, Millipede/Opt/LibInline.lean),
+but these gaps remain over libraries:
+- no stack measure of a library exists, so inlining a call by signature has no stack theorem; it admits only bodies
+  that `inlFits` accepts;
+- a `callRef` by signature is not inlined;
+- `fold`, `dce`, `strength` and `shortc`, the analyser (Millipede/Analysis/) and the flow checks (Millipede/Flow/)
+  are defined at `Δ = []` only, so they do not run on a body that calls by signature;
+- `FLib.cost` of an inlined library is not proved pointwise at most the original's, which needs `Exp.cost` monotone
+  in its cost environment; each inlined body is proved to take no more steps (`inlineBody_steps`);
+- `BodyMap` and `Exp.mapCalls` rewrite the bodies that `callB` carries and go with it.
 
 Surface and tooling:
 - x64's selection option `Sel.Flags.abi` (Millipede/Target/X64/Select.lean) passes arguments in the
