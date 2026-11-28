@@ -135,7 +135,7 @@ theorem read_slot (hM : Sel.MatchAt (conv k c mb) P AP σ lo N s m fn f a j) {t 
   have hroom := hM.room
   have := Sel.slot_lt_frameW hy hky
   rw [hsp, ← x_sp, show m.regs.x Reg.sp = Sel.wa lo j from hM.sp, wa_off, htm,
-    Sel.readWord_wa hM.region (by simp only [conv_k, conv_c] at hroom; omega),
+    Sel.readWord_wa hM.region (by simp only [conv_k, conv_c, conv_fw] at hroom; omega),
     show j + (y - c) = j + y - c by omega, hv]
 
 end Match

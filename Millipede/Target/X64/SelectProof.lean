@@ -364,8 +364,10 @@ platform `pl`, which supplies the memory invariant of its system-call code, the 
 writes besides the call's own, the stack it uses below a frame and the oracles it serves. -/
 def conv (k c : Nat) (mb : Sel.Flags) (pl : Plat := {}) : Sel.Conv arch where
   φ := φ.words k c
-  next F := Sel.frameW k c F + 1
-  last F := Sel.frameW k c F
+  fw fn := Sel.frameW k c fn.frame
+  raW fn := Sel.frameW k c fn.frame
+  next fn := Sel.frameW k c fn.frame + 1
+  last fn := Sel.frameW k c fn.frame
   retOff P i pc g args d :=
     if mb.abi then
       match P.funs[g]?, (abiOps k c mb pl).argLd k c 0 (RegAlloc.Live.liveIn (RegAlloc.Live.of P) g 0) (args.drop k) with
@@ -394,8 +396,14 @@ def conv (k c : Nat) (mb : Sel.Flags) (pl : Plat := {}) : Sel.Conv arch where
     split at h
     · exact Sel.abiSaves_lt h
     · exact of_decide_eq_true h
-  next_gt _F := Nat.lt_succ_self _
-  last_ge _F := Nat.le_refl _
+  save_lt P g x h := Sel.save_lt_of (by
+    split at h
+    · exact Sel.abiSaves_lt h
+    · exact of_decide_eq_true h)
+  next_gt _ := Nat.lt_succ_self _
+  last_ge _ := Nat.le_refl _
+  next_le _ := by simp [FrameModel.words, φ]
+  last_le _ := by simp [FrameModel.words, φ]; omega
 
 /-- Without the standard convention a call saves every register location below the callee's
 frame size. -/
@@ -406,6 +414,12 @@ theorem conv_full {k c : Nat} {mb : Sel.Flags} {pl : Plat} (ha : mb.abi = false)
 @[simp] theorem conv_k (k c : Nat) (mb : Sel.Flags) : (conv k c mb pl).k = k := rfl
 
 @[simp] theorem conv_c (k c : Nat) (mb : Sel.Flags) : (conv k c mb pl).c = c := rfl
+
+@[simp] theorem conv_fw {k c : Nat} (fn : Lin.Fn) : (conv k c mb pl).fw fn = Sel.frameW k c fn.frame := rfl
+
+@[simp] theorem conv_raW {k c : Nat} (fn : Lin.Fn) : (conv k c mb pl).raW fn = Sel.frameW k c fn.frame := rfl
+
+@[simp] theorem conv_next {k c : Nat} (fn : Lin.Fn) : (conv k c mb pl).next fn = Sel.frameW k c fn.frame + 1 := rfl
 
 /-- The simulation relation between a Lin state and an x64 state, with `k` register
 locations. -/

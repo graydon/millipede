@@ -40,8 +40,8 @@ addresses are 4-aligned and `sp` is 16-aligned. Lin's data region is at the addr
 (`absData`). -/
 def conv (k c : Nat) (mb : Sel.Flags) (pl : Plat := {}) : Sel.Conv A64.arch where
   φ := A64.φ.words k c
-  next F := fw (Sel.frameW k c F)
-  last F := fw (Sel.frameW k c F)
+  next fn := fw (Sel.frameW k c fn.frame)
+  last fn := fw (Sel.frameW k c fn.frame)
   retOff P i pc g args d :=
     if mb.abi then
       match P.funs[g]?, (abiOps k c mb (A64.farProg P) pl).argLd k c 0 (Live.liveIn (Live.of P) g 0) (args.drop k) with
@@ -58,8 +58,10 @@ def conv (k c : Nat) (mb : Sel.Flags) (pl : Plat := {}) : Sel.Conv A64.arch wher
   c := c
   kill := (cls k c).across
   absData := true
-  next_gt _F := A64.fw_gt _
-  last_ge _F := Nat.le_of_lt (A64.fw_gt _)
+  next_gt _ := A64.fw_gt _
+  last_ge _ := Nat.le_of_lt (A64.fw_gt _)
+  next_le _ := by simp only [FrameModel.words, A64.φ, fw]; omega
+  last_le _ := by simp only [FrameModel.words, A64.φ, fw]; omega
   sys := pl.sys
   sys_frame := pl.sys_frame
   scr := pl.scr
@@ -68,6 +70,10 @@ def conv (k c : Nat) (mb : Sel.Flags) (pl : Plat := {}) : Sel.Conv A64.arch wher
     split at h
     · exact Sel.abiSaves_lt h
     · exact of_decide_eq_true h
+  save_lt P g x h := Sel.save_lt_of (by
+    split at h
+    · exact Sel.abiSaves_lt h
+    · exact of_decide_eq_true h)
 
 /-- Without the standard convention a call saves every register location below the callee's
 frame size. -/
@@ -78,6 +84,12 @@ theorem conv_full {k c : Nat} {mb : Sel.Flags} {pl : Plat} (ha : mb.abi = false)
 @[simp] theorem conv_k (k c : Nat) : (conv k c mb pl).k = k := rfl
 
 @[simp] theorem conv_c (k c : Nat) : (conv k c mb pl).c = c := rfl
+
+@[simp] theorem conv_fw {k c : Nat} (fn : Lin.Fn) : (conv k c mb pl).fw fn = Sel.frameW k c fn.frame := rfl
+
+@[simp] theorem conv_raW {k c : Nat} (fn : Lin.Fn) : (conv k c mb pl).raW fn = Sel.frameW k c fn.frame := rfl
+
+@[simp] theorem conv_next {k c : Nat} (fn : Lin.Fn) : (conv k c mb pl).next fn = fw (Sel.frameW k c fn.frame) := rfl
 
 /-! ## The registers of the locations -/
 
@@ -227,7 +239,7 @@ theorem pc4 (hM : Sel.MatchAt (conv k c mb pl) P AP σ lo N s m fn f a j) : m.re
 
 theorem room_fw (hM : Sel.MatchAt (conv k c mb pl) P AP σ lo N s m fn f a j) :
     j + fw (Sel.frameW k c fn.frame) ≤ N := by
-  have hfr := Sel.calleeFrame_eq hM.hfn
+  have hfr := Sel.calleeFn_eq hM.hfn
   have hF := hM.frames
   cases hst : s.stack with
   | nil => rw [hst] at hF; have := hF.1; rw [hfr] at this; exact Nat.le_of_eq this

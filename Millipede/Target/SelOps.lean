@@ -647,11 +647,11 @@ theorem Laws.sim_set (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm
     (M abi).run ω (m, c) is.length = some (t, c + is.length) ∧
       MatchAt C P AP σ lo N s' t fn f a j ∧
       RunAll abi ω (fun y => A.isa.sp y.regs = A.isa.sp m.regs) (m, c) is.length := by
-  have hroom := hM.room; unfold frameW at hroom
+  have hroom := hM.room
   have hL := hM.locs
   refine sim_straight hl hil hM hblk hlt hr he hc hs hrun hw hh hfn hst hpc (fun y hy => ?_)
-    (fun y hy => hwd _ (by omega) fun _ => by have := Nat.min_le_left C.k fn.frame; omega)
-    (fun i hi hiN => hwd i hiN fun hk => by have := slot_lt_frameW hx hk; omega)
+    (fun y hy _ => hwd _ (by omega) fun _ => by have := Nat.min_le_left C.k fn.frame; omega)
+    (fun i hi hiN => hwd i hiN fun hk => by have := C.fw_slot fn x hx hk; omega)
     (fun z hz hs => by
       have hzK : z < C.k + C.c := by omega
       rw [hO.reg_get _ _ hzK, hO.reg_get _ _ hzK]
@@ -668,7 +668,8 @@ theorem Laws.sim_set (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm
   · simp only [hyk, ite_false] at this ⊢
     by_cases hyx : y = x
     · subst hyx; simp [Flat.Frame.set, hslot (by omega)]
-    · simp only [Flat.Frame.set, hyx, ite_false]; rw [hwd _ (by omega) fun _ => by omega]; exact this
+    · have hys := C.fw_slot fn y hy (by omega)
+      simp only [Flat.Frame.set, hyx, ite_false]; rw [hwd _ (by omega) fun _ => by omega]; exact this
 
 /-- A block ending in `st x r`, a slot store or a copy into `x`'s register, is matched. The
 instructions `pre` before it must run to a state that holds the value in `r`, keeps the other
@@ -695,7 +696,7 @@ theorem Laws.sim_st (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.
     ∃ m', (M abi).run ω (m, c) (pre ++ O.st x r).length =
         some (m', c + (pre ++ O.st x r).length) ∧ MatchAt C P AP σ lo N s' m' fn f a j ∧
       RunAll abi ω (fun y => A.isa.sp y.regs = A.isa.sp m.regs) (m, c) (pre ++ O.st x r).length := by
-  have hroom := hM.room; unfold frameW at hroom
+  have hroom := hM.room
   obtain ⟨is, code, hr', hen, hc⟩ := hcode
   rw [hres] at hr'; cases hr'
   have hs := List.forall_mem_append.2 ⟨hpre, hO.straight_st ω x r hr⟩
@@ -708,7 +709,8 @@ theorem Laws.sim_st (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.
       (fun z hz hzx => by
         rw [hk2 _ fun h => hzx (hO.preg_inj z x hz hxk h)]; exact hreg z hz hzx)
       (fun _ => hv2) (fun h hf => absurd (hsv h) (by simp [hf])) (hm2 ▸ hD) c⟩
-  · obtain ⟨mem', hwr, -, hF, hval, hrest⟩ := writeWord_wa hR (show j + x - C.c < N by omega)
+  · have := C.fw_slot fn x hx (by omega)
+    obtain ⟨mem', hwr, -, hF, hval, hrest⟩ := writeWord_wa hR (show j + x - C.c < N by omega)
       (O.get t.regs r)
     obtain ⟨t2, h2, hm2, hw2, hsp2, hk2⟩ := hO.run_st (ω := ω) hM hok hr (by omega) hx hsp
       (hw ▸ hh) hOk hwr
@@ -952,7 +954,7 @@ theorem sim_store (hO : O.Laws abi C D cnt) (hX : O.MemLaws abi C D cnt) {asm : 
   have hb : (o.eval s.frame + off - C.base σ).toNat + w.bytes ≤ P.mem :=
     sub_toNat_le (by simpa [Lin.Instr.memOk, Lin.inData, Lin.inDataN] using hmo)
   have htop := hM.region.top
-  have hroom := hM.room; unfold frameW at hroom
+  have hroom := hM.room
   obtain ⟨pre, t, rfl, hlen, hpre, h1, hm1, hw1, hsp1, hOk1, hv1, hK1⟩ :=
     hX.run_memX (ω := ω) hM hok (fun y hy => ho y (by simp at hy ⊢; exact Or.inl hy)) hDm hr hen
   obtain ⟨t₃, h3, hR', hF, hout, hw3, hsp3, hk3⟩ := hX.run_storeIs hO (ω := ω) hM hok w o off
@@ -969,9 +971,9 @@ theorem sim_store (hO : O.Laws abi C D cnt) (hX : O.MemLaws abi C D cnt) {asm : 
     (List.forall_mem_append.2 ⟨hpre, hX.straight_storeIs hO ω w o off o'⟩)
     (by rw [runIs_append, h1, Option.bind_some, h3])
     (hw3.trans (hw1.trans hM.world)) hM.run rfl rfl rfl
-    (locsOk_congr (fun y hy _ => hwd _ (by omega))
+    (locsOk_congr (fun y hy hk => hwd _ (by have := C.fw_slot fn y hy hk; omega))
       (locsOk_view (fun z hz => by rw [hO.reg_get _ _ hz, hO.reg_get _ _ hz]; exact hK z hz) hM.locs))
-    (fun y _ => hwd _ (by have := Nat.min_le_right C.k fn.frame; omega)) (fun k _ hk => hwd k hk)
+    (fun y _ _ => hwd _ (by omega)) (fun k _ hk => hwd k hk)
     (fun z hz _ => by
       have hzK : z < C.k + C.c := by omega
       rw [hO.reg_get _ _ hzK, hO.reg_get _ _ hzK]; exact hK z hzK) hDok c

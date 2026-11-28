@@ -783,7 +783,7 @@ theorem sim_setK (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.Law
         MatchAt C P AP σ lo N s'' m' fn f a j) ∧
       RunAll abi ω (SpWin w m) (m, c) (n + post.length) := by
   rw [he]
-  have hroom := hM.room; unfold frameW at hroom
+  have hroom := hM.room
   have hsp := hS.sp
   obtain ⟨t2, h2, hw2, hwd2, hreg2, hx2, hD2, hs2⟩ : ∃ t2, runIs abi ω post t = some t2 ∧
       t2.world = t.world ∧
@@ -798,7 +798,8 @@ theorem sim_setK (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.Law
           fun z hz hzx => hk2 _ fun he => hzx (hO.preg_inj z x hz hxk he), ?_, hm2 ▸ hD,
           hO.straight_st ω x r hr⟩
         simp only [locVal, hxk, ite_true, hO.reg_get _ _ hxk, hv2, hv]
-      · obtain ⟨mem', hwr, -, hF, hval, hrest⟩ := writeWord_wa hR (show j + x - C.c < N by omega)
+      · have hxs := C.fw_slot fn x hx (by omega)
+        obtain ⟨mem', hwr, -, hF, hval, hrest⟩ := writeWord_wa hR (show j + x - C.c < N by omega)
           (O.get t.regs r)
         obtain ⟨t2, h2, hm2, hw2, -, hk2⟩ := hO.run_st (ω := ω) hM hok hr (by omega) hx hsp
           (hw ▸ hh) hOk hwr
@@ -834,11 +835,12 @@ theorem sim_setK (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.Law
         by_cases hyk : y < C.k + C.c
         · simp only [hyk, ite_true, hO.reg_get _ _ hyk] at this ⊢
           rw [hreg2 y hyk hyx, hK y hyk hyx (Or.inr hkf)]; exact this
-        · simp only [hyk, ite_false] at this ⊢
+        · have hys := C.fw_slot fn y hy (by omega)
+          simp only [hyk, ite_false] at this ⊢
           rw [hwd2 _ (by omega) (by omega) fun _ => by omega]; exact this)
-    (fun y hy => hwd2 _ (by omega) (by omega) fun _ => by
+    (fun y hy _ => hwd2 _ (by omega) (by omega) fun _ => by
       have := Nat.min_le_left C.k fn.frame; omega)
-    (fun i hi hiN => hwd2 i (by omega) hiN fun hk => by have := slot_lt_frameW hx hk; omega)
+    (fun i hi hiN => hwd2 i (by omega) hiN fun hk => by have := C.fw_slot fn x hx hk; omega)
     (fun z hzk hs => by
       have hzK : z < C.k + C.c := by omega
       have hzx : z ≠ x := fun he => by
@@ -1269,8 +1271,8 @@ theorem sim_read (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl : as
   obtain ⟨hxk, rfl, rfl⟩ := hE.sel_read _ _ _ _ _ _ _ _ hsi
   obtain ⟨hx, ho, -⟩ := hC.wf
   have hok := hC.sel.ok
-  have hroom := hM.room; unfold frameW at hroom
-  have hk : j + x - C.c < N := by omega
+  have hroom := hM.room
+  have hk : j + x - C.c < N := by have := C.fw_slot fn x hx (by omega); omega
   have hb : (O.ld (O.argR 0) o ++ O.rdPre x).map O.op ++
       O.trapSI :: (O.rdFix x ++ O.st x O.rdRes).map O.op =
       ((O.ld (O.argR 0) o ++ O.rdPre x).map O.op ++ O.trapSI :: (O.rdFix x).map O.op) ++

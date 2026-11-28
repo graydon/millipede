@@ -199,7 +199,7 @@ theorem selOps_ext {k c : Nat} (hk : k ≤ 12 ∧ c ≤ 10) :
     have := Sel.slot_lt_frameW hx hkx
     obtain ⟨t', h1, h2, h3, h4, h5, h6⟩ := run_rdFix (ω := ω) (c := c) (x := x)
       (by unfold maxFrame at hsm; omega) hh hOk
-      (by rw [slot_addr hM hkx hsp']; exact Sel.readWord_wa hR (by simp only [conv_k, conv_c] at hroom; omega))
+      (by rw [slot_addr hM hkx hsp']; exact Sel.readWord_wa hR (by simp only [conv_k, conv_c, conv_fw] at hroom; omega))
     exact ⟨t', h1, h2, h3, h6 Reg.sp (by decide) (by decide), h4, h5,
       fun z hz _ => h6 _ (loc_ne hk hz (by decide)) (loc_ne hk hz (by decide))⟩
   sel_exit P i pc fn x o := by

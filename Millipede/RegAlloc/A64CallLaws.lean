@@ -169,11 +169,10 @@ theorem calls_laws (hk : k ≤ 10 ∧ c ≤ 14) (ha : mb.abi = false) :
     simp only [counts, instrs, Sel.CallOps.retBlock, hrl, ha]
     cases farProg P <;> simp [calls, Sel.CallOps.resFuel, List.length_append] <;> grind
   retOff _ _ _ _ _ := by simp [conv, ha, A64.seqSize_eq, Sel.CallOps.callIs]
-  phi_next _ := by simp [conv, A64.φ, A64.fsize_eq, FrameModel.words]
   ok_call h hag hle := ⟨hag, h.2.1, by
-    have := h.2.2; have := A64.fw_even (Sel.frameW k c ‹Nat›); simp only [conv] at hle ⊢; omega⟩
+    have := h.2.2; have := A64.fw_even (Sel.frameW k c ‹Lin.Fn›.frame); simp only [conv] at hle ⊢; omega⟩
   ok_ret h haddr := ⟨haddr, h.2.1, by
-    have := h.2.2; have := A64.fw_even (Sel.frameW k c ‹Nat›); simp only [conv]; omega⟩
+    have := h.2.2; have := A64.fw_even (Sel.frameW k c ‹Lin.Fn›.frame); simp only [conv]; omega⟩
   ok_pc {t addr fc l b} haddr hpc := by
     show t.regs.pc % 4 = 0
     rw [show t.regs.pc = _ from hpc]

@@ -169,7 +169,7 @@ theorem run_srcZ {ω : Oracle} {P : Lin.Prog} {AP : Asm.Prog arch} {σ : String 
         simp only [conv_k, conv_c, hyk, ite_false] at hv
         have hroom := hM.room
         have := Sel.slot_lt_frameW hy (Nat.le_of_not_lt hyk)
-        simp only [conv_k, conv_c] at hroom
+        simp only [conv_k, conv_c, conv_fw] at hroom
         obtain ⟨t', h1, h2, h3, h4, h5, h6⟩ := run_ldw (ω := ω) (r := t0) (b := Reg.sp) (x := y - c)
           (v := s.frame y) (by decide) (by unfold maxFrame at hsm; omega) hh ha (by
             rw [← x_sp, hsp, show m.regs.x Reg.sp = Sel.wa lo j from hM.sp, wa_off,
@@ -365,11 +365,10 @@ theorem calls_laws (hk : k ≤ 12 ∧ c ≤ 10) (ha : mb.abi = false) :
     erw [List.length_append, List.length_append, List.length_map, List.length_map, List.length_map]
     omega
   retOff _ _ _ _ _ := by simp [conv, ha, seqSize_eq, Sel.CallOps.callIs]
-  phi_next _ := by simp [conv, φ, fsize_eq, FrameModel.words]
   ok_call h hag hle := ⟨hag, h.2.1, by
-    have := h.2.2; have := fw_even (Sel.frameW k c ‹Nat›); simp only [conv] at hle ⊢; omega⟩
+    have := h.2.2; have := fw_even (Sel.frameW k c ‹Lin.Fn›.frame); simp only [conv] at hle ⊢; omega⟩
   ok_ret h haddr := ⟨haddr, h.2.1, by
-    have := h.2.2; have := fw_even (Sel.frameW k c ‹Nat›); simp only [conv]; omega⟩
+    have := h.2.2; have := fw_even (Sel.frameW k c ‹Lin.Fn›.frame); simp only [conv]; omega⟩
   ok_pc {t addr fc l b} haddr hpc := by
     show t.regs.pc % 4 = 0
     rw [show t.regs.pc = _ from hpc]

@@ -29,8 +29,8 @@ open Millipede.RegAlloc
 /-- The RV64 frame convention with `k` preserved and `c` caller-saved register locations. -/
 def conv (k c : Nat) (mb : Sel.Flags) : Sel.Conv arch where
   φ := φ.words k c
-  next F := fw (Sel.frameW k c F)
-  last F := fw (Sel.frameW k c F)
+  next fn := fw (Sel.frameW k c fn.frame)
+  last fn := fw (Sel.frameW k c fn.frame)
   retOff P i pc g args d :=
     if mb.abi then
       match P.funs[g]?, (abiOps k c mb).argLd k c 0 (Live.liveIn (Live.of P) g 0) (args.drop k) with
@@ -47,13 +47,19 @@ def conv (k c : Nat) (mb : Sel.Flags) : Sel.Conv arch where
   c := c
   kill := (cls k c).across
   absData := true
-  next_gt F := by unfold fw fsize; omega
-  last_ge F := by unfold fw fsize; omega
+  next_gt _ := by unfold fw fsize; omega
+  last_ge _ := by unfold fw fsize; omega
+  next_le _ := by simp only [FrameModel.words, φ, fw]; omega
+  last_le _ := by simp only [FrameModel.words, φ, fw]; omega
   saves P g x := if mb.abi then Sel.abiSaves k P g x else decide (x < min k (Sel.calleeFrame P g))
   saves_lt P g x h := by
     split at h
     · exact Sel.abiSaves_lt h
     · exact of_decide_eq_true h
+  save_lt P g x h := Sel.save_lt_of (by
+    split at h
+    · exact Sel.abiSaves_lt h
+    · exact of_decide_eq_true h)
 
 /-- Without the standard convention a call saves every register location below the callee's
 frame size. -/
@@ -64,6 +70,12 @@ theorem conv_full {k c : Nat} {mb : Sel.Flags} (ha : mb.abi = false) : (conv k c
 
 @[simp] theorem conv_k (k c : Nat) (mb : Sel.Flags) : (conv k c mb).k = k := rfl
 @[simp] theorem conv_c (k c : Nat) (mb : Sel.Flags) : (conv k c mb).c = c := rfl
+
+@[simp] theorem conv_fw {k c : Nat} {mb : Sel.Flags} (fn : Lin.Fn) : (conv k c mb).fw fn = Sel.frameW k c fn.frame := rfl
+
+@[simp] theorem conv_raW {k c : Nat} {mb : Sel.Flags} (fn : Lin.Fn) : (conv k c mb).raW fn = Sel.frameW k c fn.frame := rfl
+
+@[simp] theorem conv_next {k c : Nat} {mb : Sel.Flags} (fn : Lin.Fn) : (conv k c mb).next fn = fw (Sel.frameW k c fn.frame) := rfl
 
 /-! ## The registers of the locations -/
 

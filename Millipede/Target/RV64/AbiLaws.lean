@@ -169,7 +169,6 @@ theorem abiOps_laws (hk : k ≤ 12 ∧ c ≤ 10) (hab : mb.abi = true) :
     simp only [conv_k, conv_c] at hal
     simp [conv, hab, hgf, hal, seqSize_eq]
   saves := conv_saves_abi hab
-  phi_next := (calls_laws₀ mb P hk).phi_next
   ok_call := (calls_laws₀ mb P hk).ok_call
   ok_ret := (calls_laws₀ mb P hk).ok_ret
   ok_pc := (calls_laws₀ mb P hk).ok_pc
@@ -187,8 +186,8 @@ theorem abiOps_laws (hk : k ≤ 12 ∧ c ≤ 10) (hab : mb.abi = true) :
   straight_addrF _ _ _ hr := straight1 ((plain_addi ..).2 hr.2.1)
   run_ldF := (calls_laws₀ mb P hk).run_ldF
   run_ldI := (calls_laws₀ mb P hk).run_ldI
-  run_call {ω lo N j' F g cy gf ag p σ ρ ρ' t} hc hag hent _ hpc hfa hokp hsp hgf hok hF hjN hR hwx hh ha _ := by
-    subst hF
+  run_call {ω lo N j' g cy gf ag p σ ρ ρ' t} hc hag hent _ hpc hfa hokp hsp hgf hok hjN hR hwx hh ha _ := by
+    simp only [conv_fw, conv_raW, conv_next] at hent hsp hjN ⊢
     have hsm := (fnOk_iff.1 hok).1.1
     have hWF := Sel.frameW_le k c gf.frame
     have hb : ∀ x ∈ Sel.saveList (conv k c mb) P g, x < k ∧ x < Sel.frameW k c gf.frame :=

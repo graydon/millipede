@@ -191,7 +191,7 @@ theorem entry_ok (k c : Nat) (mb : Sel.Flags) (hk : k ≤ 12 ∧ c ≤ 10) (P : 
   have hD0 := Sel.dataOk_init (Sel.select_bss (select_ok hsel)) hI.bss hI.below (C := conv k c mb) (P := P) (lo := lo)
   have hM : Sel.MatchAt (conv k c mb) P A σ lo N P.init t fn f m₀.regs.pc (N - fw W) := by
     refine ⟨hw.trans hI.world, rfl, ?_, Sel.loaded_frame hI.loaded hI.wx hF, hR', hfn, hf, hσ,
-      ⟨ha4, hI.lo16, hj2⟩, Nat.zero_le _, ?_, hsp, ?_, ?_, rfl,
+      ⟨ha4, hI.lo16, hj2⟩, Nat.zero_le _, ?_, hsp, ?_, rfl,
       Sel.dataOk_keep (by omega) hD0 hF hlow, hI.aligned, trivial, trivial,
       fun _ _ h => h.elim⟩
     · exact hF.wxorx hI.wx
@@ -203,7 +203,8 @@ theorem entry_ok (k c : Nat) (mb : Sel.Flags) (hk : k ≤ 12 ∧ c ≤ 10) (P : 
       simp only [saveIs, List.length_map, Nat.mul_add, UInt64.ofNat_add, UInt64.add_assoc]
       rfl
     · show _ ∧ _
-      rw [show Sel.calleeFrame P P.init.fn = fn.frame from Sel.calleeFrame_eq hfn]
+      rw [show Sel.calleeFn P P.init.fn = fn from Sel.calleeFn_eq hfn,
+        show Sel.calleeFrame P P.init.fn = fn.frame from Sel.calleeFrame_eq hfn]
       refine ⟨by show N - fw W + fw (Sel.frameW k c fn.frame) = N; rw [hW]; omega,
         fun x hx => ?_⟩
       show (if x < k + c then t.regs.get (loc k x) else _) = 0
@@ -217,10 +218,6 @@ theorem entry_ok (k c : Nat) (mb : Sel.Flags) (hk : k ≤ 12 ∧ c ≤ 10) (P : 
         show Sel.word t.mem lo (N - fw W + x - c) = 0
         rw [show N - fw W + x - c = N - fw W + (x - c) by omega,
           hrest _ (by omega) (by omega) (fun y hy => by have := hssk y hy; simp at hxk; omega), hz']
-    · simp only [Lin.State.depth, Lin.Prog.init, List.map_nil, List.sum_nil,
-        Lin.Prog.frameBytes, hfn]
-      show 8 * (N - fw W) + (fsize (Sel.frameW k c fn.frame) + 0) = 8 * N + 0
-      rw [hW, fsize_eq]; omega
   have hcf : (counts k c mb (Live.of P) (farOf k c P mb)).entry P = 2 + (saveIs ss).length := by
     rw [← hss]
     simp only [counts, hfn, entryLen, saveIs, List.length_map]

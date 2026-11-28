@@ -139,7 +139,6 @@ theorem calls_laws (hb : mb.memBase = true → k < maxK) (ha : mb.abi = false) :
     simp [calls]
   retOff _ _ _ _ _ := by simp [conv, ha]
   full := conv_full ha
-  phi_next _ := by simp [conv, φ, FrameModel.words]
   ok_call _ _ _ := trivial
   ok_ret _ _ := trivial
   ok_pc _ _ := trivial

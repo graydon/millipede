@@ -244,7 +244,7 @@ theorem sim_entryP {pl : Plat} (hsel : select k c P mb pl = .ok A) {ω : Oracle}
   have hl0 : LowSame lo m₀.mem m₃.mem := by rw [← hmem]; exact hl3
   refine ⟨m₃, fn, f, m₀.regs.rip, N - W, L.run, ?_, L.all⟩
   refine ⟨hw3.trans (hw.trans hI.world), rfl, hwx3, loaded_frame hI.loaded hI.wx hF0, hR3, hfn, hf,
-    hσ, trivial, Nat.zero_le _, ?_, show m₃.regs.gpr .rsp = _ by rw [hsp3]; exact hsp, ?_, ?_, rfl,
+    hσ, trivial, Nat.zero_le _, ?_, show m₃.regs.gpr .rsp = _ by rw [hsp3]; exact hsp, ?_, rfl,
     dataOk_keep (by have := hI.region.top; omega)
       (dataOk_init_mem (by rw [Sel.select_bss (select_okP hsel)]; exact List.mem_cons_self) hI.bss
         hI.below) hF0 hl0,
@@ -255,8 +255,8 @@ theorem sim_entryP {pl : Plat} (hsel : select k c P mb pl = .ok A) {ω : Oracle}
       abiEntry_eq, seqSize_ops, List.flatMap_cons, List.length_append, UInt64.ofNat_add,
       UInt64.add_assoc]
   · show Frames (conv k c mb pl) P A σ lo N m₃.mem P.main Flat.Frame.zero [] (N - W) _
-    refine ⟨show N - W + Sel.frameW k c (calleeFrame P P.main) = N by
-      rw [calleeFrame_eq hfn, hW]; omega, fun x hx => ?_⟩
+    refine ⟨show N - W + Sel.frameW k c (calleeFn P P.main).frame = N by
+      rw [calleeFn_eq hfn, hW]; omega, fun x hx => ?_⟩
     rw [calleeFrame_eq hfn] at hx
     show (if x < k + c then m₃.regs.gpr (loc k x) else _) = 0
     split
@@ -266,9 +266,6 @@ theorem sim_entryP {pl : Plat} (hsel : select k c P mb pl = .ok A) {ω : Oracle}
         hq3 _ (by omega) (fun y hy => by have := hb y hy; omega), hmem]
       have hz := hI.zero fn hfn (x - c) (hW ▸ hx'); rw [hW] at hz
       exact word_eq_of_load hI.region (by omega) hz
-  · show 8 * (N - W) + Lin.State.depth (φ.words k c) P P.init = 8 * N + 8
-    simp only [Lin.State.depth, Lin.Prog.init, List.map_nil, List.sum_nil, frameBytes_eq hfn, hW]
-    omega
   · intro i y h
     obtain ⟨h1, h2, h3⟩ := hIP.2.2 i y h
     exact ⟨h1, h2, by rw [writable_frame hF0]; exact h3⟩

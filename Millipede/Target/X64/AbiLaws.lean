@@ -154,7 +154,6 @@ theorem abiOps_laws (ha : mb.abi = true) :
     simp only [conv_k, conv_c] at hal
     simp [conv, ha, hgf, hal]
   saves := by funext P g x; simp [conv, ha]
-  phi_next _ := by simp [conv, φ, FrameModel.words]
   ok_call _ _ _ := trivial
   ok_ret _ _ := trivial
   ok_pc _ _ := trivial
@@ -209,8 +208,8 @@ theorem abiOps_laws (ha : mb.abi = true) :
     obtain ⟨h1, h2, h3, h4, h5⟩ := upd_facts hr.1 w (encode (.movRI r w)).length
     exact ⟨_, runIs_one hh (show exec _ (.movRI r w) _ t = some (State.upd t r w _) from rfl), h1, h2,
       h3, trivial, h4, h5⟩
-  run_call {ω lo N j' F g cy gf ag p σ ρ ρ' t} hc hag hent _ hpc _ _ hsp hgf hok hF hjN hR hwx hh _ _ := by
-    subst hF
+  run_call {ω lo N j' g cy gf ag p σ ρ ρ' t} hc hag hent _ hpc _ _ hsp hgf hok hjN hR hwx hh _ _ := by
+    simp only [conv_fw, conv_raW, conv_next] at hent hsp hjN ⊢
     have hfr := (fnOk_iff.1 hok).1.1
     have hWle := Sel.frameW_le k c gf.frame
     have hW : 8 * frameW k c gf.frame < 2 ^ 31 := by omega
@@ -272,8 +271,7 @@ theorem abiOps_laws (ha : mb.abi = true) :
       have hxk := (save_bound hgf hx').1
       show word t₃.mem lo (j' + x) = t.regs.gpr (loc k x)
       rw [loc_of_lt hxk, hv3 x hx', hg2 _ (preg_ne (r := .rsp) rfl), hg1 _ (preg_ne (r := .rsp) rfl)]
-    · simp only [conv] at hout
-      by_cases hqw : q = j' + frameW k c gf.frame
+    · by_cases hqw : q = j' + frameW k c gf.frame
       · omega
       · exact hq₃ q hq hqw (by omega)
     · show t₃.regs.gpr (loc k y) = t.regs.gpr (loc k y)

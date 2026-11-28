@@ -139,7 +139,7 @@ theorem entry_okP (pl : Plat) (k c : Nat) (mb : Sel.Flags) (hk : k ≤ 10 ∧ c 
   have hlow := hlow1.trans hl2
   have hM : Sel.MatchAt (conv k c mb pl) P A σ lo N P.init t fn f m₀.regs.pc (N - A64.fw W) := by
     refine ⟨hw2.trans (hw1.trans hI.world), rfl, hwx, Sel.loaded_frame hI.loaded hI.wx hF, hR', hfn,
-      hf, hσ, ⟨ha4, hI.lo16, hj2⟩, Nat.zero_le _, ?_, hsp, ?_, ?_, rfl,
+      hf, hσ, ⟨ha4, hI.lo16, hj2⟩, Nat.zero_le _, ?_, hsp, ?_, rfl,
       Sel.dataOk_keep (by omega) (Sel.dataOk_init_mem (by rw [Sel.select_bss (select_ok hsel)]; exact List.mem_cons_self) hI.bss hI.below) hF hlow,
       hI.aligned, trivial,
       pl.sys_frame _ _ _ hsys hF, fun i y hy => ⟨(hscr i y hy).1, (hscr i y hy).2.1,
@@ -150,7 +150,8 @@ theorem entry_okP (pl : Plat) (k c : Nat) (mb : Sel.Flags) (hk : k ≤ 10 ∧ c 
       simp [Asm.blocksOff, selector, abiEntry, hss, hW, A64.seqSize_si, A64.ops, List.length_map,
         UInt64.add_assoc, Nat.mul_add]
     · show _ ∧ _
-      rw [show Sel.calleeFrame P P.init.fn = fn.frame from Sel.calleeFrame_eq hfn]
+      rw [show Sel.calleeFn P P.init.fn = fn from Sel.calleeFn_eq hfn,
+        show Sel.calleeFrame P P.init.fn = fn.frame from Sel.calleeFrame_eq hfn]
       refine ⟨by show N - A64.fw W + A64.fw (Sel.frameW k c fn.frame) = N; rw [hW]; omega,
         fun x hx => ?_⟩
       show (if x < k + c then t.regs.x (loc k x) else _) = 0
@@ -166,10 +167,6 @@ theorem entry_okP (pl : Plat) (k c : Nat) (mb : Sel.Flags) (hk : k ≤ 10 ∧ c 
         rw [show N - A64.fw W + x - c = N - A64.fw W + (x - c) by omega,
           hq2 _ (by omega) (fun y hy => by have := hssk y hy; simp at hxk; omega),
           hrest1 _ (by omega) (by omega), hz']
-    · simp only [Lin.State.depth, Lin.Prog.init, List.map_nil, List.sum_nil,
-        Lin.Prog.frameBytes, hfn]
-      show 8 * (N - A64.fw W) + (A64.fsize (Sel.frameW k c fn.frame) + 0) = 8 * N + 0
-      rw [hW, A64.fsize_eq]; omega
   have sb : ∀ x : State, ∀ i, N - A64.fw W ≤ i → i ≤ N → x.regs.x 31 = Sel.wa lo i →
       Sel.SpBound (conv k c mb pl) P lo N x := fun x i h1 h2 h3 => Sel.spBound_of_match hM h1 h2 h3
   have hcf : (counts k c mb (Live.of P) pl).entry P = (A64.entryIs W).length + (saveIs ss).length := by
