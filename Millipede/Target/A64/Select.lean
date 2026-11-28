@@ -170,12 +170,11 @@ and two-instruction comparisons, against up to four instructions for a constant 
 * `loop` 13 (11), `prim` 36 (32: two operands through references), `div` 37 (33: the same with
   the remainder's `udiv` and `msub`), `mem` 27 (24)
   and `place` 5 (4 per selector), `ref` 39 (35), `call` 18 (16), `ext` 19 (17), `ite` 10 (9),
-  `ctor` 9 (8), `atom` 6 (4, and the move of `base` that starts `main`, which an initial state
-  that is an atom pays), `let_` 3 (2: the reactor loop's test), `match_` 0 (paid by the
+  `ctor` 9 (8), `atom` 5 (4), `let_` 3 (2: the reactor loop's test), `match_` 0 (paid by the
   scrutinee's words); in brackets the count before the margin, for the same constructs as in
   `X64.κ`. -/
 def κ : CostModel where
-  atom := 6
+  atom := 5
   let_ := 3
   ite := 10
   prim := 36

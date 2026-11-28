@@ -50,12 +50,10 @@ theorem ecall_get {s s' : State} (h : exec (linux.trap ω) .ecall 4 s = some s')
   rw [goto_get, hv]; exact get_set_ne hq
 
 theorem straightC_ecall {k c : Nat} {mb : Bool} : Sel.StraightC (conv k c mb) linux ω .ecall := by
-  refine ⟨fun s s' h => ?_, fun σ s s' h hB => regOk_of_gp ?_ hB⟩
-  · rw [ilen_valid rfl] at h ⊢
-    exact ⟨exec_pc (trap := linux.trap ω) (i := Instr.ecall) (n := 4) rfl h,
-      ecall_get h Reg.sp (by decide)⟩
-  · rw [ilen_valid rfl] at h
-    exact ecall_get h gp (by decide)
+  refine ⟨fun s s' h => ?_, fun _ _ _ _ _ => trivial⟩
+  rw [ilen_valid rfl] at h ⊢
+  exact ⟨exec_pc (trap := linux.trap ω) (i := Instr.ecall) (n := 4) rfl h,
+    ecall_get h Reg.sp (by decide)⟩
 
 /-- The mask of a one-byte `read`: `w` when the call returned 1, else all ones. -/
 theorem rd_mask (v w : UInt64) :
@@ -224,34 +222,34 @@ theorem selOps_ext {k c : Nat} (hk : k ≤ 12 ∧ c ≤ 10) :
   sel_writeMem P i pc fn x o p l b d h := by
     simp only [selector, selInstr] at h
     split at h
-    · cases h; exact ⟨_, ‹_›, by show _ = (selOps k c mb).memA p 0 ++ _; rw [memA_eq]; rfl, rfl⟩
+    · cases h; exact ⟨_, ‹_›, by show _ = (selOps k c mb).memAt true p 0 ++ _; rw [memAt_eq]; rfl, rfl⟩
     · cases h
   sel_readMem P i pc fn x o p l b d h := by
     simp only [selector, selInstr] at h
     split at h
-    · cases h; exact ⟨_, ‹_›, by show _ = (selOps k c mb).memA p 0 ++ _; rw [memA_eq]; rfl, rfl⟩
+    · cases h; exact ⟨_, ‹_›, by show _ = (selOps k c mb).memAt true p 0 ++ _; rw [memAt_eq]; rfl, rfl⟩
     · cases h
   cnt_writeMem P fn x o p l mv h := by
     have h' : (selOps k c mb).memMv (k + c) 64 o l = some mv := h
     have e : selInstr k c mb none far P 0 0 fn (.ext "write" false x [.word o, .mem p l]) =
-        .ok ((selOps k c mb).memA p 0 ++ (mv.map (selOps k c mb).op ++ (selOps k c mb).trapSI ::
+        .ok ((selOps k c mb).memAt true p 0 ++ (mv.map (selOps k c mb).op ++ (selOps k c mb).trapSI ::
           (stTo k c x Reg.a0).map (selOps k c mb).op), []) := by
-      simp only [selInstr, h', memA_eq]; rfl
+      simp only [selInstr, h', memAt_eq]; rfl
     show (match selInstr k c mb none far P 0 0 fn _ with | .ok (b, _) => b.length | .error _ => 0) = _
-    rw [e, Sel.Ops.memLenAt_of _ (rfl : (conv k c mb.memBase).absData = false), ← memA_length]
-    show ((selOps k c mb).memA p 0 ++ (mv.map (selOps k c mb).op ++ (selOps k c mb).trapSI ::
+    rw [e]; erw [← memAt_length]
+    show ((selOps k c mb).memAt true p 0 ++ (mv.map (selOps k c mb).op ++ (selOps k c mb).trapSI ::
       ((selOps k c mb).st x (selOps k c mb).res).map (selOps k c mb).op)).length = _
     simp only [List.length_append, List.length_cons, List.length_map]
     show _ = _ + (_ + 1 + _); omega
   cnt_readMem P fn x o p l mv h := by
     have h' : (selOps k c mb).memMv (k + c) 63 o l = some mv := h
     have e : selInstr k c mb none far P 0 0 fn (.ext "read" false x [.word o, .outMem p l]) =
-        .ok ((selOps k c mb).memA p 0 ++ (mv.map (selOps k c mb).op ++ (selOps k c mb).trapSI ::
+        .ok ((selOps k c mb).memAt true p 0 ++ (mv.map (selOps k c mb).op ++ (selOps k c mb).trapSI ::
           (stTo k c x Reg.a0).map (selOps k c mb).op), []) := by
-      simp only [selInstr, h', memA_eq]; rfl
+      simp only [selInstr, h', memAt_eq]; rfl
     show (match selInstr k c mb none far P 0 0 fn _ with | .ok (b, _) => b.length | .error _ => 0) = _
-    rw [e, Sel.Ops.memLenAt_of _ (rfl : (conv k c mb.memBase).absData = false), ← memA_length]
-    show ((selOps k c mb).memA p 0 ++ (mv.map (selOps k c mb).op ++ (selOps k c mb).trapSI ::
+    rw [e]; erw [← memAt_length]
+    show ((selOps k c mb).memAt true p 0 ++ (mv.map (selOps k c mb).op ++ (selOps k c mb).trapSI ::
       ((selOps k c mb).st x (selOps k c mb).res).map (selOps k c mb).op)).length = _
     simp only [List.length_append, List.length_cons, List.length_map]
     show _ = _ + (_ + 1 + _); omega

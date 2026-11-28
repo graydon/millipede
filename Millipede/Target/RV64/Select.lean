@@ -28,12 +28,12 @@ An operand in a register location is used in place, a result whose location is a
 computed into it, and an immediate is built by `li`: one `addi` from `x0` for a value within 12
 signed bits, and otherwise an `addi` of the top 9 bits followed by five rounds of `slli` by 11 and
 `addi` of the next 11 bits. A frame slot is addressed from `sp` with a 12-bit offset, so the
-selector refuses a function with `maxFrame` or more slots. With the option `memBase`, every
-function's entry puts the data region's address into `gp`, which no other code writes, so a `load`
-or `store` of `a + off` is `add t0, gp, a` followed by an access at the 12-bit displacement `off`
-from `t0`, or an access at `a + off` from `gp` itself when `a` is a constant and `a + off` fits
-the displacement. Without the option, an access computes the full address into `t0` with
-`auipc t1, mp_mem; addi t1, t1, mp_mem` and accesses `0(t0)`.
+selector refuses a function with `maxFrame` or more slots. Lin runs with its data region at the
+address of `mp_mem`, so a Lin address is the machine address itself, and `main` starts with
+`base x`, which is `auipc x, mp_mem; addi x, x, mp_mem`. With the option `memBase`, a `load` or
+`store` of `a + off` is an access at the 12-bit displacement `off` from `a`'s register when `off`
+is below 2048, and otherwise `t0 := a + off` followed by an access at `0(t0)`. Without the option,
+every access computes `t0 := a + off`. No code writes `gp` or `tp`, which the ABI reserves.
 
 RISC-V's `divu` gives all ones for a zero divisor where Lin's `udiv` gives zero, so a division is
 `sltiu t2, m, 1; addi t2, t2, -1; divu d, n, m; and d, d, t2`, which masks the quotient to zero
@@ -89,7 +89,7 @@ def t2 : Reg := 7
 def t3 : Reg := 28
 def t4 : Reg := 29
 
-/-- The register `gp`, which holds the data region's address with the option `memBase`. -/
+/-- The register `gp`, which the ABI reserves and no code writes. -/
 def gp : Reg := 3
 
 /-! ## Instructions -/
@@ -199,26 +199,22 @@ def fin (k c : Nat) (x : Nat) (t : Reg) : List Instr := if x < k + c then [] els
 def symAddr (d : Reg) (s : String) : List SI :=
   [.fix .rvHi20 (.auipc d 0) (.sym s), .fix .rvLo12 (addi d d 0) (.sym s)]
 
-/-- The data address `mp_mem + a + off` into `t0`. -/
+/-- The data address `a + off` into `t0`. -/
 def memAddr (k c : Nat) (a : Operand) (off : UInt64) : List SI :=
-  ops ((src k c t0 a).1 ++ binOps k c .add t0 (src k c t0 a).2 (.imm off)) ++ symAddr t1 memSym ++
-    ops [.op .add t0 t0 t1]
+  ops ((src k c t0 a).1 ++ binOps k c .add t0 (src k c t0 a).2 (.imm off))
 
-/-- The code of a data access of `a + off` with the data region's address in `gp`, the base
-register of the access and its displacement. A constant `a` with `a + off` below 2048 needs no
-code and is accessed from `gp`, an offset below 2048 is the displacement from `t0 := gp + a`, and
-otherwise `t0 := gp + (a + off)`. -/
+/-- The part of `off` that the index of an access of `a + off` adds to `a`: nothing when `off` is
+below 2048, so that it fits the access's displacement, and all of it otherwise. -/
+def ixOff (off : UInt64) : UInt64 := if off.toNat < 2048 then 0 else off
+
+/-- The code of a data access of `a + off`, the base register of the access and its displacement.
+An offset below 2048 is the displacement from `a`'s register, and otherwise the access is
+`0(t0)` after `t0 := a + off`. -/
 def memIx (k c : Nat) (a : Operand) (off : UInt64) : List Instr × Reg × BitVec 12 :=
-  let gen : List Instr × Reg × BitVec 12 :=
-    if off.toNat < 2048 then
-      ((src k c t0 a).1 ++ [.op .add t0 gp (src k c t0 a).2], t0, BitVec.ofNat 12 off.toNat)
-    else ((src k c t0 a).1 ++ binOps k c .add t0 (src k c t0 a).2 (.imm off) ++ [.op .add t0 gp t0],
-      t0, 0)
-  match a with
-  | .imm w => if (w + off).toNat < 2048 then ([], gp, BitVec.ofNat 12 (w + off).toNat) else gen
-  | .slot _ => gen
+  if off.toNat < 2048 then ((src k c t0 a).1, (src k c t0 a).2, BitVec.ofNat 12 off.toNat)
+  else ((src k c t0 a).1 ++ binOps k c .add t0 (src k c t0 a).2 (.imm off), t0, 0)
 
-/-- The base register of a data access after `memX`: `t0`, or `gp` for a constant address. -/
+/-- The base register of a data access after `memX`. -/
 def memB (k c : Nat) (mb : Bool) (a : Operand) (off : UInt64) : Reg :=
   if mb then (memIx k c a off).2.1 else t0
 
@@ -259,8 +255,7 @@ def rdFix (c x : Nat) : List Instr :=
   [ldw t0 Reg.sp (x - c), addi t1 Reg.a0 0xFFF, .op .sltu t1 0 t1, .op .sub t1 0 t1,
     .op .or t0 t0 t1]
 
-/-- The RV64 selector's operations, with `t0` and `t1` as scratch registers and, with the option
-`mb`, the data region's address in `gp`. -/
+/-- The RV64 selector's operations, with `t0` and `t1` as scratch registers. -/
 def selOps (k c : Nat) (mb : Bool) : Sel.Ops arch where
   Reg := Reg
   get r x := r.get x
@@ -363,7 +358,7 @@ def entryIs (W : Nat) : List Instr := [frameI true Reg.sp Reg.sp W, sdw Reg.ra R
 
 /-- RV64's call operations with `k` preserved and `c` caller-saved register locations. A callee's
 frame of `W` words is addressed through `t3 := sp - fsize W`, set before the call, and its
-entry saves `ra` in word `W` and, with the option `mb`, puts the data region's address into `gp`.
+entry saves `ra` in word `W`.
 Returned words travel in `a0 … a7`. -/
 def calls (k c : Nat) (mb : Bool) : Sel.CallOps arch (selOps k c mb) where
   pre W := [frameI true t3 Reg.sp W]
@@ -372,7 +367,7 @@ def calls (k c : Nat) (mb : Bool) : Sel.CallOps arch (selOps k c mb) where
   ldF x r := [ldw r Reg.sp x]
   srcA := srcZ k c
   xfer g := .fix .rvJ20 (.jal Reg.ra 0) (.sym (fnSym g))
-  entry W := ops (entryIs W) ++ (if mb then symAddr gp memSym else [])
+  entry W := ops (entryIs W)
   tail W := [ldw Reg.ra Reg.sp W, frameI false Reg.sp Reg.sp W, .jalr 0 Reg.ra 0]
   resR i := BitVec.ofNat 5 (10 + i)
   maxRet := 8
@@ -395,9 +390,7 @@ def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (far : Bool) (
     if x < k + c then .ok (ops (ldTo k c (loc k x) a), [])
     else if a = .slot x then .ok ([], [])
     else let (r, q) := src k c t0 a; .ok (ops (r ++ stTo k c x q), [])
-  | .base x =>
-    if x < k + c then .ok (ops (ldTo k c (loc k x) (.imm 0)), [])
-    else let (r, q) := src k c t0 (.imm 0); .ok (ops (r ++ stTo k c x q), [])
+  | .base x => .ok (symAddr (dreg k c x t0) memSym ++ ops (fin k c x t0), [])
   | .bin op x a b =>
     let (ca, ra) := src k c t0 a
     .ok (ops (ca ++ binOps k c op (dreg k c x t0) ra b ++ fin k c x t0), [])
@@ -494,7 +487,7 @@ def select (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) : Except String (As
 
 /-! ## Instruction counts -/
 
-/-- The number of instructions of the entry sequence without the option `memBase`, which adds two. -/
+/-- The number of instructions of the entry sequence. -/
 def entryLen : Nat := 2
 
 /-- The machine instructions of one Lin step, which the budget check counts. A call runs through
@@ -505,7 +498,7 @@ def instrs (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (far : Bool) (P 
   match ins with
   | .call g args d =>
     ((calls k c mb).callIs k c g (Sel.calleeFrame P g) args (Live.callKeep lvo P i pc g d args)
-      (Live.liveIn lvo g 0)).length + entryLen + (if mb.memBase then 2 else 0)
+      (Live.liveIn lvo g 0)).length + entryLen
   | .ret => (match (calls k c mb).retBlock k c fn with
       | .ok (b, _) => b.length | .error _ => 0) + Sel.CallOps.resFuel fn.ret.length
   | .ext "exit" true _ [.word a] => (ldTo k c (aR 0) a).length + 2
@@ -522,6 +515,6 @@ def instrs (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (far : Bool) (P 
 
 /-- The counts at the live sets `lvo`, far when `far`. -/
 def counts (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (far : Bool) : Sel.Counts :=
-  ⟨fun P => instrs k c mb lvo far P, fun _ => entryLen + (if mb.memBase then 2 else 0)⟩
+  ⟨fun P => instrs k c mb lvo far P, fun _ => entryLen⟩
 
 end Millipede.RV64.Select

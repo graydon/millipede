@@ -45,7 +45,7 @@ open Flat (Operand)
 
 /-- The selection options that `compile` exposes. -/
 structure Flags where
-  /-- keep the data region's address in a base register (`Compile.Options.memBase`) -/
+  /-- address data accesses as a register plus a displacement (`Compile.Options.memBase`) -/
   memBase : Bool := true
   /-- select a jump whose target the code reaches by falling through silent instructions as no
   code (`Compile.Options.jumps`) -/

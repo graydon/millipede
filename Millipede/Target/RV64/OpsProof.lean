@@ -13,11 +13,11 @@ proves that the selector's operations `selOps k c mb` satisfy the shared laws of
 `Sel.Ops.Laws`, and of the `load` and `store` blocks, `Sel.Ops.MemLaws`. Location `x < k + c` is
 the register `loc k x` and every other location is its frame word, read and written through
 `sp` with a 12-bit offset. The frame of a function with `W` words takes `fw W` words, its caller's
-frame starts `fw W` words above it, code addresses are multiples of 4 and `sp` is 16-aligned. With the option `mb`, `gp` holds the
-data region's address, which is the convention's register invariant `regOk`.
+frame starts `fw W` words above it, code addresses are multiples of 4 and `sp` is 16-aligned. Lin's
+data region is at the address of `mp_mem` (`absData`).
 
 Every instruction the operations emit, other than a branch, is plain: it is encodable, falls
-through, is no `ecall` and writes neither `sp` nor `gp`. `Plain` collects these conditions, and its
+through, is no `ecall` and writes neither `sp` nor `gp`, which the ABI reserves. `Plain` collects these conditions, and its
 `@[simp]` lemmas for each instruction discharge the side conditions of a block by `simp`.
 -/
 
@@ -26,8 +26,7 @@ namespace Millipede.RV64.Select
 open Flat (Operand BinOp)
 open Millipede.RegAlloc
 
-/-- The RV64 frame convention with `k` preserved and `c` caller-saved register locations, and with
-the data region's address in `gp` under the option `mb`. -/
+/-- The RV64 frame convention with `k` preserved and `c` caller-saved register locations. -/
 def conv (k c : Nat) (mb : Bool) : Sel.Conv arch where
   φ := φ.words k c
   next F := fw (Sel.frameW k c F)
@@ -42,7 +41,7 @@ def conv (k c : Nat) (mb : Bool) : Sel.Conv arch where
   reg := fun (r : Regs) x => r.get (loc k x)
   c := c
   kill := (cls k c).across
-  regOk σ r := mb = true → ∀ D, σ Sel.memSym = some D → r.get gp = D
+  absData := true
   next_gt F := by unfold fw fsize; omega
   last_ge F := by unfold fw fsize; omega
 
@@ -165,11 +164,6 @@ theorem plain_binR {d : Reg} (hd : Wr d) (n m : Reg) (op : BinOp) :
 theorem ilen_valid {i : Instr} (hv : i.valid = true) : Sel.ilen (A := arch) i = 4 := by
   simp [Sel.ilen, arch, Asm.wordArch, W, isa, hv, bytes_length]
 
-/-- The register invariant depends on `gp` only. -/
-theorem regOk_of_gp {k c : Nat} {mb : Bool} {σ : String → Option UInt64} {r r' : Regs}
-    (h : r'.x gp = r.x gp) (hB : (conv k c mb).regOk σ r) : (conv k c mb).regOk σ r' :=
-  fun hm D hD => (show r'.get gp = r.get gp from h).trans (hB hm D hD)
-
 /-- An encodable instruction that falls through, is no `ecall` and does not write `sp` is
 straight. -/
 theorem straight_basic {ω : Oracle} {i : Instr} (hv : i.valid = true) (hb : i.branches = false)
@@ -177,13 +171,10 @@ theorem straight_basic {ω : Oracle} {i : Instr} (hv : i.valid = true) (hb : i.b
   rw [ilen_valid hv] at h ⊢
   exact ⟨exec_pc (n := 4) hb h, exec_x (n := 4) ht h Reg.sp hs⟩
 
-/-- A plain instruction is straight and keeps the convention's register invariant. -/
+/-- A plain instruction is straight, which is all the convention asks of it. -/
 theorem straightC {k c : Nat} {mb : Bool} {ω : Oracle} {i : Instr} (hp : Plain i) :
-    Sel.StraightC (conv k c mb) linux ω i := by
-  obtain ⟨hv, hb, ht, hs, hg⟩ := hp
-  refine ⟨straight_basic hv hb ht hs, fun σ s s' h hB => regOk_of_gp ?_ hB⟩
-  rw [ilen_valid hv] at h
-  exact exec_x (n := 4) ht h gp hg
+    Sel.StraightC (conv k c mb) linux ω i :=
+  ⟨straight_basic hp.1 hp.2.1 hp.2.2.1 hp.2.2.2.1, fun _ _ _ _ _ => trivial⟩
 
 theorem straightC_all {k c : Nat} {mb : Bool} {ω : Oracle} {is : List Instr}
     (h : ∀ i ∈ is, Plain i) : ∀ i ∈ is, Sel.StraightC (conv k c mb) linux ω i :=

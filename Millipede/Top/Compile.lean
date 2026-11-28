@@ -161,9 +161,9 @@ structure Options where
   (`RegAlloc.Alloc.Classes.copies`), so that the moves between them select to no code; when
   `false`, two values live at the same point never share a location -/
   copies : Bool := true
-  /-- access the data region with displacement forms: on x64 `[address + off]`, and on arm64
-  `[x29, index]`, with the data region's address kept in `x29`, set at every function's entry;
-  when `false`, every access computes the full address into a scratch register -/
+  /-- access the data region with displacement forms: `[address + off]` on x64, `[a, #off]` on
+  arm64 and `off(a)` on RV64; when `false`, every access computes its address into a scratch
+  register -/
   memBase : Bool := true
   /-- rewrite the identity operations `op x, a, w` of Lin (`bor` by 0, `mul` by 1, …) to moves
   before the allocation (`RegAlloc.idOps`), so that `bor x, x, 0` and `mul i, i, 1` select to no

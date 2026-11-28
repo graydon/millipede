@@ -56,7 +56,7 @@ def selFar (far : Bool) (k c : Nat) (P : Lin.Prog) : Except String (Asm.Prog RV6
 locations, far when `far`, run on the model until stuck. -/
 def rvOut (far : Bool) (k c : Nat) (mu : Mutation) {Γ : List Ty} {t : Ty} (e : Exp Γ t)
     (env : Env Γ) (fuel : Nat) : Option (List UInt8) := do
-  let A ← (selFar far k c (linOf e)).toOption
+  let A ← (selFar far k c (linOfB e)).toOption
   let img ← imageOf (mu A)
   let s₀ := img.init RV64.linux
   let mem ← s₀.mem.write (UInt64.ofNat bssBase) (envBytes env)
@@ -130,7 +130,17 @@ def shortSkip : Mutation := mapInstrs fun
   | RV64.Instr.branch c s t 4 => RV64.Instr.branch c s t 2
   | i => i
 
+/-- A data access that drops its displacement, so it reaches the word at its base register. Frame
+accesses, based on `sp` or `t3`, keep theirs. -/
+def noDisp : Mutation := mapInstrs fun
+  | RV64.Instr.load w u d b imm =>
+    if b = RV64.Reg.sp ∨ b = RV64.Select.t3 then .load w u d b imm else .load w u d b 0
+  | RV64.Instr.store w r b imm =>
+    if b = RV64.Reg.sp ∨ b = RV64.Select.t3 then .store w r b imm else .store w r b 0
+  | i => i
+
 #guard (rvFailing false 0 0 noMask).contains "9 / 0"
+#guard (rvFailing false 6 10 noDisp).contains "clamp3"
 #guard rvFailing false 6 0 badBranch != []
 #guard rvFailing true 6 0 badBranch != []
 #guard rvFailing true 6 10 shortSkip != []
@@ -178,8 +188,8 @@ def asmAgrees (P : Lin.Prog) (k c : Nat) (far : Bool := false) : Bool :=
 #guard asmAgrees (linOf sumWhile) 6 10
 #guard asmAgrees (linOf useDiv) 6 0
 #guard asmAgrees (linOf sumWhile) 6 10 (far := true)
--- A call to another function is a `jal` relocation, and so is every access to `mp_mem`.
-#guard (match RV64.Select.select 0 0 (linOf clamp3) with
+-- A call to another function is a `jal` relocation, and the address of `mp_mem` is two more.
+#guard (match RV64.Select.select 0 0 (linOfB clamp3) with
     | .ok A => (Asm.assemble RV64.asm A).toOption.map (fun o => (o.relocs.filter (·.sym != memSym)).length)
     | .error _ => none) == some 2
 

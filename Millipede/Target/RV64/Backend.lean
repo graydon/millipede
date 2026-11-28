@@ -28,11 +28,10 @@ namespace Millipede.RV64
 /-- The RV64 cost model. `word` 27: element address 4, load 7, store 7, counter step 3, back jump 1,
 test 3 and branch 2. `iter` 59, `loop` 13 (11), `prim` 36 (32: two operands through references),
 `div` 39 (35: the same with the guarded `divu`), `mem` 27 (24), `place` 5 (4 per selector), `ref` 39
-(35), `call` 18 (16), `ext` 19 (17), `ite` 10 (9), `ctor` 9 (8), `atom` 6 (4, and the move of
-`base` that starts `main`), `let_` 3 (2) and `match_` 0, which the scrutinee's words pay; in
-brackets the count before the margin. -/
+(35), `call` 18 (16), `ext` 19 (17), `ite` 10 (9), `ctor` 9 (8), `atom` 5 (4), `let_` 3 (2) and
+`match_` 0, which the scrutinee's words pay; in brackets the count before the margin. -/
 def κ : CostModel where
-  atom := 6
+  atom := 5
   let_ := 3
   ite := 10
   prim := 36

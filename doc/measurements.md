@@ -16,8 +16,9 @@ Millipede/Meta/Burden.lean), `scripts/census.lean` (safety proofs; usage in its 
 The cost models, whose weights design/resources.md explains, are
 `X64.κ` word 32, iter 64, loop 16, prim 36, div 46, mem 28, place 5, ref 40, call 15, ext 18,
 ite 11, ctor 14, atom 5, let 4, match 0; `A64.κ` word 29, iter 59, loop 13, prim 36, div 37,
-mem 27, place 5, ref 39, call 18, ext 19, ite 10, ctor 9, atom 6, let 3, match 0, and `RV64.κ` has `atom 6` as well. None of them refuses
-any program of scripts/kappa.lean (4,536 compilations each: every program, pass configuration and
+mem 27, place 5, ref 39, call 18, ext 19, ite 10, ctor 9, atom 5, let 3, match 0, and `RV64.κ`
+has the weights of `A64.κ` except word 27 and div 39. None of them refuses any program of
+scripts/kappa.lean (4,608 compilations each: every program, pass configuration and
 register-allocation setting).
 
 ## Bounds against measured runs
@@ -68,24 +69,24 @@ against 4 with both in registers); `upper` runs 1,348 primitives a step.
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | upper, x64 | 1,247,080 | 649,594 | 599,983 | 1.92 | 1,214 | 242 | 5.02 | 128 | 24 |
 | upper, arm64 | 1,383,737 | 713,079 | 671,194 | 1.94 | 864 | 248 | 3.48 | 160 | 0 |
-| upper, rv64 | 1,502,989 | 583,032 | 578,935 | 2.58 | 884 | 216 | 4.09 | 160 | - |
+| upper, rv64 | 1,140,555 | 583,032 | 578,935 | 1.96 | 616 | 216 | 2.85 | 112 | - |
 | revchunks, x64 | 88,632 | 22,806 | 21,528 | 3.89 | 947 | 246 | 3.85 | 112 | 16 |
 | revchunks, arm64 | 93,008 | 18,965 | 16,397 | 4.90 | 724 | 196 | 3.69 | 144 | 0 |
-| revchunks, rv64 | 104,017 | 19,729 | 18,705 | 5.27 | 760 | 168 | 4.52 | 144 | - |
+| revchunks, rv64 | 65,833 | 19,729 | 18,705 | 3.34 | 456 | 168 | 2.71 | 96 | - |
 | frame, x64 | 229,413 | 59,759 | 59,742 | 3.84 | 2,021 | 356 | 5.68 | 120 | 40 |
 | frame, arm64 | 318,460 | 62,700 | 59,601 | 5.08 | 1,592 | 344 | 4.63 | 144 | 0 |
-| frame, rv64 | 315,609 | 53,400 | 50,289 | 5.91 | 1,608 | 368 | 4.37 | 144 | - |
+| frame, rv64 | 100,834 | 53,400 | 50,289 | 1.89 | 792 | 368 | 2.15 | 64 | - |
 | kvsrv, x64 | 34,832 | 3,573 | 3,247 | 9.75 | 12,560 | 1,088 | 11.54 | 248 | 56 |
 | kvsrv, arm64 | 46,907 | 3,610 | 3,349 | 12.99 | 10,704 | 1,064 | 10.06 | 304 | 48 |
-| kvsrv, rv64 | 48,098 | 3,528 | 2,598 | 13.63 | 10,980 | 908 | 12.09 | 304 | - |
+| kvsrv, rv64 | 33,169 | 3,528 | 2,598 | 9.40 | 6,900 | 908 | 7.60 | 256 | - |
 | httpd, x64 | 314,522 | 60,827 | 64,690 | 5.17 | 49,254 | 4,373 | 11.26 | 360 | 320 |
 | httpd, arm64 | 337,376 | 68,447 | 66,090 | 4.93 | 42,176 | 4,352 | 9.69 | 416 | 384 |
-| httpd, rv64 | 471,274 | 61,949 | 65,838 | 7.61 | 81,040 | 5,720 | 14.17 | 512 | - |
+| httpd, rv64 | 355,626 | 61,949 | 65,838 | 5.74 | 65,052 | 5,720 | 11.37 | 528 | - |
 | httpd-mixed, x64 | 129,833 | 32,049 | 30,289 | 4.05 |  |  |  |  |  |
 | httpd-mixed, arm64 | 147,833 | 34,119 | 29,638 | 4.33 |  |  |  |  |  |
-| httpd-mixed, rv64 | 199,161 | 30,080 | 31,050 | 6.62 |  |  |  |  |  |
+| httpd-mixed, rv64 | 132,458 | 30,080 | 31,050 | 4.40 |  |  |  |  |  |
 
-`upper` is 1.9 times `gcc -O1` on executed instructions on x64 and arm64, `revchunks`, `frame` and `httpd` are 3.8 to 5.2 times, and `kvsrv` is 9.8 and 13. On rv64 the ratios are 2.6 to 13.6 against clang. Code is 3.5 to 11.5 times larger than gcc's on x64 and arm64 and 4.1 to 14.2 times larger than clang's on rv64. The script also prints hyperfine's wall-clock for the x64 images, which varies between runs and is dominated by process start.
+`upper` is 1.9 times `gcc -O1` on executed instructions on x64 and arm64, `revchunks`, `frame` and `httpd` are 3.8 to 5.2 times, and `kvsrv` is 9.8 and 13. On rv64 the ratios are 1.9 to 9.4 against clang. Code is 3.5 to 11.5 times larger than gcc's on x64 and arm64 and 2.2 to 11.4 times larger than clang's on rv64. The script also prints hyperfine's wall-clock for the x64 images, which varies between runs and is dominated by process start.
 
 ## Register allocation
 

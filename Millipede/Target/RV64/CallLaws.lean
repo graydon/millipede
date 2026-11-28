@@ -11,9 +11,8 @@ public import Millipede.Target.SelCall
 The selector builds its call and return blocks from RV64's call operations `calls k c`, and this
 module proves their laws, `calls_laws`, so the shared proofs of `call` and `ret` hold of the
 selected code. A callee's frame is addressed through `t3`, which holds `sp - fsize W` before the
-call, the call is `jal ra`, the callee's entry moves `sp` down by `fsize W`, saves `ra` in word `W` of
-its frame and, with the option `memBase`, puts the data region's address into `gp`, and a return
-reloads `ra`, moves `sp` back up and jumps through `ra`.
+call, the call is `jal ra`, the callee's entry moves `sp` down by `fsize W` and saves `ra` in word
+`W` of its frame, and a return reloads `ra`, moves `sp` back up and jumps through `ra`.
 -/
 
 namespace Millipede.RV64.Select
@@ -293,93 +292,6 @@ theorem run_entryT {ω : Oracle} {lo N j' W cy : Nat} {ra p : UInt64}
   show Regs.get (t₁.goto t₁.regs _).regs q = _
   rw [goto_get, ← ht₁, goto_get, get_set_ne hq]
 
-/-- `auipc r, s; addi r, r, s` at `q` puts the address of symbol `s` into `r` in two steps that
-keep `sp`, memory and every other register. -/
-theorem leg_symAddr {ω : Oracle} {lo N j' cy : Nat} {q D : UInt64} {r : Reg} {s : String}
-    {ρ : Asm.Ref → Option UInt64} {t : State} (hr : r ≠ 0) (hrs : r ≠ Reg.sp)
-    (hc : Sel.SeqAt (A := arch) t.mem ρ q (symAddr r s)) (hD : ρ (.sym s) = some D)
-    (hpc : t.regs.pc = q) (hQ : Sel.SpFrom (A := arch) lo N j' t) (hwx : t.mem.WxorX)
-    (hh : t.world.halted = false) (ha : t.regs.pc % 4 = 0) :
-    ∃ t', Sel.Leg (A := arch) linux ω (Sel.SpFrom (A := arch) lo N j') t cy 2 t' ∧
-      t'.regs.pc = q + 8 ∧ t'.mem = t.mem ∧ t'.world = t.world ∧ t'.regs.get r = D ∧
-      ∀ q', q' ≠ r → t'.regs.get q' = t.regs.get q' := by
-  obtain ⟨ins, code, hres, he, hcode⟩ := hc
-  obtain ⟨pre, rfl, hlen, ⟨u, v, rfl⟩, hrun⟩ := ops_run_sym (ω := ω) (xs := []) (ys := []) hr hD
-    (by rw [show ops ([] : List Instr) ++ symAddr r s ++ ops [] = symAddr r s by simp [ops]]
-        exact hres)
-  obtain ⟨t', h1, h2, h3, h4, h5, h6⟩ := hrun [] t rfl (by simp [hpc]) hh ha
-  simp only [List.nil_append, List.append_nil] at he hcode h1 hlen
-  obtain ⟨hM, -, -, hpc', hall⟩ := Sel.run_straight (A := arch) (abi := linux) laws cy hwx he
-    (by show t.mem.CodeAt t.regs.pc code; rw [hpc]; exact hcode)
-    (fun i hi => by
-      have hb : ∀ i' : Instr, i' = .auipc r u ∨ i' = .opImm .addi r r v →
-          Sel.Straight (A := arch) linux ω i' := by
-        rintro i' (rfl | rfl) <;>
-          exact straight_basic (by simp [Instr.valid]) rfl rfl (by simpa [Instr.writes, sp_zw] using hrs)
-      rcases List.mem_cons.1 hi with rfl | hi
-      · exact hb _ (Or.inl rfl)
-      rcases List.mem_cons.1 hi with rfl | hi
-      · exact hb _ (Or.inr rfl)
-      exact absurd hi List.not_mem_nil) h1
-  have hpc'' : t'.regs.pc = t.regs.pc + UInt64.ofNat code.length := hpc'
-  obtain ⟨i, hi1, hi2, hi3⟩ := hQ
-  refine ⟨t', ⟨by rw [← hlen]; exact hM, by
-      rw [← hlen]; exact hall.mono fun x hx => ⟨i, hi1, hi2, hx.trans hi3⟩⟩, ?_, h2, h3, h5, h6⟩
-  rw [hpc'', encodeAll_length he, hlen, hpc]; rfl
-
-/-- The entry of a frame of `W` words, which also puts the data region's address into `gp` with
-the option `mb`. -/
-theorem run_entryM {ω : Oracle} {mb : Bool} {lo N j' W cy : Nat} {ra p : UInt64}
-    {ρ : Asm.Ref → Option UInt64} {t : State} (hra : t.regs.x Reg.ra = ra)
-    (hsp : t.regs.x Reg.sp = Sel.wa lo (j' + fw W)) (hW : W < maxFrame)
-    (hc : Sel.SeqAt (A := arch) t.mem ρ p ((calls k c mb).entry W)) (hpc : t.regs.pc = p)
-    (hp : p % 4 = 0) (hjN : j' + fw W ≤ N) (hR : Sel.Region t.mem lo N) (hwx : t.mem.WxorX)
-    (hh : t.world.halted = false) :
-    ∃ t', Sel.Leg (A := arch) linux ω (Sel.SpFrom (A := arch) lo N j') t cy
-        ((calls k c mb).entry W).length t' ∧
-      t'.regs.pc = p + UInt64.ofNat (4 * ((calls k c mb).entry W).length) ∧
-      t'.regs.x Reg.sp = Sel.wa lo j' ∧ Sel.word t'.mem lo (j' + W) = ra ∧
-      t'.world = t.world ∧ Memory.Frame t.mem t'.mem ∧ Sel.LowSame lo t.mem t'.mem ∧
-      Sel.Region t'.mem lo N ∧
-      (∀ q, q < N → q ≠ j' + W → Sel.word t'.mem lo q = Sel.word t.mem lo q) ∧
-      (∀ q, q ≠ Reg.sp → q ≠ gp → t'.regs.get q = t.regs.get q) ∧
-      (mb = true → ∀ D, ρ (.sym Sel.memSym) = some D → t'.regs.get gp = D) := by
-  cases mb with
-  | false =>
-    have e : (calls k c false).entry W = ops (entryIs W) := by simp [calls] <;> rfl
-    rw [e] at hc ⊢
-    obtain ⟨t', h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩ :=
-      run_entryT (ω := ω) (cy := cy) hra hsp hW hc hpc hp hjN hR hh
-    exact ⟨t', h1, by rw [h2]; rfl, h3, h4, h5, h6, h7, h8, h9, fun q hq _ => h10 q hq, nofun⟩
-  | true =>
-    have e : (calls k c true).entry W = ops (entryIs W) ++ symAddr gp Sel.memSym := by
-      simp [calls] <;> rfl
-    rw [e] at hc ⊢
-    obtain ⟨hc₁, hc₂⟩ := Sel.seqAt_append asm_laws hc
-    have h8 : Asm.seqSize arch (ops (entryIs W)) = 8 := (seqSize_eq (ops (entryIs W))).trans rfl
-    rw [h8] at hc₂
-    obtain ⟨ie, code, hr2, -, -⟩ := id hc₂
-    obtain ⟨i₁, -, h₁, -, -⟩ := Asm.resolveAt_cons_inv hr2
-    obtain ⟨D, -, hD, -, -⟩ := resolve_auipc h₁
-    obtain ⟨t₁, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩ :=
-      run_entryT (ω := ω) (cy := cy) hra hsp hW hc₁ hpc hp hjN hR hh
-    have hgt := fw_gt W
-    have hc₂' : Sel.SeqAt (A := arch) t₁.mem ρ (p + 8) (symAddr gp Sel.memSym) := by
-      obtain ⟨ins, cd, hr, he, hcd⟩ := hc₂
-      exact ⟨ins, cd, hr, he, Sel.codeAt_frame hwx h6 _ _ hcd⟩
-    obtain ⟨t₂, l2, hp2, hm2, hw2, hg2, ho2⟩ := leg_symAddr (ω := ω) (cy := cy + 2)
-      (t := t₁) (by decide) (by decide) hc₂' hD h2
-      (⟨j', Nat.le_refl _, by omega, h3⟩ : Sel.SpFrom (A := arch) lo N j' t₁) (h6.wxorx hwx)
-      (by rw [h5]; exact hh) (by rw [h2]; exact aligned_add (k := 8) hp rfl)
-    refine ⟨t₂, by show Sel.Leg (A := arch) linux ω _ t cy (2 + 2) t₂; exact h1.trans l2, ?_, ?_,
-      by rw [hm2]; exact h4,
-      hw2.trans h5, by rw [hm2]; exact h6, by rw [hm2]; exact h7, by rw [hm2]; exact h8,
-      fun q hq hq' => by rw [hm2]; exact h9 q hq hq', fun q h1 h2 => (ho2 q h2).trans (h10 q h1),
-      fun _ D' hD' => by rw [hg2]; rw [hD'] at hD; exact (Option.some.inj hD).symm⟩
-    · rw [hp2, UInt64.add_assoc]; rfl
-    · exact (get_x (r := t₂.regs) (q := Reg.sp) (by decide)).symm.trans
-        ((ho2 _ (by decide)).trans ((get_x (by decide)).trans h3))
-
 variable {mb : Sel.Flags} {P : Lin.Prog}
 
 /-- RV64's call operations satisfy the call laws for `k ≤ 12` and `c ≤ 10`. -/
@@ -392,8 +304,7 @@ theorem calls_laws (hk : k ≤ 12 ∧ c ≤ 10) :
   cnt_call i pc fn g args d gf hgf := by
     simp only [counts, instrs, conv_k, conv_c, Sel.calleeFrame_eq hgf]
     simp only [Sel.CallOps.callIs, List.length_append, List.length_map, entryLen]
-    have he : ∀ W, ((calls k c mb).entry W).length = 2 + (if mb.memBase then 2 else 0) := by
-      intro W; rcases mb with ⟨_ | _, _⟩ <;> rfl
+    have he : ∀ W, ((calls k c mb).entry W).length = 2 := fun _ => rfl
     rw [he, List.length_singleton]; omega
   cnt_ret i pc fn rl d hrl := by
     simp only [conv_k, conv_c] at hrl ⊢
@@ -523,15 +434,14 @@ theorem calls_laws (hk : k ≤ 12 ∧ c ≤ 10) :
     refine ⟨t', L, h1, ⟨by rw [h2, seqSize_eq]; rfl, (h5 Reg.sp (by decide)).trans hB.2.1, hB.2.2⟩,
       h4, by rw [h3]; exact Memory.Frame.refl _, Sel.LowSame.of_eq h3, h3 ▸ hR,
       fun q _ _ => by rw [h3], fun y hy => h5 _ (loc_ne hk hy (show Free Reg.ra by decide)),
-      fun _ hB => regOk_of_gp (h5 gp (by decide)) hB⟩
-  run_entry {ω lo N j' W F cy σ ra p ρ t} hra hc hρ hpc hfa _ hFW hjN hR hwx hh := by
+      fun _ _ => trivial⟩
+  run_entry {ω lo N j' W F cy σ ra p ρ t} hra hc _ hpc hfa _ hFW hjN hR _ hh := by
     simp only [conv_k, conv_c] at hFW
     simp only [conv, hFW] at hjN
-    obtain ⟨t', L, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩ := run_entryM (ω := ω) (cy := cy)
-      hra.1 hra.2.1 hra.2.2 hc hpc hfa hjN hR hwx hh
-    exact ⟨t', L, by show t'.regs.pc = _; rw [h1, seqSize_eq], h2, h3, h4, h5, h6, h7, h8,
-      fun y hy => h9 _ (loc_nesp hk hy) (loc_ne hk hy (by decide)),
-      fun hm D hD => h10 hm D (by rw [hρ]; exact hD)⟩
+    obtain ⟨t', L, h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := run_entryT (ω := ω) (cy := cy)
+      hra.1 hra.2.1 hra.2.2 hc hpc hfa hjN hR hh
+    exact ⟨t', L, by show t'.regs.pc = _; rw [h1, seqSize_eq]; try rfl, h2, h3, h4, h5, h6, h7, h8,
+      fun y hy => h9 _ (loc_nesp hk hy), trivial⟩
   tail_ne _ := by simp [calls]
   run_tail {ω lo N j cy ra fn code t a} hok hsp _ hjN hra he hc _ hR hh ha hraOk := by
     have hal : ra % 4 = 0 := hraOk { t with regs := { t.regs with pc := ra } } rfl
@@ -542,7 +452,7 @@ theorem calls_laws (hk : k ≤ 12 ∧ c ≤ 10) :
       hjN hra hal he hc hR hh ha
     refine ⟨t', L, h1, h2, h3, h4, fun i hi => h5 _ (resR_ne_of hi (by decide))
       (resR_ne_of hi (by decide)), fun y hy => h5 _ (loc_ne hk (by omega) (by decide))
-      (loc_ne hk (by omega) (by decide)), fun _ hB hm D hD => (h5 gp (by decide) (by decide)).trans (hB hm D hD)⟩
+      (loc_ne hk (by omega) (by decide)), fun _ _ => trivial⟩
 
 end Laws
 

@@ -51,8 +51,10 @@ while a jump to an address that is not a multiple of 4 faults. Its Linux model t
 number in `a7`, the arguments in `a0` to `a5` and returns the result in `a0`, with the numbers of
 arm64, and its ELF files have the machine `EM_RISCV` and pages of 4 KiB.
 
-The RV64 selector puts the data region's address into `gp` at every function's entry, so a load or
-store of the data region is an `add` and the access. A compare-and-branch reaches 4 KiB, and when
+A Lin address is the RV64 machine address too, and main loads the data region's address by
+`auipc x, mp_mem; addi x, x, mp_mem`. A load or store of the data region is `off(a)` when the
+offset is below 2048, and otherwise `t0 := a + off` and `0(t0)`. No code writes `gp` or `tp`,
+which the ABI reserves. A compare-and-branch reaches 4 KiB, and when
 some branch of a program would not reach its label, every conditional branch of the program
 becomes a branch over a `jal` to the label, which reaches 1 MiB. Calls
 are `jal` too, so a program whose code exceeds 1 MiB is refused, and so is a function with 250
