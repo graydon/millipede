@@ -385,29 +385,44 @@ theorem frameless_saves {k c : Nat} {fn : Lin.Fn} (h : frameless k c fn = true)
     cases ins <;> simp_all [RegAlloc.Live.changes, RegAlloc.Live.defsBy, RegAlloc.Live.defs]
   · exact Or.inl hx
 
-theorem abiW_cases (k c : Nat) (fn : Lin.Fn) :
-    (abiW k c fn = 0 ∧ frameless k c fn = true) ∨ abiW k c fn = Sel.frameW k c fn.frame := by
-  unfold abiW; split <;> simp_all
+theorem alignW_bounds (r : Bool) (w : Nat) : w ≤ alignW r w ∧ alignW r w ≤ w + 1 := by
+  unfold alignW; omega
 
-theorem abiW_le (k c : Nat) (fn : Lin.Fn) : abiW k c fn ≤ Sel.frameW k c fn.frame := by
+theorem abiW_cases (k c : Nat) (fn : Lin.Fn) :
+    (abiW k c fn = 0 ∧ frameless k c fn = true) ∨
+      (Sel.frameW k c fn.frame ≤ abiW k c fn ∧ abiW k c fn ≤ Sel.frameW k c fn.frame + 1) := by
+  unfold abiW; split
+  · simp_all
+  · exact Or.inr (alignW_bounds _ _)
+
+theorem abiW_le (k c : Nat) (fn : Lin.Fn) : abiW k c fn ≤ Sel.frameW k c fn.frame + 1 := by
   rcases abiW_cases k c fn with h | h <;> omega
+
+/-- Under the standard convention a frame that is not empty, with the return address of a
+function that returns, is an even number of words, so a function entered with `rsp` a multiple
+of 16, less the return address its `call` pushed when it returns, keeps `rsp` a multiple of 16
+after its entry and at each of its calls. -/
+theorem abiW_even (k c : Nat) (fn : Lin.Fn) (h : frameless k c fn = false) :
+    (abiW k c fn + if returns fn then 1 else 0) % 2 = 0 := by
+  unfold abiW alignW; simp only [h, Bool.false_eq_true, ↓reduceIte]; split <;> omega
 
 /-- The words of the frame of `fn`: `abiW` under the standard convention, otherwise all of
 `frameW`. -/
 def fwX (k c : Nat) (mb : Sel.Flags) (fn : Lin.Fn) : Nat :=
   if mb.abi then abiW k c fn else Sel.frameW k c fn.frame
 
-theorem fwX_le (k c : Nat) (mb : Sel.Flags) (fn : Lin.Fn) : fwX k c mb fn ≤ Sel.frameW k c fn.frame := by
+theorem fwX_le (k c : Nat) (mb : Sel.Flags) (fn : Lin.Fn) :
+    fwX k c mb fn ≤ Sel.frameW k c fn.frame + 1 := by
   unfold fwX; split
   · exact abiW_le k c fn
-  · exact Nat.le_refl _
+  · exact Nat.le_succ _
 
 theorem fwX_slot {k c : Nat} {mb : Sel.Flags} {fn : Lin.Fn} {x : Nat} (hx : x < fn.frame)
     (hk : k + c ≤ x) : x - c < fwX k c mb fn := by
   unfold fwX; split
   · rcases abiW_cases k c fn with h | h
     · have := frameless_frame h.2; omega
-    · rw [h]; exact Sel.slot_lt_frameW hx hk
+    · have := Sel.slot_lt_frameW (c := c) hx hk; omega
   · exact Sel.slot_lt_frameW hx hk
 
 theorem abiSaves_lt_fwX {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {g x : Nat}
@@ -421,7 +436,7 @@ theorem abiSaves_lt_fwX {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {g x : Nat}
       | some fn =>
         rw [Sel.calleeFn_eq hg] at hw
         simp [hg, frameless_saves hw.2] at h
-    · rw [hw]; exact hl
+    · omega
   · exact hl
 
 theorem conv_fw_def {k c : Nat} {mb : Sel.Flags} (ha : ¬mb.abi = true) (fn : Lin.Fn) :
@@ -434,7 +449,8 @@ def conv (k c : Nat) (mb : Sel.Flags) (pl : Plat := {}) : Sel.Conv arch where
   φ := φ.words k c
   fw := fwX k c mb
   fw_slot _ _ hx hk := fwX_slot hx hk
-  fw_call _ _ _ _ h := by simp [fwX, abiW, frameless_call h]
+  fw_call fn _ _ _ h := by
+    simp only [fwX, abiW, frameless_call h]; split <;> simp [(alignW_bounds _ _).1]
   raW := fwX k c mb
   next fn := fwX k c mb fn + 1
   last := fwX k c mb

@@ -18,7 +18,8 @@ that does not renumber the program, and that the link keeps the order of compila
 each module comes after the modules it imports from, and reorders the modules otherwise. The link
 sizes the data region from the modules' exported memory needs to `Program.memBytes`, and a wrong
 offset or a missing call site in the top module's form, a callee that no module exports and a
-lowered exported memory need are each refused.
+lowered exported memory need are each refused. Under the standard convention a function that
+nothing in its module calls takes its word parameters in the System V argument registers.
 -/
 
 namespace Millipede.Tests.Sep.Modular
@@ -149,5 +150,27 @@ def lowerNeeds (outs : List Mod.Out) : List Mod.Out :=
      (Mod.link T (outsWithForm (fun f => { f with sites := (0, "nosuch") :: f.sites }) outs)).toBool,
      (Mod.link T (lowerNeeds outs)).toBool]
   | _, _ => []
+
+/-- A module of one function, `add2`, which adds its two word parameters and which nothing in the
+module calls, where every call of it passes the `w` argument words that the source records. -/
+def add2Src (w : Nat) : Mod.Src :=
+  { prog := "p", name := "m", imports := [], deps := [], top := none, info := none,
+    fns := [{ name := "add2", frame := Flat.FR + 3, mem := 0, words := w, ret := [.slot (Flat.FR + 2)],
+              body := .bin .add (Flat.FR + 2) (.slot Flat.FR) (.slot (Flat.FR + 1)) }] }
+
+/-- The registers of `add2`'s two parameters at its entry, as the x64 module compile under the
+standard convention records them in its signature. -/
+def add2Regs (w : Nat) : Option (List X64.Reg) :=
+  let o : Compile.Options := { abi := true }
+  match Mod.compile (Mod.x64Tgt o) o (add2Src w) (fun _ => none) with
+  | .ok out => out.exports.head?.bind fun s =>
+      [Flat.FR, Flat.FR + 1].mapM fun y => (s.entry.lookup y).map (X64.loc (Compile.x64K o))
+  | .error _ => none
+
+-- Nothing in its module calls `add2`, and its two word parameters still arrive in `rdi rsi`,
+-- because the pins follow the argument words its source records. With 0 recorded words they
+-- arrive elsewhere.
+#guard add2Regs (Flat.FR + 2) == some [.rdi, .rsi]
+#guard (add2Regs 0).isSome && add2Regs 0 != some [.rdi, .rsi]
 
 end Millipede.Tests.Sep.Modular

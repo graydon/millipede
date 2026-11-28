@@ -597,7 +597,7 @@ theorem Laws.sim_ret (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
   obtain ⟨-, hc₂⟩ := seqAt_append hl hcodec
   have hOk₃ : O.Ok m₃ := hL.ok_pc haddrOk (by rw [hpc₃, hra])
   obtain ⟨m₄, hr₄, hs₄, hlen₄, hS₄, hsp₄, hslot₄, hq₄, hp₄⟩ := R.run_retW (ω := ω) hO hE
-    (List.mem_of_getElem? hfa) hsfc.ok (C.fw_call fa _ _ _ (List.mem_of_getElem? hcall) ▸ hroomc) hdst hret hrw (hmem₃ ▸ hM.region) hsp₃
+    (List.mem_of_getElem? hfa) hsfc.ok (by have := C.fw_call fa _ _ _ (List.mem_of_getElem? hcall); omega) hdst hret hrw (hmem₃ ▸ hM.region) hsp₃
     (hL.ok_ret hM.ok haddrOk) (by rw [hw₃]; exact hM.halted) hOk₃
   dsimp only [AbiOps.res] at hp₄ hslot₄ hlen₄
   obtain ⟨hrunS, -, hpcS, hallS⟩ := Ops.run_ops (ω := ω) hO hl hil

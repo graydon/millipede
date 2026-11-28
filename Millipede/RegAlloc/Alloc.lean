@@ -244,8 +244,13 @@ structure Classes where
   pairs `(y, i)` of a slot and an argument number: when slot `y` is live at the function's entry,
   its web gets location `k + i` if that location is allowed for it, so a convention that passes
   argument `i` in caller-saved register `i` needs no move at entry. The pairs depend on `w`
-  because the slot of a word parameter depends on how many parameters the function has. -/
+  because the argument that follows the word parameters depends on how many there are. -/
   pins : Nat → List (Nat × Nat) := fun _ => []
+  /-- The number of argument words of each function, by its number, which selects its `pins`,
+  when the functions' signatures give it. With `none` a function takes the words of its first
+  call, which in a whole program, where every function is called and every call of a function
+  passes its argument words, is the same number. -/
+  words : Option (Nat → Nat) := none
   /-- Whether a pinned parameter `(y, i)` that is live after an instruction destroying location
   `k + i` is first copied at its function's entry (`EntryCopy`), so that the parameter can keep
   its argument location at entry and the copy takes another location. The same option sets to
@@ -559,11 +564,19 @@ def callWords (fs : List Lin.Fn) : Array Nat :=
       if t[g]! = 0 then t.set! g args.length else t
     | _ => t) t) #[]
 
+/-- The number of argument words of function `i` under the classes `cl`, where `cw` is
+`callWords` of the program: the one that `cl.words` gives, and otherwise the words of the
+function's first call. -/
+def Classes.wordsAt (cl : Classes) (cw : Array Nat) (i : Nat) : Nat :=
+  match cl.words with
+  | some f => f i
+  | none => cw.getD i 0
+
 /-- Allocate a program with the register classes `cl` in every function. The result is the target
 program, the maps for the checker and the statistics of each function. -/
 def allocate (cl : Classes) (P : Prog) : Prog × Array (Array LocMap) × List FnRes := Id.run do
   let rl := Lin.natAt P.retLens
-  let ws := callWords P.funs
+  let cw := callWords P.funs
   let mut res : Array FnRes := #[]
   for fn in P.funs do
     let entryLive := fun g => ((res[g]?).map fun r => (r.maps.getD 0 []).map (·.1)).getD []
@@ -571,7 +584,7 @@ def allocate (cl : Classes) (P : Prog) : Prog × Array (Array LocMap) × List Fn
     -- The hints put values in caller-saved registers, which can lengthen a frame that would
     -- otherwise hold only preserved locations by the save words of all of them: keep the
     -- allocation without hints when its frame is shorter.
-    let w := ws.getD res.size 0
+    let w := cl.wordsAt cw res.size
     let rh := allocFn rl cl false fn entryLive entryMaps w
     let rn := allocFn rl { cl with resReg := fun _ => none, argReg := fun _ => none, callHint := false } false fn
       entryLive entryMaps w
@@ -611,11 +624,11 @@ open Lin (Instr Prog)
 when it is live at the entry and after an instruction that destroys location `cl.k + i`. -/
 def entryCopies (cl : Classes) (P : Prog) : Nat → List Nat :=
   let lv := Live.compute P
-  let ws := callWords P.funs
+  let cw := callWords P.funs
   let ys := (P.funs.zipIdx.map fun (fn, i) =>
     let code := fn.code.toArray
     let live := lv.getD i #[]
-    ((cl.pins (ws.getD i 0)).filter fun (y, i) => (live.getD 0 []).contains y &&
+    ((cl.pins (cl.wordsAt cw i)).filter fun (y, i) => (live.getD 0 []).contains y &&
       (List.range code.size).any fun pc =>
         (cl.kill code[pc]!).1.contains i && (live.getD (pc + 1) []).contains y).map (·.1)).toArray
   fun i => ys.getD i []
