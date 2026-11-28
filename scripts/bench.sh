@@ -95,6 +95,8 @@ cc_for() {  # arch opt out src [extra flags]
   esac
 }
 for p in $PROGS; do
+  # the reference image is built whichever architectures are selected
+  case " $ARCHS " in *" x64 "*) ;; *) cc_for x64 O2 "$OUT/c/$p.x64.O2" "bench/c/$p.c" ;; esac
   for a in $ARCHS; do
     for o in O1 O2; do cc_for "$a" "$o" "$OUT/c/$p.$a.$o" "bench/c/$p.c"; done
   done
