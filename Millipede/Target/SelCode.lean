@@ -161,9 +161,53 @@ structure CallOps (A : Asm.Arch) (O : Ops A) where
   addressable. -/
   RBase : Nat → Nat → Nat → A.isa.Regs → Prop
 
+/-- The pieces of the caller's moves of the returned words into their locations after a call,
+which every calling convention builds the same way. -/
+structure ResOps (A : Asm.Arch) (O : Ops A) where
+  /-- The register of returned word `i`, for `i < maxRet`. -/
+  resR : Nat → O.Reg
+  maxRet : Nat
+  /-- The temporary of the parallel moves of the returned words. -/
+  tmpR : O.Reg
+  /-- Sets up the addressing of the result stores into the locations from `d` on. -/
+  resPre : Nat → List A.isa.Instr
+  /-- Stores register `r` into the running frame's slot of location `x`, after `resPre d`. -/
+  stR : Nat → Nat → O.Reg → List A.isa.Instr
+  /-- The result stores into the locations from `d` on of the frame at word `j` are
+  addressable. -/
+  RBase : Nat → Nat → Nat → A.isa.Regs → Prop
+
+/-- The fuel of the result moves, which bounds their number: `n` moves and one more for each
+cycle, of which there are at most `n / 2`. -/
+def CallOps.resFuel (n : Nat) : Nat := n + n / 2
+
+namespace ResOps
+
+variable {O : Ops A} (RO : ResOps A O) (k c : Nat)
+
+/-- The code of one move after a call into the locations from `d` on: a copy into a register, or
+the store of a register into a slot. -/
+def emitW (d : Nat) : Place O.Reg × Place O.Reg → List A.isa.Instr
+  | (.inl r, .inl r') => O.mv r r'
+  | (.inr (.slot x), .inl r) => RO.stR d x r
+  | _ => []
+
+/-- The caller's moves of the `n` returned words into the locations from `d` on, sequentialised
+through `tmpR`. -/
+def retW (d n : Nat) : Option (List A.isa.Instr) :=
+  (PMove.seq (.inl RO.tmpR) (CallOps.resFuel n) (Sel.resMoves RO.resR (O.place (k + c)) d 0 n)).map
+    fun l => RO.resPre d ++ l.flatMap (RO.emitW d)
+
+end ResOps
+
 namespace CallOps
 
 variable {O : Ops A} (CO : CallOps A O) (k c : Nat)
+
+/-- The result-move pieces of `CO`. -/
+def res : ResOps A O :=
+  { resR := CO.resR, maxRet := CO.maxRet, tmpR := CO.tmpR, resPre := CO.resPre, stR := CO.stR,
+    RBase := CO.RBase }
 
 /-- Saves the `n` location registers from `x` on that `keep` names into the words from `x` on of
 a callee frame of `W` words. -/
@@ -229,27 +273,10 @@ def restores : Nat → Nat → List A.isa.Instr
   | _, 0 => []
   | x, n + 1 => CO.ldF x (O.preg x) ++ restores (x + 1) n
 
-/-- The code of one move after a call into the locations from `d` on: a copy into a register, or
-the store of a register into a slot. -/
-def emitW (d : Nat) : Place O.Reg × Place O.Reg → List A.isa.Instr
-  | (.inl r, .inl r') => O.mv r r'
-  | (.inr (.slot x), .inl r) => CO.stR d x r
-  | _ => []
-
 /-- The moves of the returned operands into the result registers, sequentialised through `tmpR`. -/
 def retLd (os : List Operand) : Option (List A.isa.Instr) :=
   (PMove.seq (.inl CO.tmpR) (2 * os.length + 1)
     (Sel.retMoves CO.resR (O.place (k + c)) 0 os)).map (·.flatMap O.emit)
-
-/-- The fuel of the result moves, which bounds their number: `n` moves and one more for each
-cycle, of which there are at most `n / 2`. -/
-def resFuel (n : Nat) : Nat := n + n / 2
-
-/-- The caller's moves of the `n` returned words into the locations from `d` on, sequentialised
-through `tmpR`. -/
-def retW (d n : Nat) : Option (List A.isa.Instr) :=
-  (PMove.seq (.inl CO.tmpR) (resFuel n) (Sel.resMoves CO.resR (O.place (k + c)) d 0 n)).map
-    fun l => CO.resPre d ++ l.flatMap (CO.emitW d)
 
 /-- The block of a call to function `g`, whose code is `gf?`, with the argument words `args`, the
 results going to the locations from `d` on, the save set `keep` and the callee's entry set
@@ -259,7 +286,7 @@ def callBlock (g : Nat) (args : List Operand) (d : Nat) (keep ent : Nat → Bool
   | none => .error "select: call to a missing function"
   | some gf =>
     if args.length ≤ gf.frame then
-      match (CO.cSeq k c gf.frame args ent).isSome, CO.retW k c d gf.ret.length with
+      match (CO.cSeq k c gf.frame args ent).isSome, CO.res.retW k c d gf.ret.length with
       | true, some rw => .ok (CO.callIs k c g gf.frame args keep ent ++ rw.map O.op, [])
       | _, _ => .error "select: no sequence for a parallel move of the arguments or results"
     else .error "select: more arguments than the callee's frame"

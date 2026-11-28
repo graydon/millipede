@@ -70,7 +70,11 @@ structure Conv (A : Asm.Arch) where
   /-- An invariant of the registers in every related state, given the symbol map: on arm64 with
   `Options.memBase`, that `x29` holds the data region's address. -/
   regOk : (String → Option UInt64) → A.isa.Regs → Prop := fun _ _ => True
-  next_gt : ∀ F, frameW k c F < next F
+  /-- The word of a frame of `F` locations, counted from the frame's first word, that holds the
+  return address. It lies above the frame's words and below the next frame. -/
+  raW : Nat → Nat := frameW k c
+  raW_ge : ∀ F, frameW k c F ≤ raW F := by intro; exact Nat.le_refl _
+  next_gt : ∀ F, raW F < next F
   last_ge : ∀ F, frameW k c F ≤ last F
   /-- An invariant of memory that system calls rely on given the symbol map, such as library code
   at a fixed address and a table of its addresses after the image. It speaks only of permissions
@@ -91,6 +95,10 @@ structure Conv (A : Asm.Arch) where
   saves : Lin.Prog → Nat → Nat → Bool := fun P g x => decide (x < min k (calleeFrame P g))
   saves_lt : ∀ P g x, saves P g x = true → x < min k (calleeFrame P g) := by
     intro _ _ _ h; exact of_decide_eq_true h
+
+/-- The next frame starts above the words of a frame. -/
+theorem Conv.frameW_lt_next {A : Asm.Arch} (C : Conv A) (F : Nat) : frameW C.k C.c F < C.next F :=
+  Nat.lt_of_le_of_lt (C.raW_ge F) (C.next_gt F)
 
 /-- A call saves every register location of the caller that is below the callee's frame size,
 whether or not the callee writes it. -/
@@ -181,7 +189,7 @@ def Frames (m : Memory) : Nat → Flat.Frame → List Lin.Act → Nat → RegVie
   | g, fr, [], j, rv => j + C.last (calleeFrame P g) = N ∧
       LocsOk lo C.k C.c rv m j (calleeFrame P g) fr
   | g, fr, a :: st, j, rv => LocsOk lo C.k C.c rv m j (calleeFrame P g) fr ∧
-      RetOk C P AP σ lo m a g (j + frameW C.k C.c (calleeFrame P g)) ∧
+      RetOk C P AP σ lo m a g (j + C.raW (calleeFrame P g)) ∧
       ∃ rv' : RegView, (∀ x, x < C.k → rv' x = callerView lo (C.saves P g) m j rv x) ∧
         Frames m a.fn a.frame st (j + C.next (calleeFrame P g)) rv'
 
@@ -277,7 +285,7 @@ theorem frames_le {m : Memory} : ∀ (st : List Lin.Act) (g : Nat) (fr : Flat.Fr
     have := h.1; have := C.last_ge (calleeFrame P g); exact ⟨by omega, fun h => absurd rfl h⟩
   | a :: st, g, _, _, _, ⟨_, _, _, _, h⟩ => by
     have := (frames_le st a.fn a.frame _ _ h).1
-    have := C.next_gt (calleeFrame P g)
+    have := C.frameW_lt_next (calleeFrame P g)
     exact ⟨by omega, fun _ => by omega⟩
 
 /-- `Frames` depends on memory only through the words from `j` up to `N`. -/
@@ -290,6 +298,7 @@ theorem frames_congr {m m' : Memory} : ∀ (st : List Lin.Act) (g : Nat) (fr : F
       have := slot_lt_frameW (c := C.c) hx hk; exact hc _ (by omega) (by omega)) h.2⟩
   | a :: st, g, _, j, rv, hc, ⟨h1, h2, rv₀, h3, h4⟩ => by
     have hle := (frames_le st a.fn a.frame _ _ h4).1
+    have := C.frameW_lt_next (calleeFrame P g)
     have := C.next_gt (calleeFrame P g)
     refine ⟨locsOk_congr (fun x hx hk => by
       have := slot_lt_frameW (c := C.c) hx hk; exact hc _ (by omega) (by omega)) h1,
@@ -322,7 +331,8 @@ theorem frames_update {m m' : Memory} {g : Nat} {fr fr' : Flat.Frame} {st : List
   | nil => exact ⟨h.1, hL⟩
   | cons a st =>
     obtain ⟨-, h2, rv₀, h3, h4⟩ := h
-    have := C.next_gt (calleeFrame P g)
+    have := C.frameW_lt_next (calleeFrame P g)
+    have := C.next_gt (calleeFrame P g); have := C.raW_ge (calleeFrame P g)
     have hle := (frames_le st a.fn a.frame _ _ h4).1
     refine ⟨hL, retOk_congr (hc _ (by omega) (by omega)) h2, rv₀, fun x hx => ?_,
       frames_congr st a.fn a.frame _ _ (fun i hi hi' => hc i (by omega) hi') h4⟩
@@ -344,7 +354,7 @@ theorem frames_call {m m' : Memory} {g g' : Nat} {fr fc fr' : Flat.Frame} {st : 
     {j j' : Nat} {rv rv' : RegView} {act : Lin.Act} (h : Frames C P AP σ lo N m g fr st j rv)
     (hact : act.fn = g ∧ act.frame = fc) (hj : j' + C.next (calleeFrame P g') = j)
     (hL : LocsOk lo C.k C.c rv' m' j' (calleeFrame P g') fr')
-    (hra : RetOk C P AP σ lo m' act g' (j' + frameW C.k C.c (calleeFrame P g')))
+    (hra : RetOk C P AP σ lo m' act g' (j' + C.raW (calleeFrame P g')))
     (hkeep : ∀ i, j ≤ i → i < N → word m' lo i = word m lo i)
     (hsave : ∀ x, C.saves P g' x = true →
       word m' lo (j' + x) = if x < calleeFrame P g ∧ C.saves P g x = true then fc x else rv x)
@@ -562,7 +572,7 @@ theorem matchAt_call (hM : MatchAt C P AP σ lo N s m fn f a j) {g : Nat} {args 
     (hok : C.ok ag lo j') (hpc : A.isa.pc m'.regs = ag + UInt64.ofNat (fg.labelOff 0))
     (hsp : A.isa.sp m'.regs = wa lo j')
     {cf : Flat.Frame} (hL : LocsOk lo C.k C.c (C.reg m'.regs) m'.mem j' gf.frame cf)
-    (hra : word m'.mem lo (j' + frameW C.k C.c gf.frame) =
+    (hra : word m'.mem lo (j' + C.raW gf.frame) =
       a + UInt64.ofNat (f.labelOff s.pc + C.retOff P s.fn s.pc g args d))
     (hkeep : ∀ k, j ≤ k → k < N → word m'.mem lo k = word m.mem lo k) {keep : Nat → Bool}
     (hkF : ∀ x, x < C.k → ¬(x < fn.frame ∧ C.saves P s.fn x = true) → keep x = true)
@@ -616,7 +626,7 @@ theorem MatchAt.caller (hM : MatchAt C P AP σ lo N s m fn f a j) {act : Lin.Act
     ∃ (fa : Lin.Fn) (args : List Operand) (fc : Asm.Fn A) (addr : UInt64),
       P.funs[act.fn]? = some fa ∧ AP.funs[act.fn]? = some fc ∧ σ fc.name = some addr ∧
       0 < act.pc ∧ fa.code[act.pc - 1]? = some (.call s.fn args act.dst) ∧
-      word m.mem lo (j + frameW C.k C.c fn.frame) =
+      word m.mem lo (j + C.raW fn.frame) =
         addr + UInt64.ofNat (fc.labelOff (act.pc - 1) + C.retOff P act.fn (act.pc - 1) s.fn args act.dst) ∧
       j + C.next fn.frame + frameW C.k C.c fa.frame ≤ N := by
   have hFr := hM.frames

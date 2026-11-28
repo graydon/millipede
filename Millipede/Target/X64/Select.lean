@@ -734,7 +734,7 @@ def fnOk (fn : Lin.Fn) : Bool := fn.frame < 2 ^ 24 && fn.ret.length ≤ 8
 /-- x64's part of the shared selection driver with `k` preserved and `c` caller-saved register
 locations: the blocks, the entry `sub rsp, 8F`, and the limits on frames and returned words. With
 caller-saved locations a function returns at most five words, in `rax rcx rdx rsi rdi`; the last
-three are also locations' registers, which `Sel.CallOps.retLd` and `Sel.CallOps.retW` handle as parallel moves. -/
+three are also locations' registers, which `Sel.CallOps.retLd` and `Sel.ResOps.retW` handle as parallel moves. -/
 def selector (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (pl : Plat := {})
     (ms : String := "") : Sel.Selector arch where
   instr P i pc fn ins := selInstr k c mb lvo P i pc fn ins pl

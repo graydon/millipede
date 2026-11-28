@@ -32,8 +32,8 @@ writes only the callee's locations live at its entry (`R_call`).
 A convention in which the callee saves what it overwrites needs less. A call then keeps only the
 locations live after it that are not its results (`keepLive`, `R_callLive`), and each function
 saves the preserved locations its own instructions change (`saveSet`). When every function's
-entry live set lies in the argument locations `[k, k + A)`, which `entryIn` checks, a call writes
-only those locations of the callee and does not read the callee's live set (`R_callArgs`).
+entry live set lies in the argument locations `[k, k + A)`, which `entryIn` checks, a function
+reads only argument locations at its entry (`liveIn_entry`).
 -/
 
 namespace Millipede.RegAlloc
@@ -125,8 +125,8 @@ theorem keepCall_of_keepLive {lvo : Option LiveSets} {i pc F d n : Nat} {args : 
 /-! ## Callee entry sets in the argument locations
 
 A convention that passes argument `j` in location `k + j` needs each function's entry live set to
-lie in `[k, k + A)`, where `A` is the number of argument locations. A call then writes only those
-locations of the callee, whatever the callee's live set. -/
+lie in `[k, k + A)`, where `A` is the number of argument locations. A call then needs to write
+only those locations of the callee. -/
 
 /-- Whether every location live at the entry of every function lies in `[k, k + A)`. -/
 def entryOk (k A : Nat) (lv : LiveSets) : Bool :=
@@ -384,16 +384,6 @@ theorem R_call (P : Prog) {g i pc d F : Nat} {args : List Operand} {cf cf' fr fr
     R P ⟨g, 0, cf, ⟨i, pc + 1, fr, d⟩ :: st, mem, w, clk⟩
       ⟨g, 0, cf', ⟨i, pc + 1, fr', d⟩ :: st, mem, w, clk⟩ :=
   R_callLive P hc fun x hx => h x (keepCall_of_keepLive hx)
-
-/-- `R_callLive` when `entryIn` accepts, so the callee's frame need agree only on the argument
-locations `[k, k + A)`. -/
-theorem R_callArgs (P : Prog) {k A g i pc d : Nat} (he : entryIn k A (of P) = true)
-    {cf cf' fr fr' : Frame} {st : List Lin.Act} {mem : Flat.Heap} {w : World} {clk : Nat}
-    (hc : ∀ x, k ≤ x → x < k + A → cf' x = cf x)
-    (h : ∀ x, keepLive (of P) i pc d (retLen P g) x = true → fr' x = fr x) :
-    R P ⟨g, 0, cf, ⟨i, pc + 1, fr, d⟩ :: st, mem, w, clk⟩
-      ⟨g, 0, cf', ⟨i, pc + 1, fr', d⟩ :: st, mem, w, clk⟩ :=
-  R_callLive P (fun x hx => have h' := liveIn_entry he hx; hc x h'.1 h'.2) h
 
 end Live
 

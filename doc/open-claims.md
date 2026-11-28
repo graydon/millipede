@@ -12,8 +12,6 @@ a theorem proves it or when it is listed here.
   `revchunks`: the kernel does not finish the budget potential `Sel.potential` (20 minutes).
   Checked by `#guard` in Tests/Witness.lean.
 - `X64Windows.Sound.Statement` — Millipede/Top/Platforms.lean — `compile_sound` for x64 Windows, for oracles whose result words are below `2^63` or `2^64 - 1` and programs whose data region is shorter than `2^31` bytes; the unrestricted statement is false because the routine returns `2^64 - 1` for every failure (Tests/Platforms.lean, `statusTrace`). The loader start (`X64.Win.init_win`) and the system-call law `Sel.Ops.SysCall` on the Windows platform (`X64.Win.sysCall_win`) are proved. Open: the selector's refusal of a constant `write` or a data region of `2^31` bytes or more, which `Sel.Ops.ExtLaws.len_write` and `len_mem` need; and the x64 simulation cases and package stated for a platform other than Linux, including the oracle restriction in `Sel.StepOkAt` and `Sel.SimPkg.Laws` and the room of `sysStack` bytes below every frame. Tested by scripts/win-check.sh.
-- `Sel.AbiOps.Laws.simCall.Statement` — Millipede/Target/SelAbi.lean — the call case under the standard convention from `AbiOps.Laws`; the argument moves are proved (`AbiOps.Laws.run_argLd`), and what remains is composing them with `run_call` and `matchAt_call` with every location kept, and the relation of the callee's frame through `RegAlloc.Live.R_callArgs`.
-- `Sel.AbiOps.Laws.simRet.Statement` — Millipede/Target/SelAbi.lean — the return case under the standard convention; open until the result moves after a call (`CallOps.Laws.run_retW`, `run_emitW`) are stated over the result-store laws alone rather than all of `CallOps.Laws`.
 - `Httpd.Amplify.Statement` — Examples/Httpd/Amplify.lean — that the server takes at most 10,000
   steps per byte moved and 6,000 per extern call under `X64.κ`. It counts only the program's own
   steps, so the work of the kernel inside `read` and `write` is not bounded by it. `Program.amplification_of_potential`
@@ -135,6 +133,10 @@ Optimisation:
   a location kept in it.
 
 Modules and brands:
+- No target uses the standard C calling convention of `Sel.AbiOps`. Its call case needs every call
+  to pass each location live at the callee's entry (`Sel.AbiOps.ArgsCover`), which no checker
+  establishes, the frame lemmas of straight-line instructions assume `Ops.Laws.full`, which this
+  convention breaks, and a result of more than `maxRet` words has no laws.
 - The analyser and the stack, cost and footprint figures exist only for closed definitions.
 - `compile` decides `Program.wf` of code over an implementation variable per instance.
 - An implementation variable that unification does not find must be named at the call, as in
