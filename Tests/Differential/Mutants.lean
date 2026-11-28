@@ -25,7 +25,8 @@ The mutants act on three of the intermediate programs:
 * The copy mutants replace the address stored for a reference by the address of a copy of the
   first 64 bytes of its lender, which reads correctly and loses the writes. `copy-borrow` and
   `copy-ref` do this for a scoped borrow and a reference argument, slices included, and find each
-  in the Flat code by its shape. `copy-loop-carried` copies the target of every store through the address register in a
+  in the Flat code by its shape, which for a reference argument passed as an argument word is the
+  move of its address into a scratch slot before the call. `copy-loop-carried` copies the target of every store through the address register in a
   loop body, and `ptr-pair-alias` makes the second address of a pair reference equal the first.
   Such a bug shows only when the caller reads the lender afterwards, so `aliasFor` lists the
   harnesses that must fail for each.
@@ -233,6 +234,11 @@ where
       | .store .w64 (.slot b) _ (.slot x) =>
         if b == Flat.BP && x == Flat.RA &&
             copyKind m == some (reachesCall rest) then
+          copyIn M ++ s :: goList rest
+        else s :: goList rest
+      -- a reference argument passed as an argument word: its address moves into a scratch slot
+      | .mov x (.slot a) =>
+        if a == Flat.RA && Flat.REXT ≤ x && x < Flat.FR && m == .copyRef && reachesCall rest then
           copyIn M ++ s :: goList rest
         else s :: goList rest
       | _ => goLeaf s :: goList rest

@@ -236,6 +236,17 @@ theorem paramLocs_nw (wp : Nat → Bool) :
   | _ :: ts, o, j, i + 1, _, h => by
     simp only [Flat.paramLocs, List.getD_cons_succ] at h ⊢; exact paramLocs_nw wp ts _ _ i h
 
+@[simp] theorem Loc.base?_toW (l : Loc) (k : Nat) : (l.toW k).base? = some k := by
+  cases l <;> rfl
+
+@[simp] theorem Loc.nw_toW (l : Loc) (k : Nat) : (l.toW k).nw = 1 := by cases l <;> rfl
+
+@[simp] theorem Loc.off_toW (l : Loc) (k : Nat) : (l.toW k).off = l.off := by cases l <;> rfl
+
+@[simp] theorem Loc.toW_ref (o k : Nat) : (Loc.ref o).toW k = .aref o k := rfl
+
+@[simp] theorem Loc.toW_own (o k : Nat) : (Loc.own o).toW k = .slot o k 1 := rfl
+
 @[simp] theorem slotW_length (wp : Nat → Bool) :
     ∀ (ls : List Loc) (j : Nat), (slotW wp ls j).length = ls.length
   | [], _ => rfl
@@ -294,8 +305,8 @@ theorem slotsIn_rlocs {Γ : List Ty} (wp : Nat → Bool) :
   | _, _, .own _ as, cs, o, j | _, _, .shr _ as, cs, o, j | _, _, .mut _ as, cs, o, j => by
     simp only [RArgs.locs, slotW, slotsIn_cons, paramWords, List.length_append,
       slotsIn_rlocs wp as cs.tail _ (j + 1)]
-    split <;> simp only [Loc.nw_slot, Loc.nw_own, List.length_cons, List.length_nil,
-      ite_false, *] <;> (try unfold refLocC) <;> (try split) <;> simp_all <;> omega
+    split <;> simp only [Loc.nw_toW, Loc.nw_own, List.length_cons, List.length_nil,
+      *] <;> (try unfold refLocC) <;> (try split) <;> simp_all <;> omega
 
 theorem Ty.slotN_le {t : Ty} (h : t.slotTy = true) : t.slotN ≤ SLOT_CAP := by
   have := h; unfold Ty.slotTy at this

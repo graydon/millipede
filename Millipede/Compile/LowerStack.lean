@@ -228,7 +228,7 @@ theorem placeCheck_cb {Γ : List Ty} {t : Ty} (p : Place Γ t) (ρ : List Loc) :
 @[simp] theorem rargsWords_cb {Γ : List Ty} {ps os : List Ty} (wp : Nat → Bool) (args : RArgs Γ ps os)
     (ρ : List Loc) (j : Nat) : Stmt.callBytes φ (rargsWords wp args ρ j) = 0 := by
   induction args generalizing j <;> simp only [rargsWords, Stmt.callBytes] <;> try split
-  all_goals simp_all [Stmt.callBytes]
+  all_goals simp_all [Stmt.callBytes, refWord]
 
 @[simp] theorem rargsPass_cb {Γ : List Ty} {ps os : List Ty} (wp : Nat → Bool) (args : RArgs Γ ps os)
     (cs : List Bool) (ρ : List Loc) (d : Nat) : Stmt.callBytes φ (rargsPass wp args cs ρ d) = 0 := by
@@ -323,7 +323,7 @@ theorem callee_frame_le' {ps : List Ty} {t : Ty} (body : Exp [] ps t) :
 /-- A reference call's word parameters take at most the slots that Core charges its parameters. -/
 theorem slotsIn_rlocs_le {Γ : List Ty} (wp : Nat → Bool) :
     ∀ {ps os : List Ty} (as : RArgs Γ ps os) (cs : List Bool) (o j : Nat),
-      (∀ i, wp (j + i) = true → (ps.getD i .unit).wordTy = true) →
+      (∀ i, wp (j + i) = true → 0 < (ps.getD i .unit).slotW) →
       slotsIn (slotW wp (as.locs cs o) j) ≤ ctxSlotW ps
   | _, _, .nil, _, _, _, _ => by simp [RArgs.locs, slotW, slotsIn]
   | _, _, .own (t := t) _ as, cs, o, j, h => by
@@ -332,10 +332,8 @@ theorem slotsIn_rlocs_le {Γ : List Ty} (wp : Nat → Bool) :
       simpa using this
     simp only [RArgs.locs, slotW, slotsIn_cons, ctxSlotW_cons]
     split
-    · rename_i hj
-      have ht := Ty.wordTy_slotTy (t := t) (by simpa using h 0 (by simpa using hj))
-      have := Ty.slotN_pos ht; have := slotN_le_slotW ht
-      simp only [Loc.nw_slot]; omega
+    · have := h 0 (by simpa using ‹_›); simp only [List.getD_cons_zero] at this
+      simp only [Loc.nw_toW]; omega
     · simp only [Loc.nw_own]; omega
   | _, _, .shr (t := t) _ as, cs, o, j, h | _, _, .mut (t := t) _ as, cs, o, j, h => by
     have ih := slotsIn_rlocs_le wp as cs.tail (o + refW (cs.headD false)) (j + 1) fun i hi => by
@@ -343,17 +341,20 @@ theorem slotsIn_rlocs_le {Γ : List Ty} (wp : Nat → Bool) :
       simpa using this
     simp only [RArgs.locs, slotW, slotsIn_cons, ctxSlotW_cons]
     split
-    · rename_i hj
-      have ht := Ty.wordTy_slotTy (t := t) (by simpa using h 0 (by simpa using hj))
-      have := Ty.slotN_pos ht; have := slotN_le_slotW ht
-      simp only [Loc.nw_slot]; omega
+    · have := h 0 (by simpa using ‹_›); simp only [List.getD_cons_zero] at this
+      simp only [Loc.nw_toW]; omega
     · have : (refLocC (cs.headD false) o).nw = 0 := by unfold refLocC; split <;> rfl
       omega
 
 theorem rlocs_le {Γ ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair r (.tup os)))
     (args : RArgs Γ ps os) : slotsIn (rlocs body args) ≤ ctxSlotW ps :=
   slotsIn_rlocs_le _ args _ 0 0 fun i hi => by
-    simp only [RArgs.wp, Exp.wordParam, Nat.zero_add, Bool.and_eq_true] at hi; exact hi.1.1.2
+    simp only [RArgs.wp, Exp.wordParam, Nat.zero_add, Bool.or_eq_true, Bool.and_eq_true,
+      decide_eq_true_eq] at hi
+    rcases hi with ⟨⟨⟨-, hw⟩, -⟩, -⟩ | ⟨⟨⟨-, h⟩, -⟩, -⟩
+    · have ht := Ty.wordTy_slotTy hw
+      have := Ty.slotN_pos ht; have := slotN_le_slotW ht; omega
+    · exact h
 
 /-- A reference call's callee frame, `FR` scratch slots, its word parameters and then its
 slot-resident binders, is within the slots that Core charges its activation. -/
@@ -870,8 +871,10 @@ theorem rargsPass_within {Γ : List Ty} {ps os : List Ty} (wp : Nat → Bool) (a
   have hw : ∀ {ps os : List Ty} (args : RArgs Γ ps os) j,
       withinB (rargsWords wp args ρ j) m = true := by
     intro ps os args; induction args <;> intro j <;> simp only [rargsWords, withinB] <;>
-      (try split) <;> simp_all [withinB]
-    exact atomWord_within hm _ hρ _ (by have := hwp _ ‹_›; omega)
+      (try split) <;> simp_all [withinB, refWord, placeAddr_within hm _ hρ]
+    all_goals first
+      | exact atomWord_within hm _ hρ _ (by have := hwp _ ‹_›; omega)
+      | (have := hwp _ ‹_›; simp [opsBelowB]; simp only [FR, RA, REXT] at *; omega)
   simp [rargsPass, withinB, hc, hw]
 
 end
@@ -1190,8 +1193,9 @@ theorem SlotsBelow.rlocs {Γ ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair 
 
 theorem RArgs.wp_lt {Γ ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair r (.tup os)))
     (args : RArgs Γ ps os) (i : Nat) (hi : args.wp body i = true) : REXT + i < FR := by
-  simp only [RArgs.wp, Exp.wordParam, Bool.and_eq_true, decide_eq_true_eq] at hi
-  simp only [REXT, FR] at hi ⊢; omega
+  simp only [RArgs.wp, Exp.wordParam, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hi
+  simp only [REXT, FR] at hi ⊢
+  rcases hi with ⟨⟨⟨h1, -⟩, -⟩, -⟩ | ⟨⟨⟨h1, -⟩, -⟩, -⟩ <;> omega
 
 theorem within_callRef {ps os : List Ty} {r u : Ty} (name : String) (req : Env ps → Prop)
     (body : Exp [] ps (.tup (r :: os))) (args : RArgs Γ ps os) (k : Exp [] (r :: Γ) u)

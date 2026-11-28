@@ -16,7 +16,7 @@ the same results, so the functional differential tests cannot see it, and this s
 against it.
 
 `differential cost <dir>` compiles programs that do one operation 2 times or 6 times and exit
-with a status computed from the results. Each is built for a small and a large struct, of 4 and
+with a status computed from the results. Each is built for a small and a large struct, of 5 and
 64 words for the borrows and of 8 and 64 words for the loops. The operations are these:
 * `mut` and `shr` call `touch (&mut s)` and `peek (&s)`;
 * `bmut` and `bshr` are the scoped borrows `let r := &mut s` and `let r := &s`;
@@ -314,7 +314,8 @@ macro "mp_lcost " tag:ident n:num : command => do
 -- to discharge them, and `compile` does not need them
 set_option maxRecDepth 8192
 
-mp_cost cs 4 3
+-- 5 words: a referent over 32 bytes is passed through the callee's region, as the large one is
+mp_cost cs 5 3
 mp_cost cl 64 61
 mp_lcost cs2 8
 mp_lcost cl2 64

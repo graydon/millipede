@@ -54,7 +54,9 @@ its place in an 8-byte slot, reads and writes through the reference go to the pl
 nothing is copied when the borrow begins or ends. A slice is the address of its first element,
 and a reference to the pair `p[i], p[j]` is the addresses of its two elements. A callee's reference
 parameter is one address or two by the callee's calling convention, `callConv`, which depends on
-the callee alone, and a caller passes each place in that form.
+the callee alone, and a caller passes each place in that form. One of the first nine parameters
+that is a reference of one address to a referent of at most four words is passed in the argument
+list, and the callee keeps the address in a frame slot.
 
 In the value semantics, a borrow body or a callee hands back the final value of each `&mut`
 reference, which is written back into the lender. The lowered code needs no write-back, because
@@ -973,27 +975,36 @@ def refArg {Γ : List Ty} {t : Ty} (c : Bool) (p : Place Γ t) (ρ : List Loc) (
     else refStore p ρ d)
 
 /-- Copy a reference call's arguments in the convention `cs` to offsets from `d`, counting
-parameters from `j`. An owned atom is copied unless `wp` marks it as a word parameter, and for each
-`&` or `&mut` argument the reference to its place is stored, so the referenced value is not copied. -/
+parameters from `j`. An owned atom is copied and the reference to the place of each `&` or `&mut`
+argument is stored, so the referenced value is not copied, unless `wp` marks the parameter as a
+word parameter. -/
 def rargsCopy {Γ : List Ty} (wp : Nat → Bool) :
     {ps os : List Ty} → RArgs Γ ps os → List Bool → List Loc → Nat → Nat → Stmt
   | _, _, .nil, _, _, _, _ => .skip
   | _, _, .own (t := t) a as, cs, ρ, d, j =>
     .seq (if wp j then .skip else atomTo a ρ d) (rargsCopy wp as cs.tail ρ (d + t.size) (j + 1))
   | _, _, .shr p as, cs, ρ, d, j =>
-    .seq (refArg (cs.headD false) p ρ d) (rargsCopy wp as cs.tail ρ (d + refW (cs.headD false)) (j + 1))
+    .seq (if wp j then .skip else refArg (cs.headD false) p ρ d)
+      (rargsCopy wp as cs.tail ρ (d + refW (cs.headD false)) (j + 1))
   | _, _, .mut p as, cs, ρ, d, j =>
-    .seq (refArg (cs.headD false) p ρ d) (rargsCopy wp as cs.tail ρ (d + refW (cs.headD false)) (j + 1))
+    .seq (if wp j then .skip else refArg (cs.headD false) p ρ d)
+      (rargsCopy wp as cs.tail ρ (d + refW (cs.headD false)) (j + 1))
 
-/-- Load the word of each owned argument that `wp` marks, parameter `j` into scratch slot
-`REXT + j`. -/
+/-- Put the address of a reference argument's place in scratch slot `x`. -/
+def refWord {Γ : List Ty} {t : Ty} (p : Place Γ t) (ρ : List Loc) (x : Nat) : Stmt :=
+  .seq (placeAddr p ρ) (.mov x (.slot RA))
+
+/-- Load the word of each argument that `wp` marks, parameter `j` into scratch slot `REXT + j`:
+an owned argument's value, or a reference argument's address. -/
 def rargsWords {Γ : List Ty} (wp : Nat → Bool) :
     {ps os : List Ty} → RArgs Γ ps os → List Loc → Nat → Stmt
   | _, _, .nil, _, _ => .skip
   | _, _, .own a as, ρ, j =>
     .seq (if wp j then atomWord a ρ (REXT + j) else .skip) (rargsWords wp as ρ (j + 1))
-  | _, _, .shr _ as, ρ, j => rargsWords wp as ρ (j + 1)
-  | _, _, .mut _ as, ρ, j => rargsWords wp as ρ (j + 1)
+  | _, _, .shr p as, ρ, j =>
+    .seq (if wp j then refWord p ρ (REXT + j) else .skip) (rargsWords wp as ρ (j + 1))
+  | _, _, .mut p as, ρ, j =>
+    .seq (if wp j then refWord p ρ (REXT + j) else .skip) (rargsWords wp as ρ (j + 1))
 
 /-- Pass a reference call's arguments in the convention `cs` at offsets from `d`. The arguments
 that `wp` marks are loaded into scratch slots after every other one is passed, so that the code
@@ -1009,11 +1020,17 @@ def _root_.Millipede.RArgs.owns {Γ : List Ty} : {ps os : List Ty} → RArgs Γ 
   | _, _, .shr _ as => false :: as.owns
   | _, _, .mut _ as => false :: as.owns
 
+/-- The location of a word parameter at `l` whose word is in frame slot `k`: a reference keeps its
+referent's address there, and any other parameter its value. -/
+def Loc.toW : Loc → Nat → Loc
+  | .ref o, k => .aref o k
+  | l, k => .slot l.off k 1
+
 /-- The locations `ls` of parameters numbered from `j`, with each parameter that `wp` marks moved
 to a frame slot, numbered as `SlotsOk` requires so that the last one gets `FR`. -/
 def slotW (wp : Nat → Bool) : List Loc → Nat → List Loc
   | [], _ => []
-  | l :: ls, j => (if wp j then .slot l.off (FR + slotsIn (slotW wp ls (j + 1))) 1 else l) :: slotW wp ls (j + 1)
+  | l :: ls, j => (if wp j then l.toW (FR + slotsIn (slotW wp ls (j + 1))) else l) :: slotW wp ls (j + 1)
 
 /-- The parameter numbers of the `&mut` arguments, counted from `i`. -/
 def _root_.Millipede.RArgs.mutIdx {Γ : List Ty} : {ps os : List Ty} → RArgs Γ ps os → Nat → List Nat
@@ -1572,11 +1589,35 @@ region in memory. -/
 def _root_.Millipede.Exp.wordParam {ps : List Ty} {t : Ty} (body : Exp [] ps t) (j : Nat) : Bool :=
   decide (j < FR - REXT) && (ps.getD j .unit).wordTy && body.noAddr j
 
+/-- The number of argument words that the standard calling conventions pass in registers. -/
+abbrev ABIW : Nat := 6
+
+/-- Parameter `j` of a reference call is a reference that the callee may keep in a frame slot: it
+is among the first `FR - REXT`, it is one address, and Core charges its activation a frame slot
+for it, which it does when the referent is at most four words. -/
+def _root_.Millipede.RArgs.refCand {Γ ps os : List Ty} {r : Ty}
+    (body : Exp [] ps (.pair r (.tup os))) (args : RArgs Γ ps os) (j : Nat) : Bool :=
+  decide (j < FR - REXT) && decide (0 < (ps.getD j .unit).slotW) && !args.owns.getD j true &&
+    !(callConv body args).getD j false
+
+/-- The parameters before which the reference candidates are passed as words. A call passes its
+owned word parameters, the marked references and the address of the callee's region, and the
+references stop being marked where these would exceed the `ABIW` words of the standard calling
+conventions, so a function that read no more than `ABIW` words at entry still does. -/
+def _root_.Millipede.RArgs.refCut {Γ ps os : List Ty} {r : Ty}
+    (body : Exp [] ps (.pair r (.tup os))) (args : RArgs Γ ps os) : Nat :=
+  let own := (List.range (FR - REXT)).countP fun i => body.wordParam i && args.owns.getD i false
+  ((List.range (FR - REXT)).find? fun c =>
+    decide (ABIW < own + (List.range c).countP (args.refCand body) + 2)).getD (FR - REXT)
+
 /-- The word parameters of a reference call: its owned parameters that the callee takes as
-words. -/
+words, and its reference candidates before `refCut`, whose address the callee keeps in a frame
+slot. -/
 def _root_.Millipede.RArgs.wp {Γ ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair r (.tup os)))
     (args : RArgs Γ ps os) (j : Nat) : Bool :=
-  body.wordParam j && args.owns.getD j false
+  (body.wordParam j && args.owns.getD j false) ||
+    (decide (j < min (FR - REXT) (args.refCut body)) && decide (0 < (ps.getD j .unit).slotW) &&
+      !args.owns.getD j true && !(callConv body args).getD j false)
 
 /-- The callee's locations of a reference call's parameters: the word parameters in frame slots,
 and the others where `RArgs.locs` puts them. -/
