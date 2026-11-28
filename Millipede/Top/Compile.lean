@@ -155,7 +155,8 @@ structure Options where
   /-- the allocator's order of register classes: `some false` (the default, which executes fewer
   instructions on the high-pressure functions of doc/measurements.md) tries the preserved
   locations first for every value, `some true` the caller-saved ones, and `none` the caller-saved
-  ones first exactly for the values live across no call -/
+  ones first exactly for the values live across no call; under `abi` the allocator takes `none`
+  whatever this field says (`Options.allocCf`) -/
   callerFirst : Option Bool := some false
   /-- let the allocator give one location to the values that copies make equal
   (`RegAlloc.Alloc.Classes.copies`), so that the moves between them select to no code; when
@@ -188,6 +189,11 @@ structure Options where
   `k + i`; when `false`, the caller keeps its values across a call itself -/
   abi : Bool := false
 
+/-- The allocator's order of register classes under the options: `callerFirst`, or `none` under
+`abi`, because under the standard convention a function saves and restores each preserved
+register it writes, so a value live across no call is cheaper in a caller-saved register. -/
+def Options.allocCf (o : Options) : Option Bool := if o.abi then none else o.callerFirst
+
 /-- The selection options of the options. -/
 def Options.sel (o : Options) : Sel.Flags := { memBase := o.memBase, jumps := o.jumps }
 
@@ -203,8 +209,8 @@ frames are checked in locations, as every selection allows. -/
 def prepA (o : Options) (cl cl0 : RegAlloc.Alloc.Classes) (ok : Lin.Prog → Bool) (P : Lin.Prog) :
     Lin.Prog :=
   if o.regalloc then
-    let P1 := RegAlloc.Alloc.allocOrId { cl with callerFirst := o.callerFirst, copies := o.copies } P
-    if cl.c == 0 || ok P1 then P1 else RegAlloc.Alloc.allocOrId { cl0 with callerFirst := o.callerFirst, copies := o.copies } P
+    let P1 := RegAlloc.Alloc.allocOrId { cl with callerFirst := o.allocCf, copies := o.copies } P
+    if cl.c == 0 || ok P1 then P1 else RegAlloc.Alloc.allocOrId { cl0 with callerFirst := o.allocCf, copies := o.copies } P
   else P
 
 /-- The Lin passes before the allocation: the identity operations as moves (`Options.idOps`),
@@ -229,11 +235,11 @@ def runWith {A : Asm.Arch} (o : Options) (cl cl0 : RegAlloc.Alloc.Classes)
     Except String (Asm.Prog A × Bool × Link.Config) :=
   let Q := pre o P0
   if o.regalloc then
-    let P1 := RegAlloc.Alloc.allocOrId { cl with callerFirst := o.callerFirst, copies := o.copies } Q
+    let P1 := RegAlloc.Alloc.allocOrId { cl with callerFirst := o.allocCf, copies := o.copies } Q
     if cl.c == 0 then fin P1
     else match sel P1 with
       | .ok A => .ok (now P1 A)
-      | .error _ => fin (RegAlloc.Alloc.allocOrId { cl0 with callerFirst := o.callerFirst, copies := o.copies } Q)
+      | .error _ => fin (RegAlloc.Alloc.allocOrId { cl0 with callerFirst := o.allocCf, copies := o.copies } Q)
   else fin Q
 
 /-- `runWith` computes `F` of the program the Lin passes make, when `fin` is `F` and `now` agrees

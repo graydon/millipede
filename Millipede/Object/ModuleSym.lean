@@ -61,10 +61,9 @@ def SI.ren (f : String → String) : SI → SI
 
 @[simp] theorem ren_comp_op (f : String → String) : SI.ren f ∘ SI.op = SI.op := rfl
 
-theorem memX_ren {f g : String → String} (h : f Sel.memSym = g Sel.memSym) (k c : Nat) (mb : Bool)
-    (a : Flat.Operand) (off : UInt64) {z : Bool} :
-    (memX k c mb a off z).map (SI.ren f) = (memX k c mb a off z).map (SI.ren g) := by
-  unfold memX memAddrR; split <;> simp [SI.ren, Asm.Ref.ren, h]
+@[simp] theorem memX_ren (f : String → String) (k c : Nat) (mb : Bool) (a : Flat.Operand)
+    (off : UInt64) : (memX k c mb a off).map (SI.ren f) = memX k c mb a off := by
+  unfold memX memAddrR; split <;> simp
 
 end Millipede.X64
 
@@ -176,7 +175,7 @@ theorem x64_selInstr_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv'
   | ext s nr y as =>
     simp only [X64.selInstr, X64.selInstrArr, Sel.jumpLabel, Lin.Instr.ren]
     split <;> (try split) <;> (try split) <;>
-      simp [Except.map, renB, X64.SI.ren, Asm.Ref.ren, hdat, X64.memAddrR, hmem]
+      simp [Except.map, renB, X64.SI.ren, Asm.Ref.ren, hdat, X64.memAddrR]
   | jmp l | jz o l | jcmp cs l =>
     have h := fun s cs => brBlock_ren (X64.brOps k c) (ren := X64.SI.ren) (f := ρ) (fun _ => rfl)
       (fun _ _ _ _ _ => rfl) (fun _ => rfl) s cs l
@@ -192,7 +191,7 @@ theorem x64_selInstr_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv'
   | _ =>
     simp only [X64.selInstr, X64.selInstrArr, Sel.jumpLabel, Lin.Instr.ren]
     all_goals (try split) <;> (try split) <;>
-      simp [Except.map, renB, X64.memX_ren hmem, List.map_append, X64.SI.ren, Asm.Ref.ren, hmem]
+      simp [Except.map, renB, List.map_append, X64.SI.ren, Asm.Ref.ren, hmem]
 
 /-- On arm64, the block of a call is the same after renaming for two callees with the same frame,
 returned words and live set at the entry, when the renamings agree on the callees' names. -/

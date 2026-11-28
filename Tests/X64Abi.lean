@@ -17,9 +17,8 @@ trace is noticed.
 
 Without the Core passes `callProg` keeps its calls, and `clamp3` reads its last parameter and its
 memory address after a call, so both are copied at its entry; the image runs as the source, and
-the same allocation without the copies is refused by the selector. With the caller-saved
-locations tried first for values live across no call, as `mpc --abi` allocates, it also runs as
-the source. A call moves only the argument words its callee reads at entry. A Lin program whose `main`
+the same allocation without the copies is refused by the selector. A value that a call passes
+to a parameter is allocated to the parameter's argument location, which saves moves. A call moves only the argument words its callee reads at entry. A Lin program whose `main`
 reads a slot before writing it gets that slot set to zero at `main`'s entry, so the backend
 accepts it, and the convention's check refuses it without the zeros.
 -/
@@ -94,8 +93,24 @@ def selWith (cl : RegAlloc.Alloc.Classes) : Bool :=
 -- Without the copies the parameter leaves its argument location and the selector refuses.
 #guard selWith (Compile.x64Cls oAbi0 (Compile.x64C oAbi0)) && !selWith (noCopy oAbi0)
 
-#guard agreesWith { oAbi0 with callerFirst := none } ω0 callProg 20000
-#guard agreesWith { oAbi0 with callerFirst := none } ωc callProg 20000
+-- Under the convention the allocator tries the caller-saved locations first for values live
+-- across no call, whatever `callerFirst` says.
+#guard oAbi0.allocCf == none && { oAbi0 with callerFirst := some true }.allocCf == none
+
+/-- The number of instructions of `P` selected under `oAbi0`, or 0 when the selector refuses. -/
+def selLen (P : Lin.Prog) : Nat :=
+  match X64.select (Compile.x64K oAbi0) (Compile.x64C oAbi0) P oAbi0.selX64 with
+  | .ok A => A.funs.foldl (fun m f => m + f.entry.length + (f.blocks.map List.length).sum) 0
+  | .error _ => 0
+
+/-- `callProg` allocated as the backend allocates it under `oAbi0`, with `callHint` set to `h`. -/
+def allocHint (h : Bool) : Lin.Prog :=
+  RegAlloc.Alloc.allocOrId { Compile.x64Cls oAbi0 (Compile.x64C oAbi0) with
+    callerFirst := oAbi0.allocCf, callHint := h } (linAt oAbi0 callProg)
+
+-- A value passed to a callee's parameter takes the parameter's argument location, so the
+-- selected code is shorter with the hint.
+#guard 0 < selLen (allocHint true) && selLen (allocHint true) < selLen (allocHint false)
 
 -- Of six argument words whose callee reads only location `k + 5`, the call moves one: the five
 -- zeros are not loaded.

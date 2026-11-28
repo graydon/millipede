@@ -222,8 +222,9 @@ across no instruction that destroys a caller-saved register tries the caller-sav
 first and every other web the preserved ones first; `callerFirst := some b` puts the
 caller-saved registers first for every web (`b`) or for none (`!b`). Before either, a web tries
 the register its value is next used or defined in: the `i`-th returned word of `ret` or of a
-call (`resReg i`) or the `i`-th argument of an extern call (`argReg i`), so that no move is needed
-there. -/
+call (`resReg i`), the `i`-th argument of an extern call (`argReg i`), or, when `callHint` is set,
+the caller-saved location `l` of the callee's entry that a call passes it in, so that no move is
+needed there. -/
 structure Classes where
   k : Nat
   c : Nat := 0
@@ -236,6 +237,9 @@ structure Classes where
   resReg : Nat → Option Nat := fun _ => none
   /-- The caller-saved register, by index, that holds the `i`-th system-call argument, if any. -/
   argReg : Nat → Option Nat := fun _ => none
+  /-- Whether a value a call passes to a parameter in caller-saved location `l` of the callee's
+  entry tries location `l` first. -/
+  callHint : Bool := true
   /-- The parameters fixed to argument locations, as pairs `(y, i)` of a slot and an argument
   number: when slot `y` is live at a function's entry, its web gets location `k + i` if that
   location is allowed for it, so a convention that passes argument `i` in caller-saved register
@@ -432,6 +436,10 @@ def allocFn (rl : Nat → Nat) (cl : Classes) (noC : Bool) (fn : Lin.Fn) (entryL
         | .mem _ (.slot y) => [(y, cl.argReg (i + 1))]
         | .outMem _ (.slot y) => [(y, cl.argReg (i + 1))]
         | _ => []).flatten
+      | .call g args _ => if !cl.callHint then [] else
+        (entryMaps g).filterMap fun (y, l) => match args.getD y (.imm 0) with
+          | .slot s => if k ≤ l then some (s, some (l - k)) else none
+          | _ => none
       | _ => []
     for (y, q) in uses do
       if let some a := node pc y then
@@ -551,7 +559,7 @@ def allocate (cl : Classes) (P : Prog) : Prog × Array (Array LocMap) × List Fn
     -- otherwise hold only preserved locations by the save words of all of them: keep the
     -- allocation without hints when its frame is shorter.
     let rh := allocFn rl cl false fn entryLive entryMaps
-    let rn := allocFn rl { cl with resReg := fun _ => none, argReg := fun _ => none } false fn
+    let rn := allocFn rl { cl with resReg := fun _ => none, argReg := fun _ => none, callHint := false } false fn
       entryLive entryMaps
     let r := if cl.c != 0 && Sel.frameW cl.k cl.c rn.fn.frame < Sel.frameW cl.k cl.c rh.fn.frame
       then rn else rh

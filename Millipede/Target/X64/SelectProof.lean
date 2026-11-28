@@ -1031,7 +1031,7 @@ theorem aluI_correct {ω : Oracle} {op : Alu} (hw : op.writes = true) {s : State
 
 /-- The immediate form `binImm` leaves `n op w` in `binRes op d`. -/
 theorem binImm_correct {ω : Oracle} {mb : Sel.Flags} {op : BinOp} {d n : Reg} {w : UInt64}
-    {c : List Instr} {z : Bool} (h : binImm mb op d n w z = some c) {s : State} (hh : s.world.halted = false) :
+    {c : List Instr} (h : binImm mb op d n w = some c) {s : State} (hh : s.world.halted = false) :
     ∃ s', runIs (A := arch) linux ω c s = some s' ∧
       s'.regs.gpr (binRes op d) = op.eval (s.regs.gpr n) w := by
   unfold binImm at h
@@ -1053,8 +1053,7 @@ theorem binImm_correct {ω : Oracle} {mb : Sel.Flags} {op : BinOp} {d n : Reg} {
     cases op <;> simp only [Option.some.injEq, reduceCtorEq] at h
     case add =>
       split at h
-      · rename_i h1; simp only [Bool.and_eq_true, decide_eq_true_eq] at h1
-        obtain ⟨-, rfl⟩ := h1; cases h
+      · rename_i h1; subst h1; cases h
         exact ⟨_, runIs_one hh exec_mv, by simp [binRes_of (op := .add) rfl, BinOp.eval]⟩
       · exact ha .add .add rfl (binRes_of rfl d) (fun _ => rfl) h.symm
     case sub => exact ha .sub .sub rfl (binRes_of rfl d) (fun _ => rfl) h.symm
@@ -1250,7 +1249,7 @@ theorem clob_of_select {k c : Nat} {P : Lin.Prog} {A : Asm.Prog arch} (h : selec
   · cases h
 
 theorem binOps_eq (k c : Nat) (op : BinOp) (d n : (selOps k c mb pl).Reg) (o : Operand) :
-    (selOps k c mb pl).binOps op d n o = binCodeB k c mb op d n o mb.abi := by
+    (selOps k c mb pl).binOps op d n o = binCodeB k c mb op d n o := by
   cases o <;> rfl
 
 theorem storeIs_eq (k c : Nat) (w : Flat.Width) (a : Operand) (off : UInt64) (b : Operand) :
@@ -1258,7 +1257,7 @@ theorem storeIs_eq (k c : Nat) (w : Flat.Width) (a : Operand) (off : UInt64) (b 
   cases b <;> rfl
 
 theorem memPre_eq (k c : Nat) (a : Operand) (off : UInt64) :
-    ((selOps k c mb pl).memPre a off).map SI.op = memAddrR k c mb a off mb.abi := by
+    ((selOps k c mb pl).memPre a off).map SI.op = memAddrR k c mb a off := by
   simp only [Sel.Ops.memPre, binOps_eq]
   simp [selOps, memAddrR, ops]
 
@@ -1398,7 +1397,7 @@ theorem ops_run_src (hM : MatchAt k c mb pl P AP σ lo N s m fn f a j) (hok : (s
 end Ops
 
 theorem binImm_okIn {mb : Sel.Flags} {op : BinOp} {d n : Reg} {w : UInt64} {c : List Instr}
-    {z : Bool} (h : binImm mb op d n w z = some c) : c.all (Instr.okIn d (binKill op)) = true := by
+    (h : binImm mb op d n w = some c) : c.all (Instr.okIn d (binKill op)) = true := by
   unfold binImm at h
   by_cases hm : (mb && fitsI32 w) = true
   · simp only [hm, ite_true] at h
@@ -1408,7 +1407,7 @@ theorem binImm_okIn {mb : Sel.Flags} {op : BinOp} {d n : Reg} {w : UInt64} {c : 
   · simp only [hm] at h; cases h
 
 theorem binImm_pos {mb : Sel.Flags} {op : BinOp} {d n : Reg} {w : UInt64} {c : List Instr}
-    {z : Bool} (h : binImm mb op d n w z = some c) : 0 < c.length := by
+    (h : binImm mb op d n w = some c) : 0 < c.length := by
   unfold binImm at h
   by_cases hm : (mb && fitsI32 w) = true
   · simp only [hm, ite_true] at h
@@ -1451,7 +1450,7 @@ theorem ops_run_bin {ω : Oracle} (op : BinOp) {d n m : Reg} {t : State} (hd : d
 
 /-- `binImm` in the form of the shared law `Sel.Ops.Laws.run_binI`. -/
 theorem ops_run_binI {ω : Oracle} {mb : Sel.Flags} {op : BinOp} {d n : Reg} {w : UInt64}
-    {c : List Instr} {z : Bool} (hc : binImm mb op d n w z = some c) {t : State} (hd : d ≠ .rsp)
+    {c : List Instr} (hc : binImm mb op d n w = some c) {t : State} (hd : d ≠ .rsp)
     (hh : t.world.halted = false) :
     ∃ t' : State, runIs (A := arch) linux ω c t = some t' ∧ t'.mem = t.mem ∧
       t'.world = t.world ∧ t'.regs.gpr .rsp = t.regs.gpr .rsp ∧
@@ -1491,7 +1490,7 @@ theorem sel_store (k c : Nat) (P : Lin.Prog) (i pc : Nat) (fn : Lin.Fn) (w : Fla
   rw [storeIs_eq]; simp [selInstr, ops, selOps]
 
 theorem memPre_length (k c : Nat) (a : Operand) (off : UInt64) :
-    (memAddrR k c mb a off mb.abi).length = ((selOps k c mb pl).memPre a off).length := by
+    (memAddrR k c mb a off).length = ((selOps k c mb pl).memPre a off).length := by
   rw [← memPre_eq (mb := mb), List.length_map]
 
 theorem cnt_mov (k c : Nat) (P : Lin.Prog) (fn : Lin.Fn) (x : Nat) (o : Operand) :
@@ -1783,7 +1782,7 @@ theorem selOps_memLaws {k c : Nat} (hk : KC k c) (hb : mb.memBase = true → k <
   cnt_load := cnt_load k c
   cnt_store := cnt_store k c
   run_memX {ω P AP σ lo N s m fn f a j o off Dm L is code} hM hok ho hDm hr hen := by
-    change Asm.resolveAt arch _ _ (memX k c mb o off mb.abi ++ L.map SI.op) = some is at hr
+    change Asm.resolveAt arch _ _ (memX k c mb o off ++ L.map SI.op) = some is at hr
     by_cases hd : disp mb off = true
     · rw [memX, ite_eq_left hd] at hr
       obtain ⟨pre, t, h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := run_memX_disp hM hok ho hr
@@ -1963,7 +1962,7 @@ theorem sel_memTail {k c : Nat} {P : Lin.Prog} {i pc : Nat} {fn : Lin.Fn} {x : N
     {d : List (String × List UInt8)} :
     selInstr k c mb lvo P i pc fn (.ext sym false x args) pl = .ok (b, d) ↔
       pl.lenChk P.mem = true ∧ ∃ mv, memTail k c n o l = some mv ∧
-        b = memAddrR k c mb p 0 mb.abi ++ (ops mv ++ pl.trap :: ops (stTo k c x .rax)) ∧ d = [] := by
+        b = memAddrR k c mb p 0 ++ (ops mv ++ pl.trap :: ops (stTo k c x .rax)) ∧ d = [] := by
   rcases hs with ⟨rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩ <;>
   · simp only [selInstr]
     by_cases hc : pl.lenChk P.mem = true <;> simp only [hc, ite_true, Bool.false_eq_true, ite_false,

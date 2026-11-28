@@ -207,11 +207,11 @@ def Compile.prepA_lock (o : Compile.Options) (cl cl0 : RegAlloc.Alloc.Classes) (
   · dsimp only
     split
     · rename_i h
-      by_cases hok : ok (RegAlloc.Alloc.allocOrId { cl with callerFirst := o.callerFirst, copies := o.copies } P) = true
+      by_cases hok : ok (RegAlloc.Alloc.allocOrId { cl with callerFirst := o.allocCf, copies := o.copies } P) = true
       · rw [hkc _ hok]; exact RegAlloc.allocOrId_lock _ P
       · simp only [hok, Bool.or_false, beq_iff_eq] at h
-        exact any { cl with callerFirst := o.callerFirst, copies := o.copies } h _ _
-    · exact any { cl0 with callerFirst := o.callerFirst, copies := o.copies } h0 _ _
+        exact any { cl with callerFirst := o.allocCf, copies := o.copies } h _ _
+    · exact any { cl0 with callerFirst := o.allocCf, copies := o.copies } h0 _ _
   · exact RegAlloc.Lock.id P _ _
 
 /-- The Lin passes before the allocation are a refinement counted in whole frames:

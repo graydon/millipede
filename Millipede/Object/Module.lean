@@ -421,7 +421,7 @@ def attempt (T : Tgt) (o : Compile.Options) (sigs : Nat → Option Sig) (base : 
     List Lin.Fn × Array (Array LocMap) × LiveSets × Bool :=
   let rl := Lin.natAt (view base (stubAt sigs (·.frame0)) q).retLens
   let imp := fun g => match sigs g with | some s => s.entry | none => []
-  let rs := if o.regalloc then allocOwn rl { cl with callerFirst := o.callerFirst, copies := o.copies } base imp q
+  let rs := if o.regalloc then allocOwn rl { cl with callerFirst := o.allocCf, copies := o.copies } base imp q
     else (q.map fun fn => ⟨fn, #[], 0, 0, true⟩ : List RegAlloc.Alloc.FnRes).toArray
   let p := rs.toList.map (·.fn)
   let lv := liveOf sigs base (Lin.natAt (view base (stubAt sigs (·.frame)) p).retLens) p
