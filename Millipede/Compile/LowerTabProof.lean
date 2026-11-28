@@ -25,7 +25,7 @@ def KeyOk (T : FnTable) (k : CallKey) (g : Nat) (fs : List Tab.Fn) : Prop :=
   ∀ f, T.get? k.name = some f →
     (hoistS (lowerM f.body k.tm k.ρ k.n k.d) fs).2 = fs ∧
     findFn ⟨k.name, k.fr, k.n + f.body.memNeed, (hoistS (lowerM f.body k.tm k.ρ k.n k.d) fs).1,
-      k.ret⟩ fs = some g
+      k.ret, k.words⟩ fs = some g
 
 theorem KeyOk.mono {T : FnTable} {k : CallKey} {g : Nat} {fs fs' : List Tab.Fn} (h : KeyOk T k g fs)
     (hp : fs <+: fs') : KeyOk T k g fs' := by
@@ -110,11 +110,11 @@ theorem slotArm_sim {T : FnTable} (sb : Bool) (p : Ty) (K src cnt n' : Nat) {res
 theorem addKey_spec {T : FnTable} {k : CallKey} {mem : Nat} {b : LM} {B : Flat.Stmt}
     (hb : Sim T b B) {st : LSt} (h : Inv T st) :
     let rb := hoistS B st.t.fns.toList
-    let r := addFn ⟨k.name, k.fr, mem, rb.1, k.ret⟩ rb.2
+    let r := addFn ⟨k.name, k.fr, mem, rb.1, k.ret, k.words⟩ rb.2
     (addKeyM k mem b st).1 = r.1 ∧ (addKeyM k mem b st).2.t.fns.toList = r.2 ∧
       (addKeyM k mem b st).2.memo = (b st).2.memo ∧ Inv T (addKeyM k mem b st).2 := by
   obtain ⟨b1, b2, b3⟩ := hb st h
-  obtain ⟨c1, c2, c3⟩ := addFnT_spec ⟨k.name, k.fr, mem, (b st).1, k.ret⟩ (b st).2.t b3.1
+  obtain ⟨c1, c2, c3⟩ := addFnT_spec ⟨k.name, k.fr, mem, (b st).1, k.ret, k.words⟩ (b st).2.t b3.1
   refine ⟨?_, ?_, rfl, b3.grow c3 ?_⟩
   · show (addFnT _ _).1 = _; rw [c1, b1, b2]
   · show (addFnT _ _).2.fns.toList = _; rw [c2, b1, b2]
@@ -127,7 +127,7 @@ theorem call_sim {T : FnTable} {k : CallKey} {mb : FM String Nat} {v : Nat} {b :
     (hm : FM.Spec (FM.NameR T fun f => f.body.memNeed) (FM.callee T k.name k.name mb) v)
     (hv : ∀ f, T.get? k.name = some f → f.body.memNeed = v)
     (hB : ∀ f, T.get? k.name = some f → lowerM f.body k.tm k.ρ k.n k.d = B)
-    (args : List Operand) (dst : Nat) :
+    (args : List Operand) (hw : k.words = args.length) (dst : Nat) :
     Sim T (callM T k mb b args dst) (.call k.name k.fr (k.n + v) B k.ret args dst) := by
   intro st h
   obtain ⟨m1, m2⟩ := hm st.mm h.2.2
@@ -135,6 +135,7 @@ theorem call_sim {T : FnTable} {k : CallKey} {mb : FM String Nat} {v : Nat} {b :
   obtain ⟨a1, a2, a3, a4⟩ := addKey_spec (k := k) (mem := k.n + v) hb h'
   simp only at a1 a2
   simp only [callM, hoistS, m1]
+  rw [← hw]
   split
   · exact ⟨by rw [a1], a2, a4⟩
   · rename_i f hf
@@ -153,7 +154,7 @@ theorem call_sim {T : FnTable} {k : CallKey} {mb : FM String Nat} {v : Nat} {b :
         intro f' hf'
         rw [hf] at hf'; cases hf'
         rw [hB f hf, hv f hf, a2, a1]
-        have hp := addFn_prefix ⟨k.name, k.fr, k.n + v, (hoistS B st.t.fns.toList).1, k.ret⟩
+        have hp := addFn_prefix ⟨k.name, k.fr, k.n + v, (hoistS B st.t.fns.toList).1, k.ret, k.words⟩
           (hoistS B st.t.fns.toList).2
         rw [hoistS_ext B ((hoistS_prefix _ _).trans hp) hp]
         exact ⟨rfl, findFn_addFn _ _⟩
@@ -188,8 +189,8 @@ theorem lowerTA_sim (T : FnTable) (hT : T.Coh) : ∀ {Γ : List Ty} {t : Ty} (e 
       subst h; exact (lowerMA_eq _ _ _ _ _).symm
     refine seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _)
       (if_sim (fun _ => seq_sim ?_ (emit_sim _ _)) (fun _ => seq_sim ?_ (emit_sim _ _)))))
-    · exact call_sim (ih hc _ _ _ _ _ _) hm (coh_val hf) (hB _ _ _ _) _ _
-    · exact call_sim (ih hc _ _ _ _ _ _) hm (coh_val hf) (hB _ _ _ _) _ _
+    · exact call_sim (ih hc _ _ _ _ _ _) hm (coh_val hf) (hB _ _ _ _) _ rfl _
+    · exact call_sim (ih hc _ _ _ _ _ _) hm (coh_val hf) (hB _ _ _ _) _ rfl _
   | match_ s eE eO ihE ihO =>
     intro h an tm ρ sρ n d; simp only [lowerTA, lowerMA]
     split <;> rename_i hk <;> simp only [hk]
@@ -243,7 +244,7 @@ theorem lowerTA_sim (T : FnTable) (hT : T.Coh) : ∀ {Γ : List Ty} {t : Ty} (e 
       simp only [hf] at h1
       subst h1; exact (lowerMA_eq _ _ _ _ _).symm
     exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _)
-      (seq_sim (call_sim (ihb hc _ _ _ _ _ _) hm (coh_val hf) (hB _ _ _ _) _ _)
+      (seq_sim (call_sim (ihb hc _ _ _ _ _ _) hm (coh_val hf) (hB _ _ _ _) _ rfl _)
         (ihk h.2 _ _ _ _ _ _))))
   | loop N cs init c body k ihc ihb ihk =>
     intro h an tm ρ sρ n d; simp only [lowerTA, lowerMA]

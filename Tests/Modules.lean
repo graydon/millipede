@@ -165,20 +165,20 @@ info: program Millipede.Examples.ReqsBump.prog
   root            80 bytes (static storage)
   footprint       321 bytes (root + the larger of init's and step's values)
   data region     409 bytes
-  stack           ≤ 88 bytes (the image's stack size), ≤ 656 bytes (p.stackBytes X64.φ)
+  stack           ≤ 104 bytes (the image's stack size), ≤ 688 bytes (p.stackBytes X64.φ)
   steps           init ≤ 1217, each step ≤ 4307 instructions (X64.κ)
                   (a bound, not a measurement: the Core term's cost under the cost model X64.κ, which compile checks the selected code against; on the oracle answering 0 the source semantics charges init 1217, step 1 278)
   code            8192 bytes (x64 Linux ELF)
   arm64           stack ≤ 96 bytes (the image's stack size), ≤ 672 bytes (p.stackBytes A64.φ), each step ≤ 3985 instructions (A64.κ); code 131072 bytes (arm64 Linux ELF)
 safe for sizes of bits: 32 and 64 (`safe`)
 functions (stack ≤ bytes under X64.φ / A64.φ, per target; obligations; contract)
-  Millipede.Examples.Reqs.init: stack x64 272, arm64 288; obligations automatic (proved once); contract automatic
-  Millipede.Examples.Reqs.serve: stack x64 344, arm64 352; obligations automatic (proved once); contract automatic
-  Millipede.Examples.Reqs.step: stack x64 520, arm64 528; obligations automatic (proved once); contract automatic
-  Millipede.Lib.Alloc.alloc!: stack x64 168, arm64 176; obligations the implementation's (`Millipede.Lib.Alloc` field); contract the interface's
-  Millipede.Lib.Alloc.free: stack x64 160, arm64 160; obligations the implementation's (`Millipede.Lib.Alloc` field); contract the interface's
-  Millipede.Lib.Alloc.get: stack x64 160, arm64 160; obligations the implementation's (`Millipede.Lib.Alloc` field); contract the interface's
-  Millipede.Lib.Alloc.new: stack x64 136, arm64 144; obligations the implementation's (`Millipede.Lib.Alloc` field); contract the interface's
+  Millipede.Examples.Reqs.init: stack x64 288, arm64 288; obligations automatic (proved once); contract automatic
+  Millipede.Examples.Reqs.serve: stack x64 360, arm64 352; obligations automatic (proved once); contract automatic
+  Millipede.Examples.Reqs.step: stack x64 544, arm64 528; obligations automatic (proved once); contract automatic
+  Millipede.Lib.Alloc.alloc!: stack x64 176, arm64 176; obligations the implementation's (`Millipede.Lib.Alloc` field); contract the interface's
+  Millipede.Lib.Alloc.free: stack x64 168, arm64 160; obligations the implementation's (`Millipede.Lib.Alloc` field); contract the interface's
+  Millipede.Lib.Alloc.get: stack x64 168, arm64 160; obligations the implementation's (`Millipede.Lib.Alloc` field); contract the interface's
+  Millipede.Lib.Alloc.new: stack x64 144, arm64 144; obligations the implementation's (`Millipede.Lib.Alloc` field); contract the interface's
 -/
 #guard_msgs in
 #mp_report ReqsBump.prog

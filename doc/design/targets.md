@@ -202,7 +202,8 @@ restores them before it returns, and it keeps no frame record.
 
 Each target supplies a cost model `κ`, which gives the number of instructions allowed for each
 kind of source construct, and a frame model `φ`, which gives the bytes of stack occupied by a
-call with `w` frame slots, such as `8(w + 1)` on x64 for the slots and the return address. The
+call with `w` frame slots, such as `8(w + 2)` on x64 for the slots, the return address and a
+word that the standard convention may add so that `rsp` is a multiple of 16 at every call. The
 compiler checks each program's selected code against `κ`, and the frame model enters the stack
 bound by a theorem. Both are described in [resources.md](resources.md).
 

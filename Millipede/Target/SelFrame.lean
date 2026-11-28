@@ -89,9 +89,10 @@ structure Conv (A : Asm.Arch) where
   fw : Lin.Fn → Nat := fun fn => frameW k c fn.frame
   fw_slot : ∀ fn x, x < fn.frame → k + c ≤ x → x - c < fw fn := by
     intro _ _ hx hk; exact Millipede.Sel.slot_lt_frameW hx hk
-  /-- A function that makes a call has all its words, so a frame shrinks only in a leaf. -/
-  fw_call : ∀ fn g args d, Lin.Instr.call g args d ∈ fn.code → fw fn = frameW k c fn.frame := by
-    intros; rfl
+  /-- A function that makes a call has at least all its words, so a frame shrinks only in a
+  leaf. -/
+  fw_call : ∀ fn g args d, Lin.Instr.call g args d ∈ fn.code → frameW k c fn.frame ≤ fw fn := by
+    intros; exact Nat.le_refl _
   /-- Whether an activation of a function keeps its return address in the return-address
   register `ra` through its body, so that it stores no return address. Only a function that makes
   no call may. -/

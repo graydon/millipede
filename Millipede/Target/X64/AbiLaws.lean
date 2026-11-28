@@ -262,7 +262,8 @@ theorem abiOps_laws (ha : mb.abi = true) :
   run_call {ω lo N j' g cy gf ag p σ ρ ρ' t} hc hag hent _ hpc _ _ hsp hgf hok hjN hR hwx hh _ _ := by
     simp only [conv_fw, conv_raW, conv_next, fwX_abi ha] at hent hsp hjN ⊢
     have hfr := (fnOk_iff.1 hok).1.1
-    have hWle := Nat.le_trans (abiW_le k c gf) (Sel.frameW_le k c gf.frame)
+    have hWle : abiW k c gf ≤ gf.frame + 1 :=
+      Nat.le_trans (abiW_le k c gf) (Nat.succ_le_succ (Sel.frameW_le k c gf.frame))
     have hW : 8 * abiW k c gf < 2 ^ 31 := by omega
     have hjN' : j' + abiW k c gf < N := by
       have : j' + (abiW k c gf + 1) ≤ N := hjN
@@ -326,7 +327,8 @@ theorem abiOps_laws (ha : mb.abi = true) :
   run_tail {ω lo N j g cy ra fn code t _} hg hok hsp _ hjN hra he hc hwx hR hh _ _ := by
     have hfr := (fnOk_iff.1 hok).1.1
     have hkK := (fnOk_iff.1 hok).2.1.1
-    have hWle := Nat.le_trans (abiW_le k c fn) (Sel.frameW_le k c fn.frame)
+    have hWle : abiW k c fn ≤ fn.frame + 1 :=
+      Nat.le_trans (abiW_le k c fn) (Nat.succ_le_succ (Sel.frameW_le k c fn.frame))
     have hfw : fwX k c mb fn = abiW k c fn := fwX_abi ha fn
     simp only [conv_next, conv_raW, conv_fw, hfw] at hjN hra he ⊢
     simp only [abiOps, abiTail] at he ⊢

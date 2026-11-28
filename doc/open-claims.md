@@ -21,6 +21,11 @@ a theorem proves it or when it is listed here.
   4,960, because every search is charged its costliest class and each header line every name
   comparison. Checked after every step of four runs by `#guard` in Tests/HttpdAmplify.lean, which
   need at most 4,549 of the server's own steps per byte with 6,000 per call.
+- `X64.AbiAlign.Statement` — Millipede/Target/X64/SelectCall.lean — that under `mpc --abi` x64
+  `rsp` is a multiple of 16 at every call. `X64.abiW_even` proves that each frame, with the return
+  address of a function that returns, is an even number of words; the frame relation does not
+  carry the residue of `rsp` from `main`'s entry down the activations. Checked on runs by
+  Tests/X64Abi.lean.
 
 ## Still refused by `compile` (open)
 

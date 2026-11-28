@@ -41,8 +41,8 @@ namespace Flat
 open Tab
 
 /-- What a callee's lowering depends on besides its body: the callee's name, the tail mode, the
-locations of its parameters, the watermark and destination of its result, its frame size and its
-return operands. -/
+locations of its parameters, the watermark and destination of its result, its frame size, its
+return operands and the number of argument words a call passes. -/
 structure CallKey where
   name : String
   tm : Tl
@@ -51,6 +51,7 @@ structure CallKey where
   d : Nat
   fr : Nat
   ret : List Operand
+  words : Nat
 deriving DecidableEq
 
 deriving instance Hashable for Loc
@@ -90,7 +91,7 @@ def whileM (a : LM) (c : Operand) (b : LM) : LM := fun st =>
 unless an equal one is there. -/
 def addKeyM (k : CallKey) (mem : Nat) (b : LM) (st : LSt) : Nat × LSt :=
   let rb := b st
-  let r := addFnT ⟨k.name, k.fr, mem, rb.1, k.ret⟩ rb.2.t
+  let r := addFnT ⟨k.name, k.fr, mem, rb.1, k.ret, k.words⟩ rb.2.t
   (r.1, { rb.2 with t := r.2 })
 
 /-- A call of the callee of key `k`, whose body lowers by `b` and whose memory need folds by
@@ -152,14 +153,15 @@ def lowerTA (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → SBT 
       (seqM (emitM (.bin .add RX (.slot BP) (.imm (UInt64.ofNat n))))
       (if body.Conf (.word (FR + q)) then
         seqM (callM T ⟨name, .word (FR + q), ρc, P + r.size, P, FR + q + max r.slotN body.slotNeed,
-              retSlots (FR + q) r.slotN⟩ (memNeedT T body)
+              retSlots (FR + q) r.slotN, (callOps body.wordParam ps).length⟩ (memNeedT T body)
             (lowerTA T body body.sbt (.word (FR + q)) ρc q (P + r.size) P)
             (callOps body.wordParam ps) (match tm with | .word k => k | _ => REXT))
           (emitM (match tm with
            | .word _ => .skip
            | _ => stSlots (scalarWidth r.size) (.slot BP) d REXT r.slotN))
       else
-        seqM (callM T ⟨name, .none, ρc, P + r.size, P, FR + q + body.slotNeed, []⟩ (memNeedT T body)
+        seqM (callM T ⟨name, .none, ρc, P + r.size, P, FR + q + body.slotNeed, [], (callOps body.wordParam ps).length⟩
+          (memNeedT T body)
             (lowerTA T body body.sbt .none ρc q (P + r.size) P) (callOps body.wordParam ps) 0)
           (emitM (match tm with
            | .word k => ldSlots (scalarWidth r.size) k (.slot BP) (n + P) r.slotN
@@ -251,7 +253,7 @@ def lowerTA (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → SBT 
       (seqM (emitM (rargsPass (args.wp body) args cs ρ n))
       (seqM (emitM (.bin .add RX (.slot BP) (.imm (UInt64.ofNat n))))
       (seqM (callM T ⟨name, callTl r args, rlocs body args, P + r.size, P,
-            FR + slotsIn (rlocs body args) + body.slotNeed, []⟩
+            FR + slotsIn (rlocs body args) + body.slotNeed, [], (callOps (args.wp body) ps).length⟩
           (memNeedT T body)
           (lowerTA T body body.sbt (callTl r args) (rlocs body args) (slotsIn (rlocs body args)) (P + r.size) P)
           (callOps (args.wp body) ps) 0)

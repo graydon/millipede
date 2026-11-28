@@ -128,7 +128,7 @@ namespace Millipede.Mod
 /-- What the compile of module `s` to `out` ran: the passes `ps` against the imported signatures,
 the exports they give and the form of the data region's size that it records. -/
 structure ModRun (T : Tgt) (o : Compile.Options) (s : Src) (out : Out) (ps : Passes) : Prop where
-  passes : passes T o (out.imports.toArray[·]?) out.imports.length s.lin = .ok ps
+  passes : passes T o (out.imports.toArray[·]?) out.imports.length (argWordsAt s.words out.imports.length) s.lin = .ok ps
   exports : out.exports = expsOf out.imports.length s.lin s.mems ps ps.pot.get
   base : out.imports.length = s.imports.length
   emit : emit T s out.imports ps out.exports = .ok ((out.fobjs, out.dobj), out.calls)
@@ -154,7 +154,7 @@ structure PassFacts (T : Tgt) (o : Compile.Options) (sigs : Nat → Option Sig) 
   pot : ps.pot = potOf T sigs base ps.p ps.lv
 
 theorem PassFacts.of {T : Tgt} {o : Compile.Options} {sigs : Nat → Option Sig} {base : Nat}
-    {own : List Lin.Fn} {ps : Passes} (h : passes T o sigs base own = .ok ps) :
+    {ws : Nat → Nat} {own : List Lin.Fn} {ps : Passes} (h : passes T o sigs base ws own = .ok ps) :
     PassFacts T o sigs base own ps := by
   obtain ⟨cl, h1, h2, h3, h4, h5⟩ := passes_ok h
   have hp : (attempt T o sigs base ps.q cl).1 = ps.p := by rw [h4]
