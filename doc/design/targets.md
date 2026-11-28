@@ -170,11 +170,12 @@ and the caller stores them into its own locations. x64 returns up to eight words
 A register location is a frame slot that register allocation has placed in a machine register. The
 preserved ones are `rbx`, `rbp` and `r12` to `r14` on x64 and `x19` to `x28` on arm64, which
 nothing else uses, and they are saved through the callee's frame. The caller-saved ones are `r8`,
-`r9`, `r10`, `rdi`, `rsi` and `rdx` on x64, `x0` to `x8` and `x10` to `x14` on arm64, and `t5`,
+`r9`, `rcx`, `rdi`, `rsi` and `rdx` on x64, `x0` to `x8` and `x10` to `x14` on arm64, and `t5`,
 `t6` and `a0` to `a7` on RV64, where the preserved ones are `s0` to `s11`. A call destroys every
 caller-saved register. An extern call destroys its number,
-argument and result registers, which are `rdi rsi rdx` on x64, `x8` and `x0` to `x2` on arm64 and
-`a7` and `a0` to `a2` on RV64, and on x64 a division destroys `rdx` and a remainder `rdi rsi rdx`.
+argument and result registers, which are `rcx rdi rsi rdx` on x64, where `syscall` overwrites
+`rcx`, `x8` and `x0` to `x2` on arm64 and `a7` and `a0` to `a2` on RV64, and on x64 a shift
+destroys `rcx`, which holds its count, a division `rdx` and a remainder `rdi rsi rdx`.
 Each caller-saved register holds only values live across no instruction that destroys it. A `ret`
 loads the result registers, the caller moves the results into their locations and a `write` or
 `read` of a buffer sets its argument registers each by one parallel move. Caller-saved locations are never saved, so they have no frame
@@ -184,15 +185,18 @@ stores each register the callee may use into the matching word of the callee's f
 callee leaves free for this purpose, and the callee's return restores them. The caller skips a
 register whose value is dead after the call, unless the register belongs to a deeper activation or
 holds an argument. A frame therefore does not grow when registers are used, so the stack bound is
-no larger with registers than without. The scratch registers that every block uses, `rax rcx` on x64, `x9` and `x15` to `x17` on arm64
+no larger with registers than without. The scratch registers that every block uses, `rax r10` on x64, `x9` and `x15` to `x17` on arm64
 and `t0` to `t4` on RV64, hold no location, and neither do `r11`, which `syscall` destroys on
 hardware but not under qemu, `x18`, which Apple platforms reserve, and `r15`.
 
-Under the option `Compile.Options.abi`, x64 calls use a standard convention instead. The caller
-passes argument word `i` in the register of caller-saved location `k + i` and receives the results
-in `rax`, `rdx`, `rcx`, `rsi`, `rdi`, `r8`, `r9` and `r10`, and the callee saves into its own
-frame the preserved registers its code writes and restores them before it returns. Its argument
-registers are not those of System V, and it keeps no frame record.
+Under the option `Compile.Options.abi`, calls use a standard convention instead. The allocator
+places word parameter `j` of a function, for `j < 6`, in the `j`-th integer argument register of
+the C convention, which is `rdi rsi rdx rcx r8 r9` on x64, `x0` to `x5` on arm64 and `a0` to
+`a5` on RV64, and the address of the function's memory region in the next one. The caller
+passes in its register each word the callee reads at entry and receives the results in `rax`,
+`rdx`, `rcx`, `rsi`, `rdi`, `r8`, `r9` and `r10` on x64 and from `x0` and `a0` on in order on
+arm64 and RV64. The callee saves into its own frame the preserved registers its code writes and
+restores them before it returns, and it keeps no frame record.
 
 ## Cost and frame models
 

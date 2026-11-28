@@ -200,7 +200,7 @@ theorem abiOps_laws (hk : k ≤ 10 ∧ c ≤ 14) (hab : mb.abi = true) :
   ok_pc := (calls_laws₀ mb P pl hk).ok_pc
   kill_call := (calls_laws₀ mb P pl hk).kill_call
   fnOk_ret := (calls_laws₀ mb P pl hk).fnOk_ret
-  nArg_le := Nat.min_le_left _ _
+  nArg_le := Nat.le_refl _
   argR_loc i _ := by show loc k (k + i) = creg i; rw [loc, ite_eq_right_iff.2 (by omega)]; simp
   sretR_shift _ := rfl
   sretR_ne h := by simp [abiOps] at h

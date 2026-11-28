@@ -73,8 +73,8 @@ def memMv (O : Ops A) (k : Nat) (n : UInt64) (o l : Operand) : Option (List A.is
   (PMove.seq (.inl O.r1) 9 (O.memMoves k n o l)).map fun ms => ms.flatMap O.emit
 
 /-- The registers an extern call's code writes besides scratch registers: the number, the three
-arguments and the result. -/
-def sysRegs (O : Ops A) : List O.Reg := [O.nrR, O.argR 0, O.argR 1, O.argR 2, O.res]
+arguments, the result and the registers the system-call code overwrites. -/
+def sysRegs (O : Ops A) : List O.Reg := [O.nrR, O.argR 0, O.argR 1, O.argR 2, O.res] ++ O.sysKill
 
 /-- The registers of the locations `x < k` outside `S` hold the same values in `t'` as in `t`. -/
 def KeepsExc (O : Ops A) (k : Nat) (S : List O.Reg) (t t' : A.isa.Regs) : Prop :=
@@ -1111,7 +1111,7 @@ theorem ExtLaws.run_memArgs (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cn
   obtain ⟨pre, t, rfl, hlen, hpre, h1, hm1, hw1, hsp1, hOk1, hv1, hK1⟩ :=
     hO.run_memAt (ω := ω) hM hok (fun y hy => hpl y (by simp at hy ⊢; exact Or.inl hy)) hDm hr hen
   have hr1 := hE.r1_sys
-  simp only [sysRegs, List.mem_cons, List.not_mem_nil, or_false, not_or] at hr1
+  simp only [sysRegs, List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil, or_false, not_or] at hr1
   have hms : ∀ q ∈ O.memMoves (C.k + C.c) nr o l, O.EmitOk (C.k + C.c) fn.frame q := by
     simp only [memMoves, List.mem_cons, List.not_mem_nil, or_false]
     rintro q (rfl | rfl | rfl | rfl)
@@ -1137,7 +1137,7 @@ theorem ExtLaws.run_memArgs (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cn
     (val _ (.inl O.r0) (by simp [memMoves]) (Ne.symm hr1.2.2.1)).trans (by simp [view, hv1]),
     (val _ (O.place (C.k + C.c) l) (by simp [memMoves]) (Ne.symm hr1.2.2.2.1)).trans (hO.view_place hM hl (hK.op l)),
     fun z hz hS => ?_⟩
-  simp only [sysRegs, List.mem_cons, List.not_mem_nil, or_false, not_or] at hS
+  simp only [sysRegs, List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil, or_false, not_or] at hS
   rw [hv2 _ (hO.ne_r1 z hz), PMove.par_of_not _ fun q hq => by
     simp only [memMoves, List.mem_cons, Prod.mk.injEq, Sum.inl.injEq, List.not_mem_nil,
       or_false] at hq

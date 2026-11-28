@@ -252,10 +252,11 @@ structure Classes where
   zero, at `main`'s entry, each slot that `main` reads before writing it, so that no function
   reads a location outside its arguments at entry. -/
   entryCopy : Bool := false
-  /-- The number of argument words a call may pass under the standard calling convention, or
-  `none` for no limit; `Live.abiCheck` refuses an allocated program in which a function reads a
-  location outside the first `argWords` argument locations at entry. -/
-  argWords : Option Nat := none
+  /-- The argument locations of the standard calling convention, as the indices `i` of the
+  caller-saved locations `k + i` that hold argument words 0, 1, … in order, or `none` for no
+  limit; `Live.abiCheck` refuses an allocated program in which a function reads any other
+  location at entry. -/
+  argWords : Option (List Nat) := none
 
 /-- The locations instruction `ins` destroys for a value live across it, which is the clobber set
 the selectors declare and `Live.clobOk` checks. -/

@@ -481,11 +481,11 @@ theorem res_win {v : UInt64} (h : v.toNat < 2 ^ 63 ∨ v = 0 - 1) : (if msb v th
     simp [this]
   · rfl
 
-/-- The registers of the locations are none of `rax`, `rcx`, `r11` and `rsp`, so a location
-outside the system-call registers is none of the registers the routine changes. -/
-theorem loc_keep (r : Reg) (h : r ∉ [Reg.rax, .rdi, .rsi, .rdx, .rax]) (h1 : r ≠ .rcx)
+/-- The registers of the locations are none of `rax`, `r11` and `rsp`, so a location outside
+the system-call registers, which include `rcx`, is none of the registers the routine changes. -/
+theorem loc_keep (r : Reg) (h : r ∉ [Reg.rax, .rdi, .rsi, .rdx, .rax, .rcx])
     (h2 : r ≠ .r11) (h3 : r ≠ .rsp) : r ∉ [Reg.rax, .rcx, .rdx, .rsi, .rdi, .r11, .rsp] := by
-  revert h h1 h2 h3; cases r <;> decide
+  revert h h2 h3; cases r <;> decide
 
 /-- The code of a system call on the Windows platform, `call mp_win_sys`, runs as the shared law
 `Sel.Ops.SysCall` requires of the x64 selector on `plat`. -/
@@ -537,7 +537,7 @@ theorem sysCall_win {k c : Nat} {mb : Sel.Flags} {lvo : Option RegAlloc.LiveSets
     refine ⟨n, u, hn, hn', ⟨hRu.1.mono hQ, hspu, hRu.2, fun h => h, rfl⟩,
       ⟨show u.regs.rip = t.regs.rip + 5 from hp, ⟨frame_of_common (linux.trap_respects ω _ _ htr).1 hRu.2,
         fun y hy => (hbu y fun h => hy (Or.inr h)).trans (hA.2.2 y fun h => hy (Or.inr h))⟩,
-        hwu, ?_, trivial, fun x _ hx => hregs _ (loc_keep _ hx (loc_ne rfl) (loc_ne rfl) (loc_ne rfl))⟩⟩
+        hwu, ?_, trivial, fun x _ hx => hregs _ (loc_keep _ hx (loc_ne rfl) (loc_ne rfl))⟩⟩
     show u.regs.gpr .rax = v
     rw [hax, res_win (by rw [hv']; exact hω _ _)]
 

@@ -207,10 +207,10 @@ theorem shl_mask (x y : UInt64) : x <<< (y &&& 63) = x <<< y := by
 theorem shr_mask (x y : UInt64) : x >>> (y &&& 63) = x >>> y := by
   rw [UInt64.shiftRight_eq_shiftRight_mod x (y &&& 63), UInt64.shiftRight_eq_shiftRight_mod x y,
     mask63]
-/-- With the operands in `rax` and `rcx`, the sequence `binCode op` leaves `BinOp.eval op x y` in
+/-- With the operands in `rax` and `r10`, the sequence `binCode op` leaves `BinOp.eval op x y` in
 its result register, keeps `rsp`, and changes neither memory nor the world. -/
 theorem binCode_correct (ω : Oracle) (op : BinOp) (s : State) (x y : UInt64)
-    (hx : s.regs.gpr .rax = x) (hy : s.regs.gpr .rcx = y) (hh : s.world.halted = false) :
+    (hx : s.regs.gpr .rax = x) (hy : s.regs.gpr .r10 = y) (hh : s.world.halted = false) :
     ∃ s', runIs (A := arch) linux ω (binCode op).1 s = some s' ∧ s'.regs.gpr (binCode op).2 = op.eval x y ∧
       s'.regs.gpr .rsp = s.regs.gpr .rsp ∧ s'.mem = s.mem ∧ s'.world = s.world := by
   have hc := cond_cmp x y
@@ -507,10 +507,10 @@ abbrev MatchAt (k c : Nat) (mb : Sel.Flags) (pl : Plat) (P : Lin.Prog) (A : Asm.
 
 /-! ### The registers of the locations -/
 
-/-- The registers that are no location's. They are the scratch registers `rax rcx`, `r11`, which
+/-- The registers that are no location's. They are the scratch registers `rax r10`, `r11`, which
 `syscall` overwrites, and `rsp`. -/
 def Reg.notLoc (r : Reg) : Bool :=
-  r ∈ [Reg.rax, .rcx, .r11, .rsp]
+  r ∈ [Reg.rax, .r10, .r11, .rsp]
 
 theorem preg_ne {x : Nat} {r : Reg} (hr : r.notLoc = true) : preg x ≠ r := by
   intro h; subst h
@@ -558,10 +558,11 @@ theorem preg_ne_loc {k x y : Nat} (hy : k ≤ y) : preg x ≠ loc k y := by
 
 @[simp] theorem preg_ne_rsp (x : Nat) : preg x ≠ .rsp := preg_ne rfl
 @[simp] theorem preg_ne_rax (x : Nat) : preg x ≠ .rax := preg_ne rfl
-@[simp] theorem preg_ne_rcx (x : Nat) : preg x ≠ .rcx := preg_ne rfl
+@[simp] theorem preg_ne_rcx (x : Nat) : preg x ≠ .rcx := by unfold preg; split <;> decide
+@[simp] theorem preg_ne_r10 (x : Nat) : preg x ≠ .r10 := preg_ne rfl
 @[simp] theorem loc_ne_rsp (k x : Nat) : loc k x ≠ .rsp := loc_ne rfl
 @[simp] theorem loc_ne_rax (k x : Nat) : loc k x ≠ .rax := loc_ne rfl
-@[simp] theorem loc_ne_rcx (k x : Nat) : loc k x ≠ .rcx := loc_ne rfl
+@[simp] theorem loc_ne_r10 (k x : Nat) : loc k x ≠ .r10 := loc_ne rfl
 
 theorem preg_ne_retReg (x i : Nat) : preg x ≠ retReg i := by
   unfold preg retReg retRegs; split <;> (rcases i with _ | _ | _ | _ | _ | _ | _ | _ | i <;> simp)
@@ -575,8 +576,8 @@ theorem loc_eq_creg {k c x i : Nat} (hk : KC k c) (hx : x < k + c) (hi : i < max
   · exact absurd h (preg_ne_creg _ _)
   · have := creg_inj (by unfold maxC at hc ⊢; omega) hi h; omega
 
-/-- The scratch registers of selected code are `rax rcx`. -/
-def Reg.scratch (r : Reg) : Bool := r ∈ [Reg.rax, .rcx]
+/-- The scratch registers of selected code are `rax r10`. -/
+def Reg.scratch (r : Reg) : Bool := r ∈ [Reg.rax, .r10]
 
 theorem binKill_ne_rsp {op : BinOp} {r : Reg} (h : r ∈ binKill op) : r ≠ .rsp := by
   cases op <;> simp [binKill] at h <;> (try rcases h with rfl | rfl | rfl) <;> (try subst h) <;> decide
@@ -591,11 +592,13 @@ theorem binW_ok {op : BinOp} {d r : Reg} {mb : Bool} (hd : d ≠ .rsp ∧ (mb = 
   · refine ⟨?_, fun _ => ?_⟩ <;>
       cases op <;> simp [binKill] at h <;> (try rcases h with rfl | rfl | rfl) <;> (try subst h) <;> decide
 
-/-- A location in `rdi`, `rsi` or `rdx` is caller-saved location `k + 3`, `k + 4` or `k + 5`. -/
+/-- A location in `rcx`, `rdi`, `rsi` or `rdx` is caller-saved location `k + 2`, `k + 3`,
+`k + 4` or `k + 5`. -/
 theorem loc_fix {k c x : Nat} (hk : KC k c) (hx : x < k + c) (h : loc k x ∈ fixRegs) :
-    ∃ i, (i = 3 ∨ i = 4 ∨ i = 5) ∧ x = k + i ∧ i < c := by
+    ∃ i, (i = 2 ∨ i = 3 ∨ i = 4 ∨ i = 5) ∧ x = k + i ∧ i < c := by
   simp only [fixRegs, List.mem_cons, List.not_mem_nil, or_false] at h
-  rcases h with h | h | h
+  rcases h with h | h | h | h
+  · have := loc_eq_creg (i := 2) hk hx (by decide) h; exact ⟨2, by omega, this, by omega⟩
   · have := loc_eq_creg (i := 3) hk hx (by decide) h; exact ⟨3, by omega, this, by omega⟩
   · have := loc_eq_creg (i := 4) hk hx (by decide) h; exact ⟨4, by omega, this, by omega⟩
   · have := loc_eq_creg (i := 5) hk hx (by decide) h; exact ⟨5, by omega, this, by omega⟩
@@ -612,7 +615,7 @@ theorem kill_bin {k c : Nat} (hk : KC k c) {op : BinOp} {x : Nat} (hx : x < k + 
   have e : loc k (k + i) = creg i := by
     unfold loc; rw [ite_eq_right_iff.2 fun h => absurd h (by omega)]; congr 1; omega
   rw [e] at h
-  rcases hi with rfl | rfl | rfl <;> cases op <;> simp [binKill, creg] at h <;>
+  rcases hi with rfl | rfl | rfl | rfl <;> cases op <;> simp [binKill, creg] at h <;>
     simp [conv, RegAlloc.Alloc.Classes.across, cls, List.mem_filter, hic]
 
 /-- A location in a system-call register is caller-saved and in every extern call's clobber
@@ -621,7 +624,7 @@ theorem kill_ext {k c : Nat} (hk : KC k c) {x : Nat} (hx : x < k + c) (h : loc k
     k ≤ x ∧ ∀ sym nr y args, (conv k c mb pl).kill (.ext sym nr y args) x = true := by
   obtain ⟨i, hi, rfl, hic⟩ := loc_fix hk hx h
   refine ⟨by omega, fun _ _ _ _ => ?_⟩
-  rcases hi with rfl | rfl | rfl <;>
+  rcases hi with rfl | rfl | rfl | rfl <;>
     simp [conv, RegAlloc.Alloc.Classes.across, cls, List.mem_filter, hic]
 
 theorem retReg_ne_rsp (i : Nat) : retReg i ≠ .rsp := by
@@ -1008,38 +1011,85 @@ theorem exec_shift {trap : State → Option State} {t : State} (op : Shift) {d :
   · refine ⟨_, rfl, ?_, rfl, rfl⟩
     cases op <;> simp [Shift.eval, Shift.op, BinOp.eval, shl_mask, shr_mask, State.withRegs, Regs.set]
 
-/-- `shiftR` sets `d` to `n` shifted by `m`, provided `n` is not `rcx`. -/
-theorem shiftR_correct {ω : Oracle} (op : Shift) {s : State} {d n m : Reg} (hn : n ≠ .rcx)
+/-- `mov d, r` unless `d` is `r` sets `d` to `r` and keeps every other register, memory and the
+world. -/
+theorem run_mvIf {ω : Oracle} {s : State} (d r : Reg) (hh : s.world.halted = false) :
+    ∃ s₁ : State, runIs (A := arch) linux ω (if d = r then [] else [.movRR d r]) s = some s₁ ∧
+      s₁.regs.gpr d = s.regs.gpr r ∧ (∀ x, x ≠ d → s₁.regs.gpr x = s.regs.gpr x) ∧
+      s₁.world = s.world := by
+  split
+  · rename_i h; subst h; exact ⟨s, rfl, rfl, fun _ _ => rfl, rfl⟩
+  · exact ⟨_, runIs_one hh exec_mv, by simp, fun x hx => by simp [hx], rfl⟩
+
+/-- `run_mvIf` with the test written the other way round. -/
+theorem run_mvIf' {ω : Oracle} {s : State} (d r : Reg) (hh : s.world.halted = false) :
+    ∃ s₁ : State, runIs (A := arch) linux ω (if r = d then [] else [.movRR d r]) s = some s₁ ∧
+      s₁.regs.gpr d = s.regs.gpr r ∧ (∀ x, x ≠ d → s₁.regs.gpr x = s.regs.gpr x) ∧
+      s₁.world = s.world := by
+  have e : (if r = d then ([] : List Instr) else [.movRR d r]) = if d = r then [] else [.movRR d r] := by
+    by_cases h : d = r <;> simp [h, eq_comm]
+  rw [e]; exact run_mvIf d r hh
+
+/-- `shiftR` sets `d` to `n` shifted by `m`, provided `m` is not `rax`. -/
+theorem shiftR_correct {ω : Oracle} (op : Shift) {s : State} {d n m : Reg} (hm : m ≠ .rax)
     (hh : s.world.halted = false) :
     ∃ s', runIs (A := arch) linux ω (shiftR op d n m) s = some s' ∧
       s'.regs.gpr d = op.op.eval (s.regs.gpr n) (s.regs.gpr m) := by
-  -- the count into `rcx`
-  obtain ⟨s₁, h1, hc1, hn1, hw1⟩ : ∃ s₁ : State, runIs (A := arch) linux ω (if m = .rcx then [] else [.movRR .rcx m]) s =
-      some s₁ ∧ s₁.regs.gpr .rcx = s.regs.gpr m ∧ s₁.regs.gpr n = s.regs.gpr n ∧ s₁.world = s.world := by
-    split
-    · rename_i hm; subst hm; exact ⟨s, rfl, rfl, rfl, rfl⟩
-    · exact ⟨_, runIs_one hh exec_mv, by simp, by simp [hn], rfl⟩
-  have hh1 : s₁.world.halted = false := by rw [hw1]; exact hh
   unfold shiftR
-  rw [runIs_append, h1, Option.bind_some]
   split
-  · rename_i hd; subst hd
-    obtain ⟨s₃, e3, g3, -, w3⟩ := exec_shift (trap := linux.trap ω)
-      (t := s₁.upd .rax (s₁.regs.gpr n) (encode (.movRR .rax n)).length) op (d := .rax)
+  · obtain ⟨s₁, h1, ha1, hk1, hw1⟩ := run_mvIf' (ω := ω) (s := s) .rax n hh
+    obtain ⟨s₂, h2, hc2, hk2, hw2⟩ := run_mvIf' (ω := ω) (s := s₁) .rcx m (by rw [hw1]; exact hh)
+    obtain ⟨s₃, e3, g3, -, w3⟩ := exec_shift (trap := linux.trap ω) (t := s₂) op (d := .rax)
       (n := (encode (.shiftCL op .rax)).length)
-    refine ⟨_, by rw [runIs_cons' hh1 exec_mv, runIs_cons' (by simpa using hh1) e3]
-                  exact runIs_one (by rw [w3]; simpa using hh1) exec_mv, ?_⟩
-    simp [g3, hc1, hn1]
-  · rename_i hd
-    obtain ⟨s₂, h2, hv2, hc2, hw2⟩ : ∃ s₂ : State, runIs (A := arch) linux ω (if d = n then [] else [.movRR d n]) s₁ =
-        some s₂ ∧ s₂.regs.gpr d = s.regs.gpr n ∧ s₂.regs.gpr .rcx = s.regs.gpr m ∧ s₂.world = s.world := by
-      split
-      · rename_i hdn; subst hdn; exact ⟨s₁, rfl, hn1, hc1, hw1⟩
-      · exact ⟨_, runIs_one hh1 exec_mv, by simp [hn1], by simp [Ne.symm hd, hc1], hw1⟩
+    obtain ⟨s₄, h4, hd4, -, -⟩ := run_mvIf (ω := ω) (s := s₃) d .rax (by rw [w3, hw2, hw1]; exact hh)
+    have hr : runIs (A := arch) linux ω ((if n = .rax then [] else [.movRR .rax n]) ++
+        (if m = .rcx then [] else [.movRR .rcx m]) ++
+        .shiftCL op .rax :: (if d = .rax then [] else [.movRR d .rax])) s = some s₄ := by
+      rw [runIs_append, runIs_append, h1, Option.bind_some, h2, Option.bind_some,
+        runIs_cons' (by rw [hw2, hw1]; exact hh) e3]
+      exact h4
+    refine ⟨s₄, hr, ?_⟩
+    have hv : s₃.regs.gpr .rax = op.op.eval (s.regs.gpr n) (s.regs.gpr m) := by
+      rw [g3]; simp [hk2 .rax (by decide), ha1, hc2, hk1 m hm]
+    by_cases hd : d = .rax
+    · subst hd; simp_all
+    · rw [hd4, hv]
+  · rename_i hc
+    simp only [not_or, not_and, Decidable.not_not] at hc
+    obtain ⟨s₁, h1, hc1, hk1, hw1⟩ := run_mvIf' (ω := ω) (s := s) .rcx m hh
+    have hn1 : s₁.regs.gpr n = s.regs.gpr n := by
+      by_cases hn : n = .rcx
+      · have := hc.1 hn; subst this; subst hn; rw [hc1]
+      · exact hk1 n hn
+    obtain ⟨s₂, h2, hv2, hk2, hw2⟩ := run_mvIf (ω := ω) (s := s₁) d n (by rw [hw1]; exact hh)
     obtain ⟨s₃, e3, g3, -, w3⟩ := exec_shift (trap := linux.trap ω) (t := s₂) op (d := d)
       (n := (encode (.shiftCL op d)).length)
-    refine ⟨s₃, by rw [runIs_append, h2, Option.bind_some]; exact runIs_one (by rw [hw2]; exact hh) e3, ?_⟩
-    simp [g3, hv2, hc2]
+    refine ⟨s₃, by rw [runIs_append, runIs_append, h1, Option.bind_some, h2, Option.bind_some]
+                   exact runIs_one (by rw [hw2, hw1]; exact hh) e3, ?_⟩
+    simp [g3, hv2, hn1, hk2 .rcx (Ne.symm hc.2), hc1]
+
+/-- `shiftI` sets `d` to `n` shifted by `w`. -/
+theorem shiftI_correct {ω : Oracle} (op : Shift) {s : State} {d n : Reg} {w : UInt64}
+    (hh : s.world.halted = false) :
+    ∃ s', runIs (A := arch) linux ω (shiftI op d n w) s = some s' ∧
+      s'.regs.gpr d = op.op.eval (s.regs.gpr n) w := by
+  obtain ⟨s₁, h1, hv1, hw1⟩ : ∃ s₁ : State, runIs (A := arch) linux ω
+      ((if n = .rcx then [.movRR .rax .rcx] else []) ++ [.movRI .rcx w]) s = some s₁ ∧
+      s₁.regs.gpr (if n = .rcx then .rax else n) = s.regs.gpr n ∧ s₁.regs.gpr .rcx = w ∧
+      s₁.world = s.world := by
+    by_cases hn : n = .rcx
+    · subst hn
+      refine ⟨(s.upd .rax (s.regs.gpr .rcx) (encode (.movRR .rax .rcx)).length).upd .rcx w
+        (encode (.movRI .rcx w)).length, ?_, by simp, by simp, rfl⟩
+      rw [if_pos rfl, List.singleton_append, runIs_cons' hh exec_mv]
+      exact runIs_one (by simpa using hh) rfl
+    · refine ⟨s.upd .rcx w (encode (.movRI .rcx w)).length, ?_, by simp [hn], by simp, rfl⟩
+      rw [if_neg hn, List.nil_append]
+      exact runIs_one hh rfl
+  obtain ⟨s₂, h2, hv2⟩ := shiftR_correct (ω := ω) op (s := s₁) (d := d)
+    (n := if n = .rcx then .rax else n) (m := .rcx) (by decide) (by rw [hw1.2]; exact hh)
+  refine ⟨s₂, by unfold shiftI; rw [runIs_append, h1, Option.bind_some]; exact h2, ?_⟩
+  rw [hv2, hv1, hw1.1]
 
 /-- The condition `binR` sets for a comparison. -/
 def cmpCond : BinOp → Cond
@@ -1062,9 +1112,9 @@ theorem cmpR_correct {ω : Oracle} {op : BinOp} (hop : op = .eq ∨ op = .ne ∨
     simp only [cmpCond, hc.1, hc.2.1, hc.2.2.1, hc.2.2.2, BinOp.eval] <;>
     by_cases h : s.regs.gpr n = s.regs.gpr m <;> simp [h]
 
-/-- `divR` copies the operands into `rax` and `rcx`, runs `binCode` and copies the result into
-`d`, which computes any operation for `n ≠ rcx` and `m ≠ rax`. -/
-theorem divR_correct {ω : Oracle} (op : BinOp) {s : State} {d n m : Reg} (hn : n ≠ .rcx)
+/-- `divR` copies the operands into `rax` and `r10`, runs `binCode` and copies the result into
+`d`, which computes any operation for `n ≠ r10` and `m ≠ rax`. -/
+theorem divR_correct {ω : Oracle} (op : BinOp) {s : State} {d n m : Reg} (hn : n ≠ .r10)
     (hm : m ≠ .rax) (hh : s.world.halted = false) :
     ∃ s', runIs (A := arch) linux ω (divR op d n m) s = some s' ∧
       s'.regs.gpr (binRes op d) = op.eval (s.regs.gpr n) (s.regs.gpr m) := by
@@ -1075,8 +1125,8 @@ theorem divR_correct {ω : Oracle} (op : BinOp) {s : State} {d n m : Reg} (hn : 
     · rename_i h; subst h; exact ⟨s, rfl, rfl, rfl, rfl⟩
     · exact ⟨_, runIs_one hh exec_mv, by simp, by simp [hm], rfl⟩
   obtain ⟨s₂, h2, ha2, hc2, hw2⟩ : ∃ s₂ : State, runIs (A := arch) linux ω
-      (if m = .rcx then [] else [.movRR .rcx m]) s₁ = some s₂ ∧ s₂.regs.gpr .rax = s.regs.gpr n ∧
-      s₂.regs.gpr .rcx = s.regs.gpr m ∧ s₂.world = s.world := by
+      (if m = .r10 then [] else [.movRR .r10 m]) s₁ = some s₂ ∧ s₂.regs.gpr .rax = s.regs.gpr n ∧
+      s₂.regs.gpr .r10 = s.regs.gpr m ∧ s₂.world = s.world := by
     split
     · rename_i h; subst h; exact ⟨s₁, rfl, ha1, hm1, hw1⟩
     · exact ⟨_, runIs_one (by rw [hw1]; exact hh) exec_mv, by simp [ha1], by simp [hm1], hw1⟩
@@ -1168,6 +1218,8 @@ theorem binImm_correct {ω : Oracle} {mb : Sel.Flags} {op : BinOp} {d n : Reg} {
       · rename_i h1; subst h1; cases h
         exact ⟨_, runIs_one hh exec_mv, by simp [binRes_of (op := .mul) rfl, BinOp.eval]⟩
       · cases h
+    case shl => cases h; rw [binRes_of rfl]; exact shiftI_correct .shl hh
+    case shr => cases h; rw [binRes_of rfl]; exact shiftI_correct .shr hh
   · simp only [hm] at h; cases h
 
 /-- An ALU instruction that writes, in the form `alu2_correct` takes. -/
@@ -1183,8 +1235,8 @@ theorem imulF {ω : Oracle} (t : State) (d r : Reg) :
       t'.mem = t.mem ∧ t'.world = t.world := ⟨_, rfl, rfl, rfl, rfl⟩
 
 /-- For every Lin binary operation, `binR d n m op` leaves `n op m` in `binRes op d`, provided
-`n` is not `rcx` and `m` is not `rax`. -/
-theorem binR_correct {ω : Oracle} (op : BinOp) {s : State} {d n m : Reg} (hn : n ≠ .rcx)
+`n` is not `r10` and `m` is not `rax`. -/
+theorem binR_correct {ω : Oracle} (op : BinOp) {s : State} {d n m : Reg} (hn : n ≠ .r10)
     (hm : m ≠ .rax) (hh : s.world.halted = false) :
     ∃ s', runIs (A := arch) linux ω (binR d n m op) s = some s' ∧
       s'.regs.gpr (binRes op d) = op.eval (s.regs.gpr n) (s.regs.gpr m) := by
@@ -1208,8 +1260,8 @@ theorem binR_correct {ω : Oracle} (op : BinOp) {s : State} {d n m : Reg} (hn : 
   case bxor =>
     exact alu2_correct (f := .aluRR .xor) (g := fun a b => (Alu.eval .xor a b).1)
       (aluF rfl) (fun _ a b => UInt64.xor_comm a b) hm hh
-  case shl => exact shiftR_correct (ω := ω) .shl hn hh
-  case shr => exact shiftR_correct (ω := ω) .shr hn hh
+  case shl => exact shiftR_correct (ω := ω) .shl hm hh
+  case shr => exact shiftR_correct (ω := ω) .shr hm hh
   case eq => exact cmpR_correct (ω := ω) (op := .eq) (Or.inl rfl) hh
   case ne => exact cmpR_correct (ω := ω) (op := .ne) (Or.inr (Or.inl rfl)) hh
   case ult => exact cmpR_correct (ω := ω) (op := .ult) (Or.inr (Or.inr (Or.inl rfl))) hh
@@ -1501,7 +1553,8 @@ theorem binImm_okIn {mb : Sel.Flags} {op : BinOp} {d n : Reg} {w : UInt64} {c : 
   by_cases hm : (mb && fitsI32 w) = true
   · simp only [hm, ite_true] at h
     cases op <;> simp only [Option.some.injEq, reduceCtorEq] at h <;> (try split at h) <;>
-      (try cases h) <;> (try subst h) <;> (try simp only [aluI, cmpI]) <;> (repeat' split) <;>
+      (try cases h) <;> (try subst h) <;> (try simp only [aluI, cmpI, shiftI, shiftR]) <;>
+      (repeat' split) <;>
       simp [Instr.okIn, Instr.writes, Instr.branches, Instr.stores, Alu.writes, Reg.scratch, binKill]
   · simp only [hm] at h; cases h
 
@@ -1511,7 +1564,7 @@ theorem binImm_pos {mb : Sel.Flags} {op : BinOp} {d n : Reg} {w : UInt64} {c : L
   by_cases hm : (mb && fitsI32 w) = true
   · simp only [hm, ite_true] at h
     cases op <;> simp only [Option.some.injEq, reduceCtorEq] at h <;> (try split at h) <;>
-      (try cases h) <;> (try subst h) <;> (repeat' split) <;> simp [aluI, cmpI]
+      (try cases h) <;> (try subst h) <;> (repeat' split) <;> simp [aluI, cmpI, shiftI] <;> omega
   · simp only [hm] at h; cases h
 
 /-- A run of instructions that may appear in a block computing into `d` and destroying `S`
@@ -1538,7 +1591,7 @@ theorem run_okIn {ω : Oracle} {is : List Instr} {d : Reg} {S : List Reg} (hd : 
 `binRes op d` and keeps `rsp`, memory, the world and every register but `d`, the scratch
 registers and `binKill op`. -/
 theorem ops_run_bin {ω : Oracle} (op : BinOp) {d n m : Reg} {t : State} (hd : d ≠ .rsp)
-    (hn : n ≠ .rcx) (hm : m ≠ .rax) (hh : t.world.halted = false) :
+    (hn : n ≠ .r10) (hm : m ≠ .rax) (hh : t.world.halted = false) :
     ∃ t' : State, runIs (A := arch) linux ω (binR d n m op) t = some t' ∧ t'.mem = t.mem ∧
       t'.world = t.world ∧ t'.regs.gpr .rsp = t.regs.gpr .rsp ∧
       t'.regs.gpr (binRes op d) = op.eval (t.regs.gpr n) (t.regs.gpr m) ∧
@@ -1787,13 +1840,13 @@ theorem selOps_laws {k c : Nat} (hk : KC k c) (hb : mb.memBase = true → k < ma
   cnt_bin := cnt_bin k c
   reg_get _ _ _ := rfl
   preg_inj x y hx hy h := loc_inj hk hx hy h
-  preg_ne x _ := ⟨loc_ne_rax k x, loc_ne_rcx k x⟩
+  preg_ne x _ := ⟨loc_ne_rax k x, loc_ne_r10 k x⟩
   ld_preg x _ := ⟨loc_ne_rsp k x, fun hm => loc_ne_base (hb hm) x⟩
   ld_nil x o hx h := ldTo_nil hx hk h
   src_reg r o := src_reg k c r o
   ld0 := ⟨show Reg.rax ≠ .rsp by decide, fun _ => show Reg.rax ≠ baseR by decide⟩
-  ld1 := ⟨show Reg.rcx ≠ .rsp by decide, fun _ => show Reg.rcx ≠ baseR by decide⟩
-  r01 := show Reg.rcx ≠ .rax by decide
+  ld1 := ⟨show Reg.r10 ≠ .rsp by decide, fun _ => show Reg.r10 ≠ baseR by decide⟩
+  r01 := show Reg.r10 ≠ .rax by decide
   st_pos x r hx := by simp only [conv_k, conv_c] at hx; simp [selOps, stTo, Nat.not_lt.2 hx]
   st0 := trivial
   st_src _ := trivial
@@ -1802,8 +1855,8 @@ theorem selOps_laws {k c : Nat} (hk : KC k c) (hb : mb.memBase = true → k < ma
   binOk_src a b := by
     constructor
     · rcases src_reg k c .rax a with h | ⟨y, -, h⟩ <;> simp [selOps, h]
-    · rcases src_reg k c .rcx b with h | ⟨y, -, h⟩ <;> simp [selOps, h]
-  binOk01 := ⟨show Reg.rax ≠ .rcx by decide, show Reg.rcx ≠ .rax by decide⟩
+    · rcases src_reg k c .r10 b with h | ⟨y, -, h⟩ <;> simp [selOps, h]
+  binOk01 := ⟨show Reg.rax ≠ .r10 by decide, show Reg.r10 ≠ .rax by decide⟩
   binRes_preg _ x _ := by simp [selOps, binRes]
   straight_ld _ r o hr := scw fun i hi => ⟨(ldTo_ok o i hi).1, (ldTo_ok o i hi).2.1, by
     rw [(ldTo_ok o i hi).2.2.2]; exact wr1 hr⟩
@@ -1900,11 +1953,11 @@ theorem selOps_memLaws {k c : Nat} (hk : KC k c) (hb : mb.memBase = true → k <
   ea_r1 t t' o off h := by
     show (if disp mb off then t'.gpr (ixR k c o) + off else t'.gpr .rax) =
       (if disp mb off then t.gpr (ixR k c o) + off else t.gpr .rax)
-    have hi : ixR k c o ≠ .rcx := by
+    have hi : ixR k c o ≠ .r10 := by
       rcases src_reg k c .rax o with e | ⟨y, -, e⟩ <;> rw [ixR, e]
       · decide
-      · exact loc_ne_rcx k y
-    rw [show t'.gpr .rax = t.gpr .rax from h .rax (show Reg.rax ≠ .rcx by decide),
+      · exact loc_ne_r10 k y
+    rw [show t'.gpr .rax = t.gpr .rax from h .rax (show Reg.rax ≠ .r10 by decide),
       show t'.gpr (ixR k c o) = t.gpr (ixR k c o) from h _ hi]
   straight_ldW _ w d _ off hd := scw fun i hi => by
     rw [show i = _ from List.mem_singleton.1 hi]
@@ -1945,15 +1998,15 @@ theorem trap_regs {ω : Oracle} {t t' : State} (h : linux.trap ω t = some t') :
   · cases h
 
 /-- `syscall` runs the handler and then overwrites `rcx` and `r11`, so it keeps the handler's
-`rax` and every location's register. -/
+`rax` and the register of every location but `rcx`. -/
 theorem ops_run_trap (ω : Oracle) (t t' : State) (h : linux.trap ω t = some t') :
     ∃ t'', exec (linux.trap ω) .syscall (Sel.ilen (A := arch) .syscall) t = some t'' ∧
       t''.mem = t'.mem ∧ t''.world = t'.world ∧ t''.regs.gpr .rax = t'.regs.gpr .rax ∧
-      ∀ k x, t''.regs.gpr (loc k x) = t.regs.gpr (loc k x) := by
+      ∀ k x, loc k x ≠ .rcx → t''.regs.gpr (loc k x) = t.regs.gpr (loc k x) := by
   obtain ⟨v, hv⟩ := trap_regs h
   refine ⟨_, by simp only [exec, h, Option.map_some]; exact rfl, by simp, by simp, by simp [Regs.set],
-    fun k x => ?_⟩
-  simp [Regs.set, hv, loc_ne (k := k) (x := x) (r := .rcx) rfl, loc_ne (k := k) (x := x) (r := .r11) rfl,
+    fun k x hx => ?_⟩
+  simp [Regs.set, hv, hx, loc_ne (k := k) (x := x) (r := .r11) rfl,
     loc_ne (k := k) (x := x) (r := .rax) rfl]
 
 /-- The code before the trap of `read(fd, slot x, 1)` sets `rax` to 0, the number of `read`,
@@ -1992,8 +2045,8 @@ theorem read_value (res v w : UInt64) :
     simp only [hc, ite_true, low_byte_one, h, ite_false]
     apply UInt64.toBitVec_inj.mp; simp
 
-/-- The code after the trap of `read(fd, slot x, 1)` loads the slot into `rcx` and then ORs in
-`0 - (rax ≠ 1)`, so `rcx` holds the byte read or all ones. -/
+/-- The code after the trap of `read(fd, slot x, 1)` loads the slot into `r10` and then ORs in
+`0 - (rax ≠ 1)`, so `r10` holds the byte read or all ones. -/
 theorem ops_run_rdFix {ω : Oracle} {P : Lin.Prog} {AP : Asm.Prog arch}
     {σ : String → Option UInt64} {lo N : Nat} {s : Lin.State} {m : State} {fn : Lin.Fn}
     {f : Asm.Fn arch} {a : UInt64} {j : Nat} {t : State} {x : Nat} {k c : Nat}
@@ -2002,7 +2055,7 @@ theorem ops_run_rdFix {ω : Oracle} {P : Lin.Prog} {AP : Asm.Prog arch}
     (hsp : t.regs.gpr .rsp = m.regs.gpr .rsp) (hh : t.world.halted = false) :
     ∃ t', runIs (A := arch) linux ω (rdFix (x - c)) t = some t' ∧
       t'.mem = t.mem ∧ t'.world = t.world ∧ t'.regs.gpr .rsp = t.regs.gpr .rsp ∧
-      t'.regs.gpr .rcx = (if t.regs.gpr .rax = 1 then word t.mem lo (j + x - c)
+      t'.regs.gpr .r10 = (if t.regs.gpr .rax = 1 then word t.mem lo (j + x - c)
         else UInt64.ofNat (2 ^ 64 - 1)) ∧
       ∀ z, loc k z ≠ .rdx → t'.regs.gpr (loc k z) = t.regs.gpr (loc k z) := by
   have hsm := (fnOk_iff.1 hok).1.1
@@ -2011,7 +2064,7 @@ theorem ops_run_rdFix {ω : Oracle} {P : Lin.Prog} {AP : Asm.Prog arch}
   rw [show j + x - c = j + (x - c) by omega]
   simp (config := { contextual := true }) [rdFix, runIs, hh, Mem.addr, slotMem, hsp.trans hM.sp, slot_addr hx31,
     load_wa hR (show j + (x - c) < N by omega), -UInt32.ofNat_mul, loc_ne (k := k) (x := _) (r := .rax) rfl,
-    loc_ne (k := k) (x := _) (r := .rcx) rfl]
+    loc_ne (k := k) (x := _) (r := .r10) rfl]
   simpa [Alu.eval] using read_value _ _ _
 
 theorem ops_run_mv {ω : Oracle} {t : State} {d r : Reg} (hd : d ≠ .rsp)
@@ -2112,7 +2165,8 @@ theorem platOk_linux : PlatOk {} where
   sys := Sel.Ops.SysCall.one asmLaws laws (i := .syscall) rfl (fun _ _ => rfl) rfl rfl
       (fun _ _ => by simp [selOps, linuxRegs]) (fun _ => straightC_syscall) fun ω t t' _ h => by
       obtain ⟨t'', h1, h2, h3, h4, h5⟩ := ops_run_trap ω t t' h
-      exact ⟨t'', h1, h2, h3, h4, trivial, fun z _ _ => h5 _ z⟩
+      exact ⟨t'', h1, h2, h3, h4, trivial, fun z _ hz => h5 _ z fun e =>
+        hz (show loc _ z ∈ [Reg.rax, .rdi, .rsi, .rdx, .rax, .rcx] by rw [e]; decide)⟩
   len_write _ _ _ _ _ _ _ _ _ _ := trivial
   len_mem _ _ _ _ _ _ _ _ _ _ _ _ _ := trivial
   len_one := trivial
@@ -2128,13 +2182,13 @@ theorem selOps_extP {k c : Nat} (hk : KC k c) (hpl : PlatOk pl) :
   len_mem := hpl.len_mem
   len_one := hpl.len_one
   nums := by simp only [selOps]; decide
-  r1_sys := show Reg.rcx ∉ [Reg.rax, .rdi, .rsi, .rdx, .rax] by decide
+  r1_sys := show Reg.r10 ∉ [Reg.rax, .rdi, .rsi, .rdx, .rax, .rcx] by decide
   nodup := show [Reg.rax, .rdi, .rsi, .rdx].Nodup by decide
   preg_rd x _ := loc_ne rfl
   kill_sys x hx h := by
-    have h' : loc k x ∈ [Reg.rax, sysArg 0, sysArg 1, sysArg 2, .rax] := h
+    have h' : loc k x ∈ [Reg.rax, sysArg 0, sysArg 1, sysArg 2, .rax, .rcx] := h
     simp only [List.mem_cons, List.not_mem_nil, or_false] at h'
-    rcases h' with e | e | e | e | e
+    rcases h' with e | e | e | e | e | e
     · exact absurd e (loc_ne rfl)
     all_goals first | exact absurd e (loc_ne rfl) |
       exact kill_ext hk hx (by simp [fixRegs, e, sysArg])
@@ -2160,12 +2214,12 @@ theorem selOps_extP {k c : Nat} (hk : KC k c) (hpl : PlatOk pl) :
   run_rdPre hM hok hkx hx hm hsp hh _ hwz := by
     obtain ⟨t', h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := ops_run_rdPre hM hok hkx hx hm hsp hh hwz
     exact ⟨t', h1, h2, h3, h4, trivial, h5, h6, h7, h8, fun z _ hz =>
-      h9 z (fun e => hz (show loc k z ∈ [Reg.rax, .rdi, .rsi, .rdx, .rax] by rw [e]; decide))
-        (fun e => hz (show loc k z ∈ [Reg.rax, .rdi, .rsi, .rdx, .rax] by rw [e]; decide))⟩
+      h9 z (fun e => hz (show loc k z ∈ [Reg.rax, .rdi, .rsi, .rdx, .rax, .rcx] by rw [e]; decide))
+        (fun e => hz (show loc k z ∈ [Reg.rax, .rdi, .rsi, .rdx, .rax, .rcx] by rw [e]; decide))⟩
   run_rdFix hM hok hkx hx hR hsp hh _ := by
     obtain ⟨t', h1, h2, h3, h4, h5, h6⟩ := ops_run_rdFix hM hok hkx hx hR hsp hh
     exact ⟨t', h1, h2, h3, h4, trivial, h5, fun z _ hz =>
-      h6 z (fun e => hz (show loc k z ∈ [Reg.rax, .rdi, .rsi, .rdx, .rax] by rw [e]; decide))⟩
+      h6 z (fun e => hz (show loc k z ∈ [Reg.rax, .rdi, .rsi, .rdx, .rax, .rcx] by rw [e]; decide))⟩
   sel_exit P i pc fn x o := by
     show selInstr k c mb lvo P i pc fn (.ext "exit" true x [.word o]) pl = _
     simp [selInstr, Sel.Ops.ldAll, selOps, ops, sysArg, ldI, ldTo, LinuxNums.x64]

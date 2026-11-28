@@ -17,7 +17,7 @@ requires each run to fail. The mutants are these:
 
 * `xreg-no-save` does not save the caller's location registers in a call sequence;
 * `xreg-restore-word` restores a location register from the wrong frame word at `ret`;
-* `xreg-rcx` puts location 0 in `rcx`, which holds the second operand and the shift count;
+* `xreg-r10` puts location 0 in `r10`, which holds the second operand and the divisor;
 * `xreg-div` puts location 0 in `rdx`, which division and the length of `write` clobber;
 * `xreg-syscall` puts location 0 in `rdi`, the first system-call argument;
 * `xreg-wrong-reg` makes the copies, operations and stores that read location 0 read the
@@ -189,8 +189,8 @@ def xregMutants : List XRegMutant := [
     | .load r (.base .rsp d) =>
       if xIsLoc r && !negDisp d then [.load r (.base .rsp (d + 8))] else [.load r (.base .rsp d)]
     | i => [i]⟩,
-  ⟨"xreg-rcx", ["arith", "cmps", "divmod"],
-    xPerInstr fun i => [xMapReg (fun r => if r = .rbx then .rcx else r) i]⟩,
+  ⟨"xreg-r10", ["arith", "cmps", "divmod"],
+    xPerInstr fun i => [xMapReg (fun r => if r = .rbx then .r10 else r) i]⟩,
   ⟨"xreg-div", ["divmod", "divc", "sRev"],
     xPerInstr fun i => [xMapReg (fun r => if r = .rbx then .rdx else r) i]⟩,
   ⟨"xreg-syscall", ["divc", "sLoop", "sRev"],

@@ -390,15 +390,16 @@ then the return `tailIs L W`. -/
 def abiTail (L : Bool) (W : Nat) (ss : List Nat) : List Instr := restoreIs ss ++ tailIs L W
 
 /-- arm64's call operations under the standard convention, with `k` preserved and `c`
-caller-saved register locations, in a program whose frames are far when `far` holds. Argument word
-`i` travels in the register of caller-saved location `k + i`, for at most six words, so a parameter
-pinned to that location needs no move, and returned words travel in `x0, x1, …`. A call is `bl`,
+caller-saved register locations, in a program whose frames are far when `far` holds. A word the
+callee reads at entry in caller-saved location `k + i` travels in that location's register, so a
+parameter pinned to an argument register needs no move, and returned words travel in
+`x0, x1, …`. A call is `bl`,
 the callee's entry `abiEntry` saves the preserved registers its code writes into their save words
 and its return restores them with `abiTail`. A result of more than fourteen words is refused by
 `fnOk`, so the result buffer `sretR` is never used. -/
 def abiOps (k c : Nat) (mb far : Bool) (pl : Plat := {}) : Sel.AbiOps arch (selOps k c mb pl) where
   argR := creg
-  nArg := min c 6
+  nArg := c
   resR i := BitVec.ofNat 5 i
   maxRet := 14
   sretR := creg 0
@@ -497,8 +498,8 @@ register, and an extern call destroys `x8` (caller-saved register 9), into which
 system-call number, and `x0 … x2` (registers 10, 11, 12), its arguments and result. Linux system
 calls preserve the other registers. The `i`-th result and the `i`-th system-call argument are in
 `x_i`, caller-saved register `10 + i`, which the allocator tries first for such a value. -/
-def cls (k c : Nat) (pins : List (Nat × Nat) := []) : Alloc.Classes :=
-  { k, c, pins := fun _ => pins, kill := fun
+def cls (k c : Nat) (pins : Nat → List (Nat × Nat) := fun _ => []) : Alloc.Classes :=
+  { k, c, pins, kill := fun
       | .call .. => (List.range c, [])
       | .ext .. => ([9, 10, 11, 12].filter (· < c), [])
       | _ => ([], [])
@@ -506,10 +507,10 @@ def cls (k c : Nat) (pins : List (Nat × Nat) := []) : Alloc.Classes :=
     argReg := fun i => if i < 3 then some (10 + i) else none }
 
 /-- The check of the standard convention's arguments: every function's entry live set lies in
-the argument locations `[k, k + min c 6)` and every call passes each location live at its
+the caller-saved locations `[k, k + c)` and every call passes each location live at its
 callee's entry. -/
 def abiArgs (k c : Nat) (lvo : Option LiveSets) (P : Lin.Prog) : Bool :=
-  Live.entryIn k (min c 6) lvo && Live.argsOk lvo P
+  Live.entryIn k c lvo && Live.argsOk lvo P
 
 /-- The message of a refusal by `abiArgs`. -/
 def abiArgsMsg : String :=

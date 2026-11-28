@@ -231,18 +231,18 @@ example : (select 0 0 (memProg 16 8)).toOption.map (fun A => A.funs.map (·.bloc
     some [[3, 3, 3, 1]] := by decide +kernel
 example : (select 0 0 (memProg 16 8)).toOption.map (fun A => A.funs.map (·.blocks.take 1)) =
     some [[[.op (.movRI .rax 8),
-      .op (.movRI .rcx 0x1122334455667788), .op (.store (.base .rax 0) .rcx)]]] := by
+      .op (.movRI .r10 0x1122334455667788), .op (.store (.base .rax 0) .r10)]]] := by
   decide +kernel
 example : (select 0 0 (memProg 16 8)).toOption.map (fun A => A.funs.map (·.entry.drop 1)) =
     some [[]] := by
   decide +kernel
 /-- With `Options.memBase` off, they are five instructions each, which compute the full address
-into `rax` by `mov rcx, off; add rax, rcx`. -/
+into `rax` by `mov r10, off; add rax, r10`. -/
 example : (select 0 0 (memProg 16 8) { memBase := false }).toOption.map
     (fun A => A.funs.map (·.blocks.map List.length)) = some [[5, 5, 5, 1]] := by decide +kernel
 example : (select 0 0 (memProg 16 8) { memBase := false }).toOption.map (fun A => A.funs.map (·.blocks.take 1)) =
-    some [[[.op (.movRI .rax 8), .op (.movRI .rcx 0), .op (.aluRR .add .rax .rcx),
-      .op (.movRI .rcx 0x1122334455667788), .op (.store (.base .rax 0) .rcx)]]] := by
+    some [[[.op (.movRI .rax 8), .op (.movRI .r10 0), .op (.aluRR .add .rax .r10),
+      .op (.movRI .r10 0x1122334455667788), .op (.store (.base .rax 0) .r10)]]] := by
   decide +kernel
 /-- The assembled object has a `.bss` section of the data region's size, with `mp_mem` in it. -/
 example : ((select 0 0 (memProg 16 8)).toOption.bind fun A => (assemble A).toOption).map

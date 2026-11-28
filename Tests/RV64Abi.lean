@@ -100,4 +100,22 @@ def selWith (cl : RegAlloc.Alloc.Classes) : Bool :=
 #guard (RV64.Select.abiEntry true 2 [0, 3]).length == 3
 #guard (RV64.Select.abiTail true 2 [0, 3]).length == 4
 
+/-- The registers holding the word parameters at the entry of `clamp3` (function 1 of
+`callProg`, three word parameters in slots 16, 17 and 18, first parameter first) when the
+backend's classes `cl` allocate it under `oAbi0`, provided the checker accepts the allocation. -/
+def clamp3Regs (cl : RegAlloc.Alloc.Classes) : Option (List Nat) :=
+  let k := Compile.rv64K oAbi0
+  let cl := { cl with callerFirst := oAbi0.allocCf }
+  let P := RegAlloc.Alloc.prepare cl (linAt oAbi0 callProg)
+  let (P', maps, _) := RegAlloc.Alloc.allocate cl P
+  if !(RegAlloc.check P P' maps && RegAlloc.frameOk cl.k cl.c P P') then none else
+  [16, 17, 18].mapM fun y => (((maps.getD 1 #[]).getD 0 []).lookup y).map fun x => (RV64.Select.loc k x).toNat
+
+-- The three word parameters of `clamp3` arrive in `a0 a1 a2`, the first three argument registers of
+-- the standard convention, and the pins of caller-saved locations in slot order would put them
+-- elsewhere.
+#guard clamp3Regs (Compile.rv64Cls oAbi0 (Compile.rv64C oAbi0)) == some [10, 11, 12]
+#guard clamp3Regs { Compile.rv64Cls oAbi0 (Compile.rv64C oAbi0) with
+  pins := fun _ => [(16, 0), (17, 1), (18, 2), (0, 3)] } == some [30, 31, 14]
+
 end Millipede.Tests.RV64Abi

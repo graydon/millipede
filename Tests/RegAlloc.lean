@@ -472,7 +472,7 @@ def insertBug (cp : Nat → List Nat) (P : Lin.Prog) : Lin.Prog :=
 /-! ## Main's zeros and the argument limit -/
 
 /-- The classes of `clsCopy` with the argument limit `A`. -/
-def clsAbi (A : Nat) : Alloc.Classes := { clsCopy with argWords := some A }
+def clsAbi (A : Nat) : Alloc.Classes := { clsCopy with argWords := some (List.range A) }
 
 /-- Seeded bug 8: `main`'s slots set to `2^63` instead of 0 at its entry. -/
 def onesBug (P : Lin.Prog) : Lin.Prog :=
@@ -484,7 +484,7 @@ def onesBug (P : Lin.Prog) : Lin.Prog :=
 def abiCheckBug (cl : Alloc.Classes) (P : Lin.Prog) : Except String Unit :=
   match cl.argWords with
   | none => .ok ()
-  | some A => if Live.entryIn cl.k A (Live.of P) then .ok () else .error "entry"
+  | some L => if Live.overArgs cl.k L P = [] then .ok () else .error "entry"
 
 /-- Whether a check refuses the allocation of `P` with the argument limit's message, which
 suggests a `&T`. -/
@@ -517,7 +517,7 @@ def fiveArgs : Lin.Prog where
 -- `sum5` reads five words at entry, more than four, and is refused with the limit's message,
 -- which seeded bug 9 does not give; without a limit the check passes. `acrossCall` reads one
 -- word at entry and is accepted.
-#guard Live.overArgs 6 4 (Alloc.allocOrId (clsAbi 4) fiveArgs) == [(0, 5)]
+#guard Live.overArgs 6 (List.range 4) (Alloc.allocOrId (clsAbi 4) fiveArgs) == [(0, 5)]
 #guard refusesArgs Live.abiCheck (clsAbi 4) fiveArgs && !refusesArgs abiCheckBug (clsAbi 4) fiveArgs
 #guard (Live.abiCheck clsCopy (Alloc.allocOrId clsCopy fiveArgs)).toBool
 #guard (Live.abiCheck (clsAbi 4) (Alloc.allocOrId (clsAbi 4) acrossCall)).toBool

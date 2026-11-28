@@ -404,15 +404,16 @@ in which a function reads more words at entry is refused with a message that nam
 The standard calling conventions pass six words in registers, and a function that needs more
 takes a reference `&T` to a structure that holds them. -/
 
-/-- The functions of `P` whose entry live set does not lie in `[k, k + A)`, each with its index
-and the number of locations it reads at entry. -/
-def overArgs (k A : Nat) (P : Prog) : List (Nat × Nat) :=
+/-- The functions of `P` whose entry live set does not lie in the argument locations `k + i`
+for `i ∈ L`, each with its index and the number of locations it reads at entry. -/
+def overArgs (k : Nat) (L : List Nat) (P : Prog) : List (Nat × Nat) :=
   ((compute P).toList.zipIdx.filter fun (l, _) =>
-    !(l.getD 0 []).all fun x => decide (k ≤ x) && decide (x < k + A)).map fun (l, i) =>
+    !(l.getD 0 []).all fun x => decide (k ≤ x) && L.contains (x - k)).map fun (l, i) =>
       (i, (l.getD 0 []).length)
 
-/-- The message for the functions `fs` of `overArgs k A P`. A function that reads more than `A`
-words at entry is told to take its arguments through a reference. -/
+/-- The message for the functions `fs` of `overArgs k L P`, where `A` is the number of argument
+locations. A function that reads more than `A` words at entry is told to take its arguments
+through a reference. -/
 def overArgsMsg (P : Prog) (A : Nat) (fs : List (Nat × Nat)) : String :=
   let name := fun j => ((P.funs[j]?).map (·.name)).getD s!"#{j}"
   match fs.find? (·.2 > A) with
@@ -423,12 +424,14 @@ def overArgsMsg (P : Prog) (A : Nat) (fs : List (Nat × Nat)) : String :=
     outside the {A} argument locations at entry"
 
 /-- The check of the standard calling convention on the allocated program `P` under `cl`, which
-passes when `cl.argWords` is `none`. With `some A`, every function's entry live set lies in the
-argument locations `[cl.k, cl.k + A)` (`entryIn`). -/
+passes when `cl.argWords` is `none`. With `some L`, every function's entry live set lies in the
+argument locations `k + i` for `i ∈ L`. -/
 def abiCheck (cl : Alloc.Classes) (P : Prog) : Except String Unit :=
   match cl.argWords with
   | none => .ok ()
-  | some A => if entryIn cl.k A (of P) then .ok () else .error (overArgsMsg P A (overArgs cl.k A P))
+  | some L => match overArgs cl.k L P with
+    | [] => .ok ()
+    | fs => .error (overArgsMsg P L.length fs)
 
 end Live
 

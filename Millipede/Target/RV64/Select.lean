@@ -415,15 +415,15 @@ then the return `tailIs L W`. -/
 def abiTail (L : Bool) (W : Nat) (ss : List Nat) : List Instr := restoreIs ss ++ tailIs L W
 
 /-- RV64's call operations under the standard convention, with `k` preserved and `c` caller-saved
-register locations. Argument word `i` travels in the register of caller-saved location `k + i`,
-for at most six words, so a parameter pinned to that location needs no move, and returned words
-travel in `a0 … a7`. A call is `jal ra`, the callee's entry `abiEntry` saves the preserved
+register locations. A word the callee reads at entry in caller-saved location `k + i` travels in
+that location's register, so a parameter pinned to an argument register needs no move, and
+returned words travel in `a0 … a7`. A call is `jal ra`, the callee's entry `abiEntry` saves the preserved
 registers its code writes into their save words and its return restores them with `abiTail`. A
 result of more than eight words is refused by `fnOk`, so the result buffer `sretR` is never
 used. -/
 def abiOps (k c : Nat) (mb : Bool) : Sel.AbiOps arch (selOps k c mb) where
   argR := creg
-  nArg := min c 6
+  nArg := c
   resR i := BitVec.ofNat 5 (10 + i)
   maxRet := 8
   sretR := creg 0
@@ -512,8 +512,8 @@ def selector (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (far : Bool)
 and an extern call destroys `a7`, `a0`, `a1` and `a2`, caller-saved registers 5 to 8.
 The `i`-th result is in `a_i`, caller-saved register `6 + i`, which the allocator tries first for
 such a value. -/
-def cls (k c : Nat) (pins : List (Nat × Nat) := []) : Alloc.Classes :=
-  { k, c, pins := fun _ => pins, kill := fun
+def cls (k c : Nat) (pins : Nat → List (Nat × Nat) := fun _ => []) : Alloc.Classes :=
+  { k, c, pins, kill := fun
       | .call .. => (List.range c, [])
       | .ext .. => ([5, 6, 7, 8].filter (· < c), [])
       | _ => ([], [])
@@ -521,10 +521,10 @@ def cls (k c : Nat) (pins : List (Nat × Nat) := []) : Alloc.Classes :=
     argReg := fun i => if i < 3 then some (6 + i) else none }
 
 /-- The check of the standard convention's arguments: every function's entry live set lies in
-the argument locations `[k, k + min c 6)` and every call passes each location live at its
+the caller-saved locations `[k, k + c)` and every call passes each location live at its
 callee's entry. -/
 def abiArgs (k c : Nat) (lvo : Option LiveSets) (P : Lin.Prog) : Bool :=
-  Live.entryIn k (min c 6) lvo && Live.argsOk lvo P
+  Live.entryIn k c lvo && Live.argsOk lvo P
 
 /-- The message of a refusal by `abiArgs`. -/
 def abiArgsMsg : String :=

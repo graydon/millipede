@@ -102,6 +102,9 @@ structure Ops (A : Asm.Arch) where
   rdPre : Nat → List A.isa.Instr
   rdFix : Nat → List A.isa.Instr
   rdRes : Reg
+  /-- The registers the system-call code overwrites besides the number, the arguments and the
+  result, such as those x64's `syscall` writes. -/
+  sysKill : List Reg := []
 
 variable {A : Asm.Arch}
 

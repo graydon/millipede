@@ -48,7 +48,7 @@ def instrs (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : Li
   | .ext "write" false x [.word a, .bytes _] =>
     (ldTo k c .rdi a).length + 1 + (2 + pl.sysSteps + (stTo k c x .rax).length)
   | .ext "read" false x [.word a, .out 1] =>
-    (ldTo k c .rdi a ++ rdPre (x - c)).length + pl.sysSteps + (rdFix (x - c) ++ stTo k c x .rcx).length
+    (ldTo k c .rdi a ++ rdPre (x - c)).length + pl.sysSteps + (rdFix (x - c) ++ stTo k c x .r10).length
   | .jmp l => if mb.jumps && Sel.jumpSilent fn.code pc l then 0 else 1
   | .jz o l => if mb.jumps && Sel.jumpSilent fn.code pc l then 0
     else (((brOps k c).jcmpIs l [⟨.ne, o, .imm 0⟩]).getD []).length

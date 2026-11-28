@@ -130,10 +130,15 @@ def clamp3Regs (cl : RegAlloc.Alloc.Classes) : Option (List X64.Reg) :=
 
 -- The three word parameters of `clamp3` arrive in `rdi rsi rdx`, the first three System V
 -- argument registers, and the pins of caller-saved locations in slot order would put them in
--- `r8 r9 r10`.
+-- `r8 r9 rcx`.
 #guard clamp3Regs (Compile.x64Cls oAbi0 (Compile.x64C oAbi0)) == some [.rdi, .rsi, .rdx]
 #guard clamp3Regs { Compile.x64Cls oAbi0 (Compile.x64C oAbi0) with
-  pins := fun _ => [(16, 0), (17, 1), (18, 2), (0, 3)] } == some [.r8, .r9, .r10]
+  pins := fun _ => [(16, 0), (17, 1), (18, 2), (0, 3)] } == some [.r8, .r9, .rcx]
+
+-- A function with five word parameters takes them in `rdi rsi rdx rcx r8` and the address of
+-- its memory region in `r9`.
+#guard (Compile.x64Pins oAbi (Flat.FR + 5)).map (fun p => (p.1, X64.creg p.2)) ==
+  [(16, .rdi), (17, .rsi), (18, .rdx), (19, .rcx), (20, .r8), (0, .r9)]
 
 -- Of six argument words whose callee reads only location `k + 5`, the call moves one: the five
 -- zeros are not loaded.

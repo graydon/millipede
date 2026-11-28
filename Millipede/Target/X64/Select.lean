@@ -51,23 +51,25 @@ it runs `call g`. Of `g`'s locations it writes only those live at `g`'s entry; t
 others `g` writes before it reads them.
 
 `ret` loads the returned words into `rax rcx rdx rsi rdi r8 r9 r10`, at most 8 of them and
-at most 5 with caller-saved locations, so that no return register is a location's, restores
+at most 5 with caller-saved locations, restores
 `preg x` for `x < min k F` from its frame words, and runs `add rsp, 8F; ret`. Back in the caller,
 the block copies or stores the returned words into their locations. So the location registers
 are saved through the callee's frame words, and frames do not grow. Selected code writes
-`rbx rbp r12 … r15` only as locations, while `syscall` overwrites `rax`, `rcx` and `r11`, division
-uses `rax` and `rdx`, and shifts read `cl`, none of which is a location's register. Nothing but
-a call writes `r8 r9 r10` while they are locations.
+`rbx rbp r12 … r15` only as locations. The scratch registers are `rax`, `r10` and `r11`. `syscall`
+overwrites `rcx` and `r11`, a shift writes the count into `rcx`, and division writes `rdx`, so the
+allocator treats an extern call as destroying location `rcx`, a shift as destroying it unless it
+is the shift's destination, and a division as destroying `rdx`.
 
 ## Primitives
 
 `binR d n m` computes `n op m` into `d`. The operations `add sub and or xor mul` use the
 two-operand forms `op d, m`, preceded by `mov d, n` unless `d` is `n`. For a commuting operation
 with `d = m` the form is `op d, n`, and `sub` with `d = m` goes through `rax`. A shift moves `m`
-into `rcx` and shifts `d` by `cl`, which x64 masks to 6 bits as Lin takes the count modulo 64. A
+into `rcx` and shifts `d` by `cl`, which x64 masks to 6 bits as Lin takes the count modulo 64,
+or shifts a copy in `rax` when `n` or `d` is `rcx`. A
 comparison is `cmp n, m`, `setCC d8` and `movzx d, d8`.
 
-x64's `div` faults on a zero divisor, so division is guarded without branches on `rax` and `rcx`.
+x64's `div` faults on a zero divisor, so division is guarded without branches on `rax` and `r10`.
 For `x / y` the code computes `y' := y ||| (y = 0)` and `x' := x * (y ≠ 0)` and divides `x'` by
 `y'`, so that `x / 0 = 0`. For `x % y` it computes `q := x / y'` and the result `x - q * y`, so
 that `x % 0 = x`. `rdx` is cleared before `div`, so the quotient always fits.
@@ -98,7 +100,7 @@ machine address itself. `main` starts with `base x`, which is `lea x, [rip + mp_
 option `mb` (`Options.memBase`) and `off < 2^31`, a `load w x a off` runs `mov d, [a + off]` or
 `movzx d, byte [a + off]` into the result's register, after `rax := a` when `a` is in no
 register (`memX`, `memM`). Otherwise it computes `rax := a + off` with the operand,
-`movabs rcx, off` and `add`, and accesses `[rax]` (`memAddrR`). A `store w a off b` computes the
+`movabs r10, off` and `add`, and accesses `[rax]` (`memAddrR`). A `store w a off b` computes the
 same address and stores `b` or its low byte from its register. The option `mb` reserves `r15`,
 which is no location's register and which no load writes, so at most five preserved locations
 remain.
@@ -264,17 +266,18 @@ def preg : Nat → Reg
   | 4 => .r14
   | _ => .r15
 
-/-- The largest number of caller-saved register locations, one for each of `r8 r9 r10 rdi rsi
+/-- The largest number of caller-saved register locations, one for each of `r8 r9 rcx rdi rsi
 rdx`. -/
 def maxC : Nat := 6
 
-/-- The register of caller-saved location `k + i`, for `i < maxC`: `r8`, `r9`, `r10`, then the
-registers with a fixed role at some instructions, `rdi`, `rsi` and `rdx` (system-call arguments,
-division and remainder, returned words 4, 3 and 2). -/
+/-- The register of caller-saved location `k + i`, for `i < maxC`: `r8`, `r9`, then the
+registers with a fixed role at some instructions, `rcx` (the shift count, which `syscall`
+overwrites), `rdi`, `rsi` and `rdx` (system-call arguments, division and remainder, returned
+words 4, 3 and 2). The six are the System V argument registers. -/
 def creg : Nat → Reg
   | 0 => .r8
   | 1 => .r9
-  | 2 => .r10
+  | 2 => .rcx
   | 3 => .rdi
   | 4 => .rsi
   | _ => .rdx
@@ -315,25 +318,25 @@ store of `r` into slot `x` otherwise. -/
 def fin (k c x : Nat) (r : Reg) : List Instr :=
   if x < k + c then [] else [.store (slotMem (x - c)) r]
 
-/-- The code of a binary Lin operation with the first operand in `rax` and the second in `rcx`,
+/-- The code of a binary Lin operation with the first operand in `rax` and the second in `r10`,
 and the register that holds the result. -/
 def binCode : BinOp → List Instr × Reg
-  | .add => ([.aluRR .add .rax .rcx], .rax)
-  | .sub => ([.aluRR .sub .rax .rcx], .rax)
-  | .mul => ([.imul .rax .rcx], .rax)
-  | .band => ([.aluRR .and .rax .rcx], .rax)
-  | .bor => ([.aluRR .or .rax .rcx], .rax)
-  | .bxor => ([.aluRR .xor .rax .rcx], .rax)
-  | .shl => ([.shiftCL .shl .rax], .rax)
-  | .shr => ([.shiftCL .shr .rax], .rax)
-  | .eq => ([.aluRR .cmp .rax .rcx, .setcc .e .rax, .movzx .rax .rax], .rax)
-  | .ne => ([.aluRR .cmp .rax .rcx, .setcc .ne .rax, .movzx .rax .rax], .rax)
-  | .ult => ([.aluRR .cmp .rax .rcx, .setcc .b .rax, .movzx .rax .rax], .rax)
-  | .ule => ([.aluRR .cmp .rax .rcx, .setcc .be .rax, .movzx .rax .rax], .rax)
-  | .udiv => ([.aluRI .cmp .rcx 0, .setcc .e .rdx, .movzx .rdx .rdx, .aluRR .or .rcx .rdx,
-      .aluRI .xor .rdx 1, .imul .rax .rdx, .aluRR .xor .rdx .rdx, .div .rcx], .rax)
-  | .umod => ([.movRR .rsi .rax, .movRR .rdi .rcx, .aluRI .cmp .rcx 0, .setcc .e .rdx,
-      .movzx .rdx .rdx, .aluRR .or .rcx .rdx, .aluRR .xor .rdx .rdx, .div .rcx,
+  | .add => ([.aluRR .add .rax .r10], .rax)
+  | .sub => ([.aluRR .sub .rax .r10], .rax)
+  | .mul => ([.imul .rax .r10], .rax)
+  | .band => ([.aluRR .and .rax .r10], .rax)
+  | .bor => ([.aluRR .or .rax .r10], .rax)
+  | .bxor => ([.aluRR .xor .rax .r10], .rax)
+  | .shl => ([.movRR .rcx .r10, .shiftCL .shl .rax], .rax)
+  | .shr => ([.movRR .rcx .r10, .shiftCL .shr .rax], .rax)
+  | .eq => ([.aluRR .cmp .rax .r10, .setcc .e .rax, .movzx .rax .rax], .rax)
+  | .ne => ([.aluRR .cmp .rax .r10, .setcc .ne .rax, .movzx .rax .rax], .rax)
+  | .ult => ([.aluRR .cmp .rax .r10, .setcc .b .rax, .movzx .rax .rax], .rax)
+  | .ule => ([.aluRR .cmp .rax .r10, .setcc .be .rax, .movzx .rax .rax], .rax)
+  | .udiv => ([.aluRI .cmp .r10 0, .setcc .e .rdx, .movzx .rdx .rdx, .aluRR .or .r10 .rdx,
+      .aluRI .xor .rdx 1, .imul .rax .rdx, .aluRR .xor .rdx .rdx, .div .r10], .rax)
+  | .umod => ([.movRR .rsi .rax, .movRR .rdi .r10, .aluRI .cmp .r10 0, .setcc .e .rdx,
+      .movzx .rdx .rdx, .aluRR .or .r10 .rdx, .aluRR .xor .rdx .rdx, .div .r10,
       .imul .rax .rdi, .aluRR .sub .rsi .rax], .rsi)
 
 /-- `d := n op m` with a two-operand form `f d s`, which computes `d := d op s`, where `comm`
@@ -344,25 +347,28 @@ def alu2 (comm : Bool) (f : Reg → Reg → Instr) (d n m : Reg) : List Instr :=
   else if d = m then (if comm then [f d n] else [.movRR .rax n, f .rax m, .movRR d .rax])
   else [.movRR d n, f d m]
 
-/-- `d := n shift m`, which moves the count into `rcx`, since x64 shifts by `cl`, and then
-shifts `d`. -/
+/-- `d := n shift m`, which moves the count into `rcx`, since x64 shifts by `cl`. It shifts `d`
+in place, after `mov d, n` unless `d` is `n`, except when moving the count would overwrite `n`
+or `d` is `rcx`: then it shifts a copy of `n` in `rax` and copies the result into `d`. -/
 def shiftR (op : Shift) (d n m : Reg) : List Instr :=
-  (if m = .rcx then [] else [.movRR .rcx m]) ++
-    (if d = .rcx then [.movRR .rax n, .shiftCL op .rax, .movRR .rcx .rax]
-     else (if d = n then [] else [.movRR d n]) ++ [.shiftCL op d])
+  if n = .rcx ∧ m ≠ .rcx ∨ d = .rcx then
+    (if n = .rax then [] else [.movRR .rax n]) ++ (if m = .rcx then [] else [.movRR .rcx m]) ++
+      .shiftCL op .rax :: (if d = .rax then [] else [.movRR d .rax])
+  else (if m = .rcx then [] else [.movRR .rcx m]) ++ (if d = n then [] else [.movRR d n]) ++
+    [.shiftCL op d]
 
 /-- Sets `d` to 1 when `n c m` holds and to 0 otherwise, by `cmp`, `setcc` and `movzx`. -/
 def cmpR (c : Cond) (d n m : Reg) : List Instr := [.aluRR .cmp n m, .setcc c d, .movzx d d]
 
-/-- Division and remainder move the operands into `rax` and `rcx`, run `binCode` and copy the
+/-- Division and remainder move the operands into `rax` and `r10`, run `binCode` and copy the
 result into `d`, except that it stays in `binCode`'s register when `d` is `rax`. -/
 def divR (op : BinOp) (d n m : Reg) : List Instr :=
-  (if n = .rax then [] else [.movRR .rax n]) ++ (if m = .rcx then [] else [.movRR .rcx m]) ++
+  (if n = .rax then [] else [.movRR .rax n]) ++ (if m = .r10 then [] else [.movRR .r10 m]) ++
     (binCode op).1 ++ (if d = .rax then [] else [.movRR d (binCode op).2])
 
 /-- A binary operation on registers, which puts `n op m` into `binRes op d`. That register is
-`d`, except `rsi` for a remainder into `rax`. It needs `n ≠ rcx` and `m ≠ rax`, because the
-operands of shifts and divisions are moved into `rax` and `rcx`. -/
+`d`, except `rsi` for a remainder into `rax`. It needs `n ≠ r10` and `m ≠ rax`, because the
+operands of divisions are moved into `rax` and `r10`. A shift also writes `rcx`. -/
 def binR (d n m : Reg) : BinOp → List Instr
   | .add => alu2 true (.aluRR .add) d n m
   | .sub => alu2 false (.aluRR .sub) d n m
@@ -403,10 +409,16 @@ def aluI (op : Alu) (d n : Reg) (i : UInt32) : List Instr :=
 /-- `d := (n c imm)`: `cmp n, imm32`, `setcc`, `movzx`. -/
 def cmpI (c : Cond) (d n : Reg) (i : UInt32) : List Instr := [.aluRI .cmp n i, .setcc c d, .movzx d d]
 
+/-- `d := n shift w` for a constant count `w`: `mov rcx, w` and `shiftR`, after copying `n` into
+`rax` when `n` is `rcx`. -/
+def shiftI (op : Shift) (d n : Reg) (w : UInt64) : List Instr :=
+  (if n = .rcx then [.movRR .rax .rcx] else []) ++ [.movRI .rcx w] ++
+    shiftR op d (if n = .rcx then .rax else n) .rcx
+
 /-- The immediate form of `d := n op w`, with the option `mb`, for `w` a sign-extended 32-bit
 value: an addition into another register by `lea d, [n + imm32]`; `add sub and or xor` by
 `op d, imm32` after `mov d, n` unless `d` is `n`; a comparison by `cmp n, imm32`, `setcc` and
-`movzx`; a multiplication by 1 and an addition of 0 are copies. -/
+`movzx`; a multiplication by 1 and an addition of 0 are copies; a shift is `shiftI`. -/
 def binImm (mb : Bool) (op : BinOp) (d n : Reg) (w : UInt64) : Option (List Instr) :=
   if mb && fitsI32 w then
     match op with
@@ -421,13 +433,15 @@ def binImm (mb : Bool) (op : BinOp) (d n : Reg) (w : UInt64) : Option (List Inst
     | .ult => some (cmpI .b d n w.toUInt32)
     | .ule => some (cmpI .be d n w.toUInt32)
     | .mul => if w = 1 then some [.movRR d n] else none
+    | .shl => some (shiftI .shl d n w)
+    | .shr => some (shiftI .shr d n w)
     | _ => none
   else none
 
 /-- The code of `d := n op b` with `n` in a register: the immediate form, else `b` in a register
 and `binR`. -/
 def binCodeB (k c : Nat) (mb : Bool) (op : BinOp) (d n : Reg) (b : Operand) : List Instr :=
-  let reg := (src k c .rcx b).1 ++ binR d n (src k c .rcx b).2 op
+  let reg := (src k c .r10 b).1 ++ binR d n (src k c .r10 b).2 op
   match b with
   | .imm w => (binImm mb op d n w).getD reg
   | _ => reg
@@ -449,7 +463,7 @@ def Cond.not : Cond → Cond
 a register, and the branch is the `jcc` on the opposite of its condition. -/
 def brOps (k c : Nat) : Sel.BrOps arch Reg where
   r0 := .rax
-  r1 := .rcx
+  r1 := .r10
   op := .op
   src := src k c
   cmpI swap op r w :=
@@ -458,7 +472,7 @@ def brOps (k c : Nat) : Sel.BrOps arch Reg where
   br swap op _ _ l := [.jcc ((brCond swap op).getD .e).not (.label l)]
   jmp l := .jmp (.label l)
 
-/-- Puts the address `a + off` into `rax` by `rax := a; rcx := off; rax += rcx`, or by
+/-- Puts the address `a + off` into `rax` by `rax := a; r10 := off; rax += r10`, or by
 `add rax, off` for a sign-extended 32-bit `off` with the option `mb`. Every step wraps, as Lin's
 address arithmetic does. -/
 def memAddrR (k c : Nat) (mb : Bool) (a : Operand) (off : UInt64) : List SI :=
@@ -511,7 +525,7 @@ def stImm (k c : Nat) (mb : Bool) (w : Flat.Width) (v : UInt64) (a : Operand) (o
 store of it. -/
 def storeCode (k c : Nat) (mb : Bool) (w : Flat.Width) (a : Operand) (off : UInt64) (b : Operand) :
     List Instr :=
-  let reg := (src k c .rcx b).1 ++ [stWR w (src k c .rcx b).2 (memM k c mb a off)]
+  let reg := (src k c .r10 b).1 ++ [stWR w (src k c .r10 b).2 (memM k c mb a off)]
   match b with
   | .imm v => (stImm k c mb w v a off).getD reg
   | _ => reg
@@ -541,11 +555,11 @@ def rdPre (x : Nat) : List Instr :=
   [.movRI .rax 0, .store (slotMem x) .rax, .lea .rsi (slotMem x), .movRI .rdx 1]
 
 /-- The code after the `read` system call, which computes the call's value. It loads the slot,
-the byte read or 0, into `rcx`, sets `rax := (result ≠ 1)` and `rdx := 0 - rax`, which is all ones
-or zero, and ORs `rdx` into `rcx`. -/
+the byte read or 0, into `r10`, sets `rax := (result ≠ 1)` and `rdx := 0 - rax`, which is all ones
+or zero, and ORs `rdx` into `r10`. -/
 def rdFix (x : Nat) : List Instr :=
-  [.load .rcx (slotMem x), .aluRI .cmp .rax 1, .setcc .ne .rax, .movzx .rax .rax,
-    .movRI .rdx 0, .aluRR .sub .rdx .rax, .aluRR .or .rcx .rdx]
+  [.load .r10 (slotMem x), .aluRI .cmp .rax 1, .setcc .ne .rax, .movzx .rax .rax,
+    .movRI .rdx 0, .aluRR .sub .rdx .rax, .aluRR .or .r10 .rdx]
 
 /-- A place a parallel move reads or writes: a register, or an operand in no register. -/
 abbrev Place := Sel.Place Reg
@@ -566,17 +580,20 @@ abbrev memMoves (k c : Nat) (nr : UInt64) (a l : Operand) : List (Place × Place
     (.inl .rax, .inr (.imm nr))]
 
 /-- The moves of a `write` or `read` of the `l` bytes at the address in `rax`, the moves of
-`memMoves` sequentialised through `rcx`, which run before the system call. -/
+`memMoves` sequentialised through `r10`, which run before the system call. -/
 def memTail (k c : Nat) (nr : UInt64) (a l : Operand) : Option (List Instr) :=
-  (Sel.PMove.seq (.inl .rcx) 9 (memMoves k c nr a l)).map fun ms => ms.flatMap (emit k c)
+  (Sel.PMove.seq (.inl .r10) 9 (memMoves k c nr a l)).map fun ms => ms.flatMap (emit k c)
 
-/-- The registers `rdi rsi rdx`, which a system call reads its arguments from, the remainder
-writes, and which carry returned words 4, 3 and 2. -/
-def fixRegs : List Reg := [.rdi, .rsi, .rdx]
+/-- The caller-saved registers with a fixed role, `rcx rdi rsi rdx`: a shift writes `rcx`,
+`syscall` overwrites it and reads its arguments from the other three, and the remainder writes
+those three. -/
+def fixRegs : List Reg := [.rcx, .rdi, .rsi, .rdx]
 
-/-- The registers `binR op` writes besides its destination and the scratch registers: `rdx` for a
-division, `rdi rsi rdx` for a remainder. -/
+/-- The registers `binR op` writes besides its destination and the scratch registers: `rcx` for a
+shift, `rdx` for a division, `rdi rsi rdx` for a remainder. -/
 def binKill : BinOp → List Reg
+  | .shl => [.rcx]
+  | .shr => [.rcx]
   | .udiv => [.rdx]
   | .umod => [.rdi, .rsi, .rdx]
   | _ => []
@@ -614,14 +631,14 @@ structure Plat where
   lenChk_ok : ∀ n, lenChk n = true → lenOk n := by intros; trivial
 
 /-- x64's operations for the shared selection proofs, with `k` register locations. The scratch
-registers are `rax` and `rcx`. An operand in a register location is used in place by `src` or
+registers are `rax` and `r10`. An operand in a register location is used in place by `src` or
 copied by `ldTo`, a result is copied into a location by `stTo`, and `binR` computes on any
 registers. -/
 def selOps (k c : Nat) (mb : Sel.Flags) (pl : Plat := {}) : Sel.Ops arch where
   Reg := Reg
   get r x := r.gpr x
   r0 := .rax
-  r1 := .rcx
+  r1 := .r10
   op := .op
   ld := ldTo k c
   src := src k c
@@ -639,7 +656,7 @@ def selOps (k c : Nat) (mb : Sel.Flags) (pl : Plat := {}) : Sel.Ops arch where
   stI w v o off := stImm k c mb w v o off
   ldOk r := r ≠ .rsp ∧ (mb.memBase = true → r ≠ baseR)
   stOk _ := True
-  binOk n m := n ≠ .rcx ∧ m ≠ .rax
+  binOk n m := n ≠ .r10 ∧ m ≠ .rax
   Ok _ := True
   nums := LinuxNums.x64
   nrR := .rax
@@ -656,7 +673,8 @@ def selOps (k c : Nat) (mb : Sel.Flags) (pl : Plat := {}) : Sel.Ops arch where
   symLen := 1
   rdPre x := rdPre (x - c)
   rdFix x := rdFix (x - c)
-  rdRes := .rcx
+  rdRes := .r10
+  sysKill := [.rcx]
 
 /-- x64's call operations with `k` preserved and `c` caller-saved register locations. x64
 addresses a callee's frame of `W` words below `rsp` before the call, at `[rsp - 8(W - x) - 8]` for
@@ -724,8 +742,9 @@ def abiTail (W : Nat) (ss : List Nat) : List Instr :=
   ss.map (fun x => .load (preg x) (slotMem x)) ++ abiRetTail W
 
 /-- x64's call operations under the standard convention, with `k` preserved and `c` caller-saved
-register locations. Argument word `i` travels in the register of caller-saved location `k + i`,
-so a parameter pinned to that location needs no move, and returned words travel in `abiRes`. A
+register locations. A word the callee reads at entry in caller-saved location `k + i` travels in
+that location's register, so a parameter pinned to an argument register needs no move, and
+returned words travel in `abiRes`. A
 call is `call`, the callee's entry `abiEntry` saves the preserved registers its code writes into
 their save words, and its return restores them with `abiTail`. A result of more than eight words
 is refused by `fnOk`, so the result buffer `sretR` is never used. -/
@@ -800,7 +819,7 @@ def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : 
     | "read", false, [.word a, .out 1] =>
       if x < k + c then .error "select: read into a register location"
       else .ok (ops (ldTo k c .rdi a ++ rdPre (x - c)) ++ pl.trap :: ops (rdFix (x - c) ++
-        [.store (slotMem (x - c)) .rcx]), [])
+        [.store (slotMem (x - c)) .r10]), [])
     | "read", false, [.word a, .outMem p l] =>
       if pl.lenChk P.mem then
         match memTail k c 0 a l with
@@ -828,15 +847,18 @@ def selector (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (pl :
   extraBss := pl.extraBss
 
 /-- The register classes of x64 for the allocator. A call destroys every caller-saved register;
-an extern call destroys `rdi rsi rdx` (caller-saved registers 3, 4, 5), its arguments; a
-division destroys `rdx` and a remainder `rdi rsi rdx`. Returned words 2, 3, 4 are in `rdx rsi
+an extern call destroys `rcx rdi rsi rdx` (caller-saved registers 2 to 5), its arguments and the
+register `syscall` overwrites; a shift destroys `rcx`, a division `rdx` and a remainder
+`rdi rsi rdx`. Returned words 2, 3, 4 are in `rdx rsi
 rdi` and system-call arguments 0, 1, 2 in `rdi rsi rdx`, which the allocator tries first for
 such a value (`resReg`, `argReg`). The parameters `pins w` of a function whose calls pass `w`
 words are fixed to argument locations. -/
 def cls (k c : Nat) (pins : Nat → List (Nat × Nat) := fun _ => []) : RegAlloc.Alloc.Classes :=
   { k, c, pins, kill := fun
       | .call .. => (List.range c, [])
-      | .ext .. => ([3, 4, 5].filter (· < c), [])
+      | .ext .. => ([2, 3, 4, 5].filter (· < c), [])
+      | .bin .shl .. => ([2].filter (· < c), [])
+      | .bin .shr .. => ([2].filter (· < c), [])
       | .bin .udiv .. => ([5].filter (· < c), [])
       | .bin .umod .. => ([3, 4, 5].filter (· < c), [])
       | _ => ([], [])

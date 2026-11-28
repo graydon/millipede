@@ -407,30 +407,36 @@ def Compile.x64K (o : Compile.Options) : Nat :=
 def Compile.x64C (o : Compile.Options) : Nat :=
   if o.regalloc then min (o.cregs.getD X64.cDefault) X64.maxC else 0
 
-/-- The caller-saved register location of System V argument `j` on x64, whose caller-saved
-registers are `r8 r9 r10 rdi rsi rdx` in order, or 6 past the sixth argument. -/
-def Compile.x64Sigma (j : Nat) : Nat := [3, 4, 5, 2, 0, 1].getD j 6
+/-- The parameters an allocator fixes to argument locations under the standard convention in a
+function whose calls pass `w` words, where argument word `j` is in caller-saved location
+`k + L[j]` and `c` caller-saved locations exist. A call passes `Flat.FR` fixed words and then the
+callee's `q = w - Flat.FR` word parameters, and the lowering puts word parameter `j`, counted
+from the first in the source, in slot `Flat.FR + j` and the address of the callee's memory
+region in slot 0. Parameter `j` takes argument word `j`, as in C, and the address the next one.
+A pin whose location is not among the `c` is dropped. -/
+def Compile.abiPins (L : List Nat) (c w : Nat) : List (Nat × Nat) :=
+  let q := w - Flat.FR
+  (((List.range q).map fun j => (Flat.FR + j, L.getD j c)) ++ [(0, L.getD q c)]).filter
+    fun p => p.2 < c
+
+/-- The caller-saved locations of the System V argument registers `rdi rsi rdx rcx r8 r9` on
+x64, whose caller-saved registers are `r8 r9 rcx rdi rsi rdx` in order. -/
+def Compile.x64Args : List Nat := [3, 4, 5, 2, 0, 1]
 
 /-- The parameters the x64 allocator fixes to argument locations under the standard convention
-in a function whose calls pass `w` words, and none otherwise. A call passes `Flat.FR` fixed words
-and then the callee's `q = w - Flat.FR` word parameters, and the lowering puts word parameter `m`
-in slot `Flat.FR + m` and the address of the callee's memory region in slot 0, so parameter `m`
-takes the `m`-th System V argument register and the address the next one. A pin whose location
-is not among the first `x64C o` is dropped. -/
+in a function whose calls pass `w` words, and none otherwise. -/
 def Compile.x64Pins (o : Compile.Options) (w : Nat) : List (Nat × Nat) :=
-  if o.abi && 0 < Compile.x64C o then
-    let q := w - Flat.FR
-    (((List.range q).map fun m => (Flat.FR + m, Compile.x64Sigma m)) ++
-      [(0, Compile.x64Sigma q)]).filter fun p => p.2 < Compile.x64C o
-  else []
+  if o.abi then Compile.abiPins Compile.x64Args (Compile.x64C o) w else []
 
 /-- The x64 register classes with `c` caller-saved register locations under options `o`. Under
 the standard convention the parameters are pinned to their argument locations, a parameter live
 after a call is copied at its function's entry, `main`'s slots read before written are zeroed at
-its entry, and a function may read at most `x64C o` argument words at entry. -/
+its entry, and a function may read only argument locations at entry. -/
 def Compile.x64Cls (o : Compile.Options) (c : Nat) : RegAlloc.Alloc.Classes :=
   let cl := X64.cls (Compile.x64K o) c (if c = 0 then fun _ => [] else Compile.x64Pins o)
-  if o.abi then { cl with entryCopy := true, argWords := some (Compile.x64C o) } else cl
+  if o.abi then
+    { cl with entryCopy := true, argWords := some (Compile.x64Args.filter (· < Compile.x64C o)) }
+  else cl
 
 /-- `x` after the check `chk`, which passes `x` on when the check passes. -/
 def Compile.guarded {ε α : Type} (chk : Except ε Unit) (x : Except ε α) : Except ε α :=
@@ -517,25 +523,24 @@ def Compile.a64K (o : Compile.Options) : Nat :=
 def Compile.a64C (o : Compile.Options) : Nat :=
   if o.regalloc then min (o.cregs.getD RegAlloc.A64Reg.cDefault) 14 else 0
 
-/-- The number of argument locations of arm64 under options `o`: the first six caller-saved
-locations. -/
-def Compile.a64A (o : Compile.Options) : Nat := min (Compile.a64C o) 6
+/-- The caller-saved locations of the argument registers `x0 … x5` on arm64, whose caller-saved
+registers are `x4 … x7`, `x10 … x14`, `x8` and `x0 … x3` in order. -/
+def Compile.a64Args : List Nat := [10, 11, 12, 13, 0, 1]
 
-/-- The parameters the arm64 allocator fixes to argument locations under the standard convention,
-and none otherwise. The callee's word parameters, in its slots from `Flat.FR`, take the first
-`a64A o - 1` argument locations, and the address of its memory region, in its slot 0, the last. -/
-def Compile.a64Pins (o : Compile.Options) : List (Nat × Nat) :=
-  if o.abi && 0 < Compile.a64A o then
-    ((List.range (Compile.a64A o - 1)).map fun m => (Flat.FR + m, m)) ++ [(0, Compile.a64A o - 1)]
-  else []
+/-- The parameters the arm64 allocator fixes to argument locations under the standard convention
+in a function whose calls pass `w` words, and none otherwise. -/
+def Compile.a64Pins (o : Compile.Options) (w : Nat) : List (Nat × Nat) :=
+  if o.abi then Compile.abiPins Compile.a64Args (Compile.a64C o) w else []
 
 /-- The arm64 register classes with `c` caller-saved register locations under options `o`. Under
 the standard convention the parameters are pinned to their argument locations, a parameter live
 after a call is copied at its function's entry, `main`'s slots read before written are zeroed at
-its entry, and a function may read at most `a64A o` argument words at entry. -/
+its entry, and a function may read only argument locations at entry. -/
 def Compile.a64Cls (o : Compile.Options) (c : Nat) : RegAlloc.Alloc.Classes :=
-  let cl := RegAlloc.A64Reg.cls (Compile.a64K o) c (if c = 0 then [] else Compile.a64Pins o)
-  if o.abi then { cl with entryCopy := true, argWords := some (Compile.a64A o) } else cl
+  let cl := RegAlloc.A64Reg.cls (Compile.a64K o) c (if c = 0 then fun _ => [] else Compile.a64Pins o)
+  if o.abi then
+    { cl with entryCopy := true, argWords := some (Compile.a64Args.filter (· < Compile.a64C o)) }
+  else cl
 
 @[simp] theorem Compile.a64Cls_c (o : Compile.Options) (c : Nat) : (Compile.a64Cls o c).c = c := by
   unfold Compile.a64Cls; cases o.abi <;> rfl
@@ -606,25 +611,24 @@ def Compile.rv64K (o : Compile.Options) : Nat :=
 def Compile.rv64C (o : Compile.Options) : Nat :=
   if o.regalloc then min (o.cregs.getD RV64.Select.cDefault) 10 else 0
 
-/-- The number of argument locations of RV64 under options `o`: the first six caller-saved
-locations. -/
-def Compile.rv64A (o : Compile.Options) : Nat := min (Compile.rv64C o) 6
+/-- The caller-saved locations of the argument registers `a0 … a5` on RV64, whose caller-saved
+registers are `t5 t6`, `a4 … a7` and `a0 … a3` in order. -/
+def Compile.rv64Args : List Nat := [6, 7, 8, 9, 2, 3]
 
-/-- The parameters the RV64 allocator fixes to argument locations under the standard convention,
-and none otherwise. The callee's word parameters, in its slots from `Flat.FR`, take the first
-`rv64A o - 1` argument locations, and the address of its memory region, in its slot 0, the last. -/
-def Compile.rv64Pins (o : Compile.Options) : List (Nat × Nat) :=
-  if o.abi && 0 < Compile.rv64A o then
-    ((List.range (Compile.rv64A o - 1)).map fun m => (Flat.FR + m, m)) ++ [(0, Compile.rv64A o - 1)]
-  else []
+/-- The parameters the RV64 allocator fixes to argument locations under the standard convention
+in a function whose calls pass `w` words, and none otherwise. -/
+def Compile.rv64Pins (o : Compile.Options) (w : Nat) : List (Nat × Nat) :=
+  if o.abi then Compile.abiPins Compile.rv64Args (Compile.rv64C o) w else []
 
 /-- The RV64 register classes with `c` caller-saved register locations under options `o`. Under
 the standard convention the parameters are pinned to their argument locations, a parameter live
 after a call is copied at its function's entry, `main`'s slots read before written are zeroed at
-its entry, and a function may read at most `rv64A o` argument words at entry. -/
+its entry, and a function may read only argument locations at entry. -/
 def Compile.rv64Cls (o : Compile.Options) (c : Nat) : RegAlloc.Alloc.Classes :=
-  let cl := RV64.Select.cls (Compile.rv64K o) c (if c = 0 then [] else Compile.rv64Pins o)
-  if o.abi then { cl with entryCopy := true, argWords := some (Compile.rv64A o) } else cl
+  let cl := RV64.Select.cls (Compile.rv64K o) c (if c = 0 then fun _ => [] else Compile.rv64Pins o)
+  if o.abi then
+    { cl with entryCopy := true, argWords := some (Compile.rv64Args.filter (· < Compile.rv64C o)) }
+  else cl
 
 @[simp] theorem Compile.rv64Cls_c (o : Compile.Options) (c : Nat) : (Compile.rv64Cls o c).c = c := by
   unfold Compile.rv64Cls; cases o.abi <;> rfl

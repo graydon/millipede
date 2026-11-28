@@ -34,8 +34,8 @@ output or error for `fd` 0, 1 or 2, and then `WriteFile` or `ReadFile` with that
 buffer, `n` capped at `2^31 - 1`, the address of a count word and a null `OVERLAPPED` pointer. The
 result is the count when the function returns true and `2^64 - 1` otherwise. It restores the saved
 registers, so after it returns only `rax`, `rcx`, `rdx`, `rsi`, `rdi`, `r11` and the flags differ,
-and the selector already treats `rdx`, `rsi` and `rdi` as destroyed by an extern call and
-`rax`, `rcx` and `r11` as scratch registers. A call through an import slot is the sequence
+and the selector already treats `rcx`, `rdx`, `rsi` and `rdi` as destroyed by an extern call
+and `rax` and `r11` as scratch registers. A call through an import slot is the sequence
 `mov rax, [slot]; lea r11, [rip + back]; push r11; push rax; ret`, which enters the function with
 `back` as its return address and uses only modelled instructions.
 
