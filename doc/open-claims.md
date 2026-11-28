@@ -133,10 +133,8 @@ Optimisation:
   a location kept in it.
 
 Modules and brands:
-- No target uses the standard C calling convention of `Sel.AbiOps`. Its call case needs every call
-  to pass each location live at the callee's entry (`Sel.AbiOps.ArgsCover`), which no checker
-  establishes, the frame lemmas of straight-line instructions assume `Ops.Laws.full`, which this
-  convention breaks, and a result of more than `maxRet` words has no laws.
+- No target uses the standard C calling convention of `Sel.AbiOps`, and a result of more than
+  `maxRet` words has no laws in it.
 - The analyser and the stack, cost and footprint figures exist only for closed definitions.
 - `compile` decides `Program.wf` of code over an implementation variable per instance.
 - An implementation variable that unification does not find must be named at the call, as in

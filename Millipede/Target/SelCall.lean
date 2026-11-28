@@ -202,6 +202,8 @@ structure CallOps.Laws {O : Ops A} (CO : CallOps A O) (abi : Abi A.isa) (C : Con
       (∀ i, i < CO.maxRet → O.get t'.regs (CO.resR i) = O.get t.regs (CO.resR i)) ∧
       (∀ y, y < C.k → O.get t'.regs (O.preg y) = O.get t.regs (O.preg y)) ∧
       ∀ σ, C.regOk σ t.regs → C.regOk σ t'.regs
+  /-- A call saves every register location below the callee's frame size. -/
+  full : C.Full := by intro _ _ _ h1 h2; exact decide_eq_true (Nat.lt_min.2 ⟨h1, h2⟩)
 
 /-- What a run of stores into the region keeps of a state: the world, the region, the
 permissions and every byte below the region. -/
@@ -1027,7 +1029,7 @@ theorem Laws.sim_call (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
       (fun q hq hq' => by rw [hwd q hq' (by omega)]; exact hCS.keep q hq hq')
       (fun x hxk hn => by
         have hx : fn.frame ≤ x := Nat.le_of_not_lt fun h =>
-          hn ⟨h, hO.full P s.fn x hxk (by rw [hfr]; exact h)⟩
+          hn ⟨h, hL.full P s.fn x hxk (by rw [hfr]; exact h)⟩
         simp [← hkp, RegAlloc.Live.callKeep, RegAlloc.Live.keepCall, hfr, hx])
       (fun x hx hkx => ?_) (fun x hxk hs => ?_) hB₃
     · show (if x < C.k + C.c then C.reg t₃.regs x else word t₃.mem lo (j' + x - C.c)) = cf x
@@ -1044,7 +1046,7 @@ theorem Laws.sim_call (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
     · have hx := C.saves_lt _ _ _ hx; rw [calleeFrame_eq hgf] at hx
       rw [hwd _ (by omega) (by omega), hCS.saves x hx hkx, hO.reg_get _ _ (by omega)]
     · have hn : ¬ x < min C.k gf.frame := fun h => by
-        rw [hO.full P g x hxk (by rw [calleeFrame_eq hgf]; omega)] at hs; cases hs
+        rw [hL.full P g x hxk (by rw [calleeFrame_eq hgf]; omega)] at hs; cases hs
       rw [hkr x (by omega), hCS.regs x (by omega), ite_eq_right (fun h => by omega),
         hO.reg_get _ _ (by omega)]
   refine ⟨_, t₃, L.run, Or.inl ⟨_, ?_, gf, fg, ag, j', hM'⟩, fun h => absurd h (by omega),
@@ -1481,7 +1483,7 @@ theorem Laws.run_retBlock (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt'
       rw [this, hm1]
     · rename_i hxm
       have hxm : ¬ x < min C.k fn.frame := fun h =>
-        hxm (hO.full P s.fn x (by omega) (by rw [calleeFrame_eq hM.hfn]; omega))
+        hxm (hL.full P s.fn x (by omega) (by rw [calleeFrame_eq hM.hfn]; omega))
       rw [hk2 _ fun l hl e => by have := hO.preg_inj _ _ (by omega) (by omega) e; omega,
         hk1 _ (fun q _ e => hL.resR_ne q x (by omega) hx e.symm) (hL.tmpR_ne x (by omega)),
         hO.reg_get _ _ (by omega)]
@@ -1596,7 +1598,7 @@ theorem Laws.sim_ret (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
         hmem₃])
     (fun x hxk hs => by
       have hx : fa.frame ≤ x := Nat.le_of_not_lt fun h => by
-        rw [hO.full P act.fn x hxk (by rw [calleeFrame_eq hfa]; exact h)] at hs; cases hs
+        rw [hL.full P act.fn x hxk (by rw [calleeFrame_eq hfa]; exact h)] at hs; cases hs
       rw [hO.reg_get _ _ (by omega), hp₄ x (by omega), ite_eq_right (by omega), hcv₃ x hxk])
     (runIs_regOk hs₄ hr₄ hB₃)
   refine ⟨_, m₄, L.run, Or.inl ⟨s'', hR'', fa, fc, addr, _, hM''⟩, fun h => absurd h (by

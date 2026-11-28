@@ -65,6 +65,16 @@ theorem abiSaves_spec {k : Nat} {P : Lin.Prog} {g x : Nat} {fn : Lin.Fn}
     simpa [hxF] using h
   exact RegAlloc.Live.saves_spec hx this hi hd
 
+/-- A call to `g` saves each register location that an instruction of `g` writes, unless the
+instruction moves the location to itself, so a convention whose save set is `abiSaves` meets
+`Ops.Laws.defs_saves`. -/
+theorem abiSaves_defs {k : Nat} {P : Lin.Prog} {g x : Nat} {fn : Lin.Fn} {ins : Lin.Instr}
+    (hg : P.funs[g]? = some fn) (hi : ins ∈ fn.code) (hd : RegAlloc.Live.defs P ins x = true)
+    (hx : x < k) (hxF : x < fn.frame) (hne : ins ≠ .mov x (.slot x)) : abiSaves k P g x = true := by
+  cases h : abiSaves k P g x
+  · exact absurd (abiSaves_spec hg hx hxF h hi hd) hne
+  · rfl
+
 /-- The save set of function `g` under the convention `C`: the register locations a call to `g`
 saves, in increasing order. -/
 def saveList (C : Conv A) (P : Lin.Prog) (g : Nat) : List Nat :=
@@ -305,6 +315,11 @@ def ArgsCover (P : Lin.Prog) : Prop :=
   ∀ (i : Nat) (fn : Lin.Fn) (pc g : Nat) (args : List Operand) (d : Nat),
     P.funs[i]? = some fn → fn.code[pc]? = some (.call g args d) →
     ∀ x, RegAlloc.Live.liveIn (RegAlloc.Live.of P) g 0 x = true → x < args.length
+
+/-- The argument check establishes `ArgsCover`. -/
+theorem argsCover_of {P : Lin.Prog} (h : RegAlloc.Live.argsOk (RegAlloc.Live.of P) P = true) :
+    ArgsCover P :=
+  fun _ _ _ _ _ _ hfn hi _ hx => RegAlloc.Live.argsOk_spec h hfn hi hx
 
 theorem savedFrame_keep {lo : Nat} {sv : Nat → Bool} {mem : Memory} {j' : Nat}
     {fr : Flat.Frame} : savedFrame lo sv (fun _ => true) mem j' fr = fr :=

@@ -104,6 +104,7 @@ def defs (P : Prog) : Instr → Nat → Bool
   | .bin _ x _ _ => (· == x)
   | .load _ x _ _ => (· == x)
   | .ext _ _ x _ => (· == x)
+  | .base x => (· == x)
   | .call g _ d => fun y => decide (d ≤ y) && decide (y < d + retLen P g)
   | _ => fun _ => false
 
@@ -158,6 +159,29 @@ theorem liveIn_entry {k A : Nat} {P : Prog} (h : entryIn k A (of P) = true) {g x
   | some lv =>
     rw [hlv] at h hx
     exact entryOk_spec h (by simpa [liveIn] using hx)
+
+/-- The argument check: every call passes an argument for each location live at its callee's
+entry, so the callee reads no location that the call leaves unset. It fails without live sets. -/
+def argsOk (lvo : Option LiveSets) (P : Prog) : Bool :=
+  match lvo with
+  | none => false
+  | some lv => P.funs.all fun fn => fn.code.all fun
+      | .call g args _ => (liveAt lv g 0).all fun x => decide (x < args.length)
+      | _ => true
+
+/-- When `argsOk` accepts, a location live at a callee's entry is below the number of arguments of
+every call of it. -/
+theorem argsOk_spec {P : Prog} (h : argsOk (of P) P = true) {i pc g d : Nat} {fn : Lin.Fn}
+    {args : List Operand} (hfn : P.funs[i]? = some fn) (hi : fn.code[pc]? = some (.call g args d))
+    {x : Nat} (hx : liveIn (of P) g 0 x = true) : x < args.length := by
+  cases hlv : of P with
+  | none => rw [hlv] at h; cases h
+  | some lv =>
+    rw [hlv] at h hx
+    simp only [argsOk, List.all_eq_true] at h
+    have := h fn (List.mem_of_getElem? hfn) _ (List.mem_of_getElem? hi)
+    simp only [List.all_eq_true, decide_eq_true_eq] at this
+    exact this x (by simpa [liveIn] using hx)
 
 /-- The clobber check: no location live after an instruction is one that the instruction's code
 destroys, `kill ins x`, unless the instruction defines it. "After" is position `pc + 1` of the same

@@ -753,6 +753,7 @@ theorem sim_setK (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.Law
     (hok : D.fnOk fn = true) {b : List A.SInstr} (hblk : f.blocks[s.pc]? = some b)
     {ins : Lin.Instr} (hi : fn.code[s.pc]? = some ins) {x : Nat} (hx : x < fn.frame)
     (hdef : ∀ y, RegAlloc.Live.defs P ins y = true → y = x) (hclob : ClobOk C P)
+    (hsv : x < C.k → C.saves P s.fn x = true)
     {X : List A.SInstr} {post : List A.isa.Instr} {r : O.Reg}
     (hpost : (post = O.st x r ∧ O.stOk r) ∨ (x < C.k + C.c ∧ post = [] ∧ r = O.preg x))
     (hb : b = X ++ post.map O.op)
@@ -833,7 +834,7 @@ theorem sim_setK (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.Law
     (fun z hzk hs => by
       have hzK : z < C.k + C.c := by omega
       have hzx : z ≠ x := fun he => by
-        subst he; rw [hO.full P s.fn z hzk (by rw [calleeFrame_eq hM.hfn]; exact hx)] at hs; cases hs
+        subst he; rw [hsv hzk] at hs; cases hs
       rw [hO.reg_get _ _ hzK, hO.reg_get _ _ hzK, hreg2 z hzK hzx,
         hK z hzK hzx (Or.inl hzk)])
     hD2
@@ -873,6 +874,7 @@ theorem sim_bin (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.Laws
   rw [hbI, List.length_append]
   exact sim_setK hO hl hil hM hok hblk hi hx
     (fun y h => by simpa [RegAlloc.Live.defs] using h) hclob
+    (hO.saves_of hM hi (by simp [RegAlloc.Live.defs]) hx (by simp))
     (by
       unfold fin
       by_cases hxk : x < C.k + C.c
@@ -956,6 +958,7 @@ theorem sim_sys (hO : O.Laws abi C D cnt) (hl : asm.Laws) (hil : A.isa.Laws) {ω
         MatchAt C P AP σ lo N s'' m' fn f a j) ∧
       RunAll abi ω (SpWin w m) (m, c) (n + (O.st x r).length) :=
   sim_setK hO hl hil hM hok hblk hi hx (fun y h => by simpa [RegAlloc.Live.defs] using h) hclob
+    (hO.saves_of hM hi (by simp [RegAlloc.Live.defs]) hx (by simp))
     (Or.inl ⟨rfl, hr⟩) hb hcode hS hpc (region_frame hM.region hS.frame) hwd
     (fun z hz _ hk => hE.keep_kill hK z hz hk) (by simp [Lin.exec, hext]) hD hOk hw hh hv
 

@@ -405,4 +405,20 @@ def argEvents (P : Lin.Prog) (k A : Nat) (chk : Bool) (fuel : Nat) : Option (Lis
 -- run.
 #guard progs.any fun P => argEvents (Alloc.allocOrId cls P) 6 1 false 600 != runLin P 600
 
+/-- `P` with the last argument of every call dropped. -/
+def dropArg (P : Lin.Prog) : Lin.Prog :=
+  mutFns P fun fn => { fn with code := fn.code.map fun
+    | .call g args d => .call g args.dropLast d
+    | i => i }
+
+-- Every allocation passes the argument check `Live.argsOk`.
+#guard progs.all fun P => [cls, clsPin].all fun cl => let Q := Alloc.allocOrId cl P
+  Live.argsOk (Live.of Q) Q
+-- Dropping the last argument of every call passes the live-set check but fails the argument
+-- check on some program, whose run it changes, and every mutant whose run changes is rejected.
+#guard progs.any fun P => let Q := dropArg (Alloc.allocOrId clsPin P)
+  (Live.of Q).isSome && !Live.argsOk (Live.of Q) Q && runLin Q 600 != runLin P 600
+#guard progs.all fun P => let Q := dropArg (Alloc.allocOrId clsPin P)
+  runLin Q 600 == runLin P 600 || !Live.argsOk (Live.of Q) Q
+
 end Millipede.Tests.RegAlloc
