@@ -584,7 +584,7 @@ classes: the entry copies, when they are on, followed by the checked allocation.
 def allocOrId_lock (cl : Alloc.Classes) (P : Lin.Prog) : Lock P (Alloc.allocOrId cl P) cl.k cl.c :=
   if h : cl.entryCopy then
     (by unfold Alloc.allocOrId Alloc.prepare; simp only [h, ite_true]
-        exact (EntryCopy.lock _ P).trans (checked_lock cl _))
+        exact (EntryCopy.lock _ _ P).trans (checked_lock cl _))
   else
     (by unfold Alloc.allocOrId Alloc.prepare; simp only [h]; exact checked_lock cl P)
 

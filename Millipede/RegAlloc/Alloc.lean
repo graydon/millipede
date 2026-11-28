@@ -241,8 +241,13 @@ structure Classes where
   pinArgs : Nat := 0
   /-- Whether a parameter `i < pinArgs` that is live after an instruction destroying location
   `k + i` is first copied at its function's entry (`EntryCopy`), so that the parameter can keep
-  its argument location at entry and the copy takes another location. -/
+  its argument location at entry and the copy takes another location. The same option sets to
+  zero, at `main`'s entry, each slot that `main` reads before writing it, so that no function
+  reads a location outside its arguments at entry. -/
   entryCopy : Bool := false
+  /-- The number of argument words a call may pass under the standard calling convention, or
+  `none` for no limit; `Live.abiCheck` refuses a program with a call passing more. -/
+  argWords : Option Nat := none
 
 /-- The locations instruction `ins` destroys for a value live across it, which is the clobber set
 the selectors declare and `Live.clobOk` checks. -/
@@ -586,10 +591,13 @@ def entryCopies (cl : Classes) (P : Prog) : Nat → List Nat :=
         (cl.kill code[pc]!).1.contains y && (live.getD (pc + 1) []).contains y).toArray
   fun i => ys.getD i []
 
-/-- The program the allocator starts from: `P` with the entry copies of `cl` when
-`cl.entryCopy`, and `P` itself otherwise. -/
+/-- The slots live at `main`'s entry, which `main` reads before writing them. -/
+def mainZeros (P : Prog) : List Nat := ((Live.compute P).getD P.main #[]).getD 0 []
+
+/-- The program the allocator starts from: `P` with the entry copies of `cl` and the zeros of
+`mainZeros` when `cl.entryCopy`, and `P` itself otherwise. -/
 def prepare (cl : Classes) (P : Prog) : Prog :=
-  if cl.entryCopy then EntryCopy.insert (entryCopies cl P) P else P
+  if cl.entryCopy then EntryCopy.insert (entryCopies cl P) (mainZeros P) P else P
 
 /-- The checked allocation of `P`, or `P` itself if the checker or the frame check at `cl`'s
 register locations refuses the allocator's proposal. -/

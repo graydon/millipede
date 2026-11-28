@@ -71,11 +71,12 @@ Surface and tooling:
 - x64's standard convention, `Compile.Options.abi`, passes arguments in the registers of the
   caller-saved locations and results in `rax rdx …`, and each callee saves the preserved registers
   it writes. Its argument registers are not the System V ones, it keeps no frame record and does
-  not align `rsp`, because `rbp` and `r15` are still preserved locations. A program in which a
-  parameter is live across a call fails its argument check, since the allocator inserts no entry
-  copies. Module compilation and pruning select without it: their renaming lemmas take
-  `mb.abi = false`, because a call's instruction count includes its callee's save set, which the
-  agreement between a module and its view (`CallAgree`) does not relate.
+  not align `rsp`, because `rbp` and `r15` are still preserved locations. The allocator's entry
+  copies, `main`'s zeros and the argument limit (`Classes.entryCopy`, `Classes.argWords`) exist, but
+  `compile` does not turn them on with the option, so a program in which a parameter is live across
+  a call fails its argument check. Module compilation and pruning select without it: their renaming
+  lemmas take `mb.abi = false`, because a call's instruction count includes its callee's save set,
+  which the agreement between a module and its view (`CallAgree`) does not relate.
 - Three sources of sizes are not checked against `Word.max`: a size variable of a generic
   definition, which becomes a literal, the length of an array type `Arr T n`, and the symbolic
   bound of a loop over sizes. Literals, the checked primitives, conversions and `for` counters with
@@ -157,9 +158,11 @@ Optimisation:
 Modules and brands:
 - No target uses the standard C calling convention of `Sel.AbiOps`, and a result of more than
   `maxRet` words has no laws in it.
-- With the entry copies and `pinArgs`, `Live.entryIn` still fails on lowered programs whose `main`
-  reads a slot before writing it, relying on the zero frame, and on calls that pass more words
-  than there are argument locations, such as callProg's 19-word calls (Tests/RegAlloc.lean).
+- No backend turns on the entry copies, `main`'s zeros or the argument limit (`Alloc.Classes.entryCopy`,
+  `Alloc.Classes.argWords`, `Live.abiCheck`). `main` gets no zeros when it starts with a conditional
+  jump or is called, so `Live.entryIn` fails for such a `main` that reads a slot before writing it. `Live.entryIn`
+  allows `main` the same argument locations as every other function, although nothing passes
+  `main` arguments.
 - The analyser and the stack, cost and footprint figures exist only for closed definitions.
 - `compile` decides `Program.wf` of code over an implementation variable per instance.
 - An implementation variable that unification does not find must be named at the call, as in

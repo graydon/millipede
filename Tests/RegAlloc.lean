@@ -61,7 +61,11 @@ locations outside them. Some callee's parameter lands in its argument location o
 and scrambling the callee's frame without that check changes a run.
 With the entry copies on, a parameter read after a call is copied at its function's entry, its
 entry set then lies in the argument locations, and every allocation runs as the source; the copies
-without their jump targets moved (seeded bug 7) change a run.
+without their jump targets moved (seeded bug 7) change a run. The same option sets to zero, at
+`main`'s entry, each slot `main` reads before writing it, so `useDiv`'s `main` then has an empty
+entry set and every entry set lies in the argument locations; slots set to `2^63` instead (seeded
+bug 8) change a run. With an argument limit of six words, `callProg` and `useDiv` are refused with
+the limit's message, which the checks without the limit (seeded bug 9) do not give.
 -/
 
 namespace Millipede.Tests.RegAlloc
@@ -449,8 +453,7 @@ def acrossCall : Lin.Prog where
 /-- Seeded bug 7: the entry copies of `cp` without moving the jump targets. -/
 def insertBug (cp : Nat → List Nat) (P : Lin.Prog) : Lin.Prog :=
   { P with funs := P.funs.mapIdx fun i fn =>
-      { fn with code := (EntryCopy.ysOf cp P i fn).map (fun y => .bin .add y (.slot y) (.imm 0)) ++
-          fn.code } }
+      { fn with code := EntryCopy.preOf cp [] P i fn ++ fn.code } }
 
 -- The parameter of `f` is live after a call, so it is copied at the entry, and only with the copy
 -- does every entry set lie in the argument locations. The allocation runs as the source.
@@ -464,5 +467,45 @@ def insertBug (cp : Nat → List Nat) (P : Lin.Prog) : Lin.Prog :=
 #guard progs.all fun P => (Alloc.allocOrId clsPin P).funs == (Alloc.allocOrId { clsCopy with entryCopy := false } P).funs
 -- Seeded bug 7 changes the run.
 #guard runLin (insertBug (Alloc.entryCopies clsCopy acrossCall) acrossCall) 600 != runLin acrossCall 600
+
+/-! ## Main's zeros and the argument limit -/
+
+/-- The classes of `clsCopy` with the argument limit `A`. -/
+def clsAbi (A : Nat) : Alloc.Classes := { clsCopy with argWords := some A }
+
+/-- Seeded bug 8: `main`'s slots set to `2^63` instead of 0 at its entry. -/
+def onesBug (P : Lin.Prog) : Lin.Prog :=
+  { P with funs := P.funs.mapIdx fun i fn => if i = P.main then
+    { fn with code := (Alloc.mainZeros P).map (fun y => .mov y (.imm 0x8000000000000000)) ++
+        fn.code.map (EntryCopy.shift (Alloc.mainZeros P).length) } else fn }
+
+/-- Seeded bug 9: the convention's checks without the argument limit. -/
+def abiCheckBug (cl : Alloc.Classes) (P : Lin.Prog) : Except String Unit :=
+  match cl.argWords with
+  | none => .ok ()
+  | some A => if Live.entryIn cl.k A (Live.of (Alloc.allocOrId cl P)) then .ok () else .error "entry"
+
+/-- Whether a check refuses `P` with the argument limit's message, which suggests a `&T`. -/
+def refusesArgs (chk : Alloc.Classes → Lin.Prog → Except String Unit) (cl : Alloc.Classes)
+    (P : Lin.Prog) : Bool :=
+  match chk cl P with
+  | .error m => (m.splitOn "argument words").length > 1 && (m.splitOn "&T").length > 1
+  | .ok () => false
+
+-- `useDiv`'s `main` reads a slot before writing it, so its entry set is empty only with the
+-- zeros, and every entry set then lies in the argument locations.
+#guard Alloc.mainZeros progs[6]! != [] &&
+  !entryAt (Alloc.allocOrId clsPin progs[6]!) 6 0 progs[6]!.main &&
+  entryAt (Alloc.allocOrId clsCopy progs[6]!) 6 0 progs[6]!.main &&
+  Live.entryIn 6 4 (Live.of (Alloc.allocOrId clsCopy progs[6]!))
+-- The allocations with the zeros run as the source (above), and seeded bug 8 changes a run.
+#guard progs.any fun P => runLin (onesBug P) 600 != runLin P 600
+-- `callProg` passes more than six argument words and is refused with the limit's message, which
+-- seeded bug 9 does not give; without a limit the checks pass. `useDiv` passes 18 words and is
+-- refused too, and a program whose calls pass few words is accepted.
+#guard Live.overArgs 6 progs[0]! |>.isSome
+#guard refusesArgs Live.abiCheck (clsAbi 6) progs[0]! && !refusesArgs abiCheckBug (clsAbi 6) progs[0]!
+#guard (Live.abiCheck clsCopy progs[0]!).toBool && refusesArgs Live.abiCheck (clsAbi 6) progs[6]!
+#guard (Live.abiCheck (clsAbi 4) acrossCall).toBool
 
 end Millipede.Tests.RegAlloc
