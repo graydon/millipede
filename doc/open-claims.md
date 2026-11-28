@@ -14,13 +14,21 @@ a theorem proves it or when it is listed here.
 - `X64Windows.Sound.Statement` — Millipede/Top/Platforms.lean — `compile_sound` for x64 Windows, for oracles whose result words are below `2^63` or `2^64 - 1` and programs whose data region is shorter than `2^31` bytes; the unrestricted statement is false because the routine returns `2^64 - 1` for every failure (Tests/Platforms.lean, `statusTrace`). The loader start is proved (`X64.Win.init_win`). Open: the system-call law on the Windows platform (`X64.Win.SysCall.Statement`); the selector's refusal of a constant `write` or a data region of `2^31` bytes or more, which `Sel.Ops.ExtLaws.len_write` and `len_mem` need; and the x64 simulation cases and package stated for a platform other than Linux, including the oracle restriction in `Sel.StepOkAt` and `Sel.SimPkg.Laws` and the room of `sysStack` bytes below every frame. Tested by scripts/win-check.sh.
 - `X64.Win.SysCall.Statement` — Millipede/Target/X64/WinSys.lean — that `call mp_win_sys` with the model of `kernel32.dll` satisfies `Sel.Ops.SysCall` with the window `sysStack`, for `Oracle.WinResults` and lengths below `2^31`; the run of the routine's blocks and the model functions is not proved.
 - `Httpd.Amplify.Statement` — Examples/Httpd/Amplify.lean — that the server takes at most 10,000
-  steps per byte moved and 6,000 per extern call under `X64.κ`. `Program.amplification_of_potential`
-  reduces it to a bound on each step with a potential on the root, and `findEnd`'s contract charges
-  the bytes it searches. Open: contracts by the bytes examined for `classify`, `parseReqLine`,
-  `routeAt` and `decAt`, whose contracts are static costs over the whole buffer, and for
-  `parseHeaders`, whose bound is 51,966 steps per byte; a contract of `InBuf.fill` that charges its
-  compaction by the bytes it moves; a potential that also credits the response bytes later steps
-  write; and the step bound itself. Checked after every step of four runs by Tests/HttpdAmplify.lean.
+  steps per byte moved and 6,000 per extern call under `X64.κ`. It counts only the program's own
+  steps, so the work of the kernel inside `read` and `write` is not bounded by it. `Program.amplification_of_potential`
+  reduces it to a bound on each reactor step with a potential on the root. `findEnd`, `decAt`,
+  `InBuf.compact` and `InBuf.fill` have contracts by the bytes they examine or move
+  (Examples/Httpd/FindCost.lean, ReqCost.lean, FillCost.lean). Open: contracts of `parseReqLine` and
+  `routeAt` by the request line, then of `classify`, and the step bound. The bound on `parseHeaders`
+  charges 51,966 steps per byte, while a run that reads 947 bytes of five-byte header lines in one
+  `read` takes about 4,960 steps per byte of the request, so the step bound needs a tighter one.
+  Its static parts are too large: every search costs 3,835 steps per byte, because `clsHas` is
+  charged its costliest class, and each header line is charged 69,419 steps for the comparisons
+  with `Host`, `Content-Length`, `Connection`, `close` and `keep-alive` that run only when the
+  length matches. The step that answers a pipelined request of 27 bytes takes about 274,000 steps,
+  which those 27 bytes and the step's `write` pay for at 10,000 per byte, with 4% to spare.
+  Checked after every step of four runs by `#guard` in Tests/HttpdAmplify.lean, which need at most
+  4,549 steps per byte with 6,000 per call.
 
 ## Still refused by `compile` (open)
 

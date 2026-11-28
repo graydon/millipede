@@ -93,6 +93,41 @@ theorem findEnd.costFirst (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : Ora
       simp [this]
     · simp [Exp.denote, Carry.set, Args.denote, Prim.denote, Atom.denote]
 
+/-- `findEnd` searches at most its slice: a run takes at most the steps that the static cost charges
+the same term with its loop's count `sl + 1`, whatever the bytes. -/
+theorem findEnd.costWithin (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : Oracle)
+    (sl : UInt64) (s : Slots UInt8 N) (w : World) :
+    ((findEnd.exp N hN).exec ω κ .copy (.cons sl (.cons s .nil)) w).steps ≤
+      ((findEnd.exp N hN).withCount (sl.toNat + 1)).cost κ .copy := by
+  have hsl := sl.toNat_lt
+  delta findEnd.exp
+  simp only [Exp.withCount]
+  refine Exp.let_steps_le_cost _ _ _ _ _ _ _ _ ?_
+  refine Exp.let_steps_le_cost _ _ _ _ _ _ _ _ ?_
+  refine Exp.loop_steps_le_count _ _ _ _ _ _ _ _ _ _ _ _
+    (fun i (st : Ty.unit.carrier × (Ty.tup [.bool, .u64]).carrier) => st.2.1 = false → i ≤ sl.toNat)
+    (fun _ => Nat.zero_le _) ?_ ?_
+  · intro i st w hP hc
+    obtain ⟨u, d, x, uu⟩ := st
+    cases d
+    · simp only [forall_const] at hP
+      simp [Exp.denote, Carry.set, Args.denote, Prim.denote, Atom.denote] at hc
+      have hi : i < sl.toNat := by
+        rw [UInt64.lt_iff_toNat_lt, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)] at hc; exact hc
+      intro _; omega
+    · simp [Exp.denote, Carry.set, Args.denote, Prim.denote, Atom.denote] at hc
+  · intro i st w hP hm
+    obtain ⟨u, d, x, uu⟩ := st
+    cases d
+    · simp only [forall_const] at hP
+      simp only [Exp.denote, Carry.set, Args.denote, Prim.denote, Atom.denote, Env.get]
+      have : ¬ (UInt64.ofNat i < sl) := by
+        rw [UInt64.lt_iff_toNat_lt, UInt64.toNat_ofNat']
+        have := Nat.mod_le i (2 ^ 64)
+        omega
+      simp [this]
+    · simp [Exp.denote, Carry.set, Args.denote, Prim.denote, Atom.denote]
+
 /-- `findEnd`'s cost contract: a run searches the slice up to its result. -/
 mp cost findEnd ≤ ((findEnd.exp N hN).withCount (result.1.toNat + 2)).cost κ .copy := by
   intro N hN κ ω w s sl h

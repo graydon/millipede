@@ -22,3 +22,5 @@ public import Examples.Httpd.HeadersCost
 public import Examples.Httpd.StepCost
 public import Examples.Httpd.Amplify
 public import Examples.Httpd.FindCost
+public import Examples.Httpd.ReqCost
+public import Examples.Httpd.FillCost
