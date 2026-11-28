@@ -161,7 +161,7 @@ namespace Millipede.Mod
 theorem compile_ok {T : Tgt} {o : Compile.Options} {s : Src} {sigs : String → Option Sig}
     {out : Out} (h : compile T o s sigs = .ok out) :
     ∃ imps ps, importSigs s sigs = .ok imps ∧
-      passes T o (imps.toArray[·]?) imps.length (argWordsAt s.words imps.length) s.lin = .ok ps ∧ out.imports = imps ∧
+      passes T o (imps.toArray[·]?) imps.length s.lin = .ok ps ∧ out.imports = imps ∧
       out.exports = expsOf imps.length s.lin s.mems ps ps.pot.get ∧
       emit T s imps ps out.exports = .ok ((out.fobjs, out.dobj), out.calls) ∧ T.guard = true ∧
       out.mem = s.top.map (·.2.2) := by
@@ -184,7 +184,7 @@ namespace Millipede.Mod
 
 /-- What a successful run of the passes on a module did. -/
 theorem passes_ok {T : Tgt} {o : Compile.Options} {sigs : Nat → Option Sig} {base : Nat}
-    {ws : Nat → Nat} {own : List Lin.Fn} {ps : Passes} (h : passes T o sigs base ws own = .ok ps) :
+    {own : List Lin.Fn} {ps : Passes} (h : passes T o sigs base own = .ok ps) :
     ∃ cl, ps.f1 = (if o.idOps then own.map RegAlloc.idOpsFn else own) ∧
       (ps.q, ps.fs) = branchStep o base ps.f1 ∧ frontOk o sigs base ps.f1 ps.q ps.fs = true ∧
       attempt T o sigs base ps.q cl = (ps.p, ps.maps, ps.lv, true) ∧
@@ -194,13 +194,13 @@ theorem passes_ok {T : Tgt} {o : Compile.Options} {sigs : Nat → Option Sig} {b
   cases hf : frontOk o sigs base (if o.idOps then own.map RegAlloc.idOpsFn else own) qf.1 qf.2
   case false => simp [hf] at h; cases h
   simp only [hf] at h
-  generalize ha : attempt T o sigs base qf.1 { T.cls with words := some ws } = a at h
+  generalize ha : attempt T o sigs base qf.1 T.cls = a at h
   obtain ⟨p, maps, lv, ok⟩ := a
   cases ok
   case true =>
     simp only [↓reduceIte, pure, Except.pure, bind, Except.bind, Except.ok.injEq] at h
     subst h
-    exact ⟨_, rfl, hq.symm, hf, ha, rfl⟩
+    exact ⟨T.cls, rfl, hq.symm, hf, ha, rfl⟩
   case false =>
     generalize ha' : attempt T o sigs base qf.1 T.cls0 = a at h
     obtain ⟨p', maps', lv', ok'⟩ := a

@@ -31,7 +31,8 @@ open Millipede Millipede.Tests.Top Millipede.Tests.Core
 
 A binder of a byte array lives in the static data region and takes no frame slot, a binder of a
 word takes one, and the binders of two branches share their slots. A callee is charged a slot for
-each word parameter and for its result, and none for an array parameter. -/
+each word parameter and for its result, and one for an array parameter, which holds the array's
+address when the array is passed by reference. -/
 
 /-- A byte array of 1024 bytes. -/
 abbrev Buf : Ty := .arr ⟨UInt8⟩ 1024
@@ -46,7 +47,7 @@ def oneWord {Γ : List Ty} : Exp [] Γ .u64 := .let_ w7 (.atom (.var .here))
 #guard (oneWord : Exp [] [] .u64).slotWords == 1
 #guard (Exp.let_ w7 oneWord : Exp [] [] .u64).slotWords == 2
 #guard (Exp.ite (.lit true) oneWord oneWord : Exp [] [] .u64).slotWords == 1
-#guard calleeWords (w7 : Exp [] [Buf, .u64] .u64) == 2
+#guard calleeWords (w7 : Exp [] [Buf, .u64] .u64) == 3
 
 /-- The most that a stack bound may exceed the deepest stack of a run, as a factor. -/
 def stackFactor : Nat := 3

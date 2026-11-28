@@ -62,6 +62,25 @@ def ctxSlotW : List Ty → Nat
 @[simp] theorem ctxSlotW_cons (t : Ty) (ts : List Ty) :
     ctxSlotW (t :: ts) = t.slotW + ctxSlotW ts := rfl
 
+/-- The frame slots that a parameter of type `t` may take, which are those of a binder of type
+`t` and at least one, so a parameter passed by reference always has a slot for its address. -/
+def Ty.paramW (t : Ty) : Nat := max 1 t.slotW
+
+/-- The frame slots that the parameters of a callee may take. -/
+def paramSlotW : List Ty → Nat
+  | [] => 0
+  | t :: ts => t.paramW + paramSlotW ts
+
+@[simp] theorem paramSlotW_nil : paramSlotW [] = 0 := rfl
+@[simp] theorem paramSlotW_cons (t : Ty) (ts : List Ty) :
+    paramSlotW (t :: ts) = t.paramW + paramSlotW ts := rfl
+
+theorem ctxSlotW_le_paramSlotW : ∀ ps : List Ty, ctxSlotW ps ≤ paramSlotW ps
+  | [] => Nat.le_refl _
+  | t :: ts => by
+    have := ctxSlotW_le_paramSlotW ts
+    simp only [ctxSlotW_cons, paramSlotW_cons, Ty.paramW]; omega
+
 /-- The word slots, beyond the scratch slots, that a frame needs to run `e` when each small
 binder has its own slots. The binders counted are those of a `let`, of the arms of a `match` or
 `case`, of the continuations of `take` and `extMut`, and a loop's accumulator and counter, each
@@ -96,9 +115,9 @@ def Exp.slotWords : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t → Nat
     s.slotW + max (1 + max (max 1 c.slotWords) (max s.slotW body.slotWords)) k.slotWords
 
 /-- The word slots of the frame of a callee with parameters `ps`, result `r` and body `body`:
-its small parameters, and its small result or its binders, whichever needs more. -/
+the slots of its parameters, and its small result or its binders, whichever needs more. -/
 def calleeWords {ps : List Ty} {r : Ty} (body : Exp Δ ps r) : Nat :=
-  ctxSlotW ps + max r.slotW body.slotWords
+  paramSlotW ps + max r.slotW body.slotWords
 
 /-! ## Stack -/
 

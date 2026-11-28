@@ -68,7 +68,7 @@ if [ "${1:-}" != "--selftest" ]; then
   [ "$got" = "6869210a6869" ] || { echo "differential: membuf printed $got, expected 6869210a6869"; exit 1; }
 fi
 
-# Cost regression (Tests/Differential/Cost.lean). For a struct of 5 words and one of 64 words,
+# Cost regression (Tests/Differential/Cost.lean). For a struct of 4 words and one of 64 words,
 # qemu counts the instructions executed by 4 more operations (6 versus 2, so that the struct's
 # construction cancels), using `-one-insn-per-tb -d exec`, which traces one line per executed
 # instruction. Each kind must cost the same for both sizes, up to 4 instructions of register

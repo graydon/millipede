@@ -135,15 +135,6 @@ def Src.lin (s : Src) : List Lin.Fn :=
     | some (m, fr, _) => [⟨entrySym, fr, Lin.linT m 0 ++ [.jmp m.len], []⟩]
     | none => []
 
-/-- The argument words of the module's table functions, in order. -/
-def Src.words (s : Src) : Array Nat := (s.fns.map (·.words)).toArray
-
-/-- The number of argument words of function `g` of a view with `base` imports, where `ws` are
-the module's `Src.words`: those of the module's function `g - base`, and 0 for an import and for
-the entry function, which no function calls. -/
-def argWordsAt (ws : Array Nat) (base g : Nat) : Nat :=
-  if g < base then 0 else ws.getD (g - base) 0
-
 /-- The memory needs of the module's Lin functions, in the order of `Src.lin`: each function's of
 the table, and zero for the entry function, which no function calls. -/
 def Src.mems (s : Src) : List Nat :=
@@ -314,17 +305,17 @@ def liveRow (rl : Nat → Nat) (entry : Nat → List Nat) (fn : Lin.Fn) : Array 
 
 /-- Allocates the functions `own`, numbered from `base`, with the classes `cl`, as
 `Alloc.allocate` does, where the callees below `base` have the entry maps `imp`. A function's
-pins follow its argument words, which `cl.words` gives by the function's number in the view, so
-an exported function that its module never calls still has its parameters pinned. -/
+pins follow the words of its first call in `own`, so an exported function its module never calls
+has none. -/
 def allocOwn (rl : Nat → Nat) (cl : RegAlloc.Alloc.Classes) (base : Nat) (imp : Nat → LocMap)
     (own : List Lin.Fn) : Array RegAlloc.Alloc.FnRes := Id.run do
-  let ws := cl.words.getD fun _ => 0
+  let ws := RegAlloc.Alloc.callWords own
   let mut res : Array RegAlloc.Alloc.FnRes := #[]
   for fn in own do
     let entryMaps := fun g => if g < base then imp g else
       ((res[g - base]?).map fun r => r.maps.getD 0 []).getD []
     let entryLive := fun g => (entryMaps g).map (·.1)
-    let w := ws (base + res.size)
+    let w := ws.getD (base + res.size) 0
     let rh := RegAlloc.Alloc.allocFn rl cl false fn entryLive entryMaps w
     let rn := RegAlloc.Alloc.allocFn rl { cl with resReg := fun _ => none, argReg := fun _ => none }
       false fn entryLive entryMaps w
@@ -452,16 +443,15 @@ def potOf (T : Tgt) (sigs : Nat → Option Sig) (base : Nat) (p : List Lin.Fn) (
   potIter C (Lin.natAt V'.retLens) T.κ base p (p.length + 64) T0
 
 /-- The passes of the backend on one module, up to the budget's potentials, with the module's
-functions `own` before any pass, where function `g` of the view passes `ws g` argument words.
-Allocation is tried with the classes `T.cls` and then `T.cls0`, and the module is refused when
-the checks fail for both. -/
+functions `own` before any pass. Allocation is tried with the classes `T.cls` and then `T.cls0`,
+and the module is refused when the checks fail for both. -/
 def passes (T : Tgt) (o : Compile.Options) (sigs : Nat → Option Sig) (base : Nat)
-    (ws : Nat → Nat) (own : List Lin.Fn) : Except String Passes := do
+    (own : List Lin.Fn) : Except String Passes := do
   let f1 := if o.idOps then own.map RegAlloc.idOpsFn else own
   let qf := branchStep o base f1
   unless frontOk o sigs base f1 qf.1 qf.2 do
     throw s!"module: the branch pass or the well-formedness check refuses a function"
-  let a := attempt T o sigs base qf.1 { T.cls with words := some ws }
+  let a := attempt T o sigs base qf.1 T.cls
   let a ← if a.2.2.2 then pure a else
     let a := attempt T o sigs base qf.1 T.cls0
     if a.2.2.2 then pure a
@@ -619,8 +609,7 @@ def compile (T : Tgt) (o : Compile.Options) (s : Src) (sigs : String → Option 
   let imps ← importSigs s sigs
   if s.lin.isEmpty then throw s!"module {s.name}: no functions"
   -- only the signatures of the imports are read, by their number in the view
-  let ws := s.words
-  let ps ← passes T o (imps.toArray[·]?) imps.length (argWordsAt ws imps.length) s.lin
+  let ps ← passes T o (imps.toArray[·]?) imps.length s.lin
   let exps := expsOf imps.length s.lin s.mems ps ps.pot.get
   let ((fobjs, dobj), calls) ← emit T s imps ps exps
   pure { prog := s.prog, name := s.name, opts := T.opts,

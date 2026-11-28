@@ -16,9 +16,9 @@
 # bound, and the largest step: the most instructions between the last events of two consecutive
 # reactor steps, against the step bound.
 #
-# `--selftest` divides the instruction bounds by 64 and the stack bounds by 4, and every run must
+# `--selftest` divides the instruction bounds by 64 and the stack bounds by 2, and every run must
 # then exceed both an instruction bound and a stack bound. The largest ratio of an instruction bound
-# to the run is 48.1 (revchunks, x64), so with a factor of 64 every run exceeds its bound. The image's stack request is at most twice a run's depth (ticks, x64), so with a factor of 4 every run exceeds it.
+# to the run is 48.1 (revchunks, x64), so with a factor of 64 every run exceeds its bound.
 #
 # Usage: scripts/bound-check.sh [--selftest]; BOUND_PROGRAMS="p q ..." checks other registered
 # programs.
@@ -45,7 +45,7 @@ check() {
   local req
   req=$(readelf -lW "$img" | awk '/GNU_STACK/ { print $6 }')
   python3 -I - "$img.log" "$img.bounds" "$name" "$target" "$spreg" "$req" \
-    "$([ "$selftest" = 1 ] && echo 64 || echo 1)" "$([ "$selftest" = 1 ] && echo 4 || echo 1)" \
+    "$([ "$selftest" = 1 ] && echo 64 || echo 1)" "$([ "$selftest" = 1 ] && echo 2 || echo 1)" \
     "$selftest" <<'PY'
 import re, sys
 log, bounds, name, target, spreg, req, iscale, sscale, selftest = sys.argv[1:10]

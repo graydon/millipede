@@ -49,7 +49,7 @@ if [ "$selftest" = 0 ]; then
   # the lock-step I/O program
   mkdir -p "$tmp/io" && MP_TARGET=rv64-linux $EXE io "$tmp/io" > /dev/null || { echo "differential-rv64: the I/O program failed to compile"; exit 1; }
   io_drive "$tmp/io/io.elf" "$tmp/io/io.script"
-  # the cost regression, as for x64: 4 more operations cost the same for a 5-word and a 64-word
+  # the cost regression, as for x64: 4 more operations cost the same for a 4-word and a 64-word
   # struct passed by reference, and more for one passed by value
   cost_kinds="mut shr bmut bshr slm sls sla slma root lpm lps lpr"
   for k in s l; do for m in $cost_kinds val lpv; do for n in 2 6; do echo "$k-$m$n"; done; done; done \

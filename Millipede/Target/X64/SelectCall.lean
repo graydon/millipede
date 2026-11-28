@@ -29,7 +29,7 @@ attribute [local reducible] isa
 open Sel
 
 theorem frameBytes_eq {k c : Nat} {P : Lin.Prog} {g : Nat} {gf : Lin.Fn} (h : P.funs[g]? = some gf) :
-    P.frameBytes (φ.words k c) g = 8 * (Sel.frameW k c gf.frame + 2) := by
+    P.frameBytes (φ.words k c) g = 8 * (Sel.frameW k c gf.frame + 1) := by
   simp [Lin.Prog.frameBytes, h, φ, FrameModel.words]
 
 /-! ## One Lin step -/
@@ -135,7 +135,7 @@ variable {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog arch} {σ : S
 
 /-- The state the loader must provide, for `k` preserved and `c` caller-saved register
 locations. The program is loaded under `σ` in W^X memory, with a stack region of `N` words below
-`wa lo N` whose top words, `main`'s frame and one word more, read as zero and which has room for the static stack
+`wa lo N` whose top words, `main`'s frame, read as zero and which has room for the static stack
 bound. `rip` is at `main`'s symbol, `rsp` at the top of the
 region, the world is empty and the location registers are zero, since Linux and the loader
 model start every register but `rsp` at zero. -/
@@ -147,8 +147,8 @@ structure Init (k c : Nat) (P : Lin.Prog) (A : Asm.Prog arch) (σ : String → O
   region : Region m₀.mem lo N
   entry : ∃ f, A.funs[P.main]? = some f ∧ σ f.name = some m₀.regs.rip
   sp : m₀.regs.gpr .rsp = wa lo N
-  zero : ∀ fn, P.funs[P.main]? = some fn → ∀ x, x < Sel.frameW k c fn.frame + 1 →
-    load64 m₀.mem (wa lo (N - (Sel.frameW k c fn.frame + 1) + x)) = some 0
+  zero : ∀ fn, P.funs[P.main]? = some fn → ∀ x, x < Sel.frameW k c fn.frame →
+    load64 m₀.mem (wa lo (N - Sel.frameW k c fn.frame + x)) = some 0
   bound : P.stackBytes (φ.words k c) ≤ 8 * N
   /-- The program's zero-initialised writable regions, such as the data region `mp_mem`, are in
   place, readable, writable and zero. -/
@@ -205,14 +205,14 @@ theorem sim_entryP {pl : Plat} (hsel : select k c P mb pl = .ok A) {ω : Oracle}
   rw [hσ] at ha; cases ha
   have hok := (fnOk_iff.1 hsf.ok).1
   obtain ⟨W, hW⟩ : ∃ W, fwX k c mb fn = W := ⟨_, rfl⟩
-  have hWle : W ≤ Sel.frameW k c fn.frame + 1 := hW ▸ fwX_le k c mb fn
-  have hWF : W ≤ fn.frame + 1 := by have := Sel.frameW_le k c fn.frame; omega
-  have hWc : Sel.frameW k c fn.frame ≤ W ∨ fn.frame ≤ k + c := by
+  have hWle : W ≤ Sel.frameW k c fn.frame := hW ▸ fwX_le k c mb fn
+  have hWF : W ≤ fn.frame := Nat.le_trans hWle (Sel.frameW_le k c fn.frame)
+  have hWc : W = Sel.frameW k c fn.frame ∨ fn.frame ≤ k + c := by
     rw [← hW]; unfold fwX; split
     · rcases abiW_cases k c fn with h | h
       · exact Or.inr (frameless_frame h.2)
-      · exact Or.inl h.1
-    · exact Or.inl (Nat.le_refl _)
+      · exact Or.inl h
+    · exact Or.inl rfl
   have hroom : W + 1 ≤ N := by
     have h1 := Lin.frameBytes_le (φ.words k c) P P.main
     rw [frameBytes_eq hfn] at h1
@@ -279,14 +279,11 @@ theorem sim_entryP {pl : Plat} (hsel : select k c P mb pl = .ok A) {ω : Oracle}
     show (if x < k + c then m₃.regs.gpr (loc k x) else _) = 0
     split
     · rw [hg3]; exact hregs x
-    · have hWe : Sel.frameW k c fn.frame ≤ W := hWc.resolve_right (by omega)
-      have hx0 : x - c < Sel.frameW k c fn.frame := Sel.slot_lt_frameW hx (by omega)
-      have hx' : x - c < W := by omega
+    · have hWe : W = Sel.frameW k c fn.frame := hWc.resolve_right (by omega)
+      have hx' : x - c < W := hWe ▸ Sel.slot_lt_frameW hx (by omega)
       rw [conv_c, show N - W + x - c = N - W + (x - c) by omega,
         hq3 _ (by omega) (fun y hy => by have := hb y hy; omega), hmem]
-      have hz := hI.zero fn hfn (Sel.frameW k c fn.frame + 1 - W + (x - c)) (by omega)
-      rw [show N - (Sel.frameW k c fn.frame + 1) + (Sel.frameW k c fn.frame + 1 - W + (x - c)) =
-        N - W + (x - c) by omega] at hz
+      have hz := hI.zero fn hfn (x - c) (hWe ▸ hx'); rw [← hWe] at hz
       exact word_eq_of_load hI.region (by omega) hz
   · intro i y h
     obtain ⟨h1, h2, h3⟩ := hIP.2.2 i y h
@@ -364,21 +361,6 @@ theorem pkg_fits (hsel : select k c P mb = .ok A) {m₀ : State} (hI : Init k c 
     {p : Program} {fp : Flat.Prog} (hl : Flat.lower p = .ok fp) :
     (pkg k c mb P A σ lo N).D.toNat + p.memBytes < UInt64.size :=
   pkgP_fits hsel hI hl
-
-/-- Under the standard convention `rsp` is a multiple of 16 at every call: at a machine state
-related to a Lin state about to run a `call`, in a program whose functions other than `main` all
-return, with a stack region whose top is a multiple of 16. `abiW_even` gives the frames this
-parity; the frame relation does not yet carry the residue of `rsp` from `main`'s entry to each
-activation. -/
-def AbiAlign.Statement : Prop :=
-  ∀ (k c : Nat) (mb : Sel.Flags) (pl : Plat) (P : Lin.Prog) (A : Asm.Prog arch)
-    (σ : String → Option UInt64) (lo N : Nat) (s : Lin.State) (m : State) (fn : Lin.Fn)
-    (f : Asm.Fn arch) (a : UInt64) (j : Nat),
-    mb.abi = true → (lo + 8 * N) % 16 = 0 →
-    (∀ g gf, g ≠ P.main → P.funs[g]? = some gf → returns gf = true) →
-    MatchAt k c mb pl P A σ lo N s m fn f a j →
-    (∃ g args d, fn.code[s.pc]? = some (.call g args d)) →
-    (m.regs.gpr .rsp).toNat % 16 = 0
 
 end Sim
 

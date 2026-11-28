@@ -21,8 +21,7 @@ the same allocation without the copies is refused by the selector. A value that 
 to a parameter is allocated to the parameter's argument location, which saves moves. The three
 word parameters of `clamp3` arrive in `rdi rsi rdx`, in System V order. A leaf function of `callProg` needs no stack words, so its entry and return leave `rsp` alone. A call moves only the argument words its callee reads at entry. A Lin program whose `main`
 reads a slot before writing it gets that slot set to zero at `main`'s entry, so the backend
-accepts it, and the convention's check refuses it without the zeros. Every call of `callProg`
-runs with `rsp` a multiple of 16, which the default convention misses.
+accepts it, and the convention's check refuses it without the zeros.
 -/
 
 namespace Millipede.Tests.X64Abi
@@ -154,40 +153,5 @@ def clamp3Regs (cl : RegAlloc.Alloc.Classes) : Option (List X64.Reg) :=
   ((x64Backend oAbi).run (linOf useDiv)).toBool
 #guard !(RegAlloc.Live.abiCheck (noCopy oAbi)
   (RegAlloc.Alloc.allocOrId (noCopy oAbi) (Compile.pre oAbi (linOf useDiv)))).toBool
-
-/-- The values of `rsp` before each `call` of a run of `p` compiled for x64 Linux with options
-`o`, for at most `fuel` steps. A step is a call when it lowers `rsp` by one word and leaves at
-the new `rsp` the address of an instruction that follows the step's own, its return address. -/
-def callSps (o : Compile.Options) (ω : Oracle) (p : Program) (fuel : Nat) : Option (List UInt64) := do
-  let b ← (compileWith o p x64Linux).toOption
-  let s₀ ← x64Linux.fmt.load b.data.toList
-  go fuel (s₀, 0) []
-where
-  go : Nat → x64Linux.sem.State → List UInt64 → Option (List UInt64)
-    | 0, _, acc => some acc
-    | fuel + 1, s, acc =>
-      if s.1.world.halted then some acc
-      else match x64Linux.sem.step ω s with
-        | none => none
-        | some s' =>
-          let sp := s.1.regs.gpr .rsp
-          let rip := s.1.regs.rip
-          let isCall := s'.1.regs.gpr .rsp = sp - 8 &&
-            match X64.load64 s'.1.mem (sp - 8) with
-            | some v => rip < v && v ≤ rip + 15
-            | none => false
-          go fuel s' (if isCall then acc ++ [sp] else acc)
-
-/-- The residues modulo 16 of `rsp` at the calls of `callProg` compiled with options `o`. -/
-def callResidues (o : Compile.Options) : Option (List Nat) :=
-  (callSps o ωc callProg 20000).map fun (l : List UInt64) => l.map (·.toNat % 16)
-
--- Under the standard convention every call of `callProg` is made with `rsp` a multiple of 16, at
--- each number of preserved locations. The default convention, which does not round frames, makes
--- calls with `rsp` 8 more than a multiple of 16 when it has no preserved location.
-#guard [0, 1, 2, 3, 4, 5].all fun r => match callResidues { oAbi0 with regs := some r } with
-  | some rs => !rs.isEmpty && rs.all (· == 0)
-  | none => false
-#guard (callResidues { oAbi0 with abi := false, regs := some 0 }).any (·.any (· != 0))
 
 end Millipede.Tests.X64Abi

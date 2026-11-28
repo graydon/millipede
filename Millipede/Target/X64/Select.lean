@@ -117,8 +117,7 @@ then with slot locations only (`kcUsed`).
 
 ## Resource hooks
 
-`X64.φ` charges an activation with `w` slots `8(w + 2)` bytes: its frame, its return address
-and the word that may pad its frame so that `rsp` is a multiple of 16 at every call.
+`X64.φ` charges an activation with `w` slots `8(w + 1)` bytes, its frame and return address.
 `X64.κ` is the x64 cost model, and `compile` checks that the selected code fits it.
 
 See doc/design/compiler.md.
@@ -196,10 +195,8 @@ def linux : Abi isa where
 
 /-! ## Resource hooks -/
 
-/-- The x64 frame model charges `w` slots, the return address and one word of padding, 8 bytes
-each. The padding lets the standard convention round a frame so that `rsp` is a multiple of 16
-at every call. -/
-def φ : FrameModel := ⟨fun w => 8 * (w + 2), fun h => by omega⟩
+/-- The x64 frame model charges `w` slots plus the return address, 8 bytes each. -/
+def φ : FrameModel := ⟨fun w => 8 * (w + 1), fun h => by omega⟩
 
 /-- The x64 cost model, which charges machine instructions per Core construct. `compile` checks
 that the selected program is covered, with a potential carrying credit from one construct to the
@@ -721,21 +718,9 @@ def frameless (k c : Nat) (fn : Lin.Fn) : Bool :=
     (match ins with | .call .. => false | _ => true) &&
       (List.range k).all fun x => !RegAlloc.Live.changes (fun _ => 0) default ins x
 
-/-- Whether function `fn` returns, which every function but `main` does. A function that
-returns is entered by a `call`, which pushes its return address. -/
-def returns (fn : Lin.Fn) : Bool := fn.code.contains .ret
-
-/-- The `w` words of a frame rounded up by one word when needed so that the frame and the return
-address of a function that returns, `r`, or the frame alone of one that does not, are an even
-number of words. -/
-def alignW (r : Bool) (w : Nat) : Nat := w + (w + if r then 1 else 0) % 2
-
 /-- The words of the frame of `fn` under the standard convention, which are none for a frameless
-function. Any other frame is rounded by `alignW`. The process starts with `rsp` a multiple of 16
-and every `call` is made with `rsp` a multiple of 16, so `rsp` stays a multiple of 16 at every
-call, as System V and Windows x64 require. -/
-def abiW (k c : Nat) (fn : Lin.Fn) : Nat :=
-  if frameless k c fn then 0 else alignW (returns fn) (Sel.frameW k c fn.frame)
+function. -/
+def abiW (k c : Nat) (fn : Lin.Fn) : Nat := if frameless k c fn then 0 else Sel.frameW k c fn.frame
 
 /-- `op rsp, 8W`, which moves `rsp` over a frame of `W` words, or nothing when `W = 0`. -/
 def adjSp (op : Alu) (W : Nat) : List Instr :=

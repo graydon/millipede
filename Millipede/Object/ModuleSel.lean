@@ -87,17 +87,14 @@ theorem CallAgree.keep (H : CallAgree V P' lv lv' i i' π fn) {g : Nat} {a : Lis
     RegAlloc.A64Reg.leafRa pl (fn.renN π n) = RegAlloc.A64Reg.leafRa pl fn := by
   simp [RegAlloc.A64Reg.leafRa]
 
-/-- Renaming keeps a function frameless or not and returning or not, because it changes only call
-targets and a function with a call is never frameless. -/
+/-- Renaming keeps a function frameless or not, because it changes only call targets and a
+function with a call is never frameless. -/
 theorem abiW_renN (k c : Nat) (π : Nat → Nat) (n : String) (fn : Lin.Fn) :
     X64.abiW k c (fn.renN π n) = X64.abiW k c fn := by
   have : X64.frameless k c (fn.renN π n) = X64.frameless k c fn := by
     simp only [X64.frameless, Lin.Fn.renN, List.all_map, Function.comp_def]
     congr 2; funext ins; cases ins <;> rfl
-  have h2 : X64.returns (fn.renN π n) = X64.returns fn := by
-    simp only [X64.returns, Lin.Fn.renN, List.contains_eq_any_beq, List.any_map, Function.comp_def]
-    congr 1; funext ins; cases ins <;> rfl
-  simp only [X64.abiW, this, h2]; rfl
+  simp only [X64.abiW, this]; rfl
 
 /-- The save set of the renamed function under the standard convention is its module's,
 because an instruction changes the same locations in both, a call its callee's returned words. -/

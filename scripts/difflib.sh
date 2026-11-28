@@ -39,8 +39,8 @@ cost_check() {  # kind ; require equal for both sizes, up to the allocation's sl
   local kind="$1" s l
   s="$(extra s "$kind")" || return 2; l="$(extra l "$kind")" || return 2
   if [ "$s" -gt $((l + 8)) ] || [ "$l" -gt $((s + 8)) ]; then
-    echo "cost: $kind: 4 more cost $s (5-word struct) but $l (64-word struct)"; return 1; fi
-  echo "cost: $kind: 4 more cost $s instructions for the 5-word struct and $l for the 64-word one"
+    echo "cost: $kind: 4 more cost $s (4-word struct) but $l (64-word struct)"; return 1; fi
+  echo "cost: $kind: 4 more cost $s instructions for the 4-word struct and $l for the 64-word one"
 }
 
 # The lock-step driver of the I/O test: run ELF $1 on script $2 (lines `I <hex>` / `O <hex>`).

@@ -318,43 +318,31 @@ theorem callee_frame_le' {ps : List Ty} {t : Ty} (body : Exp [] ps t) :
       φ.frame (frameWords (calleeWords body)) :=
   φ.mono (by
     have := body.slotNeed_le_slotWords; have := wordParams_le body
+    have := ctxSlotW_le_paramSlotW ps
     simp only [calleeWords, frameWords, FR, scratchWords]; omega)
 
 /-- A reference call's word parameters take at most the slots that Core charges its parameters. -/
 theorem slotsIn_rlocs_le {Γ : List Ty} (wp : Nat → Bool) :
     ∀ {ps os : List Ty} (as : RArgs Γ ps os) (cs : List Bool) (o j : Nat),
-      (∀ i, wp (j + i) = true → 0 < (ps.getD i .unit).slotW) →
-      slotsIn (slotW wp (as.locs cs o) j) ≤ ctxSlotW ps
-  | _, _, .nil, _, _, _, _ => by simp [RArgs.locs, slotW, slotsIn]
-  | _, _, .own (t := t) _ as, cs, o, j, h => by
-    have ih := slotsIn_rlocs_le wp as cs.tail (o + t.size) (j + 1) fun i hi => by
-      have := h (i + 1) (by rw [show j + (i + 1) = j + 1 + i by omega]; exact hi)
-      simpa using this
-    simp only [RArgs.locs, slotW, slotsIn_cons, ctxSlotW_cons]
+      slotsIn (slotW wp (as.locs cs o) j) ≤ paramSlotW ps
+  | _, _, .nil, _, _, _ => by simp [RArgs.locs, slotW, slotsIn]
+  | _, _, .own (t := t) _ as, cs, o, j => by
+    have ih := slotsIn_rlocs_le wp as cs.tail (o + t.size) (j + 1)
+    simp only [RArgs.locs, slotW, slotsIn_cons, paramSlotW_cons, Ty.paramW]
     split
-    · have := h 0 (by simpa using ‹_›); simp only [List.getD_cons_zero] at this
-      simp only [Loc.nw_toW]; omega
+    · simp only [Loc.nw_toW]; omega
     · simp only [Loc.nw_own]; omega
-  | _, _, .shr (t := t) _ as, cs, o, j, h | _, _, .mut (t := t) _ as, cs, o, j, h => by
-    have ih := slotsIn_rlocs_le wp as cs.tail (o + refW (cs.headD false)) (j + 1) fun i hi => by
-      have := h (i + 1) (by rw [show j + (i + 1) = j + 1 + i by omega]; exact hi)
-      simpa using this
-    simp only [RArgs.locs, slotW, slotsIn_cons, ctxSlotW_cons]
+  | _, _, .shr (t := t) _ as, cs, o, j | _, _, .mut (t := t) _ as, cs, o, j => by
+    have ih := slotsIn_rlocs_le wp as cs.tail (o + refW (cs.headD false)) (j + 1)
+    simp only [RArgs.locs, slotW, slotsIn_cons, paramSlotW_cons, Ty.paramW]
     split
-    · have := h 0 (by simpa using ‹_›); simp only [List.getD_cons_zero] at this
-      simp only [Loc.nw_toW]; omega
+    · simp only [Loc.nw_toW]; omega
     · have : (refLocC (cs.headD false) o).nw = 0 := by unfold refLocC; split <;> rfl
       omega
 
 theorem rlocs_le {Γ ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair r (.tup os)))
-    (args : RArgs Γ ps os) : slotsIn (rlocs body args) ≤ ctxSlotW ps :=
-  slotsIn_rlocs_le _ args _ 0 0 fun i hi => by
-    simp only [RArgs.wp, Exp.wordParam, Nat.zero_add, Bool.or_eq_true, Bool.and_eq_true,
-      decide_eq_true_eq] at hi
-    rcases hi with ⟨⟨⟨-, hw⟩, -⟩, -⟩ | ⟨⟨⟨-, h⟩, -⟩, -⟩
-    · have ht := Ty.wordTy_slotTy hw
-      have := Ty.slotN_pos ht; have := slotN_le_slotW ht; omega
-    · exact h
+    (args : RArgs Γ ps os) : slotsIn (rlocs body args) ≤ paramSlotW ps :=
+  slotsIn_rlocs_le _ args _ 0 0
 
 /-- A reference call's callee frame, `FR` scratch slots, its word parameters and then its
 slot-resident binders, is within the slots that Core charges its activation. -/
@@ -374,7 +362,7 @@ theorem callee_frame_le_word {ps : List Ty} {t : Ty} (body : Exp [] ps t) {k : N
       φ.frame (frameWords (calleeWords body)) :=
   φ.mono (by
     have := body.slotNeed_le_slotWords; have := wordParams_le body
-    have := slotN_le_slotW (body.slotTy_of_word hw)
+    have := slotN_le_slotW (body.slotTy_of_word hw); have := ctxSlotW_le_paramSlotW ps
     simp only [calleeWords, frameWords, FR, scratchWords]; omega)
 
 /-- The loop code of a large constructor makes no call. -/
@@ -1195,7 +1183,7 @@ theorem RArgs.wp_lt {Γ ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair r (.t
     (args : RArgs Γ ps os) (i : Nat) (hi : args.wp body i = true) : REXT + i < FR := by
   simp only [RArgs.wp, Exp.wordParam, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hi
   simp only [REXT, FR] at hi ⊢
-  rcases hi with ⟨⟨⟨h1, -⟩, -⟩, -⟩ | ⟨⟨⟨h1, -⟩, -⟩, -⟩ <;> omega
+  rcases hi with ⟨⟨⟨h1, -⟩, -⟩, -⟩ | ⟨⟨h1, -⟩, -⟩ <;> omega
 
 theorem within_callRef {ps os : List Ty} {r u : Ty} (name : String) (req : Env ps → Prop)
     (body : Exp [] ps (.tup (r :: os))) (args : RArgs Γ ps os) (k : Exp [] (r :: Γ) u)

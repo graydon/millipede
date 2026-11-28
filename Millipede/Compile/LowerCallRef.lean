@@ -2152,7 +2152,7 @@ theorem msound_callRef {Γ ps os : List Ty} {r u : Ty} (name : String) (req : En
       simp only [RArgs.wp, Exp.wordParam, Nat.zero_add, Bool.or_eq_true, Bool.and_eq_true,
         decide_eq_true_eq] at hi
       simp only [REXT, FR] at hi ⊢
-      rcases hi with ⟨⟨⟨h1, -⟩, -⟩, -⟩ | ⟨⟨⟨h1, -⟩, -⟩, -⟩ <;> omega)
+      rcases hi with ⟨⟨⟨h1, -⟩, -⟩, -⟩ | ⟨⟨h1, -⟩, -⟩ <;> omega)
       (hb₀.trans H.bpOk) henv₁ (H.sl.rel.keep hr₀.keep) hg hxo hcv
   have hr₁ : Runs κ ω L (rargsPass (args.wp body) args (callConv body args) ρ n) f h f₁ h₁ :=
     Runs.seq hr₀ hr₁'

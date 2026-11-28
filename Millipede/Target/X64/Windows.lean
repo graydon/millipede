@@ -328,7 +328,7 @@ def linkConfig (stackSize : Nat) : Link.Config :=
 
 /-- The Windows frame model, which charges each activation the routine's stack as well, so that a
 stack bound covers a system call made from the deepest frame. -/
-def φ : FrameModel := ⟨fun w => 8 * (w + 2) + sysStack, fun h => by omega⟩
+def φ : FrameModel := ⟨fun w => 8 * (w + 1) + sysStack, fun h => by omega⟩
 
 /-- The instructions a system call adds to its block on Windows, the steps of `sysSteps` less the
 `syscall` that the call replaces. -/

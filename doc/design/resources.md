@@ -40,7 +40,9 @@ bound of a term is the frame of the term itself plus the deepest chain of calls 
 is finite because there is no recursion. Each frame is charged 16 scratch slots, because the
 compiler uses that many in every frame. A binder of at most four words takes that many frame
 slots, binders that are not live together share them, and intermediate results and larger values
-take none, because a larger value lives in the static data region.
+take none, because a larger value lives in the static data region. A callee's parameter takes
+the slots of a binder of its type and at least one, so a parameter passed by reference has a slot
+for the address of its referent.
 
 The reactor semantics counts the steps of the path a step takes, `p.stepSteps ω κ k`, and
 `p.stepCost` bounds them. `Exp.CostWithin e κ hb C` says that every run of `e` from an environment

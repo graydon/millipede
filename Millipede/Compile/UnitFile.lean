@@ -9,7 +9,7 @@ public import Millipede.Compile.Unit
 
 `UnitFile.write u` encodes a compilation unit as bytes, and `UnitFile.read` decodes them, refusing
 with a message every input that is not the encoding of a unit. A file starts with the four bytes
-`MPU\0` and the format's version, which is 5, and holds the unit's fields in the order of their
+`MPU\0` and the format's version, which is 4, and holds the unit's fields in the order of their
 declarations with nothing after them.
 
 Every field is a sequence of bytes built from five encodings. A natural number is written in
@@ -17,8 +17,8 @@ LEB128, seven bits per byte with the high bit set on every byte but the last. A 
 number it denotes, and the reader refuses one of 2^64 or more. A string is the length of its UTF-8
 encoding followed by those bytes, which must be valid UTF-8. A list is its length followed by its
 items. A constructor of an inductive type is a number, its tag, followed by its arguments. A
-lowered program is written in table form, as its functions, each a name, a frame size, a memory
-need, a body, the return operands and the number of argument words, followed by the main statement and the main frame's size, so a callee's body
+lowered program is written in table form, as its functions, each a name, a frame size, a body and
+the return operands, followed by the main statement and the main frame's size, so a callee's body
 is written once however many calls name it. A statement is nested at most as deep as the number written before it, which bounds the reader's
 recursion. A later version adds fields, and the reader refuses a version it does not know.
 
@@ -367,18 +367,15 @@ def decTop : Dec Tab.Stmt := Dec.bind decNat decStmt
 theorem decTop_encTop (s : Tab.Stmt) (r : List UInt8) : decTop (encTop s r) = .ok (s, r) := by
   simp [decTop, encTop, Dec.bind, decNat_encNat, decStmt_encStmt s _ r (Nat.le_refl _)]
 
-/-- A function of the table: its name, frame, memory need, body, return operands and argument
-words. -/
+/-- A function of the table: its name, frame, memory need, body and return operands. -/
 def encFn (fn : Tab.Fn) (r : List UInt8) : List UInt8 :=
-  encStr fn.name (encNat fn.frame (encNat fn.mem (encTop fn.body (encList encOperand fn.ret
-    (encNat fn.words r)))))
+  encStr fn.name (encNat fn.frame (encNat fn.mem (encTop fn.body (encList encOperand fn.ret r))))
 
 /-- Reads a function of the table. -/
 def decFn : Dec Tab.Fn :=
   Dec.bind decStr fun name => Dec.bind decNat fun frame => Dec.bind decNat fun mem =>
   Dec.bind decTop fun body =>
-  Dec.bind (decList decOperand) fun ret => Dec.bind decNat fun words =>
-  Dec.pure { name, frame, mem, body, ret, words }
+  Dec.bind (decList decOperand) fun ret => Dec.pure { name, frame, mem, body, ret }
 
 theorem decFn_encFn (fn : Tab.Fn) (r : List UInt8) : decFn (encFn fn r) = .ok (fn, r) := by
   simp [decFn, encFn, Dec.bind, decStr_encStr, decNat_encNat, decTop_encTop,
@@ -479,7 +476,7 @@ theorem decUnit_encUnit (u : CompUnit) (r : List UInt8) : decUnit (encUnit u r) 
 def magic : List UInt8 := [0x4D, 0x50, 0x55, 0x00]
 
 /-- The version of the format that `write` writes and `read` reads. -/
-def version : Nat := 5
+def version : Nat := 4
 
 /-- The unit file of `u`. -/
 def write (u : CompUnit) : List UInt8 := magic ++ encNat version (encUnit u [])
@@ -912,13 +909,12 @@ theorem reads_top : Reads decTop fTop := Reads.bind reads_nat reads_stmt
 def fFn : FDec Tab.Fn :=
   FDec.bind fStr fun name => FDec.bind fNat fun frame => FDec.bind fNat fun mem =>
   FDec.bind fTop fun body =>
-  FDec.bind (fList fOperand) fun ret => FDec.bind fNat fun words =>
-  FDec.pure { name, frame, mem, body, ret, words }
+  FDec.bind (fList fOperand) fun ret => FDec.pure { name, frame, mem, body, ret }
 
 theorem reads_fn : Reads decFn fFn :=
   Reads.bind reads_str fun _ => Reads.bind reads_nat fun _ => Reads.bind reads_nat fun _ =>
   Reads.bind reads_top fun _ =>
-  Reads.bind (reads_list reads_operand) fun _ => Reads.bind reads_nat fun _ => Reads.pure _
+  Reads.bind (reads_list reads_operand) fun _ => Reads.pure _
 
 /-- Reads a program in table form. -/
 def fTab : FDec Tab.Prog :=

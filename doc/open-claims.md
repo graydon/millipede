@@ -21,11 +21,6 @@ a theorem proves it or when it is listed here.
   4,960, because every search is charged its costliest class and each header line every name
   comparison. Checked after every step of four runs by `#guard` in Tests/HttpdAmplify.lean, which
   need at most 4,549 of the server's own steps per byte with 6,000 per call.
-- `X64.AbiAlign.Statement` — Millipede/Target/X64/SelectCall.lean — that under `mpc --abi` x64
-  `rsp` is a multiple of 16 at every call. `X64.abiW_even` proves that each frame, with the return
-  address of a function that returns, is an even number of words; the frame relation does not
-  carry the residue of `rsp` from `main`'s entry down the activations. Checked on runs by
-  Tests/X64Abi.lean.
 
 ## Still refused by `compile` (open)
 
@@ -209,8 +204,9 @@ Contracts and quantities:
 Values that stay in memory, which is sound and costs only code size:
 - A field smaller than a word, which shares a word with other fields, keeps its variable in
   memory, and so does a `case` with a renumbered rest, which only hand-written splits use.
-- Only scalar parameters of one word are passed as words. Parameters of several words, and those
-  beyond the first `FR - REXT`, are copied into the callee's region.
+- Only owned one-word scalars and references of one address are passed as words. Owned parameters
+  of several words, references passed as two addresses, and parameters beyond the first
+  `FR - REXT` or past the six argument words are copied into the callee's region.
 - The accumulator of a loop body with carried variables goes through memory, and the body's value
   goes to slots after the loop variables' and is moved one word at a time.
 - The binders of borrow continuations and of a reference call's result stay in memory.

@@ -145,7 +145,7 @@ theorem Compiled.call {P : Prog} {f pc : Nat} {name : String} {fr mem : Nat} {bo
       Compiled P g 0 body ∧ CodeAt P g (Stmt.len body) [.ret] := by
   obtain ⟨fs, hp, hc⟩ := h
   simp only [hoistS, linT] at hp hc
-  obtain ⟨fn, hg, -, hcode, hret⟩ := hp _ _ (addFn_get ⟨name, fr, mem, (hoistS body fs).1, ret, args.length⟩ _)
+  obtain ⟨fn, hg, -, hcode, hret⟩ := hp _ _ (addFn_get ⟨name, fr, mem, (hoistS body fs).1, ret⟩ _)
   refine ⟨_, fn, hc, hg, hret, ⟨fs, hp.mono (addFn_prefix _ _), fn, hg, [.ret], by simp [hcode]⟩,
     fn, hg, [], ?_⟩
   rw [hcode, List.append_nil, ← len_hoistS body fs, ← linT_length _ 0]
@@ -512,10 +512,10 @@ theorem hoist_callMax (φ : FrameModel) (P : Prog) : ∀ (s : Stmt) (pc : Nat) (
   | .call name fr mem body ret args d, _, fs, hd, h => by
     simp only [hoistS, linT, Stmt.callBytes] at h ⊢
     have hb := Flat.Tab.hoistS_down body fs hd
-    have ha := addFn_down ⟨name, fr, mem, (hoistS body fs).1, ret, args.length⟩ _ hb.1 hb.2
-    obtain ⟨fn, hg, hfr, hcode, -⟩ := h _ _ (addFn_get ⟨name, fr, mem, (hoistS body fs).1, ret, args.length⟩ _)
+    have ha := addFn_down ⟨name, fr, mem, (hoistS body fs).1, ret⟩ _ hb.1 hb.2
+    obtain ⟨fn, hg, hfr, hcode, -⟩ := h _ _ (addFn_get ⟨name, fr, mem, (hoistS body fs).1, ret⟩ _)
     have hc : ∀ g' a d, Instr.call g' a d ∈ linT (hoistS body fs).1 0 ++ [.ret] →
-        g' < (addFn ⟨name, fr, mem, (hoistS body fs).1, ret, args.length⟩ (hoistS body fs).2).1 := by
+        g' < (addFn ⟨name, fr, mem, (hoistS body fs).1, ret⟩ (hoistS body fs).2).1 := by
       intro g' a d hm
       simp only [List.mem_append, List.mem_singleton, reduceCtorEq, or_false] at hm
       exact linT_calls _ _ ha.2.1 g' a d hm
@@ -591,14 +591,14 @@ theorem hoist_wf (P : Prog) : ∀ (s : Stmt) (pc : Nat) (fs : List Flat.Tab.Fn) 
     obtain ⟨hwb, hret, hargs, hargsb, hdst⟩ := hw
     simp only [hoistS, linT] at hp hi ⊢
     have hlt := (List.getElem?_eq_some_iff.1
-      (addFn_get ⟨name, fr', mem, (hoistS body fs).1, ret, args.length⟩ (hoistS body fs).2)).1
+      (addFn_get ⟨name, fr', mem, (hoistS body fs).1, ret⟩ (hoistS body fs).2)).1
     obtain ⟨fn, hg, hfr, hcode, hret'⟩ := hp _ _ (addFn_get _ _)
     have ih := hoist_wf P body 0 fs (hoistS body fs).2.length fr' (Stmt.len body + 1) hwb
       (hp.mono (addFn_prefix _ _)) (Nat.le_refl _) (by omega)
     refine ⟨fun ins hm => ?_, fun j f hj1 hj2 hjf => ?_⟩
     · simp only [List.mem_singleton] at hm; subst hm
       exact ⟨by omega, hargsb, _, hg, by rw [hfr]; exact hargs, by rw [hret']; exact hdst⟩
-    · rcases addFn_cases ⟨name, fr', mem, (hoistS body fs).1, ret, args.length⟩ (hoistS body fs).2 with
+    · rcases addFn_cases ⟨name, fr', mem, (hoistS body fs).1, ret⟩ (hoistS body fs).2 with
         ⟨h1, _⟩ | ⟨h1, h2⟩
       · rw [h1] at hj2; exact ih.2 j f hj1 hj2 hjf
       · rw [h1, List.length_append, List.length_singleton] at hj2

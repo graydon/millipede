@@ -179,7 +179,7 @@ def hoistWith (same : Flat.Tab.Fn → Flat.Tab.Fn → Bool) :
     (.while rp.1 c rb.1, rb.2)
   | .call name fr mem body ret args d, fs =>
     let rb := hoistWith same body fs
-    let fn : Flat.Tab.Fn := ⟨name, fr, mem, rb.1, ret, args.length⟩
+    let fn : Flat.Tab.Fn := ⟨name, fr, mem, rb.1, ret⟩
     match rb.2.findIdx? (same · fn) with
     | some g => (.call g args d, rb.2)
     | none => (.call rb.2.length args d, rb.2 ++ [fn])

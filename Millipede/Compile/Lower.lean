@@ -1592,12 +1592,12 @@ def _root_.Millipede.Exp.wordParam {ps : List Ty} {t : Ty} (body : Exp [] ps t) 
 /-- The number of argument words that the standard calling conventions pass in registers. -/
 abbrev ABIW : Nat := 6
 
-/-- Parameter `j` of a reference call is a reference that the callee may keep in a frame slot: it
-is among the first `FR - REXT`, it is one address, and Core charges its activation a frame slot
-for it, which it does when the referent is at most four words. -/
+/-- Parameter `j` of a reference call is a reference that the callee may keep in a frame slot,
+because it is among the first `FR - REXT` and it is one address. Core charges every parameter at
+least one frame slot, which holds the address. -/
 def _root_.Millipede.RArgs.refCand {Γ ps os : List Ty} {r : Ty}
     (body : Exp [] ps (.pair r (.tup os))) (args : RArgs Γ ps os) (j : Nat) : Bool :=
-  decide (j < FR - REXT) && decide (0 < (ps.getD j .unit).slotW) && !args.owns.getD j true &&
+  decide (j < FR - REXT) && !args.owns.getD j true &&
     !(callConv body args).getD j false
 
 /-- The parameters before which the reference candidates are passed as words. A call passes its
@@ -1616,8 +1616,8 @@ slot. -/
 def _root_.Millipede.RArgs.wp {Γ ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair r (.tup os)))
     (args : RArgs Γ ps os) (j : Nat) : Bool :=
   (body.wordParam j && args.owns.getD j false) ||
-    (decide (j < min (FR - REXT) (args.refCut body)) && decide (0 < (ps.getD j .unit).slotW) &&
-      !args.owns.getD j true && !(callConv body args).getD j false)
+    (decide (j < min (FR - REXT) (args.refCut body)) && !args.owns.getD j true &&
+      !(callConv body args).getD j false)
 
 /-- The callee's locations of a reference call's parameters: the word parameters in frame slots,
 and the others where `RArgs.locs` puts them. -/
