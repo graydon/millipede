@@ -1,0 +1,425 @@
+module
+
+public import Millipede.Core.Program
+public import Millipede.Core.ValWf
+
+@[expose] public section
+
+/-!
+# Safe evaluation keeps values well formed
+
+`Exp.denote_wf` says that a safe evaluation of a term from a well-formed environment returns a
+well-formed value, so a size computed by a program is at most `Word.max`. It holds of a term that
+satisfies `Exp.WfOk`, a static condition on the parts of a term that the value semantics cannot
+see into. Each lens, constructor and split the term uses keeps values well formed, each literal is
+well formed, the default value of a partial selector is well formed, each loop runs at most
+`Word.max + 1` times so that its counter is a size, and no primitive wraps a size around.
+`Program.safe_of_wf` uses it to reduce a program's obligations to those of `step` on a
+well-formed root.
+-/
+
+namespace Millipede
+
+/-! ## Static conditions -/
+
+/-- A lens keeps values well formed: the field of a well-formed struct is well formed, and storing
+a well-formed field into a well-formed struct gives a well-formed struct. -/
+def Lens.WfLaw {s t : Ty} (l : Lens s t) : Prop :=
+  (∀ x, Data.wf x → Data.wf (l.get x)) ∧ ∀ x v, Data.wf x → Data.wf v → Data.wf (l.set x v)
+
+/-- A constructor builds a well-formed value from well-formed arguments. -/
+def Ctor.WfLaw {ps : List Ty} {t : Ty} (c : Ctor ps t) : Prop :=
+  ∀ env : Env ps, env.wf → Data.wf (c.build env)
+
+/-- A split of a well-formed value gives a well-formed payload or rest. -/
+def Split.WfLaw {t p q : Ty} (sp : Split t p q) : Prop :=
+  ∀ x, Data.wf x → (∀ a, sp.split x = .inl a → Data.wf a) ∧ (∀ b, sp.split x = .inr b → Data.wf b)
+
+/-- The primitive's result is well formed when its arguments are and its obligation holds. Only
+the wrapping primitives whose result is a size fail this, since their result may exceed
+`Word.max`. -/
+def Prim.keepsWf {ps : List Ty} {r : Ty} : Prim ps r → Bool
+  | .addWrap | .subWrap | .mulWrap | .wordOfU64Wrap => false
+  | _ => true
+
+/-- The lenses of a place keep values well formed, and so do the default values of its partial
+selectors. -/
+def Place.WfOk {Γ : List Ty} : {t : Ty} → Place Γ t → Prop
+  | _, .var _ => True
+  | _, .field p l => p.WfOk ∧ l.WfLaw
+  | _, .index (t := t) (dflt := _) p _ => p.WfOk ∧ Data.wf (default : t.carrier)
+  | _, .slot (t := t) (dflt := _) p _ => p.WfOk ∧ Data.wf (default : t.carrier)
+  | _, .range p _ _ => p.WfOk
+  | _, .pair2 (t := t) (dflt := _) p _ _ => p.WfOk ∧ Data.wf (default : t.carrier)
+  | _, .rangeS _ _ _ => True
+  | _, .pair2S (t := t) (dflt := _) _ _ _ => Data.wf (default : t.carrier)
+
+/-- The static condition of reference arguments: well-formed literals and places. -/
+def RArgs.WfOk {Γ : List Ty} : {ps os : List Ty} → RArgs Γ ps os → Prop
+  | _, _, .nil => True
+  | _, _, .own a as => a.litWf ∧ as.WfOk
+  | _, _, .shr p as => p.WfOk ∧ as.WfOk
+  | _, _, .mut p as => p.WfOk ∧ as.WfOk
+
+/-- The static condition of extern arguments: the places of the mutable slices. -/
+def EArgs.WfOk {Γ : List Ty} : {ps : List ExtParam} → EArgs Γ ps → Prop
+  | _, .nil => True
+  | _, .word _ as => as.WfOk
+  | _, .bufIn _ as => as.WfOk
+  | _, .bufOut as => as.WfOk
+  | _, .sliceOut a _ _ as => a.WfOk ∧ as.WfOk
+
+variable {Δ : List FSig}
+
+/-- The static condition of `Exp.denote_wf`, described in the module documentation. -/
+def Exp.WfOk : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t → Prop
+  | _, _, .atom a => a.litWf
+  | _, _, .let_ e₁ e₂ => e₁.WfOk ∧ e₂.WfOk
+  | _, _, .ite _ e₁ e₂ => e₁.WfOk ∧ e₂.WfOk
+  | _, _, .prim p args => p.keepsWf = true ∧ args.litWf
+  | _, _, .callB _ body args => body.WfOk ∧ args.litWf
+  | _, _, .call _ args => args.litWf
+  | _, _, .ok a => a.litWf
+  | _, _, .err a => a.litWf
+  | _, _, .match_ s eE eO => s.litWf ∧ eE.WfOk ∧ eO.WfOk
+  | _, _, .ext _ _ => True
+  | _, _, .extMut _ args k => args.WfOk ∧ k.WfOk
+  | _, _, .mk c args => c.WfLaw ∧ args.litWf
+  | _, _, .read p => p.WfOk
+  | _, _, .assign p a k => p.WfOk ∧ a.litWf ∧ k.WfOk
+  | _, _, .case s sp eP eQ => s.litWf ∧ sp.WfLaw ∧ eP.WfOk ∧ eQ.WfOk
+  | _, _, .put p _ a k => p.WfOk ∧ a.litWf ∧ k.WfOk
+  | _, _, .take (t := t) (dflt := _) p _ k => p.WfOk ∧ Data.wf (default : t.carrier) ∧ k.WfOk
+  | _, _, .borrowShr p body k => p.WfOk ∧ body.WfOk ∧ k.WfOk
+  | _, _, .borrowMut p body k => p.WfOk ∧ body.WfOk ∧ k.WfOk
+  | _, _, .callRefB _ _ body args k => args.WfOk ∧ body.WfOk ∧ k.WfOk
+  | _, _, .callRef _ args k => args.WfOk ∧ k.WfOk
+  | _, _, .guard _ => True
+  | _, _, .loop n _ init c body k =>
+    n ≤ Word.max + 1 ∧ init.litWf ∧ c.WfOk ∧ body.WfOk ∧ k.WfOk
+
+/-- Every member of a function environment returns a well-formed value from well-formed arguments
+that satisfy its precondition. -/
+def FEnv.WfOut : {Δ : List FSig} → FEnv Δ → Prop
+  | _, .nil => True
+  | _, @FEnv.cons s _ f S => (∀ env w, env.wf → s.req env → Data.wf (f env w).1) ∧ S.WfOut
+
+@[simp] theorem FEnv.wfOut_nil : FEnv.nil.WfOut := trivial
+
+theorem FEnv.WfOut.get {s : FSig} : {Δ : List FSig} → {S : FEnv Δ} → S.WfOut → (m : FMem s Δ) →
+    ∀ env w, env.wf → s.req env → Data.wf (S.get m env w).1
+  | _, .cons _ _, h, .here => h.1
+  | _, .cons _ _, h, .there m => h.2.get m
+
+/-! ## Primitives -/
+
+/-- A primitive that does not wrap a size around returns a well-formed value from well-formed
+arguments when its obligation holds. -/
+theorem Prim.wf_denote {ps : List Ty} {r : Ty} (p : Prim ps r) (hk : p.keepsWf = true)
+    (env : Env ps) (he : env.wf) (h : p.ok env) : Data.wf (p.denote env) := by
+  have hm := Word.max_lt
+  have h32 := Word.le_max
+  cases p <;> simp [keepsWf] at hk
+  all_goals first
+    | exact trivial
+    | (rcases env with _ | ⟨x, _ | ⟨y, _ | _⟩⟩
+       all_goals simp only [Prim.denote, Prim.ok, Env.get, Data.word_wf, Env.wf_cons, Env.wf_nil,
+         Data.wf_u64, Data.wf_u8, and_true] at he h ⊢)
+  all_goals first
+    | exact h
+    | (rw [UInt64.toNat_add, Nat.mod_eq_of_lt (by omega)]; omega)
+    | (rw [UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.2 h)]; omega)
+    | (rw [UInt64.toNat_mul, Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt h hm)]; exact h)
+    | (rw [UInt64.toNat_div]; exact Nat.le_trans (Nat.div_le_self _ _) he.1)
+    | (rw [UInt64.toNat_mod]; exact Nat.le_trans (Nat.mod_le _ _) he.1)
+    | (simp only [UInt8.toNat_toUInt64]; have := x.toNat_lt; omega)
+    | (rw [UInt64.toNat_shiftRight]; exact Nat.le_trans (Nat.shiftRight_le _ _) he.1)
+    | (rw [UInt64.toNat_and]; exact Nat.le_trans Nat.and_le_left he.1)
+
+/-! ## Arrays and `Slots` -/
+
+theorem Data.wf_slots_iff {α : Type} [Data α] {n : Nat} (s : Slots α n) :
+    Data.wf s ↔ ∀ k x, s.cell k = some x → Data.wf x := by
+  rw [Data.wf_slots]
+  constructor
+  · intro h k x hx
+    simp only [Slots.cell, vget] at hx
+    split at hx
+    · exact h k ‹_› x hx
+    · cases hx
+  · intro h k hk x hx
+    exact h k x (by simp [Slots.cell, vget, hk, hx])
+
+theorem Data.wf_vget {α : Type} [Data α] {n : Nat} {v : Vector α n} (hv : Data.wf v) (i : Nat)
+    {d : α} (hd : Data.wf d) : Data.wf (vget v i d) := by
+  unfold vget; split
+  · exact hv i ‹_›
+  · exact hd
+
+theorem Data.wf_vset {α : Type} [Data α] {n : Nat} {v : Vector α n} (hv : Data.wf v) (i : Nat)
+    {x : α} (hx : Data.wf x) : Data.wf (vset v i x) := by
+  unfold vset; split
+  · exact Data.wf_vector_set hv i ‹_› hx
+  · exact hv
+
+theorem Data.wf_cell_getD {α : Type} [Data α] {n : Nat} {s : Slots α n} (hs : Data.wf s) (i : Nat)
+    {d : α} (hd : Data.wf d) : Data.wf ((s.cell i).getD d) := by
+  cases h : s.cell i
+  · exact hd
+  · exact (Data.wf_slots_iff s).1 hs i _ h
+
+theorem Data.wf_setCell {α : Type} [Data α] {n : Nat} {s : Slots α n} (hs : Data.wf s) (i : Nat)
+    {o : Option α} (ho : ∀ x, o = some x → Data.wf x) : Data.wf (s.setCell i o) := by
+  rw [Data.wf_slots_iff] at hs ⊢
+  intro k x hx
+  rw [Slots.cell_setCell] at hx
+  split at hx
+  · exact ho x hx
+  · exact hs k x hx
+
+theorem Data.wf_vview {α : Type} [Data α] {n : Nat} {v : Vector α n} (hv : Data.wf v)
+    (lo len : Nat) : Data.wf (vview v lo len) := by
+  rw [Data.wf_slots_iff]
+  intro k x hx
+  rw [vview_cell] at hx
+  split at hx
+  · rw [List.getElem?_eq_some_iff] at hx
+    obtain ⟨hl, rfl⟩ := hx
+    have := hv (lo + k) (by simpa using hl)
+    simpa using this
+  · cases hx
+
+theorem Data.wf_sview {α : Type} [Data α] {n : Nat} {s : Slots α n} (hs : Data.wf s)
+    (lo len : Nat) : Data.wf (sview s lo len) := by
+  rw [Data.wf_slots_iff] at hs ⊢
+  intro k x hx
+  rw [sview_cell] at hx
+  split at hx
+  · exact hs _ x hx
+  · cases hx
+
+theorem Data.wf_sunview {α : Type} [Data α] {n : Nat} {s v : Slots α n} (hs : Data.wf s)
+    (hv : Data.wf v) (lo len : Nat) : Data.wf (sunview s lo len v) := by
+  rw [Data.wf_slots_iff] at hs hv ⊢
+  intro k x hx
+  rw [sunview_cell] at hx
+  split at hx
+  · exact hv _ x hx
+  · exact hs k x hx
+
+theorem Data.wf_vunview {α : Type} [Data α] {n : Nat} {v : Vector α n} {s : Slots α n}
+    (hv : Data.wf v) (hs : Data.wf s) (lo len : Nat) : Data.wf (vunview v lo len s) := by
+  intro j hj
+  simp only [vunview, Vector.getElem_ofFn]
+  split
+  · exact Data.wf_cell_getD hs _ (hv j hj)
+  · exact hv j hj
+
+theorem Data.wf_vwrite {α : Type} [Data α] {n : Nat} : (v : Vector α n) → Data.wf v → (i : Nat) →
+    (xs : List α) → (∀ x ∈ xs, Data.wf x) → Data.wf (vwrite v i xs)
+  | _, hv, _, [], _ => hv
+  | _, hv, i, x :: xs, hx =>
+    Data.wf_vwrite _ (Data.wf_vset hv i (hx x (by simp))) (i + 1) xs
+      (fun y hy => hx y (by simp [hy]))
+
+/-! ## Places -/
+
+theorem Place.wf_get {Γ : List Ty} {env : Env Γ} (he : env.wf) {t : Ty} (p : Place Γ t)
+    (hp : p.WfOk) : Data.wf (p.get env) := by
+  induction p with
+  | var m => exact Env.wf_get he m
+  | field p l ih => exact hp.2.1 _ (ih hp.1)
+  | index p i ih => exact Data.wf_vget (ih hp.1) _ hp.2
+  | slot p i ih => exact Data.wf_cell_getD (ih hp.1) _ hp.2
+  | range p lo len ih => exact Data.wf_vview (ih hp) _ _
+  | pair2 p i j ih =>
+    exact (Data.wf_pair _ _).2 ⟨Data.wf_vget (ih hp.1) _ hp.2, Data.wf_vget (ih hp.1) _ hp.2⟩
+  | rangeS m lo len => exact Data.wf_sview (Env.wf_get he m) _ _
+  | pair2S m i j =>
+    exact (Data.wf_pair _ _).2
+      ⟨Data.wf_cell_getD (Env.wf_get he m) _ hp, Data.wf_cell_getD (Env.wf_get he m) _ hp⟩
+
+theorem Place.wf_set {Γ : List Ty} {t : Ty} (p : Place Γ t) (hp : p.WfOk) :
+    ∀ {env : Env Γ}, env.wf → ∀ {v : t.carrier}, Data.wf v → (p.set env v).wf := by
+  induction p with
+  | var m => exact fun he _ hv => Env.wf_set he m hv
+  | field p l ih => exact fun he _ hv => ih hp.1 he (hp.2.2 _ _ (p.wf_get he hp.1) hv)
+  | index p i ih => exact fun he _ hv => ih hp.1 he (Data.wf_vset (p.wf_get he hp.1) _ hv)
+  | slot p i ih =>
+    exact fun he _ hv => ih hp.1 he (Data.wf_setCell (p.wf_get he hp.1) _ (by simpa using hv))
+  | range p lo len ih =>
+    exact fun he _ hv => ih hp he (Data.wf_vunview (p.wf_get he hp) hv _ _)
+  | pair2 p i j ih =>
+    exact fun he _ hv => ih hp.1 he (Data.wf_vset (Data.wf_vset (p.wf_get he hp.1) _
+      ((Data.wf_pair _ _).1 hv).1) _ ((Data.wf_pair _ _).1 hv).2)
+  | rangeS m lo len =>
+    exact fun he _ hv => Env.wf_set he m (Data.wf_sunview (Env.wf_get he m) hv _ _)
+  | pair2S m i j =>
+    exact fun he _ hv => Env.wf_set he m (Data.wf_setCell (Data.wf_setCell (Env.wf_get he m) _
+      (by simpa using ((Data.wf_pair _ _).1 hv).1)) _ (by simpa using ((Data.wf_pair _ _).1 hv).2))
+
+theorem RArgs.wf_denote {Γ : List Ty} {env : Env Γ} (he : env.wf) :
+    {ps os : List Ty} → (as : RArgs Γ ps os) → as.WfOk → (as.denote env).wf
+  | _, _, .nil, _ => trivial
+  | _, _, .own a as, h => ⟨a.wf_denote he h.1, RArgs.wf_denote he as h.2⟩
+  | _, _, .shr p as, h => ⟨p.wf_get he h.1, RArgs.wf_denote he as h.2⟩
+  | _, _, .mut p as, h => ⟨p.wf_get he h.1, RArgs.wf_denote he as h.2⟩
+
+theorem RArgs.wf_writeBack {Γ : List Ty} :
+    {ps os : List Ty} → (as : RArgs Γ ps os) → as.WfOk → {env : Env Γ} → env.wf →
+    {vs : (Ty.tup os).carrier} → Data.wf vs → (as.writeBack env vs).wf
+  | _, _, .nil, _, _, he, _, _ => he
+  | _, _, .own _ as, h, _, he, _, hv => RArgs.wf_writeBack as h.2 he hv
+  | _, _, .shr _ as, h, _, he, _, hv => RArgs.wf_writeBack as h.2 he hv
+  | _, _, .mut p as, h, _, he, _, hv =>
+    RArgs.wf_writeBack as h.2 (p.wf_set h.1 he ((Data.wf_pair _ _).1 hv).1)
+      ((Data.wf_pair _ _).1 hv).2
+
+theorem EArgs.wf_fill {Γ : List Ty} :
+    {ps : List ExtParam} → (as : EArgs Γ ps) → as.WfOk → (env : Env Γ) → {env' : Env Γ} →
+    env'.wf → (bss : List (List UInt8)) → (as.fill env env' bss).wf
+  | _, .nil, _, _, _, he, _ => he
+  | _, .word _ as, h, env, _, he, bss => EArgs.wf_fill as h env he bss
+  | _, .bufIn _ as, h, env, _, he, bss => EArgs.wf_fill as h env he bss
+  | _, .bufOut as, h, env, _, he, bss => EArgs.wf_fill as h env he bss.tail
+  | _, .sliceOut a _ _ as, h, env, _, he, bss =>
+    EArgs.wf_fill as h.2 env (a.wf_set h.1 he
+      (Data.wf_vwrite _ (a.wf_get he h.1) _ _ (fun _ _ => Data.wf_u8 _))) bss.tail
+
+/-! ## Terms -/
+
+/-- An invariant of the accumulator that each iteration of a safe loop keeps holds of the loop's
+result. Iteration `i` runs with the counter `UInt64.ofNat i`, and `i < N`. -/
+theorem loopDenote_keeps {σ : Type} (P : σ → Prop) (N : Nat)
+    (condS bodyS : UInt64 → σ → World → Prop) (cond : UInt64 → σ → World → Bool × World)
+    (body : UInt64 → σ → World → σ × World)
+    (hb : ∀ i acc w, i < N → P acc → (cond (UInt64.ofNat i) acc w).1 = true →
+      bodyS (UInt64.ofNat i) acc (cond (UInt64.ofNat i) acc w).2 →
+      P (body (UInt64.ofNat i) acc (cond (UInt64.ofNat i) acc w).2).1) :
+    ∀ n i acc w, i + n ≤ N → P acc → loopSafe condS bodyS cond body n i acc w →
+      P (loopDenote cond body n i acc w).1 := by
+  intro n
+  induction n with
+  | zero => intro _ _ _ _ h _; exact h
+  | succ n ih =>
+    intro i acc w hn ha hs
+    simp only [loopDenote]
+    split
+    · exact ha
+    · rename_i hc
+      exact ih _ _ _ (by omega) (hb i acc w (by omega) ha hc (hs.2 hc).1) (hs.2 hc).2
+
+variable {S : FEnv Δ}
+
+theorem Data.wf_counter {i : Nat} (h : i < Word.max + 1) :
+    Data.wf (self := Ty.usize.data) (UInt64.ofNat i) := by
+  have := Word.max_lt
+  simp only [Data.word_wf, UInt64.toNat_ofNat']
+  rw [Nat.mod_eq_of_lt (by omega)]; omega
+
+/-- Safe evaluation of a term that satisfies `Exp.WfOk` from a well-formed environment returns a
+well-formed value, when every callee does. -/
+theorem Exp.denote_wf (ω : Oracle) (hS : S.WfOut) {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t)
+    (hok : e.WfOk) : ∀ (env : Env Γ) (w : World), env.wf → e.safe ω S env w →
+      Data.wf (e.denote ω S env w).1 := by
+  induction e with
+  | atom a => exact fun env _ he _ => a.wf_denote he hok
+  | let_ e₁ e₂ ih₁ ih₂ =>
+    exact fun env w he hs => ih₂ hok.2 _ _ ⟨ih₁ hok.1 env w he hs.1, he⟩ hs.2
+  | ite c e₁ e₂ ih₁ ih₂ =>
+    intro env w he hs
+    simp only [Exp.denote]
+    split
+    · exact ih₁ hok.1 env w he (hs.1 ‹_›)
+    · exact ih₂ hok.2 env w he (hs.2 ‹_›)
+  | prim p args => exact fun env _ he hs => p.wf_denote hok.1 _ (args.wf_denote he hok.2) hs
+  | callB _ body args ih => exact fun env w he hs => ih hok.1 _ w (args.wf_denote he hok.2) hs
+  | call m args => exact fun env w he hs => hS.get m _ w (args.wf_denote he hok) hs
+  | ok a => exact fun env _ he _ => (Data.wf_ok _).2 (a.wf_denote he hok)
+  | err a => exact fun env _ he _ => (Data.wf_error _).2 (a.wf_denote he hok)
+  | match_ s eE eO ihE ihO =>
+    intro env w he hs
+    have hsw := s.wf_denote he hok.1
+    simp only [Exp.denote]
+    revert hsw hs
+    cases h : (s.denote env : Except _ _) with
+    | error x => exact fun hs hsw => ihE hok.2.1 _ w ⟨hsw, he⟩ (hs.1 x h)
+    | ok x => exact fun hs hsw => ihO hok.2.2 _ w ⟨hsw, he⟩ (hs.2 x h)
+  | ext => exact fun _ _ _ _ => Data.wf_u64 _
+  | extMut sig args k ih =>
+    exact fun env w he hs => ih hok.2 _ _ ⟨Data.wf_u64 _, EArgs.wf_fill args hok.1 env he _⟩ hs.2
+  | mk c args => exact fun env _ he _ => hok.1 _ (args.wf_denote he hok.2)
+  | read p => exact fun env _ he _ => p.wf_get he hok
+  | assign p a k ih =>
+    exact fun env w he hs => ih hok.2.2 _ w (p.wf_set hok.1 he (a.wf_denote he hok.2.1)) hs.2
+  | case s sp eP eQ ihP ihQ =>
+    intro env w he hs
+    have hsw := hok.2.1 _ (s.wf_denote he hok.1)
+    simp only [Exp.denote]
+    revert hsw hs
+    cases h : sp.split (s.denote env) with
+    | inl x => exact fun hs hsw => ihP hok.2.2.1 _ w ⟨hsw.1 x rfl, he⟩ (hs.1 x h)
+    | inr y => exact fun hs hsw => ihQ hok.2.2.2 _ w ⟨hsw.2 y rfl, he⟩ (hs.2 y h)
+  | put p i a k ih =>
+    exact fun env w he hs => ih hok.2.2 _ w (p.wf_set hok.1 he
+      (Data.wf_setCell (p.wf_get he hok.1) _ (by simpa using a.wf_denote he hok.2.1))) hs.2
+  | take p i k ih =>
+    exact fun env w he hs => ih hok.2.2 _ w (Env.wf_cons _ _ |>.2
+      ⟨Data.wf_cell_getD (p.wf_get he hok.1) _ hok.2.1,
+        p.wf_set hok.1 he (Data.wf_setCell (p.wf_get he hok.1) _ (by simp))⟩) hs.2
+  | borrowShr p body k ihb ihk =>
+    exact fun env w he hs => ihk hok.2.2 _ _
+      (Env.wf_cons _ _ |>.2 ⟨ihb hok.2.1 _ w (Env.wf_cons _ _ |>.2 ⟨p.wf_get he hok.1, he⟩) hs.2.1,
+        he⟩) hs.2.2
+  | borrowMut p body k ihb ihk =>
+    intro env w he hs
+    have hb := (Data.wf_pair _ _).1 (ihb hok.2.1 _ w (Env.wf_cons _ _ |>.2 ⟨p.wf_get he hok.1, he⟩) hs.2.1)
+    exact ihk hok.2.2 _ _ (Env.wf_cons _ _ |>.2 ⟨hb.1, p.wf_set hok.1 he hb.2⟩) hs.2.2
+  | callRefB _ _ body args k ihb ihk =>
+    intro env w he hs
+    have hb := (Data.wf_pair _ _).1
+      (ihb hok.2.1 _ w (args.wf_denote he hok.1) (hs.2.2.1 _ _ hs.2.1))
+    exact ihk hok.2.2 _ _ (Env.wf_cons _ _ |>.2 ⟨hb.1, args.wf_writeBack hok.1 he hb.2⟩) hs.2.2.2
+  | callRef m args k ihk =>
+    intro env w he hs
+    have hb := (Data.wf_pair _ _).1 (hS.get m _ w (args.wf_denote he hok.1) hs.2.1)
+    exact ihk hok.2 _ _ (Env.wf_cons _ _ |>.2 ⟨hb.1, args.wf_writeBack hok.1 he hb.2⟩) hs.2.2
+  | guard g => intro env w _ _; simp only [Exp.denote]; split <;> simp
+  | loop n cs init c body k ihc ihb ihk =>
+    intro env w he hs
+    obtain ⟨hn, hi, _, hbo, hko⟩ := hok
+    have hl := loopDenote_keeps (fun st => Data.wf st) n _ _ _ _
+      (fun i acc w' hin ha _ hbs =>
+        ihb hbo _ _ (Env.wf_cons _ _ |>.2 ⟨Data.wf_counter (by omega),
+          Env.wf_cons _ _ |>.2 ⟨((Data.wf_pair _ _).1 ha).1,
+            cs.wf_set he ((Data.wf_pair _ _).1 ha).2⟩⟩) hbs)
+      n 0 (init.denote env, cs.get env) w (by omega)
+      ((Data.wf_pair _ _).2 ⟨init.wf_denote he hi, cs.wf_get he⟩) hs.1
+    exact ihk hko _ _ (Env.wf_cons _ _ |>.2
+      ⟨((Data.wf_pair _ _).1 hl).1, cs.wf_set he ((Data.wf_pair _ _).1 hl).2⟩) hs.2
+
+/-! ## Programs -/
+
+namespace Program
+
+/-- The root after `init` and every step is well formed when the program's obligations hold up
+to that step. -/
+theorem wf_run (p : Program) (hi : p.init.WfOk) (hs : p.step.WfOk) (ω : Oracle)
+    (h0 : p.init.safe ω .nil .nil World.init)
+    (hstep : ∀ s w, Data.wf s → p.step.safe ω .nil (.cons s .nil) w) :
+    ∀ n, Data.wf (p.run ω n).1
+  | 0 => Exp.denote_wf ω FEnv.wfOut_nil _ hi _ _ trivial h0
+  | n + 1 =>
+    Exp.denote_wf ω FEnv.wfOut_nil _ hs _ _ ⟨wf_run p hi hs ω h0 hstep n, trivial⟩
+      (hstep _ _ (wf_run p hi hs ω h0 hstep n))
+
+/-- A program is `Safe` when `init` is safe and `step` is safe on every well-formed root, since
+every root it runs on is well formed by `wf_run`. -/
+theorem safe_of_wf (p : Program) (hi : p.init.WfOk) (hs : p.step.WfOk)
+    (h0 : ∀ ω, p.init.safe ω .nil .nil World.init)
+    (hstep : ∀ ω s w, Data.wf s → p.step.safe ω .nil (.cons s .nil) w) : p.Safe :=
+  fun ω => ⟨h0 ω, fun n => hstep ω _ _ (wf_run p hi hs ω (h0 ω) (hstep ω) n)⟩
+
+end Program
+
+end Millipede

@@ -75,12 +75,18 @@ Surface and tooling:
   definition, which becomes a literal, the length of an array type `Arr T n`, and the symbolic
   bound of a loop over sizes. Literals, the checked primitives, conversions and `for` counters with
   a numeral bound are checked (Tests/Usize.lean).
-- A proof does not know that a size parameter or a size field is at most `Word.max`. Core's size
-  type and every size field of a derived structure carry `Data.word`, whose well-formedness
-  predicate is `x ≤ Word.max`, but no theorem yet shows that evaluation keeps values well formed
-  (`Exp.denote_wf`), so the safety goal has no `Env.wf` hypothesis. A function whose result grows
-  with a size parameter bounds it in its `requires`, as `mid` in Tests/Usize.lean does with
-  `hi ≤ Word.max`.
+- A proof does not know that a size parameter or a size field is at most `Word.max`, so the safety
+  goal has no `Env.wf` hypothesis and a function whose result grows with a size parameter bounds
+  it in its `requires`, as `mid` in Tests/Usize.lean does. `Exp.denote_wf` shows that safe
+  evaluation keeps values well formed for a term that satisfies `Exp.WfOk`, and
+  `Program.safe_of_wf` reduces `p.Safe` to `step` on a well-formed root
+  (Millipede/Core/DenoteWf.lean), but no elaborated program satisfies `Exp.WfOk` yet. The
+  elaborator computes a slice's length `hi -% lo` and a counter `k +% lo` with wrapping
+  primitives, whose results may exceed `Word.max`, it counts a loop over words with a size that
+  may pass `Word.max`, and derived lenses, constructors and splits carry no proof that they keep
+  values well formed. When the goal assumes well-formed parameters, each call site must also show
+  that its arguments are well formed, which the automatic attempt cannot do for a size bound by
+  `let`.
 - A program with an `invariant` is proved safe for one width only when its invariant goals hold
   without the width, because `p.inv_init` and `p.inv_step` are stated without a hypothesis about
   `Word.max`. So a `step` with `requires Word.max = 2^64 - 1` gets `p.safe64` only in a program

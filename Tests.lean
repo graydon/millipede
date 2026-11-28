@@ -130,6 +130,7 @@ public import Tests.SliceView
 public import Tests.BackOk
 public import Tests.RaStats
 public import Tests.Usize
+public import Tests.UsizeWf
 public import Tests.RV64
 public import Tests.RV64CoSim
 public import Tests.Thumb
