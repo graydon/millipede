@@ -125,7 +125,7 @@ def mkFolds {ps : List Ty} {t : Ty} (c : Ctor ps t) : Bool :=
 
 /-- The value of a term that is a constant, which is a literal, a primitive applied to literals,
 `ok` or `err` of a literal, or a constructor of literals that `mkFolds` admits. -/
-def _root_.Millipede.Exp.litVal? : {Γ : List Ty} → {t : Ty} → Exp Γ t → Option t.carrier
+def _root_.Millipede.Exp.litVal? : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Option t.carrier
   | _, _, .atom (.lit v) => some v
   | _, _, .prim p args => (args.lits?).map p.denote
   | _, _, .ok (.lit v) => some (.ok v)
@@ -133,8 +133,8 @@ def _root_.Millipede.Exp.litVal? : {Γ : List Ty} → {t : Ty} → Exp Γ t → 
   | _, _, .mk c args => if mkFolds c then (args.lits?).map c.build else none
   | _, _, _ => none
 
-theorem _root_.Millipede.Exp.litVal?_denote {t : Ty} {e : Exp Γ t} {v : t.carrier}
-    (h : e.litVal? = some v) (ω : Oracle) (env : Env Γ) (w : World) : e.denote ω env w = (v, w) := by
+theorem _root_.Millipede.Exp.litVal?_denote {t : Ty} {e : Exp [] Γ t} {v : t.carrier}
+    (h : e.litVal? = some v) (ω : Oracle) (env : Env Γ) (w : World) : e.denote ω .nil env w = (v, w) := by
   cases e
   case atom a => cases a <;> simp only [Exp.litVal?, Option.some.injEq, reduceCtorEq] at h; subst h; rfl
   case prim p args =>
@@ -154,19 +154,19 @@ theorem _root_.Millipede.Exp.litVal?_denote {t : Ty} {e : Exp Γ t} {v : t.carri
 /-- A term that calls no extern, writes nothing, so its world is unchanged, and moves no linear
 value, since every value it binds, reads, builds or passes may be copied. Dropping it therefore
 keeps the borrow checker's accounting. -/
-def _root_.Millipede.Exp.pure : {Γ : List Ty} → {t : Ty} → Exp Γ t → Bool
+def _root_.Millipede.Exp.pure : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Bool
   | _, _, .atom (t := t) _ => !t.linear
   | _, _, .prim _ _ => true
   | _, _, .mk (ps := ps) (t := t) _ _ => !t.linear && ps.all (!·.linear)
   | _, _, .read (t := t) _ => !t.linear
   | _, _, .let_ (s := s) e₁ e₂ => !s.linear && e₁.pure && e₂.pure
   | _, _, .ite _ e₁ e₂ => e₁.pure && e₂.pure
-  | _, _, .call (ps := ps) (r := r) _ body _ => !r.linear && ps.all (!·.linear) && body.pure
+  | _, _, .callB (ps := ps) (r := r) _ body _ => !r.linear && ps.all (!·.linear) && body.pure
   | _, _, .case (t := t) _ _ eP eQ => !t.linear && eP.pure && eQ.pure
   | _, _, _ => false
 
-theorem _root_.Millipede.Exp.pure_world (ω : Oracle) {t : Ty} (e : Exp Γ t) (h : e.pure = true) :
-    ∀ (env : Env Γ) (w : World), (e.denote ω env w).2 = w := by
+theorem _root_.Millipede.Exp.pure_world (ω : Oracle) {t : Ty} (e : Exp [] Γ t) (h : e.pure = true) :
+    ∀ (env : Env Γ) (w : World), (e.denote ω .nil env w).2 = w := by
   induction e <;> intro env w <;> simp only [Exp.pure, Bool.and_eq_true, reduceCtorEq] at h
   case case s sp _ _ _ _ =>
     cases hs : sp.split (s.denote env) <;>
@@ -178,12 +178,12 @@ theorem _root_.Millipede.Exp.pure_world (ω : Oracle) {t : Ty} (e : Exp Γ t) (h
 /-- The arm of a node `d` that introduces a binder whose value is the constant `v`. It is the
 continuation `k` with `v` substituted, or `d` itself when the substitution fails, so that the
 result never takes more steps than `d`. -/
-def instOr {s t : Ty} (v : s.carrier) (k : Exp (s :: Γ) t) (d : Exp Γ t) : Exp Γ t :=
+def instOr {s t : Ty} (v : s.carrier) (k : Exp [] (s :: Γ) t) (d : Exp [] Γ t) : Exp [] Γ t :=
   (k.subst (Sub.under (some (.lit v)))).getD d
 
-theorem instOr_denote (ω : Oracle) {s t : Ty} (v : s.carrier) (k : Exp (s :: Γ) t) (d : Exp Γ t)
-    (env : Env Γ) (w : World) (hd : d.denote ω env w = k.denote ω (.cons v env) w) :
-    (instOr v k d).denote ω env w = d.denote ω env w := by
+theorem instOr_denote (ω : Oracle) {s t : Ty} (v : s.carrier) (k : Exp [] (s :: Γ) t) (d : Exp [] Γ t)
+    (env : Env Γ) (w : World) (hd : d.denote ω .nil env w = k.denote ω .nil (.cons v env) w) :
+    (instOr v k d).denote ω .nil env w = d.denote ω .nil env w := by
   unfold instOr
   cases h : k.subst (Sub.under (some (.lit v))) with
   | none => rfl
@@ -192,9 +192,9 @@ theorem instOr_denote (ω : Oracle) {s t : Ty} (v : s.carrier) (k : Exp (s :: Γ
     exact Exp.subst_denote ω k _ _ (Sub.under_inj (by simp)) h _ _
       (Sub.under_rel (by intro a ha; cases ha; rfl)) w
 
-theorem instOr_safe (ω : Oracle) {s t : Ty} (v : s.carrier) (k : Exp (s :: Γ) t) (d : Exp Γ t)
-    (env : Env Γ) (w : World) (hd : d.safe ω env w) (hs : k.safe ω (.cons v env) w) :
-    (instOr v k d).safe ω env w := by
+theorem instOr_safe (ω : Oracle) {s t : Ty} (v : s.carrier) (k : Exp [] (s :: Γ) t) (d : Exp [] Γ t)
+    (env : Env Γ) (w : World) (hd : d.safe ω .nil env w) (hs : k.safe ω .nil (.cons v env) w) :
+    (instOr v k d).safe ω .nil env w := by
   unfold instOr
   cases h : k.subst (Sub.under (some (.lit v))) with
   | none => exact hd
@@ -203,7 +203,7 @@ theorem instOr_safe (ω : Oracle) {s t : Ty} (v : s.carrier) (k : Exp (s :: Γ) 
       (Sub.under_rel (by intro a ha; cases ha; rfl)) w hs
 
 /-- The `fold` rule at one node. -/
-def foldRule : {Γ : List Ty} → {t : Ty} → Exp Γ t → Exp Γ t
+def foldRule : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Exp [] Γ t
   | _, _, .ite (.lit b) e₁ e₂ => if b then e₁ else e₂
   | _, _, .let_ e₁ e₂ => match e₁.litVal? with
     | some v => instOr v e₂ (.let_ e₁ e₂)
@@ -255,7 +255,7 @@ def foldPass : Pass := (Pass.bu {
     · exact id }).iter 2
 
 /-- The `dce` rule at one node. -/
-def dceRule : {Γ : List Ty} → {t : Ty} → Exp Γ t → Exp Γ t
+def dceRule : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Exp [] Γ t
   | _, _, .let_ e₁ e₂ =>
     if e₁.pure then (e₂.subst (Sub.under none)).getD (.let_ e₁ e₂) else .let_ e₁ e₂
   | _, _, e => e
@@ -274,7 +274,7 @@ def dcePass : Pass := Pass.bu {
         | some k =>
           simp only [Option.getD_some, Exp.denote]
           rw [Exp.subst_denote ω e₂ _ _ (Sub.under_inj (by simp)) h _ _
-            (Sub.under_rel (v := (e₁.denote ω env w).1) (by simp)) w]
+            (Sub.under_rel (v := (e₁.denote ω .nil env w).1) (by simp)) w]
           conv => rhs; rw [Exp.pure_world ω e₁ hp env w]
       · rfl
     · rfl
@@ -288,7 +288,7 @@ def dcePass : Pass := Pass.bu {
         | none => exact hs
         | some k =>
           have := Exp.subst_safe ω e₂ _ _ (Sub.under_inj (by simp)) h _ _
-            (Sub.under_rel (v := (e₁.denote ω env w).1) (env := env) (by simp)) _ hs.2
+            (Sub.under_rel (v := (e₁.denote ω .nil env w).1) (env := env) (by simp)) _ hs.2
           rwa [Exp.pure_world ω e₁ hp env w] at this
       · exact id
     · exact id }
@@ -298,7 +298,7 @@ def dcePass : Pass := Pass.bu {
 /-- Every constructor in a tail position of the term, where the term's mode reaches it, has a
 first argument no wider than its value, so that handing back the other components in place never
 costs more than writing the whole value. -/
-def _root_.Millipede.Exp.mkOk : {Γ : List Ty} → {t : Ty} → Exp Γ t → Bool
+def _root_.Millipede.Exp.mkOk : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Bool
   | _, _, .mk (ps := ps) (t := t) _ _ => match ps with
     | p :: _ => decide (p.words ≤ t.words)
     | [] => true
@@ -312,12 +312,12 @@ def _root_.Millipede.Exp.mkOk : {Γ : List Ty} → {t : Ty} → Exp Γ t → Boo
   | _, _, .take (dflt := _) _ _ k => k.mkOk
   | _, _, .borrowShr _ _ k => k.mkOk
   | _, _, .borrowMut _ _ k => k.mkOk
-  | _, _, .callRef _ _ _ _ k => k.mkOk
+  | _, _, .callRefB _ _ _ _ k => k.mkOk
   | _, _, .loop _ _ _ _ _ k => k.mkOk
   | _, _, _ => true
 
 /-- The number of nodes of a term, without entering the bodies of callees. -/
-def _root_.Millipede.Exp.nodes : {Γ : List Ty} → {t : Ty} → Exp Γ t → Nat
+def _root_.Millipede.Exp.nodes : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Nat
   | _, _, .let_ e₁ e₂ => 1 + e₁.nodes + e₂.nodes
   | _, _, .ite _ e₁ e₂ => 1 + e₁.nodes + e₂.nodes
   | _, _, .match_ _ eE eO => 1 + eE.nodes + eO.nodes
@@ -328,7 +328,7 @@ def _root_.Millipede.Exp.nodes : {Γ : List Ty} → {t : Ty} → Exp Γ t → Na
   | _, _, .take (dflt := _) _ _ k => 1 + k.nodes
   | _, _, .borrowShr _ b k => 1 + b.nodes + k.nodes
   | _, _, .borrowMut _ b k => 1 + b.nodes + k.nodes
-  | _, _, .callRef _ _ _ _ k => 1 + k.nodes
+  | _, _, .callRefB _ _ _ _ k => 1 + k.nodes
   | _, _, .loop _ _ _ c b k => 1 + c.nodes + b.nodes + k.nodes
   | _, _, _ => 1
 
@@ -339,31 +339,31 @@ abbrev INL_NODES : Nat := 256
 /-- Whether the body `b`, inlined for a call of `body` with parameters `ps` and result `r`, is
 admitted by its frame slots: it needs no more than the call's arguments and result, or no more than
 the callee's frame, which the call no longer pushes, and then it has at most `INL_NODES` nodes. -/
-def inlFits {Γ ps : List Ty} {r r' : Ty} (b : Exp Γ r') (body : Exp ps r) : Bool :=
+def inlFits {Γ ps : List Ty} {r r' : Ty} (b : Exp [] Γ r') (body : Exp [] ps r) : Bool :=
   decide (b.slotWords ≤ r.words + ctxWords ps) ||
     (decide (b.slotWords ≤ calleeWords body) && decide (b.nodes ≤ INL_NODES))
 
 /-- A borrow's place and body, of the borrowed type `t`, whose body hands back a pair of the result
 `r` and the final value of the binder. -/
-abbrev RefBody (Γ : List Ty) (r : Ty) := (t : Ty) × Place Γ t × Exp (t :: Γ) (.pair r t)
+abbrev RefBody (Γ : List Ty) (r : Ty) := (t : Ty) × Place Γ t × Exp [] (t :: Γ) (.pair r t)
 
 /-- The mutable borrow of a `RefBody` with the continuation `k`. -/
-def RefBody.borrow {Γ : List Ty} {r u : Ty} : RefBody Γ r → Exp (r :: Γ) u → Exp Γ u
+def RefBody.borrow {Γ : List Ty} {r u : Ty} : RefBody Γ r → Exp [] (r :: Γ) u → Exp [] Γ u
   | ⟨_, p, b⟩, k => .borrowMut p b k
 
 /-- The borrow that replaces a call with one `&mut` argument and owned others, when the callee's
 body has its parameters substituted, its tail constructors replaced by `Exp.retail`, and
 `inlFits` admits the result. -/
-def refBody {Γ ps os : List Ty} {r : Ty} (body : Exp ps (.pair r (.tup os))) (args : RArgs Γ ps os) :
+def refBody {Γ ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair r (.tup os))) (args : RArgs Γ ps os) :
     Option (RefBody Γ r) :=
   args.oneMut?.bind fun om => (body.subst om.σ).bind fun b =>
     (b.retail (congrArg (fun os => Ty.pair r (Ty.tup os)) om.hos)).bind fun b' =>
       if inlFits b' body then some ⟨om.t, om.p, b'⟩ else none
 
-theorem refBody_denote (ω : Oracle) {Γ ps os : List Ty} {r u : Ty} {body : Exp ps (.pair r (.tup os))}
+theorem refBody_denote (ω : Oracle) {Γ ps os : List Ty} {r u : Ty} {body : Exp [] ps (.pair r (.tup os))}
     {args : RArgs Γ ps os} {rb : RefBody Γ r} (h : refBody body args = some rb) (n : String)
-    (req : Env ps → Prop) (k : Exp (r :: Γ) u) (env : Env Γ) (w : World) :
-    (rb.borrow k).denote ω env w = (Exp.callRef n req body args k).denote ω env w := by
+    (req : Env ps → Prop) (k : Exp [] (r :: Γ) u) (env : Env Γ) (w : World) :
+    (rb.borrow k).denote ω .nil env w = (Exp.callRefB n req body args k).denote ω .nil env w := by
   simp only [refBody, Option.bind_eq_some_iff] at h
   obtain ⟨om, hom, b, hb, b', hb', h⟩ := h
   split at h
@@ -376,10 +376,10 @@ theorem refBody_denote (ω : Oracle) {Γ ps os : List Ty} {r u : Ty} {body : Exp
     rfl
   · cases h
 
-theorem refBody_safe (ω : Oracle) {Γ ps os : List Ty} {r u : Ty} {body : Exp ps (.pair r (.tup os))}
+theorem refBody_safe (ω : Oracle) {Γ ps os : List Ty} {r u : Ty} {body : Exp [] ps (.pair r (.tup os))}
     {args : RArgs Γ ps os} {rb : RefBody Γ r} (h : refBody body args = some rb) (n : String)
-    (req : Env ps → Prop) (k : Exp (r :: Γ) u) (env : Env Γ) (w : World)
-    (hs : (Exp.callRef n req body args k).safe ω env w) : (rb.borrow k).safe ω env w := by
+    (req : Env ps → Prop) (k : Exp [] (r :: Γ) u) (env : Env Γ) (w : World)
+    (hs : (Exp.callRefB n req body args k).safe ω .nil env w) : (rb.borrow k).safe ω .nil env w := by
   simp only [refBody, Option.bind_eq_some_iff] at h
   obtain ⟨om, hom, b, hb, b', hb', h⟩ := h
   split at h
@@ -401,18 +401,18 @@ and the pass is kept when the program's stack and step bounds do not grow. The c
 must also pass `Exp.mkOk`, because the inlined body runs in the mode of the call site, where a
 tail constructor may hand back its components in place, while the call runs the body in the mode
 that copies its value. -/
-def inlineRule : {Γ : List Ty} → {t : Ty} → Exp Γ t → Exp Γ t
-  | _, _, .call (ps := ps) (r := r) n body args =>
+def inlineRule : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Exp [] Γ t
+  | _, _, .callB (ps := ps) (r := r) n body args =>
     match body.subst (Sub.args args) with
     | some b =>
       let b' := foldPass.run b
       if inlFits b' body && body.mkOk then b'
-      else .call n body args
-    | none => .call n body args
-  | _, _, .callRef n req body args k =>
+      else .callB n body args
+    | none => .callB n body args
+  | _, _, .callRefB n req body args k =>
     match refBody body args with
     | some rb => rb.borrow k
-    | none => .callRef n req body args k
+    | none => .callRefB n req body args k
   | _, _, e => e
 
 /-- Inlining. -/
@@ -494,7 +494,7 @@ theorem pow2Args?_spec {args : Args Γ [.u64, .u64]} {x : Atom Γ .u64} {d k : U
     exact ⟨rfl, log2?_spec hk⟩
 
 /-- The `strength` rule on a primitive. -/
-def strengthPrim : {ps : List Ty} → {r : Ty} → Prim ps r → Args Γ ps → Exp Γ r
+def strengthPrim : {ps : List Ty} → {r : Ty} → Prim ps r → Args Γ ps → Exp [] Γ r
   | _, _, .udiv, args => match pow2Args? args with
     | some (x, _, k) => .prim .shr (.cons x (.cons (.lit k) .nil))
     | none => .prim .udiv args
@@ -516,7 +516,7 @@ def strengthPrim : {ps : List Ty} → {r : Ty} → Prim ps r → Args Γ ps → 
   | _, _, p, args => .prim p args
 
 /-- The `strength` rule at one node. -/
-def strengthRule : {Γ : List Ty} → {t : Ty} → Exp Γ t → Exp Γ t
+def strengthRule : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Exp [] Γ t
   | _, _, .prim p args => strengthPrim p args
   | _, _, e => e
 

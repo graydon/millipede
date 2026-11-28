@@ -110,7 +110,7 @@ theorem EArgs.cost_le_const {Γ : List Ty} {ps : List ExtParam} (κ : CostModel)
 
 /-- The static cost is monotone in the constants of the cost model. -/
 theorem Exp.cost_le_const (κ : CostModel) (M : Nat) (hκ : κ.AtMost M) {Γ : List Ty} {t : Ty}
-    (e : Exp Γ t) : ∀ hb : Hb, e.cost κ hb ≤ e.cost (CostModel.const M) hb := by
+    (e : Exp [] Γ t) : ∀ hb : Hb, e.cost κ .nil hb ≤ e.cost (CostModel.const M) .nil hb := by
   have hp : ∀ {ps : List Ty} {r : Ty} (p : Prim ps r), p.cost κ ≤ p.cost (CostModel.const M) :=
     fun p => Prim.cost_le_const κ M hκ p
   have ha : ∀ {Γ : List Ty} {ps os : List Ty} (as : RArgs Γ ps os),
@@ -119,6 +119,7 @@ theorem Exp.cost_le_const (κ : CostModel) (M : Nat) (hκ : κ.AtMost M) {Γ : L
       as.cost κ ≤ as.cost (CostModel.const M) := fun as => EArgs.cost_le_const κ M hκ as
   obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15⟩ := hκ
   induction e <;> intro hb <;> simp only [Exp.cost]
+  fmem_nil
   all_goals repeat' first
     | apply Nat.add_le_add | apply Nat.mul_le_mul | (refine Nat.max_le.2 ⟨Nat.le_trans ?_ (Nat.le_max_left _ _), Nat.le_trans ?_ (Nat.le_max_right _ _)⟩)
     | apply Nat.le_refl | assumption | apply hp | apply ha | apply he
@@ -138,9 +139,11 @@ theorem EArgs.cost_const {Γ : List Ty} {ps : List ExtParam} (M : Nat) (as : EAr
 
 /-- The static cost under the model whose constants are all `M` is `M` times the cost under
 `CostModel.ones`. -/
-theorem Exp.cost_const (M : Nat) {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
-    ∀ hb : Hb, e.cost (CostModel.const M) hb = e.cost CostModel.ones hb * M := by
-  induction e <;> intro hb <;>
+theorem Exp.cost_const (M : Nat) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
+    ∀ hb : Hb, e.cost (CostModel.const M) .nil hb = e.cost CostModel.ones .nil hb * M := by
+  induction e <;> intro hb
+  fmem_nil
+  all_goals
     simp only [Exp.cost, Prim.cost_const, RArgs.cost_const, EArgs.cost_const, *] <;>
     simp only [CostModel.const, CostModel.ones] <;> grind [Nat.mul_max_mul_right]
 
@@ -148,14 +151,14 @@ theorem Exp.cost_const (M : Nat) {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
 cost under `CostModel.ones`, since the cost is a sum of constants with counts that do not depend
 on the model. -/
 theorem Exp.cost_le_ones (κ : CostModel) (M : Nat) (hκ : κ.AtMost M) {Γ : List Ty} {t : Ty}
-    (e : Exp Γ t) (hb : Hb) : e.cost κ hb ≤ e.cost CostModel.ones hb * M :=
+    (e : Exp [] Γ t) (hb : Hb) : e.cost κ .nil hb ≤ e.cost CostModel.ones .nil hb * M :=
   (e.cost_const M hb) ▸ e.cost_le_const κ M hκ hb
 
 /-- A bound `B` on the static cost under `CostModel.ones` bounds the cost under every cost model
 whose constants are at most `M` by `B * M`. -/
 theorem Exp.cost_le_of_ones (κ : CostModel) (M : Nat) (hκ : κ.AtMost M) {Γ : List Ty} {t : Ty}
-    (e : Exp Γ t) (hb : Hb) {B : Nat} (h : e.cost CostModel.ones hb ≤ B) :
-    e.cost κ hb ≤ B * M :=
+    (e : Exp [] Γ t) (hb : Hb) {B : Nat} (h : e.cost CostModel.ones .nil hb ≤ B) :
+    e.cost κ .nil hb ≤ B * M :=
   Nat.le_trans (e.cost_le_ones κ M hκ hb) (Nat.mul_le_mul_right M h)
 
 end Millipede

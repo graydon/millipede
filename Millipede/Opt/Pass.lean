@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Core.Program
+public import Millipede.Meta.Sem
 
 @[expose] public section
 
@@ -34,11 +35,11 @@ namespace Millipede.Opt
 /-- A Core pass and its semantic laws. -/
 structure Pass where
   name : String
-  run : {Γ : List Ty} → {t : Ty} → Exp Γ t → Exp Γ t
-  denote : ∀ (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Γ t) (env : Env Γ) (w : World),
-    (run e).denote ω env w = e.denote ω env w
-  safe : ∀ (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Γ t) (env : Env Γ) (w : World),
-    e.safe ω env w → (run e).safe ω env w
+  run : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Exp [] Γ t
+  denote : ∀ (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (env : Env Γ) (w : World),
+    (run e).denote ω .nil env w = e.denote ω .nil env w
+  safe : ∀ (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (env : Env Γ) (w : World),
+    e.safe ω .nil env w → (run e).safe ω .nil env w
   /-- the cost models under which the pass runs -/
   costOk : CostModel → Bool := fun _ => true
   /-- the name of the switch that turns the pass on, which several passes may share -/
@@ -68,8 +69,8 @@ def Pass.onProg (P : Pass) (p : Program) : Program :=
 /-- The resource guard, which holds when `q`'s static step bounds and stack bound are at most
 `p`'s. -/
 def _root_.Millipede.Program.Within (q : Program) (κ : CostModel) (φ : FrameModel) (p : Program) : Bool :=
-  decide (q.init.cost κ .copy ≤ p.init.cost κ .copy) &&
-    decide (q.step.cost κ q.stepHb ≤ p.step.cost κ p.stepHb) &&
+  decide (q.init.cost κ .nil .copy ≤ p.init.cost κ .nil .copy) &&
+    decide (q.step.cost κ .nil q.stepHb ≤ p.step.cost κ .nil p.stepHb) &&
     decide (q.stackBytes φ ≤ p.stackBytes φ)
 
 /-- Applies a pass at cost model `κ` and frame model `φ`, returning its result when it is within
@@ -82,12 +83,12 @@ def Pass.apply (P : Pass) (κ : CostModel) (φ : FrameModel) (p : Program) : Pro
 /-- `q` is an optimisation of `p` at `κ` and `φ`. It has the same root type, `init` and `step` with
 the same denotations, at least `p`'s safety, and no larger step bounds or stack bound. -/
 def _root_.Millipede.Program.Sim (κ : CostModel) (φ : FrameModel) (q p : Program) : Prop :=
-  ∃ (i : Exp [] p.State) (s : Exp [p.State] p.State), q = { p with init := i, step := s } ∧
-    (∀ ω env w, i.denote ω env w = p.init.denote ω env w) ∧
-    (∀ ω env w, s.denote ω env w = p.step.denote ω env w) ∧
-    (∀ ω env w, p.init.safe ω env w → i.safe ω env w) ∧
-    (∀ ω env w, p.step.safe ω env w → s.safe ω env w) ∧
-    i.cost κ .copy ≤ p.init.cost κ .copy ∧ s.cost κ q.stepHb ≤ p.step.cost κ p.stepHb ∧
+  ∃ (i : Exp [] [] p.State) (s : Exp [] [p.State] p.State), q = { p with init := i, step := s } ∧
+    (∀ ω env w, i.denote ω .nil env w = p.init.denote ω .nil env w) ∧
+    (∀ ω env w, s.denote ω .nil env w = p.step.denote ω .nil env w) ∧
+    (∀ ω env w, p.init.safe ω .nil env w → i.safe ω .nil env w) ∧
+    (∀ ω env w, p.step.safe ω .nil env w → s.safe ω .nil env w) ∧
+    i.cost κ .nil .copy ≤ p.init.cost κ .nil .copy ∧ s.cost κ .nil q.stepHb ≤ p.step.cost κ .nil p.stepHb ∧
     q.stackBytes φ ≤ p.stackBytes φ
 
 namespace Sim
@@ -107,9 +108,9 @@ theorem trans {r q p : Program} (h₁ : r.Sim κ φ q) (h₂ : q.Sim κ φ p) : 
     Nat.le_trans hci' hci, Nat.le_trans hcs' hcs, Nat.le_trans hst' hst⟩
 
 /-- The runs of the two programs agree. -/
-theorem run_with {p : Program} {i : Exp [] p.State} {s : Exp [p.State] p.State}
-    (hi : ∀ ω env w, i.denote ω env w = p.init.denote ω env w)
-    (hs : ∀ ω env w, s.denote ω env w = p.step.denote ω env w) (ω : Oracle) :
+theorem run_with {p : Program} {i : Exp [] [] p.State} {s : Exp [] [p.State] p.State}
+    (hi : ∀ ω env w, i.denote ω .nil env w = p.init.denote ω .nil env w)
+    (hs : ∀ ω env w, s.denote ω .nil env w = p.step.denote ω .nil env w) (ω : Oracle) :
     ∀ n, Program.run { p with init := i, step := s } ω n = p.run ω n
   | 0 => hi ω _ _
   | n + 1 => by simp only [Program.run]; rw [run_with hi hs ω n]; exact hs ω _ _

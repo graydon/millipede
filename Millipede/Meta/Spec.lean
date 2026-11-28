@@ -216,9 +216,9 @@ worlds that a proof of an event contract builds, whose `halted` field is a liter
 after `init` and that `step` keeps, with both safe under it, gives `p.Safe` and `I` after every
 step, for every oracle. -/
 theorem Program.safe_of_inv (p : Program) (I : p.State.carrier → Prop)
-    (hi : ∀ ω, p.init.safe ω .nil World.init ∧ I (p.init.denote ω .nil World.init).1)
+    (hi : ∀ ω, p.init.safe ω .nil .nil World.init ∧ I (p.init.denote ω .nil .nil World.init).1)
     (hs : ∀ ω r w, I r →
-      p.step.safe ω (.cons r .nil) w ∧ I (p.step.denote ω (.cons r .nil) w).1) :
+      p.step.safe ω .nil (.cons r .nil) w ∧ I (p.step.denote ω .nil (.cons r .nil) w).1) :
     p.Safe ∧ ∀ ω n, I (p.run ω n).1 := by
   have inv : ∀ ω n, I (p.run ω n).1 := fun ω n => by
     induction n with

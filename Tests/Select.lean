@@ -91,7 +91,7 @@ def x64Events (k : Nat) (ω : Oracle) (p : Program) (fuel : Nat) : Option (List 
 
 /-- `linOf e` with `base BP` first, which points `main`'s base pointer at the data region as
 `lowerProg` does, so that the term's addresses are machine addresses. -/
-def linOfB {Γ : List Ty} {t : Ty} (e : Exp Γ t) : Lin.Prog :=
+def linOfB {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) : Lin.Prog :=
   let d := ctxSize Γ
   linearize ⟨.seq (.base BP) (lowerM e .none ((paramOffs Γ 0).map .own) (d + t.size) d),
     FR + e.slotNeed⟩ (d + t.size + e.memNeed)
@@ -99,7 +99,7 @@ def linOfB {Γ : List Ty} {t : Ty} (e : Exp Γ t) : Lin.Prog :=
 /-- Runs the x64 code of a Core term for `fuel` machine steps, with its parameters' bytes written
 into the data region at `bssBase` before the start. It returns the result's bytes, read from the
 data region, and the events. -/
-def x64Run (k : Nat) (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Γ t) (env : Env Γ) (fuel : Nat) :
+def x64Run (k : Nat) (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (env : Env Γ) (fuel : Nat) :
     Option (List UInt8 × List Event) := do
   let img ← imageOfLin k (linOfB e)
   let s₀ := img.init linux
@@ -108,7 +108,7 @@ def x64Run (k : Nat) (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Γ t) (env :
   pure (bytesFrom s.1.mem (UInt64.ofNat (bssBase + ctxSize Γ)) t.size, s.1.world.events)
 
 /-- The Lin interpreter's result bytes and events. -/
-def linRes (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Γ t) (env : Env Γ) (fuel : Nat) :
+def linRes (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (env : Env Γ) (fuel : Nat) :
     Option (List UInt8 × List Event) :=
   (linRun κ1 ω e env fuel).map fun r => (r.1, r.2.1)
 
@@ -121,7 +121,7 @@ Machine runs are slow under kernel reduction, so they are checked by compiled ev
 giving events. The checks below are stated once for any runner, and run for x64 here and for
 arm64 in `Tests/A64Select.lean`. -/
 structure Runner where
-  run : Oracle → {Γ : List Ty} → {t : Ty} → Exp Γ t → Env Γ → Nat → Option (List UInt8 × List Event)
+  run : Oracle → {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Env Γ → Nat → Option (List UInt8 × List Event)
   events : Oracle → Program → Nat → Option (List Event)
 
 /-- The machine agrees with Lin on every `U64` primitive for the arguments `x y`. -/
@@ -133,7 +133,7 @@ def primsAgree (r : Runner) (x y : UInt64) : Bool :=
     (fun e => r.run ω0 e env 2000 == linRes ω0 e env 1000)
 
 /-- The result bytes of a term with two `U64` parameters. -/
-def res2 (r : Runner) {t : Ty} (e : Exp [.u64, .u64] t) (y x : UInt64) : Option (List UInt8) :=
+def res2 (r : Runner) {t : Ty} (e : Exp [] [.u64, .u64] t) (y x : UInt64) : Option (List UInt8) :=
   (r.run ω0 e (.cons y (.cons x .nil)) 2000).map (·.1)
 
 /-- The names of the checks that fail. For terms, the result bytes and events must agree with

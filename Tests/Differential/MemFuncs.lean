@@ -502,11 +502,11 @@ def refMLoopRef (a : List UInt64) : UInt64 :=
 
 
 /-- A memory test function with its harness step. -/
-def tfm1 (name : String) (e : Exp [Ty.u64] Ty.u64) (fn ref : List UInt64 → UInt64) : TestFn :=
+def tfm1 (name : String) (e : Exp [] [Ty.u64] Ty.u64) (fn ref : List UInt64 → UInt64) : TestFn :=
   { name, arity := 1, exp := e, fn, ref }
-def tfm2 (name : String) (e : Exp [Ty.u64, Ty.u64] Ty.u64) (fn ref : List UInt64 → UInt64) : TestFn :=
+def tfm2 (name : String) (e : Exp [] [Ty.u64, Ty.u64] Ty.u64) (fn ref : List UInt64 → UInt64) : TestFn :=
   { name, arity := 2, exp := e, fn, ref }
-def tfm3 (name : String) (e : Exp [Ty.u64, Ty.u64, Ty.u64] Ty.u64) (fn ref : List UInt64 → UInt64) : TestFn :=
+def tfm3 (name : String) (e : Exp [] [Ty.u64, Ty.u64, Ty.u64] Ty.u64) (fn ref : List UInt64 → UInt64) : TestFn :=
   { name, arity := 3, exp := e, fn, ref }
 
 def memFuncs : List TestFn :=

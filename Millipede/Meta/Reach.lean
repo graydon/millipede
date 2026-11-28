@@ -38,29 +38,29 @@ theorem Program.reach_of_contracts (p : Program) (ω : Oracle)
     (Ei : p.State.carrier → List Event → Bool → Prop)
     (Es : p.State.carrier → List Event → List Event → Bool → p.State.carrier → Prop)
     (hi : Ei (p.run ω 0).1 (p.run ω 0).2.events (p.run ω 0).2.halted)
-    (hs : ∀ r h, ∃ evs, (p.step.denote ω (.cons r .nil) ⟨h, false⟩).2.events = h ++ evs ∧
-      Es r h evs (p.step.denote ω (.cons r .nil) ⟨h, false⟩).2.halted
-        (p.step.denote ω (.cons r .nil) ⟨h, false⟩).1) :
+    (hs : ∀ r h, ∃ evs, (p.step.denote ω .nil (.cons r .nil) ⟨h, false⟩).2.events = h ++ evs ∧
+      Es r h evs (p.step.denote ω .nil (.cons r .nil) ⟨h, false⟩).2.halted
+        (p.step.denote ω .nil (.cons r .nil) ⟨h, false⟩).1) :
     ∀ n, Program.Reach p Ei Es n (p.run ω n) := by
   intro n
   induction n with
   | zero => exact .init _ _ _ hi
   | succ n ih =>
-    rw [show p.run ω (n + 1) = p.step.denote ω (.cons (p.run ω n).1 .nil) (p.run ω n).2 from rfl]
+    rw [show p.run ω (n + 1) = p.step.denote ω .nil (.cons (p.run ω n).1 .nil) (p.run ω n).2 from rfl]
     generalize p.run ω n = s at ih ⊢
     obtain ⟨r, h, e⟩ := s
     cases e with
     | false =>
       obtain ⟨evs, he, hE⟩ := hs r h
-      generalize p.step.denote ω (.cons r .nil) ⟨h, false⟩ = s' at he hE ⊢
+      generalize p.step.denote ω .nil (.cons r .nil) ⟨h, false⟩ = s' at he hE ⊢
       obtain ⟨r', h', e'⟩ := s'
       simp only at he hE
       subst he
       exact .step n r r' h evs e' ih hE
     | true =>
-      have hw := Exp.denote_halted ω p.step (.cons r .nil) ⟨h, true⟩ rfl
-      rw [show p.step.denote ω (.cons r .nil) ⟨h, true⟩ =
-        ((p.step.denote ω (.cons r .nil) ⟨h, true⟩).1, ⟨h, true⟩) from Prod.ext rfl hw]
+      have hw := Exp.denote_halted ω FEnv.halts_nil p.step (.cons r .nil) ⟨h, true⟩ rfl
+      rw [show p.step.denote ω .nil (.cons r .nil) ⟨h, true⟩ =
+        ((p.step.denote ω .nil (.cons r .nil) ⟨h, true⟩).1, ⟨h, true⟩) from Prod.ext rfl hw]
       exact .halted n r _ ⟨h, true⟩ ih rfl
 
 /-- `Program.reach_of_contracts` for a `step` whose contract has a `requires` `R`: the relation of
@@ -70,15 +70,15 @@ theorem Program.reach_of_contracts_req (p : Program) (ω : Oracle)
     (Ei : p.State.carrier → List Event → Bool → Prop) (R : p.State.carrier → Prop)
     (Es : p.State.carrier → List Event → List Event → Bool → p.State.carrier → Prop)
     (hi : Ei (p.run ω 0).1 (p.run ω 0).2.events (p.run ω 0).2.halted)
-    (hs : ∀ r h, R r → ∃ evs, (p.step.denote ω (.cons r .nil) ⟨h, false⟩).2.events = h ++ evs ∧
-      Es r h evs (p.step.denote ω (.cons r .nil) ⟨h, false⟩).2.halted
-        (p.step.denote ω (.cons r .nil) ⟨h, false⟩).1) :
+    (hs : ∀ r h, R r → ∃ evs, (p.step.denote ω .nil (.cons r .nil) ⟨h, false⟩).2.events = h ++ evs ∧
+      Es r h evs (p.step.denote ω .nil (.cons r .nil) ⟨h, false⟩).2.halted
+        (p.step.denote ω .nil (.cons r .nil) ⟨h, false⟩).1) :
     ∀ n, Program.Reach p Ei (fun r h evs e r' => R r → Es r h evs e r') n (p.run ω n) := by
   refine Program.reach_of_contracts p ω _ _ hi fun r h => ?_
   by_cases hR : R r
   · obtain ⟨evs, he, hE⟩ := hs r h hR
     exact ⟨evs, he, fun _ => hE⟩
-  · obtain ⟨evs, he, -⟩ := Exp.denote_syms ω p.step (.cons r .nil) ⟨h, false⟩
+  · obtain ⟨evs, he, -⟩ := Exp.denote_syms ω FEnv.silent_nil p.step (.cons r .nil) ⟨h, false⟩
     exact ⟨evs, he, fun h' => absurd h' hR⟩
 
 end Millipede

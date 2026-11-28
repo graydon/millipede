@@ -177,7 +177,7 @@ def SBT.c : SBT → Nat → SBT
   | .node _ cs, k => cs.getD k (.node [] [])
 
 /-- `slotBind` at every binder of the term, outside callee bodies. -/
-def Exp.sbt : {Γ : List Ty} → {t : Ty} → Exp Γ t → SBT
+def Exp.sbt : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → SBT
   | _, _, .let_ e₁ e₂ => .node [e₂.slotBind] [e₁.sbt, e₂.sbt]
   | _, _, .ite _ e₁ e₂ => .node [] [e₁.sbt, e₂.sbt]
   | _, _, .match_ _ eE eO => .node [eE.slotBind, eO.slotBind] [eE.sbt, eO.sbt]
@@ -188,7 +188,7 @@ def Exp.sbt : {Γ : List Ty} → {t : Ty} → Exp Γ t → SBT
   | _, _, .take (dflt := _) _ _ k => .node [k.slotBind] [k.sbt]
   | _, _, .borrowShr _ body k => .node [] [body.sbt, k.sbt]
   | _, _, .borrowMut _ body k => .node [] [body.sbt, k.sbt]
-  | _, _, .callRef _ _ _ _ k => .node [] [k.sbt]
+  | _, _, .callRefB _ _ _ _ k => .node [] [k.sbt]
   | _, _, .loop _ _ _ c body k => .node [] [c.sbt, body.sbt, k.sbt]
   | _, _, _ => .node [] []
 
@@ -219,7 +219,7 @@ def SF.scope2 (go : Array SF → Array SF × SBT) (acc : Array SF) : Array SF ×
 
 /-- The pass over a term at depth `Γ.length`, with the depth and mode of the last construct that
 sets a tail mode. It returns the entries and the tree of answers. -/
-def Exp.sbGo : {Γ : List Ty} → {t : Ty} → Exp Γ t → Nat → Nat → Tl → Array SF → Array SF × SBT
+def Exp.sbGo : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Nat → Nat → Tl → Array SF → Array SF × SBT
   | _, _, .atom a, d, rd, rt, acc =>
     (SF.upd d rd rt (fun i _ => ⟨true, !a.isVar i, false⟩) a.vars acc, .node [] [])
   | _, _, .let_ (s := s) e₁ e₂, d, rd, rt, acc =>
@@ -233,7 +233,7 @@ def Exp.sbGo : {Γ : List Ty} → {t : Ty} → Exp Γ t → Nat → Nat → Tl �
     (r₂.1, .node [] [r₁.2, r₂.2])
   | _, _, .prim _ args, d, rd, rt, acc =>
     (SF.upd d rd rt (fun i _ => ⟨true, !args.mentions i, false⟩) args.vars acc, .node [] [])
-  | _, _, .call _ _ args, d, rd, rt, acc =>
+  | _, _, .callB _ _ args, d, rd, rt, acc =>
     (SF.upd d rd rt (fun i _ => ⟨true, !args.mentions i, false⟩) args.vars acc, .node [] [])
   | _, _, .ok a, d, rd, rt, acc =>
     (SF.upd d rd rt (fun i _ => ⟨true, !a.isVar i, false⟩) a.vars acc, .node [] [])
@@ -290,7 +290,7 @@ def Exp.sbGo : {Γ : List Ty} → {t : Ty} → Exp Γ t → Nat → Nat → Tl �
     let rb := SF.scope (body.sbGo (d + 1) (d + 1) (borrowTl u t)) acc
     let rk := SF.scope (k.sbGo (d + 1) rd rt.up) rb.1
     (rk.1, .node [] [rb.2.1, rk.2.1])
-  | _, _, .callRef (r := r) _ _ body args k, d, rd, rt, acc =>
+  | _, _, .callRefB (r := r) _ _ body args k, d, rd, rt, acc =>
     let acc := SF.upd d rd rt (fun i _ => ⟨args.noAddr i,
       args.VSafe i (fun j => body.VSafe j (.split r.size (args.comps r)))
         (fun j => body.VSafe j (.split r.size (args.comps r)) &&
@@ -309,7 +309,7 @@ def Exp.sbGo : {Γ : List Ty} → {t : Ty} → Exp Γ t → Nat → Nat → Tl �
     (rk.1, .node [] [rc.2, rb.2, rk.2.1])
 
 /-- `Exp.sbt` in one pass. -/
-def Exp.sbFast {Γ : List Ty} {t : Ty} (e : Exp Γ t) : SBT :=
+def Exp.sbFast {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) : SBT :=
   (e.sbGo Γ.length 0 .none (Array.replicate Γ.length SF.one)).2
 
 /-! ## The pass computes the answers -/
@@ -426,16 +426,16 @@ theorem tmOf_new {rd : Nat} (rt : Tl) {d : Nat} (h : rd ≤ d) : tmOf rd rt d = 
   simp [tmOf, show ¬ d + 1 ≤ rd by omega]
 
 /-- The facts that `slotBind` reads of variable `i` in term `e` reached in mode `tm`. -/
-def Exp.sf {Γ : List Ty} {t : Ty} (e : Exp Γ t) (i : Nat) (tm : Tl) : SF :=
+def Exp.sf {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (i : Nat) (tm : Tl) : SF :=
   ⟨e.noAddr i, e.VSafe i tm, e.fieldUse i⟩
 
-theorem SF.bit_eq {Γ : List Ty} {s t : Ty} (e : Exp (s :: Γ) t) :
+theorem SF.bit_eq {Γ : List Ty} {s t : Ty} (e : Exp [] (s :: Γ) t) :
     SF.bit s (e.sf 0 .none) = e.slotBind := by
   simp [SF.bit, Exp.sf, Exp.slotBind, Bool.and_assoc]
 
 /-- What the pass computes of a term: each entry `ℓ` joined with the facts of its variable, and the
 tree of answers. -/
-def Exp.SBSpec {Γ : List Ty} {t : Ty} (e : Exp Γ t) (rd : Nat) (rt : Tl) : Prop :=
+def Exp.SBSpec {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (rd : Nat) (rt : Tl) : Prop :=
   SF.Spec Γ.length (fun acc => (e.sbGo Γ.length rd rt acc).1)
     (fun ℓ => e.sf (Γ.length - 1 - ℓ) (tmOf rd rt ℓ)) ∧
   ∀ acc : Array SF, acc.size = Γ.length → (e.sbGo Γ.length rd rt acc).2 = e.sbt
@@ -452,7 +452,7 @@ section
 variable {Γ : List Ty} {s t : Ty}
 
 /-- A scope of one binder reached along a tail. -/
-theorem Exp.SBSpec.up {e : Exp (s :: Γ) t} {rd : Nat} {rt : Tl} (hrd : rd ≤ Γ.length)
+theorem Exp.SBSpec.up {e : Exp [] (s :: Γ) t} {rd : Nat} {rt : Tl} (hrd : rd ≤ Γ.length)
     (h : ∀ rd' rt', rd' ≤ (s :: Γ).length → e.SBSpec rd' rt') :
     SF.Spec Γ.length (fun a => (SF.scope (e.sbGo (Γ.length + 1) rd rt.up) a).1)
       (fun ℓ => e.sf (Γ.length - 1 - ℓ + 1) (tmOf rd rt ℓ).up) ∧
@@ -465,7 +465,7 @@ theorem Exp.SBSpec.up {e : Exp (s :: Γ) t} {rd : Nat} {rt : Tl} (hrd : rd ≤ �
   · rw [SF.Spec.scope_bit h₂ hs]; simp [tmOf_new _ hrd]
 
 /-- A scope of one binder in which a construct sets the tail mode. -/
-theorem Exp.SBSpec.reset {e : Exp (s :: Γ) t} (rt : Tl)
+theorem Exp.SBSpec.reset {e : Exp [] (s :: Γ) t} (rt : Tl)
     (h : ∀ rd' rt', rd' ≤ (s :: Γ).length → e.SBSpec rd' rt') :
     SF.Spec Γ.length (fun a => (SF.scope (e.sbGo (Γ.length + 1) (Γ.length + 1) rt) a).1)
       (fun ℓ => e.sf (Γ.length - 1 - ℓ + 1) rt) ∧
@@ -477,7 +477,7 @@ theorem Exp.SBSpec.reset {e : Exp (s :: Γ) t} (rt : Tl)
     show Γ.length + 1 - 1 - ℓ = Γ.length - 1 - ℓ + 1 by omega]
 
 /-- A scope of two binders in which a construct sets the tail mode. -/
-theorem Exp.SBSpec.reset2 {s₂ : Ty} {e : Exp (s₂ :: s :: Γ) t} (rt : Tl)
+theorem Exp.SBSpec.reset2 {s₂ : Ty} {e : Exp [] (s₂ :: s :: Γ) t} (rt : Tl)
     (h : ∀ rd' rt', rd' ≤ (s₂ :: s :: Γ).length → e.SBSpec rd' rt') :
     SF.Spec Γ.length (fun a => (SF.scope2 (e.sbGo (Γ.length + 2) (Γ.length + 2) rt) a).1)
       (fun ℓ => e.sf (Γ.length - 1 - ℓ + 2) rt) ∧
@@ -505,10 +505,12 @@ macro "sf_one" : tactic => `(tactic| (
     EArgs.noAddr_of_not_mem, EArgs.VSafe_of_not_mem, RArgs.noAddr_of_not_mem,
     RArgs.VSafe_of_not_mem, mk_VSafe_of_not_mem]))
 
-theorem Exp.sbGo_spec : ∀ {Γ : List Ty} {t : Ty} (e : Exp Γ t) (rd : Nat) (rt : Tl),
+theorem Exp.sbGo_spec : ∀ {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (rd : Nat) (rt : Tl),
     rd ≤ Γ.length → e.SBSpec rd rt := by
   intro Γ t e
   induction e with
+  | call m _ => exact nomatch m
+  | callRef m _ _ _ => exact nomatch m
   | atom a =>
     intro rd rt _
     refine ⟨(SF.Spec.upd rd rt fun i hi tm => ?_).congr fun ℓ _ => ?_, fun _ _ => rfl⟩
@@ -522,7 +524,7 @@ theorem Exp.sbGo_spec : ∀ {Γ : List Ty} {t : Ty} (e : Exp Γ t) (rd : Nat) (r
     · sf_eq
     · have hs₁ := (h₁ acc hs).1
       simp only [Exp.sbGo, Exp.sbt, a₁ acc hs, (a₂ _ hs₁).1, (a₂ _ hs₁).2, SF.bit_eq]
-  | prim _ _ | call _ _ _ | ok _ | err _ | ext _ _ | mk _ _ | read _ =>
+  | prim _ _ | callB _ _ _ | ok _ | err _ | ext _ _ | mk _ _ | read _ =>
     intro rd rt _
     exact ⟨(SF.Spec.upd rd rt (by sf_one)).congr fun ℓ _ => by sf_eq, fun _ _ => rfl⟩
   | guard g =>
@@ -614,7 +616,7 @@ theorem Exp.sbGo_spec : ∀ {Γ : List Ty} {t : Ty} (e : Exp Γ t) (rd : Nat) (r
     have s₀ := (U acc hs).1
     have s₁ := (hb _ s₀).1
     simp only [Exp.sbGo, Exp.sbt, ab _ s₀, (ak _ s₁).1]
-  | @callRef Γ ps os r u n req body args k _ ihk =>
+  | @callRefB Γ ps os r u n req body args k _ ihk =>
     intro rd rt hrd
     obtain ⟨hk, ak⟩ := Exp.SBSpec.up hrd ihk
     have U := SF.Spec.upd (d := Γ.length) rd rt (loc := fun i _ => ⟨args.noAddr i,
@@ -640,7 +642,7 @@ theorem Exp.sbGo_spec : ∀ {Γ : List Ty} {t : Ty} (e : Exp Γ t) (rd : Nat) (r
     have s₂ := (hb _ s₁).1
     simp only [Exp.sbGo, Exp.sbt, ac _ s₀, ab _ s₁, (ak _ s₂).1]
 
-theorem Exp.sbFast_eq {Γ : List Ty} {t : Ty} (e : Exp Γ t) : e.sbFast = e.sbt :=
+theorem Exp.sbFast_eq {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) : e.sbFast = e.sbt :=
   (e.sbGo_spec 0 .none (Nat.zero_le _)).2 _ (by simp)
 
 @[csimp] theorem Exp.sbt_eq_fast : @Exp.sbt = @Exp.sbFast := by
@@ -649,7 +651,7 @@ theorem Exp.sbFast_eq {Γ : List Ty} {t : Ty} (e : Exp Γ t) : e.sbFast = e.sbt 
 /-! ## The lowering with the answers -/
 
 /-- `Exp.slotNeed` with the answers of `slotBind` from the tree. -/
-def Exp.slotNeedA : {Γ : List Ty} → {t : Ty} → Exp Γ t → SBT → Nat
+def Exp.slotNeedA : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → SBT → Nat
   | _, _, .let_ (s := s) e₁ e₂, an =>
     if an.b 0 then max (e₁.slotNeedA (an.c 0)) (e₂.slotNeedA (an.c 1) + s.slotN)
       else max (e₁.slotNeedA (an.c 0)) (e₂.slotNeedA (an.c 1))
@@ -667,7 +669,7 @@ def Exp.slotNeedA : {Γ : List Ty} → {t : Ty} → Exp Γ t → SBT → Nat
     if an.b 0 then k.slotNeedA (an.c 0) + t.slotN else k.slotNeedA (an.c 0)
   | _, _, .borrowShr _ body k, an => max (body.slotNeedA (an.c 0)) (k.slotNeedA (an.c 1))
   | _, _, .borrowMut _ body k, an => max (body.slotNeedA (an.c 0)) (k.slotNeedA (an.c 1))
-  | _, _, .callRef _ _ _ _ k, an => k.slotNeedA (an.c 0)
+  | _, _, .callRefB _ _ _ _ k, an => k.slotNeedA (an.c 0)
   | _, _, .loop (s := s) _ _ _ c body k, an =>
     let A := if Exp.accSlot c body k then s.slotN else 0
     max (A + (if Exp.cntSlot c body then 1 else 0) +
@@ -677,19 +679,19 @@ def Exp.slotNeedA : {Γ : List Ty} → {t : Ty} → Exp Γ t → SBT → Nat
       (A + k.slotNeedA (an.c 2))
   | _, _, e, _ => e.slotNeed
 
-theorem Exp.slotNeedA_eq {Γ : List Ty} {t : Ty} (e : Exp Γ t) : e.slotNeedA e.sbt = e.slotNeed := by
+theorem Exp.slotNeedA_eq {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) : e.slotNeedA e.sbt = e.slotNeed := by
   induction e <;> simp only [Exp.slotNeedA, Exp.slotNeed, Exp.sbt, SBT.b, SBT.c, List.getD_cons_zero,
     List.getD_cons_succ, *]
 
 /-- `Exp.slotNeed` with the answers of `slotBind` computed in one pass. -/
-def Exp.slotNeedFast {Γ : List Ty} {t : Ty} (e : Exp Γ t) : Nat := e.slotNeedA e.sbt
+def Exp.slotNeedFast {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) : Nat := e.slotNeedA e.sbt
 
 @[csimp] theorem Exp.slotNeed_eq_fast : @Exp.slotNeed = @Exp.slotNeedFast := by
   funext Γ t e; exact (Exp.slotNeedA_eq e).symm
 
 namespace Flat
 
-def lowerMA : {Γ : List Ty} → {t : Ty} → Exp Γ t → SBT → Tl → List Loc → Nat → Nat → Nat → Stmt
+def lowerMA : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → SBT → Tl → List Loc → Nat → Nat → Nat → Stmt
   | _, _, .atom (t := t) a, _, tm, ρ, _, _, d =>
     .seq (.tick (.atom (tm.hb.atomW t)))
       (match tm with
@@ -717,7 +719,7 @@ def lowerMA : {Γ : List Ty} → {t : Ty} → Exp Γ t → SBT → Tl → List L
        | .word k => .bin pc.2.1 k pc.2.2.1 pc.2.2.2
        | _ => .seq (.bin pc.2.1 RT pc.2.2.1 pc.2.2.2)
           (.store (scalarWidth r.size) (.slot BP) (UInt64.ofNat d) (.slot RT))))
-  | _, _, .call (ps := ps) (r := r) name body args, _, tm, ρ, _, n, d =>
+  | _, _, .callB (ps := ps) (r := r) name body args, _, tm, ρ, _, n, d =>
     -- word parameters go in the callee's frame slots `FR, …, FR + q - 1`, the others in its region at
     -- the watermark
     let P := ctxSize ps
@@ -865,7 +867,7 @@ def lowerMA : {Γ : List Ty} → {t : Ty} → Exp Γ t → SBT → Tl → List L
     .seq (.tick (.ref p.depth)) (.seq (borrowSet p ρ n)
       (.seq (lowerMA body (an.c 0) (borrowTl u t) (p.bindLoc ρ n :: ρ) (Loc.nw (p.bindLoc ρ n) + sρ) (n + p.slotW + u.size) (n + p.slotW))
         (lowerMA k (an.c 1) tm.up (.own (n + p.slotW) :: ρ) (Loc.nw (.own (n + p.slotW)) + sρ) (n + p.slotW + u.size) d)))
-  | _, _, .callRef (r := r) name _ body args k, an, tm, ρ, sρ, n, d =>
+  | _, _, .callRefB (r := r) name _ body args k, an, tm, ρ, sρ, n, d =>
     let cs := callConv body args
     let P := args.frame cs
     .seq (.tick (.callR args.depth args.refs args.ownWords))
@@ -908,9 +910,11 @@ def lowerMA : {Γ : List Ty} → {t : Ty} → Exp Γ t → SBT → Tl → List L
 
 theorem slotsIn_cons' (l : Loc) (ρ : List Loc) : l.nw + slotsIn ρ = slotsIn (l :: ρ) := rfl
 
-theorem lowerMA_eq {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
+theorem lowerMA_eq {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
     ∀ tm ρ n d, lowerMA e e.sbt tm ρ (slotsIn ρ) n d = lowerM e tm ρ n d := by
-  induction e <;> intro tm ρ n d <;>
+  induction e <;> intro tm ρ n d
+  all_goals try exact nomatch ‹FMem _ []›
+  all_goals
     simp only [lowerMA, lowerM, Exp.sbt, SBT.b, SBT.c, List.getD_cons_zero, List.getD_cons_succ,
       slotsIn_cons', *] <;> rfl
 

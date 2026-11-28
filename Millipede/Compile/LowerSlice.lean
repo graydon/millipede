@@ -139,7 +139,7 @@ variable {κ : CostModel} {ω : Oracle} {L : Span}
 
 /-- The code of a slice reference computes the address of the first element and stores it in the
 slot. No byte below the watermark changes, and the slot holds the address. -/
-theorem slice_ref_runs {Γ : List Ty} {t₀ : Ty} {e₀ : Exp Γ t₀} {tm : Tl} {W : List Bool}
+theorem slice_ref_runs {Γ : List Ty} {t₀ : Ty} {e₀ : Exp [] Γ t₀} {tm : Tl} {W : List Bool}
     {ρ : List Loc} {S : List SI} {n d bp : Nat} {env : Env Γ} {f : Frame} {h : Heap} {w : World}
     {T : Ty} {N : Nat} {p : Place Γ (.view T N)} {len : Atom Γ .u64} {A : Nat} {Hl : Hole}
     (H : MHyp ω e₀ tm L W ρ S n d bp env f h w) (hP : SliceAt p len ρ S W n bp env h A Hl)
@@ -157,8 +157,8 @@ theorem slice_ref_runs {Γ : List Ty} {t₀ : Ty} {e₀ : Exp Γ t₀} {tm : Tl}
 /-- `let x := { let r = &p; body }; k` for a slice place `p`. The binder's slot holds the address of
 the first element, and its storage is the viewed run of elements. -/
 theorem msound_borrowShr_slice {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty}
-    (p : Place Γ (.view T N)) (len : Atom Γ .u64) (body : Exp (Ty.view T N :: Γ) u)
-    (k : Exp (u :: Γ) v) (hW8 : p.slotW = 8) (hloc : ∀ o, p.refLoc o = .ref o)
+    (p : Place Γ (.view T N)) (len : Atom Γ .u64) (body : Exp [] (Ty.view T N :: Γ) u)
+    (k : Exp [] (u :: Γ) v) (hW8 : p.slotW = 8) (hloc : ∀ o, p.refLoc o = .ref o)
     (hno : ∀ ρ, p.alias? ρ = none)
     (hVb : body.VSafe 0 .none = true)
     (hP : ∀ {W ρ S n bp env h}, Lay bp n Γ ρ S W → MEnvRel h bp env ρ S → p.ok env → p.NH S →
@@ -193,7 +193,7 @@ the lender, and hands the view back in place. When the borrow ends, all the view
 by the hand-back condition, so the memory represents the write-back. -/
 theorem msound_borrowMut_slice {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty}
     (p : Place Γ (.view T N)) (len : Atom Γ .u64)
-    (body : Exp (Ty.view T N :: Γ) (.pair u (Ty.view T N))) (k : Exp (u :: Γ) v)
+    (body : Exp [] (Ty.view T N :: Γ) (.pair u (Ty.view T N))) (k : Exp [] (u :: Γ) v)
     (hW8 : p.slotW = 8) (hloc : ∀ o, p.refLoc o = .ref o) (hno : ∀ ρ, p.alias? ρ = none)
     (hCb : body.Conf (borrowTl u (Ty.view T N)) = true)
     (hVb : body.VSafe 0 (borrowTl u (Ty.view T N)) = true) (hHB : body.HB 0 = true)
@@ -209,7 +209,7 @@ theorem msound_borrowMut_slice {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty}
   obtain ⟨A, Hl, hP⟩ := hP H.lay H.envRel H.safe.1
     (p.nh_of .write fun i H' h' => (H.hole i H' h').1) H.lawful.1 hns
   have hback : ∀ j, j < (len.denote env).toNat →
-      (body.exec ω κ .split (.cons (p.get env) env) w).val.2.isFull j = true := by
+      (body.exec ω .nil κ .nil .split (.cons (p.get env) env) w).val.2.isFull j = true := by
     rw [Exp.exec_val]; exact hb_backOk ω body hHB _ _ hP.full env w
   obtain ⟨f₁, f₂, H₂, hr₁, hb₁, hst, hb₂, hH₂o, hptr⟩ := slice_ref_runs (κ := κ) (ω := ω) (L := L)
     H hP (by omega) (by omega)
@@ -241,8 +241,8 @@ theorem msound_borrowMut_slice {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty}
 
 /-- `let x := { let r = &q[lo..lo+len]; body }; k`. -/
 theorem msound_borrowShr_range {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty}
-    (q : Place Γ (.arr T N)) (lo len : Atom Γ .u64) (body : Exp (Ty.view T N :: Γ) u)
-    (k : Exp (u :: Γ) v) (hc : q.contig = true) (hVb : body.VSafe 0 .none = true)
+    (q : Place Γ (.arr T N)) (lo len : Atom Γ .u64) (body : Exp [] (Ty.view T N :: Γ) u)
+    (k : Exp [] (u :: Γ) v) (hc : q.contig = true) (hVb : body.VSafe 0 .none = true)
     (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
     MSoundAt κ ω (.borrowShr (.range q lo len) body k) :=
   msound_borrowShr_slice _ len body k rfl (fun _ => rfl) (fun _ => rfl) hVb
@@ -251,8 +251,8 @@ theorem msound_borrowShr_range {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty}
 /-- `let x := { let r = &mut q[lo..lo+len]; body }; k`. The hole of the lender covers exactly the
 viewed elements, and when the borrow ends the memory represents `vunview`. -/
 theorem msound_borrowMut_range {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty}
-    (q : Place Γ (.arr T N)) (lo len : Atom Γ .u64) (body : Exp (Ty.view T N :: Γ) (.pair u (Ty.view T N)))
-    (k : Exp (u :: Γ) v) (hc : q.contig = true) (hCb : body.Conf (borrowTl u (Ty.view T N)) = true)
+    (q : Place Γ (.arr T N)) (lo len : Atom Γ .u64) (body : Exp [] (Ty.view T N :: Γ) (.pair u (Ty.view T N)))
+    (k : Exp [] (u :: Γ) v) (hc : q.contig = true) (hCb : body.Conf (borrowTl u (Ty.view T N)) = true)
     (hVb : body.VSafe 0 (borrowTl u (Ty.view T N)) = true) (hHB : body.HB 0 = true)
     (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
     MSoundAt κ ω (.borrowMut (.range q lo len) body k) :=
@@ -262,8 +262,8 @@ theorem msound_borrowMut_range {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty}
 /-- `let x := { let r = &s[lo..lo+len]; body }; k` for a view variable `s`. The binder holds `s`'s
 address plus `lo · size`, and nothing is copied. -/
 theorem msound_borrowShr_rangeS {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty}
-    (m : Mem (.slots T N) Γ) (lo len : Atom Γ .u64) (body : Exp (Ty.view T N :: Γ) u)
-    (k : Exp (u :: Γ) v) (hVb : body.VSafe 0 .none = true)
+    (m : Mem (.slots T N) Γ) (lo len : Atom Γ .u64) (body : Exp [] (Ty.view T N :: Γ) u)
+    (k : Exp [] (u :: Γ) v) (hVb : body.VSafe 0 .none = true)
     (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
     MSoundAt κ ω (.borrowShr (.rangeS m lo len) body k) :=
   msound_borrowShr_slice _ len body k rfl (fun _ => rfl) (fun _ => rfl) hVb
@@ -273,7 +273,7 @@ theorem msound_borrowShr_rangeS {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty}
 sub-slice's elements in place, and when the borrow ends the memory represents `sunview`. -/
 theorem msound_borrowMut_rangeS {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty}
     (m : Mem (.slots T N) Γ) (lo len : Atom Γ .u64)
-    (body : Exp (Ty.view T N :: Γ) (.pair u (Ty.view T N))) (k : Exp (u :: Γ) v)
+    (body : Exp [] (Ty.view T N :: Γ) (.pair u (Ty.view T N))) (k : Exp [] (u :: Γ) v)
     (hCb : body.Conf (borrowTl u (Ty.view T N)) = true)
     (hVb : body.VSafe 0 (borrowTl u (Ty.view T N)) = true) (hHB : body.HB 0 = true)
     (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :

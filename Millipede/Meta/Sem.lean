@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Core.Program
+public import Millipede.Core.Effects
 public import Millipede.Core.Checked
 
 @[expose] public section
@@ -24,32 +25,6 @@ fails, which is the form `vcgen` expects. This module does not import `Lean`.
 
 namespace Millipede
 
-/-! ## Purity -/
-
-/-- `true` if no extern call occurs in `e`, including inside the bodies of called functions. -/
-def Exp.isPure : {Γ : List Ty} → {t : Ty} → Exp Γ t → Bool
-  | _, _, .atom _ => true
-  | _, _, .let_ e₁ e₂ => e₁.isPure && e₂.isPure
-  | _, _, .ite _ e₁ e₂ => e₁.isPure && e₂.isPure
-  | _, _, .prim _ _ => true
-  | _, _, .call _ body _ => body.isPure
-  | _, _, .ok _ => true
-  | _, _, .err _ => true
-  | _, _, .match_ _ eE eO => eE.isPure && eO.isPure
-  | _, _, .ext _ _ => false
-  | _, _, .extMut _ _ _ => false
-  | _, _, .mk _ _ => true
-  | _, _, .read _ => true
-  | _, _, .assign _ _ k => k.isPure
-  | _, _, .case _ _ eP eQ => eP.isPure && eQ.isPure
-  | _, _, .put _ _ _ k => k.isPure
-  | _, _, .take (dflt := _) _ _ k => k.isPure
-  | _, _, .borrowShr _ body k => body.isPure && k.isPure
-  | _, _, .borrowMut _ body k => body.isPure && k.isPure
-  | _, _, .callRef _ _ body _ k => body.isPure && k.isPure
-  | _, _, .guard _ => true
-  | _, _, .loop _ _ _ c body k => c.isPure && body.isPure && k.isPure
-
 /-! ## Pure evaluation -/
 
 /-- The pure loop driver, which uses no world and mirrors `loopDenote`. It is structural on the
@@ -64,7 +39,7 @@ def loopEval {σ : Type} (cond : UInt64 → σ → Bool) (body : UInt64 → σ �
 
 /-- Pure evaluation of a term. An extern call evaluates to `0`, which does not matter because none
 occurs in a pure term, and on pure terms `Exp.eval` agrees with `Exp.denote`. -/
-def Exp.eval : {Γ : List Ty} → {t : Ty} → Exp Γ t → Env Γ → t.carrier
+def Exp.eval : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Env Γ → t.carrier
   | _, _, .atom a, env => a.denote env
   | _, _, .let_ e₁ e₂, env => e₂.eval (.cons (e₁.eval env) env)
   | _, _, .ite c e₁ e₂, env =>
@@ -72,10 +47,12 @@ def Exp.eval : {Γ : List Ty} → {t : Ty} → Exp Γ t → Env Γ → t.carrier
     | true => e₁.eval env
     | false => e₂.eval env
   | _, _, .prim p args, env => p.denote (args.denote env)
-  | _, _, .call _ body args, env => body.eval (args.denote env)
+  | _, _, .callB _ body args, env => body.eval (args.denote env)
+  | _, _, .call m _, _ => nomatch m
+  | _, _, .callRef m _ _, _ => nomatch m
   | _, _, .ok a, env => Except.ok (a.denote env)
   | _, _, .err a, env => Except.error (a.denote env)
-  | _, _, @Exp.match_ _ ε α _ s eE eO, env =>
+  | _, _, @Exp.match_ _ _ ε α _ s eE eO, env =>
     Except.elim (s.denote env : Except ε.carrier α.carrier)
       (fun e => eE.eval (.cons e env)) (fun a => eO.eval (.cons a env))
   | _, _, .ext _ _, _ => 0
@@ -95,7 +72,7 @@ def Exp.eval : {Γ : List Ty} → {t : Ty} → Exp Γ t → Env Γ → t.carrier
   | _, _, .borrowMut p body k, env =>
     k.eval (.cons (body.eval (.cons (p.get env) env)).1
       (p.set env (body.eval (.cons (p.get env) env)).2))
-  | _, _, .callRef _ _ body args k, env =>
+  | _, _, .callRefB _ _ body args k, env =>
     k.eval (.cons (body.eval (args.denote env)).1 (args.writeBack env (body.eval (args.denote env)).2))
   | _, _, .guard g, env => if g.denote env then .ok () else .error ()
   | _, _, .loop n cs init c body k, env =>
@@ -106,7 +83,7 @@ def Exp.eval : {Γ : List Ty} → {t : Ty} → Exp Γ t → Env Γ → t.carrier
 
 /-- Pure evaluation as an `Id` program. The generated function `f` of a pure `mp def` is the
 simp-normal form of this view. -/
-def Exp.run {Γ : List Ty} {t : Ty} (e : Exp Γ t) (env : Env Γ) : Id t.carrier :=
+def Exp.run {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (env : Env Γ) : Id t.carrier :=
   pure (e.eval env)
 
 theorem loopDenote_of_pure {σ : Type} (ω : Oracle) (cond : UInt64 → σ → World → Bool × World)
@@ -124,8 +101,8 @@ theorem loopDenote_of_pure {σ : Type} (ω : Oracle) (cond : UInt64 → σ → W
 
 /-- On a pure term the denotation leaves the world unchanged and its value is `Exp.eval`, for
 every oracle and world. -/
-theorem Exp.denote_of_isPure (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
-    e.isPure = true → ∀ (env : Env Γ) (w : World), e.denote ω env w = (e.eval env, w) := by
+theorem Exp.denote_of_isPure (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
+    e.isPure = true → ∀ (env : Env Γ) (w : World), e.denote ω .nil env w = (e.eval env, w) := by
   induction e with
   | atom => intro _ _ _; rfl
   | let_ e₁ e₂ ih₁ ih₂ =>
@@ -138,7 +115,9 @@ theorem Exp.denote_of_isPure (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Γ t
     simp only [Exp.denote, Exp.eval]
     cases (c.denote env : Bool) <;> simp [ih₁ h.1, ih₂ h.2]
   | prim => intro _ _ _; rfl
-  | call _ body args ih => intro h env w; exact ih h _ _
+  | callB _ body args ih => intro h env w; exact ih h _ _
+  | call m _ => exact nomatch m
+  | callRef m _ _ _ => exact nomatch m
   | ok => intro _ _ _; rfl
   | err => intro _ _ _; rfl
   | match_ s eE eO ihE ihO =>
@@ -166,7 +145,7 @@ theorem Exp.denote_of_isPure (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Γ t
     intro h env w
     simp only [Exp.isPure, Bool.and_eq_true] at h
     simp only [Exp.denote, Exp.eval, ihb h.1, ihk h.2]
-  | callRef _ _ body args k ihb ihk =>
+  | callRefB _ _ body args k ihb ihk =>
     intro h env w
     simp only [Exp.isPure, Bool.and_eq_true] at h
     simp only [Exp.denote, Exp.eval, ihb h.1, ihk h.2]
@@ -184,10 +163,10 @@ theorem Exp.denote_of_isPure (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Γ t
 theorem Exp.run_atom {Γ : List Ty} {t : Ty} (a : Atom Γ t) (env : Env Γ) :
     (Exp.atom a).run env = pure (a.denote env) := rfl
 
-theorem Exp.run_let {Γ : List Ty} {s t : Ty} (e₁ : Exp Γ s) (e₂ : Exp (s :: Γ) t) (env : Env Γ) :
+theorem Exp.run_let {Γ : List Ty} {s t : Ty} (e₁ : Exp [] Γ s) (e₂ : Exp [] (s :: Γ) t) (env : Env Γ) :
     (Exp.let_ e₁ e₂).run env = (do let v ← e₁.run env; e₂.run (.cons v env)) := rfl
 
-theorem Exp.run_ite {Γ : List Ty} {t : Ty} (c : Atom Γ .bool) (e₁ e₂ : Exp Γ t) (env : Env Γ) :
+theorem Exp.run_ite {Γ : List Ty} {t : Ty} (c : Atom Γ .bool) (e₁ e₂ : Exp [] Γ t) (env : Env Γ) :
     (Exp.ite c e₁ e₂).run env =
       if (c.denote env : Bool) = true then e₁.run env else e₂.run env := by
   simp only [Exp.run, Exp.eval]
@@ -262,8 +241,8 @@ theorem loopEval_forIn {σ : Type} (cond : UInt64 → σ → Bool) (body : UInt6
 /-- A loop writing carried variables is `forIn` over the accumulator and the carried variables'
 values, followed by the continuation with the final accumulator and the carried values stored. -/
 theorem Exp.run_loop {Γ ts : List Ty} {s u : Ty} (n : Nat) (cs : Carry Γ ts) (init : Atom Γ s)
-    (c : Exp (.usize :: s :: Γ) .bool) (body : Exp (.usize :: s :: Γ) (.pair s (.tup ts)))
-    (k : Exp (s :: Γ) u) (env : Env Γ) :
+    (c : Exp [] (.usize :: s :: Γ) .bool) (body : Exp [] (.usize :: s :: Γ) (.pair s (.tup ts)))
+    (k : Exp [] (s :: Γ) u) (env : Env Γ) :
     (Exp.loop n cs init c body k).run env = (do
       let r ← forIn (upto n) ((init.denote env, cs.get env) : s.carrier × (Ty.tup ts).carrier)
         (fun i st => do
@@ -300,8 +279,8 @@ theorem map_ite {m : Type → Type} [Functor m] {α β : Type} (f : α → β) (
 normal form of a plain loop, in which the body's handed-back `(acc', ())` is projected at its
 tails. -/
 theorem Exp.run_loop_nil {Γ : List Ty} {s u : Ty} (n : Nat) (init : Atom Γ s)
-    (c : Exp (.usize :: s :: Γ) .bool) (body : Exp (.usize :: s :: Γ) (.pair s (.tup [])))
-    (k : Exp (s :: Γ) u) (env : Env Γ) :
+    (c : Exp [] (.usize :: s :: Γ) .bool) (body : Exp [] (.usize :: s :: Γ) (.pair s (.tup [])))
+    (k : Exp [] (s :: Γ) u) (env : Env Γ) :
     (Exp.loop n .nil init c body k).run env = (do
       let r ← forIn (upto n) (init.denote env) (fun i acc => do
           let b ← c.run (.cons (UInt64.ofNat i) (.cons acc env))
@@ -317,9 +296,9 @@ theorem Exp.run_loop_nil {Γ : List Ty} {s u : Ty} (n : Nat) (init : Atom Γ s)
   simp only [Exp.run, Exp.eval, Carry.get, Carry.set, pure_bind, List.range_eq_range']
   erw [loopEval_unit, ← h]; rfl
 
-theorem Exp.run_call {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp ps r)
+theorem Exp.run_call {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp [] ps r)
     (args : Args Γ ps) (env : Env Γ) :
-    (Exp.call name body args).run env = body.run (args.denote env) := rfl
+    (Exp.callB name body args).run env = body.run (args.denote env) := rfl
 
 theorem Exp.run_ok {Γ : List Ty} {ε α : Ty} (a : Atom Γ α) (env : Env Γ) :
     (Exp.ok (ε := ε) a).run env = pure (Except.ok (a.denote env)) := rfl
@@ -328,7 +307,7 @@ theorem Exp.run_err {Γ : List Ty} {ε α : Ty} (a : Atom Γ ε) (env : Env Γ) 
     (Exp.err (α := α) a).run env = pure (Except.error (a.denote env)) := rfl
 
 theorem Exp.run_match {Γ : List Ty} {ε α t : Ty} (s : Atom Γ (.result ε α))
-    (eE : Exp (ε :: Γ) t) (eO : Exp (α :: Γ) t) (env : Env Γ) :
+    (eE : Exp [] (ε :: Γ) t) (eO : Exp [] (α :: Γ) t) (env : Env Γ) :
     (Exp.match_ s eE eO).run env =
       match (s.denote env : Except ε.carrier α.carrier) with
       | .error e => eE.run (.cons e env)
@@ -342,11 +321,11 @@ theorem Exp.run_mk {Γ ps : List Ty} {t : Ty} (c : Ctor ps t) (args : Args Γ ps
 theorem Exp.run_read {Γ : List Ty} {t : Ty} (p : Place Γ t) (env : Env Γ) :
     (Exp.read p).run env = pure (p.get env) := rfl
 
-theorem Exp.run_assign {Γ : List Ty} {t u : Ty} (p : Place Γ t) (a : Atom Γ t) (k : Exp Γ u)
+theorem Exp.run_assign {Γ : List Ty} {t u : Ty} (p : Place Γ t) (a : Atom Γ t) (k : Exp [] Γ u)
     (env : Env Γ) : (Exp.assign p a k).run env = k.run (p.set env (a.denote env)) := rfl
 
 theorem Exp.run_case {Γ : List Ty} {t p q u : Ty} (s : Atom Γ t) (sp : Split t p q)
-    (eP : Exp (p :: Γ) u) (eQ : Exp (q :: Γ) u) (env : Env Γ) :
+    (eP : Exp [] (p :: Γ) u) (eQ : Exp [] (q :: Γ) u) (env : Env Γ) :
     (Exp.case s sp eP eQ).run env =
       Sum.elim (fun x => eP.run (.cons x env)) (fun y => eQ.run (.cons y env))
         (sp.split (s.denote env)) := by
@@ -354,31 +333,31 @@ theorem Exp.run_case {Γ : List Ty} {t p q u : Ty} (s : Atom Γ t) (sp : Split t
   cases sp.split (s.denote env) <;> rfl
 
 theorem Exp.run_put {Γ : List Ty} {t : Ty} {n : Nat} {u : Ty} (p : Place Γ (.slots t n))
-    (i : Atom Γ .u64) (a : Atom Γ t) (k : Exp Γ u) (env : Env Γ) :
+    (i : Atom Γ .u64) (a : Atom Γ t) (k : Exp [] Γ u) (env : Env Γ) :
     (Exp.put p i a k).run env =
       k.run (p.set env (Slots.setCell (p.get env) (i.denote env).toNat (some (a.denote env)))) :=
   rfl
 
 theorem Exp.run_take {Γ : List Ty} {t : Ty} {n : Nat} {u : Ty} [Inhabited t.carrier]
-    (p : Place Γ (.slots t n)) (i : Atom Γ .u64) (k : Exp (t :: Γ) u) (env : Env Γ) :
+    (p : Place Γ (.slots t n)) (i : Atom Γ .u64) (k : Exp [] (t :: Γ) u) (env : Env Γ) :
     (Exp.take p i k).run env =
       k.run (.cons (((p.get env : Slots _ _).cell (i.denote env).toNat).getD default)
         (p.set env (Slots.setCell (p.get env) (i.denote env).toNat none))) := rfl
 
-theorem Exp.run_borrowShr {Γ : List Ty} {t u v : Ty} (p : Place Γ t) (body : Exp (t :: Γ) u)
-    (k : Exp (u :: Γ) v) (env : Env Γ) :
+theorem Exp.run_borrowShr {Γ : List Ty} {t u v : Ty} (p : Place Γ t) (body : Exp [] (t :: Γ) u)
+    (k : Exp [] (u :: Γ) v) (env : Env Γ) :
     (Exp.borrowShr p body k).run env =
       (do let r ← body.run (.cons (p.get env) env); k.run (.cons r env)) := rfl
 
 theorem Exp.run_borrowMut {Γ : List Ty} {t u v : Ty} (p : Place Γ t)
-    (body : Exp (t :: Γ) (.pair u t)) (k : Exp (u :: Γ) v) (env : Env Γ) :
+    (body : Exp [] (t :: Γ) (.pair u t)) (k : Exp [] (u :: Γ) v) (env : Env Γ) :
     (Exp.borrowMut p body k).run env =
       (do let r ← body.run (.cons (p.get env) env); k.run (.cons r.1 (p.set env r.2))) := rfl
 
 theorem Exp.run_callRef {Γ ps os : List Ty} {r u : Ty} (name : String) (req : Env ps → Prop)
-    (body : Exp ps (.pair r (.tup os))) (args : RArgs Γ ps os) (k : Exp (r :: Γ) u)
+    (body : Exp [] ps (.pair r (.tup os))) (args : RArgs Γ ps os) (k : Exp [] (r :: Γ) u)
     (env : Env Γ) :
-    (Exp.callRef name req body args k).run env =
+    (Exp.callRefB name req body args k).run env =
       (do let x ← body.run (args.denote env); k.run (.cons x.1 (args.writeBack env x.2))) := rfl
 
 theorem Exp.run_guard {Γ : List Ty} (g : Guard Γ) (env : Env Γ) :
@@ -394,20 +373,20 @@ def World.callM (ω : Oracle) (c : Call) (noreturn : Bool) : StateM World UInt64
 def World.askM (ω : Oracle) (c : Call) (noreturn : Bool) : StateM World Reply :=
   fun w => w.ask ω c noreturn
 
-/-- The denotation as a `StateM World` program, which is definitionally `Exp.denote ω e env`. -/
-def Exp.denoteM (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Γ t) (env : Env Γ) :
+/-- The denotation as a `StateM World` program, which is definitionally `Exp.denote ω .nil e env`. -/
+def Exp.denoteM (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (env : Env Γ) :
     StateM World t.carrier :=
-  fun w => e.denote ω env w
+  fun w => e.denote ω .nil env w
 
 /-- The denotation at a world from an equation for the `StateM World` view. `mp def` proves
 `f.exp_denote` with it, so that the kernel never compares `f`'s body with the unfolded view. -/
-theorem Exp.denote_of_denoteM_eq (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Γ t) (env : Env Γ)
+theorem Exp.denote_of_denoteM_eq (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (env : Env Γ)
     (m : StateM World t.carrier) (h : e.denoteM ω env = m) (w : World) :
-    e.denote ω env w = m.run w := by
+    e.denote ω .nil env w = m.run w := by
   rw [← h]; rfl
 
 /-- A pure term, viewed in `StateM World`, is `pure` of its `Id` view. -/
-theorem Exp.denoteM_of_isPure (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Γ t)
+theorem Exp.denoteM_of_isPure (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t)
     (h : e.isPure = true) (env : Env Γ) : e.denoteM ω env = pure (e.run env).run := by
   funext w
   exact e.denote_of_isPure ω h env w
@@ -415,12 +394,12 @@ theorem Exp.denoteM_of_isPure (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Γ 
 theorem Exp.denoteM_atom (ω : Oracle) {Γ : List Ty} {t : Ty} (a : Atom Γ t) (env : Env Γ) :
     (Exp.atom a).denoteM ω env = pure (a.denote env) := rfl
 
-theorem Exp.denoteM_let (ω : Oracle) {Γ : List Ty} {s t : Ty} (e₁ : Exp Γ s)
-    (e₂ : Exp (s :: Γ) t) (env : Env Γ) :
+theorem Exp.denoteM_let (ω : Oracle) {Γ : List Ty} {s t : Ty} (e₁ : Exp [] Γ s)
+    (e₂ : Exp [] (s :: Γ) t) (env : Env Γ) :
     (Exp.let_ e₁ e₂).denoteM ω env =
       (do let v ← e₁.denoteM ω env; e₂.denoteM ω (.cons v env)) := rfl
 
-theorem Exp.denoteM_ite (ω : Oracle) {Γ : List Ty} {t : Ty} (c : Atom Γ .bool) (e₁ e₂ : Exp Γ t)
+theorem Exp.denoteM_ite (ω : Oracle) {Γ : List Ty} {t : Ty} (c : Atom Γ .bool) (e₁ e₂ : Exp [] Γ t)
     (env : Env Γ) :
     (Exp.ite c e₁ e₂).denoteM ω env =
       if (c.denote env : Bool) = true then e₁.denoteM ω env else e₂.denoteM ω env := by
@@ -589,8 +568,8 @@ theorem loopDenote_forIn {σ : Type} (cond : UInt64 → σ → StateM World Bool
 
 /-- A loop writing carried variables, in `StateM World`, as `Exp.run_loop` states it in `Id`. -/
 theorem Exp.denoteM_loop (ω : Oracle) {Γ ts : List Ty} {s u : Ty} (n : Nat) (cs : Carry Γ ts)
-    (init : Atom Γ s) (c : Exp (.usize :: s :: Γ) .bool)
-    (body : Exp (.usize :: s :: Γ) (.pair s (.tup ts))) (k : Exp (s :: Γ) u) (env : Env Γ) :
+    (init : Atom Γ s) (c : Exp [] (.usize :: s :: Γ) .bool)
+    (body : Exp [] (.usize :: s :: Γ) (.pair s (.tup ts))) (k : Exp [] (s :: Γ) u) (env : Env Γ) :
     (Exp.loop n cs init c body k).denoteM ω env = (do
       let r ← forIn (upto n) ((init.denote env, cs.get env) : s.carrier × (Ty.tup ts).carrier)
         (fun i st => do
@@ -607,8 +586,8 @@ theorem Exp.denoteM_loop (ω : Oracle) {Γ ts : List Ty} {s u : Ty} (n : Nat) (c
 
 /-- A loop carrying nothing, in `StateM World`, as `Exp.run_loop_nil` states it in `Id`. -/
 theorem Exp.denoteM_loop_nil (ω : Oracle) {Γ : List Ty} {s u : Ty} (n : Nat) (init : Atom Γ s)
-    (c : Exp (.usize :: s :: Γ) .bool) (body : Exp (.usize :: s :: Γ) (.pair s (.tup [])))
-    (k : Exp (s :: Γ) u) (env : Env Γ) :
+    (c : Exp [] (.usize :: s :: Γ) .bool) (body : Exp [] (.usize :: s :: Γ) (.pair s (.tup [])))
+    (k : Exp [] (s :: Γ) u) (env : Env Γ) :
     (Exp.loop n .nil init c body k).denoteM ω env = (do
       let r ← forIn (upto n) (init.denote env) (fun i acc => do
           let b ← c.denoteM ω (.cons (UInt64.ofNat i) (.cons acc env))
@@ -625,9 +604,9 @@ theorem Exp.denoteM_loop_nil (ω : Oracle) {Γ : List Ty} {s u : Ty} (n : Nat) (
   simp only [Exp.denoteM, Exp.denote, Carry.get, Carry.set]
   erw [loopDenote_unit]; rfl
 
-theorem Exp.denoteM_call (ω : Oracle) {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp ps r)
+theorem Exp.denoteM_call (ω : Oracle) {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp [] ps r)
     (args : Args Γ ps) (env : Env Γ) :
-    (Exp.call name body args).denoteM ω env = body.denoteM ω (args.denote env) := rfl
+    (Exp.callB name body args).denoteM ω env = body.denoteM ω (args.denote env) := rfl
 
 theorem Exp.denoteM_ok (ω : Oracle) {Γ : List Ty} {ε α : Ty} (a : Atom Γ α) (env : Env Γ) :
     (Exp.ok (ε := ε) a).denoteM ω env = pure (Except.ok (a.denote env)) := rfl
@@ -636,7 +615,7 @@ theorem Exp.denoteM_err (ω : Oracle) {Γ : List Ty} {ε α : Ty} (a : Atom Γ �
     (Exp.err (α := α) a).denoteM ω env = pure (Except.error (a.denote env)) := rfl
 
 theorem Exp.denoteM_match (ω : Oracle) {Γ : List Ty} {ε α t : Ty} (s : Atom Γ (.result ε α))
-    (eE : Exp (ε :: Γ) t) (eO : Exp (α :: Γ) t) (env : Env Γ) :
+    (eE : Exp [] (ε :: Γ) t) (eO : Exp [] (α :: Γ) t) (env : Env Γ) :
     (Exp.match_ s eE eO).denoteM ω env =
       match (s.denote env : Except ε.carrier α.carrier) with
       | .error e => eE.denoteM ω (.cons e env)
@@ -650,7 +629,7 @@ theorem Exp.denoteM_ext (ω : Oracle) {Γ : List Ty} (sig : ExtSig) (args : EArg
     (Exp.ext sig args).denoteM ω env = World.callM ω (sig.call args env) sig.noreturn := rfl
 
 theorem Exp.denoteM_extMut (ω : Oracle) {Γ : List Ty} {u : Ty} (sig : ExtSig)
-    (args : EArgs Γ sig.params) (k : Exp (.u64 :: Γ) u) (env : Env Γ) :
+    (args : EArgs Γ sig.params) (k : Exp [] (.u64 :: Γ) u) (env : Env Γ) :
     (Exp.extMut sig args k).denoteM ω env = (do
       let r ← World.askM ω (sig.call args env) sig.noreturn
       k.denoteM ω (.cons r.result
@@ -663,11 +642,11 @@ theorem Exp.denoteM_read (ω : Oracle) {Γ : List Ty} {t : Ty} (p : Place Γ t) 
     (Exp.read p).denoteM ω env = pure (p.get env) := rfl
 
 theorem Exp.denoteM_assign (ω : Oracle) {Γ : List Ty} {t u : Ty} (p : Place Γ t) (a : Atom Γ t)
-    (k : Exp Γ u) (env : Env Γ) :
+    (k : Exp [] Γ u) (env : Env Γ) :
     (Exp.assign p a k).denoteM ω env = k.denoteM ω (p.set env (a.denote env)) := rfl
 
 theorem Exp.denoteM_case (ω : Oracle) {Γ : List Ty} {t p q u : Ty} (s : Atom Γ t)
-    (sp : Split t p q) (eP : Exp (p :: Γ) u) (eQ : Exp (q :: Γ) u) (env : Env Γ) :
+    (sp : Split t p q) (eP : Exp [] (p :: Γ) u) (eQ : Exp [] (q :: Γ) u) (env : Env Γ) :
     (Exp.case s sp eP eQ).denoteM ω env =
       Sum.elim (fun x => eP.denoteM ω (.cons x env)) (fun y => eQ.denoteM ω (.cons y env))
         (sp.split (s.denote env)) := by
@@ -676,33 +655,33 @@ theorem Exp.denoteM_case (ω : Oracle) {Γ : List Ty} {t p q u : Ty} (s : Atom �
   cases sp.split (s.denote env) <;> rfl
 
 theorem Exp.denoteM_put (ω : Oracle) {Γ : List Ty} {t : Ty} {n : Nat} {u : Ty}
-    (p : Place Γ (.slots t n)) (i : Atom Γ .u64) (a : Atom Γ t) (k : Exp Γ u) (env : Env Γ) :
+    (p : Place Γ (.slots t n)) (i : Atom Γ .u64) (a : Atom Γ t) (k : Exp [] Γ u) (env : Env Γ) :
     (Exp.put p i a k).denoteM ω env =
       k.denoteM ω
         (p.set env (Slots.setCell (p.get env) (i.denote env).toNat (some (a.denote env)))) := rfl
 
 theorem Exp.denoteM_take (ω : Oracle) {Γ : List Ty} {t : Ty} {n : Nat} {u : Ty}
-    [Inhabited t.carrier] (p : Place Γ (.slots t n)) (i : Atom Γ .u64) (k : Exp (t :: Γ) u)
+    [Inhabited t.carrier] (p : Place Γ (.slots t n)) (i : Atom Γ .u64) (k : Exp [] (t :: Γ) u)
     (env : Env Γ) :
     (Exp.take p i k).denoteM ω env =
       k.denoteM ω (.cons (((p.get env : Slots _ _).cell (i.denote env).toNat).getD default)
         (p.set env (Slots.setCell (p.get env) (i.denote env).toNat none))) := rfl
 
 theorem Exp.denoteM_borrowShr (ω : Oracle) {Γ : List Ty} {t u v : Ty} (p : Place Γ t)
-    (body : Exp (t :: Γ) u) (k : Exp (u :: Γ) v) (env : Env Γ) :
+    (body : Exp [] (t :: Γ) u) (k : Exp [] (u :: Γ) v) (env : Env Γ) :
     (Exp.borrowShr p body k).denoteM ω env =
       (do let r ← body.denoteM ω (.cons (p.get env) env); k.denoteM ω (.cons r env)) := rfl
 
 theorem Exp.denoteM_borrowMut (ω : Oracle) {Γ : List Ty} {t u v : Ty} (p : Place Γ t)
-    (body : Exp (t :: Γ) (.pair u t)) (k : Exp (u :: Γ) v) (env : Env Γ) :
+    (body : Exp [] (t :: Γ) (.pair u t)) (k : Exp [] (u :: Γ) v) (env : Env Γ) :
     (Exp.borrowMut p body k).denoteM ω env =
       (do let r ← body.denoteM ω (.cons (p.get env) env)
           k.denoteM ω (.cons r.1 (p.set env r.2))) := rfl
 
 theorem Exp.denoteM_callRef (ω : Oracle) {Γ ps os : List Ty} {r u : Ty} (name : String)
-    (req : Env ps → Prop) (body : Exp ps (.pair r (.tup os))) (args : RArgs Γ ps os)
-    (k : Exp (r :: Γ) u) (env : Env Γ) :
-    (Exp.callRef name req body args k).denoteM ω env =
+    (req : Env ps → Prop) (body : Exp [] ps (.pair r (.tup os))) (args : RArgs Γ ps os)
+    (k : Exp [] (r :: Γ) u) (env : Env Γ) :
+    (Exp.callRefB name req body args k).denoteM ω env =
       (do let x ← body.denoteM ω (args.denote env)
           k.denoteM ω (.cons x.1 (args.writeBack env x.2))) := rfl
 
@@ -909,5 +888,9 @@ theorem range_split {n cur : Nat} {pref suff : List Nat}
 /-- The cost model charging `1` for every construct, which `#mp_cost … with` uses for display. -/
 def CostModel.ones : CostModel :=
   ⟨1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1⟩
+
+/-- Closes every goal that holds a member `m : FMem _ []` of the empty signature list, which is
+how a case for a by-name call is discharged when `Δ = []`. -/
+macro "fmem_nil" : tactic => `(tactic| all_goals try exact nomatch (‹FMem _ []›))
 
 end Millipede

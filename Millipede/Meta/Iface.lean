@@ -186,10 +186,10 @@ def IfaceOp.fields (op : IfaceOp) : CommandElabM (Array Syntax) := withRef op.st
     | [] => `(True)
     | last :: rest => rest.foldlM (fun acc p => `($p ∧ $acc)) last
   let (fnTy, body, reqFn, safe) ← if op.isRef then
-      pure (← `(Millipede.FnRef [$psT,*] [$osT,*] $rT), ← `(Millipede.FnRef.body $xF),
-        ← `(Millipede.FnRef.requires $xF), ← `(Millipede.FnRef.Safe $xF))
-    else pure (← `(Millipede.Fn [$psT,*] $rT), ← `(Millipede.Fn.body $xF),
-        ← `(Millipede.Fn.requires $xF), ← `(Millipede.Fn.Safe $xF))
+      pure (← `(Millipede.FnRef [] [$psT,*] [$osT,*] $rT), ← `(Millipede.FnRef.body $xF),
+        ← `(Millipede.FnRef.requires $xF), ← `(Millipede.FnRef.Safe $xF (fun _ => Millipede.FEnv.nil)))
+    else pure (← `(Millipede.Fn [] [$psT,*] $rT), ← `(Millipede.Fn.body $xF),
+        ← `(Millipede.Fn.requires $xF), ← `(Millipede.Fn.Safe $xF (fun _ => Millipede.FEnv.nil)))
   -- The `requires` over the environment, whose entries are the parameters, last one first.
   let (reqEnv, _) ← ctx.foldlM (fun (acc, mem) (n, _, _) => do
       pure ((← `(let $n := Millipede.Env.get env $mem; $acc)), ← `(Millipede.Mem.there $mem)))

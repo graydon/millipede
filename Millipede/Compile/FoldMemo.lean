@@ -132,10 +132,10 @@ end FM
 namespace Flat
 
 /-- `Exp.memNeed` with each callee of the table visited once. -/
-def memNeedT (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp Γ t → FM String Nat
+def memNeedT (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → FM String Nat
   | _, _, .let_ (s := s) e₁ e₂ => FM.bind2 (fun x y => s.size + max x y) (memNeedT T e₁) (memNeedT T e₂)
   | _, _, .ite _ e₁ e₂ => FM.bind2 max (memNeedT T e₁) (memNeedT T e₂)
-  | _, _, .call (ps := ps) (r := r) name body _ =>
+  | _, _, .callB (ps := ps) (r := r) name body _ =>
     FM.map (ctxSize ps + r.size + ·) (FM.callee T name name (memNeedT T body))
   | _, _, .match_ (ε := ε) (α := α) _ eE eO =>
     FM.bind2 (fun x y => (Ty.result ε α).size + max (ε.size + x) (α.size + y)) (memNeedT T eE)
@@ -150,7 +150,7 @@ def memNeedT (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp Γ t → FM Str
     FM.bind2 (fun x y => p.slotW + u.size + max x y) (memNeedT T body) (memNeedT T k)
   | _, _, .borrowMut (u := u) p body k =>
     FM.bind2 (fun x y => p.slotW + u.size + max x y) (memNeedT T body) (memNeedT T k)
-  | _, _, .callRef (r := r) name _ body args k =>
+  | _, _, .callRefB (r := r) name _ body args k =>
     FM.bind2 (fun x y => args.frame (callConv body args) + r.size + max x y) (FM.callee T name name (memNeedT T body))
       (memNeedT T k)
   | _, _, .loop (s := s) _ _ _ c body k =>
@@ -160,14 +160,14 @@ def memNeedT (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp Γ t → FM Str
 
 
 /-- The callee's body of a call site whose name is in the table is the table's. -/
-theorem coh_val {T : FnTable} {α : Type} {F : ∀ {ps : List Ty} {r : Ty}, Exp ps r → α}
-    {name : String} {ps : List Ty} {r : Ty} {body : Exp ps r}
+theorem coh_val {T : FnTable} {α : Type} {F : ∀ {ps : List Ty} {r : Ty}, Exp [] ps r → α}
+    {name : String} {ps : List Ty} {r : Ty} {body : Exp [] ps r}
     (h : ∀ f, T.get? name = some f → f = ⟨name, ps, r, body⟩) :
     ∀ f, T.get? name = some f → F f.body = F body := by
   intro f hf; rw [h f hf]
 
 /-- The body of a call site satisfies `Exp.Coh` when the site does and the table does. -/
-theorem coh_body {T : FnTable} (hT : T.Coh) {name : String} {ps : List Ty} {r : Ty} {body : Exp ps r}
+theorem coh_body {T : FnTable} (hT : T.Coh) {name : String} {ps : List Ty} {r : Ty} {body : Exp [] ps r}
     (h : match T.get? name with | some f => f = ⟨name, ps, r, body⟩ | none => body.Coh T) :
     body.Coh T ∧ ∀ f, T.get? name = some f → f = ⟨name, ps, r, body⟩ := by
   split at h
@@ -178,14 +178,14 @@ theorem coh_body {T : FnTable} (hT : T.Coh) {name : String} {ps : List Ty} {r : 
 macro "fold_spec" fold:ident plain:ident hT:ident : tactic => `(tactic| (
   intro Γ t e
   induction e with
-  | call name body args ih =>
+  | callB name body args ih =>
     intro h
     obtain ⟨hb, hf⟩ := coh_body $hT h
     simp only [$fold:ident, $plain:ident]
     first
     | exact FM.callee_name_spec _ (ih hb) (coh_val hf)
     | exact FM.map_spec _ (FM.callee_name_spec _ (ih hb) (coh_val hf))
-  | callRef name req body args k ihb ihk =>
+  | callRefB name req body args k ihb ihk =>
     intro h
     obtain ⟨hb, hf⟩ := coh_body $hT h.1
     simp only [$fold:ident, $plain:ident]
@@ -204,10 +204,12 @@ macro "fold_spec" fold:ident plain:ident hT:ident : tactic => `(tactic| (
     simp only [$fold:ident, $plain:ident]
     exact FM.map_spec _ (ih h)
   | atom | prim | ok | err | ext | mk | read | guard =>
-    intro _; simp only [$fold:ident]; exact FM.pure_spec _))
+    intro _; simp only [$fold:ident]; exact FM.pure_spec _
+  | call m _ => exact nomatch m
+  | callRef m _ _ _ => exact nomatch m))
 
 
-theorem memNeedT_spec (T : FnTable) (hT : T.Coh) : ∀ {Γ : List Ty} {t : Ty} (e : Exp Γ t), e.Coh T →
+theorem memNeedT_spec (T : FnTable) (hT : T.Coh) : ∀ {Γ : List Ty} {t : Ty} (e : Exp [] Γ t), e.Coh T →
     FM.Spec (FM.NameR T fun f => f.body.memNeed) (memNeedT T e) e.memNeed := by
   fold_spec memNeedT Exp.memNeed hT
 
@@ -302,10 +304,10 @@ end MemForm
 
 /-- The memory need of a term as a form over its call sites, which does not enter callee
 bodies. A call's site has offset zero, and a call by reference adds the need of its rest. -/
-def Exp.memForm : {Γ : List Ty} → {t : Ty} → Exp Γ t → MemForm
+def Exp.memForm : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → MemForm
   | _, _, .let_ (s := s) e₁ e₂ => .shift s.size (.union e₁.memForm e₂.memForm)
   | _, _, .ite _ e₁ e₂ => .union e₁.memForm e₂.memForm
-  | _, _, .call name _ _ => .site name
+  | _, _, .callB name _ _ => .site name
   | _, _, .match_ (ε := ε) (α := α) _ eE eO =>
     .shift (Ty.result ε α).size (.union (.shift ε.size eE.memForm) (.shift α.size eO.memForm))
   | _, _, .extMut _ _ k => .shift 8 k.memForm
@@ -316,7 +318,7 @@ def Exp.memForm : {Γ : List Ty} → {t : Ty} → Exp Γ t → MemForm
   | _, _, .take (t := t) (dflt := _) _ _ k => .shift t.size k.memForm
   | _, _, .borrowShr (u := u) p body k => .shift (p.slotW + u.size) (.union body.memForm k.memForm)
   | _, _, .borrowMut (u := u) p body k => .shift (p.slotW + u.size) (.union body.memForm k.memForm)
-  | _, _, .callRef (r := r) name _ body args k =>
+  | _, _, .callRefB (r := r) name _ body args k =>
     .union (.site name) (.shift (args.frame (Flat.callConv body args) + r.size) k.memForm)
   | _, _, .loop (s := s) _ _ _ c body k =>
     .shift s.size (.union (.shift (17 + s.size) (.union c.memForm body.memForm)) k.memForm)
@@ -324,10 +326,10 @@ def Exp.memForm : {Γ : List Ty} → {t : Ty} → Exp Γ t → MemForm
 
 /-- `val` gives the callee of every call site of the term its memory need, the bytes from the
 callee's base pointer that the callee and its own callees use. -/
-def Exp.SiteVals (val : String → Nat) : {Γ : List Ty} → {t : Ty} → Exp Γ t → Prop
+def Exp.SiteVals (val : String → Nat) : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Prop
   | _, _, .let_ e₁ e₂ => e₁.SiteVals val ∧ e₂.SiteVals val
   | _, _, .ite _ e₁ e₂ => e₁.SiteVals val ∧ e₂.SiteVals val
-  | _, _, .call (ps := ps) (r := r) name body _ => val name = Flat.ctxSize ps + r.size + body.memNeed
+  | _, _, .callB (ps := ps) (r := r) name body _ => val name = Flat.ctxSize ps + r.size + body.memNeed
   | _, _, .match_ _ eE eO => eE.SiteVals val ∧ eO.SiteVals val
   | _, _, .extMut _ _ k => k.SiteVals val
   | _, _, .assign _ _ k => k.SiteVals val
@@ -336,16 +338,17 @@ def Exp.SiteVals (val : String → Nat) : {Γ : List Ty} → {t : Ty} → Exp Γ
   | _, _, .take (dflt := _) _ _ k => k.SiteVals val
   | _, _, .borrowShr _ body k => body.SiteVals val ∧ k.SiteVals val
   | _, _, .borrowMut _ body k => body.SiteVals val ∧ k.SiteVals val
-  | _, _, .callRef (r := r) name _ body args k =>
+  | _, _, .callRefB (r := r) name _ body args k =>
     val name = args.frame (Flat.callConv body args) + r.size + body.memNeed ∧ k.SiteVals val
   | _, _, .loop _ _ _ c body k => c.SiteVals val ∧ body.SiteVals val ∧ k.SiteVals val
   | _, _, _ => True
 
 /-- The form of a term gives its memory need when `val` gives each callee's. -/
-theorem Exp.memForm_eval (val : String → Nat) {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
+theorem Exp.memForm_eval (val : String → Nat) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
     e.SiteVals val → e.memForm.eval val = e.memNeed := by
-  induction e <;> intro h <;>
-    simp_all [Exp.memForm, Exp.SiteVals, Exp.memNeed] <;> omega
+  induction e <;> intro h
+  all_goals try exact nomatch ‹FMem _ []›
+  all_goals simp_all [Exp.memForm, Exp.SiteVals, Exp.memNeed] <;> omega
 
 /-- The data region's size of a program as a form over the call sites of `init` and `step`. -/
 def Program.memForm (p : Program) : MemForm :=

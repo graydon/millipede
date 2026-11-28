@@ -162,7 +162,7 @@ def mkArgs {Γ : List Ty} : (n : Nat) → List UInt64 → Args Γ (List.replicat
 denotation of the source term in a fresh world. -/
 def consistent (f : TestFn) (xs : List UInt64) : Bool :=
   let ω : Oracle := ⟨fun _ _ => ⟨0, []⟩⟩
-  let v := (f.exp.denote ω (mkEnv f.arity xs.reverse) World.init).1
+  let v := (f.exp.denote ω .nil (mkEnv f.arity xs.reverse) World.init).1
   f.ref xs == f.fn xs && f.ref xs == v
 where
   /-- the environment for the parameters -/
@@ -234,7 +234,7 @@ def inputOracle (inp : List UInt8) : Oracle :=
     else ⟨0, []⟩⟩
 
 /-- The step of the harness of `f`. -/
-def TestFn.step (f : TestFn) : Exp [Ty.unit] Ty.unit := wordHarness f.name f.arity f.exp
+def TestFn.step (f : TestFn) : Exp [] [Ty.unit] Ty.unit := wordHarness f.name f.arity f.exp
 
 /-- The program that tests `f`. -/
 def TestFn.program (f : TestFn) : Program :=
@@ -245,7 +245,7 @@ def TestFn.program (f : TestFn) : Program :=
 /-- Generate the ELF `<name>.0.elf` and the input file `<name>.0.in` of a function tested through
 the stdin harness, and `<name>.cases` with the single line `0 <cases> stdin`. -/
 def genHarness (comp : Program → Except String ByteArray) (dir : String) (limit : Nat) (f : TestFn)
-    (h : Exp [Ty.unit] Ty.unit) : IO Bool := do
+    (h : Exp [] [Ty.unit] Ty.unit) : IO Bool := do
   if let some (prog, inp, n) := f.custom then
     match comp prog with
     | .error e => IO.eprintln s!"differential: {f.name}: compile failed: {e}"; return false
@@ -305,7 +305,7 @@ def main (args : List String) : IO UInt32 := do
     let t := linuxOf (← envLinuxName)
     for f in allFuncs do
       let p := f.program
-      let cost (q : Program) := q.init.cost t.κ .copy + q.step.cost t.κ q.stepHb
+      let cost (q : Program) := q.init.cost t.κ .nil .copy + q.step.cost t.κ .nil q.stepHb
       let fired := Opt.names.filter fun n => cost (({ on := [n] } : Opt.Config).optimize t.κ t.φ p) < cost p
       IO.println s!"{f.name} {" ".intercalate fired}"
     return 0
@@ -316,7 +316,7 @@ def main (args : List String) : IO UInt32 := do
     let mut bad := 0
     for (m, e, ref) in doMutants do
       let caught := (inputs 2).any fun xs =>
-        ref xs != (e.denote ω (.cons (xs.getD 1 0) (.cons (xs.getD 0 0) .nil)) World.init).1
+        ref xs != (e.denote ω .nil (.cons (xs.getD 1 0) (.cons (xs.getD 0 0) .nil)) World.init).1
       IO.println s!"{if caught then "caught" else "MISSED"} {m}"
       unless caught do bad := bad + 1
     return if bad == 0 then 0 else 1
@@ -521,8 +521,8 @@ def main (args : List String) : IO UInt32 := do
     | none => return 2
     | some f =>
       let xs := rest.map (·.toNat!.toUInt64)
-      let e : Exp [] Ty.unit :=
-        .let_ (.call f.name f.exp (mkArgs f.arity xs.reverse))
+      let e : Exp [] [] Ty.unit :=
+        .let_ (.callB f.name f.exp (mkArgs f.arity xs.reverse))
           (.let_ (.ext ExtSig.exit (.word (.var .here) .nil)) (.atom (.lit (t := Ty.unit) ())))
       match compileWith (← envOpts) ⟨Ty.unit, e, Examples.keepUnit.exp⟩ x64Linux with
       | .error m => IO.eprintln m; return 1

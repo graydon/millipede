@@ -21,7 +21,7 @@ namespace Millipede.Tests.A64Reach
 
 open Millipede Millipede.Examples
 
-def bigInit (n : Nat) : Exp [] Ty.unit :=
+def bigInit (n : Nat) : Exp [] [] Ty.unit :=
   (Exp.ext sysWrite (EArgs.word (Atom.lit 1)
       (EArgs.bufIn (Buf.const (List.replicate n 97)) EArgs.nil))).let_
   ((Exp.ext sysWrite (EArgs.word (Atom.lit 1)

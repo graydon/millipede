@@ -491,7 +491,7 @@ def invFailure (g : MVarId) (invs : Array Syntax) (left : MessageData) :
   -- Obligations, a goal about `Exp.safe` of `f.exp` or of the relaxed `f.expR`.
   let safeOf? := goal.find? fun e => e.isAppOf ``Exp.safe
   if let some se := safeOf? then
-    let term := se.getArg! 3
+    let term := se.getArg! 5
     let some tn := term.getAppFn.constName? | throwError "mp_auto: the obligations of a term that is not \
       an `mp def`'s"
     -- The function need not be registered yet, since `mp def`'s own attempt runs before.
@@ -627,7 +627,7 @@ syntax (name := mpAutoCallsTac) "mp_auto_calls" : tactic
   let goal ← instantiateMVars (← getMainTarget)
   -- The function whose term's obligations, or whose contract, the goal states.
   let f? := ((goal.find? (·.isAppOf ``Exp.safe)).bind fun se =>
-      if se.getAppNumArgs > 3 then (se.getArg! 3).getAppFn.constName?.map Name.getPrefix
+      if se.getAppNumArgs > 5 then (se.getArg! 5).getAppFn.constName?.map Name.getPrefix
       else none) <|> (fnsOf env goal)[0]?.map (·.declName)
   let some f := f? | throwError "mp_auto_calls: the goal is neither a contract nor obligations"
   let isSafe := (goal.find? (·.isAppOf ``Exp.safe)).isSome

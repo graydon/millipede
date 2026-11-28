@@ -304,7 +304,7 @@ theorem Program.events_prefix (p : Program) (ω : Oracle) {m n : Nat} (h : m ≤
   | refl => exact List.prefix_refl _
   | step _ ih =>
     refine ih.trans ?_
-    obtain ⟨new, he, -⟩ := Exp.denote_syms ω p.step (.cons (p.run ω _).1 .nil) (p.run ω _).2
+    obtain ⟨new, he, -⟩ := Exp.denote_syms ω FEnv.silent_nil p.step (.cons (p.run ω _).1 .nil) (p.run ω _).2
     exact ⟨new, he.symm⟩
 
 /-- A refinement carried to the bytes. Whatever bytes a sound compiler produced for a safe program

@@ -12,7 +12,7 @@ public import Millipede.Core.Safe
 A program has no global variables. It owns one value, the root, of type `p.State`, which lives in
 static storage. `init` runs once and produces the root, and `step` then runs again and again, each
 time with `&mut root`. In the value semantics a `mut` parameter is a lens, so `step` receives the
-root's value and hands back its updated value, and its type is `Exp [State] State`. Every
+root's value and hands back its updated value, and its type is `Exp [] [State] State`. Every
 container the program uses is a field of the root or lives in a frame.
 
 Each step is a bounded term, so the step is the unit of cost accounting. A program's behaviour is
@@ -29,19 +29,19 @@ structure Program where
   /-- the type of the root -/
   State : Ty
   /-- builds the root -/
-  init : Exp [] State
+  init : Exp [] [] State
   /-- one reactor step with `&mut root`, which takes the root's value and returns its updated
   value -/
-  step : Exp [State] State
+  step : Exp [] [State] State
 
 namespace Program
 
 /-- The root and the world after `init` and `n` steps, under oracle `ω`. -/
 def run (p : Program) (ω : Oracle) : Nat → p.State.carrier × World
-  | 0 => p.init.denote ω .nil World.init
+  | 0 => p.init.denote ω .nil .nil World.init
   | n + 1 =>
     let s := p.run ω n
-    p.step.denote ω (.cons s.1 .nil) s.2
+    p.step.denote ω .nil (.cons s.1 .nil) s.2
 
 /-- The event trace after `init` and `n` steps. -/
 def events (p : Program) (ω : Oracle) (n : Nat) : List Event := (p.run ω n).2.events
@@ -58,14 +58,14 @@ def stepHb (p : Program) : Hb := if p.step.tailVar 0 then .whole 0 else .copy
 `ω`, which it takes only so that it has the shape of the other per-step statements. -/
 def stepCost (p : Program) (k : Nat) (_ω : Oracle) (κ : CostModel) : Nat :=
   match k with
-  | 0 => p.init.cost κ .copy
-  | _ + 1 => p.step.cost κ p.stepHb
+  | 0 => p.init.cost κ .nil .copy
+  | _ + 1 => p.step.cost κ .nil p.stepHb
 
 /-- The steps that reactor step `k` actually takes in the instrumented semantics, where step 0 is
 `init`. -/
 def stepSteps (p : Program) (ω : Oracle) (κ : CostModel) : Nat → Nat
-  | 0 => (p.init.exec ω κ .copy .nil World.init).steps
-  | k + 1 => (p.step.exec ω κ p.stepHb (.cons (p.run ω k).1 .nil) (p.run ω k).2).steps
+  | 0 => (p.init.exec ω .nil κ .nil .copy .nil World.init).steps
+  | k + 1 => (p.step.exec ω .nil κ .nil p.stepHb (.cons (p.run ω k).1 .nil) (p.run ω k).2).steps
 
 /-- The steps that a reactor step takes are at most its static bound. -/
 theorem stepSteps_le_stepCost (p : Program) (ω : Oracle) (κ : CostModel) (k : Nat) :
@@ -83,8 +83,8 @@ def wf (p : Program) : Bool :=
 
 /-- The program's obligations hold on every run, for every oracle. -/
 def Safe (p : Program) : Prop :=
-  ∀ ω : Oracle, p.init.safe ω .nil World.init ∧
-    ∀ n, p.step.safe ω (.cons (p.run ω n).1 .nil) (p.run ω n).2
+  ∀ ω : Oracle, p.init.safe ω .nil .nil World.init ∧
+    ∀ n, p.step.safe ω .nil (.cons (p.run ω n).1 .nil) (p.run ω n).2
 
 /-- A program without partial operations is `Safe`. -/
 theorem safe_of_total (p : Program) (hi : p.init.total = true) (hs : p.step.total = true) :
@@ -107,7 +107,7 @@ def footprint (p : Program) : Nat :=
 /-- After `exit`, a step changes nothing. -/
 theorem run_halted (p : Program) (ω : Oracle) (n : Nat) (h : p.halted ω n = true) :
     (p.run ω (n + 1)).2 = (p.run ω n).2 :=
-  Exp.denote_halted ω _ _ _ h
+  Exp.denote_halted ω FEnv.halts_nil _ _ _ h
 
 /-- `exit` ends the trace, since once halted the program stays halted and its trace is final. -/
 theorem events_halted (p : Program) (ω : Oracle) (n : Nat) (h : p.halted ω n = true) :

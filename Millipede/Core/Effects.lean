@@ -20,13 +20,16 @@ does not hold, which is what a capability token buys.
 
 namespace Millipede
 
+variable {Δ : List FSig} {S : FEnv Δ}
+
 /-- The extern symbols that `e` calls, callees included, with repeats. -/
-def Exp.syms : {Γ : List Ty} → {t : Ty} → Exp Γ t → List String
+def Exp.syms : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t → List String
   | _, _, .atom _ => []
   | _, _, .let_ e₁ e₂ => e₁.syms ++ e₂.syms
   | _, _, .ite _ e₁ e₂ => e₁.syms ++ e₂.syms
   | _, _, .prim _ _ => []
-  | _, _, .call _ body _ => body.syms
+  | _, _, .callB _ body _ => body.syms
+  | _, _, .call _ _ => []
   | _, _, .ok _ => []
   | _, _, .err _ => []
   | _, _, .match_ _ eE eO => eE.syms ++ eO.syms
@@ -40,9 +43,23 @@ def Exp.syms : {Γ : List Ty} → {t : Ty} → Exp Γ t → List String
   | _, _, .take (dflt := _) _ _ k => k.syms
   | _, _, .borrowShr _ body k => body.syms ++ k.syms
   | _, _, .borrowMut _ body k => body.syms ++ k.syms
-  | _, _, .callRef _ _ body _ k => body.syms ++ k.syms
+  | _, _, .callRefB _ _ body _ k => body.syms ++ k.syms
+  | _, _, .callRef _ _ k => k.syms
   | _, _, .guard _ => []
   | _, _, .loop _ _ _ c body k => c.syms ++ body.syms ++ k.syms
+
+/-- A function environment whose members append no events, so a call that names a member adds
+no extern symbol. -/
+def FEnv.Silent : {Δ : List FSig} → FEnv Δ → Prop
+  | _, .nil => True
+  | _, .cons f S => (∀ env w, (f env w).2.events = w.events) ∧ S.Silent
+
+@[simp] theorem FEnv.silent_nil : FEnv.nil.Silent := trivial
+
+theorem FEnv.Silent.get {s : FSig} : {Δ : List FSig} → {S : FEnv Δ} → S.Silent →
+    (m : FMem s Δ) → ∀ env w, (S.get m env w).2.events = w.events
+  | _, .cons _ _, h, .here, env, w => h.1 env w
+  | _, .cons _ _, h, .there m, env, w => FEnv.Silent.get h.2 m env w
 
 /-- The world `w'` is `w` with events appended, each of whose symbols satisfies `P`. -/
 def World.Adds (P : String → Prop) (w w' : World) : Prop :=
@@ -86,8 +103,8 @@ theorem loopDenote_adds {σ : Type} {P : String → Prop} (cond : UInt64 → σ 
     · exact (hc _ _ _).trans ((hb _ _ _).trans (ih _ _ _))
 
 /-- A run of `e` appends only events whose symbol is in `e.syms`, for every oracle. -/
-theorem Exp.denote_syms (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
-    ∀ (env : Env Γ) (w : World), World.Adds (· ∈ e.syms) w (e.denote ω env w).2 := by
+theorem Exp.denote_syms (ω : Oracle) (hS : S.Silent) {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) :
+    ∀ (env : Env Γ) (w : World), World.Adds (· ∈ e.syms) w (e.denote ω S env w).2 := by
   have l {P Q : String → Prop} {w w' : World} (h : World.Adds P w w') (hPQ : ∀ s, P s → Q s) :=
     h.mono hPQ
   induction e <;> intro env w
@@ -121,7 +138,12 @@ theorem Exp.denote_syms (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
       (l (ihk _ _) (by simp_all))
   case let_ ih₁ ih₂ =>
     exact (l (ih₁ _ _) (by simp_all [Exp.syms])).trans (l (ih₂ _ _) (by simp_all [Exp.syms]))
-  case call ih => exact l (ih _ _) (by simp [Exp.syms])
+  case callB ih => exact l (ih _ _) (by simp [Exp.syms])
+  case call m args =>
+    exact ⟨[], by simp [Exp.denote, hS.get m], by simp⟩
+  case callRef m args k ih =>
+    simp only [Exp.denote, Exp.syms]
+    refine World.Adds.trans (P := (· ∈ k.syms)) ⟨[], by simp [hS.get m], by simp⟩ (ih _ _)
   case assign ih => exact l (ih _ _) (by simp [Exp.syms])
   case put ih => exact l (ih _ _) (by simp [Exp.syms])
   case take ih => exact l (ih _ _) (by simp [Exp.syms])
@@ -129,20 +151,20 @@ theorem Exp.denote_syms (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
     exact (l (ih₁ _ _) (by simp_all [Exp.syms])).trans (l (ih₂ _ _) (by simp_all [Exp.syms]))
   case borrowMut ih₁ ih₂ =>
     exact (l (ih₁ _ _) (by simp_all [Exp.syms])).trans (l (ih₂ _ _) (by simp_all [Exp.syms]))
-  case callRef ih₁ ih₂ =>
+  case callRefB ih₁ ih₂ =>
     exact (l (ih₁ _ _) (by simp_all [Exp.syms])).trans (l (ih₂ _ _) (by simp_all [Exp.syms]))
   all_goals exact World.Adds.refl _ _
 
 /-- No run of `e`, under any oracle, from any world and environment, appends an event whose
 symbol is in `S`. -/
-def Exp.NoCalls {Γ : List Ty} {t : Ty} (e : Exp Γ t) (S : List String) : Prop :=
-  ∀ (ω : Oracle) (env : Env Γ) (w : World), World.Adds (· ∉ S) w (e.denote ω env w).2
+def Exp.NoCalls {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) (S : FEnv Δ) (ns : List String) : Prop :=
+  ∀ (ω : Oracle) (env : Env Γ) (w : World), World.Adds (· ∉ ns) w (e.denote ω S env w).2
 
-/-- `e.NoCalls S` when no symbol of `e` is in `S`, which the kernel decides. -/
-theorem Exp.noCalls_of_syms {Γ : List Ty} {t : Ty} (e : Exp Γ t) (S : List String)
-    (h : (e.syms.all fun s => !S.contains s) = true) : e.NoCalls S := by
+/-- `e.NoCalls S ns` when no symbol of `e` is in `ns`, which the kernel decides. -/
+theorem Exp.noCalls_of_syms (hS : S.Silent) {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) (ns : List String)
+    (h : (e.syms.all fun s => !ns.contains s) = true) : e.NoCalls S ns := by
   intro ω env w
-  refine (e.denote_syms ω env w).mono fun s hs => ?_
+  refine (e.denote_syms ω hS env w).mono fun s hs => ?_
   have := List.all_eq_true.mp h s hs
   simpa using this
 
@@ -152,8 +174,8 @@ def Program.NoCalls (p : Program) (S : List String) : Prop :=
   ∀ (ω : Oracle) (n : Nat), ∀ ev ∈ p.events ω n, ev.sym ∉ S
 
 /-- A program calls no symbol of `S` when neither `init` nor `step` does. -/
-theorem Program.noCalls_of (p : Program) (S : List String) (hi : p.init.NoCalls S)
-    (hs : p.step.NoCalls S) : p.NoCalls S := by
+theorem Program.noCalls_of (p : Program) (S : List String) (hi : p.init.NoCalls .nil S)
+    (hs : p.step.NoCalls .nil S) : p.NoCalls S := by
   intro ω n
   induction n with
   | zero =>
@@ -170,5 +192,32 @@ theorem Program.noCalls_of (p : Program) (S : List String) (hi : p.init.NoCalls 
     rcases hm with hm | hm
     · exact ih ev hm
     · exact hn ev hm
+
+/-- `true` if no extern call occurs in `e`, including inside the bodies of called functions. A call by name is
+not pure, because its callee's body is not part of `e`. -/
+def Exp.isPure : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t → Bool
+  | _, _, .atom _ => true
+  | _, _, .let_ e₁ e₂ => e₁.isPure && e₂.isPure
+  | _, _, .ite _ e₁ e₂ => e₁.isPure && e₂.isPure
+  | _, _, .prim _ _ => true
+  | _, _, .callB _ body _ => body.isPure
+  | _, _, .call _ _ => false
+  | _, _, .ok _ => true
+  | _, _, .err _ => true
+  | _, _, .match_ _ eE eO => eE.isPure && eO.isPure
+  | _, _, .ext _ _ => false
+  | _, _, .extMut _ _ _ => false
+  | _, _, .mk _ _ => true
+  | _, _, .read _ => true
+  | _, _, .assign _ _ k => k.isPure
+  | _, _, .case _ _ eP eQ => eP.isPure && eQ.isPure
+  | _, _, .put _ _ _ k => k.isPure
+  | _, _, .take (dflt := _) _ _ k => k.isPure
+  | _, _, .borrowShr _ body k => body.isPure && k.isPure
+  | _, _, .borrowMut _ body k => body.isPure && k.isPure
+  | _, _, .callRefB _ _ body _ k => body.isPure && k.isPure
+  | _, _, .callRef _ _ _ => false
+  | _, _, .guard _ => true
+  | _, _, .loop _ _ _ c body k => c.isPure && body.isPure && k.isPure
 
 end Millipede

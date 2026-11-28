@@ -20,13 +20,13 @@ namespace Millipede.Opt
 open Millipede
 
 /-- Rewrites bottom-up with `f`. -/
-def _root_.Millipede.Exp.bu (f : ∀ {Γ : List Ty} {t : Ty}, Exp Γ t → Exp Γ t) :
-    {Γ : List Ty} → {t : Ty} → Exp Γ t → Exp Γ t
+def _root_.Millipede.Exp.bu (f : ∀ {Γ : List Ty} {t : Ty}, Exp [] Γ t → Exp [] Γ t) :
+    {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Exp [] Γ t
   | _, _, .atom a => f (.atom a)
   | _, _, .let_ e₁ e₂ => f (.let_ (e₁.bu f) (e₂.bu f))
   | _, _, .ite c e₁ e₂ => f (.ite c (e₁.bu f) (e₂.bu f))
   | _, _, .prim p args => f (.prim p args)
-  | _, _, .call n body args => f (.call n (body.bu f) args)
+  | _, _, .callB n body args => f (.callB n (body.bu f) args)
   | _, _, .ok a => f (.ok a)
   | _, _, .err a => f (.err a)
   | _, _, .match_ s eE eO => f (.match_ s (eE.bu f) (eO.bu f))
@@ -40,18 +40,24 @@ def _root_.Millipede.Exp.bu (f : ∀ {Γ : List Ty} {t : Ty}, Exp Γ t → Exp �
   | _, _, .take (dflt := _) p i k => f (.take p i (k.bu f))
   | _, _, .borrowShr p b k => f (.borrowShr p (b.bu f) (k.bu f))
   | _, _, .borrowMut p b k => f (.borrowMut p (b.bu f) (k.bu f))
-  | _, _, .callRef n req b args k => f (.callRef n req (b.bu f) args (k.bu f))
+  | _, _, .callRefB n req b args k => f (.callRefB n req (b.bu f) args (k.bu f))
   | _, _, .guard g => f (.guard g)
   | _, _, .loop n cs init c b k => f (.loop n cs init (c.bu f) (b.bu f) (k.bu f))
 
-theorem bu_denote (R : Pass) (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
-    ∀ (env : Env Γ) (w : World), (e.bu R.run).denote ω env w = e.denote ω env w := by
-  induction e <;> intro env w <;> rw [Exp.bu, R.denote] <;> simp only [Exp.denote, *]
+theorem bu_denote (R : Pass) (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
+    ∀ (env : Env Γ) (w : World), (e.bu R.run).denote ω .nil env w = e.denote ω .nil env w := by
+  induction e <;> intro env w
+  fmem_nil
+  all_goals rw [Exp.bu, R.denote]
+  all_goals simp only [Exp.denote, *]
 
-theorem bu_safe (R : Pass) (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
-    ∀ (env : Env Γ) (w : World), e.safe ω env w → (e.bu R.run).safe ω env w := by
-  induction e <;> intro env w hs <;> rw [Exp.bu] <;> apply R.safe <;>
-    simp only [Exp.safe, bu_denote] at hs ⊢
+theorem bu_safe (R : Pass) (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
+    ∀ (env : Env Γ) (w : World), e.safe ω .nil env w → (e.bu R.run).safe ω .nil env w := by
+  induction e <;> intro env w hs
+  fmem_nil
+  all_goals rw [Exp.bu]
+  all_goals apply R.safe
+  all_goals simp only [Exp.safe, bu_denote] at hs ⊢
   case loop ihc ihb ihk =>
     exact ⟨loopSafe_imp _ _ _ _ _ _ (fun _ _ _ h => ihc _ _ h) (fun _ _ _ h => ihb _ _ h) _ _ _ _
       hs.1, ihk _ _ hs.2⟩

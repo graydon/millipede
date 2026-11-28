@@ -36,7 +36,7 @@ def a64Image (P : Lin.Prog) : Option Image :=
   | .error _ => none
 
 /-- Run the arm64 code of a Core term with its parameters' bytes in the data region. -/
-def a64Run (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Γ t) (env : Env Γ) (fuel : Nat) :
+def a64Run (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (env : Env Γ) (fuel : Nat) :
     Option (List UInt8 × List Event) := do
   let img ← a64Image (linOfB e)
   let s₀ := img.init A64.linux

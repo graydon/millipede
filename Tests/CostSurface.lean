@@ -20,7 +20,7 @@ open Millipede
 /-- `x + 1`. -/
 mp def addOne (x : UInt64) : UInt64 := x +% 1
 
-mp cost addOne ≤ addOne.exp.cost κ .copy := by mp_cost_static
+mp cost addOne ≤ addOne.exp.cost κ .nil .copy := by mp_cost_static
 
 /-- `x + 2`. -/
 mp def addTwo (x : UInt64) : UInt64 := x +% 2
@@ -41,7 +41,7 @@ second contract for a function. -/
 /--
 error: mp cost: the proof does not establish `Millipede.Tests.CostSurface.addThree.cost`, which is
   ∀ (κ : CostModel) (ω : Oracle) (w : World) (x : UInt64),
-    (Exp.exec ω κ Hb.copy addThree.exp (Env.cons x Env.nil) w).steps ≤ 0
+    (Exp.exec ω FEnv.nil κ CostEnv.nil Hb.copy addThree.exp (Env.cons x Env.nil) w).steps ≤ 0
 -/
 #guard_msgs in
 mp cost addThree ≤ 0 := by mp_cost_static
@@ -53,7 +53,7 @@ error: mp cost: `Millipede.Tests.CostSurface.addOne.cost` is already stated; a f
 mp cost addOne ≤ 1000 := by mp_cost_static
 
 example : ¬ ∀ (κ : CostModel) (ω : Oracle) (w : World) (x : UInt64),
-    (Exp.exec ω κ Hb.copy addThree.exp (Env.cons x Env.nil) w).steps ≤ 0 := fun h => by
+    (Exp.exec ω FEnv.nil κ CostEnv.nil Hb.copy addThree.exp (Env.cons x Env.nil) w).steps ≤ 0 := fun h => by
   have := h ⟨0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0⟩ ⟨fun _ _ => ⟨0, []⟩⟩ World.init 0
   simp [addThree.exp, Exp.exec, Prim.cost] at this
 

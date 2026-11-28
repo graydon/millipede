@@ -205,7 +205,7 @@ theorem InW.ownS_ge {bp' x : Nat} : ∀ {ps : List Ty} {offs : List Nat} {W : Li
   | [], _, _, h => (h : False).elim
   | _ :: _, [], _, h => (h : False).elim
 
-theorem HoleAv.none_of {Γ : List Ty} {t : Ty} {e : Exp Γ t} {S : List SI}
+theorem HoleAv.none_of {Γ : List Ty} {t : Ty} {e : Exp [] Γ t} {S : List SI}
     (h : ∀ i, (S.getD i default).hole = none) : HoleAv e S :=
   fun i H hH => by rw [h i] at hH; cases hH
 
@@ -291,9 +291,9 @@ theorem word_ok_params {ps : List Ty} (wp : Nat → Bool) :
 the other arguments into the callee's region at the watermark `n`, and puts the callee's base
 pointer in `RX`. The callee, run in its frame from there in tail mode `tmc`, then has its
 hypotheses. -/
-theorem call_entry {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp ps r) (args : Args Γ ps)
+theorem call_entry {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp [] ps r) (args : Args Γ ps)
     {W : List Bool} {ρ : List Loc} {S : List SI} {n d bp : Nat} {env : Env Γ} {f : Frame}
-    {h : Heap} {w : World} {tm : Tl} (H : MHyp ω (.call name body args) tm L W ρ S n d bp env f h w)
+    {h : Heap} {w : World} {tm : Tl} (H : MHyp ω (.callB name body args) tm L W ρ S n d bp env f h w)
     (tmc : Tl) (hCc : body.Conf tmc = true)
     (hOc : tmc.Ok (allW ps) (paramLocs body.wordParam ps 0 0)) (hvc : tmc.vars = [])
     (hdc : tmc.dsz r ≤ r.size) :
@@ -346,28 +346,28 @@ theorem call_entry {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp ps r) 
 then returns the words `ret` to the caller's slots `dst…`. Back in the caller's frame, `BP` and the
 slots from `FR` on are as before the call except for the returned words, and nothing below the
 watermark has changed. Then `c₂` runs. -/
-theorem call_sim {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp ps r) (args : Args Γ ps)
+theorem call_sim {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp [] ps r) (args : Args Γ ps)
     (ih : MSoundAt κ ω body) {W : List Bool} {ρ : List Loc} {S : List SI} {n d bp : Nat}
     {env : Env Γ} {f : Frame} {h : Heap} {w : World}
-    {tm : Tl} (H : MHyp ω (.call name body args) tm L W ρ S n d bp env f h w)
+    {tm : Tl} (H : MHyp ω (.callB name body args) tm L W ρ S n d bp env f h w)
     (tmc : Tl) (hCc : body.Conf tmc = true)
     (hOc : tmc.Ok (allW ps) (paramLocs body.wordParam ps 0 0)) (hvc : tmc.vars = [])
     (hhc : tmc.hb = .copy) (hdc : tmc.dsz r ≤ r.size) (fr mem : Nat) (ret : List Operand) (dst : Nat) {β : Type} {c₂ : Stmt}
     {k : List Kont} {c : Nat} {Q : β → Frame → Heap → Prop} {prot pf : Nat → Prop} {r₂ : Out β}
     (hp : ∀ a, prot a → a < bp + n)
-    (hhalt : (body.exec ω κ .copy (args.denote env) w).world.halted = true →
-      r₂.world = (body.exec ω κ .copy (args.denote env) w).world)
+    (hhalt : (body.exec ω .nil κ .nil .copy (args.denote env) w).world.halted = true →
+      r₂.world = (body.exec ω .nil κ .nil .copy (args.denote env) w).world)
     (hbp : ∀ f₂ f₁ : Frame, f₂ BP = f BP → (f₂.writes dst (ret.map (Operand.eval f₁))) BP = f BP)
     (hpf : ∀ (f₂ f₁ : Frame) x, (∀ y, FR ≤ y → f₂ y = f y) → FR ≤ x → pf x →
       (f₂.writes dst (ret.map (Operand.eval f₁))) x = f x)
     (h₂ : ∀ (f₁ f₂ : Frame) (m₁ : Heap), f₂ BP = f BP → (∀ x, FR ≤ x → f₂ x = f x) →
       TQ tmc (bp + n) (ctxSize ps) (paramLocs body.wordParam ps 0 0)
-        (ownS (bp + n) (paramOffs ps 0)) r (body.exec ω κ .copy (args.denote env) w).val f₁ m₁ →
+        (ownS (bp + n) (paramOffs ps 0)) r (body.exec ω .nil κ .nil .copy (args.denote env) w).val f₁ m₁ →
       (∀ a, a < bp + n → m₁ (UInt64.ofNat a) = h (UInt64.ofNat a)) →
-      (body.exec ω κ .copy (args.denote env) w).world.halted = false →
+      (body.exec ω .nil κ .nil .copy (args.denote env) w).world.halted = false →
       MSim κ ω L ⟨c₂, k, f₂.writes dst (ret.map (Operand.eval f₁)), m₁,
-        (body.exec ω κ .copy (args.denote env) w).world,
-        c + (Tick.call (ctxWords ps + width r)).cost κ + (body.exec ω κ .copy (args.denote env) w).steps⟩
+        (body.exec ω .nil κ .nil .copy (args.denote env) w).world,
+        c + (Tick.call (ctxWords ps + width r)).cost κ + (body.exec ω .nil κ .nil .copy (args.denote env) w).steps⟩
         k Q prot r₂ pf) :
     MSim κ ω L ⟨.seq (.tick (.call (ctxWords ps + width r))) (.seq (argsPass body.wordParam args ρ n 0)
         (.seq (.bin .add RX (.slot BP) (.imm (UInt64.ofNat n)))
@@ -375,7 +375,7 @@ theorem call_sim {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp ps r) (a
           (ctxSize ps + r.size) (ctxSize ps)) ret (callOps body.wordParam ps) dst) c₂))),
         k, f, h, w, c⟩ k Q prot
       ⟨r₂.val, r₂.world, (Tick.call (ctxWords ps + width r)).cost κ +
-        ((body.exec ω κ .copy (args.denote env) w).steps + r₂.steps)⟩ pf := by
+        ((body.exec ω .nil κ .nil .copy (args.denote env) w).steps + r₂.steps)⟩ pf := by
   obtain ⟨f₁, f₂, h₁, hr₁, hrun₂, hb₁, hf₂f, hk₂, hout₁, Hc⟩ :=
     call_entry (κ := κ) name body args H tmc hCc hOc hvc hdc
   have hstep := MSim.call_step (name := name) (fr := fr) (mem := mem) (k := k) (Q := Q) (pf := pf)
@@ -396,23 +396,25 @@ theorem call_sim {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp ps r) (a
     (MSim.runs H.run hrun₂ (by rw [hf₂f, hb₁]) (fun _ _ => rfl) hstep))
 
 /-- Whether a term's tails compute into slots does not depend on the slots. -/
-theorem _root_.Millipede.Exp.conf_word {Γ : List Ty} {t : Ty} (e : Exp Γ t) (k k' : Nat) :
+theorem _root_.Millipede.Exp.conf_word {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (k k' : Nat) :
     e.Conf (.word k) = e.Conf (.word k') := by
-  induction e <;> simp_all [Exp.Conf, Tl.up]
+  induction e
+  all_goals try exact nomatch (‹FMem _ []›)
+  all_goals simp_all [Exp.Conf, Tl.up]
 
 /-- The result of a call as the next code sees it, when the program has not halted. The frame
 keeps `BP` and the slots from `FR` on except the `cnt` slots from `dst`, the memory below the
 watermark is unchanged, and `R` holds. The continuation `c₂` then runs. -/
-abbrev CallCont (κ : CostModel) (ω : Oracle) (L : Span) {Γ ps : List Ty} {r : Ty} (body : Exp ps r)
+abbrev CallCont (κ : CostModel) (ω : Oracle) (L : Span) {Γ ps : List Ty} {r : Ty} (body : Exp [] ps r)
     (args : Args Γ ps) (env : Env Γ) (w : World) (bp n c : Nat) (f : Frame) (h : Heap)
     (k : List Kont) {β : Type} (Q : β → Frame → Heap → Prop) (prot pf : Nat → Prop) (r₂ : Out β)
     (c₂ : Stmt) (dst cnt : Nat) (R : Frame → Heap → Prop) : Prop :=
   ∀ (f₂ : Frame) (m₁ : Heap), f₂ BP = f BP → (∀ x, FR ≤ x → (x < dst ∨ dst + cnt ≤ x) →
     f₂ x = f x) → R f₂ m₁ →
     (∀ a, a < bp + n → m₁ (UInt64.ofNat a) = h (UInt64.ofNat a)) →
-    (body.exec ω κ .copy (args.denote env) w).world.halted = false →
-    MSim κ ω L ⟨c₂, k, f₂, m₁, (body.exec ω κ .copy (args.denote env) w).world,
-      c + (Tick.call (ctxWords ps + width r)).cost κ + (body.exec ω κ .copy (args.denote env) w).steps⟩
+    (body.exec ω .nil κ .nil .copy (args.denote env) w).world.halted = false →
+    MSim κ ω L ⟨c₂, k, f₂, m₁, (body.exec ω .nil κ .nil .copy (args.denote env) w).world,
+      c + (Tick.call (ctxWords ps + width r)).cost κ + (body.exec ω .nil κ .nil .copy (args.denote env) w).steps⟩
       k Q prot r₂ pf
 
 theorem Frame.writes_out : ∀ (f : Frame) (d : Nat) (vs : List UInt64) (x : Nat),
@@ -439,18 +441,18 @@ theorem retSlots_eval (f : Frame) (k n : Nat) :
 
 /-- A result returned as words, from the callee's slots from `FR + q` when the callee is lowered in
 `Tl.word`, into the slots from `dst`, which are above `BP` and include no protected slot. -/
-theorem call_ret_word {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp ps r)
+theorem call_ret_word {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp [] ps r)
     (args : Args Γ ps) (ih : MSoundAt κ ω body) {W : List Bool} {ρ : List Loc} {S : List SI}
     {n d bp : Nat} {env : Env Γ} {f : Frame} {h : Heap} {w : World} {tm : Tl}
-    (H : MHyp ω (.call name body args) tm L W ρ S n d bp env f h w)
+    (H : MHyp ω (.callB name body args) tm L W ρ S n d bp env f h w)
     (hwc : body.Conf (.word (FR + slotsIn (paramLocs body.wordParam ps 0 0))) = true) (dst : Nat)
     (hdst : BP < dst) {β : Type} {c₂ : Stmt} {k : List Kont} {c : Nat}
     {Q : β → Frame → Heap → Prop} {prot pf : Nat → Prop} {r₂ : Out β} (hp : ∀ a, prot a → a < bp + n)
-    (hhalt : (body.exec ω κ .copy (args.denote env) w).world.halted = true →
-      r₂.world = (body.exec ω κ .copy (args.denote env) w).world)
+    (hhalt : (body.exec ω .nil κ .nil .copy (args.denote env) w).world.halted = true →
+      r₂.world = (body.exec ω .nil κ .nil .copy (args.denote env) w).world)
     (hpf : ∀ x, FR ≤ x → pf x → x < dst ∨ dst + r.slotN ≤ x)
     (h₂ : CallCont κ ω L body args env w bp n c f h k Q prot pf r₂ c₂ dst r.slotN fun f₂ _ =>
-      WordsRel r (body.exec ω κ .copy (args.denote env) w).val f₂ dst) :
+      WordsRel r (body.exec ω .nil κ .nil .copy (args.denote env) w).val f₂ dst) :
     MSim κ ω L ⟨.seq (.tick (.call (ctxWords ps + width r))) (.seq (argsPass body.wordParam args ρ n 0)
         (.seq (.bin .add RX (.slot BP) (.imm (UInt64.ofNat n)))
         (.seq (.call name (FR + slotsIn (paramLocs body.wordParam ps 0 0) + max r.slotN body.slotNeed)
@@ -460,7 +462,7 @@ theorem call_ret_word {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp ps 
           (retSlots (FR + slotsIn (paramLocs body.wordParam ps 0 0)) r.slotN)
           (callOps body.wordParam ps) dst) c₂))), k, f, h, w, c⟩ k Q prot
       ⟨r₂.val, r₂.world, (Tick.call (ctxWords ps + width r)).cost κ +
-        ((body.exec ω κ .copy (args.denote env) w).steps + r₂.steps)⟩ pf := by
+        ((body.exec ω .nil κ .nil .copy (args.denote env) w).steps + r₂.steps)⟩ pf := by
   have hout : ∀ (f₂ f₁ : Frame) x, (x < dst ∨ dst + r.slotN ≤ x) →
       (f₂.writes dst ((retSlots (FR + slotsIn (paramLocs body.wordParam ps 0 0)) r.slotN).map
         (Operand.eval f₁))) x = f₂ x := fun f₂ f₁ x hx =>
@@ -478,16 +480,16 @@ theorem call_ret_word {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp ps 
 
 /-- A result left at the callee's destination, when the callee is lowered in mode `none`, is seen
 by the next code as bytes at `bp + n + ctxSize ps`. -/
-theorem call_ret_mem {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp ps r)
+theorem call_ret_mem {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp [] ps r)
     (args : Args Γ ps) (ih : MSoundAt κ ω body) {W : List Bool} {ρ : List Loc} {S : List SI}
     {n d bp : Nat} {env : Env Γ} {f : Frame} {h : Heap} {w : World} {tm : Tl}
-    (H : MHyp ω (.call name body args) tm L W ρ S n d bp env f h w) {β : Type} {c₂ : Stmt}
+    (H : MHyp ω (.callB name body args) tm L W ρ S n d bp env f h w) {β : Type} {c₂ : Stmt}
     {k : List Kont} {c : Nat} {Q : β → Frame → Heap → Prop} {prot pf : Nat → Prop} {r₂ : Out β}
     (hp : ∀ a, prot a → a < bp + n)
-    (hhalt : (body.exec ω κ .copy (args.denote env) w).world.halted = true →
-      r₂.world = (body.exec ω κ .copy (args.denote env) w).world)
+    (hhalt : (body.exec ω .nil κ .nil .copy (args.denote env) w).world.halted = true →
+      r₂.world = (body.exec ω .nil κ .nil .copy (args.denote env) w).world)
     (h₂ : CallCont κ ω L body args env w bp n c f h k Q prot pf r₂ c₂ BP 0 fun _ m₁ =>
-      Data.reprBytes (body.exec ω κ .copy (args.denote env) w).val (rd m₁ (bp + (n + ctxSize ps)) r.size)) :
+      Data.reprBytes (body.exec ω .nil κ .nil .copy (args.denote env) w).val (rd m₁ (bp + (n + ctxSize ps)) r.size)) :
     MSim κ ω L ⟨.seq (.tick (.call (ctxWords ps + width r))) (.seq (argsPass body.wordParam args ρ n 0)
         (.seq (.bin .add RX (.slot BP) (.imm (UInt64.ofNat n)))
         (.seq (.call name (FR + slotsIn (paramLocs body.wordParam ps 0 0) + body.slotNeed)
@@ -495,7 +497,7 @@ theorem call_ret_mem {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp ps r
           (lowerM body .none (paramLocs body.wordParam ps 0 0) (ctxSize ps + r.size) (ctxSize ps))
           [] (callOps body.wordParam ps) 0) c₂))), k, f, h, w, c⟩ k Q prot
       ⟨r₂.val, r₂.world, (Tick.call (ctxWords ps + width r)).cost κ +
-        ((body.exec ω κ .copy (args.denote env) w).steps + r₂.steps)⟩ pf :=
+        ((body.exec ω .nil κ .nil .copy (args.denote env) w).steps + r₂.steps)⟩ pf :=
   call_sim (κ := κ) name body args ih H .none (by simp) trivial rfl rfl (by simp [Tl.dsz]) _ _ [] 0 hp hhalt
     (fun _ _ h => by simpa [Frame.writes] using h) (fun _ _ x hk hx _ => by simpa [Frame.writes] using hk x hx)
     fun _ f₂ m₁ hf₂ hk₂ hv hm hh => h₂ f₂ m₁ hf₂ (fun x hx _ => hk₂ x hx)
@@ -505,8 +507,8 @@ theorem call_ret_mem {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp ps r
 callee runs there. A result that the callee computes into its slots is returned as words, into the
 destination slots or through the scratch slots from `REXT`, and any other result is copied from
 the callee's destination. -/
-theorem msound_call {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp ps r) (args : Args Γ ps)
-    (ih : MSoundAt κ ω body) : MSoundAt κ ω (.call name body args) := by
+theorem msound_call {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp [] ps r) (args : Args Γ ps)
+    (ih : MSoundAt κ ω body) : MSoundAt κ ω (.callB name body args) := by
   refine .leafW (fun L W ρ S n d bp env k f h w c H => ?_) fun K L W ρ S n d bp env k f h w c H => ?_
   all_goals
     have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above
@@ -520,8 +522,8 @@ theorem msound_call {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp ps r)
       have hcap := Ty.slotN_le hts
       refine (call_ret_word (κ := κ) name body args ih H hwc REXT (by decide)
         (c₂ := stSlots (scalarWidth r.size) (.slot BP) d REXT r.slotN)
-        (Q := TQ .none bp d ρ S r) (r₂ := (⟨(body.exec ω κ .copy (args.denote env) w).val,
-          (body.exec ω κ .copy (args.denote env) w).world, 0⟩ : Out r.carrier)) (fun a ha => ha.1) (fun _ => rfl)
+        (Q := TQ .none bp d ρ S r) (r₂ := (⟨(body.exec ω .nil κ .nil .copy (args.denote env) w).val,
+          (body.exec ω .nil κ .nil .copy (args.denote env) w).world, 0⟩ : Out r.carrier)) (fun a ha => ha.1) (fun _ => rfl)
         (fun x hx _ => by simp only [REXT, FR, SLOT_CAP] at hx hcap ⊢; omega)
         fun f₂ m₁ hf₂ _ hv _ hh => ?_).of_eq (by simp [Exp.exec]) (by simp [Exp.exec])
           (by simp [Exp.exec, Tick.cost])
@@ -534,8 +536,8 @@ theorem msound_call {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp ps r)
         exact wr_out (by omega) (by omega) (by unfold InR at h2; omega)
     · -- the result copied from the callee's destination
       refine (call_ret_mem (κ := κ) name body args ih H (c₂ := copyM (n + ctxSize ps) d r.size)
-        (Q := TQ .none bp d ρ S r) (r₂ := (⟨(body.exec ω κ .copy (args.denote env) w).val,
-          (body.exec ω κ .copy (args.denote env) w).world, 0⟩ : Out r.carrier)) (fun a ha => ha.1) (fun _ => rfl)
+        (Q := TQ .none bp d ρ S r) (r₂ := (⟨(body.exec ω .nil κ .nil .copy (args.denote env) w).val,
+          (body.exec ω .nil κ .nil .copy (args.denote env) w).world, 0⟩ : Out r.carrier)) (fun a ha => ha.1) (fun _ => rfl)
         fun f₂ m₁ hf₂ _ hv _ hh => ?_).of_eq (by simp [Exp.exec]) (by simp [Exp.exec])
           (by simp [Exp.exec, Tick.cost])
       have hf₂' : f₂ BP = UInt64.ofNat bp := hf₂.trans H.bpOk
@@ -555,8 +557,8 @@ theorem msound_call {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp ps r)
       rename_i hwc
       exact (call_ret_word (κ := κ) name body args ih H hwc K
         (by simp only [FR, BP] at hK ⊢; omega) (c₂ := .skip) (Q := TQ (.word K) bp d ρ S r)
-        (r₂ := (⟨(body.exec ω κ .copy (args.denote env) w).val,
-          (body.exec ω κ .copy (args.denote env) w).world, 0⟩ : Out r.carrier)) (fun a ha => ha.1) (fun _ => rfl)
+        (r₂ := (⟨(body.exec ω .nil κ .nil .copy (args.denote env) w).val,
+          (body.exec ω .nil κ .nil .copy (args.denote env) w).world, 0⟩ : Out r.carrier)) (fun a ha => ha.1) (fun _ => rfl)
         (fun x _ hp => Or.inl (SProt.lt_word H.tmOk hp))
         fun f₂ m₁ _ _ hv _ hh => MSim.reaches_done hh (Runs.skip _ _).run rfl rfl rfl
           hv (fun _ _ => rfl) fun _ _ _ => rfl).of_eq
@@ -564,8 +566,8 @@ theorem msound_call {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp ps r)
     · -- the result loaded from the callee's destination into the slots
       refine (call_ret_mem (κ := κ) name body args ih H
         (c₂ := ldSlots (scalarWidth r.size) K (.slot BP) (n + ctxSize ps) r.slotN)
-        (Q := TQ (.word K) bp d ρ S r) (r₂ := (⟨(body.exec ω κ .copy (args.denote env) w).val,
-          (body.exec ω κ .copy (args.denote env) w).world, 0⟩ : Out r.carrier)) (fun a ha => ha.1) (fun _ => rfl)
+        (Q := TQ (.word K) bp d ρ S r) (r₂ := (⟨(body.exec ω .nil κ .nil .copy (args.denote env) w).val,
+          (body.exec ω .nil κ .nil .copy (args.denote env) w).world, 0⟩ : Out r.carrier)) (fun a ha => ha.1) (fun _ => rfl)
         fun f₂ m₁ hf₂ hk₂ hv _ hh => ?_).of_eq (by simp [Exp.exec]) (by simp [Exp.exec])
           (by simp [Exp.exec, Tick.cost])
       obtain ⟨f', hld, hfb, hlo, hwv⟩ := load_words (κ := κ) (ω := ω) (L := L) (K := K)
@@ -1167,7 +1169,7 @@ theorem slots_cell_repr {τ : Ty} {n' : Nat} (sv : Slots τ.carrier n') {j : Nat
   rw [hc'] at this
   rw [rd_slice _ _ (n' * τ.size) _ _ hjb]; exact this
 
-theorem conf_k {Γ : List Ty} {t u : Ty} {e : Exp Γ t} {k : Exp Γ u} {tm : Tl}
+theorem conf_k {Γ : List Ty} {t u : Ty} {e : Exp [] Γ t} {k : Exp [] Γ u} {tm : Tl}
     (hk : ∀ tm', tm' ≠ .none → e.Conf tm' = k.Conf tm') (hC : e.Conf tm = true) : k.Conf tm = true := by
   cases tm with
   | none => exact k.conf_none
@@ -1176,7 +1178,7 @@ theorem conf_k {Γ : List Ty} {t u : Ty} {e : Exp Γ t} {k : Exp Γ u} {tm : Tl}
 
 /-- The case of `s.put i a; k`. -/
 theorem msound_put {Γ : List Ty} {t : Ty} {n' : Nat} {u : Ty} (p : Place Γ (.slots t n'))
-    (i : Atom Γ .u64) (a : Atom Γ t) (k : Exp Γ u) (hc : p.contig = true) (ih : MSoundAt κ ω k) :
+    (i : Atom Γ .u64) (a : Atom Γ t) (k : Exp [] Γ u) (hc : p.contig = true) (ih : MSoundAt κ ω k) :
     MSoundAt κ ω (.put p i a k) := by
   refine .intro fun tm L W ρ S n d bp env kk f h w c H => ?_
   have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above
@@ -1246,7 +1248,7 @@ theorem msound_put {Γ : List Ty} {t : Ty} {n' : Nat} {u : Ty} (p : Place Γ (.s
 
 /-- The case of `let x := s.take i; k`. -/
 theorem msound_take {Γ : List Ty} {t : Ty} {n' : Nat} {u : Ty} [Inhabited t.carrier]
-    (p : Place Γ (.slots t n')) (i : Atom Γ .u64) (k : Exp (t :: Γ) u) (hc : p.contig = true)
+    (p : Place Γ (.slots t n')) (i : Atom Γ .u64) (k : Exp [] (t :: Γ) u) (hc : p.contig = true)
     (ih : MSoundAt κ ω k) : MSoundAt κ ω (.take p i k) := by
   refine .intro fun tm L W ρ S n d bp env kk f h w c H => ?_
   have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above
@@ -1290,7 +1292,7 @@ theorem msound_take {Γ : List Ty} {t : Ty} {n' : Nat} {u : Ty} [Inhabited t.car
       else .seq (copyB (.slot RA) 0 (.slot BP) n t.size) (lowerM k tm.up (.own n :: ρ) (n + t.size) d),
       kk, f₃, h, w, c + (Tick.mem (p.depth + 1) (width t)).cost κ⟩ kk (TQ tm bp d ρ S u)
       (Prot bp n d (tm.dsz u) Γ S W)
-      (k.exec ω κ tm.up.hb (.cons ((Slots.cell (p.get env) j).getD default)
+      (k.exec ω .nil κ .nil tm.up.hb (.cons ((Slots.cell (p.get env) j).getD default)
         (p.set env (Slots.setCell (p.get env) j none))) w) (SProt ρ W) := by
     split
     · rename_i hsb

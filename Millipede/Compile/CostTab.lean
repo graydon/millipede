@@ -26,12 +26,12 @@ structure CostKey where
 deriving DecidableEq, Hashable
 
 /-- `Exp.cost` with each callee of the table visited once per mode. -/
-def Exp.costT (κ : CostModel) (T : FnTable) : {Γ : List Ty} → {t : Ty} → Hb → Exp Γ t → FM CostKey Nat
+def Exp.costT (κ : CostModel) (T : FnTable) : {Γ : List Ty} → {t : Ty} → Hb → Exp [] Γ t → FM CostKey Nat
   | _, _, hb, .let_ e₁ e₂ =>
     FM.bind2 (fun x y => κ.let_ + x + y) (Exp.costT κ T .copy e₁) (Exp.costT κ T hb.up e₂)
   | _, _, hb, .ite _ e₁ e₂ =>
     FM.bind2 (fun x y => κ.ite + max x y) (Exp.costT κ T hb e₁) (Exp.costT κ T hb e₂)
-  | _, _, _, .call (ps := ps) (r := r) name body _ =>
+  | _, _, _, .callB (ps := ps) (r := r) name body _ =>
     FM.map (κ.call + (ctxWords ps + r.words) * κ.word + ·)
       (FM.callee T name ⟨name, .copy⟩ (Exp.costT κ T .copy body))
   | _, _, hb, .match_ (ε := ε) (α := α) _ eE eO =>
@@ -53,34 +53,36 @@ def Exp.costT (κ : CostModel) (T : FnTable) : {Γ : List Ty} → {t : Ty} → H
   | _, _, hb, .borrowMut p body k =>
     FM.bind2 (fun x y => κ.ref + p.depth * κ.place + x + y) (Exp.costT κ T .split body)
       (Exp.costT κ T hb.up k)
-  | _, _, hb, .callRef (os := os) name _ body args k =>
+  | _, _, hb, .callRefB (os := os) name _ body args k =>
     FM.bind2 (fun x y => κ.call + args.cost κ + x + y)
       (FM.callee T name ⟨name, Hb.of !os.isEmpty⟩ (Exp.costT κ T (Hb.of !os.isEmpty) body))
       (Exp.costT κ T hb.up k)
   | _, _, hb, .loop (ts := ts) (s := s) n _ _ c body k =>
     FM.bind3 (fun x y z => κ.loop + s.words * κ.word + n * (κ.iter + s.words * κ.word + x + y) + z)
       (Exp.costT κ T .copy c) (Exp.costT κ T (Hb.of !ts.isEmpty) body) (Exp.costT κ T hb.up k)
-  | _, _, hb, e => FM.pure (e.cost κ hb)
+  | _, _, hb, e => FM.pure (e.cost κ .nil hb)
 
 /-- The memo of `Exp.costT` holds the step bound of the table's function in the key's mode. -/
 abbrev CostKey.R (κ : CostModel) (T : FnTable) : CostKey → Nat → Prop :=
-  FM.KeyR T CostKey.name fun k f => f.body.cost κ k.hb
+  FM.KeyR T CostKey.name fun k f => f.body.cost κ .nil k.hb
 
 theorem Exp.costT_spec (κ : CostModel) (T : FnTable) (hT : T.Coh) {Γ : List Ty} {t : Ty}
-    (e : Exp Γ t) : ∀ hb, e.Coh T → FM.Spec (CostKey.R κ T) (e.costT κ T hb) (e.cost κ hb) := by
+    (e : Exp [] Γ t) : ∀ hb, e.Coh T → FM.Spec (CostKey.R κ T) (e.costT κ T hb) (e.cost κ .nil hb) := by
   induction e with
-  | call name body args ih =>
+  | call m _ => nomatch m
+  | callRef m _ _ _ => nomatch m
+  | callB name body args ih =>
     intro hb h
     obtain ⟨hc, hf⟩ := Flat.coh_body hT h
     simp only [Exp.costT, Exp.cost]
     exact FM.map_spec _ (FM.callee_key_spec name ⟨name, .copy⟩ rfl (ih _ hc)
-      (Flat.coh_val (F := fun b => Exp.cost κ .copy b) hf))
-  | callRef name req body args k ihb ihk =>
+      (Flat.coh_val (F := fun b => Exp.cost κ .nil .copy b) hf))
+  | callRefB name req body args k ihb ihk =>
     intro hb h
     obtain ⟨hc, hf⟩ := Flat.coh_body hT h.1
     simp only [Exp.costT, Exp.cost]
     exact FM.bind2_spec _ (FM.callee_key_spec name ⟨name, _⟩ rfl (ihb _ hc)
-      (Flat.coh_val (F := fun b => Exp.cost κ _ b) hf)) (ihk _ h.2)
+      (Flat.coh_val (F := fun b => Exp.cost κ .nil _ b) hf)) (ihk _ h.2)
   | loop N cs init c body k ihc ihb ihk =>
     intro hb h
     simp only [Exp.costT, Exp.cost]
@@ -98,10 +100,10 @@ theorem Exp.costT_spec (κ : CostModel) (T : FnTable) (hT : T.Coh) {Γ : List Ty
     intro _ _; simp only [Exp.costT]; exact FM.pure_spec _
 
 /-- `Exp.stackBytes` with each callee of the table visited once. -/
-def Exp.stackBytesT (φ : FrameModel) (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp Γ t → FM String Nat
+def Exp.stackBytesT (φ : FrameModel) (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → FM String Nat
   | _, _, .let_ e₁ e₂ => FM.bind2 max (Exp.stackBytesT φ T e₁) (Exp.stackBytesT φ T e₂)
   | _, _, .ite _ e₁ e₂ => FM.bind2 max (Exp.stackBytesT φ T e₁) (Exp.stackBytesT φ T e₂)
-  | _, _, .call name body _ =>
+  | _, _, .callB name body _ =>
     FM.map (φ.frame (frameWords (calleeWords body)) + ·)
       (FM.callee T name name (Exp.stackBytesT φ T body))
   | _, _, .match_ _ eE eO => FM.bind2 max (Exp.stackBytesT φ T eE) (Exp.stackBytesT φ T eO)
@@ -112,7 +114,7 @@ def Exp.stackBytesT (φ : FrameModel) (T : FnTable) : {Γ : List Ty} → {t : Ty
   | _, _, .take (dflt := _) _ _ k => FM.map id (Exp.stackBytesT φ T k)
   | _, _, .borrowShr _ body k => FM.bind2 max (Exp.stackBytesT φ T body) (Exp.stackBytesT φ T k)
   | _, _, .borrowMut _ body k => FM.bind2 max (Exp.stackBytesT φ T body) (Exp.stackBytesT φ T k)
-  | _, _, .callRef name _ body _ k =>
+  | _, _, .callRefB name _ body _ k =>
     FM.bind2 (fun x y => max (φ.frame (frameWords (calleeWords body)) + x) y)
       (FM.callee T name name (Exp.stackBytesT φ T body)) (Exp.stackBytesT φ T k)
   | _, _, .loop _ _ _ c body k =>
@@ -121,7 +123,7 @@ def Exp.stackBytesT (φ : FrameModel) (T : FnTable) : {Γ : List Ty} → {t : Ty
   | _, _, e => FM.pure (e.stackBytes φ)
 
 theorem Exp.stackBytesT_spec (φ : FrameModel) (T : FnTable) (hT : T.Coh) :
-    ∀ {Γ : List Ty} {t : Ty} (e : Exp Γ t), e.Coh T →
+    ∀ {Γ : List Ty} {t : Ty} (e : Exp [] Γ t), e.Coh T →
       FM.Spec (FM.NameR T fun f => f.body.stackBytes φ) (e.stackBytesT φ T) (e.stackBytes φ) := by
   open Flat in fold_spec Exp.stackBytesT Exp.stackBytes hT
 

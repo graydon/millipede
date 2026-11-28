@@ -96,7 +96,7 @@ mp def eraseU : Unit :=
 example : eraseT.exp = eraseU.exp := rfl
 
 /-- The compiled image of a program whose `init` is the given term. -/
-def image (init : Exp [] Ty.unit) : Option (List UInt8) :=
+def image (init : Exp [] [] Ty.unit) : Option (List UInt8) :=
   ((compile ⟨Ty.unit, init, Examples.keepUnit.exp⟩ x64Linux).toOption).map (·.data.toList)
 
 #guard (image eraseT.exp).isSome && image eraseT.exp == image eraseU.exp
@@ -182,7 +182,7 @@ example := @zeroPage.analysed
 example := @byteAt.analysed
 example := @fillKiB.analysed
 example := @countKiB.analysed
-example : slotOf.fnRef.Safe := slotOf.Safe
+example : slotOf.fnRef.Safe (fun _ => .nil) := slotOf.Safe
 
 /-- Pages, KiB and bytes add up in bytes, with no premise against overflow beyond the bounds of
 `requires`. -/

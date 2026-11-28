@@ -95,8 +95,8 @@ theorem restCode_runs (tag ls po n' po' m qsize S bp : Nat) {f : Frame} {h : Hea
 
 /-- One arm of a `case`, which is a prelude that builds the arm's variable at `n' ≥ n` followed by
 the arm. -/
-theorem case_arm {Γ : List Ty} {a u : Ty} (eA : Exp (a :: Γ) u) (ihA : MSoundAt κ ω eA)
-    {e₀ : Exp Γ u} {pre : Stmt} {tm : Tl} {W : List Bool} {ρ : List Loc} {S : List SI}
+theorem case_arm {Γ : List Ty} {a u : Ty} (eA : Exp [] (a :: Γ) u) (ihA : MSoundAt κ ω eA)
+    {e₀ : Exp [] Γ u} {pre : Stmt} {tm : Tl} {W : List Bool} {ρ : List Loc} {S : List SI}
     {n n' d bp : Nat} {env : Env Γ} {x : a.carrier} {f₀ : Frame} {h₀ : Heap}
     {k : List Kont} {f₁ f₂ : Frame} {h₁ h₂ : Heap} {w : World} {c : Nat}
     (H : MHyp ω e₀ tm L W ρ S n d bp env f₀ h₀ w) (A : ArmOk e₀ eA tm W) (hnn : n ≤ n')
@@ -104,16 +104,16 @@ theorem case_arm {Γ : List Ty} {a u : Ty} (eA : Exp (a :: Γ) u) (ihA : MSoundA
     (hr : Runs κ ω L pre f₁ h₁ f₂ h₂) (hf₂ : f₂ BP = f₁ BP)
     (hm : ∀ y, y < bp + n' → h₂ (UInt64.ofNat y) = h₁ (UInt64.ofNat y))
     (hx : Data.reprBytes x (rd h₂ (bp + n') a.size)) (henv : MEnvRel h₁ bp env ρ S)
-    (hfe : FEnvRel f₁ env ρ) (hs : eA.safe ω (.cons x env) w)
+    (hfe : FEnvRel f₁ env ρ) (hs : eA.safe ω .nil (.cons x env) w)
     (hbL : L.lo ≤ bp ∧ bp + n' + (a.size + eA.memNeed) ≤ L.hi) :
     MSim κ ω L ⟨.seq pre (lowerM eA tm.up (.own n' :: ρ) (n' + a.size) d), k, f₁, h₁, w, c⟩ k
-      (TQ tm bp d ρ S u) (Prot bp n d (tm.dsz u) Γ S W) (eA.exec ω κ tm.up.hb (.cons x env) w) (SProt ρ W) :=
+      (TQ tm bp d ρ S u) (Prot bp n d (tm.dsz u) Γ S W) (eA.exec ω .nil κ .nil tm.up.hb (.cons x env) w) (SProt ρ W) :=
   MSim.runs H.run hr hf₂ (fun y hy => hm y (by unfold Prot at hy; omega))
     (arm_step eA ihA H A x hnn (by omega) (hf₂.trans hf₁)
       (henv.above H.lay fun y hy => hm y (by omega)) (hfe.keep hr.keep) hx hs (by omega))
 
 theorem conf_case {Γ : List Ty} {t p q u : Ty} {s : Atom Γ t} {sp : Split t p q}
-    {eP : Exp (p :: Γ) u} {eQ : Exp (q :: Γ) u} {tm : Tl}
+    {eP : Exp [] (p :: Γ) u} {eQ : Exp [] (q :: Γ) u} {tm : Tl}
     (h : (Exp.case s sp eP eQ).Conf tm = true) : eP.Conf tm.up = true ∧ eQ.Conf tm.up = true := by
   cases tm with
   | none => exact ⟨eP.conf_none, eQ.conf_none⟩
@@ -121,8 +121,8 @@ theorem conf_case {Γ : List Ty} {t p q u : Ty} {s : Atom Γ t} {sp : Split t p 
   | word k => simpa [Exp.Conf] using h
 
 section
-variable {Γ : List Ty} {t p q u : Ty} {s : Atom Γ t} {sp : Split t p q} {eP : Exp (p :: Γ) u}
-  {eQ : Exp (q :: Γ) u} {tm : Tl} {W : List Bool} {ρ : List Loc} {S : List SI} {n d bp : Nat}
+variable {Γ : List Ty} {t p q u : Ty} {s : Atom Γ t} {sp : Split t p q} {eP : Exp [] (p :: Γ) u}
+  {eQ : Exp [] (q :: Γ) u} {tm : Tl} {W : List Bool} {ρ : List Loc} {S : List SI} {n d bp : Nat}
   {env : Env Γ} {f : Frame} {h : Heap} {w : World}
 
 theorem MHyp.caseP (H : MHyp ω (.case s sp eP eQ) tm L W ρ S n d bp env f h w) :
@@ -141,12 +141,12 @@ end
 first word, the tested payload is in the words after it, and the rest is either the other payload,
 also after the tag's word, or the scrutinee's own words. -/
 theorem case_slot {Γ : List Ty} {t p q u : Ty} (s : Atom Γ t) (sp : Split t p q)
-    (eP : Exp (p :: Γ) u) (eQ : Exp (q :: Γ) u) (ihP : MSoundAt κ ω eP) (ihQ : MSoundAt κ ω eQ)
+    (eP : Exp [] (p :: Γ) u) (eQ : Exp [] (q :: Γ) u) (ihP : MSoundAt κ ω eP) (ihQ : MSoundAt κ ω eQ)
     {tm : Tl} {W : List Bool} {ρ : List Loc} {S : List SI} {n d bp : Nat} {env : Env Γ}
     {kk : List Kont} {f : Frame} {h : Heap} {w : World} {c K : Nat}
     (H : MHyp ω (.case s sp eP eQ) tm L W ρ S n d bp env f h w) (hso : s.slotOf ρ = some K) :
     MSim κ ω L ⟨lowerM (.case s sp eP eQ) tm ρ n d, kk, f, h, w, c⟩ kk (TQ tm bp d ρ S u)
-      (Prot bp n d (tm.dsz u) Γ S W) ((Exp.case s sp eP eQ).exec ω κ tm.hb env w) (SProt ρ W) := by
+      (Prot bp n d (tm.dsz u) Γ S W) ((Exp.case s sp eP eQ).exec ω .nil κ .nil tm.hb env w) (SProt ρ W) := by
   obtain ⟨m, rfl, hna, hnw, B, hB, hBl, hwB, hts, hFRK, hran, hr₁, hRT⟩ :=
     slot_scrut (κ := κ) (ω := ω) (L := L) (h := h) H.sl hso
   simp only [lowerM, hso]
@@ -228,7 +228,7 @@ theorem case_slot {Γ : List Ty} {t p q u : Ty} (s : Atom Γ t) (sp : Split t p 
 /-- The case of `case` on an enum, which tests the tag byte, then copies the payload or builds the
 rest, and runs the arm. -/
 theorem msound_case {Γ : List Ty} {t p q u : Ty} (s : Atom Γ t) (sp : Split t p q)
-    (eP : Exp (p :: Γ) u) (eQ : Exp (q :: Γ) u) (ihP : MSoundAt κ ω eP) (ihQ : MSoundAt κ ω eQ) :
+    (eP : Exp [] (p :: Γ) u) (eQ : Exp [] (q :: Γ) u) (ihP : MSoundAt κ ω eP) (ihQ : MSoundAt κ ω eQ) :
     MSoundAt κ ω (.case s sp eP eQ) := by
   refine .intro fun tm L W ρ S n d bp env k f h w c H => ?_
   cases hso : s.slotOf ρ with
@@ -270,7 +270,7 @@ theorem msound_case {Γ : List Ty} {t p q u : Ty} (s : Atom Γ t) (sp : Split t 
   | inr y =>
     obtain ⟨htag, hqy⟩ := hx.2 y hsv
     refine (MSim.tick H.run (hpre hp (MSim.runs H.run (Runs.bin _ _ _ _ _ _) (hf₂'.trans hf₁.symm)
-      (fun _ _ => rfl) (MSim.ite_e (r := eQ.exec ω κ tm.up.hb (.cons y env) w) H.run
+      (fun _ _ => rfl) (MSim.ite_e (r := eQ.exec ω .nil κ .nil tm.up.hb (.cons y env) w) H.run
         (by rw [hRX, ite_eq_right_of_eq_false _ _ (eq_false htag)]) ?arm)))).of_eq ?_ ?_ ?_
     rotate_left
     iterate 3 (simp [Exp.exec, hsv, Tick.cost, width, Ty.words, Tl.hb_up])

@@ -170,12 +170,12 @@ mp def viaRoot (r : &LogRoot) requires ByteBuf.Inv 16 r.inb : UInt64 :=
   ByteBuf.writeTo (&r.inb) 1
 
 /-- `viaRoot` holds an `Fs` token, so only the clock is excluded. -/
-example : viaRoot.exp.NoCalls Clock.syms := viaRoot.noCalls
+example : viaRoot.exp.NoCalls .nil Clock.syms := viaRoot.noCalls
 
 /-- A function without tokens calls neither class. -/
 mp def pure1 (x : UInt64) : UInt64 := x +% 1
 
-example : pure1.exp.NoCalls (Fs.syms ++ Clock.syms) := pure1.noCalls
+example : pure1.exp.NoCalls .nil (Fs.syms ++ Clock.syms) := pure1.noCalls
 
 /-! ## The clock, which needs its own token -/
 

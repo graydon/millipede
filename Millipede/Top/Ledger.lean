@@ -18,12 +18,12 @@ The trust table is described in doc/design/trust.md.
 namespace Millipede
 
 /-- The extern symbols that a term calls, with repetitions. -/
-def Exp.externs : {Γ : List Ty} → {t : Ty} → Exp Γ t → List String
+def Exp.externs : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → List String
   | _, _, .atom _ => []
   | _, _, .let_ e₁ e₂ => e₁.externs ++ e₂.externs
   | _, _, .ite _ e₁ e₂ => e₁.externs ++ e₂.externs
   | _, _, .prim _ _ => []
-  | _, _, .call _ body _ => body.externs
+  | _, _, .callB _ body _ => body.externs
   | _, _, .ok _ => []
   | _, _, .err _ => []
   | _, _, .match_ _ eE eO => eE.externs ++ eO.externs
@@ -37,7 +37,7 @@ def Exp.externs : {Γ : List Ty} → {t : Ty} → Exp Γ t → List String
   | _, _, .take (dflt := _) _ _ k => k.externs
   | _, _, .borrowShr _ body k => body.externs ++ k.externs
   | _, _, .borrowMut _ body k => body.externs ++ k.externs
-  | _, _, .callRef _ _ body _ k => body.externs ++ k.externs
+  | _, _, .callRefB _ _ body _ k => body.externs ++ k.externs
   | _, _, .guard _ => []
   | _, _, .loop _ _ _ c body k => c.externs ++ body.externs ++ k.externs
 

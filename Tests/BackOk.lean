@@ -65,12 +65,12 @@ def dropCtor : Ctor [Ty.unit, Ty.view Ty.u64 2] (.pair Ty.unit (Ty.view Ty.u64 2
 def slice : Place [Ty.arr Ty.u64 2] (Ty.view Ty.u64 2) := .range (.var .here) (.lit 0) (.lit 1)
 
 /-- The borrow body `r[0] := 5; dropCtor ((), r)`. -/
-def body : Exp [Ty.view Ty.u64 2, Ty.arr Ty.u64 2] (.pair Ty.unit (Ty.view Ty.u64 2)) :=
+def body : Exp [] [Ty.view Ty.u64 2, Ty.arr Ty.u64 2] (.pair Ty.unit (Ty.view Ty.u64 2)) :=
   .assign (.slot (.var .here) (.lit 0)) (.lit 5)
     (.mk dropCtor (.cons (.lit ()) (.cons (.var .here) .nil)))
 
 /-- `let _ := { let r = &mut a[0..1]; r[0] := 5; dropCtor ((), r) }; ()`. -/
-def badBorrow : Exp [Ty.arr Ty.u64 2] Ty.unit :=
+def badBorrow : Exp [] [Ty.arr Ty.u64 2] Ty.unit :=
   .borrowMut slice body (.atom (.lit ()))
 
 /-- The term passes the other checks, which are the hand-back layout and the view discipline of
@@ -91,7 +91,7 @@ def goodCtor : Ctor [Ty.unit, Ty.view Ty.u64 2] (.pair Ty.unit (Ty.view Ty.u64 2
     some ⟨CtorLaw.pair Ty.unit (Ty.view Ty.u64 2)⟩, some ⟨fun | .cons _ (.cons _ .nil) => rfl⟩⟩
 
 /-- The borrow body `r[0] := 5; goodCtor ((), r)`. -/
-def goodBody : Exp [Ty.view Ty.u64 2, Ty.arr Ty.u64 2] (.pair Ty.unit (Ty.view Ty.u64 2)) :=
+def goodBody : Exp [] [Ty.view Ty.u64 2, Ty.arr Ty.u64 2] (.pair Ty.unit (Ty.view Ty.u64 2)) :=
   .assign (.slot (.var .here) (.lit 0)) (.lit 5)
     (.mk goodCtor (.cons (.lit ()) (.cons (.var .here) .nil)))
 
@@ -107,8 +107,8 @@ def env0 : Env [Ty.arr Ty.u64 2] := .cons (Vector.replicate 2 0) .nil
 
 /-- The handed-back view is empty, so the write-back obligation fails. -/
 theorem badBorrow_not_backOk (ω : Oracle) (w : World) :
-    ¬ slice.backOk env0 (body.denote ω (.cons (slice.get env0) env0) w).1.2 := by
-  have he : (body.denote ω (.cons (slice.get env0) env0) w).1.2 = Slots.empty 2 := rfl
+    ¬ slice.backOk env0 (body.denote ω .nil (.cons (slice.get env0) env0) w).1.2 := by
+  have he : (body.denote ω .nil (.cons (slice.get env0) env0) w).1.2 = Slots.empty 2 := rfl
   rw [he]
   intro h
   exact absurd (h 0 (by decide)) (by decide)
@@ -117,12 +117,12 @@ theorem badBorrow_not_backOk (ω : Oracle) (w : World) :
 `[0, 0]`, while the body wrote `5` to element `0` of the view, which in memory is element `0` of
 the array. -/
 theorem badBorrow_discards (ω : Oracle) (w : World) :
-    slice.set env0 (body.denote ω (.cons (slice.get env0) env0) w).1.2 = env0 ∧
-      (body.denote ω (.cons (slice.get env0) env0) w).1.2 = Slots.empty 2 ∧
+    slice.set env0 (body.denote ω .nil (.cons (slice.get env0) env0) w).1.2 = env0 ∧
+      (body.denote ω .nil (.cons (slice.get env0) env0) w).1.2 = Slots.empty 2 ∧
       (Place.slot (Γ := [Ty.view Ty.u64 2, Ty.arr Ty.u64 2]) (.var .here) (.lit (0 : UInt64))).set
         (.cons (slice.get env0) env0) (5 : UInt64) =
         .cons (Slots.setCell (slice.get env0) 0 (some 5)) env0 := by
-  have he : (body.denote ω (.cons (slice.get env0) env0) w).1.2 = Slots.empty 2 := rfl
+  have he : (body.denote ω .nil (.cons (slice.get env0) env0) w).1.2 = Slots.empty 2 := rfl
   rw [he]
   refine ⟨?_, rfl, rfl⟩
   show Env.cons (vunview (Vector.replicate 2 (0 : UInt64)) 0 1 (Slots.empty 2)) .nil = env0

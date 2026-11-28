@@ -51,16 +51,16 @@ example : clampAdd.exp =
 
 /-- The equation between the term's meaning and the Lean function, for every oracle and world. -/
 example (ω : Oracle) (w : World) (x y : UInt64) :
-    clampAdd.exp.denote ω (.cons y (.cons x .nil)) w = ((clampAdd x y).run, w) :=
+    clampAdd.exp.denote ω .nil (.cons y (.cons x .nil)) w = ((clampAdd x y).run, w) :=
   clampAdd.exp_denote ω w x y
 
 example : clampAdd.fn.wf = true := clampAdd.wf
 example : clampAdd.fn = ⟨"clampAdd", clampAdd.exp, fun _ => True⟩ := rfl
 
 /-- Kernel evaluation of the term gives the expected values. -/
-example (ω : Oracle) : (clampAdd.exp.denote ω (.cons 4 (.cons 3 .nil)) World.init).1 = 7 := rfl
+example (ω : Oracle) : (clampAdd.exp.denote ω .nil (.cons 4 (.cons 3 .nil)) World.init).1 = 7 := rfl
 example (ω : Oracle) :
-    (clampAdd.exp.denote ω (.cons 1 (.cons 18446744073709551615 .nil)) World.init).1 =
+    (clampAdd.exp.denote ω .nil (.cons 1 (.cons 18446744073709551615 .nil)) World.init).1 =
       18446744073709551615 := rfl
 
 /-- `clampAdd` is saturating addition. -/
@@ -145,8 +145,8 @@ mp def sumTo (n : UInt64) : UInt64 := do
     acc := acc +% i
   acc
 
-example : (sumTo.exp.denote ω0 (.cons 4 .nil) World.init).1 = 6 := by decide +kernel
-example : (sumTo.exp.denote ω0 (.cons 100 .nil) World.init).1 = 45 := by decide +kernel
+example : (sumTo.exp.denote ω0 .nil (.cons 4 .nil) World.init).1 = 6 := by decide +kernel
+example : (sumTo.exp.denote ω0 .nil (.cons 100 .nil) World.init).1 = 45 := by decide +kernel
 
 /-- info: cost sumTo ≤ κ.atom + 10 * κ.ctor + 10 * κ.iter + 10 * κ.let_ + κ.loop + 20 * κ.prim + 22 * κ.word -/
 #guard_msgs in
@@ -160,7 +160,7 @@ mp def clampSum (x : UInt64) : UInt64 := do
     acc := if t == 0 then 1 else t
   acc
 
-example : (clampSum.exp.denote ω0 (.cons 1 .nil) World.init).1 = 11 := by decide +kernel
+example : (clampSum.exp.denote ω0 .nil (.cons 1 .nil) World.init).1 = 11 := by decide +kernel
 
 /-! ## `Result` -/
 
@@ -188,8 +188,8 @@ mp def useDiv (x y : UInt64) : UInt64 :=
   | ok q => q
   | err e => e +% 100
 
-example : (useDiv.exp.denote ω0 (.cons 0 (.cons 7 .nil)) World.init).1 = 101 := by decide +kernel
-example : (useDiv.exp.denote ω0 (.cons 2 (.cons 7 .nil)) World.init).1 = 3 := by decide +kernel
+example : (useDiv.exp.denote ω0 .nil (.cons 0 (.cons 7 .nil)) World.init).1 = 101 := by decide +kernel
+example : (useDiv.exp.denote ω0 .nil (.cons 2 (.cons 7 .nil)) World.init).1 = 3 := by decide +kernel
 
 /-- A linear parameter used once, a linear let, and a linear loop accumulator. -/
 mp def passOn (r : Result UInt64 UInt64) (b : Bool) : Result UInt64 UInt64 := do
@@ -203,7 +203,7 @@ mp def passOn (r : Result UInt64 UInt64) (b : Bool) : Result UInt64 UInt64 := do
   acc
 
 example :
-    exceptEq (passOn.exp.denote ω0 (.cons true (.cons (.ok 1) .nil)) World.init).1 (.ok 4) :=
+    exceptEq (passOn.exp.denote ω0 .nil (.cons true (.cons (.ok 1) .nil)) World.init).1 (.ok 4) :=
   by decide +kernel
 example : passOn.fn.wf = true := passOn.wf
 
@@ -230,7 +230,7 @@ example : hello = fun ω => (do
 /-- For every oracle, `hello` produces exactly the `write` event, answered by the oracle, and the
 `exit` event, and then halts. -/
 theorem hello_world (ω : Oracle) :
-    (hello.exp.denote ω .nil World.init).2 =
+    (hello.exp.denote ω .nil .nil World.init).2 =
       ⟨[⟨"write", [1], [[104, 105, 10]],
           (ω.answer [] ⟨"write", [1], [[104, 105, 10]], []⟩).result, []⟩,
         ⟨"exit", [0], [], 0, []⟩], true⟩ := by

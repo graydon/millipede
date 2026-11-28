@@ -75,7 +75,7 @@ syntax (name := fmtSafe) "fmt_safe" " [" ident,* "]" : tactic
   let goal ← instantiateMVars (← Tactic.getMainTarget)
   let some se := goal.find? (·.isAppOf ``Exp.safe)
     | throwError "fmt_safe: the goal is not the obligations of an `mp def`"
-  let some tn := (se.getArg! 3).getAppFn.constName?
+  let some tn := (se.getArg! 5).getAppFn.constName?
     | throwError "fmt_safe: the obligations of a term that is not an `mp def`'s"
   let some v := (env.find? tn).bind (·.value?) | throwError "fmt_safe: `{tn}` has no term"
   let callees := (fnsOf env v).filter (·.declName != tn.getPrefix)
@@ -1323,7 +1323,7 @@ kernel checks by evaluation. The seeded bug 6 checks the parser against half its
 def stepTheorem (ref : Syntax) (fn F bnd : Name) (half : Bool) : CommandElabM Unit := do
   let thm := fn ++ `steps
   let rhs := if half then s!"(16 + {bnd} {F}) / 2" else s!"16 + {bnd} {F}"
-  let src := s!"∀ (N : Nat) (h : N < 2 ^ 32), Millipede.Exp.cost Millipede.CostModel.ones \
+  let src := s!"∀ (N : Nat) (h : N < 2 ^ 32), Millipede.Exp.cost Millipede.CostModel.ones Millipede.CostEnv.nil \
     Millipede.Hb.split ({fn}.exp N h) ≤ {rhs}"
   let stx ← match Parser.runParserCategory (← getEnv) `term src "<mp format steps>" with
     | .ok s => pure s

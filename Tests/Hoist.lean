@@ -48,7 +48,7 @@ mp def dbl12 (x : UInt64) : UInt64 := dbl11 x +% dbl11 (x +% 3)
 mp def dblInit : UInt64 := 0
 
 /-- A reactor whose root is a word and whose step is `e`. -/
-def dblProg (e : Exp [Ty.u64] Ty.u64) : Program := ⟨Ty.u64, dblInit.exp, e⟩
+def dblProg (e : Exp [] [Ty.u64] Ty.u64) : Program := ⟨Ty.u64, dblInit.exp, e⟩
 
 /-- The Flat program of `p`, or `skip` when `lower` refuses it. -/
 def flatOf (p : Program) : Flat.Prog :=

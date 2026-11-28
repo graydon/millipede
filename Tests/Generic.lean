@@ -71,16 +71,16 @@ end
 
 /-- The Core term is a Lean function of the type and the size. -/
 example : (T : Type) → [inst : Data T] → [Data.Copy T] → [Inhabited T] → (n : Nat) →
-    Exp [Ty.u64, Ty.arr (@Ty.mk T inst) n] (Ty.pair (@Ty.mk T inst) (Ty.tup [])) := @get.exp
+    Exp [] [Ty.u64, Ty.arr (@Ty.mk T inst) n] (Ty.pair (@Ty.mk T inst) (Ty.tup [])) := @get.exp
 /-- The borrow check holds once for every copyable `T` and every `n`. -/
 example : ∀ (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat),
     (get.fnRef T n).wf [.own, .shr] [false, false] = true := @get.wf
 /-- The obligations are discharged once, from `i < n`, for every `n`. -/
 example : ∀ (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat) (ω : Oracle) (w : World)
     (a : Vector T n) (i : UInt64), i.toNat < n →
-    Exp.safe ω (get.exp T n) (.cons i (.cons a .nil)) w := @get.safe
+    Exp.safe ω FEnv.nil (get.exp T n) (.cons i (.cons a .nil)) w := @get.safe
 example : ∀ (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat) (ω : Oracle) (w : World)
-    (a : Vector T n) (v : T), Exp.safe ω (fill.exp T n) (.cons v (.cons a .nil)) w := @fill.safe
+    (a : Vector T n) (v : T), Exp.safe ω FEnv.nil (fill.exp T n) (.cons v (.cons a .nil)) w := @fill.safe
 /-- The contract holds once for every `T` and `n`. -/
 example : ∀ (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat) (a : Vector T n)
     (i : UInt64), ⦃i.toNat < n⦄ get2 T n a i ⦃fun r => r.1 = vget a i.toNat default⦄ :=
@@ -232,7 +232,7 @@ example : ∀ (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat) (_ : n <
 /-- Its obligations are discharged once for every `T` and `n`. -/
 example : ∀ (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat) (hn : n < 2 ^ 32)
     (ω : Oracle) (w : World) (b : GBump T n) (v : T), GBump.Inv T n b ∧ b.len.toNat < n →
-    Exp.safe ω (GBump.alloc!.exp T n hn) (.cons v (.cons b .nil)) w := @GBump.alloc!.safe
+    Exp.safe ω FEnv.nil (GBump.alloc!.exp T n hn) (.cons v (.cons b .nil)) w := @GBump.alloc!.safe
 /-- The equation between the Core term and the normal form holds once for every `T` and `n`. -/
 example : ∀ (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat) (hn : n < 2 ^ 32)
     (b : GBump T n) (v : T),

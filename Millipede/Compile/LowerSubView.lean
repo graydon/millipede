@@ -382,8 +382,8 @@ variable {κ : CostModel} {ω : Oracle} {L : Span}
 
 /-- `let x := { let r = &(s[i], s[j]); body }; k` for a view variable `s`. -/
 theorem msound_borrowShr_pair2S {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty} [Inhabited T.carrier]
-    (m : Mem (.slots T N) Γ) (i j : Atom Γ .u64) (body : Exp (Ty.pair T T :: Γ) u)
-    (k : Exp (u :: Γ) v) (hVb : body.VSafe 0 .none = true)
+    (m : Mem (.slots T N) Γ) (i j : Atom Γ .u64) (body : Exp [] (Ty.pair T T :: Γ) u)
+    (k : Exp [] (u :: Γ) v) (hVb : body.VSafe 0 .none = true)
     (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
     MSoundAt κ ω (.borrowShr (.pair2S m i j) body k) :=
   msound_borrowShr_pairG _ body k rfl (fun _ => rfl) (fun _ => rfl) hVb
@@ -393,7 +393,7 @@ theorem msound_borrowShr_pair2S {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty} [In
 updated in place, and when the borrow ends the memory represents the write-back. -/
 theorem msound_borrowMut_pair2S {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty} [Inhabited T.carrier]
     (m : Mem (.slots T N) Γ) (i j : Atom Γ .u64)
-    (body : Exp (Ty.pair T T :: Γ) (.pair u (Ty.pair T T))) (k : Exp (u :: Γ) v)
+    (body : Exp [] (Ty.pair T T :: Γ) (.pair u (Ty.pair T T))) (k : Exp [] (u :: Γ) v)
     (hCb : body.Conf (borrowTl u (Ty.pair T T)) = true)
     (hVb : body.VSafe 0 (borrowTl u (Ty.pair T T)) = true)
     (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :

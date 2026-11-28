@@ -28,6 +28,8 @@ argument modes and on whether each argument is a slice view.
 
 namespace Millipede
 
+variable {Δ : List FSig} {S : FEnv Δ}
+
 /-- The fast checker's state of one binder. It is a `BS` in which the flag `wr` is replaced by
 `wd`, the depth of the deepest block in which the binder may be written. -/
 structure FB where
@@ -336,9 +338,9 @@ def RArgs.viewFlags {Γ : List Ty} (vw : List Bool) : {ps os : List Ty} → RArg
 
 /-- The fast checker. It returns the state after `e` and a depth `d` such that `e` changed
 nothing but the `moved` flags of the first `d` binders, or `none` on a violation. -/
-def Exp.chk : {Γ : List Ty} → {t : Ty} → Exp Γ t → Nat → St → Option (St × Nat)
+def Exp.chk : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t → Nat → St → Option (St × Nat)
   | _, _, .atom a, cur, st => (a.useF cur st).map (·, a.dep)
-  | _, _, @Exp.let_ _ s _ e₁ e₂, cur, st => do
+  | _, _, @Exp.let_ _ _ s _ e₁ e₂, cur, st => do
     let (s₁, d₁) ← e₁.chk (cur + 1) st
     let (s₂, d₂) ← e₂.chk cur (St.cons (FB.fresh cur .own s.linear) s₁)
     let s₃ ← fPop s₂
@@ -350,10 +352,10 @@ def Exp.chk : {Γ : List Ty} → {t : Ty} → Exp Γ t → Nat → St → Option
     let d := max d₁ d₂
     if topEq d s₁ 0 s₂ 0 then some (s₁, max c.dep d) else none
   | _, _, .prim _ args, cur, st => (args.useF cur st).map (·, args.dep)
-  | _, _, .call _ _ args, cur, st => (args.useF cur st).map (·, args.dep)
+  | _, _, .callB _ _ args, cur, st => (args.useF cur st).map (·, args.dep)
   | _, _, .ok a, cur, st => (a.useF cur st).map (·, a.dep)
   | _, _, .err a, cur, st => (a.useF cur st).map (·, a.dep)
-  | _, _, @Exp.match_ _ ε α _ s eE eO, cur, st => do
+  | _, _, @Exp.match_ _ _ ε α _ s eE eO, cur, st => do
     let st ← s.useF cur st
     let (sE, dE) ← eE.chk cur (St.cons (FB.fresh cur .own ε.linear) st)
     let (sO, dO) ← eO.chk cur (St.cons (FB.fresh cur .own α.linear) st)
@@ -377,7 +379,7 @@ def Exp.chk : {Γ : List Ty} → {t : Ty} → Exp Γ t → Nat → St → Option
     let st ← p.accessF cur st .write
     let (sk, dk) ← k.chk cur st
     some (sk, max (max a.dep p.dep) dk)
-  | _, _, @Exp.case _ _ pt qt _ s _ eP eQ, cur, st => do
+  | _, _, @Exp.case _ _ _ pt qt _ s _ eP eQ, cur, st => do
     let st ← s.useF cur st
     let (sP, dP) ← eP.chk cur (St.cons (FB.fresh cur .own pt.linear) st)
     let (sQ, dQ) ← eQ.chk cur (St.cons (FB.fresh cur .own qt.linear) st)
@@ -415,13 +417,19 @@ def Exp.chk : {Γ : List Ty} → {t : Ty} → Exp Γ t → Nat → St → Option
     let (sk, dk) ← k.chk cur (St.cons (FB.fresh cur .own u.linear) (fExit (db - 1) 0 st₀ sb))
     let sk ← fPop sk
     some (sk, max (max p.dep (db - 1)) (dk - 1))
-  | _, _, .callRef (r := r) _ _ _ args k, cur, st => do
+  | _, _, .callRefB (r := r) _ _ _ args k, cur, st => do
+    let st₁ ← args.useF cur st
+    let (sk, dk) ← k.chk cur (St.cons (FB.fresh cur .own r.linear) (fExit args.dep 0 st st₁))
+    let sk ← fPop sk
+    some (sk, max args.dep (dk - 1))
+  | _, _, .call _ args, cur, st => (args.useF cur st).map (·, args.dep)
+  | _, _, .callRef (r := r) _ args k, cur, st => do
     let st₁ ← args.useF cur st
     let (sk, dk) ← k.chk cur (St.cons (FB.fresh cur .own r.linear) (fExit args.dep 0 st st₁))
     let sk ← fPop sk
     some (sk, max args.dep (dk - 1))
   | _, _, .guard g, cur, st => (g.useF cur st).map (·, g.dep)
-  | _, _, @Exp.loop _ _ s _ _ cs init c body k, cur, st =>
+  | _, _, @Exp.loop _ _ _ s _ _ cs init c body k, cur, st =>
     if !cs.distinct then none else do
     let st ← init.useF cur st
     let st ← cs.useF cur st
@@ -439,39 +447,39 @@ def Exp.chk : {Γ : List Ty} → {t : Ty} → Exp Γ t → Nat → St → Option
     else none
 
 /-- The fast checker on a function body, which must leave every parameter `done`. -/
-def Exp.chkBody {Γ : List Ty} {t : Ty} (e : Exp Γ t) (st : St) : Bool :=
+def Exp.chkBody {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) (st : St) : Bool :=
   match e.chk 0 st with
   | some (s, _) => s.all FB.done
   | none => false
 
 /-- The fast checker on a term, with the binders of its context owned. -/
-def Exp.chkWf {Γ : List Ty} {t : Ty} (e : Exp Γ t) : Bool := (e.chk 0 (St.ofCtx Γ)).isSome
+def Exp.chkWf {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) : Bool := (e.chk 0 (St.ofCtx Γ)).isSome
 
 /-! ## Call sites -/
 
 /-- A call site: the callee's body and the binders `Exp.check` checks it with. -/
-structure Site where
+structure Site (Δ : List FSig) where
   ps : List Ty
   r : Ty
-  body : Exp ps r
+  body : Exp Δ ps r
   bs : List BS
 
 /-- The callee passes the checker with its binders and leaves each of them `done`. -/
-def Site.Ok (s : Site) : Prop := checkBody s.body.check s.bs = true
+def Site.Ok (s : Site Δ) : Prop := checkBody s.body.check s.bs = true
 
 /-- Every site of a list satisfies `P`, as a chain of conjunctions that a list of proofs fills. -/
-def Sites.All (P : Site → Prop) : List Site → Prop
+def Sites.All (P : Site Δ → Prop) : List (Site Δ) → Prop
   | [] => True
   | s :: l => P s ∧ Sites.All P l
 
 /-- The call sites of a term in order, given the view flags `vw` of its binders. Callee bodies
 are not entered. -/
-def Exp.sites : {Γ : List Ty} → {t : Ty} → Exp Γ t → List Bool → List Site
+def Exp.sites : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t → List Bool → List (Site Δ)
   | _, _, .atom _, _ => []
   | _, _, .let_ e₁ e₂, vw => e₁.sites vw ++ e₂.sites (false :: vw)
   | _, _, .ite _ e₁ e₂, vw => e₁.sites vw ++ e₂.sites vw
   | _, _, .prim _ _, _ => []
-  | _, _, @Exp.call _ ps r _ body _, _ => [⟨ps, r, body, initCtx ps⟩]
+  | _, _, @Exp.callB _ _ ps r _ body _, _ => [⟨ps, r, body, initCtx ps⟩]
   | _, _, .ok _, _ => []
   | _, _, .err _, _ => []
   | _, _, .match_ _ eE eO, vw => eE.sites (false :: vw) ++ eO.sites (false :: vw)
@@ -485,9 +493,11 @@ def Exp.sites : {Γ : List Ty} → {t : Ty} → Exp Γ t → List Bool → List 
   | _, _, .take (dflt := _) _ _ k, vw => k.sites (false :: vw)
   | _, _, .borrowShr p body k, vw => body.sites (p.wholeViewV vw :: vw) ++ k.sites (false :: vw)
   | _, _, .borrowMut p body k, vw => body.sites (p.wholeViewV vw :: vw) ++ k.sites (false :: vw)
-  | _, _, @Exp.callRef _ ps os r _ _ _ body args k, vw =>
+  | _, _, @Exp.callRefB _ _ ps os r _ _ _ body args k, vw =>
     ⟨ps, .pair r (.tup os), body, refBinders ps args.modes (args.viewFlags vw)⟩ ::
       k.sites (false :: vw)
+  | _, _, .call _ _, _ => []
+  | _, _, .callRef _ _ k, vw => k.sites (false :: vw)
   | _, _, .guard _, _ => []
   | _, _, .loop _ _ _ c body k, vw =>
     c.sites (false :: false :: vw) ++ body.sites (false :: false :: vw) ++ k.sites (false :: vw)

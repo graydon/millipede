@@ -20,10 +20,10 @@ namespace Millipede
 namespace Flat
 
 /-- `Exp.memOk` with each callee of the table visited once. -/
-def memOkT (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp Γ t → FM String Bool
+def memOkT (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → FM String Bool
   | _, _, .let_ e₁ e₂ => FM.bind2 (· && ·) (memOkT T e₁) (memOkT T e₂)
   | _, _, .ite _ e₁ e₂ => FM.bind2 (· && ·) (memOkT T e₁) (memOkT T e₂)
-  | _, _, .call name body _ => FM.callee T name name (memOkT T body)
+  | _, _, .callB name body _ => FM.callee T name name (memOkT T body)
   | _, _, .match_ _ eE eO => FM.bind2 (· && ·) (memOkT T eE) (memOkT T eO)
   | _, _, .extMut _ args k =>
     FM.map (fun x => args.oneOut && args.memOk && decide (args.wordCount ≤ FR - REXT) && x)
@@ -41,7 +41,7 @@ def memOkT (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp Γ t → FM Strin
   | _, _, .borrowMut (t := t) (u := u) p body k =>
     FM.bind2 (fun x y => p.refOk && (p.contig || body.VSafe 0 (borrowTl u t) && (!p.isRange || body.HB 0)) &&
       body.Conf (borrowTl u t) && x && y) (memOkT T body) (memOkT T k)
-  | _, _, .callRef (r := r) name _ body args k =>
+  | _, _, .callRefB (r := r) name _ body args k =>
     FM.bind2 (fun x y => args.memOk && args.mutOk [] && args.viewsOk body &&
       body.Conf (callTl r args) && x && y) (FM.callee T name name (memOkT T body)) (memOkT T k)
   | _, _, .loop (s := s) N cs _ c body k =>
@@ -49,10 +49,10 @@ def memOkT (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp Γ t → FM Strin
       y && z) (memOkT T c) (memOkT T body) (memOkT T k)
   | _, _, e => FM.pure e.memOk
 
-def certifiedT (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp Γ t → FM String Bool
+def certifiedT (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → FM String Bool
   | _, _, .let_ e₁ e₂ => FM.bind2 (· && ·) (certifiedT T e₁) (certifiedT T e₂)
   | _, _, .ite _ e₁ e₂ => FM.bind2 (· && ·) (certifiedT T e₁) (certifiedT T e₂)
-  | _, _, .call name body _ => FM.callee T name name (certifiedT T body)
+  | _, _, .callB name body _ => FM.callee T name name (certifiedT T body)
   | _, _, .match_ _ eE eO => FM.bind2 (· && ·) (certifiedT T eE) (certifiedT T eO)
   | _, _, .extMut _ args k => FM.map (args.certified && ·) (certifiedT T k)
   | _, _, .assign p _ k => FM.map (p.certified && ·) (certifiedT T k)
@@ -64,18 +64,18 @@ def certifiedT (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp Γ t → FM S
     FM.bind2 (fun x y => p.certified && x && y) (certifiedT T body) (certifiedT T k)
   | _, _, .borrowMut p body k =>
     FM.bind2 (fun x y => p.certified && x && y) (certifiedT T body) (certifiedT T k)
-  | _, _, .callRef name _ body args k =>
+  | _, _, .callRefB name _ body args k =>
     FM.bind2 (fun x y => args.certified && x && y) (FM.callee T name name (certifiedT T body))
       (certifiedT T k)
   | _, _, .loop _ _ _ c body k =>
     FM.bind3 (fun x y z => x && y && z) (certifiedT T c) (certifiedT T body) (certifiedT T k)
   | _, _, e => FM.pure e.certified
 
-theorem memOkT_spec (T : FnTable) (hT : T.Coh) : ∀ {Γ : List Ty} {t : Ty} (e : Exp Γ t), e.Coh T →
+theorem memOkT_spec (T : FnTable) (hT : T.Coh) : ∀ {Γ : List Ty} {t : Ty} (e : Exp [] Γ t), e.Coh T →
     FM.Spec (FM.NameR T fun f => f.body.memOk) (memOkT T e) e.memOk := by
   fold_spec memOkT Exp.memOk hT
 
-theorem certifiedT_spec (T : FnTable) (hT : T.Coh) : ∀ {Γ : List Ty} {t : Ty} (e : Exp Γ t), e.Coh T →
+theorem certifiedT_spec (T : FnTable) (hT : T.Coh) : ∀ {Γ : List Ty} {t : Ty} (e : Exp [] Γ t), e.Coh T →
     FM.Spec (FM.NameR T fun f => f.body.certified) (certifiedT T e) e.certified := by
   fold_spec certifiedT Exp.certified hT
 

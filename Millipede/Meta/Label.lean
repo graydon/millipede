@@ -1225,15 +1225,15 @@ partial def exprNode (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := do
     return (r, ← rule cn (← mkFlows Λ t pc e r) prems)
   match n with
   | ``Exp.atom =>
-    let (r, h) ← atomR Λ xs[1]! xs[2]!
-    done xs[1]! r ``Flows.atom #[h]
+    let (r, h) ← atomR Λ xs[2]! xs[3]!
+    done xs[2]! r ``Flows.atom #[h]
   | ``Exp.let_ =>
-    let (s, t, e₁, e₂) := (xs[1]!, xs[2]!, xs[3]!, xs[4]!)
+    let (s, t, e₁, e₂) := (xs[2]!, xs[3]!, xs[4]!, xs[5]!)
     let (r₁, h₁) ← expr pc Λ e₁
     let (r₂, h₂) ← expr pc (← Λ.cons s r₁ "a local") e₂
     done t r₂ ``Flows.let_ #[h₁, h₂]
   | ``Exp.ite =>
-    let (t, cnd, e₁, e₂) := (xs[1]!, xs[2]!, xs[3]!, xs[4]!)
+    let (t, cnd, e₁, e₂) := (xs[2]!, xs[3]!, xs[4]!, xs[5]!)
     let lc ← flat (← atomR Λ (mkConst ``Ty.bool) cnd).1 m!"a test"
     ctCheck lc "a test"
     let pc' ← joinL pc lc
@@ -1244,13 +1244,13 @@ partial def exprNode (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := do
       ← subFlows Λ t pc' e₁ r₁ r h₁, ← subFlows Λ t pc' e₂ r₂ r h₂,
       ← leProof t (.whole lc) r]
   | ``Exp.prim =>
-    let pr ← whnf xs[3]!
-    let (l, h) ← argsLe Λ xs[1]! xs[4]! m!"an operation"
+    let pr ← whnf xs[4]!
+    let (l, h) ← argsLe Λ xs[2]! xs[5]! m!"an operation"
     if pr.isConstOf ``Prim.udiv || pr.isConstOf ``Prim.umod || pr.isConstOf ``Prim.udivNz ||
         pr.isConstOf ``Prim.umodNz then ctCheck l "a division"
-    done xs[2]! (.whole l) ``Flows.prim #[h]
-  | ``Exp.call =>
-    let (ps, t, nameE, body, args) := (xs[1]!, xs[2]!, xs[3]!, xs[4]!, xs[5]!)
+    done xs[3]! (.whole l) ``Flows.prim #[h]
+  | ``Exp.callB =>
+    let (ps, t, nameE, body, args) := (xs[2]!, xs[3]!, xs[4]!, xs[5]!, xs[6]!)
     -- the callee's declaration, which the policy names and messages show
     let name := siteBase (← siteNameShow nameE)
     if let some (g, sig, hg, _, hpc) ← citable? pc body then
@@ -1280,7 +1280,7 @@ partial def exprNode (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := do
     let (Λ', ha) ← argsEnv Λ ps args []
     let (rb, hb) ← walkBody pc Λ' body name
     match c.endorse.lookup name with
-    | none => done t rb ``Flows.call #[← findProof nameE name none, ha, hb]
+    | none => done t rb ``Flows.callB #[← findProof nameE name none, ha, hb]
     | some (src, dst) =>
       endorserPc pc name
       let hs ← atMost Λ' src name
@@ -1289,12 +1289,12 @@ partial def exprNode (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := do
       done t (.whole l) ``Flows.callE #[← findProof nameE name (some (src, dst)),
         ← leProofE pc.e c.bot, ha, hs, hb]
   | ``Exp.ok | ``Exp.err =>
-    let (ty, a) := if n == ``Exp.ok then (xs[2]!, xs[3]!) else (xs[1]!, xs[3]!)
-    let rt := mkApp2 (mkConst ``Ty.result) xs[1]! xs[2]!
+    let (ty, a) := if n == ``Exp.ok then (xs[3]!, xs[4]!) else (xs[2]!, xs[4]!)
+    let rt := mkApp2 (mkConst ``Ty.result) xs[2]! xs[3]!
     let l ← flat (← atomR Λ ty a).1 m!"a result"
     done rt (.whole l) (if n == ``Exp.ok then ``Flows.ok else ``Flows.err) #[← atomW Λ ty a l]
   | ``Exp.match_ =>
-    let (ε, α, t, s, eE, eO) := (xs[1]!, xs[2]!, xs[3]!, xs[4]!, xs[5]!, xs[6]!)
+    let (ε, α, t, s, eE, eO) := (xs[2]!, xs[3]!, xs[4]!, xs[5]!, xs[6]!, xs[7]!)
     let rt := mkApp2 (mkConst ``Ty.result) ε α
     let ls ← flat (← atomR Λ rt s).1 m!"a match"
     ctCheck ls "a match"
@@ -1306,7 +1306,7 @@ partial def exprNode (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := do
       ← subFlows (← Λ.cons ε (.whole ls) "") t pc' eE rE r hE,
       ← subFlows (← Λ.cons α (.whole ls) "") t pc' eO rO r hO, ← leProof t (.whole ls) r]
   | ``Exp.case =>
-    let (ty, p, q, u, s, eP, eQ) := (xs[1]!, xs[2]!, xs[3]!, xs[4]!, xs[5]!, xs[7]!, xs[8]!)
+    let (ty, p, q, u, s, eP, eQ) := (xs[2]!, xs[3]!, xs[4]!, xs[5]!, xs[6]!, xs[8]!, xs[9]!)
     let ls ← flat (← atomR Λ ty s).1 m!"a match"
     ctCheck ls "a match"
     let pc' ← joinL pc ls
@@ -1319,7 +1319,7 @@ partial def exprNode (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := do
       ← subFlows ΛQ u pc' eQ rQ r hQ, ← leProof u (.whole ls) r]
   | ``Exp.ext | ``Exp.extMut =>
     let isMut := n == ``Exp.extMut
-    let (sig, args) := if isMut then (xs[2]!, xs[3]!) else (xs[1]!, xs[2]!)
+    let (sig, args) := if isMut then (xs[3]!, xs[4]!) else (xs[2]!, xs[3]!)
     let sym ← strLit (mkApp (mkConst ``ExtSig.sym) sig)
     let nr := (← whnf (mkApp (mkConst ``ExtSig.noreturn) sig)).isConstOf ``Bool.true
     let ps := mkApp (mkConst ``ExtSig.params) sig
@@ -1344,11 +1344,11 @@ partial def exprNode (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := do
       done u64 r ``Flows.ext #[hin, ← leProofE la.e sink.e, ← leProofE pc.e sink.e, hnr]
     else
       let (Λ', hf) ← eFill Λ ps args (← joinL sink out) Λ
-      let (rk, hk) ← expr pc (← Λ'.cons u64 (.whole (← joinL sink res)) "an extern result") xs[4]!
-      done xs[1]! rk ``Flows.extMut #[hin, ← leProofE la.e sink.e, ← leProofE pc.e sink.e, hnr,
+      let (rk, hk) ← expr pc (← Λ'.cons u64 (.whole (← joinL sink res)) "an extern result") xs[5]!
+      done xs[2]! rk ``Flows.extMut #[hin, ← leProofE la.e sink.e, ← leProofE pc.e sink.e, hnr,
         hf, hk]
   | ``Exp.mk =>
-    let (ps, t, ctor, args) := (xs[1]!, xs[2]!, xs[3]!, xs[4]!)
+    let (ps, t, ctor, args) := (xs[2]!, xs[3]!, xs[4]!, xs[5]!)
     let ps' ← whnf ps
     if ps'.isAppOfArity ``List.cons 3 then
       let (t₀, ts) := (ps'.appFn!.appArg!, ps'.appArg!)
@@ -1374,16 +1374,16 @@ partial def exprNode (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := do
     let (l, h) ← argsLe Λ ps args m!"a constructor"
     done t (.whole l) ``Flows.mk #[h]
   | ``Exp.read =>
-    let (r, h) ← pread Λ xs[1]! xs[2]!
-    done xs[1]! r ``Flows.read #[h]
+    let (r, h) ← pread Λ xs[2]! xs[3]!
+    done xs[2]! r ``Flows.read #[h]
   | ``Exp.assign =>
-    let (t, u, p, a, k) := (xs[1]!, xs[2]!, xs[3]!, xs[4]!, xs[5]!)
+    let (t, u, p, a, k) := (xs[2]!, xs[3]!, xs[4]!, xs[5]!, xs[6]!)
     let (ra, ha) ← atomR Λ t a
     let (Λ', hw) ← pwrite Λ t p ra
     let (rk, hk) ← expr pc Λ' k
     done u rk ``Flows.assign #[ha, hw, hk]
   | ``Exp.put =>
-    let (t, nn, u, p, i, a, k) := (xs[1]!, xs[2]!, xs[3]!, xs[4]!, xs[5]!, xs[6]!, xs[7]!)
+    let (t, nn, u, p, i, a, k) := (xs[2]!, xs[3]!, xs[4]!, xs[5]!, xs[6]!, xs[7]!, xs[8]!)
     let st := mkApp2 (mkConst ``Ty.slots) t nn
     let (rp, hp) ← pread Λ st p
     let l ← joinLs [← flat rp m!"a cell write", ← flat (← atomR Λ u64 i).1 m!"an index",
@@ -1393,7 +1393,7 @@ partial def exprNode (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := do
     done u rk ``Flows.put #[← preadSub Λ st p rp (.whole l) hp, ← atomW Λ u64 i l,
       ← atomW Λ t a l, hw, hk]
   | ``Exp.take =>
-    let (t, nn, u, p, i, k) := (xs[1]!, xs[2]!, xs[3]!, xs[5]!, xs[6]!, xs[7]!)
+    let (t, nn, u, p, i, k) := (xs[2]!, xs[3]!, xs[4]!, xs[6]!, xs[7]!, xs[8]!)
     let st := mkApp2 (mkConst ``Ty.slots) t nn
     let (rp, hp) ← pread Λ st p
     let l ← joinL (← flat rp m!"a cell") (← flat (← atomR Λ u64 i).1 m!"an index")
@@ -1401,13 +1401,13 @@ partial def exprNode (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := do
     let (rk, hk) ← expr pc (← Λ'.cons t (.whole l) "a cell's value") k
     done u rk ``Flows.take #[← preadSub Λ st p rp (.whole l) hp, ← atomW Λ u64 i l, hw, hk]
   | ``Exp.borrowShr =>
-    let (t, u, v, p, body, k) := (xs[1]!, xs[2]!, xs[3]!, xs[4]!, xs[5]!, xs[6]!)
+    let (t, u, v, p, body, k) := (xs[2]!, xs[3]!, xs[4]!, xs[5]!, xs[6]!, xs[7]!)
     let (rp, hp) ← pread Λ t p
     let (rb, hb) ← expr pc (← Λ.cons t rp "a borrow") body
     let (rk, hk) ← expr pc (← Λ.cons u rb "a borrow's result") k
     done v rk ``Flows.borrowShr #[hp, hb, hk]
   | ``Exp.borrowMut =>
-    let (t, u, v, p, body, k) := (xs[1]!, xs[2]!, xs[3]!, xs[4]!, xs[5]!, xs[6]!)
+    let (t, u, v, p, body, k) := (xs[2]!, xs[3]!, xs[4]!, xs[5]!, xs[6]!, xs[7]!)
     let (rp, hp) ← pread Λ t p
     let Λb ← Λ.cons t rp "a borrow"
     let (rb, hb) ← expr pc Λb body
@@ -1418,9 +1418,9 @@ partial def exprNode (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := do
     let (Λ', hw) ← pwrite Λ t p rt
     let (rk, hk) ← expr pc (← Λ'.cons u ru "a borrow's result") k
     done v rk ``Flows.borrowMut #[hp, hb', hw, hk]
-  | ``Exp.callRef =>
+  | ``Exp.callRefB =>
     let (ps, os, t, u, nameE, body, args, k) :=
-      (xs[1]!, xs[2]!, xs[3]!, xs[4]!, xs[5]!, xs[7]!, xs[8]!, xs[9]!)
+      (xs[2]!, xs[3]!, xs[4]!, xs[5]!, xs[6]!, xs[8]!, xs[9]!, xs[10]!)
     -- the callee's declaration, which the policy names and messages show
     let name := siteBase (← siteNameShow nameE)
     if let some (g, sig, hg, _, hpc) ← citable? pc body then
@@ -1462,7 +1462,7 @@ partial def exprNode (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := do
       let hb' ← subFlows Λb (mkApp2 (mkConst ``Ty.pair) t tupOs) pc body rb rb' hb
       let (Λ', hw) ← rargsWB Λ ps os args ro
       let (rk, hk) ← expr pc (← Λ'.cons t rr "a call's result") k
-      done u rk ``Flows.callRef #[← findProof nameE name none, ha, hb', hw, hk]
+      done u rk ``Flows.callRefB #[← findProof nameE name none, ha, hb', hw, hk]
     | some (src, dst) =>
       endorserPc pc name
       let hs ← atMost Λb src name
@@ -1473,14 +1473,14 @@ partial def exprNode (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := do
       done u rk ``Flows.callRefE #[← findProof nameE name (some (src, dst)), ← leProofE pc.e c.bot, ha,
         hs, hb, hw, hk]
   | ``Exp.guard =>
-    let g ← whnf xs[1]!
+    let g ← whnf xs[2]!
     let gx := g.getAppArgs
     let l ← pcheckLab Λ gx[2]!
     let rt := mkApp2 (mkConst ``Ty.result) (mkConst ``Ty.unit) (mkConst ``Ty.unit)
     done rt (.whole l) ``Flows.guard #[← pcheck Λ gx[1]! gx[2]! l]
   | ``Exp.loop =>
     let (ts, s, u, cs, init, cnd, body, k) :=
-      (xs[1]!, xs[2]!, xs[3]!, xs[5]!, xs[6]!, xs[7]!, xs[8]!, xs[9]!)
+      (xs[2]!, xs[3]!, xs[4]!, xs[6]!, xs[7]!, xs[8]!, xs[9]!, xs[10]!)
     let tupTs := mkApp (mkConst ``Ty.tup) ts
     let pt := mkApp2 (mkConst ``Ty.pair) s tupTs
     let (ra0, hi0) ← atomR Λ s init
@@ -1884,7 +1884,7 @@ def emitFlowThms (cfg : Cfg) (declName short : Name) (gen : String) (gvars : Arr
   let short := fId.getId
   let expC := mkConst (declName ++ `exp)
   let ety ← whnf (← inferType expC)
-  unless ety.isAppOfArity ``Exp 2 do
+  unless ety.isAppOfArity ``Exp 3 do
     throwErrorAt fId "`{short}` is generic; check it under `mp policy` as it is defined"
   let (ps, t) := (ety.appFn!.appArg!, ety.appArg!)
   let tys ← tyElems ps

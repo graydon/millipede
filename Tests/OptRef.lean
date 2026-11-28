@@ -21,7 +21,7 @@ namespace Millipede.Tests.OptRef
 open Millipede Opt
 
 /-- The calls with references of a term, without entering callee bodies. -/
-def callRefs : {Γ : List Ty} → {t : Ty} → Exp Γ t → Nat
+def callRefs : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Nat
   | _, _, .let_ e₁ e₂ => callRefs e₁ + callRefs e₂
   | _, _, .ite _ e₁ e₂ => callRefs e₁ + callRefs e₂
   | _, _, .match_ _ e₁ e₂ => callRefs e₁ + callRefs e₂
@@ -32,12 +32,12 @@ def callRefs : {Γ : List Ty} → {t : Ty} → Exp Γ t → Nat
   | _, _, .take (dflt := _) _ _ k => callRefs k
   | _, _, .borrowShr _ b k => callRefs b + callRefs k
   | _, _, .borrowMut _ b k => callRefs b + callRefs k
-  | _, _, .callRef _ _ _ _ k => 1 + callRefs k
+  | _, _, .callRefB _ _ _ _ k => 1 + callRefs k
   | _, _, .loop _ _ _ c b k => callRefs c + callRefs b + callRefs k
   | _, _, _ => 0
 
 /-- The mutable borrows of a term, without entering callee bodies. -/
-def borrows : {Γ : List Ty} → {t : Ty} → Exp Γ t → Nat
+def borrows : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Nat
   | _, _, .let_ e₁ e₂ => borrows e₁ + borrows e₂
   | _, _, .ite _ e₁ e₂ => borrows e₁ + borrows e₂
   | _, _, .match_ _ e₁ e₂ => borrows e₁ + borrows e₂
@@ -48,7 +48,7 @@ def borrows : {Γ : List Ty} → {t : Ty} → Exp Γ t → Nat
   | _, _, .take (dflt := _) _ _ k => borrows k
   | _, _, .borrowShr _ b k => borrows b + borrows k
   | _, _, .borrowMut _ b k => 1 + borrows b + borrows k
-  | _, _, .callRef _ _ _ _ k => borrows k
+  | _, _, .callRefB _ _ _ _ k => borrows k
   | _, _, .loop _ _ _ c b k => borrows c + borrows b + borrows k
   | _, _, _ => 0
 

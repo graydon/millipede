@@ -47,12 +47,12 @@ def costStatement (expDenote : Name) (reqName : Name) (bound : Syntax) : TermEla
     let e := args[args.size - 3]!
     let env := args[args.size - 2]!
     withLocalDeclD `κ (mkConst ``CostModel) fun κ => do
-      let val ← mkAppM ``Prod.fst #[← mkAppM ``Exp.denote #[ω, e, env, w]]
+      let val ← mkAppM ``Prod.fst #[← mkAppM ``Exp.denote #[ω, fenvNil, e, env, w]]
       withLetDecl `result (← inferType val) val fun result => do
         let C ← elabTermEnsuringType bound (mkConst ``Nat)
         synthesizeSyntheticMVarsNoPostponing
         let C ← instantiateMVars C
-        let ex ← mkAppM ``Exp.exec #[ω, κ, mkConst ``Hb.copy, e, env, w]
+        let ex ← mkAppM ``Exp.exec #[ω, fenvNil, κ, mkConst ``CostEnv.nil, mkConst ``Hb.copy, e, env, w]
         let steps ← mkAppM ``Out.steps #[ex]
         let le ← mkAppM ``LE.le #[steps, ← mkLetFVars #[result] C]
         let concl ← if (← getEnv).contains reqName then

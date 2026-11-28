@@ -581,7 +581,7 @@ def doFuncs : List TestFn :=
 
 /-- Each seeded bug with a function translated with it and the reference it must disagree with.
 The functions are evaluated through their denotation. -/
-def doMutants : List (String × Exp [Ty.u64, Ty.u64] Ty.u64 × (List UInt64 → UInt64)) :=
+def doMutants : List (String × Exp [] [Ty.u64, Ty.u64] Ty.u64 × (List UInt64 → UInt64)) :=
   [("break-ignored", dBreakM.exp, refDBreak), ("continue-falls-through", dContM.exp, refDCont),
    ("return-lost", dRetM.exp, refDRet), ("return-falls-through", dRetMidM.exp, refDRetMid),
    ("incl-off-by-one", dLoInclM.exp, refDLoIncl), ("lo-ignored", dRetMidM2.exp, refDRetMid),

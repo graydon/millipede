@@ -22,10 +22,10 @@ deriving instance Hashable for Mode
 
 /-- The fast checker accepts the body of every call site of the term with the binders of the call
 site, and the call sites of each body in turn. -/
-def Exp.okAll : {Γ : List Ty} → {t : Ty} → Exp Γ t → List Bool → Bool
+def Exp.okAll : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → List Bool → Bool
   | _, _, .let_ e₁ e₂, vw => e₁.okAll vw && e₂.okAll (false :: vw)
   | _, _, .ite _ e₁ e₂, vw => e₁.okAll vw && e₂.okAll vw
-  | _, _, @Exp.call _ ps _ _ body _, _ =>
+  | _, _, @Exp.callB _ _ ps _ _ body _, _ =>
     body.chkBody (St.ofCtx ps) && body.okAll (ps.map fun _ => false)
   | _, _, .match_ _ eE eO, vw => eE.okAll (false :: vw) && eO.okAll (false :: vw)
   | _, _, .extMut _ _ k, vw => k.okAll (false :: vw)
@@ -35,21 +35,23 @@ def Exp.okAll : {Γ : List Ty} → {t : Ty} → Exp Γ t → List Bool → Bool
   | _, _, .take (dflt := _) _ _ k, vw => k.okAll (false :: vw)
   | _, _, .borrowShr p body k, vw => body.okAll (p.wholeViewV vw :: vw) && k.okAll (false :: vw)
   | _, _, .borrowMut p body k, vw => body.okAll (p.wholeViewV vw :: vw) && k.okAll (false :: vw)
-  | _, _, @Exp.callRef _ ps _ _ _ _ _ body args k, vw =>
+  | _, _, @Exp.callRefB _ _ ps _ _ _ _ _ body args k, vw =>
     body.chkBody (fRef ps args.modes (args.viewFlags vw)) &&
       body.okAll ((fRefL ps args.modes (args.viewFlags vw)).map FB.view) && k.okAll (false :: vw)
   | _, _, .loop _ _ _ c body k, vw =>
     c.okAll (false :: false :: vw) && body.okAll (false :: false :: vw) && k.okAll (false :: vw)
   | _, _, _, _ => true
 
-theorem Exp.okAll_sound {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
+theorem Exp.okAll_sound {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
     ∀ vw, e.okAll vw = true → Sites.All Site.Ok (e.sites vw) := by
   induction e with
-  | call n body args ih =>
+  | call m _ => nomatch m
+  | callRef m _ _ _ => nomatch m
+  | callB n body args ih =>
     intro vw h
     simp only [Exp.okAll, Bool.and_eq_true] at h
     exact ⟨Fn.wf_of_chk ⟨n, body, fun _ => True⟩ h.1 (ih _ h.2), trivial⟩
-  | callRef n req body args k ihb ihk =>
+  | callRefB n req body args k ihb ihk =>
     intro vw h
     simp only [Exp.okAll, Bool.and_eq_true] at h
     exact ⟨FnRef.wf_of_chk ⟨n, body, req⟩ _ _ h.1.1 (ihb _ h.1.2), ihk _ h.2⟩
@@ -74,10 +76,10 @@ def WfKey.val (k : WfKey) (f : FnDef) : Bool :=
     f.body.chkBody (fRef f.ps ms vs) && f.body.okAll ((fRefL f.ps ms vs).map FB.view)
 
 /-- `Exp.okAll` with each callee of the table visited once per key. -/
-def Exp.okAllT (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp Γ t → List Bool → FM WfKey Bool
+def Exp.okAllT (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → List Bool → FM WfKey Bool
   | _, _, .let_ e₁ e₂, vw => FM.bind2 (· && ·) (e₁.okAllT T vw) (e₂.okAllT T (false :: vw))
   | _, _, .ite _ e₁ e₂, vw => FM.bind2 (· && ·) (e₁.okAllT T vw) (e₂.okAllT T vw)
-  | _, _, @Exp.call _ ps _ name body _, _ =>
+  | _, _, @Exp.callB _ _ ps _ name body _, _ =>
     FM.callee T name ⟨name, none⟩
       (FM.map (body.chkBody (St.ofCtx ps) && ·) (body.okAllT T (ps.map fun _ => false)))
   | _, _, .match_ _ eE eO, vw =>
@@ -92,7 +94,7 @@ def Exp.okAllT (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp Γ t → List
     FM.bind2 (· && ·) (body.okAllT T (p.wholeViewV vw :: vw)) (k.okAllT T (false :: vw))
   | _, _, .borrowMut p body k, vw =>
     FM.bind2 (· && ·) (body.okAllT T (p.wholeViewV vw :: vw)) (k.okAllT T (false :: vw))
-  | _, _, @Exp.callRef _ ps _ _ _ name _ body args k, vw =>
+  | _, _, @Exp.callRefB _ _ ps _ _ _ name _ body args k, vw =>
     FM.bind2 (· && ·)
       (FM.callee T name ⟨name, some (args.modes, args.viewFlags vw)⟩
         (FM.map (body.chkBody (fRef ps args.modes (args.viewFlags vw)) && ·)
@@ -106,16 +108,18 @@ def Exp.okAllT (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp Γ t → List
 /-- The memo of `Exp.okAllT` holds the verdict on the table's function of the key's name. -/
 abbrev WfKey.R (T : FnTable) : WfKey → Bool → Prop := FM.KeyR T WfKey.name fun k f => k.val f
 
-theorem Exp.okAllT_spec (T : FnTable) (hT : T.Coh) {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
+theorem Exp.okAllT_spec (T : FnTable) (hT : T.Coh) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
     ∀ vw, e.Coh T → FM.Spec (WfKey.R T) (e.okAllT T vw) (e.okAll vw) := by
   induction e with
-  | call name body args ih =>
+  | call m _ => nomatch m
+  | callRef m _ _ _ => nomatch m
+  | callB name body args ih =>
     intro vw h
     obtain ⟨hc, hf⟩ := Flat.coh_body hT h
     simp only [Exp.okAllT, Exp.okAll]
     exact FM.callee_key_spec name ⟨name, none⟩ rfl
       (FM.map_spec (body.chkBody (St.ofCtx _) && ·) (ih _ hc)) (fun f hf' => by rw [hf f hf']; rfl)
-  | callRef name req body args k ihb ihk =>
+  | callRefB name req body args k ihb ihk =>
     intro vw h
     obtain ⟨hc, hf⟩ := Flat.coh_body hT h.1
     simp only [Exp.okAllT, Exp.okAll]
@@ -154,8 +158,10 @@ theorem Program.wfT_eq {T : FnTable} {p : Program} (h : p.Coh T) : p.wfT T = p.w
     simp [Program.wf_of_chk p hi hf.1.2 (Exp.okAll_sound _ _ hf.2.2)]
 
 /-- Every term agrees with the empty table, since no call site's name is in it. -/
-theorem Exp.coh_nil {Γ : List Ty} {t : Ty} (e : Exp Γ t) : e.Coh [] := by
-  induction e <;> simp_all [Exp.Coh, FnTable.get?]
+theorem Exp.coh_nil {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) : e.Coh [] := by
+  induction e
+  fmem_nil
+  all_goals simp_all [Exp.Coh, FnTable.get?]
 
 theorem Program.coh_nil (p : Program) : p.Coh [] :=
   ⟨fun _ _ h => by simp [FnTable.get?] at h, Exp.coh_nil _, Exp.coh_nil _⟩

@@ -26,20 +26,20 @@ open Millipede
 
 /-- `versionAt` makes no search. -/
 @[simp] theorem versionAt_costSum (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (c : Nat) (hb : Hb) :
-    (versionAt.exp N hN).costSum κ (ovAt "Httpd.scan" c) hb = (versionAt.exp N hN).cost κ hb :=
+    (versionAt.exp N hN).costSum κ .nil (ovAt "Httpd.scan" c) hb = (versionAt.exp N hN).cost κ .nil hb :=
   Exp.costSum_at_of_mentions _ _ _ _ _ _ (by
     simp only [versionAt.exp, Exp.mentions, siteBase, instName, tHTTP.exp, eqAt_mentions]; simp)
 
 /-- `methodAt` makes no search. -/
 @[simp] theorem methodAt_costSum (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (c : Nat) (hb : Hb) :
-    (methodAt.exp N hN).costSum κ (ovAt "Httpd.scan" c) hb = (methodAt.exp N hN).cost κ hb :=
+    (methodAt.exp N hN).costSum κ .nil (ovAt "Httpd.scan" c) hb = (methodAt.exp N hN).cost κ .nil hb :=
   Exp.costSum_at_of_mentions _ _ _ _ _ _ (by
     simp only [methodAt.exp, Exp.mentions, siteBase, instName, tGET.exp, tHEAD.exp, tPOST.exp,
       eqAt_mentions]; simp)
 
 /-- `RL.err` makes no search. -/
 @[simp] theorem RL.err_costSum (κ : CostModel) (c : Nat) (hb : Hb) :
-    RL.err.exp.costSum κ (ovAt "Httpd.scan" c) hb = RL.err.exp.cost κ hb :=
+    RL.err.exp.costSum κ .nil (ovAt "Httpd.scan" c) hb = RL.err.exp.cost κ .nil hb :=
   Exp.costSum_at_of_mentions _ _ _ _ _ _ rfl
 
 /-- A search charged as one of the bytes from `lo` to `hi` when `lo ≤ hi`. -/
@@ -47,10 +47,10 @@ def scanCharge (κ : CostModel) (N : Nat) (hN : N < 2 ^ 32) :
     Env [Ty.bool, (⟨Cls⟩ : Ty), Ty.u64, Ty.u64, Ty.usize, (⟨UInt8⟩ : Ty).view N] → Nat :=
   fun env => if (env.get Mem.here.there.there.there).toNat ≤ (env.get Mem.here.there.there).toNat then
     scanAt κ ((env.get Mem.here.there.there).toNat - (env.get Mem.here.there.there.there).toNat + 2)
-    else (scan.exp N hN).cost κ .copy
+    else (scan.exp N hN).cost κ .nil .copy
 
 theorem scan.costCharge (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) :
-    (scan.exp N hN).CostWithin κ .copy (scanCharge κ N hN) := by
+    (scan.exp N hN).CostWithin .nil κ .nil .copy (scanCharge κ N hN) := by
   intro ω env w
   match env with
   | .cons want (.cons k (.cons hi (.cons lo rest))) =>
@@ -58,13 +58,13 @@ theorem scan.costCharge (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) :
     · simp only [scanCharge, Env.get, hl, ite_true]
       rw [← scanAt_eq N hN]; exact scan.costWithin N hN κ ω want k hi lo rest w hl
     · simp only [scanCharge, Env.get, hl, ite_false]
-      exact Exp.exec_steps_le ω κ _ _ w
+      exact Exp.exec_steps_le (S := .nil) (C := .nil) ω κ _ _ w
 
 /-- `methodOk` searches `[0, i)` once. -/
 theorem methodOk.costLe (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : Oracle) (w : World)
     (s : Slots UInt8 N) (sl i : UInt64) (m : Nat) (hm : i.toNat + 2 ≤ m) (hb : Hb) :
-    ((methodOk.exp N hN).exec ω κ hb (.cons i (.cons sl (.cons s .nil))) w).steps ≤
-      (methodOk.exp N hN).costSum κ (scanOv κ m) hb := by
+    ((methodOk.exp N hN).exec ω .nil κ .nil hb (.cons i (.cons sl (.cons s .nil))) w).steps ≤
+      (methodOk.exp N hN).costSum κ .nil (scanOv κ m) hb := by
   have e1 : Cls.tchar.ctor.build (Env.cons () Env.nil) = Cls.tchar := rfl
   cost_unfold [methodOk.exp, scan.exp_denote, e1]
   have s1 := scan_steps_le N hN κ ω .copy false .tchar i 0 sl s w (m := m) (by simp) (by simp; omega) rfl
@@ -74,8 +74,8 @@ theorem methodOk.costLe (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : Oracl
 theorem targetOk.costLe (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : Oracle) (w : World)
     (s : Slots UInt8 N) (sl i j : UInt64) (m : Nat) (hij : i.toNat < j.toNat) (hm : j.toNat + 2 ≤ m)
     (hb : Hb) :
-    ((targetOk.exp N hN).exec ω κ hb (.cons j (.cons i (.cons sl (.cons s .nil)))) w).steps ≤
-      (targetOk.exp N hN).costSum κ (scanOv κ m) hb := by
+    ((targetOk.exp N hN).exec ω .nil κ .nil hb (.cons j (.cons i (.cons sl (.cons s .nil)))) w).steps ≤
+      (targetOk.exp N hN).costSum κ .nil (scanOv κ m) hb := by
   have e1 : Cls.vchar.ctor.build (Env.cons () Env.nil) = Cls.vchar := rfl
   cost_unfold [targetOk.exp, scan.exp_denote, e1]
   have s1 := scan_steps_le N hN κ ω .copy false .vchar j (i + 1) sl s w (m := m)
@@ -87,8 +87,8 @@ static cost charges the same term with its loop's count `hi - lo + 1`. -/
 theorem decAt.costWithin (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : Oracle)
     (hi lo : UInt64) (rest : Env [Ty.u64, (⟨UInt8⟩ : Ty).view N]) (w : World)
     (h : lo.toNat ≤ hi.toNat) :
-    ((decAt.exp N hN).exec ω κ .copy (.cons hi (.cons lo rest)) w).steps ≤
-      ((decAt.exp N hN).withCount (hi.toNat - lo.toNat + 1)).cost κ .copy := by
+    ((decAt.exp N hN).exec ω .nil κ .nil .copy (.cons hi (.cons lo rest)) w).steps ≤
+      ((decAt.exp N hN).withCount (hi.toNat - lo.toNat + 1)).cost κ .nil .copy := by
   delta decAt.exp
   simp only [Exp.withCount]
   have hhi := hi.toNat_lt
@@ -107,7 +107,7 @@ theorem decAt.costWithin (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : Orac
 
 
 /-- `decAt`'s cost contract: its loop reads the digits from `lo` up to `hi`. -/
-mp cost decAt ≤ ((decAt.exp N hN).withCount (hi.toNat - lo.toNat + 1)).cost κ .copy := by
+mp cost decAt ≤ ((decAt.exp N hN).withCount (hi.toNat - lo.toNat + 1)).cost κ .nil .copy := by
   intro N hN κ ω w s sl lo hi h
   simp only [decAt.req, Env.get] at h
   exact decAt.costWithin N hN κ ω hi lo _ w h.1.1

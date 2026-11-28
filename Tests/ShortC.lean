@@ -26,7 +26,7 @@ namespace Millipede.Tests.ShortC
 open Millipede Opt
 
 /-- The `or` and `and` primitives of a term, without entering callee bodies. -/
-def boolOps : {Γ : List Ty} → {t : Ty} → Exp Γ t → Nat
+def boolOps : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Nat
   | _, _, .let_ e₁ e₂ => boolOps e₁ + boolOps e₂
   | _, _, .ite _ e₁ e₂ => boolOps e₁ + boolOps e₂
   | _, _, .prim .or _ => 1
@@ -34,7 +34,7 @@ def boolOps : {Γ : List Ty} → {t : Ty} → Exp Γ t → Nat
   | _, _, _ => 0
 
 /-- The conditionals of a term, without entering callee bodies. -/
-def ites : {Γ : List Ty} → {t : Ty} → Exp Γ t → Nat
+def ites : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Nat
   | _, _, .let_ e₁ e₂ => ites e₁ + ites e₂
   | _, _, .ite _ e₁ e₂ => 1 + ites e₁ + ites e₂
   | _, _, _ => 0
@@ -48,20 +48,20 @@ mp def tchar (c : UInt8) : Bool :=
 def ωc : Oracle := ⟨fun h _ => ⟨UInt64.ofNat h.length + 5, []⟩⟩
 
 /-- The value of a term of one byte parameter on `c`. -/
-def run (e : Exp [.u8] .bool) (c : Nat) : Bool := (e.denote ωc (.cons c.toUInt8 .nil) World.init).1
+def run (e : Exp [] [.u8] .bool) (c : Nat) : Bool := (e.denote ωc .nil (.cons c.toUInt8 .nil) World.init).1
 
 /-- The steps of a term of one byte parameter on `c` under `κ`. -/
-def steps (κ : CostModel) (e : Exp [.u8] .bool) (c : Nat) : Nat :=
-  (e.exec ωc κ .copy (.cons c.toUInt8 .nil) World.init).steps
+def steps (κ : CostModel) (e : Exp [] [.u8] .bool) (c : Nat) : Nat :=
+  (e.exec ωc .nil κ .nil .copy (.cons c.toUInt8 .nil) World.init).steps
 
-def opt : Exp [.u8] .bool := scPass.run tchar.exp
+def opt : Exp [] [.u8] .bool := scPass.run tchar.exp
 
 #guard boolOps tchar.exp == 11 && ites tchar.exp == 0
 #guard boolOps opt == 0 && ites opt == 11
 #guard (List.range 256).all fun c => run opt c == run tchar.exp c
 #guard (List.range 256).all fun c => steps X64.κ opt c ≤ steps X64.κ tchar.exp c
 #guard (List.range 256).any fun c => steps X64.κ opt c < steps X64.κ tchar.exp c
-#guard opt.cost X64.κ .copy ≤ tchar.exp.cost X64.κ .copy
+#guard opt.cost X64.κ .nil .copy ≤ tchar.exp.cost X64.κ .nil .copy
 
 /-! ## Operands bound before the operator -/
 
@@ -73,7 +73,7 @@ mp def pick (c : UInt8) : Bool :=
   let d := c == 3
   a || (b && d)
 
-def optPick : Exp [.u8] .bool := scPass.run pick.exp
+def optPick : Exp [] [.u8] .bool := scPass.run pick.exp
 
 #guard boolOps pick.exp == 2 && boolOps optPick == 0 && ites optPick == 2
 #guard (List.range 256).all fun c => run optPick c == run pick.exp c
@@ -113,7 +113,7 @@ mp program scProg (root : UInt64) init scInit step scStep
 
 /-- Swaps the arms of a conditional whose first arm is a literal, which in the rewritten test is
 the rewrite of `||` with its arms in the wrong order. -/
-def swapOr : {Γ : List Ty} → {t : Ty} → Exp Γ t → Exp Γ t
+def swapOr : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Exp [] Γ t
   | _, _, .let_ e₁ e₂ => .let_ (swapOr e₁) (swapOr e₂)
   | _, _, .ite c (.atom (.lit v)) e₂ => .ite c (swapOr e₂) (.atom (.lit v))
   | _, _, .ite c e₁ e₂ => .ite c (swapOr e₁) (swapOr e₂)

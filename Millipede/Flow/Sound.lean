@@ -524,24 +524,24 @@ theorem not_lo_of_bot {pc : L} (h : ¬ lo o pc) (hb : Lat.le pc Lat.bot = true) 
 
 /-- A term whose context label the observer does not see adds nothing to the world that the
 observer sees, does not exit, and calls no endorser. -/
-theorem Flows.confined {Γ : List Ty} {t : Ty} {pc : L} {Λ : LEnv L Γ} {e : Exp Γ t}
+theorem Flows.confined {Γ : List Ty} {t : Ty} {pc : L} {Λ : LEnv L Γ} {e : Exp [] Γ t}
     {r : RL L t} (h : Flows pol cap pc Λ e r) (hpc : ¬ lo o pc) :
     ∀ (ω : Oracle) (env : Env Γ) (w : World),
-      WAgree o pol w (e.denote ω env w).2 ∧ e.elog pol.endorsers ω env w = [] := by
+      WAgree o pol w (e.denote ω .nil env w).2 ∧ e.elog pol.endorsers ω env w = [] := by
   induction h with
   | atom | prim | ok | err | mk | mkFields | mkTup | mkPair | read | guard =>
     intro ω env w; exact ⟨WAgree.refl _, rfl⟩
   | let_ _ _ ih₁ ih₂ =>
     intro ω env w
     obtain ⟨h1, h2⟩ := ih₁ hpc ω env w
-    obtain ⟨h3, h4⟩ := ih₂ hpc ω (.cons (Exp.denote ω _ env w).1 env) (Exp.denote ω _ env w).2
+    obtain ⟨h3, h4⟩ := ih₂ hpc ω (.cons (Exp.denote ω .nil _ env w).1 env) (Exp.denote ω .nil _ env w).2
     exact ⟨h1.trans h3, by simp [Exp.elog, h2, h4]⟩
   | @ite _ _ _ _ c _ _ _ _ _ _ _ _ _ ih₁ ih₂ =>
     intro ω env w
     cases hc : c.denote env <;> simp only [Exp.denote, Exp.elog, hc]
     · exact ih₂ (not_lo_join hpc) ω env w
     · exact ih₁ (not_lo_join hpc) ω env w
-  | call hn _ _ ih =>
+  | callB hn _ _ ih =>
     intro ω env w
     obtain ⟨h1, h2⟩ := ih hpc ω _ w
     exact ⟨h1, by simp only [Exp.elog, h2, find_none hn, Bool.false_eq_true, ↓reduceIte,
@@ -587,17 +587,17 @@ theorem Flows.confined {Γ : List Ty} {t : Ty} {pc : L} {Λ : LEnv L Γ} {e : Ex
   | borrowShr _ _ _ ih₁ ih₂ =>
     intro ω env w
     obtain ⟨h1, h2⟩ := ih₁ hpc ω _ w
-    obtain ⟨h3, h4⟩ := ih₂ hpc ω _ (Exp.denote ω _ _ w).2
+    obtain ⟨h3, h4⟩ := ih₂ hpc ω _ (Exp.denote ω .nil _ _ w).2
     exact ⟨h1.trans h3, by simp [Exp.elog, h2, h4]⟩
   | borrowMut _ _ _ _ ih₁ ih₂ =>
     intro ω env w
     obtain ⟨h1, h2⟩ := ih₁ hpc ω _ w
-    obtain ⟨h3, h4⟩ := ih₂ hpc ω _ (Exp.denote ω _ _ w).2
+    obtain ⟨h3, h4⟩ := ih₂ hpc ω _ (Exp.denote ω .nil _ _ w).2
     exact ⟨h1.trans h3, by simp [Exp.elog, h2, h4]⟩
-  | callRef hn _ _ _ _ ih₁ ih₂ =>
+  | callRefB hn _ _ _ _ ih₁ ih₂ =>
     intro ω env w
     obtain ⟨h1, h2⟩ := ih₁ hpc ω _ w
-    obtain ⟨h3, h4⟩ := ih₂ hpc ω _ (Exp.denote ω _ _ w).2
+    obtain ⟨h3, h4⟩ := ih₂ hpc ω _ (Exp.denote ω .nil _ _ w).2
     exact ⟨h1.trans h3, by simp only [Exp.elog, h2, h4, find_none hn, Bool.false_eq_true,
       ↓reduceIte, List.append_nil]⟩
   | callRefE _ hb => exact absurd (not_lo_of_bot hpc hb) id
@@ -650,7 +650,7 @@ theorem loop_sound {σ : Type} (R : σ → σ → Prop) {ℓ : L} (hℓ : lo o �
 from environments and worlds that agree for the observer. -/
 theorem loop_agree {ω₁ ω₂ : Oracle} (_hω : OAgree o pol ω₁ ω₂) {Γ ts : List Ty} {s : Ty} {pc : L}
     {Λ Λi : LEnv L Γ} {n : Nat} {cs : Carry Γ ts} {init : Atom Γ s}
-    {c : Exp (.u64 :: s :: Γ) .bool} {body : Exp (.u64 :: s :: Γ) (.pair s (.tup ts))}
+    {c : Exp [] (.u64 :: s :: Γ) .bool} {body : Exp [] (.u64 :: s :: Γ) (.pair s (.tup ts))}
     {ra : RL L s} {rc0 rc : RL L (Ty.tup ts)} {ℓ : L}
     (hinit : ALab Λ init ra) (hcr : CarryRead Λ cs rc0) (hle : RL.Le rc0 rc)
     (hcw : CarryWB Λ cs rc Λi)
@@ -660,38 +660,38 @@ theorem loop_agree {ω₁ ω₂ : Oracle} (_hω : OAgree o pol ω₁ ω₂) {Γ 
     (ihc : ∀ {e₁ e₂ : Env (.u64 :: s :: Γ)} {w₁ w₂ : World},
       EnvAgree o (.cons (.whole Lat.bot) (.cons ra Λi)) e₁ e₂ → WAgree o pol w₁ w₂ →
       Outcome (c.elog pol.endorsers ω₁ e₁ w₁) (c.elog pol.endorsers ω₂ e₂ w₂)
-        (RL.Agree o (.whole ℓ) (c.denote ω₁ e₁ w₁).1 (c.denote ω₂ e₂ w₂).1 ∧
-          WAgree o pol (c.denote ω₁ e₁ w₁).2 (c.denote ω₂ e₂ w₂).2))
+        (RL.Agree o (.whole ℓ) (c.denote ω₁ .nil e₁ w₁).1 (c.denote ω₂ .nil e₂ w₂).1 ∧
+          WAgree o pol (c.denote ω₁ .nil e₁ w₁).2 (c.denote ω₂ .nil e₂ w₂).2))
     (ihb : ∀ {e₁ e₂ : Env (.u64 :: s :: Γ)} {w₁ w₂ : World},
       EnvAgree o (.cons (.whole Lat.bot) (.cons ra Λi)) e₁ e₂ → WAgree o pol w₁ w₂ →
       Outcome (body.elog pol.endorsers ω₁ e₁ w₁) (body.elog pol.endorsers ω₂ e₂ w₂)
-        (RL.Agree o (.pair ra rc) (body.denote ω₁ e₁ w₁).1 (body.denote ω₂ e₂ w₂).1 ∧
-          WAgree o pol (body.denote ω₁ e₁ w₁).2 (body.denote ω₂ e₂ w₂).2))
+        (RL.Agree o (.pair ra rc) (body.denote ω₁ .nil e₁ w₁).1 (body.denote ω₂ .nil e₂ w₂).1 ∧
+          WAgree o pol (body.denote ω₁ .nil e₁ w₁).2 (body.denote ω₂ .nil e₂ w₂).2))
     {e₁ e₂ : Env Γ} {w₁ w₂ : World} (he : EnvAgree o Λ e₁ e₂) (hw : WAgree o pol w₁ w₂) :
     Outcome
-      (loopLog (fun i st w => c.denote ω₁ (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
-        (fun i st w => body.denote ω₁ (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
+      (loopLog (fun i st w => c.denote ω₁ .nil (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
+        (fun i st w => body.denote ω₁ .nil (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
         (fun i st w => c.elog pol.endorsers ω₁ (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
         (fun i st w => body.elog pol.endorsers ω₁ (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
         n 0 (init.denote e₁, cs.get e₁) w₁)
-      (loopLog (fun i st w => c.denote ω₂ (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
-        (fun i st w => body.denote ω₂ (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
+      (loopLog (fun i st w => c.denote ω₂ .nil (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
+        (fun i st w => body.denote ω₂ .nil (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
         (fun i st w => c.elog pol.endorsers ω₂ (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
         (fun i st w => body.elog pol.endorsers ω₂ (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
         n 0 (init.denote e₂, cs.get e₂) w₂)
       (RL.Agree o (.pair ra rc)
-        (loopDenote (fun i st w => c.denote ω₁ (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
-          (fun i st w => body.denote ω₁ (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
+        (loopDenote (fun i st w => c.denote ω₁ .nil (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
+          (fun i st w => body.denote ω₁ .nil (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
           n 0 (init.denote e₁, cs.get e₁) w₁).1
-        (loopDenote (fun i st w => c.denote ω₂ (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
-          (fun i st w => body.denote ω₂ (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
+        (loopDenote (fun i st w => c.denote ω₂ .nil (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
+          (fun i st w => body.denote ω₂ .nil (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
           n 0 (init.denote e₂, cs.get e₂) w₂).1 ∧
       WAgree o pol
-        (loopDenote (fun i st w => c.denote ω₁ (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
-          (fun i st w => body.denote ω₁ (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
+        (loopDenote (fun i st w => c.denote ω₁ .nil (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
+          (fun i st w => body.denote ω₁ .nil (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
           n 0 (init.denote e₁, cs.get e₁) w₁).2
-        (loopDenote (fun i st w => c.denote ω₂ (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
-          (fun i st w => body.denote ω₂ (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
+        (loopDenote (fun i st w => c.denote ω₂ .nil (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
+          (fun i st w => body.denote ω₂ .nil (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
           n 0 (init.denote e₂, cs.get e₂) w₂).2) := by
   have hR : ∀ st₁ st₂, RL.Agree o (.pair ra rc) st₁ st₂ →
       ∀ i : UInt64, EnvAgree o (.cons (t := Ty.u64) (.whole Lat.bot) (.cons ra Λi))
@@ -741,12 +741,12 @@ that agree for the observer at `o` and under oracles that agree for the observer
 different values from an endorser at the same position of their endorse logs, or have equal endorse
 logs, results that agree under the derived label and worlds that agree for the observer. -/
 theorem Flows.sound {ω₁ ω₂ : Oracle} (hω : OAgree o pol ω₁ ω₂)
-    {Γ : List Ty} {t : Ty} {pc : L} {Λ : LEnv L Γ} {e : Exp Γ t} {r : RL L t}
+    {Γ : List Ty} {t : Ty} {pc : L} {Λ : LEnv L Γ} {e : Exp [] Γ t} {r : RL L t}
     (h : Flows pol cap pc Λ e r) :
     ∀ {e₁ e₂ : Env Γ} {w₁ w₂ : World}, EnvAgree o Λ e₁ e₂ → WAgree o pol w₁ w₂ →
       Outcome (e.elog pol.endorsers ω₁ e₁ w₁) (e.elog pol.endorsers ω₂ e₂ w₂)
-        (RL.Agree o r (e.denote ω₁ e₁ w₁).1 (e.denote ω₂ e₂ w₂).1 ∧
-          WAgree o pol (e.denote ω₁ e₁ w₁).2 (e.denote ω₂ e₂ w₂).2) := by
+        (RL.Agree o r (e.denote ω₁ .nil e₁ w₁).1 (e.denote ω₂ .nil e₂ w₂).1 ∧
+          WAgree o pol (e.denote ω₁ .nil e₁ w₁).2 (e.denote ω₂ .nil e₂ w₂).2) := by
   induction h with
   | atom ha => intro e₁ e₂ w₁ w₂ he hw; exact .of _ ⟨ha.agree he, hw⟩
   | let_ _ _ ih₁ ih₂ =>
@@ -771,7 +771,7 @@ theorem Flows.sound {ω₁ ω₂ : Oracle} (hω : OAgree o pol ω₁ ω₂)
   | prim ha =>
     intro e₁ e₂ w₁ w₂ he hw
     exact .of _ ⟨fun hl => by simp only [Exp.denote, ha.eq he hl], hw⟩
-  | call hn ha _ ih =>
+  | callB hn ha _ ih =>
     intro e₁ e₂ w₁ w₂ he hw
     simp only [Exp.denote, Exp.elog, find_none hn, Bool.false_eq_true, ↓reduceIte,
       List.append_nil]
@@ -882,7 +882,7 @@ theorem Flows.sound {ω₁ ω₂ : Oracle} (hω : OAgree o pol ω₁ ω₂)
     intro e₁ e₂ w₁ w₂ he hw
     exact (ih₁ (e₁ := .cons (p.get e₁) e₁) (e₂ := .cons (p.get e₂) e₂) ⟨hp.agree he, he⟩
       hw).bind fun ⟨hr, hw'⟩ => ih₂ ⟨hr.1, hpw.agree he hr.2⟩ hw'
-  | callRef hn ha _ hwb _ ih₁ ih₂ =>
+  | callRefB hn ha _ hwb _ ih₁ ih₂ =>
     intro e₁ e₂ w₁ w₂ he hw
     simp only [Exp.denote, Exp.elog, find_none hn, Bool.false_eq_true, ↓reduceIte,
       List.nil_append]
@@ -911,12 +911,12 @@ theorem Flows.sound {ω₁ ω₂ : Oracle} (hω : OAgree o pol ω₁ ω₂)
 /-- Noninterference when the two runs receive the same values from their endorsers: the results
 agree under the derived label and the worlds agree for the observer. -/
 theorem Flows.ni {ω₁ ω₂ : Oracle} (hω : OAgree o pol ω₁ ω₂)
-    {Γ : List Ty} {t : Ty} {pc : L} {Λ : LEnv L Γ} {e : Exp Γ t} {r : RL L t}
+    {Γ : List Ty} {t : Ty} {pc : L} {Λ : LEnv L Γ} {e : Exp [] Γ t} {r : RL L t}
     (h : Flows pol cap pc Λ e r) {e₁ e₂ : Env Γ} {w₁ w₂ : World} (he : EnvAgree o Λ e₁ e₂)
     (hw : WAgree o pol w₁ w₂)
     (hlog : e.elog pol.endorsers ω₁ e₁ w₁ = e.elog pol.endorsers ω₂ e₂ w₂) :
-    RL.Agree o r (e.denote ω₁ e₁ w₁).1 (e.denote ω₂ e₂ w₂).1 ∧
-      WAgree o pol (e.denote ω₁ e₁ w₁).2 (e.denote ω₂ e₂ w₂).2 := by
+    RL.Agree o r (e.denote ω₁ .nil e₁ w₁).1 (e.denote ω₂ .nil e₂ w₂).1 ∧
+      WAgree o pol (e.denote ω₁ .nil e₁ w₁).2 (e.denote ω₂ .nil e₂ w₂).2 := by
   rcases h.sound hω he hw with hd | ⟨_, hp⟩
   · exact absurd hlog hd.ne
   · exact hp

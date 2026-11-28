@@ -129,7 +129,7 @@ def slotArmM (sb : Bool) (p : Ty) (K src cnt n' : Nat) (rest : Loc → LM) : LM 
 
 /-- `lowerMA` into the table form, with the callees of the table lowered once per key. Every case
 follows `lowerMA`'s, with each piece of code without calls hoisted as it is. -/
-def lowerTA (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp Γ t → SBT → Tl → List Loc → Nat → Nat → Nat → LM
+def lowerTA (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → SBT → Tl → List Loc → Nat → Nat → Nat → LM
   | _, _, .let_ (s := s) e₁ e₂, an, tm, ρ, sρ, n, d =>
     if an.b 0 then
       seqM (emitM (.tick .let_)) (seqM (if e₁.Conf (.word (FR + sρ)) then
@@ -143,7 +143,7 @@ def lowerTA (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp Γ t → SBT →
   | _, _, .ite c e₁ e₂, an, tm, ρ, sρ, n, d =>
     seqM (emitM (.tick .ite)) (seqM (emitM (atomWord c ρ RT))
       (iteM (.slot RT) (lowerTA T e₁ (an.c 0) tm ρ sρ n d) (lowerTA T e₂ (an.c 1) tm ρ sρ n d)))
-  | _, _, .call (ps := ps) (r := r) name body args, _, tm, ρ, _, n, d =>
+  | _, _, .callB (ps := ps) (r := r) name body args, _, tm, ρ, _, n, d =>
     let P := ctxSize ps
     let ρc := paramLocs body.wordParam ps 0 0
     let q := slotsIn ρc
@@ -244,7 +244,7 @@ def lowerTA (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp Γ t → SBT →
     seqM (emitM (.tick (.ref p.depth))) (seqM (emitM (borrowSet p ρ n))
       (seqM (lowerTA T body (an.c 0) (borrowTl u t) (p.bindLoc ρ n :: ρ) (Loc.nw (p.bindLoc ρ n) + sρ) (n + p.slotW + u.size) (n + p.slotW))
         (lowerTA T k (an.c 1) tm.up (.own (n + p.slotW) :: ρ) (Loc.nw (.own (n + p.slotW)) + sρ) (n + p.slotW + u.size) d)))
-  | _, _, .callRef (r := r) name _ body args k, an, tm, ρ, sρ, n, d =>
+  | _, _, .callRefB (r := r) name _ body args k, an, tm, ρ, sρ, n, d =>
     let cs := callConv body args
     let P := args.frame cs
     seqM (emitM (.tick (.callR args.depth args.refs args.ownWords)))
@@ -279,7 +279,7 @@ def lowerTA (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp Γ t → SBT →
   | _, _, e, an, tm, ρ, sρ, n, d => emitM (lowerMA e an tm ρ sρ n d)
 
 /-- `lowerTA` with the answers of `slotBind` computed for the term. -/
-def lowerT (T : FnTable) {Γ : List Ty} {t : Ty} (e : Exp Γ t) (tm : Tl) (ρ : List Loc) (n d : Nat) : LM :=
+def lowerT (T : FnTable) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (tm : Tl) (ρ : List Loc) (n d : Nat) : LM :=
   lowerTA T e e.sbt tm ρ (slotsIn ρ) n d
 
 /-- `stepCode` into the table form. -/

@@ -485,32 +485,32 @@ inductive CarryWB {Γ : List Ty} : LEnv L Γ → {ts : List Ty} → Carry Γ ts 
 
 /-- The flow judgment `Flows pol cap D pc Λ e r`, described in the module documentation. With
 `cap = some b`, every test and loop condition must have a label at most `b`. -/
-inductive Flows : {Γ : List Ty} → {t : Ty} → L → LEnv L Γ → Exp Γ t → RL L t → Prop
+inductive Flows : {Γ : List Ty} → {t : Ty} → L → LEnv L Γ → Exp [] Γ t → RL L t → Prop
   | atom {Γ : List Ty} {t : Ty} {pc : L} {Λ : LEnv L Γ} {a : Atom Γ t} {r : RL L t} :
       ALab Λ a r → Flows pc Λ (.atom a) r
-  | let_ {Γ : List Ty} {s t : Ty} {pc : L} {Λ : LEnv L Γ} {e₁ : Exp Γ s} {e₂ : Exp (s :: Γ) t}
+  | let_ {Γ : List Ty} {s t : Ty} {pc : L} {Λ : LEnv L Γ} {e₁ : Exp [] Γ s} {e₂ : Exp [] (s :: Γ) t}
       {r₁ : RL L s} {r₂ : RL L t} :
       Flows pc Λ e₁ r₁ → Flows pc (.cons r₁ Λ) e₂ r₂ → Flows pc Λ (.let_ e₁ e₂) r₂
-  | ite {Γ : List Ty} {t : Ty} {pc : L} {Λ : LEnv L Γ} {c : Atom Γ .bool} {e₁ e₂ : Exp Γ t}
+  | ite {Γ : List Ty} {t : Ty} {pc : L} {Λ : LEnv L Γ} {c : Atom Γ .bool} {e₁ e₂ : Exp [] Γ t}
       {ℓ : L} {r : RL L t} : ALab Λ c (.whole ℓ) → capOk cap ℓ = true →
       Flows (Lat.join pc ℓ) Λ e₁ r →
       Flows (Lat.join pc ℓ) Λ e₂ r → RL.Le (.whole ℓ) r → Flows pc Λ (.ite c e₁ e₂) r
   | prim {Γ ps : List Ty} {t : Ty} {pc : L} {Λ : LEnv L Γ} {p : Prim ps t} {args : Args Γ ps}
       {ℓ : L} : ArgsLe Λ args ℓ → Flows pc Λ (.prim p args) (.whole ℓ)
-  | call {Γ ps : List Ty} {t : Ty} {pc : L} {Λ : LEnv L Γ} {name : String} {body : Exp ps t}
+  | callB {Γ ps : List Ty} {t : Ty} {pc : L} {Λ : LEnv L Γ} {name : String} {body : Exp [] ps t}
       {args : Args Γ ps} {Λ' : LEnv L ps} {r : RL L t} :
       pol.find name = none → ArgsEnv Λ args Λ' → Flows pc Λ' body r →
-      Flows pc Λ (.call name body args) r
-  | callE {Γ ps : List Ty} {t : Ty} {pc : L} {Λ : LEnv L Γ} {name : String} {body : Exp ps t}
+      Flows pc Λ (.callB name body args) r
+  | callE {Γ ps : List Ty} {t : Ty} {pc : L} {Λ : LEnv L Γ} {name : String} {body : Exp [] ps t}
       {args : Args Γ ps} {Λ' : LEnv L ps} {r : RL L t} {en : Endorsement L} :
       pol.find name = some en → Lat.le pc Lat.bot = true → ArgsEnv Λ args Λ' →
-      Λ'.AtMost en.src → Flows pc Λ' body r → Flows pc Λ (.call name body args) (.whole en.dst)
+      Λ'.AtMost en.src → Flows pc Λ' body r → Flows pc Λ (.callB name body args) (.whole en.dst)
   | ok {Γ : List Ty} {ε α : Ty} {pc : L} {Λ : LEnv L Γ} {a : Atom Γ α} {ℓ : L} :
       ALab Λ a (.whole ℓ) → Flows pc Λ (.ok (ε := ε) a) (.whole ℓ)
   | err {Γ : List Ty} {ε α : Ty} {pc : L} {Λ : LEnv L Γ} {a : Atom Γ ε} {ℓ : L} :
       ALab Λ a (.whole ℓ) → Flows pc Λ (.err (α := α) a) (.whole ℓ)
   | match_ {Γ : List Ty} {ε α t : Ty} {pc : L} {Λ : LEnv L Γ} {s : Atom Γ (.result ε α)}
-      {eE : Exp (ε :: Γ) t} {eO : Exp (α :: Γ) t} {ℓ : L} {r : RL L t} :
+      {eE : Exp [] (ε :: Γ) t} {eO : Exp [] (α :: Γ) t} {ℓ : L} {r : RL L t} :
       ALab Λ s (.whole ℓ) → capOk cap ℓ = true → Flows (Lat.join pc ℓ) (.cons (.whole ℓ) Λ) eE r →
       Flows (Lat.join pc ℓ) (.cons (.whole ℓ) Λ) eO r → RL.Le (.whole ℓ) r →
       Flows pc Λ (.match_ s eE eO) r
@@ -521,7 +521,7 @@ inductive Flows : {Γ : List Ty} → {t : Ty} → L → LEnv L Γ → Exp Γ t �
       Flows pc Λ (.ext sig args) (.whole (Lat.join (pol.ext sig.sym).sink
         (Lat.join (pol.ext sig.sym).result (pol.ext sig.sym).out)))
   | extMut {Γ : List Ty} {u : Ty} {pc : L} {Λ Λ' : LEnv L Γ} {sig : ExtSig}
-      {args : EArgs Γ sig.params} {k : Exp (.u64 :: Γ) u} {ℓ : L} {r : RL L u} :
+      {args : EArgs Γ sig.params} {k : Exp [] (.u64 :: Γ) u} {ℓ : L} {r : RL L u} :
       EIn Λ args ℓ → Lat.le ℓ (pol.ext sig.sym).sink = true →
       Lat.le pc (pol.ext sig.sym).sink = true →
       (sig.noreturn = true → Lat.le pc Lat.bot = true) →
@@ -542,49 +542,49 @@ inductive Flows : {Γ : List Ty} → {t : Ty} → L → LEnv L Γ → Exp Γ t �
   | read {Γ : List Ty} {t : Ty} {pc : L} {Λ : LEnv L Γ} {p : Place Γ t} {r : RL L t} :
       PRead Λ p r → Flows pc Λ (.read p) r
   | assign {Γ : List Ty} {t u : Ty} {pc : L} {Λ Λ' : LEnv L Γ} {p : Place Γ t} {a : Atom Γ t}
-      {k : Exp Γ u} {r : RL L t} {r' : RL L u} :
+      {k : Exp [] Γ u} {r : RL L t} {r' : RL L u} :
       ALab Λ a r → PWrite Λ p r Λ' → Flows pc Λ' k r' → Flows pc Λ (.assign p a k) r'
   | case {Γ : List Ty} {t p q u : Ty} {pc : L} {Λ : LEnv L Γ} {s : Atom Γ t} {sp : Split t p q}
-      {eP : Exp (p :: Γ) u} {eQ : Exp (q :: Γ) u} {ℓ : L} {r : RL L u} :
+      {eP : Exp [] (p :: Γ) u} {eQ : Exp [] (q :: Γ) u} {ℓ : L} {r : RL L u} :
       ALab Λ s (.whole ℓ) → capOk cap ℓ = true → Flows (Lat.join pc ℓ) (.cons (.whole ℓ) Λ) eP r →
       Flows (Lat.join pc ℓ) (.cons (.whole ℓ) Λ) eQ r → RL.Le (.whole ℓ) r →
       Flows pc Λ (.case s sp eP eQ) r
   | put {Γ : List Ty} {t : Ty} {n : Nat} {u : Ty} {pc : L} {Λ Λ' : LEnv L Γ}
-      {p : Place Γ (.slots t n)} {i : Atom Γ .u64} {a : Atom Γ t} {k : Exp Γ u} {ℓ : L}
+      {p : Place Γ (.slots t n)} {i : Atom Γ .u64} {a : Atom Γ t} {k : Exp [] Γ u} {ℓ : L}
       {r : RL L u} : PRead Λ p (.whole ℓ) → ALab Λ i (.whole ℓ) → ALab Λ a (.whole ℓ) →
       PWrite Λ p (.whole ℓ) Λ' → Flows pc Λ' k r → Flows pc Λ (.put p i a k) r
   | take {Γ : List Ty} {t : Ty} {n : Nat} {u : Ty} {pc : L} {Λ Λ' : LEnv L Γ}
       {dflt : Inhabited t.carrier} {p : Place Γ (.slots t n)} {i : Atom Γ .u64}
-      {k : Exp (t :: Γ) u} {ℓ : L} {r : RL L u} : PRead Λ p (.whole ℓ) →
+      {k : Exp [] (t :: Γ) u} {ℓ : L} {r : RL L u} : PRead Λ p (.whole ℓ) →
       ALab Λ i (.whole ℓ) → PWrite Λ p (.whole ℓ) Λ' → Flows pc (.cons (.whole ℓ) Λ') k r →
-      Flows pc Λ (@Exp.take Γ t n u dflt p i k) r
+      Flows pc Λ (@Exp.take [] Γ t n u dflt p i k) r
   | borrowShr {Γ : List Ty} {t u v : Ty} {pc : L} {Λ : LEnv L Γ} {p : Place Γ t}
-      {body : Exp (t :: Γ) u} {k : Exp (u :: Γ) v} {rp : RL L t} {rb : RL L u}
+      {body : Exp [] (t :: Γ) u} {k : Exp [] (u :: Γ) v} {rp : RL L t} {rb : RL L u}
       {r : RL L v} : PRead Λ p rp → Flows pc (.cons rp Λ) body rb →
       Flows pc (.cons rb Λ) k r → Flows pc Λ (.borrowShr p body k) r
   | borrowMut {Γ : List Ty} {t u v : Ty} {pc : L} {Λ Λ' : LEnv L Γ} {p : Place Γ t}
-      {body : Exp (t :: Γ) (.pair u t)} {k : Exp (u :: Γ) v} {rp rt : RL L t} {ru : RL L u}
+      {body : Exp [] (t :: Γ) (.pair u t)} {k : Exp [] (u :: Γ) v} {rp rt : RL L t} {ru : RL L u}
       {r : RL L v} : PRead Λ p rp → Flows pc (.cons rp Λ) body (.pair ru rt) →
       PWrite Λ p rt Λ' → Flows pc (.cons ru Λ') k r → Flows pc Λ (.borrowMut p body k) r
-  | callRef {Γ ps os : List Ty} {t u : Ty} {pc : L} {Λ Λ' : LEnv L Γ} {name : String}
-      {req : Env ps → Prop} {body : Exp ps (.pair t (.tup os))} {args : RArgs Γ ps os}
-      {k : Exp (t :: Γ) u} {Λb : LEnv L ps} {rr : RL L t} {ro : RL L (Ty.tup os)}
+  | callRefB {Γ ps os : List Ty} {t u : Ty} {pc : L} {Λ Λ' : LEnv L Γ} {name : String}
+      {req : Env ps → Prop} {body : Exp [] ps (.pair t (.tup os))} {args : RArgs Γ ps os}
+      {k : Exp [] (t :: Γ) u} {Λb : LEnv L ps} {rr : RL L t} {ro : RL L (Ty.tup os)}
       {r : RL L u} : pol.find name = none → RArgsEnv Λ args Λb →
       Flows pc Λb body (.pair rr ro) → RArgsWB Λ args ro Λ' → Flows pc (.cons rr Λ') k r →
-      Flows pc Λ (.callRef name req body args k) r
+      Flows pc Λ (.callRefB name req body args k) r
   | callRefE {Γ ps os : List Ty} {t u : Ty} {pc : L} {Λ Λ' : LEnv L Γ} {name : String}
-      {req : Env ps → Prop} {body : Exp ps (.pair t (.tup os))} {args : RArgs Γ ps os}
-      {k : Exp (t :: Γ) u} {Λb : LEnv L ps} {rb : RL L (.pair t (.tup os))}
+      {req : Env ps → Prop} {body : Exp [] ps (.pair t (.tup os))} {args : RArgs Γ ps os}
+      {k : Exp [] (t :: Γ) u} {Λb : LEnv L ps} {rb : RL L (.pair t (.tup os))}
       {en : Endorsement L} {r : RL L u} : pol.find name = some en → Lat.le pc Lat.bot = true →
       RArgsEnv Λ args Λb → Λb.AtMost en.src → Flows pc Λb body rb →
       RArgsWB Λ args (.whole en.dst) Λ' → Flows pc (.cons (.whole en.dst) Λ') k r →
-      Flows pc Λ (.callRef name req body args k) r
+      Flows pc Λ (.callRefB name req body args k) r
   | guard {Γ : List Ty} {t : Ty} {pc : L} {Λ : LEnv L Γ} {p : Place Γ t}
       {h : p.checkable = true} {ℓ : L} :
       PCheck Λ p ℓ → Flows pc Λ (.guard (.valid p h)) (.whole ℓ)
   | loop {Γ ts : List Ty} {s u : Ty} {pc : L} {Λ Λi : LEnv L Γ} {n : Nat} {cs : Carry Γ ts}
-      {init : Atom Γ s} {c : Exp (.u64 :: s :: Γ) .bool}
-      {body : Exp (.u64 :: s :: Γ) (.pair s (.tup ts))} {k : Exp (s :: Γ) u}
+      {init : Atom Γ s} {c : Exp [] (.u64 :: s :: Γ) .bool}
+      {body : Exp [] (.u64 :: s :: Γ) (.pair s (.tup ts))} {k : Exp [] (s :: Γ) u}
       {ra : RL L s} {rc0 rc : RL L (Ty.tup ts)} {ℓ : L} {r : RL L u} :
       ALab Λ init ra → CarryRead Λ cs rc0 → RL.Le rc0 rc → CarryWB Λ cs rc Λi →
       capOk cap ℓ = true →
@@ -592,7 +592,7 @@ inductive Flows : {Γ : List Ty} → {t : Ty} → L → LEnv L Γ → Exp Γ t �
       Flows (Lat.join pc ℓ) (.cons (.whole Lat.bot) (.cons ra Λi)) body (.pair ra rc) →
       RL.Le (.whole ℓ) ra → RL.Le (.whole ℓ) rc → Flows pc (.cons ra Λi) k r →
       Flows pc Λ (.loop n cs init c body k) r
-  | sub {Γ : List Ty} {t : Ty} {pc : L} {Λ : LEnv L Γ} {e : Exp Γ t} {r r' : RL L t} :
+  | sub {Γ : List Ty} {t : Ty} {pc : L} {Λ : LEnv L Γ} {e : Exp [] Γ t} {r r' : RL L t} :
       Flows pc Λ e r → RL.Le r r' → Flows pc Λ e r'
 
 end Rules
@@ -620,21 +620,21 @@ def loopLog {σ : Type} (cond : UInt64 → σ → World → Bool × World)
 /-- The endorse log of a run of `e` under `ω`: the value returned by each call of a function named
 in `E`, as `namesFn` matches it, in the order the calls return. It follows `Exp.denote` step by step. -/
 def _root_.Millipede.Exp.elog (E : List String) (ω : Oracle) :
-    {Γ : List Ty} → {t : Ty} → Exp Γ t → Env Γ → World → List Entry
+    {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Env Γ → World → List Entry
   | _, _, .atom _, _, _ => []
   | _, _, .let_ e₁ e₂, env, w =>
-    e₁.elog E ω env w ++ e₂.elog E ω (.cons (e₁.denote ω env w).1 env) (e₁.denote ω env w).2
+    e₁.elog E ω env w ++ e₂.elog E ω (.cons (e₁.denote ω .nil env w).1 env) (e₁.denote ω .nil env w).2
   | _, _, .ite c e₁ e₂, env, w =>
     match (c.denote env : Bool) with
     | true => e₁.elog E ω env w
     | false => e₂.elog E ω env w
   | _, _, .prim _ _, _, _ => []
-  | _, t, .call name body args, env, w =>
+  | _, t, .callB name body args, env, w =>
     body.elog E ω (args.denote env) w ++
-      (if E.any (namesFn · name) then [⟨t, (body.denote ω (args.denote env) w).1⟩] else [])
+      (if E.any (namesFn · name) then [⟨t, (body.denote ω .nil (args.denote env) w).1⟩] else [])
   | _, _, .ok _, _, _ => []
   | _, _, .err _, _, _ => []
-  | _, _, @Exp.match_ _ ε α _ s eE eO, env, w =>
+  | _, _, @Exp.match_ _ _ ε α _ s eE eO, env, w =>
     match (s.denote env : Except ε.carrier α.carrier) with
     | .error e => eE.elog E ω (.cons e env) w
     | .ok a => eO.elog E ω (.cons a env) w
@@ -658,29 +658,29 @@ def _root_.Millipede.Exp.elog (E : List String) (ω : Oracle) :
       (p.set env (Slots.setCell (p.get env) (i.denote env).toNat none))) w
   | _, _, .borrowShr p body k, env, w =>
     body.elog E ω (.cons (p.get env) env) w ++
-      k.elog E ω (.cons (body.denote ω (.cons (p.get env) env) w).1 env)
-        (body.denote ω (.cons (p.get env) env) w).2
+      k.elog E ω (.cons (body.denote ω .nil (.cons (p.get env) env) w).1 env)
+        (body.denote ω .nil (.cons (p.get env) env) w).2
   | _, _, .borrowMut p body k, env, w =>
     body.elog E ω (.cons (p.get env) env) w ++
-      k.elog E ω (.cons (body.denote ω (.cons (p.get env) env) w).1.1
-        (p.set env (body.denote ω (.cons (p.get env) env) w).1.2))
-        (body.denote ω (.cons (p.get env) env) w).2
-  | _, _, @Exp.callRef _ _ os r _ name _ body args k, env, w =>
+      k.elog E ω (.cons (body.denote ω .nil (.cons (p.get env) env) w).1.1
+        (p.set env (body.denote ω .nil (.cons (p.get env) env) w).1.2))
+        (body.denote ω .nil (.cons (p.get env) env) w).2
+  | _, _, @Exp.callRefB _ _ _ os r _ name _ body args k, env, w =>
     body.elog E ω (args.denote env) w ++
-      ((if E.any (namesFn · name) then [⟨.pair r (.tup os), (body.denote ω (args.denote env) w).1⟩]
+      ((if E.any (namesFn · name) then [⟨.pair r (.tup os), (body.denote ω .nil (args.denote env) w).1⟩]
         else []) ++
-      k.elog E ω (.cons (body.denote ω (args.denote env) w).1.1
-        (args.writeBack env (body.denote ω (args.denote env) w).1.2))
-        (body.denote ω (args.denote env) w).2)
+      k.elog E ω (.cons (body.denote ω .nil (args.denote env) w).1.1
+        (args.writeBack env (body.denote ω .nil (args.denote env) w).1.2))
+        (body.denote ω .nil (args.denote env) w).2)
   | _, _, .guard _, _, _ => []
   | _, _, .loop n cs init c body k, env, w =>
-    loopLog (fun i st w => c.denote ω (.cons i (.cons st.1 (cs.set env st.2))) w)
-        (fun i st w => body.denote ω (.cons i (.cons st.1 (cs.set env st.2))) w)
+    loopLog (fun i st w => c.denote ω .nil (.cons i (.cons st.1 (cs.set env st.2))) w)
+        (fun i st w => body.denote ω .nil (.cons i (.cons st.1 (cs.set env st.2))) w)
         (fun i st w => c.elog E ω (.cons i (.cons st.1 (cs.set env st.2))) w)
         (fun i st w => body.elog E ω (.cons i (.cons st.1 (cs.set env st.2))) w)
         n 0 (init.denote env, cs.get env) w ++
-      let r := loopDenote (fun i st w => c.denote ω (.cons i (.cons st.1 (cs.set env st.2))) w)
-        (fun i st w => body.denote ω (.cons i (.cons st.1 (cs.set env st.2))) w)
+      let r := loopDenote (fun i st w => c.denote ω .nil (.cons i (.cons st.1 (cs.set env st.2))) w)
+        (fun i st w => body.denote ω .nil (.cons i (.cons st.1 (cs.set env st.2))) w)
         n 0 (init.denote env, cs.get env) w
       k.elog E ω (.cons r.1.1 (cs.set env r.1.2)) r.2
 

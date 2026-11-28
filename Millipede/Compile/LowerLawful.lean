@@ -65,12 +65,12 @@ def _root_.Millipede.EArgs.certified {Γ : List Ty} : {ps : List ExtParam} → E
 
 /-- Every building block of a term, callees included, carries a certificate of its law. This is
 the check that `compile` runs. -/
-def _root_.Millipede.Exp.certified : {Γ : List Ty} → {t : Ty} → Exp Γ t → Bool
+def _root_.Millipede.Exp.certified : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Bool
   | _, _, .atom _ => true
   | _, _, .let_ e₁ e₂ => e₁.certified && e₂.certified
   | _, _, .ite _ e₁ e₂ => e₁.certified && e₂.certified
   | _, _, .prim _ _ => true
-  | _, _, .call _ body _ => body.certified
+  | _, _, .callB _ body _ => body.certified
   | _, _, .ok _ => true
   | _, _, .err _ => true
   | _, _, .match_ _ eE eO => eE.certified && eO.certified
@@ -84,7 +84,7 @@ def _root_.Millipede.Exp.certified : {Γ : List Ty} → {t : Ty} → Exp Γ t �
   | _, _, .take (dflt := _) p _ k => p.certified && k.certified
   | _, _, .borrowShr p body k => p.certified && body.certified && k.certified
   | _, _, .borrowMut p body k => p.certified && body.certified && k.certified
-  | _, _, .callRef _ _ body args k => args.certified && body.certified && k.certified
+  | _, _, .callRefB _ _ body args k => args.certified && body.certified && k.certified
   | _, _, .guard g =>
     match g with
     | .valid p _ => p.certified
@@ -130,9 +130,11 @@ theorem _root_.Millipede.EArgs.lawful_of_certified {Γ : List Ty} {ps : List Ext
     exact ⟨a.lawful_of_certified h.1, ih h.2⟩
 
 /-- A certified term is lawful. -/
-theorem _root_.Millipede.Exp.lawful_of_certified {Γ : List Ty} {t : Ty} (e : Exp Γ t)
+theorem _root_.Millipede.Exp.lawful_of_certified {Γ : List Ty} {t : Ty} (e : Exp [] Γ t)
     (h : e.certified = true) : e.Lawful := by
   induction e with
+  | call m _ => exact nomatch m
+  | callRef m _ _ _ => exact nomatch m
   | atom => trivial
   | prim => trivial
   | ok => trivial
@@ -141,7 +143,7 @@ theorem _root_.Millipede.Exp.lawful_of_certified {Γ : List Ty} {t : Ty} (e : Ex
   | extMut _ args _ ih =>
     simp only [Exp.certified, Bool.and_eq_true] at h
     exact ⟨args.lawful_of_certified h.1, ih h.2⟩
-  | call _ body _ ih => exact ih h
+  | callB _ body _ ih => exact ih h
   | mk c _ => exact c.lawful_of_law h
   | read p => exact p.lawful_of_certified h
   | guard g =>
@@ -159,7 +161,7 @@ theorem _root_.Millipede.Exp.lawful_of_certified {Γ : List Ty} {t : Ty} (e : Ex
   | borrowShr p _ _ ihb ihk | borrowMut p _ _ ihb ihk =>
     simp only [Exp.certified, Bool.and_eq_true] at h
     exact ⟨p.lawful_of_certified h.1.1, ihb h.1.2, ihk h.2⟩
-  | callRef _ _ _ args _ ihb ihk =>
+  | callRefB _ _ _ args _ ihb ihk =>
     simp only [Exp.certified, Bool.and_eq_true] at h
     exact ⟨args.lawful_of_certified h.1.1, ihb h.1.2, ihk h.2⟩
   | loop _ _ _ _ _ _ ihc ihb ihk =>

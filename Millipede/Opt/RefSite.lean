@@ -214,7 +214,7 @@ def untupV {r m : Ty} (x : (Ty.pair r (Ty.tup [m])).carrier) : (Ty.pair r m).car
 /-- The term with each tail constructor `c` of a tuple `(a, (m, ()))` replaced by `c.untup`, which
 builds the pair `(a, m)`, or `none` when some tail is not a tuple constructor with a law. -/
 def _root_.Millipede.Exp.retail {r m : Ty} :
-    {Γ : List Ty} → {t : Ty} → Exp Γ t → t = .pair r (.tup [m]) → Option (Exp Γ (.pair r m))
+    {Γ : List Ty} → {t : Ty} → Exp [] Γ t → t = .pair r (.tup [m]) → Option (Exp [] Γ (.pair r m))
   | _, _, .mk c args, h =>
     if c.kind = .tuple ∧ c.law.isSome then some (.mk (h ▸ c).untup args) else none
   | _, _, .let_ e₁ e₂, h => (e₂.retail h).map (.let_ e₁)
@@ -227,14 +227,14 @@ def _root_.Millipede.Exp.retail {r m : Ty} :
   | _, _, .take (dflt := _) p i k, h => (k.retail h).map (.take p i)
   | _, _, .borrowShr p b k, h => (k.retail h).map (.borrowShr p b)
   | _, _, .borrowMut p b k, h => (k.retail h).map (.borrowMut p b)
-  | _, _, .callRef n req b args k, h => (k.retail h).map (.callRef n req b args)
+  | _, _, .callRefB n req b args k, h => (k.retail h).map (.callRefB n req b args)
   | _, _, .loop n cs init c b k, h => (k.retail h).map (.loop n cs init c b)
   | _, _, _, _ => none
 
 theorem _root_.Millipede.Exp.retail_denote (ω : Oracle) {r m : Ty} {Γ : List Ty} {t : Ty}
-    (e : Exp Γ t) : ∀ (h : t = .pair r (.tup [m])) {e' : Exp Γ (.pair r m)}, e.retail h = some e' →
-      ∀ env w, e'.denote ω env w =
-        (untupV (cast (congrArg Ty.carrier h) (e.denote ω env w).1), (e.denote ω env w).2) := by
+    (e : Exp [] Γ t) : ∀ (h : t = .pair r (.tup [m])) {e' : Exp [] Γ (.pair r m)}, e.retail h = some e' →
+      ∀ env w, e'.denote ω .nil env w =
+        (untupV (cast (congrArg Ty.carrier h) (e.denote ω .nil env w).1), (e.denote ω .nil env w).2) := by
   induction e <;> intro h e' he env w <;> simp only [Exp.retail, Option.map_eq_some_iff,
     Option.bind_eq_some_iff] at he
   case mk c args =>
@@ -257,8 +257,8 @@ theorem _root_.Millipede.Exp.retail_denote (ω : Oracle) {r m : Ty} {Γ : List T
     simp only [Exp.denote]; cases sp.split (s.denote env) <;> simp only [Sum.elim, ih₁ _ ha, ih₂ _ hb]
 
 theorem _root_.Millipede.Exp.retail_safe (ω : Oracle) {r m : Ty} {Γ : List Ty} {t : Ty}
-    (e : Exp Γ t) : ∀ (h : t = .pair r (.tup [m])) {e' : Exp Γ (.pair r m)}, e.retail h = some e' →
-      ∀ env w, e.safe ω env w → e'.safe ω env w := by
+    (e : Exp [] Γ t) : ∀ (h : t = .pair r (.tup [m])) {e' : Exp [] Γ (.pair r m)}, e.retail h = some e' →
+      ∀ env w, e.safe ω .nil env w → e'.safe ω .nil env w := by
   induction e <;> intro h e' he env w hs <;> simp only [Exp.retail, Option.map_eq_some_iff,
     Option.bind_eq_some_iff] at he
   case mk c args =>
@@ -282,9 +282,9 @@ theorem _root_.Millipede.Exp.retail_safe (ω : Oracle) {r m : Ty} {Γ : List Ty}
 /-- A term with its tails replaced takes the steps of the original in the mode `split`, where a
 tail constructor writes only its first argument. -/
 theorem _root_.Millipede.Exp.retail_steps (ω : Oracle) (κ : CostModel) {r m : Ty} {Γ : List Ty}
-    {t : Ty} (e : Exp Γ t) : ∀ (h : t = .pair r (.tup [m])) {e' : Exp Γ (.pair r m)},
+    {t : Ty} (e : Exp [] Γ t) : ∀ (h : t = .pair r (.tup [m])) {e' : Exp [] Γ (.pair r m)},
       e.retail h = some e' → ∀ env w,
-        (e'.exec ω κ .split env w).steps = (e.exec ω κ .split env w).steps := by
+        (e'.exec ω .nil κ .nil .split env w).steps = (e.exec ω .nil κ .nil .split env w).steps := by
   induction e <;> intro h e' he env w <;> simp only [Exp.retail, Option.map_eq_some_iff,
     Option.bind_eq_some_iff] at he
   case mk c args =>

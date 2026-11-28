@@ -189,7 +189,7 @@ theorem VS.atom {Γ : List Ty} {t : Ty} {S : List SI} {P : Nat → Bool} (a : At
 /-- The facts about slot-resident variables: they are numbered from `FR` in binding order,
 represented by the frame, never addressed by the term, and not handed back in place by its tail
 mode. -/
-structure SlotHyp {Γ : List Ty} {t : Ty} (e : Exp Γ t) (tm : Tl) (ρ : List Loc) (env : Env Γ)
+structure SlotHyp {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (tm : Tl) (ρ : List Loc) (env : Env Γ)
     (f : Frame) : Prop where
   ok : SlotsOk ρ
   rel : FEnvRel f env ρ
@@ -199,19 +199,19 @@ structure SlotHyp {Γ : List Ty} {t : Ty} (e : Exp Γ t) (tm : Tl) (ρ : List Lo
 From any state whose frame holds the base pointer and whose memory represents the environment,
 under the hypotheses on layout, restraint, lawfulness, borrows, safety and the address space, and
 with every slice view used only through its elements, the lowered code simulates `exec`. -/
-def MSoundAt (κ : CostModel) (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Γ t) : Prop :=
+def MSoundAt (κ : CostModel) (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) : Prop :=
   ∀ (tm : Tl) (L : Span) (W : List Bool) (ρ : List Loc) (S : List SI) (n d bp : Nat) (env : Env Γ)
     (k : List Kont) (f : Frame) (h : Heap) (w : World) (c : Nat),
     e.Conf tm = true → tm.Ok W ρ → e.Restr W → e.Lawful → e.Frozen → HoleAv e S →
     Lay bp n Γ ρ S W → d + tm.dsz t ≤ n → Away bp d (tm.dsz t) Γ ρ S →
     bp + n + e.memNeed ≤ UInt64.size → f BP = UInt64.ofNat bp → MEnvRel h bp env ρ S →
-    e.safe ω env w → w.halted = false → bp + n + e.memNeed ≤ L.hi →
+    e.safe ω .nil env w → w.halted = false → bp + n + e.memNeed ≤ L.hi →
     VS S (e.VSafe · tm) → SlotHyp e tm ρ env f → L.lo ≤ bp → Above L.lo S →
     MSim κ ω L ⟨lowerM e tm ρ n d, k, f, h, w, c⟩ k (TQ tm bp d ρ S t)
-      (Prot bp n d (tm.dsz t) Γ S W) (e.exec ω κ tm.hb env w) (SProt ρ W)
+      (Prot bp n d (tm.dsz t) Γ S W) (e.exec ω .nil κ .nil tm.hb env w) (SProt ρ W)
 
 /-- The hypotheses of `MSoundAt` for `e`, as named fields. -/
-structure MHyp (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Γ t) (tm : Tl) (L : Span)
+structure MHyp (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (tm : Tl) (L : Span)
     (W : List Bool) (ρ : List Loc) (S : List SI) (n d bp : Nat) (env : Env Γ) (f : Frame)
     (h : Heap) (w : World) : Prop where
   conf : e.Conf tm = true
@@ -226,7 +226,7 @@ structure MHyp (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Γ t) (tm : Tl) (L
   size : bp + n + e.memNeed ≤ UInt64.size
   bpOk : f BP = UInt64.ofNat bp
   envRel : MEnvRel h bp env ρ S
-  safe : e.safe ω env w
+  safe : e.safe ω .nil env w
   run : w.halted = false
   room : bp + n + e.memNeed ≤ L.hi
   vs : VS S (e.VSafe · tm)
@@ -238,7 +238,7 @@ structure MHyp (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Γ t) (tm : Tl) (L
 pass on to `k` when `k` runs in `e₀`'s place. The term `k` conforms to `e₀`'s tail mode, avoids
 every loan that `e₀` avoids and needs no more memory than `e₀`. When the last three fields are left
 out, they are proved by unfolding `e₀`'s constructor. -/
-structure SubOk {Γ : List Ty} {u : Ty} (e₀ k : Exp Γ u) (tm : Tl) (W : List Bool) : Prop where
+structure SubOk {Γ : List Ty} {u : Ty} (e₀ k : Exp [] Γ u) (tm : Tl) (W : List Bool) : Prop where
   conf : k.Conf tm = true
   restr : k.Restr W
   lawful : k.Lawful
@@ -253,7 +253,7 @@ structure SubOk {Γ : List Ty} {u : Ty} (e₀ k : Exp Γ u) (tm : Tl) (W : List 
 /-- The static facts about a term `k` under one more binder than a term `e₀`, as for the arm of a
 `match` or the continuation of a `let`, which `e₀`'s hypotheses pass on to `k`. When the last
 two fields are left out, they are proved by unfolding `e₀`'s constructor. -/
-structure ArmOk {Γ : List Ty} {s u : Ty} (e₀ : Exp Γ u) (k : Exp (s :: Γ) u) (tm : Tl)
+structure ArmOk {Γ : List Ty} {s u : Ty} (e₀ : Exp [] Γ u) (k : Exp [] (s :: Γ) u) (tm : Tl)
     (W : List Bool) : Prop where
   conf : k.Conf tm.up = true
   restr : k.Restr (true :: W)
@@ -265,12 +265,12 @@ structure ArmOk {Γ : List Ty} {s u : Ty} (e₀ : Exp Γ u) (k : Exp (s :: Γ) u
   noAddr : ∀ i, e₀.noAddr i = true → k.noAddr (i + 1) = true := by
     intro i h; simp only [Exp.noAddr, Bool.and_eq_true] at h; simp_all
 
-theorem msoundAt_iff {κ : CostModel} {ω : Oracle} {Γ : List Ty} {t : Ty} {e : Exp Γ t} :
+theorem msoundAt_iff {κ : CostModel} {ω : Oracle} {Γ : List Ty} {t : Ty} {e : Exp [] Γ t} :
     MSoundAt κ ω e ↔ ∀ (tm : Tl) (L : Span) (W : List Bool) (ρ : List Loc) (S : List SI)
       (n d bp : Nat) (env : Env Γ) (k : List Kont) (f : Frame) (h : Heap) (w : World) (c : Nat),
       MHyp ω e tm L W ρ S n d bp env f h w →
       MSim κ ω L ⟨lowerM e tm ρ n d, k, f, h, w, c⟩ k (TQ tm bp d ρ S t)
-        (Prot bp n d (tm.dsz t) Γ S W) (e.exec ω κ tm.hb env w) (SProt ρ W) :=
+        (Prot bp n d (tm.dsz t) Γ S W) (e.exec ω .nil κ .nil tm.hb env w) (SProt ρ W) :=
   ⟨fun H _ _ _ _ _ _ _ _ _ _ _ _ _ _ x =>
     H _ _ _ _ _ _ _ _ _ _ _ _ _ _ x.1 x.2 x.3 x.4 x.5 x.6 x.7 x.8 x.9 x.10 x.11 x.12 x.13 x.14 x.15 x.16
       x.17 x.18 x.19,
@@ -280,25 +280,25 @@ theorem msoundAt_iff {κ : CostModel} {ω : Oracle} {Γ : List Ty} {t : Ty} {e :
       h17, h18, h19⟩⟩
 
 /-- Prove `MSoundAt` from the bundled hypotheses. -/
-theorem MSoundAt.intro {κ : CostModel} {ω : Oracle} {Γ : List Ty} {t : Ty} {e : Exp Γ t}
+theorem MSoundAt.intro {κ : CostModel} {ω : Oracle} {Γ : List Ty} {t : Ty} {e : Exp [] Γ t}
     (H : ∀ (tm : Tl) (L : Span) (W : List Bool) (ρ : List Loc) (S : List SI)
       (n d bp : Nat) (env : Env Γ) (k : List Kont) (f : Frame) (h : Heap) (w : World) (c : Nat),
       MHyp ω e tm L W ρ S n d bp env f h w →
       MSim κ ω L ⟨lowerM e tm ρ n d, k, f, h, w, c⟩ k (TQ tm bp d ρ S t)
-        (Prot bp n d (tm.dsz t) Γ S W) (e.exec ω κ tm.hb env w) (SProt ρ W)) : MSoundAt κ ω e :=
+        (Prot bp n d (tm.dsz t) Γ S W) (e.exec ω .nil κ .nil tm.hb env w) (SProt ρ W)) : MSoundAt κ ω e :=
   msoundAt_iff.2 H
 
 /-- Use `MSoundAt` on one bundle of hypotheses. -/
-theorem MSoundAt.app {κ : CostModel} {ω : Oracle} {Γ : List Ty} {t : Ty} {e : Exp Γ t}
+theorem MSoundAt.app {κ : CostModel} {ω : Oracle} {Γ : List Ty} {t : Ty} {e : Exp [] Γ t}
     (ih : MSoundAt κ ω e) {tm : Tl} {L : Span} {W : List Bool} {ρ : List Loc} {S : List SI}
     {n d bp : Nat} {env : Env Γ} {f : Frame} {h : Heap} {w : World}
     (H : MHyp ω e tm L W ρ S n d bp env f h w) (k : List Kont) (c : Nat) :
     MSim κ ω L ⟨lowerM e tm ρ n d, k, f, h, w, c⟩ k (TQ tm bp d ρ S t)
-      (Prot bp n d (tm.dsz t) Γ S W) (e.exec ω κ tm.hb env w) (SProt ρ W) :=
+      (Prot bp n d (tm.dsz t) Γ S W) (e.exec ω .nil κ .nil tm.hb env w) (SProt ρ W) :=
   msoundAt_iff.1 ih _ _ _ _ _ _ _ _ _ k _ _ _ c H
 
 section
-variable {ω : Oracle} {Γ : List Ty} {t : Ty} {e : Exp Γ t} {tm : Tl} {L : Span} {W : List Bool}
+variable {ω : Oracle} {Γ : List Ty} {t : Ty} {e : Exp [] Γ t} {tm : Tl} {L : Span} {W : List Bool}
   {ρ : List Loc} {S : List SI} {n d bp : Nat} {env : Env Γ} {f : Frame} {h : Heap} {w : World}
 
 theorem MHyp.nU (H : MHyp ω e tm L W ρ S n d bp env f h w) : bp + n ≤ UInt64.size := by
@@ -1109,12 +1109,12 @@ theorem _root_.Millipede.Atom.noHole {Γ : List Ty} {t : Ty} {S : List SI} (a : 
     simp [Loan.blocks, Sel.overlap_nil_right] at this
 
 /-- `HoleAv` passes to a subterm in the same context. -/
-theorem HoleAv.sub {Γ : List Ty} {t u : Ty} {e : Exp Γ t} {e' : Exp Γ u} {S : List SI}
+theorem HoleAv.sub {Γ : List Ty} {t u : Ty} {e : Exp [] Γ t} {e' : Exp [] Γ u} {S : List SI}
     (h : HoleAv e S) (he : ∀ i l, e.Avoids i l → e'.Avoids i l) : HoleAv e' S :=
   fun i H hH => he _ _ (h i H hH)
 
 /-- `HoleAv` passes to a subterm under a binder without a hole. -/
-theorem HoleAv.push {Γ : List Ty} {t u s : Ty} {e : Exp Γ t} {e' : Exp (s :: Γ) u} {S : List SI}
+theorem HoleAv.push {Γ : List Ty} {t u s : Ty} {e : Exp [] Γ t} {e' : Exp [] (s :: Γ) u} {S : List SI}
     (si : SI) (hsi : si.hole = none) (h : HoleAv e S)
     (he : ∀ i l, e.Avoids i l → e'.Avoids (i + 1) l) : HoleAv e' (si :: S) := by
   intro i H hH
@@ -1123,7 +1123,7 @@ theorem HoleAv.push {Γ : List Ty} {t u s : Ty} {e : Exp Γ t} {e' : Exp (s :: �
   | succ i => exact he _ _ (h i H (by simpa using hH))
 
 /-- `HoleAv` passes to a subterm under two binders without a hole. -/
-theorem HoleAv.push2 {Γ : List Ty} {t u s₁ s₂ : Ty} {e : Exp Γ t} {e' : Exp (s₁ :: s₂ :: Γ) u}
+theorem HoleAv.push2 {Γ : List Ty} {t u s₁ s₂ : Ty} {e : Exp [] Γ t} {e' : Exp [] (s₁ :: s₂ :: Γ) u}
     {S : List SI} (si sj : SI) (hsi : si.hole = none) (hsj : sj.hole = none) (h : HoleAv e S)
     (he : ∀ i l, e.Avoids i l → e'.Avoids (i + 2) l) : HoleAv e' (si :: sj :: S) := by
   intro i H hH
@@ -1339,14 +1339,14 @@ theorem SlotsOk.of_none : ∀ {ρ : List Loc}, (∀ i, (ρ.getD i default).slot?
       SlotsOk.of_none fun i => by simpa using h (i + 1)⟩
 
 /-- A context without slot-resident variables, such as a callee's parameters. -/
-theorem SlotHyp.of_none {Γ : List Ty} {t : Ty} {e : Exp Γ t} {tm : Tl} {ρ : List Loc}
+theorem SlotHyp.of_none {Γ : List Ty} {t : Ty} {e : Exp [] Γ t} {tm : Tl} {ρ : List Loc}
     {env : Env Γ} {f : Frame} (hρ : ρ.length = Γ.length)
     (h : ∀ i, (ρ.getD i default).slot? = none) : SlotHyp e tm ρ env f :=
   ⟨SlotsOk.of_none h, FEnvRel.of_none hρ h, fun i hi => by
     obtain ⟨k, hk⟩ := Loc.isSlot_iff.1 hi; rw [h i] at hk; cases hk⟩
 
 /-- A variable the term addresses is in memory. -/
-theorem SlotHyp.ns_of_addr {Γ : List Ty} {t : Ty} {e : Exp Γ t} {tm : Tl} {ρ : List Loc}
+theorem SlotHyp.ns_of_addr {Γ : List Ty} {t : Ty} {e : Exp [] Γ t} {tm : Tl} {ρ : List Loc}
     {env : Env Γ} {f : Frame} (H : SlotHyp e tm ρ env f) {i : Nat} (h : e.noAddr i = false) :
     (ρ.getD i default).isSlot = false := by
   cases hs : (ρ.getD i default).isSlot
@@ -1354,7 +1354,7 @@ theorem SlotHyp.ns_of_addr {Γ : List Ty} {t : Ty} {e : Exp Γ t} {tm : Tl} {ρ 
   · rw [(H.na i hs).1] at h; cases h
 
 /-- A variable the tail mode hands back in place is in memory. -/
-theorem SlotHyp.ns_of_tm {Γ : List Ty} {t : Ty} {e : Exp Γ t} {tm : Tl} {ρ : List Loc}
+theorem SlotHyp.ns_of_tm {Γ : List Ty} {t : Ty} {e : Exp [] Γ t} {tm : Tl} {ρ : List Loc}
     {env : Env Γ} {f : Frame} (H : SlotHyp e tm ρ env f) {i : Nat} (h : i ∈ tm.vars) :
     (ρ.getD i default).isSlot = false := by
   cases hs : (ρ.getD i default).isSlot
@@ -1362,7 +1362,7 @@ theorem SlotHyp.ns_of_tm {Γ : List Ty} {t : Ty} {e : Exp Γ t} {tm : Tl} {ρ : 
   · exact absurd h (H.na i hs).2
 
 /-- The slot-resident variables' facts pass to a term in the same context. -/
-theorem SlotHyp.sub {Γ : List Ty} {t t' : Ty} {e : Exp Γ t} {e' : Exp Γ t'} {tm tm' : Tl}
+theorem SlotHyp.sub {Γ : List Ty} {t t' : Ty} {e : Exp [] Γ t} {e' : Exp [] Γ t'} {tm tm' : Tl}
     {ρ : List Loc} {env env' : Env Γ} {f f' : Frame} (H : SlotHyp e tm ρ env f)
     (hrel : FEnvRel f' env' ρ)
     (hna : ∀ i, e.noAddr i = true → i ∉ tm.vars → e'.noAddr i = true ∧ i ∉ tm'.vars) :
@@ -1372,7 +1372,7 @@ theorem SlotHyp.sub {Γ : List Ty} {t t' : Ty} {e : Exp Γ t} {e' : Exp Γ t'} {
 /-- The slot-resident variables' facts pass to a term under one more binder at location `l`. The
 binder is slot-resident only in the next slots, and then not addressed by the term, and the tail
 mode `tm'` hands back in place only the binder or variables that `tm` hands back. -/
-theorem SlotHyp.pushT {Γ : List Ty} {s t t' : Ty} {e : Exp Γ t} {e' : Exp (s :: Γ) t'} {tm : Tl}
+theorem SlotHyp.pushT {Γ : List Ty} {s t t' : Ty} {e : Exp [] Γ t} {e' : Exp [] (s :: Γ) t'} {tm : Tl}
     {ρ : List Loc} {env : Env Γ} {f : Frame} (H : SlotHyp e tm ρ env f) (l : Loc)
     (hl : ∀ k, l.slot? = some k → k = FR + slotsIn ρ) {tm' : Tl} {v : s.carrier} {env' : Env Γ}
     {f' : Frame} (hrel : FEnvRel f' (.cons v env') (l :: ρ))
@@ -1388,7 +1388,7 @@ theorem SlotHyp.pushT {Γ : List Ty} {s t t' : Ty} {e : Exp Γ t} {e' : Exp (s :
     exact ⟨hna i this.1, fun h => this.2 (htm i h)⟩
 
 /-- `SlotHyp.pushT` in the tail mode `tm.up`. -/
-theorem SlotHyp.push {Γ : List Ty} {s t t' : Ty} {e : Exp Γ t} {e' : Exp (s :: Γ) t'} {tm : Tl}
+theorem SlotHyp.push {Γ : List Ty} {s t t' : Ty} {e : Exp [] Γ t} {e' : Exp [] (s :: Γ) t'} {tm : Tl}
     {ρ : List Loc} {env : Env Γ} {f : Frame} (H : SlotHyp e tm ρ env f) (l : Loc)
     (hl : ∀ k, l.slot? = some k → k = FR + slotsIn ρ) {v : s.carrier} {env' : Env Γ} {f' : Frame}
     (hrel : FEnvRel f' (.cons v env') (l :: ρ)) (h0 : l.isSlot = true → e'.noAddr 0 = true)

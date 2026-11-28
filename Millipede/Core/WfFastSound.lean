@@ -21,6 +21,8 @@ for a function, a term and a program, with the callees' facts as the hypothesis 
 
 namespace Millipede
 
+variable {Δ : List FSig} {S : FEnv Δ}
+
 /-! ## The states that fast states stand for -/
 
 /-- The `BS` states that a fast state stands for in a block at depth `cur`. -/
@@ -920,8 +922,8 @@ end
 /-- The invariant of a fast state in a block at depth `cur`. -/
 def SInv (cur : Nat) (s : St) : Prop := St.Wf s ∧ FInv cur (St.toList s)
 
-theorem Sites.All.append {P : Site → Prop} :
-    ∀ {l₁ l₂ : List Site}, Sites.All P (l₁ ++ l₂) ↔ Sites.All P l₁ ∧ Sites.All P l₂
+theorem Sites.All.append {P : Site Δ → Prop} :
+    ∀ {l₁ l₂ : List (Site Δ)}, Sites.All P (l₁ ++ l₂) ↔ Sites.All P l₁ ∧ Sites.All P l₂
   | [], _ => by simp [Sites.All]
   | _ :: _, _ => by simp [Sites.All, Sites.All.append, and_assoc]
 
@@ -988,7 +990,7 @@ macro "chk_step" " at " h:ident : tactic => `(tactic|
     Option.some.injEq, Prod.mk.injEq, Option.map_eq_some_iff, Option.ite_none_left_eq_some,
     Option.ite_none_right_eq_some] at $h:ident)
 
-theorem Exp.chk_sound {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
+theorem Exp.chk_sound {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) :
     ∀ {cur : Nat} {st st' : St} {d : Nat}, SInv cur st →
       Sites.All Site.Ok (e.sites ((St.toList st).map FB.view)) → e.chk cur st = some (st', d) →
       e.check (absL cur (St.toList st)) = some (absL cur (St.toList st')) ∧ SInv cur st' ∧
@@ -1036,7 +1038,27 @@ theorem Exp.chk_sound {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
     obtain ⟨hn, s, hs, rfl, rfl⟩ := h
     simp only [Exp.check, hn, Bool.false_eq_true, ↓reduceIte]
     exact (p.accessF_step cur (by decide) hI.1 hs).1.out hI
-  | call _ _ args =>
+  | call _ args =>
+    intro cur st st' d hI _ h
+    chk_step at h
+    obtain ⟨s, hs, rfl, rfl⟩ := h
+    exact (args.useF_step cur hI.1 hs).out hI
+  | callRef _ args k ih =>
+    intro cur st st' d hI hS h
+    chk_step at h
+    obtain ⟨s₁, h₁, sk, dk, hk, sk', hp, rfl, rfl⟩ := h
+    simp only [Exp.sites] at hS
+    obtain ⟨hw₁, r₁, m₁⟩ := args.useF_spec cur hI.1 h₁
+    obtain ⟨hwx, ex, fx⟩ := fExit_spec cur cur args.dep hI.1 hw₁ m₁
+    have hIx : SInv cur (fExit args.dep 0 st s₁) := ⟨hwx, hI.2.of_fr fx⟩
+    obtain ⟨ek, hIk⟩ := push_spec (FB.fresh cur .own _) hIx (Nat.le_refl cur)
+    obtain ⟨rk, hIk', fk⟩ := scope hwx
+      (ih hIk (by rw [ek, List.map_cons, fx.views]; exact hS) hk) hp
+    refine ⟨?_, hIk', fx.trans fk⟩
+    simp only [Exp.check, Option.bind_eq_bind, r₁, Option.bind_some,
+      ex, ← absL_cons_fresh, ← ek]
+    exact rk
+  | callB _ _ args =>
     intro cur st st' d hI hS h
     chk_step at h
     obtain ⟨s, hs, rfl, rfl⟩ := h
@@ -1221,7 +1243,7 @@ theorem Exp.chk_sound {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
     simp only [Exp.check, Option.bind_eq_bind, r₀, Option.bind_some]
     rw [← e₁, rb₀, Option.bind_some, pop_abs hIb₀.1 hpb, Option.bind_some, ex, rk₀,
       Option.bind_some, pop_abs hIk₀.1 hpk]
-  | callRef _ _ body args k _ ih =>
+  | callRefB _ _ body args k _ ih =>
     intro cur st st' d hI hS h
     chk_step at h
     obtain ⟨s₁, h₁, sk, dk, hk, sk', hp, rfl, rfl⟩ := h
@@ -1312,7 +1334,7 @@ theorem St.ofList_inv (l : List FB) (h : ∀ b ∈ l, b.wd = 0) : SInv 0 (St.ofL
 
 /-- The checker accepts a body from the binders `l` when the fast checker does and the callees
 at its call sites pass the checker. -/
-theorem Exp.checkBody_of_chkBody {Γ : List Ty} {t : Ty} (e : Exp Γ t) (l : List FB)
+theorem Exp.checkBody_of_chkBody {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) (l : List FB)
     (hl : ∀ b ∈ l, b.wd = 0) (h : e.chkBody (St.ofList l) = true)
     (hS : Sites.All Site.Ok (e.sites (l.map FB.view))) : checkBody e.check (absL 0 l) = true := by
   have hI := St.ofList_inv l hl
@@ -1330,7 +1352,7 @@ theorem Exp.checkBody_of_chkBody {Γ : List Ty} {t : Ty} (e : Exp Γ t) (l : Lis
     simpa [Function.comp_def] using h
   · cases h
 
-theorem Exp.check_of_chk {Γ : List Ty} {t : Ty} (e : Exp Γ t) (l : List FB)
+theorem Exp.check_of_chk {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) (l : List FB)
     (hl : ∀ b ∈ l, b.wd = 0) (h : (e.chk 0 (St.ofList l)).isSome = true)
     (hS : Sites.All Site.Ok (e.sites (l.map FB.view))) : (e.check (absL 0 l)).isSome = true := by
   have hI := St.ofList_inv l hl
@@ -1345,14 +1367,14 @@ theorem St.ofCtx_list (Γ : List Ty) :
   simp [initCtx, Function.comp_def]
 
 /-- A term passes the checker when the fast checker accepts it and its callees pass. -/
-theorem Exp.wf_of_chk {Γ : List Ty} {t : Ty} (e : Exp Γ t) (h : e.chkWf = true)
+theorem Exp.wf_of_chk {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) (h : e.chkWf = true)
     (hS : Sites.All Site.Ok (e.sites (Γ.map fun _ => false))) : e.wf = true := by
   have := e.check_of_chk (Γ.map fun x : Ty => FB.fresh 0 .own x.linear) (by simp [FB.fresh]) h
     (by simpa [Function.comp_def, FB.fresh] using hS)
   rwa [St.ofCtx_list] at this
 
 /-- A function is well formed when the fast checker accepts its body and its callees pass. -/
-theorem Fn.wf_of_chk {ps : List Ty} {r : Ty} (f : Fn ps r) (h : f.body.chkBody (St.ofCtx ps) = true)
+theorem Fn.wf_of_chk {ps : List Ty} {r : Ty} (f : Fn Δ ps r) (h : f.body.chkBody (St.ofCtx ps) = true)
     (hS : Sites.All Site.Ok (f.body.sites (ps.map fun _ => false))) : f.wf = true := by
   have := f.body.checkBody_of_chkBody (ps.map fun x : Ty => FB.fresh 0 .own x.linear)
     (by simp [FB.fresh]) h (by simpa [Function.comp_def, FB.fresh] using hS)
@@ -1380,14 +1402,14 @@ theorem fRefL_wd : ∀ (ps : List Ty) (ms : List Mode) (vs : List Bool), ∀ b �
 
 /-- A function with reference parameters is well formed for modes `ms` and slice-view flags
 `vs` when the fast checker accepts its body and its callees pass. -/
-theorem FnRef.wf_of_chk {ps os : List Ty} {r : Ty} (f : FnRef ps os r) (ms : List Mode)
+theorem FnRef.wf_of_chk {ps os : List Ty} {r : Ty} (f : FnRef Δ ps os r) (ms : List Mode)
     (vs : List Bool) (h : f.body.chkBody (fRef ps ms vs) = true)
     (hS : Sites.All Site.Ok (f.body.sites ((fRefL ps ms vs).map FB.view))) : f.wf ms vs = true := by
   have := f.body.checkBody_of_chkBody (fRefL ps ms vs) (fRefL_wd ps ms vs) h hS
   rwa [fRefL_abs] at this
 
 /-- `Exp.wf` of a function body follows from `checkBody`. -/
-theorem Exp.wf_of_checkBody {Γ : List Ty} {t : Ty} (e : Exp Γ t)
+theorem Exp.wf_of_checkBody {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t)
     (h : checkBody e.check (initCtx Γ) = true) : e.wf = true := by
   unfold checkBody at h
   unfold Exp.wf

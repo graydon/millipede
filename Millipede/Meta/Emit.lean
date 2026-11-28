@@ -244,9 +244,9 @@ def moduleExtras (mods : List Name) (init? : Option Name) (called : List String)
     let expName := n ++ `exp
     let some ci := env.find? expName | continue
     let ty ← whnf ci.type
-    unless ty.isAppOfArity ``Exp 2 do continue
+    unless ty.isAppOfArity ``Exp 3 do continue
     let args := ty.getAppArgs
-    out := out.push (mkAppN (mkConst ``FnDef.mk) #[toExpr n.toString, args[0]!, args[1]!,
+    out := out.push (mkAppN (mkConst ``FnDef.mk) #[toExpr n.toString, args[1]!, args[2]!,
       mkConst expName])
   return out.toList
 

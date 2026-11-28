@@ -172,10 +172,10 @@ def inlTab {κ : CostModel} {φ : FrameModel} : Opt.OptSt κ φ → Bool
 /-! ## The table path against the inline path -/
 
 /-- The table of the first call site of each name that `e` reaches, after the functions `T`. -/
-def collectE (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp Γ t → FnTable
+def collectE (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → FnTable
   | _, _, .let_ e₁ e₂ => collectE (collectE T e₁) e₂
   | _, _, .ite _ e₁ e₂ => collectE (collectE T e₁) e₂
-  | _, _, .call (ps := ps) (r := r) name body _ =>
+  | _, _, .callB (ps := ps) (r := r) name body _ =>
     if (T.get? name).isSome then T else collectE (T ++ [⟨name, ps, r, body⟩]) body
   | _, _, .match_ _ eE eO => collectE (collectE T eE) eO
   | _, _, .extMut _ _ k => collectE T k
@@ -185,7 +185,7 @@ def collectE (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp Γ t → FnTabl
   | _, _, .take (dflt := _) _ _ k => collectE T k
   | _, _, .borrowShr _ body k => collectE (collectE T body) k
   | _, _, .borrowMut _ body k => collectE (collectE T body) k
-  | _, _, .callRef (ps := ps) (os := os) (r := r) name _ body _ k =>
+  | _, _, .callRefB (ps := ps) (os := os) (r := r) name _ body _ k =>
     collectE (if (T.get? name).isSome then T
       else collectE (T ++ [⟨name, ps, .pair r (.tup os), body⟩]) body) k
   | _, _, .loop _ _ _ c body k => collectE (collectE (collectE T c) body) k
@@ -222,13 +222,13 @@ def sameFront (e : Entry) (o : Compile.Options) (t : Target) : Bool :=
 /-! ## Call sites that disagree with the table -/
 
 /-- Two bodies that differ. -/
-def b1 : Exp [Ty.u64] Ty.u64 := .prim .add (.cons (.var .here) (.cons (.lit (t := Ty.u64) 1) .nil))
-def b2 : Exp [Ty.u64] Ty.u64 := .prim .add (.cons (.var .here) (.cons (.lit (t := Ty.u64) 2) .nil))
+def b1 : Exp [] [Ty.u64] Ty.u64 := .prim .add (.cons (.var .here) (.cons (.lit (t := Ty.u64) 1) .nil))
+def b2 : Exp [] [Ty.u64] Ty.u64 := .prim .add (.cons (.var .here) (.cons (.lit (t := Ty.u64) 2) .nil))
 
 /-- A step that calls `b1` and then `b2`, both under the name `g`. -/
 def clashProg : Program :=
-  ⟨Ty.u64, eInit.exp, .let_ (.call "g" b1 (.cons (.var .here) .nil))
-    (.call "g" b2 (.cons (.var .here) .nil))⟩
+  ⟨Ty.u64, eInit.exp, .let_ (.callB "g" b1 (.cons (.var .here) .nil))
+    (.callB "g" b2 (.cons (.var .here) .nil))⟩
 
 /-- The table of the first call site, which holds `b1` under `g`. -/
 def clashT : FnTable := [⟨"g", [Ty.u64], Ty.u64, b1⟩]
@@ -262,8 +262,8 @@ mp program gProg (root : UInt64) init gInit step gStep
 
 /-- A call site's name without its instance, a seeded bug of the elaborator's site names. -/
 def dropInst : TermMap := fun e => match e with
-  | .call n b a => .call (siteBase n) b a
-  | .callRef n req b a k => .callRef (siteBase n) req b a k
+  | .callB n b a => .callB (siteBase n) b a
+  | .callRefB n req b a k => .callRefB (siteBase n) req b a k
   | e => e
 
 /-- `gProg` with the instances dropped from every site name. -/

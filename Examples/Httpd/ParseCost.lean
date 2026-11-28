@@ -27,9 +27,9 @@ theorem hdrStep.costLe (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : Oracle
     (w : World) (s : Slots UInt8 N) (sl p hb : UInt64) (hd : Hd) (done : Bool)
     (h1 : p.toNat ≤ hb.toNat) (h2 : hb.toNat ≤ sl.toNat) (h3 : sl.toNat ≤ N)
     (h4 : ∀ k, k < sl.toNat → s.isFull k = true) (hbm : Hb) :
-    ((hdrStep.exp N hN).exec ω κ hbm
+    ((hdrStep.exp N hN).exec ω .nil κ .nil hbm
         (.cons done (.cons hd (.cons hb (.cons p (.cons sl (.cons s .nil)))))) w).steps ≤
-      (hdrStep.exp N hN).costSum κ
+      (hdrStep.exp N hN).costSum κ .nil
         (scanOv κ ((scan N hN s sl p hb (.byte 13) true).run.fst.toNat - p.toNat + 2)) hbm := by
   have e1 : Cls.byte.ctor.build (Env.cons 13 Env.nil) = Cls.byte 13 := rfl
   cost_unfold [hdrStep.exp, scan.exp_denote, hdrLineAt.exp_denote, e1]
@@ -71,7 +71,7 @@ theorem hdrStep.res (N : Nat) (hN : N < 2 ^ 32) (s : Slots UInt8 N) (sl p hb : U
 
 /-- `hdrStep`'s charge of a line of `m` bytes, as a constant and seven searches of `m` bytes. -/
 theorem hdrStep_costSum_lin (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (hbm : Hb) (m : Nat) :
-    (hdrStep.exp N hN).costSum κ (scanOv κ m) hbm ≤ (hdrStep.exp N hN).costSum κ (scanOv κ 0) hbm +
+    (hdrStep.exp N hN).costSum κ .nil (scanOv κ m) hbm ≤ (hdrStep.exp N hN).costSum κ .nil (scanOv κ 0) hbm +
       (hdrStep.exp N hN).occ siteBase "Httpd.scan" * (m * (scanAt κ 1 - scanAt κ 0)) := by
   simp only [scanOv]
   rw [scanAt_lin κ m]

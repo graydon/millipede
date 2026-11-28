@@ -326,7 +326,7 @@ def deriveReach (declName : Name) (fi fs : FnInfo) : TermElabM Unit := do
       have h0 : Millipede.Program.run $P ω 0 = ($gi ω).run ⟨[], false⟩ := by
         rw [Millipede.Program.run, $P:ident, $(mkCIdent (fi.declName ++ `exp_denote)):ident]; rfl
       rw [h0, $iR:ident]; dsimp only; rw [he, List.nil_append]; exact hE))
-  let eqn ← `(tactic| have e : ($P).step.denote ω (.cons r .nil) ⟨h, false⟩ =
+  let eqn ← `(tactic| have e : ($P).step.denote ω .nil (.cons r .nil) ⟨h, false⟩ =
           ((($gs ω r).run ⟨h, false⟩).1.2.1, (($gs ω r).run ⟨h, false⟩).2) := by
         simp only [$P:ident, Millipede.Exp.denote]; rw [← $gsDen:ident]; rfl)
   let tac ← match Rs? with

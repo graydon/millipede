@@ -26,6 +26,8 @@ argument places.
 
 namespace Millipede
 
+variable {Δ : List FSig} {S : FEnv Δ}
+
 /-! ## Environments -/
 
 /-- Replaces the value of a variable. -/

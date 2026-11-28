@@ -25,9 +25,9 @@ namespace Millipede.Flat
 
 /-! ## Facts about `exec` -/
 
-theorem exec_halted (ω : Oracle) (κ : CostModel) {Γ : List Ty} {t : Ty} {hb : Hb} (e : Exp Γ t)
-    (env : Env Γ) (w : World) (h : w.halted = true) : (e.exec ω κ hb env w).world = w := by
-  rw [Exp.exec_world]; exact Exp.denote_halted ω e env w h
+theorem exec_halted (ω : Oracle) (κ : CostModel) {Γ : List Ty} {t : Ty} {hb : Hb} (e : Exp [] Γ t)
+    (env : Env Γ) (w : World) (h : w.halted = true) : (e.exec ω .nil κ .nil hb env w).world = w := by
+  rw [Exp.exec_world]; exact Exp.denote_halted ω FEnv.halts_nil e env w h
 
 theorem loopExec_halted {σ : Type} (κ : CostModel) (cond : UInt64 → σ → World → Out Bool)
     (body : UInt64 → σ → World → Out σ)

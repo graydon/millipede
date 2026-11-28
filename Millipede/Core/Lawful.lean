@@ -910,6 +910,8 @@ end Millipede.Flat
 
 namespace Millipede
 
+variable {Δ : List FSig} {S : FEnv Δ}
+
 /-- The constructor that builds the tuple `(a, m₁, …, mₖ)` of `Ty.tup (t :: ts)` at once. A
 function with `&mut` parameters, or a loop body, hands back such a tuple of its result `a` and the
 final values of its references or carried variables. The memory lowering writes only `a`,
@@ -939,8 +941,8 @@ def Ctor.untup {ps : List Ty} {r m : Ty} (c : Ctor ps (.pair r (.tup [m]))) : Ct
 /-- The loop `Exp.loop` with no carried variables, whose body hands back only its new
 accumulator and whose continuation returns the final accumulator. It denotes
 `for i in [0:n] do if !c then break; acc := body`, followed by `acc`. -/
-abbrev Exp.loop0 {Γ : List Ty} {s : Ty} (n : Nat) (init : Atom Γ s) (c : Exp (.usize :: s :: Γ) .bool)
-    (body : Exp (.usize :: s :: Γ) s) : Exp Γ s :=
+abbrev Exp.loop0 {Γ : List Ty} {s : Ty} (n : Nat) (init : Atom Γ s) (c : Exp Δ (.usize :: s :: Γ) .bool)
+    (body : Exp Δ (.usize :: s :: Γ) s) : Exp Δ Γ s :=
   .loop n .nil init c (.let_ body (.mk (Ctor.tupMk s []) (.cons (.var .here) .nil)))
     (.atom (.var .here))
 

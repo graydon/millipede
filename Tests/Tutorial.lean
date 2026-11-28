@@ -46,7 +46,7 @@ mp def isClose (c : UInt64) : Bool := c == 41 || c == 93 || c == 125  -- ) ] }
 #guard_msgs in
 #eval isOpen 91
 example : isClose 40 = pure false := rfl
-/-- info: Millipede.Tests.Tutorial.isOpen.exp : Exp [Ty.u64] Ty.bool -/
+/-- info: Millipede.Tests.Tutorial.isOpen.exp : Exp [] [Ty.u64] Ty.bool -/
 #guard_msgs in
 #check isOpen.exp
 /-- info: Millipede.Tests.Tutorial.isOpen.wf : isOpen.fn.wf = true -/

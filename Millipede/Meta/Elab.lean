@@ -3482,19 +3482,19 @@ partial def emit (ctx : Ctx) (e : AExp) : MetaM (Expr × STy) := do
   match e with
   | .atom a =>
     let (ae, t) ← atomExpr ctx a
-    return (mkApp3 (mkConst ``Exp.atom) Γ t.toTy ae, t)
+    return (mkApp4 (mkConst ``Exp.atom) fsigNil Γ t.toTy ae, t)
   | .let_ x _ s e₁ e₂ =>
     let (e₁', _) ← emit ctx e₁
     let (e₂', t) ← emit (bind x s) e₂
-    return (mkApp5 (mkConst ``Exp.let_) Γ s.toTy t.toTy e₁' e₂', t)
+    return (mkApp6 (mkConst ``Exp.let_) fsigNil Γ s.toTy t.toTy e₁' e₂', t)
   | .ite _ c e₁ e₂ =>
     let (ce, _) ← atomExpr ctx c
     let (e₁', t) ← emit ctx e₁
     let (e₂', _) ← emit ctx e₂
-    return (mkApp5 (mkConst ``Exp.ite) Γ t.toTy ce e₁' e₂', t)
+    return (mkApp6 (mkConst ``Exp.ite) fsigNil Γ t.toTy ce e₁' e₂', t)
   | .prim p args =>
     let (ae, _) ← argsExpr ctx args
-    return (mkApp5 (mkConst ``Exp.prim) Γ (tyList p.ins) p.out.toTy (mkConst p.con) ae, p.out)
+    return (mkApp6 (mkConst ``Exp.prim) fsigNil Γ (tyList p.ins) p.out.toTy (mkConst p.con) ae, p.out)
   | .loop _ n s init i acc carried c b x k =>
     let accName ← if s == .unit then pure "_" else loopVarName acc
     let names := #[accName] ++ (← carried.toArray.mapM fun (z, _) => loopVarName z)
@@ -3511,72 +3511,72 @@ partial def emit (ctx : Ctx) (e : AExp) : MetaM (Expr × STy) := do
           t :: rest.2))
       (mkApp (mkConst ``Carry.nil) Γ, [])
     return (mkAppN (mkConst ``Exp.loop)
-      #[Γ, tyList ts, s.toTy, u.toTy, n, cse.1, ie, ce, be, ke], u)
+      #[fsigNil, Γ, tyList ts, s.toTy, u.toTy, n, cse.1, ie, ce, be, ke], u)
   | .call f args =>
     let (ae, _) ← argsExpr ctx args.reverse
     let ps := f.params.toList.reverse.map (·.2.1)
-    return (mkAppN (mkConst ``Exp.call)
-      #[Γ, tyList ps, f.ret.toTy, ← siteNameExpr f.declName f.genArgs, f.const `exp, ae],
+    return (mkAppN (mkConst ``Exp.callB)
+      #[fsigNil, Γ, tyList ps, f.ret.toTy, ← siteNameExpr f.declName f.genArgs, f.const `exp, ae],
       f.ret)
   | .ok ε α a =>
     let (ae, _) ← atomExpr ctx a
-    return (mkApp4 (mkConst ``Exp.ok) Γ ε.toTy α.toTy ae, .result ε α)
+    return (mkApp5 (mkConst ``Exp.ok) fsigNil Γ ε.toTy α.toTy ae, .result ε α)
   | .err ε α a =>
     let (ae, _) ← atomExpr ctx a
-    return (mkApp4 (mkConst ``Exp.err) Γ ε.toTy α.toTy ae, .result ε α)
+    return (mkApp5 (mkConst ``Exp.err) fsigNil Γ ε.toTy α.toTy ae, .result ε α)
   | .match_ _ ε α s x eE y eO =>
     let (se, _) ← atomExpr ctx s
     let (eE', t) ← emit (bind x ε) eE
     let (eO', _) ← emit (bind y α) eO
-    return (mkAppN (mkConst ``Exp.match_) #[Γ, ε.toTy, α.toTy, t.toTy, se, eE', eO'], t)
+    return (mkAppN (mkConst ``Exp.match_) #[fsigNil, Γ, ε.toTy, α.toTy, t.toTy, se, eE', eO'], t)
   | .ext x args =>
     let ae ← eargsExpr ctx args (x.params.toList.map (·.2))
-    return (mkApp3 (mkConst ``Exp.ext) Γ (mkConst x.declName) ae, .u64)
+    return (mkApp4 (mkConst ``Exp.ext) fsigNil Γ (mkConst x.declName) ae, .u64)
   | .extMut _ x args y k =>
     let ae ← eargsExpr ctx args (x.params.toList.map (·.2))
     let (ke, u) ← emit (bind y .u64) k
-    return (mkAppN (mkConst ``Exp.extMut) #[Γ, u.toTy, mkConst x.declName, ae, ke], u)
+    return (mkAppN (mkConst ``Exp.extMut) #[fsigNil, Γ, u.toTy, mkConst x.declName, ae, ke], u)
   | .mk c ins out args =>
     let ae ← argsExprT ctx args ins
-    return (mkAppN (mkConst ``Exp.mk) #[Γ, tyList ins, out.toTy, c, ae], out)
+    return (mkAppN (mkConst ``Exp.mk) #[fsigNil, Γ, tyList ins, out.toTy, c, ae], out)
   | .read _ p _ =>
     let (pe, t) ← placeExpr ctx p
-    return (mkApp3 (mkConst ``Exp.read) Γ t.toTy pe, t)
+    return (mkApp4 (mkConst ``Exp.read) fsigNil Γ t.toTy pe, t)
   | .assign _ p _ a k =>
     let (pe, t) ← placeExpr ctx p
     let (ae, _) ← atomExpr ctx a
     let (ke, u) ← emit ctx k
-    return (mkAppN (mkConst ``Exp.assign) #[Γ, t.toTy, u.toTy, pe, ae, ke], u)
+    return (mkAppN (mkConst ``Exp.assign) #[fsigNil, Γ, t.toTy, u.toTy, pe, ae, ke], u)
   | .case _ s sp t pt qt x _ eP y eQ =>
     let (se, _) ← atomExpr ctx s
     let (pE, u) ← emit (bind x pt) eP
     let (qE, _) ← emit (bind y qt) eQ
-    return (mkAppN (mkConst ``Exp.case) #[Γ, t.toTy, pt.toTy, qt.toTy, u.toTy, se, sp, pE, qE], u)
+    return (mkAppN (mkConst ``Exp.case) #[fsigNil, Γ, t.toTy, pt.toTy, qt.toTy, u.toTy, se, sp, pE, qE], u)
   | .put _ p i a k =>
     let (pe, st) ← placeExpr ctx p
     let .slots t n := st | throwError "internal error: put on {st}"
     let (ie, _) ← atomExpr ctx i
     let (ae, _) ← atomExpr ctx a
     let (ke, u) ← emit ctx k
-    return (mkAppN (mkConst ``Exp.put) #[Γ, t.toTy, n, u.toTy, pe, ie, ae, ke], u)
+    return (mkAppN (mkConst ``Exp.put) #[fsigNil, Γ, t.toTy, n, u.toTy, pe, ie, ae, ke], u)
   | .take _ p i x _ t k =>
     let (pe, st) ← placeExpr ctx p
     let .slots _ n := st | throwError "internal error: take on {st}"
     let (ie, _) ← atomExpr ctx i
     let (ke, u) ← emit (bind x t) k
     return (mkAppN (mkConst ``Exp.take)
-      #[Γ, t.toTy, n, u.toTy, ← inhabitedExpr t, pe, ie, ke], u)
+      #[fsigNil, Γ, t.toTy, n, u.toTy, ← inhabitedExpr t, pe, ie, ke], u)
   | .borrow _ excl p t r _ body u x k =>
     let (pe, _) ← placeExpr ctx p
     let (be, _) ← emit (bind r t) body
     let (ke, v) ← emit (bind x u) k
     let c := if excl then ``Exp.borrowMut else ``Exp.borrowShr
-    return (mkAppN (mkConst c) #[Γ, t.toTy, u.toTy, v.toTy, pe, be, ke], v)
+    return (mkAppN (mkConst c) #[fsigNil, Γ, t.toTy, u.toTy, v.toTy, pe, be, ke], v)
   | .callRef _ f args x k =>
     let (ps, os) := f.psOs
     let (re, _, _) ← rargsExpr ctx (args.reverse.zip ps)
     let (ke, u) ← emit (bind x f.ret) k
-    return (mkAppN (mkConst ``Exp.callRef) #[Γ, tyList ps, tyList os, f.ret.toTy, u.toTy,
+    return (mkAppN (mkConst ``Exp.callRefB) #[fsigNil, Γ, tyList ps, tyList os, f.ret.toTy, u.toTy,
       ← siteNameExpr f.declName f.genArgs, f.const `req, f.const `exp, re,
       ke], u)
   | .guard _ g =>
@@ -3587,7 +3587,7 @@ partial def emit (ctx : Ctx) (e : AExp) : MetaM (Expr × STy) := do
         -- checkable places.
         pure (mkApp4 (mkConst ``Guard.valid) Γ t.toTy pe
           (mkApp2 (mkConst ``rfl [1]) (mkConst ``Bool) (mkConst ``Bool.true)))
-    return (mkApp2 (mkConst ``Exp.guard) Γ ge, .result .unit .unit)
+    return (mkApp3 (mkConst ``Exp.guard) fsigNil Γ ge, .result .unit .unit)
 
 /-! ## The simp-normal form -/
 
@@ -3794,10 +3794,10 @@ where
 corresponding local of `ns`. -/
 partial def abstractLoopBounds (bs ns : Array Expr) (e : Expr) : Expr :=
   e.replace fun e => do
-    guard (e.isAppOfArity ``Exp.loop 10)
+    guard (e.isAppOfArity ``Exp.loop 11)
     let args := e.getAppArgs
-    let j ← bs.idxOf? args[4]!
-    some (mkAppN e.getAppFn ((args.map (abstractLoopBounds bs ns)).set! 4 ns[j]!))
+    let j ← bs.idxOf? args[5]!
+    some (mkAppN e.getAppFn ((args.map (abstractLoopBounds bs ns)).set! 5 ns[j]!))
 
 /-- A callee of a function, as its normal form is computed: the callee's Core term `g.exp` and
 its normal form `g`, both at the generic arguments of the call, and the equation between their
@@ -3823,8 +3823,8 @@ def normalFormOfExp (e : Expr) (callees : Array CalleeEq) (lhsOf stmtOf : Expr �
     (lemmas unfolds : List Name) (post : Expr → MetaM Expr) : MetaM (Expr × Expr) := do
   let found ← IO.mkRef (#[] : Array Expr)
   e.forEach fun s => do
-    if s.isAppOfArity ``Exp.loop 10 then
-      let b := s.getArg! 4
+    if s.isAppOfArity ``Exp.loop 11 then
+      let b := s.getArg! 5
       unless b.hasLooseBVars || b.isFVar || (← found.get).contains b do
         found.modify (·.push b)
   let bs ← found.get
@@ -4037,17 +4037,17 @@ partial def siteBodies (e : Expr) (acc : Array Expr := #[]) : Option (Array Expr
   match e.getAppFn.constName? with
   | some ``Exp.atom | some ``Exp.prim | some ``Exp.ok | some ``Exp.err | some ``Exp.ext
   | some ``Exp.mk | some ``Exp.read | some ``Exp.guard => pure acc
-  | some ``Exp.let_ | some ``Exp.ite => siteBodies args[4]! (← siteBodies args[3]! acc)
-  | some ``Exp.call => pure (acc.push args[4]!)
-  | some ``Exp.match_ => siteBodies args[6]! (← siteBodies args[5]! acc)
-  | some ``Exp.extMut => siteBodies args[4]! acc
-  | some ``Exp.assign => siteBodies args[5]! acc
-  | some ``Exp.case => siteBodies args[8]! (← siteBodies args[7]! acc)
-  | some ``Exp.put | some ``Exp.take => siteBodies args[7]! acc
+  | some ``Exp.let_ | some ``Exp.ite => siteBodies args[5]! (← siteBodies args[4]! acc)
+  | some ``Exp.callB => pure (acc.push args[5]!)
+  | some ``Exp.match_ => siteBodies args[7]! (← siteBodies args[6]! acc)
+  | some ``Exp.extMut => siteBodies args[5]! acc
+  | some ``Exp.assign => siteBodies args[6]! acc
+  | some ``Exp.case => siteBodies args[9]! (← siteBodies args[8]! acc)
+  | some ``Exp.put | some ``Exp.take => siteBodies args[8]! acc
   | some ``Exp.borrowShr | some ``Exp.borrowMut =>
-    siteBodies args[6]! (← siteBodies args[5]! acc)
-  | some ``Exp.callRef => siteBodies args[9]! (acc.push args[7]!)
-  | some ``Exp.loop => siteBodies args[9]! (← siteBodies args[8]! (← siteBodies args[7]! acc))
+    siteBodies args[7]! (← siteBodies args[6]! acc)
+  | some ``Exp.callRefB => siteBodies args[10]! (acc.push args[8]!)
+  | some ``Exp.loop => siteBodies args[10]! (← siteBodies args[9]! (← siteBodies args[8]! acc))
   | _ => none
 
 /-- The proof of the conjunction of `ps`, ending in `True`, which is how `Sites.All` unfolds. -/
@@ -4067,19 +4067,19 @@ partial def siteCalls (e : Expr) (acc : Array Expr := #[]) : Option (Array Expr)
   match e.getAppFn.constName? with
   | some ``Exp.atom | some ``Exp.prim | some ``Exp.ok | some ``Exp.err | some ``Exp.ext
   | some ``Exp.mk | some ``Exp.read | some ``Exp.guard => pure acc
-  | some ``Exp.let_ | some ``Exp.ite => siteCalls args[4]! (← siteCalls args[3]! acc)
-  | some ``Exp.call => pure (acc.push (mkApp4 (mkConst ``FnDef.mk) args[3]! args[1]! args[2]! args[4]!))
-  | some ``Exp.match_ => siteCalls args[6]! (← siteCalls args[5]! acc)
-  | some ``Exp.extMut => siteCalls args[4]! acc
-  | some ``Exp.assign => siteCalls args[5]! acc
-  | some ``Exp.case => siteCalls args[8]! (← siteCalls args[7]! acc)
-  | some ``Exp.put | some ``Exp.take => siteCalls args[7]! acc
+  | some ``Exp.let_ | some ``Exp.ite => siteCalls args[5]! (← siteCalls args[4]! acc)
+  | some ``Exp.callB => pure (acc.push (mkApp4 (mkConst ``FnDef.mk) args[4]! args[2]! args[3]! args[5]!))
+  | some ``Exp.match_ => siteCalls args[7]! (← siteCalls args[6]! acc)
+  | some ``Exp.extMut => siteCalls args[5]! acc
+  | some ``Exp.assign => siteCalls args[6]! acc
+  | some ``Exp.case => siteCalls args[9]! (← siteCalls args[8]! acc)
+  | some ``Exp.put | some ``Exp.take => siteCalls args[8]! acc
   | some ``Exp.borrowShr | some ``Exp.borrowMut =>
-    siteCalls args[6]! (← siteCalls args[5]! acc)
-  | some ``Exp.callRef =>
-    siteCalls args[9]! (acc.push (mkApp4 (mkConst ``FnDef.mk) args[5]! args[1]!
-      (mkApp2 (mkConst ``Ty.pair) args[3]! (mkApp (mkConst ``Ty.tup) args[2]!)) args[7]!))
-  | some ``Exp.loop => siteCalls args[9]! (← siteCalls args[8]! (← siteCalls args[7]! acc))
+    siteCalls args[7]! (← siteCalls args[6]! acc)
+  | some ``Exp.callRefB =>
+    siteCalls args[10]! (acc.push (mkApp4 (mkConst ``FnDef.mk) args[6]! args[2]!
+      (mkApp2 (mkConst ``Ty.pair) args[4]! (mkApp (mkConst ``Ty.tup) args[3]!)) args[8]!))
+  | some ``Exp.loop => siteCalls args[10]! (← siteCalls args[9]! (← siteCalls args[8]! acc))
   | _ => none
 
 /-- The Core term that a callee's body `g.exp a…` stands for: the value of `g.exp` applied to
@@ -4306,7 +4306,7 @@ def containsFn (L : List String) : MetaM Expr := mkAppM ``List.contains #[toExpr
 /-- The statement that every extern symbol of `e` is in `L`. -/
 def symsStmt (Γ t e : Expr) (L : List String) : MetaM Expr := do
   mkEq (mkApp3 (Lean.mkConst ``List.all [0]) (Lean.mkConst ``String)
-    (mkApp3 (Lean.mkConst ``Exp.syms) Γ t e) (← containsFn L)) (Lean.mkConst ``Bool.true)
+    (mkApp4 (Lean.mkConst ``Exp.syms) fsigNil Γ t e) (← containsFn L)) (Lean.mkConst ``Bool.true)
 
 /-- A list `L` without repeats of the extern symbols that `e` can call, callees included, and the
 proof of `symsStmt Γ t e L`, where `e` is the term or a constant whose value is `v`. The kernel
@@ -4325,17 +4325,17 @@ def symsProof (Γ t e : Expr) (v : Expr := e) : MetaM (Option (List String × Ex
     let lg := lhs.appArg!.appArg!
     let some Lg := strList? lg | return none
     calls := calls.push (p, lhs.appFn!.appArg!, lg, Lg)
-  let some ownL ← kernelStrList (mkApp3 (Lean.mkConst ``Exp.symsS) Γ t e) | return none
+  let some ownL ← kernelStrList (mkApp4 (Lean.mkConst ``Exp.symsS) fsigNil Γ t e) | return none
   let L := (ownL ++ calls.toList.flatMap (·.2.2.2)).eraseDups
   let cL ← containsFn L
   let all (l : Expr) := mkApp3 (Lean.mkConst ``List.all [0]) (Lean.mkConst ``String) l cL
-  let (_, h) ← decideProof (all (mkApp3 (Lean.mkConst ``Exp.symsS) Γ t e))
+  let (_, h) ← decideProof (all (mkApp4 (Lean.mkConst ``Exp.symsS) fsigNil Γ t e))
   let sites ← calls.mapM fun (p, l, lg, _) => do
     let (_, hL) ← decideProof (all lg)
     pure (mkAppN (Lean.mkConst ``syms_all_mono) #[l, lg, toExpr L, p, hL])
   let hS ← andProof sites
   return some (L, mkAppN (Lean.mkConst ``Exp.syms_sub_of_sites)
-    #[Γ, t, toExpr L, e, mkApp (Lean.mkConst ``List.nil [0]) (Lean.mkConst ``Bool), h, hS])
+    #[fsigNil, Γ, t, toExpr L, e, mkApp (Lean.mkConst ``List.nil [0]) (Lean.mkConst ``Bool), h, hS])
 
 /-- The statement `e.NoCalls S` and its proof from `symsStmt Γ t e L`, for the symbols `S` of
 the capability classes outside `held`, as `noCallsProof` gives them. -/
@@ -4351,8 +4351,9 @@ def noCallsOfSyms (what : MessageData) (ref : Syntax) (Γ t e : Expr) (held : Li
     mkLambdaFVars #[s] (mkApp (Lean.mkConst ``not) (← mkAppM ``List.contains #[S, s]))
   let (_, hL) ← decideProof (mkApp3 (Lean.mkConst ``List.all [0]) (Lean.mkConst ``String)
     (toExpr L) notIn)
-  return some (mkApp4 (Lean.mkConst ``Exp.NoCalls) Γ t e S,
-    mkAppN (Lean.mkConst ``Exp.noCalls_of_sub) #[Γ, t, e, S, toExpr L, symsPrf, hL])
+  return some (mkAppN (Lean.mkConst ``Exp.NoCalls) #[fsigNil, Γ, t, e, fenvNil, S],
+    mkAppN (Lean.mkConst ``Exp.noCalls_of_sub)
+      #[fsigNil, fenvNil, Lean.mkConst ``FEnv.silent_nil, Γ, t, e, S, toExpr L, symsPrf, hL])
 
 /-- A proof of `b = true` by kernel evaluation, after checking it with `whnf`. -/
 def decideTrue (b : Expr) : MetaM (Option (Expr × Expr)) := do
@@ -4445,7 +4446,7 @@ def unfoldGoalDef : Lean.Elab.Tactic.TacticM Unit := Lean.Elab.Tactic.withMainCo
   unfoldGoalDef
   Lean.Elab.Tactic.withMainContext do
   let tgt ← instantiateMVars (← Lean.Elab.Tactic.getMainTarget)
-  let fn? := (tgt.find? (·.isAppOf ``Exp.safe)).bind fun se => (se.getArg! 3).getAppFn.constName?
+  let fn? := (tgt.find? (·.isAppOf ``Exp.safe)).bind fun se => (se.getArg! 5).getAppFn.constName?
   let st := loopNamesExt.getState (← getEnv)
   let names := (fn?.bind fun tn => st.find? tn.getPrefix).getD #[]
   safeNamesRef.set names
@@ -4605,7 +4606,7 @@ elab "mp_safe_close " "[" cs:term,* "]" : tactic => Lean.Elab.Tactic.withMainCon
   let tgt ← instantiateMVars (← Lean.Elab.Tactic.getMainTarget)
   let some se := tgt.find? (·.isAppOf ``Exp.safe) | throwError "mp_safe_close: no obligations"
   let callee? : Option Name :=
-    if se.getAppNumArgs > 3 then (se.getArg! 3).getAppFn.constName?.map Name.getPrefix else none
+    if se.getAppNumArgs > 3 then (se.getArg! 5).getAppFn.constName?.map Name.getPrefix else none
   let named (c : Term) : Bool := match c.raw, callee? with
     | .ident _ _ n pre, some g =>
       let n := (pre.findSome? fun | .decl d _ => some d | _ => none).getD n.eraseMacroScopes
@@ -5051,7 +5052,7 @@ def addPureDenotes (declName : Name) (short : String) (expC isPurePrf runEq : Ex
       (← mkLambdaFVars (#[ω] ++ xs) prfM)
     addDocStringCore nameM s!"`{short}` viewed in `StateM World` (for effectful callers)."
     withLocalDeclD `w (mkConst ``World) fun w => do
-      let den := mkAppN (mkConst ``Exp.denote) #[ω, Γ, expT, expC, env, w]
+      let den := mkAppN (mkConst ``Exp.denote) #[fsigNil, ω, fenvNil, Γ, expT, expC, env, w]
       let rhsD ← mkAppM ``Prod.mk #[runF, w]
       let prfD ← mkCongrFun (mkAppN (mkAppN (mkConst nameM) gvs) (#[ω] ++ xs)) w
       let dName := declName ++ `exp_denote
@@ -5070,7 +5071,7 @@ def addSafeSimp (declName : Name) (expC : Expr) (req? : Option Expr)
   withLocalDeclD `ω (mkConst ``Oracle) fun ω =>
   withLocalDeclD `env (mkApp (mkConst ``Env) Γ) fun env =>
   withLocalDeclD `w (mkConst ``World) fun w => do
-    let body := mkAppN (mkConst ``Exp.safe) #[ω, Γ, expT, expC, env, w]
+    let body := mkAppN (mkConst ``Exp.safe) #[fsigNil, ω, fenvNil, Γ, expT, expC, env, w]
     match req? with
     | some req =>
       withLocalDeclD `h (mkApp req env) fun h => do
@@ -5155,7 +5156,7 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
   let expVal := ShareCommon.shareCommon' expVal
   modifyEnv (loopNamesExt.addEntry · (declName, ← loopNamesRef.get))
   let expName := declName ++ `exp
-  let expTy := mkApp2 (mkConst ``Exp) Γ info0.expTyExpr
+  let expTy := mkApp3 (mkConst ``Exp) fsigNil Γ info0.expTyExpr
   addDef expName expTy expVal (expose := false)
   addDocStringCore expName s!"The core term of `{short}` (generated by `mp def`)."
   -- The capability classes that `short` does not hold, whose externs it must not reach.
@@ -5228,8 +5229,8 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
       addDocStringCore reqName s!"The `requires` of `{short}`, on environments."
       let (_, os) := info0.psOs
       let fnRefName := declName ++ `fnRef
-      addDef fnRefName (mkApp3 (mkConst ``FnRef) Γ (tyList os) ret.toTy)
-        (mkAppN (mkConst ``FnRef.mk) #[Γ, tyList os, ret.toTy, ← siteNameExpr declName gvs,
+      addDef fnRefName (mkApp4 (mkConst ``FnRef) fsigNil Γ (tyList os) ret.toTy)
+        (mkAppN (mkConst ``FnRef.mk) #[fsigNil, Γ, tyList os, ret.toTy, ← siteNameExpr declName gvs,
           gcn expName, gcn reqName])
       addDocStringCore fnRefName s!"The function bundle of `{short}` (reference parameters), \
         for callers and proofs."
@@ -5238,15 +5239,15 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
       -- A slice parameter is a view binder, since every caller passes a view place for it.
       let vsE := toExpr (params.toList.reverse.map fun (_, t, m, _) =>
         m != PMode.own && t matches .slice _ _)
-      pure (fnRefName, mkAppN (mkConst ``FnRef.wf) #[Γ, tyList os, ret.toTy, gcn fnRefName, msE,
+      pure (fnRefName, mkAppN (mkConst ``FnRef.wf) #[fsigNil, Γ, tyList os, ret.toTy, gcn fnRefName, msE,
         vsE])
     else do
       let fnName := declName ++ `fn
-      addDef fnName (mkApp2 (mkConst ``Fn) Γ ret.toTy)
-        (mkApp5 (mkConst ``Fn.mk) Γ ret.toTy (toExpr short.toString) (gcn expName)
-          (mkLambda `_ .default envTy (mkConst ``True)))
+      addDef fnName (mkApp3 (mkConst ``Fn) fsigNil Γ ret.toTy)
+        (mkAppN (mkConst ``Fn.mk) #[fsigNil, Γ, ret.toTy, toExpr short.toString, gcn expName,
+          mkLambda `_ .default envTy (mkConst ``True)])
       addDocStringCore fnName s!"The function bundle of `{short}`, for callers and the compiler."
-      pure (fnName, mkApp3 (mkConst ``Fn.wf) Γ ret.toTy (gcn fnName))
+      pure (fnName, mkApp4 (mkConst ``Fn.wf) fsigNil Γ ret.toTy (gcn fnName))
   -- Checked only by the kernel, in the background, since theorems are checked asynchronously.
   -- The elaborator's own checks make a rejection an internal error, so a `whnf` pre-check would
   -- only add the cost of a second evaluation.
@@ -5258,13 +5259,13 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
     | some hS =>
       if isRef then do
         let args := wfLhs.getAppArgs
-        let st := mkApp3 (mkConst ``fRef) Γ args[4]! args[5]!
-        let (_, h) ← decideProof (mkApp4 (mkConst ``Exp.chkBody) Γ info0.expTyExpr (gcn expName) st)
+        let st := mkApp3 (mkConst ``fRef) Γ args[5]! args[6]!
+        let (_, h) ← decideProof (mkAppN (mkConst ``Exp.chkBody) #[fsigNil, Γ, info0.expTyExpr, gcn expName, st])
         pure (some (mkAppN (mkConst ``FnRef.wf_of_chk) (args ++ #[h, hS])))
       else do
-        let (_, h) ← decideProof (mkApp4 (mkConst ``Exp.chkBody) Γ info0.expTyExpr (gcn expName)
-          (mkApp (mkConst ``St.ofCtx) Γ))
-        pure (some (mkAppN (mkConst ``Fn.wf_of_chk) #[Γ, ret.toTy, gcn bundleName, h, hS]))
+        let (_, h) ← decideProof (mkAppN (mkConst ``Exp.chkBody) #[fsigNil, Γ, info0.expTyExpr, gcn expName,
+          mkApp (mkConst ``St.ofCtx) Γ])
+        pure (some (mkAppN (mkConst ``Fn.wf_of_chk) #[fsigNil, Γ, ret.toTy, gcn bundleName, h, hS]))
     | none => pure none
   if gvs.isEmpty then addThm wfName wfProp (fast?.getD wfPrf)
   else
@@ -5343,18 +5344,18 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
     if isPure then
       -- `f.exp_denoteM` for effectful callers, `pure (f x y).run`, and `f.exp_denote`.
       do
-        let isPureEq ← mkEq (mkApp3 (mkConst ``Exp.isPure) Γ expT (gcn expName))
+        let isPureEq ← mkEq (mkApp4 (mkConst ``Exp.isPure) fsigNil Γ expT (gcn expName))
           (mkConst ``Bool.true)
         let nilB := mkApp (mkConst ``List.nil [0]) (mkConst ``Bool)
         -- The kernel evaluates the shallow fold on the body alone, and each call site takes the
         -- callee's `isPure` theorem.
         let sitesPure? ← if gvs.isEmpty then sitesProof expVal `isPure else pure none
         let pureNow ← if gvs.isEmpty then pure (Lean.mkConst ``Bool.false) else
-          withTransparency .all <| whnf (mkApp3 (mkConst ``Exp.isPure) Γ expT (gcn expName))
+          withTransparency .all <| whnf (mkApp4 (mkConst ``Exp.isPure) fsigNil Γ expT (gcn expName))
         let isPurePrf ← if let some hS := sitesPure? then do
-            let (_, h) ← decideProof (mkApp3 (mkConst ``Exp.isPureS) Γ expT (gcn expName))
+            let (_, h) ← decideProof (mkApp4 (mkConst ``Exp.isPureS) fsigNil Γ expT (gcn expName))
             addThm (declName ++ `isPure) isPureEq
-              (mkAppN (mkConst ``Exp.isPure_of_sites) #[Γ, expT, gcn expName, nilB, h, hS])
+              (mkAppN (mkConst ``Exp.isPure_of_sites) #[fsigNil, Γ, expT, gcn expName, nilB, h, hS])
             pure (Lean.mkConst (declName ++ `isPure))
           else if gvs.isEmpty || pureNow.isConstOf ``Bool.true then do
             -- `f.isPure` for callers, which do not see the body of `f.exp`.
@@ -5388,7 +5389,7 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
     else
       let ω := xs[0]!
       withLocalDeclD `w (mkConst ``World) fun w => do
-        let den := mkAppN (mkConst ``Exp.denote) #[ω, Γ, expT, gcn expName, env, w]
+        let den := mkAppN (mkConst ``Exp.denote) #[fsigNil, ω, fenvNil, Γ, expT, gcn expName, env, w]
         let rhsD := mkAppN (mkConst ``StateT.run [0, 0])
           #[mkConst ``World, mkConst ``Id [0], retCarrier, fApp, w]
         let prfD := mkAppN (mkConst ``Exp.denote_of_denoteM_eq)
@@ -5402,7 +5403,7 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
     withLocalDeclD `w (mkConst ``World) fun w =>
     withLocalDeclsDND paramDecls.toArray fun xs => do
       let env := envExpr (xs.toList.zip (params.toList.map (·.2.1)))
-      let safe := mkAppN (mkConst ``Exp.safe) #[ω, Γ, expX, gcn expName, env, w]
+      let safe := mkAppN (mkConst ``Exp.safe) #[fsigNil, ω, fenvNil, Γ, expX, gcn expName, env, w]
       match hasReq with
       | false => mkForallFVars (#[ω, w] ++ xs) safe
       | true => do
@@ -5418,19 +5419,19 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
       match ← sitesProof expVal `total with
       | none => pure none
       | some hS =>
-        let b := mkApp3 (Lean.mkConst ``Exp.totalS) Γ expX (gcn expName)
+        let b := mkApp4 (Lean.mkConst ``Exp.totalS) fsigNil Γ expX (gcn expName)
         if (← kernelWhnf b).isConstOf ``Bool.true then do
           let (_, h) ← decideProof b
-          let totalEq ← mkEq (mkApp3 (Lean.mkConst ``Exp.total) Γ expX (gcn expName))
+          let totalEq ← mkEq (mkApp4 (Lean.mkConst ``Exp.total) fsigNil Γ expX (gcn expName))
             (Lean.mkConst ``Bool.true)
           addThm (declName ++ `total) totalEq (mkAppN (Lean.mkConst ``Exp.total_of_sites)
-            #[Γ, expX, gcn expName, mkApp (Lean.mkConst ``List.nil [0]) (Lean.mkConst ``Bool), h,
+            #[fsigNil, Γ, expX, gcn expName, mkApp (Lean.mkConst ``List.nil [0]) (Lean.mkConst ``Bool), h,
               hS])
           addDocStringCore (declName ++ `total) s!"`{short}` has no partial operation, callees \
             included (generated by `mp def`)."
           pure (some (Lean.mkConst (declName ++ `total)))
         else pure none
-    else pure ((·.2) <$> (← decideTrue (mkApp3 (mkConst ``Exp.total) Γ expX (gcn expName))))
+    else pure ((·.2) <$> (← decideTrue (mkApp4 (mkConst ``Exp.total) fsigNil Γ expX (gcn expName))))
   let totalPrf? ← do
     match totalEq? with
     | none => pure none
@@ -5439,7 +5440,7 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
         let ω := ys[0]!; let w := ys[1]!
         let pxs := ys.extract 2 (2 + params.size)
         let env := envExpr (pxs.toList.zip (params.toList.map (·.2.1)))
-        mkLambdaFVars ys (mkAppN (mkConst ``Exp.safe_of_total) #[ω, Γ, expX, gcn expName, tp,
+        mkLambdaFVars ys (mkAppN (mkConst ``Exp.safe_of_total) #[fsigNil, fenvNil, ω, Γ, expX, gcn expName, tp,
           env, w])
   let autoSafe := mp.autoSafe.get opts
   tac64Ref.set none
@@ -5564,11 +5565,13 @@ where
     let gvs ← genVarsRef.get
     let gcn (n : Name) : Expr := mkAppN (mkConst n) gvs
     let bundle := if info.isRef then declName ++ `fnRef else declName ++ `fn
+    let noEnv := mkLambda `_ .default (mkConst ``Oracle) fenvNil
     let safeTy ← if info.isRef then do
         let (_, os) := info.psOs
-        pure (mkApp4 (mkConst ``FnRef.Safe) (tyList info.psOs.1) (tyList os) info.ret.toTy
-          (gcn bundle))
-      else pure (mkApp3 (mkConst ``Fn.Safe) (tyList info.psOs.1) info.ret.toTy (gcn bundle))
+        pure (mkAppN (mkConst ``FnRef.Safe) #[fsigNil, tyList info.psOs.1, tyList os, info.ret.toTy,
+          gcn bundle, noEnv])
+      else pure (mkAppN (mkConst ``Fn.Safe) #[fsigNil, tyList info.psOs.1, info.ret.toTy,
+        gcn bundle, noEnv])
     let n := info.params.size
     let names : List (TSyntax `term) :=
       (List.range n).map fun i => ⟨(mkIdent (Name.mkSimple s!"x{i}")).raw⟩
@@ -5848,16 +5851,16 @@ def mpProgramBase (stx : Syntax) : TermElabM (Name × FnInfo × FnInfo) := do
   let one := tyList [T]
   let initName ← siteNameExpr fi.declName fi.genArgs
   let initE := if fi.isRef then
-      mkAppN (mkConst ``Exp.callRef) #[nil, nil, nil, T.toTy, T.toTy, initName,
+      mkAppN (mkConst ``Exp.callRefB) #[fsigNil, nil, nil, nil, T.toTy, T.toTy, initName,
         fi.const `req, fi.const `exp, mkApp (mkConst ``RArgs.nil) nil,
-        mkApp3 (mkConst ``Exp.atom) one T.toTy (mkApp3 (mkConst ``Atom.var) one T.toTy (memExpr [T] 0))]
+        mkApp4 (mkConst ``Exp.atom) fsigNil one T.toTy (mkApp3 (mkConst ``Atom.var) one T.toTy (memExpr [T] 0))]
     else fi.const `exp
   let ctx2 := [STy.unit, T]
-  let stepE := mkAppN (mkConst ``Exp.callRef) #[one, one, one, STy.unit.toTy, T.toTy,
+  let stepE := mkAppN (mkConst ``Exp.callRefB) #[fsigNil, one, one, one, STy.unit.toTy, T.toTy,
     ← siteNameExpr fs.declName fs.genArgs, fs.const `req, fs.const `exp,
     mkAppN (mkConst ``RArgs.mut) #[one, T.toTy, nil, nil,
       mkApp3 (mkConst ``Place.var) one T.toTy (memExpr [T] 0), mkApp (mkConst ``RArgs.nil) one],
-    mkApp3 (mkConst ``Exp.atom) (tyList ctx2) T.toTy
+    mkApp4 (mkConst ``Exp.atom) fsigNil (tyList ctx2) T.toTy
       (mkApp3 (mkConst ``Atom.var) (tyList ctx2) T.toTy (memExpr ctx2 1))]
   addDef declName (mkConst ``Program) (mkApp3 (mkConst ``Program.mk) T.toTy initE stepE)
   Term.addTermInfo' nameStx (mkConst declName) (isBinder := true)
@@ -5871,10 +5874,10 @@ def mpProgramBase (stx : Syntax) : TermElabM (Name × FnInfo × FnInfo) := do
     let some hSs ← sitesProof stepE `wf | pure none
     let hi? ← if fi.isRef then do
         let some hSi ← sitesProof initE `wf | pure none
-        let (_, h) ← decideProof (mkApp3 (mkConst ``Exp.chkWf) nil T.toTy initE)
-        pure (some (mkApp5 (mkConst ``Exp.wf_of_chk) nil T.toTy initE h hSi))
+        let (_, h) ← decideProof (mkApp4 (mkConst ``Exp.chkWf) fsigNil nil T.toTy initE)
+        pure (some (mkAppN (mkConst ``Exp.wf_of_chk) #[fsigNil, nil, T.toTy, initE, h, hSi]))
       else if (← getEnv).contains (fi.declName ++ `wf) then
-        pure (some (mkApp4 (mkConst ``Exp.wf_of_checkBody) nil T.toTy initE (fi.const `wf)))
+        pure (some (mkAppN (mkConst ``Exp.wf_of_checkBody) #[fsigNil, nil, T.toTy, initE, fi.const `wf]))
       else pure none
     let some hi := hi? | pure none
     let (_, hs) ← decideProof (mkApp (mkConst ``Program.stepChk) P)
@@ -5934,12 +5937,12 @@ partial def reachableExps (env : Environment) (n : Name) (acc : NameSet := {}) :
     let κ ← Term.elabTermEnsuringType stx[2][1] (mkConst ``CostModel)
     Term.synthesizeSyntheticMVarsNoPostponing
     let κ ← instantiateMVars κ
-    let c := mkApp5 (mkConst ``Exp.cost) κ Γ expT hb (mkConst expName)
+    let c := mkAppN (mkConst ``Exp.cost) #[fsigNil, κ, mkConst ``CostEnv.nil, Γ, expT, hb, mkConst expName]
     let v ← withTransparency .all <| reduce c
     logInfo m!"cost {fStx.getId} ≤ {v}"
   else
     withLocalDeclD `κ (mkConst ``CostModel) fun κ => do
-      let c := mkApp5 (mkConst ``Exp.cost) κ Γ expT hb (mkConst expName)
+      let c := mkAppN (mkConst ``Exp.cost) #[fsigNil, κ, mkConst ``CostEnv.nil, Γ, expT, hb, mkConst expName]
       let mut thms : SimpTheorems := {}
       for n in [``Exp.cost, ``Prim.cost, ``EArgs.cost, ``EArgs.depth, ``EArgs.slices, ``Hb.up,
           ``Hb.of, ``Hb.atomW, ``Hb.mkW] ++ exps do

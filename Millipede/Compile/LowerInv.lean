@@ -381,12 +381,12 @@ def _root_.Millipede.Split.Lawful {t p q : Ty} (sp : Split t p q) : Prop :=
         Data.reprBytes b qb)
 
 /-- Every building block of a term, callees included, is lawful. -/
-def _root_.Millipede.Exp.Lawful : {Γ : List Ty} → {t : Ty} → Exp Γ t → Prop
+def _root_.Millipede.Exp.Lawful : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Prop
   | _, _, .atom _ => True
   | _, _, .let_ e₁ e₂ => e₁.Lawful ∧ e₂.Lawful
   | _, _, .ite _ e₁ e₂ => e₁.Lawful ∧ e₂.Lawful
   | _, _, .prim _ _ => True
-  | _, _, .call _ body _ => body.Lawful
+  | _, _, .callB _ body _ => body.Lawful
   | _, _, .ok _ => True
   | _, _, .err _ => True
   | _, _, .match_ _ eE eO => eE.Lawful ∧ eO.Lawful
@@ -400,7 +400,7 @@ def _root_.Millipede.Exp.Lawful : {Γ : List Ty} → {t : Ty} → Exp Γ t → P
   | _, _, .take (dflt := _) p _ k => p.Lawful ∧ k.Lawful
   | _, _, .borrowShr p body k => p.Lawful ∧ body.Lawful ∧ k.Lawful
   | _, _, .borrowMut p body k => p.Lawful ∧ body.Lawful ∧ k.Lawful
-  | _, _, .callRef _ _ body args k => args.Lawful ∧ body.Lawful ∧ k.Lawful
+  | _, _, .callRefB _ _ body args k => args.Lawful ∧ body.Lawful ∧ k.Lawful
   | _, _, .guard g =>
     match g with
     | .valid p _ => p.Lawful
@@ -598,7 +598,7 @@ def SProt (ρ : List Loc) (W : List Bool) (x : Nat) : Prop :=
 
 /-- The term respects every live hole's loan: it accesses no place of the lender that overlaps
 the lent place. -/
-def HoleAv {Γ : List Ty} {t : Ty} (e : Exp Γ t) (S : List SI) : Prop :=
+def HoleAv {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (S : List SI) : Prop :=
   ∀ i H, (S.getD i default).hole = some H → e.Avoids i ⟨true, H.path⟩
 
 /-! ## The block rule -/
@@ -645,12 +645,12 @@ theorem getD_selW (xs : List Nat) :
     rw [getD_selW xs (k + 1) W j, show k + 1 + j = k + (j + 1) by omega]
 
 /-- The restraint the lowering relies on, described in the module doc. -/
-def _root_.Millipede.Exp.Restr : {Γ : List Ty} → {t : Ty} → Exp Γ t → List Bool → Prop
+def _root_.Millipede.Exp.Restr : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → List Bool → Prop
   | _, _, .atom _, _ => True
   | _, _, .let_ e₁ e₂, W => e₁.Restr (noW W) ∧ e₂.Restr (true :: W)
   | _, _, .ite _ e₁ e₂, W => e₁.Restr W ∧ e₂.Restr W
   | _, _, .prim _ _, _ => True
-  | _, _, .call (ps := ps) _ body _, _ => body.Restr (allW ps)
+  | _, _, .callB (ps := ps) _ body _, _ => body.Restr (allW ps)
   | _, _, .ok _, _ => True
   | _, _, .err _, _ => True
   | _, _, .match_ _ eE eO, W => eE.Restr (true :: W) ∧ eO.Restr (true :: W)
@@ -665,7 +665,7 @@ def _root_.Millipede.Exp.Restr : {Γ : List Ty} → {t : Ty} → Exp Γ t → Li
   | _, _, .borrowShr _ body k, W => body.Restr (false :: noW W) ∧ k.Restr (true :: W)
   | _, _, .borrowMut p body k, W =>
     W.getD p.root false = true ∧ body.Restr (true :: noW W) ∧ k.Restr (true :: W)
-  | _, _, .callRef _ _ body args k, W =>
+  | _, _, .callRefB _ _ body args k, W =>
     args.mutW W ∧ body.Restr args.modeW ∧ k.Restr (true :: W)
   | _, _, .guard _, _ => True
   | _, _, .loop _ cs _ c body k, W =>

@@ -32,14 +32,14 @@ set_option maxRecDepth 100000
 
 /-- Linearizes the lowered code of a term, with its parameters from offset 0 of the data region,
 the result after them and the term's own memory above. -/
-def linOf {Γ : List Ty} {t : Ty} (e : Exp Γ t) : Lin.Prog :=
+def linOf {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) : Lin.Prog :=
   let d := ctxSize Γ
   linearize ⟨lowerM e .none ((paramOffs Γ 0).map .own) (d + t.size) d, FR + e.slotNeed⟩
     (d + t.size + e.memNeed)
 
 /-- Runs the linearized code of `e` from `main` with `env`'s bytes in memory for `fuel` Lin
 steps. It returns the result's bytes, the events and the clock, or `none` if the run got stuck. -/
-def linRun (κ : CostModel) (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Γ t) (env : Env Γ)
+def linRun (κ : CostModel) (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (env : Env Γ)
     (fuel : Nat) : Option (List UInt8 × List Event × Nat) :=
   let P := linOf e
   let bs := envBytes env
@@ -47,7 +47,7 @@ def linRun (κ : CostModel) (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Γ t)
     fuel).map fun s => (rd s.mem (ctxSize Γ) t.size, s.world.events, s.clock)
 
 /-- Whether the Lin run agrees with the source. -/
-def linAgree (κ : CostModel) (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Γ t) (env : Env Γ)
+def linAgree (κ : CostModel) (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (env : Env Γ)
     (fuel : Nat) : Bool :=
   linRun κ ω e env fuel == some (memCore κ ω e env)
 
@@ -123,7 +123,7 @@ example : (linEvents κ2 ωc counter 30).map (·.isPrefixOf (counter.events ωc 
 example : linEvents κ2 ωc resProg 300 = some (resProg.events ωc 10) := by decide +kernel
 
 /-- `clamp3` as a function, which calls `clampAdd` twice. -/
-def clamp3.fn : Millipede.Fn [.u64, .u64, .u64] .u64 := ⟨"clamp3", clamp3, fun _ => True⟩
+def clamp3.fn : Millipede.Fn [] [.u64, .u64, .u64] .u64 := ⟨"clamp3", clamp3, fun _ => True⟩
 
 /-- A reactor with nested calls, whose step is
 `x := clamp3 st st 1; write(x, "c"); if x > 20 then exit(x)` with the new state `x`. Its states
@@ -257,15 +257,15 @@ result. So the Lin bound is three scratch frames, the step's frame larger by the
 `let` binder and each callee's by its parameter and its result, and Core's bound equals it. -/
 
 /-- `g x = x`. -/
-def nestG : Exp [.u64] .u64 := .atom v0
+def nestG : Exp [] [.u64] .u64 := .atom v0
 /-- `f x = g x`. -/
-def nestF : Exp [.u64] .u64 := .call "g" nestG (.cons v0 .nil)
+def nestF : Exp [] [.u64] .u64 := .callB "g" nestG (.cons v0 .nil)
 /-- A reactor whose step calls `f`, which calls `g`, and keeps its state since `f x = x`. The
 result is bound and used, so its binder lives in a slot. -/
 def nest : Program where
   State := .u64
   init := .atom (.lit 1)
-  step := .let_ (.call "f" nestF (.cons v0 .nil)) (.atom v0)
+  step := .let_ (.callB "f" nestF (.cons v0 .nil)) (.atom v0)
 
 /-- The Lin stack bound of the pipeline's image of `nest`. -/
 def nestStack (φ : FrameModel) : Option Nat :=

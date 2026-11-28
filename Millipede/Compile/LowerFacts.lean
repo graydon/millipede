@@ -245,14 +245,16 @@ theorem SlotsOk.range : ∀ {ρ : List Loc}, SlotsOk ρ → ∀ i k, (ρ.getD i 
     simp only [slotsIn_cons, List.getD_cons_succ]; omega
 
 /-- A term whose tails compute into slots has a slot-resident type. -/
-theorem _root_.Millipede.Exp.slotTy_of_word {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
+theorem _root_.Millipede.Exp.slotTy_of_word {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
     ∀ {k : Nat}, e.Conf (.word k) = true → t.slotTy = true := by
   induction e <;> intro k h <;> simp only [Exp.Conf, Tl.up, Bool.and_eq_true] at h
   case atom => exact h
   case prim p _ => exact Ty.wordTy_slotTy p.wordTy
   case read => exact h.2
   case ext => rfl
-  case call => exact h
+  case call => exact nomatch ‹FMem _ []›
+  case callRef => exact nomatch ‹FMem _ []›
+  case callB => exact h
   case mk => simp only [Ctor.slotOk, Bool.and_eq_true] at h; exact h.1.1
   case ok => exact (slotSum_facts h).1
   case err => exact (slotSum_facts h).1
@@ -265,7 +267,7 @@ theorem _root_.Millipede.Exp.slotTy_of_word {Γ : List Ty} {t : Ty} (e : Exp Γ 
   case take ih => exact ih h
   case borrowShr _ ih => exact ih h
   case borrowMut _ ih => exact ih h
-  case callRef _ ih => exact ih h
+  case callRefB _ ih => exact ih h
   case extMut ih => exact ih h
   case loop _ _ ih => exact ih h
   all_goals cases h

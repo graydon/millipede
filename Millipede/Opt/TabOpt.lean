@@ -29,7 +29,7 @@ inductive PassKind where
   | inline
 
 /-- What a pass of kind `k` does to a term. -/
-def PassKind.run : PassKind → {Γ : List Ty} → {t : Ty} → Exp Γ t → Exp Γ t
+def PassKind.run : PassKind → {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Exp [] Γ t
   | .sweeps l, _, _, e => Sweep.runs l e
   | .fold, _, _, e => foldPass.run e
   | .inline, _, _, e => e.bu inlineRule
@@ -38,7 +38,7 @@ def PassKind.run : PassKind → {Γ : List Ty} → {t : Ty} → Exp Γ t → Exp
 structure PassT where
   pass : Pass
   kind : PassKind
-  hrun : ∀ {Γ : List Ty} {t : Ty} (e : Exp Γ t), pass.run e = kind.run e
+  hrun : ∀ {Γ : List Ty} {t : Ty} (e : Exp [] Γ t), pass.run e = kind.run e
 
 /-- The registry of passes with their table forms. -/
 def registryT : List PassT :=
@@ -75,8 +75,8 @@ inlined program. -/
 structure InlProg (κ : CostModel) (φ : FrameModel) where
   tp : TabProg
   M : Memo tp.T (IV.Rel κ φ tp.T)
-  ji : {x : Exp [] tp.q.State // x = (tp.q.init.bu inlineRule).mapCalls F3}
-  js : {x : Exp [tp.q.State] tp.q.State // x = (tp.q.step.bu inlineRule).mapCalls F3}
+  ji : {x : Exp [] [] tp.q.State // x = (tp.q.init.bu inlineRule).mapCalls F3}
+  js : {x : Exp [] [tp.q.State] tp.q.State // x = (tp.q.step.bu inlineRule).mapCalls F3}
   hi : ji.1.InT (T1 tp.T)
   hs : js.1.InT (T1 tp.T)
   good : ∀ n f, tp.T.get? n = some f → ((BI f.body).mapCalls F3).InT (T1 tp.T)
@@ -190,7 +190,7 @@ def sweepStep (l : List Sweep) (tp : TabProg) (b : {b : Nat × Nat × Nat // b =
   if withinB b'.1 b.1 then .tab tp'.1 b' else .tab tp b
 
 theorem sweepStep_prog (P : Pass) (l : List Sweep)
-    (hP : ∀ {Γ : List Ty} {t : Ty} (e : Exp Γ t), P.run e = Sweep.runs l e) (tp : TabProg)
+    (hP : ∀ {Γ : List Ty} {t : Ty} (e : Exp [] Γ t), P.run e = Sweep.runs l e) (tp : TabProg)
     (b : {b : Nat × Nat × Nat // b = tp.q.bounds κ φ}) :
     (sweepStep l tp b).prog = P.apply κ φ tp.q := by
   have hq : (tp.sweeps l).1.q = P.onProg tp.q := by

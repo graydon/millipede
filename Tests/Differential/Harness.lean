@@ -60,17 +60,17 @@ def innerArgs : (n : Nat) → (Γ : List Ty) → Args (List.replicate n Ty.u64 +
 /-- `k` words read in turn and bound in the context of `body`, the last one innermost. The first
 word is read with its first byte, the variable `b0`, already read. -/
 def readWords : (k : Nat) → {Γ : List Ty} → {t : Ty} → Mem Ty.u64 Γ →
-    Exp (List.replicate k Ty.u64 ++ Γ) t → Exp Γ t
+    Exp [] (List.replicate k Ty.u64 ++ Γ) t → Exp [] Γ t
   | 0, _, _, _, body => body
   | k + 1, _, _, b0, body => readWords k b0 (.let_ (readAt k b0) body)
 where
   /-- the read bound after `k` earlier words -/
-  readAt {Γ : List Ty} : (k : Nat) → Mem Ty.u64 Γ → Exp (List.replicate k Ty.u64 ++ Γ) Ty.u64
-    | 0, b0 => .call "readWord" readWord.exp (.cons (.var b0) .nil)
-    | _ + 1, _ => .call "nextWord" nextWord.exp .nil
+  readAt {Γ : List Ty} : (k : Nat) → Mem Ty.u64 Γ → Exp [] (List.replicate k Ty.u64 ++ Γ) Ty.u64
+    | 0, b0 => .callB "readWord" readWord.exp (.cons (.var b0) .nil)
+    | _ + 1, _ => .callB "nextWord" nextWord.exp .nil
 
 /-- `write(1, [b])`. -/
-def writeByte {Γ : List Ty} (b : UInt8) : Exp Γ Ty.u64 :=
+def writeByte {Γ : List Ty} (b : UInt8) : Exp [] Γ Ty.u64 :=
   .ext ExtSig.write (.word (.lit (t := Ty.u64) 1) (.bufIn (.const [b]) .nil))
 
 /-- The harness step for a function `e` of `n` words, built in Core, also for functions whose
@@ -79,15 +79,15 @@ place and requires the step's tails to be the root. It reads the first byte of a
 input calls `exit(0)`. Otherwise it reads the `n` arguments and the expected value, calls the
 function, and writes `.` or `X`. The arguments come from standard input, so the Core passes cannot
 evaluate the call when the program is compiled. -/
-def wordHarness (name : String) (n : Nat) (e : Exp (List.replicate n Ty.u64) Ty.u64) :
-    Exp [Ty.unit] Ty.unit :=
+def wordHarness (name : String) (n : Nat) (e : Exp [] (List.replicate n Ty.u64) Ty.u64) :
+    Exp [] [Ty.unit] Ty.unit :=
   let Γ₁ : List Ty := [Ty.bool, Ty.u64, Ty.unit]
-  let body : Exp (List.replicate (n + 1) Ty.u64 ++ Γ₁) Ty.u64 :=
-    .let_ (.call name e (shiftArgs (innerArgs n Γ₁)))
+  let body : Exp [] (List.replicate (n + 1) Ty.u64 ++ Γ₁) Ty.u64 :=
+    .let_ (.callB name e (shiftArgs (innerArgs n Γ₁)))
       (.let_ (.prim .eq (.cons (.var .here) (.cons (.var (.there .here)) .nil)))
         (.ite (.var .here) (writeByte 46) (writeByte 88)))
   .let_
-    (.let_ (.call "readByte0" readByte0.exp .nil)
+    (.let_ (.callB "readByte0" readByte0.exp .nil)
       (.let_ (.prim .ult (.cons (.var .here) (.cons (.lit (t := Ty.u64) 256) .nil)))
         (.ite (.var .here) (readWords (n + 1) (.there .here) body)
           (.ext ExtSig.exit (.word (.lit (t := Ty.u64) 0) .nil)))))
@@ -97,7 +97,7 @@ def wordHarness (name : String) (n : Nat) (e : Exp (List.replicate n Ty.u64) Ty.
 def calleeName (n : String) : String := siteBase n
 
 /-- The program of a harness step. -/
-def harnessProgram (step : Exp [Ty.unit] Ty.unit) : Program := ⟨Ty.unit, initUnit.exp, step⟩
+def harnessProgram (step : Exp [] [Ty.unit] Ty.unit) : Program := ⟨Ty.unit, initUnit.exp, step⟩
 
 /-- The input file of the harness, which holds for each case the arguments in source order and the
 expected value, as little-endian words. -/

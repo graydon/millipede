@@ -34,6 +34,8 @@ The design is described in doc/design/memory.md.
 
 namespace Millipede
 
+variable {Δ : List FSig} {S : FEnv Δ}
+
 /-! ## The access discipline -/
 
 /-- Whether loan `l` blocks an access of kind `a` to `path`, which is the test that `BS.access`
@@ -104,12 +106,13 @@ def Guard.Avoids {Γ : List Ty} (k : Nat) (l : Loan) : Guard Γ → Prop
 
 /-- No access in `e` to binder `k` is blocked by loan `l`. The index `k` is shifted under
 binders, and callee bodies are closed terms, so they are not entered. -/
-def Exp.Avoids : {Γ : List Ty} → {t : Ty} → Nat → Loan → Exp Γ t → Prop
+def Exp.Avoids : {Γ : List Ty} → {t : Ty} → Nat → Loan → Exp Δ Γ t → Prop
   | _, _, k, l, .atom a => a.Avoids k l
   | _, _, k, l, .let_ e₁ e₂ => e₁.Avoids k l ∧ e₂.Avoids (k + 1) l
   | _, _, k, l, .ite c e₁ e₂ => c.Avoids k l ∧ e₁.Avoids k l ∧ e₂.Avoids k l
   | _, _, k, l, .prim _ args => args.Avoids k l
-  | _, _, k, l, .call _ _ args => args.Avoids k l
+  | _, _, k, l, .callB _ _ args => args.Avoids k l
+  | _, _, k, l, .call _ args => args.Avoids k l
   | _, _, k, l, .ok a => a.Avoids k l
   | _, _, k, l, .err a => a.Avoids k l
   | _, _, k, l, .match_ s eE eO => s.Avoids k l ∧ eE.Avoids (k + 1) l ∧ eO.Avoids (k + 1) l
@@ -125,7 +128,8 @@ def Exp.Avoids : {Γ : List Ty} → {t : Ty} → Nat → Loan → Exp Γ t → P
     p.Avoids k l .read ∧ body.Avoids (k + 1) l ∧ e.Avoids (k + 1) l
   | _, _, k, l, .borrowMut p body e =>
     p.Avoids k l .write ∧ body.Avoids (k + 1) l ∧ e.Avoids (k + 1) l
-  | _, _, k, l, .callRef _ _ _ args e => args.Avoids k l ∧ e.Avoids (k + 1) l
+  | _, _, k, l, .callRefB _ _ _ args e => args.Avoids k l ∧ e.Avoids (k + 1) l
+  | _, _, k, l, .callRef _ args e => args.Avoids k l ∧ e.Avoids (k + 1) l
   | _, _, k, l, .guard g => g.Avoids k l
   | _, _, k, l, .loop _ cs init c body e =>
     init.Avoids k l ∧ cs.Avoids k l ∧ c.Avoids (k + 2) l ∧ body.Avoids (k + 2) l ∧
@@ -143,12 +147,13 @@ def RArgs.Sep {Γ : List Ty} : {ps os : List Ty} → RArgs Γ ps os → Prop
 /-- The borrow discipline that the pointer lowering relies on. At every borrow inside `e`,
 callee bodies included, the body avoids the borrow's loan on the lender, and at every call with
 reference arguments the arguments are separated. -/
-def Exp.Frozen : {Γ : List Ty} → {t : Ty} → Exp Γ t → Prop
+def Exp.Frozen : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t → Prop
   | _, _, .atom _ => True
   | _, _, .let_ e₁ e₂ => e₁.Frozen ∧ e₂.Frozen
   | _, _, .ite _ e₁ e₂ => e₁.Frozen ∧ e₂.Frozen
   | _, _, .prim _ _ => True
-  | _, _, .call _ body _ => body.Frozen
+  | _, _, .callB _ body _ => body.Frozen
+  | _, _, .call _ _ => True
   | _, _, .ok _ => True
   | _, _, .err _ => True
   | _, _, .match_ _ eE eO => eE.Frozen ∧ eO.Frozen
@@ -164,7 +169,8 @@ def Exp.Frozen : {Γ : List Ty} → {t : Ty} → Exp Γ t → Prop
     body.Avoids (p.root + 1) ⟨false, p.path⟩ ∧ body.Frozen ∧ e.Frozen
   | _, _, .borrowMut p body e =>
     body.Avoids (p.root + 1) ⟨true, p.path⟩ ∧ body.Frozen ∧ e.Frozen
-  | _, _, .callRef _ _ body args e => args.Sep ∧ body.Frozen ∧ e.Frozen
+  | _, _, .callRefB _ _ body args e => args.Sep ∧ body.Frozen ∧ e.Frozen
+  | _, _, .callRef _ args e => args.Sep ∧ e.Frozen
   | _, _, .guard _ => True
   | _, _, .loop _ _ _ c body e => c.Frozen ∧ body.Frozen ∧ e.Frozen
 
@@ -505,7 +511,7 @@ macro "check_step" " at " h:ident : tactic => `(tactic|
 
 /-- The checker returns the loans it was given on every binder, so in particular the state keeps
 its length. -/
-theorem Exp.check_loans {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
+theorem Exp.check_loans {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) :
     ∀ {st st' : List BS}, e.check st = some st' → loansOf st' = loansOf st := by
   induction e <;> intro st st' h <;> check_step at h
   all_goals grind [Atom.use_loans, Args.use_loans, EArgs.use_loans, Guard.use_loans,
@@ -521,7 +527,7 @@ local grind_pattern HasLoan.cons => b :: st, HasLoan st k l
 
 /-- A loan present when the checker starts on `e` blocks no access in `e`, because every access
 is checked against a state that still holds the loan. -/
-theorem Exp.check_avoids {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
+theorem Exp.check_avoids {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) :
     ∀ {st st' : List BS}, e.check st = some st' →
       ∀ {k : Nat} {l : Loan}, HasLoan st k l → e.Avoids k l := by
   induction e <;> intro st st' h k l hl <;> check_step at h
@@ -554,14 +560,14 @@ theorem checkBody_some' {check : List BS → Option (List BS)} {bs : List BS}
 /-- Every term that the checker accepts is frozen. At each `&mut` borrow the body touches the lent
 place only through the binder, at each `&` borrow nothing overlapping is written, and the
 reference arguments of each call are separated. -/
-theorem Exp.frozen_of_check {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
+theorem Exp.frozen_of_check {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) :
     ∀ {st st' : List BS}, e.check st = some st' → e.Frozen := by
   induction e <;> intro st st' h <;> check_step at h
   all_goals grind [Exp.Frozen, checkBody_some', RArgs.use_sep, Exp.check_avoids,
     hasLoan_cons_succ, hasLoan_enterBlock, Place.hasLoan_access]
 
 /-- A well-formed term keeps the borrow discipline that the pointer lowering relies on. -/
-theorem Exp.frozen_of_wf {Γ : List Ty} {t : Ty} (e : Exp Γ t) (h : e.wf = true) : e.Frozen := by
+theorem Exp.frozen_of_wf {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) (h : e.wf = true) : e.Frozen := by
   unfold Exp.wf at h
   cases hc : e.check (initCtx Γ) with
   | none => rw [hc] at h; cases h

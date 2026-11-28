@@ -456,17 +456,17 @@ theorem _root_.Millipede.Place.refLoc_contig {Γ : List Ty} {t : Ty} (p : Place 
   cases p <;> first | rfl | simp [Place.contig] at hc
 
 section
-variable {Γ : List Ty} {t u v : Ty} {p : Place Γ t} {k : Exp (u :: Γ) v} {tm : Tl} {L : Span}
+variable {Γ : List Ty} {t u v : Ty} {p : Place Γ t} {k : Exp [] (u :: Γ) v} {tm : Tl} {L : Span}
   {W : List Bool} {ρ : List Loc} {S : List SI} {n d bp : Nat} {env : Env Γ} {f : Frame} {h : Heap}
   {w : World}
 
-theorem MHyp.borrowShrK {body : Exp (t :: Γ) u}
+theorem MHyp.borrowShrK {body : Exp [] (t :: Γ) u}
     (H : MHyp ω (.borrowShr p body k) tm L W ρ S n d bp env f h w) :
     ArmOk (.borrowShr p body k) k tm W :=
   { conf := by have := H.conf; cases tm <;> first | exact k.conf_none | simpa [Exp.Conf] using this,
     restr := H.restr.2, lawful := H.lawful.2.2, frozen := H.frozen.2.2, avoids := fun _ _ h => h.2.2 }
 
-theorem MHyp.borrowMutK {body : Exp (t :: Γ) (.pair u t)}
+theorem MHyp.borrowMutK {body : Exp [] (t :: Γ) (.pair u t)}
     (H : MHyp ω (.borrowMut p body k) tm L W ρ S n d bp env f h w) :
     ArmOk (.borrowMut p body k) k tm W :=
   { conf := by have := H.conf; cases tm <;> first | exact k.conf_none | simpa [Exp.Conf] using this,
@@ -528,8 +528,8 @@ theorem ownOff_A {Γ : List Ty} {t : Ty} {ρ : List Loc} {S : List SI} {W : List
 /-- A shared borrow `let x := { let r = &p; body }; k`, given the setup of its reference with the
 lender's storage unchanged. The body runs with the reference bound read-only, then `k` with the
 body's value. The kinds of reference differ only in the setup. -/
-theorem msound_borrowShr_of {Γ : List Ty} {t u v : Ty} (p : Place Γ t) (body : Exp (t :: Γ) u)
-    (k : Exp (u :: Γ) v) {wd : Nat} (hW : p.slotW = wd)
+theorem msound_borrowShr_of {Γ : List Ty} {t u v : Ty} (p : Place Γ t) (body : Exp [] (t :: Γ) u)
+    (k : Exp [] (u :: Γ) v) {wd : Nat} (hW : p.slotW = wd)
     (setup : ∀ {tm L W ρ S n d bp env f h w}, MHyp ω (.borrowShr p body k) tm L W ρ S n d bp env f h w →
       ∃ f₂ H₁ s₀, BorrowSetup (κ := κ) (ω := ω) (L := L) p (p.bindLoc ρ n) wd false ρ S S W n bp env f h f₂ H₁ s₀ ∧
         (s₀.ext = none ∨ body.VSafe 0 .none = true))
@@ -559,8 +559,8 @@ theorem msound_borrowShr_of {Γ : List Ty} {t u v : Ty} (p : Place Γ t) (body :
   have hbind := MSim.bindF (pf := SProt ρ W) (prot := Prot bp n d (tm.dsz v) Γ S W)
     (prot₂ := Prot bp n d (tm.dsz v) Γ S W)
     (Q := TQ tm bp d ρ S v)
-    (r₂ := k.exec ω κ tm.up.hb (.cons (body.exec ω κ .copy (.cons (p.get env) env) w).val env)
-      (body.exec ω κ .copy (.cons (p.get env) env) w).world) hB
+    (r₂ := k.exec ω .nil κ .nil tm.up.hb (.cons (body.exec ω .nil κ .nil .copy (.cons (p.get env) env) w).val env)
+      (body.exec ω .nil κ .nil .copy (.cons (p.get env) env) w).world) hB
     (fun hh => exec_halted ω κ k _ _ hh)
     (fun a ha => by
       obtain ⟨h1, h2, h3⟩ := ha
@@ -587,8 +587,8 @@ theorem msound_borrowShr_of {Γ : List Ty} {t u v : Ty} (p : Place Γ t) (body :
     (by simp only [Exp.exec, Tick.cost, Tl.hb_up, Tl.hb_none]; omega)
 
 /-- `let x := { let r = &p; body }; k`, where the binder holds `p`'s address. -/
-theorem msound_borrowShr {Γ : List Ty} {t u v : Ty} (p : Place Γ t) (body : Exp (t :: Γ) u)
-    (k : Exp (u :: Γ) v) (hc : p.contig = true) (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
+theorem msound_borrowShr {Γ : List Ty} {t u v : Ty} (p : Place Γ t) (body : Exp [] (t :: Γ) u)
+    (k : Exp [] (u :: Γ) v) (hc : p.contig = true) (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
     MSoundAt κ ω (.borrowShr p body k) := by
   refine msound_borrowShr_of p body k (p.slotW_contig hc)
     (fun {tm L W ρ S n d bp env f h w} H => ?_) ihb ihk
@@ -675,7 +675,7 @@ represents the handed-back value at the reference's storage represents the write
 runs with the reference bound and hands it back in place, then `k` runs with the body's first
 component. The kinds of reference differ only in the setup and the write-back. -/
 theorem msound_borrowMut_of {Γ : List Ty} {t u v : Ty} (p : Place Γ t)
-    (body : Exp (t :: Γ) (.pair u t)) (k : Exp (u :: Γ) v) {wd : Nat}
+    (body : Exp [] (t :: Γ) (.pair u t)) (k : Exp [] (u :: Γ) v) {wd : Nat}
     (hW : p.slotW = wd)
     (hCb : body.Conf (borrowTl u t) = true)
     (setup : ∀ {tm L W ρ S n d bp env f h w}, MHyp ω (.borrowMut p body k) tm L W ρ S n d bp env f h w →
@@ -685,9 +685,9 @@ theorem msound_borrowMut_of {Γ : List Ty} {t u v : Ty} (p : Place Γ t)
         (∀ x, s₀.In t x → InW Γ S W x) ∧
         ∀ (m : Heap) (bs : List UInt8),
           (∀ x, x < bp + n → ¬ s₀.In t x → m (UInt64.ofNat x) = h (UInt64.ofNat x)) →
-          Data.reprBytes (body.exec ω κ .split (.cons (p.get env) env) w).val.2 (slice bs (sndOff u t) t.size) →
+          Data.reprBytes (body.exec ω .nil κ .nil .split (.cons (p.get env) env) w).val.2 (slice bs (sndOff u t) t.size) →
           slice bs (sndOff u t) (s₀.lim t.size) = rdS m s₀ (s₀.lim t.size) →
-          MEnvRel m bp (p.set env (body.exec ω κ .split (.cons (p.get env) env) w).val.2) ρ S)
+          MEnvRel m bp (p.set env (body.exec ω .nil κ .nil .split (.cons (p.get env) env) w).val.2) ρ S)
     (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
     MSoundAt κ ω (.borrowMut p body k) := by
   refine .intro fun tm L W ρ S n d bp env kk f h w c H => ?_
@@ -727,11 +727,11 @@ theorem msound_borrowMut_of {Γ : List Ty} {t u v : Ty} (p : Place Γ t)
     (.seq (lowerM k tm.up (.own (n + wd) :: ρ) (n + wd + u.size) d) :: kk)
     (c + (Tick.ref p.depth).cost κ)
   rw [show (borrowTl u t).hb = .split from rfl] at hB
-  generalize hBV : body.exec ω κ .split (.cons (p.get env) env) w = rb at hB hback
+  generalize hBV : body.exec ω .nil κ .nil .split (.cons (p.get env) env) w = rb at hB hback
   have hbind := MSim.bindF (pf := SProt ρ W) (prot := Prot bp n d (tm.dsz v) Γ S W)
     (prot₂ := Prot bp n d (tm.dsz v) Γ S W)
     (Q := TQ tm bp d ρ S v)
-    (r₂ := k.exec ω κ tm.up.hb (.cons rb.val.1 (p.set env rb.val.2)) rb.world) hB
+    (r₂ := k.exec ω .nil κ .nil tm.up.hb (.cons rb.val.1 (p.set env rb.val.2)) rb.world) hB
     (fun hh => exec_halted ω κ k _ _ hh)
     (fun a ha => by
       obtain ⟨h1, h2, h3⟩ := ha
@@ -768,8 +768,8 @@ theorem msound_borrowMut_of {Γ : List Ty} {t u v : Ty} (p : Place Γ t)
 /-- `let x := { let r = &mut p; body }; k`, where the binder holds `p`'s address. The body updates
 `p` in place and hands the binder back in place, and when the borrow ends the memory represents the
 write-back. -/
-theorem msound_borrowMut {Γ : List Ty} {t u v : Ty} (p : Place Γ t) (body : Exp (t :: Γ) (.pair u t))
-    (k : Exp (u :: Γ) v) (hc : p.contig = true) (hCb : body.Conf (borrowTl u t) = true)
+theorem msound_borrowMut {Γ : List Ty} {t u v : Ty} (p : Place Γ t) (body : Exp [] (t :: Γ) (.pair u t))
+    (k : Exp [] (u :: Γ) v) (hc : p.contig = true) (hCb : body.Conf (borrowTl u t) = true)
     (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
     MSoundAt κ ω (.borrowMut p body k) := by
   refine msound_borrowMut_of p body k (p.slotW_contig hc) hCb
@@ -799,10 +799,10 @@ theorem msound_borrowMut {Γ : List Ty} {t u v : Ty} (p : Place Γ t) (body : Ex
     (fun _ hx => hx) (fun _ hx => hrA.not_refSlot hx)
   have hback : ∀ (m : Heap) (bs : List UInt8),
       (∀ x, x < bp + n → ¬ (SI.mk A none none none).In t x → m (UInt64.ofNat x) = h (UInt64.ofNat x)) →
-      Data.reprBytes (body.exec ω κ .split (.cons (p.get env) env) w).val.2 (slice bs (sndOff u t) t.size) →
+      Data.reprBytes (body.exec ω .nil κ .nil .split (.cons (p.get env) env) w).val.2 (slice bs (sndOff u t) t.size) →
       slice bs (sndOff u t) ((SI.mk A none none none).lim t.size) =
         rdS m (SI.mk A none none none) ((SI.mk A none none none).lim t.size) →
-      MEnvRel m bp (p.set env (body.exec ω κ .split (.cons (p.get env) env) w).val.2) ρ S := by
+      MEnvRel m bp (p.set env (body.exec ω .nil κ .nil .split (.cons (p.get env) env) w).val.2) ρ S := by
     intro m bs hm hv hsc
     rw [SI.lim_mk_none, rdS_none (s := ⟨A, none, none, none⟩) rfl] at hsc
     rw [hsc] at hv

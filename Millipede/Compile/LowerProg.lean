@@ -69,11 +69,11 @@ when it hands back its root. Otherwise it runs in tail mode `none` with the temp
 root. -/
 theorem stepCode_sim (p : Program) (ω : Oracle) (κ : CostModel) (hH : MemHyp p) (D : UInt64)
     (hmem : D.toNat + p.memBytes < UInt64.size) (v : p.State.carrier) (w : World)
-    (hw : w.halted = false) (hsafe : p.step.safe ω (.cons v .nil) w) (k : List Kont) (f : Frame)
+    (hw : w.halted = false) (hsafe : p.step.safe ω .nil (.cons v .nil) w) (k : List Kont) (f : Frame)
     (m : Heap) (c : Nat) (hf : f BP = D) (hv : Data.reprBytes v (rd m D.toNat p.State.size)) :
     MSim κ ω (p.span D hmem) ⟨stepCode p, k, f, m, w, c⟩ k
       (fun v _ h => Data.reprBytes v (rd h D.toNat p.State.size)) (fun _ => False)
-      (p.step.exec ω κ p.stepHb (.cons v .nil) w) := by
+      (p.step.exec ω .nil κ .nil p.stepHb (.cons v .nil) w) := by
   have hmb : D.toNat + (p.State.size + max p.init.memNeed (p.stepTmp + p.step.memNeed)) <
     UInt64.size := hmem
   have hms := Nat.le_max_right p.init.memNeed (p.stepTmp + p.step.memNeed)
@@ -118,15 +118,15 @@ theorem stepCode_sim (p : Program) (ω : Oracle) (κ : CostModel) (hH : MemHyp p
     simp only [stepCode, hc, Bool.false_eq_true, ↓reduceIte]
     have := (MSim.seq_intro (k := k) (Q := fun v _ h => Data.reprBytes v (rd h D.toNat p.State.size))
       (prot := fun _ => False) hw (MSim.bind hS (fun _ => rfl) (fun _ h => h.elim)
-        (prot₂ := fun _ => False) (pf₂ := fun _ => False) (pf := fun _ => False) (r₂ := ⟨(p.step.exec ω κ .copy (.cons v .nil) w).val,
-          (p.step.exec ω κ .copy (.cons v .nil) w).world, 0⟩) fun f₁ m₁ hf₁ hq _ hw₁ => by
+        (prot₂ := fun _ => False) (pf₂ := fun _ => False) (pf := fun _ => False) (r₂ := ⟨(p.step.exec ω .nil κ .nil .copy (.cons v .nil) w).val,
+          (p.step.exec ω .nil κ .nil .copy (.cons v .nil) w).world, 0⟩) fun f₁ m₁ hf₁ hq _ hw₁ => by
         obtain ⟨f', hf', hr⟩ := copyB_runs (κ := κ) (ω := ω) (L := p.span D hmem) (.slot BP)
           (.slot BP) (by simp) (by simp) p.State.size p.State.size 0 D.toNat D.toNat f₁ m₁
           (by simp [hf₁, hfD]) (by simp [hf₁, hfD]) (by omega) (by omega) (Or.inr (by omega))
           ⟨Nat.le_add_right _ _, by simp only [Program.memBytes]; omega⟩
           ⟨Nat.le_refl _, by simp only [Program.memBytes]; omega⟩
         refine MSim.done hw₁ hr rfl rfl (by rw [hf' BP (by decide)]) ?_ (fun _ h => h.elim)
-        have hq' : Data.reprBytes (p.step.exec ω κ .copy (.cons v .nil) w).val
+        have hq' : Data.reprBytes (p.step.exec ω .nil κ .nil .copy (.cons v .nil) w).val
             (rd m₁ (D.toNat + p.State.size) p.State.size) := by simpa [TQ] using hq
         have hB := rd_wr m₁ D.toNat (rd m₁ (D.toNat + p.State.size) p.State.size) (by simp; omega)
         rw [rd_length] at hB
@@ -161,14 +161,14 @@ theorem mreactor_step (p : Program) (ω : Oracle) (κ : CostModel) (hH : MemHyp 
       (SlotHyp.of_none rfl fun _ => rfl) (Nat.le_refl _) (fun _ h => by simp at h)
     rw [Tl.hb_none] at hS
     obtain ⟨s₁, hr₁, hw₁, hc₁, h4⟩ := hS
-    have hwr : (p.init.exec ω κ .copy .nil World.init).world = (p.run ω 0).2 := Exp.exec_world _ _ _ _ _
-    have hcost : (p.init.exec ω κ .copy .nil World.init).steps ≤ p.stepSteps ω κ 0 :=
+    have hwr : (p.init.exec ω .nil κ .nil .copy .nil World.init).world = (p.run ω 0).2 := Exp.exec_world _ _ _ _ _
+    have hcost : (p.init.exec ω .nil κ .nil .copy .nil World.init).steps ≤ p.stepSteps ω κ 0 :=
       Nat.le_refl _
     have hr₀ : ReachL κ ω (p.span D hmem) (next κ (p.span D hmem).base ω (lowerProg p).init)
         s₁ := by
       rw [next_run rfl]; simp only [lowerProg, Prog.init, exec1]
       exact ReachL.step' rfl (ReachL.step' rfl (ReachL.step' rfl hr₁))
-    cases hh : (p.init.exec ω κ .copy .nil World.init).world.halted with
+    cases hh : (p.init.exec ω .nil κ .nil .copy .nil World.init).world.halted with
     | true =>
       refine ⟨s₁, hr₀, ⟨by rw [hw₁, hwr], Or.inl (by rw [hw₁, hh])⟩, ?_⟩
       simp only [Prog.init] at hc₁ ⊢; omega
@@ -178,11 +178,11 @@ theorem mreactor_step (p : Program) (ω : Oracle) (κ : CostModel) (hH : MemHyp 
       obtain ⟨cur, kont, f₁, m₁, w₁, c₁⟩ := s₁
       simp only at hcur hk hcl hf hv hw₁
       subst hcur hk hw₁ hcl
-      refine ⟨⟨memLoop p, [], f₁, m₁, (p.init.exec ω κ .copy .nil World.init).world, 0 +
-          (p.init.exec ω κ .copy .nil World.init).steps⟩,
+      refine ⟨⟨memLoop p, [], f₁, m₁, (p.init.exec ω .nil κ .nil .copy .nil World.init).world, 0 +
+          (p.init.exec ω .nil κ .nil .copy .nil World.init).steps⟩,
         hr₀.trans (ReachL.step' hh (by simp only [exec1]; exact ReachL.refl _)),
         ⟨hwr, Or.inr ⟨rfl, rfl, by simpa using hf, ?_⟩⟩, ?_⟩
-      · show Data.reprBytes (p.init.denote ω .nil World.init).1 _
+      · show Data.reprBytes (p.init.denote ω .nil .nil World.init).1 _
         rw [← Exp.exec_val ω κ]; simpa [TQ] using hv
       · simp only [Prog.init]; omega
   | succ j =>
@@ -203,9 +203,9 @@ theorem mreactor_step (p : Program) (ω : Oracle) (κ : CostModel) (hH : MemHyp 
       have hS := stepCode_sim p ω κ hH D hmem (p.run ω j).1 (p.run ω j).2 hh ((hH.safe ω).2 j)
         [.seq (memLoop p)] f m c hf hv
       obtain ⟨s₁, hr₁, hw₁, hc₁, h4⟩ := hS
-      have hwr : (p.step.exec ω κ p.stepHb (.cons (p.run ω j).1 .nil) (p.run ω j).2).world =
+      have hwr : (p.step.exec ω .nil κ .nil p.stepHb (.cons (p.run ω j).1 .nil) (p.run ω j).2).world =
           (p.run ω (j + 1)).2 := Exp.exec_world _ _ _ _ _
-      have hcost : (p.step.exec ω κ p.stepHb (.cons (p.run ω j).1 .nil) (p.run ω j).2).steps ≤
+      have hcost : (p.step.exec ω .nil κ .nil p.stepHb (.cons (p.run ω j).1 .nil) (p.run ω j).2).steps ≤
           p.stepSteps ω κ (j + 1) := Nat.le_refl _
       have hr₀ : ReachL κ ω (p.span D hmem) (next κ (p.span D hmem).base ω ⟨memLoop p, [], f, m,
         (p.run ω j).2, c⟩) s₁ := by
@@ -213,7 +213,7 @@ theorem mreactor_step (p : Program) (ω : Oracle) (κ : CostModel) (hH : MemHyp 
         rw [next_run hh]; simp only [exec1]
         exact ReachL.step' hh (by
           simp only [exec1, eval_imm, h10, ↓reduceIte]; exact hr₁)
-      cases hh' : (p.step.exec ω κ p.stepHb (.cons (p.run ω j).1 .nil) (p.run ω j).2).world.halted with
+      cases hh' : (p.step.exec ω .nil κ .nil p.stepHb (.cons (p.run ω j).1 .nil) (p.run ω j).2).world.halted with
       | true =>
         refine ⟨s₁, hr₀, ⟨by rw [hw₁, hwr], Or.inl (by rw [hw₁, hh'])⟩, ?_⟩
         simp only at hc₁ ⊢; omega
@@ -224,11 +224,11 @@ theorem mreactor_step (p : Program) (ω : Oracle) (κ : CostModel) (hH : MemHyp 
         simp only at hcur hk hcl hf' hv' hw₁
         subst hcur hk hw₁ hcl
         have hfb : f₁ BP = D := hf'.trans hf
-        refine ⟨⟨memLoop p, [], f₁, m₁, (p.step.exec ω κ p.stepHb (.cons (p.run ω j).1 .nil) (p.run ω j).2).world,
-            c + (p.step.exec ω κ p.stepHb (.cons (p.run ω j).1 .nil) (p.run ω j).2).steps⟩,
+        refine ⟨⟨memLoop p, [], f₁, m₁, (p.step.exec ω .nil κ .nil p.stepHb (.cons (p.run ω j).1 .nil) (p.run ω j).2).world,
+            c + (p.step.exec ω .nil κ .nil p.stepHb (.cons (p.run ω j).1 .nil) (p.run ω j).2).steps⟩,
           hr₀.trans (ReachL.step' hh' (by simp only [exec1]; exact ReachL.refl _)),
           ⟨hwr, Or.inr ⟨rfl, rfl, hfb, ?_⟩⟩, by simp only; omega⟩
-        show Data.reprBytes (p.step.denote ω (.cons (p.run ω j).1 .nil) (p.run ω j).2).1 _
+        show Data.reprBytes (p.step.denote ω .nil (.cons (p.run ω j).1 .nil) (p.run ω j).2).1 _
         rw [← Exp.exec_val ω κ]
         exact hv'
 

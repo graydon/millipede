@@ -25,6 +25,8 @@ obligated form in the `ok` arm runs under the two binders that the `match` intro
 
 namespace Millipede
 
+variable {Δ : List FSig} {S : FEnv Δ}
+
 /-- Weakens an atom under one more binder. -/
 def Atom.shift {Γ : List Ty} {s t : Ty} : Atom Γ t → Atom (s :: Γ) t
   | .var m => .var (.there m)
@@ -76,14 +78,14 @@ def Place.shift {Γ : List Ty} {s : Ty} : {t : Ty} → Place Γ t → Place (s :
 /-- The checked form of reading a place with obligations, such as `a[i]?` or a slice element,
 which is `ok v` when the obligations hold and `err ()` otherwise. -/
 def Exp.readChk {Γ : List Ty} {t : Ty} (p : Place Γ t) (h : p.checkable = true) :
-    Exp Γ (.result .unit t) :=
+    Exp Δ Γ (.result .unit t) :=
   .let_ (.guard (.valid p h))
     (.match_ (.var .here) (.err (.lit ()))
       (.let_ (.read p.shift.shift) (.ok (.var .here))))
 
 /-- The checked read has no obligation left, so it is safe everywhere. -/
 theorem Exp.readChk_safe {Γ : List Ty} {t : Ty} (ω : Oracle) (p : Place Γ t)
-    (h : p.checkable = true) (env : Env Γ) (w : World) : (Exp.readChk p h).safe ω env w := by
+    (h : p.checkable = true) (env : Env Γ) (w : World) : (Exp.readChk p h).safe ω S env w := by
   simp only [Exp.readChk, Exp.safe, Exp.denote, Guard.denote, Atom.denote, Env.get_here,
     Place.ok_shift]
   refine ⟨trivial, fun _ _ => trivial, fun a ha => ⟨?_, trivial⟩⟩

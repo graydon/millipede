@@ -674,7 +674,7 @@ def fullEventSpec (declName : Name) (specTy prf : Expr) (halt : Option Expr) :
       let concl ← mkEq (← mkAppM ``Prod.snd #[← mkAppM ``StateT.run #[prog, w]]) w
       mkForallFVars #[w] (← mkArrow hw concl)
     let den := mkCIdent (declName ++ `exp_denote)
-    let tac ← `(tactic| (intro w hw; rw [← $den:ident]; exact Millipede.Exp.denote_halted _ _ _ _ hw))
+    let tac ← `(tactic| (intro w hw; rw [← $den:ident]; exact Millipede.Exp.denote_halted _ Millipede.FEnv.halts_nil _ _ _ hw))
     let some hh ← tryProve hhTy tac | return none
     let (prfH, pre) ← match halt, ← statePart E with
       | some hp, some S => pure (mkAppN (mkConst ``Spec.eventSpecS)

@@ -8,15 +8,18 @@ public import Millipede.Extern.Oracle
 /-!
 # Terms of the core language
 
-A Core term `Exp Γ t` is an intrinsically typed de Bruijn term of type `t` whose free variables
+A Core term `Exp Δ Γ t` is an intrinsically typed de Bruijn term of type `t` whose free variables
 have the types `Γ`, with index 0 for the head of `Γ`, the innermost binder. Ill-typed terms and
 unbound variables cannot be built. Terms are in A-normal form, so the operands of primitives,
 conditions, constructors, scrutinees and arguments are atoms. `Exp` is therefore a plain
 inductive type, and its meaning is defined by structural recursion.
 
 The scalar and control constructs are atoms, `let`, `if`, primitive application, a bounded loop,
-calls, `ok` and `err` with a `match` on the linear `Result`, and extern calls. A call contains the
-callee's body as a subterm, so recursion cannot be written. The memory constructs build values
+calls, `ok` and `err` with a `match` on the linear `Result`, and extern calls. A term
+`Exp Δ Γ t` may call the functions whose signatures `Δ` lists, naming its callee by a membership
+`FMem s Δ`, and a library `FLib` gives the bodies, each placed after the functions it calls, so
+recursion cannot be written. A call by `callB` or `callRefB` contains the callee's body as a
+subterm instead. The memory constructs build values
 from atoms, read, assign and borrow places, fill and empty `Slots` cells, take one step of an
 exhaustive match on an enum, call functions with reference arguments, and test the obligations
 of partial operations at run time. A place is a variable, a field, an element, a `Slots` cell, a
@@ -657,100 +660,202 @@ def Carry.distinct {Γ : List Ty} : {ts : List Ty} → Carry Γ ts → Bool
   | _, .nil => true
   | _, .cons m cs => !cs.idxs.contains m.idx && cs.distinct
 
+/-! ## Callee signatures -/
+
+/-- The signature of a function that a term may call by name, which is its parameter types, its
+result type and its precondition `req`, which every caller must establish. -/
+structure FSig where
+  ps : List Ty
+  r : Ty
+  req : Env ps → Prop
+
+/-- `FMem s Δ` names one member of the signature list `Δ` whose signature is `s`. -/
+inductive FMem : FSig → List FSig → Type 1 where
+  | here {s : FSig} {Δ : List FSig} : FMem s (s :: Δ)
+  | there {s s' : FSig} {Δ : List FSig} : FMem s Δ → FMem s (s' :: Δ)
+
+/-- The position of a member, counted from the head of the list. -/
+def FMem.idx {s : FSig} : {Δ : List FSig} → FMem s Δ → Nat
+  | _, .here => 0
+  | _, .there m => m.idx + 1
+
+/-- A renaming that sends each member of `Δ` to a member of `Δ'` with the same signature. -/
+inductive FRen : List FSig → List FSig → Type 1 where
+  | nil {Δ' : List FSig} : FRen [] Δ'
+  | cons {s : FSig} {Δ Δ' : List FSig} : FMem s Δ' → FRen Δ Δ' → FRen (s :: Δ) Δ'
+
+/-- The image of a member under a renaming. -/
+def FRen.get : {s : FSig} → {Δ Δ' : List FSig} → FRen Δ Δ' → FMem s Δ → FMem s Δ'
+  | _, _, _, .cons m _, .here => m
+  | _, _, _, .cons _ ρ, .there k => ρ.get k
+
+/-- A renaming into a list extended at its head. -/
+def FRen.weaken {s' : FSig} : {Δ Δ' : List FSig} → FRen Δ Δ' → FRen Δ (s' :: Δ')
+  | _, _, .nil => .nil
+  | _, _, .cons m ρ => .cons (.there m) ρ.weaken
+
+/-- A function environment gives each member of `Δ` a meaning, which maps the arguments and the
+world to the result and the new world. -/
+inductive FEnv : List FSig → Type 1 where
+  | nil : FEnv []
+  | cons {s : FSig} {Δ : List FSig} : (Env s.ps → World → s.r.carrier × World) → FEnv Δ →
+      FEnv (s :: Δ)
+
+/-- The meaning of one member. -/
+def FEnv.get : {s : FSig} → {Δ : List FSig} → FEnv Δ → FMem s Δ → Env s.ps → World →
+    s.r.carrier × World
+  | _, _, .cons f _, .here => f
+  | _, _, .cons _ S, .there m => S.get m
+
+/-- The environment of `Δ` read through a renaming into `Δ'`. -/
+def FEnv.pull {Δ' : List FSig} (S : FEnv Δ') : {Δ : List FSig} → FRen Δ Δ' → FEnv Δ
+  | _, .nil => .nil
+  | _, .cons m ρ => .cons (S.get m) (S.pull ρ)
+
+@[simp] theorem FEnv.pull_get {Δ Δ' : List FSig} (S : FEnv Δ') (ρ : FRen Δ Δ') {s : FSig}
+    (m : FMem s Δ) : (S.pull ρ).get m = S.get (ρ.get m) := by
+  induction m with
+  | here => cases ρ; rfl
+  | there k ih => cases ρ; exact ih _
+
+@[simp] theorem FEnv.pull_weaken {s' : FSig} {Δ Δ' : List FSig}
+    (f : Env s'.ps → World → s'.r.carrier × World) (S : FEnv Δ') (ρ : FRen Δ Δ') :
+    (FEnv.cons f S).pull ρ.weaken = S.pull ρ := by
+  induction ρ with
+  | nil => rfl
+  | cons m ρ ih => simp only [FRen.weaken, FEnv.pull, FEnv.get, ih]
+
+/-- A cost environment gives each member of `Δ` a bound on the cost of one call of it, which a
+caller is charged in place of the callee's body. -/
+inductive CostEnv : List FSig → Type 1 where
+  | nil : CostEnv []
+  | cons {s : FSig} {Δ : List FSig} : Nat → CostEnv Δ → CostEnv (s :: Δ)
+
+/-- The bound of one member. -/
+def CostEnv.get : {s : FSig} → {Δ : List FSig} → CostEnv Δ → FMem s Δ → Nat
+  | _, _, .cons c _, .here => c
+  | _, _, .cons _ C, .there m => C.get m
+
+/-- The cost environment of `Δ` read through a renaming into `Δ'`. -/
+def CostEnv.pull {Δ' : List FSig} (C : CostEnv Δ') : {Δ : List FSig} → FRen Δ Δ' → CostEnv Δ
+  | _, .nil => .nil
+  | _, .cons m ρ => .cons (C.get m) (C.pull ρ)
+
 /-! ## Terms -/
 
 /-- Core terms in A-normal form. -/
-inductive Exp : List Ty → Ty → Type 1 where
+inductive Exp (Δ : List FSig) : List Ty → Ty → Type 1 where
   /-- return an atom -/
-  | atom {Γ : List Ty} {t : Ty} : Atom Γ t → Exp Γ t
+  | atom {Γ : List Ty} {t : Ty} : Atom Γ t → Exp Δ Γ t
   /-- `let x := e₁; e₂`, where `x` is index 0 in `e₂` -/
-  | let_ {Γ : List Ty} {s t : Ty} : Exp Γ s → Exp (s :: Γ) t → Exp Γ t
+  | let_ {Γ : List Ty} {s t : Ty} : Exp Δ Γ s → Exp Δ (s :: Γ) t → Exp Δ Γ t
   /-- `if c then e₁ else e₂` -/
-  | ite {Γ : List Ty} {t : Ty} : Atom Γ .bool → Exp Γ t → Exp Γ t → Exp Γ t
+  | ite {Γ : List Ty} {t : Ty} : Atom Γ .bool → Exp Δ Γ t → Exp Δ Γ t → Exp Δ Γ t
   /-- primitive application -/
-  | prim {Γ ps : List Ty} {r : Ty} : Prim ps r → Args Γ ps → Exp Γ r
+  | prim {Γ ps : List Ty} {r : Ty} : Prim ps r → Args Γ ps → Exp Δ Γ r
   /-- a call of a previously defined function, whose body is a closed subterm over its
   parameters `ps`, so there is no recursion -/
-  | call {Γ ps : List Ty} {r : Ty} (name : String) : Exp ps r → Args Γ ps → Exp Γ r
+  | callB {Γ ps : List Ty} {r : Ty} (name : String) : Exp Δ ps r → Args Γ ps → Exp Δ Γ r
+  /-- a call of the member `m` of the callee signatures, whose precondition is `req` -/
+  | call {Γ ps : List Ty} {r : Ty} {req : Env ps → Prop} (m : FMem ⟨ps, r, req⟩ Δ) :
+      Args Γ ps → Exp Δ Γ r
   /-- `ok a : Result ε α` -/
-  | ok {Γ : List Ty} {ε α : Ty} : Atom Γ α → Exp Γ (.result ε α)
+  | ok {Γ : List Ty} {ε α : Ty} : Atom Γ α → Exp Δ Γ (.result ε α)
   /-- `err e : Result ε α` -/
-  | err {Γ : List Ty} {ε α : Ty} : Atom Γ ε → Exp Γ (.result ε α)
+  | err {Γ : List Ty} {ε α : Ty} : Atom Γ ε → Exp Δ Γ (.result ε α)
   /-- `match r with | err e => onErr | ok a => onOk`, where the payload is index 0 in each arm -/
-  | match_ {Γ : List Ty} {ε α t : Ty} : Atom Γ (.result ε α) → Exp (ε :: Γ) t →
-      Exp (α :: Γ) t → Exp Γ t
+  | match_ {Γ : List Ty} {ε α t : Ty} : Atom Γ (.result ε α) → Exp Δ (ε :: Γ) t →
+      Exp Δ (α :: Γ) t → Exp Δ Γ t
   /-- an extern call -/
-  | ext {Γ : List Ty} (sig : ExtSig) : EArgs Γ sig.params → Exp Γ .u64
+  | ext {Γ : List Ty} (sig : ExtSig) : EArgs Γ sig.params → Exp Δ Γ .u64
   /-- `let x := sig(args); k` for an extern that writes into mutable byte slices. The bytes the
   oracle supplies are written into the slices, and `x` is the raw result word, which for `read`
   is the count. -/
-  | extMut {Γ : List Ty} {u : Ty} (sig : ExtSig) : EArgs Γ sig.params → Exp (.u64 :: Γ) u →
-      Exp Γ u
+  | extMut {Γ : List Ty} {u : Ty} (sig : ExtSig) : EArgs Γ sig.params → Exp Δ (.u64 :: Γ) u →
+      Exp Δ Γ u
   /-- builds a struct, an enum variant or an array from atoms -/
-  | mk {Γ ps : List Ty} {t : Ty} : Ctor ps t → Args Γ ps → Exp Γ t
+  | mk {Γ ps : List Ty} {t : Ty} : Ctor ps t → Args Γ ps → Exp Δ Γ t
   /-- copies the value of a place -/
-  | read {Γ : List Ty} {t : Ty} : Place Γ t → Exp Γ t
+  | read {Γ : List Ty} {t : Ty} : Place Γ t → Exp Δ Γ t
   /-- `p := a; k` -/
-  | assign {Γ : List Ty} {t u : Ty} : Place Γ t → Atom Γ t → Exp Γ u → Exp Γ u
+  | assign {Γ : List Ty} {t u : Ty} : Place Γ t → Atom Γ t → Exp Δ Γ u → Exp Δ Γ u
   /-- `match s with | P x => onP | rest y => onQ`, one step of an exhaustive match, where the
   payload is index 0 in each arm -/
-  | case {Γ : List Ty} {t p q u : Ty} : Atom Γ t → Split t p q → Exp (p :: Γ) u →
-      Exp (q :: Γ) u → Exp Γ u
+  | case {Γ : List Ty} {t p q u : Ty} : Atom Γ t → Split t p q → Exp Δ (p :: Γ) u →
+      Exp Δ (q :: Γ) u → Exp Δ Γ u
   /-- `s.put i a; k`, which fills the empty cell `i`, with the obligation that `i < n` and the
   cell is empty -/
   | put {Γ : List Ty} {t : Ty} {n : Nat} {u : Ty} : Place Γ (.slots t n) → Atom Γ .usize →
-      Atom Γ t → Exp Γ u → Exp Γ u
+      Atom Γ t → Exp Δ Γ u → Exp Δ Γ u
   /-- `let x := s.take i; k`, which empties the full cell `i` and owns its value, with the
   obligation that `i < n` and the cell is full -/
   | take {Γ : List Ty} {t : Ty} {n : Nat} {u : Ty} [dflt : Inhabited t.carrier] :
-      Place Γ (.slots t n) → Atom Γ .usize → Exp (t :: Γ) u → Exp Γ u
+      Place Γ (.slots t n) → Atom Γ .usize → Exp Δ (t :: Γ) u → Exp Δ Γ u
   /-- `let x := { let r = &p; body }; k` -/
-  | borrowShr {Γ : List Ty} {t u v : Ty} : Place Γ t → Exp (t :: Γ) u → Exp (u :: Γ) v → Exp Γ v
+  | borrowShr {Γ : List Ty} {t u v : Ty} : Place Γ t → Exp Δ (t :: Γ) u → Exp Δ (u :: Γ) v → Exp Δ Γ v
   /-- `let x := { let r = &mut p; body }; k`, where `body` returns its result and the final value
   of `*r`, which is written back to `p` -/
-  | borrowMut {Γ : List Ty} {t u v : Ty} : Place Γ t → Exp (t :: Γ) (.pair u t) →
-      Exp (u :: Γ) v → Exp Γ v
+  | borrowMut {Γ : List Ty} {t u v : Ty} : Place Γ t → Exp Δ (t :: Γ) (.pair u t) →
+      Exp Δ (u :: Γ) v → Exp Δ Γ v
   /-- `let x := f(args); k` with reference arguments and the callee's `requires`, where the
   callee returns its result and the updated values of its `mut` parameters -/
-  | callRef {Γ ps os : List Ty} {r u : Ty} (name : String) (req : Env ps → Prop) :
-      Exp ps (.pair r (.tup os)) → RArgs Γ ps os → Exp (r :: Γ) u → Exp Γ u
+  | callRefB {Γ ps os : List Ty} {r u : Ty} (name : String) (req : Env ps → Prop) :
+      Exp Δ ps (.pair r (.tup os)) → RArgs Γ ps os → Exp Δ (r :: Γ) u → Exp Δ Γ u
+  /-- `let x := f(args); k` with reference arguments, where `f` is the member `m` of the callee
+  signatures, which returns its result and the updated values of its `mut` parameters -/
+  | callRef {Γ ps os : List Ty} {r u : Ty} {req : Env ps → Prop}
+      (m : FMem ⟨ps, .pair r (.tup os), req⟩ Δ) : RArgs Γ ps os → Exp Δ (r :: Γ) u → Exp Δ Γ u
   /-- the checked test of an obligation, which is `ok ()` when it holds and `err ()` otherwise -/
-  | guard {Γ : List Ty} : Guard Γ → Exp Γ (.result .unit .unit)
+  | guard {Γ : List Ty} : Guard Γ → Exp Δ Γ (.result .unit .unit)
   /-- `let x := (for i in 0...<n do (if !c then break); acc := body); k`, which may write the
   loop-carried variables `cs`. In `c` and `body`, index 0 is the counter `i : usize` and index 1
   is `acc`. The body may assign the carried variables and hands back the new accumulator with
   their values, which they hold in the next iteration and, after the loop, in `k`, where index 0
   is the final accumulator. The condition writes nothing. -/
   | loop {Γ ts : List Ty} {s u : Ty} (n : Nat) (cs : Carry Γ ts) : Atom Γ s →
-      Exp (.usize :: s :: Γ) .bool → Exp (.usize :: s :: Γ) (.pair s (.tup ts)) →
-      Exp (s :: Γ) u → Exp Γ u
+      Exp Δ (.usize :: s :: Γ) .bool → Exp Δ (.usize :: s :: Γ) (.pair s (.tup ts)) →
+      Exp Δ (s :: Γ) u → Exp Δ Γ u
 
 /-- A function, with its name, parameter types `ps`, result type `r` and body. `ps` is the body's
 context, so `ps[0]` is de Bruijn index 0, and call arguments are given in the same order. `mp def`
 binds the last source parameter at index 0, so `clampAdd x y` has `ps = [y, x]`. -/
-structure Fn (ps : List Ty) (r : Ty) where
+structure Fn (Δ : List FSig) (ps : List Ty) (r : Ty) where
   name : String
-  body : Exp ps r
+  body : Exp Δ ps r
   /-- the precondition that callers must establish, under which the obligations of `f.body` are
   proved once -/
   requires : Env ps → Prop := fun _ => True
 
 /-- A call to `f` with argument atoms. -/
-abbrev Fn.call {Γ ps : List Ty} {r : Ty} (f : Fn ps r) (args : Args Γ ps) : Exp Γ r :=
-  .call f.name f.body args
+abbrev Fn.call {Δ : List FSig} {Γ ps : List Ty} {r : Ty} (f : Fn Δ ps r) (args : Args Γ ps) : Exp Δ Γ r :=
+  .callB f.name f.body args
 
 /-- A function with reference parameters `ps`, of which those passed `&mut` have the types `os`.
 The body returns the result together with the final values of the `mut` parameters, which the
 caller writes back. -/
-structure FnRef (ps os : List Ty) (r : Ty) where
+structure FnRef (Δ : List FSig) (ps os : List Ty) (r : Ty) where
   name : String
-  body : Exp ps (.pair r (.tup os))
+  body : Exp Δ ps (.pair r (.tup os))
   /-- the precondition that callers must establish -/
   requires : Env ps → Prop := fun _ => True
 
 /-- `let x := f(args); k`. -/
-abbrev FnRef.call {Γ ps os : List Ty} {r u : Ty} (f : FnRef ps os r) (args : RArgs Γ ps os)
-    (k : Exp (r :: Γ) u) : Exp Γ u :=
-  .callRef f.name f.requires f.body args k
+abbrev FnRef.call {Δ : List FSig} {Γ ps os : List Ty} {r u : Ty} (f : FnRef Δ ps os r) (args : RArgs Γ ps os)
+    (k : Exp Δ (r :: Γ) u) : Exp Δ Γ u :=
+  .callRefB f.name f.requires f.body args k
+
+/-- A library over imports `Δi` lists function bodies in definition order. Each body is typed
+against its own callee list `Δf` and placed by a renaming into the functions before it, so a
+function's term does not change when it is linked into a larger library. `name` is its symbol. -/
+inductive FLib (Δi : List FSig) : List FSig → Type 1 where
+  | nil : FLib Δi Δi
+  | cons {Δ Δf : List FSig} (L : FLib Δi Δ) (name : String) (s : FSig) (ρ : FRen Δf Δ)
+      (body : Exp Δf s.ps s.r) : FLib Δi (s :: Δ)
+
+/-- Linking places `B`, built over the whole of `A`, on top of `A`. -/
+def FLib.append {Δ₀ Δ₁ : List FSig} (A : FLib Δ₀ Δ₁) : {Δ₂ : List FSig} → FLib Δ₁ Δ₂ →
+    FLib Δ₀ Δ₂
+  | _, .nil => A
+  | _, .cons B n s ρ b => .cons (A.append B) n s ρ b
 
 end Millipede

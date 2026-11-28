@@ -1544,10 +1544,10 @@ section
 variable {κ : CostModel} {ω : Oracle} {L : Span}
 
 theorem MHyp.callRefK {Γ ps os : List Ty} {r u : Ty} {name : String} {req : Env ps → Prop}
-    {body : Exp ps (.pair r (.tup os))} {args : RArgs Γ ps os} {k : Exp (r :: Γ) u} {tm : Tl}
+    {body : Exp [] ps (.pair r (.tup os))} {args : RArgs Γ ps os} {k : Exp [] (r :: Γ) u} {tm : Tl}
     {W : List Bool} {ρ : List Loc} {S : List SI} {n d bp : Nat} {env : Env Γ} {f : Frame}
-    {h : Heap} {w : World} (H : MHyp ω (.callRef name req body args k) tm L W ρ S n d bp env f h w) :
-    ArmOk (.callRef name req body args k) k tm W :=
+    {h : Heap} {w : World} (H : MHyp ω (.callRefB name req body args k) tm L W ρ S n d bp env f h w) :
+    ArmOk (.callRefB name req body args k) k tm W :=
   { conf := by have := H.conf; cases tm <;> first | exact k.conf_none | simpa [Exp.Conf] using this,
     restr := H.restr.2.2, lawful := H.lawful.2.2, frozen := H.frozen.2.2, avoids := fun _ _ h => h.2 }
 
@@ -1793,11 +1793,11 @@ one or two addresses, by the callee's convention. The callee runs in its region 
 updating the `&mut` argument places and handing them back in place, and the continuation then runs
 with the result at the watermark. -/
 theorem msound_callRef {Γ ps os : List Ty} {r u : Ty} (name : String) (req : Env ps → Prop)
-    (body : Exp ps (.pair r (.tup os))) (args : RArgs Γ ps os) (k : Exp (r :: Γ) u)
+    (body : Exp [] ps (.pair r (.tup os))) (args : RArgs Γ ps os) (k : Exp [] (r :: Γ) u)
     (hm : args.memOk = true) (hmo : args.mutOk [] = true) (hvw : args.viewsOk body = true)
     (hCb : body.Conf (callTl r args) = true)
     (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
-    MSoundAt κ ω (.callRef name req body args k) := by
+    MSoundAt κ ω (.callRefB name req body args k) := by
   refine .intro fun tm L W ρ S n d bp env kk f h w c H => ?_
   have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above
   simp only [Exp.memNeed] at hb hbL
@@ -1853,16 +1853,16 @@ theorem msound_callRef {Γ ps os : List Ty} {r u : Ty} (name : String) (req : En
     (.ret [] 0 f₂ :: .seq (lowerM k tm.up (.own (n + P) :: ρ) (n + P + r.size) d) :: kk)
     (c + (Tick.callR args.depth args.refs args.ownWords).cost κ)
   -- the write-back conditions of the slice arguments
-  have hbk : args.backOk env (body.denote ω (args.denote env) w).1.2 := by
-    refine args.backOk_of env _ (Data.occs (body.denote ω (args.denote env) w).1.1) H.safe.1
+  have hbk : args.backOk env (body.denote ω .nil (args.denote env) w).1.2 := by
+    refine args.backOk_of env _ (Data.occs (body.denote ω .nil (args.denote env) w).1.1) H.safe.1
       fun i hi len hF => ?_
     have := body.hbv_sound ω len i _ ((hvw' _ _ hi).2 rfl) (args.denote env) w hF
-    have e : Data.occs (body.denote ω (args.denote env) w).1 =
-        Data.occs (body.denote ω (args.denote env) w).1.1 ++
-          Data.occs (body.denote ω (args.denote env) w).1.2 := Data.occs_pair _ _
+    have e : Data.occs (body.denote ω .nil (args.denote env) w).1 =
+        Data.occs (body.denote ω .nil (args.denote env) w).1.1 ++
+          Data.occs (body.denote ω .nil (args.denote env) w).1.2 := Data.occs_pair _ _
     rw [e] at this; exact this
   rw [callTl_hb] at hcallee
-  generalize hBV : body.exec ω κ (Hb.of !os.isEmpty) (args.denote env) w = rb at hcallee
+  generalize hBV : body.exec ω .nil κ .nil (Hb.of !os.isEmpty) (args.denote env) w = rb at hcallee
   have hbk' : args.backOk env rb.val.2 := by rw [← hBV, Exp.exec_val]; exact hbk
   -- the views passed on whole come back with their occupancies, by the callee's exact hand-back
   have hvb : args.ViewBack S env rb.val.2 := by
@@ -1878,7 +1878,7 @@ theorem msound_callRef {Γ ps os : List Ty} {r u : Ty} (name : String) (req : En
     (ops := [.slot RX]) (ret := []) (dst := 0)
     (pf := SProt ρ W)
     (prot := Prot bp n d (tm.dsz u) Γ S W) (prot₂ := Prot bp n d (tm.dsz u) Γ S W)
-    (r₂ := k.exec ω κ tm.up.hb (.cons rb.val.1 (args.writeBack env rb.val.2)) rb.world) H.run hcallee
+    (r₂ := k.exec ω .nil κ .nil tm.up.hb (.cons rb.val.1 (args.writeBack env rb.val.2)) rb.world) H.run hcallee
     (fun hh => exec_halted ω κ k _ _ hh)
     (fun a ha => by
       refine ⟨?_, ha⟩

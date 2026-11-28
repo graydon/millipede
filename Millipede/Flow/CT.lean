@@ -34,12 +34,12 @@ theorem Outcome.and {l₁ l₂ : List Entry} {P Q : Prop} (h₁ : Outcome l₁ l
     · exact .inl hd
     · exact .inr ⟨he, hp, hq⟩
 
-@[simp] theorem Exp.exec_val (ω : Oracle) (κ : CostModel) {Γ : List Ty} {t : Ty} (e : Exp Γ t)
-    (hb : Hb) (env : Env Γ) (w : World) : (e.exec ω κ hb env w).val = (e.denote ω env w).1 :=
+@[simp] theorem Exp.exec_val (ω : Oracle) (κ : CostModel) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t)
+    (hb : Hb) (env : Env Γ) (w : World) : (e.exec ω .nil κ .nil hb env w).val = (e.denote ω .nil env w).1 :=
   (e.exec_sound ω κ hb env w).1
 
-@[simp] theorem Exp.exec_world (ω : Oracle) (κ : CostModel) {Γ : List Ty} {t : Ty} (e : Exp Γ t)
-    (hb : Hb) (env : Env Γ) (w : World) : (e.exec ω κ hb env w).world = (e.denote ω env w).2 :=
+@[simp] theorem Exp.exec_world (ω : Oracle) (κ : CostModel) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t)
+    (hb : Hb) (env : Env Γ) (w : World) : (e.exec ω .nil κ .nil hb env w).world = (e.denote ω .nil env w).2 :=
   (e.exec_sound ω κ hb env w).2.1
 
 theorem lo_of_cap {b ℓ : L} (hb : lo o b) (h : capOk (some b) ℓ = true) : lo o ℓ :=
@@ -116,10 +116,10 @@ values from an endorser at the same position of their endorse logs, or count the
 `Exp.exec`, for every cost model and mode. -/
 theorem Flows.steps {ω₁ ω₂ : Oracle} (hω : OAgree o pol ω₁ ω₂) {b : L}
     (hob : lo o b) (κ : CostModel) {Γ : List Ty} {t : Ty} {pc : L} {Λ : LEnv L Γ}
-    {e : Exp Γ t} {r : RL L t} (h : Flows pol (some b) pc Λ e r) :
+    {e : Exp [] Γ t} {r : RL L t} (h : Flows pol (some b) pc Λ e r) :
     ∀ (m : Hb) {e₁ e₂ : Env Γ} {w₁ w₂ : World}, EnvAgree o Λ e₁ e₂ → WAgree o pol w₁ w₂ →
       Outcome (e.elog pol.endorsers ω₁ e₁ w₁) (e.elog pol.endorsers ω₂ e₂ w₂)
-        ((e.exec ω₁ κ m e₁ w₁).steps = (e.exec ω₂ κ m e₂ w₂).steps) := by
+        ((e.exec ω₁ .nil κ .nil m e₁ w₁).steps = (e.exec ω₂ .nil κ .nil m e₂ w₂).steps) := by
   induction h with
   | atom | prim | ok | err | mk | mkFields | mkTup | mkPair | read | guard | ext =>
     intro m e₁ e₂ w₁ w₂ _ _; exact .of _ rfl
@@ -135,7 +135,7 @@ theorem Flows.steps {ω₁ ω₂ : Oracle} (hω : OAgree o pol ω₁ ω₂) {b :
     cases c.denote e₂ <;> dsimp only
     · exact (ih₂ m he hw).mono fun h => by omega
     · exact (ih₁ m he hw).mono fun h => by omega
-  | call hn ha _ ih =>
+  | callB hn ha _ ih =>
     intro m e₁ e₂ w₁ w₂ he hw
     simp only [Exp.exec, Exp.elog, find_none hn, Bool.false_eq_true, ↓reduceIte,
       List.append_nil]
@@ -192,7 +192,7 @@ theorem Flows.steps {ω₁ ω₂ : Oracle} (hω : OAgree o pol ω₁ ω₂) {b :
       .cons (hp.agree he) he
     exact ((ih₁ .split he' hw).and (hb.sound hω he' hw)).bind fun ⟨hs, hr, hw'⟩ =>
       (ih₂ m.up (.cons hr.1 (hpw.agree he hr.2)) hw').mono fun h => by omega
-  | @callRef _ _ os _ _ _ _ _ _ _ _ _ _ _ _ _ _ hn ha hb hwb _ ih₁ ih₂ =>
+  | @callRefB _ _ os _ _ _ _ _ _ _ _ _ _ _ _ _ _ hn ha hb hwb _ ih₁ ih₂ =>
     intro m e₁ e₂ w₁ w₂ he hw
     simp only [Exp.exec, Exp.elog, Exp.exec_val, Exp.exec_world, find_none hn,
       Bool.false_eq_true, ↓reduceIte, List.nil_append]
@@ -216,10 +216,10 @@ theorem Flows.steps {ω₁ ω₂ : Oracle} (hω : OAgree o pol ω₁ ω₂) {b :
     have hl := lo_of_cap hob hcap
     have hst := loop_steps (o := o) (pol := pol) (RL.Agree o (.pair ra rc))
       { κ with iter := κ.iter + s.words * κ.word }
-      (fun i st w => c.exec ω₁ κ .copy (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
-      (fun i st w => c.exec ω₂ κ .copy (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
-      (fun i st w => body.exec ω₁ κ (Hb.of !ts.isEmpty) (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
-      (fun i st w => body.exec ω₂ κ (Hb.of !ts.isEmpty) (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
+      (fun i st w => c.exec ω₁ .nil κ .nil .copy (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
+      (fun i st w => c.exec ω₂ .nil κ .nil .copy (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
+      (fun i st w => body.exec ω₁ .nil κ .nil (Hb.of !ts.isEmpty) (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
+      (fun i st w => body.exec ω₂ .nil κ .nil (Hb.of !ts.isEmpty) (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
       (fun i st w => c.elog pol.endorsers ω₁ (.cons i (.cons st.1 (cs.set e₁ st.2))) w)
       (fun i st w => c.elog pol.endorsers ω₂ (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
       (fun i st w => body.elog pol.endorsers ω₁ (.cons i (.cons st.1 (cs.set e₁ st.2))) w)

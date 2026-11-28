@@ -48,7 +48,7 @@ theorem phK_x64 : phK 1024 (by decide) X64.κ = 51966 := by
 precondition takes at most 53,343,975 steps. -/
 theorem parseHeaders_x64 (ω : Oracle) (env : Env [Ty.u64, Ty.u64, Ty.u64, (⟨UInt8⟩ : Ty).view 1024])
     (w : World) (h : parseHeaders.req 1024 (by decide) env) :
-    ((parseHeaders.exp 1024 (by decide)).exec ω X64.κ .copy env w).steps ≤ 53343975 := by
+    ((parseHeaders.exp 1024 (by decide)).exec ω .nil X64.κ .nil .copy env w).steps ≤ 53343975 := by
   match env, h with
   | .cons hb (.cons p0 (.cons sl (.cons s .nil))), h =>
     simp only [parseHeaders.req, Env.get] at h
@@ -59,35 +59,35 @@ theorem parseHeaders_x64 (ω : Oracle) (env : Env [Ty.u64, Ty.u64, Ty.u64, (⟨U
 
 /-- The functions of a step other than `parseHeaders` that make no call of it. -/
 theorem noPH_findEnd (ω : Oracle) (κ : CostModel) (c : Nat) :
-    (findEnd.exp 1024 (by decide)).SumWithin ω κ (ovAt "Httpd.parseHeaders" c) :=
-  Exp.sumWithin_at_of_mentions _ _ _ _ _ _ (by decide)
+    (findEnd.exp 1024 (by decide)).SumWithin ω .nil κ .nil (ovAt "Httpd.parseHeaders" c) :=
+  Exp.sumWithin_at_of_mentions _ _ _ _ _ _ _ _ (by decide)
 theorem noPH_scan (ω : Oracle) (κ : CostModel) (c : Nat) :
-    (scan.exp 1024 (by decide)).SumWithin ω κ (ovAt "Httpd.parseHeaders" c) :=
-  Exp.sumWithin_at_of_mentions _ _ _ _ _ _ (by decide)
+    (scan.exp 1024 (by decide)).SumWithin ω .nil κ .nil (ovAt "Httpd.parseHeaders" c) :=
+  Exp.sumWithin_at_of_mentions _ _ _ _ _ _ _ _ (by decide)
 theorem noPH_parseReqLine (ω : Oracle) (κ : CostModel) (c : Nat) :
-    (parseReqLine.exp 1024 (by decide)).SumWithin ω κ (ovAt "Httpd.parseHeaders" c) :=
-  Exp.sumWithin_at_of_mentions _ _ _ _ _ _ (by decide)
+    (parseReqLine.exp 1024 (by decide)).SumWithin ω .nil κ .nil (ovAt "Httpd.parseHeaders" c) :=
+  Exp.sumWithin_at_of_mentions _ _ _ _ _ _ _ _ (by decide)
 theorem noPH_routeAt (ω : Oracle) (κ : CostModel) (c : Nat) :
-    (routeAt.exp 1024 (by decide)).SumWithin ω κ (ovAt "Httpd.parseHeaders" c) :=
-  Exp.sumWithin_at_of_mentions _ _ _ _ _ _ (by decide)
+    (routeAt.exp 1024 (by decide)).SumWithin ω .nil κ .nil (ovAt "Httpd.parseHeaders" c) :=
+  Exp.sumWithin_at_of_mentions _ _ _ _ _ _ _ _ (by decide)
 theorem noPH_refuse (ω : Oracle) (κ : CostModel) (c : Nat) :
-    Dec.refuse.exp.SumWithin ω κ (ovAt "Httpd.parseHeaders" c) :=
-  Exp.sumWithin_at_of_mentions _ _ _ _ _ _ (by decide)
+    Dec.refuse.exp.SumWithin ω .nil κ .nil (ovAt "Httpd.parseHeaders" c) :=
+  Exp.sumWithin_at_of_mentions _ _ _ _ _ _ _ _ (by decide)
 theorem noPH_more (ω : Oracle) (κ : CostModel) (c : Nat) :
-    Dec.more.exp.SumWithin ω κ (ovAt "Httpd.parseHeaders" c) :=
-  Exp.sumWithin_at_of_mentions _ _ _ _ _ _ (by decide)
+    Dec.more.exp.SumWithin ω .nil κ .nil (ovAt "Httpd.parseHeaders" c) :=
+  Exp.sumWithin_at_of_mentions _ _ _ _ _ _ _ _ (by decide)
 theorem noPH_serveDec (ω : Oracle) (κ : CostModel) (c : Nat) :
-    serveDec.exp.SumWithin ω κ (ovAt "Httpd.parseHeaders" c) :=
-  Exp.sumWithin_at_of_mentions _ _ _ _ _ _ (by decide)
+    serveDec.exp.SumWithin ω .nil κ .nil (ovAt "Httpd.parseHeaders" c) :=
+  Exp.sumWithin_at_of_mentions _ _ _ _ _ _ _ _ (by decide)
 theorem noPH_writeOut (ω : Oracle) (κ : CostModel) (c : Nat) :
-    writeOut.exp.SumWithin ω κ (ovAt "Httpd.parseHeaders" c) :=
-  Exp.sumWithin_at_of_mentions _ _ _ _ _ _ (by decide)
+    writeOut.exp.SumWithin ω .nil κ .nil (ovAt "Httpd.parseHeaders" c) :=
+  Exp.sumWithin_at_of_mentions _ _ _ _ _ _ _ _ (by decide)
 theorem noPH_writeLog (ω : Oracle) (κ : CostModel) (c : Nat) :
-    writeLog.exp.SumWithin ω κ (ovAt "Httpd.parseHeaders" c) :=
-  Exp.sumWithin_at_of_mentions _ _ _ _ _ _ (by decide)
+    writeLog.exp.SumWithin ω .nil κ .nil (ovAt "Httpd.parseHeaders" c) :=
+  Exp.sumWithin_at_of_mentions _ _ _ _ _ _ _ _ (by decide)
 theorem noPH_readMore (ω : Oracle) (κ : CostModel) (c : Nat) :
-    readMore.exp.SumWithin ω κ (ovAt "Httpd.parseHeaders" c) :=
-  Exp.sumWithin_at_of_mentions _ _ _ _ _ _ (by decide)
+    readMore.exp.SumWithin ω .nil κ .nil (ovAt "Httpd.parseHeaders" c) :=
+  Exp.sumWithin_at_of_mentions _ _ _ _ _ _ _ _ (by decide)
 
 /-- Unfolds `Exp.SumWithin` over a term down to the functions it calls, with the facts given. -/
 macro "calls_unfold" "[" ls:Lean.Parser.Tactic.simpLemma,* "]" : tactic =>
@@ -100,19 +100,19 @@ macro "calls_unfold" "[" ls:Lean.Parser.Tactic.simpLemma,* "]" : tactic =>
 
 /-- `classify` calls `parseHeaders` once, on a slice of the input buffer. -/
 theorem classify_calls (ω : Oracle) :
-    classify.exp.SumWithin ω X64.κ (ovAt "Httpd.parseHeaders" 53343975) := by
+    classify.exp.SumWithin ω .nil X64.κ .nil (ovAt "Httpd.parseHeaders" 53343975) := by
   calls_unfold [classify.exp, noPH_findEnd, noPH_scan, noPH_parseReqLine, noPH_routeAt,
     noPH_refuse, noPH_more]
   exact parseHeaders_x64 ω
 
 /-- `serveNext` calls `parseHeaders` through `classify`. -/
 theorem serveNext_calls (ω : Oracle) :
-    serveNext.exp.SumWithin ω X64.κ (ovAt "Httpd.parseHeaders" 53343975) := by
+    serveNext.exp.SumWithin ω .nil X64.κ .nil (ovAt "Httpd.parseHeaders" 53343975) := by
   calls_unfold [serveNext.exp, classify_calls, noPH_serveDec, noPH_readMore]
 
 /-- A reactor step calls `parseHeaders` through `serveNext`. -/
 theorem step_calls (ω : Oracle) :
-    httpd.step.SumWithin ω X64.κ (ovAt "Httpd.parseHeaders" 53343975) := by
+    httpd.step.SumWithin ω .nil X64.κ .nil (ovAt "Httpd.parseHeaders" 53343975) := by
   calls_unfold [httpd, stepR.exp, serveNext_calls, noPH_writeOut, noPH_writeLog]
 
 set_option maxRecDepth 100000 in
@@ -129,7 +129,7 @@ step, and at most the static cost of `init` before the first. -/
 theorem httpd.machineBound (b : ByteArray) (hb : compile httpd x64Linux = .ok b) :
     ∃ s₀, x64Linux.fmt.load b.data.toList = some s₀ ∧ ∀ ω : Oracle,
       (Machine.run x64Linux s₀ ω).StepsWithin (httpd.events ω)
-        (fun k => if k = 0 then httpd.init.cost X64.κ .copy else 100000000) :=
+        (fun k => if k = 0 then httpd.init.cost X64.κ .nil .copy else 100000000) :=
   compile_path httpd b _ hb httpd.safe fun ω k => by
     cases k with
     | zero => exact Program.stepSteps_le_stepCost httpd ω X64.κ 0
@@ -146,11 +146,11 @@ def costBuf : Slots UInt8 64 := Vector.replicate 64 (some 65)
 
 /-- The steps of `scan` for a CR from `lo` to `hi` in `costBuf`, under `X64.κ`. -/
 def scanSteps (lo hi : UInt64) : Nat :=
-  ((scan.exp 64 (by decide)).exec ⟨fun _ _ => ⟨0, []⟩⟩ X64.κ .copy
+  ((scan.exp 64 (by decide)).exec ⟨fun _ _ => ⟨0, []⟩⟩ .nil X64.κ .nil .copy
     (.cons true (.cons (Cls.byte 13) (.cons hi (.cons lo (.cons 64 (.cons costBuf .nil)))))) World.init).steps
 
 #guard scanSteps 3 40 ≤ scanAt X64.κ (40 - 3 + 2)
 #guard !(scanSteps 3 40 ≤ scanAt X64.κ 2)
-#guard 10 * scanAt X64.κ (5 - 3 + 2) < (scan.exp 64 (by decide)).cost X64.κ .copy
+#guard 10 * scanAt X64.κ (5 - 3 + 2) < (scan.exp 64 (by decide)).cost X64.κ .nil .copy
 
 end Httpd

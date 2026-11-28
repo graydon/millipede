@@ -73,7 +73,7 @@ error: the kernel rejected the generated theorem `Millipede.Tests.FailedDefs.g.s
 error: (kernel) declaration type mismatch, 'Millipede.Tests.FailedDefs.g.safe' has type
   true = true
 but it is expected to have type
-  ∀ (ω : Oracle) (w : World) (x : UInt64), ↑x < 5 → Exp.safe ω g.exp (Env.cons x Env.nil) w
+  ∀ (ω : Oracle) (w : World) (x : UInt64), ↑x < 5 → Exp.safe ω FEnv.nil g.exp (Env.cons x Env.nil) w
 -/
 #guard_msgs in
 set_option mp.selftest.badProof "safe" in

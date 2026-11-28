@@ -1054,14 +1054,14 @@ whose other arguments are the in-place variables at their offsets for `split`; a
 slot-resident atom, primitive, contiguous place read, extern call, call, or constructor of
 whole-word arguments. The tails are reached through `let`, `if`, `match`, `case`, assignments,
 `put`, `take`, borrows and calls. -/
-def _root_.Millipede.Exp.Conf : {Γ : List Ty} → {t : Ty} → Exp Γ t → Tl → Bool
+def _root_.Millipede.Exp.Conf : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Tl → Bool
   | _, _, _, .none => true
   | _, _, .atom (.var m), .whole x => m.idx == x
   | _, _, .atom (t := t) _, .word _ => t.slotTy
   | _, _, .prim _ _, .word _ => true
   | _, _, .read (t := t) p, .word _ => p.contig && t.slotTy
   | _, _, .ext _ _, .word _ => true
-  | _, _, .call (r := r) _ _ _, .word _ => r.slotTy
+  | _, _, .callB (r := r) _ _ _, .word _ => r.slotTy
   | _, _, .ok (ε := ε) (α := α) _, .word _ => Ty.slotSum ε α
   | _, _, .err (ε := ε) (α := α) _, .word _ => Ty.slotSum ε α
   | _, _, .mk (ps := ps) c args, .split f0 cs =>
@@ -1081,14 +1081,14 @@ def _root_.Millipede.Exp.Conf : {Γ : List Ty} → {t : Ty} → Exp Γ t → Tl 
   | _, _, .take (dflt := _) _ _ k, tm => k.Conf tm.up
   | _, _, .borrowShr _ _ k, tm => k.Conf tm.up
   | _, _, .borrowMut _ _ k, tm => k.Conf tm.up
-  | _, _, .callRef _ _ _ _ k, tm => k.Conf tm.up
+  | _, _, .callRefB _ _ _ _ k, tm => k.Conf tm.up
   | _, _, .extMut _ _ k, tm => k.Conf tm.up
   | _, _, .loop _ _ _ _ _ k, tm => k.Conf tm.up
   | _, _, _, _ => false
 
 /-- A term conforms to handing back variable `x` in place exactly when every tail of it is `x`,
 which is how the cost semantics decides the reactor step's mode. -/
-theorem _root_.Millipede.Exp.conf_whole {Γ : List Ty} {t : Ty} (e : Exp Γ t) (x : Nat) :
+theorem _root_.Millipede.Exp.conf_whole {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (x : Nat) :
     e.Conf (.whole x) = e.tailVar x := by
   induction e generalizing x with
   | atom a => cases a <;> rfl
@@ -1237,7 +1237,7 @@ It strengthens `Exp.HBv` so that the view's occupancy is handed back unchanged, 
 obligations. The view is written only by assignments through its cells, whose obligation is that
 the cell is full, or by passing it on whole to a callee that meets the exact condition for that
 parameter, and no other `put`, `take`, borrow, reference argument or extern slice is rooted at it. -/
-def _root_.Millipede.Exp.HBx : {Γ : List Ty} → {t : Ty} → Exp Γ t → Nat → List Nat → Bool
+def _root_.Millipede.Exp.HBx : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Nat → List Nat → Bool
   | _, _, .let_ _ e₂, i, xs => e₂.HBx (i + 1) (xs.map (· + 1))
   | _, _, .ite _ e₁ e₂, i, xs => e₁.HBx i xs && e₂.HBx i xs
   | _, _, .match_ _ eE eO, i, xs => eE.HBx (i + 1) (xs.map (· + 1)) && eO.HBx (i + 1) (xs.map (· + 1))
@@ -1248,7 +1248,7 @@ def _root_.Millipede.Exp.HBx : {Γ : List Ty} → {t : Ty} → Exp Γ t → Nat 
   | _, _, .take (dflt := _) p _ k, i, xs => p.root != i && k.HBx (i + 1) (xs.map (· + 1))
   | _, _, .borrowShr _ _ k, i, xs => k.HBx (i + 1) (xs.map (· + 1))
   | _, _, .borrowMut p _ k, i, xs => p.keeps i && k.HBx (i + 1) (xs.map (· + 1))
-  | _, _, .callRef _ _ body args k, i, xs =>
+  | _, _, .callRefB _ _ body args k, i, xs =>
     args.keepsX i (fun j => body.HBx j ((args.mutIdx 0).filter (j < ·))) 0 false &&
       k.HBx (i + 1) (xs.map (· + 1))
   | _, _, .extMut _ args k, i, xs => args.rootsNe i && k.HBx (i + 1) (xs.map (· + 1))
@@ -1260,7 +1260,7 @@ def _root_.Millipede.Exp.HBx : {Γ : List Ty} → {t : Ty} → Exp Γ t → Nat 
 /-- The hand-back condition for view variable `i`, followed in the handed-back value by the
 in-place components `xs`. Every tail is a certified hand-back constructor whose last arguments are
 `i` and then `xs`, and every write on the way keeps `i`'s full cells full. -/
-def _root_.Millipede.Exp.HBv : {Γ : List Ty} → {t : Ty} → Exp Γ t → Nat → List Nat → Bool
+def _root_.Millipede.Exp.HBv : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Nat → List Nat → Bool
   | _, _, .let_ _ e₂, i, xs => e₂.HBv (i + 1) (xs.map (· + 1))
   | _, _, .ite _ e₁ e₂, i, xs => e₁.HBv i xs && e₂.HBv i xs
   | _, _, .match_ _ eE eO, i, xs => eE.HBv (i + 1) (xs.map (· + 1)) && eO.HBv (i + 1) (xs.map (· + 1))
@@ -1271,7 +1271,7 @@ def _root_.Millipede.Exp.HBv : {Γ : List Ty} → {t : Ty} → Exp Γ t → Nat 
   | _, _, .take (dflt := _) p _ k, i, xs => p.keeps i && k.HBv (i + 1) (xs.map (· + 1))
   | _, _, .borrowShr _ _ k, i, xs => k.HBv (i + 1) (xs.map (· + 1))
   | _, _, .borrowMut p _ k, i, xs => p.keeps i && k.HBv (i + 1) (xs.map (· + 1))
-  | _, _, .callRef _ _ body args k, i, xs =>
+  | _, _, .callRefB _ _ body args k, i, xs =>
     args.keeps i (fun j => body.HBx j ((args.mutIdx 0).filter (j < ·))) 0 &&
       k.HBv (i + 1) (xs.map (· + 1))
   | _, _, .extMut _ args k, i, xs => args.keeps i && k.HBv (i + 1) (xs.map (· + 1))
@@ -1282,7 +1282,7 @@ def _root_.Millipede.Exp.HBv : {Γ : List Ty} → {t : Ty} → Exp Γ t → Nat 
 
 /-- The hand-back condition of a `&mut` slice borrow's body, where the view is variable `i` and is
 the last handed-back component. -/
-abbrev _root_.Millipede.Exp.HB {Γ : List Ty} {t : Ty} (e : Exp Γ t) (i : Nat) : Bool := e.HBv i []
+abbrev _root_.Millipede.Exp.HB {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (i : Nat) : Bool := e.HBv i []
 
 /-- Slice view `i` is used only through its elements in a term delivered in tail mode `tm`. The
 machine holds only a pointer and a length for the view, so the view is never copied whole, though a
@@ -1290,12 +1290,12 @@ tail constructor in a `split` mode may hand it back in place. It is never assign
 into, `take`n from or re-borrowed whole. It may be passed on whole by reference when the callee
 uses that parameter through its elements only and, for `&mut`, hands it back with its occupancy
 unchanged. -/
-def _root_.Millipede.Exp.VSafe : {Γ : List Ty} → {t : Ty} → Exp Γ t → Nat → Tl → Bool
+def _root_.Millipede.Exp.VSafe : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Nat → Tl → Bool
   | _, _, .atom a, i, _ => !a.isVar i
   | _, _, .let_ e₁ e₂, i, tm => e₁.VSafe i .none && e₂.VSafe (i + 1) tm.up
   | _, _, .ite c e₁ e₂, i, tm => !c.isVar i && e₁.VSafe i tm && e₂.VSafe i tm
   | _, _, .prim _ args, i, _ => !args.mentions i
-  | _, _, .call _ _ args, i, _ => !args.mentions i
+  | _, _, .callB _ _ args, i, _ => !args.mentions i
   | _, _, .ok a, i, _ => !a.isVar i
   | _, _, .err a, i, _ => !a.isVar i
   | _, _, .match_ s eE eO, i, tm => !s.isVar i && eE.VSafe (i + 1) tm.up && eO.VSafe (i + 1) tm.up
@@ -1314,7 +1314,7 @@ def _root_.Millipede.Exp.VSafe : {Γ : List Ty} → {t : Ty} → Exp Γ t → Na
   | _, _, .borrowMut (t := t) (u := u) p body k, i, tm =>
     p.VSafe i && body.VSafe (i + 1) (.split u.size [(0, fieldOff (Data.shape (u.carrier × t.carrier)) 1, t.size)]) &&
       k.VSafe (i + 1) tm.up
-  | _, _, .callRef (r := r) _ _ body args k, i, tm =>
+  | _, _, .callRefB (r := r) _ _ body args k, i, tm =>
     args.VSafe i (fun j => body.VSafe j (.split r.size (args.comps r)))
       (fun j => body.VSafe j (.split r.size (args.comps r)) &&
         body.HBx j ((args.mutIdx 0).filter (j < ·))) 0 && k.VSafe (i + 1) tm.up
@@ -1337,7 +1337,7 @@ abbrev callTl {Γ ps os : List Ty} (r : Ty) (as : RArgs Γ ps os) : Tl := .split
 
 /-- The calling convention of a reference call's callee, which passes as two addresses each
 reference parameter of a pair type that the body uses only through its fields. -/
-abbrev callConv {Γ ps os : List Ty} {r : Ty} (body : Exp ps (.pair r (.tup os)))
+abbrev callConv {Γ ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair r (.tup os)))
     (as : RArgs Γ ps os) : List Bool :=
   as.conv (fun j => body.VSafe j (callTl r as)) 0
 
@@ -1468,12 +1468,12 @@ through a place, borrowed, passed by reference, sliced for an extern, or used by
 of a `match` or `case` that is taken apart in its slots. Its uses are then atoms, whole assignments
 and in-place hand-backs, which a frame slot serves. The test is syntactic and conservative, and
 callee bodies are not examined because they are other activations. -/
-def _root_.Millipede.Exp.noAddr : {Γ : List Ty} → {t : Ty} → Exp Γ t → Nat → Bool
+def _root_.Millipede.Exp.noAddr : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Nat → Bool
   | _, _, .atom _, _ => true
   | _, _, .let_ e₁ e₂, i => e₁.noAddr i && e₂.noAddr (i + 1)
   | _, _, .ite _ e₁ e₂, i => e₁.noAddr i && e₂.noAddr i
   | _, _, .prim _ _, _ => true
-  | _, _, .call _ _ _, _ => true
+  | _, _, .callB _ _ _, _ => true
   | _, _, .ok _, _ => true
   | _, _, .err _, _ => true
   | _, _, .match_ (ε := ε) (α := α) s eE eO, i =>
@@ -1488,7 +1488,7 @@ def _root_.Millipede.Exp.noAddr : {Γ : List Ty} → {t : Ty} → Exp Γ t → N
   | _, _, .take (dflt := _) p _ k, i => p.root != i && k.noAddr (i + 1)
   | _, _, .borrowShr p body k, i => p.root != i && body.noAddr (i + 1) && k.noAddr (i + 1)
   | _, _, .borrowMut p body k, i => p.root != i && body.noAddr (i + 1) && k.noAddr (i + 1)
-  | _, _, .callRef _ _ _ args k, i => args.noAddr i && k.noAddr (i + 1)
+  | _, _, .callRefB _ _ _ args k, i => args.noAddr i && k.noAddr (i + 1)
   | _, _, .guard (.valid p _), i => p.root != i
   | _, _, .loop _ _ _ c body k, i => c.noAddr (i + 2) && body.noAddr (i + 2) && k.noAddr (i + 1)
 
@@ -1497,11 +1497,11 @@ addresses, among the first `FR - REXT` parameters, so its word passes through sc
 `REXT + j`. It lives in a frame slot of the callee's frame, and the caller passes its word in the
 call's argument list and copies nothing. A parameter the body addresses stays in the callee's
 region in memory. -/
-def _root_.Millipede.Exp.wordParam {ps : List Ty} {t : Ty} (body : Exp ps t) (j : Nat) : Bool :=
+def _root_.Millipede.Exp.wordParam {ps : List Ty} {t : Ty} (body : Exp [] ps t) (j : Nat) : Bool :=
   decide (j < FR - REXT) && (ps.getD j .unit).wordTy && body.noAddr j
 
 /-- A whole-word field of variable `i` is read or assigned in the term. -/
-def _root_.Millipede.Exp.fieldUse : {Γ : List Ty} → {t : Ty} → Exp Γ t → Nat → Bool
+def _root_.Millipede.Exp.fieldUse : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Nat → Bool
   | _, _, .let_ e₁ e₂, i => e₁.fieldUse i || e₂.fieldUse (i + 1)
   | _, _, .ite _ e₁ e₂, i => e₁.fieldUse i || e₂.fieldUse i
   | _, _, .match_ _ eE eO, i => eE.fieldUse (i + 1) || eO.fieldUse (i + 1)
@@ -1513,7 +1513,7 @@ def _root_.Millipede.Exp.fieldUse : {Γ : List Ty} → {t : Ty} → Exp Γ t →
   | _, _, .take (dflt := _) _ _ k, i => k.fieldUse (i + 1)
   | _, _, .borrowShr _ body k, i => body.fieldUse (i + 1) || k.fieldUse (i + 1)
   | _, _, .borrowMut _ body k, i => body.fieldUse (i + 1) || k.fieldUse (i + 1)
-  | _, _, .callRef _ _ _ _ k, i => k.fieldUse (i + 1)
+  | _, _, .callRefB _ _ _ _ k, i => k.fieldUse (i + 1)
   | _, _, .loop _ _ _ c body k, i => c.fieldUse (i + 2) || body.fieldUse (i + 2) || k.fieldUse (i + 1)
   | _, _, _, _ => false
 
@@ -1521,12 +1521,12 @@ def _root_.Millipede.Exp.fieldUse : {Γ : List Ty} → {t : Ty} → Exp Γ t →
 `case` arm, or the continuation of `take` or `extMut`. Its type is slot-resident, `e₂` never
 addresses it, and `e₂` uses it as an atom or through a whole-word field. An unused binder stays at
 its memory destination, since a slot would cost one more load and more frame slots. -/
-def _root_.Millipede.Exp.slotBind {Γ : List Ty} {s t : Ty} (e₂ : Exp (s :: Γ) t) : Bool :=
+def _root_.Millipede.Exp.slotBind {Γ : List Ty} {s t : Ty} (e₂ : Exp [] (s :: Γ) t) : Bool :=
   s.slotTy && e₂.noAddr 0 && (!e₂.VSafe 0 .none || e₂.fieldUse 0)
 
 /-- The term makes no whole assignment `i := a` to variable `i` and carries it through no loop.
 Together with `Exp.noAddr i`, the term does not write variable `i` at all. -/
-def _root_.Millipede.Exp.noAsg : {Γ : List Ty} → {t : Ty} → Exp Γ t → Nat → Bool
+def _root_.Millipede.Exp.noAsg : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Nat → Bool
   | _, _, .let_ e₁ e₂, i => e₁.noAsg i && e₂.noAsg (i + 1)
   | _, _, .ite _ e₁ e₂, i => e₁.noAsg i && e₂.noAsg i
   | _, _, .match_ _ eE eO, i => eE.noAsg (i + 1) && eO.noAsg (i + 1)
@@ -1537,7 +1537,7 @@ def _root_.Millipede.Exp.noAsg : {Γ : List Ty} → {t : Ty} → Exp Γ t → Na
   | _, _, .take (dflt := _) _ _ k, i => k.noAsg (i + 1)
   | _, _, .borrowShr _ body k, i => body.noAsg (i + 1) && k.noAsg (i + 1)
   | _, _, .borrowMut _ body k, i => body.noAsg (i + 1) && k.noAsg (i + 1)
-  | _, _, .callRef _ _ _ _ k, i => k.noAsg (i + 1)
+  | _, _, .callRefB _ _ _ _ k, i => k.noAsg (i + 1)
   | _, _, .loop _ cs _ c body k, i =>
     !cs.idxs.contains i && c.noAsg (i + 2) && body.noAsg (i + 2) && k.noAsg (i + 1)
   | _, _, _, _ => true
@@ -1545,14 +1545,14 @@ def _root_.Millipede.Exp.noAsg : {Γ : List Ty} → {t : Ty} → Exp Γ t → Na
 /-- A loop's counter variable, variable `0` of the condition and the body, is slot-resident:
 neither addresses it and the body does not assign it, so its frame slot is the loop's counter
 itself and no copy is made per iteration. -/
-def _root_.Millipede.Exp.cntSlot {Γ : List Ty} {s t : Ty} (c : Exp (.u64 :: s :: Γ) .bool)
-    (body : Exp (.u64 :: s :: Γ) t) : Bool :=
+def _root_.Millipede.Exp.cntSlot {Γ : List Ty} {s t : Ty} (c : Exp [] (.u64 :: s :: Γ) .bool)
+    (body : Exp [] (.u64 :: s :: Γ) t) : Bool :=
   c.noAddr 0 && body.noAddr 0 && body.noAsg 0
 
 /-- A loop's accumulator, variable `1` of the condition and the body and variable `0` of the
 continuation, is slot-resident: its type is slot-resident and none of them addresses it. -/
-def _root_.Millipede.Exp.accSlot {Γ : List Ty} {s t u : Ty} (c : Exp (.u64 :: s :: Γ) .bool)
-    (body : Exp (.u64 :: s :: Γ) t) (k : Exp (s :: Γ) u) : Bool :=
+def _root_.Millipede.Exp.accSlot {Γ : List Ty} {s t u : Ty} (c : Exp [] (.u64 :: s :: Γ) .bool)
+    (body : Exp [] (.u64 :: s :: Γ) t) (k : Exp [] (s :: Γ) u) : Bool :=
   s.slotTy && c.noAddr 1 && body.noAddr 1 && k.noAddr 0
 
 /-- The accumulator's location: the `w` frame slots from `FR + slotsIn ρ`, with its reserved bytes
@@ -1605,8 +1605,8 @@ def accNext (la lb : Loc) (sz : Nat) : Stmt :=
 carried so the body's value is the new accumulator alone, and every tail of the body computes into
 slots. The value goes to the slots after the loop variables' and is moved to the accumulator's, so
 there is no store and load per iteration. -/
-def _root_.Millipede.Exp.bodyW {Γ ts : List Ty} {s u : Ty} (c : Exp (.u64 :: s :: Γ) .bool)
-    (body : Exp (.u64 :: s :: Γ) (.pair s (.tup ts))) (k : Exp (s :: Γ) u) : Bool :=
+def _root_.Millipede.Exp.bodyW {Γ ts : List Ty} {s u : Ty} (c : Exp [] (.u64 :: s :: Γ) .bool)
+    (body : Exp [] (.u64 :: s :: Γ) (.pair s (.tup ts))) (k : Exp [] (s :: Γ) u) : Bool :=
   Exp.accSlot c body k && ts.isEmpty && decide ((Ty.pair s (.tup ts)).size = s.size) &&
     body.Conf (.word FR) &&
     -- no view the body may use is an argument of a constructor into slots
@@ -1614,14 +1614,14 @@ def _root_.Millipede.Exp.bodyW {Γ ts : List Ty} {s u : Ty} (c : Exp (.u64 :: s 
 
 /-- The tail mode of a loop body: into the slots from `T`, or the new accumulator at the
 destination with the carried variables in place. -/
-def bodyTl {Γ ts : List Ty} {s u : Ty} (cs : Carry Γ ts) (c : Exp (.u64 :: s :: Γ) .bool)
-    (body : Exp (.u64 :: s :: Γ) (.pair s (.tup ts))) (k : Exp (s :: Γ) u) (T : Nat) : Tl :=
+def bodyTl {Γ ts : List Ty} {s u : Ty} (cs : Carry Γ ts) (c : Exp [] (.u64 :: s :: Γ) .bool)
+    (body : Exp [] (.u64 :: s :: Γ) (.pair s (.tup ts))) (k : Exp [] (s :: Γ) u) (T : Nat) : Tl :=
   if Exp.bodyW c body k then .word T else loopTl s cs
 
 /-- A loop body is charged as `split` exactly when the loop carries variables: a body computed
 into slots carries none. -/
-theorem bodyTl_hb {Γ ts : List Ty} {s u : Ty} (cs : Carry Γ ts) (c : Exp (.u64 :: s :: Γ) .bool)
-    (body : Exp (.u64 :: s :: Γ) (.pair s (.tup ts))) (k : Exp (s :: Γ) u) (T : Nat) :
+theorem bodyTl_hb {Γ ts : List Ty} {s u : Ty} (cs : Carry Γ ts) (c : Exp [] (.u64 :: s :: Γ) .bool)
+    (body : Exp [] (.u64 :: s :: Γ) (.pair s (.tup ts))) (k : Exp [] (s :: Γ) u) (T : Nat) :
     (bodyTl cs c body k T).hb = Hb.of !ts.isEmpty := by
   unfold bodyTl
   split
@@ -1639,10 +1639,10 @@ def bodyLoc (tmb : Tl) (a w : Nat) : Loc :=
 
 /-- The tail mode of a loop condition: into frame slot `T` when its tails compute into slots, and
 otherwise its byte at the destination `a + 16`. -/
-def flagTl {Γ : List Ty} (c : Exp Γ .bool) (T : Nat) : Tl :=
+def flagTl {Γ : List Ty} (c : Exp [] Γ .bool) (T : Nat) : Tl :=
   if c.Conf (.word FR) then .word T else .none
 
-theorem flagTl_hb {Γ : List Ty} (c : Exp Γ .bool) (T : Nat) : (flagTl c T).hb = .copy := by
+theorem flagTl_hb {Γ : List Ty} (c : Exp [] Γ .bool) (T : Nat) : (flagTl c T).hb = .copy := by
   unfold flagTl; split <;> rfl
 
 /-- After the condition, load the flag into `RX` from frame slot `T` or from its byte at `a + 16`. -/
@@ -1738,13 +1738,13 @@ def resultCode {Γ : List Ty} {p : Ty} (ε α : Ty) (a : Atom Γ p) (tag : Nat) 
 
 /-- The frame slots beyond `FR` that the code of a term needs for its own slot-resident binders.
 Callees are not counted, since they run in their own frames. -/
-def _root_.Millipede.Exp.slotNeed : {Γ : List Ty} → {t : Ty} → Exp Γ t → Nat
+def _root_.Millipede.Exp.slotNeed : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Nat
   | _, _, .atom _ => 0
   | _, _, .let_ (s := s) e₁ e₂ => if e₂.slotBind then max e₁.slotNeed (e₂.slotNeed + s.slotN)
       else max e₁.slotNeed e₂.slotNeed
   | _, _, .ite _ e₁ e₂ => max e₁.slotNeed e₂.slotNeed
   | _, _, .prim _ _ => 0
-  | _, _, .call _ _ _ => 0
+  | _, _, .callB _ _ _ => 0
   | _, _, .ok _ => 0
   | _, _, .err _ => 0
   | _, _, .match_ (ε := ε) (α := α) _ eE eO =>
@@ -1762,7 +1762,7 @@ def _root_.Millipede.Exp.slotNeed : {Γ : List Ty} → {t : Ty} → Exp Γ t →
   | _, _, .take (t := t) (dflt := _) _ _ k => if k.slotBind then k.slotNeed + t.slotN else k.slotNeed
   | _, _, .borrowShr _ body k => max body.slotNeed k.slotNeed
   | _, _, .borrowMut _ body k => max body.slotNeed k.slotNeed
-  | _, _, .callRef _ _ _ _ k => k.slotNeed
+  | _, _, .callRefB _ _ _ _ k => k.slotNeed
   | _, _, .guard _ => 0
   | _, _, .loop (s := s) _ _ _ c body k =>
     let A := if Exp.accSlot c body k then s.slotN else 0
@@ -1772,12 +1772,12 @@ def _root_.Millipede.Exp.slotNeed : {Γ : List Ty} → {t : Ty} → Exp Γ t →
       (A + k.slotNeed)
 
 /-- The bytes that a term needs above its watermark, callees included. -/
-def _root_.Millipede.Exp.memNeed : {Γ : List Ty} → {t : Ty} → Exp Γ t → Nat
+def _root_.Millipede.Exp.memNeed : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Nat
   | _, _, .atom _ => 0
   | _, _, .let_ (s := s) e₁ e₂ => s.size + max e₁.memNeed e₂.memNeed
   | _, _, .ite _ e₁ e₂ => max e₁.memNeed e₂.memNeed
   | _, _, .prim _ _ => 0
-  | _, _, .call (ps := ps) (r := r) _ body _ => ctxSize ps + r.size + body.memNeed
+  | _, _, .callB (ps := ps) (r := r) _ body _ => ctxSize ps + r.size + body.memNeed
   | _, _, .ok _ => 0
   | _, _, .err _ => 0
   | _, _, .match_ (ε := ε) (α := α) _ eE eO =>
@@ -1793,7 +1793,7 @@ def _root_.Millipede.Exp.memNeed : {Γ : List Ty} → {t : Ty} → Exp Γ t → 
   | _, _, .take (t := t) (dflt := _) _ _ k => t.size + k.memNeed
   | _, _, .borrowShr (u := u) p body k => p.slotW + u.size + max body.memNeed k.memNeed
   | _, _, .borrowMut (u := u) p body k => p.slotW + u.size + max body.memNeed k.memNeed
-  | _, _, .callRef (r := r) _ _ body args k =>
+  | _, _, .callRefB (r := r) _ _ body args k =>
     args.frame (callConv body args) + r.size + max body.memNeed k.memNeed
   | _, _, .guard _ => 0
   | _, _, .loop (s := s) _ _ _ c body k =>
@@ -1801,7 +1801,7 @@ def _root_.Millipede.Exp.memNeed : {Γ : List Ty} → {t : Ty} → Exp Γ t → 
 
 /-- The memory lowering of a term in tail mode `tm`: write its value at offset `d` from the base
 pointer, using memory from offset `n` up. -/
-def lowerM : {Γ : List Ty} → {t : Ty} → Exp Γ t → Tl → List Loc → Nat → Nat → Stmt
+def lowerM : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Tl → List Loc → Nat → Nat → Stmt
   | _, _, .atom (t := t) a, tm, ρ, _, d =>
     .seq (.tick (.atom (tm.hb.atomW t)))
       (match tm with
@@ -1829,7 +1829,7 @@ def lowerM : {Γ : List Ty} → {t : Ty} → Exp Γ t → Tl → List Loc → Na
        | .word k => .bin pc.2.1 k pc.2.2.1 pc.2.2.2
        | _ => .seq (.bin pc.2.1 RT pc.2.2.1 pc.2.2.2)
           (.store (scalarWidth r.size) (.slot BP) (UInt64.ofNat d) (.slot RT))))
-  | _, _, .call (ps := ps) (r := r) name body args, tm, ρ, n, d =>
+  | _, _, .callB (ps := ps) (r := r) name body args, tm, ρ, n, d =>
     -- word parameters go in the callee's frame slots `FR, …, FR + q - 1`, the others in its region at
     -- the watermark
     let P := ctxSize ps
@@ -1977,7 +1977,7 @@ def lowerM : {Γ : List Ty} → {t : Ty} → Exp Γ t → Tl → List Loc → Na
     .seq (.tick (.ref p.depth)) (.seq (borrowSet p ρ n)
       (.seq (lowerM body (borrowTl u t) (p.bindLoc ρ n :: ρ) (n + p.slotW + u.size) (n + p.slotW))
         (lowerM k tm.up (.own (n + p.slotW) :: ρ) (n + p.slotW + u.size) d)))
-  | _, _, .callRef (r := r) name _ body args k, tm, ρ, n, d =>
+  | _, _, .callRefB (r := r) name _ body args k, tm, ρ, n, d =>
     let cs := callConv body args
     let P := args.frame cs
     .seq (.tick (.callR args.depth args.refs args.ownWords))
@@ -2111,19 +2111,19 @@ def _root_.Millipede.RArgs.pairConv {Γ : List Ty} : {ps os : List Ty} → RArgs
 its elements, and a `&mut` one meets the hand-back condition, followed by the later `&mut`
 parameters. A parameter for the pair `p[i], p[j]` is two addresses in the callee's convention. -/
 def _root_.Millipede.RArgs.viewsOk {Γ ps os : List Ty} {r : Ty} (args : RArgs Γ ps os)
-    (body : Exp ps (.pair r (.tup os))) : Bool :=
+    (body : Exp [] ps (.pair r (.tup os))) : Bool :=
   (args.views 0).all (fun (j, m) => body.VSafe j (callTl r args) &&
     (!m || body.HBv j ((args.mutIdx 0).filter (j < ·)))) &&
   args.pairConv (callConv body args)
 
 /-- The term is in the fragment that the memory lowering handles, callees included. The module doc
 lists what is refused. -/
-def _root_.Millipede.Exp.memOk : {Γ : List Ty} → {t : Ty} → Exp Γ t → Bool
+def _root_.Millipede.Exp.memOk : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Bool
   | _, _, .atom _ => true
   | _, _, .let_ e₁ e₂ => e₁.memOk && e₂.memOk
   | _, _, .ite _ e₁ e₂ => e₁.memOk && e₂.memOk
   | _, _, .prim _ _ => true
-  | _, _, .call _ body _ => body.memOk
+  | _, _, .callB _ body _ => body.memOk
   | _, _, .ok _ => true
   | _, _, .err _ => true
   | _, _, .match_ _ eE eO => eE.memOk && eO.memOk
@@ -2145,7 +2145,7 @@ def _root_.Millipede.Exp.memOk : {Γ : List Ty} → {t : Ty} → Exp Γ t → Bo
     p.refOk && (p.contig || body.VSafe 0 (borrowTl u t) && (!p.isRange || body.HB 0)) &&
       body.Conf (borrowTl u t) &&
       body.memOk && k.memOk
-  | _, _, .callRef (r := r) _ _ body args k =>
+  | _, _, .callRefB (r := r) _ _ body args k =>
     args.memOk && args.mutOk [] && args.viewsOk body && body.Conf (callTl r args) && body.memOk &&
       k.memOk
   | _, _, .guard (.valid p _) => (placeCheck p []).isSome
@@ -2168,12 +2168,12 @@ def _root_.Millipede.RArgs.memWhy {Γ : List Ty} : {ps os : List Ty} → RArgs �
         pair `p[i], p[j]`, or a slice or pair of one)"
 
 /-- The first construct of a term that the pipeline refuses, or `none`. -/
-def _root_.Millipede.Exp.memWhy : {Γ : List Ty} → {t : Ty} → Exp Γ t → Option String
+def _root_.Millipede.Exp.memWhy : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Option String
   | _, _, .atom _ => none
   | _, _, .let_ e₁ e₂ => e₁.memWhy <|> e₂.memWhy
   | _, _, .ite _ e₁ e₂ => e₁.memWhy <|> e₂.memWhy
   | _, _, .prim _ _ => none
-  | _, _, .call _ body _ => body.memWhy
+  | _, _, .callB _ body _ => body.memWhy
   | _, _, .ok _ => none
   | _, _, .err _ => none
   | _, _, .match_ _ eE eO => eE.memWhy <|> eO.memWhy
@@ -2229,7 +2229,7 @@ def _root_.Millipede.Exp.memWhy : {Γ : List Ty} → {t : Ty} → Exp Γ t → O
     else if !body.Conf (borrowTl u t) then
       some "a `&mut` borrow whose body does not hand back its reference in place (Exp.Conf)"
     else body.memWhy <|> k.memWhy
-  | _, _, .callRef (r := r) _ _ body args k =>
+  | _, _, .callRefB (r := r) _ _ body args k =>
     match args.memWhy with
     | some m => some m
     | none =>

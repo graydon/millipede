@@ -1417,7 +1417,7 @@ theorem _root_.Millipede.Place.slotField_of {Γ : List Ty} {t : Ty} (p : Place �
 
 /-- A read or write of a place that is not a whole-word field, under a term that addresses its root
 only through whole-word fields, has its root in memory. -/
-theorem SlotHyp.ns_of_field {Γ : List Ty} {t u : Ty} {e : Exp Γ u} {tm : Tl} {ρ : List Loc}
+theorem SlotHyp.ns_of_field {Γ : List Ty} {t u : Ty} {e : Exp [] Γ u} {tm : Tl} {ρ : List Loc}
     {env : Env Γ} {f : Frame} (H : SlotHyp e tm ρ env f) (p : Place Γ t)
     (hna : e.noAddr p.root = true → p.wordField p.root = true) (hsf : p.slotField ρ = none) :
     (ρ.getD p.root default).isSlot = false := by
@@ -1432,13 +1432,13 @@ theorem msound_read_field {Γ : List Ty} {t : Ty} (p : Place Γ t) {K nw : Nat} 
     {f : Frame} {h : Heap} {w : World} {c : Nat} (hsf : p.slotField ρ = some (K, nw))
     (H : MHyp ω (.read p) tm L W ρ S n d bp env f h w) :
     MSim κ ω L ⟨lowerM (.read p) tm ρ n d, k, f, h, w, c⟩ k (TQ tm bp d ρ S t)
-      (Prot bp n d (tm.dsz t) Γ S W) ((Exp.read p).exec ω κ tm.hb env w) (SProt ρ W) := by
+      (Prot bp n d (tm.dsz t) Γ S W) ((Exp.read p).exec ω .nil κ .nil tm.hb env w) (SProt ρ W) := by
   obtain ⟨s, m, l, o, kk, nn, rfl, hρ, ho, h8, hts, rfl, rfl⟩ := Place.slotField_some hsf
   obtain ⟨hfit, -, hnn, -, -, hwf⟩ := field_words m l H.sl.rel hρ H.lawful.2 ho h8 hts
   have hmin : min t.slotN (nn - lensOff l / 8) = t.slotN := by omega
   have hran := H.sl.ok.range m.idx kk (by rw [hρ]; rfl)
   rw [hρ, Loc.nw_slot] at hran
-  have hval : (Exp.read (.field (.var m) l)).exec ω κ tm.hb env w =
+  have hval : (Exp.read (.field (.var m) l)).exec ω .nil κ .nil tm.hb env w =
       ⟨l.get (env.get m), w, (Tick.mem (Place.field (.var m) l).depth (width t)).cost κ⟩ := by
     simp [Exp.exec, Place.get, Tick.cost]
   simp only [lowerM, hsf, hmin]
@@ -1533,7 +1533,7 @@ theorem stash_copy {f : Frame} {h : Heap} {B : List UInt8} {n bp A sz o : Nat}
   exact ⟨f', hf' BP (by decide), hr, by rw [← hBl, rd_wr _ _ _ (by omega)],
     fun x hx hn => wr_out (by omega) hx (by unfold InR at hn; omega)⟩
 
-theorem MHyp.assignK {Γ : List Ty} {t u : Ty} {p : Place Γ t} {a : Atom Γ t} {k : Exp Γ u}
+theorem MHyp.assignK {Γ : List Ty} {t u : Ty} {p : Place Γ t} {a : Atom Γ t} {k : Exp [] Γ u}
     {tm : Tl} {L : Span} {W : List Bool} {ρ : List Loc} {S : List SI} {n d bp : Nat} {env : Env Γ}
     {f : Frame} {h : Heap} {w : World} (H : MHyp ω (.assign p a k) tm L W ρ S n d bp env f h w) :
     SubOk (.assign p a k) k tm W :=
@@ -1541,7 +1541,7 @@ theorem MHyp.assignK {Γ : List Ty} {t u : Ty} {p : Place Γ t} {a : Atom Γ t} 
     lawful := H.lawful.2, frozen := H.frozen, avoids := fun _ _ h => h.2.2 }
 
 /-- `x := a; k` for a slot-resident `x` writes the atom's words straight into `x`'s slots. -/
-theorem msound_assign_slot {Γ : List Ty} {t u : Ty} (m : Mem t Γ) (a : Atom Γ t) (k : Exp Γ u)
+theorem msound_assign_slot {Γ : List Ty} {t u : Ty} (m : Mem t Γ) (a : Atom Γ t) (k : Exp [] Γ u)
     (ih : MSoundAt κ ω k) {tm : Tl} {L : Span} {W : List Bool} {ρ : List Loc} {S : List SI}
     {n d bp : Nat} {env : Env Γ} {kk : List Kont} {f : Frame} {h : Heap} {w : World} {c : Nat}
     {x : Nat} (hx : (ρ.getD m.idx default).slot? = some x)
@@ -1549,7 +1549,7 @@ theorem msound_assign_slot {Γ : List Ty} {t u : Ty} (m : Mem t Γ) (a : Atom Γ
     MSim κ ω L ⟨.seq (.tick (.mem (Place.var m).depth (width t)))
         (.seq (atomSlots a ρ x (ρ.getD m.idx default).nw)
         (lowerM k tm ρ n d)), kk, f, h, w, c⟩ kk (TQ tm bp d ρ S u) (Prot bp n d (tm.dsz u) Γ S W)
-      ((Exp.assign (.var m) a k).exec ω κ tm.hb env w) (SProt ρ W) := by
+      ((Exp.assign (.var m) a k).exec ω .nil κ .nil tm.hb env w) (SProt ρ W) := by
   have hs := H.safe
   simp only [Exp.safe] at hs
   obtain ⟨hts, hnw, -⟩ := H.sl.rel.get m hx
@@ -1582,7 +1582,7 @@ theorem msound_assign_slot {Γ : List Ty} {t u : Ty} (m : Mem t Γ) (a : Atom Γ
 
 /-- `x.f := a; k` for a whole-word field of a slot-resident `x` writes the atom's words straight
 into the field's slots. -/
-theorem msound_assign_field {Γ : List Ty} {t u : Ty} (p : Place Γ t) (a : Atom Γ t) (k : Exp Γ u)
+theorem msound_assign_field {Γ : List Ty} {t u : Ty} (p : Place Γ t) (a : Atom Γ t) (k : Exp [] Γ u)
     (ih : MSoundAt κ ω k) {tm : Tl} {L : Span} {W : List Bool} {ρ : List Loc} {S : List SI}
     {n d bp : Nat} {env : Env Γ} {kk : List Kont} {f : Frame} {h : Heap} {w : World} {c : Nat}
     {K nw : Nat} (hsf : p.slotField ρ = some (K, nw))
@@ -1590,7 +1590,7 @@ theorem msound_assign_field {Γ : List Ty} {t u : Ty} (p : Place Γ t) (a : Atom
     MSim κ ω L ⟨.seq (.tick (.mem p.depth (width t)))
         (.seq (atomSlotsS a ρ K (min t.slotN nw)) (lowerM k tm ρ n d)), kk, f, h, w, c⟩ kk
       (TQ tm bp d ρ S u) (Prot bp n d (tm.dsz u) Γ S W)
-      ((Exp.assign p a k).exec ω κ tm.hb env w) (SProt ρ W) := by
+      ((Exp.assign p a k).exec ω .nil κ .nil tm.hb env w) (SProt ρ W) := by
   obtain ⟨s, m, l, o, k0, nn, rfl, hρ, ho, h8, hts, rfl, rfl⟩ := Place.slotField_some hsf
   have hs := H.safe
   simp only [Exp.safe] at hs
@@ -1697,7 +1697,7 @@ theorem assignW_direct {Γ : List Ty} {t : Ty} (p : Place Γ t) (a : Atom Γ t) 
     | _ => rw [hρ] at hk; cases hk
 
 /-- `p := a; k` writes the atom over the place, through a temporary when the atom is in memory, and continues. -/
-theorem msound_assign {Γ : List Ty} {t u : Ty} (p : Place Γ t) (a : Atom Γ t) (k : Exp Γ u)
+theorem msound_assign {Γ : List Ty} {t u : Ty} (p : Place Γ t) (a : Atom Γ t) (k : Exp [] Γ u)
     (hc : p.contig = true) (ih : MSoundAt κ ω k) : MSoundAt κ ω (.assign p a k) := by
   refine .intro fun tm L W ρ S n d bp env kk f h w c H => ?_
   cases hso : p.slotOf ρ with

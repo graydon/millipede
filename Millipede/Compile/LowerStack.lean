@@ -233,7 +233,7 @@ theorem slotN_le_slotW {t : Ty} (h : t.slotTy = true) : t.slotN ≤ t.slotW := b
     unfold Ty.slotW slotCap <;> unfold Ty.slotN at * <;> split <;> omega
 
 /-- A slot-resident binder's slots are within those that Core charges it. -/
-theorem slotBind_slotW {Γ : List Ty} {s t : Ty} {e : Exp (s :: Γ) t} :
+theorem slotBind_slotW {Γ : List Ty} {s t : Ty} {e : Exp [] (s :: Γ) t} :
     (if e.slotBind then e.slotNeed + s.slotN else e.slotNeed) ≤ s.slotW + e.slotNeed := by
   split
   · rename_i h
@@ -242,7 +242,7 @@ theorem slotBind_slotW {Γ : List Ty} {s t : Ty} {e : Exp (s :: Γ) t} :
   · omega
 
 /-- A term's slot-resident binders need no more frame slots than its slot words. -/
-theorem _root_.Millipede.Exp.slotNeed_le_slotWords {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
+theorem _root_.Millipede.Exp.slotNeed_le_slotWords {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
     e.slotNeed ≤ e.slotWords := by
   induction e
   case let_ s _ e₁ e₂ ih₁ ih₂ =>
@@ -268,11 +268,12 @@ theorem _root_.Millipede.Exp.slotNeed_le_slotWords {Γ : List Ty} {t : Ty} (e : 
     simp only [Exp.slotNeed, Exp.slotWords] at *; omega
   case extMut u sig _ k ih =>
     simp only [Exp.slotNeed, Exp.slotWords]; split <;> omega
+  all_goals try exact nomatch ‹FMem _ []›
   all_goals simp only [Exp.slotNeed, Exp.slotWords]; omega
 
 /-- A callee's frame, `FR` scratch slots and then its slot-resident binders, is within the slots
 that Core charges its activation. -/
-theorem callee_frame_le {ps : List Ty} {t : Ty} (body : Exp ps t) :
+theorem callee_frame_le {ps : List Ty} {t : Ty} (body : Exp [] ps t) :
     φ.frame (FR + body.slotNeed) ≤ φ.frame (frameWords (calleeWords body)) :=
   φ.mono (by
     have := body.slotNeed_le_slotWords
@@ -295,14 +296,14 @@ theorem slotsIn_paramLocs_le (wp : Nat → Bool) :
       simp; omega
     · simp; omega
 
-theorem wordParams_le {ps : List Ty} {t : Ty} (body : Exp ps t) :
+theorem wordParams_le {ps : List Ty} {t : Ty} (body : Exp [] ps t) :
     slotsIn (paramLocs body.wordParam ps 0 0) ≤ ctxSlotW ps :=
   slotsIn_paramLocs_le _ ps 0 0 fun i hi => by
     simp only [Exp.wordParam, Nat.zero_add, Bool.and_eq_true] at hi; exact hi.1.2
 
 /-- A callee's frame, `FR` scratch slots, its word parameters and then its slot-resident binders, is
 within the slots that Core charges its activation. -/
-theorem callee_frame_le' {ps : List Ty} {t : Ty} (body : Exp ps t) :
+theorem callee_frame_le' {ps : List Ty} {t : Ty} (body : Exp [] ps t) :
     φ.frame (FR + slotsIn (paramLocs body.wordParam ps 0 0) + body.slotNeed) ≤
       φ.frame (frameWords (calleeWords body)) :=
   φ.mono (by
@@ -311,7 +312,7 @@ theorem callee_frame_le' {ps : List Ty} {t : Ty} (body : Exp ps t) :
 
 /-- A callee whose body returns words in tail mode `word` declares its result's slots, and stays
 within the slots that Core charges, which include its result's slots. -/
-theorem callee_frame_le_word {ps : List Ty} {t : Ty} (body : Exp ps t) {k : Nat}
+theorem callee_frame_le_word {ps : List Ty} {t : Ty} (body : Exp [] ps t) {k : Nat}
     (hw : body.Conf (.word k) = true) :
     φ.frame (FR + slotsIn (paramLocs body.wordParam ps 0 0) + max t.slotN body.slotNeed) ≤
       φ.frame (frameWords (calleeWords body)) :=
@@ -343,10 +344,12 @@ theorem mkCode?_callBytes {Γ ps : List Ty} {t : Ty} {c : Ctor ps t} {args : Arg
 /-- The Flat call measure of lowered code is within Core's stack measure. Every lowered call
 declares the scratch frame `FR` and its body's slot-resident binders, which `Exp.stackBytes`
 charges at least. -/
-theorem lowerM_callBytes {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
+theorem lowerM_callBytes {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
     ∀ (tm : Tl) (ρ : List Loc) (n d : Nat), Stmt.callBytes φ (lowerM e tm ρ n d) ≤ e.stackBytes φ := by
   induction e <;> intro tm ρ n d
-  case call ps r _ body _ ih =>
+  case call => exact nomatch ‹FMem _ []›
+  case callRef => exact nomatch ‹FMem _ []›
+  case callB ps r _ body _ ih =>
     have := callee_frame_le' φ body
     have := ih .none (paramLocs body.wordParam ps 0 0) (ctxSize ps + r.size) (ctxSize ps)
     have := ih (.word (FR + slotsIn (paramLocs body.wordParam ps 0 0)))
@@ -365,7 +368,7 @@ theorem lowerM_callBytes {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
       split <;> simp only [Stmt.callBytes, ldSlots_cb] <;> omega
     · have := ih₂ tm.up (.own n :: ρ) (n + s.size) d
       simp only [Stmt.callBytes]; omega
-  case callRef ps os r u _ _ body args k ihb ihk =>
+  case callRefB ps os r u _ _ body args k ihb ihk =>
     have := callee_frame_le φ body
     have := ihb (callTl r args) (args.locs (callConv body args) 0)
       (args.frame (callConv body args) + r.size) (args.frame (callConv body args))
@@ -889,12 +892,12 @@ def Tl.wk (t : Ty) : Tl → Nat
 
 /-- The frame bound of a term: its code stays within `m` frame slots when its context's slots and
 `Exp.slotNeed` more are within `m`, and so is its word destination. -/
-abbrev WithinAll {Γ : List Ty} {t : Ty} (e : Exp Γ t) : Prop :=
+abbrev WithinAll {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) : Prop :=
   ∀ (tm : Tl) (ρ : List Loc) (n d m : Nat), FR + slotsIn ρ + e.slotNeed ≤ m → SlotsBelow ρ m →
     tm.wk t ≤ m → withinB (lowerM e tm ρ n d) m = true
 
 /-- The frame bound for a term under more binders in memory. -/
-theorem within_push {Γ : List Ty} {t s : Ty} {e : Exp (s :: Γ) t} (ih : WithinAll e)
+theorem within_push {Γ : List Ty} {t s : Ty} {e : Exp [] (s :: Γ) t} (ih : WithinAll e)
     {ρ : List Loc} {m : Nat} (hm : FR + slotsIn ρ + e.slotNeed ≤ m) (hρ : SlotsBelow ρ m) :
     ∀ (l : Loc), l.slot? = none → ∀ tm n d, tm.wk t ≤ m → withinB (lowerM e tm (l :: ρ) n d) m = true :=
   fun l hl tm n d hw => ih tm _ n d m (by
@@ -902,13 +905,13 @@ theorem within_push {Γ : List Ty} {t s : Ty} {e : Exp (s :: Γ) t} (ih : Within
     simp [this]; omega) (hρ.cons fun k hk => by rw [hl] at hk; cases hk) hw
 
 /-- A slot-resident binder's type has at least one slot. -/
-theorem _root_.Millipede.Exp.slotBind_pos {Γ : List Ty} {s t : Ty} {e : Exp (s :: Γ) t}
+theorem _root_.Millipede.Exp.slotBind_pos {Γ : List Ty} {s t : Ty} {e : Exp [] (s :: Γ) t}
     (h : e.slotBind = true) : 1 ≤ s.slotN :=
   Ty.slotN_pos (by simp only [Exp.slotBind, Bool.and_eq_true] at h; exact h.1.1)
 
 /-- An arm or continuation under a fresh binder at `n'`, which is slot-resident in the slots from
 `FR + slotsIn ρ` after the code `P` that gives it its value, or in memory after `X`. -/
-theorem slotArm_within {Γ : List Ty} {s t : Ty} {e : Exp (s :: Γ) t} (ih : WithinAll e)
+theorem slotArm_within {Γ : List Ty} {s t : Ty} {e : Exp [] (s :: Γ) t} (ih : WithinAll e)
     {ρ : List Loc} {m : Nat}
     (hm : FR + slotsIn ρ + (if e.slotBind then e.slotNeed + s.slotN else e.slotNeed) ≤ m)
     (hρ : SlotsBelow ρ m) (tm : Tl) (hw : tm.wk t ≤ m) (P X : Stmt) (n' n'' d : Nat)
@@ -953,7 +956,7 @@ theorem within_ext {sig : ExtSig} (args : EArgs Γ sig.params)
       (hx RX (regs_lt hm').2.2.2.2.1).2]
     simp [withinB, opsBelowB, regs_lt hm']
 
-theorem within_extMut {sig : ExtSig} {u : Ty} (args : EArgs Γ sig.params) (k : Exp (.u64 :: Γ) u)
+theorem within_extMut {sig : ExtSig} {u : Ty} (args : EArgs Γ sig.params) (k : Exp [] (.u64 :: Γ) u)
     (h : (Exp.extMut sig args k).memOk = true) (ih : WithinAll k) :
     WithinAll (.extMut sig args k) := by
   intro tm ρ n d m hm hρ hw
@@ -1008,7 +1011,7 @@ theorem within_read {t : Ty} (p : Place Γ t) : WithinAll (.read p) := by
       exact ldSlots_within _ RA _ (regs_lt hm').2.1 _ k fun j hj => by omega
     · simp [withinB, placeRead_within hm' _ hρ]
 
-theorem within_let {s t : Ty} (e₁ : Exp Γ s) (e₂ : Exp (s :: Γ) t) (ih₁ : WithinAll e₁)
+theorem within_let {s t : Ty} (e₁ : Exp [] Γ s) (e₂ : Exp [] (s :: Γ) t) (ih₁ : WithinAll e₁)
     (ih₂ : WithinAll e₂) : WithinAll (.let_ e₁ e₂) := by
   intro tm ρ n d m hm hρ hw
   simp only [Exp.slotNeed] at hm
@@ -1038,8 +1041,8 @@ theorem within_let {s t : Ty} (e₁ : Exp Γ s) (e₂ : Exp (s :: Γ) t) (ih₁ 
       ih₂ tm.up (.own n :: ρ) (n + s.size) d m (by simp; omega)
         (hρ.cons fun k hk => by simp at hk) (by simpa using hw)]
 
-theorem within_call {ps : List Ty} {r : Ty} (name : String) (body : Exp ps r) (args : Args Γ ps)
-    (ih : WithinAll body) : WithinAll (.call name body args) := by
+theorem within_call {ps : List Ty} {r : Ty} (name : String) (body : Exp [] ps r) (args : Args Γ ps)
+    (ih : WithinAll body) : WithinAll (.callB name body args) := by
   intro tm ρ n d m hm hρ hw
   have hm' : FR ≤ m := by simp only [Exp.slotNeed] at hm; omega
   have hwp : ∀ i, body.wordParam (0 + i) = true → REXT + 0 + i < FR := fun i hi => by
@@ -1092,8 +1095,8 @@ theorem within_call {ps : List Ty} {r : Ty} (name : String) (body : Exp ps r) (a
          exact ldSlots_within _ BP _ (regs_lt hm').1 _ k fun j hj => by omega)
 
 theorem within_callRef {ps os : List Ty} {r u : Ty} (name : String) (req : Env ps → Prop)
-    (body : Exp ps (.tup (r :: os))) (args : RArgs Γ ps os) (k : Exp (r :: Γ) u)
-    (ihb : WithinAll body) (ihk : WithinAll k) : WithinAll (.callRef name req body args k) := by
+    (body : Exp [] ps (.tup (r :: os))) (args : RArgs Γ ps os) (k : Exp [] (r :: Γ) u)
+    (ihb : WithinAll body) (ihk : WithinAll k) : WithinAll (.callRefB name req body args k) := by
   intro tm ρ n d m hm hρ hw
   simp only [Exp.slotNeed] at hm
   have hm' : FR ≤ m := by omega
@@ -1107,7 +1110,7 @@ theorem within_callRef {ps os : List Ty} {r u : Ty} (name : String) (req : Env p
       (hρ.cons fun k hk => by simp at hk) (by simpa using hw)]
   exact ⟨this, h1⟩
 
-theorem within_ite {t : Ty} (c : Atom Γ .bool) (e₁ e₂ : Exp Γ t) (ih₁ : WithinAll e₁)
+theorem within_ite {t : Ty} (c : Atom Γ .bool) (e₁ e₂ : Exp [] Γ t) (ih₁ : WithinAll e₁)
     (ih₂ : WithinAll e₂) : WithinAll (.ite c e₁ e₂) := by
   intro tm ρ n d m hm hρ hw
   simp only [Exp.slotNeed] at hm
@@ -1119,7 +1122,7 @@ theorem within_ite {t : Ty} (c : Atom Γ .bool) (e₁ e₂ : Exp Γ t) (ih₁ : 
 /-- One arm of a `match` or `case` on a slot-resident scrutinee, which moves the slots from `src`
 into the binder's slots or to memory. At most `cnt` slots are moved, which keeps the bound
 syntactic. -/
-theorem matchArm_within {p t : Ty} {e : Exp (p :: Γ) t} (ih : WithinAll e) {src cnt : Nat}
+theorem matchArm_within {p t : Ty} {e : Exp [] (p :: Γ) t} (ih : WithinAll e) {src cnt : Nat}
     (hk : src + cnt ≤ m) (hm' : FR ≤ m)
     (hm : FR + slotsIn ρ + (if e.slotBind then e.slotNeed + p.slotN else e.slotNeed) ≤ m)
     (hρ : SlotsBelow ρ m) (tm : Tl) (hw : tm.wk t ≤ m) (n' d : Nat) :
@@ -1132,7 +1135,7 @@ theorem matchArm_within {p t : Ty} {e : Exp (p :: Γ) t} (ih : WithinAll e) {src
 
 /-- One arm of a `match`, `case` or `take` whose payload is in memory at `b + lp`, where `b` is a
 scratch slot. -/
-theorem memArm_within {p t : Ty} {e : Exp (p :: Γ) t} (ih : WithinAll e) (hm' : FR ≤ m)
+theorem memArm_within {p t : Ty} {e : Exp [] (p :: Γ) t} (ih : WithinAll e) (hm' : FR ≤ m)
     (hm : FR + slotsIn ρ + (if e.slotBind then e.slotNeed + p.slotN else e.slotNeed) ≤ m)
     (hρ : SlotsBelow ρ m) (tm : Tl) (hw : tm.wk t ≤ m) {b : Nat} (hb : b < FR) (lp n' d : Nat) :
     withinB (memArm e.slotBind p (FR + slotsIn ρ) b lp n'
@@ -1142,7 +1145,7 @@ theorem memArm_within {p t : Ty} {e : Exp (p :: Γ) t} (ih : WithinAll e) (hm' :
     (copyB_within' hm' _ _ _ _ _ hb (by decide))
 
 /-- The arm of a `case` on a scrutinee in memory whose variant is not the tested one. -/
-theorem restArm_within {q t : Ty} {e : Exp (q :: Γ) t} (ih : WithinAll e) (hm' : FR ≤ m)
+theorem restArm_within {q t : Ty} {e : Exp [] (q :: Γ) t} (ih : WithinAll e) (hm' : FR ≤ m)
     (hm : FR + slotsIn ρ + (if e.slotBind then e.slotNeed + q.slotN else e.slotNeed) ≤ m)
     (hρ : SlotsBelow ρ m) (tm : Tl) (hw : tm.wk t ≤ m) (mode : RestMode) (tag ls po n' d : Nat) :
     withinB (restArm mode e.slotBind q (FR + slotsIn ρ) tag ls po n'
@@ -1155,8 +1158,8 @@ theorem restArm_within {q t : Ty} {e : Exp (q :: Γ) t} (ih : WithinAll e) (hm' 
     exact within_push ih (by omega) hρ (.own _) rfl _ _ _ hw
   · exact memArm_within ih hm' hm hρ tm hw (by decide) _ _ _
 
-theorem within_match {ε α t : Ty} (sc : Atom Γ (.result ε α)) (eE : Exp (ε :: Γ) t)
-    (eO : Exp (α :: Γ) t) (ihE : WithinAll eE) (ihO : WithinAll eO) :
+theorem within_match {ε α t : Ty} (sc : Atom Γ (.result ε α)) (eE : Exp [] (ε :: Γ) t)
+    (eO : Exp [] (α :: Γ) t) (ihE : WithinAll eE) (ihO : WithinAll eO) :
     WithinAll (.match_ sc eE eO) := by
   intro tm ρ n d m hm hρ hw
   simp only [Exp.slotNeed] at hm
@@ -1280,7 +1283,7 @@ theorem within_mk {ps : List Ty} {t : Ty} (c : Ctor ps t) (args : Args Γ ps) :
     · split <;> simp [withinB, opsBelowB, regs_lt hm', argsTo_within hm' _ _ hρ]
   all_goals simp only [lowerM]; split <;> simp [withinB, opsBelowB, regs_lt hm', argsTo_within hm' _ _ hρ]
 
-theorem within_assign {t u : Ty} (p : Place Γ t) (a : Atom Γ t) (k : Exp Γ u) (ih : WithinAll k) :
+theorem within_assign {t u : Ty} (p : Place Γ t) (a : Atom Γ t) (k : Exp [] Γ u) (ih : WithinAll k) :
     WithinAll (.assign p a k) := by
   intro tm ρ n d m hm hρ hw
   simp only [Exp.slotNeed] at hm
@@ -1306,8 +1309,8 @@ theorem within_assign {t u : Ty} (p : Place Γ t) (a : Atom Γ t) (k : Exp Γ u)
           (by simp only [REXT, FR, SLOT_CAP] at *; omega))
     · simp [withinB, assignW_within hm' _ _ hρ, ih tm ρ n d m hm hρ hw]
 
-theorem within_case {t p q u : Ty} (sc : Atom Γ t) (sp : Split t p q) (eP : Exp (p :: Γ) u)
-    (eQ : Exp (q :: Γ) u) (ihP : WithinAll eP) (ihQ : WithinAll eQ) :
+theorem within_case {t p q u : Ty} (sc : Atom Γ t) (sp : Split t p q) (eP : Exp [] (p :: Γ) u)
+    (eQ : Exp [] (q :: Γ) u) (ihP : WithinAll eP) (ihQ : WithinAll eQ) :
     WithinAll (.case sc sp eP eQ) := by
   intro tm ρ n d m hm hρ hw
   simp only [Exp.slotNeed] at hm
@@ -1341,7 +1344,7 @@ theorem within_case {t p q u : Ty} (sc : Atom Γ t) (sp : Split t p q) (eP : Exp
   simp [opsBelowB, regs_lt hm', scrutPre_within hm' _ hρ]
 
 theorem within_take {t u : Ty} {N : Nat} {dflt : Inhabited t.carrier} (p : Place Γ (.slots t N))
-    (i : Atom Γ .u64) (k : Exp (t :: Γ) u) (ih : WithinAll k) :
+    (i : Atom Γ .u64) (k : Exp [] (t :: Γ) u) (ih : WithinAll k) :
     WithinAll (Exp.take (dflt := dflt) p i k) := by
   intro tm ρ n d m hm hρ hw
   simp only [Exp.slotNeed] at hm
@@ -1352,7 +1355,7 @@ theorem within_take {t u : Ty} {N : Nat} {dflt : Inhabited t.carrier} (p : Place
   simp [withinB, placeAddr_within hm' _ hρ, elemAddr_within hm' _ hρ]
 
 theorem within_put {t u : Ty} {N : Nat} (p : Place Γ (.slots t N))
-    (i : Atom Γ .u64) (a : Atom Γ t) (k : Exp Γ u) (ih : WithinAll k) :
+    (i : Atom Γ .u64) (a : Atom Γ t) (k : Exp [] Γ u) (ih : WithinAll k) :
     WithinAll (.put p i a k) := by
   intro tm ρ n d m hm hρ hw
   simp only [Exp.slotNeed] at hm
@@ -1362,7 +1365,7 @@ theorem within_put {t u : Ty} {N : Nat} (p : Place Γ (.slots t N))
 
 /-- A borrow `&p` or `&mut p`: the body under the reference's location, and the continuation under
 its result's. -/
-theorem within_borrow {t u v : Ty} (p : Place Γ t) {body : Exp (t :: Γ) u'} {k : Exp (u :: Γ) v}
+theorem within_borrow {t u v : Ty} (p : Place Γ t) {body : Exp [] (t :: Γ) u'} {k : Exp [] (u :: Γ) v}
     {tmb : Tl} (ihb : WithinAll body) (ihk : WithinAll k) (hb : tmb.wk u' = 0)
     (hm : FR + slotsIn ρ + max body.slotNeed k.slotNeed ≤ m) (hρ : SlotsBelow ρ m) (tm : Tl)
     (hw : tm.wk v ≤ m) (n d : Nat) :
@@ -1383,8 +1386,8 @@ theorem loop_bound {B A C X Y K m : Nat} (h : B + max (A + C + max X Y) (A + K) 
   omega
 
 theorem within_loop {ts : List Ty} {s u : Ty} (N : Nat) (cs : Carry Γ ts) (init : Atom Γ s)
-    (c : Exp (.u64 :: s :: Γ) .bool) (body : Exp (.u64 :: s :: Γ) (.pair s (.tup ts)))
-    (k : Exp (s :: Γ) u) (ihc : WithinAll c) (ihb : WithinAll body) (ihk : WithinAll k) :
+    (c : Exp [] (.u64 :: s :: Γ) .bool) (body : Exp [] (.u64 :: s :: Γ) (.pair s (.tup ts)))
+    (k : Exp [] (s :: Γ) u) (ihc : WithinAll c) (ihb : WithinAll body) (ihk : WithinAll k) :
     WithinAll (.loop N cs init c body k) := by
   intro tm ρ n d m hm hρ hw
   simp only [Exp.slotNeed] at hm
@@ -1432,13 +1435,15 @@ end
 variables in context, and `Exp.slotNeed` more for its own slot-resident binders. Every call
 declares `FR` and its body's `slotNeed`, and its body stays within them. This holds for every term
 in the lowered fragment, where extern calls take at most `FR - REXT` argument words. -/
-theorem lowerM_within {Γ : List Ty} {t : Ty} (e : Exp Γ t) (h : e.memOk = true) : WithinAll e := by
-  induction e <;> simp only [Exp.memOk, Bool.and_eq_true] at h
+theorem lowerM_within {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (h : e.memOk = true) : WithinAll e := by
+  induction e <;> try (simp only [Exp.memOk, Bool.and_eq_true] at h)
+  case call => exact nomatch ‹FMem _ []›
+  case callRef => exact nomatch ‹FMem _ []›
   case atom a => exact within_atom a
   case let_ e₁ e₂ ih₁ ih₂ => exact within_let e₁ e₂ (ih₁ h.1) (ih₂ h.2)
   case ite c e₁ e₂ ih₁ ih₂ => exact within_ite c e₁ e₂ (ih₁ h.1) (ih₂ h.2)
   case prim p args => exact within_prim p args
-  case call name body args ih => exact within_call name body args (ih h)
+  case callB name body args ih => exact within_call name body args (ih h)
   case ok a => exact within_ok a
   case err a => exact within_err a
   case match_ sc eE eO ihE ihO => exact within_match sc eE eO (ihE h.1) (ihO h.2)
@@ -1456,7 +1461,7 @@ theorem lowerM_within {Γ : List Ty} {t : Ty} (e : Exp Γ t) (h : e.memOk = true
   case borrowMut p body k ihb ihk =>
     intro tm ρ n d m hm hρ hw
     exact within_borrow p (ihb h.1.2) (ihk h.2) rfl hm hρ tm hw n d
-  case callRef name req body args k ihb ihk => exact within_callRef name req body args k (ihb h.1.2) (ihk h.2)
+  case callRefB name req body args k ihb ihk => exact within_callRef name req body args k (ihb h.1.2) (ihk h.2)
   case guard g =>
     intro tm ρ n d m hm hρ hw
     have hm' : FR ≤ m := by simp only [Exp.slotNeed] at hm; omega

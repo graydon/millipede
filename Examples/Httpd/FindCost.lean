@@ -28,8 +28,8 @@ length of the slice. -/
 theorem findEnd.costFirst (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : Oracle)
     (sl : UInt64) (s : Slots UInt8 N) (w : World)
     (h : sl.toNat ≤ N ∧ ∀ k, k < sl.toNat → s.isFull k = true) :
-    ((findEnd.exp N hN).exec ω κ .copy (.cons sl (.cons s .nil)) w).steps ≤
-      ((findEnd.exp N hN).withCount ((findEnd N hN s sl).run.fst.toNat + 2)).cost κ .copy := by
+    ((findEnd.exp N hN).exec ω .nil κ .nil .copy (.cons sl (.cons s .nil)) w).steps ≤
+      ((findEnd.exp N hN).withCount ((findEnd N hN s sl).run.fst.toNat + 2)).cost κ .nil .copy := by
   have hp := findEnd.post N hN s sl h
   generalize (findEnd N hN s sl).run.fst = r at hp
   have hsl := sl.toNat_lt
@@ -97,8 +97,8 @@ theorem findEnd.costFirst (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : Ora
 the same term with its loop's count `sl + 1`, whatever the bytes. -/
 theorem findEnd.costWithin (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : Oracle)
     (sl : UInt64) (s : Slots UInt8 N) (w : World) :
-    ((findEnd.exp N hN).exec ω κ .copy (.cons sl (.cons s .nil)) w).steps ≤
-      ((findEnd.exp N hN).withCount (sl.toNat + 1)).cost κ .copy := by
+    ((findEnd.exp N hN).exec ω .nil κ .nil .copy (.cons sl (.cons s .nil)) w).steps ≤
+      ((findEnd.exp N hN).withCount (sl.toNat + 1)).cost κ .nil .copy := by
   have hsl := sl.toNat_lt
   delta findEnd.exp
   simp only [Exp.withCount]
@@ -129,17 +129,17 @@ theorem findEnd.costWithin (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : Or
     · simp [Exp.denote, Carry.set, Args.denote, Prim.denote, Atom.denote]
 
 /-- `findEnd`'s cost contract: a run searches the slice up to its result. -/
-mp cost findEnd ≤ ((findEnd.exp N hN).withCount (result.1.toNat + 2)).cost κ .copy := by
+mp cost findEnd ≤ ((findEnd.exp N hN).withCount (result.1.toNat + 2)).cost κ .nil .copy := by
   intro N hN κ ω w s sl h
   simp only [findEnd.exp_denote]
   exact findEnd.costFirst N hN κ ω sl s w (by simpa [findEnd.req] using h)
 
 /-- The static cost of a search for the end of a header block whose loop runs `m` times, which does
 not depend on the capacity of the slice. -/
-def findAt (κ : CostModel) (m : Nat) : Nat := ((findEnd.exp 0 (by decide)).withCount m).cost κ .copy
+def findAt (κ : CostModel) (m : Nat) : Nat := ((findEnd.exp 0 (by decide)).withCount m).cost κ .nil .copy
 
 theorem findAt_eq (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (m : Nat) :
-    ((findEnd.exp N hN).withCount m).cost κ .copy = findAt κ m := (rfl)
+    ((findEnd.exp N hN).withCount m).cost κ .nil .copy = findAt κ m := (rfl)
 
 /-- The cost of a search grows by the same amount with each byte. -/
 theorem findAt_lin (κ : CostModel) (m : Nat) : findAt κ m = findAt κ 0 + m * (findAt κ 1 - findAt κ 0) := by
@@ -147,7 +147,7 @@ theorem findAt_lin (κ : CostModel) (m : Nat) : findAt κ m = findAt κ 0 + m * 
     delta findAt findEnd.exp
     simp only [Exp.withCount, Exp.cost, Nat.zero_mul, Nat.one_mul, Nat.add_zero, Nat.mul_add]
     omega
-  have := Nat.mul_le_mul_left m (Exp.withCount_cost_mono κ (Nat.zero_le 1) .copy (findEnd.exp 0 (by decide)))
+  have := Nat.mul_le_mul_left m (Exp.withCount_cost_mono (C := .nil) κ (Nat.zero_le 1) .copy (findEnd.exp 0 (by decide)))
   rw [Nat.mul_sub]
   simp only [findAt] at *
   omega

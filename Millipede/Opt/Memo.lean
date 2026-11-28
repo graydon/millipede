@@ -30,7 +30,7 @@ universe u
 /-! ## Tables that are closed -/
 
 /-- Every call site of the term names a function of the table and carries its body. -/
-def Exp.InT (T : FnTable) {Γ : List Ty} {t : Ty} (e : Exp Γ t) : Prop :=
+def Exp.InT (T : FnTable) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) : Prop :=
   ∀ f ∈ e.calls, T.get? f.name = some f
 
 /-- Every body of the table is in the table. -/
@@ -46,7 +46,7 @@ theorem FnTable.get?_self {T : FnTable} {n : String} {f : FnDef} (h : T.get? n =
   rw [FnTable.get?_name h]; exact h
 
 /-- A term that is in the table agrees with it. -/
-theorem Exp.coh_of_inT {T : FnTable} {Γ : List Ty} {t : Ty} {e : Exp Γ t} (h : e.InT T) :
+theorem Exp.coh_of_inT {T : FnTable} {Γ : List Ty} {t : Ty} {e : Exp [] Γ t} (h : e.InT T) :
     e.Coh T := by
   refine Exp.coh_of_calls T e ?_
   suffices ∀ l : List FnDef, (∀ f ∈ l, T.get? f.name = some f) → T.CallsOk l from this _ h
@@ -61,19 +61,23 @@ theorem FnTable.coh_of_closed {T : FnTable} (h : T.Closed) : T.Coh :=
 
 /-- A term that agrees with the table and whose call sites all name functions of the table is in
 the table. -/
-theorem Exp.inT_of_coh {T : FnTable} {Γ : List Ty} {t : Ty} (e : Exp Γ t) (h : e.Coh T)
+theorem Exp.inT_of_coh {T : FnTable} {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (h : e.Coh T)
     (hs : ∀ f ∈ e.calls, (T.get? f.name).isSome) : e.InT T := by
-  induction e <;> simp only [Exp.calls, List.mem_append, List.mem_cons, List.mem_nil_iff,
-    or_false] at hs <;> simp only [Exp.Coh] at h <;>
-    intro f hf <;> simp only [Exp.calls, List.mem_append, List.mem_cons, List.mem_nil_iff,
+  induction e
+  fmem_nil
+  all_goals simp only [Exp.calls, List.mem_append, List.mem_cons, List.mem_nil_iff,
+    or_false] at hs
+  all_goals simp only [Exp.Coh] at h
+  all_goals intro f hf
+  all_goals simp only [Exp.calls, List.mem_append, List.mem_cons, List.mem_nil_iff,
       or_false] at hf
-  case call n b args _ =>
+  case callB n b args _ =>
     subst hf
     have hs := hs _ rfl
     split at h
     · rename_i g hg; subst h; exact hg
     · rename_i hg; simp [hg] at hs
-  case callRef n req b args k _ ihk =>
+  case callRefB n req b args k _ ihk =>
     rcases hf with rfl | hf
     · have hs := hs _ (.inl rfl)
       split at h
@@ -84,7 +88,7 @@ theorem Exp.inT_of_coh {T : FnTable} {Γ : List Ty} {t : Ty} (e : Exp Γ t) (h :
 
 /-- Whether every call site of a term names a function of the table, read from the table's
 index. -/
-def Exp.allIn (ix : Std.HashMap String FnDef) {Γ : List Ty} {t : Ty} (e : Exp Γ t) : Bool :=
+def Exp.allIn (ix : Std.HashMap String FnDef) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) : Bool :=
   e.calls.all fun f => ix.contains f.name
 
 /-! ## The index of a table -/
@@ -108,7 +112,7 @@ theorem FnTable.index_contains (T : FnTable) (n : String) :
     T.index.contains n = (T.get? n).isSome := by
   rw [Std.HashMap.contains_eq_isSome_getElem?, FnTable.index_get]
 
-theorem Exp.inT_of_allIn {T : FnTable} {Γ : List Ty} {t : Ty} (e : Exp Γ t) (h : e.Coh T)
+theorem Exp.inT_of_allIn {T : FnTable} {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (h : e.Coh T)
     (hs : e.allIn T.index = true) : e.InT T :=
   e.inT_of_coh h fun f hf => by
     have := List.all_eq_true.1 hs f hf
@@ -184,21 +188,21 @@ end
 /-! ## Rebuilding a term at its call sites -/
 
 /-- A replacement for call nodes. -/
-abbrev CallMap := ∀ {Γ ps : List Ty} {r : Ty}, String → Exp ps r → Args Γ ps → Exp Γ r
+abbrev CallMap := ∀ {Γ ps : List Ty} {r : Ty}, String → Exp [] ps r → Args Γ ps → Exp [] Γ r
 
 /-- A replacement for call nodes with references, given the continuation already rebuilt. -/
 abbrev RefMap := ∀ {Γ ps os : List Ty} {r u : Ty}, String → (Env ps → Prop) →
-  Exp ps (.pair r (.tup os)) → RArgs Γ ps os → Exp (r :: Γ) u → Exp Γ u
+  Exp [] ps (.pair r (.tup os)) → RArgs Γ ps os → Exp [] (r :: Γ) u → Exp [] Γ u
 
-/-- Replaces each call node `.call n b args` by `gc n b args` and each call with references
-`.callRef n req b args k` by `gr n req b args k'`, where `k'` is `k` rebuilt, without entering
+/-- Replaces each call node `.callB n b args` by `gc n b args` and each call with references
+`.callRefB n req b args k` by `gr n req b args k'`, where `k'` is `k` rebuilt, without entering
 bodies. -/
-def Exp.replCalls (gc : CallMap) (gr : RefMap) : {Γ : List Ty} → {t : Ty} → Exp Γ t → Exp Γ t
+def Exp.replCalls (gc : CallMap) (gr : RefMap) : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Exp [] Γ t
   | _, _, .atom a => .atom a
   | _, _, .let_ e₁ e₂ => .let_ (e₁.replCalls gc gr) (e₂.replCalls gc gr)
   | _, _, .ite c e₁ e₂ => .ite c (e₁.replCalls gc gr) (e₂.replCalls gc gr)
   | _, _, .prim p args => .prim p args
-  | _, _, .call n body args => gc n body args
+  | _, _, .callB n body args => gc n body args
   | _, _, .ok a => .ok a
   | _, _, .err a => .err a
   | _, _, .match_ s eE eO => .match_ s (eE.replCalls gc gr) (eO.replCalls gc gr)
@@ -212,39 +216,41 @@ def Exp.replCalls (gc : CallMap) (gr : RefMap) : {Γ : List Ty} → {t : Ty} →
   | _, _, .take (dflt := _) p i k => .take p i (k.replCalls gc gr)
   | _, _, .borrowShr p b k => .borrowShr p (b.replCalls gc gr) (k.replCalls gc gr)
   | _, _, .borrowMut p b k => .borrowMut p (b.replCalls gc gr) (k.replCalls gc gr)
-  | _, _, .callRef n req b args k => gr n req b args (k.replCalls gc gr)
+  | _, _, .callRefB n req b args k => gr n req b args (k.replCalls gc gr)
   | _, _, .guard g => .guard g
   | _, _, .loop n cs init c b k =>
     .loop n cs init (c.replCalls gc gr) (b.replCalls gc gr) (k.replCalls gc gr)
 
-theorem Exp.mapCalls_eq_repl (g : BodyMap) {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
-    e.mapCalls g = e.replCalls (fun n b args => .call n (g b) args)
-      (fun n req b args k => .callRef n req (g b) args k) := by
-  induction e <;> simp only [Exp.mapCalls, Exp.replCalls, *]
+theorem Exp.mapCalls_eq_repl (g : BodyMap) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
+    e.mapCalls g = e.replCalls (fun n b args => .callB n (g b) args)
+      (fun n req b args k => .callRefB n req (g b) args k) := by
+  induction e
+  fmem_nil
+  all_goals simp only [Exp.mapCalls, Exp.replCalls, *]
 
 /-- A term built to be `spec`, with a flag that, when set, says that the term is in `T`. -/
-abbrev Built (T : FnTable) {Γ : List Ty} {t : Ty} (spec : Exp Γ t) :=
-  {p : Exp Γ t × Bool // p.1 = spec ∧ (p.2 = true → p.1.InT T)}
+abbrev Built (T : FnTable) {Γ : List Ty} {t : Ty} (spec : Exp [] Γ t) :=
+  {p : Exp [] Γ t × Bool // p.1 = spec ∧ (p.2 = true → p.1.InT T)}
 
-theorem Exp.InT.nil {T : FnTable} {Γ : List Ty} {t : Ty} {x : Exp Γ t} (h : x.calls = []) :
+theorem Exp.InT.nil {T : FnTable} {Γ : List Ty} {t : Ty} {x : Exp [] Γ t} (h : x.calls = []) :
     x.InT T := fun f hf => by simp [h] at hf
 
-theorem Exp.InT.one {T : FnTable} {Γ Γ₁ : List Ty} {t t₁ : Ty} {x : Exp Γ t} {a : Exp Γ₁ t₁}
+theorem Exp.InT.one {T : FnTable} {Γ Γ₁ : List Ty} {t t₁ : Ty} {x : Exp [] Γ t} {a : Exp [] Γ₁ t₁}
     (h : x.calls = a.calls) (ha : a.InT T) : x.InT T := fun f hf => ha f (h ▸ hf)
 
-theorem Exp.InT.two {T : FnTable} {Γ Γ₁ Γ₂ : List Ty} {t t₁ t₂ : Ty} {x : Exp Γ t}
-    {a : Exp Γ₁ t₁} {b : Exp Γ₂ t₂} (h : x.calls = a.calls ++ b.calls) (ha : a.InT T)
+theorem Exp.InT.two {T : FnTable} {Γ Γ₁ Γ₂ : List Ty} {t t₁ t₂ : Ty} {x : Exp [] Γ t}
+    {a : Exp [] Γ₁ t₁} {b : Exp [] Γ₂ t₂} (h : x.calls = a.calls ++ b.calls) (ha : a.InT T)
     (hb : b.InT T) : x.InT T := fun f hf => by
   rw [h, List.mem_append] at hf
   exact hf.elim (ha f) (hb f)
 
 /-- A call with references rebuilt from its rebuilt body and continuation. -/
 def Built.callRef {T : FnTable} {Γ ps os : List Ty} {r u : Ty} (n : String) (req : Env ps → Prop)
-    {b : Exp ps (.pair r (.tup os))} (args : RArgs Γ ps os) {k : Exp (r :: Γ) u}
-    (a : {p : Exp ps (.pair r (.tup os)) × Bool //
+    {b : Exp [] ps (.pair r (.tup os))} (args : RArgs Γ ps os) {k : Exp [] (r :: Γ) u}
+    (a : {p : Exp [] ps (.pair r (.tup os)) × Bool //
       p.1 = b ∧ (p.2 = true → T.get? n = some ⟨n, ps, .pair r (.tup os), p.1⟩)})
-    (c : Built T k) : Built T (.callRef n req b args k) :=
-  ⟨(.callRef n req a.1.1 args c.1.1, a.1.2 && c.1.2), by rw [a.2.1, c.2.1], fun hk => by
+    (c : Built T k) : Built T (.callRefB n req b args k) :=
+  ⟨(.callRefB n req a.1.1 args c.1.1, a.1.2 && c.1.2), by rw [a.2.1, c.2.1], fun hk => by
     simp only [Bool.and_eq_true] at hk
     intro f hf
     simp only [Exp.calls, List.mem_cons] at hf
@@ -254,22 +260,22 @@ def Built.callRef {T : FnTable} {Γ ps os : List Ty} {r u : Ty} (n : String) (re
 
 /-- A mutable borrow rebuilt from its rebuilt body and continuation. -/
 def Built.borrowMut {T : FnTable} {Γ : List Ty} {t u v : Ty} (p : Place Γ t)
-    {b : Exp (t :: Γ) (.pair u t)} {k : Exp (u :: Γ) v} (a : Built T b) (c : Built T k) :
+    {b : Exp [] (t :: Γ) (.pair u t)} {k : Exp [] (u :: Γ) v} (a : Built T b) (c : Built T k) :
     Built T (.borrowMut p b k) :=
   ⟨(.borrowMut p a.1.1 c.1.1, a.1.2 && c.1.2), by rw [a.2.1, c.2.1], fun hk => by
     simp only [Bool.and_eq_true] at hk; exact Exp.InT.two rfl (a.2.2 hk.1) (c.2.2 hk.2)⟩
 
 section
 variable (T : FnTable) (P : FnDef → Prop) (gc : CallMap) (gr : RefMap)
-  (hc : ∀ {Γ ps : List Ty} {r : Ty} (n : String) (b : Exp ps r) (args : Args Γ ps),
+  (hc : ∀ {Γ ps : List Ty} {r : Ty} (n : String) (b : Exp [] ps r) (args : Args Γ ps),
     P ⟨n, ps, r, b⟩ → Built T (gc n b args))
-  (hr : ∀ {Γ ps os : List Ty} {r u : Ty} {k : Exp (r :: Γ) u} (n : String) (req : Env ps → Prop)
-    (b : Exp ps (.pair r (.tup os))) (args : RArgs Γ ps os),
+  (hr : ∀ {Γ ps os : List Ty} {r u : Ty} {k : Exp [] (r :: Γ) u} (n : String) (req : Env ps → Prop)
+    (b : Exp [] ps (.pair r (.tup os))) (args : RArgs Γ ps os),
     P ⟨n, ps, .pair r (.tup os), b⟩ → Built T k → Built T (gr n req b args k))
 
 /-- `Exp.replCalls` with each replacement given by a handler, for a term whose call sites satisfy
 `P`. The flag says that every handler set its own. -/
-def Exp.replCallsM : {Γ : List Ty} → {t : Ty} → (e : Exp Γ t) → (∀ f ∈ e.calls, P f) →
+def Exp.replCallsM : {Γ : List Ty} → {t : Ty} → (e : Exp [] Γ t) → (∀ f ∈ e.calls, P f) →
     Built T (e.replCalls gc gr)
   | _, _, .atom a, _ => ⟨(.atom a, true), rfl, fun _ => Exp.InT.nil rfl⟩
   | _, _, .let_ e₁ e₂, h =>
@@ -283,7 +289,7 @@ def Exp.replCallsM : {Γ : List Ty} → {t : Ty} → (e : Exp Γ t) → (∀ f �
     ⟨(.ite c a.1.1 b.1.1, a.1.2 && b.1.2), by rw [a.2.1, b.2.1]; rfl, fun hk => by
       simp only [Bool.and_eq_true] at hk; exact Exp.InT.two rfl (a.2.2 hk.1) (b.2.2 hk.2)⟩
   | _, _, .prim p args, _ => ⟨(.prim p args, true), rfl, fun _ => Exp.InT.nil rfl⟩
-  | _, _, .call n body args, h => hc n body args (h _ (List.mem_singleton_self _))
+  | _, _, .callB n body args, h => hc n body args (h _ (List.mem_singleton_self _))
   | _, _, .ok a, _ => ⟨(.ok a, true), rfl, fun _ => Exp.InT.nil rfl⟩
   | _, _, .err a, _ => ⟨(.err a, true), rfl, fun _ => Exp.InT.nil rfl⟩
   | _, _, .match_ s eE eO, h =>
@@ -319,7 +325,7 @@ def Exp.replCallsM : {Γ : List Ty} → {t : Ty} → (e : Exp Γ t) → (∀ f �
   | _, _, .borrowMut p body k, h =>
     Built.borrowMut p (body.replCallsM (fun f hf => h f (List.mem_append_left _ hf)))
       (k.replCallsM (fun f hf => h f (List.mem_append_right _ hf)))
-  | _, _, .callRef n req body args k, h =>
+  | _, _, .callRefB n req body args k, h =>
     hr n req body args (h _ (List.mem_cons_self ..))
       (k.replCallsM (fun f hf => h f (List.mem_cons_of_mem _ hf)))
   | _, _, .guard g, _ => ⟨(.guard g, true), rfl, fun _ => Exp.InT.nil rfl⟩
@@ -341,14 +347,14 @@ def Exp.replCallsM : {Γ : List Ty} → {t : Ty} → (e : Exp Γ t) → (∀ f �
 end
 
 /-- The body of a function at the parameter and result types of a call site, when they agree. -/
-def FnDef.bodyAs (d : FnDef) {ps : List Ty} {r : Ty} (h : d.ps = ps ∧ d.r = r) : Exp ps r :=
+def FnDef.bodyAs (d : FnDef) {ps : List Ty} {r : Ty} (h : d.ps = ps ∧ d.r = r) : Exp [] ps r :=
   h.2 ▸ h.1 ▸ d.body
 
-theorem FnDef.bodyAs_of {d : FnDef} {n : String} {ps : List Ty} {r : Ty} {b : Exp ps r}
+theorem FnDef.bodyAs_of {d : FnDef} {n : String} {ps : List Ty} {r : Ty} {b : Exp [] ps r}
     (hd : d = ⟨n, ps, r, b⟩) (h : d.ps = ps ∧ d.r = r) : d.bodyAs h = b := by
   subst hd; rfl
 
-theorem FnDef.types_of {d : FnDef} {n : String} {ps : List Ty} {r : Ty} {b : Exp ps r}
+theorem FnDef.types_of {d : FnDef} {n : String} {ps : List Ty} {r : Ty} {b : Exp [] ps r}
     (hd : d = ⟨n, ps, r, b⟩) : d.ps = ps ∧ d.r = r := by
   subst hd; exact ⟨rfl, rfl⟩
 
@@ -356,8 +362,8 @@ theorem FnDef.types_of {d : FnDef} {n : String} {ps : List Ty} {r : Ty} {b : Exp
 computed at the site when the memo has no entry. -/
 def Memo.body {V : Type u} {T : FnTable} {R : FnDef → V → Prop} (get : V → FnDef) (G : BodyMap)
     (hget : ∀ f v, R f v → get v = f.map G) (look : String → Option V) (hl : Memo.LookSound T R look)
-    {ps : List Ty} {r : Ty} (n : String) (b : Exp ps r) (h : T.get? n = some ⟨n, ps, r, b⟩) :
-    {x : Exp ps r // x = G b} :=
+    {ps : List Ty} {r : Ty} (n : String) (b : Exp [] ps r) (h : T.get? n = some ⟨n, ps, r, b⟩) :
+    {x : Exp [] ps r // x = G b} :=
   match hv : look n with
   | some v =>
     have hd : get v = ⟨n, ps, r, G b⟩ := hget _ v (hl n v hv _ h)

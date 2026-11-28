@@ -24,34 +24,37 @@ variable {κ : CostModel} {ω : Oracle} {L : Span}
 
 /-- A term uses its view variables in tail mode `word k` as in mode `none`, since only the
 in-place components of a `split` mode differ. -/
-theorem _root_.Millipede.Exp.VSafe_word {Γ : List Ty} {t : Ty} (e : Exp Γ t) (k : Nat) :
+theorem _root_.Millipede.Exp.VSafe_word {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (k : Nat) :
     ∀ i, e.VSafe i (.word k) = e.VSafe i .none := by
-  induction e <;> intro i <;> simp_all [Exp.VSafe, Tl.up]
+  induction e
+  all_goals try exact nomatch (‹FMem _ []›)
+  all_goals intro i
+  all_goals simp_all [Exp.VSafe, Tl.up]
 
 /-- A slot-resident binder receives its value in the slots from `K = FR + slotsIn ρ`. The bound
 term `e₁` computes it straight into them when its tails allow, and otherwise it is lowered to its
 memory destination `n` and loaded. Then `rest` runs in a frame whose slots from `K` hold `e₁`'s
 value and whose slots of `ρ`'s variables are unchanged. -/
-theorem msim_slotInit {Γ : List Ty} {s β : Ty} (e₁ : Exp Γ s) (ih₁ : MSoundAt κ ω e₁)
+theorem msim_slotInit {Γ : List Ty} {s β : Ty} (e₁ : Exp [] Γ s) (ih₁ : MSoundAt κ ω e₁)
     {ρ : List Loc} {S : List SI} {W : List Bool} {n bp : Nat} {env : Env Γ} {f : Frame}
     {h : Heap} {w : World} {c : Nat} {rest : Stmt} {k : List Kont} {Q : β.carrier → Frame → Heap → Prop}
     {prot pf : Nat → Prop} {r₂ : Out β.carrier}
     (H₁ : MHyp ω e₁ .none L (noW W) ρ S (n + s.size) n bp env f h w) (hts : s.slotTy = true)
     (hp : ∀ a, prot a → Prot bp (n + s.size) n s.size Γ S (noW W) a)
     (hpf : ∀ x, pf x → SProt ρ (noW W) x)
-    (hhalt : (e₁.exec ω κ .copy env w).world.halted = true → r₂.world = (e₁.exec ω κ .copy env w).world)
+    (hhalt : (e₁.exec ω .nil κ .nil .copy env w).world.halted = true → r₂.world = (e₁.exec ω .nil κ .nil .copy env w).world)
     (h₂ : ∀ f₁ m₁, f₁ BP = f BP → (∀ x, FR ≤ x → x < FR + slotsIn ρ → f₁ x = f x) →
-      WordsRel s (e₁.exec ω κ .copy env w).val f₁ (FR + slotsIn ρ) →
+      WordsRel s (e₁.exec ω .nil κ .nil .copy env w).val f₁ (FR + slotsIn ρ) →
       (∀ a, Prot bp (n + s.size) n s.size Γ S (noW W) a →
         m₁ (UInt64.ofNat a) = h (UInt64.ofNat a)) →
-      (e₁.exec ω κ .copy env w).world.halted = false →
-      MSim κ ω L ⟨rest, k, f₁, m₁, (e₁.exec ω κ .copy env w).world, c + (e₁.exec ω κ .copy env w).steps⟩ k
+      (e₁.exec ω .nil κ .nil .copy env w).world.halted = false →
+      MSim κ ω L ⟨rest, k, f₁, m₁, (e₁.exec ω .nil κ .nil .copy env w).world, c + (e₁.exec ω .nil κ .nil .copy env w).steps⟩ k
         Q prot r₂ pf) :
     MSim κ ω L ⟨.seq (if e₁.Conf (.word (FR + slotsIn ρ)) then
           lowerM e₁ (.word (FR + slotsIn ρ)) ρ (n + s.size) n
         else .seq (lowerM e₁ .none ρ (n + s.size) n)
           (ldSlots (scalarWidth s.size) (FR + slotsIn ρ) (.slot BP) n s.slotN)) rest,
-      k, f, h, w, c⟩ k Q prot ⟨r₂.val, r₂.world, (e₁.exec ω κ .copy env w).steps + r₂.steps⟩ pf := by
+      k, f, h, w, c⟩ k Q prot ⟨r₂.val, r₂.world, (e₁.exec ω .nil κ .nil .copy env w).steps + r₂.steps⟩ pf := by
   have hok := H₁.sl.ok
   have hroom := H₁.room; have hlo := H₁.lo
   have hsz := H₁.size
@@ -62,7 +65,7 @@ theorem msim_slotInit {Γ : List Ty} {s β : Ty} (e₁ : Exp Γ s) (ih₁ : MSou
           (ldSlots (scalarWidth s.size) (FR + slotsIn ρ) (.slot BP) n s.slotN),
         .seq rest :: k, f, h, w, c⟩ (.seq rest :: k)
       (fun v f' _ => WordsRel s v f' (FR + slotsIn ρ)) (Prot bp (n + s.size) n s.size Γ S (noW W))
-      (e₁.exec ω κ .copy env w) (SProt ρ (noW W)) := by
+      (e₁.exec ω .nil κ .nil .copy env w) (SProt ρ (noW W)) := by
     split
     · rename_i hw
       exact (ih₁.app (tm := .word (FR + slotsIn ρ)) ⟨hw, Tl.Ok.word_top _ hok, H₁.restr, H₁.lawful,
@@ -72,8 +75,8 @@ theorem msim_slotInit {Γ : List Ty} {s β : Ty} (e₁ : Exp Γ s) (ih₁ : MSou
         H₁.sl.sub H₁.sl.rel fun i h _ => ⟨h, by simp [Tl.vars]⟩, H₁.lo, H₁.above⟩ _ c).weaken
         (fun a (ha : Prot bp (n + s.size) n s.size Γ S (noW W) a) =>
           ⟨ha.1, by simp [Tl.dsz, InR], ha.2.2⟩)
-    · exact (MSim.seq_intro H₁.run (MSim.bindKF (r₂ := ⟨(e₁.exec ω κ .copy env w).val,
-          (e₁.exec ω κ .copy env w).world, 0⟩) (ih₁.app H₁ _ c) (fun _ => rfl)
+    · exact (MSim.seq_intro H₁.run (MSim.bindKF (r₂ := ⟨(e₁.exec ω .nil κ .nil .copy env w).val,
+          (e₁.exec ω .nil κ .nil .copy env w).world, 0⟩) (ih₁.app H₁ _ c) (fun _ => rfl)
         (fun a ha => ⟨ha, ha⟩) (fun x hx => ⟨hx, hx⟩)
         (fun f₁ m₁ hf₁ hfk hv hm hh => by
           obtain ⟨f', hld, hfb, hlo, hword⟩ := load_words (κ := κ) (ω := ω) (L := L)
@@ -89,7 +92,7 @@ theorem msim_slotInit {Γ : List Ty} {s β : Ty} (e₁ : Exp Γ s) (ih₁ : MSou
 
 /-- `let` lowers the bound term to the binder's storage, which is its memory at the watermark or,
 for a slot-resident binder, its frame slots, and then the body under the binder. -/
-theorem msound_let {Γ : List Ty} {s t : Ty} (e₁ : Exp Γ s) (e₂ : Exp (s :: Γ) t)
+theorem msound_let {Γ : List Ty} {s t : Ty} (e₁ : Exp [] Γ s) (e₂ : Exp [] (s :: Γ) t)
     (ih₁ : MSoundAt κ ω e₁) (ih₂ : MSoundAt κ ω e₂) : MSoundAt κ ω (.let_ e₁ e₂) := by
   refine .intro fun tm L W ρ S n d bp env k f h w c H => ?_
   have hb := H.size; have hbL := H.room
@@ -116,7 +119,7 @@ theorem msound_let {Γ : List Ty} {s t : Ty} (e₁ : Exp Γ s) (e₂ : Exp (s ::
       m₁ (UInt64.ofNat a) = h (UInt64.ofNat a)) → MEnvRel m₁ bp env ρ S := fun m₁ hm =>
     H.envRel.of_prot (sz := s.size) (H.lay.mono (Nat.le_add_right n s.size))
       (H.lay.away (Nat.le_refl _)) hm
-  have hsafe₂ : e₂.safe ω (.cons (e₁.exec ω κ .copy env w).val env) (e₁.exec ω κ .copy env w).world := by
+  have hsafe₂ : e₂.safe ω .nil (.cons (e₁.exec ω .nil κ .nil .copy env w).val env) (e₁.exec ω .nil κ .nil .copy env w).world := by
     rw [Exp.exec_val, Exp.exec_world]; exact hs.2
   by_cases hsb : e₂.slotBind = true
   · have hts : s.slotTy = true := by
@@ -127,7 +130,7 @@ theorem msound_let {Γ : List Ty} {s t : Ty} (e₁ : Exp Γ s) (e₂ : Exp (s ::
     have hbind := msim_slotInit (pf := SProt ρ W) (prot := Prot bp n d (tm.dsz t) Γ S W)
       (Q := TQ tm bp d ρ S t) (k := k) (c := c + κ.let_)
       (rest := lowerM e₂ tm.up (.slot n (FR + slotsIn ρ) s.slotN :: ρ) (n + s.size) d)
-      (r₂ := e₂.exec ω κ tm.up.hb (.cons (e₁.exec ω κ .copy env w).val env) (e₁.exec ω κ .copy env w).world)
+      (r₂ := e₂.exec ω .nil κ .nil tm.up.hb (.cons (e₁.exec ω .nil κ .nil .copy env w).val env) (e₁.exec ω .nil κ .nil .copy env w).world)
       e₁ ih₁ H₁ hts hp (fun x hx => hx.noW)
       (fun hh => exec_halted ω κ e₂ _ _ hh)
       (fun f₁ m₁ hf₁ hfρ hw hm hh => .unpush (Nat.le_refl _) (ih₂.app (H.pushSlot A _ (Nat.le_refl _)
@@ -138,7 +141,7 @@ theorem msound_let {Γ : List Ty} {s t : Ty} (e₁ : Exp Γ s) (e₂ : Exp (s ::
   · simp only [lowerM, hsb, Bool.false_eq_true, ↓reduceIte]
     have h₁ := ih₁.app H₁ (.seq (lowerM e₂ tm.up (.own n :: ρ) (n + s.size) d) :: k) (c + κ.let_)
     have hbind := MSim.bindF (pf := SProt ρ W) (prot₂ := Prot bp n d (tm.dsz t) Γ S W)
-      (r₂ := e₂.exec ω κ tm.up.hb (.cons (e₁.exec ω κ .copy env w).val env) (e₁.exec ω κ .copy env w).world) h₁
+      (r₂ := e₂.exec ω .nil κ .nil tm.up.hb (.cons (e₁.exec ω .nil κ .nil .copy env w).val env) (e₁.exec ω .nil κ .nil .copy env w).world) h₁
       (fun hh => exec_halted ω κ e₂ _ _ hh) (fun a ha => ⟨hp a ha, ha⟩)
       (fun x hx => ⟨by obtain ⟨i, hi, _⟩ := hx; exact ⟨i, hi, noW_getD W i⟩, hx⟩)
       (fun f₁ m₁ hf₁ hfk hv hm hh => .unpush (Nat.le_refl _) (ih₂.app (H.push A _ (Nat.le_refl _)

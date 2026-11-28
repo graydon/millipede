@@ -160,11 +160,13 @@ theorem call_sim {T : FnTable} {k : CallKey} {mb : FM String Nat} {v : Nat} {b :
       · exact (a4.2.1 k' g (a3 ▸ hk)).mono (List.prefix_refl _)
 
 /-- The table lowering of a term hoists its inline lowering. -/
-theorem lowerTA_sim (T : FnTable) (hT : T.Coh) : ∀ {Γ : List Ty} {t : Ty} (e : Exp Γ t),
+theorem lowerTA_sim (T : FnTable) (hT : T.Coh) : ∀ {Γ : List Ty} {t : Ty} (e : Exp [] Γ t),
     e.Coh T → ∀ (an : SBT) (tm : Tl) (ρ : List Loc) (sρ n d : Nat),
       Sim T (lowerTA T e an tm ρ sρ n d) (lowerMA e an tm ρ sρ n d) := by
   intro Γ t e
   induction e with
+  | call m _ => exact nomatch m
+  | callRef m _ _ _ => exact nomatch m
   | atom | prim | ok | err | ext | mk | read | guard =>
     intro _ an tm ρ sρ n d; simp only [lowerTA]; exact emit_sim _ _
   | let_ e₁ e₂ ih₁ ih₂ =>
@@ -175,7 +177,7 @@ theorem lowerTA_sim (T : FnTable) (hT : T.Coh) : ∀ {Γ : List Ty} {t : Ty} (e 
   | ite c e₁ e₂ ih₁ ih₂ =>
     intro h an tm ρ sρ n d; simp only [lowerTA, lowerMA]
     exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _) (ite_sim (ih₁ h.1 _ _ _ _ _ _) (ih₂ h.2 _ _ _ _ _ _)))
-  | call name body args ih =>
+  | callB name body args ih =>
     intro h an tm ρ sρ n d; simp only [lowerTA, lowerMA]
     obtain ⟨hc, hf⟩ := coh_body hT h
     have hm := FM.callee_name_spec name (memNeedT_spec T hT body hc) (coh_val hf)
@@ -230,7 +232,7 @@ theorem lowerTA_sim (T : FnTable) (hT : T.Coh) : ∀ {Γ : List Ty} {t : Ty} (e 
     intro h an tm ρ sρ n d; simp only [lowerTA, lowerMA]
     exact seq_sim (emit_sim _ _) (seq_sim (emit_sim _ _)
       (seq_sim (ihb h.1 _ _ _ _ _ _) (ihk h.2 _ _ _ _ _ _)))
-  | callRef name req body args k ihb ihk =>
+  | callRefB name req body args k ihb ihk =>
     intro h an tm ρ sρ n d; simp only [lowerTA, lowerMA]
     obtain ⟨hc, hf⟩ := coh_body hT h.1
     have hm := FM.callee_name_spec name (memNeedT_spec T hT body hc) (coh_val hf)
@@ -253,7 +255,7 @@ theorem lowerTA_sim (T : FnTable) (hT : T.Coh) : ∀ {Γ : List Ty} {t : Ty} (e 
 
 /-- The table lowering of a term, with the answers of `slotBind` computed for it, hoists its inline
 lowering. -/
-theorem lowerT_sim (T : FnTable) (hT : T.Coh) {Γ : List Ty} {t : Ty} (e : Exp Γ t) (h : e.Coh T)
+theorem lowerT_sim (T : FnTable) (hT : T.Coh) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (h : e.Coh T)
     (tm : Tl) (ρ : List Loc) (n d : Nat) : Sim T (lowerT T e tm ρ n d) (lowerM e tm ρ n d) := by
   rw [← lowerMA_eq]; exact lowerTA_sim T hT e h _ _ _ _ _ _
 

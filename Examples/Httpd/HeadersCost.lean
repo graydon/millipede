@@ -25,11 +25,11 @@ open Millipede
 
 /-- The steps of `parseHeaders` outside its calls of `hdrStep`, with one iteration of its loop. -/
 def phBase (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) : Nat :=
-  ((parseHeaders.exp N hN).withCount 1).costSum κ (ovAt "Httpd.hdrStep" 0) .copy
+  ((parseHeaders.exp N hN).withCount 1).costSum κ .nil (ovAt "Httpd.hdrStep" 0) .copy
 
 /-- What `hdrStep` costs besides its searches. -/
 def lineA (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) : Nat :=
-  (hdrStep.exp N hN).costSum κ (scanOv κ 0) .split
+  (hdrStep.exp N hN).costSum κ .nil (scanOv κ 0) .split
 
 /-- What `hdrStep` costs for each byte of the line it searches. -/
 def lineB (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) : Nat :=
@@ -58,7 +58,7 @@ theorem parseHeaders.costLe (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : O
     (w : World) (s : Slots UInt8 N) (sl p0 hb : UInt64)
     (h1 : p0.toNat ≤ hb.toNat) (h2 : hb.toNat ≤ sl.toNat) (h3 : sl.toNat ≤ N)
     (h4 : ∀ k, k < sl.toNat → s.isFull k = true) :
-    ((parseHeaders.exp N hN).exec ω κ .copy (.cons hb (.cons p0 (.cons sl (.cons s .nil)))) w).steps ≤
+    ((parseHeaders.exp N hN).exec ω .nil κ .nil .copy (.cons hb (.cons p0 (.cons sl (.cons s .nil)))) w).steps ≤
       2 * phBase N hN κ + lineA N hN κ + 2 * lineB N hN κ +
         phK N hN κ * (hb.toNat - p0.toNat) := by
   unfold parseHeaders.exp
@@ -83,7 +83,7 @@ theorem parseHeaders.costLe (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : O
     have hst' : hd.status = 0 := hst
     cost_unfold [Exp.denote, Carry.set, Carry.get, Exp.cost]
     have hden := hdrStep.exp_denote N hN ω w s sl p hb hd false
-    generalize Exp.denote ω (hdrStep.exp N hN)
+    generalize Exp.denote ω .nil (hdrStep.exp N hN)
       (.cons false (.cons hd (.cons hb (.cons p (.cons sl (.cons s .nil)))))) w = R at hden ⊢
     have e1 : R.1.1 = (hdrStep N hN s sl p hb hd false).run.1 := by rw [hden]
     have e2 : R.1.2.1 = (hdrStep N hN s sl p hb hd false).run.2.1 := by rw [hden]
@@ -95,7 +95,7 @@ theorem parseHeaders.costLe (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : O
     have hcost := Nat.le_trans (hdrStep.costLe N hN κ ω w s sl p hb hd false hph h2 h3 h4 .split)
       (hdrStep_costSum_lin N hN κ .split _)
     generalize (scan N hN s sl p hb (.byte 13) true).run.fst = i at *
-    generalize (Exp.exec ω κ Hb.split (hdrStep.exp N hN)
+    generalize (Exp.exec ω .nil κ .nil Hb.split (hdrStep.exp N hN)
       (.cons false (.cons hd (.cons hb (.cons p (.cons sl (.cons s .nil)))))) w).steps = X at *
     have hX : X ≤ lineA N hN κ + lineB N hN κ * (i.toNat - p.toNat + 2) := by
       refine Nat.le_trans hcost (Nat.le_of_eq ?_)
@@ -132,7 +132,7 @@ theorem parseHeaders.costLe (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : O
       Args.denote]
     ph_base hB N hN κ
     have hn : Hd.none.run.status = 0 := rfl
-    have hc : Hd.none.exp.costSum κ (ovAt "Httpd.hdrStep" 0) .copy = Hd.none.exp.cost κ .copy :=
+    have hc : Hd.none.exp.costSum κ .nil (ovAt "Httpd.hdrStep" 0) .copy = Hd.none.exp.cost κ .nil .copy :=
       Exp.costSum_at_of_mentions _ _ _ _ _ _ rfl
     simp only [hn, hc, h1, and_self, ite_true, Millipede.Hb.up_copy, Millipede.Prim.cost,
       Millipede.Place.depth] at hB ⊢

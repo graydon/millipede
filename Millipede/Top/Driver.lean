@@ -60,8 +60,8 @@ theorem Entry.safe_one {p : Program} {b : Nat} (h : Word.max = 2 ^ b - 1 → p.S
 
 /-- A program whose `init` is safe and whose `step` is safe from every root and world is `Safe`.
 This serves programs without an invariant, such as `Examples.sum`. -/
-theorem Program.safe_of_parts (p : Program) (hi : ∀ ω, p.init.safe ω .nil World.init)
-    (hs : ∀ ω r w, p.step.safe ω (.cons r .nil) w) : p.Safe :=
+theorem Program.safe_of_parts (p : Program) (hi : ∀ ω, p.init.safe ω .nil .nil World.init)
+    (hs : ∀ ω r w, p.step.safe ω .nil (.cons r .nil) w) : p.Safe :=
   fun ω => ⟨hi ω, fun _ => hs ω _ _⟩
 
 /-- The optimisation switches of a driver run, read from the environment variable `MP_OPT`, which

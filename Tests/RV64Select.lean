@@ -36,7 +36,7 @@ def runStuck (S : Sem) (ω : Oracle) : S.State → Nat → S.State
     | none => s
 
 /-- The result bytes of a term under Lin, run until stuck. -/
-def linOut {Γ : List Ty} {t : Ty} (e : Exp Γ t) (env : Env Γ) (fuel : Nat) : List UInt8 :=
+def linOut {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (env : Env Γ) (fuel : Nat) : List UInt8 :=
   let P := linOf e
   let bs := envBytes env
   let s := runStuck (Lin.sem κ1 0 P) ω0
@@ -54,7 +54,7 @@ def selFar (far : Bool) (k c : Nat) (P : Lin.Prog) : Except String (Asm.Prog RV6
 
 /-- The result bytes of a term selected for RV64 with `k` preserved and `c` caller-saved register
 locations, far when `far`, run on the model until stuck. -/
-def rvOut (far : Bool) (k c : Nat) (mu : Mutation) {Γ : List Ty} {t : Ty} (e : Exp Γ t)
+def rvOut (far : Bool) (k c : Nat) (mu : Mutation) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t)
     (env : Env Γ) (fuel : Nat) : Option (List UInt8) := do
   let A ← (selFar far k c (linOfB e)).toOption
   let img ← imageOf (mu A)
@@ -149,13 +149,13 @@ def noDisp : Mutation := mapInstrs fun
 /-! ## Far branches -/
 
 /-- `n` additions of a constant that takes twelve instructions to build. -/
-def addChain {Γ : List Ty} : Nat → Exp (.u64 :: Γ) .u64
+def addChain {Γ : List Ty} : Nat → Exp [] (.u64 :: Γ) .u64
   | 0 => .atom v0
   | n + 1 => .let_ (bin .add v0 (.lit 0x123456789abcdef1)) (addChain n)
 
 /-- A loop of three rounds whose body is 100 additions of `addChain`, too long for its branches
 to reach near. -/
-def bigLoop : Exp [] .u64 :=
+def bigLoop : Exp [] [] .u64 :=
   .loop0 100 (.lit 0) (bin .ult v0 (.lit 3)) (.let_ (bin .add v1 v0) (addChain 100))
 
 -- `select` chooses far for it, and the code agrees with Lin.

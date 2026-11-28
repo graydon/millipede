@@ -406,8 +406,8 @@ static cost charges the same term with its loop's count `hi - lo + 2`, for every
 theorem scan.costWithin (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : Oracle)
     (want : Bool) (k : Cls) (hi lo : UInt64) (rest : Env [Ty.u64, (⟨UInt8⟩ : Ty).view N]) (w : World)
     (h : lo.toNat ≤ hi.toNat) :
-    ((scan.exp N hN).exec ω κ .copy (.cons want (.cons k (.cons hi (.cons lo rest)))) w).steps ≤
-      ((scan.exp N hN).withCount (hi.toNat - lo.toNat + 2)).cost κ .copy := by
+    ((scan.exp N hN).exec ω .nil κ .nil .copy (.cons want (.cons k (.cons hi (.cons lo rest)))) w).steps ≤
+      ((scan.exp N hN).withCount (hi.toNat - lo.toNat + 2)).cost κ .nil .copy := by
   delta scan.exp
   simp only [Exp.withCount]
   refine Exp.let_steps_le_cost _ _ _ _ _ _ _ _ ?_
@@ -440,10 +440,10 @@ the class, or `hi`. -/
 theorem scan.costFirst (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : Oracle)
     (want : Bool) (k : Cls) (hi lo sl : UInt64) (s : Slots UInt8 N) (w : World)
     (h : lo.toNat ≤ hi.toNat ∧ hi.toNat ≤ sl.toNat) :
-    ((scan.exp N hN).exec ω κ .copy
+    ((scan.exp N hN).exec ω .nil κ .nil .copy
         (.cons want (.cons k (.cons hi (.cons lo (.cons sl (.cons s .nil)))))) w).steps ≤
       ((scan.exp N hN).withCount (firstFrom ((Format.Slots.bytes s sl.toNat).take hi.toNat)
-        lo.toNat (fun c => inCls k c == want) - lo.toNat + 2)).cost κ .copy := by
+        lo.toNat (fun c => inCls k c == want) - lo.toNat + 2)).cost κ .nil .copy := by
   delta scan.exp
   simp only [Exp.withCount]
   refine Exp.let_steps_le_cost _ _ _ _ _ _ _ _ ?_
@@ -492,7 +492,7 @@ theorem scan.costFirst (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : Oracle
     · simp [Exp.denote, Carry.set, Args.denote, Prim.denote, Atom.denote]
 
 /-- `scan`'s cost contract: a run searches the bytes from `lo` up to its result. -/
-mp cost scan ≤ ((scan.exp N hN).withCount (result.1.toNat - lo.toNat + 2)).cost κ .copy := by
+mp cost scan ≤ ((scan.exp N hN).withCount (result.1.toNat - lo.toNat + 2)).cost κ .nil .copy := by
   intro N hN κ ω w s sl lo hi k want h
   have hp := scan.post N hN s sl lo hi k want (by simpa [scan.req] using h)
   simp only [scan.exp_denote]
@@ -501,10 +501,10 @@ mp cost scan ≤ ((scan.exp N hN).withCount (result.1.toNat - lo.toNat + 2)).cos
 
 /-- The static cost of a search whose loop runs `m` times, which does not depend on the
 capacity of the slice. -/
-def scanAt (κ : CostModel) (m : Nat) : Nat := ((scan.exp 0 (by decide)).withCount m).cost κ .copy
+def scanAt (κ : CostModel) (m : Nat) : Nat := ((scan.exp 0 (by decide)).withCount m).cost κ .nil .copy
 
 theorem scanAt_eq (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (m : Nat) :
-    ((scan.exp N hN).withCount m).cost κ .copy = scanAt κ m := (rfl)
+    ((scan.exp N hN).withCount m).cost κ .nil .copy = scanAt κ m := (rfl)
 
 theorem scanAt_mono (κ : CostModel) {a b : Nat} (h : a ≤ b) : scanAt κ a ≤ scanAt κ b :=
   Exp.withCount_cost_mono κ h .copy _
@@ -517,7 +517,7 @@ abbrev scanOv (κ : CostModel) (m : Nat) : CostSummary := ovAt "Httpd.scan" (sca
 theorem scan_steps_le (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : Oracle) (hb : Hb)
     (want : Bool) (k : Cls) (hi lo sl : UInt64) (s : Slots UInt8 N) (w : World) {m : Nat}
     (h : lo.toNat ≤ hi.toNat) (hm : hi.toNat - lo.toNat + 2 ≤ m) (hhb : hb = .copy) :
-    ((scan.exp N hN).exec ω κ hb
+    ((scan.exp N hN).exec ω .nil κ .nil hb
         (.cons want (.cons k (.cons hi (.cons lo (.cons sl (.cons s .nil)))))) w).steps ≤
       scanAt κ m := by
   subst hhb
@@ -543,7 +543,7 @@ theorem eqAt_mentions (N : Nat) (hN : N < 2 ^ 32) (M : Nat) (hM : M < 2 ^ 32) :
 /-- `eqAt` costs its static cost whatever a search is charged. -/
 @[simp] theorem eqAt_costSum (N : Nat) (hN : N < 2 ^ 32) (M : Nat) (hM : M < 2 ^ 32) (κ : CostModel)
     (c : Nat) (hb : Hb) :
-    (eqAt.exp N hN M hM).costSum κ (ovAt "Httpd.scan" c) hb = (eqAt.exp N hN M hM).cost κ hb :=
+    (eqAt.exp N hN M hM).costSum κ .nil (ovAt "Httpd.scan" c) hb = (eqAt.exp N hN M hM).cost κ .nil hb :=
   Exp.costSum_at_of_mentions _ _ _ _ _ _ (eqAt_mentions N hN M hM)
 
 end Httpd

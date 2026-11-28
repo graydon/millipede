@@ -43,7 +43,7 @@ with its reference. Both take their arguments in source order, first parameter f
 structure TestFn where
   name : String
   arity : Nat
-  exp : Exp (List.replicate arity Ty.u64) Ty.u64
+  exp : Exp [] (List.replicate arity Ty.u64) Ty.u64
   /-- the `mp def` function itself as a Lean function, with its arguments in source order -/
   fn : List UInt64 → UInt64
   /-- the independent reference, with its arguments in source order -/
@@ -311,11 +311,11 @@ def refMinmax (a : List UInt64) : UInt64 :=
 /-! ## Registry -/
 
 /-- A test function of one argument. `tf2` and `tf3` take two and three. -/
-def tf1 (name : String) (e : Exp [Ty.u64] Ty.u64) (fn ref : List UInt64 → UInt64) : TestFn :=
+def tf1 (name : String) (e : Exp [] [Ty.u64] Ty.u64) (fn ref : List UInt64 → UInt64) : TestFn :=
   { name, arity := 1, exp := e, fn, ref }
-def tf2 (name : String) (e : Exp [Ty.u64, Ty.u64] Ty.u64) (fn ref : List UInt64 → UInt64) :
+def tf2 (name : String) (e : Exp [] [Ty.u64, Ty.u64] Ty.u64) (fn ref : List UInt64 → UInt64) :
     TestFn := { name, arity := 2, exp := e, fn, ref }
-def tf3 (name : String) (e : Exp [Ty.u64, Ty.u64, Ty.u64] Ty.u64) (fn ref : List UInt64 → UInt64) :
+def tf3 (name : String) (e : Exp [] [Ty.u64, Ty.u64, Ty.u64] Ty.u64) (fn ref : List UInt64 → UInt64) :
     TestFn := { name, arity := 3, exp := e, fn, ref }
 
 /-! ### High register pressure

@@ -46,7 +46,7 @@ theorem Sub.skip_rel {s u : Ty} (x : s.carrier) (v : u.carrier) (env : Env Γ) :
   Sub.Rel.lift (Sub.under_rel (by simp)) x
 
 /-- Whether a term is an atom. -/
-def _root_.Millipede.Exp.isAtom {t : Ty} : Exp Γ t → Bool
+def _root_.Millipede.Exp.isAtom {t : Ty} : Exp [] Γ t → Bool
   | .atom _ => true
   | _ => false
 
@@ -54,14 +54,14 @@ def _root_.Millipede.Exp.isAtom {t : Ty} : Exp Γ t → Bool
 or a conditional each of whose arms is an atom or such a term. It calls nothing, writes nothing
 and has no atom in a tail position outside a conditional, so every run of it takes at least a
 primitive's steps or a conditional's and an atom's. -/
-def _root_.Millipede.Exp.scOp : {Γ : List Ty} → {t : Ty} → Exp Γ t → Bool
+def _root_.Millipede.Exp.scOp : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Bool
   | _, _, .prim _ _ => true
   | _, _, .let_ e₁ e₂ => e₁.scOp && e₂.scOp
   | _, _, .ite _ e₁ e₂ => (e₁.isAtom || e₁.scOp) && (e₂.isAtom || e₂.scOp)
   | _, _, _ => false
 
-theorem _root_.Millipede.Exp.scOp_world (ω : Oracle) {t : Ty} (e : Exp Γ t) (h : e.scOp = true) :
-    ∀ (env : Env Γ) (w : World), (e.denote ω env w).2 = w := by
+theorem _root_.Millipede.Exp.scOp_world (ω : Oracle) {t : Ty} (e : Exp [] Γ t) (h : e.scOp = true) :
+    ∀ (env : Env Γ) (w : World), (e.denote ω .nil env w).2 = w := by
   induction e <;> intro env w <;> simp only [Exp.scOp, Bool.and_eq_true, Bool.or_eq_true,
     reduceCtorEq] at h
   case ite c e₁ e₂ ih₁ ih₂ =>
@@ -77,15 +77,15 @@ theorem _root_.Millipede.Exp.scOp_world (ω : Oracle) {t : Ty} (e : Exp Γ t) (h
 
 /-- The left operand `a` of `a op y`, where `y` is the innermost variable, bound to `b`, and `a`
 another atom, with `b` at the type of `y`. -/
-def scArgs? : {s : Ty} → Exp Γ s → Args (s :: Γ) [.bool, .bool] → Option (Atom Γ .bool × Exp Γ .bool)
+def scArgs? : {s : Ty} → Exp [] Γ s → Args (s :: Γ) [.bool, .bool] → Option (Atom Γ .bool × Exp [] Γ .bool)
   | _, b, .cons a (.cons (.var .here) .nil) => (a.subst (Sub.under none)).map (·, b)
   | _, _, .cons _ (.cons (.var (.there _)) .nil) => none
   | _, _, .cons _ (.cons (.lit _) .nil) => none
 
 /-- `a || y` or `a && y` as a conditional, where `y` is the innermost variable, bound to `b`, and
 `a` another atom: `if a then true else b` or `if a then b else false`. -/
-def scPrim? {s : Ty} (b : Exp Γ s) : {ps : List Ty} → {r : Ty} → Prim ps r → Args (s :: Γ) ps →
-    Option (Exp Γ r)
+def scPrim? {s : Ty} (b : Exp [] Γ s) : {ps : List Ty} → {r : Ty} → Prim ps r → Args (s :: Γ) ps →
+    Option (Exp [] Γ r)
   | _, _, .or, args => (scArgs? b args).map fun ab => .ite ab.1 (.atom (.lit true)) ab.2
   | _, _, .and, args => (scArgs? b args).map fun ab => .ite ab.1 ab.2 (.atom (.lit false))
   | _, _, _, _ => none
@@ -93,7 +93,7 @@ def scPrim? {s : Ty} (b : Exp Γ s) : {ps : List Ty} → {r : Ty} → Prim ps r 
 /-- The rewrite of the scope `e₂` of `let y := b`: the operator on `y` as a conditional, as the
 whole scope or as the term of a second `let`, or `let y := b` moved into the arm of a conditional
 that reads `y`. -/
-def scBody {s t : Ty} (b : Exp Γ s) : Exp (s :: Γ) t → Option (Exp Γ t)
+def scBody {s t : Ty} (b : Exp [] Γ s) : Exp [] (s :: Γ) t → Option (Exp [] Γ t)
   | .prim p args => scPrim? b p args
   | .let_ (.prim p args) k =>
     (scPrim? b p args).bind fun h => (k.subst (Sub.skip _ _)).map fun k' => .let_ h k'
@@ -116,7 +116,7 @@ def scBody {s t : Ty} (b : Exp Γ s) : Exp (s :: Γ) t → Option (Exp Γ t)
   | _ => none
 
 /-- The `shortc` rule at one node. -/
-def scRule : {Γ : List Ty} → {t : Ty} → Exp Γ t → Exp Γ t
+def scRule : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Exp [] Γ t
   | _, _, .let_ e₁ e₂ => if e₁.scOp then (scBody e₁ e₂).getD (.let_ e₁ e₂) else .let_ e₁ e₂
   | _, _, e => e
 
@@ -124,10 +124,10 @@ def scRule : {Γ : List Ty} → {t : Ty} → Exp Γ t → Exp Γ t
 
 /-- The cases of `scArgs?`: the arguments are `a, y` with `y` the innermost variable, of type
 `bool`, and `a` another atom. -/
-theorem scArgs?_elim {s : Ty} {b : Exp Γ s} {args : Args (s :: Γ) [.bool, .bool]}
-    {ab : Atom Γ .bool × Exp Γ .bool} (h : scArgs? b args = some ab)
-    (P : ∀ {s : Ty}, Exp Γ s → Args (s :: Γ) [.bool, .bool] → Atom Γ .bool × Exp Γ .bool → Prop)
-    (hP : ∀ (b : Exp Γ .bool) (a : Atom (.bool :: Γ) .bool) (a' : Atom Γ .bool),
+theorem scArgs?_elim {s : Ty} {b : Exp [] Γ s} {args : Args (s :: Γ) [.bool, .bool]}
+    {ab : Atom Γ .bool × Exp [] Γ .bool} (h : scArgs? b args = some ab)
+    (P : ∀ {s : Ty}, Exp [] Γ s → Args (s :: Γ) [.bool, .bool] → Atom Γ .bool × Exp [] Γ .bool → Prop)
+    (hP : ∀ (b : Exp [] Γ .bool) (a : Atom (.bool :: Γ) .bool) (a' : Atom Γ .bool),
       a.subst (Sub.under none) = some a' → P b (.cons a (.cons (.var .here) .nil)) (a', b)) :
     P b args ab := by
   rcases args with _ | ⟨a, _ | ⟨y, _ | _⟩⟩
@@ -149,64 +149,64 @@ theorem under_inj_none {s : Ty} : (Sub.under (none : Option (Atom Γ s))).Inj :=
   Sub.under_inj (by simp)
 
 section
-variable (ω : Oracle) {s : Ty} {b : Exp Γ s}
+variable (ω : Oracle) {s : Ty} {b : Exp [] Γ s}
 
 theorem scPrim?_denote {ps : List Ty} {r : Ty} {p : Prim ps r} {args : Args (s :: Γ) ps}
-    {h : Exp Γ r} (hh : scPrim? b p args = some h) (hb : ∀ env w, (b.denote ω env w).2 = w)
+    {h : Exp [] Γ r} (hh : scPrim? b p args = some h) (hb : ∀ env w, (b.denote ω .nil env w).2 = w)
     (env : Env Γ) (w : World) :
-    h.denote ω env w = (p.denote (args.denote (.cons (b.denote ω env w).1 env)), w) := by
+    h.denote ω .nil env w = (p.denote (args.denote (.cons (b.denote ω .nil env w).1 env)), w) := by
   unfold scPrim? at hh
   split at hh
   · simp only [Option.map_eq_some_iff] at hh
     obtain ⟨ab, hab, rfl⟩ := hh
     revert hb
-    refine scArgs?_elim hab (fun b args ab => (∀ env w, (b.denote ω env w).2 = w) →
-      (Exp.ite ab.1 (.atom (.lit true)) ab.2).denote ω env w =
-        (Prim.or.denote (args.denote (.cons (b.denote ω env w).1 env)), w)) ?_
+    refine scArgs?_elim hab (fun b args ab => (∀ env w, (b.denote ω .nil env w).2 = w) →
+      (Exp.ite ab.1 (.atom (.lit true)) ab.2).denote ω .nil env w =
+        (Prim.or.denote (args.denote (.cons (b.denote ω .nil env w).1 env)), w)) ?_
     intro b a a' ha hb
-    have hd := Atom.subst_denote ha (under_rel_none (b.denote ω env w).1 env)
+    have hd := Atom.subst_denote ha (under_rel_none (b.denote ω .nil env w).1 env)
     simp only [Exp.denote, Args.denote, Prim.denote, hd]
     generalize Atom.denote a _ = x
     cases x <;> simp [Atom.denote] <;> exact Prod.ext rfl (hb env w)
   · simp only [Option.map_eq_some_iff] at hh
     obtain ⟨ab, hab, rfl⟩ := hh
     revert hb
-    refine scArgs?_elim hab (fun b args ab => (∀ env w, (b.denote ω env w).2 = w) →
-      (Exp.ite ab.1 ab.2 (.atom (.lit false))).denote ω env w =
-        (Prim.and.denote (args.denote (.cons (b.denote ω env w).1 env)), w)) ?_
+    refine scArgs?_elim hab (fun b args ab => (∀ env w, (b.denote ω .nil env w).2 = w) →
+      (Exp.ite ab.1 ab.2 (.atom (.lit false))).denote ω .nil env w =
+        (Prim.and.denote (args.denote (.cons (b.denote ω .nil env w).1 env)), w)) ?_
     intro b a a' ha hb
-    have hd := Atom.subst_denote ha (under_rel_none (b.denote ω env w).1 env)
+    have hd := Atom.subst_denote ha (under_rel_none (b.denote ω .nil env w).1 env)
     simp only [Exp.denote, Args.denote, Prim.denote, hd]
     generalize Atom.denote a _ = x
     cases x <;> simp [Atom.denote] <;> exact Prod.ext rfl (hb env w)
   · cases hh
 
 theorem scPrim?_safe {ps : List Ty} {r : Ty} {p : Prim ps r} {args : Args (s :: Γ) ps}
-    {h : Exp Γ r} (hh : scPrim? b p args = some h) (env : Env Γ) (w : World)
-    (hs : b.safe ω env w) : h.safe ω env w := by
+    {h : Exp [] Γ r} (hh : scPrim? b p args = some h) (env : Env Γ) (w : World)
+    (hs : b.safe ω .nil env w) : h.safe ω .nil env w := by
   unfold scPrim? at hh
   split at hh
   · simp only [Option.map_eq_some_iff] at hh
     obtain ⟨ab, hab, rfl⟩ := hh
     revert hs
-    refine scArgs?_elim hab (fun b _ ab => b.safe ω env w →
-      (Exp.ite ab.1 (.atom (.lit true)) ab.2).safe ω env w) ?_
+    refine scArgs?_elim hab (fun b _ ab => b.safe ω .nil env w →
+      (Exp.ite ab.1 (.atom (.lit true)) ab.2).safe ω .nil env w) ?_
     intro b a a' ha hs
     simp [Exp.safe, hs]
   · simp only [Option.map_eq_some_iff] at hh
     obtain ⟨ab, hab, rfl⟩ := hh
     revert hs
-    refine scArgs?_elim hab (fun b _ ab => b.safe ω env w →
-      (Exp.ite ab.1 ab.2 (.atom (.lit false))).safe ω env w) ?_
+    refine scArgs?_elim hab (fun b _ ab => b.safe ω .nil env w →
+      (Exp.ite ab.1 ab.2 (.atom (.lit false))).safe ω .nil env w) ?_
     intro b a a' ha hs
     simp [Exp.safe, hs]
   · cases hh
 
-theorem scBody_denote {t : Ty} {e₂ : Exp (s :: Γ) t} {e' : Exp Γ t} (he : scBody b e₂ = some e')
-    (hb : ∀ env w, (b.denote ω env w).2 = w) (env : Env Γ) (w : World) :
-    e'.denote ω env w = (Exp.let_ b e₂).denote ω env w := by
+theorem scBody_denote {t : Ty} {e₂ : Exp [] (s :: Γ) t} {e' : Exp [] Γ t} (he : scBody b e₂ = some e')
+    (hb : ∀ env w, (b.denote ω .nil env w).2 = w) (env : Env Γ) (w : World) :
+    e'.denote ω .nil env w = (Exp.let_ b e₂).denote ω .nil env w := by
   have hw := hb env w
-  have hr : (Sub.under (none : Option (Atom Γ s))).Rel (.cons (b.denote ω env w).1 env) env :=
+  have hr : (Sub.under (none : Option (Atom Γ s))).Rel (.cons (b.denote ω .nil env w).1 env) env :=
     under_rel_none _ _
   unfold scBody at he
   split at he
@@ -239,11 +239,11 @@ theorem scBody_denote {t : Ty} {e₂ : Exp (s :: Γ) t} {e' : Exp Γ t} (he : sc
     · cases he
   · cases he
 
-theorem scBody_safe {t : Ty} {e₂ : Exp (s :: Γ) t} {e' : Exp Γ t} (he : scBody b e₂ = some e')
-    (hb : ∀ env w, (b.denote ω env w).2 = w) (env : Env Γ) (w : World)
-    (hs : (Exp.let_ b e₂).safe ω env w) : e'.safe ω env w := by
+theorem scBody_safe {t : Ty} {e₂ : Exp [] (s :: Γ) t} {e' : Exp [] Γ t} (he : scBody b e₂ = some e')
+    (hb : ∀ env w, (b.denote ω .nil env w).2 = w) (env : Env Γ) (w : World)
+    (hs : (Exp.let_ b e₂).safe ω .nil env w) : e'.safe ω .nil env w := by
   have hw := hb env w
-  have hr : (Sub.under (none : Option (Atom Γ s))).Rel (.cons (b.denote ω env w).1 env) env :=
+  have hr : (Sub.under (none : Option (Atom Γ s))).Rel (.cons (b.denote ω .nil env w).1 env) env :=
     under_rel_none _ _
   obtain ⟨hs₁, hs₂⟩ := hs
   rw [hw] at hs₂

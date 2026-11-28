@@ -53,6 +53,10 @@ each arena value.
 
 Each of the following is described in the design or a plan and does not exist in the code.
 
+Calls by signature: `Exp.call` and `Exp.callRef` over an `FMem` of the environment `Δ` have a meaning, a safety
+condition and a cost from `FEnv` and `CostEnv`, but `Exp.stackBytes` counts nothing for them, no pass emits them and
+the lowering does not accept them; every program today uses `callB` and `callRefB` at `Δ = []`.
+
 Surface and tooling:
 - Three sources of sizes are not checked against `Word.max`: a size variable of a generic
   definition, which becomes a literal, the length of an array type `Arr T n`, and the symbolic

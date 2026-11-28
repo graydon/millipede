@@ -10,8 +10,8 @@ public import Millipede.Core.Cost
 `Exp.cost` bounds the steps of a term by one number for every input, so it charges a loop its full
 count even when the loop stops early. A cost contract bounds the steps of a term by a function of
 its environment instead, and is proved against the instrumented semantics `Exp.exec`.
-`Exp.CostWithin e κ hb C` says that every run of `e` in mode `hb` from environment `env` takes at
-most `C env` steps, whatever the oracle and the world.
+`Exp.CostWithin e S κ C hb B` says that every run of `e` in mode `hb` from environment `env` takes at
+most `B env` steps, whatever the oracle and the world.
 
 A call charges its callee's contract at the arguments it passes, by `Exp.call_costWithin` and
 `Exp.callRef_steps_le`. A loop that stops once a counter reaches `m` is charged `m + 1` iterations
@@ -20,37 +20,39 @@ by `loopExec_steps_inv`, which takes an invariant of the loop's state.
 
 namespace Millipede
 
-/-- Every run of `e` in mode `hb` from environment `env` takes at most `C env` steps. -/
-def Exp.CostWithin {Γ : List Ty} {t : Ty} (e : Exp Γ t) (κ : CostModel) (hb : Hb)
-    (C : Env Γ → Nat) : Prop :=
-  ∀ (ω : Oracle) (env : Env Γ) (w : World), (e.exec ω κ hb env w).steps ≤ C env
+variable {Δ : List FSig} {S : FEnv Δ} {C : CostEnv Δ}
+
+/-- Every run of `e` in mode `hb` from environment `env` takes at most `B env` steps. -/
+def Exp.CostWithin {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) (S : FEnv Δ) (κ : CostModel)
+    (C : CostEnv Δ) (hb : Hb) (B : Env Γ → Nat) : Prop :=
+  ∀ (ω : Oracle) (env : Env Γ) (w : World), (e.exec ω S κ C hb env w).steps ≤ B env
 
 /-- The static cost is a cost contract. -/
-theorem Exp.costWithin_cost {Γ : List Ty} {t : Ty} (e : Exp Γ t) (κ : CostModel) (hb : Hb) :
-    e.CostWithin κ hb (fun _ => e.cost κ hb) :=
-  fun ω env w => e.exec_steps_le ω κ env w
+theorem Exp.costWithin_cost {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) (κ : CostModel) (hb : Hb) :
+    e.CostWithin S κ C hb (fun _ => e.cost κ C hb) :=
+  fun ω env w => e.exec_steps_le ω κ (S := S) (C := C) env w
 
 /-- A call costs its constant, the words of its arguments and result, and its body's contract at
 the arguments. -/
 theorem Exp.call_costWithin {Γ ps : List Ty} {r : Ty} (κ : CostModel) (hb : Hb) (name : String)
-    (body : Exp ps r) (args : Args Γ ps) {C : Env ps → Nat} (h : body.CostWithin κ .copy C) :
-    (Exp.call name body args).CostWithin κ hb
-      (fun env => κ.call + (ctxWords ps + r.words) * κ.word + C (args.denote env)) :=
+    (body : Exp Δ ps r) (args : Args Γ ps) {B : Env ps → Nat} (h : body.CostWithin S κ C .copy B) :
+    (Exp.callB name body args).CostWithin S κ C hb
+      (fun env => κ.call + (ctxWords ps + r.words) * κ.word + B (args.denote env)) :=
   fun ω env w => by simp only [Exp.exec]; have := h ω (args.denote env) w; omega
 
 /-- A call with references costs its constant, the cost of passing its arguments, its body's
 contract at the arguments and its continuation's steps. -/
 theorem Exp.callRef_steps_le {Γ ps os : List Ty} {r u : Ty} (κ : CostModel) (hb : Hb)
-    (name : String) (req : Env ps → Prop) (body : Exp ps (.pair r (.tup os)))
-    (args : RArgs Γ ps os) (k : Exp (r :: Γ) u) {C : Env ps → Nat}
-    (h : body.CostWithin κ (Hb.of !os.isEmpty) C) (ω : Oracle) (env : Env Γ) (w : World) :
-    ((Exp.callRef name req body args k).exec ω κ hb env w).steps ≤
-      κ.call + args.cost κ + C (args.denote env) + k.cost κ hb.up := by
+    (name : String) (req : Env ps → Prop) (body : Exp Δ ps (.pair r (.tup os)))
+    (args : RArgs Γ ps os) (k : Exp Δ (r :: Γ) u) {B : Env ps → Nat}
+    (h : body.CostWithin S κ C (Hb.of !os.isEmpty) B) (ω : Oracle) (env : Env Γ) (w : World) :
+    ((Exp.callRefB name req body args k).exec ω S κ C hb env w).steps ≤
+      κ.call + args.cost κ + B (args.denote env) + k.cost κ C hb.up := by
   simp only [Exp.exec]
   have := h ω (args.denote env) w
-  have := k.exec_steps_le ω κ (hb := hb.up) (.cons (body.exec ω κ (Hb.of !os.isEmpty) (args.denote env) w).val.1
-    (args.writeBack env (body.exec ω κ (Hb.of !os.isEmpty) (args.denote env) w).val.2))
-    (body.exec ω κ (Hb.of !os.isEmpty) (args.denote env) w).world
+  have := k.exec_steps_le ω κ (S := S) (C := C) (hb := hb.up) (.cons (body.exec ω S κ C (Hb.of !os.isEmpty) (args.denote env) w).val.1
+    (args.writeBack env (body.exec ω S κ C (Hb.of !os.isEmpty) (args.denote env) w).val.2))
+    (body.exec ω S κ C (Hb.of !os.isEmpty) (args.denote env) w).world
   omega
 
 /-- The steps of a loop that stops by iteration `m`. `P i acc` is an invariant of the state at
@@ -90,7 +92,7 @@ theorem loopExec_steps_inv {σ : Type} (κ : CostModel) (cond : UInt64 → σ �
       omega
 
 /-- The term with the count of the loop at the end of its chain of `let`s replaced by `m`. -/
-def Exp.withCount (m : Nat) : {Γ : List Ty} → {t : Ty} → Exp Γ t → Exp Γ t
+def Exp.withCount (m : Nat) : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t → Exp Δ Γ t
   | _, _, .let_ e₁ e₂ => .let_ e₁ (e₂.withCount m)
   | _, _, .loop _ cs init c body k => .loop m cs init c body k
   | _, _, e => e
@@ -98,20 +100,20 @@ def Exp.withCount (m : Nat) : {Γ : List Ty} → {t : Ty} → Exp Γ t → Exp �
 /-- A `let` costs its constant, the static cost of the bound term and the steps of its scope, which
 runs with the bound term's value and world. -/
 theorem Exp.let_steps_le {Γ : List Ty} {s t : Ty} (ω : Oracle) (κ : CostModel) (hb : Hb)
-    (e₁ : Exp Γ s) (e₂ : Exp (s :: Γ) t) (env : Env Γ) (w : World) (C : Nat)
-    (h : (e₂.exec ω κ hb.up (.cons (e₁.denote ω env w).1 env) (e₁.denote ω env w).2).steps ≤ C) :
-    ((Exp.let_ e₁ e₂).exec ω κ hb env w).steps ≤ κ.let_ + e₁.cost κ .copy + C := by
+    (e₁ : Exp Δ Γ s) (e₂ : Exp Δ (s :: Γ) t) (env : Env Γ) (w : World) (B : Nat)
+    (h : (e₂.exec ω S κ C hb.up (.cons (e₁.denote ω S env w).1 env) (e₁.denote ω S env w).2).steps ≤ B) :
+    ((Exp.let_ e₁ e₂).exec ω S κ C hb env w).steps ≤ κ.let_ + e₁.cost κ C .copy + B := by
   simp only [Exp.exec]
   rw [Exp.exec_val, Exp.exec_world]
-  have := e₁.exec_steps_le ω κ (hb := .copy) env w
+  have := e₁.exec_steps_le ω κ (S := S) (C := C) (hb := .copy) env w
   omega
 
 /-- `Exp.let_steps_le` against the static cost of a `let` whose scope is `e₂'`. -/
 theorem Exp.let_steps_le_cost {Γ : List Ty} {s t : Ty} (ω : Oracle) (κ : CostModel) (hb : Hb)
-    (e₁ : Exp Γ s) (e₂ e₂' : Exp (s :: Γ) t) (env : Env Γ) (w : World)
-    (h : (e₂.exec ω κ hb.up (.cons (e₁.denote ω env w).1 env) (e₁.denote ω env w).2).steps ≤
-      e₂'.cost κ hb.up) :
-    ((Exp.let_ e₁ e₂).exec ω κ hb env w).steps ≤ (Exp.let_ e₁ e₂').cost κ hb :=
+    (e₁ : Exp Δ Γ s) (e₂ e₂' : Exp Δ (s :: Γ) t) (env : Env Γ) (w : World)
+    (h : (e₂.exec ω S κ C hb.up (.cons (e₁.denote ω S env w).1 env) (e₁.denote ω S env w).2).steps ≤
+      e₂'.cost κ C hb.up) :
+    ((Exp.let_ e₁ e₂).exec ω S κ C hb env w).steps ≤ (Exp.let_ e₁ e₂').cost κ C hb :=
   Exp.let_steps_le ω κ hb e₁ e₂ env w _ h
 
 /-- The steps of a loop that stops by iteration `m`, which are at most the static cost of the same
@@ -119,29 +121,29 @@ loop with the count `m + 1`. `P i st` is an invariant of the accumulator and the
 at iteration `i`, which holds at the start, which each iteration that runs keeps, and from which
 the condition is false once `i ≥ m`. -/
 theorem Exp.loop_steps_le_count {Γ ts : List Ty} {s u : Ty} (ω : Oracle) (κ : CostModel) (hb : Hb)
-    (n : Nat) (cs : Carry Γ ts) (init : Atom Γ s) (c : Exp (.usize :: s :: Γ) .bool)
-    (body : Exp (.usize :: s :: Γ) (.pair s (.tup ts))) (k : Exp (s :: Γ) u) (env : Env Γ)
+    (n : Nat) (cs : Carry Γ ts) (init : Atom Γ s) (c : Exp Δ (.usize :: s :: Γ) .bool)
+    (body : Exp Δ (.usize :: s :: Γ) (.pair s (.tup ts))) (k : Exp Δ (s :: Γ) u) (env : Env Γ)
     (w : World) (m : Nat) (P : Nat → s.carrier × (Ty.tup ts).carrier → Prop)
     (h0 : P 0 (init.denote env, cs.get env))
     (hstep : ∀ i st w, P i st →
-      (c.denote ω (.cons (UInt64.ofNat i) (.cons st.1 (cs.set env st.2))) w).1 = true →
-      P (i + 1) (body.denote ω (.cons (UInt64.ofNat i) (.cons st.1 (cs.set env st.2)))
-        (c.denote ω (.cons (UInt64.ofNat i) (.cons st.1 (cs.set env st.2))) w).2).1)
+      (c.denote ω S (.cons (UInt64.ofNat i) (.cons st.1 (cs.set env st.2))) w).1 = true →
+      P (i + 1) (body.denote ω S (.cons (UInt64.ofNat i) (.cons st.1 (cs.set env st.2)))
+        (c.denote ω S (.cons (UInt64.ofNat i) (.cons st.1 (cs.set env st.2))) w).2).1)
     (hstop : ∀ i st w, P i st → m ≤ i →
-      (c.denote ω (.cons (UInt64.ofNat i) (.cons st.1 (cs.set env st.2))) w).1 = false) :
-    ((Exp.loop n cs init c body k).exec ω κ hb env w).steps ≤
-      (Exp.loop (m + 1) cs init c body k).cost κ hb := by
+      (c.denote ω S (.cons (UInt64.ofNat i) (.cons st.1 (cs.set env st.2))) w).1 = false) :
+    ((Exp.loop n cs init c body k).exec ω S κ C hb env w).steps ≤
+      (Exp.loop (m + 1) cs init c body k).cost κ C hb := by
   simp only [Exp.exec, Exp.cost]
   have hl := loopExec_steps_inv { κ with iter := κ.iter + s.words * κ.word }
-    (fun i st w => c.exec ω κ .copy (.cons i (.cons st.1 (cs.set env st.2))) w)
-    (fun i st w => body.exec ω κ (Hb.of !ts.isEmpty) (.cons i (.cons st.1 (cs.set env st.2))) w)
-    (c.cost κ .copy) (body.cost κ (Hb.of !ts.isEmpty)) m P
-    (fun _ _ _ => Exp.exec_steps_le _ _ _ _ _) (fun _ _ _ => Exp.exec_steps_le _ _ _ _ _)
+    (fun i st w => c.exec ω S κ C .copy (.cons i (.cons st.1 (cs.set env st.2))) w)
+    (fun i st w => body.exec ω S κ C (Hb.of !ts.isEmpty) (.cons i (.cons st.1 (cs.set env st.2))) w)
+    (c.cost κ C .copy) (body.cost κ C (Hb.of !ts.isEmpty)) m P
+    (fun _ _ _ => Exp.exec_steps_le (S := S) (C := C) _ _ _ _ _) (fun _ _ _ => Exp.exec_steps_le (S := S) (C := C) _ _ _ _ _)
     (fun i a w hP hc => by
       simp only [Exp.exec_val, Exp.exec_world] at hc ⊢; exact hstep i a w hP hc)
     (fun i a w hP hm => by simp only [Exp.exec_val]; exact hstop i a w hP hm)
     n 0 (init.denote env, cs.get env) w h0
-  have hk := Exp.exec_steps_le ω κ (hb := hb.up) k
+  have hk := Exp.exec_steps_le ω κ (S := S) (C := C) (hb := hb.up) k
   simp only [Nat.sub_zero] at hl
   generalize (loopExec _ _ _ n 0 _ w) = r at hl ⊢
   have := hk (.cons r.val.1 (cs.set env r.val.2)) r.world
@@ -150,13 +152,13 @@ theorem Exp.loop_steps_le_count {Γ ts : List Ty} {s u : Ty} (ω : Oracle) (κ :
 
 /-- The static cost of `e.withCount m` grows with `m`. -/
 theorem Exp.withCount_cost_mono (κ : CostModel) {a b : Nat} (h : a ≤ b) {Γ : List Ty} {t : Ty}
-    (hb : Hb) (e : Exp Γ t) : (e.withCount a).cost κ hb ≤ (e.withCount b).cost κ hb := by
+    (hb : Hb) (e : Exp Δ Γ t) : (e.withCount a).cost κ C hb ≤ (e.withCount b).cost κ C hb := by
   induction e generalizing hb with
   | let_ e₁ e₂ _ ih₂ => simp only [Exp.withCount, Exp.cost]; have := ih₂ hb.up; omega
   | @loop _ ts s _ n cs init c body k =>
     simp only [Exp.withCount, Exp.cost]
     have := Nat.mul_le_mul_right
-      (κ.iter + s.words * κ.word + c.cost κ .copy + body.cost κ (Hb.of !ts.isEmpty)) h
+      (κ.iter + s.words * κ.word + c.cost κ C .copy + body.cost κ C (Hb.of !ts.isEmpty)) h
     omega
   | _ => simp [Exp.withCount]
 
@@ -188,26 +190,26 @@ theorem loopExec_steps_pot {σ : Type} (κ : CostModel) (cond : UInt64 → σ �
 /-- The steps of a loop term bounded by a potential `Φ` of the accumulator and the carried
 variables, by `loopExec_steps_pot`: each iteration that runs costs at most what it lowers `Φ` by. -/
 theorem Exp.loop_steps_pot {Γ ts : List Ty} {s u : Ty} (ω : Oracle) (κ : CostModel) (hb : Hb)
-    (n : Nat) (cs : Carry Γ ts) (init : Atom Γ s) (c : Exp (.u64 :: s :: Γ) .bool)
-    (body : Exp (.u64 :: s :: Γ) (.pair s (.tup ts))) (k : Exp (s :: Γ) u) (env : Env Γ)
+    (n : Nat) (cs : Carry Γ ts) (init : Atom Γ s) (c : Exp Δ (.u64 :: s :: Γ) .bool)
+    (body : Exp Δ (.u64 :: s :: Γ) (.pair s (.tup ts))) (k : Exp Δ (s :: Γ) u) (env : Env Γ)
     (w : World) (Φ : s.carrier × (Ty.tup ts).carrier → Nat)
     (hstep : ∀ i st w,
-      (c.exec ω κ .copy (.cons i (.cons st.1 (cs.set env st.2))) w).val = true →
-      κ.iter + s.words * κ.word + c.cost κ .copy +
-        (body.exec ω κ (Hb.of !ts.isEmpty) (.cons i (.cons st.1 (cs.set env st.2)))
-          (c.exec ω κ .copy (.cons i (.cons st.1 (cs.set env st.2))) w).world).steps +
-        Φ (body.exec ω κ (Hb.of !ts.isEmpty) (.cons i (.cons st.1 (cs.set env st.2)))
-          (c.exec ω κ .copy (.cons i (.cons st.1 (cs.set env st.2))) w).world).val ≤ Φ st) :
-    ((Exp.loop n cs init c body k).exec ω κ hb env w).steps ≤
+      (c.exec ω S κ C .copy (.cons i (.cons st.1 (cs.set env st.2))) w).val = true →
+      κ.iter + s.words * κ.word + c.cost κ C .copy +
+        (body.exec ω S κ C (Hb.of !ts.isEmpty) (.cons i (.cons st.1 (cs.set env st.2)))
+          (c.exec ω S κ C .copy (.cons i (.cons st.1 (cs.set env st.2))) w).world).steps +
+        Φ (body.exec ω S κ C (Hb.of !ts.isEmpty) (.cons i (.cons st.1 (cs.set env st.2)))
+          (c.exec ω S κ C .copy (.cons i (.cons st.1 (cs.set env st.2))) w).world).val ≤ Φ st) :
+    ((Exp.loop n cs init c body k).exec ω S κ C hb env w).steps ≤
       κ.loop + s.words * κ.word + Φ (init.denote env, cs.get env) +
-        (κ.iter + s.words * κ.word + c.cost κ .copy) + k.cost κ hb.up := by
+        (κ.iter + s.words * κ.word + c.cost κ C .copy) + k.cost κ C hb.up := by
   simp only [Exp.exec]
   have hl := loopExec_steps_pot { κ with iter := κ.iter + s.words * κ.word }
-    (fun i st w => c.exec ω κ .copy (.cons i (.cons st.1 (cs.set env st.2))) w)
-    (fun i st w => body.exec ω κ (Hb.of !ts.isEmpty) (.cons i (.cons st.1 (cs.set env st.2))) w)
-    (c.cost κ .copy) Φ (fun _ _ _ => Exp.exec_steps_le _ _ _ _ _) hstep
+    (fun i st w => c.exec ω S κ C .copy (.cons i (.cons st.1 (cs.set env st.2))) w)
+    (fun i st w => body.exec ω S κ C (Hb.of !ts.isEmpty) (.cons i (.cons st.1 (cs.set env st.2))) w)
+    (c.cost κ C .copy) Φ (fun _ _ _ => Exp.exec_steps_le (S := S) (C := C) _ _ _ _ _) hstep
     n 0 (init.denote env, cs.get env) w
-  have hk := Exp.exec_steps_le ω κ (hb := hb.up) k
+  have hk := Exp.exec_steps_le ω κ (S := S) (C := C) (hb := hb.up) k
   generalize (loopExec _ _ _ n 0 _ w) = r at hl ⊢
   have := hk (.cons r.val.1 (cs.set env r.val.2)) r.world
   simp only at hl

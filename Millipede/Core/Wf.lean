@@ -47,6 +47,8 @@ ones.
 
 namespace Millipede
 
+variable {Δ : List FSig} {S : FEnv Δ}
+
 /-- A selector in a place path. -/
 inductive Sel where
   /-- the struct field with this number, `Lens.index` -/
@@ -263,9 +265,9 @@ def checkBody (check : List BS → Option (List BS)) (bs : List BS) : Bool :=
   | none => false
 
 /-- The checker, which returns the state after `e`, or `none` on a violation. -/
-def Exp.check : {Γ : List Ty} → {t : Ty} → Exp Γ t → List BS → Option (List BS)
+def Exp.check : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t → List BS → Option (List BS)
   | _, _, .atom a, st => a.use st
-  | _, _, @Exp.let_ _ s _ e₁ e₂, st => do
+  | _, _, @Exp.let_ _ _ s _ e₁ e₂, st => do
     let s₁ ← e₁.check (enterBlock st)
     let s₂ ← e₂.check (BS.fresh .own s.linear :: exitBlock st s₁)
     popDone s₂
@@ -275,12 +277,12 @@ def Exp.check : {Γ : List Ty} → {t : Ty} → Exp Γ t → List BS → Option 
     let s₂ ← e₂.check st
     if s₁ == s₂ then some s₁ else none
   | _, _, .prim _ args, st => args.use st
-  | _, _, @Exp.call _ ps _ _ body args, st => do
+  | _, _, @Exp.callB _ _ ps _ _ body args, st => do
     let st ← args.use st
     if checkBody body.check (initCtx ps) then some st else none
   | _, _, .ok a, st => a.use st
   | _, _, .err a, st => a.use st
-  | _, _, @Exp.match_ _ ε α _ s eE eO, st => do
+  | _, _, @Exp.match_ _ _ ε α _ s eE eO, st => do
     let st ← s.use st
     let sE ← eE.check (BS.fresh .own ε.linear :: st)
     let sO ← eO.check (BS.fresh .own α.linear :: st)
@@ -299,7 +301,7 @@ def Exp.check : {Γ : List Ty} → {t : Ty} → Exp Γ t → List BS → Option 
     let st ← a.use st
     let st ← p.access st .write
     k.check st
-  | _, _, @Exp.case _ _ pt qt _ s _ eP eQ, st => do
+  | _, _, @Exp.case _ _ _ pt qt _ s _ eP eQ, st => do
     let st ← s.use st
     let sP ← eP.check (BS.fresh .own pt.linear :: st)
     let sQ ← eQ.check (BS.fresh .own qt.linear :: st)
@@ -332,14 +334,19 @@ def Exp.check : {Γ : List Ty} → {t : Ty} → Exp Γ t → List BS → Option 
     let sb ← popDone sb
     let sk ← k.check (BS.fresh .own u.linear :: exitBlock st₀ sb)
     popDone sk
-  | _, _, .callRef (r := r) _ _ body args k, st => do
+  | _, _, .callRefB (r := r) _ _ body args k, st => do
     let st₁ ← args.use st
     if checkBody body.check (args.binders st) then
       let sk ← k.check (BS.fresh .own r.linear :: exitBlock st st₁)
       popDone sk
     else none
+  | _, _, .call _ args, st => args.use st
+  | _, _, .callRef (r := r) _ args k, st => do
+    let st₁ ← args.use st
+    let sk ← k.check (BS.fresh .own r.linear :: exitBlock st st₁)
+    popDone sk
   | _, _, .guard g, st => g.use st
-  | _, _, @Exp.loop _ _ s _ _ cs init c body k, st => do
+  | _, _, @Exp.loop _ _ _ s _ _ cs init c body k, st => do
     if !cs.distinct then none
     let st ← init.use st
     let st ← cs.use st
@@ -355,11 +362,11 @@ def Exp.check : {Γ : List Ty} → {t : Ty} → Exp Γ t → List BS → Option 
 
 /-- The checker on a term, with the binders of its context owned and unconstrained at the end.
 Callers and `Fn.wf` constrain them. -/
-def Exp.wf {Γ : List Ty} {t : Ty} (e : Exp Γ t) : Bool := (e.check (initCtx Γ)).isSome
+def Exp.wf {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) : Bool := (e.check (initCtx Γ)).isSome
 
 /-- A function is well formed when its body passes the checker and consumes each linear
 parameter. -/
-def Fn.wf {ps : List Ty} {r : Ty} (f : Fn ps r) : Bool :=
+def Fn.wf {ps : List Ty} {r : Ty} (f : Fn Δ ps r) : Bool :=
   checkBody f.body.check (initCtx ps)
 
 /-- The binders a callee is checked with, for parameter types `ps`, argument modes `ms` and
@@ -370,7 +377,7 @@ def refBinders : List Ty → List Mode → List Bool → List BS
 
 /-- A function with reference parameters is well formed for the argument modes `ms` and the
 slice-view flags `vs`, one of each per parameter. -/
-def FnRef.wf {ps os : List Ty} {r : Ty} (f : FnRef ps os r) (ms : List Mode) (vs : List Bool) :
+def FnRef.wf {ps os : List Ty} {r : Ty} (f : FnRef Δ ps os r) (ms : List Mode) (vs : List Bool) :
     Bool :=
   checkBody f.body.check (refBinders ps ms vs)
 

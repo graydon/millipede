@@ -37,16 +37,16 @@ each word parameter and for its result, and none for an array parameter. -/
 abbrev Buf : Ty := .arr ⟨UInt8⟩ 1024
 
 /-- The word 7. -/
-def w7 {Γ : List Ty} : Exp Γ .u64 := .atom (.lit (7 : UInt64))
+def w7 {Γ : List Ty} : Exp [] Γ .u64 := .atom (.lit (7 : UInt64))
 
 /-- `let x := 7; x`. -/
-def oneWord {Γ : List Ty} : Exp Γ .u64 := .let_ w7 (.atom (.var .here))
+def oneWord {Γ : List Ty} : Exp [] Γ .u64 := .let_ w7 (.atom (.var .here))
 
 #guard (Exp.let_ (.atom (.lit (Vector.replicate 1024 (0 : UInt8)) : Atom [] Buf)) w7).slotWords == 0
-#guard (oneWord : Exp [] .u64).slotWords == 1
-#guard (Exp.let_ w7 oneWord : Exp [] .u64).slotWords == 2
-#guard (Exp.ite (.lit true) oneWord oneWord : Exp [] .u64).slotWords == 1
-#guard calleeWords (w7 : Exp [Buf, .u64] .u64) == 2
+#guard (oneWord : Exp [] [] .u64).slotWords == 1
+#guard (Exp.let_ w7 oneWord : Exp [] [] .u64).slotWords == 2
+#guard (Exp.ite (.lit true) oneWord oneWord : Exp [] [] .u64).slotWords == 1
+#guard calleeWords (w7 : Exp [] [Buf, .u64] .u64) == 2
 
 /-- The most that a stack bound may exceed the deepest stack of a run, as a factor. -/
 def stackFactor : Nat := 3

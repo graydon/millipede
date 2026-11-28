@@ -344,7 +344,7 @@ variable {κ : CostModel} {ω : Oracle} {L : Span}
 /-- `let x := { let r = &p; body }; k` for a two-element place `p`. The binder's slot holds the
 two elements' addresses, and the body reads them in place. -/
 theorem msound_borrowShr_pairG {Γ : List Ty} {T : Ty} {u v : Ty} (p : Place Γ (.pair T T))
-    (body : Exp (Ty.pair T T :: Γ) u) (k : Exp (u :: Γ) v) (hW16 : p.slotW = 16)
+    (body : Exp [] (Ty.pair T T :: Γ) u) (k : Exp [] (u :: Γ) v) (hW16 : p.slotW = 16)
     (hloc : ∀ o, p.refLoc o = .ref2 o) (hno : ∀ ρ, p.alias? ρ = none) (hVb : body.VSafe 0 .none = true)
     (hP : ∀ {W ρ S n bp env h}, Lay bp n Γ ρ S W → MEnvRel h bp env ρ S → p.ok env → p.NH S →
       p.Lawful → (ρ.getD p.root default).isSlot = false → ∃ Ai Aj Hl, PairAt p ρ S W n bp env h Ai Aj Hl)
@@ -377,7 +377,7 @@ two elements' addresses, the body updates them in place and hands the binder bac
 the lender's hole is the place's region. When the borrow ends, the memory represents the write-back
 of the pair. -/
 theorem msound_borrowMut_pairG {Γ : List Ty} {T : Ty} {u v : Ty} (p : Place Γ (.pair T T))
-    (body : Exp (Ty.pair T T :: Γ) (.pair u (Ty.pair T T))) (k : Exp (u :: Γ) v)
+    (body : Exp [] (Ty.pair T T :: Γ) (.pair u (Ty.pair T T))) (k : Exp [] (u :: Γ) v)
     (hW16 : p.slotW = 16) (hloc : ∀ o, p.refLoc o = .ref2 o) (hno : ∀ ρ, p.alias? ρ = none)
     (hCb : body.Conf (borrowTl u (Ty.pair T T)) = true)
     (hVb : body.VSafe 0 (borrowTl u (Ty.pair T T)) = true)
@@ -425,8 +425,8 @@ theorem msound_borrowMut_pairG {Γ : List Ty} {T : Ty} {u v : Ty} (p : Place Γ 
 
 /-- `let x := { let r = &(q[i], q[j]); body }; k`. -/
 theorem msound_borrowShr_pair2 {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty} [Inhabited T.carrier]
-    (q : Place Γ (.arr T N)) (i j : Atom Γ .u64) (body : Exp (Ty.pair T T :: Γ) u)
-    (k : Exp (u :: Γ) v) (hc : q.contig = true) (hVb : body.VSafe 0 .none = true)
+    (q : Place Γ (.arr T N)) (i j : Atom Γ .u64) (body : Exp [] (Ty.pair T T :: Γ) u)
+    (k : Exp [] (u :: Γ) v) (hc : q.contig = true) (hVb : body.VSafe 0 .none = true)
     (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
     MSoundAt κ ω (.borrowShr (.pair2 q i j) body k) :=
   msound_borrowShr_pairG _ body k rfl (fun _ => rfl) (fun _ => rfl) hVb
@@ -435,8 +435,8 @@ theorem msound_borrowShr_pair2 {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty} [Inh
 /-- `let x := { let r = &mut (q[i], q[j]); body }; k`. The lender's hole is the whole array, and
 when the borrow ends the memory represents the write-back of the pair. -/
 theorem msound_borrowMut_pair2 {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty} [Inhabited T.carrier]
-    (q : Place Γ (.arr T N)) (i j : Atom Γ .u64) (body : Exp (Ty.pair T T :: Γ) (.pair u (Ty.pair T T)))
-    (k : Exp (u :: Γ) v) (hc : q.contig = true) (hCb : body.Conf (borrowTl u (Ty.pair T T)) = true)
+    (q : Place Γ (.arr T N)) (i j : Atom Γ .u64) (body : Exp [] (Ty.pair T T :: Γ) (.pair u (Ty.pair T T)))
+    (k : Exp [] (u :: Γ) v) (hc : q.contig = true) (hCb : body.Conf (borrowTl u (Ty.pair T T)) = true)
     (hVb : body.VSafe 0 (borrowTl u (Ty.pair T T)) = true)
     (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
     MSoundAt κ ω (.borrowMut (.pair2 q i j) body k) :=

@@ -52,7 +52,7 @@ def envBytes : {Γ : List Ty} → Env Γ → List UInt8
 
 /-- Runs the memory lowering of `e` for `fuel` transitions and returns the result's bytes, the
 events and the clock. -/
-def memRun (κ : CostModel) (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Γ t) (env : Env Γ)
+def memRun (κ : CostModel) (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (env : Env Γ)
     (fuel : Nat) : List UInt8 × List Event × Nat :=
   let d := ctxSize Γ
   let bs := envBytes env
@@ -62,13 +62,13 @@ def memRun (κ : CostModel) (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Γ t)
 
 /-- The source's counterpart of `memRun`: the encoding of the value of `denote`, the events of
 `denote` and the step count of `exec`. -/
-def memCore (κ : CostModel) (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Γ t) (env : Env Γ) :
+def memCore (κ : CostModel) (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (env : Env Γ) :
     List UInt8 × List Event × Nat :=
-  let r := e.denote ω env World.init
-  (Data.encodeBytes r.1, r.2.events, (e.exec ω κ .copy env World.init).steps)
+  let r := e.denote ω .nil env World.init
+  (Data.encodeBytes r.1, r.2.events, (e.exec ω .nil κ .nil .copy env World.init).steps)
 
 /-- Whether the lowered run and the source agree. -/
-def agree (κ : CostModel) (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Γ t) (env : Env Γ)
+def agree (κ : CostModel) (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (env : Env Γ)
     (fuel : Nat) : Bool :=
   memRun κ ω e env fuel == memCore κ ω e env
 
@@ -92,9 +92,9 @@ The arguments cover operand order, division and remainder by zero, shifts of 64 
 wrap-around. -/
 
 /-- `p x y` with the parameters `x y`, where `y` has index 0. -/
-def binU {r : Ty} (p : Prim [.u64, .u64] r) : Exp [.u64, .u64] r := .prim p (.cons v1 (.cons v0 .nil))
+def binU {r : Ty} (p : Prim [.u64, .u64] r) : Exp [] [.u64, .u64] r := .prim p (.cons v1 (.cons v0 .nil))
 /-- `p a b` on booleans. -/
-def binB (p : Prim [.bool, .bool] .bool) : Exp [.bool, .bool] .bool :=
+def binB (p : Prim [.bool, .bool] .bool) : Exp [] [.bool, .bool] .bool :=
   .prim p (.cons v1 (.cons v0 .nil))
 
 /-- Flat agrees with the source on every `U64` primitive for the arguments `x y`. -/
@@ -108,14 +108,14 @@ def primsAgree (x y : UInt64) : Bool :=
   agree κ2 ω0 (binU .eq) env 100 && agree κ2 ω0 (binU .ne) env 100 &&
   agree κ2 ω0 (binU .ult) env 100 && agree κ2 ω0 (binU .ule) env 100 &&
   agree κ2 ω0 (binU .ugt) env 100 && agree κ2 ω0 (binU .uge) env 100 &&
-  agree κ2 ω0 (.prim .bnot (.cons v0 .nil) : Exp [.u64, .u64] .u64) env 100
+  agree κ2 ω0 (.prim .bnot (.cons v0 .nil) : Exp [] [.u64, .u64] .u64) env 100
 
 /-- Flat agrees with the source on every `Bool` primitive for the arguments `a b`. -/
 def boolsAgree (a b : Bool) : Bool :=
   let env : Env [.bool, .bool] := .cons b (.cons a .nil)
   agree κ2 ω0 (binB .and) env 100 && agree κ2 ω0 (binB .or) env 100 &&
   agree κ2 ω0 (binB .beq) env 100 &&
-  agree κ2 ω0 (.prim .not (.cons v0 .nil) : Exp [.bool, .bool] .bool) env 100
+  agree κ2 ω0 (.prim .not (.cons v0 .nil) : Exp [] [.bool, .bool] .bool) env 100
 
 example : primsAgree 3 5 = true := by decide +kernel
 example : primsAgree 5 3 = true := by decide +kernel
@@ -150,7 +150,7 @@ example : agree κ2 ω0 checkedDiv.fn.body (.cons 0 (.cons 9 .nil)) 1000 := by d
 
 /-- A loop whose accumulator is a `Result`, in the surface syntax
 `let mut r := ok 0; for i in 0...<6 do r := match r with | err e => err e | ok a => if a < 3 then ok (a+1) else err (a+i)`. -/
-def resLoop : Exp [] R :=
+def resLoop : Exp [] [] R :=
   .loop0 6 (.lit (.ok 0)) (.atom (.lit true))
     (.match_ v1 (.err v0)
       (.let_ (bin .ult v0 (.lit 3))
@@ -161,7 +161,7 @@ example : agree κ2 ω0 resLoop .nil 1000 := by decide +kernel
 /-! ## Externs -/
 
 /-- `let r := write(1, "hi\n"); let q := write(r, "x"); r + q` -/
-def twoWrites : Exp [] .u64 :=
+def twoWrites : Exp [] [] .u64 :=
   .let_ (.ext .write (.word (.lit 1) (.bufIn (.const hiBytes) .nil)))
     (.let_ (.ext .write (.word v0 (.bufIn (.const [120]) .nil)))
       (bin .add v1 v0))
@@ -173,17 +173,17 @@ def twoWrites : Exp [] .u64 :=
 /-- `exit` inside a loop, in the surface syntax
 `let mut acc := 0; for i in 0...<10 do acc := (if i == 3 then exit(7) else 0) + acc + i`.
 The Flat run stops at `exit` with the world of `exec` and a clock no greater than that of `exec`. -/
-def exitLoop : Exp [] .u64 :=
+def exitLoop : Exp [] [] .u64 :=
   .loop0 10 (.lit 0) (.atom (.lit true))
     (.let_ (bin .eq v0 (.lit 3))
       (.let_ (.ite v0 (.ext .exit (.word (.lit 7) .nil)) (.atom (.lit 0)))
         (.let_ (bin .add v0 v3) (bin .add v0 v3))))
 
-#guard (memRun κ2 ωc exitLoop .nil 3000).2.1 = (exitLoop.denote ωc .nil World.init).2.events
+#guard (memRun κ2 ωc exitLoop .nil 3000).2.1 = (exitLoop.denote ωc .nil .nil World.init).2.events
 #guard (memRun κ2 ωc exitLoop .nil 3000).2.1 = [⟨"exit", [7], [], 0, []⟩]
-#guard (memRun κ2 ωc exitLoop .nil 3000).2.2 ≤ (exitLoop.exec ωc κ2 .copy .nil World.init).steps
+#guard (memRun κ2 ωc exitLoop .nil 3000).2.2 ≤ (exitLoop.exec ωc .nil κ2 .nil .copy .nil World.init).steps
 /- The Flat run does strictly less work than `exec`, which keeps going after `exit`. -/
-#guard (memRun κ2 ωc exitLoop .nil 3000).2.2 < (exitLoop.exec ωc κ2 .copy .nil World.init).steps
+#guard (memRun κ2 ωc exitLoop .nil 3000).2.2 < (exitLoop.exec ωc .nil κ2 .nil .copy .nil World.init).steps
 
 /-! ## Programs (reactors) -/
 
@@ -249,8 +249,8 @@ example : (lower counter).toBool = true := by decide +kernel
 #guard memRun κ2 ω0 runCmd (.cons (.mul 3) (.cons 5 .nil)) 1000 =
     memCore κ2 ω0 runCmd (.cons (.mul 3) (.cons 5 .nil))
 /- Building a variant. -/
-#guard memRun κ2 ω0 (Exp.mk Cmd.addC (.cons (.lit 4) .nil) : Exp [] CMD) .nil 200 =
-    memCore κ2 ω0 (Exp.mk Cmd.addC (.cons (.lit 4) .nil) : Exp [] CMD) .nil
+#guard memRun κ2 ω0 (Exp.mk Cmd.addC (.cons (.lit 4) .nil) : Exp [] [] CMD) .nil 200 =
+    memCore κ2 ω0 (Exp.mk Cmd.addC (.cons (.lit 4) .nil) : Exp [] [] CMD) .nil
 
 /-! ## References as addresses -/
 
@@ -274,7 +274,7 @@ example : (Exp.memOk swapFields, Exp.memOk addFields, Exp.memOk useBump) = (true
 
 /-- A scoped mutable borrow `{ let r = &mut p.y; r := r + 5 }; p.x + p.y`, written through the
 pointer, whose body hands back the reference itself. -/
-def borrowY : Exp [PT] .u64 :=
+def borrowY : Exp [] [PT] .u64 :=
   .borrowMut (.field (.var .here) Pt.ly)
     (.let_ (bin .add v0 (.lit 5))
       (.assign (.var (.there .here)) v0
@@ -289,7 +289,7 @@ example : borrowY.memOk = true := by decide
 
 /-- In `{ let r = &mut p.y; r := p.x + 10 }; p.y` the body reads the lender's other field while
 the `&mut` borrow is live, which is allowed because the paths do not overlap. -/
-def holeRead : Exp [PT] .u64 :=
+def holeRead : Exp [] [PT] .u64 :=
   .borrowMut (.field (.var .here) Pt.ly)
     (.let_ (.read (.field (.var (.there .here)) Pt.lx))
       (.let_ (bin .add v0 (.lit 10))
@@ -302,7 +302,7 @@ example : holeRead.memOk = true := by decide
 #guard memRun κ2 ω0 holeRead (.cons ⟨3, 4⟩ .nil) 3000 = memCore κ2 ω0 holeRead (.cons ⟨3, 4⟩ .nil)
 #guard (memRun κ2 ω0 holeRead (.cons ⟨3, 4⟩ .nil) 3000).1 = Data.encodeBytes (13 : UInt64)
 /-- Reading the lent field itself inside the borrow, which the checker rejects. -/
-def holeSame : Exp [PT] .u64 :=
+def holeSame : Exp [] [PT] .u64 :=
   .borrowMut (.field (.var .here) Pt.ly)
     (.let_ (.read (.field (.var (.there .here)) Pt.ly))
       (.mk (pairC .unit .u64) (.cons (.lit ()) (.cons v1 .nil))))
@@ -310,7 +310,7 @@ def holeSame : Exp [PT] .u64 :=
 example : holeSame.wf = false := by decide
 
 /-- The shared borrow `{ let r = &p.x; r + p.y }`, read in place next to the lender. -/
-def shrX : Exp [PT] .u64 :=
+def shrX : Exp [] [PT] .u64 :=
   .borrowShr (.field (.var .here) Pt.lx)
     (.let_ (.read (.field (.var (.there .here)) Pt.ly)) (bin .add v1 v0))
     (.atom v0)
@@ -318,7 +318,7 @@ example : shrX.wf = true := by decide
 #guard memRun κ2 ω0 shrX (.cons ⟨20, 22⟩ .nil) 2000 = memCore κ2 ω0 shrX (.cons ⟨20, 22⟩ .nil)
 
 /-- The body of a borrow `r` of a whole `Pt`, `r.y := r.x + 5`, which hands `r` back. -/
-def wholeBody : Exp [PT, PT] (.pair .unit PT) :=
+def wholeBody : Exp [] [PT, PT] (.pair .unit PT) :=
   .let_ (.read (.field (.var .here) Pt.lx))
     (.let_ (bin .add v0 (.lit 5))
       (.assign (.field (.var (.there (.there .here))) Pt.ly) v0
@@ -326,7 +326,7 @@ def wholeBody : Exp [PT, PT] (.pair .unit PT) :=
 
 /-- `{ let r = &mut p; r.y := r.x + 5 }; p.y`. The borrow of the whole owned variable `p` is
 bound at `p`'s own location, so no address is stored when it begins. -/
-def wholeY : Exp [PT] .u64 :=
+def wholeY : Exp [] [PT] .u64 :=
   .borrowMut (.var .here) wholeBody (.read (.field (.var (.there .here)) Pt.ly))
 example : wholeY.wf = true := by decide
 example : wholeY.memOk = true := by decide
@@ -338,13 +338,13 @@ example : wholeY.memOk = true := by decide
 /- The seeded bug of a binder at the lender's location plus 8 writes past `p`, and the comparison
 with the source fails. -/
 #guard (let s := nextN κ2 0 ω0 3000 ⟨.seq (lowerM wholeBody (borrowTl .unit PT) [.own 8, .own 0] 32 32)
-      (lowerM (.read (.field (.var (.there .here)) Pt.ly) : Exp [.unit, PT] .u64) .none
+      (lowerM (.read (.field (.var (.there .here)) Pt.ly) : Exp [] [.unit, PT] .u64) .none
         [.own 32, .own 0] 32 16), [], Frame.zero,
       fun a => (envBytes (Env.cons (t := PT) ⟨1, 2⟩ .nil)).getD a.toNat 0, World.init, 0⟩
     rd s.mem 16 8) ≠ (memCore κ2 ω0 wholeY (.cons ⟨1, 2⟩ .nil)).1
 
 /-- Writes two elements together, `a[0], a[2] := (7, 9); a`. -/
-def pair2Write : Exp [.arr .u64 3] (.arr .u64 3) :=
+def pair2Write : Exp [] [.arr .u64 3] (.arr .u64 3) :=
   .let_ (.mk (pairC .u64 .u64) (.cons (.lit 7) (.cons (.lit 9) .nil)))
     (.assign (.pair2 (.var (.there .here)) (.lit 0) (.lit 2)) v0 (.atom v1))
 example : pair2Write.memOk = true := by decide
@@ -354,7 +354,7 @@ example : pair2Write.memOk = true := by decide
 /-- An atom in a slot or a literal is stored straight at its place, the second field of
 element 1, whose offset is the displacement of the store:
 `a[1].y := 7; let s = a[0].x + 5; a[0].y := s; a`. -/
-def directW : Exp [.arr PT 2] (.arr PT 2) :=
+def directW : Exp [] [.arr PT 2] (.arr PT 2) :=
   .assign (.field (.index (.var .here) (.lit 1)) Pt.ly) (.lit 7)
     (.let_ (.read (.field (.index (.var .here) (.lit 0)) Pt.lx))
       (.let_ (bin .add v0 (.lit 5))
@@ -404,7 +404,7 @@ example : sliceDemo.memOk = true := by decide
     memCore κ2 ω0 sliceDemo (.cons #v[1, 2, 3, 4] .nil)
 
 /-- In `{ let r = &a[1..3]; r[1] }` element 1 of the view is element 2 of the array. -/
-def sliceRead : Exp [.arr .u64 4] .u64 :=
+def sliceRead : Exp [] [.arr .u64 4] .u64 :=
   .borrowShr (.range (.var .here) (.lit 1) (.lit 2)) (.read (.slot (.var .here) (.lit 1))) (.atom v0)
 example : sliceRead.memOk = true := by decide
 #guard memRun κ2 ω0 sliceRead (.cons #v[10, 20, 30, 40] .nil) 3000 =
@@ -418,13 +418,13 @@ example : sliceRead.memOk = true := by decide
 
 /-- A view copied whole is refused, because in memory a view is only its first `len` elements,
 while its `Slots` type is laid out past them. -/
-def sliceCopy : Exp [.arr .u64 4] (.view .u64 4) :=
+def sliceCopy : Exp [] [.arr .u64 4] (.view .u64 4) :=
   .borrowShr (.range (.var .here) (.lit 1) (.lit 2)) (.atom v0) (.atom v0)
 example : sliceCopy.memOk = false := by decide
 example : sliceCopy.wf = true := by decide
 /-- A borrow body that hands back a fresh value instead of its reference is refused, because
 the value would have to be copied into the place. -/
-def borrowFresh : Exp [PT] .u64 :=
+def borrowFresh : Exp [] [PT] .u64 :=
   .borrowMut (.field (.var .here) Pt.ly)
     (.let_ (bin .add v0 (.lit 5)) (.mk (pairC .unit .u64) (.cons (.lit ()) (.cons v0 .nil))))
     (.read (.field (.var (.there .here)) Pt.ly))
@@ -529,7 +529,7 @@ example : (lower bumpProg).toBool = true := by decide +kernel
 
 /-- `guard (a[lo..lo+len])` for `a : [U64; 4]`, where `lo` and `len` are the variables 1 and 0.
 Its value is a `Result Unit Unit` whose tag is `lo + len ≤ 4`, computed without overflow. -/
-def guardRange : Exp [.u64, .u64, Ty.arr .u64 4] (Ty.result .unit .unit) :=
+def guardRange : Exp [] [.u64, .u64, Ty.arr .u64 4] (Ty.result .unit .unit) :=
   .guard (.valid (.range (.var (.there (.there .here))) v1 v0) rfl)
 
 #guard guardRange.memOk

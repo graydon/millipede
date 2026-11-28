@@ -225,19 +225,19 @@ example : ptStep.exp.memOk = true := by decide
 /-! ## The Core loop's meaning and checker -/
 
 /-- A loop that carries `x` and runs `x := x + i` for `i < 4`, followed by `x`. -/
-def coreSum : Exp [Ty.u64] Ty.u64 :=
+def coreSum : Exp [] [Ty.u64] Ty.u64 :=
   .loop 4 (.cons .here .nil) (.lit ()) (.atom (.lit true))
     (.let_ (.prim .add (.cons (.var (.there (.there .here))) (.cons (.var .here) .nil)))
       (.assign (.var (.there (.there (.there .here)))) (.var .here)
         (.mk (Ctor.tupMk .unit [.u64]) (.cons (.lit ()) (.cons (.var (.there (.there (.there .here)))) .nil)))))
     (.atom (.var (.there .here)))
 
-example : coreSum.denote ω0 (.cons 10 .nil) World.init = (16, World.init) := rfl
+example : coreSum.denote ω0 .nil (.cons 10 .nil) World.init = (16, World.init) := rfl
 example : coreSum.wf = true := by decide
 example : coreSum.memOk = true := by decide
 
 /-- A loop that carries the same variable twice, which the checker and `compile` both refuse. -/
-def coreTwice : Exp [Ty.u64] Ty.u64 :=
+def coreTwice : Exp [] [Ty.u64] Ty.u64 :=
   .loop 4 (.cons .here (.cons .here .nil)) (.lit ()) (.atom (.lit true))
     (.mk (Ctor.tupMk .unit [.u64, .u64]) (.cons (.lit ()) (.cons (.var (.there (.there .here)))
       (.cons (.var (.there (.there .here))) .nil))))
@@ -248,14 +248,14 @@ example : coreTwice.memOk = false := by decide
 
 /-- A body that hands back a literal instead of the carried variable itself. The checker and the
 value semantics accept it, and `compile` refuses it because the update is not in place. -/
-def coreNotInPlace : Exp [Ty.u64] Ty.u64 :=
+def coreNotInPlace : Exp [] [Ty.u64] Ty.u64 :=
   .loop 4 (.cons .here .nil) (.lit ()) (.atom (.lit true))
     (.mk (Ctor.tupMk .unit [.u64]) (.cons (.lit ()) (.cons (.lit 7) .nil)))
     (.atom (.var (.there .here)))
 
 example : coreNotInPlace.wf = true := by decide
 example : coreNotInPlace.memOk = false := by decide
-example : coreNotInPlace.denote ω0 (.cons 10 .nil) World.init = (7, World.init) := rfl
+example : coreNotInPlace.denote ω0 .nil (.cons 10 .nil) World.init = (7, World.init) := rfl
 
 /-! ## Obligations discharged automatically
 

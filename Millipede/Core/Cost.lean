@@ -10,7 +10,7 @@ public import Millipede.Core.Denote
 A `CostModel κ` holds one constant per construct. It is a variable in every theorem, and each
 backend supplies its own model and proves that its code stays within it. `Exp.cost κ hb e` is a
 static bound computed from the syntax, in which a conditional is bounded by the larger of its
-branches and a loop by `n` full iterations. `Exp.exec ω κ hb e env w` is an instrumented semantics,
+branches and a loop by `n` full iterations. `Exp.exec ω S κ C hb e env w` is an instrumented semantics,
 which computes the value and the world independently of `denote` and counts the steps of the path
 actually taken, charging each construct as it runs. `Exp.exec_sound` proves that, for every
 oracle, environment and world, `exec` agrees with `denote` and takes at most `cost` steps.
@@ -36,6 +36,8 @@ variable, which is mode `whole`, and such a tail atom pays no words.
 -/
 
 namespace Millipede
+
+variable {Δ : List FSig} {S : FEnv Δ} {C : CostEnv Δ}
 
 /-- One cost constant per construct. -/
 structure CostModel where
@@ -163,7 +165,7 @@ def Hb.mkW (ps : List Ty) (t : Ty) : Hb → Nat
 
 /-- Every tail of the term is variable `x`, through `let`, branches and the continuations of
 statements, so that its value is that variable's and can be handed back in place. -/
-def Exp.tailVar : {Γ : List Ty} → {t : Ty} → Exp Γ t → Nat → Bool
+def Exp.tailVar : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t → Nat → Bool
   | _, _, .atom (.var m), x => m.idx == x
   | _, _, .let_ _ e₂, x => e₂.tailVar (x + 1)
   | _, _, .ite _ e₁ e₂, x => e₁.tailVar x && e₂.tailVar x
@@ -174,45 +176,48 @@ def Exp.tailVar : {Γ : List Ty} → {t : Ty} → Exp Γ t → Nat → Bool
   | _, _, .take (dflt := _) _ _ k, x => k.tailVar (x + 1)
   | _, _, .borrowShr _ _ k, x => k.tailVar (x + 1)
   | _, _, .borrowMut _ _ k, x => k.tailVar (x + 1)
-  | _, _, .callRef _ _ _ _ k, x => k.tailVar (x + 1)
+  | _, _, .callRefB _ _ _ _ k, x => k.tailVar (x + 1)
   | _, _, .extMut _ _ k, x => k.tailVar (x + 1)
   | _, _, .loop _ _ _ _ _ k, x => k.tailVar (x + 1)
   | _, _, _, _ => false
 
-/-- The static step bound of a term, computed from syntax. -/
-def Exp.cost (κ : CostModel) : {Γ : List Ty} → {t : Ty} → Hb → Exp Γ t → Nat
+/-- The static step bound of a term, computed from syntax. A call by name is charged its callee's
+bound in the cost environment `C`. -/
+def Exp.cost (κ : CostModel) (C : CostEnv Δ) : {Γ : List Ty} → {t : Ty} → Hb → Exp Δ Γ t → Nat
   | _, _, hb, .atom (t := t) _ => κ.atom + hb.atomW t * κ.word
-  | _, _, hb, .let_ e₁ e₂ => κ.let_ + e₁.cost κ .copy + e₂.cost κ hb.up
-  | _, _, hb, .ite _ e₁ e₂ => κ.ite + max (e₁.cost κ hb) (e₂.cost κ hb)
+  | _, _, hb, .let_ e₁ e₂ => κ.let_ + e₁.cost κ C .copy + e₂.cost κ C hb.up
+  | _, _, hb, .ite _ e₁ e₂ => κ.ite + max (e₁.cost κ C hb) (e₂.cost κ C hb)
   | _, _, _, .prim p _ => p.cost κ
-  | _, _, _, .call (ps := ps) (r := r) _ body _ =>
-    κ.call + (ctxWords ps + r.words) * κ.word + body.cost κ .copy
+  | _, _, _, .callB (ps := ps) (r := r) _ body _ =>
+    κ.call + (ctxWords ps + r.words) * κ.word + body.cost κ C .copy
   | _, _, _, .ok (ε := ε) (α := α) _ => κ.ctor + (Ty.result ε α).words * κ.word
   | _, _, _, .err (ε := ε) (α := α) _ => κ.ctor + (Ty.result ε α).words * κ.word
   | _, _, hb, .match_ (ε := ε) (α := α) _ eE eO =>
-    κ.match_ + (Ty.result ε α).words * κ.word + max (eE.cost κ hb.up) (eO.cost κ hb.up)
+    κ.match_ + (Ty.result ε α).words * κ.word + max (eE.cost κ C hb.up) (eO.cost κ C hb.up)
   | _, _, _, .ext _ args => κ.ext + args.cost κ
-  | _, _, hb, .extMut _ args k => κ.ext + args.cost κ + k.cost κ hb.up
+  | _, _, hb, .extMut _ args k => κ.ext + args.cost κ + k.cost κ C hb.up
   | _, _, hb, .mk (ps := ps) (t := t) _ _ => κ.ctor + hb.mkW ps t * κ.word
   | _, _, _, .read (t := t) p => κ.mem + p.depth * κ.place + t.words * κ.word
-  | _, _, hb, .assign (t := t) p _ k => κ.mem + p.depth * κ.place + t.words * κ.word + k.cost κ hb
+  | _, _, hb, .assign (t := t) p _ k => κ.mem + p.depth * κ.place + t.words * κ.word + k.cost κ C hb
   | _, _, hb, .case (t := t) _ _ eP eQ =>
-    κ.match_ + t.words * κ.word + max (eP.cost κ hb.up) (eQ.cost κ hb.up)
+    κ.match_ + t.words * κ.word + max (eP.cost κ C hb.up) (eQ.cost κ C hb.up)
   | _, _, hb, .put (t := t) p _ _ k =>
-    κ.mem + (p.depth + 1) * κ.place + t.words * κ.word + k.cost κ hb
+    κ.mem + (p.depth + 1) * κ.place + t.words * κ.word + k.cost κ C hb
   | _, _, hb, .take (t := t) (dflt := _) p _ k =>
-    κ.mem + (p.depth + 1) * κ.place + t.words * κ.word + k.cost κ hb.up
+    κ.mem + (p.depth + 1) * κ.place + t.words * κ.word + k.cost κ C hb.up
   | _, _, hb, .borrowShr p body k =>
-    κ.ref + p.depth * κ.place + body.cost κ .copy + k.cost κ hb.up
+    κ.ref + p.depth * κ.place + body.cost κ C .copy + k.cost κ C hb.up
   | _, _, hb, .borrowMut p body k =>
-    κ.ref + p.depth * κ.place + body.cost κ .split + k.cost κ hb.up
-  | _, _, hb, .callRef (os := os) _ _ body args k =>
-    κ.call + args.cost κ + body.cost κ (Hb.of !os.isEmpty) + k.cost κ hb.up
+    κ.ref + p.depth * κ.place + body.cost κ C .split + k.cost κ C hb.up
+  | _, _, hb, .callRefB (os := os) _ _ body args k =>
+    κ.call + args.cost κ + body.cost κ C (Hb.of !os.isEmpty) + k.cost κ C hb.up
+  | _, _, _, .call (ps := ps) (r := r) m _ => κ.call + (ctxWords ps + r.words) * κ.word + C.get m
+  | _, _, hb, .callRef m args k => κ.call + args.cost κ + C.get m + k.cost κ C hb.up
   | _, _, _, .guard g => κ.mem + g.depth * κ.place
   | _, _, hb, .loop (ts := ts) (s := s) n _ _ c body k =>
     κ.loop + s.words * κ.word +
-      n * (κ.iter + s.words * κ.word + c.cost κ .copy + body.cost κ (Hb.of !ts.isEmpty)) +
-      k.cost κ hb.up
+      n * (κ.iter + s.words * κ.word + c.cost κ C .copy + body.cost κ C (Hb.of !ts.isEmpty)) +
+      k.cost κ C hb.up
 
 /-- The result of an instrumented run, which is the value, the world with its events, and the
 number of steps taken. -/
@@ -236,38 +241,39 @@ def loopExec {σ : Type} (κ : CostModel) (cond : UInt64 → σ → World → Ou
       ⟨r.val, r.world, κ.iter + c.steps + b.steps + r.steps⟩
 
 /-- The instrumented semantics, which returns the value, the world and the steps of the path
-actually taken. -/
-def Exp.exec (ω : Oracle) (κ : CostModel) :
-    {Γ : List Ty} → {t : Ty} → Hb → Exp Γ t → Env Γ → World → Out t.carrier
+actually taken. A call by name takes its value from the function environment `S` and is charged
+its callee's bound in the cost environment `C`. -/
+def Exp.exec (ω : Oracle) (S : FEnv Δ) (κ : CostModel) (C : CostEnv Δ) :
+    {Γ : List Ty} → {t : Ty} → Hb → Exp Δ Γ t → Env Γ → World → Out t.carrier
   | _, _, hb, .atom (t := t) a, env, w => ⟨a.denote env, w, κ.atom + hb.atomW t * κ.word⟩
   | _, _, hb, .let_ e₁ e₂, env, w =>
-    let r₁ := e₁.exec ω κ .copy env w
-    let r₂ := e₂.exec ω κ hb.up (.cons r₁.val env) r₁.world
+    let r₁ := e₁.exec ω S κ C .copy env w
+    let r₂ := e₂.exec ω S κ C hb.up (.cons r₁.val env) r₁.world
     ⟨r₂.val, r₂.world, κ.let_ + r₁.steps + r₂.steps⟩
   | _, _, hb, .ite c e₁ e₂, env, w =>
     match (c.denote env : Bool) with
-    | true => let r := e₁.exec ω κ hb env w; ⟨r.val, r.world, κ.ite + r.steps⟩
-    | false => let r := e₂.exec ω κ hb env w; ⟨r.val, r.world, κ.ite + r.steps⟩
+    | true => let r := e₁.exec ω S κ C hb env w; ⟨r.val, r.world, κ.ite + r.steps⟩
+    | false => let r := e₂.exec ω S κ C hb env w; ⟨r.val, r.world, κ.ite + r.steps⟩
   | _, _, _, .prim p args, env, w => ⟨p.denote (args.denote env), w, p.cost κ⟩
-  | _, _, _, .call (ps := ps) (r := rt) _ body args, env, w =>
-    let r := body.exec ω κ .copy (args.denote env) w
+  | _, _, _, .callB (ps := ps) (r := rt) _ body args, env, w =>
+    let r := body.exec ω S κ C .copy (args.denote env) w
     ⟨r.val, r.world, κ.call + (ctxWords ps + rt.words) * κ.word + r.steps⟩
   | _, _, _, .ok (ε := ε) (α := α) a, env, w =>
     ⟨Except.ok (a.denote env), w, κ.ctor + (Ty.result ε α).words * κ.word⟩
   | _, _, _, .err (ε := ε) (α := α) a, env, w =>
     ⟨Except.error (a.denote env), w, κ.ctor + (Ty.result ε α).words * κ.word⟩
-  | _, _, hb, @Exp.match_ _ ε α _ s eE eO, env, w =>
+  | _, _, hb, @Exp.match_ _ _ ε α _ s eE eO, env, w =>
     match (s.denote env : Except ε.carrier α.carrier) with
-    | .error e => let r := eE.exec ω κ hb.up (.cons e env) w
+    | .error e => let r := eE.exec ω S κ C hb.up (.cons e env) w
       ⟨r.val, r.world, κ.match_ + (Ty.result ε α).words * κ.word + r.steps⟩
-    | .ok a => let r := eO.exec ω κ hb.up (.cons a env) w
+    | .ok a => let r := eO.exec ω S κ C hb.up (.cons a env) w
       ⟨r.val, r.world, κ.match_ + (Ty.result ε α).words * κ.word + r.steps⟩
   | _, _, _, .ext sig args, env, w =>
     let r := w.call ω (sig.call args env) sig.noreturn
     ⟨r.1, r.2, κ.ext + args.cost κ⟩
   | _, _, hb, .extMut sig args k, env, w =>
     let r := w.ask ω (sig.call args env) sig.noreturn
-    let rk := k.exec ω κ hb.up (.cons r.1.result
+    let rk := k.exec ω S κ C hb.up (.cons r.1.result
       (args.fill env env (fitOut (sig.call args env).outCaps r.1.bytesOut))) r.2
     ⟨rk.val, rk.world, κ.ext + args.cost κ + rk.steps⟩
   | _, _, hb, .mk (ps := ps) (t := t) c args, env, w =>
@@ -275,42 +281,49 @@ def Exp.exec (ω : Oracle) (κ : CostModel) :
   | _, _, _, .read (t := t) p, env, w =>
     ⟨p.get env, w, κ.mem + p.depth * κ.place + t.words * κ.word⟩
   | _, _, hb, .assign (t := t) p a k, env, w =>
-    let r := k.exec ω κ hb (p.set env (a.denote env)) w
+    let r := k.exec ω S κ C hb (p.set env (a.denote env)) w
     ⟨r.val, r.world, κ.mem + p.depth * κ.place + t.words * κ.word + r.steps⟩
   | _, _, hb, .case (t := t) s sp eP eQ, env, w =>
     match sp.split (s.denote env) with
-    | .inl x => let r := eP.exec ω κ hb.up (.cons x env) w
+    | .inl x => let r := eP.exec ω S κ C hb.up (.cons x env) w
       ⟨r.val, r.world, κ.match_ + t.words * κ.word + r.steps⟩
-    | .inr y => let r := eQ.exec ω κ hb.up (.cons y env) w
+    | .inr y => let r := eQ.exec ω S κ C hb.up (.cons y env) w
       ⟨r.val, r.world, κ.match_ + t.words * κ.word + r.steps⟩
   | _, _, hb, .put (t := t) p i a k, env, w =>
-    let r := k.exec ω κ hb
+    let r := k.exec ω S κ C hb
       (p.set env (Slots.setCell (p.get env) (i.denote env).toNat (some (a.denote env)))) w
     ⟨r.val, r.world, κ.mem + (p.depth + 1) * κ.place + t.words * κ.word + r.steps⟩
   | _, _, hb, .take (t := t) (dflt := _) p i k, env, w =>
-    let r := k.exec ω κ hb.up (.cons (((p.get env : Slots _ _).cell (i.denote env).toNat).getD default)
+    let r := k.exec ω S κ C hb.up (.cons (((p.get env : Slots _ _).cell (i.denote env).toNat).getD default)
       (p.set env (Slots.setCell (p.get env) (i.denote env).toNat none))) w
     ⟨r.val, r.world, κ.mem + (p.depth + 1) * κ.place + t.words * κ.word + r.steps⟩
   | _, _, hb, .borrowShr p body k, env, w =>
-    let rb := body.exec ω κ .copy (.cons (p.get env) env) w
-    let rk := k.exec ω κ hb.up (.cons rb.val env) rb.world
+    let rb := body.exec ω S κ C .copy (.cons (p.get env) env) w
+    let rk := k.exec ω S κ C hb.up (.cons rb.val env) rb.world
     ⟨rk.val, rk.world, κ.ref + p.depth * κ.place + rb.steps + rk.steps⟩
   | _, _, hb, .borrowMut p body k, env, w =>
-    let rb := body.exec ω κ .split (.cons (p.get env) env) w
-    let rk := k.exec ω κ hb.up (.cons rb.val.1 (p.set env rb.val.2)) rb.world
+    let rb := body.exec ω S κ C .split (.cons (p.get env) env) w
+    let rk := k.exec ω S κ C hb.up (.cons rb.val.1 (p.set env rb.val.2)) rb.world
     ⟨rk.val, rk.world, κ.ref + p.depth * κ.place + rb.steps + rk.steps⟩
-  | _, _, hb, .callRef (os := os) _ _ body args k, env, w =>
-    let rb := body.exec ω κ (Hb.of !os.isEmpty) (args.denote env) w
-    let rk := k.exec ω κ hb.up (.cons rb.val.1 (args.writeBack env rb.val.2)) rb.world
+  | _, _, hb, .callRefB (os := os) _ _ body args k, env, w =>
+    let rb := body.exec ω S κ C (Hb.of !os.isEmpty) (args.denote env) w
+    let rk := k.exec ω S κ C hb.up (.cons rb.val.1 (args.writeBack env rb.val.2)) rb.world
     ⟨rk.val, rk.world, κ.call + args.cost κ + rb.steps + rk.steps⟩
+  | _, _, _, .call (ps := ps) (r := rt) m args, env, w =>
+    let r := S.get m (args.denote env) w
+    ⟨r.1, r.2, κ.call + (ctxWords ps + rt.words) * κ.word + C.get m⟩
+  | _, _, hb, .callRef m args k, env, w =>
+    let rb := S.get m (args.denote env) w
+    let rk := k.exec ω S κ C hb.up (.cons rb.1.1 (args.writeBack env rb.1.2)) rb.2
+    ⟨rk.val, rk.world, κ.call + args.cost κ + C.get m + rk.steps⟩
   | _, _, _, .guard g, env, w =>
     ⟨if g.denote env then .ok () else .error (), w, κ.mem + g.depth * κ.place⟩
   | _, _, hb, .loop (ts := ts) (s := s) n cs init c body k, env, w =>
     let r := loopExec { κ with iter := κ.iter + s.words * κ.word }
-      (fun i st w => c.exec ω κ .copy (.cons i (.cons st.1 (cs.set env st.2))) w)
-      (fun i st w => body.exec ω κ (Hb.of !ts.isEmpty) (.cons i (.cons st.1 (cs.set env st.2))) w)
+      (fun i st w => c.exec ω S κ C .copy (.cons i (.cons st.1 (cs.set env st.2))) w)
+      (fun i st w => body.exec ω S κ C (Hb.of !ts.isEmpty) (.cons i (.cons st.1 (cs.set env st.2))) w)
       n 0 (init.denote env, cs.get env) w
-    let rk := k.exec ω κ hb.up (.cons r.val.1 (cs.set env r.val.2)) r.world
+    let rk := k.exec ω S κ C hb.up (.cons r.val.1 (cs.set env r.val.2)) r.world
     ⟨rk.val, rk.world, κ.loop + s.words * κ.word + r.steps + rk.steps⟩
 
 theorem loopExec_sound {σ : Type} (κ : CostModel)
@@ -337,23 +350,23 @@ theorem loopExec_sound {σ : Type} (κ : CostModel)
 
 /-- The cost bound is sound. For every oracle `ω`, cost model `κ`, mode, environment and world, the
 instrumented semantics computes exactly the value and the world of `denote`, and so the same
-events, and takes at most `e.cost κ hb` steps. -/
-theorem Exp.exec_sound (ω : Oracle) (κ : CostModel) {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
+events, and takes at most `e.cost κ C hb` steps. -/
+theorem Exp.exec_sound (ω : Oracle) (κ : CostModel) {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) :
     ∀ (hb : Hb) (env : Env Γ) (w : World),
-      (e.exec ω κ hb env w).val = (e.denote ω env w).1 ∧
-      (e.exec ω κ hb env w).world = (e.denote ω env w).2 ∧
-      (e.exec ω κ hb env w).steps ≤ e.cost κ hb := by
+      (e.exec ω S κ C hb env w).val = (e.denote ω S env w).1 ∧
+      (e.exec ω S κ C hb env w).world = (e.denote ω S env w).2 ∧
+      (e.exec ω S κ C hb env w).steps ≤ e.cost κ C hb := by
   induction e <;> intro hb env w
   case match_ s eE eO ihE ihO =>
     cases hs' : (s.denote env : Except _ _) <;>
       simp only [Exp.exec, Exp.denote, Exp.cost, hs', Except.elim_error, Except.elim_ok] <;> grind
   case loop ts s u n cs init c body k ihc ihb ihk =>
     obtain ⟨hv, hw, hs⟩ := loopExec_sound { κ with iter := κ.iter + s.words * κ.word }
-      (fun i st => c.exec ω κ .copy (.cons i (.cons st.1 (cs.set env st.2))))
-      (fun i st => body.exec ω κ (Hb.of !ts.isEmpty) (.cons i (.cons st.1 (cs.set env st.2))))
-      (fun i st => c.denote ω (.cons i (.cons st.1 (cs.set env st.2))))
-      (fun i st => body.denote ω (.cons i (.cons st.1 (cs.set env st.2)))) (c.cost κ .copy)
-      (body.cost κ (Hb.of !ts.isEmpty))
+      (fun i st => c.exec ω S κ C .copy (.cons i (.cons st.1 (cs.set env st.2))))
+      (fun i st => body.exec ω S κ C (Hb.of !ts.isEmpty) (.cons i (.cons st.1 (cs.set env st.2))))
+      (fun i st => c.denote ω S (.cons i (.cons st.1 (cs.set env st.2))))
+      (fun i st => body.denote ω S (.cons i (.cons st.1 (cs.set env st.2)))) (c.cost κ C .copy)
+      (body.cost κ C (Hb.of !ts.isEmpty))
       (fun i a w => ihc _ _ w) (fun i a w => ihb _ _ w) n 0 (init.denote env, cs.get env) w
     simp only [Exp.exec, Exp.denote, Exp.cost]
     rw [hv, hw]
@@ -362,18 +375,18 @@ theorem Exp.exec_sound (ω : Oracle) (κ : CostModel) {Γ : List Ty} {t : Ty} (e
   all_goals grind [Exp.exec, Exp.denote, Exp.cost]
 
 /-- The value of `exec` is the value of `denote`. -/
-theorem Exp.exec_val (ω : Oracle) (κ : CostModel) {Γ : List Ty} {t : Ty} {hb : Hb} (e : Exp Γ t)
-    (env : Env Γ) (w : World) : (e.exec ω κ hb env w).val = (e.denote ω env w).1 :=
+theorem Exp.exec_val (ω : Oracle) (κ : CostModel) {Γ : List Ty} {t : Ty} {hb : Hb} (e : Exp Δ Γ t)
+    (env : Env Γ) (w : World) : (e.exec ω S κ C hb env w).val = (e.denote ω S env w).1 :=
   (e.exec_sound ω κ hb env w).1
 
 /-- The world of `exec`, and so its events, is the world of `denote`. -/
-theorem Exp.exec_world (ω : Oracle) (κ : CostModel) {Γ : List Ty} {t : Ty} {hb : Hb} (e : Exp Γ t)
-    (env : Env Γ) (w : World) : (e.exec ω κ hb env w).world = (e.denote ω env w).2 :=
+theorem Exp.exec_world (ω : Oracle) (κ : CostModel) {Γ : List Ty} {t : Ty} {hb : Hb} (e : Exp Δ Γ t)
+    (env : Env Γ) (w : World) : (e.exec ω S κ C hb env w).world = (e.denote ω S env w).2 :=
   (e.exec_sound ω κ hb env w).2.1
 
 /-- `exec` never takes more than `cost` steps. -/
 theorem Exp.exec_steps_le (ω : Oracle) (κ : CostModel) {Γ : List Ty} {t : Ty} {hb : Hb}
-    (e : Exp Γ t) (env : Env Γ) (w : World) : (e.exec ω κ hb env w).steps ≤ e.cost κ hb :=
+    (e : Exp Δ Γ t) (env : Env Γ) (w : World) : (e.exec ω S κ C hb env w).steps ≤ e.cost κ C hb :=
   (e.exec_sound ω κ hb env w).2.2
 
 end Millipede

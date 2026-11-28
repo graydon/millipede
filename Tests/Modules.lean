@@ -50,8 +50,8 @@ example : ∀ (p : Pool100) (v : Cell2), p.Inv →
 example : ∀ (p : Pool100) (v : Cell2), p.Inv ∧ p.live.toNat < 100 →
     (Pool.alloc! Cell2 100 2 h100 h100n p v).run.2.1.live.toNat = p.live.toNat + 1 :=
   fun p v h => (Pool.alloc!.post _ _ _ _ _ p v h).2.2.2.2.1
-example : (Pool.alloc!.fnRef Cell2 100 2 h100 h100n).Safe := Pool.alloc!.Safe _ _ _ _ _
-example : (Bump.alloc!.fnRef UInt8 16 (by decide)).Safe := Bump.alloc!.Safe _ _ _
+example : (Pool.alloc!.fnRef Cell2 100 2 h100 h100n).Safe (fun _ => .nil) := Pool.alloc!.Safe _ _ _ _ _
+example : (Bump.alloc!.fnRef UInt8 16 (by decide)).Safe (fun _ => .nil) := Bump.alloc!.Safe _ _ _
 /-- At a closed instance the borrow checker is also decided. -/
 example : (Pool.alloc.fnRef Cell2 100 2 h100 h100n).wf [.mut, .own] [false, false] = true := by decide
 

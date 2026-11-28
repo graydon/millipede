@@ -94,7 +94,7 @@ def forbiddenSyms (held : List String) : MetaM (Option (Expr × List String)) :=
 
 /-- The extern symbols of a closed Core term, by reduction, in order without repeats. -/
 def expSyms (Γ t e : Expr) : MetaM (List String) := do
-  let v ← withTransparency .all <| reduce (mkApp3 (mkConst ``Exp.syms) Γ t e)
+  let v ← withTransparency .all <| reduce (mkApp4 (mkConst ``Exp.syms) fsigNil Γ t e)
   let rec go (v : Expr) (fuel : Nat) : List String :=
     match fuel with
     | 0 => []
@@ -119,7 +119,7 @@ def noCallsProof (what : MessageData) (ref : Syntax) (Γ t e : Expr) (held : Lis
   let some (S, Sv) ← forbiddenSyms held | return none
   let notIn ← withLocalDeclD `s (mkConst ``String) fun s => do
     mkLambdaFVars #[s] (mkApp (mkConst ``not) (← mkAppM ``List.contains #[S, s]))
-  let b := mkApp3 (mkConst ``List.all [0]) (mkConst ``String) (mkApp3 (mkConst ``Exp.syms) Γ t e)
+  let b := mkApp3 (mkConst ``List.all [0]) (mkConst ``String) (mkApp4 (mkConst ``Exp.syms) fsigNil Γ t e)
     notIn
   let v ← withTransparency .all <| whnf b
   unless v.isConstOf ``Bool.true do
@@ -134,8 +134,9 @@ def noCallsProof (what : MessageData) (ref : Syntax) (Γ t e : Expr) (held : Lis
   let h := mkApp3 (mkConst ``of_decide_eq_true) prop
     (mkApp2 (mkConst ``instDecidableEqBool) b (mkConst ``Bool.true))
     (mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) (mkConst ``Bool.true))
-  return some (mkApp4 (mkConst ``Exp.NoCalls) Γ t e S,
-    mkApp5 (mkConst ``Exp.noCalls_of_syms) Γ t e S h)
+  return some (mkAppN (mkConst ``Exp.NoCalls) #[fsigNil, Γ, t, e, fenvNil, S],
+    mkAppN (mkConst ``Exp.noCalls_of_syms)
+      #[fsigNil, fenvNil, mkConst ``FEnv.silent_nil, Γ, t, e, S, h])
 
 /-- `mp capability C for "sym", …` declares the capability class `C`, whose tokens have type
 `C := Cap "<full name of C>"` and whose extern symbols are `C.syms`. A function may call one of

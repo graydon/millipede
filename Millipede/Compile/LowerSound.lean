@@ -39,9 +39,11 @@ method is described in doc/design/compiler.md.
 namespace Millipede.Flat
 
 /-- The memory refinement theorem, for every term that the memory lowering accepts. -/
-theorem lowerM_sound (κ : CostModel) (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Γ t)
+theorem lowerM_sound (κ : CostModel) (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t)
     (hp : e.memOk = true) : MSoundAt κ ω e := by
   induction e with
+  | call m _ => nomatch m
+  | callRef m _ _ _ => nomatch m
   | atom a => exact msound_atom a
   | let_ e₁ e₂ ih₁ ih₂ =>
     simp only [Exp.memOk, Bool.and_eq_true] at hp
@@ -61,7 +63,7 @@ theorem lowerM_sound (κ : CostModel) (ω : Oracle) {Γ : List Ty} {t : Ty} (e :
   | extMut sig args k ih =>
     simp only [Exp.memOk, Bool.and_eq_true, decide_eq_true_eq] at hp
     exact msound_extMut sig args k hp.1.1.1 hp.1.1.2 hp.1.2 (ih hp.2)
-  | call name body args ih => exact msound_call name body args (ih hp)
+  | callB name body args ih => exact msound_call name body args (ih hp)
   | mk c args => exact msound_mk c args
   | read p => cases p <;> first | exact msound_read_pair2 _ _ _ hp | exact msound_read _ hp
   | put p i a k ih =>
@@ -114,7 +116,7 @@ theorem lowerM_sound (κ : CostModel) (ω : Oracle) {Γ : List Ty} {t : Ty} (e :
   | case s sp eP eQ ihP ihQ =>
     simp only [Exp.memOk, Bool.and_eq_true] at hp
     exact msound_case s sp eP eQ (ihP hp.1.2) (ihQ hp.2)
-  | callRef name req body args k ihb ihk =>
+  | callRefB name req body args k ihb ihk =>
     simp only [Exp.memOk, Bool.and_eq_true] at hp
     exact msound_callRef name req body args k hp.1.1.1.1.1 hp.1.1.1.1.2 hp.1.1.1.2 hp.1.1.2
       (ihb hp.1.2) (ihk hp.2)

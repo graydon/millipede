@@ -324,7 +324,7 @@ mp_lcost cl2 64
 kind is one of those of the module documentation, and the count is 2 or 6 operations, or loop
 iterations for the loop kinds. -/
 def costProgs : List (String × Program) :=
-  let mk (init : Exp [] Ty.unit) : Program := ⟨Ty.unit, init, Examples.keepUnit.exp⟩
+  let mk (init : Exp [] [] Ty.unit) : Program := ⟨Ty.unit, init, Examples.keepUnit.exp⟩
   [("s-mut2", mk csmut2.exp), ("s-mut6", mk csmut6.exp), ("s-shr2", mk csshr2.exp),
    ("s-shr6", mk csshr6.exp), ("s-val2", mk csval2.exp), ("s-val6", mk csval6.exp),
    ("s-bmut2", mk csbmut2.exp), ("s-bmut6", mk csbmut6.exp), ("s-bshr2", mk csbshr2.exp),

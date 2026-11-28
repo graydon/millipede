@@ -85,12 +85,12 @@ per call. It runs the steps one after another, so it takes time linear in `n`, u
 `Program.liveSteps`, which runs the program again for each step. -/
 def drive (p : Program) (ω : Oracle) (κ : CostModel) (A C : Nat) :
     Nat → p.State.carrier × World × Nat × Bool
-  | 0 => let r := p.init.denote ω .nil World.init; (r.1, r.2, 0, true)
+  | 0 => let r := p.init.denote ω .nil .nil World.init; (r.1, r.2, 0, true)
   | n + 1 =>
     let (s, w, t, ok) := drive p ω κ A C n
     if w.halted then (s, w, t, ok)
     else
-      let r := p.step.exec ω κ p.stepHb (.cons s .nil) w
+      let r := p.step.exec ω .nil κ .nil p.stepHb (.cons s .nil) w
       let t' := t + r.steps
       (r.val, r.world, t', ok && t' ≤ A * bytesMoved r.world.events + C * r.world.events.length)
 

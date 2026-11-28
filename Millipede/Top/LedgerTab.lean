@@ -69,10 +69,10 @@ theorem FM.Spec.congr {K α : Type} [BEq K] [Hashable K] {R : K → α → Prop}
     (h : FM.Spec R x v) (e : v = w) : FM.Spec R x w := e ▸ h
 
 /-- The extern symbols of a term without repeats, with each callee of the table visited once. -/
-def Exp.externsT (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp Γ t → FM String (List String)
+def Exp.externsT (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → FM String (List String)
   | _, _, .let_ e₁ e₂ => FM.bind2 (fun x y => dedup (x ++ y)) (Exp.externsT T e₁) (Exp.externsT T e₂)
   | _, _, .ite _ e₁ e₂ => FM.bind2 (fun x y => dedup (x ++ y)) (Exp.externsT T e₁) (Exp.externsT T e₂)
-  | _, _, .call name body _ => FM.callee T name name (Exp.externsT T body)
+  | _, _, .callB name body _ => FM.callee T name name (Exp.externsT T body)
   | _, _, .match_ _ eE eO => FM.bind2 (fun x y => dedup (x ++ y)) (Exp.externsT T eE) (Exp.externsT T eO)
   | _, _, .extMut sig _ k => FM.map (fun x => dedup (sig.sym :: x)) (Exp.externsT T k)
   | _, _, .assign _ _ k => FM.map id (Exp.externsT T k)
@@ -83,7 +83,7 @@ def Exp.externsT (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp Γ t → FM
     FM.bind2 (fun x y => dedup (x ++ y)) (Exp.externsT T body) (Exp.externsT T k)
   | _, _, .borrowMut _ body k =>
     FM.bind2 (fun x y => dedup (x ++ y)) (Exp.externsT T body) (Exp.externsT T k)
-  | _, _, .callRef name _ body _ k =>
+  | _, _, .callRefB name _ body _ k =>
     FM.bind2 (fun x y => dedup (x ++ y)) (FM.callee T name name (Exp.externsT T body))
       (Exp.externsT T k)
   | _, _, .loop _ _ _ c body k =>
@@ -91,15 +91,17 @@ def Exp.externsT (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp Γ t → FM
       (Exp.externsT T k)
   | _, _, e => FM.pure (dedup e.externs)
 
-theorem Exp.externsT_spec (T : FnTable) (hT : T.Coh) {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
+theorem Exp.externsT_spec (T : FnTable) (hT : T.Coh) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
     e.Coh T → FM.Spec (FM.NameR T fun f => dedup f.body.externs) (e.externsT T) (dedup e.externs) := by
   induction e with
-  | call name body args ih =>
+  | call m _ => nomatch m
+  | callRef m _ _ _ => nomatch m
+  | callB name body args ih =>
     intro h
     obtain ⟨hc, hf⟩ := Flat.coh_body hT h
     simp only [Exp.externsT, Exp.externs]
     exact FM.callee_name_spec _ (ih hc) (Flat.coh_val (F := fun b => dedup (Exp.externs b)) hf)
-  | callRef name req body args k ihb ihk =>
+  | callRefB name req body args k ihb ihk =>
     intro h
     obtain ⟨hc, hf⟩ := Flat.coh_body hT h.1
     simp only [Exp.externsT, Exp.externs]

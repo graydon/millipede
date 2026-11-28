@@ -177,10 +177,10 @@ example (b : ByteArray) (h : compile logProg x64Linux = .ok b) :
   Program.NoCalls.x64 h logProg.safe logProg.noCalls
 
 /-- `Log.close` holds no token, so no run of it calls `write` or the clock. -/
-example : Log.close.exp.NoCalls (Fs.syms ++ Clock.syms) := Log.close.noCalls
+example : Log.close.exp.NoCalls .nil (Fs.syms ++ Clock.syms) := Log.close.noCalls
 
 /-- `Log.sync` holds an `Fs` token, so only the clock is excluded. -/
-example : Log.sync.exp.NoCalls Clock.syms := Log.sync.noCalls
+example : Log.sync.exp.NoCalls .nil Clock.syms := Log.sync.noCalls
 
 /-! ## Runs and compilation -/
 

@@ -40,7 +40,7 @@ mp def twice (x : UInt64) requires x < 5 ensures result = x + 2 : UInt64 :=
   let y := inc x
   inc y
 
-example : ∀ ω w (x : UInt64), x.toNat < 5 → twice.exp.safe ω (.cons x .nil) w := twice.safe
+example : ∀ ω w (x : UInt64), x.toNat < 5 → twice.exp.safe ω .nil (.cons x .nil) w := twice.safe
 
 /-- A caller's proof through the callee's contract, in which `vcgen` does not unfold `inc`. -/
 example (x : UInt64) : ⦃x.toNat < 3⦄ twice x ⦃fun r => r.1.toNat < 6⦄ := by

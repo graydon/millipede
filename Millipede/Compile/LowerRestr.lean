@@ -76,12 +76,13 @@ theorem WLe.selW (xs : List Nat) (k : Nat) {W W' : List Bool} (h : WLe W W') :
   exact ⟨h j hj.1, hj.2⟩
 
 /-- The block rule is monotone in the writable flags. -/
-theorem _root_.Millipede.Exp.restr_mono {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
+theorem _root_.Millipede.Exp.restr_mono {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
     ∀ {W W' : List Bool}, WLe W W' → e.Restr W → e.Restr W' := by
   induction e <;> intro W W' hW h
   case loop ihc ihb ihk =>
     exact ⟨fun x hx => hW _ (h.1 x hx), ihc (WLe.cons id (WLe.cons id (WLe.of_noW _ _))) h.2.1,
       ihb (WLe.cons id (WLe.cons id (WLe.selW _ _ hW))) h.2.2.1, ihk (WLe.cons id hW) h.2.2.2⟩
+  all_goals try exact nomatch ‹FMem _ []›
   all_goals grind [Exp.Restr, WLe.cons, WLe.of_noW, RArgs.mutW_mono, EArgs.outW_mono, WLe]
 
 /-- Every variable other than `i` writable under `W` is writable under `W'`. -/
@@ -127,7 +128,7 @@ theorem _root_.Millipede.EArgs.outW_clr {Γ : List Ty} {W W' : List Bool} {i : N
 
 /-- A term that never writes variable `i` obeys the block rule with `i` read-only. A loop's
 slot-resident counter variable is such a variable. -/
-theorem _root_.Millipede.Exp.restr_clr {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
+theorem _root_.Millipede.Exp.restr_clr {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
     ∀ {W W' : List Bool} {i : Nat}, WLeX i W W' → e.noAddr i = true → e.noAsg i = true →
       e.Restr W → e.Restr W' := by
   induction e <;> intro W W' i hW hn ha h <;>
@@ -153,13 +154,14 @@ theorem _root_.Millipede.Exp.restr_clr {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
   case borrowMut ihb ihk =>
     exact ⟨hW _ hn.1.1 h.1, ihb (WLeX.cons id WLeX.noW) hn.1.2 ha.1 h.2.1,
       ihk (WLeX.cons id hW) hn.2 ha.2 h.2.2⟩
-  case callRef ihb ihk =>
+  case callRefB ihb ihk =>
     exact ⟨RArgs.mutW_clr hW _ hn.1 h.1, h.2.1, ihk (WLeX.cons id hW) hn.2 ha h.2.2⟩
   case loop ihc ihb ihk =>
     exact ⟨fun x hx => hW _ (fun e => ha.1.1.1 (e ▸ hx)) (h.1 x hx),
       ihc (WLeX.cons id (WLeX.cons id WLeX.noW)) hn.1.1 ha.1.1.2 h.2.1,
       ihb (WLeX.cons id (WLeX.cons id (WLeX.selW _ hW))) hn.1.2 ha.1.2 h.2.2.1,
       ihk (WLeX.cons id hW) hn.2 ha.2 h.2.2.2⟩
+  all_goals try exact nomatch ‹FMem _ []›
   all_goals exact h
 
 /-! ## The checker keeps or lowers the flags -/
@@ -341,7 +343,7 @@ theorem checkBody_some {check : List BS → Option (List BS)} {bs : List BS}
 
 /-- The checker implies the block rule, with the invariant that the checker never makes a binder
 more writable. -/
-theorem _root_.Millipede.Exp.restr_check {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
+theorem _root_.Millipede.Exp.restr_check {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
     ∀ (st st' : List BS), e.check st = some st' →
       e.Restr (wflags st) ∧ WLe (wflags st') (wflags st) := by
   induction e <;> intro st st' h <;> check_step at h
@@ -362,7 +364,7 @@ theorem _root_.Millipede.Exp.restr_check {Γ : List Ty} {t : Ty} (e : Exp Γ t) 
       p.access_flags h₀ ▸ WLe.exitBlock s₀ sb'
     exact ⟨⟨p.access_write h₀, Exp.restr_mono _ (WLe.cons (fun _ => rfl) (WLe.of_enterBlock _ _))
       (ihb _ _ hb).1, Exp.restr_mono _ (WLe.fresh hS) (ihk _ _ hk).1⟩, (ihk _ _ hk).2.bind hS h₃⟩
-  case callRef args _ ihb ihk =>
+  case callRefB args _ ihb ihk =>
     obtain ⟨s₁, h₁, hb, sk, hk, h₃⟩ := h
     obtain ⟨sb, hsb⟩ := checkBody_some hb
     have hW := WLe.exitBlock st s₁
@@ -389,19 +391,20 @@ theorem _root_.Millipede.Exp.restr_check {Γ : List Ty} {t : Ty} (e : Exp Γ t) 
     have := wflags_carryIn cs.idxs 0 s₁
     simp only [wflags] at this
     rw [this]; exact WLe.selW _ _ hS
+  all_goals try exact nomatch ‹FMem _ []›
   all_goals grind [Exp.Restr, → Atom.use_flags, → Args.use_flags,
     → Guard.use_flags, → Place.access_flags, → Place.access_write, WLe.refl, WLe.trans,
     WLe.popDone, WLe.fresh, Exp.restr_mono, checkBody_some, wflags_initCtx, → RArgs.use_flags]
 
 /-- The checker implies the block rule: a term that `Exp.check` accepts from state `st` writes only
 the binders that `st` marks writable. -/
-theorem _root_.Millipede.Exp.restr_of_check {Γ : List Ty} {t : Ty} (e : Exp Γ t)
+theorem _root_.Millipede.Exp.restr_of_check {Γ : List Ty} {t : Ty} (e : Exp [] Γ t)
     (st st' : List BS) (h : e.check st = some st') : e.Restr (wflags st) :=
   (e.restr_check st st' h).1
 
 /-- Well-formedness implies the block rule for the whole context, with every binder writable, so
 `compile` need not check `Exp.restrB` separately. -/
-theorem _root_.Millipede.Exp.restr_of_wf {Γ : List Ty} {t : Ty} (e : Exp Γ t) (h : e.wf = true) :
+theorem _root_.Millipede.Exp.restr_of_wf {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (h : e.wf = true) :
     e.Restr (allW Γ) := by
   unfold Exp.wf at h
   cases hc : e.check (initCtx Γ) with

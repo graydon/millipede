@@ -63,7 +63,7 @@ theorem TQ.up {tm : Tl} {bp d : Nat} {ρ : List Loc} {S : List SI} {t : Ty} (l :
     · rintro ⟨bs, h1, h2, h3⟩
       exact ⟨bs, h1, h2, fun c ⟨c', hc', e⟩ => by subst e; simpa using h3 c' hc'⟩
 
-@[simp] theorem _root_.Millipede.Exp.conf_none {Γ : List Ty} {t : Ty} (e : Exp Γ t) : e.Conf .none = true := by
+@[simp] theorem _root_.Millipede.Exp.conf_none {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) : e.Conf .none = true := by
   cases e <;> rfl
 
 /-- Protection below `n` implies protection for code that binds a fresh writable variable at
@@ -720,7 +720,7 @@ theorem _root_.Millipede.Exp.conf_atom_whole {Γ : List Ty} {t : Ty} {a : Atom �
   | lit v => exact absurd h Bool.false_ne_true
 
 /-- A slot-resident binder has a slot-resident type. -/
-theorem _root_.Millipede.Ty.slotTy_of_bind {Γ : List Ty} {s t : Ty} {e : Exp (s :: Γ) t}
+theorem _root_.Millipede.Ty.slotTy_of_bind {Γ : List Ty} {s t : Ty} {e : Exp [] (s :: Γ) t}
     (h : e.slotBind = true) : s.slotTy = true := by
   simp only [Exp.slotBind, Bool.and_eq_true] at h; exact h.1.1
 
@@ -761,7 +761,7 @@ theorem msound_atom {Γ : List Ty} {t : Ty} (a : Atom Γ t) : MSoundAt κ ω (.a
 
 /-! ## Tail modes of the constructs -/
 
-theorem conf_leaf {Γ : List Ty} {t : Ty} {e : Exp Γ t} {tm : Tl} (hC : e.Conf tm = true)
+theorem conf_leaf {Γ : List Ty} {t : Ty} {e : Exp [] Γ t} {tm : Tl} (hC : e.Conf tm = true)
     (hl : ∀ tm', tm' ≠ Tl.none → e.Conf tm' = false) : tm = .none := by
   cases tm with
   | none => rfl
@@ -770,18 +770,18 @@ theorem conf_leaf {Γ : List Ty} {t : Ty} {e : Exp Γ t} {tm : Tl} (hC : e.Conf 
 
 /-- A leaf construct that computes a one-word scalar conforms to the tail mode `none`, and to
 `word K`, in which it writes its word straight into slot `K`. -/
-theorem MSoundAt.leafW {Γ : List Ty} {t : Ty} {e : Exp Γ t}
+theorem MSoundAt.leafW {Γ : List Ty} {t : Ty} {e : Exp [] Γ t}
     (H : ∀ (L : Span) (W : List Bool) (ρ : List Loc) (S : List SI) (n d bp : Nat) (env : Env Γ)
       (k : List Kont) (f : Frame) (h : Heap) (w : World) (c : Nat),
       MHyp ω e .none L W ρ S n d bp env f h w →
       MSim κ ω L ⟨lowerM e .none ρ n d, k, f, h, w, c⟩ k (TQ .none bp d ρ S t)
-        (Prot bp n d t.size Γ S W) (e.exec ω κ .copy env w) (SProt ρ W))
+        (Prot bp n d t.size Γ S W) (e.exec ω .nil κ .nil .copy env w) (SProt ρ W))
     (HW : ∀ (K : Nat) (L : Span) (W : List Bool) (ρ : List Loc) (S : List SI) (n d bp : Nat)
     (env : Env Γ)
       (k : List Kont) (f : Frame) (h : Heap) (w : World) (c : Nat),
       MHyp ω e (.word K) L W ρ S n d bp env f h w →
       MSim κ ω L ⟨lowerM e (.word K) ρ n d, k, f, h, w, c⟩ k (TQ (.word K) bp d ρ S t)
-        (Prot bp n d 0 Γ S W) (e.exec ω κ .copy env w) (SProt ρ W))
+        (Prot bp n d 0 Γ S W) (e.exec ω .nil κ .nil .copy env w) (SProt ρ W))
     (hleaf : ∀ x f0 cs, e.Conf (.whole x) = false ∧ e.Conf (.split f0 cs) = false := by
       intro x f0 cs; exact ⟨rfl, rfl⟩) : MSoundAt κ ω e :=
   .intro fun tm L W ρ S n d bp env k f h w c Hm => by
@@ -792,26 +792,26 @@ theorem MSoundAt.leafW {Γ : List Ty} {t : Ty} {e : Exp Γ t}
     | split f0 cs => have := Hm.conf; rw [(hleaf 0 f0 cs).2] at this; cases this
 
 /-- A leaf construct conforms only to tail mode `none`. -/
-theorem MSoundAt.leaf {Γ : List Ty} {t : Ty} {e : Exp Γ t}
+theorem MSoundAt.leaf {Γ : List Ty} {t : Ty} {e : Exp [] Γ t}
     (H : ∀ (L : Span) (W : List Bool) (ρ : List Loc) (S : List SI) (n d bp : Nat) (env : Env Γ)
       (k : List Kont) (f : Frame) (h : Heap) (w : World) (c : Nat),
       MHyp ω e .none L W ρ S n d bp env f h w →
       MSim κ ω L ⟨lowerM e .none ρ n d, k, f, h, w, c⟩ k (TQ .none bp d ρ S t)
-        (Prot bp n d t.size Γ S W) (e.exec ω κ .copy env w) (SProt ρ W))
+        (Prot bp n d t.size Γ S W) (e.exec ω .nil κ .nil .copy env w) (SProt ρ W))
     (hleaf : ∀ tm', tm' ≠ Tl.none → e.Conf tm' = false := by
       intro tm' h'; cases tm' <;> first | rfl | exact absurd rfl h') : MSoundAt κ ω e :=
   .intro fun tm L W ρ S n d bp env k f h w c Hm => by
     obtain rfl := conf_leaf Hm.conf hleaf; exact H L W ρ S n d bp env k f h w c Hm
 
 section
-variable {Γ : List Ty} {u : Ty} {e₀ : Exp Γ u} {tm : Tl} {W : List Bool}
+variable {Γ : List Ty} {u : Ty} {e₀ : Exp [] Γ u} {tm : Tl} {W : List Bool}
   {ρ : List Loc} {S : List SI} {n d bp : Nat} {env : Env Γ} {f₀ : Frame} {h₀ : Heap} {w : World}
 
 /-- The hypotheses pass to a continuation `k` in the same context, with environment `env'`, frame
 `f` and heap `h`. -/
-theorem MHyp.cont (H : MHyp ω e₀ tm L W ρ S n d bp env f₀ h₀ w) {k : Exp Γ u} (A : SubOk e₀ k tm W)
+theorem MHyp.cont (H : MHyp ω e₀ tm L W ρ S n d bp env f₀ h₀ w) {k : Exp [] Γ u} (A : SubOk e₀ k tm W)
     {env' : Env Γ} {f : Frame} {h : Heap} (hf : f BP = UInt64.ofNat bp)
-    (henv : MEnvRel h bp env' ρ S) (hfe : FEnvRel f env' ρ) (hs : k.safe ω env' w) :
+    (henv : MEnvRel h bp env' ρ S) (hfe : FEnvRel f env' ρ) (hs : k.safe ω .nil env' w) :
     MHyp ω k tm L W ρ S n d bp env' f h w :=
   have := H.size; have := H.room; have := A.mem
   ⟨A.conf, H.tmOk, A.restr, A.lawful, A.frozen, H.hole.sub A.avoids, H.lay, H.dn, H.away, by omega,
@@ -820,13 +820,13 @@ theorem MHyp.cont (H : MHyp ω e₀ tm L W ρ S n d bp env f₀ h₀ w) {k : Exp
 
 /-- The hypotheses pass to a term `k` under one more binder, a fresh writable variable at
 `n' ≥ n` holding `v`. -/
-theorem MHyp.push (H : MHyp ω e₀ tm L W ρ S n d bp env f₀ h₀ w) {s : Ty} {k : Exp (s :: Γ) u}
+theorem MHyp.push (H : MHyp ω e₀ tm L W ρ S n d bp env f₀ h₀ w) {s : Ty} {k : Exp [] (s :: Γ) u}
     (A : ArmOk e₀ k tm W) {n' : Nat} {env' : Env Γ} {f : Frame} {h : Heap} {w' : World}
     (v : s.carrier) (hnn : n ≤ n')
     (hb : bp + n' + s.size + k.memNeed ≤ UInt64.size)
     (hbL : L.lo ≤ bp ∧ bp + n' + s.size + k.memNeed ≤ L.hi)
     (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env' ρ S) (hfe : FEnvRel f env' ρ)
-    (hv : Data.reprBytes v (rd h (bp + n') s.size)) (hs : k.safe ω (.cons v env') w')
+    (hv : Data.reprBytes v (rd h (bp + n') s.size)) (hs : k.safe ω .nil (.cons v env') w')
     (hw : w'.halted = false) :
     MHyp ω k tm.up L (true :: W) (.own n' :: ρ) (⟨bp + n', none, none, none⟩ :: S) (n' + s.size) d bp
       (.cons v env') f h w' :=
@@ -842,12 +842,12 @@ theorem MHyp.push (H : MHyp ω e₀ tm L W ρ S n d bp env f₀ h₀ w) {s : Ty}
 /-- The hypotheses pass to a term under a slot-resident binder: its value `v` in the frame
 slots from `FR + slotsIn ρ`, its reserved bytes at `n' ≥ n`. -/
 theorem MHyp.pushSlot (H : MHyp ω e₀ tm L W ρ S n d bp env f₀ h₀ w) {s : Ty}
-    {k : Exp (s :: Γ) u} (A : ArmOk e₀ k tm W) {n' : Nat} {env' : Env Γ} {f : Frame} {h : Heap}
+    {k : Exp [] (s :: Γ) u} (A : ArmOk e₀ k tm W) {n' : Nat} {env' : Env Γ} {f : Frame} {h : Heap}
     {w' : World} (v : s.carrier) (hnn : n ≤ n')
     (hb : bp + n' + s.size + k.memNeed ≤ UInt64.size)
     (hbL : L.lo ≤ bp ∧ bp + n' + s.size + k.memNeed ≤ L.hi)
     (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env' ρ S) (hfe : FEnvRel f env' ρ)
-    (hts : s.slotTy = true) (hv : WordsRel s v f (FR + slotsIn ρ)) (hs : k.safe ω (.cons v env') w')
+    (hts : s.slotTy = true) (hv : WordsRel s v f (FR + slotsIn ρ)) (hs : k.safe ω .nil (.cons v env') w')
     (hw : w'.halted = false) (hna0 : k.noAddr 0 = true) :
     MHyp ω k tm.up L (true :: W) (.slot n' (FR + slotsIn ρ) s.slotN :: ρ)
       (⟨bp + n', none, none, none⟩ :: S) (n' + s.size) d bp (.cons v env') f h w' :=
@@ -873,28 +873,28 @@ theorem MSim.unpush {s : State} {k : List Kont} {r : Out u.carrier} {s' : Ty}
 
 end
 
-theorem conf_let {Γ : List Ty} {s t : Ty} {e₁ : Exp Γ s} {e₂ : Exp (s :: Γ) t} {tm : Tl}
+theorem conf_let {Γ : List Ty} {s t : Ty} {e₁ : Exp [] Γ s} {e₂ : Exp [] (s :: Γ) t} {tm : Tl}
     (h : (Exp.let_ e₁ e₂).Conf tm = true) : e₂.Conf tm.up = true := by
   cases tm with
   | none => exact e₂.conf_none
   | _ => exact h
 
-theorem conf_ite {Γ : List Ty} {t : Ty} {c : Atom Γ .bool} {e₁ e₂ : Exp Γ t} {tm : Tl}
+theorem conf_ite {Γ : List Ty} {t : Ty} {c : Atom Γ .bool} {e₁ e₂ : Exp [] Γ t} {tm : Tl}
     (h : (Exp.ite c e₁ e₂).Conf tm = true) : e₁.Conf tm = true ∧ e₂.Conf tm = true := by
   cases tm with
   | none => exact ⟨e₁.conf_none, e₂.conf_none⟩
   | _ => exact Bool.and_eq_true_iff.mp h
 
-theorem conf_match {Γ : List Ty} {ε α t : Ty} {s : Atom Γ (.result ε α)} {eE : Exp (ε :: Γ) t}
-    {eO : Exp (α :: Γ) t} {tm : Tl} (h : (Exp.match_ s eE eO).Conf tm = true) :
+theorem conf_match {Γ : List Ty} {ε α t : Ty} {s : Atom Γ (.result ε α)} {eE : Exp [] (ε :: Γ) t}
+    {eO : Exp [] (α :: Γ) t} {tm : Tl} (h : (Exp.match_ s eE eO).Conf tm = true) :
     eE.Conf tm.up = true ∧ eO.Conf tm.up = true := by
   cases tm with
   | none => exact ⟨eE.conf_none, eO.conf_none⟩
   | _ => exact Bool.and_eq_true_iff.mp h
 
 section
-variable {Γ : List Ty} {ε α t : Ty} {s : Atom Γ (.result ε α)} {eE : Exp (ε :: Γ) t}
-  {eO : Exp (α :: Γ) t} {tm : Tl} {L : Span} {W : List Bool} {ρ : List Loc} {S : List SI}
+variable {Γ : List Ty} {ε α t : Ty} {s : Atom Γ (.result ε α)} {eE : Exp [] (ε :: Γ) t}
+  {eO : Exp [] (α :: Γ) t} {tm : Tl} {L : Span} {W : List Bool} {ρ : List Loc} {S : List SI}
   {n d bp : Nat} {env : Env Γ} {f : Frame} {h : Heap} {w : World}
 
 theorem MHyp.matchE (H : MHyp ω (.match_ s eE eO) tm L W ρ S n d bp env f h w) :
@@ -911,7 +911,7 @@ end
 
 /-- The hypotheses pass to the branch that an `if` takes, in a frame that keeps `BP` and the slots
 from `FR` on. -/
-theorem MHyp.ite {Γ : List Ty} {t : Ty} {cnd : Atom Γ .bool} {e₁ e₂ : Exp Γ t} {tm : Tl}
+theorem MHyp.ite {Γ : List Ty} {t : Ty} {cnd : Atom Γ .bool} {e₁ e₂ : Exp [] Γ t} {tm : Tl}
     {L : Span} {W : List Bool} {ρ : List Loc} {S : List SI} {n d bp : Nat} {env : Env Γ}
     {f fc : Frame} {h : Heap} {w : World}
     (H : MHyp ω (.ite cnd e₁ e₂) tm L W ρ S n d bp env f h w) (hfc : fc BP = UInt64.ofNat bp)
@@ -928,7 +928,7 @@ theorem MHyp.ite {Γ : List Ty} {t : Ty} {cnd : Atom Γ .bool} {e₁ e₂ : Exp 
         avoids := fun _ _ h => h.2.1 } hfc H.envRel (H.sl.rel.keep hfk) (hs.1 hc)
 
 /-- An `if` loads its condition into `RT` and then runs the branch it selects. -/
-theorem msound_ite {Γ : List Ty} {t : Ty} (cnd : Atom Γ .bool) (e₁ e₂ : Exp Γ t)
+theorem msound_ite {Γ : List Ty} {t : Ty} (cnd : Atom Γ .bool) (e₁ e₂ : Exp [] Γ t)
     (ih₁ : MSoundAt κ ω e₁) (ih₂ : MSoundAt κ ω e₂) : MSoundAt κ ω (.ite cnd e₁ e₂) := by
   refine .intro fun tm L W ρ S n d bp env k f h w c H => ?_
   have hr := atomWord_bool (κ := κ) (ω := ω) (L := L) cnd RT H.bpOk H.envRel H.sl.rel H.lay
@@ -1505,11 +1505,11 @@ theorem ctorCode_reach {Γ ps : List Ty} (args : Args Γ ps) (plan : List (List 
 /-- The case of `ok` and `err`, which `resultCode` lowers by writing the tag byte and the payload
 atom `a` at offset `rpo` to the destination. When the result is slot-resident, it is instead built
 as a constructor in the slots from `K`. -/
-theorem msound_result {Γ : List Ty} {ε α p : Ty} {e : Exp Γ (.result ε α)} (a : Atom Γ p)
+theorem msound_result {Γ : List Ty} {ε α p : Ty} {e : Exp [] Γ (.result ε α)} (a : Atom Γ p)
     (tag : Nat) (v : Env Γ → (Ty.result ε α).carrier)
     (hcode : ∀ tm ρ n d, lowerM e tm ρ n d =
       .seq (.tick (.ctor (width (.result ε α)))) (resultCode ε α a tag tm ρ d))
-    (hexec : ∀ env w, e.exec ω κ .copy env w = ⟨v env, w, (Tick.ctor (width (.result ε α))).cost κ⟩)
+    (hexec : ∀ env w, e.exec ω .nil κ .nil .copy env w = ⟨v env, w, (Tick.ctor (width (.result ε α))).cost κ⟩)
     (hconf : ∀ K, e.Conf (.word K) = Ty.slotSum ε α)
     (hle : rpo ε α + p.size ≤ (Ty.result ε α).size)
     (hpay : Ty.slotSum ε α = true →
@@ -1674,23 +1674,23 @@ theorem scrut_load {Γ : List Ty} {t : Ty} (s : Atom Γ t) {ρ : List Loc} {S : 
 
 /-- An arm binds a fresh variable at `n'` holding the payload and runs the arm's code under one
 more binder, in the context given by the enclosing term's hypotheses `H`. -/
-theorem arm_step {Γ : List Ty} {p t : Ty} (e : Exp (p :: Γ) t) (ih : MSoundAt κ ω e)
-    {e₀ : Exp Γ t} {tm : Tl} {W : List Bool} {ρ : List Loc} {S : List SI} {n n' d bp : Nat}
+theorem arm_step {Γ : List Ty} {p t : Ty} (e : Exp [] (p :: Γ) t) (ih : MSoundAt κ ω e)
+    {e₀ : Exp [] Γ t} {tm : Tl} {W : List Bool} {ρ : List Loc} {S : List SI} {n n' d bp : Nat}
     {env : Env Γ} {f₀ : Frame} {h₀ : Heap} {w : World}
     (H : MHyp ω e₀ tm L W ρ S n d bp env f₀ h₀ w) (A : ArmOk e₀ e tm W)
     {k : List Kont} {f : Frame} {h : Heap} {c : Nat} (v : p.carrier) (hnn : n ≤ n')
     (hb : bp + n' + p.size + e.memNeed ≤ UInt64.size) (hf : f BP = UInt64.ofNat bp)
     (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ)
     (hv : Data.reprBytes v (rd h (bp + n') p.size))
-    (hs : e.safe ω (.cons v env) w) (hbL : L.lo ≤ bp ∧ bp + n' + p.size + e.memNeed ≤ L.hi) :
+    (hs : e.safe ω .nil (.cons v env) w) (hbL : L.lo ≤ bp ∧ bp + n' + p.size + e.memNeed ≤ L.hi) :
     MSim κ ω L ⟨lowerM e tm.up (.own n' :: ρ) (n' + p.size) d, k, f, h, w, c⟩ k (TQ tm bp d ρ S t)
-      (Prot bp n d (tm.dsz t) Γ S W) (e.exec ω κ tm.up.hb (.cons v env) w) (SProt ρ W) :=
+      (Prot bp n d (tm.dsz t) Γ S W) (e.exec ω .nil κ .nil tm.up.hb (.cons v env) w) (SProt ρ W) :=
   .unpush hnn (ih.app (H.push A v hnn hb hbL hf henv hfe hv hs H.run) k c)
 
 /-- A continuation under a slot-resident binder runs after code `X`, which puts the binder's value
 in the slots from `FR + slotsIn ρ` and keeps the slots below. -/
-theorem slot_step {Γ : List Ty} {p t : Ty} (e : Exp (p :: Γ) t) (ih : MSoundAt κ ω e)
-    {e₀ : Exp Γ t} {tm : Tl} {W : List Bool} {ρ : List Loc} {S : List SI} {n n' d bp : Nat}
+theorem slot_step {Γ : List Ty} {p t : Ty} (e : Exp [] (p :: Γ) t) (ih : MSoundAt κ ω e)
+    {e₀ : Exp [] Γ t} {tm : Tl} {W : List Bool} {ρ : List Loc} {S : List SI} {n n' d bp : Nat}
     {env₀ env : Env Γ} {f₀ : Frame} {h₀ : Heap} {w : World}
     (H : MHyp ω e₀ tm L W ρ S n d bp env₀ f₀ h₀ w) (A : ArmOk e₀ e tm W)
     {k : List Kont} {X : Stmt} {f f' : Frame} {h : Heap} {c : Nat} (v : p.carrier)
@@ -1698,10 +1698,10 @@ theorem slot_step {Γ : List Ty} {p t : Ty} (e : Exp (p :: Γ) t) (ih : MSoundAt
     (hsb : e.slotBind = true) (hword : WordsRel p v f' (FR + slotsIn ρ)) (hnn : n ≤ n')
     (hb : bp + n' + p.size + e.memNeed ≤ UInt64.size) (hf : f BP = UInt64.ofNat bp)
     (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ)
-    (hs : e.safe ω (.cons v env) w) (hbL : L.lo ≤ bp ∧ bp + n' + p.size + e.memNeed ≤ L.hi) :
+    (hs : e.safe ω .nil (.cons v env) w) (hbL : L.lo ≤ bp ∧ bp + n' + p.size + e.memNeed ≤ L.hi) :
     MSim κ ω L ⟨.seq X (lowerM e tm.up (.slot n' (FR + slotsIn ρ) p.slotN :: ρ) (n' + p.size) d),
         k, f, h, w, c⟩ k (TQ tm bp d ρ S t)
-      (Prot bp n d (tm.dsz t) Γ S W) (e.exec ω κ tm.up.hb (.cons v env) w) (SProt ρ W) := by
+      (Prot bp n d (tm.dsz t) Γ S W) (e.exec ω .nil κ .nil tm.up.hb (.cons v env) w) (SProt ρ W) := by
   simp only [Exp.slotBind, Bool.and_eq_true] at hsb
   have hfb : f' BP = f BP := hlo BP (by simp only [FR, BP]; omega)
   exact MSim.reach H.run hX hfb (fun _ _ => rfl) (fun x _ hp => hlo x (SProt.lt H.sl.ok hp))
@@ -1710,8 +1710,8 @@ theorem slot_step {Γ : List Ty} {p t : Ty} (e : Exp (p :: Γ) t) (ih : MSoundAt
 
 /-- An arm whose variable is a copy, at `n + sz`, of the payload at `ls + po`, which lies inside
 the scrutinee's `sz` bytes at `ls ≤ n`. -/
-theorem copy_arm {Γ : List Ty} {p t : Ty} (e : Exp (p :: Γ) t) (ih : MSoundAt κ ω e)
-    {e₀ : Exp Γ t} {tm : Tl} {W : List Bool} {ρ : List Loc} {S : List SI} {n d bp : Nat}
+theorem copy_arm {Γ : List Ty} {p t : Ty} (e : Exp [] (p :: Γ) t) (ih : MSoundAt κ ω e)
+    {e₀ : Exp [] Γ t} {tm : Tl} {W : List Bool} {ρ : List Loc} {S : List SI} {n d bp : Nat}
     {env : Env Γ} {f₀ : Frame} {h₀ : Heap} {w : World}
     (H : MHyp ω e₀ tm L W ρ S n d bp env f₀ h₀ w) (A : ArmOk e₀ e tm W)
     {k : List Kont} {f : Frame} {h : Heap} {c ls po sz : Nat} (v : p.carrier)
@@ -1719,10 +1719,10 @@ theorem copy_arm {Γ : List Ty} {p t : Ty} (e : Exp (p :: Γ) t) (ih : MSoundAt 
     (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ)
     (hv : Data.reprBytes v (rd h (bp + ls + po) p.size))
     (hb : bp + (n + sz) + p.size + e.memNeed ≤ UInt64.size)
-    (hs : e.safe ω (.cons v env) w) (hbL : L.lo ≤ bp ∧ bp + (n + sz) + p.size + e.memNeed ≤ L.hi) :
+    (hs : e.safe ω .nil (.cons v env) w) (hbL : L.lo ≤ bp ∧ bp + (n + sz) + p.size + e.memNeed ≤ L.hi) :
     MSim κ ω L ⟨.seq (copyM (ls + po) (n + sz) p.size)
         (lowerM e tm.up (.own (n + sz) :: ρ) (n + sz + p.size) d), k, f, h, w, c⟩ k
-      (TQ tm bp d ρ S t) (Prot bp n d (tm.dsz t) Γ S W) (e.exec ω κ tm.up.hb (.cons v env) w) (SProt ρ W) := by
+      (TQ tm bp d ρ S t) (Prot bp n d (tm.dsz t) Γ S W) (e.exec ω .nil κ .nil tm.up.hb (.cons v env) w) (SProt ρ W) := by
   obtain ⟨f₂, hf₂, hr₂⟩ := payload_copy (κ := κ) (ω := ω) (L := L) (ls := ls) (po := po)
     (sz := p.size) (S := sz) (n' := n + sz) (h := h) hf hpo (by omega) (by omega) (by omega)
   have hh₂ := rd_wr h (bp + (n + sz)) (rd h (bp + ls + po) p.size) (by simp; omega)
@@ -1736,8 +1736,8 @@ theorem copy_arm {Γ : List Ty} {p t : Ty} (e : Exp (p :: Γ) t) (ih : MSoundAt 
 /-- An arm whose variable is the payload at `ls + po`, inside the scrutinee's `sz` bytes at
 `ls ≤ n`. The payload is loaded into the binder's frame slots when the binder is slot-resident, and
 otherwise copied to `n + sz`. -/
-theorem arm_in {Γ : List Ty} {p t : Ty} (e : Exp (p :: Γ) t) (ih : MSoundAt κ ω e)
-    {e₀ : Exp Γ t} {tm : Tl} {W : List Bool} {ρ : List Loc} {S : List SI} {n d bp : Nat}
+theorem arm_in {Γ : List Ty} {p t : Ty} (e : Exp [] (p :: Γ) t) (ih : MSoundAt κ ω e)
+    {e₀ : Exp [] Γ t} {tm : Tl} {W : List Bool} {ρ : List Loc} {S : List SI} {n d bp : Nat}
     {env : Env Γ} {f₀ : Frame} {h₀ : Heap} {w : World}
     (H : MHyp ω e₀ tm L W ρ S n d bp env f₀ h₀ w) (A : ArmOk e₀ e tm W)
     {k : List Kont} {f : Frame} {h : Heap} {c ls po sz : Nat} (v : p.carrier)
@@ -1745,10 +1745,10 @@ theorem arm_in {Γ : List Ty} {p t : Ty} (e : Exp (p :: Γ) t) (ih : MSoundAt κ
     (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ)
     (hv : Data.reprBytes v (rd h (bp + ls + po) p.size))
     (hb : bp + (n + sz) + p.size + e.memNeed ≤ UInt64.size)
-    (hs : e.safe ω (.cons v env) w) (hbL : L.lo ≤ bp ∧ bp + (n + sz) + p.size + e.memNeed ≤ L.hi) :
+    (hs : e.safe ω .nil (.cons v env) w) (hbL : L.lo ≤ bp ∧ bp + (n + sz) + p.size + e.memNeed ≤ L.hi) :
     MSim κ ω L ⟨memArm e.slotBind p (FR + slotsIn ρ) BP (ls + po) (n + sz)
         fun l => lowerM e tm.up (l :: ρ) (n + sz + p.size) d, k, f, h, w, c⟩ k
-      (TQ tm bp d ρ S t) (Prot bp n d (tm.dsz t) Γ S W) (e.exec ω κ tm.up.hb (.cons v env) w) (SProt ρ W) := by
+      (TQ tm bp d ρ S t) (Prot bp n d (tm.dsz t) Γ S W) (e.exec ω .nil κ .nil tm.up.hb (.cons v env) w) (SProt ρ W) := by
   unfold memArm; split
   · rename_i hsb
     obtain ⟨f', hld, -, hlo, hword⟩ := load_words (κ := κ) (ω := ω) (L := L)
@@ -1760,8 +1760,8 @@ theorem arm_in {Γ : List Ty} {p t : Ty} (e : Exp (p :: Γ) t) (ih : MSoundAt κ
 /-- An arm whose payload is in the frame slots from `src`, as for a slot-resident scrutinee. The
 payload is moved into the binder's slots when the binder is slot-resident, and otherwise stored to
 its memory at `n + sz`, where `sz` is at least the payload's size. -/
-theorem arm_slot {Γ : List Ty} {p t : Ty} (e : Exp (p :: Γ) t) (ih : MSoundAt κ ω e)
-    {e₀ : Exp Γ t} {tm : Tl} {W : List Bool} {ρ : List Loc} {S : List SI} {n d bp : Nat}
+theorem arm_slot {Γ : List Ty} {p t : Ty} (e : Exp [] (p :: Γ) t) (ih : MSoundAt κ ω e)
+    {e₀ : Exp [] Γ t} {tm : Tl} {W : List Bool} {ρ : List Loc} {S : List SI} {n d bp : Nat}
     {env : Env Γ} {f₀ : Frame} {h₀ : Heap} {w : World}
     (H : MHyp ω e₀ tm L W ρ S n d bp env f₀ h₀ w) (A : ArmOk e₀ e tm W)
     {k : List Kont} {f : Frame} {h : Heap} {c src cnt sz : Nat} (v : p.carrier)
@@ -1771,10 +1771,10 @@ theorem arm_slot {Γ : List Ty} {p t : Ty} (e : Exp (p :: Γ) t) (ih : MSoundAt 
     (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ)
     (hv0 : p.size = 0 → Data.reprBytes v []) (hw : p.slotTy = true → WordsRel p v f src)
     (hb : bp + (n + sz) + p.size + e.memNeed ≤ UInt64.size)
-    (hs : e.safe ω (.cons v env) w) (hbL : L.lo ≤ bp ∧ bp + (n + sz) + p.size + e.memNeed ≤ L.hi) :
+    (hs : e.safe ω .nil (.cons v env) w) (hbL : L.lo ≤ bp ∧ bp + (n + sz) + p.size + e.memNeed ≤ L.hi) :
     MSim κ ω L ⟨slotArm e.slotBind p (FR + slotsIn ρ) src cnt (n + sz)
         fun l => lowerM e tm.up (l :: ρ) (n + sz + p.size) d, k, f, h, w, c⟩ k
-      (TQ tm bp d ρ S t) (Prot bp n d (tm.dsz t) Γ S W) (e.exec ω κ tm.up.hb (.cons v env) w) (SProt ρ W) := by
+      (TQ tm bp d ρ S t) (Prot bp n d (tm.dsz t) Γ S W) (e.exec ω .nil κ .nil tm.up.hb (.cons v env) w) (SProt ρ W) := by
   have hdn := H.dn
   unfold slotArm; rw [hmin]; split
   · rename_i hsb
@@ -1838,7 +1838,7 @@ theorem slot_payload {t p : Ty} {po : Nat} {v : p.carrier} {B : List UInt8} {f :
 no address and whose bytes `B` are in the frame words from `K`, above the scratch slots. The
 instruction that masks the low byte of the first word into `RT` reads the tag, which is the first
 byte of `B`. -/
-theorem slot_scrut {Γ : List Ty} {t u : Ty} {e : Exp Γ u} {tm : Tl} {s : Atom Γ t} {ρ : List Loc}
+theorem slot_scrut {Γ : List Ty} {t u : Ty} {e : Exp [] Γ u} {tm : Tl} {s : Atom Γ t} {ρ : List Loc}
     {env : Env Γ} {f : Frame} {h : Heap} {K : Nat} (hsl : SlotHyp e tm ρ env f)
     (hso : s.slotOf ρ = some K) :
     ∃ m : Mem t Γ, s = .var m ∧ e.noAddr m.idx = true ∧ (ρ.getD m.idx default).nw = t.slotN ∧
@@ -1867,13 +1867,13 @@ theorem slot_scrut {Γ : List Ty} {t u : Ty} {e : Exp Γ u} {tm : Tl} {s : Atom 
 
 /-- A `match` on a slot-resident scrutinee in the slots from `K` reads the tag from the low byte
 of its first word and the payload from its next words. -/
-theorem match_slot {Γ : List Ty} {ε α t : Ty} (s : Atom Γ (.result ε α)) (eE : Exp (ε :: Γ) t)
-    (eO : Exp (α :: Γ) t) (ihE : MSoundAt κ ω eE) (ihO : MSoundAt κ ω eO) {tm : Tl} {L : Span}
+theorem match_slot {Γ : List Ty} {ε α t : Ty} (s : Atom Γ (.result ε α)) (eE : Exp [] (ε :: Γ) t)
+    (eO : Exp [] (α :: Γ) t) (ihE : MSoundAt κ ω eE) (ihO : MSoundAt κ ω eO) {tm : Tl} {L : Span}
     {W : List Bool} {ρ : List Loc} {S : List SI} {n d bp : Nat} {env : Env Γ} {kk : List Kont}
     {f : Frame} {h : Heap} {w : World} {c K : Nat}
     (H : MHyp ω (.match_ s eE eO) tm L W ρ S n d bp env f h w) (hso : s.slotOf ρ = some K) :
     MSim κ ω L ⟨lowerM (.match_ s eE eO) tm ρ n d, kk, f, h, w, c⟩ kk (TQ tm bp d ρ S t)
-      (Prot bp n d (tm.dsz t) Γ S W) ((Exp.match_ s eE eO).exec ω κ tm.hb env w) (SProt ρ W) := by
+      (Prot bp n d (tm.dsz t) Γ S W) ((Exp.match_ s eE eO).exec ω .nil κ .nil tm.hb env w) (SProt ρ W) := by
   obtain ⟨m, rfl, hna, hnw, B, hB, hBl, hwB, -, hFRK, hran, hr₁, hRT₁⟩ :=
     slot_scrut (κ := κ) (ω := ω) (L := L) (h := h) H.sl hso
   simp only [lowerM, hso]
@@ -1929,8 +1929,8 @@ theorem match_slot {Γ : List Ty} {ε α t : Ty} (s : Atom Γ (.result ε α)) (
 
 /-- A `match` on a `Result` tests the tag byte, copies the payload and runs the arm. A
 slot-resident scrutinee is tested and taken apart in its frame slots. -/
-theorem msound_match {Γ : List Ty} {ε α t : Ty} (s : Atom Γ (.result ε α)) (eE : Exp (ε :: Γ) t)
-    (eO : Exp (α :: Γ) t) (ihE : MSoundAt κ ω eE) (ihO : MSoundAt κ ω eO) :
+theorem msound_match {Γ : List Ty} {ε α t : Ty} (s : Atom Γ (.result ε α)) (eE : Exp [] (ε :: Γ) t)
+    (eO : Exp [] (α :: Γ) t) (ihE : MSoundAt κ ω eE) (ihO : MSoundAt κ ω eO) :
     MSoundAt κ ω (.match_ s eE eO) := by
   refine .intro fun tm L W ρ S n d bp env k f h w c H => ?_
   cases hso : s.slotOf ρ with

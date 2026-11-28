@@ -25,6 +25,8 @@ counts as 16 bytes, which covers its one or two addresses.
 
 namespace Millipede
 
+variable {Δ : List FSig} {S : FEnv Δ}
+
 /-- A frame-size model, which gives the bytes of stack used by one activation whose frame holds
 `w` word slots, with the return address and alignment padding included. A frame with more slots
 never needs less stack, so a bound computed from an upper bound on the slot count is sound. -/
@@ -67,12 +69,12 @@ with `Ty.slotW` slots. Binders in sequence reuse the same slots, so the count is
 deepest chain of nested binders. Intermediate results live in the scratch slots, and every other
 value lives in the static data region. Callee bodies are excluded, because they run in their own
 frames. -/
-def Exp.slotWords : {Γ : List Ty} → {t : Ty} → Exp Γ t → Nat
+def Exp.slotWords : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t → Nat
   | _, _, .atom _ => 0
   | _, _, .let_ (s := s) e₁ e₂ => max e₁.slotWords (s.slotW + e₂.slotWords)
   | _, _, .ite _ e₁ e₂ => max e₁.slotWords e₂.slotWords
   | _, _, .prim _ _ => 0
-  | _, _, .call _ _ _ => 0
+  | _, _, .callB _ _ _ => 0
   | _, _, .ok _ => 0
   | _, _, .err _ => 0
   | _, _, .match_ (ε := ε) (α := α) _ eE eO => max (ε.slotW + eE.slotWords) (α.slotW + eO.slotWords)
@@ -86,26 +88,29 @@ def Exp.slotWords : {Γ : List Ty} → {t : Ty} → Exp Γ t → Nat
   | _, _, .take (t := t) (dflt := _) _ _ k => t.slotW + k.slotWords
   | _, _, .borrowShr _ body k => max body.slotWords k.slotWords
   | _, _, .borrowMut _ body k => max body.slotWords k.slotWords
-  | _, _, .callRef _ _ _ _ k => k.slotWords
+  | _, _, .callRefB _ _ _ _ k => k.slotWords
+  | _, _, .call _ _ => 0
+  | _, _, .callRef _ _ k => k.slotWords
   | _, _, .guard _ => 0
   | _, _, .loop (s := s) _ _ _ c body k =>
     s.slotW + max (1 + max (max 1 c.slotWords) (max s.slotW body.slotWords)) k.slotWords
 
 /-- The word slots of the frame of a callee with parameters `ps`, result `r` and body `body`:
 its small parameters, and its small result or its binders, whichever needs more. -/
-def calleeWords {ps : List Ty} {r : Ty} (body : Exp ps r) : Nat :=
+def calleeWords {ps : List Ty} {r : Ty} (body : Exp Δ ps r) : Nat :=
   ctxSlotW ps + max r.slotW body.slotWords
 
 /-! ## Stack -/
 
 /-- The stack bytes used by the calls inside `e` beyond the frame that runs `e`, which is the
-maximum over call sites of the callee's frame plus its own calls. -/
-def Exp.stackBytes (φ : FrameModel) : {Γ : List Ty} → {t : Ty} → Exp Γ t → Nat
+maximum over call sites of the callee's frame plus its own calls. A call by name counts nothing,
+because its callee's body is in the library rather than in `e`. -/
+def Exp.stackBytes (φ : FrameModel) : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t → Nat
   | _, _, .atom _ => 0
   | _, _, .let_ e₁ e₂ => max (e₁.stackBytes φ) (e₂.stackBytes φ)
   | _, _, .ite _ e₁ e₂ => max (e₁.stackBytes φ) (e₂.stackBytes φ)
   | _, _, .prim _ _ => 0
-  | _, _, .call _ body _ =>
+  | _, _, .callB _ body _ =>
     φ.frame (frameWords (calleeWords body)) + body.stackBytes φ
   | _, _, .ok _ => 0
   | _, _, .err _ => 0
@@ -120,14 +125,16 @@ def Exp.stackBytes (φ : FrameModel) : {Γ : List Ty} → {t : Ty} → Exp Γ t 
   | _, _, .take (dflt := _) _ _ k => k.stackBytes φ
   | _, _, .borrowShr _ body k => max (body.stackBytes φ) (k.stackBytes φ)
   | _, _, .borrowMut _ body k => max (body.stackBytes φ) (k.stackBytes φ)
-  | _, _, .callRef _ _ body _ k =>
+  | _, _, .callRefB _ _ body _ k =>
     max (φ.frame (frameWords (calleeWords body)) + body.stackBytes φ) (k.stackBytes φ)
+  | _, _, .call _ _ => 0
+  | _, _, .callRef _ _ k => k.stackBytes φ
   | _, _, .guard _ => 0
   | _, _, .loop _ _ _ c body k => max (max (c.stackBytes φ) (body.stackBytes φ)) (k.stackBytes φ)
 
 /-- The static stack measure, which is the frame that runs `e`, holding its context and its
 slots, plus the calls inside it. -/
-def Exp.stack {Γ : List Ty} {t : Ty} (φ : FrameModel) (e : Exp Γ t) : Nat :=
+def Exp.stack {Γ : List Ty} {t : Ty} (φ : FrameModel) (e : Exp Δ Γ t) : Nat :=
   φ.frame (frameWords (ctxSlotW Γ + e.slotWords)) + e.stackBytes φ
 
 /-! ## Footprint -/
@@ -153,12 +160,12 @@ def ctxBytes : List Ty → Nat
 
 /-- The static footprint in bytes, which counts the values bound at once while `e` runs, along
 the worst path and with nested calls included. -/
-def Exp.footprint : {Γ : List Ty} → {t : Ty} → Exp Γ t → Nat
+def Exp.footprint : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t → Nat
   | _, _, .atom _ => 0
   | _, _, .let_ (s := s) e₁ e₂ => max e₁.footprint (s.size + e₂.footprint)
   | _, _, .ite _ e₁ e₂ => max e₁.footprint e₂.footprint
   | _, _, .prim _ _ => 0
-  | _, _, .call (ps := ps) _ body _ => ctxBytes ps + body.footprint
+  | _, _, .callB (ps := ps) _ body _ => ctxBytes ps + body.footprint
   | _, _, .ok _ => 0
   | _, _, .err _ => 0
   | _, _, .match_ (ε := ε) (α := α) _ eE eO => max (ε.size + eE.footprint) (α.size + eO.footprint)
@@ -175,7 +182,9 @@ def Exp.footprint : {Γ : List Ty} → {t : Ty} → Exp Γ t → Nat
     max (Mode.bytes .shr t + body.footprint) (u.size + k.footprint)
   | _, _, .borrowMut (t := t) (u := u) _ body k =>
     max (Mode.bytes .mut t + body.footprint) (u.size + k.footprint)
-  | _, _, .callRef (r := r) _ _ body args k => max (args.bytes + body.footprint) (r.size + k.footprint)
+  | _, _, .callRefB (r := r) _ _ body args k => max (args.bytes + body.footprint) (r.size + k.footprint)
+  | _, _, .call (ps := ps) _ _ => ctxBytes ps
+  | _, _, .callRef (r := r) _ args k => max args.bytes (r.size + k.footprint)
   | _, _, .guard _ => 0
   | _, _, .loop (s := s) _ _ _ c body k =>
     max (Ty.usize.size + s.size + max c.footprint body.footprint) (s.size + k.footprint)

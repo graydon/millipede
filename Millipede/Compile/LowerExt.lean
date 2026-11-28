@@ -428,8 +428,8 @@ theorem ext_reach {Γ : List Ty} (sig : ExtSig) (args : EArgs Γ sig.params)
     ∃ f₁ : Frame, f₁ BP = f BP ∧ (∀ y, FR ≤ y → f₁ y = f y) ∧
       ReachL κ ω L ⟨.seq (.tick (.ext args.depth args.slices)) (.seq (extArgs args ρ REXT).1
           (.seq (.ext sig.sym sig.noreturn x (extArgs args ρ REXT).2) rest)), K, f, h, w, c⟩
-        ⟨.skip, .seq rest :: K, f₁.set x (Exp.exec ω κ .copy (.ext sig args) env w).val, h,
-          (Exp.exec ω κ .copy (.ext sig args) env w).world, c + (Exp.exec ω κ .copy (.ext sig args) env w).steps⟩ := by
+        ⟨.skip, .seq rest :: K, f₁.set x (Exp.exec ω .nil κ .nil .copy (.ext sig args) env w).val, h,
+          (Exp.exec ω .nil κ .nil .copy (.ext sig args) env w).world, c + (Exp.exec ω .nil κ .nil .copy (.ext sig args) env w).steps⟩ := by
   have hb := H.nU; have hbL := H.nL
   have hM : args.MOk ρ S env := args.mOk_of (fun i H' h' => H.hole i H' h') H.lawful H.safe hm H.vs
     (fun i h => by simpa [Exp.VSafe] using h) fun i h => by simpa [Exp.noAddr] using (H.sl.na i h).1
@@ -459,7 +459,7 @@ theorem msound_ext {Γ : List Ty} (sig : ExtSig) (args : EArgs Γ sig.params)
   rotate_left
   · obtain ⟨f₁, hf₁, hk₁, hreach⟩ := ext_reach (κ := κ) sig args hno hm hwc H K .skip k c
     simp only [lowerM]
-    generalize Exp.exec ω κ .copy (.ext sig args) env w = r at hreach ⊢
+    generalize Exp.exec ω .nil κ .nil .copy (.ext sig args) env w = r at hreach ⊢
     cases hh : r.world.halted with
     | true => exact ⟨_, hreach, rfl, Nat.le_refl _, Or.inl hh⟩
     | false =>
@@ -474,7 +474,7 @@ theorem msound_ext {Γ : List Ty} (sig : ExtSig) (args : EArgs Γ sig.params)
   obtain ⟨f₁, hf₁, hk₁, hreach⟩ := ext_reach (κ := κ) sig args hno hm hwc H RX
     (.store .w64 (.slot BP) (UInt64.ofNat d) (.slot RX)) k c
   have hf₁' : f₁ BP = UInt64.ofNat bp := hf₁.trans H.bpOk
-  generalize Exp.exec ω κ .copy (.ext sig args) env w = r at hreach ⊢
+  generalize Exp.exec ω .nil κ .nil .copy (.ext sig args) env w = r at hreach ⊢
   cases hh : r.world.halted with
   | true => exact ⟨_, hreach, rfl, Nat.le_refl _, Or.inl hh⟩
   | false =>
@@ -501,7 +501,7 @@ theorem msound_ext {Γ : List Ty} (sig : ExtSig) (args : EArgs Γ sig.params)
 machine writes at most `cap` bytes of the reply from the address of element `lo`, which represents
 the array written with `vwrite`, and the result word is stored as the continuation's variable. -/
 theorem msound_extMut {Γ : List Ty} {u : Ty} (sig : ExtSig) (args : EArgs Γ sig.params)
-    (k : Exp (.u64 :: Γ) u) (h1 : args.oneOut = true) (hm : args.memOk = true)
+    (k : Exp [] (.u64 :: Γ) u) (h1 : args.oneOut = true) (hm : args.memOk = true)
     (hwc : args.wordCount ≤ FR - REXT) (ih : MSoundAt κ ω k) : MSoundAt κ ω (.extMut sig args k) := by
   refine .intro fun tm L W ρ S n d bp env kk f h w c H => ?_
   have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above
@@ -549,11 +549,11 @@ theorem msound_extMut {Γ : List Ty} {u : Ty} (sig : ExtSig) (args : EArgs Γ si
       simp only [exec1]; exact ReachL.step' H.run (by
       simp only [exec1, hrun]; exact ReachL.refl _) hacc)))))))
   rw [hq, hdenv] at hsk
-  have hexec : Exp.exec ω κ tm.hb (.extMut sig args k) env w =
-      ⟨(k.exec ω κ tm.up.hb (.cons q.1.result (a.set env (vwrite (a.get env) (lo.denote env).toNat bs))) q.2).val,
-       (k.exec ω κ tm.up.hb (.cons q.1.result (a.set env (vwrite (a.get env) (lo.denote env).toNat bs))) q.2).world,
+  have hexec : Exp.exec ω .nil κ .nil tm.hb (.extMut sig args k) env w =
+      ⟨(k.exec ω .nil κ .nil tm.up.hb (.cons q.1.result (a.set env (vwrite (a.get env) (lo.denote env).toNat bs))) q.2).val,
+       (k.exec ω .nil κ .nil tm.up.hb (.cons q.1.result (a.set env (vwrite (a.get env) (lo.denote env).toNat bs))) q.2).world,
        κ.ext + args.cost κ +
-        (k.exec ω κ tm.up.hb (.cons q.1.result (a.set env (vwrite (a.get env) (lo.denote env).toNat bs))) q.2).steps⟩ := by
+        (k.exec ω .nil κ .nil tm.up.hb (.cons q.1.result (a.set env (vwrite (a.get env) (lo.denote env).toNat bs))) q.2).steps⟩ := by
     simp only [Exp.exec, hq, hdenv, Tl.hb_up]
   rw [hexec]
   -- the bytes of the slice's array lie in a writable root, so they are not protected

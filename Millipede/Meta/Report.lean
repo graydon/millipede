@@ -92,7 +92,7 @@ def rargs {Γ : List Ty} (ms : List Bool) : {ps os : List Ty} → RArgs Γ ps os
   | _, _, .shr p as | _, _, .mut p as => place ms p + rargs ms as
 
 /-- The count of marked indices and bounds in `e`, and whether its value is marked. -/
-def exp {Γ : List Ty} (ms : List Bool) : {t : Ty} → Exp Γ t → Nat × Bool
+def exp {Γ : List Ty} (ms : List Bool) : {t : Ty} → Exp [] Γ t → Nat × Bool
   | _, .atom a => (0, marked ms a == 1)
   | _, .let_ e₁ e₂ => let r := exp ms e₁; let k := exp (r.2 :: ms) e₂; (r.1 + k.1, k.2)
   | _, .ite _ e₁ e₂ => ((exp ms e₁).1 + (exp ms e₂).1, (exp ms e₁).2 || (exp ms e₂).2)
@@ -106,7 +106,7 @@ def exp {Γ : List Ty} (ms : List Bool) : {t : Ty} → Exp Γ t → Nat × Bool
   | _, .take (dflt := _) p i k => (place ms p + marked ms i + (exp (false :: ms) k).1, false)
   | _, .borrowShr p body k | _, .borrowMut p body k =>
     (place ms p + (exp (false :: ms) body).1 + (exp (false :: ms) k).1, false)
-  | _, .callRef _ _ _ args k => (rargs ms args + (exp (false :: ms) k).1, false)
+  | _, .callRefB _ _ _ args k => (rargs ms args + (exp (false :: ms) k).1, false)
   | _, .loop _ _ _ c body k =>
     ((exp (false :: false :: ms) c).1 + (exp (false :: false :: ms) body).1 +
       (exp (false :: ms) k).1, false)
@@ -114,7 +114,7 @@ def exp {Γ : List Ty} (ms : List Bool) : {t : Ty} → Exp Γ t → Nat × Bool
 
 /-- The count of wrapping results used as an index or a bound in `e`, its callees not
 included. -/
-def count {Γ : List Ty} {t : Ty} (e : Exp Γ t) : Nat := (exp [] e).1
+def count {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) : Nat := (exp [] e).1
 
 end Millipede.Wraps
 

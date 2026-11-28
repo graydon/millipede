@@ -50,7 +50,7 @@ variable {pol : Policy L} {cap cap' : Option L}
 /-- A derivation at the context label `pc` and the ceiling `cap` gives one at every lower context
 label and under every ceiling that admits what `cap` admits. -/
 theorem Flows.mono (hcap : capLe cap' cap = true) {Γ : List Ty} {t : Ty} {pc : L}
-    {Λ : LEnv L Γ} {e : Exp Γ t} {r : RL L t} (h : Flows pol cap pc Λ e r) :
+    {Λ : LEnv L Γ} {e : Exp [] Γ t} {r : RL L t} (h : Flows pol cap pc Λ e r) :
     ∀ {pc' : L}, Lat.le pc' pc = true → Flows pol cap' pc' Λ e r := by
   have ok := fun {ℓ : L} (hc : capOk cap ℓ = true) => capOk_of_capLe hcap hc
   induction h with
@@ -59,7 +59,7 @@ theorem Flows.mono (hcap : capLe cap' cap = true) {Γ : List Ty} {t : Ty} {pc : 
   | ite ha hc _ _ hr ih₁ ih₂ =>
     exact fun hp => .ite ha (ok hc) (ih₁ (le_join_mono hp)) (ih₂ (le_join_mono hp)) hr
   | prim ha => exact fun _ => .prim ha
-  | call hl ha _ ih => exact fun hp => .call hl ha (ih hp)
+  | callB hl ha _ ih => exact fun hp => .callB hl ha (ih hp)
   | callE hl hb ha hs _ ih =>
     exact fun hp => .callE hl (Lat.le_trans _ _ _ hp hb) ha hs (ih hp)
   | ok ha => exact fun _ => .ok ha
@@ -84,7 +84,7 @@ theorem Flows.mono (hcap : capLe cap' cap = true) {Γ : List Ty} {t : Ty} {pc : 
   | take hr hi hw _ ih => exact fun hp => .take hr hi hw (ih hp)
   | borrowShr hr _ _ ih₁ ih₂ => exact fun hp => .borrowShr hr (ih₁ hp) (ih₂ hp)
   | borrowMut hr _ hw _ ih₁ ih₂ => exact fun hp => .borrowMut hr (ih₁ hp) hw (ih₂ hp)
-  | callRef hl ha _ hw _ ih₁ ih₂ => exact fun hp => .callRef hl ha (ih₁ hp) hw (ih₂ hp)
+  | callRefB hl ha _ hw _ ih₁ ih₂ => exact fun hp => .callRefB hl ha (ih₁ hp) hw (ih₂ hp)
   | callRefE hl hb ha hs _ hw _ ih₁ ih₂ =>
     exact fun hp => .callRefE hl (Lat.le_trans _ _ _ hp hb) ha hs (ih₁ hp) hw (ih₂ hp)
   | guard hc => exact fun _ => .guard hc
@@ -98,48 +98,48 @@ theorem Flows.mono (hcap : capLe cap' cap = true) {Γ : List Ty} {t : Ty} {pc : 
 labels at most `Λg`, the caller's context label must be at most `pcg`, and the caller's ceiling
 must admit what `capg` admits. -/
 theorem Flows.callAt {Γ ps : List Ty} {t : Ty} {pc pcg : L} {capg : Option L} {Λ : LEnv L Γ}
-    {name : String} {body : Exp ps t} {args : Args Γ ps} {Λg : LEnv L ps} {r : RL L t}
+    {name : String} {body : Exp [] ps t} {args : Args Γ ps} {Λg : LEnv L ps} {r : RL L t}
     (hl : pol.find name = none) (ha : ArgsEnv Λ args Λg)
     (hg : Flows pol capg pcg Λg body r) (hpc : Lat.le pc pcg = true)
-    (hcap : capLe cap capg = true) : Flows pol cap pc Λ (.call name body args) r :=
-  .call hl ha (hg.mono hcap hpc)
+    (hcap : capLe cap capg = true) : Flows pol cap pc Λ (.callB name body args) r :=
+  .callB hl ha (hg.mono hcap hpc)
 
 /-- The call of a function with `&` or `&mut` parameters that is not an endorser, from a
 derivation of its body at the labels `Λg` of its parameters, the context label `pcg` and the
 ceiling `capg`. The values it hands back are written to the `&mut` arguments with the labels `ro`
 that the callee's derivation gives them. -/
 theorem Flows.callRefAt {Γ ps os : List Ty} {t u : Ty} {pc pcg : L} {capg : Option L}
-    {Λ Λ' : LEnv L Γ} {name : String} {req : Env ps → Prop} {body : Exp ps (.pair t (.tup os))}
-    {args : RArgs Γ ps os} {k : Exp (t :: Γ) u} {Λg : LEnv L ps} {rr : RL L t}
+    {Λ Λ' : LEnv L Γ} {name : String} {req : Env ps → Prop} {body : Exp [] ps (.pair t (.tup os))}
+    {args : RArgs Γ ps os} {k : Exp [] (t :: Γ) u} {Λg : LEnv L ps} {rr : RL L t}
     {ro : RL L (Ty.tup os)} {r : RL L u}
     (hl : pol.find name = none) (ha : RArgsEnv Λ args Λg)
     (hg : Flows pol capg pcg Λg body (.pair rr ro)) (hpc : Lat.le pc pcg = true)
     (hcap : capLe cap capg = true) (hw : RArgsWB Λ args ro Λ')
     (hk : Flows pol cap pc (.cons rr Λ') k r) :
-    Flows pol cap pc Λ (.callRef name req body args k) r :=
-  .callRef hl ha (hg.mono hcap hpc) hw hk
+    Flows pol cap pc Λ (.callRefB name req body args k) r :=
+  .callRefB hl ha (hg.mono hcap hpc) hw hk
 
 /-- The call of an endorser, from a derivation of its body at the labels `Λg` of its parameters,
 which must lie within the endorsement's bound on arguments. -/
 theorem Flows.callEAt {Γ ps : List Ty} {t : Ty} {pc pcg : L} {capg : Option L} {Λ : LEnv L Γ}
-    {name : String} {body : Exp ps t} {args : Args Γ ps} {Λg : LEnv L ps} {r : RL L t}
+    {name : String} {body : Exp [] ps t} {args : Args Γ ps} {Λg : LEnv L ps} {r : RL L t}
     {en : Endorsement L} (hl : pol.find name = some en) (hb : Lat.le pc Lat.bot = true)
     (ha : ArgsEnv Λ args Λg) (hs : Λg.AtMost en.src) (hg : Flows pol capg pcg Λg body r)
     (hpc : Lat.le pc pcg = true) (hcap : capLe cap capg = true) :
-    Flows pol cap pc Λ (.call name body args) (.whole en.dst) :=
+    Flows pol cap pc Λ (.callB name body args) (.whole en.dst) :=
   .callE hl hb ha hs (hg.mono hcap hpc)
 
 /-- The call of an endorser with `&` or `&mut` parameters, from a derivation of its body at the
 labels `Λg` of its parameters, which must lie within the endorsement's bound on arguments. -/
 theorem Flows.callRefEAt {Γ ps os : List Ty} {t u : Ty} {pc pcg : L} {capg : Option L}
-    {Λ Λ' : LEnv L Γ} {name : String} {req : Env ps → Prop} {body : Exp ps (.pair t (.tup os))}
-    {args : RArgs Γ ps os} {k : Exp (t :: Γ) u} {Λg : LEnv L ps} {rb : RL L (.pair t (.tup os))}
+    {Λ Λ' : LEnv L Γ} {name : String} {req : Env ps → Prop} {body : Exp [] ps (.pair t (.tup os))}
+    {args : RArgs Γ ps os} {k : Exp [] (t :: Γ) u} {Λg : LEnv L ps} {rb : RL L (.pair t (.tup os))}
     {en : Endorsement L} {r : RL L u} (hl : pol.find name = some en)
     (hb : Lat.le pc Lat.bot = true) (ha : RArgsEnv Λ args Λg) (hs : Λg.AtMost en.src)
     (hg : Flows pol capg pcg Λg body rb) (hpc : Lat.le pc pcg = true)
     (hcap : capLe cap capg = true) (hw : RArgsWB Λ args (.whole en.dst) Λ')
     (hk : Flows pol cap pc (.cons (.whole en.dst) Λ') k r) :
-    Flows pol cap pc Λ (.callRef name req body args k) r :=
+    Flows pol cap pc Λ (.callRefB name req body args k) r :=
   .callRefE hl hb ha hs (hg.mono hcap hpc) hw hk
 
 end

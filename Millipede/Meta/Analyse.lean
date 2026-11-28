@@ -331,7 +331,7 @@ def analyse (declName : Name) (goalTy Γ expT : Expr) (expName : Name) (nParams 
     -- Partial certification relaxes the overflow obligations it certifies.
     let aEnv := mkApp2 (mkConst ``AEnv.ofItvs) Γ isList
     let relax := mkApp5 (mkConst ``Exp.relax) dE Γ expT expC aEnv
-    let flagsE := mkApp3 (mkConst ``Prod.snd [1, 0]) (mkApp2 (mkConst ``Exp) Γ expT)
+    let flagsE := mkApp3 (mkConst ``Prod.snd [1, 0]) (mkApp3 (mkConst ``Exp) fsigNil Γ expT)
       (mkApp (mkConst ``List [0]) (mkConst ``Bool)) relax
     let some flags := kernelBools (← getEnv) flagsE | return .none
     let nRelaxed := (flags.filter id).length
@@ -351,7 +351,7 @@ def analyse (declName : Name) (goalTy Γ expT : Expr) (expName : Name) (nParams 
         safety := .safe }
     addDecl decl
     enableRealizationsForConst expRName
-    let lhs := mkApp3 (mkConst ``Prod.fst [1, 0]) (mkApp2 (mkConst ``Exp) Γ expT)
+    let lhs := mkApp3 (mkConst ``Prod.fst [1, 0]) (mkApp3 (mkConst ``Exp) fsigNil Γ expT)
       (mkApp (mkConst ``List [0]) (mkConst ``Bool)) relax
     unless Kernel.isDefEqGuarded (← getEnv) {} lhs (mkConst expRName) do return .none
     let relName := declName ++ `relaxed
@@ -373,9 +373,9 @@ where
   envOf (goalTy : Expr) (ys : Array Expr) : MetaM Expr := do
     let body ← instantiateForall goalTy ys
     let body ← whnfR body
-    -- The body has the form `Exp.safe ω Γ t e env w`.
-    unless body.isAppOfArity ``Exp.safe 6 do throwError "analyser: unexpected goal {body}"
-    return body.getArg! 4
+    -- The body has the form `Exp.safe ω S Γ t e env w`.
+    unless body.isAppOfArity ``Exp.safe 8 do throwError "analyser: unexpected goal {body}"
+    return body.getArg! 6
 
 /-- What the verified analyser certified for the `mp def` `f`, which is all obligations with
 `f.analysed`, `k` of its `n` overflow obligations with `f.relaxed`, or nothing, together with the

@@ -7,7 +7,7 @@ public import Millipede.Core.Lawful
 /-!
 # Value semantics
 
-`Exp.denote ω e env w` is the value of `e` in the environment `env`, starting from the world `w`
+`Exp.denote ω S e env w` is the value of `e` in the environment `env`, starting from the world `w`
 under the oracle `ω`, and it returns the value together with the new world. The world records the
 events so far. `denote` is a plain Lean function defined by structural recursion, with no memory,
 addresses or cost.
@@ -25,6 +25,8 @@ their obligations are defined in `Safe.lean`.
 -/
 
 namespace Millipede
+
+variable {Δ : List FSig} {S : FEnv Δ}
 
 /-- The loop driver, with `n` remaining iterations, the current counter `i` and the accumulator
 `acc`. Each iteration evaluates the condition, stops with `acc` when it is `false`, and otherwise
@@ -52,58 +54,74 @@ def Except.elim {ε α β : Type} (r : Except ε α) (f : ε → β) (g : α →
     Except.elim (.ok a) f g = g a := rfl
 
 /-- The value semantics of `e` under oracle `ω`, which returns the value and the new world. -/
-def Exp.denote (ω : Oracle) : {Γ : List Ty} → {t : Ty} → Exp Γ t → Env Γ → World → t.carrier × World
+def Exp.denote (ω : Oracle) (S : FEnv Δ) : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t → Env Γ → World → t.carrier × World
   | _, _, .atom a, env, w => (a.denote env, w)
   | _, _, .let_ e₁ e₂, env, w =>
-    let r := e₁.denote ω env w
-    e₂.denote ω (.cons r.1 env) r.2
+    let r := e₁.denote ω S env w
+    e₂.denote ω S (.cons r.1 env) r.2
   | _, _, .ite c e₁ e₂, env, w =>
     match (c.denote env : Bool) with
-    | true => e₁.denote ω env w
-    | false => e₂.denote ω env w
+    | true => e₁.denote ω S env w
+    | false => e₂.denote ω S env w
   | _, _, .prim p args, env, w => (p.denote (args.denote env), w)
-  | _, _, .call _ body args, env, w => body.denote ω (args.denote env) w
+  | _, _, .callB _ body args, env, w => body.denote ω S (args.denote env) w
   | _, _, .ok a, env, w => (Except.ok (a.denote env), w)
   | _, _, .err a, env, w => (Except.error (a.denote env), w)
-  | _, _, @Exp.match_ _ ε α _ s eE eO, env, w =>
+  | _, _, @Exp.match_ _ _ ε α _ s eE eO, env, w =>
     Except.elim (s.denote env : Except ε.carrier α.carrier)
-      (fun e => eE.denote ω (.cons e env) w) (fun a => eO.denote ω (.cons a env) w)
+      (fun e => eE.denote ω S (.cons e env) w) (fun a => eO.denote ω S (.cons a env) w)
   | _, _, .ext sig args, env, w => w.call ω (sig.call args env) sig.noreturn
   | _, _, .extMut sig args k, env, w =>
     let r := w.ask ω (sig.call args env) sig.noreturn
-    k.denote ω (.cons r.1.result
+    k.denote ω S (.cons r.1.result
       (args.fill env env (fitOut (sig.call args env).outCaps r.1.bytesOut))) r.2
   | _, _, .mk c args, env, w => (c.build (args.denote env), w)
   | _, _, .read p, env, w => (p.get env, w)
-  | _, _, .assign p a k, env, w => k.denote ω (p.set env (a.denote env)) w
+  | _, _, .assign p a k, env, w => k.denote ω S (p.set env (a.denote env)) w
   | _, _, .case s sp eP eQ, env, w =>
-    Sum.elim (fun x => eP.denote ω (.cons x env) w) (fun y => eQ.denote ω (.cons y env) w)
+    Sum.elim (fun x => eP.denote ω S (.cons x env) w) (fun y => eQ.denote ω S (.cons y env) w)
       (sp.split (s.denote env))
   | _, _, .put p i a k, env, w =>
-    k.denote ω (p.set env (Slots.setCell (p.get env) (i.denote env).toNat (some (a.denote env)))) w
+    k.denote ω S (p.set env (Slots.setCell (p.get env) (i.denote env).toNat (some (a.denote env)))) w
   | _, _, .take (dflt := _) p i k, env, w =>
-    k.denote ω (.cons (((p.get env : Slots _ _).cell (i.denote env).toNat).getD default)
+    k.denote ω S (.cons (((p.get env : Slots _ _).cell (i.denote env).toNat).getD default)
       (p.set env (Slots.setCell (p.get env) (i.denote env).toNat none))) w
   | _, _, .borrowShr p body k, env, w =>
-    let r := body.denote ω (.cons (p.get env) env) w
-    k.denote ω (.cons r.1 env) r.2
+    let r := body.denote ω S (.cons (p.get env) env) w
+    k.denote ω S (.cons r.1 env) r.2
   | _, _, .borrowMut p body k, env, w =>
-    let r := body.denote ω (.cons (p.get env) env) w
-    k.denote ω (.cons r.1.1 (p.set env r.1.2)) r.2
-  | _, _, .callRef _ _ body args k, env, w =>
-    let r := body.denote ω (args.denote env) w
-    k.denote ω (.cons r.1.1 (args.writeBack env r.1.2)) r.2
+    let r := body.denote ω S (.cons (p.get env) env) w
+    k.denote ω S (.cons r.1.1 (p.set env r.1.2)) r.2
+  | _, _, .callRefB _ _ body args k, env, w =>
+    let r := body.denote ω S (args.denote env) w
+    k.denote ω S (.cons r.1.1 (args.writeBack env r.1.2)) r.2
+  | _, _, .call m args, env, w => S.get m (args.denote env) w
+  | _, _, .callRef m args k, env, w =>
+    let r := S.get m (args.denote env) w
+    k.denote ω S (.cons r.1.1 (args.writeBack env r.1.2)) r.2
   | _, _, .guard g, env, w => (if g.denote env then .ok () else .error (), w)
   | _, _, .loop n cs init c body k, env, w =>
-    let r := loopDenote (fun i st w => c.denote ω (.cons i (.cons st.1 (cs.set env st.2))) w)
-      (fun i st w => body.denote ω (.cons i (.cons st.1 (cs.set env st.2))) w)
+    let r := loopDenote (fun i st w => c.denote ω S (.cons i (.cons st.1 (cs.set env st.2))) w)
+      (fun i st w => body.denote ω S (.cons i (.cons st.1 (cs.set env st.2))) w)
       n 0 (init.denote env, cs.get env) w
-    k.denote ω (.cons r.1.1 (cs.set env r.1.2)) r.2
+    k.denote ω S (.cons r.1.1 (cs.set env r.1.2)) r.2
 
 /-- The denotation of a function on argument values. -/
-abbrev Fn.denote {ps : List Ty} {r : Ty} (f : Fn ps r) (ω : Oracle) (env : Env ps) (w : World) :
+abbrev Fn.denote {ps : List Ty} {r : Ty} (f : Fn Δ ps r) (ω : Oracle) (S : FEnv Δ) (env : Env ps) (w : World) :
     r.carrier × World :=
-  f.body.denote ω env w
+  f.body.denote ω S env w
+
+/-- The meaning of a library as a function of its imports' meanings. Each body is denoted under the
+environment of the functions before it, read through the body's renaming. -/
+def FLib.sem (ω : Oracle) {Δi : List FSig} : {Δ : List FSig} → FLib Δi Δ → FEnv Δi → FEnv Δ
+  | _, .nil, S => S
+  | _, .cons L _ _ ρ b, S => .cons (fun env w => b.denote ω ((L.sem ω S).pull ρ) env w) (L.sem ω S)
+
+theorem FLib.append_sem (ω : Oracle) {Δ₀ Δ₁ Δ₂ : List FSig} (A : FLib Δ₀ Δ₁) (B : FLib Δ₁ Δ₂)
+    (S : FEnv Δ₀) : (A.append B).sem ω S = B.sem ω (A.sem ω S) := by
+  induction B with
+  | nil => rfl
+  | cons B n s ρ b ih => simp only [FLib.append, FLib.sem, ih]
 
 /-! ## Frame theorems -/
 
@@ -120,9 +138,22 @@ theorem loopDenote_halted {σ : Type} (cond : UInt64 → σ → World → Bool �
     have := hb (UInt64.ofNat i) acc (cond (UInt64.ofNat i) acc w).2
     grind [loopDenote]
 
-/-- After `exit`, evaluation leaves the world unchanged, so it adds no events and stays halted. -/
-theorem Exp.denote_halted (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
-    ∀ (env : Env Γ) (w : World), w.halted = true → (e.denote ω env w).2 = w := by
+/-- Every member of the environment leaves a halted world unchanged. -/
+def FEnv.Halts : {Δ : List FSig} → FEnv Δ → Prop
+  | _, .nil => True
+  | _, .cons f S => (∀ env w, w.halted = true → (f env w).2 = w) ∧ S.Halts
+
+@[simp] theorem FEnv.halts_nil : FEnv.nil.Halts := trivial
+
+theorem FEnv.Halts.get {s : FSig} : {Δ : List FSig} → {S : FEnv Δ} → S.Halts → (m : FMem s Δ) →
+    ∀ env w, w.halted = true → (S.get m env w).2 = w
+  | _, .cons _ _, h, .here => h.1
+  | _, .cons _ _, h, .there m => h.2.get m
+
+/-- After `exit`, evaluation leaves the world unchanged, so it adds no events and stays halted,
+when every callee does the same. -/
+theorem Exp.denote_halted (ω : Oracle) (hS : S.Halts) {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) :
+    ∀ (env : Env Γ) (w : World), w.halted = true → (e.denote ω S env w).2 = w := by
   induction e <;> intro env w hw
   case match_ s _ _ _ _ =>
     cases h : (s.denote env : Except _ _) <;>
@@ -134,10 +165,12 @@ theorem Exp.denote_halted (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
   case extMut ih => simp only [Exp.denote, World.ask, hw, ite_true]; exact ih _ _ hw
   case loop n cs init c body k ihc ihb ihk =>
     have h := loopDenote_halted
-      (fun i st w => c.denote ω (.cons i (.cons st.1 (cs.set env st.2))) w)
-      (fun i st w => body.denote ω (.cons i (.cons st.1 (cs.set env st.2))) w)
+      (fun i st w => c.denote ω S (.cons i (.cons st.1 (cs.set env st.2))) w)
+      (fun i st w => body.denote ω S (.cons i (.cons st.1 (cs.set env st.2))) w)
       (fun _ _ _ h => ihc _ _ h) (fun _ _ _ h => ihb _ _ h) n 0 (init.denote env, cs.get env) w hw
     simp only [Exp.denote]; rw [ihk _ _ (by rw [h]; exact hw), h]
+  case call m _ => exact hS.get m _ _ hw
+  case callRef m _ _ ih => simp only [Exp.denote]; rw [ih _ _ (by rw [hS.get m _ _ hw]; exact hw), hS.get m _ _ hw]
   all_goals grind [Exp.denote]
 
 /-- The loop driver on an accumulator paired with the empty carried tuple is the driver on the
@@ -156,10 +189,10 @@ theorem loopDenote_unit {σ : Type} (cond : UInt64 → σ × Unit → World → 
 
 /-- A loop carrying nothing denotes the loop driver on its accumulator alone. -/
 theorem Exp.denote_loop0 (ω : Oracle) {Γ : List Ty} {s : Ty} (n : Nat) (init : Atom Γ s)
-    (c : Exp (.usize :: s :: Γ) .bool) (body : Exp (.usize :: s :: Γ) s) (env : Env Γ) (w : World) :
-    (Exp.loop0 n init c body).denote ω env w =
-      loopDenote (fun i a w => c.denote ω (.cons i (.cons a env)) w)
-        (fun i a w => body.denote ω (.cons i (.cons a env)) w) n 0 (init.denote env) w := by
+    (c : Exp Δ (.usize :: s :: Γ) .bool) (body : Exp Δ (.usize :: s :: Γ) s) (env : Env Γ) (w : World) :
+    (Exp.loop0 n init c body).denote ω S env w =
+      loopDenote (fun i a w => c.denote ω S (.cons i (.cons a env)) w)
+        (fun i a w => body.denote ω S (.cons i (.cons a env)) w) n 0 (init.denote env) w := by
   simp only [Exp.denote, Carry.get, Carry.set]; erw [loopDenote_unit]; rfl
 
 end Millipede
