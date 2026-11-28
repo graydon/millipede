@@ -41,7 +41,7 @@ theorem RV64.run_of_init {k c : Nat} {mb : Sel.Flags} (hk : k ≤ 12 ∧ c ≤ 1
     Sel.pkg_laws RV64.asm_laws (select_ok hA) hwf (cases hk hA hwf hI.bound) (fun _ h => h.world)
       (fun _ h => by
         show (Sel.wa lo N - (_ : RV64.State).regs.x RV64.Reg.sp).toNat ≤ _; rw [h.sp]; simp)
-      (by simp [counts, entryLen]) (entry_ok k c mb hk _ A σ lo N hA)
+      (by simp only [counts, entryLen]; omega) (entry_ok k c mb hk _ A σ lo N hA)
   obtain ⟨h1, h2, h3⟩ := Sel.select_lower_sound (S' := pkg k c mb _ A σ lo N) RV64.κ RV64.laws hl hH
     L hS (pkg_fits hA hI _ _ _ hl) hI ω trivial
   refine ⟨h1, h2, fun n s hn => ?_,
@@ -55,9 +55,13 @@ theorem RV64.run_of_init {k c : Nat} {mb : Sel.Flags} (hk : k ≤ 12 ∧ c ≤ 1
 selection uses. -/
 def Compile.rv64Prep_lock (o : Compile.Options) (P : Lin.Prog) :
     RegAlloc.Lock P (Compile.rv64Prep o P)
-      (RV64.Select.kcUsed (Compile.rv64K o) (Compile.rv64C o) (Compile.rv64Prep o P) o.sel).1
-      (RV64.Select.kcUsed (Compile.rv64K o) (Compile.rv64C o) (Compile.rv64Prep o P) o.sel).2 :=
-  Compile.prep_lock o _ _ _ _ (fun _ h => RV64.Select.kcUsed_of_ok h) rfl P
+      (RV64.Select.kcUsed (Compile.rv64K o) (Compile.rv64C o) (Compile.rv64Prep o P) o.selRV64).1
+      (RV64.Select.kcUsed (Compile.rv64K o) (Compile.rv64C o) (Compile.rv64Prep o P) o.selRV64).2 :=
+  Compile.prep_lock o (Compile.rv64Cls o (Compile.rv64C o)) (Compile.rv64Cls o 0) _
+    (fun Q => RV64.Select.kcUsed (Compile.rv64K o) (Compile.rv64C o) Q o.selRV64)
+    (fun _ h => by
+      have := RV64.Select.kcUsed_of_ok (Compile.guarded_isOk h)
+      unfold Compile.rv64Cls; cases o.abi <;> exact this) (Compile.rv64Cls_c o 0) P
 
 open RV64.Select in
 /-- The RV64 backend's laws, which are the ELF round trip, the loader's start, in which the
@@ -68,17 +72,18 @@ theorem rv64Backend_laws (o : Compile.Options) : (rv64Backend o).Laws where
   run {p fp A objs img} hl hH hA hbud ho hlk := by
     let L := Compile.rv64Prep_lock o (Lin.linearize fp p.memBytes)
     let kc := kcUsed (Compile.rv64K o) (Compile.rv64C o)
-      (Compile.rv64Prep o (Lin.linearize fp p.memBytes)) o.sel
+      (Compile.rv64Prep o (Lin.linearize fp p.memBytes)) o.selRV64
     have hk : kc.1 ≤ 12 ∧ kc.2 ≤ 10 := by
       obtain ⟨h1, h2⟩ := kcUsed_le (Compile.rv64K o) (Compile.rv64C o)
-        (Compile.rv64Prep o (Lin.linearize fp p.memBytes)) o.sel
-      have e1 : Compile.rv64K o ≤ 12 := by unfold Compile.rv64K; split <;> omega
+        (Compile.rv64Prep o (Lin.linearize fp p.memBytes)) o.selRV64
+      have e1 : Compile.rv64K o ≤ 12 := by unfold Compile.rv64K; split <;> (try split) <;> omega
       have e2 : Compile.rv64C o ≤ 10 := by unfold Compile.rv64C; split <;> omega
       exact ⟨Nat.le_trans h1 e1, Nat.le_trans h2 e2⟩
-    obtain ⟨σ, lo, N, hI⟩ := init_of_link hk (select_ok (k := kc.1) (c := kc.2) (mb := o.sel) hA)
+    have hA := Compile.guarded_ok hA
+    obtain ⟨σ, lo, N, hI⟩ := init_of_link hk (select_ok (k := kc.1) (c := kc.2) (mb := o.selRV64) hA)
       ho hlk
     rw [Sel.link_stackSize hlk]
-    exact ⟨L.stackBytes _, RV64.run_of_init hk hl hH L hA hbud hI⟩
+    exact ⟨L.stackBytes _, RV64.run_of_init (mb := o.selRV64) hk hl hH L hA hbud hI⟩
 
 /-- The compiler is sound for RV64 Linux, with no hypotheses. This is the statement of
 `Millipede.compile_sound` at `rv64Linux`, the instance of `compile_sound_of_backend` at

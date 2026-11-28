@@ -205,6 +205,10 @@ def Options.selX64 (o : Options) : Sel.Flags := { o.sel with abi := o.abi }
 is set. -/
 def Options.selA64 (o : Options) : Sel.Flags := { o.sel with abi := o.abi }
 
+/-- The selection options of RV64 Linux, which are `sel` with the standard convention when `abi`
+is set. -/
+def Options.selRV64 (o : Options) : Sel.Flags := { o.sel with abi := o.abi }
+
 /-- The Lin pass of the options, which is validated allocation with the register classes `cl`, or
 nothing. The allocation's frames are checked in the words of `cl`'s register locations, which
 are those of a selection at `(cl.k, cl.c)`, so when the selector `ok` refuses that allocation the
@@ -593,20 +597,49 @@ def a64Backend (o : Compile.Options := {}) : Backend where
           RegAlloc.A64Reg.budgetOk_eq_fast, RegAlloc.A64Reg.budgetOkFast]
         rfl)
 
-/-- The register locations of RV64 under options `o` (none with allocation off). -/
+/-- The register locations of RV64 under options `o` (none with allocation off). Under the
+standard convention `s11` and `s0` are reserved, so at most ten preserved locations remain. -/
 def Compile.rv64K (o : Compile.Options) : Nat :=
-  if o.regalloc then min (o.regs.getD RV64.Select.kDefault) 12 else 0
+  if o.regalloc then min (o.regs.getD RV64.Select.kDefault) (if o.abi then 10 else 12) else 0
 
 /-- The caller-saved register locations of RV64 under options `o` (none with allocation off). -/
 def Compile.rv64C (o : Compile.Options) : Nat :=
   if o.regalloc then min (o.cregs.getD RV64.Select.cDefault) 10 else 0
 
+/-- The number of argument locations of RV64 under options `o`: the first six caller-saved
+locations. -/
+def Compile.rv64A (o : Compile.Options) : Nat := min (Compile.rv64C o) 6
+
+/-- The parameters the RV64 allocator fixes to argument locations under the standard convention,
+and none otherwise. The callee's word parameters, in its slots from `Flat.FR`, take the first
+`rv64A o - 1` argument locations, and the address of its memory region, in its slot 0, the last. -/
+def Compile.rv64Pins (o : Compile.Options) : List (Nat × Nat) :=
+  if o.abi && 0 < Compile.rv64A o then
+    ((List.range (Compile.rv64A o - 1)).map fun m => (Flat.FR + m, m)) ++ [(0, Compile.rv64A o - 1)]
+  else []
+
+/-- The RV64 register classes with `c` caller-saved register locations under options `o`. Under
+the standard convention the parameters are pinned to their argument locations, a parameter live
+after a call is copied at its function's entry, `main`'s slots read before written are zeroed at
+its entry, and a function may read at most `rv64A o` argument words at entry. -/
+def Compile.rv64Cls (o : Compile.Options) (c : Nat) : RegAlloc.Alloc.Classes :=
+  let cl := RV64.Select.cls (Compile.rv64K o) c (if c = 0 then [] else Compile.rv64Pins o)
+  if o.abi then { cl with entryCopy := true, argWords := some (Compile.rv64A o) } else cl
+
+@[simp] theorem Compile.rv64Cls_c (o : Compile.Options) (c : Nat) : (Compile.rv64Cls o c).c = c := by
+  unfold Compile.rv64Cls; cases o.abi <;> rfl
+
+/-- The check of the standard convention on an allocated program `P` for RV64, which passes when
+`o.abi` is off. -/
+def Compile.rv64AbiOk (o : Compile.Options) (P : Lin.Prog) : Except String Unit :=
+  RegAlloc.Live.abiCheck (Compile.rv64Cls o (Compile.rv64C o)) P
+
 /-- The Lin pass of the RV64 backend: allocation at `(rv64K o, rv64C o)`, or at `(rv64K o, 0)` when
 the selector refuses that. -/
 def Compile.rv64Prep (o : Compile.Options) : Lin.Prog → Lin.Prog :=
-  Compile.prep o (RV64.Select.cls (Compile.rv64K o) (Compile.rv64C o))
-    (RV64.Select.cls (Compile.rv64K o) 0)
-    (fun Q => (RV64.Select.select (Compile.rv64K o) (Compile.rv64C o) Q o.sel).isOk)
+  Compile.prep o (Compile.rv64Cls o (Compile.rv64C o)) (Compile.rv64Cls o 0)
+    (fun Q => (Compile.guarded (Compile.rv64AbiOk o Q)
+      (RV64.Select.select (Compile.rv64K o) (Compile.rv64C o) Q o.selRV64)).isOk)
 
 /-- The RV64 backend, which allocates with `rv64K o` preserved and `rv64C o` caller-saved register
 locations, selects with `RV64.Select.selectFb`, which falls back to preserved locations only and
@@ -616,13 +649,14 @@ def rv64Backend (o : Compile.Options := {}) : Backend where
   target := rv64Linux
   arch := RV64.arch
   prep := Compile.rv64Prep o
-  select P := RV64.Select.selectFb (Compile.rv64K o) (Compile.rv64C o) P o.sel
-  budgetOk P := RV64.Select.budgetOk (Compile.rv64K o) (Compile.rv64C o) P o.sel
+  select P := Compile.guarded (Compile.rv64AbiOk o P)
+    (RV64.Select.selectFb (Compile.rv64K o) (Compile.rv64C o) P o.selRV64)
+  budgetOk P := RV64.Select.budgetOk (Compile.rv64K o) (Compile.rv64C o) P o.selRV64
   budgetMsg := "compile: the selected code needs more instructions per reactor step than the cost model RV64.κ charges"
   asm := RV64.asm
   linkConfig P := Compile.linkConfigRV64W
-    (RV64.Select.kcUsed (Compile.rv64K o) (Compile.rv64C o) P o.sel).1
-    (RV64.Select.kcUsed (Compile.rv64K o) (Compile.rv64C o) P o.sel).2 P
+    (RV64.Select.kcUsed (Compile.rv64K o) (Compile.rv64C o) P o.selRV64).1
+    (RV64.Select.kcUsed (Compile.rv64K o) (Compile.rv64C o) P o.selRV64).2 P
 
 /-- The x64 Windows target, which bundles the x64 ISA model, the Windows process model
 `X64.Win.windows`, PE32+ with the process model of `X64.Win.fmt`, and the cost and frame models

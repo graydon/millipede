@@ -27,11 +27,16 @@ open Flat (Operand BinOp)
 open Millipede.RegAlloc
 
 /-- The RV64 frame convention with `k` preserved and `c` caller-saved register locations. -/
-def conv (k c : Nat) (mb : Bool) : Sel.Conv arch where
+def conv (k c : Nat) (mb : Sel.Flags) : Sel.Conv arch where
   φ := φ.words k c
   next F := fw (Sel.frameW k c F)
   last F := fw (Sel.frameW k c F)
   retOff P i pc g args d :=
+    if mb.abi then
+      match P.funs[g]?, (abiOps k c mb).argLd k c 0 (Live.liveIn (Live.of P) g 0) (args.drop k) with
+      | some gf, some al => 4 * (((abiOps k c mb).callOps c d gf.ret.length al).length + 1)
+      | _, _ => 0
+    else
     4 * ((calls k c mb).callIs k c g (Sel.calleeFrame P g) args (Live.callKeep (Live.of P) P i pc g d args)
       (Live.liveIn (Live.of P) g 0)).length
   dtop := 0
@@ -44,9 +49,21 @@ def conv (k c : Nat) (mb : Bool) : Sel.Conv arch where
   absData := true
   next_gt F := by unfold fw fsize; omega
   last_ge F := by unfold fw fsize; omega
+  saves P g x := if mb.abi then Sel.abiSaves k P g x else decide (x < min k (Sel.calleeFrame P g))
+  saves_lt P g x h := by
+    split at h
+    · exact Sel.abiSaves_lt h
+    · exact of_decide_eq_true h
 
-@[simp] theorem conv_k (k c : Nat) (mb : Bool) : (conv k c mb).k = k := rfl
-@[simp] theorem conv_c (k c : Nat) (mb : Bool) : (conv k c mb).c = c := rfl
+/-- Without the standard convention a call saves every register location below the callee's
+frame size. -/
+theorem conv_full {k c : Nat} {mb : Sel.Flags} (ha : mb.abi = false) : (conv k c mb).Full :=
+  fun _ _ _ h1 h2 => by
+    simp only [conv, ha, Bool.false_eq_true, ↓reduceIte] at h1 ⊢
+    exact decide_eq_true (Nat.lt_min.2 ⟨h1, h2⟩)
+
+@[simp] theorem conv_k (k c : Nat) (mb : Sel.Flags) : (conv k c mb).k = k := rfl
+@[simp] theorem conv_c (k c : Nat) (mb : Sel.Flags) : (conv k c mb).c = c := rfl
 
 /-! ## The registers of the locations -/
 
@@ -172,11 +189,11 @@ theorem straight_basic {ω : Oracle} {i : Instr} (hv : i.valid = true) (hb : i.b
   exact ⟨exec_pc (n := 4) hb h, exec_x (n := 4) ht h Reg.sp hs⟩
 
 /-- A plain instruction is straight, which is all the convention asks of it. -/
-theorem straightC {k c : Nat} {mb : Bool} {ω : Oracle} {i : Instr} (hp : Plain i) :
+theorem straightC {k c : Nat} {mb : Sel.Flags} {ω : Oracle} {i : Instr} (hp : Plain i) :
     Sel.StraightC (conv k c mb) linux ω i :=
   ⟨straight_basic hp.1 hp.2.1 hp.2.2.1 hp.2.2.2.1, fun _ _ _ _ _ => trivial⟩
 
-theorem straightC_all {k c : Nat} {mb : Bool} {ω : Oracle} {is : List Instr}
+theorem straightC_all {k c : Nat} {mb : Sel.Flags} {ω : Oracle} {is : List Instr}
     (h : ∀ i ∈ is, Plain i) : ∀ i ∈ is, Sel.StraightC (conv k c mb) linux ω i :=
   fun i hi => straightC (h i hi)
 

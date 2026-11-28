@@ -204,8 +204,8 @@ def main (args0 : List String) : IO UInt32 := do
   -- `--no-idops` with the identity operations selected as operations (`Options.idOps`), and
   -- `--no-copies` with no location shared by values that copies make equal (`Options.copies`),
   -- `--no-jumps` with every jump selected as a jump (`Options.jumps`), and `--no-branches` with
-  -- every condition computed into a slot and tested (`Options.branches`). `--abi` selects x64's
-  -- calls under the standard convention (`Options.abi`).
+  -- every condition computed into a slot and tested (`Options.branches`). `--abi` selects the
+  -- calls of x64, arm64 and RV64 Linux under the standard convention (`Options.abi`).
   let flags := ["--no-regalloc", "--no-membase", "--no-idops", "--no-copies", "--no-jumps",
     "--no-branches", "--abi"]
   let o : Compile.Options := { regalloc := !args.contains "--no-regalloc",

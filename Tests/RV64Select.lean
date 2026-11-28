@@ -162,6 +162,12 @@ def bigLoop : Exp [] [] .u64 :=
 -- `select` chooses far for it, and the code agrees with Lin.
 #guard RV64.Select.farOf 0 0 (linOf bigLoop) {}
 #guard rvOut false 0 0 id bigLoop .nil 100000 == some (linOut bigLoop .nil 100000)
+-- Under the standard convention the near code also does not reach, and the far code assembles.
+#guard RV64.Select.farOf 0 0 (linOf bigLoop) { abi := true }
+#guard (match Sel.select (RV64.Select.selector 0 0 { abi := true } (RegAlloc.Live.of (linOf bigLoop))
+    true (linOf bigLoop)) (linOf bigLoop) with
+  | .ok A => (Asm.assemble RV64.asm A).toOption.isSome
+  | .error _ => false)
 -- Near, its branches do not reach and the assembler refuses it.
 #guard (match Sel.select (RV64.Select.selector 0 0 {} (RegAlloc.Live.of (linOf bigLoop)) false)
     (linOf bigLoop) with

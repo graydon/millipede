@@ -21,14 +21,14 @@ namespace Millipede.RV64.Select
 open Flat (Operand BinOp)
 open Millipede.RegAlloc
 
-variable {k c : Nat} {mb : Bool} {lvo : Option LiveSets} {far : Bool}
+variable {k c : Nat} {mb : Sel.Flags} {lvo : Option LiveSets} {far : Bool} {Ps : Lin.Prog}
 
 /-- With silent jumps on, every silent instruction is selected to no code: a `tick`, a move of a
 location to itself and a silent jump. -/
 theorem selInstr_silent {mb : Sel.Flags} (hj : mb.jumps = true) {P : Lin.Prog}
     {i q : Nat} {fn : Lin.Fn} {ins : Lin.Instr} {b : List SI} {d : List (String × List UInt8)}
     (hc : fn.code[q]? = some ins) (hs : Sel.silentAt fn.code q = true)
-    (h : (selector k c mb lvo far).instr P i q fn ins = .ok (b, d)) : b = [] := by
+    (h : (selector k c mb lvo far Ps).instr P i q fn ins = .ok (b, d)) : b = [] := by
   have hh := Sel.silentHead_of hc hs
   simp only [selector] at h
   cases ins with
@@ -176,7 +176,7 @@ theorem brRun_br {ω : Oracle} {swap : Bool} {op : BinOp} {r : Reg} {o : Operand
 
 /-- RV64's jumps and branches are lawful. -/
 theorem brOps_laws {mb : Sel.Flags} :
-    (selOps k c mb).BrLaws (brOps k c far) linux (conv k c mb) (selector k c mb lvo far)
+    (selOps k c mb).BrLaws (brOps k c far) linux (conv k c mb) (selector k c mb lvo far Ps)
       (fun P => instrs k c mb lvo far P) mb.jumps where
   r0 := rfl
   r1 := rfl
@@ -199,7 +199,7 @@ theorem brOps_laws {mb : Sel.Flags} :
     · rename_i hw
       cases h
       obtain ⟨rfl, hop⟩ := hw
-      have hb := @brRun_br k c mb.memBase far ω swap op r (.imm 0) t hop ha
+      have hb := @brRun_br k c mb far ω swap op r (.imm 0) t hop ha
       simp only [cmpReg, Regs.get_zero] at hb
       exact ⟨t, rfl, rfl, rfl, ha, fun _ _ => rfl, hb⟩
     · cases h
@@ -217,10 +217,10 @@ theorem brOps_laws {mb : Sel.Flags} :
             have := hI 0 rfl
             simp [brOps, hop] at this
           · simp [cmpReg, hw]
-      have hb := @brRun_br k c mb.memBase far ω swap op r o t hop ha
+      have hb := @brRun_br k c mb far ω swap op r o t hop ha
       rw [hm] at hb
       exact ⟨t, rfl, rfl, rfl, ha, fun _ _ => rfl, hb⟩
     · cases h
-  run_jmp {ω t} ha := @brRun_jal k c mb.memBase far ω t ha
+  run_jmp {ω t} ha := @brRun_jal k c mb far ω t ha
 
 end Millipede.RV64.Select

@@ -69,8 +69,10 @@ Surface and tooling:
   locations, `x4 … x7, x10, x11`, not in `x0 … x5`, and keeps `x30` in the frame's top word rather
   than a frame record `x29, x30`, because the default location map is unchanged; `x28` is reserved
   and `x18` and `x29` hold no location. Module compilation and the macOS backend select arm64
-  without the option. RV64 has no standard convention, and a result of more than `maxRet` words
-  has no laws in it. Module compilation under
+  without the option. RV64's standard convention passes arguments likewise in the registers of its
+  first six caller-saved locations, `t5, t6, a4 … a7`, not in `a0 … a5`, and keeps `ra` in the
+  frame's top word rather than a frame record `ra, s0`; `s11` and `s0` are reserved under the
+  option. A result of more than `maxRet` words has no laws under the standard convention. Module compilation under
   the option (`mpc --abi`) makes no entry copies and no zeros for `main`, so it refuses a module in
   which a parameter is live across a call, as in `twist` of Tests/Sep/A.lean and `blend` of
   Tests/Sep/B.lean; the copies need a pass over each module's functions whose combination is

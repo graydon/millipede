@@ -49,7 +49,7 @@ theorem ecall_get {s s' : State} (h : exec (linux.trap ω) .ecall 4 s = some s')
   show (t'.goto t'.regs (s.regs.pc + 4)).regs.get q = s.regs.get q
   rw [goto_get, hv]; exact get_set_ne hq
 
-theorem straightC_ecall {k c : Nat} {mb : Bool} : Sel.StraightC (conv k c mb) linux ω .ecall := by
+theorem straightC_ecall {k c : Nat} {mb : Sel.Flags} : Sel.StraightC (conv k c mb) linux ω .ecall := by
   refine ⟨fun s s' h => ?_, fun _ _ _ _ _ => trivial⟩
   rw [ilen_valid rfl] at h ⊢
   exact ⟨exec_pc (trap := linux.trap ω) (i := Instr.ecall) (n := 4) rfl h,
@@ -107,7 +107,7 @@ theorem run_rdFix {t : State} {c x : Nat} {w : UInt64} (hy : x - c < 256)
 end Sys
 
 section Laws
-variable {mb : Sel.Flags} {lvo : Option LiveSets} {far : Bool}
+variable {mb : Sel.Flags} {lvo : Option LiveSets} {far : Bool} {Ps : Lin.Prog}
 
 /-- The registers of Linux system calls on RV64. -/
 def sysR : LinuxRegs isa := ⟨fun r => r.get Reg.a7, fun i r => r.get (aR i), fun v r => r.set Reg.a0 v⟩
@@ -115,7 +115,7 @@ def sysR : LinuxRegs isa := ⟨fun r => r.get Reg.a7, fun i r => r.get (aR i), f
 /-- On RV64 Linux, `ecall` runs the handler, writes the result into `a0` and keeps every other
 location register. -/
 theorem sysCall (k c : Nat) :
-    (selOps k c mb).SysCall linux (conv k c mb) (selector k c mb lvo far) sysR :=
+    (selOps k c mb).SysCall linux (conv k c mb) (selector k c mb lvo far Ps) sysR :=
   Sel.Ops.SysCall.one asm_laws laws (i := .ecall) rfl (fun _ _ => rfl) rfl rfl
     (fun _ r => get_set_eq (r := r) (d := Reg.a0) (by decide) rfl) (fun _ => straightC_ecall) fun ω (t : State) (t' : State) ha h => by
     obtain ⟨v, hv⟩ := trap_regs h
@@ -156,7 +156,7 @@ theorem slot_addr {k c : Nat} {P : Lin.Prog} {AP : Asm.Prog arch} {σ : String �
 
 /-- The RV64 selector's system calls are lawful at `conv k c` for `k ≤ 12` and `c ≤ 10`. -/
 theorem selOps_ext {k c : Nat} (hk : k ≤ 12 ∧ c ≤ 10) :
-    (selOps k c mb).ExtLaws linux (conv k c mb) (selector k c mb lvo far)
+    (selOps k c mb).ExtLaws linux (conv k c mb) (selector k c mb lvo far Ps)
       (fun P => instrs k c mb lvo far P 0 0) where
   linux := ⟨12, rv64LinuxStackTop, entryRegs, sysR, rfl, fun _ => rfl, fun _ _ _ => rfl, sysCall k c⟩
   sys_pos := ⟨Nat.one_pos, Nat.one_pos⟩

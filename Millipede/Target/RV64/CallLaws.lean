@@ -294,38 +294,10 @@ theorem run_entryT {ω : Oracle} {lo N j' W cy : Nat} {ra p : UInt64}
 
 variable {mb : Sel.Flags} {P : Lin.Prog}
 
-/-- RV64's call operations satisfy the call laws for `k ≤ 12` and `c ≤ 10`. -/
-theorem calls_laws (hk : k ≤ 12 ∧ c ≤ 10) :
-    (calls k c mb).Laws linux (conv k c mb) (selector k c mb (Live.of P) (farOf k c P mb)) P
-      ((counts k c mb (Live.of P) (farOf k c P mb)).ins P) where
-  sel_call _ _ _ _ _ _ := rfl
-  sel_ret _ _ _ := rfl
-  sel_entry _ := rfl
-  cnt_call i pc fn g args d gf hgf := by
-    simp only [counts, instrs, conv_k, conv_c, Sel.calleeFrame_eq hgf]
-    simp only [Sel.CallOps.callIs, List.length_append, List.length_map, entryLen]
-    have he : ∀ W, ((calls k c mb).entry W).length = 2 := fun _ => rfl
-    rw [he, List.length_singleton]; omega
-  cnt_ret i pc fn rl d hrl := by
-    simp only [conv_k, conv_c] at hrl ⊢
-    simp only [counts, instrs, Sel.CallOps.retBlock, hrl]
-    simp [calls]
-  retOff _ _ _ _ _ := by simp [conv, seqSize_eq, Sel.CallOps.callIs]
-  phi_next _ := by simp [conv, φ, fsize_eq, FrameModel.words]
-  ok_call h hag hle := ⟨hag, h.2.1, by
-    have := h.2.2; have := fw_even (Sel.frameW k c ‹Nat›); simp only [conv] at hle ⊢; omega⟩
-  ok_ret h haddr := ⟨haddr, h.2.1, by
-    have := h.2.2; have := fw_even (Sel.frameW k c ‹Nat›); simp only [conv]; omega⟩
-  ok_pc {t addr fc l b} haddr hpc := by
-    show t.regs.pc % 4 = 0
-    rw [show t.regs.pc = _ from hpc]
-    exact aligned_add haddr (by rw [seqSize_eq]; have := labelOff_4 fc l; omega)
-  kill_call g args d x h1 h2 := by
-    simp only [conv_k, conv_c] at h1 h2
-    simp [conv, Alloc.Classes.across, cls]; omega
-  fnOk_ret fn h := (fnOk_iff.1 h).1.2
-  tmpA_ld := show t4 ≠ 0 ∧ Wr t4 ∧ t4 ≠ t2 by decide
-  tmpA_ne x hx := loc_ne hk hx (show Free t4 by decide)
+/-- The moves of the returned words after a call, which the call operations share with the
+standard convention. -/
+theorem res_laws (hk : k ≤ 12 ∧ c ≤ 10) :
+    (calls k c mb).res.Laws linux (conv k c mb) (selector k c mb (Live.of P) (farOf k c P mb) P) P where
   tmpR_ld := show t0 ≠ 0 ∧ Wr t0 ∧ t0 ≠ t2 by decide
   tmpR_st := trivial
   tmpR_ne x hx := loc_ne hk hx (show Free t0 by decide)
@@ -342,6 +314,80 @@ theorem calls_laws (hk : k ≤ 12 ∧ c ≤ 10) :
     refine resR_ne_of (r := loc k x) hi ?_
     rw [loc_toNat hk (by omega), ite_eq_left hx]
     split <;> (try split) <;> omega
+  straight_resPre _ _ := by simp [calls, Sel.CallOps.res]
+  straight_stR _ _ _ _ _ := straight1 (plain_sdw ..)
+  len_mv _ _ := Nat.le_refl _
+  len_stR _ _ _ := Nat.le_refl _
+  rbase_keep {lo jc d t t'} h hsp _ := by
+    show t'.x Reg.sp % 16 = 0; rw [show t'.x Reg.sp = t.x Reg.sp from hsp]; exact h
+  run_resPre {ω lo N jc d a fa t} _ _ hsp hokc hN hR _ ha := by
+    have htop := hR.top
+    simp only [conv_k, conv_c] at hN
+    have := Sel.frameW_le k c fa.frame
+    refine ⟨t, rfl, rfl, rfl, rfl, ha, ?_, fun _ _ => rfl, fun _ _ => rfl⟩
+    show t.regs.x Reg.sp % 16 = 0
+    rw [show t.regs.x Reg.sp = _ from hsp]; exact wa16 hokc.2.1 hokc.2.2
+  run_stR {ω lo N jc d x r fa t} _ hok hB hsp hkx _ _ hx hN hR hh ha _ := by
+    simp only [conv_k, conv_c] at hkx hN
+    have hsm := (fnOk_iff.1 hok).1.1
+    have hxW := Sel.slot_lt_frameW (k := k) (c := c) hx hkx
+    obtain ⟨mem', hw, hR', hF', hv, hrest⟩ := Sel.writeWord_wa hR (show jc + x - c < N by omega)
+      (t.regs.get r)
+    obtain ⟨t', h1, hm, hw', hpc, hg⟩ := run_sdw (ω := ω) (r := r) (b := Reg.sp) (x := x - c)
+      (by unfold maxFrame at hsm; omega) hh ha
+      (by rw [← x_sp, show t.regs.x Reg.sp = _ from hsp, wa_off,
+        show jc + (x - c) = jc + x - c by omega]; exact hw)
+    refine ⟨t', h1, hw', hm ▸ hF', hm ▸ Sel.writeWord_wa_low hR (by omega) hw, hm ▸ hR',
+      fun q hq => ?_, hg Reg.sp, hpc, ?_, hg⟩
+    · rw [hm]
+      split
+      · subst q; exact hv
+      · exact hrest q hq ‹_›
+    · exact (congrArg (· % 16) (hg Reg.sp)).trans hB
+
+/-- RV64's call operations satisfy the call laws for `k ≤ 12` and `c ≤ 10` without the standard
+convention. -/
+theorem calls_laws (hk : k ≤ 12 ∧ c ≤ 10) (ha : mb.abi = false) :
+    (calls k c mb).Laws linux (conv k c mb) (selector k c mb (Live.of P) (farOf k c P mb) P) P
+      ((counts k c mb (Live.of P) (farOf k c P mb)).ins P) where
+  sel_call _ _ _ _ _ _ := by simp [selector, selInstr, ha]
+  sel_ret _ _ _ := by simp [selector, selInstr, ha]
+  sel_entry _ := by simp only [selector, ha, Bool.false_eq_true, ite_false]; rfl
+  cnt_call i pc fn g args d gf hgf := by
+    simp only [counts, instrs, ha, Bool.false_eq_true, ite_false, conv_k, conv_c, Sel.calleeFrame_eq hgf]
+    simp only [Sel.CallOps.callIs, List.length_append, List.length_map, entryLen]
+    have he : ∀ W, ((calls k c mb).entry W).length = 2 := fun _ => rfl
+    rw [he, List.length_singleton]; omega
+  cnt_ret i pc fn rl d hrl := by
+    simp only [conv_k, conv_c] at hrl ⊢
+    simp only [counts, instrs, ha, Bool.false_eq_true, ite_false, Sel.CallOps.retBlock, hrl]
+    simp [calls]
+    erw [List.length_append, List.length_append, List.length_map, List.length_map, List.length_map]
+    omega
+  retOff _ _ _ _ _ := by simp [conv, ha, seqSize_eq, Sel.CallOps.callIs]
+  phi_next _ := by simp [conv, φ, fsize_eq, FrameModel.words]
+  ok_call h hag hle := ⟨hag, h.2.1, by
+    have := h.2.2; have := fw_even (Sel.frameW k c ‹Nat›); simp only [conv] at hle ⊢; omega⟩
+  ok_ret h haddr := ⟨haddr, h.2.1, by
+    have := h.2.2; have := fw_even (Sel.frameW k c ‹Nat›); simp only [conv]; omega⟩
+  ok_pc {t addr fc l b} haddr hpc := by
+    show t.regs.pc % 4 = 0
+    rw [show t.regs.pc = _ from hpc]
+    exact aligned_add haddr (by rw [seqSize_eq]; have := labelOff_4 fc l; omega)
+  kill_call g args d x h1 h2 := by
+    simp only [conv_k, conv_c] at h1 h2
+    simp [conv, Alloc.Classes.across, cls]; omega
+  fnOk_ret fn h := (fnOk_iff.1 h).1.2
+  tmpA_ld := show t4 ≠ 0 ∧ Wr t4 ∧ t4 ≠ t2 by decide
+  tmpA_ne x hx := loc_ne hk hx (show Free t4 by decide)
+  tmpR_ld := (res_laws (P := P) hk).tmpR_ld
+  tmpR_st := (res_laws (P := P) hk).tmpR_st
+  tmpR_ne := (res_laws (P := P) hk).tmpR_ne
+  resR_ld := (res_laws (P := P) hk).resR_ld
+  resR_st := (res_laws (P := P) hk).resR_st
+  resR_inj := (res_laws (P := P) hk).resR_inj
+  resR_tmp := (res_laws (P := P) hk).resR_tmp
+  resR_ne := (res_laws (P := P) hk).resR_ne
   preg_st _ _ := trivial
   srcA_st _ := trivial
   cb_preg x hx := by
@@ -354,10 +400,10 @@ theorem calls_laws (hk : k ≤ 12 ∧ c ≤ 10) :
   straight_ldC _ _ _ _ hr := straight1 ((plain_ldw ..).2 hr.2.1)
   straight_ldF _ _ _ hr := straight1 ((plain_ldw ..).2 hr.2.1)
   straight_srcA _ o := straightC_all (plain_srcZ k c o)
-  straight_resPre _ _ := by simp [calls]
-  straight_stR _ _ _ _ _ := straight1 (plain_sdw ..)
-  len_mv _ _ := Nat.le_refl _
-  len_stR _ _ _ := Nat.le_refl _
+  straight_resPre := (res_laws (P := P) hk).straight_resPre
+  straight_stR := (res_laws (P := P) hk).straight_stR
+  len_mv := (res_laws (P := P) hk).len_mv
+  len_stR := (res_laws (P := P) hk).len_stR
   run_pre {ω lo N j' gf t} hok hsp hjN hR hh ha := by
     have hW : Sel.frameW k c gf.frame < maxFrame :=
       Nat.lt_of_le_of_lt (Sel.frameW_le k c gf.frame) (fnOk_iff.1 hok).1.1
@@ -370,8 +416,7 @@ theorem calls_laws (hk : k ≤ 12 ∧ c ≤ 10) :
     have e : Regs.get t' t3 = Regs.get t t3 := hkeep t3 (List.mem_singleton.2 rfl)
     exact ⟨((get_x (r := t') (by decide)).symm.trans (e.trans (get_x (by decide)))).trans h.1,
       hsp.trans h.2.1, h.2.2⟩
-  rbase_keep {lo jc d t t'} h hsp _ := by
-    show t'.x Reg.sp % 16 = 0; rw [show t'.x Reg.sp = t.x Reg.sp from hsp]; exact h
+  rbase_keep {lo jc d _ _} := (res_laws (P := P) hk).rbase_keep (lo := lo) (jc := jc) (d := d)
   run_stC {ω lo N j' W x r t} hB hx hjN hR hh ha _ := by
     obtain ⟨mem', hw, hR', hF', hv, hrest⟩ := Sel.writeWord_wa hR (show j' + x < N by omega)
       (t.regs.get r)
@@ -402,30 +447,8 @@ theorem calls_laws (hk : k ≤ 12 ∧ c ≤ 10) :
     exact ⟨t', h1, h2, h3, h6 _ (Ne.symm hr.2.1.1), h4, h5, h6⟩
   run_srcA {ω AP σ lo N s m fn f a j t o} hM hok ho hR hw hsp hh ha hK :=
     run_srcZ hM (fnOk_iff.1 hok).1.1 ho hR hw hsp hh ha hK
-  run_resPre {ω lo N jc d a fa t} _ _ hsp hokc hN hR _ ha := by
-    have htop := hR.top
-    simp only [conv_k, conv_c] at hN
-    have := Sel.frameW_le k c fa.frame
-    refine ⟨t, rfl, rfl, rfl, rfl, ha, ?_, fun _ _ => rfl, fun _ _ => rfl⟩
-    show t.regs.x Reg.sp % 16 = 0
-    rw [show t.regs.x Reg.sp = _ from hsp]; exact wa16 hokc.2.1 hokc.2.2
-  run_stR {ω lo N jc d x r fa t} _ hok hB hsp hkx _ _ hx hN hR hh ha _ := by
-    simp only [conv_k, conv_c] at hkx hN
-    have hsm := (fnOk_iff.1 hok).1.1
-    have hxW := Sel.slot_lt_frameW (k := k) (c := c) hx hkx
-    obtain ⟨mem', hw, hR', hF', hv, hrest⟩ := Sel.writeWord_wa hR (show jc + x - c < N by omega)
-      (t.regs.get r)
-    obtain ⟨t', h1, hm, hw', hpc, hg⟩ := run_sdw (ω := ω) (r := r) (b := Reg.sp) (x := x - c)
-      (by unfold maxFrame at hsm; omega) hh ha
-      (by rw [← x_sp, show t.regs.x Reg.sp = _ from hsp, wa_off,
-        show jc + (x - c) = jc + x - c by omega]; exact hw)
-    refine ⟨t', h1, hw', hm ▸ hF', hm ▸ Sel.writeWord_wa_low hR (by omega) hw, hm ▸ hR',
-      fun q hq => ?_, hg Reg.sp, hpc, ?_, hg⟩
-    · rw [hm]
-      split
-      · subst q; exact hv
-      · exact hrest q hq ‹_›
-    · exact (congrArg (· % 16) (hg Reg.sp)).trans hB
+  run_resPre {ω lo N jc d} := (res_laws (P := P) hk).run_resPre (ω := ω) (lo := lo) (N := N) (jc := jc) (d := d)
+  run_stR := (res_laws (P := P) hk).run_stR
   run_xfer {ω lo N j' W F g cy ag p ρ t} hB hc hag hpc hFW hjN hR _ hh ha := by
     simp only [conv_k, conv_c] at hFW
     simp only [conv, hFW] at hjN
@@ -453,6 +476,7 @@ theorem calls_laws (hk : k ≤ 12 ∧ c ≤ 10) :
     refine ⟨t', L, h1, h2, h3, h4, fun i hi => h5 _ (resR_ne_of hi (by decide))
       (resR_ne_of hi (by decide)), fun y hy => h5 _ (loc_ne hk (by omega) (by decide))
       (loc_ne hk (by omega) (by decide)), fun _ _ => trivial⟩
+  full := conv_full ha
 
 end Laws
 
