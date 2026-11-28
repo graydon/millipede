@@ -156,25 +156,25 @@ theorem entry_ok (k c : Nat) (mb : Sel.Flags) (hk : k ≤ 12 ∧ c ≤ 10) (P : 
       have := save_bound hfn hx'; rw [hW] at this; exact this
   obtain ⟨is, code, hr, hen, hcode⟩ := hen
   replace hr : Asm.resolveAt arch (f.refAddr σ m₀.regs.pc) m₀.regs.pc
-      (ops (entryIs W ++ saveIs ss)) = some is := by
+      (ops (entryIs (leafRa fn) W ++ saveIs ss)) = some is := by
     rw [← hW, ← hss]; exact hr
   obtain rfl := resolveAt_ops_inv hr
   obtain ⟨c₁, c₂, rfl, he₁, he₂⟩ := Sel.encodeAll_append _ _ _ hen
   obtain ⟨hc₁, hc₂⟩ := Sel.codeAt_append _ _ _ _ hcode
   obtain ⟨t₁, hleg, hpc1, hsp1, hra, hw1, hF1, hlow1, hR1, hrest1, hregs1⟩ :=
-    run_entryT (ω := ω) (cy := cy) (j' := N - fw W) (W := W) (ρ := f.refAddr σ m₀.regs.pc) rfl
+    run_entryT (ω := ω) (cy := cy) (j' := N - fw W) (W := W) (ρ := f.refAddr σ m₀.regs.pc) (leafRa fn) rfl
       (by rw [hI.sp, Nat.sub_add_cancel hfit]) (by unfold maxFrame at hsm ⊢; omega)
-      ⟨entryIs W, c₁, resolveAt_ops _ _, he₁, hc₁⟩ rfl ha4 (by omega) hI.region
+      ⟨entryIs (leafRa fn) W, c₁, resolveAt_ops _ _, he₁, hc₁⟩ rfl ha4 (by omega) hI.region
       (by rw [hI.world]; rfl)
   have hwx1 : t₁.mem.WxorX := hF1.wxorx hI.wx
   obtain ⟨t, hr2, hw2, hg2, -, hR', hF2, hl2, -, hq2⟩ := run_saveIs (ω := ω) (j := N - fw W) ss t₁
     (fun x hx => by have := hssk x hx; unfold maxFrame at hsm; omega) hsp1 hR1
-    (by rw [hw1, hI.world]; rfl) (by rw [hpc1]; exact aligned_add ha4 (by decide))
-  have hc₁l : c₁.length = 8 := by rw [encodeAll_length he₁]; rfl
+    (by rw [hw1, hI.world]; rfl) (by rw [hpc1]; exact aligned_add ha4 (by omega))
+  have hc₁l : c₁.length = 4 * (entryIs (leafRa fn) W).length := encodeAll_length he₁
   obtain ⟨hrun2, -, -, hpc2, hall2⟩ := Sel.run_straight (A := arch) (abi := linux) laws
-    (cy + 2) hwx1 he₂
+    (cy + (entryIs (leafRa fn) W).length) hwx1 he₂
     (by show t₁.mem.CodeAt t₁.regs.pc c₂
-        rw [hpc1, show m₀.regs.pc + 8 = m₀.regs.pc + UInt64.ofNat c₁.length by rw [hc₁l]; rfl]
+        rw [hpc1, ← hc₁l]
         exact Sel.codeAt_frame hI.wx hF1 _ _ hc₂)
     (fun i hi => straight_plain (plain_saveIs ss i hi)) hr2
   have hsp : t.regs.x Reg.sp = Sel.wa lo (N - fw W) :=
@@ -201,7 +201,6 @@ theorem entry_ok (k c : Nat) (mb : Sel.Flags) (hk : k ≤ 12 ∧ c ≤ 10) (P : 
       simp only [selector, Asm.blocksOff, Nat.add_zero, hW, hss]
       erw [abiEntry_length]
       simp only [saveIs, List.length_map, Nat.mul_add, UInt64.ofNat_add, UInt64.add_assoc]
-      rfl
     · show _ ∧ _
       rw [show Sel.calleeFn P P.init.fn = fn from Sel.calleeFn_eq hfn,
         show Sel.calleeFrame P P.init.fn = fn.frame from Sel.calleeFrame_eq hfn]
@@ -218,16 +217,17 @@ theorem entry_ok (k c : Nat) (mb : Sel.Flags) (hk : k ≤ 12 ∧ c ≤ 10) (P : 
         show Sel.word t.mem lo (N - fw W + x - c) = 0
         rw [show N - fw W + x - c = N - fw W + (x - c) by omega,
           hrest _ (by omega) (by omega) (fun y hy => by have := hssk y hy; simp at hxk; omega), hz']
-  have hcf : (counts k c mb (Live.of P) (farOf k c P mb)).entry P = 2 + (saveIs ss).length := by
+  have hcf : (counts k c mb (Live.of P) (farOf k c P mb)).entry P =
+      (entryIs (leafRa fn) W).length + (saveIs ss).length := by
     rw [← hss]
-    simp only [counts, hfn, entryLen, saveIs, List.length_map]
+    simp only [counts, hfn, Sel.calleeFn_eq hfn, entryIs_length, saveIs, List.length_map]
     cases mb.abi <;> simp
   have sb : ∀ x : State, ∀ i, N - fw W ≤ i → i ≤ N → x.regs.x Reg.sp = Sel.wa lo i →
       Sel.SpBound (conv k c mb) P lo N x := fun x i h1 h2 h3 => Sel.spBound_of_match hM h1 h2 h3
   have L := (⟨hleg.run, hleg.all.mono fun x ⟨i, h1, h2, h3⟩ => sb x i h1 (by omega) h3⟩ :
-      Sel.Leg (A := arch) linux ω (Sel.SpBound (conv k c mb) P lo N) m₀ cy 2 t₁).trans
+      Sel.Leg (A := arch) linux ω (Sel.SpBound (conv k c mb) P lo N) m₀ cy (entryIs (leafRa fn) W).length t₁).trans
     (⟨hrun2, hall2.mono fun x hx => sb x _ (Nat.le_refl _) (by omega) (hx.trans hsp1)⟩ :
-      Sel.Leg (A := arch) linux ω (Sel.SpBound (conv k c mb) P lo N) t₁ (cy + 2) _ t)
+      Sel.Leg (A := arch) linux ω (Sel.SpBound (conv k c mb) P lo N) t₁ (cy + (entryIs (leafRa fn) W).length) _ t)
   rw [hcf]
   exact ⟨t, L.run, ⟨_, _, _, _, hM⟩, L.all⟩
 

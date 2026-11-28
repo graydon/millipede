@@ -92,9 +92,12 @@ def selWith (cl : RegAlloc.Alloc.Classes) : Bool :=
 #guard selWith (Compile.rv64Cls oAbi0 (Compile.rv64C oAbi0)) && !selWith (noCopy oAbi0)
 
 -- The entry saves the listed preserved registers after `addi sp; sd ra`, and the return restores
--- them before `ld ra; addi sp; jalr`.
-#guard (RV64.Select.abiEntry 2 [0, 3]).length == 4
-#guard (RV64.Select.abiTail 2 [0, 3]).length == 5
-#guard (RV64.Select.abiEntry 2 []).length == 2
+-- them before `ld ra; addi sp; jalr`. A function that keeps its return address in `ra` leaves out
+-- the store and the load.
+#guard (RV64.Select.abiEntry false 2 [0, 3]).length == 4
+#guard (RV64.Select.abiTail false 2 [0, 3]).length == 5
+#guard (RV64.Select.abiEntry false 2 []).length == 2
+#guard (RV64.Select.abiEntry true 2 [0, 3]).length == 3
+#guard (RV64.Select.abiTail true 2 [0, 3]).length == 4
 
 end Millipede.Tests.RV64Abi

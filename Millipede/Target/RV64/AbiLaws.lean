@@ -126,12 +126,19 @@ theorem save_bound {g : Nat} {fn : Lin.Fn} (hg : P.funs[g]? = some fn) {x : Nat}
   exact ⟨by omega, Sel.save_lt_frameW h⟩
 
 @[simp] theorem abiOps_entry (r : Bool) (W : Nat) (ss : List Nat) :
-    (abiOps k c mb).entry r W ss = abiEntry W ss := rfl
+    (abiOps k c mb).entry r W ss = abiEntry (!r) W ss := rfl
 @[simp] theorem abiOps_tail (r : Bool) (W : Nat) (ss : List Nat) :
-    (abiOps k c mb).tail r W ss = abiTail W ss := rfl
+    (abiOps k c mb).tail r W ss = abiTail (!r) W ss := rfl
+theorem abiOps_record {g : Nat} {fn : Lin.Fn} (h : P.funs[g]? = some fn) :
+    (abiOps k c mb).record P g = !leafRa fn := by
+  simp [abiOps, Sel.calleeFn_eq h]
 
-theorem abiEntry_length (W : Nat) (ss : List Nat) : (abiEntry W ss).length = 2 + ss.length := by
-  simp [abiEntry, ops, entryIs, saveIs]; omega
+theorem entryIs_length (L : Bool) (W : Nat) : (entryIs L W).length = if L then 1 else 2 := by
+  cases L <;> rfl
+
+theorem abiEntry_length (L : Bool) (W : Nat) (ss : List Nat) :
+    (abiEntry L W ss).length = (entryIs L W).length + ss.length := by
+  simp [abiEntry, ops, saveIs]
 
 theorem plain_saveIs (ss : List Nat) : ∀ i ∈ saveIs ss, Plain i := by
   intro i hi; obtain ⟨x, -, rfl⟩ := List.mem_map.1 hi; exact plain_sdw ..
@@ -149,22 +156,27 @@ theorem abiOps_laws (hk : k ≤ 12 ∧ c ≤ 10) (hab : mb.abi = true) :
   sel_call _ _ _ _ _ _ := by simp [selector, selInstr, hab]
   sel_ret _ _ fn hfn := by
     simp only [selector, selInstr, hab, ite_true, abiRet, Sel.AbiOps.retBlock,
-      Sel.saveList_of_saves (conv_saves_abi hab) hfn, conv_k, conv_c, abiOps_tail]
+      Sel.saveList_of_saves (conv_saves_abi hab) hfn, conv_k, conv_c, abiOps_tail, abiOps_record hfn,
+      Bool.not_not]
     cases (abiOps k c mb).retLd k c fn.ret <;> rfl
   sel_entry g fn hg := by
     rw [Sel.saveList_of_saves (conv_saves_abi (k := k) (c := c) hab) hg]
-    simp only [selector, hab, ite_true]; rfl
+    simp only [selector, hab, ite_true, abiOps_entry, abiOps_record hg, Bool.not_not]; rfl
+  fw_lt_next _ := fw_gt _
   cnt_call i pc fn g args d gf al hgf hal := by
     simp only [conv_k, conv_c] at hal ⊢
     have h1 := Sel.abiSaveList_length_le k P gf
-    rw [Sel.saveList_of_saves (conv_saves_abi (k := k) (c := c) hab) hgf, abiOps_entry, abiEntry_length]
-    simp [counts, instrs, hab, hgf, hal, entryLen]
+    have h2 : (entryIs (leafRa gf) (Sel.frameW k c gf.frame)).length ≤ entryLen := by
+      rw [entryIs_length]; split <;> simp [entryLen]
+    rw [Sel.saveList_of_saves (conv_saves_abi (k := k) (c := c) hab) hgf, abiOps_entry,
+      abiOps_record hgf, Bool.not_not, abiEntry_length]
+    simp [counts, instrs, hab, hgf, hal]
     omega
   cnt_ret i pc fn rl d hfn hrl := by
     simp only [conv_k, conv_c] at hrl ⊢
     simp only [counts, instrs, hab, ite_true, abiRet, hrl,
       Sel.saveList_of_saves (conv_saves_abi (k := k) (c := c) hab) hfn]
-    simp [abiOps, ops]
+    simp [abiOps, ops, Sel.calleeFn_eq hfn]
   retOff i pc g args d gf al hgf hal := by
     simp only [conv_k, conv_c] at hal
     simp [conv, hab, hgf, hal, seqSize_eq]
@@ -195,7 +207,9 @@ theorem abiOps_laws (hk : k ≤ 12 ∧ c ≤ 10) (hab : mb.abi = true) :
     have hsav : ∀ x, (conv k c mb).saves P g x = true → x ∈ Sel.saveList (conv k c mb) P g :=
       fun x hx => Sel.mem_saveList.2 hx
     obtain ⟨ie, ecode, her, hee, hecode⟩ := hent
-    simp only [abiOps_entry, abiEntry, conv_k, conv_c] at her ⊢
+    simp only [abiOps_entry, abiOps_record hgf, Bool.not_not, abiEntry, conv_k, conv_c]
+      at her ⊢
+    generalize hL : leafRa gf = Lf at her ⊢
     obtain rfl := resolveAt_ops_inv her
     generalize Sel.saveList (conv k c mb) P g = ss at hb hsav hee ⊢
     simp only [conv] at hjN hsp ⊢
@@ -215,40 +229,44 @@ theorem abiOps_laws (hk : k ≤ 12 ∧ c ≤ 10) (hab : mb.abi = true) :
     have hsp1 : t₁.regs.x Reg.sp = Sel.wa lo (j' + fw W) :=
       (x_sp _).trans ((hg1 _ (by decide)).trans ((x_sp _).symm.trans hsp'))
     obtain ⟨t₂, L₂, hpc2, hsp2, hra2, hw2, hF2, hl2, hR2, hrest2, hg2⟩ := run_entryT (ω := ω)
-      (cy := cy + 1) (N := N) (ρ := ρ') hra1 hsp1 hW'
-      ⟨entryIs W, c₁, resolveAt_ops _ _, he₁, by rw [hm1]; exact hc₁⟩ hpc1 hag4 hjN
+      (cy := cy + 1) (N := N) (ρ := ρ') Lf hra1 hsp1 hW'
+      ⟨entryIs Lf W, c₁, resolveAt_ops _ _, he₁, by rw [hm1]; exact hc₁⟩ hpc1 hag4 hjN
       (by rw [hm1]; exact hR) (by rw [hw1]; exact hh)
     have hwx2 : t₂.mem.WxorX := hF2.wxorx (by rw [hm1]; exact hwx)
     obtain ⟨t₃, hr3, hw3, hg3, -, hR3, hF3, hl3, hv3, hq3⟩ := run_saveIs (ω := ω) (j := j') ss t₂
       (fun x hx => by have := hb x hx; unfold maxFrame at hW'; omega) hsp2 hR2
-      (by rw [hw2, hw1]; exact hh) (by rw [hpc2]; exact aligned_add hag4 (by decide))
-    have hc₁l : c₁.length = 8 := by rw [encodeAll_length he₁]; rfl
+      (by rw [hw2, hw1]; exact hh) (by rw [hpc2]; exact aligned_add hag4 (by omega))
+    have hc₁l : c₁.length = 4 * (entryIs Lf W).length := encodeAll_length he₁
     obtain ⟨hrun3, -, -, hpc3, hall3⟩ := Sel.run_straight (A := arch) (abi := linux) laws
-      (cy + (1 + 2)) hwx2 he₂
+      (cy + (1 + (entryIs Lf W).length)) hwx2 he₂
       (by show t₂.mem.CodeAt t₂.regs.pc c₂
-          rw [hpc2, show ag + 8 = ag + UInt64.ofNat c₁.length by rw [hc₁l]; rfl]
+          rw [hpc2, ← hc₁l]
           exact Sel.codeAt_frame (by rw [hm1]; exact hwx) hF2 _ _ (by rw [hm1]; exact hc₂))
       (fun i hi => straight_plain (plain_saveIs ss i hi)) hr3
     have hsp3 : t₃.regs.x Reg.sp = Sel.wa lo j' :=
       (x_sp _).trans ((hg3 _).trans ((x_sp _).symm.trans hsp2))
     have L := (L₁.trans L₂).trans
       (⟨hrun3, hall3.mono fun x hx => ⟨j', Nat.le_refl _, by omega, hx.trans hsp2⟩⟩ :
-        Sel.Leg (A := arch) linux ω (Sel.SpFrom lo N j') t₂ (cy + (1 + 2)) _ t₃)
+        Sel.Leg (A := arch) linux ω (Sel.SpFrom lo N j') t₂ (cy + (1 + (entryIs Lf W).length)) _ t₃)
     have hgreg : ∀ q, q ≠ Reg.sp → q ≠ Reg.ra → t₃.regs.get q = t.regs.get q := fun q h1 h2 => by
       rw [hg3, hg2 q h1, hg1 q h2]
-    have hlen : (ops (entryIs W ++ saveIs ss)).length = 2 + (saveIs ss).length := by
-      simp [ops, entryIs]; omega
+    have hlen : (ops (entryIs Lf W ++ saveIs ss)).length = (entryIs Lf W).length + (saveIs ss).length := by
+      simp [ops]
     refine ⟨t₃, by rw [hlen, ← Nat.add_assoc]; exact L, ?_, hsp3, ?_, fun x hx => ?_,
       by rw [hw3, hw2, hw1], by rw [← hm1]; exact hF2.trans hF3, by rw [← hm1]; exact hl2.trans hl3,
       hR3, fun q hq hout => ?_, fun y hy => ?_, trivial⟩
     · have hpc3' : t₃.regs.pc = t₂.regs.pc + UInt64.ofNat c₂.length := hpc3
-      show t₃.regs.pc = ag + UInt64.ofNat (Asm.seqSize arch (ops (entryIs W ++ saveIs ss)))
+      show t₃.regs.pc = ag + UInt64.ofNat (Asm.seqSize arch (ops (entryIs Lf W ++ saveIs ss)))
       rw [hpc3', hpc2, encodeAll_length he₂, seqSize_eq, hlen, Nat.mul_add, UInt64.ofNat_add,
         UInt64.add_assoc]
-      rfl
-    · show Sel.word t₃.mem lo (j' + W) = p + UInt64.ofNat (Asm.seqSize arch [_])
-      rw [hq3 _ (by omega) (fun x hx => by have := hb x hx; omega), hra2, seqSize_eq]
-      rfl
+    · rw [hL]
+      cases Lf
+      · show Sel.word t₃.mem lo (j' + W) = p + UInt64.ofNat (Asm.seqSize arch [_])
+        rw [hq3 _ (by omega) (fun x hx => by have := hb x hx; omega), hra2 rfl, seqSize_eq]
+        rfl
+      · show t₃.regs.get Reg.ra = p + UInt64.ofNat (Asm.seqSize arch [_])
+        rw [hg3, hg2 _ (by decide), seqSize_eq]
+        exact hra1
     · have hx' := hsav x hx
       obtain ⟨hxk, -⟩ := hb x hx'
       show Sel.word t₃.mem lo (j' + x) = t.regs.get (loc k x)
@@ -257,7 +275,7 @@ theorem abiOps_laws (hk : k ≤ 12 ∧ c ≤ 10) (hab : mb.abi = true) :
     · rw [hq3 q hq (fun x hx => by have := hb x hx; omega), hrest2 q hq (by omega), hm1]
     · show t₃.regs.get (loc k y) = t.regs.get (loc k y)
       exact hgreg _ (loc_nesp hk hy) (loc_ne hk hy (show Free Reg.ra by decide))
-  tail_ne _ _ _ := by simp [abiOps, abiTail]
+  tail_ne r _ _ := by cases r <;> simp [abiOps, abiTail, tailIs]
   run_tail {ω lo N j g cy ra fn code t a} hg hok hsp hokj hjN hra he hc hwx hR hh ha hpcok := by
     have hsm := (fnOk_iff.1 hok).1.1
     have hb : ∀ x ∈ Sel.saveList (conv k c mb) P g, x < k ∧ x < Sel.frameW k c fn.frame :=
@@ -270,7 +288,7 @@ theorem abiOps_laws (hk : k ≤ 12 ∧ c ≤ 10) (hab : mb.abi = true) :
     have hsp' : t.regs.x Reg.sp = Sel.wa lo j := hsp
     have ha' : t.regs.pc % 4 = 0 := ha
     have hal : ra % 4 = 0 := hpcok { t with regs := { t.regs with pc := ra } } rfl
-    simp only [abiOps_tail, abiTail, conv_k, conv_c] at he ⊢
+    simp only [abiOps_tail, abiOps_record hg, Bool.not_not, abiTail, conv_k] at he hra ⊢
     obtain ⟨c₁, c₂, rfl, he₁, he₂⟩ := Sel.encodeAll_append _ _ _ he
     obtain ⟨hc₁, hc₂⟩ := Sel.codeAt_append _ _ _ _ hc
     obtain ⟨t₁, hr1, hm1, hw1, ha1, ho1, hv1⟩ := run_restoreIs (ω := ω) (j := j) hk
@@ -285,9 +303,15 @@ theorem abiOps_laws (hk : k ≤ 12 ∧ c ≤ 10) (hab : mb.abi = true) :
     have hsp1 : t₁.regs.x Reg.sp = Sel.wa lo j := by
       rw [x_sp, ho1 _ (hne _ (by decide)), ← x_sp]; exact hsp'
     have hpc1' : t₁.regs.pc = t.regs.pc + UInt64.ofNat c₁.length := hpc1
-    obtain ⟨t₂, L₂, hpc2, hsp2, hm2, hw2, hg2⟩ := run_tailA (k := k) (c := c) (mb := mb) (ω := ω)
-      (cy := cy + (restoreIs (Sel.saveList (conv k c mb) P g)).length) hW hsp1 hjN
-      (by rw [hm1]; exact hra) hal he₂ (by show t₁.mem.CodeAt t₁.regs.pc c₂; rw [hpc1', hm1]; exact hc₂) (by rw [hm1]; exact hR)
+    obtain ⟨t₂, L₂, hpc2, hsp2, hm2, hw2, hg2⟩ := run_tailT (ω := ω)
+      (cy := cy + (restoreIs (Sel.saveList (conv k c mb) P g)).length) (leafRa fn) hW hsp1 hjN
+      (by
+        cases hL : leafRa fn
+        · simp only [hL, Bool.false_eq_true, ite_false] at hra ⊢; rw [hm1]; exact hra
+        · simp only [hL, ite_true] at hra ⊢
+          rw [ho1 _ fun x hx he => absurd he (loc_ne hk (show x < k + c by have := (hb x hx).1; omega)
+            (show Free Reg.ra by decide) ∘ fun h => by rw [loc_of_lt (hb x hx).1]; exact h.symm)]
+          exact hra) hal he₂ (by show t₁.mem.CodeAt t₁.regs.pc c₂; rw [hpc1', hm1]; exact hc₂) (by rw [hm1]; exact hR)
       (by rw [hw1]; exact hh) ha1
     refine ⟨t₂, by simpa using (⟨hrun1, hall1.mono fun x hx => ⟨j, Nat.le_refl _, by omega,
         hx.trans hsp'⟩⟩ : Sel.Leg (A := arch) linux ω (Sel.SpFrom lo N j) t cy _ t₁).trans L₂,

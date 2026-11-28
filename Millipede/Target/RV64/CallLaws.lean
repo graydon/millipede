@@ -179,10 +179,10 @@ theorem run_srcZ {ω : Oracle} {P : Lin.Prog} {AP : Asm.Prog arch} {σ : String 
 
 /-- `ld ra, 8W(sp); addi sp, sp, fsize W; jalr x0, 0(ra)` returns to the saved address when it is a
 multiple of 4, and frees the frame. -/
-theorem run_tailA {ω : Oracle} {lo N j cy W : Nat} {ra : UInt64} {code : List UInt8} {t : State}
+theorem run_tailS {ω : Oracle} {lo N j cy W : Nat} {ra : UInt64} {code : List UInt8} {t : State}
     (hW : W < maxFrame) (hsp : t.regs.x Reg.sp = Sel.wa lo j) (hjN : j + fw W ≤ N)
     (hra : Sel.word t.mem lo (j + W) = ra) (hal : ra % 4 = 0)
-    (he : Asm.encodeAll isa ((calls k c mb).tail false W) = some code) (hc : t.mem.CodeAt t.regs.pc code)
+    (he : Asm.encodeAll isa (tailIs false W) = some code) (hc : t.mem.CodeAt t.regs.pc code)
     (hR : Sel.Region t.mem lo N) (hh : t.world.halted = false) (ha : t.regs.pc % 4 = 0) :
     ∃ t', Sel.Leg (A := arch) linux ω (Sel.SpFrom (A := arch) lo N j) t cy 3 t' ∧
       t'.regs.pc = ra ∧ t'.regs.x Reg.sp = Sel.wa lo (j + fw W) ∧ t'.mem = t.mem ∧
@@ -226,6 +226,55 @@ theorem run_tailA {ω : Oracle} {lo N j cy W : Nat} {ra : UInt64} {code : List U
     rfl, hsp₂, hm₂, hw₂, fun q h1 h2 => ?_⟩
   rw [goto_get, ← ht₂, goto_get, get_set_ne h2, ← ht₁, goto_get, get_set_ne h1]
 
+/-- `addi sp, sp, fsize W; jalr x0, 0(ra)` returns to the address in `ra` when it is a multiple of
+4, and frees the frame. -/
+theorem run_tailL {ω : Oracle} {lo N j cy W : Nat} {ra : UInt64} {code : List UInt8} {t : State}
+    (hW : W < maxFrame) (hsp : t.regs.x Reg.sp = Sel.wa lo j) (hjN : j + fw W ≤ N)
+    (hra : t.regs.get Reg.ra = ra) (hal : ra % 4 = 0)
+    (he : Asm.encodeAll isa (tailIs true W) = some code) (hc : t.mem.CodeAt t.regs.pc code)
+    (hR : Sel.Region t.mem lo N) (hh : t.world.halted = false) (ha : t.regs.pc % 4 = 0) :
+    ∃ t', Sel.Leg (A := arch) linux ω (Sel.SpFrom (A := arch) lo N j) t cy 2 t' ∧
+      t'.regs.pc = ra ∧ t'.regs.x Reg.sp = Sel.wa lo (j + fw W) ∧ t'.mem = t.mem ∧
+      t'.world = t.world ∧ ∀ q, q ≠ Reg.ra → q ≠ Reg.sp → t'.regs.get q = t.regs.get q := by
+  have htop := hR.top
+  have hfw := fw_gt W
+  obtain ⟨c₂, hv₁, hc₁, he₂, hc₂⟩ := codeAt_cons he hc
+  obtain ⟨-, hv₂, hc₂', -, -⟩ := codeAt_cons he₂ hc₂
+  have x₁ := exec_frameAdd (trap := linux.trap ω) (n := 4) (d := Reg.sp) (s := Reg.sp) (t := t)
+    hW ha
+  rw [← x_sp, hsp, fsize_eq, Sel.wa_add_words] at x₁
+  generalize ht₁ : t.goto (t.regs.set Reg.sp (Sel.wa lo (j + fw W))) (t.regs.pc + 4) = t₁ at x₁
+  have ha₁ : t₁.regs.pc % 4 = 0 := by rw [← ht₁]; exact pc4 ha
+  have hsp₁ : t₁.regs.x Reg.sp = Sel.wa lo (j + fw W) := by rw [← ht₁]; simp [Regs.set_x, Reg.sp]
+  have hra₁ : t₁.regs.get Reg.ra = ra := by
+    rw [← ht₁, goto_get, get_set_ne (by decide)]; exact hra
+  have x₂ : exec (linux.trap ω) (.jalr 0 Reg.ra 0) 4 t₁ = some (t₁.goto t₁.regs ra) := by
+    have hs : sext (0 : BitVec 12) = 0 := rfl
+    simp only [exec, ha₁, hra₁, hs, State.jump]
+    simp [and_not_one hal, hal, Regs.set]
+  have hm₁ : t₁.mem = t.mem := by rw [← ht₁]; rfl
+  have hw₁ : t₁.world = t.world := by rw [← ht₁]; rfl
+  have hpc₁ : t₁.regs.pc = t.regs.pc + 4 := by rw [← ht₁]; rfl
+  have hQ₁ : Sel.SpFrom (A := arch) lo N j t₁ := ⟨j + fw W, by omega, hjN, hsp₁⟩
+  refine ⟨_, (leg_one hh hv₁ hc₁ x₁ ⟨j, Nat.le_refl _, by omega, hsp⟩ hQ₁).trans
+      (leg_one (by rw [hw₁]; exact hh) hv₂ (by rw [hm₁, hpc₁]; exact hc₂') x₂ hQ₁ hQ₁),
+    rfl, hsp₁, hm₁, hw₁, fun q h1 h2 => ?_⟩
+  rw [goto_get, ← ht₁, goto_get, get_set_ne h2]
+
+/-- The return `tailIs L W` reaches the return address, which is in `ra` when `L` holds and in
+word `W` of the frame otherwise, when it is a multiple of 4, and frees the frame. -/
+theorem run_tailT {ω : Oracle} {lo N j cy W : Nat} {ra : UInt64} {code : List UInt8} {t : State}
+    (L : Bool) (hW : W < maxFrame) (hsp : t.regs.x Reg.sp = Sel.wa lo j) (hjN : j + fw W ≤ N)
+    (hra : (if L then t.regs.get Reg.ra else Sel.word t.mem lo (j + W)) = ra) (hal : ra % 4 = 0)
+    (he : Asm.encodeAll isa (tailIs L W) = some code) (hc : t.mem.CodeAt t.regs.pc code)
+    (hR : Sel.Region t.mem lo N) (hh : t.world.halted = false) (ha : t.regs.pc % 4 = 0) :
+    ∃ t', Sel.Leg (A := arch) linux ω (Sel.SpFrom (A := arch) lo N j) t cy (tailIs L W).length t' ∧
+      t'.regs.pc = ra ∧ t'.regs.x Reg.sp = Sel.wa lo (j + fw W) ∧ t'.mem = t.mem ∧
+      t'.world = t.world ∧ ∀ q, q ≠ Reg.ra → q ≠ Reg.sp → t'.regs.get q = t.regs.get q := by
+  cases L
+  · exact run_tailS hW hsp hjN hra hal he hc hR hh ha
+  · exact run_tailL hW hsp hjN hra hal he hc hR hh ha
+
 /-- `jal ra, g` resolved to the address `ag` of `g` jumps there and leaves the return address in
 `ra`. -/
 theorem run_xferT {ω : Oracle} {lo N j' W cy g : Nat} {ag p : UInt64}
@@ -254,10 +303,10 @@ theorem run_xferT {ω : Oracle} {lo N j' W cy g : Nat} {ag p : UInt64}
 
 /-- The entry `addi sp, sp, -fsize W; sd ra, 8W(sp)` sets up a frame of `W` words and saves `ra`
 in its word `W`. -/
-theorem run_entryT {ω : Oracle} {lo N j' W cy : Nat} {ra p : UInt64}
+theorem run_entryS {ω : Oracle} {lo N j' W cy : Nat} {ra p : UInt64}
     {ρ : Asm.Ref → Option UInt64} {t : State} (hra : t.regs.x Reg.ra = ra)
     (hsp : t.regs.x Reg.sp = Sel.wa lo (j' + fw W)) (hW : W < maxFrame)
-    (hc : Sel.SeqAt (A := arch) t.mem ρ p (ops (entryIs W))) (hpc : t.regs.pc = p) (hp : p % 4 = 0)
+    (hc : Sel.SeqAt (A := arch) t.mem ρ p (ops (entryIs false W))) (hpc : t.regs.pc = p) (hp : p % 4 = 0)
     (hjN : j' + fw W ≤ N) (hR : Sel.Region t.mem lo N) (hh : t.world.halted = false) :
     ∃ t', Sel.Leg (A := arch) linux ω (Sel.SpFrom (A := arch) lo N j') t cy 2 t' ∧
       t'.regs.pc = p + 8 ∧ t'.regs.x Reg.sp = Sel.wa lo j' ∧ Sel.word t'.mem lo (j' + W) = ra ∧
@@ -291,6 +340,41 @@ theorem run_entryT {ω : Oracle} {lo N j' W cy : Nat} {ra p : UInt64}
     Sel.writeWord_wa_low hR (by omega) hw, hR', hrest, fun q hq => ?_⟩
   show Regs.get (t₁.goto t₁.regs _).regs q = _
   rw [goto_get, ← ht₁, goto_get, get_set_ne hq]
+
+/-- The entry `entryIs L W` sets up a frame of `W` words, and without `L` saves `ra` in its word
+`W`. It keeps every register but `sp`. -/
+theorem run_entryT {ω : Oracle} {lo N j' W cy : Nat} {ra p : UInt64}
+    {ρ : Asm.Ref → Option UInt64} {t : State} (L : Bool) (hra : t.regs.x Reg.ra = ra)
+    (hsp : t.regs.x Reg.sp = Sel.wa lo (j' + fw W)) (hW : W < maxFrame)
+    (hc : Sel.SeqAt (A := arch) t.mem ρ p (ops (entryIs L W))) (hpc : t.regs.pc = p) (hp : p % 4 = 0)
+    (hjN : j' + fw W ≤ N) (hR : Sel.Region t.mem lo N) (hh : t.world.halted = false) :
+    ∃ t', Sel.Leg (A := arch) linux ω (Sel.SpFrom (A := arch) lo N j') t cy (entryIs L W).length t' ∧
+      t'.regs.pc = p + UInt64.ofNat (4 * (entryIs L W).length) ∧ t'.regs.x Reg.sp = Sel.wa lo j' ∧
+      (L = false → Sel.word t'.mem lo (j' + W) = ra) ∧
+      t'.world = t.world ∧ Memory.Frame t.mem t'.mem ∧ Sel.LowSame lo t.mem t'.mem ∧
+      Sel.Region t'.mem lo N ∧
+      (∀ q, q < N → q ≠ j' + W → Sel.word t'.mem lo q = Sel.word t.mem lo q) ∧
+      ∀ q, q ≠ Reg.sp → t'.regs.get q = t.regs.get q := by
+  cases L
+  · obtain ⟨t', h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩ :=
+      run_entryS (ω := ω) (cy := cy) hra hsp hW hc hpc hp hjN hR hh
+    exact ⟨t', h1, by rw [h2]; rfl, h3, fun _ => h4, h5, h6, h7, h8, h9, h10⟩
+  obtain ⟨ie, code, hr, he, hcode⟩ := hc
+  obtain rfl := resolveAt_ops_inv hr
+  have htop := hR.top
+  have hfw := fw_gt W
+  have ha : t.regs.pc % 4 = 0 := hpc ▸ hp
+  obtain ⟨-, hv₁, hc₁, -, -⟩ := codeAt_cons he hcode
+  have x₁ := exec_frameSub (trap := linux.trap ω) (n := 4) (d := Reg.sp) (s := Reg.sp) hW ha
+  rw [← x_sp, hsp, fsize_eq, Sel.wa_sub_words (by omega) (by omega), Nat.add_sub_cancel] at x₁
+  generalize ht₁ : t.goto (t.regs.set Reg.sp (Sel.wa lo j')) (t.regs.pc + 4) = t₁ at x₁
+  have hsp₁ : t₁.regs.x Reg.sp = Sel.wa lo j' := by rw [← ht₁]; simp [Regs.set_x, Reg.sp]
+  refine ⟨_, leg_one hh hv₁ (by rw [hpc]; exact hc₁) x₁ ⟨_, by omega, hjN, hsp⟩
+      ⟨j', Nat.le_refl _, by omega, hsp₁⟩,
+    by rw [← ht₁, goto_pc, hpc]; rfl, hsp₁, fun h => absurd h (by decide), by rw [← ht₁]; rfl,
+    by rw [← ht₁]; exact Memory.Frame.refl _, by rw [← ht₁]; exact Sel.LowSame.refl _ _,
+    by rw [← ht₁]; exact hR, fun q _ _ => by rw [← ht₁]; rfl, fun q hq => ?_⟩
+  rw [← ht₁, goto_get, get_set_ne hq]
 
 variable {mb : Sel.Flags} {P : Lin.Prog}
 
@@ -352,18 +436,19 @@ theorem calls_laws (hk : k ≤ 12 ∧ c ≤ 10) (ha : mb.abi = false) :
       ((counts k c mb (Live.of P) (farOf k c P mb)).ins P) where
   sel_call _ _ _ _ _ _ := by simp [selector, selInstr, ha]
   sel_ret _ _ _ := by simp [selector, selInstr, ha]
-  sel_entry _ := by simp only [selector, ha, Bool.false_eq_true, ite_false]; rfl
+  sel_entry _ := by simp [selector, ha, abiEntry, calls, saveIs]; rfl
   cnt_call i pc fn g args d gf hgf := by
     simp only [counts, instrs, ha, Bool.false_eq_true, ite_false, conv_k, conv_c, Sel.calleeFrame_eq hgf]
     simp only [Sel.CallOps.callIs, List.length_append, List.length_map, entryLen]
-    have he : ∀ L W, ((calls k c mb).entry L W).length = 2 := fun _ _ => rfl
-    rw [he, List.length_singleton]; omega
+    have he : ∀ L W, ((calls k c mb).entry L W).length ≤ 2 := fun L _ => by
+      cases L <;> first | exact Nat.le_refl _ | exact Nat.le_succ _
+    have := he ((conv k c mb).lra gf) (Sel.frameW k c gf.frame)
+    rw [List.length_singleton]; omega
   cnt_ret i pc fn rl d hrl := by
     simp only [conv_k, conv_c] at hrl ⊢
     simp only [counts, instrs, ha, Bool.false_eq_true, ite_false, Sel.CallOps.retBlock, hrl]
-    simp [calls]
-    erw [List.length_append, List.length_append, List.length_map, List.length_map, List.length_map]
-    omega
+    simp [calls]; erw [List.length_map]; simp
+  fw_lt_next _ := fw_gt _
   retOff _ _ _ _ _ := by simp [conv, ha, seqSize_eq, Sel.CallOps.callIs]
   ok_call h hag hle := ⟨hag, h.2.1, by
     have := h.2.2; have := fw_even (Sel.frameW k c ‹Lin.Fn›.frame); simp only [conv] at hle ⊢; omega⟩
@@ -461,16 +546,22 @@ theorem calls_laws (hk : k ≤ 12 ∧ c ≤ 10) (ha : mb.abi = false) :
     simp only [conv_k, conv_c] at hFW
     simp only [conv, hFW] at hjN
     obtain ⟨t', L, h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := run_entryT (ω := ω) (cy := cy)
-      hra.1 hra.2.1 hra.2.2 hc hpc hfa hjN hR hh
-    exact ⟨t', L, by show t'.regs.pc = _; rw [h1, seqSize_eq]; try rfl, h2, h3, h4, h5, h6, h7, h8,
-      fun y hy => h9 _ (loc_nesp hk hy), trivial⟩
-  tail_ne _ := by simp [calls]
+      (leafRa F) hra.1 hra.2.1 hra.2.2 hc hpc hfa hjN hR hh
+    have hlen : ((calls k c mb).entry ((conv k c mb).lra F) W).length = (entryIs (leafRa F) W).length := by
+      simp only [calls, conv_lra, ops]; exact List.length_map _
+    refine ⟨t', by rw [hlen]; exact L, by show t'.regs.pc = _; rw [h1, seqSize_eq, hlen], h2, ?_,
+      h4, h5, h6, h7, h8, fun y hy => h9 _ (loc_nesp hk hy), trivial⟩
+    cases hL : (conv k c mb).lra F
+    · exact h3 hL
+    · show t'.regs.get Reg.ra = ra
+      rw [h9 _ (by decide)]; exact hra.1
+  tail_ne L _ := by cases L <;> exact List.cons_ne_nil _ _
   run_tail {ω lo N j cy ra fn code t a} hok hsp _ hjN hra he hc _ hR hh ha hraOk := by
     have hal : ra % 4 = 0 := hraOk { t with regs := { t.regs with pc := ra } } rfl
     have hW : Sel.frameW k c fn.frame < maxFrame :=
       Nat.lt_of_le_of_lt (Sel.frameW_le k c fn.frame) (fnOk_iff.1 hok).1.1
     simp only [conv] at hjN hra he ⊢
-    obtain ⟨t', L, h1, h2, h3, h4, h5⟩ := run_tailA (k := k) (c := c) (ω := ω) (cy := cy) hW hsp
+    obtain ⟨t', L, h1, h2, h3, h4, h5⟩ := run_tailT (ω := ω) (cy := cy) (leafRa fn) hW hsp
       hjN hra hal he hc hR hh ha
     refine ⟨t', L, h1, h2, h3, h4, fun i hi => h5 _ (resR_ne_of hi (by decide))
       (resR_ne_of hi (by decide)), fun y hy => h5 _ (loc_ne hk (by omega) (by decide))

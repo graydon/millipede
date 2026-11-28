@@ -361,13 +361,23 @@ def φ : FrameModel := ⟨fsize, fun h => by unfold fsize; omega⟩
 def frameI (sub : Bool) (d s : Reg) (W : Nat) : Instr :=
   addi d s (BitVec.ofNat 12 (if sub then 4096 - fsize W else fsize W))
 
-/-- The entry sequence of a frame of `W` words. -/
-def entryIs (W : Nat) : List Instr := [frameI true Reg.sp Reg.sp W, sdw Reg.ra Reg.sp W]
+/-- Whether function `fn` keeps its return address in `ra`, which holds when it makes no call. -/
+def leafRa (fn : Lin.Fn) : Bool := !Sel.hasCall fn
+
+/-- The entry sequence of a frame of `W` words, `addi sp, sp, -fsize W`, then `sd ra, 8W(sp)`
+unless the function keeps its return address in `ra`, which `L` says. -/
+def entryIs (L : Bool) (W : Nat) : List Instr :=
+  frameI true Reg.sp Reg.sp W :: if L then [] else [sdw Reg.ra Reg.sp W]
+
+/-- The return of a frame of `W` words, `ld ra, 8W(sp); addi sp, sp, fsize W; jalr x0, 0(ra)`,
+without the load when the function keeps its return address in `ra`, which `L` says. -/
+def tailIs (L : Bool) (W : Nat) : List Instr :=
+  (if L then [] else [ldw Reg.ra Reg.sp W]) ++ [frameI false Reg.sp Reg.sp W, .jalr 0 Reg.ra 0]
 
 /-- RV64's call operations with `k` preserved and `c` caller-saved register locations. A callee's
 frame of `W` words is addressed through `t3 := sp - fsize W`, set before the call, and its
-entry saves `ra` in word `W`.
-Returned words travel in `a0 … a7`. -/
+entry saves `ra` in word `W`, unless the callee makes no call and so keeps its return address in
+`ra` until it returns. Returned words travel in `a0 … a7`. -/
 def calls (k c : Nat) (mb : Bool) : Sel.CallOps arch (selOps k c mb) where
   pre W := [frameI true t3 Reg.sp W]
   stC _ x r := [sdw r t3 x]
@@ -375,8 +385,9 @@ def calls (k c : Nat) (mb : Bool) : Sel.CallOps arch (selOps k c mb) where
   ldF x r := [ldw r Reg.sp x]
   srcA := srcZ k c
   xfer g := .fix .rvJ20 (.jal Reg.ra 0) (.sym (fnSym g))
-  entry _ W := ops (entryIs W)
-  tail _ W := [ldw Reg.ra Reg.sp W, frameI false Reg.sp Reg.sp W, .jalr 0 Reg.ra 0]
+  leaf := leafRa
+  entry L W := ops (entryIs L W)
+  tail := tailIs
   resR i := BitVec.ofNat 5 (10 + i)
   maxRet := 8
   tmpA := t4
@@ -396,13 +407,12 @@ def saveIs (ss : List Nat) : List Instr := ss.map fun x => sdw (preg x) Reg.sp x
 def restoreIs (ss : List Nat) : List Instr := ss.map fun x => ldw (preg x) Reg.sp x
 
 /-- The entry of a function under the standard convention whose frame has `W` words: the entry
-`addi sp, sp, -fsize W; sd ra, 8W(sp)`, then the stores of the preserved locations `ss`. -/
-def abiEntry (W : Nat) (ss : List Nat) : List SI := ops (entryIs W ++ saveIs ss)
+`entryIs L W`, then the stores of the preserved locations `ss`. -/
+def abiEntry (L : Bool) (W : Nat) (ss : List Nat) : List SI := ops (entryIs L W ++ saveIs ss)
 
 /-- The return tail under the standard convention: the loads of the preserved locations `ss`,
-then the reload of `ra`, the release of the frame and the return. -/
-def abiTail (W : Nat) (ss : List Nat) : List Instr :=
-  restoreIs ss ++ [ldw Reg.ra Reg.sp W, frameI false Reg.sp Reg.sp W, .jalr 0 Reg.ra 0]
+then the return `tailIs L W`. -/
+def abiTail (L : Bool) (W : Nat) (ss : List Nat) : List Instr := restoreIs ss ++ tailIs L W
 
 /-- RV64's call operations under the standard convention, with `k` preserved and `c` caller-saved
 register locations. Argument word `i` travels in the register of caller-saved location `k + i`,
@@ -418,12 +428,12 @@ def abiOps (k c : Nat) (mb : Bool) : Sel.AbiOps arch (selOps k c mb) where
   maxRet := 8
   sretR := creg 0
   sretShift := true
-  record _ _ := false
+  record P g := !leafRa (Sel.calleeFn P g)
   tmpA := t4
   tmpR := t0
   xfer g := .fix .rvJ20 (.jal Reg.ra 0) (.sym (fnSym g))
-  entry _ W ss := abiEntry W ss
-  tail _ W ss := abiTail W ss
+  entry r W ss := abiEntry (!r) W ss
+  tail r W ss := abiTail (!r) W ss
   ldF x r := [ldw r Reg.sp x]
   addrF x r := [addi r Reg.sp (wo x)]
   resPre _ := []
@@ -438,7 +448,7 @@ def abiRet (k c : Nat) (mb : Bool) (P : Lin.Prog) (fn : Lin.Fn) :
     Except String (List SI × List (String × List UInt8)) :=
   match (abiOps k c mb).retLd k c fn.ret with
   | none => .error "select: no sequence for the parallel move of the returned words"
-  | some rl => .ok (ops (List.append rl (abiTail (Sel.frameW k c fn.frame) (Sel.abiSaveList k P fn))), [])
+  | some rl => .ok (ops (List.append rl (abiTail (leafRa fn) (Sel.frameW k c fn.frame) (Sel.abiSaveList k P fn))), [])
 
 /-- The block of one Lin instruction, with the data it adds to the image. -/
 def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (far : Bool) (P : Lin.Prog)
@@ -495,7 +505,7 @@ of its function's save set in `P`. -/
 def selector (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (far : Bool)
     (P : Lin.Prog := default) : Sel.Selector arch where
   instr := selInstr k c mb lvo far
-  entry fn := abiEntry (Sel.frameW k c fn.frame) (if mb.abi then Sel.abiSaveList k P fn else [])
+  entry fn := abiEntry (leafRa fn) (Sel.frameW k c fn.frame) (if mb.abi then Sel.abiSaveList k P fn else [])
   fnOk fn := fnOk fn && k ≤ 12 && c ≤ 10 && (c == 0 || fn.ret.length ≤ 4)
 
 /-- The register classes of RV64 for the allocator. A call destroys every caller-saved register,
@@ -558,7 +568,8 @@ def select (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) : Except String (As
 
 /-! ## Instruction counts -/
 
-/-- The number of instructions of the entry sequence. -/
+/-- The number of instructions of the entry sequence of a function that stores its return
+address, a bound on that of every entry. -/
 def entryLen : Nat := 2
 
 /-- The machine instructions of one Lin step, which the budget check counts. A call runs through
@@ -592,7 +603,8 @@ def instrs (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (far : Bool) (P 
 
 /-- The counts at the live sets `lvo`, far when `far`. -/
 def counts (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (far : Bool) : Sel.Counts :=
-  ⟨fun P => instrs k c mb lvo far P, fun P => entryLen +
+  ⟨fun P => instrs k c mb lvo far P, fun P =>
+    (entryIs (leafRa (Sel.calleeFn P P.main)) (Sel.frameW k c (Sel.calleeFrame P P.main))).length +
     (if mb.abi then (((P.funs[P.main]?).map (Sel.abiSaveList k P)).getD []).length else 0)⟩
 
 end Millipede.RV64.Select

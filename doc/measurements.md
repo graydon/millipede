@@ -69,24 +69,24 @@ against 4 with both in registers); `upper` runs 1,348 primitives a step.
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | upper, x64 | 1,144,667 | 649,594 | 599,983 | 1.76 | 991 | 242 | 4.10 | 88 | 24 |
 | upper, arm64 | 1,142,604 | 713,079 | 671,194 | 1.60 | 620 | 248 | 2.50 | 112 | 0 |
-| upper, rv64 | 1,073,995 | 583,032 | 578,935 | 1.84 | 612 | 216 | 2.83 | 112 | - |
+| upper, rv64 | 1,068,889 | 583,032 | 578,935 | 1.83 | 596 | 216 | 2.76 | 112 | - |
 | revchunks, x64 | 67,369 | 22,806 | 21,528 | 2.95 | 679 | 246 | 2.76 | 80 | 16 |
 | revchunks, arm64 | 63,530 | 18,965 | 16,397 | 3.35 | 448 | 196 | 2.29 | 96 | 0 |
-| revchunks, rv64 | 59,177 | 19,729 | 18,705 | 3.00 | 444 | 168 | 2.64 | 96 | - |
+| revchunks, rv64 | 58,414 | 19,729 | 18,705 | 2.96 | 436 | 168 | 2.60 | 96 | - |
 | frame, x64 | 122,582 | 59,759 | 59,742 | 2.05 | 1,314 | 356 | 3.69 | 48 | 40 |
 | frame, arm64 | 122,696 | 62,700 | 59,601 | 1.96 | 920 | 344 | 2.67 | 64 | 0 |
-| frame, rv64 | 100,834 | 53,400 | 50,289 | 1.89 | 792 | 368 | 2.15 | 64 | - |
+| frame, rv64 | 100,787 | 53,400 | 50,289 | 1.89 | 788 | 368 | 2.14 | 64 | - |
 | kvsrv, x64 | 31,158 | 3,573 | 3,247 | 8.72 | 11,026 | 1,088 | 10.13 | 224 | 56 |
 | kvsrv, arm64 | 33,139 | 3,610 | 3,349 | 9.18 | 7,356 | 1,064 | 6.91 | 272 | 48 |
-| kvsrv, rv64 | 31,864 | 3,528 | 2,598 | 9.03 | 6,784 | 908 | 7.47 | 272 | - |
+| kvsrv, rv64 | 31,291 | 3,528 | 2,598 | 8.87 | 6,720 | 908 | 7.40 | 272 | - |
 | httpd, x64 | 216,801 | 60,827 | 64,690 | 3.56 | 56,033 | 4,373 | 12.81 | 400 | 320 |
 | httpd, arm64 | 207,412 | 68,447 | 66,090 | 3.03 | 40,564 | 4,352 | 9.32 | 512 | 384 |
-| httpd, rv64 | 354,143 | 61,949 | 65,838 | 5.72 | 64,612 | 5,720 | 11.30 | 688 | - |
+| httpd, rv64 | 352,699 | 61,949 | 65,838 | 5.69 | 63,972 | 5,720 | 11.18 | 688 | - |
 | httpd-mixed, x64 | 83,922 | 32,049 | 30,289 | 2.62 |  |  |  |  |  |
 | httpd-mixed, arm64 | 81,634 | 34,119 | 29,638 | 2.39 |  |  |  |  |  |
-| httpd-mixed, rv64 | 131,196 | 30,080 | 31,050 | 4.36 |  |  |  |  |  |
+| httpd-mixed, rv64 | 130,100 | 30,080 | 31,050 | 4.33 |  |  |  |  |  |
 
-`upper` is 1.6 to 1.8 times `gcc -O1` on executed instructions on x64 and arm64, `frame` 2.0 and 2.1 times, `revchunks` and `httpd` 3.0 to 3.6 times, and `kvsrv` 8.7 and 9.2. On rv64 the ratios are 1.8 to 9.0 against clang. Code is 2.3 to 12.8 times larger than gcc's on x64 and arm64 and 2.2 to 11.3 times larger than clang's on rv64. A call passes an owned one-word scalar argument that its callee never addresses as an argument word, and the callee keeps it in a frame slot. For calls with reference parameters, which most functions of these programs make, this takes 0.4 % (rv64 `httpd`) to 9.4 % (arm64 `revchunks`) off the executed instructions of every program but `frame`, which makes no such call with a scalar argument, and 0.1 % to 10.0 % under `mpc --abi`. The stack of `kvsrv` and `httpd` grows by 16 to 160 bytes, because such a parameter takes a frame slot while its bytes in the callee's region stay reserved. On arm64 a function that makes no call keeps its return address in `x30`, which takes 1.6 % off `kvsrv`'s count and 1.9 % under `mpc --abi`. The script also prints hyperfine's wall-clock for the x64 images, which varies between runs and is dominated by process start.
+`upper` is 1.6 to 1.8 times `gcc -O1` on executed instructions on x64 and arm64, `frame` 2.0 and 2.1 times, `revchunks` and `httpd` 3.0 to 3.6 times, and `kvsrv` 8.7 and 9.2. On rv64 the ratios are 1.8 to 8.9 against clang. Code is 2.3 to 12.8 times larger than gcc's on x64 and arm64 and 2.1 to 11.2 times larger than clang's on rv64. A call passes an owned one-word scalar argument that its callee never addresses as an argument word, and the callee keeps it in a frame slot. For calls with reference parameters, which most functions of these programs make, this takes 0.4 % (rv64 `httpd`) to 9.4 % (arm64 `revchunks`) off the executed instructions of every program but `frame`, which makes no such call with a scalar argument, and 0.1 % to 10.0 % under `mpc --abi`. The stack of `kvsrv` and `httpd` grows by 16 to 160 bytes, because such a parameter takes a frame slot while its bytes in the callee's region stay reserved. On arm64 and rv64 a function that makes no call keeps its return address in a register, `x30` or `ra`, which takes 1.6 % (arm64) and 1.7 % (rv64) off `kvsrv`'s count and 1.9 % and 2.1 % under `mpc --abi`. The script also prints hyperfine's wall-clock for the x64 images, which varies between runs and is dominated by process start.
 
 Under the standard calling convention on x64 (`mpc --abi`), the programs execute the instruction counts below on the same inputs, with the same output as their default images. A leaf function that keeps every location in a register and writes no preserved register moves no stack pointer, which accounts for 1.9% of `kvsrv`'s count, 0.8% of `revchunks`' and 0.4% or less of the others'.
 

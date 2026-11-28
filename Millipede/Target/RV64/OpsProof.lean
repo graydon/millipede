@@ -46,6 +46,8 @@ def conv (k c : Nat) (mb : Sel.Flags) : Sel.Conv arch where
   reg := fun (r : Regs) x => r.get (loc k x)
   c := c
   kill := (cls k c).across
+  lra := leafRa
+  lra_call fn _ _ _ h := by simp [leafRa, Sel.hasCall_of_mem h]
   ra r := r.get Reg.ra
   absData := true
   next_ge _ := by unfold fw fsize; omega
@@ -72,6 +74,8 @@ theorem conv_full {k c : Nat} {mb : Sel.Flags} (ha : mb.abi = false) : (conv k c
 
 @[simp] theorem conv_k (k c : Nat) (mb : Sel.Flags) : (conv k c mb).k = k := rfl
 @[simp] theorem conv_c (k c : Nat) (mb : Sel.Flags) : (conv k c mb).c = c := rfl
+@[simp] theorem conv_lra (k c : Nat) (mb : Sel.Flags) (fn : Lin.Fn) :
+    (conv k c mb).lra fn = leafRa fn := rfl
 
 @[simp] theorem conv_fw {k c : Nat} {mb : Sel.Flags} (fn : Lin.Fn) : (conv k c mb).fw fn = Sel.frameW k c fn.frame := rfl
 
