@@ -21,12 +21,14 @@ to its low byte, an addition of a slot known to be 0, and a `jz` on slots known 
 code that nothing reaches is known never to run.
 
 The programs also cover a second test of a comparison on the first test's fall-through edge and a
-conjunction whose failed first test jumps past the join to the false arm.
+conjunction whose failed first test jumps past the join to the false arm, a left-associated `||`
+whose true arm jumps past the test of the next join, and a flag set to 0 that falls into its test.
 
 Each seeded bug is rejected by the checker and changes the run when it is not checked. One negates
 nothing at the break flag, so that the loop's exit test is inverted, one drops the mask of a word
 store, which writes the high bytes too, one takes a test that holds as sure to jump, one reads a
-slot that a thread left stale, and one threads a failed test to the true arm.
+slot that a thread left stale, one threads a failed test to the true arm, one threads a true arm
+past a test as if it jumped, and one turns a move of 0 into a jump to the true target.
 -/
 
 namespace Millipede.Tests.Branch
@@ -121,12 +123,15 @@ def maskBug : List Instr := (rw (mask .w64)).set 3 (.store .w64 (.imm 0) 8 (.slo
 
 /-! ## Known constants -/
 
-/-- An addition of a slot known to be 0, and `jz` on slots known to be 5 and 0. -/
+/-- An addition of a slot known to be 0, and `jz` on slots known to be 5 and 0, after which slot 1
+is stored. -/
 def consts : List Instr :=
   [.mov 2 (.imm 0), .load .w64 1 (.imm 0) 0, .bin .add 1 (.slot 1) (.slot 2), .mov 3 (.imm 5),
-   .jz (.slot 3) 7, .jz (.slot 2) 7, .mov 0 (.imm 1), .jmp 7]
+   .jz (.slot 3) 7, .jz (.slot 2) 7, .mov 0 (.imm 1), .store .w64 (.imm 0) 8 (.slot 1), .jmp 8]
 
-#guard ((rw consts).drop 2).take 4 == [.mov 1 (.slot 1), .mov 3 (.imm 5), .jmp 5, .jmp 7]
+-- The move of 5 starts a path through both tests, so it becomes a jump to the store, and nothing
+-- reaches the tests.
+#guard ((rw consts).drop 2).take 4 == [.mov 1 (.slot 1), .jmp 7, .jz (.slot 3) 7, .jz (.slot 2) 7]
 #guard sameRun consts
 
 /-- A second test of a comparison on the first test's fall-through edge, where it holds. -/
@@ -184,5 +189,51 @@ def armBug : List Instr := (rw (andJoin 5 false)).set 4 (.jcmp [⟨.eq, .slot 1,
 
 #guard !accepts (andJoin 5 false) armBug (facts (andJoin 5 false))
 #guard runSlots (prog armBug) 100 != runSlots (prog (andJoin 5 false)) 100
+
+/-! ## Joins of `||` and of a flag that falls through -/
+
+/-- `(x = 5 || x = 7) || x = 9` as the lowering leaves a left-associated `||`: the first join's
+flag, slot 3, is set to 1 on its true arm, and the second join tests it. The answer is stored to
+byte 15. -/
+def orJoin (x : UInt64) : List Instr :=
+  [.store .w8 (.imm 0) 0 (.imm x), .load .w8 1 (.imm 0) 0,
+   .bin .eq 2 (.slot 1) (.imm 5), .jz (.slot 2) 6, .mov 3 (.imm 1), .jmp 8,
+   .bin .eq 4 (.slot 1) (.imm 7), .mov 3 (.slot 4),
+   .jz (.slot 3) 11, .mov 0 (.imm 1), .jmp 13,
+   .bin .eq 5 (.slot 1) (.imm 9), .mov 0 (.slot 5),
+   .store .w8 (.imm 0) 15 (.slot 0), .jmp 14]
+
+-- The first operand's true arm sets the flag to 1, so it jumps past the second join's test, which
+-- does not jump.
+#guard ((rw (orJoin 5)).drop 3).take 2 == [.jcmp [⟨.eq, .slot 1, .imm 5⟩] 6, .jmp 9]
+#guard [5, 7, 9, 1].all fun x => sameRun (orJoin x)
+#guard runSlots (prog (rw (orJoin 5))) 100 == runSlots (prog (orJoin 5)) 100
+
+/-- Seeded bug: the true arm threaded past the second join as if the test jumped. -/
+def orBug : List Instr := (rw (orJoin 5)).set 4 (.jmp 11)
+
+#guard !accepts (orJoin 5) orBug (facts (orJoin 5))
+#guard runSlots (prog orBug) 100 != runSlots (prog (orJoin 5)) 100
+
+/-- `if x < 50` whose false arm, reached by falling through, sets the flag, slot 3, to 0 and runs
+into the join that tests it, and whose true arm sets it to 1 and jumps to the join. -/
+def fallJoin (x : UInt64) : List Instr :=
+  [.store .w8 (.imm 0) 0 (.imm x), .load .w8 1 (.imm 0) 0,
+   .bin .ult 2 (.slot 1) (.imm 50), .jz (.slot 2) 8, .mov 3 (.imm 0),
+   .jz (.slot 3) 10, .mov 0 (.imm 1), .jmp 11,
+   .mov 3 (.imm 1), .jmp 5,
+   .mov 0 (.imm 2), .store .w8 (.imm 0) 15 (.slot 0), .jmp 12]
+
+-- The move of 0 to the flag becomes a jump to the join's false target, and the test that leads to
+-- the true arm jumps past its move of 1 and the join's test, so nothing reaches that move.
+#guard ((rw (fallJoin 5)).drop 3).take 2 == [.jcmp [⟨.ult, .slot 1, .imm 50⟩] 6, .jmp 10]
+#guard (rw (fallJoin 5))[8]? == some (.mov 3 (.imm 1))
+#guard sameRun (fallJoin 5) && sameRun (fallJoin 60)
+
+/-- Seeded bug: the move of 0 to the flag turned into a jump to the true target. -/
+def fallBug : List Instr := (rw (fallJoin 5)).set 4 (.jmp 6)
+
+#guard !accepts (fallJoin 5) fallBug (facts (fallJoin 5))
+#guard runSlots (prog fallBug) 100 != runSlots (prog (fallJoin 5)) 100
 
 end Millipede.Tests.Branch
