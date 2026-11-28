@@ -2,6 +2,7 @@ module
 
 public import Examples.Httpd.Main
 public import Millipede.Top.Amplify
+public import Millipede.Target.X64.Select
 
 @[expose] public section
 

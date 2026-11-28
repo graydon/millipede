@@ -72,8 +72,8 @@ for p in $PROGS; do
       if ! newer "$OUT/$p.mpu" bench/mp/Kvsrv.lean; then mp_lean bench/mp/Kvsrv.lean >/dev/null; fi
       unit="$OUT/$p.mpu" ;;
     httpd)
-      lake build Examples.Httpd.Main >/dev/null
-      if [ ! -f .lake/httpd.mpu ]; then mp_lean Examples/Httpd/Main.lean >/dev/null; fi
+      lake build Examples.Httpd.Image >/dev/null
+      if [ ! -f .lake/httpd.mpu ]; then mp_lean Examples/Httpd/Image.lean >/dev/null; fi
       unit=.lake/httpd.mpu ;;
     revchunks)
       scripts/units.sh >/dev/null

@@ -89,7 +89,7 @@ stages=(
   "scripts/httpd-check.sh"   # the HTTP server of Examples/Httpd against a reference, both targets
   "scripts/httpd-check.sh --selftest"
 )
-lake build Millipede differential cosim a64cosim mpc Examples.Httpd.Main Tests.Elf Tests.X64 Tests.A64 \
+lake build Millipede differential cosim a64cosim mpc Examples.Httpd.Image Tests.Elf Tests.X64 Tests.A64 \
   Tests.RV64 Tests.RV64CoSim Tests.RV32 Tests.RV32CoSim Tests.Thumb Tests.ThumbCoSim Tests.X86 \
   Tests.X86CoSim Tests.M68k Tests.M68kCoSim Tests.Layout Tests.A64Obj Tests.Pe Tests.MachO \
   Tests.Platforms Tests.FormatKVSrv Tests.KVRefine Tests.FormatGenProg Tests.FormatPtSrv \

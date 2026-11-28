@@ -170,9 +170,13 @@ Under a policy, a function whose signature declares no labels is also checked wi
 parameter at the policy's top label, and a caller in another module whose arguments are above the
 least label cites that derivation, `f.flowsTop`.
 
-`mp program`, `#mp_emit` and the cost theorems of a program read the bodies of all its functions,
-so a program is declared in a module of its own that imports every module of the program with
-`import all`. The server of Examples/Httpd declares `httpd` in Examples/Httpd/Main.lean. Code
-that runs while a module is elaborated needs a `meta import`, which depends on the whole imported
-module as `import all` does, so a module of functions imports the modules it calls with
-`public import` alone.
+`mp program` reads the bodies of all a program's functions, so a program is declared in a module
+of its own that imports every module of the program with `import all`. The server of
+Examples/Httpd declares `httpd` in Examples/Httpd/Main.lean. Code that runs while a module is
+elaborated needs a `meta import`, which makes the importer depend on the compiled code of the
+imported module and of every module that one imports, so the importer is rebuilt after an edit of
+any body there. A module of functions therefore imports the modules it calls with `public import`
+alone, and `#mp_emit`, which runs the compiled program, writes the server's unit file from
+Examples/Httpd/Image.lean, a module that holds no proof. The server's step bound charges each call
+outside the path from the step to `parseHeaders` a bound proved once in another module, so it
+reads the bodies of the three functions on that path and no others.

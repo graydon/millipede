@@ -3,7 +3,7 @@
 # each natively on a host of its architecture and under qemu elsewhere, and compares its output,
 # its access log and its exit status byte for byte with a reference written here in Python,
 # independently of the Lean specification.
-# Building Examples.Httpd.Main writes the unit file .lake/httpd.mpu with `#mp_emit`, and
+# Building Examples.Httpd.Image writes the unit file .lake/httpd.mpu with `#mp_emit`, and
 # scripts/gen-images.sh compiles it with `mpc` for both targets into .lake/httpd-x64 and
 # .lake/httpd-a64.
 #
@@ -22,7 +22,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/host.sh
 mode="${1:-}"
-mp_build mpc Examples.Httpd.Main >/dev/null
+mp_build mpc Examples.Httpd.Image >/dev/null
 scripts/gen-images.sh httpd
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT

@@ -1,7 +1,6 @@
 module
 
 public import Examples.Httpd.Main
-meta import Examples.Httpd.Main
 -- The check below reads the proofs of the derivations, which only an `import all` sees.
 import all Examples.Httpd.Server
 import all Examples.Httpd.Main

@@ -1,128 +1,74 @@
 module
 
-public import Examples.Httpd.HeadersCost
+public import Examples.Httpd.ClassifyCost
+public import Examples.Httpd.ServeCost
 public import Examples.Httpd.Main
 public import Millipede.Top.PathBound
-meta import Examples.Httpd.HeadersCost
-meta import Examples.Httpd.Main
-meta import Millipede.Top.PathBound
--- The cost theorems read the bodies of the functions they bound.
-import all Examples.Httpd.Bytes
-import all Examples.Httpd.Text
-import all Examples.Httpd.OutBuf
-import all Examples.Httpd.InBuf
-import all Examples.Httpd.Decimal
-import all Examples.Httpd.ParseSteps
-import all Examples.Httpd.ReqLine
-import all Examples.Httpd.Headers
-import all Examples.Httpd.Content
-import all Examples.Httpd.Response
+-- The bound reads the bodies of the step and of the two functions it inlines.
 import all Examples.Httpd.Server
+import all Examples.Httpd.Main
 
 @[expose] public section
 
 /-!
 # The step bound of the server
 
-A reactor step of the server reads the header block at most once, with one call of `parseHeaders`
-inside `classify`, and on a buffer of 1024 bytes `parseHeaders.costLe` bounds that call by
-53,343,975 steps under `X64.κ`. Every other part of the step is charged its static cost. Since the
-server is safe, every call of `parseHeaders` meets its precondition, so `Exp.exec_steps_le_costSum`
-bounds the step by its static cost with that call charged 53,343,975, which is 79,122,767 steps.
-`httpd.stepBound` states the round bound of 100,000,000, and `httpd.machineBound` carries it to
-the instructions that the x64 Linux image runs in each reactor step.
+A reactor step of the server runs `stepR`, which calls `serveNext`, which calls `classify`. The
+summary `stepσ` charges every other call that these three make the bound proved for its callee in
+Examples/Httpd/ServeCost.lean or Examples/Httpd/ClassifyCost.lean, so the static cost
+`httpd.step.costSum` reads the terms of the three functions only. A call of `parseHeaders` is
+charged 53,343,975 steps, which bounds the calls that meet its precondition. Since the server is
+safe, every call meets its callee's precondition, so `Exp.exec_steps_le_costSum` bounds each step by
+that static cost, which is 79,122,767 steps. `httpd.stepBound` states the round bound of
+100,000,000, and `httpd.machineBound` carries it to the instructions that the x64 Linux image runs
+in each reactor step.
 -/
 
 namespace Httpd
 
 open Millipede
 
-/-- The constants of `parseHeaders`'s bound on a buffer of 1024 bytes under `X64.κ`. -/
-theorem phBase_x64 : phBase 1024 (by decide) X64.κ = 1740 := by decide
-theorem lineA_x64 : lineA 1024 (by decide) X64.κ = 73621 := by decide
-theorem lineB_x64 : lineB 1024 (by decide) X64.κ = 26845 := by decide
-theorem phK_x64 : phK 1024 (by decide) X64.κ = 51966 := by
-  simp only [phK, phBase_x64, lineA_x64, lineB_x64]
+/-- The charge of each call that `stepR`, `serveNext` and `classify` make, except those of
+`serveNext` and `classify`, which the step's cost reads in place. -/
+def stepσ : CostSummary := fun n =>
+  if n = "Httpd.writeOut" then some fun _ => 843
+  else if n = "Httpd.writeLog" then some fun _ => 965
+  else if n = "Httpd.readMore" then some fun _ => 388263
+  else if n = "Httpd.serveDec" then some fun _ => 349437
+  else if n = "Httpd.findEnd$1024" then some fun _ => 1728707
+  else if n = "Httpd.Dec.refuse" then some fun _ => 320
+  else if n = "Httpd.Dec.more" then some fun _ => 370
+  else if n = "Httpd.scan$1024" then some fun _ => 3927236
+  else if n = "Httpd.parseReqLine$1024" then some fun _ => 15740566
+  else if n = "Httpd.routeAt$1024" then some fun _ => 3987258
+  else if n = "Httpd.parseHeaders$1024" then some fun _ => 53343975
+  else none
 
-/-- Under `X64.κ`, a run of `parseHeaders` on a slice of the input buffer that meets its
-precondition takes at most 53,343,975 steps. -/
-theorem parseHeaders_x64 (ω : Oracle) (env : Env [Ty.u64, Ty.u64, Ty.u64, (⟨UInt8⟩ : Ty).view 1024])
-    (w : World) (h : parseHeaders.req 1024 (by decide) env) :
-    ((parseHeaders.exp 1024 (by decide)).exec ω .nil X64.κ .nil .copy env w).steps ≤ 53343975 := by
-  match env, h with
-  | .cons hb (.cons p0 (.cons sl (.cons s .nil))), h =>
-    simp only [parseHeaders.req, Env.get] at h
-    have := parseHeaders.costLe 1024 (by decide) X64.κ ω w s sl p0 hb h.1.1 h.1.2 h.2.1 h.2.2
-    rw [phBase_x64, lineA_x64, lineB_x64, phK_x64] at this
-    have := Nat.mul_le_mul_left 51966 (show hb.toNat - p0.toNat ≤ 1024 by omega)
-    omega
+/-- Every call that `stepσ` charges stays within its charge. -/
+theorem step_calls (ω : Oracle) : httpd.step.SumWithin ω .nil X64.κ .nil stepσ := by
+  simp only [httpd, stepR.exp, serveNext.exp, classify.exp, Exp.SumWithin, stepσ, String.reduceEq,
+    ↓reduceIte, Bool.false_eq_true, Hb.of, List.isEmpty_nil, List.isEmpty_cons, Bool.not_true,
+    Bool.not_false, and_true, true_and, writeOut.steps_x64, writeLog.steps_x64, readMore.steps_x64,
+    serveDec.steps_x64, findEnd.steps_x64, Dec.refuse.steps_x64, Dec.more.steps_x64,
+    scan.steps_x64, parseReqLine.steps_x64, routeAt.steps_x64, implies_true]
+  exact parseHeaders.steps_x64 ω
 
-/-- The functions of a step other than `parseHeaders` that make no call of it. -/
-theorem noPH_findEnd (ω : Oracle) (κ : CostModel) (c : Nat) :
-    (findEnd.exp 1024 (by decide)).SumWithin ω .nil κ .nil (ovAt "Httpd.parseHeaders" c) :=
-  Exp.sumWithin_at_of_mentions _ _ _ _ _ _ _ _ (by decide)
-theorem noPH_scan (ω : Oracle) (κ : CostModel) (c : Nat) :
-    (scan.exp 1024 (by decide)).SumWithin ω .nil κ .nil (ovAt "Httpd.parseHeaders" c) :=
-  Exp.sumWithin_at_of_mentions _ _ _ _ _ _ _ _ (by decide)
-theorem noPH_parseReqLine (ω : Oracle) (κ : CostModel) (c : Nat) :
-    (parseReqLine.exp 1024 (by decide)).SumWithin ω .nil κ .nil (ovAt "Httpd.parseHeaders" c) :=
-  Exp.sumWithin_at_of_mentions _ _ _ _ _ _ _ _ (by decide)
-theorem noPH_routeAt (ω : Oracle) (κ : CostModel) (c : Nat) :
-    (routeAt.exp 1024 (by decide)).SumWithin ω .nil κ .nil (ovAt "Httpd.parseHeaders" c) :=
-  Exp.sumWithin_at_of_mentions _ _ _ _ _ _ _ _ (by decide)
-theorem noPH_refuse (ω : Oracle) (κ : CostModel) (c : Nat) :
-    Dec.refuse.exp.SumWithin ω .nil κ .nil (ovAt "Httpd.parseHeaders" c) :=
-  Exp.sumWithin_at_of_mentions _ _ _ _ _ _ _ _ (by decide)
-theorem noPH_more (ω : Oracle) (κ : CostModel) (c : Nat) :
-    Dec.more.exp.SumWithin ω .nil κ .nil (ovAt "Httpd.parseHeaders" c) :=
-  Exp.sumWithin_at_of_mentions _ _ _ _ _ _ _ _ (by decide)
-theorem noPH_serveDec (ω : Oracle) (κ : CostModel) (c : Nat) :
-    serveDec.exp.SumWithin ω .nil κ .nil (ovAt "Httpd.parseHeaders" c) :=
-  Exp.sumWithin_at_of_mentions _ _ _ _ _ _ _ _ (by decide)
-theorem noPH_writeOut (ω : Oracle) (κ : CostModel) (c : Nat) :
-    writeOut.exp.SumWithin ω .nil κ .nil (ovAt "Httpd.parseHeaders" c) :=
-  Exp.sumWithin_at_of_mentions _ _ _ _ _ _ _ _ (by decide)
-theorem noPH_writeLog (ω : Oracle) (κ : CostModel) (c : Nat) :
-    writeLog.exp.SumWithin ω .nil κ .nil (ovAt "Httpd.parseHeaders" c) :=
-  Exp.sumWithin_at_of_mentions _ _ _ _ _ _ _ _ (by decide)
-theorem noPH_readMore (ω : Oracle) (κ : CostModel) (c : Nat) :
-    readMore.exp.SumWithin ω .nil κ .nil (ovAt "Httpd.parseHeaders" c) :=
-  Exp.sumWithin_at_of_mentions _ _ _ _ _ _ _ _ (by decide)
+/-- A reactor step of a safe program takes at most the step's static cost under a summary that
+every call stays within. Stated for every program, so that its proof does not unfold a step. -/
+theorem Program.stepSteps_le_costSum (p : Program) (hp : p.Safe) (ω : Oracle) (κ : CostModel)
+    (σ : CostSummary) (h : p.step.SumWithin ω .nil κ .nil σ) (k : Nat) :
+    p.stepSteps ω κ (k + 1) ≤ p.step.costSum κ .nil σ p.stepHb :=
+  Exp.exec_steps_le_costSum ω κ σ p.step h p.stepHb _ _ ((hp ω).2 k)
 
-/-- Unfolds `Exp.SumWithin` over a term down to the functions it calls, with the facts given. -/
-macro "calls_unfold" "[" ls:Lean.Parser.Tactic.simpLemma,* "]" : tactic =>
-  `(tactic| simp only [Millipede.Exp.SumWithin, Millipede.ovAt, Millipede.CostSummary.at, Millipede.siteBase, String.reduceToList,
-    Char.reduceBNe, Bool.and_self, Bool.and_true, List.takeWhile_cons_of_pos,
-    List.takeWhile_cons_of_neg, List.takeWhile_nil, String.ofList_cons, String.reduceSingleton,
-    String.ofList_nil, String.append_empty, String.reduceAppend, String.reduceEq, ite_false,
-    ite_true, and_true, true_and, Bool.false_eq_true, not_false_eq_true, Millipede.Hb.of,
-    List.isEmpty_nil, List.isEmpty_cons, Bool.not_true, Bool.not_false, $ls,*])
+/-- The step's static cost under `stepσ`. -/
+theorem step_costSum : httpd.step.costSum X64.κ .nil stepσ httpd.stepHb = 79122767 := by
+  decide +kernel
 
-/-- `classify` calls `parseHeaders` once, on a slice of the input buffer. -/
-theorem classify_calls (ω : Oracle) :
-    classify.exp.SumWithin ω .nil X64.κ .nil (ovAt "Httpd.parseHeaders" 53343975) := by
-  calls_unfold [classify.exp, noPH_findEnd, noPH_scan, noPH_parseReqLine, noPH_routeAt,
-    noPH_refuse, noPH_more]
-  exact parseHeaders_x64 ω
-
-/-- `serveNext` calls `parseHeaders` through `classify`. -/
-theorem serveNext_calls (ω : Oracle) :
-    serveNext.exp.SumWithin ω .nil X64.κ .nil (ovAt "Httpd.parseHeaders" 53343975) := by
-  calls_unfold [serveNext.exp, classify_calls, noPH_serveDec, noPH_readMore]
-
-/-- A reactor step calls `parseHeaders` through `serveNext`. -/
-theorem step_calls (ω : Oracle) :
-    httpd.step.SumWithin ω .nil X64.κ .nil (ovAt "Httpd.parseHeaders" 53343975) := by
-  calls_unfold [httpd, stepR.exp, serveNext_calls, noPH_writeOut, noPH_writeLog]
-
-set_option maxRecDepth 100000 in
 /-- The server's reactor steps each take at most 100,000,000 steps of the source semantics under
-`X64.κ`, for every oracle: each step makes at most one call of `parseHeaders`, which takes at most
-53,343,975 steps, and the rest of the step at most its static cost. -/
-theorem httpd.stepBound (ω : Oracle) (k : Nat) : httpd.stepSteps ω X64.κ (k + 1) ≤ 100000000 := by
-  have := Exp.exec_steps_le_costSum ω X64.κ (ovAt "Httpd.parseHeaders" 53343975) httpd.step (step_calls ω)
-    httpd.stepHb _ _ ((httpd.safe ω).2 k)
-  exact Nat.le_trans this (by decide)
+`X64.κ`, for every oracle. -/
+theorem httpd.stepBound (ω : Oracle) (k : Nat) : httpd.stepSteps ω X64.κ (k + 1) ≤ 100000000 :=
+  Nat.le_trans (Program.stepSteps_le_costSum httpd httpd.safe ω X64.κ stepσ (step_calls ω) k)
+    (step_costSum ▸ (by decide))
 
 /-- On x64 Linux, the image of the server runs at most 100,000,000 instructions in each reactor
 step, and at most the static cost of `init` before the first. -/
@@ -134,23 +80,5 @@ theorem httpd.machineBound (b : ByteArray) (hb : compile httpd x64Linux = .ok b)
     cases k with
     | zero => exact Program.stepSteps_le_stepCost httpd ω X64.κ 0
     | succ k => exact httpd.stepBound ω k
-
-/-! ## Checks
-
-`scan` searches a slice of 64 bytes, none of which is a CR, for a CR from `lo` to `hi`, so its
-loop runs from `lo` up to `hi`. The run stays within the contract, a contract with the count of
-a search of one byte is too small for it, and the static cost charges the whole slice. -/
-
-/-- 64 bytes `A`. -/
-def costBuf : Slots UInt8 64 := Vector.replicate 64 (some 65)
-
-/-- The steps of `scan` for a CR from `lo` to `hi` in `costBuf`, under `X64.κ`. -/
-def scanSteps (lo hi : UInt64) : Nat :=
-  ((scan.exp 64 (by decide)).exec ⟨fun _ _ => ⟨0, []⟩⟩ .nil X64.κ .nil .copy
-    (.cons true (.cons (Cls.byte 13) (.cons hi (.cons lo (.cons 64 (.cons costBuf .nil)))))) World.init).steps
-
-#guard scanSteps 3 40 ≤ scanAt X64.κ (40 - 3 + 2)
-#guard !(scanSteps 3 40 ≤ scanAt X64.κ 2)
-#guard 10 * scanAt X64.κ (5 - 3 + 2) < (scan.exp 64 (by decide)).cost X64.κ .nil .copy
 
 end Httpd
