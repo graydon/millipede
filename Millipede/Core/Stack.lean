@@ -123,7 +123,8 @@ def calleeWords {ps : List Ty} {r : Ty} (body : Exp Δ ps r) : Nat :=
 
 /-- The stack bytes used by the calls inside `e` beyond the frame that runs `e`, which is the
 maximum over call sites of the callee's frame plus its own calls. A call by name counts nothing,
-because its callee's body is in the library rather than in `e`. -/
+because its callee's body is in the library rather than in `e`. A call of a C function counts the
+stack it declares, and a system call counts nothing. -/
 def Exp.stackBytes (φ : FrameModel) : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t → Nat
   | _, _, .atom _ => 0
   | _, _, .let_ e₁ e₂ => max (e₁.stackBytes φ) (e₂.stackBytes φ)
@@ -134,8 +135,8 @@ def Exp.stackBytes (φ : FrameModel) : {Γ : List Ty} → {t : Ty} → Exp Δ Γ
   | _, _, .ok _ => 0
   | _, _, .err _ => 0
   | _, _, .match_ _ eE eO => max (eE.stackBytes φ) (eO.stackBytes φ)
-  | _, _, .ext _ _ => 0
-  | _, _, .extMut _ _ k => k.stackBytes φ
+  | _, _, .ext sig _ => sig.cStack
+  | _, _, .extMut sig _ k => max sig.cStack (k.stackBytes φ)
   | _, _, .mk _ _ => 0
   | _, _, .read _ => 0
   | _, _, .assign _ _ k => k.stackBytes φ
@@ -155,6 +156,30 @@ def Exp.stackBytes (φ : FrameModel) : {Γ : List Ty} → {t : Ty} → Exp Δ Γ
 slots, plus the calls inside it. -/
 def Exp.stack {Γ : List Ty} {t : Ty} (φ : FrameModel) (e : Exp Δ Γ t) : Nat :=
   φ.frame (frameWords (ctxSlotW Γ + e.slotWords)) + e.stackBytes φ
+
+/-- The C functions that `e` calls, each with what the program assumes about it, once per call
+site. -/
+def Exp.cExts : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t → List (String × CExt)
+  | _, _, .let_ e₁ e₂ => e₁.cExts ++ e₂.cExts
+  | _, _, .ite _ e₁ e₂ => e₁.cExts ++ e₂.cExts
+  | _, _, .callB _ body _ => body.cExts
+  | _, _, .match_ _ eE eO => eE.cExts ++ eO.cExts
+  | _, _, .ext sig _ => sig.cList
+  | _, _, .extMut sig _ k => sig.cList ++ k.cExts
+  | _, _, .assign _ _ k => k.cExts
+  | _, _, .case _ _ eP eQ => eP.cExts ++ eQ.cExts
+  | _, _, .put _ _ _ k => k.cExts
+  | _, _, .take (dflt := _) _ _ k => k.cExts
+  | _, _, .borrowShr _ body k => body.cExts ++ k.cExts
+  | _, _, .borrowMut _ body k => body.cExts ++ k.cExts
+  | _, _, .callRefB _ _ body _ k => body.cExts ++ k.cExts
+  | _, _, .callRef _ _ k => k.cExts
+  | _, _, .loop _ _ _ c body k => c.cExts ++ body.cExts ++ k.cExts
+  | _, _, _ => []
+
+/-- A call of an extern that is not a C function uses no stack below the caller's frame. -/
+theorem ExtSig.cStack_of_cList {sig : ExtSig} (h : sig.cList = []) : sig.cStack = 0 := by
+  unfold ExtSig.cList at h; unfold ExtSig.cStack; split <;> simp_all
 
 /-! ## Footprint -/
 

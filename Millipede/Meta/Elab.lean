@@ -5970,19 +5970,63 @@ def isByteSliceTy (t : Syntax) : Bool :=
   | `([U8]) | `([UInt8]) => true
   | _ => false
 
+/-- The `CostExp` term of a cost expression. -/
+def costExpExpr : CostExp → Expr
+  | .const n => mkApp (mkConst ``CostExp.const) (toExpr n)
+  | .word i x => mkApp2 (mkConst ``CostExp.word) (toExpr i) (toExpr x)
+  | .len j x => mkApp2 (mkConst ``CostExp.len) (toExpr j) (toExpr x)
+  | .add a b => mkApp2 (mkConst ``CostExp.add) (costExpExpr a) (costExpExpr b)
+  | .mul a b => mkApp2 (mkConst ``CostExp.mul) (costExpExpr a) (costExpExpr b)
+
+/-- The `Option CExt` term of a C extern's assumptions. -/
+def cExtExpr (x : CExt) : Expr :=
+  let optE (ty : Expr) : Option Expr → Expr
+    | some e => mkApp2 (mkConst ``Option.some [0]) ty e
+    | none => mkApp (mkConst ``Option.none [0]) ty
+  mkApp2 (mkConst ``Option.some [0]) (mkConst ``CExt)
+    (mkApp2 (mkConst ``CExt.mk) (optE (mkConst ``CostExp) (x.cost.map costExpExpr))
+      (optE (mkConst ``Nat) (x.stack.map toExpr)))
+
+/-- The `CostExp` of the declared cost of a C extern with parameters `ps`. A word parameter `x`
+stands for its argument and `s.len` for the length of a buffer `s` the function reads. -/
+partial def elabCostExp (ps : Array (Name × EPTy)) (stx : Syntax) : TermElabM CostExp := do
+  match stx with
+  | `(mpCostE| $n:num) => pure (.const n.getNat)
+  | `(mpCostE| ($e)) => elabCostExp ps e
+  | `(mpCostE| $a + $b) => pure (.add (← elabCostExp ps a) (← elabCostExp ps b))
+  | `(mpCostE| $a * $b) => pure (.mul (← elabCostExp ps a) (← elabCostExp ps b))
+  | `(mpCostE| $x:ident) =>
+    let words := ps.filter (·.2 == .word)
+    let bufs := ps.filter (·.2 == .bytes)
+    let n := x.getId
+    if let some i := words.findIdx? (·.1 == n) then return .word i (toString n)
+    if n.getString! == "len" && !n.getPrefix.isAnonymous then
+      let s := n.getPrefix
+      if let some j := bufs.findIdx? (·.1 == s) then return .len j (toString s)
+      if ps.any (·.1 == s) then
+        throwErrorAt x "the cost may use the length of a buffer that the function reads \
+          (`Bytes` or `&[U8]`), and `{s}` is not one"
+    throwErrorAt x "the cost is written over the word parameters and the lengths `s.len` of the \
+      buffers the function reads, and `{n}` is neither"
+  | _ => throwErrorAt stx "unexpected cost expression"
+
+/-- The system calls that the compiler translates, whose symbols a C function cannot take. -/
+def sysCallSyms : List String := ["read", "write", "exit"]
+
 /-- Elaborate `mp extern`. -/
 def elabMpExternCore (stx : Syntax) : TermElabM Unit := do
   let doc? : Option (TSyntax ``Parser.Command.docComment) :=
     if stx[0].getNumArgs == 1 then some ⟨stx[0][0]⟩ else none
   let noreturn := stx[3].getNumArgs == 1
-  let some sym := stx[4].isStrLit? | throwErrorAt stx[4] "expected the symbol as a string"
-  let nameStx := stx[5]
+  let isC := stx[4].getNumArgs == 1
+  let some sym := stx[5].isStrLit? | throwErrorAt stx[5] "expected the symbol as a string"
+  let nameStx := stx[6]
   let declName := (← getCurrNamespace) ++ nameStx.getId
   let mut params : Array (Name × EPTy) := #[]
   let mut caps : Array (Name × String) := #[]
-  for b in stx[6].getArgs do
+  for b in stx[7].getArgs do
     -- A leading parameter `(c : &C)` of a token type `C` makes the extern require a token.
-    if params.isEmpty && b[3].getKind == ``mpRefShr then
+    if params.isEmpty && b[3].getKind == ``mpRefShr && !isByteSliceTy b[3][1] then
       let some t ← (exprToSTy (← Term.elabType b[3][1]) : MetaM _)
         | throwErrorAt b[3] "unknown parameter type"
       if let some cls ← capClassOf? t then
@@ -5991,18 +6035,62 @@ def elabMpExternCore (stx : Syntax) : TermElabM Unit := do
     let k ← match b[3] with
       | `(UInt64) | `(U64) => pure EPTy.word
       | `(Bytes) => pure EPTy.bytes
-      | `(OutByte) => pure EPTy.outByte
+      | `(OutByte) =>
+        if isC then throwErrorAt b[3] "a C function takes no `OutByte` buffer: pass a \
+          `&mut [U8]` slice"
+        pure EPTy.outByte
       | t =>
         if t.getKind == ``mpRefShr && isByteSliceTy t[1] then pure EPTy.bytes
         else if t.getKind == ``mpRefMut && isByteSliceTy t[1] then pure EPTy.sliceOut
         else throwErrorAt t "extern parameters are `UInt64` words, `Bytes` or `&[U8]` input \
           buffers, an `OutByte` buffer or a `&mut [U8]` output buffer"
     for x in b[1].getArgs do params := params.push (x.getId, k)
-  match stx[8] with
-  | `(UInt64) | `(U64) => pure ()
-  | t => throwErrorAt t "phase-1 externs return one `UInt64` word"
-  let val := mkApp3 (mkConst ``ExtSig.mk) (toExpr sym) (extParamsExpr (params.toList.map (·.2)))
-    (toExpr noreturn)
+  let costStx := stx[10]
+  let stackStx := stx[11]
+  let mut cExt : Option CExt := none
+  if isC then
+    if sysCallSyms.contains sym then
+      throwErrorAt stx[5] "\"{sym}\" is a system call that the compiler translates, so a C \
+        function cannot have this symbol"
+    -- A word parameter is passed in one argument word and a buffer in two, its address and its
+    -- length.
+    let words : Nat := params.foldl (fun (n : Nat) (_, k) => n + if k == .word then 1 else 2) 0
+    if words > 6 then
+      throwErrorAt nameStx "a C function takes at most 6 argument words, and `{nameStx.getId}` \
+        takes {words}: a word parameter takes one and a buffer two, its address and its length"
+    match stx[9] with
+    | `(UInt64) | `(U64) => pure ()
+    | `(($a × $b)) =>
+      let isWord (t : Syntax) : Bool := match t with
+        | `(UInt64) | `(U64) => true
+        | _ => false
+      unless isWord a && isWord b do
+        throwErrorAt stx[9] "a C function returns one or two `UInt64` words"
+      throwErrorAt stx[9] "a C function returning two words is not yet supported: declare one \
+        `UInt64` result"
+    | t => throwErrorAt t "a C function returns one or two `UInt64` words"
+    let cost ← if costStx.getNumArgs == 0 then pure none
+      else some <$> elabCostExp params costStx[1]
+    let stack := if stackStx.getNumArgs == 0 then none else some stackStx[1].toNat
+    cExt := some { cost, stack }
+  else
+    if costStx.getNumArgs != 0 || stackStx.getNumArgs != 0 then
+      throwErrorAt stx "only a C function (`mp extern c`) declares a `cost` or a `stack`"
+    match stx[9] with
+    | `(UInt64) | `(U64) => pure ()
+    | t => throwErrorAt t "phase-1 externs return one `UInt64` word"
+  -- Every declaration of a symbol makes the same assumptions, so the cost and stack of a symbol
+  -- are those of any of its externs.
+  for (_, e) in (registry.getState (← getEnv)).toList do
+    if let .ext i := e then
+      if i.sym == sym && i.c != cExt then
+        throwErrorAt stx[5] "the extern `{i.declName}` declares the symbol \"{sym}\" with \
+          other assumptions (C function, cost or stack)"
+  let cE := match cExt with
+    | some x => cExtExpr x
+    | none => mkApp (mkConst ``Option.none [0]) (mkConst ``CExt)
+  let val := mkApp4 (mkConst ``ExtSig.mk) (toExpr sym) (extParamsExpr (params.toList.map (·.2)))
+    (toExpr noreturn) cE
   addDef declName (mkConst ``ExtSig) val
   Term.addTermInfo' nameStx (mkConst declName) (isBinder := true)
   addDocString' declName Syntax.missing doc?
@@ -6012,7 +6100,7 @@ def elabMpExternCore (stx : Syntax) : TermElabM Unit := do
     unless c.syms.contains sym do
       throwErrorAt nameStx "the extern symbol \"{sym}\" does not belong to the capability \
         `{c.declName}`, whose symbols are {c.syms}"
-  modifyEnv (registry.addEntry · (.ext ⟨declName, sym, params, noreturn, caps⟩))
+  modifyEnv (registry.addEntry · (.ext ⟨declName, sym, params, noreturn, caps, cExt⟩))
 
 @[command_elab mpExtern] def elabMpExtern : CommandElab := fun stx => do
   liftTermElabM (elabMpExternCore stx)

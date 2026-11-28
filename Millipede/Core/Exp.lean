@@ -1,7 +1,7 @@
 module
 
 public import Millipede.Core.Data
-public import Millipede.Extern.Oracle
+public import Millipede.Extern.CExt
 
 @[expose] public section
 
@@ -344,12 +344,28 @@ inductive ExtParam where
 deriving DecidableEq, Repr
 
 /-- An extern's signature. Every extern returns one `U64` word, and a `noreturn` extern such as
-`exit` halts the program, so its event is the last one. -/
+`exit` halts the program, so its event is the last one. An extern with `c` is a C function, and
+`c` holds what the program assumes about the function's cost and stack, while an extern without
+it is a system call. -/
 structure ExtSig where
   sym : String
   params : List ExtParam
   noreturn : Bool := false
+  c : Option CExt := none
 deriving DecidableEq, Repr
+
+/-- The stack bytes that a call of the extern uses below the caller's frame: a C function's
+declared stack, `0` when it declares none, and `0` for a system call. -/
+def ExtSig.cStack (sig : ExtSig) : Nat :=
+  match sig.c with
+  | some x => x.stack.getD 0
+  | none => 0
+
+/-- The C function of the extern with its assumptions, as a list of at most one entry. -/
+def ExtSig.cList (sig : ExtSig) : List (String × CExt) :=
+  match sig.c with
+  | some x => [(sig.sym, x)]
+  | none => []
 
 /-- `exit(code)`, which records its event and ends the trace. -/
 def ExtSig.exit : ExtSig := { sym := "exit", params := [.word], noreturn := true }

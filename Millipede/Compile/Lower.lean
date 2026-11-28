@@ -97,7 +97,8 @@ the linearized code that re-enters the body then passes a tick, which the instru
   the same root may empty;
 * a loop bound of `2^64` or more, an extern call with more than `FR - REXT` argument words, a slice
   of a non-contiguous array passed to an extern, and an extern call that writes a mutable slice
-  together with another output buffer.
+  together with another output buffer;
+* a call of a C function, which the backends do not yet compile.
 -/
 
 namespace Millipede.Flat
@@ -2257,9 +2258,10 @@ def _root_.Millipede.Exp.memOk : {Γ : List Ty} → {t : Ty} → Exp [] Γ t →
   | _, _, .ok _ => true
   | _, _, .err _ => true
   | _, _, .match_ _ eE eO => eE.memOk && eO.memOk
-  | _, _, .ext _ args => args.noOut && args.memOk && decide (args.wordCount ≤ FR - REXT)
-  | _, _, .extMut _ args k =>
-    args.oneOut && args.memOk && decide (args.wordCount ≤ FR - REXT) && k.memOk
+  | _, _, .ext sig args =>
+    sig.c.isNone && args.noOut && args.memOk && decide (args.wordCount ≤ FR - REXT)
+  | _, _, .extMut sig args k =>
+    sig.c.isNone && args.oneOut && args.memOk && decide (args.wordCount ≤ FR - REXT) && k.memOk
   | _, _, .mk _ _ => true
   | _, _, .read p => p.memOk
   | _, _, .assign p _ k => p.memOk && k.memOk
@@ -2297,6 +2299,10 @@ def _root_.Millipede.RArgs.memWhy {Γ : List Ty} : {ps os : List Ty} → RArgs �
     else some "a reference argument that is a non-contiguous place (a selector under a slice or a \
         pair `p[i], p[j]`, or a slice or pair of one)"
 
+/-- The refusal of a call of the C function `sym`. -/
+def cCallMsg (sym : String) : String :=
+  s!"a call of the C function `{sym}`: calls of C functions are not yet compiled"
+
 /-- The first construct of a term that the pipeline refuses, or `none`. -/
 def _root_.Millipede.Exp.memWhy : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Option String
   | _, _, .atom _ => none
@@ -2307,14 +2313,16 @@ def _root_.Millipede.Exp.memWhy : {Γ : List Ty} → {t : Ty} → Exp [] Γ t �
   | _, _, .ok _ => none
   | _, _, .err _ => none
   | _, _, .match_ _ eE eO => eE.memWhy <|> eO.memWhy
-  | _, _, .ext _ args =>
-    if !args.noOut then some "a plain extern call with a mutable slice (use the extMut form)"
+  | _, _, .ext sig args =>
+    if sig.c.isSome then some (cCallMsg sig.sym)
+    else if !args.noOut then some "a plain extern call with a mutable slice (use the extMut form)"
     else if !args.memOk then some "an extern buffer that is a slice of a non-contiguous place"
     else if !decide (args.wordCount ≤ FR - REXT) then
       some "an extern call with more argument words than the scratch frame holds (FR - REXT)"
     else none
-  | _, _, .extMut _ args k =>
-    if !args.oneOut then
+  | _, _, .extMut sig args k =>
+    if sig.c.isSome then some (cCallMsg sig.sym)
+    else if !args.oneOut then
       some "an extern call writing memory whose output buffers are not exactly one mutable slice"
     else if !args.memOk then some "an extern buffer that is a slice of a non-contiguous place"
     else if !decide (args.wordCount ≤ FR - REXT) then

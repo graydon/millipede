@@ -153,3 +153,4 @@ public import Tests.OptLib
 public import Tests.X64Abi
 public import Tests.A64Abi
 public import Tests.RV64Abi
+public import Tests.CExtern

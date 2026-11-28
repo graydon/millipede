@@ -65,11 +65,21 @@ syntax (name := mpProgram) (docComment)? mpKw &"program " ident " (" &"root" " :
 could not discharge them automatically. -/
 syntax (name := mpProve) (docComment)? mpKw &"prove " ident " := " term : command
 
-/-- `mp extern [noreturn] "sym" name (p : UInt64) (buf : Bytes) : UInt64` declares an extern and
-defines `name : ExtSig`. A parameter is a `UInt64` word, an input buffer `Bytes` or `&[U8]`, an
-`OutByte` buffer, or an output buffer `&mut [U8]`. -/
-syntax (name := mpExtern) (docComment)? mpKw &"extern " (&"noreturn ")? str ident
-  (ppSpace mpBinder)* " : " term : command
+/-- The declared cost of a C extern: numerals, word parameters `x`, lengths `s.len` of buffers
+the function reads, sums and products. -/
+declare_syntax_cat mpCostE
+syntax num : mpCostE
+syntax ident : mpCostE
+syntax:65 mpCostE:65 " + " mpCostE:66 : mpCostE
+syntax:70 mpCostE:70 " * " mpCostE:71 : mpCostE
+syntax "(" mpCostE ")" : mpCostE
+
+/-- `mp extern [noreturn] [c] "sym" name (p : UInt64) (buf : Bytes) : UInt64` declares an extern
+and defines `name : ExtSig`. A parameter is a `UInt64` word, an input buffer `Bytes` or `&[U8]`,
+an `OutByte` buffer, or an output buffer `&mut [U8]`. With `c` the extern is a C function, which
+may declare its cost with `cost e` and its deepest stack use in bytes with `stack n`. -/
+syntax (name := mpExtern) (docComment)? mpKw &"extern " (&"noreturn ")? (&"c ")? str ident
+  (ppSpace mpBinder)* " : " term:max (&" cost " mpCostE)? (&" stack " num)? : command
 
 /-- `#mp_cost f` prints the static cost bound `f.exp.cost κ hb` as a formula in the cost model `κ`,
 and `#mp_cost f with κ` prints its value under the cost model `κ`. The mode `hb` is the one in

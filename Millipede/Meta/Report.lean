@@ -122,6 +122,32 @@ namespace Millipede.Meta
 
 open Lean Elab Command Term Meta
 
+/-- The report's lines on the C functions a program calls: each with its declared cost and
+stack, which are trusted, and the functions that leave the stack or the work without a bound. -/
+def cFigures (p : Program) : String :=
+  let cs := p.cExts
+  let names (f : CExt → Bool) := ", ".intercalate (cs.filter (f ·.2) |>.map (·.1))
+  if cs.isEmpty then "" else
+  s!"  C functions     {", ".intercalate (cs.map fun (s, x) =>
+    s!"{s} (cost {x.costText}, stack {x.stackText})")} (trusted, not proved)\n" ++
+  (if cs.all (·.2.cost.isSome) then
+    "                  each C call adds its declared cost to the step's work\n"
+  else s!"                  work unbounded: no declared cost for {names (·.cost.isNone)}\n") ++
+  (if cs.all (·.2.stack.isSome) then ""
+  else s!"                  stack unbounded: no declared stack for {names (·.stack.isNone)}\n")
+
+/-- The stack line of the report for frame model `φ`, named `φn`, with the image's stack size
+`img`. -/
+def stackFigure (p : Program) (φ : FrameModel) (φn img : String) : String :=
+  match p.stackBound φ with
+  | some n => s!"≤ {img}{n} bytes (p.stackBytes {φn})"
+  | none => "unknown (a C function declares no stack)"
+
+/-- A function's stack bound `Exp.stack φ e` in bytes, or `unknown` when it calls a C function
+that declares no stack. -/
+def stackText {Δ : List FSig} {Γ : List Ty} {t : Ty} (φ : FrameModel) (e : Exp Δ Γ t) : String :=
+  if e.cExts.all (·.2.stack.isSome) then toString (e.stack φ) else "unknown"
+
 /-- The evaluated figures of a program. -/
 def programFigures (p : Program) : String :=
   let ω0 : Oracle := ⟨fun _ _ => ⟨0, []⟩⟩
@@ -142,14 +168,15 @@ def programFigures (p : Program) : String :=
   s!"  root            {p.State.size} bytes (static storage)\n" ++
   s!"  footprint       {p.footprint} bytes (root + the larger of init's and step's values)\n" ++
   s!"  data region     {p.memBytes} bytes\n" ++
-  s!"  stack           ≤ {img x64Linux cx}{p.stackBytes X64.φ} bytes (p.stackBytes X64.φ)\n" ++
+  s!"  stack           {stackFigure p X64.φ "X64.φ" (img x64Linux cx)}\n" ++
   s!"  steps           init ≤ {p.stepCost 0 ω0 X64.κ}, each step ≤ {p.stepCost 1 ω0 X64.κ} \
     instructions (X64.κ)\n" ++
   s!"                  (a bound, not a measurement: the Core term's cost under the cost model \
     X64.κ, which compile checks the selected code against; on the oracle answering 0 the \
     source semantics charges init {p.stepSteps ω0 X64.κ 0}, step 1 {p.stepSteps ω0 X64.κ 1})\n" ++
+  cFigures p ++
   s!"  code            {code}\n" ++
-  s!"  arm64           stack ≤ {img arm64Linux ca}{p.stackBytes A64.φ} bytes (p.stackBytes A64.φ), each step ≤ \
+  s!"  arm64           stack {stackFigure p A64.φ "A64.φ" (img arm64Linux ca)}, each step ≤ \
     {p.stepCost 1 ω0 A64.κ} instructions (A64.κ); code {codeA}"
 
 unsafe def evalStringUnsafe (e : Expr) : TermElabM String :=
@@ -274,8 +301,7 @@ syntax (name := mpReport) "#mp_report " ident : command
   for (f, fexp) in fns' do
     let stackAt (φ : Name) : TermElabM String := do
       try
-        let e ← mkAppM ``Exp.stack #[mkConst φ, fexp]
-        evalString (← mkAppM ``toString #[e])
+        evalString (← mkAppM ``stackText #[mkConst φ, fexp])
       catch _ => pure "?"
     let stack ← liftTermElabM do
       pure s!"x64 {← stackAt ``X64.φ}, arm64 {← stackAt ``A64.φ}"

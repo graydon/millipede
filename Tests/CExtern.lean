@@ -1,0 +1,178 @@
+module
+
+public import Millipede.Meta.MpDef
+public import Millipede.Meta.Report
+public import Millipede.Top.Ledger
+meta import Millipede.Meta.MpDef
+meta import Millipede.Meta.Report
+meta import Millipede.Top.Ledger
+
+@[expose] public section
+
+/-!
+# C externs
+
+`mp extern c` declares a C function. The program `pMem` calls `memchr` with a declared cost and
+stack, `pZero` calls the same function declared with no stack use, and `pLen` calls `strlen`,
+which declares neither. The suite checks the errors of the declaration, the stack bound of each
+program, the declared cost of a C event, the report and the ledger, and that the compiler refuses
+a program that calls a C function.
+
+Seeded bugs, checked by hand: when a C call adds no stack (`ExtSig.cStack` is `0`), the stack
+bound of `pMem` equals that of `pZero` and the `#guard` on it fails; when the report prints
+`stackBytes` whatever the C functions declare, the `#guard_msgs` on the report of `pLen` fails.
+-/
+
+namespace Millipede.Tests.CExtern
+
+open Millipede
+
+set_option mp.autoSafe false
+
+mp extern c "memchr" cMemchr (s : &[U8]) (c : UInt64) : UInt64
+  cost 40 + s.len
+  stack 64
+
+mp extern c "memchr0" cMemchr0 (s : &[U8]) (c : UInt64) : UInt64
+  cost 40 + s.len
+  stack 0
+
+mp extern c "strlen" cStrlen (s : &[U8]) : UInt64
+
+/-! ## The declaration's errors -/
+
+/-- error: a C function takes at most 6 argument words, and `big` takes 7: a word parameter takes one and a buffer two, its address and its length -/
+#guard_msgs in
+mp extern c "big" big (a b c : &[U8]) (d : UInt64) : UInt64
+
+/-- error: a C function returning two words is not yet supported: declare one `UInt64` result -/
+#guard_msgs in
+mp extern c "pair" pair (a : UInt64) : (UInt64 × UInt64)
+
+/-- error: a C function returns one or two `UInt64` words -/
+#guard_msgs in
+mp extern c "triple" triple (a : UInt64) : (UInt64 × UInt64 × UInt64)
+
+/-- error: only a C function (`mp extern c`) declares a `cost` or a `stack` -/
+#guard_msgs in
+mp extern "getpid" sysPid (a : UInt64) : UInt64
+  stack 8
+
+/-- error: the cost may use the length of a buffer that the function reads (`Bytes` or `&[U8]`), and `d` is not one -/
+#guard_msgs in
+mp extern c "fill" cFill (d : &mut [U8]) (c : UInt64) : UInt64
+  cost 10 + d.len
+
+/-- error: the cost is written over the word parameters and the lengths `s.len` of the buffers the function reads, and `n` is neither -/
+#guard_msgs in
+mp extern c "bad" cBad (s : &[U8]) : UInt64
+  cost 10 * n
+
+/-- error: "write" is a system call that the compiler translates, so a C function cannot have this symbol -/
+#guard_msgs in
+mp extern c "write" cWrite (fd : UInt64) (s : &[U8]) : UInt64
+
+/-- error: the extern `Millipede.Tests.CExtern.cMemchr` declares the symbol "memchr" with other assumptions (C function, cost or stack) -/
+#guard_msgs in
+mp extern c "memchr" cMemchr2 (s : &[U8]) (c : UInt64) : UInt64
+  cost 4
+
+/-! ## Programs -/
+
+mp def mInit : Arr UInt8 4 := #v[1, 2, 3, 4]
+
+mp def mStep (a : &mut Arr UInt8 4) : Unit :=
+  let _n := cMemchr (&a[0...<4]) 3
+  ()
+
+mp def zStep (a : &mut Arr UInt8 4) : Unit :=
+  let _n := cMemchr0 (&a[0...<4]) 3
+  ()
+
+mp def lStep (a : &mut Arr UInt8 4) : Unit :=
+  let _n := cStrlen (&a[0...<4])
+  ()
+
+mp program pMem (root : Arr UInt8 4) init mInit step mStep
+mp program pZero (root : Arr UInt8 4) init mInit step zStep
+mp program pLen (root : Arr UInt8 4) init mInit step lStep
+
+/-! ## The stack bound
+
+A call of `memchr` adds its declared 64 bytes to the bound, and `strlen` leaves the program
+without one. -/
+
+#guard pMem.stackBound X64.φ = some (pZero.stackBytes X64.φ + 64)
+#guard pMem.stackBound A64.φ = some (pZero.stackBytes A64.φ + 64)
+#guard pLen.stackBound X64.φ = none
+#guard pMem.cExts = [("memchr", { cost := some (.add (.const 40) (.len 0 "s")), stack := some 64 })]
+
+/-! ## The declared cost
+
+The program's kernel table charges a `memchr` event 40 plus the length of the buffer it reads,
+and has no bound for `strlen`. -/
+
+/-- A `memchr` event that searched four bytes. -/
+def memEvent : Event := ⟨"memchr", [3], [[1, 2, 3, 4]], 2, []⟩
+
+#guard (pMem.sysCost .std).event memEvent = 44
+#guard (pMem.sysCost .std).Bounded "write"
+#guard !(pLen.sysCost .std).Bounded "strlen"
+
+example : (pMem.sysCost .std).event memEvent = 44 := by decide
+
+/-! ## The refusal -/
+
+/-- info: "lower: a call of the C function `memchr`: calls of C functions are not yet compiled" -/
+#guard_msgs in
+#eval match compile pMem x64Linux with
+  | .ok _ => "compiled"
+  | .error e => e
+
+/-! ## The report and the ledger -/
+
+/--
+info: program Millipede.Tests.CExtern.pLen
+  root            4 bytes (static storage)
+  footprint       28 bytes (root + the larger of init's and step's values)
+  data region     20 bytes
+  stack           unknown (a C function declares no stack)
+  steps           init ≤ 142, each step ≤ 141 instructions (X64.κ)
+                  (a bound, not a measurement: the Core term's cost under the cost model X64.κ, which compile checks the selected code against; on the oracle answering 0 the source semantics charges init 142, step 1 141)
+  C functions     strlen (cost unbounded, stack unknown) (trusted, not proved)
+                  work unbounded: no declared cost for strlen
+                  stack unbounded: no declared stack for strlen
+  code            not compiled: lower: a call of the C function `strlen`: calls of C functions are not yet compiled
+  arm64           stack unknown (a C function declares no stack), each step ≤ 137 instructions (A64.κ); code not compiled: lower: a call of the C function `strlen`: calls of C functions are not yet compiled
+safe for sizes of bits: none proved
+functions (stack ≤ bytes under X64.φ / A64.φ, per target; obligations; contract)
+  Millipede.Tests.CExtern.lStep: stack x64 unknown, arm64 unknown; obligations open; contract none
+-/
+#guard_msgs (substring := true) in
+#mp_report pLen
+
+/--
+info: program Millipede.Tests.CExtern.pMem
+  root            4 bytes (static storage)
+  footprint       28 bytes (root + the larger of init's and step's values)
+  data region     20 bytes
+  stack           ≤ 368 bytes (p.stackBytes X64.φ)
+  steps           init ≤ 142, each step ≤ 141 instructions (X64.κ)
+                  (a bound, not a measurement: the Core term's cost under the cost model X64.κ, which compile checks the selected code against; on the oracle answering 0 the source semantics charges init 142, step 1 141)
+  C functions     memchr (cost 40 + s.len, stack 64 bytes) (trusted, not proved)
+                  each C call adds its declared cost to the step's work
+-/
+#guard_msgs (substring := true) in
+#mp_report pMem
+
+/-- Whether `s` contains `t`. -/
+def has (s t : String) : Bool := (s.splitOn t).length > 1
+
+#guard has (ledger "pMem" "memchr" pMem 0)
+  "externs   : memchr (C function, cost 40 + s.len, stack 64 bytes)"
+#guard !has (ledger "pMem" "memchr" pMem 0) "unbounded"
+#guard has (ledger "pLen" "strlen" pLen 0) "has no stack bound"
+#guard has (ledger "pLen" "strlen" pLen 0) "- Work unbounded: no declared cost for strlen."
+#guard has (ledger "pLen" "strlen" pLen 0) "- Stack unbounded: no declared stack for strlen."
+
+end Millipede.Tests.CExtern

@@ -284,12 +284,26 @@ def stkThm (t : Target) : String :=
   else if t.name == rv64Linux.name then "Millipede.compile_stack_tight_rv64"
   else "Millipede.compile_stack_tight"
 
+/-- The ledger's trusted statements about the C functions `cs`: each takes at most its declared
+cost and stack, and a function without one leaves the program's work or stack without a bound. -/
+def cLines (cs : List (String × CExt)) : List String :=
+  if cs.isEmpty then [] else
+  let names (f : CExt → Bool) := ", ".intercalate (cs.filter (f ·.2) |>.map (·.1))
+  ["- C functions (Millipede/Extern/CExt.lean): each C function listed with the externs takes at most its",
+   "  declared cost in instructions and at most its declared stack in bytes, counted from the stack pointer",
+   "  at the call with everything it calls included; the oracle gives its result and the bytes it writes."] ++
+  (if cs.all (·.2.cost.isSome) then []
+   else [s!"- Work unbounded: no declared cost for {names (·.cost.isNone)}."]) ++
+  (if cs.all (·.2.stack.isSome) then []
+   else [s!"- Stack unbounded: no declared stack for {names (·.stack.isNone)}."])
+
 /-- The ledger for the instance `name` described by `desc`, with the facts `f`, compiled for `t`
 to `size` bytes whose image asks for `stk` bytes of stack. `safeThm` names the proof of `p.Safe`
-that the driver checked, `o` gives the compiler's options, and `opt` the Core passes that ran. -/
+that the driver checked, `o` gives the compiler's options, `opt` the Core passes that ran, and
+`cexts` the C functions the program calls with what it assumes about them. -/
 def ledgerOf (name desc : String) (f : Ledger.Facts) (size : Nat) (safeThm : String := "")
     (t : Target := x64Linux) (o : Compile.Options := {}) (opt : String := "none")
-    (stk : Option Nat := none) : String :=
+    (stk : Option Nat := none) (cexts : List (String × CExt) := []) : String :=
   let L := LedgerTarget.of t
   let dflt := o.regalloc && o.regs == ({} : Compile.Options).regs && o.opt == Opt.Config.all
   let L := if dflt then L else { L with thm := "Millipede.compileWith_sound" }
@@ -319,7 +333,10 @@ def ledgerOf (name desc : String) (f : Ledger.Facts) (size : Nat) (safeThm : Str
        | some n =>
          s!"  {L.sp} stays within the image's stack size of {n} bytes below its start ({if dflt then stkThm t else "Millipede.compileWith_stack_of_backend"}), " ++
            s!"which is at most p.stackBytes {L.phiName} = {f.stack}, and:"
-       | none => s!"  {L.sp} stays within p.stackBytes {L.phiName} = {f.stack} bytes below its start, and:")] ++
+       | none =>
+         if cexts.all (·.2.stack.isSome) then
+           s!"  {L.sp} stays within p.stackBytes {L.phiName} = {f.stack} bytes below its start, and:"
+         else s!"  {L.sp} has no stack bound, because a C function listed with the externs declares no stack, and:")] ++
       costLines ++ [
       "  compile also checked (decidably): the lowered fragment (Exp.memOk; references are pointers,",
       "  justified by the borrow checker Program.wf, which implies the block rule), the certificates of",
@@ -329,7 +346,10 @@ def ledgerOf (name desc : String) (f : Ledger.Facts) (size : Nat) (safeThm : Str
     "Millipede assumption ledger (doc/design/trust.md)",
     "",
     s!"program   : {name} -- {desc}",
-    s!"externs   : {if ext.isEmpty then "none" else ", ".intercalate (ext.map fun e => s!"{e} (kernel {κ.sys.describe e})")}",
+    s!"externs   : {if ext.isEmpty then "none" else ", ".intercalate (ext.map fun e =>
+      match cexts.lookup e with
+      | some x => s!"{e} (C function, cost {x.costText}, stack {x.stackText})"
+      | none => s!"{e} (kernel {κ.sys.describe e})")}",
     s!"target    : {t.name} (ISA model {L.isa}, ABI model {L.abi}, {L.fmt})",
     s!"image     : {size} bytes",
     s!"optimised : {opt} (Core passes; the theorem covers every configuration)",
@@ -351,7 +371,8 @@ def ledgerOf (name desc : String) (f : Ledger.Facts) (size : Nat) (safeThm : Str
     "  arbitrary bytes (any oracle is allowed, so every OS answer, every input, is covered); `exit` ends the trace.",
     "- Kernel costs (Millipede/Extern/SysCost.lean, SysCost.std): the kernel's work for each extern call is at",
     "  most its declared bound, listed with the externs above; the machine model does not run the kernel.",
-    "- The statement: CompileSound.Statement (Millipede/Top/Statement.lean). Review.",
+    "- The statement: CompileSound.Statement (Millipede/Top/Statement.lean). Review."] ++
+    cLines cexts ++ [
     "",
     "== Not trusted (proved) ==",
     "mp def elaboration (each function re-checked by the kernel), lower (the open claims above, if any),",
@@ -363,6 +384,6 @@ def ledgerOf (name desc : String) (f : Ledger.Facts) (size : Nat) (safeThm : Str
 `size` bytes, as `ledgerOf` renders it with the facts of `p`. -/
 def ledger (name desc : String) (p : Program) (size : Nat) (safeThm : String := "")
     (t : Target := x64Linux) (o : Compile.Options := {}) (opt : String := "none") : String :=
-  ledgerOf name desc (Ledger.Facts.of p t) size safeThm t o opt
+  ledgerOf name desc (Ledger.Facts.of p t) size safeThm t o opt (cexts := p.cExts)
 
 end Millipede

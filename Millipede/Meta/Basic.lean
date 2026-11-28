@@ -323,14 +323,16 @@ def FnInfo.muts (f : FnInfo) : List STy :=
   f.params.toList.filterMap fun (_, t, m) => if m == .mut then some t else none
 
 /-- A declared `mp extern`, with the name of its `ExtSig` constant, its symbol, its parameters,
-whether it is `noreturn`, and its leading token parameters with their capability classes, which
-a call must pass and which the `ExtSig` does not have. -/
+whether it is `noreturn`, its leading token parameters with their capability classes, which
+a call must pass and which the `ExtSig` does not have, and for a C function what the program
+assumes about it. -/
 structure ExtInfo where
   declName : Name
   sym : String
   params : Array (Name × EPTy)
   noreturn : Bool
   caps : Array (Name × String) := #[]
+  c : Option CExt := none
 deriving Repr, Inhabited
 
 /-- A field of a derived struct, with its name, surface type, number `Lens.index` and lens

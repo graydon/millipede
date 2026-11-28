@@ -99,6 +99,36 @@ def stackBytes (p : Program) (φ : FrameModel) : Nat :=
   φ.frame (frameWords (max p.init.slotWords p.step.slotWords)) +
     max (p.init.stackBytes φ) (p.step.stackBytes φ)
 
+/-- The C functions that the program calls, each once, with what the program assumes about it. -/
+def cExts (p : Program) : List (String × CExt) := (p.init.cExts ++ p.step.cExts).eraseDups
+
+/-- The program's stack bound when it has one. It is `stackBytes φ` when every C function the
+program calls declares its stack, and `none` when one does not, since that function may use any
+amount of stack. -/
+def stackBound (p : Program) (φ : FrameModel) : Option Nat :=
+  if p.cExts.all (·.2.stack.isSome) then some (p.stackBytes φ) else none
+
+/-- A stack bound that the program has is `stackBytes`. -/
+theorem stackBound_eq_some {p : Program} {φ : FrameModel} {n : Nat}
+    (h : p.stackBound φ = some n) : n = p.stackBytes φ := by
+  unfold stackBound at h; split at h <;> simp_all
+
+/-- A program that calls no C function has the stack bound `stackBytes`. -/
+theorem stackBound_of_nil {p : Program} (φ : FrameModel) (h : p.cExts = []) :
+    p.stackBound φ = some (p.stackBytes φ) := by
+  simp [stackBound, h]
+
+/-- A program that calls a C function without a declared stack has no stack bound. -/
+theorem stackBound_none {p : Program} {φ : FrameModel} {s : String} {x : CExt}
+    (hm : (s, x) ∈ p.cExts) (hx : x.stack = none) : p.stackBound φ = none := by
+  have : p.cExts.all (·.2.stack.isSome) = false := by
+    rw [List.all_eq_false]; exact ⟨_, hm, by simp [hx]⟩
+  simp [stackBound, this]
+
+/-- The kernel's cost table `c` with the declared cost of each C function the program calls, which
+a cost model of the program uses to charge each C call its declared cost per event. -/
+def sysCost (p : Program) (c : SysCost) : SysCost := c.withC p.cExts
+
 /-- The static memory footprint in bytes, which is the root in static storage plus the larger
 footprint of `init` and `step`. -/
 def footprint (p : Program) : Nat :=

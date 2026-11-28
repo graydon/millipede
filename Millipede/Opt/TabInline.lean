@@ -260,7 +260,7 @@ def _root_.Millipede.Exp.stackN (φ : FrameModel) (S : FnDef → Nat) :
   | _, _, .ite _ e₁ e₂ => max (e₁.stackN φ S) (e₂.stackN φ S)
   | _, _, .callB (ps := ps) (r := r) n body _ => S ⟨n, ps, r, body⟩
   | _, _, .match_ _ eE eO => max (eE.stackN φ S) (eO.stackN φ S)
-  | _, _, .extMut _ _ k => k.stackN φ S
+  | _, _, .extMut sig _ k => max sig.cStack (k.stackN φ S)
   | _, _, .assign _ _ k => k.stackN φ S
   | _, _, .case _ _ eP eQ => max (eP.stackN φ S) (eQ.stackN φ S)
   | _, _, .put _ _ _ k => k.stackN φ S
@@ -842,7 +842,7 @@ def stack : {Γ : List Ty} → {t : Ty} → (e : Exp [] Γ t) → e.InT T →
     let a := stack eE (fun f hf => h f (List.mem_append_left _ hf))
     let b := stack eO (fun f hf => h f (List.mem_append_right _ hf))
     ⟨max a.1 b.1, by rw [a.2, b.2]; rfl⟩
-  | _, _, .extMut _ _ k, h => let a := stack k h; ⟨a.1, by rw [a.2]; rfl⟩
+  | _, _, .extMut sig _ k, h => let a := stack k h; ⟨max sig.cStack a.1, by rw [a.2]; rfl⟩
   | _, _, .assign _ _ k, h => let a := stack k h; ⟨a.1, by rw [a.2]; rfl⟩
   | _, _, .case _ _ eP eQ, h =>
     let a := stack eP (fun f hf => h f (List.mem_append_left _ hf))
@@ -886,7 +886,7 @@ def stack : {Γ : List Ty} → {t : Ty} → (e : Exp [] Γ t) → e.InT T →
   | _, _, .prim _ _, _ => ⟨0, rfl⟩
   | _, _, .ok _, _ => ⟨0, rfl⟩
   | _, _, .err _, _ => ⟨0, rfl⟩
-  | _, _, .ext _ _, _ => ⟨0, rfl⟩
+  | _, _, .ext sig _, _ => ⟨sig.cStack, rfl⟩
   | _, _, .mk _ _, _ => ⟨0, rfl⟩
   | _, _, .read _, _ => ⟨0, rfl⟩
   | _, _, .guard _, _ => ⟨0, rfl⟩

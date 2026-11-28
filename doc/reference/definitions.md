@@ -187,6 +187,30 @@ be passed only to an extern, so an `mp def` cannot take or return one.
 The compiler translates calls to the Linux system calls `write`, `read` and `exit`, and it
 refuses a program that calls any other extern.
 
+An extern declared with `c` is a C function rather than a system call. It takes at most six
+argument words, where a word parameter takes one and a buffer two, its address and its length,
+and it returns one `UInt64` word. Two optional clauses state what the program assumes about the
+function, as the `memchr` of `Tests/CExtern.lean` does:
+
+```lean
+mp extern c "memchr" cMemchr (s : &[U8]) (c : UInt64) : UInt64
+  cost 40 + s.len
+  stack 64
+```
+
+`cost` bounds the function's instructions by an expression of numerals, word parameters and the
+lengths `s.len` of the buffers it reads, joined by `+` and `*`. `stack` gives the deepest stack the
+function uses in bytes, counted from the stack pointer at the call, with everything it calls and
+the x64 red zone included. Both are trusted, and the ledger and `#mp_report` list them. A call of
+the function adds its stack to the program's stack bound `p.stackBytes`, and a C function without
+`stack` leaves the program without a bound, which `p.stackBound` gives as `none`. The kernel's
+cost table of the program, `p.sysCost`, charges each call its declared cost, and a function
+without `cost` has no bound, so the program cannot take part in a claim that counts its work.
+A call has the meaning of any extern call, in which the oracle gives the result and the bytes the
+function writes. The symbol of a C function cannot be that of a system call the compiler
+translates, and every extern with the same symbol makes the same assumptions. The compiler
+refuses a program that calls a C function, because the backends do not yet compile such calls.
+
 An extern may begin with token parameters of the form `(c : &C)`, where `C` is the token type of
 a capability class that governs the extern's symbol. A call then passes `&t` for a token `t` of
 that class in each such position, which must not have been moved, and the token takes no part

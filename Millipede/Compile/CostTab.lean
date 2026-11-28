@@ -107,7 +107,7 @@ def Exp.stackBytesT (φ : FrameModel) (T : FnTable) : {Γ : List Ty} → {t : Ty
     FM.map (φ.frame (frameWords (calleeWords body)) + ·)
       (FM.callee T name name (Exp.stackBytesT φ T body))
   | _, _, .match_ _ eE eO => FM.bind2 max (Exp.stackBytesT φ T eE) (Exp.stackBytesT φ T eO)
-  | _, _, .extMut _ _ k => FM.map id (Exp.stackBytesT φ T k)
+  | _, _, .extMut sig _ k => FM.map (max sig.cStack ·) (Exp.stackBytesT φ T k)
   | _, _, .assign _ _ k => FM.map id (Exp.stackBytesT φ T k)
   | _, _, .case _ _ eP eQ => FM.bind2 max (Exp.stackBytesT φ T eP) (Exp.stackBytesT φ T eQ)
   | _, _, .put _ _ _ k => FM.map id (Exp.stackBytesT φ T k)
