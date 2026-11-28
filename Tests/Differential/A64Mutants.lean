@@ -107,12 +107,10 @@ function with one, under the options that the environment selects. The mutants a
   selector skips the clobber check;
 * `areg-pmove` emits each run of register copies of a block in reverse order, as a parallel move
   sequentialised without regard to which move reads a register another one writes;
-* `amem-disp` adds 8 to the index of every data load `[x29, xm]` (`Options.memBase`), as a wrong
+* `amem-disp` moves every load `[r, #off]` not based on `sp` one element further, as a wrong
   offset would;
-* `amem-base-call` sets `x29` to zero after every `bl`, as a callee that did not keep the data
-  region's base would;
-* `amem-no-base` leaves the `adrp x29` of every entry sequence out, so that `x29` never holds the
-  data region's address;
+* `amem-no-base` loads zero in place of the page of `mp_mem` in `base x`, so that Lin's data
+  region is not where the code reads and writes it;
 * `areg-jump-fall` selects every forward jump over code that is not silent as nothing
   (`fallJumps`), so that the code falls into what the jump skipped;
 * `areg-cmp-imm` compares with an immediate one too large (`cmp n, #imm`, `A64Reg.binImm`);
@@ -269,16 +267,12 @@ def aregMutants : List ARegMutant := [
   ⟨"areg-res-clobber", ["hpCall", "clamp3", "lcg"], id⟩,
   ⟨"areg-pmove", ["clamp3", "sLoop"], revMoves⟩,
   ⟨"amem-disp", ["mBump", "sRev", "bCopy"], perInstr fun
-    | .ldr sz d (.reg b m) =>
-      if b = 29 then [.addImm true false false 16 m 8 false, .ldr sz d (.reg 29 16)]
-      else [.ldr sz d (.reg b m)]
+    | .ldr sz d (.uimm b imm) => [.ldr sz d (.uimm b (if b = 31 then imm else imm + 1))]
+    | .ldr sz d (.simm b imm) => [.ldr sz d (.simm b (imm + 8))]
     | i => [i]⟩,
-  ⟨"amem-base-call", ["mBump", "sRev", "mEnum"], fun is => is.flatMap fun
-    | .fix k (.b true imm) r => [.fix k (.b true imm) r, .op (.mov .z true 29 0 0)]
-    | i => [i]⟩,
-  ⟨"amem-no-base", ["mBump", "sRev", "bCopy"], fun is => is.filter fun
-    | .fix _ (.adr true d _) _ => d != 29
-    | _ => true⟩,
+  ⟨"amem-no-base", ["mBump", "sRev", "bCopy"], fun is => is.map fun
+    | .fix _ (.adr true d _) (.sym "mp_mem") => .op (.mov .z true d 0 0)
+    | i => i⟩,
   ⟨"areg-jump-fall", ["addClamp", "cmps", "clamp3"], id⟩,
   ⟨"areg-cmp-imm", ["arith", "cmps", "lcg"], perInstr fun
     | .addImm true true true 31 n imm false => [.addImm true true true 31 n (imm + 1) false]

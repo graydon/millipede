@@ -38,7 +38,7 @@ def a64Image (P : Lin.Prog) : Option Image :=
 /-- Run the arm64 code of a Core term with its parameters' bytes in the data region. -/
 def a64Run (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Γ t) (env : Env Γ) (fuel : Nat) :
     Option (List UInt8 × List Event) := do
-  let img ← a64Image (linOf e)
+  let img ← a64Image (linOfB e)
   let s₀ := img.init A64.linux
   let mem ← s₀.mem.write (UInt64.ofNat a64Bss) (envBytes env)
   let s ← (Asm.msem A64.isa A64.linux).run ω ({ s₀ with mem := mem }, 0) fuel

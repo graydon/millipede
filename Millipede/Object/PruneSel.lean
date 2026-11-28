@@ -427,7 +427,7 @@ theorem a64_select_keepOnly {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {keep : 
         rw [e] at this
         exact this
       · simp only [RegAlloc.A64Reg.selector, Lin.Fn.renN]
-        exact a64_entry_ren hρ.2 _ _
+        exact a64_entry_ren _ _ _
   refine ⟨A', ?_, H⟩
   unfold RegAlloc.A64Reg.select at hA ⊢
   simp only [hl']

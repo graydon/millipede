@@ -37,9 +37,10 @@ flags N, Z, C and V. Every instruction is one 32-bit word. The subset has `movz`
 bit-field moves, conditional selects, loads and stores of every width, `adr` and `adrp`, the
 branches `b`, `bl`, `b.cond` and `cbz`, `ret` and `svc`. Division by zero gives zero.
 A load or store based on `sp` faults when `sp` is not a multiple of 16, as Linux enables that
-check for user code. Every function's entry sets `x29` to the data region's address
-(`adrp`, `add`), nothing else writes it, and a load or store of the data region is `[x29, a]` or
-`add x16, a, #off; [x29, x16]`.
+check for user code. A Lin address is the machine address, and main loads the data region's
+address by `adrp x, mp_mem; add x, x, :lo12:mp_mem`. A load or store of the data region is
+`[a, #off]` when the offset is below 256 or a multiple of 8 below 4096, and otherwise
+`add x16, a, #off; [x16]`. No code writes `x29`.
 
 The RV64 model has the registers `x0` to `x31` and the program counter and no flags, where `x0`
 reads as zero and ignores writes. Every instruction is one 32-bit word, since the compressed

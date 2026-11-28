@@ -43,6 +43,25 @@ abbrev pkg (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (A : Asm.Prog A64.arch) (
     (lo N : Nat) : Sel.SimPkg (A := A64.arch) A64.linux P :=
   Sel.pkg A64.linux (conv k c mb) P A σ lo N (Live.flex P) (Init k c P A σ lo N) (counts k c mb (Live.of P))
 
+/-- Lin runs at the address of `mp_mem`, which the loader puts below the stack region and so below
+`2^47`, and `lower` accepts only programs of fewer than `2^47` bytes, so the data region ends below
+`2^64`. -/
+theorem pkg_fits {pl : Plat} {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog A64.arch}
+    {σ : String → Option UInt64} {lo N : Nat} (hsel : select k c P mb pl = .ok A) {m₀ : State}
+    (hI : A64.Init P A σ lo N k c m₀) (F : Flex P) (I : State → Prop) (cnt : Sel.Counts)
+    {p : Program} {fp : Flat.Prog} (hl : Flat.lower p = .ok fp) :
+    (Sel.pkg A64.linux (conv k c mb pl) P A σ lo N F I cnt).D.toNat + p.memBytes < UInt64.size := by
+  have h47 := Flat.lower_memBytes47 hl
+  have htop := hI.region.top
+  show ((conv k c mb pl).base σ).toNat + _ < _
+  rw [Sel.Conv.base]
+  simp only [conv, ite_true]
+  cases hD : σ Sel.memSym with
+  | none => simp only [Option.getD_none, UInt64.toNat_zero]; show _ < 2 ^ 64; omega
+  | some D =>
+    have := hI.below _ (by rw [Sel.select_bss (select_ok hsel)]; exact List.mem_cons_self) D hD
+    simp only [Option.getD_some]; show _ < 2 ^ 64; omega
+
 /-- The loader model starts with every register but `sp` zero. -/
 theorem init_zero (img : Image) {k c x : Nat} (hk : k ≤ 10 ∧ c ≤ 14) (hx : x < k + c) :
     (img.init A64.linux).regs.x (loc k x) = 0 := by
@@ -71,8 +90,6 @@ theorem entry_okP (pl : Plat) (k c : Nat) (mb : Sel.Flags) (hk : k ≤ 10 ∧ c 
   obtain ⟨a, ha, ⟨is, code, hr, hen, hcode⟩, _⟩ := Sel.fn_code A64.asm_laws hI.loaded hmem
   rw [hσ] at ha; cases ha
   rw [hsf.entry] at hr
-  have hD0 := Sel.dataOk_init_mem (by rw [Sel.select_bss (select_ok hsel)]; exact List.mem_cons_self) hI.bss hI.below (C := conv k c mb pl) (P := P) (lo := lo)
-  obtain ⟨Dm, hDm, -, -⟩ := hD0
   obtain ⟨⟨hsm, -⟩, -⟩ := fnOk_iff.1 hsf.ok
   obtain ⟨W, hW⟩ : ∃ W, Sel.frameW k c fn.frame = W := ⟨_, rfl⟩
   have hWF : W ≤ fn.frame := hW ▸ Sel.frameW_le k c fn.frame
@@ -87,25 +104,25 @@ theorem entry_okP (pl : Plat) (k c : Nat) (mb : Sel.Flags) (hk : k ≤ 10 ∧ c 
   have hgt := A64.fw_gt W
   have htop := hI.region.top
   have ha4 : m₀.regs.pc % 4 = 0 := hI.aligned f hmem _ hσ
-  obtain ⟨t, hrun, hlen, hsp, hpc, hw, hF, hwx, hlow, hR', -, hrest, hall, hregs, h29⟩ :=
-    A64.run_entryB (ω := ω) (mb := mb) cy (F := W) (by unfold A64.maxFrame at hsm ⊢; omega) hfit
+  replace hr : Asm.resolveAt A64.arch (f.refAddr σ m₀.regs.pc) m₀.regs.pc (A64.ops (A64.entryIs W)) = some is := by
+    rw [← hW]; exact hr
+  obtain rfl := A64.resolveAt_ops_inv hr
+  obtain ⟨t, hrun, hsp, hpc, hw, hF, hwx, hlow, hR', -, hrest, hall, hregs⟩ :=
+    A64.run_entry (ω := ω) cy (F := W) (by unfold A64.maxFrame at hsm ⊢; omega) hfit
       (Nat.le_refl _) hI.region hI.sp hI.lo16 hI.even
-      (by rw [hI.world]; rfl) ha4 hI.wx (fun _ => show f.refAddr σ m₀.regs.pc (.sym Sel.memSym) = some Dm from hDm)
-      (by rw [← hW]; exact hr) hen hcode
+      (by rw [hI.world]; rfl) ha4 hI.wx hen hcode
   have hj2 : (N - A64.fw W) % 2 = 0 := by
     have := hI.even; have := A64.fw_even W; omega
   have hM : Sel.MatchAt (conv k c mb pl) P A σ lo N P.init t fn f m₀.regs.pc (N - A64.fw W) := by
     refine ⟨hw.trans hI.world, rfl, hwx, Sel.loaded_frame hI.loaded hI.wx hF, hR', hfn, hf, hσ,
       ⟨ha4, hI.lo16, hj2⟩, Nat.zero_le _, ?_, hsp, ?_, ?_, rfl,
       Sel.dataOk_keep (by omega) (Sel.dataOk_init_mem (by rw [Sel.select_bss (select_ok hsel)]; exact List.mem_cons_self) hI.bss hI.below) hF hlow,
-      hI.aligned, fun hmb D hD => by rw [h29, ite_eq_left hmb]; rw [hDm] at hD; exact Option.some.inj hD,
+      hI.aligned, trivial,
       pl.sys_frame _ _ _ hsys hF, fun i y hy => ⟨(hscr i y hy).1, (hscr i y hy).2.1,
         by rw [Sel.writable_frame hF]; exact (hscr i y hy).2.2⟩⟩
     · show t.regs.pc = m₀.regs.pc + UInt64.ofNat (f.labelOff 0)
-      rw [hpc, hlen, Asm.Fn.labelOff, hsf.entry]
-      obtain ⟨b, _⟩ := mb
-      cases b <;> simp [Asm.blocksOff, selector, calls, A64.seqSize_si, A64.ops, List.length_map,
-        A64.symAddr, hW] <;> omega
+      rw [hpc, Asm.Fn.labelOff, hsf.entry]
+      simp [Asm.blocksOff, selector, calls, A64.seqSize_si, A64.ops, List.length_map, hW]
     · show _ ∧ _
       rw [show Sel.calleeFrame P P.init.fn = fn.frame from Sel.calleeFrame_eq hfn]
       refine ⟨by show N - A64.fw W + A64.fw (Sel.frameW k c fn.frame) = N; rw [hW]; omega,
@@ -113,7 +130,7 @@ theorem entry_okP (pl : Plat) (k c : Nat) (mb : Sel.Flags) (hk : k ≤ 10 ∧ c 
       show (if x < k + c then t.regs.x (loc k x) else _) = 0
       split
       · rename_i hxk
-        rw [hregs _ (loc_ne31 hk hxk) (loc_ne hk hxk (by decide)) (loc_ne29 hk hxk), hz x hxk]
+        rw [hregs _ (loc_ne31 hk hxk) (loc_ne hk hxk (by decide)), hz x hxk]
       · rename_i hxk
         have := Sel.slot_lt_frameW (c := c) hx (by simp at hxk; omega)
         rw [hW] at this
@@ -127,9 +144,9 @@ theorem entry_okP (pl : Plat) (k c : Nat) (mb : Sel.Flags) (hk : k ≤ 10 ∧ c 
       rw [hW, A64.fsize_eq]; omega
   have sb : ∀ x : State, ∀ i, N - A64.fw W ≤ i → i ≤ N → x.regs.x 31 = Sel.wa lo i →
       Sel.SpBound (conv k c mb pl) P lo N x := fun x i h1 h2 h3 => Sel.spBound_of_match hM h1 h2 h3
-  have hcf : (counts k c mb (Live.of P) pl).entry P = is.length := by
-    show A64.entryLen (Sel.frameW k c (Sel.calleeFrame P P.main)) + _ = _
-    rw [Sel.calleeFrame_eq hfn, hW]; exact hlen.symm
+  have hcf : (counts k c mb (Live.of P) pl).entry P = (A64.entryIs W).length := by
+    show A64.entryLen (Sel.frameW k c (Sel.calleeFrame P P.main)) = _
+    rw [Sel.calleeFrame_eq hfn, hW]; rfl
   rw [hcf]
   exact ⟨t, hrun, ⟨_, _, _, _, hM⟩, Sel.RunAll.mono (fun (x : State)
     (h : x.regs.x 31 = Sel.wa lo N ∨ x.regs.x 31 = Sel.wa lo (N - A64.fw W)) => h.elim

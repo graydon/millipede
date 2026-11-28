@@ -861,57 +861,6 @@ theorem mv_plain {d r : Reg} (hd : d ≠ 31) : plain (.logReg .orr true d 31 r) 
   have hd'' : ¬ d = 31#5 := hd
   simp [plain, Instr.valid, Instr.branches, Instr.isTrap, Instr.writes, zw, hd', hd'']
 
-/-! ### Instructions that keep `x29`
-
-With `Options.memBase`, `x29` holds the data region's address for the whole run. An instruction
-keeps it when no register it writes is `x29` (`exec_x`), and `svc` keeps it because the handler
-writes only `x0`. -/
-
-theorem ne29 {d : Reg} (hd : d ≠ 29) : ¬ (29#5 : Reg) = d := fun e => hd e.symm
-
-theorem zw_k29 {d : Reg} (hd : d ≠ 29) : (29 : Reg) ∉ zw d := by
-  unfold zw; split <;> simp [ne29 hd]
-
-theorem immIs_k29 {d : Reg} (hd : d ≠ 29) (w : UInt64) :
-    ∀ i ∈ immIs d w, (29 : Reg) ∉ i.writes := by
-  intro i hi
-  simp only [immIs, List.mem_cons, List.mem_map] at hi
-  rcases hi with rfl | ⟨k, -, rfl⟩ <;> exact zw_k29 hd
-
-theorem farPre_k29 {s : Reg} (hs : s ≠ 29) (b : Reg) (x : Nat) :
-    ∀ i ∈ farPre s b x, (29 : Reg) ∉ i.writes := by
-  unfold farPre; split <;> simp [Instr.writes, ne29 hs]
-
-theorem ldIs_k29 {d : Reg} (hd : d ≠ 29) (o : Operand) : ∀ i ∈ ldIs d o, (29 : Reg) ∉ i.writes := by
-  cases o with
-  | slot y =>
-    exact List.forall_mem_append.2 ⟨farPre_k29 hd 31 y, by
-      simp only [List.mem_singleton, forall_eq]; exact zw_k29 hd⟩
-  | imm w => exact immIs_k29 hd w
-
-theorem stIs_k29 (x : Nat) (r : Reg) : ∀ i ∈ stIs x r, (29 : Reg) ∉ i.writes :=
-  List.forall_mem_append.2 ⟨farPre_k29 (by decide) 31 x, by simp [Instr.writes]⟩
-
-theorem slotAddr_k29 {d : Reg} (hd : d ≠ 29) (x : Nat) : ∀ i ∈ slotAddr d x, (29 : Reg) ∉ i.writes := by
-  unfold slotAddr; split <;> simp [Instr.writes, ne29 hd]
-
-theorem mv_k29 {d r : Reg} (hd : d ≠ 29) : (29 : Reg) ∉ (Instr.logReg .orr true d 31 r).writes :=
-  zw_k29 hd
-
-/-- `svc` keeps every register but `x0`. -/
-theorem exec_svc_x {k : BitVec 16} {s s' : State} (h : exec (linux.trap ω) (.svc k) 4 s = some s')
-    (r : Reg) (hr : r ≠ 0) : s'.regs.x r = s.regs.x r := by
-  by_cases ha : s.regs.pc % 4 = 0
-  · simp only [exec, ha, ne_eq, not_true_eq_false, ite_false] at h
-    obtain ⟨u, hu, rfl⟩ := Option.map_eq_some_iff.1 h
-    unfold Abi.trap at hu
-    split at hu
-    · obtain ⟨mm, -, rfl⟩ := Option.map_eq_some_iff.1 hu
-      have hr' : ¬ r = 0#5 := hr
-      simp [linux, Abi.linux, Regs.set_x, hr']
-    · cases hu
-  · simp [exec, ha] at h
-
 /-! ### Returned words -/
 
 theorem reg_toNat {k : Nat} (hk : k < 32) : (BitVec.ofNat 5 k).toNat = k := by
@@ -1013,74 +962,6 @@ theorem run_entry {t : State} {lo N k F : Nat} {code : List UInt8} (c : Nat) (hF
   · rw [entryIs_length]
     exact Sel.RunAll.add (Sel.RunAll.one (Or.inl hsp) st1 (Or.inr hsp1)) (Sem.run_one st1)
       (Sel.RunAll.mono (fun x h => Or.inr (h.trans hsp1)) hall2)
-
-/-- The entry sequence of a frame of `F` slots followed, when `mb`, by `adrp x29, mp_mem;
-add x29, x29, :lo12:mp_mem`, which leaves the data region's address `D` in `x29`. It is
-`run_entry` and, when `mb`, two more straight-line steps. -/
-theorem run_entryB {t : State} {lo N k F : Nat} {mb : Bool} {ρ : Asm.Ref → Option UInt64}
-    {D : UInt64} {ie : List Instr} {code : List UInt8} (c : Nat) (hF : F < maxFrame)
-    (hk : fw F ≤ k) (hkN : k ≤ N) (hR : Region t.mem lo N) (hsp : t.regs.x 31 = wa lo k)
-    (hlo : lo % 16 = 0) (hk2 : k % 2 = 0) (hh : t.world.halted = false) (ha : t.regs.pc % 4 = 0)
-    (hwx : t.mem.WxorX) (hD : mb = true → ρ (.sym Sel.memSym) = some D)
-    (hr : Asm.resolveAt arch ρ t.regs.pc
-      (ops (entryIs F) ++ (if mb then symAddr 29 Sel.memSym else [])) = some ie)
-    (he : Asm.encodeAll isa ie = some code) (hc : t.mem.CodeAt t.regs.pc code) :
-    ∃ t', (Sel.M (A := arch) linux).run ω (t, c) ie.length = some (t', c + ie.length) ∧
-      ie.length = (entryIs F).length + (if mb then 2 else 0) ∧
-      t'.regs.x 31 = wa lo (k - fw F) ∧
-      t'.regs.pc = t.regs.pc + UInt64.ofNat (4 * ie.length) ∧ t'.world = t.world ∧
-      Memory.Frame t.mem t'.mem ∧ t'.mem.WxorX ∧ Sel.LowSame lo t.mem t'.mem ∧
-      Region t'.mem lo N ∧ word t'.mem lo (k - fw F + F) = t.regs.x 30 ∧
-      (∀ q, q < N → q ≠ k - fw F + F → word t'.mem lo q = word t.mem lo q) ∧
-      Sel.RunAll (A := arch) linux ω
-        (fun x => x.regs.x 31 = wa lo k ∨ x.regs.x 31 = wa lo (k - fw F)) (t, c) ie.length ∧
-      (∀ r : Reg, r ≠ 31 → r ≠ 15 → r ≠ 29 → t'.regs.x r = t.regs.x r) ∧
-      t'.regs.x 29 = (if mb then D else t.regs.x 29) := by
-  cases mb with
-  | false =>
-    simp only [Bool.false_eq_true, ite_false, List.append_nil] at hr
-    obtain rfl := resolveAt_ops_inv hr
-    obtain ⟨t', h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12⟩ :=
-      run_entry (ω := ω) c hF hk hkN hR hsp hlo hk2 hh ha hwx he hc
-    exact ⟨t', h1, rfl, h2, by rw [h3], h4, h5, h6, h7, h8, h9, h10, h11,
-      fun r a b _ => h12 r a b, by simpa using h12 29 (by decide) (by decide)⟩
-  | true =>
-    rw [ite_eq_left rfl] at hr
-    rw [show ops (entryIs F) ++ symAddr 29 Sel.memSym =
-      (entryIs F).map Asm.WSI.op ++ symAddr 29 Sel.memSym ++ ([] : List Instr).map Asm.WSI.op by
-        simp [ops]] at hr
-    obtain ⟨pre, rfl, hplen, hpre, hrun⟩ := ops_run_sym (ω := ω) (show (29 : Reg) ≠ 31 by decide) (hD rfl) hr
-    rw [List.append_nil] at he ⊢
-    obtain ⟨c₁, c₂, rfl, he₁, he₂⟩ := Sel.encodeAll_append _ _ _ he
-    obtain ⟨hc₁, hc₂⟩ := Sel.codeAt_append _ _ _ _ hc
-    obtain ⟨t₁, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12⟩ :=
-      run_entry (ω := ω) c hF hk hkN hR hsp hlo hk2 hh ha hwx he₁ hc₁
-    have hpc₁ : t₁.regs.pc = t.regs.pc + UInt64.ofNat c₁.length := by
-      rw [h3, encodeAll_length he₁]
-    obtain ⟨t₂, r2, hm2, hw2, hsp2, ha2, hv2, hk2'⟩ := hrun c₁ t₁ he₁ hpc₁ (by rw [h4]; exact hh)
-      (by rw [h3]; exact aligned_add ha (Nat.mul_mod_right 4 _))
-    obtain ⟨hrun2, hF2, hwx2, hpc2, hall2⟩ := Sel.run_straight (A := arch) (abi := linux) laws
-      (c + (entryIs F).length) h6 he₂
-      (by show t₁.mem.CodeAt t₁.regs.pc c₂; rw [hpc₁]; exact Sel.codeAt_frame hwx h5 _ _ hc₂)
-      (straight_all fun i hi => (hpre i hi).1) r2
-    have hx : ∀ r : Reg, r ≠ 29 → t₂.regs.x r = t₁.regs.x r := fun r hr => by
-      by_cases h31 : r = 31
-      · subst h31; exact hsp2
-      · have h31' : ¬ r = 31#5 := h31
-        have := hk2' r hr; simpa [Regs.getZ, h31'] using this
-    refine ⟨t₂, ?_, by simp [hplen], by rw [hx 31 (by decide)]; exact h2, ?_, by rw [hw2, h4],
-      h5.trans hF2, hwx2, ?_, Sel.region_frame h8 hF2, ?_, fun q hq hq' => ?_, ?_,
-      fun r a b d => by rw [hx r d]; exact h12 r a b, by simpa [Regs.getZ] using hv2⟩
-    · rw [List.length_append, ← Nat.add_assoc, Sem.run_add_of h1]; exact hrun2
-    · rw [show t₂.regs.pc = t₁.regs.pc + UInt64.ofNat c₂.length from hpc2, hpc₁,
-        encodeAll_length he₁, encodeAll_length he₂,
-        List.length_append, show 4 * ((entryIs F).length + pre.length) =
-          4 * (entryIs F).length + 4 * pre.length by omega, pc_add]
-    · rw [show t₂.mem = t₁.mem from hm2]; exact h7
-    · rw [show t₂.mem = t₁.mem from hm2]; exact h9
-    · rw [show t₂.mem = t₁.mem from hm2]; exact h10 q hq hq'
-    · rw [List.length_append]
-      exact Sel.RunAll.add h11 h1 (Sel.RunAll.mono (fun x hx' => Or.inr (hx'.trans h2)) hall2)
 
 /-- The sequence `add sp, sp, #fsize F; ret x30`, run with `sp` at word `j`, takes two steps to
 the address in `x30` with `sp` at word `j + fw F`, and keeps the memory and every other

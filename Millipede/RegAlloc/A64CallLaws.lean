@@ -29,14 +29,6 @@ attribute [local reducible] A64.isa A64.W Asm.wordArch
 @[simp] theorem str_plain (sz : A64.Size) (r : Reg) (ad : A64.Addr) : plain (.str sz r ad) = true :=
   rfl
 
-@[simp] theorem str_k29 (sz : A64.Size) (r : Reg) (ad : A64.Addr) :
-    (29 : Reg) ∉ (Instr.str sz r ad).writes := by
-  simp [Instr.writes]
-
-@[simp] theorem frameI_k29 (sub : Bool) (d n : Reg) (hd : d ≠ 29) (F : Nat) :
-    (29 : Reg) ∉ (frameI sub d n F).writes := by
-  unfold frameI; split <;> simp [Instr.writes, A64.ne29 hd]
-
 theorem getZ_keep {r r' : Regs} {q : Reg} (h : ∀ k : Reg, k ≠ 15 → r'.x k = r.x k) (hq : q ≠ 15) :
     r'.getZ q = r.getZ q := by
   simp only [A64.getZ_eq, h q hq]
@@ -55,7 +47,7 @@ theorem srcZ_straight {k c : Nat} {mb : Sel.Flags} {ω : Oracle} (o : Operand) :
     ∀ i ∈ (srcZ k c o).1, Sel.StraightC (conv k c mb pl) linux ω i := by
   unfold srcZ; split
   · simp
-  · exact straightC_all (src_plain k c (by decide) _) (src_k29 k c (by decide) _)
+  · exact straightC_all (src_plain k c (by decide) _)
 
 section Laws
 variable {k c : Nat} {mb : Sel.Flags} {pl : Plat} {P : Lin.Prog}
@@ -69,8 +61,7 @@ theorem calls_laws (hk : k ≤ 10 ∧ c ≤ 14) :
   sel_entry _ := rfl
   cnt_call i pc fn g args d gf hgf := by
     simp only [counts, instrs, conv_k, conv_c, Sel.calleeFrame_eq hgf]
-    simp [calls, Sel.CallOps.callIs, ops, A64.entryLen, symAddr]
-    split <;> simp <;> omega
+    simp [calls, Sel.CallOps.callIs, ops, A64.entryLen]
   cnt_ret i pc fn rl d hrl := by
     simp only [conv_k, conv_c] at hrl ⊢
     simp only [counts, instrs, Sel.CallOps.retBlock, hrl]
@@ -89,14 +80,13 @@ theorem calls_laws (hk : k ≤ 10 ∧ c ≤ 14) :
     simp only [conv_k, conv_c] at h1 h2
     simp [conv, Alloc.Classes.across, cls]; omega
   fnOk_ret fn h := (fnOk_iff.1 h).1.2
-  tmpA_ld := show (9 : Reg) ≠ 31 ∧ (9 : Reg) ≠ 29 by decide
+  tmpA_ld := show (9 : Reg) ≠ 31 by decide
   tmpA_ne x hx := loc_ne hk hx (show Free (9 : Reg) by decide)
-  tmpR_ld := show (16 : Reg) ≠ 31 ∧ (16 : Reg) ≠ 29 by decide
+  tmpR_ld := show (16 : Reg) ≠ 31 by decide
   tmpR_st := show (16 : Reg) ≠ 15 by decide
   tmpR_ne x hx := loc_ne hk hx (show Free (16 : Reg) by decide)
-  resR_ld i hi := ⟨A64.reg_ne (k' := 31) (by simp [calls] at hi; omega) (by omega)
-      (by simp [calls] at hi; omega),
-    A64.reg_ne (k' := 29) (by simp [calls] at hi; omega) (by omega) (by simp [calls] at hi; omega)⟩
+  resR_ld i hi := A64.reg_ne (k' := 31) (by simp [calls] at hi; omega) (by omega)
+      (by simp [calls] at hi; omega)
   resR_st i hi := A64.reg_ne (k' := 15) (by simp [calls] at hi; omega) (by omega)
     (by simp [calls] at hi; omega)
   resR_inj i i' hi hi' h := by
@@ -119,26 +109,21 @@ theorem calls_laws (hk : k ≤ 10 ∧ c ≤ 14) :
   cb_tmpA := show (9 : Reg) ∉ [(17 : Reg)] by decide
   straight_pre _ _ := fun i hi => by
     simp only [calls, List.mem_singleton] at hi; subst hi
-    exact straightC (A64.frameI_plain17 _ _) (frameI_k29 _ _ _ (by decide) _)
+    exact straightC (A64.frameI_plain17 _ _)
   straight_stC _ _ x _ _ := straightC_all
     (List.forall_mem_append.2 ⟨A64.farPre_plain (by decide) 17 x, fun _ h => by
       rw [List.mem_singleton.1 h]; exact str_plain _ _ _⟩)
-    (List.forall_mem_append.2 ⟨A64.farPre_k29 (by decide) 17 x, fun _ h => by
-      rw [List.mem_singleton.1 h]; exact str_k29 _ _ _⟩)
   straight_ldC _ _ x r hr := straightC_all
-    (List.forall_mem_append.2 ⟨A64.farPre_plain hr.1 17 x, by simpa using ldr_plain .x r hr.1⟩)
-    (List.forall_mem_append.2 ⟨A64.farPre_k29 hr.2 17 x, by simpa [Instr.writes] using A64.zw_k29 hr.2⟩)
-  straight_ldF _ _ _ hr := straightC_all (is := ldIs _ (.slot _)) (A64.ldIs_plain hr.1 _) (A64.ldIs_k29 hr.2 _)
+    (List.forall_mem_append.2 ⟨A64.farPre_plain hr 17 x, by simpa using ldr_plain .x r hr⟩)
+  straight_ldF _ _ _ hr := straightC_all (is := ldIs _ (.slot _)) (A64.ldIs_plain hr _)
   straight_srcA _ o := srcZ_straight o
   straight_resPre _ d := by
     show ∀ i ∈ (if farProg P then _ else []), _
     split
     · exact straightC_all (by simp [plain, Instr.valid, Instr.branches, Instr.isTrap, Instr.writes])
-        (by simp [Instr.writes])
     · simp
   straight_stR _ _ _ _ _ := straightC_all
     (fun _ h => by simp only [calls, List.mem_singleton] at h; rw [h]; exact str_plain _ _ _)
-    (fun _ h => by simp only [calls, List.mem_singleton] at h; rw [h]; exact str_k29 _ _ _)
   len_mv _ _ := by simp [selOps]
   len_stR _ _ _ := by simp [calls]
   run_pre {ω lo N j' gf t} hok hsp hjN hR hh ha := by
@@ -188,25 +173,25 @@ theorem calls_laws (hk : k ≤ 10 ∧ c ≤ 14) :
     · show t'.regs.pc % 4 = 0
       rw [hpc]; exact A64.aligned_add ha (Nat.mul_mod_right 4 _)
   run_ldC {ω lo N j' W x r t} hB hx hjN hR hh ha hr := by
-    have e := A64.run_ldAt (ω := ω) (x := x) (d := r) (b := 17) hr.1 hh ha hB.1
+    have e := A64.run_ldAt (ω := ω) (x := x) (d := r) (b := 17) hr hh ha hB.1
       (fun h => absurd h (by decide)) (by have := hB.2.2; unfold maxFrame at this; omega) hR
       (by omega)
-    obtain ⟨h1, h2, h3, h4, h5, h6⟩ := set_facts hr.1 (Sel.word t.mem lo (j' + x))
+    obtain ⟨h1, h2, h3, h4, h5, h6⟩ := set_facts hr (Sel.word t.mem lo (j' + x))
       (farPre r 17 x ++ [Instr.ldr .x r (farA r 17 x)]).length ha
     exact ⟨_, e, h1, h2, h3, h4, h5, h6⟩
   run_ldF {ω lo N j x r a fn t} hok hx hsp hokj hjN hR hh ha hr := by
     obtain ⟨⟨hsm, -⟩, -⟩ := fnOk_iff.1 hok
     have htop := hR.top
     have hsp' : t.regs.x 31 = Sel.wa lo j := hsp
-    have e := A64.run_ldAt (ω := ω) (x := x) (d := r) (b := 31) hr.1 hh ha hsp'
+    have e := A64.run_ldAt (ω := ω) (x := x) (d := r) (b := 31) hr hh ha hsp'
       (fun _ => by rw [hsp']; exact A64.wa16 hokj.2.1 hokj.2.2 (by omega))
       (by unfold maxFrame at hsm; omega) hR hjN
-    obtain ⟨h1, h2, h3, h4, h5, h6⟩ := set_facts hr.1 (Sel.word t.mem lo (j + x))
+    obtain ⟨h1, h2, h3, h4, h5, h6⟩ := set_facts hr (Sel.word t.mem lo (j + x))
       (farPre r 31 x ++ [Instr.ldr .x r (farA r 31 x)]).length ha
     exact ⟨_, e, h1, h2, h3, h4, h5, h6⟩
   run_ldI {ω r w t} hr hh ha := by
-    have e := A64.run_immIs (ω := ω) hr.1 w hh ha
-    obtain ⟨h1, h2, h3, h4, h5, h6⟩ := set_facts hr.1 w (immIs r w).length ha
+    have e := A64.run_immIs (ω := ω) hr w hh ha
+    obtain ⟨h1, h2, h3, h4, h5, h6⟩ := set_facts hr w (immIs r w).length ha
     exact ⟨_, e, h1, h2, h3, h4, h5, h6⟩
   run_srcA {ω AP σ lo N s m fn f a j t o} hM hok ho hR hw hsp hh ha hK := by
     obtain ⟨⟨hsm, -⟩, -⟩ := fnOk_iff.1 hok
@@ -301,11 +286,10 @@ theorem calls_laws (hk : k ≤ 10 ∧ c ≤ 14) :
     refine ⟨_, Sel.Leg.one st ⟨j' + fw W, by omega, hjN, hB.2.1⟩
         ⟨j' + fw W, by omega, hjN, by simpa using hB.2.1⟩, rfl,
       ⟨by simp [hpc']; rfl, by simpa using hB.2.1, hB.2.2⟩, rfl, Memory.Frame.refl _,
-      Sel.LowSame.refl _ _, hR, fun _ _ _ => rfl, fun y hy => ?_, fun σ hB' hm D hD => ?_⟩
+      Sel.LowSame.refl _ _, hR, fun _ _ _ => rfl, fun y hy => ?_, fun _ _ => trivial⟩
     · have h30 : ¬ loc k y = 30#5 := loc_ne hk hy (show Free (30 : Reg) by decide)
       show Regs.getZ _ (loc k y) = Regs.getZ _ (loc k y)
       simp [h30]
-    · simpa using hB' hm D hD
   run_entry {ω lo N j' W F cy σ ra p ρ t} hra hc hρ hpc hfa hokp hFW hjN hR hwx hh := by
     obtain ⟨ie, code, hr, he, hcode⟩ := hc
     have hpc' : t.regs.pc = p := hpc
@@ -313,23 +297,13 @@ theorem calls_laws (hk : k ≤ 10 ∧ c ≤ 14) :
     simp only [conv, hFW] at hjN
     have hfw := A64.fw_gt W
     have hev := A64.fw_even W
-    have hr' : Asm.resolveAt arch ρ t.regs.pc
-        (ops (entryIs W) ++ (if mb.memBase then symAddr 29 memSym else [])) = some ie := by
-      rw [hpc']; exact hr
-    obtain ⟨D, hD⟩ : ∃ D, mb.memBase = true → ρ (.sym memSym) = some D := by
-      by_cases hm : mb.memBase = true
-      · rw [ite_eq_left hm] at hr'
-        obtain ⟨is', -, hr''⟩ := A64.resolveAt_ops_append hr'
-        obtain ⟨D, -, -, -, hD, -⟩ := A64.resolve_symAddr (rest := []) (by simpa using hr'')
-        exact ⟨D, fun _ => hD⟩
-      · exact ⟨0, fun h => absurd h hm⟩
-    obtain ⟨t', hrun, hlen, hsp, hpc2, hw, hF, -, hlow, hR', hra', hrest, hall, hregs, h29⟩ :=
-      A64.run_entryB (ω := ω) (mb := mb) cy (F := W) hra.2.2 (show fw W ≤ j' + fw W by omega) hjN
-        hR hra.2.1 hokp.2.1 (by have := hokp.2.2; omega) hh (by rw [hpc']; exact hfa) hwx hD hr'
+    obtain rfl := A64.resolveAt_ops_inv hr
+    obtain ⟨t', hrun, hsp, hpc2, hw, hF, -, hlow, hR', hra', hrest, hall, hregs⟩ :=
+      A64.run_entry (ω := ω) cy (F := W) hra.2.2 (show fw W ≤ j' + fw W by omega) hjN
+        hR hra.2.1 hokp.2.1 (by have := hokp.2.2; omega) hh (by rw [hpc']; exact hfa) hwx
         he (by rw [hpc']; exact hcode)
-    have hlenE : ((calls k c mb (farProg P) pl).entry W).length = ie.length := by
-      rw [hlen]; simp only [calls, ops, List.length_append, List.length_map]
-      split <;> simp [symAddr]
+    have hlenE : ((calls k c mb (farProg P) pl).entry W).length = (entryIs W).length := by
+      simp [calls, ops]
     rw [Nat.add_sub_cancel] at hsp hra' hrest hall
     refine ⟨t', by
         rw [hlenE]
@@ -337,13 +311,11 @@ theorem calls_laws (hk : k ≤ 10 ∧ c ≤ 14) :
           (fun h => ⟨j', Nat.le_refl _, by omega, h⟩)⟩, by
         show t'.regs.pc = _
         rw [hpc2, hpc', A64.seqSize_eq, hlenE], hsp, by rw [hra', hra.1], hw, hF, hlow, hR',
-      fun q hq hne => hrest q hq hne, fun y hy => ?_, fun hm D' hD' => ?_⟩
-    · have h31 := loc_ne31 hk hy
-      show Regs.getZ _ (loc k y) = Regs.getZ _ (loc k y)
-      simp only [A64.getZ_eq]
-      rw [hregs _ h31 (loc_ne hk hy (show Free (15 : Reg) by decide)) (loc_ne29 hk hy)]
-    · rw [h29, ite_eq_left hm]
-      have := hD hm; rw [hρ, hD'] at this; exact (Option.some.inj this).symm
+      fun q hq hne => hrest q hq hne, fun y hy => ?_, trivial⟩
+    have h31 := loc_ne31 hk hy
+    show Regs.getZ _ (loc k y) = Regs.getZ _ (loc k y)
+    simp only [A64.getZ_eq]
+    rw [hregs _ h31 (loc_ne hk hy (show Free (15 : Reg) by decide))]
   tail_ne _ := by simp [calls]
   run_tail {ω lo N j cy ra fn code t a} hok hsp hokj hjN hra he hc hwx hR hh ha _ := by
     obtain ⟨⟨hsm, -⟩, -⟩ := fnOk_iff.1 hok
@@ -390,7 +362,7 @@ theorem calls_laws (hk : k ≤ 10 ∧ c ≤ 14) :
     refine ⟨_, Sel.Leg.trans ⟨hrunA, hallA.mono fun x hx => ⟨j, Nat.le_refl _, by omega,
         hx.trans hsp'⟩⟩ L, by show t3.regs.x 30 = ra; rw [h303]; exact hra,
       by simp [conv, hW], by simp [hm3], by simp [hw3],
-      fun i hi => ?_, fun y hy => ?_, fun σ hB hm D hD => ?_⟩
+      fun i hi => ?_, fun y hy => ?_, fun _ _ => trivial⟩
     · have hi' : i < 14 := hi
       have h30 : ¬ (BitVec.ofNat 5 i : Reg) = 30#5 := A64.reg_ne (by omega) (by omega) (by omega)
       have h31 : ¬ (BitVec.ofNat 5 i : Reg) = 31#5 := A64.reg_ne (by omega) (by omega) (by omega)
@@ -401,10 +373,6 @@ theorem calls_laws (hk : k ≤ 10 ∧ c ≤ 14) :
       have h31 : ¬ loc k y = 31#5 := loc_ne31 hk (by simp only [conv_k] at hy; omega)
       show Regs.getZ _ (loc k y) = Regs.getZ _ (loc k y)
       simp [h31, hx3 _ h30]
-    · have e := hx3 29 (by decide)
-      simp only [A64.goto_regs, Regs.set_x]
-      simp only [show ¬ (29 : Reg) = 31 by decide, ite_false]
-      rw [e]; exact hB hm D hD
 
 end Laws
 

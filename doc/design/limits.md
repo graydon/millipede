@@ -155,8 +155,8 @@ The compiler favours code that is simple to prove over code that is small or fas
 gcc's 0.24 KB, and it executes 1.7 (x64) and 1.9 (arm64) times as many instructions, 16 and 18
 per byte against gcc's 9.5. The slice's address and length are loaded from memory in every
 iteration. A load or
-store of the data region is one instruction on x64, whose addresses are absolute, and
-one or two on arm64, which keeps the address in `x29`. A constructor of 64 bytes or more that fills an
+store of the data region is one instruction on x64 and one or two on arm64, whose addresses are
+both absolute. A constructor of 64 bytes or more that fills an
 array with a literal, or takes a large variable from memory, is written by a loop, so the variant
 of the filter with a 64 KiB buffer has almost the same code as the 64-byte one (2.9 against
 2.8 KB on x64) instead of 3.3 MB. Images pad each segment to a page in the file: arm64 files are

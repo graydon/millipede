@@ -40,10 +40,9 @@ open A64
 @[simp] theorem ren_comp_op (f : String → String) :
     Asm.WSI.ren f ∘ (Asm.WSI.op : A64.Instr → A64.SI) = Asm.WSI.op := rfl
 
-theorem memX_ren {f g : String → String} (h : f Sel.memSym = g Sel.memSym) (k c : Nat) (mb : Bool)
-    (a : Flat.Operand) (off : UInt64) :
-    (memX k c mb a off).map (Asm.WSI.ren f) = (memX k c mb a off).map (Asm.WSI.ren g) := by
-  unfold memX memAddrR; split <;> simp [Asm.WSI.ren, Asm.Ref.ren, symAddr, h]
+@[simp] theorem memX_ren (f : String → String) (k c : Nat) (mb : Bool) (a : Flat.Operand)
+    (off : UInt64) : (memX k c mb a off).map (Asm.WSI.ren f) = memX k c mb a off := by
+  unfold memX memAddrR; split <;> simp
 
 end Millipede.RegAlloc.A64Reg
 
@@ -216,7 +215,7 @@ theorem a64_selInstr_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv'
   | ext s nr y as =>
     simp only [RegAlloc.A64Reg.selInstr, RegAlloc.A64Reg.selInstrArr, Sel.jumpLabel, Lin.Instr.ren]
     split <;> (try split) <;> simp [Except.map, renB, Asm.WSI.ren, Asm.Ref.ren, hdat,
-      RegAlloc.A64Reg.memAddrR, A64.symAddr, hmem]
+      RegAlloc.A64Reg.memAddrR, A64.symAddr]
   | jmp l | jcmp cs l =>
     have h := fun s cs => brBlock_ren (RegAlloc.A64Reg.brOps k c) (ren := Asm.WSI.ren) (f := ρ)
       (fun _ => rfl) (fun _ _ _ _ _ => rfl) (fun _ => rfl) s cs l
@@ -241,7 +240,8 @@ theorem a64_selInstr_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv'
     simp only [RegAlloc.A64Reg.selInstr, RegAlloc.A64Reg.selInstrArr, Sel.jumpLabel,
       Lin.Instr.ren]
     all_goals (try split) <;> (try split) <;>
-      simp [Except.map, renB, RegAlloc.A64Reg.memX_ren hmem, List.map_append]
+      simp [Except.map, renB, List.map_append, A64.symAddr,
+        Asm.WSI.ren, Asm.Ref.ren, hmem]
 
 end Millipede.Mod
 

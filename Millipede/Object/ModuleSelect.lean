@@ -295,11 +295,9 @@ theorem Run.x64_block (R : Run (x64Tgt o) o srcs outs pss) (Q0 : Lin.Prog)
   · rw [← atM_own srcs m s j, ← M.base]
     exact R.fwd_callee hs ho hp (by omega)
 
-theorem a64_entry_ren {f g : String → String} (h : f Sel.memSym = g Sel.memSym) (l : List A64.Instr)
-    (mb : Bool) :
-    (A64.ops l ++ (if mb then A64.symAddr 29 Sel.memSym else [])).map (Asm.WSI.ren f) =
-      (A64.ops l ++ (if mb then A64.symAddr 29 Sel.memSym else [])).map (Asm.WSI.ren g) := by
-  cases mb <;> simp [A64.ops, A64.symAddr, Asm.WSI.ren, Asm.Ref.ren, h]
+theorem a64_entry_ren (f g : String → String) (l : List A64.Instr) :
+    (A64.ops l).map (Asm.WSI.ren f) = (A64.ops l).map (Asm.WSI.ren g) := by
+  simp
 
 /-- No allocated function of the modules is far on arm64. -/
 theorem Run.a64_far (R : Run (a64Tgt o) o srcs outs pss) (Q0 : Lin.Prog) :
@@ -336,7 +334,7 @@ theorem Run.a64_block (R : Run (a64Tgt o) o srcs outs pss) (Q0 : Lin.Prog)
     · exact R.fwd_callee hs ho hp (by have := wfFn_call hw hc; omega)
     · exact fwd_data out hs hj pc
   · simp [RegAlloc.A64Reg.selector, selOf, a64Tgt, Lin.Fn.renN]
-    exact a64_entry_ren (by simp) _ _
+    exact a64_entry_ren _ _ _
   · rw [← atM_own srcs m s j, ← M.base]
     exact R.fwd_callee hs ho hp (by omega)
 

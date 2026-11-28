@@ -748,7 +748,7 @@ theorem sysCall_mac {k c : Nat} {mb : Sel.Flags} {lvo : Option RegAlloc.LiveSets
       rw [Sel.writable_frame (macos.trap_respects ω _ _ htr).1, Sel.writable_frame hT.frame]
       exact (hT.rel.scr j y hy).2.2
     refine ⟨_, u, show 0 < sysSteps by decide, Nat.le_refl _, ⟨hR'.leg, hR'.1.all _ (Nat.le_refl _) _ hR'.1.run, hR'.2,
-      regOk_of_x29 (hfar 29 (by unfold Far; decide))⟩,
+      fun _ => trivial⟩,
       ⟨?_, ⟨(hA.frame hSw).trans hFu, fun y hy => (hbu y fun h => hy (Or.inl h)).trans
         (hA.2.2 y fun h => hy (Or.inl h))⟩, hwu, ?_, ?_,
         fun x hx hs => ?_⟩⟩

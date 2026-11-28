@@ -37,12 +37,12 @@ at `g`'s entry. The `ret` of `g` moves the returned words into `x0, …` (`Sel.C
 saved registers from its own frame and returns, so every activation sees its preserved registers as Lin sees its
 slots and frames do not grow.
 
-With the option `mb` (`Options.memBase`), every function's entry sequence ends with
-`adrp x29, mp_mem; add x29, x29, :lo12:mp_mem`, and nothing else writes `x29`, so it holds the
-data region's address throughout (`conv`'s `regOk`). A `load` or `store` of `a + off` is then
-`ldr d, [x29, a]` when `off = 0` and `a` is in a register, and otherwise
-`add x16, a, #off; ldr d, [x29, x16]` (`memIx`, `memX`, `memAd`); without `mb` it computes the
-full address into `x16` (`memAddrR`).
+Lin runs with its data region at the address of `mp_mem`, so a Lin address is the machine
+address itself, and `main` starts with `base x`, which is `adrp x, mp_mem; add x, x, :lo12:mp_mem`.
+With the option `mb` (`Options.memBase`), a `load` or `store` of `a + off` is `ldr d, [a, #off]`
+from `a`'s register when the address can hold `off` (`dispOk`: below 256, or a multiple of 8
+below 4096), and otherwise `add x16, a, #off; ldr d, [x16]` (`memIx`, `memX`, `memAd`). Without
+`mb` it computes the address into `x16` (`memAddrR`). No code writes `x29`.
 
 Each other block has the shape of `A64.selInstr`, except that an operand in a register location
 is used in place, a result whose location is a register is computed into it, an addition or
@@ -185,24 +185,42 @@ def storeOps (k c : Nat) (w : Flat.Width) (ad : Addr) : Operand → List Instr
   | .imm v => (stImm w ad v).getD ((src k c 17 (.imm v)).1 ++ [.str (size w) (src k c 17 (.imm v)).2 ad])
   | b => (src k c 17 b).1 ++ [.str (size w) (src k c 17 b).2 ad]
 
-/-- The index of a data access of `a + off` with the data region's address in `x29`: the code and
-the register that holds `a + off`, which is `a`'s own register when `off = 0`, and otherwise
-`x16 := a + off`. -/
+/-- Whether the address of a byte or word access can hold the offset `off`: unscaled below 256,
+and scaled by the access's size when it is a multiple of 8 below 4096. -/
+def dispOk (off : UInt64) : Bool :=
+  decide (off.toNat < 256) || (decide (off.toNat < 4096) && off.toNat % 8 == 0)
+
+/-- The part of `off` that the index of an access of `a + off` adds to `a`: nothing when the
+address holds `off`, and all of it otherwise. -/
+def ixOff (off : UInt64) : UInt64 := if dispOk off then 0 else off
+
+/-- The index of a data access of `a + off`: the code and the register that holds `a + ixOff off`,
+which is `a`'s own register when the address holds `off`, and otherwise `x16 := a + off`. -/
 def memIx (k c : Nat) (a : Operand) (off : UInt64) : List Instr × Reg :=
-  if off = 0 then src k c 16 a
+  if dispOk off then src k c 16 a
   else ((src k c 16 a).1 ++ binOps k c .add 16 (src k c 16 a).2 (.imm off), 16)
 
-/-- The address of a `load` or `store` of `a + off` after `memX`. -/
-def memAd (k c : Nat) (mb : Bool) (a : Operand) (off : UInt64) : Addr :=
-  if mb then .reg 29 (memIx k c a off).2 else .uimm 16 0
+/-- The address `[r, #off]` of an access of width `w` when `dispOk off`, scaled when it can be,
+and `[r]` otherwise. -/
+def dispA (w : Flat.Width) (r : Reg) (off : UInt64) : Addr :=
+  if dispOk off then
+    match w with
+    | .w8 => .uimm r (BitVec.ofNat 12 off.toNat)
+    | .w64 => if off.toNat % 8 = 0 then .uimm r (BitVec.ofNat 12 (off.toNat / 8))
+      else .simm r (BitVec.ofNat 9 off.toNat)
+  else .uimm r 0
 
-/-- The data address `mp_mem + a + off` into `x16`. -/
+/-- The address of a `load` or `store` of width `w` of `a + off` after `memX`. -/
+def memAd (k c : Nat) (mb : Bool) (w : Flat.Width) (a : Operand) (off : UInt64) : Addr :=
+  if mb then dispA w (memIx k c a off).2 off else .uimm 16 0
+
+/-- The data address `a + off` into `x16`. -/
 def memAddrR (k c : Nat) (a : Operand) (off : UInt64) : List SI :=
   let (ca, ra) := src k c 16 a
-  ops (ca ++ binOps k c .add 16 ra (.imm off)) ++ symAddr 17 memSym ++ [.op (addR 16 16 17)]
+  ops (ca ++ binOps k c .add 16 ra (.imm off))
 
 /-- The address code of a `load` or `store` of `a + off`: with the option `mb`, the index
-(`memIx`), and the access is `[x29, index]`; otherwise `memAddrR`, and the access is `[x16]`. -/
+(`memIx`), and the access is `dispA`; otherwise `memAddrR`, and the access is `[x16]`. -/
 def memX (k c : Nat) (mb : Bool) (a : Operand) (off : UInt64) : List SI :=
   if mb then ops (memIx k c a off).1 else memAddrR k c a off
 
@@ -268,12 +286,12 @@ def selOps (k c : Nat) (mb : Bool) (pl : Plat := {}) : Sel.Ops arch where
   preg := loc k
   memX := memX k c mb
   memXLen a off := (memX k c mb a off).length
-  ea r a off := if mb then r.x 29 + r.getZ (memIx k c a off).2 else r.getZ 16
-  ldW w d a off := [.ldr (size w) d (memAd k c mb a off)]
-  stW w r a off := [.str (size w) r (memAd k c mb a off)]
+  ea r a off := if mb then r.getZ (memIx k c a off).2 + (if dispOk off then off else 0) else r.getZ 16
+  ldW w d a off := [.ldr (size w) d (memAd k c mb w a off)]
+  stW w r a off := [.str (size w) r (memAd k c mb w a off)]
   binI := binImm
-  stI w v a off := stImm w (memAd k c mb a off) v
-  ldOk r := r ≠ 31 ∧ r ≠ 29
+  stI w v a off := stImm w (memAd k c mb w a off) v
+  ldOk r := r ≠ 31
   stOk r := r ≠ 15
   binOk n m := n ≠ 9 ∧ m ≠ 9
   Ok t := t.regs.pc % 4 = 0
@@ -303,8 +321,7 @@ def resBs (c : Nat) (far : Bool) (d : Nat) : Nat := if far then 512 * ((d - c) /
 program whose frames are far, beyond 4,096 slots, when `far` holds. A callee's frame of `W` words
 is addressed through `x17 := sp - fsize W`, set before the call, and a word beyond the scaled
 12-bit offset through `x15`. `bl` leaves the return address in `x30`, and the callee's entry
-`sub sp, sp, #fsize W; str x30, [sp, #8W]` saves it in word `W` of its frame, followed by
-`adrp x29, mp_mem; add x29, x29, :lo12:mp_mem` with the option `memBase`. A return reloads `x30`
+`sub sp, sp, #fsize W; str x30, [sp, #8W]` saves it in word `W` of its frame. A return reloads `x30`
 from that word, frees the frame and returns through `x30`. Returned words travel in `x0 … x13`,
 and the moves of the arguments and of the returned words use `x9` and `x16` as temporaries. With
 far frames the caller stores the returned words through `x15 := sp + 4096 ⌊(d - c) / 512⌋`, set
@@ -316,7 +333,7 @@ def calls (k c : Nat) (mb far : Bool) (pl : Plat := {}) : Sel.CallOps arch (selO
   ldF x r := ldIs r (.slot x)
   srcA := srcZ k c
   xfer g := .fix .branch26 (.b true 0) (.sym (fnSym g))
-  entry W := ops (entryIs W) ++ (if mb then symAddr 29 memSym else [])
+  entry W := ops (entryIs W)
   tail W := ldIs 30 (.slot W) ++ [frameI false 31 31 W, .ret 30]
   resR i := BitVec.ofNat 5 i
   maxRet := 14
@@ -339,15 +356,13 @@ def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (P : Lin.Prog)
     if x < k + c then .ok (ops (ldTo k c (loc k x) a), [])
     else if a = .slot x then .ok ([], [])
     else let (r, q) := src k c 16 a; .ok (ops (r ++ stIs (x - c) q), [])
-  | .base x =>
-    if x < k + c then .ok (ops (ldTo k c (loc k x) (.imm 0)), [])
-    else let (r, q) := src k c 16 (.imm 0); .ok (ops (r ++ stIs (x - c) q), [])
+  | .base x => .ok (symAddr (dreg k c x 16) memSym ++ ops (fin k c x 16), [])
   | .bin op x a b =>
     let (ca, ra) := src k c 16 a
     .ok (ops (ca ++ binOps k c op (dreg k c x 16) ra b ++ fin k c x 16), [])
   | .load w x a off =>
-    .ok (memX k c mb a off ++ ops (.ldr (size w) (dreg k c x 16) (memAd k c mb a off) :: fin k c x 16), [])
-  | .store w a off b => .ok (memX k c mb a off ++ ops (storeOps k c w (memAd k c mb a off) b), [])
+    .ok (memX k c mb a off ++ ops (.ldr (size w) (dreg k c x 16) (memAd k c mb w a off) :: fin k c x 16), [])
+  | .store w a off b => .ok (memX k c mb a off ++ ops (storeOps k c w (memAd k c mb w a off) b), [])
   | .jmp l => (brOps k c).jmpBlock (mb.jumps && Sel.jumpSilent fn.code pc l) l
   | .jz o l =>
     if mb.jumps && Sel.jumpSilent fn.code pc l then .ok ([], []) else
@@ -426,7 +441,7 @@ def instrs (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (P : Lin.Prog) (
   | .call g args d =>
     ((calls k c mb (farProg P) pl).callIs k c g (Sel.calleeFrame P g) args (Live.callKeep lvo P i pc g d args)
       (Live.liveIn lvo g 0)).length +
-      entryLen (Sel.frameW k c (Sel.calleeFrame P g)) + (if mb then 2 else 0)
+      entryLen (Sel.frameW k c (Sel.calleeFrame P g))
   | .ret => (match (calls k c mb (farProg P) pl).retBlock k c fn with
       | .ok (b, _) => b.length | .error _ => 0) +
       Sel.CallOps.resFuel fn.ret.length + (if farProg P then 1 else 0)
@@ -447,7 +462,7 @@ def instrs (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (P : Lin.Prog) (
 /-- The counts at the live sets `lvo`, which the caller computes once as `Live.of P`. -/
 def counts (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (pl : Plat := {}) : Sel.Counts :=
   ⟨fun P i pc fn ins => instrs k c mb lvo P i pc fn ins pl,
-    fun P => entryLen (Sel.frameW k c (Sel.calleeFrame P P.main)) + (if mb then 2 else 0)⟩
+    fun P => entryLen (Sel.frameW k c (Sel.calleeFrame P P.main))⟩
 
 /-! ## Selection and counts in compiled code
 
@@ -512,7 +527,7 @@ def instrsArr (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (far : Bool)
   | .call g args d =>
     ((calls k c mb far pl).callIs k c g (Lin.natAt frs g) args
       (Live.keepCall lvo i pc (Lin.natAt frs i) d (Lin.natAt rls g) args) (Live.liveIn lvo g 0)).length +
-      entryLen (Sel.frameW k c (Lin.natAt frs g)) + (if mb then 2 else 0)
+      entryLen (Sel.frameW k c (Lin.natAt frs g))
   | .ret => (match (calls k c mb far pl).retBlock k c fn with | .ok (b, _) => b.length | .error _ => 0) +
       Sel.CallOps.resFuel fn.ret.length + (if far then 1 else 0)
   | ins => match Sel.jumpLabel ins with
@@ -588,8 +603,7 @@ def budgetAt (kc : Nat × Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat 
   let rl := Lin.natAt P.retLens
   let N := (Sel.potentialOf ins rl κ P.funs).get
   (match N P.main 0 with
-   | some v => decide (((entryLen (Sel.frameW kc.1 kc.2 (Lin.natAt frs P.main)) +
-       (if mb.memBase then 2 else 0) : Nat) : Int) + v ≤ 0)
+   | some v => decide (((entryLen (Sel.frameW kc.1 kc.2 (Lin.natAt frs P.main)) : Nat) : Int) + v ≤ 0)
    | none => false) && Sel.funsOk ins rl κ N 0 P.funs
 
 /-- `budgetOk` through `budgetAt`, which is what the compiled code runs. -/

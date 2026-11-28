@@ -322,9 +322,9 @@ theorem Run.a64_budget (R : Run (a64Tgt o) o srcs outs pss) (Q0 : Lin.Prog)
   simp only [Sel.budgetOk, Bool.and_eq_true]
   obtain ⟨v, hv, hle⟩ := R.entryOk Q0 hmain hlast ht
     (A64.entryLen (Sel.frameW (Compile.a64K o) (Compile.a64C o)
-      (Sel.calleeFrame { Q0 with funs := funsP srcs pss } Q0.main)) + (if o.sel.memBase then 2 else 0))
+      (Sel.calleeFrame { Q0 with funs := funsP srcs pss } Q0.main)))
     (fun V lv h => by
-      show A64.entryLen (Sel.frameW _ _ (Sel.calleeFrame V V.main)) + _ = _; rw [h])
+      show A64.entryLen (Sel.frameW _ _ (Sel.calleeFrame V V.main)) = _; rw [h])
   refine ⟨?_, R.funsOk Q0 _ fun V lv i i' π fn H n x pc hx =>
     a64_instrs_ren _ _ _ H hfar n hx pc⟩
   rw [hv]; exact decide_eq_true (by simpa [RegAlloc.A64Reg.counts] using hle)
