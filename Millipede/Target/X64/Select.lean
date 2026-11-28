@@ -404,12 +404,14 @@ def aluI (op : Alu) (d n : Reg) (i : UInt32) : List Instr :=
 def cmpI (c : Cond) (d n : Reg) (i : UInt32) : List Instr := [.aluRI .cmp n i, .setcc c d, .movzx d d]
 
 /-- The immediate form of `d := n op w`, with the option `mb`, for `w` a sign-extended 32-bit
-value: `add sub and or xor` by `op d, imm32` after `mov d, n` unless `d` is `n`; a comparison by
-`cmp n, imm32`, `setcc` and `movzx`; a multiplication by 1 and an addition of 0 are copies. -/
+value: an addition into another register by `lea d, [n + imm32]`; `add sub and or xor` by
+`op d, imm32` after `mov d, n` unless `d` is `n`; a comparison by `cmp n, imm32`, `setcc` and
+`movzx`; a multiplication by 1 and an addition of 0 are copies. -/
 def binImm (mb : Bool) (op : BinOp) (d n : Reg) (w : UInt64) : Option (List Instr) :=
   if mb && fitsI32 w then
     match op with
-    | .add => some (if w = 0 then [.movRR d n] else aluI .add d n w.toUInt32)
+    | .add => some (if w = 0 then [.movRR d n] else if d = n then aluI .add d n w.toUInt32
+        else [.lea d (.base n w.toUInt32)])
     | .sub => some (aluI .sub d n w.toUInt32)
     | .band => some (aluI .and d n w.toUInt32)
     | .bor => some (aluI .or d n w.toUInt32)

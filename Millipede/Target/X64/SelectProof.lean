@@ -1055,7 +1055,11 @@ theorem binImm_correct {ω : Oracle} {mb : Sel.Flags} {op : BinOp} {d n : Reg} {
       split at h
       · rename_i h1; subst h1; cases h
         exact ⟨_, runIs_one hh exec_mv, by simp [binRes_of (op := .add) rfl, BinOp.eval]⟩
+      split at h
       · exact ha .add .add rfl (binRes_of rfl d) (fun _ => rfl) h.symm
+      · cases h
+        exact ⟨_, runIs_one hh (exec_lea _), by
+          simp [binRes_of (op := .add) rfl, BinOp.eval, Mem.addr, hw']⟩
     case sub => exact ha .sub .sub rfl (binRes_of rfl d) (fun _ => rfl) h.symm
     case band => exact ha .and .band rfl (binRes_of rfl d) (fun _ => rfl) h.symm
     case bor => exact ha .or .bor rfl (binRes_of rfl d) (fun _ => rfl) h.symm
@@ -1412,7 +1416,7 @@ theorem binImm_pos {mb : Sel.Flags} {op : BinOp} {d n : Reg} {w : UInt64} {c : L
   by_cases hm : (mb && fitsI32 w) = true
   · simp only [hm, ite_true] at h
     cases op <;> simp only [Option.some.injEq, reduceCtorEq] at h <;> (try split at h) <;>
-      (try cases h) <;> (try subst h) <;> simp [aluI, cmpI]
+      (try cases h) <;> (try subst h) <;> (repeat' split) <;> simp [aluI, cmpI]
   · simp only [hm] at h; cases h
 
 /-- A run of instructions that may appear in a block computing into `d` and destroying `S`
@@ -1795,7 +1799,7 @@ theorem selOps_memLaws {k c : Nat} (hk : KC k c) (hb : mb.memBase = true → k <
       obtain ⟨pre, t, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩ :=
         (selOps_laws (lvo := lvo) (mb := mb) hk hb).run_memAt (ω := ω) hM hok ho hDm hr hen
       refine ⟨pre, t, h1, ?_, h3, h4, h5, h6, h7, h8, ?_, h10⟩
-      · rw [h2]; simp only [Sel.Ops.memLenAt, conv_absData, ite_true, if_true]; rw [← memPre_length]; simp [selOps, memX, hd]
+      · rw [h2]; simp only [Sel.Ops.memLenAt, conv_absData, ite_true]; rw [← memPre_length]; simp [selOps, memX, hd]
       · show (if disp mb off then t.regs.gpr (ixR k c o) + off else t.regs.gpr .rax) = _
         rw [ite_eq_right hd]; exact h9
   ea_r1 t t' o off h := by
@@ -2188,11 +2192,11 @@ theorem cond_br {swap : Bool} {op : BinOp} {cc : Cond} (h : brCond swap op = som
 falls through when the comparison holds and reaches its label otherwise. -/
 theorem brRun_jcc {k c : Nat} {ω : Oracle} {swap : Bool} {op : BinOp} {cc : Cond}
     (hcc : brCond swap op = some cc) {t : State} {x y : UInt64}
-    (hfl : t.regs.flags = (Alu.eval .cmp x y).2) (r : Reg) (o : Operand) :
+    (hfl : t.regs.flags = (Alu.eval .cmp x y).2) (_r : Reg) (_o : Operand) :
     (selOps k c mb pl).BrStep (conv k c mb pl) linux ω
       (fun l => .jcc ((brCond swap op).getD .e).not (.label l)) (cmpVal swap op x y) t := by
   intro ρ p q l i e hri hρ hei hpc
-  simp only [brOps, Asm.Arch.resolve, SI.resolve, hρ, Option.bind_some, Option.map_eq_some_iff,
+  simp only [SI.resolve, hρ, Option.bind_some, Option.map_eq_some_iff,
     hcc, Option.getD_some] at hri
   obtain ⟨r', hr', rfl⟩ := hri
   cases hei
@@ -2239,7 +2243,7 @@ theorem brOps_laws {k c : Nat} :
       Sel.Ops.BrStep.run laws (brRun_jcc hcc rfl r o)⟩
   run_jmp {ω t} _ := by
     intro ρ p q l i e hri hρ hei hpc
-    simp only [brOps, Asm.Arch.resolve, SI.resolve, hρ, Option.bind_some,
+    simp only [brOps, SI.resolve, hρ, Option.bind_some,
       Option.map_eq_some_iff] at hri
     obtain ⟨r', hr', rfl⟩ := hri
     cases hei

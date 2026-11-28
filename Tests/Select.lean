@@ -281,6 +281,10 @@ example : (select 0 0 (linearize membufFlat 16)).toOption.map (fun A => A.funs.m
     some [[[.lea .rax (.sym "mp_mem"), .op (.store (.base .rsp 0) .rax)],
       [.op (.movRI .rax 0x0a216900), .op (.aluRI .add .rax 104), .op (.store (.base .rsp 8) .rax)]]] := by
   decide +kernel
+-- An addition of an immediate into another register is one `lea`, and into the same register
+-- one `add`.
+example : binImm true .add .rdx .rbx 0x6a = some [.lea .rdx (.base .rbx 0x6a)] := by decide
+example : binImm true .add .rbx .rbx 0x6a = some [.aluRI .add .rbx 0x6a] := by decide
 /-- Lin executes a memory buffer only inside the data region and is stuck outside it, so the
 proof of `select` may assume that the bytes are in `mp_mem`. -/
 example : (Lin.Instr.ext "write" false 0 [.word (.imm 1), .mem (.imm 12) (.imm 4)]).memOk 0 16
