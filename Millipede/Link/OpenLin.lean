@@ -1,0 +1,494 @@
+module
+
+public import Millipede.Link.X64Abi
+
+@[expose] public section
+
+/-!
+# The Lin semantics of a module
+
+A module calls the functions it imports without knowing their code. Its open semantics `osem`
+is Lin's, except that a call of an import runs the import's meaning in one step. The step writes
+the meaning's result words to the caller's destination slots, takes the memory and the world from
+the meaning's outcome, and charges the import's cost to the clock. Imports are the functions
+numbered below the length of the list `I` of their meanings, as in a module's view, so a call of
+function `g` is a call of an import exactly when `I[g]?` is some meaning.
+
+When every import is a function of the same program and its meaning is its Lin call, the open run
+is the closed run with each call of an import collapsed into one step. `orun_closed` shows that
+each state of the open run is a state of the closed run, or both are halted with the same world,
+memory and clock, and `neverStuck_open` shows that the open run never gets stuck when the closed
+run never does.
+
+The stack of a module's function is its frame plus the largest stack of the functions it calls,
+where an import's stack is the constant `Imp.stack` declared with it. `needsOpen` computes it
+function by function in the module's order, from the imports' constants, as `Lin.needs` does for
+a whole program. `odepth_le` proves that every state of an open run from a function's entry has a
+stack within the function's computed bound, the stack of an import that the state calls included,
+and `needsOpen_split` that splitting a program into imports and the rest gives the whole
+program's bounds when the imports' constants are their own bounds.
+-/
+
+namespace Millipede.Comp.X64
+
+open Lin (State Act Instr)
+open Flat (Operand Frame Heap)
+
+/-- The Lin state at the entry of function `g` with frame `f`, heap `h` and world `w`, called from
+outside the program, so that no activation is suspended. -/
+def linEntry (g : Nat) (f : Frame) (h : Heap) (w : World) : State :=
+  ⟨g, 0, f, [], h, w, 0⟩
+
+/-- The Lin call of function `g` of `P` from frame `f`, heap `h` and world `w` ends with outcome
+`o` after ticks worth `clk`: it reaches either a halted world or `ret` of the function it entered,
+with nothing suspended, and `o` holds the returned words, the heap and the world there. -/
+def LinReturns (κ : CostModel) (D : UInt64) (P : Lin.Prog) (ω : Oracle) (g : Nat) (f : Frame)
+    (h : Heap) (w : World) (o : Outcome) (clk : Nat) : Prop :=
+  ∃ n s, (Lin.sem κ D P).run ω (linEntry g f h w) n = some s ∧ s.clock = clk ∧ s.mem = o.bytes ∧
+    s.world = o.world ∧
+    (s.world.halted = true ∨ ∃ fn, s.stack = [] ∧ P.funs[s.fn]? = some fn ∧
+      fn.code[s.pc]? = some .ret ∧ o.rets = fn.ret.map (·.eval s.frame))
+
+/-- A function a module imports, as its open semantics sees it: its meaning, its cost in clock
+units as a function of the oracle, the region base, the argument words, the memory and the world
+at entry, and its stack, counted as a Lin activation's stack is, its return address included. -/
+structure Imp where
+  mean : Meaning
+  cost : Oracle → UInt64 → List UInt64 → Heap → World → Nat
+  stack : Nat
+
+/-- The import called at state `s`, with the call's argument operands and destination slot, when
+the instruction at `s` calls an import. -/
+def impAt (P : Lin.Prog) (I : List Imp) (s : State) : Option (Imp × List Operand × Nat) :=
+  match P.funs[s.fn]? with
+  | none => none
+  | some fn =>
+    match fn.code[s.pc]? with
+    | some (.call g args d) => (I[g]?).map fun im => (im, args, d)
+    | _ => none
+
+/-- The call of import `im` with argument operands `args` and destination `d` at state `s`, in one
+step, with the region base `D`. -/
+def Imp.exec (im : Imp) (D : UInt64) (ω : Oracle) (args : List Operand) (d : Nat) (s : State) :
+    State :=
+  let vs := args.map (Operand.eval s.frame)
+  let o := im.mean ω D vs s.mem s.world
+  { s with pc := s.pc + 1, frame := s.frame.writes d o.rets, mem := o.bytes, world := o.world,
+           clock := s.clock + im.cost ω D vs s.mem s.world }
+
+/-- One transition of the open semantics: a halted state stutters, a call of an import runs its
+meaning, and every other state steps as in Lin. -/
+def ostep (κ : CostModel) (D : UInt64) (P : Lin.Prog) (I : List Imp) (ω : Oracle) (s : State) :
+    Option State :=
+  if s.world.halted then some s
+  else
+    match impAt P I s with
+    | some (im, args, d) => some (im.exec D ω args d s)
+    | none => Lin.step κ D P ω s
+
+/-- The open semantics of program `P` whose functions below `I.length` are the imports `I`. -/
+abbrev osem (κ : CostModel) (D : UInt64) (P : Lin.Prog) (I : List Imp) : Sem where
+  State := State
+  step ω s := ostep κ D P I ω s
+  events s := s.world.events
+  clock s := s.clock
+
+theorem impAt_eq_some {P : Lin.Prog} {I : List Imp} {s : State} {im : Imp} {args : List Operand}
+    {d : Nat} : impAt P I s = some (im, args, d) ↔
+      ∃ fn g, P.funs[s.fn]? = some fn ∧ fn.code[s.pc]? = some (.call g args d) ∧ I[g]? = some im := by
+  unfold impAt
+  cases hf : P.funs[s.fn]? with
+  | none => simp
+  | some fn =>
+    cases hc : fn.code[s.pc]? with
+    | none => simp [hc]
+    | some i =>
+      cases i <;> simp [hc, Option.map_eq_some_iff]
+      exact ⟨fun ⟨_, hi, h1, h2, h3⟩ => ⟨_, ⟨rfl, h2, h3⟩, h1 ▸ hi⟩,
+        fun ⟨_, ⟨h1, h2, h3⟩, hi⟩ => ⟨im, h1 ▸ hi, rfl, h2, h3⟩⟩
+
+theorem Sem.run_succ_right (S : Sem) (ω : Oracle) (s : S.State) (n : Nat) :
+    S.run ω s (n + 1) = (S.run ω s n).bind (S.step ω) := by
+  rw [Sem.run_add]
+  cases S.run ω s n with
+  | none => rfl
+  | some t =>
+    simp only [Option.bind_some, Sem.run_succ, Sem.run_zero]
+    cases S.step ω t <;> rfl
+
+/-! ## Calls on top of a stack -/
+
+/-- State `s` with the activations `st` under its own and `c` added to its clock. -/
+def lift (st : List Act) (c : Nat) (s : State) : State :=
+  { s with stack := s.stack ++ st, clock := s.clock + c }
+
+theorem exec_lift {κ : CostModel} {D : UInt64} {ω : Oracle} {fn : Lin.Fn} {i : Instr}
+    {s s' : State} (st : List Act) (c : Nat) (h : Lin.exec κ D ω fn i s = some s') :
+    Lin.exec κ D ω fn i (lift st c s) = some (lift st c s') := by
+  cases i <;> simp only [Lin.exec, Option.some.injEq] at h
+  case ret =>
+    split at h
+    · cases h
+    · rename_i a st' hst
+      cases h
+      simp [Lin.exec, lift, hst]
+  case tick => subst h; simp only [Lin.exec, lift]; congr 2; omega
+  all_goals (subst h; rfl)
+
+theorem step_lift {κ : CostModel} {D : UInt64} {P : Lin.Prog} {ω : Oracle} {s s' : State}
+    (st : List Act) (c : Nat) (h : Lin.step κ D P ω s = some s') :
+    Lin.step κ D P ω (lift st c s) = some (lift st c s') := by
+  by_cases hw : s.world.halted = true
+  · rw [Lin.step_halted _ _ _ _ _ hw] at h
+    cases h
+    exact Lin.step_halted _ _ _ _ _ hw
+  · have hw' := Bool.eq_false_iff.2 hw
+    unfold Lin.step at h
+    simp only [hw, Bool.false_eq_true, ↓reduceIte] at h
+    split at h
+    · cases h
+    · rename_i fn hf
+      split at h
+      · cases h
+      · rename_i i hi
+        split at h
+        · rename_i hm
+          rw [Lin.step_fetch (s := lift st c s) hw' hf hi hm]
+          exact exec_lift st c h
+        · cases h
+
+theorem run_lift {κ : CostModel} {D : UInt64} {P : Lin.Prog} {ω : Oracle} (st : List Act) (c : Nat) :
+    ∀ (n : Nat) (s s' : State), (Lin.sem κ D P).run ω s n = some s' →
+      (Lin.sem κ D P).run ω (lift st c s) n = some (lift st c s')
+  | 0, _, _, h => by cases h; rfl
+  | n + 1, s, s', h => by
+    rw [Sem.run_succ] at h ⊢
+    cases hs : Lin.step κ D P ω s with
+    | none => simp [hs] at h
+    | some s₁ =>
+      simp only [hs, Option.bind_some] at h
+      simp only [step_lift st c hs, Option.bind_some]
+      exact run_lift st c n s₁ s' h
+
+/-! ## The open run is the closed run -/
+
+/-- Import `im`, called as function `g` of `P` with argument words `vs`, memory `h` and world `w`,
+has the outcome and the cost of `g`'s Lin call. -/
+def Imp.Answers (κ : CostModel) (D : UInt64) (P : Lin.Prog) (ω : Oracle) (g : Nat) (im : Imp)
+    (vs : List UInt64) (h : Heap) (w : World) : Prop :=
+  LinReturns κ D P ω g (Frame.ofList vs) h w (im.mean ω D vs h w) (im.cost ω D vs h w)
+
+/-- Import `im` is function `g` of `P`: on every running entry it has the outcome and the cost of
+`g`'s Lin call. -/
+def Imp.IsLin (κ : CostModel) (D : UInt64) (P : Lin.Prog) (g : Nat) (im : Imp) : Prop :=
+  ∀ ω vs h w, w.halted = false → im.Answers κ D P ω g vs h w
+
+/-- Every call of an import that the open run from `s₀` makes has the outcome and the cost of
+the imported function's Lin call in `P`. -/
+def AnsweredFrom (κ : CostModel) (D : UInt64) (P : Lin.Prog) (I : List Imp) (ω : Oracle)
+    (s₀ : State) : Prop :=
+  ∀ k s fn g args d im, (osem κ D P I).run ω s₀ k = some s → s.world.halted = false →
+    P.funs[s.fn]? = some fn → fn.code[s.pc]? = some (.call g args d) → I[g]? = some im →
+    im.Answers κ D P ω g (args.map (Operand.eval s.frame)) s.mem s.world
+
+/-- When every import is its function of `P`, every open run is answered. -/
+theorem AnsweredFrom.of_isLin {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp}
+    (h : ∀ g (im : Imp), I[g]? = some im → Imp.IsLin κ D P g im) (ω : Oracle) (s₀ : State) :
+    AnsweredFrom κ D P I ω s₀ :=
+  fun _ _ _ g _ _ im _ hw _ _ hi => h g im hi ω _ _ _ hw
+
+/-- An open state and a closed state show the same: they are equal, or both have halted with the
+same world, memory and clock. -/
+def Same (s t : State) : Prop :=
+  t = s ∨ (s.world.halted = true ∧ t.world = s.world ∧ t.mem = s.mem ∧ t.clock = s.clock)
+
+/-- A call of an import answered by its Lin call runs, in the closed semantics, to the state the
+open semantics reaches in one step. -/
+theorem imp_closed {κ : CostModel} {D : UInt64} {P : Lin.Prog} {ω : Oracle} {s : State}
+    {fn : Lin.Fn} {g : Nat} {args : List Operand} {d : Nat} {im : Imp}
+    (hw : s.world.halted = false) (hf : P.funs[s.fn]? = some fn)
+    (hc : fn.code[s.pc]? = some (.call g args d))
+    (ha : im.Answers κ D P ω g (args.map (Operand.eval s.frame)) s.mem s.world) :
+    ∃ m t, (Lin.sem κ D P).run ω s m = some t ∧ Same (im.exec D ω args d s) t := by
+  obtain ⟨n, t, hr, hclk, hmem, hwo, hend⟩ := ha
+  let act : Act := ⟨s.fn, s.pc + 1, s.frame, d⟩
+  have h1 : Lin.step κ D P ω s =
+      some (lift (act :: s.stack) s.clock
+        (linEntry g (Frame.ofList (args.map (Operand.eval s.frame))) s.mem s.world)) := by
+    rw [Lin.step_fetch hw hf hc rfl]
+    simp [Lin.exec, lift, linEntry, act]
+  have h2 := run_lift (act :: s.stack) s.clock n _ _ hr
+  have h12 : (Lin.sem κ D P).run ω s (1 + n) = some (lift (act :: s.stack) s.clock t) := by
+    rw [Sem.run_add, Sem.run_one h1]; exact h2
+  by_cases hh : t.world.halted = true
+  · refine ⟨1 + n, _, h12, .inr ⟨?_, ?_, ?_, ?_⟩⟩
+    · simp only [Imp.exec]; rw [← hwo]; exact hh
+    · simp [lift, Imp.exec, hwo]
+    · simp [lift, Imp.exec, hmem]
+    · simp only [lift, Imp.exec, hclk]; omega
+  · obtain ⟨fn', hst, hf', hret, hrets⟩ := hend.resolve_left hh
+    have h3 : Lin.step κ D P ω (lift (act :: s.stack) s.clock t) =
+        some (im.exec D ω args d s) := by
+      rw [Lin.step_fetch (by simpa [lift] using hh) (by simpa [lift] using hf')
+        (by simpa [lift] using hret) rfl]
+      simp only [Lin.exec, lift, hst, List.nil_append, Imp.exec, Option.some.injEq]
+      rw [← hrets, ← hmem, ← hwo, ← hclk, Nat.add_comm t.clock]
+    exact ⟨1 + n + 1, _, by rw [Sem.run_add, h12]; exact Sem.run_one h3, .inl rfl⟩
+
+/-- The open run is the closed run. When every call of an import that it makes is answered by the
+imported function's Lin call in `P`, each state the open run from `s₀` reaches is reached by the
+closed run of `P` from `s₀`, or both runs have halted with the same world, memory and clock. -/
+theorem orun_closed {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp} {ω : Oracle}
+    {s₀ : State} (H : AnsweredFrom κ D P I ω s₀) :
+    ∀ (n : Nat) (s : State), (osem κ D P I).run ω s₀ n = some s →
+      ∃ m t, (Lin.sem κ D P).run ω s₀ m = some t ∧ Same s t
+  | 0, s, h => by cases h; exact ⟨0, s₀, rfl, .inl rfl⟩
+  | n + 1, s', h => by
+    rw [Sem.run_succ_right] at h
+    cases hn : (osem κ D P I).run ω s₀ n with
+    | none => simp [hn] at h
+    | some s =>
+      simp only [hn, Option.bind_some] at h
+      obtain ⟨m, t, hm, hst⟩ := orun_closed H n s hn
+      change ostep κ D P I ω s = some s' at h
+      unfold ostep at h
+      split at h
+      · cases h; exact ⟨m, t, hm, hst⟩
+      · rename_i hw
+        obtain rfl : t = s := hst.resolve_right fun ⟨hh, _⟩ => hw hh
+        split at h
+        · rename_i im args d hi
+          cases h
+          obtain ⟨fn, g, hf, hc, hI⟩ := impAt_eq_some.1 hi
+          obtain ⟨m', t', hm', hs'⟩ :=
+            imp_closed (Bool.eq_false_iff.2 hw) hf hc (H n t fn g args d im hn
+              (Bool.eq_false_iff.2 hw) hf hc hI)
+          exact ⟨m + m', t', by rw [Sem.run_add_of hm]; exact hm', hs'⟩
+        · exact ⟨m + 1, s', by rw [Sem.run_succ_right, hm]; exact h, .inl rfl⟩
+
+/-- The open run never gets stuck when the closed run never does and every call of an import
+that it makes is answered by the imported function's Lin call. -/
+theorem neverStuck_open {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp} {ω : Oracle}
+    {s₀ : State} (H : AnsweredFrom κ D P I ω s₀) (hN : (Lin.sem κ D P).NeverStuck ω s₀) :
+    (osem κ D P I).NeverStuck ω s₀ := by
+  intro n
+  induction n with
+  | zero => rfl
+  | succ n ih =>
+    rw [Sem.run_succ_right]
+    cases hn : (osem κ D P I).run ω s₀ n with
+    | none => simp [hn] at ih
+    | some s =>
+      obtain ⟨m, t, hm, hst⟩ := orun_closed H n s hn
+      simp only [Option.bind_some]
+      change (ostep κ D P I ω s).isSome
+      unfold ostep
+      split
+      · rfl
+      · rename_i hw
+        obtain rfl : t = s := hst.resolve_right fun ⟨hh, _⟩ => hw hh
+        split
+        · rfl
+        · have := hN (m + 1)
+          rwa [Sem.run_succ_right, hm] at this
+
+/-! ## Stack accounting -/
+
+/-- The stack bounds of the functions of `P` whose first `I.length` functions are the imports
+`I`: an import's is its declared stack, and every other function's is its frame plus the largest
+bound of its callees, computed in order. -/
+def needsOpen (φ : FrameModel) (I : List Imp) (P : Lin.Prog) : List Nat :=
+  Lin.needsFrom φ (I.map (·.stack)) (P.funs.drop I.length)
+
+/-- The bound of an import is its declared stack. -/
+theorem needsOpen_imp (φ : FrameModel) {I : List Imp} (P : Lin.Prog) {g : Nat} {im : Imp}
+    (h : I[g]? = some im) : (needsOpen φ I P).getD g 0 = im.stack := by
+  obtain ⟨r, hr⟩ := Lin.needsFrom_prefix φ (P.funs.drop I.length) (I.map (·.stack))
+  have hg : g < I.length := by
+    rcases Nat.lt_or_ge g I.length with h' | h'
+    · exact h'
+    · simp [List.getElem?_eq_none h'] at h
+  simp only [needsOpen, ← hr, List.getD_eq_getElem?_getD]
+  rw [List.getElem?_append_left (by simpa using hg)]
+  simp [h]
+
+/-- The bound of a function that is not an import is computed from the bounds before it. -/
+theorem needsOpen_get (φ : FrameModel) {I : List Imp} {P : Lin.Prog} {g : Nat} {fn : Lin.Fn}
+    (hg : I.length ≤ g) (h : P.funs[g]? = some fn) :
+    (needsOpen φ I P)[g]? = some (Lin.fnNeed φ ((needsOpen φ I P).take g) fn) := by
+  have hlt : g < P.funs.length := by
+    rcases Nat.lt_or_ge g P.funs.length with h' | h'
+    · exact h'
+    · simp [List.getElem?_eq_none h'] at h
+  have hi : g - I.length < (P.funs.drop I.length).length := by rw [List.length_drop]; omega
+  have := Lin.needsFrom_get φ (P.funs.drop I.length) (I.map (·.stack)) (g - I.length) hi
+  have he : (I.map (·.stack)).length + (g - I.length) = g := by simp; omega
+  rw [he] at this
+  have hd : (P.funs.drop I.length)[g - I.length]? = some fn := by
+    rw [List.getElem?_drop, Nat.add_sub_cancel' hg]; exact h
+  have hfn : (P.funs.drop I.length)[g - I.length] = fn := by
+    simpa [List.getElem?_eq_getElem hi] using hd
+  rw [needsOpen, this, hfn]
+
+/-- Calls in the functions of `P` that are not imports go to functions with smaller numbers. -/
+def CallsDownOpen (P : Lin.Prog) (I : List Imp) : Prop :=
+  ∀ i fn, I.length ≤ i → P.funs[i]? = some fn → ∀ g args d, Instr.call g args d ∈ fn.code → g < i
+
+/-- The stack of a state of the open run: its activations, and the stack of the import it calls,
+if any. -/
+def odepth (φ : FrameModel) (P : Lin.Prog) (I : List Imp) (s : State) : Nat :=
+  s.depth φ P + match impAt P I s with
+    | some (im, _, _) => im.stack
+    | none => 0
+
+/-- The stack invariant of an open run from the entry of `root`: walking down from the running
+function, each function is not an import and each callee's bound plus its caller's frame fits in
+the caller's bound. -/
+def OChain (φ : FrameModel) (P : Lin.Prog) (I : List Imp) (root : Nat) : Nat → List Act → Prop
+  | f, [] => f = root
+  | f, a :: st => (needsOpen φ I P).getD f 0 + P.frameBytes φ a.fn ≤ (needsOpen φ I P).getD a.fn 0 ∧
+      I.length ≤ a.fn ∧ OChain φ P I root a.fn st
+
+theorem ochain_le (φ : FrameModel) (P : Lin.Prog) (I : List Imp) (root : Nat) :
+    ∀ (st : List Act) (f : Nat), OChain φ P I root f st →
+      (needsOpen φ I P).getD f 0 + (st.map (fun a => P.frameBytes φ a.fn)).sum ≤
+        (needsOpen φ I P).getD root 0
+  | [], _, h => by simp only [OChain] at h; subst h; simp
+  | a :: st, f, h => by
+    have := ochain_le φ P I root st a.fn h.2.2
+    simp only [List.map_cons, List.sum_cons]
+    have := h.1
+    omega
+
+/-- A call in the code of a function that is not an import fits in its bound with the caller's
+frame. -/
+theorem needsOpen_call (φ : FrameModel) {I : List Imp} {P : Lin.Prog} {i : Nat} {fn : Lin.Fn}
+    (hi : I.length ≤ i) (hf : P.funs[i]? = some fn) {g : Nat} {args : List Operand} {d : Nat}
+    (hc : Instr.call g args d ∈ fn.code) (hg : g < i) :
+    (needsOpen φ I P).getD g 0 + P.frameBytes φ i ≤ (needsOpen φ I P).getD i 0 := by
+  have h₁ := Lin.callMax_ge ((needsOpen φ I P).take i) fn.code g args d hc
+  have h₂ : ((needsOpen φ I P).take i).getD g 0 = (needsOpen φ I P).getD g 0 := by
+    simp [List.getD_eq_getElem?_getD, hg]
+  simp only [List.getD_eq_getElem?_getD, needsOpen_get φ hi hf, Option.getD_some, Lin.fnNeed,
+    Lin.Prog.frameBytes, hf] at h₁ h₂ ⊢
+  omega
+
+/-- The running function's frame and the stack of the import it calls fit in its bound. -/
+theorem frame_imp_le (φ : FrameModel) {I : List Imp} {P : Lin.Prog} {s : State} (hs : I.length ≤ s.fn) :
+    P.frameBytes φ s.fn + (match impAt P I s with
+      | some (im, _, _) => im.stack
+      | none => 0) ≤ (needsOpen φ I P).getD s.fn 0 := by
+  split
+  · rename_i im args d hi
+    obtain ⟨fn, g, hf, hc, hI⟩ := impAt_eq_some.1 hi
+    have hg : g < I.length := by
+      rcases Nat.lt_or_ge g I.length with h' | h'
+      · exact h'
+      · simp [List.getElem?_eq_none h'] at hI
+    have := needsOpen_call φ hs hf (List.mem_of_getElem? hc) (by omega)
+    rw [needsOpen_imp φ P hI] at this
+    omega
+  · unfold Lin.Prog.frameBytes
+    split
+    · rename_i fn hf
+      simp only [List.getD_eq_getElem?_getD, needsOpen_get φ hs hf, Option.getD_some, Lin.fnNeed]
+      omega
+    · exact Nat.zero_le _
+
+theorem ochain_step (κ : CostModel) (D : UInt64) (φ : FrameModel) {P : Lin.Prog} {I : List Imp}
+    (hP : CallsDownOpen P I) {root : Nat} (ω : Oracle) {s s' : State}
+    (h : ostep κ D P I ω s = some s') (hs : I.length ≤ s.fn ∧ OChain φ P I root s.fn s.stack) :
+    I.length ≤ s'.fn ∧ OChain φ P I root s'.fn s'.stack := by
+  unfold ostep at h
+  split at h
+  · cases h; exact hs
+  · split at h
+    · cases h; exact hs
+    · rename_i hn
+      unfold Lin.step at h
+      split at h
+      · cases h; exact hs
+      · split at h
+        · cases h
+        · rename_i fn hf
+          split at h
+          · cases h
+          · rename_i i hi
+            have hmem : i ∈ fn.code := List.mem_of_getElem? hi
+            split at h
+            · rename_i hmo
+              clear hmo
+              cases i <;> simp only [Lin.exec, Option.some.injEq] at h
+              case call g args d =>
+                subst h
+                have hg : I.length ≤ g := by
+                  rcases Nat.lt_or_ge g I.length with h' | h'
+                  · exfalso
+                    obtain ⟨im, him⟩ : ∃ im, I[g]? = some im := ⟨I[g], by simp [h']⟩
+                    have : impAt P I s = some (im, args, d) :=
+                      impAt_eq_some.2 ⟨fn, g, hf, hi, him⟩
+                    rw [hn] at this; cases this
+                  · exact h'
+                exact ⟨hg, needsOpen_call φ hs.1 hf hmem (hP _ _ hs.1 hf _ _ _ hmem), hs.1, hs.2⟩
+              case ret =>
+                split at h
+                · cases h
+                · rename_i a st hst
+                  cases h
+                  have hc := hs.2
+                  rw [hst] at hc
+                  exact ⟨hc.2.1, hc.2.2⟩
+              all_goals (subst h; exact hs)
+            · cases h
+
+/-- The stack bound of a module's function. From the entry of a function that is not an import,
+every state of the open run has its activations and the stack of the import it calls within the
+function's computed bound, when calls go only to functions with smaller numbers. -/
+theorem odepth_le (κ : CostModel) (D : UInt64) (φ : FrameModel) {P : Lin.Prog} {I : List Imp}
+    (hP : CallsDownOpen P I) (ω : Oracle) {g : Nat} (hg : I.length ≤ g) (f : Frame) (h : Heap)
+    (w : World) (n : Nat) (s : State) (hr : (osem κ D P I).run ω (linEntry g f h w) n = some s) :
+    odepth φ P I s ≤ (needsOpen φ I P).getD g 0 := by
+  suffices ∀ n (s₀ s : State), I.length ≤ s₀.fn ∧ OChain φ P I g s₀.fn s₀.stack →
+      (osem κ D P I).run ω s₀ n = some s → I.length ≤ s.fn ∧ OChain φ P I g s.fn s.stack by
+    have hc := this n (linEntry g f h w) s ⟨hg, rfl⟩ hr
+    have h₁ := ochain_le φ P I g s.stack s.fn hc.2
+    have h₂ := frame_imp_le φ (P := P) hc.1
+    unfold odepth Lin.State.depth
+    omega
+  intro n
+  induction n with
+  | zero => intro s₀ s hc h; cases h; exact hc
+  | succ n ih =>
+    intro s₀ s hc h
+    rw [Sem.run_succ] at h
+    cases hs : ostep κ D P I ω s₀ with
+    | none => simp [hs] at h
+    | some s₁ =>
+      simp only [hs, Option.bind_some] at h
+      exact ih s₁ s (ochain_step κ D φ hP ω hs hc) h
+
+/-- `needsFrom` over two lists of functions continues from the needs of the first. -/
+theorem needsFrom_append (φ : FrameModel) :
+    ∀ (fs gs : List Lin.Fn) (acc : List Nat),
+      Lin.needsFrom φ acc (fs ++ gs) = Lin.needsFrom φ (Lin.needsFrom φ acc fs) gs
+  | [], _, _ => rfl
+  | _ :: fs, gs, _ => needsFrom_append φ fs gs _
+
+/-- Splitting a program into its first `I.length` functions, taken as imports whose declared
+stacks are their own bounds, and the rest gives the bounds of the whole program. -/
+theorem needsOpen_split (φ : FrameModel) (P : Lin.Prog) (I : List Imp) (hI : I.length ≤ P.funs.length)
+    (hs : I.map (·.stack) = (Lin.needs φ P.funs).take I.length) :
+    needsOpen φ I P = Lin.needs φ P.funs := by
+  have hsplit : Lin.needs φ P.funs =
+      Lin.needsFrom φ (Lin.needs φ (P.funs.take I.length)) (P.funs.drop I.length) := by
+    have := needsFrom_append φ (P.funs.take I.length) (P.funs.drop I.length) []
+    rwa [List.take_append_drop] at this
+  have htake : Lin.needs φ (P.funs.take I.length) = (Lin.needs φ P.funs).take I.length := by
+    obtain ⟨r, hr⟩ := Lin.needsFrom_prefix φ (P.funs.drop I.length)
+      (Lin.needs φ (P.funs.take I.length))
+    have hl : (Lin.needs φ (P.funs.take I.length)).length = I.length := by
+      rw [Lin.needs_length]; simp [hI]
+    rw [hsplit, ← hr, List.take_left' hl]
+  rw [needsOpen, hs, ← htake, ← hsplit]
+
+end Millipede.Comp.X64

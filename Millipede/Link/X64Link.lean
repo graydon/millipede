@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Link.X64Abi
+public import Millipede.Link.OpenLin
 public import Millipede.Object.ModuleSound
 
 @[expose] public section
@@ -212,21 +212,6 @@ theorem link_sound_one {p : Program} {fp : Flat.Prog} {k c : Nat} {P' : Lin.Prog
     (entrySound_whole hm hl hs hk L hA hb ⟨f, hf, hfn⟩ hsz)
 
 /-! ## The contract of each function of a selected program -/
-
-/-- The Lin state at the entry of function `g` with frame `f`, heap `h` and world `w`, called from
-outside the program, so that no activation is suspended. -/
-def linEntry (g : Nat) (f : Flat.Frame) (h : Flat.Heap) (w : World) : Lin.State :=
-  ⟨g, 0, f, [], h, w, 0⟩
-
-/-- The Lin call of function `g` of `P` from frame `f`, heap `h` and world `w` ends with outcome
-`o` after ticks worth `clk`: it reaches either a halted world or `ret` of the function it entered,
-with nothing suspended, and `o` holds the returned words, the heap and the world there. -/
-def LinReturns (κ : CostModel) (D : UInt64) (P : Lin.Prog) (ω : Oracle) (g : Nat) (f : Flat.Frame)
-    (h : Flat.Heap) (w : World) (o : Outcome) (clk : Nat) : Prop :=
-  ∃ n s, (Lin.sem κ D P).run ω (linEntry g f h w) n = some s ∧ s.clock = clk ∧ s.mem = o.bytes ∧
-    s.world = o.world ∧
-    (s.world.halted = true ∨ ∃ fn, s.stack = [] ∧ P.funs[s.fn]? = some fn ∧
-      fn.code[s.pc]? = some .ret ∧ o.rets = fn.ret.map (·.eval s.frame))
 
 /-- The signature under which function `g` of the selected program `P'` is called with `q`
 argument words, the last of them the region base, and may write the whole data region at `D`. -/

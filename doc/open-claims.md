@@ -40,6 +40,16 @@ a theorem proves it or when it is listed here.
   `call` that precedes it, a run of the simulation from that state to the function's `ret`, and the
   return block's run to the contract's return state. Nothing in the compile yet keeps the region
   base in `r15`, so the statement reads the base from the last argument word.
+- `Comp.X64.CallSym.Statement` — Millipede/Link/CallSym.lean — that a call of a function of another
+  module, from a machine state related to the Lin state at the call, runs the call block and the
+  callee to a state related to the module's open semantics' next state, within the call block's
+  instructions plus the callee's bound. Missing are the call block's run to a state that meets the
+  callee's entry condition, whose `rsp` alignment is the open `X64.AbiAlign.Statement`, and the
+  frame relation rebuilt from the callee's return state, in which the preserved registers are kept,
+  the caller-saved ones are dead, the frame words are untouched because the callee neither owns
+  them nor writes above its return address, and the data region holds the outcome's bytes. The
+  frame relation also bounds the stack with `Lin.Chain`, which counts an import by its stub's
+  frame, while the statement's bound counts it by its declared stack.
 
 ## Still refused by `compile` (open)
 
