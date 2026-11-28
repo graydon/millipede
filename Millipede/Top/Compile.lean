@@ -183,9 +183,17 @@ structure Options where
   /-- fall back to fewer passes when the pipeline refuses the optimised program; when `false`, the
   refusal is reported, which the test suites use -/
   fallback : Bool := true
+  /-- on x64 Linux, select calls under the standard convention, in which a callee saves the
+  preserved registers its code writes and the allocator places parameter `i` in argument location
+  `k + i`; when `false`, the caller keeps its values across a call itself -/
+  abi : Bool := false
 
 /-- The selection options of the options. -/
 def Options.sel (o : Options) : Sel.Flags := { memBase := o.memBase, jumps := o.jumps }
+
+/-- The selection options of x64 Linux, which are `sel` with the standard convention when `abi`
+is set. -/
+def Options.selX64 (o : Options) : Sel.Flags := { o.sel with abi := o.abi }
 
 /-- The Lin pass of the options, which is validated allocation with the register classes `cl`, or
 nothing. The allocation's frames are checked in the words of `cl`'s register locations, which
@@ -385,11 +393,15 @@ def Compile.x64K (o : Compile.Options) : Nat :=
 def Compile.x64C (o : Compile.Options) : Nat :=
   if o.regalloc then min (o.cregs.getD X64.cDefault) X64.maxC else 0
 
+/-- The parameters the x64 allocator places in argument locations: all `x64C o` of them under the
+standard convention, none otherwise. -/
+def Compile.x64Pin (o : Compile.Options) : Nat := if o.abi then Compile.x64C o else 0
+
 /-- The Lin pass of the x64 backend: allocation at `(x64K o, x64C o)`, or at `(x64K o, 0)` when
 the selector refuses that. -/
 def Compile.x64Prep (o : Compile.Options) : Lin.Prog → Lin.Prog :=
-  Compile.prep o (X64.cls (Compile.x64K o) (Compile.x64C o)) (X64.cls (Compile.x64K o) 0)
-    (fun Q => (X64.select (Compile.x64K o) (Compile.x64C o) Q o.sel).isOk)
+  Compile.prep o (X64.cls (Compile.x64K o) (Compile.x64C o) (Compile.x64Pin o)) (X64.cls (Compile.x64K o) 0)
+    (fun Q => (X64.select (Compile.x64K o) (Compile.x64C o) Q o.selX64).isOk)
 
 /-- The x64 backend, which allocates with `x64K o` preserved and `x64C o` caller-saved register
 locations, selects with `X64.selectFb`, which falls back to preserved locations only and then to
@@ -399,26 +411,26 @@ def x64Backend (o : Compile.Options := {}) : Backend where
   target := x64Linux
   arch := X64.arch
   prep := Compile.x64Prep o
-  select P := X64.selectFb (Compile.x64K o) (Compile.x64C o) P o.sel
-  budgetOk P := X64.budgetOk (Compile.x64K o) (Compile.x64C o) X64.κ P o.sel
+  select P := X64.selectFb (Compile.x64K o) (Compile.x64C o) P o.selX64
+  budgetOk P := X64.budgetOk (Compile.x64K o) (Compile.x64C o) X64.κ P o.selX64
   budgetMsg := "compile: the selected code needs more instructions per reactor step than the cost model X64.κ charges"
   asm := X64.asm
-  linkConfig P := Compile.linkConfigW (X64.kcUsed (Compile.x64K o) (Compile.x64C o) P o.sel).1
-    (X64.kcUsed (Compile.x64K o) (Compile.x64C o) P o.sel).2 P
-  run := Compile.runWith o (X64.cls (Compile.x64K o) (Compile.x64C o)) (X64.cls (Compile.x64K o) 0)
-    (fun Q => X64.select (Compile.x64K o) (Compile.x64C o) Q o.sel)
-    (fun Q => let (r, kc) := X64.selKc (Compile.x64K o) (Compile.x64C o) Q o.sel
-      r.map fun A => (A, X64.budgetAt kc X64.κ Q o.sel, Compile.linkConfigW kc.1 kc.2 Q))
-    (fun Q A => (A, X64.budgetAt (Compile.x64K o, Compile.x64C o) X64.κ Q o.sel,
+  linkConfig P := Compile.linkConfigW (X64.kcUsed (Compile.x64K o) (Compile.x64C o) P o.selX64).1
+    (X64.kcUsed (Compile.x64K o) (Compile.x64C o) P o.selX64).2 P
+  run := Compile.runWith o (X64.cls (Compile.x64K o) (Compile.x64C o) (Compile.x64Pin o)) (X64.cls (Compile.x64K o) 0)
+    (fun Q => X64.select (Compile.x64K o) (Compile.x64C o) Q o.selX64)
+    (fun Q => let (r, kc) := X64.selKc (Compile.x64K o) (Compile.x64C o) Q o.selX64
+      r.map fun A => (A, X64.budgetAt kc X64.κ Q o.selX64, Compile.linkConfigW kc.1 kc.2 Q))
+    (fun Q A => (A, X64.budgetAt (Compile.x64K o, Compile.x64C o) X64.κ Q o.selX64,
       Compile.linkConfigW (Compile.x64K o) (Compile.x64C o) Q))
   run_eq P := Compile.runWith_eq
-    (F := fun Q => (X64.selectFb (Compile.x64K o) (Compile.x64C o) Q o.sel).map fun A =>
-      (A, X64.budgetOk (Compile.x64K o) (Compile.x64C o) X64.κ Q o.sel,
-        Compile.linkConfigW (X64.kcUsed (Compile.x64K o) (Compile.x64C o) Q o.sel).1
-          (X64.kcUsed (Compile.x64K o) (Compile.x64C o) Q o.sel).2 Q))
+    (F := fun Q => (X64.selectFb (Compile.x64K o) (Compile.x64C o) Q o.selX64).map fun A =>
+      (A, X64.budgetOk (Compile.x64K o) (Compile.x64C o) X64.κ Q o.selX64,
+        Compile.linkConfigW (X64.kcUsed (Compile.x64K o) (Compile.x64C o) Q o.selX64).1
+          (X64.kcUsed (Compile.x64K o) (Compile.x64C o) Q o.selX64).2 Q))
     (fun Q => by simp only [X64.selKc_eq, X64.budgetOk_eq_fast]; rfl)
     (fun Q A h => by
-      have hok : (X64.select (Compile.x64K o) (Compile.x64C o) Q o.sel).isOk = true := by
+      have hok : (X64.select (Compile.x64K o) (Compile.x64C o) Q o.selX64).isOk = true := by
         rw [h]; rfl
       simp only [X64.selectFb, Sel.selectFb, X64.kcUsed_of_ok hok, h, X64.budgetOk_eq_fast, X64.budgetOkFast]
       rfl)

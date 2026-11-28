@@ -11,8 +11,9 @@ public import Millipede.RegAlloc.Live
 This module assembles the cases of one Lin step for the x64 selector with `k ≤ 6` preserved and
 `c ≤ 6` caller-saved register locations into the package of laws that the shared simulation
 needs. The `call` and `ret` cases are the shared ones, proved from x64's call operations and
-their laws (`calls_laws`). The loader starts `main` from the state `Init` describes, and
-`sim_entry` runs `main`'s entry from it to a related state.
+their laws, `calls_laws` or, under the standard convention, `abiOps_laws`. The loader starts
+`main` from the state `Init` describes, and `sim_entry` runs `main`'s entry from it to a related
+state.
 
 The main declarations are `cases`, the loader's start state `Init`, `sim_entry`, the package
 `pkg k` and `pkg_laws`.
@@ -147,13 +148,22 @@ structure Init (k c : Nat) (P : Lin.Prog) (A : Asm.Prog arch) (σ : String → O
   /-- Every register but `rsp` is zero. -/
   regs0 : ∀ r, r ≠ .rsp → m₀.regs.gpr r = 0
 
-/-- From the loaded state, `main`'s `sub rsp, 8F` takes one step to a state related to the
-initial Lin state `P.init`. -/
-theorem sim_entry (ha : mb.abi = false) (hsel : select k c P mb = .ok A) {ω : Oracle} {m₀ : State}
+/-- A function's entry is `sub rsp, 8F` followed, under the standard convention, by the stores of
+its save set. -/
+theorem selector_entry (lvo : Option RegAlloc.LiveSets) (pl : Plat) (ms : String) (fn : Lin.Fn) :
+    (selector k c mb lvo pl ms P).entry fn =
+      abiEntry (Sel.frameW k c fn.frame) (if mb.abi then abiSaveList k P fn else []) := by
+  cases h : mb.abi <;> simp [selector, h, calls, abiEntry]
+
+/-- From the loaded state, `main`'s entry, `sub rsp, 8F` and under the standard convention the
+stores of its save set, runs to a state related to the initial Lin state `P.init`. -/
+theorem sim_entry (hsel : select k c P mb = .ok A) {ω : Oracle} {m₀ : State}
     (hI : Init k c P A σ lo N m₀) (cy : Nat) :
-    ∃ m₁ fn f a j, M.run ω (m₀, cy) 1 = some (m₁, cy + 1) ∧ MatchAt k c mb P A σ lo N P.init m₁ fn f a j ∧
+    ∃ m₁ fn f a j, M.run ω (m₀, cy) ((counts k c mb (RegAlloc.Live.of P)).entry P) =
+        some (m₁, cy + (counts k c mb (RegAlloc.Live.of P)).entry P) ∧
+      MatchAt k c mb P A σ lo N P.init m₁ fn f a j ∧
       RunAll ω (fun x => x.regs.gpr .rsp = m₀.regs.gpr .rsp ∨ x.regs.gpr .rsp = m₁.regs.gpr .rsp)
-        (m₀, cy) 1 := by
+        (m₀, cy) ((counts k c mb (RegAlloc.Live.of P)).entry P) := by
   obtain ⟨hmain, hml, _, hk, -⟩ := Sel.select_spec (select_ok hsel)
   obtain ⟨fn, hfn⟩ : ∃ fn, P.funs[P.main]? = some fn := ⟨_, List.getElem?_eq_getElem hml⟩
   obtain ⟨f, hf, hsf⟩ := hk P.main fn hfn
@@ -170,38 +180,69 @@ theorem sim_entry (ha : mb.abi = false) (hsel : select k c P mb = .ok A) {ω : O
     have h2 := hI.bound
     simp only [Lin.Prog.stackBytes] at h2
     omega
+  obtain ⟨ss, hss⟩ : ∃ ss, (if mb.abi then abiSaveList k P fn else []) = ss := ⟨_, rfl⟩
+  have hcnt : (counts k c mb (RegAlloc.Live.of P)).entry P = 1 + ss.length := by
+    rw [← hss]; cases h : mb.abi <;> simp [counts, h, hfn]
+  have hb : ∀ x ∈ ss, x < k ∧ x < W := by
+    rw [← hss]; cases h : mb.abi
+    · simp
+    · intro x hx
+      simp only [ite_true] at hx
+      rw [← saveList_abi (pl := {}) h hfn] at hx
+      exact hW ▸ save_bound hfn hx
   obtain ⟨ie, he, hecode⟩ := seqAt_x64 hentry
-  rw [hsf.entry] at he
-  simp only [selector, hW, ha] at he
-  obtain rfl := resolveAt_ops_inv (is := [Instr.aluRI .sub .rsp (UInt32.ofNat (8 * W))]) he
+  rw [hsf.entry, selector_entry, hW, hss, abiEntry_eq] at he
+  obtain rfl := resolveAt_ops_inv he
+  rw [List.flatMap_cons] at hecode
+  obtain ⟨hcs, hcr⟩ := codeAt_append _ _ _ _ hecode
+  have h31 : 8 * W < 2 ^ 31 := by omega
   obtain ⟨m₂, e1, hmem, hw, hsp1, hrip2⟩ := exec_subSp (trap := linux.trap ω) (G := W)
     (n := (encode (Instr.aluRI .sub .rsp (UInt32.ofNat (8 * W)))).length) hI.sp
-    (by omega) (by omega)
-  have hst := step_exec (c := cy) (by rw [hI.world]; rfl) (by simpa using hecode) e1
+    h31 (by omega)
+  have hst := step_exec (c := cy) (by rw [hI.world]; rfl) hcs e1
   have hsp : m₂.regs.gpr .rsp = wa lo (N - W) := hsp1
   have hregs : ∀ x, m₂.regs.gpr (loc k x) = 0 := fun x => by
     rw [exec_gpr (by nofun) e1 _ (by simp only [Instr.writes, Alu.writes]; exact fun h => loc_ne_rsp k x (List.mem_singleton.1 h))]
     exact hI.regs0 _ (loc_ne_rsp k x)
-  refine ⟨m₂, fn, f, m₀.regs.rip, N - W, Sem.run_one hst, ?_,
-    RunAll.one (Or.inl rfl) hst (Or.inr rfl)⟩
-  refine ⟨hw.trans hI.world, rfl, by rw [hmem]; exact hI.wx,
-    by rw [hmem]; exact hI.loaded, by rw [hmem]; exact hI.region, hfn, hf, hσ, trivial,
-    Nat.zero_le _, ?_, hsp, ?_, ?_, rfl,
-    by rw [hmem]; exact dataOk_init (Sel.select_bss (select_ok hsel)) hI.bss hI.below, fun _ _ _ _ => trivial,
-    trivial, trivial, fun _ _ h => h.elim⟩
-  · show m₂.regs.rip = m₀.regs.rip + UInt64.ofNat (f.labelOff 0)
-    rw [hrip2]
-    simp only [Asm.Fn.labelOff, hsf.entry, Asm.blocksOff, Nat.add_zero, selector, hW, ha]
-    simp [calls, Asm.seqSize, SI.size, UInt64.ofNat_add, UInt64.add_assoc]
-  · show Frames (conv k c mb) P A σ lo N m₂.mem P.main Flat.Frame.zero [] (N - W) _
+  obtain ⟨m₃, hr3, hw3, hg3, hR3, -, hl3, -, hq3⟩ := run_saveStores (ω := ω) (lo := lo) (N := N) (j := N - W) ss m₂
+    (fun x hx => by have := hb x hx; exact ⟨by omega, by omega⟩) hsp (by rw [hmem]; exact hI.region)
+    (by rw [hw, hI.world]; rfl)
+  obtain ⟨hrun3, hF3, hwx3, hrip3, hall3⟩ := run_straight (ω := ω) (cy + 1)
+    (by rw [hmem]; exact hI.wx) (by rw [hrip2, hmem]; exact hcr)
+    (fun i hi => by
+      obtain ⟨x, -, rfl⟩ := List.mem_map.1 hi; exact ⟨rfl, by simp [Instr.keepsSp, Instr.writes]⟩) hr3
+  have hsp3 : m₃.regs.gpr .rsp = m₂.regs.gpr .rsp := by rw [hg3]
+  have L1 : Sel.Leg (A := arch) linux ω (fun x => x.regs.gpr .rsp = m₀.regs.gpr .rsp ∨
+      x.regs.gpr .rsp = m₃.regs.gpr .rsp) m₀ cy 1 m₂ :=
+    Sel.Leg.one hst (Or.inl rfl) (Or.inr hsp3.symm)
+  have L2 : Sel.Leg (A := arch) linux ω (fun x => x.regs.gpr .rsp = m₀.regs.gpr .rsp ∨
+      x.regs.gpr .rsp = m₃.regs.gpr .rsp) m₂ (cy + 1) (ss.map fun x => Instr.store (slotMem x) (preg x)).length m₃ :=
+    ⟨hrun3, hall3.mono fun x hx => Or.inr (hx.trans hsp3.symm)⟩
+  have L := L1.trans L2
+  rw [List.length_map, ← hcnt] at L
+  have hF0 : Memory.Frame m₀.mem m₃.mem := by rw [← hmem]; exact hF3
+  have hl0 : LowSame lo m₀.mem m₃.mem := by rw [← hmem]; exact hl3
+  refine ⟨m₃, fn, f, m₀.regs.rip, N - W, L.run, ?_, L.all⟩
+  refine ⟨hw3.trans (hw.trans hI.world), rfl, hwx3, loaded_frame hI.loaded hI.wx hF0, hR3, hfn, hf,
+    hσ, trivial, Nat.zero_le _, ?_, show m₃.regs.gpr .rsp = _ by rw [hsp3]; exact hsp, ?_, ?_, rfl,
+    dataOk_keep (by have := hI.region.top; omega)
+      (dataOk_init (Sel.select_bss (select_ok hsel)) hI.bss hI.below) hF0 hl0,
+    fun _ _ _ _ => trivial, trivial, trivial, fun _ _ h => h.elim⟩
+  · show m₃.regs.rip = m₀.regs.rip + UInt64.ofNat (f.labelOff 0)
+    rw [hrip3, hrip2]
+    simp only [Asm.Fn.labelOff, hsf.entry, Asm.blocksOff, Nat.add_zero, selector_entry, hW, hss,
+      abiEntry_eq, seqSize_ops, List.flatMap_cons, List.length_append, UInt64.ofNat_add,
+      UInt64.add_assoc]
+  · show Frames (conv k c mb) P A σ lo N m₃.mem P.main Flat.Frame.zero [] (N - W) _
     refine ⟨show N - W + Sel.frameW k c (calleeFrame P P.main) = N by
       rw [calleeFrame_eq hfn, hW]; omega, fun x hx => ?_⟩
     rw [calleeFrame_eq hfn] at hx
-    show (if x < k + c then m₂.regs.gpr (loc k x) else _) = 0
+    show (if x < k + c then m₃.regs.gpr (loc k x) else _) = 0
     split
-    · exact hregs x
+    · rw [hg3]; exact hregs x
     · have hx' : x - c < W := hW ▸ Sel.slot_lt_frameW hx (by omega)
-      rw [hmem, conv_c, show N - W + x - c = N - W + (x - c) by omega]
+      rw [conv_c, show N - W + x - c = N - W + (x - c) by omega,
+        hq3 _ (by omega) (fun y hy => by have := hb y hy; omega), hmem]
       have hz := hI.zero fn hfn (x - c) (hW ▸ hx'); rw [hW] at hz
       exact word_eq_of_load hI.region (by omega) hz
   · show 8 * (N - W) + Lin.State.depth (φ.words k c) P P.init = 8 * N + 8
@@ -218,27 +259,17 @@ abbrev pkg (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (A : Asm.Prog arch) (σ :
 
 /-- x64's package satisfies the laws of the shared simulation, so the shared soundness, stack
 and cost theorems hold for x64. -/
-theorem pkg_laws (hk : KC k c) (ha : mb.abi = false) (hsel : select k c P mb = .ok A) (hwf : P.Wf)
+theorem pkg_laws (hk : KC k c) (hsel : select k c P mb = .ok A) (hwf : P.Wf)
     (hB : P.stackBytes (φ.words k c) ≤ 8 * N) : (pkg k c mb P A σ lo N).Laws :=
   Sel.pkg_laws asmLaws (select_ok hsel) hwf (cases hk hsel hwf hB) (fun _ hI => hI.world)
     (fun m₀ hI => by show (wa lo N - m₀.regs.gpr .rsp).toNat ≤ _; rw [hI.sp]; simp)
-    (by simp [counts, ha])
+    (by simp only [counts]; split <;> omega)
     fun ω m₀ cy hI => by
-      have e : (counts k c mb (RegAlloc.Live.of P)).entry P = 1 := by simp [counts, ha]
-      obtain ⟨m₁, fn, f, a, j, hst, hM, hall⟩ := sim_entry ha hsel hI cy
-      refine ⟨m₁, by rw [e]; exact hst, ⟨fn, f, a, j, hM⟩, ?_⟩
-      rw [e]
+      obtain ⟨m₁, fn, f, a, j, hst, hM, hall⟩ := sim_entry hsel hI cy
+      refine ⟨m₁, hst, ⟨fn, f, a, j, hM⟩, ?_⟩
       exact hall.mono fun x hx => hx.elim
         (fun h => show (wa lo N - x.regs.gpr .rsp).toNat ≤ _ by rw [h, hI.sp]; simp)
         (fun h => spBound_of_match' hM ⟨j, Nat.le_refl _, (matchAt_room hM).1, h.trans hM.sp⟩)
-
-/-- x64's package satisfies the laws of the shared simulation under the standard convention.
-The cases of every Lin instruction hold under it (`cases`); the start of `main`, whose entry
-also stores the preserved registers of its save set, is proved only without it. -/
-def AbiPkg.Statement : Prop :=
-  ∀ (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (A : Asm.Prog arch) (σ : String → Option UInt64)
-    (lo N : Nat), KC k c → mb.abi = true → select k c P mb = .ok A → P.Wf →
-    P.stackBytes (φ.words k c) ≤ 8 * N → (pkg k c mb P A σ lo N).Laws
 
 /-- Lin runs at the address of `mp_mem`, which the loader puts below the stack region and so below
 `2^47`, and `lower` accepts only programs of fewer than `2^47` bytes, so the data region ends below

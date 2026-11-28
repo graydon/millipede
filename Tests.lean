@@ -149,3 +149,4 @@ public import Tests.HttpdAmplify
 public import Tests.Widths
 public import Tests.WinLen
 public import Tests.OptLib
+public import Tests.X64Abi

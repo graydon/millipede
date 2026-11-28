@@ -236,8 +236,8 @@ def Compile.prep_lock (o : Compile.Options) (cl cl0 : RegAlloc.Alloc.Classes) (o
 selection uses. -/
 def Compile.x64Prep_lock (o : Compile.Options) (P : Lin.Prog) :
     RegAlloc.Lock P (Compile.x64Prep o P)
-      (X64.kcUsed (Compile.x64K o) (Compile.x64C o) (Compile.x64Prep o P) o.sel).1
-      (X64.kcUsed (Compile.x64K o) (Compile.x64C o) (Compile.x64Prep o P) o.sel).2 :=
+      (X64.kcUsed (Compile.x64K o) (Compile.x64C o) (Compile.x64Prep o P) o.selX64).1
+      (X64.kcUsed (Compile.x64K o) (Compile.x64C o) (Compile.x64Prep o P) o.selX64).2 :=
   Compile.prep_lock o _ _ _ _ (fun _ h => X64.kcUsed_of_ok h) rfl P
 
 /-- The x64 backend's laws, for every setting of the options. They are the ELF round trip, the
@@ -249,17 +249,17 @@ theorem x64Backend_laws (o : Compile.Options) : (x64Backend o).Laws where
   run {p fp A objs img} hl hH hA hbud ho hk := by
     let L := Compile.x64Prep_lock o (Lin.linearize fp p.memBytes)
     have hkc : X64.KC (X64.kcUsed (Compile.x64K o) (Compile.x64C o)
-        (Compile.x64Prep o (Lin.linearize fp p.memBytes)) o.sel).1
+        (Compile.x64Prep o (Lin.linearize fp p.memBytes)) o.selX64).1
         (X64.kcUsed (Compile.x64K o) (Compile.x64C o)
-        (Compile.x64Prep o (Lin.linearize fp p.memBytes)) o.sel).2 := by
+        (Compile.x64Prep o (Lin.linearize fp p.memBytes)) o.selX64).2 := by
       obtain ⟨h1, h2⟩ := X64.kcUsed_le (Compile.x64K o) (Compile.x64C o)
-        (Compile.x64Prep o (Lin.linearize fp p.memBytes)) o.sel
+        (Compile.x64Prep o (Lin.linearize fp p.memBytes)) o.selX64
       have e1 : Compile.x64K o ≤ X64.maxK := by unfold Compile.x64K; split <;> (try split) <;> omega
       have e2 : Compile.x64C o ≤ X64.maxC := by unfold Compile.x64C; split <;> omega
       exact ⟨Nat.le_trans h1 e1, Nat.le_trans h2 e2⟩
     obtain ⟨σ, lo, N, hI⟩ := X64.init_of_link hA ho hk
     rw [Sel.link_stackSize hk]
-    exact ⟨L.stackBytes _, X64.run_of_init hkc rfl hl hH L hA hbud hI⟩
+    exact ⟨L.stackBytes _, X64.run_of_init hkc hl hH L hA hbud hI⟩
 
 /-- The compiler is sound for x64 Linux, with no hypotheses. For every program that compiles for
 `x64Linux` and is `Safe`, the bytes load, and for every oracle the machine never gets stuck, has

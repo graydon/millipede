@@ -80,7 +80,7 @@ theorem x64_sound_of_parts {p : Program} {fp : Flat.Prog} {k c : Nat} {P' : Lin.
     {mb : Sel.Flags} {A : Asm.Prog X64.arch} {N : Sel.Cert} {img : Image}
     {bs : List UInt8} (hm : Compile.checks p = true) (hl : Flat.lower p = .ok fp) (hs : p.Safe)
     (hk : X64.KC k c) (L : RegAlloc.Lock (Lin.linearize fp p.memBytes) P' k c)
-    (ha : mb.abi = false) (hA : X64.select k c P' mb = .ok A)
+    (hA : X64.select k c P' mb = .ok A)
     (hb : Sel.budgetOk (X64.counts k c mb (RegAlloc.Live.of P')) X64.κ P' N = true)
     (hI : ∃ σ lo N0, X64.Init k c P' A σ lo N0 (img.init X64.linux))
     (hw : x64Linux.fmt.write img = .ok bs) : SoundFor x64Linux p bs := by
@@ -90,7 +90,7 @@ theorem x64_sound_of_parts {p : Program} {fp : Flat.Prog} {k c : Nat} {P' : Lin.
   have hst := Lin.lower_linearize_stackBytes_le x64Linux.φ hl p.memBytes
   refine ⟨_, (Elf.x64Linux_laws X64.linux).load_write img _ hw, fun ω => ?_⟩
   obtain ⟨σ, lo, N0, hI⟩ := hI
-  obtain ⟨h1, h2, h3, h4⟩ := X64.run_of_init hk ha hl hH L hA hb hI ω
+  obtain ⟨h1, h2, h3, h4⟩ := X64.run_of_init hk hl hH L hA hb hI ω
   exact ⟨h1, h2, h3.mono (Nat.le_trans (L.stackBytes _) hst),
     h4.mono fun k => p.stepSteps_le_stepCost ω _ k⟩
 
@@ -255,7 +255,7 @@ theorem compileModular_sound : Mod.compileModular_sound.Statement := by
         by unfold Compile.x64C; split <;> omega⟩
     exact x64_sound_of_parts hm hl hs hk'
       (Lin.Renum.lockAfter ((hR.lock fun _ => hQ).trans L) (Lin.keepOnly_renum hk)
-        fun hw => (Lin.keepOnly_renum hk).wf (fun _ _ hj => Lin.keepOnly_onto hj) hw) rfl hA'
+        fun hw => (Lin.keepOnly_renum hk).wf (fun _ _ hj => Lin.keepOnly_onto hj) hw) hA'
       (x64_budget_keepOnly rfl hk hlv' (R.x64_budget _ hmain hs' ht))
       (x64_init hA' ho hlink rfl rfl hent rfl) hw
   · intro p b hc hs
