@@ -40,7 +40,7 @@ def instrs (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : Li
       (RegAlloc.Live.liveIn lvo g 0)).length + 2
   | .ret =>
     if mb.abi then (List.append (((abiOps k c mb pl).retLd k c fn.ret).getD [])
-      (abiTail (Sel.frameW k c fn.frame) (abiSaveList k P fn))).length + Sel.CallOps.resFuel fn.ret.length
+      (abiTail (Sel.frameW k c fn.frame) (Sel.abiSaveList k P fn))).length + Sel.CallOps.resFuel fn.ret.length
     else (((calls k c mb pl).retLd k c fn.ret).getD [] ++ (calls k c mb pl).restores 0 (min k fn.frame) ++
       (calls k c mb pl).tail (Sel.frameW k c fn.frame)).length +
       Sel.CallOps.resFuel fn.ret.length
@@ -65,7 +65,7 @@ def instrs (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : Li
 `main`'s entry `sub rsp, 8F` (with its saves under the standard convention). -/
 def counts (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (pl : Plat := {}) : Sel.Counts :=
   ⟨fun P i pc fn ins => instrs k c mb lvo P i pc fn ins pl,
-    fun P => if mb.abi then 1 + (((P.funs[P.main]?).map (abiSaveList k P)).getD []).length else 1⟩
+    fun P => if mb.abi then 1 + (((P.funs[P.main]?).map (Sel.abiSaveList k P)).getD []).length else 1⟩
 
 /-- A potential certificate. -/
 abbrev Cert := Sel.Cert

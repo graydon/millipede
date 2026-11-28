@@ -346,10 +346,12 @@ theorem sel_keepOnly {Ar : Asm.Arch} {D D' : Sel.Selector Ar} {ren : (String →
 
 /-- The check of the standard convention's arguments passes on the pruned program when it passes
 on the program, because a kept function keeps its live sets and its callees. -/
-theorem abiArgs_keepOnly {k c : Nat} {P : Lin.Prog} {keep : Nat → Bool} (hk : keepOk P keep = true)
-    (h : X64.abiArgs k c (some (RegAlloc.Live.compute P)) P = true) :
-    X64.abiArgs k c (some (RegAlloc.Live.compute (P.keepOnly keep))) (P.keepOnly keep) = true := by
-  simp only [X64.abiArgs, RegAlloc.Live.entryIn, RegAlloc.Live.argsOk, Bool.and_eq_true] at h ⊢
+theorem entryArgs_keepOnly {k n : Nat} {P : Lin.Prog} {keep : Nat → Bool} (hk : keepOk P keep = true)
+    (h : (RegAlloc.Live.entryIn k n (some (RegAlloc.Live.compute P)) &&
+      RegAlloc.Live.argsOk (some (RegAlloc.Live.compute P)) P) = true) :
+    (RegAlloc.Live.entryIn k n (some (RegAlloc.Live.compute (P.keepOnly keep))) &&
+      RegAlloc.Live.argsOk (some (RegAlloc.Live.compute (P.keepOnly keep))) (P.keepOnly keep)) = true := by
+  simp only [RegAlloc.Live.entryIn, RegAlloc.Live.argsOk, Bool.and_eq_true] at h ⊢
   refine ⟨?_, ?_⟩
   · simp only [RegAlloc.Live.entryOk, Array.all_eq_true] at h ⊢
     intro j hj
@@ -374,6 +376,16 @@ theorem abiArgs_keepOnly {k c : Nat} {P : Lin.Prog} {keep : Nat → Bool} (hk : 
       obtain ⟨-, hkg, hgl⟩ := keep_call hk hki hf hx
       simpa [Lin.Instr.ren, liveAt_keepOnly hk hkg hgl 0] using this
     | _ => rfl
+
+theorem abiArgs_keepOnly {k c : Nat} {P : Lin.Prog} {keep : Nat → Bool} (hk : keepOk P keep = true)
+    (h : X64.abiArgs k c (some (RegAlloc.Live.compute P)) P = true) :
+    X64.abiArgs k c (some (RegAlloc.Live.compute (P.keepOnly keep))) (P.keepOnly keep) = true :=
+  entryArgs_keepOnly hk h
+
+theorem a64_abiArgs_keepOnly {k c : Nat} {P : Lin.Prog} {keep : Nat → Bool} (hk : keepOk P keep = true)
+    (h : RegAlloc.A64Reg.abiArgs k c (some (RegAlloc.Live.compute P)) P = true) :
+    RegAlloc.A64Reg.abiArgs k c (some (RegAlloc.Live.compute (P.keepOnly keep))) (P.keepOnly keep) = true :=
+  entryArgs_keepOnly hk h
 
 /-- On x64, the pruned program is selected when the program is, and each function and data item
 it selects is one the program selects at a kept number, after renaming symbols. -/
@@ -402,7 +414,7 @@ theorem x64_select_keepOnly {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {keep : 
           ((hρ.1 i hki hi).2 pc) hρ.2
         rw [X64.selInstrArr_eq k c mb _ hf] at this
         exact this
-      · simp only [X64.selector, Hc.x64_saveList]
+      · simp only [X64.selector, Hc.abiSaveList_eq]
         split <;> simp [X64.calls, X64.abiEntry, X64.SI.ren, Asm.Ref.ren, Lin.Fn.renN, hρ.2]
   refine ⟨A', ?_, H⟩
   unfold X64.select at hA ⊢
@@ -445,15 +457,16 @@ theorem a64_select_keepOnly {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {keep : 
       KeptSel Asm.WSI.ren keep P A A' ρ ρ' := by
   have hl' := liveOf_keepOnly hk hl
   have hfar' : A64.farProg (P.keepOnly keep) = false := farProg_keepOnly hfar
-  have hsel : Sel.select (RegAlloc.A64Reg.selector k c mb (some (RegAlloc.Live.compute P))) P =
+  have hsel : Sel.select (RegAlloc.A64Reg.selector k c mb (some (RegAlloc.Live.compute P)) (P := P)) P =
       .ok A := by
     have h := hA
     unfold RegAlloc.A64Reg.select at h
+    split at h; · cases h
     split at h
     · rw [hl] at h; exact h
     · cases h
   obtain ⟨A', h, H⟩ := sel_keepOnly (D' := RegAlloc.A64Reg.selector k c mb (some (RegAlloc.Live.compute
-    (P.keepOnly keep)))) (ren := Asm.WSI.ren) (ρ := ρ) (ρ' := ρ') hk hsel rfl rfl rfl
+    (P.keepOnly keep))) (P := P.keepOnly keep)) (ren := Asm.WSI.ren) (ρ := ρ) (ρ' := ρ') hk hsel rfl rfl rfl
     fun i fn r hki hf hr => by
       have hi := (List.getElem?_eq_some_iff.1 hf).1
       have Hc := callAgree_keepOnly hk hki hf
@@ -465,11 +478,18 @@ theorem a64_select_keepOnly {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {keep : 
         rw [hfar] at e
         rw [e] at this
         exact this
-      · simp only [RegAlloc.A64Reg.selector, Lin.Fn.renN]
+      · simp only [RegAlloc.A64Reg.selector, Hc.abiSaveList_eq, RegAlloc.A64Reg.abiEntry]
         exact a64_entry_ren _ _ _
   refine ⟨A', ?_, H⟩
   unfold RegAlloc.A64Reg.select at hA ⊢
   simp only [hl']
+  split at hA
+  · cases hA
+  rename_i hab
+  rw [if_neg fun ⟨h1, h2⟩ => hab ⟨h1, by
+    cases hb : RegAlloc.A64Reg.abiArgs k c (RegAlloc.Live.of P) P
+    · rfl
+    · rw [hl] at hb; rw [a64_abiArgs_keepOnly hk hb] at h2; cases h2⟩]
   split at hA
   · rename_i hc
     rw [ite_eq_left (hc.imp id fun h => ?_)]
@@ -560,7 +580,7 @@ theorem x64_budget_keepOnly {k c : Nat} {mb : Sel.Flags} {N : Sel.Cert}
     obtain ⟨fn, hf⟩ : ∃ fn, P.funs[P.main]? = some fn := ⟨_, List.getElem?_eq_getElem hml⟩
     simp only [X64.counts, show (P.keepOnly keep).main = rank keep P.main from rfl,
       keepOnly_get hf hm, hf, Option.map_some, Option.getD_some,
-      (callAgree_keepOnly hk hm hf).x64_saveList]
+      (callAgree_keepOnly hk hm hf).abiSaveList_eq]
   refine budgetOk_keepOnly hk hent (fun i fn hki hf pc x hx => ?_) h
   have := x64_instrs_ren k c mb (callAgree_keepOnly hk hki hf) fn.name hx pc
   simp only [X64.counts]
@@ -580,8 +600,12 @@ theorem a64_budget_keepOnly {k c : Nat} {mb : Sel.Flags} {N : Sel.Cert} (hk : ke
   rw [hl] at h
   obtain ⟨hm, -, -⟩ := Lin.keepOk_spec hk
   refine budgetOk_keepOnly hk ?_ (fun i fn hki hf pc x hx => ?_) h
-  · simp only [RegAlloc.A64Reg.counts]
+  · obtain ⟨-, hml, -⟩ := Lin.keepOk_spec hk
+    obtain ⟨fn, hf⟩ : ∃ fn, P.funs[P.main]? = some fn := ⟨_, List.getElem?_eq_getElem hml⟩
+    simp only [RegAlloc.A64Reg.counts]
     rw [show (P.keepOnly keep).main = rank keep P.main from rfl, keepOnly_frame hm]
+    simp only [keepOnly_get hf hm, hf, Option.map_some, Option.getD_some,
+      (callAgree_keepOnly hk hm hf).abiSaveList_eq]
   have := a64_instrs_ren k c mb (callAgree_keepOnly hk hki hf) hfar' fn.name hx pc
   simp only [RegAlloc.A64Reg.counts]
   rw [this]

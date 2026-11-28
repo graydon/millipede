@@ -57,9 +57,13 @@ theorem A64.run_of_init {k c : Nat} {mb : Sel.Flags} (hk : k ≤ 10 ∧ c ≤ 14
 selection uses. -/
 def Compile.a64Prep_lock (o : Compile.Options) (P : Lin.Prog) :
     RegAlloc.Lock P (Compile.a64Prep o P)
-      (RegAlloc.A64Reg.kcUsed (Compile.a64K o) (Compile.a64C o) (Compile.a64Prep o P) o.sel).1
-      (RegAlloc.A64Reg.kcUsed (Compile.a64K o) (Compile.a64C o) (Compile.a64Prep o P) o.sel).2 :=
-  Compile.prep_lock o _ _ _ _ (fun _ h => RegAlloc.A64Reg.kcUsed_of_ok h) rfl P
+      (RegAlloc.A64Reg.kcUsed (Compile.a64K o) (Compile.a64C o) (Compile.a64Prep o P) o.selA64).1
+      (RegAlloc.A64Reg.kcUsed (Compile.a64K o) (Compile.a64C o) (Compile.a64Prep o P) o.selA64).2 :=
+  Compile.prep_lock o (Compile.a64Cls o (Compile.a64C o)) (Compile.a64Cls o 0) _
+    (fun Q => RegAlloc.A64Reg.kcUsed (Compile.a64K o) (Compile.a64C o) Q o.selA64)
+    (fun _ h => by
+      have := RegAlloc.A64Reg.kcUsed_of_ok (Compile.guarded_isOk h)
+      unfold Compile.a64Cls; cases o.abi <;> exact this) (Compile.a64Cls_c o 0) P
 
 open RegAlloc.A64Reg in
 /-- The arm64 backend's laws, which are the ELF round trip, the loader's start, in which the
@@ -69,16 +73,17 @@ theorem a64Backend_laws (o : Compile.Options) : (a64Backend o).Laws where
   load_write img bs hw := (Elf.a64Linux_laws A64.linux).load_write img bs hw
   run {p fp A objs img} hl hH hA hbud ho hlk := by
     let L := Compile.a64Prep_lock o (Lin.linearize fp p.memBytes)
-    let kc := kcUsed (Compile.a64K o) (Compile.a64C o) (Compile.a64Prep o (Lin.linearize fp p.memBytes)) o.sel
+    let kc := kcUsed (Compile.a64K o) (Compile.a64C o) (Compile.a64Prep o (Lin.linearize fp p.memBytes)) o.selA64
     have hk : kc.1 ≤ 10 ∧ kc.2 ≤ 14 := by
       obtain ⟨h1, h2⟩ := kcUsed_le (Compile.a64K o) (Compile.a64C o)
-        (Compile.a64Prep o (Lin.linearize fp p.memBytes)) o.sel
-      have e1 : Compile.a64K o ≤ 10 := by unfold Compile.a64K; split <;> omega
+        (Compile.a64Prep o (Lin.linearize fp p.memBytes)) o.selA64
+      have e1 : Compile.a64K o ≤ 10 := by unfold Compile.a64K; split <;> (try split) <;> omega
       have e2 : Compile.a64C o ≤ 14 := by unfold Compile.a64C; split <;> omega
       exact ⟨Nat.le_trans h1 e1, Nat.le_trans h2 e2⟩
-    obtain ⟨σ, lo, N, hI⟩ := A64.init_of_link (select_ok (k := kc.1) (c := kc.2) (mb := o.sel) hA) ho hlk
+    have hA := Compile.guarded_ok hA
+    obtain ⟨σ, lo, N, hI⟩ := A64.init_of_link (select_ok (k := kc.1) (c := kc.2) (mb := o.selA64) hA) ho hlk
     rw [Sel.link_stackSize hlk]
-    exact ⟨L.stackBytes _, A64.run_of_init hk hl hH L hA hbud hI⟩
+    exact ⟨L.stackBytes _, A64.run_of_init (mb := o.selA64) hk hl hH L hA hbud hI⟩
 
 /-- The compiler is sound for arm64 Linux, with no hypotheses. This is the statement of
 `Millipede.compile_sound` at `arm64Linux`, the instance of `compile_sound_of_backend` at

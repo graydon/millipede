@@ -171,7 +171,7 @@ def InitP (pl : Plat) (k c : Nat) (P : Lin.Prog) (A : Asm.Prog arch) (σ : Strin
 its save set. -/
 theorem selector_entry (lvo : Option RegAlloc.LiveSets) (pl : Plat) (ms : String) (fn : Lin.Fn) :
     (selector k c mb lvo pl ms P).entry fn =
-      abiEntry (Sel.frameW k c fn.frame) (if mb.abi then abiSaveList k P fn else []) := by
+      abiEntry (Sel.frameW k c fn.frame) (if mb.abi then Sel.abiSaveList k P fn else []) := by
   cases h : mb.abi <;> simp [selector, h, calls, abiEntry]
 
 /-- From the loaded state, `main`'s entry, `sub rsp, 8F` and under the standard convention the
@@ -200,7 +200,7 @@ theorem sim_entryP {pl : Plat} (hsel : select k c P mb pl = .ok A) {ω : Oracle}
     have h2 := hI.bound
     simp only [Lin.Prog.stackBytes] at h2
     omega
-  obtain ⟨ss, hss⟩ : ∃ ss, (if mb.abi then abiSaveList k P fn else []) = ss := ⟨_, rfl⟩
+  obtain ⟨ss, hss⟩ : ∃ ss, (if mb.abi then Sel.abiSaveList k P fn else []) = ss := ⟨_, rfl⟩
   have hcnt : (counts k c mb (RegAlloc.Live.of P)).entry P = 1 + ss.length := by
     rw [← hss]; cases h : mb.abi <;> simp [counts, h, hfn]
   have hb : ∀ x ∈ ss, x < k ∧ x < W := by

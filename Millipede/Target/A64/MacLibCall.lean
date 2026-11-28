@@ -694,9 +694,9 @@ theorem loc_cases {k c x : Nat} (hk : k ≤ 10 ∧ c ≤ 14) (hx : x < k + c)
 
 open RegAlloc.A64Reg in
 /-- `bl mp_mac_sys` runs as `Sel.Ops.SysCall` requires of the register selector on `plat`. -/
-theorem sysCall_mac {k c : Nat} {mb : Sel.Flags} {lvo : Option RegAlloc.LiveSets} {ms : String}
+theorem sysCall_mac {k c : Nat} {mb : Sel.Flags} {lvo : Option RegAlloc.LiveSets} {ms : String} {Ps : Lin.Prog}
     (hk : k ≤ 10 ∧ c ≤ 14) :
-    (selOps k c mb (plat {})).SysCall linux (conv k c mb (plat {})) (selector k c mb lvo (plat {}) ms)
+    (selOps k c mb (plat {})).SysCall linux (conv k c mb (plat {})) (selector k c mb lvo (plat {}) ms Ps)
       linuxRegs := by
   intro ω P AP σ lo N s m fn f a j ρ t mem' w' v cy _ _ hsel hT htrap
   have hh := hT.halted

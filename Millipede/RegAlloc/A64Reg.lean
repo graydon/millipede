@@ -5,6 +5,7 @@ public import Millipede.RegAlloc.Live
 public import Millipede.Target.PMove
 public import Millipede.Target.SelCode
 public import Millipede.Target.SelMem
+public import Millipede.Target.SelAbi
 
 @[expose] public section
 
@@ -52,6 +53,13 @@ location to itself is empty, and a zero is stored from `xzr`. The selector refus
 a refusal `compile` allocates again without caller-saved locations (`Compile.prep`) and selects
 at the first of `(k, c)`, `(k, 0)` and slot locations that the selector accepts, through
 `selectFb` and `kcUsed`.
+
+Under the option `Sel.Flags.abi` calls follow the standard convention instead (`abiOps`). A
+caller moves into the registers of its first six caller-saved locations the argument words its
+callee reads at entry and then runs `bl`. The callee's entry stores, after `x30`, each preserved
+register that its code changes into that register's frame word, and its return loads them back
+before it reloads `x30` and returns. The selector then refuses a program in which a function reads
+at entry a location outside those six (`abiArgs`).
 
 A platform `Plat` says how the selected code makes a system call: the code `trap` in place of
 `svc #0`, which runs for `sysSteps` machine steps, and the functions and zero regions added to
@@ -348,6 +356,62 @@ def calls (k c : Nat) (mb far : Bool) (pl : Plat := {}) : Sel.CallOps arch (selO
   RBase lo jc d r := r.x 31 % 16 = 0 ∧
     (far = true → (d - c) / 512 < 4096 → r.x 15 = Sel.wa lo (jc + 512 * ((d - c) / 512)))
 
+/-- The stores of the registers of the preserved locations `ss` into their frame words, each
+location `x` into word `x` of the running frame. -/
+def saveIs (ss : List Nat) : List Instr := ss.flatMap fun x => stIs x (preg x)
+
+/-- The loads of the registers of the preserved locations `ss` from their frame words. -/
+def restoreIs (ss : List Nat) : List Instr := ss.flatMap fun x => ldIs (preg x) (.slot x)
+
+/-- The entry of a function under the standard convention whose frame has `W` words: the entry
+`sub sp, sp, #fsize W; str x30, [sp, #8W]`, then the stores of the preserved locations `ss`. -/
+def abiEntry (W : Nat) (ss : List Nat) : List SI := ops (entryIs W ++ saveIs ss)
+
+/-- The return tail under the standard convention: the loads of the preserved locations `ss`,
+then the reload of `x30`, the release of the frame and `ret`. -/
+def abiTail (W : Nat) (ss : List Nat) : List Instr :=
+  restoreIs ss ++ (ldIs 30 (.slot W) ++ [frameI false 31 31 W, .ret 30])
+
+/-- arm64's call operations under the standard convention, with `k` preserved and `c`
+caller-saved register locations, in a program whose frames are far when `far` holds. Argument word
+`i` travels in the register of caller-saved location `k + i`, for at most six words, so a parameter
+pinned to that location needs no move, and returned words travel in `x0, x1, …`. A call is `bl`,
+the callee's entry `abiEntry` saves the preserved registers its code writes into their save words
+and its return restores them with `abiTail`. A result of more than fourteen words is refused by
+`fnOk`, so the result buffer `sretR` is never used. -/
+def abiOps (k c : Nat) (mb far : Bool) (pl : Plat := {}) : Sel.AbiOps arch (selOps k c mb pl) where
+  argR := creg
+  nArg := min c 6
+  resR i := BitVec.ofNat 5 i
+  maxRet := 14
+  sretR := creg 0
+  sretShift := true
+  record _ _ := false
+  tmpA := (9 : Reg)
+  tmpR := (16 : Reg)
+  xfer g := .fix .branch26 (.b true 0) (.sym (fnSym g))
+  entry _ W ss := abiEntry W ss
+  tail _ W ss := abiTail W ss
+  ldF x r := ldIs r (.slot x)
+  addrF x r := slotAddr r x
+  resPre := (calls k c mb far pl).resPre
+  stR := (calls k c mb far pl).stR
+  RBase := (calls k c mb far pl).RBase
+
+/-- The argument moves of a call do not depend on whether frames are far. -/
+@[simp] theorem abiOps_argLd_far (k c : Nat) (mb far : Bool) (pl : Plat) :
+    (abiOps k c mb far pl).argLd = (abiOps k c mb false pl).argLd := rfl
+
+@[simp] theorem abiOps_callOps_far (k c : Nat) (mb far : Bool) (pl : Plat) :
+    (abiOps k c mb far pl).callOps = (abiOps k c mb false pl).callOps := rfl
+
+/-- The block of `ret` in function `fn` of `P` under the standard convention. -/
+def abiRet (k c : Nat) (mb far : Bool) (P : Lin.Prog) (fn : Lin.Fn) (pl : Plat := {}) :
+    Except String (List SI × List (String × List UInt8)) :=
+  match (abiOps k c mb far pl).retLd k c fn.ret with
+  | none => .error "select: no sequence for the parallel move of the returned words"
+  | some rl => .ok (ops (List.append rl (abiTail (Sel.frameW k c fn.frame) (Sel.abiSaveList k P fn))), [])
+
 /-- The block of one Lin instruction, with the data it adds to the image. -/
 def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (P : Lin.Prog) (i pc : Nat) (fn : Lin.Fn)
     (ins : Lin.Instr) (pl : Plat := {}) : Except String (List SI × List (String × List UInt8)) :=
@@ -369,9 +433,11 @@ def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (P : Lin.Prog)
     let (cc, rc) := src k c 16 o
     .ok (ops cc ++ [.fix .cond19 (.cbz true false rc 0) (.label l)], [])
   | .jcmp cs l => (brOps k c).jcmpBlock (mb.jumps && Sel.jumpSilent fn.code pc l) cs l
-  | .call g args d => (calls k c mb (farProg P) pl).callBlock k c g args d
+  | .call g args d =>
+    if mb.abi then (abiOps k c mb (farProg P) pl).callBlock k c g args d (Live.liveIn lvo g 0) P.funs[g]?
+    else (calls k c mb (farProg P) pl).callBlock k c g args d
       (Live.callKeep lvo P i pc g d args) (Live.liveIn lvo g 0) P.funs[g]?
-  | .ret => (calls k c mb (farProg P) pl).retBlock k c fn
+  | .ret => if mb.abi then abiRet k c mb (farProg P) P fn pl else (calls k c mb (farProg P) pl).retBlock k c fn
   | .ext sym nr x args =>
     match sym, nr, args with
     | "exit", true, [.word a] => .ok (ops (ldTo k c 0 a ++ immIs 8 93) ++ pl.trap :: ops (stTo k c x 0), [])
@@ -401,10 +467,10 @@ def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (P : Lin.Prog)
 /-- The arm64 selector with `k` preserved and `c` caller-saved register locations and the live
 sets `lvo`. With caller-saved locations a function returns at most four words, in `x0 … x3`,
 which are no location's registers. -/
-def selector (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (pl : Plat := {}) (ms : String := "") :
-    Sel.Selector arch where
+def selector (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (pl : Plat := {}) (ms : String := "")
+    (P : Lin.Prog := default) : Sel.Selector arch where
   instr P i pc fn ins := selInstr k c mb lvo P i pc fn ins pl
-  entry fn := (calls k c mb false pl).entry (Sel.frameW k c fn.frame)
+  entry fn := abiEntry (Sel.frameW k c fn.frame) (if mb.abi then Sel.abiSaveList k P fn else [])
   fnOk fn := A64.fnOk fn && k ≤ 10 && c ≤ 14 && (c == 0 || fn.ret.length ≤ 4)
   extraFns := pl.extraFns ms
   extraBss := pl.extraBss
@@ -414,20 +480,31 @@ register, and an extern call destroys `x8` (caller-saved register 9), into which
 system-call number, and `x0 … x2` (registers 10, 11, 12), its arguments and result. Linux system
 calls preserve the other registers. The `i`-th result and the `i`-th system-call argument are in
 `x_i`, caller-saved register `10 + i`, which the allocator tries first for such a value. -/
-def cls (k c : Nat) : Alloc.Classes :=
-  { k, c, kill := fun
+def cls (k c : Nat) (pins : List (Nat × Nat) := []) : Alloc.Classes :=
+  { k, c, pins, kill := fun
       | .call .. => (List.range c, [])
       | .ext .. => ([9, 10, 11, 12].filter (· < c), [])
       | _ => ([], [])
     resReg := fun i => if i < 4 then some (10 + i) else none
     argReg := fun i => if i < 3 then some (10 + i) else none }
 
+/-- The check of the standard convention's arguments: every function's entry live set lies in
+the argument locations `[k, k + min c 6)` and every call passes each location live at its
+callee's entry. -/
+def abiArgs (k c : Nat) (lvo : Option LiveSets) (P : Lin.Prog) : Bool :=
+  Live.entryIn k (min c 6) lvo && Live.argsOk lvo P
+
+/-- The message of a refusal by `abiArgs`. -/
+def abiArgsMsg : String :=
+  "select: under the standard convention a function reads a location at entry that is no argument location or that a call does not pass"
+
 /-- Selection with `k` preserved and `c` caller-saved register locations. With caller-saved
 locations it refuses a program in which a location live after a call is a caller-saved one that
 the call does not define (`Live.clobOk`). -/
 def select (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat := {}) : Except String (Asm.Prog arch) :=
-  if c = 0 ∨ Live.clobOk (cls k c).across (Live.of P) P = true then
-    Sel.select (selector k c mb (Live.of P) pl (fnSym P.main)) P
+  if mb.abi ∧ abiArgs k c (Live.of P) P = false then .error abiArgsMsg
+  else if c = 0 ∨ Live.clobOk (cls k c).across (Live.of P) P = true then
+    Sel.select (selector k c mb (Live.of P) pl (fnSym P.main) P) P
   else .error "select: a caller-saved location is live across a call"
 
 /-! ## Instruction counts -/
@@ -439,10 +516,17 @@ def instrs (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (P : Lin.Prog) (
     (fn : Lin.Fn) (ins : Lin.Instr) (pl : Plat := {}) : Nat :=
   match ins with
   | .call g args d =>
+    if mb.abi then
+      match P.funs[g]?, (abiOps k c mb false pl).argLd k c 0 (Live.liveIn lvo g 0) (args.drop k) with
+      | some gf, some al => ((abiOps k c mb false pl).callOps c d gf.ret.length al).length + 1 +
+          (entryLen (Sel.frameW k c gf.frame) + min k gf.frame)
+      | _, _ => 0
+    else
     ((calls k c mb (farProg P) pl).callIs k c g (Sel.calleeFrame P g) args (Live.callKeep lvo P i pc g d args)
       (Live.liveIn lvo g 0)).length +
       entryLen (Sel.frameW k c (Sel.calleeFrame P g))
-  | .ret => (match (calls k c mb (farProg P) pl).retBlock k c fn with
+  | .ret => (match (if mb.abi then abiRet k c mb (farProg P) P fn pl
+        else (calls k c mb (farProg P) pl).retBlock k c fn) with
       | .ok (b, _) => b.length | .error _ => 0) +
       Sel.CallOps.resFuel fn.ret.length + (if farProg P then 1 else 0)
   | .ext "exit" true _ [.word a] => (ldTo k c 0 a).length + 1 + pl.exitSteps
@@ -462,7 +546,8 @@ def instrs (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (P : Lin.Prog) (
 /-- The counts at the live sets `lvo`, which the caller computes once as `Live.of P`. -/
 def counts (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (pl : Plat := {}) : Sel.Counts :=
   ⟨fun P i pc fn ins => instrs k c mb lvo P i pc fn ins pl,
-    fun P => entryLen (Sel.frameW k c (Sel.calleeFrame P P.main))⟩
+    fun P => entryLen (Sel.frameW k c (Sel.calleeFrame P P.main)) +
+      (if mb.abi then (((P.funs[P.main]?).map (Sel.abiSaveList k P)).getD []).length else 0)⟩
 
 /-! ## Selection and counts in compiled code
 
@@ -480,9 +565,11 @@ def selInstrArr (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (far : Bool
     (fn : Lin.Fn) (ins : Lin.Instr) (pl : Plat := {}) :
     Except String (List arch.SInstr × List (String × List UInt8)) :=
   match ins with
-  | .call g args d => (calls k c mb far pl).callBlock k c g args d
+  | .call g args d =>
+    if mb.abi then (abiOps k c mb far pl).callBlock k c g args d (Live.liveIn lvo g 0) fs[g]?
+    else (calls k c mb far pl).callBlock k c g args d
       (Live.keepCall lvo i pc (Lin.natAt frs i) d (Lin.natAt rls g) args) (Live.liveIn lvo g 0) fs[g]?
-  | .ret => (calls k c mb far pl).retBlock k c fn
+  | .ret => if mb.abi then abiRet k c mb far P fn pl else (calls k c mb far pl).retBlock k c fn
   | ins => match Sel.jumpLabel ins with
     | some l =>
       if mb.jumps && Sel.jumpSilentAt T i pc l then .ok ([], [])
@@ -501,20 +588,21 @@ code runs. -/
 def selectFast (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat := {}) :
     Except String (Asm.Prog arch) :=
   let lvo := Live.of P
-  if c = 0 ∨ Live.clobOk (cls k c).across lvo P = true then
+  if mb.abi ∧ abiArgs k c lvo P = false then .error abiArgsMsg
+  else if c = 0 ∨ Live.clobOk (cls k c).across lvo P = true then
     let far := farProg P
     let T := Sel.ticksOf P
     let fs := P.funs.toArray
     let frs := P.frames
     let rls := P.retLens
-    Sel.select { selector k c mb lvo pl (fnSym P.main) with
+    Sel.select { selector k c mb lvo pl (fnSym P.main) P with
       instr := fun P i pc fn ins => selInstrArr k c mb lvo far T fs frs rls P i pc fn ins pl } P
   else .error "select: a caller-saved location is live across a call"
 
 @[csimp] theorem select_eq_fast : @select = @selectFast := by
   funext k c P mb pl
   simp only [select, selectFast]
-  congr 1
+  congr 2
   exact Sel.select_congr (fun i fn hfn pc ins => (selInstrArr_eq k c mb _ hfn pc ins pl).symm) rfl rfl rfl rfl
 
 /-- `instrs` with `far` for `farProg P`, the frames and returned words of a call's callee and
@@ -525,10 +613,12 @@ def instrsArr (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (far : Bool)
     (ins : Lin.Instr) (pl : Plat := {}) : Nat :=
   match ins with
   | .call g args d =>
-    ((calls k c mb far pl).callIs k c g (Lin.natAt frs g) args
+    if mb.abi then instrs k c mb lvo P i pc fn (.call g args d) pl
+    else ((calls k c mb far pl).callIs k c g (Lin.natAt frs g) args
       (Live.keepCall lvo i pc (Lin.natAt frs i) d (Lin.natAt rls g) args) (Live.liveIn lvo g 0)).length +
       entryLen (Sel.frameW k c (Lin.natAt frs g))
-  | .ret => (match (calls k c mb far pl).retBlock k c fn with | .ok (b, _) => b.length | .error _ => 0) +
+  | .ret => (match (if mb.abi then abiRet k c mb far P fn pl else (calls k c mb far pl).retBlock k c fn) with
+      | .ok (b, _) => b.length | .error _ => 0) +
       Sel.CallOps.resFuel fn.ret.length + (if far then 1 else 0)
   | ins => match Sel.jumpLabel ins with
     | some l =>
@@ -541,7 +631,7 @@ theorem instrsArr_agreeP (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (P
   intro i fn hfn pc ins
   rw [Nat.zero_add]
   cases ins <;> simp [instrsArr, instrs, Sel.jumpLabel, Sel.jumpSilentAt_eq hfn, Live.callKeep,
-    Sel.calleeFrame, retLen]
+    Sel.calleeFrame, retLen] <;> intro h1 h2 <;> simp [h1] at h2
 
 theorem instrsArr_agree (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (P : Lin.Prog) :
     Sel.InsAgree (instrsArr k c mb lvo (farProg P) (Sel.ticksOf P) P.frames P.retLens P)
@@ -603,7 +693,7 @@ def budgetAt (kc : Nat × Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat 
   let rl := Lin.natAt P.retLens
   let N := (Sel.potentialOf ins rl κ P.funs).get
   (match N P.main 0 with
-   | some v => decide (((entryLen (Sel.frameW kc.1 kc.2 (Lin.natAt frs P.main)) : Nat) : Int) + v ≤ 0)
+   | some v => decide ((((counts kc.1 kc.2 mb lvo pl).entry P : Nat) : Int) + v ≤ 0)
    | none => false) && Sel.funsOk ins rl κ N 0 P.funs
 
 /-- `budgetOk` through `budgetAt`, which is what the compiled code runs. -/
@@ -615,7 +705,7 @@ def budgetOkFast (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat :=
   funext k c P mb pl κ
   have h := instrsArr_agreeP (kcUsed k c P mb pl).1 (kcUsed k c P mb pl).2 mb (Live.of P) P pl
   simp only [budgetOk, budgetOkFast, budgetAt, Sel.budgetOk, Sel.potential, counts,
-    natAt_retLens_eq, Sel.natAt_frames_eq, Sel.potentialOf_congr h, Sel.funsOk_congr h]
+    natAt_retLens_eq, Sel.potentialOf_congr h, Sel.funsOk_congr h]
   rfl
 
 end Millipede.RegAlloc.A64Reg

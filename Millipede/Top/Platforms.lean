@@ -254,7 +254,7 @@ theorem _root_.Millipede.compile_sound_macos : CompileSound.Statement compile ar
   have hkc : kc.1 ≤ 10 ∧ kc.2 ≤ 14 := by
     obtain ⟨h1, h2⟩ := kcUsed_le (Compile.a64K {}) (Compile.a64C {})
       (Compile.a64MacPrep {} {} (Lin.linearize fp q.memBytes)) {} (plat {})
-    have e1 : Compile.a64K {} ≤ 10 := by unfold Compile.a64K; split <;> omega
+    have e1 : Compile.a64K {} ≤ 10 := by unfold Compile.a64K; split <;> (try split) <;> omega
     have e2 : Compile.a64C {} ≤ 14 := by unfold Compile.a64C; split <;> omega
     exact ⟨Nat.le_trans h1 e1, Nat.le_trans h2 e2⟩
   have hw' : fmt.write img = .ok b.data.toList := hw

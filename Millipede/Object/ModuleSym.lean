@@ -170,7 +170,7 @@ theorem x64_selInstr_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv'
   | ret =>
     simp only [X64.selInstr, X64.selInstrArr, Sel.jumpLabel, Lin.Instr.ren]
     split
-    · erw [x64_abiRet_ren, x64_abiRet_ren]; simp only [X64.abiRet, H.x64_saveList]; rfl
+    · erw [x64_abiRet_ren, x64_abiRet_ren]; simp only [X64.abiRet, H.abiSaveList_eq]; rfl
     · simp only [x64_retBlock_ren]; rfl
   | ext s nr y as =>
     simp only [X64.selInstr, X64.selInstrArr, Sel.jumpLabel, Lin.Instr.ren]
@@ -215,6 +215,33 @@ theorem a64_callBlock_ren (k c : Nat) {lvo lvo' : Option LiveSets} (mb far : Boo
       RegAlloc.A64Reg.selOps, Asm.WSI.ren, Asm.Ref.ren, hs]
   · rfl
 
+/-- On arm64 under the standard convention, the block of a call is the same after renaming for two
+callees with the same frame, returned words and live set at the entry, when the renamings agree on
+the callees' names. -/
+theorem a64_abiCallBlock_ren (k c : Nat) {lvo lvo' : Option LiveSets} (mb far : Bool) {g g' : Nat}
+    (a : List Flat.Operand) (d : Nat) {gf gf' : Option Lin.Fn} {ρ ρ' : String → String}
+    (hg : gf'.map (fun f => (f.frame, f.ret.length)) = gf.map (fun f => (f.frame, f.ret.length)))
+    (hl : RegAlloc.Live.liveIn lvo' g' 0 = RegAlloc.Live.liveIn lvo g 0)
+    (hs : ρ' (Sel.fnSym g') = ρ (Sel.fnSym g)) :
+    ((RegAlloc.A64Reg.abiOps k c mb far).callBlock k c g' a d (RegAlloc.Live.liveIn lvo' g' 0) gf').map
+        (renB Asm.WSI.ren ρ') =
+      ((RegAlloc.A64Reg.abiOps k c mb far).callBlock k c g a d (RegAlloc.Live.liveIn lvo g 0) gf).map
+        (renB Asm.WSI.ren ρ) := by
+  cases gf <;> cases gf' <;> simp only [Option.map_none, Option.map_some, reduceCtorEq,
+    Option.some.injEq, Prod.mk.injEq] at hg
+  · rfl
+  simp only [Sel.AbiOps.callBlock, hl, hg.1, hg.2]
+  split
+  · split <;> simp [Except.map, renB, RegAlloc.A64Reg.abiOps, RegAlloc.A64Reg.selOps, Asm.WSI.ren,
+      Asm.Ref.ren, hs]
+  · rfl
+
+/-- On arm64 under the standard convention, renaming leaves the block of a `ret` unchanged. -/
+theorem a64_abiRet_ren (k c : Nat) (mb far : Bool) (P : Lin.Prog) (fn : Lin.Fn) (ρ : String → String) :
+    (RegAlloc.A64Reg.abiRet k c mb far P fn).map (renB Asm.WSI.ren ρ) =
+      RegAlloc.A64Reg.abiRet k c mb far P fn := by
+  unfold RegAlloc.A64Reg.abiRet; split <;> simp [Except.map, renB]
+
 /-- On arm64, renaming leaves the block of a `ret` unchanged. -/
 theorem a64_retBlock_ren (k c : Nat) (mb far : Bool) (fn : Lin.Fn) (ρ : String → String) :
     ((RegAlloc.A64Reg.calls k c mb far).retBlock k c fn).map (renB Asm.WSI.ren ρ) =
@@ -237,11 +264,14 @@ theorem a64_selInstr_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv'
   | call g a d =>
     simp only [RegAlloc.A64Reg.selInstr, RegAlloc.A64Reg.selInstrArr, Lin.Instr.ren, H.keep hx,
       List.getElem?_toArray, hfar]
-    exact a64_callBlock_ren k c mb false a d _ (H.callee g a d hx).1 (H.liveIn_g hx) (hfun g a d hx)
+    split
+    · exact a64_abiCallBlock_ren k c mb false a d (H.callee g a d hx).1 (H.liveIn_g hx) (hfun g a d hx)
+    · exact a64_callBlock_ren k c mb false a d _ (H.callee g a d hx).1 (H.liveIn_g hx) (hfun g a d hx)
   | ret =>
     simp only [RegAlloc.A64Reg.selInstr, RegAlloc.A64Reg.selInstrArr, Lin.Instr.ren, hfar]
-    erw [a64_retBlock_ren, a64_retBlock_ren]
-    rfl
+    split
+    · erw [a64_abiRet_ren, a64_abiRet_ren]; simp only [RegAlloc.A64Reg.abiRet, H.abiSaveList_eq]; rfl
+    · erw [a64_retBlock_ren, a64_retBlock_ren]; rfl
   | ext s nr y as =>
     simp only [RegAlloc.A64Reg.selInstr, RegAlloc.A64Reg.selInstrArr, Sel.jumpLabel, Lin.Instr.ren]
     split <;> (try split) <;> simp [Except.map, renB, Asm.WSI.ren, Asm.Ref.ren, hdat,

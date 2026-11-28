@@ -123,8 +123,8 @@ variable {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {pl : Plat} {ms : String}
 @[simp] theorem abiOps_maxRet : (abiOps k c mb pl).maxRet = 8 := rfl
 
 theorem saveList_abi {g : Nat} {fn : Lin.Fn} (ha : mb.abi = true)
-    (hg : P.funs[g]? = some fn) : saveList (conv k c mb pl) P g = abiSaveList k P fn := by
-  simp [saveList, abiSaveList, conv, ha, abiSaves, hg]
+    (hg : P.funs[g]? = some fn) : saveList (conv k c mb pl) P g = Sel.abiSaveList k P fn := by
+  simp [saveList, Sel.abiSaveList, conv, ha, abiSaves, hg]
 
 /-- The saved locations of `g` are preserved locations below its frame of `W` words. -/
 theorem save_bound {g : Nat} {fn : Lin.Fn} (hg : P.funs[g]? = some fn) {x : Nat}
@@ -145,7 +145,7 @@ theorem abiOps_laws (ha : mb.abi = true) :
   sel_entry g fn hg := by simp [selector, ha, saveList_abi ha hg]
   cnt_call i pc fn g args d gf al hgf hal := by
     simp only [conv_k, conv_c] at hal ⊢
-    have := abiSaveList_length_le k P gf
+    have := Sel.abiSaveList_length_le k P gf
     simp [counts, instrs, ha, hgf, hal, saveList_abi ha hgf, abiEntry]; omega
   cnt_ret i pc fn rl d hfn hrl := by
     simp only [conv_k, conv_c] at hrl ⊢

@@ -726,27 +726,12 @@ def abiOps (k c : Nat) (mb : Sel.Flags) (pl : Plat := {}) : Sel.AbiOps arch (sel
   stR _ x r := [.store (slotMem (x - c)) r]
   RBase _ _ _ _ := True
 
-/-- The save set of function `fn` of `P` under the standard convention with `k` preserved
-locations: the preserved locations of its frame that its code changes, in increasing order. -/
-def abiSaveList (k : Nat) (P : Lin.Prog) (fn : Lin.Fn) : List Nat :=
-  (List.range k).filter fun x => RegAlloc.Live.saves (RegAlloc.retLen P) P k fn x && decide (x < fn.frame)
-
-theorem abiSaveList_length_le (k : Nat) (P : Lin.Prog) (fn : Lin.Fn) :
-    (abiSaveList k P fn).length ≤ min k fn.frame := by
-  unfold abiSaveList
-  generalize RegAlloc.Live.saves (RegAlloc.retLen P) P k fn = p
-  induction k with
-  | zero => simp
-  | succ n ih =>
-    rw [List.range_succ, List.filter_append, List.length_append]
-    by_cases h : n < fn.frame <;> cases hp : p n <;> simp [List.filter, h, hp] <;> omega
-
 /-- The block of `ret` in function `fn` of `P` under the standard convention. -/
 def abiRet (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (fn : Lin.Fn) (pl : Plat := {}) :
     Except String (List SI × List (String × List UInt8)) :=
   match (abiOps k c mb pl).retLd k c fn.ret with
   | none => .error "select: no sequence for the parallel move of the returned words"
-  | some rl => .ok (ops (List.append rl (abiTail (Sel.frameW k c fn.frame) (abiSaveList k P fn))), [])
+  | some rl => .ok (ops (List.append rl (abiTail (Sel.frameW k c fn.frame) (Sel.abiSaveList k P fn))), [])
 
 /-- The block of one Lin instruction at position `pc` of function number `i`, whose code is
 `fn`, with `k` preserved and `c` caller-saved register locations, together with the data
@@ -814,7 +799,7 @@ three are also locations' registers, which `Sel.CallOps.retLd` and `Sel.ResOps.r
 def selector (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (pl : Plat := {})
     (ms : String := "") (P : Lin.Prog := default) : Sel.Selector arch where
   instr P i pc fn ins := selInstr k c mb lvo P i pc fn ins pl
-  entry fn := if mb.abi then abiEntry (Sel.frameW k c fn.frame) (abiSaveList k P fn)
+  entry fn := if mb.abi then abiEntry (Sel.frameW k c fn.frame) (Sel.abiSaveList k P fn)
     else (calls k c mb pl).entry (Sel.frameW k c fn.frame)
   fnOk fn := fnOk fn && decide (k ≤ maxK) && decide (c ≤ maxC) && (c == 0 || fn.ret.length ≤ 5)
   extraFns := pl.extraFns ms

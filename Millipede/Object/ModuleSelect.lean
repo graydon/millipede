@@ -293,7 +293,7 @@ theorem Run.x64_block (R : Run (x64Tgt o) o srcs outs pss) (Q0 : Lin.Prog)
   · refine x64_selInstr_ren _ _ _ H n hx pc (fun g a d hc => ?_) ?_ (by simp)
     · exact R.fwd_callee hs ho hp (by have := wfFn_call hw hc; omega)
     · exact fwd_data out hs hj pc
-  · simp only [X64.selector, selOf, x64Tgt, H.x64_saveList]
+  · simp only [X64.selector, selOf, x64Tgt, H.abiSaveList_eq]
     split <;> simp [X64.calls, X64.abiEntry, X64.SI.ren, Asm.Ref.ren, Lin.Fn.renN]
   · rw [← atM_own srcs m s j, ← M.base]
     exact R.fwd_callee hs ho hp (by omega)

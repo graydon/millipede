@@ -276,7 +276,7 @@ theorem compileModular_sound : Mod.compileModular_sound.Statement := by
     obtain ⟨A', hA', KS⟩ := a64_select_keepOnly hk hlv' (R.a64_far _) (symAgree_unrank _ _ _) hA
     obtain ⟨ho, hent, hlink⟩ := H A' KS
     have hk' : Compile.a64K o ≤ 10 ∧ Compile.a64C o ≤ 14 :=
-      ⟨by unfold Compile.a64K; split <;> omega, by unfold Compile.a64C; split <;> omega⟩
+      ⟨by unfold Compile.a64K; split <;> (try split) <;> omega, by unfold Compile.a64C; split <;> omega⟩
     exact a64_sound_of_parts hm hl hs hk'
       (Lin.Renum.lockAfter ((hR.lock fun _ => hQ).trans L) (Lin.keepOnly_renum hk)
         fun hw => (Lin.keepOnly_renum hk).wf (fun _ _ hj => Lin.keepOnly_onto hj) hw) hA'

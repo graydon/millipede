@@ -312,7 +312,7 @@ theorem Run.x64_budget (R : Run (x64Tgt o) o srcs outs pss) (Q0 : Lin.Prog)
       { Q0 with funs := funsP srcs pss })
     (fun V lv π fn n H hg => by
       simp only [x64Tgt, X64.counts, H.self, hg, Option.map_some, Option.getD_some,
-        H.x64_saveList])
+        H.abiSaveList_eq])
   refine ⟨?_, R.funsOk Q0 _ fun V lv i i' π fn H n x pc hx => x64_instrs_ren _ _ _ H n hx pc⟩
   rw [hv]; exact decide_eq_true hle
 
@@ -337,7 +337,7 @@ theorem Run.a64_budget (R : Run (a64Tgt o) o srcs outs pss) (Q0 : Lin.Prog)
       rw [Sel.calleeFrame, H.self, Option.map_some, Option.getD_some, ← H.frame])
   refine ⟨?_, R.funsOk Q0 _ fun V lv i i' π fn H n x pc hx =>
     a64_instrs_ren _ _ _ H hfar n hx pc⟩
-  rw [hv]; exact decide_eq_true (by simpa [RegAlloc.A64Reg.counts] using hle)
+  rw [hv]; exact decide_eq_true (by simpa [RegAlloc.A64Reg.counts, Compile.Options.sel] using hle)
 
 end Millipede.Mod
 

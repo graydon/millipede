@@ -160,6 +160,7 @@ public import Millipede.RegAlloc.A64Reg
 public import Millipede.RegAlloc.A64RegProof
 public import Millipede.RegAlloc.A64RegSound
 public import Millipede.RegAlloc.A64CallLaws
+public import Millipede.RegAlloc.A64RegAbi
 public import Millipede.RegAlloc.Live
 public import Millipede.RegAlloc.IdOps
 public import Millipede.RegAlloc.Branch

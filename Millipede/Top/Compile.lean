@@ -201,6 +201,10 @@ def Options.sel (o : Options) : Sel.Flags := { memBase := o.memBase, jumps := o.
 is set. -/
 def Options.selX64 (o : Options) : Sel.Flags := { o.sel with abi := o.abi }
 
+/-- The selection options of arm64 Linux, which are `sel` with the standard convention when `abi`
+is set. -/
+def Options.selA64 (o : Options) : Sel.Flags := { o.sel with abi := o.abi }
+
 /-- The Lin pass of the options, which is validated allocation with the register classes `cl`, or
 nothing. The allocation's frames are checked in the words of `cl`'s register locations, which
 are those of a selection at `(cl.k, cl.c)`, so when the selector `ok` refuses that allocation the
@@ -492,20 +496,49 @@ def x64Backend (o : Compile.Options := {}) : Backend where
           X64.budgetOk_eq_fast, X64.budgetOkFast]
         rfl)
 
-/-- The register locations of arm64 under options `o` (none with allocation off). -/
+/-- The register locations of arm64 under options `o` (none with allocation off). Under the
+standard convention `x28` is reserved, so at most nine preserved locations remain. -/
 def Compile.a64K (o : Compile.Options) : Nat :=
-  if o.regalloc then min (o.regs.getD RegAlloc.A64Reg.kDefault) 10 else 0
+  if o.regalloc then min (o.regs.getD RegAlloc.A64Reg.kDefault) (if o.abi then 9 else 10) else 0
 
 /-- The caller-saved register locations of arm64 under options `o` (none with allocation off). -/
 def Compile.a64C (o : Compile.Options) : Nat :=
   if o.regalloc then min (o.cregs.getD RegAlloc.A64Reg.cDefault) 14 else 0
 
+/-- The number of argument locations of arm64 under options `o`: the first six caller-saved
+locations. -/
+def Compile.a64A (o : Compile.Options) : Nat := min (Compile.a64C o) 6
+
+/-- The parameters the arm64 allocator fixes to argument locations under the standard convention,
+and none otherwise. The callee's word parameters, in its slots from `Flat.FR`, take the first
+`a64A o - 1` argument locations, and the address of its memory region, in its slot 0, the last. -/
+def Compile.a64Pins (o : Compile.Options) : List (Nat × Nat) :=
+  if o.abi && 0 < Compile.a64A o then
+    ((List.range (Compile.a64A o - 1)).map fun m => (Flat.FR + m, m)) ++ [(0, Compile.a64A o - 1)]
+  else []
+
+/-- The arm64 register classes with `c` caller-saved register locations under options `o`. Under
+the standard convention the parameters are pinned to their argument locations, a parameter live
+after a call is copied at its function's entry, `main`'s slots read before written are zeroed at
+its entry, and a function may read at most `a64A o` argument words at entry. -/
+def Compile.a64Cls (o : Compile.Options) (c : Nat) : RegAlloc.Alloc.Classes :=
+  let cl := RegAlloc.A64Reg.cls (Compile.a64K o) c (if c = 0 then [] else Compile.a64Pins o)
+  if o.abi then { cl with entryCopy := true, argWords := some (Compile.a64A o) } else cl
+
+@[simp] theorem Compile.a64Cls_c (o : Compile.Options) (c : Nat) : (Compile.a64Cls o c).c = c := by
+  unfold Compile.a64Cls; cases o.abi <;> rfl
+
+/-- The check of the standard convention on an allocated program `P` for arm64, which passes when
+`o.abi` is off. -/
+def Compile.a64AbiOk (o : Compile.Options) (P : Lin.Prog) : Except String Unit :=
+  RegAlloc.Live.abiCheck (Compile.a64Cls o (Compile.a64C o)) P
+
 /-- The Lin pass of the arm64 backend: allocation at `(a64K o, a64C o)`, or at `(a64K o, 0)` when
 the selector refuses that. -/
 def Compile.a64Prep (o : Compile.Options) : Lin.Prog → Lin.Prog :=
-  Compile.prep o (RegAlloc.A64Reg.cls (Compile.a64K o) (Compile.a64C o))
-    (RegAlloc.A64Reg.cls (Compile.a64K o) 0)
-    (fun Q => (RegAlloc.A64Reg.select (Compile.a64K o) (Compile.a64C o) Q o.sel).isOk)
+  Compile.prep o (Compile.a64Cls o (Compile.a64C o)) (Compile.a64Cls o 0)
+    (fun Q => (Compile.guarded (Compile.a64AbiOk o Q)
+      (RegAlloc.A64Reg.select (Compile.a64K o) (Compile.a64C o) Q o.selA64)).isOk)
 
 /-- The arm64 backend, which allocates with `a64K o` preserved and `a64C o` caller-saved register
 locations, selects with `A64Reg.selectFb`, which falls back to preserved locations only and then
@@ -515,31 +548,42 @@ def a64Backend (o : Compile.Options := {}) : Backend where
   target := arm64Linux
   arch := A64.arch
   prep := Compile.a64Prep o
-  select P := RegAlloc.A64Reg.selectFb (Compile.a64K o) (Compile.a64C o) P o.sel
-  budgetOk P := RegAlloc.A64Reg.budgetOk (Compile.a64K o) (Compile.a64C o) P o.sel
+  select P := Compile.guarded (Compile.a64AbiOk o P)
+    (RegAlloc.A64Reg.selectFb (Compile.a64K o) (Compile.a64C o) P o.selA64)
+  budgetOk P := RegAlloc.A64Reg.budgetOk (Compile.a64K o) (Compile.a64C o) P o.selA64
   budgetMsg := "compile: the selected code needs more instructions per reactor step than the cost model A64.κ charges"
   asm := A64.asm
-  linkConfig P := Compile.linkConfigA64W (RegAlloc.A64Reg.kcUsed (Compile.a64K o) (Compile.a64C o) P o.sel).1
-    (RegAlloc.A64Reg.kcUsed (Compile.a64K o) (Compile.a64C o) P o.sel).2 P
-  run := Compile.runWith o (RegAlloc.A64Reg.cls (Compile.a64K o) (Compile.a64C o))
-    (RegAlloc.A64Reg.cls (Compile.a64K o) 0)
-    (fun Q => RegAlloc.A64Reg.select (Compile.a64K o) (Compile.a64C o) Q o.sel)
-    (fun Q => let (r, kc) := RegAlloc.A64Reg.selKc (Compile.a64K o) (Compile.a64C o) Q o.sel
-      r.map fun A => (A, RegAlloc.A64Reg.budgetAt kc Q o.sel, Compile.linkConfigA64W kc.1 kc.2 Q))
-    (fun Q A => (A, RegAlloc.A64Reg.budgetAt (Compile.a64K o, Compile.a64C o) Q o.sel,
+  linkConfig P := Compile.linkConfigA64W (RegAlloc.A64Reg.kcUsed (Compile.a64K o) (Compile.a64C o) P o.selA64).1
+    (RegAlloc.A64Reg.kcUsed (Compile.a64K o) (Compile.a64C o) P o.selA64).2 P
+  run := Compile.runWith o (Compile.a64Cls o (Compile.a64C o)) (Compile.a64Cls o 0)
+    (fun Q => Compile.guarded (Compile.a64AbiOk o Q)
+      (RegAlloc.A64Reg.select (Compile.a64K o) (Compile.a64C o) Q o.selA64))
+    (fun Q => Compile.guarded (Compile.a64AbiOk o Q)
+      (let (r, kc) := RegAlloc.A64Reg.selKc (Compile.a64K o) (Compile.a64C o) Q o.selA64
+      r.map fun A => (A, RegAlloc.A64Reg.budgetAt kc Q o.selA64, Compile.linkConfigA64W kc.1 kc.2 Q)))
+    (fun Q A => (A, RegAlloc.A64Reg.budgetAt (Compile.a64K o, Compile.a64C o) Q o.selA64,
       Compile.linkConfigA64W (Compile.a64K o) (Compile.a64C o) Q))
   run_eq P := Compile.runWith_eq
-    (F := fun Q => (RegAlloc.A64Reg.selectFb (Compile.a64K o) (Compile.a64C o) Q o.sel).map fun A =>
-      (A, RegAlloc.A64Reg.budgetOk (Compile.a64K o) (Compile.a64C o) Q o.sel,
-        Compile.linkConfigA64W (RegAlloc.A64Reg.kcUsed (Compile.a64K o) (Compile.a64C o) Q o.sel).1
-          (RegAlloc.A64Reg.kcUsed (Compile.a64K o) (Compile.a64C o) Q o.sel).2 Q))
-    (fun Q => by simp only [RegAlloc.A64Reg.selKc_eq, RegAlloc.A64Reg.budgetOk_eq_fast]; rfl)
+    (F := fun Q => (Compile.guarded (Compile.a64AbiOk o Q)
+      (RegAlloc.A64Reg.selectFb (Compile.a64K o) (Compile.a64C o) Q o.selA64)).map fun A =>
+      (A, RegAlloc.A64Reg.budgetOk (Compile.a64K o) (Compile.a64C o) Q o.selA64,
+        Compile.linkConfigA64W (RegAlloc.A64Reg.kcUsed (Compile.a64K o) (Compile.a64C o) Q o.selA64).1
+          (RegAlloc.A64Reg.kcUsed (Compile.a64K o) (Compile.a64C o) Q o.selA64).2 Q))
+    (fun Q => by
+      simp only [RegAlloc.A64Reg.selKc_eq, RegAlloc.A64Reg.budgetOk_eq_fast, Compile.guarded]
+      cases Compile.a64AbiOk o Q <;> rfl)
     (fun Q A h => by
-      have hok : (RegAlloc.A64Reg.select (Compile.a64K o) (Compile.a64C o) Q o.sel).isOk = true := by
-        rw [h]; rfl
-      simp only [RegAlloc.A64Reg.selectFb, Sel.selectFb, RegAlloc.A64Reg.kcUsed_of_ok hok, h,
-        RegAlloc.A64Reg.budgetOk_eq_fast, RegAlloc.A64Reg.budgetOkFast]
-      rfl)
+      have h' := Compile.guarded_ok h
+      have hok : (RegAlloc.A64Reg.select (Compile.a64K o) (Compile.a64C o) Q o.selA64).isOk = true := by
+        rw [h']; rfl
+      revert h
+      simp only [Compile.guarded]
+      cases Compile.a64AbiOk o Q
+      · intro h; cases h
+      · intro _
+        simp only [Except.bind, RegAlloc.A64Reg.selectFb, Sel.selectFb, RegAlloc.A64Reg.kcUsed_of_ok hok, h',
+          RegAlloc.A64Reg.budgetOk_eq_fast, RegAlloc.A64Reg.budgetOkFast]
+        rfl)
 
 /-- The register locations of RV64 under options `o` (none with allocation off). -/
 def Compile.rv64K (o : Compile.Options) : Nat :=

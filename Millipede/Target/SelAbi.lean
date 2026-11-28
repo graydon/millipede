@@ -114,6 +114,28 @@ theorem mem_keepMoves {R : Type} {ent : Nat → Bool} {res : Nat → R} {pl : Op
     unfold keepMoves
     split <;> simp [this]
 
+/-- The save set of function `fn` of `P` under the standard convention with `k` preserved
+locations: the preserved locations of its frame that its code changes, in increasing order. -/
+def abiSaveList (k : Nat) (P : Lin.Prog) (fn : Lin.Fn) : List Nat :=
+  (List.range k).filter fun x => RegAlloc.Live.saves (RegAlloc.retLen P) P k fn x && decide (x < fn.frame)
+
+theorem abiSaveList_length_le (k : Nat) (P : Lin.Prog) (fn : Lin.Fn) :
+    (abiSaveList k P fn).length ≤ min k fn.frame := by
+  unfold abiSaveList
+  generalize RegAlloc.Live.saves (RegAlloc.retLen P) P k fn = p
+  induction k with
+  | zero => simp
+  | succ n ih =>
+    rw [List.range_succ, List.filter_append, List.length_append]
+    by_cases h : n < fn.frame <;> cases hp : p n <;> simp [List.filter, h, hp] <;> omega
+
+/-- Under a convention whose save set is `abiSaves`, the save list of a function is its
+`abiSaveList`. -/
+theorem saveList_of_saves {C : Conv A} (hs : C.saves = abiSaves C.k) {P : Lin.Prog} {g : Nat}
+    {fn : Lin.Fn} (hg : P.funs[g]? = some fn) : saveList C P g = abiSaveList C.k P fn := by
+  simp only [saveList, abiSaveList, hs]
+  congr 1; funext x; simp [abiSaves, hg]
+
 /-- The pieces of an ISA's call and return code under the standard convention, over the
 operations `O`. -/
 structure AbiOps (A : Asm.Arch) (O : Ops A) where

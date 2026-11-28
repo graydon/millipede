@@ -77,10 +77,10 @@ theorem CallAgree.keep (H : CallAgree V P' lv lv' i i' π fn) {g : Nat} {a : Lis
   rw [RegAlloc.Live.callKeep, H.frame, H.ret_g h, hf, RegAlloc.natAt_retLens_eq]
   funext x; simp [RegAlloc.Live.keepCall, H.liveIn]
 
-/-- The save set of the renamed function under the standard convention on x64 is its module's,
+/-- The save set of the renamed function under the standard convention is its module's,
 because an instruction changes the same locations in both, a call its callee's returned words. -/
-theorem CallAgree.x64_saveList (H : CallAgree V P' lv lv' i i' π fn) (k : Nat) (n : String) :
-    X64.abiSaveList k P' (fn.renN π n) = X64.abiSaveList k V fn := by
+theorem CallAgree.abiSaveList_eq (H : CallAgree V P' lv lv' i i' π fn) (k : Nat) (n : String) :
+    Sel.abiSaveList k P' (fn.renN π n) = Sel.abiSaveList k V fn := by
   have key : ∀ x, fn.code.any (fun ins => RegAlloc.Live.changes (RegAlloc.retLen P') P'
       (ins.ren π) x) = fn.code.any (fun ins => RegAlloc.Live.changes (RegAlloc.retLen V) V ins x) := by
     intro x
@@ -89,7 +89,7 @@ theorem CallAgree.x64_saveList (H : CallAgree V P' lv lv' i i' π fn) (k : Nat) 
     cases ins with
     | call g a d => simp [Lin.Instr.ren, RegAlloc.Live.changes, RegAlloc.Live.defsBy, H.ret_g hins]
     | _ => rfl
-  simp only [X64.abiSaveList, RegAlloc.Live.saves, Lin.Fn.renN, List.any_map, Function.comp_def,
+  simp only [Sel.abiSaveList, RegAlloc.Live.saves, Lin.Fn.renN, List.any_map, Function.comp_def,
     key]
   rfl
 
@@ -121,7 +121,7 @@ theorem x64_instrs_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv' i
       cases (X64.abiOps k c mb).argLd k c 0 (RegAlloc.Live.liveIn (some lv) g 0) (List.drop k a) <;> simp [hg.1, hg.2]
     · rfl
   | ret =>
-    simp only [X64.instrs, X64.instrsArr, Sel.jumpLabel, Lin.Instr.ren, H.x64_saveList]
+    simp only [X64.instrs, X64.instrsArr, Sel.jumpLabel, Lin.Instr.ren, H.abiSaveList_eq]
     rfl
   | jmp l => simp [X64.instrs, X64.instrsArr, Sel.jumpLabel, Sel.jumpSilentAt_eq H.self,
       Lin.Instr.ren, Lin.Fn.renN, jumpSilent_ren]
@@ -142,10 +142,19 @@ theorem a64_instrs_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv' i
         fn x := by
   cases x with
   | call g a d =>
+    have hg := (H.callee g a d hx).1
     simp only [Lin.Instr.ren, RegAlloc.A64Reg.instrs, RegAlloc.A64Reg.instrsArr, H.keep hx,
       H.frame_g hx, H.liveIn_g hx, Sel.natAt_frames_eq, hfar]
-    simp [Sel.CallOps.callIs]
-  | ret => simp only [Lin.Instr.ren, RegAlloc.A64Reg.instrs, RegAlloc.A64Reg.instrsArr, hfar]; rfl
+    split
+    · cases hv : V.funs[g]? <;> cases hp : P'.funs[π g]? <;> simp only [hv, hp] at hg ⊢ <;>
+        simp at hg
+      cases (RegAlloc.A64Reg.abiOps k c mb false).argLd k c 0 (RegAlloc.Live.liveIn (some lv) g 0)
+        (List.drop k a) <;> simp [hg.1, hg.2]
+    · simp [Sel.CallOps.callIs]
+  | ret =>
+    simp only [Lin.Instr.ren, RegAlloc.A64Reg.instrs, RegAlloc.A64Reg.instrsArr, hfar,
+      RegAlloc.A64Reg.abiRet, H.abiSaveList_eq]
+    rfl
   | jmp l => simp [RegAlloc.A64Reg.instrs, RegAlloc.A64Reg.instrsArr, Sel.jumpLabel,
       Sel.jumpSilentAt_eq H.self, Lin.Instr.ren, Lin.Fn.renN, jumpSilent_ren]
   | jz o l => simp [RegAlloc.A64Reg.instrs, RegAlloc.A64Reg.instrsArr, Sel.jumpLabel,

@@ -1,6 +1,6 @@
 module
 
-public import Millipede.RegAlloc.A64CallLaws
+public import Millipede.RegAlloc.A64RegAbi
 public import Millipede.Target.SelInit
 
 @[expose] public section
@@ -104,25 +104,51 @@ theorem entry_okP (pl : Plat) (k c : Nat) (mb : Sel.Flags) (hk : k ≤ 10 ∧ c 
   have hgt := A64.fw_gt W
   have htop := hI.region.top
   have ha4 : m₀.regs.pc % 4 = 0 := hI.aligned f hmem _ hσ
-  replace hr : Asm.resolveAt A64.arch (f.refAddr σ m₀.regs.pc) m₀.regs.pc (A64.ops (A64.entryIs W)) = some is := by
-    rw [← hW]; exact hr
+  obtain ⟨ss, hss⟩ : ∃ ss, (if mb.abi then Sel.abiSaveList k P fn else []) = ss := ⟨_, rfl⟩
+  have hssk : ∀ x ∈ ss, x < k ∧ x < W := by
+    rw [← hss]
+    cases hab : mb.abi
+    · simp
+    · intro x hx
+      have hx' : x ∈ Sel.saveList (conv k c mb pl) P P.main := by
+        rw [Sel.saveList_of_saves (conv_saves_abi hab) hfn]; simpa using hx
+      have := save_bound hfn hx'; rw [hW] at this; exact this
+  replace hr : Asm.resolveAt A64.arch (f.refAddr σ m₀.regs.pc) m₀.regs.pc
+      (A64.ops (A64.entryIs W ++ saveIs ss)) = some is := by
+    rw [← hW, ← hss]; exact hr
   obtain rfl := A64.resolveAt_ops_inv hr
-  obtain ⟨t, hrun, hsp, hpc, hw, hF, hwx, hlow, hR', -, hrest, hall, hregs⟩ :=
+  obtain ⟨c₁, c₂, rfl, he₁, he₂⟩ := Sel.encodeAll_append _ _ _ hen
+  obtain ⟨hc₁, hc₂⟩ := Sel.codeAt_append _ _ _ _ hcode
+  obtain ⟨t₁, hrun1, hsp1, hpc1, hw1, hF1, hwx1, hlow1, hR1, -, hrest1, hall1, hregs1⟩ :=
     A64.run_entry (ω := ω) cy (F := W) (by unfold A64.maxFrame at hsm ⊢; omega) hfit
       (Nat.le_refl _) hI.region hI.sp hI.lo16 hI.even
-      (by rw [hI.world]; rfl) ha4 hI.wx hen hcode
+      (by rw [hI.world]; rfl) ha4 hI.wx he₁ hc₁
   have hj2 : (N - A64.fw W) % 2 = 0 := by
     have := hI.even; have := A64.fw_even W; omega
+  obtain ⟨t, hr2, hw2, hx2, -, hR', hF2, hl2, -, hq2⟩ := run_saveIs (ω := ω) (j := N - A64.fw W) ss t₁
+    (fun x hx => by have := hssk x hx; omega) hsp1
+    (by rw [hsp1]; exact A64.wa16 hI.lo16 hj2 (by omega)) hR1 (by rw [hw1, hI.world]; rfl)
+    (by rw [hpc1]; exact A64.aligned_add ha4 (Nat.mul_mod_right 4 _))
+  obtain ⟨hrun2, -, hwx, hpc2, hall2⟩ := Sel.run_straight (A := A64.arch) (abi := A64.linux) A64.laws
+    (cy + (A64.entryIs W).length) hwx1 he₂
+    (by show t₁.mem.CodeAt t₁.regs.pc c₂
+        rw [hpc1, ← A64.encodeAll_length he₁]; exact Sel.codeAt_frame hI.wx hF1 _ _ hc₂)
+    (A64.straight_all (saveIs_plain ss)) hr2
+  have hsp : t.regs.x 31 = Sel.wa lo (N - A64.fw W) := by rw [hx2 _ (by decide)]; exact hsp1
+  have hF := hF1.trans hF2
+  have hlow := hlow1.trans hl2
   have hM : Sel.MatchAt (conv k c mb pl) P A σ lo N P.init t fn f m₀.regs.pc (N - A64.fw W) := by
-    refine ⟨hw.trans hI.world, rfl, hwx, Sel.loaded_frame hI.loaded hI.wx hF, hR', hfn, hf, hσ,
-      ⟨ha4, hI.lo16, hj2⟩, Nat.zero_le _, ?_, hsp, ?_, ?_, rfl,
+    refine ⟨hw2.trans (hw1.trans hI.world), rfl, hwx, Sel.loaded_frame hI.loaded hI.wx hF, hR', hfn,
+      hf, hσ, ⟨ha4, hI.lo16, hj2⟩, Nat.zero_le _, ?_, hsp, ?_, ?_, rfl,
       Sel.dataOk_keep (by omega) (Sel.dataOk_init_mem (by rw [Sel.select_bss (select_ok hsel)]; exact List.mem_cons_self) hI.bss hI.below) hF hlow,
       hI.aligned, trivial,
       pl.sys_frame _ _ _ hsys hF, fun i y hy => ⟨(hscr i y hy).1, (hscr i y hy).2.1,
         by rw [Sel.writable_frame hF]; exact (hscr i y hy).2.2⟩⟩
-    · show t.regs.pc = m₀.regs.pc + UInt64.ofNat (f.labelOff 0)
-      rw [hpc, Asm.Fn.labelOff, hsf.entry]
-      simp [Asm.blocksOff, selector, calls, A64.seqSize_si, A64.ops, List.length_map, hW]
+    · have hpc2' : t.regs.pc = t₁.regs.pc + UInt64.ofNat c₂.length := hpc2
+      show t.regs.pc = m₀.regs.pc + UInt64.ofNat (f.labelOff 0)
+      rw [hpc2', hpc1, A64.encodeAll_length he₂, Asm.Fn.labelOff, hsf.entry]
+      simp [Asm.blocksOff, selector, abiEntry, hss, hW, A64.seqSize_si, A64.ops, List.length_map,
+        UInt64.add_assoc, Nat.mul_add]
     · show _ ∧ _
       rw [show Sel.calleeFrame P P.init.fn = fn.frame from Sel.calleeFrame_eq hfn]
       refine ⟨by show N - A64.fw W + A64.fw (Sel.frameW k c fn.frame) = N; rw [hW]; omega,
@@ -130,27 +156,35 @@ theorem entry_okP (pl : Plat) (k c : Nat) (mb : Sel.Flags) (hk : k ≤ 10 ∧ c 
       show (if x < k + c then t.regs.x (loc k x) else _) = 0
       split
       · rename_i hxk
-        rw [hregs _ (loc_ne31 hk hxk) (loc_ne hk hxk (by decide)), hz x hxk]
+        rw [hx2 _ (loc_ne hk hxk (by decide)), hregs1 _ (loc_ne31 hk hxk) (loc_ne hk hxk (by decide)),
+          hz x hxk]
       · rename_i hxk
         have := Sel.slot_lt_frameW (c := c) hx (by simp at hxk; omega)
         rw [hW] at this
         have hz' := hI.zero fn hfn (x - c) (by rw [hW]; omega); rw [hW] at hz'
         show Sel.word t.mem lo (N - A64.fw W + x - c) = 0
         rw [show N - A64.fw W + x - c = N - A64.fw W + (x - c) by omega,
-          hrest _ (by omega) (by omega), hz']
+          hq2 _ (by omega) (fun y hy => by have := hssk y hy; simp at hxk; omega),
+          hrest1 _ (by omega) (by omega), hz']
     · simp only [Lin.State.depth, Lin.Prog.init, List.map_nil, List.sum_nil,
         Lin.Prog.frameBytes, hfn]
       show 8 * (N - A64.fw W) + (A64.fsize (Sel.frameW k c fn.frame) + 0) = 8 * N + 0
       rw [hW, A64.fsize_eq]; omega
   have sb : ∀ x : State, ∀ i, N - A64.fw W ≤ i → i ≤ N → x.regs.x 31 = Sel.wa lo i →
       Sel.SpBound (conv k c mb pl) P lo N x := fun x i h1 h2 h3 => Sel.spBound_of_match hM h1 h2 h3
-  have hcf : (counts k c mb (Live.of P) pl).entry P = (A64.entryIs W).length := by
-    show A64.entryLen (Sel.frameW k c (Sel.calleeFrame P P.main)) = _
-    rw [Sel.calleeFrame_eq hfn, hW]; rfl
-  rw [hcf]
-  exact ⟨t, hrun, ⟨_, _, _, _, hM⟩, Sel.RunAll.mono (fun (x : State)
+  have hcf : (counts k c mb (Live.of P) pl).entry P = (A64.entryIs W).length + (saveIs ss).length := by
+    rw [saveIs_length fun x hx => by have := hssk x hx; omega, ← hss]
+    simp only [counts, Sel.calleeFrame_eq hfn, hW, hfn, A64.entryLen]
+    cases mb.abi <;> simp
+  have L := (⟨hrun1, Sel.RunAll.mono (fun (x : State)
     (h : x.regs.x 31 = Sel.wa lo N ∨ x.regs.x 31 = Sel.wa lo (N - A64.fw W)) => h.elim
-    (sb x N (by omega) (Nat.le_refl _)) (sb x _ (Nat.le_refl _) (by omega))) hall⟩
+    (sb x N (by omega) (Nat.le_refl _)) (sb x _ (Nat.le_refl _) (by omega))) hall1⟩ :
+      Sel.Leg (A := A64.arch) A64.linux ω (Sel.SpBound (conv k c mb pl) P lo N) m₀ cy _ t₁).trans
+    (⟨hrun2, hall2.mono fun x hx => sb x _ (Nat.le_refl _) (by omega) (hx.trans hsp1)⟩ :
+      Sel.Leg (A := A64.arch) A64.linux ω (Sel.SpBound (conv k c mb pl) P lo N) t₁
+        (cy + (A64.entryIs W).length) _ t)
+  rw [hcf]
+  exact ⟨t, L.run, ⟨_, _, _, _, hM⟩, L.all⟩
 
 /-- `main`'s entry sequence establishes the relation on Linux. -/
 theorem entry_ok (k c : Nat) (mb : Sel.Flags) (hk : k ≤ 10 ∧ c ≤ 14) (P : Lin.Prog) (A : Asm.Prog A64.arch)
