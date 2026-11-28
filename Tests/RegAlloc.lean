@@ -366,7 +366,7 @@ def keepsUnsaved (P : Lin.Prog) (k : Nat) (ss : Lin.Fn → List Nat) : Nat → L
   = 6
 
 /-- The classes of `cls` with the first four slots fixed to the caller-saved locations. -/
-def clsPin : Alloc.Classes := { cls with pins := (List.range 4).map fun y => (y, y) }
+def clsPin : Alloc.Classes := { cls with pins := fun _ => (List.range 4).map fun y => (y, y) }
 
 /-- Whether function `g`'s entry live set lies in `[k, k + A)`, which `Live.entryIn` checks for
 every function. -/

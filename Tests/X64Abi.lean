@@ -18,7 +18,8 @@ trace is noticed.
 Without the Core passes `callProg` keeps its calls, and `clamp3` reads its last parameter and its
 memory address after a call, so both are copied at its entry; the image runs as the source, and
 the same allocation without the copies is refused by the selector. A value that a call passes
-to a parameter is allocated to the parameter's argument location, which saves moves. A call moves only the argument words its callee reads at entry. A Lin program whose `main`
+to a parameter is allocated to the parameter's argument location, which saves moves. The three
+word parameters of `clamp3` arrive in `rdi rsi rdx`, in System V order. A call moves only the argument words its callee reads at entry. A Lin program whose `main`
 reads a slot before writing it gets that slot set to zero at `main`'s entry, so the backend
 accepts it, and the convention's check refuses it without the zeros.
 -/
@@ -111,6 +112,24 @@ def allocHint (h : Bool) : Lin.Prog :=
 -- A value passed to a callee's parameter takes the parameter's argument location, so the
 -- selected code is shorter with the hint.
 #guard 0 < selLen (allocHint true) && selLen (allocHint true) < selLen (allocHint false)
+
+/-- The registers holding the word parameters at the entry of `clamp3` (function 1 of
+`callProg`, three word parameters in slots 16, 17 and 18) when the backend's classes `cl` allocate
+it under `oAbi0`, provided the checker accepts the allocation. -/
+def clamp3Regs (cl : RegAlloc.Alloc.Classes) : Option (List X64.Reg) :=
+  let k := Compile.x64K oAbi0
+  let cl := { cl with callerFirst := oAbi0.allocCf }
+  let P := RegAlloc.Alloc.prepare cl (linAt oAbi0 callProg)
+  let (P', maps, _) := RegAlloc.Alloc.allocate cl P
+  if !(RegAlloc.check P P' maps && RegAlloc.frameOk cl.k cl.c P P') then none else
+  [16, 17, 18].mapM fun y => (((maps.getD 1 #[]).getD 0 []).lookup y).map (X64.loc k)
+
+-- The three word parameters of `clamp3` arrive in `rdi rsi rdx`, the first three System V
+-- argument registers, and the pins of caller-saved locations in slot order would put them in
+-- `r8 r9 r10`.
+#guard clamp3Regs (Compile.x64Cls oAbi0 (Compile.x64C oAbi0)) == some [.rdi, .rsi, .rdx]
+#guard clamp3Regs { Compile.x64Cls oAbi0 (Compile.x64C oAbi0) with
+  pins := fun _ => [(16, 0), (17, 1), (18, 2), (0, 3)] } == some [.r8, .r9, .r10]
 
 -- Of six argument words whose callee reads only location `k + 5`, the call moves one: the five
 -- zeros are not loaded.

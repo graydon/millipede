@@ -61,11 +61,10 @@ but these gaps remain over libraries:
 - `BodyMap` and `Exp.mapCalls` rewrite the bodies that `callB` carries and go with it.
 
 Surface and tooling:
-- x64's standard convention, `Compile.Options.abi`, passes arguments in the registers of the
-  caller-saved locations, not those of System V, keeps no frame record and does not align `rsp`,
-  because `rbp` is a preserved location; `r15` is reserved and holds no location. The argument
-  registers hold the word parameters in reverse order, as the lowering places them in the callee's
-  slots, and the address of the callee's memory region last. arm64's standard convention under
+- x64's standard convention, `Compile.Options.abi`, passes word parameters in System V order
+  except that the fourth is in `r10`, not `rcx`, which is the selector's scratch register, and the
+  address of the callee's memory region after them; it keeps no frame record and does not align
+  `rsp`, because `rbp` is a preserved location, and `r15` is reserved and holds no location. arm64's standard convention under
   the same option passes arguments likewise in the registers of its first six caller-saved
   locations, `x4 … x7, x10, x11`, not in `x0 … x5`, and keeps `x30` in the frame's top word rather
   than a frame record `x29, x30`, because the default location map is unchanged; `x28` is reserved

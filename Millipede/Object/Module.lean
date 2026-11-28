@@ -304,21 +304,25 @@ def liveRow (rl : Nat → Nat) (entry : Nat → List Nat) (fn : Lin.Fn) : Array 
 /-! ## The passes of one module -/
 
 /-- Allocates the functions `own`, numbered from `base`, with the classes `cl`, as
-`Alloc.allocate` does, where the callees below `base` have the entry maps `imp`. -/
+`Alloc.allocate` does, where the callees below `base` have the entry maps `imp`. A function's
+pins follow the words of its first call in `own`, so an exported function its module never calls
+has none. -/
 def allocOwn (rl : Nat → Nat) (cl : RegAlloc.Alloc.Classes) (base : Nat) (imp : Nat → LocMap)
     (own : List Lin.Fn) : Array RegAlloc.Alloc.FnRes := Id.run do
+  let ws := RegAlloc.Alloc.callWords own
   let mut res : Array RegAlloc.Alloc.FnRes := #[]
   for fn in own do
     let entryMaps := fun g => if g < base then imp g else
       ((res[g - base]?).map fun r => r.maps.getD 0 []).getD []
     let entryLive := fun g => (entryMaps g).map (·.1)
-    let rh := RegAlloc.Alloc.allocFn rl cl false fn entryLive entryMaps
+    let w := ws.getD (base + res.size) 0
+    let rh := RegAlloc.Alloc.allocFn rl cl false fn entryLive entryMaps w
     let rn := RegAlloc.Alloc.allocFn rl { cl with resReg := fun _ => none, argReg := fun _ => none }
-      false fn entryLive entryMaps
+      false fn entryLive entryMaps w
     let r := if cl.c != 0 && Sel.frameW cl.k cl.c rn.fn.frame < Sel.frameW cl.k cl.c rh.fn.frame
       then rn else rh
     res := res.push (if r.fallback && cl.c != 0 then
-      RegAlloc.Alloc.allocFn rl cl true fn entryLive entryMaps else r)
+      RegAlloc.Alloc.allocFn rl cl true fn entryLive entryMaps w else r)
   return res
 
 /-- The live sets of the functions `own`, numbered from `base`, appended to `acc`, which holds

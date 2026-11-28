@@ -240,11 +240,12 @@ structure Classes where
   /-- Whether a value a call passes to a parameter in caller-saved location `l` of the callee's
   entry tries location `l` first. -/
   callHint : Bool := true
-  /-- The parameters fixed to argument locations, as pairs `(y, i)` of a slot and an argument
-  number: when slot `y` is live at a function's entry, its web gets location `k + i` if that
-  location is allowed for it, so a convention that passes argument `i` in caller-saved register
-  `i` needs no move at entry. -/
-  pins : List (Nat × Nat) := []
+  /-- The parameters fixed to argument locations in a function whose calls pass `w` words, as
+  pairs `(y, i)` of a slot and an argument number: when slot `y` is live at the function's entry,
+  its web gets location `k + i` if that location is allowed for it, so a convention that passes
+  argument `i` in caller-saved register `i` needs no move at entry. The pairs depend on `w`
+  because the slot of a word parameter depends on how many parameters the function has. -/
+  pins : Nat → List (Nat × Nat) := fun _ => []
   /-- Whether a pinned parameter `(y, i)` that is live after an instruction destroying location
   `k + i` is first copied at its function's entry (`EntryCopy`), so that the parameter can keep
   its argument location at entry and the copy takes another location. The same option sets to
@@ -262,9 +263,9 @@ def Classes.across (cl : Classes) (ins : Instr) (x : Nat) : Bool :=
   decide (cl.k ≤ x) && decide (x < cl.k + cl.c) && (cl.kill ins).1.contains (x - cl.k)
 
 /-- Allocate one function with the register classes `cl`, and with no caller-saved register when
-`noC`, where function `g` returns `rl g` words. -/
+`noC`, where function `g` returns `rl g` words and a call of `fn` passes `w` words. -/
 def allocFn (rl : Nat → Nat) (cl : Classes) (noC : Bool) (fn : Lin.Fn) (entryLive : Nat → List Nat)
-    (entryMaps : Nat → LocMap) : FnRes := Id.run do
+    (entryMaps : Nat → LocMap) (w : Nat) : FnRes := Id.run do
   let k := cl.k
   let K := cl.k + cl.c
   let n := fn.code.length
@@ -491,7 +492,7 @@ def allocFn (rl : Nat → Nat) (cl : Classes) (noC : Bool) (fn : Lin.Fn) (entryL
   let inGroup := groups.flatten
   for (y, nd) in nodeOf.getD 0 [] do
     let r := root nd
-    match cl.pins.lookup y with
+    match (cl.pins w).lookup y with
     | some i =>
       if i < cl.c && allowed r (k + i) && !inGroup.contains r then
         col := col.set! r (some (k + i))
@@ -547,10 +548,21 @@ def allocFn (rl : Nat → Nat) (cl : Classes) (noC : Bool) (fn : Lin.Fn) (entryL
   let rs := rootList.map colOf
   return ⟨fn', maps, (rs.filter (· < K)).length, (rs.filter (· ≥ K)).length, false⟩
 
+/-- The number of words the first call of each function in `fs` passes, by function number,
+where a function that no function of `fs` calls, or that has no entry, has 0. The words of a
+function's first call fix the slots of its word parameters. -/
+def callWords (fs : List Lin.Fn) : Array Nat :=
+  fs.foldl (fun t fn => fn.code.foldl (fun t i => match i with
+    | .call g args _ =>
+      let t := if g < t.size then t else t ++ Array.replicate (g + 1 - t.size) 0
+      if t[g]! = 0 then t.set! g args.length else t
+    | _ => t) t) #[]
+
 /-- Allocate a program with the register classes `cl` in every function. The result is the target
 program, the maps for the checker and the statistics of each function. -/
 def allocate (cl : Classes) (P : Prog) : Prog × Array (Array LocMap) × List FnRes := Id.run do
   let rl := Lin.natAt P.retLens
+  let ws := callWords P.funs
   let mut res : Array FnRes := #[]
   for fn in P.funs do
     let entryLive := fun g => ((res[g]?).map fun r => (r.maps.getD 0 []).map (·.1)).getD []
@@ -558,14 +570,15 @@ def allocate (cl : Classes) (P : Prog) : Prog × Array (Array LocMap) × List Fn
     -- The hints put values in caller-saved registers, which can lengthen a frame that would
     -- otherwise hold only preserved locations by the save words of all of them: keep the
     -- allocation without hints when its frame is shorter.
-    let rh := allocFn rl cl false fn entryLive entryMaps
+    let w := ws.getD res.size 0
+    let rh := allocFn rl cl false fn entryLive entryMaps w
     let rn := allocFn rl { cl with resReg := fun _ => none, argReg := fun _ => none, callHint := false } false fn
-      entryLive entryMaps
+      entryLive entryMaps w
     let r := if cl.c != 0 && Sel.frameW cl.k cl.c rn.fn.frame < Sel.frameW cl.k cl.c rh.fn.frame
       then rn else rh
     -- A function that keeps its slots would have some of them in caller-saved registers, which
     -- the selector refuses when they are live across a call: try it without those first.
-    res := res.push (if r.fallback && cl.c != 0 then allocFn rl cl true fn entryLive entryMaps else r)
+    res := res.push (if r.fallback && cl.c != 0 then allocFn rl cl true fn entryLive entryMaps w else r)
   let P' : Prog := { P with funs := res.toList.map (·.fn) }
   return (P', res.map (·.maps), res.toList)
 
@@ -597,10 +610,11 @@ open Lin (Instr Prog)
 when it is live at the entry and after an instruction that destroys location `cl.k + i`. -/
 def entryCopies (cl : Classes) (P : Prog) : Nat → List Nat :=
   let lv := Live.compute P
+  let ws := callWords P.funs
   let ys := (P.funs.zipIdx.map fun (fn, i) =>
     let code := fn.code.toArray
     let live := lv.getD i #[]
-    (cl.pins.filter fun (y, i) => (live.getD 0 []).contains y &&
+    ((cl.pins (ws.getD i 0)).filter fun (y, i) => (live.getD 0 []).contains y &&
       (List.range code.size).any fun pc =>
         (cl.kill code[pc]!).1.contains i && (live.getD (pc + 1) []).contains y).map (·.1)).toArray
   fun i => ys.getD i []

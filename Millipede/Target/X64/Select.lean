@@ -809,8 +809,9 @@ def selector (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (pl :
 an extern call destroys `rdi rsi rdx` (caller-saved registers 3, 4, 5), its arguments; a
 division destroys `rdx` and a remainder `rdi rsi rdx`. Returned words 2, 3, 4 are in `rdx rsi
 rdi` and system-call arguments 0, 1, 2 in `rdi rsi rdx`, which the allocator tries first for
-such a value (`resReg`, `argReg`). The parameters `pins` are fixed to argument locations. -/
-def cls (k c : Nat) (pins : List (Nat × Nat) := []) : RegAlloc.Alloc.Classes :=
+such a value (`resReg`, `argReg`). The parameters `pins w` of a function whose calls pass `w`
+words are fixed to argument locations. -/
+def cls (k c : Nat) (pins : Nat → List (Nat × Nat) := fun _ => []) : RegAlloc.Alloc.Classes :=
   { k, c, pins, kill := fun
       | .call .. => (List.range c, [])
       | .ext .. => ([3, 4, 5].filter (· < c), [])

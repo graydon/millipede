@@ -403,13 +403,21 @@ def Compile.x64K (o : Compile.Options) : Nat :=
 def Compile.x64C (o : Compile.Options) : Nat :=
   if o.regalloc then min (o.cregs.getD X64.cDefault) X64.maxC else 0
 
-/-- The parameters the x64 allocator fixes to argument locations under the standard convention,
-and none otherwise. The lowering passes a callee's word parameters in its slots from `Flat.FR`,
-and these take the first `x64C o - 1` argument locations, while the address of the callee's memory
-region, in its slot 0, takes the last. -/
-def Compile.x64Pins (o : Compile.Options) : List (Nat × Nat) :=
+/-- The caller-saved register location of System V argument `j` on x64, whose caller-saved
+registers are `r8 r9 r10 rdi rsi rdx` in order, or 6 past the sixth argument. -/
+def Compile.x64Sigma (j : Nat) : Nat := [3, 4, 5, 2, 0, 1].getD j 6
+
+/-- The parameters the x64 allocator fixes to argument locations under the standard convention
+in a function whose calls pass `w` words, and none otherwise. A call passes `Flat.FR` fixed words
+and then the callee's `q = w - Flat.FR` word parameters, and the lowering puts word parameter `m`
+in slot `Flat.FR + m` and the address of the callee's memory region in slot 0, so parameter `m`
+takes the `m`-th System V argument register and the address the next one. A pin whose location
+is not among the first `x64C o` is dropped. -/
+def Compile.x64Pins (o : Compile.Options) (w : Nat) : List (Nat × Nat) :=
   if o.abi && 0 < Compile.x64C o then
-    ((List.range (Compile.x64C o - 1)).map fun m => (Flat.FR + m, m)) ++ [(0, Compile.x64C o - 1)]
+    let q := w - Flat.FR
+    (((List.range q).map fun m => (Flat.FR + m, Compile.x64Sigma m)) ++
+      [(0, Compile.x64Sigma q)]).filter fun p => p.2 < Compile.x64C o
   else []
 
 /-- The x64 register classes with `c` caller-saved register locations under options `o`. Under
@@ -417,7 +425,7 @@ the standard convention the parameters are pinned to their argument locations, a
 after a call is copied at its function's entry, `main`'s slots read before written are zeroed at
 its entry, and a function may read at most `x64C o` argument words at entry. -/
 def Compile.x64Cls (o : Compile.Options) (c : Nat) : RegAlloc.Alloc.Classes :=
-  let cl := X64.cls (Compile.x64K o) c (if c = 0 then [] else Compile.x64Pins o)
+  let cl := X64.cls (Compile.x64K o) c (if c = 0 then fun _ => [] else Compile.x64Pins o)
   if o.abi then { cl with entryCopy := true, argWords := some (Compile.x64C o) } else cl
 
 /-- `x` after the check `chk`, which passes `x` on when the check passes. -/
