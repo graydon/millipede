@@ -270,9 +270,9 @@ mp def hdrName (s : &[UInt8; N]) (lo c : UInt64)
     ensures result = nameCode (win (Slots.bytes s s.len) lo c)
     : UInt64 := do
   let n := c -% lo
-  if n == 4 && eqAt (&s) lo (&tHost) true then return 1
-  if n == 14 && eqAt (&s) lo (&tCLen) true then return 2
-  if n == 10 && eqAt (&s) lo (&tConn) true then return 3
+  if n == 4 then return (if eqAt (&s) lo (&tHost) true then 1 else 0)
+  if n == 14 then return (if eqAt (&s) lo (&tCLen) true then 2 else 0)
+  if n == 10 then return (if eqAt (&s) lo (&tConn) true then 3 else 0)
   0
 
 mp prove hdrName.spec := by

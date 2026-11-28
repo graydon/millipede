@@ -101,11 +101,18 @@ abbrev win (B : List UInt8) (lo hi : Nat) : List UInt8 := (B.take hi).drop lo
 
 /-! ## The classes, as code -/
 
-/-- Whether `c` is a token character, as `tchar`. -/
+/-- The token characters below 64, as the bits of a word. -/
+def tcharLo : UInt64 := 0x03ff6cfa00000000
+
+/-- The token characters from 64 to 127, each `c` as bit `c - 64` of a word. -/
+def tcharHi : UInt64 := 0x57ffffffc7fffffe
+
+/-- Whether `c` is a token character, as `tchar`. A byte below 128 is tested as one bit of
+`tcharLo` or `tcharHi`, since a shift of a word takes its amount modulo 64, so the test costs a few
+operations whatever the byte. -/
 mp def isTchar (c : UInt8) : Bool :=
-  ('0' <= c && c <= '9') || ('A' <= c && c <= 'Z') || ('a' <= c && c <= 'z') ||
-  c == '!' || ('#' <= c && c <= '\'') || c == '*' || c == '+' || c == '-' || c == '.' ||
-  c == '^' || c == '_' || c == '`' || c == '|' || c == '~'
+  let w := if c < 64 then tcharLo else tcharHi
+  c < 128 && (w >>> c.toUInt64) &&& 1 == 1
 
 /-- A fact about every byte, checked by evaluation on the 256 bytes. -/
 theorem forall_byte {P : UInt8 → Prop} (h : ∀ n, n < 256 → P n.toUInt8) (c : UInt8) : P c := by
@@ -115,6 +122,11 @@ set_option maxRecDepth 8192 in
 theorem isTchar_eq (c : UInt8) : (isTchar c).run = tchar c :=
   forall_byte (P := fun c => (isTchar c).run = tchar c) (by decide) c
 
+set_option maxRecDepth 8192 in
+/-- A field character is a tab or a byte from a space up, except 127. -/
+theorem fchar_eq (c : UInt8) : (c == 9 || (32 ≤ c && c != 127)) = fchar c :=
+  forall_byte (P := fun c => (c == 9 || (32 ≤ c && c != 127)) = fchar c) (by decide) c
+
 set_option mp.autoSpec false in
 /-- Whether `c` is in the class `k`, as `inCls`. -/
 mp def clsHas (k : Cls) (c : UInt8) ensures result = inCls k c : Bool :=
@@ -122,14 +134,14 @@ mp def clsHas (k : Cls) (c : UInt8) ensures result = inCls k c : Bool :=
   | .byte b => c == b
   | .tchar => isTchar c
   | .vchar => '!' <= c && c <= '~'
-  | .fchar => c == '\t' || (' ' <= c && c <= '~') || 128 <= c
+  | .fchar => c == '\t' || (' ' <= c && c != 127)
   | .ows => c == ' ' || c == '\t'
   | .digit => '0' <= c && c <= '9'
 
 mp prove clsHas.spec := by
   intro k c
   exact Spec.triple_of_run fun _ => by
-    cases k <;> simp [clsHas, inCls, isTchar_eq, vchar, fchar, ows, digit] <;> rfl
+    cases k <;> simp [clsHas, inCls, isTchar_eq, vchar, ← fchar_eq, ows, digit] <;> rfl
 
 set_option mp.autoSpec false in
 /-- The byte with upper-case letters folded to lower case, as `lower`. -/

@@ -1,64 +1,33 @@
 module
 
 public import Examples.Httpd.LineCost
+public import Examples.Httpd.Content
 meta import Examples.Httpd.CostLib
 -- The cost theorems read the bodies of the functions they bound, and cite the contracts of the
 -- functions of Examples/Httpd/Bytes.lean without their bodies.
 import all Examples.Httpd.ReqLine
 import all Examples.Httpd.Bytes
 import all Examples.Httpd.Headers
+import all Examples.Httpd.Content
 
 @[expose] public section
 
 /-!
-# The cost of the checks of the request line and of a decimal value
+# The cost of the request line, the route and a decimal value
 
 `methodOk` searches the method `[0, i)` and `targetOk` the target `[i + 1, j)`, so each bound
 charges its search as one of the request line's bytes and the rest of the function its static cost.
-`scanCharge` is a cost contract of `scan` in a form that `Exp.callRef_steps_le` takes, which charges a
-search the bytes from `lo` to `hi`. `decAt` reads the digits of `[lo, hi)` one at a time and stops
-at `hi`, so its contract charges its loop the count `hi - lo + 1`. `versionAt`, `methodAt` and `RL.err` make no search.
+`parseReqLine` makes four searches of the line `[0, le)`, two itself and one in each of `methodOk`
+and `targetOk`, and `routeAt` makes one search of the target `[tlo, thi)`, so their contracts charge
+each search as one of that many bytes. Their proofs follow a run only through the calls that
+search, one construct at a time, and charge the rest of the term its static cost, which keeps the
+paths of the comparisons that follow from being split. `decAt` reads the digits of `[lo, hi)` one
+at a time and stops at `hi`, so its contract charges its loop the count `hi - lo + 1`.
 -/
 
 namespace Httpd
 
 open Millipede
-
-/-- `versionAt` makes no search. -/
-@[simp] theorem versionAt_costSum (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (c : Nat) (hb : Hb) :
-    (versionAt.exp N hN).costSum κ .nil (ovAt "Httpd.scan" c) hb = (versionAt.exp N hN).cost κ .nil hb :=
-  Exp.costSum_at_of_mentions _ _ _ _ _ _ (by
-    simp only [versionAt.exp, Exp.mentions, siteBase, instName, tHTTP.exp, eqAt_mentions]; simp)
-
-/-- `methodAt` makes no search. -/
-@[simp] theorem methodAt_costSum (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (c : Nat) (hb : Hb) :
-    (methodAt.exp N hN).costSum κ .nil (ovAt "Httpd.scan" c) hb = (methodAt.exp N hN).cost κ .nil hb :=
-  Exp.costSum_at_of_mentions _ _ _ _ _ _ (by
-    simp only [methodAt.exp, Exp.mentions, siteBase, instName, tGET.exp, tHEAD.exp, tPOST.exp,
-      eqAt_mentions]; simp)
-
-/-- `RL.err` makes no search. -/
-@[simp] theorem RL.err_costSum (κ : CostModel) (c : Nat) (hb : Hb) :
-    RL.err.exp.costSum κ .nil (ovAt "Httpd.scan" c) hb = RL.err.exp.cost κ .nil hb :=
-  Exp.costSum_at_of_mentions _ _ _ _ _ _ rfl
-
-/-- A search charged as one of the bytes from `lo` to `hi` when `lo ≤ hi`. -/
-def scanCharge (κ : CostModel) (N : Nat) (hN : N < 2 ^ 32) :
-    Env [Ty.bool, (⟨Cls⟩ : Ty), Ty.u64, Ty.u64, Ty.usize, (⟨UInt8⟩ : Ty).view N] → Nat :=
-  fun env => if (env.get Mem.here.there.there.there).toNat ≤ (env.get Mem.here.there.there).toNat then
-    scanAt κ ((env.get Mem.here.there.there).toNat - (env.get Mem.here.there.there.there).toNat + 2)
-    else (scan.exp N hN).cost κ .nil .copy
-
-theorem scan.costCharge (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) :
-    (scan.exp N hN).CostWithin .nil κ .nil .copy (scanCharge κ N hN) := by
-  intro ω env w
-  match env with
-  | .cons want (.cons k (.cons hi (.cons lo rest))) =>
-    by_cases hl : lo.toNat ≤ hi.toNat
-    · simp only [scanCharge, Env.get, hl, ite_true]
-      rw [← scanAt_eq N hN]; exact scan.costWithin N hN κ ω want k hi lo rest w hl
-    · simp only [scanCharge, Env.get, hl, ite_false]
-      exact Exp.exec_steps_le (S := .nil) (C := .nil) ω κ _ _ w
 
 /-- `methodOk` searches `[0, i)` once. -/
 theorem methodOk.costLe (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : Oracle) (w : World)
@@ -81,6 +50,91 @@ theorem targetOk.costLe (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : Oracl
   have s1 := scan_steps_le N hN κ ω .copy false .vchar j (i + 1) sl s w (m := m)
     (by rw [toNat_add_one_of_lt hij]; omega) (by rw [toNat_add_one_of_lt hij]; omega) rfl
   cost_close
+
+/-- `parseReqLine` searches the line `[0, le)` four times. -/
+theorem parseReqLine.costLe (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : Oracle) (w : World)
+    (s : Slots UInt8 N) (sl le : UInt64) (h1 : le.toNat ≤ sl.toNat) (h2 : sl.toNat ≤ N)
+    (h3 : ∀ k, k < sl.toNat → s.isFull k = true) (hb : Hb) :
+    ((parseReqLine.exp N hN).exec ω .nil κ .nil hb (.cons le (.cons sl (.cons s .nil))) w).steps ≤
+      (parseReqLine.exp N hN).costSum κ .nil (scanOv κ (le.toNat + 2)) hb := by
+  have e1 : Cls.byte.ctor.build (Env.cons 32 Env.nil) = Cls.byte 32 := rfl
+  have nm : ∀ b, siteBase (instName b [natKey N]) = siteBase b := fun b => siteBase_instName b _
+  delta parseReqLine.exp
+  refine Exp.let_steps_le_costSum _ _ _ _ _ _ _ _ (Exp.steps_le_costSum_at _ _ _ _ _ _ _ rfl _ _) ?_
+  refine Exp.callRefB_steps_le_costSum_at _ _ _ _ _ _ _ _ _ _ _ _ _ (nm _) ?_ ?_
+  · simp only [RArgs.denote, Atom.denote, Env.get, Place.get]
+    exact scan_steps_le N hN κ ω _ true _ le 0 sl s w (by simp) (by simp) rfl
+  simp only [Exp.exec_val, Exp.exec_world, scan.exp_denote, RArgs.denote, RArgs.writeBack, Atom.denote,
+    Env.get, Exp.denote, Args.denote, Place.get, e1]
+  have p1 := scan.post N hN s sl 0 le (.byte 32) true ⟨⟨by simp, h1⟩, h2, h3⟩
+  generalize (scan N hN s sl 0 le (.byte 32) true).run.fst = i at *
+  refine Exp.let_steps_le_costSum _ _ _ _ _ _ _ _ (Exp.steps_le_costSum_at _ _ _ _ _ _ _ rfl _ _) ?_
+  refine Exp.ite_steps_le_costSum _ _ _ _ _ _ _ _ _
+    (fun _ => Exp.steps_le_costSum_at _ _ _ _ _ _ _ rfl _ _) (fun hi => ?_)
+  simp only [Atom.denote, Env.get, Exp.denote, Prim.denote, Args.denote, decide_eq_false_iff_not,
+    UInt64.le_iff_toNat_le, Nat.not_le] at hi
+  refine Exp.let_steps_le_costSum _ _ _ _ _ _ _ _ (Exp.steps_le_costSum_at _ _ _ _ _ _ _ rfl _ _) ?_
+  refine Exp.let_steps_le_costSum _ _ _ _ _ _ _ _ (Exp.steps_le_costSum_at _ _ _ _ _ _ _ rfl _ _) ?_
+  refine Exp.callRefB_steps_le_costSum_at _ _ _ _ _ _ _ _ _ _ _ _ _ (nm _) ?_ ?_
+  · simp only [RArgs.denote, Atom.denote, Env.get, Place.get, Exp.denote, Prim.denote, Args.denote]
+    exact scan_steps_le N hN κ ω _ true _ le (i + 1) sl s w (by rw [toNat_add_one_of_lt hi]; omega)
+      (by omega) rfl
+  simp only [Exp.exec_val, Exp.exec_world, scan.exp_denote, RArgs.denote, RArgs.writeBack, Atom.denote,
+    Env.get, Exp.denote, Args.denote, Place.get, Prim.denote, e1]
+  have p2 := scan.post N hN s sl (i + 1) le (.byte 32) true
+    ⟨⟨by rw [toNat_add_one_of_lt hi]; omega, h1⟩, h2, h3⟩
+  generalize (scan N hN s sl (i + 1) le (.byte 32) true).run.fst = j at *
+  rw [toNat_add_one_of_lt hi] at p2
+  refine Exp.let_steps_le_costSum _ _ _ _ _ _ _ _ (Exp.steps_le_costSum_at _ _ _ _ _ _ _ rfl _ _) ?_
+  refine Exp.ite_steps_le_costSum _ _ _ _ _ _ _ _ _
+    (fun _ => Exp.steps_le_costSum_at _ _ _ _ _ _ _ rfl _ _) (fun hj => ?_)
+  simp only [Atom.denote, Env.get, Exp.denote, Prim.denote, Args.denote, decide_eq_false_iff_not,
+    UInt64.le_iff_toNat_le, Nat.not_le] at hj
+  refine Exp.let_steps_le_costSum _ _ _ _ _ _ _ _
+    (Exp.callRefB_steps_le_costSum_body _ _ _ _ _ _ _ _ _ _ _ _ _ (by rw [nm]; simp [siteBase])
+      ?_ (Exp.steps_le_costSum_at _ _ _ _ _ _ _ rfl _ _)) ?_
+  · simp only [RArgs.denote, Atom.denote, Env.get, Place.get]
+    exact methodOk.costLe N hN κ ω _ s sl i _ (by omega) _
+  refine Exp.ite_steps_le_costSum _ _ _ _ _ _ _ _ _
+    (fun _ => Exp.steps_le_costSum_at _ _ _ _ _ _ _ rfl _ _) (fun _ => ?_)
+  refine Exp.let_steps_le_costSum _ _ _ _ _ _ _ _
+    (Exp.callRefB_steps_le_costSum_body _ _ _ _ _ _ _ _ _ _ _ _ _ (by rw [nm]; simp [siteBase])
+      ?_ (Exp.steps_le_costSum_at _ _ _ _ _ _ _ rfl _ _)) ?_
+  · simp only [RArgs.denote, Atom.denote, Env.get, Place.get]
+    exact targetOk.costLe N hN κ ω _ s sl i j _ (by omega) (by omega) _
+  refine Exp.ite_steps_le_costSum _ _ _ _ _ _ _ _ _
+    (fun _ => Exp.steps_le_costSum_at _ _ _ _ _ _ _ rfl _ _) (fun _ => ?_)
+  refine Exp.steps_le_costSum_at _ _ _ _ _ _ _ ?_ _ _
+  simp only [Exp.mentions, siteBase_instName, versionAt.exp, methodAt.exp, tHTTP.exp, tGET.exp, tHEAD.exp,
+    tPOST.exp, eqAt_mentions, RL.err.exp]
+  simp [siteBase]
+
+/-- `routeAt` searches the target `[tlo, thi)` once. -/
+theorem routeAt.costLe (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : Oracle) (w : World)
+    (s : Slots UInt8 N) (sl tlo thi : UInt64) (h : tlo.toNat ≤ thi.toNat) (hb : Hb) :
+    ((routeAt.exp N hN).exec ω .nil κ .nil hb (.cons thi (.cons tlo (.cons sl (.cons s .nil)))) w).steps ≤
+      (routeAt.exp N hN).costSum κ .nil (scanOv κ (thi.toNat - tlo.toNat + 2)) hb := by
+  delta routeAt.exp
+  refine Exp.let_steps_le_costSum _ _ _ _ _ _ _ _ (Exp.steps_le_costSum_at _ _ _ _ _ _ _ rfl _ _) ?_
+  refine Exp.callRefB_steps_le_costSum_at _ _ _ _ _ _ _ _ _ _ _ _ _ (siteBase_instName _ _) ?_
+    (Exp.steps_le_costSum_at _ _ _ _ _ _ _ ?_ _ _)
+  · simp only [RArgs.denote, Atom.denote, Env.get, Place.get]
+    exact scan_steps_le N hN κ ω _ true _ thi tlo sl s w h (Nat.le_refl _) rfl
+  · simp only [Exp.mentions, siteBase_instName, eqAt_mentions, pRoot.exp, pIndex.exp, pHello.exp,
+      pStyle.exp, pCount.exp]
+    simp [siteBase]
+
+/-- `parseReqLine`'s cost contract: four searches of the line `[0, le)`. -/
+mp cost parseReqLine ≤ (parseReqLine.exp N hN).costSum κ .nil (scanOv κ (le.toNat + 2)) .copy := by
+  intro N hN κ ω w s sl le h
+  simp only [parseReqLine.req, Env.get] at h
+  exact parseReqLine.costLe N hN κ ω w s sl le h.1 h.2.1 h.2.2 .copy
+
+/-- `routeAt`'s cost contract: one search of the target `[tlo, thi)`. -/
+mp cost routeAt ≤ (routeAt.exp N hN).costSum κ .nil (scanOv κ (thi.toNat - tlo.toNat + 2)) .copy := by
+  intro N hN κ ω w s sl tlo thi h
+  simp only [routeAt.req, Env.get] at h
+  exact routeAt.costLe N hN κ ω w s sl tlo thi h.1.1 .copy
 
 /-- `decAt` reads the digits from `lo` and stops at `hi`: a run takes at most the steps that the
 static cost charges the same term with its loop's count `hi - lo + 1`. -/

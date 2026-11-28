@@ -14,13 +14,16 @@ a theorem proves it or when it is listed here.
 - `Httpd.Amplify.Statement` — Examples/Httpd/Amplify.lean — that the server takes at most 10,000
   steps per byte moved and 10,000 per extern call under `X64.κ`, counting its own steps and the
   kernel's declared cost of each call. `Program.amplification_of_potential` reduces it to a bound
-  on each reactor step with a potential on the root, and `findEnd`, `decAt`, `InBuf.compact` and `InBuf.fill` have contracts
-  by the bytes they examine or move (Examples/Httpd/FindCost.lean, ReqCost.lean, FillCost.lean).
-  Open: contracts of `parseReqLine` and `routeAt` by the request line, then of `classify`, and a
-  tighter bound on `parseHeaders`, which charges 51,966 steps per byte where a run takes about
-  4,960, because every search is charged its costliest class and each header line every name
-  comparison. Checked after every step of four runs by `#guard` in Tests/HttpdAmplify.lean, which
-  need at most 4,549 of the server's own steps per byte with 6,000 per call.
+  on each reactor step with a potential on the root, and `findEnd`, `decAt`, `parseReqLine`,
+  `routeAt`, `InBuf.compact` and `InBuf.fill` have contracts by the bytes they examine or move
+  (Examples/Httpd/FindCost.lean, ReqCost.lean, FillCost.lean). Open: the contract of `classify`,
+  the bound on each step from the root, and a tighter bound on `parseHeaders`, which charges 28,752
+  steps per byte of the header block, so these contracts support about 31,000 steps per byte where
+  10,000 are needed. Most of the charge is the constant of a header line divided by its least
+  length of three bytes, because each line is charged both comparisons of a `Connection` value and
+  a search is charged as one of the whole line. Checked after every step of four runs by `#guard`
+  in Tests/HttpdAmplify.lean, which stay within the bound with 3,859 steps per byte moved and 6,000
+  per call.
 - `X64.AbiAlign.Statement` — Millipede/Target/X64/SelectCall.lean — that under `mpc --abi` x64
   `rsp` is a multiple of 16 at every call. `X64.abiW_even` proves that each frame, with the return
   address of a function that returns, is an even number of words; the frame relation does not

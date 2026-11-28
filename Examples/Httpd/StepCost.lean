@@ -17,9 +17,9 @@ A reactor step of the server runs `stepR`, which calls `serveNext`, which calls 
 summary `stepσ` charges every other call that these three make the bound proved for its callee in
 Examples/Httpd/ServeCost.lean or Examples/Httpd/ClassifyCost.lean, so the static cost
 `httpd.step.costSum` reads the terms of the three functions only. A call of `parseHeaders` is
-charged 53,918,535 steps, which bounds the calls that meet its precondition. Since the server is
+charged 29,519,073 steps, which bounds the calls that meet its precondition. Since the server is
 safe, every call meets its callee's precondition, so `Exp.exec_steps_le_costSum` bounds each step by
-that static cost, which is 80,352,687 steps. `httpd.stepBound` states the round bound of
+that static cost, which is 41,527,113 steps. `httpd.stepBound` states the round bound of
 100,000,000, and `httpd.machineBound` carries it to the instructions that the x64 Linux image runs
 in each reactor step.
 -/
@@ -38,10 +38,10 @@ def stepσ : CostSummary := fun n =>
   else if n = "Httpd.findEnd$1024" then some fun _ => 1810627
   else if n = "Httpd.Dec.refuse" then some fun _ => 320
   else if n = "Httpd.Dec.more" then some fun _ => 370
-  else if n = "Httpd.scan$1024" then some fun _ => 4009156
-  else if n = "Httpd.parseReqLine$1024" then some fun _ => 16068246
-  else if n = "Httpd.routeAt$1024" then some fun _ => 4069178
-  else if n = "Httpd.parseHeaders$1024" then some fun _ => 53918535
+  else if n = "Httpd.scan$1024" then some fun _ => 1604804
+  else if n = "Httpd.parseReqLine$1024" then some fun _ => 6450838
+  else if n = "Httpd.routeAt$1024" then some fun _ => 1664826
+  else if n = "Httpd.parseHeaders$1024" then some fun _ => 29519073
   else none
 
 /-- Every call that `stepσ` charges stays within its charge. -/
@@ -61,7 +61,7 @@ theorem Program.stepSteps_le_costSum (p : Program) (hp : p.Safe) (ω : Oracle) (
   Exp.exec_steps_le_costSum ω κ σ p.step h p.stepHb _ _ ((hp ω).2 k)
 
 /-- The step's static cost under `stepσ`. -/
-theorem step_costSum : httpd.step.costSum X64.κ .nil stepσ httpd.stepHb = 80352687 := by
+theorem step_costSum : httpd.step.costSum X64.κ .nil stepσ httpd.stepHb = 41527113 := by
   decide +kernel
 
 /-- The server's reactor steps each take at most 100,000,000 steps of the source semantics under

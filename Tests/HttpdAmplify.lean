@@ -136,10 +136,10 @@ mp program httpdOld (root : Root) init initR step stepROld
 #guard (((drive httpd (burst pipeline) X64.κ 0 0 200).2.1.events.filter (·.sym = "write")).length ==
   2 * 37)
 
--- The step that answers the first request of the pipeline takes more than `ampA` steps for each
--- of the request's 27 bytes, so the bound holds only because the responses' bytes count too.
-#guard (drive httpd (burst pipeline) X64.κ 0 0 2).2.2.1 - (drive httpd (burst pipeline) X64.κ 0 0 1).2.2.1 >
-  27 * ampA
+-- The step that answers the first request of the pipeline takes between 9,000 and `ampA` steps
+-- for each of the request's 27 bytes, so the request's own bytes pay for it with little to spare.
+#guard (fun d => 27 * 9000 < d && d < 27 * ampA)
+  ((drive httpd (burst pipeline) X64.κ 0 0 2).2.2.1 - (drive httpd (burst pipeline) X64.κ 0 0 1).2.2.1)
 
 -- Each request is answered with 200, after 1024 reads, two writes, the end of the input and `exit`.
 #guard ((drive httpd (trickle request) X64.κ 0 0 1100).2.1.events.map (·.sym)).length == 1028
