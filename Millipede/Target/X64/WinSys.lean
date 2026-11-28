@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Target.X64.WinInit
+public import Millipede.Target.X64.WinRun
 
 @[expose] public section
 

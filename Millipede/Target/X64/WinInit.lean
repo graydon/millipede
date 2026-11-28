@@ -315,13 +315,27 @@ theorem sys {bs : List UInt8} (hw : fmt.write img = .ok bs) (e : UInt64) {σ : S
     (hD : ∀ D, σ endSym = some D → idataAt D = UInt64.ofNat (idataVa img)) :
     Sys σ ((loadImg img e).mem 12 windows.stackTop) := by
   have hL := k32Page_length
-  refine ⟨⟨Link.codeAt_of _ _ _ fun k hk => ?_, fun i hi => ?_⟩, fun D hD' i hi => ?_⟩
+  refine ⟨⟨Link.codeAt_of _ _ _ fun k hk => ?_, fun i hi => ?_⟩, fun D hD' => ⟨?_, fun i hi => ?_⟩⟩
   · have hk' : k < 4096 := by rw [hL] at hk; exact Nat.lt_trans hk (by decide)
     obtain ⟨h1, h2⟩ := hI.at_k32 hge hne e (i := k) hk'
     refine ⟨by simp only [Memory.executable, h1]; rfl, ?_⟩
     rw [h2, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hk]; rfl
   · obtain ⟨h1, h2⟩ := hI.at_k32 hge hne e (i := i) (by omega)
     exact ⟨by simp only [Memory.readable, h1]; rfl, by simp only [Memory.writable, h1]; rfl, h2⟩
+  · have h1 := hI.stack_le
+    have h2 : windows.stackTop.toNat < 2 ^ 47 := by decide
+    have h3 : (windows.stackTop.toNat / 2 ^ 12 - img.stackPages 12) * 2 ^ 12 ≤ windows.stackTop.toNat :=
+      Nat.le_trans (Nat.mul_le_mul_right _ (Nat.sub_le _ _)) (Nat.div_mul_le_self _ _)
+    have h4 := len_le (img := img)
+    have h5 : 112 ≤ idataLen img := by
+      have : 92 ≤ 8 * ((Pe.importOffsets Pe.Config.win64).length + 1) +
+          (8 * ((Pe.importOffsets Pe.Config.win64).length + 1) +
+            ((Pe.dllEntry Pe.Config.win64.dll).length + (Pe.nameTable Pe.Config.win64.funcs).length)) := by
+        decide
+      simp [idataLen, Pe.idata, Pe.DESC_LEN]; omega
+    rw [hD D hD', UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega),
+      Nat.add_assoc, show iatOff + iatBytes.length = 112 from rfl]
+    omega
   · have hl : iatBytes.length = 32 := by
       simp only [iatBytes, List.flatMap_cons, List.flatMap_nil, List.length_append, natBytes_length,
         List.length_nil]

@@ -222,6 +222,7 @@ public import Millipede.Format.Serve
 public import Millipede.Format.ServeCode
 public import Millipede.Target.X64.Windows
 public import Millipede.Target.X64.WinInit
+public import Millipede.Target.X64.WinRun
 public import Millipede.Target.A64.MacOS
 public import Millipede.Top.Platforms
 public import Millipede.Core.CostContract

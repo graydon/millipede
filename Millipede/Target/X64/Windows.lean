@@ -252,20 +252,22 @@ def iatBytes : List UInt8 :=
   [k32Addr 0, k32Addr 1, k32Addr 2, k32Addr 3].flatMap fun a => natBytes 8 a.toNat
 
 /-- What the routine relies on in memory: the model code at `k32Base`, executable and fixed, and
-the import address table, in the import section on the page after `mp_win_end`, holding the
-model functions' addresses and fixed. -/
+the import address table, in the import section on the page after `mp_win_end`, below `2^47` so
+that its addresses are canonical, holding the model functions' addresses and fixed. -/
 def Sys (σ : String → Option UInt64) (m : Memory) : Prop :=
   (m.CodeAt k32Base k32Page.bytes ∧ Load.Fixed m k32Base k32Page.bytes) ∧
-    ∀ D, σ endSym = some D → Load.Fixed m (idataAt D + UInt64.ofNat iatOff) iatBytes
+    ∀ D, σ endSym = some D → (idataAt D).toNat + iatOff + iatBytes.length ≤ 2 ^ 47 ∧
+      Load.Fixed m (idataAt D + UInt64.ofNat iatOff) iatBytes
 
 theorem Sys.frame {σ : String → Option UInt64} {m m' : Memory} (h : Sys σ m)
     (hF : Memory.Frame m m') : Sys σ m' :=
-  ⟨⟨Load.codeAt_frame h.1.2 h.1.1 hF, h.1.2.frame hF⟩, fun D hD => (h.2 D hD).frame hF⟩
+  ⟨⟨Load.codeAt_frame h.1.2 h.1.1 hF, h.1.2.frame hF⟩, fun D hD => ⟨(h.2 D hD).1, (h.2 D hD).2.frame hF⟩⟩
 
 /-- The bytes of stack below the deepest frame that a system call of the routine and the model code
-use: the return address, five saved registers, up to 8 bytes of alignment, the 80-byte frame, and
-the two words pushed to enter a function. -/
-def sysStack : Nat := 8 + 40 + 8 + 80 + 16
+use: the return address, five saved registers, up to 15 bytes of alignment, the 80-byte frame,
+and the two words pushed to enter a function. The alignment takes 15 bytes when `rsp` is not a
+multiple of 8, which the shared law allows. -/
+def sysStack : Nat := 8 + 40 + 15 + 80 + 16
 
 /-- An oracle whose result words a Windows function can report through `mp_win_sys`: each is
 a count below `2^63`, or `2^64 - 1` for a failure. -/
