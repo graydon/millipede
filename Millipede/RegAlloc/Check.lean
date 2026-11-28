@@ -150,6 +150,7 @@ def instrOk (rl : Nat → Nat) (maps : Array (Array LocMap)) (i pc : Nat) (ret r
     sym == sym' && nr == nr' && extsOk (mapOf maps i pc) args args' &&
       defOk (mapOf maps i pc) (mapOf maps i (pc + 1)) x x' (fun _ => false)
   | .tick t, .tick t' => t == t' && sub (mapOf maps i (pc + 1)) (mapOf maps i pc)
+  | .base x, .base x' => defOk (mapOf maps i pc) (mapOf maps i (pc + 1)) x x' (fun _ => false)
   | _, _ => false
 
 /-- `f k a b` for the elements of two lists of equal length, with the first at index `k`. -/
@@ -190,6 +191,7 @@ def instrWf (fa : Nat → Option Lin.Fn) (i fr len : Nat) : Instr → Bool
       | .outMem a l => opsBelow [a, l] fr
       | _ => true
   | .tick _ => true
+  | .base x => decide (x < fr)
 
 /-- `Lin.Prog.Wf`, decided. -/
 def wfCheck (P : Prog) : Bool :=

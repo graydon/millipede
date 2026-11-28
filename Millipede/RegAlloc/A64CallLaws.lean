@@ -421,7 +421,7 @@ theorem casesP (hk : k ≤ 10 ∧ c ≤ 14) (hpl : PlatOk pl) (hsel : select k c
     Sel.Cases (A := arch) linux (conv k c mb pl) P A σ lo N (Live.flex P) ((counts k c mb (Live.of P) pl).ins P)
       (selector k c mb (Live.of P) pl (Sel.fnSym P.main)) where
   mov := ((Sel.Ops.sim_mov (selOps_laws (lvo := Live.of P) hk) A64.asm_laws A64.laws (select_ok hsel) hwf).at _).of_eq
-    fun _ _ _ _ ⟨_, _, h⟩ => by subst h; rfl
+    fun _ _ _ _ ⟨_, _, h⟩ => by rcases h with rfl | ⟨rfl, rfl⟩ <;> rfl
   bin := ((Sel.Ops.sim_bin (selOps_laws (lvo := Live.of P) hk) A64.asm_laws A64.laws (select_ok hsel) hwf
     (clob_of_select hsel)).stepAt).of_eq
     fun _ _ _ _ ⟨_, _, _, _, h⟩ => by subst h; rfl

@@ -72,7 +72,7 @@ theorem cases (hk : k ≤ 12 ∧ c ≤ 10) (hsel : select k c P mb = .ok A) (hwf
       ((counts k c mb (Live.of P) (farOf k c P mb)).ins P)
       (selector k c mb (Live.of P) (farOf k c P mb)) where
   mov := ((Sel.Ops.sim_mov (selOps_laws (mb := mb) (lvo := Live.of P) hk) asm_laws laws
-    (select_ok hsel) hwf).at _).of_eq fun _ _ _ _ ⟨_, _, h⟩ => by subst h; rfl
+    (select_ok hsel) hwf).at _).of_eq fun _ _ _ _ ⟨_, _, h⟩ => by rcases h with rfl | ⟨rfl, rfl⟩ <;> rfl
   bin := ((Sel.Ops.sim_bin (selOps_laws (mb := mb) (lvo := Live.of P) hk) asm_laws laws
     (select_ok hsel) hwf (clob_of_select hsel)).stepAt).of_eq
     fun _ _ _ _ ⟨_, _, _, _, h⟩ => by subst h; rfl

@@ -43,7 +43,7 @@ def linRun (κ : CostModel) (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Γ t)
     (fuel : Nat) : Option (List UInt8 × List Event × Nat) :=
   let P := linOf e
   let bs := envBytes env
-  ((Lin.sem κ P).run ω ⟨P.main, 0, Frame.zero, [], fun a => bs.getD a.toNat 0, World.init, 0⟩
+  ((Lin.sem κ 0 P).run ω ⟨P.main, 0, Frame.zero, [], fun a => bs.getD a.toNat 0, World.init, 0⟩
     fuel).map fun s => (rd s.mem (ctxSize Γ) t.size, s.world.events, s.clock)
 
 /-- Whether the Lin run agrees with the source. -/
@@ -110,7 +110,7 @@ example : (linRun κ2 ωc exitLoop .nil 3000).map (·.2.1) = some [⟨"exit", [7
 /-- Runs a lowered and linearized program for `fuel` Lin steps and returns its events. -/
 def linEvents (κ : CostModel) (ω : Oracle) (p : Program) (fuel : Nat) : Option (List Event) :=
   let P := linearize (lowerProg p) p.memBytes
-  ((Lin.sem κ P).run ω P.init fuel).map (·.world.events)
+  ((Lin.sem κ 0 P).run ω P.init fuel).map (·.world.events)
 
 example : linEvents κ2 ωc hello 40 = some (hello.events ωc 5) := by decide +kernel
 example : linEvents κ1 ω0 hello 40 = some (helloEvents ω0) := by decide +kernel
@@ -151,7 +151,7 @@ def maxDepth (κ : CostModel) (ω : Oracle) (φ : FrameModel) (P : Lin.Prog) :
     Nat → Lin.State → Option Nat
   | 0, s => some (s.depth φ P)
   | n + 1, s =>
-    match Lin.step κ P ω s with
+    match Lin.step κ 0 P ω s with
     | none => none
     | some s' => (maxDepth κ ω φ P n s').map (max (s.depth φ P))
 
@@ -186,7 +186,7 @@ def memProg (M : Nat) (a : UInt64) : Lin.Prog :=
 /-- Runs a Lin program for `fuel` steps and returns slots 0 and 1 and the memory byte at 15, or
 `none` if the run got stuck. -/
 def runSlots (P : Lin.Prog) (fuel : Nat) : Option (UInt64 × UInt64 × UInt8) :=
-  ((Lin.sem κ1 P).run ω0 P.init fuel).map fun s => (s.frame 0, s.frame 1, s.mem 15)
+  ((Lin.sem κ1 0 P).run ω0 P.init fuel).map fun s => (s.frame 0, s.frame 1, s.mem 15)
 
 example : runSlots (memProg 16 8) 10 = some (0x77, 0x1122334455667788, 0x11) := by
   decide +kernel
@@ -229,7 +229,7 @@ example : ptCountLin.map (·.mem) = some ptCount.memBytes := by decide +kernel
 /-- The events and the root's bytes after `fuel` Lin steps, or `none` if the run got stuck. -/
 def linMemRun (P : Option Lin.Prog) (fuel : Nat) : Option (List Event × List UInt8) := do
   let P ← P
-  let s ← (Lin.sem κ2 P).run ωc P.init fuel
+  let s ← (Lin.sem κ2 0 P).run ωc P.init fuel
   pure (s.world.events, rd s.mem 0 16)
 
 -- Lin has the source trace, and the root at address 0 holds the source root's bytes, because
@@ -292,10 +292,10 @@ example (φ : FrameModel) (M : Nat) :
 /-- Every reachable state of the linearized `callProg` is within the static bound, which is
 within Core's stack measure. -/
 example (κ : CostModel) (φ : FrameModel) (ω : Oracle) (n : Nat) (s : Lin.State)
-    (hs : (Lin.sem κ (linearize (lowerProg callProg) callProg.memBytes)).run ω
+    (hs : (Lin.sem κ 0 (linearize (lowerProg callProg) callProg.memBytes)).run ω
       (linearize (lowerProg callProg) callProg.memBytes).init n = some s) :
     s.depth φ (linearize (lowerProg callProg) callProg.memBytes) ≤ callProg.stackBytes φ :=
-  Nat.le_trans (depth_le κ φ _ (linearize_callsDown _ _) ω n s hs)
+  Nat.le_trans (depth_le κ 0 φ _ (linearize_callsDown _ _) ω n s hs)
     (linearize_stackBytes_le φ callProg _)
 
 example (fp : Flat.Prog) (h : lower callProg = .ok fp) : (linearize fp callProg.memBytes).Wf :=

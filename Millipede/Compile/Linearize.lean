@@ -41,7 +41,7 @@ def Stmt.len : Stmt → Nat
   | .seq a b => Stmt.len a + Stmt.len b
   | .ite _ t e => Stmt.len t + Stmt.len e + 2
   | .while pre _ body => Stmt.len pre + Stmt.len body + 2
-  | .mov .. | .bin .. | .load .. | .store .. | .call .. | .ext .. | .tick _ => 1
+  | .mov .. | .bin .. | .load .. | .store .. | .call .. | .ext .. | .tick _ | .base _ => 1
 
 /-- The number of Lin instructions a statement in table form compiles to. -/
 def _root_.Millipede.Flat.Tab.Stmt.len : Flat.Tab.Stmt → Nat
@@ -49,7 +49,7 @@ def _root_.Millipede.Flat.Tab.Stmt.len : Flat.Tab.Stmt → Nat
   | .seq a b => a.len + b.len
   | .ite _ t e => t.len + e.len + 2
   | .while pre _ body => pre.len + body.len + 2
-  | .mov .. | .bin .. | .load .. | .store .. | .call .. | .ext .. | .tick _ => 1
+  | .mov .. | .bin .. | .load .. | .store .. | .call .. | .ext .. | .tick _ | .base _ => 1
 
 /-- Compiles a statement in table form placed at position `pc`. -/
 def linT : Flat.Tab.Stmt → Nat → List Instr
@@ -68,6 +68,7 @@ def linT : Flat.Tab.Stmt → Nat → List Instr
   | .call g args d, _ => [.call g args d]
   | .ext sym nr x args, _ => [.ext sym nr x args]
   | .tick t, _ => [.tick t]
+  | .base x, _ => [.base x]
 
 /-- The Lin function of a function of the table, whose code is its body followed by `ret`. -/
 def linFn (f : Flat.Tab.Fn) : Fn := ⟨f.name, f.frame, linT f.body 0 ++ [.ret], f.ret⟩
@@ -114,14 +115,14 @@ theorem linT_length : ∀ (s : Flat.Tab.Stmt) (pc : Nat), (linT s pc).length = s
     simp only [linT, List.length_append, linT_length pre, linT_length body, Flat.Tab.Stmt.len,
       List.length_singleton]
     omega
-  | .mov .., _ | .bin .., _ | .load .., _ | .store .., _ | .call .., _ | .ext .., _ | .tick _, _ =>
-    rfl
+  | .mov .., _ | .bin .., _ | .load .., _ | .store .., _ | .call .., _ | .ext .., _ | .tick _, _
+  | .base _, _ => rfl
 
 /-- A hoisted statement compiles to as many instructions as the Flat statement. -/
 theorem len_hoistS : ∀ (s : Stmt) (fs : List Flat.Tab.Fn), (Flat.Tab.hoistS s fs).1.len = Stmt.len s
   | .seq a b, fs | .ite _ a b, fs | .while a _ b, fs => by
     simp only [Flat.Tab.hoistS, Flat.Tab.Stmt.len, Stmt.len, len_hoistS a, len_hoistS b]
   | .skip, _ | .mov .., _ | .bin .., _ | .load .., _ | .store .., _ | .call .., _ | .ext .., _
-  | .tick _, _ => rfl
+  | .tick _, _ | .base _, _ => rfl
 
 end Millipede.Lin

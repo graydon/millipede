@@ -96,6 +96,7 @@ def unhoistS (fs : List Flat.Tab.Fn) : Nat → Flat.Tab.Stmt → Flat.Stmt
   | _, .bin op x a b => .bin op x a b
   | _, .load w x a off => .load w x a off
   | _, .store w a off b => .store w a off b
+  | _, .base x => .base x
   | n, .ite c a b => .ite c (unhoistS fs n a) (unhoistS fs n b)
   | n, .while a c b => .while (unhoistS fs n a) c (unhoistS fs n b)
   | 0, .call _ args d => .call "" 0 0 .skip [] args d
@@ -167,6 +168,7 @@ def hoistWith (same : Flat.Tab.Fn → Flat.Tab.Fn → Bool) :
   | .bin op x a b, fs => (.bin op x a b, fs)
   | .load w x a off, fs => (.load w x a off, fs)
   | .store w a off b, fs => (.store w a off b, fs)
+  | .base x, fs => (.base x, fs)
   | .ite c t e, fs =>
     let rt := hoistWith same t fs
     let re := hoistWith same e rt.2

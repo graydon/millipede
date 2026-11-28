@@ -2253,11 +2253,12 @@ def stepCode (p : Program) : Stmt :=
   if p.step.Conf (.whole 0) then lowerM p.step (.whole 0) [.own 0] S 0
   else .seq (lowerM p.step .none [.own 0] (S + S) S) (copyM S 0 S)
 
-/-- The main code of a lowered program. The main activation's base pointer is `0` and the root
-lives at offset `0`; `init` builds it in place and each step updates it. -/
+/-- The main code of a lowered program. It first sets the main activation's base pointer to the
+address of the data region, and the root lives at offset `0` from it. `init` builds the root in
+place and each step updates it. -/
 def lowerProg (p : Program) : Prog :=
   let S := p.State.size
-  ⟨.seq (lowerM p.init .none [] S 0) (.while .skip (.imm 1) (stepCode p)),
+  ⟨.seq (.base BP) (.seq (lowerM p.init .none [] S 0) (.while .skip (.imm 1) (stepCode p))),
     FR + max p.init.slotNeed p.step.slotNeed⟩
 
 /-- The memory lowering pass. It refuses programs outside the lowered fragment and programs whose

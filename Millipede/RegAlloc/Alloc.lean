@@ -107,6 +107,7 @@ def info (rl : Nat → Nat) (fn : Lin.Fn) (entry : Nat → List Nat) (pc : Nat) 
   | .ret => (fn.ret.flatMap opSlots, [], [])
   | .ext _ _ x args => (args.flatMap extSlots, [x], [pc + 1])
   | .tick _ => ([], [], [pc + 1])
+  | .base x => ([], [x], [pc + 1])
 
 /-- The live-in slots of every position, by backward iteration in which the sets only grow. -/
 def liveness (infos : Array (List Nat × List Nat × List Nat)) : Array (List Nat) := Id.run do
@@ -203,6 +204,7 @@ def rewrite (rl : Nat → Nat) (fn : Lin.Fn) (frame : Nat) (maps : Array LocMap)
         | none => .imm 0
       .call g args' (if rl g = 0 then 0 else defLoc pc d)
     | .ext sym nr x args => .ext sym nr (defLoc pc x) (args.map (renExt (M pc)))
+    | .base x => .base (defLoc pc x)
     | i => i
   { fn with frame := frame, code := code, ret := fn.ret.map (ren (M retPc)) }
 

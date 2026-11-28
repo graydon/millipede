@@ -168,8 +168,8 @@ structure Lock (P P' : Prog) (k c : Nat) where
   ltWf : WellFounded lt
   R : Idx → Lin.State → Lin.State → Prop
   init : ∃ i, R i P.init P'.init
-  step : ∀ {κ ω i s t s'}, R i s t → Lin.step κ P ω s = some s' →
-    (∃ j t', Lin.step κ P' ω t = some t' ∧ R j s' t' ∧ t'.clock + s.clock ≤ t.clock + s'.clock) ∨
+  step : ∀ {κ D ω i s t s'}, R i s t → Lin.step κ D P ω s = some s' →
+    (∃ j t', Lin.step κ D P' ω t = some t' ∧ R j s' t' ∧ t'.clock + s.clock ≤ t.clock + s'.clock) ∨
       (∃ j, lt j i ∧ R j s' t)
   world : ∀ {i s t}, R i s t → t.world = s.world
   boundary : ∀ {i s t}, R i s t → s.stack = [] →
@@ -183,8 +183,8 @@ the other laws of `Lock`. -/
 structure LockStep (P P' : Prog) (k c : Nat) where
   R : Lin.State → Lin.State → Prop
   init : R P.init P'.init
-  step : ∀ {κ ω s t s'}, R s t → Lin.step κ P ω s = some s' →
-    ∃ t', Lin.step κ P' ω t = some t' ∧ R s' t'
+  step : ∀ {κ D ω s t s'}, R s t → Lin.step κ D P ω s = some s' →
+    ∃ t', Lin.step κ D P' ω t = some t' ∧ R s' t'
   world : ∀ {s t}, R s t → t.world = s.world
   clock : ∀ {s t}, R s t → t.clock = s.clock
   boundary : ∀ {s t}, R s t → s.stack = [] →
@@ -215,8 +215,8 @@ structure Flex (P : Prog) where
   R : Lin.State → Lin.State → Prop
   refl : ∀ s, R s s
   trans : ∀ {a b c}, R a b → R b c → R a c
-  step : ∀ {κ ω s t s'}, R s t → Lin.step κ P ω s = some s' →
-    ∃ t', Lin.step κ P ω t = some t' ∧ R s' t'
+  step : ∀ {κ D ω s t s'}, R s t → Lin.step κ D P ω s = some s' →
+    ∃ t', Lin.step κ D P ω t = some t' ∧ R s' t'
   same : ∀ {s t}, R s t → t.fn = s.fn ∧ t.pc = s.pc ∧ t.world = s.world
 
 namespace Lock
@@ -261,7 +261,7 @@ def trans {Q'' : Prog} (L₁ : Lock Q Q' 0 0) (L₂ : Lock Q' Q'' k c) : Lock Q 
   ltWf := (Prod.lex ⟨_, L₂.ltWf⟩ ⟨_, L₁.ltWf⟩).wf
   R i s u := ∃ t, L₁.R i.2 s t ∧ L₂.R i.1 t u
   init := let ⟨i₁, h₁⟩ := L₁.init; let ⟨i₂, h₂⟩ := L₂.init; ⟨(i₂, i₁), _, h₁, h₂⟩
-  step {_ _ i _ _ _} h hs := by
+  step {_ _ _ i _ _ _} h hs := by
     obtain ⟨t, h₁, h₂⟩ := h
     rcases L₁.step h₁ hs with ⟨j₁, t', ht, h₁', hc₁⟩ | ⟨j₁, hlt, h₁'⟩
     · rcases L₂.step h₂ ht with ⟨j₂, u', hu, h₂', hc₂⟩ | ⟨j₂, hlt, h₂'⟩
@@ -281,7 +281,7 @@ def trans {Q'' : Prog} (L₁ : Lock Q Q' 0 0) (L₂ : Lock Q' Q'' k c) : Lock Q 
 
 /-- The refinement as a forward simulation with factor `1`: one target step for each step, or
 none while the index decreases. -/
-def sim (κ : CostModel) (ω : Oracle) : FwdSim (Lin.sem κ Q) (Lin.sem κ Q') ω where
+def sim (κ : CostModel) (D : UInt64) (ω : Oracle) : FwdSim (Lin.sem κ D Q) (Lin.sem κ D Q') ω where
   Idx := L.Idx
   lt := L.lt
   wf := L.ltWf
@@ -295,15 +295,15 @@ def sim (κ : CostModel) (ω : Oracle) : FwdSim (Lin.sem κ Q) (Lin.sem κ Q') �
       omega
     · refine ⟨j, t, 0, rfl, hR', Or.inr hlt, ?_⟩
       show t.clock + 1 * s.clock ≤ t.clock + 1 * s'.clock
-      have := (Lin.step_mono κ Q ω s s' hs).2; omega
+      have := (Lin.step_mono κ D Q ω s s' hs).2; omega
 
-theorem neverStuck (L : Lock Q Q' k c) (κ : CostModel) (ω : Oracle) (hs : (Lin.sem κ Q).NeverStuck ω Q.init) :
-    (Lin.sem κ Q').NeverStuck ω Q'.init :=
-  (L.sim κ ω).neverStuck (i := L.init.choose) L.init.choose_spec hs
+theorem neverStuck (L : Lock Q Q' k c) (κ : CostModel) (D : UInt64) (ω : Oracle) (hs : (Lin.sem κ D Q).NeverStuck ω Q.init) :
+    (Lin.sem κ D Q').NeverStuck ω Q'.init :=
+  (L.sim κ D ω).neverStuck (i := L.init.choose) L.init.choose_spec hs
 
-theorem traceEq (L : Lock Q Q' k c) (κ : CostModel) (ω : Oracle) (hs : (Lin.sem κ Q).NeverStuck ω Q.init) :
-    TraceEq ((Lin.sem κ Q).traceAt ω Q.init) ((Lin.sem κ Q').traceAt ω Q'.init) :=
-  (L.sim κ ω).traceEq (Lin.sem_mono κ Q') (i := L.init.choose) L.init.choose_spec hs
+theorem traceEq (L : Lock Q Q' k c) (κ : CostModel) (D : UInt64) (ω : Oracle) (hs : (Lin.sem κ D Q).NeverStuck ω Q.init) :
+    TraceEq ((Lin.sem κ D Q).traceAt ω Q.init) ((Lin.sem κ D Q').traceAt ω Q'.init) :=
+  (L.sim κ D ω).traceEq (Lin.sem_mono κ D Q') (i := L.init.choose) L.init.choose_spec hs
 
 end Lock
 

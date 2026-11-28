@@ -286,6 +286,7 @@ def encStmt : Tab.Stmt → List UInt8 → List UInt8
   | .call g args dst, r => encNat 8 (encNat g (encList encOperand args (encNat dst r)))
   | .ext sym nr x args, r => encNat 9 (encStr sym (encBool nr (encNat x (encList encExtArg args r))))
   | .tick t, r => encNat 10 (encTick t r)
+  | .base x, r => encNat 11 (encNat x r)
 
 /-- Reads a statement nested at most `f` deep. -/
 def decStmt : Nat → Dec Tab.Stmt
@@ -309,6 +310,7 @@ def decStmt : Nat → Dec Tab.Stmt
     | 9 => Dec.bind decStr fun sym => Dec.bind decBool fun nr => Dec.bind decNat fun x =>
       Dec.bind (decList decExtArg) fun args => Dec.pure (.ext sym nr x args)
     | 10 => Dec.bind decTick fun t => Dec.pure (.tick t)
+    | 11 => Dec.bind decNat fun x => Dec.pure (.base x)
     | _ => Dec.fail "bad statement"
 
 theorem decStmt_encStmt (s : Tab.Stmt) :
@@ -866,6 +868,7 @@ def fStmt : Nat → FDec Tab.Stmt
     | 9 => FDec.bind fStr fun sym => FDec.bind fBool fun nr => FDec.bind fNat fun x =>
       FDec.bind (fList fExtArg) fun args => FDec.pure (.ext sym nr x args)
     | 10 => FDec.bind fTick fun t => FDec.pure (.tick t)
+    | 11 => FDec.bind fNat fun x => FDec.pure (.base x)
     | _ => FDec.fail "bad statement"
 
 theorem reads_stmt : ∀ f, Reads (decStmt f) (fStmt f)
@@ -893,7 +896,9 @@ theorem reads_stmt : ∀ f, Reads (decStmt f) (fStmt f)
     | 9 => exact Reads.bind reads_str fun sym => Reads.bind reads_bool fun nr =>
       Reads.bind reads_nat fun x => Reads.bind (reads_list reads_extArg) fun args => Reads.pure _
     | 10 => exact Reads.bind reads_tick fun t => Reads.pure _
-    | _ + 11 => exact Reads.fail _
+    | 11 => exact Reads.bind reads_nat fun x => Reads.pure _
+    | _ + 12 => exact Reads.fail _
+
 
 /-- Reads a statement with the depth before it. -/
 def fTop : FDec Tab.Stmt := FDec.bind fNat fStmt

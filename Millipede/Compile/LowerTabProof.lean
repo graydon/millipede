@@ -271,7 +271,7 @@ theorem hoistTab_eq (T : FnTable) (p : Program) (h : p.Coh T) :
     exact if_sim (fun _ => lowerT_sim T hT _ hs _ _ _ _)
       (fun _ => seq_sim (lowerT_sim T hT _ hs _ _ _ _) (emit_sim _ _))
   have hm : Sim T (mainT T p) (lowerProg p).main :=
-    seq_sim (lowerT_sim T hT _ hi _ _ _ _) (while_sim (emit_sim _ _) hstep)
+    seq_sim (emit_sim _ _) (seq_sim (lowerT_sim T hT _ hi _ _ _ _) (while_sim (emit_sim _ _) hstep))
   have h0 : Inv T ⟨⟨#[], ∅⟩, ∅, ∅⟩ :=
     ⟨fun fn => by simp [findFn], fun k g hk => by simp at hk, fun n v hn => by simp at hn⟩
   obtain ⟨m1, m2, -⟩ := hm _ h0

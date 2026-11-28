@@ -158,6 +158,9 @@ structure Span where
 theorem Span.toNat_ofNat (L : Span) {a : Nat} (h : a ≤ L.hi) : (UInt64.ofNat a).toNat = a := by
   have := L.hi_lt; rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by unfold UInt64.size at this; omega)]
 
+/-- The span's first address as a word, which is where the run finds its data region. -/
+abbrev Span.base (L : Span) : UInt64 := UInt64.ofNat L.lo
+
 /-- The memory buffers of an extern call lie in the span `L`. -/
 def ExtAccIn (L : Span) (f : Frame) : List ExtArg → Prop
   | [] => True
@@ -177,10 +180,10 @@ def AccIn (L : Span) (s : State) : Prop :=
   | .ext _ _ _ args => ExtAccIn L s.frame args
   | _ => True
 
-/-- `s'` is reachable from `s`, and every state of the run before `s'` accesses memory only in the
-span `L`. -/
+/-- `s'` is reachable from `s` with the data region at `L.base`, and every state of the run before
+`s'` accesses memory only in the span `L`. -/
 def ReachL (κ : CostModel) (ω : Oracle) (L : Span) (s s' : State) : Prop :=
-  ∃ n, nextN κ ω n s = s' ∧ ∀ m, m < n → AccIn L (nextN κ ω m s)
+  ∃ n, nextN κ L.base ω n s = s' ∧ ∀ m, m < n → AccIn L (nextN κ L.base ω m s)
 
 section ReachL
 variable {κ : CostModel} {ω : Oracle} {L : Span}
@@ -190,14 +193,14 @@ theorem ReachL.refl (s : State) : ReachL κ ω L s s := ⟨0, rfl, fun _ h => ab
 theorem ReachL.trans {s₁ s₂ s₃ : State} (h₁ : ReachL κ ω L s₁ s₂) (h₂ : ReachL κ ω L s₂ s₃) :
     ReachL κ ω L s₁ s₃ := by
   obtain ⟨m, rfl, hm⟩ := h₁; obtain ⟨n, rfl, hn⟩ := h₂
-  refine ⟨m + n, nextN_add κ ω m n s₁, fun i hi => ?_⟩
+  refine ⟨m + n, nextN_add κ L.base ω m n s₁, fun i hi => ?_⟩
   by_cases hi' : i < m
   · exact hm i hi'
   · have := hn (i - m) (by omega)
     rw [← nextN_add] at this
     rwa [show m + (i - m) = i by omega] at this
 
-theorem ReachL.head {s s₁ s' : State} (h₁ : next κ ω s = s₁) (ha : AccIn L s)
+theorem ReachL.head {s s₁ s' : State} (h₁ : next κ L.base ω s = s₁) (ha : AccIn L s)
     (h₂ : ReachL κ ω L s₁ s') : ReachL κ ω L s s' := by
   obtain ⟨n, rfl, hn⟩ := h₂
   refine ⟨n + 1, by simp [nextN, h₁], fun m hm => ?_⟩
@@ -207,7 +210,7 @@ theorem ReachL.head {s s₁ s' : State} (h₁ : next κ ω s = s₁) (ha : AccIn
 
 /-- One transition of a running state, whose access, if any, is in the span `L`. -/
 theorem ReachL.step' {s s' : State} (hw : s.world.halted = false)
-    (h : ReachL κ ω L (exec1 κ ω s) s') (ha : AccIn L s := by trivial) : ReachL κ ω L s s' :=
+    (h : ReachL κ ω L (exec1 κ L.base ω s) s') (ha : AccIn L s := by trivial) : ReachL κ ω L s s' :=
   ReachL.head (next_run hw) ha h
 
 theorem ExtAccIn.mono {L L' : Span} {f : Frame} (h0 : L'.lo ≤ L.lo) (hL : L.hi ≤ L'.hi) :
@@ -217,14 +220,15 @@ theorem ExtAccIn.mono {L L' : Span} {f : Frame} (h0 : L'.lo ≤ L.lo) (hL : L.hi
     ⟨by have := h.1; omega, ExtAccIn.mono h0 hL as h.2⟩
   | .word _ :: as, h | .bytes _ :: as, h | .out _ :: as, h => ExtAccIn.mono (f := f) h0 hL as h
 
-theorem ReachL.mono {L' : Span} {s s' : State} (h : ReachL κ ω L s s') (h0 : L'.lo ≤ L.lo)
+theorem ReachL.mono {L' : Span} {s s' : State} (h : ReachL κ ω L s s') (h0 : L'.lo = L.lo)
     (hL : L.hi ≤ L'.hi) : ReachL κ ω L' s s' := by
   obtain ⟨n, h1, h2⟩ := h
+  rw [Span.base, ← h0] at h1 h2
   refine ⟨n, h1, fun m hm => ?_⟩
   have := h2 m hm
   unfold AccIn at this ⊢
   split <;> simp_all
-  all_goals first | omega | exact ExtAccIn.mono h0 hL _ this
+  all_goals first | omega | exact ExtAccIn.mono (Nat.le_of_eq h0) hL _ this
 
 /-- The address `A` of an access, as a word, is in the span `L`. -/
 theorem acc_ofNat {A b : Nat} (h1 : L.lo ≤ A ∧ A + b ≤ L.hi) (h2 : A < UInt64.size) :

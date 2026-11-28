@@ -56,7 +56,7 @@ def memRun (κ : CostModel) (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Γ t)
     (fuel : Nat) : List UInt8 × List Event × Nat :=
   let d := ctxSize Γ
   let bs := envBytes env
-  let s := nextN κ ω fuel ⟨lowerM e .none ((paramOffs Γ 0).map .own) (d + t.size) d, [], Frame.zero,
+  let s := nextN κ 0 ω fuel ⟨lowerM e .none ((paramOffs Γ 0).map .own) (d + t.size) d, [], Frame.zero,
     fun a => bs.getD a.toNat 0, World.init, 0⟩
   (rd s.mem d t.size, s.world.events, s.clock)
 
@@ -189,7 +189,7 @@ def exitLoop : Exp [] .u64 :=
 
 /-- Runs a lowered program for `fuel` transitions and returns its events. -/
 def progEvents (κ : CostModel) (ω : Oracle) (p : Program) (fuel : Nat) : List Event :=
-  (nextN κ ω fuel (lowerProg p).init).world.events
+  (nextN κ 0 ω fuel (lowerProg p).init).world.events
 
 example : progEvents κ2 ωc hello 40 = hello.events ωc 5 := by decide +kernel
 example : progEvents κ1 ω0 hello 40 = helloEvents ω0 := by decide +kernel
@@ -357,14 +357,14 @@ def dropDisp : Stmt → Stmt
   | s => s
 /- With the seeded bug the run of `directW` writes the first field of each element, and the
 comparison with the source fails. -/
-#guard (let s := nextN κ2 ω0 3000 ⟨dropDisp (lowerM directW .none [.own 0] 48 32), [], Frame.zero,
+#guard (let s := nextN κ2 0 ω0 3000 ⟨dropDisp (lowerM directW .none [.own 0] 48 32), [], Frame.zero,
       fun a => (envBytes (Env.cons (t := .arr PT 2) #v[⟨1, 2⟩, ⟨3, 4⟩] .nil)).getD a.toNat 0,
       World.init, 0⟩
     rd s.mem 32 32) ≠ (memCore κ2 ω0 directW (.cons #v[⟨1, 2⟩, ⟨3, 4⟩] .nil)).1
 
 /- The same comparison fails for code lowered with the parameter at the wrong offset, that of
 its second field. -/
-#guard (let s := nextN κ2 ω0 3000 ⟨lowerM borrowY .none [.own 8] 32 16, [], Frame.zero,
+#guard (let s := nextN κ2 0 ω0 3000 ⟨lowerM borrowY .none [.own 8] 32 16, [], Frame.zero,
       fun a => (envBytes (Env.cons (t := PT) ⟨1, 2⟩ .nil)).getD a.toNat 0, World.init, 0⟩
     rd s.mem 16 8) ≠ (memCore κ2 ω0 borrowY (.cons ⟨1, 2⟩ .nil)).1
 
@@ -385,7 +385,7 @@ example : sliceRead.memOk = true := by decide
     memCore κ2 ω0 sliceRead (.cons #v[10, 20, 30, 40] .nil)
 #guard (memCore κ2 ω0 sliceRead (.cons #v[10, 20, 30, 40] .nil)).1 = Data.encodeBytes (30 : UInt64)
 /- Lowered with the array at the wrong offset, the slice reads another element. -/
-#guard (let s := nextN κ2 ω0 3000 ⟨lowerM sliceRead .none [.own 8] 40 32, [], Frame.zero,
+#guard (let s := nextN κ2 0 ω0 3000 ⟨lowerM sliceRead .none [.own 8] 40 32, [], Frame.zero,
       fun a => (envBytes (Env.cons (t := .arr .u64 4) #v[10, 20, 30, 40] .nil)).getD a.toNat 0,
       World.init, 0⟩
     rd s.mem 32 8) ≠ (memCore κ2 ω0 sliceRead (.cons #v[10, 20, 30, 40] .nil)).1
@@ -424,7 +424,7 @@ example : ptProg.memBytes = 16 + 24 := by decide
 
 /-- The root's bytes after `fuel` transitions of the lowered program. -/
 def rootAfter (κ : CostModel) (ω : Oracle) (p : Program) (fuel : Nat) : List UInt8 :=
-  rd (nextN κ ω fuel (lowerProg p).init).mem 0 p.State.size
+  rd (nextN κ 0 ω fuel (lowerProg p).init).mem 0 p.State.size
 
 example : (lower ptProg).toBool = true := by decide +kernel
 /-- After 180 transitions the lowered program has done three steps, and the root's bytes are
@@ -493,8 +493,8 @@ theorem ptProg_hyp : MemHyp ptProg :=
 
 /-- For every oracle and cost model, the lowered `ptProg` has exactly the source trace. -/
 example (ω : Oracle) (κ : CostModel) :
-    TraceEq ((Flat.sem κ).traceAt ω (lowerProg ptProg).init) (ptProg.events ω) :=
-  lower_traceEq ptProg _ ptProg_lower ptProg_hyp ω κ
+    TraceEq ((Flat.sem κ 0).traceAt ω (lowerProg ptProg).init) (ptProg.events ω) :=
+  lower_traceEq ptProg _ ptProg_lower ptProg_hyp 0 (by simpa using lower_memBytes ptProg_lower) ω κ
 
 /-- `bumpProg`, whose step passes its root by address to a callee, is lowered. -/
 example : (lower bumpProg).toBool = true := by decide +kernel

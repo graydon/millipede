@@ -207,7 +207,7 @@ def flex (P : Prog) : Flex P where
     cases h : of P <;> simp only [R, h] at h1 h2 ⊢
     · exact h1.trans h2
     · exact rel_trans P _ h1 h2
-  step {κ ω s t s'} hR hs := by
+  step {κ D ω s t s'} hR hs := by
     cases h : of P <;> simp only [R, h] at hR ⊢
     · subst hR; exact ⟨s', hs, rfl⟩
     · exact step_sim (checked_of (of_check h)) hR hs

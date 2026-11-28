@@ -291,6 +291,19 @@ theorem cnt_mov (k c : Nat) (P : Lin.Prog) (fn : Lin.Fn) (x : Nat) (o : Operand)
   simp only [selector] at h
   simp only [instrs, h]; exact List.length_map ..
 
+theorem sel_base (k c : Nat) (P : Lin.Prog) (i pc : Nat) (fn : Lin.Fn) (x : Nat) :
+    (selector k c mb lvo far).instr P i pc fn (.base x) =
+      .ok (((selOps k c mb).movIs (k + c) x (.imm 0)).map (selOps k c mb).op, []) := by
+  rw [← sel_mov (lvo := lvo) (far := far) k c P i pc fn x (.imm 0)]
+  show selInstr k c mb lvo far P i pc fn (.base x) = selInstr k c mb lvo far P i pc fn (.mov x (.imm 0))
+  by_cases hx : x < k + c <;> simp [selInstr, hx]
+
+theorem cnt_base (k c : Nat) (P : Lin.Prog) (fn : Lin.Fn) (x : Nat) :
+    instrs k c mb lvo far P 0 0 fn (.base x) = ((selOps k c mb).movIs (k + c) x (.imm 0)).length := by
+  have h := sel_base (lvo := none) (far := far) (mb := mb) k c P 0 0 fn x
+  simp only [selector] at h
+  simp only [instrs, h]; exact List.length_map ..
+
 theorem cnt_bin (k c : Nat) (P : Lin.Prog) (fn : Lin.Fn) (op : BinOp) (x : Nat) (a b : Operand) :
     instrs k c mb lvo far P 0 0 fn (.bin op x a b) = ((selOps k c mb).binIs (k + c) op x a b).length := by
   have h := sel_bin (lvo := none) (far := far) (mb := mb) k c P 0 0 fn op x a b
@@ -548,6 +561,8 @@ theorem selOps_laws {k c : Nat} (hk : k ≤ 12 ∧ c ≤ 10) :
   sel_mov := sel_mov k c
   sel_bin := sel_bin k c
   cnt_mov := cnt_mov k c
+  sel_base := sel_base k c
+  cnt_base := cnt_base k c
   cnt_bin := cnt_bin k c
   reg_get _ _ _ := rfl
   preg_inj x y hx hy h := loc_inj hk hx hy h

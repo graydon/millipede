@@ -282,7 +282,7 @@ theorem BrLaws.silent (hB : O.BrLaws B abi C D cnt jumps) {asm : Asm.Assembler A
     {s s' : Lin.State} {m : MState A.isa.Regs} {c : Nat} {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64}
     {j : Nat} {ins : Lin.Instr} {l K : Nat} (hM : MatchAt C P AP σ lo N s m fn f a j)
     (hi : fn.code[s.pc]? = some ins) (hj : IsJump ins l)
-    (hsl : (jumps && jumpSilent fn.code s.pc l) = true) (hs : Lin.step κ P ω s = some s') :
+    (hsl : (jumps && jumpSilent fn.code s.pc l) = true) (hs : Lin.step κ 0 P ω s = some s') :
     ∃ n m', (M abi).run ω (m, c) n = some (m', c + n) ∧
       ((∃ s'', F.R s' s'' ∧ ∃ fn f a j, MatchAt C P AP σ lo N s'' m' fn f a j) ∨
         (s'.world.halted = true ∧ m'.world = s'.world)) ∧
@@ -301,7 +301,7 @@ structure CmpAs {O : Ops A} (B : BrOps A O.Reg) (D : Selector A)
   sel : ∀ i pc fn, D.instr P i pc fn ins = B.jcmpBlock (jumps && jumpSilent fn.code pc l) cs l
   cnt : ∀ i pc fn, cnt P i pc fn ins =
     if jumps && jumpSilent fn.code pc l then 0 else ((B.jcmpIs l cs).getD []).length
-  exec : ∀ κ ω fn s, Lin.exec κ ω fn ins s = Lin.exec κ ω fn (.jcmp cs l) s
+  exec : ∀ κ ω fn s, Lin.exec κ 0 ω fn ins s = Lin.exec κ 0 ω fn (.jcmp cs l) s
   wf : ∀ i fr len, ins.Wf P i fr len → Lin.OpsBelow (Lin.Cmp.ops cs) fr ∧ l < len
 
 namespace Ops
@@ -321,7 +321,7 @@ theorem cmpAs_jz {o : Operand} {l : Nat}
     (hcnt : ∀ i pc fn, cnt P i pc fn (.jz o l) = if jumps && jumpSilent fn.code pc l then 0
       else ((B.jcmpIs l [⟨.ne, o, .imm 0⟩]).getD []).length) :
     CmpAs B D cnt jumps P (.jz o l) [⟨.ne, o, .imm 0⟩] l :=
-  ⟨.inr (.inl ⟨o, rfl⟩), hsel, hcnt, fun κ ω fn s => Lin.exec_jz κ ω fn o l s,
+  ⟨.inr (.inl ⟨o, rfl⟩), hsel, hcnt, fun κ ω fn s => Lin.exec_jz κ 0 ω fn o l s,
     fun _ _ _ ⟨ho, hl⟩ => ⟨fun y hy => ho y (by simpa [Lin.Cmp.ops] using hy), hl⟩⟩
 
 /-- The case of an instruction selected as a `jcmp`. Its code runs each comparison and branches to

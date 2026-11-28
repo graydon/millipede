@@ -24,7 +24,8 @@ The instructions behave as follows:
   `0` with a fresh frame that holds the arguments in slots `0, 1, …` and zeros elsewhere. `ret` pops
   the record and writes the function's `ret` operands, evaluated in the callee's frame, to the
   caller's slots `dst, dst+1, …`.
-- `load` and `store` access the byte memory, whose data region is `[0, Prog.mem)`. An access
+- `load` and `store` access the byte memory, whose data region is `[D, D + Prog.mem)`. The
+  semantics takes the address `D` as a parameter, and `base x` writes it to slot `x`. An access
   outside the region is stuck, so a Lin program that never gets stuck touches only its data region.
 - `ext` calls an extern exactly as Flat does, with the same call record, and writes the reply's
   bytes when the call has an output buffer in memory.
@@ -32,7 +33,7 @@ The instructions behave as follows:
   executed, as in Flat. Every other instruction is free, which gives the passes into and out of Lin
   a resource factor of `1`.
 
-`step κ P ω s` fetches the instruction at `(s.fn, s.pc)`. A missing function, a pc outside the
+`step κ D P ω s` fetches the instruction at `(s.fn, s.pc)`. A missing function, a pc outside the
 code, a `ret` with an empty stack and a memory access outside the data region are stuck, and a
 state whose world has halted steps to itself.
 
@@ -94,6 +95,8 @@ inductive Instr where
   | ext (sym : String) (noreturn : Bool) (x : Nat) (args : List ExtArg)
   /-- Pays for one Core construct. -/
   | tick (t : Tick)
+  /-- `x := D`, the address of the data region. -/
+  | base (x : Nat)
 deriving Repr, Inhabited, DecidableEq
 
 /-- A Lin function has a name for symbols, a declared frame size in words, code, and the operands
@@ -105,34 +108,36 @@ structure Fn where
   ret : List Operand
 deriving Repr, Inhabited, DecidableEq
 
-/-- A Lin program has functions referred to by index, an entry function, and a data region. The
-program's memory is the `mem` bytes at addresses `[0, mem)`, which hold the static storage of
-`lower`, the root and every activation's values, and a `load` or `store` touching any other byte
-is stuck. -/
+/-- A Lin program has functions referred to by index, an entry function, and the size of its data
+region. The program's memory is the `mem` bytes at addresses `[D, D + mem)`, where the semantics
+fixes `D`. They hold the static storage of `lower`, the root and every activation's values, and a
+`load` or `store` touching any other byte is stuck. -/
 structure Prog where
   funs : List Fn
   main : Nat
   mem : Nat
 deriving Repr, Inhabited
 
-/-- An access of width `w` at address `a` lies in the data region `[0, M)`. -/
-def inData (M : Nat) (a : UInt64) (w : Flat.Width) : Bool := decide (a.toNat + w.bytes ≤ M)
+/-- The `n` bytes from address `a` lie in the data region `[D, D + M)`. -/
+def inDataN (D : UInt64) (M : Nat) (a : UInt64) (n : Nat) : Bool :=
+  decide (D.toNat ≤ a.toNat ∧ a.toNat + n ≤ D.toNat + M)
 
-/-- The `n` bytes from address `a` lie in the data region `[0, M)`. -/
-def inDataN (M : Nat) (a : UInt64) (n : Nat) : Bool := decide (a.toNat + n ≤ M)
+/-- An access of width `w` at address `a` lies in the data region `[D, D + M)`. -/
+def inData (D : UInt64) (M : Nat) (a : UInt64) (w : Flat.Width) : Bool := inDataN D M a w.bytes
 
-/-- The memory buffers of an extern call lie in the data region `M`, in frame `fr`. -/
-def extMemOk (M : Nat) (fr : Frame) : List ExtArg → Bool
+/-- The memory buffers of an extern call lie in the data region `[D, D + M)`, in frame `fr`. -/
+def extMemOk (D : UInt64) (M : Nat) (fr : Frame) : List ExtArg → Bool
   | [] => true
-  | .mem a n :: as => inDataN M (a.eval fr) (n.eval fr).toNat && extMemOk M fr as
-  | .outMem a n :: as => inDataN M (a.eval fr) (n.eval fr).toNat && extMemOk M fr as
-  | _ :: as => extMemOk M fr as
+  | .mem a n :: as => inDataN D M (a.eval fr) (n.eval fr).toNat && extMemOk D M fr as
+  | .outMem a n :: as => inDataN D M (a.eval fr) (n.eval fr).toNat && extMemOk D M fr as
+  | _ :: as => extMemOk D M fr as
 
-/-- The memory access of instruction `i`, if any, lies in the data region `M`, in frame `fr`. -/
-def Instr.memOk (M : Nat) (fr : Frame) : Instr → Bool
-  | .load w _ a off => inData M (a.eval fr + off) w
-  | .store w a off _ => inData M (a.eval fr + off) w
-  | .ext _ _ _ args => extMemOk M fr args
+/-- The memory access of instruction `i`, if any, lies in the data region `[D, D + M)`, in frame
+`fr`. -/
+def Instr.memOk (D : UInt64) (M : Nat) (fr : Frame) : Instr → Bool
+  | .load w _ a off => inData D M (a.eval fr + off) w
+  | .store w a off _ => inData D M (a.eval fr + off) w
+  | .ext _ _ _ args => extMemOk D M fr args
   | _ => true
 
 /-- A suspended activation: the caller's function, its return position, its frame, and where
@@ -157,8 +162,10 @@ structure State where
 def Prog.init (P : Prog) : State :=
   ⟨P.main, 0, Frame.zero, [], fun _ => 0, World.init, 0⟩
 
-/-- Executes one instruction `i` of the running function `fn` in state `s`. -/
-def exec (κ : CostModel) (ω : Oracle) (fn : Fn) (i : Instr) (s : State) : Option State :=
+/-- Executes one instruction `i` of the running function `fn` in state `s`, with the data region
+at `D`. -/
+def exec (κ : CostModel) (D : UInt64) (ω : Oracle) (fn : Fn) (i : Instr) (s : State) :
+    Option State :=
   match i with
   | .mov x a => some { s with pc := s.pc + 1, frame := s.frame.set x (a.eval s.frame) }
   | .bin op x a b =>
@@ -184,10 +191,11 @@ def exec (κ : CostModel) (ω : Oracle) (fn : Fn) (i : Instr) (s : State) : Opti
     let r := Flat.extRun ω sym nr args s.frame s.mem s.world
     some { s with pc := s.pc + 1, frame := s.frame.set x r.1, mem := r.2.1, world := r.2.2 }
   | .tick t => some { s with pc := s.pc + 1, clock := s.clock + t.cost κ }
+  | .base x => some { s with pc := s.pc + 1, frame := s.frame.set x D }
 
 /-- One transition. A halted state stutters, and otherwise the instruction is fetched and
 executed, with `none` meaning stuck. -/
-def step (κ : CostModel) (P : Prog) (ω : Oracle) (s : State) : Option State :=
+def step (κ : CostModel) (D : UInt64) (P : Prog) (ω : Oracle) (s : State) : Option State :=
   if s.world.halted then some s
   else
     match P.funs[s.fn]? with
@@ -195,23 +203,23 @@ def step (κ : CostModel) (P : Prog) (ω : Oracle) (s : State) : Option State :=
     | some fn =>
       match fn.code[s.pc]? with
       | none => none
-      | some i => if i.memOk P.mem s.frame then exec κ ω fn i s else none
+      | some i => if i.memOk D P.mem s.frame then exec κ D ω fn i s else none
 
-/-- Lin as a `Sem` for cost model `κ` and program `P`. Its events are the world's, and its clock is
-the sum of the ticks executed. -/
-abbrev sem (κ : CostModel) (P : Prog) : Sem where
+/-- Lin as a `Sem` for cost model `κ`, the data region at `D` and program `P`. Its events are the
+world's, and its clock is the sum of the ticks executed. -/
+abbrev sem (κ : CostModel) (D : UInt64) (P : Prog) : Sem where
   State := State
-  step ω s := step κ P ω s
+  step ω s := step κ D P ω s
   events s := s.world.events
   clock s := s.clock
 
 /-- `jz c l` steps as the branch on the one comparison `c ≠ 0`. -/
-theorem exec_jz (κ : CostModel) (ω : Oracle) (fn : Fn) (c : Operand) (l : Nat) (s : State) :
-    exec κ ω fn (.jz c l) s = exec κ ω fn (.jcmp [⟨.ne, c, .imm 0⟩] l) s := by
+theorem exec_jz (κ : CostModel) (D : UInt64) (ω : Oracle) (fn : Fn) (c : Operand) (l : Nat)
+    (s : State) : exec κ D ω fn (.jz c l) s = exec κ D ω fn (.jcmp [⟨.ne, c, .imm 0⟩] l) s := by
   by_cases h : c.eval s.frame = 0 <;> simp [exec, Cmp.holds, Flat.BinOp.eval, h]
 
-theorem exec_mono (κ : CostModel) (ω : Oracle) (fn : Fn) (i : Instr) (s s' : State)
-    (h : exec κ ω fn i s = some s') :
+theorem exec_mono (κ : CostModel) (D : UInt64) (ω : Oracle) (fn : Fn) (i : Instr) (s s' : State)
+    (h : exec κ D ω fn i s = some s') :
     s.world.events <+: s'.world.events ∧ s.clock ≤ s'.clock := by
   cases i <;> simp only [exec, Option.some.injEq] at h
   case ret =>
@@ -222,8 +230,8 @@ theorem exec_mono (κ : CostModel) (ω : Oracle) (fn : Fn) (i : Instr) (s s' : S
   case tick => subst h; exact ⟨List.prefix_refl _, Nat.le_add_right _ _⟩
   all_goals (subst h; exact ⟨List.prefix_refl _, Nat.le_refl _⟩)
 
-theorem step_mono (κ : CostModel) (P : Prog) (ω : Oracle) (s s' : State)
-    (h : step κ P ω s = some s') :
+theorem step_mono (κ : CostModel) (D : UInt64) (P : Prog) (ω : Oracle) (s s' : State)
+    (h : step κ D P ω s = some s') :
     s.world.events <+: s'.world.events ∧ s.clock ≤ s'.clock := by
   unfold step at h
   split at h
@@ -233,25 +241,25 @@ theorem step_mono (κ : CostModel) (P : Prog) (ω : Oracle) (s s' : State)
     · split at h
       · cases h
       · split at h
-        · exact exec_mono κ ω _ _ s s' h
+        · exact exec_mono κ D ω _ _ s s' h
         · cases h
 
 /-- Lin only extends the trace and never decreases the clock. -/
-theorem sem_mono (κ : CostModel) (P : Prog) : (sem κ P).Mono where
-  events ω s s' h := (step_mono κ P ω s s' h).1
-  clock ω s s' h := (step_mono κ P ω s s' h).2
+theorem sem_mono (κ : CostModel) (D : UInt64) (P : Prog) : (sem κ D P).Mono where
+  events ω s s' h := (step_mono κ D P ω s s' h).1
+  clock ω s s' h := (step_mono κ D P ω s s' h).2
 
 /-- A halted state stutters. -/
-theorem step_halted (κ : CostModel) (P : Prog) (ω : Oracle) (s : State)
-    (h : s.world.halted = true) : step κ P ω s = some s := by
+theorem step_halted (κ : CostModel) (D : UInt64) (P : Prog) (ω : Oracle) (s : State)
+    (h : s.world.halted = true) : step κ D P ω s = some s := by
   simp [step, h]
 
 /-- A running state with function `fn` and instruction `i` at its pc, whose memory access, if any,
 lies in the data region, executes `i`. -/
-theorem step_fetch {κ : CostModel} {P : Prog} {ω : Oracle} {s : State} {fn : Fn} {i : Instr}
-    (hw : s.world.halted = false) (hf : P.funs[s.fn]? = some fn) (hi : fn.code[s.pc]? = some i)
-    (hm : i.memOk P.mem s.frame = true) :
-    step κ P ω s = exec κ ω fn i s := by
+theorem step_fetch {κ : CostModel} {D : UInt64} {P : Prog} {ω : Oracle} {s : State} {fn : Fn}
+    {i : Instr} (hw : s.world.halted = false) (hf : P.funs[s.fn]? = some fn)
+    (hi : fn.code[s.pc]? = some i) (hm : i.memOk D P.mem s.frame = true) :
+    step κ D P ω s = exec κ D ω fn i s := by
   simp [step, hw, hf, hi, hm]
 
 /-! ## Tables of functions
@@ -451,8 +459,8 @@ theorem need_call (φ : FrameModel) (P : Prog) (i : Nat) (fn : Fn) (hf : P.funs[
     Prog.frameBytes, hf] at h₁ h₂ ⊢
   omega
 
-theorem chain_step (κ : CostModel) (φ : FrameModel) (P : Prog) (hP : P.CallsDown) (ω : Oracle)
-    (s s' : State) (h : step κ P ω s = some s') (hc : Chain φ P s.fn s.stack) :
+theorem chain_step (κ : CostModel) (D : UInt64) (φ : FrameModel) (P : Prog) (hP : P.CallsDown)
+    (ω : Oracle) (s s' : State) (h : step κ D P ω s = some s') (hc : Chain φ P s.fn s.stack) :
     Chain φ P s'.fn s'.stack := by
   unfold step at h
   split at h
@@ -464,7 +472,7 @@ theorem chain_step (κ : CostModel) (φ : FrameModel) (P : Prog) (hP : P.CallsDo
       · cases h
       · rename_i i hi
         have hmem : i ∈ fn.code := List.mem_of_getElem? hi
-        cases hmo : i.memOk P.mem s.frame with
+        cases hmo : i.memOk D P.mem s.frame with
         | false => simp [hmo] at h
         | true =>
           simp only [hmo, ite_true] at h
@@ -482,11 +490,11 @@ theorem chain_step (κ : CostModel) (φ : FrameModel) (P : Prog) (hP : P.CallsDo
 
 /-- The stack bound. In a program whose calls go down, every state reached from `P.init` has stack
 depth at most `P.stackBytes φ`, for every frame model `φ`. -/
-theorem depth_le (κ : CostModel) (φ : FrameModel) (P : Prog) (hP : P.CallsDown) (ω : Oracle)
-    (n : Nat) (s : State) (h : (sem κ P).run ω P.init n = some s) :
+theorem depth_le (κ : CostModel) (D : UInt64) (φ : FrameModel) (P : Prog) (hP : P.CallsDown)
+    (ω : Oracle) (n : Nat) (s : State) (h : (sem κ D P).run ω P.init n = some s) :
     s.depth φ P ≤ P.stackBytes φ := by
   suffices ∀ n (s₀ s : State), Chain φ P s₀.fn s₀.stack →
-      (sem κ P).run ω s₀ n = some s →
+      (sem κ D P).run ω s₀ n = some s →
       Chain φ P s.fn s.stack from
     depth_le_of_chain φ P s (this n P.init s rfl h)
   intro n
@@ -495,11 +503,11 @@ theorem depth_le (κ : CostModel) (φ : FrameModel) (P : Prog) (hP : P.CallsDown
   | succ n ih =>
     intro s₀ s hc h
     rw [Sem.run_succ] at h
-    cases hs : step κ P ω s₀ with
+    cases hs : step κ D P ω s₀ with
     | none => simp [hs] at h
     | some s₁ =>
       simp only [hs, Option.bind_some] at h
-      exact ih s₁ s (chain_step κ φ P hP ω s₀ s₁ hs hc) h
+      exact ih s₁ s (chain_step κ D φ P hP ω s₀ s₁ hs hc) h
 
 theorem callMax_append (acc : List Nat) :
     ∀ (a b : List Instr), callMax acc (a ++ b) = max (callMax acc a) (callMax acc b)
@@ -547,6 +555,7 @@ def Instr.Wf (P : Prog) (i fr len : Nat) : Instr → Prop
     (∀ a l, ExtArg.mem a l ∈ args → OpsBelow [a, l] fr) ∧
     ∀ a l, ExtArg.outMem a l ∈ args → OpsBelow [a, l] fr
   | .tick _ => True
+  | .base x => x < fr
 
 /-- A well-formed function keeps its returned operands and every instruction within its frame. -/
 def Fn.Wf (P : Prog) (i : Nat) (fn : Fn) : Prop :=

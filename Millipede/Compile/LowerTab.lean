@@ -292,7 +292,8 @@ def stepCodeT (T : FnTable) (p : Program) : LM :=
 
 /-- The main code of `lowerProg` into the table form. -/
 def mainT (T : FnTable) (p : Program) : LM :=
-  seqM (lowerT T p.init .none [] p.State.size 0) (whileM (emitM .skip) (.imm 1) (stepCodeT T p))
+  seqM (emitM (.base BP))
+    (seqM (lowerT T p.init .none [] p.State.size 0) (whileM (emitM .skip) (.imm 1) (stepCodeT T p)))
 
 /-- The table form of the lowered program, with each callee of the table lowered once per key. -/
 def hoistTab (T : FnTable) (p : Program) : Tab.Prog :=

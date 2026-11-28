@@ -925,7 +925,7 @@ def lowerFast (p : Program) : Except String Prog :=
     let as := p.step.sbt
     let sc := if p.step.Conf (.whole 0) then lowerMA p.step as (.whole 0) [.own 0] (slotsIn [.own 0]) S 0
       else .seq (lowerMA p.step as .none [.own 0] (slotsIn [.own 0]) (S + S) S) (copyM S 0 S)
-    .ok ⟨.seq (lowerMA p.init ai .none [] (slotsIn []) S 0) (.while .skip (.imm 1) sc),
+    .ok ⟨.seq (.base BP) (.seq (lowerMA p.init ai .none [] (slotsIn []) S 0) (.while .skip (.imm 1) sc)),
       FR + max (p.init.slotNeedA ai) (p.step.slotNeedA as)⟩
   else lower p
 

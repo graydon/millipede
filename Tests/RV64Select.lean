@@ -39,7 +39,7 @@ def runStuck (S : Sem) (ω : Oracle) : S.State → Nat → S.State
 def linOut {Γ : List Ty} {t : Ty} (e : Exp Γ t) (env : Env Γ) (fuel : Nat) : List UInt8 :=
   let P := linOf e
   let bs := envBytes env
-  let s := runStuck (Lin.sem κ1 P) ω0
+  let s := runStuck (Lin.sem κ1 0 P) ω0
     ⟨P.main, 0, Frame.zero, [], fun a => bs.getD a.toNat 0, World.init, 0⟩ fuel
   rd s.mem (ctxSize Γ) t.size
 

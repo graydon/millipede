@@ -468,11 +468,11 @@ theorem matchAt_keep (hM : MatchAt C P AP σ lo N s m fn f a j)
 step. -/
 theorem matchAt_tick (hM : MatchAt C P AP σ lo N s m fn f a j) {κ : CostModel} {ω : Oracle}
     {t : Flat.Tick} (hi : fn.code[s.pc]? = some (.tick t)) (hblk : f.blocks[s.pc]? = some []) :
-    MatchAt C P AP σ lo N (Lin.exec κ ω fn (.tick t) s |>.getD s) m fn f a j := by
+    MatchAt C P AP σ lo N (Lin.exec κ 0 ω fn (.tick t) s |>.getD s) m fn f a j := by
   have hlt := pc_lt hi
   refine matchAt_keep hM rfl rfl rfl rfl rfl rfl rfl rfl (by show s.pc + 1 ≤ _; omega) ?_
     (fun _ _ => rfl) hM.regOk
-  rw [hM.rip, show ((Lin.exec κ ω fn (.tick t) s).getD s).pc = s.pc + 1 from rfl,
+  rw [hM.rip, show ((Lin.exec κ 0 ω fn (.tick t) s).getD s).pc = s.pc + 1 from rfl,
     labelOff_succ f hblk]; rfl
 
 /-- A write to the data region that leaves every byte from `lo` up unchanged keeps the stack

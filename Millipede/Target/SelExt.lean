@@ -765,12 +765,12 @@ theorem sim_setK (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.Law
     (hK : ∀ z, z < C.k + C.c → z ≠ x → (z < C.k ∨ C.kill ins z = false) →
       O.get t.regs (O.preg z) = O.get m.regs (O.preg z))
     {v : UInt64} {h' : Flat.Heap} {w' : World}
-    (he : (Lin.exec κ ω fn ins s).getD s =
+    (he : (Lin.exec κ 0 ω fn ins s).getD s =
       { s with pc := s.pc + 1, frame := s.frame.set x v, mem := h', world := w' })
     (hD : DataOk P σ lo t.mem h') (hOk : O.Ok t)
     (hw : t.world = w') (hh : w'.halted = false) (hv : O.get t.regs r = v) :
     ∃ m', (M abi).run ω (m, c) (n + post.length) = some (m', c + (n + post.length)) ∧
-      (∃ s'', (RegAlloc.Live.flex P).R ((Lin.exec κ ω fn ins s).getD s) s'' ∧
+      (∃ s'', (RegAlloc.Live.flex P).R ((Lin.exec κ 0 ω fn ins s).getD s) s'' ∧
         MatchAt C P AP σ lo N s'' m' fn f a j) ∧
       RunAll abi ω (SpWin w m) (m, c) (n + post.length) := by
   rw [he]
@@ -950,7 +950,7 @@ theorem sim_sys (hO : O.Laws abi C D cnt) (hl : asm.Laws) (hil : A.isa.Laws) {ω
     (hv : O.get t.regs r = v) :
     ∃ m', (M abi).run ω (m, c) (n + (O.st x r).length) =
         some (m', c + (n + (O.st x r).length)) ∧
-      (∃ s'', (RegAlloc.Live.flex P).R ((Lin.exec κ ω fn (.ext sym nr x args) s).getD s) s'' ∧
+      (∃ s'', (RegAlloc.Live.flex P).R ((Lin.exec κ 0 ω fn (.ext sym nr x args) s).getD s) s'' ∧
         MatchAt C P AP σ lo N s'' m' fn f a j) ∧
       RunAll abi ω (SpWin w m) (m, c) (n + (O.st x r).length) :=
   sim_setK hO hl hil hM hok hblk hi hx (fun y h => by simpa [RegAlloc.Live.defs] using h) hclob

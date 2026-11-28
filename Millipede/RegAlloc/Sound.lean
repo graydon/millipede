@@ -124,12 +124,12 @@ theorem extsOk_out : ∀ {as as' : List ExtArg}, extsOk M as as' = true →
   | [], _ :: _, h => by simp [extsOk] at h
   | _ :: _, [], h => by simp [extsOk] at h
 
-theorem extsOk_memOk (D : Nat) : ∀ {as as' : List ExtArg}, extsOk M as as' = true →
-    Lin.extMemOk D g as' = Lin.extMemOk D f as
+theorem extsOk_memOk (D : UInt64) (Z : Nat) : ∀ {as as' : List ExtArg}, extsOk M as as' = true →
+    Lin.extMemOk D Z g as' = Lin.extMemOk D Z f as
   | [], [], _ => rfl
   | a :: as, a' :: as', h => by
     simp only [extsOk, Bool.and_eq_true] at h
-    have ih := extsOk_memOk D h.2
+    have ih := extsOk_memOk D Z h.2
     cases a <;> cases a' <;> simp only [extOk, Bool.and_eq_true, beq_iff_eq, Bool.false_eq_true, false_and] at h
     all_goals first
       | (simp [Lin.extMemOk, ih, opOk_eval hA h.1.1, opOk_eval hA h.1.2]; done)
@@ -342,29 +342,29 @@ theorem rel_init (hc : Checked P P' maps) : Rel P maps P.init P'.init :=
   ⟨by simp [Lin.Prog.init, hc.main], rfl, rfl, rfl, rfl, fun _ _ => rfl, trivial⟩
 
 /-- The target instruction's memory access is in the data region iff the source's is. -/
-theorem memOk_eq {M : LocMap} {f g : Frame} (hA : Agree M f g) (D : Nat) {i pc : Nat}
+theorem memOk_eq {M : LocMap} {f g : Frame} (hA : Agree M f g) (D : UInt64) (Z : Nat) {i pc : Nat}
     {ret ret' : List Operand} {ins ins' : Instr}
     (hM : M = mapOf maps i pc) (h : instrOk (retLen P) maps i pc ret ret' ins ins' = true) :
-    ins'.memOk D g = ins.memOk D f := by
+    ins'.memOk D Z g = ins.memOk D Z f := by
   subst hM
   cases ins <;> cases ins' <;> simp only [instrOk, Bool.and_eq_true, beq_iff_eq, Bool.false_eq_true] at h <;>
     simp only [Lin.Instr.memOk]
   case load.load => rw [opOk_eval hA h.1.2, h.1.1.1, h.1.1.2]
   case store.store => rw [opOk_eval hA h.1.1.2, h.1.1.1.1, h.1.1.1.2]
-  case ext.ext => exact extsOk_memOk hA D h.1.2
+  case ext.ext => exact extsOk_memOk hA D Z h.1.2
 
 /-- A source step from related states is matched by one target step to related states. -/
-theorem step_sim (hc : Checked P P' maps) {κ : CostModel} {ω : Oracle} {s t s' : Lin.State}
-    (hR : Rel P maps s t) (hs : Lin.step κ P ω s = some s') :
-    ∃ t', Lin.step κ P' ω t = some t' ∧ Rel P maps s' t' := by
+theorem step_sim (hc : Checked P P' maps) {κ : CostModel} {D : UInt64} {ω : Oracle} {s t s' : Lin.State}
+    (hR : Rel P maps s t) (hs : Lin.step κ D P ω s = some s') :
+    ∃ t', Lin.step κ D P' ω t = some t' ∧ Rel P maps s' t' := by
   obtain ⟨tfn, tpc, tfr, tst, tmem, tw, tclk⟩ := t
   obtain ⟨hfn, hpc, hmem, hw, hclk, hA, hS⟩ := hR
   simp only at hfn hpc hmem hw hclk hA hS
   subst hfn hpc hmem hw hclk
   cases hh : s.world.halted
   case true =>
-    rw [Lin.step_halted κ P ω s hh] at hs; cases hs
-    exact ⟨_, Lin.step_halted κ P' ω _ hh, ⟨rfl, rfl, rfl, rfl, rfl, hA, hS⟩⟩
+    rw [Lin.step_halted κ D P ω s hh] at hs; cases hs
+    exact ⟨_, Lin.step_halted κ D P' ω _ hh, ⟨rfl, rfl, rfl, rfl, rfl, hA, hS⟩⟩
   case false =>
   have hf : ∃ fn, P.funs[s.fn]? = some fn := by
     cases h : P.funs[s.fn]? with
@@ -375,8 +375,8 @@ theorem step_sim (hc : Checked P P' maps) {κ : CostModel} {ω : Oracle} {s t s'
   obtain ⟨fn', hf', hok⟩ := hc.fn _ _ hf
   obtain ⟨hrl, -, hcode⟩ := fnOk_spec hok
   obtain ⟨ins', hi', hins⟩ := hcode _ _ hi
-  have hmo' : ins'.memOk P'.mem tfr = true := by
-    rw [hc.mem, memOk_eq hA P.mem rfl hins]; exact hmo
+  have hmo' : ins'.memOk D P'.mem tfr = true := by
+    rw [hc.mem, memOk_eq hA D P.mem rfl hins]; exact hmo
   rw [Lin.step_fetch (s := ⟨s.fn, s.pc, tfr, tst, s.mem, s.world, s.clock⟩) hh hf' hi' hmo']
   clear hmo hmo' hs
   cases ins <;> cases ins' <;> simp only [instrOk, Bool.and_eq_true, beq_iff_eq, Bool.false_eq_true] at hins <;>
@@ -402,6 +402,9 @@ theorem step_sim (hc : Checked P P' maps) {κ : CostModel} {ω : Oracle} {s t s'
     refine ⟨_, rfl, rfl, rfl, rfl, rfl, rfl, ?_, hS⟩
     simp only [opOk_eval hA hins.1.1.2, opOk_eval hA hins.1.2, hins.1.1.1]
     exact defOk_agree hA hins.2 fun _ h => by cases h
+  case base.base x x' =>
+    subst hex
+    exact ⟨_, rfl, rfl, rfl, rfl, rfl, rfl, defOk_agree hA hins (fun _ h => nomatch h), hS⟩
   case load.load w x a off w' x' a' off' =>
     subst hex
     refine ⟨_, rfl, rfl, rfl, rfl, rfl, rfl, ?_, hS⟩
@@ -503,6 +506,7 @@ theorem instrWf_sound {Q : Prog} {i fr len : Nat} {ins : Instr} (h : instrWf (Q.
   case load => exact ⟨h.1, opsBelow_sound h.2⟩
   case store => exact opsBelow_sound h
   case jmp => exact h
+  case base => exact h
   case jz => exact ⟨opsBelow_sound h.1, h.2⟩
   case jcmp => exact ⟨opsBelow_sound h.1, h.2⟩
   case call g args d =>

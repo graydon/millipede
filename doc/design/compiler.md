@@ -68,6 +68,14 @@ a loop of 8-byte stores or copies, whose iterations charge the tick `words` so t
 equals Core's step count. `lower` refuses the constructs it cannot lower, each with a
 message naming the construct.
 
+The root and every frame live in the data region `[D, D + M)`, where `M` is the program's static
+memory size. The Flat and Lin semantics take the address `D` as a parameter, and a load, store or
+extern buffer outside the region gets stuck. The lowered main function starts with the
+instruction `base BP`, which writes `D` into the frame slot `BP`, so every address the lowered
+code forms is `BP` plus an offset or a pointer read from memory. The proofs of `lower` and
+`linearize` therefore hold for every `D` with `D + M < 2^64`. Selection fixes `D = 0` and
+selects `base x` as the move of `0` into `x`.
+
 `hoist` turns a Flat program, which carries a callee's code at every call site, into a table with
 one function for each distinct callee, in which a call names a function of the table. Two calls
 share a function when their callees have the same name, frame, body and return operands, so a

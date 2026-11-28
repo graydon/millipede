@@ -47,13 +47,13 @@ def Act.ren (π : Nat → Nat) (a : Act) : Act := { a with fn := π a.fn }
 def State.ren (π : Nat → Nat) (s : State) : State :=
   { s with fn := π s.fn, stack := s.stack.map (Act.ren π) }
 
-@[simp] theorem Instr.memOk_ren (π : Nat → Nat) (M : Nat) (fr : Flat.Frame) (i : Instr) :
-    (i.ren π).memOk M fr = i.memOk M fr := by
+@[simp] theorem Instr.memOk_ren (π : Nat → Nat) (D : UInt64) (M : Nat) (fr : Flat.Frame) (i : Instr) :
+    (i.ren π).memOk D M fr = i.memOk D M fr := by
   cases i <;> rfl
 
 /-- Executing a renamed instruction of a renamed function in a renamed state renames the result. -/
-theorem exec_ren (π : Nat → Nat) (n : String) (κ : CostModel) (ω : Oracle) (fn : Fn) (i : Instr)
-    (s : State) : exec κ ω (fn.renN π n) (i.ren π) (s.ren π) = (exec κ ω fn i s).map (State.ren π) := by
+theorem exec_ren (π : Nat → Nat) (n : String) (κ : CostModel) (D : UInt64) (ω : Oracle) (fn : Fn) (i : Instr)
+    (s : State) : exec κ D ω (fn.renN π n) (i.ren π) (s.ren π) = (exec κ D ω fn i s).map (State.ren π) := by
   cases i with
   | ret =>
     simp only [exec, State.ren, Instr.ren, Fn.renN]
@@ -81,8 +81,8 @@ namespace Renum
 variable {P Q : Prog} {π : Nat → Nat} {keep : Nat → Bool}
 
 /-- A step from a state whose functions are kept leads to such a state. -/
-theorem step_kept (h : Renum P Q π keep) {κ : CostModel} {ω : Oracle} {s s' : State}
-    (hk : Kept keep s) (hs : Lin.step κ P ω s = some s') : Kept keep s' := by
+theorem step_kept (h : Renum P Q π keep) {κ : CostModel} {D : UInt64} {ω : Oracle} {s s' : State}
+    (hk : Kept keep s) (hs : Lin.step κ D P ω s = some s') : Kept keep s' := by
   unfold Lin.step at hs
   split at hs
   · cases hs; exact hk
@@ -111,9 +111,9 @@ theorem step_kept (h : Renum P Q π keep) {κ : CostModel} {ω : Oracle} {s s' :
         | _ => simp only [exec, Option.some.injEq] at hs; subst hs; exact hk
       · cases hs
 
-theorem step_ren (h : Renum P Q π keep) {κ : CostModel} {ω : Oracle} {s s' : State}
+theorem step_ren (h : Renum P Q π keep) {κ : CostModel} {D : UInt64} {ω : Oracle} {s s' : State}
     (hk : keep s.fn = true)
-    (hs : Lin.step κ P ω s = some s') : Lin.step κ Q ω (s.ren π) = some (s'.ren π) := by
+    (hs : Lin.step κ D P ω s = some s') : Lin.step κ D Q ω (s.ren π) = some (s'.ren π) := by
   unfold Lin.step at hs ⊢
   by_cases hw : s.world.halted = true
   · simp only [hw, ↓reduceIte, Option.some.injEq] at hs
@@ -136,7 +136,7 @@ theorem step_ren (h : Renum P Q π keep) {κ : CostModel} {ω : Oracle} {s s' : 
         split at hs
         · rename_i hm
           simp only [hm, ↓reduceIte]
-          have := exec_ren π n κ ω fn i s
+          have := exec_ren π n κ D ω fn i s
           simp only [State.ren, Fn.renN] at this
           rw [this, hs]; rfl
         · cases hs
@@ -251,7 +251,7 @@ def lockAfter {P0 : Prog} {k c : Nat} (L : RegAlloc.Lock P0 P k c) (h : Renum P 
   ltWf := L.ltWf
   R i s u := ∃ t, L.R i s t ∧ (h.lockStep hwf).R t u
   init := let ⟨i, hi⟩ := L.init; ⟨i, _, hi, (h.lockStep hwf).init⟩
-  step {_ _ _ _ _ _} hR hs := by
+  step {_ _ _ _ _ _ _} hR hs := by
     obtain ⟨t, h₁, h₂⟩ := hR
     rcases L.step h₁ hs with ⟨j, t', ht, h₁', hc⟩ | ⟨j, hlt, h₁'⟩
     · obtain ⟨u', hu, h₂'⟩ := (h.lockStep hwf).step h₂ ht

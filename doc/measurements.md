@@ -16,7 +16,7 @@ Millipede/Meta/Burden.lean), `scripts/census.lean` (safety proofs; usage in its 
 The cost models, whose weights design/resources.md explains, are
 `X64.κ` word 32, iter 64, loop 16, prim 36, div 46, mem 28, place 5, ref 40, call 15, ext 18,
 ite 11, ctor 14, atom 5, let 4, match 0; `A64.κ` word 29, iter 59, loop 13, prim 36, div 37,
-mem 27, place 5, ref 39, call 18, ext 19, ite 10, ctor 9, atom 5, let 3, match 0. Neither refuses
+mem 27, place 5, ref 39, call 18, ext 19, ite 10, ctor 9, atom 6, let 3, match 0, and `RV64.κ` has `atom 6` as well. Neither refuses
 any program of scripts/kappa.lean (4,536 compilations each: every program, pass configuration and
 register-allocation setting).
 

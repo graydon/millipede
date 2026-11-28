@@ -259,7 +259,7 @@ def membufFlat : Flat.Prog :=
     (.ext "exit" true 2 [.word (.imm 0)])))), 4⟩
 
 /-- The events hold the bytes of the buffers and never their addresses. -/
-example : ((Flat.nextN κ1 ω0 40 membufFlat.init).world.events.map
+example : ((Flat.nextN κ1 0 ω0 40 membufFlat.init).world.events.map
     fun e => (e.sym, e.args, e.bytesIn)) =
     [("write", [1], [[104, 105, 33, 10]]), ("write", [1], [[104, 105]]), ("exit", [0], [])] := by
   decide +kernel
@@ -275,9 +275,9 @@ example : (select 0 0 (linearize membufFlat 16)).toOption.map (fun A => A.funs.m
   decide +kernel
 /-- Lin executes a memory buffer only inside the data region and is stuck outside it, so the
 proof of `select` may assume that the bytes are in `mp_mem`. -/
-example : (Lin.Instr.ext "write" false 0 [.word (.imm 1), .mem (.imm 12) (.imm 4)]).memOk 16
+example : (Lin.Instr.ext "write" false 0 [.word (.imm 1), .mem (.imm 12) (.imm 4)]).memOk 0 16
     Flat.Frame.zero = true := by decide
-example : (Lin.Instr.ext "write" false 0 [.word (.imm 1), .mem (.imm 13) (.imm 4)]).memOk 16
+example : (Lin.Instr.ext "write" false 0 [.word (.imm 1), .mem (.imm 13) (.imm 4)]).memOk 0 16
     Flat.Frame.zero = false := by decide
 
 /-- An unknown extern is refused. -/

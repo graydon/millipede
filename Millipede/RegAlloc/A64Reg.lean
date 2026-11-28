@@ -339,6 +339,9 @@ def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (P : Lin.Prog)
     if x < k + c then .ok (ops (ldTo k c (loc k x) a), [])
     else if a = .slot x then .ok ([], [])
     else let (r, q) := src k c 16 a; .ok (ops (r ++ stIs (x - c) q), [])
+  | .base x =>
+    if x < k + c then .ok (ops (ldTo k c (loc k x) (.imm 0)), [])
+    else let (r, q) := src k c 16 (.imm 0); .ok (ops (r ++ stIs (x - c) q), [])
   | .bin op x a b =>
     let (ca, ra) := src k c 16 a
     .ok (ops (ca ++ binOps k c op (dreg k c x 16) ra b ++ fin k c x 16), [])

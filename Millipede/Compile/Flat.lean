@@ -23,10 +23,12 @@ instrumented semantics `Exp.exec`, and later passes must bound their work by the
 inherit.
 
 The semantics is a small-step machine with an explicit continuation stack, in which a call pushes
-a `ret` continuation holding the caller's frame. `next κ ω s` is the transition, which is total. A
+a `ret` continuation holding the caller's frame. It takes the address `D` of the data region as a
+parameter, which only the statement `base x` reads, so a lowered program finds its static memory
+wherever the loader places it. `next κ D ω s` is the transition, which is total. A
 state whose world has halted steps to itself, and so does a finished program, which is `skip` with
-an empty continuation. `Flat.sem κ` is never stuck, because memory is total here and only Lin bounds
-it to a data region.
+an empty continuation. `Flat.sem κ D` is never stuck, because memory is total here and only Lin
+bounds it to a data region.
 
 See doc/design/compiler.md.
 -/
@@ -159,6 +161,8 @@ inductive Stmt where
   | ext (sym : String) (noreturn : Bool) (x : Nat) (args : List ExtArg)
   /-- Pays for one Core construct. -/
   | tick (t : Tick)
+  /-- `x := D`, the address of the data region, which the semantics takes as a parameter. -/
+  | base (x : Nat)
 deriving Repr, Inhabited, DecidableEq
 
 /-- A frame has one word per slot. It is unbounded, and the lowering bounds the slots it uses. -/
@@ -310,8 +314,8 @@ theorem extRun_prefix (ω : Oracle) (sym : String) (nr : Bool) (args : List ExtA
   · show w.events <+: (w.ask ω _ nr).2.events
     rw [World.ask_snd]; exact World.call_prefix _ _ _ _
 
-/-- One transition of a running state, one that has not halted. -/
-def exec1 (κ : CostModel) (ω : Oracle) (s : State) : State :=
+/-- One transition of a running state, one that has not halted, with the data region at `D`. -/
+def exec1 (κ : CostModel) (D : UInt64) (ω : Oracle) (s : State) : State :=
   match s.cur, s.kont with
   | .skip, [] => s
   | .skip, .seq b :: k => { s with cur := b, kont := k }
@@ -337,21 +341,22 @@ def exec1 (κ : CostModel) (ω : Oracle) (s : State) : State :=
     let r := extRun ω sym nr args s.frame s.mem s.world
     { s with cur := .skip, frame := s.frame.set x r.1, mem := r.2.1, world := r.2.2 }
   | .tick t, _ => { s with cur := .skip, clock := s.clock + t.cost κ }
+  | .base x, _ => { s with cur := .skip, frame := s.frame.set x D }
 
 /-- The transition function, in which a halted state stutters. -/
-def next (κ : CostModel) (ω : Oracle) (s : State) : State :=
-  if s.world.halted then s else exec1 κ ω s
+def next (κ : CostModel) (D : UInt64) (ω : Oracle) (s : State) : State :=
+  if s.world.halted then s else exec1 κ D ω s
 
 /-- `n` transitions. -/
-def nextN (κ : CostModel) (ω : Oracle) : Nat → State → State
+def nextN (κ : CostModel) (D : UInt64) (ω : Oracle) : Nat → State → State
   | 0, s => s
-  | n + 1, s => nextN κ ω n (next κ ω s)
+  | n + 1, s => nextN κ D ω n (next κ D ω s)
 
-/-- Flat as a `Sem` for cost model `κ`. Its events are the world's, its clock is the sum of the
-ticks executed, and it has no stuck states. -/
-abbrev sem (κ : CostModel) : Sem where
+/-- Flat as a `Sem` for cost model `κ` and the data region at address `D`. Its events are the
+world's, its clock is the sum of the ticks executed, and it has no stuck states. -/
+abbrev sem (κ : CostModel) (D : UInt64) : Sem where
   State := State
-  step ω s := some (next κ ω s)
+  step ω s := some (next κ D ω s)
   events s := s.world.events
   clock s := s.clock
 
@@ -368,44 +373,46 @@ def Prog.init (p : Prog) : State :=
 
 /-! ## Basic laws -/
 
-theorem run_eq (κ : CostModel) (ω : Oracle) :
-    ∀ (n : Nat) (s : State), (sem κ).run ω s n = some (nextN κ ω n s)
+theorem run_eq (κ : CostModel) (D : UInt64) (ω : Oracle) :
+    ∀ (n : Nat) (s : State), (sem κ D).run ω s n = some (nextN κ D ω n s)
   | 0, _ => rfl
   | n + 1, s => by
-    rw [Sem.run_succ]; exact run_eq κ ω n (next κ ω s)
+    rw [Sem.run_succ]; exact run_eq κ D ω n (next κ D ω s)
 
-theorem nextN_add (κ : CostModel) (ω : Oracle) :
-    ∀ (m n : Nat) (s : State), nextN κ ω (m + n) s = nextN κ ω n (nextN κ ω m s)
+theorem nextN_add (κ : CostModel) (D : UInt64) (ω : Oracle) :
+    ∀ (m n : Nat) (s : State), nextN κ D ω (m + n) s = nextN κ D ω n (nextN κ D ω m s)
   | 0, n, s => by simp [nextN]
   | m + 1, n, s => by
-    rw [Nat.add_right_comm]; exact nextN_add κ ω m n (next κ ω s)
+    rw [Nat.add_right_comm]; exact nextN_add κ D ω m n (next κ D ω s)
 
-theorem exec1_mono (κ : CostModel) (ω : Oracle) (s : State) :
-    s.world.events <+: (exec1 κ ω s).world.events ∧ s.clock ≤ (exec1 κ ω s).clock := by
+theorem exec1_mono (κ : CostModel) (D : UInt64) (ω : Oracle) (s : State) :
+    s.world.events <+: (exec1 κ D ω s).world.events ∧ s.clock ≤ (exec1 κ D ω s).clock := by
   unfold exec1
   split <;> (try split) <;> simp [extRun_prefix]
 
-theorem next_mono (κ : CostModel) (ω : Oracle) (s : State) :
-    s.world.events <+: (next κ ω s).world.events ∧ s.clock ≤ (next κ ω s).clock := by
+theorem next_mono (κ : CostModel) (D : UInt64) (ω : Oracle) (s : State) :
+    s.world.events <+: (next κ D ω s).world.events ∧ s.clock ≤ (next κ D ω s).clock := by
   unfold next; split
   · exact ⟨List.prefix_refl _, Nat.le_refl _⟩
-  · exact exec1_mono κ ω s
+  · exact exec1_mono κ D ω s
 
 /-- Flat only extends the trace and never decreases the clock. -/
-theorem sem_mono (κ : CostModel) : (sem κ).Mono where
-  events ω s s' h := by cases h; exact (next_mono κ ω s).1
-  clock ω s s' h := by cases h; exact (next_mono κ ω s).2
+theorem sem_mono (κ : CostModel) (D : UInt64) : (sem κ D).Mono where
+  events ω s s' h := by cases h; exact (next_mono κ D ω s).1
+  clock ω s s' h := by cases h; exact (next_mono κ D ω s).2
 
 /-! ## Reachability -/
 
 /-- `s'` is reachable from `s` in some number of transitions. -/
-def Reach (κ : CostModel) (ω : Oracle) (s s' : State) : Prop := ∃ n, nextN κ ω n s = s'
+def Reach (κ : CostModel) (D : UInt64) (ω : Oracle) (s s' : State) : Prop :=
+  ∃ n, nextN κ D ω n s = s'
 
-theorem Reach.refl {κ : CostModel} {ω : Oracle} (s : State) : Reach κ ω s s := ⟨0, rfl⟩
+theorem Reach.refl {κ : CostModel} {D : UInt64} {ω : Oracle} (s : State) : Reach κ D ω s s :=
+  ⟨0, rfl⟩
 
 /-- One transition of a running state is `exec1`. -/
-theorem next_run {κ : CostModel} {ω : Oracle} {s : State} (h : s.world.halted = false) :
-    next κ ω s = exec1 κ ω s := by simp [next, h]
+theorem next_run {κ : CostModel} {D : UInt64} {ω : Oracle} {s : State}
+    (h : s.world.halted = false) : next κ D ω s = exec1 κ D ω s := by simp [next, h]
 
 /-! ## Frame discipline
 
@@ -434,5 +441,6 @@ def Stmt.Within : Stmt → Nat → Prop
     (∀ a l, ExtArg.mem a l ∈ args → OpsBelow [a, l] n) ∧
     ∀ a l, ExtArg.outMem a l ∈ args → OpsBelow [a, l] n
   | .tick _, _ => True
+  | .base x, n => x < n
 
 end Millipede.Flat

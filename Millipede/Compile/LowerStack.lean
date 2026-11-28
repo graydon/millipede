@@ -490,6 +490,7 @@ theorem withinB_mono : ∀ {s : Stmt} {n n' : Nat}, withinB s n = true → n ≤
     have := List.all_eq_true.1 h.2 a ha
     cases a <;> simp_all [opsBelowB_mono _ hn] <;> exact opsBelowB_mono this hn
   | .tick _, _, _, _, _ => rfl
+  | .base _, _, _, h, hn => by simp only [withinB, decide_eq_true_eq] at h ⊢; omega
 
 theorem copyB_within' {m : Nat} (hm : FR ≤ m) (x so y d len : Nat) (hx : x < FR) (hy : y < FR) :
     withinB (copyB (.slot x) so (.slot y) d len) m = true :=
@@ -1474,8 +1475,11 @@ theorem lowerProg_within (p : Program) (hi : p.init.memOk = true) (hs : p.step.m
     (by simp [Flat.Tl.wk])
   have h3 := Flat.lowerM_within _ hs .none [.own 0] (p.State.size + p.State.size) p.State.size
     (Flat.FR + max p.init.slotNeed p.step.slotNeed) (by simp [Flat.slotsIn]; omega) hρ (by simp)
+  have hbp : Flat.BP < Flat.FR + max p.init.slotNeed p.step.slotNeed := by
+    simp only [Flat.BP, Flat.FR]; omega
   simp only [Flat.lowerProg, Flat.stepCode]
-  split <;> simp [withinB, opsBelowB, h1, h2, h3, Flat.copyB_within' hm]
+  split <;> simp [withinB, opsBelowB, h1, h2, h3, hbp, Flat.copyB_within' hm]
+
 
 /-- Lowered code stays within its frames, so its linearization is well formed, as `select`
 assumes. -/

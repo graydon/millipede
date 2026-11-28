@@ -47,8 +47,8 @@ def idOpsFn (fn : Lin.Fn) : Lin.Fn := { fn with code := fn.code.map idOp }
 /-- The program with its identity operations as moves. -/
 def idOps (P : Prog) : Prog := { P with funs := P.funs.map idOpsFn }
 
-theorem exec_idOp (κ : CostModel) (ω : Oracle) (fn : Lin.Fn) (i : Instr) (s : Lin.State) :
-    Lin.exec κ ω (idOpsFn fn) (idOp i) s = Lin.exec κ ω fn i s := by
+theorem exec_idOp (κ : CostModel) (D : UInt64) (ω : Oracle) (fn : Lin.Fn) (i : Instr) (s : Lin.State) :
+    Lin.exec κ D ω (idOpsFn fn) (idOp i) s = Lin.exec κ D ω fn i s := by
   unfold idOp
   split
   · rename_i op x a w
@@ -58,14 +58,15 @@ theorem exec_idOp (κ : CostModel) (ω : Oracle) (fn : Lin.Fn) (i : Instr) (s : 
     · rfl
   · cases i <;> rfl
 
-theorem memOk_idOp (M : Nat) (fr : Flat.Frame) (i : Instr) : (idOp i).memOk M fr = i.memOk M fr := by
+theorem memOk_idOp (D : UInt64) (M : Nat) (fr : Flat.Frame) (i : Instr) :
+    (idOp i).memOk D M fr = i.memOk D M fr := by
   unfold idOp; split
   · split <;> rfl
   · rfl
 
 /-- The rewritten program steps exactly as the original from every state. -/
-theorem step_idOps (κ : CostModel) (P : Prog) (ω : Oracle) (s : Lin.State) :
-    Lin.step κ (idOps P) ω s = Lin.step κ P ω s := by
+theorem step_idOps (κ : CostModel) (D : UInt64) (P : Prog) (ω : Oracle) (s : Lin.State) :
+    Lin.step κ D (idOps P) ω s = Lin.step κ D P ω s := by
   simp only [Lin.step, idOps, List.getElem?_map]
   split
   · rfl
@@ -78,7 +79,7 @@ theorem step_idOps (κ : CostModel) (P : Prog) (ω : Oracle) (s : Lin.State) :
       | some i =>
         simp only [Option.map_some, memOk_idOp]
         split
-        · exact exec_idOp κ ω fn i s
+        · exact exec_idOp κ D ω fn i s
         · rfl
 
 /-- The rewrite keeps every call, so its stack bound is no larger. -/
@@ -119,7 +120,7 @@ theorem wf_idOps {P : Prog} (h : P.Wf) : (idOps P).Wf := by
 def Lock.idOps (P : Prog) : Lock P (idOps P) 0 0 := LockStep.lock
   { R := Eq
     init := rfl
-    step := fun h hs => ⟨_, h ▸ (step_idOps _ P _ _).trans hs, rfl⟩
+    step := fun h hs => ⟨_, h ▸ (step_idOps _ _ P _ _).trans hs, rfl⟩
     world := fun h => h ▸ rfl
     clock := fun h => h ▸ rfl
     boundary := fun {s t} h h1 h2 => by
