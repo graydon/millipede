@@ -18,6 +18,7 @@ public import Millipede.Core.WfFast
 public import Millipede.Core.WfFastSound
 public import Millipede.Core.SiteFacts
 public import Millipede.Core.Program
+public import Millipede.Core.ValWf
 public import Millipede.Compile.Sem
 public import Millipede.Target.Machine
 public import Millipede.Target.Isa

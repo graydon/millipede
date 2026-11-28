@@ -179,6 +179,11 @@ theorem reprAt_inj (off : Nat) (fs : List (Field S))
       exact Data.reprBytes_inj hs.1 ht.1
     · exact ih _ (fun f hf => hdet f (List.mem_cons_of_mem _ hf)) hs.2 ht.2 f hf
 
+/-- Every field of `s` is well formed. -/
+def wf {S : Type} : List (Field S) → S → Prop
+  | [], _ => True
+  | f :: fs, s => Data.wf (f.get s) ∧ wf fs s
+
 end Fields
 
 /-- The struct builder, which `deriving Data` uses for a `structure`. It lays out the fields as in
@@ -203,6 +208,7 @@ C, the padding may hold anything, and `encode` fills it with zeros. -/
   occsN := Fields.occsN fs
   occsN_eq := Fields.occsN_eq fs
   occsOff := Fields.occsOff fs
+  wf := Fields.wf fs
 
 /-- A struct is determinate when its fields are and the fields determine the value. -/
 theorem Data.struct_determinate {S : Type} (fs : List (Field S))
@@ -339,6 +345,12 @@ theorem reprAt_spec (sh : List Shape) (i : Nat) (vs : List (Variant S)) (s : S)
       exact ⟨k + 1, by simp; omega, p, hp, by
         rw [show i + (k + 1) = i + 1 + k by omega]; exact hr⟩
 
+/-- The payload of every variant that `s` is, which is the one its projection succeeds on, is
+well formed. -/
+def wf {S : Type} : List (Variant S) → S → Prop
+  | [], _ => True
+  | v :: vs, s => (∀ p, v.proj s = some p → Data.wf p) ∧ wf vs s
+
 end Variants
 
 /-- The sum builder, which `deriving Data` uses for an `inductive`. The tag is the index of the
@@ -352,6 +364,7 @@ variant follows. -/
   encode s := ⟨Variants.encodeAt (Variants.shapes vs) 0 vs s,
     Variants.encodeAt_length _ _ _ _ fun v hv => List.mem_map_of_mem hv⟩
   encode_repr s := Variants.reprAt_encodeAt _ _ _ _ (cover s)
+  wf := Variants.wf vs
 
 /-- A sum is determinate when its payloads are, it has at most `2^64` variants, and a variant's
 payload determines the value. -/
@@ -404,6 +417,7 @@ instance {α : Type} [Data α] (n : Nat) : Data (Vector α n) where
     have := slice_flatMap Data.encodeBytes _ Data.encodeBytes_length v.toList i (by simpa)
     simp only [Shape.elemOffset]
     rw [this]; simpa using Data.reprBytes_encode v[i]
+  wf v := ∀ i (h : i < n), Data.wf v[i]
 
 instance {α : Type} [Data α] [Data.Determinate α] (n : Nat) : Data.Determinate (Vector α n) :=
   ⟨fun _ _ _ ha hb => Vector.ext fun i h => Data.reprBytes_inj (ha i h) (hb i h)⟩
@@ -454,6 +468,7 @@ instance {α : Type} [Data α] (n : Nat) : Data (Slots α n) where
     | some x => exact Data.reprBytes_encode x
     | none => trivial
   occ s := some (s.cells.toList.map Option.isSome)
+  wf s := ∀ i (h : i < n), ∀ x, s.cells[i] = some x → Data.wf x
 
 /-! ## Ghosts -/
 

@@ -63,6 +63,11 @@ class Data (α : Type) where
   certificate says that its field's occupancies are `occs` at this offset, so the compiler can
   decide that the occupancies of two fields are apart. -/
   occsOff : Nat → Nat := fun _ => 0
+  /-- Whether a value is well formed. It holds of every value by default, a size is well formed
+  when it is at most `Word.max`, and a composite value is well formed when its components are.
+  Like `occ`, it exists only in proofs. Safe evaluation keeps every value well formed, so a
+  function's proof of its obligations may assume that its parameters are. -/
+  wf : α → Prop := fun _ => True
 
 /-- `repr` on raw byte lists, which is false unless the length is the shape's size. -/
 def Data.reprBytes {α : Type} [Data α] (a : α) (bs : List UInt8) : Prop :=
@@ -287,6 +292,9 @@ instance instDataExcept {ε α : Type} [Data ε] [Data α] : Data (Except ε α)
   repr r v := exceptRepr r v.val
   encode r := ⟨exceptBytes r, exceptBytes_length r⟩
   encode_repr r := exceptRepr_bytes r
+  wf
+    | .error e => Data.wf e
+    | .ok a => Data.wf a
 
 instance {ε α : Type} [Data ε] [Data α] [Data.Determinate ε] [Data.Determinate α] :
     Data.Determinate (Except ε α) where
@@ -307,6 +315,27 @@ abbrev Ty.unit : Ty := ⟨Unit⟩
 /-- The linear `Result ε α`. -/
 abbrev Ty.result (ε α : Ty) : Ty := ⟨Except ε.carrier α.carrier⟩
 abbrev Ty.u8 : Ty := ⟨UInt8⟩
+/-- The `Data` of sizes, which lays a size out as a 64-bit word, as `UInt64` does, and calls it
+well formed when it is at most `Word.max`. -/
+@[reducible] def Data.word : Data Word where
+  shape := .word .w64
+  linear := false
+  repr x v := v.val = natBytes 8 x.toNat
+  encode x := ⟨natBytes 8 x.toNat, natBytes_length _ _⟩
+  encode_repr _ := rfl
+  wf x := x.toNat ≤ Word.max
+
+instance : @Data.Determinate Word Data.word :=
+  @Data.Determinate.mk Word Data.word fun a b v ha hb =>
+    @Data.Determinate.inj UInt64 _ _ a b v ha hb
+
+instance : @Data.Canonical Word Data.word :=
+  @Data.Canonical.mk Word Data.word fun _ _ h => Subtype.ext h
+
+/-- A size is well formed under `Data.word` when it is at most `Word.max`. -/
+@[simp] theorem Data.word_wf (x : Word) : Data.wf (self := Data.word) x ↔ x.toNat ≤ Word.max :=
+  Iff.rfl
+
 /-- Sizes, `usize` at the surface, whose carrier is `Word`. -/
 abbrev Ty.usize : Ty := ⟨Word⟩
 
