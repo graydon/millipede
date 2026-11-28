@@ -47,7 +47,7 @@ theorem A64.run_of_init {k c : Nat} {mb : Sel.Flags} (hk : k ≤ 10 ∧ c ≤ 14
   obtain ⟨h1, h2, h3⟩ := Sel.select_lower_sound (S' := pkg k c mb _ A σ lo N) A64.κ A64.laws hl hH
     L hS (pkg_fits hA hI _ _ _ hl) hI' ω trivial
   refine ⟨h1, h2, fun n s hn => ?_,
-    Sel.select_lower_cost (S' := pkg k c mb _ A σ lo N) hl hH L hS (pkg_fits hA hI _ _ _ hl) hb hI' ω trivial⟩
+    Machine.Exec.StepsWithin.of_instrs _ <| Sel.select_lower_cost (S' := pkg k c mb _ A σ lo N) hl hH L hS (pkg_fits hA hI _ _ _ hl) hb hI' ω trivial⟩
   obtain ⟨t, ht, rfl⟩ := Option.map_eq_some_iff.mp hn
   show ((img.init A64.linux).regs.x 31 - t.1.regs.x 31).toNat ≤ _
   rw [hI.sp]

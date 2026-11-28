@@ -137,7 +137,7 @@ example (ω : Oracle) : (sumWhile.denote ω .nil .nil World.init).1 = 21 := rfl
 
 /-- A cost model whose constants are all 1. Under it the instrumented run of `sumWhile` tests the
 condition 8 times and runs the body 7 times, far below the static bound of 100 iterations. -/
-def κ1 : CostModel := ⟨1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1⟩
+def κ1 : CostModel := ⟨1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, .std⟩
 
 /-- An oracle that answers `0` to everything. -/
 def ω0 : Oracle := ⟨fun _ _ => ⟨0, []⟩⟩

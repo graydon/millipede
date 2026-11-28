@@ -13,7 +13,7 @@ import all Examples.Httpd.Main
 A peer that delivers one byte per `read` must not make each step of the server examine the whole
 input buffer again. This suite runs the server under an oracle that delivers a request one byte
 per `read` and accepts every `write` whole, and counts the steps that the source semantics takes
-under `X64.κ` until the server exits. It does so for a request of 1024 bytes without a body, for
+under `X64.κ` until the server exits, plus the kernel's declared cost of the calls made. It does so for a request of 1024 bytes without a body, for
 one whose body follows a header block of 1000 bytes, and for one whose header block is made of
 lines of 5 bytes. A fourth run delivers 37 short requests in one `read`, so that every request
 after the first waits in the buffer while those before it are answered. The suite checks that the steps stay within
@@ -92,7 +92,8 @@ def drive (p : Program) (ω : Oracle) (κ : CostModel) (A C : Nat) :
     else
       let r := p.step.exec ω .nil κ .nil p.stepHb (.cons s .nil) w
       let t' := t + r.steps
-      (r.val, r.world, t', ok && t' ≤ A * bytesMoved r.world.events + C * r.world.events.length)
+      (r.val, r.world, t',
+        ok && t' + κ.sys.trace r.world.events ≤ A * bytesMoved r.world.events + C * r.world.events.length)
 
 /-- Whether the steps stayed within `ampA` per byte moved and `ampC` per call after each of the
 first `n` reactor steps. -/

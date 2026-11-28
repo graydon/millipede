@@ -43,7 +43,7 @@ abbrev v3 {t s s' s'' : Ty} {Γ : List Ty} : Atom (s'' :: s' :: s :: t :: Γ) t 
 def ωc : Oracle := ⟨fun h _ => ⟨UInt64.ofNat h.length + 5, []⟩⟩
 
 /-- A cost model with distinct constants, so a misplaced tick changes the clock. -/
-def κ2 : CostModel := ⟨1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15⟩
+def κ2 : CostModel := ⟨1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, .std⟩
 
 /-- The bytes of an environment, in order. -/
 def envBytes : {Γ : List Ty} → Env Γ → List UInt8

@@ -80,12 +80,15 @@ unless it gets stuck. The run has four properties, which hold for every oracle:
   `p.stackBytes t.φ` bytes below its initial value. The bound is a number computed from the
   program, and `t.φ` is the target's frame model, which gives the bytes of stack that one call
   occupies.
-- `m.StepsWithin …` bounds the instructions of each reactor step. `p.stepCost k ω t.κ` is a
+- `m.StepsWithin …` bounds the work of each reactor step. `p.stepCost k ω t.κ` is a
   number computed from the source of reactor step `k`, using the target's cost model `t.κ`,
-  which gives the instructions each source construct may take. The clause says that the
+  which gives the instructions each source construct may take. The machine's work is the
+  instructions it executes plus the kernel's declared cost `t.κ.sys` of each system call it makes,
+  a trusted bound that is a function of the call's event. The clause says that the
   machine run can be cut at a sequence of times, one at the end of each reactor step, so that
   at each cut the machine's trace equals the source trace after that reactor step, and the
-  instructions executed between two cuts are within the bound for that step. The compiler
+  work between two cuts is within the bound for that step plus the kernel's declared cost of the
+  events added between them. The compiler
   therefore cannot move an event into another reactor step, and it can move work only within
   the bounds. The bound is a worst case, between 3 and 45 times the instructions that the
   registered programs run.
@@ -145,7 +148,11 @@ following parts of the argument are trusted:
   `RLIMIT_STACK`, so the theorem assumes a limit of at least 4 MiB and the space of the
   arguments and environment;
 - the system-call models, which say where the number and the arguments of a Linux system call
-  are found, where the kernel writes the bytes it returns, and which registers it changes.
+  are found, where the kernel writes the bytes it returns, and which registers it changes;
+- the kernel's declared cost of each extern call, `SysCost.std` in Millipede/Extern/SysCost.lean,
+  which the work in `StepsWithin` and `Program.Amplification` counts because the machine model
+  does not run the kernel. `read` and `write` cost 4,000 instructions plus 1 per byte moved and
+  `exit` costs 4,000, and the ledger lists the cost of each extern a program calls.
 
 A system linker that links Millipede's relocatable objects is trusted, and no theorem covers the
 program it makes; only tests check that such programs behave like those of Millipede's own

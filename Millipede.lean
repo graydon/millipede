@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Extern.Oracle
+public import Millipede.Extern.SysCost
 public import Millipede.Core.LE
 public import Millipede.Core.Ty
 public import Millipede.Core.Shape

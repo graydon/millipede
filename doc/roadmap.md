@@ -6,8 +6,8 @@ also ends with `scripts/check.sh` passing and `#audit` clean. What is built is r
 
 ## Open statements
 
-The HTTP server's bound on steps per byte moved is stated and not proved, and it does not yet
-count the kernel's work inside `read` and `write`. [open-claims.md](open-claims.md) lists what it
+The HTTP server's bound on steps per byte moved, which counts the kernel's declared work inside
+`read` and `write`, is stated and not proved. [open-claims.md](open-claims.md) lists what it
 needs.
 
 ## Optimisation

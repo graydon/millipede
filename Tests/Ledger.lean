@@ -94,6 +94,16 @@ meta def contains (s pat : String) : Bool := (s.splitOn pat).length > 1
 -- `r15` is reserved and is no location's register, with `Options.memBase` or without.
 #guard contains (text x64Linux) s!"validated register allocation with {X64.maxK - 1} register locations rbx rbp r12 r13 r14"
 #guard contains (text x64Linux) s!"select (X64.select {X64.maxK - 1}"
+
+-- The ledger lists the kernel's declared cost of each extern: `read` and `write` linear in the
+-- bytes moved, where an error result counts the whole buffer, `exit` constant, and any other
+-- symbol unbounded.
+#guard contains (text x64Linux) "exit (kernel 4000)"
+#guard contains (text x64Linux) "Millipede/Extern/SysCost.lean"
+#guard SysCost.std.event ⟨"write", [1], [[1, 2, 3]], 2, []⟩ == 4002
+#guard SysCost.std.event ⟨"read", [0], [], 0xFFFFFFFFFFFFFFFF, [[7]]⟩ == 4001
+#guard SysCost.std.event ⟨"exit", [0], [], 0, []⟩ == 4000
+#guard !SysCost.std.Bounded "fork"
 #guard contains (ledger "e" "" Examples.exit42 0 "" x64Linux { memBase := false })
   s!"validated register allocation with {X64.maxK - 1} register locations rbx rbp r12 r13 r14"
 #guard contains (ledger "e" "" Examples.exit42 0 "" x64Linux { regs := some 0 })

@@ -54,7 +54,7 @@ mp cost addOne ≤ 1000 := by mp_cost_static
 
 example : ¬ ∀ (κ : CostModel) (ω : Oracle) (w : World) (x : UInt64),
     (Exp.exec ω FEnv.nil κ CostEnv.nil Hb.copy addThree.exp (Env.cons x Env.nil) w).steps ≤ 0 := fun h => by
-  have := h ⟨0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0⟩ ⟨fun _ _ => ⟨0, []⟩⟩ World.init 0
+  have := h ⟨0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, .std⟩ ⟨fun _ _ => ⟨0, []⟩⟩ World.init 0
   simp [addThree.exp, Exp.exec, Prim.cost] at this
 
 

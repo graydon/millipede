@@ -28,7 +28,7 @@ def σ (κ : CostModel) : CostSummary :=
   .at id "Millipede.Tests.CostSurface.addOne" (addOne.exp.cost κ .nil .copy)
 
 /-- A cost model with every weight 1. -/
-def κ₁ : CostModel := ⟨1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1⟩
+def κ₁ : CostModel := ⟨1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, .std⟩
 
 /-- The summary's cost of the caller evaluates without the callee's term. -/
 example : addOneTwice.exp.costSum κ₁ .nil (σ κ₁) .copy = 2 * addOne.exp.cost κ₁ .nil .copy + 7 := by

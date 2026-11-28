@@ -88,7 +88,7 @@ def CostModel.AtMost (κ : CostModel) (M : Nat) : Prop :=
 
 /-- The cost model whose constants are all `M`. -/
 def CostModel.const (M : Nat) : CostModel :=
-  ⟨M, M, M, M, M, M, M, M, M, M, M, M, M, M, M⟩
+  ⟨M, M, M, M, M, M, M, M, M, M, M, M, M, M, M, .std⟩
 
 theorem Prim.cost_le_const {ps : List Ty} {r : Ty} (κ : CostModel) (M : Nat) (h : κ.AtMost M)
     (p : Prim ps r) : p.cost κ ≤ p.cost (CostModel.const M) := by

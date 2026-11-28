@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Core.Denote
+public import Millipede.Extern.SysCost
 
 @[expose] public section
 
@@ -19,7 +20,9 @@ A construct that copies a value pays `κ.word` for each 64-bit word of it on top
 This applies to the result of an atom or a constructor, a call's arguments and result, a place
 read or write, the scrutinee of a `match` or `case`, whose payload is copied into the arm, and a
 loop's accumulator. Each place selector pays `κ.place`, each memory operation pays `κ.mem`, and an
-extern call pays `κ.ext`.
+extern call pays `κ.ext` for the code that makes it. The kernel's work for the call is the
+declared cost `κ.sys`, a function of the call's event, which the top-level step bound adds to the
+program's own steps.
 
 Nothing is charged for a value that is not copied. A conditional's arms write their values where
 the conditional's value goes, so the join itself is free. A reference is the place's address,
@@ -66,6 +69,9 @@ structure CostModel where
   /-- making a reference by a borrow or by passing one `&` or `&mut` argument, which is one
   address or two, whatever the width of the referenced value -/
   ref : Nat
+  /-- the kernel's declared work for each system call, which no construct is charged; the
+  machine's work and the amplification bound count it per event -/
+  sys : SysCost := .std
 deriving Repr
 
 /-- The words moved when a value of type `t` is copied, which is the width of its shape. -/

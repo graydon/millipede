@@ -45,7 +45,7 @@ theorem RV64.run_of_init {k c : Nat} {mb : Sel.Flags} (hk : k ≤ 12 ∧ c ≤ 1
   obtain ⟨h1, h2, h3⟩ := Sel.select_lower_sound (S' := pkg k c mb _ A σ lo N) RV64.κ RV64.laws hl hH
     L hS (pkg_fits hA hI _ _ _ hl) hI ω trivial
   refine ⟨h1, h2, fun n s hn => ?_,
-    Sel.select_lower_cost (S' := pkg k c mb _ A σ lo N) hl hH L hS (pkg_fits hA hI _ _ _ hl) hb hI ω trivial⟩
+    Machine.Exec.StepsWithin.of_instrs _ <| Sel.select_lower_cost (S' := pkg k c mb _ A σ lo N) hl hH L hS (pkg_fits hA hI _ _ _ hl) hb hI ω trivial⟩
   obtain ⟨t, ht, rfl⟩ := Option.map_eq_some_iff.mp hn
   show ((img.init RV64.linux).regs.x RV64.Reg.sp - t.1.regs.x RV64.Reg.sp).toNat ≤ _
   rw [hI.sp]

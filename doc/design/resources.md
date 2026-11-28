@@ -50,12 +50,24 @@ arguments. `mp cost f ≤ C := proof` proves the cost contract `f.cost`, in whic
 the parameters of `f`, the cost model and `result`, and a caller cites it for the steps of a call.
 `scan` of the HTTP server has one, by the bytes from `lo` to `hi`.
 
+The kernel's work for a system call is outside the machine model, so each target's cost model
+declares it as `κ.sys`, a trusted bound for each extern symbol that is a function of the call's
+event and may have any shape. `read` and `write` cost 4,000 instructions plus 1 per byte the call
+moves, and `exit` costs 4,000, because the process the kernel tears down has a size fixed by the
+image. A symbol without a declared bound is unbounded, and the backends accept only the three
+symbols above. The machine's work is its instructions plus the declared cost of the system calls
+it has made, and `compile_sound` bounds the work of reactor step `k` by `p.stepCost k ω t.κ` plus
+the declared cost of the calls that step makes.
+
 A bound on each reactor step does not stop a peer that sends one byte per `read` from buying a
-whole buffer's work per byte. `Program.Amplification p κ A C` bounds the steps of a run by `A` per
-byte its extern calls move plus `C` per call, and `Program.amplification_of_potential` proves it
-from a potential on the root that pays for each step's work beyond what its bytes and calls pay. The
-HTTP server's bound of 10,000 steps per byte and 6,000 per call is stated but not proved, and tests
-check it after every step of four runs.
+whole buffer's work per byte. `Program.Amplification p κ A C` bounds the work of a run, the
+program's own steps plus the kernel's declared cost of its calls, by `A` per byte its extern calls
+move plus `C` per call, and it requires every extern called to have a declared bound. So a program
+whose system calls make the kernel do more than a constant per call and per byte moved cannot meet
+it. `Program.amplification_of_potential` proves it from a potential on the root that pays for each
+step's own steps beyond what its bytes and calls pay, together with a bound on the kernel's cost of
+one call. The HTTP server's bound of 10,000 steps per byte and 10,000 per call is stated but not
+proved, and tests check it after every step of four runs.
 
 A caller's bound can charge its callees without reading their terms. A cost summary `σ` maps a
 call's site name to a charge, which is a function of the callee's parameter types and so of its

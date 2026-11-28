@@ -300,6 +300,7 @@ def ledgerOf (name desc : String) (f : Ledger.Facts) (size : Nat) (safeThm : Str
   let costLines : List String := [
     s!"  - instructions: reactor step 0 (init) <= {f.cost0}, every later step <= {f.cost1}",
     s!"    (for the oracle answering 0; the bound p.stepCost k omega {L.kappaName} is per oracle)",
+    "    and the machine's work adds the kernel's declared cost of each system call the step makes",
     s!"    (cost model {L.kappaName}: atom {κ.atom}, let {κ.let_}, ite {κ.ite}, prim {κ.prim}, div {κ.div}, loop {κ.loop}, iter {κ.iter}, call {κ.call}, ctor {κ.ctor}, match {κ.match_}, ext {κ.ext}, word {κ.word}, place {κ.place}, mem {κ.mem})",
     s!"  (compile checked the instruction budget of the selected code against {L.kappaName}.)"]
   let thm : List String := [
@@ -328,7 +329,7 @@ def ledgerOf (name desc : String) (f : Ledger.Facts) (size : Nat) (safeThm : Str
     "Millipede assumption ledger (doc/design/trust.md)",
     "",
     s!"program   : {name} -- {desc}",
-    s!"externs   : {if ext.isEmpty then "none" else ", ".intercalate ext}",
+    s!"externs   : {if ext.isEmpty then "none" else ", ".intercalate (ext.map fun e => s!"{e} (kernel {κ.sys.describe e})")}",
     s!"target    : {t.name} (ISA model {L.isa}, ABI model {L.abi}, {L.fmt})",
     s!"image     : {size} bytes",
     s!"optimised : {opt} (Core passes; the theorem covers every configuration)",
@@ -348,6 +349,8 @@ def ledgerOf (name desc : String) (f : Ledger.Facts) (size : Nat) (safeThm : Str
     "  - argv/envp/auxv and the vDSO are not modelled (the program never reads them).",
     "- Extern bindings: the oracle answers `write` and `read` with an arbitrary result word and `read` with",
     "  arbitrary bytes (any oracle is allowed, so every OS answer, every input, is covered); `exit` ends the trace.",
+    "- Kernel costs (Millipede/Extern/SysCost.lean, SysCost.std): the kernel's work for each extern call is at",
+    "  most its declared bound, listed with the externs above; the machine model does not run the kernel.",
     "- The statement: CompileSound.Statement (Millipede/Top/Statement.lean). Review.",
     "",
     "== Not trusted (proved) ==",

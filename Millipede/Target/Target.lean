@@ -12,9 +12,10 @@ public import Millipede.Object.Format
 A `Target` bundles an ISA model, an ABI on it, an executable format, and the two resource hooks
 every backend supplies. The cost model `κ` gives instructions per source construct, and the
 compiler checks that its code takes at most that many, so that each reactor step runs at most
-`p.stepCost k ω t.κ` instructions. The frame model `φ` gives the bytes of stack that an
-activation with `w` word slots occupies, return address and alignment included, so that the
-stack depth is at most `p.stackBytes t.φ`.
+`p.stepCost k ω t.κ` instructions. Its field `κ.sys` declares the kernel's work for each system
+call, which the machine's work counts on top of the instructions. The frame model `φ` gives the
+bytes of stack that an activation with `w` word slots occupies, return address and alignment
+included, so that the stack depth is at most `p.stackBytes t.φ`.
 
 `Target.sem` is the machine as a `Sem`, whose state is the machine state together with the
 number of instructions executed. A step fetches, decodes and executes one instruction, with
@@ -23,8 +24,9 @@ stepping to itself and executing nothing more.
 
 `Machine.run t s₀ ω` is the execution from `s₀`. It never gets stuck when there is never a
 fault, an undecodable instruction or an unsupported system call. Its observations are the events
-after `n` steps, the instructions executed in the first `n` steps, the stack bound `StackWithin`
-and the bound on each reactor step `StepsWithin`. `Target.Laws t` collects the proof obligations
+after `n` steps, the instructions executed in the first `n` steps, the work, which adds the
+kernel's declared cost of the system calls made, the stack bound `StackWithin` and the bound on
+the work of each reactor step `StepsWithin`. `Target.Laws t` collects the proof obligations
 of a target, the laws of its ISA and of its format.
 -/
 
@@ -121,14 +123,33 @@ address space. -/
 def StackWithin (b : Nat) : Prop :=
   ∀ n s, m.state n = some s → (t.isa.sp m.s₀.regs - t.isa.sp s.regs).toNat ≤ b
 
-/-- Instruction bounds for each reactor step. There are monotone machine times `marks k` with
+/-- The work done in the first `n` steps, which is the instructions executed plus the kernel's
+declared cost `t.κ.sys` of the system calls made. -/
+def work (n : Nat) : Nat := m.instrs n + t.κ.sys.trace (m.trace n)
+
+/-- Work bounds for each reactor step. There are monotone machine times `marks k` with
 `marks 0 = 0` such that by time `marks (k+1)` the machine has produced exactly the trace `ev k`,
-the source trace after reactor steps `0..k`, and at most `bound k` instructions run between
-`marks k` and `marks (k+1)`. So every event of reactor step `k` happens within
-`bound 0 + … + bound k` instructions, and reactor step `k` costs at most `bound k`. -/
+the source trace after reactor steps `0..k`. The work between `marks k` and `marks (k+1)` is at
+most `bound k` plus the kernel's declared cost of the events added in that interval, which are the
+events of `ev k` beyond the trace at `marks k`. So the work of reactor step `k` is at most
+`bound k` plus the kernel's declared cost of the system calls that the step makes. -/
 def StepsWithin (ev : Nat → List Event) (bound : Nat → Nat) : Prop :=
   ∃ marks : Nat → Nat, marks 0 = 0 ∧ ∀ k, marks k ≤ marks (k + 1) ∧
-    m.trace (marks (k + 1)) = ev k ∧ m.instrs (marks (k + 1)) - m.instrs (marks k) ≤ bound k
+    m.trace (marks (k + 1)) = ev k ∧
+    m.work (marks (k + 1)) - m.work (marks k) ≤
+      bound k + (t.κ.sys.trace (ev k) - t.κ.sys.trace (m.trace (marks k)))
+
+/-- A bound on the instructions between marks is a bound on the work, since the kernel's cost of
+the trace at the later mark is that of `ev k`. -/
+theorem StepsWithin.of_instrs {ev : Nat → List Event} {bound : Nat → Nat}
+    (h : ∃ marks : Nat → Nat, marks 0 = 0 ∧ ∀ k, marks k ≤ marks (k + 1) ∧
+      m.trace (marks (k + 1)) = ev k ∧ m.instrs (marks (k + 1)) - m.instrs (marks k) ≤ bound k) :
+    m.StepsWithin ev bound := by
+  obtain ⟨marks, h0, h⟩ := h
+  refine ⟨marks, h0, fun k => ⟨(h k).1, (h k).2.1, ?_⟩⟩
+  have := (h k).2.2
+  simp only [work, (h k).2.1]
+  omega
 
 end Machine.Exec
 

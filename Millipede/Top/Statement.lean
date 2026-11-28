@@ -21,8 +21,10 @@ has four properties:
 2. It has the same event trace as the source, `TraceEq m.trace (p.events ω)`, which means the same
    extern calls in the same order with the same data, whether the trace is finite or infinite.
 3. It keeps its stack within `p.stackBytes t.φ` bytes.
-4. It executes at most `p.stepCost k ω t.κ` instructions in reactor step `k`, with the step
-   boundaries tied to the trace.
+4. Its work in reactor step `k`, which is the instructions it executes plus the kernel's
+   declared cost `t.κ.sys` of the system calls it makes, is at most `p.stepCost k ω t.κ` plus the
+   declared cost of the extern calls that reactor step makes, with the step boundaries tied to
+   the trace.
 
 The bytes are a `ByteArray`, and the loader model reads `b.data.toList`. Traces are compared as
 limits of growing prefixes, because a reactor runs forever. `Machine.Exec.StepsWithin` makes the
@@ -30,7 +32,7 @@ instructions per reactor step precise. It requires increasing machine times at w
 trace is exactly the source trace after that many reactor steps, with the instruction count of
 each segment bounded, so a compiler cannot move events or work between reactor steps beyond what
 the bounds allow. `p.stepCost k ω κ` is Core's static bound for one step, evaluated at the
-target's cost model.
+target's cost model, and the kernel's declared cost is a trusted function of each call's event.
 
 The proof works with `Program.sem p ω κ`, the source semantics at the level of reactor steps, as a
 `Sem` whose state `k` is the number of reactor steps done, with `init` as step 0. Its trace is

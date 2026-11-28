@@ -887,7 +887,7 @@ theorem range_split {n cur : Nat} {pref suff : List Nat}
 
 /-- The cost model charging `1` for every construct, which `#mp_cost … with` uses for display. -/
 def CostModel.ones : CostModel :=
-  ⟨1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1⟩
+  ⟨1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, .std⟩
 
 /-- Closes every goal that holds a member `m : FMem _ []` of the empty signature list, which is
 how a case for a by-name call is discharged when `Δ = []`. -/

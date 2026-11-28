@@ -12,8 +12,9 @@ public import Millipede.RegAlloc.Sound
 
 `compile_sound` says that for every program that `compile` compiles for `x64Linux` and that is
 `Safe`, the bytes load, and for every oracle the machine never gets stuck, has exactly the
-source's event trace, keeps its stack within `p.stackBytes X64.φ`, and executes at most
-`p.stepCost k ω X64.κ` instructions in reactor step `k`. It has no hypotheses.
+source's event trace, keeps its stack within `p.stackBytes X64.φ`, and in reactor step `k` does
+at most `p.stepCost k ω X64.κ` work beyond the kernel's declared cost of its system calls. It has
+no hypotheses.
 
 The theorem is proved once for every lawful backend by `compile_sound_of_backend`, which composes
 the passes that all backends share. These are the Core passes, the checks, the memory refinement
@@ -135,7 +136,7 @@ theorem Machine.Exec.StackWithin.mono {t : Target} {m : Machine.Exec t} {a b : N
 theorem Machine.Exec.StepsWithin.mono {t : Target} {m : Machine.Exec t} {ev : Nat → List Event}
     {a b : Nat → Nat} (h : m.StepsWithin ev a) (hab : ∀ k, a k ≤ b k) : m.StepsWithin ev b := by
   obtain ⟨marks, h0, h⟩ := h
-  exact ⟨marks, h0, fun k => ⟨(h k).1, (h k).2.1, Nat.le_trans (h k).2.2 (hab k)⟩⟩
+  exact ⟨marks, h0, fun k => ⟨(h k).1, (h k).2.1, Nat.le_trans (h k).2.2 (Nat.add_le_add_right (hab k) _)⟩⟩
 
 /-- The composition behind `compile_sound`. Let `q` be a program that the Core passes made of
 `p` and that passes the checks, and let the passes of a lawful backend take it to the selected
@@ -266,8 +267,9 @@ theorem x64Backend_laws (o : Compile.Options) : (x64Backend o).Laws where
 
 /-- The compiler is sound for x64 Linux, with no hypotheses. For every program that compiles for
 `x64Linux` and is `Safe`, the bytes load, and for every oracle the machine never gets stuck, has
-exactly the source's event trace, keeps its stack within `p.stackBytes X64.φ`, and executes at
-most `p.stepCost k ω X64.κ` instructions in reactor step `k`. -/
+exactly the source's event trace, keeps its stack within `p.stackBytes X64.φ`, and in reactor
+step `k` does at most `p.stepCost k ω X64.κ` work beyond the kernel's declared cost of its system
+calls. -/
 theorem compile_sound : CompileSound.Statement compile x64Linux :=
   compile_sound_of_backend x64Backend (x64Backend_laws {}) rfl
 

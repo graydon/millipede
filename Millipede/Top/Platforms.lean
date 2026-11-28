@@ -101,7 +101,7 @@ theorem run_of_init {k c : Nat} {mb : Sel.Flags} (hk : KC k c)
   obtain ⟨h1, h2, h3⟩ := Sel.select_lower_sound (S' := pkgP (plat {}) k c mb _ A σ lo N) κ laws
     hl hH L hS (pkgP_fits hA hI.1 hl) hI ω hQ
   refine ⟨h1, h2, fun n s hn => ?_,
-    Sel.select_lower_cost (S' := pkgP (plat {}) k c mb _ A σ lo N) hl hH L hS (pkgP_fits hA hI.1 hl)
+    Machine.Exec.StepsWithin.of_instrs _ <| Sel.select_lower_cost (S' := pkgP (plat {}) k c mb _ A σ lo N) hl hH L hS (pkgP_fits hA hI.1 hl)
       hb hI ω hQ⟩
   obtain ⟨t, ht, rfl⟩ := Option.map_eq_some_iff.mp hn
   show (s₀.regs.gpr .rsp - t.1.regs.gpr .rsp).toNat ≤ _
@@ -210,7 +210,7 @@ theorem run_of_init {k c : Nat} {mb : Sel.Flags} (hk : k ≤ 10 ∧ c ≤ 14)
   obtain ⟨h1, h2, h3⟩ := Sel.select_lower_sound (S' := pkgP (plat {}) k c mb _ A σ lo N) κ A64.laws
     hl hH L hS (pkg_fits hA hI.1.1 _ _ _ hl) hI ω trivial
   refine ⟨h1, h2, fun n s hn => ?_,
-    Sel.select_lower_cost (S' := pkgP (plat {}) k c mb _ A σ lo N) hl hH L hS (pkg_fits hA hI.1.1 _ _ _ hl) hb hI ω trivial⟩
+    Machine.Exec.StepsWithin.of_instrs _ <| Sel.select_lower_cost (S' := pkgP (plat {}) k c mb _ A σ lo N) hl hH L hS (pkg_fits hA hI.1.1 _ _ _ hl) hb hI ω trivial⟩
   obtain ⟨t, ht, rfl⟩ := Option.map_eq_some_iff.mp hn
   show (s₀.regs.x 31 - t.1.regs.x 31).toNat ≤ _
   rw [hI.1.1.sp]

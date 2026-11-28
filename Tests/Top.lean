@@ -105,7 +105,7 @@ def programs : List (String × Program) :=
 #guard programs.all fun (_, p) => agreesOn arm64Linux ω0 p 20000
 #guard programs.all fun (_, p) => agreesOn arm64Linux ωc p 20000
 -- With a cost model that charges nothing, the instruction bound fails on both targets.
-def κ0 : CostModel := ⟨0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0⟩
+def κ0 : CostModel := ⟨0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, .std⟩
 #guard !agreesOn { arm64Linux with κ := κ0 } ω0 Examples.sum 20000
 #guard !agreesOn { x64Linux with κ := κ0 } ω0 Examples.sum 20000
 

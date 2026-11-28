@@ -12,15 +12,15 @@ a theorem proves it or when it is listed here.
   `revchunks`: the kernel does not finish the budget potential `Sel.potential` (20 minutes).
   Checked by `#guard` in Tests/Witness.lean.
 - `Httpd.Amplify.Statement` — Examples/Httpd/Amplify.lean — that the server takes at most 10,000
-  steps per byte moved and 6,000 per extern call under `X64.κ`, counting only the program's own
-  steps. `Program.amplification_of_potential` reduces it to a bound on each reactor step with a
-  potential on the root, and `findEnd`, `decAt`, `InBuf.compact` and `InBuf.fill` have contracts
+  steps per byte moved and 10,000 per extern call under `X64.κ`, counting its own steps and the
+  kernel's declared cost of each call. `Program.amplification_of_potential` reduces it to a bound
+  on each reactor step with a potential on the root, and `findEnd`, `decAt`, `InBuf.compact` and `InBuf.fill` have contracts
   by the bytes they examine or move (Examples/Httpd/FindCost.lean, ReqCost.lean, FillCost.lean).
   Open: contracts of `parseReqLine` and `routeAt` by the request line, then of `classify`, and a
   tighter bound on `parseHeaders`, which charges 51,966 steps per byte where a run takes about
   4,960, because every search is charged its costliest class and each header line every name
   comparison. Checked after every step of four runs by `#guard` in Tests/HttpdAmplify.lean, which
-  need at most 4,549 steps per byte with 6,000 per call.
+  need at most 4,549 of the server's own steps per byte with 6,000 per call.
 
 ## Still refused by `compile` (open)
 
