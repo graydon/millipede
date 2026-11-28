@@ -50,7 +50,9 @@ theorem ecall_get {s s' : State} (h : exec (linux.trap ω) .ecall 4 s = some s')
   rw [goto_get, hv]; exact get_set_ne hq
 
 theorem straightC_ecall {k c : Nat} {mb : Sel.Flags} : Sel.StraightC (conv k c mb) linux ω .ecall := by
-  refine ⟨fun s s' h => ?_, fun _ _ _ _ _ => trivial, fun _ _ _ => rfl⟩
+  refine ⟨fun s s' h => ?_, fun _ _ _ _ _ => trivial, fun s s' h => by
+    rw [ilen_valid rfl] at h
+    exact ecall_get h Reg.ra (by decide)⟩
   rw [ilen_valid rfl] at h ⊢
   exact ⟨exec_pc (trap := linux.trap ω) (i := Instr.ecall) (n := 4) rfl h,
     ecall_get h Reg.sp (by decide)⟩

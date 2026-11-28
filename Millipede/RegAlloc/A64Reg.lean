@@ -276,6 +276,9 @@ structure Plat where
   sys : (String → Option UInt64) → Memory → Prop := fun _ _ => True
   sys_frame : ∀ σ m m', sys σ m → Memory.Frame m m' → sys σ m' := by intros; trivial
   scr : (String → Option UInt64) → Nat → UInt64 → UInt64 → Prop := fun _ _ _ _ => False
+  /-- Whether system-call code keeps `x30`, so that a leaf function may keep its return address
+  there. A system call that branches to a routine with `bl` does not. -/
+  keepsRa : Bool := true
 
 /-- The register selector's operations, with `x16` and `x17` as scratch registers. Operands and
 results go through `ldTo`, `src` and `stTo` over the locations, a binary operation is `binR` on
@@ -299,7 +302,7 @@ def selOps (k c : Nat) (mb : Bool) (pl : Plat := {}) : Sel.Ops arch where
   stW w r a off := [.str (size w) r (memAd k c mb w a off)]
   binI := binImm
   stI w v a off := stImm w (memAd k c mb w a off) v
-  ldOk r := r ≠ 31
+  ldOk r := r ≠ 31 ∧ r ≠ 30
   stOk r := r ≠ 15
   binOk n m := n ≠ 9 ∧ m ≠ 9
   Ok t := t.regs.pc % 4 = 0

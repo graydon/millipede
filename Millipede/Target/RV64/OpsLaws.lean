@@ -477,6 +477,7 @@ variable {mb : Sel.Flags} {lvo : Option LiveSets} {far : Bool} {Ps : Lin.Prog}
 theorem selOps_laws {k c : Nat} (hk : k ≤ 12 ∧ c ≤ 10) :
     (selOps k c mb).Laws linux (conv k c mb) (selector k c mb lvo far Ps) (fun P => instrs k c mb lvo far P 0 0) where
   resolve_op _ _ _ := rfl
+  ra_keep _ _ h := h Reg.ra (show Reg.ra ≠ t0 by decide) (show Reg.ra ≠ t1 by decide)
   defs_saves {P g x fn ins} hg hi hd hx hxF hne := by
     show (if mb.abi then _ else _) = true
     split

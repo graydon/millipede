@@ -436,38 +436,63 @@ theorem pc_add (p : UInt64) (a b : Nat) :
 
 /-! ### Plain instructions -/
 
-/-- An instruction that is encodable, does not branch or trap and does not write `sp`. -/
+/-- An instruction that is encodable, does not branch or trap and writes neither `sp` nor the
+return-address register `x30`. -/
 def plain (i : Instr) : Bool :=
-  i.valid && !i.branches && !i.isTrap && !decide ((31 : Reg) ∈ i.writes)
+  i.valid && !i.branches && !i.isTrap && !decide ((31 : Reg) ∈ i.writes) &&
+    !decide ((30 : Reg) ∈ i.writes)
+
+/-- A destination register that plain code may write: neither `sp` nor `x30`. -/
+abbrev DstOk (d : Reg) : Prop := d ≠ 31 ∧ d ≠ 30
 
 theorem straight_all {is : List Instr} (h : ∀ i ∈ is, plain i = true) :
     ∀ i ∈ is, Sel.Straight (A := arch) linux ω i := by
   intro i hi
   have := h i hi
   simp only [plain, Bool.and_eq_true, Bool.not_eq_true', decide_eq_false_iff_not] at this
-  exact straight this.1.1.1 (by simpa using this.1.1.2) (by simpa using this.1.2) this.2
+  exact straight this.1.1.1.1 (by simpa using this.1.1.1.2) (by simpa using this.1.1.2) this.1.2
 
-theorem immIs_plain {d : Reg} (hd : d ≠ 31) (w : UInt64) : ∀ i ∈ immIs d w, plain i = true := by
-  have h1 : ¬ d = 31#5 := hd
-  have h2 : ¬ 31#5 = d := fun h => hd h.symm
+/-- A plain instruction keeps `x30`. -/
+theorem plain_x30 {trap : State → Option State} {i : Instr} {n : Nat} {s s' : State}
+    (hp : plain i = true) (h : exec trap i n s = some s') : s'.regs.x 30 = s.regs.x 30 := by
+  simp only [plain, Bool.and_eq_true, Bool.not_eq_true', decide_eq_false_iff_not] at hp
+  exact exec_x (by simpa using hp.1.1.2) h 30 hp.2
+
+theorem immIs_plain {d : Reg} (hd : DstOk d) (w : UInt64) : ∀ i ∈ immIs d w, plain i = true := by
+  have h1 : ¬ d = 31#5 := hd.1
+  have h2 : ¬ 31#5 = d := fun h => hd.1 h.symm
+  have h3 : ¬ 30#5 = d := fun h => hd.2 h.symm
   intro i hi
   simp only [immIs, List.mem_cons, List.mem_map] at hi
   rcases hi with rfl | ⟨k, -, rfl⟩ <;>
-    simp [plain, Instr.valid, Instr.branches, Instr.isTrap, Instr.writes, zw, h1, h2]
+    simp [plain, Instr.valid, Instr.branches, Instr.isTrap, Instr.writes, zw, h1, h2, h3]
 
-theorem farPre_plain {s : Reg} (hs : s ≠ 31) (b : Reg) (x : Nat) :
+theorem farPre_plain {s : Reg} (hs : DstOk s) (b : Reg) (x : Nat) :
     ∀ i ∈ farPre s b x, plain i = true := by
-  have h2 : ¬ 31#5 = s := fun h => hs h.symm
-  unfold farPre; split <;> simp [plain, Instr.valid, Instr.branches, Instr.isTrap, Instr.writes, h2]
+  have h2 : ¬ 31#5 = s := fun h => hs.1 h.symm
+  have h3 : ¬ 30#5 = s := fun h => hs.2 h.symm
+  unfold farPre; split <;> simp [plain, Instr.valid, Instr.branches, Instr.isTrap, Instr.writes, h2, h3]
 
-theorem ldIs_plain {d : Reg} (hd : d ≠ 31) (o : Operand) : ∀ i ∈ ldIs d o, plain i = true := by
-  have h1 : ¬ d = 31#5 := hd
-  have h2 : ¬ 31#5 = d := fun h => hd h.symm
+theorem ldIs_plain {d : Reg} (hd : DstOk d) (o : Operand) : ∀ i ∈ ldIs d o, plain i = true := by
+  have h1 : ¬ d = 31#5 := hd.1
+  have h2 : ¬ 31#5 = d := fun h => hd.1 h.symm
+  have h3 : ¬ 30#5 = d := fun h => hd.2 h.symm
   cases o with
   | slot y =>
     exact List.forall_mem_append.2 ⟨farPre_plain hd 31 y, by
-      simp [plain, Instr.valid, Instr.branches, Instr.isTrap, Instr.writes, zw, h1, h2]⟩
+      simp [plain, Instr.valid, Instr.branches, Instr.isTrap, Instr.writes, zw, h1, h2, h3]⟩
   | imm w => exact immIs_plain hd w
+
+/-- Loading the return address into `x30` falls through and keeps `sp`. -/
+theorem ldIs30_straight (x : Nat) : ∀ i ∈ ldIs 30 (.slot x), Sel.Straight (A := arch) linux ω i := by
+  intro i hi
+  have h : i.valid = true ∧ i.branches = false ∧ i.isTrap = false ∧ (31 : Reg) ∉ i.writes := by
+    simp only [ldIs, farPre] at hi
+    split at hi <;>
+      simp only [List.nil_append, List.cons_append, List.mem_cons, List.not_mem_nil, or_false] at hi
+    · subst hi; simp [Instr.valid, Instr.branches, Instr.isTrap, Instr.writes, zw]
+    · rcases hi with rfl | rfl <;> simp [Instr.valid, Instr.branches, Instr.isTrap, Instr.writes, zw]
+  exact straight h.1 h.2.1 h.2.2.1 h.2.2.2
 
 /-! ### Frame accesses
 
@@ -634,9 +659,10 @@ theorem imm_lsl0 (n : Nat) (hn : n < 4096) :
     (BitVec.ofNat 12 n).toNat.toUInt64 <<< 0 = UInt64.ofNat n := by
   simpa using imm_val n false hn
 
-theorem slotAddr_plain {d : Reg} (hd : d ≠ 31) (x : Nat) : ∀ i ∈ slotAddr d x, plain i = true := by
-  have h2 : ¬ 31#5 = d := fun h => hd h.symm
-  unfold slotAddr; split <;> simp [plain, Instr.valid, Instr.branches, Instr.isTrap, Instr.writes, h2]
+theorem slotAddr_plain {d : Reg} (hd : DstOk d) (x : Nat) : ∀ i ∈ slotAddr d x, plain i = true := by
+  have h2 : ¬ 31#5 = d := fun h => hd.1 h.symm
+  have h3 : ¬ 30#5 = d := fun h => hd.2 h.symm
+  unfold slotAddr; split <;> simp [plain, Instr.valid, Instr.branches, Instr.isTrap, Instr.writes, h2, h3]
 
 /-- Running `slotAddr d x` leaves the address `sp + 8x` of slot `x` in `d`. -/
 theorem run_slotAddr {t : State} {lo j x : Nat} {d : Reg}
@@ -722,7 +748,7 @@ theorem exec_strA {trap : State → Option State} {t : State} {k : Nat} {sz : Si
 /-- A block `xs`, `symAddr r ds`, `ys` resolves to `xs`, two straight-line instructions and `ys`,
 and running the two instructions after `xs` leaves the symbol's address in `r`. -/
 theorem ops_run_sym {ρ : Asm.Ref → Option UInt64} {p Dd : UInt64} {ds : String} {r : Reg}
-    {xs ys is : List Instr} (hr : r ≠ 31) (hD : ρ (.sym ds) = some Dd)
+    {xs ys is : List Instr} (hr : DstOk r) (hD : ρ (.sym ds) = some Dd)
     (h : Asm.resolveAt arch ρ p (xs.map Asm.WSI.op ++ symAddr r ds ++ ys.map Asm.WSI.op) = some is) :
     ∃ pre, is = xs ++ pre ++ ys ∧ pre.length = 2 ∧
       (∀ i ∈ pre, plain i = true ∧ ∀ q ∈ i.writes, q = r) ∧
@@ -731,8 +757,9 @@ theorem ops_run_sym {ρ : Asm.Ref → Option UInt64} {p Dd : UInt64} {ds : Strin
         ∃ t', runA ω pre t = some t' ∧ t'.mem = t.mem ∧ t'.world = t.world ∧
           t'.regs.x 31 = t.regs.x 31 ∧ t'.regs.pc % 4 = 0 ∧ t'.regs.getZ r = Dd ∧
           ∀ r', r' ≠ r → t'.regs.getZ r' = t.regs.getZ r' := by
-  have hr' : ¬ r = 31#5 := hr
-  have hr'' : ¬ 31#5 = r := fun h => hr h.symm
+  have hr' : ¬ r = 31#5 := hr.1
+  have hr'' : ¬ 31#5 = r := fun h => hr.1 h.symm
+  have hr3 : ¬ 30#5 = r := fun h => hr.2 h.symm
   rw [List.append_assoc] at h
   obtain ⟨is₁, rfl, h₁⟩ := resolveAt_ops_append (L := xs) h
   obtain ⟨D, imm, lo, is', hD', hreach, rfl, h₂⟩ := resolve_symAddr h₁
@@ -741,8 +768,8 @@ theorem ops_run_sym {ρ : Asm.Ref → Option UInt64} {p Dd : UInt64} {ds : Strin
   refine ⟨[.adr true r imm, lo12I r lo], by simp, rfl, fun i hi => by
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hi
     rcases hi with rfl | rfl <;>
-      simp [plain, Instr.valid, Instr.branches, Instr.isTrap, Instr.writes, zw, lo12I, hr''],
-    fun cx t hcx hpc hh ha => ⟨_, run_symAddr hh ha hr (by rw [hpc, encodeAll_length hcx]; exact hreach),
+      simp [plain, Instr.valid, Instr.branches, Instr.isTrap, Instr.writes, zw, lo12I, hr'', hr3],
+    fun cx t hcx hpc hh ha => ⟨_, run_symAddr hh ha hr.1 (by rw [hpc, encodeAll_length hcx]; exact hreach),
       rfl, rfl, by simp [hr''], by simpa using aligned_add (k := 8) ha rfl, by simp [hr'],
       fun r' h => by simp [h]⟩⟩
 
@@ -856,10 +883,11 @@ theorem ops_run_rdFix {lo N j : Nat} {t : State} {x : Nat} (hsp : t.regs.x 31 = 
   exact ⟨by simpa using aligned_add4 (aligned_add4 ha7),
     read_value _ _, fun r hr => by simp [show ¬ r = 16#5 from hr]⟩
 
-theorem mv_plain {d r : Reg} (hd : d ≠ 31) : plain (.logReg .orr true d 31 r) = true := by
-  have hd' : ¬ 31#5 = d := fun h => hd h.symm
-  have hd'' : ¬ d = 31#5 := hd
-  simp [plain, Instr.valid, Instr.branches, Instr.isTrap, Instr.writes, zw, hd', hd'']
+theorem mv_plain {d r : Reg} (hd : DstOk d) : plain (.logReg .orr true d 31 r) = true := by
+  have hd' : ¬ 31#5 = d := fun h => hd.1 h.symm
+  have hd'' : ¬ d = 31#5 := hd.1
+  have h3 : ¬ 30#5 = d := fun h => hd.2 h.symm
+  simp [plain, Instr.valid, Instr.branches, Instr.isTrap, Instr.writes, zw, hd', hd'', h3]
 
 /-! ### Returned words -/
 

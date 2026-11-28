@@ -283,7 +283,7 @@ def selOps (k c : Nat) (mb : Bool) : Sel.Ops arch where
   stW w r a off := [.store (width w) r (memB k c mb a off) (memD k c mb a off)]
   binI := binImm
   stI w v a off := stImm k c mb w a off v
-  ldOk r := r ≠ 0 ∧ (r ≠ Reg.sp ∧ r ≠ gp) ∧ r ≠ t2
+  ldOk r := r ≠ 0 ∧ (r ≠ Reg.sp ∧ r ≠ gp ∧ r ≠ Reg.ra) ∧ r ≠ t2
   stOk _ := True
   binOk n m := n ≠ t2 ∧ m ≠ t2
   Ok t := t.regs.pc % 4 = 0

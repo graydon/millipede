@@ -46,6 +46,7 @@ def conv (k c : Nat) (mb : Sel.Flags) : Sel.Conv arch where
   reg := fun (r : Regs) x => r.get (loc k x)
   c := c
   kill := (cls k c).across
+  ra r := r.get Reg.ra
   absData := true
   next_ge _ := by unfold fw fsize; omega
   next_gt _ _ := by unfold fw fsize; omega
@@ -108,16 +109,18 @@ theorem loc_nesp {k c x : Nat} (hk : k ≤ 12 ∧ c ≤ 10) (hx : x < k + c) : l
 
 /-! ## Plain instructions -/
 
-/-- A register that plain code may write: neither `sp` nor `gp`. -/
-abbrev Wr (d : Reg) : Prop := d ≠ Reg.sp ∧ d ≠ gp
+/-- A register that plain code may write: neither `sp`, `gp` nor the return-address register
+`ra`. -/
+abbrev Wr (d : Reg) : Prop := d ≠ Reg.sp ∧ d ≠ gp ∧ d ≠ Reg.ra
 
-/-- An instruction that is encodable, falls through, is no `ecall` and writes neither `sp` nor
-`gp`. -/
+/-- An instruction that is encodable, falls through, is no `ecall` and writes neither `sp`, `gp`
+nor `ra`. -/
 def Plain (i : Instr) : Prop :=
-  i.valid = true ∧ i.branches = false ∧ i.isTrap = false ∧ Reg.sp ∉ i.writes ∧ gp ∉ i.writes
+  i.valid = true ∧ i.branches = false ∧ i.isTrap = false ∧ Reg.sp ∉ i.writes ∧ gp ∉ i.writes ∧
+    Reg.ra ∉ i.writes
 
 theorem loc_wr {k c x : Nat} (hk : k ≤ 12 ∧ c ≤ 10) (hx : x < k + c) : Wr (loc k x) :=
-  ⟨loc_nesp hk hx, loc_ne hk hx (by decide)⟩
+  ⟨loc_nesp hk hx, loc_ne hk hx (by decide), loc_ne hk hx (by decide)⟩
 
 theorem sp_zw {d : Reg} : Reg.sp ∉ zw d ↔ d ≠ Reg.sp := by
   unfold zw; split
@@ -129,23 +132,28 @@ theorem gp_zw {d : Reg} : gp ∉ zw d ↔ d ≠ gp := by
   · rename_i h; subst h; decide
   · simp only [List.mem_singleton]; exact ⟨fun h e => h e.symm, fun h e => h e.symm⟩
 
+theorem ra_zw {d : Reg} : Reg.ra ∉ zw d ↔ d ≠ Reg.ra := by
+  unfold zw; split
+  · rename_i h; subst h; decide
+  · simp only [List.mem_singleton]; exact ⟨fun h e => h e.symm, fun h e => h e.symm⟩
+
 @[simp] theorem plain_opImm (o : ImmOp) (d s : Reg) (imm : BitVec 12) :
     Plain (.opImm o d s imm) ↔ Wr d := by
-  simp [Plain, Instr.valid, Instr.branches, Instr.isTrap, Instr.writes, sp_zw, gp_zw]
+  simp [Plain, Instr.valid, Instr.branches, Instr.isTrap, Instr.writes, sp_zw, gp_zw, ra_zw]
 @[simp] theorem plain_shImm (o : ShOp) (d s : Reg) (sh : BitVec 6) :
     Plain (.shImm o d s sh) ↔ Wr d := by
-  simp [Plain, Instr.valid, Instr.branches, Instr.isTrap, Instr.writes, sp_zw, gp_zw]
+  simp [Plain, Instr.valid, Instr.branches, Instr.isTrap, Instr.writes, sp_zw, gp_zw, ra_zw]
 @[simp] theorem plain_op (o : AluOp) (d s t : Reg) : Plain (.op o d s t) ↔ Wr d := by
-  simp [Plain, Instr.valid, Instr.branches, Instr.isTrap, Instr.writes, sp_zw, gp_zw]
+  simp [Plain, Instr.valid, Instr.branches, Instr.isTrap, Instr.writes, sp_zw, gp_zw, ra_zw]
 @[simp] theorem plain_mop (o : MulOp) (d s t : Reg) : Plain (.mop o d s t) ↔ Wr d := by
-  simp [Plain, Instr.valid, Instr.branches, Instr.isTrap, Instr.writes, sp_zw, gp_zw]
+  simp [Plain, Instr.valid, Instr.branches, Instr.isTrap, Instr.writes, sp_zw, gp_zw, ra_zw]
 @[simp] theorem plain_auipc (d : Reg) (imm : BitVec 20) : Plain (.auipc d imm) ↔ Wr d := by
-  simp [Plain, Instr.valid, Instr.branches, Instr.isTrap, Instr.writes, sp_zw, gp_zw]
+  simp [Plain, Instr.valid, Instr.branches, Instr.isTrap, Instr.writes, sp_zw, gp_zw, ra_zw]
 @[simp] theorem plain_load (w : Flat.Width) (d s : Reg) (imm : BitVec 12) :
     Plain (.load (width w) (unsig w) d s imm) ↔ Wr d := by
-  cases w <;> simp [Plain, width, unsig, Instr.valid, Instr.branches, Instr.isTrap, Instr.writes, sp_zw, gp_zw]
+  cases w <;> simp [Plain, width, unsig, Instr.valid, Instr.branches, Instr.isTrap, Instr.writes, sp_zw, gp_zw, ra_zw]
 @[simp] theorem plain_ld (d s : Reg) (imm : BitVec 12) : Plain (.load .d false d s imm) ↔ Wr d := by
-  simp [Plain, Instr.valid, Instr.branches, Instr.isTrap, Instr.writes, sp_zw, gp_zw]
+  simp [Plain, Instr.valid, Instr.branches, Instr.isTrap, Instr.writes, sp_zw, gp_zw, ra_zw]
 @[simp] theorem plain_store (wd : Width) (t s : Reg) (imm : BitVec 12) : Plain (.store wd t s imm) := by
   simp [Plain, Instr.valid, Instr.branches, Instr.isTrap, Instr.writes]
 
@@ -166,6 +174,11 @@ theorem gp_zw {d : Reg} : gp ∉ zw d ↔ d ≠ gp := by
 @[simp] theorem t3_ne_gp : t3 ≠ gp := by decide
 @[simp] theorem t4_ne_gp : t4 ≠ gp := by decide
 @[simp] theorem ra_ne_gp : Reg.ra ≠ gp := by decide
+@[simp] theorem t0_ne_ra : t0 ≠ Reg.ra := by decide
+@[simp] theorem t1_ne_ra : t1 ≠ Reg.ra := by decide
+@[simp] theorem t2_ne_ra : t2 ≠ Reg.ra := by decide
+@[simp] theorem t3_ne_ra : t3 ≠ Reg.ra := by decide
+@[simp] theorem t4_ne_ra : t4 ≠ Reg.ra := by decide
 @[simp] theorem sp_ne_gp : Reg.sp ≠ gp := by decide
 @[simp] theorem gp_ne_zero : gp ≠ 0 := by decide
 
@@ -189,7 +202,7 @@ theorem plain_li {d : Reg} (hd : Wr d) (w : UInt64) : ∀ i ∈ li d w, Plain i 
 
 theorem plain_binR {d : Reg} (hd : Wr d) (n m : Reg) (op : BinOp) :
     ∀ i ∈ binR d n m op, Plain i := by
-  cases op <;> simp [binR, Wr, hd.1, hd.2]
+  cases op <;> simp [binR, Wr, hd.1, hd.2.1, hd.2.2]
 
 theorem ilen_valid {i : Instr} (hv : i.valid = true) : Sel.ilen (A := arch) i = 4 := by
   simp [Sel.ilen, arch, Asm.wordArch, W, isa, hv, bytes_length]
@@ -204,7 +217,10 @@ theorem straight_basic {ω : Oracle} {i : Instr} (hv : i.valid = true) (hb : i.b
 /-- A plain instruction is straight, which is all the convention asks of it. -/
 theorem straightC {k c : Nat} {mb : Sel.Flags} {ω : Oracle} {i : Instr} (hp : Plain i) :
     Sel.StraightC (conv k c mb) linux ω i :=
-  ⟨straight_basic hp.1 hp.2.1 hp.2.2.1 hp.2.2.2.1, fun _ _ _ _ _ => trivial, fun _ _ _ => rfl⟩
+  ⟨straight_basic hp.1 hp.2.1 hp.2.2.1 hp.2.2.2.1, fun _ _ _ _ _ => trivial, fun s s' h => by
+    rw [ilen_valid hp.1] at h
+    show s'.regs.get Reg.ra = s.regs.get Reg.ra
+    simp only [Regs.get]; rw [exec_x (n := 4) hp.2.2.1 h _ hp.2.2.2.2.2]⟩
 
 theorem straightC_all {k c : Nat} {mb : Sel.Flags} {ω : Oracle} {is : List Instr}
     (h : ∀ i ∈ is, Plain i) : ∀ i ∈ is, Sel.StraightC (conv k c mb) linux ω i :=

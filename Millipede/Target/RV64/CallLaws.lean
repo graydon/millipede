@@ -301,8 +301,8 @@ theorem res_laws (hk : k ≤ 12 ∧ c ≤ 10) :
   tmpR_ld := show t0 ≠ 0 ∧ Wr t0 ∧ t0 ≠ t2 by decide
   tmpR_st := trivial
   tmpR_ne x hx := loc_ne hk hx (show Free t0 by decide)
-  resR_ld i hi := ⟨resR_ne_of hi (by decide), ⟨resR_ne_of hi (by decide), resR_ne_of hi (by decide)⟩,
-    resR_ne_of hi (by decide)⟩
+  resR_ld i hi := ⟨resR_ne_of hi (by decide), ⟨resR_ne_of hi (by decide), resR_ne_of hi (by decide),
+    resR_ne_of hi (by decide)⟩, resR_ne_of hi (by decide)⟩
   resR_st _ _ := trivial
   resR_inj i i' hi hi' h := by
     have := congrArg BitVec.toNat

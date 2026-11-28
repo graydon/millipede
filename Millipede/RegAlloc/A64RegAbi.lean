@@ -53,7 +53,7 @@ theorem saveIs_plain (ss : List Nat) : ∀ i ∈ saveIs ss, plain i = true := by
 theorem restoreIs_plain {ss : List Nat} (h : ∀ x ∈ ss, x < 10) : ∀ i ∈ restoreIs ss, plain i = true := by
   intro i hi
   obtain ⟨x, hx, hi⟩ := List.mem_flatMap.1 hi
-  exact A64.ldIs_plain (preg_ne (h x hx) (Or.inr (by decide))) _ i hi
+  exact A64.ldIs_plain ⟨preg_ne (h x hx) (Or.inr (by decide)), preg_ne (h x hx) (Or.inr (by decide))⟩ _ i hi
 
 /-- The stores of the preserved registers of `ss` into their words of the frame at stack word `j`
 set each of those words and keep every register but `x15` and every other word. -/

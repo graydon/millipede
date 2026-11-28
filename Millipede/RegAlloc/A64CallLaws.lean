@@ -55,11 +55,13 @@ variable {k c : Nat} {mb : Sel.Flags} {pl : Plat} {P : Lin.Prog}
 under either convention. -/
 theorem res_laws (hk : k ≤ 10 ∧ c ≤ 14) :
     (calls k c mb (farProg P) pl).res.Laws linux (conv k c mb pl) (selector k c mb (Live.of P) pl (Sel.fnSym P.main) P) P where
-  tmpR_ld := show (16 : Reg) ≠ 31 by decide
+  tmpR_ld := show A64.DstOk 16 by decide
   tmpR_st := show (16 : Reg) ≠ 15 by decide
   tmpR_ne x hx := loc_ne hk hx (show Free (16 : Reg) by decide)
-  resR_ld i hi := A64.reg_ne (k' := 31) (by simp [calls, Sel.CallOps.res] at hi; omega) (by omega)
-      (by simp [calls, Sel.CallOps.res] at hi; omega)
+  resR_ld i hi := by
+    simp only [calls, Sel.CallOps.res] at hi
+    exact ⟨A64.reg_ne (k' := 31) (by omega) (by omega) (by omega),
+      A64.reg_ne (k' := 30) (by omega) (by omega) (by omega)⟩
   resR_st i hi := A64.reg_ne (k' := 15) (by simp [calls, Sel.CallOps.res] at hi; omega) (by omega)
     (by simp [calls, Sel.CallOps.res] at hi; omega)
   resR_inj i i' hi hi' h := by
@@ -181,7 +183,7 @@ theorem calls_laws (hk : k ≤ 10 ∧ c ≤ 14) (ha : mb.abi = false) :
     simp only [conv_k, conv_c] at h1 h2
     simp [conv, Alloc.Classes.across, cls]; omega
   fnOk_ret fn h := (fnOk_iff.1 h).1.2
-  tmpA_ld := show (9 : Reg) ≠ 31 by decide
+  tmpA_ld := show A64.DstOk 9 by decide
   tmpA_ne x hx := loc_ne hk hx (show Free (9 : Reg) by decide)
   tmpR_ld := (res_laws (P := P) hk).tmpR_ld
   tmpR_st := (res_laws (P := P) hk).tmpR_st
@@ -255,25 +257,25 @@ theorem calls_laws (hk : k ≤ 10 ∧ c ≤ 14) (ha : mb.abi = false) :
     · show t'.regs.pc % 4 = 0
       rw [hpc]; exact A64.aligned_add ha (Nat.mul_mod_right 4 _)
   run_ldC {ω lo N j' W x r t} hB hx hjN hR hh ha hr := by
-    have e := A64.run_ldAt (ω := ω) (x := x) (d := r) (b := 17) hr hh ha hB.1
+    have e := A64.run_ldAt (ω := ω) (x := x) (d := r) (b := 17) hr.1 hh ha hB.1
       (fun h => absurd h (by decide)) (by have := hB.2.2; unfold maxFrame at this; omega) hR
       (by omega)
-    obtain ⟨h1, h2, h3, h4, h5, h6⟩ := set_facts hr (Sel.word t.mem lo (j' + x))
+    obtain ⟨h1, h2, h3, h4, h5, h6⟩ := set_facts hr.1 (Sel.word t.mem lo (j' + x))
       (farPre r 17 x ++ [Instr.ldr .x r (farA r 17 x)]).length ha
     exact ⟨_, e, h1, h2, h3, h4, h5, h6⟩
   run_ldF {ω lo N j x r a fn t} hok hx hsp hokj hjN hR hh ha hr := by
     obtain ⟨⟨hsm, -⟩, -⟩ := fnOk_iff.1 hok
     have htop := hR.top
     have hsp' : t.regs.x 31 = Sel.wa lo j := hsp
-    have e := A64.run_ldAt (ω := ω) (x := x) (d := r) (b := 31) hr hh ha hsp'
+    have e := A64.run_ldAt (ω := ω) (x := x) (d := r) (b := 31) hr.1 hh ha hsp'
       (fun _ => by rw [hsp']; exact A64.wa16 hokj.2.1 hokj.2.2 (by omega))
       (by unfold maxFrame at hsm; omega) hR hjN
-    obtain ⟨h1, h2, h3, h4, h5, h6⟩ := set_facts hr (Sel.word t.mem lo (j + x))
+    obtain ⟨h1, h2, h3, h4, h5, h6⟩ := set_facts hr.1 (Sel.word t.mem lo (j + x))
       (farPre r 31 x ++ [Instr.ldr .x r (farA r 31 x)]).length ha
     exact ⟨_, e, h1, h2, h3, h4, h5, h6⟩
   run_ldI {ω r w t} hr hh ha := by
-    have e := A64.run_immIs (ω := ω) hr w hh ha
-    obtain ⟨h1, h2, h3, h4, h5, h6⟩ := set_facts hr w (immIs r w).length ha
+    have e := A64.run_immIs (ω := ω) hr.1 w hh ha
+    obtain ⟨h1, h2, h3, h4, h5, h6⟩ := set_facts hr.1 w (immIs r w).length ha
     exact ⟨_, e, h1, h2, h3, h4, h5, h6⟩
   run_srcA {ω AP σ lo N s m fn f a j t o} hM hok ho hR hw hsp hh ha hK := by
     obtain ⟨⟨hsm, -⟩, -⟩ := fnOk_iff.1 hok
@@ -364,7 +366,7 @@ theorem calls_laws (hk : k ≤ 10 ∧ c ≤ 14) (ha : mb.abi = false) :
     generalize ht3 : State.goto t (t.regs.set 30 (Sel.word t.mem lo (j + W))) (t.regs.pc +
       UInt64.ofNat (4 * (farPre 30 31 W ++ [Instr.ldr .x 30 (farA 30 31 W)]).length)) = t3 at x3
     obtain ⟨hrunA, -, -, hpcA, hallA⟩ := Sel.run_straight (A := arch) (abi := linux) A64.laws cy
-      hwx he₁ hc₁ (straight_all (ω := ω) (A64.ldIs_plain (by decide) (.slot W))) x3
+      hwx he₁ hc₁ (A64.ldIs30_straight W) x3
     have hm3 : t3.mem = t.mem := by rw [← ht3]; rfl
     have hw3 : t3.world = t.world := by rw [← ht3]; rfl
     have hsp3 : t3.regs.x 31 = Sel.wa lo j := by rw [← ht3]; simpa using hsp'

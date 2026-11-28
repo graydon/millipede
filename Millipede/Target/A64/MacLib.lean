@@ -325,6 +325,7 @@ def plat (rt : Rt := {}) : RegAlloc.A64Reg.Plat where
   sys := Sys
   sys_frame _ _ _ h hF := h.frame hF
   scr := Scr
+  keepsRa := false
 
 /-- A program selected on `plat` with the start function, which `plat` adds first of its two
 functions, as the entry function, so that its object exports `mp_mac_start`. -/
