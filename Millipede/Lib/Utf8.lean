@@ -476,7 +476,7 @@ mp prove decodeAt.safe := by
   all_goals have := Word.le_max
   all_goals first
     | omega
-    | (obtain ⟨-, hf⟩ := ‹(_ : Nat) ≤ N ∧ _›; exact hf _ (by omega))
+    | exact ‹∀ (k : Nat), k < _ → Slots.isFull _ k = true› _ (by omega)
 
 mp prove decodeAt.spec := by
   intro s sl i

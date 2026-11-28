@@ -360,7 +360,7 @@ def contractOf (info : FnInfo) (ens : Syntax) : TermElabM Expr := do
   forallTelescope goalTy fun ys _ => do
     let xs := ys.extract 2 (2 + n)
     let R ← match ys[2 + n]? with
-      | some h => inferType h
+      | some h => if (← h.fvarId!.getUserName) == `hwf then pure (Lean.mkConst ``True) else inferType h
       | none => pure (mkConst ``True)
     let fArgs := if info.isPure then xs else #[ys[0]!] ++ xs
     let prog := mkAppN (← gc info.declName) fArgs

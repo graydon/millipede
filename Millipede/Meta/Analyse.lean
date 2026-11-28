@@ -3,6 +3,7 @@ module
 public import Lean
 public import Millipede.Analysis.Sound
 public import Millipede.Meta.Basic
+public import Millipede.Core.DenoteWf
 public meta import Millipede.Analysis.Sound
 public meta import Millipede.Meta.Basic
 
@@ -255,7 +256,7 @@ partial def relaxExpr (e : Expr) : StateM (List Bool) Expr := do
 
 /-- The analyser in `mp def`. When it certifies every obligation it declares
 `f.analysed : f.exp.safeBy is = true` and returns the proof of the goal `f.SafeGoal`, which is
-`∀ ω w x…, requires → f.exp.safe …`. Otherwise, when it certifies some overflow obligations, it
+`∀ ω w x…, requires → f.exp.safeWf …`. Otherwise, when it certifies some overflow obligations, it
 declares the relaxed term `f.expR` and `f.relaxed : (f.exp.relax …).1 = f.expR`, and returns
 the goal for `mp_safe` on it. -/
 def analyse (declName : Name) (goalTy Γ expT : Expr) (expName : Name) (nParams : Nat)
@@ -326,8 +327,9 @@ def analyse (declName : Name) (goalTy Γ expT : Expr) (expName : Name) (nParams 
       addThmChecked anName prop prf
       addDocStringCore anName s!"The verified analyser certifies the obligations of `{declName}` \
         (kernel evaluation of `Exp.safeBy`)."
-      let body := mkAppN (mkConst ``Exp.safe_of_safeBy)
-        #[dE, Γ, expT, isList, expC, hL, mkConst anName, ω, env, w, hI]
+      let body := mkAppN (mkConst ``Exp.safeWf_of_safe) #[fsigNil, fenvNil, ω, Γ, expT, expC, env, w,
+        mkAppN (mkConst ``Exp.safe_of_safeBy)
+          #[dE, Γ, expT, isList, expC, hL, mkConst anName, ω, env, w, hI]]
       return .full (← mkLambdaFVars ys body)
     -- Partial certification relaxes the overflow obligations it certifies.
     let aEnv := mkApp2 (mkConst ``AEnv.ofItvs) Γ isList
@@ -355,6 +357,10 @@ def analyse (declName : Name) (goalTy Γ expT : Expr) (expName : Name) (nParams 
     let lhs := mkApp3 (mkConst ``Prod.fst [1, 0]) (mkApp3 (mkConst ``Exp) fsigNil Γ expT)
       (mkApp (mkConst ``List [0]) (mkConst ``Bool)) relax
     unless Kernel.isDefEqGuarded (← getEnv) {} lhs (mkConst expRName) do return .none
+    -- The relaxed term's obligations are stated with `Exp.safeWf`, which are those of `Exp.safe`
+    -- when it calls no function.
+    let noCalls := mkApp4 (mkConst ``Exp.noCalls) fsigNil Γ expT (mkConst expRName)
+    unless ← kTrue noCalls do return .none
     let relName := declName ++ `relaxed
     let relTy ← mkEq lhs (mkConst expRName)
     let relPrf ← mkEqRefl (mkConst expRName)
@@ -364,18 +370,21 @@ def analyse (declName : Name) (goalTy Γ expT : Expr) (expName : Name) (nParams 
     let goalR := goalTy.replace fun e => if e.isConstOf expName then some (mkConst expRName)
       else none
     let conv ← withLocalDeclD `p goalR fun p => do
-      let inner := mkAppN (mkConst ``Exp.safe_of_relax)
-        #[dE, Γ, expT, isList, expC, mkConst expRName, hL, mkConst relName, ω, env, w, hI,
-          mkAppN p ys]
+      let hR := mkAppN (mkConst ``Exp.safe_of_safeWf_noCalls) #[fsigNil, fenvNil, ω, Γ, expT,
+        mkConst expRName, mkApp2 (mkConst ``Eq.refl [1]) (mkConst ``Bool) (mkConst ``Bool.true), env, w,
+        mkAppN p ys]
+      let inner := mkAppN (mkConst ``Exp.safeWf_of_safe) #[fsigNil, fenvNil, ω, Γ, expT, expC, env, w,
+        mkAppN (mkConst ``Exp.safe_of_relax)
+          #[dE, Γ, expT, isList, expC, mkConst expRName, hL, mkConst relName, ω, env, w, hI, hR]]
       mkLambdaFVars #[p] (← mkLambdaFVars ys inner)
     return .relaxed goalR expRName conv
 where
-  /-- The environment argument of `Exp.safe` in the goal's body. -/
+  /-- The environment argument of `Exp.safeWf` in the goal's body. -/
   envOf (goalTy : Expr) (ys : Array Expr) : MetaM Expr := do
     let body ← instantiateForall goalTy ys
     let body ← whnfR body
-    -- The body has the form `Exp.safe ω S Γ t e env w`.
-    unless body.isAppOfArity ``Exp.safe 8 do throwError "analyser: unexpected goal {body}"
+    -- The body has the form `Exp.safeWf ω S Γ t e env w`.
+    unless body.isAppOfArity ``Exp.safeWf 8 do throwError "analyser: unexpected goal {body}"
     return body.getArg! 6
 
 /-- What the verified analyser certified for the `mp def` `f`, which is all obligations with

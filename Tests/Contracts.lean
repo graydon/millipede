@@ -40,7 +40,7 @@ mp def twice (x : UInt64) requires x < 5 ensures result = x + 2 : UInt64 :=
   let y := inc x
   inc y
 
-example : ∀ ω w (x : UInt64), x.toNat < 5 → twice.exp.safe ω .nil (.cons x .nil) w := twice.safe
+example : ∀ ω w (x : UInt64), x.toNat < 5 → twice.exp.safeWf ω .nil (.cons x .nil) w := twice.safe
 
 /-- A caller's proof through the callee's contract, in which `vcgen` does not unfold `inc`. -/
 example (x : UInt64) : ⦃x.toNat < 3⦄ twice x ⦃fun r => r.1.toNat < 6⦄ := by
@@ -130,7 +130,7 @@ mp def badcall (x : UInt64) : UInt64 := inc x
 /-- The obligation left, for `inc 20`, is false. -/
 example (ω : Oracle) : ¬ badcall.SafeGoal := fun h => by
   have := h ω World.init 20
-  simp [badcall.exp, Exp.safe, inc.req, RArgs.denote, Atom.denote] at this
+  simp [badcall.exp, Exp.safeWf, inc.req, RArgs.denote, Atom.denote] at this
 
 /-! ## Names that `ensures` binds
 

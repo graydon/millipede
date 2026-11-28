@@ -19,6 +19,7 @@ parameter or a precondition, and some names exist only for such functions.
 | `f.req` | the precondition as a predicate on the parameters, for a reference function |
 | `f.wf` | the proof that the term passes the checker, by kernel evaluation of the fast checker `Exp.chk` on the term and the callees' `wf` theorems |
 | `f.isPure` | the proof that the term calls no extern, callees included, when it calls none |
+| `f.wfOk` | the proof of `Exp.WfOk` of the term, which says that it keeps values well formed, from each callee's `wfOk`; in a definition generic over sizes it assumes the comparisons of sizes it needs, such as `n ≤ Word.max + 1`; absent when a callee has none or `simp` cannot prove it, and `mp.wfOk.explain` logs why |
 | `f.total` | the proof that the term has no partial operation, callees included, when it has none |
 | `f.syms` | the proof that every extern symbol the term can call is in the listed symbols |
 | `f.SafeGoal` | the statement of the obligations under the precondition |
@@ -92,9 +93,9 @@ enum, and the lemma `E.mpMatch_eq`.
 ## Interfaces
 
 An interface `I` is a structure, and for each operation `op` it has the fields `opF`, the Core
-function, `op`, its normal form, `op_run`, `op_req`, `op_safe`, `op_pure` and, with a contract,
-`op_spec`. An `mp implementation` gives these fields from an `mp def`. For each operation,
-`mp interface` also adds `I.op.exp`, `I.op.req`, `I.op.exp_run`, `I.op.isPure`,
+function, `op`, its normal form, `op_run`, `op_req`, `op_safe`, `op_pure`, `op_wf` and, with a
+contract, `op_spec`. An `mp implementation` gives these fields from an `mp def`. For each operation,
+`mp interface` also adds `I.op.exp`, `I.op.req`, `I.op.exp_run`, `I.op.isPure`, `I.op.wfOk`,
 `I.op.exp_denote`, `I.op.exp_denoteM`, `I.op.Safe'`, `I.op.spec` and `I.op.post`. These are the
 declarations `mp def` generates for a callee, stated over the interface's parameters and an
 implementation. A slice parameter `s` of an operation is followed by its length, which these

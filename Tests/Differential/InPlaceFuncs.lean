@@ -223,7 +223,8 @@ mp def irRot (s : &mut [UInt64; 8]) (k : UInt64) requires 1 ≤ s.len.toNat : UI
 that the cells are full survives the inner loop. -/
 example : ∀ ω w s (len k : UInt64), 1 ≤ len.toNat ∧ len.toNat ≤ 8 ∧
     (∀ i, i < len.toNat → Slots.isFull s i = true) →
-    Exp.safe ω FEnv.nil irRot.exp (.cons k (.cons len (.cons s .nil))) w := irRot.safe
+    Env.wf (Γ := [.u64, .usize, ⟨Slots UInt64 8⟩]) (.cons k (.cons len (.cons s .nil))) →
+    Exp.safeWf ω FEnv.nil irRot.exp (.cons k (.cons len (.cons s .nil))) w := irRot.safe
 
 mp def iRot (x y : UInt64) : UInt64 := do
   let mut a := mkArr x y

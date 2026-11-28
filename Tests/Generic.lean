@@ -78,7 +78,8 @@ example : ∀ (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat),
 /-- The obligations are discharged once, from `i < n`, for every `n`. -/
 example : ∀ (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat) (ω : Oracle) (w : World)
     (a : Vector T n) (i : UInt64), i.toNat < n →
-    Exp.safe ω FEnv.nil (get.exp T n) (.cons i (.cons a .nil)) w := @get.safe
+    Env.wf (Γ := [.usize, ⟨Vector T n⟩]) (.cons i (.cons a .nil)) →
+    Exp.safeWf ω FEnv.nil (get.exp T n) (.cons i (.cons a .nil)) w := @get.safe
 example : ∀ (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat) (ω : Oracle) (w : World)
     (a : Vector T n) (v : T), Exp.safe ω FEnv.nil (fill.exp T n) (.cons v (.cons a .nil)) w := @fill.safe
 /-- The contract holds once for every `T` and `n`. -/
@@ -355,6 +356,7 @@ variable (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat)
 info: the obligations of `badGet` were not discharged automatically; prove them with `mp prove badGet.safe := …` (the goal is `badGet.SafeGoal`); left:
 n : Nat
 i : UInt64
+hwf : ↑i ≤ Word.max ∧ Data.wf a
 ⊢ ↑i < n
 -/
 #guard_msgs in

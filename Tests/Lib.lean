@@ -117,7 +117,7 @@ mp def roundTrip (p : &mut Pool8) (v : UInt64) requires p.Inv
     x +% y
   | err _ => 0
 
-example : ∀ ω w (p : Pool8) (v : UInt64), p.Inv → roundTrip.exp.safe ω .nil (.cons v (.cons p .nil)) w :=
+example : ∀ ω w (p : Pool8) (v : UInt64), p.Inv → roundTrip.exp.safeWf ω .nil (.cons v (.cons p .nil)) w :=
   roundTrip.safe
 
 set_option mp.autoSafe false in

@@ -22,8 +22,8 @@ An operation stands for the fields that an implementation gives for it. They are
 function `alloc!F`, which is a `FnRef ps os r`, or a `Fn ps r` for an operation without
 `requires` or references, its normal form `alloc!`, the link `alloc!_run` between the two,
 `alloc!_req`, which says that the stated `requires` implies the implementation's, its safety
-`alloc!_safe`, its purity `alloc!_pure`, and its contract `alloc!_spec` when it has an `ensures`
-clause. As in `mp def`, `result` and `s'` name the result and the final value of `&mut s`.
+`alloc!_safe`, its purity `alloc!_pure`, `alloc!_wf`, which says that its Core term keeps values
+well formed, and its contract `alloc!_spec` when it has an `ensures` clause. As in `mp def`, `result` and `s'` name the result and the final value of `&mut s`.
 
 For each operation the command also adds the declarations that `mp def` generates for a function,
 over the structure's parameters and an implementation `A : I params`, and it registers `I.op` as
@@ -33,8 +33,8 @@ over `A`.
 
 `mp implementation name : I args where items` defines the reducible implementation
 `name : I args`. An item `op x := f a…` names an application of an `mp def` for the operation `x`.
-It stands for the six fields `xF`, `x`, `x_run`, `x_req`, `x_safe` and `x_pure`, taken from the
-declarations generated for `f`, with `x_req` proved by `simp_all` unless it is given. When the
+It stands for the seven fields `xF`, `x`, `x_run`, `x_req`, `x_safe`, `x_pure` and `x_wf`, taken
+from the declarations generated for `f`, with `x_req` proved by `simp_all` unless it is given. When the
 operation has a contract it also stands for `x_spec`, which is `f.spec` unless given. Any other
 item `field := term` is given as it is.
 
@@ -203,7 +203,9 @@ def IfaceOp.fields (op : IfaceOp) : CommandElabM (Array Syntax) := withRef op.st
       ∀ env, $reqEnv → $reqFn env),
     ← `(Lean.Parser.Command.structSimpleBinder| $(fid "_safe"):ident : $safe),
     ← `(Lean.Parser.Command.structSimpleBinder| $(fid "_pure"):ident :
-      Millipede.Exp.isPure $body = true)]
+      Millipede.Exp.isPure $body = true),
+    ← `(Lean.Parser.Command.structSimpleBinder| $(fid "_wf"):ident :
+      Millipede.Exp.WfOk $body)]
   if let some ens := op.ens? then
     -- For a function with references, `r = (result, (pₖ', … (p₁', ())))`.
     let res ← if op.isRef then `(r.1) else `(r)
@@ -260,12 +262,15 @@ def IfaceOp.declare (I : Name) (op : IfaceOp) : TermElabM Unit := do
     let pureField := proj (fld "_pure")
     thm (opN ++ `isPure) (fold (← inferType pureField)) pureField
       s!"The operation `{x}` calls no extern."
+    let wfField := proj (fld "_wf")
+    thm (opN ++ `wfOk) (fold (← inferType wfField)) wfField
+      s!"The operation `{x}` keeps values well formed."
     -- `exp_denoteM`, `exp_denote` and `Safe'`, as `mp def` adds them.
     forallTelescope (← inferType runField) fun vs _ =>
       addPureDenotes opN x.toString expC (mkAppN (mkConst (opN ++ `isPure)) xs)
         (mkAppN (mkAppN (mkConst (opN ++ `exp_run)) xs) vs) vs
     addSafeSimp opN expC (if op.isRef then some (mkAppN (mkConst (opN ++ `req)) xs) else none)
-      fun ω env w h => mkAppN (proj (fld "_safe")) #[ω, env, w, mkApp2 reqField env h]
+      fun ω env w hw h => mkAppN (proj (fld "_safe")) #[ω, env, w, hw, mkApp2 reqField env h]
     addDocStringCore (opN ++ `Safe') s!"The obligations of `{x}` hold under its `requires`."
     -- The registry entry, with the parameters from the Core context, last one first.
     let some ts ← tyListElems (← inferType body).appFn!.appArg!
@@ -346,6 +351,7 @@ def implOpFields (x : Name) (isRef : Bool) (f : Term) :
   let fld (s : String) := Name.mkSimple (x.toString ++ s)
   return #[(fld "F", c (if isRef then `fnRef else `fn)), (fld "", c .anonymous),
     (fld "_run", c `exp_run), (fld "_safe", c `Safe), (fld "_pure", c `isPure),
+    (fld "_wf", c `wfOk),
     (fld "_req", ← `(fun _ h => by
       first
       | exact h

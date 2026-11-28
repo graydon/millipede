@@ -3,9 +3,11 @@ module
 public import Millipede.Core.Program
 public import Millipede.Core.Checked
 public import Millipede.Core.WfSound
+public import Millipede.Core.DenoteWf
 meta import Millipede.Core.Program
 meta import Millipede.Core.Checked
 meta import Millipede.Core.WfSound
+meta import Millipede.Core.DenoteWf
 
 @[expose] public section
 
@@ -306,10 +308,11 @@ theorem useBump_denote (ω : Oracle) (w : World) (p : Pt) :
 example : bumpX.wf [.mut] [false] = true := by decide
 example : useBump.wf = true := by decide
 /-- `bumpX` has no partial operation, so it is safe under its trivial precondition. -/
-theorem bumpX_safe : bumpX.Safe (fun _ => .nil) := fun ω env w _ => Exp.safe_of_total ω _ (by decide) env w
-example (ω : Oracle) (p : Pt) (w : World) : useBump.safe ω .nil (.cons p .nil) w :=
-  bumpX.safe_call bumpX_safe _ _ ω _ w ⟨trivial, trivial⟩ trivial
-    (Exp.safe_of_total ω _ (by decide) _ _)
+theorem bumpX_safe : bumpX.Safe (fun _ => .nil) := fun ω env w _ _ =>
+  Exp.safeWf_of_safe ω _ env w (Exp.safe_of_total ω _ (by decide) env w)
+example (ω : Oracle) (p : Pt) (w : World) : useBump.safeWf ω .nil (.cons p .nil) w :=
+  bumpX.safe_call bumpX_safe _ _ ω _ w ⟨trivial, trivial⟩ (fun _ => trivial)
+    (Exp.safeWf_of_safe ω _ _ _ (Exp.safe_of_total ω _ (by decide) _ _))
 
 /-- A reactor whose root is a `Pt` in static storage, and each of whose steps calls
 `bumpX(&mut root)`. -/

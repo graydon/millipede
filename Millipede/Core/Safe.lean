@@ -18,8 +18,8 @@ condition, and a loop contributes them iteration by iteration.
 
 A plain call contributes the obligations of the callee's body at the arguments. A call with
 reference arguments contributes the validity of the argument places and the callee's `requires`
-at the arguments. Its body's obligations are proved once per function as `FnRef.Safe`, under the
-`requires`, and cited at every call. That a `&mut` slice hands back a view that still holds its
+at the arguments. Its body's obligations are proved once per function, under the `requires`, and
+cited at every call. That a `&mut` slice hands back a view that still holds its
 elements is not an obligation, because it follows from the hand-back condition that the
 compiler checks.
 
@@ -119,28 +119,6 @@ def Exp.safe (ω : Oracle) (S : FEnv Δ) : {Γ : List Ty} → {t : Ty} → Exp �
       (loopDenote (fun i st w => c.denote ω S (.cons i (.cons st.1 (cs.set env st.2))) w)
           (fun i st w => body.denote ω S (.cons i (.cons st.1 (cs.set env st.2))) w) n 0
           (init.denote env, cs.get env) w).2
-
-/-- A function's obligations hold whenever its `requires` does. This is the goal `f.safe` of
-`mp def`. -/
-def Fn.Safe {ps : List Ty} {r : Ty} (f : Fn Δ ps r) (S : Oracle → FEnv Δ) : Prop :=
-  ∀ ω env w, f.requires env → f.body.safe ω (S ω) env w
-
-/-- A function with reference parameters satisfies its obligations whenever its `requires`
-holds. -/
-def FnRef.Safe {ps os : List Ty} {r : Ty} (f : FnRef Δ ps os r) (S : Oracle → FEnv Δ) :
-    Prop :=
-  ∀ ω env w, f.requires env → f.body.safe ω (S ω) env w
-
-/-- Given `f.Safe`, the obligations of `f.call args k` are those of the argument places,
-`f.requires` of the arguments, and those of `k`. -/
-theorem FnRef.safe_call {Γ ps os : List Ty} {r u : Ty} (f : FnRef Δ ps os r) {Sf : Oracle → FEnv Δ} (hf : f.Safe Sf)
-    (args : RArgs Γ ps os) (k : Exp Δ (r :: Γ) u) (ω : Oracle) (env : Env Γ) (w : World)
-    (ha : args.ok env) (hr : f.requires (args.denote env))
-    (hk : k.safe ω (Sf ω) (.cons (f.body.denote ω (Sf ω) (args.denote env) w).1.1
-          (args.writeBack env (f.body.denote ω (Sf ω) (args.denote env) w).1.2))
-        (f.body.denote ω (Sf ω) (args.denote env) w).2) :
-    (f.call args k).safe ω (Sf ω) env w :=
-  ⟨ha, hr, fun env' w' h => hf ω env' w' h, hk⟩
 
 /-! ## Terms without partial operations -/
 

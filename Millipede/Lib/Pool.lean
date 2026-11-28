@@ -180,6 +180,14 @@ private abbrev Pool.Key.mint (T : Type) [Data T] (n W : Nat) : Ctor [Ty.u64] ⟨
 private abbrev Pool.Key.burn (T : Type) [Data T] (n W : Nat) : Ctor [⟨Pool.Key T n W⟩] Ty.unit :=
   ⟨"Key.burn", .struct, fun _ => (), some ⟨Flat.CtorLaw.unit _ _ _⟩, none⟩
 
+/-- A minted key is well formed, so a function that mints one keeps values well formed. -/
+@[simp] private theorem Pool.Key.mint_wfLaw (T : Type) [Data T] (n W : Nat) :
+    (Pool.Key.mint T n W).WfLaw := by
+  intro _ _; repeat' constructor
+
+@[simp] private theorem Pool.Key.burn_wfLaw (T : Type) [Data T] (n W : Nat) :
+    (Pool.Key.burn T n W).WfLaw := fun _ _ => trivial
+
 section
 variable {T : Type} [Data T] {n W : Nat}
 

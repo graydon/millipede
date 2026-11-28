@@ -152,7 +152,8 @@ mp def getChk (a : Arr UInt64 4) (i : usize) : Result Unit UInt64 := a[i]?
 example : (getChk #v[5, 6, 7, 8] 2).run = .ok 7 := rfl
 example : (getChk #v[5, 6, 7, 8] 9).run = .error () := rfl
 example (ω : Oracle) (w : World) (a : Vector UInt64 4) (i : usize) :
-    getChk.exp.safe ω .nil (.cons i (.cons a .nil)) w := getChk.safe ω w a i
+    Env.wf (Γ := [.usize, ⟨Vector UInt64 4⟩]) (.cons i (.cons a .nil)) →
+    getChk.exp.safeWf ω .nil (.cons i (.cons a .nil)) w := getChk.safe ω w a i
 
 /-- An element assignment to an array that the loop carries. -/
 mp def fillArr (a : Arr UInt64 4) (v : UInt64) : Arr UInt64 4 := do
@@ -302,7 +303,8 @@ example : ¬ sliceSum.req (.cons 4 (.cons (vview #v[1, 2, 3, 4, 5, 6, 7, 8] 2 3)
   simp only [sliceSum.req, Env.get_here, Env.get_there]; decide
 example (ω : Oracle) (w : World) (s : Slots UInt64 8) (n : UInt64) (h : n.toNat ≤ 8)
     (hf : ∀ k, k < n.toNat → s.isFull k = true) :
-    sliceSum.exp.safe ω .nil (.cons n (.cons s .nil)) w := sliceSum.safe ω w s n ⟨h, hf⟩
+    Env.wf (Γ := [.usize, ⟨Slots UInt64 8⟩]) (.cons n (.cons s .nil)) →
+    sliceSum.exp.safeWf ω .nil (.cons n (.cons s .nil)) w := sliceSum.safe ω w s n ⟨h, hf⟩
 
 /-- Adds `d` to the last element of a `&mut` slice, guarded by `0 < s.len`. -/
 mp def bumpLast (s : &mut [UInt64; 8]) (d : UInt64) : Unit := do
@@ -325,7 +327,7 @@ mp def sliceCaller (x k : UInt64) requires k ≤ 8 : UInt64 := do
 example : (sliceCaller 1 8).run.1 = (8 + 7 + 1) + (1 + 3) := by decide
 example : (sliceCaller 1 0).run.1 = (8 + 7) + (1 + 3) := by decide
 example (ω : Oracle) (w : World) (x k : UInt64) (h : k.toNat ≤ 8) :
-    sliceCaller.exp.safe ω .nil (.cons k (.cons x .nil)) w := sliceCaller.safe ω w x k h
+    sliceCaller.exp.safeWf ω .nil (.cons k (.cons x .nil)) w := sliceCaller.safe ω w x k h
 
 /-- The pair borrow `(a[i], a[j])` is the place `a.pair i j`, with the obligation `i ≠ j`. -/
 mp def pairBorrow (a0 : Arr UInt64 4) (i j : UInt64)
@@ -344,6 +346,7 @@ example (ω : Oracle) (w : World) (a0 : Vector UInt64 4) (i j : UInt64) (h : i.t
 /-- info: the obligations of `unguarded` were not discharged automatically; prove them with `mp prove unguarded.safe := …` (the goal is `unguarded.SafeGoal`); left:
 s : Slots UInt64 4
 h : ↑s.len ≤ 4 ∧ ∀ (k : Nat), k < ↑s.len → s.isFull k = true
+hwf : ↑s.len ≤ Word.max ∧ Data.wf s
 ⊢ s.isFull 1 = true -/
 #guard_msgs in
 mp def unguarded (s : &[UInt64; 4]) : UInt64 := s[1]
@@ -399,6 +402,7 @@ mp def subSlice (s : &mut [UInt64; 8]) : Unit :=
 /-- info: the obligations of `subSliceNoGuard` were not discharged automatically; prove them with `mp prove subSliceNoGuard.safe := …` (the goal is `subSliceNoGuard.SafeGoal`); left:
 s : Slots UInt64 8
 h : ↑s.len ≤ 8 ∧ ∀ (k : Nat), k < ↑s.len → s.isFull k = true
+hwf : ↑s.len ≤ Word.max ∧ Data.wf s
 ⊢ s.isFull 0 = true -/
 #guard_msgs in
 mp def subSliceNoGuard (s : &mut [UInt64; 8]) : Unit :=
@@ -421,7 +425,7 @@ mp def twice (a : Arr UInt64 4) (i : UInt64) requires i < 4 : UInt64 :=
 
 example : (twice #v[5, 6, 7, 8] 1).run = (12, ()) := rfl
 example (ω : Oracle) (w : World) (a : Vector UInt64 4) (i : UInt64) (h : i.toNat < 4) :
-    twice.exp.safe ω .nil (.cons i (.cons a .nil)) w := twice.safe ω w a i h
+    twice.exp.safeWf ω .nil (.cons i (.cons a .nil)) w := twice.safe ω w a i h
 
 /-! ## `Slots` -/
 

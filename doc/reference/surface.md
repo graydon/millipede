@@ -63,6 +63,7 @@ An option is set for one definition with `set_option … in`, or for the rest of
 | `mp.autoSpec`, `mp.unfoldPreds` | `true` | [proofs.md](proofs.md) |
 | `mp.analyser`, `mp.analyser.trace` | `true`, `false` | [proofs.md](proofs.md) |
 | `mp.normalForm` | `true` | [proofs.md](proofs.md) |
+| `mp.wfOk.explain` | `false` | [names.md](names.md) |
 | `mp.warnContractSub` | `true` | [proofs.md](proofs.md) |
 | `mp.selftest.doMutant` | `""` | [proofs.md](proofs.md) |
 | `mp.selftest.badProof` | `""` | [proofs.md](proofs.md) |

@@ -73,7 +73,7 @@ syntax (name := fmtSafe) "fmt_safe" " [" ident,* "]" : tactic
   Tactic.withMainContext do
   let env ← getEnv
   let goal ← instantiateMVars (← Tactic.getMainTarget)
-  let some se := goal.find? (·.isAppOf ``Exp.safe)
+  let some se := goal.find? isSafeApp
     | throwError "fmt_safe: the goal is not the obligations of an `mp def`"
   let some tn := (se.getArg! 5).getAppFn.constName?
     | throwError "fmt_safe: the obligations of a term that is not an `mp def`'s"
@@ -92,7 +92,9 @@ syntax (name := fmtSafe) "fmt_safe" " [" ident,* "]" : tactic
       ls := ls.push (← simpLemma (g.declName ++ `exp_denote))
   let closers : Array Term := callees.filterMap fun g =>
     if g.hasSafe then some (mkCIdent (g.declName ++ `Safe')) else none
-  let close ← closers.foldrM (fun c acc => `(tactic| first | (apply $c <;> assumption) | $acc:tactic))
+  let close ← closers.foldrM (fun c acc => `(tactic| first
+    | (apply $c <;> mp_conj_assumption)
+    | $acc:tactic))
     (← `(tactic| fail))
   Tactic.evalTactic (← `(tactic| set_option maxRecDepth 8192 in (
     intros
@@ -106,7 +108,7 @@ syntax (name := fmtSafe) "fmt_safe" " [" ident,* "]" : tactic
       | $close:tactic
       | mp_loop_split
       | apply And.intro
-      | intro _))))
+      | mp_safe_intro))))
   let withPost := (callees.filter fun g => env.contains (g.declName ++ `post)).map
     fun g => mkCIdent g.declName
   Tactic.evalTactic (← `(tactic| all_goals (try mp_inst_posts keep [$withPost,*])))

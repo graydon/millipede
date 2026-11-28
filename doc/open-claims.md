@@ -81,19 +81,16 @@ Surface and tooling:
   definition, which becomes a literal, the length of an array type `Arr T n`, and the symbolic
   bound of a loop over sizes. Literals, the checked primitives, conversions and `for` counters with
   a numeral bound are checked (Tests/Usize.lean).
-- A proof does not know that a size parameter or a size field is at most `Word.max`, so the safety
-  goal has no `Env.wf` hypothesis and a function whose result grows with a size parameter bounds
-  it in its `requires`, as `mid` in Tests/Usize.lean does. The parts in Core are proved
-  (Millipede/Core/DenoteWf.lean): `Exp.denote_wf` shows that safe evaluation keeps values well
-  formed for a term that satisfies `Exp.WfOk`, `Exp.safeWf` states obligations in which a callee
-  assumes well-formed arguments, `Exp.safe_of_safeWf` turns them into those of `Exp.safe` under a
-  well-formed environment, and `Program.safe_of_safeWf` gives `p.Safe` from them. The elaborated
-  terms no longer wrap sizes, loops count at most `2^32` times, and `deriving Data` proves the
-  well-formedness laws of the lenses, constructors and splits of a closed type. What is missing
-  is in Millipede/Meta: `f.SafeGoal`, `f.Safe` and `f.Safe'` are stated with `Exp.safe` and no
-  `Env.wf` hypothesis, `mp_safe` does not unfold `Exp.safeWf`, the `requires` of a call with
-  reference arguments does not include `Env.wf`, which `Exp.WfOk` needs, and `mp program` does not
-  prove `Exp.WfOk` of `init` and `step`.
+- `f.SafeGoal` assumes well-formed arguments (`hwf : Env.wf env`, stated when `simp` turns it
+  into a bound by `Word.max`) and states the obligations with `Exp.safeWf`. `mp def` proves
+  `f.wfOk : f.exp.WfOk` by `simp`, citing each callee's `wfOk`, and `mp program` derives `p.safe`
+  by `Program.safe_of_invWf` from `init.wfOk` and `step.wfOk`. In a definition generic over sizes,
+  `f.wfOk` assumes the comparisons of sizes that `simp` and `omega` cannot show for every size,
+  such as `n ≤ Word.max + 1` for a loop that runs `n` times, and a caller proves them at its
+  instance. A function gets no `wfOk` when a callee has none, and then a program that reaches it
+  gets no `p.safe`; the analyser's partial
+  certification is skipped for a term that calls a function, because `Exp.safe_of_relax` is
+  stated for `Exp.safe` only (Millipede/Meta/Elab.lean, Millipede/Meta/Program.lean).
 - A program with an `invariant` is proved safe for one width only when its invariant goals hold
   without the width, because `p.inv_init` and `p.inv_step` are stated without a hypothesis about
   `Word.max`. So a `step` with `requires Word.max = 2^64 - 1` gets `p.safe64` only in a program

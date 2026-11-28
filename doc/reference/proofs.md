@@ -30,7 +30,10 @@ that affect them.
 
 An obligation is a fact that must hold for an operation to be defined, such as an index being in
 range or a sum fitting in a word. The obligations of `f`, under its precondition, are stated as
-`f.SafeGoal`, and their proof is `f.safe`. A program is compiled only when every obligation of
+`f.SafeGoal`, and their proof is `f.safe`. When a parameter's type has values that are not well
+formed, such as a `usize` above `Word.max`, the goal has the hypothesis `hwf` after the
+precondition, which says that the arguments are well formed, so a caller proves the precondition
+but never the bound on a size argument. A program is compiled only when every obligation of
 every function in it has been proved. The obligations are described in
 [../design/language.md](../design/language.md).
 
@@ -209,7 +212,8 @@ lemmas after `grind` are passed to `grind`, usually the callees' contracts `g.po
 `invariants · I₁ · …` gives the loops their invariants.
 
 The steps of `mp_safe` are also tactics of their own, for a proof that needs to go between them.
-`mp_safe_setup` unfolds `f.SafeGoal` and `f.exp`, names the parameters and takes the invariants.
+`mp_safe_setup` unfolds `f.SafeGoal` and `f.exp`, names the parameters, turns the hypothesis
+`hwf` that the arguments are well formed into a bound on each size, and takes the invariants.
 `mp_loop_split` splits the obligations of the next loop, by its invariant when one was given, by
 the invariant that the cells of its slices stay full when it carries a slice, and otherwise for
 every state. `mp_loop_inv` is that slice invariant alone, and `mp_loop_lift` carries it through an

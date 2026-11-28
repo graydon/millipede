@@ -59,4 +59,11 @@ def Cap.mint (c : String) : Ctor [] ⟨Cap c⟩ :=
 def Cap.drop (c : String) : Ctor [⟨Cap c⟩] Ty.unit :=
   ⟨"Cap.drop", .struct, fun _ => (), some ⟨Flat.CtorLaw.unit _ _ _⟩, none⟩
 
+/-- A minted token is well formed, so the `init` wrapper that mints tokens keeps values well
+formed. -/
+@[simp] theorem Cap.mint_wfLaw (c : String) : (Cap.mint c).WfLaw := by
+  intro _ _; repeat' constructor
+
+@[simp] theorem Cap.drop_wfLaw (c : String) : (Cap.drop c).WfLaw := fun _ _ => trivial
+
 end Millipede.Lib

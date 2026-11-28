@@ -489,7 +489,7 @@ def invFailure (g : MVarId) (invs : Array Syntax) (left : MessageData) :
   let extra := extra ++ (← (← contractPreds goal).mapM gparam)
   let simpLemma (n : Name) := `(Lean.Parser.Tactic.simpLemma| $(mkCIdent n):ident)
   -- Obligations, a goal about `Exp.safe` of `f.exp` or of the relaxed `f.expR`.
-  let safeOf? := goal.find? fun e => e.isAppOf ``Exp.safe
+  let safeOf? := goal.find? isSafeApp
   if let some se := safeOf? then
     let term := se.getArg! 5
     let some tn := term.getAppFn.constName? | throwError "mp_auto: the obligations of a term that is not \
@@ -626,11 +626,11 @@ syntax (name := mpAutoCallsTac) "mp_auto_calls" : tactic
   let env ← getEnv
   let goal ← instantiateMVars (← getMainTarget)
   -- The function whose term's obligations, or whose contract, the goal states.
-  let f? := ((goal.find? (·.isAppOf ``Exp.safe)).bind fun se =>
+  let f? := ((goal.find? isSafeApp).bind fun se =>
       if se.getAppNumArgs > 5 then (se.getArg! 5).getAppFn.constName?.map Name.getPrefix
       else none) <|> (fnsOf env goal)[0]?.map (·.declName)
   let some f := f? | throwError "mp_auto_calls: the goal is neither a contract nor obligations"
-  let isSafe := (goal.find? (·.isAppOf ``Exp.safe)).isSome
+  let isSafe := (goal.find? isSafeApp).isSome
   unless (if isSafe then hasManyCalls env f else isLarge env f) do
     throwError "mp_auto_calls: `{f}` is small, and `mp_auto` is the same proof"
   autoCallsRef.set true

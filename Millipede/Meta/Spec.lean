@@ -2,6 +2,7 @@ module
 
 public import Millipede.Meta.Sem
 public import Millipede.Core.Program
+public import Millipede.Core.DenoteWf
 public import Std.Tactic.Do
 public import Std.WP
 
@@ -225,5 +226,80 @@ theorem Program.safe_of_inv (p : Program) (I : p.State.carrier → Prop)
     | zero => exact (hi ω).2
     | succ n ih => exact (hs ω _ _ ih).2
   exact ⟨fun ω => ⟨(hi ω).1, fun n => (hs ω _ _ (inv ω n)).1⟩, inv⟩
+
+/-- The reactor induction for obligations in which callees assume well-formed arguments. When
+`init` and `step` satisfy `Exp.WfOk`, every root is well formed, so `step` need only be safe on a
+well-formed root that satisfies `I`. -/
+theorem Program.safe_of_invWf (p : Program) (hi0 : p.init.WfOk) (hs0 : p.step.WfOk)
+    (I : p.State.carrier → Prop)
+    (hi : ∀ ω, p.init.safeWf ω .nil .nil World.init ∧ I (p.init.denote ω .nil .nil World.init).1)
+    (hs : ∀ ω r w, Data.wf r → I r →
+      p.step.safeWf ω .nil (.cons r .nil) w ∧ I (p.step.denote ω .nil (.cons r .nil) w).1) :
+    p.Safe ∧ ∀ ω n, I (p.run ω n).1 := by
+  have h := p.safe_of_inv (fun r => Data.wf r ∧ I r)
+    (fun ω =>
+      have h0 := Exp.safe_of_safeWf ω FEnv.wfOut_nil _ hi0 .nil _ trivial (hi ω).1
+      ⟨h0, Exp.denote_wf ω FEnv.wfOut_nil _ hi0 .nil _ trivial h0, (hi ω).2⟩)
+    (fun ω r w hr =>
+      have h1 := Exp.safe_of_safeWf ω FEnv.wfOut_nil _ hs0 (.cons r .nil) _ ⟨hr.1, trivial⟩
+        (hs ω r w hr.1 hr.2).1
+      ⟨h1, Exp.denote_wf ω FEnv.wfOut_nil _ hs0 (.cons r .nil) _ ⟨hr.1, trivial⟩ h1, (hs ω r w hr.1 hr.2).2⟩)
+  exact ⟨h.1, fun ω n => (h.2 ω n).2⟩
+
+/-! ## Well-formedness laws of the generic lenses and constructors
+
+`mp program` proves `Exp.WfOk` of `init` and `step` by `simp` with these lemmas. -/
+
+@[simp] theorem Lens.fst_wfLaw (a b : Ty) : (Lens.fst a b).WfLaw := by
+  simp [Lens.WfLaw, Lens.fst]; grind
+
+@[simp] theorem Lens.snd_wfLaw (a b : Ty) : (Lens.snd a b).WfLaw := by
+  simp [Lens.WfLaw, Lens.snd]; grind
+
+/-- A tuple of well-formed components is well formed. -/
+theorem Flat.tupBuild_wf : (ts : List Ty) → (env : Env ts) → env.wf → Data.wf (Flat.tupBuild ts env)
+  | [], .nil, _ => trivial
+  | _ :: ts, .cons _ env, h => (Data.wf_pair _ _).2 ⟨h.1, Flat.tupBuild_wf ts env h.2⟩
+
+/-- The tuple constructor, as `simp` leaves `Ctor.tupMk` unfolded, which `mp program` applies
+with `exact`, since `simp` does not match its type. -/
+theorem Ctor.tupBuild_wfLaw (ts : List Ty) (n : String) (k : CtorKind) l o :
+    (Ctor.mk n k (Flat.tupBuild ts) l o : Ctor ts (.tup ts)).WfLaw :=
+  fun env h => Flat.tupBuild_wf ts env h
+
+@[simp] theorem Ctor.fill_wfLaw (t : Ty) (n : Nat) : (Ctor.fill t n).WfLaw := by
+  intro env h
+  match env, h with
+  | .cons _ .nil, h => simpa [Ctor.fill, Data.wf_vector] using fun _ _ => h.1
+
+theorem Env.elems_wf {t : Ty} : (n : Nat) → (env : Env (List.replicate n t)) → env.wf →
+    ∀ x ∈ Env.elems n env, Data.wf x
+  | 0, _, _ => by simp [Env.elems]
+  | n + 1, .cons _ env, h => by
+    have h' := (Env.wf_cons _ _).1 h
+    simpa [Env.elems] using ⟨h'.1, Env.elems_wf n env h'.2⟩
+
+@[simp] theorem Ctor.vec_wfLaw (t : Ty) (n : Nat) : (Ctor.vec t n).WfLaw := by
+  intro env h
+  refine (Data.wf_vector _).2 fun i hi => Env.elems_wf n env h _ ?_
+  simp [Ctor.vec]
+
+@[simp] theorem Ctor.slotsEmpty_wfLaw (t : Ty) (n : Nat) : (Ctor.slotsEmpty t n).WfLaw := by
+  intro _ _
+  exact (Data.wf_slots (Slots.empty n : Slots t.carrier n)).2 (by simp [Slots.empty])
+
+@[simp] theorem Ctor.pairMk_wfLaw (a b : Ty) : (Ctor.pairMk a b).WfLaw := fun env h =>
+  match env, h with
+  | .cons _ (.cons _ .nil), h => (Data.wf_pair _ _).2 ⟨h.1, h.2.1⟩
+
+/-- The clause of `Exp.WfOk` for a call whose `requires` starts with well-formed arguments, after
+`simp` has taken the `requires` apart into one hypothesis. -/
+@[simp] theorem Env.forall_wf_imp {Γ : List Ty} (p : Env Γ → Prop) :
+    (∀ env : Env Γ, env.wf → p env → env.wf) = True := eq_true fun _ h _ => h
+
+/-- The clause of `Exp.WfOk` for a call, after `simp` has taken the `requires` apart into two
+hypotheses. -/
+@[simp] theorem Env.forall_wf_imp₂ {Γ : List Ty} (p q : Env Γ → Prop) :
+    (∀ env : Env Γ, env.wf → p env → q env → env.wf) = True := eq_true fun _ h _ _ => h
 
 end Millipede

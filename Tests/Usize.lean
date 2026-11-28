@@ -32,8 +32,9 @@ open Millipede Millipede.Tests.Core Millipede.Tests.Select Millipede.Tests.A64Se
 
 /-! ## Arithmetic, comparisons and conversions -/
 
-/-- The midpoint of a range, whose obligations follow from `lo ≤ hi ≤ Word.max`. -/
-mp def mid (lo hi : usize) requires lo ≤ hi ∧ hi ≤ Word.max : usize := lo + (hi - lo) / 2
+/-- The midpoint of a range, whose obligations follow from `lo ≤ hi` and from `hi ≤ Word.max`,
+which holds of every size argument. -/
+mp def mid (lo hi : usize) requires lo ≤ hi : usize := lo + (hi - lo) / 2
 
 /-- The area of a rectangle, whose product fits by `requires`. -/
 mp def area (w h : usize) requires w < 1000 ∧ h < 1000 : usize := w * h % 7 + 1
@@ -110,9 +111,69 @@ def runsGive {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (env : Env Γ) (v : t.car
 /-- info: the obligations of `addO` were not discharged automatically; prove them with `mp prove addO.safe := …` (the goal is `addO.SafeGoal`); left:
 a : UInt64
 b : UInt64
+hwf : ↑b ≤ Word.max ∧ ↑a ≤ Word.max
 ⊢ ↑a + ↑b ≤ Word.max -/
 #guard_msgs in
 mp def addO (a b : usize) : usize := a + b
+
+/-- Twice the half of a size, whose obligation `x / 2 + x / 2 ≤ Word.max` holds because the
+argument is a size and so at most `Word.max`. -/
+mp def halves (x : usize) : usize := x / 2 + x / 2
+
+/-- `halves.safe` assumes that its argument is well formed. -/
+example : halves.SafeGoal = ∀ ω w (x : Word), Env.wf (Γ := [.usize]) (.cons x .nil) →
+    halves.exp.safeWf ω .nil (.cons x .nil) w := rfl
+example := @halves.safe
+
+/-- `mp def` proves that each Core term keeps values well formed, and a caller cites its callee's
+theorem. -/
+example : halves.exp.WfOk := halves.wfOk
+example := @mid.wfOk
+
+section
+variable (n : Nat)
+
+/-- A loop that runs `n` times, in a definition generic over the size `n`. -/
+mp def countN (x : UInt64) : UInt64 := do
+  let mut c := x
+  for _ in 0...<n do
+    c := c +% 1
+  c
+
+end
+
+/-- `countN.wfOk` assumes that the loop's count is at most `Word.max + 1`, and an instance proves
+it. -/
+example : ∀ n, n ≤ Word.max + 1 → (countN.exp n).WfOk := countN.wfOk
+mp def count4 (x : UInt64) : UInt64 := countN (n := 4) x
+example : count4.exp.WfOk := count4.wfOk
+
+/-- An instance whose count may exceed `Word.max + 1` gets no `wfOk`. -/
+mp def countBig (x : UInt64) : UInt64 := countN (n := 2 ^ 33) x
+open Lean in
+#eval show Elab.Command.CommandElabM Unit from do
+  let env ← getEnv
+  unless env.contains `Millipede.Tests.Usize.count4.wfOk do throwError "count4.wfOk is missing"
+  if env.contains `Millipede.Tests.Usize.countBig.wfOk then throwError "countBig.wfOk exists"
+
+/-- A structure whose array holds sizes takes their instance, so its constructor keeps them well
+formed. -/
+structure Offs where
+  offs : Arr usize 2
+  n : UInt64
+deriving Data
+
+mp def offs0 : Offs := { offs := #v[1, 84], n := 0 }
+example : offs0.exp.WfOk := offs0.wfOk
+
+/-- The seeded bug: without that assumption the obligation fails on 32-bit targets, at the
+64-bit word `2^64 - 1`. -/
+example (h : Word.max = 2 ^ 32 - 1) :
+    ¬ ∀ ω w (x : Word), halves.exp.safeWf ω .nil (.cons x .nil) w := by
+  intro hall
+  have := hall ω0 World.init 0xFFFFFFFFFFFFFFFF
+  simp [halves.exp, Exp.safeWf, Exp.denote, Prim.denote, Prim.ok, Args.denote, Atom.denote] at this
+  omega
 
 /-- The obligation is exactly that the sum is at most the largest size. -/
 example (ω : Oracle) (w : World) (a b : Word) :
@@ -142,6 +203,7 @@ example := @area16.safe
 /-- info: the obligations of `area17` were not discharged automatically; prove them with `mp prove area17.safe := …` (the goal is `area17.SafeGoal`); left:
 x : UInt64
 h : ↑x < 65537
+hwf : ↑x ≤ Word.max
 ⊢ ↑x * 65536 ≤ Word.max
 the obligations hold when sizes are 64-bit: if `area17` needs that, add `Word.max = 2^64 - 1` to its `requires` -/
 #guard_msgs in
@@ -183,7 +245,7 @@ example : Opt.strengthPass.run (sizeMod 8) = .prim .bandW (.cons v0 (.cons (.lit
 example : Opt.strengthPass.run (sizeDiv 6) = sizeDiv 6 := rfl
 
 /-- The sum of the quotient and the remainder of a size by 8. -/
-mp def eighth (x : usize) requires x ≤ Word.max : usize := x / 8 + x % 8
+mp def eighth (x : usize) : usize := x / 8 + x % 8
 
 -- The reduced term is cheaper on x64 and computes the same value.
 example : (Opt.strengthPass.run eighth.exp).cost X64.κ .nil .copy < eighth.exp.cost X64.κ .nil .copy := by

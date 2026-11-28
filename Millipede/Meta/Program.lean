@@ -24,7 +24,9 @@ the following declarations.
   proved is left for `mp prove p.inv_init := …` or `mp prove p.inv_step := …`.
 - `p.inv : ∀ ω n, I (p.run ω n).1` and `p.safe : p.Safe`, derived from these without a further
   user proof once `f.safe` and `g.safe` are proved. The reactor induction is
-  `Program.safe_of_inv`, written once.
+  `Program.safe_of_invWf`, written once. It needs `Exp.WfOk` of `init` and `step`, which says
+  that they keep values well formed and is proved by `simp`, so that `g` may assume a
+  well-formed root.
 
 Without `invariant`, `p.safe` is derived the same way with the invariant `True`, so the
 `requires` of `step` must hold of every root.
@@ -65,7 +67,7 @@ def invGoals (fi fs : FnInfo) (I : Expr) : TermElabM (Expr × Expr) := do
   let sg := sg.beta fs.genArgs
   let R ← forallTelescope sg fun ys _ => do
     let R ← match ys[3]? with
-      | some h => inferType h
+      | some h => if (← h.fvarId!.getUserName) == `hwf then pure (Lean.mkConst ``True) else inferType h
       | none => pure (mkConst ``True)
     mkLambdaFVars #[ys[2]!] R
   let RS ← exprToSyntax R
@@ -140,7 +142,7 @@ def stepReqTrivial (fs : FnInfo) : CoreM Bool := do
   let some v := ((← getEnv).find? (fs.declName ++ `req)).bind (·.value?) | return true
   return v.getLambdaBody.isConstOf ``True
 
-/-- Derive `p.safe` and, with an invariant, `p.inv` by `Program.safe_of_inv`, from `f.safe`,
+/-- Derive `p.safe` and, with an invariant, `p.inv` by `Program.safe_of_invWf`, from `f.safe`,
 `g.Safe` and `p.inv_init` and `p.inv_step`, or from the invariant `True`. -/
 def deriveProgram (declName : Name) : TermElabM Unit := do
   let env ← getEnv
@@ -157,6 +159,12 @@ def deriveProgram (declName : Name) : TermElabM Unit := do
     let missing := ([fi, fs].filter (!·.hasSafe)).map fun f => s!"`{f.declName}.safe`"
     logInfo m!"`{short}.safe` is not generated: {" and ".intercalate missing} must be proved \
       first"
+    return
+  unless env.contains (fi.declName ++ `wfOk) && env.contains (fs.declName ++ `wfOk) do
+    let missing := ([fi, fs].filter fun f => !env.contains (f.declName ++ `wfOk)).map
+      fun f => s!"`{f.declName}.wfOk`"
+    logInfo m!"`{short}.safe` is not generated: {" and ".intercalate missing} could not be \
+      proved, so `{fs.declName}` may not assume a well-formed root"
     return
   let stepReqT ← stepReqTrivial fs
   let PE := mkAppN (mkConst declName) gvs
@@ -177,7 +185,8 @@ def deriveProgram (declName : Name) : TermElabM Unit := do
       ← `(Lean.Parser.Tactic.simpLemma| $(mkCIdent (f.declName ++ `fnRef)):ident)]
   let disch ← `(tactic| (first | exact trivial | exact hw | simp [$reqIds,*, hw]))
   let initSafe ← if fi.isRef then
-      `(tactic| (refine Millipede.FnRef.safe_call $fiR $fiS _ _ ω _ _ ?_ ?_ ?_ <;> $disch:tactic))
+      `(tactic| (refine Millipede.FnRef.safe_call $fiR $fiS _ _ ω _ _ ?_ ?_ ?_ <;>
+        (intros; $disch:tactic)))
     else `(tactic| first
       | exact ($fiS0 ω Millipede.World.init)
       | exact ($fiS0 ω Millipede.World.init (by $disch:tactic)))
@@ -193,12 +202,16 @@ def deriveProgram (declName : Name) : TermElabM Unit := do
   let stepInv ← if !hasInv then `(tactic| trivial)
     else if fs.isPure then `(tactic| ($unf:tactic; have hh := Millipede.Spec.run_of_triple ($si r).2 h; exact hh))
     else `(tactic| ($unf:tactic; have hh := Millipede.Spec.runM_of_triple ($si ω r).2 h w; exact hh))
-  let tac ← `(tactic| exact Millipede.Program.safe_of_inv $PS $I
+  -- `init` and `step` keep values well formed, by their `f.wfOk` and `g.wfOk`, so `step` need
+  -- only be safe on a well-formed root.
+  let wfTac ← wfOkTac #[declName] #[fi.declName ++ `wfOk, fs.declName ++ `wfOk]
+  let tac ← `(tactic| exact Millipede.Program.safe_of_invWf $PS (by $(⟨wfTac⟩):tactic)
+    (by $(⟨wfTac⟩):tactic) $I
     (fun ω => ⟨by $initSafe:tactic, by $initInv:tactic⟩)
-    (fun ω r w h => ⟨by
+    (fun ω r w _ h => ⟨by
       refine Millipede.FnRef.safe_call $fsR $fsS _ _ ω _ _ ?_ ?_ ?_
       · exact And.intro trivial trivial
-      · $stepReq:tactic
+      · intro _; $stepReq:tactic
       · exact trivial, by $stepInv:tactic⟩))
   let Iv ← if hasInv then pure (mkAppN (Lean.mkConst (declName ++ `invariant)) gvs)
     else do
@@ -209,7 +222,9 @@ def deriveProgram (declName : Name) : TermElabM Unit := do
       mkForallFVars #[ω, n] (mkApp Iv (← mkAppM ``Prod.fst #[mkApp3 (mkConst ``Program.run)
         PE ω n]))]
   -- The proof without knowing `Word.max`, and failing that, under each of its values.
-  let p? ← if hasInv || stepReqT then tryProve goal tac else pure none
+  let res ← if hasInv || stepReqT then tryProveE goal tac else pure (.error "")
+  let p? := match res with | .ok p => some p | .error _ => none
+  let err := match res with | .error m => m | .ok _ => ""
   let some p ← (if p?.isSome then pure p? else do
       let hyp (b : Nat) : TermElabM Expr := do
         let e ← elabTermEnsuringType (← `(Millipede.Word.max = 2 ^ $(quote b) - 1)) (mkSort .zero)
@@ -241,7 +256,7 @@ def deriveProgram (declName : Name) : TermElabM Unit := do
         if !hasInv && !stepReqT then
           logInfo m!"`{short}.safe` is not generated: `{fs.declName}` has a `requires`; give the \
             program an `invariant` under which it holds"
-        else logInfo m!"could not derive `{short}.safe` automatically"
+        else logInfo m!"could not derive `{short}.safe` automatically: {err}"
   addThm (declName ++ `safe) (goal.getArg! 0) (← mkAppM ``And.left #[p])
   addDocStringCore (declName ++ `safe) "The program's obligations hold on every run."
   if hasInv then

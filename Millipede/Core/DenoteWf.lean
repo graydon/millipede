@@ -46,6 +46,11 @@ theorem Ctor.wfLaw_struct {S : Type} {fs : List (Field S)} {ps : List Ty}
     (c : Ctor ps (@Ty.mk S (Data.struct fs))) (h : ∀ env : Env ps, env.wf → Fields.wf fs (c.build env)) :
     c.WfLaw := h
 
+/-- The law of a constructor of an enum, stated with the enum's variants. -/
+theorem Ctor.wfLaw_sum {E : Type} {vs : List (Variant E)} {cover : ∀ s, ∃ v ∈ vs, (v.proj s).isSome}
+    {ps : List Ty} (c : Ctor ps (@Ty.mk E (Data.sum vs cover)))
+    (h : ∀ env : Env ps, env.wf → Variants.wf vs (c.build env)) : c.WfLaw := h
+
 /-- The law of a split of an enum, stated with the enum's variants. -/
 theorem Split.wfLaw_sum {E : Type} {vs : List (Variant E)} {cover : ∀ s, ∃ v ∈ vs, (v.proj s).isSome}
     {p q : Ty} (sp : Split (@Ty.mk E (Data.sum vs cover)) p q)
@@ -59,15 +64,27 @@ def Prim.keepsWf {ps : List Ty} {r : Ty} : Prim ps r → Bool
   | .addWrap | .subWrap | .mulWrap | .wordOfU64Wrap => false
   | _ => true
 
-/-- The lenses of a place keep values well formed, and so do the default values of its partial
-selectors. -/
+/-- The lenses of a place keep values well formed. A partial selector reads its default value
+only when the place's obligation `Place.ok` fails, so the defaults are not constrained here. -/
 def Place.WfOk {Γ : List Ty} : {t : Ty} → Place Γ t → Prop
   | _, .var _ => True
   | _, .field p l => p.WfOk ∧ l.WfLaw
-  | _, .index (t := t) (dflt := _) p _ => p.WfOk ∧ Data.wf (default : t.carrier)
-  | _, .slot (t := t) (dflt := _) p _ => p.WfOk ∧ Data.wf (default : t.carrier)
+  | _, .index (dflt := _) p _ => p.WfOk
+  | _, .slot (dflt := _) p _ => p.WfOk
   | _, .range p _ _ => p.WfOk
-  | _, .pair2 (t := t) (dflt := _) p _ _ => p.WfOk ∧ Data.wf (default : t.carrier)
+  | _, .pair2 (dflt := _) p _ _ => p.WfOk
+  | _, .rangeS _ _ _ => True
+  | _, .pair2S (dflt := _) _ _ _ => True
+
+/-- The default values of a place's partial selectors are well formed. A place written back after
+a call needs it, because its obligation `Place.ok` is known only before the call. -/
+def Place.DfltWf {Γ : List Ty} : {t : Ty} → Place Γ t → Prop
+  | _, .var _ => True
+  | _, .field p _ => p.DfltWf
+  | _, .index (t := t) (dflt := _) p _ => p.DfltWf ∧ Data.wf (default : t.carrier)
+  | _, .slot (t := t) (dflt := _) p _ => p.DfltWf ∧ Data.wf (default : t.carrier)
+  | _, .range p _ _ => p.DfltWf
+  | _, .pair2 (t := t) (dflt := _) p _ _ => p.DfltWf ∧ Data.wf (default : t.carrier)
   | _, .rangeS _ _ _ => True
   | _, .pair2S (t := t) (dflt := _) _ _ _ => Data.wf (default : t.carrier)
 
@@ -76,7 +93,7 @@ def RArgs.WfOk {Γ : List Ty} : {ps os : List Ty} → RArgs Γ ps os → Prop
   | _, _, .nil => True
   | _, _, .own a as => a.litWf ∧ as.WfOk
   | _, _, .shr p as => p.WfOk ∧ as.WfOk
-  | _, _, .mut p as => p.WfOk ∧ as.WfOk
+  | _, _, .mut p as => p.WfOk ∧ p.DfltWf ∧ as.WfOk
 
 /-- The static condition of extern arguments: the places of the mutable slices. -/
 def EArgs.WfOk {Γ : List Ty} : {ps : List ExtParam} → EArgs Γ ps → Prop
@@ -84,7 +101,7 @@ def EArgs.WfOk {Γ : List Ty} : {ps : List ExtParam} → EArgs Γ ps → Prop
   | _, .word _ as => as.WfOk
   | _, .bufIn _ as => as.WfOk
   | _, .bufOut as => as.WfOk
-  | _, .sliceOut a _ _ as => a.WfOk ∧ as.WfOk
+  | _, .sliceOut a _ _ as => (a.WfOk ∧ a.DfltWf) ∧ as.WfOk
 
 variable {Δ : List FSig}
 
@@ -106,7 +123,7 @@ def Exp.WfOk : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t → Prop
   | _, _, .assign p a k => p.WfOk ∧ a.litWf ∧ k.WfOk
   | _, _, .case s sp eP eQ => s.litWf ∧ sp.WfLaw ∧ eP.WfOk ∧ eQ.WfOk
   | _, _, .put p _ a k => p.WfOk ∧ a.litWf ∧ k.WfOk
-  | _, _, .take (t := t) (dflt := _) p _ k => p.WfOk ∧ Data.wf (default : t.carrier) ∧ k.WfOk
+  | _, _, .take (dflt := _) p _ k => p.WfOk ∧ k.WfOk
   | _, _, .borrowShr p body k => p.WfOk ∧ body.WfOk ∧ k.WfOk
   | _, _, .borrowMut p body k => p.WfOk ∧ body.WfOk ∧ k.WfOk
   | _, _, .callRefB _ req body args k =>
@@ -169,10 +186,10 @@ theorem Data.wf_slots_iff {α : Type} [Data α] {n : Nat} (s : Slots α n) :
     exact h k x (by simp [Slots.cell, vget, hk, hx])
 
 theorem Data.wf_vget {α : Type} [Data α] {n : Nat} {v : Vector α n} (hv : Data.wf v) (i : Nat)
-    {d : α} (hd : Data.wf d) : Data.wf (vget v i d) := by
+    {d : α} (hd : n ≤ i → Data.wf d) : Data.wf (vget v i d) := by
   unfold vget; split
   · exact hv i ‹_›
-  · exact hd
+  · exact hd (by omega)
 
 theorem Data.wf_vset {α : Type} [Data α] {n : Nat} {v : Vector α n} (hv : Data.wf v) (i : Nat)
     {x : α} (hx : Data.wf x) : Data.wf (vset v i x) := by
@@ -181,9 +198,9 @@ theorem Data.wf_vset {α : Type} [Data α] {n : Nat} {v : Vector α n} (hv : Dat
   · exact hv
 
 theorem Data.wf_cell_getD {α : Type} [Data α] {n : Nat} {s : Slots α n} (hs : Data.wf s) (i : Nat)
-    {d : α} (hd : Data.wf d) : Data.wf ((s.cell i).getD d) := by
+    {d : α} (hd : s.cell i = none → Data.wf d) : Data.wf ((s.cell i).getD d) := by
   cases h : s.cell i
-  · exact hd
+  · exact hd h
   · exact (Data.wf_slots_iff s).1 hs i _ h
 
 theorem Data.wf_setCell {α : Type} [Data α] {n : Nat} {s : Slots α n} (hs : Data.wf s) (i : Nat)
@@ -230,7 +247,7 @@ theorem Data.wf_vunview {α : Type} [Data α] {n : Nat} {v : Vector α n} {s : S
   intro j hj
   simp only [vunview, Vector.getElem_ofFn]
   split
-  · exact Data.wf_cell_getD hs _ (hv j hj)
+  · exact Data.wf_cell_getD hs _ (fun _ => hv j hj)
   · exact hv j hj
 
 theorem Data.wf_vwrite {α : Type} [Data α] {n : Nat} : (v : Vector α n) → Data.wf v → (i : Nat) →
@@ -243,45 +260,61 @@ theorem Data.wf_vwrite {α : Type} [Data α] {n : Nat} : (v : Vector α n) → D
 /-! ## Places -/
 
 theorem Place.wf_get {Γ : List Ty} {env : Env Γ} (he : env.wf) {t : Ty} (p : Place Γ t)
-    (hp : p.WfOk) : Data.wf (p.get env) := by
+    (hp : p.WfOk) (ho : p.ok env ∨ p.DfltWf) : Data.wf (p.get env) := by
   induction p with
   | var m => exact Env.wf_get he m
-  | field p l ih => exact hp.2.1 _ (ih hp.1)
-  | index p i ih => exact Data.wf_vget (ih hp.1) _ hp.2
-  | slot p i ih => exact Data.wf_cell_getD (ih hp.1) _ hp.2
-  | range p lo len ih => exact Data.wf_vview (ih hp) _ _
+  | field p l ih => exact hp.2.1 _ (ih hp.1 ho)
+  | index p i ih =>
+    exact Data.wf_vget (ih hp (ho.imp And.left And.left)) _
+      fun hn => ho.elim (fun h => absurd h.2 (by omega)) And.right
+  | slot p i ih =>
+    exact Data.wf_cell_getD (ih hp (ho.imp And.left And.left)) _
+      fun hc => ho.elim (fun h => absurd h.2 (by simp [Slots.isFull, hc])) And.right
+  | range p lo len ih => exact Data.wf_vview (ih hp (ho.imp_left And.left)) _ _
   | pair2 p i j ih =>
-    exact (Data.wf_pair _ _).2 ⟨Data.wf_vget (ih hp.1) _ hp.2, Data.wf_vget (ih hp.1) _ hp.2⟩
+    have hq := ih hp (ho.imp And.left And.left)
+    exact (Data.wf_pair _ _).2
+      ⟨Data.wf_vget hq _ fun hn => ho.elim (fun h => absurd h.2.1 (by omega)) And.right,
+        Data.wf_vget hq _ fun hn => ho.elim (fun h => absurd h.2.2.1 (by omega)) And.right⟩
   | rangeS m lo len => exact Data.wf_sview (Env.wf_get he m) _ _
   | pair2S m i j =>
     exact (Data.wf_pair _ _).2
-      ⟨Data.wf_cell_getD (Env.wf_get he m) _ hp, Data.wf_cell_getD (Env.wf_get he m) _ hp⟩
+      ⟨Data.wf_cell_getD (Env.wf_get he m) _
+        fun hc => ho.elim (fun h => absurd h.1 (by simp [Slots.isFull, hc])) id,
+        Data.wf_cell_getD (Env.wf_get he m) _
+        fun hc => ho.elim (fun h => absurd h.2.1 (by simp [Slots.isFull, hc])) id⟩
 
 theorem Place.wf_set {Γ : List Ty} {t : Ty} (p : Place Γ t) (hp : p.WfOk) :
-    ∀ {env : Env Γ}, env.wf → ∀ {v : t.carrier}, Data.wf v → (p.set env v).wf := by
+    ∀ {env : Env Γ}, (p.ok env ∨ p.DfltWf) → env.wf → ∀ {v : t.carrier}, Data.wf v →
+      (p.set env v).wf := by
   induction p with
-  | var m => exact fun he _ hv => Env.wf_set he m hv
-  | field p l ih => exact fun he _ hv => ih hp.1 he (hp.2.2 _ _ (p.wf_get he hp.1) hv)
-  | index p i ih => exact fun he _ hv => ih hp.1 he (Data.wf_vset (p.wf_get he hp.1) _ hv)
+  | var m => exact fun _ he _ hv => Env.wf_set he m hv
+  | field p l ih => exact fun ho he _ hv => ih hp.1 ho he (hp.2.2 _ _ (p.wf_get he hp.1 ho) hv)
+  | index p i ih =>
+    exact fun ho he _ hv => ih hp (ho.imp And.left And.left) he
+      (Data.wf_vset (p.wf_get he hp (ho.imp And.left And.left)) _ hv)
   | slot p i ih =>
-    exact fun he _ hv => ih hp.1 he (Data.wf_setCell (p.wf_get he hp.1) _ (by simpa using hv))
+    exact fun ho he _ hv => ih hp (ho.imp And.left And.left) he
+      (Data.wf_setCell (p.wf_get he hp (ho.imp And.left And.left)) _ (by simpa using hv))
   | range p lo len ih =>
-    exact fun he _ hv => ih hp he (Data.wf_vunview (p.wf_get he hp) hv _ _)
+    exact fun ho he _ hv => ih hp (ho.imp_left And.left) he
+      (Data.wf_vunview (p.wf_get he hp (ho.imp_left And.left)) hv _ _)
   | pair2 p i j ih =>
-    exact fun he _ hv => ih hp.1 he (Data.wf_vset (Data.wf_vset (p.wf_get he hp.1) _
+    exact fun ho he _ hv => ih hp (ho.imp And.left And.left) he
+      (Data.wf_vset (Data.wf_vset (p.wf_get he hp (ho.imp And.left And.left)) _
       ((Data.wf_pair _ _).1 hv).1) _ ((Data.wf_pair _ _).1 hv).2)
   | rangeS m lo len =>
-    exact fun he _ hv => Env.wf_set he m (Data.wf_sunview (Env.wf_get he m) hv _ _)
+    exact fun _ he _ hv => Env.wf_set he m (Data.wf_sunview (Env.wf_get he m) hv _ _)
   | pair2S m i j =>
-    exact fun he _ hv => Env.wf_set he m (Data.wf_setCell (Data.wf_setCell (Env.wf_get he m) _
+    exact fun _ he _ hv => Env.wf_set he m (Data.wf_setCell (Data.wf_setCell (Env.wf_get he m) _
       (by simpa using ((Data.wf_pair _ _).1 hv).1)) _ (by simpa using ((Data.wf_pair _ _).1 hv).2))
 
 theorem RArgs.wf_denote {Γ : List Ty} {env : Env Γ} (he : env.wf) :
-    {ps os : List Ty} → (as : RArgs Γ ps os) → as.WfOk → (as.denote env).wf
-  | _, _, .nil, _ => trivial
-  | _, _, .own a as, h => ⟨a.wf_denote he h.1, RArgs.wf_denote he as h.2⟩
-  | _, _, .shr p as, h => ⟨p.wf_get he h.1, RArgs.wf_denote he as h.2⟩
-  | _, _, .mut p as, h => ⟨p.wf_get he h.1, RArgs.wf_denote he as h.2⟩
+    {ps os : List Ty} → (as : RArgs Γ ps os) → as.WfOk → as.ok env → (as.denote env).wf
+  | _, _, .nil, _, _ => trivial
+  | _, _, .own a as, h, ho => ⟨a.wf_denote he h.1, RArgs.wf_denote he as h.2 ho⟩
+  | _, _, .shr p as, h, ho => ⟨p.wf_get he h.1 (.inl ho.1), RArgs.wf_denote he as h.2 ho.2⟩
+  | _, _, .mut p as, h, ho => ⟨p.wf_get he h.1 (.inl ho.1), RArgs.wf_denote he as h.2.2 ho.2⟩
 
 theorem RArgs.wf_writeBack {Γ : List Ty} :
     {ps os : List Ty} → (as : RArgs Γ ps os) → as.WfOk → {env : Env Γ} → env.wf →
@@ -290,7 +323,7 @@ theorem RArgs.wf_writeBack {Γ : List Ty} :
   | _, _, .own _ as, h, _, he, _, hv => RArgs.wf_writeBack as h.2 he hv
   | _, _, .shr _ as, h, _, he, _, hv => RArgs.wf_writeBack as h.2 he hv
   | _, _, .mut p as, h, _, he, _, hv =>
-    RArgs.wf_writeBack as h.2 (p.wf_set h.1 he ((Data.wf_pair _ _).1 hv).1)
+    RArgs.wf_writeBack as h.2.2 (p.wf_set h.1 (.inr h.2.1) he ((Data.wf_pair _ _).1 hv).1)
       ((Data.wf_pair _ _).1 hv).2
 
 theorem EArgs.wf_fill {Γ : List Ty} :
@@ -301,8 +334,8 @@ theorem EArgs.wf_fill {Γ : List Ty} :
   | _, .bufIn _ as, h, env, _, he, bss => EArgs.wf_fill as h env he bss
   | _, .bufOut as, h, env, _, he, bss => EArgs.wf_fill as h env he bss.tail
   | _, .sliceOut a _ _ as, h, env, _, he, bss =>
-    EArgs.wf_fill as h.2 env (a.wf_set h.1 he
-      (Data.wf_vwrite _ (a.wf_get he h.1) _ _ (fun _ _ => Data.wf_u8 _))) bss.tail
+    EArgs.wf_fill as h.2 env (a.wf_set h.1.1 (.inr h.1.2) he
+      (Data.wf_vwrite _ (a.wf_get he h.1.1 (.inr h.1.2)) _ _ (fun _ _ => Data.wf_u8 _))) bss.tail
 
 /-! ## Terms -/
 
@@ -367,9 +400,9 @@ theorem Exp.denote_wf (ω : Oracle) (hS : S.WfOut) {Γ : List Ty} {t : Ty} (e : 
   | extMut sig args k ih =>
     exact fun env w he hs => ih hok.2 _ _ ⟨Data.wf_u64 _, EArgs.wf_fill args hok.1 env he _⟩ hs.2
   | mk c args => exact fun env _ he _ => hok.1 _ (args.wf_denote he hok.2)
-  | read p => exact fun env _ he _ => p.wf_get he hok
+  | read p => exact fun env _ he hs => p.wf_get he hok (.inl hs)
   | assign p a k ih =>
-    exact fun env w he hs => ih hok.2.2 _ w (p.wf_set hok.1 he (a.wf_denote he hok.2.1)) hs.2
+    exact fun env w he hs => ih hok.2.2 _ w (p.wf_set hok.1 (.inl hs.1) he (a.wf_denote he hok.2.1)) hs.2
   | case s sp eP eQ ihP ihQ =>
     intro env w he hs
     have hsw := hok.2.1 _ (s.wf_denote he hok.1)
@@ -379,28 +412,30 @@ theorem Exp.denote_wf (ω : Oracle) (hS : S.WfOut) {Γ : List Ty} {t : Ty} (e : 
     | inl x => exact fun hs hsw => ihP hok.2.2.1 _ w ⟨hsw.1 x rfl, he⟩ (hs.1 x h)
     | inr y => exact fun hs hsw => ihQ hok.2.2.2 _ w ⟨hsw.2 y rfl, he⟩ (hs.2 y h)
   | put p i a k ih =>
-    exact fun env w he hs => ih hok.2.2 _ w (p.wf_set hok.1 he
-      (Data.wf_setCell (p.wf_get he hok.1) _ (by simpa using a.wf_denote he hok.2.1))) hs.2
+    exact fun env w he hs => ih hok.2.2 _ w (p.wf_set hok.1 (.inl hs.1.1) he
+      (Data.wf_setCell (p.wf_get he hok.1 (.inl hs.1.1)) _ (by simpa using a.wf_denote he hok.2.1))) hs.2
   | take p i k ih =>
-    exact fun env w he hs => ih hok.2.2 _ w (Env.wf_cons _ _ |>.2
-      ⟨Data.wf_cell_getD (p.wf_get he hok.1) _ hok.2.1,
-        p.wf_set hok.1 he (Data.wf_setCell (p.wf_get he hok.1) _ (by simp))⟩) hs.2
+    exact fun env w he hs => ih hok.2 _ w (Env.wf_cons _ _ |>.2
+      ⟨Data.wf_cell_getD (p.wf_get he hok.1 (.inl hs.1.1)) _
+          fun hc => absurd hs.1.2 (by simp [Slots.isFull, hc]),
+        p.wf_set hok.1 (.inl hs.1.1) he
+          (Data.wf_setCell (p.wf_get he hok.1 (.inl hs.1.1)) _ (by simp))⟩) hs.2
   | borrowShr p body k ihb ihk =>
     exact fun env w he hs => ihk hok.2.2 _ _
-      (Env.wf_cons _ _ |>.2 ⟨ihb hok.2.1 _ w (Env.wf_cons _ _ |>.2 ⟨p.wf_get he hok.1, he⟩) hs.2.1,
+      (Env.wf_cons _ _ |>.2 ⟨ihb hok.2.1 _ w (Env.wf_cons _ _ |>.2 ⟨p.wf_get he hok.1 (.inl hs.1), he⟩) hs.2.1,
         he⟩) hs.2.2
   | borrowMut p body k ihb ihk =>
     intro env w he hs
-    have hb := (Data.wf_pair _ _).1 (ihb hok.2.1 _ w (Env.wf_cons _ _ |>.2 ⟨p.wf_get he hok.1, he⟩) hs.2.1)
-    exact ihk hok.2.2 _ _ (Env.wf_cons _ _ |>.2 ⟨hb.1, p.wf_set hok.1 he hb.2⟩) hs.2.2
+    have hb := (Data.wf_pair _ _).1 (ihb hok.2.1 _ w (Env.wf_cons _ _ |>.2 ⟨p.wf_get he hok.1 (.inl hs.1), he⟩) hs.2.1)
+    exact ihk hok.2.2 _ _ (Env.wf_cons _ _ |>.2 ⟨hb.1, p.wf_set hok.1 (.inl hs.1) he hb.2⟩) hs.2.2
   | callRefB _ _ body args k ihb ihk =>
     intro env w he hs
     have hb := (Data.wf_pair _ _).1
-      (ihb hok.2.2.1 _ w (args.wf_denote he hok.2.1) (hs.2.2.1 _ _ hs.2.1))
+      (ihb hok.2.2.1 _ w (args.wf_denote he hok.2.1 hs.1) (hs.2.2.1 _ _ hs.2.1))
     exact ihk hok.2.2.2 _ _ (Env.wf_cons _ _ |>.2 ⟨hb.1, args.wf_writeBack hok.2.1 he hb.2⟩) hs.2.2.2
   | callRef m args k ihk =>
     intro env w he hs
-    have hb := (Data.wf_pair _ _).1 (hS.get m _ w (args.wf_denote he hok.1) hs.2.1)
+    have hb := (Data.wf_pair _ _).1 (hS.get m _ w (args.wf_denote he hok.1 hs.1) hs.2.1)
     exact ihk hok.2 _ _ (Env.wf_cons _ _ |>.2 ⟨hb.1, args.wf_writeBack hok.1 he hb.2⟩) hs.2.2
   | guard g => intro env w _ _; simp only [Exp.denote]; split <;> simp
   | loop n cs init c body k ihc ihb ihk =>
@@ -503,6 +538,35 @@ theorem Exp.safeWf_of_safe (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Δ Γ 
       (fun _ _ _ => ihb _ _) _ _ _ _ hs.1, ihk _ _ hs.2⟩
   | _ => intro env w hs; simp only [Exp.safe, Exp.safeWf] at hs ⊢ <;> grind
 
+/-- `e` calls no function. -/
+def Exp.noCalls : {Γ : List Ty} → {t : Ty} → Exp Δ Γ t → Bool
+  | _, _, .let_ e₁ e₂ => e₁.noCalls && e₂.noCalls
+  | _, _, .ite _ e₁ e₂ => e₁.noCalls && e₂.noCalls
+  | _, _, .callB _ _ _ => false
+  | _, _, .call _ _ => false
+  | _, _, .match_ _ eE eO => eE.noCalls && eO.noCalls
+  | _, _, .extMut _ _ k => k.noCalls
+  | _, _, .assign _ _ k => k.noCalls
+  | _, _, .case _ _ eP eQ => eP.noCalls && eQ.noCalls
+  | _, _, .put _ _ _ k => k.noCalls
+  | _, _, .take (dflt := _) _ _ k => k.noCalls
+  | _, _, .borrowShr _ body k => body.noCalls && k.noCalls
+  | _, _, .borrowMut _ body k => body.noCalls && k.noCalls
+  | _, _, .callRefB _ _ _ _ _ => false
+  | _, _, .callRef _ _ _ => false
+  | _, _, .loop _ _ _ c body k => c.noCalls && body.noCalls && k.noCalls
+  | _, _, _ => true
+
+/-- The obligations of `Exp.safeWf` are those of `Exp.safe` for a term that calls no function. -/
+theorem Exp.safe_of_safeWf_noCalls (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t)
+    (hn : e.noCalls = true) : ∀ (env : Env Γ) (w : World), e.safeWf ω S env w → e.safe ω S env w := by
+  induction e with
+  | loop n cs init c body k ihc ihb ihk =>
+    simp only [Exp.noCalls, Bool.and_eq_true] at hn
+    exact fun env w hs => ⟨loopSafe_imp _ _ _ _ _ _ (fun _ _ _ => ihc hn.1.1 _ _)
+      (fun _ _ _ => ihb hn.1.2 _ _) _ _ _ _ hs.1, ihk hn.2 _ _ hs.2⟩
+  | _ => intro env w hs; simp_all [Exp.noCalls, Exp.safe, Exp.safeWf] <;> grind
+
 /-- An invariant `P` of the accumulator that the body keeps turns the obligations of one form into
 those of another, when they agree on states that satisfy `P` within the first `N` iterations. -/
 theorem loopSafe_of_inv {σ : Type} (P : σ → Prop) (N : Nat)
@@ -554,35 +618,37 @@ theorem Exp.safe_of_safeWf (ω : Oracle) (hS : S.WfOut) {Γ : List Ty} {t : Ty} 
       ⟨hs.1, ih hok.2 _ _ ⟨Data.wf_u64 _, EArgs.wf_fill args hok.1 env he _⟩ hs.2⟩
   | assign p a k ih =>
     exact fun env w he hs =>
-      ⟨hs.1, ih hok.2.2 _ w (p.wf_set hok.1 he (a.wf_denote he hok.2.1)) hs.2⟩
+      ⟨hs.1, ih hok.2.2 _ w (p.wf_set hok.1 (.inl hs.1) he (a.wf_denote he hok.2.1)) hs.2⟩
   | case s sp eP eQ ihP ihQ =>
     intro env w he hs
     have hsw := hok.2.1 _ (s.wf_denote he hok.1)
     exact ⟨fun x h => ihP hok.2.2.1 _ w ⟨hsw.1 x h, he⟩ (hs.1 x h),
       fun y h => ihQ hok.2.2.2 _ w ⟨hsw.2 y h, he⟩ (hs.2 y h)⟩
   | put p i a k ih =>
-    exact fun env w he hs => ⟨hs.1, ih hok.2.2 _ w (p.wf_set hok.1 he
-      (Data.wf_setCell (p.wf_get he hok.1) _ (by simpa using a.wf_denote he hok.2.1))) hs.2⟩
+    exact fun env w he hs => ⟨hs.1, ih hok.2.2 _ w (p.wf_set hok.1 (.inl hs.1.1) he
+      (Data.wf_setCell (p.wf_get he hok.1 (.inl hs.1.1)) _ (by simpa using a.wf_denote he hok.2.1))) hs.2⟩
   | take p i k ih =>
-    exact fun env w he hs => ⟨hs.1, ih hok.2.2 _ w (Env.wf_cons _ _ |>.2
-      ⟨Data.wf_cell_getD (p.wf_get he hok.1) _ hok.2.1,
-        p.wf_set hok.1 he (Data.wf_setCell (p.wf_get he hok.1) _ (by simp))⟩) hs.2⟩
+    exact fun env w he hs => ⟨hs.1, ih hok.2 _ w (Env.wf_cons _ _ |>.2
+      ⟨Data.wf_cell_getD (p.wf_get he hok.1 (.inl hs.1.1)) _
+          fun hc => absurd hs.1.2 (by simp [Slots.isFull, hc]),
+        p.wf_set hok.1 (.inl hs.1.1) he
+          (Data.wf_setCell (p.wf_get he hok.1 (.inl hs.1.1)) _ (by simp))⟩) hs.2⟩
   | borrowShr p body k ihb ihk =>
     intro env w he hs
-    have hbe := Env.wf_cons _ _ |>.2 ⟨p.wf_get he hok.1, he⟩
+    have hbe := Env.wf_cons _ _ |>.2 ⟨p.wf_get he hok.1 (.inl hs.1), he⟩
     have hb := ihb hok.2.1 _ w hbe hs.2.1
     exact ⟨hs.1, hb, ihk hok.2.2 _ _
       (Env.wf_cons _ _ |>.2 ⟨Exp.denote_wf ω hS body hok.2.1 _ w hbe hb, he⟩) hs.2.2⟩
   | borrowMut p body k ihb ihk =>
     intro env w he hs
-    have hbe := Env.wf_cons _ _ |>.2 ⟨p.wf_get he hok.1, he⟩
+    have hbe := Env.wf_cons _ _ |>.2 ⟨p.wf_get he hok.1 (.inl hs.1), he⟩
     have hb := ihb hok.2.1 _ w hbe hs.2.1
     have hv := (Data.wf_pair _ _).1 (Exp.denote_wf ω hS body hok.2.1 _ w hbe hb)
-    exact ⟨hs.1, hb, ihk hok.2.2 _ _ (Env.wf_cons _ _ |>.2 ⟨hv.1, p.wf_set hok.1 he hv.2⟩) hs.2.2⟩
+    exact ⟨hs.1, hb, ihk hok.2.2 _ _ (Env.wf_cons _ _ |>.2 ⟨hv.1, p.wf_set hok.1 (.inl hs.1) he hv.2⟩) hs.2.2⟩
   | callRefB _ req body args k ihb ihk =>
     intro env w he hs
     obtain ⟨hreq, ha, hbo, hko⟩ := hok
-    have hw := args.wf_denote he ha
+    have hw := args.wf_denote he ha hs.1
     have hbody : ∀ env' w', req env' → body.safe ω S env' w' :=
       fun env' w' h => ihb hbo _ _ (hreq _ h) (hs.2.2.1 _ _ h)
     have hr := hs.2.1 hw
@@ -591,7 +657,7 @@ theorem Exp.safe_of_safeWf (ω : Oracle) (hS : S.WfOut) {Γ : List Ty} {t : Ty} 
       ihk hko _ _ (Env.wf_cons _ _ |>.2 ⟨hb.1, args.wf_writeBack ha he hb.2⟩) hs.2.2.2⟩
   | callRef m args k ihk =>
     intro env w he hs
-    have hw := args.wf_denote he hok.1
+    have hw := args.wf_denote he hok.1 hs.1
     have hr := hs.2.1 hw
     have hb := (Data.wf_pair _ _).1 (hS.get m _ w hw hr)
     exact ⟨hs.1, hr,
@@ -620,6 +686,41 @@ theorem Exp.safe_of_safeWf (ω : Oracle) (hS : S.WfOut) {Γ : List Ty} {t : Ty} 
       n 0 _ w (by omega) h0 hl
     exact ⟨hl, ihk hko _ _ (Env.wf_cons _ _ |>.2
       ⟨((Data.wf_pair _ _).1 hw).1, cs.wf_set he ((Data.wf_pair _ _).1 hw).2⟩) hs.2⟩
+
+/-! ## Functions -/
+
+/-- The precondition `env.wf ∧ req env` of a call, at well-formed arguments, is `req`. -/
+theorem imp_self_and {p q : Prop} : (p → p ∧ q) ↔ (p → q) :=
+  ⟨fun h hp => (h hp).2, fun h hp => ⟨hp, h hp⟩⟩
+
+/-- `let x := f(args); k`. The callee's body may assume well-formed arguments, so the precondition
+that the call carries is `f.requires` together with `Env.wf`. -/
+abbrev FnRef.call {Γ ps os : List Ty} {r u : Ty} (f : FnRef Δ ps os r) (args : RArgs Γ ps os)
+    (k : Exp Δ (r :: Γ) u) : Exp Δ Γ u :=
+  .callRefB f.name (fun env => env.wf ∧ f.requires env) f.body args k
+
+/-- A function's obligations hold at well-formed arguments that satisfy its `requires`. This is
+the goal `f.Safe` of `mp def`. -/
+def Fn.Safe {ps : List Ty} {r : Ty} (f : Fn Δ ps r) (S : Oracle → FEnv Δ) : Prop :=
+  ∀ ω env w, env.wf → f.requires env → f.body.safeWf ω (S ω) env w
+
+/-- A function with reference parameters satisfies its obligations at well-formed arguments that
+satisfy its `requires`. -/
+def FnRef.Safe {ps os : List Ty} {r : Ty} (f : FnRef Δ ps os r) (S : Oracle → FEnv Δ) :
+    Prop :=
+  ∀ ω env w, env.wf → f.requires env → f.body.safeWf ω (S ω) env w
+
+/-- Given `f.Safe`, the obligations of `f.call args k` are those of the argument places,
+`f.requires` of well-formed arguments, and those of `k`. -/
+theorem FnRef.safe_call {Γ ps os : List Ty} {r u : Ty} (f : FnRef Δ ps os r)
+    {Sf : Oracle → FEnv Δ} (hf : f.Safe Sf) (args : RArgs Γ ps os) (k : Exp Δ (r :: Γ) u)
+    (ω : Oracle) (env : Env Γ) (w : World) (ha : args.ok env)
+    (hr : (args.denote env).wf → f.requires (args.denote env))
+    (hk : k.safeWf ω (Sf ω) (.cons (f.body.denote ω (Sf ω) (args.denote env) w).1.1
+          (args.writeBack env (f.body.denote ω (Sf ω) (args.denote env) w).1.2))
+        (f.body.denote ω (Sf ω) (args.denote env) w).2) :
+    (f.call args k).safeWf ω (Sf ω) env w :=
+  ⟨ha, fun h => ⟨h, hr h⟩, fun env' w' h => hf ω env' w' h.1 h.2, hk⟩
 
 /-! ## Programs -/
 

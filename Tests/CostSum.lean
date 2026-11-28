@@ -47,7 +47,8 @@ theorem addOneTwice_steps (κ : CostModel) (ω : Oracle) (x : UInt64) (w : World
         (addOne.exp.exec ω .nil κ .nil .copy env w).steps ≤ addOne.exp.cost κ .nil .copy :=
       fun env w => by cases env with | cons x e => cases e; exact addOne.cost κ ω w x
     exact ⟨h, h⟩
-  · simp only [addOneTwice.exp, Exp.safe, Args.denote, Atom.denote, Env.get]
-    exact ⟨addOne.safe ω w x, addOne.safe ω _ _⟩
+  · refine Exp.safe_of_safeWf ω FEnv.wfOut_nil _ addOneTwice.wfOk _ _ (by simp) ?_
+    simp only [addOneTwice.exp, Exp.safeWf, Args.denote, Atom.denote, Env.get]
+    exact ⟨fun _ => addOne.safe ω w x, fun _ => addOne.safe ω _ _⟩
 
 end Millipede.Tests.CostSum

@@ -51,7 +51,7 @@ theorem step_calls (ω : Oracle) : httpd.step.SumWithin ω .nil X64.κ .nil step
     Bool.not_false, and_true, true_and, writeOut.steps_x64, writeLog.steps_x64, readMore.steps_x64,
     serveDec.steps_x64, findEnd.steps_x64, Dec.refuse.steps_x64, Dec.more.steps_x64,
     scan.steps_x64, parseReqLine.steps_x64, routeAt.steps_x64, implies_true]
-  exact parseHeaders.steps_x64 ω
+  exact fun env w h => parseHeaders.steps_x64 ω env w h.2
 
 /-- A reactor step of a safe program takes at most the step's static cost under a summary that
 every call stays within. Stated for every program, so that its proof does not unfold a step. -/

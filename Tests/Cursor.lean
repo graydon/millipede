@@ -137,6 +137,7 @@ info: the obligations of `overAdvance` were not discharged automatically; prove 
 s.len : UInt64
 k : UInt64
 h : ↑k ≤ ↑s.len ∧ ↑s.len ≤ 8 ∧ ∀ (k : Nat), k < ↑s.len → s.isFull k = true
+hwf : ↑k ≤ Word.max ∧ ↑s.len ≤ Word.max ∧ Data.wf s
 ⊢ 1 ≤ ↑(s.len - k)
 -/
 #guard_msgs in

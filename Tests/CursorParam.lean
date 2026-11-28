@@ -161,6 +161,7 @@ not proved, since the swapped bounds break the callee's `requires`. -/
 info: the obligations of `secondWordBug` were not discharged automatically; prove them with `mp prove secondWordBug.safe := …` (the goal is `secondWordBug.SafeGoal`); left:
 line.len : UInt64
 h : ↑line.len ≤ 100 ∧ ↑line.len ≤ 8 ∧ ∀ (k : Nat), k < ↑line.len → line.isFull k = true
+hwf : ↑line.len ≤ Word.max ∧ Data.wf line
 ⊢ ↑line.len = 0
 -/
 #guard_msgs in

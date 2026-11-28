@@ -869,11 +869,6 @@ structure FnRef (Δ : List FSig) (ps os : List Ty) (r : Ty) where
   /-- the precondition that callers must establish -/
   requires : Env ps → Prop := fun _ => True
 
-/-- `let x := f(args); k`. -/
-abbrev FnRef.call {Δ : List FSig} {Γ ps os : List Ty} {r u : Ty} (f : FnRef Δ ps os r) (args : RArgs Γ ps os)
-    (k : Exp Δ (r :: Γ) u) : Exp Δ Γ u :=
-  .callRefB f.name f.requires f.body args k
-
 /-- A library over imports `Δi` lists function bodies in definition order. Each body is typed
 against its own callee list `Δf` and placed by a renaming into the functions before it, so a
 function's term does not change when it is linked into a larger library. `name` is its symbol. -/

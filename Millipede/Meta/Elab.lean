@@ -3511,6 +3511,12 @@ def FnInfo.expTyExpr (f : FnInfo) : Expr := f.expTy.toTy
 def FnInfo.expTyX (f : FnInfo) : STy :=
   if f.isRef then .pair f.ret (tupX f.psOs.2) else f.ret
 
+/-- The precondition `fun env => env.wf ∧ req env` that a call with reference arguments carries,
+so that the callee's body may assume well-formed arguments. -/
+def wfReqExpr (ps req : Expr) : Expr :=
+  .lam `env (mkApp (mkConst ``Env) ps)
+    (mkAnd (mkApp2 (mkConst ``Env.wf) ps (.bvar 0)) (mkApp req (.bvar 0))) .default
+
 /-- The `Exp Γ t` term for a named ANF term in context `ctx`. -/
 partial def emit (ctx : Ctx) (e : AExp) : MetaM (Expr × STy) := do
   let Γ := tyList ctx.tys
@@ -3613,7 +3619,7 @@ partial def emit (ctx : Ctx) (e : AExp) : MetaM (Expr × STy) := do
     let (re, _, _) ← rargsExpr ctx (args.reverse.zip ps)
     let (ke, u) ← emit (bind x f.ret) k
     return (mkAppN (mkConst ``Exp.callRefB) #[fsigNil, Γ, tyList ps, tyList os, f.ret.toTy, u.toTy,
-      ← siteNameExpr f.declName f.genArgs, f.const `req, f.const `exp, re,
+      ← siteNameExpr f.declName f.genArgs, wfReqExpr (tyList ps) (f.const `req), f.const `exp, re,
       ke], u)
   | .guard _ g =>
     let ge ← match g with
@@ -4470,6 +4476,10 @@ def invariantTerms (alts : Syntax) : Array Syntax :=
 of the `mp def` in the goal, with the invariants given. -/
 syntax (name := mpSafeSetup) "mp_safe_setup" (ppSpace Lean.Parser.Tactic.invariantAlts)? : tactic
 
+/-- Whether `e` is an application of `Exp.safe` or `Exp.safeWf`, the two forms of a term's
+obligations. -/
+def isSafeApp (e : Expr) : Bool := e.isAppOf ``Exp.safe || e.isAppOf ``Exp.safeWf
+
 /-- Unfold a goal `f.SafeGoal …` or `f.SpecGoal …`, as stated for example at a generic
 definition's variables, and introduce its binders. -/
 def unfoldGoalDef : Lean.Elab.Tactic.TacticM Unit := Lean.Elab.Tactic.withMainContext do
@@ -4484,7 +4494,7 @@ def unfoldGoalDef : Lean.Elab.Tactic.TacticM Unit := Lean.Elab.Tactic.withMainCo
   unfoldGoalDef
   Lean.Elab.Tactic.withMainContext do
   let tgt ← instantiateMVars (← Lean.Elab.Tactic.getMainTarget)
-  let fn? := (tgt.find? (·.isAppOf ``Exp.safe)).bind fun se => (se.getArg! 5).getAppFn.constName?
+  let fn? := (tgt.find? isSafeApp).bind fun se => (se.getArg! 5).getAppFn.constName?
   let st := loopNamesExt.getState (← getEnv)
   let names := (fn?.bind fun tn => st.find? tn.getPrefix).getD #[]
   safeNamesRef.set names
@@ -4495,6 +4505,24 @@ def unfoldGoalDef : Lean.Elab.Tactic.TacticM Unit := Lean.Elab.Tactic.withMainCo
     if !d.isImplementationDetail && d.userName.hasMacroScopes then
       g.rename d.fvarId d.userName.eraseMacroScopes else pure g
   Lean.Elab.Tactic.replaceMainGoal [g]
+  -- The hypothesis that the arguments are well formed becomes a bound on each size.
+  let wfIds ← g.withContext do
+    (← getLCtx).foldlM (init := #[]) fun acc d => do
+      if !d.isImplementationDetail && (← instantiateMVars d.type).isAppOf ``Env.wf then
+        return acc.push d.fvarId
+      return acc
+  let mut gw := g
+  let mut wfHyps := #[]
+  for i in [0:wfIds.size] do
+    let n := if i == 0 then `hwf else Name.mkSimple s!"hwf{i}"
+    gw ← gw.rename wfIds[i]! n
+    wfHyps := wfHyps.push (mkIdent n)
+  Lean.Elab.Tactic.replaceMainGoal [gw]
+  for h in wfHyps do
+    Lean.Elab.Tactic.evalTactic (← `(tactic| try simp only [Millipede.Env.wf_cons,
+      Millipede.Env.wf_nil, Millipede.Data.word_wf, Millipede.Data.wf_u64, Millipede.Data.wf_u8,
+      Millipede.Data.wf_bool, Millipede.Data.wf_unit, Millipede.Data.wf_pair, and_true,
+      true_and] at $h:ident))
   -- The term `f.exp …` is unfolded, because the goal states its obligations at the unfolded form
   -- of the result type and `simp` cannot work on the folded constant.
   if let some tn := fn? then
@@ -4635,14 +4663,24 @@ elab "mp_check_terms " ts:term,+ : tactic => Lean.Elab.Tactic.withMainContext do
   for t in ts.getElems do
     let _ ← Term.withoutErrToSorry <| Term.withSynthesize <| Term.elabTerm t none
 
+/-- `mp_conj_assumption` proves a conjunction whose conjuncts are hypotheses, splitting it only as
+deep as needed, since a hypothesis may itself be a conjunction such as a `requires` that the
+caller took apart into one hypothesis per conjunct. -/
+syntax "mp_conj_assumption" : tactic
+
+macro_rules
+  | `(tactic| mp_conj_assumption) =>
+    `(tactic| first | assumption | exact trivial | (apply And.intro <;> mp_conj_assumption))
+
 /-- `mp_safe_close [c, …]` closes a goal about the obligations of a callee's term,
-`Exp.safe ω g.exp …`, by `apply c <;> assumption` with the closers `c` named `g.Safe'` first, and
+`Exp.safeWf ω g.exp …`, by `apply c` and `mp_conj_assumption` for its hypotheses, with the
+closers `c` named `g.Safe'` first, and
 only then with the others. A closer whose conclusion is about another callee fails to unify only
 after unfolding both callees' terms, so trying every closer at every callee's goal costs time
 that grows with the square of the number of callees. A goal with no such term fails at once. -/
 elab "mp_safe_close " "[" cs:term,* "]" : tactic => Lean.Elab.Tactic.withMainContext do
   let tgt ← instantiateMVars (← Lean.Elab.Tactic.getMainTarget)
-  let some se := tgt.find? (·.isAppOf ``Exp.safe) | throwError "mp_safe_close: no obligations"
+  let some se := tgt.find? isSafeApp | throwError "mp_safe_close: no obligations"
   let callee? : Option Name :=
     if se.getAppNumArgs > 3 then (se.getArg! 5).getAppFn.constName?.map Name.getPrefix else none
   let named (c : Term) : Bool := match c.raw, callee? with
@@ -4654,20 +4692,43 @@ elab "mp_safe_close " "[" cs:term,* "]" : tactic => Lean.Elab.Tactic.withMainCon
   for c in cs.filter named ++ cs.filter (!named ·) do
     let s ← saveState
     try
-      Lean.Elab.Tactic.evalTactic (← `(tactic| (apply $c <;> assumption)))
+      Lean.Elab.Tactic.evalTactic (← `(tactic| (apply $c <;> mp_conj_assumption)))
       return
     catch _ => s.restore
   throwError "mp_safe_close: no closer applies"
 
+/-- `mp_safe_intro` introduces one hypothesis, and drops it when it says that the arguments of a
+call are well formed. That hypothesis is the premise of a call's `requires` and of a callee
+body's obligations, and a caller's proofs use its own parameters' bounds instead. The hypothesis
+that an environment variable `env` is well formed is kept, since a callee's `f.Safe'` needs it. -/
+elab "mp_safe_intro" : tactic => do
+  let g ← Lean.Elab.Tactic.getMainGoal
+  let (h, g) ← g.intro1
+  let ty ← g.withContext do instantiateMVars (← h.getType)
+  unless ty.isAppOf ``Env.wf && !ty.appArg!.isFVar do
+    Lean.Elab.Tactic.replaceMainGoal [g]
+    return
+  -- A goal `env.wf ∧ req` that the hypothesis starts is reduced to `req`.
+  let g ← g.withContext do
+    let tgt ← instantiateMVars (← g.getType)
+    let_expr And a b := tgt | pure g
+    if ← withReducible (isDefEq a ty) then
+      let r ← mkFreshExprSyntheticOpaqueMVar b
+      g.assign (mkApp4 (mkConst ``And.intro) a b (.fvar h) r)
+      pure r.mvarId!
+    else pure g
+  Lean.Elab.Tactic.replaceMainGoal [← g.clear h]
+
 /-- The definitions and lemmas with which `mp_safe` unfolds a term's obligations and its
 denotation into a goal about the values it computes. -/
 def safeUnfoldLemmas : List Name :=
-  [``Exp.safe, ``Exp.denote, ``Place.ok, ``Place.get, ``Place.set, ``Atom.denote, ``Env.get_here,
+  [``Exp.safe, ``Exp.safeWf, ``Exp.denote, ``Place.ok, ``Place.get, ``Place.set, ``Atom.denote, ``Env.get_here,
    ``Env.get_there, ``Env.set_here, ``Env.set_there, ``Args.denote, ``RArgs.ok, ``RArgs.denote,
    ``RArgs.writeBack, ``EArgs.ok, ``EArgs.fill, ``ExtSig.call, ``EArgs.outCaps, ``Guard.denote,
    ``Place.check, ``Prim.ok, ``vrange, ``Ctor.pairMk_build, ``vview_isFull,
    ``Slots.isFull_setCell, ``sview_isFull, ``sunview_isFull, ``Carry.get, ``Carry.set,
-   ``Flat.tupBuild_cons, ``Flat.tupBuild_nil, ``Ctor.tupMk, ``true_and, ``and_true] ++
+   ``Flat.tupBuild_cons, ``Flat.tupBuild_nil, ``Ctor.tupMk, ``true_and, ``and_true,
+   ``imp_self_and, ``imp_self, ``and_imp] ++
   primDenoteLemmas
 
 /-- The simp arguments of `safeUnfoldLemmas` followed by `extra`. -/
@@ -4750,7 +4811,7 @@ macro_rules
         | $close:tactic
         | mp_loop_split
         | apply And.intro
-        | intro _)))
+        | mp_safe_intro)))
 
 /-- The `mp_safe` call of an automatic attempt at the obligations of `term`, which is `f.exp` or
 the relaxed `f.expR`, when it calls `callees`. It passes the callees' `Safe'` as simp lemmas and
@@ -5099,25 +5160,26 @@ def addPureDenotes (declName : Name) (short : String) (expC isPurePrf runEq : Ex
       addDocStringCore dName s!"The denotation of `{short}.exp` is `{short}`; \
         the world is unchanged."
 
-/-- Add `f.Safe'`, the form that callers' `mp_safe` uses as a simp lemma, which states
-`∀ ω env w, f.req env → f.exp.safe ω env w`, without the hypothesis when `req?` is `none`. It is
-proved by `safeOf ω env w h`. Both `mp def` and `mp interface` use it. -/
+/-- Add `f.Safe'`, the form that callers' `mp_safe` uses as a simp lemma and a closer, which
+states `∀ ω env w, env.wf → f.req env → f.exp.safeWf ω env w`, without `f.req env` when `req?` is
+`none`. It is proved by `safeOf ω env w hw h`. Both `mp def` and `mp interface` use it. -/
 def addSafeSimp (declName : Name) (expC : Expr) (req? : Option Expr)
-    (safeOf : Expr → Expr → Expr → Expr → Expr) : TermElabM Unit := do
+    (safeOf : Expr → Expr → Expr → Expr → Expr → Expr) : TermElabM Unit := do
   let ty ← whnfR (← inferType expC)
   let (Γ, expT) := (ty.appFn!.appArg!, ty.appArg!)
   withLocalDeclD `ω (mkConst ``Oracle) fun ω =>
   withLocalDeclD `env (mkApp (mkConst ``Env) Γ) fun env =>
   withLocalDeclD `w (mkConst ``World) fun w => do
-    let body := mkAppN (mkConst ``Exp.safe) #[fsigNil, ω, fenvNil, Γ, expT, expC, env, w]
+    let body := mkAppN (mkConst ``Exp.safeWf) #[fsigNil, ω, fenvNil, Γ, expT, expC, env, w]
+    withLocalDeclD `hw (mkApp2 (mkConst ``Env.wf) Γ env) fun hw => do
     match req? with
     | some req =>
       withLocalDeclD `h (mkApp req env) fun h => do
-        addThm (declName ++ `Safe') (← mkForallFVars #[ω, env, w] (← mkArrow (mkApp req env) body))
-          (← mkLambdaFVars #[ω, env, w, h] (safeOf ω env w h))
+        addThm (declName ++ `Safe') (← mkForallFVars #[ω, env, w, hw, h] body)
+          (← mkLambdaFVars #[ω, env, w, hw, h] (safeOf ω env w hw h))
     | none =>
-      addThm (declName ++ `Safe') (← mkForallFVars #[ω, env, w] body)
-        (← mkLambdaFVars #[ω, env, w] (safeOf ω env w (mkConst ``True.intro)))
+      addThm (declName ++ `Safe') (← mkForallFVars #[ω, env, w, hw] body)
+        (← mkLambdaFVars #[ω, env, w, hw] (safeOf ω env w hw (mkConst ``True.intro)))
 
 /-- The pair borrows `(a[i], a[j])` and `a.pair i j` in `stx`, as source text. -/
 partial def pairBorrows (stx : Syntax) : Array String :=
@@ -5143,6 +5205,110 @@ def pairHint (stx : Syntax) (left : String) : String :=
     cells of one array, so its obligations include that the two indices differ; a goal `False` \
     here usually means that they may be equal. State it in `requires` (as `i ≠ j`) or test it \
     before the borrow"
+
+/-- The tactic that proves that a default value is well formed: a structure's fields and an
+array's elements are taken apart, and each is trivially well formed or a size that is zero. -/
+def wfDefaultTac : TermElabM Syntax :=
+  `(tactic| first
+    | trivial
+    | ((repeat' apply And.intro) <;>
+        (try simp only [Millipede.Field.get, Millipede.Data.word_wf]) <;>
+        first | trivial | exact Nat.zero_le _)
+    | ((repeat' (first | trivial | exact Nat.zero_le _ | apply And.intro | intro _)); done))
+
+register_option mp.wfOk.explain : Bool := {
+  defValue := false
+  descr := "`mp def` logs why it adds no `f.wfOk`"
+}
+
+/-- The tactic that proves `Exp.WfOk` of a term: it unfolds the term and the definitions of
+`Exp.WfOk`, rewrites each call by the callee's `g.wfOk` theorem in `wfOks`, and closes what is
+left, which is loop caps, literals and tuple constructors. A callee's `g.wfOk` may have
+hypotheses on sizes, which `omega` proves at an instance. With `leave`, a goal that nothing closes
+is left instead of failing. -/
+def wfOkTac (unfold : Array Name) (wfOks : Array Name) (leave : Bool := false) :
+    TermElabM Syntax := do
+  let ls ← (unfold ++ wfOks).mapM fun n => `(Lean.Parser.Tactic.simpLemma| $(mkCIdent n):ident)
+  let dflt ← wfDefaultTac
+  -- `simp` may leave a callee's goal when its implicit arguments differ from the theorem's
+  -- syntactically, or when the theorem has hypotheses, and `apply` closes it up to definitional
+  -- unfolding.
+  let calls ← wfOks.foldrM (fun n acc => `(tactic| first
+      | (apply $(mkCIdent n):ident <;> try (have := Millipede.Word.le_max; omega))
+      | $acc:tactic))
+    (← `(tactic| fail))
+  let last ← if leave then `(tactic| skip) else `(tactic| fail)
+  `(tactic| (simp [Millipede.Exp.WfOk, Millipede.Place.WfOk, Millipede.Place.DfltWf,
+    Millipede.RArgs.WfOk, Millipede.EArgs.WfOk, Millipede.Atom.litWf, Millipede.Args.litWf,
+    Millipede.Prim.keepsWf, $ls,*] <;> (repeat' with_reducible apply And.intro) <;>
+    first
+      | $calls:tactic
+      | (have := Millipede.Word.le_max; omega)
+      | exact $(mkCIdent `Millipede.Ctor.tupBuild_wfLaw) _ _ _ _ _
+      | (show Millipede.Data.wf _; $(⟨dflt⟩):tactic)
+      | $last:tactic))
+
+/-- Whether `e` is a comparison `a ≤ b` or `a < b` of naturals. -/
+def isNatCmp (e : Expr) : Bool :=
+  (e.isAppOfArity ``LE.le 4 || e.isAppOfArity ``LT.lt 4) && e.getArg! 0 == Lean.mkConst ``Nat
+
+/-- A proof of `stmt` from hypotheses: the goals that `tac` leaves, when each is a comparison of
+naturals over the generic variables `gvs` alone. The result is the hypotheses and the proof, as a
+function of them. -/
+def proveUnderSizes (stmt : Expr) (tac : Syntax) (gvs : Array Expr) :
+    TermElabM (Option (Array Expr × Expr × Expr)) := do
+  let s ← saveState
+  let attempt : TermElabM (Option (Array Expr × Expr × Expr)) := do
+    let mv ← mkFreshExprMVar stmt
+    let remaining ← Elab.Term.withoutErrToSorry <|
+      Elab.Tactic.run mv.mvarId! (Elab.Tactic.evalTactic tac)
+    let mut hyps : Array Expr := #[]
+    for g in remaining do
+      let t ← instantiateMVars (← g.getType)
+      unless isNatCmp t && !t.hasMVar && !t.hasAnyFVar (fun f => !gvs.contains (.fvar f)) do
+        return none
+      unless hyps.contains t do hyps := hyps.push t
+    let decls := hyps.mapIdx fun i t => (Name.mkSimple s!"h{i}", fun _ => pure t)
+    withLocalDeclsD decls fun hs => do
+      for g in remaining do
+        let t ← instantiateMVars (← g.getType)
+        g.assign hs[hyps.idxOf t]!
+      let prf ← instantiateMVars mv
+      if prf.hasMVar || prf.hasSorry then return none
+      return some (hyps, ← mkForallFVars hs stmt, ← mkLambdaFVars hs prf)
+  let r ← tryCatchRuntimeEx attempt fun _ => pure none
+  if r.isNone then s.restore
+  return r
+
+/-- Add `f.wfOk : f.exp.WfOk`, which says that `f`'s Core term keeps values well formed. The proof
+unfolds `f.exp` and cites each callee's `g.wfOk`, so it never unfolds a callee. When a callee has
+no such theorem or the proof fails, nothing is added, and neither do `f`'s callers get one. In a
+definition generic over sizes, `f.wfOk` assumes the comparisons of sizes that the proof cannot
+show for every size, such as `n ≤ Word.max + 1` for a loop that runs `n` times, and each instance
+of `f` proves them. -/
+def addWfOk (declName : Name) (stmt : Expr) (unfold : Name) (callees : List FnInfo) :
+    TermElabM Unit := do
+  let env ← getEnv
+  let explain (m : String) : TermElabM Unit := do
+    if mp.wfOk.explain.get (← getOptions) then
+      logInfo m!"`{declName}.wfOk` is not added: {m}"
+  if let some g := callees.find? fun g => !env.contains (g.declName ++ `wfOk) then
+    explain s!"the callee `{g.declName}` has no `wfOk`"
+    return
+  let wfOks := (callees.map (·.declName ++ `wfOk)).toArray
+  match ← tryProveE stmt (← wfOkTac #[unfold] wfOks) with
+  | .ok p =>
+    addThm (declName ++ `wfOk) stmt p
+    addDocStringCore (declName ++ `wfOk) "The Core term keeps values well formed."
+  | .error m =>
+    let gvs ← genVarsRef.get
+    if !gvs.isEmpty then
+      if let some (_, ty, p) ← proveUnderSizes stmt (← wfOkTac #[unfold] wfOks true) gvs then
+        addThm (declName ++ `wfOk) ty p
+        addDocStringCore (declName ++ `wfOk)
+          "The Core term keeps values well formed when the sizes satisfy the hypotheses."
+        return
+    explain m
 
 /-- Elaborate `mp def`. -/
 def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
@@ -5436,17 +5602,34 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
         addThm dName (← mkForallFVars (#[ω, w] ++ pxs) (← mkEq den rhsD))
           (← mkLambdaFVars (#[ω, w] ++ pxs) prfD)
         addDocStringCore dName s!"The denotation of `{short}.exp` is `{short}`."
+  addWfOk declName (mkApp4 (mkConst ``Exp.WfOk) fsigNil Γ expT (gcn expName)) expName body.callees
   -- The obligations, as `f.SafeGoal`, `f.safe` and `f.Safe`.
   let goalTy ← withLocalDeclD `ω (mkConst ``Oracle) fun ω =>
     withLocalDeclD `w (mkConst ``World) fun w =>
     withLocalDeclsDND paramDecls.toArray fun xs => do
       let env := envExpr (xs.toList.zip (params.toList.map (·.2.1)))
-      let safe := mkAppN (mkConst ``Exp.safe) #[fsigNil, ω, fenvNil, Γ, expX, gcn expName, env, w]
+      let safe := mkAppN (mkConst ``Exp.safeWf) #[fsigNil, ω, fenvNil, Γ, expX, gcn expName, env, w]
+      -- The arguments are well formed, stated only when `simp` turns that into a bound by
+      -- `Word.max`, so that the goal of a function without sizes keeps its binders.
+      let wf := mkApp2 (mkConst ``Env.wf) Γ env
+      let wfTriv ← do
+        let s ← saveState
+        let mv ← mkFreshExprMVar (← mkForallFVars xs wf)
+        let tac ← `(tactic| (intros; simp))
+        let rem ← try
+            Term.withoutErrToSorry <| Lean.Elab.Tactic.run mv.mvarId! (Lean.Elab.Tactic.evalTactic tac)
+          catch _ => pure []
+        let bounds ← rem.anyM fun g => do
+          return ((← instantiateMVars (← g.getType)).find? (·.isConstOf ``Word.max)).isSome
+        s.restore
+        pure !bounds
+      let withWf (k : Array Expr → TermElabM Expr) : TermElabM Expr :=
+        if wfTriv then k #[] else withLocalDeclD `hwf wf fun hw => k #[hw]
       match hasReq with
-      | false => mkForallFVars (#[ω, w] ++ xs) safe
+      | false => withWf fun hw => mkForallFVars (#[ω, w] ++ xs ++ hw) safe
       | true => do
         let p ← reqOf xs
-        withLocalDeclD `h p fun h => mkForallFVars (#[ω, w] ++ xs ++ #[h]) safe
+        withLocalDeclD `h p fun h => withWf fun hw => mkForallFVars (#[ω, w] ++ xs ++ #[h] ++ hw) safe
   let goalName := declName ++ `SafeGoal
   addDef goalName (mkSort .zero) goalTy (compile := false)
   addDocStringCore goalName s!"The obligations of `{short}` (doc/design/obligations.md), under its \
@@ -5478,8 +5661,9 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
         let ω := ys[0]!; let w := ys[1]!
         let pxs := ys.extract 2 (2 + params.size)
         let env := envExpr (pxs.toList.zip (params.toList.map (·.2.1)))
-        mkLambdaFVars ys (mkAppN (mkConst ``Exp.safe_of_total) #[fsigNil, fenvNil, ω, Γ, expX, gcn expName, tp,
-          env, w])
+        mkLambdaFVars ys (mkAppN (mkConst ``Exp.safeWf_of_safe) #[fsigNil, fenvNil, ω, Γ, expX,
+          gcn expName, env, w, mkAppN (mkConst ``Exp.safe_of_total)
+            #[fsigNil, fenvNil, ω, Γ, expX, gcn expName, tp, env, w]])
   let autoSafe := mp.autoSafe.get opts
   tac64Ref.set none
   -- The verified analyser runs first, and `mp_safe` gets what it leaves. The analyser evaluates
@@ -5617,9 +5801,9 @@ where
     let pat ← names.foldlM (fun acc x => `(Millipede.Env.cons $x $acc)) (← `(Millipede.Env.nil))
     let args : Array (TSyntax `term) := names.toArray
     let safeS ← exprToSyntax (gcn safeName)
-    let call ← `($safeS ω w $args* h)
-    let callNoH ← `($safeS ω w $args*)
-    let tac ← `(tactic| (intro ω env w h; match env with | $pat:term => first | exact $call | exact $callNoH))
+    let tac ← `(tactic| (intro ω env w hw h; match env with | $pat:term => first
+      | exact $safeS ω w $args* h hw | exact $safeS ω w $args* hw | exact $safeS ω w $args* h
+      | exact $safeS ω w $args*))
     match ← tryProveE safeTy tac with
     | .ok p =>
       addThm (declName ++ `Safe) safeTy p
@@ -5628,7 +5812,7 @@ where
       -- The form that callers' `mp_safe` uses as a simp lemma.
       addSafeSimp declName (gcn (declName ++ `exp))
         (if info.isRef then some (gcn (declName ++ `req)) else none)
-        fun ω env w h => mkAppN (gcn (declName ++ `Safe)) #[ω, env, w, h]
+        fun ω env w hw h => mkAppN (gcn (declName ++ `Safe)) #[ω, env, w, hw, h]
     | .error m => throwError "internal error: could not derive `{short}.Safe` from \
       `{short}.safe`:\n{m}"
 
@@ -5890,12 +6074,12 @@ def mpProgramBase (stx : Syntax) : TermElabM (Name × FnInfo × FnInfo) := do
   let initName ← siteNameExpr fi.declName fi.genArgs
   let initE := if fi.isRef then
       mkAppN (mkConst ``Exp.callRefB) #[fsigNil, nil, nil, nil, T.toTy, T.toTy, initName,
-        fi.const `req, fi.const `exp, mkApp (mkConst ``RArgs.nil) nil,
+        wfReqExpr nil (fi.const `req), fi.const `exp, mkApp (mkConst ``RArgs.nil) nil,
         mkApp4 (mkConst ``Exp.atom) fsigNil one T.toTy (mkApp3 (mkConst ``Atom.var) one T.toTy (memExpr [T] 0))]
     else fi.const `exp
   let ctx2 := [STy.unit, T]
   let stepE := mkAppN (mkConst ``Exp.callRefB) #[fsigNil, one, one, one, STy.unit.toTy, T.toTy,
-    ← siteNameExpr fs.declName fs.genArgs, fs.const `req, fs.const `exp,
+    ← siteNameExpr fs.declName fs.genArgs, wfReqExpr one (fs.const `req), fs.const `exp,
     mkAppN (mkConst ``RArgs.mut) #[one, T.toTy, nil, nil,
       mkApp3 (mkConst ``Place.var) one T.toTy (memExpr [T] 0), mkApp (mkConst ``RArgs.nil) one],
     mkApp4 (mkConst ``Exp.atom) fsigNil (tyList ctx2) T.toTy

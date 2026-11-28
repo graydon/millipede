@@ -74,6 +74,10 @@ private def LogTok.mint (s : LogSt) : Ctor [] ⟨LogTok s⟩ :=
     intro _ _ _; exact ⟨⟨by show (slice _ _ 0).length = 0; simp [slice], trivial⟩, trivial⟩)⟩,
     none⟩
 
+/-- A minted state is well formed, so a function that mints one keeps values well formed. -/
+@[simp] private theorem LogTok.mint_wfLaw (s : LogSt) : (LogTok.mint s).WfLaw := by
+  intro _ _; repeat' constructor
+
 /-- A log on the file descriptor `fd` in state `s`, with the bytes not yet written in `buf`. -/
 structure Log (s : LogSt) where
   private mk ::
@@ -90,6 +94,8 @@ instance {s : LogSt} : Inhabited (Log s) := ⟨⟨0, ⟨Vector.replicate 16 0, 0
 /-- End a log. -/
 private def Log.burn (s : LogSt) : Ctor [⟨Log s⟩] Ty.unit :=
   ⟨"Log.burn", .struct, fun _ => (), some ⟨Flat.CtorLaw.unit _ _ _⟩, none⟩
+
+@[simp] private theorem Log.burn_wfLaw (s : LogSt) : (Log.burn s).WfLaw := fun _ _ => trivial
 
 /-- Open a log on `fd`, which needs the authority to write files. -/
 mp def Log.open (fs : &Fs) (fd : UInt64) ensures ByteBuf.Inv 16 result.buf : Log .clean :=
