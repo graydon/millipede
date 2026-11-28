@@ -2027,8 +2027,8 @@ theorem msound_callRef {Γ ps os : List Ty} {r u : Ty} (name : String) (req : En
           rcases hv _ _ 0 this.1 with h' | h'
           · simpa using h'
           · simp only [Nat.zero_add, Bool.and_eq_true] at h'; exact h'.1,
-      ⟨SlotsOk.slotW _ _ 0 (args.locs_slot? _ 0), hfe _, fun i hi =>
-        ⟨by have := slotW_slot _ _ 0 i (args.locs_slot? _ 0) hi
+      ⟨SlotsOk.slotW _ _ 0 (args.locs_base? _ 0), hfe _, fun i hi =>
+        ⟨by have := slotW_slot _ _ 0 i (args.locs_base? _ 0) hi
             simp only [RArgs.wp, Exp.wordParam, Nat.zero_add, Bool.and_eq_true] at this
             exact this.1.2,
           by simp [Tl.vars]⟩⟩,
@@ -2080,7 +2080,7 @@ theorem msound_callRef {Γ ps os : List Ty} {r u : Ty} (name : String) (req : En
         fun c hc => (CompAt.mem (by
           have := RArgs.mutIdx_owns args 0 c.1 (List.of_mem_zip hc).1
           rw [slotW_getD _ _ 0 c.1 (by simp only [Nat.sub_zero] at this; simp only [RArgs.wp, Nat.zero_add, this.2, Bool.and_false])]
-          exact args.locs_slot? (callConv body args) 0 c.1)).1 (hsc c hc)
+          exact Loc.slot?_of_base?_none (args.locs_base? (callConv body args) 0 c.1))).1 (hsc c hc)
       have hwb := writeBack_rel H.lay (by omega) m₁ args env h₁ rb.val.2 _ [] henv₁ hg.mutGood hxo
         H.frozen.1 H.restr.1 hmo hbk' hvb hv2 hcomp (fun a ha hn => hm a ⟨by omega,
           by simp only [Tl.dsz, InR]; omega,

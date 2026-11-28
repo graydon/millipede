@@ -512,9 +512,6 @@ theorem writeB_within (y d : Nat) (bs : List UInt8) (hy : y < FR) :
     withinB (writeB (.slot y) d bs) FR = true := by
   induction d, bs using writeB.induct <;> simp_all [writeB, withinB, opsBelowB, writeB1_within]
 
-theorem varAddr_within (l : Loc) (x : Nat) (hx : x < FR) : withinB (varAddr l x) FR = true := by
-  cases l <;> simp [varAddr, withinB, opsBelowB, hx]
-
 theorem restCode_within (tag ls po n' po' m : Nat) :
     withinB (restCode tag ls po n' po' m) FR = true := by
   simp [restCode, withinB, opsBelowB, copyB_within, regs_lt_FR]
@@ -558,6 +555,13 @@ theorem copyB_within' {m : Nat} (hm : FR ≤ m) (x so y d len : Nat) (hx : x < F
     withinB (copyB (.slot x) so (.slot y) d len) m = true :=
   withinB_mono (copyB_within x so y d len hx hy) hm
 
+/-- `copyB_within'` with a source base slot anywhere below `m`. -/
+theorem copyB_within_m {m : Nat} (hm : FR ≤ m) (x so y d len : Nat) (hx : x < m) (hy : y < FR) :
+    withinB (copyB (.slot x) so (.slot y) d len) m = true := by
+  have := regs_lt_FR
+  induction so, d, len using copyB.induct <;>
+    simp_all [copyB.eq_2, copyB.eq_3, copyB, withinB, opsBelowB] <;> omega
+
 theorem writeB_within' {m : Nat} (hm : FR ≤ m) (y d : Nat) (bs : List UInt8) (hy : y < FR) :
     withinB (writeB (.slot y) d bs) m = true :=
   withinB_mono (writeB_within y d bs hy) hm
@@ -565,20 +569,24 @@ theorem writeB_within' {m : Nat} (hm : FR ≤ m) (y d : Nat) (bs : List UInt8) (
 /-- The frame slots of a context's slot-resident variables are below `m`: each starts below `m`
 and ends at most at `m`. -/
 def SlotsBelow (ρ : List Loc) (m : Nat) : Prop :=
-  ∀ i k, (ρ.getD i default).slot? = some k → k < m ∧ k + (ρ.getD i default).nw ≤ m
+  ∀ i k, (ρ.getD i default).base? = some k → k < m ∧ k + (ρ.getD i default).nw ≤ m
 
 theorem SlotsBelow.cons {ρ : List Loc} {m : Nat} {l : Loc} (h : SlotsBelow ρ m)
-    (hl : ∀ k, l.slot? = some k → k < m ∧ k + l.nw ≤ m) : SlotsBelow (l :: ρ) m
+    (hl : ∀ k, l.base? = some k → k < m ∧ k + l.nw ≤ m) : SlotsBelow (l :: ρ) m
   | 0, k, hk => hl k (by simpa using hk)
   | i + 1, k, hk => by simpa using h i k (by simpa using hk)
 
-theorem SlotsBelow.of_none {ρ : List Loc} {m : Nat} (h : ∀ i, (ρ.getD i default).slot? = none) :
+theorem SlotsBelow.of_none {ρ : List Loc} {m : Nat} (h : ∀ i, (ρ.getD i default).base? = none) :
     SlotsBelow ρ m := fun i k hk => by rw [h i] at hk; cases hk
 
 /-- A slot-resident variable's slots are all below `m`. -/
 theorem SlotsBelow.slots {ρ : List Loc} {m : Nat} (h : SlotsBelow ρ m) {i k n o : Nat}
     (hk : ρ.getD i default = .slot o k n) : ∀ j, j < n → k + j < m := fun j hj => by
   have := h i k (by rw [hk]; rfl); rw [hk] at this; simp only [Loc.nw_slot] at this; omega
+
+theorem varAddr_within {l : Loc} {m x : Nat} (hl : ∀ k, l.base? = some k → k < m) (hm : FR ≤ m)
+    (hx : x < FR) : withinB (varAddr l x) m = true := by
+  cases l <;> simp [varAddr, withinB, opsBelowB] at hl ⊢ <;> simp only [FR, BP] at * <;> omega
 
 /-- A callee's parameters have their slots below `FR` plus its word parameters' slots. -/
 theorem SlotsBelow.paramLocs (wp : Nat → Bool) (ps : List Ty) {m : Nat}
@@ -666,6 +674,8 @@ theorem atomTo_within {Γ : List Ty} {t : Ty} (a : Atom Γ t) {ρ : List Loc} (h
     · simp [withinB, opsBelowB, hr, hc _ _ _ _ _ (by decide : RP < FR) (by decide : BP < FR)]
     · rename_i k w heq
       exact stSlots_within _ BP d hr.1 w k (hρ.slots heq)
+    · rename_i k heq
+      exact copyB_within_m hm _ _ _ _ _ (hρ x.idx k (by rw [heq]; rfl)).1 (by decide)
   | lit v => exact withinB_mono (writeB_within _ _ _ (by decide)) hm
 
 theorem atomWord_within {Γ : List Ty} {t : Ty} (a : Atom Γ t) {ρ : List Loc} (hρ : SlotsBelow ρ m)
@@ -675,8 +685,10 @@ theorem atomWord_within {Γ : List Ty} {t : Ty} (a : Atom Γ t) {ρ : List Loc} 
   | var y =>
     simp only [atomWord]; split
     all_goals try simp [withinB, opsBelowB, hr, hx]
-    rename_i k w heq
-    exact (hρ y.idx k (by rw [heq]; rfl)).1
+    · rename_i k w heq
+      exact (hρ y.idx k (by rw [heq]; rfl)).1
+    · rename_i k heq
+      exact (hρ y.idx k (by rw [heq]; rfl)).1
   | lit v => simp [atomWord, withinB, opsBelowB, hx]
 
 theorem atomSlots_within {Γ : List Ty} {t : Ty} (a : Atom Γ t) {ρ : List Loc}
@@ -697,6 +709,11 @@ theorem atomSlots_within {Γ : List Ty} {t : Ty} (a : Atom Γ t) {ρ : List Loc}
       exact movSlots_within _ x k (fun j hj => hx j (by have := Nat.min_le_right w cnt; omega))
         fun j hj =>
         hρ.slots heq j (by have := Nat.min_le_left w cnt; omega)
+    · rename_i k heq
+      simp only [withinB, opsBelowB, Bool.and_eq_true, decide_eq_true_eq, List.all_cons,
+        List.all_nil, Bool.and_true]
+      exact ⟨⟨hr.2.2.2.2.2.2, (hρ y.idx k (by rw [heq]; rfl)).1⟩,
+        ldSlots_within _ RP _ hr.2.2.2.2.2.2 cnt x hx⟩
   | lit v => exact immSlots_within _ x fun j hj => hx j (by rw [chunks_length] at hj; exact hj)
 
 theorem atomSlotsS_within {Γ : List Ty} {t : Ty} (a : Atom Γ t) {ρ : List Loc}
@@ -718,7 +735,8 @@ theorem elemAddr_within {Γ : List Ty} (i : Atom Γ .usize) {ρ : List Loc} (hρ
 theorem placeAddr_within {Γ : List Ty} {t : Ty} (p : Place Γ t) {ρ : List Loc}
     (hρ : SlotsBelow ρ m) : withinB (placeAddr p ρ) m = true := by
   have hr := regs_lt hm
-  have hv := fun l => withinB_mono (varAddr_within l RA (by decide)) hm
+  have hv := fun i => varAddr_within (l := ρ.getD i default) (x := RA) (fun k hk => (hρ i k hk).1) hm
+    (by decide)
   induction p with
   | field p l ih =>
     simp only [placeAddr]; split <;> simp_all [withinB, opsBelowB]
@@ -963,7 +981,7 @@ abbrev WithinAll {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) : Prop :=
 /-- The frame bound for a term under more binders in memory. -/
 theorem within_push {Γ : List Ty} {t s : Ty} {e : Exp [] (s :: Γ) t} (ih : WithinAll e)
     {ρ : List Loc} {m : Nat} (hm : FR + slotsIn ρ + e.slotNeed ≤ m) (hρ : SlotsBelow ρ m) :
-    ∀ (l : Loc), l.slot? = none → ∀ tm n d, tm.wk t ≤ m → withinB (lowerM e tm (l :: ρ) n d) m = true :=
+    ∀ (l : Loc), l.base? = none → ∀ tm n d, tm.wk t ≤ m → withinB (lowerM e tm (l :: ρ) n d) m = true :=
   fun l hl tm n d hw => ih tm _ n d m (by
     have : l.nw = 0 := by cases l <;> simp_all
     simp [this]; omega) (hρ.cons fun k hk => by rw [hl] at hk; cases hk) hw
@@ -1164,7 +1182,7 @@ theorem SlotsBelow.rlocs {Γ ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair 
     (args : RArgs Γ ps os) {m : Nat} (hm : FR + slotsIn (rlocs body args) ≤ m) :
     SlotsBelow (rlocs body args) m := fun i k hk => by
   have hm : FR + slotsIn (slotW (args.wp body) (args.locs (callConv body args) 0) 0) ≤ m := hm
-  have hn := RArgs.locs_slot? args (callConv body args) 0
+  have hn := RArgs.locs_base? args (callConv body args) 0
   have := (SlotsOk.slotW (args.wp body) _ 0 hn).range i k hk
   have h1 := slotW_nw (args.wp body) _ 0 hn i hk
   have h1' : ((Flat.rlocs body args).getD i default).nw = 1 := h1
@@ -1272,7 +1290,7 @@ theorem within_match {ε α t : Ty} (sc : Atom Γ (.result ε α)) (eE : Exp [] 
       cases sc with
       | var y => exact ⟨y, rfl, hk⟩
       | lit v => simp [Atom.slotOf] at hk
-    have hkm := hρ y.idx k hy
+    have hkm := hρ y.idx k (Loc.base?_of_slot? hy)
     have hk' : k + 1 + ((Atom.var y).slotNw ρ - 1) ≤ m := by have := hkm.2; simp only [Atom.slotNw] at *; omega
     have hO := matchArm_within ihO hk' hm' (by omega) hρ _ hw' (n + (Ty.result ε α).size) d
     have hE := matchArm_within ihE hk' hm' (by omega) hρ _ hw' (n + (Ty.result ε α).size) d
@@ -1387,7 +1405,7 @@ theorem within_assign {t u : Ty} (p : Place Γ t) (a : Atom Γ t) (k : Exp [] Γ
   simp only [lowerM]; split
   · rename_i x hx
     obtain ⟨y, rfl, hy⟩ := Place.slotOf_some hx
-    have := hρ _ _ hy
+    have := hρ _ _ (Loc.base?_of_slot? hy)
     simp [withinB, ih tm ρ n d m hm hρ hw]
     have h2 := this.2
     exact atomSlots_within hm' _ hρ x _ fun j hj => by
@@ -1423,7 +1441,7 @@ theorem within_case {t p q u : Ty} (sc : Atom Γ t) (sp : Split t p q) (eP : Exp
       cases sc with
       | var y => exact ⟨y, rfl, hk⟩
       | lit v => simp [Atom.slotOf] at hk
-    have hkm := hρ y.idx k hy
+    have hkm := hρ y.idx k (Loc.base?_of_slot? hy)
     have hr : sp.restOff ≤ 1 := by unfold Split.restOff; split <;> omega
     have hP := matchArm_within ihP (src := k + 1) (cnt := (Atom.var y).slotNw ρ - 1)
       (by have := hkm.2; simp only [Atom.slotNw] at *; omega) hm' (by omega) hρ _ hw' (n + t.size) d
@@ -1471,7 +1489,7 @@ theorem within_borrow {t u v : Ty} (p : Place Γ t) {body : Exp [] (t :: Γ) u'}
   have := Nat.le_max_left body.slotNeed k.slotNeed; have := Nat.le_max_right body.slotNeed k.slotNeed
   have hm' : FR ≤ m := by omega
   simp [withinB, borrowSet_within hm' _ hρ,
-    within_push ihb (by omega) hρ _ (Place.bindLoc_slot? _ _ _) tmb _ _ (by omega)]
+    within_push ihb (by omega) hρ _ (Place.bindLoc_base? _ _ _) tmb _ _ (by omega)]
   exact within_push ihk (by omega) hρ (.own _) rfl _ _ _ (by simpa using hw)
 
 /-- The parts of a loop's frame bound. -/
@@ -1522,8 +1540,8 @@ theorem within_loop {ts : List Ty} {s u : Ty} (N : Nat) (cs : Carry Γ ts) (init
   all_goals first
     | (simp; omega)
     | (refine SlotsBelow.cons (SlotsBelow.cons hρ ?_) ?_ <;> intro k hk <;>
-        simp [Loc.slot?] at hk ⊢ <;> omega)
-    | (refine SlotsBelow.cons hρ ?_; intro k hk; simp [Loc.slot?] at hk ⊢ <;> omega)
+        simp at hk ⊢ <;> omega)
+    | (refine SlotsBelow.cons hρ ?_; intro k hk; simp at hk ⊢ <;> omega)
 
 end
 

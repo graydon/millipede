@@ -87,7 +87,7 @@ theorem msim_slotInit {Γ : List Ty} {s β : Ty} (e₁ : Exp [] Γ s) (ih₁ : M
   exact MSim.seq_intro H₁.run (MSim.bindKF hX hhalt (fun a ha => ⟨hp a ha, ha⟩)
     (fun x hx => ⟨hpf x hx, hx⟩)
     fun f₁ m₁ hf₁ hfk hv hm hh => h₂ f₁ m₁ hf₁
-      (fun x hx hlt => hfk x hx (let ⟨i, hi⟩ := hok.cover x hx hlt; ⟨i, hi, noW_getD W i⟩))
+      (fun x hx hlt => hfk x hx (let ⟨i, hi⟩ := hok.cover x hx hlt; ⟨i, hi, .inl (noW_getD W i)⟩))
       hv hm hh)
 
 /-- `let` lowers the bound term to the binder's storage, which is its memory at the watermark or,
@@ -143,7 +143,7 @@ theorem msound_let {Γ : List Ty} {s t : Ty} (e₁ : Exp [] Γ s) (e₂ : Exp []
     have hbind := MSim.bindF (pf := SProt ρ W) (prot₂ := Prot bp n d (tm.dsz t) Γ S W)
       (r₂ := e₂.exec ω .nil κ .nil tm.up.hb (.cons (e₁.exec ω .nil κ .nil .copy env w).val env) (e₁.exec ω .nil κ .nil .copy env w).world) h₁
       (fun hh => exec_halted ω κ e₂ _ _ hh) (fun a ha => ⟨hp a ha, ha⟩)
-      (fun x hx => ⟨by obtain ⟨i, hi, _⟩ := hx; exact ⟨i, hi, noW_getD W i⟩, hx⟩)
+      (fun x hx => ⟨by obtain ⟨i, hi, _⟩ := hx; exact ⟨i, hi, .inl (noW_getD W i)⟩, hx⟩)
       (fun f₁ m₁ hf₁ hfk hv hm hh => .unpush (Nat.le_refl _) (ih₂.app (H.push A _ (Nat.le_refl _)
         (by omega) (by omega) (hf₁.trans H.bpOk) (henv₂ m₁ hm) (H.sl.rel.prot hfk) hv
         hsafe₂ hh) k _))

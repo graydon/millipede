@@ -248,12 +248,14 @@ def chunks (B : List UInt8) : Nat → List UInt64
 `ref2 o` holds two addresses at `o` and `o + 8`, those of the two elements of a borrowed pair
 `p[i], p[j]`. `slot o k n` keeps the value in the `n` frame slots from `k`, as its bytes chunked
 into little-endian words; the bytes from `o` that it would have had in memory are reserved but never
-read or written. -/
+read or written. `aref o k` keeps the address of the referent in frame slot `k`, and the 8 bytes
+at `o` are reserved but never read or written. -/
 inductive Loc where
   | own (o : Nat)
   | ref (o : Nat)
   | ref2 (o : Nat)
   | slot (o k n : Nat)
+  | aref (o k : Nat)
 deriving DecidableEq, Repr
 
 instance : Inhabited Loc := ⟨.own 0⟩
@@ -264,6 +266,7 @@ def Loc.off : Loc → Nat
   | .ref o => o
   | .ref2 o => o
   | .slot o _ _ => o
+  | .aref o _ => o
 
 /-- The size of a location's bytes: the value's size, or 8 or 16 bytes for one or two addresses. -/
 def Loc.size (t : Ty) : Loc → Nat
@@ -271,25 +274,41 @@ def Loc.size (t : Ty) : Loc → Nat
   | .ref _ => 8
   | .ref2 _ => 16
   | .slot _ _ _ => t.size
+  | .aref _ _ => 8
 
 /-- The first frame slot of a slot-resident variable. -/
 def Loc.slot? : Loc → Option Nat
   | .slot _ k _ => some k
   | _ => none
 
-/-- The number of frame slots of a location, which is `0` unless it is slot-resident. -/
+/-- The first frame slot that a location takes: a slot-resident variable's first slot, or the slot
+that holds a referent's address. -/
+def Loc.base? : Loc → Option Nat
+  | .slot _ k _ => some k
+  | .aref _ k => some k
+  | _ => none
+
+/-- The number of frame slots of a location: its value's words when it is slot-resident, one for
+the address of `aref`, and `0` otherwise. -/
 def Loc.nw : Loc → Nat
   | .slot _ _ n => n
+  | .aref _ _ => 1
   | _ => 0
 
 /-- Frame slot `x` is one of the location's slots. -/
 def Loc.holds (l : Loc) (x : Nat) : Bool :=
   match l with
   | .slot _ k n => decide (k ≤ x) && decide (x < k + n)
+  | .aref _ k => decide (x = k)
   | _ => false
 
 /-- The variable is slot-resident. -/
 def Loc.isSlot (l : Loc) : Bool := l.slot?.isSome
+
+/-- The variable's frame slot holds the address of its referent. -/
+def Loc.isAref : Loc → Bool
+  | .aref _ _ => true
+  | _ => false
 
 /-- The number of frame slots that the slot-resident variables of a context take, so the next one
 starts at slot `FR + slotsIn ρ`. -/
@@ -363,6 +382,7 @@ def varAddr (l : Loc) (x : Nat) : Stmt :=
   | .own o | .slot o _ _ => .bin .add x (.slot BP) (.imm (UInt64.ofNat o))
   | .ref o => .load .w64 x (.slot BP) (UInt64.ofNat o)
   | .ref2 o => .load .w64 x (.slot BP) (UInt64.ofNat o)
+  | .aref _ k => .mov x (.slot k)
 
 /-! ## Frame slots of slot-resident values -/
 
@@ -394,6 +414,7 @@ def atomTo {Γ : List Ty} {t : Ty} : Atom Γ t → List Loc → Nat → Stmt
     | .ref o => .seq (.load .w64 RP (.slot BP) (UInt64.ofNat o)) (copyB (.slot RP) 0 (.slot BP) d t.size)
     | .ref2 o => .seq (.load .w64 RP (.slot BP) (UInt64.ofNat o)) (copyB (.slot RP) 0 (.slot BP) d t.size)
     | .slot _ k n => stSlots (scalarWidth t.size) (.slot BP) d k n
+    | .aref _ k => copyB (.slot k) 0 (.slot BP) d t.size
   | .lit v, _, d => writeB (.slot BP) d (Data.encodeBytes v)
 
 /-- Load a one-word scalar atom, of type `U64`, `U8` or `Bool`, into slot `x` as a word. -/
@@ -404,6 +425,7 @@ def atomWord {Γ : List Ty} {t : Ty} : Atom Γ t → List Loc → Nat → Stmt
     | .ref o => .seq (.load .w64 x (.slot BP) (UInt64.ofNat o)) (.load (scalarWidth t.size) x (.slot x) 0)
     | .ref2 o => .seq (.load .w64 x (.slot BP) (UInt64.ofNat o)) (.load (scalarWidth t.size) x (.slot x) 0)
     | .slot _ k _ => .mov x (.slot k)
+    | .aref _ k => .load (scalarWidth t.size) x (.slot k) 0
   | .lit v, _, x => .mov x (.imm (litWord v))
 
 /-- Load the words of an atom of slot-resident type into the `cnt` slots from `x`, from memory,
@@ -418,12 +440,21 @@ def atomSlots {Γ : List Ty} {t : Ty} : Atom Γ t → List Loc → Nat → Nat �
     | .ref2 o => .seq (.load .w64 RP (.slot BP) (UInt64.ofNat o))
         (ldSlots (scalarWidth t.size) x (.slot RP) 0 cnt)
     | .slot _ k n => movSlots x k (min n cnt)
+    | .aref _ k => .seq (.mov RP (.slot k)) (ldSlots (scalarWidth t.size) x (.slot RP) 0 cnt)
   | .lit v, _, x, cnt => immSlots x (chunks (Data.encodeBytes v) cnt)
 
 /-- The first frame slot of an atom that is a slot-resident variable. -/
 def _root_.Millipede.Atom.slotOf {Γ : List Ty} {t : Ty} (a : Atom Γ t) (ρ : List Loc) : Option Nat :=
   match a with
   | .var m => (ρ.getD m.idx default).slot?
+  | .lit _ => none
+
+/-- The frame slot that holds the referent's address of an atom that is a variable at `aref`. -/
+def _root_.Millipede.Atom.arefOf {Γ : List Ty} {t : Ty} (a : Atom Γ t) (ρ : List Loc) : Option Nat :=
+  match a with
+  | .var m => match ρ.getD m.idx default with
+    | .aref _ k => some k
+    | _ => none
   | .lit _ => none
 
 /-- The number of frame slots of an atom's variable, which is `0` for a literal or a variable in
@@ -1425,7 +1456,7 @@ def scrutPre {Γ : List Ty} {t : Ty} : Atom Γ t → List Loc → Nat → Stmt
     match ρ.getD m.idx default with
     | .own _ | .slot _ _ _ => .skip
     | .ref _ => atomTo (.var m) ρ n
-    | .ref2 _ => atomTo (.var m) ρ n
+    | .ref2 _ | .aref _ _ => atomTo (.var m) ρ n
   | .lit v, _, n => writeB (.slot BP) n (Data.encodeBytes v)
 
 /-- Where a scrutinee's bytes are: its variable's offset, or `n` for a literal or a reference. -/
@@ -1434,7 +1465,7 @@ def scrutLoc {Γ : List Ty} {t : Ty} : Atom Γ t → List Loc → Nat → Nat
     match ρ.getD m.idx default with
     | .own o | .slot o _ _ => o
     | .ref _ => n
-    | .ref2 _ => n
+    | .ref2 _ | .aref _ _ => n
   | .lit _, _, n => n
 
 /-- The code that builds a renumbered rest of a `case` at `n'` from the scrutinee at `ls`: the tag
@@ -1761,13 +1792,15 @@ def ctorSlots {Γ ps : List Ty} (args : Args Γ ps) (plan : List (List Nat) × O
     | none => .skip) (argsSlots ρ x n args plan.1)
 
 /-- Every argument variable's slots lie wholly outside the `n` slots from `x`, or already are its
-words' place there, so computing straight into them overwrites no argument before it is read. -/
+words' place there, so computing straight into them overwrites no argument before it is read. The
+slot of an argument at `aref` lies outside them. -/
 def _root_.Millipede.Args.slotsAway {Γ : List Ty} (ρ : List Loc) (x n : Nat) :
     {ps : List Ty} → Args Γ ps → List (List Nat) → Bool
   | _, .cons a as, os :: oss =>
     (match a.slotOf ρ with
      | some k => k == x + os.headD 0 / 8 || decide (x + n ≤ k) || decide (k + a.slotNw ρ ≤ x)
-     | none => true) && as.slotsAway ρ x n oss
+     | none => (a.arefOf ρ).all fun k => decide (x + n ≤ k) || decide (k < x)) &&
+      as.slotsAway ρ x n oss
   | _, _, _ => true
 
 /-- A constructor into the `n` slots from `k`: straight into them, or, when an argument's slots

@@ -245,6 +245,7 @@ theorem Single.snd_some {bp n : Nat} {t : Ty} {l : Loc} {s : SI} {w : Bool}
   | ref o => rw [h2.1] at hs; cases hs
   | ref2 o => exact ⟨o, rfl, h2.1⟩
   | slot o _ => rw [h2.2.2] at hs; cases hs
+  | aref o _ => rw [h2.1] at hs; cases hs
 
 theorem _root_.Millipede.Place.loc2_some {Γ : List Ty} {t : Ty} {p : Place Γ t} {ρ : List Loc}
     {o : Nat} (h : p.loc2 ρ = some o) : ∃ m, p = .var m ∧ ρ.getD m.idx default = .ref2 o := by
@@ -328,6 +329,10 @@ theorem placeAddr_runs {Γ : List Ty} {t : Ty} (p : Place Γ t) {ρ : List Loc} 
       refine ⟨_, ptr_load (κ := κ) (ω := ω) (L := L) m RA hl henv hρ hf hnL hnU,
         by simp [Frame.set], by simp [placeA], fun x h1 _ => by simp [Frame.set, h1]⟩
     · rename_i o hρ; exact absurd hρ ((hl.var m).not_ref2 hsn o)
+    · rename_i o k hρ
+      obtain ⟨-, hfk⟩ := hfe.aref_addr hρ
+      refine ⟨_, Runs.mov _ _ _ _, by simp [Frame.set], ?_, fun x h1 _ => by simp [Frame.set, h1]⟩
+      simp [Frame.set, eval_slot, placeA, hfk]
   | @field s t' p l ih =>
     simp only [placeAddr]
     cases hloc : p.loc2 ρ with
@@ -1554,7 +1559,7 @@ theorem msound_assign_slot {Γ : List Ty} {t u : Ty} (m : Mem t Γ) (a : Atom Γ
   simp only [Exp.safe] at hs
   obtain ⟨hts, hnw, -⟩ := H.sl.rel.get m hx
   rw [hnw]
-  have hFR : FR ≤ x := H.sl.rel.ge m.idx x (Loc.holds_iff.2 ⟨x, hx, Nat.le_refl _, by
+  have hFR : FR ≤ x := H.sl.rel.ge m.idx x (Loc.holds_iff.2 ⟨x, Loc.base?_of_slot? hx, Nat.le_refl _, by
     rw [hnw]; have := Ty.slotN_pos hts; omega⟩)
   obtain ⟨f', hr, hfb, hout, hv⟩ := atomSlots_reach (κ := κ) (ω := ω) (L := L) a x hts H.bpOk
     H.envRel H.sl.rel H.lay (a.noHole fun i H' h' => (H.hole i H' h').1)
@@ -1566,17 +1571,16 @@ theorem msound_assign_slot {Γ : List Ty} {t u : Ty} (m : Mem t Γ) (a : Atom Γ
   have hxs : (ρ.getD m.idx default).isSlot = true := Loc.isSlot_iff.2 ⟨x, hx⟩
   have hfe : FEnvRel f' ((Place.var m).set env (a.denote env)) ρ S :=
     H.sl.rel.set_slots m _ H.sl.ok hx hv fun y hy hn => hout y hy (by
-      have := Loc.holds_false hx hn; rw [hnw] at this; exact this)
+      have := Loc.holds_false (Loc.base?_of_slot? hx) hn; rw [hnw] at this; exact this)
   have hW : W.getD m.idx false = true := H.restr.1
   have hK := ih.app (H.cont H.assignK
     (hfb.trans H.bpOk) (H.envRel.set_slot m _ hts hxs) hfe hs.2) kk
     (c + (Tick.mem (Place.var m).depth (width t)).cost κ)
   have := MSim.tick H.run (MSim.reach H.run hr hfb (fun _ _ => rfl) (fun y hy hp => by
-      obtain ⟨i, hi, hwi⟩ := hp
       refine hout y hy ?_
       cases hm : (ρ.getD m.idx default).holds y with
-      | true => rw [H.sl.ok.inj hi hm, hW] at hwi; cases hwi
-      | false => have := Loc.holds_false hx hm; rw [hnw] at this; exact this) hK)
+      | true => exact (H.sl.ok.sprot_ne hp hm hW (Loc.isAref_of_slot? hx)).elim
+      | false => have := Loc.holds_false (Loc.base?_of_slot? hx) hm; rw [hnw] at this; exact this) hK)
   exact this.of_eq (by simp [Exp.exec, Place.set]) (by simp [Exp.exec, Place.set])
     (by simp [Exp.exec, Tick.cost, Place.set])
 
@@ -1622,18 +1626,17 @@ theorem msound_assign_field {Γ : List Ty} {t u : Ty} (p : Place Γ t) (a : Atom
   have hFR := hran.1
   have hfe : FEnvRel f' ((Place.field (.var m) l).set env (a.denote env)) ρ S :=
     H.sl.rel.set_slots m _ H.sl.ok hk hws' fun y hy hn => hout y hy (by
-      have := Loc.holds_false hk hn; rw [hρ, Loc.nw_slot] at this; omega)
+      have := Loc.holds_false (Loc.base?_of_slot? hk) hn; rw [hρ, Loc.nw_slot] at this; omega)
   have hW : W.getD m.idx false = true := H.restr.1
   have hK := ih.app (H.cont H.assignK
     (hfb.trans H.bpOk) (H.envRel.set_slot m _ hss hxs) hfe hs.2) kk
     (c + (Tick.mem (Place.field (.var m) l).depth (width t)).cost κ)
   have := MSim.tick H.run (MSim.reach H.run hr hfb (fun _ _ => rfl) (fun y hy hp => by
-      obtain ⟨i, hi, hwi⟩ := hp
       refine hout y hy ?_
       cases hm : (ρ.getD m.idx default).holds y with
-      | true => rw [H.sl.ok.inj hi hm, hW] at hwi; cases hwi
+      | true => exact (H.sl.ok.sprot_ne hp hm hW (Loc.isAref_of_slot? hk)).elim
       | false =>
-        have := Loc.holds_false hk hm; rw [hρ, Loc.nw_slot] at this; omega) hK)
+        have := Loc.holds_false (Loc.base?_of_slot? hk) hm; rw [hρ, Loc.nw_slot] at this; omega) hK)
   exact this.of_eq (by simp [Exp.exec, Place.set]) (by simp [Exp.exec, Place.set])
     (by simp [Exp.exec, Tick.cost, Place.set])
 

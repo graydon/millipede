@@ -749,7 +749,7 @@ theorem succ (G : LoopG κ ω L N c body fst E tmc tmb lc la wc bp n a ρ S W Wb
       (by have := hx.1; omega) (by omega), hx⟩) (fun x hx => ⟨(hx.noW.push _ _).push _ _, hx⟩)
       fun f₄ m₄ hf₄ hfk₄ hv₄ hm₄ hh₄ => by
       have hk₄ : ∀ i' x, ((loopρ lc la ρ).getD i' default).holds x = true → f₄ x = f₃ x :=
-        fun i' x hx => hfk₄ x (hfe₃.ge i' x hx) ⟨i', hx, hW0 i'⟩
+        fun i' x hx => hfk₄ x (hfe₃.ge i' x hx) ⟨i', hx, .inl (hW0 i')⟩
       have hm₄' : ∀ x, x < bp + (a + 16) → m₄ (UInt64.ofNat x) = h₃ (UInt64.ofNat x) :=
         fun x hx => hm₄ x ⟨by omega, by unfold InR; omega, InW.noW (W := true :: true :: W)⟩
       exact G.test ih hh₄ (hf₄.trans (hf₃.trans hf)) (hfe₃.congr hk₄) hv₄
@@ -907,11 +907,12 @@ theorem carry_rel (hl : Lay bp n Γ ρ S W) (hbn : bp + n ≤ UInt64.size) (hok 
         CompAt BS f' m (ρ.getD c.1 default) (S.getD c.1 default) c.2.1 c.2.2) →
       (∀ x ∈ cs.idxs, (S.getD x default).ext ≠ none → (cs.set env vs).occsAt x = env.occsAt x) →
       (∀ a, a < bp + n → ¬ CIn Γ S cs.idxs a → m (UInt64.ofNat a) = h (UInt64.ofNat a)) →
-      (∀ i y, (ρ.getD i default).holds y = true → i ∉ cs.idxs → f' y = f y) →
+      (∀ i y, (ρ.getD i default).holds y = true →
+        (i ∉ cs.idxs ∨ (ρ.getD i default).isAref = true) → f' y = f y) →
       MEnvRel m bp (cs.set env vs) ρ S ∧ FEnvRel f' (cs.set env vs) ρ S
   | _, .nil, _, env, h, f, _, _, _, henv, hfe, _, _, _, hm, hfr =>
     ⟨henv.congr fun x hx => hm x (hl.vis_lt hx) (fun ⟨_, hj, _⟩ => by simp [Carry.idxs] at hj),
-      hfe.congr fun i y hy => hfr i y hy (by simp [Carry.idxs])⟩
+      hfe.congr fun i y hy => hfr i y hy (.inl (by simp [Carry.idxs]))⟩
   | _, .cons (t := t) (ts := ts') x cs, b, env, h, f, vs, hd, hW, henv, hfe, hvs, hc, hx, hm,
       hfr => by
     obtain ⟨v, vs'⟩ := vs
@@ -936,8 +937,8 @@ theorem carry_rel (hl : Lay bp n Γ ρ S W) (hbn : bp + n ≤ UInt64.size) (hok 
       rw [hm₁ a (by omega), ite_eq_right hn]
     -- `x` is in memory and its storage holds `v`, or in a frame slot that holds `v`'s word
     obtain ⟨f₁, henv₁, hfe₁, hfr₁⟩ : ∃ f₁ : Frame, MEnvRel m₁ bp (env.set x v) ρ S ∧
-        FEnvRel f₁ (env.set x v) ρ S ∧ ∀ i y, (ρ.getD i default).holds y = true → i ∉ cs.idxs →
-          f' y = f₁ y := by
+        FEnvRel f₁ (env.set x v) ρ S ∧ ∀ i y, (ρ.getD i default).holds y = true →
+          (i ∉ cs.idxs ∨ (ρ.getD i default).isAref = true) → f' y = f₁ y := by
       cases hk : (ρ.getD x.idx default).slot? with
       | none =>
         replace hc1 := (CompAt.mem hk).1 hc1
@@ -958,18 +959,19 @@ theorem carry_rel (hl : Lay bp n Γ ρ S W) (hbn : bp + n ≤ UInt64.size) (hok 
           hfe.env_congr fun m' hm' => Env.get_set_ne env x m' v fun e => ?_,
           fun i k hk' hi => hfr i k hk' ?_⟩
         · rw [e, Loc.isSlot, hk] at hm'; cases hm'
-        · intro hm'
-          simp only [Carry.idxs, List.mem_cons] at hm'
-          rcases hm' with e | e
-          · rw [e, Loc.holds_of_isSlot (by unfold Loc.isSlot; rw [hk]; rfl)] at hk'; cases hk'
-          · exact hi e
+        · by_cases e : i = x.idx
+          · subst e; exact .inr (Loc.isAref_of_holds hk hk')
+          · rcases hi with hi | hi
+            · exact .inl (by simp [Carry.idxs, hi, e])
+            · exact .inr hi
       | some k =>
         obtain ⟨hts, hnw, -⟩ := hfe.get x hk
         let f₁ : Frame := fun y => if (ρ.getD x.idx default).holds y then f' y else f y
         have hw : WordsRel t v f₁ k := ⟨_, hp.1, by
           unfold CompAt at hc1; rw [hk, hnw] at hc1
           exact hc1.congr fun y h1 h2 => by
-            simp only [f₁, Loc.holds_iff.2 ⟨k, hk, h1, by rw [hnw]; exact h2⟩, ↓reduceIte]⟩
+            simp only [f₁, Loc.holds_iff.2 ⟨k, Loc.base?_of_slot? hk, h1, by rw [hnw]; exact h2⟩,
+              ↓reduceIte]⟩
         refine ⟨f₁, henv.set_var' x v hl (hW x.idx (by simp [Carry.idxs])) hbn hout
           fun h' => ?_, FEnvRel.set_slots x v hok hk hw (fun y _ hy => by simp only [f₁, hy]; rfl)
             hfe, fun i y hy hi => ?_⟩
@@ -981,7 +983,9 @@ theorem carry_rel (hl : Lay bp n Γ ρ S W) (hbn : bp + n ≤ UInt64.size) (hok 
               · rfl
               · exact absurd (hok.inj hy e) hix
             simp only [f₁, hxy]
-            exact hfr i y hy (by simp [Carry.idxs, hi, hix])
+            rcases hi with hi | hi
+            · exact hfr i y hy (.inl (by simp [Carry.idxs, hi, hix]))
+            · exact hfr i y hy (.inr hi)
     have := carry_rel hl hbn hok m f' BS cs
       (b + fieldOff (Data.shape (t.carrier × (Ty.tup ts').carrier)) 1) (env.set x v) m₁ f₁ vs' hd.2
       (fun y hy => hW y (by simp [Carry.idxs, hy])) henv₁ hfe₁ hp.2 hc.2
@@ -1019,8 +1023,8 @@ theorem SlotHyp.loop {Γ ts : List Ty} {s u t' : Ty} {N : Nat} {cs : Carry Γ ts
     (H : SlotHyp (.loop N cs init c body k) tm ρ S env f₀) {e' : Exp [] (.usize :: s :: Γ) t'} {tm' : Tl}
     (htm : tm'.vars = [])
     (hna : ∀ i, (Exp.loop N cs init c body k).noAddr i = true → e'.noAddr (i + 2) = true)
-    {lc la : Loc} (hla : ∀ k, la.slot? = some k → k = FR + slotsIn ρ)
-    (hlc : ∀ k, lc.slot? = some k → k = FR + slotsIn (la :: ρ))
+    {lc la : Loc} (hla : ∀ k, la.base? = some k → k = FR + slotsIn ρ)
+    (hlc : ∀ k, lc.base? = some k → k = FR + slotsIn (la :: ρ))
     (h0 : lc.isSlot = true → e'.noAddr 0 = true) (h1 : la.isSlot = true → e'.noAddr 1 = true)
     {f : Frame} {env₂ : Env (.usize :: s :: Γ)} {S₂ : List SI}
     (hfe : FEnvRel f env₂ (lc :: la :: ρ) S₂) :
@@ -1099,7 +1103,7 @@ theorem acc_init {Γ : List Ty} {s : Ty} (init : Atom Γ s) {la : Loc} {ρ : Lis
   · obtain ⟨f', hr, hfb, hout, hw⟩ := atomSlots_reach (κ := κ) (ω := ω) (L := L) init K hts hf
       henv hfe hl hnh hne (by omega) (by omega) hab
         (by simp only [FR, RP] at hK ⊢; omega) fun m k' _ hk' => Or.inr (by
-        have := hok.range m.idx k' hk'
+        have := hok.range m.idx k' (Loc.base?_of_slot? hk')
         obtain ⟨_, hn, _⟩ := hfe.get m hk'
         omega)
     exact ⟨f', h, hr, hfb, fun x hx hx' => hout x hx (by
@@ -1226,10 +1230,10 @@ theorem loopG_of_loop {Γ ts : List Ty} {s u : Ty} {N : Nat} {cs : Carry Γ ts} 
     intro i h
     simp only [Exp.noAddr, Bool.and_eq_true] at h
     exact h.1
-  have hla' : ∀ k', la.slot? = some k' → k' = FR + slotsIn ρ :=
-    fun k' hk => by rcases hlaOk with e | ⟨_, e⟩ <;> rw [e] at hk <;> simp [Loc.slot?] at hk; exact hk.symm
-  have hlc' : ∀ k', lc.slot? = some k' → k' = FR + slotsIn (la :: ρ) :=
-    fun k' hk => by rcases hlcOk with e | ⟨-, e⟩ <;> rw [e] at hk <;> simp [Loc.slot?] at hk; exact hk.symm
+  have hla' : ∀ k', la.base? = some k' → k' = FR + slotsIn ρ :=
+    fun k' hk => by rcases hlaOk with e | ⟨_, e⟩ <;> rw [e] at hk <;> simp at hk; exact hk.symm
+  have hlc' : ∀ k', lc.base? = some k' → k' = FR + slotsIn (la :: ρ) :=
+    fun k' hk => by rcases hlcOk with e | ⟨-, e⟩ <;> rw [e] at hk <;> simp at hk; exact hk.symm
   have hok' : SlotsOk (lc :: la :: ρ) := ⟨hlc', hla', H.sl.ok⟩
   -- the loop variables are slot-resident only where the condition and the body do not address them
   have hcs : lc.isSlot = true → Exp.cntSlot c body = true := fun h => by
@@ -1296,7 +1300,9 @@ theorem loopG_of_loop {Γ ts : List Ty} {s u : Ty} {N : Nat} {cs : Carry Γ ts} 
     (fun x hx hn => hm x (loop_prot _ true (by omega) (by unfold InR; omega)
       (fun h2 => hn (InW.selW h2).2) (by omega) (by omega)))
     fun j k' hk hj => hfk k' (H.sl.ok.holds j k' hk).1 ⟨j + 2, by simpa using hk, by
-      rw [List.getD_cons_succ, List.getD_cons_succ, getD_selW, Nat.zero_add]; simp [hj]⟩
+      rcases hj with hj | hj
+      · left; rw [List.getD_cons_succ, List.getD_cons_succ, getD_selW, Nat.zero_add]; simp [hj]
+      · right; simpa using hj⟩
 
 theorem MHyp.loopK {Γ ts : List Ty} {s u : Ty} {N : Nat} {cs : Carry Γ ts} {init : Atom Γ s}
     {c : Exp [] (.usize :: s :: Γ) .bool} {body : Exp [] (.usize :: s :: Γ) (.pair s (.tup ts))}

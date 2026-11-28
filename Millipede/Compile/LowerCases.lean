@@ -28,8 +28,8 @@ namespace Millipede.Flat
 /-- The tail mode under a binder at location `l` is well formed when it was well formed outside.
 The binder is writable when it is slot-resident, and then it sits at the next free slot. -/
 theorem Tl.Ok.up {tm : Tl} {W : List Bool} {ρ : List Loc} (b : Bool) (l : Loc)
-    (hb : l.isSlot = true → b = true) (hl : ∀ k, l.slot? = some k → k = FR + slotsIn ρ)
-    (h : tm.Ok W ρ) : tm.up.Ok (b :: W) (l :: ρ) := by
+    (hb : l.isSlot = true → b = true) (hl : ∀ k, l.base? = some k → k = FR + slotsIn ρ)
+    (ha : l.isAref = false) (h : tm.Ok W ρ) : tm.up.Ok (b :: W) (l :: ρ) := by
   cases tm with
   | none => trivial
   | whole x => exact h
@@ -43,7 +43,9 @@ theorem Tl.Ok.up {tm : Tl} {W : List Bool} {ρ : List Loc} (b : Bool) (l : Loc)
     cases i with
     | zero =>
       have e := hl k' (by simpa using hi)
-      exact Or.inr ⟨by have := h.2.1; omega, hb (Loc.isSlot_iff.2 ⟨k', by simpa using hi⟩)⟩
+      have hs : l.isSlot = true := by
+        simp only [List.getD_cons_zero] at hi; cases l <;> simp_all
+      exact Or.inr ⟨by have := h.2.1; omega, hb hs, ha⟩
     | succ i => simpa using h.2.2 i k' (by simpa using hi)
 
 theorem Tl.Ok.none (W : List Bool) (ρ : List Loc) : Tl.none.Ok W ρ := trivial
@@ -457,6 +459,15 @@ theorem atomTo_runs {Γ : List Ty} {t : Ty} (a : Atom Γ t) {ρ : List Loc} {S :
       obtain ⟨B, hBl, hBr, hr⟩ := stSlots_words (κ := κ) (ω := ω) (L := L) (o := d) hty hf hw
         (by omega) (by omega)
       exact ⟨f, B, fun _ _ _ => rfl, hBl, hBr, hr⟩
+    · rename_i o k hρ
+      have hv := (henv.get m (by rw [hρ]; rfl)).1.exact (hnh m rfl) (hne m rfl) hsn
+      obtain ⟨hFR, hfk⟩ := hfe.aref_addr hρ
+      have hdj2 := hdj.2
+      obtain ⟨f', hf', hr⟩ := copyB_runs (κ := κ) (ω := ω) (L := L) (.slot k) (.slot BP)
+        (by simp only [ne_eq, Operand.slot.injEq]; simp only [FR, RT] at *; omega) (by decide)
+        t.size 0 d (S.getD m.idx default).A bp f h (by rw [eval_slot]; exact hfk) hf
+        (by omega) (by omega) (by unfold Disj at hdj2; omega) (by omega) (by omega)
+      exact ⟨f', _, fun x h1 _ => hf' x h1, rd_length _ _ _, hv, by simpa using hr⟩
   | lit v =>
     exact ⟨f, _, fun _ _ _ => rfl, Data.encodeBytes_length v, Data.reprBytes_encode v,
       writeB_runs (.slot BP) _ d bp f h hf
@@ -526,6 +537,19 @@ theorem atomWord_word {Γ : List Ty} {t : Ty} (a : Atom Γ t) {ρ : List Loc} {S
     · rename_i o k w hρ
       obtain ⟨_, _, hwr⟩ := hfe.get m (k := k) (by rw [hρ]; rfl)
       exact ⟨_, (wordsRel_one (Ty.wordTy_slotN hts)).1 hwr, Reaches.mov _ _ _ _⟩
+    · rename_i o k hρ
+      have hvr := (henv.get m (by rw [hρ]; rfl)).1
+      have hne := hvr.ext_none hsn hss
+      rw [SI.sz_none hne] at hdl
+      have hv := hvr.exact (hnh m rfl) hne hsn
+      obtain ⟨-, hfk⟩ := hfe.aref_addr hρ
+      refine ⟨_, ⟨_, hv, rfl⟩, Reaches.congr (Reaches.load _ _ _ _ _ _ ?_) ?_ rfl⟩
+      · simp only [eval_slot, hfk, UInt64.add_zero]
+        exact acc_ofNat (by rw [Ty.wordTy_bytes hts]; omega) (by omega)
+      · simp only [eval_slot, hfk, UInt64.add_zero]
+        rcases hw with ⟨h1, h2⟩ | ⟨h1, h2⟩
+        · rw [h2, load64_eq, h1]
+        · rw [h2, load8_eq, h1]
   | lit v =>
     exact ⟨_, ⟨_, Data.reprBytes_encode v, rfl⟩, Reaches.mov _ _ _ _⟩
 
@@ -591,7 +615,7 @@ theorem Tl.Ok.word_ov {Γ : List Ty} {t : Ty} {K : Nat} {W : List Bool} {ρ : Li
     {env : Env Γ} {f : Frame} (hk : (Tl.word K).Ok W ρ) (hfe : FEnvRel f env ρ S) (m : Mem t Γ)
     {k : Nat} (h : (ρ.getD m.idx default).slot? = some k) : K ≤ k ∨ k + t.slotN ≤ K := by
   obtain ⟨_, hn, _⟩ := hfe.get m h
-  rcases hk.2.2 m.idx k h with h1 | ⟨h1, _⟩
+  rcases hk.2.2 m.idx k (Loc.base?_of_slot? h) with h1 | ⟨h1, _⟩
   · right; omega
   · left; exact h1
 
@@ -602,6 +626,8 @@ theorem atomSlots_reach' {Γ : List Ty} {t : Ty} (a : Atom Γ t) {ρ : List Loc}
     (hts : t.slotTy = true) (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S)
     (hfe : ∀ m k, a = .var m → (ρ.getD m.idx default).slot? = some k →
       t.slotTy = true ∧ (ρ.getD m.idx default).nw = t.slotN ∧ WordsRel t (env.get m) f k)
+    (hfa : ∀ m o k, a = .var m → ρ.getD m.idx default = .aref o k →
+      f k = UInt64.ofNat (S.getD m.idx default).A)
     (hl : Lay bp n Γ ρ S W)
     (hnh : ∀ m, a = .var m → (S.getD m.idx default).hole = none)
     (hne : ∀ m, a = .var m → (S.getD m.idx default).ext = none)
@@ -648,6 +674,18 @@ theorem atomSlots_reach' {Γ : List Ty} {t : Ty} (a : Atom Γ t) {ρ : List Loc}
       refine ⟨f', hr, hout BP (Or.inl (by simp only [RP, BP] at hx ⊢; omega)),
         fun y _ hy => hout y hy, B, hB, wordsAt_iff.2 fun j hj => ?_⟩
       rw [hval j hj]; exact wordsAt_iff.1 hw j hj
+    · rename_i o k hρ
+      have hv := (henv.get m (by rw [hρ]; rfl)).1.exact (hnh m rfl) (hne m rfl) hsn
+      have hr₁ := Reaches.mov (κ := κ) (ω := ω) (L := L) RP (.slot k) f h
+      rw [eval_slot, hfa m o k rfl hρ] at hr₁
+      obtain ⟨f', hr, hout, hw⟩ := ldSlots_words (κ := κ) (ω := ω) (L := L) (K := x) (b := RP)
+        (o := 0) (A := (S.getD m.idx default).A)
+        (f := f.set RP (UInt64.ofNat (S.getD m.idx default).A)) hts (Frame.set_same _ _ _)
+        (by simp only [RP] at hx ⊢; omega) (by rw [Nat.add_zero]; exact hv) (by omega)
+        (by omega)
+      refine ⟨f', Reaches.seq hr₁ hr, ?_, fun y hy hy' => ?_, hw⟩
+      · rw [hout BP (Or.inl (by simp only [RP, BP] at hx ⊢; omega)), Frame.set_ne _ _ (by decide)]
+      · rw [hout y hy', Frame.set_ne _ _ hy]
   | lit v =>
     obtain ⟨f', hr, hout, hval⟩ := immSlots_reach (κ := κ) (ω := ω) (L := L)
       (chunks (Data.encodeBytes v) t.slotN) (x := x) (f := f) (h := h)
@@ -671,7 +709,7 @@ theorem atomSlots_reach {Γ : List Ty} {t : Ty} (a : Atom Γ t) {ρ : List Loc} 
     ∃ f', Reaches κ ω L (atomSlots a ρ x t.slotN) f h f' h ∧ f' BP = f BP ∧
       (∀ y, FR ≤ y → (y < x ∨ x + t.slotN ≤ y) → f' y = f y) ∧ WordsRel t (a.denote env) f' x :=
   have ⟨f', hr, hb, hout, hw⟩ := atomSlots_reach' a x hts hf henv (fun m _ _ hk => hfe.get m hk)
-    hl hnh hne hnL hnU hab hx hov
+    (fun _ _ _ _ hk => (hfe.aref_addr hk).2) hl hnh hne hnL hnU hab hx hov
   ⟨f', hr, hb, fun y hy => hout y (by simp only [FR, RP] at hy ⊢; omega), hw⟩
 
 /-- `atomSlotsS` copies an atom through the scratch slots, for a source that straddles the
@@ -702,7 +740,7 @@ theorem atomSlotsS_reach {Γ : List Ty} {t : Ty} (a : Atom Γ t) {ρ : List Loc}
       | var m =>
         simp only [Atom.slotOf] at ho
         obtain ⟨_, hn, _⟩ := hfe.get m ho
-        exact hfe.ge m.idx k (Loc.holds_iff.2 ⟨k, ho, Nat.le_refl _, by
+        exact hfe.ge m.idx k (Loc.holds_iff.2 ⟨k, Loc.base?_of_slot? ho, Nat.le_refl _, by
           rw [hn]; have := Ty.slotN_pos hts; omega⟩)
       | lit v => simp [Atom.slotOf] at ho
     simp only
@@ -845,7 +883,7 @@ theorem MHyp.push (H : MHyp ω e₀ tm L W ρ S n d bp env f₀ h₀ w) {s : Ty}
     MHyp ω k tm.up L (true :: W) (.own n' :: ρ) (⟨bp + n', none, none, none⟩ :: S) (n' + s.size) d bp
       (.cons v env') f h w' :=
   have := H.dn
-  ⟨A.conf, H.tmOk.up true _ (fun _ => rfl) (by simp), A.restr, A.lawful, A.frozen,
+  ⟨A.conf, H.tmOk.up true _ (fun _ => rfl) (by simp) rfl, A.restr, A.lawful, A.frozen,
     H.hole.push _ rfl A.avoids, (H.lay.mono hnn).push s true,
     by simp only [Tl.up_dsz]; omega, by simp only [Tl.up_dsz]; exact H.away.push s (by omega),
     by omega, hf, ⟨(fun _ => VarRel.of_exact hv), trivial, henv⟩, hs, hw, by omega,
@@ -866,7 +904,7 @@ theorem MHyp.pushSlot (H : MHyp ω e₀ tm L W ρ S n d bp env f₀ h₀ w) {s :
     MHyp ω k tm.up L (true :: W) (.slot n' (FR + slotsIn ρ) s.slotN :: ρ)
       (⟨bp + n', none, none, none⟩ :: S) (n' + s.size) d bp (.cons v env') f h w' :=
   have := H.dn
-  ⟨A.conf, H.tmOk.up true _ (fun _ => rfl) (by simp), A.restr, A.lawful, A.frozen,
+  ⟨A.conf, H.tmOk.up true _ (fun _ => rfl) (by simp) rfl, A.restr, A.lawful, A.frozen,
     H.hole.push _ rfl A.avoids, (H.lay.mono hnn).pushSlot s true _ _,
     by simp only [Tl.up_dsz]; omega, by simp only [Tl.up_dsz]; exact H.away.pushL s ⟨rfl, rfl⟩ (by omega),
     by omega, hf, ⟨(fun h => by rw [hts] at h; simp at h), trivial, henv⟩, hs, hw, by omega,
@@ -1267,14 +1305,16 @@ theorem argsSlots_reach {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List B
     (∀ {t : Ty} (m : Mem t Γ) k, args.mentions m.idx = true →
       (ρ.getD m.idx default).slot? = some k → (x + lo ≤ k ∨ k + (ρ.getD m.idx default).nw ≤ x) →
       t.slotTy = true ∧ (ρ.getD m.idx default).nw = t.slotN ∧ WordsRel t (env.get m) f k) →
+    (∀ {t : Ty} (m : Mem t Γ) o k, ρ.getD m.idx default = .aref o k → (x + N ≤ k ∨ k < x) →
+      RP < k ∧ f k = UInt64.ofNat (S.getD m.idx default).A) →
     ∃ f', Reaches κ ω L (argsSlots ρ x N args oss) f h f' h ∧ f' BP = f BP ∧
       (∀ y, y ≠ RP → (y < x + lo ∨ x + N ≤ y) → f' y = f y) ∧ ArgsW f' x oss (args.denote env)
-  | _, .nil, oss, _, f, _, _, _, _, _, _ => by
+  | _, .nil, oss, _, f, _, _, _, _, _, _, _ => by
     refine ⟨f, ?_, rfl, fun _ _ _ => rfl, ?_⟩
     · cases oss <;> exact (Runs.skip f h).run
     · cases oss <;> trivial
-  | _, .cons (t := p) a as, [], _, f, _, hfit, _, _, _, _ => by simp [wordsFit] at hfit
-  | _, .cons (t := p) a as, os :: oss, lo, f, hf, hfit, haw, hnh, hnx, hsrc => by
+  | _, .cons (t := p) a as, [], _, f, _, hfit, _, _, _, _, _ => by simp [wordsFit] at hfit
+  | _, .cons (t := p) a as, os :: oss, lo, f, hf, hfit, haw, hnh, hnx, hsrc, hsa => by
     obtain ⟨o, rfl⟩ : ∃ o, os = [o] := by
       match os, hfit with
       | [o], _ => exact ⟨o, rfl⟩
@@ -1293,7 +1333,7 @@ theorem argsSlots_reach {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List B
         · rfl
         · have := Ty.slotN_pos e; unfold Ty.slotN at this; omega
       obtain ⟨f', hr, hb, hout, hw⟩ := argsSlots_reach x N henv hl hnL hnU hab hx hge as oss lo f hf
-        hfit haw.2 hnh.2 hnx.2 fun m k hm hk hc => hsrc m k (hment _ hm) hk hc
+        hfit haw.2 hnh.2 hnx.2 (fun m k hm hk hc => hsrc m k (hment _ hm) hk hc) hsa
       refine ⟨f', ?_, hb, hout, Or.inl h0, hw⟩
       simp only [hts, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
       exact Reaches.seq (Runs.skip f h).run hr
@@ -1322,7 +1362,10 @@ theorem argsSlots_reach {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List B
             · exact Or.inl (of_decide_eq_true h)
             · exact Or.inr (of_decide_eq_true h)
           refine atomSlots_reach' a _ hts hf henv (fun m k e hk => hsrc m k (by subst e; simp
-            [Args.mentions, Atom.isVar]) hk ?_) hl hnh.1 hnx.1 hnL hnU hab (by omega)
+            [Args.mentions, Atom.isVar]) hk ?_) (fun m o k e hk => (hsa m o k hk (by
+              subst e; have h1 := haw.1
+              simp only [Atom.slotOf, Atom.arefOf, hk, Loc.slot?] at h1
+              simpa using h1)).2) hl hnh.1 hnx.1 hnL hnU hab (by omega)
             fun m k e hk => ?_
           · have := hA m k e hk; omega
           · have := hA m k e hk
@@ -1339,11 +1382,14 @@ theorem argsSlots_reach {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List B
           exact ⟨f, (Runs.skip f h).run, rfl, fun _ _ _ => rfl, hw⟩
       obtain ⟨f', hr, hb, hout, hw⟩ := argsSlots_reach x N henv hl hnL hnU hab hx hge as oss
         (o / 8 + p.slotN) f₁ (by rw [hb₁, hf]) hfit haw.2 hnh.2 hnx.2
-        fun m k hm hk hc => by
+        (fun m k hm hk hc => by
           obtain ⟨h1, h2, hw⟩ := hsrc m k (hment _ hm) hk (by omega)
           refine ⟨h1, h2, hw.congr fun y hy hy' => hout₁ y ?_ ?_⟩
           · have := hge _ _ hk; omega
-          · omega
+          · omega)
+        fun m o k hk hc => by
+          obtain ⟨h1, h2⟩ := hsa m o k hk hc
+          exact ⟨h1, by rw [hout₁ k (by omega) (by omega)]; exact h2⟩
       refine ⟨f', Reaches.seq hr₁ hr, by rw [hb, hb₁], fun y hy hy' => by
         rw [hout y hy (by omega), hout₁ y hy (by omega)], Or.inr ?_, hw⟩
       exact hw₁.congr fun y hy hy' => hout y (by omega) (by omega)
@@ -1364,7 +1410,7 @@ theorem ArgsAt.congr {bs bs' : List UInt8} : ∀ {ps : List Ty} (oss : List (Lis
 /-- No argument variable's slots meet the scratch slots from `REXT`, because every slot-resident
 variable is from `FR` on. -/
 theorem slotsAway_scratch {Γ : List Ty} {ρ : List Loc} {N : Nat} (hN : N ≤ SLOT_CAP)
-    (hge : ∀ i k, (ρ.getD i default).slot? = some k → FR ≤ k) :
+    (hge : ∀ i k, (ρ.getD i default).base? = some k → FR ≤ k) :
     ∀ {ps : List Ty} (args : Args Γ ps) (oss : List (List Nat)), args.slotsAway ρ REXT N oss = true
   | _, .nil, _ => by simp [Args.slotsAway]
   | _, .cons _ _, [] => by simp [Args.slotsAway]
@@ -1373,11 +1419,15 @@ theorem slotsAway_scratch {Γ : List Ty} {ρ : List Loc} {N : Nat} (hN : N ≤ S
     cases a with
     | lit _ => rfl
     | var m =>
-      simp only [Atom.slotOf]
+      simp only [Atom.slotOf, Atom.arefOf]
       cases hk : (ρ.getD m.idx default).slot? with
-      | none => rfl
+      | none =>
+        cases hl : ρ.getD m.idx default <;> simp only [Option.all] <;> try rfl
+        rename_i k; have := hge m.idx k (by rw [hl]; rfl)
+        simp only [Bool.or_eq_true, decide_eq_true_eq]
+        left; simp only [FR, REXT, SLOT_CAP] at this hN ⊢; omega
       | some k =>
-        have := hge _ _ hk
+        have := hge _ _ (Loc.base?_of_slot? hk)
         simp only [Bool.or_eq_true, decide_eq_true_eq]
         left; right; simp only [FR, REXT, SLOT_CAP] at this hN ⊢; omega
 
@@ -1477,9 +1527,11 @@ theorem ctorSlots_reach {Γ ps : List Ty} (args : Args Γ ps) (plan : List (List
         hfit⟩
       cases hi; simp
   obtain ⟨f', hr, hb, hout, hw⟩ := argsSlots_reach x N henv hl hnL hnU hab hx hge args os lo f₁
-    (by rw [hb₁, hf]) hfit' haw hnh hne fun m k _ hk hc => by
+    (by rw [hb₁, hf]) hfit' haw hnh hne (fun m k _ hk hc => by
       obtain ⟨h1, h2, hw⟩ := hfe.get m hk
-      exact ⟨h1, h2, hw.congr fun y hy hy' => hout₁ y (by omega)⟩
+      exact ⟨h1, h2, hw.congr fun y hy hy' => hout₁ y (by omega)⟩) fun m o k hk hc => by
+      obtain ⟨h1, h2⟩ := hfe.aref_addr hk
+      exact ⟨rp_lt h1, by rw [hout₁ k (by omega)]; exact h2⟩
   refine ⟨f', Reaches.seq hr₁ hr, by rw [hb, hb₁], fun y hy hy' => ?_, hw, fun i hi => ?_⟩
   · rw [hout y hy (by omega), hout₁ y (by omega)]
   · subst hi
@@ -1495,7 +1547,7 @@ theorem ctorCode_reach {Γ ps : List Ty} (args : Args Γ ps) (plan : List (List 
     (hf : f BP = UInt64.ofNat bp)
     (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ S) (hl : Lay bp n Γ ρ S W)
     (hnL : L.lo ≤ bp ∧ bp + n ≤ L.hi) (hnU : bp + n ≤ UInt64.size) (hab : Above L.lo S)
-    (hge : ∀ i k, (ρ.getD i default).slot? = some k → FR ≤ k)
+    (hge : ∀ i k, (ρ.getD i default).base? = some k → FR ≤ k)
     (hfit : wordsFit ps plan.1 (if plan.2.isSome then 1 else 0) N = true)
     (hsz : sz = 8 * N ∨ (sz = 1 ∧ N = 1 ∧ (plan.2.isSome ∨ tySizes ps = [1])))
     (hin : ∀ q ∈ placements ps plan.1, q.1 + q.2 ≤ sz)
@@ -1505,7 +1557,7 @@ theorem ctorCode_reach {Γ ps : List Ty} (args : Args Γ ps) (plan : List (List 
       ∃ B : List UInt8, B.length = sz ∧ TagAt plan.2 B ∧ ArgsAt plan.1 (args.denote env) B ∧
         WordsAt f' k B N := by
   have hge' : ∀ i k, (ρ.getD i default).slot? = some k → RP < k := fun i k hk => by
-    have := hge i k hk; simp only [FR, RP] at this ⊢; omega
+    have := hge i k (Loc.base?_of_slot? hk); simp only [FR, RP] at this ⊢; omega
   have hFR : ∀ y, FR ≤ y → y ≠ RP := fun y hy => by simp only [FR, RP] at hy ⊢; omega
   unfold ctorCode; split
   · rename_i haw
@@ -1639,6 +1691,13 @@ theorem scrut_spec {Γ : List Ty} {t : Ty} (s : Atom Γ t) {ρ : List Loc} {S : 
         fun a ha => wr_out (by omega) (by omega) (by omega), Nat.le_refl _, ?_⟩
       rw [← hBl, rd_wr _ _ _ (by omega)]; exact hBr
     · rename_i o hρ; exact absurd hρ (hsing.not_ref2 (hsing.snd_none (hne m rfl)) o)
+    · rename_i o k hρ
+      obtain ⟨f', B, hf', hBl, hBr, hr⟩ := atomTo_runs (κ := κ) (ω := ω) (L := L) (.var m) (d := n)
+        hl (hl.away (Nat.le_refl _)) (by omega) (by omega) hf henv hfe hnh (by omega) (by omega) hne
+        hab
+      refine ⟨f', _, by simpa [atomTo, hρ] using hr, hf' BP (by decide) (by decide),
+        fun a ha => wr_out (by omega) (by omega) (by omega), Nat.le_refl _, ?_⟩
+      rw [← hBl, rd_wr _ _ _ (by omega)]; exact hBr
   | lit v =>
     refine ⟨f, _, writeB_runs (.slot BP) _ n bp f h hf
       (by rw [Data.encodeBytes_length]; exact ⟨by omega, hnL.2⟩)
@@ -1874,7 +1933,7 @@ theorem slot_scrut {Γ : List Ty} {t u : Ty} {e : Exp [] Γ u} {tm : Tl} {s : At
   | var m =>
   obtain ⟨hts, hnw, B, hB, hwB⟩ := hsl.rel.get m hso
   have hBl : B.length = t.size := Data.reprBytes_length hB
-  have hran := hsl.ok.range m.idx K hso
+  have hran := hsl.ok.range m.idx K (Loc.base?_of_slot? hso)
   rw [hnw] at hran
   refine ⟨m, rfl, (hsl.na m.idx (Loc.isSlot_iff.2 ⟨K, hso⟩)).1, hnw, B, hB, hBl, hwB, hts, hran.1,
     hran.2, Runs.bin _ _ _ _ _ _, ?_⟩

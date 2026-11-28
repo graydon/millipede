@@ -252,12 +252,13 @@ theorem SI.Holds.In {s : SI} {t : Ty} {b lb x : Nat} (hh : s.Holds t b lb) (hx :
 reference, and `16` for a reference to a pair of elements. -/
 def Loc.ptr : Loc → Option (Nat × Nat)
   | .own _ => none
-  | .slot _ _ _ => none
+  | .slot _ _ _ | .aref _ _ => none
   | .ref o => some (o, 8)
   | .ref2 o => some (o, 16)
 
 @[simp] theorem Loc.ptr_own (o : Nat) : (Loc.own o).ptr = none := rfl
 @[simp] theorem Loc.ptr_slot (o k n : Nat) : (Loc.slot o k n).ptr = none := rfl
+@[simp] theorem Loc.ptr_aref (o k : Nat) : (Loc.aref o k).ptr = none := rfl
 @[simp] theorem Loc.ptr_ref (o : Nat) : (Loc.ref o).ptr = some (o, 8) := rfl
 @[simp] theorem Loc.ptr_ref2 (o : Nat) : (Loc.ref2 o).ptr = some (o, 16) := rfl
 
@@ -488,7 +489,7 @@ def Single (bp n : Nat) (t : Ty) (l : Loc) (s : SI) (w : Bool) : Prop :=
   l.off + l.size t ≤ n ∧
   (match l with
    | .own o | .slot o _ _ => s.A = bp + o ∧ s.ext = none ∧ s.snd = none
-   | .ref o => s.snd = none ∧ s.A + s.sz t ≤ bp + n ∧ Disj (bp + o) 8 s.A (s.sz t)
+   | .ref o | .aref o _ => s.snd = none ∧ s.A + s.sz t ≤ bp + n ∧ Disj (bp + o) 8 s.A (s.sz t)
    | .ref2 o => PairSI t s ∧ s.Below t (bp + n) ∧ s.Out t (bp + o) 16) ∧
   (w = true → s.hole = none) ∧
   (∀ H, s.hole = some H → (∀ x, InR H.a H.len x → s.In t x) ∧ HoleOK s t H)
@@ -548,7 +549,7 @@ def VarRel (h : Heap) (t : Ty) (v : t.carrier) (s : SI) : Prop :=
 two pieces. -/
 def PtrOk (h : Heap) (bp : Nat) (l : Loc) (s : SI) : Prop :=
   match l with
-  | .own _ | .slot _ _ _ => True
+  | .own _ | .slot _ _ _ | .aref _ _ => True
   | .ref o => decodeLE (rd h (bp + o) 8) = UInt64.ofNat s.A
   | .ref2 o => decodeLE (rd h (bp + o) 8) = UInt64.ofNat s.A ∧
       ∀ f A2, s.snd = some (f, A2) → decodeLE (rd h (bp + o + 8) 8) = UInt64.ofNat A2
@@ -580,10 +581,12 @@ it. For a one-word scalar this is `WordRel` of slot `k`. -/
 def WordsRel (t : Ty) (v : t.carrier) (f : Frame) (k : Nat) : Prop :=
   ∃ B : List UInt8, Data.reprBytes v B ∧ WordsAt f k B t.slotN
 
-/-- A slot-resident variable has its value in its `t.slotN` frame slots. The variable's static
-facts `s` describe where its bytes are. -/
-def SlotRel (f : Frame) (t : Ty) (v : t.carrier) (_s : SI) : Loc → Prop
+/-- A slot-resident variable has its value in its `t.slotN` frame slots, and a variable at `aref`
+has the address of its referent in its frame slot. The variable's static facts `s` say where its
+bytes are. -/
+def SlotRel (f : Frame) (t : Ty) (v : t.carrier) (s : SI) : Loc → Prop
   | .slot _ k n => FR ≤ k ∧ t.slotTy = true ∧ n = t.slotN ∧ WordsRel t v f k
+  | .aref _ k => FR ≤ k ∧ f k = UInt64.ofNat s.A
   | _ => True
 
 /-- The frame represents the slot-resident variables, whose static facts are the list `S`. -/
@@ -593,9 +596,10 @@ def FEnvRel (f : Frame) : {Γ : List Ty} → Env Γ → List Loc → List SI →
   | _, .cons _ _, [], _ => False
 
 /-- The frame slots that a term must not change: those of the slot-resident variables it may not
-write. -/
+write, and the slot of every variable at `aref`, whose address never changes. -/
 def SProt (ρ : List Loc) (W : List Bool) (x : Nat) : Prop :=
-  ∃ i, (ρ.getD i default).holds x = true ∧ W.getD i false = false
+  ∃ i, (ρ.getD i default).holds x = true ∧
+    (W.getD i false = false ∨ (ρ.getD i default).isAref = true)
 
 /-- The term respects every live hole's loan: it accesses no place of the lender that overlaps
 the lent place. -/

@@ -21,13 +21,29 @@ namespace Millipede.Flat
 order, so the next one starts at `FR + slotsIn ρ`. -/
 def SlotsOk : List Loc → Prop
   | [] => True
-  | l :: ρ => (∀ k, l.slot? = some k → k = FR + slotsIn ρ) ∧ SlotsOk ρ
+  | l :: ρ => (∀ k, l.base? = some k → k = FR + slotsIn ρ) ∧ SlotsOk ρ
 
 @[simp] theorem Loc.slot?_own (o : Nat) : (Loc.own o).slot? = none := rfl
 @[simp] theorem Loc.slot?_ref (o : Nat) : (Loc.ref o).slot? = none := rfl
 @[simp] theorem Loc.slot?_ref2 (o : Nat) : (Loc.ref2 o).slot? = none := rfl
 @[simp] theorem Loc.slot?_slot (o k n : Nat) : (Loc.slot o k n).slot? = some k := rfl
+@[simp] theorem Loc.slot?_aref (o k : Nat) : (Loc.aref o k).slot? = none := rfl
 @[simp] theorem Loc.slot?_default : (default : Loc).slot? = none := rfl
+@[simp] theorem Loc.base?_own (o : Nat) : (Loc.own o).base? = none := rfl
+@[simp] theorem Loc.base?_ref (o : Nat) : (Loc.ref o).base? = none := rfl
+@[simp] theorem Loc.base?_ref2 (o : Nat) : (Loc.ref2 o).base? = none := rfl
+@[simp] theorem Loc.base?_slot (o k n : Nat) : (Loc.slot o k n).base? = some k := rfl
+@[simp] theorem Loc.base?_aref (o k : Nat) : (Loc.aref o k).base? = some k := rfl
+@[simp] theorem Loc.base?_default : (default : Loc).base? = none := rfl
+@[simp] theorem Loc.isSlot_aref (o k : Nat) : (Loc.aref o k).isSlot = false := rfl
+@[simp] theorem Loc.isAref_aref (o k : Nat) : (Loc.aref o k).isAref = true := rfl
+@[simp] theorem Loc.isAref_own (o : Nat) : (Loc.own o).isAref = false := rfl
+@[simp] theorem Loc.isAref_ref (o : Nat) : (Loc.ref o).isAref = false := rfl
+@[simp] theorem Loc.isAref_ref2 (o : Nat) : (Loc.ref2 o).isAref = false := rfl
+@[simp] theorem Loc.isAref_slot (o k n : Nat) : (Loc.slot o k n).isAref = false := rfl
+@[simp] theorem Loc.isAref_default : (default : Loc).isAref = false := rfl
+@[simp] theorem Loc.nw_aref (o k : Nat) : (Loc.aref o k).nw = 1 := rfl
+@[simp] theorem Loc.holds_aref (o k x : Nat) : (Loc.aref o k).holds x = decide (x = k) := rfl
 @[simp] theorem Loc.isSlot_own (o : Nat) : (Loc.own o).isSlot = false := rfl
 @[simp] theorem Loc.isSlot_ref (o : Nat) : (Loc.ref o).isSlot = false := rfl
 @[simp] theorem Loc.isSlot_ref2 (o : Nat) : (Loc.ref2 o).isSlot = false := rfl
@@ -44,17 +60,26 @@ def SlotsOk : List Loc → Prop
     (Loc.slot o k n).holds x = (decide (k ≤ x) && decide (x < k + n)) := rfl
 
 theorem Loc.holds_iff {l : Loc} {x : Nat} :
-    l.holds x = true ↔ ∃ k, l.slot? = some k ∧ k ≤ x ∧ x < k + l.nw := by
-  cases l <;> simp
+    l.holds x = true ↔ ∃ k, l.base? = some k ∧ k ≤ x ∧ x < k + l.nw := by
+  cases l <;> simp <;> omega
 
-theorem Loc.holds_false {l : Loc} {k y : Nat} (h : l.slot? = some k) (hn : l.holds y = false) :
+theorem Loc.holds_false {l : Loc} {k y : Nat} (h : l.base? = some k) (hn : l.holds y = false) :
     y < k ∨ k + l.nw ≤ y := by
-  cases l with
-  | slot o k' n =>
-    simp only [Loc.slot?_slot, Option.some.injEq] at h; subst h
-    simp only [Loc.holds_slot, Bool.and_eq_false_iff, decide_eq_false_iff_not] at hn
-    simp only [Loc.nw_slot]; omega
-  | _ => simp at h
+  cases l <;> simp at h hn ⊢ <;> omega
+
+theorem Loc.base?_of_slot? {l : Loc} {k : Nat} (h : l.slot? = some k) : l.base? = some k := by
+  cases l <;> simp_all
+
+theorem Loc.isAref_of_slot? {l : Loc} {k : Nat} (h : l.slot? = some k) : l.isAref = false := by
+  cases l <;> simp_all
+
+theorem Loc.isAref_of_holds {l : Loc} {y : Nat} (h : l.slot? = none) (hy : l.holds y = true) :
+    l.isAref = true := by
+  cases l <;> simp_all
+
+theorem Loc.slot?_of_base? {l : Loc} {k : Nat} (h : l.base? = some k) (hs : l.isSlot = true) :
+    l.slot? = some k := by
+  cases l <;> simp_all
 
 /-- A slot-resident variable's slot is not the base pointer's. -/
 theorem slot_ne_BP (j : Nat) : FR + j ≠ BP := by simp only [FR, BP]; omega
@@ -65,7 +90,10 @@ theorem slot_ne_BP (j : Nat) : FR + j ≠ BP := by simp only [FR, BP]; omega
 theorem Loc.isSlot_iff {l : Loc} : l.isSlot = true ↔ ∃ k, l.slot? = some k := by
   cases l <;> simp
 
-theorem Loc.holds_of_isSlot {l : Loc} (h : l.isSlot = false) (x : Nat) : l.holds x = false := by
+theorem Loc.holds_of_base? {l : Loc} (h : l.base? = none) (x : Nat) : l.holds x = false := by
+  cases l <;> simp_all
+
+theorem Loc.slot?_of_base?_none {l : Loc} (h : l.base? = none) : l.slot? = none := by
   cases l <;> simp_all
 
 @[simp] theorem slotsIn_cons (l : Loc) (ρ : List Loc) :
@@ -170,19 +198,23 @@ theorem _root_.Millipede.Place.bindLoc_cases {Γ : List Ty} {t : Ty} (p : Place 
     (ρ : List Loc) (o : Nat) : (p.bindLoc ρ o).slot? = none := by
   rcases p.bindLoc_cases ρ o with ⟨_, e⟩ | ⟨_, e⟩ | e <;> rw [e] <;> rfl
 
+@[simp] theorem _root_.Millipede.Place.bindLoc_base? {Γ : List Ty} {t : Ty} (p : Place Γ t)
+    (ρ : List Loc) (o : Nat) : (p.bindLoc ρ o).base? = none := by
+  rcases p.bindLoc_cases ρ o with ⟨_, e⟩ | ⟨_, e⟩ | e <;> rw [e] <;> rfl
+
 @[simp] theorem _root_.Millipede.Place.bindLoc_nw {Γ : List Ty} {t : Ty} (p : Place Γ t)
     (ρ : List Loc) (o : Nat) : (p.bindLoc ρ o).nw = 0 := by
   rcases p.bindLoc_cases ρ o with ⟨_, e⟩ | ⟨_, e⟩ | e <;> rw [e] <;> rfl
 
-/-- A callee's parameters are in memory, so none is slot-resident. -/
-theorem _root_.Millipede.RArgs.locs_slot? {Γ : List Ty} :
+/-- A callee's parameters are in memory, so none takes a frame slot. -/
+theorem _root_.Millipede.RArgs.locs_base? {Γ : List Ty} :
     ∀ {ps os : List Ty} (as : RArgs Γ ps os) (cs : List Bool) (o i : Nat),
-      ((as.locs cs o).getD i default).slot? = none
+      ((as.locs cs o).getD i default).base? = none
   | _, _, .nil, _, _, _ => rfl
   | _, _, .own _ as, cs, o, i | _, _, .shr _ as, cs, o, i | _, _, .mut _ as, cs, o, i => by
     cases i with
     | zero => simp [RArgs.locs, refLocC]; try split <;> rfl
-    | succ i => simp only [RArgs.locs, List.getD_cons_succ]; exact RArgs.locs_slot? as _ _ i
+    | succ i => simp only [RArgs.locs, List.getD_cons_succ]; exact RArgs.locs_base? as _ _ i
 
 /-- The word parameters' slots are numbered as `SlotsOk` requires. -/
 theorem SlotsOk.paramLocs (wp : Nat → Bool) :
@@ -194,7 +226,7 @@ theorem SlotsOk.paramLocs (wp : Nat → Bool) :
 
 /-- A slot-resident parameter has one slot. -/
 theorem paramLocs_nw (wp : Nat → Bool) :
-    ∀ (ps : List Ty) (o j i : Nat) {k : Nat}, ((paramLocs wp ps o j).getD i default).slot? = some k →
+    ∀ (ps : List Ty) (o j i : Nat) {k : Nat}, ((paramLocs wp ps o j).getD i default).base? = some k →
       ((paramLocs wp ps o j).getD i default).nw = 1
   | [], _, _, i, _, h => by simp [Flat.paramLocs] at h
   | _ :: ts, o, j, 0, _, h => by
@@ -212,7 +244,7 @@ theorem paramLocs_nw (wp : Nat → Bool) :
 /-- Moving marked parameters of locations without slots to frame slots numbers them as `SlotsOk`
 requires. -/
 theorem SlotsOk.slotW (wp : Nat → Bool) :
-    ∀ (ls : List Loc) (j : Nat), (∀ i, (ls.getD i default).slot? = none) → SlotsOk (slotW wp ls j)
+    ∀ (ls : List Loc) (j : Nat), (∀ i, (ls.getD i default).base? = none) → SlotsOk (slotW wp ls j)
   | [], _, _ => trivial
   | l :: ls, j, h => by
     simp only [Flat.slotW]
@@ -223,8 +255,8 @@ theorem SlotsOk.slotW (wp : Nat → Bool) :
 
 /-- A parameter that `slotW` moves to a frame slot has one slot. -/
 theorem slotW_nw (wp : Nat → Bool) :
-    ∀ (ls : List Loc) (j : Nat), (∀ i, (ls.getD i default).slot? = none) →
-      ∀ i {k : Nat}, ((slotW wp ls j).getD i default).slot? = some k →
+    ∀ (ls : List Loc) (j : Nat), (∀ i, (ls.getD i default).base? = none) →
+      ∀ i {k : Nat}, ((slotW wp ls j).getD i default).base? = some k →
       ((slotW wp ls j).getD i default).nw = 1
   | [], _, _, i, _, hk => by simp [Flat.slotW] at hk
   | l :: ls, j, h, 0, _, hk => by
@@ -247,11 +279,11 @@ theorem slotW_getD (wp : Nat → Bool) : ∀ (ls : List Loc) (j i : Nat), wp (j 
 
 /-- A parameter that `slotW` puts in a frame slot is one that `wp` marks. -/
 theorem slotW_slot (wp : Nat → Bool) (ls : List Loc) (j i : Nat)
-    (hn : ∀ i, (ls.getD i default).slot? = none)
+    (hn : ∀ i, (ls.getD i default).base? = none)
     (hs : ((slotW wp ls j).getD i default).isSlot = true) : wp (j + i) = true := by
   cases e : wp (j + i)
   · rw [slotW_getD wp ls j i e] at hs
-    obtain ⟨k, hk⟩ := Loc.isSlot_iff.1 hs; rw [hn i] at hk; cases hk
+    obtain ⟨k, hk⟩ := Loc.isSlot_iff.1 hs; rw [Loc.slot?_of_base?_none (hn i)] at hk; cases hk
   · rfl
 
 /-- A reference call's word parameters take as many slots as the call passes words. -/
@@ -293,9 +325,9 @@ theorem _root_.Millipede.Place.slotOf_some {Γ : List Ty} {t : Ty} {p : Place Γ
   | var m => exact ⟨m, rfl, h⟩
   | _ => simp [Place.slotOf] at h
 
-/-- A slot-resident variable's slots are among the context's, from `FR` up to
+/-- A variable's frame slots are among the context's, from `FR` up to
 `FR + slotsIn ρ`. -/
-theorem SlotsOk.range : ∀ {ρ : List Loc}, SlotsOk ρ → ∀ i k, (ρ.getD i default).slot? = some k →
+theorem SlotsOk.range : ∀ {ρ : List Loc}, SlotsOk ρ → ∀ i k, (ρ.getD i default).base? = some k →
     FR ≤ k ∧ k + (ρ.getD i default).nw ≤ FR + slotsIn ρ
   | [], _, i, k, hk => by simp at hk
   | l :: _, h, 0, k, hk => by
