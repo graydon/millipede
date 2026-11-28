@@ -503,7 +503,7 @@ and an extern call destroys `a7`, `a0`, `a1` and `a2`, caller-saved registers 5 
 The `i`-th result is in `a_i`, caller-saved register `6 + i`, which the allocator tries first for
 such a value. -/
 def cls (k c : Nat) (pins : List (Nat × Nat) := []) : Alloc.Classes :=
-  { k, c, pins, kill := fun
+  { k, c, pins := fun _ => pins, kill := fun
       | .call .. => (List.range c, [])
       | .ext .. => ([5, 6, 7, 8].filter (· < c), [])
       | _ => ([], [])
