@@ -17,11 +17,13 @@ a theorem proves it or when it is listed here.
   on each reactor step with a potential on the root, and `findEnd`, `decAt`, `parseReqLine`,
   `routeAt`, `InBuf.compact` and `InBuf.fill` have contracts by the bytes they examine or move
   (Examples/Httpd/FindCost.lean, ReqCost.lean, FillCost.lean). Open: the contract of `classify`,
-  the bound on each step from the root, and a tighter bound on `parseHeaders`, which charges 28,752
-  steps per byte of the header block, so these contracts support about 31,000 steps per byte where
-  10,000 are needed. Most of the charge is the constant of a header line divided by its least
-  length of three bytes, because each line is charged both comparisons of a `Connection` value and
-  a search is charged as one of the whole line. Checked after every step of four runs by `#guard`
+  the bound on each step from the root, and a tighter bound on `parseHeaders`, which charges 13,247
+  steps per byte of the header block (Examples/Httpd/HeadersCost.lean), so these contracts support
+  about 15,000 steps per byte where 10,000 are needed. That charge is 6,136 steps for each byte of a
+  line, three passes of a search and one of a comparison, plus a third of the line's constant of
+  19,593 steps, since a line takes at least three bytes. Most of that constant is the extra run of its loop
+  that each of the line's seven searches is charged, because a loop's cost counts its last test of
+  the condition as a whole iteration. Checked after every step of four runs by `#guard`
   in Tests/HttpdAmplify.lean, which stay within the bound with 3,859 steps per byte moved and 6,000
   per call.
 - `X64.AbiAlign.Statement` — Millipede/Target/X64/SelectCall.lean — that under `mpc --abi` x64

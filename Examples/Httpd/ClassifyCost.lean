@@ -43,23 +43,23 @@ theorem routeAt.steps_x64 (ω : Oracle) :
 
 /-- The constants of `parseHeaders`'s bound on a buffer of 1024 bytes under `X64.κ`. -/
 theorem phBase_x64 : phBase 1024 (by decide) X64.κ = 1740 := by decide
-theorem lineA_x64 : lineA 1024 (by decide) X64.κ = 51607 := by decide
-theorem lineB_x64 : lineB 1024 (by decide) X64.κ = 10969 := by decide
-theorem phK_x64 : phK 1024 (by decide) X64.κ = 28752 := by
+theorem lineA_x64 : lineA 1024 (by decide) = 19593 := by decide
+theorem lineB_x64 : lineB = 6136 := rfl
+theorem phK_x64 : phK 1024 (by decide) = 13247 := by
   simp only [phK, phBase_x64, lineA_x64, lineB_x64]
 
 /-- Under `X64.κ`, a run of `parseHeaders` on a slice of the input buffer that meets its
-precondition takes at most 29,519,073 steps. -/
+precondition takes at most 13,600,273 steps. -/
 theorem parseHeaders.steps_x64 (ω : Oracle) :
     ∀ env w, parseHeaders.req 1024 (by decide) env →
-      ((parseHeaders.exp 1024 (by decide)).exec ω .nil X64.κ .nil .copy env w).steps ≤ 29519073 := by
+      ((parseHeaders.exp 1024 (by decide)).exec ω .nil X64.κ .nil .copy env w).steps ≤ 13600273 := by
   intro env w h
   match env, h with
   | .cons hb (.cons p0 (.cons sl (.cons s .nil))), h =>
     simp only [parseHeaders.req, Env.get] at h
-    have := parseHeaders.costLe 1024 (by decide) X64.κ ω w s sl p0 hb h.1.1 h.1.2 h.2.1 h.2.2
+    have := parseHeaders.costLe 1024 (by decide) ω w s sl p0 hb h.1.1 h.1.2 h.2.1 h.2.2
     rw [phBase_x64, lineA_x64, lineB_x64, phK_x64] at this
-    have := Nat.mul_le_mul_left 28752 (show hb.toNat - p0.toNat ≤ 1024 by omega)
+    have := Nat.mul_le_mul_left 13247 (show hb.toNat - p0.toNat ≤ 1024 by omega)
     omega
 
 end Httpd

@@ -301,8 +301,12 @@ mp def hdrConn (s : &[UInt8; N]) (vp hi : UInt64) (hd : &mut Hd)
     requires vp ≤ hi ∧ hi ≤ s.len
     ensures hd'.status = hd.status ∧
       hd'.abs = connStep hd.abs (win (Slots.bytes s s.len) vp hi) : Unit := do
-  if wordAt (&s) vp hi (&tClose) then hd.close := true
-  else if wordAt (&s) vp hi (&tKeep) then hd.keep := true
+  if vp < hi then
+    let f := lowerB s[vp.toUsize]
+    if f == 'c' then
+      if wordAt (&s) vp hi (&tClose) then hd.close := true
+    else if f == 'k' then
+      if wordAt (&s) vp hi (&tKeep) then hd.keep := true
 
 mp prove hdrConn.spec := by
   intro s sl vp hi hd
@@ -310,7 +314,7 @@ mp prove hdrConn.spec := by
   all_goals (try simp only at *)
   all_goals (try dsimp only at *)
   all_goals obtain ⟨⟨hvh, hhs⟩, hsN, hfull⟩ := ‹(vp.toNat ≤ hi.toNat ∧ _) ∧ _›
-  all_goals simp only [UInt64.reduceToNat, vview_isFull, Nat.zero_add] at *
+  all_goals (try simp only [UInt64.reduceToNat, vview_isFull, Nat.zero_add] at *)
   all_goals (try simp only [Slots.bytes_vview _ (Nat.le_refl _)] at *)
   all_goals (try (refine ⟨⟨hvh, hhs⟩, ⟨hsN, hfull⟩, by decide, fun k hk => by simp [hk]⟩; done))
   all_goals subst_vars
@@ -318,7 +322,11 @@ mp prove hdrConn.spec := by
   all_goals (try simp only [‹Vector.toList (_ : Vector UInt8 10) = _›] at *)
   all_goals (try simp only [show List.take 5 (bs "close") = bs "close" from rfl,
     show List.take 10 (bs "keep-alive") = bs "keep-alive" from rfl] at *)
-  all_goals simp only [connStep, Hd.abs]
+  all_goals first
+    | (rw [win_cons (UInt64.lt_iff_toNat_lt.mp ‹vp < hi›) hhs] at *; rw [connStep_cons])
+    | rw [List.drop_eq_nil_of_le (by simp; have := UInt64.le_iff_toNat_le.mp (UInt64.not_lt.mp ‹¬ vp < hi›); omega),
+        connStep_nil]
+  all_goals simp only [Hd.abs, show (default : UInt8) = 0 from rfl] at *
   all_goals simp_all
 
 set_option mp.autoSpec false in

@@ -240,6 +240,39 @@ def connStep (h : Hdrs) (val : List UInt8) : Hdrs :=
   if isWord val (bs "close") then { h with close := true }
   else if isWord val (bs "keep-alive") then { h with keep := true } else h
 
+/-- A value is the word `b :: w` only when its first byte folds to `b`. -/
+theorem isWord_head {val w : List UInt8} {b : UInt8} (h : isWord val (b :: w) = true) :
+    ∃ a l, val = a :: l ∧ lower a = b := by
+  cases val with
+  | nil => simp [isWord] at h
+  | cons a l => simp only [isWord, Bool.and_eq_true, beq_iff_eq] at h; simp_all
+
+/-- `connStep` on a value whose first byte is `a` tests only the word whose first letter `a`
+folds to. -/
+theorem connStep_cons (h : Hdrs) (a : UInt8) (l : List UInt8) :
+    connStep h (a :: l) = if lower a = 99 then
+        (if isWord (a :: l) (bs "close") then { h with close := true } else h)
+      else if lower a = 107 then
+        (if isWord (a :: l) (bs "keep-alive") then { h with keep := true } else h) else h := by
+  have hc : bs "close" = 99 :: bs "lose" := rfl
+  have hk : bs "keep-alive" = 107 :: bs "eep-alive" := rfl
+  have c1 : isWord (a :: l) (bs "close") = true → lower a = 99 := fun hw => by
+    obtain ⟨_, _, he, hl⟩ := isWord_head (val := a :: l) (hc ▸ hw); cases he; exact hl
+  have c2 : isWord (a :: l) (bs "keep-alive") = true → lower a = 107 := fun hw => by
+    obtain ⟨_, _, he, hl⟩ := isWord_head (val := a :: l) (hk ▸ hw); cases he; exact hl
+  unfold connStep
+  by_cases e1 : lower a = 99 <;> by_cases e2 : lower a = 107 <;>
+    cases hw1 : isWord (a :: l) (bs "close") <;> cases hw2 : isWord (a :: l) (bs "keep-alive") <;>
+    simp_all
+
+theorem connStep_nil (h : Hdrs) : connStep h [] = h := rfl
+
+/-- A non-empty window of the bytes of a slice starts with the byte at its first index. -/
+theorem win_cons {N : Nat} {s : Slots UInt8 N} {sl vp hi : Nat} (h1 : vp < hi) (h2 : hi ≤ sl) :
+    ((Slots.bytes s sl).take hi).drop vp = (s.cell vp).getD 0 :: ((Slots.bytes s sl).take hi).drop (vp + 1) := by
+  rw [List.drop_eq_getElem_cons (by simp; omega)]
+  simp [Slots.bytes]
+
 /-- `hdrLine` in the steps the code takes. -/
 theorem hdrLine_split (h : Hdrs) (l : List UInt8) :
     hdrLine h l = match colonOf l with

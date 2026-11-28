@@ -27,17 +27,17 @@ open Millipede
 def phBase (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) : Nat :=
   ((parseHeaders.exp N hN).withCount 1).costSum κ .nil (ovAt "Httpd.hdrStep" 0) .copy
 
-/-- What `hdrStep` costs besides its searches. -/
-def lineA (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) : Nat :=
-  (hdrStep.exp N hN).costSum κ .nil (scanOv κ 0) .split
+/-- What `hdrStep` costs under `X64.κ` besides 6136 steps for each byte of its line and CR LF. -/
+def lineA (N : Nat) (hN : N < 2 ^ 32) : Nat :=
+  (hdrStep.exp N hN).costSum X64.κ .nil hdrOv .split + 6532
 
-/-- What `hdrStep` costs for each byte of the line it searches. -/
-def lineB (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) : Nat :=
-  (hdrStep.exp N hN).occ siteBase "Httpd.scan" * (scanAt κ 1 - scanAt κ 0)
+/-- What `hdrStep` costs under `X64.κ` for each byte of its line and CR LF: three passes of a
+search and one of a comparison. -/
+def lineB : Nat := 3 * 1567 + 1435
 
-/-- The charge of `parseHeaders` for each byte of the header block. -/
-def phK (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) : Nat :=
-  lineB N hN κ + (phBase N hN κ + lineA N hN κ + 2) / 3
+/-- The charge of `parseHeaders` under `X64.κ` for each byte of the header block. -/
+def phK (N : Nat) (hN : N < 2 ^ 32) : Nat :=
+  lineB + (phBase N hN X64.κ + lineA N hN + 2) / 3
 
 /-- `ph_base h N hN κ` adds `h : phBase N hN κ = …`, the steps of `parseHeaders` outside `hdrStep`, unfolded. -/
 macro "ph_base" h:ident N:term:max hN:term:max κ:term:max : tactic => `(tactic| (
@@ -53,22 +53,23 @@ macro "ph_base" h:ident N:term:max hN:term:max κ:term:max : tactic => `(tactic|
       String.ofList_nil, String.append_empty, String.reduceAppend, String.reduceEq, ite_true,
       ite_false, Option.getD_some, Option.getD_none] at $h:ident))
 
+set_option maxRecDepth 20000 in
 /-- `parseHeaders` costs at most `phK` steps for each byte of the header block and a constant. -/
-theorem parseHeaders.costLe (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : Oracle)
+theorem parseHeaders.costLe (N : Nat) (hN : N < 2 ^ 32) (ω : Oracle)
     (w : World) (s : Slots UInt8 N) (sl p0 hb : UInt64)
     (h1 : p0.toNat ≤ hb.toNat) (h2 : hb.toNat ≤ sl.toNat) (h3 : sl.toNat ≤ N)
     (h4 : ∀ k, k < sl.toNat → s.isFull k = true) :
-    ((parseHeaders.exp N hN).exec ω .nil κ .nil .copy (.cons hb (.cons p0 (.cons sl (.cons s .nil)))) w).steps ≤
-      2 * phBase N hN κ + lineA N hN κ + 2 * lineB N hN κ +
-        phK N hN κ * (hb.toNat - p0.toNat) := by
+    ((parseHeaders.exp N hN).exec ω .nil X64.κ .nil .copy (.cons hb (.cons p0 (.cons sl (.cons s .nil)))) w).steps ≤
+      2 * phBase N hN X64.κ + lineA N hN + 2 * lineB +
+        phK N hN * (hb.toNat - p0.toNat) := by
   unfold parseHeaders.exp
   apply Nat.le_trans
   · apply Exp.let_steps_le
     apply Exp.let_steps_le
     apply Exp.let_steps_le
-    refine Exp.loop_steps_pot ω κ _ _ _ _ _ _ _ _ _
+    refine Exp.loop_steps_pot ω X64.κ _ _ _ _ _ _ _ _ _
       (fun (st : UInt64 × Hd × Bool × Unit) => if st.2.2.1 = false ∧ st.2.1.status = 0 ∧ st.1.toNat ≤ hb.toNat then
-        phK N hN κ * (hb.toNat - st.1.toNat) + (phBase N hN κ + lineA N hN κ + 2 * lineB N hN κ)
+        phK N hN * (hb.toNat - st.1.toNat) + (phBase N hN X64.κ + lineA N hN + 2 * lineB)
         else 0) ?_
     intro i st w hc
     obtain ⟨p, hd, done, u⟩ := st
@@ -92,47 +93,49 @@ theorem parseHeaders.costLe (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : O
     have hpost := hdrStep.post N hN s sl p hb hd false ⟨⟨hph, h2, hst', rfl⟩, h3, h4⟩
     have hres := hdrStep.res N hN s sl p hb hd false hph h2 h3 h4
     have hscan := scan.post N hN s sl p hb (.byte 13) true ⟨⟨hph, h2⟩, h3, h4⟩
-    have hcost := Nat.le_trans (hdrStep.costLe N hN κ ω w s sl p hb hd false hph h2 h3 h4 .split)
-      (hdrStep_costSum_lin N hN κ .split _)
+    have hcost := hdrStep.costX64 N hN ω w s sl p hb hd false hph h2 h3 h4 .split
     generalize (scan N hN s sl p hb (.byte 13) true).run.fst = i at *
-    generalize (Exp.exec ω .nil κ .nil Hb.split (hdrStep.exp N hN)
+    generalize (Exp.exec ω .nil X64.κ .nil Hb.split (hdrStep.exp N hN)
       (.cons false (.cons hd (.cons hb (.cons p (.cons sl (.cons s .nil)))))) w).steps = X at *
-    have hX : X ≤ lineA N hN κ + lineB N hN κ * (i.toNat - p.toNat + 2) := by
-      refine Nat.le_trans hcost (Nat.le_of_eq ?_)
-      simp only [lineA, lineB]
-      rw [Nat.mul_left_comm, Nat.mul_comm (i.toNat - p.toNat + 2)]
+    have hX : X ≤ lineA N hN + lineB * (i.toNat - p.toNat + 2) := by
+      have hA : lineA N hN = (hdrStep.exp N hN).costSum X64.κ .nil hdrOv .split + 6532 := rfl
+      have hB : lineB = 6136 := rfl
+      rw [hA, hB]
+      have key : ∀ K X m : Nat, X ≤ K + 1567 * (3 * m + 12) + 1435 * m → X ≤ K + 6532 + 6136 * (m + 2) := by
+        intro K X m h; omega
+      exact key _ X (i.toNat - p.toNat) hcost
     clear hcost e1 e2 e3 hden
     generalize (hdrStep N hN s sl p hb hd false).run = Q at *
     obtain ⟨r, dn', hd', u'⟩ := Q
     simp only at hpost hres ⊢
-    ph_base hB N hN κ
-    have hK : phK N hN κ = lineB N hN κ + (phBase N hN κ + lineA N hN κ + 2) / 3 := rfl
-    have hc3 : phBase N hN κ + lineA N hN κ ≤ 3 * ((phBase N hN κ + lineA N hN κ + 2) / 3) := by omega
-    generalize (phBase N hN κ + lineA N hN κ + 2) / 3 = c at hK hc3
+    ph_base hB N hN X64.κ
+    have hK : phK N hN = lineB + (phBase N hN X64.κ + lineA N hN + 2) / 3 := rfl
+    have hc3 : phBase N hN X64.κ + lineA N hN ≤ 3 * ((phBase N hN X64.κ + lineA N hN + 2) / 3) := by omega
+    generalize (phBase N hN X64.κ + lineA N hN + 2) / 3 = c at hK hc3
     have hrb := hpost.2.1
     rcases hres with hrp | ⟨hpi, hri⟩
     · subst hrp
       have hnot : ¬ (dn' = false ∧ hd'.status = 0 ∧ r.toNat ≤ hb.toNat) :=
         fun ⟨h1, h2, _⟩ => absurd ((hpost.2.2 0).2.2 h2 h1).1 (Nat.lt_irrefl _)
       rw [ite_eq_right_iff.mpr (fun h => absurd h hnot)]
-      have := Nat.mul_le_mul_left (lineB N hN κ) (show i.toNat - r.toNat ≤ hb.toNat - r.toNat by omega)
-      have : phK N hN κ * (hb.toNat - r.toNat) = lineB N hN κ * (hb.toNat - r.toNat) + c * (hb.toNat - r.toNat) := by
+      have := Nat.mul_le_mul_left (lineB) (show i.toNat - r.toNat ≤ hb.toNat - r.toNat by omega)
+      have : phK N hN * (hb.toNat - r.toNat) = lineB * (hb.toNat - r.toNat) + c * (hb.toNat - r.toNat) := by
         rw [hK, Nat.add_mul]
-      have : lineB N hN κ * (i.toNat - r.toNat + 2) = lineB N hN κ * (i.toNat - r.toNat) + lineB N hN κ * 2 :=
+      have : lineB * (i.toNat - r.toNat + 2) = lineB * (i.toNat - r.toNat) + lineB * 2 :=
         Nat.mul_add _ _ _
       omega
-    · have : phK N hN κ * (hb.toNat - p.toNat) =
-          phK N hN κ * (hb.toNat - r.toNat) + phK N hN κ * (i.toNat - p.toNat + 2) := by
+    · have : phK N hN * (hb.toNat - p.toNat) =
+          phK N hN * (hb.toNat - r.toNat) + phK N hN * (i.toNat - p.toNat + 2) := by
         rw [← Nat.mul_add]; congr 1; omega
-      have : phK N hN κ * (i.toNat - p.toNat + 2) =
-          lineB N hN κ * (i.toNat - p.toNat + 2) + c * (i.toNat - p.toNat + 2) := by rw [hK, Nat.add_mul]
+      have : phK N hN * (i.toNat - p.toNat + 2) =
+          lineB * (i.toNat - p.toNat + 2) + c * (i.toNat - p.toNat + 2) := by rw [hK, Nat.add_mul]
       have := Nat.mul_le_mul_left c (show 3 ≤ i.toNat - p.toNat + 2 by omega)
       split <;> omega
   · simp only [Exp.denote, Atom.denote, Env.get, Carry.get, Hd.none.exp_denote, Exp.cost,
       Args.denote]
-    ph_base hB N hN κ
+    ph_base hB N hN X64.κ
     have hn : Hd.none.run.status = 0 := rfl
-    have hc : Hd.none.exp.costSum κ .nil (ovAt "Httpd.hdrStep" 0) .copy = Hd.none.exp.cost κ .nil .copy :=
+    have hc : Hd.none.exp.costSum X64.κ .nil (ovAt "Httpd.hdrStep" 0) .copy = Hd.none.exp.cost X64.κ .nil .copy :=
       Exp.costSum_at_of_mentions _ _ _ _ _ _ rfl
     simp only [hn, hc, h1, and_self, ite_true, Millipede.Hb.up_copy, Millipede.Prim.cost,
       Millipede.Place.depth] at hB ⊢

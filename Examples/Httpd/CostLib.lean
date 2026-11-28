@@ -10,7 +10,8 @@ meta import Millipede.Meta.SiteName
 /-!
 # Tactics for the server's cost proofs
 
-`ovAt n c` is the cost summary that charges `c` to each call of an instance of the definition `n`.
+`ovAt n c` is the cost summary that charges `c` to each call of an instance of the definition `n`,
+and `ovAts` charges the calls of several definitions, each its own amount.
 `cost_unfold` unfolds the steps of a term and its `Exp.costSum` bound one construct at a time, and
 `cost_close` splits the paths that remain and closes each by arithmetic.
 -/
@@ -37,6 +38,54 @@ theorem siteBase_instName (b : String) (ks : List String) : siteBase (instName b
 /-- The summary that charges the calls of every instance of the definition `n` as `c`, and no
 others. -/
 abbrev ovAt (n : String) (c : Nat) : CostSummary := .at siteBase n c
+
+/-- The summary that charges `c` to each call of an instance of the definition `n`, for each pair
+`(n, c)` of the list, and no other call. The first pair whose name matches decides the charge. -/
+def CostSummary.ats (base : String → String) : List (String × Nat) → CostSummary
+  | [] => fun _ => none
+  | (n, c) :: l => fun m => if base m = n then some (fun _ => c) else CostSummary.ats base l m
+
+@[simp] theorem CostSummary.charge_ats_nil (base : String → String) (m : String) (ps : List Ty) (d : Nat) :
+    (CostSummary.ats base []).charge m ps d = d := rfl
+
+@[simp] theorem CostSummary.charge_ats_cons (base : String → String) (n : String) (c : Nat)
+    (l : List (String × Nat)) (m : String) (ps : List Ty) (d : Nat) :
+    (CostSummary.ats base ((n, c) :: l)).charge m ps d =
+      if base m = n then c else (CostSummary.ats base l).charge m ps d := by
+  by_cases h : base m = n <;> simp [CostSummary.charge, CostSummary.ats, h]
+
+theorem CostSummary.charge_ats_of_not (base : String → String) (l : List (String × Nat)) (m : String)
+    (ps : List Ty) (d : Nat) (h : ∀ p ∈ l, (base m == p.1) = false) :
+    (CostSummary.ats base l).charge m ps d = d := by
+  induction l with
+  | nil => rfl
+  | cons p l ih =>
+    obtain ⟨n, c⟩ := p
+    simp only [List.mem_cons, forall_eq_or_imp, beq_eq_false_iff_ne] at h
+    simp only [charge_ats_cons, h.1, ite_false]
+    exact ih (fun q hq => by simpa using h.2 q hq)
+
+/-- A term that calls none of the definitions a list names costs its static cost under the
+list's summary. -/
+theorem Exp.costSum_ats_of_mentions {Δ : List FSig} {C : CostEnv Δ} (κ : CostModel) (base : String → String)
+    (l : List (String × Nat)) {Γ : List Ty} {t : Ty} (hb : Hb) (e : Exp Δ Γ t)
+    (h : ∀ p ∈ l, e.mentions base p.1 = false) :
+    e.costSum κ C (.ats base l) hb = e.cost κ C hb := by
+  induction e generalizing hb with
+  | callB name body _ ih =>
+    simp only [Exp.mentions, Bool.or_eq_false_iff] at h
+    simp only [Exp.costSum, Exp.cost, ih .copy (fun p hp => (h p hp).2),
+      CostSummary.charge_ats_of_not base l name _ _ (fun p hp => (h p hp).1)]
+  | callRefB name _ body _ k ihb ihk =>
+    simp only [Exp.mentions, Bool.or_eq_false_iff] at h
+    simp only [Exp.costSum, Exp.cost, ihb _ (fun p hp => (h p hp).1.2), ihk _ (fun p hp => (h p hp).2),
+      CostSummary.charge_ats_of_not base l name _ _ (fun p hp => (h p hp).1.1)]
+  | _ =>
+    simp only [Exp.mentions, Bool.or_eq_false_iff] at h
+    simp_all [Exp.costSum, Exp.cost]
+
+/-- The summary of the calls of the instances of several definitions, each with its charge. -/
+abbrev ovAts (l : List (String × Nat)) : CostSummary := .ats siteBase l
 
 /-! ## Bounds by a summary, one construct at a time
 
@@ -117,7 +166,8 @@ macro "cost_unfold" "[" ls:Lean.Parser.Tactic.simpLemma,* "]" : tactic =>
   `(tactic| simp only [Millipede.Exp.exec, Millipede.Exp.exec_val, Millipede.Exp.exec_world,
     Millipede.Exp.costSum, Millipede.RArgs.denote, Millipede.RArgs.writeBack, Millipede.Args.denote,
     Millipede.Atom.denote, Millipede.Env.get, Millipede.Place.get, Millipede.Prim.denote,
-    Millipede.ovAt, Millipede.CostSummary.charge_at, Millipede.siteBase_instName, ne_eq, not_false_eq_true,
+    Millipede.ovAt, Millipede.CostSummary.charge_at, Millipede.ovAts, Millipede.CostSummary.charge_ats_cons,
+    Millipede.CostSummary.charge_ats_nil, Millipede.siteBase_instName, ne_eq, not_false_eq_true,
     Option.getD_some, Option.getD_none, Millipede.Hb.of, Bool.not_true, Bool.not_false,
     List.isEmpty_nil, List.isEmpty_cons, Bool.false_eq_true, ite_true, ite_false,
     Millipede.Hb.up_copy, Millipede.RArgs.cost, Millipede.Prim.cost,
