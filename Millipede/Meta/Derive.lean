@@ -210,11 +210,14 @@ def deriveStruct (S : Name) (ind : InductiveVal) : CommandElabM Unit := liftTerm
           throwError "deriving Data: the type of field `{f}` depends on another field"
         return (f, proj, isProp, body)
     -- Every data field has a `Data` instance, checked before the instance is generated.
-    for (f, _, isProp, fty) in infos do
-      unless isProp do discard <| fieldSTy s!"field `{f}`" fty
-    -- The instance.
-    let fieldStx ← infos.mapM fun (_, proj, isProp, _) =>
-      if isProp then `(Millipede.Field.ghost _) else `(⟨$(mkCIdent proj)⟩)
+    let stys ← infos.mapM fun (f, _, isProp, fty) =>
+      if isProp then pure none else some <$> fieldSTy s!"field `{f}`" fty
+    -- The instance. A size field takes `Data.word`, so its values are at most `Word.max`.
+    let fieldStx ← (infos.zip stys).mapM fun ((_, proj, isProp, _), s?) =>
+      if isProp then `(Millipede.Field.ghost _)
+      else if s? == some .usize then
+        `(@Millipede.Field.mk _ _ Millipede.Data.word $(mkCIdent proj))
+      else `(⟨$(mkCIdent proj)⟩)
     let instTy := mkApp (mkConst ``Data) carrier
     let instVal ← elabTermEnsuringType (← `(Millipede.Data.struct [$fieldStx,*])) instTy
     synthesizeSyntheticMVarsNoPostponing

@@ -56,7 +56,7 @@ theorem Sel.overlap_append_dyn_right : ∀ (q p : List Sel), Sel.overlap q (p ++
 
 /-- The array place of a slice the borrow checker lets a term use is usable too. -/
 theorem _root_.Millipede.Place.NH.range {Γ : List Ty} {T : Ty} {N : Nat} {S : List SI}
-    {q : Place Γ (.arr T N)} {lo len : Atom Γ .u64} (h : (Place.range q lo len).NH S) : q.NH S :=
+    {q : Place Γ (.arr T N)} {lo len : Atom Γ .usize} (h : (Place.range q lo len).NH S) : q.NH S :=
   ⟨h.1.1, fun H hH => Sel.overlap_append_dyn_right _ _ (h.2 H hH)⟩
 
 

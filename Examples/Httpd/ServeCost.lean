@@ -42,7 +42,7 @@ theorem writeLog.steps_x64 (ω : Oracle) :
   fun env w => Nat.le_trans (Exp.exec_steps_le ω X64.κ _ env w) (by decide +kernel)
 
 theorem readMore.steps_x64 (ω : Oracle) :
-    ∀ env w, (readMore.exp.exec ω .nil X64.κ .nil .split env w).steps ≤ 388263 :=
+    ∀ env w, (readMore.exp.exec ω .nil X64.κ .nil .split env w).steps ≤ 470183 :=
   fun env w => Nat.le_trans (Exp.exec_steps_le ω X64.κ _ env w) (by decide +kernel)
 
 theorem serveDec.steps_x64 (ω : Oracle) :
@@ -50,7 +50,7 @@ theorem serveDec.steps_x64 (ω : Oracle) :
   fun env w => Nat.le_trans (Exp.exec_steps_le ω X64.κ _ env w) (by decide +kernel)
 
 theorem findEnd.steps_x64 (ω : Oracle) :
-    ∀ env w, ((findEnd.exp 1024 (by decide)).exec ω .nil X64.κ .nil .copy env w).steps ≤ 1728707 :=
+    ∀ env w, ((findEnd.exp 1024 (by decide)).exec ω .nil X64.κ .nil .copy env w).steps ≤ 1810627 :=
   fun env w => Nat.le_trans (Exp.exec_steps_le ω X64.κ _ env w) (by decide +kernel)
 
 theorem Dec.refuse.steps_x64 (ω : Oracle) :

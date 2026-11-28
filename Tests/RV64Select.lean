@@ -156,7 +156,8 @@ def addChain {Γ : List Ty} : Nat → Exp [] (.u64 :: Γ) .u64
 /-- A loop of three rounds whose body is 100 additions of `addChain`, too long for its branches
 to reach near. -/
 def bigLoop : Exp [] [] .u64 :=
-  .loop0 100 (.lit 0) (bin .ult v0 (.lit 3)) (.let_ (bin .add v1 v0) (addChain 100))
+  .loop0 100 (.lit 0) (bin .ltW v0 (.lit 3))
+    (.let_ (.prim .wordToU64 (.cons v0 .nil)) (.let_ (bin .add v2 v0) (addChain 100)))
 
 -- `select` chooses far for it, and the code agrees with Lin.
 #guard RV64.Select.farOf 0 0 (linOf bigLoop) {}

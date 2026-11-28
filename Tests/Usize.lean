@@ -178,8 +178,8 @@ def sizeDiv (d : UInt64) : Exp [] [.usize] .usize := .prim .divW (.cons v0 (.con
 /-- `x % d` on a size. -/
 def sizeMod (d : UInt64) : Exp [] [.usize] .usize := .prim .modW (.cons v0 (.cons (.lit d) .nil))
 
-example : Opt.strengthPass.run (sizeDiv 8) = .prim .shr (.cons v0 (.cons (.lit 3) .nil)) := rfl
-example : Opt.strengthPass.run (sizeMod 8) = .prim .band (.cons v0 (.cons (.lit 7) .nil)) := rfl
+example : Opt.strengthPass.run (sizeDiv 8) = .prim .shrW (.cons v0 (.cons (.lit 3) .nil)) := rfl
+example : Opt.strengthPass.run (sizeMod 8) = .prim .bandW (.cons v0 (.cons (.lit 7) .nil)) := rfl
 example : Opt.strengthPass.run (sizeDiv 6) = sizeDiv 6 := rfl
 
 /-- The sum of the quotient and the remainder of a size by 8. -/
@@ -247,7 +247,7 @@ mp def midOk (lo hi : usize) : usize := lo + (hi - lo) / 2
 #guard runsGive midOk.exp (.cons (10 : Word) (.cons (4 : Word) .nil)) (7 : Word)
 #guard !runsGive midBug.exp (.cons (10 : Word) (.cons (4 : Word) .nil)) (7 : Word)
 
-/-! With the seeded bug `size-mul-wide`, a product of sizes is checked against `2^64`, and the copy
+/-! With the seeded bug `size-mul-wide`, a product of sizes wraps instead of being checked, and the copy
 `area17Bug` of `area17` is proved safe without the assumption of 64-bit sizes, which the message
 expected for `area17` rules out. -/
 

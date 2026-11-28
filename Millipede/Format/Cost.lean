@@ -31,14 +31,14 @@ namespace Fmt
 
 /-- A bound on the steps of the generated parser of a description. -/
 def parseSteps : Fmt → Nat
-  | uint _ _ => 256
-  | bytes n => 40 + 16 * n
-  | const l => 40 + 30 * l.length
+  | uint _ _ => 288
+  | bytes n => 40 + 20 * n
+  | const l => 40 + 34 * l.length
   | skip _ => 32
   | unit => 0
   | pair a b => parseSteps a + parseSteps b + 16
-  | lbytes _ _ m => 272 + 16 * m
-  | array _ _ m f => 248 + m * (parseSteps f + 20)
+  | lbytes _ _ m => 272 + 20 * m
+  | array _ _ m f => 248 + m * (parseSteps f + 24)
   | sized _ _ _ f => 272 + parseSteps f
   | union _ _ arms => 240 + parseSteps arms
   | arm _ f rest => 8 + max (parseSteps f) (parseSteps rest)
@@ -46,14 +46,14 @@ def parseSteps : Fmt → Nat
 
 /-- A bound on the steps of the generated writer of a description. -/
 def writeSteps : Fmt → Nat
-  | uint _ _ => 240
-  | bytes n => 32 + 16 * n
-  | const l => 32 + 18 * l.length
-  | skip n => 24 + 14 * n
+  | uint _ _ => 272
+  | bytes n => 32 + 20 * n
+  | const l => 32 + 22 * l.length
+  | skip n => 24 + 18 * n
   | unit => 0
   | pair a b => writeSteps a + writeSteps b + 16
-  | lbytes _ _ m => 256 + 16 * m
-  | array _ _ m f => 224 + m * (writeSteps f + 20)
+  | lbytes _ _ m => 256 + 20 * m
+  | array _ _ m f => 224 + m * (writeSteps f + 24)
   | sized _ _ _ f => 240 + writeSteps f
   | union _ _ arms => 224 + writeSteps arms
   | arm _ f rest => 8 + max (writeSteps f) (writeSteps rest)
@@ -63,14 +63,14 @@ def writeSteps : Fmt → Nat
 def checkSteps : Fmt → Nat
   | uint _ _ => 32
   | bytes _ => 32
-  | const l => 40 + 30 * l.length
+  | const l => 40 + 34 * l.length
   | skip _ => 32
   | unit => 0
   | pair a b => checkSteps a + checkSteps b + 16
-  | lbytes _ _ _ => 248
-  | array _ _ m f => 240 + m * (checkSteps f + 16)
-  | sized _ _ _ f => 264 + checkSteps f
-  | union _ _ arms => 248 + checkSteps arms
+  | lbytes _ _ _ => 280
+  | array _ _ m f => 272 + m * (checkSteps f + 20)
+  | sized _ _ _ f => 296 + checkSteps f
+  | union _ _ arms => 280 + checkSteps arms
   | arm _ f rest => 8 + max (checkSteps f) (checkSteps rest)
   | noArm => 8
 

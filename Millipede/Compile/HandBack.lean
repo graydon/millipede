@@ -713,8 +713,8 @@ theorem Exp.hbvSound_callRef (ω : Oracle) (len : Nat) {Γ ps os : List Ty} {r u
 /-- `Exp.hbv_sound` for a loop with carried variables, where the view's cells stay full through
 the iterations. -/
 theorem Exp.hbvSound_loop (ω : Oracle) (len : Nat) {Γ ts : List Ty} {s u : Ty} (n : Nat)
-    (cs : Carry Γ ts) (init : Atom Γ s) (c : Exp [] (.u64 :: s :: Γ) .bool)
-    (body : Exp [] (.u64 :: s :: Γ) (.pair s (.tup ts))) (k : Exp [] (s :: Γ) u)
+    (cs : Carry Γ ts) (init : Atom Γ s) (c : Exp [] (.usize :: s :: Γ) .bool)
+    (body : Exp [] (.usize :: s :: Γ) (.pair s (.tup ts))) (k : Exp [] (s :: Γ) u)
     (ihb : body.HBvSound ω len) (ihk : k.HBvSound ω len) :
     (Exp.loop n cs init c body k).HBvSound ω len := by
   intro i xs h env w hF
@@ -951,8 +951,8 @@ theorem Carry.exact_step {Γ ts : List Ty} {s : Ty} (cs : Carry Γ ts) (hd : cs.
     {i : Nat} (hi : i ∈ cs.idxs) (env : Env Γ) (j : UInt64) (a : s.carrier)
     (r : (Ty.pair s (Ty.tup ts)).carrier)
     (hb : ∃ pre post,
-      Data.occs r = pre ++ (Env.cons (t := .u64) j (Env.cons a env)).occsAt (i + 2) ++ post ∧
-        post.length = (Env.cons (t := .u64) j (Env.cons a env)).occsLen ((cs.after i).map (· + 2))) :
+      Data.occs r = pre ++ (Env.cons (t := .usize) j (Env.cons a env)).occsAt (i + 2) ++ post ∧
+        post.length = (Env.cons (t := .usize) j (Env.cons a env)).occsLen ((cs.after i).map (· + 2))) :
     (cs.set env r.2).occsAt i = env.occsAt i := by
   obtain ⟨pre, post, he, hp⟩ := hb
   rw [Env.occsLen_cons2] at hp
@@ -989,8 +989,8 @@ theorem Exp.hbxExact_callRef (ω : Oracle) {Γ ps os : List Ty} {r u : Ty}
 /-- `Exp.hbx_exact` for a loop with carried variables, where each iteration keeps a carried view's
 occupancy. -/
 theorem Exp.hbxExact_loop (ω : Oracle) {Γ ts : List Ty} {s u : Ty} (n : Nat)
-    (cs : Carry Γ ts) (init : Atom Γ s) (c : Exp [] (.u64 :: s :: Γ) .bool)
-    (body : Exp [] (.u64 :: s :: Γ) (.pair s (.tup ts))) (k : Exp [] (s :: Γ) u)
+    (cs : Carry Γ ts) (init : Atom Γ s) (c : Exp [] (.usize :: s :: Γ) .bool)
+    (body : Exp [] (.usize :: s :: Γ) (.pair s (.tup ts))) (k : Exp [] (s :: Γ) u)
     (ihb : body.HBxExact ω) (ihk : k.HBxExact ω) :
     (Exp.loop n cs init c body k).HBxExact ω := by
   intro i xs h env w hs

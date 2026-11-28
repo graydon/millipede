@@ -173,6 +173,24 @@ inductive Prim : List Ty → Ty → Type 1 where
   | wordOfU8 : Prim [.u8] .usize
   /-- the low byte of a size, with the obligation `x < 2^8` -/
   | wordToU8 : Prim [.usize] .u8
+  /-- `x + y` on sizes, wrapping, without an obligation -/
+  | addWrap : Prim [.usize, .usize] .usize
+  /-- `x - y` on sizes, wrapping, without an obligation -/
+  | subWrap : Prim [.usize, .usize] .usize
+  /-- `x * y` on sizes, wrapping, without an obligation -/
+  | mulWrap : Prim [.usize, .usize] .usize
+  /-- `x / y` on sizes, with `x / 0 = 0` -/
+  | divWrap : Prim [.usize, .usize] .usize
+  /-- `x % y` on sizes, with `x % 0 = x` -/
+  | modWrap : Prim [.usize, .usize] .usize
+  /-- a word as a size, without an obligation -/
+  | wordOfU64Wrap : Prim [.u64] .usize
+  /-- the low byte of a size, without an obligation -/
+  | wordToU8Wrap : Prim [.usize] .u8
+  /-- `x >>> y` on sizes, with the amount taken modulo 64 -/
+  | shrW : Prim [.usize, .usize] .usize
+  /-- `x &&& y` on sizes -/
+  | bandW : Prim [.usize, .usize] .usize
 
 /-- The source-level name of a primitive. -/
 def Prim.name {ps : List Ty} {r : Ty} : Prim ps r → String
@@ -188,6 +206,9 @@ def Prim.name {ps : List Ty} {r : Ty} : Prim ps r → String
   | .eqW => "==" | .neW => "!=" | .ltW => "<" | .leW => "<="
   | .wordOfU64 => "toUsize" | .wordToU64 => "toUInt64" | .wordOfU8 => "toUsize"
   | .wordToU8 => "toUInt8"
+  | .addWrap => "+%" | .subWrap => "-%" | .mulWrap => "*%" | .divWrap => "udiv"
+  | .modWrap => "umod" | .wordOfU64Wrap => "toUsize%" | .wordToU8Wrap => "toUInt8%"
+  | .shrW => ">>>" | .bandW => "&&&"
 
 /-- The meaning of a primitive. It is total, because Lean's `UInt64` operations already wrap, give
 `x / 0 = 0` and `x % 0 = x`, and take shift amounts modulo 64. -/
@@ -234,6 +255,15 @@ def Prim.denote : {ps : List Ty} → {r : Ty} → Prim ps r → Env ps → r.car
   | _, _, .wordToU64, env => (env.get .here : Word)
   | _, _, .wordOfU8, env => (env.get .here : UInt8).toUInt64
   | _, _, .wordToU8, env => (env.get .here : Word).toUInt8
+  | _, _, .addWrap, env => (env.get .here : Word) + env.get (.there .here)
+  | _, _, .subWrap, env => (env.get .here : Word) - env.get (.there .here)
+  | _, _, .mulWrap, env => (env.get .here : Word) * env.get (.there .here)
+  | _, _, .divWrap, env => (env.get .here : Word) / env.get (.there .here)
+  | _, _, .modWrap, env => (env.get .here : Word) % env.get (.there .here)
+  | _, _, .wordOfU64Wrap, env => (env.get .here : UInt64)
+  | _, _, .wordToU8Wrap, env => (env.get .here : Word).toUInt8
+  | _, _, .shrW, env => (env.get .here : Word) >>> env.get (.there .here)
+  | _, _, .bandW, env => (env.get .here : Word) &&& env.get (.there .here)
 
 -- `+ - *`, the narrowing, their `Nuw` twins and the primitives on sizes read their operands with
 -- `Env.get` instead of matching the environment, because `simp` unfolds that form several times

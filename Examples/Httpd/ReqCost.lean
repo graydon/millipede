@@ -85,7 +85,7 @@ theorem targetOk.costLe (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : Oracl
 /-- `decAt` reads the digits from `lo` and stops at `hi`: a run takes at most the steps that the
 static cost charges the same term with its loop's count `hi - lo + 1`. -/
 theorem decAt.costWithin (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : Oracle)
-    (hi lo : UInt64) (rest : Env [Ty.u64, (⟨UInt8⟩ : Ty).view N]) (w : World)
+    (hi lo : UInt64) (rest : Env [Ty.usize, (⟨UInt8⟩ : Ty).view N]) (w : World)
     (h : lo.toNat ≤ hi.toNat) :
     ((decAt.exp N hN).exec ω .nil κ .nil .copy (.cons hi (.cons lo rest)) w).steps ≤
       ((decAt.exp N hN).withCount (hi.toNat - lo.toNat + 1)).cost κ .nil .copy := by

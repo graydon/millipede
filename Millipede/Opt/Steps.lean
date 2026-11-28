@@ -180,7 +180,7 @@ theorem _root_.Millipede.Exp.subst_steps {Φ : List FSig} {S : FEnv Φ} {C : Cos
   case guard => obtain ⟨a, ha, rfl⟩ := h; simp only [Exp.exec, Guard.subst_depth ha]
   case loop Γ₀ ts₀ s₀ u₀ n cs₀ a₀ c₀ b₀ k₀ ihc ihb ihk =>
     obtain ⟨cs, hcs, a, ha, c, hc, b, hb', k, hk, rfl⟩ := h
-    have hr2 : ∀ (i : UInt64) (st : s₀.carrier × (Ty.tup ts₀).carrier), ((σ.lift s₀).lift Ty.u64).Rel (.cons i (.cons st.1 (cs₀.set env st.2)))
+    have hr2 : ∀ (i : UInt64) (st : s₀.carrier × (Ty.tup ts₀).carrier), ((σ.lift s₀).lift Ty.usize).Rel (.cons i (.cons st.1 (cs₀.set env st.2)))
         (.cons i (.cons st.1 (cs.set env' st.2))) := fun i st =>
       Sub.Rel.lift (Sub.Rel.lift (Carry.subst_set hσ hcs hr st.2) _) _
     have hcf : (fun i (st : _ × _) w => c.exec ω S κ C .copy (.cons i (.cons st.1 (cs.set env' st.2))) w) =

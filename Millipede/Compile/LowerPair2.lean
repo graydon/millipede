@@ -43,7 +43,7 @@ theorem fst_le (u t : Ty) : u.size ≤ (Ty.pair u t).size := by
   rw [fieldOffset_zero, Nat.zero_add] at this; exact this
 
 /-- Advance the address register `R` to element `i` by `R += i * sz`, then run `rest`. -/
-theorem elemStep_runs {Γ : List Ty} (i : Atom Γ .u64) {ρ : List Loc} {S : List SI}
+theorem elemStep_runs {Γ : List Ty} (i : Atom Γ .usize) {ρ : List Loc} {S : List SI}
     {W : List Bool} {bp nn : Nat} {env : Env Γ}
     {f : Frame} {h : Heap} (R sz A : Nat) (hRX : R ≠ RX) (hRB : R ≠ BP)
     (hf : f BP = UInt64.ofNat bp) (hA : f R = UInt64.ofNat A) (henv : MEnvRel h bp env ρ S)
@@ -58,7 +58,7 @@ theorem elemStep_runs {Γ : List Ty} (i : Atom Γ .u64) {ρ : List Loc} {S : Lis
     ∃ f' h', Runs κ ω L (.seq (atomWord i ρ RX) (.seq (.bin .mul RX (.slot RX)
         (.imm (UInt64.ofNat sz))) (.seq (.bin .add R (.slot R) (.slot RX)) rest))) f h f' h' ∧
       P f' h' := by
-  have hr₁ := atomWord_u64 (κ := κ) (ω := ω) i RX hf henv hfe hl hnh hnL hnU hab
+  have hr₁ := atomWord_usize (κ := κ) (ω := ω) i RX hf henv hfe hl hnh hnL hnU hab
   let f₁ := f.set RX (i.denote env)
   have hr₂ := Runs.bin (κ := κ) (ω := ω) (L := L) .mul RX (.slot RX) (.imm (UInt64.ofNat sz)) f₁ h
   let f₂ := f₁.set RX (BinOp.mul.eval ((Operand.slot RX).eval f₁) ((Operand.imm (UInt64.ofNat sz)).eval f₁))
@@ -75,7 +75,7 @@ theorem elemStep_runs {Γ : List Ty} (i : Atom Γ .u64) {ρ : List Loc} {S : Lis
 /-- The code that reads `p[i], p[j]` to a destination `d` away from the variables writes only the
 destination, with bytes that represent the pair of elements. -/
 theorem placeRead_pair2_runs {Γ : List Ty} {t : Ty} {n : Nat} [Inhabited t.carrier]
-    (p : Place Γ (.arr t n)) (i j : Atom Γ .u64) {ρ : List Loc} {S : List SI} {W : List Bool}
+    (p : Place Γ (.arr t n)) (i j : Atom Γ .usize) {ρ : List Loc} {S : List SI} {W : List Bool}
     {n' d bp : Nat} {env : Env Γ}
     {f : Frame} {h : Heap} (hc : p.contig = true) (hL : p.Lawful)
     (hs : (Place.pair2 p i j).ok env) (hnh : (Place.pair2 p i j).NH S) (hl : Lay bp n' Γ ρ S W)
@@ -184,7 +184,7 @@ theorem placeRead_pair2_runs {Γ : List Ty} {t : Ty} {n : Nat} [Inhabited t.carr
 
 /-- Reading `p[i], p[j]`. -/
 theorem msound_read_pair2 {Γ : List Ty} {t : Ty} {n : Nat} [Inhabited t.carrier]
-    (p : Place Γ (.arr t n)) (i j : Atom Γ .u64) (hc : p.contig = true) :
+    (p : Place Γ (.arr t n)) (i j : Atom Γ .usize) (hc : p.contig = true) :
     MSoundAt κ ω (.read (.pair2 p i j)) := by
   refine .leaf fun L W ρ S n' d bp env k f h w c H => ?_
   have hdn := H.dn0; have hd := H.away0; have hb := H.nU; have hbL := H.nL
@@ -207,7 +207,7 @@ theorem elem_bound {k N sz : Nat} (hk : k < N) : k * sz + sz ≤ N * sz := by
 /-- Writing `p[i], p[j]`: bytes that represent the two components, written over the two elements
 and nowhere else, represent the environment in which the place holds the pair. -/
 theorem place_set_pair2 {Γ : List Ty} {t : Ty} {N : Nat} [Inhabited t.carrier]
-    (p : Place Γ (.arr t N)) (i j : Atom Γ .u64) {ρ : List Loc} {S : List SI} {W : List Bool}
+    (p : Place Γ (.arr t N)) (i j : Atom Γ .usize) {ρ : List Loc} {S : List SI} {W : List Bool}
     {n bp : Nat} {env : Env Γ}
     {h : Heap} (hc : p.contig = true) (hL : p.Lawful) (hok : (Place.pair2 p i j).ok env)
     (henv : MEnvRel h bp env ρ S) (hl : Lay bp n Γ ρ S W) (hW : W.getD p.root false = true)
@@ -258,7 +258,7 @@ theorem place_set_pair2 {Γ : List Ty} {t : Ty} {N : Nat} [Inhabited t.carrier]
 /-- The code that writes `p[i], p[j]` from a source above the watermark changes only the two
 elements, and the result represents the environment in which the place holds the source's pair. -/
 theorem placeWrite_pair2_runs {Γ : List Ty} {t : Ty} {N : Nat} [Inhabited t.carrier]
-    (p : Place Γ (.arr t N)) (i j : Atom Γ .u64) {ρ : List Loc} {S : List SI} {W : List Bool}
+    (p : Place Γ (.arr t N)) (i j : Atom Γ .usize) {ρ : List Loc} {S : List SI} {W : List Bool}
     {n src bp : Nat}
     {env : Env Γ} {f : Frame} {h : Heap} (hc : p.contig = true) (hL : p.Lawful)
     (hok : (Place.pair2 p i j).ok env) (hnh : (Place.pair2 p i j).NH S) (hl : Lay bp n Γ ρ S W)
@@ -365,7 +365,7 @@ theorem placeWrite_pair2_runs {Γ : List Ty} {t : Ty} {N : Nat} [Inhabited t.car
 /-- `p[i], p[j] := a; k` writes the pair to a temporary, copies its two components over the two
 elements and continues. -/
 theorem msound_assign_pair2 {Γ : List Ty} {t : Ty} {N : Nat} {u : Ty} [Inhabited t.carrier]
-    (p : Place Γ (.arr t N)) (i j : Atom Γ .u64) (a : Atom Γ (.pair t t)) (k : Exp [] Γ u)
+    (p : Place Γ (.arr t N)) (i j : Atom Γ .usize) (a : Atom Γ (.pair t t)) (k : Exp [] Γ u)
     (hc : p.contig = true) (ih : MSoundAt κ ω k) : MSoundAt κ ω (.assign (.pair2 p i j) a k) := by
   refine .intro fun tm L W ρ S n d bp env kk f h w c H => ?_
   have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above

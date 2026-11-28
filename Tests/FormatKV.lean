@@ -92,7 +92,7 @@ example {bs bs' : List UInt8} {v : Val} {r : List UInt8} (h : reqFmt.parse bs = 
 mp format steps KReq
 mp format steps KResp
 
-example : 16 + reqFmt.parseSteps = 1872 := rfl
+example : 16 + reqFmt.parseSteps = 2096 := rfl
 example := @KResp.writeAt.steps
 
 end Millipede.Tests.FormatKV

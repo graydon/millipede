@@ -26,14 +26,14 @@ theorem wAdd_mem {a b : Itv} {x y : UInt64} (ha : a.mem x.toNat) (hb : b.mem y.t
     (wAdd a b).mem (x + y).toNat := by
   unfold wAdd; split
   · rw [UInt64.toNat_add, Nat.mod_eq_of_lt (by simp only [Itv.mem, wmax] at *; omega)]
-    simp only [Itv.mem] at *; omega
+    simp only [Itv.mem, WAtom.denote] at *; omega
   · exact Itv.mem_top (UInt64.toNat_lt _)
 
 theorem wMul_mem {a b : Itv} {x y : UInt64} (ha : a.mem x.toNat) (hb : b.mem y.toNat) :
     (wMul a b).mem (x * y).toNat := by
   unfold wMul; split
   · next h =>
-    simp only [Itv.mem] at ha hb
+    simp only [Itv.mem, WAtom.denote] at ha hb
     have h1 := Nat.mul_le_mul ha.2 hb.2
     have h2 := Nat.mul_le_mul ha.1 hb.1
     rw [UInt64.toNat_mul, Nat.mod_eq_of_lt (by simp only [wmax] at h; omega)]
@@ -45,19 +45,19 @@ theorem wSub_mem {ge : Bool} {a b : Itv} {x y : UInt64} (ha : a.mem x.toNat) (hb
   unfold wSub; split
   · next h =>
     rw [UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr (hge h))]
-    simp only [Itv.mem] at *; omega
+    simp only [Itv.mem, WAtom.denote] at *; omega
   · exact Itv.mem_top (UInt64.toNat_lt _)
 
 theorem wDiv_mem {a b : Itv} {x y : UInt64} (ha : a.mem x.toNat) (hb : b.mem y.toNat) :
     (wDiv a b).mem (x / y).toNat := by
-  rw [UInt64.toNat_div]; unfold wDiv; simp only [Itv.mem] at *; split
+  rw [UInt64.toNat_div]; unfold wDiv; simp only [Itv.mem, WAtom.denote] at *; split
   · exact ⟨Nat.le_trans (Nat.div_le_div_left hb.2 (by omega)) (Nat.div_le_div_right ha.1),
       Nat.le_trans (Nat.div_le_div_right ha.2) (Nat.div_le_div_left hb.1 (by omega))⟩
   · exact ⟨Nat.zero_le _, Nat.le_trans (Nat.div_le_self _ _) ha.2⟩
 
 theorem wMod_mem {a b : Itv} {x y : UInt64} (ha : a.mem x.toNat) (hb : b.mem y.toNat) :
     (wMod a b).mem (x % y).toNat := by
-  rw [UInt64.toNat_mod]; unfold wMod; simp only [Itv.mem] at *
+  rw [UInt64.toNat_mod]; unfold wMod; simp only [Itv.mem, WAtom.denote] at *
   have := Nat.mod_le x.toNat y.toNat
   refine ⟨Nat.zero_le _, ?_⟩; split
   · have := Nat.mod_lt x.toNat (show 0 < y.toNat by omega); omega
@@ -70,7 +70,7 @@ theorem wAnd_mem {a b : Itv} {x y : UInt64} (ha : a.mem x.toNat) (hb : b.mem y.t
 
 theorem wShr_mem {a b : Itv} {x y : UInt64} (ha : a.mem x.toNat) (hb : b.mem y.toNat) :
     (wShr a b).mem (x >>> y).toNat := by
-  rw [UInt64.toNat_shiftRight, Nat.shiftRight_eq_div_pow]; unfold wShr; simp only [Itv.mem] at *
+  rw [UInt64.toNat_shiftRight, Nat.shiftRight_eq_div_pow]; unfold wShr; simp only [Itv.mem, WAtom.denote] at *
   split
   · next h =>
     rw [show y.toNat % 64 = b.hi by omega]
@@ -82,7 +82,7 @@ theorem wShl_mem {a b : Itv} {x y : UInt64} (ha : a.mem x.toNat) (hb : b.mem y.t
   rw [UInt64.toNat_shiftLeft, Nat.shiftLeft_eq]; unfold wShl
   split
   · next h =>
-    simp only [Itv.mem] at *
+    simp only [Itv.mem, WAtom.denote] at *
     rw [show y.toNat % 64 = b.hi by omega]
     have h1 := Nat.mul_le_mul_right (2 ^ b.hi) ha.2
     have h2 := Nat.mul_le_mul_right (2 ^ b.hi) ha.1
@@ -96,7 +96,7 @@ theorem wTrunc8_mem {a : Itv} {x : UInt64} (ha : a.mem x.toNat) :
   · next h => rw [Nat.mod_eq_of_lt (by simp only [Itv.mem] at ha; omega)]; exact ha
   · exact Itv.mem_top8 (Nat.mod_lt _ (by decide))
 
-theorem AEnv.geq_sound {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) {x y : Atom Γ .u64}
+theorem AEnv.geq_sound {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) {x y : WAtom Γ}
     (h : A.geq x y = true) : (y.denote env).toNat ≤ (x.denote env).toNat := by
   simp only [AEnv.geq, Bool.or_eq_true, decide_eq_true_eq] at h
   have hx := A.atomW_mem hA x; have hy := A.atomW_mem hA y
@@ -106,7 +106,7 @@ theorem AEnv.geq_sound {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) {x y : Atom
   · simpa [Cmp.holds, COp.eval] using A.has_holds hA h
   · have := A.has_holds hA h; simp only [Cmp.holds, COp.eval] at this; omega
 
-theorem AEnv.addV_sat {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) (x y : Atom Γ .u64) :
+theorem AEnv.addV_sat {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) (x y : WAtom Γ) :
     (A.addV x y).sat env (t := .u64) (x.denote env + y.denote env) := by
   have hx := A.atomW_mem hA x; have hy := A.atomW_mem hA y
   unfold AEnv.addV; split
@@ -149,108 +149,80 @@ theorem sat_or {a b : AVal Γ} {env : Env Γ} {v w : Bool} (ha : a.sat env (t :=
 
 /-! ## Primitives -/
 
-/-- Whether a primitive is one on sizes. -/
-def _root_.Millipede.Prim.onWord {ps : List Ty} {r : Ty} : Prim ps r → Bool
-  | .addW | .subW | .mulW | .divW | .modW | .eqW | .neW | .ltW | .leW | .wordOfU64 | .wordToU64
-  | .wordOfU8 | .wordToU8 => true
-  | _ => false
-
-/-- `anPrim_sound` for the primitives on words, bytes and booleans. -/
-theorem anPrim_sound_base {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) {ps : List Ty} {r : Ty}
-    (p : Prim ps r) (hp : p.onWord = false) (args : Args Γ ps) :
+/-- The description of a primitive's value holds, and a certified obligation holds. A size is
+described as the word that holds it. -/
+theorem anPrim_sound {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) {ps : List Ty} {r : Ty}
+    (p : Prim ps r) (args : Args Γ ps) :
     (anPrim A p args).2.sat env (p.denote (args.denote env)) ∧
       ((anPrim A p args).1 = true → p.ok (args.denote env)) := by
   have hW := A.atomW_mem hA
   have hV := fun {t : Ty} (a : Atom Γ t) => A.atomV_sat hA a
   have ofW := fun {w : Itv} {v : UInt64} (h : w.mem v.toNat) =>
     (AVal.sat_ofW (Γ := Γ) (env := env) (ub := [])).mpr ⟨h, by simp⟩
-  cases p <;> simp only [Prim.onWord, Bool.true_eq_false] at hp <;>
+  have hmax := Word.le_max
+  cases p <;>
     rcases args with _ | ⟨x, _ | ⟨y, _ | _⟩⟩ <;>
     simp only [anPrim, Prim.denote, Prim.ok, Args.denote, Env.get_here, Env.get_there,
-      Args.a0_cons, Args.a1_cons, imp_self, and_true]
+      Args.a0_cons, Args.a1_cons, imp_self, and_true, AVal.sat_usize_iff]
   all_goals first
     | exact A.addV_sat hA x y
     | exact ⟨A.addV_sat hA x y, fun h => by
-        have h1 := hW x; have h2 := hW y; simp only [Itv.mem] at h1 h2
+        have h1 := hW x; have h2 := hW y; simp only [Itv.mem, WAtom.denote] at h1 h2
         have h : _ ≤ 2 ^ 64 - 1 := of_decide_eq_true h; omega⟩
+    | exact ⟨A.addV_sat hA x y, fun h => by
+        have h1 := hW x; have h2 := hW y; simp only [Itv.mem, WAtom.denote] at h1 h2
+        have h : _ ≤ 2 ^ 32 - 1 := of_decide_eq_true h; omega⟩
     | exact ofW (wSub_mem (hW x) (hW y) (A.geq_sound hA))
     | exact ⟨ofW (wSub_mem (hW x) (hW y) (A.geq_sound hA)), A.geq_sound hA⟩
     | exact ofW (wMul_mem (hW x) (hW y))
     | exact ⟨ofW (wMul_mem (hW x) (hW y)), fun h => by
-        have h1 := hW x; have h2 := hW y; simp only [Itv.mem] at h1 h2
+        have h1 := hW x; have h2 := hW y; simp only [Itv.mem, WAtom.denote] at h1 h2
         have h : _ ≤ 2 ^ 64 - 1 := of_decide_eq_true h
         exact Nat.lt_of_le_of_lt (Nat.mul_le_mul h1.2 h2.2) (by omega)⟩
+    | exact ⟨ofW (wMul_mem (hW x) (hW y)), fun h => by
+        have h1 := hW x; have h2 := hW y; simp only [Itv.mem, WAtom.denote] at h1 h2
+        have h : _ ≤ 2 ^ 32 - 1 := of_decide_eq_true h
+        exact Nat.le_trans (Nat.mul_le_mul h1.2 h2.2) (by omega)⟩
     | exact ofW (wDiv_mem (hW x) (hW y))
     | exact ofW (wMod_mem (hW x) (hW y))
     | exact ⟨ofW (wDiv_mem (hW x) (hW y)), fun h => by
-        have h2 := hW y; simp only [Itv.mem] at h2; have h := of_decide_eq_true h
+        have h2 := hW y; simp only [Itv.mem, WAtom.denote] at h2; have h := of_decide_eq_true h
         intro hy; simp [hy] at h2; omega⟩
     | exact ⟨ofW (wMod_mem (hW x) (hW y)), fun h => by
-        have h2 := hW y; simp only [Itv.mem] at h2; have h := of_decide_eq_true h
+        have h2 := hW y; simp only [Itv.mem, WAtom.denote] at h2; have h := of_decide_eq_true h
         intro hy; simp [hy] at h2; omega⟩
     | exact ofW (wAnd_mem (hW x) (hW y))
     | exact ofW (wShl_mem (hW x) (hW y))
     | exact ofW (wShr_mem (hW x) (hW y))
     | exact AVal.sat_top _ _
+    | exact hV x
+    | exact ⟨hV x, fun h => by
+        have h1 := hW x; simp only [Itv.mem, WAtom.denote] at h1
+        have h : _ ≤ 2 ^ 32 - 1 := of_decide_eq_true h; omega⟩
+    | exact AVal.sat_usize_iff.mp (hV x)
     | exact ofW (by simpa [UInt8.toNat_toUInt64] using AVal.sat_b (hV x))
     | exact AVal.sat_ofB.mpr (wTrunc8_mem (hW x))
     | exact ⟨AVal.sat_ofB.mpr (wTrunc8_mem (hW x)), fun h => by
-        have h1 := hW x; simp only [Itv.mem] at h1; have h := of_decide_eq_true h; omega⟩
+        have h1 := hW x; simp only [Itv.mem, WAtom.denote] at h1; have h := of_decide_eq_true h; omega⟩
     | (refine AVal.sat_ofBool.mpr ⟨fun h c hc => ?_, fun h c hc => ?_⟩ <;>
         simp only [List.mem_singleton] at hc <;> subst hc <;>
-        simp only [Cmp.holds, COp.eval, decide_eq_true_eq, decide_eq_false_iff_not,
+        simp only [Cmp.holds, COp.eval, WAtom.denote, decide_eq_true_eq, decide_eq_false_iff_not,
           UInt64.lt_iff_toNat_lt, UInt64.le_iff_toNat_le, ne_eq, UInt64.toNat_inj, decide_not,
           Bool.not_eq_true', Bool.not_eq_false', decide_eq_false_iff_not] at h ⊢ <;> omega)
+    | (refine AVal.sat_ofBool.mpr ⟨fun h c hc => ?_, fun h c hc => ?_⟩ <;>
+        simp only [List.mem_singleton] at hc <;> subst hc <;>
+        simp only [Cmp.holds, COp.eval, WAtom.denote] <;> first
+        | exact congrArg UInt64.toNat (of_decide_eq_true h)
+        | exact congrArg UInt64.toNat (Decidable.of_not_not (of_decide_eq_false h))
+        | exact fun he => of_decide_eq_false h (UInt64.toNat_inj.mp he)
+        | exact fun he => of_decide_eq_true h (UInt64.toNat_inj.mp he)
+        | exact UInt64.lt_iff_toNat_lt.mp (of_decide_eq_true h)
+        | exact UInt64.le_iff_toNat_le.mp (of_decide_eq_true h)
+        | exact Nat.not_lt.mp fun hl => of_decide_eq_false h (UInt64.lt_iff_toNat_lt.mpr hl)
+        | exact Nat.not_le.mp fun hl => of_decide_eq_false h (UInt64.le_iff_toNat_le.mpr hl))
     | exact sat_not (hV x)
     | exact sat_and (hV x) (hV y)
     | exact sat_or (hV x) (hV y)
-
-/-- The description of a primitive's value holds, and a certified obligation holds. A primitive
-on sizes is analysed as its twin on words, since a size is a word. -/
-theorem anPrim_sound {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) {ps : List Ty} {r : Ty}
-    (p : Prim ps r) (args : Args Γ ps) :
-    (anPrim A p args).2.sat env (p.denote (args.denote env)) ∧
-      ((anPrim A p args).1 = true → p.ok (args.denote env)) := by
-  cases hp : p.onWord
-  · exact anPrim_sound_base hA p hp args
-  cases p <;> simp only [Prim.onWord, Bool.false_eq_true] at hp
-  · rcases args with _ | ⟨x, _ | ⟨y, _ | _⟩⟩
-    refine ⟨(anPrim_sound_base hA .addNuw rfl (.cons x (.cons y .nil))).1, fun h => ?_⟩
-    have hx := A.atomW_mem hA x; have hy := A.atomW_mem hA y; have := Word.le_max
-    simp only [anPrim, Prim.ok, Args.denote, Env.get_here, Env.get_there, Args.a0_cons,
-      Args.a1_cons, Itv.mem] at h hx hy ⊢
-    have h : _ ≤ 2 ^ 32 - 1 := of_decide_eq_true h; omega
-  · exact anPrim_sound_base hA .subNuw rfl args
-  · rcases args with _ | ⟨x, _ | ⟨y, _ | _⟩⟩
-    refine ⟨(anPrim_sound_base hA .mulNuw rfl (.cons x (.cons y .nil))).1, fun h => ?_⟩
-    have hx := A.atomW_mem hA x; have hy := A.atomW_mem hA y; have := Word.le_max
-    simp only [anPrim, Prim.ok, Args.denote, Env.get_here, Env.get_there, Args.a0_cons,
-      Args.a1_cons, Itv.mem] at h hx hy ⊢
-    have h : _ ≤ 2 ^ 32 - 1 := of_decide_eq_true h
-    exact Nat.le_trans (Nat.mul_le_mul hx.2 hy.2) (by omega)
-  · rcases args with _ | ⟨x, _ | ⟨y, _ | _⟩⟩
-    exact anPrim_sound_base hA .udivNz rfl (.cons x (.cons y .nil))
-  · rcases args with _ | ⟨x, _ | ⟨y, _ | _⟩⟩
-    exact anPrim_sound_base hA .umodNz rfl (.cons x (.cons y .nil))
-  · rcases args with _ | ⟨x, _ | ⟨y, _ | _⟩⟩
-    exact anPrim_sound_base hA .eq rfl (.cons x (.cons y .nil))
-  · rcases args with _ | ⟨x, _ | ⟨y, _ | _⟩⟩
-    exact anPrim_sound_base hA .ne rfl (.cons x (.cons y .nil))
-  · rcases args with _ | ⟨x, _ | ⟨y, _ | _⟩⟩
-    exact anPrim_sound_base hA .ult rfl (.cons x (.cons y .nil))
-  · rcases args with _ | ⟨x, _ | ⟨y, _ | _⟩⟩
-    exact anPrim_sound_base hA .ule rfl (.cons x (.cons y .nil))
-  · rcases args with _ | ⟨x, _ | _⟩
-    refine ⟨A.atomV_sat hA x, fun h => ?_⟩
-    have hx := A.atomW_mem hA x; have := Word.le_max
-    simp only [anPrim, Prim.ok, Args.denote, Env.get_here, Args.a0_cons, Itv.mem] at h hx ⊢
-    have h : _ ≤ 2 ^ 32 - 1 := of_decide_eq_true h; omega
-  · rcases args with _ | ⟨x, _ | _⟩
-    exact ⟨A.atomV_sat hA x, fun _ => trivial⟩
-  · rcases args with _ | ⟨x, _ | _⟩
-    exact anPrim_sound_base hA .zext8 rfl (.cons x .nil)
-  · rcases args with _ | ⟨x, _ | _⟩
-    exact anPrim_sound_base hA .trunc8Nuw rfl (.cons x .nil)
 
 /-! ## Places and extern arguments -/
 
@@ -261,16 +233,16 @@ theorem Place.okA_sound {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) {t : Ty} (
   | field p _ ih => exact ih h
   | index p i ih =>
     simp only [Place.okA, Bool.and_eq_true, decide_eq_true_eq] at h
-    have := A.atomW_mem hA i; simp only [Itv.mem] at this
+    have := A.atomW_mem hA i; simp only [Itv.mem, WAtom.denote] at this
     exact ⟨ih h.1, by omega⟩
   | slot => simp [Place.okA] at h
   | range p lo len ih =>
     simp only [Place.okA, Bool.and_eq_true, decide_eq_true_eq] at h
-    have := A.atomW_mem hA lo; have := A.atomW_mem hA len; simp only [Itv.mem] at *
+    have := A.atomW_mem hA lo; have := A.atomW_mem hA len; simp only [Itv.mem, WAtom.denote] at *
     exact ⟨ih h.1, by omega⟩
   | pair2 p i j ih =>
     simp only [Place.okA, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at h
-    have hi := A.atomW_mem hA i; have hj := A.atomW_mem hA j; simp only [Itv.mem] at hi hj
+    have hi := A.atomW_mem hA i; have hj := A.atomW_mem hA j; simp only [Itv.mem, WAtom.denote] at hi hj
     refine ⟨ih h.1.1.1, by omega, by omega, ?_⟩
     rcases h.2 with (h' | h') | h'
     · omega
@@ -295,12 +267,12 @@ theorem EArgs.okA_sound {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) {ps : List
     | const => exact ih h
     | slice a lo len =>
       simp only [EArgs.okA, Bool.and_eq_true, decide_eq_true_eq] at h
-      have := A.atomW_mem hA lo; have := A.atomW_mem hA len; simp only [Itv.mem] at *
+      have := A.atomW_mem hA lo; have := A.atomW_mem hA len; simp only [Itv.mem, WAtom.denote] at *
       exact ⟨⟨Place.okA_sound hA a h.1.1, by omega⟩, ih h.2⟩
   | bufOut _ ih => exact ih h
   | sliceOut a lo cap _ ih =>
     simp only [EArgs.okA, Bool.and_eq_true, decide_eq_true_eq] at h
-    have := A.atomW_mem hA lo; have := A.atomW_mem hA cap; simp only [Itv.mem] at *
+    have := A.atomW_mem hA lo; have := A.atomW_mem hA cap; simp only [Itv.mem, WAtom.denote] at *
     exact ⟨⟨Place.okA_sound hA a h.1.1, by omega⟩, ih h.2⟩
 
 /-! ## Writes -/

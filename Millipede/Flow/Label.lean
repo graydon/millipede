@@ -320,22 +320,22 @@ inductive PRead {Γ : List Ty} (Λ : LEnv L Γ) : {t : Ty} → Place Γ t → RL
   | snd {a b : Ty} {p : Place Γ (.pair a b)} {r₁ : RL L a} {r₂ : RL L b} :
       PRead Λ p (.pair r₁ r₂) → PRead Λ (.field p (Lens.snd a b)) r₂
   | index {t : Ty} {n : Nat} {dflt : Inhabited t.carrier} {p : Place Γ (.arr t n)}
-      {i : Atom Γ .u64} {ℓ : L} : PRead Λ p (.whole ℓ) → ALab Λ i (.whole ℓ) →
+      {i : Atom Γ .usize} {ℓ : L} : PRead Λ p (.whole ℓ) → ALab Λ i (.whole ℓ) →
       PRead Λ (@Place.index Γ t n dflt p i) (.whole ℓ)
   | slot {t : Ty} {n : Nat} {dflt : Inhabited t.carrier} {p : Place Γ (.slots t n)}
-      {i : Atom Γ .u64} {ℓ : L} : PRead Λ p (.whole ℓ) → ALab Λ i (.whole ℓ) →
+      {i : Atom Γ .usize} {ℓ : L} : PRead Λ p (.whole ℓ) → ALab Λ i (.whole ℓ) →
       PRead Λ (@Place.slot Γ t n dflt p i) (.whole ℓ)
-  | range {t : Ty} {n : Nat} {p : Place Γ (.arr t n)} {lo len : Atom Γ .u64} {ℓ : L} :
+  | range {t : Ty} {n : Nat} {p : Place Γ (.arr t n)} {lo len : Atom Γ .usize} {ℓ : L} :
       PRead Λ p (.whole ℓ) → ALab Λ lo (.whole ℓ) → ALab Λ len (.whole ℓ) →
       PRead Λ (.range p lo len) (.whole ℓ)
   | pair2 {t : Ty} {n : Nat} {dflt : Inhabited t.carrier} {p : Place Γ (.arr t n)}
-      {i j : Atom Γ .u64} {ℓ : L} : PRead Λ p (.whole ℓ) → ALab Λ i (.whole ℓ) →
+      {i j : Atom Γ .usize} {ℓ : L} : PRead Λ p (.whole ℓ) → ALab Λ i (.whole ℓ) →
       ALab Λ j (.whole ℓ) → PRead Λ (@Place.pair2 Γ t n dflt p i j) (.whole ℓ)
-  | rangeS {t : Ty} {n : Nat} {m : Mem (.slots t n) Γ} {lo len : Atom Γ .u64} {ℓ : L} :
+  | rangeS {t : Ty} {n : Nat} {m : Mem (.slots t n) Γ} {lo len : Atom Γ .usize} {ℓ : L} :
       ALab Λ (.var m) (.whole ℓ) → ALab Λ lo (.whole ℓ) → ALab Λ len (.whole ℓ) →
       PRead Λ (.rangeS m lo len) (.whole ℓ)
   | pair2S {t : Ty} {n : Nat} {dflt : Inhabited t.carrier} {m : Mem (.slots t n) Γ}
-      {i j : Atom Γ .u64} {ℓ : L} : ALab Λ (.var m) (.whole ℓ) → ALab Λ i (.whole ℓ) →
+      {i j : Atom Γ .usize} {ℓ : L} : ALab Λ (.var m) (.whole ℓ) → ALab Λ i (.whole ℓ) →
       ALab Λ j (.whole ℓ) → PRead Λ (@Place.pair2S Γ t n dflt m i j) (.whole ℓ)
   | sub {t : Ty} {p : Place Γ t} {r r' : RL L t} : PRead Λ p r → RL.Le r r' → PRead Λ p r'
 
@@ -344,22 +344,22 @@ inductive PCheck {Γ : List Ty} (Λ : LEnv L Γ) : {t : Ty} → Place Γ t → L
   | var {t : Ty} (m : Mem t Γ) {ℓ : L} : PCheck Λ (.var m) ℓ
   | field {s t : Ty} {p : Place Γ s} (l : Lens s t) {ℓ : L} : PCheck Λ p ℓ → PCheck Λ (.field p l) ℓ
   | index {t : Ty} {n : Nat} {dflt : Inhabited t.carrier} {p : Place Γ (.arr t n)}
-      {i : Atom Γ .u64} {ℓ : L} : PCheck Λ p ℓ → ALab Λ i (.whole ℓ) →
+      {i : Atom Γ .usize} {ℓ : L} : PCheck Λ p ℓ → ALab Λ i (.whole ℓ) →
       PCheck Λ (@Place.index Γ t n dflt p i) ℓ
   | slot {t : Ty} {n : Nat} {dflt : Inhabited t.carrier} {p : Place Γ (.slots t n)}
-      {i : Atom Γ .u64} {ℓ : L} : PCheck Λ p ℓ → PRead Λ p (.whole ℓ) → ALab Λ i (.whole ℓ) →
+      {i : Atom Γ .usize} {ℓ : L} : PCheck Λ p ℓ → PRead Λ p (.whole ℓ) → ALab Λ i (.whole ℓ) →
       PCheck Λ (@Place.slot Γ t n dflt p i) ℓ
-  | range {t : Ty} {n : Nat} {p : Place Γ (.arr t n)} {lo len : Atom Γ .u64} {ℓ : L} :
+  | range {t : Ty} {n : Nat} {p : Place Γ (.arr t n)} {lo len : Atom Γ .usize} {ℓ : L} :
       PCheck Λ p ℓ → ALab Λ lo (.whole ℓ) → ALab Λ len (.whole ℓ) →
       PCheck Λ (.range p lo len) ℓ
   | pair2 {t : Ty} {n : Nat} {dflt : Inhabited t.carrier} {p : Place Γ (.arr t n)}
-      {i j : Atom Γ .u64} {ℓ : L} : PCheck Λ p ℓ → ALab Λ i (.whole ℓ) →
+      {i j : Atom Γ .usize} {ℓ : L} : PCheck Λ p ℓ → ALab Λ i (.whole ℓ) →
       ALab Λ j (.whole ℓ) → PCheck Λ (@Place.pair2 Γ t n dflt p i j) ℓ
-  | rangeS {t : Ty} {n : Nat} {m : Mem (.slots t n) Γ} {lo len : Atom Γ .u64} {ℓ : L} :
+  | rangeS {t : Ty} {n : Nat} {m : Mem (.slots t n) Γ} {lo len : Atom Γ .usize} {ℓ : L} :
       ALab Λ (.var m) (.whole ℓ) → ALab Λ lo (.whole ℓ) → ALab Λ len (.whole ℓ) →
       PCheck Λ (.rangeS m lo len) ℓ
   | pair2S {t : Ty} {n : Nat} {dflt : Inhabited t.carrier} {m : Mem (.slots t n) Γ}
-      {i j : Atom Γ .u64} {ℓ : L} : ALab Λ (.var m) (.whole ℓ) → ALab Λ i (.whole ℓ) →
+      {i j : Atom Γ .usize} {ℓ : L} : ALab Λ (.var m) (.whole ℓ) → ALab Λ i (.whole ℓ) →
       ALab Λ j (.whole ℓ) → PCheck Λ (@Place.pair2S Γ t n dflt m i j) ℓ
 
 /-- `PWrite Λ p r Λ'`: writing a value with label `r` at the place `p` leaves the labels `Λ'`. A
@@ -380,25 +380,25 @@ inductive PWrite {Γ : List Ty} : LEnv L Γ → {t : Ty} → Place Γ t → RL L
       {r₂ r : RL L b} : PRead Λ p (.pair r₁ r₂) → PWrite Λ p (.pair r₁ r) Λ' →
       PWrite Λ (.field p (Lens.snd a b)) r Λ'
   | index {Λ Λ' : LEnv L Γ} {t : Ty} {n : Nat} {dflt : Inhabited t.carrier}
-      {p : Place Γ (.arr t n)} {i : Atom Γ .u64} {ℓ : L} : PRead Λ p (.whole ℓ) →
+      {p : Place Γ (.arr t n)} {i : Atom Γ .usize} {ℓ : L} : PRead Λ p (.whole ℓ) →
       ALab Λ i (.whole ℓ) → PWrite Λ p (.whole ℓ) Λ' →
       PWrite Λ (@Place.index Γ t n dflt p i) (.whole ℓ) Λ'
   | slot {Λ Λ' : LEnv L Γ} {t : Ty} {n : Nat} {dflt : Inhabited t.carrier}
-      {p : Place Γ (.slots t n)} {i : Atom Γ .u64} {ℓ : L} : PRead Λ p (.whole ℓ) →
+      {p : Place Γ (.slots t n)} {i : Atom Γ .usize} {ℓ : L} : PRead Λ p (.whole ℓ) →
       ALab Λ i (.whole ℓ) → PWrite Λ p (.whole ℓ) Λ' →
       PWrite Λ (@Place.slot Γ t n dflt p i) (.whole ℓ) Λ'
-  | range {Λ Λ' : LEnv L Γ} {t : Ty} {n : Nat} {p : Place Γ (.arr t n)} {lo len : Atom Γ .u64}
+  | range {Λ Λ' : LEnv L Γ} {t : Ty} {n : Nat} {p : Place Γ (.arr t n)} {lo len : Atom Γ .usize}
       {ℓ : L} : PRead Λ p (.whole ℓ) → ALab Λ lo (.whole ℓ) → ALab Λ len (.whole ℓ) →
       PWrite Λ p (.whole ℓ) Λ' → PWrite Λ (.range p lo len) (.whole ℓ) Λ'
   | pair2 {Λ Λ' : LEnv L Γ} {t : Ty} {n : Nat} {dflt : Inhabited t.carrier}
-      {p : Place Γ (.arr t n)} {i j : Atom Γ .u64} {ℓ : L} : PRead Λ p (.whole ℓ) →
+      {p : Place Γ (.arr t n)} {i j : Atom Γ .usize} {ℓ : L} : PRead Λ p (.whole ℓ) →
       ALab Λ i (.whole ℓ) → ALab Λ j (.whole ℓ) → PWrite Λ p (.whole ℓ) Λ' →
       PWrite Λ (@Place.pair2 Γ t n dflt p i j) (.whole ℓ) Λ'
-  | rangeS {Λ : LEnv L Γ} {t : Ty} {n : Nat} {m : Mem (.slots t n) Γ} {lo len : Atom Γ .u64}
+  | rangeS {Λ : LEnv L Γ} {t : Ty} {n : Nat} {m : Mem (.slots t n) Γ} {lo len : Atom Γ .usize}
       {ℓ : L} : ALab Λ (.var m) (.whole ℓ) → ALab Λ lo (.whole ℓ) → ALab Λ len (.whole ℓ) →
       PWrite Λ (.rangeS m lo len) (.whole ℓ) (Λ.set m (.whole ℓ))
   | pair2S {Λ : LEnv L Γ} {t : Ty} {n : Nat} {dflt : Inhabited t.carrier}
-      {m : Mem (.slots t n) Γ} {i j : Atom Γ .u64} {ℓ : L} : ALab Λ (.var m) (.whole ℓ) →
+      {m : Mem (.slots t n) Γ} {i j : Atom Γ .usize} {ℓ : L} : ALab Λ (.var m) (.whole ℓ) →
       ALab Λ i (.whole ℓ) → ALab Λ j (.whole ℓ) →
       PWrite Λ (@Place.pair2S Γ t n dflt m i j) (.whole ℓ) (Λ.set m (.whole ℓ))
   | sub {Λ Λ' : LEnv L Γ} {t : Ty} {p : Place Γ t} {r r' : RL L t} :
@@ -438,12 +438,12 @@ inductive EIn {Γ : List Ty} (Λ : LEnv L Γ) : {ps : List ExtParam} → EArgs �
       ALab Λ a (.whole ℓ) → EIn Λ as ℓ → EIn Λ (.word a as) ℓ
   | bufConst {ps : List ExtParam} {bs : List UInt8} {as : EArgs Γ ps} {ℓ : L} :
       EIn Λ as ℓ → EIn Λ (.bufIn (.const bs) as) ℓ
-  | bufSlice {ps : List ExtParam} {n : Nat} {a : Place Γ (.arr .u8 n)} {lo len : Atom Γ .u64}
+  | bufSlice {ps : List ExtParam} {n : Nat} {a : Place Γ (.arr .u8 n)} {lo len : Atom Γ .usize}
       {as : EArgs Γ ps} {ℓ : L} : PRead Λ a (.whole ℓ) → ALab Λ lo (.whole ℓ) →
       ALab Λ len (.whole ℓ) → EIn Λ as ℓ → EIn Λ (.bufIn (.slice a lo len) as) ℓ
   | bufOut {ps : List ExtParam} {cap : Nat} {as : EArgs Γ ps} {ℓ : L} :
       EIn Λ as ℓ → EIn Λ (.bufOut (cap := cap) as) ℓ
-  | sliceOut {ps : List ExtParam} {n : Nat} {a : Place Γ (.arr .u8 n)} {lo cap : Atom Γ .u64}
+  | sliceOut {ps : List ExtParam} {n : Nat} {a : Place Γ (.arr .u8 n)} {lo cap : Atom Γ .usize}
       {as : EArgs Γ ps} {ℓ : L} : ALab Λ cap (.whole ℓ) → EIn Λ as ℓ →
       EIn Λ (.sliceOut a lo cap as) ℓ
 
@@ -458,7 +458,7 @@ inductive EFill {Γ : List Ty} (Λ₀ : LEnv L Γ) :
       EFill Λ₀ as ℓ Λ Λ' → EFill Λ₀ (.bufIn b as) ℓ Λ Λ'
   | bufOut {ps : List ExtParam} {cap : Nat} {as : EArgs Γ ps} {ℓ : L} {Λ Λ' : LEnv L Γ} :
       EFill Λ₀ as ℓ Λ Λ' → EFill Λ₀ (.bufOut (cap := cap) as) ℓ Λ Λ'
-  | sliceOut {ps : List ExtParam} {n : Nat} {a : Place Γ (.arr .u8 n)} {lo cap : Atom Γ .u64}
+  | sliceOut {ps : List ExtParam} {n : Nat} {a : Place Γ (.arr .u8 n)} {lo cap : Atom Γ .usize}
       {as : EArgs Γ ps} {ℓ ℓa : L} {Λ Λ₁ Λ' : LEnv L Γ} : PRead Λ a (.whole ℓa) →
       ALab Λ₀ lo (.whole ℓa) → Lat.le ℓ ℓa = true → PWrite Λ a (.whole ℓa) Λ₁ →
       EFill Λ₀ as ℓ Λ₁ Λ' → EFill Λ₀ (.sliceOut a lo cap as) ℓ Λ Λ'
@@ -550,11 +550,11 @@ inductive Flows : {Γ : List Ty} → {t : Ty} → L → LEnv L Γ → Exp [] Γ 
       Flows (Lat.join pc ℓ) (.cons (.whole ℓ) Λ) eQ r → RL.Le (.whole ℓ) r →
       Flows pc Λ (.case s sp eP eQ) r
   | put {Γ : List Ty} {t : Ty} {n : Nat} {u : Ty} {pc : L} {Λ Λ' : LEnv L Γ}
-      {p : Place Γ (.slots t n)} {i : Atom Γ .u64} {a : Atom Γ t} {k : Exp [] Γ u} {ℓ : L}
+      {p : Place Γ (.slots t n)} {i : Atom Γ .usize} {a : Atom Γ t} {k : Exp [] Γ u} {ℓ : L}
       {r : RL L u} : PRead Λ p (.whole ℓ) → ALab Λ i (.whole ℓ) → ALab Λ a (.whole ℓ) →
       PWrite Λ p (.whole ℓ) Λ' → Flows pc Λ' k r → Flows pc Λ (.put p i a k) r
   | take {Γ : List Ty} {t : Ty} {n : Nat} {u : Ty} {pc : L} {Λ Λ' : LEnv L Γ}
-      {dflt : Inhabited t.carrier} {p : Place Γ (.slots t n)} {i : Atom Γ .u64}
+      {dflt : Inhabited t.carrier} {p : Place Γ (.slots t n)} {i : Atom Γ .usize}
       {k : Exp [] (t :: Γ) u} {ℓ : L} {r : RL L u} : PRead Λ p (.whole ℓ) →
       ALab Λ i (.whole ℓ) → PWrite Λ p (.whole ℓ) Λ' → Flows pc (.cons (.whole ℓ) Λ') k r →
       Flows pc Λ (@Exp.take [] Γ t n u dflt p i k) r
@@ -583,8 +583,8 @@ inductive Flows : {Γ : List Ty} → {t : Ty} → L → LEnv L Γ → Exp [] Γ 
       {h : p.checkable = true} {ℓ : L} :
       PCheck Λ p ℓ → Flows pc Λ (.guard (.valid p h)) (.whole ℓ)
   | loop {Γ ts : List Ty} {s u : Ty} {pc : L} {Λ Λi : LEnv L Γ} {n : Nat} {cs : Carry Γ ts}
-      {init : Atom Γ s} {c : Exp [] (.u64 :: s :: Γ) .bool}
-      {body : Exp [] (.u64 :: s :: Γ) (.pair s (.tup ts))} {k : Exp [] (s :: Γ) u}
+      {init : Atom Γ s} {c : Exp [] (.usize :: s :: Γ) .bool}
+      {body : Exp [] (.usize :: s :: Γ) (.pair s (.tup ts))} {k : Exp [] (s :: Γ) u}
       {ra : RL L s} {rc0 rc : RL L (Ty.tup ts)} {ℓ : L} {r : RL L u} :
       ALab Λ init ra → CarryRead Λ cs rc0 → RL.Le rc0 rc → CarryWB Λ cs rc Λi →
       capOk cap ℓ = true →

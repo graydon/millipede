@@ -220,8 +220,8 @@ def _root_.Millipede.Exp.subst {Φ : List FSig} : {Γ Δ : List Ty} → {t : Ty}
     do some (.callRefB name req body (← args.subst σ) (← k.subst (σ.lift r)))
   | _, _, _, σ, .guard g => do some (.guard (← g.subst σ))
   | _, _, _, σ, .loop (s := s) n cs init c body k =>
-    do some (.loop n (← cs.subst σ) (← init.subst σ) (← c.subst ((σ.lift s).lift .u64))
-      (← body.subst ((σ.lift s).lift .u64)) (← k.subst (σ.lift s)))
+    do some (.loop n (← cs.subst σ) (← init.subst σ) (← c.subst ((σ.lift s).lift .usize))
+      (← body.subst ((σ.lift s).lift .usize)) (← k.subst (σ.lift s)))
 
 /-! ## Soundness of the pieces -/
 

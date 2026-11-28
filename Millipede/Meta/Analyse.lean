@@ -180,7 +180,8 @@ partial def holdsPrf (items : List (Option (Nat × Nat × Expr))) (env : Expr) :
     match it with
     | some (lo, hi, p) =>
       let itv := mkApp2 (mkConst ``Itv.mk) (mkNatLit lo) (mkNatLit hi)
-      return mkAppN (mkConst ``ItvsHold.word) #[Γ', itv, itvList rest, v, env', p, hs]
+      let word := if t.isConstOf ``Ty.usize then ``ItvsHold.size else ``ItvsHold.word
+      return mkAppN (mkConst word) #[Γ', itv, itvList rest, v, env', p, hs]
     | none => return mkAppN (mkConst ``ItvsHold.top) #[Γ', t, itvList rest, v, env', hs]
 
 /-- What the analyser did for a definition. -/
@@ -228,13 +229,13 @@ def nuwTwin : Name → Option Name
   | ``Prim.trunc8Nuw => some ``Prim.trunc8
   | ``Prim.udivNz => some ``Prim.udiv
   | ``Prim.umodNz => some ``Prim.umod
-  | ``Prim.addW => some ``Prim.add
-  | ``Prim.subW => some ``Prim.sub
-  | ``Prim.mulW => some ``Prim.mul
-  | ``Prim.divW => some ``Prim.udiv
-  | ``Prim.modW => some ``Prim.umod
-  | ``Prim.wordOfU64 => some ``Prim.wordToU64
-  | ``Prim.wordToU8 => some ``Prim.trunc8
+  | ``Prim.addW => some ``Prim.addWrap
+  | ``Prim.subW => some ``Prim.subWrap
+  | ``Prim.mulW => some ``Prim.mulWrap
+  | ``Prim.divW => some ``Prim.divWrap
+  | ``Prim.modW => some ``Prim.modWrap
+  | ``Prim.wordOfU64 => some ``Prim.wordOfU64Wrap
+  | ``Prim.wordToU8 => some ``Prim.wordToU8Wrap
   | _ => none
 
 /-- Replace the obligated primitives of a term that are flagged `true`, in the order of the flags

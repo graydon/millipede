@@ -477,15 +477,15 @@ theorem log2?_spec {d k : UInt64} (h : log2? d = some k) : d.toNat = 2 ^ k.toNat
     rw [this]; exact hc
   · cases h
 
-/-- Recognises the arguments `x, 2^k` and returns `x`, `2^k` and `k`. -/
-def pow2Args? : Args Γ [.u64, .u64] → Option (Atom Γ .u64 × UInt64 × UInt64)
+/-- Recognises the arguments `x, 2^k` of a word type `t` and returns `x`, `2^k` and `k`. -/
+def pow2Args? {t : Ty} (ht : t.carrier = UInt64) : Args Γ [t, t] → Option (Atom Γ t × UInt64 × UInt64)
   | .cons x (.cons a .nil) => match a with
-    | .lit d => (log2? d).map fun k => (x, d, k)
+    | .lit d => (log2? (cast ht d)).map fun k => (x, cast ht d, k)
     | .var _ => none
 
-theorem pow2Args?_spec {args : Args Γ [.u64, .u64]} {x : Atom Γ .u64} {d k : UInt64}
-    (h : pow2Args? args = some (x, d, k)) :
-    args = .cons x (.cons (.lit d) .nil) ∧ d.toNat = 2 ^ k.toNat ∧ k.toNat < 64 := by
+theorem pow2Args?_spec {t : Ty} {ht : t.carrier = UInt64} {args : Args Γ [t, t]} {x : Atom Γ t}
+    {d k : UInt64} (h : pow2Args? ht args = some (x, d, k)) :
+    args = .cons x (.cons (.lit (cast ht.symm d)) .nil) ∧ d.toNat = 2 ^ k.toNat ∧ k.toNat < 64 := by
   rcases args with _ | ⟨x', _ | ⟨a, _ | _⟩⟩
   cases a with
   | var => cases h
@@ -493,27 +493,27 @@ theorem pow2Args?_spec {args : Args Γ [.u64, .u64]} {x : Atom Γ .u64} {d k : U
     simp only [pow2Args?, Option.map_eq_some_iff, Prod.mk.injEq] at h
     obtain ⟨k', hk, h1, h2, h3⟩ := h
     subst h1 h2 h3
-    exact ⟨rfl, log2?_spec hk⟩
+    exact ⟨by simp, log2?_spec hk⟩
 
 /-- The `strength` rule on a primitive. -/
 def strengthPrim : {ps : List Ty} → {r : Ty} → Prim ps r → Args Γ ps → Exp [] Γ r
-  | _, _, .udiv, args => match pow2Args? args with
+  | _, _, .udiv, args => match pow2Args? rfl args with
     | some (x, _, k) => .prim .shr (.cons x (.cons (.lit k) .nil))
     | none => .prim .udiv args
-  | _, _, .umod, args => match pow2Args? args with
+  | _, _, .umod, args => match pow2Args? rfl args with
     | some (x, d, _) => .prim .band (.cons x (.cons (.lit (d - 1)) .nil))
     | none => .prim .umod args
-  | _, _, .udivNz, args => match pow2Args? args with
+  | _, _, .udivNz, args => match pow2Args? rfl args with
     | some (x, _, k) => .prim .shr (.cons x (.cons (.lit k) .nil))
     | none => .prim .udivNz args
-  | _, _, .umodNz, args => match pow2Args? args with
+  | _, _, .umodNz, args => match pow2Args? rfl args with
     | some (x, d, _) => .prim .band (.cons x (.cons (.lit (d - 1)) .nil))
     | none => .prim .umodNz args
-  | _, _, .divW, args => match pow2Args? args with
-    | some (x, _, k) => .prim .shr (.cons x (.cons (.lit k) .nil))
+  | _, _, .divW, args => match pow2Args? rfl args with
+    | some (x, _, k) => .prim .shrW (.cons x (.cons (.lit k) .nil))
     | none => .prim .divW args
-  | _, _, .modW, args => match pow2Args? args with
-    | some (x, d, _) => .prim .band (.cons x (.cons (.lit (d - 1)) .nil))
+  | _, _, .modW, args => match pow2Args? rfl args with
+    | some (x, d, _) => .prim .bandW (.cons x (.cons (.lit (d - 1)) .nil))
     | none => .prim .modW args
   | _, _, p, args => .prim p args
 
@@ -535,7 +535,7 @@ def strengthPass : Pass := Pass.bu {
       · rename_i x d k hk; obtain ⟨h1, hd, hk'⟩ := pow2Args?_spec hk
         subst h1
         simp only [Exp.denote, Prim.denote, Args.denote, Atom.denote, Env.get_here, Env.get_there,
-          udiv_pow2 _ _ _ hd hk', umod_pow2 _ _ _ hd]
+          cast_eq, udiv_pow2 _ _ _ hd hk', umod_pow2 _ _ _ hd]
       · rfl
   safe := fun ω _ _ e env w hs => by
     cases e <;> try exact hs

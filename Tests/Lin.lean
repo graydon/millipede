@@ -90,7 +90,7 @@ example : linAgree κ2 ω0 (sumTo 0) .nil 400 := by decide +kernel
 -- `sumWhile` is unfolded first, because the kernel decides the folded constant far more slowly.
 example : linAgree κ2 ω0 sumWhile .nil 3000 := by unfold sumWhile; decide +kernel
 /-- The early exit is visible in the Lin clock exactly as in `exec`. -/
-example : (linRun κ1 ω0 sumWhile .nil 3000).map (·.2.2) = some (2 + 8 * 3 + 7 * 4 + 2) := by
+example : (linRun κ1 ω0 sumWhile .nil 3000).map (·.2.2) = some (2 + 8 * 3 + 7 * 6 + 2) := by
   unfold sumWhile; decide +kernel
 
 /-! ## `Result`, `match`, calls -/

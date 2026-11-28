@@ -76,16 +76,16 @@ def wTrunc8 (a : Itv) : Itv := if a.hi < 256 then a else Itv.top8
 /-! ## Primitives -/
 
 /-- Whether `y ≤ x` is known, from the intervals or from the path. -/
-def AEnv.geq (A : AEnv Γ) (x y : Atom Γ .u64) : Bool :=
+def AEnv.geq (A : AEnv Γ) (x y : WAtom Γ) : Bool :=
   (A.atomW y).hi ≤ (A.atomW x).lo || A.has ⟨.le, y, x⟩ || A.has ⟨.lt, y, x⟩
 
 /-- The upper bounds of `x + y`, from those of either operand, when nothing wraps. -/
-def AEnv.sumUB (A : AEnv Γ) (x y : Atom Γ .u64) : List (UB Γ) :=
+def AEnv.sumUB (A : AEnv Γ) (x y : WAtom Γ) : List (UB Γ) :=
   (A.atomUB x).map (fun u => { u with c0 := u.c0 + (A.atomW y).hi }) ++
     (A.atomUB y).map (fun u => { u with c0 := u.c0 + (A.atomW x).hi })
 
 /-- The value of `x + y`. -/
-def AEnv.addV (A : AEnv Γ) (x y : Atom Γ .u64) : AVal Γ :=
+def AEnv.addV (A : AEnv Γ) (x y : WAtom Γ) : AVal Γ :=
   if (A.atomW x).hi + (A.atomW y).hi ≤ wmax then .ofW (wAdd (A.atomW x) (A.atomW y)) (A.sumUB x y)
   else .ofW Itv.top
 
@@ -149,6 +149,15 @@ def anPrim (A : AEnv Γ) : {ps : List Ty} → {r : Ty} → Prim ps r → Args Γ
   | _, _, .wordToU64, as => (true, A.atomV as.a0)
   | _, _, .wordOfU8, as => (true, .ofW (A.atomV as.a0).b)
   | _, _, .wordToU8, as => ((A.atomW as.a0).hi < 256, .ofB (wTrunc8 (A.atomW as.a0)))
+  | _, _, .addWrap, as => (true, A.addV as.a0 as.a1)
+  | _, _, .subWrap, as => (true, .ofW (wSub (A.geq as.a0 as.a1) (A.atomW as.a0) (A.atomW as.a1)))
+  | _, _, .mulWrap, as => (true, .ofW (wMul (A.atomW as.a0) (A.atomW as.a1)))
+  | _, _, .divWrap, as => (true, .ofW (wDiv (A.atomW as.a0) (A.atomW as.a1)))
+  | _, _, .modWrap, as => (true, .ofW (wMod (A.atomW as.a0) (A.atomW as.a1)))
+  | _, _, .wordOfU64Wrap, as => (true, A.atomV as.a0)
+  | _, _, .wordToU8Wrap, as => (true, .ofB (wTrunc8 (A.atomW as.a0)))
+  | _, _, .shrW, as => (true, .ofW (wShr (A.atomW as.a0) (A.atomW as.a1)))
+  | _, _, .bandW, as => (true, .ofW (wAnd (A.atomW as.a0) (A.atomW as.a1)))
 
 /-! ## Places and extern arguments -/
 
@@ -229,6 +238,11 @@ def _root_.Millipede.Atom.idx0 {t : Ty} : Atom Γ t → Bool
   | .var m => m.idx == 0
   | .lit _ => false
 
+/-- Whether a word atom is the loop counter of a body, the size variable with index 0. -/
+def WAtom.idx0 : WAtom Γ → Bool
+  | .u64 _ => false
+  | .size a => a.idx0
+
 
 /-- A candidate description of one component of a loop's state at every iteration `j`, which says
 that a word lies in `[lo, hi]` and is at most `c0 + d · j`, and that a byte lies in `b`. -/
@@ -283,19 +297,19 @@ def stateA {s : Ty} {ts : List Ty} (A : AEnv Γ) (cs : Carry Γ ts) (j : Nat) (c
   ((A.kill cs.idxs).setCands j cs cc).push (ca.atJ j)
 
 /-- Add the bound `≤ c0 + d · (variable 0)` to variable `pos`. -/
-def AEnv.addUB {Δ : List Ty} (A : AEnv (.u64 :: Δ)) (pos : Nat) (c : Cand) : AEnv (.u64 :: Δ) :=
-  A.setv pos { A.get pos with ub := ⟨c.c0, c.d, .var .here⟩ :: (A.get pos).ub }
+def AEnv.addUB {Δ : List Ty} (A : AEnv (.usize :: Δ)) (pos : Nat) (c : Cand) : AEnv (.usize :: Δ) :=
+  A.setv pos { A.get pos with ub := ⟨c.c0, c.d, .size (.var .here)⟩ :: (A.get pos).ub }
 
 /-- The bounds of the carried variables, which are at `idx + 2` in the body. -/
-def AEnv.addUBs {Δ : List Ty} (A : AEnv (.u64 :: Δ)) {ts : List Ty} :
-    Carry Γ ts → List Cand → AEnv (.u64 :: Δ)
+def AEnv.addUBs {Δ : List Ty} (A : AEnv (.usize :: Δ)) {ts : List Ty} :
+    Carry Γ ts → List Cand → AEnv (.usize :: Δ)
   | .cons m cs, c :: cc => AEnv.addUBs (A.addUB (m.idx + 2) c) cs cc
   | _, _ => A
 
 /-- The environment of the loop body, with the counter in `[0, n - 1]` and the state at its
 widest, at iteration `n - 1`, together with its growth bounds in the counter. -/
 def bodyA {s : Ty} {ts : List Ty} (n : Nat) (A : AEnv Γ) (cs : Carry Γ ts) (ca : Cand)
-    (cc : List Cand) : AEnv (.u64 :: s :: Γ) :=
+    (cc : List Cand) : AEnv (.usize :: s :: Γ) :=
   ((((stateA (s := s) A cs (n - 1) ca cc).push (.ofW ⟨0, n - 1⟩)).addUB 1 ca).addUBs cs cc)
 
 /-- Whether every candidate holds of the handed-back value described by `os`, where missing
@@ -327,8 +341,8 @@ structure Attempt (Δ : List Ty) where
 /-- The attempt with the candidates `ca` for the accumulator and `cc` for the carried
 variables. -/
 def loopAttempt {s : Ty} {ts : List Ty} (n : Nat) (cs : Carry Γ ts) (A : AEnv Γ) (a0 : AVal Γ)
-    (fc fb : AEnv (.u64 :: s :: Γ) → Res (.u64 :: s :: Γ)) (ca : Cand) (cc : List Cand) :
-    Attempt (.u64 :: s :: Γ) :=
+    (fc fb : AEnv (.usize :: s :: Γ) → Res (.usize :: s :: Γ)) (ca : Cand) (cc : List Cand) :
+    Attempt (.usize :: s :: Γ) :=
   let B := bodyA n A cs ca cc
   let rc := fc B
   let rb := fb (B.assumeAll rc.v.t)
@@ -336,7 +350,7 @@ def loopAttempt {s : Ty} {ts : List Ty} (n : Nat) (cs : Carry Γ ts) (A : AEnv �
 
 /-- Up to three attempts, with the initial values, then widened, then top. -/
 def loopPick {s : Ty} {ts : List Ty} (n : Nat) (cs : Carry Γ ts) (A : AEnv Γ) (a0 : AVal Γ)
-    (fc fb : AEnv (.u64 :: s :: Γ) → Res (.u64 :: s :: Γ)) : Attempt (.u64 :: s :: Γ) :=
+    (fc fb : AEnv (.usize :: s :: Γ) → Res (.usize :: s :: Γ)) : Attempt (.usize :: s :: Γ) :=
   let at1 := loopAttempt n cs A a0 fc fb (Cand.ofAVal a0) (candsOf A cs)
   if at1.valid then at1 else
   let at2 := loopAttempt n cs A a0 fc fb ((Cand.ofAVal a0).widen (at1.outs.headD {}))
@@ -346,7 +360,7 @@ def loopPick {s : Ty} {ts : List Ty} (n : Nat) (cs : Carry Γ ts) (A : AEnv Γ) 
 /-- The analysis of a loop `loop n cs init c body k` from `A`, given the analyses of `c`, `body`
 and `k` as functions of their environments. -/
 def loopAn {s : Ty} {ts : List Ty} (n : Nat) (cs : Carry Γ ts) (a0 : AVal Γ)
-    (fc fb : AEnv (.u64 :: s :: Γ) → Res (.u64 :: s :: Γ))
+    (fc fb : AEnv (.usize :: s :: Γ) → Res (.usize :: s :: Γ))
     (fk : AEnv (s :: Γ) → Res (s :: Γ)) (A : AEnv Γ) : Res Γ :=
   if n < 2 ^ 64 && cs.distinct then
     let att := loopPick n cs A a0 fc fb
@@ -358,9 +372,9 @@ def loopAn {s : Ty} {ts : List Ty} (n : Nat) (cs : Carry Γ ts) (a0 : AVal Γ)
 
 /-! ## Relaxing the certified overflow obligations -/
 
-/-- The wrapping twin of an obligated primitive. Every other primitive is its own twin. A size is
-a word, so the twin of an obligated primitive on sizes is the word primitive, which the surface
-language does not offer on sizes but which has the same value wherever the obligation holds. -/
+/-- The wrapping twin of an obligated primitive. Every other primitive is its own twin. The twin of
+an obligated primitive on sizes is the wrapping primitive on sizes, which the surface language does
+not offer but which has the same value wherever the obligation holds. -/
 def _root_.Millipede.Prim.wrap : {ps : List Ty} → {r : Ty} → Prim ps r → Prim ps r
   | _, _, .addNuw => .add
   | _, _, .subNuw => .sub
@@ -368,13 +382,13 @@ def _root_.Millipede.Prim.wrap : {ps : List Ty} → {r : Ty} → Prim ps r → P
   | _, _, .trunc8Nuw => .trunc8
   | _, _, .udivNz => .udiv
   | _, _, .umodNz => .umod
-  | _, _, .addW => .add
-  | _, _, .subW => .sub
-  | _, _, .mulW => .mul
-  | _, _, .divW => .udiv
-  | _, _, .modW => .umod
-  | _, _, .wordOfU64 => .wordToU64
-  | _, _, .wordToU8 => .trunc8
+  | _, _, .addW => .addWrap
+  | _, _, .subW => .subWrap
+  | _, _, .mulW => .mulWrap
+  | _, _, .divW => .divWrap
+  | _, _, .modW => .modWrap
+  | _, _, .wordOfU64 => .wordOfU64Wrap
+  | _, _, .wordToU8 => .wordToU8Wrap
   | _, _, p => p
 
 /-- Whether a primitive is an obligated one. -/

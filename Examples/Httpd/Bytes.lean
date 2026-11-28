@@ -404,7 +404,7 @@ its searches without reading `scan`'s term.
 /-- `scan` searches at most the bytes from `lo` to `hi`: a run takes at most the steps that the
 static cost charges the same term with its loop's count `hi - lo + 2`, for every cost model. -/
 theorem scan.costWithin (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) (ω : Oracle)
-    (want : Bool) (k : Cls) (hi lo : UInt64) (rest : Env [Ty.u64, (⟨UInt8⟩ : Ty).view N]) (w : World)
+    (want : Bool) (k : Cls) (hi lo : UInt64) (rest : Env [Ty.usize, (⟨UInt8⟩ : Ty).view N]) (w : World)
     (h : lo.toNat ≤ hi.toNat) :
     ((scan.exp N hN).exec ω .nil κ .nil .copy (.cons want (.cons k (.cons hi (.cons lo rest)))) w).steps ≤
       ((scan.exp N hN).withCount (hi.toNat - lo.toNat + 2)).cost κ .nil .copy := by

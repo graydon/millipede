@@ -218,7 +218,7 @@ theorem ofNat_toNat_mul (x : UInt64) (sz : Nat) :
 /-! ## Addresses -/
 
 /-- `elemAddr` adds `i * size` to `RA`. -/
-theorem elemAddr_runs {Γ : List Ty} (i : Atom Γ .u64) {ρ : List Loc} {S : List SI}
+theorem elemAddr_runs {Γ : List Ty} (i : Atom Γ .usize) {ρ : List Loc} {S : List SI}
     {W : List Bool} {n bp : Nat} {env : Env Γ} {f : Frame} {h : Heap} (sz A : Nat)
     (hf : f BP = UInt64.ofNat bp) (hA : f RA = UInt64.ofNat A) (henv : MEnvRel h bp env ρ S)
     (hfe : FEnvRel f env ρ)
@@ -227,7 +227,7 @@ theorem elemAddr_runs {Γ : List Ty} (i : Atom Γ .u64) {ρ : List Loc} {S : Lis
     ∃ f', Runs κ ω L (elemAddr i ρ sz) f h f' h ∧ f' BP = f BP ∧
       f' RA = UInt64.ofNat (A + (i.denote env).toNat * sz) ∧
       ∀ x, x ≠ RA → x ≠ RX → f' x = f x := by
-  refine ⟨_, Runs.seq (atomWord_u64 i RX hf henv hfe hl hnh hnL hnU hab) (Runs.seq
+  refine ⟨_, Runs.seq (atomWord_usize i RX hf henv hfe hl hnh hnL hnU hab) (Runs.seq
     (Runs.bin _ _ _ _ _ _)
     (Runs.bin _ _ _ _ _ _)), ?_, ?_, ?_⟩
   · simp [Frame.set]

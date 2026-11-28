@@ -148,7 +148,7 @@ mp def sumTo (n : UInt64) : UInt64 := do
 example : (sumTo.exp.denote ω0 .nil (.cons 4 .nil) World.init).1 = 6 := by decide +kernel
 example : (sumTo.exp.denote ω0 .nil (.cons 100 .nil) World.init).1 = 45 := by decide +kernel
 
-/-- info: cost sumTo ≤ κ.atom + 10 * κ.ctor + 10 * κ.iter + 10 * κ.let_ + κ.loop + 20 * κ.prim + 22 * κ.word -/
+/-- info: cost sumTo ≤ κ.atom + 10 * κ.ctor + 10 * κ.iter + 30 * κ.let_ + κ.loop + 40 * κ.prim + 22 * κ.word -/
 #guard_msgs in
 #mp_cost sumTo
 
@@ -264,7 +264,7 @@ example : writeN = fun ω k =>
         pure (ForInStep.yield (acc + x)))
       else pure (ForInStep.done acc)) := rfl
 
-/-- info: cost writeN ≤ κ.atom + 3 * κ.ctor + 3 * κ.ext + 3 * κ.iter + 6 * κ.let_ + κ.loop + 6 * κ.prim + 8 * κ.word -/
+/-- info: cost writeN ≤ κ.atom + 3 * κ.ctor + 3 * κ.ext + 3 * κ.iter + 9 * κ.let_ + κ.loop + 9 * κ.prim + 8 * κ.word -/
 #guard_msgs in
 #mp_cost writeN
 

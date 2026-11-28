@@ -96,17 +96,35 @@ def COp.eval : COp → Nat → Nat → Prop
   | .eq, x, y => x = y
   | .ne, x, y => x ≠ y
 
+/-- A word atom, which is an atom of type `u64` or of type `usize`. Both hold a `UInt64`. -/
+inductive WAtom (Γ : List Ty) where
+  | u64 (a : Atom Γ .u64)
+  | size (a : Atom Γ .usize)
+
+instance {Γ : List Ty} : Coe (Atom Γ .u64) (WAtom Γ) := ⟨.u64⟩
+instance {Γ : List Ty} : Coe (Atom Γ .usize) (WAtom Γ) := ⟨.size⟩
+
+/-- The value of a word atom. -/
+def WAtom.denote {Γ : List Ty} : WAtom Γ → Env Γ → UInt64
+  | .u64 a, env => a.denote env
+  | .size a, env => a.denote env
+
+@[simp] theorem WAtom.denote_u64 {Γ : List Ty} (a : Atom Γ .u64) (env : Env Γ) :
+    (WAtom.u64 a).denote env = a.denote env := rfl
+@[simp] theorem WAtom.denote_size {Γ : List Ty} (a : Atom Γ .usize) (env : Env Γ) :
+    (WAtom.size a).denote env = a.denote env := rfl
+
 /-- A comparison of two word atoms. -/
 structure Cmp (Γ : List Ty) where
   op : COp
-  a : Atom Γ .u64
-  b : Atom Γ .u64
+  a : WAtom Γ
+  b : WAtom Γ
 
 /-- An upper bound `≤ c0 + d · y`. -/
 structure UB (Γ : List Ty) where
   c0 : Nat
   d : Nat
-  y : Atom Γ .u64
+  y : WAtom Γ
 
 variable {Γ : List Ty}
 
@@ -119,10 +137,11 @@ def UB.holds (u : UB Γ) (x : Nat) (env : Env Γ) : Prop := x ≤ u.c0 + u.d * (
 
 /-! ### Atoms: identity, shifting, mentioning a variable -/
 
-/-- Syntactic equality of word atoms, comparing variables by index. -/
-def _root_.Millipede.Atom.beq : Atom Γ .u64 → Atom Γ .u64 → Bool
+/-- Syntactic equality of atoms of a type with decidable equality, comparing variables by
+index. -/
+def _root_.Millipede.Atom.beq {t : Ty} [DecidableEq t.carrier] : Atom Γ t → Atom Γ t → Bool
   | .var m, .var m' => m.idx == m'.idx
-  | .lit x, .lit y => x == y
+  | .lit x, .lit y => decide (x = y)
   | _, _ => false
 
 /-- Two variables with the same index have the same type and are the same. -/
@@ -138,11 +157,23 @@ theorem _root_.Millipede.Mem.eq_of_idx {t : Ty} {Γ : List Ty} (m : Mem t Γ) :
       obtain ⟨rfl, hh⟩ := ih m' (by simpa [Mem.idx] using h)
       exact ⟨rfl, by cases hh; rfl⟩
 
-theorem _root_.Millipede.Atom.beq_denote {a b : Atom Γ .u64} (h : a.beq b = true) (env : Env Γ) :
-    a.denote env = b.denote env := by
-  cases a <;> cases b <;> simp only [Atom.beq, beq_iff_eq, Bool.false_eq_true] at h
+theorem _root_.Millipede.Atom.beq_denote {t : Ty} [DecidableEq t.carrier] {a b : Atom Γ t}
+    (h : a.beq b = true) (env : Env Γ) : a.denote env = b.denote env := by
+  cases a <;> cases b <;> simp only [Atom.beq, beq_iff_eq, decide_eq_true_eq,
+    Bool.false_eq_true] at h
   · obtain ⟨-, h⟩ := Mem.eq_of_idx _ _ h; cases h; rfl
   · simp [h, Atom.denote]
+
+/-- Syntactic equality of word atoms. -/
+def WAtom.beq : WAtom Γ → WAtom Γ → Bool
+  | .u64 a, .u64 b => a.beq b
+  | .size a, .size b => @Atom.beq _ .usize (inferInstanceAs (DecidableEq UInt64)) a b
+  | _, _ => false
+
+theorem WAtom.beq_denote {a b : WAtom Γ} (h : a.beq b = true) (env : Env Γ) :
+    a.denote env = b.denote env := by
+  cases a <;> cases b <;> simp only [WAtom.beq, Bool.false_eq_true] at h <;>
+    exact Atom.beq_denote h env
 
 /-- Whether an atom is a variable with an index in `ks`. -/
 def _root_.Millipede.Atom.hits {t : Ty} (ks : List Nat) : Atom Γ t → Bool
@@ -178,6 +209,35 @@ theorem _root_.Millipede.Atom.denote_unshift {s t : Ty} {a : Atom (s :: Γ) t} {
     subst h; rfl
   · simp only [Atom.unshift, Option.some.injEq] at h; subst h; rfl
 
+/-- Whether a word atom is a variable with an index in `ks`. -/
+def WAtom.hits (ks : List Nat) : WAtom Γ → Bool
+  | .u64 a => a.hits ks
+  | .size a => a.hits ks
+
+/-- A word atom under one more binder. -/
+def WAtom.shift {s : Ty} : WAtom Γ → WAtom (s :: Γ)
+  | .u64 a => .u64 a.shift
+  | .size a => .size a.shift
+
+/-- The word atom one binder further out, or `none` for the binder itself. -/
+def WAtom.unshift {s : Ty} : WAtom (s :: Γ) → Option (WAtom Γ)
+  | .u64 a => a.unshift.map .u64
+  | .size a => a.unshift.map .size
+
+@[simp] theorem WAtom.denote_shift {s : Ty} (a : WAtom Γ) (x : s.carrier) (env : Env Γ) :
+    a.shift.denote (.cons x env) = a.denote env := by
+  cases a <;> simp [WAtom.shift, WAtom.denote]
+
+theorem WAtom.denote_agree {ks : List Nat} {env env' : Env Γ} (h : AgreeOff ks env env')
+    (a : WAtom Γ) (ha : a.hits ks = false) : a.denote env' = a.denote env := by
+  cases a <;> exact Atom.denote_agree h _ ha
+
+theorem WAtom.denote_unshift {s : Ty} {a : WAtom (s :: Γ)} {a' : WAtom Γ}
+    (h : a.unshift = some a') (x : s.carrier) (env : Env Γ) :
+    a'.denote env = a.denote (.cons x env) := by
+  cases a <;> simp only [WAtom.unshift, Option.map_eq_some_iff] at h <;>
+    obtain ⟨b, hb, rfl⟩ := h <;> exact Atom.denote_unshift hb x env
+
 /-! ### Facts under binders and writes -/
 
 def Cmp.shift {s : Ty} (c : Cmp Γ) : Cmp (s :: Γ) := ⟨c.op, c.a.shift, c.b.shift⟩
@@ -200,22 +260,22 @@ theorem Cmp.holds_unshift {s : Ty} {c : Cmp (s :: Γ)} {c' : Cmp Γ} (h : c.unsh
     {x : s.carrier} {env : Env Γ} (hc : c.holds (.cons x env)) : c'.holds env := by
   simp only [Cmp.unshift, Option.bind_eq_some_iff, Option.map_eq_some_iff] at h
   obtain ⟨a, ha, b, hb, rfl⟩ := h
-  simpa [Cmp.holds, Atom.denote_unshift ha x env, Atom.denote_unshift hb x env] using hc
+  simpa [Cmp.holds, WAtom.denote_unshift ha x env, WAtom.denote_unshift hb x env] using hc
 
 theorem UB.holds_unshift {s : Ty} {u : UB (s :: Γ)} {u' : UB Γ} (h : u.unshift = some u')
     {n : Nat} {x : s.carrier} {env : Env Γ} (hu : u.holds n (.cons x env)) : u'.holds n env := by
   simp only [UB.unshift, Option.map_eq_some_iff] at h
   obtain ⟨y, hy, rfl⟩ := h
-  simpa [UB.holds, Atom.denote_unshift hy x env] using hu
+  simpa [UB.holds, WAtom.denote_unshift hy x env] using hu
 
 theorem Cmp.holds_agree {ks : List Nat} {env env' : Env Γ} (h : AgreeOff ks env env') {c : Cmp Γ}
     (hc : c.hits ks = false) (hh : c.holds env) : c.holds env' := by
   simp only [Cmp.hits, Bool.or_eq_false_iff] at hc
-  simpa [Cmp.holds, Atom.denote_agree h _ hc.1, Atom.denote_agree h _ hc.2] using hh
+  simpa [Cmp.holds, WAtom.denote_agree h _ hc.1, WAtom.denote_agree h _ hc.2] using hh
 
 theorem UB.holds_agree {ks : List Nat} {env env' : Env Γ} (h : AgreeOff ks env env') {u : UB Γ}
     (hu : u.hits ks = false) {n : Nat} (hh : u.holds n env) : u.holds n env' := by
-  simpa [UB.holds, Atom.denote_agree h _ hu] using hh
+  simpa [UB.holds, WAtom.denote_agree h _ hu] using hh
 
 /-! ## Abstract values -/
 
@@ -227,10 +287,15 @@ structure AVal (Γ : List Ty) where
   f : List (Cmp Γ) := []
   ub : List (UB Γ) := []
 
+/-- A word type, `u64` or `usize`, holds a `UInt64`. -/
+theorem _root_.Millipede.Ty.wordCarrier {t : Ty} (h : t = .u64 ∨ t = .usize) :
+    t.carrier = UInt64 := by
+  rcases h with rfl | rfl <;> rfl
+
 /-- The meaning of an abstract value, for a value of any type. -/
 def AVal.sat (a : AVal Γ) (env : Env Γ) {t : Ty} (v : t.carrier) : Prop :=
-  (∀ h : t = .u64, a.w.mem (cast (congrArg Ty.carrier h) v : UInt64).toNat ∧
-    ∀ u ∈ a.ub, u.holds (cast (congrArg Ty.carrier h) v : UInt64).toNat env) ∧
+  (∀ h : t = .u64 ∨ t = .usize, a.w.mem (cast (Ty.wordCarrier h) v : UInt64).toNat ∧
+    ∀ u ∈ a.ub, u.holds (cast (Ty.wordCarrier h) v : UInt64).toNat env) ∧
   (∀ h : t = .u8, a.b.mem (cast (congrArg Ty.carrier h) v : UInt8).toNat) ∧
   (∀ h : t = .bool, ((cast (congrArg Ty.carrier h) v : Bool) = true → ∀ c ∈ a.t, c.holds env) ∧
     ((cast (congrArg Ty.carrier h) v : Bool) = false → ∀ c ∈ a.f, c.holds env))
@@ -244,14 +309,14 @@ def AVal.ofBool (t f : List (Cmp Γ)) : AVal Γ := { t, f }
 
 theorem AVal.sat_top (env : Env Γ) {t : Ty} (v : t.carrier) : (({} : AVal Γ)).sat env v := by
   refine ⟨fun h => ?_, fun h => ?_, fun h => ?_⟩
-  · subst h; exact ⟨Itv.mem_top (UInt64.toNat_lt _), by simp⟩
+  · exact ⟨Itv.mem_top (UInt64.toNat_lt _), by simp⟩
   · subst h; exact Itv.mem_top8 (UInt8.toNat_lt _)
   · subst h; simp
 
 theorem AVal.sat_ofW {w : Itv} {ub : List (UB Γ)} {env : Env Γ} {v : UInt64} :
     (AVal.ofW w ub).sat env (t := .u64) v ↔ w.mem v.toNat ∧ ∀ u ∈ ub, u.holds v.toNat env := by
   constructor
-  · intro h; simpa [AVal.ofW] using h.1 rfl
+  · intro h; simpa [AVal.ofW] using h.1 (.inl rfl)
   · intro h
     refine ⟨fun _ => by simpa [AVal.ofW] using h, fun hh => ?_, fun hh => ?_⟩
     · exact Itv.mem_top8 (UInt8.toNat_lt _)
@@ -276,7 +341,29 @@ theorem AVal.sat_ofBool {t f : List (Cmp Γ)} {env : Env Γ} {v : Bool} :
 
 /-- The `U64` part of a description. -/
 theorem AVal.sat_w {a : AVal Γ} {env : Env Γ} {v : UInt64} (h : a.sat env (t := .u64) v) :
-    a.w.mem v.toNat ∧ ∀ u ∈ a.ub, u.holds v.toNat env := by simpa using h.1 rfl
+    a.w.mem v.toNat ∧ ∀ u ∈ a.ub, u.holds v.toNat env := by simpa using h.1 (.inl rfl)
+
+/-- The size part of a description, which is its word part. -/
+theorem AVal.sat_wS {a : AVal Γ} {env : Env Γ} {v : Word} (h : a.sat env (t := .usize) v) :
+    a.w.mem v.toNat ∧ ∀ u ∈ a.ub, u.holds v.toNat env := by simpa using h.1 (.inr rfl)
+
+/-- A size type is not a byte or `Bool` type, because its shape is a 64-bit word. -/
+theorem _root_.Millipede.Ty.shape_w64 {t t' : Ty} (h : t = t') (ht : t.data.shape = .word .w64)
+    (ht' : t'.data.shape ≠ .word .w64) : False := by
+  subst h; exact ht' ht
+
+/-- A description holds of a size exactly when it holds of the same value as a word. -/
+theorem AVal.sat_usize_iff {a : AVal Γ} {env : Env Γ} {v : UInt64} :
+    a.sat env (t := .usize) v ↔ a.sat env (t := .u64) v := by
+  constructor
+  · intro h
+    exact ⟨fun _ => by simpa using h.1 (.inr rfl),
+      fun hh => (Ty.shape_w64 hh rfl (by intro h; cases h)).elim,
+      fun hh => (Ty.shape_w64 hh rfl (by intro h; cases h)).elim⟩
+  · intro h
+    exact ⟨fun _ => by simpa using h.1 (.inl rfl),
+      fun hh => (Ty.shape_w64 hh rfl (by intro h; cases h)).elim,
+      fun hh => (Ty.shape_w64 hh rfl (by intro h; cases h)).elim⟩
 
 theorem AVal.sat_b {a : AVal Γ} {env : Env Γ} {v : UInt8} (h : a.sat env (t := .u8) v) :
     a.b.mem v.toNat := by simpa using h.2.1 rfl
@@ -352,11 +439,12 @@ def litV {t : Ty} (v : t.carrier) : AVal Γ :=
 
 theorem litV_sat {t : Ty} (v : t.carrier) (env : Env Γ) : (litV v : AVal Γ).sat env v := by
   refine ⟨fun h => ?_, fun h => ?_, fun h => ?_⟩
-  · subst h
-    refine ⟨?_, by simp [litV]⟩
-    simp only [litV, cast_eq]
-    show (Itv.pt (natOfBytes (natBytes 8 v.toNat))).mem _
-    rw [natOfBytes_natBytes, Nat.mod_eq_of_lt (UInt64.toNat_lt v)]; exact Itv.mem_pt _
+  · refine ⟨?_, by simp [litV]⟩
+    rcases h with rfl | rfl <;> simp only [litV, cast_eq]
+    · show (Itv.pt (natOfBytes (natBytes 8 v.toNat))).mem _
+      rw [natOfBytes_natBytes, Nat.mod_eq_of_lt (UInt64.toNat_lt v)]; exact Itv.mem_pt _
+    · show (Itv.pt (natOfBytes (natBytes 8 v.toNat))).mem _
+      rw [natOfBytes_natBytes, Nat.mod_eq_of_lt (UInt64.toNat_lt v)]; exact Itv.mem_pt _
   · subst h
     simp only [litV, cast_eq]
     show (Itv.pt (natOfBytes (natBytes 1 v.toNat))).mem _
@@ -466,14 +554,18 @@ theorem sat_setv {A : AEnv Γ} {env : Env Γ} {s : Ty} (m : Mem s Γ) {a : AVal 
 /-! ### Reading atoms -/
 
 /-- The interval of a word atom. -/
-def atomW (A : AEnv Γ) : Atom Γ .u64 → Itv
-  | .var m => (A.get m.idx).w
-  | .lit v => Itv.pt v.toNat
+def atomW (A : AEnv Γ) : WAtom Γ → Itv
+  | .u64 (.var m) => (A.get m.idx).w
+  | .u64 (.lit v) => Itv.pt v.toNat
+  | .size (.var m) => (A.get m.idx).w
+  | .size (.lit v) => Itv.pt v.toNat
 
 /-- The upper bounds of a word atom. -/
-def atomUB (A : AEnv Γ) : Atom Γ .u64 → List (UB Γ)
-  | .var m => (A.get m.idx).ub
-  | .lit _ => []
+def atomUB (A : AEnv Γ) : WAtom Γ → List (UB Γ)
+  | .u64 (.var m) => (A.get m.idx).ub
+  | .u64 (.lit _) => []
+  | .size (.var m) => (A.get m.idx).ub
+  | .size (.lit _) => []
 
 /-- The description of an atom of any type. -/
 def atomV {t : Ty} (A : AEnv Γ) : Atom Γ t → AVal Γ
@@ -486,17 +578,21 @@ theorem atomV_sat {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) {t : Ty} (a : At
   | var m => exact hA.1 m
   | lit v => exact litV_sat v env
 
-theorem atomW_mem {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) (a : Atom Γ .u64) :
+theorem atomW_mem {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) (a : WAtom Γ) :
     (A.atomW a).mem (a.denote env).toNat := by
-  cases a with
-  | var m => exact (AVal.sat_w (hA.1 m)).1
-  | lit v => exact Itv.mem_pt _
+  rcases a with (m | v) | (m | v)
+  · exact (AVal.sat_w (hA.1 m)).1
+  · exact Itv.mem_pt _
+  · exact (AVal.sat_wS (hA.1 m)).1
+  · exact Itv.mem_pt _
 
-theorem atomUB_holds {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) (a : Atom Γ .u64) :
+theorem atomUB_holds {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) (a : WAtom Γ) :
     ∀ u ∈ A.atomUB a, u.holds (a.denote env).toNat env := by
-  cases a with
-  | var m => exact (AVal.sat_w (hA.1 m)).2
-  | lit v => simp [atomUB]
+  rcases a with (m | v) | (m | v)
+  · exact (AVal.sat_w (hA.1 m)).2
+  · simp [atomUB]
+  · exact (AVal.sat_wS (hA.1 m)).2
+  · simp [atomUB]
 
 /-- Whether comparison `c` is known on the path. -/
 def has (A : AEnv Γ) (c : Cmp Γ) : Bool :=
@@ -507,24 +603,26 @@ theorem has_holds {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) {c : Cmp Γ} (h 
   simp only [has, List.any_eq_true, Bool.and_eq_true, beq_iff_eq] at h
   obtain ⟨c', hc', ⟨⟨ho, ha⟩, hb⟩⟩ := h
   have := hA.2 c' hc'
-  simpa [Cmp.holds, ho, Atom.beq_denote ha, Atom.beq_denote hb] using this
+  simpa [Cmp.holds, ho, WAtom.beq_denote ha, WAtom.beq_denote hb] using this
 
 /-! ### Refinement by a comparison -/
 
 /-- Narrow the interval of a word variable to `J`. A literal is left unchanged. -/
-def narrow (x : Atom Γ .u64) (J : Itv) (A : AEnv Γ) : AEnv Γ :=
+def narrow (x : WAtom Γ) (J : Itv) (A : AEnv Γ) : AEnv Γ :=
   match x with
-  | .var m => A.setv m.idx { A.get m.idx with w := (A.get m.idx).w.meet J }
-  | .lit _ => A
+  | .u64 (.var m) => A.setv m.idx { A.get m.idx with w := (A.get m.idx).w.meet J }
+  | .size (.var m) => A.setv m.idx { A.get m.idx with w := (A.get m.idx).w.meet J }
+  | .u64 (.lit _) | .size (.lit _) => A
 
-theorem sat_narrow {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) (x : Atom Γ .u64) {J : Itv}
+theorem sat_narrow {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) (x : WAtom Γ) {J : Itv}
     (hJ : J.mem (x.denote env).toNat) : (A.narrow x J).sat env := by
-  cases x with
-  | lit => exact hA
-  | var m =>
-    refine sat_setv m hA ⟨fun h => ?_, (hA.1 m).2.1, (hA.1 m).2.2⟩
-    cases h
-    exact ⟨Itv.mem_meet (AVal.sat_w (hA.1 m)).1 hJ, (AVal.sat_w (hA.1 m)).2⟩
+  rcases x with (m | _) | (m | _)
+  · refine sat_setv m hA ⟨fun h => ?_, (hA.1 m).2.1, (hA.1 m).2.2⟩
+    simpa using ⟨Itv.mem_meet (AVal.sat_w (hA.1 m)).1 hJ, (AVal.sat_w (hA.1 m)).2⟩
+  · exact hA
+  · refine sat_setv m hA ⟨fun h => ?_, (hA.1 m).2.1, (hA.1 m).2.2⟩
+    simpa using ⟨Itv.mem_meet (AVal.sat_wS (hA.1 m)).1 hJ, (AVal.sat_wS (hA.1 m)).2⟩
+  · exact hA
 
 /-- Assume that `c` holds, recording it and narrowing the intervals of its variables. -/
 def assume (c : Cmp Γ) (A : AEnv Γ) : AEnv Γ :=

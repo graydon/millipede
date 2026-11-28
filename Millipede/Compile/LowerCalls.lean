@@ -1178,7 +1178,7 @@ theorem conf_k {Γ : List Ty} {t u : Ty} {e : Exp [] Γ t} {k : Exp [] Γ u} {tm
 
 /-- The case of `s.put i a; k`. -/
 theorem msound_put {Γ : List Ty} {t : Ty} {n' : Nat} {u : Ty} (p : Place Γ (.slots t n'))
-    (i : Atom Γ .u64) (a : Atom Γ t) (k : Exp [] Γ u) (hc : p.contig = true) (ih : MSoundAt κ ω k) :
+    (i : Atom Γ .usize) (a : Atom Γ t) (k : Exp [] Γ u) (hc : p.contig = true) (ih : MSoundAt κ ω k) :
     MSoundAt κ ω (.put p i a k) := by
   refine .intro fun tm L W ρ S n d bp env kk f h w c H => ?_
   have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above
@@ -1248,7 +1248,7 @@ theorem msound_put {Γ : List Ty} {t : Ty} {n' : Nat} {u : Ty} (p : Place Γ (.s
 
 /-- The case of `let x := s.take i; k`. -/
 theorem msound_take {Γ : List Ty} {t : Ty} {n' : Nat} {u : Ty} [Inhabited t.carrier]
-    (p : Place Γ (.slots t n')) (i : Atom Γ .u64) (k : Exp [] (t :: Γ) u) (hc : p.contig = true)
+    (p : Place Γ (.slots t n')) (i : Atom Γ .usize) (k : Exp [] (t :: Γ) u) (hc : p.contig = true)
     (ih : MSoundAt κ ω k) : MSoundAt κ ω (.take p i k) := by
   refine .intro fun tm L W ρ S n d bp env kk f h w c H => ?_
   have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above

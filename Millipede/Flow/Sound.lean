@@ -650,19 +650,19 @@ theorem loop_sound {σ : Type} (R : σ → σ → Prop) {ℓ : L} (hℓ : lo o �
 from environments and worlds that agree for the observer. -/
 theorem loop_agree {ω₁ ω₂ : Oracle} (_hω : OAgree o pol ω₁ ω₂) {Γ ts : List Ty} {s : Ty} {pc : L}
     {Λ Λi : LEnv L Γ} {n : Nat} {cs : Carry Γ ts} {init : Atom Γ s}
-    {c : Exp [] (.u64 :: s :: Γ) .bool} {body : Exp [] (.u64 :: s :: Γ) (.pair s (.tup ts))}
+    {c : Exp [] (.usize :: s :: Γ) .bool} {body : Exp [] (.usize :: s :: Γ) (.pair s (.tup ts))}
     {ra : RL L s} {rc0 rc : RL L (Ty.tup ts)} {ℓ : L}
     (hinit : ALab Λ init ra) (hcr : CarryRead Λ cs rc0) (hle : RL.Le rc0 rc)
     (hcw : CarryWB Λ cs rc Λi)
     (hc : Flows pol cap (Lat.join pc ℓ) (.cons (.whole Lat.bot) (.cons ra Λi)) c (.whole ℓ))
     (hb : Flows pol cap (Lat.join pc ℓ) (.cons (.whole Lat.bot) (.cons ra Λi)) body (.pair ra rc))
     (hra : RL.Le (.whole ℓ) ra) (hrc : RL.Le (.whole ℓ) rc)
-    (ihc : ∀ {e₁ e₂ : Env (.u64 :: s :: Γ)} {w₁ w₂ : World},
+    (ihc : ∀ {e₁ e₂ : Env (.usize :: s :: Γ)} {w₁ w₂ : World},
       EnvAgree o (.cons (.whole Lat.bot) (.cons ra Λi)) e₁ e₂ → WAgree o pol w₁ w₂ →
       Outcome (c.elog pol.endorsers ω₁ e₁ w₁) (c.elog pol.endorsers ω₂ e₂ w₂)
         (RL.Agree o (.whole ℓ) (c.denote ω₁ .nil e₁ w₁).1 (c.denote ω₂ .nil e₂ w₂).1 ∧
           WAgree o pol (c.denote ω₁ .nil e₁ w₁).2 (c.denote ω₂ .nil e₂ w₂).2))
-    (ihb : ∀ {e₁ e₂ : Env (.u64 :: s :: Γ)} {w₁ w₂ : World},
+    (ihb : ∀ {e₁ e₂ : Env (.usize :: s :: Γ)} {w₁ w₂ : World},
       EnvAgree o (.cons (.whole Lat.bot) (.cons ra Λi)) e₁ e₂ → WAgree o pol w₁ w₂ →
       Outcome (body.elog pol.endorsers ω₁ e₁ w₁) (body.elog pol.endorsers ω₂ e₂ w₂)
         (RL.Agree o (.pair ra rc) (body.denote ω₁ .nil e₁ w₁).1 (body.denote ω₂ .nil e₂ w₂).1 ∧
@@ -694,7 +694,7 @@ theorem loop_agree {ω₁ ω₂ : Oracle} (_hω : OAgree o pol ω₁ ω₂) {Γ 
           (fun i st w => body.denote ω₂ .nil (.cons i (.cons st.1 (cs.set e₂ st.2))) w)
           n 0 (init.denote e₂, cs.get e₂) w₂).2) := by
   have hR : ∀ st₁ st₂, RL.Agree o (.pair ra rc) st₁ st₂ →
-      ∀ i : UInt64, EnvAgree o (.cons (t := Ty.u64) (.whole Lat.bot) (.cons ra Λi))
+      ∀ i : UInt64, EnvAgree o (.cons (t := Ty.usize) (.whole Lat.bot) (.cons ra Λi))
         (.cons i (.cons st₁.1 (cs.set e₁ st₁.2))) (.cons i (.cons st₂.1 (cs.set e₂ st₂.2))) :=
     fun st₁ st₂ h i => .cons (RL.Agree.refl _ _) (.cons h.1 (hcw.agree he h.2))
   by_cases hl : lo o ℓ

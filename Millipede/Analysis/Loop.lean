@@ -101,7 +101,7 @@ theorem Cand.init_sat {Δ Δ' : List Ty} {c : Cand} {a : AVal Δ} (hc : c.init a
 
 /-- One iteration keeps a candidate, since the handed-back value, described by `o` in the body
 whose counter is `j`, is described at `j + 1`. -/
-theorem Cand.ok_step {Δ Δ' : List Ty} {c : Cand} {o : AVal (.u64 :: Δ)} (hc : c.ok o = true)
+theorem Cand.ok_step {Δ Δ' : List Ty} {c : Cand} {o : AVal (.usize :: Δ)} (hc : c.ok o = true)
     {j : Nat} {e : Env Δ} {e' : Env Δ'} {t : Ty} {v : t.carrier}
     (hj : j < 2 ^ 64) (h : o.sat (.cons (UInt64.ofNat j) e) v) : (c.atJ (j + 1) : AVal Δ').sat e' v := by
   simp only [Cand.ok, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq, List.any_eq_true] at hc
@@ -114,16 +114,18 @@ theorem Cand.ok_step {Δ Δ' : List Ty} {c : Cand} {o : AVal (.u64 :: Δ)} (hc :
   rcases hg with hg | ⟨u, hu, ⟨hy, hc0⟩, hd⟩
   · have := Nat.zero_le (c.d * j); omega
   · have hub := (h.1 hh).2 u hu
-    rcases u with ⟨c0, d, (y | y)⟩
-    · simp only [Atom.idx0, beq_iff_eq] at hy
+    rcases u with ⟨c0, d, (y | y) | (y | y)⟩
+    · simp [WAtom.idx0] at hy
+    · simp [WAtom.idx0] at hy
+    · simp only [WAtom.idx0, Atom.idx0, beq_iff_eq] at hy
       obtain ⟨-, hm⟩ := Mem.eq_of_idx y Mem.here (by simpa [Mem.idx] using hy)
       cases hm
-      simp only [UB.holds, Atom.denote, Env.get_here, UInt64.toNat_ofNat',
+      simp only [UB.holds, WAtom.denote, Atom.denote, Env.get_here, UInt64.toNat_ofNat',
         Nat.mod_eq_of_lt hj] at hub
       have := Nat.mul_le_mul_right j hd
       dsimp only at hd hc0 this
       omega
-    · simp [Atom.idx0] at hy
+    · simp [WAtom.idx0, Atom.idx0] at hy
 
 /-! ## Carried variables -/
 
@@ -176,7 +178,7 @@ theorem CandsSat.mono {j j' : Nat} (hj : j ≤ j') : ∀ {cc : List Cand} {ts : 
   | _ :: _, _ :: _, _, h => ⟨Cand.atJ_mono hj h.1, CandsSat.mono hj h.2⟩
 
 theorem candsOk_step {Δ : List Ty} {j : Nat} (hj : j < 2 ^ 64) {e : Env Δ} :
-    ∀ {cc : List Cand} {ts : List Ty} {os : List (AVal (.u64 :: Δ))} {vs : (Ty.tup ts).carrier},
+    ∀ {cc : List Cand} {ts : List Ty} {os : List (AVal (.usize :: Δ))} {vs : (Ty.tup ts).carrier},
       candsOk cc os = true → TupSat (.cons (UInt64.ofNat j) e) os ts vs →
       CandsSat (j + 1) cc ts vs
   | [], _, _, _, _, _ => trivial
@@ -207,11 +209,11 @@ theorem AEnv.sat_setv' {Δ : List Ty} {A : AEnv Δ} {env : Env Δ} {k : Nat} {a 
   · exact hA.1 m'
 
 /-- Adding a growth bound `≤ c0 + d · counter` to variable `pos` keeps the environment satisfied. -/
-theorem sat_addUB {Δ : List Ty} {A : AEnv (.u64 :: Δ)} {E : Env (.u64 :: Δ)} (hA : A.sat E)
+theorem sat_addUB {Δ : List Ty} {A : AEnv (.usize :: Δ)} {E : Env (.usize :: Δ)} (hA : A.sat E)
     {pos : Nat} {c : Cand}
-    (hb : ∀ {t : Ty} (m : Mem t (.u64 :: Δ)), m.idx = pos → ∀ h : t = .u64,
-      (cast (congrArg Ty.carrier h) (E.get m) : UInt64).toNat ≤
-        c.c0 + c.d * (E.get .here : UInt64).toNat) :
+    (hb : ∀ {t : Ty} (m : Mem t (.usize :: Δ)), m.idx = pos → ∀ h : t = .u64 ∨ t = .usize,
+      (cast (Ty.wordCarrier h) (E.get m) : UInt64).toNat ≤
+        c.c0 + c.d * (E.get .here : Word).toNat) :
     (A.addUB pos c).sat E := by
   refine AEnv.sat_setv' hA fun m hm => ?_
   have h0 := hA.1 m
@@ -224,13 +226,13 @@ theorem sat_addUB {Δ : List Ty} {A : AEnv (.u64 :: Δ)} {E : Env (.u64 :: Δ)} 
 
 /-- The bound of a value described by a candidate at iteration `j`. -/
 theorem Cand.atJ_bound {Δ : List Ty} {c : Cand} {j : Nat} {e : Env Δ} {t : Ty} {v : t.carrier}
-    (h : (c.atJ j : AVal Δ).sat e v) (hh : t = .u64) :
-    (cast (congrArg Ty.carrier hh) v : UInt64).toNat ≤ c.c0 + c.d * j := by
+    (h : (c.atJ j : AVal Δ).sat e v) (hh : t = .u64 ∨ t = .usize) :
+    (cast (Ty.wordCarrier hh) v : UInt64).toNat ≤ c.c0 + c.d * j := by
   have := (h.1 hh).1; simp only [Cand.atJ, Itv.mem] at this; omega
 
 theorem sat_addUBs {s : Ty} {E0 : Env Γ} {x : s.carrier} {j : Nat} (hj : j < 2 ^ 64)
     {ts : List Ty} (cs : Carry Γ ts) :
-    ∀ (cc : List Cand) (vs : (Ty.tup ts).carrier) (A : AEnv (.u64 :: s :: Γ)),
+    ∀ (cc : List Cand) (vs : (Ty.tup ts).carrier) (A : AEnv (.usize :: s :: Γ)),
       A.sat (.cons (UInt64.ofNat j) (.cons x E0)) → CarryHolds E0 cs vs → CandsSat j cc ts vs →
       (A.addUBs cs cc).sat (.cons (UInt64.ofNat j) (.cons x E0)) := by
   induction cs with
@@ -258,9 +260,9 @@ theorem sat_bodyA {A : AEnv Γ} {env : Env Γ} (hA : A.sat env) {s : Ty} {ts : L
   have hj : j < 2 ^ 64 := by omega
   have h1 := sat_stateA hA cs hd (Cand.atJ_mono (j' := n - 1) (by omega) ha)
     (CandsSat.mono (j' := n - 1) (by omega) hc)
-  have h2 := AEnv.sat_push (x := UInt64.ofNat j) (a := AVal.ofW ⟨0, n - 1⟩) h1
-    (AVal.sat_ofW.mpr ⟨by simp only [Itv.mem, UInt64.toNat_ofNat', Nat.mod_eq_of_lt hj]; omega,
-      by simp⟩)
+  have h2 := AEnv.sat_push (s := .usize) (x := UInt64.ofNat j) (a := AVal.ofW ⟨0, n - 1⟩) h1
+    (AVal.sat_usize_iff.mpr (AVal.sat_ofW.mpr
+      ⟨by simp only [Itv.mem, UInt64.toNat_ofNat', Nat.mod_eq_of_lt hj]; omega, by simp⟩))
   refine sat_addUBs hj cs cc st.2 _ (sat_addUB h2 fun m hm hh => ?_)
     (Carry.holds_set cs hd env st.2) hc
   rcases m with _ | _ | m

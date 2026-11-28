@@ -333,13 +333,13 @@ theorem Exp.run_case {Γ : List Ty} {t p q u : Ty} (s : Atom Γ t) (sp : Split t
   cases sp.split (s.denote env) <;> rfl
 
 theorem Exp.run_put {Γ : List Ty} {t : Ty} {n : Nat} {u : Ty} (p : Place Γ (.slots t n))
-    (i : Atom Γ .u64) (a : Atom Γ t) (k : Exp [] Γ u) (env : Env Γ) :
+    (i : Atom Γ .usize) (a : Atom Γ t) (k : Exp [] Γ u) (env : Env Γ) :
     (Exp.put p i a k).run env =
       k.run (p.set env (Slots.setCell (p.get env) (i.denote env).toNat (some (a.denote env)))) :=
   rfl
 
 theorem Exp.run_take {Γ : List Ty} {t : Ty} {n : Nat} {u : Ty} [Inhabited t.carrier]
-    (p : Place Γ (.slots t n)) (i : Atom Γ .u64) (k : Exp [] (t :: Γ) u) (env : Env Γ) :
+    (p : Place Γ (.slots t n)) (i : Atom Γ .usize) (k : Exp [] (t :: Γ) u) (env : Env Γ) :
     (Exp.take p i k).run env =
       k.run (.cons (((p.get env : Slots _ _).cell (i.denote env).toNat).getD default)
         (p.set env (Slots.setCell (p.get env) (i.denote env).toNat none))) := rfl
@@ -538,6 +538,27 @@ theorem Prim.denote_wordOfU64 (x : UInt64) :
 theorem Prim.denote_wordToU64 (x : Word) :
     Prim.denote .wordToU64 (.cons x .nil) = x := rfl
 
+theorem Prim.denote_addWrap (x y : Word) :
+    Prim.denote .addWrap (.cons x (.cons y .nil)) = x + y := rfl
+
+theorem Prim.denote_subWrap (x y : Word) :
+    Prim.denote .subWrap (.cons x (.cons y .nil)) = x - y := rfl
+
+theorem Prim.denote_mulWrap (x y : Word) :
+    Prim.denote .mulWrap (.cons x (.cons y .nil)) = x * y := rfl
+
+theorem Prim.denote_divWrap (x y : Word) :
+    Prim.denote .divWrap (.cons x (.cons y .nil)) = x / y := rfl
+
+theorem Prim.denote_modWrap (x y : Word) :
+    Prim.denote .modWrap (.cons x (.cons y .nil)) = x % y := rfl
+
+theorem Prim.denote_wordOfU64Wrap (x : UInt64) :
+    Prim.denote .wordOfU64Wrap (.cons x .nil) = x := rfl
+
+theorem Prim.denote_wordToU8Wrap (x : Word) :
+    Prim.denote .wordToU8Wrap (.cons x .nil) = x.toUInt8 := rfl
+
 theorem Prim.denote_wordOfU8 (x : UInt8) :
     Prim.denote .wordOfU8 (.cons x .nil) = x.toUInt64 := rfl
 
@@ -655,13 +676,13 @@ theorem Exp.denoteM_case (ω : Oracle) {Γ : List Ty} {t p q u : Ty} (s : Atom �
   cases sp.split (s.denote env) <;> rfl
 
 theorem Exp.denoteM_put (ω : Oracle) {Γ : List Ty} {t : Ty} {n : Nat} {u : Ty}
-    (p : Place Γ (.slots t n)) (i : Atom Γ .u64) (a : Atom Γ t) (k : Exp [] Γ u) (env : Env Γ) :
+    (p : Place Γ (.slots t n)) (i : Atom Γ .usize) (a : Atom Γ t) (k : Exp [] Γ u) (env : Env Γ) :
     (Exp.put p i a k).denoteM ω env =
       k.denoteM ω
         (p.set env (Slots.setCell (p.get env) (i.denote env).toNat (some (a.denote env)))) := rfl
 
 theorem Exp.denoteM_take (ω : Oracle) {Γ : List Ty} {t : Ty} {n : Nat} {u : Ty}
-    [Inhabited t.carrier] (p : Place Γ (.slots t n)) (i : Atom Γ .u64) (k : Exp [] (t :: Γ) u)
+    [Inhabited t.carrier] (p : Place Γ (.slots t n)) (i : Atom Γ .usize) (k : Exp [] (t :: Γ) u)
     (env : Env Γ) :
     (Exp.take p i k).denoteM ω env =
       k.denoteM ω (.cons (((p.get env : Slots _ _).cell (i.denote env).toNat).getD default)

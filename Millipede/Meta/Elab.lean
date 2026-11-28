@@ -1399,9 +1399,9 @@ partial def elabRefArg (ctx : Ctx) (a : Syntax) (excl toSlice : Bool) :
     -- The seeded bug `whole-short` leaves out the last element.
     let n' := if ← doMutant "whole-short" then mkApp2 (mkConst ``Nat.sub) n (toExpr 1) else n
     let len : SAtom := match STy.natOf? n' with
-      | some k => .lit .u64 (toExpr (UInt64.ofNat k))
-      | none => .lit .u64 (mkApp (mkConst ``UInt64.ofNat) n')
-    return (bs, .range p (.lit .u64 (toExpr (0 : UInt64))) len a, .slice e n)
+      | some k => .lit .usize (toExpr (UInt64.ofNat k))
+      | none => .lit .usize (mkApp (mkConst ``UInt64.ofNat) n')
+    return (bs, .range p (.lit .usize (toExpr (0 : UInt64))) len a, .slice e n)
   | _, _ => return (bs, p, t)
 where
   /-- Whether the root of `stx` is a variable in scope, so that `stx` names a place. -/
@@ -1466,7 +1466,7 @@ partial def elabSlice (ctx : Ctx) (stx a lo hi : Syntax) : M (Binds × SPlace ×
     | _, _ =>
       let (b₂, hiA, _) ← elabAtom ctx hi (some .usize)
       let len ← fresh
-      let lenE := AExp.prim ⟨``Prim.sub, [.usize, .usize], .usize⟩ [hiA, loA]
+      let lenE := AExp.prim ⟨``Prim.subWrap, [.usize, .usize], .usize⟩ [hiA, loA]
       return (bs ++ b₁ ++ b₂ ++ #[(len, .usize, lenE)], .range p loA (.var len .missing) stx,
         .slice e n)
 
@@ -1853,10 +1853,10 @@ partial def elabEOther (ctx : Ctx) (stx : Syntax) (exp? : Option STy) : M (AExp 
         expect stx exp? pw.out
         -- The seeded bug `size-sub-swap` swaps the operands of `-`, which Tests/Usize.lean catches.
         let swap := swap != (op == "-" && (← doMutant "size-sub-swap"))
-        -- The seeded bug `size-mul-wide` checks a product of sizes against `2^64` instead of
-        -- `Word.max`, which Tests/Usize.lean catches.
+        -- The seeded bug `size-mul-wide` multiplies sizes with the wrapping product, without the
+        -- check against `Word.max`, which Tests/Usize.lean catches.
         let pw := if op == "*" && (← doMutant "size-mul-wide") then
-          { pw with con := ``Prim.mulNuw } else pw
+          { pw with con := ``Prim.mulWrap } else pw
         return (wrap bs (.prim pw (if swap then [b, a] else [a, b])), pw.out)
       if t.isQty || tb.isQty then
         let out ← ofExceptAt stx (qtyBinOp op t tb)
@@ -3214,19 +3214,36 @@ partial def elabFor (j : DoJ) (ctx : Ctx) (stx : Syntax)
     | some (x, x', s, ia), _ => pure (x', x, s, ia)
     | none, some l => pure (l.name, l.srcName, l.ty, .var l.name .missing)
     | none, none => do let a ← fresh; pure (a, a, .unit, unitAtom)
-  -- The counter is the user's `i` when `lo` is 0, and otherwise a fresh `k` with `let i := k + lo`.
-  -- Core's counter is a size, and the user's `i` is a size unless the lower bound is a word.
+  -- Core's counter is a size `k`, and the user's `i` is a size unless the lower bound is a word.
+  -- The counter is the user's `i` when `i` is a size and `lo` is 0. Otherwise `i` is bound to
+  -- `k + lo`, with `k` first converted to a word when `i` is one, which costs no instruction.
   let zeroLo := lo? == some 0
   let ct : STy := if overW then .usize else .u64
+  let direct := zeroLo && overW
   let i' ← bindName ctx iSrc
-  let kc ← if zeroLo then pure i' else fresh
-  let ctxL := (if zeroLo then { mkLocal iSrc i' ct with bound := some cap }
-    else { name := kc, ty := ct : Local }) ::
+  let kc ← if direct then pure i' else fresh
+  let kw ← fresh
+  let ctxL := (if direct then { mkLocal iSrc i' ct with bound := some cap }
+    else { name := kc, ty := .usize : Local }) ::
       { mkLocal accSrc acc accTy (if accTy == .unit then .own else .ownMut) with } :: ctx
-  let ctxI := if zeroLo then ctxL else { mkLocal iSrc i' ct with bound := some cap } :: ctxL
-  let loA := if ← doMutant "lo-ignored" then SAtom.lit .u64 (toExpr (0 : UInt64)) else loA
-  let withI (e : AExp) : AExp := if zeroLo then e else
-    .let_ i' .missing ct (.prim ⟨``Prim.add, [ct, ct], ct⟩ [.var kc .missing, loA]) e
+  let ctxI := if direct then ctxL else { mkLocal iSrc i' ct with bound := some cap } :: ctxL
+  let loA := match loA with
+    | .lit _ e => SAtom.lit ct e
+    | a => a
+  let loA := if ← doMutant "lo-ignored" then SAtom.lit ct (toExpr (0 : UInt64)) else loA
+  let toW (x : Name) (e : AExp) : AExp :=
+    .let_ x .missing .u64 (.prim ⟨``Prim.wordToU64, [.usize], .u64⟩ [.var kc .missing]) e
+  -- A condition or body that does not name `i` is not given the binding.
+  let names (xs : List Syntax) : Bool := xs.any fun x =>
+    (x.find? fun t => t.isIdent &&
+      t.getId.eraseMacroScopes.components.head? == some iSrc.eraseMacroScopes).isSome
+  let withI (uses : Bool) (e : AExp) : AExp :=
+    if direct || !uses then e
+    else if overW then
+      .let_ i' .missing ct (.prim ⟨``Prim.addWrap, [ct, ct], ct⟩ [.var kc .missing, loA]) e
+    else if zeroLo then toW i' e
+    else toW kw (.let_ i' .missing ct (.prim ⟨``Prim.add, [ct, ct], ct⟩
+      [.var kw .missing, loA]) e)
   -- The condition tests the flags first, then the run-time bound, then the user's condition.
   let flagConds ← ((retVars?.filter (fun _ => hasReturn) |>.map (·.1)).toList ++ brk?.toList)
     |>.mapM fun z => do pure (← `(!$(mkIdentFrom stx z))).raw
@@ -3237,12 +3254,12 @@ partial def elabFor (j : DoJ) (ctx : Ctx) (stx : Syntax)
     | some p, ps => do
       let c ← ps.foldrM (fun q acc => `($(⟨q⟩) && $acc)) (⟨p⟩ : Term)
       let (ca, t) ← elabE ctxI c (some .bool)
-      pure (withI ca, t)
+      pure (withI (names parts) ca, t)
   -- The body.
   let lj : LoopJ := { acc, accTy, user, brk? }
   let j' : DoJ := { j with loop? := some lj, retVars?, join? := none, outer? := j.loop? }
   let (ba, _) ← elabSeq j' ctxI body (some (pure (endOf lj, accTy))) none true
-  let ba := withI ba
+  let ba := withI (names body) ba
   let loopA ← loopOf ctx stx n accTy accInit kc acc ca ba
   -- In the rest of the block an absorbed variable is the loop's result, and another accumulating
   -- variable is assigned it.
@@ -3500,7 +3517,7 @@ partial def emit (ctx : Ctx) (e : AExp) : MetaM (Expr × STy) := do
     let names := #[accName] ++ (← carried.toArray.mapM fun (z, _) => loopVarName z)
     loopNamesRef.modify (·.push names)
     let (ie, _) ← atomExpr ctx init
-    let ctx' := { name := i, ty := .u64 : Local } :: { name := acc, ty := s : Local } :: ctx
+    let ctx' := { name := i, ty := .usize : Local } :: { name := acc, ty := s : Local } :: ctx
     let (ce, _) ← emit ctx' c
     let (be, _) ← emit ctx' b
     let (ke, u) ← emit (bind x s) k
@@ -3605,7 +3622,9 @@ def primDenoteLemmas : List Name :=
    ``Prim.denote_addW, ``Prim.denote_subW, ``Prim.denote_mulW, ``Prim.denote_divW,
    ``Prim.denote_modW, ``Prim.denote_eqW, ``Prim.denote_neW, ``Prim.denote_ltW, ``Prim.denote_leW,
    ``Prim.denote_wordOfU64, ``Prim.denote_wordToU64, ``Prim.denote_wordOfU8,
-   ``Prim.denote_wordToU8]
+   ``Prim.denote_wordToU8, ``Prim.denote_addWrap, ``Prim.denote_subWrap, ``Prim.denote_mulWrap,
+   ``Prim.denote_divWrap, ``Prim.denote_modWrap, ``Prim.denote_wordOfU64Wrap,
+   ``Prim.denote_wordToU8Wrap]
 
 /-- Lemmas of the normal-form simp set common to both views. -/
 def commonLemmas : List Name :=

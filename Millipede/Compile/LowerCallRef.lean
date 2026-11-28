@@ -568,7 +568,7 @@ variable {κ : CostModel} {ω : Oracle} {L : Span}
 /-- Passing a slice of a contiguous base place `q`, an array or a view variable, stores the
 address of element `lo` at `bp + d`. Only the slot changes. -/
 theorem slicePass_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool} {n bp : Nat}
-    {env : Env Γ} (hl : Lay bp n Γ ρ S W) {t' : Ty} (T : Ty) (q : Place Γ t') (lo : Atom Γ .u64)
+    {env : Env Γ} (hl : Lay bp n Γ ρ S W) {t' : Ty} (T : Ty) (q : Place Γ t') (lo : Atom Γ .usize)
     (d : Nat) (f : Frame) (h : Heap) (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S)
     (hfe : FEnvRel f env ρ)
     (hc : q.contig = true) (hL : q.Lawful) (hnp : q.NotPair S) (hnq : q.IdxNH S)

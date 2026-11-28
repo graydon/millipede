@@ -210,7 +210,7 @@ theorem Flows.steps {ω₁ ω₂ : Oracle} (hω : OAgree o pol ω₁ ω₂) {b :
       ihc ihb ihk =>
     intro m e₁ e₂ w₁ w₂ he hw
     have hR : ∀ st₁ st₂, RL.Agree o (.pair ra rc) st₁ st₂ →
-        ∀ i : UInt64, EnvAgree o (.cons (t := Ty.u64) (.whole Lat.bot) (.cons ra Λi))
+        ∀ i : UInt64, EnvAgree o (.cons (t := Ty.usize) (.whole Lat.bot) (.cons ra Λi))
           (.cons i (.cons st₁.1 (cs.set e₁ st₁.2))) (.cons i (.cons st₂.1 (cs.set e₂ st₂.2))) :=
       fun st₁ st₂ h i => .cons (RL.Agree.refl _ _) (.cons h.1 (hcw.agree he h.2))
     have hl := lo_of_cap hob hcap

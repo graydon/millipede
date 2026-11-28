@@ -666,26 +666,26 @@ partial def pcheckLab (Λ : LC) (p : Expr) : FM Lab := do
   let p ← whnf p
   let xs := p.getAppArgs
   let some n := p.getAppFn.constName? | throwError "internal error: not a place{indentExpr p}"
-  let u64 := mkConst ``Ty.u64
+  let usz := mkConst ``Ty.usize
   match n with
   | ``Place.var => botLab
   | ``Place.field => pcheckLab Λ xs[3]!
-  | ``Place.index => joinL (← pcheckLab Λ xs[4]!) (← flat (← atomR Λ u64 xs[5]!).1 m!"an index")
+  | ``Place.index => joinL (← pcheckLab Λ xs[4]!) (← flat (← atomR Λ usz xs[5]!).1 m!"an index")
   | ``Place.slot =>
     joinLs [← pcheckLab Λ xs[4]!, ← flat (← pread Λ (← baseTy n xs) xs[4]!).1 m!"a cell",
-      ← flat (← atomR Λ u64 xs[5]!).1 m!"an index"]
-  | ``Place.range => joinLs [← pcheckLab Λ xs[3]!, ← flat (← atomR Λ u64 xs[4]!).1 m!"a bound",
-      ← flat (← atomR Λ u64 xs[5]!).1 m!"a bound"]
-  | ``Place.pair2 => joinLs [← pcheckLab Λ xs[4]!, ← flat (← atomR Λ u64 xs[5]!).1 m!"an index",
-      ← flat (← atomR Λ u64 xs[6]!).1 m!"an index"]
+      ← flat (← atomR Λ usz xs[5]!).1 m!"an index"]
+  | ``Place.range => joinLs [← pcheckLab Λ xs[3]!, ← flat (← atomR Λ usz xs[4]!).1 m!"a bound",
+      ← flat (← atomR Λ usz xs[5]!).1 m!"a bound"]
+  | ``Place.pair2 => joinLs [← pcheckLab Λ xs[4]!, ← flat (← atomR Λ usz xs[5]!).1 m!"an index",
+      ← flat (← atomR Λ usz xs[6]!).1 m!"an index"]
   | ``Place.rangeS =>
     let st := mkApp2 (mkConst ``Ty.slots) xs[1]! xs[2]!
     joinLs [← flat (← atomR Λ st (mkApp3 (mkConst ``Atom.var) Λ.gam st xs[3]!)).1 m!"a slice",
-      ← flat (← atomR Λ u64 xs[4]!).1 m!"a bound", ← flat (← atomR Λ u64 xs[5]!).1 m!"a bound"]
+      ← flat (← atomR Λ usz xs[4]!).1 m!"a bound", ← flat (← atomR Λ usz xs[5]!).1 m!"a bound"]
   | ``Place.pair2S =>
     let st := mkApp2 (mkConst ``Ty.slots) xs[1]! xs[2]!
     joinLs [← flat (← atomR Λ st (mkApp3 (mkConst ``Atom.var) Λ.gam st xs[4]!)).1 m!"a slice",
-      ← flat (← atomR Λ u64 xs[5]!).1 m!"an index", ← flat (← atomR Λ u64 xs[6]!).1 m!"an index"]
+      ← flat (← atomR Λ usz xs[5]!).1 m!"an index", ← flat (← atomR Λ usz xs[6]!).1 m!"an index"]
   | _ => throwError "internal error: not a place{indentExpr p}"
 
 /-- The derivation of `PCheck D Λ p l`. -/
@@ -693,33 +693,33 @@ partial def pcheck (Λ : LC) (t p : Expr) (l : Lab) : FM Expr := do
   let c ← read
   let p ← whnf p
   let xs := p.getAppArgs
-  let u64 := mkConst ``Ty.u64
+  let usz := mkConst ``Ty.usize
   let target := mkAppN (mkConst ``PCheck) #[c.L, c.inst, Λ.gam, Λ.env, t, p, l.e]
   let some n := p.getAppFn.constName? | throwError "internal error: not a place{indentExpr p}"
   match n with
   | ``Place.var => rule ``PCheck.var target #[]
   | ``Place.field => rule ``PCheck.field target #[← pcheck Λ xs[1]! xs[3]! l]
   | ``Place.index =>
-    rule ``PCheck.index target #[← pcheck Λ (← baseTy n xs) xs[4]! l, ← atomW Λ u64 xs[5]! l]
+    rule ``PCheck.index target #[← pcheck Λ (← baseTy n xs) xs[4]! l, ← atomW Λ usz xs[5]! l]
   | ``Place.slot =>
     let bt ← baseTy n xs
     let (rb, hb) ← pread Λ bt xs[4]!
     rule ``PCheck.slot target #[← pcheck Λ bt xs[4]! l, ← preadSub Λ bt xs[4]! rb (.whole l) hb,
-      ← atomW Λ u64 xs[5]! l]
+      ← atomW Λ usz xs[5]! l]
   | ``Place.range =>
     rule ``PCheck.range target #[← pcheck Λ (mkApp2 (mkConst ``Ty.arr) xs[1]! xs[2]!) xs[3]! l,
-      ← atomW Λ u64 xs[4]! l, ← atomW Λ u64 xs[5]! l]
+      ← atomW Λ usz xs[4]! l, ← atomW Λ usz xs[5]! l]
   | ``Place.pair2 =>
     rule ``PCheck.pair2 target #[← pcheck Λ (mkApp2 (mkConst ``Ty.arr) xs[1]! xs[2]!) xs[4]! l,
-      ← atomW Λ u64 xs[5]! l, ← atomW Λ u64 xs[6]! l]
+      ← atomW Λ usz xs[5]! l, ← atomW Λ usz xs[6]! l]
   | ``Place.rangeS =>
     let st := mkApp2 (mkConst ``Ty.slots) xs[1]! xs[2]!
     rule ``PCheck.rangeS target #[← atomW Λ st (mkApp3 (mkConst ``Atom.var) Λ.gam st xs[3]!) l,
-      ← atomW Λ u64 xs[4]! l, ← atomW Λ u64 xs[5]! l]
+      ← atomW Λ usz xs[4]! l, ← atomW Λ usz xs[5]! l]
   | ``Place.pair2S =>
     let st := mkApp2 (mkConst ``Ty.slots) xs[1]! xs[2]!
     rule ``PCheck.pair2S target #[← atomW Λ st (mkApp3 (mkConst ``Atom.var) Λ.gam st xs[4]!) l,
-      ← atomW Λ u64 xs[5]! l, ← atomW Λ u64 xs[6]! l]
+      ← atomW Λ usz xs[5]! l, ← atomW Λ usz xs[6]! l]
   | _ => throwError "internal error: not a place{indentExpr p}"
 
 /-! ## Calls and externs -/
@@ -802,6 +802,7 @@ partial def eInLab (Λ : LC) (args : Expr) : FM Lab := do
   let args ← whnf args
   let xs := args.getAppArgs
   let u64 := mkConst ``Ty.u64
+  let usz := mkConst ``Ty.usize
   let some n := args.getAppFn.constName? | throwError "internal error: not extern arguments"
   if n == ``EArgs.nil then return ← botLab
   if n == ``EArgs.word then
@@ -813,12 +814,12 @@ partial def eInLab (Λ : LC) (args : Expr) : FM Lab := do
     let bx := b.getAppArgs
     let aty := mkApp2 (mkConst ``Ty.arr) (mkConst ``Ty.u8) bx[1]!
     let la ← flat (← pread Λ aty bx[2]!).1 m!"an extern buffer"
-    let llo ← flat (← atomR Λ u64 bx[3]!).1 m!"a bound"
-    let llen ← flat (← atomR Λ u64 bx[4]!).1 m!"a bound"
+    let llo ← flat (← atomR Λ usz bx[3]!).1 m!"a bound"
+    let llen ← flat (← atomR Λ usz bx[4]!).1 m!"a bound"
     return ← joinLs [la, llo, llen, ← eInLab Λ xs[3]!]
   if n == ``EArgs.bufOut then return ← eInLab Λ xs[3]!
   if n == ``EArgs.sliceOut then
-    let lc ← flat (← atomR Λ u64 xs[5]!).1 m!"a capacity"
+    let lc ← flat (← atomR Λ usz xs[5]!).1 m!"a capacity"
     return ← joinL lc (← eInLab Λ xs[6]!)
   throwError "internal error: not extern arguments"
 
@@ -828,6 +829,7 @@ partial def eIn (Λ : LC) (ps args : Expr) (l : Lab) : FM Expr := do
   let args ← whnf args
   let xs := args.getAppArgs
   let u64 := mkConst ``Ty.u64
+  let usz := mkConst ``Ty.usize
   let target := mkAppN (mkConst ``EIn) #[c.L, c.inst, Λ.gam, Λ.env, ps, args, l.e]
   let some n := args.getAppFn.constName? | throwError "internal error: not extern arguments"
   match n with
@@ -840,11 +842,11 @@ partial def eIn (Λ : LC) (ps args : Expr) (l : Lab) : FM Expr := do
     let bx := b.getAppArgs
     let aty := mkApp2 (mkConst ``Ty.arr) (mkConst ``Ty.u8) bx[1]!
     let (ra, ha) ← pread Λ aty bx[2]!
-    rule ``EIn.bufSlice target #[← preadSub Λ aty bx[2]! ra (.whole l) ha, ← atomW Λ u64 bx[3]! l,
-      ← atomW Λ u64 bx[4]! l, ← eIn Λ xs[1]! xs[3]! l]
+    rule ``EIn.bufSlice target #[← preadSub Λ aty bx[2]! ra (.whole l) ha, ← atomW Λ usz bx[3]! l,
+      ← atomW Λ usz bx[4]! l, ← eIn Λ xs[1]! xs[3]! l]
   | ``EArgs.bufOut => rule ``EIn.bufOut target #[← eIn Λ xs[1]! xs[3]! l]
   | ``EArgs.sliceOut =>
-    rule ``EIn.sliceOut target #[← atomW Λ u64 xs[5]! l, ← eIn Λ xs[1]! xs[6]! l]
+    rule ``EIn.sliceOut target #[← atomW Λ usz xs[5]! l, ← eIn Λ xs[1]! xs[6]! l]
   | _ => throwError "internal error: not extern arguments"
 
 /-- The writes of an extern into its output slices, with bytes labelled `lb`. -/
@@ -852,7 +854,7 @@ partial def eFill (Λ₀ : LC) (ps args : Expr) (lb : Lab) (Λ : LC) : FM (LC ×
   let c ← read
   let args ← whnf args
   let xs := args.getAppArgs
-  let u64 := mkConst ``Ty.u64
+  let usz := mkConst ``Ty.usize
   let mk (Λ' : LC) := mkAppN (mkConst ``EFill)
     #[c.L, c.inst, Λ₀.gam, Λ₀.env, ps, args, lb.e, Λ.env, Λ'.env]
   let some n := args.getAppFn.constName? | throwError "internal error: not extern arguments"
@@ -867,12 +869,12 @@ partial def eFill (Λ₀ : LC) (ps args : Expr) (lb : Lab) (Λ : LC) : FM (LC ×
     let aty := mkApp2 (mkConst ``Ty.arr) (mkConst ``Ty.u8) xs[2]!
     let (a, lo) := (xs[3]!, xs[4]!)
     let (ra, ha) ← pread Λ aty a
-    let la ← joinLs [← flat ra m!"an output slice", ← flat (← atomR Λ₀ u64 lo).1 m!"a bound", lb]
+    let la ← joinLs [← flat ra m!"an output slice", ← flat (← atomR Λ₀ usz lo).1 m!"a bound", lb]
     let ha' ← preadSub Λ aty a ra (.whole la) ha
     let (Λ₁, hw) ← pwrite Λ aty a (.whole la)
     let (Λ', hs) ← eFill Λ₀ xs[1]! xs[6]! lb Λ₁
     return (Λ', ← rule ``EFill.sliceOut (mk Λ')
-      #[ha', ← atomW Λ₀ u64 lo la, ← leProofE lb.e la.e, hw, hs])
+      #[ha', ← atomW Λ₀ usz lo la, ← leProofE lb.e la.e, hw, hs])
   | _ => throwError "internal error: not extern arguments"
 
 /-- The tuple of the loop-carried variables, as a label. -/
@@ -1221,6 +1223,7 @@ partial def exprNode (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := do
   let xs := e.getAppArgs
   let some n := e.getAppFn.constName? | throwError "internal error: not a Core term{indentExpr e}"
   let u64 := mkConst ``Ty.u64
+  let usz := mkConst ``Ty.usize
   let done (t : Expr) (r : MRL) (cn : Name) (prems : Array Expr) : FM (MRL × Expr) := do
     return (r, ← rule cn (← mkFlows Λ t pc e r) prems)
   match n with
@@ -1386,20 +1389,20 @@ partial def exprNode (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := do
     let (t, nn, u, p, i, a, k) := (xs[2]!, xs[3]!, xs[4]!, xs[5]!, xs[6]!, xs[7]!, xs[8]!)
     let st := mkApp2 (mkConst ``Ty.slots) t nn
     let (rp, hp) ← pread Λ st p
-    let l ← joinLs [← flat rp m!"a cell write", ← flat (← atomR Λ u64 i).1 m!"an index",
+    let l ← joinLs [← flat rp m!"a cell write", ← flat (← atomR Λ usz i).1 m!"an index",
       ← flat (← atomR Λ t a).1 m!"a cell write"]
     let (Λ', hw) ← pwrite Λ st p (.whole l)
     let (rk, hk) ← expr pc Λ' k
-    done u rk ``Flows.put #[← preadSub Λ st p rp (.whole l) hp, ← atomW Λ u64 i l,
+    done u rk ``Flows.put #[← preadSub Λ st p rp (.whole l) hp, ← atomW Λ usz i l,
       ← atomW Λ t a l, hw, hk]
   | ``Exp.take =>
     let (t, nn, u, p, i, k) := (xs[2]!, xs[3]!, xs[4]!, xs[6]!, xs[7]!, xs[8]!)
     let st := mkApp2 (mkConst ``Ty.slots) t nn
     let (rp, hp) ← pread Λ st p
-    let l ← joinL (← flat rp m!"a cell") (← flat (← atomR Λ u64 i).1 m!"an index")
+    let l ← joinL (← flat rp m!"a cell") (← flat (← atomR Λ usz i).1 m!"an index")
     let (Λ', hw) ← pwrite Λ st p (.whole l)
     let (rk, hk) ← expr pc (← Λ'.cons t (.whole l) "a cell's value") k
-    done u rk ``Flows.take #[← preadSub Λ st p rp (.whole l) hp, ← atomW Λ u64 i l, hw, hk]
+    done u rk ``Flows.take #[← preadSub Λ st p rp (.whole l) hp, ← atomW Λ usz i l, hw, hk]
   | ``Exp.borrowShr =>
     let (t, u, v, p, body, k) := (xs[2]!, xs[3]!, xs[4]!, xs[5]!, xs[6]!, xs[7]!)
     let (rp, hp) ← pread Λ t p
@@ -1493,7 +1496,7 @@ partial def exprNode (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := do
       if fuel == 0 then throwError "the labels of a loop do not settle"
       fuel := fuel - 1
       let (Λi, _) ← carryWB Λ ts cs rc
-      let Λb ← (← Λi.cons s ra "a loop's accumulator").cons u64 (.whole (← botLab)) "a counter"
+      let Λb ← (← Λi.cons s ra "a loop's accumulator").cons usz (.whole (← botLab)) "a counter"
       let pc' ← joinL pc lc
       let (rcnd, _) ← expr pc' Λb cnd
       let lc' ← joinL lc (← flat rcnd m!"a loop condition")
@@ -1505,7 +1508,7 @@ partial def exprNode (pc : Lab) (Λ : LC) (e : Expr) : FM (MRL × Expr) := do
       (lc, ra, rc) := (lc', ra', rc')
     ctCheck lc "a loop condition"
     let (Λi, hcw) ← carryWB Λ ts cs rc
-    let Λb ← (← Λi.cons s ra "a loop's accumulator").cons u64 (.whole (← botLab)) "a counter"
+    let Λb ← (← Λi.cons s ra "a loop's accumulator").cons usz (.whole (← botLab)) "a counter"
     let pc' ← joinL pc lc
     let (rcnd, hc) ← expr pc' Λb cnd
     let (rb, hb) ← expr pc' Λb body

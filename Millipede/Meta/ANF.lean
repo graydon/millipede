@@ -561,7 +561,7 @@ partial def AExp.check : AExp → List NB → ChkM (List NB)
       throw (ref, s!"the loop condition must not move or borrow anything, but it uses\
         {who.getD " a variable"} that way")
     let names := carried.map (·.1)
-    let bi := NB.fresh i .own .u64 :: NB.fresh acc .own s :: stCarry names false st
+    let bi := NB.fresh i .own .usize :: NB.fresh acc .own s :: stCarry names false st
     let sb ← body.check bi
     unless sameSt (sb.drop 2) (stCarry names true st) do
       throw (ref, if carried.isEmpty then "the loop body must not move a variable bound outside the loop"

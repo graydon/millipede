@@ -183,7 +183,7 @@ theorem slots_set_rel (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S)
 `lo + len` are full. Its `len` elements from `A' = A + lo · size` lie inside the variable's
 storage, below the watermark, and represent its view. -/
 theorem rangeS_facts (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S) {T : Ty} {N : Nat}
-    (m : Mem (.slots T N) Γ) (lo len : Atom Γ .u64) (hok : (Place.rangeS m lo len).ok env)
+    (m : Mem (.slots T N) Γ) (lo len : Atom Γ .usize) (hok : (Place.rangeS m lo len).ok env)
     (hH : (S.getD m.idx default).hole = none) :
     let A' := (S.getD m.idx default).A + (lo.denote env).toNat * T.size
     (len.denote env).toNat ≤ N ∧ A' + (len.denote env).toNat * T.size ≤ bp + n ∧
@@ -204,7 +204,7 @@ theorem rangeS_facts (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S) {T
 view, all of whose cells `0 … len-1` are full, and which is unchanged elsewhere below the
 watermark, represents the write-back. -/
 theorem rangeS_set_rel (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S)
-    (hbn : bp + n ≤ UInt64.size) {T : Ty} {N : Nat} (m : Mem (.slots T N) Γ) (lo len : Atom Γ .u64)
+    (hbn : bp + n ≤ UInt64.size) {T : Ty} {N : Nat} (m : Mem (.slots T N) Γ) (lo len : Atom Γ .usize)
     (hok : (Place.rangeS m lo len).ok env) (hH : (S.getD m.idx default).hole = none)
     (hW : W.getD m.idx false = true) (h' : Heap) (v : Slots T.carrier N)
     (hfull : ∀ k, k < (len.denote env).toNat → v.isFull k = true) (V : List UInt8)
@@ -273,7 +273,7 @@ theorem rangeS_set_rel (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S)
 the cells are disjoint, inside the variable's storage and below the watermark, and they represent
 their contents. -/
 theorem pair2S_facts (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S) {T : Ty} {N : Nat}
-    [Inhabited T.carrier] (m : Mem (.slots T N) Γ) (i j : Atom Γ .u64)
+    [Inhabited T.carrier] (m : Mem (.slots T N) Γ) (i j : Atom Γ .usize)
     (hok : (Place.pair2S m i j).ok env) (hH : (S.getD m.idx default).hole = none) :
     let Ai := (S.getD m.idx default).A + (i.denote env).toNat * T.size
     let Aj := (S.getD m.idx default).A + (j.denote env).toNat * T.size
@@ -304,7 +304,7 @@ theorem pair2S_facts (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S) {T
 cells and nowhere else, represent the write-back. -/
 theorem pair2S_set_rel (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S)
     (hbn : bp + n ≤ UInt64.size) {T : Ty} {N : Nat} [Inhabited T.carrier] (m : Mem (.slots T N) Γ)
-    (i j : Atom Γ .u64) (hok : (Place.pair2S m i j).ok env) (hH : (S.getD m.idx default).hole = none)
+    (i j : Atom Γ .usize) (hok : (Place.pair2S m i j).ok env) (hH : (S.getD m.idx default).hole = none)
     (hW : W.getD m.idx false = true) (h' : Heap) (v : (Ty.pair T T).carrier)
     (hout : ∀ a, a < bp + n →
       ¬ InR ((S.getD m.idx default).A + (i.denote env).toNat * T.size) T.size a →
@@ -354,7 +354,7 @@ theorem pair2S_set_rel (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S)
 variable's storage, and the hole's guarantee holds trivially because the path `[dyn]` overlaps
 every place of the variable. -/
 theorem pair2S_at (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S) {T : Ty} {N : Nat}
-    [Inhabited T.carrier] (m : Mem (.slots T N) Γ) (i j : Atom Γ .u64)
+    [Inhabited T.carrier] (m : Mem (.slots T N) Γ) (i j : Atom Γ .usize)
     (hok : (Place.pair2S m i j).ok env) (hnh : (Place.pair2S m i j).NH S) :
     PairAt (.pair2S m i j) ρ S W n bp env h
       ((S.getD m.idx default).A + (i.denote env).toNat * T.size)
@@ -382,7 +382,7 @@ variable {κ : CostModel} {ω : Oracle} {L : Span}
 
 /-- `let x := { let r = &(s[i], s[j]); body }; k` for a view variable `s`. -/
 theorem msound_borrowShr_pair2S {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty} [Inhabited T.carrier]
-    (m : Mem (.slots T N) Γ) (i j : Atom Γ .u64) (body : Exp [] (Ty.pair T T :: Γ) u)
+    (m : Mem (.slots T N) Γ) (i j : Atom Γ .usize) (body : Exp [] (Ty.pair T T :: Γ) u)
     (k : Exp [] (u :: Γ) v) (hVb : body.VSafe 0 .none = true)
     (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
     MSoundAt κ ω (.borrowShr (.pair2S m i j) body k) :=
@@ -392,7 +392,7 @@ theorem msound_borrowShr_pair2S {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty} [In
 /-- `let x := { let r = &mut (s[i], s[j]); body }; k` for a view variable `s`. The two cells are
 updated in place, and when the borrow ends the memory represents the write-back. -/
 theorem msound_borrowMut_pair2S {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty} [Inhabited T.carrier]
-    (m : Mem (.slots T N) Γ) (i j : Atom Γ .u64)
+    (m : Mem (.slots T N) Γ) (i j : Atom Γ .usize)
     (body : Exp [] (Ty.pair T T :: Γ) (.pair u (Ty.pair T T))) (k : Exp [] (u :: Γ) v)
     (hCb : body.Conf (borrowTl u (Ty.pair T T)) = true)
     (hVb : body.VSafe 0 (borrowTl u (Ty.pair T T)) = true)

@@ -123,7 +123,7 @@ variable (φ : FrameModel)
     Stmt.callBytes φ (accInit la init ρ) = 0 := by
   cases la <;> simp [accInit]
 
-@[simp] theorem elemAddr_cb {Γ : List Ty} (i : Atom Γ .u64) (ρ : List Loc) (size : Nat) :
+@[simp] theorem elemAddr_cb {Γ : List Ty} (i : Atom Γ .usize) (ρ : List Loc) (size : Nat) :
     Stmt.callBytes φ (elemAddr i ρ size) = 0 := by
   simp [elemAddr, Stmt.callBytes]
 
@@ -655,7 +655,7 @@ theorem atomSlotsS_within {Γ : List Ty} {t : Ty} (a : Atom Γ t) {ρ : List Loc
         movSlots_within _ _ _ hx fun j hj => by omega⟩
   · exact atomSlots_within hm a hρ x cnt hx
 
-theorem elemAddr_within {Γ : List Ty} (i : Atom Γ .u64) {ρ : List Loc} (hρ : SlotsBelow ρ m)
+theorem elemAddr_within {Γ : List Ty} (i : Atom Γ .usize) {ρ : List Loc} (hρ : SlotsBelow ρ m)
     (size : Nat) : withinB (elemAddr i ρ size) m = true := by
   have hr := regs_lt hm
   simp [elemAddr, withinB, opsBelowB, atomWord_within hm i hρ, hr]
@@ -1344,7 +1344,7 @@ theorem within_case {t p q u : Ty} (sc : Atom Γ t) (sp : Split t p q) (eP : Exp
   simp [opsBelowB, regs_lt hm', scrutPre_within hm' _ hρ]
 
 theorem within_take {t u : Ty} {N : Nat} {dflt : Inhabited t.carrier} (p : Place Γ (.slots t N))
-    (i : Atom Γ .u64) (k : Exp [] (t :: Γ) u) (ih : WithinAll k) :
+    (i : Atom Γ .usize) (k : Exp [] (t :: Γ) u) (ih : WithinAll k) :
     WithinAll (Exp.take (dflt := dflt) p i k) := by
   intro tm ρ n d m hm hρ hw
   simp only [Exp.slotNeed] at hm
@@ -1355,7 +1355,7 @@ theorem within_take {t u : Ty} {N : Nat} {dflt : Inhabited t.carrier} (p : Place
   simp [withinB, placeAddr_within hm' _ hρ, elemAddr_within hm' _ hρ]
 
 theorem within_put {t u : Ty} {N : Nat} (p : Place Γ (.slots t N))
-    (i : Atom Γ .u64) (a : Atom Γ t) (k : Exp [] Γ u) (ih : WithinAll k) :
+    (i : Atom Γ .usize) (a : Atom Γ t) (k : Exp [] Γ u) (ih : WithinAll k) :
     WithinAll (.put p i a k) := by
   intro tm ρ n d m hm hρ hw
   simp only [Exp.slotNeed] at hm
@@ -1386,7 +1386,7 @@ theorem loop_bound {B A C X Y K m : Nat} (h : B + max (A + C + max X Y) (A + K) 
   omega
 
 theorem within_loop {ts : List Ty} {s u : Ty} (N : Nat) (cs : Carry Γ ts) (init : Atom Γ s)
-    (c : Exp [] (.u64 :: s :: Γ) .bool) (body : Exp [] (.u64 :: s :: Γ) (.pair s (.tup ts)))
+    (c : Exp [] (.usize :: s :: Γ) .bool) (body : Exp [] (.usize :: s :: Γ) (.pair s (.tup ts)))
     (k : Exp [] (s :: Γ) u) (ihc : WithinAll c) (ihb : WithinAll body) (ihk : WithinAll k) :
     WithinAll (.loop N cs init c body k) := by
   intro tm ρ n d m hm hρ hw

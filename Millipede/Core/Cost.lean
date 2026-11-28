@@ -130,6 +130,8 @@ def Prim.cost {ps : List Ty} {r : Ty} (κ : CostModel) : Prim ps r → Nat
   | .umodNz => κ.div
   | .divW => κ.div
   | .modW => κ.div
+  | .divWrap => κ.div
+  | .modWrap => κ.div
   | _ => κ.prim
 
 /-- How the value of a term reaches its consumer, which decides what its tail copies:

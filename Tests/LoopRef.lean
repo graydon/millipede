@@ -224,12 +224,15 @@ example : ptStep.exp.memOk = true := by decide
 
 /-! ## The Core loop's meaning and checker -/
 
-/-- A loop that carries `x` and runs `x := x + i` for `i < 4`, followed by `x`. -/
+/-- A loop that carries `x` and runs `x := x + i` for `i < 4`, followed by `x`. The counter `i` is a
+size, converted to a word before the addition. -/
 def coreSum : Exp [] [Ty.u64] Ty.u64 :=
   .loop 4 (.cons .here .nil) (.lit ()) (.atom (.lit true))
-    (.let_ (.prim .add (.cons (.var (.there (.there .here))) (.cons (.var .here) .nil)))
-      (.assign (.var (.there (.there (.there .here)))) (.var .here)
-        (.mk (Ctor.tupMk .unit [.u64]) (.cons (.lit ()) (.cons (.var (.there (.there (.there .here)))) .nil)))))
+    (.let_ (.prim .wordToU64 (.cons (.var .here) .nil))
+    (.let_ (.prim .add (.cons (.var (.there (.there (.there .here)))) (.cons (.var .here) .nil)))
+      (.assign (.var (.there (.there (.there (.there .here))))) (.var .here)
+        (.mk (Ctor.tupMk .unit [.u64]) (.cons (.lit ())
+          (.cons (.var (.there (.there (.there (.there .here))))) .nil))))))
     (.atom (.var (.there .here)))
 
 example : coreSum.denote ω0 .nil (.cons 10 .nil) World.init = (16, World.init) := rfl

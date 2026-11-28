@@ -138,7 +138,7 @@ example : (memRun κ2 ω0 (binU .sub) (.cons 3 (.cons 5 .nil)) 100).1 ≠
 #guard agree κ2 ω0 (sumTo 0) .nil 400
 #guard agree κ2 ω0 sumWhile .nil 3000
 /- The early exit is visible in the Flat clock exactly as in `exec`. -/
-#guard (memRun κ1 ω0 sumWhile .nil 3000).2.2 = 2 + 8 * 3 + 7 * 4 + 2
+#guard (memRun κ1 ω0 sumWhile .nil 3000).2.2 = 2 + 8 * 3 + 7 * 6 + 2
 
 /-! ## `Result`: constructors, `match`, calls -/
 
@@ -152,7 +152,7 @@ example : agree κ2 ω0 checkedDiv.fn.body (.cons 0 (.cons 9 .nil)) 1000 := by d
 `let mut r := ok 0; for i in 0...<6 do r := match r with | err e => err e | ok a => if a < 3 then ok (a+1) else err (a+i)`. -/
 def resLoop : Exp [] [] R :=
   .loop0 6 (.lit (.ok 0)) (.atom (.lit true))
-    (.match_ v1 (.err v0)
+    (.let_ (.prim .wordToU64 (.cons v0 .nil)) <| .match_ v2 (.err v0)
       (.let_ (bin .ult v0 (.lit 3))
         (.ite v0 (.let_ (bin .add v1 (.lit 1)) (.ok v0)) (.let_ (bin .add v1 v2) (.err v0)))))
 
@@ -175,9 +175,9 @@ def twoWrites : Exp [] [] .u64 :=
 The Flat run stops at `exit` with the world of `exec` and a clock no greater than that of `exec`. -/
 def exitLoop : Exp [] [] .u64 :=
   .loop0 10 (.lit 0) (.atom (.lit true))
-    (.let_ (bin .eq v0 (.lit 3))
+    (.let_ (.prim .wordToU64 (.cons v0 .nil)) <| .let_ (bin .eq v0 (.lit 3))
       (.let_ (.ite v0 (.ext .exit (.word (.lit 7) .nil)) (.atom (.lit 0)))
-        (.let_ (bin .add v0 v3) (bin .add v0 v3))))
+        (.let_ (bin .add v0 (.var (.there (.there (.there (.there .here)))))) (bin .add v0 v3))))
 
 #guard (memRun κ2 ωc exitLoop .nil 3000).2.1 = (exitLoop.denote ωc .nil .nil World.init).2.events
 #guard (memRun κ2 ωc exitLoop .nil 3000).2.1 = [⟨"exit", [7], [], 0, []⟩]
@@ -529,7 +529,7 @@ example : (lower bumpProg).toBool = true := by decide +kernel
 
 /-- `guard (a[lo..lo+len])` for `a : [U64; 4]`, where `lo` and `len` are the variables 1 and 0.
 Its value is a `Result Unit Unit` whose tag is `lo + len ≤ 4`, computed without overflow. -/
-def guardRange : Exp [] [.u64, .u64, Ty.arr .u64 4] (Ty.result .unit .unit) :=
+def guardRange : Exp [] [.usize, .usize, Ty.arr .u64 4] (Ty.result .unit .unit) :=
   .guard (.valid (.range (.var (.there (.there .here))) v1 v0) rfl)
 
 #guard guardRange.memOk

@@ -149,6 +149,15 @@ def primCode {ps : List Ty} {r : Ty} (p : Prim ps r) (as : List Operand) :
   | .wordToU64 => (.prim, .bor, a, .imm 0)
   | .wordOfU8 => (.prim, .bor, a, .imm 0)
   | .wordToU8 => (.prim, .band, a, .imm 0xFF)
+  | .addWrap => (.prim, .add, a, b)
+  | .subWrap => (.prim, .sub, a, b)
+  | .mulWrap => (.prim, .mul, a, b)
+  | .divWrap => (.div, .udiv, a, b)
+  | .modWrap => (.div, .umod, a, b)
+  | .wordOfU64Wrap => (.prim, .bor, a, .imm 0)
+  | .wordToU8Wrap => (.prim, .band, a, .imm 0xFF)
+  | .shrW => (.prim, .shr, a, b)
+  | .bandW => (.prim, .band, a, b)
 
 /-! ## Registers and constants -/
 
@@ -484,13 +493,13 @@ def _root_.Millipede.Split.restOff {t p q : Ty} (sp : Split t p q) : Nat :=
 /-! ## Places -/
 
 /-- `RA := RA + i * size`, the address of element `i` of the array or `Slots` at `RA`. -/
-def elemAddr {Γ : List Ty} (i : Atom Γ .u64) (ρ : List Loc) (size : Nat) : Stmt :=
+def elemAddr {Γ : List Ty} (i : Atom Γ .usize) (ρ : List Loc) (size : Nat) : Stmt :=
   .seq (atomWord i ρ RX)
     (.seq (.bin .mul RX (.slot RX) (.imm (UInt64.ofNat size))) (.bin .add RA (.slot RA) (.slot RX)))
 
 /-- After code `b` that puts a base address in `RA`, put the address of element `i` in `RA` and
 that of element `j` in `RB`, for the pair `p[i], p[j]`. -/
-def pairAddrCode {Γ : List Ty} (b : Stmt) (i j : Atom Γ .u64) (ρ : List Loc) (size : Nat) : Stmt :=
+def pairAddrCode {Γ : List Ty} (b : Stmt) (i j : Atom Γ .usize) (ρ : List Loc) (size : Nat) : Stmt :=
   .seq b (.seq (.mov RB (.slot RA)) (.seq (elemAddr i ρ size)
     (.seq (atomWord j ρ RX) (.seq (.bin .mul RX (.slot RX) (.imm (UInt64.ofNat size)))
       (.bin .add RB (.slot RB) (.slot RX))))))
@@ -731,7 +740,7 @@ def extArgs {Γ : List Ty} : {ps : List ExtParam} → EArgs Γ ps → List Loc �
 where
   /-- The address of element `lo` of the byte array `a` into slot `x`, and the length into
   `x + 1`. -/
-  sliceArg {n : Nat} (a : Place Γ (.arr .u8 n)) (lo len : Atom Γ .u64) (ρ : List Loc) (x : Nat) :
+  sliceArg {n : Nat} (a : Place Γ (.arr .u8 n)) (lo len : Atom Γ .usize) (ρ : List Loc) (x : Nat) :
       Stmt :=
     .seq (placeAddr (.range a lo len) ρ) (.seq (.mov x (.slot RA)) (atomWord len ρ (x + 1)))
 
@@ -1545,14 +1554,14 @@ def _root_.Millipede.Exp.noAsg : {Γ : List Ty} → {t : Ty} → Exp [] Γ t →
 /-- A loop's counter variable, variable `0` of the condition and the body, is slot-resident:
 neither addresses it and the body does not assign it, so its frame slot is the loop's counter
 itself and no copy is made per iteration. -/
-def _root_.Millipede.Exp.cntSlot {Γ : List Ty} {s t : Ty} (c : Exp [] (.u64 :: s :: Γ) .bool)
-    (body : Exp [] (.u64 :: s :: Γ) t) : Bool :=
+def _root_.Millipede.Exp.cntSlot {Γ : List Ty} {s t : Ty} (c : Exp [] (.usize :: s :: Γ) .bool)
+    (body : Exp [] (.usize :: s :: Γ) t) : Bool :=
   c.noAddr 0 && body.noAddr 0 && body.noAsg 0
 
 /-- A loop's accumulator, variable `1` of the condition and the body and variable `0` of the
 continuation, is slot-resident: its type is slot-resident and none of them addresses it. -/
-def _root_.Millipede.Exp.accSlot {Γ : List Ty} {s t u : Ty} (c : Exp [] (.u64 :: s :: Γ) .bool)
-    (body : Exp [] (.u64 :: s :: Γ) t) (k : Exp [] (s :: Γ) u) : Bool :=
+def _root_.Millipede.Exp.accSlot {Γ : List Ty} {s t u : Ty} (c : Exp [] (.usize :: s :: Γ) .bool)
+    (body : Exp [] (.usize :: s :: Γ) t) (k : Exp [] (s :: Γ) u) : Bool :=
   s.slotTy && c.noAddr 1 && body.noAddr 1 && k.noAddr 0
 
 /-- The accumulator's location: the `w` frame slots from `FR + slotsIn ρ`, with its reserved bytes
@@ -1605,8 +1614,8 @@ def accNext (la lb : Loc) (sz : Nat) : Stmt :=
 carried so the body's value is the new accumulator alone, and every tail of the body computes into
 slots. The value goes to the slots after the loop variables' and is moved to the accumulator's, so
 there is no store and load per iteration. -/
-def _root_.Millipede.Exp.bodyW {Γ ts : List Ty} {s u : Ty} (c : Exp [] (.u64 :: s :: Γ) .bool)
-    (body : Exp [] (.u64 :: s :: Γ) (.pair s (.tup ts))) (k : Exp [] (s :: Γ) u) : Bool :=
+def _root_.Millipede.Exp.bodyW {Γ ts : List Ty} {s u : Ty} (c : Exp [] (.usize :: s :: Γ) .bool)
+    (body : Exp [] (.usize :: s :: Γ) (.pair s (.tup ts))) (k : Exp [] (s :: Γ) u) : Bool :=
   Exp.accSlot c body k && ts.isEmpty && decide ((Ty.pair s (.tup ts)).size = s.size) &&
     body.Conf (.word FR) &&
     -- no view the body may use is an argument of a constructor into slots
@@ -1614,14 +1623,14 @@ def _root_.Millipede.Exp.bodyW {Γ ts : List Ty} {s u : Ty} (c : Exp [] (.u64 ::
 
 /-- The tail mode of a loop body: into the slots from `T`, or the new accumulator at the
 destination with the carried variables in place. -/
-def bodyTl {Γ ts : List Ty} {s u : Ty} (cs : Carry Γ ts) (c : Exp [] (.u64 :: s :: Γ) .bool)
-    (body : Exp [] (.u64 :: s :: Γ) (.pair s (.tup ts))) (k : Exp [] (s :: Γ) u) (T : Nat) : Tl :=
+def bodyTl {Γ ts : List Ty} {s u : Ty} (cs : Carry Γ ts) (c : Exp [] (.usize :: s :: Γ) .bool)
+    (body : Exp [] (.usize :: s :: Γ) (.pair s (.tup ts))) (k : Exp [] (s :: Γ) u) (T : Nat) : Tl :=
   if Exp.bodyW c body k then .word T else loopTl s cs
 
 /-- A loop body is charged as `split` exactly when the loop carries variables: a body computed
 into slots carries none. -/
-theorem bodyTl_hb {Γ ts : List Ty} {s u : Ty} (cs : Carry Γ ts) (c : Exp [] (.u64 :: s :: Γ) .bool)
-    (body : Exp [] (.u64 :: s :: Γ) (.pair s (.tup ts))) (k : Exp [] (s :: Γ) u) (T : Nat) :
+theorem bodyTl_hb {Γ ts : List Ty} {s u : Ty} (cs : Carry Γ ts) (c : Exp [] (.usize :: s :: Γ) .bool)
+    (body : Exp [] (.usize :: s :: Γ) (.pair s (.tup ts))) (k : Exp [] (s :: Γ) u) (T : Nat) :
     (bodyTl cs c body k T).hb = Hb.of !ts.isEmpty := by
   unfold bodyTl
   split

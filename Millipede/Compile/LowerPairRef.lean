@@ -139,7 +139,7 @@ variable {κ : CostModel} {ω : Oracle} {L : Span}
 /-- The address code of two elements `q[i], q[j]` of a contiguous place `q`, an array or a `Slots`
 variable, puts element `i`'s address into `RA` and element `j`'s into `RB`. -/
 theorem pairAddr_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool} {n bp : Nat}
-    {env : Env Γ} (hl : Lay bp n Γ ρ S W) {t' : Ty} (T : Ty) (q : Place Γ t') (i j : Atom Γ .u64)
+    {env : Env Γ} (hl : Lay bp n Γ ρ S W) {t' : Ty} (T : Ty) (q : Place Γ t') (i j : Atom Γ .usize)
     (f : Frame) (h : Heap) (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S)
     (hfe : FEnvRel f env ρ) (hc : q.contig = true) (hL : q.Lawful) (hnp : q.NotPair S) (hnq : q.IdxNH S)
     (hni : ∀ m, i = .var m → (S.getD m.idx default).hole = none)
@@ -159,7 +159,7 @@ theorem pairAddr_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Boo
     henv (hfe.keep (Runs.seq hr₁ hr₂).keep) hl hni hnL hnU hab
   have hB₃ : f₃ RB = UInt64.ofNat (placeA q S env) := (hx₃ RB (by decide) (by decide)).trans hB₂
   have hfb₃ : f₃ BP = UInt64.ofNat bp := hb₃.trans hb₂
-  have hr₄ := atomWord_u64 (κ := κ) (ω := ω) (L := L) j RX hfb₃ henv
+  have hr₄ := atomWord_usize (κ := κ) (ω := ω) (L := L) j RX hfb₃ henv
     (hfe.keep (Runs.seq hr₁ (Runs.seq hr₂ hr₃)).keep) hl hnj hnL hnU hab
   let f₄ := f₃.set RX (j.denote env)
   have hr₅ := Runs.bin (κ := κ) (ω := ω) (L := L) .mul RX (.slot RX) (.imm (UInt64.ofNat T.size)) f₄ h
@@ -259,7 +259,7 @@ structure PairAt {Γ : List Ty} {T : Ty} (p : Place Γ (.pair T T)) (ρ : List L
 /-- The pair `q[i], q[j]` of an array place, whose hole is the whole array. -/
 theorem pair2_at {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool} {n bp : Nat}
     {env : Env Γ} {h : Heap} (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S) {T : Ty} {N : Nat}
-    [Inhabited T.carrier] (q : Place Γ (.arr T N)) (i j : Atom Γ .u64) (hc : q.contig = true)
+    [Inhabited T.carrier] (q : Place Γ (.arr T N)) (i j : Atom Γ .usize) (hc : q.contig = true)
     (hL : q.Lawful) (hok : (Place.pair2 q i j).ok env) (hnh : (Place.pair2 q i j).NH S)
     (hns : (ρ.getD q.root default).isSlot = false) :
     PairAt (.pair2 q i j) ρ S W n bp env h
@@ -425,7 +425,7 @@ theorem msound_borrowMut_pairG {Γ : List Ty} {T : Ty} {u v : Ty} (p : Place Γ 
 
 /-- `let x := { let r = &(q[i], q[j]); body }; k`. -/
 theorem msound_borrowShr_pair2 {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty} [Inhabited T.carrier]
-    (q : Place Γ (.arr T N)) (i j : Atom Γ .u64) (body : Exp [] (Ty.pair T T :: Γ) u)
+    (q : Place Γ (.arr T N)) (i j : Atom Γ .usize) (body : Exp [] (Ty.pair T T :: Γ) u)
     (k : Exp [] (u :: Γ) v) (hc : q.contig = true) (hVb : body.VSafe 0 .none = true)
     (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
     MSoundAt κ ω (.borrowShr (.pair2 q i j) body k) :=
@@ -435,7 +435,7 @@ theorem msound_borrowShr_pair2 {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty} [Inh
 /-- `let x := { let r = &mut (q[i], q[j]); body }; k`. The lender's hole is the whole array, and
 when the borrow ends the memory represents the write-back of the pair. -/
 theorem msound_borrowMut_pair2 {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty} [Inhabited T.carrier]
-    (q : Place Γ (.arr T N)) (i j : Atom Γ .u64) (body : Exp [] (Ty.pair T T :: Γ) (.pair u (Ty.pair T T)))
+    (q : Place Γ (.arr T N)) (i j : Atom Γ .usize) (body : Exp [] (Ty.pair T T :: Γ) (.pair u (Ty.pair T T)))
     (k : Exp [] (u :: Γ) v) (hc : q.contig = true) (hCb : body.Conf (borrowTl u (Ty.pair T T)) = true)
     (hVb : body.VSafe 0 (borrowTl u (Ty.pair T T)) = true)
     (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :

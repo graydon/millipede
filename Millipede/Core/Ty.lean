@@ -336,7 +336,8 @@ instance : @Data.Canonical Word Data.word :=
 @[simp] theorem Data.word_wf (x : Word) : Data.wf (self := Data.word) x ↔ x.toNat ≤ Word.max :=
   Iff.rfl
 
-/-- Sizes, `usize` at the surface, whose carrier is `Word`. -/
-abbrev Ty.usize : Ty := ⟨Word⟩
+/-- Sizes, `usize` at the surface, whose carrier is `Word` and whose values are well formed when
+at most `Word.max`. It is a different type from `u64`, because its `Data` is `Data.word`. -/
+abbrev Ty.usize : Ty := @Ty.mk Word Data.word
 
 end Millipede

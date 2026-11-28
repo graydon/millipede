@@ -190,8 +190,8 @@ theorem loopExec_steps_pot {σ : Type} (κ : CostModel) (cond : UInt64 → σ �
 /-- The steps of a loop term bounded by a potential `Φ` of the accumulator and the carried
 variables, by `loopExec_steps_pot`: each iteration that runs costs at most what it lowers `Φ` by. -/
 theorem Exp.loop_steps_pot {Γ ts : List Ty} {s u : Ty} (ω : Oracle) (κ : CostModel) (hb : Hb)
-    (n : Nat) (cs : Carry Γ ts) (init : Atom Γ s) (c : Exp Δ (.u64 :: s :: Γ) .bool)
-    (body : Exp Δ (.u64 :: s :: Γ) (.pair s (.tup ts))) (k : Exp Δ (s :: Γ) u) (env : Env Γ)
+    (n : Nat) (cs : Carry Γ ts) (init : Atom Γ s) (c : Exp Δ (.usize :: s :: Γ) .bool)
+    (body : Exp Δ (.usize :: s :: Γ) (.pair s (.tup ts))) (k : Exp Δ (s :: Γ) u) (env : Env Γ)
     (w : World) (Φ : s.carrier × (Ty.tup ts).carrier → Nat)
     (hstep : ∀ i st w,
       (c.exec ω S κ C .copy (.cons i (.cons st.1 (cs.set env st.2))) w).val = true →

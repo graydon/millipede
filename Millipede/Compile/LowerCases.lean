@@ -379,6 +379,10 @@ theorem word_u64 {v : UInt64} {w : UInt64} (hw : WordRel .u64 v w) : w = v := by
   have hB' : B = natBytes 8 v.toNat := hB
   rw [hB', decodeLE_natBytes8]
 
+/-- The word of a slot holding a size. -/
+theorem word_usize {v : Word} {w : UInt64} (hw : WordRel .usize v w) : w = v :=
+  word_u64 (v := v) hw
+
 /-- The word of a boolean: `1` or `0`. -/
 abbrev bword (b : Bool) : UInt64 := if b then 1 else 0
 
@@ -548,6 +552,16 @@ theorem atomWord_u64 {Γ : List Ty} (a : Atom Γ .u64) {ρ : List Loc} {S : List
     (hnU : bp + n ≤ UInt64.size) (hab : Above L.lo S) (hx : x < FR := by decide) :
     Runs κ ω L (atomWord a ρ x) f h (f.set x (a.denote env)) h :=
   atomWord_runs a x hf henv hfe hl hnh hnL hnU hab rfl id (fun _ _ hw => word_u64 hw) hx
+
+/-- The atom's word: a size atom loads its value. -/
+theorem atomWord_usize {Γ : List Ty} (a : Atom Γ .usize) {ρ : List Loc} {S : List SI}
+    {W : List Bool} {n bp : Nat} {env : Env Γ} {f : Frame} {h : Heap} (x : Nat)
+    (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ)
+    (hl : Lay bp n Γ ρ S W)
+    (hnh : ∀ m, a = .var m → (S.getD m.idx default).hole = none) (hnL : L.lo ≤ bp ∧ bp + n ≤ L.hi)
+    (hnU : bp + n ≤ UInt64.size) (hab : Above L.lo S) (hx : x < FR := by decide) :
+    Runs κ ω L (atomWord a ρ x) f h (f.set x (a.denote env)) h :=
+  atomWord_runs a x hf henv hfe hl hnh hnL hnU hab rfl id (fun _ _ hw => word_usize hw) hx
 
 /-- The atom's word: a `Bool` atom loads `1` or `0`. -/
 theorem atomWord_bool {Γ : List Ty} (a : Atom Γ .bool) {ρ : List Loc} {S : List SI}
@@ -948,6 +962,9 @@ theorem msound_ite {Γ : List Ty} {t : Ty} (cnd : Atom Γ .bool) (e₁ e₂ : Ex
 theorem wordRel_u64 (x : UInt64) : WordRel .u64 x x :=
   ⟨natBytes 8 x.toNat, ⟨natBytes_length _ _, rfl⟩, decodeLE_natBytes8 x⟩
 
+theorem wordRel_usize (x : Word) : WordRel .usize x x :=
+  ⟨natBytes 8 x.toNat, ⟨natBytes_length _ _, rfl⟩, decodeLE_natBytes8 x⟩
+
 theorem wordRel_bool (b : Bool) : WordRel .bool b (bword b) :=
   ⟨natBytes 1 (if b then 1 else 0), ⟨natBytes_length _ _, rfl⟩, decode_bool b⟩
 
@@ -1016,7 +1033,12 @@ theorem prim_spec {Γ ps : List Ty} {r : Ty} (p : Prim ps r) (args : Args Γ ps)
     | (refine ⟨_, Runs.seq (atomWord_bool a RX hf henv hfe hl hnh.1 hnL hnU hab)
           (atomWord_bool b RY (hfx _) henv (hfex _) hl hnh.2.1 hnL hnU hab),
         by simp [Frame.set], by simp [primCode, Tick.cost, Prim.cost], ?_⟩)
+    | (refine ⟨_, Runs.seq (atomWord_usize a RX hf henv hfe hl hnh.1 hnL hnU hab)
+          (atomWord_usize b RY (hfx _) henv (hfex _) hl hnh.2.1 hnL hnU hab),
+        by simp [Frame.set], by simp [primCode, Tick.cost, Prim.cost], ?_⟩)
     | (refine ⟨_, atomWord_u64 a RX hf henv hfe hl hnh.1 hnL hnU hab, by simp [Frame.set],
+        by simp [primCode, Tick.cost, Prim.cost], ?_⟩)
+    | (refine ⟨_, atomWord_usize a RX hf henv hfe hl hnh.1 hnL hnU hab, by simp [Frame.set],
         by simp [primCode, Tick.cost, Prim.cost], ?_⟩)
     | (refine ⟨_, atomWord_bool a RX hf henv hfe hl hnh.1 hnL hnU hab, by simp [Frame.set],
         by simp [primCode, Tick.cost, Prim.cost], ?_⟩)
@@ -1028,6 +1050,7 @@ theorem prim_spec {Γ ps : List Ty} {r : Ty} (p : Prim ps r) (args : Args Γ ps)
     UInt64.xor_neg_one, UInt64.or_zero]
   all_goals first
     | exact wordRel_u64 _
+    | exact wordRel_usize _
     | (rw [word_and_255]; exact wordRel_u8 _)
     | (rw [bword_decide]; exact wordRel_bool _)
     | (rw [bword_ne]; exact wordRel_bool _)

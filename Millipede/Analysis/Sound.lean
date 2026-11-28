@@ -40,7 +40,7 @@ def LoopInv {s : Ty} {ts : List Ty} (ca : Cand) (cc : List Cand) (j : Nat)
 
 /-- The chosen attempt is one of the attempts. -/
 theorem loopPick_eq {s : Ty} {ts : List Ty} (n : Nat) (cs : Carry Γ ts) (A : AEnv Γ) (a0 : AVal Γ)
-    (fc fb : AEnv (.u64 :: s :: Γ) → Res (.u64 :: s :: Γ)) :
+    (fc fb : AEnv (.usize :: s :: Γ) → Res (.usize :: s :: Γ)) :
     ∃ ca cc, loopPick n cs A a0 fc fb = loopAttempt n cs A a0 fc fb ca cc := by
   dsimp only [loopPick]
   split
@@ -53,8 +53,8 @@ theorem loopPick_eq {s : Ty} {ts : List Ty} (n : Nat) (cs : Carry Γ ts) (A : AE
 that runs, with its counter below `n`, from a described state satisfies its environments, the
 body's under the condition's facts, and hands back a state described at the next iteration. -/
 theorem loopAttempt_inv (ω : Oracle) {s : Ty} {ts : List Ty} (n : Nat) (cs : Carry Γ ts)
-    (init : Atom Γ s) (c : Exp [] (.u64 :: s :: Γ) .bool)
-    (body : Exp [] (.u64 :: s :: Γ) (.pair s (.tup ts)))
+    (init : Atom Γ s) (c : Exp [] (.usize :: s :: Γ) .bool)
+    (body : Exp [] (.usize :: s :: Γ) (.pair s (.tup ts)))
     (hc : ∀ B env' w', AEnv.sat B env' → (c.an deep B).v.sat env' (c.denote ω .nil env' w').1)
     (hb : ∀ B env' w', AEnv.sat B env' →
       TupSat env' (body.an deep B).cs (s :: ts) (body.denote ω .nil env' w').1)
@@ -81,8 +81,8 @@ theorem loopAttempt_inv (ω : Oracle) {s : Ty} {ts : List Ty} (n : Nat) (cs : Ca
 
 /-- The analysis of a loop is sound, given that of its condition, body and continuation. -/
 theorem loopAn_sound (ω : Oracle) {s u : Ty} {ts : List Ty} (n : Nat) (cs : Carry Γ ts)
-    (init : Atom Γ s) (c : Exp [] (.u64 :: s :: Γ) .bool)
-    (body : Exp [] (.u64 :: s :: Γ) (.pair s (.tup ts))) (k : Exp [] (s :: Γ) u)
+    (init : Atom Γ s) (c : Exp [] (.usize :: s :: Γ) .bool)
+    (body : Exp [] (.usize :: s :: Γ) (.pair s (.tup ts))) (k : Exp [] (s :: Γ) u)
     (hc : ∀ B env' w', AEnv.sat B env' → (c.an deep B).v.sat env' (c.denote ω .nil env' w').1 ∧
       ((c.an deep B).ok = true → c.safe ω .nil env' w'))
     (hb : ∀ B env' w', AEnv.sat B env' →
@@ -196,8 +196,8 @@ theorem loopSafe_mono {σ : Type} (P : Nat → σ → Prop) (cS bS cS' bS' : UIn
 /-- The relaxed loop's obligations imply the loop's, given that the relaxed condition's, body's
 and continuation's do. -/
 theorem loopRelax_safe (ω : Oracle) {s u : Ty} {ts : List Ty} (n : Nat) (cs : Carry Γ ts)
-    (init : Atom Γ s) (c : Exp [] (.u64 :: s :: Γ) .bool)
-    (body : Exp [] (.u64 :: s :: Γ) (.pair s (.tup ts))) (k : Exp [] (s :: Γ) u)
+    (init : Atom Γ s) (c : Exp [] (.usize :: s :: Γ) .bool)
+    (body : Exp [] (.usize :: s :: Γ) (.pair s (.tup ts))) (k : Exp [] (s :: Γ) u)
     (hc : ∀ B env' w', AEnv.sat B env' → (c.an deep B).v.sat env' (c.denote ω .nil env' w').1 ∧
       ((c.relax deep B).1.safe ω .nil env' w' → c.safe ω .nil env' w'))
     (hb : ∀ B env' w', AEnv.sat B env' →
@@ -482,7 +482,7 @@ def AEnv.ofItvs {Γ : List Ty} (is : List Itv) : AEnv Γ := ⟨is.map AVal.ofW, 
 /-- The intervals hold of an environment's word variables. -/
 def ItvsHold : {Γ : List Ty} → List Itv → Env Γ → Prop
   | _, i :: is, .cons (t := t) v env =>
-    (∀ h : t = .u64, i.mem (cast (congrArg Ty.carrier h) v : UInt64).toNat) ∧ ItvsHold is env
+    (∀ h : t = .u64 ∨ t = .usize, i.mem (cast (Ty.wordCarrier h) v : UInt64).toNat) ∧ ItvsHold is env
   | _, _, _ => True
 
 theorem ofItvs_get {Γ : List Ty} : ∀ {is : List Itv} {env : Env Γ}, ItvsHold is env →
@@ -534,7 +534,12 @@ theorem ItvsHold.nil {Γ : List Ty} (env : Env Γ) : ItvsHold [] env := by cases
 /-- A word parameter with an interval. -/
 theorem ItvsHold.word {Γ : List Ty} {i : Itv} {is : List Itv} {v : UInt64} {env : Env Γ}
     (h : i.mem v.toNat) (hs : ItvsHold is env) : ItvsHold (i :: is) (Env.cons (t := .u64) v env) :=
-  ⟨fun _ => h, hs⟩
+  ⟨fun _ => by simpa using h, hs⟩
+
+/-- A size parameter with an interval. -/
+theorem ItvsHold.size {Γ : List Ty} {i : Itv} {is : List Itv} {v : Word} {env : Env Γ}
+    (h : i.mem v.toNat) (hs : ItvsHold is env) : ItvsHold (i :: is) (Env.cons (t := .usize) v env) :=
+  ⟨fun _ => by simpa using h, hs⟩
 
 /-- A parameter without an interval. -/
 theorem ItvsHold.top {Γ : List Ty} {t : Ty} {is : List Itv} {v : t.carrier} {env : Env Γ}

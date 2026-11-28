@@ -72,7 +72,7 @@ abbrev NoHoleAt {Γ : List Ty} {t : Ty} (S : List SI) (a : Atom Γ t) : Prop :=
 is accessed respecting every hole, and is not a view as a whole. The slice fits the array, and its
 atoms read no variable with a hole. -/
 structure SliceOk {Γ : List Ty} (ρ : List Loc) (S : List SI) (env : Env Γ) {N : Nat}
-    (a : Place Γ (.arr .u8 N)) (lo len : Atom Γ .u64) : Prop where
+    (a : Place Γ (.arr .u8 N)) (lo len : Atom Γ .usize) : Prop where
   contig : a.contig = true
   lawful : a.Lawful
   ok : a.ok env
@@ -171,7 +171,7 @@ slice. They give its address, its capacity, and what writing the reply does to t
 theorem _root_.Millipede.EArgs.oneOut_spec {Γ : List Ty} {ρ : List Loc} {S : List SI} {env : Env Γ}
     {W : List Bool} {ps : List ExtParam} (as : EArgs Γ ps) (h1 : as.oneOut = true)
     (hM : as.MOk ρ S env) (hW : as.outW W) :
-    ∃ (N : Nat) (a : Place Γ (.arr .u8 N)) (lo cap : Atom Γ .u64), SliceOk ρ S env a lo cap ∧
+    ∃ (N : Nat) (a : Place Γ (.arr .u8 N)) (lo cap : Atom Γ .usize), SliceOk ρ S env a lo cap ∧
       W.getD a.root false = true ∧
       as.outAddr S env = some (placeA a S env + (lo.denote env).toNat) ∧
       as.outCaps env = [(cap.denote env).toNat] ∧
@@ -206,7 +206,7 @@ variable {κ : CostModel} {ω : Oracle} {L : Span}
 
 /-- A slice argument puts the address of element `lo` in slot `x` and the length in `x + 1`, and
 only `RA`, `RX` and those two slots change. -/
-theorem sliceArg_runs {Γ : List Ty} {N : Nat} (a : Place Γ (.arr .u8 N)) (lo len : Atom Γ .u64)
+theorem sliceArg_runs {Γ : List Ty} {N : Nat} (a : Place Γ (.arr .u8 N)) (lo len : Atom Γ .usize)
     {ρ : List Loc} {S : List SI} {W : List Bool} {n bp : Nat} {env : Env Γ} {f : Frame} {h : Heap}
     {x : Nat} (hx : RX < x) (hxF : x + 1 < FR) (hf : f BP = UInt64.ofNat bp)
     (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ)
@@ -228,7 +228,7 @@ theorem sliceArg_runs {Γ : List Ty} {N : Nat} (a : Place Γ (.arr .u8 N)) (lo l
   have hbf : (f₂.set x (f₂ RA)) BP = UInt64.ofNat bp := by
     rw [Frame.set_ne _ _ hx0, hb₂, hb₁, hf]
   refine ⟨_, Runs.seq (Runs.seq hr₁ hr₂) (Runs.seq (Runs.mov _ _ _ _ (by omega))
-      (atomWord_u64 len (x + 1) hbf henv (hfe.keep fun y hy => by
+      (atomWord_usize len (x + 1) hbf henv (hfe.keep fun y hy => by
         rw [Frame.set_ne _ _ (by omega)]; exact (hr₂.keep y hy).trans (hr₁.keep y hy))
         hl hs.len hnL hnU hab hxF)), fun y hy h1 h2 => ?_, ?_, ?_, hg.1,
     (bytes_repr_iff _ _).1 hg.2⟩
@@ -374,7 +374,7 @@ theorem extArgs_noOut {Γ : List Ty} {ρ : List Loc} {ps : List ExtParam} (args 
 /-- The extern's write into a mutable slice. The bytes `bs`, at most the capacity, written from the
 address of element `lo` represent the environment where the array holds `vwrite` of them, and
 nothing outside the array's storage changes. -/
-theorem out_write_rel {Γ : List Ty} {N : Nat} (a : Place Γ (.arr .u8 N)) (lo cap : Atom Γ .u64)
+theorem out_write_rel {Γ : List Ty} {N : Nat} (a : Place Γ (.arr .u8 N)) (lo cap : Atom Γ .usize)
     {ρ : List Loc} {S : List SI} {W : List Bool} {n bp : Nat} {env : Env Γ} {h : Heap}
     (hs : SliceOk ρ S env a lo cap) (henv : MEnvRel h bp env ρ S) (hl : Lay bp n Γ ρ S W)
     (hW : W.getD a.root false = true) (hbn : bp + n ≤ UInt64.size) (bs : List UInt8)

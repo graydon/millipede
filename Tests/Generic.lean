@@ -71,7 +71,7 @@ end
 
 /-- The Core term is a Lean function of the type and the size. -/
 example : (T : Type) → [inst : Data T] → [Data.Copy T] → [Inhabited T] → (n : Nat) →
-    Exp [] [Ty.u64, Ty.arr (@Ty.mk T inst) n] (Ty.pair (@Ty.mk T inst) (Ty.tup [])) := @get.exp
+    Exp [] [Ty.usize, Ty.arr (@Ty.mk T inst) n] (Ty.pair (@Ty.mk T inst) (Ty.tup [])) := @get.exp
 /-- The borrow check holds once for every copyable `T` and every `n`. -/
 example : ∀ (T : Type) [Data T] [Data.Copy T] [Inhabited T] (n : Nat),
     (get.fnRef T n).wf [.own, .shr] [false, false] = true := @get.wf

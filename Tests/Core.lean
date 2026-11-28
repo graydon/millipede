@@ -99,7 +99,8 @@ theorem clamp3_denote (ω : Oracle) (w : World) (a b c : UInt64) :
 
 /-- `let mut acc := 0; for i in 0...<n do acc := acc + i`: the sum `0 + 1 + … + (n-1)`, wrapping. -/
 def sumTo (n : Nat) : Exp [] [] .u64 :=
-  .loop0 n (.lit 0) (.atom (.lit true)) (bin .add v1 v0)
+  .loop0 n (.lit 0) (.atom (.lit true))
+    (.let_ (.prim .wordToU64 (.cons v0 .nil)) (bin .add v2 v0))
 
 /-- The list model of the summing loop. -/
 def sumModel (i n : Nat) (acc : UInt64) : UInt64 :=
@@ -124,14 +125,15 @@ example (ω : Oracle) : ((sumTo 10).denote ω .nil .nil World.init).1 = 45 := rf
 
 theorem sumTo_cost (κ : CostModel) (n : Nat) :
     (sumTo n).cost κ .nil .copy = κ.loop + κ.word +
-      n * (κ.iter + κ.word + (κ.atom + κ.word) + (κ.let_ + κ.prim + (κ.ctor + κ.word))) +
+      n * (κ.iter + κ.word + (κ.atom + κ.word) + (κ.let_ + (κ.let_ + κ.prim + κ.prim) + (κ.ctor + κ.word))) +
       (κ.atom + κ.word) := by
   have h : (Ty.pair .u64 .unit).words = 1 := by decide
   simp [sumTo, Exp.cost, Prim.cost, h, Hb.atomW, Hb.mkW, Hb.of, Hb.up]
 
 /-- The run-time exit: `let mut acc := 0; for i in 0...<100 do (if acc ≥ 20 then break); acc := acc + i` stops at `21`. -/
 def sumWhile : Exp [] [] .u64 :=
-  .loop0 100 (.lit 0) (bin .ult v1 (.lit 20)) (bin .add v1 v0)
+  .loop0 100 (.lit 0) (bin .ult v1 (.lit 20))
+    (.let_ (.prim .wordToU64 (.cons v0 .nil)) (bin .add v2 v0))
 
 example (ω : Oracle) : (sumWhile.denote ω .nil .nil World.init).1 = 21 := rfl
 
@@ -142,9 +144,9 @@ def κ1 : CostModel := ⟨1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, .std⟩
 /-- An oracle that answers `0` to everything. -/
 def ω0 : Oracle := ⟨fun _ _ => ⟨0, []⟩⟩
 
-example : (sumWhile.exec ω0 .nil κ1 .nil .copy .nil World.init).steps = 2 + 8 * 3 + 7 * 4 + 2 := by
+example : (sumWhile.exec ω0 .nil κ1 .nil .copy .nil World.init).steps = 2 + 8 * 3 + 7 * 6 + 2 := by
   decide +kernel
-example : sumWhile.cost κ1 .nil .copy = 2 + 100 * 7 + 2 := by decide +kernel
+example : sumWhile.cost κ1 .nil .copy = 2 + 100 * 9 + 2 := by decide +kernel
 
 /-! ## Machine-exact primitives -/
 
@@ -329,12 +331,12 @@ example (κ : CostModel) : (Exp.read (Γ := [PT]) (.var .here)).cost κ .nil .co
 /-! ## Arrays: a sum loop with `a[i]` and its obligation -/
 
 /-- The loop body of `sumArr`: `acc + a[i]` (context `[i, acc, a]`). -/
-def sumArrBody (n : Nat) : Exp [] [.u64, .u64, .arr .u64 n] .u64 :=
+def sumArrBody (n : Nat) : Exp [] [.usize, .u64, .arr .u64 n] .u64 :=
   .let_ (.read (.index (.var (.there (.there .here))) v0))   -- x := a[i]!   [x, i, acc, a]
     (bin .add v2 v0)
 
 /-- The loop condition of `sumArr`: always `true`. -/
-def sumArrCond (n : Nat) : Exp [] [.u64, .u64, .arr .u64 n] .bool := .atom (.lit true)
+def sumArrCond (n : Nat) : Exp [] [.usize, .u64, .arr .u64 n] .bool := .atom (.lit true)
 
 /-- `let mut acc := 0; for i in 0...<n do acc := acc + a[i]` -/
 def sumArr (n : Nat) : Exp [] [.arr .u64 n] .u64 :=
@@ -365,17 +367,17 @@ theorem sumArr_safe (n : Nat) (hn : n < 2 ^ 64) (ω : Oracle) (env : Env [.arr .
   exact key n 0 0 w (by omega)
 
 /-- The checked form `a[i]?` is safe without any hypothesis, and is `err` out of range. -/
-example (ω : Oracle) (env : Env [.u64, .arr .u64 4]) (w : World) :
-    (Exp.readChk (Γ := [.u64, .arr .u64 4]) (.index (.var (.there .here)) v0) rfl).safe ω .nil env w :=
+example (ω : Oracle) (env : Env [.usize, .arr .u64 4]) (w : World) :
+    (Exp.readChk (Γ := [.usize, .arr .u64 4]) (.index (.var (.there .here)) v0) rfl).safe ω .nil env w :=
   Exp.readChk_safe _ _ _ _ _
 example :
-    ((Exp.readChk (Γ := [.u64, .arr .u64 4]) (.index (.var (.there .here)) v0) rfl).denote ω0 .nil
+    ((Exp.readChk (Γ := [.usize, .arr .u64 4]) (.index (.var (.there .here)) v0) rfl).denote ω0 .nil
       (.cons 7 (.cons #v[1, 2, 3, 4] .nil)) World.init).1 = .error () := rfl
 example :
-    ((Exp.readChk (Γ := [.u64, .arr .u64 4]) (.index (.var (.there .here)) v0) rfl).denote ω0 .nil
+    ((Exp.readChk (Γ := [.usize, .arr .u64 4]) (.index (.var (.there .here)) v0) rfl).denote ω0 .nil
       (.cons 2 (.cons #v[1, 2, 3, 4] .nil)) World.init).1 = .ok 3 := rfl
 /-- The `!` read is not safe out of range. -/
-example (ω : Oracle) : ¬ (Exp.read (.index (.var (.there .here)) v0) : Exp [] [.u64, .arr .u64 4] _).safe
+example (ω : Oracle) : ¬ (Exp.read (.index (.var (.there .here)) v0) : Exp [] [.usize, .arr .u64 4] _).safe
     ω .nil (.cons 7 (.cons #v[1, 2, 3, 4] .nil)) World.init := by
   simp [Exp.safe, Place.ok, Atom.denote]
 
@@ -414,9 +416,9 @@ example : takeUse.wf = true := by decide
 
 /-- `Slots` have no checked forms. A guard needs a `checkable` place, and a `Slots` cell is not
 one, so no guard on a `Slots` cell can be built. -/
-example : (Place.slot (Γ := [.u64, .slots .u64 2]) (.var (.there .here)) v0).checkable = false :=
+example : (Place.slot (Γ := [.usize, .slots .u64 2]) (.var (.there .here)) v0).checkable = false :=
   rfl
-example : (Place.index (Γ := [.u64, .arr .u64 2]) (.var (.there .here)) v0).checkable = true := rfl
+example : (Place.index (Γ := [.usize, .arr .u64 2]) (.var (.there .here)) v0).checkable = true := rfl
 
 /-! ## Slice views -/
 
@@ -632,13 +634,13 @@ example : mutAndShr.wf = false := by decide
 
 /-- Two elements of one array cannot both be borrowed `&mut` by index, since the indices may be
 equal … -/
-def swapElems : Exp [] [.u64, .u64, .arr .u64 4] (.arr .u64 4) :=
+def swapElems : Exp [] [.usize, .usize, .arr .u64 4] (.arr .u64 4) :=
   swap2.call (.mut (.index (.var (.there (.there .here))) v1)
     (.mut (.index (.var (.there (.there .here))) v0) .nil)) (.atom (.var (.there (.there (.there .here)))))
 example : swapElems.wf = false := by decide
 
 /-- … but together as `pair2`, whose obligation is `i ≠ j`. -/
-def swapPair2 : Exp [] [.u64, .u64, .arr .u64 4] (.arr .u64 4) :=
+def swapPair2 : Exp [] [.usize, .usize, .arr .u64 4] (.arr .u64 4) :=
   .borrowMut (.pair2 (.var (.there (.there .here))) v1 v0)
     (swap2.call (.mut (.field (.var .here) (Lens.fst .u64 .u64))
         (.mut (.field (.var .here) (Lens.snd .u64 .u64)) .nil))
