@@ -332,16 +332,6 @@ theorem go_gotTail {ω : Oracle} {s : State} (hh : s.world.halted = false) (hp :
     clear14, gotAt, endSize]
   rw [show (4 : UInt64) <<< 12 + 15 = 16399 from rfl]; funext k; simp only [Regs.set]; split <;> rfl
 
-theorem bytesFrom_eq (m : Memory) : ∀ (l : List UInt8) (a : UInt64),
-    (∀ i < l.length, m.bytes (a + UInt64.ofNat i) = l.getD i 0) → Sel.bytesFrom m a l.length = l
-  | [], _, _ => rfl
-  | x :: l, a, h => by
-    have h0 := h 0 (by simp)
-    rw [Sel.add_ofNat_zero] at h0
-    simp only [List.length_cons, Sel.bytesFrom, h0, List.getD_cons_zero]
-    rw [bytesFrom_eq m l (a + 1) fun i hi => by
-      rw [Sel.add_one_ofNat]; simpa using h (i + 1) (by simp; omega)]
-
 set_option maxRecDepth 20000 in
 theorem gotBytes_slot : ∀ n < 4, ∀ i < 8,
     gotBytes.getD (8 * n + i) 0 = (natBytes 8 (libAddr n).toNat).getD i 0 := by decide
@@ -352,7 +342,7 @@ theorem readWord_got {m : Memory} {G : UInt64} (hG : Fixed m G gotBytes) {n : Na
   have hl : gotBytes.length = 32 := rfl
   rw [Memory.readWord, Sel.read_eq m 8 _ fun i hi => by
     rw [add_add]; exact (hG _ (by omega)).1]
-  have e := bytesFrom_eq m (natBytes 8 (libAddr n).toNat) (G + UInt64.ofNat (8 * n)) fun i hi => by
+  have e := Sel.bytesFrom_eq m (natBytes 8 (libAddr n).toNat) (G + UInt64.ofNat (8 * n)) fun i hi => by
     rw [natBytes_length] at hi
     rw [add_add, (hG _ (by omega)).2.2, gotBytes_slot n hn i hi]
   rw [natBytes_length] at e
@@ -525,29 +515,9 @@ theorem go_pick {ω : Oracle} {u : State} {G T₀ : UInt64} {c : BitVec 21} (hh 
 
 /-! ## The model code -/
 
-/-- Code made of 512-byte chunks, each a function padded with zeros, holds function `n` at
-`512 n`. -/
-theorem codeAt_chunks {m : Memory} : ∀ (L : List (List UInt8)) (a : UInt64),
-    (∀ f ∈ L, f.length ≤ 512) → m.CodeAt a (L.map fun f => f ++ List.replicate (512 - f.length) 0).flatten →
-    ∀ n f, L[n]? = some f → m.CodeAt (a + UInt64.ofNat (512 * n)) f
-  | [], _, _, _, _, _, h => by simp at h
-  | f₀ :: L, a, hl, hc, n, f, hf => by
-    rw [List.map_cons, List.flatten_cons] at hc
-    obtain ⟨h₁, h₂⟩ := Sel.codeAt_append _ _ _ _ hc
-    have hlen : (f₀ ++ List.replicate (512 - f₀.length) 0).length = 512 := by
-      have := hl f₀ List.mem_cons_self; simp; omega
-    cases n with
-    | zero =>
-      cases hf
-      simpa using (Sel.codeAt_append _ _ _ _ h₁).1
-    | succ n =>
-      rw [hlen] at h₂
-      have := codeAt_chunks L _ (fun g hg => hl g (List.mem_cons_of_mem _ hg)) h₂ n f (by simpa using hf)
-      rwa [add_add, show 512 + 512 * n = 512 * (n + 1) by omega] at this
-
 theorem lib_code {m : Memory} (h : m.CodeAt libBase libPage.bytes) {n : Nat} {f : List UInt8}
     (hf : libFns[n]? = some f) : m.CodeAt (libAddr n) f :=
-  codeAt_chunks libFns libBase (fun g hg => by
+  Sel.codeAt_chunks libFns libBase (fun g hg => by
     have := List.all_eq_true.mp libFns_fit g hg; simpa using this) h n f hf
 
 /-- The instructions of `write` or `read` are at `libAddr n`. -/

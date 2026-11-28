@@ -100,6 +100,17 @@ theorem bytesFrom_congr (m m' : Memory) : ∀ (n : Nat) (a : UInt64),
     simp only [bytesFrom, h0]
     rw [bytesFrom_congr m m' n (a + 1) (fun i hi => by rw [add_one_ofNat]; exact h (i + 1) (by omega))]
 
+/-- Bytes that memory holds at `a` are the bytes read from `a`. -/
+theorem bytesFrom_eq (m : Memory) : ∀ (l : List UInt8) (a : UInt64),
+    (∀ i < l.length, m.bytes (a + UInt64.ofNat i) = l.getD i 0) → bytesFrom m a l.length = l
+  | [], _, _ => rfl
+  | x :: l, a, h => by
+    have h0 := h 0 (by simp)
+    rw [add_ofNat_zero] at h0
+    simp only [List.length_cons, bytesFrom, h0, List.getD_cons_zero]
+    rw [bytesFrom_eq m l (a + 1) fun i hi => by
+      rw [add_one_ofNat]; simpa using h (i + 1) (by simp; omega)]
+
 /-! ## The stack region -/
 
 /-- The stack region is `8 * N` readable and writable bytes from `lo`, below `2^47`, which is
