@@ -81,6 +81,23 @@ structure Conv (A : Asm.Arch) where
   itself writes, given the symbol map and the base `lo` of the stack region, such as the region
   where a routine saves registers. -/
   scr : (String → Option UInt64) → Nat → UInt64 → UInt64 → Prop := fun _ _ _ _ => False
+  /-- Whether Lin's data addresses are the machine's: Lin runs with its data region at the address
+  of `mp_mem`, so a Lin address is the machine address itself. Otherwise Lin's data region starts
+  at `0` and Lin address `a` is the machine address `mp_mem + a`. -/
+  absData : Bool := false
+
+/-- The address at which Lin's data region starts under the convention `C` and the symbol map
+`σ`: the address of `mp_mem` when `C.absData`, and `0` otherwise. -/
+def Conv.base {A : Asm.Arch} (C : Conv A) (σ : String → Option UInt64) : UInt64 :=
+  if C.absData then (σ memSym).getD 0 else 0
+
+theorem Conv.base_eq_zero {A : Asm.Arch} {C : Conv A} {σ : String → Option UInt64}
+    (h : C.absData = false) : C.base σ = 0 := by
+  simp [Conv.base, h]
+
+theorem Conv.base_of {A : Asm.Arch} {C : Conv A} {σ : String → Option UInt64} {D : UInt64}
+    (h : σ memSym = some D) : C.base σ = if C.absData then D else 0 := by
+  simp [Conv.base, h]
 
 /-- An instruction that falls through, keeps the stack pointer and keeps the register invariant
 `C.regOk`. -/
@@ -153,9 +170,9 @@ def Frames (m : Memory) : Nat → Flat.Frame → List Lin.Act → Nat → RegVie
         Frames m a.fn a.frame st (j + C.next (calleeFrame P g)) rv'
 
 /-- The data region `mp_mem` is at some address `D` below the stack region and holds Lin's
-memory. -/
+memory from `C.base σ` on. -/
 def DataOk (m : Memory) (h : Flat.Heap) : Prop :=
-  ∃ D : UInt64, σ memSym = some D ∧ D.toNat + P.mem ≤ lo ∧ DataRel D P.mem m h
+  ∃ D : UInt64, σ memSym = some D ∧ D.toNat + P.mem ≤ lo ∧ DataRel D P.mem m (hshift h (C.base σ))
 
 /-- The relation between a running Lin state and a machine state. Its witnesses are the Lin
 function `fn`, its Asm function `f` at address `a`, and the stack word `j` of its frame. -/
@@ -176,7 +193,7 @@ structure MatchAt (s : Lin.State) (m : MState A.isa.Regs) (fn : Lin.Fn) (f : Asm
   frames : Frames C P AP σ lo N m.mem s.fn s.frame s.stack j (C.reg m.regs)
   depth : 8 * j + s.depth C.φ P = 8 * N + C.dtop
   chain : Lin.Chain C.φ P s.fn s.stack
-  data : DataOk P σ lo m.mem s.mem
+  data : DataOk C P σ lo m.mem s.mem
   syms : ∀ g ∈ AP.funs, ∀ b, σ g.name = some b → C.fnAddr b
   regOk : C.regOk σ m.regs
   sys : C.sys σ m.mem
@@ -365,8 +382,8 @@ theorem frames_caller {m : Memory} {g : Nat} {fr : Flat.Frame} {act : Lin.Act} {
 
 /-- The data region survives machine steps that keep the permissions and every byte below the
 stack region. -/
-theorem dataOk_keep {m m' : Memory} {h : Flat.Heap} (hlo : lo ≤ 2 ^ 47) (hD : DataOk P σ lo m h)
-    (hF : Memory.Frame m m') (hl : LowSame lo m m') : DataOk P σ lo m' h := by
+theorem dataOk_keep {m m' : Memory} {h : Flat.Heap} (hlo : lo ≤ 2 ^ 47) (hD : DataOk C P σ lo m h)
+    (hF : Memory.Frame m m') (hl : LowSame lo m m') : DataOk C P σ lo m' h := by
   obtain ⟨D, hσ, hle, hR⟩ := hD
   refine ⟨D, hσ, hle, dataRel_congr hR hF fun i hi => hl _ ?_⟩
   have := D.toNat_lt
@@ -377,13 +394,13 @@ theorem dataOk_keep {m m' : Memory} {h : Flat.Heap} (hlo : lo ≤ 2 ^ 47) (hD : 
 /-- At the start, the zero-initialised data region `mp_mem` holds Lin's memory of zeros. -/
 theorem dataOk_init_mem {m : Memory} (hb : (memSym, P.mem) ∈ AP.bss) (hB : AP.BssAt σ m)
     (hbelow : ∀ b ∈ AP.bss, ∀ D, σ b.1 = some D → D.toNat + b.2 ≤ lo) :
-    DataOk P σ lo m (fun _ => 0) := by
+    DataOk C P σ lo m (fun _ => 0) := by
   obtain ⟨D, hD, hz⟩ := hB _ hb
   exact ⟨D, hD, hbelow _ hb D hD, fun i hi => hz i hi⟩
 
 theorem dataOk_init {m : Memory} (hbss : AP.bss = [(memSym, P.mem)]) (hB : AP.BssAt σ m)
     (hbelow : ∀ b ∈ AP.bss, ∀ D, σ b.1 = some D → D.toNat + b.2 ≤ lo) :
-    DataOk P σ lo m (fun _ => 0) :=
+    DataOk C P σ lo m (fun _ => 0) :=
   dataOk_init_mem (by simp [hbss]) hB hbelow
 
 section Match
@@ -441,7 +458,7 @@ theorem matchAt_local (hM : MatchAt C P AP σ lo N s m fn f a j)
     (hsave : ∀ x, x < min C.k fn.frame → word m'.mem lo (j + x) = word m.mem lo (j + x))
     (hc : ∀ k, j + frameW C.k C.c fn.frame ≤ k → k < N → word m'.mem lo k = word m.mem lo k)
     (hreg : ∀ x, fn.frame ≤ x → x < C.k → C.reg m'.regs x = C.reg m.regs x)
-    (hD : DataOk P σ lo m'.mem s'.mem) (hB : C.regOk σ m'.regs) :
+    (hD : DataOk C P σ lo m'.mem s'.mem) (hB : C.regOk σ m'.regs) :
     MatchAt C P AP σ lo N s' m' fn f a j := by
   have hfr := calleeFrame_eq hM.hfn
   have hdepth : s'.depth C.φ P = s.depth C.φ P := by simp [Lin.State.depth, hfn, hst]
@@ -468,19 +485,19 @@ theorem matchAt_keep (hM : MatchAt C P AP σ lo N s m fn f a j)
 step. -/
 theorem matchAt_tick (hM : MatchAt C P AP σ lo N s m fn f a j) {κ : CostModel} {ω : Oracle}
     {t : Flat.Tick} (hi : fn.code[s.pc]? = some (.tick t)) (hblk : f.blocks[s.pc]? = some []) :
-    MatchAt C P AP σ lo N (Lin.exec κ 0 ω fn (.tick t) s |>.getD s) m fn f a j := by
+    MatchAt C P AP σ lo N (Lin.exec κ (C.base σ) ω fn (.tick t) s |>.getD s) m fn f a j := by
   have hlt := pc_lt hi
   refine matchAt_keep hM rfl rfl rfl rfl rfl rfl rfl rfl (by show s.pc + 1 ≤ _; omega) ?_
     (fun _ _ => rfl) hM.regOk
-  rw [hM.rip, show ((Lin.exec κ 0 ω fn (.tick t) s).getD s).pc = s.pc + 1 from rfl,
+  rw [hM.rip, show ((Lin.exec κ (C.base σ) ω fn (.tick t) s).getD s).pc = s.pc + 1 from rfl,
     labelOff_succ f hblk]; rfl
 
 /-- A write to the data region that leaves every byte from `lo` up unchanged keeps the stack
 words, and the data region then holds the new Lin heap. -/
 theorem MatchAt.data_write (hM : MatchAt C P AP σ lo N s m fn f a j) {mem' : Memory} {D : UInt64}
-    {h' : Flat.Heap} (hD : σ memSym = some D) (hR' : DataRel D P.mem mem' h')
+    {h' : Flat.Heap} (hD : σ memSym = some D) (hR' : DataRel D P.mem mem' (hshift h' (C.base σ)))
     (hhi : ∀ y : UInt64, lo ≤ y.toNat → mem'.bytes y = m.mem.bytes y) :
-    (∀ k, k < N → word mem' lo k = word m.mem lo k) ∧ DataOk P σ lo mem' h' := by
+    (∀ k, k < N → word mem' lo k = word m.mem lo k) ∧ DataOk C P σ lo mem' h' := by
   obtain ⟨D', h1, h2, -⟩ := hM.data
   rw [hD] at h1; cases h1
   have htop := hM.region.top
@@ -702,7 +719,7 @@ theorem sim_leg {s s' : Lin.State} {m m' : MState A.isa.Regs} {fn : Lin.Fn} {f :
     (hsave : ∀ x, x < min C.k fn.frame → word m'.mem lo (j + x) = word m.mem lo (j + x))
     (hc : ∀ k, j + frameW C.k C.c fn.frame ≤ k → k < N → word m'.mem lo k = word m.mem lo k)
     (hreg : ∀ x, fn.frame ≤ x → x < C.k → C.reg m'.regs x = C.reg m.regs x)
-    (hD : DataOk P σ lo m'.mem s'.mem) :
+    (hD : DataOk C P σ lo m'.mem s'.mem) :
     MatchAt C P AP σ lo N s' m' fn f a j := by
   refine matchAt_local hM hfn hst hw hh (hF.wxorx hM.wx) hF (region_frame hM.region hF)
     (by rw [hpc]; omega) ?_ (hsp.trans hM.sp) hS hsave hc hreg hD hB
@@ -725,7 +742,7 @@ theorem sim_straight {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.Laws) 
     (hsave : ∀ x, x < min C.k fn.frame → word m'.mem lo (j + x) = word m.mem lo (j + x))
     (hc : ∀ k, j + frameW C.k C.c fn.frame ≤ k → k < N → word m'.mem lo k = word m.mem lo k)
     (hreg : ∀ x, fn.frame ≤ x → x < C.k → C.reg m'.regs x = C.reg m.regs x)
-    (hD : DataOk P σ lo m'.mem s'.mem) (c : Nat) :
+    (hD : DataOk C P σ lo m'.mem s'.mem) (c : Nat) :
     (M abi).run ω (m, c) is.length = some (m', c + is.length) ∧
       MatchAt C P AP σ lo N s' m' fn f a j ∧
       RunAll abi ω (fun x => A.isa.sp x.regs = A.isa.sp m.regs) (m, c) is.length := by

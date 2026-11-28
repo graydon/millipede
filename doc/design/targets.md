@@ -26,8 +26,8 @@ SF and OF. Its instructions are 64-bit and byte moves, loads and stores, `lea`, 
 arithmetic and logical operations with `cmp`, `imul` and `div`, shifts by `cl`, `setcc`, `movzx`,
 jumps, `call`, `ret`, `push`, `pop` and `syscall`. A memory operand
 is a base, optionally plus an index (scale 1), with a 32-bit displacement, or relative to `rip`; a
-data access is `[r15 + a + off]`, and every function's entry puts the data region's address into
-`r15` by `lea r15, [rip + mp_mem]`. Immediates of 32 bits are sign-extended. `div` faults when the divisor is zero,
+Lin address is the machine address, so a data access is `[a + off]`, and main's entry loads the
+data region's address by `lea x, [rip + mp_mem]`. Immediates of 32 bits are sign-extended. `div` faults when the divisor is zero,
 and an access to a non-canonical address faults. Where Intel leaves a flag undefined the model
 makes a fixed choice, and compiled code never reads such a flag.
 

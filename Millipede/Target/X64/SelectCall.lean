@@ -139,10 +139,9 @@ structure Init (k c : Nat) (P : Lin.Prog) (A : Asm.Prog arch) (σ : String → O
 initial Lin state `P.init`. -/
 theorem sim_entry (hsel : select k c P mb = .ok A) {ω : Oracle} {m₀ : State}
     (hI : Init k c P A σ lo N m₀) (cy : Nat) :
-    ∃ m₁ fn f a j, M.run ω (m₀, cy) (1 + (entryBase mb).length) =
-        some (m₁, cy + (1 + (entryBase mb).length)) ∧ MatchAt k c mb P A σ lo N P.init m₁ fn f a j ∧
+    ∃ m₁ fn f a j, M.run ω (m₀, cy) 1 = some (m₁, cy + 1) ∧ MatchAt k c mb P A σ lo N P.init m₁ fn f a j ∧
       RunAll ω (fun x => x.regs.gpr .rsp = m₀.regs.gpr .rsp ∨ x.regs.gpr .rsp = m₁.regs.gpr .rsp)
-        (m₀, cy) (1 + (entryBase mb).length) := by
+        (m₀, cy) 1 := by
   obtain ⟨hmain, hml, _, hk, -⟩ := Sel.select_spec (select_ok hsel)
   obtain ⟨fn, hfn⟩ : ∃ fn, P.funs[P.main]? = some fn := ⟨_, List.getElem?_eq_getElem hml⟩
   obtain ⟨f, hf, hsf⟩ := hk P.main fn hfn
@@ -162,38 +161,22 @@ theorem sim_entry (hsel : select k c P mb = .ok A) {ω : Oracle} {m₀ : State}
   obtain ⟨ie, he, hecode⟩ := seqAt_x64 hentry
   rw [hsf.entry] at he
   simp only [selector, hW] at he
-  obtain ⟨ie₀, ieb, rfl, he₀, heb⟩ := resolveAt_append (A := arch) _ _ _ _ he
-  obtain rfl := resolveAt_ops_inv (is := [Instr.aluRI .sub .rsp (UInt32.ofNat (8 * W))]) he₀
-  rw [List.flatMap_append] at hecode
-  obtain ⟨hec₀, hecb⟩ := codeAt_append _ _ _ _ hecode
-  obtain ⟨m₁, e1, hmem1, hw1, hsp1, hrip1⟩ := exec_subSp (trap := linux.trap ω) (G := W)
+  obtain rfl := resolveAt_ops_inv (is := [Instr.aluRI .sub .rsp (UInt32.ofNat (8 * W))]) he
+  obtain ⟨m₂, e1, hmem, hw, hsp1, hrip2⟩ := exec_subSp (trap := linux.trap ω) (G := W)
     (n := (encode (Instr.aluRI .sub .rsp (UInt32.ofNat (8 * W)))).length) hI.sp
     (by omega) (by omega)
-  have hst := step_exec (c := cy) (by rw [hI.world]; rfl) (by simpa using hec₀) e1
-  obtain ⟨m₂, r2, hlen2, hmem2, hw2, hrip2, hk2, hb2, hall2⟩ := run_entryBase (ω := ω)
-    (mb := mb.memBase) heb (by rw [hmem1]; simpa [Asm.seqSize, SI.size] using hecb)
-    (by rw [hrip1]; simp [Asm.seqSize, SI.size]) (by rw [hw1, hI.world]; rfl) (cy + 1)
-  have hbk := base_of_select hsel
-  have hmem : m₂.mem = m₀.mem := hmem2.trans hmem1
-  have hw : m₂.world = m₀.world := hw2.trans hw1
-  have hsp : m₂.regs.gpr .rsp = wa lo (N - W) := by rw [hk2 _ (fun _ => by decide), hsp1]
+  have hst := step_exec (c := cy) (by rw [hI.world]; rfl) (by simpa using hecode) e1
+  have hsp : m₂.regs.gpr .rsp = wa lo (N - W) := hsp1
   have hregs : ∀ x, m₂.regs.gpr (loc k x) = 0 := fun x => by
-    rw [hk2 _ (fun hm => loc_ne_base (hbk hm) x),
-      exec_gpr (by nofun) e1 _ (by simp [Instr.writes, Alu.writes])]
+    rw [exec_gpr (by nofun) e1 _ (by simp only [Instr.writes, Alu.writes]; exact fun h => loc_ne_rsp k x (List.mem_singleton.1 h))]
     exact hI.regs0 _ (loc_ne_rsp k x)
-  have hrun : M.run ω (m₀, cy) (1 + (entryBase mb).length) =
-      some (m₂, cy + (1 + (entryBase mb).length)) := by
-    rw [← hlen2, Sem.run_add_of (Sem.run_one hst), r2, Nat.add_assoc]
-  refine ⟨m₂, fn, f, m₀.regs.rip, N - W, hrun, ?_, ?_⟩
-  rotate_left
-  · rw [← hlen2]
-    exact RunAll.add (RunAll.one (Or.inl rfl) hst (Or.inr (by rw [hsp, hsp1])))
-      (Sem.run_one hst) (hall2.mono fun x hx => Or.inr (by rw [hx, hsp, hsp1]))
+  refine ⟨m₂, fn, f, m₀.regs.rip, N - W, Sem.run_one hst, ?_,
+    RunAll.one (Or.inl rfl) hst (Or.inr rfl)⟩
   refine ⟨hw.trans hI.world, rfl, by rw [hmem]; exact hI.wx,
     by rw [hmem]; exact hI.loaded, by rw [hmem]; exact hI.region, hfn, hf, hσ, trivial,
     Nat.zero_le _, ?_, hsp, ?_, ?_, rfl,
     by rw [hmem]; exact dataOk_init (Sel.select_bss (select_ok hsel)) hI.bss hI.below, fun _ _ _ _ => trivial,
-    fun hm D hD => hb2 hm D (by simpa [Asm.Fn.refAddr] using hD), trivial, fun _ _ h => h.elim⟩
+    trivial, trivial, fun _ _ h => h.elim⟩
   · show m₂.regs.rip = m₀.regs.rip + UInt64.ofNat (f.labelOff 0)
     rw [hrip2]
     simp only [Asm.Fn.labelOff, hsf.entry, Asm.blocksOff, Nat.add_zero, selector, hW]
@@ -227,15 +210,31 @@ theorem pkg_laws (hk : KC k c) (hsel : select k c P mb = .ok A) (hwf : P.Wf)
     (hB : P.stackBytes (φ.words k c) ≤ 8 * N) : (pkg k c mb P A σ lo N).Laws :=
   Sel.pkg_laws asmLaws (select_ok hsel) hwf (cases hk hsel hwf hB) (fun _ hI => hI.world)
     (fun m₀ hI => by show (wa lo N - m₀.regs.gpr .rsp).toNat ≤ _; rw [hI.sp]; simp)
-    (by show 0 < 1 + _; omega)
+    Nat.one_pos
     fun ω m₀ cy hI => by
       obtain ⟨m₁, fn, f, a, j, hst, hM, hall⟩ := sim_entry hsel hI cy
       refine ⟨m₁, by simpa [counts, Nat.add_comm] using hst, ⟨fn, f, a, j, hM⟩, ?_⟩
-      have e : (counts k c mb (RegAlloc.Live.of P)).entry P = 1 + (entryBase mb).length := rfl
+      have e : (counts k c mb (RegAlloc.Live.of P)).entry P = 1 := rfl
       rw [e]
       exact hall.mono fun x hx => hx.elim
         (fun h => show (wa lo N - x.regs.gpr .rsp).toNat ≤ _ by rw [h, hI.sp]; simp)
         (fun h => spBound_of_match' hM ⟨j, Nat.le_refl _, (matchAt_room hM).1, h.trans hM.sp⟩)
+
+/-- Lin runs at the address of `mp_mem`, which the loader puts below the stack region and so below
+`2^47`, and `lower` accepts only programs of fewer than `2^47` bytes, so the data region ends below
+`2^64`. -/
+theorem pkg_fits (hsel : select k c P mb = .ok A) {m₀ : State} (hI : Init k c P A σ lo N m₀)
+    {p : Program} {fp : Flat.Prog} (hl : Flat.lower p = .ok fp) :
+    (pkg k c mb P A σ lo N).D.toNat + p.memBytes < UInt64.size := by
+  have h47 := Flat.lower_memBytes47 hl
+  have htop := hI.region.top
+  rw [Sel.pkg_D, Sel.Conv.base]
+  simp only [conv_absData, ite_true]
+  cases hD : σ Sel.memSym with
+  | none => simp only [Option.getD_none, UInt64.toNat_zero]; show _ < 2 ^ 64; omega
+  | some D =>
+    have := hI.below _ (by rw [Sel.select_bss (select_ok hsel)]; exact List.mem_cons_self) D hD
+    simp only [Option.getD_some]; show _ < 2 ^ 64; omega
 
 end Sim
 

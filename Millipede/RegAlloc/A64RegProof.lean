@@ -694,8 +694,8 @@ theorem selOps_laws {k c : Nat} (hk : k ≤ 10 ∧ c ≤ 14) :
   sel_mov := sel_mov k c
   sel_bin := sel_bin k c
   cnt_mov := cnt_mov k c
-  sel_base := sel_base k c
-  cnt_base := cnt_base k c
+  sel_base _ := sel_base k c
+  cnt_base _ := cnt_base k c
   cnt_bin := cnt_bin k c
   reg_get r x hx := (A64.getZ_ne (loc_ne31 hk hx)).symm
   preg_inj x y hx hy h := loc_inj hk hx hy h
@@ -849,6 +849,7 @@ theorem selOps_memLaws {k c : Nat} (hk : k ≤ 10 ∧ c ≤ 14) :
   cnt_load := cnt_load k c
   cnt_store := cnt_store k c
   run_memX {ω P AP σ lo N s m fn f a j o off Dm L is code} hM hok ho hDm hr hen := by
+    rw [Sel.Conv.base_eq_zero rfl, UInt64.sub_zero]
     obtain ⟨b, jb⟩ := mb
     cases b with
     | false =>

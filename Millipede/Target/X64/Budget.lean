@@ -30,7 +30,7 @@ def instrs (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : Li
   match ins with
   | .call g args d =>
     ((calls k c mb).callOps k c (calleeFrame P g) args (RegAlloc.Live.callKeep lvo P i pc g d args)
-      (RegAlloc.Live.liveIn lvo g 0)).length + 2 + (entryBase mb).length
+      (RegAlloc.Live.liveIn lvo g 0)).length + 2
   | .ret => (((calls k c mb).retLd k c fn.ret).getD [] ++ (calls k c mb).restores 0 (min k fn.frame) ++
       (calls k c mb).tail (Sel.frameW k c fn.frame)).length +
       Sel.CallOps.resFuel fn.ret.length
@@ -52,9 +52,9 @@ def instrs (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : Li
     | .error _ => 0
 
 /-- x64's instruction counts with `k` preserved and `c` caller-saved register locations, which are `instrs k c` and one for
-`main`'s entry `sub rsp, 8F` and, with the option `mb`, `lea r15, [rip + mp_mem]`. -/
+`main`'s entry `sub rsp, 8F`. -/
 def counts (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (pl : Plat := {}) : Sel.Counts :=
-  ⟨fun P i pc fn ins => instrs k c mb lvo P i pc fn ins pl, fun _ => 1 + (entryBase mb).length⟩
+  ⟨fun P i pc fn ins => instrs k c mb lvo P i pc fn ins pl, fun _ => 1⟩
 
 /-- A potential certificate. -/
 abbrev Cert := Sel.Cert
@@ -74,7 +74,7 @@ def instrsArr (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (T :
   | .call g args d =>
     ((calls k c mb).callOps k c (Lin.natAt frs g) args
       (RegAlloc.Live.keepCall lvo i pc (Lin.natAt frs i) d (Lin.natAt rls g) args)
-      (RegAlloc.Live.liveIn lvo g 0)).length + 2 + (entryBase mb).length
+      (RegAlloc.Live.liveIn lvo g 0)).length + 2
   | ins => match Sel.jumpLabel ins with
     | some l =>
       if mb.jumps && Sel.jumpSilentAt T i pc l then 0
@@ -106,7 +106,7 @@ def budgetAt (kc : Nat × Nat) (κ : CostModel) (P : Lin.Prog) (mb : Sel.Flags :
   let rl := Lin.natAt P.retLens
   let N := (Sel.potentialOf ins rl κ P.funs).get
   (match N P.main 0 with
-   | some v => decide (((1 + (entryBase mb).length : Nat) : Int) + v ≤ 0)
+   | some v => decide ((1 : Int) + v ≤ 0)
    | none => false) && Sel.funsOk ins rl κ N 0 P.funs
 
 /-- `budgetOk` through `budgetAt`, which is what the compiled code runs. -/

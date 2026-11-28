@@ -66,7 +66,7 @@ def StepOk (pred : Lin.Instr → Prop) : Prop :=
   ∀ (ω : Oracle) (κ : CostModel) (s s' : Lin.State) (m : MState A.isa.Regs) (c : Nat)
     (fn : Lin.Fn) (f : Asm.Fn A) (a : UInt64) (j : Nat) (ins : Lin.Instr),
     MatchAt C P AP σ lo N s m fn f a j → fn.code[s.pc]? = some ins → pred ins →
-    Lin.step κ 0 P ω s = some s' →
+    Lin.step κ (C.base σ) P ω s = some s' →
     ∃ n m', (M abi).run ω (m, c) n = some (m', c + n) ∧
       ((∃ fn f a j, MatchAt C P AP σ lo N s' m' fn f a j) ∨
         (s'.world.halted = true ∧ m'.world = s'.world)) ∧
@@ -79,9 +79,9 @@ def LocalOk (pred : Lin.Instr → Prop) : Prop :=
   ∀ (ω : Oracle) (κ : CostModel) (s : Lin.State) (m : MState A.isa.Regs) (c : Nat)
     (fn : Lin.Fn) (f : Asm.Fn A) (a : UInt64) (j : Nat) (ins : Lin.Instr),
     MatchAt C P AP σ lo N s m fn f a j → fn.code[s.pc]? = some ins → pred ins →
-    ins.memOk 0 P.mem s.frame = true →
+    ins.memOk (C.base σ) P.mem s.frame = true →
     0 < cnt fn ins ∧ ∃ m', (M abi).run ω (m, c) (cnt fn ins) = some (m', c + cnt fn ins) ∧
-      MatchAt C P AP σ lo N ((Lin.exec κ 0 ω fn ins s).getD s) m' fn f a j ∧
+      MatchAt C P AP σ lo N ((Lin.exec κ (C.base σ) ω fn ins s).getD s) m' fn f a j ∧
       RunAll abi ω (fun x => A.isa.sp x.regs = A.isa.sp m.regs) (m, c) (cnt fn ins)
 
 /-- A halting step, under an oracle that satisfies `Q`, takes `cnt fn ins` machine steps, at
@@ -93,8 +93,8 @@ def HaltOk (pred : Lin.Instr → Prop) (w : Nat := 0) (Q : Oracle → Prop := fu
     (fn : Lin.Fn) (f : Asm.Fn A) (a : UInt64) (j : Nat) (ins : Lin.Instr), Q ω → w ≤ 8 * j →
     MatchAt C P AP σ lo N s m fn f a j → fn.code[s.pc]? = some ins → pred ins →
     0 < cnt fn ins ∧ ∃ m', (M abi).run ω (m, c) (cnt fn ins) = some (m', c + cnt fn ins) ∧
-      ((Lin.exec κ 0 ω fn ins s).getD s).world.halted = true ∧
-      m'.world = ((Lin.exec κ 0 ω fn ins s).getD s).world ∧
+      ((Lin.exec κ (C.base σ) ω fn ins s).getD s).world.halted = true ∧
+      m'.world = ((Lin.exec κ (C.base σ) ω fn ins s).getD s).world ∧
       RunAll abi ω (SpWin w m) (m, c) (cnt fn ins)
 
 /-- One Lin step up to dead locations, the form of the fields of `Cases`. It is `StepOk`, except
@@ -106,7 +106,7 @@ def StepOkAt (F : RegAlloc.Flex P) (cnt : Nat → Nat → Lin.Fn → Lin.Instr �
   ∀ (ω : Oracle) (κ : CostModel) (s s' : Lin.State) (m : MState A.isa.Regs) (c : Nat)
     (fn : Lin.Fn) (f : Asm.Fn A) (a : UInt64) (j : Nat) (ins : Lin.Instr),
     MatchAt C P AP σ lo N s m fn f a j → fn.code[s.pc]? = some ins → pred ins →
-    Lin.step κ 0 P ω s = some s' →
+    Lin.step κ (C.base σ) P ω s = some s' →
     ∃ n m', (M abi).run ω (m, c) n = some (m', c + n) ∧
       ((∃ s'', F.R s' s'' ∧ ∃ fn f a j, MatchAt C P AP σ lo N s'' m' fn f a j) ∨
         (s'.world.halted = true ∧ m'.world = s'.world)) ∧
@@ -122,9 +122,9 @@ def LocalOkK (pred : Lin.Instr → Prop) (w : Nat := 0) (Q : Oracle → Prop := 
   ∀ (ω : Oracle) (κ : CostModel) (s : Lin.State) (m : MState A.isa.Regs) (c : Nat)
     (fn : Lin.Fn) (f : Asm.Fn A) (a : UInt64) (j : Nat) (ins : Lin.Instr), Q ω → w ≤ 8 * j →
     MatchAt C P AP σ lo N s m fn f a j → fn.code[s.pc]? = some ins → pred ins →
-    ins.memOk 0 P.mem s.frame = true →
+    ins.memOk (C.base σ) P.mem s.frame = true →
     ∃ n, 0 < n ∧ n ≤ cnt fn ins ∧ ∃ m', (M abi).run ω (m, c) n = some (m', c + n) ∧
-      (∃ s'', (RegAlloc.Live.flex P).R ((Lin.exec κ 0 ω fn ins s).getD s) s'' ∧
+      (∃ s'', (RegAlloc.Live.flex P).R ((Lin.exec κ (C.base σ) ω fn ins s).getD s) s'' ∧
         MatchAt C P AP σ lo N s'' m' fn f a j) ∧
       RunAll abi ω (SpWin w m) (m, c) n
 
@@ -173,8 +173,8 @@ variable {A : Asm.Arch} {abi : Abi A.isa} {C : Conv A} {P : Lin.Prog} {AP : Asm.
 theorem step_getD {s s' : Lin.State} {m : MState A.isa.Regs} {fn : Lin.Fn} {f : Asm.Fn A}
     {a : UInt64} {j : Nat} {ins : Lin.Instr} {κ : CostModel} {ω : Oracle}
     (hM : MatchAt C P AP σ lo N s m fn f a j) (hi : fn.code[s.pc]? = some ins)
-    (hs : Lin.step κ 0 P ω s = some s') :
-    s' = (Lin.exec κ 0 ω fn ins s).getD s ∧ ins.memOk 0 P.mem s.frame = true := by
+    (hs : Lin.step κ (C.base σ) P ω s = some s') :
+    s' = (Lin.exec κ (C.base σ) ω fn ins s).getD s ∧ ins.memOk (C.base σ) P.mem s.frame = true := by
   obtain ⟨ins', hi', hmo, he⟩ := step_fetch_inv hM.run hM.hfn hs
   rw [hi] at hi'; cases hi'
   rw [he]; exact ⟨rfl, hmo⟩
@@ -226,7 +226,7 @@ theorem Cases.step {asm : Asm.Assembler A} (hl : asm.Laws) {D : Selector A}
     {cnt : Nat → Nat → Lin.Fn → Lin.Instr → Nat} (h : Cases abi C P AP σ lo N F cnt D)
     (ω : Oracle) (κ : CostModel) (s₀ s' : Lin.State) (m : MState A.isa.Regs) (c : Nat)
     (hM : ∃ s, F.R s₀ s ∧ ∃ fn f a j, MatchAt C P AP σ lo N s m fn f a j)
-    (hs₀ : Lin.step κ 0 P ω s₀ = some s') :
+    (hs₀ : Lin.step κ (C.base σ) P ω s₀ = some s') :
     ∃ n m', (M abi).run ω (m, c) n = some (m', c + n) ∧
       ((∃ s, F.R s' s ∧ ∃ fn f a j, MatchAt C P AP σ lo N s m' fn f a j) ∨
         (s'.world.halted = true ∧ m'.world = s'.world)) ∧
@@ -281,7 +281,7 @@ theorem Cases.step {asm : Asm.Assembler A} (hl : asm.Laws) {D : Selector A}
     obtain ⟨h0, hb⟩ := h.tick s.fn s.pc fn t
     obtain rfl := hb _ _ _ _ hsi
     obtain ⟨rfl, -⟩ := step_getD hM hi hs
-    have hd := ticksAt_tick (κ := κ) (ω := ω) hM.hfn hi
+    have hd := ticksAt_tick (κ := κ) (D := C.base σ) (ω := ω) hM.hfn hi
     have hM' := matchAt_tick (κ := κ) (ω := ω) hM hi hC.blk
     exact ⟨0, m, rfl, Or.inl ⟨_, F.refl _, fn, f, a, j, hM'⟩, fun _ => hd,
       RunAll.zero (spBound_of_keep hM rfl), Nat.zero_le _⟩
@@ -327,13 +327,13 @@ theorem silent_jump {asm : Asm.Assembler A} (hl : asm.Laws) {D : Selector A}
     {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64} {j : Nat} {ins : Lin.Instr} {l : Nat}
     (hM : MatchAt C P AP σ lo N s m fn f a j) (hi : fn.code[s.pc]? = some ins)
     (hj : IsJump ins l) (hsl : jumpSilent fn.code s.pc l = true)
-    (hs : Lin.step κ 0 P ω s = some s') :
+    (hs : Lin.step κ (C.base σ) P ω s = some s') :
     (M abi).run ω (m, c) 0 = some (m, c + 0) ∧
       (∃ s'', F.R s' s'' ∧ ∃ fn f a j, MatchAt C P AP σ lo N s'' m fn f a j) ∧
       ticksAt P s' < ticksAt P s ∧ RunAll abi ω (SpBound C P lo N) (m, c) 0 := by
   obtain ⟨rfl, -⟩ := step_getD hM hi hs
   obtain ⟨t, ht, hte⟩ : ∃ t, (t = l ∨ t = s.pc + 1) ∧
-      (Lin.exec κ 0 ω fn ins s).getD s = { s with pc := t } := by
+      (Lin.exec κ (C.base σ) ω fn ins s).getD s = { s with pc := t } := by
     rcases hj with rfl | ⟨o, rfl⟩ | ⟨cs, rfl⟩
     · exact ⟨l, Or.inl rfl, rfl⟩
     · refine ⟨if o.eval s.frame = 0 then l else s.pc + 1, ?_, rfl⟩
@@ -362,8 +362,18 @@ def pkg (F : RegAlloc.Flex P) (Init : MState A.isa.Regs → Prop) (counts : Coun
   Init := Init
   SpOk := SpBound C P lo N
   counts := counts
+  D := C.base σ
 
 variable {abi C P AP σ lo N}
+
+theorem pkg_D (F : RegAlloc.Flex P) (Init : MState A.isa.Regs → Prop) (counts : Counts) :
+    (pkg abi C P AP σ lo N F Init counts).D = C.base σ := rfl
+
+/-- When Lin's data region starts at `0`, it fits below `2^64` for every lowered program. -/
+theorem pkg_fits (h : C.absData = false) (F : RegAlloc.Flex P) (Init : MState A.isa.Regs → Prop)
+    (counts : Counts) {p : Program} {fp : Flat.Prog} (hl : Flat.lower p = .ok fp) :
+    (pkg abi C P AP σ lo N F Init counts).D.toNat + p.memBytes < UInt64.size := by
+  simpa [pkg_D, Conv.base_eq_zero h] using Flat.lower_memBytes hl
 
 /-- `pkg` satisfies its laws, given the cases and the entry sequence. -/
 theorem pkg_laws {asm : Asm.Assembler A} (hl : asm.Laws) {D : Selector A}
@@ -458,7 +468,7 @@ theorem sim_leg_kill
     (hsave : ∀ x, x < min C.k fn.frame → word m'.mem lo (j + x) = word m.mem lo (j + x))
     (hc : ∀ k, j + frameW C.k C.c fn.frame ≤ k → k < N → word m'.mem lo k = word m.mem lo k)
     (hreg : ∀ x, fn.frame ≤ x → x < C.k → C.reg m'.regs x = C.reg m.regs x)
-    (hD : DataOk P σ lo m'.mem s'.mem) :
+    (hD : DataOk C P σ lo m'.mem s'.mem) :
     ∃ s'', (RegAlloc.Live.flex P).R s' s'' ∧ MatchAt C P AP σ lo N s'' m' fn f a j := by
   refine ⟨_, ?_, sim_leg (s' := { s' with frame := killFrame C P ins lo m' j s'.frame })
     hM hblk (pc_lt hi) hsp hF hpc' hB hw hh hfn hst hpc (locsOk_kill hS) hsave hc hreg hD⟩

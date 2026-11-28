@@ -250,17 +250,17 @@ structure Ops.ExtLaws (O : Ops A) (abi : Abi A.isa) (C : Conv A) (D : Selector A
   sel_writeMem : ∀ P i pc fn x o p l b d,
     D.instr P i pc fn (.ext "write" false x [.word o, .mem p l]) = .ok (b, d) →
       ∃ mv, O.memMv (C.k + C.c) O.nums.write o l = some mv ∧
-        b = O.memA p 0 ++ (mv.map O.op ++ O.trapSI :: (O.st x O.res).map O.op) ∧ d = []
+        b = O.memAt C.absData p 0 ++ (mv.map O.op ++ O.trapSI :: (O.st x O.res).map O.op) ∧ d = []
   sel_readMem : ∀ P i pc fn x o p l b d,
     D.instr P i pc fn (.ext "read" false x [.word o, .outMem p l]) = .ok (b, d) →
       ∃ mv, O.memMv (C.k + C.c) O.nums.read o l = some mv ∧
-        b = O.memA p 0 ++ (mv.map O.op ++ O.trapSI :: (O.st x O.res).map O.op) ∧ d = []
+        b = O.memAt C.absData p 0 ++ (mv.map O.op ++ O.trapSI :: (O.st x O.res).map O.op) ∧ d = []
   cnt_writeMem : ∀ P fn x o p l mv, O.memMv (C.k + C.c) O.nums.write o l = some mv →
     cnt P fn (.ext "write" false x [.word o, .mem p l]) =
-      O.memLen p 0 + (mv.length + O.sysSteps + (O.st x O.res).length)
+      O.memLenAt C.absData p 0 + (mv.length + O.sysSteps + (O.st x O.res).length)
   cnt_readMem : ∀ P fn x o p l mv, O.memMv (C.k + C.c) O.nums.read o l = some mv →
     cnt P fn (.ext "read" false x [.word o, .outMem p l]) =
-      O.memLen p 0 + (mv.length + O.sysSteps + (O.st x O.res).length)
+      O.memLenAt C.absData p 0 + (mv.length + O.sysSteps + (O.st x O.res).length)
   /-- The buffer of a one-byte `read` is its destination slot, which is never a register
   location. -/
   sel_read : ∀ P i pc fn x o b d, D.instr P i pc fn (.ext "read" false x [.word o, .out 1]) =
@@ -677,7 +677,7 @@ theorem _root_.Millipede.Sel.MatchAt.sysMem {C : Conv A} {P : Lin.Prog} {AP : As
     (hsp : sp = A.isa.sp m.regs) {mem' m' : Memory}
     (hS : SysMem (fun y => C.scr σ lo sp y ∨ SpBelow w sp y) mem' m') :
     (∀ i, j ≤ i → i < N → word m' lo i = word mem' lo i) ∧
-      ∀ h, DataOk P σ lo mem' h → DataOk P σ lo m' h := by
+      ∀ h, DataOk C P σ lo mem' h → DataOk C P σ lo m' h := by
   have htop := hM.region.top
   refine ⟨fun i hji hi => word_congr fun k hk => hS.2 _ fun hs => ?_,
     fun h ⟨D, hD, hle, hR⟩ => ⟨D, hD, hle, dataRel_congr hR hS.1 fun k hk => hS.2 _ fun hs => ?_⟩⟩
@@ -765,12 +765,12 @@ theorem sim_setK (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.Law
     (hK : ∀ z, z < C.k + C.c → z ≠ x → (z < C.k ∨ C.kill ins z = false) →
       O.get t.regs (O.preg z) = O.get m.regs (O.preg z))
     {v : UInt64} {h' : Flat.Heap} {w' : World}
-    (he : (Lin.exec κ 0 ω fn ins s).getD s =
+    (he : (Lin.exec κ (C.base σ) ω fn ins s).getD s =
       { s with pc := s.pc + 1, frame := s.frame.set x v, mem := h', world := w' })
-    (hD : DataOk P σ lo t.mem h') (hOk : O.Ok t)
+    (hD : DataOk C P σ lo t.mem h') (hOk : O.Ok t)
     (hw : t.world = w') (hh : w'.halted = false) (hv : O.get t.regs r = v) :
     ∃ m', (M abi).run ω (m, c) (n + post.length) = some (m', c + (n + post.length)) ∧
-      (∃ s'', (RegAlloc.Live.flex P).R ((Lin.exec κ 0 ω fn ins s).getD s) s'' ∧
+      (∃ s'', (RegAlloc.Live.flex P).R ((Lin.exec κ (C.base σ) ω fn ins s).getD s) s'' ∧
         MatchAt C P AP σ lo N s'' m' fn f a j) ∧
       RunAll abi ω (SpWin w m) (m, c) (n + post.length) := by
   rw [he]
@@ -781,7 +781,7 @@ theorem sim_setK (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.Law
       (∀ i, j ≤ i → i < N → ((C.k + C.c) ≤ x → i ≠ j + x - C.c) →
         word t2.mem lo i = word m.mem lo i) ∧
       (∀ z, z < C.k + C.c → z ≠ x → O.get t2.regs (O.preg z) = O.get t.regs (O.preg z)) ∧
-      locVal C lo t2 j x = v ∧ DataOk P σ lo t2.mem h' ∧ ∀ i ∈ post, StraightC C abi ω i := by
+      locVal C lo t2 j x = v ∧ DataOk C P σ lo t2.mem h' ∧ ∀ i ∈ post, StraightC C abi ω i := by
     rcases hpost with ⟨rfl, hr⟩ | ⟨hxk, rfl, rfl⟩
     · by_cases hxk : x < C.k + C.c
       · obtain ⟨t2, h2, hm2, hw2, -, hv2, hk2⟩ := hO.run_stReg (ω := ω) (t := t) hxk hr (hw ▸ hh) hOk
@@ -946,11 +946,11 @@ theorem sim_sys (hO : O.Laws abi C D cnt) (hl : asm.Laws) (hil : A.isa.Laws) {ω
     (hK : O.KeepsExc (C.k + C.c) O.sysRegs m.regs t.regs) (hE : O.ExtLaws abi C D cnt)
     {v : UInt64} {h' : Flat.Heap} {w' : World}
     (hext : Flat.extRun ω sym nr args s.frame s.mem s.world = (v, h', w'))
-    (hD : DataOk P σ lo t.mem h') (hOk : O.Ok t) (hw : t.world = w') (hh : w'.halted = false)
+    (hD : DataOk C P σ lo t.mem h') (hOk : O.Ok t) (hw : t.world = w') (hh : w'.halted = false)
     (hv : O.get t.regs r = v) :
     ∃ m', (M abi).run ω (m, c) (n + (O.st x r).length) =
         some (m', c + (n + (O.st x r).length)) ∧
-      (∃ s'', (RegAlloc.Live.flex P).R ((Lin.exec κ 0 ω fn (.ext sym nr x args) s).getD s) s'' ∧
+      (∃ s'', (RegAlloc.Live.flex P).R ((Lin.exec κ (C.base σ) ω fn (.ext sym nr x args) s).getD s) s'' ∧
         MatchAt C P AP σ lo N s'' m' fn f a j) ∧
       RunAll abi ω (SpWin w m) (m, c) (n + (O.st x r).length) :=
   sim_setK hO hl hil hM hok hblk hi hx (fun y h => by simpa [RegAlloc.Live.defs] using h) hclob
@@ -1080,20 +1080,20 @@ theorem ExtLaws.run_memArgs (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cn
     {Dm : UInt64} (hDm : σ memSym = some Dm) {mv : List A.isa.Instr}
     (hmv : O.memMv (C.k + C.c) nr o l = some mv) {is : List A.isa.Instr}
     (hr : Asm.resolveAt A (f.refAddr σ a) (a + UInt64.ofNat (f.labelOff s.pc))
-      (O.memA p 0 ++ mv.map O.op) = some is)
+      (O.memAt C.absData p 0 ++ mv.map O.op) = some is)
     {code : List UInt8} (hen : Asm.encodeAll A.isa is = some code) :
-    ∃ t, is.length = O.memLen p 0 + mv.length ∧
+    ∃ t, is.length = O.memLenAt C.absData p 0 + mv.length ∧
       (∀ i ∈ is, StraightC C abi ω i) ∧ runIs abi ω is m = some t ∧ t.mem = m.mem ∧
       t.world = m.world ∧ A.isa.sp t.regs = A.isa.sp m.regs ∧ O.Ok t ∧
       O.get t.regs O.nrR = nr ∧ O.get t.regs (O.argR 0) = o.eval s.frame ∧
-      O.get t.regs (O.argR 1) = Dm + p.eval s.frame ∧ O.get t.regs (O.argR 2) = l.eval s.frame ∧
+      O.get t.regs (O.argR 1) = Dm + (p.eval s.frame - C.base σ) ∧ O.get t.regs (O.argR 2) = l.eval s.frame ∧
       O.KeepsExc (C.k + C.c) O.sysRegs m.regs t.regs := by
   have hne := hE.regs_ne
   have hl : Lin.OpsBelow [l] fn.frame := fun y hy => hpl y (by simp at hy ⊢; exact Or.inr hy)
   simp only [memMv, Option.map_eq_some_iff] at hmv
   obtain ⟨ms, hseq, rfl⟩ := hmv
   obtain ⟨pre, t, rfl, hlen, hpre, h1, hm1, hw1, hsp1, hOk1, hv1, hK1⟩ :=
-    hO.run_mem (ω := ω) hM hok (fun y hy => hpl y (by simp at hy ⊢; exact Or.inl hy)) hDm hr hen
+    hO.run_memAt (ω := ω) hM hok (fun y hy => hpl y (by simp at hy ⊢; exact Or.inl hy)) hDm hr hen
   have hr1 := hE.r1_sys
   simp only [sysRegs, List.mem_cons, List.not_mem_nil, or_false, not_or] at hr1
   have hms : ∀ q ∈ O.memMoves (C.k + C.c) nr o l, O.EmitOk (C.k + C.c) fn.frame q := by
@@ -1142,16 +1142,16 @@ theorem ExtLaws.mem_pre (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (
     {Dm : UInt64} (hDm : σ memSym = some Dm) {mv : List A.isa.Instr}
     (hmv : O.memMv (C.k + C.c) nr o l = some mv)
     (hcode : SeqAt m.mem (f.refAddr σ a) (a + UInt64.ofNat (f.labelOff s.pc))
-      (O.memA p 0 ++ (mv.map O.op ++ O.trapSI :: (O.st x O.res).map O.op))) (c : Nat) :
-    ∃ t, Seg abi ω C σ w m c (O.memLen p 0 + mv.length) t ∧
+      (O.memAt C.absData p 0 ++ (mv.map O.op ++ O.trapSI :: (O.st x O.res).map O.op))) (c : Nat) :
+    ∃ t, Seg abi ω C σ w m c (O.memLenAt C.absData p 0 + mv.length) t ∧
       A.isa.pc t.regs = a + UInt64.ofNat (f.labelOff s.pc) +
-        UInt64.ofNat (Asm.seqSize A (O.memA p 0 ++ mv.map O.op)) ∧
+        UInt64.ofNat (Asm.seqSize A (O.memAt C.absData p 0 ++ mv.map O.op)) ∧
       O.TrapAt C P AP σ lo N s m fn f a j (f.refAddr σ a) t ∧ t.mem = m.mem ∧ t.world = m.world ∧
       O.get t.regs O.nrR = nr ∧ O.get t.regs (O.argR 0) = o.eval s.frame ∧
-      O.get t.regs (O.argR 1) = Dm + p.eval s.frame ∧ O.get t.regs (O.argR 2) = l.eval s.frame ∧
+      O.get t.regs (O.argR 1) = Dm + (p.eval s.frame - C.base σ) ∧ O.get t.regs (O.argR 2) = l.eval s.frame ∧
       O.KeepsExc (C.k + C.c) O.sysRegs m.regs t.regs := by
   have hc : SeqAt m.mem (f.refAddr σ a) (a + UInt64.ofNat (f.labelOff s.pc))
-      ((O.memA p 0 ++ mv.map O.op) ++ O.trapSI :: (O.st x O.res).map O.op) := by simpa using hcode
+      ((O.memAt C.absData p 0 ++ mv.map O.op) ++ O.trapSI :: (O.st x O.res).map O.op) := by simpa using hcode
   obtain ⟨⟨is, code, hr, hen, -⟩, -⟩ := seqAt_append hl hc
   obtain ⟨t, hlen, hpre, h1, hm1, hw1, hsp1, hOk1, hn1, ha0, ha1, ha2, hK1⟩ :=
     hE.run_memArgs hO (ω := ω) hM hok ho hpl hDm hmv hr hen
@@ -1173,19 +1173,19 @@ theorem sim_writeMem (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl 
   obtain ⟨mv, hmv, rfl, rfl⟩ := hE.sel_writeMem _ _ _ _ _ _ _ _ _ _ hsi
   obtain ⟨hx, ho, hml, -⟩ := hC.wf
   obtain ⟨Dm, hDm, hDlo, hDR⟩ := hM.data
-  have hb : (p.eval s.frame).toNat + (l.eval s.frame).toNat ≤ P.mem := by
-    simpa [Lin.Instr.memOk, Lin.extMemOk, Lin.inDataN] using hmo
+  have hb : (p.eval s.frame - C.base σ).toNat + (l.eval s.frame).toNat ≤ P.mem :=
+    sub_toNat_le (by simpa [Lin.Instr.memOk, Lin.extMemOk, Lin.inDataN] using hmo)
   obtain ⟨t, S1, hpc1, hT, hm1, hw1, hn1, ha0, ha1, ha2, hK1⟩ :=
     hE.mem_pre (w := O.sysWin) hO hl hil (ω := ω) hM hC.sel.ok (ho o (by simp)) (hml p l (by simp)) hDm hmv hC.code c
   obtain ⟨n2, t2, hn0, hn2, S2, hA⟩ := hE.sys_write hsel hT hQ hwin hn1
     (by rw [ha2]; exact hE.len_mem _ _ _ hsel (by omega))
     (bs := s.mem.read (p.eval s.frame) (l.eval s.frame).toNat)
-    (by rw [ha1, ha2, hm1]; exact read_data hDR (by have := hM.region.top; omega) _ _ hb)
+    (by rw [ha1, ha2, hm1, read_data hDR (by have := hM.region.top; omega) _ _ hb, hbytes_shift]; rfl)
     (by rw [ha1, ha2]; exact hM.not_scr_data hwin S1.sp hDm hDlo hb) _
   obtain ⟨hwd, hDk⟩ := hM.sysMem hwin S1.sp hA.mem
   rw [hE.cnt_writeMem _ _ _ _ _ _ _ hmv, ← Nat.add_assoc, ← Nat.add_assoc]
   refine ⟨_, by omega, by omega, sim_sys hO hl hil hM hC.sel.ok hC.blk hi hx hclob
-    hE.st_res (X := O.memA p 0 ++ mv.map O.op) (Y := []) (by simp) hC.code (S1.trans S2)
+    hE.st_res (X := O.memAt C.absData p 0 ++ mv.map O.op) (Y := []) (by simp) hC.code (S1.trans S2)
     (by rw [hA.pc, hpc1]; simp [Asm.seqSize_append, UInt64.add_assoc])
     (fun i hji hi _ => by rw [hwd i hji hi, hm1]) (hK1.trans hA.keeps) hE
     (v := (s.world.call ω ⟨"write", [o.eval s.frame],
@@ -1210,15 +1210,16 @@ theorem sim_readMem (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl :
   obtain ⟨mv, hmv, rfl, rfl⟩ := hE.sel_readMem _ _ _ _ _ _ _ _ _ _ hsi
   obtain ⟨hx, ho, -, hml⟩ := hC.wf
   obtain ⟨Dm, hDm, hDlo, hDR⟩ := hM.data
-  have hb : (p.eval s.frame).toNat + (l.eval s.frame).toNat ≤ P.mem := by
-    simpa [Lin.Instr.memOk, Lin.extMemOk, Lin.inDataN] using hmo
+  have hb : (p.eval s.frame - C.base σ).toNat + (l.eval s.frame).toNat ≤ P.mem :=
+    sub_toNat_le (by simpa [Lin.Instr.memOk, Lin.extMemOk, Lin.inDataN] using hmo)
   obtain ⟨t, S1, hpc1, hT, hm1, hw1, hn1, ha0, ha1, ha2, hK1⟩ :=
     hE.mem_pre (w := O.sysWin) hO hl hil (ω := ω) hM hC.sel.ok (ho o (by simp)) (hml p l (by simp)) hDm hmv hC.code c
   generalize hq : s.world.ask ω ⟨"read", [o.eval s.frame], [], [(l.eval s.frame).toNat]⟩ false = q
   generalize hbs : (fitOut [(l.eval s.frame).toNat] q.1.bytesOut).headD [] = bs
   have hbl : bs.length ≤ (l.eval s.frame).toNat := hbs ▸ fitOut_one_le _ _
   obtain ⟨mem', hwr, hR', hF, hout⟩ :=
-    write_data hDR (by have := hM.region.top; omega) bs (p.eval s.frame) (by omega)
+    write_data hDR (by have := hM.region.top; omega) bs (p.eval s.frame - C.base σ) (by omega)
+  rw [← hwrite_shift] at hR'
   obtain ⟨n2, t2, hn0, hn2, S2, hA⟩ := hE.sys_read hsel hT hQ hwin (m' := mem') hn1
     (by rw [ha2]; exact hE.len_mem _ _ _ hsel (by omega))
     (by rw [ha0, ha1, ha2, hm1, hw1, hM.world, hq, hbs]; exact hwr)
@@ -1230,7 +1231,7 @@ theorem sim_readMem (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl :
   obtain ⟨hwd', hDk⟩ := hM.sysMem hwin S1.sp hA.mem
   rw [hE.cnt_readMem _ _ _ _ _ _ _ hmv, ← Nat.add_assoc, ← Nat.add_assoc]
   refine ⟨_, by omega, by omega, sim_sys hO hl hil hM hC.sel.ok hC.blk hi hx hclob
-    hE.st_res (X := O.memA p 0 ++ mv.map O.op) (Y := []) (by simp) hC.code (S1.trans S2)
+    hE.st_res (X := O.memAt C.absData p 0 ++ mv.map O.op) (Y := []) (by simp) hC.code (S1.trans S2)
     (by rw [hA.pc, hpc1]; simp [Asm.seqSize_append, UInt64.add_assoc])
     (fun i hji hi _ => by rw [hwd' i hji hi, hwd i hi]) (hK1.trans hA.keeps) hE
     (v := q.1.result) (h' := Flat.Heap.writeBytes s.mem (p.eval s.frame) bs) (w' := q.2)

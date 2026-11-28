@@ -42,18 +42,18 @@ requires each run to fail. The mutants are these:
   result delivery (or callee) overwrites it;
 * `xreg-pmove` emits each run of register copies of a block in reverse order, as a parallel move
   sequentialised without regard to which move reads a register another one writes;
-* `xmem-disp` takes 8 from the displacement of every data load `[r15 + a + off]` with `off ≥ 8`
+* `xmem-disp` takes 8 from the displacement of every data load `[a + off]` with `off ≥ 8`
   (`Options.memBase`), so that it reads the word before, as a selector that put the wrong offset
   into the displacement would;
-* `xmem-base` drops the `lea r15, [rip + mp_mem]` of every entry sequence, so that `r15` never
-  holds the region's base;
+* `xmem-base` drops `main`'s `lea x, [rip + mp_mem]`, so that the root's address is never
+  loaded;
 * `xstore-imm` keeps the low 16 bits of a word store's immediate and halves a byte store's,
   as an immediate truncated wrongly;
 * `xcmp-imm` compares with an immediate one too large;
 * `xcmp-signed` selects signed comparisons for unsigned ones (`setl`/`setle` for `setb`/`setbe`);
 * `xidop-trunc` takes `band x, a, 0xFF` for an identity operation (`RegAlloc.idOps` with a wrong
   `BinOp.rightId`), so that byte arithmetic is no longer truncated;
-* `xmem-index` puts `rax` in place of the index register of every data load and word store, as
+* `xmem-index` puts `rax` in place of the address register of every data load and word store, as
   a selector that named the wrong register for the address would;
 * `xreg-jump-fall` selects every forward jump over code that is not silent as nothing
   (`fallJumps`), so that the code falls into what the jump skipped;
@@ -216,16 +216,16 @@ def xregMutants : List XRegMutant := [
   ⟨"xreg-res-clobber", ["hpCall", "pRet", "sLoop"], id⟩,
   ⟨"xreg-pmove", ["divmod", "divc", "mop"], xRevMoves⟩,
   ⟨"xmem-disp", ["mBump", "sRev", "bCopy"], xPerInstr fun
-    | .load d (.sib .r15 x e) => [.load d (.sib .r15 x (if e ≥ 8 then e - 8 else e))]
-    | .load8 d (.sib .r15 x e) => [.load8 d (.sib .r15 x (if e ≥ 8 then e - 8 else e))]
+    | .load d (.base b e) => [.load d (.base b (if b != .rsp && e ≥ 8 then e - 8 else e))]
+    | .load8 d (.base b e) => [.load8 d (.base b (if b != .rsp && e ≥ 8 then e - 8 else e))]
     | i => [i]⟩,
   ⟨"xmem-base", ["mBump", "sRev", "bCopy"], fun is => is.filter fun
-    | .lea .r15 _ => false
+    | .lea _ (.sym "mp_mem") => false
     | _ => true⟩,
   ⟨"xmem-index", ["mBump", "sRev", "bCopy"], xPerInstr fun
-    | .load d (.sib .r15 _ e) => [.load d (.sib .r15 ⟨.rax, nofun⟩ e)]
-    | .load8 d (.sib .r15 _ e) => [.load8 d (.sib .r15 ⟨.rax, nofun⟩ e)]
-    | .store (.sib .r15 _ e) r => [.store (.sib .r15 ⟨.rax, nofun⟩ e) r]
+    | .load d (.base b e) => [.load d (.base (if b == .rsp then b else .rax) e)]
+    | .load8 d (.base b e) => [.load8 d (.base (if b == .rsp then b else .rax) e)]
+    | .store (.base b e) r => [.store (.base (if b == .rsp then b else .rax) e) r]
     | i => [i]⟩,
   ⟨"xstore-imm", ["svTok", "bTok", "ovByte"], xPerInstr fun
     | .storeI m v => [.storeI m (v &&& 0xFFFF)]

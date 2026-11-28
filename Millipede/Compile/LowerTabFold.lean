@@ -106,7 +106,7 @@ theorem certifiedP_eq {T : FnTable} {p : Program} (h : p.Coh T) :
 /-- `lower` followed by `hoist`, with each callee of the table lowered once per key. A program
 that `lower` refuses is refused with `lower`'s message. -/
 def lowerTab (T : FnTable) (p : Program) : Except String Tab.Prog :=
-  if memOkP T p && decide (memBytesT T p < UInt64.size) then .ok (hoistTab T p)
+  if memOkP T p && decide (memBytesT T p < 2 ^ 47) then .ok (hoistTab T p)
   else (lower p).map hoist
 
 /-- For a program whose call sites agree with the table, the table lowering is `hoist` of

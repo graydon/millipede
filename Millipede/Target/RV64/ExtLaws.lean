@@ -224,12 +224,12 @@ theorem selOps_ext {k c : Nat} (hk : k ≤ 12 ∧ c ≤ 10) :
   sel_writeMem P i pc fn x o p l b d h := by
     simp only [selector, selInstr] at h
     split at h
-    · cases h; exact ⟨_, ‹_›, by rw [memA_eq]; rfl, rfl⟩
+    · cases h; exact ⟨_, ‹_›, by show _ = (selOps k c mb).memA p 0 ++ _; rw [memA_eq]; rfl, rfl⟩
     · cases h
   sel_readMem P i pc fn x o p l b d h := by
     simp only [selector, selInstr] at h
     split at h
-    · cases h; exact ⟨_, ‹_›, by rw [memA_eq]; rfl, rfl⟩
+    · cases h; exact ⟨_, ‹_›, by show _ = (selOps k c mb).memA p 0 ++ _; rw [memA_eq]; rfl, rfl⟩
     · cases h
   cnt_writeMem P fn x o p l mv h := by
     have h' : (selOps k c mb).memMv (k + c) 64 o l = some mv := h
@@ -238,7 +238,7 @@ theorem selOps_ext {k c : Nat} (hk : k ≤ 12 ∧ c ≤ 10) :
           (stTo k c x Reg.a0).map (selOps k c mb).op), []) := by
       simp only [selInstr, h', memA_eq]; rfl
     show (match selInstr k c mb none far P 0 0 fn _ with | .ok (b, _) => b.length | .error _ => 0) = _
-    rw [e, ← memA_length]
+    rw [e, Sel.Ops.memLenAt_of _ (rfl : (conv k c mb.memBase).absData = false), ← memA_length]
     show ((selOps k c mb).memA p 0 ++ (mv.map (selOps k c mb).op ++ (selOps k c mb).trapSI ::
       ((selOps k c mb).st x (selOps k c mb).res).map (selOps k c mb).op)).length = _
     simp only [List.length_append, List.length_cons, List.length_map]
@@ -250,7 +250,7 @@ theorem selOps_ext {k c : Nat} (hk : k ≤ 12 ∧ c ≤ 10) :
           (stTo k c x Reg.a0).map (selOps k c mb).op), []) := by
       simp only [selInstr, h', memA_eq]; rfl
     show (match selInstr k c mb none far P 0 0 fn _ with | .ok (b, _) => b.length | .error _ => 0) = _
-    rw [e, ← memA_length]
+    rw [e, Sel.Ops.memLenAt_of _ (rfl : (conv k c mb.memBase).absData = false), ← memA_length]
     show ((selOps k c mb).memA p 0 ++ (mv.map (selOps k c mb).op ++ (selOps k c mb).trapSI ::
       ((selOps k c mb).st x (selOps k c mb).res).map (selOps k c mb).op)).length = _
     simp only [List.length_append, List.length_cons, List.length_map]

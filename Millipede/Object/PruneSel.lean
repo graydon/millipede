@@ -371,7 +371,7 @@ theorem x64_select_keepOnly {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {keep : 
           ((hρ.1 i hki hi).2 pc) hρ.2
         rw [X64.selInstrArr_eq k c mb _ hf] at this
         exact this
-      · simp [X64.selector, X64.calls, X64.entryBase, X64.SI.ren, Asm.Ref.ren, Lin.Fn.renN, hρ.2]
+      · simp [X64.selector, X64.calls, X64.SI.ren, Asm.Ref.ren, Lin.Fn.renN, hρ.2]
   refine ⟨A', ?_, H⟩
   unfold X64.select at hA ⊢
   split at hA

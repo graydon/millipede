@@ -338,6 +338,33 @@ theorem hwrite_eq : ∀ (h : Heap) (a : UInt64) (bs : List UInt8), hwrite h a bs
   | _, _, [] => rfl
   | h, a, b :: bs => hwrite_eq (h.store8 a b) (a + 1) bs
 
+/-- The heap `h` seen from `D`: its byte `i` is `h`'s byte `D + i`. -/
+def hshift (h : Heap) (D : UInt64) : Heap := fun i => h (D + i)
+
+@[simp] theorem hshift_zero (h : Heap) : (hshift h 0) = h := by
+  funext i; simp [hshift]
+
+theorem hshift_store8 (h : Heap) (D a : UInt64) (b : UInt8) :
+    hshift (h.store8 a b) D = (hshift h D).store8 (a - D) b := by
+  funext i
+  simp only [hshift, Heap.store8]
+  by_cases e : i = a - D
+  · subst e; simp [show D + (a - D) = a by grind]
+  · rw [ite_eq_right_iff.mpr fun h' => absurd (by rw [← h']; grind) e,
+      ite_eq_right_iff.mpr fun h' => absurd h' e]
+
+theorem hbytes_shift (h : Heap) (D a : UInt64) (n : Nat) :
+    hbytes (hshift h D) (a - D) n = hbytes h a n := by
+  simp only [hbytes, hshift]
+  exact List.map_congr_left fun i _ => by congr 1; grind
+
+theorem hwrite_shift : ∀ (h : Heap) (D a : UInt64) (bs : List UInt8),
+    hshift (hwrite h a bs) D = hwrite (hshift h D) (a - D) bs
+  | _, _, _, [] => rfl
+  | h, D, a, b :: bs => by
+    simp only [hwrite]
+    rw [hwrite_shift, hshift_store8, show a + 1 - D = a - D + 1 by grind]
+
 /-- Lin's load is the little-endian decoding of the bytes it covers. -/
 theorem heap_load_eq (h : Heap) (w : Flat.Width) (a : UInt64) :
     h.load w a = decodeLE (hbytes h a (w.bytes)) := by
@@ -381,6 +408,22 @@ theorem heap_store_eq (h : Heap) (w : Flat.Width) (a v : UInt64) :
     simp only [Nat.sub_zero, (show UInt64.ofNat 0 = 0 from rfl), UInt64.add_zero] at this
     rw [Flat.Width.bytes, natBytes8_shifts, List.range_eq_range']
     exact this
+
+/-- Lin's load from `a` is the shifted heap's load from `a - D`. -/
+theorem hshift_load (h : Heap) (D : UInt64) (w : Flat.Width) (a : UInt64) :
+    (hshift h D).load w (a - D) = h.load w a := by
+  rw [heap_load_eq, heap_load_eq, hbytes_shift]
+
+/-- Lin's store to `a` is the shifted heap's store to `a - D`. -/
+theorem hshift_store (h : Heap) (D : UInt64) (w : Flat.Width) (a v : UInt64) :
+    hshift (h.store w a v) D = (hshift h D).store w (a - D) v := by
+  rw [heap_store_eq, heap_store_eq, hwrite_shift]
+
+/-- An access of `n` bytes at `a` inside `[B, B + M)` is at offset `a - B`, which leaves room for
+the `n` bytes below `M`. -/
+theorem sub_toNat_le {B a : UInt64} {n M : Nat} (h : B.toNat ≤ a.toNat ∧ a.toNat + n ≤ B.toNat + M) :
+    (a - B).toNat + n ≤ M := by
+  rw [UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr h.1)]; omega
 
 /-- The data region relation says the `M` machine bytes from `D` are readable and writable and
 hold the Lin heap's bytes `0 … M-1`. -/

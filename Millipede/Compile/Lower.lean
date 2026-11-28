@@ -2288,16 +2288,17 @@ def lowerProg (p : Program) : Prog :=
     FR + max p.init.slotNeed p.step.slotNeed⟩
 
 /-- The memory lowering pass. It refuses programs outside the lowered fragment and programs whose
-memory does not fit the 64-bit address space. -/
+memory is `2^47` bytes or more, which is more than a user address space holds, so that the data
+region ends below `2^64` wherever a loader places it. -/
 def lower (p : Program) : Except String Prog :=
-  if p.init.memOk && p.step.memOk && decide (p.memBytes < UInt64.size)
+  if p.init.memOk && p.step.memOk && decide (p.memBytes < 2 ^ 47)
   then .ok (lowerProg p)
   else .error ("lower: " ++
     match p.init.memWhy <|> p.step.memWhy with
     | some m => m
     | none =>
-      if !decide (p.memBytes < UInt64.size) then
-        "static memory (the root and the larger frame need) beyond the 64-bit address space"
+      if !decide (p.memBytes < 2 ^ 47) then
+        "static memory (the root and the larger frame need) of 2^47 bytes or more, beyond a user address space"
       else "outside the lowered fragment (Exp.memOk)")
 
 end Millipede.Flat

@@ -162,7 +162,7 @@ theorem x64_selInstr_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv'
   | _ =>
     simp only [X64.selInstr, X64.selInstrArr, Sel.jumpLabel, Lin.Instr.ren]
     all_goals (try split) <;> (try split) <;>
-      simp [Except.map, renB, X64.memX_ren hmem, List.map_append]
+      simp [Except.map, renB, X64.memX_ren hmem, List.map_append, X64.SI.ren, Asm.Ref.ren, hmem]
 
 /-- On arm64, the block of a call is the same after renaming for two callees with the same frame,
 returned words and live set at the entry, when the renamings agree on the callees' names. -/

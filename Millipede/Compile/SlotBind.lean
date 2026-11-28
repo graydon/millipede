@@ -916,7 +916,7 @@ theorem lowerMA_eq {Γ : List Ty} {t : Ty} (e : Exp Γ t) :
 
 /-- `lower` with the answers of `slotBind` computed in one pass for each term. -/
 def lowerFast (p : Program) : Except String Prog :=
-  if p.init.memOk && p.step.memOk && decide (p.memBytes < UInt64.size)
+  if p.init.memOk && p.step.memOk && decide (p.memBytes < 2 ^ 47)
   then
     let S := p.State.size
     let ai := p.init.sbt

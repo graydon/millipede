@@ -376,7 +376,7 @@ def conv (k c : Nat) (mb : Bool) (pl : Plat := {}) : Sel.Conv arch where
   reg := fun (r : Regs) x => r.gpr (loc k x)
   c := c
   kill := (cls k c).across
-  regOk σ r := mb = true → ∀ D, σ memSym = some D → r.gpr baseR = D
+  absData := true
   sys := pl.sys
   sys_frame := pl.sys_frame
   scr := pl.scr
@@ -1136,12 +1136,12 @@ theorem binR_instrs (op : BinOp) (d n m : Reg) : ∀ i ∈ binR d n m op, i ≠ 
 @[simp] theorem stWR_writes (w : Flat.Width) (r : Reg) (m : Mem) : (stWR w r m).writes = [] := by
   cases w <;> rfl
 
-/-- The register invariant of x64's convention, `&mp_mem` in `r15` with the option `mb`, is kept by
-a straight instruction other than `syscall` that does not write `r15` when the option is on. -/
-theorem sc {k c : Nat} {mb : Bool} {ω : Oracle} {i : Instr} (h : Sel.Straight (A := arch) linux ω i)
-    (hs : i ≠ .syscall) (hw : mb = true → baseR ∉ i.writes) :
+/-- x64's convention has no register invariant, so every straight instruction is straight under it. -/
+theorem sc {k c : Nat} {mb : Bool} {ω : Oracle} {i : Instr} (h : Sel.Straight (A := arch) linux ω i) :
     Sel.StraightC (conv k c mb) linux ω i :=
-  ⟨h, fun _ _ _ he hB hm D hD => (exec_gpr hs he _ (hw hm)).trans (hB hm D hD)⟩
+  ⟨h, fun _ _ _ _ _ => trivial⟩
+
+@[simp] theorem conv_absData {k c : Nat} {mb : Bool} {pl : Plat} : (conv k c mb pl).absData = true := rfl
 
 theorem straight_of {ω : Oracle} {i : Instr} (h : i.branches = false ∧ i.keepsSp = true) :
     Sel.Straight (A := arch) linux ω i :=
@@ -1213,10 +1213,10 @@ theorem storeIs_eq (k c : Nat) (w : Flat.Width) (a : Operand) (off : UInt64) (b 
     (selOps k c mb).storeIs w a off b = storeCode k c mb w a off b := by
   cases b <;> rfl
 
-theorem memA_eq (k c : Nat) (a : Operand) (off : UInt64) :
-    (selOps k c mb).memA a off = memAddrR k c mb a off := by
-  simp only [Sel.Ops.memA, Sel.Ops.memPre, binOps_eq]
-  simp [selOps, memAddrR, ops, binR, alu2]
+theorem memPre_eq (k c : Nat) (a : Operand) (off : UInt64) :
+    ((selOps k c mb).memPre a off).map SI.op = memAddrR k c mb a off := by
+  simp only [Sel.Ops.memPre, binOps_eq]
+  simp [selOps, memAddrR, ops]
 
 theorem ldTo_nil {k c x : Nat} {o : Operand} (hx : x < k + c) (hk : KC k c)
     (h : ldTo k c (loc k x) o = []) : o = .slot x := by
@@ -1294,11 +1294,11 @@ theorem exec_stWR {trap : State → Option State} {s : State} {w : Flat.Width} {
       some { s with mem := mem', regs := { s.regs with rip := s.regs.rip + UInt64.ofNat n } } := by
   cases w <;> simp only [storeW] at h <;> simp [stWR, exec, h]
 
-/-- The memory operand of a data access is `[rax]` or `[r15 + a + off]`, whose effective address
-is `ea`. -/
+/-- The memory operand of a data access is `[rax]` or `[a + off]`, whose effective address is
+`ea`. -/
 theorem memM_addr (k c : Nat) (mb : Sel.Flags) (o : Operand) (off : UInt64) (r : Regs) (next : UInt64) :
     (memM k c mb o off).addr r next =
-      if disp mb off then r.gpr baseR + r.gpr (ixR k c o) + off else r.gpr .rax := by
+      if disp mb off then r.gpr (ixR k c o) + off else r.gpr .rax := by
   unfold memM; split
   · rename_i h
     have h2 : off.toNat < 2 ^ 31 := by simp [disp] at h; exact h.2
@@ -1446,9 +1446,9 @@ theorem sel_store (k c : Nat) (P : Lin.Prog) (i pc : Nat) (fn : Lin.Fn) (w : Fla
   show selInstr k c mb lvo P i pc fn (.store w a off b) = _
   rw [storeIs_eq]; simp [selInstr, ops, selOps]
 
-theorem memA_length (k c : Nat) (a : Operand) (off : UInt64) :
-    (memAddrR k c mb a off).length = (selOps k c mb).memLen a off := by
-  rw [← memA_eq (mb := mb)]; simp [Sel.Ops.memA, Sel.Ops.memLen, selOps]; omega
+theorem memPre_length (k c : Nat) (a : Operand) (off : UInt64) :
+    (memAddrR k c mb a off).length = ((selOps k c mb).memPre a off).length := by
+  rw [← memPre_eq (mb := mb), List.length_map]
 
 theorem cnt_mov (k c : Nat) (P : Lin.Prog) (fn : Lin.Fn) (x : Nat) (o : Operand) :
     instrs k c mb lvo P 0 0 fn (.mov x o) = ((selOps k c mb).movIs (k + c) x o).length := by
@@ -1457,17 +1457,18 @@ theorem cnt_mov (k c : Nat) (P : Lin.Prog) (fn : Lin.Fn) (x : Nat) (o : Operand)
   simp [instrs, this]
 
 theorem sel_base (k c : Nat) (P : Lin.Prog) (i pc : Nat) (fn : Lin.Fn) (x : Nat) :
-    (selector k c mb lvo).instr P i pc fn (.base x) =
-      .ok (((selOps k c mb).movIs (k + c) x (.imm 0)).map (selOps k c mb).op, []) := by
-  rw [← sel_mov (lvo := lvo) k c P i pc fn x (.imm 0)]
-  show selInstr k c mb lvo P i pc fn (.base x) = selInstr k c mb lvo P i pc fn (.mov x (.imm 0))
-  by_cases hx : x < k + c <;> simp [selInstr, hx]
+    (selector k c mb lvo).instr P i pc fn (.base x) = .ok ((selOps k c mb).baseAbs (k + c) x, []) := by
+  show selInstr k c mb lvo P i pc fn (.base x) = _
+  by_cases hx : x < k + c <;>
+    simp [selInstr, Sel.Ops.baseAbs, Sel.Ops.dst, Sel.Ops.fin, selOps, hx, ops, dreg, fin, stTo]
 
 theorem cnt_base (k c : Nat) (P : Lin.Prog) (fn : Lin.Fn) (x : Nat) :
-    instrs k c mb lvo P 0 0 fn (.base x) = ((selOps k c mb).movIs (k + c) x (.imm 0)).length := by
+    instrs k c mb lvo P 0 0 fn (.base x) = (selOps k c mb).symLen +
+      ((selOps k c mb).fin (k + c) x ((selOps k c mb).dst (k + c) x)).length := by
   have := sel_base (lvo := none) (mb := mb) k c P 0 0 fn x
   simp only [selector] at this
-  simp [instrs, this]
+  simp [instrs, this, Sel.Ops.baseAbs, selOps]
+  omega
 
 theorem cnt_bin (k c : Nat) (P : Lin.Prog) (fn : Lin.Fn) (op : BinOp) (x : Nat) (a b : Operand) :
     instrs k c mb lvo P 0 0 fn (.bin op x a b) = ((selOps k c mb).binIs (k + c) op x a b).length := by
@@ -1518,8 +1519,7 @@ theorem scw {k c : Nat} {mb : Bool} {ω : Oracle} {is : List Instr}
     (h : ∀ i ∈ is, i ≠ .syscall ∧ i.branches = false ∧
       ∀ r ∈ i.writes, r ≠ .rsp ∧ (mb = true → r ≠ baseR)) :
     ∀ i ∈ is, Sel.StraightC (conv k c mb) linux ω i := fun i hi =>
-  sc (straight_writes (h i hi).2.1 fun r hr => ((h i hi).2.2 r hr).1) (h i hi).1
-    fun hm hb => ((h i hi).2.2 _ hb).2 hm rfl
+  sc (straight_writes (h i hi).2.1 fun r hr => ((h i hi).2.2 r hr).1)
 
 theorem wr1 {r : Reg} {mb : Bool} (hr : r ≠ .rsp ∧ (mb = true → r ≠ baseR)) :
     ∀ r' ∈ [r], r' ≠ .rsp ∧ (mb = true → r' ≠ baseR) := by
@@ -1554,7 +1554,7 @@ theorem run_stTo_slot {ω : Oracle} {k c : Nat} {P : Lin.Prog} {AP : Asm.Prog ar
 theorem run_stWR {ω : Oracle} (w : Flat.Width) {r : Reg} (mb : Sel.Flags) (o : Operand) (off : UInt64)
     {t : State} {Dm : UInt64} {M : Nat} {h : Flat.Heap} {ad v : UInt64} (hR : DataRel Dm M t.mem h)
     (hDM : Dm.toNat + M ≤ 2 ^ 47) (hb : ad.toNat + w.bytes ≤ M)
-    (hv : (if disp mb off then t.regs.gpr baseR + t.regs.gpr (ixR k c o) + off else t.regs.gpr .rax) =
+    (hv : (if disp mb off then t.regs.gpr (ixR k c o) + off else t.regs.gpr .rax) =
       Dm + ad)
     (hv' : t.regs.gpr r = v) (hh : t.world.halted = false) :
     ∃ t' : State, runIs (A := arch) linux ω [stWR w r (memM k c mb o off)] t = some t' ∧
@@ -1568,7 +1568,7 @@ theorem run_stWR {ω : Oracle} (w : Flat.Width) {r : Reg} (mb : Sel.Flags) (o : 
 theorem run_ldWR {ω : Oracle} (w : Flat.Width) {d : Reg} (hd : d ≠ .rsp) (mb : Sel.Flags) (o : Operand)
     (off : UInt64) {t : State} {Dm : UInt64} {M : Nat} {h : Flat.Heap} {ad : UInt64}
     (hR : DataRel Dm M t.mem h) (hDM : Dm.toNat + M ≤ 2 ^ 47) (hb : ad.toNat + w.bytes ≤ M)
-    (hv : (if disp mb off then t.regs.gpr baseR + t.regs.gpr (ixR k c o) + off else t.regs.gpr .rax) =
+    (hv : (if disp mb off then t.regs.gpr (ixR k c o) + off else t.regs.gpr .rax) =
       Dm + ad)
     (hh : t.world.halted = false) :
     ∃ t' : State, runIs (A := arch) linux ω [ldWR w d (memM k c mb o off)] t = some t' ∧
@@ -1603,7 +1603,7 @@ theorem run_stImm {ω : Oracle} {k c : Nat} {mb : Sel.Flags} {w : Flat.Width} {v
     {o : Operand} {off : UInt64} {is : List Instr} (h : stImm k c mb w v o off = some is)
     {t : State} {Dm : UInt64} {M : Nat} {hp : Flat.Heap} {ad : UInt64}
     (hR : DataRel Dm M t.mem hp) (hDM : Dm.toNat + M ≤ 2 ^ 47) (hb : ad.toNat + w.bytes ≤ M)
-    (hv : (if disp mb off then t.regs.gpr baseR + t.regs.gpr (ixR k c o) + off else t.regs.gpr .rax) =
+    (hv : (if disp mb off then t.regs.gpr (ixR k c o) + off else t.regs.gpr .rax) =
       Dm + ad) (hh : t.world.halted = false) :
     ∃ t' : State, runIs (A := arch) linux ω is t = some t' ∧
       DataRel Dm M t'.mem (hp.store w ad v) ∧ Memory.Frame t.mem t'.mem ∧
@@ -1632,8 +1632,11 @@ theorem selOps_laws {k c : Nat} (hk : KC k c) (hb : mb.memBase = true → k < ma
   sel_mov := sel_mov k c
   sel_bin := sel_bin k c
   cnt_mov := cnt_mov k c
-  sel_base := sel_base k c
-  cnt_base := cnt_base k c
+  sel_base h := absurd h (by simp)
+  cnt_base h := absurd h (by simp)
+  sel_baseAbs _ := sel_base k c
+  cnt_baseAbs _ := cnt_base k c
+  symLen_pos _ := Nat.one_pos
   cnt_bin := cnt_bin k c
   reg_get _ _ _ := rfl
   preg_inj x y hx hy h := loc_inj hk hx hy h
@@ -1699,11 +1702,10 @@ theorem selOps_laws {k c : Nat} (hk : KC k c) (hb : mb.memBase = true → k < ma
       exact ⟨t', e1, e2, e3, e4, trivial, e5, e6⟩⟩
 
 /-- The displacement form of `memX`: `rax := o`, nothing for a register location, which leaves
-`o` in `ixR k c o`, while `r15` holds `&mp_mem`. -/
+`o` in `ixR k c o`. -/
 theorem run_memX_disp (hM : MatchAt k c mb P AP σ lo N s m fn f a j)
-    (hok : (selector k c mb lvo).fnOk fn = true) {o : Operand} {Dm : UInt64}
-    {L is : List Instr} (ho : Lin.OpsBelow [o] fn.frame) (hDm : σ memSym = some Dm)
-    (hmb : mb.memBase = true)
+    (hok : (selector k c mb lvo).fnOk fn = true) {o : Operand}
+    {L is : List Instr} (ho : Lin.OpsBelow [o] fn.frame)
     (hr : Asm.resolveAt arch (f.refAddr σ a) (a + UInt64.ofNat (f.labelOff s.pc))
       (ops (src k c .rax o).1 ++ L.map SI.op) = some is) :
     ∃ pre t, is = pre ++ L ∧ pre.length = (src k c .rax o).1.length ∧
@@ -1711,7 +1713,7 @@ theorem run_memX_disp (hM : MatchAt k c mb P AP σ lo N s m fn f a j)
         ∀ r ∈ i.writes, r ≠ .rsp ∧ (mb.memBase = true → r ≠ baseR)) ∧
       runIs (A := arch) linux ω pre m = some t ∧
       t.mem = m.mem ∧ t.world = m.world ∧ t.regs.gpr .rsp = m.regs.gpr .rsp ∧
-      t.regs.gpr baseR + t.regs.gpr (ixR k c o) = Dm + o.eval s.frame ∧
+      t.regs.gpr (ixR k c o) = o.eval s.frame ∧
       ∀ z, z < k + c → t.regs.gpr (loc k z) = m.regs.gpr (loc k z) := by
   obtain ⟨ins', rfl, hr'⟩ := resolveAt_ops_append _ _ _ _ (by simpa [ops] using hr)
   obtain ⟨L', rfl, hr''⟩ := resolveAt_ops_append L [] _ _ (by simpa using hr')
@@ -1722,7 +1724,7 @@ theorem run_memX_disp (hM : MatchAt k c mb P AP σ lo N s m fn f a j)
   refine ⟨(src k c .rax o).1, t, by simp, rfl, fun i hi => ⟨(src_ok k c .rax o i hi).1,
     (src_ok k c .rax o i hi).2.1, by rw [(src_ok k c .rax o i hi).2.2.2]; exact wr1 ⟨by decide, fun _ => by decide⟩⟩, h1, hm1, hw1,
     hsp1, ?_, fun z _ => hk1 _ (loc_ne_rax k z)⟩
-  rw [hk1 _ (show baseR ≠ .rax by decide), hM.regOk hmb Dm hDm, ixR, hv1]
+  rw [ixR, hv1]
 
 /-- x64's `load` and `store` blocks satisfy the shared laws. -/
 theorem selOps_memLaws {k c : Nat} (hk : KC k c) (hb : mb.memBase = true → k < maxK) :
@@ -1735,28 +1737,27 @@ theorem selOps_memLaws {k c : Nat} (hk : KC k c) (hb : mb.memBase = true → k <
     change Asm.resolveAt arch _ _ (memX k c mb o off ++ L.map SI.op) = some is at hr
     by_cases hd : disp mb off = true
     · rw [memX, ite_eq_left hd] at hr
-      obtain ⟨pre, t, h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := run_memX_disp hM hok ho hDm
-        (by simp [disp] at hd; exact hd.1) hr
+      obtain ⟨pre, t, h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := run_memX_disp hM hok ho hr
       refine ⟨pre, t, h1, by simp [h2, selOps, memX, hd, ops], scw h3, h4, h5, h6, h7, trivial, ?_,
         fun z hz => h9 z hz⟩
-      show (if disp mb off then t.regs.gpr baseR + t.regs.gpr (ixR k c o) + off else t.regs.gpr .rax) = _
-      rw [ite_eq_left hd, h8, UInt64.add_assoc]
-    · rw [memX, ite_eq_right hd, ← memA_eq (mb := mb)] at hr
+      show (if disp mb off then t.regs.gpr (ixR k c o) + off else t.regs.gpr .rax) = _
+      rw [ite_eq_left hd, h8, Sel.Conv.base_of hDm, conv_absData]
+      simp only [↓reduceIte]; rw [UInt64.add_comm Dm, UInt64.sub_add_cancel]
+    · rw [memX, ite_eq_right hd, ← memPre_eq (mb := mb)] at hr
       obtain ⟨pre, t, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩ :=
-        (selOps_laws (lvo := lvo) (mb := mb) hk hb).run_mem (ω := ω) hM hok ho hDm hr hen
+        (selOps_laws (lvo := lvo) (mb := mb) hk hb).run_memAt (ω := ω) hM hok ho hDm hr hen
       refine ⟨pre, t, h1, ?_, h3, h4, h5, h6, h7, h8, ?_, h10⟩
-      · rw [h2, ← memA_length (mb := mb)]; simp [selOps, memX, hd]
-      · show (if disp mb off then t.regs.gpr baseR + t.regs.gpr (ixR k c o) + off else t.regs.gpr .rax) = _
+      · rw [h2]; simp [selOps, memX, hd, Sel.Ops.memLenAt, memPre_length]
+      · show (if disp mb off then t.regs.gpr (ixR k c o) + off else t.regs.gpr .rax) = _
         rw [ite_eq_right hd]; exact h9
   ea_r1 t t' o off h := by
-    show (if disp mb off then t'.gpr baseR + t'.gpr (ixR k c o) + off else t'.gpr .rax) =
-      (if disp mb off then t.gpr baseR + t.gpr (ixR k c o) + off else t.gpr .rax)
+    show (if disp mb off then t'.gpr (ixR k c o) + off else t'.gpr .rax) =
+      (if disp mb off then t.gpr (ixR k c o) + off else t.gpr .rax)
     have hi : ixR k c o ≠ .rcx := by
       rcases src_reg k c .rax o with e | ⟨y, -, e⟩ <;> rw [ixR, e]
       · decide
       · exact loc_ne_rcx k y
-    rw [show t'.gpr baseR = t.gpr baseR from h baseR (show baseR ≠ .rcx by decide),
-      show t'.gpr .rax = t.gpr .rax from h .rax (show Reg.rax ≠ .rcx by decide),
+    rw [show t'.gpr .rax = t.gpr .rax from h .rax (show Reg.rax ≠ .rcx by decide),
       show t'.gpr (ixR k c o) = t.gpr (ixR k c o) from h _ hi]
   straight_ldW _ w d _ off hd := scw fun i hi => by
     rw [show i = _ from List.mem_singleton.1 hi]
@@ -1807,17 +1808,6 @@ theorem ops_run_trap (ω : Oracle) (t t' : State) (h : linux.trap ω t = some t'
     fun k x => ?_⟩
   simp [Regs.set, hv, loc_ne (k := k) (x := x) (r := .rcx) rfl, loc_ne (k := k) (x := x) (r := .r11) rfl,
     loc_ne (k := k) (x := x) (r := .rax) rfl]
-
-/-- `syscall` keeps `r15`. -/
-theorem syscall_base {ω : Oracle} {t t'' : State} {n : Nat}
-    (h : exec (linux.trap ω) .syscall n t = some t'') : t''.regs.gpr baseR = t.regs.gpr baseR := by
-  simp only [exec] at h
-  cases ht : linux.trap ω t with
-  | none => simp [ht] at h
-  | some t' =>
-    obtain ⟨v, hv⟩ := trap_regs ht
-    simp only [ht, Option.map_some, Option.some.injEq] at h
-    subst h; simp [Regs.set, hv]
 
 /-- The code before the trap of `read(fd, slot x, 1)` sets `rax` to 0, the number of `read`,
 clears the slot with it, and sets `rsi` to the slot's address and `rdx` to 1. -/
@@ -1937,11 +1927,11 @@ theorem straight_rdFix {ω : Oracle} (x : Nat) : ∀ i ∈ rdFix x, Sel.Straight
   simp only [rdFix, List.mem_cons, List.mem_nil_iff, or_false]
   rintro i (rfl | rfl | rfl | rfl | rfl | rfl | rfl) <;> exact straight_of (by simp)
 
-/-- `syscall` is straight-line code that keeps the data base register. -/
+/-- `syscall` is straight-line code. -/
 theorem straightC_syscall {k c : Nat} {ω : Oracle} :
     Sel.StraightC (conv k c mb) linux ω Instr.syscall :=
   ⟨straight_of (show Instr.branches .syscall = false ∧ Instr.keepsSp .syscall = true by decide),
-    fun _ _ _ he hB hm D hD => (syscall_base he).trans (hB hm D hD)⟩
+    fun _ _ _ _ _ => trivial⟩
 
 /-- x64's system calls satisfy the shared laws for any `k ≤ 6` register locations. -/
 theorem selOps_ext {k c : Nat} (hk : KC k c) :
@@ -2009,20 +1999,19 @@ theorem selOps_ext {k c : Nat} (hk : KC k c) :
   sel_writeMem P i pc fn x o p l b d h := by
     obtain ⟨mv, h1, rfl, rfl⟩ := (sel_memTail (lvo := lvo) (mb := mb) (P := P) (i := i) (pc := pc) (fn := fn)
       (Or.inl ⟨rfl, rfl, rfl⟩)).1 h
-    exact ⟨mv, (memTail_eq k c _ _ _ _).trans h1, by rw [memA_eq (mb := mb)]; rfl, rfl⟩
+    exact ⟨mv, (memTail_eq k c _ _ _ _).trans h1, by simp only [Sel.Ops.memAt, conv_absData, ite_true]; rw [← memPre_eq (mb := mb)]; rfl, rfl⟩
   sel_readMem P i pc fn x o p l b d h := by
     obtain ⟨mv, h1, rfl, rfl⟩ := (sel_memTail (lvo := lvo) (mb := mb) (P := P) (i := i) (pc := pc) (fn := fn)
       (Or.inr ⟨rfl, rfl, rfl⟩)).1 h
-    exact ⟨mv, (memTail_eq k c _ _ _ _).trans h1, by rw [memA_eq (mb := mb)]; rfl, rfl⟩
+    exact ⟨mv, (memTail_eq k c _ _ _ _).trans h1, by simp only [Sel.Ops.memAt, conv_absData, ite_true]; rw [← memPre_eq (mb := mb)]; rfl, rfl⟩
   cnt_writeMem P fn x o p l mv h := by
     have e := (sel_memTail (lvo := none) (mb := mb) (k := k) (c := c) (P := P) (i := 0) (pc := 0) (fn := fn)
       (x := x) (p := p) (pl := {}) (Or.inl ⟨rfl, rfl, rfl⟩)).2
         ⟨mv, (memTail_eq k c {} _ _ _).symm.trans h, rfl, rfl⟩
     show (match selInstr k c mb none P 0 0 fn _ with | .ok (b, _) => b.length + _ | .error _ => 0) = _
-    rw [e]; dsimp only; rw [List.length_append, ← memA_eq (mb := mb)]
-    simp only [Sel.Ops.memA, Sel.Ops.memLen, ops, List.length_append, List.length_map, List.length_cons,
+    rw [e]; dsimp only; rw [List.length_append, ← memPre_eq (mb := mb)]
+    simp only [Sel.Ops.memLenAt, conv_absData, ite_true, ops, List.length_append, List.length_map, List.length_cons,
       show (selOps k c mb).sysSteps = 1 from rfl, show (selOps k c mb).st x (selOps k c mb).res = stTo k c x .rax from rfl,
-      show ((selOps k c mb).symA (selOps k c mb).r1 memSym).length = (selOps k c mb).symLen from rfl,
       Nat.sub_self, Nat.add_zero]
     ac_rfl
   cnt_readMem P fn x o p l mv h := by
@@ -2030,10 +2019,9 @@ theorem selOps_ext {k c : Nat} (hk : KC k c) :
       (x := x) (p := p) (pl := {}) (Or.inr ⟨rfl, rfl, rfl⟩)).2
         ⟨mv, (memTail_eq k c {} _ _ _).symm.trans h, rfl, rfl⟩
     show (match selInstr k c mb none P 0 0 fn _ with | .ok (b, _) => b.length + _ | .error _ => 0) = _
-    rw [e]; dsimp only; rw [List.length_append, ← memA_eq (mb := mb)]
-    simp only [Sel.Ops.memA, Sel.Ops.memLen, ops, List.length_append, List.length_map, List.length_cons,
+    rw [e]; dsimp only; rw [List.length_append, ← memPre_eq (mb := mb)]
+    simp only [Sel.Ops.memLenAt, conv_absData, ite_true, ops, List.length_append, List.length_map, List.length_cons,
       show (selOps k c mb).sysSteps = 1 from rfl, show (selOps k c mb).st x (selOps k c mb).res = stTo k c x .rax from rfl,
-      show ((selOps k c mb).symA (selOps k c mb).r1 memSym).length = (selOps k c mb).symLen from rfl,
       Nat.sub_self, Nat.add_zero]
     ac_rfl
 

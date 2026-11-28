@@ -89,12 +89,19 @@ def x64Events (k : Nat) (ω : Oracle) (p : Program) (fuel : Nat) : Option (List 
   let s ← runImage ω img fuel
   pure s.1.world.events
 
+/-- `linOf e` with `base BP` first, which points `main`'s base pointer at the data region as
+`lowerProg` does, so that the term's addresses are machine addresses. -/
+def linOfB {Γ : List Ty} {t : Ty} (e : Exp Γ t) : Lin.Prog :=
+  let d := ctxSize Γ
+  linearize ⟨.seq (.base BP) (lowerM e .none ((paramOffs Γ 0).map .own) (d + t.size) d),
+    FR + e.slotNeed⟩ (d + t.size + e.memNeed)
+
 /-- Runs the x64 code of a Core term for `fuel` machine steps, with its parameters' bytes written
 into the data region at `bssBase` before the start. It returns the result's bytes, read from the
 data region, and the events. -/
 def x64Run (k : Nat) (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp Γ t) (env : Env Γ) (fuel : Nat) :
     Option (List UInt8 × List Event) := do
-  let img ← imageOfLin k (linOf e)
+  let img ← imageOfLin k (linOfB e)
   let s₀ := img.init linux
   let mem ← s₀.mem.write (UInt64.ofNat bssBase) (envBytes env)
   let s ← (Asm.msem isa linux).run ω ({ s₀ with mem := mem }, 0) fuel
@@ -174,8 +181,8 @@ slot. -/
 def x64Runner (k : Nat) : Runner := ⟨x64Run k, x64Events k⟩
 
 #guard failing (x64Runner 0) == []
--- With 5 register locations, as in `compile`, where `r15` holds the data region's address, every
--- location below 5 is a register and the others are frame slots.
+-- With 5 register locations, as in `compile`, where `r15` is reserved, every location below 5 is
+-- a register and the others are frame slots.
 #guard failing (x64Runner 5) == []
 -- A runner that returns the wrong bytes fails.
 #guard failing ⟨fun ω _ _ e env n => (x64Run 0 ω e env n).map fun r => (r.1.map (· + 1), r.2),
@@ -218,25 +225,23 @@ def asmAgrees (P : Lin.Prog) (k : Nat := 0) : Bool :=
 /-- The data region becomes the writable region `mp_mem`. -/
 example : (select 0 0 (memProg 16 8)).toOption.map (·.bss) = some [("mp_mem", 16)] := by
   decide +kernel
-/-- A store and a byte load are selected to three instructions each, which access
-`[r15 + a + off]` with `a` in `rax`, and the entry puts `&mp_mem` into `r15` by
-`lea r15, [rip + mp_mem]`. -/
+/-- A store and a byte load are selected to three instructions each, which access `[a + off]`
+with `a` in `rax`, and the entry is `sub rsp, 8F` alone. -/
 example : (select 0 0 (memProg 16 8)).toOption.map (fun A => A.funs.map (·.blocks.map List.length)) =
     some [[3, 3, 3, 1]] := by decide +kernel
 example : (select 0 0 (memProg 16 8)).toOption.map (fun A => A.funs.map (·.blocks.take 1)) =
     some [[[.op (.movRI .rax 8),
-      .op (.movRI .rcx 0x1122334455667788), .op (.store (.sib .r15 ⟨.rax, nofun⟩ 0) .rcx)]]] := by
+      .op (.movRI .rcx 0x1122334455667788), .op (.store (.base .rax 0) .rcx)]]] := by
   decide +kernel
 example : (select 0 0 (memProg 16 8)).toOption.map (fun A => A.funs.map (·.entry.drop 1)) =
-    some [[.lea .r15 (.sym "mp_mem")]] := by
+    some [[]] := by
   decide +kernel
-/-- With `Options.memBase` off, they are seven instructions each, which compute the full address
-into `rax` through `lea rcx, [rip + mp_mem]`. -/
+/-- With `Options.memBase` off, they are five instructions each, which compute the full address
+into `rax` by `mov rcx, off; add rax, rcx`. -/
 example : (select 0 0 (memProg 16 8) { memBase := false }).toOption.map
-    (fun A => A.funs.map (·.blocks.map List.length)) = some [[7, 7, 7, 1]] := by decide +kernel
+    (fun A => A.funs.map (·.blocks.map List.length)) = some [[5, 5, 5, 1]] := by decide +kernel
 example : (select 0 0 (memProg 16 8) { memBase := false }).toOption.map (fun A => A.funs.map (·.blocks.take 1)) =
     some [[[.op (.movRI .rax 8), .op (.movRI .rcx 0), .op (.aluRR .add .rax .rcx),
-      .lea .rcx (.sym "mp_mem"), .op (.aluRR .add .rax .rcx),
       .op (.movRI .rcx 0x1122334455667788), .op (.store (.base .rax 0) .rcx)]]] := by
   decide +kernel
 /-- The assembled object has a `.bss` section of the data region's size, with `mp_mem` in it. -/
@@ -247,16 +252,17 @@ example : ((select 0 0 (memProg 16 8)).toOption.bind fun A => (assemble A).toOpt
 
 A memory buffer is a pointer and a length. -/
 
-/-- A hand-built Flat program with a 16-byte data region. It computes the little-endian word
-`"hi!\n"` at run time and stores it at address 0, writes the 4 bytes from address 0 and then
-the 2 bytes from address 1, and exits with status 0. `scripts/differential.sh` runs its ELF
-image under qemu and expects the output `hi!\ni!`. -/
+/-- A hand-built Flat program with a 16-byte data region. It puts the region's address into slot
+0 by `base`, computes the little-endian word `"hi!\n"` at run time and stores it at the region's
+start, writes the 4 bytes from there and then the first 2 of them, and exits with status 0.
+`scripts/differential.sh` runs its ELF image under qemu and expects the output `hi!\nhi`. -/
 def membufFlat : Flat.Prog :=
-  ⟨.seq (.bin .add 1 (.imm 0x0a216900) (.imm 0x68))
-    (.seq (.store .w64 (.imm 0) 0 (.slot 1))
-    (.seq (.ext "write" false 2 [.word (.imm 1), .mem (.imm 0) (.imm 4)])
-    (.seq (.ext "write" false 2 [.word (.imm 1), .mem (.slot 3) (.imm 2)])
-    (.ext "exit" true 2 [.word (.imm 0)])))), 4⟩
+  ⟨.seq (.base 0)
+    (.seq (.bin .add 1 (.imm 0x0a216900) (.imm 0x68))
+    (.seq (.store .w64 (.slot 0) 0 (.slot 1))
+    (.seq (.ext "write" false 2 [.word (.imm 1), .mem (.slot 0) (.imm 4)])
+    (.seq (.ext "write" false 2 [.word (.imm 1), .mem (.slot 0) (.imm 2)])
+    (.ext "exit" true 2 [.word (.imm 0)]))))), 4⟩
 
 /-- The events hold the bytes of the buffers and never their addresses. -/
 example : ((Flat.nextN κ1 0 ω0 40 membufFlat.init).world.events.map
@@ -264,14 +270,16 @@ example : ((Flat.nextN κ1 0 ω0 40 membufFlat.init).world.events.map
     [("write", [1], [[104, 105, 33, 10]]), ("write", [1], [[104, 105]]), ("exit", [0], [])] := by
   decide +kernel
 
-/-- The selected block of each memory `write` has ten instructions, which compute the address
+/-- The selected block of each memory `write` has eight instructions, which compute the address
 (with `add rax, imm32`), set `rsi`, `rdi`, `rdx` and `rax := 1`, run `syscall` and store the
-result. The first block adds an immediate by `add rax, 104`. -/
+result. The first block is `base`, which loads the region's address into `rax` and stores it in
+slot 0, and the second adds an immediate by `add rax, 104`. -/
 example : (select 0 0 (linearize membufFlat 16)).toOption.map
-    (fun A => A.funs.map (·.blocks.map List.length)) = some [[3, 3, 10, 10, 4, 1]] := by
+    (fun A => A.funs.map (·.blocks.map List.length)) = some [[2, 3, 3, 8, 8, 4, 1]] := by
   decide +kernel
-example : (select 0 0 (linearize membufFlat 16)).toOption.map (fun A => A.funs.map (·.blocks.take 1)) =
-    some [[[.op (.movRI .rax 0x0a216900), .op (.aluRI .add .rax 104), .op (.store (.base .rsp 8) .rax)]]] := by
+example : (select 0 0 (linearize membufFlat 16)).toOption.map (fun A => A.funs.map (·.blocks.take 2)) =
+    some [[[.lea .rax (.sym "mp_mem"), .op (.store (.base .rsp 0) .rax)],
+      [.op (.movRI .rax 0x0a216900), .op (.aluRI .add .rax 104), .op (.store (.base .rsp 8) .rax)]]] := by
   decide +kernel
 /-- Lin executes a memory buffer only inside the data region and is stuck outside it, so the
 proof of `select` may assume that the bytes are in `mp_mem`. -/

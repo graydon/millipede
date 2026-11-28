@@ -132,7 +132,7 @@ theorem entry_ok (k c : Nat) (mb : Sel.Flags) (hk : k ≤ 12 ∧ c ≤ 10) (P : 
       (by rw [← hW]; exact hen) rfl ha4 (by omega) hI.region hI.wx (by rw [hI.world]; rfl)
   have hj2 : (N - fw W) % 2 = 0 := by
     have := hI.even; have := fw_even W; omega
-  have hD0 := Sel.dataOk_init (Sel.select_bss (select_ok hsel)) hI.bss hI.below (P := P) (lo := lo)
+  have hD0 := Sel.dataOk_init (Sel.select_bss (select_ok hsel)) hI.bss hI.below (C := conv k c mb.memBase) (P := P) (lo := lo)
   have hM : Sel.MatchAt (conv k c mb) P A σ lo N P.init t fn f m₀.regs.pc (N - fw W) := by
     refine ⟨hw.trans hI.world, rfl, ?_, Sel.loaded_frame hI.loaded hI.wx hF, hR', hfn, hf, hσ,
       ⟨ha4, hI.lo16, hj2⟩, Nat.zero_le _, ?_, hsp, ?_, ?_, rfl,

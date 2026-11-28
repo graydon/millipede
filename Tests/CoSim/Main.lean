@@ -218,12 +218,13 @@ partial def step (simple : Bool) (t : Taint) : G (List Instr × Taint) := do
     let b ← reg
     let r ← pick (regs.filter (· ≠ b))
     let a := X64.Mem.base b e
-    let acc ← pick [Instr.load r a, .load8 r a, .store a r, .store8 a r]
+    let v ← imm32
+    let acc ← pick [Instr.load r a, .load8 r a, .store a r, .store8 a r, .storeI a v,
+      .store8I a v.toUInt8]
     pure ([.lea b (.base .rsp (0 - UInt32.ofNat (n + 8) - e)), acc, .movRI b 0], t)
   | 24 => do
-    -- an access `[b + i + e]`, as the selector addresses the data region through `r11` (the
-    -- region) and the address's register as the index; `b` is set to `rsp - n - 8 - x - e` and
-    -- `i` to `x`, and both are overwritten afterwards
+    -- an access `[b + i + e]` through a SIB byte; `b` is set to `rsp - n - 8 - x - e` and `i` to
+    -- `x`, and both are overwritten afterwards
     let n ← below 57
     let e ← pick [0, 0, 8, 16, 0xFFFFFFF8, 4089, 0x7FFFFF00]
     let x ← below 192
@@ -333,10 +334,10 @@ def chunkSeqs (seed : UInt64) (k : Nat) (count : Nat) : List (List Instr) :=
 
 The selector (Millipede/Target/X64/Select.lean, SelectCall.lean) addresses memory in these forms:
 loads and stores of a word or a byte at `[rsp + d]` with `d` negative (the words below the stack
-pointer, `belowMem`) or not (frame slots, `slotMem`), at `[rax]` and at `[r15 + i + d]` (`ldWR`,
-`stWR` with `memM`, an index register `i`), and `lea` of `[rsp + d]` and of `[rip + d]` (a
+pointer, `belowMem`) or not (frame slots, `slotMem`), at `[rax]` and at `[a + d]` (`ldWR`,
+`stWR` with `memM`, an address register `a`), and `lea` of `[rsp + d]` and of `[rip + d]` (a
 symbol). Every one of them must occur in the generated sequences, with any base register in place
-of `rax` or `r15`. -/
+of `rax` or `a`. -/
 
 /-- The addressing forms of an instruction, named as in `selectorForms`. -/
 def forms : Instr → List String
@@ -358,9 +359,8 @@ where
 /-- The forms that the selector emits. -/
 def selectorForms : List String :=
   ["load", "load8", "store", "store8"].flatMap (fun op =>
-    [s!"{op} [rsp-d]", s!"{op} [rsp+d]", s!"{op} [r]", s!"{op} [r+r]", s!"{op} [r+r+d]"]) ++
-    ["lea [rsp+d]", "lea [rip+d]", "storeI [r+r]", "storeI [r+r+d]", "store8I [r+r]",
-      "store8I [r+r+d]"]
+    [s!"{op} [rsp-d]", s!"{op} [rsp+d]", s!"{op} [r]", s!"{op} [r+d]"]) ++
+    ["lea [rsp+d]", "lea [rip+d]", "storeI [r]", "storeI [r+d]", "store8I [r]", "store8I [r+d]"]
 
 /-- The selector's forms that do not occur in the sequences. -/
 def missingForms (seqs : List (List Instr)) : List String :=

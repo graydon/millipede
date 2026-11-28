@@ -62,50 +62,6 @@ theorem exec_load_word {trap : State → Option State} {s : State} {lo N j q : N
     exec trap (.load r (.base .rsp d)) n s = some (s.upd r (word s.mem lo q) n) := by
   simp only [exec, Mem.addr, hsp, hd, load_wa hR hq, Option.bind_some]; rfl
 
-/-- The end of an entry sequence, `entryBase mb`, resolved at `p` to `ie`, runs in `ie.length`
-steps from a state at `p`. It keeps memory, the world, `rsp` and every register but `r15`, and
-with the option `mb` it leaves `&mp_mem` in `r15`. -/
-theorem run_entryBase {mb : Bool} {ω : Oracle} {ρ : Asm.Ref → Option UInt64} {p : UInt64}
-    {ie : List Instr} {t : State} (he : Asm.resolveAt arch ρ p (entryBase mb) = some ie)
-    (hc : t.mem.CodeAt p (ie.flatMap encode)) (hrip : t.regs.rip = p)
-    (hh : t.world.halted = false) (cy : Nat) :
-    ∃ t', M.run ω (t, cy) ie.length = some (t', cy + ie.length) ∧
-      ie.length = (entryBase mb).length ∧ t'.mem = t.mem ∧ t'.world = t.world ∧
-      t'.regs.rip = p + UInt64.ofNat (Asm.seqSize arch (entryBase mb)) ∧
-      (∀ r, (mb = true → r ≠ baseR) → t'.regs.gpr r = t.regs.gpr r) ∧
-      (mb = true → ∀ D, ρ (.sym memSym) = some D → t'.regs.gpr baseR = D) ∧
-      RunAll ω (fun x => x.regs.gpr .rsp = t.regs.gpr .rsp) (t, cy) ie.length := by
-  cases mb with
-  | false =>
-    simp only [entryBase, Bool.false_eq_true, ite_false, Asm.resolveAt, Option.some.injEq] at he
-    subst he
-    exact ⟨t, rfl, rfl, rfl, rfl, by simp [hrip, entryBase, Asm.seqSize], fun _ _ => rfl, nofun,
-      RunAll.zero rfl⟩
-  | true =>
-    simp only [entryBase, ite_true] at he
-    cases hD : ρ (.sym memSym) with
-    | none =>
-      obtain ⟨i', is', h₁, -, -⟩ := Asm.resolveAt_cons_inv he
-      simp [SI.resolve, hD] at h₁
-    | some D =>
-      obtain ⟨i', is', h₁, h₂, rfl⟩ := Asm.resolveAt_cons_inv he
-      cases h₂
-      obtain ⟨d, rfl, hd⟩ := resolve_lea_sym hD h₁
-      have e7 : (encode (Instr.lea baseR (.rip d))).length = 7 := by
-        simp [encode, encW, encModRM, le32]
-      have hx : exec (linux.trap ω) (.lea baseR (.rip d)) (encode (.lea baseR (.rip d))).length t =
-          some (t.withRegs { t.regs.set baseR (p + 7 + sext32 d) with
-            rip := t.regs.rip + UInt64.ofNat 7 }) := by
-        rw [exec_lea, e7]; simp [Mem.addr, hrip, UInt64.add_assoc]
-      have hst := step_exec (c := cy) hh (by rw [hrip]; simpa using hc) hx
-      have e7' : (encode (Instr.lea baseR (.rip 0))).length = 7 := by
-        simp [encode, encW, encModRM, le32]
-      refine ⟨_, Sem.run_one hst, rfl, rfl, rfl,
-        by simp [hrip, entryBase, Asm.seqSize, arch, SI.size, e7'],
-        fun r hr => by simp [hr rfl],
-        fun _ D' hD' => ?_, RunAll.one rfl hst (by simp)⟩
-      cases hD'; simp [hd]
-
 /-- An instruction that does not branch, is no `syscall` and writes only registers `ld` may
 load is straight-line code of the convention. -/
 theorem sc1 {k c : Nat} {mb : Bool} {ω : Oracle} {i : Instr} (h1 : i ≠ .syscall)
@@ -150,7 +106,6 @@ theorem calls_laws (hb : mb.memBase = true → k < maxK) :
   cnt_call i pc fn g args d gf hgf := by
     simp only [counts, instrs, conv_k, conv_c, calleeFrame_eq hgf]
     simp [calls]
-    omega
   cnt_ret i pc fn rl d hrl := by
     simp only [conv_k, conv_c] at hrl ⊢
     simp only [counts, instrs, hrl, Option.getD_some]
@@ -258,43 +213,26 @@ theorem calls_laws (hb : mb.memBase = true → k < maxK) :
         rw [hrip2, show t.regs.rip = p from hpc, ← rel32_spec hrel]; rfl,
       ⟨hsp2, by rw [hmem2, hv₂, show t.regs.rip = p from hpc, hsz]; rfl, hB.2⟩,
       hw2, hmem2 ▸ hF₂, hmem2 ▸ writeWord_wa_low hR (by omega) hst₂, hmem2 ▸ hR₂,
-      fun q hq hne => by rw [hmem2]; exact hrest₂ q hq hne, fun y _ => ?_, fun σ hB' hm D hD => ?_⟩
+      fun q hq hne => by rw [hmem2]; exact hrest₂ q hq hne, fun y _ => ?_, fun _ _ => trivial⟩
     · exact exec_gpr (by nofun) e2 _ (fun h => loc_ne_rsp k y (List.mem_singleton.1 h))
-    · rw [exec_gpr (by nofun) e2 _ (by simp [Instr.writes])]; exact hB' hm D hD
   run_entry {ω lo N j' W F cy σ ra p ρ t} hra hc hρ hpc _ _ hFW hjN' hR hwx hh := by
     have hjN : j' + W < N := by
       simp only [conv_k, conv_c] at hFW; subst hFW; simp only [conv] at hjN'; omega
     obtain ⟨ie, he, hecode⟩ := seqAt_x64 hc
-    obtain ⟨ie₀, ieb, rfl, he₀, heb⟩ := resolveAt_append (A := arch) _ _ _ _ he
-    obtain rfl := resolveAt_ops_inv (is := [Instr.aluRI .sub .rsp (UInt32.ofNat (8 * W))]) he₀
-    rw [List.flatMap_append] at hecode
-    obtain ⟨hec₀, hecb⟩ := codeAt_append _ _ _ _ hecode
+    obtain rfl := resolveAt_ops_inv (is := [Instr.aluRI .sub .rsp (UInt32.ofNat (8 * W))]) he
     have hW : 8 * W < 2 ^ 31 := by have := hra.2.2; omega
     obtain ⟨t₁, e1, hmem1, hw1, hsp1, hrip1⟩ := exec_subSp (trap := linux.trap ω) (G := W)
       (n := (encode (Instr.aluRI .sub .rsp (UInt32.ofNat (8 * W)))).length) hra.1 hW (by omega)
-    have hst := step_exec (c := cy) hh (by rw [show t.regs.rip = p from hpc]; simpa using hec₀) e1
+    have hst := step_exec (c := cy) hh (by rw [show t.regs.rip = p from hpc]; simpa using hecode) e1
     rw [show j' + W - W = j' by omega] at hsp1
-    obtain ⟨t', r2, hlen2, hmem2, hw2, hrip2, hk2, hb2, hall2⟩ := run_entryBase (ω := ω)
-      (mb := mb.memBase) heb (by rw [hmem1]; simpa [Asm.seqSize, SI.size] using hecb)
-      (by rw [hrip1, show t.regs.rip = p from hpc]; simp [Asm.seqSize, SI.size]) (by rw [hw1]; exact hh) (cy + 1)
-    have hsp' : t'.regs.gpr .rsp = wa lo j' := by rw [hk2 _ (fun _ => by decide), hsp1]
-    have hlenE : ((calls k c mb).entry W).length = 1 + ieb.length := by
-      simp [calls, hlen2]; omega
-    refine ⟨t', ⟨?_, ?_⟩, by
-        show t'.regs.rip = _
-        rw [hrip2, show (calls k c mb).entry W =
-          [SI.op (.aluRI .sub .rsp (UInt32.ofNat (8 * W)))] ++ entryBase mb from rfl,
-          Asm.seqSize_append, UInt64.ofNat_add, UInt64.add_assoc], hsp', by rw [hmem2, hmem1]; exact hra.2.1, by rw [hw2, hw1],
-      by rw [hmem2, hmem1]; exact Memory.Frame.refl _, by rw [hmem2, hmem1]; exact LowSame.refl _ _,
-      by rw [hmem2, hmem1]; exact hR, fun q _ _ => by rw [hmem2, hmem1], fun y _ => ?_,
-      fun hm D hD => hb2 hm D (by rw [hρ]; exact hD)⟩
-    · rw [hlenE, Sem.run_add_of (Sem.run_one hst), r2, Nat.add_assoc]
-    · rw [hlenE]
-      exact RunAll.add (RunAll.one ⟨j' + W, by omega, by omega, hra.1⟩ hst ⟨j', by omega, by omega,
-        hsp1⟩) (Sem.run_one hst) (hall2.mono fun x hx => ⟨j', by omega, by omega, hx.trans hsp1⟩)
-    · show t'.regs.gpr (loc k y) = t.regs.gpr (loc k y)
-      rw [hk2 _ (fun hm => loc_ne_base (hb hm) y),
-        exec_gpr (by nofun) e1 _ (by simp [Instr.writes, Alu.writes])]
+    refine ⟨t₁, ⟨Sem.run_one hst, RunAll.one ⟨j' + W, by omega, by omega, hra.1⟩ hst ⟨j', by omega,
+        by omega, hsp1⟩⟩, by
+        show t₁.regs.rip = _
+        rw [hrip1, show t.regs.rip = p from hpc]; simp [calls, Asm.seqSize, SI.size],
+      hsp1, by rw [hmem1]; exact hra.2.1, hw1, by rw [hmem1]; exact Memory.Frame.refl _,
+      by rw [hmem1]; exact LowSame.refl _ _, by rw [hmem1]; exact hR, fun q _ _ => by rw [hmem1],
+      fun y _ => exec_gpr (by nofun) e1 _ (by simp only [Instr.writes, Alu.writes]; exact fun h => loc_ne_rsp k y (List.mem_singleton.1 h)),
+      trivial⟩
   tail_ne _ := by simp [calls, retTail]
   run_tail {ω lo N j cy ra fn code t _} hok hsp _ hjN hra he hc _ hR hh _ _ := by
     have := (fnOk_iff.1 hok).1.1
@@ -302,8 +240,7 @@ theorem calls_laws (hb : mb.memBase = true → k < maxK) :
     obtain ⟨t', L, h1, h2, h3, h4, h5⟩ := run_retTail (ω := ω) (cy := cy) hsp hjN (by omega) hra he hc
       hR hh
     exact ⟨t', L, h1, h2, h3, h4, fun i _ => h5 _ (retReg_ne_rsp i),
-      fun y _ => h5 _ (loc_ne_rsp k y), fun σ hB hm D hD => by
-        rw [h5 _ (by decide)]; exact hB hm D hD⟩
+      fun y _ => h5 _ (loc_ne_rsp k y), fun _ _ => trivial⟩
 
 end Laws
 

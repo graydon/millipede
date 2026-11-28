@@ -54,8 +54,7 @@ at most 5 with caller-saved locations, so that no return register is a location'
 `preg x` for `x < min k F` from its frame words, and runs `add rsp, 8F; ret`. Back in the caller,
 the block copies or stores the returned words into their locations. So the location registers
 are saved through the callee's frame words, and frames do not grow. Selected code writes
-`rbx rbp r12 … r15` only as locations, except that every entry puts `&mp_mem` into `r15` when it
-is no location's, while `syscall` overwrites `rax`, `rcx` and `r11`, division
+`rbx rbp r12 … r15` only as locations, while `syscall` overwrites `rax`, `rcx` and `r11`, division
 uses `rax` and `rdx`, and shifts read `cl`, none of which is a location's register. Nothing but
 a call writes `r8 r9 r10` while they are locations.
 
@@ -81,7 +80,7 @@ the destination location. `read(fd, buf, 1)` uses the destination slot as its on
 and refuses a register location: it clears the slot, calls `read` with `rax := 0` and `rsi`
 pointing at the slot, and computes the call's value without branches, which is the byte read
 when the result is 1 and `2^64 - 1` otherwise. `write` from a buffer in the data region and
-`read` into one pass `rsi := &mp_mem + p` and the length. Other externs are refused.
+`read` into one pass `rsi := p` and the length. Other externs are refused.
 
 A platform `Plat` says how the selected code makes a system call: the code `trap` in place of
 `syscall`, which runs for `sysSteps` machine steps, and the functions and zero regions added to
@@ -93,15 +92,15 @@ and the result in `rax`. It produces exactly the `Call` records that Lin and the
 ## Memory
 
 A Lin program's data region of `M` bytes becomes a zero-initialised writable region `mp_mem` of
-`M` bytes, and Lin address `x` is machine address `mp_mem + x`. With the option `mb`
-(`Options.memBase`) every function's entry puts `&mp_mem` into `r15` by
-`lea r15, [rip + mp_mem]`, `r15` is then no location's register, so at most five preserved
-locations remain, and no other code writes it. For `off < 2^31` a `load w x a off` then runs
-`mov d, [r15 + a + off]` or `movzx d, byte [r15 + a + off]` into the result's register, after
-`rax := a` when `a` is in no register (`memX`, `memM`), a SIB operand with `a`'s register as the
-index. Otherwise it computes `rax := a + off + &mp_mem` with the operand, `movabs rcx, off`,
-`add`, `lea rcx, [rip + mp_mem]` and `add`, and accesses `[rax]` (`memAddrR`). A
-`store w a off b` computes the same address and stores `b` or its low byte from its register.
+`M` bytes, and Lin runs with its data region at the address of `mp_mem`, so a Lin address is the
+machine address itself. `main` starts with `base x`, which is `lea x, [rip + mp_mem]`. With the
+option `mb` (`Options.memBase`) and `off < 2^31`, a `load w x a off` runs `mov d, [a + off]` or
+`movzx d, byte [a + off]` into the result's register, after `rax := a` when `a` is in no
+register (`memX`, `memM`). Otherwise it computes `rax := a + off` with the operand,
+`movabs rcx, off` and `add`, and accesses `[rax]` (`memAddrR`). A `store w a off b` computes the
+same address and stores `b` or its low byte from its register. The option `mb` reserves `r15`,
+which is no location's register and which no load writes, so at most five preserved locations
+remain.
 
 ## Refusals
 
@@ -456,21 +455,21 @@ def brOps (k c : Nat) : Sel.BrOps arch Reg where
   br swap op _ _ l := [.jcc ((brCond swap op).getD .e).not (.label l)]
   jmp l := .jmp (.label l)
 
-/-- Puts the machine address of the Lin address `a + off` into `rax` by `rax := a; rcx := off;
-rax += rcx; rcx := &mp_mem; rax += rcx`. Every step wraps, as Lin's address arithmetic does. -/
+/-- Puts the address `a + off` into `rax` by `rax := a; rcx := off; rax += rcx`, or by
+`add rax, off` for a sign-extended 32-bit `off` with the option `mb`. Every step wraps, as Lin's
+address arithmetic does. -/
 def memAddrR (k c : Nat) (mb : Bool) (a : Operand) (off : UInt64) : List SI :=
-  ops ((src k c .rax a).1 ++ binCodeB k c mb .add .rax (src k c .rax a).2 (.imm off)) ++
-    [.lea .rcx (.sym memSym), .op (.aluRR .add .rax .rcx)]
+  ops ((src k c .rax a).1 ++ binCodeB k c mb .add .rax (src k c .rax a).2 (.imm off))
 
 /-- Whether a `load` or `store` of `a + off` uses the displacement form: with the option `mb` on
 and `off` below `2^31`, so that it is its own sign extension as a 32-bit displacement. -/
 def disp (mb : Bool) (off : UInt64) : Bool := mb && decide (off.toNat < 2 ^ 31)
 
-/-- The register that holds `&mp_mem` with the option `mb`. -/
+/-- The register that the option `mb` reserves, which no location and no load uses. -/
 abbrev baseR : Reg := .r15
 
 /-- The address code of a `load` or `store` of `a + off`. With the displacement form it is
-`rax := a`, nothing for a register location, and the access is `[r15 + a + off]` (`memM`);
+`rax := a`, nothing for a register location, and the access is `[a + off]` (`memM`);
 otherwise it is `memAddrR`, and the access is `[rax]`. -/
 def memX (k c : Nat) (mb : Bool) (a : Operand) (off : UInt64) : List SI :=
   if disp mb off then ops (src k c .rax a).1
@@ -488,10 +487,10 @@ theorem ixR_ne_rsp (k c : Nat) (a : Operand) : ixR k c a ≠ .rsp := by
     · unfold loc preg creg; split <;> split <;> decide
     · exact nofun
 
-/-- The memory operand of a `load` or `store` of `a + off` after `memX`: `[r15 + a + off]` with
-the displacement form, else `[rax]`. -/
+/-- The memory operand of a `load` or `store` of `a + off` after `memX`: `[a + off]` with the
+displacement form, else `[rax]`. -/
 def memM (k c : Nat) (mb : Bool) (a : Operand) (off : UInt64) : Mem :=
-  if disp mb off then .sib baseR ⟨ixR k c a, ixR_ne_rsp k c a⟩ (UInt32.ofNat off.toNat)
+  if disp mb off then .base (ixR k c a) (UInt32.ofNat off.toNat)
   else .base .rax 0
 
 /-- The immediate form of a store of `v` of width `w` to `a + off` after `memX`, with the option
@@ -585,9 +584,6 @@ def sysArg : Nat → Reg
   | 1 => .rsi
   | _ => .rdx
 
-/-- The end of every entry sequence with the option `mb`, which puts `&mp_mem` into `r15`. -/
-def entryBase (mb : Bool) : List SI := if mb then [.lea baseR (.sym memSym)] else []
-
 /-- How a platform makes system calls and what it adds to every program. `trap` is the code of a
 system call, which runs for at most `sysSteps` machine steps, or `exitSteps` for `exit`, with the
 Linux call number in `rax` and the arguments in `rdi`, `rsi` and `rdx`, and which may move `rsp`
@@ -630,7 +626,7 @@ def selOps (k c : Nat) (mb : Sel.Flags) (pl : Plat := {}) : Sel.Ops arch where
   preg := loc k
   memX := memX k c mb
   memXLen a off := (memX k c mb a off).length
-  ea r o off := if disp mb off then r.gpr baseR + r.gpr (ixR k c o) + off else r.gpr .rax
+  ea r o off := if disp mb off then r.gpr (ixR k c o) + off else r.gpr .rax
   ldW w d o off := [ldWR w d (memM k c mb o off)]
   stW w r o off := [stWR w r (memM k c mb o off)]
   binI op d n w := binImm mb op d n w
@@ -659,8 +655,7 @@ def selOps (k c : Nat) (mb : Sel.Flags) (pl : Plat := {}) : Sel.Ops arch where
 /-- x64's call operations with `k` preserved and `c` caller-saved register locations. x64
 addresses a callee's frame of `W` words below `rsp` before the call, at `[rsp - 8(W - x) - 8]` for
 word `x`, because `call` pushes the return address into the word right above that frame. The entry
-is `sub rsp, 8W`, followed by `lea r15, [rip + mp_mem]` with the option `memBase`, and a return
-ends with `add rsp, 8W; ret`. Returned words travel in `rax rcx rdx rsi rdi r8 r9 r10`, and the
+is `sub rsp, 8W`, and a return ends with `add rsp, 8W; ret`. Returned words travel in `rax rcx rdx rsi rdi r8 r9 r10`, and the
 moves of the arguments and of the returned words use `rax` and `r11` as temporaries. -/
 def calls (k c : Nat) (mb : Sel.Flags) : Sel.CallOps arch (selOps k c mb) where
   pre _ := []
@@ -669,7 +664,7 @@ def calls (k c : Nat) (mb : Sel.Flags) : Sel.CallOps arch (selOps k c mb) where
   ldF x r := [.load r (slotMem x)]
   srcA := src k c .rax
   xfer g := .call (.sym (fnSym g))
-  entry W := [SI.op (.aluRI .sub .rsp (UInt32.ofNat (8 * W)))] ++ entryBase mb
+  entry W := [SI.op (.aluRI .sub .rsp (UInt32.ofNat (8 * W)))]
   tail := retTail
   resR := retReg
   maxRet := 8
@@ -693,9 +688,7 @@ def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : 
     if x < k + c then .ok (ops (ldTo k c (loc k x) a), [])
     else if a = .slot x then .ok ([], [])
     else .ok (ops ((src k c .rax a).1 ++ [.store (slotMem (x - c)) (src k c .rax a).2]), [])
-  | .base x =>
-    if x < k + c then .ok (ops (ldTo k c (loc k x) (.imm 0)), [])
-    else .ok (ops ((src k c .rax (.imm 0)).1 ++ [.store (slotMem (x - c)) (src k c .rax (.imm 0)).2]), [])
+  | .base x => .ok (.lea (dreg k c x) (.sym memSym) :: ops (fin k c x (dreg k c x)), [])
   | .bin op x a b =>
     .ok (ops ((src k c .rax a).1 ++ binCodeB k c mb op (dreg k c x) (src k c .rax a).2 b ++
       fin k c x (binRes op (dreg k c x))), [])
@@ -773,7 +766,7 @@ which a location live after a call is a caller-saved one that the call does not 
 (`Live.clobOk`). -/
 def select (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat := {}) :
     Except String (Asm.Prog arch) :=
-  if mb.memBase ∧ maxK ≤ k then .error "select: r15 holds the data region's address"
+  if mb.memBase ∧ maxK ≤ k then .error "select: the option memBase reserves r15"
   else if c = 0 ∨ RegAlloc.Live.clobOk (cls k c).across (RegAlloc.Live.of P) P = true then
     Sel.select (selector k c mb (RegAlloc.Live.of P) pl (Sel.fnSym P.main)) P
   else .error "select: a caller-saved location is live across a call"
@@ -814,7 +807,7 @@ theorem selInstrArr_eq (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveS
 code runs. -/
 def selectFast (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat := {}) :
     Except String (Asm.Prog arch) :=
-  if mb.memBase ∧ maxK ≤ k then .error "select: r15 holds the data region's address"
+  if mb.memBase ∧ maxK ≤ k then .error "select: the option memBase reserves r15"
   else
     let lvo := RegAlloc.Live.of P
     if c = 0 ∨ RegAlloc.Live.clobOk (cls k c).across lvo P = true then

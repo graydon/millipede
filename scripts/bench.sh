@@ -20,6 +20,7 @@
 # with each ratio taken against the -O1 build. The script is not part of scripts/check.sh.
 # `--selftest` builds upper with a seeded bug and requires the output comparison to reject it.
 #   BENCH_PROGS="upper frame"   restrict to some programs
+#   BENCH_ARCHS="x64"           restrict to some targets
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/host.sh
@@ -29,7 +30,7 @@ RUN_RV64="$QEMU_RV64"
 OUT=.lake/bench
 MPC=.lake/build/bin/mpc
 PROGS="${BENCH_PROGS:-upper revchunks frame kvsrv httpd}"
-ARCHS="x64 arm64 rv64"
+ARCHS="${BENCH_ARCHS:-x64 arm64 rv64}"
 if [ "$mode" = --selftest ]; then PROGS=upper; ARCHS=x64; fi
 mkdir -p "$OUT/mp" "$OUT/c" "$OUT/run" "$OUT/cnt"
 fail=0

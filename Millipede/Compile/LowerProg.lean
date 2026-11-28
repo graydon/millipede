@@ -256,14 +256,19 @@ def lowerSim (p : Program) (ω : Oracle) (κ : CostModel) (hH : MemHyp p) (D : U
     · show t'.clock + 1 * p.costPrefix ω κ k ≤ t.clock + 1 * (p.costPrefix ω κ k + p.stepSteps ω κ k)
       omega
 
-/-- A program that `lower` accepts has its static memory below `2^64`, so its data region fits
-at address `0`. -/
-theorem lower_memBytes {p : Program} {fp : Prog} (h : lower p = .ok fp) :
-    p.memBytes < UInt64.size := by
+/-- A program that `lower` accepts has its static memory below `2^47` bytes. -/
+theorem lower_memBytes47 {p : Program} {fp : Prog} (h : lower p = .ok fp) :
+    p.memBytes < 2 ^ 47 := by
   unfold lower at h
   split at h
   · rename_i hok; simp only [Bool.and_eq_true, decide_eq_true_eq] at hok; exact hok.2
   · cases h
+
+/-- A program that `lower` accepts has its static memory below `2^64` bytes, so its data region
+fits at address `0`. -/
+theorem lower_memBytes {p : Program} {fp : Prog} (h : lower p = .ok fp) :
+    p.memBytes < UInt64.size :=
+  Nat.lt_trans (lower_memBytes47 h) (by decide)
 
 /-- The correctness of `lower`, in the form the pipeline composes. If `lower p = .ok fp` and the
 program meets the hypotheses of the memory refinement, then for every address `D` of the data

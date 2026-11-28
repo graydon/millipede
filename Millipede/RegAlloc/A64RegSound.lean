@@ -71,7 +71,7 @@ theorem entry_okP (pl : Plat) (k c : Nat) (mb : Sel.Flags) (hk : k ≤ 10 ∧ c 
   obtain ⟨a, ha, ⟨is, code, hr, hen, hcode⟩, _⟩ := Sel.fn_code A64.asm_laws hI.loaded hmem
   rw [hσ] at ha; cases ha
   rw [hsf.entry] at hr
-  have hD0 := Sel.dataOk_init_mem (by rw [Sel.select_bss (select_ok hsel)]; exact List.mem_cons_self) hI.bss hI.below (P := P) (lo := lo)
+  have hD0 := Sel.dataOk_init_mem (by rw [Sel.select_bss (select_ok hsel)]; exact List.mem_cons_self) hI.bss hI.below (C := conv k c mb pl) (P := P) (lo := lo)
   obtain ⟨Dm, hDm, -, -⟩ := hD0
   obtain ⟨⟨hsm, -⟩, -⟩ := fnOk_iff.1 hsf.ok
   obtain ⟨W, hW⟩ : ∃ W, Sel.frameW k c fn.frame = W := ⟨_, rfl⟩

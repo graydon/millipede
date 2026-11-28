@@ -114,7 +114,7 @@ def κ0 : CostModel := ⟨0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0⟩
 #guard (runCompiled ω0 Examples.sum 20000).map (·.1) = some [⟨"exit", [45], [], 0, []⟩]
 #guard (runCompiled ωc Examples.ticks 20000).map (fun r => r.1.length) = some 5
 -- The instruction count at each event of `ticks`, which writes once per step and then exits.
-#guard (runCompiled ωc Examples.ticks 20000).map (fun r => r.2.2.2.2) = some [13, 33, 53, 73, 82]
+#guard (runCompiled ωc Examples.ticks 20000).map (fun r => r.2.2.2.2) = some [12, 32, 52, 72, 81]
 
 #guard (runCompiledOn arm64Linux ω0 Examples.exit42 1000).map (·.1) = some [⟨"exit", [42], [], 0, []⟩]
 #guard (runCompiledOn arm64Linux ω0 Examples.sum 20000).map (·.1) = some [⟨"exit", [45], [], 0, []⟩]
