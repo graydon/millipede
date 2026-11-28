@@ -312,7 +312,7 @@ theorem Run.x64_budget (R : Run (x64Tgt o) o srcs outs pss) (Q0 : Lin.Prog)
       { Q0 with funs := funsP srcs pss })
     (fun V lv π fn n H hg => by
       simp only [x64Tgt, X64.counts, H.self, hg, Option.map_some, Option.getD_some,
-        H.abiSaveList_eq])
+        H.abiSaveList_eq, abiW_renN])
   refine ⟨?_, R.funsOk Q0 _ fun V lv i i' π fn H n x pc hx => x64_instrs_ren _ _ _ H n hx pc⟩
   rw [hv]; exact decide_eq_true hle
 

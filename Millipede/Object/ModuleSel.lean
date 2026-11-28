@@ -77,6 +77,15 @@ theorem CallAgree.keep (H : CallAgree V P' lv lv' i i' π fn) {g : Nat} {a : Lis
   rw [RegAlloc.Live.callKeep, H.frame, H.ret_g h, hf, RegAlloc.natAt_retLens_eq]
   funext x; simp [RegAlloc.Live.keepCall, H.liveIn]
 
+/-- Renaming keeps a function frameless or not, because it changes only call targets and a
+function with a call is never frameless. -/
+theorem abiW_renN (k c : Nat) (π : Nat → Nat) (n : String) (fn : Lin.Fn) :
+    X64.abiW k c (fn.renN π n) = X64.abiW k c fn := by
+  have : X64.frameless k c (fn.renN π n) = X64.frameless k c fn := by
+    simp only [X64.frameless, Lin.Fn.renN, List.all_map, Function.comp_def]
+    congr 2; funext ins; cases ins <;> rfl
+  simp only [X64.abiW, this]; rfl
+
 /-- The save set of the renamed function under the standard convention is its module's,
 because an instruction changes the same locations in both, a call its callee's returned words. -/
 theorem CallAgree.abiSaveList_eq (H : CallAgree V P' lv lv' i i' π fn) (k : Nat) (n : String) :
@@ -121,7 +130,7 @@ theorem x64_instrs_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv' i
       cases (X64.abiOps k c mb).argLd k c 0 (RegAlloc.Live.liveIn (some lv) g 0) (List.drop k a) <;> simp [hg.1, hg.2]
     · rfl
   | ret =>
-    simp only [X64.instrs, X64.instrsArr, Sel.jumpLabel, Lin.Instr.ren, H.abiSaveList_eq]
+    simp only [X64.instrs, X64.instrsArr, Sel.jumpLabel, Lin.Instr.ren, H.abiSaveList_eq, abiW_renN]
     rfl
   | jmp l => simp [X64.instrs, X64.instrsArr, Sel.jumpLabel, Sel.jumpSilentAt_eq H.self,
       Lin.Instr.ren, Lin.Fn.renN, jumpSilent_ren]

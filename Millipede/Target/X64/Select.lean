@@ -691,15 +691,37 @@ def abiRegs : List Reg := [.rax, .rdx, .rcx, .rsi, .rdi, .r8, .r9, .r10]
 /-- The register of returned word `i` under the standard convention. -/
 def abiRes (i : Nat) : Reg := abiRegs.getD i .rax
 
+/-- Whether function `fn` needs no stack words under the standard convention with `k` preserved
+and `c` caller-saved register locations. It makes no call, every location of its frame is a
+register, and no instruction changes a preserved location, so it has neither slots nor save
+words. -/
+def frameless (k c : Nat) (fn : Lin.Fn) : Bool :=
+  decide (fn.frame ≤ k + c) && fn.code.all fun ins =>
+    (match ins with | .call .. => false | _ => true) &&
+      (List.range k).all fun x => !RegAlloc.Live.changes (fun _ => 0) default ins x
+
+/-- The words of the frame of `fn` under the standard convention, which are none for a frameless
+function. -/
+def abiW (k c : Nat) (fn : Lin.Fn) : Nat := if frameless k c fn then 0 else Sel.frameW k c fn.frame
+
+/-- `op rsp, 8W`, which moves `rsp` over a frame of `W` words, or nothing when `W = 0`. -/
+def adjSp (op : Alu) (W : Nat) : List Instr :=
+  if W = 0 then [] else [.aluRI op .rsp (UInt32.ofNat (8 * W))]
+
 /-- The entry of a function under the standard convention whose frame has `W` words: `sub rsp,
-8W`, then a store of the register of each preserved location `x` of `ss` into frame word `x`. -/
+8W` when `W` is not zero, then a store of the register of each preserved location `x` of `ss`
+into frame word `x`. -/
 def abiEntry (W : Nat) (ss : List Nat) : List SI :=
-  .op (.aluRI .sub .rsp (UInt32.ofNat (8 * W))) :: ss.map fun x => .op (.store (slotMem x) (preg x))
+  ops (adjSp .sub W) ++ ss.map fun x => .op (.store (slotMem x) (preg x))
+
+/-- The return of a function under the standard convention whose frame has `W` words: `add rsp,
+8W` when `W` is not zero, then `ret`. -/
+def abiRetTail (W : Nat) : List Instr := adjSp .add W ++ [.ret]
 
 /-- The return tail under the standard convention: a load of each preserved location `x` of `ss`
-from frame word `x`, then `add rsp, 8W; ret`. -/
+from frame word `x`, then `abiRetTail W`. -/
 def abiTail (W : Nat) (ss : List Nat) : List Instr :=
-  ss.map (fun x => .load (preg x) (slotMem x)) ++ retTail W
+  ss.map (fun x => .load (preg x) (slotMem x)) ++ abiRetTail W
 
 /-- x64's call operations under the standard convention, with `k` preserved and `c` caller-saved
 register locations. Argument word `i` travels in the register of caller-saved location `k + i`,
@@ -731,7 +753,7 @@ def abiRet (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (fn : Lin.Fn) (pl : Plat 
     Except String (List SI × List (String × List UInt8)) :=
   match (abiOps k c mb pl).retLd k c fn.ret with
   | none => .error "select: no sequence for the parallel move of the returned words"
-  | some rl => .ok (ops (List.append rl (abiTail (Sel.frameW k c fn.frame) (Sel.abiSaveList k P fn))), [])
+  | some rl => .ok (ops (List.append rl (abiTail (abiW k c fn) (Sel.abiSaveList k P fn))), [])
 
 /-- The block of one Lin instruction at position `pc` of function number `i`, whose code is
 `fn`, with `k` preserved and `c` caller-saved register locations, together with the data
@@ -799,7 +821,7 @@ three are also locations' registers, which `Sel.CallOps.retLd` and `Sel.ResOps.r
 def selector (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (pl : Plat := {})
     (ms : String := "") (P : Lin.Prog := default) : Sel.Selector arch where
   instr P i pc fn ins := selInstr k c mb lvo P i pc fn ins pl
-  entry fn := if mb.abi then abiEntry (Sel.frameW k c fn.frame) (Sel.abiSaveList k P fn)
+  entry fn := if mb.abi then abiEntry (abiW k c fn) (Sel.abiSaveList k P fn)
     else (calls k c mb pl).entry (Sel.frameW k c fn.frame)
   fnOk fn := fnOk fn && decide (k ≤ maxK) && decide (c ≤ maxC) && (c == 0 || fn.ret.length ≤ 5)
   extraFns := pl.extraFns ms

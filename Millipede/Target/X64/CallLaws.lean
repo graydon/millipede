@@ -127,6 +127,8 @@ option `memBase`. -/
 theorem calls_laws (hb : mb.memBase = true → k < maxK) (ha : mb.abi = false) :
     (calls k c mb pl).Laws linux (conv k c mb pl) (selector k c mb (RegAlloc.Live.of P) pl ms P) P
       ((counts k c mb (RegAlloc.Live.of P) pl).ins P) where
+  fw_eq fn := fwX_def ha fn
+  raW_eq fn := fwX_def ha fn
   sel_call _ _ _ _ _ _ := by simp [selector, selInstr, ha]
   sel_ret _ _ _ := by simp [selector, selInstr, ha]
   sel_entry _ := by simp [selector, ha]
@@ -175,7 +177,7 @@ theorem calls_laws (hb : mb.memBase = true → k < maxK) (ha : mb.abi = false) :
   len_mv _ _ := by simp [selOps]
   len_stR _ _ _ := by simp [calls]
   run_pre {ω lo N j' gf t} hok hsp _ _ _ _ :=
-    ⟨t, rfl, rfl, rfl, rfl, trivial, ⟨hsp, by
+    ⟨t, rfl, rfl, rfl, rfl, trivial, ⟨by rw [conv_next, fwX_def ha] at hsp; exact hsp.trans (by rw [Nat.add_assoc]; rfl), by
       have := (fnOk_iff.1 hok).1.1; have := Sel.frameW_le k c gf.frame
       show 8 * (frameW k c gf.frame + 1) ≤ 2 ^ 31; omega⟩, fun _ _ => rfl⟩
   cbase_keep h hsp _ := ⟨hsp.trans h.1, h.2⟩
@@ -221,7 +223,7 @@ theorem calls_laws (hb : mb.memBase = true → k < maxK) (ha : mb.abi = false) :
       fun r' => congrFun hg1 _⟩
   run_xfer {ω lo N j' W F g cy ag p ρ t} hB hc hag hpc hFW hjN' hR hwx hh _ := by
     have hjN : j' + W < N := by
-      simp only [conv_k, conv_c] at hFW; subst hFW; simp only [conv] at hjN'; omega
+      simp only [conv_k, conv_c] at hFW; subst hFW; simp only [conv_next, fwX_def ha] at hjN'; omega
     obtain ⟨t', hst, hrip, hsp, hra, hw, hF, hl, hR', hq, hg⟩ :=
       step_callSym (ω := ω) (cy := cy) hc hag hpc hB.1 hjN hR hh
     exact ⟨t', Sel.Leg.one hst ⟨j' + W + 1, by omega, by omega, hB.1⟩ ⟨j' + W, by omega, by omega,
@@ -229,7 +231,7 @@ theorem calls_laws (hb : mb.memBase = true → k < maxK) (ha : mb.abi = false) :
       fun y _ => hg _ (loc_ne_rsp k y), fun _ _ => trivial⟩
   run_entry {ω lo N j' W F cy σ ra p ρ t} hra hc hρ hpc _ _ hFW hjN' hR hwx hh := by
     have hjN : j' + W < N := by
-      simp only [conv_k, conv_c] at hFW; subst hFW; simp only [conv] at hjN'; omega
+      simp only [conv_k, conv_c] at hFW; subst hFW; simp only [conv_next, fwX_def ha] at hjN'; omega
     obtain ⟨ie, he, hecode⟩ := seqAt_x64 hc
     obtain rfl := resolveAt_ops_inv (is := [Instr.aluRI .sub .rsp (UInt32.ofNat (8 * W))]) he
     have hW : 8 * W < 2 ^ 31 := by have := hra.2.2; omega
@@ -249,9 +251,10 @@ theorem calls_laws (hb : mb.memBase = true → k < maxK) (ha : mb.abi = false) :
   run_tail {ω lo N j cy ra fn code t _} hok hsp _ hjN hra he hc _ hR hh _ _ := by
     have := (fnOk_iff.1 hok).1.1
     have := Sel.frameW_le k c fn.frame
+    simp only [conv_next, fwX_def ha] at hjN ⊢
     obtain ⟨t', L, h1, h2, h3, h4, h5⟩ := run_retTail (ω := ω) (cy := cy) hsp hjN (by omega) hra he hc
       hR hh
-    exact ⟨t', L, h1, h2, h3, h4, fun i _ => h5 _ (retReg_ne_rsp i),
+    exact ⟨t', L, h1, by rw [h2, Nat.add_assoc], h3, h4, fun i _ => h5 _ (retReg_ne_rsp i),
       fun y _ => h5 _ (loc_ne_rsp k y), fun _ _ => trivial⟩
 
 end Laws

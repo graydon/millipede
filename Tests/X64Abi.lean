@@ -19,7 +19,7 @@ Without the Core passes `callProg` keeps its calls, and `clamp3` reads its last 
 memory address after a call, so both are copied at its entry; the image runs as the source, and
 the same allocation without the copies is refused by the selector. A value that a call passes
 to a parameter is allocated to the parameter's argument location, which saves moves. The three
-word parameters of `clamp3` arrive in `rdi rsi rdx`, in System V order. A call moves only the argument words its callee reads at entry. A Lin program whose `main`
+word parameters of `clamp3` arrive in `rdi rsi rdx`, in System V order. A leaf function of `callProg` needs no stack words, so its entry and return leave `rsp` alone. A call moves only the argument words its callee reads at entry. A Lin program whose `main`
 reads a slot before writing it gets that slot set to zero at `main`'s entry, so the backend
 accepts it, and the convention's check refuses it without the zeros.
 -/
@@ -108,6 +108,10 @@ def selLen (P : Lin.Prog) : Nat :=
 def allocHint (h : Bool) : Lin.Prog :=
   RegAlloc.Alloc.allocOrId { Compile.x64Cls oAbi0 (Compile.x64C oAbi0) with
     callerFirst := oAbi0.allocCf, callHint := h } (linAt oAbi0 callProg)
+
+-- `callProg` has a leaf function that needs no stack words, so the image under the standard
+-- convention runs it without moving `rsp`, and the runs above agree with the source.
+#guard (allocHint true).funs.any (X64.frameless (Compile.x64K oAbi0) (Compile.x64C oAbi0))
 
 -- A value passed to a callee's parameter takes the parameter's argument location, so the
 -- selected code is shorter with the hint.

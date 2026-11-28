@@ -88,6 +88,17 @@ against 4 with both in registers); `upper` runs 1,348 primitives a step.
 
 `upper` is 1.6 to 1.8 times `gcc -O1` on executed instructions on x64 and arm64, `frame` 2.0 and 2.1 times, `revchunks` and `httpd` 3.0 to 3.6 times, and `kvsrv` 8.7 and 9.3. On rv64 the ratios are 1.8 to 9.0 against clang. Code is 2.3 to 12.8 times larger than gcc's on x64 and arm64 and 2.2 to 11.3 times larger than clang's on rv64. A call passes an owned one-word scalar argument that its callee never addresses as an argument word, and the callee keeps it in a frame slot. For calls with reference parameters, which most functions of these programs make, this takes 0.4 % (rv64 `httpd`) to 9.4 % (arm64 `revchunks`) off the executed instructions of every program but `frame`, which makes no such call with a scalar argument, and 0.1 % to 10.0 % under `mpc --abi`. The stack of `kvsrv` and `httpd` grows by 16 to 160 bytes, because such a parameter takes a frame slot while its bytes in the callee's region stay reserved. The script also prints hyperfine's wall-clock for the x64 images, which varies between runs and is dominated by process start.
 
+Under the standard calling convention on x64 (`mpc --abi`), the programs execute the instruction counts below on the same inputs, with the same output as their default images. A leaf function that keeps every location in a register and writes no preserved register moves no stack pointer, which accounts for 1.9% of `kvsrv`'s count, 0.8% of `revchunks`' and 0.4% or less of the others'.
+
+| program | executed, `--abi` |
+|---|---:|
+| upper | 1,200,986 |
+| revchunks | 65,576 |
+| frame | 122,585 |
+| kvsrv | 28,784 |
+| httpd | 227,425 |
+| httpd-mixed | 84,671 |
+
 ## Register allocation
 
 `compile` tries the preserved register locations first for every value (the `callerFirst` option),

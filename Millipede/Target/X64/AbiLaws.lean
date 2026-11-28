@@ -48,9 +48,58 @@ theorem seqSize_ops : ∀ L : List Instr, Asm.seqSize arch (ops L) = (L.flatMap 
     rw [seqSize_ops L]; simp
 
 theorem abiEntry_eq (W : Nat) (ss : List Nat) :
-    abiEntry W ss = ops (.aluRI .sub .rsp (UInt32.ofNat (8 * W)) ::
-      ss.map fun x => .store (slotMem x) (preg x)) := by
+    abiEntry W ss = ops (adjSp .sub W ++ ss.map fun x => .store (slotMem x) (preg x)) := by
   simp [abiEntry, ops]
+
+theorem adjSp_length_le (op : Alu) (W : Nat) : (adjSp op W).length ≤ 1 := by
+  unfold adjSp; split <;> simp
+
+theorem adjSp_cases (op : Alu) (W : Nat) :
+    (adjSp op W = [] ∧ W = 0) ∨ adjSp op W = [.aluRI op .rsp (UInt32.ofNat (8 * W))] := by
+  unfold adjSp; split <;> simp_all
+
+/-- A sequence `is` that is `sub rsp, 8W`, or empty when `W = 0`, moves `rsp` down over a frame
+of `W` words and keeps memory and every other register. -/
+theorem run_subSp {ω : Oracle} {lo j W cy : Nat} {t : State} {is : List Instr}
+    (his : (is = [] ∧ W = 0) ∨ is = [.aluRI .sub .rsp (UInt32.ofNat (8 * W))])
+    (hsp : t.regs.gpr .rsp = wa lo (j + W)) (hW : 8 * W < 2 ^ 31)
+    (hc : t.mem.CodeAt t.regs.rip (is.flatMap encode)) (hh : t.world.halted = false) :
+    ∃ t', Sel.Leg (A := arch) linux ω
+        (fun x => x.regs.gpr .rsp = wa lo (j + W) ∨ x.regs.gpr .rsp = wa lo j) t cy is.length t' ∧
+      t'.mem = t.mem ∧ t'.world = t.world ∧ t'.regs.gpr .rsp = wa lo j ∧
+      (∀ r, r ≠ .rsp → t'.regs.gpr r = t.regs.gpr r) ∧
+      t'.regs.rip = t.regs.rip + UInt64.ofNat (is.flatMap encode).length := by
+  rcases his with ⟨rfl, rfl⟩ | rfl
+  · exact ⟨t, ⟨rfl, Sel.RunAll.zero (Or.inl hsp)⟩, rfl, rfl, by simpa using hsp, fun _ _ => rfl,
+      by simp⟩
+  · obtain ⟨t₁, e1, hmem, hw, hsp1, hrip⟩ := exec_subSp (trap := linux.trap ω) (G := W)
+      (n := (encode (Instr.aluRI .sub .rsp (UInt32.ofNat (8 * W)))).length) hsp hW (by omega)
+    rw [show j + W - W = j by omega] at hsp1
+    have hst := step_exec (c := cy) hh (by simpa using hc) e1
+    refine ⟨t₁, Sel.Leg.one hst (Or.inl hsp) (Or.inr hsp1), hmem, hw,
+      hsp1, fun r hr => exec_gpr (by nofun) e1 _ (by
+        simp only [Instr.writes, Alu.writes]; exact fun h => hr (List.mem_singleton.1 h)),
+      by simp [hrip]⟩
+
+/-- `abiRetTail W` frees a frame of `W` words and returns to the address in the word above it. -/
+theorem run_abiRetTail {ω : Oracle} {lo N j W cy : Nat} {ra : UInt64} {t : State}
+    (hsp : t.regs.gpr .rsp = wa lo j) (hjN : j + W + 1 ≤ N) (hW : 8 * W < 2 ^ 31)
+    (hra : word t.mem lo (j + W) = ra) (hc : t.mem.CodeAt t.regs.rip ((abiRetTail W).flatMap encode))
+    (hR : Region t.mem lo N) (hh : t.world.halted = false) :
+    ∃ t', Sel.Leg (A := arch) linux ω (SpFrom lo N j) t cy (abiRetTail W).length t' ∧
+      t'.regs.rip = ra ∧ t'.regs.gpr .rsp = wa lo (j + W + 1) ∧ t'.mem = t.mem ∧
+      t'.world = t.world ∧ ∀ r, r ≠ .rsp → t'.regs.gpr r = t.regs.gpr r := by
+  by_cases hW0 : W = 0
+  · subst hW0
+    obtain ⟨t₁, e1, hmem1, hw1, hsp1, hrip1, hoth1⟩ := exec_ret (trap := linux.trap ω)
+      (n := (encode Instr.ret).length) hsp (load_wa hR (by omega))
+    have hst := step_exec (c := cy) hh (by simpa [abiRetTail, adjSp] using hc) e1
+    exact ⟨t₁, by simpa [abiRetTail, adjSp] using
+        Sel.Leg.one hst ⟨j, Nat.le_refl _, by omega, hsp⟩ ⟨j + 1, by omega, by omega, hsp1⟩,
+      hrip1.trans (by simpa using hra), by simpa using hsp1, hmem1, hw1, hoth1⟩
+  · have he : abiRetTail W = retTail W := by simp [abiRetTail, adjSp, hW0, retTail]
+    rw [he] at hc ⊢
+    exact run_retTail hsp hjN hW hra (encodeAll_eq _) hc hR hh
 
 /-! ## Save and restore sequences -/
 
@@ -128,10 +177,11 @@ theorem saveList_abi {g : Nat} {fn : Lin.Fn} (ha : mb.abi = true)
 
 /-- The saved locations of `g` are preserved locations below its frame of `W` words. -/
 theorem save_bound {g : Nat} {fn : Lin.Fn} (hg : P.funs[g]? = some fn) {x : Nat}
-    (hx : x ∈ saveList (conv k c mb pl) P g) : x < k ∧ x < frameW k c fn.frame := by
+    (hx : x ∈ saveList (conv k c mb pl) P g) : x < k ∧ x < fwX k c mb fn := by
   have h : x < min k (calleeFrame P g) := (conv k c mb pl).saves_lt P g x (mem_saveList.1 hx)
-  rw [calleeFrame_eq hg] at h
-  exact ⟨by omega, save_lt_frameW h⟩
+  have h' := (conv k c mb pl).save_lt P g x (mem_saveList.1 hx)
+  rw [conv_fw, calleeFn_eq hg] at h'
+  exact ⟨by omega, h'⟩
 
 /-- x64's call operations under the standard convention satisfy its laws. -/
 theorem abiOps_laws (ha : mb.abi = true) :
@@ -141,15 +191,16 @@ theorem abiOps_laws (ha : mb.abi = true) :
   sel_ret _ _ fn hfn := by
     simp only [selector, selInstr, ha, ite_true, abiRet, AbiOps.retBlock, saveList_abi ha hfn, conv_k,
       conv_c, abiOps_tail]
-    cases h : (abiOps k c mb pl).retLd k c fn.ret <;> simp [ops, selOps]
-  sel_entry g fn hg := by simp [selector, ha, saveList_abi ha hg]
+    cases h : (abiOps k c mb pl).retLd k c fn.ret <;> simp [ops, selOps, fwX_abi ha]
+  sel_entry g fn hg := by simp [selector, ha, saveList_abi ha hg, fwX_abi ha]
   cnt_call i pc fn g args d gf al hgf hal := by
     simp only [conv_k, conv_c] at hal ⊢
     have := Sel.abiSaveList_length_le k P gf
-    simp [counts, instrs, ha, hgf, hal, saveList_abi ha hgf, abiEntry]; omega
+    have := adjSp_length_le .sub (abiW k c gf)
+    simp [counts, instrs, ha, hgf, hal, saveList_abi ha hgf, abiEntry, fwX_abi ha, ops]; omega
   cnt_ret i pc fn rl d hfn hrl := by
     simp only [conv_k, conv_c] at hrl ⊢
-    simp [counts, instrs, ha, hrl, saveList_abi ha hfn]
+    simp [counts, instrs, ha, hrl, saveList_abi ha hfn, fwX_abi ha]
   retOff i pc g args d gf al hgf hal := by
     simp only [conv_k, conv_c] at hal
     simp [conv, ha, hgf, hal]
@@ -209,14 +260,14 @@ theorem abiOps_laws (ha : mb.abi = true) :
     exact ⟨_, runIs_one hh (show exec _ (.movRI r w) _ t = some (State.upd t r w _) from rfl), h1, h2,
       h3, trivial, h4, h5⟩
   run_call {ω lo N j' g cy gf ag p σ ρ ρ' t} hc hag hent _ hpc _ _ hsp hgf hok hjN hR hwx hh _ _ := by
-    simp only [conv_fw, conv_raW, conv_next] at hent hsp hjN ⊢
+    simp only [conv_fw, conv_raW, conv_next, fwX_abi ha] at hent hsp hjN ⊢
     have hfr := (fnOk_iff.1 hok).1.1
-    have hWle := Sel.frameW_le k c gf.frame
-    have hW : 8 * frameW k c gf.frame < 2 ^ 31 := by omega
-    have hjN' : j' + frameW k c gf.frame < N := by
-      have : j' + (frameW k c gf.frame + 1) ≤ N := hjN
+    have hWle := Nat.le_trans (abiW_le k c gf) (Sel.frameW_le k c gf.frame)
+    have hW : 8 * abiW k c gf < 2 ^ 31 := by omega
+    have hjN' : j' + abiW k c gf < N := by
+      have : j' + (abiW k c gf + 1) ≤ N := hjN
       omega
-    have hsp' : t.regs.gpr .rsp = wa lo (j' + frameW k c gf.frame + 1) := hsp
+    have hsp' : t.regs.gpr .rsp = wa lo (j' + abiW k c gf + 1) := hsp
     -- the transfer
     obtain ⟨t₁, hst1, hrip1, hsp1, hra1, hw1, hF1, hl1, hR1, hq1, hg1⟩ :=
       step_callSym (ω := ω) (cy := cy) hc hag hpc hsp' hjN' hR hh
@@ -225,63 +276,59 @@ theorem abiOps_laws (ha : mb.abi = true) :
     simp only [abiOps, abiEntry_eq] at he
     obtain rfl := resolveAt_ops_inv he
     have hecode₁ := codeAt_frame hwx hF1 _ _ hecode
-    rw [List.flatMap_cons] at hecode₁
+    rw [List.flatMap_append] at hecode₁
     obtain ⟨hcs, hcr⟩ := codeAt_append _ _ _ _ hecode₁
     -- `sub rsp, 8W`
-    obtain ⟨t₂, e2, hmem2, hw2, hsp2, hrip2⟩ := exec_subSp (trap := linux.trap ω)
-      (G := frameW k c gf.frame)
-      (n := (encode (Instr.aluRI .sub .rsp (UInt32.ofNat (8 * frameW k c gf.frame)))).length)
-      hsp1 hW (by omega)
-    have hst2 := step_exec (c := cy + 1) (by rw [hw1]; exact hh) (by rw [hrip1]; exact hcs) e2
-    rw [show j' + frameW k c gf.frame - frameW k c gf.frame = j' by omega] at hsp2
-    have hg2 : ∀ r, r ≠ .rsp → t₂.regs.gpr r = t₁.regs.gpr r := fun r hr =>
-      exec_gpr (by nofun) e2 _ (by simp only [Instr.writes, Alu.writes]; exact fun h => hr (List.mem_singleton.1 h))
+    obtain ⟨t₂, L2, hmem2, hw2, hsp2, hg2, hrip2⟩ := run_subSp (ω := ω) (cy := cy + 1) (adjSp_cases .sub _) hsp1 hW
+      (by rw [hrip1]; exact hcs) (by rw [hw1]; exact hh)
     -- the stores of the save set
+    have hfw : fwX k c mb gf = abiW k c gf := fwX_abi ha gf
     have hb : ∀ x ∈ saveList (conv k c mb pl) P g, 8 * x < 2 ^ 31 ∧ j' + x < N := fun x hx => by
       have := save_bound hgf hx; omega
     obtain ⟨t₃, hr3, hw3, hg3, hR3, hF3, hl3, hv3, hq3⟩ := run_saveStores (ω := ω) _ t₂ hb hsp2
       (by rw [hmem2]; exact hR1) (by rw [hw2, hw1]; exact hh)
-    obtain ⟨hrun3, -, -, hrip3, hall3⟩ := run_straight (ω := ω) (cy + (1 + 1))
+    obtain ⟨hrun3, -, -, hrip3, hall3⟩ := run_straight (ω := ω) (cy + (1 + (adjSp .sub (abiW k c gf)).length))
       (by rw [hmem2]; exact Memory.Frame.wxorx hF1 hwx) (by rw [hrip2, hmem2, hrip1]; exact hcr)
       (fun i hi => by
         obtain ⟨x, -, rfl⟩ := List.mem_map.1 hi; exact ⟨rfl, by simp [Instr.keepsSp, Instr.writes]⟩) hr3
-    have L := ((Sel.Leg.one hst1 ⟨j' + frameW k c gf.frame + 1, by omega, by omega, hsp'⟩
-        ⟨j' + frameW k c gf.frame, by omega, by omega, hsp1⟩).trans
-      (Sel.Leg.one hst2 ⟨j' + frameW k c gf.frame, by omega, by omega, hsp1⟩
-        ⟨j', by omega, by omega, hsp2⟩)).trans
+    have L := ((Sel.Leg.one hst1 ⟨j' + abiW k c gf + 1, by omega, by omega, hsp'⟩
+        ⟨j' + abiW k c gf, by omega, by omega, hsp1⟩).trans
+      (L2.mono (Q' := SpFrom lo N j') fun x hx => hx.elim (fun h => ⟨j' + abiW k c gf, by omega, by omega, h⟩)
+        (fun h => ⟨j', by omega, by omega, h⟩))).trans
       (⟨hrun3, hall3.mono fun x hx => ⟨j', by omega, by omega, hx.trans hsp2⟩⟩ :
-        Sel.Leg (A := arch) linux ω (SpFrom lo N j') t₂ (cy + (1 + 1)) _ t₃)
-    have hlen : 1 + 1 + (List.map (fun x => Instr.store (slotMem x) (preg x))
+        Sel.Leg (A := arch) linux ω (SpFrom lo N j') t₂ _ _ t₃)
+    have hlen : 1 + (adjSp .sub (abiW k c gf)).length + (List.map (fun x => Instr.store (slotMem x) (preg x))
         (saveList (conv k c mb pl) P g)).length = 1 + ((abiOps k c mb pl).entry ((abiOps k c mb pl).record P g)
-          (frameW k c gf.frame) (saveList (conv k c mb pl) P g)).length := by
-      simp [abiEntry]; omega
-    have hq₃ : ∀ q, q < N → q ≠ j' + frameW k c gf.frame → (q < j' ∨ j' + frameW k c gf.frame < q) →
+          (abiW k c gf) (saveList (conv k c mb pl) P g)).length := by
+      simp [abiEntry, ops]; omega
+    have hq₃ : ∀ q, q < N → q ≠ j' + abiW k c gf → (q < j' ∨ j' + abiW k c gf < q) →
         word t₃.mem lo q = word t.mem lo q := fun q hq hne hout => by
       rw [hq3 q hq (fun x hx => by have := save_bound hgf hx; omega), hmem2, hq1 q hq hne]
     refine ⟨t₃, hlen ▸ L, ?_, by show t₃.regs.gpr .rsp = _; rw [hg3]; exact hsp2, ?_, fun x hx => ?_, by rw [hw3, hw2, hw1],
       hF1.trans (hmem2 ▸ hF3), hl1.trans (hmem2 ▸ hl3), hR3, fun q hq hout => ?_, fun y _ => ?_,
       trivial⟩
     · show t₃.regs.rip = ag + UInt64.ofNat (Asm.seqSize arch
-        (abiEntry (frameW k c gf.frame) (saveList (conv k c mb pl) P g)))
-      rw [hrip3, hrip2, hrip1, abiEntry_eq, seqSize_ops, List.flatMap_cons, List.length_append,
+        (abiEntry (abiW k c gf) (saveList (conv k c mb pl) P g)))
+      rw [hrip3, hrip2, hrip1, abiEntry_eq, seqSize_ops, List.flatMap_append, List.length_append,
         UInt64.ofNat_add, UInt64.add_assoc]
-    · show word t₃.mem lo (j' + frameW k c gf.frame) = _
+    · show word t₃.mem lo (j' + abiW k c gf) = _
       rw [hq3 _ (by omega) (fun x hx => by have := save_bound hgf hx; omega), hmem2, hra1]; rfl
     · have hx' := mem_saveList.2 hx
       have hxk := (save_bound hgf hx').1
       show word t₃.mem lo (j' + x) = t.regs.gpr (loc k x)
       rw [loc_of_lt hxk, hv3 x hx', hg2 _ (preg_ne (r := .rsp) rfl), hg1 _ (preg_ne (r := .rsp) rfl)]
-    · by_cases hqw : q = j' + frameW k c gf.frame
+    · by_cases hqw : q = j' + abiW k c gf
       · omega
       · exact hq₃ q hq hqw (by omega)
     · show t₃.regs.gpr (loc k y) = t.regs.gpr (loc k y)
       rw [hg3, hg2 _ (loc_ne_rsp k y), hg1 _ (loc_ne_rsp k y)]
-  tail_ne _ _ _ := by simp [abiOps, abiTail, retTail]
+  tail_ne _ _ _ := by simp [abiOps, abiTail, abiRetTail]
   run_tail {ω lo N j g cy ra fn code t _} hg hok hsp _ hjN hra he hc hwx hR hh _ _ := by
     have hfr := (fnOk_iff.1 hok).1.1
     have hkK := (fnOk_iff.1 hok).2.1.1
-    have hWle := Sel.frameW_le k c fn.frame
-    simp only [conv] at hjN
+    have hWle := Nat.le_trans (abiW_le k c fn) (Sel.frameW_le k c fn.frame)
+    have hfw : fwX k c mb fn = abiW k c fn := fwX_abi ha fn
+    simp only [conv_next, conv_raW, conv_fw, hfw] at hjN hra he ⊢
     simp only [abiOps, abiTail] at he ⊢
     rw [encodeAll_eq] at he
     cases he
@@ -296,13 +343,13 @@ theorem abiOps_laws (ha : mb.abi = true) :
         exact ⟨rfl, by simpa [Instr.keepsSp, Instr.writes] using (preg_ne (x := x) (r := .rsp) rfl).symm⟩) hr1
     have hsp1 : t₁.regs.gpr .rsp = wa lo j :=
       (ho1 _ fun x _ => (preg_ne (r := .rsp) rfl).symm).trans hsp
-    obtain ⟨t₂, L₂, hrip2, hsp2, hm2, hw2, ho2⟩ := run_retTail (ω := ω) (ra := ra) (cy := cy +
+    obtain ⟨t₂, L₂, hrip2, hsp2, hm2, hw2, ho2⟩ := run_abiRetTail (ω := ω) (ra := ra) (cy := cy +
       (List.map (fun x => Instr.load (preg x) (slotMem x)) (saveList (conv k c mb pl) P g)).length)
-      hsp1 (by omega) (by omega) (by rw [hm1]; exact hra) (encodeAll_eq _)
+      hsp1 (by omega) (by omega) (by rw [hm1]; exact hra)
       (by rw [hrip1, hm1]; exact hcr) (by rw [hm1]; exact hR) (by rw [hw1]; exact hh)
     refine ⟨t₂, by simpa using (⟨hrun1, hall1.mono fun x hx => ⟨j, by omega, by omega, hx.trans hsp⟩⟩ :
         Sel.Leg (A := arch) linux ω (SpFrom lo N j) t cy _ t₁).trans L₂, hrip2, by
-        simpa [conv, Nat.add_assoc] using hsp2, by rw [hm2, hm1], by rw [hw2, hw1],
+        simpa [Nat.add_assoc] using hsp2, by rw [hm2, hm1], by rw [hw2, hw1],
       fun i _ => ?_, fun y hy => ?_, fun _ _ => trivial⟩
     · show t₂.regs.gpr (abiRes i) = t.regs.gpr (abiRes i)
       rw [ho2 _ (abiRes_ne (by decide) i), ho1 _ fun x _ => abiRes_ne_preg i x]

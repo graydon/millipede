@@ -256,7 +256,6 @@ structure SimPkg.Laws {P : Lin.Prog} (S : SimPkg abi P) : Prop where
   run : ∀ s m, S.Match s m → s.world.halted = false ∧ m.world = s.world
   init_world : ∀ m, S.Init m → m.world = World.init
   init_sp : ∀ m, S.Init m → S.SpOk m
-  entry_pos : 0 < (S.counts.entry P)
   entry : ∀ ω m₀ c, S.Init m₀ → ∃ m₁, (M abi).run ω (m₀, c) (S.counts.entry P) =
       some (m₁, c + (S.counts.entry P)) ∧ S.Match P.init m₁ ∧
       RunAll abi ω S.SpOk (m₀, c) (S.counts.entry P)
@@ -287,10 +286,11 @@ variable {P : Lin.Prog} (S : SimPkg abi P)
 
 /-- The simulation relation holds between running states related by `Match`, with the index
 counting the silent instructions ahead, between halted states with equal worlds, and at the
-start, where the machine has `main`'s entry sequence still to run before `P.init`. -/
+start, where the machine has `main`'s entry sequence still to run before `P.init` and the index
+exceeds `P.init`'s, so that an empty entry sequence still makes progress. -/
 def SimR (i : Nat) (s : Lin.State) (t : (Mu abi).State) : Prop :=
   (S.Match s t.1 ∧ i = ticksAt P s) ∨ (s.world.halted = true ∧ t.1.world = s.world) ∨
-    (s = P.init ∧ S.Init t.1)
+    (s = P.init ∧ S.Init t.1 ∧ ticksAt P P.init < i)
 
 variable {S}
 
@@ -303,7 +303,7 @@ def selectSim (hS : S.Laws) (ω : Oracle) (hQ : S.Q ω) (κ : CostModel) : FwdSi
   factor := 0
   events_eq := by
     intro i s t h
-    rcases h with ⟨hM, _⟩ | ⟨_, hw⟩ | ⟨rfl, hI⟩
+    rcases h with ⟨hM, _⟩ | ⟨_, hw⟩ | ⟨rfl, hI, -⟩
     · show s.world.events = t.1.world.events; rw [(hS.run _ _ hM).2]
     · show s.world.events = t.1.world.events; rw [hw]
     · show (P.init).world.events = t.1.world.events; rw [hS.init_world _ hI]; rfl
@@ -311,7 +311,7 @@ def selectSim (hS : S.Laws) (ω : Oracle) (hQ : S.Q ω) (κ : CostModel) : FwdSi
     intro i s t s' hR hs
     change Lin.step κ S.D P ω s = some s' at hs
     obtain ⟨m, c⟩ := t
-    rcases hR with ⟨hM, hi⟩ | ⟨hh, hw⟩ | ⟨rfl, hI⟩
+    rcases hR with ⟨hM, hi⟩ | ⟨hh, hw⟩ | ⟨rfl, hI, hi⟩
     · obtain ⟨n, m', hrun, hout, hn, -, -⟩ := hS.step ω κ s s' m c hQ hM hs
       refine ⟨ticksAt P s', (m', c + n), n, (Mu_run ω n (m, c)).trans hrun, ?_, ?_, by simp⟩
       · rcases hout with h | h
@@ -329,15 +329,18 @@ def selectSim (hS : S.Laws) (ω : Oracle) (hQ : S.Q ω) (κ : CostModel) : FwdSi
       exact ⟨i, (m, c), 1, (Mu_run ω 1 (m, c)).trans (Sem.run_one hm),
         Or.inr (Or.inl ⟨hh, hw⟩), Or.inl Nat.one_pos, by simp⟩
     · obtain ⟨m₁, hst, hM, -⟩ := hS.entry ω m c hI
-      obtain ⟨n, m', hrun, hout, _, -, -⟩ := hS.step ω κ _ s' m₁ _ hQ hM hs
+      obtain ⟨n, m', hrun, hout, hn, -, -⟩ := hS.step ω κ _ s' m₁ _ hQ hM hs
       refine ⟨ticksAt P s', (m', c + (S.counts.entry P) + n), (S.counts.entry P) + n, ?_, ?_,
-        Or.inl (by have := hS.entry_pos; omega), by simp⟩
+        ?_, by simp⟩
       · refine (Mu_run ω _ (m, c)).trans ?_
         rw [Sem.run_add_of hst]
         exact hrun
       · rcases hout with h | h
         · exact Or.inl ⟨h, rfl⟩
         · exact Or.inr (Or.inl h)
+      · by_cases h0 : S.counts.entry P + n = 0
+        · exact Or.inr (Nat.lt_trans (hn (by omega)) hi)
+        · exact Or.inl (by omega)
 
 theorem Mu_mono (hl : A.isa.Laws) : (Mu abi).Mono where
   events ω s s' h := (M_mono abi hl).events ω s s' h
@@ -359,8 +362,8 @@ theorem select_sound (hl : A.isa.Laws) (hS : S.Laws) (ω : Oracle) (hQ : S.Q ω)
     {m₀ : MState A.isa.Regs} (hI : S.Init m₀) (hs : (Lin.sem κ S.D P).NeverStuck ω P.init) :
     (M abi).NeverStuck ω (m₀, 0) ∧
       TraceEq ((Lin.sem κ S.D P).traceAt ω P.init) ((M abi).traceAt ω (m₀, 0)) := by
-  have hR : (selectSim hS ω hQ κ).R (0 : Nat) P.init ((m₀, 0) : (Mu abi).State) :=
-    show SimR S 0 P.init (m₀, 0) from Or.inr (Or.inr ⟨rfl, hI⟩)
+  have hR : (selectSim hS ω hQ κ).R (ticksAt P P.init + 1) P.init ((m₀, 0) : (Mu abi).State) :=
+    show SimR S _ P.init (m₀, 0) from Or.inr (Or.inr ⟨rfl, hI, Nat.lt_succ_self _⟩)
   refine ⟨fun n => ?_, ?_⟩
   · have := (selectSim hS ω hQ κ).neverStuck hR hs n
     exact (Mu_run ω n (m₀, 0)) ▸ this

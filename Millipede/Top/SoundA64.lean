@@ -42,7 +42,6 @@ theorem A64.run_of_init {k c : Nat} {mb : Sel.Flags} (hk : k ≤ 10 ∧ c ≤ 14
     Sel.pkg_laws A64.asm_laws hA' hwf (cases hk hA hwf hI.bound) (fun _ h => h.1.world)
       (fun _ h => by
         show (Sel.wa lo N - (_ : A64.State).regs.x 31).toNat ≤ _; rw [h.1.sp]; simp)
-      (by simp only [counts, A64.entryLen, A64.entryIs, List.length_cons]; omega)
       (entry_ok k c mb hk _ A σ lo N hA hI.bound)
   obtain ⟨h1, h2, h3⟩ := Sel.select_lower_sound (S' := pkg k c mb _ A σ lo N) A64.κ A64.laws hl hH
     L hS (pkg_fits hA hI _ _ _ hl) hI' ω trivial

@@ -170,7 +170,7 @@ theorem x64_selInstr_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv'
   | ret =>
     simp only [X64.selInstr, X64.selInstrArr, Sel.jumpLabel, Lin.Instr.ren]
     split
-    · erw [x64_abiRet_ren, x64_abiRet_ren]; simp only [X64.abiRet, H.abiSaveList_eq]; rfl
+    · erw [x64_abiRet_ren, x64_abiRet_ren]; simp only [X64.abiRet, H.abiSaveList_eq, abiW_renN]; rfl
     · simp only [x64_retBlock_ren]; rfl
   | ext s nr y as =>
     simp only [X64.selInstr, X64.selInstrArr, Sel.jumpLabel, Lin.Instr.ren]

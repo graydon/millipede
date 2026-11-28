@@ -359,15 +359,85 @@ callee's. `main`'s frame ends at the top of the stack, and the depth counts the 
 `main`'s own call as 8 bytes. Location `x < k + c` of the running activation is the register
 `loc k x`, and a call destroys the caller-saved ones, `k ≤ x`. -/
 
+/-- A frameless function's locations are all registers. -/
+theorem frameless_frame {k c : Nat} {fn : Lin.Fn} (h : frameless k c fn = true) : fn.frame ≤ k + c := by
+  simp only [frameless, Bool.and_eq_true, decide_eq_true_eq] at h; exact h.1
+
+/-- A function that makes a call is not frameless. -/
+theorem frameless_call {k c : Nat} {fn : Lin.Fn} {g : Nat} {args : List Operand} {d : Nat}
+    (h : Lin.Instr.call g args d ∈ fn.code) : frameless k c fn = false := by
+  cases hf : frameless k c fn with
+  | false => rfl
+  | true =>
+    simp only [frameless, Bool.and_eq_true, List.all_eq_true] at hf
+    simpa using (hf.2 _ h).1
+
+/-- A frameless function saves no preserved location. -/
+theorem frameless_saves {k c : Nat} {fn : Lin.Fn} (h : frameless k c fn = true)
+    (rl : Nat → Nat) (P : Lin.Prog) (x : Nat) : RegAlloc.Live.saves rl P k fn x = false := by
+  simp only [frameless, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
+  simp only [RegAlloc.Live.saves, Bool.and_eq_false_iff, decide_eq_false_iff_not,
+    List.any_eq_false]
+  by_cases hx : x < k
+  · refine Or.inr fun ins hi => ?_
+    obtain ⟨hc, hk⟩ := h.2 ins hi
+    have := hk x (List.mem_range.2 hx)
+    cases ins <;> simp_all [RegAlloc.Live.changes, RegAlloc.Live.defsBy, RegAlloc.Live.defs]
+  · exact Or.inl hx
+
+theorem abiW_cases (k c : Nat) (fn : Lin.Fn) :
+    (abiW k c fn = 0 ∧ frameless k c fn = true) ∨ abiW k c fn = Sel.frameW k c fn.frame := by
+  unfold abiW; split <;> simp_all
+
+theorem abiW_le (k c : Nat) (fn : Lin.Fn) : abiW k c fn ≤ Sel.frameW k c fn.frame := by
+  rcases abiW_cases k c fn with h | h <;> omega
+
+/-- The words of the frame of `fn`: `abiW` under the standard convention, otherwise all of
+`frameW`. -/
+def fwX (k c : Nat) (mb : Sel.Flags) (fn : Lin.Fn) : Nat :=
+  if mb.abi then abiW k c fn else Sel.frameW k c fn.frame
+
+theorem fwX_le (k c : Nat) (mb : Sel.Flags) (fn : Lin.Fn) : fwX k c mb fn ≤ Sel.frameW k c fn.frame := by
+  unfold fwX; split
+  · exact abiW_le k c fn
+  · exact Nat.le_refl _
+
+theorem fwX_slot {k c : Nat} {mb : Sel.Flags} {fn : Lin.Fn} {x : Nat} (hx : x < fn.frame)
+    (hk : k + c ≤ x) : x - c < fwX k c mb fn := by
+  unfold fwX; split
+  · rcases abiW_cases k c fn with h | h
+    · have := frameless_frame h.2; omega
+    · rw [h]; exact Sel.slot_lt_frameW hx hk
+  · exact Sel.slot_lt_frameW hx hk
+
+theorem abiSaves_lt_fwX {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {g x : Nat}
+    (h : Sel.abiSaves k P g x = true) : x < fwX k c mb (Sel.calleeFn P g) := by
+  have hl := Sel.save_lt_of (c := c) (Sel.abiSaves_lt h)
+  unfold fwX; split
+  · rcases abiW_cases k c (Sel.calleeFn P g) with hw | hw
+    · unfold Sel.abiSaves at h
+      cases hg : P.funs[g]? with
+      | none => simp [hg] at h
+      | some fn =>
+        rw [Sel.calleeFn_eq hg] at hw
+        simp [hg, frameless_saves hw.2] at h
+    · rw [hw]; exact hl
+  · exact hl
+
+theorem conv_fw_def {k c : Nat} {mb : Sel.Flags} (ha : ¬mb.abi = true) (fn : Lin.Fn) :
+    fwX k c mb fn = Sel.frameW k c fn.frame := ite_eq_right ha
+
 /-- x64's frame convention with `k` preserved and `c` caller-saved register locations, on
 platform `pl`, which supplies the memory invariant of its system-call code, the bytes that code
 writes besides the call's own, the stack it uses below a frame and the oracles it serves. -/
 def conv (k c : Nat) (mb : Sel.Flags) (pl : Plat := {}) : Sel.Conv arch where
   φ := φ.words k c
-  fw fn := Sel.frameW k c fn.frame
-  raW fn := Sel.frameW k c fn.frame
-  next fn := Sel.frameW k c fn.frame + 1
-  last fn := Sel.frameW k c fn.frame
+  fw := fwX k c mb
+  fw_slot _ _ hx hk := fwX_slot hx hk
+  fw_call _ _ _ _ h := by simp [fwX, abiW, frameless_call h]
+  raW := fwX k c mb
+  next fn := fwX k c mb fn + 1
+  last := fwX k c mb
   retOff P i pc g args d :=
     if mb.abi then
       match P.funs[g]?, (abiOps k c mb pl).argLd k c 0 (RegAlloc.Live.liveIn (RegAlloc.Live.of P) g 0) (args.drop k) with
@@ -396,14 +466,15 @@ def conv (k c : Nat) (mb : Sel.Flags) (pl : Plat := {}) : Sel.Conv arch where
     split at h
     · exact Sel.abiSaves_lt h
     · exact of_decide_eq_true h
-  save_lt P g x h := Sel.save_lt_of (by
+  save_lt P g x h := by
     split at h
-    · exact Sel.abiSaves_lt h
-    · exact of_decide_eq_true h)
+    · exact abiSaves_lt_fwX h
+    · rename_i ha
+      rw [conv_fw_def ha]; exact Sel.save_lt_of (of_decide_eq_true h)
   next_gt _ := Nat.lt_succ_self _
   last_ge _ := Nat.le_refl _
-  next_le _ := by simp [FrameModel.words, φ]
-  last_le _ := by simp [FrameModel.words, φ]; omega
+  next_le fn := by have := fwX_le k c mb fn; simp [FrameModel.words, φ]; omega
+  last_le fn := by have := fwX_le k c mb fn; simp [FrameModel.words, φ]; omega
 
 /-- Without the standard convention a call saves every register location below the callee's
 frame size. -/
@@ -415,11 +486,17 @@ theorem conv_full {k c : Nat} {mb : Sel.Flags} {pl : Plat} (ha : mb.abi = false)
 
 @[simp] theorem conv_c (k c : Nat) (mb : Sel.Flags) : (conv k c mb pl).c = c := rfl
 
-@[simp] theorem conv_fw {k c : Nat} (fn : Lin.Fn) : (conv k c mb pl).fw fn = Sel.frameW k c fn.frame := rfl
+@[simp] theorem conv_fw {k c : Nat} (fn : Lin.Fn) : (conv k c mb pl).fw fn = fwX k c mb fn := rfl
 
-@[simp] theorem conv_raW {k c : Nat} (fn : Lin.Fn) : (conv k c mb pl).raW fn = Sel.frameW k c fn.frame := rfl
+@[simp] theorem conv_raW {k c : Nat} (fn : Lin.Fn) : (conv k c mb pl).raW fn = fwX k c mb fn := rfl
 
-@[simp] theorem conv_next {k c : Nat} (fn : Lin.Fn) : (conv k c mb pl).next fn = Sel.frameW k c fn.frame + 1 := rfl
+@[simp] theorem conv_next {k c : Nat} (fn : Lin.Fn) : (conv k c mb pl).next fn = fwX k c mb fn + 1 := rfl
+
+theorem fwX_abi {k c : Nat} (ha : mb.abi = true) (fn : Lin.Fn) : fwX k c mb fn = abiW k c fn := by
+  simp [fwX, ha]
+
+theorem fwX_def {k c : Nat} (ha : mb.abi = false) (fn : Lin.Fn) :
+    fwX k c mb fn = Sel.frameW k c fn.frame := conv_fw_def (by simp [ha]) fn
 
 /-- The simulation relation between a Lin state and an x64 state, with `k` register
 locations. -/
@@ -740,10 +817,13 @@ variable {k c : Nat} {P : Lin.Prog} {AP : Asm.Prog arch} {σ : String → Option
 theorem MatchAt.rip (hM : MatchAt k c mb pl P AP σ lo N s m fn f a j) :
     m.regs.rip = a + UInt64.ofNat (f.labelOff s.pc) := Sel.MatchAt.rip hM
 
-/-- The running frame's words lie in the region. -/
-theorem MatchAt.roomW (hM : MatchAt k c mb pl P AP σ lo N s m fn f a j) :
-    j + (min fn.frame k + (fn.frame - (k + c))) ≤ N := by
-  have := Sel.MatchAt.room hM; simpa [Sel.frameW] using this
+/-- A slot of the running frame lies in the region. -/
+theorem MatchAt.roomW (hM : MatchAt k c mb pl P AP σ lo N s m fn f a j) {x : Nat}
+    (hx : x < fn.frame) (hk : k + c ≤ x) : j + x - c < N := by
+  have := Sel.MatchAt.room hM
+  have := (conv k c mb pl).fw_slot fn x hx hk
+  simp only [conv_c] at this
+  omega
 
 /-- A location `y` of the running frame holds its Lin value in register `loc k y` when
 `y < k + c`, and in its frame slot otherwise. -/
@@ -787,7 +867,7 @@ theorem exec_ldI_loc (hM : MatchAt k c mb pl P AP σ lo N s m fn f a j) (hsm : f
   | imm w => rfl
   | slot y =>
     have hy : y < fn.frame := ho y List.mem_cons_self
-    have hroom := hM.roomW
+    have hroom := hM.roomW hy (hslot y rfl)
     have hv := loc_val hM hy
     have := hslot y rfl
     rw [ite_eq_right (by omega)] at hv
@@ -1378,7 +1458,7 @@ theorem run_stSlot (hM : MatchAt k c mb pl P AP σ lo N s m fn f a j) (hsm : fn.
     (hw : t.mem.writeWord (wa lo (j + x - c)) 8 (t.regs.gpr r) = some mem') :
     ∃ t' : State, runIs (A := arch) linux ω [.store (slotMem (x - c)) r] t = some t' ∧
       t'.mem = mem' ∧ t'.world = t.world ∧ t'.regs.gpr = t.regs.gpr := by
-  have hroom := hM.roomW
+  have hroom := hM.roomW hx hkx
   obtain ⟨c1, c2⟩ := wa_canon hM.region.top (show j + x - c < N by omega)
   have he : exec (linux.trap ω) (.store (slotMem (x - c)) r)
       (encode (.store (slotMem (x - c)) r)).length t =
@@ -1890,7 +1970,7 @@ theorem ops_run_rdPre {ω : Oracle} {P : Lin.Prog} {AP : Asm.Prog arch}
       t'.regs.gpr .rdi = t.regs.gpr .rdi ∧
       ∀ z, loc k z ≠ .rsi → loc k z ≠ .rdx → t'.regs.gpr (loc k z) = t.regs.gpr (loc k z) := by
   have hsm := (fnOk_iff.1 hok).1.1
-  have hroom := hM.roomW
+  have hroom := hM.roomW hx hkx
   have hx31 : 8 * (x - c) < 2 ^ 31 := by omega
   have hst : store64 t.mem (wa lo (j + (x - c))) 0 = some mz := by
     rw [hm, store64_wa hM.region (by omega), show j + (x - c) = j + x - c by omega]; exact hwz
@@ -1925,7 +2005,7 @@ theorem ops_run_rdFix {ω : Oracle} {P : Lin.Prog} {AP : Asm.Prog arch}
         else UInt64.ofNat (2 ^ 64 - 1)) ∧
       ∀ z, loc k z ≠ .rdx → t'.regs.gpr (loc k z) = t.regs.gpr (loc k z) := by
   have hsm := (fnOk_iff.1 hok).1.1
-  have hroom := hM.roomW
+  have hroom := hM.roomW hx hkx
   have hx31 : 8 * (x - c) < 2 ^ 31 := by omega
   rw [show j + x - c = j + (x - c) by omega]
   simp (config := { contextual := true }) [rdFix, runIs, hh, Mem.addr, slotMem, hsp.trans hM.sp, slot_addr hx31,

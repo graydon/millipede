@@ -418,7 +418,6 @@ theorem pkg_laws {asm : Asm.Assembler A} (hl : asm.Laws) {D : Selector A}
     {Init : MState A.isa.Regs → Prop} {counts : Counts}
     (hc : Cases abi C P AP σ lo N F (counts.ins P) D)
     (hiw : ∀ m, Init m → m.world = World.init) (his : ∀ m, Init m → SpBound C P lo N m)
-    (hpos : 0 < counts.entry P)
     (hentry : ∀ ω m₀ c, Init m₀ → ∃ m₁, (M abi).run ω (m₀, c) (counts.entry P) =
       some (m₁, c + counts.entry P) ∧ (∃ fn f a j, MatchAt C P AP σ lo N P.init m₁ fn f a j) ∧
       RunAll abi ω (SpBound C P lo N) (m₀, c) (counts.entry P)) :
@@ -428,7 +427,6 @@ theorem pkg_laws {asm : Asm.Assembler A} (hl : asm.Laws) {D : Selector A}
     exact ⟨hw ▸ hM.run, hM.world.trans hw⟩
   init_world := hiw
   init_sp := his
-  entry_pos := hpos
   entry ω m₀ c hI := by
     obtain ⟨m₁, h1, h2, h3⟩ := hentry ω m₀ c hI
     exact ⟨m₁, h1, ⟨_, F.refl _, h2⟩, h3⟩
