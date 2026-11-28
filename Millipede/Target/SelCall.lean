@@ -977,7 +977,7 @@ theorem Laws.sim_call (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
   let cf : Flat.Frame := fun x => if ent x then (args.map (Operand.eval s.frame)).getD x 0
     else if x < C.k + C.c then C.reg t₃.regs x else word t₃.mem lo (j' + x - C.c)
   have hM' : MatchAt C P AP σ lo N ⟨g, 0, cf,
-      ⟨s.fn, s.pc + 1, savedFrame lo C.k gf.frame keep t₃.mem j' s.frame, d⟩ :: s.stack, s.mem,
+      ⟨s.fn, s.pc + 1, savedFrame lo (C.saves P g) keep t₃.mem j' s.frame, d⟩ :: s.stack, s.mem,
       s.world, s.clock⟩ t₃ gf fg ag j' := by
     refine matchAt_call hM hi hg hgf hfg hag hj (hL.phi_next _)
       (by rw [hw₃, hw₂, hCS.stored.world]) hFm (hCS.stored.low.trans (hlow₂.trans hlow₃)) hR₃
@@ -985,8 +985,11 @@ theorem Laws.sim_call (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
       (by rw [hpc₃]; simp only [Asm.Fn.labelOff, hsfg.entry, hL.sel_entry, hW, Asm.blocksOff,
             Nat.add_zero]) hsp₃ (fun x hx => ?_) ?_
       (fun q hq hq' => by rw [hwd q hq' (by omega)]; exact hCS.keep q hq hq')
-      (fun x hx => by simp [← hkp, RegAlloc.Live.callKeep, RegAlloc.Live.keepCall, hfr, hx])
-      (fun x hx hkx => ?_) (fun x hx hxk => ?_) hB₃
+      (fun x hxk hn => by
+        have hx : fn.frame ≤ x := Nat.le_of_not_lt fun h =>
+          hn ⟨h, hO.full P s.fn x hxk (by rw [hfr]; exact h)⟩
+        simp [← hkp, RegAlloc.Live.callKeep, RegAlloc.Live.keepCall, hfr, hx])
+      (fun x hx hkx => ?_) (fun x hxk hs => ?_) hB₃
     · show (if x < C.k + C.c then C.reg t₃.regs x else word t₃.mem lo (j' + x - C.c)) = cf x
       simp only [cf]
       by_cases hex : ent x = true
@@ -998,8 +1001,11 @@ theorem Laws.sim_call (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
       · rw [ite_eq_right hex]
     · rw [hW, hra₃, hL.retOff, calleeFrame_eq hgf, hkp, hent, callIs, Asm.seqSize_append]
       simp only [UInt64.ofNat_add, UInt64.add_assoc]
-    · rw [hwd _ (by omega) (by omega), hCS.saves x hx hkx, hO.reg_get _ _ (by omega)]
-    · rw [hkr x (by omega), hCS.regs x (by omega), ite_eq_right (fun h => by omega),
+    · have hx := C.saves_lt _ _ _ hx; rw [calleeFrame_eq hgf] at hx
+      rw [hwd _ (by omega) (by omega), hCS.saves x hx hkx, hO.reg_get _ _ (by omega)]
+    · have hn : ¬ x < min C.k gf.frame := fun h => by
+        rw [hO.full P g x hxk (by rw [calleeFrame_eq hgf]; omega)] at hs; cases hs
+      rw [hkr x (by omega), hCS.regs x (by omega), ite_eq_right (fun h => by omega),
         hO.reg_get _ _ (by omega)]
   refine ⟨_, t₃, L.run, Or.inl ⟨_, ?_, gf, fg, ag, j', hM'⟩, fun h => absurd h (by omega),
     L.all.mono fun x ⟨i, h1, h2, h3⟩ => spBound_of_match hM' h1 h2 h3,
@@ -1051,6 +1057,59 @@ theorem Laws.straight_restores (hO : O.Laws abi C D cnt') (hL : CO.Laws abi C D 
     simp only [restores, List.forall_mem_append]
     exact ⟨hL.straight_ldF ω _ _ (hO.ld_preg x (by omega)), Laws.straight_restores hO hL ω (x + 1) n (by omega)⟩
 
+/-- One parallel move of the operands `os` of the running frame into the registers `res (b + i)`
+through `tmp`, the code of `retLd` and of the standard convention's argument moves, sets each of
+those registers to its operand and changes no other register but `tmp`. -/
+theorem _root_.Millipede.Sel.run_ldMoves (hO : O.Laws abi C D cnt') (hE : O.ExtLaws abi C D cnt') {ω : Oracle}
+    {s : Lin.State} {m : MState A.isa.Regs} {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64} {j : Nat}
+    (hM : MatchAt C P AP σ lo N s m fn f a j) (hok : D.fnOk fn = true) {res : Nat → O.Reg}
+    {tmp : O.Reg} {b : Nat} {os : List Operand} (hbelow : Lin.OpsBelow os fn.frame)
+    (hld : ∀ i, i < os.length → O.ldOk (res (b + i)))
+    (hinj : ∀ i i', i < os.length → i' < os.length → res (b + i) = res (b + i') → i = i')
+    (htmp : ∀ i, i < os.length → res (b + i) ≠ tmp) (htld : O.ldOk tmp) {rl : List A.isa.Instr}
+    (hrl : (PMove.seq (.inl tmp) (2 * os.length + 1)
+      (Sel.retMoves res (O.place (C.k + C.c)) b os)).map (·.flatMap O.emit) = some rl) :
+    ∃ t', runIs abi ω rl m = some t' ∧ (∀ i ∈ rl, StraightC C abi ω i) ∧ t'.mem = m.mem ∧
+      t'.world = m.world ∧ A.isa.sp t'.regs = A.isa.sp m.regs ∧ O.Ok t' ∧
+      (∀ r, (∀ q, q < os.length → r ≠ res (b + q)) → r ≠ tmp →
+        O.get t'.regs r = O.get m.regs r) ∧
+      ∀ q, q < os.length →
+        O.get t'.regs (res (b + q)) = (os.map (Operand.eval s.frame)).getD q 0 := by
+  simp only [Option.map_eq_some_iff] at hrl
+  obtain ⟨l, hseq, rfl⟩ := hrl
+  have hmem : ∀ {p : Place O.Reg × Place O.Reg},
+      p ∈ Sel.retMoves res (O.place (C.k + C.c)) b os ↔ ∃ i, i < os.length ∧
+        p = (.inl (res (b + i)), O.place (C.k + C.c) (os[i]?.getD (.imm 0))) :=
+    Sel.mem_retMoves b os
+  have hget : ∀ i, i < os.length → Lin.OpsBelow [os[i]?.getD (.imm 0)] fn.frame :=
+    fun i hi y hy => hbelow y (by
+      simp only [List.mem_singleton] at hy
+      rw [hy, List.getElem?_eq_getElem hi]; exact List.getElem_mem hi)
+  have hms : ∀ p ∈ Sel.retMoves res (O.place (C.k + C.c)) b os,
+      O.EmitOk (C.k + C.c) fn.frame p := fun p hp => by
+    obtain ⟨i, hi, rfl⟩ := hmem.1 hp
+    exact ⟨⟨_, rfl, hld _ hi⟩, Ops.emitOk_place (O := O) (hget i hi)⟩
+  have hnd := Sel.retMoves_nodup (res := res) (O.place (C.k + C.c)) b os
+    fun x y h1 h2 h3 h4 he => by
+      have := hinj (x - b) (y - b) (by omega) (by omega)
+        (by rw [Nat.add_sub_cancel' h1, Nat.add_sub_cancel' h3]; exact he)
+      omega
+  have ht : ∀ p ∈ Sel.retMoves res (O.place (C.k + C.c)) b os, p.1 ≠ .inl tmp :=
+    fun p hp e => by
+      obtain ⟨i, hi, rfl⟩ := hmem.1 hp
+      exact htmp _ hi (Sum.inl.inj e)
+  obtain ⟨hl, t', h1, hm1, hw1, hsp1, hOk1, hv1⟩ := hE.run_seq hO hM hok htld hseq hms hnd ht
+    rfl rfl hM.halted (hO.ok_match hM)
+  refine ⟨t', h1, hE.straight_emit hO ω l hl, hm1, hw1, hsp1, hOk1, fun r hr ht' => ?_,
+    fun i hi => ?_⟩
+  · refine (hv1 r ht').trans ((PMove.par_of_not _ fun s' hs => ?_).trans rfl)
+    obtain ⟨i, hi, he⟩ := hmem.1 hs
+    exact hr i hi (Sum.inl.inj (Prod.mk.inj he).1)
+  · have hm := hmem.2 ⟨i, hi, rfl⟩
+    refine (hv1 _ (htmp i hi)).trans ((PMove.par_of_mem hnd _ hm).trans ?_)
+    refine (hO.view_place hM (hget i hi) ((Ops.Keeps.refl _).op _)).trans ?_
+    simp [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hi]
+
 /-- The code of `retLd` puts the returned operands into the result registers by one parallel
 move and changes no other register but `tmpR`. -/
 theorem Laws.run_retLd (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
@@ -1066,38 +1125,12 @@ theorem Laws.run_retLd (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
       ∀ q, q < fn.ret.length →
         O.get t'.regs (CO.resR q) = (fn.ret.map (Operand.eval s.frame)).getD q 0 := by
   have hret := hL.fnOk_ret fn hok
-  simp only [retLd, Option.map_eq_some_iff] at hrl
-  obtain ⟨l, hseq, rfl⟩ := hrl
-  have hmem : ∀ {p : Place O.Reg × Place O.Reg},
-      p ∈ Sel.retMoves CO.resR (O.place (C.k + C.c)) 0 fn.ret ↔ ∃ i, i < fn.ret.length ∧
-        p = (.inl (CO.resR (0 + i)), O.place (C.k + C.c) (fn.ret[i]?.getD (.imm 0))) :=
-    Sel.mem_retMoves 0 fn.ret
-  have hget : ∀ i, i < fn.ret.length → Lin.OpsBelow [fn.ret[i]?.getD (.imm 0)] fn.frame :=
-    fun i hi y hy => hbelow y (by
-      simp only [List.mem_singleton] at hy
-      rw [hy, List.getElem?_eq_getElem hi]; exact List.getElem_mem hi)
-  have hms : ∀ p ∈ Sel.retMoves CO.resR (O.place (C.k + C.c)) 0 fn.ret,
-      O.EmitOk (C.k + C.c) fn.frame p := fun p hp => by
-    obtain ⟨i, hi, rfl⟩ := hmem.1 hp
-    exact ⟨⟨_, rfl, hL.resR_ld _ (by omega)⟩, Ops.emitOk_place (O := O) (hget i hi)⟩
-  have hnd := Sel.retMoves_nodup (res := CO.resR) (O.place (C.k + C.c)) 0 fn.ret
-    fun a b _ ha _ hb he => hL.resR_inj a b (by omega) (by omega) he
-  have ht : ∀ p ∈ Sel.retMoves CO.resR (O.place (C.k + C.c)) 0 fn.ret, p.1 ≠ .inl CO.tmpR :=
-    fun p hp e => by
-      obtain ⟨i, hi, rfl⟩ := hmem.1 hp
-      exact hL.resR_tmp _ (by omega) (Sum.inl.inj e)
-  obtain ⟨hl, t', h1, hm1, hw1, hsp1, hOk1, hv1⟩ := hE.run_seq hO hM hok hL.tmpR_ld hseq hms hnd ht
-    rfl rfl hM.halted (hO.ok_match hM)
-  refine ⟨t', h1, hE.straight_emit hO ω l hl, hm1, hw1, hsp1, hOk1, fun r hr ht' => ?_,
-    fun i hi => ?_⟩
-  · refine (hv1 r ht').trans ((PMove.par_of_not _ fun s' hs => ?_).trans rfl)
-    obtain ⟨i, hi, he⟩ := hmem.1 hs
-    exact hr i hi (by rw [← Nat.zero_add i]; exact Sum.inl.inj (Prod.mk.inj he).1)
-  · have hm := hmem.2 ⟨i, hi, rfl⟩
-    rw [Nat.zero_add] at hm
-    refine (hv1 _ (hL.resR_tmp i (by omega))).trans ((PMove.par_of_mem hnd _ hm).trans ?_)
-    refine (hO.view_place hM (hget i hi) ((Ops.Keeps.refl _).op _)).trans ?_
-    simp [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hi]
+  obtain ⟨t', h1, h2, h3, h4, h5, h6, h7, h8⟩ := run_ldMoves (b := 0) hO hE hM hok hbelow
+    (fun i hi => hL.resR_ld _ (by omega))
+    (fun i i' hi hi' he => hL.resR_inj i i' (by omega) (by omega) (by simpa using he))
+    (fun i hi => hL.resR_tmp _ (by omega)) hL.tmpR_ld hrl
+  exact ⟨t', h1, h2, h3, h4, h5, h6, fun r hr => h7 r fun q hq => by simpa using hr q hq,
+    fun q hq => by simpa using h8 q hq⟩
 
 variable (O) in
 /-- The values at the places of the moves after a call, with the caller's frame at word `jc`: a
@@ -1342,7 +1375,7 @@ theorem Laws.run_retBlock (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt'
       (∀ i, i < fn.ret.length →
         O.get t.regs (CO.resR i) = (fn.ret.map (Operand.eval s.frame)).getD i 0) ∧
       (∀ x, x < C.k →
-        O.get t.regs (O.preg x) = callerView lo C.k m.mem j fn.frame (C.reg m.regs) x) ∧
+        O.get t.regs (O.preg x) = callerView lo (C.saves P s.fn) m.mem j (C.reg m.regs) x) ∧
       C.regOk σ t.regs := by
   have hret := hL.fnOk_ret fn hok
   have hgt := C.next_gt fn.frame
@@ -1376,10 +1409,13 @@ theorem Laws.run_retBlock (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt'
     simp only [callerView]
     split
     · rename_i hxm
+      have hxm := C.saves_lt _ _ _ hxm; rw [calleeFrame_eq hM.hfn] at hxm
       have := hv2 x hxm
       simp only [Nat.zero_add, Nat.add_zero] at this
       rw [this, hm1]
     · rename_i hxm
+      have hxm : ¬ x < min C.k fn.frame := fun h =>
+        hxm (hO.full P s.fn x (by omega) (by rw [calleeFrame_eq hM.hfn]; omega))
       rw [hk2 _ fun l hl e => by have := hO.preg_inj _ _ (by omega) (by omega) e; omega,
         hk1 _ (fun q _ e => hL.resR_ne q x (by omega) hx e.symm) (hL.tmpR_ne x (by omega)),
         hO.reg_get _ _ (by omega)]
@@ -1491,7 +1527,9 @@ theorem Laws.sim_ret (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
       rw [hq₄ _ hiN fun x h1 _ h3 e => by
         have := slot_lt_frameW (k := C.k) (c := C.c) (show x < fa.frame by omega) h1; omega,
         hmem₃])
-    (fun x hx hxk => by
+    (fun x hxk hs => by
+      have hx : fa.frame ≤ x := Nat.le_of_not_lt fun h => by
+        rw [hO.full P act.fn x hxk (by rw [calleeFrame_eq hfa]; exact h)] at hs; cases hs
       rw [hO.reg_get _ _ (by omega), hp₄ x (by omega), ite_eq_right (by omega), hcv₃ x hxk])
     (runIs_regOk hs₄ hr₄ hB₃)
   refine ⟨_, m₄, L.run, Or.inl ⟨s'', hR'', fa, fc, addr, _, hM''⟩, fun h => absurd h (by

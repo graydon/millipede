@@ -248,6 +248,9 @@ structure Ops.Laws (O : Ops A) (abi : Abi A.isa) (C : Conv A) (D : Selector A)
         ∃ t', runIs abi ω pre t = some t' ∧ t'.mem = t.mem ∧ t'.world = t.world ∧
           A.isa.sp t'.regs = A.isa.sp t.regs ∧ O.Ok t' ∧ O.get t'.regs r = Dd ∧
           ∀ r', r' ≠ r → O.get t'.regs r' = O.get t.regs r'
+  /-- A call saves every register location below the callee's frame size, so a block may write
+  any register location of the running frame. -/
+  full : C.Full := by intro _ _ _ h1 h2; exact decide_eq_true (Nat.lt_min.2 ⟨h1, h2⟩)
 
 /-- The laws of an ISA's `load` and `store` blocks: the selector builds them from `memX` and the
 access forms, the counts are their lengths, `memX` puts the data address into `ea` from a related
@@ -634,9 +637,11 @@ theorem Laws.sim_set (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm
   refine sim_straight hl hil hM hblk hlt hr he hc hs hrun hw hh hfn hst hpc (fun y hy => ?_)
     (fun y hy => hwd _ (by omega) fun _ => by have := Nat.min_le_left C.k fn.frame; omega)
     (fun i hi hiN => hwd i hiN fun hk => by have := slot_lt_frameW hx hk; omega)
-    (fun z hz hzk => by
+    (fun z hz hs => by
       have hzK : z < C.k + C.c := by omega
-      rw [hO.reg_get _ _ hzK, hO.reg_get _ _ hzK]; exact hreg z hzK (by omega)) hD c
+      rw [hO.reg_get _ _ hzK, hO.reg_get _ _ hzK]; refine hreg z hzK fun he => ?_
+      subst he
+      rw [hO.full P s.fn z hz (by rw [calleeFrame_eq hM.hfn]; exact hx)] at hs; cases hs) hD c
   have := hL y hy
   rw [hfr]
   by_cases hyk : y < (C.k + C.c)
@@ -938,7 +943,7 @@ theorem sim_store (hO : O.Laws abi C D cnt) (hX : O.MemLaws abi C D cnt) {asm : 
     (locsOk_congr (fun y hy _ => hwd _ (by omega))
       (locsOk_view (fun z hz => by rw [hO.reg_get _ _ hz, hO.reg_get _ _ hz]; exact hK z hz) hM.locs))
     (fun y _ => hwd _ (by have := Nat.min_le_right C.k fn.frame; omega)) (fun k _ hk => hwd k hk)
-    (fun z _ hz => by
+    (fun z hz _ => by
       have hzK : z < C.k + C.c := by omega
       rw [hO.reg_get _ _ hzK, hO.reg_get _ _ hzK]; exact hK z hzK) hDok c
   simp only [List.length_append] at r1 r3 ⊢

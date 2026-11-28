@@ -830,10 +830,12 @@ theorem sim_setK (hO : O.Laws abi C D cnt) {asm : Asm.Assembler A} (hl : asm.Law
     (fun y hy => hwd2 _ (by omega) (by omega) fun _ => by
       have := Nat.min_le_left C.k fn.frame; omega)
     (fun i hi hiN => hwd2 i (by omega) hiN fun hk => by have := slot_lt_frameW hx hk; omega)
-    (fun z hz hzk => by
+    (fun z hzk hs => by
       have hzK : z < C.k + C.c := by omega
-      rw [hO.reg_get _ _ hzK, hO.reg_get _ _ hzK, hreg2 z hzK (by omega),
-        hK z hzK (by omega) (Or.inl hzk)])
+      have hzx : z ≠ x := fun he => by
+        subst he; rw [hO.full P s.fn z hzk (by rw [calleeFrame_eq hM.hfn]; exact hx)] at hs; cases hs
+      rw [hO.reg_get _ _ hzK, hO.reg_get _ _ hzK, hreg2 z hzK hzx,
+        hK z hzK hzx (Or.inl hzk)])
     hD2
 
 

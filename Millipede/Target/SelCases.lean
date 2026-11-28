@@ -467,7 +467,7 @@ theorem sim_leg_kill
       locVal C lo m' j y = s'.frame y)
     (hsave : ∀ x, x < min C.k fn.frame → word m'.mem lo (j + x) = word m.mem lo (j + x))
     (hc : ∀ k, j + frameW C.k C.c fn.frame ≤ k → k < N → word m'.mem lo k = word m.mem lo k)
-    (hreg : ∀ x, fn.frame ≤ x → x < C.k → C.reg m'.regs x = C.reg m.regs x)
+    (hreg : ∀ x, x < C.k → C.saves P s.fn x = false → C.reg m'.regs x = C.reg m.regs x)
     (hD : DataOk C P σ lo m'.mem s'.mem) :
     ∃ s'', (RegAlloc.Live.flex P).R s' s'' ∧ MatchAt C P AP σ lo N s'' m' fn f a j := by
   refine ⟨_, ?_, sim_leg (s' := { s' with frame := killFrame C P ins lo m' j s'.frame })
@@ -497,8 +497,8 @@ theorem matchAt_ret_kill {s : Lin.State} {m m' : MState A.isa.Regs} {fn : Lin.Fn
       locVal C lo m' j' y = fr y)
     (hsave : ∀ x, x < min C.k fa.frame → word m'.mem lo (j' + x) = word m.mem lo (j' + x))
     (hc : ∀ i, j' + frameW C.k C.c fa.frame ≤ i → i < N → word m'.mem lo i = word m.mem lo i)
-    (hreg : ∀ x, fa.frame ≤ x → x < C.k →
-      C.reg m'.regs x = callerView lo C.k m.mem j fn.frame (C.reg m.regs) x)
+    (hreg : ∀ x, x < C.k → C.saves P act.fn x = false →
+      C.reg m'.regs x = callerView lo (C.saves P s.fn) m.mem j (C.reg m.regs) x)
     (hB : C.regOk σ m'.regs) :
     ∃ s'', (RegAlloc.Live.flex P).R ⟨act.fn, act.pc, fr, st, s.mem, s.world, s.clock⟩ s'' ∧
       MatchAt C P AP σ lo N s'' m' fa fc addr j' := by
