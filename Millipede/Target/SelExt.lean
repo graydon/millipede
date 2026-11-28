@@ -259,10 +259,14 @@ structure Ops.ExtLaws (O : Ops A) (abi : Abi A.isa) (C : Conv A) (D : Selector A
     D.instr P i pc fn (.ext "read" false x [.word o, .outMem p l]) = .ok (b, d) →
       ∃ mv, O.memMv (C.k + C.c) O.nums.read o l = some mv ∧
         b = O.memAt C.absData p 0 ++ (mv.map O.op ++ O.trapSI :: (O.st x O.res).map O.op) ∧ d = []
-  cnt_writeMem : ∀ P fn x o p l mv, O.memMv (C.k + C.c) O.nums.write o l = some mv →
+  cnt_writeMem : ∀ P fn x o p l mv,
+    (∃ i pc b d, D.instr P i pc fn (.ext "write" false x [.word o, .mem p l]) = .ok (b, d)) →
+    O.memMv (C.k + C.c) O.nums.write o l = some mv →
     cnt P fn (.ext "write" false x [.word o, .mem p l]) =
       O.memLenAt C.absData p 0 + (mv.length + O.sysSteps + (O.st x O.res).length)
-  cnt_readMem : ∀ P fn x o p l mv, O.memMv (C.k + C.c) O.nums.read o l = some mv →
+  cnt_readMem : ∀ P fn x o p l mv,
+    (∃ i pc b d, D.instr P i pc fn (.ext "read" false x [.word o, .outMem p l]) = .ok (b, d)) →
+    O.memMv (C.k + C.c) O.nums.read o l = some mv →
     cnt P fn (.ext "read" false x [.word o, .outMem p l]) =
       O.memLenAt C.absData p 0 + (mv.length + O.sysSteps + (O.st x O.res).length)
   /-- The buffer of a one-byte `read` is its destination slot, which is never a register
@@ -1193,7 +1197,7 @@ theorem sim_writeMem (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl 
     (by rw [ha1, ha2, hm1, read_data hDR (by have := hM.region.top; omega) _ _ hb, hbytes_shift]; rfl)
     (by rw [ha1, ha2]; exact hM.not_scr_data hwin S1.sp hDm hDlo hb) _
   obtain ⟨hwd, hDk⟩ := hM.sysMem hwin S1.sp hA.mem
-  rw [hE.cnt_writeMem _ _ _ _ _ _ _ hmv, ← Nat.add_assoc, ← Nat.add_assoc]
+  rw [hE.cnt_writeMem _ _ _ _ _ _ _ ⟨_, _, _, _, hsi⟩ hmv, ← Nat.add_assoc, ← Nat.add_assoc]
   refine ⟨_, by omega, by omega, sim_sys hO hl hil hM hC.sel.ok hC.blk hi hx hclob
     hE.st_res (X := O.memAt C.absData p 0 ++ mv.map O.op) (Y := []) (by simp) hC.code (S1.trans S2)
     (by rw [hA.pc, hpc1]; simp [Asm.seqSize_append, UInt64.add_assoc])
@@ -1240,7 +1244,7 @@ theorem sim_readMem (hO : O.Laws abi C D cnt) (hE : O.ExtLaws abi C D cnt) (hl :
   rw [ha0, ha2, hw1, hM.world, hq] at hw2 hv2
   obtain ⟨hwd, hDok⟩ := hM.data_write hDm hR' (high_of_out hDlo (by omega) hout)
   obtain ⟨hwd', hDk⟩ := hM.sysMem hwin S1.sp hA.mem
-  rw [hE.cnt_readMem _ _ _ _ _ _ _ hmv, ← Nat.add_assoc, ← Nat.add_assoc]
+  rw [hE.cnt_readMem _ _ _ _ _ _ _ ⟨_, _, _, _, hsi⟩ hmv, ← Nat.add_assoc, ← Nat.add_assoc]
   refine ⟨_, by omega, by omega, sim_sys hO hl hil hM hC.sel.ok hC.blk hi hx hclob
     hE.st_res (X := O.memAt C.absData p 0 ++ mv.map O.op) (Y := []) (by simp) hC.code (S1.trans S2)
     (by rw [hA.pc, hpc1]; simp [Asm.seqSize_append, UInt64.add_assoc])

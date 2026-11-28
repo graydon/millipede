@@ -229,7 +229,7 @@ theorem selOps_ext {k c : Nat} (hk : k ≤ 12 ∧ c ≤ 10) :
     split at h
     · cases h; exact ⟨_, ‹_›, by show _ = (selOps k c mb).memAt true p 0 ++ _; rw [memAt_eq]; rfl, rfl⟩
     · cases h
-  cnt_writeMem P fn x o p l mv h := by
+  cnt_writeMem P fn x o p l mv _ h := by
     have h' : (selOps k c mb).memMv (k + c) 64 o l = some mv := h
     have e : selInstr k c mb none far P 0 0 fn (.ext "write" false x [.word o, .mem p l]) =
         .ok ((selOps k c mb).memAt true p 0 ++ (mv.map (selOps k c mb).op ++ (selOps k c mb).trapSI ::
@@ -241,7 +241,7 @@ theorem selOps_ext {k c : Nat} (hk : k ≤ 12 ∧ c ≤ 10) :
       ((selOps k c mb).st x (selOps k c mb).res).map (selOps k c mb).op)).length = _
     simp only [List.length_append, List.length_cons, List.length_map]
     show _ = _ + (_ + 1 + _); omega
-  cnt_readMem P fn x o p l mv h := by
+  cnt_readMem P fn x o p l mv _ h := by
     have h' : (selOps k c mb).memMv (k + c) 63 o l = some mv := h
     have e : selInstr k c mb none far P 0 0 fn (.ext "read" false x [.word o, .outMem p l]) =
         .ok ((selOps k c mb).memAt true p 0 ++ (mv.map (selOps k c mb).op ++ (selOps k c mb).trapSI ::

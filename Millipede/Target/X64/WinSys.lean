@@ -458,11 +458,6 @@ theorem run_live {ω : Oracle} {σ : String → Option UInt64} {a₀ : UInt64} {
     simp only [sysStack] at this
     exact hkM y (by omega)
 
-/-- The Linux system-call registers of x64: the number and the result in `rax`, the arguments in
-`rdi`, `rsi` and `rdx`. -/
-def linuxRegs : LinuxRegs isa :=
-  ⟨fun r => r.gpr .rax, fun i r => r.gpr (sysArg i), fun v r => r.set .rax v⟩
-
 /-- The call of the routine for `exit` from `t`, up to the system call of `ExitProcess`'s model
 code, which halts the world. -/
 theorem run_exitCall {ω : Oracle} {σ : String → Option UInt64} {a₀ : UInt64} {x : UInt32}
@@ -494,9 +489,10 @@ theorem loc_keep (r : Reg) (h : r ∉ [Reg.rax, .rdi, .rsi, .rdx, .rax]) (h1 : r
 
 /-- The code of a system call on the Windows platform, `call mp_win_sys`, runs as the shared law
 `Sel.Ops.SysCall` requires of the x64 selector on `plat`. -/
-theorem sysCall_win {k c : Nat} {mb : Sel.Flags} {lvo : Option RegAlloc.LiveSets} {ms : String} :
+theorem sysCall_win {k c : Nat} {mb : Sel.Flags} {lvo : Option RegAlloc.LiveSets} {ms : String}
+    {Ps : Lin.Prog} :
     (selOps k c mb (plat {})).SysCall linux (conv k c mb (plat {}))
-      (selector k c mb lvo (plat {}) ms) linuxRegs := by
+      (selector k c mb lvo (plat {}) ms Ps) linuxRegs := by
   intro ω P AP σ lo N s m fn f a j ρ t mem' w' v cy hω hwin hsel hT htrap
   have hh := hT.halted
   have hwx : t.mem.WxorX := hT.frame.wxorx hT.rel.wx
@@ -549,8 +545,8 @@ theorem sysCall_win {k c : Nat} {mb : Sel.Flags} {lvo : Option RegAlloc.LiveSets
 /-- On the Windows platform the selector refuses a constant `write` buffer of `2^31` bytes or
 more, so every length it passes to `WriteFile` fits its 32-bit length argument. -/
 theorem len_write_win {k c : Nat} {mb : Sel.Flags} {lvo : Option RegAlloc.LiveSets} {ms : String}
-    {rt : Rt} : ∀ P i pc fn x o bs b d,
-    (selector k c mb lvo (plat rt) ms).instr P i pc fn (.ext "write" false x [.word o, .bytes bs]) =
+    {rt : Rt} {Ps : Lin.Prog} : ∀ P i pc fn x o bs b d,
+    (selector k c mb lvo (plat rt) ms Ps).instr P i pc fn (.ext "write" false x [.word o, .bytes bs]) =
       .ok (b, d) → (selOps k c mb (plat rt)).lenOk bs.length := by
   intro P i pc fn x o bs b d h
   change selInstr k c mb lvo P i pc fn (.ext "write" false x [.word o, .bytes bs]) (plat rt) = _ at h
@@ -563,10 +559,10 @@ theorem len_write_win {k c : Nat} {mb : Sel.Flags} {lvo : Option RegAlloc.LiveSe
 when the data region has `2^31` bytes or more, so every length within the region fits the
 32-bit length argument of `WriteFile` and `ReadFile`. -/
 theorem len_mem_win {k c : Nat} {mb : Sel.Flags} {lvo : Option RegAlloc.LiveSets} {ms : String}
-    {rt : Rt} : ∀ P i pc fn x o p l b d,
-    ((selector k c mb lvo (plat rt) ms).instr P i pc fn (.ext "write" false x [.word o, .mem p l]) =
+    {rt : Rt} {Ps : Lin.Prog} : ∀ P i pc fn x o p l b d,
+    ((selector k c mb lvo (plat rt) ms Ps).instr P i pc fn (.ext "write" false x [.word o, .mem p l]) =
         .ok (b, d) ∨
-      (selector k c mb lvo (plat rt) ms).instr P i pc fn (.ext "read" false x [.word o, .outMem p l]) =
+      (selector k c mb lvo (plat rt) ms Ps).instr P i pc fn (.ext "read" false x [.word o, .outMem p l]) =
         .ok (b, d)) →
     ∀ n, n ≤ P.mem → (selOps k c mb (plat rt)).lenOk n := by
   intro P i pc fn x o p l b d h n hn
@@ -576,5 +572,13 @@ theorem len_mem_win {k c : Nat} {mb : Sel.Flags} {lvo : Option RegAlloc.LiveSets
     · exact ((sel_memTail (lvo := lvo) (P := P) (i := i) (pc := pc) (fn := fn) (Or.inr ⟨rfl, rfl, rfl⟩)).1 h).1)
   show n < 2 ^ 31
   omega
+
+/-- The system-call code of the Windows platform satisfies `PlatOk`. -/
+theorem platOk_win : PlatOk (plat {}) where
+  pos := ⟨by decide, by decide⟩
+  sys := sysCall_win
+  len_write := len_write_win
+  len_mem := len_mem_win
+  len_one := show 1 < 2 ^ 31 by decide
 
 end Millipede.X64.Win

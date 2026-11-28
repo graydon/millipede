@@ -15,9 +15,10 @@ allocated while the program runs. The program reaches the world only through the
 `read`, `write` and `exit`, so it cannot open files, use the network, read the clock or
 call C. Programs outside this class cannot be written, and the theorem says nothing about them.
 The theorem is proved for the Linux targets and for arm64 macOS. For x64
-Windows the open claim is restricted to oracles whose results the Windows functions can report,
-because every failed call there returns `2^64 - 1`, and to programs whose data region is shorter
-than `2^31` bytes, because `WriteFile` and `ReadFile` take a 32-bit length.
+Windows it is proved for the oracles whose results the Windows functions can report, because
+every failed call there returns `2^64 - 1`. `WriteFile` and `ReadFile` take a 32-bit length, so
+the Windows selector refuses a program whose data region or constant buffer has `2^31` bytes or
+more.
 
 ## Correctness is refinement of the source trace
 

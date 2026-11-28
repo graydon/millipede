@@ -6,8 +6,9 @@ also ends with `scripts/check.sh` passing and `#audit` clean. What is built is r
 
 ## Open statements
 
-The soundness of the x64 Windows target and the HTTP server's bound on steps per byte moved are
-stated and not proved. [open-claims.md](open-claims.md) lists what each one needs.
+The HTTP server's bound on steps per byte moved is stated and not proved, and it does not yet
+count the kernel's work inside `read` and `write`. [open-claims.md](open-claims.md) lists what it
+needs.
 
 ## Optimisation
 

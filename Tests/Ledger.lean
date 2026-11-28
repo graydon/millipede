@@ -71,9 +71,9 @@ meta def contains (s pat : String) : Bool := (s.splitOn pat).length > 1
 #guard ["scripts/x64-encode-check.sh", "scripts/cosim.sh", "scripts/mpc-check.sh"].all
   (mentions "scripts/" (text x64Linux)).contains
 
--- the Windows ledger says that no theorem covers its images, and the macOS ledger names its theorem
-#guard contains (text x64Windows) "NOT PROVED for this target"
-#guard contains (text arm64MacOS) "Millipede.compile_sound_macos (no hypotheses)"
+-- the Windows ledger names its theorem and its hypothesis on the oracle, and the macOS ledger names its theorem
+#guard contains (text x64Windows) "Millipede.compile_sound_windows (for the oracles of Oracle.WinResults only): the statement"
+#guard contains (text arm64MacOS) "Millipede.compile_sound_macos (no hypotheses): the full statement"
 
 -- arm64 images run natively, and the images of both targets are run on the model.
 #guard !contains (text arm64Linux) "under qemu"

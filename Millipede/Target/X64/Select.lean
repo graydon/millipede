@@ -661,7 +661,7 @@ addresses a callee's frame of `W` words below `rsp` before the call, at `[rsp - 
 word `x`, because `call` pushes the return address into the word right above that frame. The entry
 is `sub rsp, 8W`, and a return ends with `add rsp, 8W; ret`. Returned words travel in `rax rcx rdx rsi rdi r8 r9 r10`, and the
 moves of the arguments and of the returned words use `rax` and `r11` as temporaries. -/
-def calls (k c : Nat) (mb : Sel.Flags) : Sel.CallOps arch (selOps k c mb) where
+def calls (k c : Nat) (mb : Sel.Flags) (pl : Plat := {}) : Sel.CallOps arch (selOps k c mb pl) where
   pre _ := []
   stC W x r := [.store (calleeMem W x) r]
   ldC W x r := [.load r (calleeMem W x)]
@@ -705,7 +705,7 @@ so a parameter pinned to that location needs no move, and returned words travel 
 call is `call`, the callee's entry `abiEntry` saves the preserved registers its code writes into
 their save words, and its return restores them with `abiTail`. A result of more than eight words
 is refused by `fnOk`, so the result buffer `sretR` is never used. -/
-def abiOps (k c : Nat) (mb : Sel.Flags) : Sel.AbiOps arch (selOps k c mb) where
+def abiOps (k c : Nat) (mb : Sel.Flags) (pl : Plat := {}) : Sel.AbiOps arch (selOps k c mb pl) where
   argR := creg
   nArg := c
   resR := abiRes
@@ -740,9 +740,9 @@ theorem abiSaveList_length_le (k : Nat) (P : Lin.Prog) (fn : Lin.Fn) :
     by_cases h : n < fn.frame <;> cases hp : p n <;> simp [List.filter, h, hp] <;> omega
 
 /-- The block of `ret` in function `fn` of `P` under the standard convention. -/
-def abiRet (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (fn : Lin.Fn) :
+def abiRet (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (fn : Lin.Fn) (pl : Plat := {}) :
     Except String (List SI × List (String × List UInt8)) :=
-  match (abiOps k c mb).retLd k c fn.ret with
+  match (abiOps k c mb pl).retLd k c fn.ret with
   | none => .error "select: no sequence for the parallel move of the returned words"
   | some rl => .ok (ops (List.append rl (abiTail (Sel.frameW k c fn.frame) (abiSaveList k P fn))), [])
 
@@ -768,10 +768,10 @@ def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : 
   | .jz o l => (brOps k c).jcmpBlock (mb.jumps && Sel.jumpSilent fn.code pc l) [⟨.ne, o, .imm 0⟩] l
   | .jcmp cs l => (brOps k c).jcmpBlock (mb.jumps && Sel.jumpSilent fn.code pc l) cs l
   | .call g args d =>
-    if mb.abi then (abiOps k c mb).callBlock k c g args d P.funs[g]?
-    else (calls k c mb).callBlock k c g args d (RegAlloc.Live.callKeep lvo P i pc g d args)
+    if mb.abi then (abiOps k c mb pl).callBlock k c g args d P.funs[g]?
+    else (calls k c mb pl).callBlock k c g args d (RegAlloc.Live.callKeep lvo P i pc g d args)
       (RegAlloc.Live.liveIn lvo g 0) P.funs[g]?
-  | .ret => if mb.abi then abiRet k c mb P fn else (calls k c mb).retBlock k c fn
+  | .ret => if mb.abi then abiRet k c mb P fn pl else (calls k c mb pl).retBlock k c fn
   | .ext sym nr x args =>
     match sym, nr, args with
     | "exit", true, [.word a] =>
@@ -813,7 +813,7 @@ def selector (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (pl :
     (ms : String := "") (P : Lin.Prog := default) : Sel.Selector arch where
   instr P i pc fn ins := selInstr k c mb lvo P i pc fn ins pl
   entry fn := if mb.abi then abiEntry (Sel.frameW k c fn.frame) (abiSaveList k P fn)
-    else (calls k c mb).entry (Sel.frameW k c fn.frame)
+    else (calls k c mb pl).entry (Sel.frameW k c fn.frame)
   fnOk fn := fnOk fn && decide (k ≤ maxK) && decide (c ≤ maxC) && (c == 0 || fn.ret.length ≤ 5)
   extraFns := pl.extraFns ms
   extraBss := pl.extraBss
@@ -873,8 +873,8 @@ def selInstrArr (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets)
     Except String (List SI × List (String × List UInt8)) :=
   match ins with
   | .call g args d =>
-    if mb.abi then (abiOps k c mb).callBlock k c g args d fs[g]?
-    else (calls k c mb).callBlock k c g args d
+    if mb.abi then (abiOps k c mb pl).callBlock k c g args d fs[g]?
+    else (calls k c mb pl).callBlock k c g args d
       (RegAlloc.Live.keepCall lvo i pc (Lin.natAt frs i) d (Lin.natAt rls g) args)
       (RegAlloc.Live.liveIn lvo g 0) fs[g]?
   | ins => match Sel.jumpLabel ins with

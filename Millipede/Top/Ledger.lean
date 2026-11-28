@@ -58,7 +58,8 @@ stack-pointer register, and the trust statements of the target, each of which na
 `Tests/Ledger.lean` checks that every script and test file named exists. -/
 structure LedgerTarget where
   thm : String
-  proved : Bool
+  /-- the hypotheses of the theorem beyond those of `CompileSound.Statement` -/
+  hyp : String := "no hypotheses"
   isa : String
   abi : String
   /-- the executable format and its loader model -/
@@ -83,7 +84,8 @@ structure LedgerTarget where
 /-- The ledger's view of `t`, which is that of `x64Linux` unless `t` is another known target. -/
 def LedgerTarget.of (t : Target) : LedgerTarget :=
   if t.name == x64Windows.name then
-    { thm := "Millipede.X64Windows.Sound.Statement", proved := false, isa := "Millipede.X64.isa",
+    { thm := "Millipede.compile_sound_windows",
+      hyp := "for the oracles of Oracle.WinResults only", isa := "Millipede.X64.isa",
       abi := "Millipede.X64.Win.windows", fmt := "PE32+ Millipede.X64.Win.fmt",
       loaderFile := "Millipede/Object/Pe/Load.lean, Pe.loadSys", phi := X64.Win.φ,
       phiName := "X64.Win.phi", kappa := X64.Win.κ, kappaName := "X64.Win.kappa", sp := "rsp",
@@ -94,8 +96,8 @@ def LedgerTarget.of (t : Target) : LedgerTarget :=
         "  OVERLAPPED pointer, writes its shadow space, makes the Linux-shaped call (exit, write or read of",
         "  descriptor -10 - handle) and returns as the Windows function does. Evidence: scripts/win-check.sh",
         "  compares runs under wine with the x64 Linux images and the model's runs with the Linux model's.",
-        "  The statement assumes every result word of the oracle is below 2^63 or equals 2^64 - 1, since a",
-        "  failed WriteFile or ReadFile returns 2^64 - 1, and a data region shorter than 2^31 bytes."],
+        "  The theorem assumes every result word of the oracle is below 2^63 or equals 2^64 - 1, since a",
+        "  failed WriteFile or ReadFile returns 2^64 - 1."],
       isaText := [
         "- ISA model (Millipede/Target/X64/*): x64 subset, canonical encodings only. Evidence: objdump cross-check",
         "  (scripts/x64-encode-check.sh) and co-simulation with qemu (scripts/cosim.sh)."],
@@ -109,7 +111,7 @@ def LedgerTarget.of (t : Target) : LedgerTarget :=
         "    more for the frames of kernel32.dll and 64 KiB more for the loader's);"],
       trustedEnc := "the AArch64 encode/decode lemmas of Millipede/Target/A64/Word.lean and Decode.lean, none of which this target uses" }
   else if t.name == arm64MacOS.name then
-    { thm := "Millipede.compile_sound_macos", proved := true, isa := "Millipede.A64.isa",
+    { thm := "Millipede.compile_sound_macos", isa := "Millipede.A64.isa",
       abi := "Millipede.A64.MacLib.macos", fmt := "Mach-O Millipede.A64.MacLib.fmt",
       loaderFile := "Millipede/Object/MachO/Load.lean, MachO.loadSys", phi := A64.φ,
       phiName := "A64.phi", kappa := A64.MacLib.κ, kappaName := "A64.MacLib.kappa", sp := "sp",
@@ -137,7 +139,7 @@ def LedgerTarget.of (t : Target) : LedgerTarget :=
         "    file asks for 64 KiB more for the frames of libSystem;"],
       trustedEnc := "the AArch64 encode/decode lemmas of Millipede/Target/A64/Word.lean and Decode.lean" }
   else if t.name == rv64Linux.name then
-    { thm := "Millipede.compile_sound_rv64", proved := true, isa := "Millipede.RV64.isa",
+    { thm := "Millipede.compile_sound_rv64", isa := "Millipede.RV64.isa",
       abi := "Millipede.RV64.linux", fmt := "static ELF64 Millipede.Elf.rv64Linux",
       loaderFile := "Millipede/Object/Elf/Load.lean", phi := RV64.Select.φ,
       phiName := "RV64.Select.phi", kappa := RV64.κ, kappaName := "RV64.kappa", sp := "sp",
@@ -158,7 +160,7 @@ def LedgerTarget.of (t : Target) : LedgerTarget :=
         "  - segments start at or above mmap_min_addr = 0x10000 and end below the user-space top 2^38 - 2^12 of Sv39;"],
       trustedEnc := "the AArch64 encode/decode lemmas of Millipede/Target/A64/Word.lean and Decode.lean, none of which this target uses" }
   else if t.name == arm64Linux.name then
-    { thm := "Millipede.compile_sound_arm64", proved := true, isa := "Millipede.A64.isa",
+    { thm := "Millipede.compile_sound_arm64", isa := "Millipede.A64.isa",
       abi := "Millipede.A64.linux", fmt := "static ELF64 Millipede.Elf.a64Linux",
       loaderFile := "Millipede/Object/Elf/Load.lean", phi := A64.φ,
       phiName := "A64.phi", kappa := A64.κ, kappaName := "A64.kappa", sp := "sp",
@@ -185,7 +187,7 @@ def LedgerTarget.of (t : Target) : LedgerTarget :=
         "  - segments start at or above mmap_min_addr = 0x10000 and end below the user-space top 2^39 - 2^16;"],
       trustedEnc := "the AArch64 encode/decode lemmas of Millipede/Target/A64/Word.lean and Decode.lean" }
   else
-    { thm := "Millipede.compile_sound", proved := true, isa := "Millipede.X64.isa",
+    { thm := "Millipede.compile_sound", isa := "Millipede.X64.isa",
       abi := "Millipede.X64.linux", fmt := "static ELF64 Millipede.Elf.x64Linux",
       loaderFile := "Millipede/Object/Elf/Load.lean", phi := X64.φ,
       phiName := "X64.phi", kappa := X64.κ, kappaName := "X64.kappa", sp := "rsp",
@@ -307,8 +309,7 @@ def ledgerOf (name desc : String) (f : Ledger.Facts) (size : Nat) (safeThm : Str
       s!"            static data region {f.memBytes} bytes",
       "",
       "== What is proved about these bytes ==",
-      (if L.proved then s!"{L.thm} (no hypotheses): the full statement CompileSound.Statement {comp}"
-       else s!"NOT PROVED for this target: {L.thm} would have the statement CompileSound.Statement {comp}"),
+      s!"{L.thm} ({L.hyp}): the {if L.hyp == "no hypotheses" then "full " else ""}statement CompileSound.Statement {comp}",
       s!"  {t.name} (Millipede/Top/Statement.lean). Lawfulness holds by construction: every lens, constructor",
       "  and split of the program carries a certificate that it agrees with the byte layout, which compile",
       "  checked (Exp.certified; Millipede.compile_lawful). With the program's safety, the bytes load, and",

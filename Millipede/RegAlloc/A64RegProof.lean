@@ -1082,7 +1082,7 @@ theorem selOps_ext {k c : Nat} (hk : k ≤ 10 ∧ c ≤ 14) (hpl : PlatOk pl) :
     (sel_memTail (lvo := lvo) (mb := mb) (P := P) (i := i) (pc := pc) (fn := fn) (Or.inl ⟨rfl, rfl, rfl⟩)).1 h
   sel_readMem P i pc fn x o p l b d h :=
     (sel_memTail (lvo := lvo) (mb := mb) (P := P) (i := i) (pc := pc) (fn := fn) (Or.inr ⟨rfl, rfl, rfl⟩)).1 h
-  cnt_writeMem P fn x o p l mv h := by
+  cnt_writeMem P fn x o p l mv _ h := by
     have e := (sel_memTail (lvo := none) (mb := mb) (pl := pl) (k := k) (c := c) (P := P) (i := 0) (pc := 0)
       (fn := fn) (x := x) (p := p) (Or.inl ⟨rfl, rfl, rfl⟩)).2 ⟨_, h, rfl, rfl⟩
     show (match selInstr k c mb none P 0 0 fn _ pl with
@@ -1090,7 +1090,7 @@ theorem selOps_ext {k c : Nat} (hk : k ≤ 10 ∧ c ≤ 14) (hpl : PlatOk pl) :
     rw [e]; dsimp only
     refine (len_trap _ _ _ _ hpl.pos.1).trans ?_
     erw [memAt_length, List.length_map, List.length_map]; rfl
-  cnt_readMem P fn x o p l mv h := by
+  cnt_readMem P fn x o p l mv _ h := by
     have e := (sel_memTail (lvo := none) (mb := mb) (pl := pl) (k := k) (c := c) (P := P) (i := 0) (pc := 0)
       (fn := fn) (x := x) (p := p) (Or.inr ⟨rfl, rfl, rfl⟩)).2 ⟨_, h, rfl, rfl⟩
     show (match selInstr k c mb none P 0 0 fn _ pl with

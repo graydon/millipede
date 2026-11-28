@@ -32,17 +32,17 @@ def instrs (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : Li
   match ins with
   | .call g args d =>
     if mb.abi then
-      match P.funs[g]?, (abiOps k c mb).argLd k c 0 (args.drop k) with
-      | some gf, some al => ((abiOps k c mb).callOps c d gf.ret.length al).length + 1 +
+      match P.funs[g]?, (abiOps k c mb pl).argLd k c 0 (args.drop k) with
+      | some gf, some al => ((abiOps k c mb pl).callOps c d gf.ret.length al).length + 1 +
           (1 + min k gf.frame)
       | _, _ => 0
-    else ((calls k c mb).callOps k c (calleeFrame P g) args (RegAlloc.Live.callKeep lvo P i pc g d args)
+    else ((calls k c mb pl).callOps k c (calleeFrame P g) args (RegAlloc.Live.callKeep lvo P i pc g d args)
       (RegAlloc.Live.liveIn lvo g 0)).length + 2
   | .ret =>
-    if mb.abi then (List.append (((abiOps k c mb).retLd k c fn.ret).getD [])
+    if mb.abi then (List.append (((abiOps k c mb pl).retLd k c fn.ret).getD [])
       (abiTail (Sel.frameW k c fn.frame) (abiSaveList k P fn))).length + Sel.CallOps.resFuel fn.ret.length
-    else (((calls k c mb).retLd k c fn.ret).getD [] ++ (calls k c mb).restores 0 (min k fn.frame) ++
-      (calls k c mb).tail (Sel.frameW k c fn.frame)).length +
+    else (((calls k c mb pl).retLd k c fn.ret).getD [] ++ (calls k c mb pl).restores 0 (min k fn.frame) ++
+      (calls k c mb pl).tail (Sel.frameW k c fn.frame)).length +
       Sel.CallOps.resFuel fn.ret.length
   | .ext "exit" true _ [.word a] => (ldTo k c .rdi a).length + 1 + pl.exitSteps
   | .ext "write" false x [.word a, .bytes _] =>
@@ -84,7 +84,7 @@ def instrsArr (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (T :
   match ins with
   | .call g args d =>
     if mb.abi then instrs k c mb lvo P i pc fn (.call g args d) pl
-    else ((calls k c mb).callOps k c (Lin.natAt frs g) args
+    else ((calls k c mb pl).callOps k c (Lin.natAt frs g) args
       (RegAlloc.Live.keepCall lvo i pc (Lin.natAt frs i) d (Lin.natAt rls g) args)
       (RegAlloc.Live.liveIn lvo g 0)).length + 2
   | ins => match Sel.jumpLabel ins with

@@ -28,9 +28,10 @@ Three theorems prove it for Millipede's compiler `compile`, with no hypotheses:
 `Millipede.compile_sound_rv64` at `rv64Linux`. `Millipede.compileWith_sound` and
 `Millipede.compileWith_sound_rv64` prove the statement on the Linux targets for every setting of
 the compiler's options, so they also cover code compiled with the optimisation passes or register
-allocation turned off. For arm64 macOS, `Millipede.compile_sound_macos` proves it for the default options. For x64 Windows it is false, because every failed call
-returns `2^64 - 1`, and a statement restricted to the oracles whose results the Windows
-functions can report is open.
+allocation turned off. For arm64 macOS, `Millipede.compile_sound_macos` proves it for the default options. For x64
+Windows the statement is false, because every failed call returns `2^64 - 1`, and
+`Millipede.compile_sound_windows` proves it for the default options and the oracles of
+`Oracle.WinResults`, whose result words are below `2^63` or equal to `2^64 - 1`.
 
 ## Programs, oracles and traces
 

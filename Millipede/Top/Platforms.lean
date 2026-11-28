@@ -2,7 +2,7 @@ module
 
 public import Millipede.Top.SoundA64
 public import Millipede.Object.Pe.Laws
-public import Millipede.Target.X64.WinInit
+public import Millipede.Target.X64.WinSys
 public import Millipede.Object.MachO.Laws
 public import Millipede.Target.A64.MacLibInit
 public import Millipede.Target.A64.MacLibCall
@@ -10,7 +10,7 @@ public import Millipede.Target.A64.MacLibCall
 @[expose] public section
 
 /-!
-# The Windows and macOS targets: what is proved and what is open
+# The soundness of the Windows and macOS targets
 
 `x64Windows` selects with the x64 selector on the Windows platform, whose system calls are calls
 of a routine that calls `ExitProcess`, `GetStdHandle`, `WriteFile` and `ReadFile` of kernel32.dll
@@ -33,11 +33,12 @@ On Windows `CompileSound.Statement` is false, because `WriteFile` and `ReadFile`
 as false and the routine then returns `2^64 - 1`, where the Linux model hands the program whatever
 result word the oracle gives. A program that exits with the result of a `write`, under an oracle
 that answers the `write` with `-9`, exits with status `-9` in the source and `-1` on the Windows
-model, which Tests/Platforms.lean checks. The routine also caps the length of a transfer at
-`2^31 - 1`. So the Windows statement holds only for oracles whose result words are below `2^63` or
-`2^64 - 1`, and for programs whose data region is shorter than `2^31` bytes, so that every buffer
-is shorter than the cap, and that restricted statement is open. The loader's state of a linked
-image is a start of the simulation on Windows as on macOS (`X64.Win.init_win`).
+model, which Tests/Platforms.lean checks. This module proves `compile_sound_windows`, which is
+that statement for the oracles of `Oracle.WinResults`, whose result words are below `2^63` or
+equal to `2^64 - 1`. The routine passes a length of at most `2^31 - 1` to `WriteFile` and
+`ReadFile`, and the selector refuses a program whose transfers could be longer, so the theorem
+needs no hypothesis on the data region. The proof rests on the same two facts as on macOS:
+`X64.Win.init_win` and `X64.Win.platOk_win`.
 -/
 
 namespace Millipede
@@ -76,18 +77,108 @@ theorem fmt_load_write {img : Image} {bs : List UInt8} {e : UInt64}
 
 end A64.MacLib
 
-/-- The soundness of the compiler for x64 Windows, the statement of `compile_sound` at
-`x64Windows` for programs whose data region is shorter than `2^31` bytes and for the oracles of
-`Oracle.WinResults`. -/
-def X64Windows.Sound.Statement : Prop :=
-  ∀ (p : Program) (b : ByteArray), compile p x64Windows = .ok b → p.Safe → p.memBytes < 2 ^ 31 →
+namespace X64.Win
+
+/-- From any start of the simulation on the Windows platform, the Windows machine running the code
+that the x64 selector selected for a lowered program never gets stuck, produces the source
+program's events, keeps its stack within the bound of the selected program and the routine's
+stack, and runs each reactor step within `p.stepSteps ω κ k` instructions, for the oracles of
+`Oracle.WinResults`, when the stack region has room for that bound. -/
+theorem run_of_init {k c : Nat} {mb : Sel.Flags} (hk : KC k c)
+    {p : Program} {fp : Flat.Prog} (hl : Flat.lower p = .ok fp) (hH : Flat.MemHyp p) {P' : Lin.Prog}
+    (L : RegAlloc.Lock (Lin.linearize fp p.memBytes) P' k c) {A : Asm.Prog arch}
+    (hA : select k c P' mb (plat {}) = .ok A) {C : Sel.Cert}
+    (hb : Sel.budgetOk (counts k c mb (RegAlloc.Live.of P') (plat {})) κ P' C = true)
+    {σ : String → Option UInt64} {lo N : Nat} {s₀ : State}
+    (hI : InitP (plat {}) k c P' A σ lo N s₀)
+    (hN : P'.stackBytes (X64.φ.words k c) + sysStack ≤ 8 * N) (ω : Oracle) (hQ : ω.WinResults) :
+    let m := Machine.run x64Windows s₀ ω
+    m.NeverStuck ∧ TraceEq m.trace (p.events ω) ∧
+      m.StackWithin (P'.stackBytes (X64.φ.words k c) + sysStack) ∧
+      m.StepsWithin (p.events ω) (fun k => p.stepSteps ω κ k) := by
+  have hwf := L.wf (Lin.lower_linearize_wf hl p.memBytes)
+  have hS : (pkgP (plat {}) k c mb P' A σ lo N).Laws := pkgP_laws hk platOk_win hA hwf hN
+  obtain ⟨h1, h2, h3⟩ := Sel.select_lower_sound (S' := pkgP (plat {}) k c mb _ A σ lo N) κ laws
+    hl hH L hS (pkgP_fits hA hI.1 hl) hI ω hQ
+  refine ⟨h1, h2, fun n s hn => ?_,
+    Sel.select_lower_cost (S' := pkgP (plat {}) k c mb _ A σ lo N) hl hH L hS (pkgP_fits hA hI.1 hl)
+      hb hI ω hQ⟩
+  obtain ⟨t, ht, rfl⟩ := Option.map_eq_some_iff.mp hn
+  show (s₀.regs.gpr .rsp - t.1.regs.gpr .rsp).toNat ≤ _
+  rw [hI.1.sp]
+  exact h3 n t ht
+
+/-- The selection of the Windows backend is the platform's selection with the start function as
+entry. -/
+theorem select_win {P : Lin.Prog} {AP : Asm.Prog arch} (h : (winBackend {}).select P = .ok AP) :
+    ∃ A, selectFb (Compile.x64K {}) (Compile.x64C {}) P ({} : Compile.Options).sel (plat {}) = .ok A ∧
+      startMain A = AP := by
+  have e : (winBackend {}).select P =
+      (selectFb (Compile.x64K {}) (Compile.x64C {}) P ({} : Compile.Options).sel (plat {})).map
+        startMain := rfl
+  rw [e] at h
+  revert h
+  cases selectFb (Compile.x64K {}) (Compile.x64C {}) P ({} : Compile.Options).sel (plat {}) with
+  | error => intro h; cases h
+  | ok A => intro h; cases h; exact ⟨A, rfl, rfl⟩
+
+/-- The Lin pass of the Windows backend, as a lock-step refinement at the register locations the
+selection on the Windows platform uses. -/
+def prep_lock (P : Lin.Prog) :
+    RegAlloc.Lock P (Compile.x64WinPrep {} {} P)
+      (kcUsed (Compile.x64K {}) (Compile.x64C {}) (Compile.x64WinPrep {} {} P)
+        ({} : Compile.Options).sel (plat {})).1
+      (kcUsed (Compile.x64K {}) (Compile.x64C {}) (Compile.x64WinPrep {} {} P)
+        ({} : Compile.Options).sel (plat {})).2 :=
+  Compile.prep_lock {} _ _ _ _ (fun _ h => kcUsed_of_ok h) rfl P
+
+/-- The compiler is sound for x64 Windows, for the oracles of `Oracle.WinResults`. -/
+theorem _root_.Millipede.compile_sound_windows (p : Program) (b : ByteArray)
+    (hc : compile p x64Windows = .ok b) (hs : p.Safe) :
     ∃ s₀, x64Windows.fmt.load b.data.toList = some s₀ ∧
       ∀ ω : Oracle, ω.WinResults →
         let m := Machine.run x64Windows s₀ ω
         m.NeverStuck ∧
         TraceEq m.trace (p.events ω) ∧
         m.StackWithin (p.stackBytes x64Windows.φ) ∧
-        m.StepsWithin (p.events ω) (fun k => p.stepCost k ω x64Windows.κ)
+        m.StepsWithin (p.events ω) (fun k => p.stepCost k ω x64Windows.κ) := by
+  obtain ⟨B, hB, -, q, hq, hb⟩ := Compile.compile_spec hc
+  have hreg : Backend.of? x64Windows {} = some (winBackend {}) := rfl
+  rw [hreg] at hB; cases hB
+  obtain ⟨fp, AP, obj, img, hm, hl, hA, hbud, ho, hk, hw⟩ := Compile.bytesOf_spec hb
+  obtain ⟨A, hA', rfl⟩ := select_win hA
+  have hL := checks_lawful hm
+  simp only [Compile.checks, Bool.and_eq_true] at hm
+  have hH : Flat.MemHyp q := Flat.MemHyp.of_checks hl hm.2 hL (Opt.Sim.safe hq hs)
+  have hst := Lin.lower_linearize_stackBytes_le x64Windows.φ hl q.memBytes
+  let P' := Compile.x64WinPrep {} {} (Lin.linearize fp q.memBytes)
+  let L := prep_lock (Lin.linearize fp q.memBytes)
+  let kc := kcUsed (Compile.x64K {}) (Compile.x64C {}) P' ({} : Compile.Options).sel (plat {})
+  have hkc : KC kc.1 kc.2 := by
+    obtain ⟨h1, h2⟩ := kcUsed_le (Compile.x64K {}) (Compile.x64C {}) P' ({} : Compile.Options).sel
+      (plat {})
+    have e1 : Compile.x64K {} ≤ X64.maxK := by unfold Compile.x64K; split <;> (try split) <;> omega
+    have e2 : Compile.x64C {} ≤ X64.maxC := by unfold Compile.x64C; split <;> omega
+    exact ⟨Nat.le_trans h1 e1, Nat.le_trans h2 e2⟩
+  have hw' : fmt.write img = .ok b.data.toList := hw
+  obtain ⟨e, he, σ, lo, N, hI0, hSN⟩ := init_win hA' ho hk (Nat.le_add_right _ _) hw'
+  obtain ⟨fn, hfn⟩ : ∃ fn, P'.funs[P'.main]? = some fn :=
+    ⟨_, List.getElem?_eq_getElem (Sel.select_spec (select_okP hA')).2.1⟩
+  refine ⟨_, fmt_load_write hw' he, fun ω hQ => ?_⟩
+  have hb : Sel.budgetOk (counts kc.1 kc.2 ({} : Compile.Options).sel (RegAlloc.Live.of P') (plat {}))
+      κ P' (Sel.potential (counts kc.1 kc.2 ({} : Compile.Options).sel (RegAlloc.Live.of P')
+        (plat {})) κ P').get = true := by
+    simp only [winBackend, budgetOk] at hbud; exact hbud
+  obtain ⟨h1, h2, h3, h4⟩ := run_of_init hkc hl hH L hA' hb hI0
+    (Nat.le_trans (Nat.le_of_eq rfl) hSN) ω hQ
+  refine ⟨h1, Opt.Sim.events hq ω ▸ h2,
+    Machine.Exec.StackWithin.mono h3 (Nat.le_trans (stackBytes_win hfn)
+      (Nat.le_trans (L.stackBytes φ) (Nat.le_trans hst (Opt.Sim.stackBytes_le hq)))), ?_⟩
+  rw [← Opt.Sim.events hq ω]
+  exact h4.mono fun k => Nat.le_trans (q.stepSteps_le_stepCost ω x64Windows.κ k)
+    (Opt.Sim.stepCost_le hq k ω)
+
+end X64.Win
 
 namespace A64.MacLib
 

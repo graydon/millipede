@@ -22,27 +22,6 @@ at the entry jumps to `main`.
 
 namespace Millipede.X64
 
-/-- The start state on a platform `pl`: `Init`, the memory invariant of `pl` and the bytes that
-its system calls write besides their own below every stack word, outside the data region and
-writable. -/
-def InitP (pl : Plat) (k c : Nat) (P : Lin.Prog) (A : Asm.Prog arch) (σ : String → Option UInt64)
-    (lo N : Nat) (m : State) : Prop :=
-  Init k c P A σ lo N m ∧ pl.sys σ m.mem ∧ ∀ i y, pl.scr σ lo (Sel.wa lo i) y → y.toNat < lo + 8 * i ∧
-    (∀ D, σ Sel.memSym = some D → y.toNat < D.toNat ∨ D.toNat + P.mem ≤ y.toNat) ∧
-    m.mem.writable y = true
-
-/-- A selection on platform `pl` is the shared driver's selection with the selector on `pl`. -/
-theorem select_okP {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog arch} {pl : Plat}
-    (h : select k c P mb pl = .ok A) :
-    Sel.select (selector k c mb (RegAlloc.Live.of P) pl (Sel.fnSym P.main) P) P = .ok A := by
-  unfold select at h; split at h
-  · cases h
-  · split at h
-    · cases h
-    · split at h
-      · exact h
-      · cases h
-
 namespace Win
 
 open Load
