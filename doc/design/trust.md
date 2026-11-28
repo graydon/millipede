@@ -39,7 +39,7 @@ which runs once and builds the root, and `step`, which then runs forever and upd
 each time. One run of `init` or of `step` is a reactor step, and the reactor steps are numbered
 from 0, which is `init`. A program stops only when it calls `exit`.
 
-A program affects the world only through extern calls, which today are the system calls
+A program affects the world only through extern calls, which are the system calls
 `read`, `write` and `exit`. An event is the record of one extern call: its name, its word
 arguments, the bytes of the buffers it reads, its result word and the bytes it writes. The trace
 of a run is the list of its events in order.
@@ -91,7 +91,7 @@ unless it gets stuck. The run has four properties, which hold for every oracle:
 
 The source trace `p.events ω` comes from the same meaning of the program that its function
 contracts describe. A property of the source trace that is proved for every oracle therefore
-also holds of the trace of the compiled code. The properties of source traces proved today are
+also holds of the trace of the compiled code. The properties of source traces proved are
 `p.noCalls`, which `mp program` proves for the capability classes a program does not hold, and
 the trace specifications of `hello` and `revchunks`, which `hello_behaviour` and
 `revProg_behaviour` (Millipede/Top/Behaviour.lean) state for every oracle and carry to the

@@ -11,12 +11,13 @@ are `UInt64` words, `UInt8` bytes and `Bool`s, and structures, enums and fixed-s
 them, including the arenas of the library. Every loop has a bound known before the program runs,
 which is a literal, a constant, the length of a slice or a combination of these, or such a bound
 capping a run-time value. No function calls itself, directly or through another, and nothing is
-allocated while the program runs. The program reaches the world only through the Linux system
-calls `read`, `write` and `exit`, so it cannot open files, use the network, read the clock or
+allocated while the program runs. The program reaches the world only through the system calls
+`read`, `write` and `exit`, so it cannot open files, use the network, read the clock or
 call C. Programs outside this class cannot be written, and the theorem says nothing about them.
 The theorem is proved for the Linux targets and for arm64 macOS. For x64
 Windows the open claim is restricted to oracles whose results the Windows functions can report,
-because every failed call there returns `2^64 - 1`.
+because every failed call there returns `2^64 - 1`, and to programs whose data region is shorter
+than `2^31` bytes, because `WriteFile` and `ReadFile` take a 32-bit length.
 
 ## Correctness is refinement of the source trace
 
@@ -25,7 +26,7 @@ same data and in the same order. It does not say what the source program should 
 separate theorem about `p.events`, the source trace, and only such a theorem tells a reader what
 the bytes do. Because the traces are equal, a property of the source trace proved for every
 oracle holds of every run of the compiled code. The following properties of source traces are
-proved today.
+proved.
 
 | program | property | theorem |
 |---|---|---|
@@ -151,9 +152,9 @@ checker and tested, and no theorem states them.
 ## Code size and speed
 
 The compiler favours code that is simple to prove over code that is small or fast. Against
-`gcc -O2` on the audit's filter `upper`, its code is 1.3 KB on x64 and 0.9 KB on arm64 against
-gcc's 0.24 KB, and it executes 1.7 (x64) and 1.9 (arm64) times as many instructions, 16 and 18
-per byte against gcc's 9.5. The slice's address and length are loaded from memory in every
+`gcc -O2` on the audit's filter `upper`, its code is 1.0 KB on x64 and 0.6 KB on arm64 against
+gcc's 0.24 KB, and it executes 2.0 (x64) and 1.8 (arm64) times as many instructions
+([../measurements.md](../measurements.md)). The slice's address and length are loaded from memory in every
 iteration. A load or
 store of the data region is one instruction on x64 and one or two on arm64, whose addresses are
 both absolute. A constructor of 64 bytes or more that fills an

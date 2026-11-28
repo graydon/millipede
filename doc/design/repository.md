@@ -45,7 +45,8 @@ prints what it skipped. There is no continuous-integration configuration, so the
 hand.
 
 The script-level tests are listed in `scripts/run-tests.sh`, which builds what every stage needs
-with one lake process and then runs the stages concurrently. A script that runs Lean code loads
+with one lake process, writes the images of the format servers and the HTTP server once with
+`scripts/gen-images.sh`, and then runs the stages concurrently. A script that runs Lean code loads
 the precompiled library with `--load-dynlib`, so the library's functions run natively rather than
 in the interpreter. The stages include the differential suites for each Linux target, the co-simulations of the instruction-set models, the encoder, ELF
 and Mach-O cross-checks, the system-linker runs of relocatable objects, and the end-to-end runs of the compiler driver. scripts/audit.sh checks that no

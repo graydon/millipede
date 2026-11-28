@@ -15,7 +15,6 @@ Optimisations keep the correctness theorem unchanged, and each can be turned off
 differential tests compare optimised and unoptimised binaries. The following remain:
 
 - keeping slice headers, byte temporaries and the binders of borrows out of memory;
-- on arm64, an access to a field without a separate addition of its offset;
 - bit-field instructions for fields smaller than a word;
 - constant propagation and check elimination driven by the analyser, which wait until the
   analyser's loop condition can be decided.

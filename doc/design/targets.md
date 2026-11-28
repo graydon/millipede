@@ -137,7 +137,8 @@ The x64 Windows target selects every program with the x64 selector on a platform
 call is `call mp_win_sys`, because Windows has no stable system-call numbers, so register
 allocation and the shape of every other block are those of Linux. That routine takes the Linux number and arguments and calls `ExitProcess`,
 `GetStdHandle`, `WriteFile` or `ReadFile` of kernel32.dll through the import address table, and it
-returns the count on success and `2^64 - 1` on any failure.
+returns the count on success and `2^64 - 1` on any failure. Those functions take a 32-bit
+length, so the selector refuses a `write` or `read` whose length may reach `2^31` bytes.
 
 The arm64 macOS target selects every program with the arm64 register selector on a platform whose
 system call is `bl mp_mac_sys`, so register allocation and the shape of every other block are
@@ -185,7 +186,13 @@ register whose value is dead after the call, unless the register belongs to a de
 holds an argument. A frame therefore does not grow when registers are used, so the stack bound is
 no larger with registers than without. The scratch registers that every block uses, `rax rcx` on x64, `x9` and `x15` to `x17` on arm64
 and `t0` to `t4` on RV64, hold no location, and neither do `r11`, which `syscall` destroys on
-hardware but not under qemu, and `x18`, which Apple platforms reserve.
+hardware but not under qemu, `x18`, which Apple platforms reserve, and `r15`.
+
+Under the option `Compile.Options.abi`, x64 calls use a standard convention instead. The caller
+passes argument word `i` in the register of caller-saved location `k + i` and receives the results
+in `rax`, `rdx`, `rcx`, `rsi`, `rdi`, `r8`, `r9` and `r10`, and the callee saves into its own
+frame the preserved registers its code writes and restores them before it returns. Its argument
+registers are not those of System V, and it keeps no frame record.
 
 ## Cost and frame models
 
@@ -228,9 +235,8 @@ The PE loader model checks every header field. The varying ones, such as the ent
 image base, the sizes, the section table and the import directories, are checked against the
 sections and imports the model reads. The fixed ones, such as the machine, the PE32+ magic, the
 alignments and the subsystem, must hold exactly the values the writer writes, so the laws alone
-cannot show that those values are right. Tests compare them with the PE/COFF specification and
-with files that lld-link makes.
-The model ignores the section names, the hints of the import names and the bytes of the import
+cannot show that those values are right, which tests compare with the PE/COFF specification and
+with files that lld-link makes. The model ignores the section names, the hints of the import names and the bytes of the import
 address table in the file, because Windows ignores them too. `load` leaves the headers and the
 import section unmapped, so it gives exactly the image's initial state, and a second model also
 maps them and fills the address table. No file has run on Windows. The files run under wine,
@@ -270,34 +276,13 @@ the one its executable is linked from, which is proved. What a system linker doe
 is not modelled and no theorem covers a program it links. Tests link the objects of three
 programs with GNU ld and ld.lld on both machines and compare the programs' behaviour with
 Millipede's own executables, and they link Millipede code with C objects. Only the entry symbol
-can be called from C, because compiled code uses its own calling convention.
+can be called from C, because compiled code uses its own calling convention, and the C
+conventions, calls to and from C and a driver option that writes relocatable objects are in
+[../roadmap.md](../roadmap.md).
 
 ## Adding a target
 
-Another target needs a `Target` value, which holds an ISA model with its laws, a system-call
-model, a format with its laws, a cost model and a frame model, and a backend. The backend needs a
-selector that gives the block of each Lin instruction and the entry sequence of each function, a
-proof that each block simulates its Lin instruction, the instruction counts that the budget check
-uses, an assembler with its laws, and linker settings. Nothing before instruction selection
-changes, and once the backend proves its laws the shared composition gives the correctness theorem.
-
-## Planned
-
-The C calling conventions of each platform, calls to and from C, and a driver option that writes
-ELF relocatable objects are not built; see [../roadmap.md](../roadmap.md).
-
-## Where this lives
-
-| item | location |
-|---|---|
-| `Target`, `Machine.run`; `Isa`, `Isa.Laws`; `Abi`, `Abi.linux` | Millipede/Target/Target.lean, Isa.lean, Abi.lean |
-| x64: `X64.isa`, `X64.linux`, `X64.κ`, `X64.φ`, selection | Millipede/Target/X64/ |
-| arm64: `A64.isa`, `A64.linux`, `A64.κ`, `A64.φ`; its selector with register locations | Millipede/Target/A64/, Millipede/RegAlloc/A64Reg.lean |
-| RV64: `RV64.isa`, `RV64.laws`, `RV64.linux`, `RV64.κ`, `RV64.Select.selectFb` | Millipede/Target/RV64/ |
-| RV32, Thumb-2, i386, 68020: `RV32.isa`, `Thumb.isa`, `X86.isa`, `M68k.isa` with `.laws` and `.linux`; ELF32: `Elf.rv32Linux`, `Elf.armLinux`, `Elf.i386Linux`, `Elf.m68kLinux` | Millipede/Target/RV32/, Thumb/, X86/, M68k/, Millipede/Object/Elf/Elf32.lean |
-| `x64Linux`, `arm64Linux`, `rv64Linux`, `x64Windows`, `arm64MacOS`, `backends` | Millipede/Top/Compile.lean |
-| x64 Windows: `X64.Win.windows`, `mp_win_sys` | Millipede/Target/X64/Windows.lean |
-| arm64 macOS: `A64.MacLib.macos`, `A64.MacLib.plat`, `mp_mac_sys`, the start sequence | Millipede/Target/A64/MacLib.lean, MacOS.lean |
-| `Format`, ELF writer and loader model | Millipede/Object/Format.lean, Millipede/Object/Elf/ |
-| PE32+ writer and loader model, `Pe.win64`; Mach-O writer, loader model and SHA-256 | Millipede/Object/Pe/, Millipede/Object/MachO/ |
-| `Image`, `link`; ELF relocatable objects, `Compile.objects` | Millipede/Object/Image.lean, Link.lean, Millipede/Object/ElfRel/ |
+Another target needs a `Target` value and a backend: a selector that gives the block of each Lin
+instruction and each function's entry, a proof that each block simulates its Lin instruction, the
+counts of the budget check, an assembler with its laws, and linker settings. Once the backend
+proves its laws, the shared composition gives the correctness theorem.

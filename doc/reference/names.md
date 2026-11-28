@@ -11,7 +11,7 @@ parameter or a precondition, and some names exist only for such functions.
 
 | name | what it is |
 |---|---|
-| `f.exp` | the Core term of the function, of type `Exp Γ t`, which the compiler reads |
+| `f.exp` | the Core term of the function, of type `Exp [] Γ t`, which the compiler reads |
 | `f` | the normal form, an ordinary Lean function that computes the same result |
 | `f.exp_run`, `f.exp_denoteM` | the equation between the monadic meaning of the term and `f`, for a pure and an effectful function |
 | `f.exp_denote` | the equation between the meaning of `f.exp` and `f` |

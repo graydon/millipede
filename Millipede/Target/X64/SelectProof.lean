@@ -1628,7 +1628,7 @@ theorem store8_low (m : Memory) (a v : UInt64) : store8 m a v.toUInt8.toUInt64 =
   simp only [store8, Memory.writeWord, natBytes, UInt8.toNat_toUInt64, UInt64.toNat_toUInt8]
   rw [show (2 : Nat) ^ 8 = 256 from rfl, Nat.mod_mod]
 
-/-- An immediate store of `v` to `[r15 + a + off]` stores `v` as `stW` would. -/
+/-- An immediate store of `v` to `[a + off]` stores `v` as `stW` would. -/
 theorem run_stImm {ω : Oracle} {k c : Nat} {mb : Sel.Flags} {w : Flat.Width} {v : UInt64}
     {o : Operand} {off : UInt64} {is : List Instr} (h : stImm k c mb w v o off = some is)
     {t : State} {Dm : UInt64} {M : Nat} {hp : Flat.Heap} {ad : UInt64}

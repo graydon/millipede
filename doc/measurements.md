@@ -67,26 +67,26 @@ against 4 with both in registers); `upper` runs 1,348 primitives a step.
 
 | program, target | executed mp | O1 | O2 | mp / O1 | code mp | O1 | mp / O1 | stack mp | O1 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| upper, x64 | 1,247,080 | 649,594 | 599,983 | 1.92 | 1,214 | 242 | 5.02 | 128 | 24 |
-| upper, arm64 | 1,383,737 | 713,079 | 671,194 | 1.94 | 864 | 248 | 3.48 | 160 | 0 |
+| upper, x64 | 1,213,276 | 649,594 | 599,983 | 1.87 | 1,008 | 242 | 4.17 | 88 | 24 |
+| upper, arm64 | 1,213,260 | 713,079 | 671,194 | 1.70 | 640 | 248 | 2.58 | 112 | 0 |
 | upper, rv64 | 1,140,555 | 583,032 | 578,935 | 1.96 | 616 | 216 | 2.85 | 112 | - |
-| revchunks, x64 | 88,632 | 22,806 | 21,528 | 3.89 | 947 | 246 | 3.85 | 112 | 16 |
-| revchunks, arm64 | 93,008 | 18,965 | 16,397 | 4.90 | 724 | 196 | 3.69 | 144 | 0 |
+| revchunks, x64 | 70,442 | 22,806 | 21,528 | 3.09 | 711 | 246 | 2.89 | 80 | 16 |
+| revchunks, arm64 | 70,698 | 18,965 | 16,397 | 3.73 | 468 | 196 | 2.39 | 96 | 0 |
 | revchunks, rv64 | 65,833 | 19,729 | 18,705 | 3.34 | 456 | 168 | 2.71 | 96 | - |
-| frame, x64 | 229,413 | 59,759 | 59,742 | 3.84 | 2,021 | 356 | 5.68 | 120 | 40 |
-| frame, arm64 | 318,460 | 62,700 | 59,601 | 5.08 | 1,592 | 344 | 4.63 | 144 | 0 |
+| frame, x64 | 122,790 | 59,759 | 59,742 | 2.05 | 1,344 | 356 | 3.78 | 48 | 40 |
+| frame, arm64 | 122,697 | 62,700 | 59,601 | 1.96 | 924 | 344 | 2.69 | 64 | 0 |
 | frame, rv64 | 100,834 | 53,400 | 50,289 | 1.89 | 792 | 368 | 2.15 | 64 | - |
-| kvsrv, x64 | 34,832 | 3,573 | 3,247 | 9.75 | 12,560 | 1,088 | 11.54 | 248 | 56 |
-| kvsrv, arm64 | 46,907 | 3,610 | 3,349 | 12.99 | 10,704 | 1,064 | 10.06 | 304 | 48 |
+| kvsrv, x64 | 33,566 | 3,573 | 3,247 | 9.39 | 11,431 | 1,088 | 10.51 | 208 | 56 |
+| kvsrv, arm64 | 35,044 | 3,610 | 3,349 | 9.71 | 7,544 | 1,064 | 7.09 | 256 | 48 |
 | kvsrv, rv64 | 33,169 | 3,528 | 2,598 | 9.40 | 6,900 | 908 | 7.60 | 256 | - |
-| httpd, x64 | 314,522 | 60,827 | 64,690 | 5.17 | 49,254 | 4,373 | 11.26 | 360 | 320 |
-| httpd, arm64 | 337,376 | 68,447 | 66,090 | 4.93 | 42,176 | 4,352 | 9.69 | 416 | 384 |
+| httpd, x64 | 247,359 | 60,827 | 64,690 | 4.07 | 58,505 | 4,373 | 13.38 | 312 | 320 |
+| httpd, arm64 | 231,826 | 68,447 | 66,090 | 3.39 | 41,660 | 4,352 | 9.57 | 384 | 384 |
 | httpd, rv64 | 355,626 | 61,949 | 65,838 | 5.74 | 65,052 | 5,720 | 11.37 | 528 | - |
-| httpd-mixed, x64 | 129,833 | 32,049 | 30,289 | 4.05 |  |  |  |  |  |
-| httpd-mixed, arm64 | 147,833 | 34,119 | 29,638 | 4.33 |  |  |  |  |  |
+| httpd-mixed, x64 | 93,412 | 32,049 | 30,289 | 2.91 |  |  |  |  |  |
+| httpd-mixed, arm64 | 89,469 | 34,119 | 29,638 | 2.62 |  |  |  |  |  |
 | httpd-mixed, rv64 | 132,458 | 30,080 | 31,050 | 4.40 |  |  |  |  |  |
 
-`upper` is 1.9 times `gcc -O1` on executed instructions on x64 and arm64, `revchunks`, `frame` and `httpd` are 3.8 to 5.2 times, and `kvsrv` is 9.8 and 13. On rv64 the ratios are 1.9 to 9.4 against clang. Code is 3.5 to 11.5 times larger than gcc's on x64 and arm64 and 2.2 to 11.4 times larger than clang's on rv64. The script also prints hyperfine's wall-clock for the x64 images, which varies between runs and is dominated by process start.
+`upper` is 1.7 to 1.9 times `gcc -O1` on executed instructions on x64 and arm64, `frame` 2.0 and 2.1 times, `revchunks` and `httpd` 3.1 to 4.1 times, and `kvsrv` 9.4 and 9.7. On rv64 the ratios are 1.9 to 9.4 against clang. Code is 2.4 to 13.4 times larger than gcc's on x64 and arm64 and 2.2 to 11.4 times larger than clang's on rv64. The script also prints hyperfine's wall-clock for the x64 images, which varies between runs and is dominated by process start.
 
 ## Register allocation
 

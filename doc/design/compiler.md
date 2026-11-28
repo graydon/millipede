@@ -7,7 +7,9 @@ in the order they run, what each stage is proved to do, and how those proofs com
 correctness theorem stated in [trust.md](trust.md).
 
 The compiler sees only closed, first-order terms. Generic code, modules and size parameters are
-written in Lean and are applied before the compiler runs.
+written in Lean and are applied before the compiler runs. A Core term may also call a function
+by its signature alone, whose body a library supplies, but `lower` accepts only calls that carry
+their callee's body, so only the Core inliner reads such a library.
 
 ## The pipeline
 
@@ -73,8 +75,9 @@ memory size. The Flat and Lin semantics take the address `D` as a parameter, and
 extern buffer outside the region gets stuck. The lowered main function starts with the
 instruction `base BP`, which writes `D` into the frame slot `BP`, so every address the lowered
 code forms is `BP` plus an offset or a pointer read from memory. The proofs of `lower` and
-`linearize` therefore hold for every `D` with `D + M < 2^64`. Selection fixes `D = 0` and
-selects `base x` as the move of `0` into `x`.
+`linearize` therefore hold for every `D` with `D + M < 2^64`. Selection takes for `D` the address
+of the zero-filled region `mp_mem` and selects `base x` as the load of that address, so a Lin
+address is the machine address.
 
 `hoist` turns a Flat program, which carries a callee's code at every call site, into a table with
 one function for each distinct callee, in which a call names a function of the table. Two calls
@@ -132,7 +135,11 @@ call preserves and the next `c` in registers a call destroys (caller-saved); the
 caller-saved register only to a value live across no call, and the selector refuses a program in
 which a caller-saved location is live after a call that does not define it (`Live.clobOk`). The allocator first tries, for a value, the register that its next use or definition needs, such
 as the result register of a call or the argument register of a system call. The
-numbers `k` and `c` are options whose defaults each target gives. Two values that copies make
+numbers `k` and `c` are options whose defaults each target gives. On x64 the option
+`Compile.Options.abi` selects calls under a standard convention, in which the caller passes the
+arguments in registers and each callee saves the preserved registers it writes, so the allocator
+gives parameter `i` the argument location `k + i` and the selector refuses a program in which a
+function reads at entry a location that is not an argument its callers pass. Two values that copies make
 equal may share a location, so the copies that the lowering emits select to no code, and the
 option `mpc --no-regalloc` turns the pass off. Before allocation, an operation by a right
 identity, such as `bor` by 0 or `mul` by 1, becomes a move, which steps exactly alike.
@@ -149,10 +156,9 @@ allocation, and the allocator then drops every move or operation whose value is 
 instructions. An operand in a register location is used in place, and any other operand is
 loaded into a scratch register. If the selector refuses a program with caller-saved locations, it
 selects it again with preserved ones only, and then with slot locations only. A load or store of
-the data region takes its address code and access form from the ISA. On every Linux target each
-function's entry puts the data region's address in a register that nothing else writes, and an
-access adds the Lin address to it, while `mpc --no-membase` makes every access compute its full
-address. A forward jump whose target the code reaches by falling through ticks, moves of a
+the data region uses the ISA's form of a register plus a displacement, such as `[a + off]` on
+x64, and `mpc --no-membase` makes every access compute its full address into a scratch register.
+A forward jump whose target the code reaches by falling through ticks, moves of a
 location to itself and other such jumps is selected as no code (`mpc --no-jumps` turns this
 off). A system call is selected as the target's trap, which on Linux is one instruction and on other
 platforms may be a call of a routine that calls library code.
@@ -182,16 +188,13 @@ more steps of the target, with a relation between their states preserved, and a 
 measure ensures that the target cannot match infinitely many source steps with no steps of its
 own. Forward simulations compose, and a forward simulation of a source that never gets stuck
 yields a target that never gets stuck and has the same trace. Every semantics here is
-deterministic, so the matched run is the target's only run, and no backward simulation is
-needed.
+deterministic, so no backward simulation is needed.
 
 Each simulation also relates the work counters, which is how the instruction bound reaches the
 machine. Flat and Lin count work in ticks, one per Core construct, weighted by the cost model, so
 the Flat counter equals the step count of Core's instrumented semantics exactly. A Lin-to-Lin
 pass is a refinement in which the rewritten program takes at most one step for each step of the
-source and advances its counter by no more than the source's step does. Allocation runs in
-lock-step with equal counters, and where the branch pass threaded a jump, the source takes the
-skipped jumps and ticks while the rewritten program waits.
+source and advances its counter by no more than the source's step does.
 
 The proof of each stage is as follows:
 
@@ -227,7 +230,7 @@ composition gives the full statement for that backend's target.
 
 ## Core optimisation passes
 
-Four passes rewrite Core terms before lowering. They run in a fixed order, and the list is
+Five passes rewrite Core terms before lowering. They run in a fixed order, and the list is
 repeated for two rounds so that a later pass can use what an earlier one exposed.
 
 - `inline` replaces a call by the callee's body, with the arguments substituted, when the callee
@@ -245,11 +248,13 @@ repeated for two rounds so that a later pass can use what an earlier one exposed
 - `dce` drops a `let` whose variable is unused and whose bound term has no effect, meaning no
   extern call, no write and nothing linear.
 - `strength` replaces unsigned division and remainder by a power of two with a shift and a mask.
+- `shortc` turns `a || b` and `a && b`, where `b` calls and writes nothing, into a conditional
+  that computes `b` only when `a` does not decide the result.
 
 Each pass is proved to keep the meaning of every term for every oracle, and to keep every
-obligation of the result implied by those of the input. The cost and stack bounds are not proved
-per pass. Instead, each pass's result is kept only when its bounds are no larger than its
-input's, and is discarded otherwise.
+obligation of the result implied by those of the input, and never to add steps to a run. The
+static cost and stack bounds are not proved per pass, so each pass's result is kept only when its
+bounds are no larger than its input's.
 
 The compiler applies the same checks to the optimised program as to the source. If the optimised
 program is refused, the compiler tries again with fewer passes, down to none, so an optimisation
@@ -288,21 +293,3 @@ Internal calls use a convention of Millipede's own, which is described with each
 [targets.md](targets.md). The shared selection layer uses an ISA's immediate forms where it has
 them, such as x64's sign-extended 32-bit immediates and arm64's `add`, `sub` and `cmp` with an
 immediate below 4096 and stores of zero from `xzr`.
-
-Every value that is not kept in frame slots or registers lives in byte memory, and an operation
-on it loads it into a scratch register, computes, and stores the result back.
-
-## Where this lives
-
-| item | location |
-|---|---|
-| `compile`, `compileWith`, `Compile.front`, `Compile.back`, `Backend`, the five backends | Millipede/Top/Compile.lean |
-| the compilation unit and its file, `UnitFile.read_write` | Millipede/Compile/Unit.lean, UnitFile.lean |
-| composition, `compile_sound_of_backend`, `Backend.Laws` | Millipede/Top/Sound.lean |
-| `Sem`, `FwdSim`, `TraceEq` | Millipede/Compile/Sem.lean |
-| Core passes, `Opt.Pass`, `Program.Sim` | Millipede/Opt/ |
-| `lower` and `Flat.lowerM_sound` | Millipede/Compile/Lower.lean, LowerSound.lean |
-| `linearize` and `Lin.linearize_sound` | Millipede/Compile/Linearize.lean, LinearizeProof.lean |
-| register allocation, `RegAlloc.lockOfCheck` | Millipede/RegAlloc/ |
-| selection skeleton, `Sel.select_lower_sound`, budget check | Millipede/Target/SelSim.lean, Budget.lean |
-| assembler, linker, ELF | Millipede/Compile/Assemble.lean, Millipede/Object/ |

@@ -4,11 +4,12 @@ This document describes how a Millipede program calls code outside itself and wh
 about the world that code belongs to. The oracle, the event trace, three Linux system calls and
 capability tokens are built, and the rest is a plan.
 
-## Extern calls today
+## Extern calls
 
 A program reaches the outside world only through extern calls, each declared with
-`mp extern`. The only externs today are the Linux system calls `read`, `write` and `exit`, which
-the compiled code makes directly with the kernel's convention. Two of the declarations in
+`mp extern`. The only externs are the system calls `read`, `write` and `exit`, which the
+compiled code makes directly with the kernel's convention on Linux and through a routine that
+calls the system library on Windows and macOS. Two of the declarations in
 Millipede/Top/Examples.lean show the form.
 
 ```lean

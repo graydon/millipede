@@ -13,21 +13,15 @@ a theorem proves it or when it is listed here.
   Checked by `#guard` in Tests/Witness.lean.
 - `X64Windows.Sound.Statement` — Millipede/Top/Platforms.lean — `compile_sound` for x64 Windows, for oracles whose result words are below `2^63` or `2^64 - 1` and programs whose data region is shorter than `2^31` bytes; the unrestricted statement is false because the routine returns `2^64 - 1` for every failure (Tests/Platforms.lean, `statusTrace`). The loader start (`X64.Win.init_win`) and the system-call law `Sel.Ops.SysCall` on the Windows platform (`X64.Win.sysCall_win`) are proved. The length laws `Sel.Ops.ExtLaws.len_write` and `len_mem` hold on the Windows platform (`X64.Win.len_write_win`, `X64.Win.len_mem_win`). Open: the x64 simulation cases and package stated for a platform other than Linux, including the oracle restriction in `Sel.StepOkAt` and `Sel.SimPkg.Laws` and the room of `sysStack` bytes below every frame. Tested by scripts/win-check.sh.
 - `Httpd.Amplify.Statement` — Examples/Httpd/Amplify.lean — that the server takes at most 10,000
-  steps per byte moved and 6,000 per extern call under `X64.κ`. It counts only the program's own
-  steps, so the work of the kernel inside `read` and `write` is not bounded by it. `Program.amplification_of_potential`
-  reduces it to a bound on each reactor step with a potential on the root. `findEnd`, `decAt`,
-  `InBuf.compact` and `InBuf.fill` have contracts by the bytes they examine or move
-  (Examples/Httpd/FindCost.lean, ReqCost.lean, FillCost.lean). Open: contracts of `parseReqLine` and
-  `routeAt` by the request line, then of `classify`, and the step bound. The bound on `parseHeaders`
-  charges 51,966 steps per byte, while a run that reads 947 bytes of five-byte header lines in one
-  `read` takes about 4,960 steps per byte of the request, so the step bound needs a tighter one.
-  Its static parts are too large: every search costs 3,835 steps per byte, because `clsHas` is
-  charged its costliest class, and each header line is charged 69,419 steps for the comparisons
-  with `Host`, `Content-Length`, `Connection`, `close` and `keep-alive` that run only when the
-  length matches. The step that answers a pipelined request of 27 bytes takes about 274,000 steps,
-  which those 27 bytes and the step's `write` pay for at 10,000 per byte, with 4% to spare.
-  Checked after every step of four runs by `#guard` in Tests/HttpdAmplify.lean, which need at most
-  4,549 steps per byte with 6,000 per call.
+  steps per byte moved and 6,000 per extern call under `X64.κ`, counting only the program's own
+  steps. `Program.amplification_of_potential` reduces it to a bound on each reactor step with a
+  potential on the root, and `findEnd`, `decAt`, `InBuf.compact` and `InBuf.fill` have contracts
+  by the bytes they examine or move (Examples/Httpd/FindCost.lean, ReqCost.lean, FillCost.lean).
+  Open: contracts of `parseReqLine` and `routeAt` by the request line, then of `classify`, and a
+  tighter bound on `parseHeaders`, which charges 51,966 steps per byte where a run takes about
+  4,960, because every search is charged its costliest class and each header line every name
+  comparison. Checked after every step of four runs by `#guard` in Tests/HttpdAmplify.lean, which
+  need at most 4,549 steps per byte with 6,000 per call.
 
 ## Still refused by `compile` (open)
 
@@ -55,7 +49,7 @@ Each of the following is described in the design or a plan and does not exist in
 
 Calls by signature: `Exp.call` and `Exp.callRef` over an `FMem` of the environment `Δ` have a meaning, a safety
 condition and a cost from `FEnv` and `CostEnv`, but `Exp.stackBytes` counts nothing for them, no pass emits them and
-the lowering does not accept them; every program today uses `callB` and `callRefB` at `Δ = []`. Inlining reads a
+the lowering does not accept them; every program uses `callB` and `callRefB` at `Δ = []`. Inlining reads a
 callee's body from the library and proves meaning, safety and steps (`Exp.inlineL`, Millipede/Opt/LibInline.lean),
 but these gaps remain over libraries:
 - no stack measure of a library exists, so inlining a call by signature has no stack theorem; it admits only bodies
@@ -69,15 +63,16 @@ but these gaps remain over libraries:
 
 Surface and tooling:
 - x64's standard convention, `Compile.Options.abi`, passes arguments in the registers of the
-  caller-saved locations and results in `rax rdx …`, and each callee saves the preserved registers
-  it writes. Its argument registers are not the System V ones, it keeps no frame record and does
-  not align `rsp`, because `rbp` and `r15` are still preserved locations. The allocator's entry
-  copies, `main`'s zeros and the argument limit (`Classes.entryCopy`, `Classes.argWords`) exist, but
-  `compile` does not turn them on with the option, so a program in which a parameter is live across
-  a call fails its argument check. Module compilation under the option (`mpc --abi`) refuses every
-  function of Tests/Sep/A.lean that has a parameter, `mix` included, at the check of the
-  convention's arguments, while `compileWith` accepts the whole program under the option; the cause
-  is not found, so modules-check has no case under the option.
+  caller-saved locations, not those of System V, keeps no frame record and does not align `rsp`,
+  because `rbp` is a preserved location. No backend turns on the allocator's entry copies, `main`'s
+  zeros or the argument limit (`Alloc.Classes.entryCopy`, `Alloc.Classes.argWords`,
+  `Live.abiCheck`), so under the option a program in which a parameter is live across a call fails
+  its argument check, and `main` gets no zeros when it starts with a conditional jump or is called.
+  arm64 and RV64 have no standard convention, and a result of more than `maxRet` words has no laws
+  in it. Module compilation under the option (`mpc --abi`) refuses every function of
+  Tests/Sep/A.lean that has a parameter, `mix` included, at the check of the convention's
+  arguments, while `compileWith` accepts the whole program under the option; the cause is not
+  found, so modules-check has no case under the option.
 - Three sources of sizes are not checked against `Word.max`: a size variable of a generic
   definition, which becomes a literal, the length of an array type `Arr T n`, and the symbolic
   bound of a loop over sizes. Literals, the checked primitives, conversions and `for` counters with
@@ -157,13 +152,6 @@ Optimisation:
   a location kept in it.
 
 Modules and brands:
-- No target uses the standard C calling convention of `Sel.AbiOps`, and a result of more than
-  `maxRet` words has no laws in it.
-- No backend turns on the entry copies, `main`'s zeros or the argument limit (`Alloc.Classes.entryCopy`,
-  `Alloc.Classes.argWords`, `Live.abiCheck`). `main` gets no zeros when it starts with a conditional
-  jump or is called, so `Live.entryIn` fails for such a `main` that reads a slot before writing it. `Live.entryIn`
-  allows `main` the same argument locations as every other function, although nothing passes
-  `main` arguments.
 - The analyser and the stack, cost and footprint figures exist only for closed definitions.
 - `compile` decides `Program.wf` of code over an implementation variable per instance.
 - An implementation variable that unification does not find must be named at the call, as in
