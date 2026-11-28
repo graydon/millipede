@@ -149,6 +149,9 @@ Optimisation:
 Modules and brands:
 - No target uses the standard C calling convention of `Sel.AbiOps`, and a result of more than
   `maxRet` words has no laws in it.
+- With the entry copies and `pinArgs`, `Live.entryIn` still fails on lowered programs whose `main`
+  reads a slot before writing it, relying on the zero frame, and on calls that pass more words
+  than there are argument locations, such as callProg's 19-word calls (Tests/RegAlloc.lean).
 - The analyser and the stack, cost and footprint figures exist only for closed definitions.
 - `compile` decides `Program.wf` of code over an implementation variable per instance.
 - An implementation variable that unification does not find must be named at the call, as in

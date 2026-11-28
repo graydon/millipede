@@ -181,11 +181,6 @@ theorem nopOk_agree {M M₁ : LocMap} {f g : Frame} {x : Nat} (v : UInt64) (hA :
   intro p hp
   rw [Frame.set_ne _ _ (h p hp).1]; exact hA p (h p hp).2
 
-/-- A move of a location to itself leaves the frame unchanged. -/
-theorem _root_.Millipede.Flat.Frame.set_self (g : Frame) (x : Nat) : g.set x (g x) = g := by
-  funext y; by_cases h : y = x
-  · subst h; simp
-  · rw [Frame.set_ne _ _ h]
 
 theorem cmpsOk_holds {M : LocMap} {f g : Frame} (hA : Agree M f g) :
     ∀ {cs cs' : List Lin.Cmp}, cmpsOk M cs cs' = true →
@@ -571,11 +566,11 @@ def lockOfCheck {k c : Nat} (h : check P P' maps = true) (hF : frameOk k c P P' 
     stackBytes := check_stackBytes h hF
     wf := fun _ => check_wf h }
 
-/-- The allocation pass is a lock-step refinement, whose stack bound is no larger in the frame
+/-- The checked allocation is a lock-step refinement, whose stack bound is no larger in the frame
 words of its classes. Its result is the checked allocation, or the source itself when the checker
 or the frame check refuses the allocator's proposal. -/
-def allocOrId_lock (cl : Alloc.Classes) (P : Lin.Prog) : Lock P (Alloc.allocOrId cl P) cl.k cl.c := by
-  unfold Alloc.allocOrId
+def checked_lock (cl : Alloc.Classes) (P : Lin.Prog) : Lock P (Alloc.checked cl P) cl.k cl.c := by
+  unfold Alloc.checked
   rcases Alloc.allocate cl P with ⟨P', maps, _⟩
   dsimp only
   split
@@ -583,5 +578,14 @@ def allocOrId_lock (cl : Alloc.Classes) (P : Lin.Prog) : Lock P (Alloc.allocOrId
     simp only [Bool.and_eq_true] at h
     exact lockOfCheck h.1 h.2
   · exact Lock.id P _ _
+
+/-- The allocation pass is a refinement, whose stack bound is no larger in the frame words of its
+classes: the entry copies, when they are on, followed by the checked allocation. -/
+def allocOrId_lock (cl : Alloc.Classes) (P : Lin.Prog) : Lock P (Alloc.allocOrId cl P) cl.k cl.c :=
+  if h : cl.entryCopy then
+    (by unfold Alloc.allocOrId Alloc.prepare; simp only [h, ite_true]
+        exact (EntryCopy.lock _ P).trans (checked_lock cl _))
+  else
+    (by unfold Alloc.allocOrId Alloc.prepare; simp only [h]; exact checked_lock cl P)
 
 end Millipede.RegAlloc

@@ -253,9 +253,9 @@ def lockAfter {P0 : Prog} {k c : Nat} (L : RegAlloc.Lock P0 P k c) (h : Renum P 
   init := let ⟨i, hi⟩ := L.init; ⟨i, _, hi, (h.lockStep hwf).init⟩
   step {_ _ _ _ _ _ _} hR hs := by
     obtain ⟨t, h₁, h₂⟩ := hR
-    rcases L.step h₁ hs with ⟨j, t', ht, h₁', hc⟩ | ⟨j, hlt, h₁'⟩
-    · obtain ⟨u', hu, h₂'⟩ := (h.lockStep hwf).step h₂ ht
-      refine .inl ⟨j, u', hu, ⟨t', h₁', h₂'⟩, ?_⟩
+    rcases L.step h₁ hs with ⟨j, t', n, hn, ht, h₁', hc⟩ | ⟨j, hlt, h₁'⟩
+    · obtain ⟨u', hu, h₂'⟩ := (h.lockStep hwf).run n h₂ ht
+      refine .inl ⟨j, u', n, hn, hu, ⟨t', h₁', h₂'⟩, ?_⟩
       rw [(h.lockStep hwf).clock h₂', (h.lockStep hwf).clock h₂]; exact hc
     · exact .inr ⟨j, hlt, t, h₁', h₂⟩
   world hR := by

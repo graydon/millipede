@@ -61,18 +61,6 @@ theorem mapOf_idMaps (lv : LiveSets) (i pc : Nat) :
 
 namespace Live
 
-/-- The untrusted live sets of a program, from the allocator's liveness of each function in index
-order, since a call uses the argument positions live at its callee's entry. -/
-def compute (P : Prog) : LiveSets := Id.run do
-  let rl := Lin.natAt P.retLens
-  let mut res : LiveSets := #[]
-  for fn in P.funs do
-    let entry := fun g => (res.getD g #[]).getD 0 []
-    let code := fn.code.toArray
-    let infos := (Array.range code.size).map fun pc => Alloc.info rl fn entry pc code[pc]!
-    res := res.push (Alloc.liveness infos)
-  return res
-
 /-- The validated live sets, which are `compute P` if the checker accepts it against `P` itself. -/
 def of (P : Prog) : Option LiveSets :=
   let c := compute P

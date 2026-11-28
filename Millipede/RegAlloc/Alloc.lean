@@ -1,6 +1,7 @@
 module
 
 public import Millipede.RegAlloc.Check
+public import Millipede.RegAlloc.EntryCopy
 
 @[expose] public section
 
@@ -238,6 +239,10 @@ structure Classes where
   is live at its entry, its web gets location `k + i` if that location is allowed for it, so a
   convention that passes argument `i` in caller-saved register `i` needs no move at entry. -/
   pinArgs : Nat := 0
+  /-- Whether a parameter `i < pinArgs` that is live after an instruction destroying location
+  `k + i` is first copied at its function's entry (`EntryCopy`), so that the parameter can keep
+  its argument location at entry and the copy takes another location. -/
+  entryCopy : Bool := false
 
 /-- The locations instruction `ins` destroys for a value live across it, which is the clobber set
 the selectors declare and `Live.clobOk` checks. -/
@@ -545,10 +550,54 @@ def allocate (cl : Classes) (P : Prog) : Prog × Array (Array LocMap) × List Fn
   let P' : Prog := { P with funs := res.toList.map (·.fn) }
   return (P', res.map (·.maps), res.toList)
 
-/-- The allocation pass, which returns the allocated program if the checker and the frame check
-at `cl`'s register locations accept it and `P` itself otherwise. -/
-def allocOrId (cl : Classes) (P : Prog) : Prog :=
+end Millipede.RegAlloc.Alloc
+
+namespace Millipede.RegAlloc.Live
+
+open Lin (Prog)
+
+/-- The untrusted live sets of a program, from the allocator's liveness of each function in index
+order, since a call uses the argument positions live at its callee's entry. -/
+def compute (P : Prog) : Array (Array (List Nat)) := Id.run do
+  let rl := Lin.natAt P.retLens
+  let mut res : Array (Array (List Nat)) := #[]
+  for fn in P.funs do
+    let entry := fun g => (res.getD g #[]).getD 0 []
+    let code := fn.code.toArray
+    let infos := (Array.range code.size).map fun pc => Alloc.info rl fn entry pc code[pc]!
+    res := res.push (Alloc.liveness infos)
+  return res
+
+end Millipede.RegAlloc.Live
+
+namespace Millipede.RegAlloc.Alloc
+
+open Lin (Instr Prog)
+
+/-- The parameters copied at the entry of each function of `P` under `cl`: slot `y < cl.pinArgs`
+when it is live at the entry and after an instruction that destroys location `cl.k + y`. -/
+def entryCopies (cl : Classes) (P : Prog) : Nat → List Nat :=
+  let lv := Live.compute P
+  let ys := (P.funs.zipIdx.map fun (fn, i) =>
+    let code := fn.code.toArray
+    let live := lv.getD i #[]
+    (List.range cl.pinArgs).filter fun y => (live.getD 0 []).contains y &&
+      (List.range code.size).any fun pc =>
+        (cl.kill code[pc]!).1.contains y && (live.getD (pc + 1) []).contains y).toArray
+  fun i => ys.getD i []
+
+/-- The program the allocator starts from: `P` with the entry copies of `cl` when
+`cl.entryCopy`, and `P` itself otherwise. -/
+def prepare (cl : Classes) (P : Prog) : Prog :=
+  if cl.entryCopy then EntryCopy.insert (entryCopies cl P) P else P
+
+/-- The checked allocation of `P`, or `P` itself if the checker or the frame check at `cl`'s
+register locations refuses the allocator's proposal. -/
+def checked (cl : Classes) (P : Prog) : Prog :=
   let (P', maps, _) := allocate cl P
   if check P P' maps && frameOk cl.k cl.c P P' then P' else P
+
+/-- The allocation pass: the checked allocation of the prepared program. -/
+def allocOrId (cl : Classes) (P : Prog) : Prog := checked cl (prepare cl P)
 
 end Millipede.RegAlloc.Alloc

@@ -59,6 +59,9 @@ the checks and runs as the source when each call scrambles the caller's location
 `Live.keepLive` and, for a callee whose entry set lies in the argument locations, the callee's
 locations outside them. Some callee's parameter lands in its argument location only when pinned,
 and scrambling the callee's frame without that check changes a run.
+With the entry copies on, a parameter read after a call is copied at its function's entry, its
+entry set then lies in the argument locations, and every allocation runs as the source; the copies
+without their jump targets moved (seeded bug 7) change a run.
 -/
 
 namespace Millipede.Tests.RegAlloc
@@ -420,5 +423,46 @@ def dropArg (P : Lin.Prog) : Lin.Prog :=
   (Live.of Q).isSome && !Live.argsOk (Live.of Q) Q && runLin Q 600 != runLin P 600
 #guard progs.all fun P => let Q := dropArg (Alloc.allocOrId clsPin P)
   runLin Q 600 == runLin P 600 || !Live.argsOk (Live.of Q) Q
+
+
+
+/-! ## Entry copies -/
+
+/-- The classes of `clsPin` with the entry copies on. -/
+def clsCopy : Alloc.Classes := { clsPin with entryCopy := true }
+
+/-- A program whose function 1 still reads its parameter after a call: it returns the parameter
+minus the call's result, skipping a tick when that is 0, and `main` then pays one or two ticks
+depending on the result. -/
+def acrossCall : Lin.Prog where
+  funs := [
+    { name := "id", frame := 12, code := [.ret], ret := [.slot 0] },
+    { name := "f", frame := 12, ret := [.slot 2], code := [
+        .call 0 [.slot 0] 1, .bin .sub 2 (.slot 0) (.slot 1), .jz (.slot 2) 4,
+        .tick .let_, .ret] },
+    { name := "main", frame := 12, ret := [], code := [
+        .mov 0 (.imm 5), .call 1 [.slot 0] 1, .jz (.slot 1) 4, .tick .let_, .tick .let_,
+        .jmp 5] }]
+  main := 2
+  mem := 0
+
+/-- Seeded bug 7: the entry copies of `cp` without moving the jump targets. -/
+def insertBug (cp : Nat → List Nat) (P : Lin.Prog) : Lin.Prog :=
+  { P with funs := P.funs.mapIdx fun i fn =>
+      { fn with code := (EntryCopy.ysOf cp P i fn).map (fun y => .bin .add y (.slot y) (.imm 0)) ++
+          fn.code } }
+
+-- The parameter of `f` is live after a call, so it is copied at the entry, and only with the copy
+-- does every entry set lie in the argument locations. The allocation runs as the source.
+#guard Alloc.entryCopies clsCopy acrossCall 1 == [0]
+#guard !Live.entryIn 6 4 (Live.of (Alloc.allocOrId clsPin acrossCall)) &&
+  Live.entryIn 6 4 (Live.of (Alloc.allocOrId clsCopy acrossCall))
+#guard (acrossCall :: progs).all fun P =>
+  runLin (Alloc.allocOrId clsCopy P) 600 == runLin P 600 &&
+  kilEvents (Alloc.allocOrId clsCopy P) 600 == runLin P 600
+-- With the entry copies off, the allocation is the one without them.
+#guard progs.all fun P => (Alloc.allocOrId clsPin P).funs == (Alloc.allocOrId { clsCopy with entryCopy := false } P).funs
+-- Seeded bug 7 changes the run.
+#guard runLin (insertBug (Alloc.entryCopies clsCopy acrossCall) acrossCall) 600 != runLin acrossCall 600
 
 end Millipede.Tests.RegAlloc

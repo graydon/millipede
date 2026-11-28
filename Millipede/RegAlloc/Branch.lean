@@ -1717,7 +1717,7 @@ def lockOfCheck (h : check P P' FS = true) : Lock P P' 0 0 where
     | zero =>
       cases hH
       obtain ⟨m, w, t', ht, hm, hI', hA', hclk⟩ := step_sync (checked_of h) hI hA hs
-      exact .inl ⟨m, t', ht, ⟨w, hm, hI', hA'⟩, by omega⟩
+      exact .inl ⟨m, t', 1, Nat.one_pos, Sem.run_one ht, ⟨w, hm, hI', hA'⟩, by omega⟩
     | succ n =>
       exact .inr ⟨n, Nat.lt_succ_self n, _, hH.step hs, hI,
         ⟨hA.fn, hA.pc, hA.stack, hA.mem, hA.world, hA.frame⟩⟩
