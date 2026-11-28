@@ -46,10 +46,11 @@ structure Module where
 def Holds (σ : String → Option UInt64) (Ctx : Memory → Prop) (e : Export) : Prop :=
   ∃ a, σ e.name = some a ∧ Spec Ctx e.sig a e.mean
 
-/-- Module `M` meets its contract: under every symbol assignment, in every context that keeps
-its code loaded through stores, if each import meets its contract then each export does. -/
+/-- Module `M` meets its contract: under every symbol assignment, in every context that some
+memory satisfies and that keeps its code loaded through stores, if each import meets its contract
+then each export does. -/
 def ModuleSound (M : Module) : Prop :=
-  ∀ (σ : String → Option UInt64) (Ctx : Memory → Prop), Stable Ctx →
+  ∀ (σ : String → Option UInt64) (Ctx : Memory → Prop), Stable Ctx → (∃ m, Ctx m) →
     (∀ m, Ctx m → M.asm.Loaded σ m ∧ m.WxorX) →
     (∀ e ∈ M.imps, Holds σ Ctx e) → ∀ e ∈ M.exps, Holds σ Ctx e
 
@@ -75,16 +76,17 @@ theorem Ordered.imp : ∀ {avail : List Export} {ms : List Module}, Ordered avai
 
 /-- Linked in order after functions that meet their contracts, modules that each meet theirs
 make every export meet its contract, in any context that keeps all their code loaded. -/
-theorem link_specs {σ : String → Option UInt64} {Ctx : Memory → Prop} (hst : Stable Ctx) :
+theorem link_specs {σ : String → Option UInt64} {Ctx : Memory → Prop} (hst : Stable Ctx)
+    (hne : ∃ m, Ctx m) :
     ∀ (ms : List Module) (avail : List Export),
       (∀ m, Ctx m → ∀ M ∈ ms, M.asm.Loaded σ m ∧ m.WxorX) → (∀ M ∈ ms, ModuleSound M) →
       Ordered avail ms → (∀ e ∈ avail, Holds σ Ctx e) → ∀ M ∈ ms, ∀ e ∈ M.exps, Holds σ Ctx e
   | [], _, _, _, _, _ => by simp
   | M :: ms, avail, hl, hs, ⟨hi, ho⟩, ha => by
     have hM : ∀ e ∈ M.exps, Holds σ Ctx e :=
-      hs M List.mem_cons_self σ Ctx hst (fun m h => hl m h M List.mem_cons_self)
+      hs M List.mem_cons_self σ Ctx hst hne (fun m h => hl m h M List.mem_cons_self)
         fun e he => ha e (hi e he)
-    have ih := link_specs hst ms (avail ++ M.exps)
+    have ih := link_specs hst hne ms (avail ++ M.exps)
       (fun m h N hN => hl m h N (List.mem_cons_of_mem _ hN))
       (fun N hN => hs N (List.mem_cons_of_mem _ hN)) ho
       fun e he => (List.mem_append.1 he).elim (ha e) (hM e)
@@ -144,7 +146,7 @@ theorem link_sound {p : Program} {ms : List Module} {E : Module} {P : Asm.Prog M
   have hst : Stable Ctx := stable_loaded P σ
   have hl : ∀ m, Ctx m → ∀ M ∈ ms, M.asm.Loaded σ m ∧ m.WxorX :=
     fun m h M hM => ⟨loaded_sub h.1 (hfuns M hM) (hdata M hM), h.2⟩
-  have hall := link_specs hst ms [] hl hs ho (by simp)
+  have hall := link_specs hst ⟨_, st.loaded, st.wx⟩ ms [] hl hs ho (by simp)
   obtain ⟨f, hf, hfn⟩ := hmain
   refine ⟨_, (Elf.x64Linux_laws Millipede.X64.linux).load_write img _ hw, fun ω => ?_⟩
   refine hent σ Ctx hst (hl · · E hE) (fun e he => ?_) _ ⟨st.loaded, st.wx⟩
@@ -213,18 +215,32 @@ theorem link_sound_one {p : Program} {fp : Flat.Prog} {k c : Nat} {P' : Lin.Prog
 
 /-! ## The contract of each function of a selected program -/
 
+/-- Frame `f` holds argument word `j` of `vs` in location `k + L[j]`, where `L` lists the
+caller-saved locations of the argument registers, as the allocator pins parameters under the
+standard convention. -/
+def ArgsAt (k : Nat) (vs : List UInt64) (f : Flat.Frame) : Prop :=
+  ∀ j (h : j < vs.length), f (k + Compile.x64Args.getD j 0) = vs[j]
+
+/-- What the Lin call of function `g` of `P'` answers: from a frame with the argument words in
+their pinned locations, the outcome and the clock with which it returns, with the data region at
+`D`. -/
+def linAnswers (k : Nat) (D : UInt64) (P' : Lin.Prog) (g : Nat) : Answers :=
+  fun ω _ vs h w o clk => ∃ f, ArgsAt k vs f ∧ LinReturns Millipede.X64.κ D P' ω g f h w o clk
+
 /-- The signature under which function `g` of the selected program `P'` is called with `q`
-argument words, the last of them the region base, and may write the whole data region at `D`. -/
-def linSig (k c : Nat) (P' : Lin.Prog) (fn : Lin.Fn) (g q : Nat) (D : UInt64) : Sig :=
+argument words, the last of them the region base, may write the whole data region at `D`, and
+executes within `cost`. -/
+def linSig (k c : Nat) (P' : Lin.Prog) (fn : Lin.Fn) (g q : Nat) (D : UInt64) (cost : Cost) : Sig :=
   { args := q, rets := fn.ret.length,
     stack := (Lin.needs (Millipede.X64.φ.words k c) P'.funs).getD g 0, memNeed := 0,
-    data := fun _ => [(D, P'.mem)], cost := 0, base := .arg (q - 1) }
+    data := fun _ => [(D, P'.mem)], cost, base := .arg (q - 1) }
 
 /-- Each function of a program compiled as a whole under the standard convention meets the
 contract with the meaning of its Lin code: called from outside the program by the System V call,
 with its argument words in the argument locations the allocator pinned, it returns the words, heap
 and world of its Lin call, within the Lin call's ticks plus a constant of the function. The
-region base is the last argument word, as the compiler passes it today. -/
+region base is the last argument word, as the compiler passes it today. The signature's bound is
+the Lin call's clock plus that constant. -/
 def SelectAbi.Statement : Prop :=
   ∀ (p : Program) (fp : Flat.Prog) (k c : Nat) (P' : Lin.Prog) (mb : Sel.Flags)
     (A : Asm.Prog Millipede.X64.arch) (C : Sel.Cert),
@@ -235,13 +251,26 @@ def SelectAbi.Statement : Prop :=
     ∀ g fn, P'.funs[g]? = some fn → g ≠ P'.main → fn.ret.length ≤ 2 → ∃ cg : Nat,
     ∀ (σ : String → Option UInt64) (D a : UInt64) (q : Nat), σ Sel.memSym = some D →
     σ (Sel.fnSym g) = some a → 0 < q → q ≤ 6 →
-    ∀ (ω : Oracle) (args : List UInt64) (s : MState Regs) (f : Flat.Frame) (o : Outcome) (clk : Nat),
-      A.Loaded σ s.mem → s.mem.WxorX → Pre (linSig k c P' fn g q D) a args s →
-      (∀ j (h : j < args.length), f (k + Compile.x64Args.getD j 0) = args[j]) →
-      LinReturns Millipede.X64.κ D P' ω g f s.mem.bytes s.world o clk →
-      ∃ n s' c', msem.run ω (s, 0) n = some (s', c') ∧ c' ≤ clk + cg ∧
-        (∀ i, i < n → ∃ t, msem.run ω (s, 0) i = some t ∧
-          (s.regs.gpr .rsp - t.1.regs.gpr .rsp).toNat ≤ (linSig k c P' fn g q D).stack) ∧
-        (if o.world.halted then s'.world = o.world else Post (linSig k c P' fn g q D) args s s' o)
+      Meets (fun m => A.Loaded σ m ∧ m.WxorX)
+        (linSig k c P' fn g q D ((linAnswers k D P' g).cost cg)) a (linAnswers k D P' g) cg
+
+/-- Under `SelectAbi.Statement`, each function of a program compiled as a whole meets the contract
+with the meaning of its Lin call wherever that call returns from every entry. -/
+theorem SelectAbi.spec (H : SelectAbi.Statement) {p : Program} {fp : Flat.Prog} {k c : Nat}
+    {P' : Lin.Prog} {mb : Sel.Flags} {A : Asm.Prog Millipede.X64.arch} {C : Sel.Cert}
+    (ha : mb.abi = true) (hm : Compile.checks p = true) (hl : Flat.lower p = .ok fp) (hs : p.Safe)
+    (hk : Millipede.X64.KC k c) (L : RegAlloc.Lock (Lin.linearize fp p.memBytes) P' k c)
+    (hA : Millipede.X64.select k c P' mb = .ok A)
+    (hb : Sel.budgetOk (Millipede.X64.counts k c mb (RegAlloc.Live.of P')) Millipede.X64.κ P' C = true)
+    {g : Nat} {fn : Lin.Fn} (hg : P'.funs[g]? = some fn) (hmain : g ≠ P'.main)
+    (hr : fn.ret.length ≤ 2) : ∃ cg : Nat,
+    ∀ (σ : String → Option UInt64) (D a : UInt64) (q : Nat), σ Sel.memSym = some D →
+    σ (Sel.fnSym g) = some a → 0 < q → q ≤ 6 →
+    (linAnswers k D P' g).Total (fun m => A.Loaded σ m ∧ m.WxorX)
+      (linSig k c P' fn g q D ((linAnswers k D P' g).cost cg)) a →
+    Spec (fun m => A.Loaded σ m ∧ m.WxorX) (linSig k c P' fn g q D ((linAnswers k D P' g).cost cg))
+      a (linAnswers k D P' g).mean := by
+  obtain ⟨cg, hcg⟩ := H p fp k c P' mb A C ha hm hl hs hk ⟨L⟩ hA hb g fn hg hmain hr
+  exact ⟨cg, fun σ D a q hD ha' hq hq' ht => (hcg σ D a q hD ha' hq hq').spec rfl ht⟩
 
 end Millipede.Comp.X64

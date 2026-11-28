@@ -50,6 +50,18 @@ a theorem proves it or when it is listed here.
   them nor writes above its return address, and the data region holds the outcome's bytes. The
   frame relation also bounds the stack with `Lin.Chain`, which counts an import by its stub's
   frame, while the statement's bound counts it by its declared stack.
+- `Comp.X64.OpenAbi.Statement` — Millipede/Link/ModuleOf.lean —
+  that each exported function of a module compiled on its own under `--abi` meets the x64 calling
+  contract with the meaning of its open Lin call, in which each call of an import runs the import's
+  contract. `Comp.X64.moduleSound_of_meets` proves `ModuleSound` of the module from it when every
+  open call returns. It is the module form of `SelectAbi.Statement`, and its proof needs that
+  statement's missing pieces together with `CallSym.Statement` for each call of an import. Its
+  meaning puts the data region at the region base that the caller passes, so the proof must also
+  show that a function compiled on its own reads and writes the data region only through that base.
+  A module whose imports do not all resolve to exports of the modules before it, or that imports a
+  function returning more than two words, which `moduleOf` does not export, is outside it. The
+  link leaves out the objects of functions that the entry does not reach, so applying `link_sound`
+  to the modules also needs `moduleOf` restricted to the functions the link keeps.
 
 ## Still refused by `compile` (open)
 

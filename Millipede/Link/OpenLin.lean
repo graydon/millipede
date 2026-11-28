@@ -93,6 +93,16 @@ abbrev osem (κ : CostModel) (D : UInt64) (P : Lin.Prog) (I : List Imp) : Sem wh
   events s := s.world.events
   clock s := s.clock
 
+/-- The open call of function `g` of `P`, whose functions below `I.length` are the imports `I`,
+from frame `f`, heap `h` and world `w` ends with outcome `o` after ticks worth `clk`, as
+`LinReturns` says of a Lin call. -/
+def OReturns (κ : CostModel) (D : UInt64) (P : Lin.Prog) (I : List Imp) (ω : Oracle) (g : Nat)
+    (f : Frame) (h : Heap) (w : World) (o : Outcome) (clk : Nat) : Prop :=
+  ∃ n s, (osem κ D P I).run ω (linEntry g f h w) n = some s ∧ s.clock = clk ∧ s.mem = o.bytes ∧
+    s.world = o.world ∧
+    (s.world.halted = true ∨ ∃ fn, s.stack = [] ∧ P.funs[s.fn]? = some fn ∧
+      fn.code[s.pc]? = some .ret ∧ o.rets = fn.ret.map (·.eval s.frame))
+
 theorem impAt_eq_some {P : Lin.Prog} {I : List Imp} {s : State} {im : Imp} {args : List Operand}
     {d : Nat} : impAt P I s = some (im, args, d) ↔
       ∃ fn g, P.funs[s.fn]? = some fn ∧ fn.code[s.pc]? = some (.call g args d) ∧ I[g]? = some im := by

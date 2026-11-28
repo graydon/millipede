@@ -155,3 +155,4 @@ public import Tests.A64Abi
 public import Tests.RV64Abi
 public import Tests.CExtern
 public import Tests.OpenLin
+public import Tests.ModuleOf
