@@ -29,21 +29,17 @@ a theorem proves it or when it is listed here.
 - `Comp.X64.SelectAbi.Statement` — Millipede/Link/X64Link.lean — that each function of a program
   compiled as a whole under `mpc --abi` meets the x64 calling contract with the meaning of its Lin
   code when it is called from outside the program with argument words that cover the locations
-  its entry reads. The run itself is proved: from a state that `X64.ExtEntry` describes, the call
-  reaches the caller's return address with `rsp` restored, the returned words in `rax rdx`, the
-  register locations and the data region as Lin leaves them, within the entry sequence, the
-  certified potential of the function's entry, the Lin clock and eight instructions
-  (`X64.call_ext`). Three facts that the contract's `Post` asks for are not carried by the frame
-  relation: that bytes outside the data region and the stack region are unchanged, that a
-  preserved register which is no location is never written, and that permissions are kept. Three
-  facts that `X64.ExtEntry` needs are not in `Pre`: that the return-address word is writable and
-  below `2^47`, which every Linux caller's stack satisfies and which belongs in `Pre`, and that the
-  data region lies below the stack region, which the Linux loader guarantees and which is a
-  hypothesis about placement rather than about the caller. The budget certificate must also give
-  the function's entry a potential, and `budgetOk` checks only the positions it certifies. The
-  compile passes the
-  region base as the last argument word, and a function C may call gets an entry stub that loads
-  it, so the statement reads the base from that word.
+  its entry reads and its entry has a certified potential. `Comp.X64.SelectAbi.of_foot`
+  (Millipede/Link/X64Call.lean) proves it from `X64.CallExtFoot.Statement`, so only that
+  statement's footprint is missing.
+- `X64.CallExtFoot.Statement` — Millipede/Target/X64/AbiExt.lean — that the run `X64.call_ext`
+  proves also ends, unless the world halted, with each preserved register that is no location
+  holding its entry value and with every byte outside the data region and below the stack region
+  or in the return address's word as it was. The frame relation carries neither fact: the x64
+  register invariant is `True`, so the selected code's writes to `rax r10 r11`, the location
+  registers and the result registers are not shown to avoid `rbx … r15` beyond the locations, and
+  the memory laws show that a stack store leaves bytes below the region unchanged and a data store
+  bytes above it, but nothing keeps bytes above the region or outside the data region below it.
 
 - `Comp.X64.CallSym.Statement` — Millipede/Link/CallSym.lean — that a call of a function of another
   module, from a machine state related to the Lin state at the call, runs the call block and the
@@ -58,12 +54,6 @@ a theorem proves it or when it is listed here.
 - That compiled programs meet the two hypotheses of `X64.abi_align` (Millipede/Target/X64/AbiAlign.lean),
   that every called function contains `ret` and `main` does not, is not proved, so `rsp` alignment at
   calls holds for compiled code only through those hypotheses.
-- `Comp.X64.StubSpec.Statement` — Millipede/Link/X64Stub.lean — that the entry stub of a function
-  that meets the x64 calling contract meets it with one argument word fewer, the data region as the
-  region base and two more instructions. Missing are the runs of the stub's `lea` and `jmp` from the
-  bytes that loading puts at its symbol, the entry condition of the function built from the stub's,
-  and the composition of the two runs. Checked by scripts/elfrel-check.sh, where C calls a
-  compiled function through its stub.
 - `Comp.X64.OpenAbi.Statement` — Millipede/Link/ModuleOf.lean —
   that each exported function of a module compiled on its own under `--abi` meets the x64 calling
   contract with the meaning of its open Lin call, in which each call of an import runs the import's

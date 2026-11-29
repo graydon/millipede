@@ -229,11 +229,11 @@ def linAnswers (k : Nat) (D : UInt64) (P' : Lin.Prog) (g : Nat) : Answers :=
 
 /-- The signature under which function `g` of the selected program `P'` is called with `q`
 argument words, the last of them the region base, may write the whole data region at `D`, and
-executes within `cost`. -/
+executes within `cost`. The data region is a static of the image, so it lies below the stack. -/
 def linSig (k c : Nat) (P' : Lin.Prog) (fn : Lin.Fn) (g q : Nat) (D : UInt64) (cost : Cost) : Sig :=
   { args := q, rets := fn.ret.length,
     stack := (Lin.needs (Millipede.X64.φ.words k c) P'.funs).getD g 0, memNeed := 0,
-    data := fun _ => [(D, P'.mem)], cost, base := .arg (q - 1) }
+    data := fun _ => [(D, P'.mem)], cost, base := .arg (q - 1), low := [(D, P'.mem)] }
 
 /-- Every location that function `g` of `P'` reads at its entry is the pinned location of one of
 the first `q` argument words. -/
@@ -247,7 +247,9 @@ with its argument words in the argument locations the allocator pinned, it retur
 and world of its Lin call, within the Lin call's ticks plus a constant of the function. The
 region base is the last argument word, as the compiler passes it today. The signature's bound is
 the Lin call's clock plus that constant. The function is called with `q` argument words, and every
-location it reads at its entry holds one of them, so the words fix the Lin call's result. -/
+location it reads at its entry holds one of them, so the words fix the Lin call's result. The
+budget certificate gives the function's entry a potential, and the constant of the bound is that
+potential plus the length of the function's entry sequence. -/
 def SelectAbi.Statement : Prop :=
   ∀ (p : Program) (fp : Flat.Prog) (k c : Nat) (P' : Lin.Prog) (mb : Sel.Flags)
     (A : Asm.Prog Millipede.X64.arch) (C : Sel.Cert),
@@ -255,7 +257,8 @@ def SelectAbi.Statement : Prop :=
     Millipede.X64.KC k c → Nonempty (RegAlloc.Lock (Lin.linearize fp p.memBytes) P' k c) →
     Millipede.X64.select k c P' mb = .ok A →
     Sel.budgetOk (Millipede.X64.counts k c mb (RegAlloc.Live.of P')) Millipede.X64.κ P' C = true →
-    ∀ g fn, P'.funs[g]? = some fn → g ≠ P'.main → fn.ret.length ≤ 2 → ∃ cg : Nat,
+    ∀ g fn, P'.funs[g]? = some fn → g ≠ P'.main → fn.ret.length ≤ 2 → (C g 0).isSome = true →
+    ∃ cg : Nat,
     ∀ (σ : String → Option UInt64) (D a : UInt64) (q : Nat), σ Sel.memSym = some D →
     σ (Sel.fnSym g) = some a → 0 < q → q ≤ 6 → EntryArgs k P' g q →
       Meets (fun m => A.Loaded σ m ∧ m.WxorX)
@@ -270,14 +273,14 @@ theorem SelectAbi.spec (H : SelectAbi.Statement) {p : Program} {fp : Flat.Prog} 
     (hA : Millipede.X64.select k c P' mb = .ok A)
     (hb : Sel.budgetOk (Millipede.X64.counts k c mb (RegAlloc.Live.of P')) Millipede.X64.κ P' C = true)
     {g : Nat} {fn : Lin.Fn} (hg : P'.funs[g]? = some fn) (hmain : g ≠ P'.main)
-    (hr : fn.ret.length ≤ 2) : ∃ cg : Nat,
+    (hr : fn.ret.length ≤ 2) (hC : (C g 0).isSome = true) : ∃ cg : Nat,
     ∀ (σ : String → Option UInt64) (D a : UInt64) (q : Nat), σ Sel.memSym = some D →
     σ (Sel.fnSym g) = some a → 0 < q → q ≤ 6 → EntryArgs k P' g q →
     (linAnswers k D P' g).Total (fun m => A.Loaded σ m ∧ m.WxorX)
       (linSig k c P' fn g q D ((linAnswers k D P' g).cost cg)) a →
     Spec (fun m => A.Loaded σ m ∧ m.WxorX) (linSig k c P' fn g q D ((linAnswers k D P' g).cost cg))
       a (linAnswers k D P' g).mean := by
-  obtain ⟨cg, hcg⟩ := H p fp k c P' mb A C ha hm hl hs hk ⟨L⟩ hA hb g fn hg hmain hr
+  obtain ⟨cg, hcg⟩ := H p fp k c P' mb A C ha hm hl hs hk ⟨L⟩ hA hb g fn hg hmain hr hC
   exact ⟨cg, fun σ D a q hD ha' hq hq' he ht => (hcg σ D a q hD ha' hq hq' he).spec rfl ht⟩
 
 

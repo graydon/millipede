@@ -74,6 +74,9 @@ structure Sig where
   /-- a bound on the instructions the call executes, as a function of its entry -/
   cost : Cost
   base : Base := .r15
+  /-- address ranges that lie below the call's stack bytes at every entry, such as the module's
+  statics: Linux maps an executable's data below the stack of every thread -/
+  low : List (UInt64 × Nat) := []
 
 /-- A signature fits the registers: at most six argument words and at most two result words. -/
 def Sig.Fits (sg : Sig) : Prop := sg.args ≤ 6 ∧ sg.rets ≤ 2
@@ -113,6 +116,14 @@ structure Pre (sg : Sig) (m : UInt64) (args : List UInt64) (s : MState Regs) : P
   argv : ∀ i (h : i < args.length), s.regs.gpr (argReg i) = args[i]
   /-- the return address is readable at `[rsp]` -/
   ret : ∃ ra, s.mem.readWord (s.regs.gpr .rsp) 8 = some ra
+  /-- the return address is writable, as it is in the stack that the caller's `call` pushed it
+  onto -/
+  retW : ∀ i, i < 8 → s.mem.writable (s.regs.gpr .rsp + UInt64.ofNat i) = true
+  /-- the stack bytes do not wrap, and the return address lies below `2^47`, the top of a Linux
+  process's user addresses -/
+  top : sg.stack ≤ (s.regs.gpr .rsp).toNat ∧ (s.regs.gpr .rsp).toNat + 8 ≤ 2 ^ 47
+  /-- the ranges `sg.low` lie below the stack bytes -/
+  low : ∀ r ∈ sg.low, r.1.toNat + r.2 + sg.stack ≤ (s.regs.gpr .rsp).toNat
   /-- the owned and the stack bytes are readable and writable -/
   rw : ∀ a, sg.Owned (sg.baseOf s.regs) args a ∨ sg.Scratch (s.regs.gpr .rsp) a →
     s.mem.readable a = true ∧ s.mem.writable a = true
@@ -143,7 +154,8 @@ abbrev msem : Sem := Asm.msem Millipede.X64.isa Millipede.X64.linux
 
 /-- The code at `m` meets signature `sg` with meaning `F` in memories that satisfy `Ctx`. From
 every entry state, the machine runs without getting stuck, with `rsp` at most `sg.stack` bytes
-below its entry value, to a state within the instructions that `sg.cost` gives for that entry.
+below the caller's `rsp` before the call, so that the return address counts as Lin counts it, to a
+state within the instructions that `sg.cost` gives for that entry.
 That state is the return with the meaning's outcome or, when the meaning's world has halted, a halted state with that world. -/
 def Spec (Ctx : Memory → Prop) (sg : Sig) (m : UInt64) (F : Meaning) : Prop :=
   ∀ (ω : Oracle) (args : List UInt64) (s : MState Regs), Ctx s.mem → Pre sg m args s →
@@ -151,7 +163,7 @@ def Spec (Ctx : Memory → Prop) (sg : Sig) (m : UInt64) (F : Meaning) : Prop :=
     ∃ n s' c, msem.run ω (s, 0) n = some (s', c) ∧
       c ≤ sg.cost ω (sg.baseOf s.regs) args s.mem.bytes s.world ∧
       (∀ i, i < n → ∃ t, msem.run ω (s, 0) i = some t ∧
-        (s.regs.gpr .rsp - t.1.regs.gpr .rsp).toNat ≤ sg.stack) ∧
+        (s.regs.gpr .rsp + 8 - t.1.regs.gpr .rsp).toNat ≤ sg.stack) ∧
       (if o.world.halted then s'.world = o.world else Post sg args s s' o)
 
 /-- A relation between a call's entry and what it returns: from the oracle, the region base, the
@@ -167,7 +179,7 @@ def Meets (Ctx : Memory → Prop) (sg : Sig) (m : UInt64) (R : Answers) (cg : Na
     Pre sg m args s → R ω (sg.baseOf s.regs) args s.mem.bytes s.world o clk →
     ∃ n s' c, msem.run ω (s, 0) n = some (s', c) ∧ c ≤ clk + cg ∧
       (∀ i, i < n → ∃ t, msem.run ω (s, 0) i = some t ∧
-        (s.regs.gpr .rsp - t.1.regs.gpr .rsp).toNat ≤ sg.stack) ∧
+        (s.regs.gpr .rsp + 8 - t.1.regs.gpr .rsp).toNat ≤ sg.stack) ∧
       (if o.world.halted then s'.world = o.world else Post sg args s s' o)
 
 open Classical in

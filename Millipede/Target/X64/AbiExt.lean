@@ -179,15 +179,15 @@ theorem sim_entryExt (ha : mb.abi = true) (hsel : select k c P mb = .ok A) {g : 
     · show (if x < k + c then m₃.regs.gpr (loc k x) else _) = frameAt k c lo m₃ (N - (W + 1)) x
       rfl
 
-/-- How a run entered by an outside caller ends: in a halted world equal to Lin's, or at the
-caller's return address `ra` with the stack pointer at the top `N` of the stack region, the world
-Lin returns with, the returned words of the function `fn` that returns in `rax` and `rdx`, the
+/-- How a run of function `g` entered by an outside caller ends: in a halted world equal to Lin's,
+or, with Lin back in `g`, at the caller's return address `ra` with the stack pointer at the top `N`
+of the stack region, the world Lin returns with, `g`'s returned words in `rax`, `rdx` and on, the
 caller's value `regs x` in the register of each location `x < k`, and Lin's memory in the data
 region. -/
-def ExtEnd (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (σ : String → Option UInt64) (lo N : Nat)
+def ExtEnd (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (σ : String → Option UInt64) (lo N g : Nat)
     (ra : UInt64) (regs : Nat → UInt64) (s : Lin.State) (t : State) : Prop :=
   if s.world.halted then t.world = s.world else
-    ∃ fn, P.funs[s.fn]? = some fn ∧ t.regs.rip = ra ∧ t.regs.gpr .rsp = wa lo N ∧
+    ∃ fn, s.fn = g ∧ P.funs[s.fn]? = some fn ∧ t.regs.rip = ra ∧ t.regs.gpr .rsp = wa lo N ∧
       t.world = s.world ∧
       (∀ i, i < fn.ret.length →
         t.regs.gpr ((abiOps k c mb).resR i) = (fn.ret.map (Flat.Operand.eval s.frame)).getD i 0) ∧
@@ -217,7 +217,7 @@ theorem run_ext (ha : mb.abi = true) (hk : KC k c) (hsel : select k c P mb = .ok
     ∃ e t, M.run ω (m, cy) e = some t ∧
       (t.2 : Int) + s₀.clock ≤ cy + Sel.pot P Ct s₀ + s.clock + 8 ∧
       RunAll ω (SpBound (conv k c mb {} (.ext g ra regs)) P lo N) (m, cy) e ∧
-      ExtEnd k c mb P σ lo N ra regs s t.1 := by
+      ExtEnd k c mb P σ lo N g ra regs s t.1 := by
   have hS := extPkg_laws (σ := σ) (lo := lo) hk hsel hwf hB
   have hM' : (extPkg k c mb P A σ lo N (.ext g ra regs)).Match s₀ m :=
     ⟨u₀, hu₀, fn₀, f₀, a₀, j₀, hM⟩
@@ -257,7 +257,7 @@ theorem run_ext (ha : mb.abi = true) (hk : KC k c) (hsel : select k c P mb = .ok
       push_cast
       omega
     · simp only [ExtEnd, hrunning, Bool.false_eq_true, ite_false]
-      refine ⟨fn, by rw [← hfu]; exact hMu.hfn, hpc, hsp, by rw [hwt, hMu.world, hwu], fun i hi => ?_,
+      refine ⟨fn, by have h := hMu.chain; rw [hstu] at h; exact hfu.symm.trans h, by rw [← hfu]; exact hMu.hfn, hpc, hsp, by rw [hwt, hMu.world, hwu], fun i hi => ?_,
         fun x hx => hregs x hx, ?_⟩
       · rw [← hretu]; exact hres i hi
       · obtain ⟨D, hD, hDlo, hrel⟩ := hMu.data
@@ -306,7 +306,7 @@ theorem call_ext (ha : mb.abi = true) (hk : KC k c) (hsel : select k c P mb = .o
         s.clock + 8 ∧
       RunAll ω (SpBound (conv k c mb {} (.ext g (word m₀.mem lo (N - 1))
         (fun x => m₀.regs.gpr (loc k x)))) P lo N) (m₀, cy) e ∧
-      ExtEnd k c mb P σ lo N (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (loc k x)) s t.1 := by
+      ExtEnd k c mb P σ lo N g (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (loc k x)) s t.1 := by
   obtain ⟨m₁, f, j, L, hregs, hM⟩ := sim_entryExt ha hsel hg hB hE (ω := ω) cy
   have hneed : (conv k c mb {} (.ext g (word m₀.mem lo (N - 1))
       (fun x => m₀.regs.gpr (loc k x)))).need P ≤ 8 * N := hB
@@ -354,6 +354,45 @@ theorem call_ext (ha : mb.abi = true) (hk : KC k c) (hsel : select k c P mb = .o
       rw [hd, hneed']
       omega
     · exact spBound_of_match hM (Nat.le_refl _) (matchAt_room hM).1 (h.trans hM.sp)
+
+/-- Machine state `t` keeps what a call of function `g` from outside the program leaves to its
+caller, compared with the entry state `m₀`, unless its world has halted. It holds the entry value
+in each preserved register `preg y` that is no location, because `k ≤ y`, and the entry byte at
+every address outside the data region and outside the words of the stack region below the return
+address. -/
+def ExtFoot (k : Nat) (P : Lin.Prog) (σ : String → Option UInt64) (lo N : Nat) (m₀ t : State) :
+    Prop :=
+  t.world.halted = false →
+    (∀ y, k ≤ y → y < maxK → t.regs.gpr (preg y) = m₀.regs.gpr (preg y)) ∧
+    ∀ D, σ memSym = some D → ∀ a : UInt64, ¬ Memory.InRange D P.mem a →
+      (a.toNat < lo ∨ lo + 8 * (N - 1) ≤ a.toNat) → t.mem.bytes a = m₀.mem.bytes a
+
+/-- The run of `call_ext` also keeps what the call leaves to its caller: with the hypotheses of
+`call_ext`, a run with its conclusions ends in a state that `ExtFoot` relates to the entry state.
+The selected code writes only the scratch registers, the location registers and the registers of
+returned words, and it stores only to the stack region and the data region, but the simulation
+does not carry either fact from one related state to the next. -/
+def CallExtFoot.Statement : Prop :=
+  ∀ (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (A : Asm.Prog arch) (σ : String → Option UInt64)
+    (lo N : Nat) (κ : CostModel) (Ct : Sel.Cert) (g : Nat) (fn : Lin.Fn) (v : Int) (ω : Oracle)
+    (m₀ : State) (fr : Flat.Frame) (d : Nat) (s : Lin.State) (cy : Nat),
+    mb.abi = true → KC k c → select k c P mb = .ok A → P.Wf →
+    Sel.budgetOk (counts k c mb (RegAlloc.Live.of P)) κ P Ct = true → P.funs[g]? = some fn →
+    (Lin.needs (φ.words k c) P.funs).getD g 0 ≤ 8 * N → Ct g 0 = some v →
+    ExtEntry k c mb P A σ lo N g m₀ →
+    (∀ x, RegAlloc.Live.liveIn (RegAlloc.Live.of P) g 0 x = true →
+      x < k + c ∧ fr x = m₀.regs.gpr (loc k x)) →
+    (Lin.sem κ ((conv k c mb).base σ) P).run ω ⟨g, 0, fr, [], m₀.mem.bytes, m₀.world, 0⟩ d =
+      some s →
+    (s.world.halted = true ∨
+      ∃ fn, s.stack = [] ∧ P.funs[s.fn]? = some fn ∧ fn.code[s.pc]? = some .ret) →
+    ∃ e t, M.run ω (m₀, cy) e = some t ∧
+      (t.2 : Int) ≤ cy + ((entrySub k c mb fn).length + (Sel.abiSaveList k P fn).length) + v +
+        s.clock + 8 ∧
+      RunAll ω (SpBound (conv k c mb {} (.ext g (word m₀.mem lo (N - 1))
+        (fun x => m₀.regs.gpr (loc k x)))) P lo N) (m₀, cy) e ∧
+      ExtEnd k c mb P σ lo N g (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (loc k x)) s t.1 ∧
+      ExtFoot k P σ lo N m₀ t.1
 
 end Call
 
