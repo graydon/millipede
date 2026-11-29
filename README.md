@@ -6,6 +6,10 @@ Most of this repo is written by an LLM. If this offends, close the tab and move 
 
 This readme is written by a human.
 
+## News
+
+Updated 2026-11-29: See [NEWS.md](NEWS.md) for the latest updates and changes. Development is ongoing.
+
 ## Overview
 
 This is an experiment in trying to answer the question "what should programming languages look like in the LLM era?" Meaning: a time when LLMs are the target program-writing audience, and also the threat model, and also the language implementers. 
@@ -61,7 +65,7 @@ I am not providing this as a suggestion for anyone to rush out and use (it's slo
 - Language surface reference: [doc/reference/surface.md](doc/reference/surface.md)
 - Language tutorial: [doc/guide/tutorial.md](doc/guide/tutorial.md)
 
-Note: the tutorial is messy, and the worked example quite trivial. The language is mostly meaningful in terms of its restrictions and missing features; there's nothing exciting about it from an expressivity perspective. I wouldn't bother reading it unless you're morbidly curious, it reads mostly like Lean do-notation with some Rust-isms thrown in. Humans aren't the target audience for writing Millipede programs anyways.
+Note: the tutorial is messy, and the worked example in it quite trivial. The language is mostly meaningful in terms of its restrictions and missing features; there's nothing exciting about it from an expressivity perspective. I wouldn't bother reading it unless you're morbidly curious, it reads mostly like Lean do-notation with some Rust-isms thrown in. Humans aren't the target audience for writing Millipede programs anyways.
 
 If you're just wondering what it looks like, here's a snippet from the library:
 
@@ -79,6 +83,8 @@ do
   else r
 ```
 
+There's now a more involved example in [Examples/Httpd](Examples/Httpd).
+
 There should really be nothing surprising in the language.
 
 ## Prior art
@@ -93,15 +99,19 @@ When costs change, it can change which techniques make sense.
 
 ## Cost and complexity
 
-Writing this used 1 week of Fable 5.2 time driving mostly Opus 5.5 agents driving Lean on a macbook air M4 laptop.
+I bought 1 month of "ultra" time on Anthropic's platform, which is USD $200. I intend to let this run until the end of that month.
+If the project shows promising results within that month, I may consider extending the subscription.
 
-As a quarter-month worth of a USD $200/mo "ultra" subscription -- 100% of weekly quota was used -- it feels fair to call it USD $50 of compute. Plus or minus whatever arithmetic you apply to Anthropic's subsidized subscription rates.
+First week was used for initial experiments and setup, with Fable 5.2 driving Opus 5.5 agents driving Lean on a macbook air M4 laptop.
 
-Human supervision / intervention time was about 6 hours total. Mostly I just checked in at the beginning and end of each day.
+Second week used (and subsequent weeks will likely continue to use) Opus 5.5 driving Opus and Sonnet agents driving Lean on a wider
+dual-Xeon workstation, able to make faster progress with more parallel work streams.
 
-The codebase weighs in at roughly:
-  - 60kloc of Lean
-    - 2000-ish definitions
-    - 3000-ish theorems
-  - 13kloc of comments
-  - 15kloc of tests
+Human supervision / intervention time is about 6 hours a week. Mostly I just check in at the beginning and end of each day.
+
+The codebase currently weighs in at roughly:
+  - 100kloc of Lean
+    - 4000-ish definitions
+    - 5000-ish theorems
+  - 22kloc of comments
+  - 25kloc of tests
