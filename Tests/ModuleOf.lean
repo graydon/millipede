@@ -8,11 +8,14 @@ meta import Millipede.Link.ModuleOf
 /-!
 # Tests for the imports of a contract module
 
-An import enters a module's open semantics through `Export.imp`, which reads the callee's region
-base where its contract does and charges the bound that the contract gives for the call's entry.
+An import enters a module's open semantics through `Export.imp`, which picks the contract's
+argument words out of the Lin call's words, word `j` from the location `k + x64Args[j]`, reads the
+callee's region base where its contract does and charges the bound that the contract gives for the
+call's entry.
 The suite uses an export `echo` whose meaning returns its region base and whose bound grows with
 its argument words and its base, and an export `keep` that takes its base in `r15`. A call of
-`echo` with the caller's base 7 and argument words `[3, 99]` returns 99 and costs 101, and a call
+`echo` with the caller's base 7 and argument words `[3, 99]`, in the Lin words of locations 3 and 4
+when no location is preserved and 4 and 5 when one is, returns 99 and costs 101, and a call
 of `keep` returns the caller's base. An import that passed the caller's base in place of the
 argument word returns 7 and costs 9, which the first two checks catch.
 
@@ -38,12 +41,17 @@ def keep : Export :=
              cost := fun _ _ _ _ _ => 0, base := .r15 },
     mean := fun _ b _ h w => { rets := [b], bytes := h, world := w } }
 
-example (ω : Oracle) (h : Flat.Heap) (w : World) : (echo.imp.mean ω 7 [3, 99] h w).rets = [99] :=
+example (ω : Oracle) (h : Flat.Heap) (w : World) :
+    ((echo.imp 0).mean ω 7 [0, 0, 0, 3, 99] h w).rets = [99] := rfl
+
+example (ω : Oracle) (h : Flat.Heap) (w : World) :
+    (echo.imp 0).cost ω 7 [0, 0, 0, 3, 99] h w = 101 := rfl
+
+example (ω : Oracle) (h : Flat.Heap) (w : World) :
+    (echo.imp 1).cost ω 7 [0, 0, 0, 0, 3, 99] h w = 101 := rfl
+
+example (ω : Oracle) (h : Flat.Heap) (w : World) : ((keep.imp 0).mean ω 7 [0, 0, 0, 3] h w).rets = [7] :=
   rfl
-
-example (ω : Oracle) (h : Flat.Heap) (w : World) : echo.imp.cost ω 7 [3, 99] h w = 101 := rfl
-
-example (ω : Oracle) (h : Flat.Heap) (w : World) : (keep.imp.mean ω 7 [3] h w).rets = [7] := rfl
 
 #guard (resolve [echo, keep] { (default : Mod.Sig) with name := "echo" }).name == "echo"
 #guard (resolve [echo, keep] { (default : Mod.Sig) with name := "keep" }).name == "keep"

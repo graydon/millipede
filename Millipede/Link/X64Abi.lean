@@ -153,8 +153,8 @@ executed. -/
 abbrev msem : Sem := Asm.msem Millipede.X64.isa Millipede.X64.linux
 
 /-- The code at `m` meets signature `sg` with meaning `F` in memories that satisfy `Ctx`. From
-every entry state, the machine runs without getting stuck, with `rsp` at most `sg.stack` bytes
-below the caller's `rsp` before the call, so that the return address counts as Lin counts it, to a
+every entry state, the machine runs without getting stuck, with `rsp` at every state of the run,
+the last included, at most `sg.stack` bytes below the caller's `rsp` before the call, so that the return address counts as Lin counts it, to a
 state within the instructions that `sg.cost` gives for that entry.
 That state is the return with the meaning's outcome or, when the meaning's world has halted, a halted state with that world. -/
 def Spec (Ctx : Memory → Prop) (sg : Sig) (m : UInt64) (F : Meaning) : Prop :=
@@ -162,7 +162,7 @@ def Spec (Ctx : Memory → Prop) (sg : Sig) (m : UInt64) (F : Meaning) : Prop :=
     let o := F ω (sg.baseOf s.regs) args s.mem.bytes s.world
     ∃ n s' c, msem.run ω (s, 0) n = some (s', c) ∧
       c ≤ sg.cost ω (sg.baseOf s.regs) args s.mem.bytes s.world ∧
-      (∀ i, i < n → ∃ t, msem.run ω (s, 0) i = some t ∧
+      (∀ i, i ≤ n → ∃ t, msem.run ω (s, 0) i = some t ∧
         (s.regs.gpr .rsp + 8 - t.1.regs.gpr .rsp).toNat ≤ sg.stack) ∧
       (if o.world.halted then s'.world = o.world else Post sg args s s' o)
 
@@ -178,7 +178,7 @@ def Meets (Ctx : Memory → Prop) (sg : Sig) (m : UInt64) (R : Answers) (cg : Na
   ∀ (ω : Oracle) (args : List UInt64) (s : MState Regs) (o : Outcome) (clk : Nat), Ctx s.mem →
     Pre sg m args s → R ω (sg.baseOf s.regs) args s.mem.bytes s.world o clk →
     ∃ n s' c, msem.run ω (s, 0) n = some (s', c) ∧ c ≤ clk + cg ∧
-      (∀ i, i < n → ∃ t, msem.run ω (s, 0) i = some t ∧
+      (∀ i, i ≤ n → ∃ t, msem.run ω (s, 0) i = some t ∧
         (s.regs.gpr .rsp + 8 - t.1.regs.gpr .rsp).toNat ≤ sg.stack) ∧
       (if o.world.halted then s'.world = o.world else Post sg args s s' o)
 

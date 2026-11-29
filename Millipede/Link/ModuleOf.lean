@@ -95,7 +95,7 @@ noncomputable def sig (I : List Imp) (j : Nat) (fn : Lin.Fn) : Sig :=
 
 /-- The export of the module's own function `j` with code `fn`, with the imports `imps`. -/
 noncomputable def exp (imps : List Export) (j : Nat) (fn : Lin.Fn) : Export :=
-  ⟨P.name j, P.sig (imps.map Export.imp) j fn, (P.answers (imps.map Export.imp) j).mean⟩
+  ⟨P.name j, P.sig (imps.map (Export.imp P.k)) j fn, (P.answers (imps.map (Export.imp P.k)) j).mean⟩
 
 /-- The exports of the module, with the imports `imps`. -/
 noncomputable def exps (imps : List Export) : List Export :=
@@ -194,15 +194,15 @@ function of the module is the one computed before it and the stack of an import 
 its contract declares together with its return address. -/
 theorem Part.sig_stack (P : Part) {imps : List Export} (hI : imps.length = P.base) {j : Nat}
     {fn : Lin.Fn} (hj : P.ps.p[j]? = some fn) :
-    (P.sig (imps.map Export.imp) j fn).stack =
-      Lin.fnNeed P.φ ((needsOpen P.φ (imps.map Export.imp) (viewP P.out P.ps)).take (P.base + j)) fn ∧
+    (P.sig (imps.map (Export.imp P.k)) j fn).stack =
+      Lin.fnNeed P.φ ((needsOpen P.φ (imps.map (Export.imp P.k)) (viewP P.out P.ps)).take (P.base + j)) fn ∧
     ∀ g e, imps[g]? = some e →
-      (needsOpen P.φ (imps.map Export.imp) (viewP P.out P.ps)).getD g 0 = e.sig.stack + 8 := by
+      (needsOpen P.φ (imps.map (Export.imp P.k)) (viewP P.out P.ps)).getD g 0 = e.sig.stack + 8 := by
   refine ⟨?_, fun g e he => ?_⟩
-  · have h := needsOpen_get P.φ (I := imps.map Export.imp) (P := viewP P.out P.ps)
+  · have h := needsOpen_get P.φ (I := imps.map (Export.imp P.k)) (P := viewP P.out P.ps)
       (g := P.base + j) (by simp [hI]) (by rw [viewP_own]; exact hj)
     simp only [Part.sig, List.getD_eq_getElem?_getD, h, Option.getD_some]
-  · rw [needsOpen_imp P.φ _ (by simp [he] : (imps.map Export.imp)[g]? = some e.imp)]
+  · rw [needsOpen_imp P.φ _ (by simp [he] : (imps.map (Export.imp P.k))[g]? = some (e.imp P.k))]
     rfl
 
 /-! ## Link order -/
@@ -298,7 +298,7 @@ def Part.Abi (P : Part) : Prop :=
   ∀ (σ : String → Option UInt64) (Ctx : Memory → Prop), Stable Ctx →
     (∀ m, Ctx m → P.asm.Loaded σ m ∧ m.WxorX) → (∀ e ∈ imps, Holds σ Ctx e) →
     ∀ a, σ (P.name j) = some a →
-      Meets Ctx (P.sig (imps.map Export.imp) j fn) a (P.answers (imps.map Export.imp) j) (P.cg j)
+      Meets Ctx (P.sig (imps.map (Export.imp P.k)) j fn) a (P.answers (imps.map (Export.imp P.k)) j) (P.cg j)
 
 /-- Each module compiled for x64 under the standard convention meets the contract with the open
 Lin meanings of its functions: there are constants, one for each function, for which `Part.Abi`
@@ -312,7 +312,7 @@ running entry with the function's number of argument words. -/
 def Part.Returns (P : Part) (imps : List Export) : Prop :=
   ∀ j fn, P.ps.p[j]? = some fn → P.exported j fn = true →
     ∀ ω b vs (h : Flat.Heap) w, vs.length = P.ar j → w.halted = false →
-      ∃ o clk, P.answers (imps.map Export.imp) j ω b vs h w o clk
+      ∃ o clk, P.answers (imps.map (Export.imp P.k)) j ω b vs h w o clk
 
 /-- A compiled module whose functions meet the contract with their open Lin meanings, and whose
 open calls return, meets its contract as a module, with any imports that can stand for the

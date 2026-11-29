@@ -226,7 +226,7 @@ theorem stub_spec {Ctx : Memory → Prop} {sg : Sig} {F : Meaning} {name body : 
         rw [hsp] at h2
         omega
     | succ n =>
-      obtain ⟨t, ht, hle⟩ := hstk 0 (Nat.zero_lt_succ _)
+      obtain ⟨t, ht, hle⟩ := hstk 0 (Nat.zero_le _)
       cases ht
       rw [hsp, hself] at hle
       exact hle

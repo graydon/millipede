@@ -223,11 +223,11 @@ theorem selectAbi : SelectAbi.Statement := by
     subst hclk
     omega
   · obtain ⟨t', ht'⟩ := Option.isSome_iff_exists.1
-      (Sem.run_isSome_of_le (S := msem) (ω := ω) (s := (s, 0)) (Nat.le_of_lt hi) (by rw [hrt]; rfl))
+      (Sem.run_isSome_of_le (S := msem) (ω := ω) (s := (s, 0)) hi (by rw [hrt]; rfl))
     refine ⟨t', ht', ?_⟩
     have hb' : (Sel.wa ((s.regs.gpr .rsp).toNat - 8 * w) (8 * w / 8 + 1) - t'.1.regs.gpr .rsp).toNat ≤
         (Lin.needs (Millipede.X64.φ.words k c) P'.funs).getD g 0 + 0 :=
-      hall i (Nat.le_of_lt hi) t' ht'
+      hall i hi t' ht'
     rw [hwa] at hb'
     simpa [linSig] using hb'
   · split
