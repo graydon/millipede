@@ -6,7 +6,6 @@ meta import Examples.Httpd.CostLib
 -- The cost theorems read the bodies of the functions they bound, and cite the contracts of the
 -- functions of Examples/Httpd/Bytes.lean without their bodies.
 import all Examples.Httpd.ReqLine
-import all Examples.Httpd.Bytes
 import all Examples.Httpd.Headers
 import all Examples.Httpd.Content
 

@@ -3,10 +3,8 @@ module
 public import Examples.Httpd.HeadersCost
 public import Examples.Httpd.Content
 public import Millipede.Target.X64.Select
--- The bounds read the bodies of the functions they bound and of their callees.
-import all Examples.Httpd.Bytes
-import all Examples.Httpd.Text
-import all Examples.Httpd.ParseSteps
+-- The bounds read the bodies of the functions they bound, and cite the costs of the functions of
+-- Examples/Httpd/Bytes.lean without their bodies.
 import all Examples.Httpd.ReqLine
 import all Examples.Httpd.Headers
 import all Examples.Httpd.Content
@@ -31,15 +29,23 @@ set_option maxRecDepth 100000
 
 theorem scan.steps_x64 (ω : Oracle) :
     ∀ env w, ((scan.exp 1024 (by decide)).exec ω .nil X64.κ .nil .copy env w).steps ≤ 1609939 :=
-  fun env w => Nat.le_trans (Exp.exec_steps_le ω X64.κ _ env w) (by decide)
+  fun env w => Nat.le_trans (Exp.exec_steps_le ω X64.κ _ env w)
+    (Nat.le_of_eq (by rw [scan_cost, scanAt_x64]))
 
 theorem parseReqLine.steps_x64 (ω : Oracle) :
     ∀ env w, ((parseReqLine.exp 1024 (by decide)).exec ω .nil X64.κ .nil .copy env w).steps ≤ 6471443 :=
-  fun env w => Nat.le_trans (Exp.exec_steps_le ω X64.κ _ env w) (by decide)
+  fun env w => Nat.le_trans (Exp.exec_steps_le ω X64.κ _ env w) (by
+    simp only [Exp.cost, parseReqLine.exp, methodOk.exp, targetOk.exp, versionAt.exp, methodAt.exp,
+      tHTTP.exp, tGET.exp, tHEAD.exp, tPOST.exp, RL.err.exp, Hb.of, List.isEmpty_nil, Bool.not_true,
+      Bool.false_eq_true, ite_false, scan_cost, scanAt_x64, eqAt_cost_x64]
+    decide)
 
 theorem routeAt.steps_x64 (ω : Oracle) :
     ∀ env w, ((routeAt.exp 1024 (by decide)).exec ω .nil X64.κ .nil .copy env w).steps ≤ 1670036 :=
-  fun env w => Nat.le_trans (Exp.exec_steps_le ω X64.κ _ env w) (by decide)
+  fun env w => Nat.le_trans (Exp.exec_steps_le ω X64.κ _ env w) (by
+    simp only [Exp.cost, routeAt.exp, pRoot.exp, pIndex.exp, pHello.exp, pStyle.exp, pCount.exp, Hb.of,
+      List.isEmpty_nil, Bool.not_true, Bool.false_eq_true, ite_false, scan_cost, scanAt_x64, eqAt_cost_x64]
+    decide)
 
 /-- The constants of `parseHeaders`'s bound on a buffer of 1024 bytes under `X64.κ`. -/
 theorem phBase_x64 : phBase 1024 (by decide) X64.κ = 1760 := by decide

@@ -5,10 +5,9 @@ public import Millipede.Meta.Cost
 public import Millipede.Target.X64.Select
 meta import Millipede.Meta.Cost
 meta import Examples.Httpd.CostLib
--- The cost theorems read the bodies of the functions they bound, and of `scan` and `eqAt` to
--- compute their costs under `X64.κ`.
+-- The cost theorems read the bodies of the functions they bound, and cite the contracts of the
+-- functions of Examples/Httpd/Bytes.lean without their bodies.
 import all Examples.Httpd.Headers
-import all Examples.Httpd.Bytes
 
 @[expose] public section
 
@@ -41,16 +40,6 @@ theorem toNat_add_of_le {a b c : UInt64} (h : a.toNat + b.toNat ≤ c.toNat) :
     (a + b).toNat = a.toNat + b.toNat := by
   have := c.toNat_lt
   rw [UInt64.toNat_add, Nat.mod_eq_of_lt (by omega)]
-
-/-- Under `X64.κ` a search whose loop runs `m` times costs 211 steps and 1572 for each run. -/
-theorem scanAt_x64 (m : Nat) : scanAt X64.κ m = 211 + 1572 * m := by
-  have h0 : scanAt X64.κ 0 = 211 := by decide
-  have h1 : scanAt X64.κ 1 = 1783 := by decide
-  rw [scanAt_lin, h0, h1, Nat.mul_comm]
-
-/-- A comparison's static cost does not depend on the capacity of the slice it reads. -/
-theorem eqAt_cost_cap (N : Nat) (hN : N < 2 ^ 32) (M : Nat) (hM : M < 2 ^ 32) :
-    (eqAt.exp N hN M hM).cost X64.κ .nil .copy = (eqAt.exp 0 (by decide) M hM).cost X64.κ .nil .copy := (rfl)
 
 /-- The summary that charges each search and each comparison its fixed part under `X64.κ`. -/
 abbrev hdrOv : CostSummary := ovAts [("Httpd.scan", 211), ("Httpd.eqAt", 165)]
@@ -108,7 +97,8 @@ theorem hdrColon.costX64 (N : Nat) (hN : N < 2 ^ 32) (ω : Oracle) (w : World) (
 theorem eqAt_steps_x64 (N : Nat) (hN : N < 2 ^ 32) (M : Nat) (hM : M < 2 ^ 32) (ω : Oracle)
     (env : Env _) (w : World) (hc : (eqAt.exp 0 (by decide) M hM).cost X64.κ .nil .copy = 165 + 1435 * M) :
     ((eqAt.exp N hN M hM).exec ω .nil X64.κ .nil .copy env w).steps ≤ 165 + 1435 * M :=
-  (eqAt_cost_cap N hN M hM ▸ hc) ▸ Exp.exec_steps_le ω X64.κ _ env w
+  ((eqAtAt_eq N hN M hM X64.κ).trans ((eqAtAt_eq 0 (by decide) M hM X64.κ).symm.trans hc)) ▸
+    Exp.exec_steps_le ω X64.κ _ env w
 
 set_option maxHeartbeats 1000000 in
 /-- `hdrName` compares the name `[lo, c)` with at most one header name, of the name's length. -/
@@ -119,9 +109,9 @@ theorem hdrName.costX64 (N : Nat) (hN : N < 2 ^ 32) (ω : Oracle) (w : World) (s
   have hsub : (c - lo).toNat = c.toNat - lo.toNat :=
     UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr h1)
   cost_unfold [hdrName.exp, hdrOv, tHost.exp, tCLen.exp, tConn.exp]
-  have q4 := fun env => eqAt_steps_x64 N hN 4 (by decide) ω env w (by decide)
-  have q14 := fun env => eqAt_steps_x64 N hN 14 (by decide) ω env w (by decide)
-  have q10 := fun env => eqAt_steps_x64 N hN 10 (by decide) ω env w (by decide)
+  have q4 := fun env => eqAt_steps_x64 N hN 4 (by decide) ω env w (eqAt_cost_x64 _ _ _ _)
+  have q14 := fun env => eqAt_steps_x64 N hN 14 (by decide) ω env w (eqAt_cost_x64 _ _ _ _)
+  have q10 := fun env => eqAt_steps_x64 N hN 10 (by decide) ω env w (eqAt_cost_x64 _ _ _ _)
   generalize c - lo = n at *
   (repeat' split) <;>
     (simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, ← UInt64.toNat_inj, UInt64.reduceToNat] at * <;>
@@ -162,7 +152,7 @@ theorem wordAt.costX64 (N : Nat) (hN : N < 2 ^ 32) (M : Nat) (hM : M < 2 ^ 32) (
 
 @[simp] theorem lowerB_costSum (hb : Hb) :
     lowerB.exp.costSum X64.κ .nil hdrOv hb = lowerB.exp.cost X64.κ .nil hb :=
-  Exp.costSum_ats_of_mentions _ _ _ _ _ (by simp [Exp.mentions, lowerB.exp])
+  Exp.costSum_ats_of_mentions _ _ _ _ _ (fun _ _ => lowerB_mentions _ _)
 
 set_option maxHeartbeats 1000000 in
 /-- `hdrConn` compares the value with at most one word, the one its first byte starts. -/
@@ -175,9 +165,9 @@ theorem hdrConn.costX64 (N : Nat) (hN : N < 2 ^ 32) (ω : Oracle) (w : World) (s
   cost_unfold [hdrConn.exp, tClose_costSum, tKeep_costSum, lowerB_costSum, tClose.exp_denote,
     tKeep.exp_denote, wordAt.exp_denote, hdrOv]
   have hw5 := fun w => wordAt.costX64 N hN 5 (by decide) ω w s sl vp hi
-    (vview tClose.run (0 : UInt64).toNat (5 : UInt64).toNat) 5 h1 h2 h3 h4 rfl (by decide)
+    (vview tClose.run (0 : UInt64).toNat (5 : UInt64).toNat) 5 h1 h2 h3 h4 rfl (eqAt_cost_x64 _ _ _ _)
   have hw10 := fun w => wordAt.costX64 N hN 10 (by decide) ω w s sl vp hi
-    (vview tKeep.run (0 : UInt64).toNat (10 : UInt64).toNat) 10 h1 h2 h3 h4 rfl (by decide)
+    (vview tKeep.run (0 : UInt64).toNat (10 : UInt64).toNat) 10 h1 h2 h3 h4 rfl (eqAt_cost_x64 _ _ _ _)
   cost_close_grind
 
 end Httpd

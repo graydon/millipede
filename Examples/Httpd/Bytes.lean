@@ -5,6 +5,7 @@ public import Millipede.Format.Code
 public import Examples.Httpd.Policy
 public import Millipede.Meta.Cost
 public import Examples.Httpd.CostLib
+public import Millipede.Target.X64.Select
 meta import Millipede.Meta.MpDef
 meta import Millipede.Format.Code
 meta import Examples.Httpd.Policy
@@ -410,7 +411,9 @@ static cost of the same term with its loop's count `hi - lo + 2`, for every cost
 `scan.costFirst` by the count `r - lo + 2`, where `r` is the index the search returns, which is
 `scan`'s cost contract. `scanAt κ m` is the static cost of a search whose loop runs `m` times, and
 `scanOv κ m` is the cost summary that charges each search `scanAt κ m`, so a caller's bound charges
-its searches without reading `scan`'s term.
+its searches without reading `scan`'s term. Under `X64.κ` a search whose loop runs `m` times
+costs 211 steps and 1572 for each run, and a comparison of `M` bytes costs 165 steps and 1435 for
+each byte, which the server's cost proofs cite as numbers.
 -/
 
 /-- `scan` searches at most the bytes from `lo` to `hi`: a run takes at most the steps that the
@@ -557,5 +560,45 @@ theorem eqAt_mentions (N : Nat) (hN : N < 2 ^ 32) (M : Nat) (hM : M < 2 ^ 32) :
     (c : Nat) (hb : Hb) :
     (eqAt.exp N hN M hM).costSum κ .nil (ovAt "Httpd.scan" c) hb = (eqAt.exp N hN M hM).cost κ .nil hb :=
   Exp.costSum_at_of_mentions _ _ _ _ _ _ (eqAt_mentions N hN M hM)
+
+
+/-- The static cost of a search is that of one whose loop runs once for each byte of the slice. -/
+theorem scan_cost (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) :
+    (scan.exp N hN).cost κ .nil .copy = scanAt κ N := (rfl)
+
+/-- Under `X64.κ` a search whose loop runs `m` times costs 211 steps and 1572 for each run. -/
+theorem scanAt_x64 (m : Nat) : scanAt X64.κ m = 211 + 1572 * m := by
+  have h0 : scanAt X64.κ 0 = 211 := by decide
+  have h1 : scanAt X64.κ 1 = 1783 := by decide
+  rw [scanAt_lin, h0, h1, Nat.mul_comm]
+
+/-- The static cost of a comparison whose loop runs `m` times, which does not depend on the
+capacities of the two slices. -/
+def eqAtAt (κ : CostModel) (m : Nat) : Nat :=
+  ((eqAt.exp 0 (by decide) 0 (by decide)).withCount m).cost κ .nil .copy
+
+/-- The static cost of a comparison of `M` bytes is that of one whose loop runs `M` times. -/
+theorem eqAtAt_eq (N : Nat) (hN : N < 2 ^ 32) (M : Nat) (hM : M < 2 ^ 32) (κ : CostModel) :
+    (eqAt.exp N hN M hM).cost κ .nil .copy = eqAtAt κ M := (rfl)
+
+/-- The cost of a comparison grows by the same amount with each byte. -/
+theorem eqAtAt_lin (κ : CostModel) (m : Nat) : eqAtAt κ m + m * eqAtAt κ 0 = eqAtAt κ 0 + m * eqAtAt κ 1 := by
+  delta eqAtAt eqAt.exp
+  simp only [Exp.withCount, Exp.cost, Nat.zero_mul, Nat.one_mul, Nat.add_zero, Nat.mul_add]
+  omega
+
+/-- Under `X64.κ` a comparison of `M` bytes has the static cost of 165 steps and 1435 for each
+byte. -/
+theorem eqAt_cost_x64 (N : Nat) (hN : N < 2 ^ 32) (M : Nat) (hM : M < 2 ^ 32) :
+    (eqAt.exp N hN M hM).cost X64.κ .nil .copy = 165 + 1435 * M := by
+  have h0 : eqAtAt X64.κ 0 = 165 := by decide
+  have h1 : eqAtAt X64.κ 1 = 1600 := by decide
+  have := eqAtAt_lin X64.κ M
+  rw [h0, h1] at this
+  rw [eqAtAt_eq]
+  omega
+
+/-- `lowerB` makes no call. -/
+theorem lowerB_mentions (base : String → String) (n : String) : lowerB.exp.mentions base n = false := (rfl)
 
 end Httpd

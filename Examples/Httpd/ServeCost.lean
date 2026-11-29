@@ -7,12 +7,9 @@ import all Examples.Httpd.Server
 import all Examples.Httpd.Response
 import all Examples.Httpd.Content
 import all Examples.Httpd.Decimal
-import all Examples.Httpd.Text
 import all Examples.Httpd.OutBuf
 import all Examples.Httpd.InBuf
-import all Millipede.Lib.Slice
 import all Examples.Httpd.ReqLine
-import all Examples.Httpd.Spec
 
 @[expose] public section
 
