@@ -291,11 +291,11 @@ def compileXRegMutWith (o : Compile.Options) (m : XRegMutant) (p : Program) :
   pure ⟨bs.toArray⟩
 
 /-- `compileXRegMutWith`, under the caller-saves convention for the mutants of its call sequences
-(`xreg-no-save` drops a caller's save, `xreg-last-arg` an argument move before a call) and for a
-program that the standard convention refuses without the Core passes. -/
+(`xreg-no-save` and `xreg-last-save` drop a caller's save, `xreg-last-arg` an argument move before
+a call) and for a program that the standard convention refuses without the Core passes. -/
 def compileXRegMut (o : Compile.Options) (m : XRegMutant) (p : Program) :
     Except String ByteArray :=
-  if m.name == "xreg-no-save" || m.name == "xreg-last-arg" then
+  if m.name == "xreg-no-save" || m.name == "xreg-last-save" || m.name == "xreg-last-arg" then
     compileXRegMutWith { o with abi := false } m p
   else match compileXRegMutWith o m p with
     | .ok b => .ok b
