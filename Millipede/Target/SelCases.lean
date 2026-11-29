@@ -209,7 +209,7 @@ when the convention's oracles satisfy `Q`, `w ≤ C.win`, and either `w` is zero
 `w` bytes of room below it. -/
 theorem HaltOk.stepW {pred : Lin.Instr → Prop} {w : Nat} {Q : Oracle → Prop}
     (h : HaltOk abi C P AP σ lo N cnt pred w Q) (hQ : ∀ ω, C.oracleOk ω → Q ω) (hw : w ≤ C.win)
-    (hB : w = 0 ∨ P.stackBytes C.φ + w ≤ 8 * N) :
+    (hB : w = 0 ∨ C.need P + w ≤ 8 * N) :
     StepOk abi C P AP σ lo N cnt pred := by
   intro ω κ s s' m c fn f a j ins hO hM hi hp hs
   obtain ⟨rfl, -⟩ := step_getD hM hi hs
@@ -226,7 +226,7 @@ theorem HaltOk.step {pred : Lin.Instr → Prop} (h : HaltOk abi C P AP σ lo N c
 as `HaltOk.stepW`. -/
 theorem LocalOkK.stepAtW {pred : Lin.Instr → Prop} {w : Nat} {Q : Oracle → Prop}
     (h : LocalOkK abi C P AP σ lo N cnt pred w Q) (hQ : ∀ ω, C.oracleOk ω → Q ω) (hw : w ≤ C.win)
-    (hB : w = 0 ∨ P.stackBytes C.φ + w ≤ 8 * N) :
+    (hB : w = 0 ∨ C.need P + w ≤ 8 * N) :
     StepOkAt abi C P AP σ lo N (RegAlloc.Live.flex P) (fun _ _ => cnt) pred := by
   intro ω κ s s' m c fn f a j ins hO hM hi hp hs
   obtain ⟨rfl, hmo⟩ := step_getD hM hi hs

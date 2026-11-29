@@ -20,6 +20,13 @@ callee's entry saves `x30` in the word above its own words, and the frame is rou
 bytes. The stack bound charges each activation at least its words, so the depth of the machine
 stack is within the bound.
 
+The bottom activation is `main`, entered at the program's start, or a function that a caller
+outside the program entered by the platform's call. In the second case the bottom activation's
+return-address word is the last word of the stack region and holds the outside caller's return
+address, the caller's preserved registers are recoverable from the bottom activation's save words
+and registers as a suspended activation's are, and the stack bound is that function's need.
+
+
 Location `x < k` of the running activation is a machine register, and every other location is
 its stack word. Registers are saved through the frame word: the caller of a function with `G`
 slots saves its registers `x < min k G` in the callee's frame words `x`, which the callee does
@@ -53,6 +60,14 @@ theorem save_lt_of {k c : Nat} {P : Lin.Prog} {g x : Nat} (h : x < min k (callee
 theorem calleeFn_eq {P : Lin.Prog} {g : Nat} {fn : Lin.Fn} (h : P.funs[g]? = some fn) :
     calleeFn P g = fn := by
   simp [calleeFn, h]
+
+/-- The caller of the bottom activation of the machine stack (data). It is either the start of the
+program, which enters `main`, or a caller outside the program, which entered function `root` by
+the platform's call with return address `ra` and with the value `regs x` in the register of each
+preserved location `x`, which the program must give back when it returns. -/
+inductive Bottom where
+  | main
+  | ext (root : Nat) (ra : UInt64) (regs : Nat → UInt64)
 
 /-- A backend's frame convention, which says where each activation's frame, return address and
 register locations are. -/
@@ -141,6 +156,60 @@ structure Conv (A : Asm.Arch) where
     intro _ _ _ h; exact of_decide_eq_true h
   /-- A save word lies in the callee's words. -/
   save_lt : ∀ P g x, saves P g x = true → x < fw (calleeFn P g)
+  /-- The caller of the bottom activation. -/
+  bot : Bottom := .main
+
+/-- The function of the bottom activation: `main`, or the function an outside caller entered. -/
+def Conv.root {A : Asm.Arch} (C : Conv A) (P : Lin.Prog) : Nat :=
+  match C.bot with
+  | .main => P.main
+  | .ext g _ _ => g
+
+/-- The stack bytes the bound allows below the top of the stack region: the need of the bottom
+activation's function. With `main` at the bottom it is the program's stack bound. -/
+def Conv.need {A : Asm.Arch} (C : Conv A) (P : Lin.Prog) : Nat :=
+  (Lin.needs C.φ P.funs).getD (C.root P) 0
+
+/-- The bytes the stack bound charges for the bottom activation beyond its words: `dtop` for
+`main`, and nothing for a function entered from outside, whose return address is its last word. -/
+def Conv.botTop {A : Asm.Arch} (C : Conv A) : Nat :=
+  match C.bot with
+  | .main => C.dtop
+  | .ext _ _ _ => 0
+
+theorem Conv.need_main {A : Asm.Arch} {C : Conv A} (h : C.bot = .main) (P : Lin.Prog) :
+    C.need P = P.stackBytes C.φ := by
+  simp [Conv.need, Conv.root, h, Lin.Prog.stackBytes]
+
+/-- The stack invariant with bottom function `b`: walking from the running function down the
+stack, each callee's need plus its caller's frame fits in the caller's need, and the bottom
+function is `b`. -/
+def BChain (φ : FrameModel) (P : Lin.Prog) (b : Nat) : Nat → List Lin.Act → Prop
+  | f, [] => f = b
+  | f, a :: st =>
+    (Lin.needs φ P.funs).getD f 0 + P.frameBytes φ a.fn ≤ (Lin.needs φ P.funs).getD a.fn 0 ∧
+      BChain φ P b a.fn st
+
+
+
+/-- The need of the running function and the frames of the suspended ones fit in the need of the
+bottom function. -/
+theorem bchain_le (φ : FrameModel) (P : Lin.Prog) (b : Nat) :
+    ∀ (st : List Lin.Act) (f : Nat), BChain φ P b f st →
+      (Lin.needs φ P.funs).getD f 0 + (st.map (fun a => P.frameBytes φ a.fn)).sum ≤
+        (Lin.needs φ P.funs).getD b 0
+  | [], _, h => by simp only [BChain] at h; subst h; simp
+  | a :: st, f, h => by
+    have := bchain_le φ P b st a.fn h.2
+    simp only [List.map_cons, List.sum_cons]
+    have := h.1
+    omega
+
+theorem depth_le_of_bchain (φ : FrameModel) (P : Lin.Prog) (b : Nat) (s : Lin.State)
+    (h : BChain φ P b s.fn s.stack) : s.depth φ P ≤ (Lin.needs φ P.funs).getD b 0 := by
+  have h₁ := bchain_le φ P b s.stack s.fn h
+  have h₂ := Lin.frameBytes_le φ P s.fn
+  unfold Lin.State.depth; omega
 
 /-- The next frame starts above the words and the return-address word of a function that stores
 its return address. -/
@@ -259,9 +328,20 @@ def LocsOk (k c : Nat) (rv : RegView) (m : Memory) (j F : Nat) (fr : Flat.Frame)
 def callerView (sv : Nat → Bool) (m : Memory) (j : Nat) (rv : RegView) : RegView :=
   fun x => if sv x then word m lo (j + x) else rv x
 
+/-- The bottom activation, of function `g` with its frame at word `j`, view `rv` and
+return-address register `r`, meets its caller. Under `main` its words end at word `N`. Under an
+outside caller its return-address word is the last word below `N` and holds the caller's return
+address, and the caller's preserved registers are in the view that the caller would see, as for a
+suspended activation. -/
+def BotOk (m : Memory) (g j : Nat) (rv : RegView) (r : UInt64) : Prop :=
+  match C.bot with
+  | .main => j + C.last (calleeFn P g) = N
+  | .ext _ ra regs => j + C.next (calleeFn P g) = N ∧ C.lra (calleeFn P g) = false ∧
+      retVal C P lo m g j r = ra ∧ ∀ x, x < C.k → callerView lo (C.saves P g) m j rv x = regs x
+
 /-- The machine stack holds the Lin activations, with the running frame at word `j`, its return
 address `retVal`, read in `r` or in word `j + raW`, the caller's frame at `j + next` and so on,
-and `main`'s frame ending at word `N`. Each activation's locations `x < k` are read in its register view `rv`. The caller of
+and the bottom activation meeting its caller as `BotOk` says. Each activation's locations `x < k` are read in its register view `rv`. The caller of
 an activation of function `g` sees the words `x` of that activation's frame for which
 `C.saves P g x` holds, where the call saved its registers, so a suspended activation's register
 location `x` is in frame word `x` of the nearest deeper activation that saved it, or else still
@@ -269,7 +349,7 @@ in the register. A
 suspended activation's caller-saved locations `k ≤ x < k + c` are read in a view that is free
 there, since a call destroys those registers and no value is live in them across it. -/
 def Frames (m : Memory) : Nat → Flat.Frame → List Lin.Act → Nat → RegView → UInt64 → Prop
-  | g, fr, [], j, rv, _ => j + C.last (calleeFn P g) = N ∧
+  | g, fr, [], j, rv, r => BotOk C P lo N m g j rv r ∧
       LocsOk lo C.k C.c rv m j (calleeFrame P g) fr
   | g, fr, a :: st, j, rv, r => LocsOk lo C.k C.c rv m j (calleeFrame P g) fr ∧
       RetOk C P AP σ a g (retVal C P lo m g j r) ∧
@@ -298,7 +378,7 @@ structure MatchAt (s : Lin.State) (m : MState A.isa.Regs) (fn : Lin.Fn) (f : Asm
   rip : A.isa.pc m.regs = a + UInt64.ofNat (f.labelOff s.pc)
   sp : A.isa.sp m.regs = wa lo j
   frames : Frames C P AP σ lo N m.mem s.fn s.frame s.stack j (C.reg m.regs) (C.ra m.regs)
-  chain : Lin.Chain C.φ P s.fn s.stack
+  chain : BChain C.φ P (C.root P) s.fn s.stack
   data : DataOk C P σ lo m.mem s.mem
   syms : ∀ g ∈ AP.funs, ∀ b, σ g.name = some b → C.fnAddr b
   regOk : C.regOk σ m.regs
@@ -309,10 +389,10 @@ structure MatchAt (s : Lin.State) (m : MState A.isa.Regs) (fn : Lin.Fn) (f : Asm
     (∀ D, σ memSym = some D → y.toNat < D.toNat ∨ D.toNat + P.mem ≤ y.toNat) ∧
     m.mem.writable y = true
 
-/-- `sp` is within the static stack bound, with the room `C.win` of system-call code, below the
-top of the stack region. -/
+/-- `sp` is within the static stack bound of the bottom activation, with the room `C.win` of
+system-call code, below the top of the stack region. -/
 def SpBound (x : MState A.isa.Regs) : Prop :=
-  (wa lo N - A.isa.sp x.regs).toNat ≤ P.stackBytes C.φ + C.win
+  (wa lo N - A.isa.sp x.regs).toNat ≤ C.need P + C.win
 
 end Rel
 
@@ -382,11 +462,55 @@ theorem retVal_mem {m : Memory} {g j : Nat} {r r' : UInt64}
   · exact h ‹_›
   · rfl
 
+/-- The bottom activation's words lie below `N`. -/
+theorem BotOk.le {m : Memory} {g j : Nat} {rv : RegView} {r : UInt64}
+    (h : BotOk C P lo N m g j rv r) : j + C.fw (calleeFn P g) ≤ N := by
+  unfold BotOk at h; split at h
+  · have := C.last_ge (calleeFn P g); omega
+  · have := C.next_ge (calleeFn P g); omega
+
+/-- The bottom activation's words and what the bound charges beyond them fit in its frame
+bytes. -/
+theorem BotOk.depth {m : Memory} {g j : Nat} {rv : RegView} {r : UInt64} {fn : Lin.Fn}
+    (hg : P.funs[g]? = some fn) (h : BotOk C P lo N m g j rv r) :
+    8 * N + C.botTop ≤ 8 * j + P.frameBytes C.φ g := by
+  unfold BotOk at h; unfold Conv.botTop
+  simp only [Lin.Prog.frameBytes, hg, calleeFn_eq hg] at h ⊢
+  cases hb : C.bot <;> simp only [hb] at h ⊢
+  · have := C.last_le fn; omega
+  · have := C.next_le fn; omega
+
+
+/-- `BotOk` depends on memory only through the words of the bottom activation, and on the view
+only through the locations that the bottom function does not save. -/
+theorem BotOk.update {m m' : Memory} {g j : Nat} {rv rv' : RegView} {r r' : UInt64}
+    (h : BotOk C P lo N m g j rv r)
+    (hsave : ∀ x, x < min C.k (calleeFrame P g) → x < C.fw (calleeFn P g) →
+      word m' lo (j + x) = word m lo (j + x))
+    (hc : ∀ i, j + C.fw (calleeFn P g) ≤ i → i < N → word m' lo i = word m lo i)
+    (hreg : ∀ x, x < C.k → C.saves P g x = false → rv' x = rv x)
+    (hr : C.lra (calleeFn P g) = true → r' = r) :
+    BotOk C P lo N m' g j rv' r' := by
+  unfold BotOk at h ⊢; split at h
+  · exact h
+  · obtain ⟨h1, h2, h3, h4⟩ := h
+    refine ⟨h1, h2, ?_, fun x hx => ?_⟩
+    · rw [retVal_mem hr, retVal_congr (fun i hi hi' => hc i hi (by omega))]; exact h3
+    · rw [← h4 x hx]; simp only [callerView]
+      cases hs : C.saves P g x
+      · simp only [Bool.false_eq_true, ite_false]; exact hreg x hx hs
+      · simp only [ite_true]; rw [hsave x (C.saves_lt _ _ _ hs) (C.save_lt _ _ _ hs)]
+
+theorem BotOk.congr {m m' : Memory} {g j : Nat} {rv : RegView} {r : UInt64}
+    (h : BotOk C P lo N m g j rv r) (hc : ∀ i, j ≤ i → i < N → word m' lo i = word m lo i) :
+    BotOk C P lo N m' g j rv r :=
+  h.update (fun x _ hx => hc _ (by omega) (by have := h.le; omega))
+    (fun i hi hi' => hc i (by omega) hi') (fun _ _ _ => rfl) (fun _ => rfl)
+
 theorem frames_le {m : Memory} : ∀ (st : List Lin.Act) (g : Nat) (fr : Flat.Frame) (j : Nat)
     (rv : RegView) (r : UInt64), Frames C P AP σ lo N m g fr st j rv r →
       j + C.fw (calleeFn P g) ≤ N ∧ (st ≠ [] → j + C.next (calleeFn P g) ≤ N)
-  | [], g, _, _, _, _, h => by
-    have := h.1; have := C.last_ge (calleeFn P g); exact ⟨by omega, fun h => absurd rfl h⟩
+  | [], g, _, _, _, _, h => ⟨h.1.le, fun h => absurd rfl h⟩
   | a :: st, g, _, _, _, _, ⟨_, _, _, _, h⟩ => by
     have := (frames_le st a.fn a.frame _ _ _ h).1
     have := C.next_ge (calleeFn P g)
@@ -402,11 +526,10 @@ for them. -/
 theorem frames_depth {m : Memory} : ∀ (st : List Lin.Act) (g : Nat) (fr : Flat.Frame) (j : Nat)
     (rv : RegView) (r : UInt64) (fn : Lin.Fn), P.funs[g]? = some fn →
       Frames C P AP σ lo N m g fr st j rv r →
-      8 * N + C.dtop ≤ 8 * j + P.frameBytes C.φ g + (st.map (fun a => P.frameBytes C.φ a.fn)).sum
+      8 * N + C.botTop ≤ 8 * j + P.frameBytes C.φ g + (st.map (fun a => P.frameBytes C.φ a.fn)).sum
   | [], g, _, _, _, _, fn, hg, h => by
-    have := h.1; have := C.last_le fn
-    simp only [calleeFn_eq hg] at *
-    simp only [Lin.Prog.frameBytes, hg, List.map_nil, List.sum_nil]; omega
+    have := h.1.depth hg
+    simp only [List.map_nil, List.sum_nil]; omega
   | a :: st, g, _, _, _, _, fn, hg, ⟨_, ⟨fa, _, _, _, ha, _⟩, _, _, h⟩ => by
     have := frames_depth st a.fn a.frame _ _ _ fa ha h
     have := C.next_le fn
@@ -418,8 +541,8 @@ theorem frames_congr {m m' : Memory} : ∀ (st : List Lin.Act) (g : Nat) (fr : F
     (rv : RegView) (r : UInt64), (∀ i, j ≤ i → i < N → word m' lo i = word m lo i) →
     Frames C P AP σ lo N m g fr st j rv r → Frames C P AP σ lo N m' g fr st j rv r
   | [], g, _, _, _, _, hc, h => by
-    have := h.1; have := C.last_ge (calleeFn P g)
-    exact ⟨h.1, locsOk_congr (fun x hx hk => by
+    have := h.1.le
+    exact ⟨h.1.congr hc, locsOk_congr (fun x hx hk => by
       have := C.slot_lt hx hk; exact hc _ (by omega) (by omega)) h.2⟩
   | a :: st, g, _, j, rv, _, hc, ⟨h1, h2, rv₀, h3, h4⟩ => by
     have hle := (frames_le st a.fn a.frame _ _ _ h4).1
@@ -455,7 +578,7 @@ theorem frames_update {m m' : Memory} {g : Nat} {fr fr' : Flat.Frame} {st : List
     (hr : C.lra (calleeFn P g) = true → r' = r) :
     Frames C P AP σ lo N m' g fr' st j rv' r' := by
   cases st with
-  | nil => exact ⟨h.1, hL⟩
+  | nil => exact ⟨h.1.update hsave hc hreg hr, hL⟩
   | cons a st =>
     obtain ⟨-, h2, rv₀, h3, h4⟩ := h
     have := C.next_ge (calleeFn P g)
@@ -588,7 +711,7 @@ theorem MatchAt.locs (hM : MatchAt C P AP σ lo N s m fn f a j) :
 
 /-- The words of the running activation and of the suspended ones fit in the stack depth. -/
 theorem MatchAt.depth_le (hM : MatchAt C P AP σ lo N s m fn f a j) :
-    8 * N + C.dtop ≤ 8 * j + s.depth C.φ P := by
+    8 * N + C.botTop ≤ 8 * j + s.depth C.φ P := by
   have := frames_depth _ _ _ _ _ _ fn hM.hfn hM.frames
   simp only [Lin.State.depth]; omega
 
@@ -599,9 +722,10 @@ theorem MatchAt.room (hM : MatchAt C P AP σ lo N s m fn f a j) : j + C.fw fn �
 /-- At a related state, the frame word `j` is within the region, and the stack below the top
 fits the static bound. -/
 theorem matchAt_room (hM : MatchAt C P AP σ lo N s m fn f a j) :
-    j ≤ N ∧ 8 * (N - j) ≤ P.stackBytes C.φ := by
+    j ≤ N ∧ 8 * (N - j) ≤ C.need P := by
   have h1 := (frames_le _ _ _ _ _ _ hM.frames).1
-  have h2 := Lin.depth_le_of_chain C.φ P s hM.chain
+  have h2 := depth_le_of_bchain C.φ P _ s hM.chain
+  unfold Conv.need
   have h3 := hM.depth_le
   omega
 
@@ -683,10 +807,12 @@ theorem MatchAt.data_write (hM : MatchAt C P AP σ lo N s m fn f a j) {mem' : Me
 
 /-- The static stack bound leaves room for a callee's frame below the running one. -/
 theorem MatchAt.room_call (hM : MatchAt C P AP σ lo N s m fn f a j)
-    (hB : P.stackBytes C.φ ≤ 8 * N) {g : Nat} {args : List Operand} {d : Nat}
+    (hB : C.need P ≤ 8 * N) {g : Nat} {args : List Operand} {d : Nat}
     (hi : fn.code[s.pc]? = some (.call g args d)) (hg : g < s.fn) {gf : Lin.Fn}
-    (hgf : P.funs[g]? = some gf) : C.φ.frame gf.frame + C.dtop ≤ 8 * j := by
-  have h1 := Lin.chain_le C.φ P s.stack s.fn hM.chain
+    (hgf : P.funs[g]? = some gf) : C.φ.frame gf.frame + C.botTop ≤ 8 * j := by
+  have h1 := bchain_le C.φ P _ s.stack s.fn hM.chain
+  unfold Conv.need at hB
+
   have h2 := Lin.need_call C.φ P s.fn fn hM.hfn g args d (List.mem_of_getElem? hi) hg
   have h3 := Lin.frameBytes_le C.φ P g
   have h4 := hM.depth_le

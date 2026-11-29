@@ -235,12 +235,19 @@ def linSig (k c : Nat) (P' : Lin.Prog) (fn : Lin.Fn) (g q : Nat) (D : UInt64) (c
     stack := (Lin.needs (Millipede.X64.φ.words k c) P'.funs).getD g 0, memNeed := 0,
     data := fun _ => [(D, P'.mem)], cost, base := .arg (q - 1) }
 
+/-- Every location that function `g` of `P'` reads at its entry is the pinned location of one of
+the first `q` argument words. -/
+def EntryArgs (k : Nat) (P' : Lin.Prog) (g q : Nat) : Prop :=
+  ∀ x, RegAlloc.Live.liveIn (RegAlloc.Live.of P') g 0 x = true →
+    ∃ j, j < q ∧ x = k + Compile.x64Args.getD j 0
+
 /-- Each function of a program compiled as a whole under the standard convention meets the
 contract with the meaning of its Lin code: called from outside the program by the System V call,
 with its argument words in the argument locations the allocator pinned, it returns the words, heap
 and world of its Lin call, within the Lin call's ticks plus a constant of the function. The
 region base is the last argument word, as the compiler passes it today. The signature's bound is
-the Lin call's clock plus that constant. -/
+the Lin call's clock plus that constant. The function is called with `q` argument words, and every
+location it reads at its entry holds one of them, so the words fix the Lin call's result. -/
 def SelectAbi.Statement : Prop :=
   ∀ (p : Program) (fp : Flat.Prog) (k c : Nat) (P' : Lin.Prog) (mb : Sel.Flags)
     (A : Asm.Prog Millipede.X64.arch) (C : Sel.Cert),
@@ -250,7 +257,7 @@ def SelectAbi.Statement : Prop :=
     Sel.budgetOk (Millipede.X64.counts k c mb (RegAlloc.Live.of P')) Millipede.X64.κ P' C = true →
     ∀ g fn, P'.funs[g]? = some fn → g ≠ P'.main → fn.ret.length ≤ 2 → ∃ cg : Nat,
     ∀ (σ : String → Option UInt64) (D a : UInt64) (q : Nat), σ Sel.memSym = some D →
-    σ (Sel.fnSym g) = some a → 0 < q → q ≤ 6 →
+    σ (Sel.fnSym g) = some a → 0 < q → q ≤ 6 → EntryArgs k P' g q →
       Meets (fun m => A.Loaded σ m ∧ m.WxorX)
         (linSig k c P' fn g q D ((linAnswers k D P' g).cost cg)) a (linAnswers k D P' g) cg
 
@@ -265,12 +272,13 @@ theorem SelectAbi.spec (H : SelectAbi.Statement) {p : Program} {fp : Flat.Prog} 
     {g : Nat} {fn : Lin.Fn} (hg : P'.funs[g]? = some fn) (hmain : g ≠ P'.main)
     (hr : fn.ret.length ≤ 2) : ∃ cg : Nat,
     ∀ (σ : String → Option UInt64) (D a : UInt64) (q : Nat), σ Sel.memSym = some D →
-    σ (Sel.fnSym g) = some a → 0 < q → q ≤ 6 →
+    σ (Sel.fnSym g) = some a → 0 < q → q ≤ 6 → EntryArgs k P' g q →
     (linAnswers k D P' g).Total (fun m => A.Loaded σ m ∧ m.WxorX)
       (linSig k c P' fn g q D ((linAnswers k D P' g).cost cg)) a →
     Spec (fun m => A.Loaded σ m ∧ m.WxorX) (linSig k c P' fn g q D ((linAnswers k D P' g).cost cg))
       a (linAnswers k D P' g).mean := by
   obtain ⟨cg, hcg⟩ := H p fp k c P' mb A C ha hm hl hs hk ⟨L⟩ hA hb g fn hg hmain hr
-  exact ⟨cg, fun σ D a q hD ha' hq hq' ht => (hcg σ D a q hD ha' hq hq').spec rfl ht⟩
+  exact ⟨cg, fun σ D a q hD ha' hq hq' he ht => (hcg σ D a q hD ha' hq hq' he).spec rfl ht⟩
+
 
 end Millipede.Comp.X64

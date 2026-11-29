@@ -391,7 +391,7 @@ call passes those locations (`ArgsCover`) and the callee keeps every preserved l
 writes in its save words, so the caller keeps every location. -/
 theorem Laws.sim_call (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
     (hE : O.ExtLaws abi C D cnt') {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.Laws)
-    (hsel : select D P = .ok AP) (hwf : P.Wf) (hB : P.stackBytes C.φ ≤ 8 * N)
+    (hsel : select D P = .ok AP) (hwf : P.Wf) (hB : C.need P ≤ 8 * N)
     (hent : RegAlloc.Live.entryIn C.k AO.nArg (RegAlloc.Live.of P) = true)
     (hcov : ArgsCover P) :
     StepOkAt abi C P AP σ lo N (RegAlloc.Live.flex P) cnt

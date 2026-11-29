@@ -33,13 +33,17 @@ a theorem proves it or when it is listed here.
   Tests/X64Abi.lean.
 - `Comp.X64.SelectAbi.Statement` — Millipede/Link/X64Link.lean — that each function of a program
   compiled as a whole under `mpc --abi` meets the x64 calling contract with the meaning of its Lin
-  code when it is called from outside the program. The backend's simulation relates the machine
-  to a Lin state only below the entry function, with every suspended activation a Lin call in the
-  same program. Missing are that relation with a caller outside the program whose return address
-  and preserved registers come from the contract's entry state, the callee's entry without the
-  `call` that precedes it, a run of the simulation from that state to the function's `ret`, and the
-  return block's run to the contract's return state. Nothing in the compile yet keeps the region
-  base in `r15`, so the statement reads the base from the last argument word.
+  code when it is called from outside the program with argument words that cover the locations
+  its entry reads. The frame relation admits a caller outside the program as the bottom
+  activation (`Sel.Bottom.ext`), but the x64 laws are proved only for the convention with `main`
+  at the bottom. Missing are those laws for an outside caller, the relation's invariants that the
+  data region lies below the stack region and that bytes above the stack region are unchanged
+  (which the contract's entry state does not give), the preserved registers that are no location,
+  the callee's entry without the `call` that precedes it, a run of the simulation from that state
+  to the function's `ret`, and the return block's run to the contract's return state. Nothing in
+  the compile yet keeps the region base in `r15`, so the statement reads the base from the last
+  argument word.
+
 - `Comp.X64.CallSym.Statement` — Millipede/Link/CallSym.lean — that a call of a function of another
   module, from a machine state related to the Lin state at the call, runs the call block and the
   callee to a state related to the module's open semantics' next state, within the call block's
@@ -301,9 +305,12 @@ Each of the following is provable but not proved automatically.
 
 ## Redundancy kept
 
-The following duplication is kept on purpose, except the first, which is to be merged.
+The following duplication is kept on purpose, except the first two, which are to be merged.
 - `A64.MacLib.Fixed` in Millipede/Target/A64/MacLib.lean duplicates `Load.Fixed` of
   Millipede/Object/LoadExt.lean, which the macOS proofs do not use yet.
+- `Lin.Chain` in Millipede/Compile/Lin.lean is `Sel.BChain` of Millipede/Target/SelFrame.lean
+  with `main` at the bottom. Merging them edits Lin.lean, which another stream owns.
+
 - `Flat.LoopG` in LowerLoop.lean is generic although it has one instance, because the generic
   statements are shorter.
 - Each ISA proves for itself the laws of its operations, branches, calls and entry sequence, and

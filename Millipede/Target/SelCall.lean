@@ -946,7 +946,7 @@ the callee's first label, related to the Lin state after the call up to the loca
 call does not keep. -/
 theorem Laws.sim_call (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
     (hE : O.ExtLaws abi C D cnt') {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.Laws)
-    (hsel : select D P = .ok AP) (hwf : P.Wf) (hB : P.stackBytes C.φ ≤ 8 * N) :
+    (hsel : select D P = .ok AP) (hwf : P.Wf) (hB : C.need P ≤ 8 * N) :
     StepOkAt abi C P AP σ lo N (RegAlloc.Live.flex P) cnt fun i => ∃ g args d, i = .call g args d := by
   intro ω κ s s' m cy fn f a j ins _ hM hi ⟨g, args, d, he⟩ hs
   subst he
