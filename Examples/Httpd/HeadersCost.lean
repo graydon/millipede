@@ -27,13 +27,13 @@ open Millipede
 def phBase (N : Nat) (hN : N < 2 ^ 32) (κ : CostModel) : Nat :=
   ((parseHeaders.exp N hN).withCount 1).costSum κ .nil (ovAt "Httpd.hdrStep" 0) .copy
 
-/-- What `hdrStep` costs under `X64.κ` besides 6136 steps for each byte of its line and CR LF. -/
+/-- What `hdrStep` costs under `X64.κ` besides 6151 steps for each byte of its line and CR LF. -/
 def lineA (N : Nat) (hN : N < 2 ^ 32) : Nat :=
-  (hdrStep.exp N hN).costSum X64.κ .nil hdrOv .split + 6532
+  (hdrStep.exp N hN).costSum X64.κ .nil hdrOv .split + 6562
 
 /-- What `hdrStep` costs under `X64.κ` for each byte of its line and CR LF: three passes of a
 search and one of a comparison. -/
-def lineB : Nat := 3 * 1567 + 1435
+def lineB : Nat := 3 * 1572 + 1435
 
 /-- The charge of `parseHeaders` under `X64.κ` for each byte of the header block. -/
 def phK (N : Nat) (hN : N < 2 ^ 32) : Nat :=
@@ -98,10 +98,10 @@ theorem parseHeaders.costLe (N : Nat) (hN : N < 2 ^ 32) (ω : Oracle)
     generalize (Exp.exec ω .nil X64.κ .nil Hb.split (hdrStep.exp N hN)
       (.cons false (.cons hd (.cons hb (.cons p (.cons sl (.cons s .nil)))))) w).steps = X at *
     have hX : X ≤ lineA N hN + lineB * (i.toNat - p.toNat + 2) := by
-      have hA : lineA N hN = (hdrStep.exp N hN).costSum X64.κ .nil hdrOv .split + 6532 := rfl
-      have hB : lineB = 6136 := rfl
+      have hA : lineA N hN = (hdrStep.exp N hN).costSum X64.κ .nil hdrOv .split + 6562 := rfl
+      have hB : lineB = 6151 := rfl
       rw [hA, hB]
-      have key : ∀ K X m : Nat, X ≤ K + 1567 * (3 * m + 12) + 1435 * m → X ≤ K + 6532 + 6136 * (m + 2) := by
+      have key : ∀ K X m : Nat, X ≤ K + 1572 * (3 * m + 12) + 1435 * m → X ≤ K + 6562 + 6151 * (m + 2) := by
         intro K X m h; omega
       exact key _ X (i.toNat - p.toNat) hcost
     clear hcost e1 e2 e3 hden

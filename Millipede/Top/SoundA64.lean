@@ -2,6 +2,7 @@ module
 
 public import Millipede.Top.Sound
 public import Millipede.RegAlloc.A64RegSound
+public import Millipede.Object.ModuleInitA64
 
 @[expose] public section
 
@@ -52,35 +53,25 @@ theorem A64.run_of_init {k c : Nat} {mb : Sel.Flags} (hk : k ≤ 10 ∧ c ≤ 14
   rw [hI.sp]
   exact h3 n t ht
 
-/-- The Lin pass of the arm64 backend, as a lock-step refinement at the register locations the
-selection uses. -/
-def Compile.a64Prep_lock (o : Compile.Options) (P : Lin.Prog) :
-    RegAlloc.Lock P (Compile.a64Prep o P)
-      (RegAlloc.A64Reg.kcUsed (Compile.a64K o) (Compile.a64C o) (Compile.a64Prep o P) o.selA64).1
-      (RegAlloc.A64Reg.kcUsed (Compile.a64K o) (Compile.a64C o) (Compile.a64Prep o P) o.selA64).2 :=
-  Compile.prep_lock o (Compile.a64Cls o (Compile.a64C o)) (Compile.a64Cls o 0) _
-    (fun Q => RegAlloc.A64Reg.kcUsed (Compile.a64K o) (Compile.a64C o) Q o.selA64)
-    (fun _ h => by
-      have := RegAlloc.A64Reg.kcUsed_of_ok (Compile.guarded_isOk h)
-      unfold Compile.a64Cls; cases o.abi <;> exact this) (Compile.a64Cls_c o 0) P
-
 open RegAlloc.A64Reg in
 /-- The arm64 backend's laws, which are the ELF round trip, the loader's start, in which the
-location registers are zero, and the simulation and cost of the selected code at the register
-locations actually used. -/
+location registers are zero, and the simulation and cost of the selected code at the backend's
+register locations, composed with the allocation's lock-step refinement. -/
 theorem a64Backend_laws (o : Compile.Options) : (a64Backend o).Laws where
   load_write img bs hw := (Elf.a64Linux_laws A64.linux).load_write img bs hw
-  run {p fp A objs img} hl hH hA hbud ho hlk := by
-    let L := Compile.a64Prep_lock o (Lin.linearize fp p.memBytes)
-    let kc := kcUsed (Compile.a64K o) (Compile.a64C o) (Compile.a64Prep o (Lin.linearize fp p.memBytes)) o.selA64
-    have hk : kc.1 ≤ 10 ∧ kc.2 ≤ 14 := by
-      obtain ⟨h1, h2⟩ := kcUsed_le (Compile.a64K o) (Compile.a64C o)
-        (Compile.a64Prep o (Lin.linearize fp p.memBytes)) o.selA64
-      have e1 : Compile.a64K o ≤ 10 := by unfold Compile.a64K; split <;> (try split) <;> omega
-      have e2 : Compile.a64C o ≤ 14 := by unfold Compile.a64C; split <;> omega
-      exact ⟨Nat.le_trans h1 e1, Nat.le_trans h2 e2⟩
+  run {p fp Q A objs img} hl hH hQ hA hbud ho hlk := by
+    have L := Compile.prep_lock o _ _ hQ
+    rw [Compile.a64Cls_k, Compile.a64Cls_c] at L
+    have hk : Compile.a64K o ≤ 10 ∧ Compile.a64C o ≤ 14 :=
+      ⟨by unfold Compile.a64K; (try split) <;> omega, by unfold Compile.a64C; decide⟩
     have hA := Compile.guarded_ok hA
-    obtain ⟨σ, lo, N, hI⟩ := A64.init_of_link (select_ok (k := kc.1) (c := kc.2) (mb := o.selA64) hA) ho hlk
+    have hok : (select (Compile.a64K o) (Compile.a64C o) Q o.selA64).isOk = true := by
+      rw [hA]; rfl
+    have hbud : budgetOk (Compile.a64K o) (Compile.a64C o) Q o.selA64 = true := by
+      rw [budgetOk_eq_fast, budgetOkFast, kcUsed_of_ok hok]; exact hbud
+    unfold budgetOk at hbud
+    rw [kcUsed_of_ok hok] at hbud
+    obtain ⟨σ, lo, N, hI⟩ := A64.init_of_link (select_ok (mb := o.selA64) hA) ho hlk
     rw [Sel.link_stackSize hlk]
     exact ⟨L.stackBytes _, A64.run_of_init (mb := o.selA64) hk hl hH L hA hbud hI⟩
 
@@ -90,12 +81,9 @@ theorem a64Backend_laws (o : Compile.Options) : (a64Backend o).Laws where
 theorem compile_sound_arm64 : CompileSound.Statement compile arm64Linux :=
   compile_sound_of_backend a64Backend (a64Backend_laws {}) rfl
 
-/-- `compile_sound` and `compile_sound_arm64` for every setting of the options, including register
-allocation turned off. -/
-theorem compileWith_sound (o : Compile.Options) :
-    CompileSound.Statement (compileWith o) x64Linux ∧
-      CompileSound.Statement (compileWith o) arm64Linux :=
-  ⟨compileWith_sound_of_backend o (x64Backend o) (x64Backend_laws o) rfl,
-    compileWith_sound_of_backend o (a64Backend o) (a64Backend_laws o) rfl⟩
+/-- `compile_sound_arm64` for every setting of the options. -/
+theorem compileWith_sound_arm64 (o : Compile.Options) :
+    CompileSound.Statement (compileWith o) arm64Linux :=
+  compileWith_sound_of_backend o (a64Backend o) (a64Backend_laws o) rfl
 
 end Millipede

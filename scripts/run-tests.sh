@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 # The script-level tests that scripts/check.sh runs. Each subsystem appends its line to `stages`.
+# The stages check x64 Linux and the instruction-set models of every target; with MP_ALL_TARGETS=1
+# (scripts/check-all.sh) they also run the stages of the arm64, RV64, Windows and macOS backends
+# in `other`.
 # The stages are independent. What they build is built first by one lake process, which also
 # writes the unit files of scripts/units.sh and the images of scripts/gen-images.sh, and MP_BUILT
 # tells the stages that this is done, so no stage runs lake. Then the stages run concurrently, each
@@ -43,29 +46,10 @@ stages=(
   "scripts/cosim.sh --selftest"
   "scripts/layout-check.sh"
   "scripts/layout-check.sh --selftest"
-  "scripts/a64-elf-check.sh"
-  "scripts/differential-a64.sh"
-  "scripts/differential-a64.sh --selftest"
-  "env MP_REGALLOC=0 scripts/differential.sh"            # register allocation off: same results
-  "env MP_REGALLOC=0 scripts/differential.sh --selftest"
-  "env MP_REGALLOC=0 scripts/differential-a64.sh"
-  "env MP_REGALLOC=0 scripts/differential-a64.sh --selftest"
-  "env MP_REGALLOC=slots scripts/differential.sh"         # x64 slot locations only (no registers)
+  "env MP_ABI=0 scripts/differential.sh"                 # calls under the caller-saves convention: same results
+  "env MP_ABI=0 scripts/differential.sh --selftest"
   "env MP_MEMBASE=0 scripts/differential.sh"              # x64 with every data access computing its full address
-  "env MP_REGALLOC=slots scripts/differential-a64.sh"     # arm64 slot locations only (no registers)
-  "env MP_TARGET=arm64-linux scripts/mpc-check.sh"
-  "env MP_TARGET=arm64-linux scripts/mpc-check.sh --selftest"
-  "env MP_TARGET=rv64-linux scripts/mpc-check.sh"         # RV64 images under qemu-riscv64
-  "env MP_TARGET=rv64-linux scripts/mpc-check.sh --selftest"
-  "scripts/differential-rv64.sh"            # RV64 under qemu-riscv64
-  "scripts/differential-rv64.sh --selftest"
-  "env MP_REGALLOC=0 scripts/differential-rv64.sh"
-  "env MP_REGALLOC=0 scripts/differential-rv64.sh --selftest"
-  "env MP_REGALLOC=slots scripts/differential-rv64.sh"
-  "scripts/loader-a64.sh"
-  "scripts/loader-a64.sh --selftest"
-  "scripts/opt-compare.sh --sample"   # Core passes on versus off, x64 (doc/phases/phase-4b-core.md)
-  "env MP_TARGET=arm64-linux scripts/opt-compare.sh --sample"
+  "env MP_ABI=0 scripts/opt-compare.sh --sample"   # Core passes on versus off, x64, under the caller-saves convention
   "scripts/bound-check.sh"   # proved instruction and stack bounds against runs under qemu, both targets
   "scripts/bound-check.sh --selftest"
   "scripts/leanq selftest"   # a seeded error must be reported by `leanq diag`
@@ -73,12 +57,6 @@ stages=(
   "scripts/bench-elab.sh"   # every bench/mp source elaborates
   "scripts/format-check.sh"   # the key-value server over format descriptions, both targets
   "scripts/format-check.sh --selftest"
-  "scripts/pe-check.sh --selftest"   # PE32+ writer and loader model: llvm tools, lld-link, wine
-  "scripts/macho-check.sh --selftest"   # Mach-O writer and loader model against LLVM tools (doc/phases/p5-macho.md)
-  "scripts/win-check.sh"   # x64 Windows images: llvm tools, runs under wine against the Linux images, the model
-  "scripts/win-check.sh --selftest"
-  "scripts/macos-check.sh"   # arm64 macOS images: llvm tools, scripts/macho.py, the model
-  "scripts/macos-check.sh --selftest"
   "scripts/elfrel-check.sh --selftest"   # ELF relocatable objects: tools, system linkers, C (doc/phases/p5-elfrel.md)
   "scripts/unit-check.sh"   # unit files compiled by mpc against compile in process, both targets
   "scripts/unit-check.sh --selftest"
@@ -89,11 +67,40 @@ stages=(
   "scripts/httpd-check.sh"   # the HTTP server of Examples/Httpd against a reference, both targets
   "scripts/httpd-check.sh --selftest"
 )
+other=(
+  "scripts/a64-elf-check.sh"
+  "scripts/differential-a64.sh"
+  "scripts/differential-a64.sh --selftest"
+  "env MP_ABI=0 scripts/differential-a64.sh"
+  "env MP_ABI=0 scripts/differential-a64.sh --selftest"
+  "env MP_TARGET=arm64-linux scripts/mpc-check.sh"
+  "env MP_TARGET=arm64-linux scripts/mpc-check.sh --selftest"
+  "env MP_TARGET=rv64-linux scripts/mpc-check.sh"
+  "env MP_TARGET=rv64-linux scripts/mpc-check.sh --selftest"
+  "scripts/differential-rv64.sh"
+  "scripts/differential-rv64.sh --selftest"
+  "env MP_ABI=0 scripts/differential-rv64.sh"
+  "env MP_ABI=0 scripts/differential-rv64.sh --selftest"
+  "scripts/loader-a64.sh"
+  "scripts/loader-a64.sh --selftest"
+  "env MP_ABI=0 MP_TARGET=arm64-linux scripts/opt-compare.sh --sample"
+  "scripts/pe-check.sh --selftest"
+  "scripts/macho-check.sh --selftest"
+  "scripts/win-check.sh"
+  "scripts/win-check.sh --selftest"
+  "scripts/macos-check.sh"
+  "scripts/macos-check.sh --selftest"
+)
+extra=()
+if [ "${MP_ALL_TARGETS:-0}" = 1 ]; then
+  stages+=("${other[@]}")
+  extra=(MillipedeOther)
+fi
 lake build Millipede differential cosim a64cosim mpc Examples.Httpd.Image Tests.Elf Tests.X64 Tests.A64 \
   Tests.RV64 Tests.RV64CoSim Tests.RV32 Tests.RV32CoSim Tests.Thumb Tests.ThumbCoSim Tests.X86 \
-  Tests.X86CoSim Tests.M68k Tests.M68kCoSim Tests.Layout Tests.A64Obj Tests.Pe Tests.MachO \
-  Tests.Platforms Tests.FormatKVSrv Tests.KVRefine Tests.FormatGenProg Tests.FormatPtSrv \
-  Tests.ElfRelEmit Tests.UnitFile Tests.Scale Tests.Sep.C >/dev/null
+  Tests.X86CoSim Tests.M68k Tests.M68kCoSim Tests.Layout Tests.FormatKVSrv Tests.KVRefine \
+  Tests.FormatGenProg Tests.FormatPtSrv Tests.ElfRelEmit Tests.UnitFile Tests.Scale Tests.Sep.C \
+  "${extra[@]}" >/dev/null
 scripts/units.sh >/dev/null
 scripts/gen-images.sh format httpd
 export MP_BUILT=1

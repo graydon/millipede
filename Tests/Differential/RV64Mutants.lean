@@ -67,12 +67,12 @@ def compileRV64Rw (rw : List Select.SI → List Select.SI) (p : Program) (o : Co
     Except String ByteArray := do
   if Compile.checks p = false then throw "checks"
   let fp ← Flat.lower p
-  let P := Compile.rv64Prep o (Lin.linearize fp p.memBytes)
-  let A ← Select.selectFb (Compile.rv64K o) (Compile.rv64C o) P o.sel
+  let P ← Compile.rv64Prep o (Lin.linearize fp p.memBytes)
+  let A ← Select.selectFb (Compile.rv64K o) (Compile.rv64C o) P o.selRV64
   let A' : Asm.Prog RV64.arch := { A with funs := A.funs.map fun f =>
     { f with entry := rw f.entry, blocks := f.blocks.map rw } }
   let obj ← Asm.assemble RV64.asm A'
-  let kc := Select.kcUsed (Compile.rv64K o) (Compile.rv64C o) P o.sel
+  let kc := Select.kcUsed (Compile.rv64K o) (Compile.rv64C o) P o.selRV64
   let img ← Link.link (Compile.linkConfigRV64W kc.1 kc.2 P) [obj]
   let bs ← rv64Linux.fmt.write img
   pure ⟨bs.toArray⟩

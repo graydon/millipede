@@ -24,7 +24,7 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 MP_UNIT_CHECK="$tmp" mp_lean scripts/unit-check.lean
 fail=0
-targets="x64-linux arm64-linux"
+targets="$MP_TARGETS"
 
 if [ "$mode" = --selftest ]; then
   u="$tmp/units/hello.mpu"
@@ -49,10 +49,12 @@ if [ "$mode" = --selftest ]; then
   done
   rc=0; $RUN_X64 "$tmp/seeded-x64-linux" || rc=$?
   [ "$rc" = 43 ] || { echo "unit-check selftest: the seeded x64 image exits $rc, expected 43"; fail=1; }
-  rc=0; $RUN_A64 "$tmp/seeded-arm64-linux" || rc=$?
-  [ "$rc" = 43 ] || { echo "unit-check selftest: the seeded arm64 image exits $rc, expected 43"; fail=1; }
+  if [ "$MP_IMGS" != x64 ]; then
+    rc=0; $RUN_A64 "$tmp/seeded-arm64-linux" || rc=$?
+    [ "$rc" = 43 ] || { echo "unit-check selftest: the seeded arm64 image exits $rc, expected 43"; fail=1; }
+  fi
   [ "$fail" = 0 ] &&
-    echo "unit-check selftest: OK (5 malformed unit files refused; a changed unit gives other bytes on both targets)"
+    echo "unit-check selftest: OK (5 malformed unit files refused; a changed unit gives other bytes on $targets)"
   exit "$fail"
 fi
 
@@ -77,15 +79,19 @@ for t in $targets; do
 done
 cmp -s "$tmp/prog-x64-linux" .lake/test-unitfile-prog-x64 ||
   { echo "unit-check: unitProg x64: the image differs from #mp_compile's"; fail=1; }
-cmp -s "$tmp/prog-arm64-linux" .lake/test-unitfile-prog-a64 ||
-  { echo "unit-check: unitProg arm64: the image differs from #mp_compile's"; fail=1; }
+runs=("$RUN_X64 $tmp/prog-x64-linux")
+if [ "$MP_IMGS" != x64 ]; then
+  cmp -s "$tmp/prog-arm64-linux" .lake/test-unitfile-prog-a64 ||
+    { echo "unit-check: unitProg arm64: the image differs from #mp_compile's"; fail=1; }
+  runs+=("$RUN_A64 $tmp/prog-arm64-linux")
+fi
 want="$(printf 'unit\nunit\nunit')"
-for run in "$RUN_X64 $tmp/prog-x64-linux" "$RUN_A64 $tmp/prog-arm64-linux"; do
+for run in "${runs[@]}"; do
   rc=0; got="$($run)" || rc=$?
   [ "$rc" = 17 ] || { echo "unit-check: $run: exit $rc, expected 17"; fail=1; }
   [ "$got" = "$want" ] || { echo "unit-check: $run: output '$got'"; fail=1; }
 done
 
 [ "$fail" = 0 ] &&
-  echo "unit-check: OK ($n registry images from unit files equal to compile's; unitProg from its unit file on both targets)"
+  echo "unit-check: OK ($n registry images from unit files equal to compile's; unitProg from its unit file on $targets)"
 exit "$fail"

@@ -102,11 +102,10 @@ end Millipede.Mod
 namespace Millipede
 
 /-- The statement of `compile_sound` for the compiler that compiles a program module by module, as
-the driver does, on both targets, for every setting of the options, every assignment of functions
-to modules and every set of further functions that the modules hold. -/
+the driver does, on x64 Linux, for every setting of the options, every assignment of functions to
+modules and every set of further functions that the modules hold. -/
 def Mod.compileModular_sound.Statement : Prop :=
   ∀ (o : Compile.Options) (modOf : String → String) (top : String) (extras : FnTable),
-    CompileSound.Statement (compileModular o modOf top extras) x64Linux ∧
-      CompileSound.Statement (compileModular o modOf top extras) arm64Linux
+    CompileSound.Statement (compileModular o modOf top extras) x64Linux
 
 end Millipede

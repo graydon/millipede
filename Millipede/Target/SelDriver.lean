@@ -232,11 +232,8 @@ section Fallback
 variable {α F : Type} (sel : Nat → Nat → Lin.Prog → F → Except String α)
 
 /-- The numbers of preserved and caller-saved register locations used for `P`: `(k, c)`, or
-`(k, 0)` when the selector `sel` refuses that, or `(0, 0)` when it refuses both. With caller-saved
-locations the selector refuses a program in which one is live across an instruction that destroys
-it, which happens when allocation fell back to the unallocated program; `compile` then allocates
-again without caller-saved locations (`Compile.prep`), and `(k, 0)` refuses only a one-byte `read`
-into a register location, which happens likewise. -/
+`(k, 0)` when the selector `sel` refuses that, or `(0, 0)` when it refuses both. The Linux backends
+select at `(k, c)` only and refuse the program otherwise. -/
 def kcUsed (k c : Nat) (P : Lin.Prog) (mb : F) : Nat × Nat :=
   match sel k c P mb with
   | .ok _ => (k, c)

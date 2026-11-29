@@ -149,8 +149,7 @@ structure PassFacts (T : Tgt) (o : Compile.Options) (sigs : Nat → Option Sig) 
   cs : ps.cs.size = base + own.length
   qc : ps.q = withCopies base ps.cs ps.qb
   alloc : allocOk T sigs base ps.q ps.p ps.maps ps.lv = true
-  noAlloc : o.regalloc = false → ps.p = ps.q
-  maps : o.regalloc = true → ∃ rs : Array RegAlloc.Alloc.FnRes, ps.maps = mapsOf sigs base rs ∧
+  maps : ∃ rs : Array RegAlloc.Alloc.FnRes, ps.maps = mapsOf sigs base rs ∧
     rs.size = ps.p.length
   live : ps.lv = liveOf sigs base (Lin.natAt (view base (stubAt sigs (·.frame)) ps.p).retLens) ps.p
   pot : ps.pot = potOf T sigs base ps.p ps.lv
@@ -181,10 +180,9 @@ theorem PassFacts.of {T : Tgt} {o : Compile.Options} {sigs : Nat → Option Sig}
     simp only at hb
     rw [hc, copiesOwn_size, hb, (branchStep_len o base ps.f1).1, h1]; split <;> simp
   dsimp only [attempt] at hp hm hl ha
-  refine ⟨h1, h2, h3, hcs, hq, by rw [hm, hl, hp] at ha; exact ha, fun hr => ?_, fun hr => ?_,
+  refine ⟨h1, h2, h3, hcs, hq, by rw [hm, hl, hp] at ha; exact ha, ?_,
     by rw [← hp]; exact hl.symm, h5⟩
-  · rw [← hp]; simp [hr, Function.comp_def]
-  · rw [← hm, ← hp]; simp only [hr, ↓reduceIte]; exact ⟨_, rfl, by simp⟩
+  rw [← hm, ← hp]; exact ⟨_, rfl, by simp⟩
 
 theorem PassFacts.lengths {T : Tgt} {o : Compile.Options} {sigs : Nat → Option Sig} {base : Nat}
     {own : List Lin.Fn} {ps : Passes} (H : PassFacts T o sigs base own ps) :
@@ -200,9 +198,9 @@ theorem PassFacts.lengths {T : Tgt} {o : Compile.Options} {sigs : Nat → Option
   exact ⟨h1, h2', by omega, by rw [hfs, (branchStep_len o base ps.f1).2, h1], h2⟩
 
 theorem PassFacts.maps_size {T : Tgt} {o : Compile.Options} {sigs : Nat → Option Sig}
-    {base : Nat} {own : List Lin.Fn} {ps : Passes} (H : PassFacts T o sigs base own ps)
-    (hr : o.regalloc = true) : ps.maps.size = base + own.length := by
-  obtain ⟨rs, hm, hs⟩ := H.maps hr
+    {base : Nat} {own : List Lin.Fn} {ps : Passes} (H : PassFacts T o sigs base own ps) :
+    ps.maps.size = base + own.length := by
+  obtain ⟨rs, hm, hs⟩ := H.maps
   rw [hm, ← H.lengths.2.2.1, ← hs]
   simp [mapsOf]
 

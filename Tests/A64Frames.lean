@@ -11,10 +11,11 @@ meta import Tests.Host
 # arm64 frames beyond the 12-bit offsets
 
 These tests build Lin programs directly, since deep `let` chains make `lower` slow at 100,000
-slots. In the first program `main` and its callee `f` both have `F` slots. `main` calls `f 41`
-into its slot `F - 2`, and `f` jumps to the next position, which ends a translation block with
-`sp` at its lowest, computes `x + 1` into its slot `F - 1` and returns it. `main` then exits with
-slot `F - 2`. For `F` of 510, 4,096 and 100,000 words the arm64 backend selects, assembles, links
+slots. The first program is built in the form the allocator produces, with the parameter in the
+argument location of `x0`, so that its frames keep their size. In it `main` and its callee `f`
+both have `F` locations. `main` calls `f 41` into its location `F - 2`, and `f` jumps to the next
+position, which ends a translation block with `sp` at its lowest, computes `x + 1` into its
+location `F - 1` and returns it. `main` then exits with location `F - 2`. For `F` of 510, 4,096 and 100,000 words the arm64 backend selects, assembles, links
 and writes the program, which exits with 42 when run, natively on an aarch64 host and under
 qemu-aarch64 elsewhere. A frame of
 `A64.maxFrame` slots is refused. The backend's budget check is not run, because a Lin program
@@ -22,30 +23,39 @@ built by hand carries no source cost.
 
 Under `qemu-aarch64 -d cpu,nochain`, which logs every translation block, the lowest `sp` seen
 must lie within the proved stack bound `P.stackBytes A64.φ` of the initial `sp`. Call chains of up
-to 200 functions with register locations check the stack use of the saves in the same way. The
+to 200 functions, which the backend allocates, check the stack use of the saves in the same way. The
 tests were shown to catch two seeded bugs. With the far offset of `farA` off by one word, the
 100,000-slot program exits with 0 instead of 42, and with a frame measure two words short per
-frame, `chainsSeeded` sees the chains of 4- and 8-slot frames exceed the bound.
+frame, `chainsSeeded` sees the chains exceed the bound.
 -/
 
 namespace Millipede.Tests.A64Frames
 
 open Millipede
 
-/-- The program of `f`, number 0, and `main`, number 1, both of `F` slots. `main` comes second
-because a well-formed Lin program calls only lower-numbered functions. -/
+/-- The location of argument word 0, in register `x0`, with the default register locations. -/
+def arg0 : Nat := Compile.a64K {} + Compile.a64Args[0]!
+
+/-- The program of `f`, number 0, and `main`, number 1, both of `F` locations, as allocated. `main`
+comes second because a well-formed Lin program calls only lower-numbered functions, and its call
+passes 41 as argument word 0. -/
 def prog (F : Nat) : Lin.Prog where
-  funs := [⟨"f", F, [.jmp 1, .bin .add (F - 1) (.slot 0) (.imm 1), .ret], [.slot (F - 1)]⟩,
-    ⟨"main", F, [.call 0 [.imm 41] (F - 2), .ext "exit" true (F - 3) [.word (.slot (F - 2))]], []⟩]
+  funs := [⟨"f", F, [.jmp 1, .bin .add (F - 1) (.slot arg0) (.imm 1), .ret], [.slot (F - 1)]⟩,
+    ⟨"main", F, [.call 0 (List.replicate arg0 (.imm 0) ++ [.imm 41]) (F - 2),
+      .ext "exit" true (F - 3) [.word (.slot (F - 2))]], []⟩]
   main := 1
   mem := 0
 
-/-- The arm64 backend after `lower`, without the budget check. -/
-def build (P : Lin.Prog) : Except String (List UInt8) := do
+/-- The arm64 backend after allocation, without the budget check, with `alloc` the allocation:
+the backend's own for a program built before allocation, the identity for one built as allocated.
+It returns the bytes and the allocated program. -/
+def build (P0 : Lin.Prog) (alloc : Lin.Prog → Lin.Prog := id) :
+    Except String (List UInt8 × Lin.Prog) := do
+  let P := alloc P0
   let A ← a64Backend.select P
   let obj ← a64Backend.assemble A
   let img ← Link.link (a64Backend.linkConfig P) [obj]
-  a64Backend.target.fmt.write img
+  return (← a64Backend.target.fmt.write img, P)
 
 /-- A hexadecimal number. -/
 def hex (cs : List Char) : Option Nat :=
@@ -74,15 +84,15 @@ def chain (n F : Nat) : Lin.Prog where
   main := n
   mem := 0
 
-/-- Build `P`, run it expecting the exit status `code`, natively on an arm64 host and in any case
-under qemu, and check the measured excursion of
-`sp` against the proved bound `P.stackBytes (φ.words k c)` at the register locations used. The
-self-test passes a smaller `φ`. -/
-def checkProg (tag : String) (P : Lin.Prog) (code : UInt32) (φ : FrameModel := A64.φ)
-    (quiet := false) : IO Bool := do
-  match build P with
+/-- Build `P0` with the allocation `alloc`, run it expecting the exit status `code`, natively on an
+arm64 host and in any case under qemu, and check the measured excursion of `sp` against the proved
+bound `P.stackBytes (φ.words k c)` of the allocated program `P` at the register locations used.
+The self-test passes a smaller `φ`. -/
+def checkProg (tag : String) (P0 : Lin.Prog) (code : UInt32) (φ : FrameModel := A64.φ)
+    (quiet := false) (alloc : Lin.Prog → Lin.Prog := id) : IO Bool := do
+  match build P0 alloc with
   | .error e => IO.eprintln s!"{tag}: refused: {e}"; return false
-  | .ok bs =>
+  | .ok (bs, P) =>
     let f := s!".lake/test-a64frames-{tag}"
     IO.FS.writeBinFile f ⟨bs.toArray⟩
     IO.setAccessRights f { user := { read := true, write := true, execution := true } }
@@ -96,6 +106,7 @@ def checkProg (tag : String) (P : Lin.Prog) (code : UInt32) (φ : FrameModel := 
     | none => IO.eprintln s!"{tag}: no sp in the log"; return false
     | some (s0, lo) =>
       let kc := RegAlloc.A64Reg.kcUsed (Compile.a64K {}) (Compile.a64C {}) P
+        ({} : Compile.Options).selA64
       let bound := P.stackBytes (φ.words kc.1 kc.2)
       unless s0 - lo ≤ bound || quiet do
         IO.eprintln s!"{tag}: sp excursion {s0 - lo} bytes over the bound {bound}"
@@ -115,12 +126,13 @@ def refused : Bool := match build (prog A64.maxFrame) with
 #guard_msgs in
 #eval do return (← [510, 4096, 100000].mapM check).all id
 
-/-- Deep call chains with the default register locations of `compile`, of 200 calls with frames of
-4 and 8 slots and of 60 calls with frames of 600 slots, which reach far words. Each must stay
-within its proved stack bound. -/
+/-- Deep call chains with the default register locations of `compile`, of 200 calls through
+functions of 10 and 16 slots, each of which must stay within its proved stack bound. A function of
+fewer slots would not fit the save words of the preserved locations, so the allocation would be
+refused. -/
 def chains : IO Bool := do
-  return (← [(200, 4), (200, 8), (60, 600)].mapM fun (n, F) =>
-    checkProg s!"chain-{n}-{F}" (chain n F) (UInt32.ofNat (n % 256))).all id
+  return (← [(200, 10), (200, 16)].mapM fun (n, F) =>
+    checkProg s!"chain-{n}-{F}" (chain n F) (UInt32.ofNat (n % 256)) (alloc := a64Backend.prep)).all id
 
 /-- info: true -/
 #guard_msgs in
@@ -130,12 +142,12 @@ def chains : IO Bool := do
 unit since frame sizes round to 16. -/
 def φShort : FrameModel := ⟨fun w => A64.φ.frame (w - 2), fun h => A64.φ.mono (by omega)⟩
 
-/-- With `φShort` the measured excursion of `sp` in the chains of small frames exceeds the bound,
-so the check of `chains` fails. Frames of 600 slots
-are rounded to 4 KiB pages, which absorb a two-word error, so they are left out. -/
+/-- With `φShort` the measured excursion of `sp` in the chains exceeds the bound, so the check of
+`chains` fails. -/
 def chainsSeeded : IO Bool := do
-  return (← [(200, 4), (200, 8)].mapM fun (n, F) => do
-    return !(← checkProg s!"seed-{n}-{F}" (chain n F) (UInt32.ofNat (n % 256)) φShort true)).all id
+  return (← [(200, 10), (200, 16)].mapM fun (n, F) => do
+    return !(← checkProg s!"seed-{n}-{F}" (chain n F) (UInt32.ofNat (n % 256)) φShort true
+      a64Backend.prep)).all id
 
 /-- info: true -/
 #guard_msgs in

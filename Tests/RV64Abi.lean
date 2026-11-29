@@ -48,9 +48,10 @@ def agreesWith (o : Compile.Options) (ω : Oracle) (p : Program) (fuel : Nat)
       eventsInBudget rv64Linux.κ ω p ats && depth ≤ p.stackBytes rv64Linux.φ
   | _, _ => false
 
-/-- Whether the image under the standard convention differs from the default one. -/
+/-- Whether the image under the standard convention differs from the one under the caller-saves
+convention. -/
 def differs (p : Program) : Bool :=
-  match compileWith oAbi p rv64Linux, compileWith {} p rv64Linux with
+  match compileWith oAbi p rv64Linux, compileWith { abi := false } p rv64Linux with
   | .ok b, .ok b' => b.data != b'.data
   | _, _ => false
 

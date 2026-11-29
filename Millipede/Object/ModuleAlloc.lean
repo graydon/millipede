@@ -21,23 +21,20 @@ namespace Millipede.Mod
 open Lin (Instr)
 
 /-- A program `P'` refines `Q` when it comes from a refinement `Q1` of `Q` by a branch rewrite
-`Qb`, a refinement `Qc` of `Qb` and an allocation, where the branch rewrite and the allocation are
-each the identity when it is off (`b`, `r`) and accepted by its whole-program checker when it is
+`Qb`, a refinement `Qc` of `Qb` and an allocation accepted by the whole-program checker, where
+the branch rewrite is the identity when it is off (`b`) and accepted by its checker when it is
 on. -/
 theorem lock_seq {Q Q1 Qb Qc P' : Lin.Prog} {k c : Nat} {FS : Array (Array (List RegAlloc.Branch.Fact))}
-    {maps : Array (Array RegAlloc.LocMap)} (L1 : RegAlloc.Lock Q Q1 0 0) {b r : Bool}
+    {maps : Array (Array RegAlloc.LocMap)} (L1 : RegAlloc.Lock Q Q1 0 0) {b : Bool}
     (hb : b = false → Qb = Q1) (hb' : b = true → RegAlloc.Branch.check Q1 Qb FS = true)
-    (Lc : RegAlloc.Lock Qb Qc 0 0) (hr : r = false → P' = Qc)
-    (hr' : r = true → RegAlloc.check Qc P' maps = true ∧ RegAlloc.frameOk k c Qc P' = true) :
+    (Lc : RegAlloc.Lock Qb Qc 0 0)
+    (hr : RegAlloc.check Qc P' maps = true ∧ RegAlloc.frameOk k c Qc P' = true) :
     Nonempty (RegAlloc.Lock Q P' k c) := by
   have L2 : RegAlloc.Lock Q1 Qb 0 0 := by
     cases b
     · rw [hb rfl]; exact RegAlloc.Lock.id Q1 0 0
     · exact RegAlloc.Branch.lockOfCheck (hb' rfl)
-  have L3 : RegAlloc.Lock Qc P' k c := by
-    cases r
-    · rw [hr rfl]; exact RegAlloc.Lock.id Qc k c
-    · exact RegAlloc.lockOfCheck (hr' rfl).1 (hr' rfl).2
+  have L3 : RegAlloc.Lock Qc P' k c := RegAlloc.lockOfCheck hr.1 hr.2
   exact ⟨L1.trans (L2.trans (Lc.trans L3))⟩
 
 /-! ## The identity operations -/
@@ -181,7 +178,7 @@ variable {T : Tgt} {o : Compile.Options} {srcs : List Src} {outs : List Out} {ps
 
 /-- With allocation on, a callee `g` of function `j` of module `m` has at its number in the
 program the modules make together the entry map it has in the module's maps. -/
-theorem Run.entry_map (R : Run T o srcs outs pss) (hr : o.regalloc = true) {m : Nat} {s : Src}
+theorem Run.entry_map (R : Run T o srcs outs pss) {m : Nat} {s : Src}
     {ps : Passes} {out : Out} (hs : srcs[m]? = some s) (hp : pss[m]? = some ps)
     (ho : outs[m]? = some out) (M : ModRun T o s out ps)
     (F : PassFacts T o (out.imports.toArray[·]?) out.imports.length s.lin ps) {j g : Nat}
@@ -192,17 +189,17 @@ theorem Run.entry_map (R : Run T o srcs outs pss) (hr : o.regalloc = true) {m : 
     obtain ⟨-, hG⟩ := R.imports m s out g sg hs ho hsg
     obtain ⟨m', s', ps', j', -, -, hs', hp', hj', hG', -, -, -, -, -, -, he, -⟩ := R.sig hG
     obtain ⟨out', -, M', -⟩ := R.ps_at hs' hp'
-    obtain ⟨rs, hm, -⟩ := F.maps hr
+    obtain ⟨rs, hm, -⟩ := F.maps
     have h1 : RegAlloc.mapOf ps.maps g 0 = sg.entry := by
       simp [hm, RegAlloc.mapOf, mapsOf, Array.getElem?_append, hlt]
       rw [List.getElem?_eq_getElem hlt] at hsg; cases hsg; rfl
     rw [h1, he, hG', RegAlloc.mapOf, @Run.row_eq T o srcs outs pss R _ (·.maps)
-      (fun F => F.maps_size hr) m' s' ps' out' hs' hp' M' j' hj', M'.base]
+      (fun F => F.maps_size) m' s' ps' out' hs' hp' M' j' hj', M'.base]
     rfl
   · rw [M.base] at hlt hg
     have hj' : g - s.imports.length < s.len := by omega
     rw [atM_ge (by omega), RegAlloc.mapOf, @Run.row_eq T o srcs outs pss R _ (·.maps)
-      (fun F => F.maps_size hr) m s ps out hs hp M _ hj', M.base,
+      (fun F => F.maps_size) m s ps out hs hp M _ hj', M.base,
       show s.imports.length + (g - s.imports.length) = g by omega]
     rfl
 
@@ -253,7 +250,7 @@ theorem PassFacts.wf_p {sigs : Nat → Option Sig} {base : Nat} {own : List Lin.
 
 /-- With allocation on, the allocation checker accepts each function of the program after the
 branch pass against its allocation, with the modules' maps. -/
-theorem Run.alloc (R : Run T o srcs outs pss) (hr : o.regalloc = true) (Q0 : Lin.Prog) :
+theorem Run.alloc (R : Run T o srcs outs pss) (Q0 : Lin.Prog) :
     RegAlloc.all2 (RegAlloc.fnOk (RegAlloc.retLen { Q0 with funs := (renumber srcs (pss.map (·.q))).1 })
       (rowsG srcs pss (·.maps))) 0
       (renumber srcs (pss.map (·.q))).1 (renumber srcs (pss.map (·.p))).1 = true := by
@@ -263,11 +260,11 @@ theorem Run.alloc (R : Run T o srcs outs pss) (hr : o.regalloc = true) (Q0 : Lin
   simp only [Bool.and_eq_true, Nat.zero_add] at h
   refine RegAlloc.fnOk_ren n n (fun q => ?_) (fun g x d hc => ?_) h.1.1.1.1.1.2
   · rw [RegAlloc.mapOf, RegAlloc.mapOf,
-      R.row_eq (sel := (·.maps)) (fun F => F.maps_size hr) hs hp M hj]
+      R.row_eq (sel := (·.maps)) (fun F => F.maps_size) hs hp M hj]
   · have hw := F.wf_q ha
     have hg := wfFn_call hw hc
     obtain ⟨f, hf⟩ := wfFn_get_some hw hc
-    refine ⟨R.entry_map hr hs hp ho M F hj hg, ?_⟩
+    refine ⟨R.entry_map hs hp ho M F hj hg, ?_⟩
     obtain ⟨f', h1, -, h3⟩ := R.callee R.lens_q (R.fit_q R.lens_q) hs ho hp hj g f hg
       (by simpa only [List.getElem?_toArray] using hf)
     simp only [List.getElem?_toArray] at hf
@@ -427,10 +424,10 @@ theorem Run.lock (R : Run T o srcs outs pss)
   have Lc : RegAlloc.Lock { (combined srcs).1 with funs := (renumber srcs (pss.map (·.qb))).1 }
       { (combined srcs).1 with funs := (renumber srcs (pss.map (·.q))).1 } 0 0 := by
     rw [R.q_eq]; exact RegAlloc.EntryCopy.lock _ _ _
-  refine lock_seq (b := branchesOn o) (r := o.regalloc)
+  refine lock_seq (b := branchesOn o)
     (Qb := { (combined srcs).1 with funs := (renumber srcs (pss.map (·.qb))).1 })
     (FS := rowsG srcs pss (·.fs)) (maps := rowsG srcs pss (·.maps)) L1 (fun hb => ?_) (fun hb => ?_)
-    Lc (fun hr => ?_) (fun hr => ?_)
+    Lc ?_
   · rw [R.map_eq (·.qb) (·.f1) fun F => F.noBranch hb]
   · simp only [RegAlloc.Branch.check, beq_self_eq_true, Bool.true_and, Bool.and_eq_true]
     refine ⟨R.branch hb, R.wfCheck R.lens_qb R.fit_qb
@@ -438,10 +435,9 @@ theorem Run.lock (R : Run T o srcs outs pss)
     obtain ⟨out', ho', -, F⟩ := R.ps_at hs hp
     rw [ho] at ho'; cases ho'
     exact F.wf_qb hf
-  · rw [R.map_eq (·.p) (·.q) fun F => F.noAlloc hr]
   · refine ⟨?_, by simpa [RegAlloc.frameOk] using R.frame⟩
     simp only [RegAlloc.check, beq_self_eq_true, Bool.true_and, Bool.and_eq_true]
-    refine ⟨R.alloc hr _, R.wfCheck R.lens_p (R.fit_p R.lens_p)
+    refine ⟨R.alloc _, R.wfCheck R.lens_p (R.fit_p R.lens_p)
       (fun m s out ps j f hs ho hp hf => ?_) _ (by rw [hlp]; exact hmain)⟩
     obtain ⟨out', ho', -, F⟩ := R.ps_at hs hp
     rw [ho] at ho'; cases ho'

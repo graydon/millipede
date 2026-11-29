@@ -136,7 +136,6 @@ def writesProg (n : Nat) : Program := ⟨Ty.unit, writes 0 n, Examples.keepUnit.
 /-! ## The headline theorems hold for the compiler with every pass on -/
 
 example : CompileSound.Statement compile x64Linux := compile_sound
-example : CompileSound.Statement compile arm64Linux := compile_sound_arm64
 /-- The soundness theorem holds for every configuration of the switches. -/
 example (o : Compile.Options) : CompileSound.Statement (compileWith o) x64Linux :=
   compileWith_sound_of_backend o (x64Backend o) (x64Backend_laws o) rfl

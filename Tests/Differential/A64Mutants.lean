@@ -70,8 +70,8 @@ def compileA64Rw (rw : List A64.SI → List A64.SI) (p : Program) (o : Compile.O
     (lin : Lin.Prog → Lin.Prog := id) : Except String ByteArray := do
   if Compile.checks p = false then throw "checks"
   let fp ← Flat.lower p
-  let P := lin (Compile.a64Prep o (Lin.linearize fp p.memBytes))
-  let A ← RegAlloc.A64Reg.selectFb (Compile.a64K o) (Compile.a64C o) P o.sel
+  let P := lin (← Compile.a64Prep o (Lin.linearize fp p.memBytes))
+  let A ← RegAlloc.A64Reg.selectFb (Compile.a64K o) (Compile.a64C o) P o.selA64
   let A' : Asm.Prog A64.arch := { A with funs := A.funs.map fun f =>
     { f with entry := rw f.entry, blocks := f.blocks.map rw } }
   let obj ← Asm.assemble A64.asm A'
@@ -309,8 +309,8 @@ def compileARegMut (o : Compile.Options) (m : ARegMutant) (p : Program) : Except
     let k := if res || sys then 0 else Compile.a64K o
     let c := if res then 14 else Compile.a64C o
     let cl := RegAlloc.A64Reg.cls k c
-    -- caller-saved registers first, so that callees use them too
-    let P := Compile.prep { o with callerFirst := some true }
+    -- caller-saved registers first, so that callees use them too, under the caller-saves convention
+    let P ← Compile.prep { o with callerFirst := some true, abi := false }
       (if res then { cl with kill := fun i => match i with
           | .call .. => ((List.range c).erase 10, [])
           | i => cl.kill i }
@@ -318,16 +318,16 @@ def compileARegMut (o : Compile.Options) (m : ARegMutant) (p : Program) : Except
           | .ext .. => ((List.range c).erase 9, (cl.kill i).2)
           | i => cl.kill i }
         else { cl with kill := fun i => ([], (cl.kill i).2) })
-      (RegAlloc.A64Reg.cls k 0) (fun _ => true) (Lin.linearize fp p.memBytes)
+      (Lin.linearize fp p.memBytes)
     let A ← Sel.select (RegAlloc.A64Reg.selector k c o.sel (RegAlloc.Live.of P)) P
     let obj ← Asm.assemble A64.asm A
     let img ← Link.link (Compile.linkConfigA64 P) [obj]
     let bs ← arm64Linux.fmt.write img
     pure ⟨bs.toArray⟩
   else
-    -- the slot-move mutant runs with preserved locations only and without shared locations for
+    -- the slot-move mutant runs with caller-saved locations only and without shared locations for
     -- copies, where these functions move values between slots
-    compileA64Rw m.block p (if m.name == "areg-slot-move" then { o with cregs := some 0, copies := false } else o)
+    compileA64Rw m.block p (if m.name == "areg-slot-move" then { o with regs := some 0, copies := false } else o)
       (if m.name == "areg-jump-fall" then fallJumps
        else if m.name == "abr-drop" then dropCmp
        else if m.name == "abr-thread" then threadAll else id)

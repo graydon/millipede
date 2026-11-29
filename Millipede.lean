@@ -142,9 +142,6 @@ public import Millipede.Target.A64.Isa
 public import Millipede.Target.SelDriver
 public import Millipede.Target.A64.Word
 public import Millipede.Target.A64.Select
-public import Millipede.Target.A64.SelectProof
-public import Millipede.Top.SoundA64
-public import Millipede.Top.SoundRV64
 public import Millipede.Meta.Emit
 public import Millipede.Meta.GenericLaws
 public import Millipede.Meta.Iface
@@ -158,10 +155,6 @@ public import Millipede.RegAlloc.Lock
 public import Millipede.RegAlloc.Sound
 public import Millipede.RegAlloc.Alloc
 public import Millipede.RegAlloc.A64Reg
-public import Millipede.RegAlloc.A64RegProof
-public import Millipede.RegAlloc.A64RegSound
-public import Millipede.RegAlloc.A64CallLaws
-public import Millipede.RegAlloc.A64RegAbi
 public import Millipede.RegAlloc.Live
 public import Millipede.RegAlloc.IdOps
 public import Millipede.RegAlloc.Branch
@@ -174,12 +167,10 @@ public import Millipede.Format.Code
 public import Millipede.Object.Pe.Format
 public import Millipede.Object.Pe.Write
 public import Millipede.Object.Pe.Load
-public import Millipede.Object.Pe.Laws
 public import Millipede.Object.MachO.Sha256
 public import Millipede.Object.MachO.Format
 public import Millipede.Object.MachO.Write
 public import Millipede.Object.MachO.Load
-public import Millipede.Object.MachO.Laws
 public import Millipede.Top.NoCalls
 public import Millipede.Top.Trace
 public import Millipede.Top.Behaviour
@@ -226,10 +217,7 @@ public import Millipede.Format.Cost
 public import Millipede.Format.Serve
 public import Millipede.Format.ServeCode
 public import Millipede.Target.X64.Windows
-public import Millipede.Target.X64.WinInit
-public import Millipede.Target.X64.WinRun
 public import Millipede.Target.A64.MacOS
-public import Millipede.Top.Platforms
 public import Millipede.Core.CostContract
 public import Millipede.Top.PathBound
 public import Millipede.Object.Module
@@ -262,10 +250,6 @@ public import Millipede.Lib.Utf8
 public import Millipede.Lib.SliceView
 public import Millipede.Object.PruneSel
 public import Millipede.Target.A64.MacLib
-public import Millipede.Target.A64.MacLibRun
-public import Millipede.Target.A64.MacLibInit
-public import Millipede.Target.A64.MacLibSys
-public import Millipede.Target.A64.MacLibCall
 public import Millipede.Core.Word
 public import Millipede.Target.SelCode
 public import Millipede.Target.RV64.Instr
@@ -276,7 +260,6 @@ public import Millipede.Target.RV64.Laws
 public import Millipede.Target.RV64.Isa
 public import Millipede.Target.RV64.Word
 public import Millipede.Target.RV64.Select
-public import Millipede.Target.RV64.SelectProof
 public import Millipede.Target.Thumb.Instr
 public import Millipede.Target.Thumb.Encode
 public import Millipede.Target.Thumb.Decode
@@ -296,14 +279,6 @@ public import Millipede.Target.M68k.Decode
 public import Millipede.Target.M68k.Exec
 public import Millipede.Target.M68k.Laws
 public import Millipede.Target.M68k.Isa
-public import Millipede.Target.RV64.Reach
-public import Millipede.Target.RV64.OpsProof
-public import Millipede.Target.RV64.OpsLaws
-public import Millipede.Target.RV64.CallLaws
-public import Millipede.Target.RV64.BrLaws
-public import Millipede.Target.RV64.ExtLaws
-public import Millipede.Target.RV64.Cases
-public import Millipede.Target.RV64.Init
 public import Millipede.Target.RV64.Backend
 public import Millipede.Target.RV32.Instr
 public import Millipede.Target.RV32.Encode
@@ -311,7 +286,6 @@ public import Millipede.Target.RV32.Decode
 public import Millipede.Target.RV32.Exec
 public import Millipede.Target.RV32.Laws
 public import Millipede.Target.RV32.Isa
-public import Millipede.Target.X64.WinSys
 public import Millipede.Compile.FoldMemo
 public import Millipede.Top.Amplify
 public import Millipede.Target.SelAbi
@@ -319,7 +293,6 @@ public import Millipede.Target.X64.AbiLaws
 public import Millipede.RegAlloc.EntryCopy
 public import Millipede.Core.LibMap
 public import Millipede.Opt.LibInline
-public import Millipede.Target.RV64.AbiLaws
 public import Millipede.Link.X64Abi
 public import Millipede.Link.X64Link
 public import Millipede.Link.OpenLin

@@ -410,8 +410,8 @@ trace. -/
 theorem ptsrv_events (ω : Oracle) (n : Nat) : ptsrv.events ω n = (ptProto.trace ω).take n :=
   ptsrv_refines.2 ω n
 
-/-- The refinement carried to the bytes of `compile` on arm64 Linux. -/
-example (b : ByteArray) (hc : compile ptsrv arm64Linux = .ok b) :=
-  ptsrv_refines.1.behaviour Examples.sound_compile.2 ptsrv.safe hc
+/-- The refinement carried to the bytes of `compile` on x64 Linux. -/
+example (b : ByteArray) (hc : compile ptsrv x64Linux = .ok b) :=
+  ptsrv_refines.1.behaviour Examples.sound_compile ptsrv.safe hc
 
 end Millipede.Tests.PtSrv

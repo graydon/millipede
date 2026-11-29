@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Top.SoundA64
+public import Millipede.Top.Sound
 
 @[expose] public section
 
@@ -40,11 +40,11 @@ theorem compileWith_stack_of_backend (o : Compile.Options) (B : Backend) (hB : B
   intro p b hc hs
   obtain ⟨B', hB', -, q, hq, h⟩ := Compile.compile_spec hc
   rw [hreg] at hB'; cases hB'
-  obtain ⟨fp, A, obj, img, hm, hl, hA, hbud, ho, hk, hw⟩ := Compile.bytesOf_spec h
+  obtain ⟨fp, Q, A, obj, img, hm, hl, hQ, hA, hbud, ho, hk, hw⟩ := Compile.bytesOf_spec h
   have hL := checks_lawful hm
   simp only [Compile.checks, Bool.and_eq_true] at hm
   have hH : Flat.MemHyp q := Flat.MemHyp.of_checks hl hm.2 hL (Opt.Sim.safe hq hs)
-  obtain ⟨hsz, hrun⟩ := hB.run hl hH hA hbud (Asm.objectsOf_assemble ho) hk
+  obtain ⟨hsz, hrun⟩ := hB.run hl hH hQ hA hbud (Asm.objectsOf_assemble ho) hk
   exact ⟨img, hB.load_write img _ hw, Nat.le_trans hsz (Nat.le_trans
     (Lin.lower_linearize_stackBytes_le B.target.φ hl q.memBytes) (Opt.Sim.stackBytes_le hq)),
     fun ω => (hrun ω).2.2.1⟩
@@ -53,9 +53,5 @@ theorem compileWith_stack_of_backend (o : Compile.Options) (B : Backend) (hB : B
 most the source bound `p.stackBytes X64.φ`, for x64 Linux, with no hypotheses. -/
 theorem compile_stack_tight : CompileStack.Statement compile x64Linux :=
   compileWith_stack_of_backend {} x64Backend (x64Backend_laws {}) rfl
-
-/-- `compile_stack_tight` for arm64 Linux. -/
-theorem compile_stack_tight_arm64 : CompileStack.Statement compile arm64Linux :=
-  compileWith_stack_of_backend {} a64Backend (a64Backend_laws {}) rfl
 
 end Millipede

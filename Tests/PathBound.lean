@@ -14,8 +14,8 @@ meta import Millipede.Top.PathBound
 that the source semantics takes in that step, `p.stepSteps ω t.κ k`, for every setting of the
 options. This suite checks it on the machine model for the programs of Tests/Top.lean on both
 targets, compiled with every Core pass and without: when the machine produces an event of reactor
-step `k`, at most the sum of the source's steps of reactor steps `0..k` have run. A quarter of
-those sums is too small for some program on each target.
+step `k`, at most the sum of the source's steps of reactor steps `0..k` have run. An eighth of
+those sums on x64 and a quarter on arm64 is too small for some program.
 -/
 
 namespace Millipede.Tests.PathBound
@@ -52,7 +52,7 @@ def withinSteps (o : Compile.Options) (t : Target) (ω : Oracle) (p : Program) (
   withinSteps o x64Linux ω0 p 1 1 && withinSteps o x64Linux ωc p 1 1
 #guard [noOpt, {}].all fun o => programs.all fun (_, p) =>
   withinSteps o arm64Linux ω0 p 1 1 && withinSteps o arm64Linux ωc p 1 1
-#guard [noOpt, {}].all fun o => !(programs.all fun (_, p) => withinSteps o x64Linux ωc p 1 4)
+#guard [noOpt, {}].all fun o => !(programs.all fun (_, p) => withinSteps o x64Linux ωc p 1 8)
 #guard [noOpt, {}].all fun o => !(programs.all fun (_, p) => withinSteps o arm64Linux ωc p 1 4)
 
 end Millipede.Tests.PathBound

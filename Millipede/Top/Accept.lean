@@ -41,35 +41,24 @@ theorem exit42_compiles_x64 : (compile exit42 x64Linux).toBool = true := by
   decide +kernel
 
 set_option maxRecDepth 100000 in
-theorem exit42_compiles_arm64 : (compile exit42 arm64Linux).toBool = true := by
-  decide +kernel
-
-set_option maxRecDepth 100000 in
 theorem hello_compiles_x64 : (compile hello x64Linux).toBool = true := by
   decide +kernel
 
-set_option maxRecDepth 100000 in
-theorem hello_compiles_arm64 : (compile hello arm64Linux).toBool = true := by
-  decide +kernel
-
-/-- `hello` with no hypothesis. On both targets the compiler produces bytes, they load, and for every oracle the machine never gets stuck, every trace it
-shows is a prefix of `write(1, "hello, world\n")` followed by `exit(0)`, and it shows both. -/
-theorem hello_runs (t : Target) (ht : t = x64Linux ∨ t = arm64Linux) :
+/-- `hello` with no hypothesis. On x64 Linux the compiler produces bytes, they load, and for every
+oracle the machine never gets stuck, every trace it shows is a prefix of
+`write(1, "hello, world\n")` followed by `exit(0)`, and it shows both. -/
+theorem hello_runs (t : Target) (ht : t = x64Linux) :
     ∃ b s₀, compile hello t = .ok b ∧ t.fmt.load b.data.toList = some s₀ ∧
       ∀ ω : Oracle, let m := Machine.run t s₀ ω
         m.NeverStuck ∧ (∀ n, m.trace n <+: Hello.spec ω) ∧ ∃ n, m.trace n = Hello.spec ω := by
-  have hs := sound_compileWith {}
-  rcases ht with rfl | rfl
-  · obtain ⟨b, hb⟩ := Except.exists_of_toBool hello_compiles_x64
-    obtain ⟨s₀, hl, h⟩ := hello_behaviour hs.1 b hb
-    exact ⟨b, s₀, hb, hl, h⟩
-  · obtain ⟨b, hb⟩ := Except.exists_of_toBool hello_compiles_arm64
-    obtain ⟨s₀, hl, h⟩ := hello_behaviour hs.2 b hb
-    exact ⟨b, s₀, hb, hl, h⟩
+  subst ht
+  obtain ⟨b, hb⟩ := Except.exists_of_toBool hello_compiles_x64
+  obtain ⟨s₀, hl, h⟩ := hello_behaviour (sound_compileWith {}) b hb
+  exact ⟨b, s₀, hb, hl, h⟩
 
 /-- `exit42` with no hypothesis: the bytes exist and load, and for every oracle the machine never
 gets stuck and its trace is `exit(42)`. -/
-theorem exit42_runs (t : Target) (ht : t = x64Linux ∨ t = arm64Linux) :
+theorem exit42_runs (t : Target) (ht : t = x64Linux) :
     ∃ b s₀, compile exit42 t = .ok b ∧ t.fmt.load b.data.toList = some s₀ ∧
       ∀ ω : Oracle, let m := Machine.run t s₀ ω
         m.NeverStuck ∧ (∀ n, m.trace n <+: [exitEvent 42]) ∧ ∃ n, m.trace n = [exitEvent 42] := by
@@ -80,7 +69,6 @@ theorem exit42_runs (t : Target) (ht : t = x64Linux ∨ t = arm64Linux) :
         exitEvent]
       rfl
     rw [Program.events_of_init_halts _ _ (by rw [h0]) n, h0]
-  have hs := sound_compileWith {}
   have key : ∀ {t : Target}, Sound compile t →
       (compile exit42 t).toBool = true →
       ∃ b s₀, compile exit42 t = .ok b ∧ t.fmt.load b.data.toList = some s₀ ∧
@@ -90,9 +78,8 @@ theorem exit42_runs (t : Target) (ht : t = x64Linux ∨ t = arm64Linux) :
     obtain ⟨b, hb⟩ := Except.exists_of_toBool hc
     obtain ⟨s₀, hl, h⟩ := exit42.behaviour_of_events hcc exit42.safe _ he hb
     exact ⟨b, s₀, hb, hl, fun ω => ⟨(h ω).1, TraceEq.const (h ω).2⟩⟩
-  rcases ht with rfl | rfl
-  · exact key hs.1 exit42_compiles_x64
-  · exact key hs.2 exit42_compiles_arm64
+  subst ht
+  exact key (sound_compileWith {}) exit42_compiles_x64
 
 /-- That the default compiler accepts `revchunks` on both targets. It is checked by compiled
 evaluation (`Tests/Witness.lean`). The kernel does not finish evaluating it, because the budget

@@ -51,37 +51,24 @@ theorem RV64.run_of_init {k c : Nat} {mb : Sel.Flags} (hk : k ≤ 12 ∧ c ≤ 1
   rw [hI.sp]
   exact h3 n t ht
 
-/-- The Lin pass of the RV64 backend, as a lock-step refinement at the register locations the
-selection uses. -/
-def Compile.rv64Prep_lock (o : Compile.Options) (P : Lin.Prog) :
-    RegAlloc.Lock P (Compile.rv64Prep o P)
-      (RV64.Select.kcUsed (Compile.rv64K o) (Compile.rv64C o) (Compile.rv64Prep o P) o.selRV64).1
-      (RV64.Select.kcUsed (Compile.rv64K o) (Compile.rv64C o) (Compile.rv64Prep o P) o.selRV64).2 :=
-  Compile.prep_lock o (Compile.rv64Cls o (Compile.rv64C o)) (Compile.rv64Cls o 0) _
-    (fun Q => RV64.Select.kcUsed (Compile.rv64K o) (Compile.rv64C o) Q o.selRV64)
-    (fun _ h => by
-      have := RV64.Select.kcUsed_of_ok (Compile.guarded_isOk h)
-      unfold Compile.rv64Cls; cases o.abi <;> exact this) (Compile.rv64Cls_c o 0) P
-
 open RV64.Select in
 /-- The RV64 backend's laws, which are the ELF round trip, the loader's start, in which the
-location registers are zero, and the simulation and cost of the selected code at the register
-locations actually used. -/
+location registers are zero, and the simulation and cost of the selected code at the backend's
+register locations, composed with the allocation's lock-step refinement. -/
 theorem rv64Backend_laws (o : Compile.Options) : (rv64Backend o).Laws where
   load_write img bs hw := (Elf.rv64Linux_laws RV64.linux).load_write img bs hw
-  run {p fp A objs img} hl hH hA hbud ho hlk := by
-    let L := Compile.rv64Prep_lock o (Lin.linearize fp p.memBytes)
-    let kc := kcUsed (Compile.rv64K o) (Compile.rv64C o)
-      (Compile.rv64Prep o (Lin.linearize fp p.memBytes)) o.selRV64
-    have hk : kc.1 ≤ 12 ∧ kc.2 ≤ 10 := by
-      obtain ⟨h1, h2⟩ := kcUsed_le (Compile.rv64K o) (Compile.rv64C o)
-        (Compile.rv64Prep o (Lin.linearize fp p.memBytes)) o.selRV64
-      have e1 : Compile.rv64K o ≤ 12 := by unfold Compile.rv64K; split <;> (try split) <;> omega
-      have e2 : Compile.rv64C o ≤ 10 := by unfold Compile.rv64C; split <;> omega
-      exact ⟨Nat.le_trans h1 e1, Nat.le_trans h2 e2⟩
+  run {p fp Q A objs img} hl hH hQ hA hbud ho hlk := by
+    have L := Compile.prep_lock o _ _ hQ
+    rw [Compile.rv64Cls_k, Compile.rv64Cls_c] at L
+    have hk : Compile.rv64K o ≤ 12 ∧ Compile.rv64C o ≤ 10 :=
+      ⟨by unfold Compile.rv64K; (try split) <;> omega, by unfold Compile.rv64C; decide⟩
     have hA := Compile.guarded_ok hA
-    obtain ⟨σ, lo, N, hI⟩ := init_of_link hk (select_ok (k := kc.1) (c := kc.2) (mb := o.selRV64) hA)
-      ho hlk
+    have hok : (select (Compile.rv64K o) (Compile.rv64C o) Q o.selRV64).isOk = true := by
+      rw [hA]; rfl
+    change budgetOk (Compile.rv64K o) (Compile.rv64C o) Q o.selRV64 = true at hbud
+    unfold budgetOk at hbud
+    rw [kcUsed_of_ok hok] at hbud
+    obtain ⟨σ, lo, N, hI⟩ := init_of_link hk (select_ok (mb := o.selRV64) hA) ho hlk
     rw [Sel.link_stackSize hlk]
     exact ⟨L.stackBytes _, RV64.run_of_init (mb := o.selRV64) hk hl hH L hA hbud hI⟩
 

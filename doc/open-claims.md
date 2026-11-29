@@ -17,11 +17,11 @@ a theorem proves it or when it is listed here.
   on each reactor step with a potential on the root, and `findEnd`, `decAt`, `parseReqLine`,
   `routeAt`, `InBuf.compact` and `InBuf.fill` have contracts by the bytes they examine or move
   (Examples/Httpd/FindCost.lean, ReqCost.lean, FillCost.lean). Open: the contract of `classify`,
-  the bound on each step from the root, and a tighter bound on `parseHeaders`, which charges 13,247
+  the bound on each step from the root, and a tighter bound on `parseHeaders`, which charges 13,317
   steps per byte of the header block (Examples/Httpd/HeadersCost.lean), so these contracts support
-  about 15,000 steps per byte where 10,000 are needed. That charge is 6,136 steps for each byte of a
+  about 15,000 steps per byte where 10,000 are needed. That charge is 6,151 steps for each byte of a
   line, three passes of a search and one of a comparison, plus a third of the line's constant of
-  19,593 steps, since a line takes at least three bytes. Most of that constant is the extra run of its loop
+  19,738 steps, since a line takes at least three bytes. Most of that constant is the extra run of its loop
   that each of the line's seven searches is charged, because a loop's cost counts its last test of
   the condition as a whole iteration. Checked after every step of four runs by `#guard`
   in Tests/HttpdAmplify.lean, which stay within the bound with 3,859 steps per byte moved and 6,000
@@ -90,6 +90,14 @@ each arena value.
 
 Each of the following is described in the design or a plan and does not exist in the code.
 
+The arm64, RV64, Windows and macOS backends are out of the default build and gate: their
+soundness theorems, proofs, tests and gate stages are in the library `MillipedeOther`, which
+`scripts/check-all.sh` builds and which may fail to build. Bringing a target back means moving it
+to the standard convention as x64 is, with its laws restated over a `prep` that may refuse, its
+mutant and differential stages green under the recalibrated cost model, and its module
+compilation where x64 has one, and then moving its modules, tests and stages from `MillipedeOther`
+and the `other` stages of scripts/run-tests.sh back into `Millipede`, `Tests` and the gate.
+
 Calls by signature: `Exp.call` and `Exp.callRef` over an `FMem` of the environment `Δ` have a meaning, a safety
 condition and a cost from `FEnv` and `CostEnv`, but `Exp.stackBytes` counts nothing for them, no pass emits them and
 the lowering does not accept them; every program uses `callB` and `callRefB` at `Δ = []`. Inlining reads a
@@ -112,15 +120,18 @@ Surface and tooling:
   the same option passes arguments likewise in the registers of its first six caller-saved
   locations, `x4 … x7, x10, x11`, not in `x0 … x5`, and keeps `x30` in the frame's top word rather
   than a frame record `x29, x30`, because the default location map is unchanged; `x28` is reserved
-  and `x18` and `x29` hold no location. The macOS backend selects arm64 without the option. RV64's standard convention passes arguments likewise in the registers of its
+  and `x18` and `x29` hold no location. The macOS and Windows backends call under the caller-saves convention whatever the option
+  says. RV64's standard convention passes arguments likewise in the registers of its
   first six caller-saved locations, `t5, t6, a4 … a7`, not in `a0 … a5`, and keeps `ra` in the
   frame's top word rather than a frame record `ra, s0`; `s11` and `s0` are reserved under the
   option. A result of more than `maxRet` words has no laws under the standard convention. Module
-  compilation under the option makes no zeros for `main`, and RV64 has no module compilation. The
-  option needs allocation with caller-saved locations: with `regalloc := false`, with
-  `cregs := some 0` or after a fallback to the classes without caller-saved locations a function
-  reads its parameters from frame slots at entry, which the convention's check refuses, because
-  no entry stores the argument registers into those slots.
+  compilation under the option makes no zeros for `main`, and RV64 has no module compilation. When
+  the selector refuses an allocation, `compile` refuses the program.
+- With the Core passes off, programs of the differential suite (`addClamp`, `arith`, `cmps`,
+  `mEnum`, `mSlots`, `sCellArgs`, `divc`) select under the standard convention to more
+  instructions per reactor step than `X64.κ` and `A64.κ` charge, so `compile` refuses them, and
+  `mEnumArr` reads more than six argument words at entry; `scripts/opt-compare.sh` runs under
+  `MP_ABI=0` until the cost models are calibrated again (`scripts/kappa.lean`).
 - Three sources of sizes are not checked against `Word.max`: a size variable of a generic
   definition, which becomes a literal, the length of an array type `Arr T n`, and the symbolic
   bound of a loop over sizes. Literals, the checked primitives, conversions and `for` counters with

@@ -12,6 +12,9 @@ name = "Tests"
 [[lean_lib]]
 name = "Examples"
 
+[[lean_lib]]
+name = "MillipedeOther"
+
 [[lean_exe]]
 name = "mpc"
 root = "Mpc"

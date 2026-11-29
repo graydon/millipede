@@ -31,7 +31,7 @@ theorem hdrStep.costX64 (N : Nat) (hN : N < 2 ^ 32) (ω : Oracle)
     ((hdrStep.exp N hN).exec ω .nil X64.κ .nil hbm
         (.cons done (.cons hd (.cons hb (.cons p (.cons sl (.cons s .nil)))))) w).steps ≤
       (hdrStep.exp N hN).costSum X64.κ .nil hdrOv hbm +
-        1567 * (3 * ((scan N hN s sl p hb (.byte 13) true).run.fst.toNat - p.toNat) + 12) +
+        1572 * (3 * ((scan N hN s sl p hb (.byte 13) true).run.fst.toNat - p.toNat) + 12) +
         1435 * ((scan N hN s sl p hb (.byte 13) true).run.fst.toNat - p.toNat) := by
   have e1 : Cls.byte.ctor.build (Env.cons 13 Env.nil) = Cls.byte 13 := rfl
   cost_unfold [hdrStep.exp, scan.exp_denote, hdrLineAt.exp_denote, e1, hdrOv]

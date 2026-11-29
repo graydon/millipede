@@ -258,7 +258,7 @@ def x64Tgt (o : Compile.Options) : Tgt :=
     argsOk := fun lv base p => !o.abi || (p.zipIdx base).all fun x => argsFn k c lv x.2 x.1
     κ := X64.κ
     linkCfg := Link.Config.x64Linux
-    opts := s!"x64-linux k={k} c={c} membase={o.memBase} idops={o.idOps} copies={o.copies} jumps={o.jumps} branches={o.branches} regalloc={o.regalloc}" ++
+    opts := s!"x64-linux k={k} c={c} membase={o.memBase} idops={o.idOps} copies={o.copies} jumps={o.jumps} branches={o.branches}" ++
       (if o.abi then " abi" else "") }
 
 /-- The arm64 backend's part of a module compile under options `o`. A module refuses a frame of
@@ -280,7 +280,7 @@ def a64Tgt (o : Compile.Options) : Tgt :=
     argsOk := fun lv base p => !o.abi || (p.zipIdx base).all fun x => argsFn k c lv x.2 x.1
     κ := A64.κ
     linkCfg := Link.Config.a64Linux
-    opts := s!"arm64-linux k={k} c={c} membase={o.memBase} idops={o.idOps} copies={o.copies} jumps={o.jumps} branches={o.branches} regalloc={o.regalloc}" ++
+    opts := s!"arm64-linux k={k} c={c} membase={o.memBase} idops={o.idOps} copies={o.copies} jumps={o.jumps} branches={o.branches}" ++
       (if o.abi then " abi" else "") }
 
 /-- The module backend of target `t` under options `o`. -/
@@ -369,8 +369,8 @@ structure Passes where
   lv : LiveSets
   pot : Sel.Table
 
-/-- Whether option `o` runs the branch pass, which it does only with allocation. -/
-def branchesOn (o : Compile.Options) : Bool := o.branches && o.regalloc
+/-- Whether option `o` runs the branch pass. -/
+def branchesOn (o : Compile.Options) : Bool := o.branches
 
 /-- The branch pass on the module's functions, all or none, with the facts of each function: the
 rewritten functions when each passes the checker's check of one function, and otherwise the
@@ -433,19 +433,17 @@ def frontOk (o : Compile.Options) (sigs : Nat → Option Sig) (base : Nat) (f1 q
   RegAlloc.all2 (fun j fn fn' => (!branchesOn o || RegAlloc.Branch.fnOk fs (base + j) fn fn') &&
     wfFn (arr[·]?) (base + j) fn') 0 f1 q
 
-/-- An allocation of the functions `q` of a module with the classes `cl`, or the functions
-unchanged when option `o` does not allocate: the allocated functions, the maps, the live sets of
+/-- An allocation of the functions `q` of a module with the classes `cl`: the allocated functions, the maps, the live sets of
 the allocated functions and whether the checks of `allocOk` accept them. -/
 def attempt (T : Tgt) (o : Compile.Options) (sigs : Nat → Option Sig) (base : Nat)
     (q : List Lin.Fn) (cl : RegAlloc.Alloc.Classes) :
     List Lin.Fn × Array (Array LocMap) × LiveSets × Bool :=
   let rl := Lin.natAt (view base (stubAt sigs (·.frame0)) q).retLens
   let imp := fun g => match sigs g with | some s => s.entry | none => []
-  let rs := if o.regalloc then allocOwn rl { cl with callerFirst := o.allocCf, copies := o.copies } base imp q
-    else (q.map fun fn => ⟨fn, #[], 0, 0, true⟩ : List RegAlloc.Alloc.FnRes).toArray
+  let rs := allocOwn rl { cl with callerFirst := o.allocCf, copies := o.copies } base imp q
   let p := rs.toList.map (·.fn)
   let lv := liveOf sigs base (Lin.natAt (view base (stubAt sigs (·.frame)) p).retLens) p
-  let maps := if o.regalloc then mapsOf sigs base rs else RegAlloc.idMaps lv
+  let maps := mapsOf sigs base rs
   (p, maps, lv, allocOk T sigs base q p maps lv)
 
 /-- Whether function `fn` starts with a conditional jump, which may be the head of a reactor loop. -/

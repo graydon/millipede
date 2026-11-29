@@ -83,17 +83,24 @@ def progs : List Lin.Prog :=
    linearize (lowerProg hello) hello.memBytes, linearize (lowerProg resProg) resProg.memBytes,
    linOf clamp3, linOf (sumTo 10), linOf useDiv]
 
+/-- The allocation pass on `P`, or the empty program when the checker refuses it, so that every
+check below on a refused allocation fails. -/
+def allocT (cl : Alloc.Classes) (P : Lin.Prog) : Lin.Prog :=
+  match Alloc.alloc cl P with
+  | .ok Q => Q
+  | .error _ => default
+
 /-- Whether the allocator's proposal is accepted and runs as the source does. -/
 def accepted (k : Nat) (P : Lin.Prog) : Bool :=
   let (P', maps, _) := Alloc.allocate { k } P
   check P P' maps && frameOk k 0 P P' && runLin P' 600 == runLin P 600 &&
-    (Alloc.allocOrId { k } P).funs.length == P.funs.length
+    (allocT { k } P).funs.length == P.funs.length
 
 #guard progs.all (accepted 10)
 #guard progs.all (accepted 0)
 
 -- The allocation changes something, since some program's stack bound shrinks.
-#guard progs.any fun P => (Alloc.allocOrId { k := 0 } P).stackBytes φ8 < P.stackBytes φ8
+#guard progs.any fun P => (allocT { k := 0 } P).stackBytes φ8 < P.stackBytes φ8
 
 /-! ## Seeded allocator bugs -/
 
@@ -179,7 +186,7 @@ def liveOk (P : Lin.Prog) : Bool :=
   (Live.of P).isSome && scrEvents P (Live.of P) 600 == runLin P 600
 
 #guard progs.all liveOk
-#guard progs.all fun P => liveOk (Alloc.allocOrId { k := 10 } P)
+#guard progs.all fun P => liveOk (allocT { k := 10 } P)
 
 /-- A bug that marks every location dead after a call. -/
 def bugAfterCall (P : Lin.Prog) (lv : LiveSets) : LiveSets :=
@@ -236,17 +243,17 @@ def kilEvents (P : Lin.Prog) (fuel : Nat) : Option (List Event × Nat) :=
   (runKil P fuel P.init).map fun s => (s.world.events, s.clock)
 
 def clobAccepted (cl : Alloc.Classes) (P : Lin.Prog) : Bool :=
-  let P' := Alloc.allocOrId cl P
+  let P' := allocT cl P
   Live.clobOk cls.across (Live.of P') P'
 
-#guard progs.all fun P => clobAccepted cls P && kilEvents (Alloc.allocOrId cls P) 600 == runLin P 600
+#guard progs.all fun P => clobAccepted cls P && kilEvents (allocT cls P) 600 == runLin P 600
 -- Caller-saved registers are used: some program has a location in `6 … 9`.
-#guard progs.any fun P => (Alloc.allocOrId cls P).funs.any fun fn => fn.code.any fun
+#guard progs.any fun P => (allocT cls P).funs.any fun fn => fn.code.any fun
   | .mov x _ | .bin _ x _ _ => decide (6 ≤ x ∧ x < 10)
   | _ => false
 -- Bug 5 is rejected on the programs with calls and changes the scrambled run of one of them.
 #guard [progs[0]!, progs[4]!, progs[6]!].all fun P => !clobAccepted clsBug P
-#guard progs.any fun P => kilEvents (Alloc.allocOrId clsBug P) 600 != runLin P 600
+#guard progs.any fun P => kilEvents (allocT clsBug P) 600 != runLin P 600
 
 /-! ## Frames counted in words -/
 
@@ -256,7 +263,7 @@ def clobAccepted (cl : Alloc.Classes) (P : Lin.Prog) : Bool :=
 -- The allocations with caller-saved classes pass the frame check in words, and their frames in
 -- words are no larger than the source's.
 #guard progs.all fun P => let (P', _, _) := Alloc.allocate cls P; frameOk cls.k cls.c P P'
-#guard progs.all fun P => (Alloc.allocOrId cls P).stackBytes (φ8.words cls.k cls.c) ≤ P.stackBytes φ8
+#guard progs.all fun P => (allocT cls P).stackBytes (φ8.words cls.k cls.c) ≤ P.stackBytes φ8
 /-- A program whose functions all have frames of `F` locations. -/
 def frames (F : Nat) : Lin.Prog := mutFns progs[0]! fun fn => { fn with frame := F }
 
@@ -357,11 +364,11 @@ def keepsUnsaved (P : Lin.Prog) (k : Nat) (ss : Lin.Fn → List Nat) : Nat → L
 
 -- With ten preserved locations, a function changes only the preserved locations in its save set,
 -- over every allocated program.
-#guard progs.all fun P => let Q := Alloc.allocOrId { k := 10 } P
+#guard progs.all fun P => let Q := allocT { k := 10 } P
   keepsUnsaved Q 10 (Live.saveSet (retLen Q) Q 10) 600 Q.init
 -- Bug 6, and a save set that is always empty, are each seen to miss a changed preserved location
 -- on six of the seven programs.
-#guard (progs.filter fun P => let Q := Alloc.allocOrId { k := 10 } P
+#guard (progs.filter fun P => let Q := allocT { k := 10 } P
   !keepsUnsaved Q 10 (saveSetBug Q 10) 600 Q.init && !keepsUnsaved Q 10 (fun _ => []) 600 Q.init).length
   = 6
 
@@ -399,19 +406,19 @@ def argEvents (P : Lin.Prog) (k A : Nat) (chk : Bool) (fuel : Nat) : Option (Lis
 -- Pinned allocations pass the checks and run as the source, with each caller's frame scrambled
 -- outside `keepLive` and the frame of each callee whose entry set lies in the argument locations
 -- scrambled outside them.
-#guard progs.all fun P => let Q := Alloc.allocOrId clsPin P
+#guard progs.all fun P => let Q := allocT clsPin P
   clobAccepted clsPin P && kilEvents Q 600 == runLin P 600 && argEvents Q 6 4 true 600 == runLin P 600
 -- Some callee with a live parameter has its entry set in the argument locations only when pinned.
-#guard progs.any fun P => let Q := Alloc.allocOrId clsPin P; let Q₀ := Alloc.allocOrId cls P
+#guard progs.any fun P => let Q := allocT clsPin P; let Q₀ := allocT cls P
   (List.range Q.funs.length).any fun g => entryAt Q 6 4 g && !entryAt Q₀ 6 1 g &&
     Q.funs.any fun fn => fn.code.any fun | .call g' .. => g' == g | _ => false
 -- The parameter of `sumTo 10` is in location `k` only when pinned, and `entryIn` with one
 -- argument location tells the two apart.
-#guard Live.entryIn 6 1 (Live.of (Alloc.allocOrId clsPin progs[5]!)) &&
-  !Live.entryIn 6 1 (Live.of (Alloc.allocOrId cls progs[5]!))
+#guard Live.entryIn 6 1 (Live.of (allocT clsPin progs[5]!)) &&
+  !Live.entryIn 6 1 (Live.of (allocT cls progs[5]!))
 -- Without the entry check, scrambling the callee's frame outside the argument locations changes a
 -- run.
-#guard progs.any fun P => argEvents (Alloc.allocOrId cls P) 6 1 false 600 != runLin P 600
+#guard progs.any fun P => argEvents (allocT cls P) 6 1 false 600 != runLin P 600
 
 /-- `P` with the last argument of every call dropped. -/
 def dropArg (P : Lin.Prog) : Lin.Prog :=
@@ -420,13 +427,13 @@ def dropArg (P : Lin.Prog) : Lin.Prog :=
     | i => i }
 
 -- Every allocation passes the argument check `Live.argsOk`.
-#guard progs.all fun P => [cls, clsPin].all fun cl => let Q := Alloc.allocOrId cl P
+#guard progs.all fun P => [cls, clsPin].all fun cl => let Q := allocT cl P
   Live.argsOk (Live.of Q) Q
 -- Dropping the last argument of every call passes the live-set check but fails the argument
 -- check on some program, whose run it changes, and every mutant whose run changes is rejected.
-#guard progs.any fun P => let Q := dropArg (Alloc.allocOrId clsPin P)
+#guard progs.any fun P => let Q := dropArg (allocT clsPin P)
   (Live.of Q).isSome && !Live.argsOk (Live.of Q) Q && runLin Q 600 != runLin P 600
-#guard progs.all fun P => let Q := dropArg (Alloc.allocOrId clsPin P)
+#guard progs.all fun P => let Q := dropArg (allocT clsPin P)
   runLin Q 600 == runLin P 600 || !Live.argsOk (Live.of Q) Q
 
 
@@ -459,13 +466,13 @@ def insertBug (cp : Nat → List Nat) (P : Lin.Prog) : Lin.Prog :=
 -- The parameter of `f` is live after a call, so it is copied at the entry, and only with the copy
 -- does every entry set lie in the argument locations. The allocation runs as the source.
 #guard Alloc.entryCopies clsCopy acrossCall 1 == [0]
-#guard !Live.entryIn 6 4 (Live.of (Alloc.allocOrId clsPin acrossCall)) &&
-  Live.entryIn 6 4 (Live.of (Alloc.allocOrId clsCopy acrossCall))
+#guard !Live.entryIn 6 4 (Live.of (allocT clsPin acrossCall)) &&
+  Live.entryIn 6 4 (Live.of (allocT clsCopy acrossCall))
 #guard (acrossCall :: progs).all fun P =>
-  runLin (Alloc.allocOrId clsCopy P) 600 == runLin P 600 &&
-  kilEvents (Alloc.allocOrId clsCopy P) 600 == runLin P 600
+  runLin (allocT clsCopy P) 600 == runLin P 600 &&
+  kilEvents (allocT clsCopy P) 600 == runLin P 600
 -- With the entry copies off, the allocation is the one without them.
-#guard progs.all fun P => (Alloc.allocOrId clsPin P).funs == (Alloc.allocOrId { clsCopy with entryCopy := false } P).funs
+#guard progs.all fun P => (allocT clsPin P).funs == (allocT { clsCopy with entryCopy := false } P).funs
 -- Seeded bug 7 changes the run.
 #guard runLin (insertBug (Alloc.entryCopies clsCopy acrossCall) acrossCall) 600 != runLin acrossCall 600
 
@@ -486,11 +493,11 @@ def abiCheckBug (cl : Alloc.Classes) (P : Lin.Prog) : Except String Unit :=
   | none => .ok ()
   | some L => if Live.overArgs cl.k L P = [] then .ok () else .error "entry"
 
-/-- Whether a check refuses the allocation of `P` with the argument limit's message, which
-suggests a `&T`. -/
+/-- Whether a check refuses the program `P` with the argument limit's message, which suggests a
+`&T`. -/
 def refusesArgs (chk : Alloc.Classes → Lin.Prog → Except String Unit) (cl : Alloc.Classes)
     (P : Lin.Prog) : Bool :=
-  match chk cl (Alloc.allocOrId cl P) with
+  match chk cl P with
   | .error m => (m.splitOn "argument words").length > 1 && (m.splitOn "&T").length > 1
   | .ok () => false
 
@@ -509,17 +516,19 @@ def fiveArgs : Lin.Prog where
 -- `useDiv`'s `main` reads a slot before writing it, so its entry set is empty only with the
 -- zeros, and every entry set then lies in the argument locations.
 #guard Alloc.mainZeros progs[6]! != [] &&
-  !entryAt (Alloc.allocOrId clsPin progs[6]!) 6 0 progs[6]!.main &&
-  entryAt (Alloc.allocOrId clsCopy progs[6]!) 6 0 progs[6]!.main &&
-  Live.entryIn 6 4 (Live.of (Alloc.allocOrId clsCopy progs[6]!))
+  !entryAt (allocT clsPin progs[6]!) 6 0 progs[6]!.main &&
+  entryAt (allocT clsCopy progs[6]!) 6 0 progs[6]!.main &&
+  Live.entryIn 6 4 (Live.of (allocT clsCopy progs[6]!))
 -- The allocations with the zeros run as the source (above), and seeded bug 8 changes a run.
 #guard progs.any fun P => runLin (onesBug P) 600 != runLin P 600
--- `sum5` reads five words at entry, more than four, and is refused with the limit's message,
--- which seeded bug 9 does not give; without a limit the check passes. `acrossCall` reads one
--- word at entry and is accepted.
-#guard Live.overArgs 6 (List.range 4) (Alloc.allocOrId (clsAbi 4) fiveArgs) == [(0, 5)]
+-- `sum5` reads five words at entry, more than four, so the allocation with a limit of four is
+-- refused, and the check refuses the program with the limit's message, which seeded bug 9 does
+-- not give; without a limit the check passes. `acrossCall` reads one word at entry and is
+-- accepted.
+#guard !(Alloc.alloc (clsAbi 4) fiveArgs).toBool
+#guard Live.overArgs 6 (List.range 4) fiveArgs == [(0, 5)]
 #guard refusesArgs Live.abiCheck (clsAbi 4) fiveArgs && !refusesArgs abiCheckBug (clsAbi 4) fiveArgs
-#guard (Live.abiCheck clsCopy (Alloc.allocOrId clsCopy fiveArgs)).toBool
-#guard (Live.abiCheck (clsAbi 4) (Alloc.allocOrId (clsAbi 4) acrossCall)).toBool
+#guard (Live.abiCheck clsCopy (allocT clsCopy fiveArgs)).toBool
+#guard (Live.abiCheck (clsAbi 4) (allocT (clsAbi 4) acrossCall)).toBool
 
 end Millipede.Tests.RegAlloc

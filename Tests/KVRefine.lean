@@ -445,16 +445,12 @@ theorem kvsrv_put_get {cc : Program → Target → Except String ByteArray} {t :
 
 /-- `kvsrv_answers` for the bytes of `compile` on x64 Linux. -/
 example (b : ByteArray) (hc : compile kvsrv x64Linux = .ok b) :=
-  kvsrv_answers Examples.sound_compile.1 b hc
+  kvsrv_answers Examples.sound_compile b hc
 
-/-- `kvsrv_answers` for the bytes of `compile` on arm64 Linux. -/
-example (b : ByteArray) (hc : compile kvsrv arm64Linux = .ok b) :=
-  kvsrv_answers Examples.sound_compile.2 b hc
-
-/-- The refinement of `kvProto.machine`, carried to the bytes of `compile` on arm64 Linux by the
+/-- The refinement of `kvProto.machine`, carried to the bytes of `compile` on x64 Linux by the
 theorem proved once for every refinement. -/
-example (b : ByteArray) (hc : compile kvsrv arm64Linux = .ok b) :=
-  kvsrv_refines.behaviour Examples.sound_compile.2 kvsrv.safe hc
+example (b : ByteArray) (hc : compile kvsrv x64Linux = .ok b) :=
+  kvsrv_refines.behaviour Examples.sound_compile kvsrv.safe hc
 
 /-! ## Tests
 

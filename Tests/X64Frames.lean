@@ -11,9 +11,8 @@ meta import Tests.Host
 # The stack of x64 call chains against the proved bound
 
 This suite builds Lin programs directly, each a chain of `n` calls through functions of `F`
-slots. Function `i > 0` adds one to its argument and calls function `i - 1` with it, saving the
-caller's location registers in the callee's frame, and `main` exits with the result `n`. The x64
-backend of `compile`, with its default 6 register locations, selects, assembles, links and
+slots. Function `i > 0` adds one to its argument and calls function `i - 1` with it, and `main`
+exits with the result `n`. The x64 backend of `compile` allocates, selects, assembles, links and
 writes each program, without its budget check, since a Lin program built by hand has no source
 cost.
 
@@ -37,12 +36,14 @@ def chain (n F : Nat) : Lin.Prog where
   main := n
   mem := 0
 
-/-- The x64 backend from a Lin program to ELF bytes, without the budget check. -/
-def build (P : Lin.Prog) : Except String (List UInt8) := do
+/-- The x64 backend from a Lin program to ELF bytes, without the budget check, together with the
+allocated program. -/
+def build (P0 : Lin.Prog) : Except String (List UInt8 × Lin.Prog) := do
+  let P ← x64Backend.prep P0
   let A ← x64Backend.select P
   let obj ← x64Backend.assemble A
   let img ← Link.link (x64Backend.linkConfig P) [obj]
-  x64Backend.target.fmt.write img
+  return (← x64Backend.target.fmt.write img, P)
 
 /-- The value of a hexadecimal number, or `none` for a non-digit. -/
 def hex (cs : List Char) : Option Nat :=
@@ -60,13 +61,14 @@ def spRange (log : String) : Option (Nat × Nat) :=
   | s :: _ => some (s, sps.foldl min s)
 
 /-- Builds `P`, runs it under qemu expecting the exit status `code`, and checks the `rsp`
-excursion against the bound `P.stackBytes (φ.words k c)` at the register locations used. The
-frame model `φ` is `X64.φ` unless the seeded test passes a smaller one. -/
-def checkProg (tag : String) (P : Lin.Prog) (code : UInt32) (φ : FrameModel := X64.φ)
+excursion against the bound `P'.stackBytes (φ.words k c)` of the allocated program `P'` at the
+register locations used. The frame model `φ` is `X64.φ` unless the seeded test passes a smaller
+one. -/
+def checkProg (tag : String) (P0 : Lin.Prog) (code : UInt32) (φ : FrameModel := X64.φ)
     (quiet := false) : IO Bool := do
-  match build P with
+  match build P0 with
   | .error e => IO.eprintln s!"{tag}: refused: {e}"; return false
-  | .ok bs =>
+  | .ok (bs, P) =>
     let f := s!".lake/test-x64frames-{tag}"
     IO.FS.writeBinFile f ⟨bs.toArray⟩
     IO.setAccessRights f { user := { read := true, write := true, execution := true } }
@@ -77,16 +79,17 @@ def checkProg (tag : String) (P : Lin.Prog) (code : UInt32) (φ : FrameModel := 
     match spRange (← IO.FS.readFile log) with
     | none => IO.eprintln s!"{tag}: no rsp in the log"; return false
     | some (s0, lo) =>
-      let kc := X64.kcUsed (Compile.x64K {}) (Compile.x64C {}) P
+      let kc := X64.kcUsed (Compile.x64K {}) (Compile.x64C {}) P ({} : Compile.Options).selX64
       let bound := P.stackBytes (φ.words kc.1 kc.2)
       unless s0 - lo ≤ bound || quiet do
         IO.eprintln s!"{tag}: rsp excursion {s0 - lo} bytes over the bound {bound}"
       return s0 - lo ≤ bound
 
-/-- Chains of 200 calls with frames of 4 and 8 slots and of 60 calls with 600, each saving
-`min 6 F` registers per call, are each within their proved stack bound. -/
+/-- Chains of 200 calls through functions of 6 and 8 slots are each within their proved stack
+bound. A smaller function would not fit the save words of the preserved locations, so the
+allocation would be refused. -/
 def chains : IO Bool := do
-  return (← [(200, 4), (200, 8), (60, 600)].mapM fun (n, F) =>
+  return (← [(200, 6), (200, 8)].mapM fun (n, F) =>
     checkProg s!"chain-{n}-{F}" (chain n F) (UInt32.ofNat (n % 256))).all id
 
 /-- info: true -/
@@ -99,7 +102,7 @@ def φShort : FrameModel := ⟨fun w => 8 * w, fun h => by omega⟩
 
 /-- With `φShort`, every chain's measured `rsp` excursion exceeds the bound. -/
 def chainsSeeded : IO Bool := do
-  return (← [(200, 4), (200, 8), (60, 600)].mapM fun (n, F) => do
+  return (← [(200, 6), (200, 8)].mapM fun (n, F) => do
     return !(← checkProg s!"seed-{n}-{F}" (chain n F) (UInt32.ofNat (n % 256)) φShort true)).all id
 
 /-- info: true -/

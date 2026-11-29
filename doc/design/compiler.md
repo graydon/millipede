@@ -135,13 +135,16 @@ call preserves and the next `c` in registers a call destroys (caller-saved); the
 caller-saved register only to a value live across no call, and the selector refuses a program in
 which a caller-saved location is live after a call that does not define it (`Live.clobOk`). The allocator first tries, for a value, the register that its next use or definition needs, such
 as the result register of a call or the argument register of a system call. The
-numbers `k` and `c` are options whose defaults each target gives. On x64 the option
-`Compile.Options.abi` selects calls under a standard convention, in which the caller passes the
-arguments in registers and each callee saves the preserved registers it writes, so the allocator
-gives parameter `i` the argument location `k + i` and the selector refuses a program in which a
-function reads at entry a location that is not an argument its callers pass. Two values that copies make
-equal may share a location, so the copies that the lowering emits select to no code, and the
-option `mpc --no-regalloc` turns the pass off. Before allocation, an operation by a right
+number `k` is an option whose default each target gives, and `c` covers every caller-saved
+register. Calls on the Linux targets follow the standard C calling convention, in which the
+caller passes the arguments in registers and each callee saves the preserved registers it writes,
+so the allocator gives parameter `i` the argument location `k + i` and the selector refuses a
+program in which a function reads at entry a location that is not an argument its callers pass.
+A parameter still needed after an instruction that destroys its argument register is copied at
+its function's entry, and that copy selects to one move. Two values that copies make equal may
+share a location, so the copies that the lowering emits select to no code. The option
+`mpc --no-abi` selects calls under the caller-saves convention instead, in which a caller keeps
+its own values across a call. Before allocation, an operation by a right
 identity, such as `bor` by 0 or `mul` by 1, becomes a move, which steps exactly alike.
 
 The branch pass runs next. A test of a slot that holds a condition becomes `jcmp`, a branch on

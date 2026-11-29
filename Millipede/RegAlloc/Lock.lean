@@ -285,12 +285,12 @@ def sim (L : Lock Q Q' k c) (κ : CostModel) (D : UInt64) (ω : Oracle) : FwdSim
       show t.clock + 1 * s.clock ≤ t.clock + 1 * s'.clock
       have := (Lin.step_mono κ D Q ω s s' hs).2; omega
 
-/-- A refinement counted in whole frames (`(0, 0)`), followed by another, is one: the first pass
-changes no frame, so the second's stack bound in the words of `(k, c)` bounds the composition's.
+/-- Two refinements in sequence are one whose stack bound in the words of `(k, c)` is `hs`.
 The index is the second's index, then the first's: when the first's target steps and the second
 matches it with none, the second's index decreases, and when the first's target does not step,
 the second does not either and the first's index decreases. -/
-def trans {Q'' : Prog} (L₁ : Lock Q Q' 0 0) (L₂ : Lock Q' Q'' k c) : Lock Q Q'' k c where
+def transWith {Q'' : Prog} {k₁ c₁ k₂ c₂ : Nat} (L₁ : Lock Q Q' k₁ c₁) (L₂ : Lock Q' Q'' k₂ c₂)
+    (hs : ∀ φ : FrameModel, Q''.stackBytes (φ.words k c) ≤ Q.stackBytes φ) : Lock Q Q'' k c where
   Idx := L₂.Idx × L₁.Idx
   lt := Prod.Lex (Relation.TransGen L₂.lt) L₁.lt
   ltWf := (Prod.lex ⟨_, L₂.ltWf.transGen⟩ ⟨_, L₁.ltWf⟩).wf
@@ -307,11 +307,24 @@ def trans {Q'' : Prog} (L₁ : Lock Q Q' 0 0) (L₂ : Lock Q' Q'' k c) : Lock Q 
     obtain ⟨t, h₁, h₂⟩ := h
     obtain ⟨ht1, ht2⟩ := L₁.boundary h₁ h1 h2
     exact L₂.boundary h₂ ht1 ht2
-  stackBytes φ := by
+  stackBytes := hs
+  wf h := L₂.wf (L₁.wf h)
+
+/-- A refinement counted in whole frames (`(0, 0)`), followed by another, is one: the first pass
+changes no frame, so the second's stack bound in the words of `(k, c)` bounds the composition's. -/
+def trans {Q'' : Prog} (L₁ : Lock Q Q' 0 0) (L₂ : Lock Q' Q'' k c) : Lock Q Q'' k c :=
+  L₁.transWith L₂ fun φ => by
     have h := L₁.stackBytes φ
     rw [show φ.words 0 0 = φ from FrameModel.words_zero φ 0] at h
     exact Nat.le_trans (L₂.stackBytes φ) h
-  wf h := L₂.wf (L₁.wf h)
+
+/-- A refinement followed by one counted in whole frames is one: the second pass changes no
+frame, so the first's stack bound in the words of `(k, c)` bounds the composition's. -/
+def transZero {Q'' : Prog} (L₁ : Lock Q Q' k c) (L₂ : Lock Q' Q'' 0 0) : Lock Q Q'' k c :=
+  L₁.transWith L₂ fun φ => by
+    have h := L₂.stackBytes (φ.words k c)
+    rw [show (φ.words k c).words 0 0 = φ.words k c from FrameModel.words_zero _ 0] at h
+    exact Nat.le_trans h (L₁.stackBytes φ)
 
 theorem neverStuck (L : Lock Q Q' k c) (κ : CostModel) (D : UInt64) (ω : Oracle) (hs : (Lin.sem κ D Q).NeverStuck ω Q.init) :
     (Lin.sem κ D Q').NeverStuck ω Q'.init :=

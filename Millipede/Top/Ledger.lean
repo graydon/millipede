@@ -214,35 +214,26 @@ def backendText (t : Target) (o : Compile.Options) : String :=
     let k := Compile.a64K o
     let c := Compile.a64C o
     let cregs := ["x4", "x5", "x6", "x7", "x10", "x11", "x12", "x13", "x14", "x8", "x3", "x2", "x1", "x0"]
-    let cs := if c = 0 then "" else s!" and {c} caller-saved register locations ({" ".intercalate (cregs.take c)}, not live across an instruction that destroys them)"
-    let alloc := if !o.regalloc then "no register allocation (frame slots as linearized), "
-      else if k + c = 0 then "validated register allocation with 0 register locations (frame slots only; RegAlloc.check, a refused proposal is not used), "
-      else s!"validated register allocation with {k} register locations x19..x{18 + k}{cs}, the rest frame slots (RegAlloc.check, a refused proposal is not used), "
-    let sel := if c = 0 then s!"select (A64Reg.select {k}; slot locations if it refuses)"
-      else s!"select (A64Reg.select {k} {c}; if it refuses, allocation again with {k} and no caller-saved register locations, then A64Reg.select {k} {c}, A64Reg.select {k} 0 or slot locations)"
+    let cs := s!" and {c} caller-saved register locations ({" ".intercalate (cregs.take c)}, not live across an instruction that destroys them)"
+    let alloc := s!"validated register allocation with {k} register locations x19..x{18 + k}{cs}, the rest frame slots (RegAlloc.check, a refused proposal is not used), "
+    let sel := s!"select (A64Reg.select {k} {c}; if it refuses, allocation again with {k} and no caller-saved register locations, then A64Reg.select {k} {c}, A64Reg.select {k} 0 or slot locations)"
     alloc ++ sel
   else if t.name == rv64Linux.name then
     let k := Compile.rv64K o
     let c := Compile.rv64C o
     let pregs := ["s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10", "s11", "s0"]
     let cregs := ["t5", "t6", "a4", "a5", "a6", "a7", "a0", "a1", "a2", "a3"]
-    let cs := if c = 0 then "" else s!" and {c} caller-saved register locations ({" ".intercalate (cregs.take c)}, not live across an instruction that destroys them)"
-    let alloc := if !o.regalloc then "no register allocation (frame slots as linearized), "
-      else if k + c = 0 then "validated register allocation with 0 register locations (frame slots only; RegAlloc.check, a refused proposal is not used), "
-      else s!"validated register allocation with {k} register locations {" ".intercalate (pregs.take k)}{cs}, the rest frame slots (RegAlloc.check, a refused proposal is not used), "
-    let sel := if c = 0 then s!"select (RV64.Select.select {k}; slot locations if it refuses)"
-      else s!"select (RV64.Select.select {k} {c}; if it refuses, allocation again with {k} and no caller-saved register locations, then RV64.Select.select {k} {c}, RV64.Select.select {k} 0 or slot locations)"
+    let cs := s!" and {c} caller-saved register locations ({" ".intercalate (cregs.take c)}, not live across an instruction that destroys them)"
+    let alloc := s!"validated register allocation with {k} register locations {" ".intercalate (pregs.take k)}{cs}, the rest frame slots (RegAlloc.check, a refused proposal is not used), "
+    let sel := s!"select (RV64.Select.select {k} {c}; if it refuses, allocation again with {k} and no caller-saved register locations, then RV64.Select.select {k} {c}, RV64.Select.select {k} 0 or slot locations)"
     alloc ++ sel
   else
     let k := Compile.x64K o
     let c := Compile.x64C o
     let regs := ["rbx", "rbp", "r12", "r13", "r14", "r15"].take k
-    let cs := if c = 0 then "" else s!" and {c} caller-saved register locations ({" ".intercalate (["r8", "r9", "r10", "rdi", "rsi", "rdx"].take c)}, not live across an instruction that destroys them)"
-    let alloc := if !o.regalloc then "no register allocation (frame slots as linearized), "
-      else if k + c = 0 then "validated register allocation with 0 register locations (frame slots only; RegAlloc.check, a refused proposal is not used), "
-      else s!"validated register allocation with {k} register locations {" ".intercalate regs}{cs}, the rest frame slots (RegAlloc.check, a refused proposal is not used), "
-    let sel := if c = 0 then s!"select (X64.select {k}; slot locations if it refuses)"
-      else s!"select (X64.select {k} {c}; if it refuses, allocation again with {k} and no caller-saved register locations, then X64.select {k} {c}, X64.select {k} 0 or slot locations)"
+    let cs := s!" and {c} caller-saved register locations ({" ".intercalate (["r8", "r9", "r10", "rdi", "rsi", "rdx"].take c)}, not live across an instruction that destroys them)"
+    let alloc := s!"validated register allocation with {k} register locations {" ".intercalate regs}{cs}, the rest frame slots (RegAlloc.check, a refused proposal is not used), "
+    let sel := s!"select (X64.select {k} {c}; if it refuses, allocation again with {k} and no caller-saved register locations, then X64.select {k} {c}, X64.select {k} 0 or slot locations)"
     alloc ++ sel
 
 /-- What the ledger says about the program, computed from the source by `Ledger.Facts.of`: its
@@ -305,10 +296,10 @@ def ledgerOf (name desc : String) (f : Ledger.Facts) (size : Nat) (safeThm : Str
     (t : Target := x64Linux) (o : Compile.Options := {}) (opt : String := "none")
     (stk : Option Nat := none) (cexts : List (String × CExt) := []) : String :=
   let L := LedgerTarget.of t
-  let dflt := o.regalloc && o.regs == ({} : Compile.Options).regs && o.opt == Opt.Config.all
+  let dflt := o.abi && o.regs == ({} : Compile.Options).regs && o.opt == Opt.Config.all
   let L := if dflt then L else { L with thm := "Millipede.compileWith_sound" }
   let comp := if dflt then "compile"
-    else s!"(compileWith \{ regalloc := {o.regalloc}, regs := {o.regs}, opt := {o.opt.on} })"
+    else s!"(compileWith \{ abi := {o.abi}, regs := {o.regs}, opt := {o.opt.on} })"
   let ext := f.externs
   let κ := L.kappa
   let costLines : List String := [

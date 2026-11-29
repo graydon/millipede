@@ -2,7 +2,7 @@ module
 
 public import Millipede.Top.Examples
 public import Millipede.Top.Trace
-public import Millipede.Top.SoundA64
+public import Millipede.Top.Sound
 public import Millipede.Compile.LowerExt
 
 @[expose] public section
@@ -32,7 +32,7 @@ whose reply offers fewer bytes than its count leaves the buffer's older bytes in
 `RevChunks.spec` states what is then written.
 
 `hello_behaviour` and `revProg_behaviour` carry these statements to the machine through
-`compile_sound` and `compile_sound_arm64`: for every `b` with `compile p t = .ok b`, the bytes load
+`compile_sound`: for every `b` with `compile p t = .ok b`, the bytes load
 and, for every oracle, the machine never gets stuck and its trace is the specified one.
 -/
 
@@ -175,15 +175,13 @@ theorem spec_rounds (ω : Oracle) (hω : Honest ω) (n : Nat) :
 /-! ## The bytes -/
 
 /-- The compilers that the soundness theorems cover: `compile` and `compileWith o` for every `o`,
-on both targets. -/
+on x64 Linux. -/
 def Sound (cc : Program → Target → Except String ByteArray) (t : Target) : Prop :=
   CompileSound.Statement cc t
 
-theorem sound_compile : Sound compile x64Linux ∧ Sound compile arm64Linux :=
-  ⟨compile_sound, compile_sound_arm64⟩
+theorem sound_compile : Sound compile x64Linux := compile_sound
 
-theorem sound_compileWith (o : Compile.Options) :
-    Sound (compileWith o) x64Linux ∧ Sound (compileWith o) arm64Linux :=
+theorem sound_compileWith (o : Compile.Options) : Sound (compileWith o) x64Linux :=
   compileWith_sound o
 
 /-- Whatever bytes a sound compiler produced for `hello`, they load, and for every oracle the

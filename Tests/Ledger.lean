@@ -82,14 +82,10 @@ meta def contains (s pat : String) : Bool := (s.splitOn pat).length > 1
 #guard contains (text x64Linux) "Tests/Top.lean compares the model run with the source"
 
 -- The pipeline line names the backend's passes as they run, with the default number of
--- register locations, their registers and the selector, and says so when allocation is off or
--- there are no register locations.
+-- register locations, their registers and the selector.
 #guard contains (text arm64Linux)
   s!"validated register allocation with {RegAlloc.A64Reg.kDefault} register locations x19..x{18 + RegAlloc.A64Reg.kDefault}"
 #guard contains (text arm64Linux) s!"select (A64Reg.select {RegAlloc.A64Reg.kDefault}"
-#guard contains (ledger "e" "" Examples.exit42 0 "" arm64Linux { regalloc := false })
-  "no register allocation" &&
-  contains (ledger "e" "" Examples.exit42 0 "" arm64Linux { regalloc := false }) "A64Reg.select 0"
 #guard contains (ledger "e" "" Examples.exit42 0 "" arm64Linux { regs := some 0 }) "regs := (some 0)"
 -- `r15` is reserved and is no location's register, with `Options.memBase` or without.
 #guard contains (text x64Linux) s!"validated register allocation with {X64.maxK - 1} register locations rbx rbp r12 r13 r14"
@@ -108,7 +104,6 @@ meta def contains (s pat : String) : Bool := (s.splitOn pat).length > 1
   s!"validated register allocation with {X64.maxK - 1} register locations rbx rbp r12 r13 r14"
 #guard contains (ledger "e" "" Examples.exit42 0 "" x64Linux { regs := some 0 })
   "validated register allocation with 0 register locations"
-#guard contains (ledger "e" "" Examples.exit42 0 "" x64Linux { regalloc := false }) "X64.select 0"
 
 /-- The `bv_decide` modules named for `t` are those of `Audit.bvDecideMods` under `isaDir`. -/
 meta def encModsNamed (t : Target) (isaDir : String) : Bool :=

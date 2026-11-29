@@ -1,10 +1,10 @@
 module
 
 public import Tests.Differential.IoTest
-public import Millipede.Target.A64.SelectProof
+public import Millipede.Top.Compile
 public import Millipede.Target.SelInit
 meta import Tests.Differential.IoTest
-meta import Millipede.Target.A64.SelectProof
+meta import Millipede.Top.Compile
 meta import Millipede.Target.SelInit
 
 @[expose] public section
@@ -51,10 +51,10 @@ def loaderA64 (dir : String) (seed : String) : IO UInt32 := do
   let p := ioProg
   let r : Except String _ := do
     let fp ← Flat.lower p
-    let P := (a64Backend).prep (Lin.linearize fp p.memBytes)
-    let A ← RegAlloc.A64Reg.selectFb (Compile.a64K {}) (Compile.a64C {}) P
+    let P ← (a64Backend).prep (Lin.linearize fp p.memBytes)
+    let A ← RegAlloc.A64Reg.selectFb (Compile.a64K {}) (Compile.a64C {}) P ({} : Compile.Options).selA64
     let obj ← Asm.assemble A64.asm A
-    let kc := RegAlloc.A64Reg.kcUsed (Compile.a64K {}) (Compile.a64C {}) P
+    let kc := RegAlloc.A64Reg.kcUsed (Compile.a64K {}) (Compile.a64C {}) P ({} : Compile.Options).selA64
     let img ← Link.link (Compile.linkConfigA64W kc.1 kc.2 P) [obj]
     pure (P, obj, img)
   match r, compileWith { opt := Opt.Config.none } p arm64Linux with

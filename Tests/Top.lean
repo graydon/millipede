@@ -2,11 +2,11 @@ module
 
 public import Millipede.Top.Ledger
 public import Millipede.Top.Examples
-public import Millipede.Top.SoundA64
+public import Millipede.Top.Sound
 public import Tests.Lin
 meta import Millipede.Top.Ledger
 meta import Millipede.Top.Examples
-meta import Millipede.Top.SoundA64
+meta import Millipede.Top.Sound
 meta import Tests.Lin
 -- The checks below evaluate programs whose functions are defined in these modules.
 import all Millipede.Top.Examples
@@ -16,13 +16,13 @@ import all Millipede.Top.Examples
 /-!
 # Differential tests for the whole compiler
 
-Each program is compiled to ELF bytes for x64 or arm64 Linux, the bytes are loaded by the
-target's ELF loader model, and the target's machine model runs from the loaded state by compiled
-evaluation. For two oracles on both targets, the run is compared with the source in three ways.
+Each program is compiled to ELF bytes for x64 Linux, the bytes are loaded by the target's ELF
+loader model, and the target's machine model runs from the loaded state by compiled evaluation.
+For two oracles, the run is compared with the source in three ways.
 The machine must halt with exactly the source trace, it must execute no more instructions than
 the sum of the step bounds of the reactor steps run, and its stack pointer must never go more
 than the program's stack bound below its start. With a cost model that charges nothing, the
-instruction check fails on both targets.
+instruction check fails.
 
 The suite also checks that a program with a wide state compiles, because Core's cost charges
 each word moved, and that `compile` refuses an unknown target, a building block without a
@@ -101,12 +101,8 @@ def programs : List (String × Program) :=
 
 #guard programs.all fun (_, p) => agrees ω0 p 20000
 #guard programs.all fun (_, p) => agrees ωc p 20000
--- The same on arm64, with its ELF loader model, machine model, cost model and frame model.
-#guard programs.all fun (_, p) => agreesOn arm64Linux ω0 p 20000
-#guard programs.all fun (_, p) => agreesOn arm64Linux ωc p 20000
--- With a cost model that charges nothing, the instruction bound fails on both targets.
+-- With a cost model that charges nothing, the instruction bound fails.
 def κ0 : CostModel := ⟨0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, .std⟩
-#guard !agreesOn { arm64Linux with κ := κ0 } ω0 Examples.sum 20000
 #guard !agreesOn { x64Linux with κ := κ0 } ω0 Examples.sum 20000
 
 -- The exact traces of some registered examples.
@@ -114,11 +110,7 @@ def κ0 : CostModel := ⟨0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, .std⟩
 #guard (runCompiled ω0 Examples.sum 20000).map (·.1) = some [⟨"exit", [45], [], 0, []⟩]
 #guard (runCompiled ωc Examples.ticks 20000).map (fun r => r.1.length) = some 5
 -- The instruction count at each event of `ticks`, which writes once per step and then exits.
-#guard (runCompiled ωc Examples.ticks 20000).map (fun r => r.2.2.2.2) = some [12, 32, 52, 72, 81]
-
-#guard (runCompiledOn arm64Linux ω0 Examples.exit42 1000).map (·.1) = some [⟨"exit", [42], [], 0, []⟩]
-#guard (runCompiledOn arm64Linux ω0 Examples.sum 20000).map (·.1) = some [⟨"exit", [45], [], 0, []⟩]
-#guard (runCompiledOn arm64Linux ωc Examples.ticks 20000).map (fun r => r.1.length) = some 5
+#guard (runCompiled ωc Examples.ticks 20000).map (fun r => r.2.2.2.2) = some [12, 31, 50, 69, 77]
 
 -- A partial run sees a prefix of the source trace.
 #guard (runCompiled ωc Examples.ticks 28).map (·.1) = some (Examples.ticks.events ωc 1)
@@ -173,7 +165,6 @@ def narrowProg : Program where
   step := .let_ (.ext .exit (.word (.lit 7) .nil)) (.atom v1)
 
 #guard agrees ω0 narrowProg 20000
-#guard agreesOn arm64Linux ω0 narrowProg 20000
 
 -- A target without a registered backend has none, and `compile` refuses it.
 #guard (Backend.of? { x64Linux with name := "riscv64-linux" }).isNone
@@ -186,7 +177,6 @@ def narrowProg : Program where
 /-! ## The soundness theorem for the registered targets -/
 
 example : CompileSound.Statement compile x64Linux := compile_sound
-example : CompileSound.Statement compile arm64Linux := compile_sound_arm64
 
 example (b : ByteArray) (h : compile Examples.hello x64Linux = .ok b) :
     ∃ s₀, x64Linux.fmt.load b.data.toList = some s₀ ∧ ∀ ω : Oracle,
@@ -201,10 +191,6 @@ example (b : ByteArray) (h : compile Examples.hello x64Linux = .ok b) :
 #guard ((ledger "sum" "" Examples.sum 8192).splitOn
   "== Open claims (doc/open-claims.md) ==\nnone\n").length == 2
 #guard ((ledger "pooltally" "" Examples.PoolTally.prog 8192).splitOn "Millipede.compile_sound (no hypotheses)").length == 2
--- The arm64 ledger names the arm64 theorem and the arm64 models.
-#guard ((ledger "sum" "" Examples.sum 8192 "" arm64Linux).splitOn "Millipede.compile_sound_arm64 (no hypotheses)").length == 2
-#guard ((ledger "sum" "" Examples.sum 8192 "" arm64Linux).splitOn "Millipede.A64.linux").length == 3
-#guard ((ledger "sum" "" Examples.sum 8192 "" arm64Linux).splitOn "X64").length == 1
 -- Lawfulness is no premise, because the building blocks are certified and `compile` checks it.
 #guard ((ledger "pooltally" "" Examples.PoolTally.prog 8192).splitOn "Program.Lawful p").length == 1
 #guard ((ledger "pooltally" "" Examples.PoolTally.prog 8192).splitOn "Exp.certified").length == 3

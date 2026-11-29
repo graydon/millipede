@@ -40,8 +40,8 @@ def modOfName (n : String) : String :=
 
 /-- info: [[true, true], [true, true], [true, true], [true, true], [true, true], [true, true]] -/
 #guard_msgs in
-#eval [({ regalloc := false } : Compile.Options), { memBase := false },
-    { idOps := false, branches := false }, { regs := some 2, cregs := some 0 },
+#eval [({ abi := false } : Compile.Options), { memBase := false },
+    { idOps := false, branches := false }, { regs := some 2 },
     { callerFirst := some true }, { jumps := false, copies := false }].map fun o =>
   [x64Linux, arm64Linux].map fun t => (compileModular o modOfName "top" [] C.prog t).toBool
 

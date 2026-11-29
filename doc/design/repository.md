@@ -71,7 +71,7 @@ lake exe mpc --target arm64-linux revchunks -o revchunks-arm64
 ```
 
 The target is x64 Linux unless `--target` or the environment variable `MP_TARGET` names
-`arm64-linux`, `rv64-linux`, `x64-windows` or `arm64-macos`. The option `--no-regalloc` turns register allocation off, and `--no-opt` turns the
-Core passes off. A program that is not registered is compiled from Lean with
+`arm64-linux`, `rv64-linux`, `x64-windows` or `arm64-macos`. The option `--no-abi` selects calls under the caller-saves convention, and `--no-opt`
+turns the Core passes off. A program that is not registered is compiled from Lean with
 `#mp_compile p "out"`, or written as a unit file with `#mp_emit p "file"` and compiled with
 `lake exe mpc file -o out`. Both commands require a proof of the program's safety.

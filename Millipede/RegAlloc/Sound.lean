@@ -567,25 +567,39 @@ def lockOfCheck {k c : Nat} (h : check P P' maps = true) (hF : frameOk k c P P' 
     wf := fun _ => check_wf h }
 
 /-- The checked allocation is a lock-step refinement, whose stack bound is no larger in the frame
-words of its classes. Its result is the checked allocation, or the source itself when the checker
-or the frame check refuses the allocator's proposal. -/
-def checked_lock (cl : Alloc.Classes) (P : Lin.Prog) : Lock P (Alloc.checked cl P) cl.k cl.c := by
-  unfold Alloc.checked
+words of its classes. -/
+def checked_lock (cl : Alloc.Classes) (P : Lin.Prog) {Q : Lin.Prog} (h : Alloc.checked cl P = .ok Q) :
+    Lock P Q cl.k cl.c := by
+  unfold Alloc.checked at h
   rcases Alloc.allocate cl P with ⟨P', maps, _⟩
-  dsimp only
-  split
-  · rename_i h
-    simp only [Bool.and_eq_true] at h
-    exact lockOfCheck h.1 h.2
-  · exact Lock.id P _ _
+  dsimp only at h
+  split at h
+  · rename_i hc
+    cases h
+    simp only [Bool.and_eq_true] at hc
+    exact lockOfCheck hc.1 hc.2
+  · cases h
 
 /-- The allocation pass is a refinement, whose stack bound is no larger in the frame words of its
-classes: the entry copies, when they are on, followed by the checked allocation. -/
-def allocOrId_lock (cl : Alloc.Classes) (P : Lin.Prog) : Lock P (Alloc.allocOrId cl P) cl.k cl.c :=
-  if h : cl.entryCopy then
-    (by unfold Alloc.allocOrId Alloc.prepare; simp only [h, ite_true]
-        exact (EntryCopy.lock _ _ P).trans (checked_lock cl _))
-  else
-    (by unfold Alloc.allocOrId Alloc.prepare; simp only [h]; exact checked_lock cl P)
+classes: the entry copies, when they are on, followed by the checked allocation and the identity
+operations as moves. -/
+def alloc_lock (cl : Alloc.Classes) (P : Lin.Prog) {Q : Lin.Prog} (h : Alloc.alloc cl P = .ok Q) :
+    Lock P Q cl.k cl.c := by
+  unfold Alloc.alloc at h
+  cases hc : Alloc.checked cl (Alloc.prepare cl P) with
+  | error => rw [hc] at h; cases h
+  | ok Q' =>
+    rw [hc] at h
+    simp only [Except.map, Except.ok.injEq] at h
+    subst h
+    have L := checked_lock cl _ hc
+    if he : cl.entryCopy then
+      simp only [he, ite_true]
+      unfold Alloc.prepare at L; simp only [he, ite_true] at L
+      exact ((EntryCopy.lock _ _ P).trans L).transZero (Lock.idOps _)
+    else
+      simp only [he]
+      unfold Alloc.prepare at L; simp only [he] at L
+      exact L
 
 end Millipede.RegAlloc

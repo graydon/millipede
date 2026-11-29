@@ -66,14 +66,12 @@ for m in $($EXE list-a64-mutants); do
   if [ "$n" = 0 ]; then echo "selftest: arm64 mutant $m NOT caught"; ok=1
   else echo "selftest: caught arm64 mutant $m ($n of $(echo $sub | wc -w) functions fail)"; fi
 done
-# Register-selector mutants, which exist only in the default configuration with `A64Reg.kDefault`
-# register locations and not with `MP_REGALLOC=0` or `slots`. They are a register not saved
+# Register-selector mutants. They are a register not saved
 # across a call, a register restored from the wrong word, a location in a scratch or system-call
 # register, the wrong register for a location, a skipped save, a move between two slots
 # selected as nothing, a skipped register argument, a wrong `add`/`sub` immediate, and a one
 # stored where the selector stores a zero from `xzr`.
-case "${MP_REGALLOC:-}" in 0|slots) aregs="" ;; *) aregs="$($EXE list-areg-mutants)" ;; esac
-for m in $aregs; do
+for m in $($EXE list-areg-mutants); do
   sub="$($EXE list-areg-mutant-funcs "$m")"
   # shellcheck disable=SC2086
   n="$(mutant_run genmut-areg "$m" "$tmp/$m" $sub)" || { ok=1; continue; }

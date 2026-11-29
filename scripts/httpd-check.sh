@@ -268,7 +268,7 @@ run() {  # run <x64|a64> <input> <file|pipe> <reference flag>; prints a line and
 if [ "$mode" = --selftest ]; then
   fail=0
   for flag in maxtarget nocase noclose logspace; do
-    for img in x64 a64; do
+    for img in $MP_IMGS; do
       caught=0
       for in in $inputs; do
         if ! run "$img" "$in" file "$flag" >/dev/null; then caught=1; break; fi
@@ -281,7 +281,7 @@ if [ "$mode" = --selftest ]; then
 fi
 
 fail=0; n=0
-for img in x64 a64; do
+for img in $MP_IMGS; do
   for how in file pipe; do
     for in in $inputs; do run "$img" "$in" "$how" "" || fail=1; n=$((n + 1)); done
   done

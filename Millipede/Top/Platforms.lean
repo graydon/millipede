@@ -130,7 +130,7 @@ def prep_lock (P : Lin.Prog) :
         ({} : Compile.Options).sel (plat {})).1
       (kcUsed (Compile.x64K {}) (Compile.x64C {}) (Compile.x64WinPrep {} {} P)
         ({} : Compile.Options).sel (plat {})).2 :=
-  Compile.prep_lock {} _ _ _ _ (fun _ h => kcUsed_of_ok h) rfl P
+  Compile.prep_lock ({} : Compile.Options).noAbi _ _ _ _ (fun _ h => kcUsed_of_ok h) rfl P
 
 /-- The compiler is sound for x64 Windows, for the oracles of `Oracle.WinResults`. -/
 theorem _root_.Millipede.compile_sound_windows (p : Program) (b : ByteArray)
@@ -157,8 +157,8 @@ theorem _root_.Millipede.compile_sound_windows (p : Program) (b : ByteArray)
   have hkc : KC kc.1 kc.2 := by
     obtain ⟨h1, h2⟩ := kcUsed_le (Compile.x64K {}) (Compile.x64C {}) P' ({} : Compile.Options).sel
       (plat {})
-    have e1 : Compile.x64K {} ≤ X64.maxK := by unfold Compile.x64K; split <;> (try split) <;> omega
-    have e2 : Compile.x64C {} ≤ X64.maxC := by unfold Compile.x64C; split <;> omega
+    have e1 : Compile.x64K {} ≤ X64.maxK := by unfold Compile.x64K; (try split) <;> omega
+    have e2 : Compile.x64C {} ≤ X64.maxC := by unfold Compile.x64C; decide
     exact ⟨Nat.le_trans h1 e1, Nat.le_trans h2 e2⟩
   have hw' : fmt.write img = .ok b.data.toList := hw
   obtain ⟨e, he, σ, lo, N, hI0, hSN⟩ := init_win hA' ho hk (Nat.le_add_right _ _) hw'
@@ -218,12 +218,12 @@ theorem run_of_init {k c : Nat} {mb : Sel.Flags} (hk : k ≤ 10 ∧ c ≤ 14)
 /-- The selection of the macOS backend is the platform's selection with the start function as
 entry. -/
 theorem select_mac {P : Lin.Prog} {AP : Asm.Prog arch} (h : (macBackend {}).select P = .ok AP) :
-    ∃ A, selectFb (Compile.a64K {}) (Compile.a64C {}) P {} (plat {}) = .ok A ∧ startMain A = AP := by
+    ∃ A, selectFb (Compile.a64K ({} : Compile.Options).noAbi) (Compile.a64C {}) P {} (plat {}) = .ok A ∧ startMain A = AP := by
   have e : (macBackend {}).select P =
-      (selectFb (Compile.a64K {}) (Compile.a64C {}) P {} (plat {})).map startMain := rfl
+      (selectFb (Compile.a64K ({} : Compile.Options).noAbi) (Compile.a64C {}) P {} (plat {})).map startMain := rfl
   rw [e] at h
   revert h
-  cases selectFb (Compile.a64K {}) (Compile.a64C {}) P {} (plat {}) with
+  cases selectFb (Compile.a64K ({} : Compile.Options).noAbi) (Compile.a64C {}) P {} (plat {}) with
   | error => intro h; cases h
   | ok A => intro h; cases h; exact ⟨A, rfl, rfl⟩
 
@@ -231,9 +231,9 @@ theorem select_mac {P : Lin.Prog} {AP : Asm.Prog arch} (h : (macBackend {}).sele
 selection on the macOS platform uses. -/
 def prep_lock (P : Lin.Prog) :
     RegAlloc.Lock P (Compile.a64MacPrep {} {} P)
-      (kcUsed (Compile.a64K {}) (Compile.a64C {}) (Compile.a64MacPrep {} {} P) {} (plat {})).1
-      (kcUsed (Compile.a64K {}) (Compile.a64C {}) (Compile.a64MacPrep {} {} P) {} (plat {})).2 :=
-  Compile.prep_lock {} _ _ _ _ (fun _ h => kcUsed_of_ok h) rfl P
+      (kcUsed (Compile.a64K ({} : Compile.Options).noAbi) (Compile.a64C {}) (Compile.a64MacPrep {} {} P) {} (plat {})).1
+      (kcUsed (Compile.a64K ({} : Compile.Options).noAbi) (Compile.a64C {}) (Compile.a64MacPrep {} {} P) {} (plat {})).2 :=
+  Compile.prep_lock ({} : Compile.Options).noAbi _ _ _ _ (fun _ h => kcUsed_of_ok h) rfl P
 
 /-- The compiler is sound for arm64 macOS. -/
 theorem _root_.Millipede.compile_sound_macos : CompileSound.Statement compile arm64MacOS := by
@@ -248,13 +248,13 @@ theorem _root_.Millipede.compile_sound_macos : CompileSound.Statement compile ar
   have hH : Flat.MemHyp q := Flat.MemHyp.of_checks hl hm.2 hL (Opt.Sim.safe hq hs)
   have hst := Lin.lower_linearize_stackBytes_le arm64MacOS.φ hl q.memBytes
   let L := prep_lock (Lin.linearize fp q.memBytes)
-  let kc := kcUsed (Compile.a64K {}) (Compile.a64C {})
+  let kc := kcUsed (Compile.a64K ({} : Compile.Options).noAbi) (Compile.a64C {})
     (Compile.a64MacPrep {} {} (Lin.linearize fp q.memBytes)) {} (plat {})
   have hkc : kc.1 ≤ 10 ∧ kc.2 ≤ 14 := by
-    obtain ⟨h1, h2⟩ := kcUsed_le (Compile.a64K {}) (Compile.a64C {})
+    obtain ⟨h1, h2⟩ := kcUsed_le (Compile.a64K ({} : Compile.Options).noAbi) (Compile.a64C {})
       (Compile.a64MacPrep {} {} (Lin.linearize fp q.memBytes)) {} (plat {})
-    have e1 : Compile.a64K {} ≤ 10 := by unfold Compile.a64K; split <;> (try split) <;> omega
-    have e2 : Compile.a64C {} ≤ 14 := by unfold Compile.a64C; split <;> omega
+    have e1 : Compile.a64K ({} : Compile.Options).noAbi ≤ 10 := by unfold Compile.a64K; (try split) <;> omega
+    have e2 : Compile.a64C {} ≤ 14 := by unfold Compile.a64C; decide
     exact ⟨Nat.le_trans h1 e1, Nat.le_trans h2 e2⟩
   have hw' : fmt.write img = .ok b.data.toList := hw
   obtain ⟨e, he, σ, lo, N, hI0⟩ := init_mac hkc hA' ho hk hw'

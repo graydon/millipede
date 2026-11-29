@@ -260,33 +260,45 @@ def xIdopTrunc (P : Lin.Prog) : Lin.Prog :=
 
 /-- The x64 pipeline of options `o`, with each block of the selected program rewritten by a
 register-selector mutant. -/
-def compileXRegMut (o : Compile.Options) (m : XRegMutant) (p : Program) :
+def compileXRegMutWith (o : Compile.Options) (m : XRegMutant) (p : Program) :
     Except String ByteArray := do
-  -- the slot-move mutant runs with preserved locations only and without shared locations for
+  -- the slot-move mutant runs with caller-saved locations only and without shared locations for
   -- copies, where these functions move between slots
-  let o := if m.name == "xreg-slot-move" then { o with cregs := some 0, copies := false } else o
+  let o := if m.name == "xreg-slot-move" then { o with regs := some 0, copies := false } else o
   if Compile.checks p = false then throw "checks"
   let fp ← Flat.lower p
   let k := Compile.x64K o
   let c := Compile.x64C o
-  -- the clobber mutants try caller-saved registers first, so that callees use them too
+  -- the clobber mutants try caller-saved registers first, so that callees use them too, and run
+  -- under the caller-saves convention, whose classes they change
   let (P, A) ← match m.classes k c with
     | some (k', c', cl) =>
-      let P := Compile.prep { o with callerFirst := some true } cl (X64.cls k' 0) (fun _ => true)
+      let P ← Compile.prep { o with callerFirst := some true, abi := false } cl
         (Lin.linearize fp p.memBytes)
       pure (P, ← Sel.select (X64.selector k' c' o.sel (RegAlloc.Live.of P)) P)
     | none =>
-      let P := Compile.x64Prep o (Lin.linearize fp p.memBytes)
+      let P ← Compile.x64Prep o (Lin.linearize fp p.memBytes)
       let P := if m.name == "xidop-trunc" then xIdopTrunc P else P
       let P := if m.name == "xreg-jump-fall" then fallJumps P else P
       let P := if m.name == "xbr-drop" then dropCmp P else P
       let P := if m.name == "xbr-thread" then threadAll P else P
-      pure (P, ← X64.selectFb k c P o.sel)
+      pure (P, ← X64.selectFb k c P o.selX64)
   let A' : Asm.Prog X64.arch := { A with funs := A.funs.map fun f =>
     { f with entry := m.block f.entry, blocks := f.blocks.map m.block } }
   let obj ← X64.assemble A'
   let img ← Link.link (Compile.linkConfig P) [obj]
   let bs ← x64Linux.fmt.write img
   pure ⟨bs.toArray⟩
+
+/-- `compileXRegMutWith`, under the caller-saves convention for the mutants of its call sequences
+(`xreg-no-save` drops a caller's save, `xreg-last-arg` an argument move before a call) and for a
+program that the standard convention refuses without the Core passes. -/
+def compileXRegMut (o : Compile.Options) (m : XRegMutant) (p : Program) :
+    Except String ByteArray :=
+  if m.name == "xreg-no-save" || m.name == "xreg-last-arg" then
+    compileXRegMutWith { o with abi := false } m p
+  else match compileXRegMutWith o m p with
+    | .ok b => .ok b
+    | .error _ => compileXRegMutWith { o with abi := false } m p
 
 end Millipede.Tests.Differential

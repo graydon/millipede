@@ -255,7 +255,7 @@ def imageOf (t : Target) (p : Program) : Except String (List UInt8) :=
 function then saves its return address in its frame, as every function of a macOS image does,
 while an arm64 Linux image keeps it in `x30` in a function that makes no call. -/
 def a64SavesRa : Backend :=
-  let o : Compile.Options := {}
+  let o : Compile.Options := { abi := false }
   let pl : RegAlloc.A64Reg.Plat := { keepsRa := false }
   { target := arm64Linux
     arch := A64.arch
@@ -391,7 +391,8 @@ def main (args : List String) : IO UInt32 := do
   match args with
   | ["emit", dir] => emit dir
   | ["model", "win"] =>
-    return if (← compareAll x64Linux x64Windows X64.Win.sysInstrs) = 0 then 0 else 1
+    return if (← compareAll x64Linux x64Windows X64.Win.sysInstrs
+      fun p => (compileWith { abi := false } p x64Linux).map (·.data.toList)) = 0 then 0 else 1
   | ["model", "mac"] =>
     return if (← compareAll arm64Linux arm64MacOS A64.MacLib.sysInstrs imageSavesRa) = 0 then 0 else 1
   | ["selftest", "win"] => return if (← selftest x64Windows) = 0 then 0 else 1

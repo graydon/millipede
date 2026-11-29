@@ -16,8 +16,8 @@ refuses a program whose selected code the charges do not cover (the target's `bu
 tool searches for small weights for which every test program passes that check. The programs are
 every differential harness, every cost program, every `mpc` instance, the key-value server and
 the test programs below, each as written, with every Core pass on and with every pass but one, and
-each at the three register-allocation settings the gate compiles with (`KAPPA_MODES`, default
-`default,slots,off`).
+each at the three backend settings the gate compiles with (`KAPPA_MODES`, default
+`default,slots,noabi`).
 
 The search starts from `start`, which gives each construct roughly the instructions of its
 selected code on the common path, and scales all of it until every program is covered. The
@@ -59,11 +59,11 @@ def given : Option (List Nat) :=
 def installed : CostModel := if a64 then A64.κ else if rv64 then RV64.κ else X64.κ
 def φ : FrameModel := if a64 then A64.φ else if rv64 then RV64.Select.φ else X64.φ
 
-/-- The register-allocation settings that the gate compiles with: the default, slot locations only
-(`MP_REGALLOC=slots`) and allocation off (`MP_REGALLOC=0`). `KAPPA_MODES` selects some of them by
+/-- The settings that the gate compiles with: the default, no preserved register locations and
+calls under the caller-saves convention (`MP_ABI=0`). `KAPPA_MODES` selects some of them by
 name. -/
 def allModes : List (String × Compile.Options) :=
-  [("default", {}), ("slots", { regs := some 0 }), ("off", { regalloc := false })]
+  [("default", {}), ("slots", { regs := some 0 }), ("noabi", { abi := false })]
 
 def modes : List (String × Compile.Options) :=
   match (unsafe unsafeIO (IO.getEnv "KAPPA_MODES")).toOption.join with
@@ -92,24 +92,24 @@ def lins (κ0 : CostModel) : List (String × Lin.Prog × Compile.Options) :=
     | some (mn, o), some (n, p), some (cn, c) =>
      let q := c.optimize κ0 φ p
      match Flat.lower q with
-     | .ok fp => some (s!"{n}{cn}/{mn}", (if a64 then Compile.a64Prep o else if rv64 then Compile.rv64Prep o else Compile.x64Prep o)
-        (Lin.linearize fp q.memBytes), o)
+     | .ok fp => match (if a64 then Compile.a64Prep o else if rv64 then Compile.rv64Prep o else Compile.x64Prep o)
+        (Lin.linearize fp q.memBytes) with
+       | .ok P => some (s!"{n}{cn}/{mn}", P, o)
+       | .error _ => none
      | .error _ => none
     | _, _, _ => none) jobs 4).filterMap id
 
 /-- Each program with its instruction counts as `compile` uses them, computed once: at the
-register locations it selects with (`kcUsed`) and its validated live sets (`RegAlloc.Live.of`). -/
+backend's register locations and selection options and its validated live sets
+(`RegAlloc.Live.of`). -/
 def countsOf (κ0 : CostModel) : List (String × Lin.Prog × Sel.Counts) :=
   pmap (fun (n, P, o) =>
     let lvo := RegAlloc.Live.of P
-    (n, P, if a64 then
-        let kc := RegAlloc.A64Reg.kcUsed (Compile.a64K o) (Compile.a64C o) P o.sel
-        RegAlloc.A64Reg.counts kc.1 kc.2 o.sel lvo
+    (n, P, if a64 then RegAlloc.A64Reg.counts (Compile.a64K o) (Compile.a64C o) o.selA64 lvo
       else if rv64 then
-        let kc := RV64.Select.kcUsed (Compile.rv64K o) (Compile.rv64C o) P o.sel
-        RV64.Select.counts kc.1 kc.2 o.sel lvo (RV64.Select.farOf kc.1 kc.2 P o.sel)
-      else let kx := X64.kcUsed (Compile.x64K o) (Compile.x64C o) P o.sel
-        X64.counts kx.1 kx.2 o.sel lvo)) (lins κ0) 4
+        RV64.Select.counts (Compile.rv64K o) (Compile.rv64C o) o.selRV64 lvo
+          (RV64.Select.farOf (Compile.rv64K o) (Compile.rv64C o) P o.selRV64)
+      else X64.counts (Compile.x64K o) (Compile.x64C o) o.selX64 lvo)) (lins κ0) 4
 
 /-- The counts `c` of program `P` read from a table built once, which the search evaluates at
 many weights, and not selected again at each evaluation. -/

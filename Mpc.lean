@@ -7,7 +7,7 @@ public import Millipede.Top.Modules
 /-!
 # `mpc`, the Millipede compiler backend
 
-`lake exe mpc [--no-regalloc] [--no-membase] [--no-idops] [--no-copies] [--no-jumps] [--no-branches] [--target T] [--no-opt | --no-opt-<pass> …] <unit> -o <file>`
+`lake exe mpc [--no-abi] [--no-membase] [--no-idops] [--no-copies] [--no-jumps] [--no-branches] [--target T] [--no-opt | --no-opt-<pass> …] <unit> -o <file>`
 reads a unit file, which `#mp_emit` writes for a program with a proof of its safety, and compiles
 it for the target `T` with the backend. It writes the executable file and the assumption
 ledger `<file>.ledger.txt` next to it. The target is `x64-linux` by default, `arm64-linux`,
@@ -20,9 +20,10 @@ environment variable `MP_UNITS` names another, and `lake exe mpc --list` lists t
 A unit holds the programs that the frontend lowered for the configuration of Core passes it was
 made with and for its fallbacks, which are the shorter prefixes of those passes. `MP_OPT`,
 `--no-opt` and `--no-opt-<pass>` choose the configuration whose program is compiled, and a
-configuration the unit holds no program for is refused. `--no-regalloc` turns the validated
-register allocation off, and `--no-membase`, `--no-idops`, `--no-copies`, `--no-jumps` and
-`--no-branches` each turn off one backend improvement (`Compile.Options`). `compileWith_sound` covers every setting.
+configuration the unit holds no program for is refused. Calls follow the standard C calling
+convention on x64, arm64 and RV64 Linux, and `--no-abi` selects them under the caller-saves
+convention instead. `--no-membase`, `--no-idops`, `--no-copies`, `--no-jumps` and `--no-branches`
+each turn off one backend improvement (`Compile.Options`). `compileWith_sound` covers every setting.
 
 `lake exe mpc --module UNIT --sigs DIR -o OBJ` compiles one module unit, which `#mp_emit_modules`
 writes, to the module object file `OBJ`, and writes the signatures of its functions to the
@@ -44,7 +45,7 @@ def unitDir : IO System.FilePath := do
 
 /-- The help text. -/
 def usage : String :=
-  "usage: mpc [--no-regalloc] [--no-membase] [--no-idops] [--no-copies] [--no-jumps] [--no-branches] [--target T] [--no-opt | --no-opt-<pass> ...] <unit> -o <file>\n       mpc --list\n       mpc [--target T] --module <unit> --sigs <dir> -o <obj>\n       mpc [--target T] --link <obj>... -o <file>\n       mpc --imports <unit> --sigs <dir>\n" ++
+  "usage: mpc [--no-abi] [--no-membase] [--no-idops] [--no-copies] [--no-jumps] [--no-branches] [--target T] [--no-opt | --no-opt-<pass> ...] <unit> -o <file>\n       mpc --list\n       mpc [--target T] --module <unit> --sigs <dir> -o <obj>\n       mpc [--target T] --link <obj>... -o <file>\n       mpc --imports <unit> --sigs <dir>\n" ++
     "<unit>: a unit file written by #mp_emit, or the name of one in .lake/units (or $MP_UNITS)\n" ++
     "passes: " ++ ", ".intercalate Opt.names ++ "\n" ++
     "targets: " ++ ", ".intercalate (targets.map (·.name)) ++
@@ -199,22 +200,20 @@ def main (args0 : List String) : IO UInt32 := do
   let (opt, args) ← match optFlags (← Opt.Config.fromEnv) args0 with
     | .ok r => pure r
     | .error e => IO.eprintln s!"mpc: {e}"; return 2
-  -- `--no-regalloc`, anywhere among the arguments, compiles with register allocation off, and
-  -- `--no-membase` with every data access computing its full address (`Options.memBase`),
+  -- `--no-membase`, anywhere among the arguments, compiles with every data access computing its full address (`Options.memBase`),
   -- `--no-idops` with the identity operations selected as operations (`Options.idOps`), and
   -- `--no-copies` with no location shared by values that copies make equal (`Options.copies`),
   -- `--no-jumps` with every jump selected as a jump (`Options.jumps`), and `--no-branches` with
-  -- every condition computed into a slot and tested (`Options.branches`). `--abi` selects the
-  -- calls of x64, arm64 and RV64 Linux under the standard convention (`Options.abi`).
-  let flags := ["--no-regalloc", "--no-membase", "--no-idops", "--no-copies", "--no-jumps",
-    "--no-branches", "--abi"]
-  let o : Compile.Options := { regalloc := !args.contains "--no-regalloc",
-                               memBase := !args.contains "--no-membase",
+  -- every condition computed into a slot and tested (`Options.branches`). `--no-abi` selects the
+  -- calls of x64, arm64 and RV64 Linux under the caller-saves convention (`Options.abi`).
+  let flags := ["--no-membase", "--no-idops", "--no-copies", "--no-jumps", "--no-branches",
+    "--no-abi"]
+  let o : Compile.Options := { memBase := !args.contains "--no-membase",
                                idOps := !args.contains "--no-idops",
                                copies := !args.contains "--no-copies",
                                jumps := !args.contains "--no-jumps",
                                branches := !args.contains "--no-branches",
-                               abi := args.contains "--abi",
+                               abi := !args.contains "--no-abi",
                                opt }
   let build := fun t n out => build t n out o
   match args.filter (fun a => !flags.contains a) with

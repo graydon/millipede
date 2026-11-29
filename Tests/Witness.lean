@@ -78,16 +78,16 @@ theorem badHello_false (ω : Oracle) :
   rw [hello_events]
   simp [Hello.spec, Hello.writeCall, Hello.msg, Call.event, noComma]
 
-/-! ## The theorems on both targets -/
+/-! ## The theorems on x64 Linux -/
 
 example (b : ByteArray) (hc : compile revProg x64Linux = .ok b) :=
-  revProg_behaviour sound_compile.1 b hc
-example (b : ByteArray) (hc : compile revProg arm64Linux = .ok b) :=
-  revProg_rounds sound_compile.2 b hc
-example (b : ByteArray) (hc : compile hello arm64Linux = .ok b) :=
-  hello_behaviour sound_compile.2 b hc
-example := hello_runs x64Linux (.inl rfl)
-example := exit42_runs arm64Linux (.inr rfl)
+  revProg_behaviour sound_compile b hc
+example (b : ByteArray) (hc : compile revProg x64Linux = .ok b) :=
+  revProg_rounds sound_compile b hc
+example (b : ByteArray) (hc : compile hello x64Linux = .ok b) :=
+  hello_behaviour sound_compile b hc
+example := hello_runs x64Linux rfl
+example := exit42_runs x64Linux rfl
 
 /-! ## The default compiler's acceptance, by compiled evaluation (`CompileAccepts.Statement`) -/
 

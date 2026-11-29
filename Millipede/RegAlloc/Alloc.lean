@@ -2,6 +2,7 @@ module
 
 public import Millipede.RegAlloc.Check
 public import Millipede.RegAlloc.EntryCopy
+public import Millipede.RegAlloc.IdOps
 
 @[expose] public section
 
@@ -9,8 +10,8 @@ public import Millipede.RegAlloc.EntryCopy
 # The register allocator
 
 The allocator is ordinary Lean code with no proof. Whatever it proposes is validated by the
-proved checker `check`, and `allocOrId` keeps the unallocated program when the check fails, so a
-bug in the allocator can cost performance but never correctness.
+proved checker `check`, and `alloc` refuses the program, naming the functions, when the check
+fails, so a bug in the allocator can make a compile fail but never make it wrong.
 
 The allocator handles one function at a time in index order, because a call site needs the
 entry map of its callee. For each function it takes the following steps:
@@ -642,7 +643,7 @@ destroys location `cl.k + i`. When some position inside a loop has `e` more live
 there are register locations, the `e` other parameters live at such a position with the least
 weight of uses, by loop depth, are copied too, so that the allocator may keep these seldom used parameters in frame
 slots, which a parameter fixed to its argument location for its whole life cannot be. -/
-def entryCopies (cl : Classes) (P : Prog) : Nat → List Nat :=
+def entryCopiesArr (cl : Classes) (P : Prog) : Array (List Nat) :=
   let lv := Live.compute P
   let ws := callWords P.funs
   let rl := Lin.natAt P.retLens
@@ -667,7 +668,11 @@ def entryCopies (cl : Classes) (P : Prog) : Nat → List Nat :=
       !killed.contains y && crowded.any fun l => l.contains y
     let light := (sortBy (fun a b => weightOf a ≤ weightOf b) rest.length rest).take excess
     killed ++ light).toArray
-  fun i => ys.getD i []
+  ys
+
+/-- `entryCopies cl P i` is the list of slots function `i` copies at entry, from
+`entryCopiesArr`. -/
+def entryCopies (cl : Classes) (P : Prog) (i : Nat) : List Nat := (entryCopiesArr cl P).getD i []
 
 /-- The slots live at `main`'s entry, which `main` reads before writing them. -/
 def mainZeros (P : Prog) : List Nat := ((Live.compute P).getD P.main #[]).getD 0 []
@@ -675,15 +680,34 @@ def mainZeros (P : Prog) : List Nat := ((Live.compute P).getD P.main #[]).getD 0
 /-- The program the allocator starts from: `P` with the entry copies of `cl` and the zeros of
 `mainZeros` when `cl.entryCopy`, and `P` itself otherwise. -/
 def prepare (cl : Classes) (P : Prog) : Prog :=
-  if cl.entryCopy then EntryCopy.insert (entryCopies cl P) (mainZeros P) P else P
+  if cl.entryCopy then
+    let ys := entryCopiesArr cl P
+    EntryCopy.insert (fun i => ys.getD i []) (mainZeros P) P
+  else P
 
-/-- The checked allocation of `P`, or `P` itself if the checker or the frame check at `cl`'s
-register locations refuses the allocator's proposal. -/
-def checked (cl : Classes) (P : Prog) : Prog :=
+/-- The names of the functions of `P` whose allocation in `P'` the checker or the frame check at
+`k` preserved and `c` caller-saved register locations refuses, which name the refusal. -/
+def refused (k c : Nat) (P P' : Prog) (maps : Array (Array LocMap)) : List String :=
+  ((P.funs.zip P'.funs).zipIdx.filter fun ((fn, fn'), i) =>
+    !(fnOk (retLen P) maps i fn fn' && decide (Sel.frameW k c fn'.frame ≤ fn.frame))).map
+    (·.1.1.name)
+
+/-- The refusal of an allocation of `P` as `P'`, which names the functions refused. -/
+def refusal (k c : Nat) (P P' : Prog) (maps : Array (Array LocMap)) : String :=
+  match refused k c P P' maps with
+  | [] => "compile: the register allocation checker refuses the allocation of the program"
+  | fs => s!"compile: the register allocation checker refuses the allocation of {", ".intercalate fs}"
+
+/-- The checked allocation of `P`, or a refusal naming the functions when the checker or the frame
+check at `cl`'s register locations refuses the allocator's proposal. -/
+def checked (cl : Classes) (P : Prog) : Except String Prog :=
   let (P', maps, _) := allocate cl P
-  if check P P' maps && frameOk cl.k cl.c P P' then P' else P
+  if check P P' maps && frameOk cl.k cl.c P P' then .ok P' else .error (refusal cl.k cl.c P P' maps)
 
-/-- The allocation pass: the checked allocation of the prepared program. -/
-def allocOrId (cl : Classes) (P : Prog) : Prog := checked cl (prepare cl P)
+/-- The allocation pass: the checked allocation of the prepared program. With entry copies, each
+copy `y := y + 0` then becomes a move of the parameter's argument location into the copy's
+location (`idOps`), which selects to one move or, when the two locations are one, to no code. -/
+def alloc (cl : Classes) (P : Prog) : Except String Prog :=
+  (checked cl (prepare cl P)).map fun Q => if cl.entryCopy then idOps Q else Q
 
 end Millipede.RegAlloc.Alloc

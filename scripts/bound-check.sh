@@ -97,7 +97,8 @@ PY
 
 fail=0; passed=0
 for name in ${BOUND_PROGRAMS:-ticks revchunks}; do
-  for t in "x64-linux $QEMU_X64 RSP" "arm64-linux $QEMU_A64 SP"; do
+  bts=("x64-linux $QEMU_X64 RSP"); [ "$MP_IMGS" = x64 ] || bts+=("arm64-linux $QEMU_A64 SP")
+  for t in "${bts[@]}"; do
     # shellcheck disable=SC2086
     if check "$name" $t; then passed=$((passed + 1)); else fail=1; fi
   done

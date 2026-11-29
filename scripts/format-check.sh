@@ -134,7 +134,7 @@ run() {  # run <image> <input> <reference flag>; prints a failure line and retur
   if ! cmp -s "$tmp/$in.got" "$tmp/$in.want"; then echo "format-check: $img < $in: wrong output"; return 1; fi
 }
 n=0
-for img in x64 a64; do
+for img in $MP_IMGS; do
   for in in $inputs; do run "$img" "$in" "" || fail=1; n=$((n + 1)); done
 done
 mp_lean --run scripts/kvspec.lean "$tmp" $inputs
@@ -244,7 +244,7 @@ brun() {  # brun <image> <input> <reference flag>
   if [ "$rc" != "$want" ]; then echo "format-check: batch $img < $in: exit $rc, expected $want"; return 1; fi
   if ! cmp -s "$tmp/$in.got" "$tmp/$in.want"; then echo "format-check: batch $img < $in: wrong output"; return 1; fi
 }
-for img in x64 a64; do
+for img in $MP_IMGS; do
   for in in $binputs; do brun "$img" "$in" "" || fail=1; n=$((n + 1)); done
 done
 # The point server of Tests/FormatPtSrv.lean.
@@ -306,11 +306,11 @@ prun() {  # prun <image> <input> <reference flag>
   if [ "$rc" != "$want" ]; then echo "format-check: ptsrv $img < $in: exit $rc, expected $want"; return 1; fi
   if ! cmp -s "$tmp/$in.got" "$tmp/$in.want"; then echo "format-check: ptsrv $img < $in: wrong output"; return 1; fi
 }
-for img in x64 a64; do
+for img in $MP_IMGS; do
   for in in $pinputs; do prun "$img" "$in" "" || fail=1; n=$((n + 1)); done
 done
 if [ "$mode" = "--selftest" ]; then
-  for img in x64 a64; do
+  for img in $MP_IMGS; do
     for m in le slack noreset; do
       caught=""
       for in in $pinputs; do
@@ -321,7 +321,7 @@ if [ "$mode" = "--selftest" ]; then
       else echo "format-check: selftest: the wrong point reference $m is caught by $caught ($img)"; fi
     done
   done
-  for img in x64 a64; do
+  for img in $MP_IMGS; do
     for m in le lenmax wrongarm; do
       caught=""
       for in in $inputs; do
@@ -332,7 +332,7 @@ if [ "$mode" = "--selftest" ]; then
       else echo "format-check: selftest: the wrong reference $m is caught by $caught ($img)"; fi
     done
   done
-  for img in x64 a64; do
+  for img in $MP_IMGS; do
     for m in pad count4 code4 noteslack; do
       caught=""
       for in in $binputs; do

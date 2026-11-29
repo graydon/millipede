@@ -17,14 +17,14 @@ flock 9
 pids=()
 for m in FormatKVSrv:kvsrv FormatGenProg:batch FormatPtSrv:ptsrv; do
   [[ " $* " == *" format "* ]] || break
-  if [ ! -x ".lake/${m#*:}-x64" ] || [ ! -x ".lake/${m#*:}-a64" ]; then
+  if [ ! -x ".lake/${m#*:}-x64" ] || { [ "$MP_IMGS" != x64 ] && [ ! -x ".lake/${m#*:}-a64" ]; }; then
     mp_lean "Tests/${m%%:*}.lean" >/dev/null & pids+=($!)
   fi
 done
 if [[ " $* " == *" httpd "* ]]; then
   if [ ! -f .lake/httpd.mpu ]; then mp_lean Examples/Httpd/Image.lean >/dev/null; fi
   MPC=.lake/build/bin/mpc
-  for t in x64:x64-linux a64:arm64-linux; do
+  for t in x64:x64-linux $([ "$MP_IMGS" = x64 ] || echo a64:arm64-linux); do
     img=".lake/httpd-${t%%:*}"
     if [ ! -x "$img" ] || [ "$img" -ot .lake/httpd.mpu ] || [ "$img" -ot "$MPC" ]; then
       "$MPC" --target "${t#*:}" .lake/httpd.mpu -o "$img" >/dev/null & pids+=($!)

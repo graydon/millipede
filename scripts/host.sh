@@ -61,5 +61,10 @@ else : "${GDB_A64:=$(host_pick gdb-multiarch)}"; fi
 # A PE32+ image for x64 Windows runs under wine, which needs box64 on a host that is not x64.
 WINE64=/usr/lib/wine/wine64
 if [ "$HOST_ARCH" = x64 ]; then : "${RUN_WIN64=$WINE64}"; else : "${RUN_WIN64=box64 $WINE64}"; fi
+# The Linux targets the gate checks. The gate checks x64 only; MP_ALL_TARGETS=1 adds arm64, as
+# scripts/check-all.sh does. MP_IMGS names the same targets as the suffixes of image files.
+if [ "${MP_ALL_TARGETS:-0}" = 1 ]; then MP_TARGETS="x64-linux arm64-linux"; MP_IMGS="x64 a64"
+else MP_TARGETS="x64-linux"; MP_IMGS="x64"; fi
+export MP_TARGETS MP_IMGS
 export HOST_ARCH QEMU_X64 QEMU_A64 QEMU_RV64 RUN_X64 RUN_A64 RUN_RV64 OBJDUMP_RV64 RUN_WIN64 WINE64 GDB_A64 \
   CC_X64 AS_X64 LD_X64 OBJDUMP_X64 OBJCOPY_X64 CC_A64 AS_A64 LD_A64 OBJDUMP_A64 OBJCOPY_A64

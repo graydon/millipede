@@ -17,9 +17,9 @@ A reactor step of the server runs `stepR`, which calls `serveNext`, which calls 
 summary `stepσ` charges every other call that these three make the bound proved for its callee in
 Examples/Httpd/ServeCost.lean or Examples/Httpd/ClassifyCost.lean, so the static cost
 `httpd.step.costSum` reads the terms of the three functions only. A call of `parseHeaders` is
-charged 13,600,273 steps, which bounds the calls that meet its precondition. Since the server is
+charged 13,672,168 steps, which bounds the calls that meet its precondition. Since the server is
 safe, every call meets its callee's precondition, so `Exp.exec_steps_le_costSum` bounds each step by
-that static cost, which is 25,608,313 steps. `httpd.stepBound` states the round bound of
+that static cost, which is 25,726,583 steps. `httpd.stepBound` states the round bound of
 100,000,000, and `httpd.machineBound` carries it to the instructions that the x64 Linux image runs
 in each reactor step.
 -/
@@ -31,17 +31,17 @@ open Millipede
 /-- The charge of each call that `stepR`, `serveNext` and `classify` make, except those of
 `serveNext` and `classify`, which the step's cost reads in place. -/
 def stepσ : CostSummary := fun n =>
-  if n = "Httpd.writeOut" then some fun _ => 843
-  else if n = "Httpd.writeLog" then some fun _ => 965
-  else if n = "Httpd.readMore" then some fun _ => 470183
-  else if n = "Httpd.serveDec" then some fun _ => 349437
-  else if n = "Httpd.findEnd$1024" then some fun _ => 1810627
+  if n = "Httpd.writeOut" then some fun _ => 848
+  else if n = "Httpd.writeLog" then some fun _ => 970
+  else if n = "Httpd.readMore" then some fun _ => 470188
+  else if n = "Httpd.serveDec" then some fun _ => 349542
+  else if n = "Httpd.findEnd$1024" then some fun _ => 1825997
   else if n = "Httpd.Dec.refuse" then some fun _ => 320
   else if n = "Httpd.Dec.more" then some fun _ => 370
-  else if n = "Httpd.scan$1024" then some fun _ => 1604804
-  else if n = "Httpd.parseReqLine$1024" then some fun _ => 6450838
-  else if n = "Httpd.routeAt$1024" then some fun _ => 1664826
-  else if n = "Httpd.parseHeaders$1024" then some fun _ => 13600273
+  else if n = "Httpd.scan$1024" then some fun _ => 1609939
+  else if n = "Httpd.parseReqLine$1024" then some fun _ => 6471443
+  else if n = "Httpd.routeAt$1024" then some fun _ => 1670036
+  else if n = "Httpd.parseHeaders$1024" then some fun _ => 13672168
   else none
 
 /-- Every call that `stepσ` charges stays within its charge. -/
@@ -61,7 +61,7 @@ theorem Program.stepSteps_le_costSum (p : Program) (hp : p.Safe) (ω : Oracle) (
   Exp.exec_steps_le_costSum ω κ σ p.step h p.stepHb _ _ ((hp ω).2 k)
 
 /-- The step's static cost under `stepσ`. -/
-theorem step_costSum : httpd.step.costSum X64.κ .nil stepσ httpd.stepHb = 25608313 := by
+theorem step_costSum : httpd.step.costSum X64.κ .nil stepσ httpd.stepHb = 25726583 := by
   decide +kernel
 
 /-- The server's reactor steps each take at most 100,000,000 steps of the source semantics under

@@ -30,7 +30,7 @@ trap 'rm -rf "$tmp"' EXIT
 # check BOUND WANT: compiles and runs on both targets; prints the failures and returns 1 on any
 check() {
   local bound="$1" want="$2" fail=0 t secs rc
-  for t in x64-linux arm64-linux; do
+  for t in $MP_TARGETS; do
     if ! /usr/bin/time -f %U -o "$tmp/time-$t" timeout "$WALL" "$MPC" --no-opt --target "$t" .lake/test-scale.mpu \
         -o "$tmp/img-$t" > /dev/null; then
       echo "scale-check: $t: refused"; fail=1; continue; fi

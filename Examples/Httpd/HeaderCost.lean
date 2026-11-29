@@ -34,7 +34,7 @@ theorem hdrCl.costX64 (N : Nat) (hN : N < 2 ^ 32) (ω : Oracle)
     (h4 : ∀ k, k < sl.toNat → s.isFull k = true) (hb : Hb) :
     ((hdrCl.exp N hN).exec ω .nil X64.κ .nil hb
         (.cons hd (.cons hi (.cons vp (.cons lo (.cons sl (.cons s .nil)))))) w).steps ≤
-      (hdrCl.exp N hN).costSum X64.κ .nil hdrOv hb + 1567 * (hi.toNat - vp.toNat + 4) := by
+      (hdrCl.exp N hN).costSum X64.κ .nil hdrOv hb + 1572 * (hi.toNat - vp.toNat + 4) := by
   have e1 : Cls.digit.ctor.build (Env.cons () Env.nil) = Cls.digit := rfl
   have e2 : Cls.ows.ctor.build (Env.cons () Env.nil) = Cls.ows := rfl
   cost_unfold [hdrCl.exp, scan.exp_denote, decAt.exp_denote, decAt_costSum, e1, e2, hdrOv]
@@ -55,7 +55,7 @@ theorem hdrLineAt.costX64 (N : Nat) (hN : N < 2 ^ 32) (ω : Oracle)
     ((hdrLineAt.exp N hN).exec ω .nil X64.κ .nil hb
         (.cons hd (.cons hi (.cons lo (.cons sl (.cons s .nil))))) w).steps ≤
       (hdrLineAt.exp N hN).costSum X64.κ .nil hdrOv hb +
-        1567 * (2 * (hi.toNat - lo.toNat) + 10) + 1435 * (hi.toNat - lo.toNat) := by
+        1572 * (2 * (hi.toNat - lo.toNat) + 10) + 1435 * (hi.toNat - lo.toNat) := by
   have e2 : Cls.ows.ctor.build (Env.cons () Env.nil) = Cls.ows := rfl
   cost_unfold [hdrLineAt.exp, scan.exp_denote, hdrColon.exp_denote, hdrName.exp_denote,
     hdrCl.exp_denote, hdrConn.exp_denote, e2, hdrOv]

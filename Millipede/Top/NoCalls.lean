@@ -1,7 +1,7 @@
 module
 
 public import Millipede.Core.Effects
-public import Millipede.Top.SoundA64
+public import Millipede.Top.Sound
 
 @[expose] public section
 
@@ -11,8 +11,7 @@ public import Millipede.Top.SoundA64
 `p.NoCalls S` says that no source trace of `p` has an event whose symbol is in `S`. The machine
 trace of a compiled program is the source trace, by `compile_sound`, so the machine never makes
 such a call either. `Program.NoCalls.machine` states this for any compiler with the statement of
-`compile_sound`, and `Program.NoCalls.x64` and `Program.NoCalls.arm64` for `compile` on both
-targets.
+`compile_sound`, and `Program.NoCalls.x64` for `compile` on x64 Linux.
 -/
 
 namespace Millipede
@@ -35,12 +34,5 @@ theorem Program.NoCalls.x64 {p : Program} {S : List String} {b : ByteArray}
     ∃ s₀, x64Linux.fmt.load b.data.toList = some s₀ ∧
       ∀ (ω : Oracle) (n : Nat), ∀ ev ∈ (Machine.run x64Linux s₀ ω).trace n, ev.sym ∉ S :=
   Program.NoCalls.machine compile_sound hb hs hn
-
-/-- `Program.NoCalls.machine` for `compile` on arm64 Linux. -/
-theorem Program.NoCalls.arm64 {p : Program} {S : List String} {b : ByteArray}
-    (hb : compile p arm64Linux = .ok b) (hs : p.Safe) (hn : p.NoCalls S) :
-    ∃ s₀, arm64Linux.fmt.load b.data.toList = some s₀ ∧
-      ∀ (ω : Oracle) (n : Nat), ∀ ev ∈ (Machine.run arm64Linux s₀ ω).trace n, ev.sym ∉ S :=
-  Program.NoCalls.machine compile_sound_arm64 hb hs hn
 
 end Millipede

@@ -34,23 +34,23 @@ open Millipede
 set_option maxRecDepth 100000
 
 theorem writeOut.steps_x64 (ω : Oracle) :
-    ∀ env w, (writeOut.exp.exec ω .nil X64.κ .nil .split env w).steps ≤ 843 :=
+    ∀ env w, (writeOut.exp.exec ω .nil X64.κ .nil .split env w).steps ≤ 848 :=
   fun env w => Nat.le_trans (Exp.exec_steps_le ω X64.κ _ env w) (by decide +kernel)
 
 theorem writeLog.steps_x64 (ω : Oracle) :
-    ∀ env w, (writeLog.exp.exec ω .nil X64.κ .nil .split env w).steps ≤ 965 :=
+    ∀ env w, (writeLog.exp.exec ω .nil X64.κ .nil .split env w).steps ≤ 970 :=
   fun env w => Nat.le_trans (Exp.exec_steps_le ω X64.κ _ env w) (by decide +kernel)
 
 theorem readMore.steps_x64 (ω : Oracle) :
-    ∀ env w, (readMore.exp.exec ω .nil X64.κ .nil .split env w).steps ≤ 470183 :=
+    ∀ env w, (readMore.exp.exec ω .nil X64.κ .nil .split env w).steps ≤ 470188 :=
   fun env w => Nat.le_trans (Exp.exec_steps_le ω X64.κ _ env w) (by decide +kernel)
 
 theorem serveDec.steps_x64 (ω : Oracle) :
-    ∀ env w, (serveDec.exp.exec ω .nil X64.κ .nil .split env w).steps ≤ 349437 :=
+    ∀ env w, (serveDec.exp.exec ω .nil X64.κ .nil .split env w).steps ≤ 349542 :=
   fun env w => Nat.le_trans (Exp.exec_steps_le ω X64.κ _ env w) (by decide +kernel)
 
 theorem findEnd.steps_x64 (ω : Oracle) :
-    ∀ env w, ((findEnd.exp 1024 (by decide)).exec ω .nil X64.κ .nil .copy env w).steps ≤ 1810627 :=
+    ∀ env w, ((findEnd.exp 1024 (by decide)).exec ω .nil X64.κ .nil .copy env w).steps ≤ 1825997 :=
   fun env w => Nat.le_trans (Exp.exec_steps_le ω X64.κ _ env w) (by decide +kernel)
 
 theorem Dec.refuse.steps_x64 (ω : Oracle) :

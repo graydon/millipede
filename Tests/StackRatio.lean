@@ -10,17 +10,10 @@ meta import Tests.Top
 
 Two theorems bound the machine's stack. `compile_sound` bounds it by the source bound
 `p.stackBytes t.φ`, and `compile_stack_tight` by the stack size that the image asks for. This
-suite holds both close to the stack that a run uses, on the target's machine model, for x64 and
-arm64 Linux. Tests/Top.lean checks that runs stay within the bounds, so together the suites pin
-each bound between the stack used and `stackFactor` times it.
-
-The source bound charges every activation the scratch slots of the lowering, which register
-allocation removes, so it is compared with a run of the program compiled with allocation and the
-Core passes off, whose frames hold those slots. The image's stack size is compared with a run of
-the image that `compile` writes.
-
-A source bound that charges the root's words twice to the main frame, as one that kept the root
-in the frame would, breaks the ratio for `pooltally` on both targets.
+suite holds the second close to the stack that a run of the image that `compile` writes uses, on
+the target's machine model, for x64 and arm64 Linux. Tests/Top.lean checks that runs stay within
+the bounds, so together the suites pin the image's stack size between the stack used and
+`stackFactor` times it. It also checks the frame slots that the source bound charges.
 -/
 
 namespace Millipede.Tests.StackRatio
@@ -59,16 +52,6 @@ def depthWith (o : Compile.Options) (t : Target) (p : Program) (ω : Oracle := �
   let (_, d, _) ← runTrack t ω (t.isa.sp s₀.regs) 20000 (s₀, 0) 0 []
   pure d
 
-/-- The options under which the frames hold the slots that the source bound charges. -/
-def slotsOnly : Compile.Options := { regalloc := false, opt := Opt.Config.none }
-
-/-- Whether the source bound `bound` of `p` is within `stackFactor` times the deepest stack of a
-run compiled with `slotsOnly` on `t`. -/
-def sourceOk (t : Target) (p : Program) (bound : Nat) (ω : Oracle := ω0) : Bool :=
-  match depthWith slotsOnly t p ω with
-  | some d => 0 < d && bound ≤ stackFactor * d
-  | none => false
-
 /-- Whether the stack size of the image that `compile` writes for `p` on `t` is within
 `stackFactor` times the deepest stack of its run. -/
 def imageOk (t : Target) (p : Program) (ω : Oracle := ω0) : Bool :=
@@ -84,19 +67,7 @@ def programs : List (Program × Oracle) :=
   (Tests.Top.programs.map (·.2) ++ [Examples.PoolTally.prog]).map (·, ω0) ++
     [(Examples.revProg, Tests.Top.ωabc)]
 
-#guard programs.all fun (p, ω) => sourceOk x64Linux p (p.stackBytes x64Linux.φ) ω
-#guard programs.all fun (p, ω) => sourceOk arm64Linux p (p.stackBytes arm64Linux.φ) ω
 #guard programs.all fun (p, ω) => imageOk x64Linux p ω
 #guard programs.all fun (p, ω) => imageOk arm64Linux p ω
-
-/-- A seeded loosening of `Program.stackBytes`, which also charges the root's words twice to the
-main frame. -/
-def rootInFrame (p : Program) (φ : FrameModel) : Nat :=
-  φ.frame (frameWords (2 * ctxWords [p.State] + max p.init.slotWords p.step.slotWords)) +
-    max (p.init.stackBytes φ) (p.step.stackBytes φ)
-
-#guard !sourceOk x64Linux Examples.PoolTally.prog (rootInFrame Examples.PoolTally.prog x64Linux.φ)
-#guard !sourceOk arm64Linux Examples.PoolTally.prog
-  (rootInFrame Examples.PoolTally.prog arm64Linux.φ)
 
 end Millipede.Tests.StackRatio

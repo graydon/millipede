@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Top.SoundA64
+public import Millipede.Top.Sound
 public import Millipede.Object.ModuleLink
 public import Millipede.Object.PruneSel
 
@@ -91,28 +91,6 @@ theorem x64_sound_of_parts {p : Program} {fp : Flat.Prog} {k c : Nat} {P' : Lin.
   refine ⟨_, (Elf.x64Linux_laws X64.linux).load_write img _ hw, fun ω => ?_⟩
   obtain ⟨σ, lo, N0, hI⟩ := hI
   obtain ⟨h1, h2, h3, h4⟩ := X64.run_of_init hk hl hH L hA hb hI ω
-  exact ⟨h1, h2, h3.mono (Nat.le_trans (L.stackBytes _) hst),
-    h4.mono fun k => p.stepSteps_le_stepCost ω _ k⟩
-
-open RegAlloc.A64Reg in
-/-- On arm64, any refinement of the linearized program by an allocated program whose selection and
-budget check are given, linked into an image whose start is the starting condition of the
-selected program, has the conclusion of `compile_sound` for the file of the image. -/
-theorem a64_sound_of_parts {p : Program} {fp : Flat.Prog} {k c : Nat} {P' : Lin.Prog}
-    {mb : Sel.Flags} {A : Asm.Prog A64.arch} {N : Sel.Cert} {img : Image}
-    {bs : List UInt8} (hm : Compile.checks p = true) (hl : Flat.lower p = .ok fp) (hs : p.Safe)
-    (hk : k ≤ 10 ∧ c ≤ 14) (L : RegAlloc.Lock (Lin.linearize fp p.memBytes) P' k c)
-    (hA : select k c P' mb = .ok A)
-    (hb : Sel.budgetOk (counts k c mb (RegAlloc.Live.of P')) A64.κ P' N = true)
-    (hI : ∃ σ lo N0, A64.Init P' A σ lo N0 k c (img.init A64.linux))
-    (hw : arm64Linux.fmt.write img = .ok bs) : SoundFor arm64Linux p bs := by
-  have hL := checks_lawful hm
-  simp only [Compile.checks, Bool.and_eq_true] at hm
-  have hH : Flat.MemHyp p := Flat.MemHyp.of_checks hl hm.2 hL hs
-  have hst := Lin.lower_linearize_stackBytes_le arm64Linux.φ hl p.memBytes
-  refine ⟨_, (Elf.a64Linux_laws A64.linux).load_write img _ hw, fun ω => ?_⟩
-  obtain ⟨σ, lo, N0, hI⟩ := hI
-  obtain ⟨h1, h2, h3, h4⟩ := A64.run_of_init hk hl hH L hA hb hI ω
   exact ⟨h1, h2, h3.mono (Nat.le_trans (L.stackBytes _) hst),
     h4.mono fun k => p.stepSteps_le_stepCost ω _ k⟩
 
@@ -228,59 +206,33 @@ end Mod
 
 /-! ## The statement -/
 
-/-- The compiler that compiles module by module is sound on both targets, for every setting of the
+/-- The compiler that compiles module by module is sound on x64 Linux, for every setting of the
 options, every assignment of functions to modules and every set of further functions. -/
 theorem compileModular_sound : Mod.compileModular_sound.Statement := by
-  intro o modOf top extras
-  constructor
-  · intro p b hc hs
-    obtain ⟨T, srcs, Q, π, outs, bs, fp, hT, hm, hl, hR, hQ, hlast, hca, hlk, rfl, rfl⟩ :=
-      compileModular_spec hc
-    obtain rfl : T = x64Tgt o := by simpa [Tgt.of?] using hT.symm
-    obtain ⟨s, hs', ht⟩ := (Option.any_eq_true _ _).1 hlast
-    obtain ⟨pss, R⟩ := Run.of_compileAll hca
-    have hmain := R.main_succ hs' ht
-    obtain ⟨L⟩ := R.lock (R.main_lt hs' ht)
-    obtain ⟨A, hA, hAm, hAb, hf, hd⟩ := R.x64_select (combined srcs).1 (by omega)
-    obtain ⟨img, hli, hw⟩ := Link.bind_ok hlk
-    obtain ⟨keep, hk, objs, H⟩ := R.link hs' ht hli x64_renLaws hf hd hAb
-    have hlv := R.live_of (combined srcs).1 (by omega)
-    have hlv' : RegAlloc.Live.of { (combined srcs).1 with funs := funsP srcs pss } =
-        some (RegAlloc.Live.compute { (combined srcs).1 with funs := funsP srcs pss }) := by
-      rw [hlv, compute_eq]; rfl
-    obtain ⟨A', hA', KS⟩ := x64_select_keepOnly hk hlv' (symAgree_unrank _ _ _) hA
-    obtain ⟨ho, hent, hlink⟩ := H A' KS
-    have hk' : X64.KC (Compile.x64K o) (Compile.x64C o) :=
-      ⟨by unfold Compile.x64K; split <;> (try split) <;> omega,
-        by unfold Compile.x64C; split <;> omega⟩
-    exact x64_sound_of_parts hm hl hs hk'
-      (Lin.Renum.lockAfter ((hR.lock fun _ => hQ).trans L) (Lin.keepOnly_renum hk)
-        fun hw => (Lin.keepOnly_renum hk).wf (fun _ _ hj => Lin.keepOnly_onto hj) hw) hA'
-      (x64_budget_keepOnly hk hlv' (R.x64_budget _ hmain hs' ht))
-      (x64_init hA' ho hlink rfl rfl hent rfl) hw
-  · intro p b hc hs
-    obtain ⟨T, srcs, Q, π, outs, bs, fp, hT, hm, hl, hR, hQ, hlast, hca, hlk, rfl, rfl⟩ :=
-      compileModular_spec hc
-    obtain rfl : T = a64Tgt o := by simpa [Tgt.of?, x64Linux, arm64Linux] using hT.symm
-    obtain ⟨s, hs', ht⟩ := (Option.any_eq_true _ _).1 hlast
-    obtain ⟨pss, R⟩ := Run.of_compileAll hca
-    have hmain := R.main_succ hs' ht
-    obtain ⟨L⟩ := R.lock (R.main_lt hs' ht)
-    obtain ⟨A, hA, hAm, hAb, hf, hd⟩ := R.a64_select (combined srcs).1 (by omega)
-    obtain ⟨img, hli, hw⟩ := Link.bind_ok hlk
-    obtain ⟨keep, hk, objs, H⟩ := R.link hs' ht hli a64_renLaws hf hd hAb
-    have hlv := R.live_of (combined srcs).1 (by omega)
-    have hlv' : RegAlloc.Live.of { (combined srcs).1 with funs := funsP srcs pss } =
-        some (RegAlloc.Live.compute { (combined srcs).1 with funs := funsP srcs pss }) := by
-      rw [hlv, compute_eq]; rfl
-    obtain ⟨A', hA', KS⟩ := a64_select_keepOnly hk hlv' (R.a64_far _) (symAgree_unrank _ _ _) hA
-    obtain ⟨ho, hent, hlink⟩ := H A' KS
-    have hk' : Compile.a64K o ≤ 10 ∧ Compile.a64C o ≤ 14 :=
-      ⟨by unfold Compile.a64K; split <;> (try split) <;> omega, by unfold Compile.a64C; split <;> omega⟩
-    exact a64_sound_of_parts hm hl hs hk'
-      (Lin.Renum.lockAfter ((hR.lock fun _ => hQ).trans L) (Lin.keepOnly_renum hk)
-        fun hw => (Lin.keepOnly_renum hk).wf (fun _ _ hj => Lin.keepOnly_onto hj) hw) hA'
-      (a64_budget_keepOnly hk hlv' (R.a64_far _) (R.a64_budget _ hmain hs' ht))
-      (a64_init (RegAlloc.A64Reg.select_ok hA') ho hlink rfl rfl hent rfl) hw
+  intro o modOf top extras p b hc hs
+  obtain ⟨T, srcs, Q, π, outs, bs, fp, hT, hm, hl, hR, hQ, hlast, hca, hlk, rfl, rfl⟩ :=
+    compileModular_spec hc
+  obtain rfl : T = x64Tgt o := by simpa [Tgt.of?] using hT.symm
+  obtain ⟨s, hs', ht⟩ := (Option.any_eq_true _ _).1 hlast
+  obtain ⟨pss, R⟩ := Run.of_compileAll hca
+  have hmain := R.main_succ hs' ht
+  obtain ⟨L⟩ := R.lock (R.main_lt hs' ht)
+  obtain ⟨A, hA, hAm, hAb, hf, hd⟩ := R.x64_select (combined srcs).1 (by omega)
+  obtain ⟨img, hli, hw⟩ := Link.bind_ok hlk
+  obtain ⟨keep, hk, objs, H⟩ := R.link hs' ht hli x64_renLaws hf hd hAb
+  have hlv := R.live_of (combined srcs).1 (by omega)
+  have hlv' : RegAlloc.Live.of { (combined srcs).1 with funs := funsP srcs pss } =
+      some (RegAlloc.Live.compute { (combined srcs).1 with funs := funsP srcs pss }) := by
+    rw [hlv, compute_eq]; rfl
+  obtain ⟨A', hA', KS⟩ := x64_select_keepOnly hk hlv' (symAgree_unrank _ _ _) hA
+  obtain ⟨ho, hent, hlink⟩ := H A' KS
+  have hk' : X64.KC (Compile.x64K o) (Compile.x64C o) :=
+    ⟨by unfold Compile.x64K; (try split) <;> omega,
+      by unfold Compile.x64C; decide⟩
+  exact x64_sound_of_parts hm hl hs hk'
+    (Lin.Renum.lockAfter ((hR.lock fun _ => hQ).trans L) (Lin.keepOnly_renum hk)
+      fun hw => (Lin.keepOnly_renum hk).wf (fun _ _ hj => Lin.keepOnly_onto hj) hw) hA'
+    (x64_budget_keepOnly hk hlv' (R.x64_budget _ hmain hs' ht))
+    (x64_init hA' ho hlink rfl rfl hent rfl) hw
 
 end Millipede

@@ -25,7 +25,7 @@ if [ "$rc" -ne 0 ] || grep -q ': error' <<<"$out"; then
   echo "audit: #audit reported errors"; exit 1
 fi
 
-echo "-- headline theorems: CompileSound.Statement for each target, and their axioms --"
+echo "-- headline theorems: CompileSound.Statement on x64 Linux, and their axioms --"
 # Each headline theorem has exactly the statement's type at its target, which the kernel checks,
 # and depends only on propext, Classical.choice, Quot.sound and the axioms `bv_decide` adds for
 # encode/decode lemmas (`…._native.bv_decide.ax_…`).
@@ -33,16 +33,19 @@ hl=$(mp_lean --stdin <<'LEAN' 2>&1
 import Millipede
 open Millipede
 example : CompileSound.Statement compile x64Linux := compile_sound
-example : CompileSound.Statement compile arm64Linux := compile_sound_arm64
+example : CompileSound.Statement (compileWith {}) x64Linux := compileWith_sound {}
+example : Mod.compileModular_sound.Statement := compileModular_sound
 #print axioms Millipede.compile_sound
-#print axioms Millipede.compile_sound_arm64
+#print axioms Millipede.compileWith_sound
+#print axioms Millipede.compileModular_sound
 LEAN
 ) && rc=0 || rc=$?
 if [ "$rc" -ne 0 ] || grep -q 'error' <<<"$hl"; then echo "$hl"; echo "audit: headline check failed"; exit 1; fi
 bad=$(tr ',[]' '\n\n\n' <<<"$hl" | sed -E 's/.*depends on axioms: *//; s/^ +//' | grep -vE '^$|^(propext|Classical\.choice|Quot\.sound)$|\._native\.bv_decide\.ax_[0-9_]+✝?$' || true)
 if [ -n "$bad" ]; then echo "$hl"; echo "audit: a headline depends on other axioms: $bad"; exit 1; fi
 echo "proved: CompileSound.Statement compile x64Linux (Millipede.compile_sound)"
-echo "proved: CompileSound.Statement compile arm64Linux (Millipede.compile_sound_arm64)"
+echo "proved: CompileSound.Statement (compileWith o) x64Linux (Millipede.compileWith_sound)"
+echo "proved: Mod.compileModular_sound.Statement (Millipede.compileModular_sound)"
 echo "  axioms: propext, Classical.choice, Quot.sound, bv_decide (encode/decode lemmas: $(grep -oE '[A-Za-z0-9_.]+\._native' <<<"$hl" | sed 's/\._native//' | sort -u | tr '\n' ' '))"
 
 echo "-- seeded translation bugs: \`mp.selftest.doMutant\` only in Tests/Differential/DoFuncs.lean --"

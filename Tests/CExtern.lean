@@ -137,8 +137,8 @@ info: program Millipede.Tests.CExtern.pLen
   footprint       28 bytes (root + the larger of init's and step's values)
   data region     20 bytes
   stack           unknown (a C function declares no stack)
-  steps           init ≤ 142, each step ≤ 141 instructions (X64.κ)
-                  (a bound, not a measurement: the Core term's cost under the cost model X64.κ, which compile checks the selected code against; on the oracle answering 0 the source semantics charges init 142, step 1 141)
+  steps           init ≤ 142, each step ≤ 146 instructions (X64.κ)
+                  (a bound, not a measurement: the Core term's cost under the cost model X64.κ, which compile checks the selected code against; on the oracle answering 0 the source semantics charges init 142, step 1 146)
   C functions     strlen (cost unbounded, stack unknown) (trusted, not proved)
                   work unbounded: no declared cost for strlen
                   stack unbounded: no declared stack for strlen
@@ -157,8 +157,8 @@ info: program Millipede.Tests.CExtern.pMem
   footprint       28 bytes (root + the larger of init's and step's values)
   data region     20 bytes
   stack           ≤ 368 bytes (p.stackBytes X64.φ)
-  steps           init ≤ 142, each step ≤ 141 instructions (X64.κ)
-                  (a bound, not a measurement: the Core term's cost under the cost model X64.κ, which compile checks the selected code against; on the oracle answering 0 the source semantics charges init 142, step 1 141)
+  steps           init ≤ 142, each step ≤ 146 instructions (X64.κ)
+                  (a bound, not a measurement: the Core term's cost under the cost model X64.κ, which compile checks the selected code against; on the oracle answering 0 the source semantics charges init 142, step 1 146)
   C functions     memchr (cost 40 + s.len, stack 64 bytes) (trusted, not proved)
                   each C call adds its declared cost to the step's work
 -/

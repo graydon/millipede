@@ -55,8 +55,7 @@ the linker settings through `Backend.run`, which shares one selection between th
 `compileWith o p t` runs the backend registered under `t.name` and refuses every other target.
 The Lin pass before selection is validated register allocation. An untrusted allocator renames
 every frame slot to a location of a smaller frame, a checker validates the proposal, and a refused
-proposal leaves the program as it was. `Options.regalloc := false` turns the pass off, and the
-soundness theorem holds for both settings.
+proposal leaves the program as it was.
 
 `compile` refuses, with a message, a program that the borrow checker rejects, that has a lens,
 constructor or split without a certificate of its law, or that uses a construct outside the
@@ -113,27 +112,20 @@ def rv64Linux : Target where
 before selection, instruction selection into an assembly program of its symbolic layer `arch`,
 the budget check at the target's cost model with its refusal message, the architecture's part of
 the assembler and the linker settings, all applied to the program that `prep` made of the
-linearized one. The ELF writer is the target's `fmt.write`, and `Backend.Laws` is what a backend
+linearized one, when `prep` accepts it. The ELF writer is the target's `fmt.write`, and `Backend.Laws` is what a backend
 proves. -/
 structure Backend where
   target : Target
   arch : Asm.Arch
-  /-- the Lin passes before selection, which perform validated register allocation -/
-  prep : Lin.Prog → Lin.Prog
+  /-- the Lin passes before selection, which perform validated register allocation and refuse the
+  program when the checker refuses the allocation -/
+  prep : Lin.Prog → Except String Lin.Prog
   select : Lin.Prog → Except String (Asm.Prog arch)
   /-- the budget check of the selected code at `target.κ` -/
   budgetOk : Lin.Prog → Bool
   budgetMsg : String
   asm : Asm.Assembler arch
   linkConfig : Lin.Prog → Link.Config
-  /-- the passes from the linearized program up to the linker settings, `prep` followed by
-  `select`, `budgetOk` and `linkConfig`, at once, which compiled code runs so that they share their
-  work -/
-  run : Lin.Prog → Except String (Asm.Prog arch × Bool × Link.Config) := fun P =>
-    (select (prep P)).map fun A => (A, budgetOk (prep P), linkConfig (prep P))
-  run_eq : ∀ P, run P = (select (prep P)).map fun A => (A, budgetOk (prep P), linkConfig (prep P)) := by
-    intro; rfl
-
 /-- The assembler of backend `B`, which assembles a whole program into one object. -/
 abbrev Backend.assemble (B : Backend) (A : Asm.Prog B.arch) : Except String Obj :=
   Asm.assemble B.asm A
@@ -142,16 +134,9 @@ namespace Compile
 
 /-- The compiler's options. -/
 structure Options where
-  /-- run validated register allocation before selection; when `false`, the linearized program is
-  selected as it is -/
-  regalloc : Bool := true
   /-- the number of register locations, at most 14 on arm64 and 6 on x64; with 0 every location is
   a frame slot, and `none` takes each target's default, `X64.kDefault` or `A64Reg.kDefault` -/
   regs : Option Nat := none
-  /-- the number of caller-saved register locations, which hold values not live across a call,
-  at most 14 on arm64 and 6 on x64; `none` takes the target's default, `A64Reg.cDefault` or
-  `X64.cDefault` -/
-  cregs : Option Nat := none
   /-- the allocator's order of register classes: `some false` (the default, which executes fewer
   instructions on the high-pressure functions of doc/measurements.md) tries the preserved
   locations first for every value, `some true` the caller-saved ones, and `none` the caller-saved
@@ -187,12 +172,15 @@ structure Options where
   /-- on x64, arm64 and RV64 Linux, select calls under the standard convention, in which a callee
   saves the preserved registers its code writes and the allocator places parameter `i` in argument
   location `k + i`; when `false`, the caller keeps its values across a call itself -/
-  abi : Bool := false
+  abi : Bool := true
 
 /-- The allocator's order of register classes under the options: `callerFirst`, or `none` under
 `abi`, because under the standard convention a function saves and restores each preserved
 register it writes, so a value live across no call is cheaper in a caller-saved register. -/
 def Options.allocCf (o : Options) : Option Bool := if o.abi then none else o.callerFirst
+
+/-- The options with the old calling convention, which the Windows and macOS backends use. -/
+def Options.noAbi (o : Options) : Options := { o with abi := false }
 
 /-- The selection options of the options. -/
 def Options.sel (o : Options) : Sel.Flags := { memBase := o.memBase, jumps := o.jumps }
@@ -209,69 +197,17 @@ def Options.selA64 (o : Options) : Sel.Flags := { o.sel with abi := o.abi }
 is set. -/
 def Options.selRV64 (o : Options) : Sel.Flags := { o.sel with abi := o.abi }
 
-/-- The Lin pass of the options, which is validated allocation with the register classes `cl`, or
-nothing. The allocation's frames are checked in the words of `cl`'s register locations, which
-are those of a selection at `(cl.k, cl.c)`, so when the selector `ok` refuses that allocation the
-program is allocated again with the classes `cl0`, which have no caller-saved locations and whose
-frames are checked in locations, as every selection allows. -/
-def prepA (o : Options) (cl cl0 : RegAlloc.Alloc.Classes) (ok : Lin.Prog → Bool) (P : Lin.Prog) :
-    Lin.Prog :=
-  if o.regalloc then
-    let P1 := RegAlloc.Alloc.allocOrId { cl with callerFirst := o.allocCf, copies := o.copies } P
-    if cl.c == 0 || ok P1 then P1 else RegAlloc.Alloc.allocOrId { cl0 with callerFirst := o.allocCf, copies := o.copies } P
-  else P
-
 /-- The Lin passes before the allocation: the identity operations as moves (`Options.idOps`),
-then, with allocation on, the branches on comparisons (`Options.branches`). -/
+then the branches on comparisons (`Options.branches`). -/
 def pre (o : Options) (P : Lin.Prog) : Lin.Prog :=
   let P := if o.idOps then RegAlloc.idOps P else P
-  if o.branches && o.regalloc then RegAlloc.Branch.branches P else P
+  if o.branches then RegAlloc.Branch.branches P else P
 
-/-- The Lin passes of the options: `pre`, then `prepA`. -/
-def prep (o : Options) (cl cl0 : RegAlloc.Alloc.Classes) (ok : Lin.Prog → Bool) (P : Lin.Prog) :
-    Lin.Prog :=
-  prepA o cl cl0 ok (pre o P)
-
-/-- The passes from a linearized program up to the linker settings, with `prep o cl cl0` as the
-Lin passes, where the selection `sel` that decides between the register classes `cl` and `cl0`
-is also the one compiled when it succeeds: `now Q A` is the result for the program `Q` it selected
-as `A`, and `fin Q` the result for a program `Q` the Lin passes made otherwise. -/
-def runWith {A : Asm.Arch} (o : Options) (cl cl0 : RegAlloc.Alloc.Classes)
-    (sel : Lin.Prog → Except String (Asm.Prog A))
-    (fin : Lin.Prog → Except String (Asm.Prog A × Bool × Link.Config))
-    (now : Lin.Prog → Asm.Prog A → Asm.Prog A × Bool × Link.Config) (P0 : Lin.Prog) :
-    Except String (Asm.Prog A × Bool × Link.Config) :=
-  let Q := pre o P0
-  if o.regalloc then
-    let P1 := RegAlloc.Alloc.allocOrId { cl with callerFirst := o.allocCf, copies := o.copies } Q
-    if cl.c == 0 then fin P1
-    else match sel P1 with
-      | .ok A => .ok (now P1 A)
-      | .error _ => fin (RegAlloc.Alloc.allocOrId { cl0 with callerFirst := o.allocCf, copies := o.copies } Q)
-  else fin Q
-
-/-- `runWith` computes `F` of the program the Lin passes make, when `fin` is `F` and `now` agrees
-with `F` on every program `sel` selects. -/
-theorem runWith_eq {A : Asm.Arch} {o : Options} {cl cl0 : RegAlloc.Alloc.Classes}
-    {sel : Lin.Prog → Except String (Asm.Prog A)}
-    {fin F : Lin.Prog → Except String (Asm.Prog A × Bool × Link.Config)}
-    {now : Lin.Prog → Asm.Prog A → Asm.Prog A × Bool × Link.Config} {P0 : Lin.Prog}
-    (hfin : ∀ Q, fin Q = F Q) (hnow : ∀ Q A, sel Q = .ok A → .ok (now Q A) = F Q) :
-    runWith o cl cl0 sel fin now P0 = F (prep o cl cl0 (fun Q => (sel Q).isOk) P0) := by
-  unfold runWith prep prepA
-  dsimp only
-  split
-  · split
-    · rename_i hc; simp only [hc, Bool.true_or, ite_true]; exact hfin _
-    · rename_i hc
-      split
-      · rename_i A' hA
-        simp only [hc, hA, Except.isOk, Except.toBool, Bool.false_or, ite_true]
-        exact hnow _ _ hA
-      · rename_i e hA
-        simp only [hc, hA, Except.isOk, Except.toBool, Bool.false_or, Bool.false_eq_true, ite_false]
-        exact hfin _
-  · exact hfin _
+/-- The Lin passes of the options: `pre`, then validated allocation with the register classes `cl`
+in the allocator's order of classes and with the copies of the options. The passes refuse the
+program when the checker refuses the allocation. -/
+def prep (o : Options) (cl : RegAlloc.Alloc.Classes) (P : Lin.Prog) : Except String Lin.Prog :=
+  RegAlloc.Alloc.alloc { cl with callerFirst := o.allocCf, copies := o.copies } (pre o P)
 
 /-- The linker settings for a selected x64 Lin program, which enter at `main`'s symbol and reserve
 the static stack bound. -/
@@ -308,7 +244,7 @@ def checks (p : Program) : Bool :=
 up to the linked image. It linearizes, runs `B.prep` and `B.select`, checks the instruction
 budget, assembles and links. -/
 def backendOf (B : Backend) (tp : Flat.Tab.Prog) (M : Nat) : Except String Image := do
-  let P := B.prep (Lin.linearizeTab tp M)
+  let P ← B.prep (Lin.linearizeTab tp M)
   let A ← B.select P
   if B.budgetOk P = false then throw B.budgetMsg
   let obj ← B.assemble A
@@ -317,18 +253,6 @@ def backendOf (B : Backend) (tp : Flat.Tab.Prog) (M : Nat) : Except String Image
 /-- The refusal of a program that fails the checks before lowering. -/
 def checksMsg : String :=
   "compile: a term the borrow checker rejects, or a lens, constructor or split without a certificate of its law"
-
-/-- `backendOf` through `B.run`, which is what the compiled code runs. -/
-def backendOfFast (B : Backend) (tp : Flat.Tab.Prog) (M : Nat) : Except String Image := do
-  let (A, ok, cfg) ← B.run (Lin.linearizeTab tp M)
-  if ok = false then throw B.budgetMsg
-  let obj ← B.assemble A
-  Link.link cfg [obj]
-
-@[csimp] theorem backendOf_eq_fast : @backendOf = @backendOfFast := by
-  funext B tp M
-  simp only [backendOf, backendOfFast, B.run_eq]
-  cases B.select (B.prep (Lin.linearizeTab tp M)) <;> rfl
 
 /-- The frontend's pipeline for one program: the checks before lowering, then `lower`, whose
 callees are hoisted into a table. -/
@@ -397,15 +321,13 @@ def bytesOf (B : Backend) (p : Program) : Except String (List UInt8) :=
 
 end Compile
 
-/-- The number of x64 register locations under options `o`, which is 0 with allocation off.
-`r15` is reserved, so at most five preserved locations remain. -/
-def Compile.x64K (o : Compile.Options) : Nat :=
-  if o.regalloc then min (o.regs.getD X64.kDefault) (X64.maxK - 1)
-  else 0
+/-- The number of x64 preserved register locations under options `o`. `r15` is reserved, so at
+most five remain. -/
+def Compile.x64K (o : Compile.Options) : Nat := min (o.regs.getD X64.kDefault) (X64.maxK - 1)
 
-/-- The caller-saved register locations of x64 under options `o` (none with allocation off). -/
-def Compile.x64C (o : Compile.Options) : Nat :=
-  if o.regalloc then min (o.cregs.getD X64.cDefault) X64.maxC else 0
+/-- The caller-saved register locations of x64, all six of them, so that every argument register
+of the standard convention is a location. -/
+def Compile.x64C (_o : Compile.Options) : Nat := X64.cDefault
 
 /-- The parameters an allocator fixes to argument locations under the standard convention in a
 function whose calls pass `w` words, where argument word `j` is in caller-saved location
@@ -435,7 +357,9 @@ its entry, and a function may read only argument locations at entry. -/
 def Compile.x64Cls (o : Compile.Options) (c : Nat) : RegAlloc.Alloc.Classes :=
   let cl := X64.cls (Compile.x64K o) c (if c = 0 then fun _ => [] else Compile.x64Pins o)
   if o.abi then
-    { cl with entryCopy := true, argWords := some (Compile.x64Args.filter (· < Compile.x64C o)) }
+    { cl with
+      entryCopy := true
+      argWords := some (Compile.x64Args.filter (· < Compile.x64C o)) }
   else cl
 
 /-- `x` after the check `chk`, which passes `x` on when the check passes. -/
@@ -462,66 +386,32 @@ is off: every function reads at most the `x64C o` argument locations at entry. -
 def Compile.x64AbiOk (o : Compile.Options) (P : Lin.Prog) : Except String Unit :=
   RegAlloc.Live.abiCheck (Compile.x64Cls o (Compile.x64C o)) P
 
-/-- The Lin pass of the x64 backend: allocation at `(x64K o, x64C o)`, or at `(x64K o, 0)` when
-the selector refuses that. -/
-def Compile.x64Prep (o : Compile.Options) : Lin.Prog → Lin.Prog :=
-  Compile.prep o (Compile.x64Cls o (Compile.x64C o)) (Compile.x64Cls o 0)
-    (fun Q => (Compile.guarded (Compile.x64AbiOk o Q)
-      (X64.select (Compile.x64K o) (Compile.x64C o) Q o.selX64)).isOk)
+/-- The Lin passes of the x64 backend: allocation at `(x64K o, x64C o)`. -/
+def Compile.x64Prep (o : Compile.Options) : Lin.Prog → Except String Lin.Prog :=
+  Compile.prep o (Compile.x64Cls o (Compile.x64C o))
 
 /-- The x64 backend, which allocates with `x64K o` preserved and `x64C o` caller-saved register
-locations, selects with `X64.selectFb`, which falls back to preserved locations only and then to
-slot locations when the register selector refuses, checks its budget at `X64.κ`, and assembles
-with `X64.asm`. -/
+locations, selects at those locations with `X64.select`, checks its budget at `X64.κ`, and
+assembles with `X64.asm`. -/
 def x64Backend (o : Compile.Options := {}) : Backend where
   target := x64Linux
   arch := X64.arch
   prep := Compile.x64Prep o
   select P := Compile.guarded (Compile.x64AbiOk o P)
-    (X64.selectFb (Compile.x64K o) (Compile.x64C o) P o.selX64)
-  budgetOk P := X64.budgetOk (Compile.x64K o) (Compile.x64C o) X64.κ P o.selX64
+    (X64.select (Compile.x64K o) (Compile.x64C o) P o.selX64)
+  budgetOk P := X64.budgetAt (Compile.x64K o, Compile.x64C o) X64.κ P o.selX64
   budgetMsg := "compile: the selected code needs more instructions per reactor step than the cost model X64.κ charges"
   asm := X64.asm
-  linkConfig P := Compile.linkConfigW (X64.kcUsed (Compile.x64K o) (Compile.x64C o) P o.selX64).1
-    (X64.kcUsed (Compile.x64K o) (Compile.x64C o) P o.selX64).2 P
-  run := Compile.runWith o (Compile.x64Cls o (Compile.x64C o)) (Compile.x64Cls o 0)
-    (fun Q => Compile.guarded (Compile.x64AbiOk o Q)
-      (X64.select (Compile.x64K o) (Compile.x64C o) Q o.selX64))
-    (fun Q => Compile.guarded (Compile.x64AbiOk o Q)
-      (let (r, kc) := X64.selKc (Compile.x64K o) (Compile.x64C o) Q o.selX64
-      r.map fun A => (A, X64.budgetAt kc X64.κ Q o.selX64, Compile.linkConfigW kc.1 kc.2 Q)))
-    (fun Q A => (A, X64.budgetAt (Compile.x64K o, Compile.x64C o) X64.κ Q o.selX64,
-      Compile.linkConfigW (Compile.x64K o) (Compile.x64C o) Q))
-  run_eq P := Compile.runWith_eq
-    (F := fun Q => (Compile.guarded (Compile.x64AbiOk o Q)
-      (X64.selectFb (Compile.x64K o) (Compile.x64C o) Q o.selX64)).map fun A =>
-      (A, X64.budgetOk (Compile.x64K o) (Compile.x64C o) X64.κ Q o.selX64,
-        Compile.linkConfigW (X64.kcUsed (Compile.x64K o) (Compile.x64C o) Q o.selX64).1
-          (X64.kcUsed (Compile.x64K o) (Compile.x64C o) Q o.selX64).2 Q))
-    (fun Q => by
-      simp only [X64.selKc_eq, X64.budgetOk_eq_fast, Compile.guarded]
-      cases Compile.x64AbiOk o Q <;> rfl)
-    (fun Q A h => by
-      have h' := Compile.guarded_ok h
-      have hok : (X64.select (Compile.x64K o) (Compile.x64C o) Q o.selX64).isOk = true := by
-        rw [h']; rfl
-      revert h
-      simp only [Compile.guarded]
-      cases Compile.x64AbiOk o Q
-      · intro h; cases h
-      · intro _
-        simp only [Except.bind, X64.selectFb, Sel.selectFb, X64.kcUsed_of_ok hok, h',
-          X64.budgetOk_eq_fast, X64.budgetOkFast]
-        rfl)
+  linkConfig P := Compile.linkConfigW (Compile.x64K o) (Compile.x64C o) P
 
-/-- The register locations of arm64 under options `o` (none with allocation off). Under the
-standard convention `x28` is reserved, so at most nine preserved locations remain. -/
+/-- The preserved register locations of arm64 under options `o`. Under the standard convention
+`x28` is reserved, so at most nine remain. -/
 def Compile.a64K (o : Compile.Options) : Nat :=
-  if o.regalloc then min (o.regs.getD RegAlloc.A64Reg.kDefault) (if o.abi then 9 else 10) else 0
+  min (o.regs.getD RegAlloc.A64Reg.kDefault) (if o.abi then 9 else 10)
 
-/-- The caller-saved register locations of arm64 under options `o` (none with allocation off). -/
-def Compile.a64C (o : Compile.Options) : Nat :=
-  if o.regalloc then min (o.cregs.getD RegAlloc.A64Reg.cDefault) 14 else 0
+/-- The caller-saved register locations of arm64, all fourteen of them, so that every argument
+register of the standard convention is a location. -/
+def Compile.a64C (_o : Compile.Options) : Nat := RegAlloc.A64Reg.cDefault
 
 /-- The caller-saved locations of the argument registers `x0 … x5` on arm64, whose caller-saved
 registers are `x4 … x7`, `x10 … x14`, `x8` and `x0 … x3` in order. -/
@@ -539,10 +429,16 @@ its entry, and a function may read only argument locations at entry. -/
 def Compile.a64Cls (o : Compile.Options) (c : Nat) : RegAlloc.Alloc.Classes :=
   let cl := RegAlloc.A64Reg.cls (Compile.a64K o) c (if c = 0 then fun _ => [] else Compile.a64Pins o)
   if o.abi then
-    { cl with entryCopy := true, argWords := some (Compile.a64Args.filter (· < Compile.a64C o)) }
+    { cl with
+      entryCopy := true
+      argWords := some (Compile.a64Args.filter (· < Compile.a64C o)) }
   else cl
 
 @[simp] theorem Compile.a64Cls_c (o : Compile.Options) (c : Nat) : (Compile.a64Cls o c).c = c := by
+  unfold Compile.a64Cls; cases o.abi <;> rfl
+
+@[simp] theorem Compile.a64Cls_k (o : Compile.Options) (c : Nat) :
+    (Compile.a64Cls o c).k = Compile.a64K o := by
   unfold Compile.a64Cls; cases o.abi <;> rfl
 
 /-- The check of the standard convention on an allocated program `P` for arm64, which passes when
@@ -550,66 +446,32 @@ def Compile.a64Cls (o : Compile.Options) (c : Nat) : RegAlloc.Alloc.Classes :=
 def Compile.a64AbiOk (o : Compile.Options) (P : Lin.Prog) : Except String Unit :=
   RegAlloc.Live.abiCheck (Compile.a64Cls o (Compile.a64C o)) P
 
-/-- The Lin pass of the arm64 backend: allocation at `(a64K o, a64C o)`, or at `(a64K o, 0)` when
-the selector refuses that. -/
-def Compile.a64Prep (o : Compile.Options) : Lin.Prog → Lin.Prog :=
-  Compile.prep o (Compile.a64Cls o (Compile.a64C o)) (Compile.a64Cls o 0)
-    (fun Q => (Compile.guarded (Compile.a64AbiOk o Q)
-      (RegAlloc.A64Reg.select (Compile.a64K o) (Compile.a64C o) Q o.selA64)).isOk)
+/-- The Lin passes of the arm64 backend: allocation at `(a64K o, a64C o)`. -/
+def Compile.a64Prep (o : Compile.Options) : Lin.Prog → Except String Lin.Prog :=
+  Compile.prep o (Compile.a64Cls o (Compile.a64C o))
 
 /-- The arm64 backend, which allocates with `a64K o` preserved and `a64C o` caller-saved register
-locations, selects with `A64Reg.selectFb`, which falls back to preserved locations only and then
-to slot locations when the register selector refuses, checks its budget at `A64.κ`, and assembles
-with the word assembler. -/
+locations, selects at those locations with `A64Reg.select`, checks its budget at `A64.κ`, and
+assembles with the word assembler. -/
 def a64Backend (o : Compile.Options := {}) : Backend where
   target := arm64Linux
   arch := A64.arch
   prep := Compile.a64Prep o
   select P := Compile.guarded (Compile.a64AbiOk o P)
-    (RegAlloc.A64Reg.selectFb (Compile.a64K o) (Compile.a64C o) P o.selA64)
-  budgetOk P := RegAlloc.A64Reg.budgetOk (Compile.a64K o) (Compile.a64C o) P o.selA64
+    (RegAlloc.A64Reg.select (Compile.a64K o) (Compile.a64C o) P o.selA64)
+  budgetOk P := RegAlloc.A64Reg.budgetAt (Compile.a64K o, Compile.a64C o) P o.selA64
   budgetMsg := "compile: the selected code needs more instructions per reactor step than the cost model A64.κ charges"
   asm := A64.asm
-  linkConfig P := Compile.linkConfigA64W (RegAlloc.A64Reg.kcUsed (Compile.a64K o) (Compile.a64C o) P o.selA64).1
-    (RegAlloc.A64Reg.kcUsed (Compile.a64K o) (Compile.a64C o) P o.selA64).2 P
-  run := Compile.runWith o (Compile.a64Cls o (Compile.a64C o)) (Compile.a64Cls o 0)
-    (fun Q => Compile.guarded (Compile.a64AbiOk o Q)
-      (RegAlloc.A64Reg.select (Compile.a64K o) (Compile.a64C o) Q o.selA64))
-    (fun Q => Compile.guarded (Compile.a64AbiOk o Q)
-      (let (r, kc) := RegAlloc.A64Reg.selKc (Compile.a64K o) (Compile.a64C o) Q o.selA64
-      r.map fun A => (A, RegAlloc.A64Reg.budgetAt kc Q o.selA64, Compile.linkConfigA64W kc.1 kc.2 Q)))
-    (fun Q A => (A, RegAlloc.A64Reg.budgetAt (Compile.a64K o, Compile.a64C o) Q o.selA64,
-      Compile.linkConfigA64W (Compile.a64K o) (Compile.a64C o) Q))
-  run_eq P := Compile.runWith_eq
-    (F := fun Q => (Compile.guarded (Compile.a64AbiOk o Q)
-      (RegAlloc.A64Reg.selectFb (Compile.a64K o) (Compile.a64C o) Q o.selA64)).map fun A =>
-      (A, RegAlloc.A64Reg.budgetOk (Compile.a64K o) (Compile.a64C o) Q o.selA64,
-        Compile.linkConfigA64W (RegAlloc.A64Reg.kcUsed (Compile.a64K o) (Compile.a64C o) Q o.selA64).1
-          (RegAlloc.A64Reg.kcUsed (Compile.a64K o) (Compile.a64C o) Q o.selA64).2 Q))
-    (fun Q => by
-      simp only [RegAlloc.A64Reg.selKc_eq, RegAlloc.A64Reg.budgetOk_eq_fast, Compile.guarded]
-      cases Compile.a64AbiOk o Q <;> rfl)
-    (fun Q A h => by
-      have h' := Compile.guarded_ok h
-      have hok : (RegAlloc.A64Reg.select (Compile.a64K o) (Compile.a64C o) Q o.selA64).isOk = true := by
-        rw [h']; rfl
-      revert h
-      simp only [Compile.guarded]
-      cases Compile.a64AbiOk o Q
-      · intro h; cases h
-      · intro _
-        simp only [Except.bind, RegAlloc.A64Reg.selectFb, Sel.selectFb, RegAlloc.A64Reg.kcUsed_of_ok hok, h',
-          RegAlloc.A64Reg.budgetOk_eq_fast, RegAlloc.A64Reg.budgetOkFast]
-        rfl)
+  linkConfig P := Compile.linkConfigA64W (Compile.a64K o) (Compile.a64C o) P
 
-/-- The register locations of RV64 under options `o` (none with allocation off). Under the
-standard convention `s11` and `s0` are reserved, so at most ten preserved locations remain. -/
+/-- The preserved register locations of RV64 under options `o`. Under the standard convention
+`s11` and `s0` are reserved, so at most ten remain. -/
 def Compile.rv64K (o : Compile.Options) : Nat :=
-  if o.regalloc then min (o.regs.getD RV64.Select.kDefault) (if o.abi then 10 else 12) else 0
+  min (o.regs.getD RV64.Select.kDefault) (if o.abi then 10 else 12)
 
-/-- The caller-saved register locations of RV64 under options `o` (none with allocation off). -/
-def Compile.rv64C (o : Compile.Options) : Nat :=
-  if o.regalloc then min (o.cregs.getD RV64.Select.cDefault) 10 else 0
+/-- The caller-saved register locations of RV64, all ten of them, so that every argument register
+of the standard convention is a location. -/
+def Compile.rv64C (_o : Compile.Options) : Nat := RV64.Select.cDefault
 
 /-- The caller-saved locations of the argument registers `a0 … a5` on RV64, whose caller-saved
 registers are `t5 t6`, `a4 … a7` and `a0 … a3` in order. -/
@@ -627,10 +489,16 @@ its entry, and a function may read only argument locations at entry. -/
 def Compile.rv64Cls (o : Compile.Options) (c : Nat) : RegAlloc.Alloc.Classes :=
   let cl := RV64.Select.cls (Compile.rv64K o) c (if c = 0 then fun _ => [] else Compile.rv64Pins o)
   if o.abi then
-    { cl with entryCopy := true, argWords := some (Compile.rv64Args.filter (· < Compile.rv64C o)) }
+    { cl with
+      entryCopy := true
+      argWords := some (Compile.rv64Args.filter (· < Compile.rv64C o)) }
   else cl
 
 @[simp] theorem Compile.rv64Cls_c (o : Compile.Options) (c : Nat) : (Compile.rv64Cls o c).c = c := by
+  unfold Compile.rv64Cls; cases o.abi <;> rfl
+
+@[simp] theorem Compile.rv64Cls_k (o : Compile.Options) (c : Nat) :
+    (Compile.rv64Cls o c).k = Compile.rv64K o := by
   unfold Compile.rv64Cls; cases o.abi <;> rfl
 
 /-- The check of the standard convention on an allocated program `P` for RV64, which passes when
@@ -638,29 +506,23 @@ def Compile.rv64Cls (o : Compile.Options) (c : Nat) : RegAlloc.Alloc.Classes :=
 def Compile.rv64AbiOk (o : Compile.Options) (P : Lin.Prog) : Except String Unit :=
   RegAlloc.Live.abiCheck (Compile.rv64Cls o (Compile.rv64C o)) P
 
-/-- The Lin pass of the RV64 backend: allocation at `(rv64K o, rv64C o)`, or at `(rv64K o, 0)` when
-the selector refuses that. -/
-def Compile.rv64Prep (o : Compile.Options) : Lin.Prog → Lin.Prog :=
-  Compile.prep o (Compile.rv64Cls o (Compile.rv64C o)) (Compile.rv64Cls o 0)
-    (fun Q => (Compile.guarded (Compile.rv64AbiOk o Q)
-      (RV64.Select.select (Compile.rv64K o) (Compile.rv64C o) Q o.selRV64)).isOk)
+/-- The Lin passes of the RV64 backend: allocation at `(rv64K o, rv64C o)`. -/
+def Compile.rv64Prep (o : Compile.Options) : Lin.Prog → Except String Lin.Prog :=
+  Compile.prep o (Compile.rv64Cls o (Compile.rv64C o))
 
 /-- The RV64 backend, which allocates with `rv64K o` preserved and `rv64C o` caller-saved register
-locations, selects with `RV64.Select.selectFb`, which falls back to preserved locations only and
-then to slot locations when the register selector refuses, checks its budget at `RV64.κ`, and
-assembles with `RV64.asm`. -/
+locations, selects at those locations with `RV64.Select.select`, checks its budget at `RV64.κ`,
+and assembles with `RV64.asm`. -/
 def rv64Backend (o : Compile.Options := {}) : Backend where
   target := rv64Linux
   arch := RV64.arch
   prep := Compile.rv64Prep o
   select P := Compile.guarded (Compile.rv64AbiOk o P)
-    (RV64.Select.selectFb (Compile.rv64K o) (Compile.rv64C o) P o.selRV64)
+    (RV64.Select.select (Compile.rv64K o) (Compile.rv64C o) P o.selRV64)
   budgetOk P := RV64.Select.budgetOk (Compile.rv64K o) (Compile.rv64C o) P o.selRV64
   budgetMsg := "compile: the selected code needs more instructions per reactor step than the cost model RV64.κ charges"
   asm := RV64.asm
-  linkConfig P := Compile.linkConfigRV64W
-    (RV64.Select.kcUsed (Compile.rv64K o) (Compile.rv64C o) P o.selRV64).1
-    (RV64.Select.kcUsed (Compile.rv64K o) (Compile.rv64C o) P o.selRV64).2 P
+  linkConfig P := Compile.linkConfigRV64W (Compile.rv64K o) (Compile.rv64C o) P
 
 /-- The x64 Windows target, which bundles the x64 ISA model, the Windows process model
 `X64.Win.windows`, PE32+ with the process model of `X64.Win.fmt`, and the cost and frame models
@@ -684,56 +546,50 @@ def arm64MacOS : Target where
   κ := A64.MacLib.κ
   φ := A64.φ
 
-/-- The Lin pass of the x64 Windows backend with routine settings `rt`: the pass of `x64Prep`,
-with the selection on the Windows platform deciding between the register classes. -/
-def Compile.x64WinPrep (o : Compile.Options) (rt : X64.Win.Rt := {}) : Lin.Prog → Lin.Prog :=
-  Compile.prep o (X64.cls (Compile.x64K o) (Compile.x64C o)) (X64.cls (Compile.x64K o) 0)
-    (fun Q => (X64.select (Compile.x64K o) (Compile.x64C o) Q o.sel (X64.Win.plat rt)).isOk)
+/-- The Lin passes of the x64 Windows backend: allocation at `(x64K o, x64C o)` under the
+caller-saves convention. -/
+def Compile.x64WinPrep (o : Compile.Options) : Lin.Prog → Except String Lin.Prog :=
+  Compile.prep o.noAbi (X64.cls (Compile.x64K o) (Compile.x64C o))
 
 /-- The x64 Windows backend with routine settings `rt`, which is the x64 backend with the
 selector's platform `X64.Win.plat rt`: a system call is `call mp_win_sys`, the start function and
 the routine follow the selected functions, the start function is the entry, the budget is checked
 at `X64.Win.κ`, and the program is linked by `X64.Win.linkConfig` with the routine's stack
-added. -/
+added. It calls under the caller-saves convention whatever `o.abi` says. -/
 def winBackend (o : Compile.Options := {}) (rt : X64.Win.Rt := {}) : Backend where
   target := x64Windows
   arch := X64.arch
-  prep := Compile.x64WinPrep o rt
-  select P := (X64.selectFb (Compile.x64K o) (Compile.x64C o) P o.sel (X64.Win.plat rt)).map
+  prep := Compile.x64WinPrep o
+  select P := (X64.select (Compile.x64K o) (Compile.x64C o) P o.sel (X64.Win.plat rt)).map
     X64.Win.startMain
   budgetOk P := X64.budgetOk (Compile.x64K o) (Compile.x64C o) X64.Win.κ P o.sel (X64.Win.plat rt)
   budgetMsg := "compile: the selected code needs more instructions per reactor step than the cost model X64.Win.κ charges"
   asm := X64.asm
-  linkConfig P := X64.Win.linkConfig ((Compile.linkConfigW
-    (X64.kcUsed (Compile.x64K o) (Compile.x64C o) P o.sel (X64.Win.plat rt)).1
-    (X64.kcUsed (Compile.x64K o) (Compile.x64C o) P o.sel (X64.Win.plat rt)).2 P).stackSize +
-      X64.Win.sysStack)
+  linkConfig P := X64.Win.linkConfig
+    ((Compile.linkConfigW (Compile.x64K o) (Compile.x64C o) P).stackSize + X64.Win.sysStack)
 
-
-/-- The Lin pass of the arm64 macOS backend with routine settings `rt`: the pass of `a64Prep`,
-with the selection on the macOS platform deciding between the register classes. -/
-def Compile.a64MacPrep (o : Compile.Options) (rt : A64.MacLib.Rt := {}) : Lin.Prog → Lin.Prog :=
-  Compile.prep o (RegAlloc.A64Reg.cls (Compile.a64K o) (Compile.a64C o))
-    (RegAlloc.A64Reg.cls (Compile.a64K o) 0)
-    (fun Q => (RegAlloc.A64Reg.select (Compile.a64K o) (Compile.a64C o) Q o.sel (A64.MacLib.plat rt)).isOk)
+/-- The Lin passes of the arm64 macOS backend: allocation at `(a64K o, a64C o)` under the
+caller-saves convention. -/
+def Compile.a64MacPrep (o : Compile.Options) : Lin.Prog → Except String Lin.Prog :=
+  Compile.prep o.noAbi (RegAlloc.A64Reg.cls (Compile.a64K o.noAbi) (Compile.a64C o))
 
 /-- The arm64 macOS backend with routine settings `rt`, which is the arm64 backend with the
 selector's platform `A64.MacLib.plat rt`: a system call is `bl mp_mac_sys`, the routine and the
 start function follow the selected functions, the start function is the entry, the budget is
-checked at `A64.MacLib.κ`, and the program is linked by `A64.MacLib.linkConfig`. -/
+checked at `A64.MacLib.κ`, and the program is linked by `A64.MacLib.linkConfig`. It calls under
+the caller-saves convention whatever `o.abi` says. -/
 def macBackend (o : Compile.Options := {}) (rt : A64.MacLib.Rt := {}) : Backend where
   target := arm64MacOS
   arch := A64.arch
-  prep := Compile.a64MacPrep o rt
-  select P := (RegAlloc.A64Reg.selectFb (Compile.a64K o) (Compile.a64C o) P o.sel (A64.MacLib.plat rt)).map
+  prep := Compile.a64MacPrep o
+  select P := (RegAlloc.A64Reg.select (Compile.a64K o.noAbi) (Compile.a64C o) P o.sel (A64.MacLib.plat rt)).map
     A64.MacLib.startMain
-  budgetOk P := RegAlloc.A64Reg.budgetOk (Compile.a64K o) (Compile.a64C o) P o.sel (A64.MacLib.plat rt)
+  budgetOk P := RegAlloc.A64Reg.budgetOk (Compile.a64K o.noAbi) (Compile.a64C o) P o.sel (A64.MacLib.plat rt)
     A64.MacLib.κ
   budgetMsg := "compile: the selected code needs more instructions per reactor step than the cost model A64.MacLib.κ charges"
   asm := A64.asm
   linkConfig P := A64.MacLib.linkConfig (Compile.linkConfigA64W
-    (RegAlloc.A64Reg.kcUsed (Compile.a64K o) (Compile.a64C o) P o.sel (A64.MacLib.plat rt)).1
-    (RegAlloc.A64Reg.kcUsed (Compile.a64K o) (Compile.a64C o) P o.sel (A64.MacLib.plat rt)).2 P).stackSize
+    (Compile.a64K o.noAbi) (Compile.a64C o) P).stackSize
 
 /-- The backends, one per target name. -/
 def backends (o : Compile.Options := {}) : List Backend :=

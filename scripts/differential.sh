@@ -174,13 +174,11 @@ if [ "$selftest" = 1 ]; then
     echo "selftest: caught mutant $m ($n of $(echo $sub | wc -w) functions fail$( [ -n "$($EXE list-alias "$m")" ] && echo "; all of: $($EXE list-alias "$m" | tr '\n' ' ')"))"
   }
   for m in $($EXE list-mutants); do mutant_caught "$m" || ok=1; done
-  # Register-selector mutants (Tests/Differential/X64RegMutants.lean), which exist only in the
-  # default configuration and not with `MP_REGALLOC=0` or `slots`. They are a register not saved
+  # Register-selector mutants (Tests/Differential/X64RegMutants.lean). They are a register not saved
   # across a call, a register restored from the wrong word, a location in `r10`, `rdx` (division)
   # or `r11` (`syscall`), the wrong register for a location, an omitted two-operand copy, a
   # skipped save, a move between two slots selected as nothing, and a skipped register argument.
-  case "${MP_REGALLOC:-}" in 0|slots) xregs="" ;; *) xregs="$($EXE list-xreg-mutants)" ;; esac
-  for m in $xregs; do
+  for m in $($EXE list-xreg-mutants); do
     sub="$($EXE list-xreg-mutant-funcs "$m")"
     # shellcheck disable=SC2086
     n="$(mutant_run genmut-xreg "$m" "$tmp/$m" $sub)" || { ok=1; continue; }
@@ -201,8 +199,7 @@ if [ "$selftest" = 1 ]; then
     echo "selftest: I/O driver accepts a wrong expectation"; ok=1
   else echo "selftest: I/O driver rejects a wrong expectation"; fi
   # `setb r8` on any register, the result's location register or `al`, becomes `setbe`; `jae`
-  # becomes `ja` in `addClamp`, whose test is a branch on the comparison when allocation is on and
-  # a `setb` when it is off; `div r10`
+  # becomes `ja` in `addClamp`, whose test is a branch on the comparison; `div r10`
   # becomes `idiv r10`; `shl r64, cl` becomes `shr` on `rax` or a location register `rbx rbp r12 …`
   # or `r8 r9 rcx`
   setb="$(for m in c0 c1 c2 c3 c4 c5 c6 c7; do printf '0f92%s,' $m; done | sed 's/,$//')"
@@ -210,8 +207,7 @@ if [ "$selftest" = 1 ]; then
   shl="48d3e0,48d3e1,48d3e3,48d3e5,49d3e0,49d3e1,49d3e4,49d3e5,49d3e6,49d3e7"
   shr="48d3e8,48d3e9,48d3eb,48d3ed,49d3e8,49d3e9,49d3ec,49d3ed,49d3ee,49d3ef"
   catches cmps "$setb" "$setbe" || ok=1
-  if [ "${MP_REGALLOC:-}" = 0 ]; then catches addClamp "$setb" "$setbe" || ok=1
-  else catches addClamp 0f83 0f87 || ok=1; fi
+  catches addClamp 0f83 0f87 || ok=1
   catches divmod 49f7f2 49f7fa || ok=1
   # the guard against compile-time evaluation fails on an image without a division
   rm -rf "$tmp/g"; mkdir "$tmp/g"; cp "$tmp"/*.0.elf "$tmp/g/"; cp "$tmp/g/addClamp.0.elf" "$tmp/g/divmod.0.elf"

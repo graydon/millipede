@@ -28,16 +28,15 @@ and an unknown name is refused before anything is written. A program proved safe
 width of a size, by `p.safe64` or `p.safe32`, is compiled only for targets of that width, and for
 another target the refusal names the chain of `requires` that narrows it. Without `p.safe` it refuses and names
 the missing theorem, and for an `mp program` also the obligations of `init` and `step` or the
-invariant goals that are open. `set_option mp.regalloc false` compiles with register allocation
-off, and `set_option mp.opt.<pass> false`, for the passes `inline`, `fold`, `dce` and `strength`,
-switches a Core pass off. Every pass is on by default.
+invariant goals that are open. `set_option mp.opt.<pass> false`, for the passes `inline`, `fold`,
+`dce` and `strength`, switches a Core pass off. Every pass is on by default.
 
 `#mp_emit p "file"` runs the frontend on a program with a proof `p.safe` and writes its unit file
 for every target, which `lake exe mpc file -o out` compiles to the bytes and the ledger that
 `#mp_compile p "out"` writes. A third argument names the one target to write the unit for. It
 refuses a program without `p.safe` as `#mp_compile` does, and it refuses, writing nothing, a
-program that the frontend refuses for a target. The options `mp.regalloc` and `mp.opt.<pass>`
-act as for `#mp_compile`, and the unit holds the program optimised by the passes left on and by
+program that the frontend refuses for a target. The options `mp.opt.<pass>` act as for
+`#mp_compile`, and the unit holds the program optimised by the passes left on and by
 each shorter prefix of them, which are the fallbacks the backend tries.
 
 `#mp_emit_modules p "dir"` writes the program's module units to the directory `dir`, one file
@@ -76,9 +75,8 @@ register_option mp.opt.dce : Bool := {
 register_option mp.opt.strength : Bool := {
   defValue := true, descr := "`#mp_compile` runs the Core pass `strength` (Millipede/Opt/Rules.lean)" }
 
-/-- The options of `#mp_compile`: every field at its default but register allocation and the Core
-passes. -/
-def emitOptions (ra : Bool) (opt : Opt.Config) : Compile.Options := { regalloc := ra, opt }
+/-- The options of `#mp_compile`: every field at its default but the Core passes. -/
+def emitOptions (opt : Opt.Config) : Compile.Options := { opt }
 
 /-- The Core passes the options `mp.opt.<pass>` leave on. -/
 def optOn (o : Options) : List String :=
@@ -168,11 +166,6 @@ unsafe def evalEmitUnsafe (e : Expr) : TermElabM (IO (Except String Nat)) :=
 @[implemented_by evalEmitUnsafe]
 opaque evalEmit (e : Expr) : TermElabM (IO (Except String Nat))
 
-register_option mp.regalloc : Bool := {
-  defValue := true
-  descr := "#mp_compile: validated register allocation before selection (Compile.Options.regalloc)"
-}
-
 /-- `#mp_compile p "out"` compiles a program with a proof of its safety, as the module doc
 describes. -/
 syntax (name := mpCompile) "#mp_compile " ident ppSpace str (ppSpace str)? : command
@@ -198,10 +191,9 @@ def emitArgs (stx : Syntax) (all : Bool) : TermElabM (Name × String × Expr × 
   let desc := ((← findDocString? (← getEnv) p).getD "").splitOn "\n" |>.head!
   addTableOf p
   let e ← withRef stx[1] (mkEntry p p.toString desc)
-  let ra := mp.regalloc.get (← getOptions)
   let opt := mkApp2 (mkConst ``Opt.Config.mk) (toExpr Opt.Config.all.rounds)
     (toExpr (optOn (← getOptions)))
-  let o := mkApp2 (mkConst ``emitOptions) (toExpr ra) opt
+  let o := mkApp (mkConst ``emitOptions) opt
   return (p, out, e, ts.map mkConst, o)
 
 @[command_elab mpCompile] def elabMpCompile : CommandElab := fun stx => liftTermElabM do

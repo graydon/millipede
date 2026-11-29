@@ -49,7 +49,6 @@ public import Tests.Overflow
 public import Tests.Differential.OverflowFuncs
 public import Tests.Reactor
 public import Tests.A64
-public import Tests.A64Obj
 public import Tests.A64Select
 public import Tests.Differential.A64Mutants
 public import Tests.Tutorial
@@ -58,9 +57,6 @@ public import Tests.Driver
 public import Tests.Usability
 public import Tests.Generic
 public import Tests.Ledger
-public import Tests.A64Reach
-public import Tests.A64Frames
-public import Tests.A64SelectLoops
 public import Tests.LoopSafe
 public import Tests.Opt
 public import Tests.OptRef
@@ -74,8 +70,6 @@ public import Tests.Tokens
 public import Tests.Format
 public import Tests.FormatKV
 public import Tests.FormatKVSrv
-public import Tests.Pe
-public import Tests.MachO
 public import Tests.Witness
 public import Tests.ElfRel
 public import Tests.ElfRelEmit
@@ -120,7 +114,6 @@ public import Tests.Sep.C
 public import Tests.StackRatio
 public import Tests.CostSurface
 public import Tests.Host
-public import Tests.Platforms
 public import Tests.Sep.Modular
 public import Tests.NatContracts
 public import Tests.Utf8
@@ -139,7 +132,6 @@ public import Tests.X86
 public import Tests.X86CoSim
 public import Tests.M68k
 public import Tests.M68kCoSim
-public import Tests.RV64Select
 public import Tests.IfaceSlice
 public import Tests.RV32
 public import Tests.RV32CoSim
@@ -148,11 +140,8 @@ public import Tests.CursorParam
 public import Tests.CostSum
 public import Tests.HttpdAmplify
 public import Tests.Widths
-public import Tests.WinLen
 public import Tests.OptLib
 public import Tests.X64Abi
-public import Tests.A64Abi
-public import Tests.RV64Abi
 public import Tests.CExtern
 public import Tests.OpenLin
 public import Tests.ModuleOf

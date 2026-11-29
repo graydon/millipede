@@ -52,9 +52,10 @@ def agreesWith (o : Compile.Options) (ω : Oracle) (p : Program) (fuel : Nat)
       eventsInBudget x64Linux.κ ω p ats && depth ≤ p.stackBytes x64Linux.φ
   | _, _ => false
 
-/-- Whether the image under the standard convention differs from the default one. -/
+/-- Whether the image under the standard convention differs from the one under the caller-saves
+convention. -/
 def differs (p : Program) : Bool :=
-  match compileWith oAbi p x64Linux, compileWith {} p x64Linux with
+  match compileWith oAbi p x64Linux, compileWith { abi := false } p x64Linux with
   | .ok b, .ok b' => b.data != b'.data
   | _, _ => false
 
@@ -89,10 +90,11 @@ def noCopy (o : Compile.Options) : RegAlloc.Alloc.Classes :=
 #guard agreesWith oAbi0 ωc callProg 20000
 /-- Selects the allocation of `callProg` with the classes `cl` under `oAbi0`. -/
 def selWith (cl : RegAlloc.Alloc.Classes) : Bool :=
-  (X64.select (Compile.x64K oAbi0) (Compile.x64C oAbi0)
-    (RegAlloc.Alloc.allocOrId cl (linAt oAbi0 callProg)) oAbi0.selX64).toBool
+  ((RegAlloc.Alloc.alloc cl (linAt oAbi0 callProg)).bind fun Q =>
+    X64.select (Compile.x64K oAbi0) (Compile.x64C oAbi0) Q oAbi0.selX64).toBool
 
--- Without the copies the parameter leaves its argument location and the selector refuses.
+-- Without the copies the parameter leaves its argument location, and the allocation or the
+-- selection is refused.
 #guard selWith (Compile.x64Cls oAbi0 (Compile.x64C oAbi0)) && !selWith (noCopy oAbi0)
 
 -- Under the convention the allocator tries the caller-saved locations first for values live
@@ -107,8 +109,10 @@ def selLen (P : Lin.Prog) : Nat :=
 
 /-- `callProg` allocated as the backend allocates it under `oAbi0`, with `callHint` set to `h`. -/
 def allocHint (h : Bool) : Lin.Prog :=
-  RegAlloc.Alloc.allocOrId { Compile.x64Cls oAbi0 (Compile.x64C oAbi0) with
-    callerFirst := oAbi0.allocCf, callHint := h } (linAt oAbi0 callProg)
+  match RegAlloc.Alloc.alloc { Compile.x64Cls oAbi0 (Compile.x64C oAbi0) with
+    callerFirst := oAbi0.allocCf, callHint := h } (linAt oAbi0 callProg) with
+  | .ok Q => Q
+  | .error _ => default
 
 -- `callProg` has a leaf function that needs no stack words, so the image under the standard
 -- convention runs it without moving `rsp`, and the runs above agree with the source.
@@ -151,9 +155,9 @@ def clamp3Regs (cl : RegAlloc.Alloc.Classes) : Option (List X64.Reg) :=
 -- `useDiv`'s `main` reads a slot before writing it; with the zeros the backend accepts it, and
 -- without them the convention's check refuses its allocation.
 #guard RegAlloc.Alloc.mainZeros (linOf useDiv) != [] &&
-  ((x64Backend oAbi).run (linOf useDiv)).toBool
-#guard !(RegAlloc.Live.abiCheck (noCopy oAbi)
-  (RegAlloc.Alloc.allocOrId (noCopy oAbi) (Compile.pre oAbi (linOf useDiv)))).toBool
+  (((x64Backend oAbi).prep (linOf useDiv)).bind (x64Backend oAbi).select).toBool
+#guard !((RegAlloc.Alloc.alloc (noCopy oAbi) (Compile.pre oAbi (linOf useDiv))).bind
+  (RegAlloc.Live.abiCheck (noCopy oAbi))).toBool
 
 /-- The values of `rsp` before each `call` of a run of `p` compiled for x64 Linux with options
 `o`, for at most `fuel` steps. A step is a call when it lowers `rsp` by one word and leaves at

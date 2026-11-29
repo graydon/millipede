@@ -26,9 +26,8 @@
 #   (g) after an edit of A's body that changes the recorded bound of `mix`, A, B and C are all
 #       compiled again;
 #   (h) B's object from before (g), linked with the others, is refused at link;
-#   (k) under the standard convention (`mpc --abi`) the modules compile and link on both targets,
-#       although `twist` keeps its first parameter across its call of `mix`, and the images exit
-#       with the status of (g).
+#   (k) under the caller-saves convention (`mpc --no-abi`) the modules compile and link on both
+#       targets, and the images exit with the status of (g).
 # With --selftest it shows the checks have teeth: linking after an edit beyond the slack with the
 # old objects of B and C is refused, a truncated object is refused, and a wrong expected status
 # fails the comparison.
@@ -77,7 +76,7 @@ build() {
 
 # checks that both targets' images and the whole-program images exit with status $1
 checkRun() {
-  for t in x64-linux arm64-linux; do
+  for t in $MP_TARGETS; do
     local got whole
     got="$(runImg "$T/prog-$t" "$t")"
     whole="$(runImg "$T/whole-$t" "$t")"
@@ -92,7 +91,7 @@ sumOf() { sha256sum "$T/build/$1/$2.mpo" | cut -d' ' -f1; }
 # after a rebuild on both targets, checks that exactly the modules "$2" were compiled and that the
 # objects of the modules "$3" kept the bytes recorded in sums-$1-T; $1 names the check
 rebuild() {
-  for t in x64-linux arm64-linux; do
+  for t in $MP_TARGETS; do
     local got
     got="$(build "$t")"
     [ "$got" = "$2" ] || fail "($1) $t: compiled '$got', expected '$2'"
@@ -101,7 +100,7 @@ rebuild() {
     done
   done
 }
-record() { for t in x64-linux arm64-linux; do sums "$t" > "$T/sums-$1-$t"; done; }
+record() { for t in $MP_TARGETS; do sums "$t" > "$T/sums-$1-$t"; done; }
 
 # edits file $1 of the copies, replacing the line $2 by the lines $3, and checks the edit applied
 edit() {
@@ -116,7 +115,7 @@ EOF
 }
 
 leanBuild A B C
-for t in x64-linux arm64-linux; do
+for t in $MP_TARGETS; do
   got="$(build "$t")"
   [ "$got" = "Tests.Sep.A Tests.Sep.B Tests.Sep.C " ] || fail "$t: first build compiled '$got'"
 done
@@ -223,11 +222,11 @@ echo "modules-check: (j) after C calls B's instance of a generic function only C
 
 # (f) an edit of A's body within the slack
 record f
-for t in x64-linux arm64-linux; do cp "$T/build/$t/Tests.Sep.A.sig" "$T/a-$t.sig"; done
+for t in $MP_TARGETS; do cp "$T/build/$t/Tests.Sep.A.sig" "$T/a-$t.sig"; done
 edit A 'mp def mix (x : UInt64) : UInt64 := x *% 3 +% 7' 'mp def mix (x : UInt64) : UInt64 := x *% 3 +% 8'
 leanBuild A B C
 rebuild f "Tests.Sep.A " "Tests.Sep.B Tests.Sep.C"
-for t in x64-linux arm64-linux; do
+for t in $MP_TARGETS; do
   cmp -s "$T/a-$t.sig" "$T/build/$t/Tests.Sep.A.sig" || fail "(f) $t: A's signatures changed"
   grep -q "$(sumOf "$t" Tests.Sep.A)" "$T/sums-f-$t" && fail "(f) $t: A's object did not change"
 done
@@ -235,7 +234,7 @@ checkRun 126
 echo "modules-check: (f) after an edit of A within the slack only A is compiled; B's and C's objects keep their bytes"
 
 # (g) an edit of A's body beyond the slack
-for t in x64-linux arm64-linux; do cp "$T/build/$t/Tests.Sep.B.mpo" "$T/b-old-$t.mpo"; done
+for t in $MP_TARGETS; do cp "$T/build/$t/Tests.Sep.B.mpo" "$T/b-old-$t.mpo"; done
 edit A 'mp def mix (x : UInt64) : UInt64 := x *% 3 +% 8' \
   'mp def mix (x : UInt64) : UInt64 := ((((x *% 3 +% 8) *% 5 +% 1) *% 7 +% 2) *% 11 +% 3) *% 13 +% 4'
 leanBuild A B C
@@ -245,7 +244,7 @@ def twist (x y : UInt64) : UInt64 := mix x + mix y * 5
 def main : IO Unit := IO.println ((twist 9 10 + mix 9 + 3 + mix 2 + 5 + 100) % 256)
 EOF
 expect="$("$lean" --run "$T/expect.lean")"
-for t in x64-linux arm64-linux; do
+for t in $MP_TARGETS; do
   got="$(build "$t")"
   [ "$got" = "Tests.Sep.A Tests.Sep.B Tests.Sep.C " ] || fail "(g) $t: compiled '$got', expected all three"
 done
@@ -253,7 +252,7 @@ checkRun "$expect"
 echo "modules-check: (g) after an edit of A beyond the slack A, B and C are compiled; images exit $expect"
 
 # (h) a stale object
-for t in x64-linux arm64-linux; do
+for t in $MP_TARGETS; do
   cp "$T/b-old-$t.mpo" "$T/build/$t/Tests.Sep.B.mpo"
   if out="$(.lake/build/bin/mpc --target "$t" --link "$T/build/$t/"Tests.Sep.{A,B,C}.mpo -o "$T/stale" 2>&1)"; then
     fail "(h) $t: B's object from before the edit was linked"
@@ -261,12 +260,12 @@ for t in x64-linux arm64-linux; do
   echo "$out" | grep -q "no longer exports" || fail "(h) $t: refused for another reason: $out"
 done
 echo "modules-check: (h) B's object compiled against A's old signature is refused at link"
-# (k) the standard convention
-for t in x64-linux arm64-linux; do
-  MPC_FLAGS=--abi scripts/modules.sh --target "$t" "$T/units" "$T/build-abi" "$T/abi-$t" \
-    > "$T/log-abi" 2>&1 || fail "(k) $t: the modules were refused under --abi: $(cat "$T/log-abi")"
+# (k) the caller-saves convention
+for t in $MP_TARGETS; do
+  MPC_FLAGS=--no-abi scripts/modules.sh --target "$t" "$T/units" "$T/build-abi" "$T/abi-$t" \
+    > "$T/log-abi" 2>&1 || fail "(k) $t: the modules were refused under --no-abi: $(cat "$T/log-abi")"
   got="$(runImg "$T/abi-$t" "$t")"
-  [ "$got" = "$expect" ] || fail "(k) $t: the image exits with $got under --abi, expected $expect"
+  [ "$got" = "$expect" ] || fail "(k) $t: the image exits with $got under --no-abi, expected $expect"
 done
-echo "modules-check: (k) under --abi the modules compile on both targets, twist included; images exit $expect"
+echo "modules-check: (k) under --no-abi the modules compile on both targets; images exit $expect"
 echo "modules-check: OK"

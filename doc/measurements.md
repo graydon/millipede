@@ -67,39 +67,39 @@ against 4 with both in registers); `upper` runs 1,348 primitives a step.
 
 | program, target | executed mp | O1 | O2 | mp / O1 | code mp | O1 | mp / O1 | stack mp | O1 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| upper, x64 | 1,143,643 | 649,594 | 599,983 | 1.76 | 990 | 242 | 4.09 | 104 | 24 |
-| upper, arm64 | 1,085,824 | 713,079 | 671,194 | 1.52 | 604 | 248 | 2.44 | 112 | 0 |
-| upper, rv64 | 1,013,119 | 583,032 | 578,935 | 1.74 | 580 | 216 | 2.69 | 112 | - |
-| revchunks, x64 | 64,553 | 22,806 | 21,528 | 2.83 | 643 | 246 | 2.61 | 80 | 16 |
-| revchunks, arm64 | 54,570 | 18,965 | 16,397 | 2.88 | 420 | 196 | 2.14 | 96 | 0 |
-| revchunks, rv64 | 49,705 | 19,729 | 18,705 | 2.52 | 408 | 168 | 2.43 | 96 | - |
-| frame, x64 | 122,582 | 59,759 | 59,742 | 2.05 | 1,314 | 356 | 3.69 | 48 | 40 |
-| frame, arm64 | 122,696 | 62,700 | 59,601 | 1.96 | 920 | 344 | 2.67 | 64 | 0 |
-| frame, rv64 | 100,833 | 53,400 | 50,289 | 1.89 | 788 | 368 | 2.14 | 64 | - |
-| kvsrv, x64 | 30,123 | 3,573 | 3,247 | 8.43 | 10,472 | 1,088 | 9.62 | 280 | 56 |
-| kvsrv, arm64 | 31,610 | 3,610 | 3,349 | 8.76 | 6,976 | 1,064 | 6.56 | 352 | 48 |
-| kvsrv, rv64 | 29,868 | 3,528 | 2,598 | 8.47 | 6,364 | 908 | 7.01 | 352 | - |
-| httpd, x64 | 219,649 | 60,827 | 64,690 | 3.61 | 54,041 | 4,373 | 12.36 | 440 | 320 |
-| httpd, arm64 | 204,968 | 68,447 | 66,090 | 2.99 | 39,352 | 4,352 | 9.04 | 528 | 384 |
-| httpd, rv64 | 347,705 | 61,949 | 65,838 | 5.61 | 62,220 | 5,720 | 10.88 | 752 | - |
-| httpd-mixed, x64 | 83,277 | 32,049 | 30,289 | 2.60 |  |  |  |  |  |
-| httpd-mixed, arm64 | 79,601 | 34,119 | 29,638 | 2.33 |  |  |  |  |  |
-| httpd-mixed, rv64 | 127,097 | 30,080 | 31,050 | 4.23 |  |  |  |  |  |
+| upper, x64 | 1,136,474 | 649,594 | 599,983 | 1.75 | 919 | 242 | 3.80 | 128 | 24 |
+| upper, arm64 | 1,012,095 | 713,079 | 671,194 | 1.42 | 564 | 248 | 2.27 | 128 | 0 |
+| upper, rv64 | 939,390 | 583,032 | 578,935 | 1.61 | 540 | 216 | 2.50 | 128 | - |
+| revchunks, x64 | 61,992 | 22,806 | 21,528 | 2.72 | 577 | 246 | 2.35 | 112 | 16 |
+| revchunks, arm64 | 50,729 | 18,965 | 16,397 | 2.67 | 360 | 196 | 1.84 | 128 | 0 |
+| revchunks, rv64 | 45,864 | 19,729 | 18,705 | 2.32 | 348 | 168 | 2.07 | 128 | - |
+| frame, x64 | 122,585 | 59,759 | 59,742 | 2.05 | 1,334 | 356 | 3.75 | 56 | 40 |
+| frame, arm64 | 122,699 | 62,700 | 59,601 | 1.96 | 932 | 344 | 2.71 | 64 | 0 |
+| frame, rv64 | 100,836 | 53,400 | 50,289 | 1.89 | 800 | 368 | 2.17 | 64 | - |
+| kvsrv, x64 | 28,805 | 3,573 | 3,247 | 8.06 | 9,527 | 1,088 | 8.76 | 288 | 56 |
+| kvsrv, arm64 | 26,771 | 3,610 | 3,349 | 7.42 | 6,300 | 1,064 | 5.92 | 320 | 48 |
+| kvsrv, rv64 | 25,139 | 3,528 | 2,598 | 7.13 | 5,728 | 908 | 6.31 | 320 | - |
+| httpd, x64 | 217,657 | 60,827 | 64,690 | 3.58 | 44,946 | 4,373 | 10.28 | 480 | 320 |
+| httpd, arm64 | 192,621 | 68,447 | 66,090 | 2.81 | 33,152 | 4,352 | 7.62 | 512 | 384 |
+| httpd, rv64 | 268,531 | 61,949 | 65,838 | 4.33 | 54,380 | 5,720 | 9.51 | 800 | - |
+| httpd-mixed, x64 | 80,160 | 32,049 | 30,289 | 2.50 |  |  |  |  |  |
+| httpd-mixed, arm64 | 70,810 | 34,119 | 29,638 | 2.08 |  |  |  |  |  |
+| httpd-mixed, rv64 | 102,294 | 30,080 | 31,050 | 3.40 |  |  |  |  |  |
 
-`upper` is 1.5 to 1.8 times `gcc -O1` on executed instructions on x64 and arm64, `frame` 2.0 and 2.1 times, `revchunks` 2.8 and 2.9 times, `httpd` 3.0 to 3.6 times, and `kvsrv` 8.4 and 8.8. On rv64 the ratios are 1.7 to 8.5 against clang. Code is 2.1 to 12.4 times larger than gcc's on x64 and arm64 and 2.1 to 10.9 times larger than clang's on rv64. A call passes an owned one-word scalar argument that its callee never addresses as an argument word, and the callee keeps it in a frame slot. A reference argument of one address is passed the same way, as its address, while the call's argument words, counting the address of the callee's region, stay within the six that the standard conventions pass in registers. Passing references of at most four words this way takes 4.2 % (x64) to 15.1 % (rv64) off `revchunks`. Passing larger ones too takes 5.0 % (arm64) and 5.3 % (rv64) off `upper`, whose loops read a 64 KiB buffer through such a reference, 2.0 % to 2.2 % off `kvsrv` and 1.3 % to 2.8 % off `httpd` and `httpd-mixed` on arm64 and rv64, and adds 1.3 % to x64 `httpd`. Each parameter takes at least one frame slot, which holds the address of a referent, while the referent's bytes in the callee's region stay reserved, so the stack of `kvsrv` is 48 to 64 bytes larger than with large referents in memory, that of `httpd` 16 to 64 bytes and that of x64 `upper` 8 bytes. On arm64 and rv64 a function that makes no call keeps its return address in a register, `x30` or `ra`, which takes 1.6 % (arm64) and 1.7 % (rv64) off `kvsrv`'s count and 1.9 % and 2.1 % under `mpc --abi`. The script also prints hyperfine's wall-clock for the x64 images, which varies between runs and is dominated by process start.
+`upper` is 1.4 to 1.8 times `gcc -O1` on executed instructions on x64 and arm64, `frame` 2.0 and 2.1 times, `revchunks` 2.7 times, `httpd` 2.8 to 3.6 times, and `kvsrv` 7.4 and 8.1. On rv64 the ratios are 1.6 to 7.1 against clang. Code is 1.8 to 10.3 times larger than gcc's on x64 and arm64 and 2.1 to 9.5 times larger than clang's on rv64. A call passes an owned one-word scalar argument that its callee never addresses as an argument word, and the callee keeps it in a frame slot. A reference argument of one address is passed the same way, as its address, while the call's argument words, counting the address of the callee's region, stay within the six that the standard conventions pass in registers. Passing references of at most four words this way takes 4.2 % (x64) to 15.1 % (rv64) off `revchunks`. Passing larger ones too takes 5.0 % (arm64) and 5.3 % (rv64) off `upper`, whose loops read a 64 KiB buffer through such a reference, 2.0 % to 2.2 % off `kvsrv` and 1.3 % to 2.8 % off `httpd` and `httpd-mixed` on arm64 and rv64, and adds 1.3 % to x64 `httpd`. Each parameter takes at least one frame slot, which holds the address of a referent, while the referent's bytes in the callee's region stay reserved, so the stack of `kvsrv` is 48 to 64 bytes larger than with large referents in memory, that of `httpd` 16 to 64 bytes and that of x64 `upper` 8 bytes. On arm64 and rv64 a function that makes no call keeps its return address in a register, `x30` or `ra`, which takes 1.9 % (arm64) and 2.1 % (rv64) off `kvsrv`'s count. The script also prints hyperfine's wall-clock for the x64 images, which varies between runs and is dominated by process start.
 
-Under the standard calling convention (`mpc --abi`), the programs execute the instruction counts below on the same inputs, with the same output as their default images. Word parameters arrive in the C argument registers, `rdi rsi rdx rcx r8 r9` on x64, `x0` to `x5` on arm64 and `a0` to `a5` on RV64. A leaf function that keeps every location in a register and writes no preserved register moves no stack pointer, which accounts for 1.9% of x64 `kvsrv`'s count, 0.8% of `revchunks`' and 0.4% or less of the others'. An x64 frame is rounded by one word when needed so that `rsp` is a multiple of 16 at every call, which changes only the size that the entry subtracts from `rsp`, so the counts below are the same with and without the rounding; all 561 calls of `kvsrv` run with `rsp` a multiple of 16 under `qemu-x86_64`.
+Calls follow the standard C calling convention, and the table below gives the counts of the same images under the caller-saves convention of `mpc --no-abi`, on the same inputs and with the same output. Word parameters arrive in the C argument registers, `rdi rsi rdx rcx r8 r9` on x64, `x0` to `x5` on arm64 and `a0` to `a5` on RV64. A leaf function that keeps every location in a register and writes no preserved register moves no stack pointer. An x64 frame is rounded by one word when needed so that `rsp` is a multiple of 16 at every call, which changes only the size that the entry subtracts from `rsp`. A parameter copied at its function's entry into a frame slot takes one move, such as `mov %rdi, off(%rsp)` on x64. The standard convention executes fewer instructions on every program and target but `frame`, 3 more on each target, and x64 `httpd`, 0.1 % more.
 
-| program | x64 default | x64 `--abi` | arm64 default | arm64 `--abi` | rv64 default | rv64 `--abi` |
+| program | x64 | x64 `--no-abi` | arm64 | arm64 `--no-abi` | rv64 | rv64 `--no-abi` |
 |---|---:|---:|---:|---:|---:|---:|
-| upper | 1,143,643 | 1,137,498 | 1,085,824 | 1,012,095 | 1,013,119 | 939,390 |
-| revchunks | 64,553 | 61,992 | 54,570 | 50,729 | 49,705 | 45,864 |
-| frame | 122,582 | 122,585 | 122,696 | 122,699 | 100,833 | 100,836 |
-| kvsrv | 30,123 | 28,876 | 31,610 | 26,771 | 29,868 | 25,139 |
-| httpd | 219,649 | 216,573 | 204,968 | 195,468 | 347,705 | 301,164 |
-| httpd-mixed | 83,277 | 79,785 | 79,601 | 71,165 | 127,097 | 109,040 |
+| upper | 1,136,474 | 1,143,643 | 1,012,095 | 1,085,824 | 939,390 | 1,013,119 |
+| revchunks | 61,992 | 64,553 | 50,729 | 54,570 | 45,864 | 49,705 |
+| frame | 122,585 | 122,582 | 122,699 | 122,696 | 100,836 | 100,833 |
+| kvsrv | 28,805 | 30,123 | 26,771 | 31,610 | 25,139 | 29,868 |
+| httpd | 217,657 | 217,459 | 192,621 | 202,568 | 268,531 | 308,277 |
+| httpd-mixed | 80,160 | 82,951 | 70,810 | 79,339 | 102,294 | 118,969 |
 
-The C argument registers include registers that other instructions destroy: x64 `rcx` holds a shift's count and `syscall` overwrites it, and arm64 `x0` to `x2` and RV64 `a0` to `a2` carry system-call arguments. A parameter in one of them that is live across such an instruction is copied at its function's entry. Against argument registers that avoid them, x64 `kvsrv` runs 1.3% more instructions under `--abi`, where its fourth parameter is copied out of `rcx`, RV64 `httpd` 1.2% more and every other program at most 0.8% more. The default x64 `upper` runs 0.2% more, because a value its loop keeps across a system call no longer fits a caller-saved register. A function with a loop in which more values are live than there are register locations copies, at its entry, as many of the parameters live in the loop as are too many, those with the fewest uses weighted by loop depth, so that the allocator can keep these copies in frame slots and the loop's temporaries in registers. Without these copies x64 `httpd` runs 14.5% more instructions under `--abi`, because the parameters of its request-parsing loop fill the argument registers for the whole loop.
+The C argument registers include registers that other instructions destroy: x64 `rcx` holds a shift's count and `syscall` overwrites it, and arm64 `x0` to `x2` and RV64 `a0` to `a2` carry system-call arguments. A parameter in one of them that is live across such an instruction is copied at its function's entry. Against argument registers that avoid them, x64 `kvsrv` runs 1.3% more instructions, where its fourth parameter is copied out of `rcx`, RV64 `httpd` 1.2% more and every other program at most 0.8% more. The default x64 `upper` runs 0.2% more, because a value its loop keeps across a system call no longer fits a caller-saved register. A function with a loop in which more values are live than there are register locations copies, at its entry, as many of the parameters live in the loop as are too many, those with the fewest uses weighted by loop depth, so that the allocator can keep these copies in frame slots and the loop's temporaries in registers. Without these copies x64 `httpd` runs 14.5% more instructions, because the parameters of its request-parsing loop fill the argument registers for the whole loop.
 
 ## Register allocation
 
@@ -107,7 +107,7 @@ The C argument registers include registers that other instructions destroy: x64 
 because on the two high-pressure functions `hpLeaf` and `hpCall` of Tests/Differential/Funcs.lean
 that order executes fewer instructions than trying the caller-saved ones first.
 
-Compile time (`differential time`: `compile` of the suite's 170 programs for both targets, compiled code, a loaded 8-core host; ±20%): allocation off 5.0–6.6 s, on 5.0–6.6 s; the allocator alone 0.35–0.65 s over the 170 programs. The checker is under 0.1 s.
+Compile time (`differential time`: `compile` of the suite's 170 programs for both targets, compiled code, a loaded 8-core host; ±20%): 5.0–6.6 s, of which the allocator takes 0.35–0.65 s over the 170 programs. The checker is under 0.1 s.
 
 ## Proof burden
 

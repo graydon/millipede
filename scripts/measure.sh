@@ -7,10 +7,8 @@
 #
 # Usage: scripts/measure.sh [extra differential function names...]
 # The slot-resident value functions of SlotFuncs.lean are always measured.
-#   MP_REGALLOC=0       register allocation off
-#   MP_REGALLOC=slots   slot locations only
-#   MP_REGALLOC=<k>     k register locations (default 6, both targets)
-# `mpc` follows only MP_REGALLOC=0, as `--no-regalloc`.
+#   MP_REGALLOC=<k>     k preserved register locations (default 6, both targets)
+#   MP_ABI=0            calls under the caller-saves convention (`mpc --no-abi`)
 #   MP_TARGET=arm64-linux   the same for arm64 Linux, where instructions are text bytes / 4 up to
 #                           the last non-zero word of the page-padded segment, and qemu-aarch64
 #                           counts the executed ones.
@@ -35,7 +33,7 @@ text() {  # elf -> "text=<bytes> bytes  insns=<n>  stack=<bytes>"
 echo "## (a) mpc instances: text segment bytes / instruction lines"
 scripts/units.sh >/dev/null
 for i in exit42 hello sum ticks readcount pooltally revchunks; do
-  lake exe mpc $( [ "${MP_REGALLOC:-}" = 0 ] && echo --no-regalloc ) "$i" -o "$tmp/$i" >/dev/null 2>&1
+  lake exe mpc $( [ "${MP_ABI:-}" = 0 ] && echo --no-abi ) "$i" -o "$tmp/$i" >/dev/null 2>&1
   printf '%-12s %s\n' "$i" "$(text "$tmp/$i")"
 done
 echo

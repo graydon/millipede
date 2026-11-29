@@ -31,7 +31,7 @@ def selOf (B : Backend) (p : Program) : Except String (Asm.Prog B.arch × Link.C
   if checks p = false then
     throw "compile: a term the borrow checker rejects, or a lens, constructor or split without a certificate of its law"
   let fp ← Flat.lower p
-  let P := B.prep (Lin.linearizeTab (Flat.hoist fp) p.memBytes)
+  let P ← B.prep (Lin.linearizeTab (Flat.hoist fp) p.memBytes)
   let A ← B.select P
   if B.budgetOk P = false then throw B.budgetMsg
   pure (A, B.linkConfig P)
@@ -52,8 +52,10 @@ theorem objOf_link (B : Backend) (p : Program) (obj : Obj) (cfg : Link.Config)
     simp only [hc, hl, ite_true, ite_false, bind, Except.bind, throw,
       throwThe, MonadExceptOf.throw, reduceCtorEq, pure, Except.pure] at h ⊢
   rename_i fp
-  cases hs : B.select (B.prep (Lin.linearizeTab (Flat.hoist fp) p.memBytes)) <;> simp only [hs, reduceCtorEq] at h ⊢
-  cases hb : B.budgetOk (B.prep (Lin.linearizeTab (Flat.hoist fp) p.memBytes)) <;>
+  cases hq : B.prep (Lin.linearizeTab (Flat.hoist fp) p.memBytes) <;> simp only [hq, reduceCtorEq] at h ⊢
+  rename_i Q
+  cases hs : B.select Q <;> simp only [hs, reduceCtorEq] at h ⊢
+  cases hb : B.budgetOk Q <;>
     simp only [hb, ite_true, ite_false, reduceCtorEq] at h ⊢
   rename_i A
   cases ha : B.assemble A <;> simp only [ha, reduceCtorEq] at h ⊢

@@ -16,10 +16,10 @@ import all Examples.Httpd.Bytes
 # The cost of reading a header line
 
 The functions that read a header line search its bytes with `scan` and compare names and words
-with `eqAt`. Under `X64.κ` a search costs 196 steps and 1567 for each byte it passes, and a
-comparison of `M` bytes costs 155 steps and 1435 for each byte. Each bound below charges a
+with `eqAt`. Under `X64.κ` a search costs 211 steps and 1572 for each byte it passes, and a
+comparison of `M` bytes costs 165 steps and 1435 for each byte. Each bound below charges a
 function its static cost under `hdrOv`, the summary that charges every search and every comparison
-only its fixed part, plus 1567 for each byte its searches pass and 1435 for each byte its
+only its fixed part, plus 1572 for each byte its searches pass and 1435 for each byte its
 comparisons read. A comparison runs only when the bytes it compares are there, so the bytes it reads
 are bytes of the line.
 
@@ -42,10 +42,10 @@ theorem toNat_add_of_le {a b c : UInt64} (h : a.toNat + b.toNat ≤ c.toNat) :
   have := c.toNat_lt
   rw [UInt64.toNat_add, Nat.mod_eq_of_lt (by omega)]
 
-/-- Under `X64.κ` a search whose loop runs `m` times costs 196 steps and 1567 for each run. -/
-theorem scanAt_x64 (m : Nat) : scanAt X64.κ m = 196 + 1567 * m := by
-  have h0 : scanAt X64.κ 0 = 196 := by decide
-  have h1 : scanAt X64.κ 1 = 1763 := by decide
+/-- Under `X64.κ` a search whose loop runs `m` times costs 211 steps and 1572 for each run. -/
+theorem scanAt_x64 (m : Nat) : scanAt X64.κ m = 211 + 1572 * m := by
+  have h0 : scanAt X64.κ 0 = 211 := by decide
+  have h1 : scanAt X64.κ 1 = 1783 := by decide
   rw [scanAt_lin, h0, h1, Nat.mul_comm]
 
 /-- A comparison's static cost does not depend on the capacity of the slice it reads. -/
@@ -53,9 +53,9 @@ theorem eqAt_cost_cap (N : Nat) (hN : N < 2 ^ 32) (M : Nat) (hM : M < 2 ^ 32) :
     (eqAt.exp N hN M hM).cost X64.κ .nil .copy = (eqAt.exp 0 (by decide) M hM).cost X64.κ .nil .copy := (rfl)
 
 /-- The summary that charges each search and each comparison its fixed part under `X64.κ`. -/
-abbrev hdrOv : CostSummary := ovAts [("Httpd.scan", 196), ("Httpd.eqAt", 155)]
+abbrev hdrOv : CostSummary := ovAts [("Httpd.scan", 211), ("Httpd.eqAt", 165)]
 
-/-- Under `X64.κ` a search from `lo` that stops at `r` costs 196 steps and 1567 for each of
+/-- Under `X64.κ` a search from `lo` that stops at `r` costs 211 steps and 1572 for each of
 `r - lo + 2` runs of its loop, and `r` lies in `[lo, hi]`. -/
 theorem scan_x64 (N : Nat) (hN : N < 2 ^ 32) (ω : Oracle) (hb : Hb) (want : Bool) (k : Cls)
     (hi lo sl : UInt64) (s : Slots UInt8 N) (w : World)
@@ -63,7 +63,7 @@ theorem scan_x64 (N : Nat) (hN : N < 2 ^ 32) (ω : Oracle) (hb : Hb) (want : Boo
     (h4 : ∀ k, k < sl.toNat → s.isFull k = true) (hhb : hb = .copy) :
     ((scan.exp N hN).exec ω .nil X64.κ .nil hb
         (.cons want (.cons k (.cons hi (.cons lo (.cons sl (.cons s .nil)))))) w).steps ≤
-      196 + 1567 * ((scan N hN s sl lo hi k want).run.fst.toNat - lo.toNat + 2) ∧
+      211 + 1572 * ((scan N hN s sl lo hi k want).run.fst.toNat - lo.toNat + 2) ∧
     lo.toNat ≤ (scan N hN s sl lo hi k want).run.fst.toNat ∧
     (scan N hN s sl lo hi k want).run.fst.toNat ≤ hi.toNat := by
   subst hhb
@@ -90,7 +90,7 @@ theorem hdrColon.costX64 (N : Nat) (hN : N < 2 ^ 32) (ω : Oracle) (w : World) (
     (h4 : ∀ k, k < sl.toNat → s.isFull k = true) :
     ((hdrColon.exp N hN).exec ω .nil X64.κ .nil .copy (.cons hi (.cons lo (.cons sl (.cons s .nil)))) w).steps ≤
       (hdrColon.exp N hN).costSum X64.κ .nil hdrOv .copy +
-        1567 * ((scan N hN s sl lo hi (.byte 58) true).run.fst.toNat - lo.toNat + (hi.toNat - lo.toNat) + 5) := by
+        1572 * ((scan N hN s sl lo hi (.byte 58) true).run.fst.toNat - lo.toNat + (hi.toNat - lo.toNat) + 5) := by
   have e1 : Cls.byte.ctor.build (Env.cons 58 Env.nil) = Cls.byte 58 := rfl
   have e2 : Cls.tchar.ctor.build (Env.cons () Env.nil) = Cls.tchar := rfl
   have e3 : Cls.fchar.ctor.build (Env.cons () Env.nil) = Cls.fchar := rfl
@@ -104,10 +104,10 @@ theorem hdrColon.costX64 (N : Nat) (hN : N < 2 ^ 32) (ω : Oracle) (w : World) (
     rw [toNat_add_one_of_lt hc] at this; exact this
   cost_close
 
-/-- Under `X64.κ` a comparison of `M` bytes costs 155 steps and 1435 for each byte. -/
+/-- Under `X64.κ` a comparison of `M` bytes costs 165 steps and 1435 for each byte. -/
 theorem eqAt_steps_x64 (N : Nat) (hN : N < 2 ^ 32) (M : Nat) (hM : M < 2 ^ 32) (ω : Oracle)
-    (env : Env _) (w : World) (hc : (eqAt.exp 0 (by decide) M hM).cost X64.κ .nil .copy = 155 + 1435 * M) :
-    ((eqAt.exp N hN M hM).exec ω .nil X64.κ .nil .copy env w).steps ≤ 155 + 1435 * M :=
+    (env : Env _) (w : World) (hc : (eqAt.exp 0 (by decide) M hM).cost X64.κ .nil .copy = 165 + 1435 * M) :
+    ((eqAt.exp N hN M hM).exec ω .nil X64.κ .nil .copy env w).steps ≤ 165 + 1435 * M :=
   (eqAt_cost_cap N hN M hM ▸ hc) ▸ Exp.exec_steps_le ω X64.κ _ env w
 
 set_option maxHeartbeats 1000000 in
@@ -134,10 +134,10 @@ theorem wordAt.costX64 (N : Nat) (hN : N < 2 ^ 32) (M : Nat) (hM : M < 2 ^ 32) (
     (w : World) (s : Slots UInt8 N) (sl v hi : UInt64) (p : Slots UInt8 M) (pl : UInt64)
     (h1 : v.toNat ≤ hi.toNat) (h2 : hi.toNat ≤ sl.toNat) (h3 : sl.toNat ≤ N)
     (h4 : ∀ k, k < sl.toNat → s.isFull k = true) (hpl : pl.toNat = M)
-    (hc : (eqAt.exp 0 (by decide) M hM).cost X64.κ .nil .copy = 155 + 1435 * M) :
+    (hc : (eqAt.exp 0 (by decide) M hM).cost X64.κ .nil .copy = 165 + 1435 * M) :
     ((wordAt.exp N hN M hM).exec ω .nil X64.κ .nil .copy (.cons pl (.cons p (.cons hi (.cons v (.cons sl (.cons s .nil)))))) w).steps ≤
       (wordAt.exp N hN M hM).costSum X64.κ .nil hdrOv .copy +
-        1435 * (hi.toNat - v.toNat) + 1567 * (hi.toNat - v.toNat + 2) := by
+        1435 * (hi.toNat - v.toNat) + 1572 * (hi.toNat - v.toNat + 2) := by
   have e1 : Cls.ows.ctor.build (Env.cons () Env.nil) = Cls.ows := rfl
   cost_unfold [wordAt.exp, scan.exp_denote, eqAt.exp_denote, e1, hdrOv]
   have hsub : (hi - v).toNat = hi.toNat - v.toNat := UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr h1)
@@ -171,7 +171,7 @@ theorem hdrConn.costX64 (N : Nat) (hN : N < 2 ^ 32) (ω : Oracle) (w : World) (s
     (h4 : ∀ k, k < sl.toNat → s.isFull k = true) (hb : Hb) :
     ((hdrConn.exp N hN).exec ω .nil X64.κ .nil hb (.cons hd (.cons hi (.cons vp (.cons sl (.cons s .nil))))) w).steps ≤
       (hdrConn.exp N hN).costSum X64.κ .nil hdrOv hb +
-        1435 * (hi.toNat - vp.toNat) + 1567 * (hi.toNat - vp.toNat + 2) := by
+        1435 * (hi.toNat - vp.toNat) + 1572 * (hi.toNat - vp.toNat + 2) := by
   cost_unfold [hdrConn.exp, tClose_costSum, tKeep_costSum, lowerB_costSum, tClose.exp_denote,
     tKeep.exp_denote, wordAt.exp_denote, hdrOv]
   have hw5 := fun w => wordAt.costX64 N hN 5 (by decide) ω w s sl vp hi

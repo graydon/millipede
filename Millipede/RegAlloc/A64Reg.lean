@@ -49,10 +49,8 @@ Each other block has the shape of `A64.selInstr`, except that an operand in a re
 is used in place, a result whose location is a register is computed into it, an addition or
 subtraction of an immediate below 4096 is `add`/`sub` with that immediate, a move of a
 location to itself is empty, and a zero is stored from `xzr`. The selector refuses `k > 10`,
-`c > 14` and a one-byte `read` into a register location, whose buffer would be its frame word. On
-a refusal `compile` allocates again without caller-saved locations (`Compile.prep`) and selects
-at the first of `(k, c)`, `(k, 0)` and slot locations that the selector accepts, through
-`selectFb` and `kcUsed`.
+`c > 14` and a one-byte `read` into a register location, whose buffer would be its frame word,
+and `compile` then refuses the program.
 
 Under the option `Sel.Flags.abi` calls follow the standard convention instead (`abiOps`). A
 caller moves into the registers of its first six caller-saved locations the argument words its

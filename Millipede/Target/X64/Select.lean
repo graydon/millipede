@@ -227,11 +227,12 @@ the weights fitted from those programs carry a margin of 10%, rounded up.
 * `call` 15: a call's sequence beyond its words and references (13). `ext` 18: an extern call's
   argument loads, system call and result store (16).
 * `ite` 11: the condition's load and branch and the arm's join jump (10). `ctor` 14: the tag and
-  payload stores of a constructor that leaves a loop early (12). `atom` 5 (4). `let_` 4: the
+  payload stores of a constructor that leaves a loop early (12). `atom` 10: 8 is the least value at
+  which every program of scripts/kappa.lean passes under the standard convention, plus 25%. `let_` 4: the
   reactor loop's test when a step begins with a `let` (3). `match_` 0: its tag test and branch
   are paid by the word charge of the scrutinee it copies. -/
 def κ : CostModel where
-  atom := 5
+  atom := 10
   let_ := 4
   ite := 11
   prim := 36

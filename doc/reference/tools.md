@@ -89,9 +89,8 @@ message that names the construct. From `Tests/Tutorial.lean`:
 ```
 
 The options `mp.opt.inline`, `mp.opt.fold`, `mp.opt.dce` and `mp.opt.strength` switch the Core
-optimisation pass of that name on or off, and all four are on by default. The option
-`mp.regalloc`, also on by default, controls register allocation before instruction selection. The
-correctness theorem covers every setting of these options. The option `mp.fnTable`, on by default,
+optimisation pass of that name on or off, and all four are on by default. The correctness
+theorem covers every setting of these options. The option `mp.fnTable`, on by default,
 makes `mp program` build the table of the program's named functions, from which the compiler
 checks, optimises and lowers each function once; without the table, a callee is lowered at each of
 its calls.
@@ -102,8 +101,8 @@ A unit file holds a program after the compiler's checks, Core passes and lowerin
 that the backend `mpc` compiles without Lean. `#mp_emit p "file"` writes the unit file of the
 program `p` for every target, and `lake exe mpc file -o out` then writes the executable file and ledger
 that `#mp_compile p "out"` writes. A third argument names the one target to write. The command
-refuses a program the way `#mp_compile` does, and the options `mp.opt.inline` to `mp.regalloc`
-act as they do there. The file holds the program optimised by the passes left on and by each
+refuses a program the way `#mp_compile` does, and the options `mp.opt.inline` to
+`mp.opt.strength` act as they do there. The file holds the program optimised by the passes left on and by each
 shorter prefix of them, so that `mpc` can fall back to fewer passes.
 
 ## #mp_emit_modules
@@ -137,7 +136,8 @@ of the registry and `lake exe mpc --list` lists. `--target T` selects the target
 `x64-linux`, `arm64-linux`, `rv64-linux`, `x64-windows` or `arm64-macos`, and whose default is `x64-linux` or
 the value of the environment variable `MP_TARGET`; any other name is refused. `--no-opt` and
 `--no-opt-PASS` choose a configuration of Core passes whose program the unit holds, and
-`--no-regalloc` turns register allocation off. `--no-membase`, `--no-idops`, `--no-copies`,
+`--no-abi` selects calls under the caller-saves convention instead of the standard C calling
+convention. `--no-membase`, `--no-idops`, `--no-copies`,
 `--no-jumps` and `--no-branches` each turn off one backend improvement. The variable `MP_OPT` also selects passes.
 
 ## #audit
