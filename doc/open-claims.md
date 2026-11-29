@@ -24,9 +24,9 @@ a theorem proves it or when it is listed here.
   19,738 steps, since a line takes at least three bytes. Most of that constant is the extra run of its loop
   that each of the line's seven searches is charged, because a loop's cost counts its last test of
   the condition as a whole iteration. Checked after every step of four runs by `#guard`
-  in Tests/HttpdAmplify.lean, which stay within the bound with 3,859 steps per byte moved and 6,000
-  per call.
-- `X64.AbiAlign.Statement` — Millipede/Target/X64/SelectCall.lean — that under `mpc --abi` x64
+  in Tests/HttpdAmplify.lean, which stay within 10,000 steps per byte moved and 10,000 per call,
+  the kernel's declared work included.
+- `X64.AbiAlign.Statement` — Millipede/Target/X64/SelectCall.lean — that under the standard convention x64
   `rsp` is a multiple of 16 at every call. `X64.abiW_even` proves that each frame, with the return
   address of a function that returns, is an even number of words; the frame relation does not
   carry the residue of `rsp` from `main`'s entry down the activations. Checked on runs by
