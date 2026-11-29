@@ -8,7 +8,7 @@ This readme is written by a human.
 
 ## News
 
-Updated 2026-11-29: See [NEWS.md](NEWS.md) for the latest updates and changes. Development is ongoing.
+Updated 2026-11-29: See [NEWS.md](NEWS.md) for human-written summary of changes. Development is ongoing.
 
 ## Overview
 
@@ -16,7 +16,7 @@ This is an experiment in trying to answer the question "what should programming 
 
 Some characteristics:
 
-- Low level, imperative, linear typed with borrows, no panic or UB
+- Low level, imperative, linear typed with MVS-ish simplified borrows, no panic or UB
 - Lots of extra fiddly typing disciplines
     - Finite time & space bounds, no heap
     - Interface/implementation split, with contracts and specs

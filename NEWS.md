@@ -1,5 +1,7 @@
 # News
 
+This file is human-written and I'll try to keep it terse.
+
 ## 2026-11-29: week 2
 
 Modularization:
