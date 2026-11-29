@@ -24,11 +24,30 @@ open Millipede.X64 (Reg Regs)
 
 /-! ## Stack needs are whole words -/
 
+/-- An accepted x64 selection on Linux has no call of a C function, so every instruction of the
+program declares no C stack. -/
+theorem cStack_of_select {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog}
+    {A : Asm.Prog Millipede.X64.arch} (hA : Millipede.X64.select k c P mb = .ok A) :
+    ∀ fn ∈ P.funs, ∀ ins ∈ fn.code, ins.cStack = 0 := by
+  intro fn hfn ins hins
+  obtain ⟨g, hg⟩ := List.mem_iff_getElem?.1 hfn
+  obtain ⟨pc, hpc⟩ := List.mem_iff_getElem?.1 hins
+  obtain ⟨-, -, -, hf, -⟩ := Sel.select_spec (Millipede.X64.select_ok hA)
+  obtain ⟨f, -, hsf⟩ := hf g fn hg
+  obtain ⟨d, hc, -⟩ := hsf.code
+  obtain ⟨_, _, _, hi, _⟩ := (Sel.selCode_spec fn.code 0 _ _ hc).2 pc ins hpc
+  cases ins with
+  | ext sym nr x args cs =>
+    obtain ⟨rfl, -⟩ := Millipede.X64.selInstr_ext (k := k) (c := c) (mb := mb) (pl := {}) rfl hi
+    rfl
+  | _ => rfl
+
 theorem callMax_dvd (acc : List Nat) (h : ∀ x ∈ acc, 8 ∣ x) :
-    ∀ code : List Lin.Instr, 8 ∣ Lin.callMax acc code
-  | [] => Nat.dvd_zero 8
-  | i :: is => by
-    have ih := callMax_dvd acc h is
+    ∀ code : List Lin.Instr, (∀ ins ∈ code, 8 ∣ ins.cStack) → 8 ∣ Lin.callMax acc code
+  | [], _ => Nat.dvd_zero 8
+  | i :: is, hcs => by
+    have ih := callMax_dvd acc h is fun ins hm => hcs ins (List.mem_cons_of_mem _ hm)
+    have hi := hcs i List.mem_cons_self
     cases i with
     | call g _ _ =>
       have hg : 8 ∣ acc.getD g 0 := by
@@ -40,26 +59,34 @@ theorem callMax_dvd (acc : List Nat) (h : ∀ x ∈ acc, 8 ∣ x) :
       rcases Nat.le_total (acc.getD g 0) (Lin.callMax acc is) with hle | hle
       · rw [Nat.max_eq_right hle]; exact ih
       · rw [Nat.max_eq_left hle]; exact hg
+    | ext _ _ _ _ cs =>
+      simp only [Lin.callMax]
+      rcases Nat.le_total (cs.getD 0) (Lin.callMax acc is) with hle | hle
+      · rw [Nat.max_eq_right hle]; exact ih
+      · rw [Nat.max_eq_left hle]; simpa [Lin.Instr.cStack] using hi
     | _ => exact ih
 
 theorem needsFrom_dvd (φ : FrameModel) (hφ : ∀ w, 8 ∣ φ.frame w) :
-    ∀ (fs : List Lin.Fn) (acc : List Nat), (∀ x ∈ acc, 8 ∣ x) →
-      ∀ x ∈ Lin.needsFrom φ acc fs, 8 ∣ x
-  | [], _, h => h
-  | f :: fs, acc, h => needsFrom_dvd φ hφ fs _ fun x hx => by
+    ∀ (fs : List Lin.Fn) (acc : List Nat), (∀ f ∈ fs, ∀ ins ∈ f.code, 8 ∣ ins.cStack) →
+      (∀ x ∈ acc, 8 ∣ x) → ∀ x ∈ Lin.needsFrom φ acc fs, 8 ∣ x
+  | [], _, _, h => h
+  | f :: fs, acc, hcs, h =>
+    needsFrom_dvd φ hφ fs _ (fun f' hf' => hcs f' (List.mem_cons_of_mem _ hf')) fun x hx => by
     rcases List.mem_append.1 hx with hx | hx
     · exact h x hx
     · rw [List.mem_singleton.1 hx]
-      exact Nat.dvd_add (hφ _) (callMax_dvd acc h f.code)
+      exact Nat.dvd_add (hφ _) (callMax_dvd acc h f.code (hcs f List.mem_cons_self))
 
-/-- The x64 stack need of every function is a whole number of words. -/
-theorem needs_dvd (k c : Nat) (P : Lin.Prog) (g : Nat) :
-    8 ∣ (Lin.needs (Millipede.X64.φ.words k c) P.funs).getD g 0 := by
+/-- The x64 stack need of every function of a program without calls of C functions is a whole
+number of words. -/
+theorem needs_dvd (k c : Nat) (P : Lin.Prog) (hcs : ∀ fn ∈ P.funs, ∀ ins ∈ fn.code, ins.cStack = 0)
+    (g : Nat) : 8 ∣ (Lin.needs (Millipede.X64.φ.words k c) P.funs).getD g 0 := by
   rw [List.getD_eq_getElem?_getD]
   cases hx : (Lin.needs (Millipede.X64.φ.words k c) P.funs)[g]? with
   | none => exact Nat.dvd_zero 8
   | some x =>
-    exact needsFrom_dvd _ (fun _ => ⟨_, rfl⟩) _ [] (by simp) x (List.mem_of_getElem? hx)
+    exact needsFrom_dvd _ (fun _ => ⟨_, rfl⟩) _ [] (fun f hf ins hi => by rw [hcs f hf ins hi]; exact Nat.dvd_zero 8)
+      (by simp) x (List.mem_of_getElem? hx)
 
 /-! ## Stores keep permissions -/
 
@@ -100,14 +127,16 @@ theorem sub_ofNat_lo {sp : UInt64} {S i : Nat} (hS : S ≤ sp.toNat) :
   omega
 
 /-- The entry state of a call of function `g` under signature `linSig` is an `ExtEntry` state
-with the stack region of `needOf g / 8 + 1` words from `needOf g` bytes below `rsp`. -/
-theorem extEntry_of_pre {g : Nat} {fn : Lin.Fn} {D a : UInt64} (hD : σ Sel.memSym = some D)
+with the stack region of `needOf g / 8 + 1` words from `needOf g` bytes below `rsp`, when the
+program calls no C function. -/
+theorem extEntry_of_pre (hcs : ∀ fn ∈ P.funs, ∀ ins ∈ fn.code, ins.cStack = 0)
+    {g : Nat} {fn : Lin.Fn} {D a : UInt64} (hD : σ Sel.memSym = some D)
     {q : Nat} {cost : Cost} {args : List UInt64} {s : MState Regs}
     (hC : A.Loaded σ s.mem ∧ s.mem.WxorX) (ha : σ (Sel.fnSym g) = some a)
     (hp : Pre (linSig k c P fn g q D cost) a args s) :
     Millipede.X64.ExtEntry k c mb P A σ ((s.regs.gpr .rsp).toNat - needOf k c P g)
       (needOf k c P g / 8 + 1) g s := by
-  obtain ⟨w, hw⟩ := needs_dvd k c P g
+  obtain ⟨w, hw⟩ := needs_dvd k c P hcs g
   have htop : 8 * w ≤ (s.regs.gpr .rsp).toNat ∧ (s.regs.gpr .rsp).toNat + 8 ≤ 2 ^ 47 := by
     have := hp.top; simp only [linSig] at this; rwa [hw] at this
   have hlow : D.toNat + P.mem + 8 * w ≤ (s.regs.gpr .rsp).toNat := by
@@ -186,8 +215,9 @@ theorem SelectAbi.of_foot (H : Millipede.X64.CallExtFoot.Statement) : SelectAbi.
     ?_⟩
   intro σ D a q hD ha' hq hq6 hEA ω args s o clk hctx hp hR
   obtain ⟨f, hargs, n, s₁, hrun, hclk, hmem, hwo, hend⟩ := hR
-  obtain ⟨w, hw⟩ := needs_dvd k c P' g
-  have hE := extEntry_of_pre (mb := mb) hD hctx ha' hp
+  have hcs := cStack_of_select hA
+  obtain ⟨w, hw⟩ := needs_dvd k c P' hcs g
+  have hE := extEntry_of_pre (mb := mb) hcs hD hctx ha' hp
   have htop : 8 * w ≤ (s.regs.gpr .rsp).toNat ∧ (s.regs.gpr .rsp).toNat + 8 ≤ 2 ^ 47 := by
     have := hp.top; simp only [linSig] at this; rwa [hw] at this
   rw [show needOf k c P' g = 8 * w from hw] at hE

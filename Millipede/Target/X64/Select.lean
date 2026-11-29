@@ -617,8 +617,9 @@ before it passes a length to `trap`. `extraFns` are functions added after the
 selected ones, given the symbol of `main`, and `extraBss` are zero regions added after `mp_mem`.
 `sys` is an invariant of memory that the system-call code relies on, which only permissions and
 bytes that are not writable decide, and `scr` names other bytes besides the call's own that the
-code writes, given the symbol map, the base of the stack region and `rsp`. On Linux `trap` is
-`syscall` and the rest is empty. -/
+code writes, given the symbol map, the base of the stack region and `rsp`. `cCalls` says whether
+the selector accepts calls of C functions, which only the system linker resolves, so the platform
+of `compile` refuses them. On Linux `trap` is `syscall` and the rest is empty. -/
 structure Plat where
   trap : SI := .op .syscall
   sysSteps : Nat := 1
@@ -633,6 +634,7 @@ structure Plat where
   lenOk : Nat → Prop := fun _ => True
   lenChk : Nat → Bool := fun _ => true
   lenChk_ok : ∀ n, lenChk n = true → lenOk n := by intros; trivial
+  cCalls : Bool := false
 
 /-- x64's operations for the shared selection proofs, with `k` register locations. The scratch
 registers are `rax` and `r10`. An operand in a register location is used in place by `src` or
@@ -714,12 +716,13 @@ def abiRegs : List Reg := [.rax, .rdx, .rcx, .rsi, .rdi, .r8, .r9, .r10]
 def abiRes (i : Nat) : Reg := abiRegs.getD i .rax
 
 /-- Whether function `fn` needs no stack words under the standard convention with `k` preserved
-and `c` caller-saved register locations. It makes no call, every location of its frame is a
+and `c` caller-saved register locations. It calls no function and no C function, every location
+of its frame is a
 register, and no instruction changes a preserved location, so it has neither slots nor save
 words. -/
 def frameless (k c : Nat) (fn : Lin.Fn) : Bool :=
   decide (fn.frame ≤ k + c) && fn.code.all fun ins =>
-    (match ins with | .call .. => false | _ => true) &&
+    (match ins with | .call .. => false | .ext _ _ _ _ (some _) => false | _ => true) &&
       (List.range k).all fun x => !RegAlloc.Live.changes (fun _ => 0) default ins x
 
 /-- Whether function `fn` returns, which every function but `main` does. A function that
@@ -796,6 +799,70 @@ def abiRet (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (fn : Lin.Fn) (pl : Plat 
   | none => .error "select: no sequence for the parallel move of the returned words"
   | some rl => .ok (ops (List.append rl (abiTail (abiW k c fn) (Sel.abiSaveList k P fn))), [])
 
+/-! ## Calls of C functions
+
+A call of a C function follows the System V ABI. Its argument words go to `rdi rsi rdx rcx r8 r9`
+in parameter order, where a buffer passes its address and then its length, as one parallel move
+through `r10`. A constant buffer is a read-only data item whose address `lea` loads after the
+move. Then `call sym` runs the function, whose symbol the system linker resolves, and the result
+in `rax` goes to the destination location. The function may overwrite every caller-saved
+register, which the allocator's kill set says, and it keeps `rbx rbp r12 … r15` and `rsp`. Frame
+parity makes `rsp` a multiple of 16 at the call. -/
+
+/-- The registers of the argument words of a C call under the System V ABI. -/
+def cArgRegs : List Reg := [.rdi, .rsi, .rdx, .rcx, .r8, .r9]
+
+/-- One argument word of a C call, which is data: an operand, or the address of the constant
+buffer at a data symbol. -/
+inductive CWord where
+  | op (o : Operand)
+  | data (sym : String)
+
+/-- The argument words of a C call and the constant buffers they name, which is data. -/
+structure CArgs where
+  words : List CWord
+  items : List (String × List UInt8)
+
+/-- The argument words of a C call with the arguments `args`, in parameter order: a word is one,
+and a buffer two, its address and its length. The `j`-th constant buffer is named `base_j`. An
+output buffer that the backend provides has no C form, so the result is `none` for one. -/
+def cArgsOf (base : String) : Nat → List ExtArg → Option CArgs
+  | _, [] => some ⟨[], []⟩
+  | j, .word o :: as => (cArgsOf base j as).map fun r => { r with words := .op o :: r.words }
+  | j, .mem a l :: as => (cArgsOf base j as).map fun r => { r with words := .op a :: .op l :: r.words }
+  | j, .outMem a l :: as =>
+    (cArgsOf base j as).map fun r => { r with words := .op a :: .op l :: r.words }
+  | j, .bytes bs :: as =>
+    let nm := base ++ "_" ++ toString j
+    (cArgsOf base (j + 1) as).map fun r =>
+      ⟨.data nm :: .op (.imm (UInt64.ofNat bs.length)) :: r.words, (nm, bs) :: r.items⟩
+  | _, .out _ :: _ => none
+
+/-- The block of a call of the C function `sym` whose result goes to location `x`, at position `pc`
+of function `i`, with its constant buffers. -/
+def cCallBlock (k c i pc : Nat) (sym : String) (x : Nat) (args : List ExtArg) :
+    Except String (List SI × List (String × List UInt8)) :=
+  match cArgsOf (dataSym i pc) 0 args with
+  | none => .error ("select: a call of the C function " ++ sym ++ " with an output buffer the backend provides")
+  | some ca =>
+    if 6 < ca.words.length then
+      .error ("select: a call of the C function " ++ sym ++ " with more than six argument words")
+    else if sym.startsWith "mp_" then
+      .error ("select: the C function " ++ sym ++ " has a name reserved for Millipede's symbols")
+    else
+      let rw := cArgRegs.zip ca.words
+      let moves : List (Place × Place) := rw.filterMap fun p => match p.2 with
+        | .op o => some (.inl p.1, place k c o)
+        | .data _ => none
+      let leas : List SI := rw.filterMap fun p => match p.2 with
+        | .data nm => some (.lea p.1 (.sym nm))
+        | .op _ => none
+      match Sel.PMove.seq (.inl .r10) 16 moves with
+      | none => .error "select: no sequence for the parallel move of the arguments"
+      | some ms =>
+        .ok (ops (ms.flatMap (emit k c)) ++ leas ++ .call (.sym sym) :: ops (stTo k c x .rax),
+          ca.items)
+
 /-- The block of one Lin instruction at position `pc` of function number `i`, whose code is
 `fn`, with `k` preserved and `c` caller-saved register locations, together with the data
 items it needs. -/
@@ -822,7 +889,11 @@ def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : 
     else (calls k c mb pl).callBlock k c g args d (RegAlloc.Live.callKeep lvo P i pc g d args)
       (RegAlloc.Live.liveIn lvo g 0) P.funs[g]?
   | .ret => if mb.abi then abiRet k c mb P fn pl else (calls k c mb pl).retBlock k c fn
-  | .ext sym nr x args =>
+  | .ext sym nr x args (some _) =>
+    if pl.cCalls && mb.abi then cCallBlock k c i pc sym x args
+    else .error ("select: a call of the C function " ++ sym ++
+      ", which only the system linker resolves, so the program compiles only to an object")
+  | .ext sym nr x args none =>
     match sym, nr, args with
     | "exit", true, [.word a] =>
       .ok (ops (ldTo k c .rdi a ++ [.movRI .rax 60]) ++ pl.trap :: ops (stTo k c x .rax), [])
@@ -868,7 +939,8 @@ def selector (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (pl :
   extraFns := pl.extraFns ms
   extraBss := pl.extraBss
 
-/-- The register classes of x64 for the allocator. A call destroys every caller-saved register;
+/-- The register classes of x64 for the allocator. A call, and a call of a C function, destroys
+every caller-saved register;
 an extern call destroys `rcx rdi rsi rdx` (caller-saved registers 2 to 5), its arguments and the
 register `syscall` overwrites; a shift destroys `rcx`, a division `rdx` and a remainder
 `rdi rsi rdx`. Returned words 2, 3, 4 are in `rdx rsi
@@ -878,6 +950,7 @@ words are fixed to argument locations. -/
 def cls (k c : Nat) (pins : Nat → List (Nat × Nat) := fun _ => []) : RegAlloc.Alloc.Classes :=
   { k, c, pins, kill := fun
       | .call .. => (List.range c, [])
+      | .ext _ _ _ _ (some _) => (List.range c, [])
       | .ext .. => ([2, 3, 4, 5].filter (· < c), [])
       | .bin .shl .. => ([2].filter (· < c), [])
       | .bin .shr .. => ([2].filter (· < c), [])

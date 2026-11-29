@@ -613,6 +613,10 @@ def fwdName (mod : String) (base : Nat) (names : Array String) (s : String) : St
 def _root_.Millipede.Obj.names (o : Obj) : List String :=
   o.symbols.map (·.name) ++ o.relocs.map (·.sym)
 
+/-- No function of `fns` calls a C function that declares a stack. The linker computes the stack
+bound from frames and callees alone, so a module refuses such a call. -/
+def noCCalls (fns : List Lin.Fn) : Bool := fns.all fun f => f.code.all (·.cStack == 0)
+
 /-- The callees of a function. -/
 def callees (fn : Lin.Fn) : List Nat :=
   fn.code.filterMap fun | .call g _ _ => some g | _ => none
@@ -704,6 +708,8 @@ def compile (T : Tgt) (o : Compile.Options) (s : Src) (sigs : String → Option 
   -- only the signatures of the imports are read, by their number in the view
   let ws := s.words
   let ps ← passes T o (imps.toArray[·]?) imps.length (argWordsAt ws imps.length) s.lin
+  unless noCCalls ps.p do
+    throw s!"module {s.name}: calls of C functions are compiled only in a whole program"
   let exps := expsOf imps.length s.lin s.mems ps ps.pot.get
   let ((fobjs, dobj), calls) ← emit T s imps ps exps
   let cobjs ← T.stubs s exps imps.length (argWordsAt ws imps.length)

@@ -146,8 +146,8 @@ def instrOk (rl : Nat → Nat) (maps : Array (Array LocMap)) (i pc : Nat) (ret r
     g == g' && argsOk (mapOf maps i pc) (mapOf maps g 0) args args' &&
       resOk (mapOf maps i pc) (mapOf maps i (pc + 1)) d d' (rl g)
   | .ret, .ret => opsOk (mapOf maps i pc) ret ret'
-  | .ext sym nr x args, .ext sym' nr' x' args' =>
-    sym == sym' && nr == nr' && extsOk (mapOf maps i pc) args args' &&
+  | .ext sym nr x args c, .ext sym' nr' x' args' c' =>
+    sym == sym' && nr == nr' && c == c' && extsOk (mapOf maps i pc) args args' &&
       defOk (mapOf maps i pc) (mapOf maps i (pc + 1)) x x' (fun _ => false)
   | .tick t, .tick t' => t == t' && sub (mapOf maps i (pc + 1)) (mapOf maps i pc)
   | .base x, .base x' => defOk (mapOf maps i pc) (mapOf maps i (pc + 1)) x x' (fun _ => false)
@@ -185,7 +185,7 @@ def instrWf (fa : Nat → Option Lin.Fn) (i fr len : Nat) : Instr → Bool
       | some gf => decide (args.length ≤ gf.frame) && decide (d + gf.ret.length ≤ fr)
       | none => false
   | .ret => true
-  | .ext _ _ x args => decide (x < fr) && args.all fun a => match a with
+  | .ext _ _ x args _ => decide (x < fr) && args.all fun a => match a with
       | .word o => opsBelow [o] fr
       | .mem a l => opsBelow [a, l] fr
       | .outMem a l => opsBelow [a, l] fr

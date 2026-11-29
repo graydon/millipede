@@ -60,6 +60,7 @@ stages=(
   "scripts/format-check.sh"   # the key-value server over format descriptions, both targets
   "scripts/format-check.sh --selftest"
   "scripts/elfrel-check.sh --selftest"   # ELF relocatable objects: tools, system linkers, C (doc/phases/p5-elfrel.md)
+  "scripts/cext-check.sh"   # calls of C functions: the object of Compile.objectC linked with C code by GNU ld and ld.lld
   "scripts/unit-check.sh"   # unit files compiled by mpc against compile in process, both targets
   "scripts/unit-check.sh --selftest"
   "scripts/scale-check.sh"   # 12,000 functions compiled by mpc within a bound on CPU time, both targets

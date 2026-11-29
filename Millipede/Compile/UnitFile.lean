@@ -9,7 +9,7 @@ public import Millipede.Compile.Unit
 
 `UnitFile.write u` encodes a compilation unit as bytes, and `UnitFile.read` decodes them, refusing
 with a message every input that is not the encoding of a unit. A file starts with the four bytes
-`MPU\0` and the format's version, which is 5, and holds the unit's fields in the order of their
+`MPU\0` and the format's version, which is 7, and holds the unit's fields in the order of their
 declarations with nothing after them.
 
 Every field is a sequence of bytes built from five encodings. A natural number is written in
@@ -98,6 +98,19 @@ def decBool : Dec Bool := Dec.bind decNat fun
 
 theorem decBool_encBool (b : Bool) (r : List UInt8) : decBool (encBool b r) = .ok (b, r) := by
   cases b <;> simp [decBool, encBool, Dec.bind, decNat_encNat, Dec.pure]
+
+/-- An optional number as one number: `0` for `none` and `n + 1` for `some n`. -/
+def natOfOpt : Option Nat → Nat
+  | none => 0
+  | some n => n + 1
+
+/-- The optional number that `natOfOpt` wrote. -/
+def optOfNat : Nat → Option Nat
+  | 0 => none
+  | n + 1 => some n
+
+@[simp] theorem optOfNat_natOfOpt (c : Option Nat) : optOfNat (natOfOpt c) = c := by
+  cases c <;> rfl
 
 /-- A list, as its length and its items. -/
 def encList {α : Type} (e : α → List UInt8 → List UInt8) (xs : List α) (r : List UInt8) :
@@ -284,7 +297,8 @@ def encStmt : Tab.Stmt → List UInt8 → List UInt8
   | .ite c a b, r => encNat 6 (encOperand c (encStmt a (encStmt b r)))
   | .while a c b, r => encNat 7 (encStmt a (encOperand c (encStmt b r)))
   | .call g args dst, r => encNat 8 (encNat g (encList encOperand args (encNat dst r)))
-  | .ext sym nr x args, r => encNat 9 (encStr sym (encBool nr (encNat x (encList encExtArg args r))))
+  | .ext sym nr x args c, r =>
+    encNat 9 (encStr sym (encBool nr (encNat x (encList encExtArg args (encNat (natOfOpt c) r)))))
   | .tick t, r => encNat 10 (encTick t r)
   | .base x, r => encNat 11 (encNat x r)
 
@@ -308,7 +322,8 @@ def decStmt : Nat → Dec Tab.Stmt
     | 8 => Dec.bind decNat fun g => Dec.bind (decList decOperand) fun args =>
       Dec.bind decNat fun dst => Dec.pure (.call g args dst)
     | 9 => Dec.bind decStr fun sym => Dec.bind decBool fun nr => Dec.bind decNat fun x =>
-      Dec.bind (decList decExtArg) fun args => Dec.pure (.ext sym nr x args)
+      Dec.bind (decList decExtArg) fun args => Dec.bind decNat fun c =>
+        Dec.pure (.ext sym nr x args (optOfNat c))
     | 10 => Dec.bind decTick fun t => Dec.pure (.tick t)
     | 11 => Dec.bind decNat fun x => Dec.pure (.base x)
     | _ => Dec.fail "bad statement"
@@ -345,7 +360,7 @@ theorem decStmt_encStmt (s : Tab.Stmt) :
     | zero => simp [depth] at h
     | succ f =>
       simp [decStmt, encStmt, Dec.bind, decNat_encNat, decList_encList _ (ho _), Dec.pure]
-  | ext sym nr x args =>
+  | ext sym nr x args c =>
     intro f r h; cases f with
     | zero => simp [depth] at h
     | succ f =>
@@ -479,7 +494,7 @@ theorem decUnit_encUnit (u : CompUnit) (r : List UInt8) : decUnit (encUnit u r) 
 def magic : List UInt8 := [0x4D, 0x50, 0x55, 0x00]
 
 /-- The version of the format that `write` writes and `read` reads. -/
-def version : Nat := 6
+def version : Nat := 7
 
 /-- The unit file of `u`. -/
 def write (u : CompUnit) : List UInt8 := magic ++ encNat version (encUnit u [])
@@ -869,7 +884,8 @@ def fStmt : Nat → FDec Tab.Stmt
     | 8 => FDec.bind fNat fun g => FDec.bind (fList fOperand) fun args =>
       FDec.bind fNat fun dst => FDec.pure (.call g args dst)
     | 9 => FDec.bind fStr fun sym => FDec.bind fBool fun nr => FDec.bind fNat fun x =>
-      FDec.bind (fList fExtArg) fun args => FDec.pure (.ext sym nr x args)
+      FDec.bind (fList fExtArg) fun args => FDec.bind fNat fun c =>
+        FDec.pure (.ext sym nr x args (optOfNat c))
     | 10 => FDec.bind fTick fun t => FDec.pure (.tick t)
     | 11 => FDec.bind fNat fun x => FDec.pure (.base x)
     | _ => FDec.fail "bad statement"
@@ -897,7 +913,8 @@ theorem reads_stmt : ∀ f, Reads (decStmt f) (fStmt f)
     | 8 => exact Reads.bind reads_nat fun g => Reads.bind ho fun args =>
       Reads.bind reads_nat fun dst => Reads.pure _
     | 9 => exact Reads.bind reads_str fun sym => Reads.bind reads_bool fun nr =>
-      Reads.bind reads_nat fun x => Reads.bind (reads_list reads_extArg) fun args => Reads.pure _
+      Reads.bind reads_nat fun x => Reads.bind (reads_list reads_extArg) fun args =>
+      Reads.bind reads_nat fun c => Reads.pure _
     | 10 => exact Reads.bind reads_tick fun t => Reads.pure _
     | 11 => exact Reads.bind reads_nat fun x => Reads.pure _
     | _ + 12 => exact Reads.fail _

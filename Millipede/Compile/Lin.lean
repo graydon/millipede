@@ -91,8 +91,10 @@ inductive Instr where
   | call (f : Nat) (args : List Operand) (dst : Nat)
   /-- Returns the current function's `ret` operands to the caller. -/
   | ret
-  /-- Calls an extern, and the result word goes to slot `x`. -/
-  | ext (sym : String) (noreturn : Bool) (x : Nat) (args : List ExtArg)
+  /-- Calls an extern, and the result word goes to slot `x`. `c` is `none` for a system call and
+  `some n` for a C function that uses at most `n` bytes of stack, which only the stack bound
+  reads. -/
+  | ext (sym : String) (noreturn : Bool) (x : Nat) (args : List ExtArg) (c : Option Nat := none)
   /-- Pays for one Core construct. -/
   | tick (t : Tick)
   /-- `x := D`, the address of the data region. -/
@@ -137,7 +139,7 @@ def extMemOk (D : UInt64) (M : Nat) (fr : Frame) : List ExtArg → Bool
 def Instr.memOk (D : UInt64) (M : Nat) (fr : Frame) : Instr → Bool
   | .load w _ a off => inData D M (a.eval fr + off) w
   | .store w a off _ => inData D M (a.eval fr + off) w
-  | .ext _ _ _ args => extMemOk D M fr args
+  | .ext _ _ _ args _ => extMemOk D M fr args
   | _ => true
 
 /-- A suspended activation: the caller's function, its return position, its frame, and where
@@ -187,7 +189,7 @@ def exec (κ : CostModel) (D : UInt64) (ω : Oracle) (fn : Fn) (i : Instr) (s : 
     | a :: st =>
       some { s with fn := a.fn, pc := a.pc, stack := st,
                     frame := a.frame.writes a.dst (fn.ret.map (Operand.eval s.frame)) }
-  | .ext sym nr x args =>
+  | .ext sym nr x args _ =>
     let r := Flat.extRun ω sym nr args s.frame s.mem s.world
     some { s with pc := s.pc + 1, frame := s.frame.set x r.1, mem := r.2.1, world := r.2.2 }
   | .tick t => some { s with pc := s.pc + 1, clock := s.clock + t.cost κ }
@@ -301,10 +303,11 @@ def State.depth (φ : FrameModel) (P : Prog) (s : State) : Nat :=
   P.frameBytes φ s.fn + (s.stack.map (fun a => P.frameBytes φ a.fn)).sum
 
 /-- The largest stack need of the callees in `code`, given the needs `acc` of the functions before
-it. A call to an unknown index counts `0`. -/
+it. A call to an unknown index counts `0`, and a call of a C function counts its declared stack. -/
 def callMax (acc : List Nat) : List Instr → Nat
   | [] => 0
   | .call g _ _ :: is => max (acc.getD g 0) (callMax acc is)
+  | .ext _ _ _ _ c :: is => max (c.getD 0) (callMax acc is)
   | _ :: is => callMax acc is
 
 /-- The stack need of function `fn`, its frame plus its deepest callee, given the needs `acc` of
@@ -325,6 +328,7 @@ def needs (φ : FrameModel) (fs : List Fn) : List Nat := needsFrom φ [] fs
 def callMaxArr (acc : Array Nat) : List Instr → Nat
   | [] => 0
   | .call g _ _ :: is => max (acc[g]?.getD 0) (callMaxArr acc is)
+  | .ext _ _ _ _ c :: is => max (c.getD 0) (callMaxArr acc is)
   | _ :: is => callMaxArr acc is
 
 /-- `needsFrom` with the needs in an array, which grows by `push`, so each function costs time
@@ -402,6 +406,21 @@ theorem needs_get (φ : FrameModel) (fs : List Fn) (i : Nat) (fn : Fn) (h : fs[i
   simp only [List.length_nil, Nat.zero_add] at this
   have hfn : fs[i] = fn := by simp [List.getElem?_eq_getElem hi] at h; exact h
   rw [← hfn]; exact this
+
+/-- The declared stack of a C call, and `0` for every other instruction. -/
+def Instr.cStack : Instr → Nat
+  | .ext _ _ _ _ c => c.getD 0
+  | _ => 0
+
+/-- The callee need of code is at least the declared stack of each C call in it. -/
+theorem cStack_le_callMax (acc : List Nat) :
+    ∀ (code : List Instr) (ins : Instr), ins ∈ code → ins.cStack ≤ callMax acc code
+  | [], _, h => by simp at h
+  | i :: is, ins, h => by
+    rcases List.mem_cons.1 h with h | h
+    · subst h; cases ins <;> simp [callMax, Instr.cStack, Nat.le_max_left]
+    · have := cStack_le_callMax acc is ins h
+      cases i <;> simp only [callMax] <;> omega
 
 theorem callMax_ge (acc : List Nat) :
     ∀ (code : List Instr) (g : Nat) (args : List Operand) (d : Nat),
@@ -526,6 +545,7 @@ theorem callMax_take (acc : List Nat) (g : Nat) :
     | call g' a d =>
       have := h g' a d List.mem_cons_self
       simp [callMax, ih, List.getD_eq_getElem?_getD, this]
+    | ext => simp [callMax, ih]
     | _ => simpa [callMax] using ih
 
 /-! ## Well-formedness -/
@@ -551,7 +571,7 @@ def Instr.Wf (P : Prog) (i fr len : Nat) : Instr → Prop
   | .call g args d => g < i ∧ OpsBelow args fr ∧
       ∃ gf, P.funs[g]? = some gf ∧ args.length ≤ gf.frame ∧ d + gf.ret.length ≤ fr
   | .ret => True
-  | .ext _ _ x args => x < fr ∧ (∀ o, ExtArg.word o ∈ args → OpsBelow [o] fr) ∧
+  | .ext _ _ x args _ => x < fr ∧ (∀ o, ExtArg.word o ∈ args → OpsBelow [o] fr) ∧
     (∀ a l, ExtArg.mem a l ∈ args → OpsBelow [a, l] fr) ∧
     ∀ a l, ExtArg.outMem a l ∈ args → OpsBelow [a, l] fr
   | .tick _ => True

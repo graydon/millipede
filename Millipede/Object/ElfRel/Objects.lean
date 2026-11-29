@@ -97,4 +97,51 @@ def objects (p : Program) (t : Target) (o : Options := {}) :
   | none => throw ("elfrel: no relocatable format for " ++ t.name)
   | some m => pure [("prog.o", ← ElfRel.writeByteArray m obj)]
 
+/-! ## Programs that call C functions
+
+A program that calls a C function compiles only to an object, because Millipede's linker resolves
+no symbol outside the program. `objectC` selects on the platform that accepts calls of C functions
+and writes the object, whose undefined symbols are the C functions, and returns it with the symbol
+of its entry function and the stack bound of its Lin program. The system linker links the object
+with the C code, and nothing is proved of what it makes. -/
+
+/-- The x64 platform that accepts calls of C functions. -/
+def cPlat : X64.Plat := { cCalls := true }
+
+/-- The x64 backend with options `o` on the platform `cPlat`. -/
+def x64BackendC (o : Options := {}) : Backend :=
+  { x64Backend o with
+    select := fun P => guarded (x64AbiOk o P) (X64.select (x64K o) (x64C o) P o.selX64 cPlat)
+    budgetOk := fun P => X64.budgetAt (x64K o, x64C o) X64.κ P o.selX64 cPlat }
+
+/-- The backend of `B` on a lowered program up to the assembler, with its linker settings. -/
+def objOfLowered (B : Backend) (l : Lowered) : Except String (Obj × Link.Config) := do
+  let P ← B.prep (Lin.linearizeTab l.tab l.memBytes)
+  let A ← B.select P
+  if B.budgetOk P = false then throw B.budgetMsg
+  let obj ← B.assemble A
+  pure (obj, B.linkConfig P)
+
+/-- An object for the system linker, which is data: the bytes of the relocatable file, the symbol
+where execution starts and the program's stack bound in bytes. -/
+structure SysObject where
+  bytes : ByteArray
+  entry : String
+  stack : Nat
+
+/-- The object of `p` for x64 Linux with options `o` and its linker settings, from the first of
+the frontend's candidates that the backend on `cPlat` accepts, as `compileRun` chooses its
+candidate. -/
+def objLinkC (p : Program) (o : Options := {}) : Except String (Obj × Link.Config) :=
+  (front o p x64Linux).cands.foldl (fun acc cand => match acc with
+    | .ok r => .ok r
+    | .error _ => cand.2.get.bind (objOfLowered (x64BackendC o)))
+    (.error "compile: no program to compile")
+
+/-- The object file of `p` for x64 Linux with options `o`, for the system linker. -/
+def objectC (p : Program) (o : Options := {}) : Except String SysObject := do
+  let (obj, cfg) ← objLinkC p o
+  let bytes ← ElfRel.writeByteArray ElfRel.x64 obj
+  pure ⟨bytes, cfg.entry, cfg.stackSize⟩
+
 end Millipede.Compile

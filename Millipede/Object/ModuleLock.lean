@@ -134,11 +134,12 @@ structure ModRun (T : Tgt) (o : Compile.Options) (s : Src) (out : Out) (ps : Pas
   emit : emit T s out.imports ps out.exports = .ok ((out.fobjs, out.dobj), out.calls)
   guard : T.guard = true
   mem : out.mem = s.top.map (·.2.2)
+  noC : noCCalls ps.p = true
 
 theorem ModRun.of_compile {T : Tgt} {o : Compile.Options} {s : Src} {sigs : String → Option Sig}
     {out : Out} (h : compile T o s sigs = .ok out) : ∃ ps, ModRun T o s out ps := by
-  obtain ⟨imps, ps, hi, hp, rfl, he, hm, hg, hmem⟩ := compile_ok h
-  exact ⟨ps, ⟨hp, he, importSigs_length hi, hm, hg, hmem⟩⟩
+  obtain ⟨imps, ps, hi, hp, rfl, he, hm, hg, hmem, hc⟩ := compile_ok h
+  exact ⟨ps, ⟨hp, he, importSigs_length hi, hm, hg, hmem, hc⟩⟩
 
 /-- The facts of a module's passes that the checks of the program read. -/
 structure PassFacts (T : Tgt) (o : Compile.Options) (sigs : Nat → Option Sig) (base : Nat)

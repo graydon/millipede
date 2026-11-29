@@ -25,13 +25,14 @@ open Lin (Instr)
 
 /-! ## The stack -/
 
-/-- `callMax` reads only the callees of the code. -/
-theorem callMax_eq (acc : List Nat) : ∀ code : List Instr,
+/-- `callMax` of code without C calls that declare a stack reads only the callees of the code. -/
+theorem callMax_eq (acc : List Nat) : ∀ code : List Instr, (∀ ins ∈ code, ins.cStack = 0) →
     Lin.callMax acc code = Lin.callMax acc ((callees ⟨"", 0, code, []⟩).map (.call · [] 0))
-  | [] => rfl
-  | x :: xs => by
-    have ih := callMax_eq acc xs
-    cases x <;> simp_all [Lin.callMax, callees]
+  | [], _ => rfl
+  | x :: xs, h => by
+    have ih := callMax_eq acc xs fun i hi => h i (List.mem_cons_of_mem _ hi)
+    have hx := h x List.mem_cons_self
+    cases x <;> simp_all [Lin.callMax, callees, Lin.Instr.cStack]
 
 /-- The callees of a function whose code is calls of `l` are `l`. -/
 theorem callees_calls (n : String) (fr : Nat) (r : List Flat.Operand) : ∀ l : List Nat,
@@ -42,32 +43,41 @@ theorem callees_calls (n : String) (fr : Nat) (r : List Flat.Operand) : ∀ l : 
     simp only [callees, List.map_cons, List.filterMap_cons] at this ⊢
     rw [this]
 
-/-- The needs of two lists of functions with the same frames and callees are equal. -/
+/-- The needs of two lists of functions with the same frames and callees and without C calls that
+declare a stack are equal. -/
 theorem needsFrom_congr (φ : FrameModel) : ∀ (fs gs : List Lin.Fn) (acc : List Nat),
+    noCCalls fs = true → noCCalls gs = true →
     fs.map (fun f => (f.frame, callees f)) = gs.map (fun f => (f.frame, callees f)) →
     Lin.needsFrom φ acc fs = Lin.needsFrom φ acc gs
-  | [], [], _, _ => rfl
-  | [], _ :: _, _, h => by simp at h
-  | _ :: _, [], _, h => by simp at h
-  | f :: fs, g :: gs, acc, h => by
+  | [], [], _, _, _, _ => rfl
+  | [], _ :: _, _, _, _, h => by simp at h
+  | _ :: _, [], _, _, _, h => by simp at h
+  | f :: fs, g :: gs, acc, hfs, hgs, h => by
     simp only [List.map_cons, List.cons.injEq, Prod.mk.injEq] at h
+    simp only [noCCalls, List.all_cons, Bool.and_eq_true, List.all_eq_true, beq_iff_eq] at hfs hgs
     obtain ⟨⟨hf, hc⟩, hr⟩ := h
     simp only [Lin.needsFrom, Lin.fnNeed]
     have : Lin.callMax acc f.code = Lin.callMax acc g.code := by
-      rw [callMax_eq acc f.code, callMax_eq acc g.code]
+      rw [callMax_eq acc f.code hfs.1, callMax_eq acc g.code hgs.1]
       simp only [callees] at hc ⊢
       rw [hc]
     rw [hf, this]
-    exact needsFrom_congr φ fs gs _ hr
+    exact needsFrom_congr φ fs gs _ (by simpa [noCCalls] using hfs.2)
+      (by simpa [noCCalls] using hgs.2) hr
 
 /-- The linker's stack bound, from the frame and the callees of every function, is the program's
 stack bound. -/
-theorem stackOf_eq (φ : FrameModel) (P : Lin.Prog) :
+theorem stackOf_eq (φ : FrameModel) (P : Lin.Prog) (hc : noCCalls P.funs = true) :
     stackOf φ (P.funs.map fun f => (f.frame, callees f)) P.main = P.stackBytes φ := by
   unfold stackOf Lin.Prog.stackBytes Lin.needs
   rw [List.map_map]
   congr 1
-  apply needsFrom_congr
+  refine needsFrom_congr _ _ _ _ ?_ hc ?_
+  · simp only [noCCalls, List.all_eq_true, List.mem_map]
+    rintro _ ⟨f, -, rfl⟩ ins hins
+    simp only [Function.comp, List.mem_map] at hins
+    obtain ⟨_, -, rfl⟩ := hins
+    rfl
   simp only [List.map_map]
   apply List.map_congr_left
   intro f _

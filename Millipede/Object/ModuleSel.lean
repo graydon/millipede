@@ -151,7 +151,10 @@ theorem x64_instrs_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv' i
       Lin.Instr.ren, Lin.Fn.renN, jumpSilent_ren]
   | jcmp cs l => simp [X64.instrs, X64.instrsArr, Sel.jumpLabel, Sel.jumpSilentAt_eq H.self,
       Lin.Instr.ren, Lin.Fn.renN, jumpSilent_ren]
-  | ext s nr y a =>
+  | ext s nr y a cs =>
+    cases cs with
+    | some _ => simp [X64.instrs, X64.instrsArr, Sel.jumpLabel, Lin.Instr.ren, X64.selInstr]
+    | none =>
     simp only [X64.instrs, X64.instrsArr, Sel.jumpLabel, Lin.Instr.ren]; split <;> first | rfl | simp_all
   | _ => rfl
 
@@ -184,7 +187,11 @@ theorem a64_instrs_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv' i
       Sel.jumpSilentAt_eq H.self, Lin.Instr.ren, Lin.Fn.renN, jumpSilent_ren]
   | jcmp cs l => simp [RegAlloc.A64Reg.instrs, RegAlloc.A64Reg.instrsArr, Sel.jumpLabel,
       Sel.jumpSilentAt_eq H.self, Lin.Instr.ren, Lin.Fn.renN, jumpSilent_ren]
-  | ext s nr y a =>
+  | ext s nr y a cs =>
+    cases cs with
+    | some _ => simp [RegAlloc.A64Reg.instrs, RegAlloc.A64Reg.instrsArr, Sel.jumpLabel, Lin.Instr.ren,
+        RegAlloc.A64Reg.selInstr]
+    | none =>
     simp only [RegAlloc.A64Reg.instrs, RegAlloc.A64Reg.instrsArr, Sel.jumpLabel, Lin.Instr.ren]
     split <;> first | rfl | simp_all
   | _ => rfl

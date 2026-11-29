@@ -213,7 +213,7 @@ def gen (F : List Fact) : Instr → List Fact
 
 /-- The slot that instruction `ins` writes, if it writes one slot. -/
 def dest : Instr → Option Nat
-  | .mov x _ | .bin _ x _ _ | .load _ x _ _ | .ext _ _ x _ | .base x => some x
+  | .mov x _ | .bin _ x _ _ | .load _ x _ _ | .ext _ _ x _ _ | .base x => some x
   | _ => none
 
 /-- The facts after instruction `ins` on its fall-through edge, given the facts `F` before it:
@@ -1192,7 +1192,7 @@ theorem exec_agree {κ : CostModel} {D : UInt64} {ω : Oracle} {fn : Lin.Fn} {in
     cases he
     simp only [Lin.exec, hst, hs, e]
     exact ⟨_, rfl, ⟨rfl, rfl, rfl, hm, hw, fun y _ => rfl⟩, by simp⟩
-  case ext sym nr x args =>
+  case ext sym nr x args _ =>
     have e := hA.frame_eq hc
     exact ⟨_, rfl, ⟨hfn, by simp [hpc], hst, by simp [e, hm, hw], by simp [e, hm, hw],
       fun y _ => by simp [e, hm, hw]⟩, by simp⟩
@@ -1669,8 +1669,8 @@ theorem step_sync (hc : Checked P P' FS) {κ : CostModel} {D : UInt64} {ω : Ora
     · show Holds (factsOf FS a.fn a.pc) _
       rw [hI.2 a (by rw [hst]; exact List.mem_cons_self)]; exact holds_nil _
     · rw [hst]; exact List.mem_cons_of_mem _ hb
-  case ext.ext sym nr x args sym' nr' x' args' =>
-    obtain ⟨rfl, rfl, rfl, rfl⟩ := hrw
+  case ext.ext sym nr x args c sym' nr' x' args' c' =>
+    obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hrw
     simp only [Lin.exec, Option.some.injEq] at hex; subst hex
     exact ⟨hmo, _, rfl, sync_next (by simp) (succ_next hsucc rfl)
       (transfer_holds hF rfl (fun _ h => by simp [gen] at h)) hI.2⟩
@@ -1693,6 +1693,19 @@ theorem call_of_rw {i : Nat} {fn fn' : Lin.Fn} (h : fnOk FS i fn fn' = true) {g 
   have e : fn.code[pc] = .call g args d := by
     cases hi : fn.code[pc] <;> rw [hi] at h2 <;> simp_all [instrRw]
   exact e ▸ List.getElem_mem hlt
+
+/-- The rewrite keeps every C call. -/
+theorem cStack_of_rw {i : Nat} {fn fn' : Lin.Fn} (h : fnOk FS i fn fn' = true) {ins' : Instr}
+    (hm : ins' ∈ fn'.code) (hpos : 0 < ins'.cStack) : ∃ ins ∈ fn.code, ins'.cStack ≤ ins.cStack := by
+  obtain ⟨-, -, -, hl, hk⟩ := fnOk_spec h
+  obtain ⟨pc, hpc⟩ := List.mem_iff_getElem?.1 hm
+  have hlt : pc < fn.code.length := by
+    rw [← hl]; exact (List.getElem?_eq_some_iff.1 hpc).1
+  obtain ⟨ins'', h1, h2, -⟩ := hk pc _ (List.getElem?_eq_getElem hlt)
+  rw [hpc] at h1; cases h1
+  refine ⟨_, List.getElem_mem hlt, ?_⟩
+  cases ins' <;> simp only [Lin.Instr.cStack, Nat.lt_irrefl] at hpos ⊢
+  cases hi : fn.code[pc] <;> rw [hi] at h2 <;> simp_all [instrRw, Lin.Instr.cStack]
 
 theorem inv_init (hc : Checked P P' FS) : Inv P FS P.init :=
   ⟨fun fn hf => by
@@ -1743,7 +1756,8 @@ def lockOfCheck (h : check P P' FS = true) : Lock P P' 0 0 where
   stackBytes φ := by
     rw [FrameModel.words_zero]
     exact (checked_of h).stackBytes_le fun _ _ _ _ _ hok =>
-      ⟨(fnOk_spec hok).1 ▸ Nat.le_refl _, fun _ _ _ hm => ⟨_, _, call_of_rw hok hm⟩⟩
+      ⟨(fnOk_spec hok).1 ▸ Nat.le_refl _, fun _ _ _ hm => ⟨_, _, call_of_rw hok hm⟩,
+        fun _ hm hpos => cStack_of_rw hok hm hpos⟩
   wf _ := wfCheck_sound (checked_of h).wf
 
 end Lock

@@ -534,7 +534,7 @@ theorem pot_step {C : Counts} {κ : CostModel} {D : UInt64} {P : Lin.Prog} {N : 
   cases ins
   case jz o l =>
     cases o <;> grind [Lin.exec, pot, stackPot, PotOk, instrOk, succOk, Operand.eval]
-  case ext sym nr x args =>
+  case ext sym nr x args _ =>
     have := Flat.extRun_halted ω sym nr args s.frame s.mem hh
     cases nr <;> grind [Lin.exec, pot, stackPot, PotOk, StackOk, instrOk, RegAlloc.retLen, succOk]
   all_goals grind [Lin.exec, pot, stackPot, PotOk, StackOk, instrOk, RegAlloc.retLen, succOk]

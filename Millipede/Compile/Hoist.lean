@@ -50,7 +50,7 @@ inductive Stmt where
   /-- Calls function `g` of the table with the argument words `args`, and its return operands go
   to the caller's slots `dst, dst+1, …`. -/
   | call (g : Nat) (args : List Operand) (dst : Nat)
-  | ext (sym : String) (noreturn : Bool) (x : Nat) (args : List ExtArg)
+  | ext (sym : String) (noreturn : Bool) (x : Nat) (args : List ExtArg) (c : Option Nat := none)
   | tick (t : Tick)
   | base (x : Nat)
 deriving Repr, Inhabited, DecidableEq
@@ -134,7 +134,7 @@ def hoistS : Flat.Stmt → List Fn → Stmt × List Fn
     let rb := hoistS body fs
     let r := addFn ⟨name, fr, mem, rb.1, ret, args.length⟩ rb.2
     (.call r.1 args d, r.2)
-  | .ext sym nr x args, fs => (.ext sym nr x args, fs)
+  | .ext sym nr x args c, fs => (.ext sym nr x args c, fs)
   | .tick t, fs => (.tick t, fs)
   | .base x, fs => (.base x, fs)
 
@@ -314,7 +314,7 @@ def hoistT : Flat.Stmt → FnTab → Stmt × FnTab
     let rb := hoistT body t
     let r := addFnT ⟨name, fr, mem, rb.1, ret, args.length⟩ rb.2
     (.call r.1 args d, r.2)
-  | .ext sym nr x args, t => (.ext sym nr x args, t)
+  | .ext sym nr x args c, t => (.ext sym nr x args c, t)
   | .tick tk, t => (.tick tk, t)
   | .base x, t => (.base x, t)
 

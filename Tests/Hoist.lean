@@ -103,7 +103,7 @@ def unhoistS (fs : List Flat.Tab.Fn) : Nat → Flat.Tab.Stmt → Flat.Stmt
   | n + 1, .call g args d => match fs[g]? with
     | some f => .call f.name f.frame f.mem (unhoistS fs n f.body) f.ret args d
     | none => .call "" 0 0 .skip [] args d
-  | _, .ext sym nr x args => .ext sym nr x args
+  | _, .ext sym nr x args c => .ext sym nr x args c
   | _, .tick t => .tick t
 
 /-- The Flat program that a table stands for. -/
@@ -183,7 +183,7 @@ def hoistWith (same : Flat.Tab.Fn → Flat.Tab.Fn → Bool) :
     match rb.2.findIdx? (same · fn) with
     | some g => (.call g args d, rb.2)
     | none => (.call rb.2.length args d, rb.2 ++ [fn])
-  | .ext sym nr x args, fs => (.ext sym nr x args, fs)
+  | .ext sym nr x args c, fs => (.ext sym nr x args c, fs)
   | .tick t, fs => (.tick t, fs)
 
 /-- The table made by `hoistWith same`. -/

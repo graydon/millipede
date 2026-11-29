@@ -473,7 +473,9 @@ def selInstr (k c : Nat) (mb : Sel.Flags) (lvo : Option LiveSets) (far : Bool) (
     else (calls k c mb).callBlock k c g args d
       (Live.callKeep lvo P i pc g d args) (Live.liveIn lvo g 0) P.funs[g]?
   | .ret => if mb.abi then abiRet k c mb P fn else (calls k c mb).retBlock k c fn
-  | .ext sym nr x args =>
+  | .ext sym _ _ _ (some _) => .error ("select: a call of the C function " ++ sym ++
+      ": calls of C functions are compiled only for x64")
+  | .ext sym nr x args none =>
     match sym, nr, args with
     | "exit", true, [.word a] =>
       .ok (ops (ldTo k c (aR 0) a ++ li Reg.a7 93) ++ .op .ecall :: ops (stTo k c x Reg.a0), [])

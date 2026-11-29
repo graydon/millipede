@@ -219,8 +219,14 @@ cost table of the program, `p.sysCost`, charges each call its declared cost, and
 without `cost` has no bound, so the program cannot take part in a claim that counts its work.
 A call has the meaning of any extern call, in which the oracle gives the result and the bytes the
 function writes. The symbol of a C function cannot be that of a system call the compiler
-translates, and every extern with the same symbol makes the same assumptions. The compiler
-refuses a program that calls a C function, because the backends do not yet compile such calls.
+translates, and every extern with the same symbol makes the same assumptions.
+
+`compile` refuses a program that calls a C function, because Millipede's linker resolves no symbol
+outside the program. On x64 Linux, `Compile.objectC` compiles such a program to a relocatable
+object whose undefined symbols are the C functions, and the system linker links it with the C
+code. The call follows the System V ABI, with the argument words in `rdi rsi rdx rcx r8 r9` and
+the result in `rax`, as scripts/cext-check.sh tests with GNU ld and ld.lld. A program compiled
+module by module refuses a call of a C function.
 
 An extern may begin with token parameters of the form `(c : &C)`, where `C` is the token type of
 a capability class that governs the extern's symbol. A call then passes `&t` for a token `t` of

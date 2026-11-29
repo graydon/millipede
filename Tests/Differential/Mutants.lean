@@ -356,7 +356,7 @@ def varWrites : Stmt → List Nat
   | .seq a b => varWrites a ++ varWrites b
   | .ite _ t e => varWrites t ++ varWrites e
   | .while p _ b => varWrites p ++ varWrites b
-  | .mov x _ | .bin _ x _ _ | .load _ x _ _ | .ext _ _ x _ => if isVarSlot x then [x] else []
+  | .mov x _ | .bin _ x _ _ | .load _ x _ _ | .ext _ _ x _ _ => if isVarSlot x then [x] else []
   | _ => []
 
 open Flat in

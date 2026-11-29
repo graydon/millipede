@@ -46,10 +46,15 @@ theorem spBound_of_match' {s : Lin.State} {m : State} {fn : Lin.Fn} {f : Asm.Fn 
   Sel.spBound_of_match hM h1 h2 h3
 
 theorem selInstr_ext {P : Lin.Prog} {i pc : Nat} {fn : Lin.Fn} {sym : String} {nr : Bool}
-    {x : Nat} {args : List Flat.ExtArg} {b : List SI} {d : List (String × List UInt8)}
-    {lvo : Option RegAlloc.LiveSets} {pl : Plat} {ms : String} {Ps : Lin.Prog}
-    (h : (selector k c mb lvo pl ms Ps).instr P i pc fn (.ext sym nr x args) = .ok (b, d)) :
-    Sel.ExtShape sym nr args := by
+    {x : Nat} {args : List Flat.ExtArg} {cs : Option Nat} {b : List SI}
+    {d : List (String × List UInt8)} {lvo : Option RegAlloc.LiveSets} {pl : Plat} {ms : String}
+    {Ps : Lin.Prog} (hc : pl.cCalls = false)
+    (h : (selector k c mb lvo pl ms Ps).instr P i pc fn (.ext sym nr x args cs) = .ok (b, d)) :
+    cs = none ∧ Sel.ExtShape sym nr args := by
+  cases cs with
+  | some _ => simp [selector, selInstr, hc] at h
+  | none =>
+  refine ⟨rfl, ?_⟩
   simp only [selector, selInstr] at h
   split at h
   · exact Or.inl ⟨_, rfl, rfl, rfl⟩
@@ -117,7 +122,7 @@ theorem casesP {pl : Plat} {bt : Sel.Bottom} (hk : KC k c) (hpl : PlatOk pl) (hs
     (select_okP hsel) hwf (clob_of_select hsel)).stepAtW (fun _ h => h) (Nat.le_refl _) (.inr hB)).of_eq fun _ _ _ _ ⟨_, _, _, _, h⟩ => by subst h; rfl
   tick _ _ _ _ := ⟨by simp [counts, instrs, selInstr], fun _ _ _ _ h => by
     simp only [selector, selInstr] at h; cases h; rfl⟩
-  ext _ _ _ _ _ _ _ _ _ h := selInstr_ext h
+  ext _ _ _ _ _ _ _ _ _ _ h := selInstr_ext hpl.noC h
 
 /-- x64's cases of one Lin step with `k ≤ 6` register locations on Linux. -/
 theorem cases (hk : KC k c) (hsel : select k c P mb = .ok A) (hwf : P.Wf)

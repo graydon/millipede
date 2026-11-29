@@ -91,7 +91,7 @@ def defs (P : Prog) : Instr → Nat → Bool
   | .mov x _ => (· == x)
   | .bin _ x _ _ => (· == x)
   | .load _ x _ _ => (· == x)
-  | .ext _ _ x _ => (· == x)
+  | .ext _ _ x _ _ => (· == x)
   | .base x => (· == x)
   | .call g _ d => fun y => decide (d ≤ y) && decide (y < d + retLen P g)
   | _ => fun _ => false

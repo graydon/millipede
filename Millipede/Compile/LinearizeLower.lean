@@ -50,7 +50,7 @@ theorem memIn_of_accIn {s : Flat.State} (h : Flat.AccIn L s) : MemIn D M s := by
   cases cur with
   | load w x a off => exact inDataN_of_span hlo hhi h _ rfl
   | store w a off b => exact inDataN_of_span hlo hhi h _ rfl
-  | ext _ _ _ args => exact extMemOk_of_extAccIn hlo hhi args h
+  | ext _ _ _ args _ => exact extMemOk_of_extAccIn hlo hhi args h
   | _ => simp [MemIn]
 
 end Span

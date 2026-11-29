@@ -3,9 +3,11 @@ module
 public import Millipede.Meta.MpDef
 public import Millipede.Meta.Report
 public import Millipede.Top.Ledger
+public import Millipede.Object.ElfRel.Objects
 meta import Millipede.Meta.MpDef
 meta import Millipede.Meta.Report
 meta import Millipede.Top.Ledger
+meta import Millipede.Object.ElfRel.Objects
 
 @[expose] public section
 
@@ -121,13 +123,52 @@ def memEvent : Event := ⟨"memchr", [3], [[1, 2, 3, 4]], 2, []⟩
 
 example : (pMem.sysCost .std).event memEvent = 44 := by decide
 
-/-! ## The refusal -/
+/-! ## Compiling C calls
 
-/-- info: "lower: a call of the C function `memchr`: calls of C functions are not yet compiled" -/
+`compile` makes an executable with Millipede's own linker, which resolves no symbol outside the
+program, so it refuses a call of a C function. `Compile.objectC` compiles the program to a
+relocatable object instead. The program `pC` counts the bytes equal to 3 in its root with
+`c_count`, adds 39 with `c_add` and exits with the sum, which is 42. scripts/cext-check.sh links
+its object with the C functions of Tests/cext/cext.c by the system linker and checks the exit
+status.
+
+Seeded bug, checked by hand: with the argument registers of a C call in the order `rsi rdi`, the
+program's call of `c_count` faults and scripts/cext-check.sh fails. -/
+
+/-- info: "select: a call of the C function memchr, which only the system linker resolves, so the program compiles only to an object" -/
 #guard_msgs in
 #eval match compile pMem x64Linux with
   | .ok _ => "compiled"
   | .error e => e
+
+mp extern c "c_add" cAdd (a : UInt64) (b : UInt64) : UInt64
+  cost 10
+  stack 16
+
+mp extern c "c_count" cCount (s : &[U8]) (c : UInt64) : UInt64
+  cost 10 + 4 * s.len
+  stack 16
+
+mp extern noreturn "exit" cxExit (code : UInt64) : UInt64
+
+mp def cInit : Arr UInt8 4 := #v[3, 1, 3, 3]
+
+mp def cStep (a : &mut Arr UInt8 4) : Unit :=
+  let n := cCount (&a[0...<4]) 3
+  let v := cAdd n 39
+  let _x := cxExit v
+  ()
+
+mp program pC (root : Arr UInt8 4) init cInit step cStep
+
+/-- The undefined symbols of `pC`'s object are its two C functions. -/
+def undefsC : List String :=
+  match Compile.objLinkC pC with
+  | .ok (obj, _) => ElfRel.undefs obj
+  | .error _ => []
+
+#guard undefsC = ["c_count", "c_add"]
+#guard (Compile.objectC pC).isOk
 
 /-! ## The report and the ledger -/
 
@@ -142,8 +183,8 @@ info: program Millipede.Tests.CExtern.pLen
   C functions     strlen (cost unbounded, stack unknown) (trusted, not proved)
                   work unbounded: no declared cost for strlen
                   stack unbounded: no declared stack for strlen
-  code            not compiled: lower: a call of the C function `strlen`: calls of C functions are not yet compiled
-  arm64           stack unknown (a C function declares no stack), each step ≤ 137 instructions (A64.κ); code not compiled: lower: a call of the C function `strlen`: calls of C functions are not yet compiled
+  code            not compiled: select: a call of the C function strlen, which only the system linker resolves, so the program compiles only to an object
+  arm64           stack unknown (a C function declares no stack), each step ≤ 137 instructions (A64.κ); code not compiled: select: a call of the C function strlen: calls of C functions are compiled only for x64
 safe for sizes of bits: none proved
 functions (stack ≤ bytes under X64.φ / A64.φ, per target; obligations; contract)
   Millipede.Tests.CExtern.lStep: stack x64 unknown, arm64 unknown; obligations open; contract none

@@ -354,12 +354,16 @@ theorem wf (hw : P.Wf) : (insert cp zs P).Wf := by
 theorem stackBytes_le (φ : FrameModel) : (insert cp zs P).stackBytes φ ≤ P.stackBytes φ :=
   stackBytes_le_of rfl (by simp [insert]) fun i fn fn' hf hf' => by
     rw [funs_insert, hf] at hf'; cases hf'
-    refine ⟨Nat.le_refl _, fun g args d hm => ?_⟩
-    simp only [fnWith, List.mem_append, List.mem_map] at hm
-    rcases hm with hm | ⟨ins, hm, h⟩
-    · obtain ⟨y, -, h | ⟨-, h⟩⟩ := mem_preOf hm <;> cases h
-    · cases ins <;> simp only [shift, reduceCtorEq] at h
-      cases h; exact ⟨_, _, hm⟩
+    refine ⟨Nat.le_refl _, fun g args d hm => ?_, fun ins' hm hpos => ?_⟩
+    · simp only [fnWith, List.mem_append, List.mem_map] at hm
+      rcases hm with hm | ⟨ins, hm, h⟩
+      · obtain ⟨y, -, h | ⟨-, h⟩⟩ := mem_preOf hm <;> cases h
+      · cases ins <;> simp only [shift, reduceCtorEq] at h
+        cases h; exact ⟨_, _, hm⟩
+    · simp only [fnWith, List.mem_append, List.mem_map] at hm
+      rcases hm with hm | ⟨ins, hm, rfl⟩
+      · obtain ⟨y, -, h | ⟨-, h⟩⟩ := mem_preOf hm <;> subst h <;> simp [Lin.Instr.cStack, copyIns, zeroIns] at hpos
+      · exact ⟨ins, hm, by cases ins <;> simp [shift, Lin.Instr.cStack]⟩
 
 /-! ## The refinement -/
 

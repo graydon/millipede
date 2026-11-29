@@ -153,6 +153,7 @@ theorem callMax_ren (accP accQ : List Nat) : ∀ code : List Instr,
     cases x with
     | call g a d =>
       simp only [List.map_cons, Instr.ren, callMax, ih, h g a d List.mem_cons_self]
+    | ext => simp only [List.map_cons, Instr.ren, callMax, ih]
     | _ => simpa only [List.map_cons, Instr.ren, callMax] using ih
 
 /-- In a program whose calls go down, a function's need is its frame plus the largest need of its

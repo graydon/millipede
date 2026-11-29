@@ -274,7 +274,7 @@ def MemIn (D : UInt64) (M : Nat) (s : Flat.State) : Prop :=
   match s.cur with
   | .load w _ a off => inData D M (a.eval s.frame + off) w = true
   | .store w a off _ => inData D M (a.eval s.frame + off) w = true
-  | .ext _ _ _ args => extMemOk D M s.frame args = true
+  | .ext _ _ _ args _ => extMemOk D M s.frame args = true
   | _ => True
 
 /-- One Flat step is matched. From related states, Lin takes `n` steps to a state related to
@@ -354,7 +354,7 @@ theorem sim_step (κ : CostModel) (D : UInt64) (ω : Oracle) (P : Prog) (s : Fla
     refine ⟨0, _, rfl, ⟨rfl, rfl, rfl, rfl, ha, MatchK.seq hb ?_⟩, Or.inr ?_⟩
     · simp only [Stmt.len] at hk; rw [Nat.add_assoc]; exact hk
     · simp only [Flat.exec1, measure, kontSize, Stmt.size]; omega
-  | mov _ _ | bin _ _ _ _ | load _ _ _ _ | store _ _ _ _ | ext _ _ _ _ | tick _ | base _ =>
+  | mov _ _ | bin _ _ _ _ | load _ _ _ _ | store _ _ _ _ | ext _ _ _ _ _ | tick _ | base _ =>
     obtain ⟨fnr, hs⟩ := stepAt' (hcur.single (fun _ => rfl)) (by first | rfl | exact hmi)
     exact ⟨1, _, Steps.one (by rw [hs]; rfl), ⟨rfl, rfl, rfl, rfl, Compiled.skip hv _, hk⟩,
       Or.inl Nat.one_pos⟩
@@ -523,8 +523,9 @@ theorem hoist_callMax (φ : FrameModel) (P : Prog) : ∀ (s : Stmt) (pc : Nat) (
       fnNeed, callMax_take _ _ _ hc, hfr, hcode, callMax_append,
       hoist_callMax φ P body 0 fs hd (h.mono (addFn_prefix _ _))]
     omega
+  | .ext .., _, _, _, _ => by simp [hoistS, linT, callMax, Stmt.callBytes]
   | .skip, _, _, _, _ | .mov .., _, _, _, _ | .bin .., _, _, _, _ | .load .., _, _, _, _
-  | .store .., _, _, _, _ | .ext .., _, _, _, _ | .tick _, _, _, _, _ | .base _, _, _, _, _ => rfl
+  | .store .., _, _, _, _ | .tick _, _, _, _, _ | .base _, _, _, _, _ => rfl
 
 /-- The static stack bound of a linearized program is exactly the main frame plus the Flat call
 measure, in which every callee is counted with its declared frame. -/
@@ -712,7 +713,7 @@ def withinB : Stmt → Nat → Bool
   | .call _ fr _ body ret args d, n =>
     withinB body fr && opsBelowB ret fr && decide (args.length ≤ fr) && opsBelowB args n &&
       decide (d + ret.length ≤ n)
-  | .ext _ _ x args, n =>
+  | .ext _ _ x args _, n =>
     decide (x < n) && (args.all fun a => match a with
       | .word o => opsBelowB [o] n
       | .bytes _ => true
@@ -747,7 +748,7 @@ theorem withinB_spec : ∀ (s : Stmt) (n : Nat), withinB s n = true → s.Within
     simp only [withinB, Bool.and_eq_true, decide_eq_true_eq] at h
     exact ⟨withinB_spec body fr h.1.1.1.1, opsBelowB_spec h.1.1.1.2, h.1.1.2,
       opsBelowB_spec h.1.2, h.2⟩
-  | .ext _ _ x args, n, h => by
+  | .ext _ _ x args _, n, h => by
     simp only [withinB, Bool.and_eq_true, decide_eq_true_eq] at h
     refine ⟨h.1, fun o ho => ?_, fun a l ha => ?_, fun a l ha => ?_⟩
     · have := List.all_eq_true.1 h.2 _ ho

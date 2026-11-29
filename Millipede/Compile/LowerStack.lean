@@ -532,7 +532,7 @@ theorem withinB_mono : ∀ {s : Stmt} {n n' : Nat}, withinB s n = true → n ≤
   | .call _ _ _ _ _ _ _, _, _, h, hn => by
     simp only [withinB, Bool.and_eq_true, decide_eq_true_eq] at h ⊢
     exact ⟨⟨h.1.1, opsBelowB_mono h.1.2 hn⟩, by omega⟩
-  | .ext _ _ _ args, _, _, h, hn => by
+  | .ext _ _ _ args _, _, _, h, hn => by
     simp only [withinB, Bool.and_eq_true, decide_eq_true_eq] at h ⊢
     refine ⟨by omega, List.all_eq_true.2 fun a ha => ?_⟩
     have := List.all_eq_true.1 h.2 a ha
@@ -938,9 +938,10 @@ theorem withinB_seq (a b : Stmt) (n : Nat) : withinB (.seq a b) n = (withinB a n
 /-- An extern call with the arguments that `extArgs` builds stays in the frame. -/
 theorem ext_within {Γ : List Ty} {ps : List ExtParam} (args : EArgs Γ ps) {ρ : List Loc}
     {m : Nat} (hm : FR ≤ m) (hρ : SlotsBelow ρ m)
-    (sym : String) (nr : Bool) (h : REXT + args.wordCount ≤ FR) (x : Nat) (hx : x < m) :
+    (sym : String) (nr : Bool) (cs : Option Nat) (h : REXT + args.wordCount ≤ FR) (x : Nat)
+    (hx : x < m) :
     withinB (extArgs args ρ REXT).1 m = true ∧
-    withinB (.ext sym nr x (extArgs args ρ REXT).2) m = true := by
+    withinB (.ext sym nr x (extArgs args ρ REXT).2 cs) m = true := by
   obtain ⟨h1, h2⟩ := extArgs_within args hm hρ REXT h
   refine ⟨h1, ?_⟩
   simp only [withinB, List.all_eq_true, Bool.and_eq_true, decide_eq_true_eq]
@@ -1019,7 +1020,7 @@ theorem within_ext {sig : ExtSig} (args : EArgs Γ sig.params)
   intro tm ρ n d m hm hρ hw
   simp only [Exp.memOk, Bool.and_eq_true, decide_eq_true_eq, Exp.slotNeed] at h hm
   have hm' : FR ≤ m := by omega
-  have hx := fun x (hx : x < m) => Flat.ext_within args hm' hρ sig.sym sig.noreturn
+  have hx := fun x (hx : x < m) => Flat.ext_within args hm' hρ sig.sym sig.noreturn sig.flatC
     (by simp only [REXT, FR] at h ⊢; omega) x hx
   simp only [lowerM]; split
   · rename_i k
@@ -1035,7 +1036,7 @@ theorem within_extMut {sig : ExtSig} {u : Ty} (args : EArgs Γ sig.params) (k : 
   intro tm ρ n d m hm hρ hw
   simp only [Exp.memOk, Bool.and_eq_true, decide_eq_true_eq, Exp.slotNeed] at h hm
   have hm' : FR ≤ m := by split at hm <;> omega
-  have hx := fun x (hx : x < m) => Flat.ext_within args hm' hρ sig.sym sig.noreturn
+  have hx := fun x (hx : x < m) => Flat.ext_within args hm' hρ sig.sym sig.noreturn sig.flatC
     (by simp only [REXT, FR] at h ⊢; omega) x hx
   simp only [lowerM]; split
   · rename_i hb; simp only [hb, ↓reduceIte] at hm

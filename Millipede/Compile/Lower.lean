@@ -751,6 +751,14 @@ def placeCheck {Γ : List Ty} : {t : Ty} → Place Γ t → List Loc → Option 
 
 /-! ## Extern arguments -/
 
+/-- The C field of the Flat call of extern `sig`: `none` for a system call, and for a C function
+its declared stack in bytes, or `0` when the declaration gives none. -/
+def _root_.Millipede.ExtSig.flatC (sig : ExtSig) : Option Nat := sig.c.map fun x => x.stack.getD 0
+
+/-- The Flat call counts the stack that Core counts at the call. -/
+@[simp] theorem _root_.Millipede.ExtSig.flatC_getD (sig : ExtSig) : sig.flatC.getD 0 = sig.cStack := by
+  unfold ExtSig.flatC ExtSig.cStack; cases sig.c <;> rfl
+
 /-- Load the arguments of an extern call into `REXT, REXT + 1, …` and build its argument list. A
 word takes one slot, and a slice `a[lo..lo+len]` takes two, the address of element `lo` and the
 length. -/
@@ -2014,17 +2022,17 @@ def lowerM : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Tl → List Loc →
     let r := extArgs args ρ REXT
     .seq (.tick (.ext args.depth args.slices)) (.seq r.1
       (match tm with
-       | .word k => .seq (.ext sig.sym sig.noreturn k r.2) .skip
-       | _ => .seq (.ext sig.sym sig.noreturn RX r.2) (.store .w64 (.slot BP) (UInt64.ofNat d) (.slot RX))))
+       | .word k => .seq (.ext sig.sym sig.noreturn k r.2 sig.flatC) .skip
+       | _ => .seq (.ext sig.sym sig.noreturn RX r.2 sig.flatC) (.store .w64 (.slot BP) (UInt64.ofNat d) (.slot RX))))
   | _, _, .extMut sig args k, tm, ρ, n, d =>
     -- the result word goes to `n`, the continuation's variable, or to its frame slot; the slice is
     -- written in place
     let r := extArgs args ρ REXT
     .seq (.tick (.ext args.depth args.slices)) (.seq r.1
       (if k.slotBind then
-        .seq (.ext sig.sym sig.noreturn (FR + slotsIn ρ) r.2)
+        .seq (.ext sig.sym sig.noreturn (FR + slotsIn ρ) r.2 sig.flatC)
           (lowerM k tm.up (.slot n (FR + slotsIn ρ) 1 :: ρ) (n + 8) d)
-      else .seq (.ext sig.sym sig.noreturn RX r.2)
+      else .seq (.ext sig.sym sig.noreturn RX r.2 sig.flatC)
         (.seq (.store .w64 (.slot BP) (UInt64.ofNat n) (.slot RX))
           (lowerM k tm.up (.own n :: ρ) (n + 8) d))))
   | _, _, .mk (ps := ps) (t := t) c args, tm, ρ, _, d =>
@@ -2258,10 +2266,10 @@ def _root_.Millipede.Exp.memOk : {Γ : List Ty} → {t : Ty} → Exp [] Γ t →
   | _, _, .ok _ => true
   | _, _, .err _ => true
   | _, _, .match_ _ eE eO => eE.memOk && eO.memOk
-  | _, _, .ext sig args =>
-    sig.c.isNone && args.noOut && args.memOk && decide (args.wordCount ≤ FR - REXT)
-  | _, _, .extMut sig args k =>
-    sig.c.isNone && args.oneOut && args.memOk && decide (args.wordCount ≤ FR - REXT) && k.memOk
+  | _, _, .ext _ args =>
+    args.noOut && args.memOk && decide (args.wordCount ≤ FR - REXT)
+  | _, _, .extMut _ args k =>
+    args.oneOut && args.memOk && decide (args.wordCount ≤ FR - REXT) && k.memOk
   | _, _, .mk _ _ => true
   | _, _, .read p => p.memOk
   | _, _, .assign p _ k => p.memOk && k.memOk
@@ -2299,10 +2307,6 @@ def _root_.Millipede.RArgs.memWhy {Γ : List Ty} : {ps os : List Ty} → RArgs �
     else some "a reference argument that is a non-contiguous place (a selector under a slice or a \
         pair `p[i], p[j]`, or a slice or pair of one)"
 
-/-- The refusal of a call of the C function `sym`. -/
-def cCallMsg (sym : String) : String :=
-  s!"a call of the C function `{sym}`: calls of C functions are not yet compiled"
-
 /-- The first construct of a term that the pipeline refuses, or `none`. -/
 def _root_.Millipede.Exp.memWhy : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Option String
   | _, _, .atom _ => none
@@ -2313,16 +2317,14 @@ def _root_.Millipede.Exp.memWhy : {Γ : List Ty} → {t : Ty} → Exp [] Γ t �
   | _, _, .ok _ => none
   | _, _, .err _ => none
   | _, _, .match_ _ eE eO => eE.memWhy <|> eO.memWhy
-  | _, _, .ext sig args =>
-    if sig.c.isSome then some (cCallMsg sig.sym)
-    else if !args.noOut then some "a plain extern call with a mutable slice (use the extMut form)"
+  | _, _, .ext _ args =>
+    if !args.noOut then some "a plain extern call with a mutable slice (use the extMut form)"
     else if !args.memOk then some "an extern buffer that is a slice of a non-contiguous place"
     else if !decide (args.wordCount ≤ FR - REXT) then
       some "an extern call with more argument words than the scratch frame holds (FR - REXT)"
     else none
-  | _, _, .extMut sig args k =>
-    if sig.c.isSome then some (cCallMsg sig.sym)
-    else if !args.oneOut then
+  | _, _, .extMut _ args k =>
+    if !args.oneOut then
       some "an extern call writing memory whose output buffers are not exactly one mutable slice"
     else if !args.memOk then some "an extern buffer that is a slice of a non-contiguous place"
     else if !decide (args.wordCount ≤ FR - REXT) then

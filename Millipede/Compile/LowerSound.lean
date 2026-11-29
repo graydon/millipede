@@ -59,10 +59,10 @@ theorem lowerM_sound (κ : CostModel) (ω : Oracle) {Γ : List Ty} {t : Ty} (e :
     exact msound_match s eE eO (ihE hp.1) (ihO hp.2)
   | ext sig args =>
     simp only [Exp.memOk, Bool.and_eq_true, decide_eq_true_eq] at hp
-    exact msound_ext sig args hp.1.1.2 hp.1.2 hp.2
+    exact msound_ext sig args hp.1.1 hp.1.2 hp.2
   | extMut sig args k ih =>
     simp only [Exp.memOk, Bool.and_eq_true, decide_eq_true_eq] at hp
-    exact msound_extMut sig args k hp.1.1.1.2 hp.1.1.2 hp.1.2 (ih hp.2)
+    exact msound_extMut sig args k hp.1.1.1 hp.1.1.2 hp.1.2 (ih hp.2)
   | callB name body args ih => exact msound_call name body args (ih hp)
   | mk c args => exact msound_mk c args
   | read p => cases p <;> first | exact msound_read_pair2 _ _ _ hp | exact msound_read _ hp

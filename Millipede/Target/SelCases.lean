@@ -161,9 +161,9 @@ structure Cases (D : Selector A) : Prop where
   /-- A `tick` is selected to no code and costs nothing. -/
   tick : ∀ i pc fn t, cnt i pc fn (.tick t) = 0 ∧
     ∀ i pc b d, D.instr P i pc fn (.tick t) = .ok (b, d) → b = []
-  /-- Every extern call the selector accepts has one of the five shapes. -/
-  ext : ∀ i pc fn sym nr x args b d, D.instr P i pc fn (.ext sym nr x args) = .ok (b, d) →
-    ExtShape sym nr args
+  /-- Every extern call the selector accepts is a system call of one of the five shapes. -/
+  ext : ∀ i pc fn sym nr x args cs b d, D.instr P i pc fn (.ext sym nr x args cs) = .ok (b, d) →
+    cs = none ∧ ExtShape sym nr args
 
 end Statements
 
@@ -301,8 +301,9 @@ theorem Cases.step {asm : Asm.Assembler A} (hl : asm.Laws) {D : Selector A}
   | jcmp cs l => exact mono h.jcmp ⟨cs, l, rfl⟩
   | call g args d => exact mono h.call ⟨g, args, d, rfl⟩
   | ret => exact mono h.ret rfl
-  | ext sym nr x args =>
-    rcases h.ext _ _ _ _ _ _ _ _ _ hsi with ⟨o, rfl, rfl, rfl⟩ | ⟨o, bs, rfl, rfl, rfl⟩ |
+  | ext sym nr x args cs =>
+    obtain ⟨rfl, hsh⟩ := h.ext _ _ _ _ _ _ _ _ _ _ hsi
+    rcases hsh with ⟨o, rfl, rfl, rfl⟩ | ⟨o, bs, rfl, rfl, rfl⟩ |
       ⟨o, p, l, rfl, rfl, rfl⟩ | ⟨o, rfl, rfl, rfl⟩ | ⟨o, p, l, rfl, rfl, rfl⟩
     · exact mono h.exit ⟨x, o, rfl⟩
     · exact mono h.write ⟨x, o, bs, rfl⟩

@@ -80,7 +80,7 @@ def instrOk (ins : InsCount) (rl : Nat → Nat) (κ : CostModel) (N : Cert) (i p
         decide (0 ≤ (rl g : Int) + w)
     | _, _ => false
   | .ret => decide ((ins i pc fn instr : Int) ≤ v + fn.ret.length)
-  | .ext _ nr _ _ =>
+  | .ext _ nr _ _ _ =>
     if nr then decide ((ins i pc fn instr : Int) ≤ v) else succOk N i (pc + 1) v (ins i pc fn instr)
   | .tick t =>
     match N i (pc + 1) with
@@ -149,7 +149,7 @@ def need (ins : InsCount) (rl : Nat → Nat) (κ : CostModel) (T : Table) (i pc 
     | some e, some w => some ((ins i pc fn instr : Int) + e + rl g + w)
     | _, _ => none
   | .ret => some ((ins i pc fn instr : Int) - fn.ret.length)
-  | .ext _ nr _ _ => if nr then some (ins i pc fn instr) else addI (ins i pc fn instr) (T.get i (pc + 1))
+  | .ext _ nr _ _ _ => if nr then some (ins i pc fn instr) else addI (ins i pc fn instr) (T.get i (pc + 1))
   | .tick t => addI ((ins i pc fn instr : Int) - t.cost κ) (T.get i (pc + 1))
   | _ => addI (ins i pc fn instr) (T.get i (pc + 1))
 

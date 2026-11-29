@@ -177,7 +177,7 @@ def AccIn (L : Span) (s : State) : Prop :=
     L.lo ≤ (a.eval s.frame + off).toNat ∧ (a.eval s.frame + off).toNat + w.bytes ≤ L.hi
   | .store w a off _ =>
     L.lo ≤ (a.eval s.frame + off).toNat ∧ (a.eval s.frame + off).toNat + w.bytes ≤ L.hi
-  | .ext _ _ _ args => ExtAccIn L s.frame args
+  | .ext _ _ _ args _ => ExtAccIn L s.frame args
   | _ => True
 
 /-- `s'` is reachable from `s` with the data region at `L.base`, and every state of the run before

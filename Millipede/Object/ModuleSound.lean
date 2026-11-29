@@ -127,6 +127,29 @@ theorem keepOk_of_fc {P : Lin.Prog} {keep : Nat → Bool}
       simpa using this
     | _ => rfl
 
+/-- No function of the modules' allocated code calls a C function that declares a stack, since
+each module refuses one. -/
+theorem Run.noCCalls (R : Run T o srcs outs pss) : noCCalls (funsP srcs pss) = true := by
+  simp only [funsP, renumber, Mod.noCCalls, List.all_eq_true, List.mem_flatMap, List.mem_map]
+  rintro _ ⟨⟨⟨s, own⟩, ⟨_, at_⟩⟩, hmem, ⟨g, n⟩, hg, rfl⟩
+  have hown : (s, own) ∈ srcs.zip (pss.map (·.p)) := (List.of_mem_zip hmem).1
+  obtain ⟨m, hm⟩ := List.mem_iff_getElem?.1 hown
+  rw [List.getElem?_zip_eq_some] at hm
+  obtain ⟨hs, hp⟩ := hm
+  rw [List.getElem?_map] at hp
+  obtain ⟨ps, hps, rfl⟩ := Option.map_eq_some_iff.1 hp
+  obtain ⟨out, ho⟩ : ∃ out, outs[m]? = some out := by
+    have : m < srcs.length := (List.getElem?_eq_some_iff.1 hs).1
+    exact ⟨_, List.getElem?_eq_getElem (by rw [R.hOuts.length]; exact this)⟩
+  have hc := (R.run m s out ps hs ho hps).noC
+  simp only [Mod.noCCalls, List.all_eq_true] at hc
+  have hgc := hc g (List.of_mem_zip hg).1
+  simp only [Lin.Fn.renN, List.all_map, List.all_eq_true, Function.comp, beq_iff_eq] at hgc ⊢
+  intro ins hins
+  obtain ⟨ins₀, h₀, rfl⟩ := List.mem_map.1 hins
+  have := hgc ins₀ h₀
+  cases ins₀ <;> simp_all [Lin.Instr.ren, Lin.Instr.cStack]
+
 /-- What the link of the modules that `compileAll` compiled ran, when the module that holds the
 entry comes last. It marks a set of functions `keep` that passes the check of `Lin.keepOk`, so
 the program the modules make together pruned to `keep` refines it, and for every selection of
@@ -168,7 +191,7 @@ theorem Run.link (R : Run T o srcs outs pss) {s : Src} (hlast : srcs.getLast? = 
     (combined srcs).1.main = keep at hkf hnames hlink
   have hk : Lin.keepOk { (combined srcs).1 with funs := funsP srcs pss } keep = true :=
     keepOk_of_fc hkf
-  rw [stackOf_eq _ { (combined srcs).1 with funs := funsP srcs pss },
+  rw [stackOf_eq _ { (combined srcs).1 with funs := funsP srcs pss } R.noCCalls,
     ← (Lin.keepOnly_renum hk).stackBytes_eq] at hlink
   have hflat : (outs.flatMap (·.exports)).map (·.name) = (fnsOf outs).map (·.1.name) :=
     (fnsOf_names hcl).symm

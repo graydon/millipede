@@ -157,8 +157,10 @@ inductive Stmt where
   and its own callees use, which the semantics does not consult either. -/
   | call (name : String) (frame : Nat) (mem : Nat) (body : Stmt) (ret : List Operand) (args : List Operand)
       (dst : Nat)
-  /-- An extern call, whose result word goes to slot `x`. -/
-  | ext (sym : String) (noreturn : Bool) (x : Nat) (args : List ExtArg)
+  /-- An extern call, whose result word goes to slot `x`. `c` is `none` for a system call and
+  `some n` for a call of a C function that uses at most `n` bytes of stack, counted from the stack
+  pointer at the call. The semantics does not consult `c`. -/
+  | ext (sym : String) (noreturn : Bool) (x : Nat) (args : List ExtArg) (c : Option Nat := none)
   /-- Pays for one Core construct. -/
   | tick (t : Tick)
   /-- `x := D`, the address of the data region, which the semantics takes as a parameter. -/
@@ -337,7 +339,7 @@ def exec1 (κ : CostModel) (D : UInt64) (ω : Oracle) (s : State) : State :=
   | .call _ _ _ body ret args d, k =>
     { s with cur := body, kont := .ret ret d s.frame :: k,
              frame := Frame.ofList (args.map (Operand.eval s.frame)) }
-  | .ext sym nr x args, _ =>
+  | .ext sym nr x args _, _ =>
     let r := extRun ω sym nr args s.frame s.mem s.world
     { s with cur := .skip, frame := s.frame.set x r.1, mem := r.2.1, world := r.2.2 }
   | .tick t, _ => { s with cur := .skip, clock := s.clock + t.cost κ }
@@ -437,7 +439,7 @@ def Stmt.Within : Stmt → Nat → Prop
   | .while p c b, n => p.Within n ∧ OpsBelow [c] n ∧ b.Within n
   | .call _ fr _ body ret args d, n =>
     body.Within fr ∧ OpsBelow ret fr ∧ args.length ≤ fr ∧ OpsBelow args n ∧ d + ret.length ≤ n
-  | .ext _ _ x args, n => x < n ∧ (∀ o, ExtArg.word o ∈ args → OpsBelow [o] n) ∧
+  | .ext _ _ x args _, n => x < n ∧ (∀ o, ExtArg.word o ∈ args → OpsBelow [o] n) ∧
     (∀ a l, ExtArg.mem a l ∈ args → OpsBelow [a, l] n) ∧
     ∀ a l, ExtArg.outMem a l ∈ args → OpsBelow [a, l] n
   | .tick _, _ => True

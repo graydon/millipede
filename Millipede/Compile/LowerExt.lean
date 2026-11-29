@@ -427,7 +427,7 @@ theorem ext_reach {Γ : List Ty} (sig : ExtSig) (args : EArgs Γ sig.params)
     (rest : Stmt) (K : List Kont) (c : Nat) :
     ∃ f₁ : Frame, f₁ BP = f BP ∧ (∀ y, FR ≤ y → f₁ y = f y) ∧
       ReachL κ ω L ⟨.seq (.tick (.ext args.depth args.slices)) (.seq (extArgs args ρ REXT).1
-          (.seq (.ext sig.sym sig.noreturn x (extArgs args ρ REXT).2) rest)), K, f, h, w, c⟩
+          (.seq (.ext sig.sym sig.noreturn x (extArgs args ρ REXT).2 sig.flatC) rest)), K, f, h, w, c⟩
         ⟨.skip, .seq rest :: K, f₁.set x (Exp.exec ω .nil κ .nil .copy (.ext sig args) env w).val, h,
           (Exp.exec ω .nil κ .nil .copy (.ext sig args) env w).world, c + (Exp.exec ω .nil κ .nil .copy (.ext sig args) env w).steps⟩ := by
   have hb := H.nU; have hbL := H.nL
@@ -536,7 +536,7 @@ theorem msound_extMut {Γ : List Ty} {u : Ty} (sig : ExtSig) (args : EArgs Γ si
       a.set env (vwrite (a.get env) (lo.denote env).toNat bs) := by rw [hfill, hbs']
   -- the call, from the tick to the state after the extern, with its word in slot `x`
   have hreach : ∀ (x : Nat) (rest : Stmt), ReachL κ ω L ⟨.seq (.tick (.ext args.depth args.slices))
-        (.seq (extArgs args ρ REXT).1 (.seq (.ext sig.sym sig.noreturn x (extArgs args ρ REXT).2)
+        (.seq (extArgs args ρ REXT).1 (.seq (.ext sig.sym sig.noreturn x (extArgs args ρ REXT).2 sig.flatC)
           rest)), kk, f, h, w, c⟩
       ⟨.skip, .seq rest :: kk, f₁.set x q.1.result, wr h (placeA a S env + (lo.denote env).toNat) bs,
         q.2, c + (κ.ext + args.cost κ)⟩ := by

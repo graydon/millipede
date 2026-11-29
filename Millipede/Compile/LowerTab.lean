@@ -191,9 +191,9 @@ def lowerTA (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → SBT 
     let r := extArgs args ρ REXT
     seqM (emitM (.tick (.ext args.depth args.slices))) (seqM (emitM r.1)
       (if an.b 0 then
-        seqM (emitM (.ext sig.sym sig.noreturn (FR + sρ) r.2))
+        seqM (emitM (.ext sig.sym sig.noreturn (FR + sρ) r.2 sig.flatC))
           (lowerTA T k (an.c 0) tm.up (.slot n (FR + sρ) 1 :: ρ) (Loc.nw (.slot n (FR + sρ) 1) + sρ) (n + 8) d)
-      else seqM (emitM (.ext sig.sym sig.noreturn RX r.2))
+      else seqM (emitM (.ext sig.sym sig.noreturn RX r.2 sig.flatC))
         (seqM (emitM (.store .w64 (.slot BP) (UInt64.ofNat n) (.slot RX)))
           (lowerTA T k (an.c 0) tm.up (.own n :: ρ) (Loc.nw (.own n) + sρ) (n + 8) d))))
   | _, _, .assign (t := t) p a k, an, tm, ρ, sρ, n, d =>

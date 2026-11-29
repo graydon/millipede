@@ -172,7 +172,10 @@ theorem x64_selInstr_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv'
     split
     · erw [x64_abiRet_ren, x64_abiRet_ren]; simp only [X64.abiRet, H.abiSaveList_eq, abiW_renN]; rfl
     · simp only [x64_retBlock_ren]; rfl
-  | ext s nr y as =>
+  | ext s nr y as cs =>
+    cases cs with
+    | some _ => simp [X64.selInstr, X64.selInstrArr, Sel.jumpLabel, Lin.Instr.ren, Except.map]
+    | none =>
     simp only [X64.selInstr, X64.selInstrArr, Sel.jumpLabel, Lin.Instr.ren]
     split <;> (try split) <;> (try split) <;>
       simp [Except.map, renB, X64.SI.ren, Asm.Ref.ren, hdat, X64.memAddrR]
@@ -274,7 +277,11 @@ theorem a64_selInstr_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv'
       simp only [RegAlloc.A64Reg.abiRet, H.abiSaveList_eq, leafRa_renN]; rfl
     · erw [a64_retBlock_ren, a64_retBlock_ren]
       simp only [Sel.CallOps.retBlock, RegAlloc.A64Reg.calls_leaf, leafRa_renN]; rfl
-  | ext s nr y as =>
+  | ext s nr y as cs =>
+    cases cs with
+    | some _ => simp [RegAlloc.A64Reg.selInstr, RegAlloc.A64Reg.selInstrArr, Sel.jumpLabel,
+        Lin.Instr.ren, Except.map]
+    | none =>
     simp only [RegAlloc.A64Reg.selInstr, RegAlloc.A64Reg.selInstrArr, Sel.jumpLabel, Lin.Instr.ren]
     split <;> (try split) <;> simp [Except.map, renB, Asm.WSI.ren, Asm.Ref.ren, hdat,
       RegAlloc.A64Reg.memAddrR, A64.symAddr]

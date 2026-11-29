@@ -25,8 +25,8 @@ def memOkT (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → FM St
   | _, _, .ite _ e₁ e₂ => FM.bind2 (· && ·) (memOkT T e₁) (memOkT T e₂)
   | _, _, .callB name body _ => FM.callee T name name (memOkT T body)
   | _, _, .match_ _ eE eO => FM.bind2 (· && ·) (memOkT T eE) (memOkT T eO)
-  | _, _, .extMut sig args k =>
-    FM.map (fun x => sig.c.isNone && args.oneOut && args.memOk && decide (args.wordCount ≤ FR - REXT) && x)
+  | _, _, .extMut _ args k =>
+    FM.map (fun x => args.oneOut && args.memOk && decide (args.wordCount ≤ FR - REXT) && x)
       (memOkT T k)
   | _, _, .assign p _ k => FM.map (p.memOk && ·) (memOkT T k)
   | _, _, .case (t := t) _ _ eP eQ =>

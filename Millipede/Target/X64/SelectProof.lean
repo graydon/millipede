@@ -2176,6 +2176,8 @@ structure PlatOk (pl : Plat) : Prop where
         .ok (b, d)) →
     ∀ n, n ≤ P.mem → pl.lenOk n
   len_one : pl.lenOk 1
+  /-- The platform refuses calls of C functions. -/
+  noC : pl.cCalls = false := by rfl
 
 /-- Linux's `syscall` satisfies `PlatOk`. -/
 theorem platOk_linux : PlatOk {} where

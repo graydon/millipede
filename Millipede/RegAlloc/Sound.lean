@@ -267,7 +267,8 @@ theorem Passed.stackBytes_le {F : Nat → Lin.Fn → Lin.Fn → Bool} {φ φ' : 
     (hc : Passed P P' F)
     (hF : ∀ i fn fn', P.funs[i]? = some fn → P'.funs[i]? = some fn' → F i fn fn' = true →
       φ'.frame fn'.frame ≤ φ.frame fn.frame ∧
-      ∀ g args' d', Instr.call g args' d' ∈ fn'.code → ∃ args d, Instr.call g args d ∈ fn.code) :
+      (∀ g args' d', Instr.call g args' d' ∈ fn'.code → ∃ args d, Instr.call g args d ∈ fn.code) ∧
+      ∀ ins' ∈ fn'.code, 0 < ins'.cStack → ∃ ins ∈ fn.code, ins'.cStack ≤ ins.cStack) :
     P'.stackBytes φ' ≤ P.stackBytes φ :=
   stackBytes_le_of hc.main hc.len fun i fn fn' hf hf' => by
     obtain ⟨fn'', hf'', hok⟩ := hc.fn i fn hf
@@ -450,9 +451,9 @@ theorem step_sim (hc : Checked P P' maps) {κ : CostModel} {D : UInt64} {ω : Or
         rw [opsOk_eval hA hins]
         refine hW _ ?_
         simp [RegAlloc.retLen, hf]
-  case ext.ext sym nr x args sym' nr' x' args' =>
+  case ext.ext sym nr x args c sym' nr' x' args' c' =>
     subst hex
-    obtain ⟨⟨⟨hsy, hnr⟩, ha⟩, hd⟩ := hins
+    obtain ⟨⟨⟨⟨hsy, hnr⟩, -⟩, ha⟩, hd⟩ := hins
     subst hsy hnr
     refine ⟨_, rfl, ?_⟩
     rw [extRun_eq hA ω sym nr s.mem s.world ha]
@@ -479,12 +480,27 @@ theorem call_of_target {i : Nat} {fn fn' : Lin.Fn} (h : fnOk (retLen P) maps i f
   rename_i g₀ args d
   exact ⟨args, d, h2.1.1 ▸ hi ▸ List.getElem_mem hlt⟩
 
+/-- Every C call of the target code declares the stack of the source's C call at its position. -/
+theorem cStack_of_target {i : Nat} {fn fn' : Lin.Fn} (h : fnOk (retLen P) maps i fn fn' = true)
+    {ins' : Instr} (hm : ins' ∈ fn'.code) : ∃ ins ∈ fn.code, ins'.cStack ≤ ins.cStack := by
+  obtain ⟨-, hl, hk⟩ := fnOk_spec h
+  obtain ⟨pc, hpc⟩ := List.mem_iff_getElem?.1 hm
+  have hlt : pc < fn.code.length := by
+    rw [← hl]; exact (List.getElem?_eq_some_iff.1 hpc).1
+  obtain ⟨ins'', h1, h2⟩ := hk pc _ (List.getElem?_eq_getElem hlt)
+  rw [hpc] at h1; cases h1
+  refine ⟨_, List.getElem_mem hlt, ?_⟩
+  cases ins' <;> simp only [Lin.Instr.cStack, Nat.zero_le]
+  cases hi : fn.code[pc] <;> rw [hi] at h2 <;> simp [instrOk] at h2
+  simp_all [Lin.Instr.cStack]
+
 /-- The allocated program's static stack bound, counted in the words of `(k, c)`, is at most the
 source's, for every frame model. -/
 theorem check_stackBytes {k c : Nat} (h : check P P' maps = true) (hF : frameOk k c P P' = true)
     (φ : FrameModel) : P'.stackBytes (φ.words k c) ≤ P.stackBytes φ := by
   exact (checked_of h).stackBytes_le fun _ _ _ hf hf' hok =>
-    ⟨φ.mono (frameOk_spec hF hf hf'), fun _ _ _ hm => call_of_target hok hm⟩
+    ⟨φ.mono (frameOk_spec hF hf hf'), fun _ _ _ hm => call_of_target hok hm,
+      fun _ hm _ => cStack_of_target hok hm⟩
 
 theorem opsBelow_sound {ops : List Operand} {n : Nat} (h : opsBelow ops n = true) :
     Lin.OpsBelow ops n := by
@@ -512,7 +528,7 @@ theorem instrWf_sound {Q : Prog} {i fr len : Nat} {ins : Instr} (h : instrWf (Q.
       simp only [Bool.and_eq_true, decide_eq_true_eq] at hr
       exact ⟨gf, hgf, hr⟩
     · cases hr
-  case ext sym nr x args =>
+  case ext sym nr x args _ =>
     obtain ⟨hx, ha⟩ := h
     simp only [List.all_eq_true] at ha
     refine ⟨hx, fun o ho => ?_, fun a l ho => ?_, fun a l ho => ?_⟩

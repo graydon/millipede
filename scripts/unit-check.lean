@@ -14,9 +14,9 @@ def swapImm (a b : UInt64) : Flat.Tab.Stmt → Flat.Tab.Stmt
   | .ite c x y => .ite c (swapImm a b x) (swapImm a b y)
   | .while x c y => .while (swapImm a b x) c (swapImm a b y)
   | .mov x (.imm w) => .mov x (.imm (if w = a then b else w))
-  | .ext sym nr x args => .ext sym nr x (args.map fun
+  | .ext sym nr x args c => .ext sym nr x (args.map fun
       | .word (.imm w) => .word (.imm (if w = a then b else w))
-      | arg => arg)
+      | arg => arg) c
   | s => s
 
 /-- The program with `swapImm a b` applied to its main statement and to every function's body. -/

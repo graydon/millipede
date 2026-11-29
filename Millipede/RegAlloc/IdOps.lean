@@ -87,10 +87,13 @@ theorem stackBytes_idOps (φ : FrameModel) (P : Prog) : (idOps P).stackBytes φ 
   refine stackBytes_le_of rfl (by simp [idOps]) fun i fn fn' hf hf' => ?_
   simp only [idOps, List.getElem?_map, hf, Option.map_some, Option.some.injEq] at hf'
   subst hf'
-  refine ⟨Nat.le_refl _, fun g a d hm => ⟨a, d, ?_⟩⟩
-  obtain ⟨i, hi, he⟩ := List.mem_map.1 hm
-  unfold idOp at he
-  split at he <;> (try split at he) <;> cases he <;> exact hi
+  refine ⟨Nat.le_refl _, fun g a d hm => ⟨a, d, ?_⟩, fun ins' hm _ => ?_⟩
+  · obtain ⟨i, hi, he⟩ := List.mem_map.1 hm
+    unfold idOp at he
+    split at he <;> (try split at he) <;> cases he <;> exact hi
+  · obtain ⟨i, hi, rfl⟩ := List.mem_map.1 hm
+    refine ⟨i, hi, ?_⟩
+    unfold idOp; split <;> (try split) <;> simp_all [Lin.Instr.cStack]
 
 theorem wf_idOp {P : Prog} {i fr len : Nat} {ins : Instr} (h : ins.Wf P i fr len) :
     (idOp ins).Wf (idOps P) i fr len := by

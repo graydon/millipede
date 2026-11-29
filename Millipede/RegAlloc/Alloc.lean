@@ -110,7 +110,7 @@ def info (rl : Nat → Nat) (fn : Lin.Fn) (entry : Nat → List Nat) (pc : Nat) 
   | .call g args d => ((entry g).flatMap (fun y => opSlots (args.getD y (.imm 0))),
       (List.range (rl g)).map (d + ·), [pc + 1])
   | .ret => (fn.ret.flatMap opSlots, [], [])
-  | .ext _ _ x args => (args.flatMap extSlots, [x], [pc + 1])
+  | .ext _ _ x args _ => (args.flatMap extSlots, [x], [pc + 1])
   | .tick _ => ([], [], [pc + 1])
   | .base x => ([], [x], [pc + 1])
 
@@ -222,7 +222,7 @@ def rewrite (rl : Nat → Nat) (fn : Lin.Fn) (frame : Nat) (maps : Array LocMap)
         | some (y, _) => ren (M pc) (args.getD y (.imm 0))
         | none => .imm 0
       .call g args' (if rl g = 0 then 0 else defLoc pc d)
-    | .ext sym nr x args => .ext sym nr (defLoc pc x) (args.map (renExt (M pc)))
+    | .ext sym nr x args c => .ext sym nr (defLoc pc x) (args.map (renExt (M pc))) c
     | .base x => .base (defLoc pc x)
     | i => i
   { fn with frame := frame, code := code, ret := fn.ret.map (ren (M retPc)) }
@@ -447,7 +447,7 @@ def allocFn (rl : Nat → Nat) (cl : Classes) (noC : Bool) (fn : Lin.Fn) (entryL
       | .ret => fn.ret.zipIdx.filterMap fun (o, i) => match o with
         | .slot y => some (y, cl.resReg i)
         | _ => none
-      | .ext _ _ _ args => (args.zipIdx.map fun (a, i) => match a with
+      | .ext _ _ _ args _ => (args.zipIdx.map fun (a, i) => match a with
         | .word (.slot y) => [(y, cl.argReg i)]
         | .mem _ (.slot y) => [(y, cl.argReg (i + 1))]
         | .outMem _ (.slot y) => [(y, cl.argReg (i + 1))]

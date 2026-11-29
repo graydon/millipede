@@ -776,17 +776,17 @@ def lowerMA : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → SBT → Tl → Lis
     let r := extArgs args ρ REXT
     .seq (.tick (.ext args.depth args.slices)) (.seq r.1
       (match tm with
-       | .word k => .seq (.ext sig.sym sig.noreturn k r.2) .skip
-       | _ => .seq (.ext sig.sym sig.noreturn RX r.2) (.store .w64 (.slot BP) (UInt64.ofNat d) (.slot RX))))
+       | .word k => .seq (.ext sig.sym sig.noreturn k r.2 sig.flatC) .skip
+       | _ => .seq (.ext sig.sym sig.noreturn RX r.2 sig.flatC) (.store .w64 (.slot BP) (UInt64.ofNat d) (.slot RX))))
   | _, _, .extMut sig args k, an, tm, ρ, sρ, n, d =>
     -- the result word goes to `n`, the continuation's variable, or to its frame slot; the slice is
     -- written in place
     let r := extArgs args ρ REXT
     .seq (.tick (.ext args.depth args.slices)) (.seq r.1
       (if an.b 0 then
-        .seq (.ext sig.sym sig.noreturn (FR + sρ) r.2)
+        .seq (.ext sig.sym sig.noreturn (FR + sρ) r.2 sig.flatC)
           (lowerMA k (an.c 0) tm.up (.slot n (FR + sρ) 1 :: ρ) (Loc.nw (.slot n (FR + sρ) 1) + sρ) (n + 8) d)
-      else .seq (.ext sig.sym sig.noreturn RX r.2)
+      else .seq (.ext sig.sym sig.noreturn RX r.2 sig.flatC)
         (.seq (.store .w64 (.slot BP) (UInt64.ofNat n) (.slot RX))
           (lowerMA k (an.c 0) tm.up (.own n :: ρ) (Loc.nw (.own n) + sρ) (n + 8) d))))
   | _, _, .mk (ps := ps) (t := t) c args, _, tm, ρ, _, _, d =>

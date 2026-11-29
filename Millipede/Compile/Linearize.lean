@@ -66,7 +66,7 @@ def linT : Flat.Tab.Stmt → Nat → List Instr
     linT pre pc ++ [.jz c (pc + pre.len + body.len + 2)] ++ linT body (pc + pre.len + 1) ++
       [.jmp pc]
   | .call g args d, _ => [.call g args d]
-  | .ext sym nr x args, _ => [.ext sym nr x args]
+  | .ext sym nr x args c, _ => [.ext sym nr x args c]
   | .tick t, _ => [.tick t]
   | .base x, _ => [.base x]
 
@@ -89,12 +89,13 @@ theorem linearizeTab_hoist (fp : Flat.Prog) (M : Nat) :
     linearizeTab (Flat.hoist fp) M = linearize fp M := rfl
 
 /-- The stack measure at the Flat level, in bytes under `φ`, of the deepest chain of calls inside
-`s`, where each call counts its declared frame. -/
+`s`, where each call counts its declared frame and a call of a C function its declared stack. -/
 def Stmt.callBytes (φ : FrameModel) : Stmt → Nat
   | .seq a b => max (Stmt.callBytes φ a) (Stmt.callBytes φ b)
   | .ite _ t e => max (Stmt.callBytes φ t) (Stmt.callBytes φ e)
   | .while pre _ body => max (Stmt.callBytes φ pre) (Stmt.callBytes φ body)
   | .call _ fr _ body _ _ _ => φ.frame fr + Stmt.callBytes φ body
+  | .ext _ _ _ _ c => c.getD 0
   | _ => 0
 
 theorem getElem?_of_prefix {α : Type} {xs ys : List α} {i : Nat} {a : α} (h : xs <+: ys)

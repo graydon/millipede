@@ -61,6 +61,7 @@ theorem callMax_mono {acc₁ acc₂ : List Nat} (h : ∀ i, acc₁.getD i 0 ≤ 
   | cons i is ih =>
     cases i with
     | call g _ _ => have := h g; simp only [Lin.callMax]; omega
+    | ext => simp only [Lin.callMax]; omega
     | _ => simpa only [Lin.callMax] using ih
 
 /-- `needsFrom` is monotone in the frame model and the needs before it. -/
@@ -109,21 +110,25 @@ theorem natAt_retLens_eq (P : Prog) : Lin.natAt P.retLens = retLen P := by
 
 theorem callMax_le (acc : List Nat) (B : Nat) :
     ∀ (code : List Lin.Instr), (∀ g args d, Lin.Instr.call g args d ∈ code → acc.getD g 0 ≤ B) →
-      Lin.callMax acc code ≤ B
-  | [], _ => Nat.zero_le _
-  | i :: is, h => by
-    have ih := callMax_le acc B is fun g a d hm => h g a d (List.mem_cons_of_mem _ hm)
+      (∀ ins ∈ code, ins.cStack ≤ B) → Lin.callMax acc code ≤ B
+  | [], _, _ => Nat.zero_le _
+  | i :: is, h, hc => by
+    have ih := callMax_le acc B is (fun g a d hm => h g a d (List.mem_cons_of_mem _ hm))
+      (fun ins hm => hc ins (List.mem_cons_of_mem _ hm))
     cases i <;> simp only [Lin.callMax] <;> try exact ih
-    exact Nat.max_le.2 ⟨h _ _ _ List.mem_cons_self, ih⟩
+    · exact Nat.max_le.2 ⟨h _ _ _ List.mem_cons_self, ih⟩
+    · exact Nat.max_le.2 ⟨hc _ List.mem_cons_self, ih⟩
 
 /-- Rewriting a program's functions makes its stack bound no larger when every function's frame
-costs no more under `φ'` than the original's under `φ`, and every call in the rewritten code calls
-a function that the original code calls. -/
+costs no more under `φ'` than the original's under `φ`, every call in the rewritten code calls
+a function that the original code calls, and every C call in it declares no more stack than some
+C call of the original. -/
 theorem stackBytes_le_of {φ φ' : FrameModel} {P P' : Prog} (hmain : P'.main = P.main)
     (hlen : P'.funs.length = P.funs.length)
     (hfn : ∀ (i : Nat) (fn fn' : Lin.Fn), P.funs[i]? = some fn → P'.funs[i]? = some fn' →
       φ'.frame fn'.frame ≤ φ.frame fn.frame ∧
-      ∀ g args' d', Lin.Instr.call g args' d' ∈ fn'.code → ∃ args d, Lin.Instr.call g args d ∈ fn.code) :
+      (∀ g args' d', Lin.Instr.call g args' d' ∈ fn'.code → ∃ args d, Lin.Instr.call g args d ∈ fn.code) ∧
+      ∀ ins' ∈ fn'.code, 0 < ins'.cStack → ∃ ins ∈ fn.code, ins'.cStack ≤ ins.cStack) :
     P'.stackBytes φ' ≤ P.stackBytes φ := by
   have key : ∀ i, (Lin.needs φ' P'.funs).getD i 0 ≤ (Lin.needs φ P.funs).getD i 0 := by
     intro i
@@ -138,18 +143,22 @@ theorem stackBytes_le_of {φ φ' : FrameModel} {P P' : Prog} (hmain : P'.main = 
       obtain ⟨fn', hf'⟩ : ∃ fn', P'.funs[i]? = some fn' := by
         have : i < P.funs.length := (List.getElem?_eq_some_iff.1 hf).1
         exact ⟨_, List.getElem?_eq_getElem (hlen ▸ this)⟩
-      obtain ⟨h1, hc⟩ := hfn i fn fn' hf hf'
+      obtain ⟨h1, hc, hx⟩ := hfn i fn fn' hf hf'
       simp only [List.getD_eq_getElem?_getD, Lin.needs_get φ _ _ _ hf, Lin.needs_get φ' _ _ _ hf',
         Option.getD_some, Lin.fnNeed]
       have h2 : Lin.callMax ((Lin.needs φ' P'.funs).take i) fn'.code ≤
           Lin.callMax ((Lin.needs φ P.funs).take i) fn.code := by
-        refine callMax_le _ _ _ fun g args' d' hm => ?_
-        obtain ⟨args, d, hm'⟩ := hc g args' d' hm
-        refine Nat.le_trans ?_ (Lin.callMax_ge _ _ g args d hm')
-        simp only [List.getD_eq_getElem?_getD, List.getElem?_take]
-        split
-        · simpa [List.getD_eq_getElem?_getD] using ih g (by omega)
-        · simp
+        refine callMax_le _ _ _ (fun g args' d' hm => ?_) fun ins' hm => ?_
+        · obtain ⟨args, d, hm'⟩ := hc g args' d' hm
+          refine Nat.le_trans ?_ (Lin.callMax_ge _ _ g args d hm')
+          simp only [List.getD_eq_getElem?_getD, List.getElem?_take]
+          split
+          · simpa [List.getD_eq_getElem?_getD] using ih g (by omega)
+          · simp
+        · rcases Nat.eq_zero_or_pos ins'.cStack with h0 | hpos
+          · rw [h0]; exact Nat.zero_le _
+          · obtain ⟨ins, hm', hle⟩ := hx ins' hm hpos
+            exact Nat.le_trans hle (Lin.cStack_le_callMax _ _ _ hm')
       omega
   unfold Lin.Prog.stackBytes; rw [hmain]; exact key _
 
