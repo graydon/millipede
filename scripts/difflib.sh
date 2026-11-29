@@ -97,7 +97,9 @@ run_one() {
     rc=0
     local inp=/dev/null
     [ "$mode" = stdin ] && inp="$tmp/$name.$k.in"
-    got="$(timeout "${RUN_TIMEOUT:-20}" $RUN "$tmp/$name.$k.elf" < "$inp")" || rc=$?
+    # The stderr of `timeout` ("the monitored command dumped core") is dropped: parallel runs share
+    # one results file, and the message is written in pieces that split the `FAIL` lines of the others.
+    got="$(timeout "${RUN_TIMEOUT:-20}" $RUN "$tmp/$name.$k.elf" < "$inp" 2>/dev/null)" || rc=$?
     total=$((total + cases))
     case " $modes " in *" $mode "*) ;; *) modes="$modes $mode" ;; esac
     if [ "$rc" != 0 ] || [ "$got" != "$want" ]; then
