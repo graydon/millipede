@@ -175,6 +175,7 @@ theorem compile_ok {T : Tgt} {o : Compile.Options} {s : Src} {sigs : String → 
   simp only [he, Bool.false_eq_true, ↓reduceIte] at h
   obtain ⟨ps, hp, h⟩ := Link.bind_ok h
   obtain ⟨r, hr, h⟩ := Link.bind_ok h
+  obtain ⟨cs, -, h⟩ := Link.bind_ok h
   cases h
   exact ⟨imps, ps, hi, hp, rfl, rfl, hr, rfl, rfl⟩
 

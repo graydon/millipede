@@ -25,9 +25,10 @@ result words, the bytes of memory and the world at return. `Spec Ctx sg m F` say
 address `m` meets signature `sg` with meaning `F` in every memory that satisfies `Ctx`, which is how
 a module states what the rest of the image must hold, such as the code of the functions it calls.
 
-While the compiler still passes the region base as a hidden argument word after the parameters,
-a signature may say so with `Base.arg`, and the contract then reads the base from that argument
-register.
+The compiler passes the region base as a hidden argument word after the parameters, so the
+signature of a compiled function says so with `Base.arg`, and the contract then reads the base
+from that argument register. C calls such a function through an entry stub, which supplies the
+base and whose contract takes no base from its caller.
 -/
 
 namespace Millipede.Comp.X64

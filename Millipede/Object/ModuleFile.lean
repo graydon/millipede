@@ -282,7 +282,7 @@ theorem decObj_encObj (o : Obj) (r : List UInt8) : decObj (encObj o r) = .ok (o,
 def encOut (m : Mod.Out) (r : List UInt8) : List UInt8 :=
   encStr m.prog (encStr m.name (encStr m.opts (encOpt encForm m.mem
     (encList encSig m.imports (encList encSig m.exports (encList (encList encStr) m.calls
-    (encList encObj m.fobjs (encObj m.dobj (encOpt encInfo m.info r)))))))))
+    (encList encObj m.fobjs (encObj m.dobj (encList encObj m.cobjs (encOpt encInfo m.info r))))))))))
 
 /-- Reads a compiled module's fields. -/
 def decOut : Dec Mod.Out :=
@@ -290,9 +290,9 @@ def decOut : Dec Mod.Out :=
   Dec.bind (decOpt decForm) fun mem =>
   Dec.bind (decList decSig) fun imports => Dec.bind (decList decSig) fun exports =>
   Dec.bind (decList (decList decStr)) fun calls => Dec.bind (decList decObj) fun fobjs =>
-  Dec.bind decObj fun dobj =>
+  Dec.bind decObj fun dobj => Dec.bind (decList decObj) fun cobjs =>
   Dec.bind (decOpt decInfo) fun info =>
-  Dec.pure { prog, name, opts, mem, imports, exports, calls, fobjs, dobj, info }
+  Dec.pure { prog, name, opts, mem, imports, exports, calls, fobjs, dobj, cobjs, info }
 
 theorem decOut_encOut (m : Mod.Out) (r : List UInt8) : decOut (encOut m r) = .ok (m, r) := by
   simp [decOut, encOut, Dec.bind, decStr_encStr, decObj_encObj,
@@ -306,7 +306,7 @@ theorem decOut_encOut (m : Mod.Out) (r : List UInt8) : decOut (encOut m r) = .ok
 /-! ## Files -/
 
 /-- The version of the three formats. -/
-def version : Nat := 6
+def version : Nat := 7
 
 /-- A file of kind `tag`: the magic bytes `MP`, the tag, a zero byte, the version and the value
 `enc` writes. -/

@@ -3,7 +3,9 @@ module
 public import Tests.ElfRel
 public import Millipede.Object.ElfRel.Objects
 public import Millipede.Top.Examples
+public import Tests.Sep.Modular
 meta import Tests.ElfRel
+meta import Tests.Sep.Modular
 meta import Millipede.Object.ElfRel.Objects
 meta import Millipede.Top.Examples
 
@@ -21,7 +23,9 @@ Tests/ElfRel.lean and those of the programs `hello`, `sum` and `revchunks` for b
 `Compile.objLink`, and the emitter checks that `Compile.objects` writes the same bytes. For each
 program it also writes the entry symbol `NAME.entry` and the executable `NAME.mp` that
 Millipede's own linker and ELF writer make from the same object, so the script can compare it
-with what the system linker makes. `consts.txt` lists the constants and relocation types the
+with what the system linker makes. The objects `add2f`, `add2d`, `add2s` and `add2r` are the
+function, the buffers, the entry stub of the x64 module of `add2` from Tests/Sep/Modular.lean and
+a data region for it, which the script links with a C caller of the stub. `consts.txt` lists the constants and relocation types the
 writer uses, by their names in `<elf.h>`.
 
 With `--seeds`, it writes the same files once per seeded bug into `dir/SEED/`, where `none` is no
@@ -147,6 +151,17 @@ def consts : List (String × Nat) :=
     ("R_AARCH64_LDST64_ABS_LO12_NC", (a64.relType (.word (.lo12 3))).getD 0),
     ("R_AARCH64_LDST128_ABS_LO12_NC", (a64.relType (.word (.lo12 4))).getD 0) ]
 
+/-- The objects of the x64 module of `add2` under the standard convention: its function, its
+buffers, its entry stub and a data region of its memory need. -/
+def add2Objs : Except String (List (String × Obj)) := do
+  let o : Compile.Options := { abi := true }
+  let out ← Mod.compile (Mod.x64Tgt o) o (Tests.Sep.Modular.add2Src (Flat.FR + 2)) (fun _ => none)
+  let region ← Asm.assembleObj X64.asm [Sel.memSym]
+    (Mod.regionPart (A := X64.arch) (max 8 ((out.exports.head?.map (·.memNeed)).getD 0)))
+  match out.fobjs, out.cobjs with
+  | [f], [st] => pure [("add2f-x64", f), ("add2d-x64", out.dobj), ("add2s-x64", st), ("add2r-x64", region)]
+  | _, _ => throw "add2: not one function and one stub"
+
 /-- The programs whose objects the script links with the system linker. -/
 def programs : List String := ["hello", "sum", "revchunks"]
 
@@ -158,6 +173,9 @@ def emitWith (dir : System.FilePath) (s : Seed)
   for (name, m, o) in [("mix-x64", x64, mixX64), ("mix-a64", a64, mixA64), ("c-x64", x64, cX64),
       ("c-a64", a64, cA64)] do
     unless ← writeObj dir s m name o do bad := bad + 1
+  match add2Objs with
+  | .ok objs => for (name, o) in objs do unless ← writeObj dir s x64 name o do bad := bad + 1
+  | .error e => IO.println s!"emit add2: {e}"; bad := bad + 1
   for (name, m, o, entry, exe) in progs do
     unless ← writeObj dir s m name o do bad := bad + 1
     IO.FS.writeFile (dir / s!"{name}.entry") (entry ++ "\n")

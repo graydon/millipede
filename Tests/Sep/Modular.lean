@@ -21,7 +21,7 @@ offset or a missing call site in the top module's form, a callee that no module 
 lowered exported memory need are each refused. Under the standard convention a function that
 nothing in its module calls takes its word parameters in the System V argument registers, and a
 function whose parameter is live across a call compiles because its module copies the parameter
-at the function's entry.
+at the function's entry. Such a function gets an entry stub through which C calls it.
 -/
 
 namespace Millipede.Tests.Sep.Modular
@@ -174,6 +174,25 @@ def add2Regs (w : Nat) : Option (List X64.Reg) :=
 -- arrive elsewhere.
 #guard add2Regs (Flat.FR + 2) == some [.rdi, .rsi]
 #guard (add2Regs 0).isSome && add2Regs 0 != some [.rdi, .rsi]
+
+/-- The entry stubs of `add2`'s module under the x64 standard convention, when the source records
+`w` argument words: for each, its symbols, its code bytes with the relocated fields zero, and the
+symbols of its relocations. -/
+def add2Stubs (w : Nat) : List (List String × List UInt8 × List String) :=
+  let o : Compile.Options := { abi := true }
+  match Mod.compile (Mod.x64Tgt o) o (add2Src w) (fun _ => none) with
+  | .ok out => out.cobjs.map fun ob =>
+      (ob.symbols.map (·.name), (ob.sections.head?.map (·.bytes)).getD [], ob.relocs.map (·.sym))
+  | .error _ => []
+
+-- C calls `add2` through the stub `mpc_add2`, which puts the data region's address in `rdx`, the
+-- argument register after the two parameters, by `lea rdx, [rip + mp_mem]` and jumps to `add2`.
+-- Without its recorded argument words `add2` reads its parameters outside the argument registers,
+-- so it gets no stub.
+/-- info: [(["mpc_add2"], [72, 141, 21, 0, 0, 0, 0, 233, 0, 0, 0, 0], ["mp_mem", "add2"])] -/
+#guard_msgs in
+#eval add2Stubs (Flat.FR + 2)
+#guard add2Stubs 0 == []
 
 /-- On target `t` under the standard convention, the passes of module A, which holds `twist`,
 whose first parameter is live across its call of `mix`: whether an entry copy was inserted,

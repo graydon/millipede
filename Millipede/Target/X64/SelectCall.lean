@@ -365,21 +365,6 @@ theorem pkg_fits (hsel : select k c P mb = .ok A) {m₀ : State} (hI : Init k c 
     (pkg k c mb P A σ lo N).D.toNat + p.memBytes < UInt64.size :=
   pkgP_fits hsel hI hl
 
-/-- Under the standard convention `rsp` is a multiple of 16 at every call: at a machine state
-related to a Lin state about to run a `call`, in a program whose functions other than `main` all
-return, with a stack region whose top is a multiple of 16. `abiW_even` gives the frames this
-parity; the frame relation does not yet carry the residue of `rsp` from `main`'s entry to each
-activation. -/
-def AbiAlign.Statement : Prop :=
-  ∀ (k c : Nat) (mb : Sel.Flags) (pl : Plat) (P : Lin.Prog) (A : Asm.Prog arch)
-    (σ : String → Option UInt64) (lo N : Nat) (s : Lin.State) (m : State) (fn : Lin.Fn)
-    (f : Asm.Fn arch) (a : UInt64) (j : Nat),
-    mb.abi = true → (lo + 8 * N) % 16 = 0 →
-    (∀ g gf, g ≠ P.main → P.funs[g]? = some gf → returns gf = true) →
-    MatchAt k c mb pl P A σ lo N s m fn f a j →
-    (∃ g args d, fn.code[s.pc]? = some (.call g args d)) →
-    (m.regs.gpr .rsp).toNat % 16 = 0
-
 end Sim
 
 end Millipede.X64

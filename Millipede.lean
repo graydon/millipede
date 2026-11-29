@@ -58,6 +58,7 @@ public import Millipede.Compile.AssembleWord
 public import Millipede.Target.X64.SelectProof
 public import Millipede.Target.X64.CallLaws
 public import Millipede.Target.X64.SelectCall
+public import Millipede.Target.X64.AbiAlign
 public import Millipede.Object.Link
 public import Millipede.Object.LinkProof
 public import Millipede.Target.X64.Budget
@@ -298,3 +299,4 @@ public import Millipede.Link.X64Link
 public import Millipede.Link.OpenLin
 public import Millipede.Link.CallSym
 public import Millipede.Link.ModuleOf
+public import Millipede.Link.X64Stub

@@ -26,11 +26,6 @@ a theorem proves it or when it is listed here.
   the condition as a whole iteration. Checked after every step of four runs by `#guard`
   in Tests/HttpdAmplify.lean, which stay within 10,000 steps per byte moved and 10,000 per call,
   the kernel's declared work included.
-- `X64.AbiAlign.Statement` — Millipede/Target/X64/SelectCall.lean — that under the standard convention x64
-  `rsp` is a multiple of 16 at every call. `X64.abiW_even` proves that each frame, with the return
-  address of a function that returns, is an even number of words; the frame relation does not
-  carry the residue of `rsp` from `main`'s entry down the activations. Checked on runs by
-  Tests/X64Abi.lean.
 - `Comp.X64.SelectAbi.Statement` — Millipede/Link/X64Link.lean — that each function of a program
   compiled as a whole under `mpc --abi` meets the x64 calling contract with the meaning of its Lin
   code when it is called from outside the program with argument words that cover the locations
@@ -40,20 +35,29 @@ a theorem proves it or when it is listed here.
   data region lies below the stack region and that bytes above the stack region are unchanged
   (which the contract's entry state does not give), the preserved registers that are no location,
   the callee's entry without the `call` that precedes it, a run of the simulation from that state
-  to the function's `ret`, and the return block's run to the contract's return state. Nothing in
-  the compile yet keeps the region base in `r15`, so the statement reads the base from the last
-  argument word.
+  to the function's `ret`, and the return block's run to the contract's return state. The compile
+  passes the region base as the last argument word, and a function C may call gets an entry stub
+  that loads it, so the statement reads the base from that word.
 
 - `Comp.X64.CallSym.Statement` — Millipede/Link/CallSym.lean — that a call of a function of another
   module, from a machine state related to the Lin state at the call, runs the call block and the
   callee to a state related to the module's open semantics' next state, within the call block's
   instructions plus the callee's bound. Missing are the call block's run to a state that meets the
-  callee's entry condition, whose `rsp` alignment is the open `X64.AbiAlign.Statement`, and the
+  callee's entry condition, with `rsp` aligned as `X64.abi_align` gives, and the
   frame relation rebuilt from the callee's return state, in which the preserved registers are kept,
   the caller-saved ones are dead, the frame words are untouched because the callee neither owns
   them nor writes above its return address, and the data region holds the outcome's bytes. The
   frame relation also bounds the stack with `Lin.Chain`, which counts an import by its stub's
   frame, while the statement's bound counts it by its declared stack.
+- That compiled programs meet the two hypotheses of `X64.abi_align` (Millipede/Target/X64/AbiAlign.lean),
+  that every called function contains `ret` and `main` does not, is not proved, so `rsp` alignment at
+  calls holds for compiled code only through those hypotheses.
+- `Comp.X64.StubSpec.Statement` — Millipede/Link/X64Stub.lean — that the entry stub of a function
+  that meets the x64 calling contract meets it with one argument word fewer, the data region as the
+  region base and two more instructions. Missing are the runs of the stub's `lea` and `jmp` from the
+  bytes that loading puts at its symbol, the entry condition of the function built from the stub's,
+  and the composition of the two runs. Checked by scripts/elfrel-check.sh, where C calls a
+  compiled function through its stub.
 - `Comp.X64.OpenAbi.Statement` — Millipede/Link/ModuleOf.lean —
   that each exported function of a module compiled on its own under `--abi` meets the x64 calling
   contract with the meaning of its open Lin call, in which each call of an import runs the import's

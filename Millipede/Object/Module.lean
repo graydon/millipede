@@ -31,6 +31,16 @@ function checks that its exact value is at most the recorded one. A function's s
 only on its own body and its callees' signatures, so every caller calls the same body with the
 same convention. The module's compile also needs the options of the backend.
 
+C calls a function of a module through an entry stub, because a Millipede function takes the
+address of the memory it may use, its region base, as a hidden argument after its word parameters.
+Under the x64 standard convention each function that returns at most two words, has at most five
+word parameters and reads at entry only its parameters and its region base in their argument
+registers gets a stub named `mpc_` and its name. The stub puts the address of the data region in the
+argument register after the parameters and jumps to the function, so a C prototype of the stub is
+the function's source signature, and every call through a stub uses the data region from its
+start. A function with more result words is called only from Millipede code. The stubs are objects
+of their own, which `link` leaves out because no Millipede code calls them.
+
 `compile` runs the backend on one module. Each pass that the whole-program backend runs on every
 function, it runs on the module's functions. A pass that looks at a callee looks it up in a view,
 which is a Lin program whose first functions are stubs with the frame and returned words of the
@@ -175,6 +185,8 @@ structure Out where
   calls : List (List String)
   fobjs : List Obj
   dobj : Obj
+  /-- the objects of the entry stubs through which C calls the module's functions -/
+  cobjs : List Obj
   info : Option Info
 deriving Repr, Inhabited
 
@@ -230,6 +242,10 @@ structure Tgt where
   linkCfg : String → Nat → Link.Config
   /-- a description of the target and options, which `link` compares -/
   opts : String
+  /-- the objects of the entry stubs through which C calls the functions of module `s`, from its
+  exports, numbered from the number given, and the argument words of each function by its
+  number -/
+  stubs : Src → List Sig → Nat → (Nat → Nat) → Except String (List Obj)
 
 /-- The check of the standard convention's arguments on function `i` of a view with live sets
 `lv`, whose code is `fn`: the locations live at its entry lie in the argument locations
@@ -239,6 +255,41 @@ def argsFn (k c : Nat) (lv : LiveSets) (i : Nat) (fn : Lin.Fn) : Bool :=
     fn.code.all fun
       | .call g args _ => (RegAlloc.liveAt lv g 0).all fun x => decide (x < args.length)
       | _ => true
+
+/-- The C name of the function named `n`: `mpc_` followed by `n` with each character that is
+neither a letter nor a digit replaced by `_`. -/
+def cName (n : String) : String := "mpc_" ++ n.map fun ch => if ch.isAlphanum then ch else '_'
+
+/-- Whether C may call a function with signature `s` and `q` word parameters through an entry
+stub, under the x64 standard convention with `k` preserved register locations. The function returns
+at most two words, so in `rax rdx`, its region base has an argument register, and each location
+live at its entry holds one slot, which is word parameter `j` in the location of argument register
+`j` or the region base in that of argument register `q`. -/
+def cCallable (k q : Nat) (s : Sig) : Bool :=
+  decide (s.rets ≤ 2) && decide (q < Compile.x64Args.length) &&
+    s.live.all fun x =>
+      match s.entry.filter (·.2 == x) with
+      | [(y, _)] => (y == 0 && x == k + Compile.x64Args.getD q 0) ||
+          (decide (Flat.FR ≤ y) && decide (y - Flat.FR < q) &&
+            x == k + Compile.x64Args.getD (y - Flat.FR) 0)
+      | _ => false
+
+/-- The objects of the x64 entry stubs of module `s` under options `o`, whose exports `exps` are
+numbered from `base` and whose function `g` takes `ws g` argument words. Each function C may call,
+other than the entry function, gets the stub `X64.cStub` named by its C name, which puts the data
+region's address in the argument register after its word parameters. A C name that two functions
+would share names no stub. -/
+def x64Stubs (o : Compile.Options) (s : Src) (exps : List Sig) (base : Nat) (ws : Nat → Nat) :
+    Except String (List Obj) :=
+  let k := Compile.x64K o
+  let top := base + exps.length - 1
+  let own := (exps.zipIdx base).filter fun (sg, g) =>
+    o.abi && !(s.top.isSome && g == top) && cCallable k (ws g - Flat.FR) sg
+  let names := own.map fun x => cName x.1.name
+  (own.filter fun x => names.count (cName x.1.name) == 1).mapM fun (sg, g) =>
+    Asm.assembleObj X64.asm [cName sg.name]
+      { funs := [X64.cStub (cName sg.name) sg.name (X64.creg (Compile.x64Args.getD (ws g - Flat.FR) 0))],
+        data := [], main := 0, bss := [] }
 
 /-- The x64 backend's part of a module compile under options `o`. Under the standard convention
 it allocates parameters to their argument locations, as the whole-program backend does, and
@@ -259,7 +310,8 @@ def x64Tgt (o : Compile.Options) : Tgt :=
     κ := X64.κ
     linkCfg := Link.Config.x64Linux
     opts := s!"x64-linux k={k} c={c} membase={o.memBase} idops={o.idOps} copies={o.copies} jumps={o.jumps} branches={o.branches}" ++
-      (if o.abi then " abi" else "") }
+      (if o.abi then " abi" else "")
+    stubs := x64Stubs o }
 
 /-- The arm64 backend's part of a module compile under options `o`. A module refuses a frame of
 more than 4096 slots, so that no function of the linked program has one and the arm64 return
@@ -281,7 +333,8 @@ def a64Tgt (o : Compile.Options) : Tgt :=
     κ := A64.κ
     linkCfg := Link.Config.a64Linux
     opts := s!"arm64-linux k={k} c={c} membase={o.memBase} idops={o.idOps} copies={o.copies} jumps={o.jumps} branches={o.branches}" ++
-      (if o.abi then " abi" else "") }
+      (if o.abi then " abi" else "")
+    stubs := fun _ _ _ _ => pure [] }
 
 /-- The module backend of target `t` under options `o`. -/
 def Tgt.of? (t : Target) (o : Compile.Options) : Option Tgt :=
@@ -641,7 +694,8 @@ def emit (T : Tgt) (s : Src) (imps : List Sig) (ps : Passes) (exps : List Sig) :
 /-- Compiles module `s` for the target `T` under options `o`, with the signatures `sigs` of the
 functions it imports. It runs the backend's passes on the module's functions, selects and
 assembles them into one object for each function and one for the module's buffers, checks the budget of
-each function against the recorded bounds of its callees, and records the exports. -/
+each function against the recorded bounds of its callees, records the exports, and assembles the
+entry stubs through which C calls its functions. -/
 def compile (T : Tgt) (o : Compile.Options) (s : Src) (sigs : String → Option Sig) :
     Except String Out := do
   unless T.guard do throw "module: the backend does not select at these register locations"
@@ -652,9 +706,10 @@ def compile (T : Tgt) (o : Compile.Options) (s : Src) (sigs : String → Option 
   let ps ← passes T o (imps.toArray[·]?) imps.length (argWordsAt ws imps.length) s.lin
   let exps := expsOf imps.length s.lin s.mems ps ps.pot.get
   let ((fobjs, dobj), calls) ← emit T s imps ps exps
+  let cobjs ← T.stubs s exps imps.length (argWordsAt ws imps.length)
   pure { prog := s.prog, name := s.name, opts := T.opts,
          mem := s.top.map (·.2.2),
-         imports := imps, exports := exps, calls, fobjs, dobj, info := s.info }
+         imports := imps, exports := exps, calls, fobjs, dobj, cobjs, info := s.info }
 
 /-! ## Linking -/
 

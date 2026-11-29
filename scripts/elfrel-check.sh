@@ -16,8 +16,9 @@
 #     elsewhere, and each result prints the same output and exits with the same status as the
 #     executable that Millipede's own linker and ELF writer make from the same object.
 #  4. C: a hand-made Millipede-format object that calls `c_add` is linked with a C object that
-#     defines it, and a C object whose `_start` calls the entry of `hello` is linked with that
-#     program's object; both run as expected. No compiled program's object has an undefined
+#     defines it, a C object calls `add2(40, 2)` of a compiled x64 module through its entry stub
+#     `mpc_add2` and exits with the result, and a C object whose `_start` calls the entry of
+#     `hello` is linked with that program's object; all three run as expected. No compiled program's object has an undefined
 #     symbol, since compiled code calls nothing outside itself.
 # With --selftest, every seeded bug of Tests/ElfRelEmit.lean must make at least one of these
 # checks fail, and the script prints which ones.
@@ -269,6 +270,22 @@ check() {
     got=$(run "$d/c-$arch.exe" "" "$arch")
     [ "$got" = "|exit 42" ] || echo "FAIL[c-calls]: $arch: '$got', expected exit 42"
   done
+  # 4. C: C calls a module's function through its entry stub
+  cat > "$d/callstub.c" <<'C'
+long mpc_add2(long a, long b);
+void _start(void) {
+  long r = mpc_add2(40, 2);
+  __asm__ volatile("syscall" :: "a"(60L), "D"(r));
+  for (;;) {}
+}
+C
+  "$CC_X64" $CFLAGS -o "$d/callstub.co" "$d/callstub.c"
+  "$LD_X64" -static -e _start -o "$d/callstub.exe" "$d/callstub.co" "$d"/add2[fdsr]-x64.o 2>/dev/null \
+    || echo "FAIL[c-stub]: x64 link"
+  if [ -x "$d/callstub.exe" ]; then
+    got=$(run "$d/callstub.exe" "" x64)
+    [ "$got" = "|exit 42" ] || echo "FAIL[c-stub]: '$got', expected exit 42"
+  fi
   # 4. C: C calls the entry of a compiled program
   for arch in x64 a64; do
     entry=$(cat "$d/hello-$arch.entry")
@@ -318,7 +335,7 @@ if [ -n "$out" ]; then
 else
   note "$(ls "$base"/*.o | wc -l) objects: readelf and llvm-readobj accept them, the model and the Python reader read each as the object written, and the section flags are those of GNU as"
   note "hello, sum, revchunks: GNU ld and ld.lld executables behave as Millipede's own (x64 and arm64)"
-  note "C: Millipede code calls c_add (exit 42), and a C _start calls hello's entry (both machines)"
+  note "C: Millipede code calls c_add (exit 42), C calls a module's add2 through its stub (exit 42, x64), and a C _start calls hello's entry (both machines)"
 fi
 
 if [ "$selftest" = 1 ]; then

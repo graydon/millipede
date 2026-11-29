@@ -783,6 +783,12 @@ def abiOps (k c : Nat) (mb : Sel.Flags) (pl : Plat := {}) : Sel.AbiOps arch (sel
   stR _ x r := [.store (slotMem (x - c)) r]
   RBase _ _ _ _ := True
 
+/-- The entry stub `name` through which C calls the function at symbol `body`, which takes its
+region base in register `r`: `lea r, [rip + mp_mem]` puts the address of the data region there and
+`jmp body` enters the function, which returns to the stub's caller. -/
+def cStub (name body : String) (r : Reg) : Asm.Fn arch :=
+  { name, entry := [.lea r (.sym memSym), .jmp (.sym body)], blocks := [] }
+
 /-- The block of `ret` in function `fn` of `P` under the standard convention. -/
 def abiRet (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (fn : Lin.Fn) (pl : Plat := {}) :
     Except String (List SI × List (String × List UInt8)) :=

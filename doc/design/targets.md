@@ -280,9 +280,14 @@ originals. The object of a program is
 the one its executable is linked from, which is proved. What a system linker does with the file
 is not modelled and no theorem covers a program it links. Tests link the objects of three
 programs with GNU ld and ld.lld on both machines and compare the programs' behaviour with
-Millipede's own executables, and they link Millipede code with C objects. Only the entry symbol
-can be called from C, because compiled code uses its own calling convention, and the C
-conventions, calls to and from C and a driver option that writes relocatable objects are in
+Millipede's own executables, and they link Millipede code with C objects. A compiled function
+takes the address of the memory it may use, its region base, as a hidden argument word after its
+word parameters, so C calls a function of a module compiled for x64 through the function's entry
+stub, `mpc_` followed by its name. The stub loads the address of the data region into that
+argument's register and jumps to the function, and a test links a C caller of such a stub with
+the module's objects. A function that returns more than two words, or takes more than five word
+parameters, has no stub and is called only from Millipede code. Calls from C into a program
+compiled as a whole, calls into C and a driver option that writes relocatable objects are in
 [../roadmap.md](../roadmap.md).
 
 ## Adding a target
