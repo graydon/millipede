@@ -233,12 +233,12 @@ def retBlock (C : Conv A) (P : Lin.Prog) (g : Nat) (fn : Lin.Fn) :
 structure Laws (abi : Abi A.isa) (C : Conv A) (D : Selector A) (P : Lin.Prog)
     (cnt : Nat → Nat → Lin.Fn → Lin.Instr → Nat) : Prop where
   sel_call : ∀ i pc fn g args d, D.instr P i pc fn (.call g args d) =
-    AO.callBlock C.k C.c g args d (RegAlloc.Live.liveIn (RegAlloc.Live.of P) g 0) P.funs[g]?
+    AO.callBlock C.k C.c g args d (RegAlloc.Live.liveIn (C.live.live P) g 0) P.funs[g]?
   sel_ret : ∀ i pc fn, P.funs[i]? = some fn → D.instr P i pc fn .ret = AO.retBlock C P i fn
   sel_entry : ∀ g fn, P.funs[g]? = some fn →
     D.entry fn = AO.entry (AO.record P g) (C.fw fn) (saveList C P g)
   cnt_call : ∀ i pc fn g args d gf al, P.funs[g]? = some gf →
-    AO.argLd C.k C.c 0 (RegAlloc.Live.liveIn (RegAlloc.Live.of P) g 0) (args.drop C.k) = some al →
+    AO.argLd C.k C.c 0 (RegAlloc.Live.liveIn (C.live.live P) g 0) (args.drop C.k) = some al →
     (AO.callOps C.c d gf.ret.length al).length + 1 +
       (AO.entry (AO.record P g) (C.fw gf) (saveList C P g)).length ≤
       cnt i pc fn (.call g args d)
@@ -246,7 +246,7 @@ structure Laws (abi : Abi A.isa) (C : Conv A) (D : Selector A) (P : Lin.Prog)
     (rl ++ AO.tail (AO.record P i) (C.fw fn) (saveList C P i)).length +
       ((AO.resPre d).length + CallOps.resFuel fn.ret.length) ≤ cnt i pc fn .ret
   retOff : ∀ i pc g args d gf al, P.funs[g]? = some gf →
-    AO.argLd C.k C.c 0 (RegAlloc.Live.liveIn (RegAlloc.Live.of P) g 0) (args.drop C.k) = some al →
+    AO.argLd C.k C.c 0 (RegAlloc.Live.liveIn (C.live.live P) g 0) (args.drop C.k) = some al →
     C.retOff P i pc g args d =
       Asm.seqSize A ((AO.callOps C.c d gf.ret.length al).map O.op ++ [AO.xfer g])
   /-- The convention saves what the callee writes. -/
@@ -370,15 +370,22 @@ theorem Laws.run_argLd (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
 
 /-- Every call of `P` passes each location live at the callee's entry, so the callee reads no
 location that the call leaves unset. -/
-def ArgsCover (P : Lin.Prog) : Prop :=
+def ArgsCover (lvo : Option RegAlloc.LiveSets) (P : Lin.Prog) : Prop :=
   ∀ (i : Nat) (fn : Lin.Fn) (pc g : Nat) (args : List Operand) (d : Nat),
     P.funs[i]? = some fn → fn.code[pc]? = some (.call g args d) →
-    ∀ x, RegAlloc.Live.liveIn (RegAlloc.Live.of P) g 0 x = true → x < args.length
+    ∀ x, RegAlloc.Live.liveIn lvo g 0 x = true → x < args.length
 
 /-- The argument check establishes `ArgsCover`. -/
-theorem argsCover_of {P : Lin.Prog} (h : RegAlloc.Live.argsOk (RegAlloc.Live.of P) P = true) :
-    ArgsCover P :=
-  fun _ _ _ _ _ _ hfn hi _ hx => RegAlloc.Live.argsOk_spec h hfn hi hx
+theorem argsCover_of {lvo : Option RegAlloc.LiveSets} {P : Lin.Prog}
+    (h : RegAlloc.Live.argsOk lvo P = true) : ArgsCover lvo P := by
+  intro _ fn _ _ _ _ hfn hi x hx
+  cases lvo with
+  | none => cases h
+  | some lv =>
+    simp only [RegAlloc.Live.argsOk, List.all_eq_true] at h
+    have := h fn (List.mem_of_getElem? hfn) _ (List.mem_of_getElem? hi)
+    simp only [List.all_eq_true, decide_eq_true_eq] at this
+    exact this x (by simpa [RegAlloc.Live.liveIn] using hx)
 
 theorem savedFrame_keep {lo : Nat} {sv : Nat → Bool} {mem : Memory} {j' : Nat}
     {fr : Flat.Frame} : savedFrame lo sv (fun _ => true) mem j' fr = fr :=
@@ -392,9 +399,9 @@ writes in its save words, so the caller keeps every location. -/
 theorem Laws.sim_call (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
     (hE : O.ExtLaws abi C D cnt') {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.Laws)
     (hsel : select D P = .ok AP) (hwf : P.Wf) (hB : C.need P ≤ 8 * N)
-    (hent : RegAlloc.Live.entryIn C.k AO.nArg (RegAlloc.Live.of P) = true)
-    (hcov : ArgsCover P) :
-    StepOkAt abi C P AP σ lo N (RegAlloc.Live.flex P) cnt
+    (hent : RegAlloc.Live.entryIn C.k AO.nArg (C.live.live P) = true)
+    (hcov : ArgsCover (C.live.live P) P) :
+    StepOkAt abi C P AP σ lo N (C.flex P) cnt
       fun i => ∃ g args d, i = .call g args d := by
   intro ω κ s s' m cy fn f a j ins _ hM hi ⟨g, args, d, he⟩ hs
   subst he
@@ -474,8 +481,8 @@ theorem Laws.sim_call (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
   refine ⟨_, t', L.run, Or.inl ⟨_, ?_, gf, fg, ag, j', hM'⟩, fun h => absurd h (by omega),
     L.all.mono fun x ⟨i, h1, h2, h3⟩ => spBound_of_match hM' h1 h2 h3, ?_⟩
   · rw [savedFrame_keep]
-    refine RegAlloc.Live.R_callLive P (fun x hx => ?_) fun _ _ => rfl
-    obtain ⟨hx1, hx2⟩ := RegAlloc.Live.liveIn_entry hent hx
+    refine liveR_callLive P (fun x hx => ?_) fun _ _ => rfl
+    obtain ⟨hx1, hx2⟩ := Sel.liveIn_entry hent hx
     have hxa := hcov _ _ _ _ _ _ hM.hfn hi x hx
     have hq : x - C.k < (args.drop C.k).length := by simp; omega
     show (if x < C.k + C.c then _ else _) = _
@@ -548,7 +555,7 @@ register the caller's own caller needs. -/
 theorem Laws.sim_ret (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
     (hE : O.ExtLaws abi C D cnt') {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.Laws)
     (hsel : select D P = .ok AP) (hwf : P.Wf) (hclob : ClobOk C P) :
-    StepOkAt abi C P AP σ lo N (RegAlloc.Live.flex P) cnt fun i => i = .ret := by
+    StepOkAt abi C P AP σ lo N (C.flex P) cnt fun i => i = .ret := by
   intro ω κ s s' m cy fn f a j ins _ hM hi he hs
   subst he
   obtain ⟨rfl, -⟩ := step_getD hM hi hs

@@ -203,7 +203,7 @@ theorem selectAbi : SelectAbi.Statement := by
   have hfr : ∀ x, RegAlloc.Live.liveIn (RegAlloc.Live.of P') g 0 x = true →
       x < k + c ∧ f x = s.regs.gpr (Millipede.X64.loc k x) := by
     intro x hx
-    obtain ⟨-, hxk⟩ := RegAlloc.Live.liveIn_entry hent hx
+    obtain ⟨-, hxk⟩ := Sel.liveIn_entry hent hx
     obtain ⟨j, hj, rfl⟩ := hEA x hx
     have hjl : j < args.length := by rw [hp.len]; exact hj
     refine ⟨hxk, ?_⟩

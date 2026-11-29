@@ -66,7 +66,7 @@ theorem exec_load_word {trap : State → Option State} {s : State} {lo N j q : N
 load is straight-line code of the convention. -/
 theorem sc1 {k c : Nat} {mb : Sel.Flags} {pl : Plat} {ω : Oracle} {i : Instr} (h1 : i ≠ .syscall)
     (h2 : i.branches = false) (h3 : ∀ r ∈ i.writes, Free k r) :
-    ∀ i' ∈ [i], Sel.StraightC (conv k c mb pl bt) linux ω i' :=
+    ∀ i' ∈ [i], Sel.StraightC (conv k c mb pl bt lf) linux ω i' :=
   scw fun i' hi => by rw [List.mem_singleton.1 hi]; exact ⟨h1, h2, h3⟩
 
 /-- `call g` at `p`, with `rsp` at stack word `i + 1`, pushes the return address into word `i`
@@ -98,6 +98,7 @@ theorem step_callSym {ω : Oracle} {lo N i cy g : Nat} {ag p : UInt64} {ρ : Asm
 
 section Laws
 variable {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {pl : Plat} {ms : String} {bt : Sel.Bottom}
+  {lf : Sel.LiveFn}
 
 /-- `add rsp, 8W; ret` frees a frame of `W` words and returns to the address in the word above
 it. -/
@@ -125,8 +126,8 @@ theorem run_retTail {ω : Oracle} {lo N j W cy : Nat} {ra : UInt64} {code : List
 /-- x64's call operations satisfy the call laws when `r15` is no location's register under the
 option `memBase`. -/
 theorem calls_laws (hb : mb.memBase = true → k < maxK) (ha : mb.abi = false) :
-    (calls k c mb pl).Laws linux (conv k c mb pl bt) (selector k c mb (RegAlloc.Live.of P) pl ms P) P
-      ((counts k c mb (RegAlloc.Live.of P) pl).ins P) where
+    (calls k c mb pl).Laws linux (conv k c mb pl bt lf) (selector k c mb (lf.live P) pl ms P) P
+      ((counts k c mb (lf.live P) pl).ins P) where
   fw_eq fn := fwX_def ha fn
   raW_eq fn := fwX_def ha fn
   sel_call _ _ _ _ _ _ := by simp [selector, selInstr, ha]

@@ -163,6 +163,7 @@ theorem run_restoreLoads {ω : Oracle} {lo N j : Nat} :
 
 section Laws
 variable {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {pl : Plat} {ms : String} {bt : Sel.Bottom}
+  {lf : Sel.LiveFn}
 
 @[simp] theorem abiOps_entry (r : Bool) (W : Nat) (ss : List Nat) :
     (abiOps k c mb pl).entry r W ss = abiEntry W ss := rfl
@@ -172,21 +173,21 @@ variable {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {pl : Plat} {ms : String} {
 @[simp] theorem abiOps_maxRet : (abiOps k c mb pl).maxRet = 8 := rfl
 
 theorem saveList_abi {g : Nat} {fn : Lin.Fn} (ha : mb.abi = true)
-    (hg : P.funs[g]? = some fn) : saveList (conv k c mb pl bt) P g = Sel.abiSaveList k P fn := by
+    (hg : P.funs[g]? = some fn) : saveList (conv k c mb pl bt lf) P g = Sel.abiSaveList k P fn := by
   simp [saveList, Sel.abiSaveList, conv, ha, abiSaves, hg]
 
 /-- The saved locations of `g` are preserved locations below its frame of `W` words. -/
 theorem save_bound {g : Nat} {fn : Lin.Fn} (hg : P.funs[g]? = some fn) {x : Nat}
-    (hx : x ∈ saveList (conv k c mb pl bt) P g) : x < k ∧ x < fwX k c mb fn := by
-  have h : x < min k (calleeFrame P g) := (conv k c mb pl bt).saves_lt P g x (mem_saveList.1 hx)
-  have h' := (conv k c mb pl bt).save_lt P g x (mem_saveList.1 hx)
+    (hx : x ∈ saveList (conv k c mb pl bt lf) P g) : x < k ∧ x < fwX k c mb fn := by
+  have h : x < min k (calleeFrame P g) := (conv k c mb pl bt lf).saves_lt P g x (mem_saveList.1 hx)
+  have h' := (conv k c mb pl bt lf).save_lt P g x (mem_saveList.1 hx)
   rw [conv_fw, calleeFn_eq hg] at h'
   exact ⟨by omega, h'⟩
 
 /-- x64's call operations under the standard convention satisfy its laws. -/
 theorem abiOps_laws (ha : mb.abi = true) :
-    (abiOps k c mb pl).Laws linux (conv k c mb pl bt) (selector k c mb (RegAlloc.Live.of P) pl ms P) P
-      ((counts k c mb (RegAlloc.Live.of P) pl).ins P) where
+    (abiOps k c mb pl).Laws linux (conv k c mb pl bt lf) (selector k c mb (lf.live P) pl ms P) P
+      ((counts k c mb (lf.live P) pl).ins P) where
   sel_call _ _ _ _ _ _ := by simp [selector, selInstr, ha]
   sel_ret _ _ fn hfn := by
     simp only [selector, selInstr, ha, ite_true, abiRet, AbiOps.retBlock, saveList_abi ha hfn, conv_k,
@@ -194,22 +195,22 @@ theorem abiOps_laws (ha : mb.abi = true) :
     cases h : (abiOps k c mb pl).retLd k c fn.ret <;> simp [ops, selOps, fwX_abi ha]
   sel_entry g fn hg := by simp [selector, ha, saveList_abi ha hg, fwX_abi ha]
   cnt_call i pc fn g args d gf al hgf hal := by
-    simp only [conv_k, conv_c] at hal ⊢
+    simp only [conv_k, conv_c, conv_live] at hal ⊢
     have := Sel.abiSaveList_length_le k P gf
     have := adjSp_length_le .sub (abiW k c gf)
     simp [counts, instrs, ha, hgf, hal, saveList_abi ha hgf, abiEntry, fwX_abi ha, ops]; omega
   cnt_ret i pc fn rl d hfn hrl := by
-    simp only [conv_k, conv_c] at hrl ⊢
+    simp only [conv_k, conv_c, conv_live] at hrl ⊢
     simp [counts, instrs, ha, hrl, saveList_abi ha hfn, fwX_abi ha]
   retOff i pc g args d gf al hgf hal := by
-    simp only [conv_k, conv_c] at hal
+    simp only [conv_k, conv_c, conv_live] at hal
     simp [conv, ha, hgf, hal]
   saves := by funext P g x; simp [conv, ha]
   ok_call _ _ _ := trivial
   ok_ret _ _ := trivial
   ok_pc _ _ := trivial
   kill_call g args d x h1 h2 := by
-    simp only [conv_k, conv_c] at h1 h2
+    simp only [conv_k, conv_c, conv_live] at h1 h2
     simp [conv, RegAlloc.Alloc.Classes.across, cls]; omega
   fnOk_ret fn h := (fnOk_iff.1 h).1.2
   nArg_le := Nat.le_refl _
@@ -284,7 +285,7 @@ theorem abiOps_laws (ha : mb.abi = true) :
       (by rw [hrip1]; exact hcs) (by rw [hw1]; exact hh)
     -- the stores of the save set
     have hfw : fwX k c mb gf = abiW k c gf := fwX_abi ha gf
-    have hb : ∀ x ∈ saveList (conv k c mb pl bt) P g, 8 * x < 2 ^ 31 ∧ j' + x < N := fun x hx => by
+    have hb : ∀ x ∈ saveList (conv k c mb pl bt lf) P g, 8 * x < 2 ^ 31 ∧ j' + x < N := fun x hx => by
       have := save_bound hgf hx; omega
     obtain ⟨t₃, hr3, hw3, hg3, hR3, hF3, hl3, hv3, hq3⟩ := run_saveStores (ω := ω) _ t₂ hb hsp2
       (by rw [hmem2]; exact hR1) (by rw [hw2, hw1]; exact hh)
@@ -299,8 +300,8 @@ theorem abiOps_laws (ha : mb.abi = true) :
       (⟨hrun3, hall3.mono fun x hx => ⟨j', by omega, by omega, hx.trans hsp2⟩⟩ :
         Sel.Leg (A := arch) linux ω (SpFrom lo N j') t₂ _ _ t₃)
     have hlen : 1 + (adjSp .sub (abiW k c gf)).length + (List.map (fun x => Instr.store (slotMem x) (preg x))
-        (saveList (conv k c mb pl bt) P g)).length = 1 + ((abiOps k c mb pl).entry ((abiOps k c mb pl).record P g)
-          (abiW k c gf) (saveList (conv k c mb pl bt) P g)).length := by
+        (saveList (conv k c mb pl bt lf) P g)).length = 1 + ((abiOps k c mb pl).entry ((abiOps k c mb pl).record P g)
+          (abiW k c gf) (saveList (conv k c mb pl bt lf) P g)).length := by
       simp [abiEntry, ops]; omega
     have hq₃ : ∀ q, q < N → q ≠ j' + abiW k c gf → (q < j' ∨ j' + abiW k c gf < q) →
         word t₃.mem lo q = word t.mem lo q := fun q hq hne hout => by
@@ -310,7 +311,7 @@ theorem abiOps_laws (ha : mb.abi = true) :
       KeepsCaller.of_eq (fun y _ _ => by
         rw [hg3, hg2 _ (preg_ne (r := .rsp) rfl), hg1 _ (preg_ne (r := .rsp) rfl)]) hB⟩
     · show t₃.regs.rip = ag + UInt64.ofNat (Asm.seqSize arch
-        (abiEntry (abiW k c gf) (saveList (conv k c mb pl bt) P g)))
+        (abiEntry (abiW k c gf) (saveList (conv k c mb pl bt lf) P g)))
       rw [hrip3, hrip2, hrip1, abiEntry_eq, seqSize_ops, List.flatMap_append, List.length_append,
         UInt64.ofNat_add, UInt64.add_assoc]
     · show word t₃.mem lo (j' + abiW k c gf) = _
@@ -337,7 +338,7 @@ theorem abiOps_laws (ha : mb.abi = true) :
     cases he
     rw [List.flatMap_append] at hc
     obtain ⟨hcl, hcr⟩ := codeAt_append _ _ _ _ hc
-    have hb : ∀ x ∈ saveList (conv k c mb pl bt) P g, x < maxK ∧ 8 * x < 2 ^ 31 ∧ j + x < N :=
+    have hb : ∀ x ∈ saveList (conv k c mb pl bt lf) P g, x < maxK ∧ 8 * x < 2 ^ 31 ∧ j + x < N :=
       fun x hx => by have := save_bound hg hx; omega
     obtain ⟨t₁, hr1, hm1, hw1, ho1, hv1⟩ := run_restoreLoads (ω := ω) _ t hb hsp hR hh
     obtain ⟨hrun1, -, -, hrip1, hall1⟩ := run_straight (ω := ω) cy hwx hcl
@@ -347,7 +348,7 @@ theorem abiOps_laws (ha : mb.abi = true) :
     have hsp1 : t₁.regs.gpr .rsp = wa lo j :=
       (ho1 _ fun x _ => (preg_ne (r := .rsp) rfl).symm).trans hsp
     obtain ⟨t₂, L₂, hrip2, hsp2, hm2, hw2, ho2⟩ := run_abiRetTail (ω := ω) (ra := ra) (cy := cy +
-      (List.map (fun x => Instr.load (preg x) (slotMem x)) (saveList (conv k c mb pl bt) P g)).length)
+      (List.map (fun x => Instr.load (preg x) (slotMem x)) (saveList (conv k c mb pl bt lf) P g)).length)
       hsp1 (by omega) (by omega) (by rw [hm1]; exact hra)
       (by rw [hrip1, hm1]; exact hcr) (by rw [hm1]; exact hR) (by rw [hw1]; exact hh)
     refine ⟨t₂, by simpa using (⟨hrun1, hall1.mono fun x hx => ⟨j, by omega, by omega, hx.trans hsp⟩⟩ :
@@ -361,7 +362,7 @@ theorem abiOps_laws (ha : mb.abi = true) :
         omega) hB⟩
     · show t₂.regs.gpr (abiRes i) = t.regs.gpr (abiRes i)
       rw [ho2 _ (abiRes_ne (by decide) i), ho1 _ fun x _ => abiRes_ne_preg i x]
-    · show t₂.regs.gpr (loc k y) = if (conv k c mb pl bt).saves P g y then _ else t.regs.gpr (loc k y)
+    · show t₂.regs.gpr (loc k y) = if (conv k c mb pl bt lf).saves P g y then _ else t.regs.gpr (loc k y)
       rw [ho2 _ (loc_ne_rsp k y), loc_of_lt (show y < k from hy)]
       split
       · exact hv1 y (mem_saveList.2 ‹_›)

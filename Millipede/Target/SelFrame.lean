@@ -2,6 +2,7 @@ module
 
 public import Millipede.Target.SelSim
 public import Millipede.Target.SelDriver
+public import Millipede.RegAlloc.Live
 
 @[expose] public section
 
@@ -68,6 +69,28 @@ preserved location `x`, which the program must give back when it returns. -/
 inductive Bottom where
   | main
   | ext (root : Nat) (ra : UInt64) (regs : Nat → UInt64)
+
+/-- The live sets a selector reads, for each program, with the evidence that the allocator's
+checker accepts them against the program itself (data with its proof). Two states whose frames
+differ only at locations dead under such live sets then run alike. A program compiled as a whole
+uses the live sets `RegAlloc.Live.of` computes; a module compiled on its own uses the live sets
+its compile computed from the signatures of its imports. -/
+structure LiveFn where
+  live : Lin.Prog → Option RegAlloc.LiveSets
+  ok : ∀ P lv, live P = some lv → RegAlloc.check P P (RegAlloc.idMaps lv) = true
+
+/-- The live sets of a program compiled as a whole. -/
+def LiveFn.of : LiveFn := ⟨RegAlloc.Live.of, fun _ _ h => RegAlloc.Live.of_check h⟩
+
+@[simp] theorem LiveFn.of_live : LiveFn.of.live = RegAlloc.Live.of := rfl
+
+/-- The live sets `lv` for every program that the checker accepts with them. -/
+def LiveFn.fixed (lv : RegAlloc.LiveSets) : LiveFn where
+  live P := if RegAlloc.check P P (RegAlloc.idMaps lv) then some lv else none
+  ok P lv' h := by
+    by_cases hc : RegAlloc.check P P (RegAlloc.idMaps lv) = true
+    · rw [if_pos hc] at h; cases h; exact hc
+    · rw [if_neg hc] at h; cases h
 
 /-- A backend's frame convention, which says where each activation's frame, return address and
 register locations are. -/
@@ -158,6 +181,8 @@ structure Conv (A : Asm.Arch) where
   save_lt : ∀ P g x, saves P g x = true → x < fw (calleeFn P g)
   /-- The caller of the bottom activation. -/
   bot : Bottom := .main
+  /-- The live sets the selector reads. -/
+  live : LiveFn := LiveFn.of
 
 /-- The function of the bottom activation: `main`, or the function an outside caller entered. -/
 def Conv.root {A : Asm.Arch} (C : Conv A) (P : Lin.Prog) : Nat :=
@@ -180,6 +205,123 @@ def Conv.botTop {A : Asm.Arch} (C : Conv A) : Nat :=
 theorem Conv.need_main {A : Asm.Arch} {C : Conv A} (h : C.bot = .main) (P : Lin.Prog) :
     C.need P = P.stackBytes C.φ := by
   simp [Conv.need, Conv.root, h, Lin.Prog.stackBytes]
+
+/-! ## States equal up to dead locations -/
+
+/-- Two Lin states of `P` that are equal up to the locations dead under the live sets `lvo`, or
+equal when there are none. -/
+def liveR (P : Lin.Prog) : Option RegAlloc.LiveSets → Lin.State → Lin.State → Prop
+  | some lv => RegAlloc.Rel P (RegAlloc.idMaps lv)
+  | none => Eq
+
+/-- The self-simulation of a program up to the locations dead under the convention's live sets. -/
+def Conv.flex {A : Asm.Arch} (C : Conv A) (P : Lin.Prog) : RegAlloc.Flex P where
+  R := liveR P (C.live.live P)
+  refl s := by
+    cases h : C.live.live P with
+    | none => rfl
+    | some lv => exact RegAlloc.Live.rel_refl P lv s
+  trans {a b c} h1 h2 := by
+    cases h : C.live.live P <;> simp only [h, liveR] at h1 h2 ⊢
+    · exact h1.trans h2
+    · exact RegAlloc.Live.rel_trans P _ h1 h2
+  step {κ D ω s t s'} hR hs := by
+    cases h : C.live.live P <;> simp only [h, liveR] at hR ⊢
+    · subst hR; exact ⟨s', hs, rfl⟩
+    · exact RegAlloc.step_sim (RegAlloc.checked_of (C.live.ok P _ h)) hR hs
+  same {s t} hR := by
+    cases h : C.live.live P <;> simp only [h, liveR] at hR
+    · subst hR; exact ⟨rfl, rfl, rfl⟩
+    · exact ⟨hR.fn, hR.pc, hR.world⟩
+
+/-- With the live sets of a program compiled as a whole, the relation is `RegAlloc.Live.R`. -/
+theorem Conv.flex_of {A : Asm.Arch} {C : Conv A} (h : C.live = LiveFn.of) (P : Lin.Prog) :
+    (C.flex P).R = RegAlloc.Live.R P := by
+  funext s t
+  simp only [Conv.flex, h, LiveFn.of, RegAlloc.Live.R]
+  cases RegAlloc.Live.of P <;> rfl
+
+/-- A state whose running frame has changed only at locations dead at its position is related to
+the original. -/
+theorem liveR_frame (P : Lin.Prog) {lv : RegAlloc.LiveSets} (s : Lin.State) {fr : Flat.Frame}
+    (h : ∀ x ∈ RegAlloc.liveAt lv s.fn s.pc, fr x = s.frame x) :
+    liveR P (some lv) s { s with frame := fr } := by
+  refine ⟨rfl, rfl, rfl, rfl, rfl, ?_, RegAlloc.Live.stackRel_refl P lv _ _⟩
+  rw [RegAlloc.mapOf_idMaps]
+  intro p hp
+  simp only [List.mem_map] at hp; obtain ⟨x, hx, rfl⟩ := hp
+  exact h x hx
+
+/-- After an instruction that passed the clobber check, a frame that differs from the next state's
+only at locations the instruction destroys and does not define is related to it. -/
+theorem liveR_kill (P : Lin.Prog) {lvo : Option RegAlloc.LiveSets} {kill : Lin.Instr → Nat → Bool}
+    (hc : RegAlloc.Live.clobOk kill lvo P = true)
+    {i pc : Nat} {fn : Lin.Fn} {ins : Lin.Instr} (hfn : P.funs[i]? = some fn)
+    (hi : fn.code[pc]? = some ins) {fr fr' : Flat.Frame} {st : List Lin.Act} {mem : Flat.Heap}
+    {w : World} {clk : Nat}
+    (h : ∀ x, kill ins x = false ∨ RegAlloc.Live.defs P ins x = true → fr' x = fr x) :
+    liveR P lvo ⟨i, pc + 1, fr, st, mem, w, clk⟩ ⟨i, pc + 1, fr', st, mem, w, clk⟩ := by
+  cases lvo with
+  | none => cases hc
+  | some lv =>
+    refine liveR_frame P ⟨i, pc + 1, fr, st, mem, w, clk⟩ fun x hx => h x ?_
+    cases hk : kill ins x
+    · exact Or.inl rfl
+    · exact Or.inr (RegAlloc.Live.clobOk_spec hc hfn hi hx hk)
+
+/-- The callee's entry state whose frame has changed only at locations dead at the callee's
+entry, and whose suspended caller's frame has changed only at locations the call does not keep,
+is related to the true one. -/
+theorem liveR_callLive (P : Lin.Prog) {lvo : Option RegAlloc.LiveSets} {g i pc d : Nat}
+    {cf cf' fr fr' : Flat.Frame} {st : List Lin.Act} {mem : Flat.Heap} {w : World} {clk : Nat}
+    (hc : ∀ x, RegAlloc.Live.liveIn lvo g 0 x = true → cf' x = cf x)
+    (h : ∀ x, RegAlloc.Live.keepLive lvo i pc d (RegAlloc.retLen P g) x = true → fr' x = fr x) :
+    liveR P lvo ⟨g, 0, cf, ⟨i, pc + 1, fr, d⟩ :: st, mem, w, clk⟩
+      ⟨g, 0, cf', ⟨i, pc + 1, fr', d⟩ :: st, mem, w, clk⟩ := by
+  cases lvo with
+  | none =>
+    have : fr' = fr := funext fun x => h x (by simp [RegAlloc.Live.keepLive])
+    have hcf : cf' = cf := funext fun x => hc x (by simp [RegAlloc.Live.liveIn])
+    subst this hcf; rfl
+  | some lv =>
+    refine ⟨rfl, rfl, rfl, rfl, rfl, ?_, ⟨rfl, rfl, fun vs hl => ?_,
+      RegAlloc.Live.stackRel_refl P lv _ _⟩⟩
+    · rw [RegAlloc.mapOf_idMaps]
+      intro p hp
+      simp only [List.mem_map] at hp; obtain ⟨x, hx, rfl⟩ := hp
+      exact hc x (by simp [RegAlloc.Live.liveIn, hx])
+    rw [RegAlloc.mapOf_idMaps]
+    intro p hp
+    simp only [List.mem_map] at hp; obtain ⟨x, hx, rfl⟩ := hp
+    show Flat.Frame.writes fr' d vs x = Flat.Frame.writes fr d vs x
+    rw [writes_apply, writes_apply]
+    split
+    · rfl
+    · rename_i hn
+      refine h x ?_
+      simp only [RegAlloc.Live.keepLive, RegAlloc.Live.liveIn, Bool.or_eq_true, Bool.and_eq_true,
+        Bool.not_eq_true', Bool.and_eq_false_iff, decide_eq_false_iff_not, List.contains_iff_mem,
+        hx, true_and]
+      exact Or.inr (by rw [← hl] at *; omega)
+
+/-- When `entryIn` accepts, a location live at a callee's entry is an argument location. -/
+theorem liveIn_entry {k nA : Nat} {lvo : Option RegAlloc.LiveSets}
+    (h : RegAlloc.Live.entryIn k nA lvo = true) {g x : Nat}
+    (hx : RegAlloc.Live.liveIn lvo g 0 x = true) : k ≤ x ∧ x < k + nA := by
+  cases lvo with
+  | none => cases h
+  | some lv => exact RegAlloc.Live.entryOk_spec h (by simpa [RegAlloc.Live.liveIn] using hx)
+
+/-- `liveR_callLive` for the save set `keepCall` of the caller-saves convention. -/
+theorem liveR_call (P : Lin.Prog) {lvo : Option RegAlloc.LiveSets} {g i pc d F : Nat}
+    {args : List Flat.Operand} {cf cf' fr fr' : Flat.Frame}
+    {st : List Lin.Act} {mem : Flat.Heap} {w : World} {clk : Nat}
+    (hc : ∀ x, RegAlloc.Live.liveIn lvo g 0 x = true → cf' x = cf x)
+    (h : ∀ x, RegAlloc.Live.keepCall lvo i pc F d (RegAlloc.retLen P g) args x = true → fr' x = fr x) :
+    liveR P lvo ⟨g, 0, cf, ⟨i, pc + 1, fr, d⟩ :: st, mem, w, clk⟩
+      ⟨g, 0, cf', ⟨i, pc + 1, fr', d⟩ :: st, mem, w, clk⟩ :=
+  liveR_callLive P hc fun x hx => h x (RegAlloc.Live.keepCall_of_keepLive hx)
+
 
 /-- The stack invariant with bottom function `b`: walking from the running function down the
 stack, each callee's need plus its caller's frame fits in the caller's need, and the bottom

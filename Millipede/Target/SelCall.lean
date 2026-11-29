@@ -50,20 +50,20 @@ a return are machine runs of code placed in memory. -/
 structure CallOps.Laws {O : Ops A} (CO : CallOps A O) (abi : Abi A.isa) (C : Conv A)
     (D : Selector A) (P : Lin.Prog) (cnt : Nat → Nat → Lin.Fn → Lin.Instr → Nat) : Prop where
   sel_call : ∀ i pc fn g args d, D.instr P i pc fn (.call g args d) =
-    CO.callBlock C.k C.c g args d (RegAlloc.Live.callKeep (RegAlloc.Live.of P) P i pc g d args)
-      (RegAlloc.Live.liveIn (RegAlloc.Live.of P) g 0) P.funs[g]?
+    CO.callBlock C.k C.c g args d (RegAlloc.Live.callKeep (C.live.live P) P i pc g d args)
+      (RegAlloc.Live.liveIn (C.live.live P) g 0) P.funs[g]?
   sel_ret : ∀ i pc fn, D.instr P i pc fn .ret = CO.retBlock C.k C.c fn
   sel_entry : ∀ fn, D.entry fn = CO.entry (C.lra fn) (frameW C.k C.c fn.frame)
   cnt_call : ∀ i pc fn g args d gf, P.funs[g]? = some gf →
-    (CO.callOps C.k C.c gf.frame args (RegAlloc.Live.callKeep (RegAlloc.Live.of P) P i pc g d args)
-      (RegAlloc.Live.liveIn (RegAlloc.Live.of P) g 0)).length + 1 +
+    (CO.callOps C.k C.c gf.frame args (RegAlloc.Live.callKeep (C.live.live P) P i pc g d args)
+      (RegAlloc.Live.liveIn (C.live.live P) g 0)).length + 1 +
       (CO.entry (C.lra gf) (frameW C.k C.c gf.frame)).length ≤ cnt i pc fn (.call g args d)
   cnt_ret : ∀ i pc fn rl d, CO.retLd C.k C.c fn.ret = some rl →
     (rl ++ CO.restores 0 (min C.k fn.frame) ++ CO.tail (C.lra fn) (frameW C.k C.c fn.frame)).length +
       ((CO.resPre d).length + CallOps.resFuel fn.ret.length) ≤ cnt i pc fn .ret
   retOff : ∀ i pc g args d, C.retOff P i pc g args d = Asm.seqSize A (CO.callIs C.k C.c g
-    (calleeFrame P g) args (RegAlloc.Live.callKeep (RegAlloc.Live.of P) P i pc g d args)
-    (RegAlloc.Live.liveIn (RegAlloc.Live.of P) g 0))
+    (calleeFrame P g) args (RegAlloc.Live.callKeep (C.live.live P) P i pc g d args)
+    (RegAlloc.Live.liveIn (C.live.live P) g 0))
   /-- Frames, alignment and the clobber set of a call. The return address is in the word just
   above the frame's words. -/
   raW_eq : ∀ fn, C.raW fn = frameW C.k C.c fn.frame := by intro; rfl
@@ -947,7 +947,7 @@ call does not keep. -/
 theorem Laws.sim_call (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
     (hE : O.ExtLaws abi C D cnt') {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.Laws)
     (hsel : select D P = .ok AP) (hwf : P.Wf) (hB : C.need P ≤ 8 * N) :
-    StepOkAt abi C P AP σ lo N (RegAlloc.Live.flex P) cnt fun i => ∃ g args d, i = .call g args d := by
+    StepOkAt abi C P AP σ lo N (C.flex P) cnt fun i => ∃ g args d, i = .call g args d := by
   intro ω κ s s' m cy fn f a j ins _ hM hi ⟨g, args, d, he⟩ hs
   subst he
   obtain ⟨rfl, -⟩ := step_getD hM hi hs
@@ -979,8 +979,8 @@ theorem Laws.sim_call (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
   rw [hL.fw_eq] at hgt; rw [hW] at hgt hentry
   have hfr := calleeFrame_eq hM.hfn
   -- the call sequence
-  generalize hkp : RegAlloc.Live.callKeep (RegAlloc.Live.of P) P s.fn s.pc g d args = keep at *
-  generalize hent : RegAlloc.Live.liveIn (RegAlloc.Live.of P) g 0 = ent at *
+  generalize hkp : RegAlloc.Live.callKeep (C.live.live P) P s.fn s.pc g d args = keep at *
+  generalize hent : RegAlloc.Live.liveIn (C.live.live P) g 0 = ent at *
   have hka : ∀ y, Operand.slot y ∈ args → keep y = true := fun y hy => by
     simp [← hkp, RegAlloc.Live.callKeep, RegAlloc.Live.keepCall, hy]
   obtain ⟨t, hrun, hCS⟩ := hL.run_callOps (ω := ω) hO hE hM hok hgok hj hal hargs hka hseq
@@ -1059,7 +1059,7 @@ theorem Laws.sim_call (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
   refine ⟨_, t₃, L.run, Or.inl ⟨_, ?_, gf, fg, ag, j', hM'⟩, fun h => absurd h (by omega),
     L.all.mono fun x ⟨i, h1, h2, h3⟩ => spBound_of_match hM' h1 h2 h3,
     by rw [← hW]; exact hkp ▸ hent ▸ hL.cnt_call s.fn s.pc fn g args d gf hgf⟩
-  refine RegAlloc.Live.R_call P (args := args) (F := calleeFrame P s.fn)
+  refine liveR_call P (args := args) (F := calleeFrame P s.fn)
     (fun x hx => by simp [cf, ← hent, hx, Flat.Frame.ofList]) fun x hx => ?_
   simp only [savedFrame]
   rw [ite_eq_right fun h => by
@@ -1524,7 +1524,7 @@ destroys and does not define. -/
 theorem Laws.sim_ret (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
     (hE : O.ExtLaws abi C D cnt') {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.Laws)
     (hsel : select D P = .ok AP) (hwf : P.Wf) (hclob : ClobOk C P) :
-    StepOkAt abi C P AP σ lo N (RegAlloc.Live.flex P) cnt fun i => i = .ret := by
+    StepOkAt abi C P AP σ lo N (C.flex P) cnt fun i => i = .ret := by
   intro ω κ s s' m cy fn f a j ins _ hM hi he hs
   subst he
   obtain ⟨rfl, -⟩ := step_getD hM hi hs
@@ -1611,8 +1611,8 @@ theorem Laws.sim_ret (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
     (by
       have e : fc.labelOff act.pc = fc.labelOff (act.pc - 1) + Asm.seqSize A
           (CO.callIs C.k C.c s.fn fn.frame args
-            (RegAlloc.Live.callKeep (RegAlloc.Live.of P) P act.fn (act.pc - 1) s.fn act.dst args)
-            (RegAlloc.Live.liveIn (RegAlloc.Live.of P) s.fn 0) ++ rw.map O.op) := by
+            (RegAlloc.Live.callKeep (C.live.live P) P act.fn (act.pc - 1) s.fn act.dst args)
+            (RegAlloc.Live.liveIn (C.live.live P) s.fn 0) ++ rw.map O.op) := by
         rw [← labelOff_succ fc hbc]; congr 1; omega
       rw [hpcS, e, Asm.seqSize_append]
       simp only [UInt64.ofNat_add, UInt64.add_assoc])

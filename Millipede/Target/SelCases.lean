@@ -125,7 +125,7 @@ def LocalOkK (pred : Lin.Instr → Prop) (w : Nat := 0) (Q : Oracle → Prop := 
     MatchAt C P AP σ lo N s m fn f a j → fn.code[s.pc]? = some ins → pred ins →
     ins.memOk (C.base σ) P.mem s.frame = true →
     ∃ n, 0 < n ∧ n ≤ cnt fn ins ∧ ∃ m', (M abi).run ω (m, c) n = some (m', c + n) ∧
-      (∃ s'', (RegAlloc.Live.flex P).R ((Lin.exec κ (C.base σ) ω fn ins s).getD s) s'' ∧
+      (∃ s'', (C.flex P).R ((Lin.exec κ (C.base σ) ω fn ins s).getD s) s'' ∧
         MatchAt C P AP σ lo N s'' m' fn f a j) ∧
       RunAll abi ω (SpWin w m) (m, c) n
 
@@ -227,7 +227,7 @@ as `HaltOk.stepW`. -/
 theorem LocalOkK.stepAtW {pred : Lin.Instr → Prop} {w : Nat} {Q : Oracle → Prop}
     (h : LocalOkK abi C P AP σ lo N cnt pred w Q) (hQ : ∀ ω, C.oracleOk ω → Q ω) (hw : w ≤ C.win)
     (hB : w = 0 ∨ C.need P + w ≤ 8 * N) :
-    StepOkAt abi C P AP σ lo N (RegAlloc.Live.flex P) (fun _ _ => cnt) pred := by
+    StepOkAt abi C P AP σ lo N (C.flex P) (fun _ _ => cnt) pred := by
   intro ω κ s s' m c fn f a j ins hO hM hi hp hs
   obtain ⟨rfl, hmo⟩ := step_getD hM hi hs
   have hr := matchAt_room hM
@@ -237,7 +237,7 @@ theorem LocalOkK.stepAtW {pred : Lin.Instr → Prop} {w : Nat} {Q : Oracle → P
     RunAll.mono (fun _ h => spBound_of_win hM hw h) h3, hn⟩
 
 theorem LocalOkK.stepAt {pred : Lin.Instr → Prop} (h : LocalOkK abi C P AP σ lo N cnt pred) :
-    StepOkAt abi C P AP σ lo N (RegAlloc.Live.flex P) (fun _ _ => cnt) pred :=
+    StepOkAt abi C P AP σ lo N (C.flex P) (fun _ _ => cnt) pred :=
   h.stepAtW (fun _ _ => trivial) (Nat.zero_le _) (.inl rfl)
 
 /-- A step that reaches the next Lin state itself, at a count that ignores the position. -/
@@ -469,21 +469,21 @@ theorem locsOk_kill {ins : Lin.Instr} {m : MState A.isa.Regs} {j F : Nat} {fr : 
 /-- The clobber check of the convention's clobber set, which holds trivially when the set is
 empty. -/
 def ClobOk (C : Conv A) (P : Lin.Prog) : Prop :=
-  RegAlloc.Live.clobOk C.kill (RegAlloc.Live.of P) P = true ∨ ∀ ins y, C.kill ins y = false
+  RegAlloc.Live.clobOk C.kill (C.live.live P) P = true ∨ ∀ ins y, C.kill ins y = false
 
 /-- `killFrame` is related to the frame after the instruction, when the clobber check holds. -/
 theorem R_killFrame (hclob : ClobOk C P)
     {i pc : Nat} {fn : Lin.Fn} {ins : Lin.Instr} (hfn : P.funs[i]? = some fn)
     (hi : fn.code[pc]? = some ins) (m : MState A.isa.Regs) (j : Nat) {fr : Flat.Frame}
     {st : List Lin.Act} {mem : Flat.Heap} {w : World} {clk : Nat} :
-    (RegAlloc.Live.flex P).R ⟨i, pc + 1, fr, st, mem, w, clk⟩
+    (C.flex P).R ⟨i, pc + 1, fr, st, mem, w, clk⟩
       ⟨i, pc + 1, killFrame C P ins lo m j fr, st, mem, w, clk⟩ := by
   rcases hclob with hclob | hnil
-  · exact RegAlloc.Live.R_kill P hclob hfn hi fun x hx => by
+  · exact liveR_kill P hclob hfn hi fun x hx => by
       simp only [killFrame]
       rw [ite_eq_right (by rcases hx with h | h <;> simp [h])]
   · have : killFrame C P ins lo m j fr = fr := funext fun y => by simp [killFrame, hnil]
-    rw [this]; exact (RegAlloc.Live.flex P).refl _
+    rw [this]; exact (C.flex P).refl _
 
 /-- `sim_leg` for a block that destroys the locations of `C.kill ins`: when the clobber check
 holds and the machine's locations hold the next Lin state's frame at every location the block does
@@ -505,7 +505,7 @@ theorem sim_leg_kill
     (hc : ∀ k, j + C.fw fn ≤ k → k < N → word m'.mem lo k = word m.mem lo k)
     (hreg : ∀ x, x < C.k → C.saves P s.fn x = false → C.reg m'.regs x = C.reg m.regs x)
     (hD : DataOk C P σ lo m'.mem s'.mem) (hra : C.lra fn = true → C.ra m'.regs = C.ra m.regs) :
-    ∃ s'', (RegAlloc.Live.flex P).R s' s'' ∧ MatchAt C P AP σ lo N s'' m' fn f a j := by
+    ∃ s'', (C.flex P).R s' s'' ∧ MatchAt C P AP σ lo N s'' m' fn f a j := by
   refine ⟨_, ?_, sim_leg (s' := { s' with frame := killFrame C P ins lo m' j s'.frame })
     hM hblk (pc_lt hi) hsp hF hpc' hB hw hh hfn hst hpc (locsOk_kill hS) hsave hc hreg hD hra⟩
   obtain ⟨fn', pc', fr', st', mem', w', clk'⟩ := s'
@@ -536,7 +536,7 @@ theorem matchAt_ret_kill {s : Lin.State} {m m' : MState A.isa.Regs} {fn : Lin.Fn
     (hreg : ∀ x, x < C.k → C.saves P act.fn x = false →
       C.reg m'.regs x = callerView lo (C.saves P s.fn) m.mem j (C.reg m.regs) x)
     (hB : C.regOk σ m'.regs) :
-    ∃ s'', (RegAlloc.Live.flex P).R ⟨act.fn, act.pc, fr, st, s.mem, s.world, s.clock⟩ s'' ∧
+    ∃ s'', (C.flex P).R ⟨act.fn, act.pc, fr, st, s.mem, s.world, s.clock⟩ s'' ∧
       MatchAt C P AP σ lo N s'' m' fa fc addr j' := by
   refine ⟨_, ?_, matchAt_ret hM hst hfa hfc haddr hpcL hj hw hF hlow hR hok hpc hsp
     (locsOk_kill hL) hsave hc hreg hB⟩

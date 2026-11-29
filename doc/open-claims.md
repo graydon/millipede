@@ -27,19 +27,26 @@ a theorem proves it or when it is listed here.
   in Tests/HttpdAmplify.lean, which stay within 10,000 steps per byte moved and 10,000 per call,
   the kernel's declared work included.
 - That compiled programs meet the two hypotheses of `X64.abi_align` (Millipede/Target/X64/AbiAlign.lean),
-  that every called function contains `ret` and `main` does not, is not proved, so `rsp` alignment at
-  calls holds for compiled code only through those hypotheses.
+  that every called function that makes a call contains `ret` and that the bottom activation has the
+  parity `X64.BotParity` gives (`main` without `ret`, a function entered from outside with `ret`), is
+  not proved, so `rsp` alignment at calls holds for compiled code only through those hypotheses.
+- `Sel.liveR_frame`, `Sel.liveR_kill`, `Sel.liveR_callLive`, `Sel.liveR_call`, `Sel.liveIn_entry`
+  and `Sel.AbiOps.argsCover_of` (Millipede/Target/SelFrame.lean, SelAbi.lean) repeat
+  `RegAlloc.Live.R_frame`, `R_kill`, `R_callLive`, `R_call`, `liveIn_entry` and `argsOk_spec` for any
+  checked live sets in place of `RegAlloc.Live.of`; the RegAlloc lemmas and `RegAlloc.Live.flex`
+  should become their instances, which needs an edit of Millipede/RegAlloc/Live.lean.
 - `Comp.X64.OpenAbi.Statement` — Millipede/Link/ModuleOf.lean —
   that each exported function of a module compiled on its own under `--abi` meets the x64 calling
   contract with the meaning of its open Lin call, in which each call of an import runs the import's
   contract. `Comp.X64.moduleSound_of_meets` proves `ModuleSound` of the module from it when every
   open call returns. It is the module form of `SelectAbi.Statement`, which `Comp.X64.selectAbi`
   proves, and its proof composes the simulation case of a call of an import, `Comp.X64.callSym`
-(Millipede/Link/CallSym.lean), at each such call. That case is proved of a program selected as a
-whole by the x64 selector with the live sets it computes, while a module's compile selects its view
-with live sets that give each import the entry live set of its signature, so the proof must relate
-the two selections; it must also discharge the case's hypothesis that `rsp` is a multiple of 16 at
-the call, which `X64.abi_align` proves only for a bottom activation of `main`. Its
+(Millipede/Link/CallSym.lean), at each such call. That case is proved for a selection with any live
+sets the checker accepts (`X64.SelectedWith`), which covers the live sets a module's compile computes
+from its imports' signatures; the proof still needs the module's selection as a `SelectedWith`, the
+driver from the function's entry and the exit lemmas (`X64.run_ext`, `X64.call_ext_foot`) for those
+live sets, and `X64.abi_align` at each call with the bottom parity of a function entered from
+outside. Its
   meaning puts the data region at the region base that the caller passes, so the proof must also
   show that a function compiled on its own reads and writes the data region only through that base.
   A module whose imports do not all resolve to exports of the modules before it, or that imports a

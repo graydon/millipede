@@ -40,7 +40,7 @@ variable {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog arch} {σ : S
 /-- A state whose `rsp` is at a stack word of the running frame or above it, up to the top,
 satisfies the stack bound. -/
 theorem spBound_of_match' {s : Lin.State} {m : State} {fn : Lin.Fn} {f : Asm.Fn arch}
-    {a : UInt64} {j : Nat} (hM : MatchAt (bt := .main) k c mb {} P A σ lo N s m fn f a j) {x : State}
+    {a : UInt64} {j : Nat} (hM : MatchAt (bt := .main) (lf := .of) k c mb {} P A σ lo N s m fn f a j) {x : State}
     (h : SpIn lo N j x) : Sel.SpBound (conv k c mb) P lo N x :=
   let ⟨_, h1, h2, h3⟩ := h
   Sel.spBound_of_match hM h1 h2 h3
@@ -197,7 +197,7 @@ theorem sim_entryP {pl : Plat} (hsel : select k c P mb pl = .ok A) {ω : Oracle}
     (hIP : InitP pl k c P A σ lo N m₀) (cy : Nat) :
     ∃ m₁ fn f a j, M.run ω (m₀, cy) ((counts k c mb (RegAlloc.Live.of P) pl).entry P) =
         some (m₁, cy + (counts k c mb (RegAlloc.Live.of P) pl).entry P) ∧
-      MatchAt (bt := .main) k c mb pl P A σ lo N P.init m₁ fn f a j ∧
+      MatchAt (bt := .main) (lf := .of) k c mb pl P A σ lo N P.init m₁ fn f a j ∧
       RunAll ω (fun x => x.regs.gpr .rsp = m₀.regs.gpr .rsp ∨ x.regs.gpr .rsp = m₁.regs.gpr .rsp)
         (m₀, cy) ((counts k c mb (RegAlloc.Live.of P) pl).entry P) := by
   have hI := hIP.1
@@ -232,7 +232,7 @@ theorem sim_entryP {pl : Plat} (hsel : select k c P mb pl = .ok A) {ω : Oracle}
     · simp
     · intro x hx
       simp only [ite_true] at hx
-      rw [← saveList_abi (pl := pl) (bt := .main) h hfn] at hx
+      rw [← saveList_abi (pl := pl) (bt := .main) (lf := .of) h hfn] at hx
       exact hW ▸ save_bound hfn hx
   obtain ⟨ie, he, hecode⟩ := seqAt_x64 hentry
   rw [hsf.entry, selector_entry, hss] at he
@@ -302,7 +302,7 @@ theorem sim_entry (hsel : select k c P mb = .ok A) {ω : Oracle} {m₀ : State}
     (hI : Init k c P A σ lo N m₀) (cy : Nat) :
     ∃ m₁ fn f a j, M.run ω (m₀, cy) ((counts k c mb (RegAlloc.Live.of P)).entry P) =
         some (m₁, cy + (counts k c mb (RegAlloc.Live.of P)).entry P) ∧
-      MatchAt (bt := .main) k c mb {} P A σ lo N P.init m₁ fn f a j ∧
+      MatchAt (bt := .main) (lf := .of) k c mb {} P A σ lo N P.init m₁ fn f a j ∧
       RunAll ω (fun x => x.regs.gpr .rsp = m₀.regs.gpr .rsp ∨ x.regs.gpr .rsp = m₁.regs.gpr .rsp)
         (m₀, cy) ((counts k c mb (RegAlloc.Live.of P)).entry P) :=
   sim_entryP hsel ⟨hI, trivial, fun _ _ h => h.elim⟩ cy
