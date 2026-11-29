@@ -48,4 +48,18 @@ def crossesOnlyInline (nl : List String) : Bool :=
 -- the seeded bug: no callee is left called, and `mix` is inlined into its callers
 #guard !crossesOnlyInline []
 
+/-! The driver runs the same passes before it splits the program into module units, so the units
+call `mix` and hold no `keep`. Without the Core passes, the seeded bug of `Entry.lowered`, the
+program's table holds `keep`. -/
+
+/-- The base names of the functions of the driver's module units. -/
+def unitNames : List String := entry.tableNames.map siteBase
+
+#guard unitNames.contains "Millipede.Tests.Sep.A.mix" &&
+  !unitNames.contains "Millipede.Tests.Sep.A.keep"
+
+#guard match Compile.lowerAt C.prog with
+  | .ok l => l.tab.funs.any (siteBase ·.name == "Millipede.Tests.Sep.A.keep")
+  | .error _ => false
+
 end Millipede.Tests.Sep.Inline

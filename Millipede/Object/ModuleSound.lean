@@ -31,8 +31,8 @@ open Millipede.Mod
 theorem compileModular_spec {o : Compile.Options} {modOf : String → String} {top : String}
     {extras : FnTable} {p : Program} {t : Target} {b : ByteArray}
     (h : compileModular o modOf top extras p t = .ok b) :
-    ∃ T srcs Q π outs bs fp, Tgt.of? t o = some T ∧ Compile.checks p = true ∧
-      Flat.lower p = .ok fp ∧ Lin.Renum (Lin.linearize fp p.memBytes) Q π ∧ Q.Wf ∧
+    ∃ T srcs Q π outs bs fp q, Tgt.of? t o = some T ∧ q.Sim t.κ t.φ p ∧ Compile.checks q = true ∧
+      Flat.lower q = .ok fp ∧ Lin.Renum (Lin.linearize fp q.memBytes) Q π ∧ Q.Wf ∧
       srcs.getLast?.any (·.top.isSome) = true ∧ Mod.compileAll T o srcs = .ok outs ∧
       Mod.link T outs = .ok bs ∧ Q = (Mod.combined srcs).1 ∧ b = ⟨bs.toArray⟩ := by
   unfold compileModular at h
@@ -41,9 +41,11 @@ theorem compileModular_spec {o : Compile.Options} {modOf : String → String} {t
   | some T =>
     rw [hT] at h
     simp only at h
+    have hsim := Mod.optimized_sim o t p
+    generalize Mod.optimized o t p = q at h hsim
     obtain ⟨l, hl, h⟩ := Link.bind_ok h
     unfold Compile.lowerAt at hl
-    cases hm : Compile.checks p with
+    cases hm : Compile.checks q with
     | false => simp [hm] at hl; cases hl
     | true =>
       simp only [hm, Bool.true_eq_false, ↓reduceIte] at hl
@@ -59,7 +61,8 @@ theorem compileModular_spec {o : Compile.Options} {modOf : String → String} {t
           obtain ⟨outs, ho, h⟩ := Link.bind_ok h
           obtain ⟨bs, hb, h⟩ := Link.bind_ok h
           cases h
-          exact ⟨T, srcs, _, _, outs, bs, fp, rfl, rfl, hfp, Lin.Renum.of_check hck.1,
+          exact ⟨T, srcs, _, _, outs, bs, fp, _, rfl, hsim, hm, hfp,
+            Lin.Renum.of_check hck.1,
             RegAlloc.wfCheck_sound hck.2, hlast, ho, hb, rfl, rfl⟩
         · cases h
       · cases h
@@ -72,6 +75,17 @@ def SoundFor (t : Target) (p : Program) (bs : List UInt8) : Prop :=
     let m := Machine.run t s₀ ω
     m.NeverStuck ∧ TraceEq m.trace (p.events ω) ∧ m.StackWithin (p.stackBytes t.φ) ∧
       m.StepsWithin (p.events ω) (fun k => p.stepCost k ω t.κ)
+
+/-- The conclusion of `compile_sound` for a program carries over to every program of which it is
+an optimisation. -/
+theorem SoundFor.of_sim {t : Target} {p q : Program} {bs : List UInt8} (hq : q.Sim t.κ t.φ p)
+    (h : SoundFor t q bs) : SoundFor t p bs := by
+  obtain ⟨s₀, hl, h⟩ := h
+  refine ⟨s₀, hl, fun ω => ?_⟩
+  obtain ⟨h1, h2, h3, h4⟩ := h ω
+  refine ⟨h1, Opt.Sim.events hq ω ▸ h2, h3.mono (Opt.Sim.stackBytes_le hq), ?_⟩
+  rw [← Opt.Sim.events hq ω]
+  exact h4.mono fun k => Opt.Sim.stepCost_le hq k ω
 
 /-- On x64, any refinement of the linearized program by an allocated program whose selection and
 budget check are given, linked into an image whose start is the starting condition of the
@@ -127,8 +141,8 @@ theorem keepOk_of_fc {P : Lin.Prog} {keep : Nat → Bool}
       simpa using this
     | _ => rfl
 
-/-- No function of the modules' allocated code calls a C function that declares a stack, since
-each module refuses one. -/
+/-- No function of the modules' allocated code calls a C function, since each module refuses
+one. -/
 theorem Run.noCCalls (R : Run T o srcs outs pss) : noCCalls (funsP srcs pss) = true := by
   simp only [funsP, renumber, Mod.noCCalls, List.all_eq_true, List.mem_flatMap, List.mem_map]
   rintro _ ⟨⟨⟨s, own⟩, ⟨_, at_⟩⟩, hmem, ⟨g, n⟩, hg, rfl⟩
@@ -144,11 +158,11 @@ theorem Run.noCCalls (R : Run T o srcs outs pss) : noCCalls (funsP srcs pss) = t
   have hc := (R.run m s out ps hs ho hps).noC
   simp only [Mod.noCCalls, List.all_eq_true] at hc
   have hgc := hc g (List.of_mem_zip hg).1
-  simp only [Lin.Fn.renN, List.all_map, List.all_eq_true, Function.comp, beq_iff_eq] at hgc ⊢
+  simp only [Lin.Fn.renN] at hgc ⊢
   intro ins hins
   obtain ⟨ins₀, h₀, rfl⟩ := List.mem_map.1 hins
   have := hgc ins₀ h₀
-  cases ins₀ <;> simp_all [Lin.Instr.ren, Lin.Instr.cStack]
+  cases ins₀ <;> simp_all [Lin.Instr.ren, Lin.Instr.isCCall]
 
 /-- What the link of the modules that `compileAll` compiled ran, when the module that holds the
 entry comes last. It marks a set of functions `keep` that passes the check of `Lin.keepOk`, so
@@ -233,7 +247,7 @@ end Mod
 options, every assignment of functions to modules and every set of further functions. -/
 theorem compileModular_sound : Mod.compileModular_sound.Statement := by
   intro o modOf top extras p b hc hs
-  obtain ⟨T, srcs, Q, π, outs, bs, fp, hT, hm, hl, hR, hQ, hlast, hca, hlk, rfl, rfl⟩ :=
+  obtain ⟨T, srcs, Q, π, outs, bs, fp, q, hT, hq, hm, hl, hR, hQ, hlast, hca, hlk, rfl, rfl⟩ :=
     compileModular_spec hc
   obtain rfl : T = x64Tgt o := by simpa [Tgt.of?] using hT.symm
   obtain ⟨s, hs', ht⟩ := (Option.any_eq_true _ _).1 hlast
@@ -252,10 +266,10 @@ theorem compileModular_sound : Mod.compileModular_sound.Statement := by
   have hk' : X64.KC (Compile.x64K o) (Compile.x64C o) :=
     ⟨by unfold Compile.x64K; (try split) <;> omega,
       by unfold Compile.x64C; decide⟩
-  exact x64_sound_of_parts hm hl hs hk'
+  exact SoundFor.of_sim hq (x64_sound_of_parts hm hl (Opt.Sim.safe hq hs) hk'
     (Lin.Renum.lockAfter ((hR.lock fun _ => hQ).trans L) (Lin.keepOnly_renum hk)
       fun hw => (Lin.keepOnly_renum hk).wf (fun _ _ hj => Lin.keepOnly_onto hj) hw) hA'
     (x64_budget_keepOnly hk hlv' (R.x64_budget _ hmain hs' ht))
-    (x64_init hA' ho hlink rfl rfl hent rfl) hw
+    (x64_init hA' ho hlink rfl rfl hent rfl) hw)
 
 end Millipede

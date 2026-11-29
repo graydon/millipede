@@ -613,9 +613,9 @@ def fwdName (mod : String) (base : Nat) (names : Array String) (s : String) : St
 def _root_.Millipede.Obj.names (o : Obj) : List String :=
   o.symbols.map (·.name) ++ o.relocs.map (·.sym)
 
-/-- No function of `fns` calls a C function that declares a stack. The linker computes the stack
-bound from frames and callees alone, so a module refuses such a call. -/
-def noCCalls (fns : List Lin.Fn) : Bool := fns.all fun f => f.code.all (·.cStack == 0)
+/-- No function of `fns` calls a C function. The linker computes the stack bound from frames and
+callees alone, so a module refuses every C call, whatever stack it declares. -/
+def noCCalls (fns : List Lin.Fn) : Bool := fns.all fun f => f.code.all (!·.isCCall)
 
 /-- The callees of a function. -/
 def callees (fn : Lin.Fn) : List Nat :=

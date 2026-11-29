@@ -53,7 +53,7 @@ def Mod.compileModular_sound_arm64.Statement : Prop :=
 /-- The compiler that compiles module by module is sound on arm64 Linux. -/
 theorem compileModular_sound_arm64 : Mod.compileModular_sound_arm64.Statement := by
   intro o modOf top extras p b hc hs
-  obtain ⟨T, srcs, Q, π, outs, bs, fp, hT, hm, hl, hR, hQ, hlast, hca, hlk, rfl, rfl⟩ :=
+  obtain ⟨T, srcs, Q, π, outs, bs, fp, q, hT, hq, hm, hl, hR, hQ, hlast, hca, hlk, rfl, rfl⟩ :=
     compileModular_spec hc
   obtain rfl : T = a64Tgt o := by simpa [Tgt.of?, x64Linux, arm64Linux] using hT.symm
   obtain ⟨s, hs', ht⟩ := (Option.any_eq_true _ _).1 hlast
@@ -71,11 +71,11 @@ theorem compileModular_sound_arm64 : Mod.compileModular_sound_arm64.Statement :=
   obtain ⟨ho, hent, hlink⟩ := H A' KS
   have hk' : Compile.a64K o ≤ 10 ∧ Compile.a64C o ≤ 14 :=
     ⟨by unfold Compile.a64K; (try split) <;> omega, by unfold Compile.a64C; decide⟩
-  exact a64_sound_of_parts hm hl hs hk'
+  exact SoundFor.of_sim hq (a64_sound_of_parts hm hl (Opt.Sim.safe hq hs) hk'
     (Lin.Renum.lockAfter ((hR.lock fun _ => hQ).trans L) (Lin.keepOnly_renum hk)
       fun hw => (Lin.keepOnly_renum hk).wf (fun _ _ hj => Lin.keepOnly_onto hj) hw) hA'
     (a64_budget_keepOnly hk hlv' (R.a64_far _) (R.a64_budget _ hmain hs' ht))
-    (a64_init (RegAlloc.A64Reg.select_ok hA') ho hlink rfl rfl hent rfl) hw
+    (a64_init (RegAlloc.A64Reg.select_ok hA') ho hlink rfl rfl hent rfl) hw)
 
 
 /-- `compileModular_sound` and `compileModular_sound_arm64` together. -/

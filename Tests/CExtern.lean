@@ -4,10 +4,12 @@ public import Millipede.Meta.MpDef
 public import Millipede.Meta.Report
 public import Millipede.Top.Ledger
 public import Millipede.Object.ElfRel.Objects
+public import Millipede.Top.Modules
 meta import Millipede.Meta.MpDef
 meta import Millipede.Meta.Report
 meta import Millipede.Top.Ledger
 meta import Millipede.Object.ElfRel.Objects
+meta import Millipede.Top.Modules
 
 @[expose] public section
 
@@ -169,6 +171,23 @@ def undefsC : List String :=
 
 #guard undefsC = ["c_count", "c_add"]
 #guard (Compile.objectC pC).isOk
+
+/-! ## Modules
+
+A module refuses every call of a C function, because the link computes the stack bound from
+frames and callees alone. It refuses the call whether the C function declares a stack of 64
+bytes, a stack of 0 bytes or no stack.
+
+Seeded bug, checked by hand: when the module check accepts a C call that declares a stack of 0
+bytes, the module of `pZero` reaches instruction selection, which refuses it with another
+message, and the `#guard_msgs` fails. -/
+
+/-- info: ["module m: calls of C functions are compiled only in a whole program"] -/
+#guard_msgs in
+#eval ([pMem, pZero, pLen].map fun p =>
+  match compileModular {} (fun _ => "m") "m" [] p x64Linux with
+  | .ok _ => "compiled"
+  | .error e => e).eraseDups
 
 /-! ## The report and the ledger -/
 

@@ -22,7 +22,8 @@ over the call sites of `init` and `step`, in which each site names the table fun
 main statement calls under the site's callee name, so the link sizes the region from the memory
 needs that the modules export.
 
-`compileModular o mod p t` lowers `p` without Core passes, splits it, compiles the modules in
+`compileModular o mod p t` runs the Core passes of `o` on `p` at the target's models, lowers it,
+splits it, compiles the modules in
 order, each against the signatures that the modules before it export, and links them. It is the
 pipeline that `#mp_emit_modules`, `mpc --module` and `mpc --link` run through files.
 -/
@@ -198,15 +199,38 @@ end Mod
 
 /-! ## The driver -/
 
-/-- The options of a module compile: every default, and no Core pass, since a pass such as
-`inline` would put a callee's body into a caller in another module. -/
+/-- The options of a module compile: every default, and no Core pass, since the Core passes run
+on the whole program before it is split into modules. -/
 def Mod.options (o : Compile.Options) : Compile.Options := { o with opt := Opt.Config.none }
 
-/-- The lowered program of entry `e` without Core passes, as the frontend makes it. -/
-def Entry.lowered (e : Entry) : Except String Compile.Lowered :=
+/-- The program that module compilation compiles for program `p` under options `o` at target `t`.
+It is `p` after the Core passes of `o` at the target's cost and frame models, or `p` itself when
+`p` fails the checks before lowering, which the lowering then reports. -/
+def Mod.optimized (o : Compile.Options) (t : Target) (p : Program) : Program :=
+  if Compile.checks p then o.opt.optimize t.κ t.φ p else p
+
+/-- The program that module compilation compiles is an optimisation of the source. -/
+theorem Mod.optimized_sim (o : Compile.Options) (t : Target) (p : Program) :
+    (Mod.optimized o t p).Sim t.κ t.φ p := by
+  unfold Mod.optimized; split
+  · exact o.opt.optimize_sim t.κ t.φ p
+  · exact Opt.Sim.refl p
+
+/-- The program of entry `e` after the Core passes of the default options, in which the inliner
+leaves the entry's `noInline` callees called, at the cost and frame models of x64 Linux, with its
+lowered form. The units of every target are made from it. -/
+def Entry.optimized (e : Entry) : Program × Except String Compile.Lowered :=
+  let o := e.options {}
   match e.tab with
-  | some tb => Compile.lowerAtT tb
-  | none => Compile.lowerAt e.prog
+  | some tb =>
+    if o.opt.passes.isEmpty || !Compile.checksT tb then (e.prog, Compile.lowerAtT tb)
+    else
+      let st := o.opt.optimizeT x64Linux.κ x64Linux.φ _ tb.T tb.coh tb.distinct
+      (st.prog, Compile.lowerAtSt st)
+  | none => let q := Mod.optimized o x64Linux e.prog; (q, Compile.lowerAt q)
+
+/-- The lowered program of entry `e` after the Core passes, as `Entry.optimized` gives it. -/
+def Entry.lowered (e : Entry) : Except String Compile.Lowered := e.optimized.2
 
 /-- The arguments that pass the variables of the context `ps`, in order, into a context `Γ` that
 holds them where `f` says. -/
@@ -255,7 +279,8 @@ own when `Mod.unitOf` gives it one. -/
 def Entry.split (e : Entry) (modOf : String → String) (top : String) (extras : FnTable := [])
     (separate : Bool := true) : Except String (List Mod.Src) :=
   (e.loweredWith extras).bind fun l =>
-    Mod.split (if separate then Mod.unitOf modOf l else modOf) top e.name e.info e.prog.memForm l
+    Mod.split (if separate then Mod.unitOf modOf l else modOf) top e.name e.info
+      e.optimized.1.memForm l
 
 /-- The module that the list `l` of pairs of a name and a module gives to name `n`, or `d`. -/
 def Mod.modOfList (l : List (String × String)) (d n : String) : String :=
@@ -345,17 +370,18 @@ def Mod.combined (srcs : List Src) : Lin.Prog × Std.HashMap String Nat :=
        | none => 0 },
     idx)
 
-/-- The compiler that compiles program `p` module by module, as the driver does: it lowers the
-program without Core passes, adds the functions `extras`, splits it with `modOf` and `top` as
-`Mod.split` does, checks that the program the modules make together renumbers the linearized
+/-- The compiler that compiles program `p` module by module, as the driver does: it runs the Core
+passes of `o`, lowers the program, adds the functions `extras`, splits it with `modOf` and `top`
+as `Mod.split` does, checks that the program the modules make together renumbers the linearized
 program, checks that the last module holds the entry function, compiles each module and links the
 objects. -/
 def compileModular (o : Compile.Options) (modOf : String → String) (top : String)
     (extras : FnTable) (p : Program) (t : Target) : Except String ByteArray := do
   let some T := Mod.Tgt.of? t o | throw ("compile: unsupported target " ++ t.name)
-  let l ← Compile.lowerAt p
+  let q := Mod.optimized o t p
+  let l ← Compile.lowerAt q
   let le := Mod.withExtras [] extras l
-  let srcs ← Mod.split modOf top "program" ⟨"", "", [], []⟩ p.memForm le
+  let srcs ← Mod.split modOf top "program" ⟨"", "", [], []⟩ q.memForm le
   let names ← Mod.tableNames le.tab.funs.toArray
   let (Q, idx) := Mod.combined srcs
   let n := l.tab.funs.length

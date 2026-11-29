@@ -43,8 +43,8 @@ theorem callees_calls (n : String) (fr : Nat) (r : List Flat.Operand) : ∀ l : 
     simp only [callees, List.map_cons, List.filterMap_cons] at this ⊢
     rw [this]
 
-/-- The needs of two lists of functions with the same frames and callees and without C calls that
-declare a stack are equal. -/
+/-- The needs of two lists of functions with the same frames and callees and without C calls
+are equal. -/
 theorem needsFrom_congr (φ : FrameModel) : ∀ (fs gs : List Lin.Fn) (acc : List Nat),
     noCCalls fs = true → noCCalls gs = true →
     fs.map (fun f => (f.frame, callees f)) = gs.map (fun f => (f.frame, callees f)) →
@@ -54,11 +54,13 @@ theorem needsFrom_congr (φ : FrameModel) : ∀ (fs gs : List Lin.Fn) (acc : Lis
   | _ :: _, [], _, _, _, h => by simp at h
   | f :: fs, g :: gs, acc, hfs, hgs, h => by
     simp only [List.map_cons, List.cons.injEq, Prod.mk.injEq] at h
-    simp only [noCCalls, List.all_cons, Bool.and_eq_true, List.all_eq_true, beq_iff_eq] at hfs hgs
+    simp only [noCCalls, List.all_cons, Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true']
+      at hfs hgs
     obtain ⟨⟨hf, hc⟩, hr⟩ := h
     simp only [Lin.needsFrom, Lin.fnNeed]
     have : Lin.callMax acc f.code = Lin.callMax acc g.code := by
-      rw [callMax_eq acc f.code hfs.1, callMax_eq acc g.code hgs.1]
+      rw [callMax_eq acc f.code fun i hi => Lin.Instr.cStack_eq_zero (hfs.1 i hi),
+        callMax_eq acc g.code fun i hi => Lin.Instr.cStack_eq_zero (hgs.1 i hi)]
       simp only [callees] at hc ⊢
       rw [hc]
     rw [hf, this]

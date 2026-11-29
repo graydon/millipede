@@ -412,6 +412,18 @@ def Instr.cStack : Instr → Nat
   | .ext _ _ _ _ c => c.getD 0
   | _ => 0
 
+/-- Whether an instruction calls a C function, which is an external call that carries a declared
+stack; an external call without one is a system call. -/
+def Instr.isCCall : Instr → Bool
+  | .ext _ _ _ _ (some _) => true
+  | _ => false
+
+/-- An instruction that calls no C function declares no stack. -/
+theorem Instr.cStack_eq_zero {ins : Instr} (h : ins.isCCall = false) : ins.cStack = 0 := by
+  cases ins with
+  | ext _ _ _ _ c => cases c <;> simp_all [isCCall, cStack]
+  | _ => rfl
+
 /-- The callee need of code is at least the declared stack of each C call in it. -/
 theorem cStack_le_callMax (acc : List Nat) :
     ∀ (code : List Instr) (ins : Instr), ins ∈ code → ins.cStack ≤ callMax acc code
