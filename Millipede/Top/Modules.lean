@@ -144,6 +144,45 @@ def split (modOf : String → String) (top prog : String) (info : Info) (form : 
                       info := if m == top then some info else none }
   return out.toList
 
+/-! ## Instances and `inline` -/
+
+/-- Whether the table name `n` names an instance of a generic function, `g$…`, possibly with a
+suffix `#h`. -/
+def isInstance (n : String) : Bool := ((n.splitOn "#").headD n).any (· == '$')
+
+/-- The unit of each table name of the lowered program `l`, given the module `modOf n` of each.
+An instance whose callees in its module are all instances with units of their own gets its own
+unit `M/n` in the directory of its module `M`, so that an edit of a generic function's body
+changes only its instances' units. Any other function is in its module's unit. An instance that
+calls another function of its module stays in that module's unit, because the module may call
+the instance and the two units would then call each other. -/
+def unitOf (modOf : String → String) (l : Compile.Lowered) : String → String :=
+  let fs := l.tab.funs.toArray
+  let modAt := fun (i : Nat) => modOf ((fs[i]?.map (·.name)).getD "")
+  let step := fun (own : Array Bool) => (fs.zipIdx).map fun (f, i) =>
+    own.getD i false && f.body.calls.all fun g => modAt g != modAt i || own.getD g false
+  let own := (List.range (fs.size + 1)).foldl (fun o _ => step o) (fs.map (isInstance ·.name))
+  let units : Std.HashMap String String := (fs.zipIdx).foldl (fun h (f, i) =>
+    if own.getD i false then h.insert f.name (modOf f.name ++ "/" ++ f.name) else h) {}
+  fun n => units.getD n (modOf n)
+
+/-- The instance units that the units `srcs` need, found as the driver finds them: the instances
+that the units of modules import, then those that the instances found import, until no new one
+appears. Each is named once, whatever the number of units that import it. `unit n` is the unit
+of table name `n`, and a unit whose name holds `/` is an instance's. -/
+def neededInstances (srcs : List Src) (unit : String → String) : List String :=
+  let isInst := fun (u : String) => u.any (· == '/')
+  let byName : Std.HashMap String Src := srcs.foldl (fun h s => h.insert s.name s) {}
+  let wants := fun (s : Src) => (s.imports.map unit).filter isInst
+  let start := ((srcs.filter (!isInst ·.name)).flatMap wants).eraseDups
+  let rec go : Nat → List String → List String → List String
+    | 0, _, done => done
+    | _ + 1, [], done => done
+    | fuel + 1, u :: rest, done =>
+      if done.contains u then go fuel rest done
+      else go fuel (rest ++ ((byName.get? u).map wants).getD []) (done ++ [u])
+  go (srcs.length * srcs.length + 1) start []
+
 /-- Compiles the modules `srcs` in order, each against the signatures that the modules before it
 export. -/
 def compileAll (T : Tgt) (o : Compile.Options) (srcs : List Src) : Except String (List Out) :=
@@ -210,11 +249,21 @@ def Entry.info (e : Entry) : Mod.Info :=
   { desc := e.desc, safeThm := e.safeThm, externs := e.externs,
     facts := targets.map fun t => let f := e.facts t; (t.name, f.stack, f.cost0, f.cost1) }
 
-/-- The modules of entry `e` with the functions `extras` added, where `modOf` gives the module of
-each table name and `top` the module of the program. -/
-def Entry.split (e : Entry) (modOf : String → String) (top : String) (extras : FnTable := []) :
-    Except String (List Mod.Src) :=
-  (e.loweredWith extras).bind (Mod.split modOf top e.name e.info e.prog.memForm)
+/-- The units of entry `e` with the functions `extras` added, where `modOf` gives the module of
+each table name and `top` the module of the program. With `separate` an instance has a unit of its
+own when `Mod.unitOf` gives it one. -/
+def Entry.split (e : Entry) (modOf : String → String) (top : String) (extras : FnTable := [])
+    (separate : Bool := true) : Except String (List Mod.Src) :=
+  (e.loweredWith extras).bind fun l =>
+    Mod.split (if separate then Mod.unitOf modOf l else modOf) top e.name e.info e.prog.memForm l
+
+/-- The module that the list `l` of pairs of a name and a module gives to name `n`, or `d`. -/
+def Mod.modOfList (l : List (String × String)) (d n : String) : String :=
+  ((l.find? (·.1 == n)).map (·.2)).getD d
+
+/-- Whether name `n` is in `l`. -/
+def Mod.inList (l : List String) (n : String) : Bool := l.contains n
+
 
 /-- The assumption ledger of a program linked from the module objects `ms` for target `t` into
 `size` bytes. It names the theorem that covers module compilation and the facts of the top
@@ -253,18 +302,32 @@ def Mod.ledger (ms : List Mod.Out) (t : Target) (size : Nat) : String :=
 /-- Writes the module units of entry `e` with the functions `extras` added to the directory `dir`,
 one file `NAME.mpm` for each module, where `mods` gives the module of each table name and `top` the module of the program, and
 the list `modules.txt` of the modules in the order of compilation, each line a module's name
-followed by the modules it calls into. It returns the number of modules. -/
+followed by the modules it calls into. An instance of a generic function has a unit of its own in
+its module's directory when `Mod.unitOf` gives it one, and is written only when a unit needs it,
+as `Mod.neededInstances` finds them; `instances.txt` lists each such unit followed by the units
+that call it. Without `separate` every instance is in its module's unit. It returns the number of
+units. -/
 def Entry.writeModules (e : Entry) (mods : List (String × String)) (top dir : String)
-    (extras : FnTable := []) : IO (Except String Nat) := do
+    (extras : FnTable := []) (separate : Bool := true) : IO (Except String Nat) := do
   let m : Std.HashMap String String := mods.foldl (fun m (n, d) => m.insert n d) {}
-  match e.split (m.getD · top) top extras with
+  match e.split (m.getD · top) top extras separate with
   | .error err => return .error err
   | .ok srcs =>
+    let unit := match e.loweredWith extras with
+      | .ok l => if separate then Mod.unitOf (m.getD · top) l else (m.getD · top)
+      | .error _ => (m.getD · top)
+    let insts := Mod.neededInstances srcs unit
+    let srcs := srcs.filter fun s => !s.name.any (· == '/') || insts.contains s.name
     IO.FS.createDirAll dir
     for s in srcs do
-      IO.FS.writeBinFile (System.FilePath.mk dir / (s.name ++ ".mpm")) ⟨(ModuleFile.write s).toArray⟩
+      let f := System.FilePath.mk dir / (s.name ++ ".mpm")
+      if let some d := f.parent then IO.FS.createDirAll d
+      IO.FS.writeBinFile f ⟨(ModuleFile.write s).toArray⟩
     IO.FS.writeFile (System.FilePath.mk dir / "modules.txt")
       (String.join (srcs.map fun s => " ".intercalate (s.name :: s.deps) ++ "\n"))
+    IO.FS.writeFile (System.FilePath.mk dir / "instances.txt")
+      (String.join (insts.map fun u =>
+        " ".intercalate (u :: (srcs.filter (·.imports.any (unit · == u))).map (·.name)) ++ "\n"))
     return .ok srcs.length
 
 /-! ## The program the modules make together -/

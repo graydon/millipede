@@ -20,7 +20,11 @@
 #       through a function of C that passes its own slice parameter on, instead of a slice of an
 #       array, only C is compiled again, and A's and B's objects keep their bytes;
 #   (j) after an edit of C that calls the instance `A.addN (n := 3)` that B also calls, only C is
-#       compiled again, and the units of A, B and C all name that instance `A.addN$3`;
+#       compiled again, the units of B and C name that instance `A.addN$3`, and its one unit is in
+#       A's directory;
+#   (l) after an edit of the body of the generic `A.addN`, only its two instances' units are
+#       compiled again;
+#   (m) after C calls a new instance `A.addN (n := 7)`, only C and the new instance are compiled;
 #   (f) after an edit of A's body that keeps its signature, only A is compiled again, and B's and
 #       C's objects keep their bytes;
 #   (g) after an edit of A's body that changes the recorded bound of `mix`, A, B and C are all
@@ -29,8 +33,9 @@
 #   (k) under the caller-saves convention (`mpc --no-abi`) the modules compile and link on both
 #       targets, and the images exit with the status of (g).
 # With --selftest it shows the checks have teeth: linking after an edit beyond the slack with the
-# old objects of B and C is refused, a truncated object is refused, and a wrong expected status
-# fails the comparison.
+# old objects of B and C is refused, a truncated object is refused, a wrong expected status
+# fails the comparison, and with every instance kept in its module's unit (the seeded bug
+# `mp.selftest.instancesInModule`) the edit of (l) compiles A again, which (l) refuses.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . scripts/host.sh
@@ -61,6 +66,7 @@ leanBuild() {
   rm -rf "$T/units"
   cat > "$T/emit.lean" <<EOF
 import Tests.Sep.C
+${EMIT_PRE:-}
 #mp_emit_modules Millipede.Tests.Sep.C.prog "$T/units"
 #mp_compile Millipede.Tests.Sep.C.prog "$T/whole-x64-linux"
 #mp_compile Millipede.Tests.Sep.C.prog "$T/whole-arm64-linux" "arm64-linux"
@@ -114,10 +120,13 @@ open(f, "w").write(s.replace(old, new, 1))
 EOF
 }
 
+i3='Tests.Sep.A/Millipede.Tests.Sep.A.addN$3'
+i5='Tests.Sep.A/Millipede.Tests.Sep.A.addN$5'
+i7='Tests.Sep.A/Millipede.Tests.Sep.A.addN$7'
 leanBuild A B C
 for t in $MP_TARGETS; do
   got="$(build "$t")"
-  [ "$got" = "Tests.Sep.A Tests.Sep.B Tests.Sep.C " ] || fail "$t: first build compiled '$got'"
+  [ "$got" = "Tests.Sep.A $i3 $i5 Tests.Sep.B Tests.Sep.C " ] || fail "$t: first build compiled '$got'"
 done
 
 if [ "$selftest" = 1 ]; then
@@ -127,7 +136,7 @@ if [ "$selftest" = 1 ]; then
   cp "$T/build/x64-linux/Tests.Sep.B.mpo" "$T/b.mpo"
   cp "$T/build/x64-linux/Tests.Sep.C.mpo" "$T/c.mpo"
   head -c 100 "$T/b.mpo" > "$T/build/x64-linux/Tests.Sep.B.mpo"
-  if .lake/build/bin/mpc --target x64-linux --link "$T/build/x64-linux/"Tests.Sep.{A,B,C}.mpo \
+  if .lake/build/bin/mpc --target x64-linux --link "$T/build/x64-linux/"Tests.Sep.{A,B,C}.mpo "$T/build/x64-linux/Tests.Sep.A/"*.mpo \
       -o "$T/bad" >/dev/null 2>&1; then
     fail "selftest: a truncated object was linked"
   fi
@@ -139,11 +148,22 @@ if [ "$selftest" = 1 ]; then
   scripts/modules.sh --target x64-linux "$T/units" "$T/build" "$T/prog-x64-linux" >/dev/null
   cp "$T/b.mpo" "$T/build/x64-linux/Tests.Sep.B.mpo"
   cp "$T/c.mpo" "$T/build/x64-linux/Tests.Sep.C.mpo"
-  if .lake/build/bin/mpc --target x64-linux --link "$T/build/x64-linux/"Tests.Sep.{A,B,C}.mpo \
+  if .lake/build/bin/mpc --target x64-linux --link "$T/build/x64-linux/"Tests.Sep.{A,B,C}.mpo "$T/build/x64-linux/Tests.Sep.A/"*.mpo \
       -o "$T/bad" >/dev/null 2>&1; then
     fail "selftest: an object compiled against an old signature was linked"
   fi
-  echo "modules-check --selftest: OK (wrong status caught, truncated object refused, stale object refused)"
+  # with every instance in its module's unit, an edit of a generic body compiles A again
+  EMIT_PRE='set_option mp.selftest.instancesInModule true in'
+  leanBuild A B C
+  rm -rf "$T/build"
+  build x64-linux > /dev/null
+  edit A '    c := c +% 1' '    c := 1 +% c'
+  leanBuild A B C
+  case "$(build x64-linux)" in
+    *"Tests.Sep.A "*) ;;
+    *) fail "selftest: with the instances in A's unit, an edit of addN did not compile A again" ;;
+  esac
+  echo "modules-check --selftest: OK (wrong status caught, truncated object refused, stale object refused, instances in the module's unit caught)"
   exit 0
 fi
 
@@ -214,11 +234,30 @@ leanBuild C
 rebuild j "Tests.Sep.C " "Tests.Sep.A Tests.Sep.B"
 checkRun 118
 inst='Millipede.Tests.Sep.A.addN$3'
-for m in A B C; do
+for m in B C; do
   grep -aqF "$inst" "$T/units/Tests.Sep.$m.mpm" || fail "(j) the unit of $m does not name $inst"
 done
+[ -f "$T/units/$i3.mpm" ] || fail "(j) no unit $i3"
+[ "$(grep -c "addN" "$T/units/instances.txt")" = 2 ] || fail "(j) the manifest does not list two instances once each"
 if grep -aqF 'addN#' "$T"/units/*.mpm; then fail "(j) a unit numbers an instance of addN"; fi
-echo "modules-check: (j) after C calls B's instance of a generic function only C is compiled; A, B and C name it $inst"
+echo "modules-check: (j) after C calls B's instance of a generic function only C is compiled; B and C name it $inst, and its one unit is in A's directory"
+
+# (l) an edit of the body of the generic `addN`
+record l
+edit A '    c := c +% 1' '    c := 1 +% c'
+leanBuild A B C
+rebuild l "$i3 $i5 " "Tests.Sep.A Tests.Sep.B Tests.Sep.C"
+checkRun 118
+echo "modules-check: (l) after an edit of a generic body only its instances are compiled"
+
+# (m) C calls a new instance of `addN`
+record m
+edit C '    let w := A.addN (n := 5) 0' '    let w := A.addN (n := 5) 0 +% (A.addN (n := 7) 0 -% 7)'
+leanBuild C
+rebuild m "$i7 Tests.Sep.C " "Tests.Sep.A Tests.Sep.B"
+checkRun 118
+echo "modules-check: (m) after C calls a new instance only C and the instance are compiled"
+
 
 # (f) an edit of A's body within the slack
 record f
@@ -254,7 +293,7 @@ echo "modules-check: (g) after an edit of A beyond the slack A, B and C are comp
 # (h) a stale object
 for t in $MP_TARGETS; do
   cp "$T/b-old-$t.mpo" "$T/build/$t/Tests.Sep.B.mpo"
-  if out="$(.lake/build/bin/mpc --target "$t" --link "$T/build/$t/"Tests.Sep.{A,B,C}.mpo -o "$T/stale" 2>&1)"; then
+  if out="$(.lake/build/bin/mpc --target "$t" --link "$T/build/$t/"Tests.Sep.{A,B,C}.mpo "$T/build/$t/Tests.Sep.A/"*.mpo -o "$T/stale" 2>&1)"; then
     fail "(h) $t: B's object from before the edit was linked"
   fi
   echo "$out" | grep -q "no longer exports" || fail "(h) $t: refused for another reason: $out"

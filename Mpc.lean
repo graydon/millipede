@@ -27,9 +27,9 @@ each turn off one backend improvement (`Compile.Options`). `compileWith_sound` c
 
 `lake exe mpc --module UNIT --sigs DIR -o OBJ` compiles one module unit, which `#mp_emit_modules`
 writes, to the module object file `OBJ`, and writes the signatures of its functions to the
-signature file `NAME.sig` in the directory of `OBJ`, where `NAME` is the module's name. It reads
-the signatures of the functions the module calls from the files `DEP.sig` in `DIR`, one for each
-module it calls into. `lake exe mpc --imports UNIT --sigs DIR` writes to the standard output the
+signature file next to `OBJ` with the extension `sig`. It reads the signatures of the functions
+the module calls from the files `DEP.sig` in `DIR`, one for each unit it calls into, where an
+instance's unit `M/N` has its file in the subdirectory `M`. `lake exe mpc --imports UNIT --sigs DIR` writes to the standard output the
 signatures that the unit imports, which are all that its compile reads of other modules. `lake exe mpc --link OBJ… -o FILE` links module objects into the ELF file
 `FILE` and writes the ledger next to it. It refuses objects compiled for another target or with
 other options, and an object compiled against a signature that the module defining the function
@@ -145,8 +145,8 @@ def buildModule (target : Option String) (u sigs out : String) (o : Compile.Opti
   | .error err => IO.eprintln s!"mpc: {err}"; return 1
   | .ok m =>
     IO.FS.writeBinFile out ⟨(ModuleFile.writeOut m).toArray⟩
-    let dir := (System.FilePath.mk out).parent.getD "."
-    IO.FS.writeBinFile (dir / (s.name ++ ".sig")) ⟨(ModuleFile.writeSigs m.exports).toArray⟩
+    IO.FS.writeBinFile ((System.FilePath.mk out).withExtension "sig")
+      ⟨(ModuleFile.writeSigs m.exports).toArray⟩
     IO.println s!"mpc: compiled module {s.name} ({m.exports.length} functions) to {out}"
     return 0
 

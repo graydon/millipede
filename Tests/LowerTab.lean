@@ -447,7 +447,7 @@ def wOpt : Program := Opt.Config.all.optimize x64Linux.κ x64Linux.φ wProg
 #guard !(collectP wOpt).any (·.name == (``wWrap).toString)
 
 /-- `wProg` after `inline` alone. -/
-def wInl : Program := Opt.inlinePass.apply x64Linux.κ x64Linux.φ wProg
+def wInl : Program := (Opt.inlinePass []).apply x64Linux.κ x64Linux.φ wProg
 
 -- the optimised program is in the table of its call sites, and the program after `inline` alone
 -- is not, since two of its call sites carry different bodies of `wBig`

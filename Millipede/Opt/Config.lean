@@ -26,13 +26,17 @@ structure Config where
   rounds : Nat := 2
   /-- the names of the enabled passes -/
   on : List String := []
+  /-- the callees that `inline` leaves called: the functions that another module calls and that
+  are not declared `inline` -/
+  noInline : List String := []
 deriving Repr, BEq
 
-/-- The registered passes, in the order they run within a round. -/
-def registry : List Pass := [inlinePass, foldPass, dcePass, strengthPass, scPass]
+/-- The registered passes, in the order they run within a round, where `inline` leaves the
+callees `nl` called. -/
+def registry (nl : List String) : List Pass := [inlinePass nl, foldPass, dcePass, strengthPass, scPass]
 
 /-- The names of the switches of the registered passes. -/
-def names : List String := (registry.map (·.switch)).eraseDups
+def names : List String := ((registry []).map (·.switch)).eraseDups
 
 /-- Every pass on. -/
 def Config.all : Config := { on := names }
@@ -41,7 +45,7 @@ def Config.all : Config := { on := names }
 def Config.none : Config := { on := [] }
 
 /-- The enabled passes, in registry order. -/
-def Config.passes (o : Config) : List Pass := registry.filter (o.on.contains ·.switch)
+def Config.passes (o : Config) : List Pass := (registry o.noInline).filter (o.on.contains ·.switch)
 
 /-- The enabled passes that run under cost model `κ`. -/
 def Config.passesAt (o : Config) (κ : CostModel) : List Pass := o.passes.filter (·.costOk κ)

@@ -401,11 +401,11 @@ theorem decTab_encTab (tp : Tab.Prog) (r : List UInt8) : decTab (encTab tp r) = 
 
 /-- A configuration of Core passes. -/
 def encConfig (c : Opt.Config) (r : List UInt8) : List UInt8 :=
-  encNat c.rounds (encList encStr c.on r)
+  encNat c.rounds (encList encStr c.on (encList encStr c.noInline r))
 
 /-- Reads a configuration of Core passes. -/
 def decConfig : Dec Opt.Config := Dec.bind decNat fun n => Dec.bind (decList decStr) fun on =>
-  Dec.pure { rounds := n, on }
+  Dec.bind (decList decStr) fun noInline => Dec.pure { rounds := n, on, noInline }
 
 theorem decConfig_encConfig (c : Opt.Config) (r : List UInt8) :
     decConfig (encConfig c r) = .ok (c, r) := by
@@ -479,7 +479,7 @@ theorem decUnit_encUnit (u : CompUnit) (r : List UInt8) : decUnit (encUnit u r) 
 def magic : List UInt8 := [0x4D, 0x50, 0x55, 0x00]
 
 /-- The version of the format that `write` writes and `read` reads. -/
-def version : Nat := 5
+def version : Nat := 6
 
 /-- The unit file of `u`. -/
 def write (u : CompUnit) : List UInt8 := magic ++ encNat version (encUnit u [])
@@ -931,10 +931,11 @@ theorem reads_tab : Reads decTab fTab :=
 
 /-- Reads a configuration of Core passes. -/
 def fConfig : FDec Opt.Config := FDec.bind fNat fun n => FDec.bind (fList fStr) fun on =>
-  FDec.pure { rounds := n, on }
+  FDec.bind (fList fStr) fun noInline => FDec.pure { rounds := n, on, noInline }
 
 theorem reads_config : Reads decConfig fConfig :=
-  Reads.bind reads_nat fun _ => Reads.bind (reads_list reads_str) fun _ => Reads.pure _
+  Reads.bind reads_nat fun _ => Reads.bind (reads_list reads_str) fun _ =>
+  Reads.bind (reads_list reads_str) fun _ => Reads.pure _
 
 /-- Reads a lowered program or a refusal. -/
 def fLowered : FDec (Except String Lowered) := FDec.bind fNat fun

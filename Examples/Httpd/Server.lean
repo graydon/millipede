@@ -74,7 +74,7 @@ deriving Data
 
 /-- More input is needed before the header block is complete, and the next search starts at
 `seen`. -/
-mp def Dec.more (seen : UInt64) : Dec :=
+mp def inline Dec.more (seen : UInt64) : Dec :=
   { send := false, code := 0, meth := .other, res := .missing, head := false, close := false,
     used := 0, seen := seen }
 

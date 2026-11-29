@@ -296,7 +296,7 @@ def lowerAtSt {κ : CostModel} {φ : FrameModel} : Opt.OptSt κ φ → Except St
   | .tab tp _ => lowerAtTab tp
   | .inl ip => match ip.tab0 with
     | some tp => lowerAtTab tp.1
-    | none => lowerAt (Opt.inlProg ip.tp.q)
+    | none => lowerAt (Opt.inlProg ip.nl ip.tp.q)
   | .plain q => lowerAt q
 
 theorem lowerAtSt_eq {κ : CostModel} {φ : FrameModel} (s : Opt.OptSt κ φ) :

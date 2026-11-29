@@ -135,7 +135,8 @@ writing a file. -/
 #guard_msgs in
 #eval show IO Bool from do
   let l ← IO.FS.readFile ".lake/test-driver-pooltally-a64.ledger.txt"
-  return (l.splitOn "Millipede.compile_sound_arm64 (no hypotheses)").length == 2
+  -- the driver leaves the callees of other modules called, so the options are not `compile`'s
+  return (l.splitOn "Millipede.compileWith_sound (no hypotheses)").length == 2
 
 /-! ## A proved program compiles to the bytes `mpc` writes -/
 

@@ -145,7 +145,7 @@ mp prove clsHas.spec := by
 
 set_option mp.autoSpec false in
 /-- The byte with upper-case letters folded to lower case, as `lower`. -/
-mp def lowerB (c : UInt8) ensures result = lower c : UInt8 :=
+mp def inline lowerB (c : UInt8) ensures result = lower c : UInt8 :=
   if 'A' <= c && c <= 'Z' then c +% 32 else c
 
 mp prove lowerB.spec := by mp_auto [lower]

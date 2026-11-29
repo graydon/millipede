@@ -4,7 +4,8 @@
 #   scripts/modules.sh [--target T] UNITDIR BUILDDIR OUT
 #
 # UNITDIR holds the module units that `#mp_emit_modules` wrote and their list `modules.txt`, one
-# module per line in the order of compilation, followed by the modules it calls into. For each
+# unit per line in the order of compilation, followed by the units it calls into. A unit named
+# M/N is an instance N of a generic function of module M, kept in M's directory. For each
 # module the script hashes the module's unit, the signatures it imports (`mpc --imports`, which
 # reads them from the signature files of the modules it calls into), the target, the options in
 # MPC_FLAGS and the `mpc` executable. It compiles the module with
@@ -31,6 +32,7 @@ while read -r name deps; do
   h="$( { cat "$units/$name.mpm"
           [ -z "$deps" ] || "$mpc" --imports "$units/$name.mpm" --sigs "$build"
           echo "$target $flags $stamp"; } | sha256sum | cut -d' ' -f1)"
+  mkdir -p "$(dirname "$build/$name.mpo")"
   if [ -f "$build/$name.mpo" ] && [ "$(cat "$build/$name.hash" 2>/dev/null)" = "$h" ]; then
     echo "modules: $name unchanged"
   else

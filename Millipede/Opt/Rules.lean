@@ -398,13 +398,17 @@ theorem refBody_safe (ω : Oracle) {Γ ps os : List Ty} {r u : Ty} {body : Exp [
   · cases h
 
 /-- The `inline` rule at one node, which gives the callee's body with the arguments substituted
-and folded. It applies when that succeeds and `inlFits` admits the result. The rule only proposes,
+and folded. It applies when the callee's name is not in `nl`, the substitution succeeds and
+`inlFits` admits the result. The driver puts in `nl` the functions that another module calls and
+that are not declared `inline`, so the rule crosses a module boundary only for an `inline`
+function. The rule only proposes,
 and the pass is kept when the program's stack and step bounds do not grow. The callee's body
 must also pass `Exp.mkOk`, because the inlined body runs in the mode of the call site, where a
 tail constructor may hand back its components in place, while the call runs the body in the mode
 that copies its value. -/
-def inlineRule : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Exp [] Γ t
+def inlineRule (nl : List String) : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Exp [] Γ t
   | _, _, .callB (ps := ps) (r := r) n body args =>
+    if nl.contains n then .callB n body args else
     match body.subst (Sub.args args) with
     | some b =>
       let b' := foldPass.run b
@@ -412,18 +416,20 @@ def inlineRule : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Exp [] Γ t
       else .callB n body args
     | none => .callB n body args
   | _, _, .callRefB n req body args k =>
+    if nl.contains n then .callRefB n req body args k else
     match refBody body args with
     | some rb => rb.borrow k
     | none => .callRefB n req body args k
   | _, _, e => e
 
-/-- Inlining. -/
-def inlinePass : Pass := Pass.bu {
+/-- Inlining, except of the callees named in `nl`. -/
+def inlinePass (nl : List String) : Pass := Pass.bu {
   name := "inline"
-  run := inlineRule
+  run := inlineRule nl
   denote := fun ω _ _ e env w => by
     unfold inlineRule; split
     · rename_i args body
+      split; · rfl
       cases h : body.subst (Sub.args args) with
       | none => rfl
       | some b =>
@@ -432,13 +438,15 @@ def inlinePass : Pass := Pass.bu {
         · rw [foldPass.denote]; simp only [Exp.denote]
           exact Exp.subst_denote ω body _ _ (Sub.args_inj args) h _ _ (Sub.args_rel args env) w
         · rfl
-    · split
+    · split; · rfl
+      split
       · rename_i h; exact refBody_denote ω h _ _ _ env w
       · rfl
     · rfl
   safe := fun ω _ _ e env w hs => by
     revert hs; unfold inlineRule; split
     · rename_i args body
+      split; · exact id
       cases h : body.subst (Sub.args args) with
       | none => exact id
       | some b =>
@@ -447,7 +455,8 @@ def inlinePass : Pass := Pass.bu {
         · intro hs; apply foldPass.safe
           exact Exp.subst_safe ω body _ _ (Sub.args_inj args) h _ _ (Sub.args_rel args env) w hs
         · exact id
-    · split
+    · split; · exact id
+      split
       · rename_i h; exact refBody_safe ω h _ _ _ env w
       · exact id
     · exact id }

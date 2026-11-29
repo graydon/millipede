@@ -286,6 +286,9 @@ structure FnInfo where
   /-- For a function declared `: view s`, the parameter `s`. Its result is the pair of the view's
   bounds in the coordinates of the slice under `s`, which a caller receives as a new cursor. -/
   view? : Option Name := none
+  /-- declared `mp def inline`: its Core term and normal form are in the module's interface, and the
+  Core inliner may inline it into a function of another module -/
+  isInline : Bool := false
 deriving Inhabited
 
 /-- The variables of the generic definition being elaborated, which are the `variable`s in scope

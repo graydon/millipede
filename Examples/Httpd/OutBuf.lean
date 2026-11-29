@@ -111,7 +111,7 @@ mp prove OutBuf.new.spec := by mp_auto [OutBuf.Inv, OutBuf.content]
 
 set_option mp.autoSpec false in
 /-- Forget the content. -/
-mp def OutBuf.clear (o : &mut OutBuf cap)
+mp def inline OutBuf.clear (o : &mut OutBuf cap)
     ensures OutBuf.Inv o' ∧ OutBuf.content o' = [] ∧ o'.pos = 0 : Unit := do
   o.len := 0
   o.pos := 0
@@ -139,7 +139,7 @@ mp prove OutBuf.push.spec := by
   simpa [OutBuf.content, h1, vwrite] using this
 
 /-- Append one byte when it fits, and change nothing when it does not. -/
-mp def OutBuf.put1 (o : &mut OutBuf cap) (b : UInt8) requires OutBuf.Inv o
+mp def inline OutBuf.put1 (o : &mut OutBuf cap) (b : UInt8) requires OutBuf.Inv o
     ensures OutBuf.Inv o' ∧ o'.pos = o.pos ∧ (o.len < cap →
       OutBuf.content o' = OutBuf.content o ++ [b]) : Unit := do
   if o.len < cap then OutBuf.push (&mut o) b

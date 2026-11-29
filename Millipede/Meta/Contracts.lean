@@ -342,6 +342,13 @@ generates `f.spec` and `f.post` besides what `mp def` generates. -/
 syntax (name := mpDefEns) (docComment)? mpKw "def " ident (ppSpace mpBinder)*
   (&" requires " term)? " ensures " term " : " term " := " term : command
 
+/-- `mp def inline f … ensures Q : R := body`, the contract form of `mp def inline`. -/
+syntax (name := mpDefEnsInline) (docComment)? mpKw "def " &"inline " ident (ppSpace mpBinder)*
+  (&" requires " term)? " ensures " term " : " term " := " term : command
+
+@[command_elab mpDefEnsInline] def elabMpDefEnsInline : Lean.Elab.Command.CommandElab :=
+  elabInlineAs ``mpDefEns
+
 register_option mp.autoSpec : Bool := {
   defValue := true
   descr := "`mp def … ensures` tries to prove the contract (`f.spec`) with `vcgen` and `grind`; \

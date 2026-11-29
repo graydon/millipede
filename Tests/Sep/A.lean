@@ -15,7 +15,8 @@ the other modules' objects alone, and that a larger change makes the modules tha
 again. `addN` has an instance for each size, called from B and from C, and the program does not call
 `extra`. `sum2` has a reference parameter, and the script edits C to pass it a slice in another
 way, which leaves this module's object alone because the parameter's calling convention follows
-from `sum2` alone.
+from `sum2` alone. `keep` is declared `inline`, so its body is part of the module's interface and
+the program's step may hold it inlined, while `mix`, called from B and C, stays called.
 -/
 
 namespace Millipede.Tests.Sep.A
@@ -25,6 +26,10 @@ mp def mix (x : UInt64) : UInt64 := x *% 3 +% 7
 
 /-- Two mixed words, combined. -/
 mp def twist (x y : UInt64) : UInt64 := mix x +% mix y *% 5
+
+/-- A word unchanged, an `inline` function whose body the Core inliner may put into a caller of
+another module. -/
+mp def inline keep (x : UInt64) : UInt64 := x *% 1
 
 /-- A function the program does not call, which the module's unit holds all the same. -/
 mp def extra (x : UInt64) : UInt64 := x +% 100

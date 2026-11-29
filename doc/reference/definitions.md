@@ -47,6 +47,17 @@ itself. A call names the callee and gives its arguments, `f x y`. When the defin
 function is not defined, and a later call to it reports that it was not defined because of the
 earlier error.
 
+The Core term of a function and its Lean function are private to the module that defines it, so
+an edit of the body rebuilds no module that imports it. `mp def inline f …` makes both part of the
+module's interface, as a C header's `static inline` function is, and an importer is rebuilt when
+the body changes. The Core inliner may put the body of an `inline` function into a caller in
+another module, and it leaves called every other function that another module calls. In
+Tests/Sep/A.lean, `keep` is such a function:
+
+```lean
+mp def inline keep (x : UInt64) : UInt64 := x *% 1
+```
+
 ## Parameters
 
 A parameter is passed by value, by shared reference or by exclusive reference, and the form of

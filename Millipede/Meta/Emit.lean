@@ -66,6 +66,11 @@ namespace Millipede.Meta
 
 open Lean Elab Command Term Meta
 
+register_option mp.selftest.instancesInModule : Bool := {
+  defValue := false
+  descr := "test only: `#mp_emit_modules` keeps every instance of a generic function in its \
+    module's unit, a seeded bug that scripts/modules-check.sh --selftest catches" }
+
 register_option mp.opt.inline : Bool := {
   defValue := true, descr := "`#mp_compile` runs the Core pass `inline` (Millipede/Opt/Rules.lean)" }
 register_option mp.opt.fold : Bool := {
@@ -102,11 +107,35 @@ def safeMissingWhy (p : Name) : MetaM String := do
   return s!" Missing: {", ".intercalate missing.toList} (see the messages at their definitions; \
     prove each with `mp prove`)."
 
+unsafe def evalNamesUnsafe (e : Expr) : TermElabM (List String) :=
+  evalExpr (List String) (mkApp (mkConst ``List [0]) (mkConst ``String)) e
+
+@[implemented_by evalNamesUnsafe]
+opaque evalNames (e : Expr) : TermElabM (List String)
+
+/-- The entry `mk nl` of program `p`, where `nl` are the callees that the Core inliner leaves called:
+each function the program reaches that a function of another module calls and that is not declared
+`inline`. A function belongs to the module that declares it, an instance `g$…` to the module of `g`,
+and the program's `init` and `step` to the program's module. -/
+def withNoInline (p : Name) (mk : List String → Expr) : TermElabM Expr := do
+  let env ← getEnv
+  let P := Lean.mkConst p
+  let names ← evalNames (mkApp (mkConst ``Opt.reachedNames) P)
+  let mods := names.map fun n => (n, (Audit.declModule env (siteBase n).toName).toString)
+  let inls := names.filter fun n => match lookupEntry env (siteBase n).toName with
+    | some (.fn i) => i.isInline
+    | _ => false
+  let top := (Audit.declModule env p).toString
+  let nl ← evalNames (mkAppN (mkConst ``Opt.noInlineOf)
+    #[P, mkApp2 (mkConst ``Mod.modOfList) (toExpr mods) (toExpr top), toExpr top,
+      mkApp (mkConst ``Mod.inList) (toExpr inls)])
+  return mk nl
+
 /-- The driver's entry for the program `p`, type-checked: `Entry.mk name desc p [32, 64] _ "p.safe"
 "" tab` for a program with `p.safe`, and the entry at the one width `b` of a program with only
 `p.safe32` or `p.safe64`, whose `narrow` is the chain of `requires` that narrows it. It is an
 error naming the missing theorem when none of them is proved. -/
-def mkEntry (p : Name) (name desc : String) : MetaM Expr := do
+def mkEntry (p : Name) (name desc : String) : TermElabM Expr := do
   let env ← getEnv
   let some ci := env.find? p | throwError "unknown constant `{p}`"
   unless ci.type.isConstOf ``Program do
@@ -127,8 +156,9 @@ def mkEntry (p : Name) (name desc : String) : MetaM Expr := do
   let tabTy := mkApp (mkConst ``Compile.Table) (mkConst p)
   let tab ← if env.contains (p ++ `table) then mkAppOptM ``Option.some #[tabTy, mkConst (p ++ `table)]
     else mkAppOptM ``Option.none #[tabTy]
-  let e := mkAppN (mkConst ``Entry.mk) #[toExpr name, toExpr desc, mkConst p, widths, safe,
-    toExpr thm.toString, toExpr narrow, tab]
+  let mk := fun (nl : List String) => mkAppN (mkConst ``Entry.mk) #[toExpr name, toExpr desc,
+    mkConst p, widths, safe, toExpr thm.toString, toExpr narrow, tab, toExpr nl]
+  let e ← withNoInline p mk
   try check e catch _ =>
     throwError "refused: `{thm}` is not a proof of `{p}.Safe` at the widths of the entry"
   let bad ← Audit.rejectedAxioms thm
@@ -191,8 +221,8 @@ def emitArgs (stx : Syntax) (all : Bool) : TermElabM (Name × String × Expr × 
   let desc := ((← findDocString? (← getEnv) p).getD "").splitOn "\n" |>.head!
   addTableOf p
   let e ← withRef stx[1] (mkEntry p p.toString desc)
-  let opt := mkApp2 (mkConst ``Opt.Config.mk) (toExpr Opt.Config.all.rounds)
-    (toExpr (optOn (← getOptions)))
+  let opt := mkApp3 (mkConst ``Opt.Config.mk) (toExpr Opt.Config.all.rounds)
+    (toExpr (optOn (← getOptions))) (toExpr ([] : List String))
   let o := mkApp (mkConst ``emitOptions) opt
   return (p, out, e, ts.map mkConst, o)
 
@@ -213,12 +243,6 @@ def emitArgs (stx : Syntax) (all : Bool) : TermElabM (Name × String × Expr × 
 /-- `#mp_emit_modules p "dir"` writes the module units of a program with a proof of its safety,
 as the module doc describes. -/
 syntax (name := mpEmitModules) "#mp_emit_modules " ident ppSpace str : command
-
-unsafe def evalNamesUnsafe (e : Expr) : TermElabM (List String) :=
-  evalExpr (List String) (mkApp (mkConst ``List [0]) (mkConst ``String)) e
-
-@[implemented_by evalNamesUnsafe]
-opaque evalNames (e : Expr) : TermElabM (List String)
 
 /-- The functions of the modules `mods` that a module unit holds besides those the program calls:
 every closed `mp def` declared in one of them with value parameters only and a proof of its
@@ -261,8 +285,10 @@ def moduleExtras (mods : List Name) (init? : Option Name) (called : List String)
   let extras ← mkListLit (mkConst ``FnDef) (← moduleExtras modsUsed init? names)
   let names ← evalNames (mkApp2 (mkConst ``Entry.tableNames) e extras)
   let mods := names.map fun n => (n, (Audit.declModule env (baseName n)).toString)
+  -- The seeded bug `mp.selftest.instancesInModule` keeps every instance in its module's unit.
+  let separate := !mp.selftest.instancesInModule.get (← getOptions)
   match ← (← evalEmit (mkAppN (mkConst ``Entry.writeModules)
-      #[e, toExpr mods, toExpr top.toString, toExpr out, extras]) : IO _) with
+      #[e, toExpr mods, toExpr top.toString, toExpr out, extras, toExpr separate]) : IO _) with
   | .ok n => logInfo m!"wrote {n} module units to {out}; safety: `{p ++ `safe}`"
   | .error err => throwError "compile refused `{p}`: {err}"
 

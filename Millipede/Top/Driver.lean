@@ -45,6 +45,9 @@ structure Entry where
   /-- the table of the program's named functions, with which the frontend lowers each of them
   once; without it, a callee is lowered at each of its call sites and the copies are hoisted -/
   tab : Option (Compile.Table prog) := none
+  /-- the callees that the Core inliner leaves called: the functions that a function of another
+  module calls and that are not declared `inline` -/
+  noInline : List String := []
 
 /-- The widths of a program proved safe for every target, which `Word.max_cases` covers. -/
 def Entry.allWidths : List Nat := [32, 64]
@@ -199,17 +202,23 @@ def UnitOf.emit {β : Type} (get : β → Except String Compile.Lowered) (u : Un
       (imageStack t b))
     return .ok b.size
 
-/-- Compiles the entry for `t` with options `o` through its unit, as `UnitOf.emit` describes. -/
+/-- The options `o` with the entry's callees that the Core inliner leaves called. -/
+def Entry.options (e : Entry) (o : Compile.Options) : Compile.Options :=
+  { o with opt := { o.opt with noInline := e.noInline } }
+
+/-- Compiles the entry for `t` with options `o` through its unit, as `UnitOf.emit` describes. The
+Core inliner leaves the entry's `noInline` callees called. -/
 def Entry.emit (e : Entry) (out : String) (t : Target := x64Linux) (o : Compile.Options := {}) :
     IO (Except String Nat) :=
-  (e.unitOf o [t]).emit Thunk.get out t o
+  (e.unitOf (e.options o) [t]).emit Thunk.get out t (e.options o)
 
 /-- Writes the unit file of entry `e` for the targets `ts` under options `o`, with every candidate
-lowered. It refuses, and writes nothing, when the frontend refuses every candidate of a section,
-and otherwise returns the file's size. -/
+lowered, in which the Core inliner leaves the entry's `noInline` callees called. It refuses, and
+writes nothing, when the frontend refuses every candidate of a section, and otherwise returns the
+file's size. -/
 def Entry.writeUnit (e : Entry) (path : String) (ts : List Target := targets)
     (o : Compile.Options := {}) : IO (Except String Nat) := do
-  let u := (e.unitOf o ts).force
+  let u := (e.unitOf (e.options o) ts).force
   for s in u.secs do
     if s.code.cands.all (·.2.toBool == false) then
       match s.code.cands.getLast? with

@@ -435,15 +435,17 @@ theorem refBody_stepsLe (κ : CostModel) {Γ ps os : List Ty} {r u : Ty}
 
 /-- `inline` never adds steps. The inlined body takes the steps of the callee's body run in the
 call's mode, which are at most those of the body run in the mode that copies, by `Exp.mkOk`. -/
-theorem inlineRule_stepsLe (κ : CostModel) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) :
-    (inlineRule e).StepsLe κ e := by
+theorem inlineRule_stepsLe (κ : CostModel) (nl : List String) {Γ : List Ty} {t : Ty}
+    (e : Exp [] Γ t) : (inlineRule nl e).StepsLe κ e := by
   intro ω hb env w
   cases e <;> simp only [inlineRule] <;> try exact Nat.le_refl _
   case callRefB n req body args k =>
+    split; · exact Nat.le_refl _
     split
     · rename_i h; exact refBody_stepsLe κ h n req k ω hb env w
     · exact Nat.le_refl _
   rename_i n args body
+  split; · exact Nat.le_refl _
   cases h : body.subst (Sub.args args) with
   | none => exact Nat.le_refl _
   | some b =>
@@ -597,12 +599,13 @@ theorem strengthPass_keepsTail : strengthPass.KeepsTail := by
   intro Γ t e x hx
   cases e <;> first | exact hx | simp [Exp.tailVar] at hx
 
-theorem inlinePass_keepsTail : inlinePass.KeepsTail := by
+theorem inlinePass_keepsTail (nl : List String) : (inlinePass nl).KeepsTail := by
   refine Pass.bu_keepsTail ?_
   intro Γ t e x hx
   cases e <;> first | exact hx | simp [Exp.tailVar] at hx
   dsimp only
   simp only [inlineRule]
+  split; · exact hx
   split
   · rename_i rb _; obtain ⟨_, _, _⟩ := rb; exact hx
   · exact hx
@@ -645,8 +648,8 @@ theorem dcePass_stepsOk (κ : CostModel) : dcePass.StepsOk κ :=
 theorem strengthPass_stepsOk (κ : CostModel) (hκ : κ.prim ≤ κ.div) : strengthPass.StepsOk κ :=
   Pass.bu_stepsOk (fun e => strengthRule_stepsLe κ hκ e)
 
-theorem inlinePass_stepsOk (κ : CostModel) : inlinePass.StepsOk κ :=
-  Pass.bu_stepsOk (fun e => inlineRule_stepsLe κ e)
+theorem inlinePass_stepsOk (κ : CostModel) (nl : List String) : (inlinePass nl).StepsOk κ :=
+  Pass.bu_stepsOk (fun e => inlineRule_stepsLe κ nl e)
 
 /-! ## `shortc` -/
 
@@ -836,11 +839,12 @@ end
 /-- Every registered pass never adds steps and keeps tail variables, when a division costs at
 least another primitive. -/
 theorem registry_pathOk (κ : CostModel) (hκ : κ.prim ≤ κ.div) :
-    ∀ P ∈ registry, P.costOk κ = true → P.PathOk κ := by
+    ∀ (nl : List String), ∀ P ∈ registry nl, P.costOk κ = true → P.PathOk κ := by
+  intro nl
   intro P hP hc
   simp only [registry, List.mem_cons, List.not_mem_nil, or_false] at hP
   rcases hP with rfl | rfl | rfl | rfl | rfl
-  · exact ⟨inlinePass_stepsOk κ, inlinePass_keepsTail⟩
+  · exact ⟨inlinePass_stepsOk κ nl, inlinePass_keepsTail nl⟩
   · exact ⟨foldPass_stepsOk κ, foldPass_keepsTail⟩
   · exact ⟨dcePass_stepsOk κ, dcePass_keepsTail⟩
   · exact ⟨strengthPass_stepsOk κ hκ, strengthPass_keepsTail⟩
@@ -854,6 +858,6 @@ theorem Config.optimize_pathLe (o : Config) (κ : CostModel) (φ : FrameModel) (
   · exact Program.PathLe.refl κ p
   · refine rounds_pathLe κ φ _ (fun P hP => ?_) _ p
     obtain ⟨hP, hc⟩ := List.mem_filter.mp hP
-    exact registry_pathOk κ hκ P (List.mem_filter.mp hP).1 hc
+    exact registry_pathOk κ hκ o.noInline P (List.mem_filter.mp hP).1 hc
 
 end Millipede.Opt

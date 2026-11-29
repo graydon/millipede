@@ -2,7 +2,7 @@ import Millipede
 
 /-! The Lean half of `scripts/unit-check.sh`. In the directory that `MP_UNIT_CHECK` names it writes
 `units/NAME.mpu`, the unit file of every program of `Examples.registry` made by the frontend, and
-`refs/NAME.TARGET`, the image that `compile` gives in process for every target. For the self-test
+`refs/NAME.TARGET`, the image that `compileWith` gives in process under the entry's options (`Entry.options`) for every target. For the self-test
 it writes `seeded/exit42.mpu`, the unit of `exit42` with every immediate 42 of its Flat programs
 replaced by 43, in the main statement and in every function. -/
 
@@ -30,7 +30,7 @@ def swapImmTab (a b : UInt64) (tp : Flat.Tab.Prog) : Flat.Tab.Prog :=
   IO.FS.createDirAll (dir / "refs")
   for e in Examples.registry do
     for t in targets do
-      match compile e.prog t with
+      match compileWith (e.options {}) e.prog t with
       | .ok b => IO.FS.writeBinFile (dir / "refs" / s!"{e.name}.{t.name}") b
       | .error err => throw (IO.userError s!"{e.name} {t.name}: {err}")
   let some e := Examples.registry.find? (·.name == "exit42") | throw (IO.userError "no exit42")

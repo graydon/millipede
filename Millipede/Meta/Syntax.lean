@@ -42,6 +42,29 @@ syntax mpBinder := "(" ident+ " : " term ")"
 syntax (name := mpDef) (docComment)? mpKw "def " ident (ppSpace mpBinder)*
   (&" requires " term)? " : " term " := " term : command
 
+register_option mp.inlineDef : Bool := {
+  defValue := false
+  descr := "set by `mp def inline`: the definition's Core term and normal form are part of the \
+    module's interface, and the Core inliner may inline it into a function of another module" }
+
+/-- `mp def inline f … := body` is `mp def f … := body` whose Core term `f.exp` and normal form
+`f` are part of the module's interface, as a C header's `static inline` function is. An importer
+is rebuilt when the body changes, and the Core inliner may inline a call of `f` from another
+module, which it does for no other function. -/
+syntax (name := mpDefInline) (docComment)? mpKw "def " &"inline " ident (ppSpace mpBinder)*
+  (&" requires " term)? " : " term " := " term : command
+
+/-- Elaborates the command `stx`, an inline form of a command of kind `kind` whose argument 3 is
+the token `inline`, as that command without the token and with `mp.inlineDef` set. -/
+def elabInlineAs (kind : Lean.Name) (stx : Lean.Syntax) : Lean.Elab.Command.CommandElabM Unit := do
+  let a := stx.getArgs
+  let base := Lean.Syntax.node stx.getHeadInfo kind (a.extract 0 3 ++ a.extract 4 a.size)
+  Lean.Elab.Command.withScope (fun sc => { sc with opts := mp.inlineDef.set sc.opts true })
+    (Lean.Elab.Command.elabCommand base)
+
+@[command_elab mpDefInline] def elabMpDefInline : Lean.Elab.Command.CommandElab :=
+  elabInlineAs ``mpDef
+
 /-- `&mut p` is an exclusive reference to the place `p` inside `mp def`, or the mode of a
 parameter type. -/
 syntax (name := mpRefMut) "&mut " term : term

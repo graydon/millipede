@@ -126,6 +126,14 @@ the signatures the others export, and the compiler checks that the program the m
 together refines the linearized program. The link keeps only the objects of functions that the
 entry reaches, so a library function that nothing calls takes no space in the executable.
 
+An instance of a generic function is compiled in the module that defines the generic function,
+and when it calls no other function of that module it has a unit of its own in that module's
+directory. Each instance unit is written once, however many units call it. The driver starts from
+the instances that the modules' units call, adds those that the instances found call, and repeats
+until no new instance appears, writing the list of instance units with the units that call each.
+A generic function's body is private to its module like any other, so an edit of it rebuilds only
+that Lean module and compiles only that function's instance units again.
+
 Register allocation rewrites a Lin program into another Lin program in which each frame slot is
 replaced by a location. The first `k` locations of each frame are machine registers and the rest
 are frame slots. An allocator proposes the rewrite, and a checker validates it one instruction at
@@ -244,6 +252,9 @@ repeated for two rounds so that a later pass can use what an earlier one exposed
   inlined body takes no more steps than the call. A call that passes one `&mut` argument and owned
   atoms for the others becomes a mutable borrow of the argument's place whose body is the callee's
   body, each tail constructor replaced by the pair of the result and the parameter's last value.
+  The pass leaves called each function that a function of another Lean module calls, unless the
+  function is declared `mp def inline`, so a body edit of any other function changes only its own
+  module's code.
 - `fold` replaces a `let` of a constant by the constant in the rest of the term, and replaces an
   `if`, `match` or `case` on a constant by the branch it takes. A constant is a literal, a
   primitive of literals, or a constructor of literals whose value may be copied and is at most 32

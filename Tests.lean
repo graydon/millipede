@@ -115,6 +115,7 @@ public import Tests.StackRatio
 public import Tests.CostSurface
 public import Tests.Host
 public import Tests.Sep.Modular
+public import Tests.Sep.Inline
 public import Tests.NatContracts
 public import Tests.Utf8
 public import Tests.Sugar

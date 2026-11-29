@@ -90,7 +90,7 @@ mp def InBuf.fill (b : &mut InBuf cap)
     b.len := n + k
 
 /-- Drop the first `n` bytes not yet used. When none are left, both positions return to 0. -/
-mp def InBuf.consume (b : &mut InBuf cap) (n : UInt64)
+mp def inline InBuf.consume (b : &mut InBuf cap) (n : UInt64)
     requires b.Inv ∧ n ≤ b.len - b.start
     ensures InBuf.Inv b' ∧ b'.len - b'.start = b.len - b.start - n ∧ b'.eof = b.eof : Unit := do
   let s := b.start + n

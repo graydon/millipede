@@ -87,7 +87,7 @@ mp program dProg (root : UInt64) init rInit step dStep
 
 -- `addTo (&mut r) r` reads `r` as an owned argument, which a borrow of `r` would make
 -- unreadable, so the call is kept, and the program compiles with no fallback.
-#guard callRefs dStep.exp == 1 && callRefs (inlinePass.run dStep.exp) == 1
+#guard callRefs dStep.exp == 1 && callRefs ((inlinePass []).run dStep.exp) == 1
 #guard (compileWith { opt := Opt.Config.all, fallback := false } dProg x64Linux).toBool
 
 end Millipede.Tests.OptRef

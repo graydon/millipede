@@ -73,15 +73,15 @@ def addBody : Exp [] [.u64, .u64] .u64 := .prim .add (.cons v0 (.cons v1 .nil))
 
 def inlineIn : Exp [] [.u64] .u64 := .callB "add" addBody (.cons v0 (.cons (lit 7) .nil))
 
-example : nodes (inlinePass.run inlineIn) = 1 := rfl
-example (ω : Oracle) : ((inlinePass.run inlineIn).denote ω .nil (.cons 5 .nil) World.init).1 = 12 := rfl
-example : (inlinePass.run inlineIn).cost X64.κ .nil .copy < inlineIn.cost X64.κ .nil .copy := by decide
+example : nodes ((inlinePass []).run inlineIn) = 1 := rfl
+example (ω : Oracle) : (((inlinePass []).run inlineIn).denote ω .nil (.cons 5 .nil) World.init).1 = 12 := rfl
+example : ((inlinePass []).run inlineIn).cost X64.κ .nil .copy < inlineIn.cost X64.κ .nil .copy := by decide
 
 /-- A callee that writes its parameter is not inlined, because the parameter is the root of a
 place. -/
 def writesParam : Exp [] [.u64] .u64 := .assign (.var .here) (lit 1) (.atom v0)
 
-example : nodes (inlinePass.run (.callB "w" writesParam (.cons v0 .nil) : Exp [] [.u64] .u64)) = 2 := rfl
+example : nodes ((inlinePass []).run (.callB "w" writesParam (.cons v0 .nil) : Exp [] [.u64] .u64)) = 2 := rfl
 
 /-- A constructor whose first argument is wider than its value. -/
 def firstC : Ctor [.pair .u64 .u64] .u64 := ⟨"first", .struct, fun | .cons p .nil => p.1, none, none⟩
@@ -91,7 +91,7 @@ in the mode of a call site that hands back components in place the constructor w
 than the call, which copies the callee's value. -/
 def wideBody : Exp [] [.pair .u64 .u64] .u64 := .mk firstC (.cons v0 .nil)
 
-example : nodes (inlinePass.run
+example : nodes ((inlinePass []).run
     (.callB "f" wideBody (.cons v0 .nil) : Exp [] [.pair .u64 .u64] .u64)) = 2 := rfl
 
 /-! ## `strength`: `x / 8` is `x >>> 3`, `x % 8` is `x &&& 7`, `x / 6` stays -/
