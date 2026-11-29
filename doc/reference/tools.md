@@ -93,7 +93,9 @@ optimisation pass of that name on or off, and all four are on by default. The co
 theorem covers every setting of these options. The option `mp.fnTable`, on by default,
 makes `mp program` build the table of the program's named functions, from which the compiler
 checks, optimises and lowers each function once; without the table, a callee is lowered at each of
-its calls.
+its calls. The table is built from the functions' bodies, so `mp program` builds it only when it
+sees all of them, and `#mp_compile`, `#mp_emit` and `mp_entry%` otherwise build it where they
+emit the program.
 
 ## #mp_emit
 

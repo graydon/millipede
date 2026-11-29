@@ -18,6 +18,9 @@ public meta import Millipede.Meta.Overflow
 public meta import Millipede.Meta.NatContract
 public meta import Millipede.Meta.Analyse
 public meta import Millipede.Meta.Cap
+-- The equation lemmas of a definition whose body is private are generated as Lean does, without
+-- the realization that would export them.
+meta import all Lean.Elab.PreDefinition.Eqns
 public meta import Millipede.Core.SiteFacts
 
 @[expose] public meta section
@@ -246,6 +249,11 @@ def fresh : M Name := modifyGet fun n => (Name.mkNum `_mp_tmp n, n + 1)
 
 /-- A bug seeded into the translation of `do` notation. Only the differential self-test sets it,
 to show that the bug is caught. -/
+register_option mp.selftest.publicEqns : Bool := {
+  defValue := false
+  descr := "test only: `mp def` leaves the equation lemmas of `f.exp` and `f` to Lean, which \
+    exports them with the body, a seeded bug that scripts/modules-check.sh --selftest catches" }
+
 register_option mp.selftest.badProof : String := {
   defValue := ""
   descr := "test only: give the generated theorems of this last name component, such as \
@@ -3900,6 +3908,41 @@ def normalFormOfExp (e : Expr) (callees : Array CalleeEq) (lhsOf stmtOf : Expr �
 
 /-! ## Declarations -/
 
+open Lean.Elab.Eqns in
+/-- Adds the equation lemmas `n.eq_1`, … and `n.eq_def` of the definition `n`, whose body is
+private, as private theorems, the same lemmas that Lean generates when a proof first unfolds `n`.
+Lean generates them on demand as realized constants and puts realized constants in the module's
+public part, where their statements would show the body, so that an edit of the body would rebuild
+the importers. Added here, they are found by every later unfolding and stay private. -/
+@[no_expose] def addPrivateEqns (n : Name) : MetaM Unit := do
+  let info ← getConstInfoDefn n
+  let lvls := info.levelParams
+  -- The equation that states the whole body, which is `n.eq_def` and, for a Core term, `n.eq_1`.
+  let whole (name : Name) : MetaM Unit := do
+    let type ← lambdaTelescope (cleanupAnnotations := true) info.value fun xs body => do
+      mkForallFVars xs (← mkEq (mkAppN (mkConst n (lvls.map mkLevelParam)) xs) body)
+    let value ← lambdaTelescope (cleanupAnnotations := true) info.value fun xs _ => do
+      mkLambdaFVars xs (← mkEqRefl (mkAppN (mkConst n (lvls.map mkLevelParam)) xs))
+    addDecl (← mkThmOrUnsafeDef { name, type, value, levelParams := lvls })
+    inferDefEqAttr name
+  -- A Core term has no `match` of Lean's to split, so its one equation is the whole body.
+  if n.componentsRev.head? == some `exp then
+    whole (mkEqLikeNameFor (← getEnv) n eqn1ThmSuffix)
+  else withOptions (tactic.hygienic.set · false) do
+    let target ← unfoldThmType n
+    let eqnTypes ← withNewMCtxDepth <|
+      forallTelescope (cleanupAnnotations := true) target fun _ target => do
+        let goal ← mkFreshExprSyntheticOpaqueMVar target
+        withReducible do mkEqnTypes #[] goal.mvarId!
+    for h : i in *...eqnTypes.size do
+      let name := mkEqLikeNameFor (← getEnv) n s!"{eqnThmSuffixBasePrefix}{i+1}"
+      let value ← mkEqnProof n eqnTypes[i]
+      let (type, value) ← removeUnusedEqnHypotheses eqnTypes[i] value
+      addDecl (← mkThmOrUnsafeDef { name, type, value, levelParams := lvls })
+      inferDefEqAttr name
+  -- `unfold n` uses `n.eq_def`.
+  whole (mkEqLikeNameFor (← getEnv) n unfoldThmSuffix)
+
 /-- Add a definition checked by the kernel, enable realizations for it, and compile it. With
 `expose` its body is part of the module's interface, which importers may unfold; without it an
 importer sees only its type, and a change of its body does not rebuild them. -/
@@ -3917,6 +3960,8 @@ def addDef (n : Name) (type value : Expr) (compile := true) (expose := true) :
     { name := n, levelParams := [], type := type, value := value,
       hints := .regular (getMaxHeight (← getEnv) value + 1), safety := .safe }
   addDecl decl (forceExpose := expose)
+  unless expose || mp.selftest.publicEqns.get (← getOptions) do
+    try addPrivateEqns n catch _ => pure ()
   enableRealizationsForConst n
   if compile then
     try compileDecl decl (logErrors := false)
@@ -4223,7 +4268,9 @@ function that `init` and `step` reach. A call site of an instance of a generic d
 the instance, so two instances are two functions of the table. Inside a generic definition an
 argument of a call that is neither a natural number nor closed has no key in the site's name, and
 when two instances then share a name, that name is left out of the table and lowered at each call
-site, and a message names it. Nothing is added when a term has a form the walk does not know. -/
+site, and a message names it. Nothing is added when a term has a form the walk does not know or
+a body that this module does not see, and the driver's entry then builds the table where the
+program is emitted. -/
 def addProgramTable (declName : Name) (initE stepE : Expr) : TermElabM Unit := do
   unless mp.fnTable.get (← getOptions) do return
   let some (fns, clash) ← reachedFns #[initE, stepE] | return
@@ -5228,7 +5275,9 @@ hypotheses on sizes, which `omega` proves at an instance. With `leave`, a goal t
 is left instead of failing. -/
 def wfOkTac (unfold : Array Name) (wfOks : Array Name) (leave : Bool := false) :
     TermElabM Syntax := do
-  let ls ← (unfold ++ wfOks).mapM fun n => `(Lean.Parser.Tactic.simpLemma| $(mkCIdent n):ident)
+  let ls ← wfOks.mapM fun n => `(Lean.Parser.Tactic.simpLemma| $(mkCIdent n):ident)
+  -- The terms are unfolded by `delta`, which needs no equation lemma.
+  let ds := unfold.map mkCIdent
   let dflt ← wfDefaultTac
   -- `simp` may leave a callee's goal when its implicit arguments differ from the theorem's
   -- syntactically, or when the theorem has hypotheses, and `apply` closes it up to definitional
@@ -5238,7 +5287,7 @@ def wfOkTac (unfold : Array Name) (wfOks : Array Name) (leave : Bool := false) :
       | $acc:tactic))
     (← `(tactic| fail))
   let last ← if leave then `(tactic| skip) else `(tactic| fail)
-  `(tactic| (simp [Millipede.Exp.WfOk, Millipede.Place.WfOk, Millipede.Place.DfltWf,
+  `(tactic| (delta $ds*; simp [Millipede.Exp.WfOk, Millipede.Place.WfOk, Millipede.Place.DfltWf,
     Millipede.RArgs.WfOk, Millipede.EArgs.WfOk, Millipede.Atom.litWf, Millipede.Args.litWf,
     Millipede.Prim.keepsWf, $ls,*] <;> (repeat' with_reducible apply And.intro) <;>
     first

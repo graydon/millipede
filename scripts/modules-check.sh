@@ -25,8 +25,8 @@
 #   (l) after an edit of the body of the generic `A.addN`, only its two instances' units are
 #       compiled again;
 #   (m) after C calls a new instance `A.addN (n := 7)`, only C and the new instance are compiled;
-#   (f) after an edit of A's body that keeps its signature, only A is compiled again, and B's and
-#       C's objects keep their bytes;
+#   (f) after an edit of A's body that keeps its signature, only A is compiled again, B's and
+#       C's objects keep their bytes, and A's public .olean keeps its bytes;
 #   (g) after an edit of A's body that changes the recorded bound of `mix`, A, B and C are all
 #       compiled again;
 #   (h) B's object from before (g), linked with the others, is refused at link;
@@ -34,8 +34,9 @@
 #       targets, and the images exit with the status of (g).
 # With --selftest it shows the checks have teeth: linking after an edit beyond the slack with the
 # old objects of B and C is refused, a truncated object is refused, a wrong expected status
-# fails the comparison, and with every instance kept in its module's unit (the seeded bug
-# `mp.selftest.instancesInModule`) the edit of (l) compiles A again, which (l) refuses.
+# fails the comparison, with every instance kept in its module's unit (the seeded bug
+# `mp.selftest.instancesInModule`) the edit of (l) compiles A again, which (l) refuses, and with
+# the equation lemmas left to Lean (`mp.selftest.publicEqns`) the edit of (f) changes A's .olean.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . scripts/host.sh
@@ -130,6 +131,17 @@ for t in $MP_TARGETS; do
 done
 
 if [ "$selftest" = 1 ]; then
+  # with the equation lemmas left to Lean, an edit of mix's body changes A's public .olean
+  cp "$T/Tests/Sep/A.lean" "$T/a-orig.lean"
+  edit A '@[expose] public section' '@[expose] public section
+set_option mp.selftest.publicEqns true'
+  leanBuild A
+  cp "$T/Tests/Sep/A.olean" "$T/a-pub.olean"
+  edit A 'mp def mix (x : UInt64) : UInt64 := x *% 3 +% 7' 'mp def mix (x : UInt64) : UInt64 := x *% 3 +% 8'
+  leanBuild A
+  cmp -s "$T/a-pub.olean" "$T/Tests/Sep/A.olean" && fail "selftest: equation lemmas exported with the body were not caught"
+  cp "$T/a-orig.lean" "$T/Tests/Sep/A.lean"
+  leanBuild A B C
   # a wrong expected status must fail the comparison
   if (checkRun 32) >/dev/null 2>&1; then fail "selftest: a wrong status was not caught"; fi
   # a truncated object must be refused
@@ -163,7 +175,7 @@ if [ "$selftest" = 1 ]; then
     *"Tests.Sep.A "*) ;;
     *) fail "selftest: with the instances in A's unit, an edit of addN did not compile A again" ;;
   esac
-  echo "modules-check --selftest: OK (wrong status caught, truncated object refused, stale object refused, instances in the module's unit caught)"
+  echo "modules-check --selftest: OK (wrong status caught, truncated object refused, stale object refused, instances in the module's unit caught, exported equation lemmas caught)"
   exit 0
 fi
 
@@ -262,15 +274,17 @@ echo "modules-check: (m) after C calls a new instance only C and the instance ar
 # (f) an edit of A's body within the slack
 record f
 for t in $MP_TARGETS; do cp "$T/build/$t/Tests.Sep.A.sig" "$T/a-$t.sig"; done
+cp "$T/Tests/Sep/A.olean" "$T/a-f.olean"
 edit A 'mp def mix (x : UInt64) : UInt64 := x *% 3 +% 7' 'mp def mix (x : UInt64) : UInt64 := x *% 3 +% 8'
 leanBuild A B C
+cmp -s "$T/a-f.olean" "$T/Tests/Sep/A.olean" || fail "(f) A's public .olean changed"
 rebuild f "Tests.Sep.A " "Tests.Sep.B Tests.Sep.C"
 for t in $MP_TARGETS; do
   cmp -s "$T/a-$t.sig" "$T/build/$t/Tests.Sep.A.sig" || fail "(f) $t: A's signatures changed"
   grep -q "$(sumOf "$t" Tests.Sep.A)" "$T/sums-f-$t" && fail "(f) $t: A's object did not change"
 done
 checkRun 126
-echo "modules-check: (f) after an edit of A within the slack only A is compiled; B's and C's objects keep their bytes"
+echo "modules-check: (f) after an edit of A within the slack only A is compiled; B's and C's objects and A's public .olean keep their bytes"
 
 # (g) an edit of A's body beyond the slack
 for t in $MP_TARGETS; do cp "$T/build/$t/Tests.Sep.B.mpo" "$T/b-old-$t.mpo"; done

@@ -16,13 +16,20 @@ again. `addN` has an instance for each size, called from B and from C, and the p
 `extra`. `sum2` has a reference parameter, and the script edits C to pass it a slice in another
 way, which leaves this module's object alone because the parameter's calling convention follows
 from `sum2` alone. `keep` is declared `inline`, so its body is part of the module's interface and
-the program's step may hold it inlined, while `mix`, called from B and C, stays called.
+the program's step may hold it inlined, while `mix`, called from B and C, stays called. An edit
+of `mix` within the slack leaves this module's public part unchanged, so Lake would not rebuild B
+and C.
 -/
 
 namespace Millipede.Tests.Sep.A
 
 /-- A step of a mixing function. -/
 mp def mix (x : UInt64) : UInt64 := x *% 3 +% 7
+
+/-- `mix` unfolded, which makes Lean generate its equation lemmas; their statements hold the body,
+and the script checks that they stay out of the module's public part. -/
+private theorem mix_unfolds (x : UInt64) : (mix x).run = (mix x).run + 0 := by
+  simp [mix]
 
 /-- Two mixed words, combined. -/
 mp def twist (x y : UInt64) : UInt64 := mix x +% mix y *% 5

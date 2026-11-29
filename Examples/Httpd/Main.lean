@@ -1,20 +1,6 @@
 module
 
 public import Examples.Httpd.Server
--- The program's checks read the bodies of all its functions.
-import all Examples.Httpd.Policy
-import all Examples.Httpd.Bytes
-import all Examples.Httpd.Text
-import all Examples.Httpd.Spec
-import all Examples.Httpd.OutBuf
-import all Examples.Httpd.InBuf
-import all Examples.Httpd.Decimal
-import all Examples.Httpd.ParseSteps
-import all Examples.Httpd.ReqLine
-import all Examples.Httpd.Headers
-import all Examples.Httpd.Content
-import all Examples.Httpd.Response
-import all Examples.Httpd.Server
 
 @[expose] public section
 
@@ -23,8 +9,9 @@ import all Examples.Httpd.Server
 
 `httpd` is the program of the server, whose root `Root`, initial state `initR` and step `stepR`
 are declared in Examples/Httpd/Server.lean. Its declaration proves the obligations of the whole
-program and the flow check of Examples/Httpd/Flow.lean, which read the bodies of all the server's
-functions, so this module imports every module of the server with `import all`.
+program from the contracts of `initR` and `stepR` and the theorems of their callees, so this
+module imports the server's modules without their private parts, and an edit of a function's body
+that keeps its statements does not change what this module reads.
 
 Examples/Httpd/Image.lean writes the program's unit file.
 -/

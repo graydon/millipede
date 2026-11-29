@@ -161,7 +161,10 @@ and Lake rebuilds an importer only when that part changes. `mp def f` makes publ
 may unfold, which is `f.fn` or `f.fnRef`, `f.req`, `f.SafeGoal` and `f.SpecGoal`, and keeps the
 Core term `f.exp`, the normal form `f` and every proof private. A caller sees the types of `f.exp`
 and `f` and the statements of their theorems, such as `f.exp_run`, `f.safe`, `f.spec` and
-`f.flows`, so a change of a body that keeps those statements rebuilds only its own module.
+`f.flows`, so a change of a body that keeps those statements rebuilds only its own module. Lean
+generates a definition's equation lemmas when a proof first unfolds it and puts them in the public
+part, where their statements would show the body, so `mp def` adds the equation lemmas of `f.exp`
+and `f` itself, as private theorems.
 
 The checks of a caller cite these summaries instead of the callee's body. The verified analyser
 looks into the callees' bodies when the kernel sees all of them, and otherwise takes the result of
@@ -170,13 +173,17 @@ Under a policy, a function whose signature declares no labels is also checked wi
 parameter at the policy's top label, and a caller in another module whose arguments are above the
 least label cites that derivation, `f.flowsTop`.
 
-`mp program` reads the bodies of all a program's functions, so a program is declared in a module
-of its own that imports every module of the program with `import all`. The server of
-Examples/Httpd declares `httpd` in Examples/Httpd/Main.lean. Code that runs while a module is
+`mp program` proves a program's obligations from the theorems of its `init` and `step` and of
+their callees, so the module that declares a program imports the modules of its functions without
+their private parts, and an edit of a body that keeps its statements leaves that module alone.
+The server of Examples/Httpd declares `httpd` in Examples/Httpd/Main.lean. The table from which
+the compiler lowers each function once is built from the bodies, so a program is emitted from a
+module that imports the program's modules with `import all`. Code that runs while a module is
 elaborated needs a `meta import`, which makes the importer depend on the compiled code of the
 imported module and of every module that one imports, so the importer is rebuilt after an edit of
 any body there. A module of functions therefore imports the modules it calls with `public import`
 alone, and `#mp_emit`, which runs the compiled program, writes the server's unit file from
-Examples/Httpd/Image.lean, a module that holds no proof. The server's step bound charges each call
+Examples/Httpd/Image.lean, a module that holds no proof and imports the server's modules with
+`meta import` and `import all`. The server's step bound charges each call
 outside the path from the step to `parseHeaders` a bound proved once in another module, so it
 reads the bodies of the three functions on that path and no others.

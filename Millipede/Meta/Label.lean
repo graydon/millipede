@@ -1937,6 +1937,16 @@ def emitFlowThms (cfg : Cfg) (declName short : Name) (gen : String) (gvars : Arr
   let ty ← run (mkFlows Λ t bot expC expected)
   emitFlowThms cfg declName short "mp flow" #[] none ty h Λ.env expC
 
+/-- The label and derivation of the closed term `e` of a function `g` without parameters, cited from
+`g.flows` at the context label `pc`, or `none` when `e` is not such a term or `g.flows` cannot be
+cited there. -/
+def citeClosed (pc : Lab) (e : Expr) : FM (Option (MRL × Expr)) := do
+  let c ← read
+  let some (_, sig, hg, _, hpc) ← citable? pc e | return none
+  unless sig.params.isEmpty do return none
+  for u in sig.uses do c.uses.modify fun us => if us.contains u then us else us.push u
+  return some (sig.result, ← mkAppM ``Flows.mono #[← capLeProof sig.cap, hg, hpc])
+
 /-- Check the program `P` with its root labelled `rt`, and add `P.flows_init`, `P.flows_step`
 and `P.flow_sound`, the instance of `Program.flow_sound`. -/
 def checkProgram (cfg : Cfg) (declName short : Name) (rt : MRL) (what : String)
@@ -1951,7 +1961,17 @@ def checkProgram (cfg : Cfg) (declName short : Name) (rt : MRL) (what : String)
   let Λ1 ← run (Λ0.cons T rt what)
   let initE := mkApp (mkConst ``Program.init) P
   let stepE := mkApp (mkConst ``Program.step) P
-  let (ri, hi) ← run (expr bot Λ0 initE)
+  -- An `init` that is a function's term cites that function's derivation, whose body the module
+  -- of the program need not see.
+  let initV := match (← getEnv).find? declName with
+    | some (.defnInfo pv) => pv.value.getAppArgs[1]?
+    | _ => none
+  let cited ← match initV with
+    | some v => run (citeClosed bot v)
+    | none => pure none
+  let (ri, hi) ← match cited with
+    | some r => pure r
+    | none => run (expr bot Λ0 initE)
   run (checkLe ri rt s!"{what} after `init`" [])
   let (rs, hs) ← run (expr bot Λ1 stepE)
   run (checkLe rs rt s!"{what} after a step" [])
