@@ -264,24 +264,4 @@ def SelectAbi.Statement : Prop :=
       Meets (fun m => A.Loaded σ m ∧ m.WxorX)
         (linSig k c P' fn g q D ((linAnswers k D P' g).cost cg)) a (linAnswers k D P' g) cg
 
-/-- Under `SelectAbi.Statement`, each function of a program compiled as a whole meets the contract
-with the meaning of its Lin call wherever that call returns from every entry. -/
-theorem SelectAbi.spec (H : SelectAbi.Statement) {p : Program} {fp : Flat.Prog} {k c : Nat}
-    {P' : Lin.Prog} {mb : Sel.Flags} {A : Asm.Prog Millipede.X64.arch} {C : Sel.Cert}
-    (ha : mb.abi = true) (hm : Compile.checks p = true) (hl : Flat.lower p = .ok fp) (hs : p.Safe)
-    (hk : Millipede.X64.KC k c) (L : RegAlloc.Lock (Lin.linearize fp p.memBytes) P' k c)
-    (hA : Millipede.X64.select k c P' mb = .ok A)
-    (hb : Sel.budgetOk (Millipede.X64.counts k c mb (RegAlloc.Live.of P')) Millipede.X64.κ P' C = true)
-    {g : Nat} {fn : Lin.Fn} (hg : P'.funs[g]? = some fn) (hmain : g ≠ P'.main)
-    (hr : fn.ret.length ≤ 2) (hC : (C g 0).isSome = true) : ∃ cg : Nat,
-    ∀ (σ : String → Option UInt64) (D a : UInt64) (q : Nat), σ Sel.memSym = some D →
-    σ (Sel.fnSym g) = some a → 0 < q → q ≤ 6 → EntryArgs k P' g q →
-    (linAnswers k D P' g).Total (fun m => A.Loaded σ m ∧ m.WxorX)
-      (linSig k c P' fn g q D ((linAnswers k D P' g).cost cg)) a →
-    Spec (fun m => A.Loaded σ m ∧ m.WxorX) (linSig k c P' fn g q D ((linAnswers k D P' g).cost cg))
-      a (linAnswers k D P' g).mean := by
-  obtain ⟨cg, hcg⟩ := H p fp k c P' mb A C ha hm hl hs hk ⟨L⟩ hA hb g fn hg hmain hr hC
-  exact ⟨cg, fun σ D a q hD ha' hq hq' he ht => (hcg σ D a q hD ha' hq hq' he).spec rfl ht⟩
-
-
 end Millipede.Comp.X64

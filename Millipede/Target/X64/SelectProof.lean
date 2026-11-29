@@ -443,6 +443,31 @@ theorem abiSaves_lt_fwX {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {g x : Nat}
 theorem conv_fw_def {k c : Nat} {mb : Sel.Flags} (ha : ¬mb.abi = true) (fn : Lin.Fn) :
     fwX k c mb fn = Sel.frameW k c fn.frame := ite_eq_right ha
 
+/-- Under the standard convention, registers `r` hold, in each preserved register `preg y` that
+is no location because `k ≤ y`, the value that the caller below the bottom activation `bt` left
+there. Only the standard convention is entered by such a caller, and with `main` at the bottom
+there is no caller, so nothing is required otherwise. -/
+def KeepsCaller (k : Nat) (mb : Sel.Flags) (bt : Sel.Bottom) (r : Regs) : Prop :=
+  match bt with
+  | .main => True
+  | .ext _ _ regs => mb.abi = true → ∀ y, k ≤ y → y < maxK → r.gpr (preg y) = regs y
+
+/-- Registers that agree with `r` on the preserved registers that are no location keep the
+caller's values when `r` does. -/
+theorem KeepsCaller.of_eq {k : Nat} {mb : Sel.Flags} {bt : Sel.Bottom} {r r' : Regs}
+    (h : ∀ y, k ≤ y → y < maxK → r'.gpr (preg y) = r.gpr (preg y)) (hr : KeepsCaller k mb bt r) :
+    KeepsCaller k mb bt r' := by
+  cases bt with
+  | main => trivial
+  | ext _ _ regs => exact fun ha y h1 h2 => (h y h1 h2).trans (hr ha y h1 h2)
+
+/-- Without the standard convention nothing is required of the preserved registers. -/
+theorem KeepsCaller.of_noAbi {k : Nat} {mb : Sel.Flags} {bt : Sel.Bottom} (r : Regs)
+    (ha : mb.abi = false) : KeepsCaller k mb bt r := by
+  cases bt with
+  | main => trivial
+  | ext _ _ regs => exact fun h => absurd (ha.symm.trans h) (by decide)
+
 /-- x64's frame convention with `k` preserved and `c` caller-saved register locations, on
 platform `pl`, which supplies the memory invariant of its system-call code, the bytes that code
 writes besides the call's own, the stack it uses below a frame and the oracles it serves. -/
@@ -473,6 +498,7 @@ def conv (k c : Nat) (mb : Sel.Flags) (pl : Plat := {}) (bt : Sel.Bottom := .mai
   c := c
   kill := (cls k c).across
   absData := true
+  regOk _ r := KeepsCaller k mb bt r
   sys := pl.sys
   sys_frame := pl.sys_frame
   scr := pl.scr
@@ -574,6 +600,28 @@ theorem preg_ne_loc {k x y : Nat} (hy : k ≤ y) : preg x ≠ loc k y := by
   · omega
   · exact preg_ne_creg _ _
 
+theorem preg_mem (y : Nat) : preg y ∈ [Reg.rbx, .rbp, .r12, .r13, .r14, .r15] := by
+  unfold preg; split <;> simp
+
+/-- A register that is neither `rsp` nor a preserved register is free. -/
+theorem free_of {k : Nat} {r : Reg}
+    (h : r ∉ [Reg.rsp, .rbx, .rbp, .r12, .r13, .r14, .r15] := by decide) : Free k r :=
+  ⟨fun e => h (by rw [e]; exact List.mem_cons_self),
+    fun y _ _ e => h (List.mem_cons_of_mem _ (e ▸ preg_mem y))⟩
+
+/-- Registers none of which is `rsp` or a preserved register are free. -/
+theorem free_all {k : Nat} {l : List Reg}
+    (h : ∀ r ∈ l, r ∉ [Reg.rsp, .rbx, .rbp, .r12, .r13, .r14, .r15] := by simp [Instr.writes, Alu.writes]) :
+    ∀ r ∈ l, Free k r := fun r hr => free_of (h r hr)
+
+/-- A location's register is free. -/
+theorem free_loc (k x : Nat) : Free k (loc k x) := by
+  refine ⟨loc_ne rfl, fun y hky hy e => ?_⟩
+  unfold loc at e; split at e
+  · have := preg_inj (Nat.lt_of_lt_of_le ‹x < k› (Nat.le_trans hky (Nat.le_of_lt hy))) hy e
+    omega
+  · exact preg_ne_creg y _ e.symm
+
 @[simp] theorem preg_ne_rsp (x : Nat) : preg x ≠ .rsp := preg_ne rfl
 @[simp] theorem preg_ne_rax (x : Nat) : preg x ≠ .rax := preg_ne rfl
 @[simp] theorem preg_ne_rcx (x : Nat) : preg x ≠ .rcx := by unfold preg; split <;> decide
@@ -602,13 +650,13 @@ theorem binKill_ne_rsp {op : BinOp} {r : Reg} (h : r ∈ binKill op) : r ≠ .rs
 
 /-- A register `binR` writes, its destination or a scratch or killed register, is neither `rsp`
 nor `r15` when its destination is neither. -/
-theorem binW_ok {op : BinOp} {d r : Reg} {mb : Bool} (hd : d ≠ .rsp ∧ (mb = true → d ≠ .r15))
-    (h : r = d ∨ r.scratch = true ∨ r ∈ binKill op) : r ≠ .rsp ∧ (mb = true → r ≠ .r15) := by
+theorem binW_ok {op : BinOp} {d r : Reg} {k : Nat} (hd : Free k d)
+    (h : r = d ∨ r.scratch = true ∨ r ∈ binKill op) : Free k r := by
   rcases h with rfl | h | h
   · exact hd
-  · refine ⟨?_, fun _ => ?_⟩ <;> revert h <;> cases r <;> decide
-  · refine ⟨?_, fun _ => ?_⟩ <;>
-      cases op <;> simp [binKill] at h <;> (try rcases h with rfl | rfl | rfl) <;> (try subst h) <;> decide
+  · exact free_of (by revert h; cases r <;> decide)
+  · exact free_of (by
+      cases op <;> simp [binKill] at h <;> (try rcases h with rfl | rfl | rfl) <;> (try subst h) <;> decide)
 
 /-- A location in `rcx`, `rdi`, `rsi` or `rdx` is caller-saved location `k + 2`, `k + 3`,
 `k + 4` or `k + 5`. -/
@@ -653,12 +701,12 @@ theorem retReg_ne_rsp (i : Nat) : retReg i ≠ .rsp := by
     have hall : ∀ r ∈ retRegs, r ≠ .rsp := by decide
     exact hall r (List.mem_of_getElem? h)
 
-theorem retReg_ne_base (i : Nat) : retReg i ≠ .r15 := by
+theorem retReg_free (i : Nat) : retReg i ∉ [Reg.rsp, .rbx, .rbp, .r12, .r13, .r14, .r15] := by
   unfold retReg; rw [List.getD_eq_getElem?_getD]
   cases h : retRegs[i]? with
   | none => decide
   | some r =>
-    have hall : ∀ r ∈ retRegs, r ≠ .r15 := by decide
+    have hall : ∀ r ∈ retRegs, r ∉ [Reg.rsp, .rbx, .rbp, .r12, .r13, .r14, .r15] := by decide
     exact hall r (List.mem_of_getElem? h)
 
 theorem retReg_ne_r11 (i : Nat) : retReg i ≠ .r11 := by
@@ -1329,10 +1377,13 @@ theorem binR_instrs (op : BinOp) (d n m : Reg) : ∀ i ∈ binR d n m op, i ≠ 
 @[simp] theorem stWR_writes (w : Flat.Width) (r : Reg) (m : Mem) : (stWR w r m).writes = [] := by
   cases w <;> rfl
 
-/-- x64's convention has no register invariant, so every straight instruction is straight under it. -/
-theorem sc {k c : Nat} {mb : Sel.Flags} {ω : Oracle} {i : Instr} (h : Sel.Straight (A := arch) linux ω i) :
+/-- A straight instruction other than `syscall` that writes only free registers keeps the
+convention's register invariant, so it is straight under the convention. -/
+theorem sc {k c : Nat} {mb : Sel.Flags} {ω : Oracle} {i : Instr} (h : Sel.Straight (A := arch) linux ω i)
+    (hs : i ≠ .syscall) (hw : ∀ r ∈ i.writes, Free k r) :
     Sel.StraightC (conv k c mb pl bt) linux ω i :=
-  ⟨h, fun _ _ _ _ _ => trivial, fun _ _ _ => rfl⟩
+  ⟨h, fun _ _ _ he hr => KeepsCaller.of_eq (fun y hky hy =>
+    exec_gpr hs he _ fun hm => (hw _ hm).2 y hky hy rfl) hr, fun _ _ _ => rfl⟩
 
 @[simp] theorem conv_absData {k c : Nat} {mb : Sel.Flags} {pl : Plat} : (conv k c mb pl bt).absData = true := rfl
 
@@ -1718,24 +1769,15 @@ theorem straight_src {ω : Oracle} {k c : Nat} {r : Reg} (hr : r ≠ .rsp) (o : 
     ∀ i ∈ (src k c r o).1, Sel.Straight (A := arch) linux ω i := fun i hi =>
   straight_writes (src_ok k c r o i hi).2.1 (by rw [(src_ok k c r o i hi).2.2.2]; simpa using hr)
 
-/-- With five preserved locations or fewer, no location is in `r15`. -/
-theorem loc_ne_base {k : Nat} (hk : k < maxK) (x : Nat) : loc k x ≠ baseR := by
-  unfold loc; split
-  · rename_i hx
-    rcases (by unfold maxK at hk; omega : x = 0 ∨ x = 1 ∨ x = 2 ∨ x = 3 ∨ x = 4) with
-      rfl | rfl | rfl | rfl | rfl <;> decide
-  · unfold creg; split <;> decide
-
-/-- Instructions that are not `syscall`, do not branch, and write neither `rsp` nor, with the
-option `mb`, `r15`, keep the convention. -/
+/-- Instructions that are not `syscall`, do not branch, and write only free registers keep the
+convention. -/
 theorem scw {k c : Nat} {mb : Sel.Flags} {ω : Oracle} {is : List Instr}
     (h : ∀ i ∈ is, i ≠ .syscall ∧ i.branches = false ∧
-      ∀ r ∈ i.writes, r ≠ .rsp ∧ (mb.memBase = true → r ≠ baseR)) :
+      ∀ r ∈ i.writes, Free k r) :
     ∀ i ∈ is, Sel.StraightC (conv k c mb pl bt) linux ω i := fun i hi =>
-  sc (straight_writes (h i hi).2.1 fun r hr => ((h i hi).2.2 r hr).1)
+  sc (straight_writes (h i hi).2.1 fun r hr => ((h i hi).2.2 r hr).1) (h i hi).1 (h i hi).2.2
 
-theorem wr1 {r : Reg} {mb : Bool} (hr : r ≠ .rsp ∧ (mb = true → r ≠ baseR)) :
-    ∀ r' ∈ [r], r' ≠ .rsp ∧ (mb = true → r' ≠ baseR) := by
+theorem wr1 {k : Nat} {r : Reg} (hr : Free k r) : ∀ r' ∈ [r], Free k r' := by
   intro r' h; rw [List.mem_singleton.1 h]; exact hr
 
 theorem run_stReg {ω : Oracle} {k c : Nat} {t : State} {x : Nat} {r : Reg} (hx : x < k + c)
@@ -1859,11 +1901,11 @@ theorem selOps_laws {k c : Nat} (hk : KC k c) (hb : mb.memBase = true → k < ma
   reg_get _ _ _ := rfl
   preg_inj x y hx hy h := loc_inj hk hx hy h
   preg_ne x _ := ⟨loc_ne_rax k x, loc_ne_r10 k x⟩
-  ld_preg x _ := ⟨loc_ne_rsp k x, fun hm => loc_ne_base (hb hm) x⟩
+  ld_preg x _ := free_loc k x
   ld_nil x o hx h := ldTo_nil hx hk h
   src_reg r o := src_reg k c r o
-  ld0 := ⟨show Reg.rax ≠ .rsp by decide, fun _ => show Reg.rax ≠ baseR by decide⟩
-  ld1 := ⟨show Reg.r10 ≠ .rsp by decide, fun _ => show Reg.r10 ≠ baseR by decide⟩
+  ld0 := (free_of : Free k Reg.rax)
+  ld1 := (free_of : Free k Reg.r10)
   r01 := show Reg.r10 ≠ .rax by decide
   st_pos x r hx := by simp only [conv_k, conv_c] at hx; simp [selOps, stTo, Nat.not_lt.2 hx]
   st0 := trivial
@@ -1882,7 +1924,7 @@ theorem selOps_laws {k c : Nat} (hk : KC k c) (hb : mb.memBase = true → k < ma
     rw [(src_ok k c r o i hi).2.2.2]; exact wr1 hr⟩
   straight_st _ x r _ := scw fun i hi => ⟨(stTo_ok i hi).1, (stTo_ok i hi).2.1, fun r' h => by
     have := (stTo_ok i hi).2.2 h; simp at this; rw [this]
-    exact ⟨loc_ne_rsp k x, fun hm => loc_ne_base (hb hm) x⟩⟩
+    exact free_loc k x⟩
   straight_bin _ op d n m hd i hi := scw (fun i hi => ⟨(binR_instrs op d n m i hi).1,
     (binR_instrs op d n m i hi).2.1, fun r h => binW_ok hd ((binR_instrs op d n m i hi).2.2.2 r h)⟩) i hi
   straight_binI _ op d n w c h hd i hi := by
@@ -1928,7 +1970,7 @@ theorem run_memX_disp (hM : MatchAt (bt := bt) k c mb pl P AP σ lo N s m fn f a
       (ops (src k c .rax o).1 ++ L.map SI.op) = some is) :
     ∃ pre t, is = pre ++ L ∧ pre.length = (src k c .rax o).1.length ∧
       (∀ i ∈ pre, i ≠ .syscall ∧ i.branches = false ∧
-        ∀ r ∈ i.writes, r ≠ .rsp ∧ (mb.memBase = true → r ≠ baseR)) ∧
+        ∀ r ∈ i.writes, Free k r) ∧
       runIs (A := arch) linux ω pre m = some t ∧
       t.mem = m.mem ∧ t.world = m.world ∧ t.regs.gpr .rsp = m.regs.gpr .rsp ∧
       t.regs.gpr (ixR k c o) = o.eval s.frame ∧
@@ -1940,7 +1982,7 @@ theorem run_memX_disp (hM : MatchAt (bt := bt) k c mb pl P AP σ lo N s m fn f a
   obtain ⟨t, h1, hm1, hw1, hsp1, -, hv1, hk1⟩ := ops_run_src (ω := ω) hM hok
     (show Reg.rax ≠ .rsp by decide) ho rfl rfl hM.halted (fun _ _ _ => rfl)
   refine ⟨(src k c .rax o).1, t, by simp, rfl, fun i hi => ⟨(src_ok k c .rax o i hi).1,
-    (src_ok k c .rax o i hi).2.1, by rw [(src_ok k c .rax o i hi).2.2.2]; exact wr1 ⟨by decide, fun _ => by decide⟩⟩, h1, hm1, hw1,
+    (src_ok k c .rax o i hi).2.1, by rw [(src_ok k c .rax o i hi).2.2.2]; exact wr1 free_of⟩, h1, hm1, hw1,
     hsp1, ?_, fun z _ => hk1 _ (loc_ne_rax k z)⟩
   rw [ixR, hv1]
 
@@ -2150,7 +2192,13 @@ theorem straight_rdFix {ω : Oracle} (x : Nat) : ∀ i ∈ rdFix x, Sel.Straight
 theorem straightC_syscall {k c : Nat} {ω : Oracle} :
     Sel.StraightC (conv k c mb pl bt) linux ω Instr.syscall :=
   ⟨straight_of (show Instr.branches .syscall = false ∧ Instr.keepsSp .syscall = true by decide),
-    fun _ _ _ _ _ => trivial, fun _ _ _ => rfl⟩
+    fun _ s s' he hr => KeepsCaller.of_eq (fun y _ _ => by
+      have he' : exec (linux.trap ω) .syscall _ s = some s' := he
+      simp only [exec] at he'
+      obtain ⟨t', ht, rfl⟩ := Option.map_eq_some_iff.mp he'
+      obtain ⟨v, hv⟩ := trap_regs ht
+      simp [State.withRegs, Regs.set, hv, preg_ne (x := y) (r := .r11) rfl]) hr,
+    fun _ _ _ => rfl⟩
 
 /-- The Linux system-call registers of x64: the number and the result in `rax`, the arguments in
 `rdi`, `rsi` and `rdx`. -/
@@ -2212,10 +2260,12 @@ theorem selOps_extP {k c : Nat} (hk : KC k c) (hpl : PlatOk pl) :
     · exact absurd e (loc_ne rfl)
     all_goals first | exact absurd e (loc_ne rfl) |
       exact kill_ext hk hx (by simp [fixRegs, e, sysArg])
-  ld_nr := ⟨show Reg.rax ≠ .rsp by decide, fun _ => show Reg.rax ≠ baseR by decide⟩
+  ld_nr := (free_of : Free k Reg.rax)
   ld_arg i hi := by
-    show sysArg i ≠ .rsp ∧ (mb.memBase = true → sysArg i ≠ baseR)
-    match i, hi with | 0, _ | 1, _ | 2, _ => exact ⟨by decide, fun _ => by decide⟩
+    match i, hi with
+    | 0, _ => exact (free_of : Free k Reg.rdi)
+    | 1, _ => exact (free_of : Free k Reg.rsi)
+    | 2, _ => exact (free_of : Free k Reg.rdx)
   st_res := trivial
   st_rd := trivial
   straight_mv _ d _ hd := by
@@ -2226,11 +2276,11 @@ theorem selOps_extP {k c : Nat} (hk : KC k c) (hpl : PlatOk pl) :
     exact ⟨t', h1, h2, h3, h4, h5, h6, h7⟩
   straight_rdPre _ x := scw (by
     simp only [selOps, rdPre, List.mem_cons, List.mem_nil_iff, or_false]
-    rintro i (rfl | rfl | rfl | rfl) <;> exact ⟨nofun, rfl, by simp [Instr.writes]⟩)
+    rintro i (rfl | rfl | rfl | rfl) <;> exact ⟨nofun, rfl, free_all⟩)
   straight_rdFix _ x := scw (by
     simp only [selOps, rdFix, List.mem_cons, List.mem_nil_iff, or_false]
     rintro i (rfl | rfl | rfl | rfl | rfl | rfl | rfl) <;>
-      exact ⟨nofun, rfl, by simp [Instr.writes, Alu.writes]⟩)
+      exact ⟨nofun, rfl, free_all⟩)
   run_rdPre hM hok hkx hx hm hsp hh _ hwz := by
     obtain ⟨t', h1, h2, h3, h4, h5, h6, h7, h8, h9⟩ := ops_run_rdPre hM hok hkx hx hm hsp hh hwz
     exact ⟨t', h1, h2, h3, h4, trivial, h5, h6, h7, h8, fun z _ hz =>

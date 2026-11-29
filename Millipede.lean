@@ -60,6 +60,7 @@ public import Millipede.Target.X64.CallLaws
 public import Millipede.Target.X64.SelectCall
 public import Millipede.Target.X64.AbiAlign
 public import Millipede.Target.X64.AbiExt
+public import Millipede.Target.X64.AbiFoot
 public import Millipede.Object.Link
 public import Millipede.Object.LinkProof
 public import Millipede.Target.X64.Budget

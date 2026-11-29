@@ -490,8 +490,8 @@ theorem loc_keep (r : Reg) (h : r ∉ [Reg.rax, .rdi, .rsi, .rdx, .rax, .rcx])
 /-- The code of a system call on the Windows platform, `call mp_win_sys`, runs as the shared law
 `Sel.Ops.SysCall` requires of the x64 selector on `plat`. -/
 theorem sysCall_win {k c : Nat} {mb : Sel.Flags} {lvo : Option RegAlloc.LiveSets} {ms : String}
-    {Ps : Lin.Prog} :
-    (selOps k c mb (plat {})).SysCall linux (conv k c mb (plat {}))
+    {Ps : Lin.Prog} {bt : Sel.Bottom} :
+    (selOps k c mb (plat {})).SysCall linux (conv k c mb (plat {}) bt)
       (selector k c mb lvo (plat {}) ms Ps) linuxRegs := by
   intro ω P AP σ lo N s m fn f a j ρ t mem' w' v cy hω hwin hsel hT htrap
   have hh := hT.halted
@@ -534,7 +534,12 @@ theorem sysCall_win {k c : Nat} {mb : Sel.Flags} {lvo : Option RegAlloc.LiveSets
     obtain ⟨-, c', hv⟩ := (trap_cases hh htr).2 hw
     have hv' : v = (ω.answer t.world.events c').result := by
       simpa using congrArg (fun r : Regs => r.gpr .rax) hv
-    refine ⟨n, u, hn, hn', ⟨hRu.1.mono hQ, hspu, hRu.2, fun h => h, rfl⟩,
+    have hkeep : ∀ y, u.regs.gpr (preg y) = t.regs.gpr (preg y) := fun y => hregs _ fun hin => by
+      have hm := preg_mem y
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hm hin
+      rcases hm with h | h | h | h | h | h <;> rw [h] at hin <;> simp at hin
+    refine ⟨n, u, hn, hn', ⟨hRu.1.mono hQ, hspu, hRu.2,
+      KeepsCaller.of_eq fun y _ _ => hkeep y, rfl⟩,
       ⟨show u.regs.rip = t.regs.rip + 5 from hp, ⟨frame_of_common (linux.trap_respects ω _ _ htr).1 hRu.2,
         fun y hy => (hbu y fun h => hy (Or.inr h)).trans (hA.2.2 y fun h => hy (Or.inr h))⟩,
         hwu, ?_, trivial, fun x _ hx => hregs _ (loc_keep _ hx (loc_ne rfl) (loc_ne rfl))⟩⟩

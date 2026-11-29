@@ -289,6 +289,11 @@ def creg : Nat → Reg
 /-- The register of location `x < k + c`: `preg x` below `k`, a caller-saved register above. -/
 def loc (k x : Nat) : Reg := if x < k then preg x else creg (x - k)
 
+/-- With `k` preserved register locations, the selected code may write register `r` when `r` is
+not `rsp` and not a preserved register `preg y` with `k ≤ y`, which holds no location, so that a
+caller's values in those registers survive a call. -/
+def Free (k : Nat) (r : Reg) : Prop := r ≠ .rsp ∧ ∀ y, k ≤ y → y < maxK → r ≠ preg y
+
 /-- The instruction loading a slot or an immediate operand into `r`, where slot `y` is the frame
 word `y - c`. -/
 def ldI (c : Nat) (r : Reg) : Operand → Instr
@@ -486,9 +491,6 @@ def memAddrR (k c : Nat) (mb : Bool) (a : Operand) (off : UInt64) : List SI :=
 and `off` below `2^31`, so that it is its own sign extension as a 32-bit displacement. -/
 def disp (mb : Bool) (off : UInt64) : Bool := mb && decide (off.toNat < 2 ^ 31)
 
-/-- The register that the option `mb` reserves, which no location and no load uses. -/
-abbrev baseR : Reg := .r15
-
 /-- The address code of a `load` or `store` of `a + off`. With the displacement form it is
 `rax := a`, nothing for a register location, and the access is `[a + off]` (`memM`);
 otherwise it is `memAddrR`, and the access is `[rax]`. -/
@@ -660,7 +662,7 @@ def selOps (k c : Nat) (mb : Sel.Flags) (pl : Plat := {}) : Sel.Ops arch where
   stW w r o off := [stWR w r (memM k c mb o off)]
   binI op d n w := binImm mb op d n w
   stI w v o off := stImm k c mb w v o off
-  ldOk r := r ≠ .rsp ∧ (mb.memBase = true → r ≠ baseR)
+  ldOk r := Free k r
   stOk _ := True
   binOk n m := n ≠ .r10 ∧ m ≠ .rax
   Ok _ := True

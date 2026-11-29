@@ -26,21 +26,6 @@ a theorem proves it or when it is listed here.
   the condition as a whole iteration. Checked after every step of four runs by `#guard`
   in Tests/HttpdAmplify.lean, which stay within 10,000 steps per byte moved and 10,000 per call,
   the kernel's declared work included.
-- `Comp.X64.SelectAbi.Statement` — Millipede/Link/X64Link.lean — that each function of a program
-  compiled as a whole under `mpc --abi` meets the x64 calling contract with the meaning of its Lin
-  code when it is called from outside the program with argument words that cover the locations
-  its entry reads and its entry has a certified potential. `Comp.X64.SelectAbi.of_foot`
-  (Millipede/Link/X64Call.lean) proves it from `X64.CallExtFoot.Statement`, so only that
-  statement's footprint is missing.
-- `X64.CallExtFoot.Statement` — Millipede/Target/X64/AbiExt.lean — that the run `X64.call_ext`
-  proves also ends, unless the world halted, with each preserved register that is no location
-  holding its entry value and with every byte outside the data region and below the stack region
-  or in the return address's word as it was. The frame relation carries neither fact: the x64
-  register invariant is `True`, so the selected code's writes to `rax r10 r11`, the location
-  registers and the result registers are not shown to avoid `rbx … r15` beyond the locations, and
-  the memory laws show that a stack store leaves bytes below the region unchanged and a data store
-  bytes above it, but nothing keeps bytes above the region or outside the data region below it.
-
 - `Comp.X64.CallSym.Statement` — Millipede/Link/CallSym.lean — that a call of a function of another
   module, from a machine state related to the Lin state at the call, runs the call block and the
   callee to a state related to the module's open semantics' next state, within the call block's
@@ -58,8 +43,8 @@ a theorem proves it or when it is listed here.
   that each exported function of a module compiled on its own under `--abi` meets the x64 calling
   contract with the meaning of its open Lin call, in which each call of an import runs the import's
   contract. `Comp.X64.moduleSound_of_meets` proves `ModuleSound` of the module from it when every
-  open call returns. It is the module form of `SelectAbi.Statement`, and its proof needs that
-  statement's missing pieces together with `CallSym.Statement` for each call of an import. Its
+  open call returns. It is the module form of `SelectAbi.Statement`, which `Comp.X64.selectAbi`
+  proves, and its proof needs `CallSym.Statement` for each call of an import as well. Its
   meaning puts the data region at the region base that the caller passes, so the proof must also
   show that a function compiled on its own reads and writes the data region only through that base.
   A module whose imports do not all resolve to exports of the modules before it, or that imports a

@@ -217,10 +217,10 @@ theorem abiOps_laws (ha : mb.abi = true) :
   sretR_shift _ := rfl
   sretR_ne h := by simp [abiOps] at h
   res :=
-    { tmpR_ld := ⟨show Reg.r11 ≠ .rsp by decide, fun _ => show Reg.r11 ≠ baseR by decide⟩
+    { tmpR_ld := (free_of : Free k Reg.r11)
       tmpR_st := trivial
       tmpR_ne := fun x _ => loc_ne (r := .r11) rfl
-      resR_ld := fun i _ => ⟨abiRes_ne (r := .rsp) (by decide) i, fun _ => abiRes_ne (r := .r15) (by decide) i⟩
+      resR_ld := fun i _ => ⟨abiRes_ne (r := .rsp) (by decide) i, fun y _ _ => abiRes_ne_preg i y⟩
       resR_st := fun _ _ => trivial
       resR_inj := fun _ _ ha hb h => abiRes_inj ha hb h
       resR_tmp := fun i _ => abiRes_ne (r := .r11) (by decide) i
@@ -243,7 +243,7 @@ theorem abiOps_laws (ha : mb.abi = true) :
           (slotW_addr (by omega) (by omega)) (by omega)
         exact ⟨t', runIs_one hh e1, hw1, hF1, hl1, hR1, hv1, congrFun hg1 _, trivial, trivial,
           fun r' => congrFun hg1 _⟩ }
-  tmpA_ld := ⟨show Reg.rax ≠ .rsp by decide, fun _ => show Reg.rax ≠ baseR by decide⟩
+  tmpA_ld := (free_of : Free k Reg.rax)
   tmpA_ne x _ := loc_ne_rax k x
   preg_st _ _ := trivial
   straight_ldF _ _ _ hr := sc1 (by nofun) rfl (wr1 hr)
@@ -259,7 +259,7 @@ theorem abiOps_laws (ha : mb.abi = true) :
     obtain ⟨h1, h2, h3, h4, h5⟩ := upd_facts hr.1 w (encode (.movRI r w)).length
     exact ⟨_, runIs_one hh (show exec _ (.movRI r w) _ t = some (State.upd t r w _) from rfl), h1, h2,
       h3, trivial, h4, h5⟩
-  run_call {ω lo N j' g cy gf ag p σ ρ ρ' t} hc hag hent _ hpc _ _ hsp hgf hok hjN hR hwx hh _ _ := by
+  run_call {ω lo N j' g cy gf ag p σ ρ ρ' t} hc hag hent _ hpc _ _ hsp hgf hok hjN hR hwx hh _ hB := by
     simp only [conv_fw, conv_raW, conv_next, fwX_abi ha] at hent hsp hjN ⊢
     have hfr := (fnOk_iff.1 hok).1.1
     have hWle : abiW k c gf ≤ gf.frame + 1 :=
@@ -307,7 +307,8 @@ theorem abiOps_laws (ha : mb.abi = true) :
       rw [hq3 q hq (fun x hx => by have := save_bound hgf hx; omega), hmem2, hq1 q hq hne]
     refine ⟨t₃, hlen ▸ L, ?_, by show t₃.regs.gpr .rsp = _; rw [hg3]; exact hsp2, ?_, fun x hx => ?_, by rw [hw3, hw2, hw1],
       hF1.trans (hmem2 ▸ hF3), hl1.trans (hmem2 ▸ hl3), hR3, fun q hq hout => ?_, fun y _ => ?_,
-      trivial⟩
+      KeepsCaller.of_eq (fun y _ _ => by
+        rw [hg3, hg2 _ (preg_ne (r := .rsp) rfl), hg1 _ (preg_ne (r := .rsp) rfl)]) hB⟩
     · show t₃.regs.rip = ag + UInt64.ofNat (Asm.seqSize arch
         (abiEntry (abiW k c gf) (saveList (conv k c mb pl bt) P g)))
       rw [hrip3, hrip2, hrip1, abiEntry_eq, seqSize_ops, List.flatMap_append, List.length_append,
@@ -352,7 +353,12 @@ theorem abiOps_laws (ha : mb.abi = true) :
     refine ⟨t₂, by simpa using (⟨hrun1, hall1.mono fun x hx => ⟨j, by omega, by omega, hx.trans hsp⟩⟩ :
         Sel.Leg (A := arch) linux ω (SpFrom lo N j) t cy _ t₁).trans L₂, hrip2, by
         simpa [Nat.add_assoc] using hsp2, by rw [hm2, hm1], by rw [hw2, hw1],
-      fun i _ => ?_, fun y hy => ?_, fun _ _ => trivial⟩
+      fun i _ => ?_, fun y hy => ?_, fun _ hB => KeepsCaller.of_eq (fun y hky hy => by
+        rw [ho2 _ (preg_ne (r := .rsp) rfl)]
+        refine ho1 _ fun x hx he => ?_
+        have hxk := (save_bound hg hx).1
+        have := preg_inj hy (by unfold maxK at hy ⊢; omega) he
+        omega) hB⟩
     · show t₂.regs.gpr (abiRes i) = t.regs.gpr (abiRes i)
       rw [ho2 _ (abiRes_ne (by decide) i), ho1 _ fun x _ => abiRes_ne_preg i x]
     · show t₂.regs.gpr (loc k y) = if (conv k c mb pl bt).saves P g y then _ else t.regs.gpr (loc k y)

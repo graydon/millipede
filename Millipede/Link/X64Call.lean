@@ -2,7 +2,7 @@ module
 
 public import Millipede.Link.X64Link
 public import Millipede.Link.X64Stub
-public import Millipede.Target.X64.AbiExt
+public import Millipede.Target.X64.AbiFoot
 
 @[expose] public section
 
@@ -11,11 +11,9 @@ public import Millipede.Target.X64.AbiExt
 
 A caller outside the program calls a function of the selected program by the System V call. The
 entry state that the contract's `Pre` describes is then an entry of the run that
-`Millipede.X64.call_ext` simulates, with a stack region that starts the function's stack need
+`Millipede.X64.call_ext_foot` simulates, with a stack region that starts the function's stack need
 below `rsp` and ends after the return address. The end of that run gives the contract's `Post`,
-except for what the call leaves to its caller outside the data region and the location registers,
-which `Millipede.X64.CallExtFoot.Statement` states and which is open. `SelectAbi.of_foot` derives
-`SelectAbi.Statement` from it.
+so each function of a program compiled as a whole meets the contract, as `selectAbi` proves.
 -/
 
 namespace Millipede.Comp.X64
@@ -87,26 +85,6 @@ theorem needs_dvd (k c : Nat) (P : Lin.Prog) (hcs : ∀ fn ∈ P.funs, ∀ ins �
   | some x =>
     exact needsFrom_dvd _ (fun _ => ⟨_, rfl⟩) _ [] (fun f hf ins hi => by rw [hcs f hf ins hi]; exact Nat.dvd_zero 8)
       (by simp) x (List.mem_of_getElem? hx)
-
-/-! ## Stores keep permissions -/
-
-/-- A run of the machine only stores, so it keeps every page's permissions. -/
-theorem run_frame {ω : Oracle} :
-    ∀ (n : Nat) (t t' : msem.State), msem.run ω t n = some t' → Memory.Frame t.1.mem t'.1.mem
-  | 0, t, t', h => by cases h; exact Memory.Frame.refl _
-  | n + 1, t, t', h => by
-    rw [Sem.run_succ] at h
-    cases hs : msem.step ω t with
-    | none => rw [hs] at h; cases h
-    | some t₁ =>
-      rw [hs, Option.bind_some] at h
-      have h1 : Memory.Frame t.1.mem t₁.1.mem := by
-        simp only [msem, Asm.msem] at hs
-        split at hs
-        · cases hs; exact Memory.Frame.refl _
-        · obtain ⟨s', hs', rfl⟩ := Option.map_eq_some_iff.1 hs
-          exact (Abi.step_respects Millipede.X64.linux Millipede.X64.laws ω hs').1
-      exact Memory.Frame.trans h1 (run_frame n t₁ t' h)
 
 /-! ## The entry -/
 
@@ -199,11 +177,11 @@ theorem wa_top {sp : UInt64} {w : Nat} (h : 8 * w ≤ sp.toNat) (h' : sp.toNat +
   rw [Nat.mod_eq_of_lt (by omega), show (8 : UInt64).toNat = 8 from rfl, Nat.mod_eq_of_lt (by omega)]
   omega
 
-/-- Under `CallExtFoot.Statement`, each function of a program compiled as a whole meets the
-contract with the meaning of its Lin code, as `SelectAbi.Statement` says. The entry state is an
-`ExtEntry` state, the argument registers hold the Lin frame's live entry locations, and the end
-of the run that the statement gives is the contract's return. -/
-theorem SelectAbi.of_foot (H : Millipede.X64.CallExtFoot.Statement) : SelectAbi.Statement := by
+/-- Each function of a program compiled as a whole meets the contract with the meaning of its Lin
+code, as `SelectAbi.Statement` says. The entry state is an `ExtEntry` state, the argument
+registers hold the Lin frame's live entry locations, and the end of the run that
+`Millipede.X64.call_ext_foot` gives is the contract's return. -/
+theorem selectAbi : SelectAbi.Statement := by
   intro p fp k c P' mb A C ha hm hl hs hk ⟨L⟩ hA hb g fn hg hmain hr hC
   obtain ⟨v, hv⟩ := Option.isSome_iff_exists.1 hC
   have hwf := L.wf (Lin.lower_linearize_wf hl p.memBytes)
@@ -235,9 +213,9 @@ theorem SelectAbi.of_foot (H : Millipede.X64.CallExtFoot.Statement) : SelectAbi.
     rw [Sel.Conv.base_of hD, Millipede.X64.conv_absData]; rfl
   have hrun' : (Lin.sem Millipede.X64.κ ((Millipede.X64.conv k c mb).base σ) P').run ω
       ⟨g, 0, f, [], s.mem.bytes, s.world, 0⟩ n = some s₁ := by rw [hbase]; exact hrun
-  obtain ⟨e, t, hrt, hcost, hall, hend', hfoot⟩ := H k c mb P' A σ _ _ Millipede.X64.κ C g fn v ω s f
-    n s₁ 0 ha hk hA hwf hb hg (by rw [hw]; omega) hv hE hfr hrun'
-    (hend.imp id fun ⟨fn', h1, h2, h3, _⟩ => ⟨fn', h1, h2, h3⟩)
+  obtain ⟨e, t, hrt, hcost, hall, hend', hfoot⟩ := Millipede.X64.call_ext_foot (κ := Millipede.X64.κ)
+    ha hk hA hwf hb hg (by rw [hw]; omega) hv hE hfr hrun'
+    (hend.imp id fun ⟨fn', h1, h2, h3, _⟩ => ⟨fn', h1, h2, h3⟩) 0
   have hwa := wa_top htop.1 htop.2
   have hrt : msem.run ω (s, 0) e = some t := hrt
   refine ⟨e, t.1, t.2, hrt, ?_, fun i hi => ?_, ?_⟩
@@ -260,23 +238,20 @@ theorem SelectAbi.of_foot (H : Millipede.X64.CallExtFoot.Statement) : SelectAbi.
     · rename_i hh
       rw [← hwo] at hh
       simp only [Millipede.X64.ExtEnd, hh, Bool.false_eq_true, ite_false] at hend'
-      obtain ⟨fn', hfg, hfn', hrip, hsp, hwt, hres, hregs, D', hD', -, hrel⟩ := hend'
+      obtain ⟨fn', hfg, hfn', hrip, hsp, hwt, hres, hregs, -, D', hD', -, hrel⟩ := hend'
       rw [hfg, hg] at hfn'; cases hfn'
       obtain ⟨fn'', -, hfn'', -, hrets⟩ := hend.resolve_left hh
       rw [hfg, hg] at hfn''; cases hfn''
       rw [hD] at hD'; cases hD'
       have hfoot' := hfoot (by rw [hwt]; exact Bool.eq_false_iff.mpr hh)
-      refine ⟨?_, ?_, ?_, ?_, ?_, run_frame e _ _ hrt, ?_, ?_, by rw [hwt, hwo]⟩
+      refine ⟨?_, ?_, ?_, ?_, ?_, Millipede.X64.run_frame e _ _ hrt, ?_, ?_, by rw [hwt, hwo]⟩
       · rw [hE.sp, Sel.readWord_wa hE.region (by omega), hrip]
       · rw [hsp, hwa]
       · intro r hr
         rw [savedRegs_eq, List.mem_map] at hr
         obtain ⟨y, hy, rfl⟩ := hr
         rw [List.mem_range] at hy
-        by_cases hyk : y < k
-        · have := hregs y hyk
-          rwa [Millipede.X64.loc_of_lt hyk] at this
-        · exact hfoot'.1 y (by omega) hy
+        exact hregs y hy
       · rw [hrets, List.length_map]; rfl
       · intro i hi
         have hi' : i < fn.ret.length := by simpa [hrets] using hi
@@ -294,7 +269,7 @@ theorem SelectAbi.of_foot (H : Millipede.X64.CallExtFoot.Statement) : SelectAbi.
           simp only [Sel.hshift]
           congr 1; grind
       · intro x hno hns
-        refine hfoot'.2 D hD x (fun hin => hno (Or.inr ⟨(D, P'.mem), by simp [linSig], hin⟩)) ?_
+        refine hfoot' D hD x (fun hin => hno (Or.inr ⟨(D, P'.mem), by simp [linSig], hin⟩)) ?_
         refine Classical.or_iff_not_imp_left.2 fun hlo => Classical.byContradiction fun hhi => hns ?_
         simp only [Sig.Scratch, Memory.InRange, linSig, hw]
         have hsp := (s.regs.gpr .rsp).toNat_lt
@@ -302,5 +277,24 @@ theorem SelectAbi.of_foot (H : Millipede.X64.CallExtFoot.Statement) : SelectAbi.
         simp only [UInt64.toNat_sub, UInt64.toNat_ofNat']
         rw [Nat.mod_eq_of_lt (a := 8 * w) (by omega)]
         omega
+
+/-- Each function of a program compiled as a whole meets the contract with the meaning of its Lin
+call wherever that call returns from every entry. -/
+theorem SelectAbi.spec {p : Program} {fp : Flat.Prog} {k c : Nat}
+    {P' : Lin.Prog} {mb : Sel.Flags} {A : Asm.Prog Millipede.X64.arch} {C : Sel.Cert}
+    (ha : mb.abi = true) (hm : Compile.checks p = true) (hl : Flat.lower p = .ok fp) (hs : p.Safe)
+    (hk : Millipede.X64.KC k c) (L : RegAlloc.Lock (Lin.linearize fp p.memBytes) P' k c)
+    (hA : Millipede.X64.select k c P' mb = .ok A)
+    (hb : Sel.budgetOk (Millipede.X64.counts k c mb (RegAlloc.Live.of P')) Millipede.X64.κ P' C = true)
+    {g : Nat} {fn : Lin.Fn} (hg : P'.funs[g]? = some fn) (hmain : g ≠ P'.main)
+    (hr : fn.ret.length ≤ 2) (hC : (C g 0).isSome = true) : ∃ cg : Nat,
+    ∀ (σ : String → Option UInt64) (D a : UInt64) (q : Nat), σ Sel.memSym = some D →
+    σ (Sel.fnSym g) = some a → 0 < q → q ≤ 6 → EntryArgs k P' g q →
+    (linAnswers k D P' g).Total (fun m => A.Loaded σ m ∧ m.WxorX)
+      (linSig k c P' fn g q D ((linAnswers k D P' g).cost cg)) a →
+    Spec (fun m => A.Loaded σ m ∧ m.WxorX) (linSig k c P' fn g q D ((linAnswers k D P' g).cost cg))
+      a (linAnswers k D P' g).mean := by
+  obtain ⟨cg, hcg⟩ := selectAbi p fp k c P' mb A C ha hm hl hs hk ⟨L⟩ hA hb g fn hg hmain hr hC
+  exact ⟨cg, fun σ D a q hD ha' hq hq' he ht => (hcg σ D a q hD ha' hq hq' he).spec rfl ht⟩
 
 end Millipede.Comp.X64

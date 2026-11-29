@@ -65,7 +65,7 @@ theorem exec_load_word {trap : State → Option State} {s : State} {lo N j q : N
 /-- An instruction that does not branch, is no `syscall` and writes only registers `ld` may
 load is straight-line code of the convention. -/
 theorem sc1 {k c : Nat} {mb : Sel.Flags} {pl : Plat} {ω : Oracle} {i : Instr} (h1 : i ≠ .syscall)
-    (h2 : i.branches = false) (h3 : ∀ r ∈ i.writes, r ≠ .rsp ∧ (mb.memBase = true → r ≠ baseR)) :
+    (h2 : i.branches = false) (h3 : ∀ r ∈ i.writes, Free k r) :
     ∀ i' ∈ [i], Sel.StraightC (conv k c mb pl bt) linux ω i' :=
   scw fun i' hi => by rw [List.mem_singleton.1 hi]; exact ⟨h1, h2, h3⟩
 
@@ -148,12 +148,12 @@ theorem calls_laws (hb : mb.memBase = true → k < maxK) (ha : mb.abi = false) :
     simp only [conv_k, conv_c] at h1 h2
     simp [conv, RegAlloc.Alloc.Classes.across, cls]; omega
   fnOk_ret fn h := (fnOk_iff.1 h).1.2
-  tmpA_ld := ⟨show Reg.rax ≠ .rsp by decide, fun _ => show Reg.rax ≠ baseR by decide⟩
+  tmpA_ld := (free_of : Free k Reg.rax)
   tmpA_ne x _ := loc_ne_rax k x
-  tmpR_ld := ⟨show Reg.r11 ≠ .rsp by decide, fun _ => show Reg.r11 ≠ baseR by decide⟩
+  tmpR_ld := (free_of : Free k Reg.r11)
   tmpR_st := trivial
   tmpR_ne x _ := loc_ne (r := .r11) rfl
-  resR_ld i _ := ⟨retReg_ne_rsp i, fun _ => retReg_ne_base i⟩
+  resR_ld i _ := free_of (retReg_free i)
   resR_st _ _ := trivial
   resR_inj _ _ ha hb h := retReg_inj ha hb h
   resR_tmp i _ := retReg_ne_r11 i
@@ -171,7 +171,7 @@ theorem calls_laws (hb : mb.memBase = true → k < maxK) (ha : mb.abi = false) :
   straight_ldF _ _ _ hr := sc1 (by nofun) rfl (wr1 hr)
   straight_srcA _ o := scw fun i hi => ⟨(src_ok k c .rax o i hi).1, (src_ok k c .rax o i hi).2.1, by
     rw [(src_ok k c .rax o i hi).2.2.2]
-    exact wr1 ⟨show Reg.rax ≠ .rsp by decide, fun _ => show Reg.rax ≠ baseR by decide⟩⟩
+    exact wr1 free_of⟩
   straight_resPre _ _ := by simp [calls]
   straight_stR _ _ _ _ _ := sc1 (by nofun) rfl (fun r h => by simp [Instr.writes] at h)
   len_mv _ _ := by simp [selOps]
@@ -228,7 +228,7 @@ theorem calls_laws (hb : mb.memBase = true → k < maxK) (ha : mb.abi = false) :
       step_callSym (ω := ω) (cy := cy) hc hag hpc hB.1 hjN hR hh
     exact ⟨t', Sel.Leg.one hst ⟨j' + W + 1, by omega, by omega, hB.1⟩ ⟨j' + W, by omega, by omega,
       hsp⟩, hrip, ⟨hsp, hra, hB.2⟩, hw, hF, hl, hR', hq,
-      fun y _ => hg _ (loc_ne_rsp k y), fun _ _ => trivial⟩
+      fun y _ => hg _ (loc_ne_rsp k y), fun _ _ => KeepsCaller.of_noAbi _ ha⟩
   run_entry {ω lo N j' W F cy σ ra p ρ t} hra hc hρ hpc _ _ hFW hjN' hR hwx hh := by
     have hjN : j' + W < N := by
       simp only [conv_k, conv_c] at hFW; subst hFW; simp only [conv_next, fwX_def ha] at hjN'; omega
@@ -246,7 +246,7 @@ theorem calls_laws (hb : mb.memBase = true → k < maxK) (ha : mb.abi = false) :
       hsp1, by rw [hmem1]; exact hra.2.1, hw1, by rw [hmem1]; exact Memory.Frame.refl _,
       by rw [hmem1]; exact LowSame.refl _ _, by rw [hmem1]; exact hR, fun q _ _ => by rw [hmem1],
       fun y _ => exec_gpr (by nofun) e1 _ (by simp only [Instr.writes, Alu.writes]; exact fun h => loc_ne_rsp k y (List.mem_singleton.1 h)),
-      trivial⟩
+      KeepsCaller.of_noAbi _ ha⟩
   tail_ne _ := by simp [calls, retTail]
   run_tail {ω lo N j cy ra fn code t _} hok hsp _ hjN hra he hc _ hR hh _ _ := by
     have := (fnOk_iff.1 hok).1.1
@@ -255,7 +255,7 @@ theorem calls_laws (hb : mb.memBase = true → k < maxK) (ha : mb.abi = false) :
     obtain ⟨t', L, h1, h2, h3, h4, h5⟩ := run_retTail (ω := ω) (cy := cy) hsp hjN (by omega) hra he hc
       hR hh
     exact ⟨t', L, h1, by rw [h2, Nat.add_assoc], h3, h4, fun i _ => h5 _ (retReg_ne_rsp i),
-      fun y _ => h5 _ (loc_ne_rsp k y), fun _ _ => trivial⟩
+      fun y _ => h5 _ (loc_ne_rsp k y), fun _ _ => KeepsCaller.of_noAbi _ ha⟩
 
 end Laws
 
