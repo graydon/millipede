@@ -570,8 +570,8 @@ theorem rc_match {κ : CostModel} (hS : S.Laws) (hb : budgetOk S.counts κ P N =
     {ω : Oracle} (hQ : S.Q ω) {s s' : Lin.State} {m : MState A.isa.Regs} (hM : S.Match s m) (hp : PotOk P N s)
     (hs : Lin.step κ S.D P ω s = some s') (c : Nat) :
     ∃ n t' q', (M abi).run ω (m, c) n = some t' ∧ RcRun S N s' t' q' ∧
-      (t'.2 : Int) + q' + s.clock ≤ c + pot P N s + s'.clock := by
-  obtain ⟨n, m', hrun, hout, -, -, hcnt⟩ := hS.step ω κ s s' m c hQ hM hs
+      (t'.2 : Int) + q' + s.clock ≤ c + pot P N s + s'.clock ∧ RunAll abi ω S.SpOk (m, c) n := by
+  obtain ⟨n, m', hrun, hout, -, hall, hcnt⟩ := hS.step ω κ s s' m c hQ hM hs
   have hh := (hS.run _ _ hM).1
   obtain ⟨fn, hf⟩ : ∃ fn, P.funs[s.fn]? = some fn := by
     cases h : P.funs[s.fn]? with
@@ -582,11 +582,11 @@ theorem rc_match {κ : CostModel} (hS : S.Laws) (hb : budgetOk S.counts κ P N =
   obtain ⟨hhalt, hrunning⟩ := pot_step hb hh hf hi hp he
   rcases hout with hM' | ⟨hh', hw'⟩
   · obtain ⟨hp', hle⟩ := hrunning (hS.run _ _ hM').1
-    refine ⟨n, (m', c + n), pot P N s', hrun, Or.inl ⟨hM', hp', rfl⟩, ?_⟩
+    refine ⟨n, (m', c + n), pot P N s', hrun, Or.inl ⟨hM', hp', rfl⟩, ?_, hall⟩
     have : (n : Int) ≤ S.counts.ins P s.fn s.pc fn ins := by exact_mod_cast hn
     push_cast; omega
   · have hle := hhalt hh'
-    refine ⟨n, (m', c + n), 0, hrun, Or.inr ⟨hh', hw', rfl⟩, ?_⟩
+    refine ⟨n, (m', c + n), 0, hrun, Or.inr ⟨hh', hw', rfl⟩, ?_, hall⟩
     have : (n : Int) ≤ S.counts.ins P s.fn s.pc fn ins := by exact_mod_cast hn
     push_cast; omega
 
@@ -598,7 +598,8 @@ theorem rc_step {κ : CostModel} (hS : S.Laws) (hb : budgetOk S.counts κ P N = 
       (t'.2 : Int) + q' + s.clock ≤ t.2 + q + s'.clock := by
   obtain ⟨m, c⟩ := t
   rcases hR with (⟨hM, hp, rfl⟩ | ⟨hh, hw, rfl⟩) | ⟨rfl, hI, hp, rfl⟩
-  · exact rc_match hS hb hQ hM hp hs c
+  · obtain ⟨n, t', q', h1, h2, h3, -⟩ := rc_match hS hb hQ hM hp hs c
+    exact ⟨n, t', q', h1, h2, h3⟩
   · have hs' : s' = s := by
       rw [Lin.step_halted κ S.D P ω s hh] at hs; exact (Option.some.inj hs).symm
     subst hs'
@@ -606,7 +607,7 @@ theorem rc_step {κ : CostModel} (hS : S.Laws) (hb : budgetOk S.counts κ P N = 
       M_step_halted abi (by show m.world.halted = true; rw [hw]; exact hh)
     exact ⟨1, (m, c), 0, Sem.run_one hm, Or.inr ⟨hh, hw, rfl⟩, by simp⟩
   · obtain ⟨m₁, hst, hM, -⟩ := hS.entry ω m c hI
-    obtain ⟨n, t', q', hrun, hR', hle⟩ := rc_match hS hb hQ hM hp hs (c + (S.counts.entry P))
+    obtain ⟨n, t', q', hrun, hR', hle, -⟩ := rc_match hS hb hQ hM hp hs (c + (S.counts.entry P))
     refine ⟨(S.counts.entry P) + n, t', q', ?_, hR', ?_⟩
     · rw [Sem.run_add_of hst]; exact hrun
     · push_cast at hle ⊢; omega
@@ -639,6 +640,33 @@ theorem rc_run {κ : CostModel} (hS : S.Laws) (hb : budgetOk S.counts κ P N = t
     obtain ⟨e, t', q', hrun', hR', hle', -, hlast⟩ := rc_run hS hb hQ d (Or.inl hR₁) h
     exact ⟨n + e, t', q', by rw [Sem.run_add_of hrun₁]; exact hrun', hR', by omega,
       fun h => absurd h (Nat.succ_ne_zero d), fun _ => hlast hd⟩
+
+/-- `d` Lin steps from states related by `RcRun` are matched by machine steps to related states,
+every machine state of the run satisfies `SpOk` when the first does, and the machine clock plus
+the potential grows by at most the advance of the Lin clock. -/
+theorem rcRun_all {κ : CostModel} (hS : S.Laws) (hb : budgetOk S.counts κ P N = true)
+    {ω : Oracle} (hQ : S.Q ω) :
+    ∀ (d : Nat) {s s' : Lin.State} {t : (M abi).State} {q : Int}, RcRun S N s t q → S.SpOk t.1 →
+      (Lin.sem κ S.D P).run ω s d = some s' →
+      ∃ e t' q', (M abi).run ω t e = some t' ∧ RcRun S N s' t' q' ∧
+        (t'.2 : Int) + q' + s.clock ≤ t.2 + q + s'.clock ∧ RunAll abi ω S.SpOk t e
+  | 0, s, s', t, q, hR, hsp, h => by
+    cases h
+    exact ⟨0, t, q, rfl, hR, by omega, RunAll.zero hsp⟩
+  | d + 1, s, s', t, q, hR, hsp, h => by
+    obtain ⟨s₁, hs, hd⟩ := Sem.run_succ_some h
+    change Lin.step κ S.D P ω s = some s₁ at hs
+    rcases hR with ⟨hM, hp, rfl⟩ | ⟨hh, hw, rfl⟩
+    · obtain ⟨m, c⟩ := t
+      obtain ⟨n, t₁, q₁, hrun₁, hR₁, hle₁, hall₁⟩ := rc_match hS hb hQ hM hp hs c
+      obtain ⟨e, t', q', hrun', hR', hle', hall'⟩ :=
+        rcRun_all hS hb hQ d hR₁ (hall₁ n (Nat.le_refl _) t₁ hrun₁) hd
+      exact ⟨n + e, t', q', by rw [Sem.run_add_of hrun₁]; exact hrun', hR', by omega,
+        hall₁.add hrun₁ hall'⟩
+    · have hs' : s₁ = s := by
+        rw [Lin.step_halted κ S.D P ω s hh] at hs; exact (Option.some.inj hs).symm
+      rw [hs'] at hd
+      exact rcRun_all hS hb hQ d (Or.inr ⟨hh, hw, rfl⟩) hsp hd
 
 /-- At a reactor-step boundary the potential is `0`. -/
 theorem rcRun_boundary {κ : CostModel} (hS : S.Laws) (hb : budgetOk S.counts κ P N = true)

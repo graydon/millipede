@@ -40,7 +40,7 @@ variable {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog arch} {σ : S
 /-- A state whose `rsp` is at a stack word of the running frame or above it, up to the top,
 satisfies the stack bound. -/
 theorem spBound_of_match' {s : Lin.State} {m : State} {fn : Lin.Fn} {f : Asm.Fn arch}
-    {a : UInt64} {j : Nat} (hM : MatchAt k c mb {} P A σ lo N s m fn f a j) {x : State}
+    {a : UInt64} {j : Nat} (hM : MatchAt (bt := .main) k c mb {} P A σ lo N s m fn f a j) {x : State}
     (h : SpIn lo N j x) : Sel.SpBound (conv k c mb) P lo N x :=
   let ⟨_, h1, h2, h3⟩ := h
   Sel.spBound_of_match hM h1 h2 h3
@@ -62,9 +62,9 @@ theorem selInstr_ext {P : Lin.Prog} {i pc : Nat} {fn : Lin.Fn} {sym : String} {n
 /-- x64's cases of one Lin step with `k ≤ 6` register locations on a platform `pl` whose
 system-call code satisfies `PlatOk`, when the stack region has room for the program's stack bound
 and the window of the system-call code below it. -/
-theorem casesP {pl : Plat} (hk : KC k c) (hpl : PlatOk pl) (hsel : select k c P mb pl = .ok A)
-    (hwf : P.Wf) (hB : P.stackBytes (conv k c mb pl).φ + pl.sysWin ≤ 8 * N) :
-    Sel.Cases (A := arch) linux (conv k c mb pl) P A σ lo N (RegAlloc.Live.flex P)
+theorem casesP {pl : Plat} {bt : Sel.Bottom} (hk : KC k c) (hpl : PlatOk pl) (hsel : select k c P mb pl = .ok A)
+    (hwf : P.Wf) (hB : (conv k c mb pl bt).need P + pl.sysWin ≤ 8 * N) :
+    Sel.Cases (A := arch) linux (conv k c mb pl bt) P A σ lo N (RegAlloc.Live.flex P)
       ((counts k c mb (RegAlloc.Live.of P) pl).ins P)
       (selector k c mb (RegAlloc.Live.of P) pl (Sel.fnSym P.main) P) where
   mov := ((Ops.sim_mov (selOps_laws (lvo := RegAlloc.Live.of P) hk (base_of_select hsel)) asmLaws laws (select_okP hsel) hwf).at _).of_eq
@@ -87,7 +87,7 @@ theorem casesP {pl : Plat} (hk : KC k c) (hpl : PlatOk pl) (hsel : select k c P 
     (selOps_laws (lvo := RegAlloc.Live.of P) hk (base_of_select hsel)) asmLaws laws (select_okP hsel)
     hwf _
   call := by
-    have hB' : P.stackBytes (conv k c mb pl).φ ≤ 8 * N := by omega
+    have hB' : (conv k c mb pl bt).need P ≤ 8 * N := by omega
     cases ha : mb.abi
     · exact (calls_laws (base_of_select hsel) ha).sim_call
         (selOps_laws (lvo := RegAlloc.Live.of P) hk (base_of_select hsel)) (selOps_extP hk hpl) asmLaws laws
@@ -192,7 +192,7 @@ theorem sim_entryP {pl : Plat} (hsel : select k c P mb pl = .ok A) {ω : Oracle}
     (hIP : InitP pl k c P A σ lo N m₀) (cy : Nat) :
     ∃ m₁ fn f a j, M.run ω (m₀, cy) ((counts k c mb (RegAlloc.Live.of P) pl).entry P) =
         some (m₁, cy + (counts k c mb (RegAlloc.Live.of P) pl).entry P) ∧
-      MatchAt k c mb pl P A σ lo N P.init m₁ fn f a j ∧
+      MatchAt (bt := .main) k c mb pl P A σ lo N P.init m₁ fn f a j ∧
       RunAll ω (fun x => x.regs.gpr .rsp = m₀.regs.gpr .rsp ∨ x.regs.gpr .rsp = m₁.regs.gpr .rsp)
         (m₀, cy) ((counts k c mb (RegAlloc.Live.of P) pl).entry P) := by
   have hI := hIP.1
@@ -227,7 +227,7 @@ theorem sim_entryP {pl : Plat} (hsel : select k c P mb pl = .ok A) {ω : Oracle}
     · simp
     · intro x hx
       simp only [ite_true] at hx
-      rw [← saveList_abi (pl := pl) h hfn] at hx
+      rw [← saveList_abi (pl := pl) (bt := .main) h hfn] at hx
       exact hW ▸ save_bound hfn hx
   obtain ⟨ie, he, hecode⟩ := seqAt_x64 hentry
   rw [hsf.entry, selector_entry, hss] at he
@@ -297,7 +297,7 @@ theorem sim_entry (hsel : select k c P mb = .ok A) {ω : Oracle} {m₀ : State}
     (hI : Init k c P A σ lo N m₀) (cy : Nat) :
     ∃ m₁ fn f a j, M.run ω (m₀, cy) ((counts k c mb (RegAlloc.Live.of P)).entry P) =
         some (m₁, cy + (counts k c mb (RegAlloc.Live.of P)).entry P) ∧
-      MatchAt k c mb {} P A σ lo N P.init m₁ fn f a j ∧
+      MatchAt (bt := .main) k c mb {} P A σ lo N P.init m₁ fn f a j ∧
       RunAll ω (fun x => x.regs.gpr .rsp = m₀.regs.gpr .rsp ∨ x.regs.gpr .rsp = m₁.regs.gpr .rsp)
         (m₀, cy) ((counts k c mb (RegAlloc.Live.of P)).entry P) :=
   sim_entryP hsel ⟨hI, trivial, fun _ _ h => h.elim⟩ cy

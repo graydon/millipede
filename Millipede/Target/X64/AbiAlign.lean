@@ -64,7 +64,7 @@ related to a Lin state about to run a `call`, in a program whose callees all ret
 `main` does not, with a stack region whose top is a multiple of 16. -/
 theorem abi_align (ha : mb.abi = true) (htop : (lo + 8 * N) % 16 = 0) (hcr : CalleesReturn P)
     (hmain : returns (calleeFn P P.main) = false) {s : Lin.State} {m : State} {fn : Lin.Fn}
-    {f : Asm.Fn arch} {a : UInt64} {j : Nat} (hM : MatchAt k c mb pl P A σ lo N s m fn f a j)
+    {f : Asm.Fn arch} {a : UInt64} {j : Nat} (hM : MatchAt (bt := .main) k c mb pl P A σ lo N s m fn f a j)
     (hcall : ∃ g args d, fn.code[s.pc]? = some (.call g args d)) :
     (m.regs.gpr .rsp).toNat % 16 = 0 := by
   obtain ⟨g, args, d, hc⟩ := hcall

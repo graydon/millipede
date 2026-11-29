@@ -29,15 +29,21 @@ a theorem proves it or when it is listed here.
 - `Comp.X64.SelectAbi.Statement` — Millipede/Link/X64Link.lean — that each function of a program
   compiled as a whole under `mpc --abi` meets the x64 calling contract with the meaning of its Lin
   code when it is called from outside the program with argument words that cover the locations
-  its entry reads. The frame relation admits a caller outside the program as the bottom
-  activation (`Sel.Bottom.ext`), but the x64 laws are proved only for the convention with `main`
-  at the bottom. Missing are those laws for an outside caller, the relation's invariants that the
-  data region lies below the stack region and that bytes above the stack region are unchanged
-  (which the contract's entry state does not give), the preserved registers that are no location,
-  the callee's entry without the `call` that precedes it, a run of the simulation from that state
-  to the function's `ret`, and the return block's run to the contract's return state. The compile
-  passes the region base as the last argument word, and a function C may call gets an entry stub
-  that loads it, so the statement reads the base from that word.
+  its entry reads. The run itself is proved: from a state that `X64.ExtEntry` describes, the call
+  reaches the caller's return address with `rsp` restored, the returned words in `rax rdx`, the
+  register locations and the data region as Lin leaves them, within the entry sequence, the
+  certified potential of the function's entry, the Lin clock and eight instructions
+  (`X64.call_ext`). Three facts that the contract's `Post` asks for are not carried by the frame
+  relation: that bytes outside the data region and the stack region are unchanged, that a
+  preserved register which is no location is never written, and that permissions are kept. Three
+  facts that `X64.ExtEntry` needs are not in `Pre`: that the return-address word is writable and
+  below `2^47`, which every Linux caller's stack satisfies and which belongs in `Pre`, and that the
+  data region lies below the stack region, which the Linux loader guarantees and which is a
+  hypothesis about placement rather than about the caller. The budget certificate must also give
+  the function's entry a potential, and `budgetOk` checks only the positions it certifies. The
+  compile passes the
+  region base as the last argument word, and a function C may call gets an entry stub that loads
+  it, so the statement reads the base from that word.
 
 - `Comp.X64.CallSym.Statement` — Millipede/Link/CallSym.lean — that a call of a function of another
   module, from a machine state related to the Lin state at the call, runs the call block and the
