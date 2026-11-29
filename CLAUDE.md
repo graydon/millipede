@@ -65,7 +65,8 @@ someone who knows Lean but not this project. Write them like doc/design/language
 - A paragraph is one to four sentences on one thing. Tell behaviour in the order it happens.
   Introduce an example with one flat sentence and take it from a test, so it is known to compile.
 - Leave out history (the phase that built it, what it replaced, who decided it) and detail the
-  reader does not need to use the thing (Core constructors, lemma and file names). History is left out entirely, plan against build to `doc/design/deviations.md`, unbuilt work to
+  reader does not need to use the thing (Core constructors, lemma and file names; a Lean module's
+  theorem map is the exception, see rule 11). History is left out entirely, plan against build to `doc/design/deviations.md`, unbuilt work to
   `doc/open-claims.md`, each with at most one closing pointer.
 - No parenthetical asides, inline cross-references, slogans, triads, "X, not Y", colon-led
   openers, bold lead-ins, rhetorical questions or closing summaries. Headings are noun phrases.
@@ -142,6 +143,21 @@ faults, before it lands.
    `f.post`; `mp prove f.spec` when not automatic), not as a hand-stated triple or a lemma about
    `(f x).run`; cite a callee's contract, do not unfold it. A reactor's root invariant is
    `mp program … invariant I`, not a hand-written induction over `Program.run`.
+11. Write Lean for a reader who knows compilers but not this proof. Restyle code you touch; leave
+   the rest to its own task.
+   - A theorem's doc states its claim first, in plain words that stand alone, then the proof idea.
+   - A structure's doc says whether it is data the compiler computes with, proof-only evidence (a
+     `Prop` bundle of facts), or a mix and which fields are which. Every field has a one-line doc.
+   - No long argument lists in functions, theorems or constructors. Data that travels together is
+     a record the code itself takes or returns; more than three or four hypotheses are a `Prop`
+     structure grouped by meaning; a conclusion of more than two or three conjuncts is one too.
+     A function returns a named record, not a tuple read with `.1` and `.2`.
+   - Descriptive names, not one letter or Greek, for domain objects (`span`, `slotInfo`, `oracle`,
+     `costModel`); project constants get a descriptive name or a doc. Register names stay as the
+     assembler spells them (`rsp`, `x30`).
+   - Locals: a short informative type on `let`/`have`/`obtain`; bundles read by field.
+   - A module doc names its headline theorems and which lemma feeds which (its theorem map). A
+     proof over a few lines opens with a comment on its idea and has a comment per block.
 
 ## Environment
 - Host is x86_64 Linux. x64 ELF binaries run natively; arm64 ones run under `qemu-aarch64`
