@@ -50,6 +50,8 @@ stages=(
   "env MP_ABI=0 scripts/differential.sh --selftest"
   "env MP_MEMBASE=0 scripts/differential.sh"              # x64 with every data access computing its full address
   "env MP_ABI=0 scripts/opt-compare.sh --sample"   # Core passes on versus off, x64, under the caller-saves convention
+  "scripts/tier2-smoke.sh"   # arm64 and RV64 Linux images against the x64 image of the same program; PE and Mach-O files written
+  "scripts/tier2-smoke.sh --selftest"
   "scripts/bound-check.sh"   # proved instruction and stack bounds against runs under qemu, both targets
   "scripts/bound-check.sh --selftest"
   "scripts/leanq selftest"   # a seeded error must be reported by `leanq diag`
