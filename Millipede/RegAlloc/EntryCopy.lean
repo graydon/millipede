@@ -16,19 +16,19 @@ parameter at entry its argument location and the value that lives across the cal
 A move of a slot to itself would not do, because the allocator treats it as no instruction.
 
 A function that reads a slot before writing it relies on the frame starting at zero, which a
-convention that passes only the arguments does not give at entry. For `main`, whose frame starts
-at zero, the pass therefore puts an instruction `y := 0` for each slot `y` of a list `zs` at its
-entry. It leaves `main` without these when `main` is called, because a call starts it in a frame
-of arguments. When `main` starts with a conditional jump, which may be the head of a reactor
-loop, it gets no entry instructions at all.
+convention that passes only the arguments does not give at entry. A call starts its callee in a
+frame that holds the call's argument words and zero in every slot beyond them, and `main` starts
+in the zero frame. The pass therefore puts an instruction `y := 0` at the entry of function `i` for
+each slot `y` of a list `zs[i]` in which every call of `i` passes zero, either as the immediate `0`
+or by passing fewer words. When `main` starts with a conditional jump, which may be the head of a
+reactor loop, it gets no entry instructions at all.
 
-`insert cp zs P` adds the copies of the slots `cp i` to each function `i`, and before them the
-zeros of `zs` to `main`, keeping only slots inside the function's frame. Its result is a
-refinement of `P` (`lock`). Each step of `P` is matched by the same instruction of the result, a
-call also by the instructions at the callee's entry, and the first step also by those at `main`'s
-entry. These instructions change nothing but the position and cost nothing, so the result has the
-same events and no larger clock. The pass keeps every frame and every call, so the stack bound is
-unchanged.
+`insert cp zs P` adds the zeros of `zs` and the copies of the slots `cp i` to each function `i`,
+keeping only slots inside the function's frame. Its result is a refinement of `P` (`lock`). Each
+step of `P` is matched by the same instruction of the result, a call also by the instructions at
+the callee's entry, and the first step also by those at `main`'s entry. These instructions change
+nothing but the position and cost nothing, so the result has the same events and no larger clock.
+The pass keeps every frame and every call, so the stack bound is unchanged.
 -/
 
 namespace Millipede.RegAlloc.EntryCopy
@@ -59,11 +59,13 @@ def zeroIns (y : Nat) : Instr := .mov y (.imm 0)
 def fnWith (pre : List Instr) (fn : Lin.Fn) : Lin.Fn :=
   { fn with code := pre ++ fn.code.map (shift pre.length) }
 
-/-- Whether some instruction of `P` calls `main`. -/
-def callsMain (P : Prog) : Bool :=
-  P.funs.any fun fn => fn.code.any fun
-    | .call g _ _ => g == P.main
-    | _ => false
+/-- Whether every call of function `i` in `P` passes zero in slot `y`, as the immediate `0` or by
+passing fewer than `y + 1` argument words, so that slot `y` of `i`'s frame is zero when a call
+enters `i`. -/
+def argsZero (P : Prog) (i y : Nat) : Bool :=
+  P.funs.all fun fn => fn.code.all fun
+    | .call g args _ => g != i || args.getD y (.imm 0) == .imm 0
+    | _ => true
 
 /-- Whether `main` starts with a conditional jump, which may be the head of a reactor loop. -/
 def mainJumps (P : Prog) : Bool :=
@@ -74,31 +76,60 @@ def mainJumps (P : Prog) : Bool :=
 /-- The copies of the slots of `ys` inside the frame of `fn`. -/
 def copyPre (ys : List Nat) (fn : Lin.Fn) : List Instr := (ys.filter (· < fn.frame)).map copyIns
 
-/-- The instructions put at the entry of function `i` of `P`, which is `fn`: a copy of each slot of
-`cp i` inside the frame, and for `main` first a zero of each slot of `zs` inside the frame unless
-`main` is called. `main` gets none of them when it starts with a conditional jump. -/
-def preOf (cp : Nat → List Nat) (zs : List Nat) (P : Prog) (i : Nat) (fn : Lin.Fn) : List Instr :=
+/-- Whether every call of `P` passes zero in each slot of `zs[g]` of its callee `g`, as the
+immediate `0` or by passing fewer words. -/
+def zerosOk (P : Prog) (zs : List (List Nat)) : Bool :=
+  P.funs.all fun fn => fn.code.all fun
+    | .call g args _ => (zs.getD g []).all fun y => args.getD y (.imm 0) == .imm 0
+    | _ => true
+
+theorem argsZero_of_zerosOk {zs : List (List Nat)} {P : Prog} (h : zerosOk P zs = true) {i y : Nat}
+    (hy : y ∈ zs.getD i []) : argsZero P i y = true := by
+  simp only [zerosOk, argsZero, List.all_eq_true] at h ⊢
+  intro fn hfn ins hins
+  have := h fn hfn ins hins
+  split
+  · rename_i g args d
+    by_cases hg : g = i
+    · subst hg
+      simp only [List.all_eq_true] at this
+      simpa using this y hy
+    · simp [hg]
+  · rfl
+
+/-- The zeros of the slots of `zs[i]` inside the frame of `fn`, when `ok`. -/
+def zeroPre (ok : Bool) (zs : List (List Nat)) (i : Nat) (fn : Lin.Fn) : List Instr :=
+  if ok then ((zs.getD i []).filter (· < fn.frame)).map zeroIns else []
+
+@[simp] theorem zeroPre_nil (ok : Bool) (i : Nat) (fn : Lin.Fn) : zeroPre ok [] i fn = [] := by
+  cases ok <;> simp [zeroPre]
+
+/-- The instructions put at the entry of function `i` of `P`, which is `fn`: the zeros of
+`zeroPre`, then a copy of each slot of `cp i` inside the frame. `main` gets none of them when it
+starts with a conditional jump. The pass passes `zerosOk P zs` as `ok`, computed once. -/
+def preOf (cp : Nat → List Nat) (ok : Bool) (zs : List (List Nat)) (P : Prog) (i : Nat)
+    (fn : Lin.Fn) : List Instr :=
   if i = P.main then
-    if mainJumps P then []
-    else (if callsMain P then [] else (zs.filter (· < fn.frame)).map zeroIns) ++ copyPre (cp i) fn
-  else copyPre (cp i) fn
+    if mainJumps P then [] else zeroPre ok zs i fn ++ copyPre (cp i) fn
+  else zeroPre ok zs i fn ++ copyPre (cp i) fn
 
 /-- The pass: `P` with the entry instructions of `cp` and `zs` in every function. -/
-def insert (cp : Nat → List Nat) (zs : List Nat) (P : Prog) : Prog :=
-  { P with funs := P.funs.mapIdx fun i fn => fnWith (preOf cp zs P i fn) fn }
+def insert (cp : Nat → List Nat) (zs : List (List Nat)) (P : Prog) : Prog :=
+  let ok := zerosOk P zs
+  { P with funs := P.funs.mapIdx fun i fn => fnWith (preOf cp ok zs P i fn) fn }
 
 /-- The number of instructions at the entry of function `i`. -/
-def off (cp : Nat → List Nat) (zs : List Nat) (P : Prog) (i : Nat) : Nat :=
-  ((P.funs[i]?).map fun fn => (preOf cp zs P i fn).length).getD 0
+def off (cp : Nat → List Nat) (zs : List (List Nat)) (P : Prog) (i : Nat) : Nat :=
+  ((P.funs[i]?).map fun fn => (preOf cp (zerosOk P zs) zs P i fn).length).getD 0
 
-variable {cp : Nat → List Nat} {zs : List Nat} {P : Prog}
+variable {cp : Nat → List Nat} {zs : List (List Nat)} {P : Prog}
 
 theorem funs_insert (i : Nat) :
-    (insert cp zs P).funs[i]? = (P.funs[i]?).map fun fn => fnWith (preOf cp zs P i fn) fn := by
+    (insert cp zs P).funs[i]? = (P.funs[i]?).map fun fn => fnWith (preOf cp (zerosOk P zs) zs P i fn) fn := by
   simp [insert]
 
 theorem off_of {i : Nat} {fn : Lin.Fn} (h : P.funs[i]? = some fn) :
-    off cp zs P i = (preOf cp zs P i fn).length := by
+    off cp zs P i = (preOf cp (zerosOk P zs) zs P i fn).length := by
   simp [off, h]
 
 theorem code_pre (pre : List Instr) (fn : Lin.Fn) {j : Nat} (h : j < pre.length) :
@@ -114,70 +145,74 @@ theorem memOk_shift (D : UInt64) (M : Nat) (fr : Frame) (m : Nat) (ins : Instr) 
     (shift m ins).memOk D M fr = ins.memOk D M fr := by
   cases ins <;> rfl
 
-/-- An entry instruction is a copy of a slot of the frame, or a zero of one in `main` when `main`
-is not called. -/
-theorem mem_preOf {i : Nat} {fn : Lin.Fn} {ins : Instr} (h : ins ∈ preOf cp zs P i fn) :
-    ∃ y, y < fn.frame ∧
-      (ins = copyIns y ∨ (i = P.main ∧ callsMain P = false ∧ ins = zeroIns y)) := by
-  have hc : ins ∈ copyPre (cp i) fn → ∃ y, y < fn.frame ∧ ins = copyIns y := fun h => by
-    simp only [copyPre, List.mem_map, List.mem_filter, decide_eq_true_eq] at h
-    obtain ⟨y, ⟨-, hy⟩, rfl⟩ := h
-    exact ⟨y, hy, rfl⟩
+/-- An entry instruction is a copy of a slot of the frame, or a zero of one in which every call of
+the function passes zero. -/
+theorem mem_preOf {i : Nat} {fn : Lin.Fn} {ins : Instr} (h : ins ∈ preOf cp (zerosOk P zs) zs P i fn) :
+    ∃ y, y < fn.frame ∧ (ins = copyIns y ∨ (argsZero P i y = true ∧ ins = zeroIns y)) := by
+  have hc : ins ∈ zeroPre (zerosOk P zs) zs i fn ++ copyPre (cp i) fn →
+      ∃ y, y < fn.frame ∧ (ins = copyIns y ∨ (argsZero P i y = true ∧ ins = zeroIns y)) := by
+    unfold zeroPre
+    split
+    · rename_i hok
+      simp only [copyPre, List.mem_append, List.mem_map, List.mem_filter, decide_eq_true_eq]
+      rintro (⟨y, ⟨hm, hy⟩, rfl⟩ | ⟨y, ⟨-, hy⟩, rfl⟩)
+      · exact ⟨y, hy, .inr ⟨argsZero_of_zerosOk hok hm, rfl⟩⟩
+      · exact ⟨y, hy, .inl rfl⟩
+    · simp only [copyPre, List.nil_append, List.mem_map, List.mem_filter, decide_eq_true_eq]
+      rintro ⟨y, ⟨-, hy⟩, rfl⟩
+      exact ⟨y, hy, .inl rfl⟩
   unfold preOf at h
   split at h
   · split at h
     · simp at h
-    · rename_i hi _
-      rcases List.mem_append.1 h with h | h
-      · split at h
-        · simp at h
-        · rename_i hcm
-          simp only [List.mem_map, List.mem_filter, decide_eq_true_eq] at h
-          obtain ⟨y, ⟨-, hy⟩, rfl⟩ := h
-          exact ⟨y, hy, .inr ⟨hi, by simpa using hcm, rfl⟩⟩
-      · obtain ⟨y, hy, rfl⟩ := hc h; exact ⟨y, hy, .inl rfl⟩
-  · obtain ⟨y, hy, rfl⟩ := hc h; exact ⟨y, hy, .inl rfl⟩
+    · exact hc h
+  · exact hc h
 
 /-- Instruction `ins`, run in frame `fr`, changes nothing but the position. -/
 def Keeps (fr : Frame) (ins : Instr) : Prop :=
   (∀ D M, ins.memOk D M fr = true) ∧
     ∀ κ D ω fn (s : Lin.State), s.frame = fr → Lin.exec κ D ω fn ins s = some { s with pc := s.pc + 1 }
 
-/-- The entry instructions of function `i` change nothing but the position, when `main`'s frame is
-zero if `main` is not called. -/
+/-- The entry instructions of function `i` change nothing but the position in a frame that is
+zero in every slot in which every call of `i` passes zero. -/
 theorem keeps_pre {i : Nat} {fn : Lin.Fn} {fr : Frame}
-    (hz : i = P.main → callsMain P = false → ∀ x, fr x = 0) :
-    ∀ ins ∈ preOf cp zs P i fn, Keeps fr ins := by
+    (hz : ∀ y, argsZero P i y = true → fr y = 0) :
+    ∀ ins ∈ preOf cp (zerosOk P zs) zs P i fn, Keeps fr ins := by
   intro ins h
-  obtain ⟨y, -, rfl | ⟨hi, hc, rfl⟩⟩ := mem_preOf h
+  obtain ⟨y, -, rfl | ⟨ha, rfl⟩⟩ := mem_preOf h
   · exact ⟨fun _ _ => rfl, fun κ D ω fn s _ => by
       simp [copyIns, Lin.exec, Flat.Operand.eval, Flat.BinOp.eval, Flat.Frame.set_self]⟩
   · refine ⟨fun _ _ => rfl, fun κ D ω fn s hs => ?_⟩
     have h0 : s.frame.set y 0 = s.frame := by
-      subst hs; have := Flat.Frame.set_self s.frame y; rwa [hz hi hc y] at this
+      subst hs; have := Flat.Frame.set_self s.frame y; rwa [hz y ha] at this
     simp [zeroIns, Lin.exec, Flat.Operand.eval, h0]
 
-/-- A call to `main` makes `callsMain` hold. -/
-theorem callsMain_of {i pc : Nat} {fn : Lin.Fn} {args : List Operand} {d : Nat}
-    (hf : P.funs[i]? = some fn) (hi : fn.code[pc]? = some (.call P.main args d)) : callsMain P = true := by
-  simp only [callsMain, List.any_eq_true]
-  exact ⟨fn, List.mem_of_getElem? hf, _, List.mem_of_getElem? hi, by simp⟩
+/-- A call of function `g` enters it in a frame that is zero in every slot in which every call of
+`g` passes zero. -/
+theorem argsZero_call {i pc g d : Nat} {fn : Lin.Fn} {args : List Operand} {fr : Frame}
+    (hf : P.funs[i]? = some fn) (hi : fn.code[pc]? = some (.call g args d)) {y : Nat}
+    (hy : argsZero P g y = true) : Frame.ofList (args.map (Operand.eval fr)) y = 0 := by
+  simp only [argsZero, List.all_eq_true] at hy
+  have := hy fn (List.mem_of_getElem? hf) _ (List.mem_of_getElem? hi)
+  simp only [bne_self_eq_false, Bool.false_or, beq_iff_eq] at this
+  simp only [Frame.ofList, List.getD_eq_getElem?_getD, List.getElem?_map] at this ⊢
+  cases h : args[y]? <;> simp_all [Operand.eval]
 
 /-! ## The relation -/
 
 /-- A suspended activation of `insert cp zs P` returns to the position of the source's, moved by the
 copies at its function's entry. -/
-def ActRel (cp : Nat → List Nat) (zs : List Nat) (P : Prog) (a b : Lin.Act) : Prop :=
+def ActRel (cp : Nat → List Nat) (zs : List (List Nat)) (P : Prog) (a b : Lin.Act) : Prop :=
   b.fn = a.fn ∧ b.pc = a.pc + off cp zs P a.fn ∧ b.frame = a.frame ∧ b.dst = a.dst
 
 /-- The suspended activations of the two programs are related one by one. -/
-def StackRel (cp : Nat → List Nat) (zs : List Nat) (P : Prog) : List Lin.Act → List Lin.Act → Prop
+def StackRel (cp : Nat → List Nat) (zs : List (List Nat)) (P : Prog) : List Lin.Act → List Lin.Act → Prop
   | [], [] => True
   | a :: st, b :: st' => ActRel cp zs P a b ∧ StackRel cp zs P st st'
   | _, _ => False
 
 /-- The target is in the source's state, at the source's position moved by the entry copies. -/
-structure Rel (cp : Nat → List Nat) (zs : List Nat) (P : Prog) (s t : Lin.State) : Prop where
+structure Rel (cp : Nat → List Nat) (zs : List (List Nat)) (P : Prog) (s t : Lin.State) : Prop where
   fn : t.fn = s.fn
   pc : t.pc = s.pc + off cp zs P s.fn
   frame : t.frame = s.frame
@@ -190,11 +225,11 @@ structure Rel (cp : Nat → List Nat) (zs : List Nat) (P : Prog) (s t : Lin.Stat
 theorem run_pre {κ : CostModel} {D : UInt64} {ω : Oracle} {i : Nat} {fn : Lin.Fn}
     (hf : P.funs[i]? = some fn) :
     ∀ (n : Nat) (t : Lin.State), t.fn = i → t.world.halted = false →
-      (∀ ins ∈ preOf cp zs P i fn, Keeps t.frame ins) → t.pc + n = (preOf cp zs P i fn).length →
-      (Lin.sem κ D (insert cp zs P)).run ω t n = some { t with pc := (preOf cp zs P i fn).length }
+      (∀ ins ∈ preOf cp (zerosOk P zs) zs P i fn, Keeps t.frame ins) → t.pc + n = (preOf cp (zerosOk P zs) zs P i fn).length →
+      (Lin.sem κ D (insert cp zs P)).run ω t n = some { t with pc := (preOf cp (zerosOk P zs) zs P i fn).length }
   | 0, t, _, _, _, h => by cases t; simp at h; simp [Sem.run, h]
   | n + 1, t, hfn, hw, hk, h => by
-    have hj : t.pc < (preOf cp zs P i fn).length := by omega
+    have hj : t.pc < (preOf cp (zerosOk P zs) zs P i fn).length := by omega
     have hkj := hk _ (List.getElem_mem hj)
     have hs : Lin.step κ D (insert cp zs P) ω t = some { t with pc := t.pc + 1 } := by
       rw [Lin.step_fetch hw (by rw [funs_insert, hfn, hf]; rfl) (code_pre _ _ hj) (hkj.1 _ _)]
@@ -209,7 +244,7 @@ theorem enter {κ : CostModel} {D : UInt64} {ω : Oracle} {s t : Lin.State} (hfn
     (hpc : t.pc = 0) (hspc : s.pc = 0) (hfr : t.frame = s.frame)
     (hst : StackRel cp zs P s.stack t.stack) (hm : t.mem = s.mem) (hw : t.world = s.world)
     (hc : t.clock = s.clock) (hh : s.world.halted = false)
-    (hz : s.fn = P.main → callsMain P = false → ∀ x, t.frame x = 0) :
+    (hz : ∀ y, argsZero P s.fn y = true → t.frame y = 0) :
     ∃ t', (Lin.sem κ D (insert cp zs P)).run ω t (off cp zs P s.fn) = some t' ∧ Rel cp zs P s t' := by
   cases hf : P.funs[s.fn]? with
   | none =>
@@ -241,10 +276,10 @@ theorem step_sim {κ : CostModel} {D : UInt64} {ω : Oracle} {s t s' : Lin.State
   split at hs
   case isFalse => cases hs
   rename_i hmo
-  have hf' : (insert cp zs P).funs[t.fn]? = some (fnWith (preOf cp zs P s.fn fn) fn) := by
+  have hf' : (insert cp zs P).funs[t.fn]? = some (fnWith (preOf cp (zerosOk P zs) zs P s.fn fn) fn) := by
     rw [funs_insert, hR.fn, hf]; rfl
-  have hi' : (fnWith (preOf cp zs P s.fn fn) fn).code[t.pc]? =
-      some (shift (preOf cp zs P s.fn fn).length ins) := by
+  have hi' : (fnWith (preOf cp (zerosOk P zs) zs P s.fn fn) fn).code[t.pc]? =
+      some (shift (preOf cp (zerosOk P zs) zs P s.fn fn).length ins) := by
     rw [hR.pc, off_of hf, code_shift, hi]; rfl
   have ht := Lin.step_fetch (κ := κ) (D := D) (ω := ω) (hR.world ▸ hh) hf' hi'
     (by rw [memOk_shift, hR.frame]; exact hmo)
@@ -259,7 +294,7 @@ theorem step_sim {κ : CostModel} {D : UInt64} {ω : Oracle} {s t s' : Lin.State
       (t := { t with fn := g, pc := 0, frame := Frame.ofList (args.map (Operand.eval t.frame)),
                      stack := ⟨t.fn, t.pc + 1, t.frame, d⟩ :: t.stack })
       rfl rfl rfl (by simp [hfr]) ⟨⟨hfn, by simp [hpc]; omega, hfr, rfl⟩, hst⟩ hm hw hc hh
-      (fun hg hc' => by subst hg; rw [callsMain_of hf hi] at hc'; cases hc')
+      (fun _ hy => argsZero_call hf hi hy)
     refine ⟨t', 1 + off cp zs P g, by omega, ?_, hR'⟩
     rw [Sem.run_add, Sem.run_one ht, Option.bind_some]; exact hrun
   | ret =>
@@ -301,7 +336,7 @@ theorem wf_shift {i fr len m : Nat} {ins : Instr} (h : ins.Wf P i fr len) :
   cases ins <;> simp only [shift, Lin.Instr.Wf] at h ⊢ <;> try omega
   all_goals first | exact h | exact ⟨h.1, by omega⟩ | skip
   obtain ⟨hg, ha, gf, hgf, hl, hd⟩ := h
-  exact ⟨hg, ha, fnWith (preOf cp zs P _ gf) gf, by rw [funs_insert, hgf]; rfl, hl, hd⟩
+  exact ⟨hg, ha, fnWith (preOf cp (zerosOk P zs) zs P _ gf) gf, by rw [funs_insert, hgf]; rfl, hl, hd⟩
 
 theorem wf (hw : P.Wf) : (insert cp zs P).Wf := by
   refine ⟨by simpa [insert] using hw.1, fun i fn' hf' => ?_⟩
@@ -311,10 +346,10 @@ theorem wf (hw : P.Wf) : (insert cp zs P).Wf := by
   refine ⟨hret, fun ins hm => ?_⟩
   simp only [fnWith, List.mem_append, List.mem_map] at hm
   rcases hm with hm | ⟨ins, hm, rfl⟩
-  · obtain ⟨y, hy, rfl | ⟨-, -, rfl⟩⟩ := mem_preOf hm
+  · obtain ⟨y, hy, rfl | ⟨-, rfl⟩⟩ := mem_preOf hm
     · exact ⟨hy, fun x hx => by simp at hx; subst hx; exact hy⟩
     · exact ⟨hy, fun x hx => by simp at hx⟩
-  · simpa [fnWith, Nat.add_comm] using wf_shift (m := (preOf cp zs P i fn).length) (hins ins hm)
+  · simpa [fnWith, Nat.add_comm] using wf_shift (m := (preOf cp (zerosOk P zs) zs P i fn).length) (hins ins hm)
 
 theorem stackBytes_le (φ : FrameModel) : (insert cp zs P).stackBytes φ ≤ P.stackBytes φ :=
   stackBytes_le_of rfl (by simp [insert]) fun i fn fn' hf hf' => by
@@ -322,7 +357,7 @@ theorem stackBytes_le (φ : FrameModel) : (insert cp zs P).stackBytes φ ≤ P.s
     refine ⟨Nat.le_refl _, fun g args d hm => ?_⟩
     simp only [fnWith, List.mem_append, List.mem_map] at hm
     rcases hm with hm | ⟨ins, hm, h⟩
-    · obtain ⟨y, -, h | ⟨-, -, h⟩⟩ := mem_preOf hm <;> cases h
+    · obtain ⟨y, -, h | ⟨-, h⟩⟩ := mem_preOf hm <;> cases h
     · cases ins <;> simp only [shift, reduceCtorEq] at h
       cases h; exact ⟨_, _, hm⟩
 
@@ -335,13 +370,13 @@ theorem step_init {κ : CostModel} {D : UInt64} {ω : Oracle} {s' : Lin.State}
     ∃ t' n, 0 < n ∧ (Lin.sem κ D (insert cp zs P)).run ω (insert cp zs P).init n = some t' ∧
       Rel cp zs P s' t' := by
   obtain ⟨t₁, h₁, hR₁⟩ := enter (cp := cp) (zs := zs) (κ := κ) (D := D) (ω := ω) (s := P.init)
-    (t := (insert cp zs P).init) rfl rfl rfl rfl trivial rfl rfl rfl rfl (fun _ _ _ => rfl)
+    (t := (insert cp zs P).init) rfl rfl rfl rfl trivial rfl rfl rfl rfl (fun _ _ => rfl)
   obtain ⟨t', n, hn, h', hR'⟩ := step_sim hR₁ hs
   exact ⟨t', off cp zs P P.main + n, by omega, by rw [Sem.run_add, show P.main = P.init.fn from rfl, h₁, Option.bind_some]; exact h', hR'⟩
 
 /-- The pass is a refinement counted in whole frames. Each source step is matched by the same
 instruction, a call also by the callee's entry instructions, and the first step also by `main`'s. -/
-def lock (cp : Nat → List Nat) (zs : List Nat) (P : Prog) : Lock P (insert cp zs P) 0 0 where
+def lock (cp : Nat → List Nat) (zs : List (List Nat)) (P : Prog) : Lock P (insert cp zs P) 0 0 where
   Idx := Unit
   lt _ _ := False
   ltWf := ⟨fun _ => ⟨_, fun _ h => h.elim⟩⟩
@@ -366,7 +401,7 @@ def lock (cp : Nat → List Nat) (zs : List Nat) (P : Prog) : Lock P (insert cp 
       rw [h.pc, off_of hf, code_shift, hi]; rfl
     · simp only [Lin.Prog.init] at hf hi
       have hj : mainJumps P = true := by simp [mainJumps, hf, hi]
-      have hp : preOf cp zs P P.main fn = [] := by simp [preOf, hj]
+      have hp : preOf cp (zerosOk P zs) zs P P.main fn = [] := by simp [preOf, hj]
       refine ⟨rfl, _, l, by rw [show (insert cp zs P).init.fn = P.main from rfl, funs_insert, hf]; rfl, ?_⟩
       simp only [Lin.Prog.init]
       simp [hp, fnWith, hi, shift]

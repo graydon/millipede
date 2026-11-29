@@ -269,8 +269,9 @@ structure Classes where
   /-- Whether a pinned parameter `(y, i)` that is live after an instruction destroying location
   `k + i` is first copied at its function's entry (`EntryCopy`), so that the parameter can keep
   its argument location at entry and the copy takes another location. The same option sets to
-  zero, at `main`'s entry, each slot that `main` reads before writing it, so that no function
-  reads a location outside its arguments at entry. -/
+  zero, at each function's entry, each slot that the function reads before writing it and in
+  which every call passes zero, so that no function reads a location outside its arguments at
+  entry. -/
   entryCopy : Bool := false
   /-- The argument locations of the standard calling convention, as the indices `i` of the
   caller-saved locations `k + i` that hold argument words 0, 1, … in order, or `none` for no
@@ -674,15 +675,28 @@ def entryCopiesArr (cl : Classes) (P : Prog) : Array (List Nat) :=
 `entryCopiesArr`. -/
 def entryCopies (cl : Classes) (P : Prog) (i : Nat) : List Nat := (entryCopiesArr cl P).getD i []
 
-/-- The slots live at `main`'s entry, which `main` reads before writing them. -/
-def mainZeros (P : Prog) : List Nat := ((Live.compute P).getD P.main #[]).getD 0 []
+/-- The slots in which some call of each function passes a word other than the immediate `0`, by
+the function's number. -/
+def passedSlots (P : Prog) : Array (List Nat) :=
+  P.funs.foldl (fun acc fn => fn.code.foldl (fun acc ins => match ins with
+    | .call g args _ => acc.modify g fun l =>
+        (((args.zipIdx.filter fun (a, _) => a != .imm 0).map (·.2)).filter (!l.contains ·)) ++ l
+    | _ => acc) acc) (Array.replicate P.funs.length [])
+
+/-- The slots live at each function's entry in which no call passes a word other than zero, by
+the function's number, which the function reads before writing them. The pass checks again that
+every call passes zero in them (`EntryCopy.zerosOk`). -/
+def entryZeros (P : Prog) : List (List Nat) :=
+  let ps := passedSlots P
+  (Live.compute P).toList.zipIdx.map fun (l, i) =>
+    (l.getD 0 []).filter fun y => !(ps.getD i []).contains y
 
 /-- The program the allocator starts from: `P` with the entry copies of `cl` and the zeros of
-`mainZeros` when `cl.entryCopy`, and `P` itself otherwise. -/
+`entryZeros` when `cl.entryCopy`, and `P` itself otherwise. -/
 def prepare (cl : Classes) (P : Prog) : Prog :=
   if cl.entryCopy then
     let ys := entryCopiesArr cl P
-    EntryCopy.insert (fun i => ys.getD i []) (mainZeros P) P
+    EntryCopy.insert (fun i => ys.getD i []) (entryZeros P) P
   else P
 
 /-- The names of the functions of `P` whose allocation in `P'` the checker or the frame check at

@@ -461,7 +461,7 @@ def acrossCall : Lin.Prog where
 /-- Seeded bug 7: the entry copies of `cp` without moving the jump targets. -/
 def insertBug (cp : Nat → List Nat) (P : Lin.Prog) : Lin.Prog :=
   { P with funs := P.funs.mapIdx fun i fn =>
-      { fn with code := EntryCopy.preOf cp [] P i fn ++ fn.code } }
+      { fn with code := EntryCopy.preOf cp true [] P i fn ++ fn.code } }
 
 -- The parameter of `f` is live after a call, so it is copied at the entry, and only with the copy
 -- does every entry set lie in the argument locations. The allocation runs as the source.
@@ -481,11 +481,12 @@ def insertBug (cp : Nat → List Nat) (P : Lin.Prog) : Lin.Prog :=
 /-- The classes of `clsCopy` with the argument limit `A`. -/
 def clsAbi (A : Nat) : Alloc.Classes := { clsCopy with argWords := some (List.range A) }
 
-/-- Seeded bug 8: `main`'s slots set to `2^63` instead of 0 at its entry. -/
+/-- Seeded bug 8: the slots of each function's entry zeros set to `2^63` instead of 0. -/
 def onesBug (P : Lin.Prog) : Lin.Prog :=
-  { P with funs := P.funs.mapIdx fun i fn => if i = P.main then
-    { fn with code := (Alloc.mainZeros P).map (fun y => .mov y (.imm 0x8000000000000000)) ++
-        fn.code.map (EntryCopy.shift (Alloc.mainZeros P).length) } else fn }
+  { P with funs := P.funs.mapIdx fun i fn =>
+    let zs := ((Alloc.entryZeros P).getD i []).filter (EntryCopy.argsZero P i)
+    { fn with code := zs.map (fun y => .mov y (.imm 0x8000000000000000)) ++
+        fn.code.map (EntryCopy.shift zs.length) } }
 
 /-- Seeded bug 9: the convention's check without the count of words read at entry. -/
 def abiCheckBug (cl : Alloc.Classes) (P : Lin.Prog) : Except String Unit :=
@@ -513,14 +514,36 @@ def fiveArgs : Lin.Prog where
   main := 1
   mem := 0
 
+/-- A program whose function 0 reads slot 3, beyond the one argument word of its call, before
+writing it, and returns it plus its argument; `main` pays one or two ticks depending on the
+result. -/
+def calleeZero : Lin.Prog where
+  funs := [
+    { name := "g", frame := 12, ret := [.slot 1], code := [
+        .bin .add 1 (.slot 0) (.slot 3), .ret] },
+    { name := "main", frame := 12, ret := [], code := [
+        .mov 0 (.imm 0), .call 0 [.slot 0] 1, .jz (.slot 1) 4, .tick .let_, .tick .let_,
+        .jmp 5] }]
+  main := 1
+  mem := 0
+
 -- `useDiv`'s `main` reads a slot before writing it, so its entry set is empty only with the
 -- zeros, and every entry set then lies in the argument locations.
-#guard Alloc.mainZeros progs[6]! != [] &&
+#guard (Alloc.entryZeros progs[6]!).getD progs[6]!.main [] != [] &&
   !entryAt (allocT clsPin progs[6]!) 6 0 progs[6]!.main &&
   entryAt (allocT clsCopy progs[6]!) 6 0 progs[6]!.main &&
   Live.entryIn 6 4 (Live.of (allocT clsCopy progs[6]!))
 -- The allocations with the zeros run as the source (above), and seeded bug 8 changes a run.
 #guard progs.any fun P => runLin (onesBug P) 600 != runLin P 600
+-- `g` reads slot 3 at entry, which its call does not pass, so only with the zeros does every
+-- entry set lie in the one argument location. The allocation runs as the source, and seeded bug
+-- 8 changes the run.
+#guard ((Alloc.entryZeros calleeZero).getD 0 []).contains 3 &&
+  !Live.entryIn 6 1 (Live.of (allocT clsPin calleeZero)) &&
+  Live.entryIn 6 1 (Live.of (allocT clsCopy calleeZero))
+#guard runLin (allocT clsCopy calleeZero) 600 == runLin calleeZero 600 &&
+  kilEvents (allocT clsCopy calleeZero) 600 == runLin calleeZero 600
+#guard runLin (onesBug calleeZero) 600 != runLin calleeZero 600
 -- `sum5` reads five words at entry, more than four, so the allocation with a limit of four is
 -- refused, and the check refuses the program with the limit's message, which seeded bug 9 does
 -- not give; without a limit the check passes. `acrossCall` reads one word at entry and is

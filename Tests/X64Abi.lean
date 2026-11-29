@@ -154,7 +154,7 @@ def clamp3Regs (cl : RegAlloc.Alloc.Classes) : Option (List X64.Reg) :=
 
 -- `useDiv`'s `main` reads a slot before writing it; with the zeros the backend accepts it, and
 -- without them the convention's check refuses its allocation.
-#guard RegAlloc.Alloc.mainZeros (linOf useDiv) != [] &&
+#guard (RegAlloc.Alloc.entryZeros (linOf useDiv)).getD (linOf useDiv).main [] != [] &&
   (((x64Backend oAbi).prep (linOf useDiv)).bind (x64Backend oAbi).select).toBool
 #guard !((RegAlloc.Alloc.alloc (noCopy oAbi) (Compile.pre oAbi (linOf useDiv))).bind
   (RegAlloc.Live.abiCheck (noCopy oAbi))).toBool

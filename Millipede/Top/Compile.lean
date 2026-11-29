@@ -352,8 +352,9 @@ def Compile.x64Pins (o : Compile.Options) (w : Nat) : List (Nat × Nat) :=
 
 /-- The x64 register classes with `c` caller-saved register locations under options `o`. Under
 the standard convention the parameters are pinned to their argument locations, a parameter live
-after a call is copied at its function's entry, `main`'s slots read before written are zeroed at
-its entry, and a function may read only argument locations at entry. -/
+after a call is copied at its function's entry, a function's slots read before written in which
+every call passes zero are zeroed at its entry, and a function may read only argument locations
+at entry. -/
 def Compile.x64Cls (o : Compile.Options) (c : Nat) : RegAlloc.Alloc.Classes :=
   let cl := X64.cls (Compile.x64K o) c (if c = 0 then fun _ => [] else Compile.x64Pins o)
   if o.abi then
@@ -424,8 +425,9 @@ def Compile.a64Pins (o : Compile.Options) (w : Nat) : List (Nat × Nat) :=
 
 /-- The arm64 register classes with `c` caller-saved register locations under options `o`. Under
 the standard convention the parameters are pinned to their argument locations, a parameter live
-after a call is copied at its function's entry, `main`'s slots read before written are zeroed at
-its entry, and a function may read only argument locations at entry. -/
+after a call is copied at its function's entry, a function's slots read before written in which
+every call passes zero are zeroed at its entry, and a function may read only argument locations
+at entry. -/
 def Compile.a64Cls (o : Compile.Options) (c : Nat) : RegAlloc.Alloc.Classes :=
   let cl := RegAlloc.A64Reg.cls (Compile.a64K o) c (if c = 0 then fun _ => [] else Compile.a64Pins o)
   if o.abi then
@@ -484,8 +486,9 @@ def Compile.rv64Pins (o : Compile.Options) (w : Nat) : List (Nat × Nat) :=
 
 /-- The RV64 register classes with `c` caller-saved register locations under options `o`. Under
 the standard convention the parameters are pinned to their argument locations, a parameter live
-after a call is copied at its function's entry, `main`'s slots read before written are zeroed at
-its entry, and a function may read only argument locations at entry. -/
+after a call is copied at its function's entry, a function's slots read before written in which
+every call passes zero are zeroed at its entry, and a function may read only argument locations
+at entry. -/
 def Compile.rv64Cls (o : Compile.Options) (c : Nat) : RegAlloc.Alloc.Classes :=
   let cl := RV64.Select.cls (Compile.rv64K o) c (if c = 0 then fun _ => [] else Compile.rv64Pins o)
   if o.abi then

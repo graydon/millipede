@@ -139,13 +139,13 @@ Surface and tooling:
   first six caller-saved locations, `t5, t6, a4 … a7`, not in `a0 … a5`, and keeps `ra` in the
   frame's top word rather than a frame record `ra, s0`; `s11` and `s0` are reserved under the
   option. A result of more than `maxRet` words has no laws under the standard convention. Module
-  compilation under the option makes no zeros for `main`, and RV64 has no module compilation. When
+  compilation under the option puts no zeros at any function's entry, and RV64 has no module compilation. When
   the selector refuses an allocation, `compile` refuses the program.
-- With the Core passes off, programs of the differential suite (`addClamp`, `arith`, `cmps`,
-  `mEnum`, `mSlots`, `sCellArgs`, `divc`) select under the standard convention to more
-  instructions per reactor step than `X64.κ` and `A64.κ` charge, so `compile` refuses them, and
-  `mEnumArr` reads more than six argument words at entry; `scripts/opt-compare.sh` runs under
-  `MP_ABI=0` until the cost models are calibrated again (`scripts/kappa.lean`).
+- On arm64, programs of the differential suite, `addClamp` and `mEnumArr` among them, select
+  under the standard convention to more instructions per reactor step than `A64.κ` charges, with
+  the Core passes off or on, so `compile` refuses them; the arm64 stages of
+  `scripts/differential-a64.sh` and `scripts/opt-compare.sh` run under `MP_ABI=0` until the cost
+  model is calibrated again (`scripts/kappa.lean`).
 - Three sources of sizes are not checked against `Word.max`: a size variable of a generic
   definition, which becomes a literal, the length of an array type `Arr T n`, and the symbolic
   bound of a loop over sizes. Literals, the checked primitives, conversions and `for` counters with
