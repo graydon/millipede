@@ -42,11 +42,11 @@ the top `N`. -/
 theorem frames_even (ha : mb.abi = true) (hcr : CalleesReturn P)
     (hmain : returns (calleeFn P P.main) = false) {mem : Memory} :
     ∀ (st : List Lin.Act) (g : Nat) (fr : Flat.Frame) (j : Nat) (rv : RegView) (r : UInt64),
-      Frames (conv k c mb pl) P A σ lo N mem g fr st j rv r → Lin.Chain (φ.words k c) P g st →
+      Frames (conv k c mb pl) P A σ lo N mem g fr st j rv r → BChain (φ.words k c) P P.main g st →
       Calls (calleeFn P g) → j ≤ N ∧ (N - j) % 2 = 0
   | [], g, fr, j, rv, r, hF, hC, hcall => by
-    have hlast := hF.1
-    simp only [Lin.Chain] at hC; subst hC
+    have hlast : j + (conv k c mb pl).last (calleeFn P g) = N := hF.1
+    simp only [BChain] at hC; subst hC
     have he := abiW_even k c (calleeFn P P.main) (frameless_of_calls hcall)
     simp only [conv, fwX_abi ha, hmain, Bool.false_eq_true, ↓reduceIte, Nat.add_zero] at hlast he
     omega
