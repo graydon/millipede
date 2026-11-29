@@ -30,23 +30,20 @@ a theorem proves it or when it is listed here.
   that every called function that makes a call contains `ret` and that the bottom activation has the
   parity `X64.BotParity` gives (`main` without `ret`, a function entered from outside with `ret`), is
   not proved, so `rsp` alignment at calls holds for compiled code only through those hypotheses.
-- `Sel.liveR_frame`, `Sel.liveR_kill`, `Sel.liveR_callLive`, `Sel.liveR_call`, `Sel.liveIn_entry`
-  and `Sel.AbiOps.argsCover_of` (Millipede/Target/SelFrame.lean, SelAbi.lean) repeat
-  `RegAlloc.Live.R_frame`, `R_kill`, `R_callLive`, `R_call`, `liveIn_entry` and `argsOk_spec` for any
-  checked live sets in place of `RegAlloc.Live.of`; the RegAlloc lemmas and `RegAlloc.Live.flex`
-  should become their instances, which needs an edit of Millipede/RegAlloc/Live.lean.
 - `Comp.X64.OpenAbi.Statement` — Millipede/Link/ModuleOf.lean —
   that each exported function of a module compiled on its own under `--abi` meets the x64 calling
   contract with the meaning of its open Lin call, in which each call of an import runs the import's
   contract. `Comp.X64.moduleSound_of_meets` proves `ModuleSound` of the module from it when every
   open call returns. It is the module form of `SelectAbi.Statement`, which `Comp.X64.selectAbi`
   proves, and its proof composes the simulation case of a call of an import, `Comp.X64.callSym`
-(Millipede/Link/CallSym.lean), at each such call. That case is proved for a selection with any live
-sets the checker accepts (`X64.SelectedWith`), which covers the live sets a module's compile computes
-from its imports' signatures; the proof still needs the module's selection as a `SelectedWith`, the
-driver from the function's entry and the exit lemmas (`X64.run_ext`, `X64.call_ext_foot`) for those
-live sets, and `X64.abi_align` at each call with the bottom parity of a function entered from
-outside. Its
+  (Millipede/Link/CallSym.lean), at each such call. That case, the cases of the other Lin steps
+  (`X64.casesP`) and the entry and exit of a call from outside (`X64.call_ext_foot`) hold for a
+  selection with any live sets the checker accepts (`X64.SelectedWith`), and a compiled module's
+  view is such a selection with the live sets its compile computed (`Comp.X64.Part.selectedWith`,
+  Millipede/Link/ModuleView.lean), given that each import's frame and returned words are within
+  x64's limits and its entry live set lies in the argument locations. The proof still needs the
+  driver that runs the selected code over the open semantics, using `callSym` at each call of an
+  import and `X64.casesP` at every other step, with `X64.abi_align` at each call. Its
   meaning puts the data region at the region base that the caller passes, so the proof must also
   show that a function compiled on its own reads and writes the data region only through that base.
   A module whose imports do not all resolve to exports of the modules before it, or that imports a

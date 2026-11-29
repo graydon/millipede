@@ -67,59 +67,60 @@ theorem selInstr_ext {P : Lin.Prog} {i pc : Nat} {fn : Lin.Fn} {sym : String} {n
 /-- x64's cases of one Lin step with `k ≤ 6` register locations on a platform `pl` whose
 system-call code satisfies `PlatOk`, when the stack region has room for the program's stack bound
 and the window of the system-call code below it. -/
-theorem casesP {pl : Plat} {bt : Sel.Bottom} (hk : KC k c) (hpl : PlatOk pl) (hsel : select k c P mb pl = .ok A)
-    (hwf : P.Wf) (hB : (conv k c mb pl bt).need P + pl.sysWin ≤ 8 * N) :
-    Sel.Cases (A := arch) linux (conv k c mb pl bt) P A σ lo N (RegAlloc.Live.flex P)
-      ((counts k c mb (RegAlloc.Live.of P) pl).ins P)
-      (selector k c mb (RegAlloc.Live.of P) pl (Sel.fnSym P.main) P) where
-  mov := ((Ops.sim_mov (selOps_laws (lvo := RegAlloc.Live.of P) hk (base_of_select hsel)) asmLaws laws (select_okP hsel) hwf).at _).of_eq
+theorem casesP {pl : Plat} {bt : Sel.Bottom} {lf : RegAlloc.LiveFn} (hk : KC k c) (hpl : PlatOk pl)
+    (hsel : SelectedWith k c mb lf P A pl)
+    (hwf : P.Wf) (hB : (conv k c mb pl bt lf).need P + pl.sysWin ≤ 8 * N) :
+    Sel.Cases (A := arch) linux (conv k c mb pl bt lf) P A σ lo N ((conv k c mb pl bt lf).flex P)
+      ((counts k c mb (lf.live P) pl).ins P)
+      (selector k c mb (lf.live P) pl (Sel.fnSym P.main) P) where
+  mov := ((Ops.sim_mov (selOps_laws (lvo := lf.live P) hk hsel.base) asmLaws laws hsel.sel hwf).at _).of_eq
     fun _ _ _ _ ⟨_, _, h⟩ => by rcases h with rfl | ⟨rfl, rfl⟩ <;> rfl
-  bin := ((Ops.sim_bin (selOps_laws (lvo := RegAlloc.Live.of P) hk (base_of_select hsel)) asmLaws laws (select_okP hsel) hwf
-    (clob_of_select hsel)).stepAt).of_eq fun _ _ _ _ ⟨_, _, _, _, h⟩ => by subst h; rfl
-  load := ((Ops.sim_load (selOps_laws (lvo := RegAlloc.Live.of P) hk (base_of_select hsel))
-    (selOps_memLaws (lvo := RegAlloc.Live.of P) hk (base_of_select hsel)) asmLaws laws (select_okP hsel) hwf).step.at
+  bin := ((Ops.sim_bin (selOps_laws (lvo := lf.live P) hk hsel.base) asmLaws laws hsel.sel hwf
+    hsel.clobOk).stepAt).of_eq fun _ _ _ _ ⟨_, _, _, _, h⟩ => by subst h; rfl
+  load := ((Ops.sim_load (selOps_laws (lvo := lf.live P) hk hsel.base)
+    (selOps_memLaws (lvo := lf.live P) hk hsel.base) asmLaws laws hsel.sel hwf).step.at
     _).of_eq fun _ _ _ _ ⟨_, _, _, _, h⟩ => by subst h; rfl
-  store := ((Ops.sim_store (selOps_laws (lvo := RegAlloc.Live.of P) hk (base_of_select hsel))
-    (selOps_memLaws (lvo := RegAlloc.Live.of P) hk (base_of_select hsel)) asmLaws laws (select_okP hsel) hwf).step.at
+  store := ((Ops.sim_store (selOps_laws (lvo := lf.live P) hk hsel.base)
+    (selOps_memLaws (lvo := lf.live P) hk hsel.base) asmLaws laws hsel.sel hwf).step.at
     _).of_eq fun _ _ _ _ ⟨_, _, _, _, h⟩ => by subst h; rfl
-  jmp := (brOps_laws (lvo := RegAlloc.Live.of P)).sim_jmp
-    (selOps_laws (lvo := RegAlloc.Live.of P) hk (base_of_select hsel)) asmLaws laws (select_okP hsel)
+  jmp := (brOps_laws (lvo := lf.live P)).sim_jmp
+    (selOps_laws (lvo := lf.live P) hk hsel.base) asmLaws laws hsel.sel
     hwf _
-  jz := (brOps_laws (lvo := RegAlloc.Live.of P)).sim_cmp
-    (selOps_laws (lvo := RegAlloc.Live.of P) hk (base_of_select hsel)) asmLaws laws (select_okP hsel)
+  jz := (brOps_laws (lvo := lf.live P)).sim_cmp
+    (selOps_laws (lvo := lf.live P) hk hsel.base) asmLaws laws hsel.sel
     hwf _ fun _ ⟨o, l, h⟩ => ⟨_, l, h ▸ Ops.cmpAs_jz (fun _ _ _ => rfl) (fun _ _ _ => rfl)⟩
-  jcmp := (brOps_laws (lvo := RegAlloc.Live.of P)).sim_jcmp
-    (selOps_laws (lvo := RegAlloc.Live.of P) hk (base_of_select hsel)) asmLaws laws (select_okP hsel)
+  jcmp := (brOps_laws (lvo := lf.live P)).sim_jcmp
+    (selOps_laws (lvo := lf.live P) hk hsel.base) asmLaws laws hsel.sel
     hwf _
   call := by
-    have hB' : (conv k c mb pl bt).need P ≤ 8 * N := by omega
+    have hB' : (conv k c mb pl bt lf).need P ≤ 8 * N := by omega
     cases ha : mb.abi
-    · exact (calls_laws (base_of_select hsel) ha).sim_call
-        (selOps_laws (lvo := RegAlloc.Live.of P) hk (base_of_select hsel)) (selOps_extP hk hpl) asmLaws laws
-        (select_okP hsel) hwf hB'
-    · have h := abiArgs_of_select hsel ha
+    · exact (calls_laws hsel.base ha).sim_call
+        (selOps_laws (lvo := lf.live P) hk hsel.base) (selOps_extP hk hpl) asmLaws laws
+        hsel.sel hwf hB'
+    · have h := hsel.args ha
       simp only [abiArgs, Bool.and_eq_true] at h
       exact (abiOps_laws ha).sim_call
-        (selOps_laws (lvo := RegAlloc.Live.of P) hk (base_of_select hsel)) (selOps_extP hk hpl) asmLaws laws
-        (select_okP hsel) hwf hB' h.1 (Sel.AbiOps.argsCover_of h.2)
+        (selOps_laws (lvo := lf.live P) hk hsel.base) (selOps_extP hk hpl) asmLaws laws
+        hsel.sel hwf hB' h.1 (Sel.AbiOps.argsCover_of h.2)
   ret := by
     cases ha : mb.abi
-    · exact (calls_laws (base_of_select hsel) ha).sim_ret
-        (selOps_laws (lvo := RegAlloc.Live.of P) hk (base_of_select hsel)) (selOps_extP hk hpl) asmLaws laws
-        (select_okP hsel) hwf (clob_of_select hsel)
+    · exact (calls_laws hsel.base ha).sim_ret
+        (selOps_laws (lvo := lf.live P) hk hsel.base) (selOps_extP hk hpl) asmLaws laws
+        hsel.sel hwf hsel.clobOk
     · exact (abiOps_laws ha).sim_ret
-        (selOps_laws (lvo := RegAlloc.Live.of P) hk (base_of_select hsel)) (selOps_extP hk hpl) asmLaws laws
-        (select_okP hsel) hwf (clob_of_select hsel)
-  exit := ((Ops.sim_exit (selOps_laws (lvo := RegAlloc.Live.of P) hk (base_of_select hsel)) (selOps_extP hk hpl) asmLaws laws (select_okP hsel)
+        (selOps_laws (lvo := lf.live P) hk hsel.base) (selOps_extP hk hpl) asmLaws laws
+        hsel.sel hwf hsel.clobOk
+  exit := ((Ops.sim_exit (selOps_laws (lvo := lf.live P) hk hsel.base) (selOps_extP hk hpl) asmLaws laws hsel.sel
     hwf).stepW (fun _ h => h) (Nat.le_refl _) (.inr hB)).at _ |>.of_eq fun _ _ _ _ ⟨_, _, h⟩ => by subst h; rfl
-  write := ((Ops.sim_write (selOps_laws (lvo := RegAlloc.Live.of P) hk (base_of_select hsel)) (selOps_extP hk hpl) asmLaws laws (select_okP hsel)
-    hwf (clob_of_select hsel)).stepAtW (fun _ h => h) (Nat.le_refl _) (.inr hB)).of_eq fun _ _ _ _ ⟨_, _, _, h⟩ => by subst h; rfl
-  writeMem := ((Ops.sim_writeMem (selOps_laws (lvo := RegAlloc.Live.of P) hk (base_of_select hsel)) (selOps_extP hk hpl) asmLaws laws
-    (select_okP hsel) hwf (clob_of_select hsel)).stepAtW (fun _ h => h) (Nat.le_refl _) (.inr hB)).of_eq fun _ _ _ _ ⟨_, _, _, _, h⟩ => by subst h; rfl
-  read := ((Ops.sim_read (selOps_laws (lvo := RegAlloc.Live.of P) hk (base_of_select hsel)) (selOps_extP hk hpl) asmLaws laws (select_okP hsel)
-    hwf (clob_of_select hsel)).stepAtW (fun _ h => h) (Nat.le_refl _) (.inr hB)).of_eq fun _ _ _ _ ⟨_, _, h⟩ => by subst h; rfl
-  readMem := ((Ops.sim_readMem (selOps_laws (lvo := RegAlloc.Live.of P) hk (base_of_select hsel)) (selOps_extP hk hpl) asmLaws laws
-    (select_okP hsel) hwf (clob_of_select hsel)).stepAtW (fun _ h => h) (Nat.le_refl _) (.inr hB)).of_eq fun _ _ _ _ ⟨_, _, _, _, h⟩ => by subst h; rfl
+  write := ((Ops.sim_write (selOps_laws (lvo := lf.live P) hk hsel.base) (selOps_extP hk hpl) asmLaws laws hsel.sel
+    hwf hsel.clobOk).stepAtW (fun _ h => h) (Nat.le_refl _) (.inr hB)).of_eq fun _ _ _ _ ⟨_, _, _, h⟩ => by subst h; rfl
+  writeMem := ((Ops.sim_writeMem (selOps_laws (lvo := lf.live P) hk hsel.base) (selOps_extP hk hpl) asmLaws laws
+    hsel.sel hwf hsel.clobOk).stepAtW (fun _ h => h) (Nat.le_refl _) (.inr hB)).of_eq fun _ _ _ _ ⟨_, _, _, _, h⟩ => by subst h; rfl
+  read := ((Ops.sim_read (selOps_laws (lvo := lf.live P) hk hsel.base) (selOps_extP hk hpl) asmLaws laws hsel.sel
+    hwf hsel.clobOk).stepAtW (fun _ h => h) (Nat.le_refl _) (.inr hB)).of_eq fun _ _ _ _ ⟨_, _, h⟩ => by subst h; rfl
+  readMem := ((Ops.sim_readMem (selOps_laws (lvo := lf.live P) hk hsel.base) (selOps_extP hk hpl) asmLaws laws
+    hsel.sel hwf hsel.clobOk).stepAtW (fun _ h => h) (Nat.le_refl _) (.inr hB)).of_eq fun _ _ _ _ ⟨_, _, _, _, h⟩ => by subst h; rfl
   tick _ _ _ _ := ⟨by simp [counts, instrs, selInstr], fun _ _ _ _ h => by
     simp only [selector, selInstr] at h; cases h; rfl⟩
   ext _ _ _ _ _ _ _ _ _ _ h := selInstr_ext hpl.noC h
@@ -129,7 +130,7 @@ theorem cases (hk : KC k c) (hsel : select k c P mb = .ok A) (hwf : P.Wf)
     (hB : P.stackBytes (conv k c mb).φ ≤ 8 * N) :
     Sel.Cases (A := arch) linux (conv k c mb) P A σ lo N (RegAlloc.Live.flex P)
       ((counts k c mb (RegAlloc.Live.of P)).ins P) (selector k c mb (RegAlloc.Live.of P) (P := P)) :=
-  casesP hk platOk_linux hsel hwf hB
+  casesP hk platOk_linux (.of_select hsel) hwf hB
 
 end Sim
 
@@ -320,7 +321,7 @@ the shared simulation, when the stack region has room for the stack bound and th
 theorem pkgP_laws {pl : Plat} (hk : KC k c) (hpl : PlatOk pl) (hsel : select k c P mb pl = .ok A)
     (hwf : P.Wf) (hB : P.stackBytes (φ.words k c) + pl.sysWin ≤ 8 * N) :
     (pkgP pl k c mb P A σ lo N).Laws :=
-  Sel.pkg_laws asmLaws (select_okP hsel) hwf (casesP hk hpl hsel hwf hB) (fun _ hI => hI.1.world)
+  Sel.pkg_laws asmLaws (select_okP hsel) hwf (casesP hk hpl (.of_select hsel) hwf hB) (fun _ hI => hI.1.world)
     (fun m₀ hI => by show (wa lo N - m₀.regs.gpr .rsp).toNat ≤ _; rw [hI.1.sp]; simp)
     fun ω m₀ cy hI => by
       obtain ⟨m₁, fn, f, a, j, hst, hM, hall⟩ := sim_entryP hsel hI cy

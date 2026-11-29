@@ -36,7 +36,7 @@ See doc/design/compiler.md.
 namespace Millipede.X64
 
 variable {lvo : Option RegAlloc.LiveSets} {mb : Sel.Flags} {Ps : Lin.Prog} {pl : Plat} {ms : String}
-  {bt : Sel.Bottom} {lf : Sel.LiveFn}
+  {bt : Sel.Bottom} {lf : RegAlloc.LiveFn}
 
 open Flat (Operand BinOp)
 
@@ -472,7 +472,7 @@ theorem KeepsCaller.of_noAbi {k : Nat} {mb : Sel.Flags} {bt : Sel.Bottom} (r : R
 platform `pl`, which supplies the memory invariant of its system-call code, the bytes that code
 writes besides the call's own, the stack it uses below a frame and the oracles it serves. -/
 def conv (k c : Nat) (mb : Sel.Flags) (pl : Plat := {}) (bt : Sel.Bottom := .main)
-    (lf : Sel.LiveFn := .of) : Sel.Conv arch where
+    (lf : RegAlloc.LiveFn := .of) : Sel.Conv arch where
   φ := φ.words k c
   fw := fwX k c mb
   fw_slot _ _ hx hk := fwX_slot hx hk
@@ -531,7 +531,7 @@ theorem conv_full {k c : Nat} {mb : Sel.Flags} {pl : Plat} (ha : mb.abi = false)
 
 @[simp] theorem conv_k (k c : Nat) (mb : Sel.Flags) : (conv k c mb pl bt lf).k = k := rfl
 
-@[simp] theorem conv_live (k c : Nat) (mb : Sel.Flags) (lf : Sel.LiveFn) :
+@[simp] theorem conv_live (k c : Nat) (mb : Sel.Flags) (lf : RegAlloc.LiveFn) :
     (conv k c mb pl bt lf).live = lf := rfl
 
 @[simp] theorem conv_c (k c : Nat) (mb : Sel.Flags) : (conv k c mb pl bt lf).c = c := rfl
@@ -1473,22 +1473,22 @@ theorem clob_of_select {k c : Nat} {P : Lin.Prog} {A : Asm.Prog arch} (h : selec
     · exact Or.inl hc
   · cases h
 
-/-- What the proofs read of an accepted x64 selection of `P` into `AP` on Linux with the live sets
-`lf` (evidence only): the shared driver's selection with the selector of those live sets, the
+/-- What the proofs read of an accepted x64 selection of `P` into `AP` on platform `pl` with the
+live sets `lf` (evidence only): the shared driver's selection with the selector of those live sets, the
 argument check under the standard convention, the clobber check and `r15` kept out of the
 preserved locations under the option `memBase`. An accepted whole-program selection gives it with
 the live sets `RegAlloc.Live.of`, and a module's selection with the live sets its compile
 computed. -/
-structure SelectedWith (k c : Nat) (mb : Sel.Flags) (lf : Sel.LiveFn) (P : Lin.Prog)
-    (AP : Asm.Prog arch) : Prop where
-  sel : Sel.select (selector k c mb (lf.live P) {} (Sel.fnSym P.main) P) P = .ok AP
+structure SelectedWith (k c : Nat) (mb : Sel.Flags) (lf : RegAlloc.LiveFn) (P : Lin.Prog)
+    (AP : Asm.Prog arch) (pl : Plat := {}) : Prop where
+  sel : Sel.select (selector k c mb (lf.live P) pl (Sel.fnSym P.main) P) P = .ok AP
   args : mb.abi = true → abiArgs k c (lf.live P) P = true
   clob : c = 0 ∨ RegAlloc.Live.clobOk (cls k c).across (lf.live P) P = true
   base : mb.memBase = true → k < maxK
 
 /-- An accepted whole-program selection is a selection with the live sets `RegAlloc.Live.of`. -/
 theorem SelectedWith.of_select {k c : Nat} {P : Lin.Prog} {A : Asm.Prog arch}
-    (h : select k c P mb = .ok A) : SelectedWith k c mb .of P A := by
+    (h : select k c P mb pl = .ok A) : SelectedWith k c mb .of P A pl := by
   refine ⟨select_okP h, fun ha => abiArgs_of_select h ha, ?_, base_of_select h⟩
   unfold select at h; split at h
   · cases h
@@ -1499,8 +1499,8 @@ theorem SelectedWith.of_select {k c : Nat} {P : Lin.Prog} {A : Asm.Prog arch}
   · cases h
 
 /-- The clobber check of a selection with the live sets `lf`. -/
-theorem SelectedWith.clobOk {k c : Nat} {lf : Sel.LiveFn} {P : Lin.Prog} {A : Asm.Prog arch}
-    (h : SelectedWith k c mb lf P A) : Sel.ClobOk (conv k c mb pl bt lf) P := by
+theorem SelectedWith.clobOk {k c : Nat} {lf : RegAlloc.LiveFn} {P : Lin.Prog} {A : Asm.Prog arch} {pl' : Plat}
+    (h : SelectedWith k c mb lf P A pl') : Sel.ClobOk (conv k c mb pl bt lf) P := by
   rcases h.clob with rfl | hc
   · exact Or.inr fun ins y => by
       simp only [conv, RegAlloc.Alloc.Classes.across, cls, Nat.add_zero, Bool.and_eq_false_iff,
@@ -2249,7 +2249,7 @@ step, it runs as the shared law `Sel.Ops.SysCall` requires at every convention a
 the selector passes it only lengths of `lenOk`. -/
 structure PlatOk (pl : Plat) : Prop where
   pos : 0 < pl.sysSteps ∧ 0 < pl.exitSteps
-  sys : ∀ {k c : Nat} {mb : Sel.Flags} {lvo : Option RegAlloc.LiveSets} {ms : String} {Ps : Lin.Prog} {bt : Sel.Bottom} {lf : Sel.LiveFn},
+  sys : ∀ {k c : Nat} {mb : Sel.Flags} {lvo : Option RegAlloc.LiveSets} {ms : String} {Ps : Lin.Prog} {bt : Sel.Bottom} {lf : RegAlloc.LiveFn},
     (selOps k c mb pl).SysCall linux (conv k c mb pl bt lf) (selector k c mb lvo pl ms Ps) linuxRegs
   len_write : ∀ {k c : Nat} {mb : Sel.Flags} {lvo : Option RegAlloc.LiveSets} {ms : String}
     {Ps : Lin.Prog} P i pc fn x o bs b d,

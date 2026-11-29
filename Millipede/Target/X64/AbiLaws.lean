@@ -163,7 +163,7 @@ theorem run_restoreLoads {ω : Oracle} {lo N j : Nat} :
 
 section Laws
 variable {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {pl : Plat} {ms : String} {bt : Sel.Bottom}
-  {lf : Sel.LiveFn}
+  {lf : RegAlloc.LiveFn}
 
 @[simp] theorem abiOps_entry (r : Bool) (W : Nat) (ss : List Nat) :
     (abiOps k c mb pl).entry r W ss = abiEntry W ss := rfl

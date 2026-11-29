@@ -377,15 +377,8 @@ def ArgsCover (lvo : Option RegAlloc.LiveSets) (P : Lin.Prog) : Prop :=
 
 /-- The argument check establishes `ArgsCover`. -/
 theorem argsCover_of {lvo : Option RegAlloc.LiveSets} {P : Lin.Prog}
-    (h : RegAlloc.Live.argsOk lvo P = true) : ArgsCover lvo P := by
-  intro _ fn _ _ _ _ hfn hi x hx
-  cases lvo with
-  | none => cases h
-  | some lv =>
-    simp only [RegAlloc.Live.argsOk, List.all_eq_true] at h
-    have := h fn (List.mem_of_getElem? hfn) _ (List.mem_of_getElem? hi)
-    simp only [List.all_eq_true, decide_eq_true_eq] at this
-    exact this x (by simpa [RegAlloc.Live.liveIn] using hx)
+    (h : RegAlloc.Live.argsOk lvo P = true) : ArgsCover lvo P :=
+  fun _ _ _ _ _ _ hfn hi _ hx => RegAlloc.Live.argsOk_spec h hfn hi hx
 
 theorem savedFrame_keep {lo : Nat} {sv : Nat → Bool} {mem : Memory} {j' : Nat}
     {fr : Flat.Frame} : savedFrame lo sv (fun _ => true) mem j' fr = fr :=
@@ -481,8 +474,8 @@ theorem Laws.sim_call (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
   refine ⟨_, t', L.run, Or.inl ⟨_, ?_, gf, fg, ag, j', hM'⟩, fun h => absurd h (by omega),
     L.all.mono fun x ⟨i, h1, h2, h3⟩ => spBound_of_match hM' h1 h2 h3, ?_⟩
   · rw [savedFrame_keep]
-    refine liveR_callLive P (fun x hx => ?_) fun _ _ => rfl
-    obtain ⟨hx1, hx2⟩ := Sel.liveIn_entry hent hx
+    refine RegAlloc.Live.R_callLive P (fun x hx => ?_) fun _ _ => rfl
+    obtain ⟨hx1, hx2⟩ := RegAlloc.Live.liveIn_entry hent hx
     have hxa := hcov _ _ _ _ _ _ hM.hfn hi x hx
     have hq : x - C.k < (args.drop C.k).length := by simp; omega
     show (if x < C.k + C.c then _ else _) = _

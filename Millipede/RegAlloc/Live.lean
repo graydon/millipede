@@ -23,7 +23,8 @@ relation says only that the live locations agree, in the running frame at its po
 suspended frame at its return position for every list of results.
 
 `Live.of P` is the checked sets, or `none` when the check fails, in which case every location
-counts as live. `Live.flex P` is the self-simulation, and `keepCall` is the save set of a call
+counts as live. `Live.flex P lf` is the self-simulation up to the locations dead under live sets
+`lf` that the checker accepts, and `keepCall` is the save set of a call
 site. A register location is saved when it is live after the call and is not one of the call's
 results, when the caller's frame does not reach it because it belongs to a deeper activation, or
 when it is an argument, since the call sequence reads arguments back from the save words. A call
@@ -140,13 +141,11 @@ def entryIn (k A : Nat) (lvo : Option LiveSets) : Bool :=
   | none => false
 
 /-- When `entryIn` accepts, a location live at a callee's entry is an argument location. -/
-theorem liveIn_entry {k A : Nat} {P : Prog} (h : entryIn k A (of P) = true) {g x : Nat}
-    (hx : liveIn (of P) g 0 x = true) : k ≤ x ∧ x < k + A := by
-  cases hlv : of P with
-  | none => rw [hlv] at h; cases h
-  | some lv =>
-    rw [hlv] at h hx
-    exact entryOk_spec h (by simpa [liveIn] using hx)
+theorem liveIn_entry {k A : Nat} {lvo : Option LiveSets} (h : entryIn k A lvo = true) {g x : Nat}
+    (hx : liveIn lvo g 0 x = true) : k ≤ x ∧ x < k + A := by
+  cases lvo with
+  | none => cases h
+  | some lv => exact entryOk_spec h (by simpa [liveIn] using hx)
 
 /-- The argument check: every call passes an argument for each location live at its callee's
 entry, so the callee reads no location that the call leaves unset. It fails without live sets. -/
@@ -159,13 +158,13 @@ def argsOk (lvo : Option LiveSets) (P : Prog) : Bool :=
 
 /-- When `argsOk` accepts, a location live at a callee's entry is below the number of arguments of
 every call of it. -/
-theorem argsOk_spec {P : Prog} (h : argsOk (of P) P = true) {i pc g d : Nat} {fn : Lin.Fn}
-    {args : List Operand} (hfn : P.funs[i]? = some fn) (hi : fn.code[pc]? = some (.call g args d))
-    {x : Nat} (hx : liveIn (of P) g 0 x = true) : x < args.length := by
-  cases hlv : of P with
-  | none => rw [hlv] at h; cases h
+theorem argsOk_spec {lvo : Option LiveSets} {P : Prog} (h : argsOk lvo P = true) {i pc g d : Nat}
+    {fn : Lin.Fn} {args : List Operand} (hfn : P.funs[i]? = some fn)
+    (hi : fn.code[pc]? = some (.call g args d)) {x : Nat} (hx : liveIn lvo g 0 x = true) :
+    x < args.length := by
+  cases lvo with
+  | none => cases h
   | some lv =>
-    rw [hlv] at h hx
     simp only [argsOk, List.all_eq_true] at h
     have := h fn (List.mem_of_getElem? hfn) _ (List.mem_of_getElem? hi)
     simp only [List.all_eq_true, decide_eq_true_eq] at this
@@ -253,10 +252,9 @@ theorem clobOk_spec {kill : Instr → Nat → Bool} {lv : LiveSets} {P : Prog}
   · rw [hk] at h; cases h
   · exact h
 
-/-- The relation of states that agree on their live locations, which is equality without live
-sets. -/
-def R (P : Prog) : Lin.State → Lin.State → Prop :=
-  match of P with
+/-- The relation of states that agree on the locations live under the live sets `lvo`, which is
+equality without live sets. -/
+def R (P : Prog) : Option LiveSets → Lin.State → Lin.State → Prop
   | some lv => Rel P (idMaps lv)
   | none => Eq
 
@@ -307,30 +305,52 @@ theorem of_check {P : Prog} {lv : LiveSets} (h : of P = some lv) : check P P (id
   · cases h; assumption
   · cases h
 
-/-- The self-simulation of a program up to dead locations. -/
-def flex (P : Prog) : Flex P where
-  R := R P
+/-- Live sets for each program, with the evidence that the checker accepts them against the
+program itself (data with its proof). Two states whose frames differ only at locations dead under
+such live sets then run alike. A program compiled as a whole uses the live sets that `of` computes;
+a module compiled on its own uses the live sets its compile computed from the signatures of its
+imports. -/
+structure _root_.Millipede.RegAlloc.LiveFn where
+  live : Prog → Option LiveSets
+  ok : ∀ P lv, live P = some lv → check P P (idMaps lv) = true
+
+/-- The live sets of a program compiled as a whole. -/
+def _root_.Millipede.RegAlloc.LiveFn.of : LiveFn := ⟨Live.of, fun _ _ h => of_check h⟩
+
+@[simp] theorem _root_.Millipede.RegAlloc.LiveFn.of_live : LiveFn.of.live = Live.of := rfl
+
+/-- The live sets `lv` for every program that the checker accepts with them. -/
+def _root_.Millipede.RegAlloc.LiveFn.fixed (lv : LiveSets) : LiveFn where
+  live P := if check P P (idMaps lv) then some lv else none
+  ok P lv' h := by
+    split at h
+    · cases h; assumption
+    · cases h
+
+/-- The self-simulation of a program up to the locations dead under the live sets `lf`. -/
+def flex (P : Prog) (lf : LiveFn := .of) : Flex P where
+  R := R P (lf.live P)
   refl s := by
-    cases h : of P <;> simp only [R, h]
-    exact rel_refl P _ s
+    cases h : lf.live P with
+    | none => rfl
+    | some lv => exact rel_refl P lv s
   trans {a b c} h1 h2 := by
-    cases h : of P <;> simp only [R, h] at h1 h2 ⊢
+    cases h : lf.live P <;> simp only [h, R] at h1 h2 ⊢
     · exact h1.trans h2
     · exact rel_trans P _ h1 h2
   step {κ D ω s t s'} hR hs := by
-    cases h : of P <;> simp only [R, h] at hR ⊢
+    cases h : lf.live P <;> simp only [h, R] at hR ⊢
     · subst hR; exact ⟨s', hs, rfl⟩
-    · exact step_sim (checked_of (of_check h)) hR hs
+    · exact step_sim (checked_of (lf.ok P _ h)) hR hs
   same {s t} hR := by
-    cases h : of P <;> simp only [R, h] at hR
+    cases h : lf.live P <;> simp only [h, R] at hR
     · subst hR; exact ⟨rfl, rfl, rfl⟩
     · exact ⟨hR.fn, hR.pc, hR.world⟩
 
 /-- A state whose running frame has changed only at locations dead at its position is related to
 the original. -/
-theorem R_frame (P : Prog) {lv : LiveSets} (hlv : of P = some lv) (s : Lin.State) {fr : Frame}
-    (h : ∀ x ∈ liveAt lv s.fn s.pc, fr x = s.frame x) : R P s { s with frame := fr } := by
-  simp only [R, hlv]
+theorem R_frame (P : Prog) {lv : LiveSets} (s : Lin.State) {fr : Frame}
+    (h : ∀ x ∈ liveAt lv s.fn s.pc, fr x = s.frame x) : R P (some lv) s { s with frame := fr } := by
   refine ⟨rfl, rfl, rfl, rfl, rfl, ?_, stackRel_refl P lv _ _⟩
   rw [mapOf_idMaps]
   intro p hp
@@ -339,16 +359,16 @@ theorem R_frame (P : Prog) {lv : LiveSets} (hlv : of P = some lv) (s : Lin.State
 
 /-- After an instruction that passed the clobber check, a frame that differs from the next state's
 only at locations the instruction destroys and does not define is related to it. -/
-theorem R_kill (P : Prog) {kill : Instr → Nat → Bool} (hc : clobOk kill (of P) P = true)
+theorem R_kill (P : Prog) {lvo : Option LiveSets} {kill : Instr → Nat → Bool}
+    (hc : clobOk kill lvo P = true)
     {i pc : Nat} {fn : Lin.Fn} {ins : Instr} (hfn : P.funs[i]? = some fn)
     (hi : fn.code[pc]? = some ins) {fr fr' : Frame} {st : List Lin.Act} {mem : Flat.Heap}
     {w : World} {clk : Nat} (h : ∀ x, kill ins x = false ∨ defs P ins x = true → fr' x = fr x) :
-    R P ⟨i, pc + 1, fr, st, mem, w, clk⟩ ⟨i, pc + 1, fr', st, mem, w, clk⟩ := by
-  cases hlv : of P with
-  | none => rw [hlv] at hc; cases hc
+    R P lvo ⟨i, pc + 1, fr, st, mem, w, clk⟩ ⟨i, pc + 1, fr', st, mem, w, clk⟩ := by
+  cases lvo with
+  | none => cases hc
   | some lv =>
-    rw [hlv] at hc
-    refine R_frame P hlv ⟨i, pc + 1, fr, st, mem, w, clk⟩ fun x hx => h x ?_
+    refine R_frame P ⟨i, pc + 1, fr, st, mem, w, clk⟩ fun x hx => h x ?_
     cases hk : kill ins x
     · exact Or.inl rfl
     · exact Or.inr (clobOk_spec hc hfn hi hx hk)
@@ -357,24 +377,23 @@ theorem R_kill (P : Prog) {kill : Instr → Nat → Bool} (hc : clobOk kill (of 
 entry, and whose suspended caller's frame has changed only at locations the call does not keep,
 is related to the true one, so a call need not write those callee locations or save those caller
 locations. -/
-theorem R_callLive (P : Prog) {g i pc d : Nat} {cf cf' fr fr' : Frame}
+theorem R_callLive (P : Prog) {lvo : Option LiveSets} {g i pc d : Nat} {cf cf' fr fr' : Frame}
     {st : List Lin.Act} {mem : Flat.Heap} {w : World} {clk : Nat}
-    (hc : ∀ x, liveIn (of P) g 0 x = true → cf' x = cf x)
-    (h : ∀ x, keepLive (of P) i pc d (retLen P g) x = true → fr' x = fr x) :
-    R P ⟨g, 0, cf, ⟨i, pc + 1, fr, d⟩ :: st, mem, w, clk⟩
+    (hc : ∀ x, liveIn lvo g 0 x = true → cf' x = cf x)
+    (h : ∀ x, keepLive lvo i pc d (retLen P g) x = true → fr' x = fr x) :
+    R P lvo ⟨g, 0, cf, ⟨i, pc + 1, fr, d⟩ :: st, mem, w, clk⟩
       ⟨g, 0, cf', ⟨i, pc + 1, fr', d⟩ :: st, mem, w, clk⟩ := by
-  cases hlv : of P with
+  cases lvo with
   | none =>
-    have : fr' = fr := funext fun x => h x (by simp [keepLive, hlv])
-    have hcf : cf' = cf := funext fun x => hc x (by simp [liveIn, hlv])
-    subst this hcf; simp only [R, hlv]
+    have : fr' = fr := funext fun x => h x (by simp [keepLive])
+    have hcf : cf' = cf := funext fun x => hc x (by simp [liveIn])
+    subst this hcf; rfl
   | some lv =>
-    simp only [R, hlv]
     refine ⟨rfl, rfl, rfl, rfl, rfl, ?_, ⟨rfl, rfl, fun vs hl => ?_, stackRel_refl P lv _ _⟩⟩
     · rw [mapOf_idMaps]
       intro p hp
       simp only [List.mem_map] at hp; obtain ⟨x, hx, rfl⟩ := hp
-      exact hc x (by simp [liveIn, hlv, hx])
+      exact hc x (by simp [liveIn, hx])
     rw [mapOf_idMaps]
     intro p hp
     simp only [List.mem_map] at hp; obtain ⟨x, hx, rfl⟩ := hp
@@ -384,16 +403,16 @@ theorem R_callLive (P : Prog) {g i pc d : Nat} {cf cf' fr fr' : Frame}
     · rfl
     · rename_i hn
       refine h x ?_
-      simp only [keepLive, liveIn, hlv, Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true',
+      simp only [keepLive, liveIn, Bool.or_eq_true, Bool.and_eq_true, Bool.not_eq_true',
         Bool.and_eq_false_iff, decide_eq_false_iff_not, List.contains_iff_mem, hx, true_and]
       exact Or.inr (by rw [← hl] at *; omega)
 
 /-- `R_callLive` for the save set `keepCall` of the caller-saves convention. -/
-theorem R_call (P : Prog) {g i pc d F : Nat} {args : List Operand} {cf cf' fr fr' : Frame}
-    {st : List Lin.Act} {mem : Flat.Heap} {w : World} {clk : Nat}
-    (hc : ∀ x, liveIn (of P) g 0 x = true → cf' x = cf x)
-    (h : ∀ x, keepCall (of P) i pc F d (retLen P g) args x = true → fr' x = fr x) :
-    R P ⟨g, 0, cf, ⟨i, pc + 1, fr, d⟩ :: st, mem, w, clk⟩
+theorem R_call (P : Prog) {lvo : Option LiveSets} {g i pc d F : Nat} {args : List Operand}
+    {cf cf' fr fr' : Frame} {st : List Lin.Act} {mem : Flat.Heap} {w : World} {clk : Nat}
+    (hc : ∀ x, liveIn lvo g 0 x = true → cf' x = cf x)
+    (h : ∀ x, keepCall lvo i pc F d (retLen P g) args x = true → fr' x = fr x) :
+    R P lvo ⟨g, 0, cf, ⟨i, pc + 1, fr, d⟩ :: st, mem, w, clk⟩
       ⟨g, 0, cf', ⟨i, pc + 1, fr', d⟩ :: st, mem, w, clk⟩ :=
   R_callLive P hc fun x hx => h x (keepCall_of_keepLive hx)
 

@@ -301,5 +301,6 @@ public import Millipede.Link.X64Link
 public import Millipede.Link.OpenLin
 public import Millipede.Link.CallSym
 public import Millipede.Link.ModuleOf
+public import Millipede.Link.ModuleView
 public import Millipede.Link.X64Stub
 public import Millipede.Link.X64Call

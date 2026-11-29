@@ -98,7 +98,7 @@ theorem step_callSym {ω : Oracle} {lo N i cy g : Nat} {ag p : UInt64} {ρ : Asm
 
 section Laws
 variable {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {pl : Plat} {ms : String} {bt : Sel.Bottom}
-  {lf : Sel.LiveFn}
+  {lf : RegAlloc.LiveFn}
 
 /-- `add rsp, 8W; ret` frees a frame of `W` words and returns to the address in the word above
 it. -/

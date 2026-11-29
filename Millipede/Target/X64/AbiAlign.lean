@@ -20,7 +20,7 @@ namespace Millipede.X64
 open Sel
 
 variable {k c : Nat} {mb : Sel.Flags} {pl : Plat} {P : Lin.Prog} {A : Asm.Prog arch}
-  {σ : String → Option UInt64} {lo N : Nat} {lf : Sel.LiveFn}
+  {σ : String → Option UInt64} {lo N : Nat} {lf : RegAlloc.LiveFn}
 
 /-- A function that holds a `call` instruction. -/
 def Calls (fn : Lin.Fn) : Prop :=

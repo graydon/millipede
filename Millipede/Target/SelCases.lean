@@ -479,7 +479,7 @@ theorem R_killFrame (hclob : ClobOk C P)
     (C.flex P).R ⟨i, pc + 1, fr, st, mem, w, clk⟩
       ⟨i, pc + 1, killFrame C P ins lo m j fr, st, mem, w, clk⟩ := by
   rcases hclob with hclob | hnil
-  · exact liveR_kill P hclob hfn hi fun x hx => by
+  · exact RegAlloc.Live.R_kill P hclob hfn hi fun x hx => by
       simp only [killFrame]
       rw [ite_eq_right (by rcases hx with h | h <;> simp [h])]
   · have : killFrame C P ins lo m j fr = fr := funext fun y => by simp [killFrame, hnil]

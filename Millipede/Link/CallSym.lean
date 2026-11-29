@@ -80,7 +80,7 @@ def Cost.OnData (c : Cost) (D : UInt64) (M : Nat) : Prop :=
 /-- Export `e` can stand for function `g` of the selected module `P`, whose data region is at `D`
 and whose stack region starts at `lo`, with `k` preserved register locations, under the symbol
 assignment `σ`, in memories that satisfy `Ctx`. -/
-structure ImpOk (P : Lin.Prog) (lf : Sel.LiveFn) (σ : String → Option UInt64) (Ctx : Memory → Prop) (D : UInt64)
+structure ImpOk (P : Lin.Prog) (lf : RegAlloc.LiveFn) (σ : String → Option UInt64) (Ctx : Memory → Prop) (D : UInt64)
     (lo k g : Nat) (e : Export) : Prop where
   holds : Holds σ Ctx e
   /-- the call block of `g` calls `e`'s address -/
@@ -218,7 +218,7 @@ the stack top. -/
 def CallSym.Statement : Prop :=
   ∀ (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (AP : Asm.Prog Millipede.X64.arch)
     (σ : String → Option UInt64) (lo N : Nat) (Ctx : Memory → Prop) (es : List Export)
-    (bt : Sel.Bottom) (lf : Sel.LiveFn),
+    (bt : Sel.Bottom) (lf : RegAlloc.LiveFn),
     mb.abi = true → Millipede.X64.KC k c → Stable Ctx → Millipede.X64.SelectedWith k c mb lf P AP →
     P.Wf →
     let C := Millipede.X64.conv k c mb {} bt lf

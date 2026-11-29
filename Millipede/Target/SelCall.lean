@@ -1059,7 +1059,7 @@ theorem Laws.sim_call (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
   refine ⟨_, t₃, L.run, Or.inl ⟨_, ?_, gf, fg, ag, j', hM'⟩, fun h => absurd h (by omega),
     L.all.mono fun x ⟨i, h1, h2, h3⟩ => spBound_of_match hM' h1 h2 h3,
     by rw [← hW]; exact hkp ▸ hent ▸ hL.cnt_call s.fn s.pc fn g args d gf hgf⟩
-  refine liveR_call P (args := args) (F := calleeFrame P s.fn)
+  refine RegAlloc.Live.R_call P (args := args) (F := calleeFrame P s.fn)
     (fun x hx => by simp [cf, ← hent, hx, Flat.Frame.ofList]) fun x hx => ?_
   simp only [savedFrame]
   rw [ite_eq_right fun h => by

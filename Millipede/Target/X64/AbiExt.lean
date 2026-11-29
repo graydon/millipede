@@ -30,10 +30,10 @@ theorem flex_ret {A : Asm.Arch} {C : Sel.Conv A} {P : Lin.Prog} {s t : Lin.State
     t.fn = s.fn ∧ t.pc = s.pc ∧ t.stack = [] ∧ t.mem = s.mem ∧ t.world = s.world ∧
       t.clock = s.clock ∧
       fn.ret.map (Flat.Operand.eval t.frame) = fn.ret.map (Flat.Operand.eval s.frame) := by
-  change Sel.liveR P (C.live.live P) s t at h
+  change RegAlloc.Live.R P (C.live.live P) s t at h
   cases hlv : C.live.live P with
   | some lv =>
-    simp only [Sel.liveR, hlv] at h
+    simp only [RegAlloc.Live.R, hlv] at h
     have hc := RegAlloc.checked_of (C.live.ok P lv hlv)
     obtain ⟨fn', hf', hok⟩ := hc.fn s.fn fn hf
     rw [hf] at hf'; cases hf'
@@ -47,25 +47,25 @@ theorem flex_ret {A : Asm.Arch} {C : Sel.Conv A} {P : Lin.Prog} {s t : Lin.State
     | nil => rfl
     | cons _ _ => rw [ht] at hstk; exact hstk.elim
   | none =>
-    simp only [Sel.liveR, hlv] at h
+    simp only [RegAlloc.Live.R, hlv] at h
     subst h; exact ⟨rfl, rfl, hst, rfl, rfl, rfl, rfl⟩
 
 section Ext
 variable {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog arch}
-  {σ : String → Option UInt64} {lo N : Nat}
+  {σ : String → Option UInt64} {lo N : Nat} {lf : RegAlloc.LiveFn}
 
 /-- x64's package for a run on Linux below the bottom activation `bt`. It has no start states,
 because such a run starts from a related state, not from the loader. -/
 abbrev extPkg (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (A : Asm.Prog arch)
-    (σ : String → Option UInt64) (lo N : Nat) (bt : Sel.Bottom) : Sel.SimPkg (A := arch) linux P :=
-  Sel.pkg linux (conv k c mb {} bt) P A σ lo N ((conv k c mb {} bt).flex P) (fun _ => False)
-    (counts k c mb (RegAlloc.Live.of P))
+    (σ : String → Option UInt64) (lo N : Nat) (bt : Sel.Bottom) (lf : RegAlloc.LiveFn) : Sel.SimPkg (A := arch) linux P :=
+  Sel.pkg linux (conv k c mb {} bt lf) P A σ lo N ((conv k c mb {} bt lf).flex P) (fun _ => False)
+    (counts k c mb (lf.live P))
 
 /-- x64's package below any bottom activation satisfies the laws of the shared simulation, when
 the stack region has room for the bottom function's need. -/
-theorem extPkg_laws {bt : Sel.Bottom} (hk : KC k c) (hsel : select k c P mb = .ok A) (hwf : P.Wf)
-    (hB : (conv k c mb {} bt).need P ≤ 8 * N) : (extPkg k c mb P A σ lo N bt).Laws :=
-  Sel.pkg_laws asmLaws (select_ok hsel) hwf (casesP hk platOk_linux hsel hwf (by simpa using hB))
+theorem extPkg_laws {bt : Sel.Bottom} (hk : KC k c) (hsel : SelectedWith k c mb lf P A) (hwf : P.Wf)
+    (hB : (conv k c mb {} bt lf).need P ≤ 8 * N) : (extPkg k c mb P A σ lo N bt lf).Laws :=
+  Sel.pkg_laws asmLaws hsel.sel hwf (casesP hk platOk_linux hsel hwf (by simpa using hB))
     (fun _ h => h.elim) (fun _ h => h.elim) (fun _ _ _ h => h.elim)
 
 /-- A machine state at the entry of function `g`, called from outside the program, with the stack
@@ -93,16 +93,16 @@ the Lin entry of `g`, with the frame that the machine holds, the bytes of memory
 the caller below the bottom activation, and the location registers as they were. The caller's
 return address is the last word of the stack region and its preserved registers are the six
 preserved registers at entry. -/
-theorem sim_entryExt (ha : mb.abi = true) (hsel : select k c P mb = .ok A) {g : Nat} {fn : Lin.Fn}
+theorem sim_entryExt (ha : mb.abi = true) (hsel : SelectedWith k c mb lf P A) {g : Nat} {fn : Lin.Fn}
     (hg : P.funs[g]? = some fn) (hB : (Lin.needs (φ.words k c) P.funs).getD g 0 ≤ 8 * N)
     {ω : Oracle} {m₀ : State} (hE : ExtEntry k c mb P A σ lo N g m₀) (cy : Nat) :
     ∃ m₁ f j, Sel.Leg (A := arch) linux ω (fun x => x.regs.gpr .rsp = m₀.regs.gpr .rsp ∨
         x.regs.gpr .rsp = m₁.regs.gpr .rsp) m₀ cy
         ((entrySub k c mb fn).length + (Sel.abiSaveList k P fn).length) m₁ ∧
       (∀ x, m₁.regs.gpr (loc k x) = m₀.regs.gpr (loc k x)) ∧
-      MatchAt (bt := .ext g (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (preg x))) (lf := .of) k c mb {} P A
+      MatchAt (bt := .ext g (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (preg x))) (lf := lf) k c mb {} P A
         σ lo N ⟨g, 0, frameAt k c lo m₁ j, [], m₀.mem.bytes, m₀.world, 0⟩ m₁ fn f m₀.regs.rip j := by
-  obtain ⟨-, -, -, hk, -⟩ := Sel.select_spec (select_ok hsel)
+  obtain ⟨-, -, -, hk, -⟩ := Sel.select_spec hsel.sel
   obtain ⟨f, hf, hsf⟩ := hk g fn hg
   obtain ⟨a, ha', hentry, _⟩ := Sel.fn_code asmLaws hE.loaded (List.mem_of_getElem? hf)
   rw [hsf.name, hE.pc] at ha'; cases ha'
@@ -116,8 +116,8 @@ theorem sim_entryExt (ha : mb.abi = true) (hsel : select k c P mb = .ok A) {g : 
     omega
   have hb : ∀ x ∈ Sel.abiSaveList k P fn, x < k ∧ x < W := by
     intro x hx
-    rw [← saveList_abi (pl := {}) (bt := .main) (lf := .of) ha hg] at hx
-    exact hW ▸ save_bound (bt := .main) (lf := .of) hg hx
+    rw [← saveList_abi (pl := {}) (bt := .main) (lf := lf) ha hg] at hx
+    exact hW ▸ save_bound (bt := .main) (lf := lf) hg hx
   obtain ⟨ie, he, hecode⟩ := seqAt_x64 hentry
   rw [hsf.entry, selector_entry] at he
   simp only [ha, ite_true] at he
@@ -174,7 +174,7 @@ theorem sim_entryExt (ha : mb.abi = true) (hsel : select k c P mb = .ok A) {g : 
         split
         · rename_i hs
           have hy : x ∈ Sel.abiSaveList k P fn := by
-            rw [← saveList_abi (c := c) (pl := {}) (bt := .ext g (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (preg x))) (lf := .of) ha hg]; exact mem_saveList.2 hs
+            rw [← saveList_abi (c := c) (pl := {}) (bt := .ext g (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (preg x))) (lf := lf) ha hg]; exact mem_saveList.2 hs
           have hx' : x < k := hx
           rw [hv3 x hy, hg2 _ (by rw [← loc_of_lt hx']; exact loc_ne_rsp k x)]
         · show m₃.regs.gpr (loc k x) = _
@@ -204,34 +204,34 @@ of the Lin run: to the caller's return address once Lin reaches `ret` with no
 activation suspended, or to a halted world when Lin halts. Every state of the run is within the
 stack bound, and the machine executes at most the Lin clock's advance plus the starting potential
 and eight, the most words a function returns. -/
-theorem run_ext (ha : mb.abi = true) (hk : KC k c) (hsel : select k c P mb = .ok A) (hwf : P.Wf)
+theorem run_ext (ha : mb.abi = true) (hk : KC k c) (hsel : SelectedWith k c mb lf P A) (hwf : P.Wf)
     {κ : CostModel} {Ct : Sel.Cert}
-    (hb : Sel.budgetOk (counts k c mb (RegAlloc.Live.of P)) κ P Ct = true)
+    (hb : Sel.budgetOk (counts k c mb (lf.live P)) κ P Ct = true)
     {g : Nat} {ra : UInt64} {regs : Nat → UInt64}
-    (hB : (conv k c mb {} (.ext g ra regs)).need P ≤ 8 * N)
+    (hB : (conv k c mb {} (.ext g ra regs) lf).need P ≤ 8 * N)
     {ω : Oracle} {s₀ u₀ s : Lin.State} {d : Nat} {m : State} {fn₀ : Lin.Fn} {f₀ : Asm.Fn arch}
-    {a₀ : UInt64} {j₀ : Nat} (hu₀ : ((conv k c mb {} (.ext g ra regs)).flex P).R s₀ u₀)
-    (hM : MatchAt (bt := .ext g ra regs) (lf := .of) k c mb {} P A σ lo N u₀ m fn₀ f₀ a₀ j₀)
+    {a₀ : UInt64} {j₀ : Nat} (hu₀ : ((conv k c mb {} (.ext g ra regs) lf).flex P).R s₀ u₀)
+    (hM : MatchAt (bt := .ext g ra regs) (lf := lf) k c mb {} P A σ lo N u₀ m fn₀ f₀ a₀ j₀)
     (hp : Sel.PotOk P Ct s₀)
-    (hrun : (Lin.sem κ ((conv k c mb {} (.ext g ra regs)).base σ) P).run ω s₀ d = some s)
+    (hrun : (Lin.sem κ ((conv k c mb {} (.ext g ra regs) lf).base σ) P).run ω s₀ d = some s)
     (hend : s.world.halted = true ∨
       ∃ fn, s.stack = [] ∧ P.funs[s.fn]? = some fn ∧ fn.code[s.pc]? = some .ret)
     (cy : Nat) :
     ∃ e t, M.run ω (m, cy) e = some t ∧
       (t.2 : Int) + s₀.clock ≤ cy + Sel.pot P Ct s₀ + s.clock + 8 ∧
-      RunAll ω (SpBound (conv k c mb {} (.ext g ra regs)) P lo N) (m, cy) e ∧
+      RunAll ω (SpBound (conv k c mb {} (.ext g ra regs) lf) P lo N) (m, cy) e ∧
       ExtEnd k c mb P σ lo N g ra regs s t.1 := by
   have hS := extPkg_laws (σ := σ) (lo := lo) hk hsel hwf hB
-  have hM' : (extPkg k c mb P A σ lo N (.ext g ra regs)).Match s₀ m :=
+  have hM' : (extPkg k c mb P A σ lo N (.ext g ra regs) lf).Match s₀ m :=
     ⟨u₀, hu₀, fn₀, f₀, a₀, j₀, hM⟩
   obtain ⟨e, ⟨m₁, c₁⟩, q₁, hrun₁, hR₁, hle₁, hall₁⟩ :=
-    Sel.rcRun_all (S := extPkg k c mb P A σ lo N (.ext g ra regs)) (t := (m, cy)) hS hb trivial d
+    Sel.rcRun_all (S := extPkg k c mb P A σ lo N (.ext g ra regs) lf) (t := (m, cy)) hS hb trivial d
       (Or.inl ⟨hM', hp, rfl⟩)
       (spBound_of_match hM (Nat.le_refl _) (matchAt_room hM).1 hM.sp) hrun
   rcases hR₁ with ⟨⟨u, hu, fn, f, a, j, hMu⟩, hpu, rfl⟩ | ⟨hh, hw, rfl⟩
   · -- Lin returns from the function the caller entered
     have hrunning : s.world.halted = false := by
-      obtain ⟨-, -, hw⟩ := ((conv k c mb {} (.ext g ra regs)).flex P).same hu
+      obtain ⟨-, -, hw⟩ := ((conv k c mb {} (.ext g ra regs) lf).flex P).same hu
       rw [← hw]; exact hMu.run
     obtain ⟨fn', hst, hfn', hi⟩ := hend.resolve_left (by rw [hrunning]; decide)
     obtain ⟨hfu, hpcu, hstu, hmemu, hwu, -, hretu⟩ := flex_ret hu hfn' hi hst
@@ -240,21 +240,21 @@ theorem run_ext (ha : mb.abi = true) (hk : KC k c) (hsel : select k c P mb = .ok
     have hiu : fn.code[u.pc]? = some .ret := by rw [hpcu]; exact hi
     obtain ⟨n, t, L, -, hn, hpc, hsp, hmem, hwt, hres, hregs, hro⟩ :=
       (abiOps_laws (P := P) (pl := {}) (ms := Sel.fnSym P.main) ha).run_botRet
-        (selOps_laws (lvo := RegAlloc.Live.of P) (lf := .of) hk (base_of_select hsel)) (selOps_extP hk platOk_linux)
-        asmLaws laws (select_ok hsel) hwf rfl hMu hstu hiu (fun _ _ => trivial) c₁
+        (selOps_laws (lvo := lf.live P) (lf := lf) hk hsel.base) (selOps_extP hk platOk_linux)
+        asmLaws laws hsel.sel hwf rfl hMu hstu hiu (fun _ _ => trivial) c₁
     -- the return block's count is within the certified potential and the returned words
     obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp hpu.1
     have hok := (Sel.budgetOk_spec hb).2 u.fn fn hMu.hfn u.pc .ret hiu v (by rw [hfu, hpcu]; exact hv)
     simp only [Sel.instrOk, decide_eq_true_eq] at hok
     have hpot : Sel.pot P Ct s = v := by simp [Sel.pot, hv, hst, Sel.stackPot]
     have hret2 : fn.ret.length ≤ 8 := by
-      have := (abiOps_laws (P := P) (pl := {}) (ms := Sel.fnSym P.main) (bt := .ext g ra regs) (lf := .of) ha).fnOk_ret fn
-        (ctx_of asmLaws (select_ok hsel) hwf hMu hiu).choose_spec.sel.ok
+      have := (abiOps_laws (P := P) (pl := {}) (ms := Sel.fnSym P.main) (bt := .ext g ra regs) (lf := lf) ha).fnOk_ret fn
+        (ctx_of asmLaws hsel.sel hwf hMu hiu).choose_spec.sel.ok
       simpa [abiOps, AbiOps.res] using this
     refine ⟨e + n, (t, c₁ + n), by rw [Sem.run_add_of hrun₁]; exact L.run, ?_,
       hall₁.add hrun₁ (L.all.mono fun x ⟨i, h1, h2, h3⟩ => spBound_of_match hMu h1 h2 h3), ?_⟩
     · have hn' : (n : Int) ≤ v + fn.ret.length := by
-        have : (n : Int) ≤ ((counts k c mb (RegAlloc.Live.of P)).ins P u.fn u.pc fn .ret : Int) := by
+        have : (n : Int) ≤ ((counts k c mb (lf.live P)).ins P u.fn u.pc fn .ret : Int) := by
           exact_mod_cast hn
         omega
       push_cast
@@ -295,7 +295,7 @@ open Sel
 
 section Call
 variable {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog arch}
-  {σ : String → Option UInt64} {lo N : Nat}
+  {σ : String → Option UInt64} {lo N : Nat} {lf : RegAlloc.LiveFn}
 
 /-- A call of function `g` under the standard convention from outside the program. From an
 `ExtEntry` state, whenever the Lin run of `g` from a frame that agrees with the location registers
@@ -303,13 +303,13 @@ on every location live at `g`'s entry, the bytes of memory and the world reaches
 suspended or halts, the machine runs to the end that `ExtEnd` describes. Every state of the run is
 within the stack bound, and the machine executes at most `g`'s entry sequence, the certified
 potential of `g`'s entry, the Lin clock and eight more instructions. -/
-theorem call_ext (ha : mb.abi = true) (hk : KC k c) (hsel : select k c P mb = .ok A) (hwf : P.Wf)
+theorem call_ext (ha : mb.abi = true) (hk : KC k c) (hsel : SelectedWith k c mb lf P A) (hwf : P.Wf)
     {κ : CostModel} {Ct : Sel.Cert}
-    (hb : Sel.budgetOk (counts k c mb (RegAlloc.Live.of P)) κ P Ct = true)
+    (hb : Sel.budgetOk (counts k c mb (lf.live P)) κ P Ct = true)
     {g : Nat} {fn : Lin.Fn} (hg : P.funs[g]? = some fn)
     (hB : (Lin.needs (φ.words k c) P.funs).getD g 0 ≤ 8 * N) {v : Int} (hv : Ct g 0 = some v)
     {ω : Oracle} {m₀ : State} (hE : ExtEntry k c mb P A σ lo N g m₀) {fr : Flat.Frame}
-    (hfr : ∀ x, RegAlloc.Live.liveIn (RegAlloc.Live.of P) g 0 x = true →
+    (hfr : ∀ x, RegAlloc.Live.liveIn (lf.live P) g 0 x = true →
       x < k + c ∧ fr x = m₀.regs.gpr (loc k x))
     {d : Nat} {s : Lin.State}
     (hrun : (Lin.sem κ ((conv k c mb).base σ) P).run ω ⟨g, 0, fr, [], m₀.mem.bytes, m₀.world, 0⟩ d =
@@ -321,24 +321,24 @@ theorem call_ext (ha : mb.abi = true) (hk : KC k c) (hsel : select k c P mb = .o
       (t.2 : Int) ≤ cy + ((entrySub k c mb fn).length + (Sel.abiSaveList k P fn).length) + v +
         s.clock + 8 ∧
       RunAll ω (SpBound (conv k c mb {} (.ext g (word m₀.mem lo (N - 1))
-        (fun x => m₀.regs.gpr (preg x)))) P lo N) (m₀, cy) e ∧
+        (fun x => m₀.regs.gpr (preg x))) lf) P lo N) (m₀, cy) e ∧
       ExtEnd k c mb P σ lo N g (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (preg x)) s t.1 := by
   obtain ⟨m₁, f, j, L, hregs, hM⟩ := sim_entryExt ha hsel hg hB hE (ω := ω) cy
   have hneed : (conv k c mb {} (.ext g (word m₀.mem lo (N - 1))
-      (fun x => m₀.regs.gpr (preg x)))).need P ≤ 8 * N := hB
+      (fun x => m₀.regs.gpr (preg x))) lf).need P ≤ 8 * N := hB
   -- the Lin entry from `fr` and from the frame the machine holds differ only in dead locations
-  have hu : ((conv k c mb {} (.ext g (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (preg x)))).flex P).R
+  have hu : ((conv k c mb {} (.ext g (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (preg x))) lf).flex P).R
       ⟨g, 0, fr, [], m₀.mem.bytes, m₀.world, 0⟩
       ⟨g, 0, frameAt k c lo m₁ j, [], m₀.mem.bytes, m₀.world, 0⟩ := by
-    change Sel.liveR P (RegAlloc.Live.of P) _ _
-    cases hlv : RegAlloc.Live.of P with
+    change RegAlloc.Live.R P (lf.live P) _ _
+    cases hlv : lf.live P with
     | none =>
       exfalso
       have := hfr (k + c) (by simp [RegAlloc.Live.liveIn, hlv])
       omega
     | some lv =>
-      refine Sel.liveR_frame P _ fun x hx => ?_
-      have hl : RegAlloc.Live.liveIn (RegAlloc.Live.of P) g 0 x = true := by
+      refine RegAlloc.Live.R_frame P _ fun x hx => ?_
+      have hl : RegAlloc.Live.liveIn (lf.live P) g 0 x = true := by
         simp [RegAlloc.Live.liveIn, hlv, hx]
       obtain ⟨hxk, hx'⟩ := hfr x hl
       show frameAt k c lo m₁ j x = fr x
@@ -360,7 +360,7 @@ theorem call_ext (ha : mb.abi = true) (hk : KC k c) (hsel : select k c P mb = .o
       have htop := hE.region.top
       have hN : 1 ≤ N := by omega
       have hneed' : (conv k c mb {} (.ext g (word m₀.mem lo (N - 1))
-          (fun x => m₀.regs.gpr (preg x)))).need P = (Lin.needs (φ.words k c) P.funs).getD g 0 := rfl
+          (fun x => m₀.regs.gpr (preg x))) lf).need P = (Lin.needs (φ.words k c) P.funs).getD g 0 := rfl
       have hd : (wa lo N - wa lo (N - 1)).toNat = 8 := by
         simp only [wa, UInt64.toNat_sub, UInt64.toNat_ofNat']
         have : lo + 8 * (N - 1) < 2 ^ 64 := by omega
