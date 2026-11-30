@@ -239,13 +239,13 @@ theorem answered (G : Glued P Q I J π) {κ : CostModel} {ω : Oracle} {g : Nat}
   exact HV k' y fn0 g' args d im hy hyw hf0 hc0 hJ
 
 /-- Every call of an import in the open run of `Q` from the renumbered entry of `P`'s open run
-is answered before step `n`, when the open run of `P` takes `n` steps and every call of an import in
-it is answered at its renumbered callee. Before step `n` the run of `Q` is the renumbered run of
+is answered before step `n`, when the open run of `P` takes `n` steps and every call of an import
+that it makes before step `n` is answered at its renumbered callee. Before step `n` the run of `Q` is the renumbered run of
 `P`. -/
 theorem answered_below (G : Glued P Q I J π) {κ : CostModel} {ω : Oracle} {g : Nat}
     (hg : I g = none) {f : Frame} {h : Heap} {w : World} {n : Nat} {s : State}
     (hrun : (osem κ D P I).run ω (linEntry g f h w) n = some s)
-    (HV : ∀ k y fn g' args d im, (osem κ D P I).run ω (linEntry g f h w) k = some y →
+    (HV : ∀ k y fn g' args d im, k < n → (osem κ D P I).run ω (linEntry g f h w) k = some y →
       y.world.halted = false → P.funs[y.fn]? = some fn → fn.code[y.pc]? = some (.call g' args d) →
       J (π g') = some im →
       im.Answers κ D Q ω (π g') (args.map (Operand.eval y.frame)) y.mem y.world) :
@@ -266,7 +266,7 @@ theorem answered_below (G : Glued P Q I J π) {κ : CostModel} {ω : Oracle} {g 
   obtain ⟨fn0, hf0⟩ := ostep_funs hyw hy'
   obtain ⟨m, hq0⟩ := G.funs _ _ hown.1 hf0
   obtain ⟨g', hc0, rfl⟩ := call_ren hq0 hf hc
-  exact HV k y fn0 g' args d im hy hyw hf0 hc0 hJ
+  exact HV k y fn0 g' args d im hkn hy hyw hf0 hc0 hJ
 
 /-- Each state that the open run of `P` from one of its own functions reaches is, renumbered, a
 state that the closed run of `Q` reaches, or both have halted alike, when every call of an import
@@ -283,7 +283,8 @@ theorem orun_closed (G : Glued P Q I J π) {κ : CostModel} {ω : Oracle} {g : N
     simp [linEntry, Lin.State.ren]
   have hq := (G.orun n ⟨hg, by simp [linEntry]⟩ hrun).2
   rw [hent] at hq
-  exact orun_closed_below (G.answered_below hg hrun HV) n _ (Nat.le_refl n) hq
+  exact orun_closed_below (G.answered_below hg hrun fun k y fn g' args d im _ => HV k y fn g' args d im)
+    n _ (Nat.le_refl n) hq
 
 /-- A call of an import at the renumbered state of a state `s` of `P`'s own functions is answered
 in `Q` when the call of `P` that it renames is answered at its renumbered callee. -/

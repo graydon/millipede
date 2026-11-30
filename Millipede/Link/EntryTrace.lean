@@ -109,15 +109,6 @@ theorem EntryLin.events {p : Program} {T : Part} {imps : List Export} {Q : Lin.P
   exact .inl (by simp [linEntry, Lin.State.ren])
 
 
-/-- A halted Lin state stays where it is. -/
-theorem lin_run_halted {κ : CostModel} {D : UInt64} {Q : Lin.Prog} {ω : Oracle} {u : Lin.State}
-    (hh : u.world.halted = true) : ∀ n, (Lin.sem κ D Q).run ω u n = some u
-  | 0 => rfl
-  | n + 1 => by
-    rw [Sem.run_succ, show (Lin.sem κ D Q).step ω u = some u from Lin.step_halted κ D Q ω u hh,
-      Option.bind_some]
-    exact lin_run_halted hh n
-
 /-- An open run that follows a closed run and never gets stuck reaches every closed state that has
 no activation suspended or has halted. From an open state at step `n` that a closed state at step
 `m` shows the same, renumbered, every such closed state at a later step `m'` shows the same as
@@ -228,18 +219,8 @@ theorem EntryCtx.steps {p : Program} {T : Part} {imps : List Export} {Q : Lin.Pr
   have hH : Flat.MemHyp p := Flat.MemHyp.of_checks hl
     (by simp only [Compile.checks, Bool.and_eq_true] at hm; exact hm.2) (checks_lawful hm) EL.safe
   have hD' : D.toNat + p.memBytes < UInt64.size := by rw [← EL.memBytes]; exact hlt
-  have hfp : fp = Flat.lowerProg p := by
-    unfold Flat.lower at hl
-    split at hl
-    · exact (Except.ok.inj hl).symm
-    · cases hl
-  let sim := ((Flat.lowerSim p ω κ hH D hD').comp
-    (Lin.linearize_sim fp p.memBytes D ω κ (Lin.lowerInBounds p fp hl hH D hD' κ ω))).comp
-    (L.sim κ D ω)
-  have hR0 : sim.R (L.init.choose, (Lin.measure fp.init, ())) (0 : Nat) Q.init :=
-    ⟨_, ⟨fp.init, show fp.init = (Flat.lowerProg p).init by rw [hfp], rfl,
-      Lin.rel_init fp p.memBytes, Flat.Reach.refl _⟩, L.init.choose_spec⟩
-  obtain ⟨μ, hμ0, hμ⟩ := sim.schedule hR0 (p.sem_neverStuck ω κ ω 0)
+  let sim := lockSim hH hl L hD' ω
+  obtain ⟨μ, hμ0, hμ⟩ := sim.schedule (lockSim_init hH hl L hD' ω) (p.sem_neverStuck ω κ ω 0)
   -- `Q`'s closed state after each reactor step has the source trace and is at a boundary
   have hQb : ∀ k, ∃ u, (Lin.sem κ D Q).run ω Q.init (μ (k + 1)) = some u ∧
       u.world.events = p.events ω k ∧ (u.world.halted = false → u.stack = [] ∧
@@ -249,11 +230,7 @@ theorem EntryCtx.steps {p : Program} {T : Part} {imps : List Export} {Q : Lin.Pr
     have hs' : s = k + 1 := by
       rw [Program.sem_run, Nat.zero_add] at hs; exact (Option.some.inj hs).symm
     subst hs'
-    refine ⟨u', hu', (sim.events_eq hR').symm, fun hh => ?_⟩
-    obtain ⟨u₀, ⟨tf, hRR, -, hrel⟩, hL⟩ := hR'
-    have hh₀ : u₀.world.halted = false := by rw [← L.world hL]; exact hh
-    obtain ⟨h1, h2⟩ := Sel.memBoundary hRR hrel.1 hh₀
-    exact L.boundary hL h1 h2
+    exact ⟨u', hu', (sim.events_eq hR').symm, lockSim_boundary hH hl L hD' ω hR'⟩
   have hLc : ∀ k, (Lin.sem κ D Q).clockAt ω Q.init (μ (k + 1)) ≤
       (Lin.sem κ D Q).clockAt ω Q.init (μ k) + p.stepSteps ω κ k := by
     intro k
@@ -417,7 +394,7 @@ theorem entryMachine : EntryMachine.Statement := by
 compiled in link order, and a last module `T` that holds it, which are a split of program `p`,
 linked by the linker into an ELF file, give a file with the conclusion of `compile_sound` for `p`.
 
-The hypotheses fall into four classes.
+The hypotheses fall into three classes.
 - Compiled code: `C` (what each compile ran and the facts of its code that `Part.Compiled` lists)
   and `ht`, `htop` (only `T` holds the entry function).
 - The split: `hsp`, the driver's check that the modules' functions, private copies included,
@@ -428,9 +405,7 @@ The hypotheses fall into four classes.
   objects `objs` assemble (`hfuns`, `hdata`, `hreg`), the entry symbol at `T`'s entry function
   (`hname`, `hmain`), a stack of at least the linked program's bound (`hsz`), the linker and
   the ELF writer's runs (`hA`, `hk`, `hw`), and the address `D` that the linker gives the data
-  region's symbol, which the modules' contracts name (`hD`).
-- Assumption: every call of an import that the entry module's open run makes from the program's
-  start lies in the callee's domain (`hcalls`, `TopCallsMeet`). -/
+  region's symbol, which the modules' contracts name (`hD`). -/
 theorem link_sound_compiled {p : Program} {ps : List Part} {T : Part} {o : Compile.Options}
     {A : Asm.Prog Millipede.X64.arch} {objs : List Obj} {entry : String} {sz : Nat} {img : Image}
     {bs : List UInt8} {D : UInt64}
@@ -453,10 +428,9 @@ theorem link_sound_compiled {p : Program} {ps : List Part} {T : Part} {o : Compi
     (hA : Asm.ObjectsOf Millipede.X64.asm A objs)
     (hk : Link.link (Link.Config.x64Linux entry sz) objs = .ok img)
     (hw : x64Linux.fmt.write img = .ok bs)
-    (hD : Link.defAddr (Link.layout (Link.Config.x64Linux entry sz) objs) objs Sel.memSym = some D)
-    (hcalls : TopCallsMeet ps T D) :
+    (hD : Link.defAddr (Link.layout (Link.Config.x64Linux entry sz) objs) objs Sel.memSym = some D) :
     SoundFor x64Linux p bs := by
-  have E := EntryLin.of_parts C ht htop ho hres hT hag hnd (link_bss_fits hA hk hreg hD) hsp hcalls
+  have E := EntryLin.of_parts C ht htop ho hres hT hag hnd (link_bss_fits hA hk hreg hD) hsp
   have hb := (SnocLink.of C ho hres hT hag hnd).openBound_le htop E.main
     (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem
   exact link_sound_entry C ht ho hres hT hag hfuns hdata hreg hmain hA hk hw hD

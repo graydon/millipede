@@ -321,6 +321,7 @@ public import Millipede.Link.ModuleLoad
 public import Millipede.Link.ModuleAbi
 public import Millipede.Link.ModuleFacts
 public import Millipede.Link.LinkShape
+public import Millipede.Link.LinkCalls
 public import Millipede.Link.LinkCompiled
 public import Millipede.Link.EntryRun
 public import Millipede.Link.EntryStart

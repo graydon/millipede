@@ -107,15 +107,15 @@ structure LinkFacts (ps : List Part) (T : Part) (o : Compile.Options)
 /-- The link theorem from source to executable. Let `p` be a safe source program and let the
 modules `ps`, followed by the module `T` that holds the entry function, be the modules that
 `compileModular` splits `p` into (`Mod.driverSplit`, which `compileModular` compiles), each compiled on its own. When they are linked into an
-x64 Linux ELF file with the facts `LinkFacts`, and every call of an import that the entry module's
-open run makes from the program's start lies in the callee's domain (`hcalls`), the file has the conclusion of `compile_sound` for `p`: it loads, never gets stuck, has `p`'s
+x64 Linux ELF file with the facts `LinkFacts`, the file has the conclusion of `compile_sound` for
+`p`: it loads, never gets stuck, has `p`'s
 trace, and keeps its stack and each reactor step's instructions within `p`'s bounds.
 
 The modules are a split of the optimised program (`Mod.driverSplit_spec`), so
 `link_sound_compiled` gives the conclusion for that program, and the optimiser's simulation
-carries it back to `p` (`SoundFor.of_sim`). The hypotheses `C`, `ht`, `htop` and `hcalls` are
-those of `link_sound_compiled`: the compiles of the modules are runs the link reads, not runs a
-single `compileModular` call performs, and `hcalls` is an assumption about the modules' code. -/
+carries it back to `p` (`SoundFor.of_sim`). The hypotheses `C`, `ht` and `htop` are those of
+`link_sound_compiled`: the compiles of the modules are runs the link reads, not runs a single
+`compileModular` call performs. -/
 theorem link_sound_source {o : Compile.Options} {modOf : String → String} {top : String}
     {extras : FnTable} {p : Program} {ps : List Part} {T : Part}
     {A : Asm.Prog Millipede.X64.arch} {objs : List Obj} {entry : String} {sz : Nat} {img : Image}
@@ -123,12 +123,11 @@ theorem link_sound_source {o : Compile.Options} {modOf : String → String} {top
     (hsplit : Mod.driverSplit o modOf top extras p x64Linux = .ok (srcsOf (ps ++ [T])))
     (hs : p.Safe)
     (C : ∀ P ∈ T :: ps, P.Compiled) (ht : ∀ P ∈ ps, P.s.top = none) (htop : T.s.top.isSome = true)
-    (L : LinkFacts ps T o A objs entry sz img bs D)
-    (hcalls : TopCallsMeet ps T D) :
+    (L : LinkFacts ps T o A objs entry sz img bs D) :
     SoundFor x64Linux p bs := by
   obtain ⟨q, hq, hsp⟩ := Mod.driverSplit_spec hsplit hs
   exact SoundFor.of_sim hq (link_sound_compiled C ht htop hsp L.options L.resolves L.topResolves
     L.sigsAgree L.exportsNodup L.funs L.data L.region L.entryName L.entryFn L.stack L.objects
-    L.link L.write L.regionAt hcalls)
+    L.link L.write L.regionAt)
 
 end Millipede.Comp.X64

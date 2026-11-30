@@ -32,24 +32,12 @@ a theorem proves it or when it is listed here.
   proved for a module compiled on its own (`Comp.X64.Part.calleesReturn`, `Comp.X64.Part.mainParity`)
   but not for a program compiled as a whole, so `rsp` alignment at its calls holds only through
   those hypotheses.
-- That modules compiled one at a time and linked give the statement of `compile_sound` with no
-  assumption about their code is not proved outright. `Comp.X64.link_sound_compiled`
-  (Millipede/Link/EntryTrace.lean) keeps the hypothesis `hcalls`, `Comp.X64.TopCallsMeet`
-  (Millipede/Link/LinkEntry.lean): every call of an import that the entry module's open run makes
-  from the program's start lies in the callee's domain. An export's contract covers only the entries
-  of its domain `Comp.X64.Part.Dom`, from which its open call, run with the program's data region,
-  ends while calling each of its own imports on that import's domain. The open run of an export that
-  reads through a reference parameter gets stuck when the pointer lies outside the region, so that
-  entry lies outside the domain, as Tests/ModuleReturns.lean shows of `sum2` in Tests/Sep/A.lean
-  with `Comp.X64.Part.not_dom_of_stuck` (Millipede/Link/ModuleReturns.lean), and a module's source in
-  table form may hold a loop that never exits. Discharging `hcalls` needs a proof that every call
-  reached in the linked program's closed run returns before the next reactor-step boundary, and an
-  induction over link order that carries each such call into its exporter's open run.
-  A module whose imports do not all resolve to exports of the modules before it, or that imports a
+- A module whose imports do not all resolve to exports of the modules before it, or that imports a
   function returning more than two words or whose entry its module's potentials do not certify,
-  which `moduleOf` does not export, is outside it. The
-  link leaves out the objects of functions that the entry does not reach, so applying `link_sound`
-  to the modules also needs `moduleOf` restricted to the functions the link keeps.
+  which `moduleOf` does not export, is outside `Comp.X64.link_sound_compiled`
+  (Millipede/Link/EntryTrace.lean). The link leaves out the objects of functions that the entry
+  does not reach, so applying `link_sound` to the modules also needs `moduleOf` restricted to the
+  functions the link keeps.
 
 ## Still refused by `compile` (open)
 

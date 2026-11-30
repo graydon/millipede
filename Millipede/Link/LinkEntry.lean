@@ -1,7 +1,7 @@
 module
 
 public import Millipede.Link.LinkLayout
-public import Millipede.Link.EntryStack
+public import Millipede.Link.LinkCalls
 public import Millipede.Object.Renumber
 
 @[expose] public section
@@ -200,22 +200,13 @@ theorem linkMods_last (D : UInt64) (M : Nat) (ps : List Part) (T : Part) :
   rw [linkMods_get, show (ps ++ [T])[ps.length]? = some T by simp]
   simp [topImps, List.take_left']
 
-/-- Every call of an import that the open run of the last module `T` of a link of modules `ps`
-makes from its view's initial state, with the link's data region at `D`, meets the import's
-precondition, which for an export of another module is its domain (proof-only). This is what the
-link still assumes of the modules' code: from the program's start, each export is called only on
-entries from which its open call ends and calls its own imports on their domains. -/
-def TopCallsMeet (ps : List Part) (T : Part) (D : UInt64) : Prop :=
-  ∀ ω : Oracle, CallsMeet Millipede.X64.κ D
-    (T.viewM (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem)
-    ((topImps D (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem ps T).map (Export.imp T.k)) ω
-    (T.viewM (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem).init
-
 /-- The Lin side of a link of modules `ps` compiled one at a time and a last module `T` that holds
 the entry function, which are a split of program `p`: `EntryLin` holds of `T` with the contracts
 it imports, in the program the modules make together after allocation. The hypotheses are those
-of `link_sound_entry` on the compiled modules, the split, the distinct exported names that the
-linker checks, and `TopCallsMeet`. -/
+of `link_sound_entry` on the compiled modules, the split, and the distinct exported names that the
+linker checks. Every call of an import that `T`'s open run makes lies in the callee's domain by
+`Layout.callsMeet`, because `Q`'s closed run, which refines the source program, reaches a
+reactor-step boundary after every call (`lock_boundaries`). -/
 theorem EntryLin.of_parts {p : Program} {ps : List Part} {T : Part} {o : Compile.Options}
     {D : UInt64}
     (C : ∀ P ∈ T :: ps, P.Compiled) (ht : ∀ P ∈ ps, P.s.top = none) (htop : T.s.top.isSome = true)
@@ -225,8 +216,7 @@ theorem EntryLin.of_parts {p : Program} {ps : List Part} {T : Part} {o : Compile
       [] ps, e.name = sg.name) (hag : SigsAgree (T :: ps))
     (hnd : (((outsOf (ps ++ [T])).flatMap (·.exports)).map (·.name)).Nodup)
     (hDM : D.toNat + (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem < 2 ^ 64)
-    (hsp : SplitOf p (srcsOf (ps ++ [T])))
-    (hcalls : TopCallsMeet ps T D) :
+    (hsp : SplitOf p (srcsOf (ps ++ [T]))) :
     EntryLin p T (topImps D (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem ps T)
       (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))) (linkRen (srcsOf (ps ++ [T])) ps.length) D := by
   obtain ⟨C', ho', hag', hres', R, L⟩ := SnocLink.of C ho hres hT hag hnd
@@ -249,16 +239,27 @@ theorem EntryLin.of_parts {p : Program} {ps : List Part} {T : Part} {o : Compile
   obtain ⟨fp, ρ, cov, hl, hR, hin⟩ := hsp.lower
   have L1 := (hR.lockBack hin hsp.wf).lock
   obtain ⟨L2⟩ := R.lock (R.main_lt (s := T.s) (by simp) htop)
+  have LQ := L1.trans L2
+  -- every call of an import in `T`'s open run lies in the callee's domain
+  have hcalls : ∀ ω : Oracle, CallsMeet Millipede.X64.κ D
+      (T.viewM (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem)
+      ((topImps D (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem ps T).map (Export.imp T.k)) ω
+      (linEntry (T.base + T.s.fns.length) Flat.Frame.zero (fun _ => 0) World.init) := fun ω =>
+    L.callsMeet hk hok htm hI (L.expsMeet hk hok ω ps.length (by simp [linkMods]))
+      (Nat.le_add_right _ _) (CallsEnd.of_boundaries fun N => by
+        rw [hmain]
+        exact lock_boundaries hsp.checks hsp.safe hl LQ hR.mem.symm hDM ω N)
   have hO := fun (ω : Oracle) =>
     L.entry_open hk hok htm (C T List.mem_cons_self).run htop hI ω Flat.Frame.zero (fun _ => 0)
-      World.init (by rw [← Part.view_init (C T List.mem_cons_self).run htop]; exact hcalls ω)
+      World.init (hcalls ω)
   refine ⟨hsp.checks, hsp.safe, ⟨fp, hl, ⟨?_⟩⟩, C T List.mem_cons_self, htop, hI, hshape,
-    hR.mem.symm, hmain, hcalls, fun ω => (hO ω).1, fun ω => ?_, fun ω n s hn => ?_⟩
+    hR.mem.symm, hmain, fun ω => by rw [Part.view_init (C T List.mem_cons_self).run htop]; exact hcalls ω,
+    fun ω => (hO ω).1, fun ω => ?_, fun ω n s hn => ?_⟩
   · show RegAlloc.Lock _ { (combined (srcsOf (ps ++ [T]))).1 with
       funs := (renumber (srcsOf (ps ++ [T])) ((pssOf (ps ++ [T])).map (·.p))).1 }
       (Compile.x64K T.o) (Compile.x64C T.o)
     rw [ho T List.mem_cons_self]
-    exact L1.trans L2
+    exact LQ
   · have hQ : (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).init =
         linEntry (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).main Flat.Frame.zero (fun _ => 0)
           World.init := rfl
