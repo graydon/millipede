@@ -535,7 +535,7 @@ theorem msound_borrowShr_of {Γ : List Ty} {t u v : Ty} (p : Place Γ t) (body :
         (s₀.ext = none ∨ body.VSafe 0 .none = true))
     (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
     MSoundAt κ ω (.borrowShr p body k) := by
-  refine .intro fun tm L W ρ S n d bp env kk f h w c H => ?_
+  refine fun tm L W ρ S n d bp env kk f h w c H => ?_
   have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above
   simp only [lowerM, hW]
   simp only [Exp.memNeed, hW] at hb hbL
@@ -690,7 +690,7 @@ theorem msound_borrowMut_of {Γ : List Ty} {t u v : Ty} (p : Place Γ t)
           MEnvRel m bp (p.set env (body.exec ω .nil κ .nil .split (.cons (p.get env) env) w).val.2) ρ S)
     (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
     MSoundAt κ ω (.borrowMut p body k) := by
-  refine .intro fun tm L W ρ S n d bp env kk f h w c H => ?_
+  refine fun tm L W ρ S n d bp env kk f h w c H => ?_
   have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above
   simp only [lowerM, hW]
   simp only [Exp.memNeed, hW] at hb hbL

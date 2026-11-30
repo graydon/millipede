@@ -193,7 +193,7 @@ theorem placeCheck_cb {Γ : List Ty} {t : Ty} (p : Place Γ t) (ρ : List Loc) :
   simp [restCode, Stmt.callBytes]
 
 @[simp] theorem extArgs_cb {Γ : List Ty} {ps : List ExtParam} (args : EArgs Γ ps) (ρ : List Loc)
-    (x : Nat) : Stmt.callBytes φ (extArgs args ρ x).1 = 0 := by
+    (x : Nat) : Stmt.callBytes φ (extArgs args ρ x).code = 0 := by
   induction args generalizing x
   case bufIn b _ ih => cases b <;> simp_all [extArgs, extArgs.sliceArg, Stmt.callBytes]
   all_goals simp_all [extArgs, extArgs.sliceArg, Stmt.callBytes]
@@ -871,7 +871,7 @@ end
 when the argument slots `x … x + wordCount - 1` are. -/
 theorem extArgs_within {Γ : List Ty} {ps : List ExtParam} (args : EArgs Γ ps) {ρ : List Loc}
     {m : Nat} (hm : FR ≤ m) (hρ : SlotsBelow ρ m) (x : Nat) (h : x + args.wordCount ≤ FR) :
-    withinB (extArgs args ρ x).1 m = true ∧ ∀ a ∈ (extArgs args ρ x).2, extArgBelow FR a = true := by
+    withinB (extArgs args ρ x).code m = true ∧ ∀ a ∈ (extArgs args ρ x).record, extArgBelow FR a = true := by
   have hr := regs_lt hm
   induction args generalizing x
   case bufIn b _ ih =>
@@ -940,8 +940,8 @@ theorem ext_within {Γ : List Ty} {ps : List ExtParam} (args : EArgs Γ ps) {ρ 
     {m : Nat} (hm : FR ≤ m) (hρ : SlotsBelow ρ m)
     (sym : String) (nr : Bool) (cs : Option Nat) (h : REXT + args.wordCount ≤ FR) (x : Nat)
     (hx : x < m) :
-    withinB (extArgs args ρ REXT).1 m = true ∧
-    withinB (.ext sym nr x (extArgs args ρ REXT).2 cs) m = true := by
+    withinB (extArgs args ρ REXT).code m = true ∧
+    withinB (.ext sym nr x (extArgs args ρ REXT).record cs) m = true := by
   obtain ⟨h1, h2⟩ := extArgs_within args hm hρ REXT h
   refine ⟨h1, ?_⟩
   simp only [withinB, List.all_eq_true, Bool.and_eq_true, decide_eq_true_eq]

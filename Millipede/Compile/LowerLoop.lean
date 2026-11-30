@@ -1322,7 +1322,7 @@ theorem msound_loop {Γ ts : List Ty} {s u : Ty} (N : Nat) (cs : Carry Γ ts) (i
     (k : Exp [] (s :: Γ) u) (hN : N < UInt64.size) (hd : cs.distinct = true)
     (hCb : body.Conf (loopTl s cs) = true) (ihc : MSoundAt κ ω c) (ihb : MSoundAt κ ω body)
     (ihk : MSoundAt κ ω k) : MSoundAt κ ω (.loop N cs init c body k) := by
-  refine .intro fun tm L W ρ S n d bp env kk f h w clk H => ?_
+  refine fun tm L W ρ S n d bp env kk f h w clk H => ?_
   have hl := H.lay
   have hb := H.size; have hbL := H.room
   have hlo := H.lo; have hab := H.above; simp only [Exp.memNeed] at hb hbL

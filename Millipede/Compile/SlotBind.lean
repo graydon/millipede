@@ -722,28 +722,29 @@ def lowerMA : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → SBT → Tl → Lis
   | _, _, .callB (ps := ps) (r := r) name body args, _, tm, ρ, _, n, d =>
     -- word parameters go in the callee's frame slots `FR, …, FR + q - 1`, the others in its region at
     -- the watermark
-    let P := ctxSize ps
-    let ρc := paramLocs body.wordParam ps 0 0
-    let q := slotsIn ρc
+    let callee : CalleeFrame := callFrame body
+    let q := slotsIn callee.paramLocs
     .seq (.tick (.call (ctxWords ps + width r)))
       (.seq (argsPass body.wordParam args ρ n 0)
       (.seq (.bin .add RX (.slot BP) (.imm (UInt64.ofNat n)))
-      (if body.Conf (.word (FR + q)) then
-        -- a result of slot-resident type is returned as words: the callee computes it into its slots from
-        -- `FR + q`, and the return writes them to the destination slots, or to the scratch slots from
-        -- `REXT` before they are stored
-        .seq (.call name (FR + q + max r.slotN body.slotNeed) (P + r.size + body.memNeed)
-            (lowerMA body body.sbt (.word (FR + q)) ρc q (P + r.size) P) (retSlots (FR + q) r.slotN)
+      (if body.Conf (.word callee.firstFree) then
+        -- a result of slot-resident type is returned as words: the callee computes it into its
+        -- slots from `callee.firstFree`, and the return writes them to the destination slots, or to
+        -- the scratch slots from `REXT` before they are stored
+        .seq (.call name (callee.firstFree + max r.slotN body.slotNeed) callee.memBytes
+            (lowerMA body body.sbt (.word callee.firstFree) callee.paramLocs q
+              (callee.paramBytes + r.size) callee.paramBytes) (retSlots callee.firstFree r.slotN)
             (callOps body.wordParam ps) (match tm with | .word k => k | _ => REXT))
           (match tm with
            | .word _ => .skip
            | _ => stSlots (scalarWidth r.size) (.slot BP) d REXT r.slotN)
       else
-        .seq (.call name (FR + q + body.slotNeed) (P + r.size + body.memNeed)
-            (lowerMA body body.sbt .none ρc q (P + r.size) P) [] (callOps body.wordParam ps) 0)
+        .seq (.call name (callee.firstFree + body.slotNeed) callee.memBytes
+            (lowerMA body body.sbt .none callee.paramLocs q (callee.paramBytes + r.size)
+              callee.paramBytes) [] (callOps body.wordParam ps) 0)
           (match tm with
-           | .word k => ldSlots (scalarWidth r.size) k (.slot BP) (n + P) r.slotN
-           | _ => copyM (n + P) d r.size))))
+           | .word k => ldSlots (scalarWidth r.size) k (.slot BP) (n + callee.paramBytes) r.slotN
+           | _ => copyM (n + callee.paramBytes) d r.size))))
   | _, _, .ok (ε := ε) (α := α) a, _, tm, ρ, _, _, d =>
     .seq (.tick (.ctor (width (.result ε α)))) (resultCode ε α a 1 tm ρ d)
   | _, _, .err (ε := ε) (α := α) a, _, tm, ρ, _, _, d =>
@@ -773,20 +774,20 @@ def lowerMA : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → SBT → Tl → Lis
         (memArm (an.b 0) ε (FR + sρ) BP (ls + po) n'
           fun l => lowerMA eE (an.c 0) tm.up (l :: ρ) (Loc.nw (l) + sρ) (n' + ε.size) d))))
   | _, _, .ext sig args, _, tm, ρ, _, _, d =>
-    let r := extArgs args ρ REXT
-    .seq (.tick (.ext args.depth args.slices)) (.seq r.1
+    let out := extArgs args ρ REXT
+    .seq (.tick (.ext args.depth args.slices)) (.seq out.code
       (match tm with
-       | .word k => .seq (.ext sig.sym sig.noreturn k r.2 sig.flatC) .skip
-       | _ => .seq (.ext sig.sym sig.noreturn RX r.2 sig.flatC) (.store .w64 (.slot BP) (UInt64.ofNat d) (.slot RX))))
+       | .word k => .seq (.ext sig.sym sig.noreturn k out.record sig.flatC) .skip
+       | _ => .seq (.ext sig.sym sig.noreturn RX out.record sig.flatC) (.store .w64 (.slot BP) (UInt64.ofNat d) (.slot RX))))
   | _, _, .extMut sig args k, an, tm, ρ, sρ, n, d =>
     -- the result word goes to `n`, the continuation's variable, or to its frame slot; the slice is
     -- written in place
-    let r := extArgs args ρ REXT
-    .seq (.tick (.ext args.depth args.slices)) (.seq r.1
+    let out := extArgs args ρ REXT
+    .seq (.tick (.ext args.depth args.slices)) (.seq out.code
       (if an.b 0 then
-        .seq (.ext sig.sym sig.noreturn (FR + sρ) r.2 sig.flatC)
+        .seq (.ext sig.sym sig.noreturn (FR + sρ) out.record sig.flatC)
           (lowerMA k (an.c 0) tm.up (.slot n (FR + sρ) 1 :: ρ) (Loc.nw (.slot n (FR + sρ) 1) + sρ) (n + 8) d)
-      else .seq (.ext sig.sym sig.noreturn RX r.2 sig.flatC)
+      else .seq (.ext sig.sym sig.noreturn RX out.record sig.flatC)
         (.seq (.store .w64 (.slot BP) (UInt64.ofNat n) (.slot RX))
           (lowerMA k (an.c 0) tm.up (.own n :: ρ) (Loc.nw (.own n) + sρ) (n + 8) d))))
   | _, _, .mk (ps := ps) (t := t) c args, _, tm, ρ, _, _, d =>
@@ -868,13 +869,14 @@ def lowerMA : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → SBT → Tl → Lis
       (.seq (lowerMA body (an.c 0) (borrowTl u t) (p.bindLoc ρ n :: ρ) (Loc.nw (p.bindLoc ρ n) + sρ) (n + p.slotW + u.size) (n + p.slotW))
         (lowerMA k (an.c 1) tm.up (.own (n + p.slotW) :: ρ) (Loc.nw (.own (n + p.slotW)) + sρ) (n + p.slotW + u.size) d)))
   | _, _, .callRefB (ps := ps) (r := r) name _ body args k, an, tm, ρ, sρ, n, d =>
-    let cs := callConv body args
-    let P := args.frame cs
+    let callee : CalleeFrame := callRefFrame body args
+    let P := callee.paramBytes
     .seq (.tick (.callR args.depth args.refs args.ownWords))
-      (.seq (rargsPass (args.wp body) args cs ρ n)
+      (.seq (rargsPass (args.wp body) args (callConv body args) ρ n)
       (.seq (.bin .add RX (.slot BP) (.imm (UInt64.ofNat n)))
-      (.seq (.call name (FR + slotsIn (rlocs body args) + body.slotNeed) (P + r.size + body.memNeed)
-          (lowerMA body body.sbt (callTl r args) (rlocs body args) (slotsIn (rlocs body args)) (P + r.size) P) []
+      (.seq (.call name (callee.firstFree + body.slotNeed) callee.memBytes
+          (lowerMA body body.sbt (callTl r args) callee.paramLocs (slotsIn callee.paramLocs)
+            (P + r.size) P) []
           (callOps (args.wp body) ps) 0)
         (lowerMA k (an.c 0) tm.up (.own (n + P) :: ρ) (Loc.nw (.own (n + P)) + sρ) (n + P + r.size) d))))
   | _, _, .guard g, _, _, ρ, _, _, d => .seq (.tick (.mem g.depth 0)) (guardCode g ρ d)

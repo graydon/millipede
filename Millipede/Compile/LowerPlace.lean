@@ -1476,7 +1476,7 @@ theorem msound_read_field {Γ : List Ty} {t : Ty} (p : Place Γ t) {K nw : Nat} 
 /-- `read p` copies the place to the destination. -/
 theorem msound_read {Γ : List Ty} {t : Ty} (p : Place Γ t) (hc : p.contig = true) :
     MSoundAt κ ω (.read p) := by
-  refine .intro fun tm L W ρ S n d bp env k f h w c H => ?_
+  refine fun tm L W ρ S n d bp env k f h w c H => ?_
   cases hsf : p.slotField ρ with
   | some Kn => exact msound_read_field p hsf H
   | none =>
@@ -1702,7 +1702,7 @@ theorem assignW_direct {Γ : List Ty} {t : Ty} (p : Place Γ t) (a : Atom Γ t) 
 /-- `p := a; k` writes the atom over the place, through a temporary when the atom is in memory, and continues. -/
 theorem msound_assign {Γ : List Ty} {t u : Ty} (p : Place Γ t) (a : Atom Γ t) (k : Exp [] Γ u)
     (hc : p.contig = true) (ih : MSoundAt κ ω k) : MSoundAt κ ω (.assign p a k) := by
-  refine .intro fun tm L W ρ S n d bp env kk f h w c H => ?_
+  refine fun tm L W ρ S n d bp env kk f h w c H => ?_
   cases hso : p.slotOf ρ with
   | some x =>
     obtain ⟨m, rfl, hx⟩ := Place.slotOf_some hso

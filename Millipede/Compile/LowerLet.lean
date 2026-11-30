@@ -94,7 +94,7 @@ theorem msim_slotInit {Γ : List Ty} {s β : Ty} (e₁ : Exp [] Γ s) (ih₁ : M
 for a slot-resident binder, its frame slots, and then the body under the binder. -/
 theorem msound_let {Γ : List Ty} {s t : Ty} (e₁ : Exp [] Γ s) (e₂ : Exp [] (s :: Γ) t)
     (ih₁ : MSoundAt κ ω e₁) (ih₂ : MSoundAt κ ω e₂) : MSoundAt κ ω (.let_ e₁ e₂) := by
-  refine .intro fun tm L W ρ S n d bp env k f h w c H => ?_
+  refine fun tm L W ρ S n d bp env k f h w c H => ?_
   have hb := H.size; have hbL := H.room
   have hlo := H.lo; have hab := H.above; have hdn := H.dn; have hs := H.safe
   simp only [Exp.memNeed] at hb hbL

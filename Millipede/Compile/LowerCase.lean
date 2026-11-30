@@ -230,7 +230,7 @@ rest, and runs the arm. -/
 theorem msound_case {Γ : List Ty} {t p q u : Ty} (s : Atom Γ t) (sp : Split t p q)
     (eP : Exp [] (p :: Γ) u) (eQ : Exp [] (q :: Γ) u) (ihP : MSoundAt κ ω eP) (ihQ : MSoundAt κ ω eQ) :
     MSoundAt κ ω (.case s sp eP eQ) := by
-  refine .intro fun tm L W ρ S n d bp env k f h w c H => ?_
+  refine fun tm L W ρ S n d bp env k f h w c H => ?_
   cases hso : s.slotOf ρ with
   | some K => exact case_slot s sp eP eQ ihP ihQ H hso
   | none =>

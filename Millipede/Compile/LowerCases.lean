@@ -779,7 +779,7 @@ theorem _root_.Millipede.Ty.slotTy_of_bind {Γ : List Ty} {s t : Ty} {e : Exp []
 /-- An atom is copied to the destination, or in tail mode `whole x` it is the variable `x` itself,
 which is already in place. -/
 theorem msound_atom {Γ : List Ty} {t : Ty} (a : Atom Γ t) : MSoundAt κ ω (.atom a) := by
-  refine .intro fun tm L W ρ S n d bp env k f h w c H => ?_
+  refine fun tm L W ρ S n d bp env k f h w c H => ?_
   have hb := H.size; have hbL := H.room
   have hlo := H.lo; have hab := H.above; have hdn := H.dn; have hd := H.away
   simp only [Exp.memNeed] at hb hbL
@@ -836,7 +836,7 @@ theorem MSoundAt.leafW {Γ : List Ty} {t : Ty} {e : Exp [] Γ t}
         (Prot bp n d 0 Γ S W) (e.exec ω .nil κ .nil .copy env w) (SProt ρ W))
     (hleaf : ∀ x f0 cs, e.Conf (.whole x) = false ∧ e.Conf (.split f0 cs) = false := by
       intro x f0 cs; exact ⟨rfl, rfl⟩) : MSoundAt κ ω e :=
-  .intro fun tm L W ρ S n d bp env k f h w c Hm => by
+  fun tm L W ρ S n d bp env k f h w c Hm => by
     cases tm with
     | none => exact H L W ρ S n d bp env k f h w c Hm
     | word K => exact HW K L W ρ S n d bp env k f h w c Hm
@@ -852,7 +852,7 @@ theorem MSoundAt.leaf {Γ : List Ty} {t : Ty} {e : Exp [] Γ t}
         (Prot bp n d t.size Γ S W) (e.exec ω .nil κ .nil .copy env w) (SProt ρ W))
     (hleaf : ∀ tm', tm' ≠ Tl.none → e.Conf tm' = false := by
       intro tm' h'; cases tm' <;> first | rfl | exact absurd rfl h') : MSoundAt κ ω e :=
-  .intro fun tm L W ρ S n d bp env k f h w c Hm => by
+  fun tm L W ρ S n d bp env k f h w c Hm => by
     obtain rfl := conf_leaf Hm.conf hleaf; exact H L W ρ S n d bp env k f h w c Hm
 
 section
@@ -982,7 +982,7 @@ theorem MHyp.ite {Γ : List Ty} {t : Ty} {cnd : Atom Γ .bool} {e₁ e₂ : Exp 
 /-- An `if` loads its condition into `RT` and then runs the branch it selects. -/
 theorem msound_ite {Γ : List Ty} {t : Ty} (cnd : Atom Γ .bool) (e₁ e₂ : Exp [] Γ t)
     (ih₁ : MSoundAt κ ω e₁) (ih₂ : MSoundAt κ ω e₂) : MSoundAt κ ω (.ite cnd e₁ e₂) := by
-  refine .intro fun tm L W ρ S n d bp env k f h w c H => ?_
+  refine fun tm L W ρ S n d bp env k f h w c H => ?_
   have hr := atomWord_bool (κ := κ) (ω := ω) (L := L) cnd RT H.bpOk H.envRel H.sl.rel H.lay
     (cnd.noHole fun i H' h' => (H.hole i H' h').1) H.nL H.nU H.above
   have hfc : (f.set RT (bword (cnd.denote env))) BP = UInt64.ofNat bp := by
@@ -2014,7 +2014,7 @@ slot-resident scrutinee is tested and taken apart in its frame slots. -/
 theorem msound_match {Γ : List Ty} {ε α t : Ty} (s : Atom Γ (.result ε α)) (eE : Exp [] (ε :: Γ) t)
     (eO : Exp [] (α :: Γ) t) (ihE : MSoundAt κ ω eE) (ihO : MSoundAt κ ω eO) :
     MSoundAt κ ω (.match_ s eE eO) := by
-  refine .intro fun tm L W ρ S n d bp env k f h w c H => ?_
+  refine fun tm L W ρ S n d bp env k f h w c H => ?_
   cases hso : s.slotOf ρ with
   | some K => exact match_slot s eE eO ihE ihO H hso
   | none =>

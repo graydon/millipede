@@ -367,7 +367,7 @@ elements and continues. -/
 theorem msound_assign_pair2 {Γ : List Ty} {t : Ty} {N : Nat} {u : Ty} [Inhabited t.carrier]
     (p : Place Γ (.arr t N)) (i j : Atom Γ .usize) (a : Atom Γ (.pair t t)) (k : Exp [] Γ u)
     (hc : p.contig = true) (ih : MSoundAt κ ω k) : MSoundAt κ ω (.assign (.pair2 p i j) a k) := by
-  refine .intro fun tm L W ρ S n d bp env kk f h w c H => ?_
+  refine fun tm L W ρ S n d bp env kk f h w c H => ?_
   have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above
   simp only [Exp.memNeed] at hb hbL
   have hmt := Nat.le_max_left (Ty.pair t t).size k.memNeed

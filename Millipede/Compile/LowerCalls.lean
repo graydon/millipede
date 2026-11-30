@@ -854,7 +854,7 @@ tag byte. In a tail mode it writes only the first argument, because the others a
 references. -/
 theorem msound_mk {Γ ps : List Ty} {t : Ty} (c : Ctor ps t) (args : Args Γ ps) :
     MSoundAt κ ω (.mk c args) := by
-  refine .intro fun tm L W ρ S n d bp env k f h w cl H => ?_
+  refine fun tm L W ρ S n d bp env k f h w cl H => ?_
   have hC := H.conf; have hdn := H.dn; have hd := H.away; have hb := H.nU; have hbL := H.nL; have hab := H.above
   obtain ⟨hpl, hpw, htag1, hbuild⟩ := H.lawful
   have hnh := Args.noHole args fun i H' h' => H.hole i H' h'
@@ -1180,7 +1180,7 @@ theorem conf_k {Γ : List Ty} {t u : Ty} {e : Exp [] Γ t} {k : Exp [] Γ u} {tm
 theorem msound_put {Γ : List Ty} {t : Ty} {n' : Nat} {u : Ty} (p : Place Γ (.slots t n'))
     (i : Atom Γ .usize) (a : Atom Γ t) (k : Exp [] Γ u) (hc : p.contig = true) (ih : MSoundAt κ ω k) :
     MSoundAt κ ω (.put p i a k) := by
-  refine .intro fun tm L W ρ S n d bp env kk f h w c H => ?_
+  refine fun tm L W ρ S n d bp env kk f h w c H => ?_
   have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above
   simp only [Exp.memNeed] at hb hbL
   have A : SubOk (.put p i a k) k tm W :=
@@ -1250,7 +1250,7 @@ theorem msound_put {Γ : List Ty} {t : Ty} {n' : Nat} {u : Ty} (p : Place Γ (.s
 theorem msound_take {Γ : List Ty} {t : Ty} {n' : Nat} {u : Ty} [Inhabited t.carrier]
     (p : Place Γ (.slots t n')) (i : Atom Γ .usize) (k : Exp [] (t :: Γ) u) (hc : p.contig = true)
     (ih : MSoundAt κ ω k) : MSoundAt κ ω (.take p i k) := by
-  refine .intro fun tm L W ρ S n d bp env kk f h w c H => ?_
+  refine fun tm L W ρ S n d bp env kk f h w c H => ?_
   have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above
   simp only [Exp.memNeed] at hb hbL
   have A : ArmOk (.take p i k) k tm W :=

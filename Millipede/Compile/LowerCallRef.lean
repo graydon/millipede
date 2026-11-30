@@ -2115,7 +2115,7 @@ theorem msound_callRef {Γ ps os : List Ty} {r u : Ty} (name : String) (req : En
     (hCb : body.Conf (callTl r args) = true)
     (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
     MSoundAt κ ω (.callRefB name req body args k) := by
-  refine .intro fun tm L W ρ S n d bp env kk f h w c H => ?_
+  refine fun tm L W ρ S n d bp env kk f h w c H => ?_
   have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above
   simp only [Exp.memNeed] at hb hbL
   have hmb := Nat.le_max_left body.memNeed k.memNeed

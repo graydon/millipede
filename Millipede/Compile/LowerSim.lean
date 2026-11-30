@@ -197,44 +197,61 @@ structure SlotHyp {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (tm : Tl) (ρ : List
   rel : FEnvRel f env ρ S
   na : ∀ i, (ρ.getD i default).isSlot = true → e.noAddr i = true ∧ i ∉ tm.vars
 
-/-- The refinement property of a term under the memory lowering, in every tail mode it conforms to.
-From any state whose frame holds the base pointer and whose memory represents the environment,
-under the hypotheses on layout, restraint, lawfulness, borrows, safety and the address space, and
-with every slice view used only through its elements, the lowered code simulates `exec`. -/
-def MSoundAt (κ : CostModel) (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) : Prop :=
-  ∀ (tm : Tl) (L : Span) (W : List Bool) (ρ : List Loc) (S : List SI) (n d bp : Nat) (env : Env Γ)
-    (k : List Kont) (f : Frame) (h : Heap) (w : World) (c : Nat),
-    e.Conf tm = true → tm.Ok W ρ → e.Restr W → e.Lawful → e.Frozen → HoleAv e S →
-    Lay bp n Γ ρ S W → d + tm.dsz t ≤ n → Away bp d (tm.dsz t) Γ ρ S →
-    bp + n + e.memNeed ≤ UInt64.size → f BP = UInt64.ofNat bp → MEnvRel h bp env ρ S →
-    e.safe ω .nil env w → w.halted = false → bp + n + e.memNeed ≤ L.hi →
-    VS S (e.VSafe · tm) → SlotHyp e tm ρ S env f → L.lo ≤ bp → Above L.lo S →
-    MSim κ ω L ⟨lowerM e tm ρ n d, k, f, h, w, c⟩ k (TQ tm bp d ρ S t)
-      (Prot bp n d (tm.dsz t) Γ S W) (e.exec ω .nil κ .nil tm.hb env w) (SProt ρ W)
-
-/-- The hypotheses of `MSoundAt` for `e`, as named fields. -/
+/-- The hypotheses under which the lowered code of `e` simulates `exec`: the term conforms to its
+tail mode and obeys restraint, lawfulness, borrows and safety, the frame's layout and the
+destination fit below the watermark and inside the span, and the frame and memory represent the
+environment. This is proof-only evidence: every field is a fact about one point of a run. -/
 structure MHyp (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (tm : Tl) (L : Span)
     (W : List Bool) (ρ : List Loc) (S : List SI) (n d bp : Nat) (env : Env Γ) (f : Frame)
     (h : Heap) (w : World) : Prop where
+  /-- the term can produce its value in tail mode `tm` -/
   conf : e.Conf tm = true
+  /-- the tail mode fits the context: its in-place variables are writable, its word destination free -/
   tmOk : tm.Ok W ρ
+  /-- the term writes only writable variables -/
   restr : e.Restr W
+  /-- the term's building blocks are lawful -/
   lawful : e.Lawful
+  /-- the term obeys the borrow rules -/
   frozen : e.Frozen
+  /-- every access of the term avoids every variable's hole -/
   hole : HoleAv e S
+  /-- the variables' storage obeys the layout invariant below the watermark `n` -/
   lay : Lay bp n Γ ρ S W
+  /-- the destination lies below the watermark -/
   dn : d + tm.dsz t ≤ n
+  /-- the destination overlaps no variable's storage -/
   away : Away bp d (tm.dsz t) Γ ρ S
+  /-- the frame and the memory the term needs above it do not wrap around `2^64` -/
   size : bp + n + e.memNeed ≤ UInt64.size
+  /-- slot `BP` holds the frame base -/
   bpOk : f BP = UInt64.ofNat bp
+  /-- memory represents the values of the variables that live in memory -/
   envRel : MEnvRel h bp env ρ S
+  /-- the term is safe in this environment and world -/
   safe : e.safe ω .nil env w
+  /-- the program has not halted -/
   run : w.halted = false
+  /-- the frame and the memory the term needs above it end inside the span -/
   room : bp + n + e.memNeed ≤ L.hi
+  /-- every slice view is used only through its elements -/
   vs : VS S (e.VSafe · tm)
+  /-- the frame slots represent the slot-resident variables, which the term never addresses -/
   sl : SlotHyp e tm ρ S env f
+  /-- the frame starts inside the span -/
   lo : L.lo ≤ bp
+  /-- every variable's storage starts at or above the span's start -/
   above : Above L.lo S
+
+/-- The refinement property of a term under the memory lowering, in every tail mode it conforms to:
+from any state whose frame and memory satisfy the hypotheses `MHyp`, the lowered code simulates
+`exec`, with every slice view used only through its elements. -/
+def MSoundAt (κ : CostModel) (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) : Prop :=
+  ∀ (tm : Tl) (L : Span) (W : List Bool) (ρ : List Loc) (S : List SI) (n d bp : Nat) (env : Env Γ)
+    (k : List Kont) (f : Frame) (h : Heap) (w : World) (c : Nat),
+    MHyp ω e tm L W ρ S n d bp env f h w →
+    MSim κ ω L ⟨lowerM e tm ρ n d, k, f, h, w, c⟩ k (TQ tm bp d ρ S t)
+      (Prot bp n d (tm.dsz t) Γ S W) (e.exec ω .nil κ .nil tm.hb env w) (SProt ρ W)
 
 /-- The static facts about a term `k` in the same context as a term `e₀`, which `e₀`'s hypotheses
 pass on to `k` when `k` runs in `e₀`'s place. The term `k` conforms to `e₀`'s tail mode, avoids
@@ -267,29 +284,6 @@ structure ArmOk {Γ : List Ty} {s u : Ty} (e₀ : Exp [] Γ u) (k : Exp [] (s ::
   noAddr : ∀ i, e₀.noAddr i = true → k.noAddr (i + 1) = true := by
     intro i h; simp only [Exp.noAddr, Bool.and_eq_true] at h; simp_all
 
-theorem msoundAt_iff {κ : CostModel} {ω : Oracle} {Γ : List Ty} {t : Ty} {e : Exp [] Γ t} :
-    MSoundAt κ ω e ↔ ∀ (tm : Tl) (L : Span) (W : List Bool) (ρ : List Loc) (S : List SI)
-      (n d bp : Nat) (env : Env Γ) (k : List Kont) (f : Frame) (h : Heap) (w : World) (c : Nat),
-      MHyp ω e tm L W ρ S n d bp env f h w →
-      MSim κ ω L ⟨lowerM e tm ρ n d, k, f, h, w, c⟩ k (TQ tm bp d ρ S t)
-        (Prot bp n d (tm.dsz t) Γ S W) (e.exec ω .nil κ .nil tm.hb env w) (SProt ρ W) :=
-  ⟨fun H _ _ _ _ _ _ _ _ _ _ _ _ _ _ x =>
-    H _ _ _ _ _ _ _ _ _ _ _ _ _ _ x.1 x.2 x.3 x.4 x.5 x.6 x.7 x.8 x.9 x.10 x.11 x.12 x.13 x.14 x.15 x.16
-      x.17 x.18 x.19,
-   fun H _ _ _ _ _ _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 h17 h18
-      h19 =>
-    H _ _ _ _ _ _ _ _ _ _ _ _ _ _ ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16,
-      h17, h18, h19⟩⟩
-
-/-- Prove `MSoundAt` from the bundled hypotheses. -/
-theorem MSoundAt.intro {κ : CostModel} {ω : Oracle} {Γ : List Ty} {t : Ty} {e : Exp [] Γ t}
-    (H : ∀ (tm : Tl) (L : Span) (W : List Bool) (ρ : List Loc) (S : List SI)
-      (n d bp : Nat) (env : Env Γ) (k : List Kont) (f : Frame) (h : Heap) (w : World) (c : Nat),
-      MHyp ω e tm L W ρ S n d bp env f h w →
-      MSim κ ω L ⟨lowerM e tm ρ n d, k, f, h, w, c⟩ k (TQ tm bp d ρ S t)
-        (Prot bp n d (tm.dsz t) Γ S W) (e.exec ω .nil κ .nil tm.hb env w) (SProt ρ W)) : MSoundAt κ ω e :=
-  msoundAt_iff.2 H
-
 /-- Use `MSoundAt` on one bundle of hypotheses. -/
 theorem MSoundAt.app {κ : CostModel} {ω : Oracle} {Γ : List Ty} {t : Ty} {e : Exp [] Γ t}
     (ih : MSoundAt κ ω e) {tm : Tl} {L : Span} {W : List Bool} {ρ : List Loc} {S : List SI}
@@ -297,7 +291,7 @@ theorem MSoundAt.app {κ : CostModel} {ω : Oracle} {Γ : List Ty} {t : Ty} {e :
     (H : MHyp ω e tm L W ρ S n d bp env f h w) (k : List Kont) (c : Nat) :
     MSim κ ω L ⟨lowerM e tm ρ n d, k, f, h, w, c⟩ k (TQ tm bp d ρ S t)
       (Prot bp n d (tm.dsz t) Γ S W) (e.exec ω .nil κ .nil tm.hb env w) (SProt ρ W) :=
-  msoundAt_iff.1 ih _ _ _ _ _ _ _ _ _ k _ _ _ c H
+  ih _ _ _ _ _ _ _ _ _ k _ _ _ c H
 
 section
 variable {ω : Oracle} {Γ : List Ty} {t : Ty} {e : Exp [] Γ t} {tm : Tl} {L : Span} {W : List Bool}

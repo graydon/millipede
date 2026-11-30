@@ -145,22 +145,25 @@ def lowerTA (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → SBT 
     seqM (emitM (.tick .ite)) (seqM (emitM (atomWord c ρ RT))
       (iteM (.slot RT) (lowerTA T e₁ (an.c 0) tm ρ sρ n d) (lowerTA T e₂ (an.c 1) tm ρ sρ n d)))
   | _, _, .callB (ps := ps) (r := r) name body args, _, tm, ρ, _, n, d =>
-    let P := ctxSize ps
-    let ρc := paramLocs body.wordParam ps 0 0
+    let callee : CalleeFrame := callFrame body
+    let P := callee.paramBytes
+    let ρc := callee.paramLocs
     let q := slotsIn ρc
     seqM (emitM (.tick (.call (ctxWords ps + width r))))
       (seqM (emitM (argsPass body.wordParam args ρ n 0))
       (seqM (emitM (.bin .add RX (.slot BP) (.imm (UInt64.ofNat n))))
-      (if body.Conf (.word (FR + q)) then
-        seqM (callM T ⟨name, .word (FR + q), ρc, P + r.size, P, FR + q + max r.slotN body.slotNeed,
-              retSlots (FR + q) r.slotN, (callOps body.wordParam ps).length⟩ (memNeedT T body)
-            (lowerTA T body body.sbt (.word (FR + q)) ρc q (P + r.size) P)
+      (if body.Conf (.word callee.firstFree) then
+        seqM (callM T ⟨name, .word callee.firstFree, ρc, P + r.size, P,
+              callee.firstFree + max r.slotN body.slotNeed, retSlots callee.firstFree r.slotN,
+              (callOps body.wordParam ps).length⟩ (memNeedT T body)
+            (lowerTA T body body.sbt (.word callee.firstFree) ρc q (P + r.size) P)
             (callOps body.wordParam ps) (match tm with | .word k => k | _ => REXT))
           (emitM (match tm with
            | .word _ => .skip
            | _ => stSlots (scalarWidth r.size) (.slot BP) d REXT r.slotN))
       else
-        seqM (callM T ⟨name, .none, ρc, P + r.size, P, FR + q + body.slotNeed, [], (callOps body.wordParam ps).length⟩
+        seqM (callM T ⟨name, .none, ρc, P + r.size, P, callee.firstFree + body.slotNeed, [],
+              (callOps body.wordParam ps).length⟩
           (memNeedT T body)
             (lowerTA T body body.sbt .none ρc q (P + r.size) P) (callOps body.wordParam ps) 0)
           (emitM (match tm with
@@ -188,12 +191,12 @@ def lowerTA (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → SBT 
         (memArmM (an.b 0) ε (FR + sρ) BP (ls + po) n'
           fun l => lowerTA T eE (an.c 0) tm.up (l :: ρ) (Loc.nw (l) + sρ) (n' + ε.size) d))))
   | _, _, .extMut sig args k, an, tm, ρ, sρ, n, d =>
-    let r := extArgs args ρ REXT
-    seqM (emitM (.tick (.ext args.depth args.slices))) (seqM (emitM r.1)
+    let out := extArgs args ρ REXT
+    seqM (emitM (.tick (.ext args.depth args.slices))) (seqM (emitM out.code)
       (if an.b 0 then
-        seqM (emitM (.ext sig.sym sig.noreturn (FR + sρ) r.2 sig.flatC))
+        seqM (emitM (.ext sig.sym sig.noreturn (FR + sρ) out.record sig.flatC))
           (lowerTA T k (an.c 0) tm.up (.slot n (FR + sρ) 1 :: ρ) (Loc.nw (.slot n (FR + sρ) 1) + sρ) (n + 8) d)
-      else seqM (emitM (.ext sig.sym sig.noreturn RX r.2 sig.flatC))
+      else seqM (emitM (.ext sig.sym sig.noreturn RX out.record sig.flatC))
         (seqM (emitM (.store .w64 (.slot BP) (UInt64.ofNat n) (.slot RX)))
           (lowerTA T k (an.c 0) tm.up (.own n :: ρ) (Loc.nw (.own n) + sρ) (n + 8) d))))
   | _, _, .assign (t := t) p a k, an, tm, ρ, sρ, n, d =>
@@ -247,15 +250,16 @@ def lowerTA (T : FnTable) : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → SBT 
       (seqM (lowerTA T body (an.c 0) (borrowTl u t) (p.bindLoc ρ n :: ρ) (Loc.nw (p.bindLoc ρ n) + sρ) (n + p.slotW + u.size) (n + p.slotW))
         (lowerTA T k (an.c 1) tm.up (.own (n + p.slotW) :: ρ) (Loc.nw (.own (n + p.slotW)) + sρ) (n + p.slotW + u.size) d)))
   | _, _, .callRefB (ps := ps) (r := r) name _ body args k, an, tm, ρ, sρ, n, d =>
-    let cs := callConv body args
-    let P := args.frame cs
+    let callee : CalleeFrame := callRefFrame body args
+    let P := callee.paramBytes
     seqM (emitM (.tick (.callR args.depth args.refs args.ownWords)))
-      (seqM (emitM (rargsPass (args.wp body) args cs ρ n))
+      (seqM (emitM (rargsPass (args.wp body) args (callConv body args) ρ n))
       (seqM (emitM (.bin .add RX (.slot BP) (.imm (UInt64.ofNat n))))
-      (seqM (callM T ⟨name, callTl r args, rlocs body args, P + r.size, P,
-            FR + slotsIn (rlocs body args) + body.slotNeed, [], (callOps (args.wp body) ps).length⟩
+      (seqM (callM T ⟨name, callTl r args, callee.paramLocs, P + r.size, P,
+            callee.firstFree + body.slotNeed, [], (callOps (args.wp body) ps).length⟩
           (memNeedT T body)
-          (lowerTA T body body.sbt (callTl r args) (rlocs body args) (slotsIn (rlocs body args)) (P + r.size) P)
+          (lowerTA T body body.sbt (callTl r args) callee.paramLocs (slotsIn callee.paramLocs)
+            (P + r.size) P)
           (callOps (args.wp body) ps) 0)
         (lowerTA T k (an.c 0) tm.up (.own (n + P) :: ρ) (Loc.nw (.own (n + P)) + sρ) (n + P + r.size) d))))
   | _, _, .loop (s := s) N cs init c body k, an, tm, ρ, sρ, n, d =>

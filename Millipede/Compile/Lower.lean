@@ -759,26 +759,34 @@ def _root_.Millipede.ExtSig.flatC (sig : ExtSig) : Option Nat := sig.c.map fun x
 @[simp] theorem _root_.Millipede.ExtSig.flatC_getD (sig : ExtSig) : sig.flatC.getD 0 = sig.cStack := by
   unfold ExtSig.flatC ExtSig.cStack; cases sig.c <;> rfl
 
-/-- Load the arguments of an extern call into `REXT, REXT + 1, …` and build its argument list. A
+/-- What `extArgs` produces for the arguments of one extern call. This is data, the lowering's
+output. -/
+structure ExtArgsOut where
+  /-- the code that loads the argument words into their slots -/
+  code : Stmt
+  /-- the call record: one entry per argument, which the extern call reads -/
+  record : List ExtArg
+
+/-- Load the arguments of an extern call into `REXT, REXT + 1, …` and build its call record. A
 word takes one slot, and a slice `a[lo..lo+len]` takes two, the address of element `lo` and the
 length. -/
-def extArgs {Γ : List Ty} : {ps : List ExtParam} → EArgs Γ ps → List Loc → Nat → Stmt × List ExtArg
-  | _, .nil, _, _ => (.skip, [])
+def extArgs {Γ : List Ty} : {ps : List ExtParam} → EArgs Γ ps → List Loc → Nat → ExtArgsOut
+  | _, .nil, _, _ => ⟨.skip, []⟩
   | _, .word a as, ρ, x =>
-    let r := extArgs as ρ (x + 1)
-    (.seq (atomWord a ρ x) r.1, .word (.slot x) :: r.2)
+    let rest := extArgs as ρ (x + 1)
+    ⟨.seq (atomWord a ρ x) rest.code, .word (.slot x) :: rest.record⟩
   | _, .bufIn (.const bs) as, ρ, x =>
-    let r := extArgs as ρ x
-    (r.1, .bytes bs :: r.2)
+    let rest := extArgs as ρ x
+    ⟨rest.code, .bytes bs :: rest.record⟩
   | _, .bufIn (.slice a lo len) as, ρ, x =>
-    let r := extArgs as ρ (x + 2)
-    (.seq (sliceArg a lo len ρ x) r.1, .mem (.slot x) (.slot (x + 1)) :: r.2)
+    let rest := extArgs as ρ (x + 2)
+    ⟨.seq (sliceArg a lo len ρ x) rest.code, .mem (.slot x) (.slot (x + 1)) :: rest.record⟩
   | _, .bufOut (cap := c) as, ρ, x =>
-    let r := extArgs as ρ x
-    (r.1, .out c :: r.2)
+    let rest := extArgs as ρ x
+    ⟨rest.code, .out c :: rest.record⟩
   | _, .sliceOut a lo cap as, ρ, x =>
-    let r := extArgs as ρ (x + 2)
-    (.seq (sliceArg a lo cap ρ x) r.1, .outMem (.slot x) (.slot (x + 1)) :: r.2)
+    let rest := extArgs as ρ (x + 2)
+    ⟨.seq (sliceArg a lo cap ρ x) rest.code, .outMem (.slot x) (.slot (x + 1)) :: rest.record⟩
 where
   /-- The address of element `lo` of the byte array `a` into slot `x`, and the length into
   `x + 1`. -/
@@ -1935,6 +1943,36 @@ def _root_.Millipede.Exp.memNeed : {Γ : List Ty} → {t : Ty} → Exp [] Γ t �
   | _, _, .loop (s := s) _ _ _ c body k =>
     s.size + max (17 + s.size + max c.memNeed body.memNeed) k.memNeed
 
+/-- The frame of a callee as one call site lowers it: where the callee's parameters live, where its
+result goes, and how much memory its activation needs. This is data, which the call site computes
+once and which every form of the lowering reads. -/
+structure CalleeFrame where
+  /-- where each parameter lives: in a frame slot from `FR`, or at an offset in the callee's region -/
+  paramLocs : List Loc
+  /-- the bytes of the parameters that live in memory, at the start of the callee's region; the
+  result follows them -/
+  paramBytes : Nat
+  /-- the first frame slot after the parameters' slots -/
+  firstFree : Nat
+  /-- the bytes of the callee's region: its parameters, its result and what its body needs -/
+  memBytes : Nat
+
+/-- The callee frame of a plain call of `body`, whose one-word parameters live in frame slots. -/
+abbrev callFrame {ps : List Ty} {r : Ty} (body : Exp [] ps r) : CalleeFrame :=
+  { paramLocs := paramLocs body.wordParam ps 0 0
+    paramBytes := ctxSize ps
+    firstFree := FR + slotsIn (paramLocs body.wordParam ps 0 0)
+    memBytes := ctxSize ps + r.size + body.memNeed }
+
+/-- The callee frame of a reference call of `body` with arguments `args`, whose parameters are laid
+out by the callee's calling convention `callConv`. -/
+abbrev callRefFrame {Γ ps os : List Ty} {r : Ty} (body : Exp [] ps (.pair r (.tup os)))
+    (args : RArgs Γ ps os) : CalleeFrame :=
+  { paramLocs := rlocs body args
+    paramBytes := args.frame (callConv body args)
+    firstFree := FR + slotsIn (rlocs body args)
+    memBytes := args.frame (callConv body args) + r.size + body.memNeed }
+
 /-- The memory lowering of a term in tail mode `tm`: write its value at offset `d` from the base
 pointer, using memory from offset `n` up. -/
 def lowerM : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Tl → List Loc → Nat → Nat → Stmt
@@ -1968,28 +2006,28 @@ def lowerM : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Tl → List Loc →
   | _, _, .callB (ps := ps) (r := r) name body args, tm, ρ, n, d =>
     -- word parameters go in the callee's frame slots `FR, …, FR + q - 1`, the others in its region at
     -- the watermark
-    let P := ctxSize ps
-    let ρc := paramLocs body.wordParam ps 0 0
-    let q := slotsIn ρc
+    let callee : CalleeFrame := callFrame body
     .seq (.tick (.call (ctxWords ps + width r)))
       (.seq (argsPass body.wordParam args ρ n 0)
       (.seq (.bin .add RX (.slot BP) (.imm (UInt64.ofNat n)))
-      (if body.Conf (.word (FR + q)) then
-        -- a result of slot-resident type is returned as words: the callee computes it into its slots from
-        -- `FR + q`, and the return writes them to the destination slots, or to the scratch slots from
-        -- `REXT` before they are stored
-        .seq (.call name (FR + q + max r.slotN body.slotNeed) (P + r.size + body.memNeed)
-            (lowerM body (.word (FR + q)) ρc (P + r.size) P) (retSlots (FR + q) r.slotN)
+      (if body.Conf (.word callee.firstFree) then
+        -- a result of slot-resident type is returned as words: the callee computes it into its
+        -- slots from `callee.firstFree`, and the return writes them to the destination slots, or to
+        -- the scratch slots from `REXT` before they are stored
+        .seq (.call name (callee.firstFree + max r.slotN body.slotNeed) callee.memBytes
+            (lowerM body (.word callee.firstFree) callee.paramLocs (callee.paramBytes + r.size)
+              callee.paramBytes) (retSlots callee.firstFree r.slotN)
             (callOps body.wordParam ps) (match tm with | .word k => k | _ => REXT))
           (match tm with
            | .word _ => .skip
            | _ => stSlots (scalarWidth r.size) (.slot BP) d REXT r.slotN)
       else
-        .seq (.call name (FR + q + body.slotNeed) (P + r.size + body.memNeed)
-            (lowerM body .none ρc (P + r.size) P) [] (callOps body.wordParam ps) 0)
+        .seq (.call name (callee.firstFree + body.slotNeed) callee.memBytes
+            (lowerM body .none callee.paramLocs (callee.paramBytes + r.size) callee.paramBytes) []
+            (callOps body.wordParam ps) 0)
           (match tm with
-           | .word k => ldSlots (scalarWidth r.size) k (.slot BP) (n + P) r.slotN
-           | _ => copyM (n + P) d r.size))))
+           | .word k => ldSlots (scalarWidth r.size) k (.slot BP) (n + callee.paramBytes) r.slotN
+           | _ => copyM (n + callee.paramBytes) d r.size))))
   | _, _, .ok (ε := ε) (α := α) a, tm, ρ, _, d =>
     .seq (.tick (.ctor (width (.result ε α)))) (resultCode ε α a 1 tm ρ d)
   | _, _, .err (ε := ε) (α := α) a, tm, ρ, _, d =>
@@ -2019,20 +2057,20 @@ def lowerM : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Tl → List Loc →
         (memArm eE.slotBind ε (FR + slotsIn ρ) BP (ls + po) n'
           fun l => lowerM eE tm.up (l :: ρ) (n' + ε.size) d))))
   | _, _, .ext sig args, tm, ρ, _, d =>
-    let r := extArgs args ρ REXT
-    .seq (.tick (.ext args.depth args.slices)) (.seq r.1
+    let out := extArgs args ρ REXT
+    .seq (.tick (.ext args.depth args.slices)) (.seq out.code
       (match tm with
-       | .word k => .seq (.ext sig.sym sig.noreturn k r.2 sig.flatC) .skip
-       | _ => .seq (.ext sig.sym sig.noreturn RX r.2 sig.flatC) (.store .w64 (.slot BP) (UInt64.ofNat d) (.slot RX))))
+       | .word k => .seq (.ext sig.sym sig.noreturn k out.record sig.flatC) .skip
+       | _ => .seq (.ext sig.sym sig.noreturn RX out.record sig.flatC) (.store .w64 (.slot BP) (UInt64.ofNat d) (.slot RX))))
   | _, _, .extMut sig args k, tm, ρ, n, d =>
     -- the result word goes to `n`, the continuation's variable, or to its frame slot; the slice is
     -- written in place
-    let r := extArgs args ρ REXT
-    .seq (.tick (.ext args.depth args.slices)) (.seq r.1
+    let out := extArgs args ρ REXT
+    .seq (.tick (.ext args.depth args.slices)) (.seq out.code
       (if k.slotBind then
-        .seq (.ext sig.sym sig.noreturn (FR + slotsIn ρ) r.2 sig.flatC)
+        .seq (.ext sig.sym sig.noreturn (FR + slotsIn ρ) out.record sig.flatC)
           (lowerM k tm.up (.slot n (FR + slotsIn ρ) 1 :: ρ) (n + 8) d)
-      else .seq (.ext sig.sym sig.noreturn RX r.2 sig.flatC)
+      else .seq (.ext sig.sym sig.noreturn RX out.record sig.flatC)
         (.seq (.store .w64 (.slot BP) (UInt64.ofNat n) (.slot RX))
           (lowerM k tm.up (.own n :: ρ) (n + 8) d))))
   | _, _, .mk (ps := ps) (t := t) c args, tm, ρ, _, d =>
@@ -2116,14 +2154,14 @@ def lowerM : {Γ : List Ty} → {t : Ty} → Exp [] Γ t → Tl → List Loc →
   | _, _, .callRefB (ps := ps) (r := r) name _ body args k, tm, ρ, n, d =>
     -- word parameters go in the callee's frame slots from `FR`, the others in its region at the
     -- watermark, as for a plain call
-    let cs := callConv body args
-    let P := args.frame cs
+    let callee : CalleeFrame := callRefFrame body args
     .seq (.tick (.callR args.depth args.refs args.ownWords))
-      (.seq (rargsPass (args.wp body) args cs ρ n)
+      (.seq (rargsPass (args.wp body) args (callConv body args) ρ n)
       (.seq (.bin .add RX (.slot BP) (.imm (UInt64.ofNat n)))
-      (.seq (.call name (FR + slotsIn (rlocs body args) + body.slotNeed) (P + r.size + body.memNeed)
-          (lowerM body (callTl r args) (rlocs body args) (P + r.size) P) [] (callOps (args.wp body) ps) 0)
-        (lowerM k tm.up (.own (n + P) :: ρ) (n + P + r.size) d))))
+      (.seq (.call name (callee.firstFree + body.slotNeed) callee.memBytes
+          (lowerM body (callTl r args) callee.paramLocs (callee.paramBytes + r.size) callee.paramBytes)
+          [] (callOps (args.wp body) ps) 0)
+        (lowerM k tm.up (.own (n + callee.paramBytes) :: ρ) (n + callee.paramBytes + r.size) d))))
   | _, _, .guard g, _, ρ, _, d => .seq (.tick (.mem g.depth 0)) (guardCode g ρ d)
   | _, _, .loop (s := s) N cs init c body k, tm, ρ, n, d =>
     -- The accumulator is at `n`, which is the continuation's variable, so nothing is copied at the
