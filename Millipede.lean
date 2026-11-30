@@ -316,6 +316,7 @@ public import Millipede.Link.OpenGlue
 public import Millipede.Link.LinkGlue
 public import Millipede.Link.LinkProgram
 public import Millipede.Link.LinkLayout
+public import Millipede.Link.LinkEntry
 public import Millipede.Link.ModuleLoad
 public import Millipede.Link.ModuleAbi
 public import Millipede.Link.ModuleFacts

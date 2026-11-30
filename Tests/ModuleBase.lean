@@ -18,7 +18,10 @@ statement put in front of its first function, and the compile refuses A. The mod
 functions of module A that use memory, and with the memory needs of their own functions lowered
 to zero the compile refuses each of them. A base check that ignored the callee's memory need would
 let B and C through, which that check catches. With the form of its data region lowered to zero
-bytes, the compile refuses `top`, whose entry passes its callee a region at offset 8.
+bytes, the compile refuses `top`, whose entry passes its callee a region at offset 8. The region
+size that `top`'s entry computes from the signatures it was compiled against equals the size the
+program the modules make together gives, and signatures that claimed 8 more bytes each would give
+a larger one, which the link's region would not hold.
 -/
 
 namespace Millipede.Tests.ModuleBase
@@ -76,5 +79,24 @@ def zeroForm (s : Mod.Src) : Mod.Src :=
 /-- info: [false, false] -/
 #guard_msgs in
 #eval [x64Linux, arm64Linux].map fun t => ((compiles t "top" zeroForm).lookup "top").getD true
+
+/-- The data region's size that the module holding the entry function computes from its form, with
+the memory needs of the signatures it was compiled against, each raised by `more`, and of its own
+functions, next to the size that the program the modules make together gives its data region. -/
+def topNeed (more : Nat) : Option (Nat × Nat) := do
+  let outs ← (Mod.compileAll (Mod.x64Tgt {}) {} srcs).toOption
+  let s ← srcs.getLast?
+  let out ← outs.getLast?
+  let (_, _, f) ← s.top
+  pure (Mod.regionOf (Mod.mapOfList (out.imports.map (fun sg => (sg.name, sg.memNeed + more)) ++
+    s.memList)) f, (Mod.combined srcs).1.mem)
+
+/-- info: some (233, 233) -/
+#guard_msgs in
+#eval topNeed 0
+
+/-- info: some (241, 233) -/
+#guard_msgs in
+#eval topNeed 8
 
 end Millipede.Tests.ModuleBase

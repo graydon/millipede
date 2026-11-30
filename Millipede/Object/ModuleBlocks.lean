@@ -301,6 +301,29 @@ theorem importSigs_get {s : Src} {sigs : String → Option Sig} {imps : List Sig
     · intro hf; cases hf; rfl
     · intro hf; cases hf
 
+/-- The signatures that `importSigs` finds carry the names the module imports. -/
+theorem importSigs_names {s : Src} {sigs : String → Option Sig} {imps : List Sig}
+    (h : importSigs s sigs = .ok imps) : imps.map (·.name) = s.imports := by
+  apply List.ext_getElem?
+  intro g
+  rw [List.getElem?_map]
+  cases hg : imps[g]? with
+  | none =>
+    have := importSigs_length h
+    simp only [Option.map_none]
+    exact (List.getElem?_eq_none (by have := List.getElem?_eq_none_iff.1 hg; omega)).symm
+  | some sg =>
+    obtain ⟨n, hn, hf⟩ := mapM_ok_get h g sg hg
+    rw [hn, Option.map_some]
+    revert hf
+    cases sigs n with
+    | none => intro hf; cases hf
+    | some sg' =>
+      dsimp only
+      split
+      · rename_i heq; intro hf; cases hf; simpa using heq
+      · intro hf; cases hf
+
 theorem layout_append_snd (l' : List Src) : ∀ (l : List Src) (off : Nat) (idx : Std.HashMap String Nat),
     (layout (l ++ l') off idx).2 = (layout l' (off + (l.map Src.len).sum) (layout l off idx).2).2
   | [], off, idx => by simp [layout]
