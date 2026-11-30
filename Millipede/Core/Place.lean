@@ -22,6 +22,15 @@ The file also defines `Env.set`, the helpers on arrays, `Slots` and views, the m
 arguments with modes and of guards, and the meaning of extern arguments. `RArgs.denote` reads
 call arguments, and `RArgs.writeBack` stores the callee's updated `mut` parameters back into the
 argument places.
+
+## Theorem map
+
+The file proves the simp lemmas that the obligations and the memory lowering use to read cells
+after a write. `Slots.cell_setCell`, `Slots.isFull_setCell` and `Slots.lt_of_isFull` describe a
+`Slots` value after one cell is replaced. `vview_cell`, `vview_isFull` and `vview_full_iff`
+describe a slice's view, `sview_cell` and `sview_isFull` a sub-slice's view, and `sunview_cell`
+and `sunview_isFull` a sub-slice written back. `Env.get_set_same` and `Env.set_here` read a
+variable after a store.
 -/
 
 namespace Millipede

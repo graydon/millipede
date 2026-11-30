@@ -43,21 +43,33 @@ the meaning for any units, for proofs in which the ratio is not a literal. The c
 named functions `Qty.up`, `Qty.up?`, `Qty.floorDiv` and `Qty.ceilDiv`, whose bodies are the
 primitives the elaborator emits.
 
+## Theorem map
+
+`inBase_up` says that converting to a finer unit is exact when it does not overflow, and
+`inBase_up?`, with `up?_ok` and `up?_err`, says the same of the checked form. `inBase_floorDiv`
+and `inBase_ceilDiv`, the second through `carry_eq`, bound the result of converting to a coarser
+unit.
+
 The design is described in doc/design/units.md.
 -/
 
 namespace Millipede
 
 /-- A dimension, given by a name such as `Size` or `Time`. Units of different dimensions never
-mix. -/
+mix. This is data. -/
 structure Dim where
+  /-- the dimension's name -/
   name : String
 deriving DecidableEq, Repr
 
-/-- A unit, which is a dimension and the unit's size in that dimension's base unit. -/
+/-- A unit, which is a dimension and the unit's size in that dimension's base unit. This is a mix:
+`dim` and `scale` are data and `scale_pos` is a proof. -/
 structure QUnit where
+  /-- the dimension the unit measures -/
   dim : Dim
+  /-- the unit's size in the dimension's base unit -/
   scale : Nat
+  /-- the size is positive -/
   scale_pos : 0 < scale := by decide
 
 /-- A count of unit `u`. It is a surface type only, which `mp def` erases to `UInt64`. -/

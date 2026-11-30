@@ -21,6 +21,12 @@ The compiler's stack theorem is stated with these definitions.
 The footprint `Exp.footprint e` is the bytes of the values bound at once while `e` runs, laid out
 as `Shape.size` says, along the worst path and summed along nested calls. A reference binder
 counts as 16 bytes, which covers its one or two addresses.
+
+## Theorem map
+
+The file defines quantities and proves only small facts about them. `ctxSlotW_le_paramSlotW`
+bounds a context's slots by its parameters' slots, and `ExtSig.cStack_of_cList` says that an
+extern that is not a C function uses no stack below the caller's frame.
 -/
 
 namespace Millipede
@@ -29,9 +35,12 @@ variable {Δ : List FSig} {S : FEnv Δ}
 
 /-- A frame-size model, which gives the bytes of stack used by one activation whose frame holds
 `w` word slots, with the return address and alignment padding included. A frame with more slots
-never needs less stack, so a bound computed from an upper bound on the slot count is sound. -/
+never needs less stack, so a bound computed from an upper bound on the slot count is sound. This
+is a mix: `frame` is data and `mono` is its proof. -/
 structure FrameModel where
+  /-- the stack bytes of an activation with this many word slots -/
   frame : Nat → Nat
+  /-- more slots never need fewer bytes -/
   mono : ∀ {a b : Nat}, a ≤ b → frame a ≤ frame b
 
 /-! ## Frame slots -/

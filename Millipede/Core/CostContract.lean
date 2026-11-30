@@ -16,6 +16,13 @@ most `B env` steps, whatever the oracle and the world.
 A call charges its callee's contract at the arguments it passes, by `Exp.call_costWithin` and
 `Exp.callRef_steps_le`. A loop that stops once a counter reaches `m` is charged `m + 1` iterations
 by `loopExec_steps_inv`, which takes an invariant of the loop's state.
+
+## Theorem map
+
+`Exp.costWithin_cost` makes the static cost a contract. `Exp.call_costWithin` and
+`Exp.callRef_steps_le` charge a call its callee's contract. For loops, `loopExec_steps_inv` feeds
+`Exp.loop_steps_le_count`, which uses `Exp.withCount_cost_mono`, and `loopExec_steps_pot` feeds
+`Exp.loop_steps_pot`. `Exp.let_steps_le` and `Exp.let_steps_le_cost` charge a `let`.
 -/
 
 namespace Millipede

@@ -24,6 +24,11 @@ and popping one do not walk the whole state.
 `Exp.sites` lists the call sites of a term, each with the callee's body and the binders that
 `Exp.check` checks it with. For a call with reference arguments these binders depend on the
 argument modes and on whether each argument is a slice view.
+
+## Theorem map
+
+This file defines the fast checker and the call sites and states no theorem. `Exp.chk_sound` in
+`WfFastSound.lean` is its soundness theorem.
 -/
 
 namespace Millipede
@@ -31,13 +36,20 @@ namespace Millipede
 variable {Δ : List FSig} {S : FEnv Δ}
 
 /-- The fast checker's state of one binder. It is a `BS` in which the flag `wr` is replaced by
-`wd`, the depth of the deepest block in which the binder may be written. -/
+`wd`, the depth of the deepest block in which the binder may be written. This is data, which the
+fast checker computes with. -/
 structure FB where
+  /-- how the binder holds its value: owned, `&` or `&mut` -/
   mode : Mode
+  /-- whether the binder's type is linear -/
   lin : Bool
+  /-- whether the binder's value has been moved out -/
   moved : Bool
+  /-- the depth of the deepest block in which the binder may be written -/
   wd : Nat
+  /-- the loans currently taken of places rooted at the binder -/
   loans : List Loan
+  /-- whether the binder is a slice view, which is a pointer at the machine -/
   view : Bool
 deriving DecidableEq, Repr
 
@@ -457,11 +469,16 @@ def Exp.chkWf {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) : Bool := (e.chk 0 (St.o
 
 /-! ## Call sites -/
 
-/-- A call site: the callee's body and the binders `Exp.check` checks it with. -/
+/-- A call site: the callee's body and the binders `Exp.check` checks it with. This is data, which
+`Exp.sites` returns. -/
 structure Site (Δ : List FSig) where
+  /-- the callee's parameter types -/
   ps : List Ty
+  /-- the callee's result type -/
   r : Ty
+  /-- the callee's body -/
   body : Exp Δ ps r
+  /-- the checker's state of the callee's parameters, one binder each -/
   bs : List BS
 
 /-- The callee passes the checker with its binders and leaves each of them `done`. -/

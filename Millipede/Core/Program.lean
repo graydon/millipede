@@ -20,11 +20,21 @@ its trace of extern events, given by finite prefixes: `p.events ω n` is the tra
 `n` steps. The trace stops growing once `exit` has been called, by `events_halted`. The resources of a program are `stepCost`, the bound on the steps of
 one reactor step, `stackBytes φ`, the main frame and the calls, and `footprint`, the root's bytes
 plus the larger footprint of `init` and `step`.
+
+## Theorem map
+
+`stepSteps_le_stepCost` bounds the steps of each reactor step by its static bound, from
+`Exp.exec_steps_le`. `run_halted` says that a step after `exit` leaves the world as it was, from
+`Exp.denote_halted`, and `events_halted` extends it to every later step. `safe_of_total` makes a
+program without partial operations `Safe`, from `Exp.safe_of_total`. The stack lemmas
+`stackBound_eq_some`, `stackBound_of_nil` and `stackBound_none` say when a program has the stack
+bound `stackBytes`.
 -/
 
 namespace Millipede
 
-/-- A reactor program, given by the root's type, `init`, and `step`, which takes `&mut root`. -/
+/-- A reactor program, given by the root's type, `init`, and `step`, which takes `&mut root`. This
+is data, which the compiler compiles. -/
 structure Program where
   /-- the type of the root -/
   State : Ty

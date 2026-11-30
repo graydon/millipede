@@ -13,6 +13,15 @@ the body of every callee. Each has a shallow form here that treats a call as a l
 that gives the fact about the whole term from the shallow form and the fact about each callee at
 the term's call sites, as `Exp.sites` lists them. The kernel then evaluates only the term itself,
 and a callee's fact is the theorem stated once at the callee's definition.
+
+## Theorem map
+
+`Exp.isPure_of_sites`, `Exp.total_of_sites` and `Exp.syms_sub_of_sites` give purity, the absence
+of partial operations and the extern symbols of a term from its shallow form and its callees.
+`Exp.noCalls_of_sub` turns the symbols into `NoCalls`, with `syms_all_mono`. For the function
+table, `FnTable.get?_of_mem` finds each function of a table of distinct names, and
+`FnTable.distinct_of_codes` decides distinctness from the names' code points, through
+`codesDistinct_pairwise` and `codesKey_ofCodes`.
 -/
 
 namespace Millipede
@@ -148,11 +157,16 @@ call by name as a call of the table's function. That is right only when the call
 table's body, which `Exp.Coh` states, since Core terms hold Lean functions and cannot be compared
 when the program runs. -/
 
-/-- A named function of a program: the name that its call sites carry and its typed body. -/
+/-- A named function of a program: the name that its call sites carry and its typed body. This is
+data, which the frontend lowers. -/
 structure FnDef where
+  /-- the name that the function's call sites carry, which is its symbol -/
   name : String
+  /-- the parameter types -/
   ps : List Ty
+  /-- the result type -/
   r : Ty
+  /-- the closed body -/
   body : Exp [] ps r
 
 /-- The table of named functions that the frontend is given. -/

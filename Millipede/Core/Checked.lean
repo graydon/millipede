@@ -21,6 +21,12 @@ such as a pool's bitmap.
 The obligations of a checked read hold in every environment. A program that uses only checked operations is
 therefore safe without any proof about its data. Atoms and places are weakened here, because the
 obligated form in the `ok` arm runs under the two binders that the `match` introduces.
+
+## Theorem map
+
+The headline theorem is `Exp.readChk_safe`. Its proof reads the shifted place through
+`Place.get_shift` and `Place.ok_shift`, which rest on `Atom.denote_shift`, and uses
+`Place.check_iff` for the guard.
 -/
 
 namespace Millipede

@@ -19,6 +19,13 @@ library, each body closed under the closures of the bodies before it. The closed
 the library program does, by `LibProgram.closed_run`, and it is `Safe` when the library program
 is, by `LibProgram.closed_safe`, so the compiler of closed programs compiles a library program
 through `p.closed`.
+
+## Theorem map
+
+`Exp.close_denote` and `Exp.close_safe` relate a closed term to the term under the meaning of the
+closed bodies, and `FLib.closure_sem` and `FLib.closure_safe` say that the closed bodies mean what
+the library means and meet their obligations. The headline theorems `LibProgram.closed_run`,
+`LibProgram.closed_events` and `LibProgram.closed_safe` follow from these four.
 -/
 
 namespace Millipede

@@ -1411,7 +1411,7 @@ theorem msound_loop {Γ ts : List Ty} {s u : Ty} (N : Nat) (cs : Carry Γ ts) (i
     (fun f₅ m₄ hf₅ _ hv _ hh => by
       obtain ⟨hacc₅, henv₅, hfeK⟩ := hv
       have hsk : k.safe run.oracle .nil (.cons r₁.val.1 (cs.set env r₁.val.2)) r₁.world := by
-        rw [hls.1, hls.2.1]; exact hs.2
+        rw [hls.val, hls.world]; exact hs.2
       rcases G.laOk with e | ⟨hts, e⟩
       · subst e
         exact .unpush (Nat.le_refl _) (ihk.app (H.push H.loopK r₁.val.1

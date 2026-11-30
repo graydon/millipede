@@ -15,6 +15,13 @@ environment is well formed when each of its values is, which is `Env.wf`.
 The lemmas here say that reading a variable, an atom whose literal is well formed, or a loop's
 carried variables gives a well-formed value, and that storing well-formed values keeps an
 environment well formed.
+
+## Theorem map
+
+`Env.wf_get` and `Env.wf_set` say that reading a variable and storing a well-formed value keep an
+environment well formed. The per-type lemmas such as `Data.wf_u64`, `Data.wf_pair`,
+`Data.wf_slots` and `Data.wf_vector_set` unfold `Data.wf` for one type each. `DenoteWf.lean`
+cites them in the proof of `Exp.denote_wf`.
 -/
 
 namespace Millipede

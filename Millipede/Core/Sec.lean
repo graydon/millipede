@@ -14,6 +14,10 @@ to `T`, so the value is a `T` in Core, at run time and in the normal form that p
 the field had type `T`. `LabelType L` names the lattice of the labels written in the current
 section, so that `Sec .untrusted T` can be written without naming the lattice; `mp policy`
 declares it.
+
+## Theorem map
+
+This file declares the type and the class and proves nothing.
 -/
 
 namespace Millipede

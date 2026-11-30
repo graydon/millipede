@@ -28,6 +28,13 @@ followed by the obligated form in the `ok` arm. Its obligations hold in every en
 because the `ok` arm runs only when the guard succeeds. A term without partial operations is
 safe everywhere, by `Exp.safe_of_total`.
 
+## Theorem map
+
+The headline theorem is `Exp.safe_of_total`, which rests on `loopSafe_of` for loops and which
+`Program.safe_of_total` cites. `loopSafe_imp` weakens a loop's obligations iteration by
+iteration, and `Exp.safe_loop0` gives the obligations of a loop that carries nothing through
+`loopSafe_unit`.
+
 The design is described in doc/design/obligations.md.
 -/
 

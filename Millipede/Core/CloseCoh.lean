@@ -24,6 +24,15 @@ program through the table, each function of the library once.
 
 A term that closes to `f.exp` means, under the meaning of the closure's bodies, what `f.exp` means,
 by `Exp.denote_of_close`.
+
+## Theorem map
+
+`Exp.close_coh` makes a closed term coherent with a table that finds every member of the closure,
+using `Closure.mem_table` and `Closure.found_of_mem`. `FLib.closure_coh` and `FLib.table_coh` lift
+it to the bodies of a library, and `LibProgram.coh_of` to a library program, which
+`Compile.Lib.coh` cites. `FLib.distinct_of_closure` gets distinct names from
+`FnTable.distinct_of_codes`. `FLib.closure_cons_of` rests on `Exp.close_rename_of`, and
+`Exp.denote_of_close` on `Exp.close_denote`.
 -/
 
 namespace Millipede

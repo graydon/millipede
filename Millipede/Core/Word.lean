@@ -21,6 +21,11 @@ wraps modulo `2^64`.
 64-bit one. It is opaque, and the one fact proofs receive about it is `Word.max_cases`, that it is
 one of the two. A proof that uses only the bounds `Word.le_max` and `Word.max_le` holds on every
 target. A function that needs 64-bit sizes states `requires Word.max = 2^64 - 1`.
+
+## Theorem map
+
+`Word.max_cases` is the one fact about `Word.max`. `Word.le_max`, `Word.max_le` and `Word.max_lt`
+follow from it and are the bounds that proofs which hold on every target use.
 -/
 
 namespace Millipede

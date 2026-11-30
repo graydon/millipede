@@ -19,10 +19,22 @@ bytes represents the struct with field `i` replaced. From these follow the laws 
 lenses and struct constructors. The laws of a sum's constructors and splits rest on its first
 byte being the tag, which holds when the sum has at most 256 variants.
 
-The main results are `LensLaw.struct`, `CtorLaw.struct`, `CtorLaw.variant`, the three split laws
-`SplitLaw.whole`, `SplitLaw.pair` and `SplitLaw.unit`, and the certified building blocks of the
-core library: the pair lenses `Lens.fst` and `Lens.snd`, and the constructors `CtorLaw.pair`,
-`CtorLaw.tuple`, `CtorLaw.fill` and `CtorLaw.slotsEmpty`.
+## Theorem map
+
+The headline theorems are the general laws `LensLaw.struct`, `CtorLaw.struct`, `CtorLaw.variant`,
+`SplitLaw.whole`, `SplitLaw.pair` and `SplitLaw.unit`, which `deriving Data` cites, and the
+certified building blocks of the core library: the pair lenses `Lens.fst` and `Lens.snd`, and the
+constructors `CtorLaw.pair`, `CtorLaw.tuple`, `CtorLaw.fill` and `CtorLaw.slotsEmpty`.
+
+For structs, `fields_slices_of_reprAt`, `fields_reprAt_frame` and `fields_reprAt_splice` state the
+two facts about a struct's bytes. `LensBytes.struct` and `LensOccs.struct` rest on them and take
+the facts about a lens's functions as the bundles `FieldBytes` and `FieldOccs`, and
+`LensLaw.struct` combines the two, with `LensLaw.field` as its form for `deriving Data`.
+`CtorLaw.struct`, `CtorLaw.pair` with `pair_of_slices`, and `CtorLaw.tuple` with `tup_repr`,
+`tupOffs_bound` and `tupOffs_disj` are the constructor laws. For sums, `head_of_sumRepr`,
+`Variants.reprAt_skip` and `Variants.tag_ne` feed `CtorLaw.variant` and the split laws, and the
+forms `CtorLaw.variantAt`, `SplitLaw.wholeAt`, `SplitLaw.unitAt` and `SplitLaw.pairAt` take the
+variant by its index, as `deriving Data` states them.
 -/
 
 namespace Millipede.Flat
@@ -201,16 +213,41 @@ theorem Fields.occsN_split : ∀ (fs : List (Field S)) (i : Nat) (hi : i < fs.le
 
 end Fields
 
+/-- The functions `get` and `set` of a lens of type `t` move the bytes of field `i` of a struct
+with fields `fs`: the field's type has the lens type's size, `get` reads the field's bytes and
+`set` writes them. This is proof-only evidence, which `deriving Data` gives by `rfl` and identity
+functions. -/
+structure FieldBytes {S : Type} (fs : List (Field S)) (i : Nat) (hi : i < fs.length) (t : Ty)
+    (get : S → t.carrier) (set : S → t.carrier → S) : Prop where
+  /-- the field's type has the lens type's size -/
+  size : (fs[i]).shape.size = t.size
+  /-- bytes that represent the field represent what `get` returns -/
+  getBytes : ∀ x bs, Data.reprBytes ((fs[i]).get x) bs → Data.reprBytes (get x) bs
+  /-- bytes that represent the new value represent the field after `set` -/
+  setBytes : ∀ x v vb, Data.reprBytes v vb → Data.reprBytes ((fs[i]).get (set x v)) vb
+
+/-- The functions `get` and `set` of a lens of type `t` move the occupancies of field `i` of a
+struct with fields `fs`: the field has as many components as the lens type, `get` returns the
+field's occupancies and `set` gives the field the new value's. This is proof-only evidence, which
+`deriving Data` gives by `rfl`. -/
+structure FieldOccs {S : Type} (fs : List (Field S)) (i : Nat) (hi : i < fs.length) (t : Ty)
+    (get : S → t.carrier) (set : S → t.carrier → S) : Prop where
+  /-- the field's type has as many components as the lens type -/
+  count : Data.occsN t.carrier = Data.occsN (fs[i]).T
+  /-- `get` returns the field's occupancies -/
+  getOccs : ∀ x, Data.occs (get x) = Data.occs ((fs[i]).get x)
+  /-- after `set`, the field has the new value's occupancies -/
+  setOccs : ∀ x v, Data.occs ((fs[i]).get (set x v)) = Data.occs v
+
 /-- The occupancy law of the lens of field `i` of `Data.struct fs`, whose `get` has the field's
 occupancies and whose `set` gives field `i` the new value's occupancies and keeps the others. -/
 theorem LensOccs.struct {S : Type} [inst : Data S] (fs : List (Field S))
     (hinst : inst = Data.struct fs) {t : Ty} (index : Nat) (get : S → t.carrier)
     (set : S → t.carrier → S) (i : Nat) (hi : i < fs.length) (hidx : index = i)
-    (hN : Data.occsN t.carrier = Data.occsN (fs[i]).T)
-    (hgetO : ∀ x, Data.occs (get x) = Data.occs ((fs[i]).get x))
-    (hsetO : ∀ x v, Data.occs ((fs[i]).get (set x v)) = Data.occs v)
+    (occs : FieldOccs fs i hi t get set)
     (hkeep : ∀ x v j (hj : j < fs.length), j ≠ i → (fs[j]).get (set x v) = (fs[j]).get x) :
     LensOccs ⟨S⟩ t index get set := by
+  obtain ⟨hN, hgetO, hsetO⟩ := occs
   subst hinst hidx
   letI : Data S := Data.struct fs
   have hoff : @Data.occsOff S (Data.struct fs) index = Fields.occsN (fs.take index) := rfl
@@ -237,12 +274,11 @@ theorem LensOccs.struct {S : Type} [inst : Data S] (fs : List (Field S))
 projection and whose `set` gives field `i` the new value and keeps the other fields. -/
 theorem LensBytes.struct {S : Type} [inst : Data S] (fs : List (Field S))
     (hinst : inst = Data.struct fs) {t : Ty} (index : Nat) (get : S → t.carrier)
-    (set : S → t.carrier → S) (i : Nat) (hi : i < fs.length)
-    (hidx : index = i) (hsz : (fs[i]).shape.size = t.size)
-    (hget : ∀ x bs, Data.reprBytes ((fs[i]).get x) bs → Data.reprBytes (get x) bs)
-    (hset : ∀ x v vb, Data.reprBytes v vb → Data.reprBytes ((fs[i]).get (set x v)) vb)
+    (set : S → t.carrier → S) (i : Nat) (hi : i < fs.length) (hidx : index = i)
+    (bytes : FieldBytes fs i hi t get set)
     (hkeep : ∀ x v j (hj : j < fs.length), j ≠ i → (fs[j]).get (set x v) = (fs[j]).get x) :
     LensBytes ⟨S⟩ t index get set := by
+  obtain ⟨hsz, hget, hset⟩ := bytes
   subst hinst
   have hoff : lensOffAt (@Ty.mk S (Data.struct fs)) index =
       (Shape.prodOffsets 0 (Fields.shapes fs))[i]'(by simpa [Fields.shapes]) := by
@@ -270,36 +306,29 @@ theorem LensBytes.struct {S : Type} [inst : Data S] (fs : List (Field S))
       exact fields_reprAt_splice 0 fs x (set x v) bs vb i hi hr
         (fun j hj hne => hkeep x v j hj hne) (hset x v vb hv) hend
 
-/-- The law of the lens of field `i` of `Data.struct fs`, which is its byte law and its occupancy
-law together. -/
+/-- The functions `get` and `set` with index `index` are a lawful lens of field `i` of the struct
+`Data.struct fs`, when they move the field's bytes and occupancies and `set` keeps every other
+field. The law is the byte law `LensBytes.struct` and the occupancy law `LensOccs.struct`
+together. -/
 theorem LensLaw.struct {S : Type} [inst : Data S] (fs : List (Field S))
     (hinst : inst = Data.struct fs) {t : Ty} (index : Nat) (get : S → t.carrier)
-    (set : S → t.carrier → S) (i : Nat) (hi : i < fs.length)
-    (hidx : index = i) (hsz : (fs[i]).shape.size = t.size)
-    (hget : ∀ x bs, Data.reprBytes ((fs[i]).get x) bs → Data.reprBytes (get x) bs)
-    (hset : ∀ x v vb, Data.reprBytes v vb → Data.reprBytes ((fs[i]).get (set x v)) vb)
-    (hkeep : ∀ x v j (hj : j < fs.length), j ≠ i → (fs[j]).get (set x v) = (fs[j]).get x)
-    (hN : Data.occsN t.carrier = Data.occsN (fs[i]).T)
-    (hgetO : ∀ x, Data.occs (get x) = Data.occs ((fs[i]).get x))
-    (hsetO : ∀ x v, Data.occs ((fs[i]).get (set x v)) = Data.occs v) :
+    (set : S → t.carrier → S) (i : Nat) (hi : i < fs.length) (hidx : index = i)
+    (bytes : FieldBytes fs i hi t get set) (occs : FieldOccs fs i hi t get set)
+    (hkeep : ∀ x v j (hj : j < fs.length), j ≠ i → (fs[j]).get (set x v) = (fs[j]).get x) :
     LensLaw ⟨S⟩ t index get set :=
-  ⟨LensBytes.struct fs hinst index get set i hi hidx hsz hget hset hkeep,
-    LensOccs.struct fs hinst index get set i hi hidx hN hgetO hsetO hkeep⟩
+  ⟨LensBytes.struct fs hinst index get set i hi hidx bytes hkeep,
+    LensOccs.struct fs hinst index get set i hi hidx occs hkeep⟩
 
 /-- `LensLaw.struct` with the other fields' preservation stated as `Fields.SameExcept`, which
 `deriving Data` proves by `rfl` for each field. -/
 theorem LensLaw.field {S : Type} [inst : Data S] (fs : List (Field S))
     (hinst : inst = Data.struct fs) {t : Ty} (get : S → t.carrier)
-    (set : S → t.carrier → S) (i : Nat) (hi : i < fs.length) (hsz : (fs[i]).shape.size = t.size)
-    (hget : ∀ x bs, Data.reprBytes ((fs[i]).get x) bs → Data.reprBytes (get x) bs)
-    (hset : ∀ x v vb, Data.reprBytes v vb → Data.reprBytes ((fs[i]).get (set x v)) vb)
-    (hkeep : ∀ x v, Fields.SameExcept fs i (set x v) x)
-    (hN : Data.occsN t.carrier = Data.occsN (fs[i]).T)
-    (hgetO : ∀ x, Data.occs (get x) = Data.occs ((fs[i]).get x))
-    (hsetO : ∀ x v, Data.occs ((fs[i]).get (set x v)) = Data.occs v) :
+    (set : S → t.carrier → S) (i : Nat) (hi : i < fs.length)
+    (bytes : FieldBytes fs i hi t get set) (occs : FieldOccs fs i hi t get set)
+    (hkeep : ∀ x v, Fields.SameExcept fs i (set x v) x) :
     LensLaw ⟨S⟩ t i get set :=
-  LensLaw.struct fs hinst i get set i hi rfl hsz hget hset
-    (fun x v j hj hne => Fields.sameExcept_spec fs i _ _ (hkeep x v) j hj hne) hN hgetO hsetO
+  LensLaw.struct fs hinst i get set i hi rfl bytes occs
+    (fun x v j hj hne => Fields.sameExcept_spec fs i _ _ (hkeep x v) j hj hne)
 
 /-! ## Struct constructors -/
 
@@ -567,14 +596,14 @@ theorem CtorLaw.slotsEmpty (t : Ty) (n : Nat) :
 /-- The lens of the first component of a pair. -/
 def _root_.Millipede.Lens.fst (a b : Ty) : Lens (.pair a b) a :=
   ⟨"fst", 0, Prod.fst, fun p x => (x, p.2), some ⟨LensLaw.field (S := a.carrier × b.carrier)
-    [⟨Prod.fst⟩, ⟨Prod.snd⟩] rfl _ _ 0 (by simp) rfl (fun _ _ h => h) (fun _ _ _ h => h)
-    (fun _ _ => ⟨rfl, trivial⟩) rfl (fun _ => rfl) (fun _ _ => rfl)⟩⟩
+    [⟨Prod.fst⟩, ⟨Prod.snd⟩] rfl _ _ 0 (by simp) ⟨rfl, fun _ _ h => h, fun _ _ _ h => h⟩
+    ⟨rfl, fun _ => rfl, fun _ _ => rfl⟩ (fun _ _ => ⟨rfl, trivial⟩)⟩⟩
 
 /-- The lens of the second component of a pair. -/
 def _root_.Millipede.Lens.snd (a b : Ty) : Lens (.pair a b) b :=
   ⟨"snd", 1, Prod.snd, fun p x => (p.1, x), some ⟨LensLaw.field (S := a.carrier × b.carrier)
-    [⟨Prod.fst⟩, ⟨Prod.snd⟩] rfl _ _ 1 (by simp) rfl (fun _ _ h => h) (fun _ _ _ h => h)
-    (fun _ _ => ⟨rfl, trivial⟩) rfl (fun _ => rfl) (fun _ _ => rfl)⟩⟩
+    [⟨Prod.fst⟩, ⟨Prod.snd⟩] rfl _ _ 1 (by simp) ⟨rfl, fun _ _ h => h, fun _ _ _ h => h⟩
+    ⟨rfl, fun _ => rfl, fun _ _ => rfl⟩ (fun _ _ => ⟨rfl, trivial⟩)⟩⟩
 
 /-! ## Sums: tags -/
 

@@ -24,6 +24,14 @@ gives the only representation.
 This file defines the class, `Ty`, and the instances for `UInt64`, `Bool`, `Unit`, `Except` and the
 other scalars, which are encoded little-endian by `natBytes`. The instances of composite types
 are in `Millipede/Core/Data.lean`.
+
+## Theorem map
+
+`Data.scalar_canonical` and `Data.scalar_determinate` give the scalars their classes, through
+`natBytes_inj`. `sumRepr_tag_inj` says that a sum's tag bytes determine its tag, which
+`Data.sum_determinate` in `Data.lean` uses. `Data.reprBytes_inj` and `Data.reprBytes_canon` read a
+value and its bytes back through the two classes, and `Data.word_wf` says when a size is well
+formed.
 -/
 
 namespace Millipede
@@ -33,7 +41,9 @@ abbrev zeroBytes (n : Nat) : List UInt8 := List.replicate n 0
 
 /-! ## The class -/
 
-/-- What the compiler and the checkers need to know about a carrier type. -/
+/-- What the compiler and the checkers need to know about a carrier type. This is a mix: `shape`,
+`linear`, `encode`, `occsN` and `occsOff` are data the compiler computes with, `repr`, `occ`,
+`occs` and `wf` are read only by proofs, and `encode_repr`, `occs_len` and `occsN_eq` are proofs. -/
 class Data (α : Type) where
   /-- the memory layout -/
   shape : Shape
@@ -43,6 +53,7 @@ class Data (α : Type) where
   repr : α → shape.Val → Prop
   /-- the representation with zero padding -/
   encode : α → shape.Val
+  /-- the encoding represents the value -/
   encode_repr : ∀ a, repr a (encode a)
   /-- For a `Slots` value, which cells are full, and `none` for every other type. No byte shows
   it, so it exists only in proofs. The memory refinement uses it to know that a slice view's full
@@ -58,6 +69,7 @@ class Data (α : Type) where
   occs_len : ∀ a b : α, (occs a).length = (occs b).length := by intros; rfl
   /-- The number of components in `occs`, which is the same for every value. -/
   occsN : Nat := 1
+  /-- `occsN` is the number of components of every value -/
   occsN_eq : ∀ a : α, (occs a).length = occsN := by intros; rfl
   /-- Where field `i`'s components start in `occs`, after those of the fields before it. A lens's
   certificate says that its field's occupancies are `occs` at this offset, so the compiler can
@@ -88,25 +100,31 @@ theorem Data.reprBytes_length {α : Type} [Data α] {a : α} {bs : List UInt8}
 /-- The bytes determine the value. This holds for scalars and for arrays, structs and sums of
 determinate types, and fails for `Slots`, which have no tags, and for ghosts. -/
 class Data.Determinate (α : Type) [Data α] : Prop where
+  /-- two values with a common representation are equal -/
   inj : ∀ (a b : α) (v : (Data.shape α).Val), Data.repr a v → Data.repr b v → a = b
 
 /-- The only representation of a value is `encode`, so nothing depends on padding. -/
 class Data.Canonical (α : Type) [Data α] : Prop where
+  /-- every representation of a value is its encoding -/
   canon : ∀ (a : α) (v : (Data.shape α).Val), Data.repr a v → v = Data.encode a
 
+/-- Two values of a determinate type represented by the same bytes are equal. -/
 theorem Data.reprBytes_inj {α : Type} [Data α] [Data.Determinate α] {a b : α}
     {bs : List UInt8} (ha : Data.reprBytes a bs) (hb : Data.reprBytes b bs) : a = b := by
   obtain ⟨h, ha⟩ := ha; obtain ⟨_, hb⟩ := hb
   exact Data.Determinate.inj a b ⟨bs, h⟩ ha hb
 
+/-- The bytes that represent a value of a canonical type are its encoding. -/
 theorem Data.reprBytes_canon {α : Type} [Data α] [Data.Canonical α] {a : α}
     {bs : List UInt8} (ha : Data.reprBytes a bs) : bs = Data.encodeBytes a := by
   obtain ⟨h, ha⟩ := ha
   exact congrArg Subtype.val (Data.Canonical.canon a ⟨bs, h⟩ ha)
 
-/-- An object type, which is a Lean carrier with a `Data` instance. -/
+/-- An object type, which is a Lean carrier with a `Data` instance. This is data. -/
 structure Ty where
+  /-- the Lean type of the values -/
   carrier : Type
+  /-- the values' layout and representation -/
   [data : Data carrier]
 
 attribute [instance] Ty.data

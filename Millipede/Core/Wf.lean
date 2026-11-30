@@ -43,6 +43,12 @@ ones.
 
 `Exp.wf e` checks `e` with the binders of its context owned and unconstrained at the end.
 `Fn.wf` also requires the function's linear parameters to be consumed.
+
+## Theorem map
+
+This file defines the checker and states no theorem about it. `Exp.frozen_of_wf` in
+`WfSound.lean` says what a term it accepts guarantees, and `Exp.chk_sound` in `WfFastSound.lean`
+says that the fast checker accepts only terms that it accepts.
 -/
 
 namespace Millipede
@@ -64,19 +70,26 @@ def Sel.overlap : List Sel → List Sel → Bool
   | .field a :: p, .field b :: q => a == b && Sel.overlap p q
   | _ :: p, _ :: q => Sel.overlap p q
 
-/-- A live borrow of the place at `path`, which is a `&mut` borrow when `excl` holds. -/
+/-- A live borrow of the place at `path`, which is a `&mut` borrow when `excl` holds. This is data,
+which the checker computes with. -/
 structure Loan where
+  /-- whether the borrow is exclusive, a `&mut` -/
   excl : Bool
+  /-- the selectors from the root binder to the borrowed place -/
   path : List Sel
 deriving DecidableEq, Repr
 
-/-- The checker's state of one binder. -/
+/-- The checker's state of one binder. This is data, which the checker computes with. -/
 structure BS where
+  /-- how the binder holds its value: owned, `&` or `&mut` -/
   mode : Mode
+  /-- whether the binder's type is linear -/
   lin : Bool
+  /-- whether the binder's value has been moved out -/
   moved : Bool
   /-- may be written, by assignment or a mutable borrow, in the current block -/
   wr : Bool
+  /-- the loans currently taken of places rooted at the binder -/
   loans : List Loan
   /-- a slice view binder, which is a pointer at the machine -/
   view : Bool := false

@@ -36,16 +36,28 @@ borrowed value, and a loop body returns the variables it writes with its accumul
 components are handed back in place, so in mode `split` a tail constructor pays only for its first
 argument. The reactor step hands back its root in place when every tail of it is the root's
 variable, which is mode `whole`, and such a tail atom pays no words.
+
+## Theorem map
+
+The headline theorem is `Exp.exec_sound`, which `Exp.exec_val`, `Exp.exec_world` and
+`Exp.exec_steps_le` split into its three parts for callers. Its loop case rests on
+`loopExec_sound`, which compares the instrumented loop driver with the value semantics' driver
+iteration by iteration. `Program.stepSteps_le_stepCost` and the compiler's cost proofs cite
+`Exp.exec_steps_le`.
 -/
 
 namespace Millipede
 
 variable {Δ : List FSig} {S : FEnv Δ} {C : CostEnv Δ}
 
-/-- One cost constant per construct. -/
+/-- One cost constant per construct, which prices each step of the instrumented semantics. This is
+data, and each backend supplies its own model. -/
 structure CostModel where
+  /-- a term that is an atom, a variable or a literal -/
   atom : Nat
+  /-- a `let` binding -/
   let_ : Nat
+  /-- a conditional -/
   ite : Nat
   /-- arithmetic, bitwise and comparison primitives -/
   prim : Nat
@@ -55,10 +67,13 @@ structure CostModel where
   loop : Nat
   /-- per-iteration overhead of a loop -/
   iter : Nat
+  /-- a call of a function -/
   call : Nat
   /-- `ok` and `err` -/
   ctor : Nat
+  /-- one `match` on a `Result` or one `case` step on an enum -/
   match_ : Nat
+  /-- the code that makes an extern call, apart from the kernel's work -/
   ext : Nat
   /-- per 64-bit word moved or copied -/
   word : Nat
@@ -228,11 +243,30 @@ def Exp.cost (κ : CostModel) (C : CostEnv Δ) : {Γ : List Ty} → {t : Ty} →
       k.cost κ C hb.up
 
 /-- The result of an instrumented run, which is the value, the world with its events, and the
-number of steps taken. -/
+number of steps taken. This is data, which `Exp.exec` returns. -/
 structure Out (α : Type) where
+  /-- the value of the term -/
   val : α
+  /-- the world after the run, with the events it appended -/
   world : World
+  /-- the steps of the path the run took, priced by the cost model -/
   steps : Nat
+
+/-- The instrumented result `out` agrees with `reference`, the value and the world that the value
+semantics computes, and took at most `bound` steps. This is proof-only evidence. -/
+structure Out.Agrees {α : Type} (out : Out α) (reference : α × World) (bound : Nat) : Prop where
+  /-- the value is the value semantics' value -/
+  val : out.val = reference.1
+  /-- the world is the value semantics' world -/
+  world : out.world = reference.2
+  /-- the steps are within the bound -/
+  stepsLe : out.steps ≤ bound
+
+/-- `Out.Agrees` as its three conjuncts, the form that `grind` and `simp` work with. -/
+theorem Out.agrees_iff {α : Type} (out : Out α) (reference : α × World) (bound : Nat) :
+    out.Agrees reference bound ↔
+      out.val = reference.1 ∧ out.world = reference.2 ∧ out.steps ≤ bound :=
+  ⟨fun h => ⟨h.val, h.world, h.stepsLe⟩, fun h => ⟨h.1, h.2.1, h.2.2⟩⟩
 
 /-- The instrumented loop driver, which charges `κ.iter` for each iteration started. It recurses
 structurally on `n`. -/
@@ -334,18 +368,17 @@ def Exp.exec (ω : Oracle) (S : FEnv Δ) (κ : CostModel) (C : CostEnv Δ) :
     let rk := k.exec ω S κ C hb.up (.cons r.val.1 (cs.set env r.val.2)) r.world
     ⟨rk.val, rk.world, κ.loop + s.words * κ.word + r.steps + rk.steps⟩
 
+/-- The instrumented loop driver agrees with the value semantics' driver when each condition and
+body run does: it computes the same accumulator and world, and takes at most `κ.iter + kc + kb`
+steps for each of the `n` iterations. The proof is by induction on `n`. -/
 theorem loopExec_sound {σ : Type} (κ : CostModel)
     (condE : UInt64 → σ → World → Out Bool) (bodyE : UInt64 → σ → World → Out σ)
     (condD : UInt64 → σ → World → Bool × World) (bodyD : UInt64 → σ → World → σ × World)
-    (kc kb : Nat)
-    (hc : ∀ i a w, (condE i a w).val = (condD i a w).1 ∧ (condE i a w).world = (condD i a w).2 ∧
-      (condE i a w).steps ≤ kc)
-    (hb : ∀ i a w, (bodyE i a w).val = (bodyD i a w).1 ∧ (bodyE i a w).world = (bodyD i a w).2 ∧
-      (bodyE i a w).steps ≤ kb) :
-    ∀ n i acc w,
-      (loopExec κ condE bodyE n i acc w).val = (loopDenote condD bodyD n i acc w).1 ∧
-      (loopExec κ condE bodyE n i acc w).world = (loopDenote condD bodyD n i acc w).2 ∧
-      (loopExec κ condE bodyE n i acc w).steps ≤ n * (κ.iter + kc + kb) := by
+    (kc kb : Nat) (hc : ∀ i a w, (condE i a w).Agrees (condD i a w) kc)
+    (hb : ∀ i a w, (bodyE i a w).Agrees (bodyD i a w) kb) :
+    ∀ n i acc w, (loopExec κ condE bodyE n i acc w).Agrees (loopDenote condD bodyD n i acc w)
+      (n * (κ.iter + kc + kb)) := by
+  simp only [Out.agrees_iff] at hc hb ⊢
   intro n
   induction n <;> intro i acc w
   case zero => simp [loopExec, loopDenote]
@@ -358,13 +391,13 @@ theorem loopExec_sound {σ : Type} (κ : CostModel)
 
 /-- The cost bound is sound. For every oracle `ω`, cost model `κ`, mode, environment and world, the
 instrumented semantics computes exactly the value and the world of `denote`, and so the same
-events, and takes at most `e.cost κ C hb` steps. -/
+events, and takes at most `e.cost κ C hb` steps. The proof is by induction on the term. A `match`
+splits on the scrutinee, and a loop compares the two loop drivers by `loopExec_sound`. -/
 theorem Exp.exec_sound (ω : Oracle) (κ : CostModel) {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) :
     ∀ (hb : Hb) (env : Env Γ) (w : World),
-      (e.exec ω S κ C hb env w).val = (e.denote ω S env w).1 ∧
-      (e.exec ω S κ C hb env w).world = (e.denote ω S env w).2 ∧
-      (e.exec ω S κ C hb env w).steps ≤ e.cost κ C hb := by
-  induction e <;> intro hb env w
+      (e.exec ω S κ C hb env w).Agrees (e.denote ω S env w) (e.cost κ C hb) := by
+  -- the proof works with the three conjuncts of `Out.Agrees`
+  induction e <;> intro hb env w <;> simp only [Out.agrees_iff] at *
   case match_ s eE eO ihE ihO =>
     cases hs' : (s.denote env : Except _ _) <;>
       simp only [Exp.exec, Exp.denote, Exp.cost, hs', Except.elim_error, Except.elim_ok] <;> grind
@@ -375,7 +408,8 @@ theorem Exp.exec_sound (ω : Oracle) (κ : CostModel) {Γ : List Ty} {t : Ty} (e
       (fun i st => c.denote ω S (.cons i (.cons st.1 (cs.set env st.2))))
       (fun i st => body.denote ω S (.cons i (.cons st.1 (cs.set env st.2)))) (c.cost κ C .copy)
       (body.cost κ C (Hb.of !ts.isEmpty))
-      (fun i a w => ihc _ _ w) (fun i a w => ihb _ _ w) n 0 (init.denote env, cs.get env) w
+      (fun i a w => (Out.agrees_iff ..).mpr (ihc _ _ w))
+      (fun i a w => (Out.agrees_iff ..).mpr (ihb _ _ w)) n 0 (init.denote env, cs.get env) w
     simp only [Exp.exec, Exp.denote, Exp.cost]
     rw [hv, hw]
     refine ⟨(ihk _ _ _).1, (ihk _ _ _).2.1, ?_⟩
@@ -385,16 +419,16 @@ theorem Exp.exec_sound (ω : Oracle) (κ : CostModel) {Γ : List Ty} {t : Ty} (e
 /-- The value of `exec` is the value of `denote`. -/
 theorem Exp.exec_val (ω : Oracle) (κ : CostModel) {Γ : List Ty} {t : Ty} {hb : Hb} (e : Exp Δ Γ t)
     (env : Env Γ) (w : World) : (e.exec ω S κ C hb env w).val = (e.denote ω S env w).1 :=
-  (e.exec_sound ω κ hb env w).1
+  (e.exec_sound ω κ hb env w).val
 
 /-- The world of `exec`, and so its events, is the world of `denote`. -/
 theorem Exp.exec_world (ω : Oracle) (κ : CostModel) {Γ : List Ty} {t : Ty} {hb : Hb} (e : Exp Δ Γ t)
     (env : Env Γ) (w : World) : (e.exec ω S κ C hb env w).world = (e.denote ω S env w).2 :=
-  (e.exec_sound ω κ hb env w).2.1
+  (e.exec_sound ω κ hb env w).world
 
 /-- `exec` never takes more than `cost` steps. -/
 theorem Exp.exec_steps_le (ω : Oracle) (κ : CostModel) {Γ : List Ty} {t : Ty} {hb : Hb}
     (e : Exp Δ Γ t) (env : Env Γ) (w : World) : (e.exec ω S κ C hb env w).steps ≤ e.cost κ C hb :=
-  (e.exec_sound ω κ hb env w).2.2
+  (e.exec_sound ω κ hb env w).stepsLe
 
 end Millipede

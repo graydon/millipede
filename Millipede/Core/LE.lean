@@ -9,6 +9,13 @@ This file defines the little-endian byte encoding of numbers, which the layout, 
 lowering, the machine models, relocations and the ELF writer share. `natBytes n x` is the low `n`
 bytes of `x`, least significant first. `natOfBytes bs` is the number that the bytes denote, and
 the two are inverse. `decodeLE bs` is the word that up to 8 bytes denote.
+
+## Theorem map
+
+`natBytes_natOfBytes` and `natOfBytes_natBytes` say that the two encodings are inverse, and
+`natBytes_inj` that `natBytes n` is injective below `256 ^ n`. `natBytes_toNat_succ` and
+`natBytes8_eq` unfold the bytes of a word, and `decodeLE_toNat` and `decodeLE_natBytes8` relate
+`decodeLE` to them, which the machine models cite when they read a word from memory.
 -/
 
 namespace Millipede

@@ -22,6 +22,12 @@ value to the place when it ends. A call with reference arguments writes the call
 oracle's raw reply, writes its bytes into the slices, at most each slice's capacity, and passes
 the result word to the continuation. Partial operations are total here and return defaults, and
 their obligations are defined in `Safe.lean`.
+
+## Theorem map
+
+The headline theorem is `Exp.denote_halted`, which rests on `loopDenote_halted` for loops and on
+`FEnv.Halts.get` for calls, and which `Program.run_halted` cites. `Exp.denote_loop0` unfolds a loop
+that carries nothing to the loop driver on its accumulator, through `loopDenote_unit`.
 -/
 
 namespace Millipede

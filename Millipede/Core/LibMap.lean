@@ -21,6 +21,13 @@ same meaning, by `FLib.map_sem`, and when `f` keeps a body's obligations under i
 precondition, a library whose bodies meet their preconditions still does, by `FLib.map_safe`.
 `FLib.cost` folds each body's static step bound into a cost environment, so a caller is charged a
 callee's bound without reading its body.
+
+## Theorem map
+
+`FLib.body_sem`, `FLib.body_safe` and `FLib.body_cost` give the meaning, the obligations and the
+static bound of one member from its body, through the renaming lemmas `Exp.rename_denote`,
+`Exp.rename_safe` and `Exp.rename_cost`. The headline theorems `FLib.map_sem` and `FLib.map_safe`
+rest on them.
 -/
 
 namespace Millipede
@@ -109,10 +116,14 @@ end
 
 /-! ## Bodies -/
 
-/-- A body of signature `s` with its own callee list `Δf` and the renaming that places it in `Δ`. -/
+/-- A body of signature `s` with its own callee list `Δf` and the renaming that places it in `Δ`.
+This is data, which `FLib.body` returns. -/
 structure BodyAt (Δ : List FSig) (s : FSig) where
+  /-- the callee list that the body is typed against -/
   Δf : List FSig
+  /-- the renaming of the body's callees into the functions of `Δ` -/
   ρ : FRen Δf Δ
+  /-- the body itself -/
   body : Exp Δf s.ps s.r
 
 /-- The body placed in a list extended at its head. -/

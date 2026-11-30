@@ -26,6 +26,14 @@ anything and the bytes do not determine the value. `Ghost α`, for any Lean type
 for any proposition, take no bytes and are erased by the memory lowering. For each builder the
 file proves that every value has a zero-padded representation, and that the bytes determine the
 value under the evident hypotheses.
+
+## Theorem map
+
+`Fields.reprAt_field` places field `i` of a struct value at `Shape.fieldOffset`, and
+`Data.struct_determinate` says that a struct's bytes determine it. For sums, `reprAt_spec` states
+what a representation is, and `Data.sum_determinate` says that a sum's bytes determine it. The
+byte-list lemmas `slice_flatMap` and `eq_flatMap_of_slices` serve the array instances.
+`Lawful.lean` proves the laws of the building blocks from these facts.
 -/
 
 namespace Millipede
@@ -72,10 +80,14 @@ theorem eq_flatMap_of_slices {T : Type} (g : T → List UInt8) (sz : Nat)
 
 /-! ## Structs -/
 
-/-- A field of a struct `S`, which is a type with `Data` and the projection to it. -/
+/-- A field of a struct `S`, which is a type with `Data` and the projection to it. This is data,
+which `Data.struct` builds an instance from. -/
 structure Field (S : Type) where
+  /-- the field's type -/
   {T : Type}
+  /-- the field type's layout -/
   [inst : Data T]
+  /-- the projection from the struct to the field -/
   get : S → T
 
 attribute [instance] Field.inst
@@ -258,10 +270,13 @@ instance {α β : Type} [Data α] [Data β] [Data.Determinate α] [Data.Determin
 /-! ## Sums -/
 
 /-- A variant of a sum type `S`, which is a payload type with `Data` and the partial projection
-to it. -/
+to it. This is data, which `Data.sum` builds an instance from. -/
 structure Variant (S : Type) where
+  /-- the payload's type -/
   {T : Type}
+  /-- the payload type's layout -/
   [inst : Data T]
+  /-- the payload of a value of this variant, and `none` for a value of another -/
   proj : S → Option T
 
 attribute [instance] Variant.inst
@@ -472,8 +487,10 @@ instance {α : Type} [Data α] (n : Nat) : Data (Slots α n) where
 
 /-! ## Ghosts -/
 
-/-- Ghost data of any Lean type, which has no run-time representation. -/
+/-- Ghost data of any Lean type, which has no run-time representation. This is data that only
+proofs read. -/
 structure Ghost (α : Type) where
+  /-- the ghost value -/
   val : α
 
 instance {α : Type} : Data (Ghost α) where

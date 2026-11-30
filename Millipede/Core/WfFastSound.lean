@@ -17,6 +17,16 @@ block, and every callee at the term's call sites to pass the checker.
 
 `Fn.wf_of_chk`, `FnRef.wf_of_chk`, `Exp.wf_of_chk` and `Program.wf_of_chk` state the consequence
 for a function, a term and a program, with the callees' facts as the hypothesis `Sites.All Site.Ok`.
+
+## Theorem map
+
+The headline theorem is `Exp.chk_sound`. Each of its cases combines the lemmas of the earlier
+sections, which say that one operation of the fast checker matches the checker's operation on
+the state it stands for: entering a block by `enter_abs`, leaving one by `fExit_spec` and
+`exit_fr`, a join by `eq_of_topEq`, and a continuation under a new binder
+by `scope`. `Exp.checkBody_of_chkBody` applies it to a function body, and `Exp.wf_of_chk`,
+`Fn.wf_of_chk`, `FnRef.wf_of_chk` and `Program.wf_of_chk` state the result for a term, a
+function and a program.
 -/
 
 namespace Millipede
@@ -449,10 +459,13 @@ theorem FB.access_write {cur : Nat} {b b' : FB} {p : List Sel}
 
 /-- A fast operation took state `s` to `s'`: `s'` is well formed, the checker's operation `r`,
 from the state that `s` stands for, gives the state that `s'` stands for, and only the `moved`
-flags of the first `d` binders changed. -/
+flags of the first `d` binders changed. This is proof-only evidence. -/
 structure Step (cur d : Nat) (s s' : St) (r : Option (List BS)) : Prop where
+  /-- the new fast state is well formed -/
   wf : St.Wf s'
+  /-- the checker's operation gives the state that `s'` stands for -/
   eq : r = some (absL cur (St.toList s'))
+  /-- only the `moved` flags of the first `d` binders changed -/
   fr : Fr d (St.toList s) (St.toList s')
 
 theorem Step.bind {cur d₁ d₂ : Nat} {s s₁ s₂ : St} {r : Option (List BS)}
@@ -990,6 +1003,12 @@ macro "chk_step" " at " h:ident : tactic => `(tactic|
     Option.some.injEq, Prod.mk.injEq, Option.map_eq_some_iff, Option.ite_none_left_eq_some,
     Option.ite_none_right_eq_some] at $h:ident)
 
+/-- The fast checker is sound. When `Exp.chk` accepts a term from a fast state that meets `SInv`,
+and every callee at the term's call sites passes the checker, then `Exp.check` accepts the term
+from the state that the fast state stands for and ends in the state that the result stands for,
+the result meets `SInv`, and the term changed nothing but the `moved` flags of the first `d`
+binders. The proof is by induction on the term, and each case composes the per-operation lemmas
+of the sections above. -/
 theorem Exp.chk_sound {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) :
     ∀ {cur : Nat} {st st' : St} {d : Nat}, SInv cur st →
       Sites.All Site.Ok (e.sites ((St.toList st).map FB.view)) → e.chk cur st = some (st', d) →

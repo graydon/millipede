@@ -34,6 +34,12 @@ current block. The exception is a loop's carried variables, which the body may a
 back with its accumulator, so the loop passes them on to the next iteration and to its
 continuation.
 
+## Theorem map
+
+This file defines the syntax and proves only small facts that the elaborator and the lowering
+cite. `Env.get_here` and `Env.get_there` read a variable of an environment, and `word_and_255`,
+`trunc8_div` and `trunc8_mod` are the normal forms of byte operations computed through words.
+
 The design is described in doc/design/embedding.md.
 -/
 
@@ -346,11 +352,16 @@ deriving DecidableEq, Repr
 /-- An extern's signature. Every extern returns one `U64` word, and a `noreturn` extern such as
 `exit` halts the program, so its event is the last one. An extern with `c` is a C function, and
 `c` holds what the program assumes about the function's cost and stack, while an extern without
-it is a system call. -/
+it is a system call. This is data. -/
 structure ExtSig where
+  /-- the extern's symbol, which names its events -/
   sym : String
+  /-- the kinds of the extern's parameters -/
   params : List ExtParam
+  /-- whether a call halts the program, as `exit` does -/
   noreturn : Bool := false
+  /-- for a C function, what the program assumes about its cost and stack; `none` for a system
+  call -/
   c : Option CExt := none
 deriving DecidableEq, Repr
 
@@ -566,21 +577,31 @@ end Flat
 /-- A field of the struct `s` with type `t`. It has a name, a position `index` that fixes its
 offset, a projection, an update, and an optional certificate that these agree with the layout,
 which the compiler requires. The borrow checker relies on distinct indices of one struct being
-disjoint fields. -/
+disjoint fields. This is a mix: `law` is an optional proof and the other fields are data. -/
 structure Lens (s t : Ty) where
+  /-- the field's name, for messages -/
   name : String
+  /-- the field's position in the struct, which fixes its offset -/
   index : Nat
+  /-- reads the field -/
   get : s.carrier → t.carrier
+  /-- replaces the field -/
   set : s.carrier → t.carrier → s.carrier
+  /-- the certificate that `get` and `set` agree with the layout -/
   law : Option (PLift (Flat.LensLaw s t index get set)) := none
 
 /-- A constructor, a total function from argument values to a value of `t`, with an optional
 certificate that it agrees with the layout. Structs, enum variants and arrays are all built by
-`Exp.mk` with a `Ctor`. -/
+`Exp.mk` with a `Ctor`. This is a mix: `law` and `occs` are optional proofs and the other fields
+are data. -/
 structure Ctor (ps : List Ty) (t : Ty) where
+  /-- the constructor's name, for messages -/
   name : String
+  /-- how the constructor places its arguments in the value -/
   kind : CtorKind
+  /-- builds the value from the arguments -/
   build : Env ps → t.carrier
+  /-- the certificate that `build` agrees with the layout -/
   law : Option (PLift (Flat.CtorLaw ps t kind build)) := none
   /-- an optional certificate that the built value hands back its arguments, which means that the
   occupancies of its components are those of its arguments, in order. The pair and tuple
@@ -591,12 +612,16 @@ structure Ctor (ps : List Ty) (t : Ty) where
 /-- One step of an exhaustive match on `t`. Either the value is the variant with payload `p`, or
 it is one of the other variants, given as a value of `q`. For the last two variants of an enum,
 `q` is the last payload, and otherwise it is a smaller sum such as `Result`. A split has an
-optional certificate that it agrees with the layout. -/
+optional certificate that it agrees with the layout. This is a mix: `law` is an optional proof
+and the other fields are data. -/
 structure Split (t p q : Ty) where
+  /-- the variant's name, for messages -/
   name : String
   /-- the variant tested -/
   tag : Nat
+  /-- the payload of the variant tested, or the value as one of the other variants -/
   split : t.carrier → p.carrier ⊕ q.carrier
+  /-- the certificate that `split` agrees with the layout -/
   law : Option (PLift (Flat.SplitLaw t p q tag split)) := none
 
 /-- A place is a variable, a field `p.f`, an element `p[i]`, a `Slots` cell `s[i]`, which is also
@@ -709,10 +734,14 @@ def Carry.distinct {Γ : List Ty} : {ts : List Ty} → Carry Γ ts → Bool
 /-! ## Callee signatures -/
 
 /-- The signature of a function that a term may call by name, which is its parameter types, its
-result type and its precondition `req`, which every caller must establish. -/
+result type and its precondition `req`, which every caller must establish. This is a mix: `ps` and
+`r` are data and `req` is a proposition. -/
 structure FSig where
+  /-- the parameter types, index 0 first -/
   ps : List Ty
+  /-- the result type -/
   r : Ty
+  /-- the precondition on the arguments -/
   req : Env ps → Prop
 
 /-- `FMem s Δ` names one member of the signature list `Δ` whose signature is `s`. -/
@@ -864,9 +893,12 @@ inductive Exp (Δ : List FSig) : List Ty → Ty → Type 1 where
 
 /-- A function, with its name, parameter types `ps`, result type `r` and body. `ps` is the body's
 context, so `ps[0]` is de Bruijn index 0, and call arguments are given in the same order. `mp def`
-binds the last source parameter at index 0, so `clampAdd x y` has `ps = [y, x]`. -/
+binds the last source parameter at index 0, so `clampAdd x y` has `ps = [y, x]`. This is a mix:
+`requires` is a proposition and the other fields are data. -/
 structure Fn (Δ : List FSig) (ps : List Ty) (r : Ty) where
+  /-- the function's name, which is its symbol -/
   name : String
+  /-- the body, whose context is the parameters -/
   body : Exp Δ ps r
   /-- the precondition that callers must establish, under which the obligations of `f.body` are
   proved once -/
@@ -878,9 +910,11 @@ abbrev Fn.call {Δ : List FSig} {Γ ps : List Ty} {r : Ty} (f : Fn Δ ps r) (arg
 
 /-- A function with reference parameters `ps`, of which those passed `&mut` have the types `os`.
 The body returns the result together with the final values of the `mut` parameters, which the
-caller writes back. -/
+caller writes back. This is a mix: `requires` is a proposition and the other fields are data. -/
 structure FnRef (Δ : List FSig) (ps os : List Ty) (r : Ty) where
+  /-- the function's name, which is its symbol -/
   name : String
+  /-- the body, which returns the result paired with the final values of the `mut` parameters -/
   body : Exp Δ ps (.pair r (.tup os))
   /-- the precondition that callers must establish -/
   requires : Env ps → Prop := fun _ => True

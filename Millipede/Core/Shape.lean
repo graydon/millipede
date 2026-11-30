@@ -31,6 +31,15 @@ charges it for each copy of a value, and the static stack bound counts it for ea
 but values in memory use the byte layout. The end of the file proves the layout facts that the
 memory lowering needs, which are the bounds, alignment and disjointness of fields, elements and
 sum payloads.
+
+## Theorem map
+
+`le_alignUp`, `alignUp_le_iff` and `Shape.align_dvd_size` are the facts about rounding up that
+the layout rests on. The placement theorems `Shape.fieldOffset_add_size_le`,
+`Shape.fieldOffset_disjoint`, `Shape.elemOffset_add_size_le`, `Shape.cellOffset_add_size_le` and
+`Shape.payload_add_size_le` say that each part of a value lies inside it and that distinct
+fields do not overlap, which the memory lowering and the laws of `Lawful.lean` cite.
+`tagWidth_fits` says that the tag holds every variant index.
 -/
 
 namespace Millipede

@@ -36,11 +36,11 @@ theorem Outcome.and {l₁ l₂ : List Entry} {P Q : Prop} (h₁ : Outcome l₁ l
 
 @[simp] theorem Exp.exec_val (ω : Oracle) (κ : CostModel) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t)
     (hb : Hb) (env : Env Γ) (w : World) : (e.exec ω .nil κ .nil hb env w).val = (e.denote ω .nil env w).1 :=
-  (e.exec_sound ω κ hb env w).1
+  (e.exec_sound ω κ hb env w).val
 
 @[simp] theorem Exp.exec_world (ω : Oracle) (κ : CostModel) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t)
     (hb : Hb) (env : Env Γ) (w : World) : (e.exec ω .nil κ .nil hb env w).world = (e.denote ω .nil env w).2 :=
-  (e.exec_sound ω κ hb env w).2.1
+  (e.exec_sound ω κ hb env w).world
 
 theorem lo_of_cap {b ℓ : L} (hb : lo o b) (h : capOk (some b) ℓ = true) : lo o ℓ :=
   lo_of_le h hb

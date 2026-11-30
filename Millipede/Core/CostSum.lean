@@ -19,6 +19,14 @@ charged the `costSum` of its body, and a call by name is charged its callee's bo
 arguments that meet the callee's precondition, and `Exp.exec_steps_le_costSum` then bounds every
 run of `e` that meets its obligations by `e.costSum κ C σ`. A callee's `CostWithin` contract gives
 the condition at its call sites.
+
+## Theorem map
+
+The headline theorem is `Exp.exec_steps_le_costSum`. It follows the proof of `Exp.exec_sound`,
+with `loopExec_steps_safe` for loops and the hypothesis `SumWithin` at each summarised call.
+`Exp.costSum_none` relates `costSum` to the static cost, and `Exp.costSum_at_of_mentions`,
+`Exp.costSum_at_mono`, `Exp.costSum_at_add` and `Exp.sumWithin_at_of_mentions` say how `costSum`
+and `SumWithin` depend on the summary of one name.
 -/
 
 namespace Millipede
@@ -252,7 +260,8 @@ theorem loopExec_steps_safe {σ : Type} (κ : CostModel)
       simp only [Nat.succ_mul]; omega
 
 /-- A run that meets its obligations takes at most `costSum`, when every call that `σ` summarises
-takes at most its summary. -/
+takes at most its summary. The proof is by induction on the term, as for `Exp.exec_sound`, and a
+loop is bounded by `loopExec_steps_safe`. -/
 theorem Exp.exec_steps_le_costSum (ω : Oracle) (κ : CostModel) (σ : CostSummary)
     {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) (hcw : e.SumWithin ω S κ C σ) :
     ∀ (hb : Hb) (env : Env Γ) (w : World), e.safe ω S env w →

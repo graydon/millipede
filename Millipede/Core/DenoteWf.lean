@@ -16,6 +16,16 @@ well formed, the default value of a partial selector is well formed, each loop r
 `Word.max + 1` times so that its counter is a size, and no primitive wraps a size around.
 `Program.safe_of_wf` uses it to reduce a program's obligations to those of `step` on a
 well-formed root.
+
+## Theorem map
+
+The headline theorem is `Exp.denote_wf`. Its cases rest on the lemmas of the first part of the
+file, one for each lens, constructor, split, argument list and primitive, and on
+`loopDenote_keeps` and `Data.wf_counter` for loops. `Exp.safeWf_of_safe` and `Exp.safe_of_safeWf`
+compare the obligations of `Exp.safe` with those of `Exp.safeWf`; the second uses `Exp.denote_wf`
+and `loopSafe_of_inv`. For programs, `Program.wf_run` applies `Exp.denote_wf` to every root,
+`Program.safe_of_wf` follows from it, and `Program.safe_of_safeWf` combines it with
+`Exp.safe_of_safeWf`.
 -/
 
 namespace Millipede
@@ -369,7 +379,9 @@ theorem Data.wf_counter {i : Nat} (h : i < Word.max + 1) :
   rw [Nat.mod_eq_of_lt (by omega)]; omega
 
 /-- Safe evaluation of a term that satisfies `Exp.WfOk` from a well-formed environment returns a
-well-formed value, when every callee does. -/
+well-formed value, when every callee does. The proof is by induction on the term. Each construct
+cites the lemma for its lens, constructor, split, arguments or primitive, and a loop keeps the
+well-formedness of its accumulator and carried variables by `loopDenote_keeps`. -/
 theorem Exp.denote_wf (ω : Oracle) (hS : S.WfOut) {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t)
     (hok : e.WfOk) : ∀ (env : Env Γ) (w : World), env.wf → e.safe ω S env w →
       Data.wf (e.denote ω S env w).1 := by

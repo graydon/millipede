@@ -29,6 +29,15 @@ still holds them. `RArgs.writeBack_idx` draws the consequence for calls: under s
 sequential write-backs of the value semantics store to the places as they were passed at the
 call, which are the addresses the machine computed.
 
+## Theorem map
+
+The headline theorems are `Exp.frozen_of_wf` and `RArgs.writeBack_idx`. `Exp.frozen_of_wf`
+follows from `Exp.frozen_of_check`, which rests on `Exp.check_avoids` for borrows and on
+`RArgs.use_sep` for the reference arguments of calls. `Exp.check_avoids` in turn rests on
+`Exp.check_loans`, which says that the checker keeps the loans it was given, and on the `use_avoids`
+lemmas of atoms, places and arguments, one per kind of access. `RArgs.writeBack_idx` rests on
+`Place.get_set_ne` and `RArgs.writeBackAt_congr`.
+
 The design is described in doc/design/memory.md.
 -/
 
@@ -566,7 +575,10 @@ theorem Exp.frozen_of_check {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) :
   all_goals grind [Exp.Frozen, checkBody_some', RArgs.use_sep, Exp.check_avoids,
     hasLoan_cons_succ, hasLoan_enterBlock, Place.hasLoan_access]
 
-/-- A well-formed term keeps the borrow discipline that the pointer lowering relies on. -/
+/-- Every well-formed term is frozen, so it keeps the borrow discipline that the pointer lowering
+relies on: while a place is lent, the body touches it only through the borrow, and the reference
+arguments of every call are separated. It is `Exp.frozen_of_check` for the checker's run from the
+term's initial binders. -/
 theorem Exp.frozen_of_wf {Γ : List Ty} {t : Ty} (e : Exp Δ Γ t) (h : e.wf = true) : e.Frozen := by
   unfold Exp.wf at h
   cases hc : e.check (initCtx Γ) with

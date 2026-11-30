@@ -16,6 +16,13 @@ under any oracle and from any world, only appends events whose symbol is in that
 kernel evaluation, through `Exp.noCalls_of_syms` and `Program.noCalls_of`. `mp def` and
 `mp program` state them for the extern symbols of the capability classes a function or program
 does not hold, which is what a capability token buys.
+
+## Theorem map
+
+The headline theorem is `Exp.denote_syms`, which rests on `World.call_adds` for an extern call,
+`loopDenote_adds` for loops and `FEnv.Silent.get` for calls. `Exp.noCalls_of_syms` turns it into
+`NoCalls` for a term, and `Program.noCalls_of` lifts `NoCalls` from `init` and `step` to every
+trace of a program.
 -/
 
 namespace Millipede
