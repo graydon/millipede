@@ -42,7 +42,7 @@ theorem restCode_runs (tag ls po n' po' m qsize S bp : Nat) {f : Frame} {h : Hea
     (hf : f BP = UInt64.ofNat bp) (hS : 1 ≤ S) (hls : ls + S ≤ n')
     (hb : bp + n' + qsize ≤ UInt64.size)
     (hmode : 1 ≤ po' ∧ po' + m ≤ qsize ∧ po + m ≤ S)
-    (hbL : run.span.lo ≤ bp ∧ bp + n' + qsize ≤ run.span.hi) :
+    (hbL : run.span.Covers bp (bp + n' + qsize)) :
     ∃ f' h', f' BP = f BP ∧ Runs run (restCode tag ls po n' po' m) f h f' h' ∧
       (∀ y, y < bp + n' → h' (UInt64.ofNat y) = h (UInt64.ofNat y)) ∧
       RestOk (.retag po' m) tag po qsize (rd h (bp + ls) S) (rd h' (bp + n') qsize) := by
@@ -96,14 +96,20 @@ theorem restCode_runs (tag ls po n' po' m qsize S bp : Nat) {f : Frame} {h : Hea
 /-- One arm of a `case`, which is a prelude that builds the arm's variable at `n' ≥ n` followed by
 the arm. -/
 theorem case_arm {Γ : List Ty} {a u : Ty} (eA : Exp [] (a :: Γ) u) (ihA : MSoundAt run eA)
-    {e₀ : Exp [] Γ u} {pre : Stmt} {tm : Tl} {n' d : Nat} {env : Env Γ} {x : a.carrier} {f₀ : Frame} {h₀ : Heap}
-    {k : List Kont} {f₁ f₂ : Frame} {h₁ h₂ : Heap} {w : World} {c : Nat} {shape : FrameShape} (H : MHyp run e₀ tm shape d env f₀ h₀ w) (A : ArmOk e₀ eA tm shape.writable) (hnn : shape.frameBytes ≤ n')
-    (hb : shape.frameBase + n' + (a.size + eA.memNeed) ≤ UInt64.size) (hf₁ : f₁ BP = UInt64.ofNat shape.frameBase)
+    {e₀ : Exp [] Γ u} {pre : Stmt} {tm : Tl} {n' d : Nat} {env : Env Γ} {x : a.carrier} {f₀ : Frame}
+    {h₀ : Heap}
+    {k : List Kont} {f₁ f₂ : Frame} {h₁ h₂ : Heap} {w : World} {c : Nat} {shape : FrameShape}
+    (H : MHyp run e₀ tm shape d env f₀ h₀ w) (A : ArmOk e₀ eA tm shape.writable)
+    (hnn : shape.frameBytes ≤ n')
+    (hb : shape.frameBase + n' + (a.size + eA.memNeed) ≤ UInt64.size)
+    (hf₁ : f₁ BP = UInt64.ofNat shape.frameBase)
     (hr : Runs run pre f₁ h₁ f₂ h₂) (hf₂ : f₂ BP = f₁ BP)
     (hm : ∀ y, y < shape.frameBase + n' → h₂ (UInt64.ofNat y) = h₁ (UInt64.ofNat y))
-    (hx : Data.reprBytes x (rd h₂ (shape.frameBase + n') a.size)) (henv : MEnvRel h₁ shape.frameBase env shape.locations shape.slotInfo)
-    (hfe : FEnvRel f₁ env shape.locations shape.slotInfo) (hs : eA.safe run.oracle .nil (.cons x env) w)
-    (hbL : run.span.lo ≤ shape.frameBase ∧ shape.frameBase + n' + (a.size + eA.memNeed) ≤ run.span.hi) :
+    (hx : Data.reprBytes x (rd h₂ (shape.frameBase + n') a.size))
+    (henv : MEnvRel h₁ shape.frameBase env shape.locations shape.slotInfo)
+    (hfe : FEnvRel f₁ env shape.locations shape.slotInfo)
+    (hs : eA.safe run.oracle .nil (.cons x env) w)
+    (hbL : run.span.Covers shape.frameBase (shape.frameBase + n' + (a.size + eA.memNeed))) :
     MSim run ⟨.seq pre (lowerM eA tm.up ⟨.own n' :: shape.locations, n' + a.size, d⟩), k, f₁, h₁, w, c⟩ k
       (TQ tm shape.frameBase d shape.locations shape.slotInfo u) (Prot shape.frameBase shape.frameBytes d (tm.dsz u) Γ shape.slotInfo shape.writable) (eA.exec run.oracle .nil run.costModel .nil tm.up.hb (.cons x env) w) (SProt shape.locations shape.writable) :=
   MSim.runs H.notHalted hr hf₂ (fun y hy => hm y (by unfold Prot at hy; omega))
@@ -139,9 +145,12 @@ end
 first word, the tested payload is in the words after it, and the rest is either the other payload,
 also after the tag's word, or the scrutinee's own words. -/
 theorem case_slot {Γ : List Ty} {t p q u : Ty} (s : Atom Γ t) (sp : Split t p q)
-    (eP : Exp [] (p :: Γ) u) (eQ : Exp [] (q :: Γ) u) (ihP : MSoundAt run eP) (ihQ : MSoundAt run eQ)
+    (eP : Exp [] (p :: Γ) u) (eQ : Exp [] (q :: Γ) u) (ihP : MSoundAt run eP)
+    (ihQ : MSoundAt run eQ)
     {tm : Tl} {d : Nat} {env : Env Γ}
-    {kk : List Kont} {f : Frame} {h : Heap} {w : World} {c K : Nat} {shape : FrameShape} (H : MHyp run (.case s sp eP eQ) tm shape d env f h w) (hso : s.slotOf shape.locations = some K) :
+    {kk : List Kont} {f : Frame} {h : Heap} {w : World} {c K : Nat} {shape : FrameShape}
+    (H : MHyp run (.case s sp eP eQ) tm shape d env f h w)
+    (hso : s.slotOf shape.locations = some K) :
     MSim run ⟨lowerM (.case s sp eP eQ) tm (shape.code d), kk, f, h, w, c⟩ kk (TQ tm shape.frameBase d shape.locations shape.slotInfo u)
       (Prot shape.frameBase shape.frameBytes d (tm.dsz u) Γ shape.slotInfo shape.writable) ((Exp.case s sp eP eQ).exec run.oracle .nil run.costModel .nil tm.hb env w) (SProt shape.locations shape.writable) := by
   obtain ⟨m, rfl, hna, hnw, B, hB, hBl, hwB, hts, hFRK, hran, hr₁, hRT⟩ :=
@@ -184,7 +193,8 @@ theorem case_slot {Γ : List Ty} {t p q u : Ty} (s : Atom Γ t) (sp : Split t p 
     obtain ⟨htag, hpx⟩ := hx.1 x hsv
     obtain ⟨hv0, hw, hn⟩ := slot_payload hts hBl hwB hpP hLp h8P hpx
     have hA := arm_slot (run := run) (k := kk) (c := c + (Tick.match_ (width t)).cost run.costModel)
-      (sz := t.size) (src := K + 1) (cnt := (Atom.var m).slotNw shape.locations - 1) eP ihP H H.caseP x
+      (sz := t.size) (src := K + 1)
+      (cnt := (Atom.var m).slotNw shape.locations - 1) eP ihP H H.caseP x
       (hpP.imp_right And.left) (by omega) (by simp only [Atom.slotNw, hnw]; omega) (by omega)
       hf₂ H.envRel hfe₂ hv0 (hw₂ _ _ _ (by omega) hw) (by omega) (hs.1 x hsv) (by omega)
     exact (MSim.tick H.notHalted (MSim.runs H.notHalted hr₁ (hf₁.trans H.bpOk.symm) (fun _ _ => rfl)
@@ -215,7 +225,8 @@ theorem case_slot {Γ : List Ty} {t p q u : Ty} (s : Atom Γ t) (sp : Split t p 
           fun _ => ⟨B, hqy B (by rw [hBl, hLm]) rfl, by rw [hn]; exact hwB⟩, by omega⟩
       | retag => simp [hmd] at hmode
     have hA := arm_slot (run := run) (k := kk) (c := c + (Tick.match_ (width t)).cost run.costModel)
-      (sz := t.size) (src := K + sp.restOff) (cnt := (Atom.var m).slotNw shape.locations - sp.restOff) eQ ihQ
+      (sz := t.size) (src := K + sp.restOff)
+      (cnt := (Atom.var m).slotNw shape.locations - sp.restOff) eQ ihQ
       H H.caseQ y hpay hsrc hmin hqs hf₂ H.envRel hfe₂ hv0 (hw₂ _ _ _ (by omega) hw) (by omega) (hs.2 y hsv) (by omega)
     exact (MSim.tick H.notHalted (MSim.runs H.notHalted hr₁ (hf₁.trans H.bpOk.symm) (fun _ _ => rfl)
       (MSim.runs H.notHalted hr₂ (hf₂.trans hf₁.symm) (fun _ _ => rfl) (MSim.ite_e H.notHalted
@@ -225,7 +236,8 @@ theorem case_slot {Γ : List Ty} {t p q u : Ty} (s : Atom Γ t) (sp : Split t p 
 /-- The case of `case` on an enum, which tests the tag byte, then copies the payload or builds the
 rest, and runs the arm. -/
 theorem msound_case {Γ : List Ty} {t p q u : Ty} (s : Atom Γ t) (sp : Split t p q)
-    (eP : Exp [] (p :: Γ) u) (eQ : Exp [] (q :: Γ) u) (ihP : MSoundAt run eP) (ihQ : MSoundAt run eQ) :
+    (eP : Exp [] (p :: Γ) u) (eQ : Exp [] (q :: Γ) u) (ihP : MSoundAt run eP)
+    (ihQ : MSoundAt run eQ) :
     MSoundAt run (.case s sp eP eQ) := by
   refine fun tm shape d env k f h w c H => ?_
   cases hso : s.slotOf shape.locations with

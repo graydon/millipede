@@ -370,27 +370,47 @@ memory from `C.base σ` on. -/
 def DataOk (m : Memory) (h : Flat.Heap) : Prop :=
   ∃ D : UInt64, σ memSym = some D ∧ D.toNat + P.mem ≤ lo ∧ DataRel D P.mem m (hshift h (C.base σ))
 
-/-- The relation between a running Lin state and a machine state. Its witnesses are the Lin
-function `fn`, its Asm function `f` at address `a`, and the stack word `j` of its frame. -/
+/-- A running Lin state `s` is matched by the machine state `m`: the machine is in the code of Lin
+function `fn`, whose Asm function is `f` at address `a`, with its frame at stack word `j`, and the
+stack below it holds the suspended activations. This is proof-only evidence: every field is a fact
+about `m`, and the simulation proves them all again after each step. -/
 structure MatchAt (s : Lin.State) (m : MState A.isa.Regs) (fn : Lin.Fn) (f : Asm.Fn A)
     (a : UInt64) (j : Nat) : Prop where
+  /-- the machine's world is Lin's world -/
   world : m.world = s.world
+  /-- the world has not halted -/
   run : s.world.halted = false
+  /-- no byte of memory is both writable and executable -/
   wx : m.mem.WxorX
+  /-- the program's code and data are loaded in memory -/
   loaded : AP.Loaded σ m.mem
+  /-- the `8 * N` bytes of the stack region from address `lo` are readable and writable -/
   region : Region m.mem lo N
+  /-- the running function is `fn` -/
   hfn : P.funs[s.fn]? = some fn
+  /-- the running function's Asm code is `f` -/
   hf : AP.funs[s.fn]? = some f
+  /-- the running function's address is `a` -/
   addr : σ f.name = some a
+  /-- the address, the region base and the frame word meet the convention's invariants -/
   ok : C.ok a lo j
+  /-- the position lies within the function's code -/
   pc : s.pc ≤ fn.code.length
+  /-- the program counter is at the label of the running position -/
   rip : A.isa.pc m.regs = a + UInt64.ofNat (f.labelOff s.pc)
+  /-- the stack pointer names the running frame's word -/
   sp : A.isa.sp m.regs = wa lo j
+  /-- the machine stack holds the running frame and the suspended activations -/
   frames : Frames C P AP σ lo N m.mem s.fn s.frame s.stack j (C.reg m.regs) (C.ra m.regs)
+  /-- the stack of activations is within the static stack bound -/
   chain : BChain C.φ P (C.root P) s.fn s.stack
+  /-- the data region holds Lin's memory -/
   data : DataOk C P σ lo m.mem s.mem
+  /-- every function's address meets the convention's invariant -/
   syms : ∀ g ∈ AP.funs, ∀ b, σ g.name = some b → C.fnAddr b
+  /-- the convention's invariant of the registers holds -/
   regOk : C.regOk σ m.regs
+  /-- the convention's invariant of memory for system calls holds -/
   sys : C.sys σ m.mem
   /-- A system call made with `sp` at stack word `i` writes its extra bytes below that word,
   outside the data region and where memory is writable, so never in the program's constants. -/
@@ -829,6 +849,29 @@ theorem MatchAt.room_call (hM : MatchAt C P AP σ lo N s m fn f a j)
   simp only [Lin.State.depth] at h4
   omega
 
+/-- The machine state `m'` is the arrival that follows state `m`: the function at address `addr`
+has been entered at, or returned to, its code label `labelOff` with its frame at stack word `j'`.
+This is proof-only evidence, and each field is a fact that a call sequence, an entry sequence or a
+return sequence establishes about the registers and the memory. -/
+structure Arrival (C : Conv A) (σ : String → Option UInt64) (lo N : Nat) (m m' : MState A.isa.Regs)
+    (addr : UInt64) (labelOff j' : Nat) : Prop where
+  /-- the world is unchanged -/
+  world : m'.world = m.world
+  /-- memory changed only by stores that keep page size, permissions and unwritable bytes -/
+  frame : Memory.Frame m.mem m'.mem
+  /-- the words below the stack region are unchanged -/
+  low : LowSame lo m.mem m'.mem
+  /-- the stack region is still readable and writable -/
+  region : Region m'.mem lo N
+  /-- the function's address, the region base and the frame word meet the convention's invariants -/
+  ok : C.ok addr lo j'
+  /-- the program counter is at the code label `labelOff` of the function at `addr` -/
+  pc : A.isa.pc m'.regs = addr + UInt64.ofNat labelOff
+  /-- the stack pointer names word `j'` -/
+  sp : A.isa.sp m'.regs = wa lo j'
+  /-- the convention's invariant of the registers holds -/
+  regOk : C.regOk σ m'.regs
+
 /-- The relation at a callee's entry, for any number `k` of register locations. After a call
 block and the callee's entry sequence, the callee's frame at word `j'` holds a frame `cf` in its
 locations, the word above it holds the return address, and every word from `j` on is unchanged.
@@ -839,21 +882,19 @@ then `savedFrame`. -/
 theorem matchAt_call (hM : MatchAt C P AP σ lo N s m fn f a j) {g : Nat} {args : List Operand}
     {d : Nat} (hi : fn.code[s.pc]? = some (.call g args d)) (hg : g < s.fn) {gf : Lin.Fn}
     (hgf : P.funs[g]? = some gf) {fg : Asm.Fn A} (hfg : AP.funs[g]? = some fg) {ag : UInt64}
-    (hag : σ fg.name = some ag) {j' : Nat} (hj : j' + C.next gf = j) (hw : m'.world = m.world)
-    (hF : Memory.Frame m.mem m'.mem) (hlow : LowSame lo m.mem m'.mem) (hR : Region m'.mem lo N)
-    (hok : C.ok ag lo j') (hpc : A.isa.pc m'.regs = ag + UInt64.ofNat (fg.labelOff 0))
-    (hsp : A.isa.sp m'.regs = wa lo j')
+    (hag : σ fg.name = some ag) {j' : Nat} (hj : j' + C.next gf = j)
+    (arrive : Arrival C σ lo N m m' ag (fg.labelOff 0) j')
     {cf : Flat.Frame} (hL : LocsOk lo C.k C.c (C.reg m'.regs) m'.mem j' gf.frame cf)
     (hra : (if C.lra gf then C.ra m'.regs else word m'.mem lo (j' + C.raW gf)) =
       a + UInt64.ofNat (f.labelOff s.pc + C.retOff P s.fn s.pc g args d))
     (hkeep : ∀ k, j ≤ k → k < N → word m'.mem lo k = word m.mem lo k) {keep : Nat → Bool}
     (hkF : ∀ x, x < C.k → ¬(x < fn.frame ∧ C.saves P s.fn x = true) → keep x = true)
     (hsave : ∀ x, C.saves P g x = true → keep x = true → word m'.mem lo (j' + x) = C.reg m.regs x)
-    (hreg : ∀ x, x < C.k → C.saves P g x = false → C.reg m'.regs x = C.reg m.regs x)
-    (hB : C.regOk σ m'.regs) :
+    (hreg : ∀ x, x < C.k → C.saves P g x = false → C.reg m'.regs x = C.reg m.regs x) :
     MatchAt C P AP σ lo N ⟨g, 0, cf,
       ⟨s.fn, s.pc + 1, savedFrame lo (C.saves P g) keep m'.mem j' s.frame, d⟩ :: s.stack, s.mem,
       s.world, s.clock⟩ m' gf fg ag j' := by
+  obtain ⟨hw, hF, hlow, hR, hok, hpc, hsp, hB⟩ := arrive
   have hfr := calleeFrame_eq (P := P) hgf
   have hfw := calleeFn_eq (P := P) hgf
   have hfn := calleeFrame_eq (P := P) hM.hfn
@@ -930,17 +971,15 @@ theorem matchAt_ret (hM : MatchAt C P AP σ lo N s m fn f a j) {act : Lin.Act}
     {st : List Lin.Act} (hst : s.stack = act :: st) {fa : Lin.Fn} (hfa : P.funs[act.fn]? = some fa)
     {fc : Asm.Fn A} (hfc : AP.funs[act.fn]? = some fc) {addr : UInt64}
     (haddr : σ fc.name = some addr) (hpcL : act.pc ≤ fa.code.length) {j' : Nat}
-    (hj : j' = j + C.next fn) (hw : m'.world = m.world) (hF : Memory.Frame m.mem m'.mem) (hlow : LowSame lo m.mem m'.mem)
-    (hR : Region m'.mem lo N) (hok : C.ok addr lo j')
-    (hpc : A.isa.pc m'.regs = addr + UInt64.ofNat (fc.labelOff act.pc))
-    (hsp : A.isa.sp m'.regs = wa lo j') {fr' : Flat.Frame}
+    (hj : j' = j + C.next fn) (arrive : Arrival C σ lo N m m' addr (fc.labelOff act.pc) j')
+    {fr' : Flat.Frame}
     (hL : LocsOk lo C.k C.c (C.reg m'.regs) m'.mem j' fa.frame fr')
     (hsave : ∀ x, x < min C.k fa.frame → x < C.fw fa → word m'.mem lo (j' + x) = word m.mem lo (j' + x))
     (hc : ∀ i, j' + C.fw fa ≤ i → i < N → word m'.mem lo i = word m.mem lo i)
     (hreg : ∀ x, x < C.k → C.saves P act.fn x = false →
-      C.reg m'.regs x = callerView lo (C.saves P s.fn) m.mem j (C.reg m.regs) x)
-    (hB : C.regOk σ m'.regs) :
+      C.reg m'.regs x = callerView lo (C.saves P s.fn) m.mem j (C.reg m.regs) x) :
     MatchAt C P AP σ lo N ⟨act.fn, act.pc, fr', st, s.mem, s.world, s.clock⟩ m' fa fc addr j' := by
+  obtain ⟨hw, hF, hlow, hR, hok, hpc, hsp, hB⟩ := arrive
   have hFr := hM.frames
   rw [hst] at hFr
   have hfr := calleeFrame_eq (P := P) hfa

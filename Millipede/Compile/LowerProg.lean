@@ -75,7 +75,8 @@ when it hands back its root. Otherwise it runs in tail mode `none` with the temp
 root. -/
 theorem stepCode_sim (p : Program) (ω : Oracle) (κ : CostModel) (hH : MemHyp p) (D : UInt64)
     (hmem : D.toNat + p.memBytes < UInt64.size) (v : p.State.carrier) (w : World)
-    (hw : w.halted = false) (hsafe : p.step.safe ω .nil (.cons v .nil) w) (k : List Kont) (f : Frame)
+    (hw : w.halted = false) (hsafe : p.step.safe ω .nil (.cons v .nil) w) (k : List Kont)
+    (f : Frame)
     (m : Heap) (c : Nat) (hf : f BP = D) (hv : Data.reprBytes v (rd m D.toNat p.State.size)) :
     MSim (p.setting κ ω D hmem) ⟨stepCode p, k, f, m, w, c⟩ k
       (fun v _ h => Data.reprBytes v (rd h D.toNat p.State.size)) (fun _ => False)
@@ -138,7 +139,8 @@ theorem stepCode_sim (p : Program) (ω : Oracle) (κ : CostModel) (hH : MemHyp p
     simp only [stepCode, hc, Bool.false_eq_true, ↓reduceIte]
     have := (MSim.seq_intro (k := k) (Q := fun v _ h => Data.reprBytes v (rd h D.toNat p.State.size))
       (prot := fun _ => False) hw (MSim.bind hS (fun _ => rfl) (fun _ h => h.elim)
-        (prot₂ := fun _ => False) (pf₂ := fun _ => False) (pf := fun _ => False) (r₂ := ⟨(p.step.exec ω .nil κ .nil .copy (.cons v .nil) w).val,
+        (prot₂ := fun _ => False) (pf₂ := fun _ => False) (pf := fun _ => False)
+        (r₂ := ⟨(p.step.exec ω .nil κ .nil .copy (.cons v .nil) w).val,
           (p.step.exec ω .nil κ .nil .copy (.cons v .nil) w).world, 0⟩) fun f₁ m₁ hf₁ hq _ hw₁ => by
         obtain ⟨f', hf', hr⟩ := copyB_runs (run := p.setting κ ω D hmem) (.slot BP)
           (.slot BP) (by simp) (by simp) p.State.size p.State.size 0 D.toNat D.toNat f₁ m₁

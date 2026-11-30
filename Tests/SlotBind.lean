@@ -54,7 +54,7 @@ partial def SBT.beq : SBT → SBT → Bool
 
 /-- The pass and the lowering with its tree agree with `slotBind` and `Flat.lowerM` on a term. -/
 def agrees {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (tm : Tl) (ρ : List Loc) (n d : Nat) : Bool :=
-  SBT.beq e.sbFast (naive e) && lowerMA e e.sbFast tm ρ (slotsIn ρ) n d == lowerM e tm ⟨ρ, n, d⟩
+  SBT.beq e.sbFast (naive e) && lowerMA e e.sbFast tm ⟨ρ, n, d⟩ (slotsIn ρ) == lowerM e tm ⟨ρ, n, d⟩
 
 /-- Both bodies of a program, lowered as `lowerProg` lowers them. -/
 def agreesP (p : Program) : Bool :=
@@ -76,7 +76,7 @@ def chainProg (n : Nat) : Program := ⟨Ty.u64, .atom (.lit (t := Ty.u64) 0), ch
 #guard agreesP (chainProg 300)
 
 -- a tree that says no binder is slot-resident gives other code
-#guard lowerMA (chainProg 300).step (.node [] []) .none [.own 0] 0 16 8 !=
+#guard lowerMA (chainProg 300).step (.node [] []) .none ⟨[.own 0], 16, 8⟩ 0 !=
   lowerM (chainProg 300).step .none ⟨[.own 0], 16, 8⟩
 
 -- 16,000 lets are checked, lowered inline and through the table within 20 seconds

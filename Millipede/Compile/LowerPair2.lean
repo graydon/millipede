@@ -49,7 +49,7 @@ theorem elemStep_runs {Γ : List Ty} (i : Atom Γ .usize) {ρ : List Loc} {S : L
     (hf : f BP = UInt64.ofNat bp) (hA : f R = UInt64.ofNat A) (henv : MEnvRel h bp env ρ S)
     (hfe : FEnvRel f env ρ S)
     (hl : Lay bp nn Γ ρ S W) (hnh : ∀ m, i = .var m → (S.getD m.idx default).hole = none)
-    (hnL : run.span.lo ≤ bp ∧ bp + nn ≤ run.span.hi) (hnU : bp + nn ≤ UInt64.size) (hab : Above run.span.lo S)
+    (hnL : run.span.Covers bp (bp + nn)) (hnU : bp + nn ≤ UInt64.size) (hab : Above run.span.lo S)
     (hRF : R < FR)
     {rest : Stmt} {P : Frame → Heap → Prop}
     (k : ∀ f₃, f₃ BP = f BP → f₃ R = UInt64.ofNat (A + (i.denote env).toNat * sz) →
@@ -82,7 +82,7 @@ theorem placeRead_pair2_runs {Γ : List Ty} {t : Ty} {n : Nat} [Inhabited t.carr
     (hd : Away bp d (Ty.pair t t).size Γ ρ S)
     (hdn : d + (Ty.pair t t).size ≤ n') (hb : bp + n' ≤ UInt64.size)
     (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ S)
-    (hns : (ρ.getD p.root default).isSlot = false) (hbL : run.span.lo ≤ bp ∧ bp + n' ≤ run.span.hi)
+    (hns : (ρ.getD p.root default).isSlot = false) (hbL : run.span.Covers bp (bp + n'))
     (hab : Above run.span.lo S) :
     ∃ f' h', Runs run (placeRead (.pair2 p i j) ρ d) f h f' h' ∧ f' BP = f BP ∧
       (∀ a, a < UInt64.size → ¬ (bp + d ≤ a ∧ a < bp + d + (Ty.pair t t).size) →
@@ -267,7 +267,7 @@ theorem placeWrite_pair2_runs {Γ : List Ty} {t : Ty} {N : Nat} [Inhabited t.car
     (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ S)
     (hns : (ρ.getD p.root default).isSlot = false) (v : (Ty.pair t t).carrier)
     (hv : Data.reprBytes v (rd h (bp + src) (Ty.pair t t).size))
-    (hbL : run.span.lo ≤ bp ∧ bp + src + (Ty.pair t t).size ≤ run.span.hi) (hab : Above run.span.lo S) :
+    (hbL : run.span.Covers bp (bp + src + (Ty.pair t t).size)) (hab : Above run.span.lo S) :
     ∃ f' h', Runs run (placeWrite (.pair2 p i j) ρ src) f h f' h' ∧ f' BP = f BP ∧
       (∀ a, a < UInt64.size → ¬ (S.getD p.root default).In p.rootTy a →
         h' (UInt64.ofNat a) = h (UInt64.ofNat a)) ∧

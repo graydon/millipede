@@ -288,7 +288,7 @@ theorem sliceArg_runs (run : RunSetting) {Γ : List Ty} {N : Nat} (a : Place Γ 
     {x : Nat} (hx : RX < x) (hxF : x + 1 < FR) (hf : f BP = UInt64.ofNat bp)
     (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ S)
     (hl : Lay bp n Γ ρ S W) (hs : SliceOk ρ S env a lo len)
-    (hnL : run.span.lo ≤ bp ∧ bp + n ≤ run.span.hi)
+    (hnL : run.span.Covers bp (bp + n))
     (hnU : bp + n ≤ UInt64.size) (hab : Above run.span.lo S) :
     ∃ f', Runs run (extArgs.sliceArg a lo len ρ x) f h f' h ∧
       (∀ y, y < x → y ≠ RA → y ≠ RX → f' y = f y) ∧
@@ -645,9 +645,8 @@ theorem msound_ext {Γ : List Ty} (sig : ExtSig) (args : EArgs Γ sig.params)
       hreach.trans (ReachL.step' hh (by simp only [exec1]; exact ReachL.step' hh (by
         simp only [exec1, eval_slot, Frame.set, ↓reduceIte, show (BP = RX) = False by decide,
           hf₁', ofNat_add_ofNat, hBs]; exact ReachL.refl _) (by
-        show run.span.lo ≤ ((Operand.slot BP).eval (f₁.set RX r.val) + UInt64.ofNat d).toNat ∧
-          ((Operand.slot BP).eval
-            (f₁.set RX r.val) + UInt64.ofNat d).toNat + Width.bytes .w64 ≤ run.span.hi
+        show run.span.Covers ((Operand.slot BP).eval (f₁.set RX r.val) + UInt64.ofNat d).toNat
+          (((Operand.slot BP).eval (f₁.set RX r.val) + UInt64.ofNat d).toNat + Width.bytes .w64)
         rw [eval_slot, Frame.set_ne _ _ (by decide), hf₁', ofNat_add_ofNat]
         exact acc_ofNat (by simp only [Width.bytes]; have : Ty.u64.size = 8 := rfl; omega)
           (by have : Ty.u64.size = 8 := rfl; omega)))), rfl, Nat.le_refl _,
@@ -663,7 +662,8 @@ machine writes at most `cap` bytes of the reply from the address of element `lo`
 the array written with `vwrite`, and the result word is stored as the continuation's variable. -/
 theorem msound_extMut {Γ : List Ty} {u : Ty} (sig : ExtSig) (args : EArgs Γ sig.params)
     (k : Exp [] (.u64 :: Γ) u) (h1 : args.oneOut = true) (hm : args.memOk = true)
-    (hwc : args.wordCount ≤ FR - REXT) (ih : MSoundAt run k) : MSoundAt run (.extMut sig args k) := by
+    (hwc : args.wordCount ≤ FR - REXT)
+    (ih : MSoundAt run k) : MSoundAt run (.extMut sig args k) := by
   refine fun tm shape d env kk f h w c H => ?_
   have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above
   simp only [Exp.memNeed] at hb hbL
@@ -793,9 +793,11 @@ theorem msound_extMut {Γ : List Ty} {u : Ty} (sig : ExtSig) (args : EArgs Γ si
         simp only [exec1]; exact ReachL.step' hh (by
         simp only [exec1, eval_slot, hf₂, ofNat_add_ofNat, Frame.set_same, hBs]
         exact ReachL.step' hh (by simp only [exec1]; exact ReachL.refl _)) (by
-          show run.span.lo ≤ ((Operand.slot BP).eval (argFrame.set RX q.1.result) + UInt64.ofNat shape.frameBytes).toNat ∧
-            ((Operand.slot BP).eval (argFrame.set RX q.1.result) + UInt64.ofNat shape.frameBytes).toNat +
-            Width.bytes .w64 ≤ run.span.hi
+          show run.span.Covers
+            ((Operand.slot BP).eval (argFrame.set RX q.1.result) +
+              UInt64.ofNat shape.frameBytes).toNat
+            (((Operand.slot BP).eval (argFrame.set RX q.1.result) +
+              UInt64.ofNat shape.frameBytes).toNat + Width.bytes .w64)
           rw [eval_slot, hf₂, ofNat_add_ofNat]
           exact acc_ofNat (by simp only [Width.bytes]; omega) (by omega))))
     refine (MSim.pre ((hreach _ _).trans hreach₂) rfl (hf₂.trans H.bpOk.symm) (fun x hx => ?_)

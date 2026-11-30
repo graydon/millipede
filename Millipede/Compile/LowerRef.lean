@@ -337,7 +337,8 @@ theorem _root_.Millipede.Place.bindLoc_some {Γ : List Ty} {t : Ty} {p : Place �
   simp [Place.bindLoc, h]
 
 theorem _root_.Millipede.Place.bindLoc_slotRel {Γ : List Ty} {t : Ty} (p : Place Γ t)
-    (ρ : List Loc) (o : Nat) (f : Frame) (T : Ty) (v : T.carrier) (s : SI) : SlotRel f T v s (p.bindLoc ρ o) := by
+    (ρ : List Loc) (o : Nat) (f : Frame) (T : Ty) (v : T.carrier)
+    (s : SI) : SlotRel f T v s (p.bindLoc ρ o) := by
   rcases p.bindLoc_cases ρ o with ⟨_, e⟩ | ⟨_, e⟩ | e <;> rw [e] <;> trivial
 
 /-- The type of a variable is determined by its position. -/
@@ -429,7 +430,7 @@ variable {run : RunSetting}
 
 /-- Storing the address in `RA` into the slot at `bp + n`. -/
 theorem store_ptr {n bp A : Nat} {f : Frame} {h : Heap} (hf : f BP = UInt64.ofNat bp)
-    (hRA : f RA = UInt64.ofNat A) (hL : run.span.lo ≤ bp ∧ bp + n + 8 ≤ run.span.hi)
+    (hRA : f RA = UInt64.ofNat A) (hL : run.span.Covers bp (bp + n + 8))
     (hU : bp + n + 8 ≤ UInt64.size) :
     Runs run (.store .w64 (.slot BP) (UInt64.ofNat n) (.slot RA)) f h f
       (wr h (bp + n) (natBytes 8 (UInt64.ofNat A).toNat)) :=
@@ -607,7 +608,8 @@ theorem msound_borrowShr_of {Γ : List Ty} {t u v : Ty} (p : Place Γ t) (body :
 
 /-- `let x := { let r = &p; body }; k`, where the binder holds `p`'s address. -/
 theorem msound_borrowShr {Γ : List Ty} {t u v : Ty} (p : Place Γ t) (body : Exp [] (t :: Γ) u)
-    (k : Exp [] (u :: Γ) v) (hc : p.contig = true) (ihb : MSoundAt run body) (ihk : MSoundAt run k) :
+    (k : Exp [] (u :: Γ) v) (hc : p.contig = true) (ihb : MSoundAt run body)
+    (ihk : MSoundAt run k) :
     MSoundAt run (.borrowShr p body k) := by
   refine msound_borrowShr_of p body k (p.slotW_contig hc)
     (fun {tm shape d env f h w} H => ?_) ihb ihk

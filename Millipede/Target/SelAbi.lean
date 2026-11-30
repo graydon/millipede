@@ -459,11 +459,11 @@ theorem Laws.sim_call (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
   have hM' : MatchAt C P AP σ lo N ⟨g, 0, cf,
       ⟨s.fn, s.pc + 1, savedFrame lo (C.saves P g) (fun _ => true) t'.mem j' s.frame, d⟩ ::
         s.stack, s.mem, s.world, s.clock⟩ t' gf fg ag j' :=
-    matchAt_call hM hi hg hgf hfg hag hj (by rw [hw₂, hw]) (hmem ▸ hF₂)
-      (hmem ▸ hlow₂) hR₂ hokg
-      (by rw [hpc₂]; simp only [Asm.Fn.labelOff, hsfg.entry, hL.sel_entry g gf hgf (hcg gf hgf),
-            Asm.blocksOff, Nat.add_zero])
-      hsp₂ (fun x _ => rfl)
+    matchAt_call hM hi hg hgf hfg hag hj
+      ⟨by rw [hw₂, hw], hmem ▸ hF₂, hmem ▸ hlow₂, hR₂, hokg,
+        by rw [hpc₂]; simp only [Asm.Fn.labelOff, hsfg.entry, hL.sel_entry g gf hgf (hcg gf hgf),
+            Asm.blocksOff, Nat.add_zero],
+        hsp₂, hB₂⟩ (fun x _ => rfl)
       (by rw [hra₂, hL.retOff s.fn s.pc g args d gf al hgf hal', callOps, ite_eq_right hnr,
             List.append_nil, Asm.seqSize_append]
           simp only [UInt64.ofNat_add, UInt64.add_assoc])
@@ -472,7 +472,7 @@ theorem Laws.sim_call (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
       (fun x hx _ => by
         have hx' := C.saves_lt _ _ _ hx
         rw [hsv₂ x hx, ← hO.reg_get _ _ (by omega), hreg₀ x (by omega)])
-      (fun x hx _ => hreg x hx) hB₂
+      (fun x hx _ => hreg x hx)
   refine ⟨_, t', L.run, Or.inl ⟨_, ?_, gf, fg, ag, j', hM'⟩, fun h => absurd h (by omega),
     L.all.mono fun x ⟨i, h1, h2, h3⟩ => spBound_of_match hM' h1 h2 h3, ?_⟩
   · rw [savedFrame_keep]
@@ -650,16 +650,17 @@ theorem Laws.sim_ret (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
       · rw [ite_eq_right hd, hq₄ _ hyN fun x h1 h2 h3 e => hd ⟨by omega, by omega⟩, hmem₃, hcl]
   simp only [Lin.exec, hst, Option.getD_some]
   obtain ⟨s'', hR'', hM''⟩ := matchAt_ret_kill hM hst hfa hfc haddr
-    (by have := pc_lt hcall; omega) rfl (by rw [hS₄.world, hw₃])
-    (hmem₃ ▸ hS₄.frame) (hmem₃ ▸ hS₄.low) hS₄.region (hL.ok_ret hM.ok haddrOk)
-    (by
+    (by have := pc_lt hcall; omega) rfl
+    ⟨by rw [hS₄.world, hw₃], hmem₃ ▸ hS₄.frame, hmem₃ ▸ hS₄.low, hS₄.region,
+      hL.ok_ret hM.ok haddrOk,
+      (by
       have e : fc.labelOff act.pc = fc.labelOff (act.pc - 1) + Asm.seqSize A
           ((AO.callOps C.c act.dst fn.ret.length al).map O.op ++ [AO.xfer s.fn] ++
             rw.map O.op) := by
         rw [← labelOff_succ fc hbc]; congr 1; omega
       rw [hpcS, e]
-      simp only [Asm.seqSize_append, UInt64.ofNat_add, UInt64.add_assoc])
-    (hsp₄.trans hsp₃) hclob hpc0 hcall hLT
+      simp only [Asm.seqSize_append, UInt64.ofNat_add, UInt64.add_assoc]),
+      hsp₄.trans hsp₃, runIs_regOk hs₄ hr₄ hB₃⟩ hclob hpc0 hcall hLT
     (fun x hx hxw => by
       have := Nat.min_le_left C.k fa.frame
       rw [hq₄ _ (by omega) fun x' h1 _ _ e => by omega, hmem₃])
@@ -671,7 +672,6 @@ theorem Laws.sim_ret (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
       have hd : ¬ (act.dst ≤ x ∧ x < act.dst + fn.ret.length) := fun hd => by
         rw [hsv x hxk hd.1 hd.2] at hs; cases hs
       rw [hO.reg_get _ _ (by omega), hp₄ x (by omega), ite_eq_right hd, hcv₃ x hxk])
-    (runIs_regOk hs₄ hr₄ hB₃)
   refine ⟨_, m₄, L.run, Or.inl ⟨s'', hR'', fa, fc, addr, _, hM''⟩, fun h => absurd h (by
       have := List.length_pos_iff.2 (hL.tail_ne (AO.record P s.fn) (C.fw fn)
         (saveList C P s.fn)); omega),

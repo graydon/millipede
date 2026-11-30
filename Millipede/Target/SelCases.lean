@@ -538,11 +538,7 @@ theorem matchAt_ret_kill {s : Lin.State} {m m' : MState A.isa.Regs} {fn : Lin.Fn
     {st : List Lin.Act} (hst : s.stack = act :: st) {fa : Lin.Fn} (hfa : P.funs[act.fn]? = some fa)
     {fc : Asm.Fn A} (hfc : AP.funs[act.fn]? = some fc) {addr : UInt64}
     (haddr : σ fc.name = some addr) (hpcL : act.pc ≤ fa.code.length) {j' : Nat}
-    (hj : j' = j + C.next fn)
-    (hw : m'.world = m.world) (hF : Memory.Frame m.mem m'.mem) (hlow : LowSame lo m.mem m'.mem)
-    (hR : Region m'.mem lo N) (hok : C.ok addr lo j')
-    (hpc : A.isa.pc m'.regs = addr + UInt64.ofNat (fc.labelOff act.pc))
-    (hsp : A.isa.sp m'.regs = wa lo j')
+    (hj : j' = j + C.next fn) (arrive : Arrival C σ lo N m m' addr (fc.labelOff act.pc) j')
     (hclob : ClobOk C P) {ins : Lin.Instr}
     (h0 : 0 < act.pc) (hcall : fa.code[act.pc - 1]? = some ins) {fr : Flat.Frame}
     (hL : ∀ y, y < fa.frame → (C.kill ins y = false ∨ RegAlloc.Live.defs P ins y = true) →
@@ -550,12 +546,11 @@ theorem matchAt_ret_kill {s : Lin.State} {m m' : MState A.isa.Regs} {fn : Lin.Fn
     (hsave : ∀ x, x < min C.k fa.frame → x < C.fw fa → word m'.mem lo (j' + x) = word m.mem lo (j' + x))
     (hc : ∀ i, j' + C.fw fa ≤ i → i < N → word m'.mem lo i = word m.mem lo i)
     (hreg : ∀ x, x < C.k → C.saves P act.fn x = false →
-      C.reg m'.regs x = callerView lo (C.saves P s.fn) m.mem j (C.reg m.regs) x)
-    (hB : C.regOk σ m'.regs) :
+      C.reg m'.regs x = callerView lo (C.saves P s.fn) m.mem j (C.reg m.regs) x) :
     ∃ s'', (C.flex P).R ⟨act.fn, act.pc, fr, st, s.mem, s.world, s.clock⟩ s'' ∧
       MatchAt C P AP σ lo N s'' m' fa fc addr j' := by
-  refine ⟨_, ?_, matchAt_ret hM hst hfa hfc haddr hpcL hj hw hF hlow hR hok hpc hsp
-    (locsOk_kill hL) hsave hc hreg hB⟩
+  refine ⟨_, ?_, matchAt_ret hM hst hfa hfc haddr hpcL hj arrive
+    (locsOk_kill hL) hsave hc hreg⟩
   obtain ⟨p, hp⟩ : ∃ p, act.pc = p + 1 := ⟨act.pc - 1, by omega⟩
   rw [hp] at hcall ⊢
   exact R_killFrame hclob hfa hcall m' j'

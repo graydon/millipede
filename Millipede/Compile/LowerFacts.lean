@@ -331,7 +331,8 @@ theorem slotSum_facts {ε α : Ty} (h : Ty.slotSum ε α = true) :
 
 /-- A place that is a slot-resident variable is a variable at that location. -/
 theorem _root_.Millipede.Place.slotOf_some {Γ : List Ty} {t : Ty} {p : Place Γ t} {ρ : List Loc}
-    {k : Nat} (h : p.slotOf ρ = some k) : ∃ m, p = .var m ∧ (ρ.getD m.idx default).slot? = some k := by
+    {k : Nat}
+    (h : p.slotOf ρ = some k) : ∃ m, p = .var m ∧ (ρ.getD m.idx default).slot? = some k := by
   cases p with
   | var m => exact ⟨m, rfl, h⟩
   | _ => simp [Place.slotOf] at h

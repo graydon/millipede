@@ -573,7 +573,7 @@ theorem slicePass_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bo
     (hfe : FEnvRel f env ρ S)
     (hc : q.contig = true) (hL : q.Lawful) (hnp : q.NotPair S) (hnq : q.IdxNH S)
     (hnlo : ∀ m, lo = .var m → (S.getD m.idx default).hole = none)
-    (hdn : n ≤ d) (hU : bp + d + 8 ≤ UInt64.size) (hL8 : run.span.lo ≤ bp ∧ bp + d + 8 ≤ run.span.hi)
+    (hdn : n ≤ d) (hU : bp + d + 8 ≤ UInt64.size) (hL8 : run.span.Covers bp (bp + d + 8))
     (hab : Above run.span.lo S):
     ∃ f' h', Runs run (.seq (.seq (placeAddr q ρ) (elemAddr lo ρ T.size))
         (.store .w64 (.slot BP) (UInt64.ofNat d) (.slot RA))) f h f' h' ∧ f' BP = f BP ∧
@@ -598,7 +598,7 @@ theorem argPass_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool
     (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ S)
     (hg : p.ArgGood ρ S env) (hnp : p.NotPair S)
     (hdn : n ≤ d) (hU : bp + d + p.slotW ≤ UInt64.size)
-    (hL : run.span.lo ≤ bp ∧ bp + d + p.slotW ≤ run.span.hi)  (hab : Above run.span.lo S):
+    (hL : run.span.Covers bp (bp + d + p.slotW))  (hab : Above run.span.lo S):
     ∃ f' h', Runs run (.seq (placeAddr p ρ) (refStore p ρ d)) f h f' h' ∧ f' BP = f BP ∧
       (∀ a, a < UInt64.size → ¬ InR (bp + d) p.slotW a → h' (UInt64.ofNat a) = h (UInt64.ofNat a)) ∧
       decodeLE (rd h' (bp + d) 8) = UInt64.ofNat (p.argSI S env).A ∧
@@ -653,7 +653,7 @@ theorem argAddr_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool
     {env : Env Γ} (hl : Lay bp n Γ ρ S W) {t : Ty} (p : Place Γ t) (f : Frame) (h : Heap)
     (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ S)
     (hg : p.ArgGood ρ S env) (hnp : p.NotPair S) (hp2 : p.isPair2 = false)
-    (hnL : run.span.lo ≤ bp ∧ bp + n ≤ run.span.hi) (hnU : bp + n ≤ UInt64.size) (hab : Above run.span.lo S) :
+    (hnL : run.span.Covers bp (bp + n)) (hnU : bp + n ≤ UInt64.size) (hab : Above run.span.lo S) :
     ∃ f', Runs run (placeAddr p ρ) f h f' h ∧ f' BP = f BP ∧
       f' RA = UInt64.ofNat (p.argSI S env).A ∧ ∀ x, x ≠ RA → x ≠ RX → f' x = f x := by
   obtain ⟨hb, hL', hok, hnh, -⟩ := hg
@@ -797,7 +797,7 @@ theorem refArg_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool}
     {env : Env Γ} (hl : Lay bp n Γ ρ S W) {t : Ty} (c : Bool) (p : Place Γ t) (d : Nat) (f : Frame)
     (h : Heap) (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ S)
     (hg : p.ArgGood ρ S env) (hnp : p.NotPair S) (hc : p.ConvOk c S env)
-    (hdn : n ≤ d) (hU : bp + d + refW c ≤ UInt64.size) (hL : run.span.lo ≤ bp ∧ bp + d + refW c ≤ run.span.hi)
+    (hdn : n ≤ d) (hU : bp + d + refW c ≤ UInt64.size) (hL : run.span.Covers bp (bp + d + refW c))
     (hab : Above run.span.lo S):
     ∃ f' h', Runs run (refArg c p ρ d) f h f' h' ∧ f' BP = f BP ∧
       (∀ a, a < UInt64.size → ¬ InR (bp + d) (refW c) a → h' (UInt64.ofNat a) = h (UInt64.ofNat a)) ∧
@@ -902,7 +902,8 @@ def _root_.Millipede.RArgs.ExtOk {Γ : List Ty} (S : List SI) :
 /-- A whole variable passed on by reference is not a pair reference, because only a view, which
 has a `Slots` type, may be passed on whole. -/
 theorem _root_.Millipede.Place.notPair_of_vsafe {Γ : List Ty} {t : Ty} {S : List SI} {P : Nat → Bool}
-    {bp n : Nat} {ρ : List Loc} {W : List Bool} (hl : Lay bp n Γ ρ S W) (hV : VS S P) (p : Place Γ t)
+    {bp n : Nat} {ρ : List Loc} {W : List Bool} (hl : Lay bp n Γ ρ S W) (hV : VS S P)
+    (p : Place Γ t)
     {b : Bool} (h : ∀ i, P i = true → (p.VSafe i || p.isVarAt i && t.isViewTy && b) = true) :
     p.NotPair S := by
   intro hv
@@ -1026,7 +1027,7 @@ theorem rargsCopy_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bo
       args.WordOk wp cs j →
       f BP = UInt64.ofNat bp → MEnvRel h bp env ρ S → FEnvRel f env ρ S → args.Good ρ S env →
       args.ExtOk S → args.ConvOk S env cs →
-      bp + n + o + args.frame cs ≤ UInt64.size → run.span.lo ≤ bp ∧ bp + n + o + args.frame cs ≤ run.span.hi →
+      bp + n + o + args.frame cs ≤ UInt64.size → run.span.Covers bp (bp + n + o + args.frame cs) →
       ∃ f' h', Runs run (rargsCopy wp args cs ρ (n + o) j) f h f' h' ∧ f' BP = f BP ∧
         (∀ a, a < UInt64.size → ¬ InR (bp + n + o) (args.frame cs) a →
           h' (UInt64.ofNat a) = h (UInt64.ofNat a)) ∧
@@ -1150,7 +1151,7 @@ theorem _root_.Millipede.RArgs.Words.congr {Γ : List Ty} {wp : Nat → Bool} {e
 for `j' ≥ j`, and afterwards each marked argument's word is in its slot. -/
 theorem rargsWords_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool} {n bp : Nat}
     {env : Env Γ} (wp : Nat → Bool) (hl : Lay bp n Γ ρ S W) (hab : Above run.span.lo S)
-    (hnL : run.span.lo ≤ bp ∧ bp + n ≤ run.span.hi) (hnU : bp + n ≤ UInt64.size) :
+    (hnL : run.span.Covers bp (bp + n)) (hnU : bp + n ≤ UInt64.size) :
     ∀ {ps os : List Ty} (args : RArgs Γ ps os) (cs : List Bool) (j : Nat) (f : Frame) (h : Heap),
       args.WordOk wp cs j → (∀ i, wp (j + i) = true → REXT + j + i < FR) →
       f BP = UInt64.ofNat bp → MEnvRel h bp env ρ S → FEnvRel f env ρ S → args.Good ρ S env →
@@ -1283,7 +1284,8 @@ theorem argSIc_lt {h : Heap} (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env 
   (p.arg_get' hl henv hg hnp).1.lt ((Place.argSIc_In hc).1 hx)
 
 theorem argSIc_below {h : Heap} (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S) {t : Ty}
-    {c : Bool} (p : Place Γ t) (hg : p.ArgGood ρ S env) (hnp : p.NotPair S) (hc : p.ConvOk c S env) :
+    {c : Bool} (p : Place Γ t) (hg : p.ArgGood ρ S env) (hnp : p.NotPair S)
+    (hc : p.ConvOk c S env) :
     (p.argSIc c S env).Below t (bp + n) :=
   Place.argSIc_below hc (p.arg_get' hl henv hg hnp).1
 
@@ -2021,7 +2023,8 @@ theorem _root_.Millipede.RArgs.convOk_of {Γ : List Ty} {ρ : List Loc} {S : Lis
 /-- The handed-back values of the views passed on whole are views of the same extents, if they
 have the views' occupancies. -/
 theorem _root_.Millipede.RArgs.viewBack_of {Γ : List Ty} {S : List SI} {env : Env Γ} {h : Heap}
-    {bp n : Nat} {ρ : List Loc} {W : List Bool} (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S) :
+    {bp n : Nat} {ρ : List Loc} {W : List Bool} (hl : Lay bp n Γ ρ S W)
+    (henv : MEnvRel h bp env ρ S) :
     ∀ {ps os : List Ty} (as : RArgs Γ ps os) (vs : (Ty.tup os).carrier), as.ExtOk S →
       (∀ x, (S.getD x default).ext ≠ none → as.WholeP x (· = env.occsAt x) vs) →
       as.ViewBack S env vs
@@ -2240,7 +2243,8 @@ theorem msound_callRef {Γ ps os : List Ty} {r u : Ty} (name : String) (req : En
   have hstep := MSim.call_step (name := name) (fr := FR + slotsIn (rlocs body args) + body.slotNeed) (mem := P + r.size + body.memNeed) (k := kk) (Q := TQ tm shape.frameBase d shape.locations shape.slotInfo u)
     (ops := callOps (args.wp body) ps) (ret := []) (dst := 0)
     (pf := SProt shape.locations shape.writable)
-    (prot := Prot shape.frameBase shape.frameBytes d (tm.dsz u) Γ shape.slotInfo shape.writable) (prot₂ := Prot shape.frameBase shape.frameBytes d (tm.dsz u) Γ shape.slotInfo shape.writable)
+    (prot := Prot shape.frameBase shape.frameBytes d (tm.dsz u) Γ shape.slotInfo shape.writable)
+    (prot₂ := Prot shape.frameBase shape.frameBytes d (tm.dsz u) Γ shape.slotInfo shape.writable)
     (r₂ := k.exec run.oracle .nil run.costModel .nil tm.up.hb (.cons rb.val.1 (args.writeBack env rb.val.2)) rb.world) H.notHalted hcallee
     (fun hh => exec_halted run.oracle run.costModel k _ _ hh)
     (fun a ha => by

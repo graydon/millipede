@@ -144,7 +144,7 @@ theorem wordLoop_reach (k w bp : Nat) (B : Stmt) (H : Nat → Heap) (hk8 : 8 * k
 /-- The fill loop: it writes the word `P` `k` times from `bp + d`. -/
 theorem fillLoop_reach (d k : Nat) (P : UInt64) (w bp : Nat) (hk8 : 8 * k < UInt64.size)
     (hk : bp + d + 8 * k ≤ UInt64.size)
-    (hL : run.span.lo ≤ bp + d ∧ bp + d + 8 * k ≤ run.span.hi) (b : Stmt) (K : List Kont) (wo : World)
+    (hL : run.span.Covers (bp + d) (bp + d + 8 * k)) (b : Stmt) (K : List Kont) (wo : World)
     (hw : wo.halted = false)
     (f : Frame) (h : Heap) (c : Nat) (hB : f BP = UInt64.ofNat bp) :
     ∃ f', (∀ x, x ≠ RA → x ≠ RB → x ≠ RX → x ≠ RT → f' x = f x) ∧
@@ -168,8 +168,8 @@ theorem fillLoop_reach (d k : Nat) (P : UInt64) (w bp : Nat) (hk8 : 8 * k < UInt
 /-- The copy loop: it copies `k` words from `bp + so` to `bp + dd`, two disjoint ranges. -/
 theorem copyLoop_reach (so dd k w bp : Nat) (hk8 : 8 * k < UInt64.size)
     (hs : bp + so + 8 * k ≤ UInt64.size) (hd : bp + dd + 8 * k ≤ UInt64.size)
-    (hdisj : so + 8 * k ≤ dd ∨ dd + 8 * k ≤ so) (hsL : run.span.lo ≤ bp + so ∧ bp + so + 8 * k ≤ run.span.hi)
-    (hdL : run.span.lo ≤ bp + dd ∧ bp + dd + 8 * k ≤ run.span.hi) (b : Stmt) (K : List Kont) (wo : World)
+    (hdisj : so + 8 * k ≤ dd ∨ dd + 8 * k ≤ so) (hsL : run.span.Covers (bp + so) (bp + so + 8 * k))
+    (hdL : run.span.Covers (bp + dd) (bp + dd + 8 * k)) (b : Stmt) (K : List Kont) (wo : World)
     (hw : wo.halted = false) (f : Frame) (h : Heap) (c : Nat) (hB : f BP = UInt64.ofNat bp) :
     ∃ f', (∀ x, x ≠ RA → x ≠ RB → x ≠ RX → x ≠ RT → f' x = f x) ∧
       ReachL run ⟨.seq (copyLoop so dd k w) b, K, f, h, wo, c⟩
@@ -257,7 +257,8 @@ theorem fillCode_msim {α : Type} {d k w W bp : Nat} {P : UInt64} {T : List UInt
     {f : Frame} {h : Heap} {wo : World} {c : Nat} {Q : α → Frame → Heap → Prop}
     {prot pf : Nat → Prop} {r : Out α} (hw : wo.halted = false) (hB : f BP = UInt64.ofNat bp)
     (hkw : k * w ≤ W) (hk8 : 8 * k < UInt64.size) (hU : bp + d + 8 * k + T.length ≤ UInt64.size)
-    (hL : run.span.lo ≤ bp + d ∧ bp + d + 8 * k + T.length ≤ run.span.hi) (hrw : r.world = wo) (hrs : r.steps =
+    (hL : run.span.Covers (bp + d) (bp + d + 8 * k + T.length)) (hrw : r.world = wo)
+    (hrs : r.steps =
     (Tick.ctor W).cost run.costModel)
     (hv : ∀ f', f' BP = f BP → (∀ x, FR ≤ x → f' x = f x) →
       Q r.val f' (wr h (bp + d) (reps k (natBytes 8 P.toNat) ++ T)))

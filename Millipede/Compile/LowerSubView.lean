@@ -204,7 +204,8 @@ theorem rangeS_facts (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S) {T
 view, all of whose cells `0 … len-1` are full, and which is unchanged elsewhere below the
 watermark, represents the write-back. -/
 theorem rangeS_set_rel (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S)
-    (hbn : bp + n ≤ UInt64.size) {T : Ty} {N : Nat} (m : Mem (.slots T N) Γ) (lo len : Atom Γ .usize)
+    (hbn : bp + n ≤ UInt64.size) {T : Ty} {N : Nat} (m : Mem (.slots T N) Γ)
+    (lo len : Atom Γ .usize)
     (hok : (Place.rangeS m lo len).ok env) (hH : (S.getD m.idx default).hole = none)
     (hW : W.getD m.idx false = true) (h' : Heap) (v : Slots T.carrier N)
     (hfull : ∀ k, k < (len.denote env).toNat → v.isFull k = true) (V : List UInt8)
@@ -304,7 +305,8 @@ theorem pair2S_facts (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S) {T
 cells and nowhere else, represent the write-back. -/
 theorem pair2S_set_rel (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S)
     (hbn : bp + n ≤ UInt64.size) {T : Ty} {N : Nat} [Inhabited T.carrier] (m : Mem (.slots T N) Γ)
-    (i j : Atom Γ .usize) (hok : (Place.pair2S m i j).ok env) (hH : (S.getD m.idx default).hole = none)
+    (i j : Atom Γ .usize) (hok : (Place.pair2S m i j).ok env)
+    (hH : (S.getD m.idx default).hole = none)
     (hW : W.getD m.idx false = true) (h' : Heap) (v : (Ty.pair T T).carrier)
     (hout : ∀ a, a < bp + n →
       ¬ InR ((S.getD m.idx default).A + (i.denote env).toNat * T.size) T.size a →

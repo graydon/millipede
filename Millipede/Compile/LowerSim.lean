@@ -28,7 +28,8 @@ namespace Millipede.Flat
 /-- The simulation predicate, described in the module doc. `pf` marks the frame slots from `FR` on,
 which hold the slot-resident variables, that the run must not change. -/
 def MSim (run : RunSetting) {α : Type} (s : State) (k : List Kont)
-    (Q : α → Frame → Heap → Prop) (prot : Nat → Prop) (r : Out α) (pf : Nat → Prop := fun _ => False) :
+    (Q : α → Frame → Heap → Prop) (prot : Nat → Prop) (r : Out α)
+    (pf : Nat → Prop := fun _ => False) :
     Prop :=
   ∃ s', ReachL run s s' ∧ s'.world = r.world ∧ s'.clock ≤ s.clock + r.steps ∧
     (r.world.halted = true ∨
@@ -311,7 +312,7 @@ theorem MHyp.noWrap (H : MHyp run e tm shape dest env frame heap world) :
 
 /-- The frame lies inside the span. -/
 theorem MHyp.inSpan (H : MHyp run e tm shape dest env frame heap world) :
-    run.span.lo ≤ shape.frameBase ∧ shape.frameBase + shape.frameBytes ≤ run.span.hi := by
+    run.span.Covers shape.frameBase (shape.frameBase + shape.frameBytes) := by
   have := H.room; have := H.lo; omega
 
 /-- In tail mode `none` the destination holds the whole value and lies below the watermark. -/
@@ -399,7 +400,8 @@ theorem MSim.pre {s s₀ : State} {δ : Nat} {k : List Kont} {Q : α → Frame �
 run `c₂` from `K` to the final continuation `k`. `c₂` starts in a frame whose protected slots `pf₁`
 are the original ones. -/
 theorem MSim.bindKF {s : State} {K k : List Kont} {c₂ : Stmt} {Q₁ : α → Frame → Heap → Prop}
-    {Q : β → Frame → Heap → Prop} {prot prot₁ prot₂ : Nat → Prop} {pf₁ pf₂ : Nat → Prop} {r₁ : Out α}
+    {Q : β → Frame → Heap → Prop} {prot prot₁ prot₂ : Nat → Prop} {pf₁ pf₂ : Nat → Prop}
+    {r₁ : Out α}
     {r₂ : Out β}
     (h₁ : MSim run s (.seq c₂ :: K) Q₁ prot₁ r₁ pf₁)
     (hhalt : r₁.world.halted = true → r₂.world = r₁.world)
@@ -434,7 +436,8 @@ theorem MSim.bindKF {s : State} {K k : List Kont} {c₂ : Stmt} {Q₁ : α → F
 
 /-- Sequencing into an arbitrary continuation, where the second part needs no frame facts. -/
 theorem MSim.bindK {s : State} {K k : List Kont} {c₂ : Stmt} {Q₁ : α → Frame → Heap → Prop}
-    {Q : β → Frame → Heap → Prop} {prot prot₁ prot₂ : Nat → Prop} {pf₁ pf₂ : Nat → Prop} {r₁ : Out α}
+    {Q : β → Frame → Heap → Prop} {prot prot₁ prot₂ : Nat → Prop} {pf₁ pf₂ : Nat → Prop}
+    {r₁ : Out α}
     {r₂ : Out β}
     (h₁ : MSim run s (.seq c₂ :: K) Q₁ prot₁ r₁ pf₁)
     (hhalt : r₁.world.halted = true → r₂.world = r₁.world)
@@ -450,7 +453,8 @@ theorem MSim.bindK {s : State} {K k : List Kont} {c₂ : Stmt} {Q₁ : α → Fr
 
 /-- Sequencing: run `s` until it is back at `.seq c₂ :: k`, then run `c₂`. -/
 theorem MSim.bind {s : State} {k : List Kont} {c₂ : Stmt} {Q₁ : α → Frame → Heap → Prop}
-    {Q : β → Frame → Heap → Prop} {prot prot₁ prot₂ : Nat → Prop} {pf₁ pf₂ : Nat → Prop} {r₁ : Out α}
+    {Q : β → Frame → Heap → Prop} {prot prot₁ prot₂ : Nat → Prop} {pf₁ pf₂ : Nat → Prop}
+    {r₁ : Out α}
     {r₂ : Out β}
     (h₁ : MSim run s (.seq c₂ :: k) Q₁ prot₁ r₁ pf₁)
     (hhalt : r₁.world.halted = true → r₂.world = r₁.world)
@@ -467,7 +471,8 @@ theorem MSim.bind {s : State} {k : List Kont} {c₂ : Stmt} {Q₁ : α → Frame
 /-- Sequencing, with the second part starting in a frame whose protected slots are the original
 ones. -/
 theorem MSim.bindF {s : State} {k : List Kont} {c₂ : Stmt} {Q₁ : α → Frame → Heap → Prop}
-    {Q : β → Frame → Heap → Prop} {prot prot₁ prot₂ : Nat → Prop} {pf₁ pf₂ : Nat → Prop} {r₁ : Out α}
+    {Q : β → Frame → Heap → Prop} {prot prot₁ prot₂ : Nat → Prop} {pf₁ pf₂ : Nat → Prop}
+    {r₁ : Out α}
     {r₂ : Out β}
     (h₁ : MSim run s (.seq c₂ :: k) Q₁ prot₁ r₁ pf₁)
     (hhalt : r₁.world.halted = true → r₂.world = r₁.world)
@@ -584,7 +589,8 @@ theorem MSim.tick_word {t : Tick} {X : Stmt} {k : List Kont} {f f' : Frame} {h :
 
 /-- A tick, then tick-free code producing the result. -/
 theorem MSim.tick_done {t : Tick} {rest : Stmt} {k : List Kont} {f f' : Frame}
-    {h h' : Heap} {w : World} {c : Nat} {Q : α → Frame → Heap → Prop} {prot : Nat → Prop} {r : Out α}
+    {h h' : Heap} {w : World} {c : Nat} {Q : α → Frame → Heap → Prop} {prot : Nat → Prop}
+    {r : Out α}
     (hw : w.halted = false)
     (hr : Runs run rest f h f' h') (hrw : r.world = w) (hrs : r.steps = t.cost run.costModel)
     (hf : f' BP = f BP) (hv : Q r.val f' h')
@@ -1379,7 +1385,8 @@ theorem FEnvRel.prot {f f' : Frame} {Γ : List Ty} {env : Env Γ} {ρ : List Loc
 /-- The frame relation holds after code that writes only scratch slots and slots from
 `FR + slotsIn ρ` on, which belong to a new binder. -/
 theorem FEnvRel.below {f f' : Frame} {Γ : List Ty} {env : Env Γ} {ρ : List Loc} {S : List SI}
-    (hr : FEnvRel f env ρ S) (hok : SlotsOk ρ) (hk : ∀ x, FR ≤ x → x < FR + slotsIn ρ → f' x = f x) :
+    (hr : FEnvRel f env ρ S) (hok : SlotsOk ρ)
+    (hk : ∀ x, FR ≤ x → x < FR + slotsIn ρ → f' x = f x) :
     FEnvRel f' env ρ S :=
   hr.congr fun i x h => hk x (hok.holds i x h).1 (hok.holds i x h).2
 
@@ -1440,7 +1447,8 @@ binder is slot-resident only in the next slots, and then not addressed by the te
 mode `tm'` hands back in place only the binder or variables that `tm` hands back. -/
 theorem SlotHyp.pushT {Γ : List Ty} {s t t' : Ty} {e : Exp [] Γ t} {e' : Exp [] (s :: Γ) t'} {tm : Tl}
     {ρ : List Loc} {S : List SI} {env : Env Γ} {f : Frame} (H : SlotHyp e tm ρ S env f) (l : Loc)
-    (hl : ∀ k, l.base? = some k → k = FR + slotsIn ρ) {tm' : Tl} {v : s.carrier} {S₂ : List SI} {env' : Env Γ}
+    (hl : ∀ k, l.base? = some k → k = FR + slotsIn ρ) {tm' : Tl} {v : s.carrier} {S₂ : List SI}
+    {env' : Env Γ}
     {f' : Frame} (hrel : FEnvRel f' (.cons v env') (l :: ρ) S₂)
     (h0 : l.isSlot = true → e'.noAddr 0 = true ∧ 0 ∉ tm'.vars)
     (hna : ∀ i, e.noAddr i = true → e'.noAddr (i + 1) = true)
@@ -1456,7 +1464,8 @@ theorem SlotHyp.pushT {Γ : List Ty} {s t t' : Ty} {e : Exp [] Γ t} {e' : Exp [
 /-- `SlotHyp.pushT` in the tail mode `tm.up`. -/
 theorem SlotHyp.push {Γ : List Ty} {s t t' : Ty} {e : Exp [] Γ t} {e' : Exp [] (s :: Γ) t'} {tm : Tl}
     {ρ : List Loc} {S : List SI} {env : Env Γ} {f : Frame} (H : SlotHyp e tm ρ S env f) (l : Loc)
-    (hl : ∀ k, l.base? = some k → k = FR + slotsIn ρ) {v : s.carrier} {S₂ : List SI} {env' : Env Γ} {f' : Frame}
+    (hl : ∀ k, l.base? = some k → k = FR + slotsIn ρ) {v : s.carrier} {S₂ : List SI} {env' : Env Γ}
+    {f' : Frame}
     (hrel : FEnvRel f' (.cons v env') (l :: ρ) S₂) (h0 : l.isSlot = true → e'.noAddr 0 = true)
     (hna : ∀ i, e.noAddr i = true → e'.noAddr (i + 1) = true) :
     SlotHyp e' tm.up (l :: ρ) S₂ (.cons v env') f' :=

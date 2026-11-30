@@ -719,7 +719,7 @@ structure FrameLayout (span : Span) (varTypes : List Ty) (shape : FrameShape) : 
 /-- The frame lies inside the span, in the form the lemmas about one argument take. -/
 theorem FrameLayout.inSpan {span : Span} {varTypes : List Ty} {shape : FrameShape}
     (layout : FrameLayout span varTypes shape) :
-    span.lo ≤ shape.frameBase ∧ shape.frameBase + shape.frameBytes ≤ span.hi :=
+    span.Covers shape.frameBase (shape.frameBase + shape.frameBytes) :=
   ⟨layout.startInSpan, layout.endInSpan⟩
 
 end Millipede.Flat

@@ -141,9 +141,10 @@ variable, puts element `i`'s address into `RA` and element `j`'s into `RB`. -/
 theorem pairAddr_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool} {n bp : Nat}
     {env : Env Γ} (hl : Lay bp n Γ ρ S W) {t' : Ty} (T : Ty) (q : Place Γ t') (i j : Atom Γ .usize)
     (f : Frame) (h : Heap) (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S)
-    (hfe : FEnvRel f env ρ S) (hc : q.contig = true) (hL : q.Lawful) (hnp : q.NotPair S) (hnq : q.IdxNH S)
+    (hfe : FEnvRel f env ρ S) (hc : q.contig = true) (hL : q.Lawful) (hnp : q.NotPair S)
+    (hnq : q.IdxNH S)
     (hni : ∀ m, i = .var m → (S.getD m.idx default).hole = none)
-    (hnj : ∀ m, j = .var m → (S.getD m.idx default).hole = none) (hnL : run.span.lo ≤ bp ∧ bp + n ≤ run.span.hi)
+    (hnj : ∀ m, j = .var m → (S.getD m.idx default).hole = none) (hnL : run.span.Covers bp (bp + n))
     (hnU : bp + n ≤ UInt64.size) (hab : Above run.span.lo S) :
     ∃ f', Runs run (pairAddrCode (placeAddr q ρ) i j ρ T.size) f h f' h ∧ f' BP = f BP ∧
       f' RA = UInt64.ofNat (placeA q S env + (i.denote env).toNat * T.size) ∧
@@ -177,7 +178,7 @@ theorem pairAddr_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Boo
 /-- Storing the two addresses from `RA` and `RB` at `bp + d` and `bp + d + 8`. -/
 theorem pairStore_runs {d bp Ai Aj : Nat} {f : Frame} {h : Heap}
     (hf : f BP = UInt64.ofNat bp) (ha : f RA = UInt64.ofNat Ai) (hb : f RB = UInt64.ofNat Aj)
-    (hU : bp + d + 16 ≤ UInt64.size) (hLd : run.span.lo ≤ bp ∧ bp + d + 16 ≤ run.span.hi) :
+    (hU : bp + d + 16 ≤ UInt64.size) (hLd : run.span.Covers bp (bp + d + 16)) :
     ∃ h', Runs run (pairStore d) f h f h' ∧
       (∀ a, a < UInt64.size → ¬ InR (bp + d) 16 a → h' (UInt64.ofNat a) = h (UInt64.ofNat a)) ∧
       decodeLE (rd h' (bp + d) 8) = UInt64.ofNat Ai ∧ decodeLE (rd h' (bp + d + 8) 8) = UInt64.ofNat Aj := by
@@ -236,7 +237,7 @@ and arguments are stated once over `PairAt`. -/
 structure PairAt {Γ : List Ty} {T : Ty} (p : Place Γ (.pair T T)) (ρ : List Loc) (S : List SI)
     (W : List Bool) (n bp : Nat) (env : Env Γ) (h : Heap) (Ai Aj : Nat) (H : Hole) : Prop where
   code : ∀ (run : RunSetting) (f : Frame), f BP = UInt64.ofNat bp →
-    FEnvRel f env ρ S → run.span.lo ≤ bp ∧ bp + n ≤ run.span.hi → bp + n ≤ UInt64.size → Above run.span.lo S →
+    FEnvRel f env ρ S → run.span.Covers bp (bp + n) → bp + n ≤ UInt64.size → Above run.span.lo S →
     ∃ f', Runs run (placeAddr p ρ) f h f' h ∧ f' BP = f BP ∧ f' RA = UInt64.ofNat Ai ∧
       f' RB = UInt64.ofNat Aj
   store : ∀ d, refStore p ρ d = pairStore d
@@ -258,7 +259,8 @@ structure PairAt {Γ : List Ty} {T : Ty} (p : Place Γ (.pair T T)) (ρ : List L
 
 /-- The pair `q[i], q[j]` of an array place, whose hole is the whole array. -/
 theorem pair2_at {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool} {n bp : Nat}
-    {env : Env Γ} {h : Heap} (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S) {T : Ty} {N : Nat}
+    {env : Env Γ} {h : Heap} (hl : Lay bp n Γ ρ S W) (henv : MEnvRel h bp env ρ S) {T : Ty}
+    {N : Nat}
     [Inhabited T.carrier] (q : Place Γ (.arr T N)) (i j : Atom Γ .usize) (hc : q.contig = true)
     (hL : q.Lawful) (hok : (Place.pair2 q i j).ok env) (hnh : (Place.pair2 q i j).NH S)
     (hns : (ρ.getD q.root default).isSlot = false) :
@@ -345,7 +347,8 @@ variable {run : RunSetting}
 two elements' addresses, and the body reads them in place. -/
 theorem msound_borrowShr_pairG {Γ : List Ty} {T : Ty} {u v : Ty} (p : Place Γ (.pair T T))
     (body : Exp [] (Ty.pair T T :: Γ) u) (k : Exp [] (u :: Γ) v) (hW16 : p.slotW = 16)
-    (hloc : ∀ o, p.refLoc o = .ref2 o) (hno : ∀ ρ, p.alias? ρ = none) (hVb : body.VSafe 0 .none = true)
+    (hloc : ∀ o, p.refLoc o = .ref2 o) (hno : ∀ ρ, p.alias? ρ = none)
+    (hVb : body.VSafe 0 .none = true)
     (hP : ∀ {W ρ S n bp env h}, Lay bp n Γ ρ S W → MEnvRel h bp env ρ S → p.ok env → p.NH S →
       p.Lawful → (ρ.getD p.root default).isSlot = false → ∃ Ai Aj Hl, PairAt p ρ S W n bp env h Ai Aj Hl)
     (ihb : MSoundAt run body) (ihk : MSoundAt run k) :
@@ -435,8 +438,10 @@ theorem msound_borrowShr_pair2 {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty} [Inh
 /-- `let x := { let r = &mut (q[i], q[j]); body }; k`. The lender's hole is the whole array, and
 when the borrow ends the memory represents the write-back of the pair. -/
 theorem msound_borrowMut_pair2 {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty} [Inhabited T.carrier]
-    (q : Place Γ (.arr T N)) (i j : Atom Γ .usize) (body : Exp [] (Ty.pair T T :: Γ) (.pair u (Ty.pair T T)))
-    (k : Exp [] (u :: Γ) v) (hc : q.contig = true) (hCb : body.Conf (borrowTl u (Ty.pair T T)) = true)
+    (q : Place Γ (.arr T N)) (i j : Atom Γ .usize)
+    (body : Exp [] (Ty.pair T T :: Γ) (.pair u (Ty.pair T T)))
+    (k : Exp [] (u :: Γ) v) (hc : q.contig = true)
+    (hCb : body.Conf (borrowTl u (Ty.pair T T)) = true)
     (hVb : body.VSafe 0 (borrowTl u (Ty.pair T T)) = true)
     (ihb : MSoundAt run body) (ihk : MSoundAt run k) :
     MSoundAt run (.borrowMut (.pair2 q i j) body k) :=

@@ -223,7 +223,7 @@ theorem elemAddr_runs {Γ : List Ty} (i : Atom Γ .usize) {ρ : List Loc} {S : L
     (hf : f BP = UInt64.ofNat bp) (hA : f RA = UInt64.ofNat A) (henv : MEnvRel h bp env ρ S)
     (hfe : FEnvRel f env ρ S)
     (hl : Lay bp n Γ ρ S W) (hnh : ∀ m, i = .var m → (S.getD m.idx default).hole = none)
-    (hnL : run.span.lo ≤ bp ∧ bp + n ≤ run.span.hi) (hnU : bp + n ≤ UInt64.size) (hab : Above run.span.lo S) :
+    (hnL : run.span.Covers bp (bp + n)) (hnU : bp + n ≤ UInt64.size) (hab : Above run.span.lo S) :
     ∃ f', Runs run (elemAddr i ρ sz) f h f' h ∧ f' BP = f BP ∧
       f' RA = UInt64.ofNat (A + (i.denote env).toNat * sz) ∧
       ∀ x, x ≠ RA → x ≠ RX → f' x = f x := by
@@ -238,7 +238,8 @@ theorem elemAddr_runs {Γ : List Ty} (i : Atom Γ .usize) {ρ : List Loc} {S : L
 
 /-- A variable with a second piece is at a two-address location. -/
 theorem Single.snd_some {bp n : Nat} {t : Ty} {l : Loc} {s : SI} {w : Bool}
-    (h : Single bp n t l s w) {q : Nat × Nat} (hs : s.snd = some q) : ∃ o, l = .ref2 o ∧ PairSI t s := by
+    (h : Single bp n t l s w) {q : Nat × Nat}
+    (hs : s.snd = some q) : ∃ o, l = .ref2 o ∧ PairSI t s := by
   obtain ⟨_, h2, _⟩ := h
   cases l with
   | own o => rw [h2.2.2] at hs; cases hs
@@ -304,7 +305,7 @@ theorem placeAddr_runs {Γ : List Ty} {t : Ty} (p : Place Γ t) {ρ : List Loc} 
     {W : List Bool} {n bp : Nat} {env : Env Γ} {f : Frame} {h : Heap} (hc : p.contig = true)
     (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ S)
     (hl : Lay bp n Γ ρ S W)
-    (hnh : p.IdxNH S) (hL : p.Lawful) (hnp : p.NotPair S) (hnL : run.span.lo ≤ bp ∧ bp + n ≤ run.span.hi)
+    (hnh : p.IdxNH S) (hL : p.Lawful) (hnp : p.NotPair S) (hnL : run.span.Covers bp (bp + n))
     (hnU : bp + n ≤ UInt64.size) (hab : Above run.span.lo S) :
     ∃ f', Runs run (placeAddr p ρ) f h f' h ∧ f' BP = f BP ∧
       f' RA = UInt64.ofNat (placeA p S env) ∧ ∀ x, x ≠ RA → x ≠ RX → f' x = f x := by
@@ -389,7 +390,7 @@ theorem placeAddrD_base {Γ : List Ty} {t : Ty} (p : Place Γ t) {ρ : List Loc}
     {W : List Bool} {n bp : Nat} {env : Env Γ} {f : Frame} {h : Heap} (hc : p.contig = true)
     (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ S)
     (hl : Lay bp n Γ ρ S W)
-    (hnh : p.IdxNH S) (hL : p.Lawful) (hnp : p.NotPair S) (hnL : run.span.lo ≤ bp ∧ bp + n ≤ run.span.hi)
+    (hnh : p.IdxNH S) (hL : p.Lawful) (hnp : p.NotPair S) (hnL : run.span.Covers bp (bp + n))
     (hnU : bp + n ≤ UInt64.size) (hab : Above run.span.lo S)
     (he : placeAddrD p ρ = (placeAddr p ρ, 0)) :
     ∃ f', Runs run (placeAddrD p ρ).1 f h f' h ∧ f' BP = f BP ∧
@@ -406,7 +407,7 @@ theorem placeAddrD_runs {Γ : List Ty} {t : Ty} (p : Place Γ t) {ρ : List Loc}
     {W : List Bool} {n bp : Nat} {env : Env Γ} {f : Frame} {h : Heap} (hc : p.contig = true)
     (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ S)
     (hl : Lay bp n Γ ρ S W)
-    (hnh : p.IdxNH S) (hL : p.Lawful) (hnp : p.NotPair S) (hnL : run.span.lo ≤ bp ∧ bp + n ≤ run.span.hi)
+    (hnh : p.IdxNH S) (hL : p.Lawful) (hnp : p.NotPair S) (hnL : run.span.Covers bp (bp + n))
     (hnU : bp + n ≤ UInt64.size) (hab : Above run.span.lo S) :
     ∃ f', Runs run (placeAddrD p ρ).1 f h f' h ∧ f' BP = f BP ∧
       (placeAddrD p ρ).2 ≤ placeA p S env ∧
@@ -1280,7 +1281,8 @@ theorem InW.place {Γ : List Ty} {t : Ty} (p : Place Γ t) {S : List SI} {W : Li
 
 /-- The root's storage of a place is away from a destination away from all variables. -/
 theorem Away.root {bp o sz : Nat} {Γ : List Ty} {ρ : List Loc} {S : List SI} {t : Ty}
-    (p : Place Γ t) (ha : Away bp o sz Γ ρ S) (hρ : ρ.length = Γ.length) (hS : S.length = Γ.length) :
+    (p : Place Γ t) (ha : Away bp o sz Γ ρ S) (hρ : ρ.length = Γ.length)
+    (hS : S.length = Γ.length) :
     (S.getD p.root default).Out p.rootTy (bp + o) sz := by
   induction p with
   | var m => exact (Away.var m ha hρ hS).2
@@ -1342,7 +1344,7 @@ theorem placeRead_runs {Γ : List Ty} {t : Ty} (p : Place Γ t) {ρ : List Loc} 
     (hL : p.Lawful) (hok : p.ok env) (hnh : p.NH S) (hl : Lay bp n Γ ρ S W)
     (hd : Away bp d t.size Γ ρ S) (hdn : d + t.size ≤ n) (hbn : bp + n ≤ UInt64.size)
     (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ S)
-    (hnL : run.span.lo ≤ bp ∧ bp + n ≤ run.span.hi) (hpv : p.ExtOk S) (hns :
+    (hnL : run.span.Covers bp (bp + n)) (hpv : p.ExtOk S) (hns :
     (ρ.getD p.root default).isSlot = false)
     (hab : Above run.span.lo S) :
     ∃ f', f' BP = f BP ∧ Runs run (placeRead p ρ d) f h f'
@@ -1521,7 +1523,7 @@ watermark: the bytes at `A` are then `B`, and nothing outside them changes. -/
 theorem stash_copy {f : Frame} {h : Heap} {B : List UInt8} {n bp A sz o : Nat}
     (hf : f BP = UInt64.ofNat bp) (ha : f RA = UInt64.ofNat (A - o)) (ho : o ≤ A)
     (hBl : B.length = sz)
-    (hA : A + sz ≤ bp + n) (hU : bp + n + sz ≤ UInt64.size) (hL : run.span.lo ≤ bp ∧ bp + n + sz ≤ run.span.hi)
+    (hA : A + sz ≤ bp + n) (hU : bp + n + sz ≤ UInt64.size) (hL : run.span.Covers bp (bp + n + sz))
     (h0 : run.span.lo ≤ A) :
     ∃ f', f' BP = f BP ∧
       Runs run (copyB (.slot BP) n (.slot RA) o sz) f (wr h (bp + n) B) f'
@@ -1547,7 +1549,9 @@ theorem MHyp.assignK {Γ : List Ty} {t u : Ty} {p : Place Γ t} {a : Atom Γ t} 
 
 /-- `x := a; k` for a slot-resident `x` writes the atom's words straight into `x`'s slots. -/
 theorem msound_assign_slot {Γ : List Ty} {t u : Ty} (m : Mem t Γ) (a : Atom Γ t) (k : Exp [] Γ u)
-    (ih : MSoundAt run k) {tm : Tl} {shape : FrameShape} {d : Nat} {env : Env Γ} {kk : List Kont} {f : Frame} {h : Heap} {w : World} {c : Nat} {x : Nat} (hx : (shape.locations.getD m.idx default).slot? = some x)
+    (ih : MSoundAt run k) {tm : Tl} {shape : FrameShape} {d : Nat} {env : Env Γ} {kk : List Kont}
+    {f : Frame} {h : Heap} {w : World} {c : Nat} {x : Nat}
+    (hx : (shape.locations.getD m.idx default).slot? = some x)
     (H : MHyp run (.assign (.var m) a k) tm shape d env f h w) :
     MSim run ⟨.seq (.tick (.mem (Place.var m).depth (width t)))
         (.seq (atomSlots a shape.locations x (shape.locations.getD m.idx default).nw)
@@ -1585,7 +1589,9 @@ theorem msound_assign_slot {Γ : List Ty} {t u : Ty} (m : Mem t Γ) (a : Atom Γ
 /-- `x.f := a; k` for a whole-word field of a slot-resident `x` writes the atom's words straight
 into the field's slots. -/
 theorem msound_assign_field {Γ : List Ty} {t u : Ty} (p : Place Γ t) (a : Atom Γ t) (k : Exp [] Γ u)
-    (ih : MSoundAt run k) {tm : Tl} {shape : FrameShape} {d : Nat} {env : Env Γ} {kk : List Kont} {f : Frame} {h : Heap} {w : World} {c : Nat} {K nw : Nat} (hsf : p.slotField shape.locations = some (K, nw))
+    (ih : MSoundAt run k) {tm : Tl} {shape : FrameShape} {d : Nat} {env : Env Γ} {kk : List Kont}
+    {f : Frame} {h : Heap} {w : World} {c : Nat} {K nw : Nat}
+    (hsf : p.slotField shape.locations = some (K, nw))
     (H : MHyp run (.assign p a k) tm shape d env f h w) :
     MSim run ⟨.seq (.tick (.mem p.depth (width t)))
         (.seq (atomSlotsS a shape.locations K (min t.slotN nw)) (lowerM k tm (shape.code d))), kk, f, h, w, c⟩ kk
@@ -1659,7 +1665,7 @@ theorem assignW_direct {Γ : List Ty} {t : Ty} (p : Place Γ t) (a : Atom Γ t) 
     {S : List SI} {W : List Bool} {n bp : Nat} {env : Env Γ} {f : Frame} {h : Heap}
     (hc : p.contig = true) (hf : f BP = UInt64.ofNat bp) (henv : MEnvRel h bp env ρ S)
     (hfe : FEnvRel f env ρ S) (hl : Lay bp n Γ ρ S W) (hnh : p.IdxNH S) (hL : p.Lawful)
-    (hnp : p.NotPair S) (hnL : run.span.lo ≤ bp ∧ bp + n ≤ run.span.hi) (hnU : bp + n ≤ UInt64.size)
+    (hnp : p.NotPair S) (hnL : run.span.Covers bp (bp + n)) (hnU : bp + n ≤ UInt64.size)
     (hab : Above run.span.lo S)
     (hA : placeA p S env + t.size ≤ bp + n) (hd : (∃ v, a = .lit v) ∨ a.slotOf ρ ≠ none) :
     ∃ f' B, Runs run (assignW p a ρ n) f h f' (wr h (placeA p S env) B) ∧ f' BP = f BP ∧

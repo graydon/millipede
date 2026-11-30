@@ -221,7 +221,8 @@ theorem placeCheck_cb {Γ : List Ty} {t : Ty} (p : Place Γ t) (ρ : List Loc) :
   simp only [refArg]; split <;> simp [pairStore, Stmt.callBytes]
 
 @[simp] theorem rargsCopy_cb {Γ : List Ty} {ps os : List Ty} (wp : Nat → Bool) (args : RArgs Γ ps os)
-    (cs : List Bool) (ρ : List Loc) (d j : Nat) : Stmt.callBytes φ (rargsCopy wp args cs ρ d j) = 0 := by
+    (cs : List Bool) (ρ : List Loc)
+    (d j : Nat) : Stmt.callBytes φ (rargsCopy wp args cs ρ d j) = 0 := by
   induction args generalizing d j cs <;> simp only [rargsCopy, Stmt.callBytes] <;> try split
   all_goals simp_all [Stmt.callBytes]
 
@@ -231,7 +232,8 @@ theorem placeCheck_cb {Γ : List Ty} {t : Ty} (p : Place Γ t) (ρ : List Loc) :
   all_goals simp_all [Stmt.callBytes, refWord]
 
 @[simp] theorem rargsPass_cb {Γ : List Ty} {ps os : List Ty} (wp : Nat → Bool) (args : RArgs Γ ps os)
-    (cs : List Bool) (ρ : List Loc) (d : Nat) : Stmt.callBytes φ (rargsPass wp args cs ρ d) = 0 := by
+    (cs : List Bool) (ρ : List Loc)
+    (d : Nat) : Stmt.callBytes φ (rargsPass wp args cs ρ d) = 0 := by
   simp [rargsPass, Stmt.callBytes]
 
 /-! ## Terms -/

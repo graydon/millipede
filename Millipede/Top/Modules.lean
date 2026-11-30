@@ -364,7 +364,7 @@ def Mod.withExtras (T : FnTable) (extras : FnTable) (l : Compile.Lowered) : Comp
   let st := extras.foldl (fun st f =>
     if f.body.memOk then
       (Flat.lowerT (T ++ extras) (.callB f.name f.body (varArgs f.ps f.ps id)) .none
-        (Flat.paramLocs f.body.wordParam f.ps 0 0) (Flat.ctxSize f.ps) 0 st).2
+        ⟨Flat.paramLocs f.body.wordParam f.ps 0 0, Flat.ctxSize f.ps, 0⟩ st).2
     else st) st0
   { l with tab := { l.tab with funs := Flat.Tab.nameFns st.t.fns.toList } }
 

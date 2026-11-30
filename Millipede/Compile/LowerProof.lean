@@ -27,7 +27,8 @@ namespace Millipede.Flat
 /-! ## Facts about `exec` -/
 
 theorem exec_halted (ω : Oracle) (κ : CostModel) {Γ : List Ty} {t : Ty} {hb : Hb} (e : Exp [] Γ t)
-    (env : Env Γ) (w : World) (h : w.halted = true) : (e.exec ω .nil κ .nil hb env w).world = w := by
+    (env : Env Γ) (w : World)
+    (h : w.halted = true) : (e.exec ω .nil κ .nil hb env w).world = w := by
   rw [Exp.exec_world]; exact Exp.denote_halted ω FEnv.halts_nil e env w h
 
 theorem loopExec_halted {σ : Type} (κ : CostModel) (cond : UInt64 → σ → World → Out Bool)
@@ -155,6 +156,11 @@ structure Span where
   hi : Nat
   hi_lt : hi < UInt64.size
 
+/-- The addresses from `first` up to, but not including, `stop` lie inside the span. This is a
+proof-only fact, the shape of every hypothesis that says a frame or a buffer is in the run's
+memory. -/
+abbrev Span.Covers (span : Span) (first stop : Nat) : Prop := span.lo ≤ first ∧ stop ≤ span.hi
+
 /-- An address at most the span's end is a word without wrapping. -/
 theorem Span.toNat_ofNat (L : Span) {a : Nat} (h : a ≤ L.hi) : (UInt64.ofNat a).toNat = a := by
   have := L.hi_lt; rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by unfold UInt64.size at this; omega)]
@@ -222,7 +228,8 @@ theorem ReachL.head {s s₁ s' : State} (h₁ : next run.costModel run.span.base
 
 /-- One transition of a running state, whose access, if any, is in the span `run.span`. -/
 theorem ReachL.step' {s s' : State} (hw : s.world.halted = false)
-    (h : ReachL run (exec1 run.costModel run.span.base run.oracle s) s') (ha : AccIn run.span s := by trivial) : ReachL run s s' :=
+    (h : ReachL run (exec1 run.costModel run.span.base run.oracle s) s')
+    (ha : AccIn run.span s := by trivial) : ReachL run s s' :=
   ReachL.head (next_run hw) ha h
 
 theorem ExtAccIn.mono {span span' : Span} {f : Frame} (h0 : span'.lo ≤ span.lo)
@@ -244,8 +251,8 @@ theorem ReachL.mono {span' : Span} {s s' : State} (h : ReachL run s s')
   all_goals first | omega | exact ExtAccIn.mono (Nat.le_of_eq h0) hL _ this
 
 /-- The address `A` of an access, as a word, is in the span `run.span`. -/
-theorem acc_ofNat {A b : Nat} (h1 : run.span.lo ≤ A ∧ A + b ≤ run.span.hi) (h2 : A < UInt64.size) :
-    run.span.lo ≤ (UInt64.ofNat A).toNat ∧ (UInt64.ofNat A).toNat + b ≤ run.span.hi := by
+theorem acc_ofNat {A b : Nat} (h1 : run.span.Covers A (A + b)) (h2 : A < UInt64.size) :
+    run.span.Covers ((UInt64.ofNat A).toNat) ((UInt64.ofNat A).toNat + b) := by
   simp only [UInt64.toNat_ofNat', Nat.mod_eq_of_lt h2]; exact h1
 
 end ReachL
@@ -295,7 +302,7 @@ theorem Reaches.bin (op : BinOp) (x : Nat) (a b : Operand) (f : Frame) (h : Heap
   fun _ _ _ hw => ReachL.step' hw (by simp only [exec1]; exact ReachL.refl _)
 
 theorem Reaches.load (w : Width) (x : Nat) (a : Operand) (off : UInt64) (f : Frame) (h : Heap)
-    (ha : run.span.lo ≤ (a.eval f + off).toNat ∧ (a.eval f + off).toNat + w.bytes ≤ run.span.hi) :
+    (ha : run.span.Covers ((a.eval f + off).toNat) ((a.eval f + off).toNat + w.bytes)) :
     Reaches run (.load w x a off) f h (f.set x (h.load w (a.eval f + off))) h :=
   fun _ _ _ hw => ReachL.step' hw (by simp only [exec1]; exact ReachL.refl _) ha
 
@@ -321,14 +328,14 @@ theorem Runs.bin (op : BinOp) (x : Nat) (a b : Operand) (f : Frame) (h : Heap)
     Frame.set_keep f _ hx⟩
 
 theorem Runs.load (w : Width) (x : Nat) (a : Operand) (off : UInt64) (f : Frame) (h : Heap)
-    (ha : run.span.lo ≤ (a.eval f + off).toNat ∧ (a.eval f + off).toNat + w.bytes ≤ run.span.hi)
+    (ha : run.span.Covers ((a.eval f + off).toNat) ((a.eval f + off).toNat + w.bytes))
     (hx : x < FR := by decide) :
     Runs run (.load w x a off) f h (f.set x (h.load w (a.eval f + off))) h :=
   ⟨fun _ _ _ hw => ReachL.step' hw (by simp only [exec1]; exact ReachL.refl _) ha,
     Frame.set_keep f _ hx⟩
 
 theorem Runs.store (w : Width) (a : Operand) (off : UInt64) (b : Operand) (f : Frame) (h : Heap)
-    (ha : run.span.lo ≤ (a.eval f + off).toNat ∧ (a.eval f + off).toNat + w.bytes ≤ run.span.hi) :
+    (ha : run.span.Covers ((a.eval f + off).toNat) ((a.eval f + off).toNat + w.bytes)) :
     Runs run (.store w a off b) f h f (h.store w (a.eval f + off) (b.eval f)) :=
   ⟨fun _ _ _ hw => ReachL.step' hw (by simp only [exec1]; exact ReachL.refl _) ha,
     fun _ _ => rfl⟩
@@ -386,7 +393,7 @@ theorem wr_append : ∀ (h : Heap) (a : Nat) (xs ys : List UInt8),
 /-- `writeB1` writes constant bytes and leaves the frame unchanged. -/
 theorem writeB1_runs {run : RunSetting} (db : Operand) :
     ∀ (bs : List UInt8) (d D : Nat) (f : Frame) (h : Heap), db.eval f = UInt64.ofNat D →
-      run.span.lo ≤ D + d ∧ D + d + bs.length ≤ run.span.hi → D + d + bs.length ≤ UInt64.size →
+      run.span.Covers (D + d) (D + d + bs.length) → D + d + bs.length ≤ UInt64.size →
       Runs run (writeB1 db d bs) f h f (wr h (D + d) bs)
   | [], _, _, f, h, _, _, _ => Runs.skip _ _
   | b :: bs, d, D, f, h, hD, hL, hU => by
@@ -405,7 +412,7 @@ theorem writeB1_runs {run : RunSetting} (db : Operand) :
 /-- `writeB` writes constant bytes and leaves the frame unchanged. -/
 theorem writeB_runs {run : RunSetting} (db : Operand) :
     ∀ (bs : List UInt8) (d D : Nat) (f : Frame) (h : Heap), db.eval f = UInt64.ofNat D →
-      run.span.lo ≤ D + d ∧ D + d + bs.length ≤ run.span.hi → D + d + bs.length ≤ UInt64.size →
+      run.span.Covers (D + d) (D + d + bs.length) → D + d + bs.length ≤ UInt64.size →
       Runs run (writeB db d bs) f h f (wr h (D + d) bs)
   | b0 :: b1 :: b2 :: b3 :: b4 :: b5 :: b6 :: b7 :: bs, d, D, f, h, hD, hL, hU => by
     simp only [List.length_cons] at hL hU
@@ -442,7 +449,7 @@ theorem copyB_runs {run : RunSetting} (sb db : Operand) (hsb : sb ≠ .slot RT)
       sb.eval f = UInt64.ofNat S → db.eval f = UInt64.ofNat D →
       S + so + len ≤ UInt64.size → D + d + len ≤ UInt64.size →
       (S + so + len ≤ D + d ∨ D + d + len ≤ S + so) →
-      (run.span.lo ≤ S + so ∧ S + so + len ≤ run.span.hi) → (run.span.lo ≤ D + d ∧ D + d + len ≤ run.span.hi) →
+      (run.span.Covers (S + so) (S + so + len)) → (run.span.Covers (D + d) (D + d + len)) →
       ∃ f', (∀ x, x ≠ RT → f' x = f x) ∧
         Runs run (copyB sb so db d len) f h f' (wr h (D + d) (rd h (S + so) len)) := by
   intro len so d

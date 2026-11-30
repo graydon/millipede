@@ -72,7 +72,8 @@ theorem checkLt_runs {Γ : List Ty} (i : Atom Γ .usize) {ρ : List Loc} {S : Li
     {f : Frame} {h : Heap} {b : Bool} (hn : n < UInt64.size) (hf : f BP = UInt64.ofNat bp)
     (hY : f RY = bword b) (henv : MEnvRel h bp env ρ S) (hfe : FEnvRel f env ρ S)
     (hl : Lay bp nn Γ ρ S W)
-    (hnh : ∀ m, i = .var m → (S.getD m.idx default).hole = none) (hnL : run.span.lo ≤ bp ∧ bp + nn ≤ run.span.hi)
+    (hnh : ∀ m, i = .var m → (S.getD m.idx default).hole = none)
+    (hnL : run.span.Covers bp (bp + nn))
     (hnU : bp + nn ≤ UInt64.size) (hab : Above run.span.lo S) :
     ∃ f', Runs run (.seq (atomWord i ρ RX) (.seq (.bin .ult RX (.slot RX) (.imm (UInt64.ofNat n)))
         (.bin .band RY (.slot RY) (.slot RX)))) f h f' h ∧ f' BP = f BP ∧
@@ -88,7 +89,7 @@ theorem checkLt_runs {Γ : List Ty} (i : Atom Γ .usize) {ρ : List Loc} {S : Li
 /-- The run-time check of a place computes `Place.check` into `RY` and leaves memory unchanged. -/
 theorem placeCheck_runs {Γ : List Ty} {ρ : List Loc} {S : List SI} {W : List Bool} {bp nn : Nat}
     {env : Env Γ} {h : Heap}
-    (henv : MEnvRel h bp env ρ S) (hl : Lay bp nn Γ ρ S W) (hnL : run.span.lo ≤ bp ∧ bp + nn ≤ run.span.hi)
+    (henv : MEnvRel h bp env ρ S) (hl : Lay bp nn Γ ρ S W) (hnL : run.span.Covers bp (bp + nn))
     (hnU : bp + nn ≤ UInt64.size) (hab : Above run.span.lo S) :
     ∀ {t : Ty} (p : Place Γ t) (c : Stmt) (f : Frame), f BP = UInt64.ofNat bp → FEnvRel f env ρ S →
       placeCheck p ρ = some c → p.IdxNH S →

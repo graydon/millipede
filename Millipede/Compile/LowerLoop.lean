@@ -147,7 +147,7 @@ theorem AccAt.congr {s : Ty} {la : Loc} {bp : Nat} {v : s.carrier} {f f' : Frame
 /-- The counter test: `RX := counter < N`. -/
 theorem cnt_test {lc : Loc} {bp a i N K : Nat} {f : Frame} {hh : Heap} (hlc : CntLoc lc a K)
     (hf : f BP = UInt64.ofNat bp) (hc : CntAt lc bp a f hh i) (hN : N < UInt64.size) (hi : i ≤ N)
-    (hbL : run.span.lo ≤ bp ∧ bp + a + 8 ≤ run.span.hi) (hbU : bp + a + 8 ≤ UInt64.size) :
+    (hbL : run.span.Covers bp (bp + a + 8)) (hbU : bp + a + 8 ≤ UInt64.size) :
     Runs run (cntTest lc a N) f hh (f.set RX (if i < N then 1 else 0)) hh := by
   have hlt : (UInt64.ofNat i < UInt64.ofNat N) ↔ i < N := ofNat_lt_ofNat hN hi
   rcases hlc with rfl | ⟨-, rfl⟩
@@ -166,7 +166,8 @@ theorem cnt_test {lc : Loc} {bp a i N K : Nat} {f : Frame} {hh : Heap} (hlc : Cn
 /-- Entering an iteration makes the counter variable hold the counter. Only the counter variable's
 8 bytes in memory change. -/
 theorem cnt_enter {lc : Loc} {bp a i K : Nat} {f : Frame} {h : Heap} (hlc : CntLoc lc a K)
-    (hf : f BP = UInt64.ofNat bp) (hc : CntAt lc bp a f h i) (hbL : run.span.lo ≤ bp ∧ bp + a + 16 ≤ run.span.hi)
+    (hf : f BP = UInt64.ofNat bp) (hc : CntAt lc bp a f h i)
+    (hbL : run.span.Covers bp (bp + a + 16))
     (hbU : bp + a + 16 ≤ UInt64.size) :
     ∃ f' h', Runs run (cntEnter lc a) f h f' h' ∧ f' BP = f BP ∧
       (∀ x, x < UInt64.size → ¬ InR (bp + (a + 8)) 8 x →
@@ -199,7 +200,7 @@ theorem cnt_enter {lc : Loc} {bp a i K : Nat} {f : Frame} {h : Heap} (hlc : CntL
 /-- Incrementing the counter changes only the counter, which is its slot or the 8 bytes at `a`. -/
 theorem cnt_next {lc : Loc} {bp a i K : Nat} {f : Frame} {h : Heap} (hlc : CntLoc lc a K)
     (hK : FR ≤ K) (hf : f BP = UInt64.ofNat bp) (hc : CntAt lc bp a f h i)
-    (hbL : run.span.lo ≤ bp ∧ bp + a + 8 ≤ run.span.hi)
+    (hbL : run.span.Covers bp (bp + a + 8))
     (hbU : bp + a + 8 ≤ UInt64.size) :
     ∃ f' h', Reaches run (cntNext lc a) f h f' h' ∧ f' BP = f BP ∧
       (∀ x, FR ≤ x → lc.slot? ≠ some x → f' x = f x) ∧
@@ -249,8 +250,8 @@ def BodyLoc (s : Ty) (la lb : Loc) (a : Nat) : Prop :=
 its slots or its bytes at `n`. -/
 theorem acc_next {s : Ty} {la lb : Loc} {bp n a K : Nat} {v : s.carrier} {f : Frame} {h : Heap}
     (hla : AccLoc s la n K) (hlb : BodyLoc s la lb a) (hK : FR ≤ K) (ha : a = n + s.size)
-    (hf : f BP = UInt64.ofNat bp) (hv : AccAt s lb bp f h v) (hbL : run.span.lo ≤ bp ∧ bp +
-    (a + 17 + s.size) ≤ run.span.hi)
+    (hf : f BP = UInt64.ofNat bp) (hv : AccAt s lb bp f h v)
+    (hbL : run.span.Covers bp (bp + (a + 17 + s.size)))
     (hbU : bp + (a + 17 + s.size) ≤ UInt64.size) :
     ∃ f' h', Reaches run (accNext la lb s.size) f h f' h' ∧ f' BP = f BP ∧
       (∀ x, FR ≤ x → la.holds x = false → f' x = f x) ∧
@@ -462,7 +463,8 @@ def LoopAt (run : RunSetting) (κi : CostModel) {Γ : List Ty} {s t : Ty}
 
 namespace LoopG
 variable {Γ : List Ty} {s t : Ty} {N : Nat} {c : Exp [] (.usize :: s :: Γ) .bool}
-  {body : Exp [] (.usize :: s :: Γ) t} {fst : t.carrier → s.carrier} {E : t.carrier → Env Γ} {tmc tmb : Tl}
+  {body : Exp [] (.usize :: s :: Γ) t} {fst : t.carrier → s.carrier} {E : t.carrier → Env Γ}
+  {tmc tmb : Tl}
   {lc la : Loc} {wc : Bool} {bp n a : Nat} {ρ : List Loc} {S : List SI} {W Wb : List Bool}
 
 /-- The slots of the enclosing variables are not those of the two loop variables. -/
@@ -505,7 +507,8 @@ theorem la_ne_lc (G : LoopG run N c body fst E tmc tmb lc la wc bp n a ρ S W Wb
 /-- Once the counter variable holds the counter, the frame and the memory relate both loop
 variables. -/
 theorem rels (G : LoopG run N c body fst E tmc tmb lc la wc bp n a ρ S W Wb) {i : Nat}
-    {st : t.carrier} {f : Frame} {h : Heap} (hfe : FEnvRel f (E st) ρ S) (henv : MEnvRel h bp (E st) ρ S)
+    {st : t.carrier} {f : Frame} {h : Heap} (hfe : FEnvRel f (E st) ρ S)
+    (henv : MEnvRel h bp (E st) ρ S)
     (hcnt : CntAt lc bp a f h i) (hacc : AccAt s la bp f h (fst st))
     (hcv : lc = .own (a + 8) → Data.reprBytes (UInt64.ofNat i) (rd h (bp + (a + 8)) 8)) :
     FEnvRel f (loopEnv fst E (UInt64.ofNat i) st) (loopρ lc la ρ) (loopS bp a n S) ∧
@@ -720,7 +723,8 @@ theorem test (G : LoopG run N c body fst E tmc tmb lc la wc bp n a ρ S W Wb) {�
 
 /-- One more iteration at the loop head. -/
 theorem succ (G : LoopG run N c body fst E tmc tmb lc la wc bp n a ρ S W Wb) {κi : CostModel}
-    (hκi : κi.iter = run.costModel.iter + width s * run.costModel.word) {K : List Kont} {mm i : Nat} (hi : i < N)
+    (hκi : κi.iter = run.costModel.iter + width s * run.costModel.word) {K : List Kont} {mm i : Nat}
+    (hi : i < N)
     (ih : LoopAt run κi N c body fst E tmc tmb lc la bp n a ρ S Wb K mm (i + 1)) :
     LoopAt run κi N c body fst E tmc tmb lc la bp n a ρ S Wb K (mm + 1) i := by
   intro st f hh wd clk hf hfe henv hcnt hacc hwd hsafe
@@ -1020,7 +1024,8 @@ only where the term does not address them. -/
 theorem SlotHyp.loop {Γ ts : List Ty} {s u t' : Ty} {N : Nat} {cs : Carry Γ ts} {init : Atom Γ s}
     {c : Exp [] (.usize :: s :: Γ) .bool} {body : Exp [] (.usize :: s :: Γ) (.pair s (.tup ts))}
     {k : Exp [] (s :: Γ) u} {tm : Tl} {ρ : List Loc} {S : List SI} {env : Env Γ} {f₀ : Frame}
-    (H : SlotHyp (.loop N cs init c body k) tm ρ S env f₀) {e' : Exp [] (.usize :: s :: Γ) t'} {tm' : Tl}
+    (H : SlotHyp (.loop N cs init c body k) tm ρ S env f₀) {e' : Exp [] (.usize :: s :: Γ) t'}
+    {tm' : Tl}
     (htm : tm'.vars = [])
     (hna : ∀ i, (Exp.loop N cs init c body k).noAddr i = true → e'.noAddr (i + 2) = true)
     {lc la : Loc} (hla : ∀ k, la.base? = some k → k = FR + slotsIn ρ)
@@ -1057,7 +1062,7 @@ theorem cntLoc_ok (b : Bool) (ρ : List Loc) (a : Nat) : CntLoc (cntLoc b ρ a) 
 
 /-- Zeroing the counter. -/
 theorem cnt_init {lc : Loc} {bp a K : Nat} {f : Frame} {h : Heap} (hlc : CntLoc lc a K)
-    (hK : FR ≤ K) (hf : f BP = UInt64.ofNat bp) (hbL : run.span.lo ≤ bp ∧ bp + a + 8 ≤ run.span.hi)
+    (hK : FR ≤ K) (hf : f BP = UInt64.ofNat bp) (hbL : run.span.Covers bp (bp + a + 8))
     (hbU : bp + a + 8 ≤ UInt64.size) :
     ∃ f' h', Reaches run (cntInit lc a) f h f' h' ∧ f' BP = f BP ∧
       (∀ x, FR ≤ x → lc.slot? ≠ some x → f' x = f x) ∧
@@ -1082,8 +1087,9 @@ theorem cnt_init {lc : Loc} {bp a K : Nat} {f : Frame} {h : Heap} (hlc : CntLoc 
 accumulator's slots. Only the accumulator and the scratch slots change. -/
 theorem acc_init {Γ : List Ty} {s : Ty} (init : Atom Γ s) {la : Loc} {ρ : List Loc} {S : List SI}
     {W : List Bool} {n bp K : Nat} {env : Env Γ} {f : Frame} {h : Heap} (hla : AccLoc s la n K)
-    (hK : FR + slotsIn ρ ≤ K) (hok : SlotsOk ρ) (hl : Lay bp n Γ ρ S W) (hbn : bp + n + s.size ≤ UInt64.size)
-    (hbL : run.span.lo ≤ bp ∧ bp + n + s.size ≤ run.span.hi) (hf : f BP = UInt64.ofNat bp)
+    (hK : FR + slotsIn ρ ≤ K) (hok : SlotsOk ρ) (hl : Lay bp n Γ ρ S W)
+    (hbn : bp + n + s.size ≤ UInt64.size)
+    (hbL : run.span.Covers bp (bp + n + s.size)) (hf : f BP = UInt64.ofNat bp)
     (henv : MEnvRel h bp env ρ S)
     (hfe : FEnvRel f env ρ S) (hnh : ∀ m, init = .var m → (S.getD m.idx default).hole = none)
     (hne : ∀ m, init = .var m → (S.getD m.idx default).ext = none) (hab : Above run.span.lo S) :
@@ -1214,7 +1220,8 @@ theorem loopG_of_loop {Γ ts : List Ty} {s u : Ty} {N : Nat} {cs : Carry Γ ts} 
     {h₀ : Heap} {w₀ : World}
     (H : MHyp run (.loop N cs init c body k) tm shape d env f₀ h₀ w₀)
     (hN : N < UInt64.size) (hd : cs.distinct = true) (hCb : body.Conf (loopTl s cs) = true)
-    {la lc : Loc} (hla : accLoc (Exp.accSlot c body k) shape.locations shape.frameBytes s.slotN = la)
+    {la lc : Loc}
+    (hla : accLoc (Exp.accSlot c body k) shape.locations shape.frameBytes s.slotN = la)
     (hlc : cntLoc (Exp.cntSlot c body) (la :: shape.locations) (shape.frameBytes + s.size) = lc) :
     LoopG run N c body Prod.fst (fun st => cs.set env st.2) (flagTl c (FR + slotsIn (lc :: la :: shape.locations)))
       (bodyTl cs c body k (FR + slotsIn (lc :: la :: shape.locations))) lc la (!Exp.cntSlot c body) shape.frameBase shape.frameBytes

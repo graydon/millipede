@@ -47,7 +47,8 @@ lowered to its memory destination, the binder's bytes at the watermark, and the 
 from there. -/
 theorem msim_slotInit {Γ : List Ty} {s β : Ty} (e₁ : Exp [] Γ s) (ih₁ : MSoundAt run e₁)
     {shape : FrameShape} {env : Env Γ} {f : Frame}
-    {h : Heap} {w : World} {c : Nat} {rest : Stmt} {k : List Kont} {Q : β.carrier → Frame → Heap → Prop}
+    {h : Heap} {w : World} {c : Nat} {rest : Stmt} {k : List Kont}
+    {Q : β.carrier → Frame → Heap → Prop}
     {prot pf : Nat → Prop} {r₂ : Out β.carrier}
     (H₁ : MHyp run e₁ .none (shape.letBound s) shape.frameBytes env f h w)
     (hts : s.slotTy = true)
@@ -180,7 +181,8 @@ theorem msound_let {Γ : List Ty} {s t : Ty} (e₁ : Exp [] Γ s) (e₂ : Exp []
     simp only [lowerM, hsb, ↓reduceIte]
     have hbind := msim_slotInit (pf := SProt shape.locations shape.writable)
       (prot := Prot shape.frameBase shape.frameBytes d (tm.dsz t) Γ shape.slotInfo shape.writable)
-      (Q := TQ tm shape.frameBase d shape.locations shape.slotInfo t) (k := k) (c := c + run.costModel.let_)
+      (Q := TQ tm shape.frameBase d shape.locations shape.slotInfo t) (k := k)
+      (c := c + run.costModel.let_)
       (rest := lowerM e₂ tm.up ((shape.pushSlot s shape.frameBytes).code d))
       (r₂ := e₂.exec run.oracle .nil run.costModel .nil tm.up.hb (.cons (e₁.exec run.oracle .nil run.costModel .nil .copy env w).val env)
         (e₁.exec run.oracle .nil run.costModel .nil .copy env w).world)

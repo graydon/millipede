@@ -45,7 +45,7 @@ structure SliceAt {Γ : List Ty} {T : Ty} {N : Nat} (p : Place Γ (.view T N)) (
     (ρ : List Loc) (S : List SI) (W : List Bool) (n bp : Nat) (env : Env Γ) (h : Heap) (A : Nat)
     (Hl : Hole) : Prop where
   code : ∀ (run : RunSetting) (f : Frame), f BP = UInt64.ofNat bp →
-    FEnvRel f env ρ S → run.span.lo ≤ bp ∧ bp + n ≤ run.span.hi → bp + n ≤ UInt64.size → Above run.span.lo S →
+    FEnvRel f env ρ S → run.span.Covers bp (bp + n) → bp + n ≤ UInt64.size → Above run.span.lo S →
     ∃ f', Runs run (placeAddr p ρ) f h f' h ∧ f' BP = f BP ∧ f' RA = UInt64.ofNat A
   store : ∀ d, refStore p ρ d = .store .w64 (.slot BP) (UInt64.ofNat d) (.slot RA)
   hle : (len.denote env).toNat ≤ N
@@ -142,7 +142,8 @@ slot. No byte below the watermark changes, and the slot holds the address. -/
 theorem slice_ref_runs {Γ : List Ty} {t₀ : Ty} {e₀ : Exp [] Γ t₀} {tm : Tl} {shape : FrameShape} {d : Nat} {env : Env Γ} {f : Frame} {h : Heap} {w : World}
     {T : Ty} {N : Nat} {p : Place Γ (.view T N)} {len : Atom Γ .usize} {A : Nat} {Hl : Hole}
     (H : MHyp run e₀ tm shape d env f h w) (hP : SliceAt p len shape.locations shape.slotInfo shape.writable shape.frameBytes shape.frameBase env h A Hl)
-    (hL : run.span.lo ≤ shape.frameBase ∧ shape.frameBase + shape.frameBytes + 8 ≤ run.span.hi) (hU : shape.frameBase + shape.frameBytes + 8 ≤ UInt64.size) :
+    (hL : run.span.Covers shape.frameBase (shape.frameBase + shape.frameBytes + 8))
+    (hU : shape.frameBase + shape.frameBytes + 8 ≤ UInt64.size) :
     ∃ f₁ f₂ H₂, Runs run (placeAddr p shape.locations) f h f₁ h ∧ f₁ BP = f BP ∧
       Runs run (refStore p shape.locations shape.frameBytes) f₁ h f₂ H₂ ∧ f₂ BP = f BP ∧
       (∀ x, x < shape.frameBase + shape.frameBytes → H₂ (UInt64.ofNat x) = h (UInt64.ofNat x)) ∧
@@ -250,8 +251,10 @@ theorem msound_borrowShr_range {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty}
 /-- `let x := { let r = &mut q[lo..lo+len]; body }; k`. The hole of the lender covers exactly the
 viewed elements, and when the borrow ends the memory represents `vunview`. -/
 theorem msound_borrowMut_range {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty}
-    (q : Place Γ (.arr T N)) (lo len : Atom Γ .usize) (body : Exp [] (Ty.view T N :: Γ) (.pair u (Ty.view T N)))
-    (k : Exp [] (u :: Γ) v) (hc : q.contig = true) (hCb : body.Conf (borrowTl u (Ty.view T N)) = true)
+    (q : Place Γ (.arr T N)) (lo len : Atom Γ .usize)
+    (body : Exp [] (Ty.view T N :: Γ) (.pair u (Ty.view T N)))
+    (k : Exp [] (u :: Γ) v) (hc : q.contig = true)
+    (hCb : body.Conf (borrowTl u (Ty.view T N)) = true)
     (hVb : body.VSafe 0 (borrowTl u (Ty.view T N)) = true) (hHB : body.HB 0 = true)
     (ihb : MSoundAt run body) (ihk : MSoundAt run k) :
     MSoundAt run (.borrowMut (.range q lo len) body k) :=

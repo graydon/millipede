@@ -181,7 +181,7 @@ variable {run : RunSetting}
 
 /-- Storing the word in slot `x` into the slot at `bp + m`. -/
 theorem store_word {m bp : Nat} {f : Frame} {h : Heap} (x : Nat) (v : UInt64)
-    (hf : f BP = UInt64.ofNat bp) (hx : f x = v) (hL : run.span.lo ≤ bp ∧ bp + m + 8 ≤ run.span.hi)
+    (hf : f BP = UInt64.ofNat bp) (hx : f x = v) (hL : run.span.Covers bp (bp + m + 8))
     (hU : bp + m + 8 ≤ UInt64.size) :
     Runs run (.store .w64 (.slot BP) (UInt64.ofNat m) (.slot x)) f h f
       (wr h (bp + m) (natBytes 8 v.toNat)) :=
