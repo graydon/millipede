@@ -26,7 +26,8 @@
 #       compiled again;
 #   (m) after C calls a new instance `A.addN (n := 7)`, only C and the new instance are compiled;
 #   (f) after an edit of A's body that keeps its signature, only A is compiled again, B's and
-#       C's objects keep their bytes, and A's public .olean keeps its bytes;
+#       C's objects keep their bytes, and A's public .olean keeps its bytes, also after an edit
+#       of the body of `sum2`, which has a precondition and a reference parameter;
 #   (g) after an edit of A's body that changes the recorded bound of `mix`, A, B and C are all
 #       compiled again;
 #   (h) B's object from before (g), linked with the others, is refused at link;
@@ -36,7 +37,9 @@
 # old objects of B and C is refused, a truncated object is refused, a wrong expected status
 # fails the comparison, with every instance kept in its module's unit (the seeded bug
 # `mp.selftest.instancesInModule`) the edit of (l) compiles A again, which (l) refuses, and with
-# the equation lemmas left to Lean (`mp.selftest.publicEqns`) the edit of (f) changes A's .olean.
+# the equation lemmas left to Lean (`mp.selftest.publicEqns`) the edit of (f) changes A's .olean,
+# and with the macro scopes kept in binder names (`mp.selftest.binderScopes`) the edit of sum2's
+# body changes A's .olean.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . scripts/host.sh
@@ -73,6 +76,14 @@ ${EMIT_PRE:-}
 #mp_compile Millipede.Tests.Sep.C.prog "$T/whole-arm64-linux" "arm64-linux"
 EOF
   LEAN_PATH="$T:$lp" "$lean" "$T/emit.lean" > "$T/emit.log" || { cat "$T/emit.log"; fail "the frontend refused the program"; }
+}
+
+# compiles the copy of A, with the edit of sum2's body, to $1 and puts A back
+sum2Olean() {
+  cp "$T/Tests/Sep/A.lean" "$T/a-keep.lean"
+  edit A '  s[0] +% s[1] *% 2' '  s[0] +% s[1] *% 3'
+  LEAN_PATH="$T:$lp" "$lean" -R "$T" -o "$1" "$T/Tests/Sep/A.lean" >/dev/null
+  cp "$T/a-keep.lean" "$T/Tests/Sep/A.lean"
 }
 
 # compiles for target $1 into $T/prog-$1 and prints the modules that were compiled
@@ -141,6 +152,13 @@ set_option mp.selftest.publicEqns true'
   leanBuild A
   cmp -s "$T/a-pub.olean" "$T/Tests/Sep/A.olean" && fail "selftest: equation lemmas exported with the body were not caught"
   cp "$T/a-orig.lean" "$T/Tests/Sep/A.lean"
+  # with the macro scopes kept in binder names, an edit of sum2's body changes A's public .olean
+  edit A '@[expose] public section' '@[expose] public section
+set_option mp.selftest.binderScopes true'
+  leanBuild A
+  sum2Olean "$T/a-sum2.olean"
+  cmp -s "$T/a-sum2.olean" "$T/Tests/Sep/A.olean" && fail "selftest: binder names that follow the body were not caught"
+  cp "$T/a-orig.lean" "$T/Tests/Sep/A.lean"
   leanBuild A B C
   # a wrong expected status must fail the comparison
   if (checkRun 32) >/dev/null 2>&1; then fail "selftest: a wrong status was not caught"; fi
@@ -175,7 +193,7 @@ set_option mp.selftest.publicEqns true'
     *"Tests.Sep.A "*) ;;
     *) fail "selftest: with the instances in A's unit, an edit of addN did not compile A again" ;;
   esac
-  echo "modules-check --selftest: OK (wrong status caught, truncated object refused, stale object refused, instances in the module's unit caught, exported equation lemmas caught)"
+  echo "modules-check --selftest: OK (wrong status caught, truncated object refused, stale object refused, instances in the module's unit caught, exported equation lemmas caught, binder names that follow the body caught)"
   exit 0
 fi
 
@@ -278,13 +296,15 @@ cp "$T/Tests/Sep/A.olean" "$T/a-f.olean"
 edit A 'mp def mix (x : UInt64) : UInt64 := x *% 3 +% 7' 'mp def mix (x : UInt64) : UInt64 := x *% 3 +% 8'
 leanBuild A B C
 cmp -s "$T/a-f.olean" "$T/Tests/Sep/A.olean" || fail "(f) A's public .olean changed"
+sum2Olean "$T/a-sum2.olean"
+cmp -s "$T/a-sum2.olean" "$T/Tests/Sep/A.olean" || fail "(f) an edit of sum2's body changed A's public .olean"
 rebuild f "Tests.Sep.A " "Tests.Sep.B Tests.Sep.C"
 for t in $MP_TARGETS; do
   cmp -s "$T/a-$t.sig" "$T/build/$t/Tests.Sep.A.sig" || fail "(f) $t: A's signatures changed"
   grep -q "$(sumOf "$t" Tests.Sep.A)" "$T/sums-f-$t" && fail "(f) $t: A's object did not change"
 done
 checkRun 126
-echo "modules-check: (f) after an edit of A within the slack only A is compiled; B's and C's objects and A's public .olean keep their bytes"
+echo "modules-check: (f) after an edit of A within the slack only A is compiled; B's and C's objects and A's public .olean keep their bytes, also after an edit of sum2's body"
 
 # (g) an edit of A's body beyond the slack
 for t in $MP_TARGETS; do cp "$T/build/$t/Tests.Sep.B.mpo" "$T/b-old-$t.mpo"; done

@@ -613,13 +613,45 @@ partial def inlinePrivate (e : Expr) (fuel : Nat := 64) : CoreM Expr := do
     | _ => none
   inlinePrivate e'.headBeta (fuel - 1)
 
+/-- `e` with the macro scopes erased from every binder name. A binder that a quotation introduces is
+named with the hygiene context of the command, which is a hash of the command's text, so an edit
+of a function's body would otherwise change the binder names in the public statements of its
+contract and Lake would rebuild every importer. Binder names do not matter to the kernel. -/
+partial def eraseBinderScopes (e : Expr) : Expr :=
+  (go e).run' {}
+where
+  go (e : Expr) : StateM (Std.HashMap ExprStructEq Expr) Expr := do
+    if e.approxDepth == 0 then return e
+    if let some r := (← get)[(e : ExprStructEq)]? then return r
+    let r ← match e with
+      | .forallE n d b bi => return .forallE n.eraseMacroScopes (← go d) (← go b) bi
+      | .lam n d b bi => return .lam n.eraseMacroScopes (← go d) (← go b) bi
+      | .letE n t v b nd => return .letE n.eraseMacroScopes (← go t) (← go v) (← go b) nd
+      | .app f a => return .app (← go f) (← go a)
+      | .mdata m b => return .mdata m (← go b)
+      | .proj s i b => return .proj s i (← go b)
+      | e => return e
+    modify (·.insert e r)
+    return r
+
+register_option mp.selftest.binderScopes : Bool := {
+  defValue := false
+  descr := "test only: `mp def` keeps the macro scopes of binder names in its public statements, \
+    so that an edit of a body changes them, a seeded bug that scripts/modules-check.sh --selftest \
+    catches" }
+
+/-- `eraseBinderScopes e`, unless the seeded bug `mp.selftest.binderScopes` is set. -/
+def publicBinders (e : Expr) : CoreM Expr := do
+  if mp.selftest.binderScopes.get (← getOptions) then return e
+  return eraseBinderScopes e
+
 /-- Add a theorem and wait for the kernel's check of it, which runs in the background with its own
 heartbeats, and throw an error if the kernel rejected it. Lean reports the kernel's error and still
 keeps the name, as a constant that depends on itself, so without the wait a later command could
 cite it. The `mp` commands add their generated theorems with it, so that a rejected one stops the
 command that generates it. -/
 def addThmChecked (n : Name) (type value : Expr) : CoreM Unit := do
-  let type ← inlinePrivate type
+  let type ← publicBinders (← inlinePrivate type)
   addDecl (.thmDecl { name := n, levelParams := [], type := type, value := value })
   unless ((← getEnv).toKernelEnv.find? n).any (·.isTheorem) do
     throwError "the kernel rejected the generated theorem `{n}`; its error follows"

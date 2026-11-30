@@ -90,8 +90,11 @@ compilation where x64 has one, and then moving its modules, tests and stages fro
 and the `other` stages of scripts/run-tests.sh back into `Millipede`, `Tests` and the gate.
 
 Calls by signature: `Exp.call` and `Exp.callRef` over an `FMem` of the environment `Δ` have a meaning, a safety
-condition and a cost from `FEnv` and `CostEnv`, but `Exp.stackBytes` counts nothing for them, no pass emits them and
-the lowering does not accept them; every program uses `callB` and `callRefB` at `Δ = []`. Inlining reads a
+condition and a cost from `FEnv` and `CostEnv`, but `Exp.stackBytes` counts nothing for them, `mp def` does not emit
+them and the lowering does not accept them, so every program that `mp program` builds uses `callB` and `callRefB` at
+`Δ = []`. A program over a library (`LibProgram`, Millipede/Core/LibProgram.lean) compiles through its closed
+program, in which each call by signature carries its callee's body, and its stack and step bounds are the closed
+program's. Inlining reads a
 callee's body from the library and proves meaning, safety and steps (`Exp.inlineL`, Millipede/Opt/LibInline.lean),
 but these gaps remain over libraries:
 - no stack measure of a library exists, so inlining a call by signature has no stack theorem; it admits only bodies

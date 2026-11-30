@@ -3950,9 +3950,10 @@ def addDef (n : Name) (type value : Expr) (compile := true) (expose := true) :
     TermElabM Unit := do
   -- A generic definition is abstracted over its variables.
   let gvs ← genVarsRef.get
-  let type ← inlinePrivate (← instantiateMVars (← mkForallFVars gvs type (usedOnly := false)))
+  let type ← publicBinders
+    (← inlinePrivate (← instantiateMVars (← mkForallFVars gvs type (usedOnly := false))))
   let value ← instantiateMVars (← mkLambdaFVars gvs value (usedOnly := false))
-  let value ← if expose then inlinePrivate value else pure value
+  let value ← if expose then publicBinders (← inlinePrivate value) else pure value
   -- The height is the one Lean's own `def` gives: one more than the constants in the value. The
   -- kernel unfolds the higher of two definitions first, so `f x` against its own unfolded body
   -- unfolds `f`, not the loops inside the body.

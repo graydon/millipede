@@ -18,7 +18,8 @@ way, which leaves this module's object alone because the parameter's calling con
 from `sum2` alone. `keep` is declared `inline`, so its body is part of the module's interface and
 the program's step may hold it inlined, while `mix`, called from B and C, stays called. An edit
 of `mix` within the slack leaves this module's public part unchanged, so Lake would not rebuild B
-and C.
+and C, and so does an edit of the body of `sum2`, whose contract has binders that the body's
+command introduces.
 -/
 
 namespace Millipede.Tests.Sep.A
