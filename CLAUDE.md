@@ -22,16 +22,21 @@ Toolchain: Lean 4.35.0 (pinned in `lean-toolchain`). No Mathlib; core + Std only
 - Test files that only need `f.exp` and the normal form may `set_option mp.autoSafe false`
   (`mp def` then makes no automatic attempt at the obligations); a function whose `f.safe` is
   cited keeps the attempt (`set_option mp.autoSafe true in`).
-- Inspect proof states with `scripts/leanq` or the lean-lsp MCP tools where they are available
-  (`scripts/leanq`: Lean's language server from the shell; lines 1-based;
-  nothing is written to disk; the file's imports must be built):
+- Inspect proof states with `scripts/leanq`
+  (`scripts/leanq`: Lean's language server from the shell, kept warm per worktree by a background
+  host that exits after 20 idle minutes; lines 1-based; nothing is written to disk; the file's
+  imports must be built, and `scripts/leanq restart` reloads them after a `lake build`):
   - `scripts/leanq goal FILE LINE [LINE…]` — goal before and after the tactic on each line.
   - `scripts/leanq try FILE LINE 'tac1' 'tac2' …` — replace that line by each tactic in turn (in
     memory) and show the goal left and any error. A tactic worked if it shows `no goals` (or a
-    changed goal) and no error line. Use this to compare `grind`, `simp`, `omega`, `simp?`,
-    `exact?` before writing a manual chain.
+    changed goal) and no error line. Use this to compare `grind`, `simp`, `omega`, `simp?`
+    before writing a manual chain, and try core Lean's search tactics (`exact?`, `apply?`,
+    `rw?`, `simp?`, `try?`) the same way.
   - `scripts/leanq diag FILE [START END]` — messages without a `lake build`.
   - `scripts/leanq hover FILE LINE COL`.
+  - `scripts/leanq run CODE`, `search NAME`, `verify FILE THM`, `outline FILE`, `refs FILE LINE
+    COL`, `profile FILE LINE` — run a snippet, find a declaration by name, list a theorem's
+    axioms, outline a file, find references, time a theorem (`scripts/leanq --help`).
   Prefer it to inserting `trace_state` and rebuilding. Still finish with `lake build <module>`.
 
 ## Hard rules
