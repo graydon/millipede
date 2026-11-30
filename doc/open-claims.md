@@ -33,10 +33,21 @@ a theorem proves it or when it is listed here.
   but not for a program compiled as a whole, so `rsp` alignment at its calls holds only through
   those hypotheses.
 - That a module compiled on its own meets `ModuleSound` is not proved outright.
-  `Comp.X64.Part.moduleSound` (Millipede/Link/ModuleAbi.lean) proves it when every open call
-  returns (`Comp.X64.Part.Returns`) and the imports satisfy `Comp.X64.ImpShape`, which
+  `Comp.X64.Part.moduleSound` (Millipede/Link/ModuleAbi.lean) proves it when every open call of an
+  export returns (`Comp.X64.Part.Returns`) and the imports satisfy `Comp.X64.ImpShape`, which
   `Comp.X64.modulesOf_shapes` (Millipede/Link/LinkShape.lean) proves for the modules of a link of
-  modules compiled under one set of options whose signatures agree, from the open statement below.
+  modules compiled under one set of options whose signatures agree and whose open calls return.
+  `Part.Returns` is false of some compiled modules, so `Comp.X64.link_sound_compiled` and
+  `Comp.X64.EntryLin.of_parts` keep it as their hypothesis `hret`. It asks an export to return from
+  every list of argument words whose last word is a region base with room for its memory need, and
+  the open run of an export that reads through a reference parameter gets stuck when the pointer
+  lies outside the export's region. Tests/ModuleReturns.lean shows this of `sum2` in
+  Tests/Sep/A.lean, and `Comp.X64.Part.not_returns_of_stuck` (Millipede/Link/ModuleReturns.lean)
+  turns such a run into the failure of `Part.Returns`. A module's source in table form may also
+  hold a loop that never exits. `Comp.X64.Part.returns_of_ends` derives `Part.Returns` from the
+  open run's reaching its end at each entry, so closing the gap needs a precondition on an export's
+  argument words and memory in its contract, which the source function's `requires` and reference
+  parameters would give, and a proof from the source that every call meeting it ends.
   A module whose imports do not all resolve to exports of the modules before it, or that imports a
   function returning more than two words or whose entry its module's potentials do not certify,
   which `moduleOf` does not export, is outside it. The
