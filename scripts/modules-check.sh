@@ -265,11 +265,11 @@ rebuild j "Tests.Sep.C " "Tests.Sep.A Tests.Sep.B"
 checkRun 118
 inst='Millipede.Tests.Sep.A.addN$3'
 for m in B C; do
-  grep -aqF "$inst" "$T/units/Tests.Sep.$m.mpm" || fail "(j) the unit of $m does not name $inst"
+  grep -aqF "$inst" "$T/units/x64-linux/Tests.Sep.$m.mpm" || fail "(j) the unit of $m does not name $inst"
 done
-[ -f "$T/units/$i3.mpm" ] || fail "(j) no unit $i3"
-[ "$(grep -c "addN" "$T/units/instances.txt")" = 2 ] || fail "(j) the manifest does not list two instances once each"
-if grep -aqF 'addN#' "$T"/units/*.mpm; then fail "(j) a unit numbers an instance of addN"; fi
+[ -f "$T/units/x64-linux/$i3.mpm" ] || fail "(j) no unit $i3"
+[ "$(grep -c "addN" "$T/units/x64-linux/instances.txt")" = 2 ] || fail "(j) the manifest does not list two instances once each"
+if grep -aqF 'addN#' "$T"/units/*/*.mpm; then fail "(j) a unit numbers an instance of addN"; fi
 echo "modules-check: (j) after C calls B's instance of a generic function only C is compiled; B and C name it $inst, and its one unit is in A's directory"
 
 # (l) an edit of the body of the generic `addN`

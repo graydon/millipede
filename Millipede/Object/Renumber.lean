@@ -12,7 +12,7 @@ compile, so function `i` of the linearized program becomes function `π i` of th
 modules make together, and every call names the callee's new number. `Renum P Q π` states this:
 `Q` holds each function of `P` at its new number with its calls renamed and under any name, the
 entry and the data region are kept, and a call still goes to a function with a smaller number. `Q`
-may hold further functions, which `P`'s functions never call. `Renum.lock` is the lock-step
+may hold further functions, which `P`'s functions never call. `Renum.lockStep` is the lock-step
 refinement of `P` by a well-formed `Q`, whose relation renames the running function and the
 function of every suspended activation. `Renum.check` decides `Renum`. The stack bound of `Q` equals
 that of `P`, because a function's need is its frame plus the largest need of its callees, which
@@ -22,6 +22,12 @@ the renaming keeps.
 kept function calls only kept functions. A program that drops the functions `main` never reaches is
 such a renumbering, and the relation of its refinement also says that the running function and
 every suspended one are kept.
+
+Read backwards, `Renum P Q π keep` lets `P` hold several copies of one function of `Q`, which `π`
+sends to it, as when a module holds a private copy of a function of another module.
+`Renum.lockBack` is then the lock-step refinement of `Q` by `P`, whose relation renames `P`'s
+state into `Q`'s; a step of `P` renames into a step of `Q` and each is stuck when the other is
+(`Renum.step_ren_eq`).
 -/
 
 namespace Millipede.Lin
@@ -111,35 +117,40 @@ theorem step_kept (h : Renum P Q π keep) {κ : CostModel} {D : UInt64} {ω : Or
         | _ => simp only [exec, Option.some.injEq] at hs; subst hs; exact hk
       · cases hs
 
+/-- A kept function of `P` that exists runs in `Q` as in `P`: a step of `Q` from the renamed state
+is the renamed step of `P`, and either both are stuck or neither is. -/
+theorem step_ren_eq (h : Renum P Q π keep) {κ : CostModel} {D : UInt64} {ω : Oracle} {s : State}
+    (hk : keep s.fn = true) (hf : (P.funs[s.fn]?).isSome = true) :
+    Lin.step κ D Q ω (s.ren π) = (Lin.step κ D P ω s).map (State.ren π) := by
+  unfold Lin.step
+  by_cases hw : s.world.halted = true
+  · simp [State.ren, hw]
+  · simp only [State.ren, hw, Bool.false_eq_true, ↓reduceIte]
+    obtain ⟨fn, hfn⟩ := Option.isSome_iff_exists.1 hf
+    obtain ⟨n, hq⟩ := h.funs _ _ hk hfn
+    rw [hq, hfn]
+    simp only [Fn.renN, List.getElem?_map]
+    cases hc : fn.code[s.pc]? with
+    | none => rfl
+    | some i =>
+      simp only [Option.map_some, Instr.memOk_ren, h.mem]
+      split
+      · have := exec_ren π n κ D ω fn i s
+        simp only [State.ren, Fn.renN] at this
+        exact this
+      · rfl
+
 theorem step_ren (h : Renum P Q π keep) {κ : CostModel} {D : UInt64} {ω : Oracle} {s s' : State}
     (hk : keep s.fn = true)
     (hs : Lin.step κ D P ω s = some s') : Lin.step κ D Q ω (s.ren π) = some (s'.ren π) := by
-  unfold Lin.step at hs ⊢
   by_cases hw : s.world.halted = true
-  · simp only [hw, ↓reduceIte, Option.some.injEq] at hs
-    subst hs; simp [State.ren, hw]
-  · simp only [hw, Bool.false_eq_true, ↓reduceIte] at hs
-    simp only [State.ren, hw, Bool.false_eq_true, ↓reduceIte]
-    cases hf : P.funs[s.fn]? with
-    | none => rw [hf] at hs; cases hs
-    | some fn =>
-      simp only [hf] at hs
-      obtain ⟨n, hq⟩ := h.funs _ _ hk hf
-      rw [hq]
-      simp only [Fn.renN, List.getElem?_map]
-      cases hc : fn.code[s.pc]? with
-      | none => simp only [hc] at hs; cases hs
-      | some i =>
-        simp only [hc] at hs
-        simp only [Option.map_some, Instr.memOk_ren]
-        rw [h.mem]
-        split at hs
-        · rename_i hm
-          simp only [hm, ↓reduceIte]
-          have := exec_ren π n κ D ω fn i s
-          simp only [State.ren, Fn.renN] at this
-          rw [this, hs]; rfl
-        · cases hs
+  · simp only [Lin.step, hw, ↓reduceIte, Option.some.injEq] at hs
+    subst hs; simp [Lin.step, State.ren, hw]
+  · have hf : (P.funs[s.fn]?).isSome = true := by
+      cases hfn : P.funs[s.fn]? with
+      | none => simp [Lin.step, hw, hfn] at hs
+      | some _ => rfl
+    rw [h.step_ren_eq hk hf, hs]; rfl
 
 /-! ### The stack bound -/
 
@@ -239,6 +250,35 @@ def lockStep (h : Renum P Q π keep) (hwf : P.Wf → Q.Wf) : RegAlloc.LockStep P
     stackBytes := fun φ => by rw [FrameModel.words_zero, h.stackBytes_eq]; exact Nat.le_refl _
     wf := hwf }
 
+/-- The lock-step refinement of `Q` by `P` when `P` renumbers into `Q`, read backwards: `P` may
+hold several copies of one function of `Q` under different numbers, which `π` sends to that
+function, so a run of `Q` is followed by the run of `P` whose state `π` renames into it. Its
+relation also says that every function of the state of `P` is kept, and `hin` that every kept
+function exists. -/
+def lockBack (h : Renum P Q π keep) (hin : ∀ i, keep i = true → i < P.funs.length) (hwf : P.Wf) :
+    RegAlloc.LockStep Q P 0 0 :=
+  { R := fun u s => u = s.ren π ∧ Kept keep s
+    init := ⟨by simp [Prog.init, State.ren, h.main], h.mainKeep, by simp [Prog.init]⟩
+    step := fun {_ _ _ u s u'} hR hs => by
+      obtain ⟨rfl, hk⟩ := hR
+      rw [h.step_ren_eq hk.1 (by simp [hin _ hk.1])] at hs
+      obtain ⟨s', hs', rfl⟩ := Option.map_eq_some_iff.1 hs
+      exact ⟨s', hs', rfl, h.step_kept hk hs'⟩
+    world := fun hR => hR.1 ▸ rfl
+    clock := fun hR => hR.1 ▸ rfl
+    boundary := fun {u s} hR hst ⟨fnQ, l, hfQ, hc⟩ => by
+      obtain ⟨rfl, hk, -⟩ := hR
+      have hil := hin _ hk
+      obtain ⟨nm, hq⟩ := h.funs _ _ hk (List.getElem?_eq_getElem hil)
+      refine ⟨by simpa [State.ren] using hst, _, l, List.getElem?_eq_getElem hil, ?_⟩
+      simp only [State.ren] at hfQ hc
+      rw [hq] at hfQ; cases hfQ
+      simp only [Fn.renN, List.getElem?_map, Option.map_eq_some_iff] at hc
+      obtain ⟨x, hx, he⟩ := hc
+      cases x <;> simp_all [Instr.ren]
+    stackBytes := fun φ => by rw [FrameModel.words_zero, h.stackBytes_eq]; exact Nat.le_refl _
+    wf := fun _ => hwf }
+
 /-- `lockStep` as a refinement. -/
 def lock (h : Renum P Q π keep) (hwf : P.Wf → Q.Wf) : RegAlloc.Lock P Q 0 0 :=
   (h.lockStep hwf).lock
@@ -270,44 +310,46 @@ def lockAfter {P0 : Prog} {k c : Nat} (L : RegAlloc.Lock P0 P k c) (h : Renum P 
 
 /-! ### The check -/
 
-/-- The calls of `code` go below `i`, and below `π i` once renamed. -/
-def callsDownOk (π : Nat → Nat) (i : Nat) (code : List Instr) : Bool :=
-  code.all fun | .call g _ _ => decide (g < i) && decide (π g < π i) | _ => true
+/-- The calls of `code` go below `i`, and below `π i` once renamed, to functions that `keep`
+keeps. -/
+def callsDownOk (π : Nat → Nat) (keep : Nat → Bool) (i : Nat) (code : List Instr) : Bool :=
+  code.all fun | .call g _ _ => decide (g < i) && decide (π g < π i) && keep g | _ => true
 
-/-- `Renum P Q π`, decided. -/
-def check (P Q : Prog) (π : Nat → Nat) : Bool :=
+/-- `Renum P Q π keep`, decided. -/
+def check (P Q : Prog) (π : Nat → Nat) (keep : Nat → Bool := fun _ => true) : Bool :=
   let pa := P.funs.toArray
   let qa := Q.funs.toArray
   decide (Q.main = π P.main) && decide (Q.mem = P.mem) && decide (P.main < P.funs.length) &&
-  (List.range P.funs.length).all (fun i => match pa[i]?, qa[π i]? with
+  keep P.main &&
+  (List.range P.funs.length).all (fun i => !keep i || match pa[i]?, qa[π i]? with
      | some fn, some fn' => fn'.frame == fn.frame && fn'.code == fn.code.map (Instr.ren π) &&
-         fn'.ret == fn.ret && callsDownOk π i fn.code
+         fn'.ret == fn.ret && callsDownOk π keep i fn.code
      | _, _ => false)
 
-theorem of_check (h : check P Q π = true) : Renum P Q π := by
+theorem of_check (h : check P Q π keep = true) : Renum P Q π keep := by
   simp only [check, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, List.mem_range,
     List.getElem?_toArray] at h
-  obtain ⟨⟨⟨hm, hmem⟩, hlt⟩, hf⟩ := h
-  have hfun : ∀ i fn, P.funs[i]? = some fn → ∃ fn', Q.funs[π i]? = some fn' ∧
+  obtain ⟨⟨⟨⟨hm, hmem⟩, hlt⟩, hkm⟩, hf⟩ := h
+  have hfun : ∀ i fn, keep i = true → P.funs[i]? = some fn → ∃ fn', Q.funs[π i]? = some fn' ∧
       fn'.frame = fn.frame ∧ fn'.code = fn.code.map (Instr.ren π) ∧ fn'.ret = fn.ret ∧
-      callsDownOk π i fn.code = true := by
-    intro i fn hi
+      callsDownOk π keep i fn.code = true := by
+    intro i fn hk hi
     have hil : i < P.funs.length := (List.getElem?_eq_some_iff.1 hi).1
     have := hf i hil
-    rw [hi] at this
+    rw [hi, hk] at this
     cases hq : Q.funs[π i]? with
     | none => rw [hq] at this; simp at this
     | some fn' =>
       rw [hq] at this
-      simp only [Bool.and_eq_true, beq_iff_eq] at this
+      simp only [Bool.not_true, Bool.false_or, Bool.and_eq_true, beq_iff_eq] at this
       exact ⟨fn', rfl, this.1.1.1, this.1.1.2, this.1.2, this.2⟩
-  refine ⟨fun i fn _ hi => ?_, hm, hmem, fun i fn _ hi g a d hc => ?_, hlt, rfl⟩
-  · obtain ⟨fn', hq, h1, h2, h3, -⟩ := hfun i fn hi
+  refine ⟨fun i fn hk hi => ?_, hm, hmem, fun i fn hk hi g a d hc => ?_, hlt, hkm⟩
+  · obtain ⟨fn', hq, h1, h2, h3, -⟩ := hfun i fn hk hi
     refine ⟨fn'.name, ?_⟩
     rw [hq]; cases fn'; simp_all [Fn.renN]
-  · obtain ⟨-, -, -, -, -, hd⟩ := hfun i fn hi
+  · obtain ⟨-, -, -, -, -, hd⟩ := hfun i fn hk hi
     simp only [callsDownOk, List.all_eq_true] at hd
-    simpa using hd _ hc
+    simpa [and_assoc] using hd _ hc
 
 end Renum
 

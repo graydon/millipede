@@ -17,7 +17,8 @@ backend's selector selects and whose budget check passes with the modules' poten
 objects are the objects of that selected program, renamed into the names of the linked program,
 and the link reserves the program's stack bound and enters at its entry function, so the loader's
 start of the image is the starting condition that the backend's theorems assume. The lowering's
-soundness and the renumbering's refinement `Lin.Renum.lock` then give every clause of
+soundness and the refinement `Lin.Renum.lockBack`, by which the program the modules make together
+with its private copies follows the linearized program, then give every clause of
 `compile_sound` for the linked bytes, which is `compileModular_sound`.
 -/
 
@@ -27,13 +28,28 @@ open Millipede.Mod
 
 /-! ## The checks of the driver -/
 
-/-- What a successful `compileModular` did. -/
+/-- When the check of the modules' numbering passes, the linearized program renumbers into the
+program the modules make together read backwards, under a numbering whose covered functions exist,
+and that program is well formed. -/
+theorem Mod.foldCheck_spec {l : Compile.Lowered} {Q : Lin.Prog} {origOf : String → String}
+    (h : Mod.foldCheck l Q origOf = true) :
+    ∃ ρ cov, Lin.Renum Q (Lin.linearizeTab l.tab l.memBytes) ρ cov ∧
+      (∀ j, cov j = true → j < Q.funs.length) ∧ Q.Wf := by
+  simp only [Mod.foldCheck, Bool.and_eq_true] at h
+  exact ⟨_, _, Lin.Renum.of_check h.1,
+    fun j hj => by simp only [Bool.and_eq_true, decide_eq_true_eq] at hj; exact hj.1,
+    RegAlloc.wfCheck_sound h.2⟩
+
+/-- What a successful `compileModular` did: the linearized program of the optimised program
+renumbers into the program the modules make together read backwards, under a numbering that sends
+each private copy to the function it copies and covers only functions that exist. -/
 theorem compileModular_spec {o : Compile.Options} {modOf : String → String} {top : String}
     {extras : FnTable} {p : Program} {t : Target} {b : ByteArray}
     (h : compileModular o modOf top extras p t = .ok b) :
-    ∃ T srcs Q π outs bs fp q, Tgt.of? t o = some T ∧ q.Sim t.κ t.φ p ∧ Compile.checks q = true ∧
-      Flat.lower q = .ok fp ∧ Lin.Renum (Lin.linearize fp q.memBytes) Q π ∧ Q.Wf ∧
-      srcs.getLast?.any (·.top.isSome) = true ∧ Mod.compileAll T o srcs = .ok outs ∧
+    ∃ T srcs Q ρ cov outs bs fp q, Tgt.of? t o = some T ∧ q.Sim t.κ t.φ p ∧
+      Compile.checks q = true ∧ Flat.lower q = .ok fp ∧
+      Lin.Renum Q (Lin.linearize fp q.memBytes) ρ cov ∧ (∀ j, cov j = true → j < Q.funs.length) ∧
+      Q.Wf ∧ srcs.getLast?.any (·.top.isSome) = true ∧ Mod.compileAll T o srcs = .ok outs ∧
       Mod.link T outs = .ok bs ∧ Q = (Mod.combined srcs).1 ∧ b = ⟨bs.toArray⟩ := by
   unfold compileModular at h
   cases hT : Tgt.of? t o with
@@ -52,18 +68,16 @@ theorem compileModular_spec {o : Compile.Options} {modOf : String → String} {t
       obtain ⟨fp, hfp, hl⟩ := Link.bind_ok hl
       cases hl
       obtain ⟨srcs, hs, h⟩ := Link.bind_ok h
-      obtain ⟨names, -, h⟩ := Link.bind_ok h
       split at h
       · rename_i hck
-        simp only [Bool.and_eq_true] at hck
         split at h
         · rename_i hlast
           obtain ⟨outs, ho, h⟩ := Link.bind_ok h
           obtain ⟨bs, hb, h⟩ := Link.bind_ok h
           cases h
-          exact ⟨T, srcs, _, _, outs, bs, fp, _, rfl, hsim, hm, hfp,
-            Lin.Renum.of_check hck.1,
-            RegAlloc.wfCheck_sound hck.2, hlast, ho, hb, rfl, rfl⟩
+          obtain ⟨ρ, cov, hR, hin, hQ⟩ := Mod.foldCheck_spec hck
+          exact ⟨T, srcs, _, ρ, cov, outs, bs, fp, _, rfl, hsim, hm, hfp, hR, hin, hQ, hlast, ho,
+            hb, rfl, rfl⟩
         · cases h
       · cases h
 
@@ -247,8 +261,8 @@ end Mod
 options, every assignment of functions to modules and every set of further functions. -/
 theorem compileModular_sound : Mod.compileModular_sound.Statement := by
   intro o modOf top extras p b hc hs
-  obtain ⟨T, srcs, Q, π, outs, bs, fp, q, hT, hq, hm, hl, hR, hQ, hlast, hca, hlk, rfl, rfl⟩ :=
-    compileModular_spec hc
+  obtain ⟨T, srcs, Q, ρ, cov, outs, bs, fp, q, hT, hq, hm, hl, hR, hin, hQ, hlast, hca, hlk, rfl,
+    rfl⟩ := compileModular_spec hc
   obtain rfl : T = x64Tgt o := by simpa [Tgt.of?] using hT.symm
   obtain ⟨s, hs', ht⟩ := (Option.any_eq_true _ _).1 hlast
   obtain ⟨pss, R⟩ := Run.of_compileAll hca
@@ -267,7 +281,7 @@ theorem compileModular_sound : Mod.compileModular_sound.Statement := by
     ⟨by unfold Compile.x64K; (try split) <;> omega,
       by unfold Compile.x64C; decide⟩
   exact SoundFor.of_sim hq (x64_sound_of_parts hm hl (Opt.Sim.safe hq hs) hk'
-    (Lin.Renum.lockAfter ((hR.lock fun _ => hQ).trans L) (Lin.keepOnly_renum hk)
+    (Lin.Renum.lockAfter ((hR.lockBack hin hQ).lock.trans L) (Lin.keepOnly_renum hk)
       fun hw => (Lin.keepOnly_renum hk).wf (fun _ _ hj => Lin.keepOnly_onto hj) hw) hA'
     (x64_budget_keepOnly hk hlv' (R.x64_budget _ hmain hs' ht))
     (x64_init hA' ho hlink rfl rfl hent rfl) hw)

@@ -112,16 +112,19 @@ shorter prefix of them, so that `mpc` can fall back to fewer passes.
 
 ## #mp_emit_modules
 
-`#mp_emit_modules p "dir"` writes one module unit `dir/M.mpm` for each Lean module `M` that
-declares a function of `p`, and `dir/modules.txt`, which lists the modules in the order of
-compilation, each followed by the modules it calls into. The units hold the program without Core
-passes. A unit holds, besides the functions the program calls, every closed `mp def` of its
-module whose parameters are values and whose obligations are proved, but not the program's `init`
-unless a function calls it. `mpc --module` compiles one unit against the signature files of the modules it calls into
+`#mp_emit_modules p "dir"` writes, for each target that module compilation supports, one module
+unit `dir/T/M.mpm` for each Lean module `M` that declares a function of `p`, and
+`dir/T/modules.txt`, which lists the modules in the order of compilation, each followed by the
+modules it calls into. `T` is the target's name, such as `x64-linux`, because the units hold the
+program after the Core passes at that target's cost model. A unit holds, besides the functions the
+program calls, every closed `mp def` of its module whose parameters are values and whose
+obligations are proved, but not the program's `init` unless a function calls it. It also holds a
+private copy, named `f%M`, of each `inline` function `f` of another module that its functions
+still call after the Core passes. `mpc --module` compiles one unit against the signature files of the modules it calls into
 and writes the object and the module's own signature file, `mpc --imports` prints the signatures
 a unit imports, and `mpc --link` links the objects and writes the ELF file and its ledger.
-`scripts/modules.sh UNITDIR BUILDDIR OUT` compiles only the modules whose unit or imported
-signatures changed, and relinks.
+`scripts/modules.sh --target T UNITDIR BUILDDIR OUT` reads the units of `UNITDIR/T`, compiles only
+the modules whose unit or imported signatures changed, and relinks.
 
 ## mp_entry%
 

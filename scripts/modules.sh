@@ -3,8 +3,10 @@
 #
 #   scripts/modules.sh [--target T] UNITDIR BUILDDIR OUT
 #
-# UNITDIR holds the module units that `#mp_emit_modules` wrote and their list `modules.txt`, one
-# unit per line in the order of compilation, followed by the units it calls into. A unit named
+# UNITDIR holds a directory for each target, named by the target, because the Core passes run at
+# each target's cost model. The directory of target T holds the module units that
+# `#mp_emit_modules` wrote for T and their list `modules.txt`, one unit per line in the order of
+# compilation, followed by the units it calls into. A unit named
 # M/N is an instance N of a generic function of module M, kept in M's directory. For each
 # module the script hashes the module's unit, the signatures it imports (`mpc --imports`, which
 # reads them from the signature files of the modules it calls into), the target, the options in
@@ -20,7 +22,7 @@ if [ "${1:-}" = "--target" ]; then target="$2"; shift 2; fi
 if [ "$#" -ne 3 ]; then
   echo "usage: scripts/modules.sh [--target T] UNITDIR BUILDDIR OUT" >&2; exit 2
 fi
-units="$1"; build="$2/$target"; out="$3"
+units="$1/$target"; build="$2/$target"; out="$3"
 mpc="${MPC:-.lake/build/bin/mpc}"
 flags="${MPC_FLAGS:-}"
 [ -x "$mpc" ] || { echo "modules: no $mpc (lake build mpc)" >&2; exit 2; }

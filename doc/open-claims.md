@@ -53,6 +53,11 @@ a theorem proves it or when it is listed here.
   which `moduleOf` does not export, is outside it. The
   link leaves out the objects of functions that the entry does not reach, so applying `link_sound`
   to the modules also needs `moduleOf` restricted to the functions the link keeps.
+  `Comp.X64.SplitOf` (Millipede/Link/LinkEntry.lean) asks that the linearized program renumber
+  into the modules' program forwards, which a split whose modules hold private copies of `inline`
+  functions does not satisfy, so `link_sound_compiled` covers only splits without copies; the
+  driver's check reads the renumbering backwards (`Mod.foldCheck_spec`, `Lin.Renum.lockBack`), and
+  `SplitOf` waits for the pending change of Millipede/Link/ to take that form.
 
 ## Still refused by `compile` (open)
 

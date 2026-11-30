@@ -49,7 +49,9 @@ parameters are values and whose obligations are proved, so that a program that s
 one does not change the unit. The program's `init` is left out unless a function calls it. `scripts/modules.sh` compiles the units with `mpc --module`, each
 against the signature files of the modules it calls into, and links the objects with
 `mpc --link`. It refuses a program as
-`#mp_emit` does, and the units hold the program without Core passes.
+`#mp_emit` does. It writes the units of each target that module compilation supports to a
+directory named by the target, and they hold the program after the Core passes at that target's
+cost model.
 
 `mp_entry% "name" "description" p` is the driver's entry of `Examples.registry` for `p`, with the
 same refusal. It holds `p.safe` and the program's table of named functions. `mp program` makes the table of a program without generic parameters, and the entry

@@ -259,7 +259,9 @@ repeated for two rounds so that a later pass can use what an earlier one exposed
   body, each tail constructor replaced by the pair of the result and the parameter's last value.
   The pass leaves called each function that a function of another Lean module calls, unless the
   function is declared `mp def inline`, so a body edit of any other function changes only its own
-  module's code.
+  module's code. When the pass leaves a call of an `inline` function of another module in place,
+  module compilation gives the caller's module a private copy of the callee, which the caller
+  calls, so the caller's object does not call the callee's module for it.
 - `fold` replaces a `let` of a constant by the constant in the rest of the term, and replaces an
   `if`, `match` or `case` on a constant by the branch it takes. A constant is a literal, a
   primitive of literals, or a constructor of literals whose value may be copied and is at most 32

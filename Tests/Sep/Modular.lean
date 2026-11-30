@@ -33,17 +33,24 @@ def modOfName (n : String) : String :=
   let parts := (siteBase n).splitOn "."
   ".".intercalate (parts.take (parts.length - 1))
 
+/-- The options `o` with every function that another module calls kept from the inliner, as if no
+function were declared `inline`, so that no module gets a private copy of another's function and
+every such call stays a call between modules. -/
+def acrossAll (o : Compile.Options) : Compile.Options :=
+  { o with opt := { o.opt with noInline := Opt.noInlineOf C.prog modOfName "top" fun _ => false } }
+
 /-- info: [true, true] -/
 #guard_msgs in
 #eval [x64Linux, arm64Linux].map fun t =>
-  (compileModular {} modOfName "top" [] C.prog t).toBool
+  (compileModular (acrossAll {}) modOfName "top" [] C.prog t).toBool
 
 /-- info: [[true, true], [true, true], [true, true], [true, true], [true, true], [true, true]] -/
 #guard_msgs in
 #eval [({ abi := false } : Compile.Options), { memBase := false },
     { idOps := false, branches := false }, { regs := some 2 },
     { callerFirst := some true }, { jumps := false, copies := false }].map fun o =>
-  [x64Linux, arm64Linux].map fun t => (compileModular o modOfName "top" [] C.prog t).toBool
+  [x64Linux, arm64Linux].map fun t =>
+    (compileModular (acrossAll o) modOfName "top" [] C.prog t).toBool
 
 /-- Whether the modules come in order and whether they link, in the order of compilation and
 reversed. -/
@@ -217,7 +224,7 @@ def twistCopies (t : Target) : List Bool :=
 /-- info: [true, true] -/
 #guard_msgs in
 #eval [x64Linux, arm64Linux].map fun t =>
-  (compileModular { abi := true } modOfName "top" [] C.prog t).toBool
+  (compileModular (acrossAll { abi := true }) modOfName "top" [] C.prog t).toBool
 /-- info: [[true, true, false], [true, true, false]] -/
 #guard_msgs in
 #eval [x64Linux, arm64Linux].map twistCopies

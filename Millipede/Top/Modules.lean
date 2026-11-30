@@ -22,10 +22,18 @@ over the call sites of `init` and `step`, in which each site names the table fun
 main statement calls under the site's callee name, so the link sizes the region from the memory
 needs that the modules export.
 
+`Mod.privatize` gives a module a private copy of each function of another module that it calls
+and that the inliner may inline, which is a function declared `inline` that a call still names
+after the Core passes. The module then calls its copy, so its object does not call the defining
+module for that function. A copy is named `f%M` after the function `f` and the module `M`.
+
 `compileModular o mod p t` runs the Core passes of `o` on `p` at the target's models, lowers it,
-splits it, compiles the modules in
-order, each against the signatures that the modules before it export, and links them. It is the
-pipeline that `#mp_emit_modules`, `mpc --module` and `mpc --link` run through files.
+makes the private copies, splits it, compiles the modules in order, each against the signatures
+that the modules before it export, and links them. Before it compiles, `Mod.foldCheck` checks
+that the linearized program renumbers into the program the modules make together, read backwards
+so that a copy is numbered as the function it copies. It is the pipeline that
+`#mp_emit_modules`, `mpc --module` and `mpc --link` run through files, with the units of each
+target made at that target's cost model (`Entry.optimized`).
 -/
 
 namespace Millipede
@@ -87,8 +95,10 @@ def tableNames (fs : Array Flat.Tab.Fn) : Except String (Array String) := do
   unless seen.size == names.size do throw "modules: two functions with one name"
   return names
 
-/-- Whether `n` is a table name of the callee named `cn`: that name, or that name with a hash. -/
-def tableNameOf (cn n : String) : Bool := n == cn || n.startsWith (cn ++ "#")
+/-- Whether `n` is a table name of the callee named `cn`: that name, that name with a hash, or the
+name of a private copy of either. -/
+def tableNameOf (cn n : String) : Bool :=
+  n == cn || n.startsWith (cn ++ "#") || n.startsWith (cn ++ "%")
 
 /-- Splits the lowered program `l`, named `prog`, into modules, where `modOf n` is the module of
 the function with table name `n` and `top` the module of the program, which holds the entry
@@ -145,11 +155,101 @@ def split (modOf : String → String) (top prog : String) (info : Info) (form : 
                       info := if m == top then some info else none }
   return out.toList
 
+/-! ## Private copies of `inline` functions
+
+A function declared `inline` may be inlined into a caller of another module, so its body is part
+of its module's interface. When the inliner leaves such a call in place, the caller's module gets
+a copy of the callee of its own, which it calls instead of the callee's module, so the module's
+object does not depend on the other module's object for that function. -/
+
+/-- The lowered program with private copies, which the driver computes with. -/
+structure Copies where
+  /-- the lowered program with the copies after its functions and the calls of each module
+  redirected to its copies -/
+  lowered : Compile.Lowered
+  /-- the module of each copy, by the copy's table name -/
+  owner : Std.HashMap String String
+  /-- the table name of the function that each copy copies, by the copy's table name -/
+  orig : Std.HashMap String String
+
+/-- The table name of the copy of the function with table name `n` in module `m`. -/
+def copyName (n m : String) : String := n ++ "%" ++ m
+
+/-- The module of the function with table name `n`, where `modOf` gives the module of every
+function that is not a copy. -/
+def Copies.modOf (c : Copies) (modOf : String → String) (n : String) : String :=
+  c.owner.getD n (modOf n)
+
+/-- The table name of the function that the function with table name `n` copies, or `n` itself. -/
+def Copies.origOf (c : Copies) (n : String) : String := c.orig.getD n n
+
+/-- The lowered program `l` with a private copy of each function that a function of another module
+calls and that `noInline` does not name, in each module that calls it, where `modOf n` is the
+module of the function with table name `n` and `top` the module of the main statement. A copy
+calls the copies of its module in turn, so a module that calls an `inline` function calls none of
+the functions that the callee calls in its own module, unless `noInline` names them. The table
+lists callees before their callers, so one pass from the last function to the first finds every
+module that needs a copy of a function before it reaches that function. -/
+def privatize (modOf : String → String) (top : String) (noInline : List String)
+    (l : Compile.Lowered) : Copies := Id.run do
+  let fs := l.tab.funs.toArray
+  let n := fs.size
+  let modAt := fun (i : Nat) => modOf ((fs[i]?.map (·.name)).getD "")
+  let copyable := fun (i : Nat) =>
+    !noInline.contains ((((fs[i]?.map (·.name)).getD "").splitOn "#").headD "")
+  -- the modules that need a copy of each function, the main statement's first
+  let want := fun (need : Array (List String)) (m : String) (calls : List Nat) =>
+    calls.foldl (fun need g =>
+      if copyable g && modAt g != m && !(need.getD g []).contains m then
+        need.modify g (· ++ [m])
+      else need) need
+  let mut need : Array (List String) := want (Array.replicate n []) top l.tab.main.calls
+  for k in [0:n] do
+    let i := n - 1 - k
+    let calls := (fs[i]?.map (·.body.calls)).getD []
+    for m in modAt i :: need.getD i [] do
+      need := want need m calls
+  -- the number of each copy, after the program's functions
+  let pairs := (List.range n).flatMap fun i => (need.getD i []).map (i, ·)
+  let num : Std.HashMap (Nat × String) Nat :=
+    (pairs.zipIdx).foldl (fun h (pr, k) => h.insert pr (n + k)) {}
+  let redirect := fun (m : String) (g : Nat) => num.getD (g, m) g
+  let own := (fs.zipIdx).toList.map fun (f, i) => { f with body := f.body.mapCalls (redirect (modAt i)) }
+  let copies := pairs.filterMap fun (i, m) => fs[i]?.map fun f =>
+    { f with name := copyName f.name m, body := f.body.mapCalls (redirect m) }
+  let names := pairs.filterMap fun (i, m) => fs[i]?.map fun f => (copyName f.name m, f.name, m)
+  return { lowered := { l with tab := { l.tab with funs := own ++ copies,
+                                                   main := l.tab.main.mapCalls (redirect top) } }
+           owner := names.foldl (fun h (c, _, m) => h.insert c m) {}
+           orig := names.foldl (fun h (c, f, _) => h.insert c f) {} }
+
+/-- How the functions of the program that the modules make together are numbered in the
+linearized program, which the compiler computes and its check reads. -/
+structure Fold where
+  /-- the number in the linearized program of the function that each function copies or is -/
+  num : Nat → Nat
+  /-- whether a function is one of the linearized program's or a copy of one -/
+  covered : Nat → Bool
+
+/-- The numbering of the functions of `Q`, the program that the modules make together, in `P`,
+the linearized program of a table of `n` functions: a function of `Q` is numbered by the name of
+the function it copies, or by its own, and the entry function is `P`'s main. The functions that
+`P` does not hold are not covered. -/
+def foldOf (P Q : Lin.Prog) (n : Nat) (origOf : String → String) : Fold :=
+  let idx : Std.HashMap String Nat :=
+    ((P.funs.take n).zipIdx).foldl (fun h (f, i) => h.insert f.name i) {}
+  let qa := Q.funs.toArray
+  let at_ := fun (j : Nat) => match qa[j]? with
+    | some f => if f.name == entrySym then some P.main else idx.get? (origOf f.name)
+    | none => none
+  { num := fun j => (at_ j).getD 0, covered := fun j => (at_ j).isSome }
+
 /-! ## Instances and `inline` -/
 
 /-- Whether the table name `n` names an instance of a generic function, `g$…`, possibly with a
-suffix `#h`. -/
-def isInstance (n : String) : Bool := ((n.splitOn "#").headD n).any (· == '$')
+suffix `#h`, and not a private copy of one. -/
+def isInstance (n : String) : Bool :=
+  !n.any (· == '%') && ((n.splitOn "#").headD n).any (· == '$')
 
 /-- The unit of each table name of the lowered program `l`, given the module `modOf n` of each.
 An instance whose callees in its module are all instances with units of their own gets its own
@@ -203,6 +303,9 @@ end Mod
 on the whole program before it is split into modules. -/
 def Mod.options (o : Compile.Options) : Compile.Options := { o with opt := Opt.Config.none }
 
+/-- The targets that module compilation supports. -/
+def Mod.unitTargets : List Target := targets.filter fun t => (Mod.Tgt.of? t {}).isSome
+
 /-- The program that module compilation compiles for program `p` under options `o` at target `t`.
 It is `p` after the Core passes of `o` at the target's cost and frame models, or `p` itself when
 `p` fails the checks before lowering, which the lowering then reports. -/
@@ -217,22 +320,29 @@ theorem Mod.optimized_sim (o : Compile.Options) (t : Target) (p : Program) :
   · exact Opt.Sim.refl p
 
 /-- The program of entry `e` after the Core passes of the default options, in which the inliner
-leaves the entry's `noInline` callees called, at the cost and frame models of x64 Linux, with its
+leaves the entry's `noInline` callees called, at the cost and frame models of target `t`, with its
 lowered form. An entry with a library is optimised and lowered over the library's table, with
-each function of the library visited once. The units of every target are made from it. -/
-def Entry.optimized (e : Entry) : Program × Except String Compile.Lowered :=
+each function of the library visited once. The units of target `t` are made from it. -/
+def Entry.optimized (e : Entry) (t : Target) : Program × Except String Compile.Lowered :=
   let o := e.options {}
   match e.lib with
   | some l =>
     let q := l.lp.closed
     if o.opt.passes.isEmpty || !Compile.checksT l.T q then (q, Compile.lowerAtT l.T q)
     else
-      let st := o.opt.optimizeT x64Linux.κ x64Linux.φ q l.T l.coh l.T_distinct
+      let st := o.opt.optimizeT t.κ t.φ q l.T l.coh l.T_distinct
       (st.prog, Compile.lowerAtSt st)
-  | none => let q := Mod.optimized o x64Linux e.prog; (q, Compile.lowerAt q)
+  | none => let q := Mod.optimized o t e.prog; (q, Compile.lowerAt q)
 
-/-- The lowered program of entry `e` after the Core passes, as `Entry.optimized` gives it. -/
-def Entry.lowered (e : Entry) : Except String Compile.Lowered := e.optimized.2
+/-- An entry without a library is optimised for target `t` as `compileModular` optimises its
+program for `t`, at that target's cost and frame models. -/
+theorem Entry.optimized_eq (e : Entry) (t : Target) (h : e.lib = none) :
+    (e.optimized t).1 = Mod.optimized (e.options {}) t e.prog := by
+  simp only [Entry.optimized, h]
+
+/-- The lowered program of entry `e` after the Core passes at target `t`, as `Entry.optimized`
+gives it. -/
+def Entry.lowered (e : Entry) (t : Target) : Except String Compile.Lowered := (e.optimized t).2
 
 /-- The arguments that pass the variables of the context `ps`, in order, into a context `Γ` that
 holds them where `f` says. -/
@@ -258,31 +368,44 @@ def Mod.withExtras (T : FnTable) (extras : FnTable) (l : Compile.Lowered) : Comp
     else st) st0
   { l with tab := { l.tab with funs := Flat.Tab.nameFns st.t.fns.toList } }
 
-/-- The lowered program of entry `e` with the functions `extras` added, as `Mod.withExtras`
-adds them. -/
-def Entry.loweredWith (e : Entry) (extras : FnTable) : Except String Compile.Lowered :=
-  e.lowered.map (Mod.withExtras ((e.lib.map (·.T)).getD []) extras)
+/-- The lowered program of entry `e` at target `t` with the functions `extras` added, as
+`Mod.withExtras` adds them. -/
+def Entry.loweredWith (e : Entry) (t : Target) (extras : FnTable) : Except String Compile.Lowered :=
+  (e.lowered t).map (Mod.withExtras ((e.lib.map (·.T)).getD []) extras)
 
-/-- The table names of the functions of entry `e`'s lowered program with `extras` added, whose
-modules the caller finds. -/
+/-- The table names of the functions of entry `e`'s lowered programs with `extras` added, at every
+target that module compilation supports, each once, whose modules the caller finds. -/
 def Entry.tableNames (e : Entry) (extras : FnTable := []) : List String :=
-  match e.loweredWith extras with
-  | .ok l => l.tab.funs.map (·.name)
-  | .error _ => []
+  (Mod.unitTargets.flatMap fun t => match e.loweredWith t extras with
+    | .ok l => l.tab.funs.map (·.name)
+    | .error _ => []).eraseDups
 
 /-- What the ledger of entry `e` prints. -/
 def Entry.info (e : Entry) : Mod.Info :=
   { desc := e.desc, safeThm := e.safeThm, externs := e.externs,
     facts := targets.map fun t => let f := e.facts t; (t.name, f.stack, f.cost0, f.cost1) }
 
-/-- The units of entry `e` with the functions `extras` added, where `modOf` gives the module of
-each table name and `top` the module of the program. With `separate` an instance has a unit of its
-own when `Mod.unitOf` gives it one. -/
-def Entry.split (e : Entry) (modOf : String → String) (top : String) (extras : FnTable := [])
-    (separate : Bool := true) : Except String (List Mod.Src) :=
-  (e.loweredWith extras).bind fun l =>
-    Mod.split (if separate then Mod.unitOf modOf l else modOf) top e.name e.info
-      e.optimized.1.memForm l
+/-- The module units of a program and the unit of each table name, which the driver computes
+with. -/
+structure Mod.Units where
+  /-- the units, in the order of compilation -/
+  srcs : List Mod.Src
+  /-- the unit of each table name, a private copy's included -/
+  unit : String → String
+
+/-- The units of entry `e` at target `t` with the functions `extras` added, where `modOf` gives the
+module of each table name and `top` the module of the program. Each module holds a private copy of
+each function of another module that it calls and that is not on the entry's `noInline` list, as
+`Mod.privatize` makes them. With `separate` an instance has a unit of its own when `Mod.unitOf`
+gives it one. -/
+def Entry.split (e : Entry) (t : Target) (modOf : String → String) (top : String)
+    (extras : FnTable := []) (separate : Bool := true) : Except String Mod.Units :=
+  let (q, lowered) := e.optimized t
+  (lowered.map (Mod.withExtras ((e.lib.map (·.T)).getD []) extras)).bind fun l =>
+    let cp := Mod.privatize modOf top e.noInline l
+    let modOf' := cp.modOf modOf
+    let unit := if separate then Mod.unitOf modOf' cp.lowered else modOf'
+    (Mod.split unit top e.name e.info q.memForm cp.lowered).map fun srcs => { srcs, unit }
 
 /-- The module that the list `l` of pairs of a name and a module gives to name `n`, or `d`. -/
 def Mod.modOfList (l : List (String × String)) (d n : String) : String :=
@@ -314,7 +437,9 @@ def Mod.ledger (ms : List Mod.Out) (t : Target) (size : Nat) : String :=
     "  splits the program itself, compiles every module and links the objects with this link; here the",
     "  objects are read from files compiled separately, and nothing proves that they are the modules of one",
     "  program. The tests of scripts/modules-check.sh compare these images with compile's. The",
-    "  pipeline lowers the program without Core passes, compiles each module against the signatures",
+    "  pipeline runs the Core passes at the target's cost model, lowers the program, gives each module",
+    "  a private copy of each inline function of another module that it still calls, compiles each",
+    "  module against the signatures",
     "  that the modules it calls export, and links the objects; the stack bound the image asks for is",
     "  computed from every function's frame and callees (Mod.stackOf_eq).",
     (match f with
@@ -326,36 +451,39 @@ def Mod.ledger (ms : List Mod.Out) (t : Target) (size : Nat) : String :=
     "the ledger that #mp_compile writes for the same program and target.",
     ""]
 
-/-- Writes the module units of entry `e` with the functions `extras` added to the directory `dir`,
-one file `NAME.mpm` for each module, where `mods` gives the module of each table name and `top` the module of the program, and
-the list `modules.txt` of the modules in the order of compilation, each line a module's name
-followed by the modules it calls into. An instance of a generic function has a unit of its own in
-its module's directory when `Mod.unitOf` gives it one, and is written only when a unit needs it,
-as `Mod.neededInstances` finds them; `instances.txt` lists each such unit followed by the units
-that call it. Without `separate` every instance is in its module's unit. It returns the number of
-units. -/
+/-- Writes the module units of entry `e` with the functions `extras` added for each target of
+`Mod.unitTargets` to the directory `dir/T`, named by the target `T`, because the Core passes run
+at each target's cost model. Each directory holds one file `NAME.mpm` for each module, where
+`mods` gives the module of each table name and `top` the module of the program, and the list
+`modules.txt` of the modules in the order of compilation, each line a module's name followed by
+the modules it calls into. An instance of a generic function has a unit of its own in its module's
+directory when `Mod.unitOf` gives it one, and is written only when a unit needs it, as
+`Mod.neededInstances` finds them; `instances.txt` lists each such unit followed by the units that
+call it. Without `separate` every instance is in its module's unit. It returns the number of units
+of the first target. -/
 def Entry.writeModules (e : Entry) (mods : List (String × String)) (top dir : String)
     (extras : FnTable := []) (separate : Bool := true) : IO (Except String Nat) := do
   let m : Std.HashMap String String := mods.foldl (fun m (n, d) => m.insert n d) {}
-  match e.split (m.getD · top) top extras separate with
-  | .error err => return .error err
-  | .ok srcs =>
-    let unit := match e.loweredWith extras with
-      | .ok l => if separate then Mod.unitOf (m.getD · top) l else (m.getD · top)
-      | .error _ => (m.getD · top)
-    let insts := Mod.neededInstances srcs unit
-    let srcs := srcs.filter fun s => !s.name.any (· == '/') || insts.contains s.name
-    IO.FS.createDirAll dir
-    for s in srcs do
-      let f := System.FilePath.mk dir / (s.name ++ ".mpm")
-      if let some d := f.parent then IO.FS.createDirAll d
-      IO.FS.writeBinFile f ⟨(ModuleFile.write s).toArray⟩
-    IO.FS.writeFile (System.FilePath.mk dir / "modules.txt")
-      (String.join (srcs.map fun s => " ".intercalate (s.name :: s.deps) ++ "\n"))
-    IO.FS.writeFile (System.FilePath.mk dir / "instances.txt")
-      (String.join (insts.map fun u =>
-        " ".intercalate (u :: (srcs.filter (·.imports.any (unit · == u))).map (·.name)) ++ "\n"))
-    return .ok srcs.length
+  let mut count : Option Nat := none
+  for t in Mod.unitTargets do
+    match e.split t (m.getD · top) top extras separate with
+    | .error err => return .error err
+    | .ok us =>
+      let insts := Mod.neededInstances us.srcs us.unit
+      let srcs := us.srcs.filter fun s => !s.name.any (· == '/') || insts.contains s.name
+      let tdir := System.FilePath.mk dir / t.name
+      IO.FS.createDirAll tdir
+      for s in srcs do
+        let f := tdir / (s.name ++ ".mpm")
+        if let some d := f.parent then IO.FS.createDirAll d
+        IO.FS.writeBinFile f ⟨(ModuleFile.write s).toArray⟩
+      IO.FS.writeFile (tdir / "modules.txt")
+        (String.join (srcs.map fun s => " ".intercalate (s.name :: s.deps) ++ "\n"))
+      IO.FS.writeFile (tdir / "instances.txt")
+        (String.join (insts.map fun u =>
+          " ".intercalate (u :: (srcs.filter (·.imports.any (us.unit · == u))).map (·.name)) ++ "\n"))
+      count := count <|> some srcs.length
+  return .ok (count.getD 0)
 
 /-! ## The program the modules make together -/
 
@@ -372,23 +500,29 @@ def Mod.combined (srcs : List Src) : Lin.Prog × Std.HashMap String Nat :=
        | none => 0 },
     idx)
 
+/-- Whether the linearized program of the lowered program `l` renumbers into `Q`, the program that
+the modules make together, read backwards: each function of `Q` that `l` holds, or that copies one
+of its functions by `origOf`, is that function with its calls renumbered, and `Q` is well formed. -/
+def Mod.foldCheck (l : Compile.Lowered) (Q : Lin.Prog) (origOf : String → String) : Bool :=
+  let P := Lin.linearizeTab l.tab l.memBytes
+  let fold := Mod.foldOf P Q l.tab.funs.length origOf
+  Lin.Renum.check Q P fold.num (fun j => decide (j < Q.funs.length) && fold.covered j) &&
+    RegAlloc.wfCheck Q
+
 /-- The compiler that compiles program `p` module by module, as the driver does: it runs the Core
-passes of `o`, lowers the program, adds the functions `extras`, splits it with `modOf` and `top`
-as `Mod.split` does, checks that the program the modules make together renumbers the linearized
-program, checks that the last module holds the entry function, compiles each module and links the
-objects. -/
+passes of `o`, lowers the program, adds the functions `extras`, gives each module a private copy of
+each function of another module that it calls and that `o` does not keep from the inliner, splits
+the program with `modOf` and `top` as `Mod.split` does, checks that the linearized program
+renumbers into the program the modules make together with its copies, checks that the last module
+holds the entry function, compiles each module and links the objects. -/
 def compileModular (o : Compile.Options) (modOf : String → String) (top : String)
     (extras : FnTable) (p : Program) (t : Target) : Except String ByteArray := do
   let some T := Mod.Tgt.of? t o | throw ("compile: unsupported target " ++ t.name)
   let q := Mod.optimized o t p
   let l ← Compile.lowerAt q
-  let le := Mod.withExtras [] extras l
-  let srcs ← Mod.split modOf top "program" ⟨"", "", [], []⟩ q.memForm le
-  let names ← Mod.tableNames le.tab.funs.toArray
-  let (Q, idx) := Mod.combined srcs
-  let n := l.tab.funs.length
-  let π := fun i => if i < n then idx.getD (names[i]?.getD "") 0 else idx.getD Mod.entrySym 0
-  unless Lin.Renum.check (Lin.linearizeTab l.tab l.memBytes) Q π && RegAlloc.wfCheck Q do
+  let cp := Mod.privatize modOf top o.opt.noInline (Mod.withExtras [] extras l)
+  let srcs ← Mod.split (cp.modOf modOf) top "program" ⟨"", "", [], []⟩ q.memForm cp.lowered
+  unless Mod.foldCheck l (Mod.combined srcs).1 cp.origOf do
     throw "modules: the modules' functions do not renumber the program's"
   unless srcs.getLast?.any (·.top.isSome) do
     throw "modules: the last module does not hold the entry function"
