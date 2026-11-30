@@ -21,7 +21,9 @@ The stack tests compute the bounds `needsOpen` with the imports' stacks set to t
 and check that they are the whole program's bounds. The closed run's deepest stack and the open
 run's deepest stack, the stack of an import it calls included, are within the bound of `top`. An
 import whose declared stack is one byte short makes the closed run's deepest stack exceed the
-open bound, which shows that the check catches a stack declared too small.
+open bound, which shows that the check catches a stack declared too small. Imports declared as
+compiled exports, with a return address on top of each export's open bound, give `top` an open
+bound 8 bytes over the program's for each module before it.
 -/
 
 namespace Millipede.Tests.OpenLin
@@ -111,5 +113,17 @@ def openMax (I : List Imp) : Nat := maxOver (ostep κt Dt prog I ωt) (odepth φ
 #guard openMax imps2 == (needsOpen φt imps2 prog).getD 2 0
 -- A seeded bug: `inc` declared one byte short makes the closed run exceed the open bound.
 #guard closedMax > (needsOpen φt [linImp prog 0 (need 0 - 1)] prog).getD 2 0
+
+/-- The imports of `top` as a link of three modules declares them: `inc` alone, then `two` with
+`inc` imported, each with its own open bound as its declared stack and its return address on top,
+as `Export.imp` counts a compiled export. -/
+def asExports : List Imp :=
+  [linImp prog 0 (need 0 + 8),
+    linImp prog 1 ((needsOpen φt [linImp prog 0 (need 0 + 8)] prog).getD 1 0 + 8)]
+
+-- Each call into another module counts the callee's return address twice, so `top`'s open bound
+-- is 16 bytes over the program's: 8 bytes for each module before `top`, which is what
+-- `SnocLink.openBound_le` allows, and the bound is not the program's.
+#guard (needsOpen φt asExports prog).getD 2 0 == need 2 + 16
 
 end Millipede.Tests.OpenLin
