@@ -31,12 +31,12 @@ The frame word of a preserved location is free, so it serves as the save area of
 Before `bl g`, where `g` has a frame of `G` words, the caller stores each register `x(19+j)` with
 `j < min k G` that `Live.callKeep` names into word `j` of `g`'s frame. It then writes the memory
 arguments while its registers still hold its own values, then the preserved register arguments,
-reading an argument whose register it has already overwritten back from its save word, and then
-the caller-saved register arguments: those in caller-saved registers by a parallel move through
-`x9` (`Sel.CallOps.cSeq`), the others after it. Of `g`'s locations it writes only those live
-at `g`'s entry. The `ret` of `g` moves the returned words into `x0, …` (`Sel.CallOps.retLd`), reloads the
-saved registers from its own frame and returns, so every activation sees its preserved registers as Lin sees its
-slots and frames do not grow.
+reading an argument whose register it has already overwritten back from its save word, and then the
+caller-saved register arguments: those in caller-saved registers by a parallel move through `x9`
+(`Sel.CallOps.cSeq`), the others after it. Of `g`'s locations it writes only those live at `g`'s
+entry. The `ret` of `g` moves the returned words into `x0, …` (`Sel.CallOps.retLd`), reloads the
+saved registers from its own frame and returns, so every activation sees its preserved registers as
+Lin sees its slots and frames do not grow.
 
 Lin runs with its data region at the address of `mp_mem`, so a Lin address is the machine
 address itself, and `main` starts with `base x`, which is `adrp x, mp_mem; add x, x, :lo12:mp_mem`.
@@ -675,8 +675,8 @@ abbrev selectFb (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat := 
     Except String (Asm.Prog arch) :=
   Sel.selectFb (fun k c P mb => select k c P mb pl) k c P mb
 
-/-- The budget check at the counts of `kcUsed k c P` and the cost model `costModel`, which is `A64.costModel` on
-Linux. -/
+/-- The budget check at the counts of `kcUsed k c P` and the cost model `costModel`, which is
+`A64.costModel` on Linux. -/
 def budgetOk (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat := {}) (costModel : CostModel := A64.costModel) :
     Bool :=
   let C := counts (kcUsed k c P mb pl).1 (kcUsed k c P mb pl).2 mb (Live.of P) pl

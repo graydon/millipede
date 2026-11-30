@@ -26,15 +26,14 @@ bound, the instructions per reactor step, and the size of the compiled image.
 
 For each `mp def` of a program, which means `init`, `step` and what they call at the program's
 arguments, it prints the stack bound per target and how the obligations and the contract were
-established. That is `none` for a total term, `automatic` when `mp def` proved them, `by hand`
-for an `mp prove`, `open`, or `failed` when the theorem depends on an axiom that `#audit`
-rejects, as a theorem that the kernel rejected does, and a generic function's are marked `proved once`, since one
-theorem covers every value of its variables. It also prints whether wrapping arithmetic flows
-into an index or a slice bound, and what the verified analyser certified. `[analyser: all]` means
-every obligation, and `[analyser: k of n overflow]` means `k` of the `n` overflow obligations,
-with the rest proved by `mp_safe` or by hand. Nothing is shown for a term without overflow
-obligations that the analyser left alone. For a function whose `mp def` stopped with an error it
-says `failed`.
+established. That is `none` for a total term, `automatic` when `mp def` proved them, `by hand` for
+an `mp prove`, `open`, or `failed` when the theorem depends on an axiom that `#audit` rejects, as a
+theorem that the kernel rejected does, and a generic function's are marked `proved once`, since one
+theorem covers every value of its variables. It also prints whether wrapping arithmetic flows into
+an index or a slice bound, and what the verified analyser certified. `[analyser: all]` means every
+obligation, and `[analyser: k of n overflow]` means `k` of the `n` overflow obligations, with the
+rest proved by `mp_safe` or by hand. Nothing is shown for a term without overflow obligations that
+the analyser left alone. For a function whose `mp def` stopped with an error it says `failed`.
 
 A function whose `requires` states `Word.max = 2^64 - 1` needs 64-bit sizes, and the report lists
 these functions in a line `64-bit only`. For a program it also says for which widths of a size
@@ -56,11 +55,11 @@ namespace Millipede.Wraps
 /-! ## Wrapping arithmetic into indices
 
 A def-use walk over a Core term marks the variables bound to the result of a wrapping `+%`, `-%` or
-`*%`, directly or through `let x := y` or the conversion `x.toUsize`, and counts each index, slice bound or pair index of a place
-or of an extern's slice argument that is such a variable. `#mp_report` prints the count per
-function. A wrapped size or index is an overflow that should be written with `+`, `-` or `*`,
-because even though the place's obligation checks the index again, the program meant something
-else. -/
+`*%`, directly or through `let x := y` or the conversion `x.toUsize`, and counts each index, slice
+bound or pair index of a place or of an extern's slice argument that is such a variable.
+`#mp_report` prints the count per function. A wrapped size or index is an overflow that should be
+written with `+`, `-` or `*`, because even though the place's obligation checks the index again, the
+program meant something else. -/
 
 /-- The count of the atom if its variable is marked. `ms` holds the marks by de Bruijn index,
 innermost first. -/
@@ -136,15 +135,15 @@ def cFigures (p : Program) : String :=
   (if cs.all (·.2.stack.isSome) then ""
   else s!"                  stack unbounded: no declared stack for {names (·.stack.isNone)}\n")
 
-/-- The stack line of the report for frame model `frameModel`, named `φn`, with the image's stack size
-`img`. -/
-def stackFigure (p : Program) (frameModel : FrameModel) (φn img : String) : String :=
+/-- The stack line of the report for frame model `frameModel`, named `frameName`, with the image's
+stack size `img`. -/
+def stackFigure (p : Program) (frameModel : FrameModel) (frameName img : String) : String :=
   match p.stackBound frameModel with
-  | some n => s!"≤ {img}{n} bytes (p.stackBytes {φn})"
+  | some n => s!"≤ {img}{n} bytes (p.stackBytes {frameName})"
   | none => "unknown (a C function declares no stack)"
 
-/-- A function's stack bound `Exp.stack frameModel e` in bytes, or `unknown` when it calls a C function
-that declares no stack. -/
+/-- A function's stack bound `Exp.stack frameModel e` in bytes, or `unknown` when it calls a C
+function that declares no stack. -/
 def stackText {fnSigs : List FSig} {varTypes : List Ty} {t : Ty} (frameModel : FrameModel) (e : Exp fnSigs varTypes t) : String :=
   if e.cExts.all (·.2.stack.isSome) then toString (e.stack frameModel) else "unknown"
 

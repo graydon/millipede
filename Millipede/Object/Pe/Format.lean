@@ -8,12 +8,12 @@ public import Millipede.Object.Elf.Format
 # The PE32+ file format
 
 This file describes the shape of a Windows x64 console executable as far as the writer and the
-loader model need it. The headers are sequences of little-endian fields, each a width in bytes
-and a value. `putFields` encodes such a sequence with the ELF record codec, which decodes it from its
-widths, and the two are proved inverse for values that fit their widths. A header record lists the fields
-that vary between files, and its field list (`hdrFields`, `shdrFields`, `descFields`) gives every
-field of the header in file order, with the required value of each fixed field. The loader model
-accepts a header only if the decoded fields are exactly the field list of the record it reads
+loader model need it. The headers are sequences of little-endian fields, each a width in bytes and a
+value. `putFields` encodes such a sequence with the ELF record codec, which decodes it from its
+widths, and the two are proved inverse for values that fit their widths. A header record lists the
+fields that vary between files, and its field list (`hdrFields`, `shdrFields`, `descFields`) gives
+every field of the header in file order, with the required value of each fixed field. The loader
+model accepts a header only if the decoded fields are exactly the field list of the record it reads
 from them.
 
 `Config` holds the facts about Windows on which the loader model depends, and the import list:

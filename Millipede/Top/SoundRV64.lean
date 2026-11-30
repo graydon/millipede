@@ -20,11 +20,11 @@ each reactor step by the source's steps, `compile_path_rv64`.
 namespace Millipede
 
 open RV64.Select RegAlloc in
-/-- From any start of the RV64 loader, the RV64 machine running the code that the selector
-selected for a lowered program never gets stuck, produces the source program's events, keeps its
-stack within the bound of the selected program and runs each reactor step within
-`p.stepSteps oracle costModel k` instructions. `P'` is any lock-step refinement `L` of the linearized program,
-and the selected code passes the budget check. -/
+/-- From any start of the RV64 loader, the RV64 machine running the code that the selector selected
+for a lowered program never gets stuck, produces the source program's events, keeps its stack within
+the bound of the selected program and runs each reactor step within `p.stepSteps oracle costModel k`
+instructions. `P'` is any lock-step refinement `L` of the linearized program, and the selected code
+passes the budget check. -/
 theorem RV64.run_of_init {k c : Nat} {mb : Sel.Flags} (hk : k ≤ 12 ∧ c ≤ 10) {p : Program}
     {fp : Flat.Prog} (hl : Flat.lower p = .ok fp) (hH : Flat.MemHyp p) {P' : Lin.Prog}
     (L : Lock (Lin.linearize fp p.memBytes) P' k c) {A : Asm.Prog RV64.arch}

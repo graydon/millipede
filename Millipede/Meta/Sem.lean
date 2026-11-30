@@ -14,10 +14,10 @@ public import Millipede.Core.Checked
 per constructor, so that the normal form is a plain `do` program that `vcgen` can reason about.
 
 A pure term, in which no extern call occurs, callee bodies included, is viewed in `Id` through
-`Exp.run`. `Exp.denote_of_isPure` shows that for such a term the full denotation is
-`(e.run env, w)` for every oracle and world, so the world is untouched. Any other term is viewed
-in `StateM World` through `Exp.denoteM oracle`, which is definitionally `Exp.denote oracle`, and its extern
-calls appear as `World.callM oracle c noreturn`.
+`Exp.run`. `Exp.denote_of_isPure` shows that for such a term the full denotation is `(e.run env, w)`
+for every oracle and world, so the world is untouched. Any other term is viewed in `StateM World`
+through `Exp.denoteM oracle`, which is definitionally `Exp.denote oracle`, and its extern calls
+appear as `World.callM oracle c noreturn`.
 
 Loops normalise to `forIn (upto n) init (fun i acc => …)` with an early `done` when the condition
 fails, which is the form `vcgen` expects. This module does not import `Lean`.
@@ -373,7 +373,8 @@ def World.callM (oracle : Oracle) (c : Call) (noreturn : Bool) : StateM World UI
 def World.askM (oracle : Oracle) (c : Call) (noreturn : Bool) : StateM World Reply :=
   fun w => w.ask oracle c noreturn
 
-/-- The denotation as a `StateM World` program, which is definitionally `Exp.denote oracle .nil e env`. -/
+/-- The denotation as a `StateM World` program, which is definitionally
+`Exp.denote oracle .nil e env`. -/
 def Exp.denoteM (oracle : Oracle) {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t) (env : Env varTypes) :
     StateM World t.carrier :=
   fun w => e.denote oracle .nil env w

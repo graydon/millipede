@@ -240,9 +240,9 @@ most 16 bytes. -/
 def ans17 : Oracle := ⟨fun _ _ => ⟨17, []⟩⟩
 
 /-- What the contracts of `badEcho` allow under `ans17` before any step and after one step. -/
-theorem badEcho_reach (n : Nat) (s : badEcho.State.carrier × World)
+theorem badEcho_reach (n : Nat) (s : RunState badEcho.State)
     (h : badEcho.Reach (badEcho.initRel ans17) (badEcho.stepRel ans17) n s) :
-    (n = 0 → s.2 = ⟨[], false⟩) ∧ (n = 1 → s.2 = ⟨[readCall.event ⟨17, []⟩, exitEvent 0], true⟩) := by
+    (n = 0 → s.world = ⟨[], false⟩) ∧ (n = 1 → s.world = ⟨[readCall.event ⟨17, []⟩, exitEvent 0], true⟩) := by
   induction h with
   | init r evs e hi => obtain ⟨-, rfl, rfl⟩ := hi; exact ⟨fun _ => rfl, fun h => nomatch h⟩
   | step n r r' h evs e _ hE ih =>

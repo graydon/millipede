@@ -42,7 +42,7 @@ words, and the number of `sum2` among its functions. -/
 def partA : Option Part := do
   let ps ← (Mod.passes target {} (fun _ => none) 0 (Mod.argWordsAt srcA.words 0) srcA.lin).toOption
   let out ← (Mod.compile target {} srcA fun _ => none).toOption
-  pure { o := {}, s := srcA, out, ps, sel := [], ar := fun _ => 3, cg := fun _ => 0 }
+  pure { o := {}, s := srcA, out, passes := ps, sel := [], ar := fun _ => 3, cg := fun _ => 0 }
 
 /-- The number of `sum2` among the module's functions. -/
 def sum2At : Nat := (srcA.fns.findIdx? (·.name == "Millipede.Tests.Sep.A.sum2")).getD 0
@@ -85,8 +85,8 @@ def endOf (vs : List UInt64) : Option End := partA.map fun P =>
 -- `sum2` is exported, and its open call reads the first and the third argument word at entry.
 /-- info: some (true, [8, 10], 8) -/
 #guard_msgs in
-#eval partA.map fun P => match P.ps.p[sum2At]? with
-  | some fn => (P.exported sum2At fn, RegAlloc.liveAt P.ps.lv (P.base + sum2At) 0,
+#eval partA.map fun P => match P.passes.p[sum2At]? with
+  | some fn => (P.exported sum2At fn, RegAlloc.liveAt P.passes.lv (P.base + sum2At) 0,
       P.k + Compile.x64Args.getD 0 0)
   | none => (false, [], 0)
 

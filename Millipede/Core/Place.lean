@@ -35,7 +35,7 @@ variable after a store.
 
 namespace Millipede
 
-variable {fnSigs : List FSig} {S : FEnv fnSigs}
+variable {fnSigs : List FSig} {calleeSems : FEnv fnSigs}
 
 /-! ## Environments -/
 

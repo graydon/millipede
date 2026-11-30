@@ -53,7 +53,7 @@ says that the fast checker accepts only terms that it accepts.
 
 namespace Millipede
 
-variable {fnSigs : List FSig} {S : FEnv fnSigs}
+variable {fnSigs : List FSig} {calleeSems : FEnv fnSigs}
 
 /-- A selector in a place path. -/
 inductive Sel where

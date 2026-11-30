@@ -33,10 +33,10 @@ namespace Millipede.Opt
 
 open Millipede
 
-variable {Δi fnSigs : List FSig}
+variable {importSigs fnSigs : List FSig}
 
 /-- The body of the member `m` with the arguments substituted, when it fits. -/
-def inlineCall (L : FLib Δi fnSigs) {varTypes ps : List Ty} {r : Ty} {req : Env ps → Prop}
+def inlineCall (L : FLib importSigs fnSigs) {varTypes ps : List Ty} {r : Ty} {req : Env ps → Prop}
     (m : FMem ⟨ps, r, req⟩ fnSigs) (args : Args varTypes ps) : Option (Exp fnSigs varTypes r) :=
   (L.body m).bind fun B =>
     if B.term.mkOk then
@@ -44,16 +44,16 @@ def inlineCall (L : FLib Δi fnSigs) {varTypes ps : List Ty} {r : Ty} {req : Env
     else none
 
 /-- The inlining rule at one node, which replaces a call by signature by its callee's body. -/
-def inlineRuleL (L : FLib Δi fnSigs) : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → Exp fnSigs varTypes t
+def inlineRuleL (L : FLib importSigs fnSigs) : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → Exp fnSigs varTypes t
   | _, _, .call m args => (inlineCall L m args).getD (.call m args)
   | _, _, e => e
 
 /-- Inlines every call by signature of `e` whose callee's body is in `L`. -/
-def _root_.Millipede.Exp.inlineL (L : FLib Δi fnSigs) {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) : Exp fnSigs varTypes t :=
+def _root_.Millipede.Exp.inlineL (L : FLib importSigs fnSigs) {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) : Exp fnSigs varTypes t :=
   e.bu (inlineRuleL L)
 
 /-- The parts of a successful `inlineCall`. -/
-theorem inlineCall_spec {L : FLib Δi fnSigs} {varTypes ps : List Ty} {r : Ty} {req : Env ps → Prop}
+theorem inlineCall_spec {L : FLib importSigs fnSigs} {varTypes ps : List Ty} {r : Ty} {req : Env ps → Prop}
     {m : FMem ⟨ps, r, req⟩ fnSigs} {args : Args varTypes ps} {e : Exp fnSigs varTypes r} (h : inlineCall L m args = some e) :
     ∃ B, L.body m = some B ∧ B.term.mkOk = true ∧ B.term.subst (Sub.args args) = some e := by
   simp only [inlineCall, Option.bind_eq_some_iff] at h
@@ -67,83 +67,83 @@ theorem inlineCall_spec {L : FLib Δi fnSigs} {varTypes ps : List Ty} {r : Ty} {
   · cases h
 
 section
-variable (oracle : Oracle) (S : FEnv Δi) (L : FLib Δi fnSigs)
+variable (oracle : Oracle) (calleeSems : FEnv importSigs) (L : FLib importSigs fnSigs)
 
 theorem inlineCall_denote {varTypes ps : List Ty} {r : Ty} {req : Env ps → Prop} (m : FMem ⟨ps, r, req⟩ fnSigs)
     (args : Args varTypes ps) (e : Exp fnSigs varTypes r) (h : inlineCall L m args = some e) (env : Env varTypes) (w : World) :
-    e.denote oracle (L.sem oracle S) env w = (Exp.call m args).denote oracle (L.sem oracle S) env w := by
+    e.denote oracle (L.sem oracle calleeSems) env w = (Exp.call m args).denote oracle (L.sem oracle calleeSems) env w := by
   obtain ⟨B, hB, -, hs⟩ := inlineCall_spec h
   rw [Exp.subst_denote oracle _ _ e (Sub.args_inj args) hs _ _ (Sub.args_rel args env) w, BodyAt.term,
-    Exp.rename_denote, Exp.denote, FLib.body_sem oracle L m S B hB]
+    Exp.rename_denote, Exp.denote, FLib.body_sem oracle L m calleeSems B hB]
   rfl
 
-theorem inlineCall_safe (hL : L.Safe oracle S) {varTypes ps : List Ty} {r : Ty} {req : Env ps → Prop}
+theorem inlineCall_safe (hL : L.Safe oracle calleeSems) {varTypes ps : List Ty} {r : Ty} {req : Env ps → Prop}
     (m : FMem ⟨ps, r, req⟩ fnSigs) (args : Args varTypes ps) (e : Exp fnSigs varTypes r) (h : inlineCall L m args = some e)
-    (env : Env varTypes) (w : World) (hs : (Exp.call m args).safe oracle (L.sem oracle S) env w) :
-    e.safe oracle (L.sem oracle S) env w := by
+    (env : Env varTypes) (w : World) (hs : (Exp.call m args).safe oracle (L.sem oracle calleeSems) env w) :
+    e.safe oracle (L.sem oracle calleeSems) env w := by
   obtain ⟨B, hB, -, hsub⟩ := inlineCall_spec h
   refine Exp.subst_safe oracle _ _ e (Sub.args_inj args) hsub _ _ (Sub.args_rel args env) w ?_
   rw [BodyAt.term, Exp.rename_safe]
-  exact FLib.body_safe oracle S L hL m B hB _ w hs
+  exact FLib.body_safe oracle calleeSems L hL m B hB _ w hs
 
 /-- Under the library's static cost environment, the inlined body takes no more steps than the
 call, which is charged its callee's bound. -/
-theorem inlineCall_steps (costModel : CostModel) (C₀ : CostEnv Δi) {varTypes ps : List Ty} {r : Ty}
+theorem inlineCall_steps (costModel : CostModel) (calleeCosts₀ : CostEnv importSigs) {varTypes ps : List Ty} {r : Ty}
     {req : Env ps → Prop} (m : FMem ⟨ps, r, req⟩ fnSigs) (args : Args varTypes ps) (e : Exp fnSigs varTypes r)
     (h : inlineCall L m args = some e) (hb : Hb) (env : Env varTypes) (w : World) :
-    (e.exec oracle (L.sem oracle S) costModel (L.cost costModel C₀) hb env w).steps ≤
-      ((Exp.call m args).exec oracle (L.sem oracle S) costModel (L.cost costModel C₀) hb env w).steps := by
+    (e.exec oracle (L.sem oracle calleeSems) costModel (L.cost costModel calleeCosts₀) hb env w).steps ≤
+      ((Exp.call m args).exec oracle (L.sem oracle calleeSems) costModel (L.cost costModel calleeCosts₀) hb env w).steps := by
   obtain ⟨B, hB, hok, hsub⟩ := inlineCall_spec h
   rw [Exp.subst_steps oracle costModel _ _ e (Sub.args_inj args) hsub hb _ _ (Sub.args_rel args env) w]
   refine Nat.le_trans (B.term.exec_steps_le_copy oracle costModel hb (fun _ => hok) _ w) ?_
   rw [BodyAt.term, Exp.rename_exec]
   refine Nat.le_trans (Exp.exec_steps_le oracle costModel _ _ _) ?_
   simp only [Exp.exec]
-  rw [FLib.body_cost costModel L m C₀ B hB]
+  rw [FLib.body_cost costModel L m calleeCosts₀ B hB]
   omega
 
 theorem inlineRuleL_denote {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) (env : Env varTypes) (w : World) :
-    (inlineRuleL L e).denote oracle (L.sem oracle S) env w = e.denote oracle (L.sem oracle S) env w := by
+    (inlineRuleL L e).denote oracle (L.sem oracle calleeSems) env w = e.denote oracle (L.sem oracle calleeSems) env w := by
   cases e <;> simp only [inlineRuleL]
   rename_i args m
   cases h : inlineCall L m args with
   | none => rfl
-  | some e => exact inlineCall_denote oracle S L m args e h env w
+  | some e => exact inlineCall_denote oracle calleeSems L m args e h env w
 
-theorem inlineRuleL_safe (hL : L.Safe oracle S) {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) (env : Env varTypes)
-    (w : World) (hs : e.safe oracle (L.sem oracle S) env w) : (inlineRuleL L e).safe oracle (L.sem oracle S) env w := by
+theorem inlineRuleL_safe (hL : L.Safe oracle calleeSems) {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) (env : Env varTypes)
+    (w : World) (hs : e.safe oracle (L.sem oracle calleeSems) env w) : (inlineRuleL L e).safe oracle (L.sem oracle calleeSems) env w := by
   cases e <;> simp only [inlineRuleL] <;> try exact hs
   rename_i args m
   cases h : inlineCall L m args with
   | none => exact hs
-  | some e => exact inlineCall_safe oracle S L hL m args e h env w hs
+  | some e => exact inlineCall_safe oracle calleeSems L hL m args e h env w hs
 
-theorem inlineRuleL_steps (costModel : CostModel) (C₀ : CostEnv Δi) {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t)
+theorem inlineRuleL_steps (costModel : CostModel) (calleeCosts₀ : CostEnv importSigs) {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t)
     (hb : Hb) (env : Env varTypes) (w : World) :
-    ((inlineRuleL L e).exec oracle (L.sem oracle S) costModel (L.cost costModel C₀) hb env w).steps ≤
-      (e.exec oracle (L.sem oracle S) costModel (L.cost costModel C₀) hb env w).steps := by
+    ((inlineRuleL L e).exec oracle (L.sem oracle calleeSems) costModel (L.cost costModel calleeCosts₀) hb env w).steps ≤
+      (e.exec oracle (L.sem oracle calleeSems) costModel (L.cost costModel calleeCosts₀) hb env w).steps := by
   cases e <;> simp only [inlineRuleL] <;> try exact Nat.le_refl _
   rename_i args m
   cases h : inlineCall L m args with
   | none => exact Nat.le_refl _
-  | some e => exact inlineCall_steps oracle S L costModel C₀ m args e h hb env w
+  | some e => exact inlineCall_steps oracle calleeSems L costModel calleeCosts₀ m args e h hb env w
 
 /-- Inlining keeps the denotation under the meaning of the library. -/
 theorem Exp.inlineL_denote {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) (env : Env varTypes) (w : World) :
-    (e.inlineL L).denote oracle (L.sem oracle S) env w = e.denote oracle (L.sem oracle S) env w :=
-  bu_denote_of oracle (inlineRuleL L) (inlineRuleL_denote oracle S L) e env w
+    (e.inlineL L).denote oracle (L.sem oracle calleeSems) env w = e.denote oracle (L.sem oracle calleeSems) env w :=
+  bu_denote_of oracle (inlineRuleL L) (inlineRuleL_denote oracle calleeSems L) e env w
 
 /-- Inlining keeps the obligations of a term over a library whose bodies meet theirs. -/
-theorem Exp.inlineL_safe (hL : L.Safe oracle S) {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) (env : Env varTypes)
-    (w : World) (hs : e.safe oracle (L.sem oracle S) env w) : (e.inlineL L).safe oracle (L.sem oracle S) env w :=
-  bu_safe_of oracle (inlineRuleL L) (inlineRuleL_denote oracle S L) (inlineRuleL_safe oracle S L hL) e env w hs
+theorem Exp.inlineL_safe (hL : L.Safe oracle calleeSems) {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) (env : Env varTypes)
+    (w : World) (hs : e.safe oracle (L.sem oracle calleeSems) env w) : (e.inlineL L).safe oracle (L.sem oracle calleeSems) env w :=
+  bu_safe_of oracle (inlineRuleL L) (inlineRuleL_denote oracle calleeSems L) (inlineRuleL_safe oracle calleeSems L hL) e env w hs
 
 /-- Inlining never adds steps under the library's static cost environment. -/
-theorem Exp.inlineL_steps (costModel : CostModel) (C₀ : CostEnv Δi) {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t)
+theorem Exp.inlineL_steps (costModel : CostModel) (calleeCosts₀ : CostEnv importSigs) {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t)
     (hb : Hb) (env : Env varTypes) (w : World) :
-    ((e.inlineL L).exec oracle (L.sem oracle S) costModel (L.cost costModel C₀) hb env w).steps ≤
-      (e.exec oracle (L.sem oracle S) costModel (L.cost costModel C₀) hb env w).steps :=
-  bu_stepsLe_of oracle costModel (inlineRuleL L) (inlineRuleL_denote oracle S L) (inlineRuleL_steps oracle S L costModel C₀) e hb
+    ((e.inlineL L).exec oracle (L.sem oracle calleeSems) costModel (L.cost costModel calleeCosts₀) hb env w).steps ≤
+      (e.exec oracle (L.sem oracle calleeSems) costModel (L.cost costModel calleeCosts₀) hb env w).steps :=
+  bu_stepsLe_of oracle costModel (inlineRuleL L) (inlineRuleL_denote oracle calleeSems L) (inlineRuleL_steps oracle calleeSems L costModel calleeCosts₀) e hb
     env w
 
 end
@@ -152,40 +152,40 @@ end
 
 /-- The body moved into the list it is placed in, with its calls inlined from the library before
 it. -/
-def inlineBody {fnSigs : List FSig} {s : FSig} (L : FLib Δi fnSigs) (B : BodyAt fnSigs s) : BodyAt fnSigs s :=
+def inlineBody {fnSigs : List FSig} {s : FSig} (L : FLib importSigs fnSigs) (B : BodyAt fnSigs s) : BodyAt fnSigs s :=
   ⟨fnSigs, FRen.id fnSigs, B.term.inlineL L⟩
 
 /-- Inlines the calls of every body of a library from the bodies before it. -/
-def _root_.Millipede.FLib.inline (L : FLib Δi fnSigs) : FLib Δi fnSigs := L.map inlineBody
+def _root_.Millipede.FLib.inline (L : FLib importSigs fnSigs) : FLib importSigs fnSigs := L.map inlineBody
 
-theorem inlineBody_sem (oracle : Oracle) (S : FEnv Δi) {fnSigs : List FSig} {s : FSig} (L : FLib Δi fnSigs)
-    (B : BodyAt fnSigs s) : (inlineBody L B).sem oracle (L.sem oracle S) = B.sem oracle (L.sem oracle S) := by
+theorem inlineBody_sem (oracle : Oracle) (calleeSems : FEnv importSigs) {fnSigs : List FSig} {s : FSig} (L : FLib importSigs fnSigs)
+    (B : BodyAt fnSigs s) : (inlineBody L B).sem oracle (L.sem oracle calleeSems) = B.sem oracle (L.sem oracle calleeSems) := by
   funext env w
   simp only [BodyAt.sem, inlineBody, FEnv.pull_id, Exp.inlineL_denote, BodyAt.term, Exp.rename_denote]
 
 /-- Inlining keeps the meaning of a library. -/
-theorem FLib.inline_sem (oracle : Oracle) (S : FEnv Δi) (L : FLib Δi fnSigs) :
-    L.inline.sem oracle S = L.sem oracle S :=
-  FLib.map_sem oracle S _ (inlineBody_sem oracle S) L
+theorem FLib.inline_sem (oracle : Oracle) (calleeSems : FEnv importSigs) (L : FLib importSigs fnSigs) :
+    L.inline.sem oracle calleeSems = L.sem oracle calleeSems :=
+  FLib.map_sem oracle calleeSems _ (inlineBody_sem oracle calleeSems) L
 
 /-- Inlining keeps the safety of a library. -/
-theorem FLib.inline_safe (oracle : Oracle) (S : FEnv Δi) (L : FLib Δi fnSigs) (hL : L.Safe oracle S) :
-    L.inline.Safe oracle S :=
-  FLib.map_safe oracle S _ (inlineBody_sem oracle S) (fun Lp B hLp hB env w hr => by
+theorem FLib.inline_safe (oracle : Oracle) (calleeSems : FEnv importSigs) (L : FLib importSigs fnSigs) (hL : L.Safe oracle calleeSems) :
+    L.inline.Safe oracle calleeSems :=
+  FLib.map_safe oracle calleeSems _ (inlineBody_sem oracle calleeSems) (fun Lp B hLp hB env w hr => by
     simp only [inlineBody, FEnv.pull_id]
-    refine Exp.inlineL_safe oracle S Lp hLp _ env w ?_
+    refine Exp.inlineL_safe oracle calleeSems Lp hLp _ env w ?_
     rw [BodyAt.term, Exp.rename_safe]
     exact hB env w hr) L hL
 
 /-- Each inlined body takes no more steps than the original under the meaning and static cost
 environment of the library before it. -/
-theorem inlineBody_steps (oracle : Oracle) (S : FEnv Δi) (costModel : CostModel) (C₀ : CostEnv Δi) {fnSigs : List FSig}
-    {s : FSig} (L : FLib Δi fnSigs) (B : BodyAt fnSigs s) (hb : Hb) (env : Env s.params) (w : World) :
-    ((inlineBody L B).body.exec oracle ((L.sem oracle S).pull (inlineBody L B).fnRen) costModel
-        ((L.cost costModel C₀).pull (inlineBody L B).fnRen) hb env w).steps ≤
-      (B.body.exec oracle ((L.sem oracle S).pull B.fnRen) costModel ((L.cost costModel C₀).pull B.fnRen) hb env w).steps := by
+theorem inlineBody_steps (oracle : Oracle) (calleeSems : FEnv importSigs) (costModel : CostModel) (calleeCosts₀ : CostEnv importSigs) {fnSigs : List FSig}
+    {s : FSig} (L : FLib importSigs fnSigs) (B : BodyAt fnSigs s) (hb : Hb) (env : Env s.params) (w : World) :
+    ((inlineBody L B).body.exec oracle ((L.sem oracle calleeSems).pull (inlineBody L B).fnRen) costModel
+        ((L.cost costModel calleeCosts₀).pull (inlineBody L B).fnRen) hb env w).steps ≤
+      (B.body.exec oracle ((L.sem oracle calleeSems).pull B.fnRen) costModel ((L.cost costModel calleeCosts₀).pull B.fnRen) hb env w).steps := by
   simp only [inlineBody, FEnv.pull_id, CostEnv.pull_id]
   rw [← Exp.rename_exec]
-  exact Exp.inlineL_steps oracle S L costModel C₀ _ hb env w
+  exact Exp.inlineL_steps oracle calleeSems L costModel calleeCosts₀ _ hb env w
 
 end Millipede.Opt

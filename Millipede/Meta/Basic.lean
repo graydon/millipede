@@ -335,7 +335,7 @@ structure ExtInfo where
   params : Array (Name × EPTy)
   noreturn : Bool
   caps : Array (Name × String) := #[]
-  c : Option CExt := none
+  cExt : Option CExt := none
 deriving Repr, Inhabited
 
 /-- A field of a derived struct, with its name, surface type, number `Lens.index` and lens
@@ -553,14 +553,15 @@ def constClosure (start : List Name) (step : Name → MetaM (Bool × Array Name)
     todo := todo ++ next.toList
   return out
 
-/-- The predicates of a contract, which the automatic attempts and `mp_auto` unfold by passing
-them to `grind`. They are the definitions that occur in `e`, or in the body of one found, that are
-not recursive, not reducible and have a `Prop` result, and that are defined in the current file
-or tagged `@[mp_auto]`. A predicate of an imported library such as `Alloc.KeyStack` stays folded,
+/-- The predicates of a contract, which the automatic attempts and `mp_auto` unfold by passing them
+to `grind`. They are the definitions that occur in `e`, or in the body of one found, that are not
+recursive, not reducible and have a `Prop` result, and that are defined in the current file or
+tagged `@[mp_auto]`. A predicate of an imported library such as `Alloc.KeyStack` stays folded,
 because its lemmas are about the folded form. A constant of type `UInt64` or `UInt8` without
-parameters is unfolded wherever it is defined, so that a body that uses it as a literal is proved
-as one that writes the number. Such a constant is found in the terms of the functions that `e`
-mentions and in their contracts, which include their callees' contracts. The option `mp.unfoldPreds false` turns this off. -/
+parameters is unfolded wherever it is defined, so that a body that uses it as a literal is proved as
+one that writes the number. Such a constant is found in the terms of the functions that `e` mentions
+and in their contracts, which include their callees' contracts. The option `mp.unfoldPreds false`
+turns this off. -/
 def contractPreds (e : Expr) : MetaM (Array Name) := do
   unless mp.unfoldPreds.get (← getOptions) do return #[]
   let env ← getEnv

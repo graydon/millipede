@@ -54,7 +54,8 @@ def ofChar? : Option Char → Decoded
   | none => ⟨0, 0⟩
 
 /-- The decoding of the scalar value whose encoding starts at `i` in `B`, as Lean's
-`ByteArray.utf8DecodeChar?` gives it: the value and the length of its encoding, or `Decoded.mk 0 0`. -/
+`ByteArray.utf8DecodeChar?` gives it: the value and the length of its encoding, or `Decoded.mk 0 0`.
+-/
 def decodeSpec (B : ByteArray) (i : Nat) : Decoded :=
   ofChar? (B.utf8DecodeChar? i)
 

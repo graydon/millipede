@@ -26,7 +26,7 @@ table, `FnTable.get?_of_mem` finds each function of a table of distinct names, a
 
 namespace Millipede
 
-variable {fnSigs : List FSig} {S : FEnv fnSigs}
+variable {fnSigs : List FSig} {calleeSems : FEnv fnSigs}
 
 /-- `Exp.isPure` with each callee assumed pure. -/
 def Exp.isPureS : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → Bool
@@ -142,11 +142,11 @@ theorem syms_all_mono {l L L' : List String} (h : (l.all L.contains) = true)
   simp only [List.all_eq_true, List.contains_iff_mem] at h hL ⊢
   exact fun s hs => hL s (h s hs)
 
-/-- `e.NoCalls S ns` when every symbol of `e` is in `L` and no symbol of `L` is in `ns`. -/
-theorem Exp.noCalls_of_sub (hS : S.Silent) {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t)
+/-- `e.NoCalls calleeSems ns` when every symbol of `e` is in `L` and no symbol of `L` is in `ns`. -/
+theorem Exp.noCalls_of_sub (hS : calleeSems.Silent) {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t)
     (ns L : List String)
     (h : (e.syms.all L.contains) = true) (hL : (L.all fun s => !ns.contains s) = true) :
-    e.NoCalls S ns :=
+    e.NoCalls calleeSems ns :=
   e.noCalls_of_syms hS ns (List.all_eq_true.mpr fun s hs =>
     List.all_eq_true.mp hL s (List.contains_iff_mem.mp (List.all_eq_true.mp h s hs)))
 
@@ -259,9 +259,10 @@ theorem FnTable.get?_of_mem (T : FnTable) (h : T.Distinct) (f : FnDef) (hf : f �
 The kernel compares two strings by decoding their bytes, which is slow, so `mp program` proves the
 names of its table distinct from their code points. It spells each name as a list of numbers, and
 the kernel checks that the name is the string of those code points, that each number is the code
-point of a character, and that the keys computed from the lists are pairwise different. The key
-of a string's code points is a function of the string, so different keys make the names distinct. The functions on lists of numbers apply the recursor of `List` directly, which the
-kernel evaluates without the auxiliary terms of structural recursion. -/
+point of a character, and that the keys computed from the lists are pairwise different. The key of a
+string's code points is a function of the string, so different keys make the names distinct. The
+functions on lists of numbers apply the recursor of `List` directly, which the kernel evaluates
+without the auxiliary terms of structural recursion. -/
 
 /-- Whether a number is the code point of a character: below `0x110000` and not a surrogate. -/
 def codeValid (n : Nat) : Bool := n.blt 0xd800 || (Nat.blt 0xdfff n && n.blt 0x110000)

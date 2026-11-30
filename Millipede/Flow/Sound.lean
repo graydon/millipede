@@ -376,7 +376,7 @@ theorem filterMap_snoc {α β : Type} (f : α → Option β) (l : List α) (a : 
 /-- A call that the observer sees, made in two worlds that agree for the observer under oracles
 that agree for the observer, leaves worlds that agree and gives answers that agree where the
 observer sees them. -/
-theorem ask_agree {oracle₁ oracle₂ : Oracle} (hω : OAgree o pol oracle₁ oracle₂) {w₁ w₂ : World}
+theorem ask_agree {oracle₁ oracle₂ : Oracle} (horacle : OAgree o pol oracle₁ oracle₂) {w₁ w₂ : World}
     (hw : WAgree o pol w₁ w₂) (c : Call) (nr : Bool) (hs : lo o (pol.ext c.sym).sink) :
     WAgree o pol (w₁.ask oracle₁ c nr).2 (w₂.ask oracle₂ c nr).2 ∧
     (lo o (pol.ext c.sym).result → (w₁.ask oracle₁ c nr).1.result = (w₂.ask oracle₂ c nr).1.result) ∧
@@ -387,7 +387,7 @@ theorem ask_agree {oracle₁ oracle₂ : Oracle} (hω : OAgree o pol oracle₁ o
   · have h1 : w₁.halted = false := hh.trans h2
     cases nr
     · rw [World.ask_live _ _ h1, World.ask_live _ _ h2]
-      obtain ⟨hr, ho⟩ := hω w₁.events w₂.events c hv hs
+      obtain ⟨hr, ho⟩ := horacle w₁.events w₂.events c hv hs
       refine ⟨⟨rfl, ?_⟩, hr, ho⟩
       have hev : Event.view o pol (c.event (oracle₁.answer w₁.events c)) =
           Event.view o pol (c.event (oracle₂.answer w₂.events c)) := by
@@ -722,7 +722,7 @@ theorem loop_agree {oracle₁ oracle₂ : Oracle} (_hω : OAgree o pol oracle₁
 
 /-- Two runs of an extern call that writes into the program's buffers continue in environments
 and worlds that agree for the observer. -/
-theorem extMut_agree {oracle₁ oracle₂ : Oracle} (hω : OAgree o pol oracle₁ oracle₂)
+theorem extMut_agree {oracle₁ oracle₂ : Oracle} (horacle : OAgree o pol oracle₁ oracle₂)
     {varTypes : List Ty} {Λ Λ' : LEnv L varTypes} {sig : ExtSig} {args : EArgs varTypes sig.params} {ℓ : L}
     (hin : EIn Λ args ℓ) (hl : Lat.le ℓ (pol.ext sig.sym).sink = true)
     (hf : EFill Λ args (Lat.join (pol.ext sig.sym).sink (pol.ext sig.sym).out) Λ Λ')
@@ -739,7 +739,7 @@ theorem extMut_agree {oracle₁ oracle₂ : Oracle} (hω : OAgree o pol oracle�
   by_cases hsk : lo o (pol.ext sig.sym).sink
   · have hc : sig.call args e₁ = sig.call args e₂ := hin.call_eq he (lo_of_le hl hsk)
     rw [hc]
-    obtain ⟨hw', hr, ho⟩ := ask_agree hω hw (sig.call args e₂) sig.noreturn hsk
+    obtain ⟨hw', hr, ho⟩ := ask_agree horacle hw (sig.call args e₂) sig.noreturn hsk
     exact ⟨⟨fun hlab => hr (lo_join.mp hlab).2,
       hf.agree he he fun hlab => ho (lo_join.mp hlab).2⟩, hw'⟩
   · exact ⟨⟨fun hlab => absurd (lo_join.mp hlab).1 hsk,
@@ -750,7 +750,7 @@ theorem extMut_agree {oracle₁ oracle₂ : Oracle} (hω : OAgree o pol oracle�
 that agree for the observer at `o` and under oracles that agree for the observer, either receive
 different values from an endorser at the same position of their endorse logs, or have equal endorse
 logs, results that agree under the derived label and worlds that agree for the observer. -/
-theorem Flows.sound {oracle₁ oracle₂ : Oracle} (hω : OAgree o pol oracle₁ oracle₂)
+theorem Flows.sound {oracle₁ oracle₂ : Oracle} (horacle : OAgree o pol oracle₁ oracle₂)
     {varTypes : List Ty} {t : Ty} {pc : L} {Λ : LEnv L varTypes} {e : Exp [] varTypes t} {r : RL L t}
     (h : Flows pol cap pc Λ e r) :
     ∀ {e₁ e₂ : Env varTypes} {w₁ w₂ : World}, EnvAgree o Λ e₁ e₂ → WAgree o pol w₁ w₂ →
@@ -821,7 +821,7 @@ theorem Flows.sound {oracle₁ oracle₂ : Oracle} (hω : OAgree o pol oracle₁
     by_cases hsk : lo o (pol.ext sig.sym).sink
     · have hc : sig.call args e₁ = sig.call args e₂ := hin.call_eq he (lo_of_le hl hsk)
       rw [hc]
-      obtain ⟨hw', hr, ho⟩ := ask_agree hω hw (sig.call args e₂) sig.noreturn hsk
+      obtain ⟨hw', hr, ho⟩ := ask_agree horacle hw (sig.call args e₂) sig.noreturn hsk
       refine ⟨fun hlab => ?_, hw'⟩
       obtain ⟨_, hlab⟩ := lo_join.mp hlab
       obtain ⟨hres, hout⟩ := lo_join.mp hlab
@@ -833,7 +833,7 @@ theorem Flows.sound {oracle₁ oracle₂ : Oracle} (hω : OAgree o pol oracle₁
   | @extMut _ _ _ _ _ sig args _ _ _ hin hl _ _ hf _ ih =>
     intro e₁ e₂ w₁ w₂ he hw
     simp only [Exp.denote, Exp.elog]
-    obtain ⟨h1, h2⟩ := extMut_agree hω (sig := sig) (args := args) hin hl hf he hw
+    obtain ⟨h1, h2⟩ := extMut_agree horacle (sig := sig) (args := args) hin hl hf he hw
     exact ih h1 h2
   | mk ha =>
     intro e₁ e₂ w₁ w₂ he hw
@@ -912,7 +912,7 @@ theorem Flows.sound {oracle₁ oracle₂ : Oracle} (hω : OAgree o pol oracle₁
   | @loop _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hinit hcr hle hcw _ hc hb hra hrc _ ihc ihb ihk =>
     intro e₁ e₂ w₁ w₂ he hw
     simp only [Exp.denote, Exp.elog]
-    exact (loop_agree hω hinit hcr hle hcw hc hb hra hrc (fun h h' => ihc h h')
+    exact (loop_agree horacle hinit hcr hle hcw hc hb hra hrc (fun h h' => ihc h h')
       (fun h h' => ihb h h') he hw).bind fun ⟨hR', hw'⟩ => ihk ⟨hR'.1, hcw.agree he hR'.2⟩ hw'
   | sub _ hle ih =>
     intro e₁ e₂ w₁ w₂ he hw
@@ -920,14 +920,14 @@ theorem Flows.sound {oracle₁ oracle₂ : Oracle} (hω : OAgree o pol oracle₁
 
 /-- Noninterference when the two runs receive the same values from their endorsers: the results
 agree under the derived label and the worlds agree for the observer. -/
-theorem Flows.ni {oracle₁ oracle₂ : Oracle} (hω : OAgree o pol oracle₁ oracle₂)
+theorem Flows.ni {oracle₁ oracle₂ : Oracle} (horacle : OAgree o pol oracle₁ oracle₂)
     {varTypes : List Ty} {t : Ty} {pc : L} {Λ : LEnv L varTypes} {e : Exp [] varTypes t} {r : RL L t}
     (h : Flows pol cap pc Λ e r) {e₁ e₂ : Env varTypes} {w₁ w₂ : World} (he : EnvAgree o Λ e₁ e₂)
     (hw : WAgree o pol w₁ w₂)
     (hlog : e.elog pol.endorsers oracle₁ e₁ w₁ = e.elog pol.endorsers oracle₂ e₂ w₂) :
     RL.Agree o r (e.denote oracle₁ .nil e₁ w₁).1 (e.denote oracle₂ .nil e₂ w₂).1 ∧
       WAgree o pol (e.denote oracle₁ .nil e₁ w₁).2 (e.denote oracle₂ .nil e₂ w₂).2 := by
-  rcases h.sound hω he hw with hd | ⟨_, hp⟩
+  rcases h.sound horacle he hw with hd | ⟨_, hp⟩
   · exact absurd hlog hd.ne
   · exact hp
 
@@ -936,7 +936,7 @@ theorem Flows.ni {oracle₁ oracle₂ : Oracle} (hω : OAgree o pol oracle₁ or
 /-- The endorse log of a program after `init` and `n` steps. -/
 def _root_.Millipede.Program.elog (E : List String) (p : Program) (oracle : Oracle) : Nat → List Entry
   | 0 => p.init.elog E oracle .nil World.init
-  | n + 1 => Program.elog E p oracle n ++ p.step.elog E oracle (.cons (p.run oracle n).1 .nil) (p.run oracle n).2
+  | n + 1 => Program.elog E p oracle n ++ p.step.elog E oracle (.cons (p.run oracle n).root .nil) (p.run oracle n).world
 
 /-- Noninterference of a program. Given flow derivations for `init`, with no variables, and
 for `step`, with the root labelled `rt`, whose results have labels at most `rt`, two runs under
@@ -947,17 +947,17 @@ theorem _root_.Millipede.Program.flow_sound (p : Program)
     {rt ri rs : RL L p.State} {pc pc' : L}
     (hi : Flows pol cap pc .nil p.init ri) (hri : RL.Le ri rt)
     (hs : Flows pol cap pc' (.cons rt .nil) p.step rs) (hrs : RL.Le rs rt)
-    {oracle₁ oracle₂ : Oracle} (hω : OAgree o pol oracle₁ oracle₂) (n : Nat) :
+    {oracle₁ oracle₂ : Oracle} (horacle : OAgree o pol oracle₁ oracle₂) (n : Nat) :
     Outcome (p.elog pol.endorsers oracle₁ n) (p.elog pol.endorsers oracle₂ n)
-      (RL.Agree o rt (p.run oracle₁ n).1 (p.run oracle₂ n).1 ∧
-        WAgree o pol (p.run oracle₁ n).2 (p.run oracle₂ n).2) := by
+      (RL.Agree o rt (p.run oracle₁ n).root (p.run oracle₂ n).root ∧
+        WAgree o pol (p.run oracle₁ n).world (p.run oracle₂ n).world) := by
   induction n with
   | zero =>
-    exact ((hi.sub hri).sound hω (e₁ := .nil) (e₂ := .nil) trivial (WAgree.refl _))
+    exact ((hi.sub hri).sound horacle (e₁ := .nil) (e₂ := .nil) trivial (WAgree.refl _))
   | succ n ih =>
     exact ih.bind fun ⟨hr, hw⟩ =>
-      (hs.sub hrs).sound hω (e₁ := .cons (p.run oracle₁ n).1 .nil)
-        (e₂ := .cons (p.run oracle₂ n).1 .nil) ⟨hr, trivial⟩ hw
+      (hs.sub hrs).sound horacle (e₁ := .cons (p.run oracle₁ n).root .nil)
+        (e₂ := .cons (p.run oracle₂ n).root .nil) ⟨hr, trivial⟩ hw
 
 /-- Noninterference of a program whose two runs receive the same values from their endorsers: the
 roots agree under `rt` and the traces show the observer the same events. -/
@@ -965,12 +965,12 @@ theorem _root_.Millipede.Program.flow_ni (p : Program)
     {rt ri rs : RL L p.State} {pc pc' : L}
     (hi : Flows pol cap pc .nil p.init ri) (hri : RL.Le ri rt)
     (hs : Flows pol cap pc' (.cons rt .nil) p.step rs) (hrs : RL.Le rs rt)
-    {oracle₁ oracle₂ : Oracle} (hω : OAgree o pol oracle₁ oracle₂) (n : Nat)
+    {oracle₁ oracle₂ : Oracle} (horacle : OAgree o pol oracle₁ oracle₂) (n : Nat)
     (hlog : p.elog pol.endorsers oracle₁ n = p.elog pol.endorsers oracle₂ n) :
-    RL.Agree o rt (p.run oracle₁ n).1 (p.run oracle₂ n).1 ∧
+    RL.Agree o rt (p.run oracle₁ n).root (p.run oracle₂ n).root ∧
       (p.events oracle₁ n).filterMap (Event.view o pol) =
         (p.events oracle₂ n).filterMap (Event.view o pol) := by
-  rcases p.flow_sound hi hri hs hrs hω n with hd | ⟨_, hr, hw⟩
+  rcases p.flow_sound hi hri hs hrs horacle n with hd | ⟨_, hr, hw⟩
   · exact absurd hlog hd.ne
   · exact ⟨hr, hw.2⟩
 

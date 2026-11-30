@@ -368,8 +368,8 @@ mp def bigInit : Big := { count := 0, items := Vector.replicate 32 0 : Big }
 
 -- the program's safety proof cites the step's
 set_option mp.autoSafe true in
-/-- One step reads a case, which is a word `x` and the expected checksum `e`, and exits at the end of
-the input. It updates the root in place and writes `.` when the checksum of the updated root
+/-- One step reads a case, which is a word `x` and the expected checksum `e`, and exits at the end
+of the input. It updates the root in place and writes `.` when the checksum of the updated root
 equals `e` and `X` otherwise. -/
 mp def bigStep (r : &mut Big) : Unit := do
   let b0 := Examples.sysRead 0

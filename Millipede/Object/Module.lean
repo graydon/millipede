@@ -198,10 +198,10 @@ def regionOf (mems : Std.HashMap String Nat) (f : MemForm) : Nat := f.eval fun n
 
 /-- A compiled module: its objects and what the linker and the compiles of other modules read.
 `fobjs` holds one object for each of the module's functions, in order, and `dobj` the module's
-constant buffers, so the linker can leave out the object of a function that nothing calls.
-`mem` is the data region's size as a form in the module that holds the entry, `imports` the signatures it
-was compiled against, `exports` those of its own functions, in order, and `calls` the table names
-of the callees of each of its functions. `opts` names the target and the backend options. -/
+constant buffers, so the linker can leave out the object of a function that nothing calls. `mem` is
+the data region's size as a form in the module that holds the entry, `imports` the signatures it was
+compiled against, `exports` those of its own functions, in order, and `calls` the table names of the
+callees of each of its functions. `opts` names the target and the backend options. -/
 structure Out where
   prog : String
   name : String
@@ -478,10 +478,10 @@ def mapsOf (sigs : Nat → Option Sig) (base : Nat) (rs : Array RegAlloc.Alloc.F
     | some s => #[s.entry]
     | none => #[]) ++ rs.map (·.maps)
 
-/-- The checks of the allocation of the module's functions from `q` to `p` with maps `maps`:
-that each allocated function has code, the check of each function, the frame check, the live
-sets' check against the module's own code, the well-formedness of the functions before and after allocation, the clobber check and the frame
-limit. -/
+/-- The checks of the allocation of the module's functions from `q` to `p` with maps `maps`: that
+each allocated function has code, the check of each function, the frame check, the live sets' check
+against the module's own code, the well-formedness of the functions before and after allocation, the
+clobber check and the frame limit. -/
 def allocOk (T : Tgt) (sigs : Nat → Option Sig) (base : Nat) (q p : List Lin.Fn)
     (maps : Array (Array LocMap)) (lv : LiveSets) : Bool :=
   let V := view base (stubAt sigs (·.frame0)) q
@@ -514,8 +514,9 @@ def frontOk (o : Compile.Options) (sigs : Nat → Option Sig) (base : Nat) (f1 q
   RegAlloc.all2 (fun j fn fn' => (!branchesOn o || RegAlloc.Branch.fnOk fs (base + j) fn fn') &&
     wfFn (arr[·]?) (base + j) fn') 0 f1 q
 
-/-- An allocation of the functions `q` of a module with the classes `cl`: the allocated functions, the maps, the live sets of
-the allocated functions and whether the checks of `allocOk` accept them. -/
+/-- An allocation of the functions `q` of a module with the classes `cl`: the allocated functions,
+the maps, the live sets of the allocated functions and whether the checks of `allocOk` accept them.
+-/
 def attempt (T : Tgt) (o : Compile.Options) (sigs : Nat → Option Sig) (base : Nat)
     (q : List Lin.Fn) (cl : RegAlloc.Alloc.Classes) :
     List Lin.Fn × Array (Array LocMap) × LiveSets × Bool :=
@@ -527,7 +528,8 @@ def attempt (T : Tgt) (o : Compile.Options) (sigs : Nat → Option Sig) (base : 
   let maps := mapsOf sigs base rs
   (p, maps, lv, allocOk T sigs base q p maps lv)
 
-/-- Whether function `fn` starts with a conditional jump, which may be the head of a reactor loop. -/
+/-- Whether function `fn` starts with a conditional jump, which may be the head of a reactor loop.
+-/
 def startsJz (fn : Lin.Fn) : Bool :=
   match fn.code[0]? with
   | some (Lin.Instr.jz _ _) => true
@@ -757,10 +759,10 @@ def emit (T : Tgt) (s : Src) (imps : List Sig) (ps : Passes) (exps : List Sig) :
   pure ((fobjs, dobj), ps.p.map fun fn => (callees fn).map nameAt)
 
 /-- Compiles module `s` for the target `T` under options `o`, with the signatures `sigs` of the
-functions it imports. It runs the backend's passes on the module's functions, selects and
-assembles them into one object for each function and one for the module's buffers, checks the budget of
-each function against the recorded bounds of its callees, records the exports, and assembles the
-entry stubs through which C calls its functions. -/
+functions it imports. It runs the backend's passes on the module's functions, selects and assembles
+them into one object for each function and one for the module's buffers, checks the budget of each
+function against the recorded bounds of its callees, records the exports, and assembles the entry
+stubs through which C calls its functions. -/
 def compile (T : Tgt) (o : Compile.Options) (s : Src) (sigs : String → Option Sig) :
     Except String Out := do
   unless T.guard do throw "module: the backend does not select at these register locations"
@@ -785,8 +787,8 @@ def compile (T : Tgt) (o : Compile.Options) (s : Src) (sigs : String → Option 
 
 /-! ## Linking -/
 
-/-- The stack bound of the linked program in bytes under the frame model `frameModel`: the needs of the
-functions whose frames and callees `fc` gives, at the entry `main`. -/
+/-- The stack bound of the linked program in bytes under the frame model `frameModel`: the needs of
+the functions whose frames and callees `fc` gives, at the entry `main`. -/
 def stackOf (frameModel : FrameModel) (fc : List (Nat × List Nat)) (main : Nat) : Nat :=
   (Lin.needs frameModel (fc.map fun (fr, cs) => (⟨"", fr, cs.map (.call · [] 0), []⟩ : Lin.Fn))).getD main 0
 

@@ -7,12 +7,12 @@ public import Millipede.Compile.LowerLoop
 /-!
 # The memory refinement theorem for `lower`
 
-`lowerM_sound` states that, for every run setting, which fixes the cost model, the oracle and the span of memory the run may touch, the memory lowering of every
-term it accepts simulates the instrumented semantics `Exp.exec`, in every tail mode the term
-conforms to. It starts from a state whose memory represents the environment at each variable's
-address, which is the variable's own storage or the storage a reference binder points to. The Flat
-run then either halts after `exit` in `exec`'s world, or reaches a state with the following
-properties:
+`lowerM_sound` states that, for every run setting, which fixes the cost model, the oracle and the
+span of memory the run may touch, the memory lowering of every term it accepts simulates the
+instrumented semantics `Exp.exec`, in every tail mode the term conforms to. It starts from a state
+whose memory represents the environment at each variable's address, which is the variable's own
+storage or the storage a reference binder points to. The Flat run then either halts after `exit` in
+`exec`'s world, or reaches a state with the following properties:
 
 * the world is exactly `exec`'s, so the events are the same for every oracle;
 * the clock has advanced by exactly `exec`'s step count, so by at most `e.cost` under the setting's cost model;

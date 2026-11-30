@@ -16,9 +16,9 @@ provides the common uses `Slice.fill s v`, `Slice.copy dst src` and `Slice.rever
 writes `Slice.reverse (&mut b.bytes[0...<n])`, and the element type, the bound and `n < 2 ^ 32` are
 inferred at the call.
 
-Every loop is `for i in (0 : usize)...<s.len do …`, so `mp def` discharges the obligations, which are that
-`s[i]` is accessed under `i < s.len` and that the cells of a view below its length are full and
-stay full. The contracts describe cell `k < n` of the result.
+Every loop is `for i in (0 : usize)...<s.len do …`, so `mp def` discharges the obligations, which
+are that `s[i]` is accessed under `i < s.len` and that the cells of a view below its length are full
+and stay full. The contracts describe cell `k < n` of the result.
 - After `fill`, a cell below the length is `some v`, and a cell above it is unchanged.
 - After `copy`, a cell below both lengths holds the cell of `src`, and a cell above is unchanged.
 - After `reverse`, cell `k` below the length holds cell `len-1-k` of the argument, and a cell

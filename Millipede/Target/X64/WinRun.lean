@@ -218,9 +218,9 @@ theorem store_at {m : Memory} {lo N : Nat} {a : UInt64} (hR : Sel.Region m lo N)
 /-! ## Resolved code -/
 
 /-- Code that resolves and is in memory: its instructions' bytes are at `a`. -/
-theorem code_of_seq {m : Memory} {ρ : Asm.Ref → Option UInt64} {a : UInt64} {sis : List SI}
-    (h : Sel.SeqAt (A := arch) m ρ a sis) :
-    ∃ is, Asm.resolveAt arch ρ a sis = some is ∧ m.CodeAt a (is.flatMap encode) := by
+theorem code_of_seq {m : Memory} {refAddr : Asm.Ref → Option UInt64} {a : UInt64} {sis : List SI}
+    (h : Sel.SeqAt (A := arch) m refAddr a sis) :
+    ∃ is, Asm.resolveAt arch refAddr a sis = some is ∧ m.CodeAt a (is.flatMap encode) := by
   obtain ⟨is, code, hr, he, hc⟩ := h
   rw [encodeAll_eq] at he
   cases he
@@ -232,10 +232,10 @@ def leaLen (d : Reg) : Nat := (encode (.lea d (.rip 0))).length
 theorem leaLen_eq (d : Reg) : leaLen d = 7 := by cases d <;> rfl
 
 /-- A resolved `lea` of a reference `r` at `q`, followed by `ys`. -/
-theorem res_lea {ρ : Asm.Ref → Option UInt64} {q : UInt64} {d : Reg} {r : Asm.Ref} {ys : List SI}
-    {is : List Instr} (h : Asm.resolveAt arch ρ q (.lea d r :: ys) = some is) :
-    ∃ T x is', ρ r = some T ∧ q + 7 + sext32 x = T ∧ is = .lea d (.rip x) :: is' ∧
-      Asm.resolveAt arch ρ (q + 7) ys = some is' := by
+theorem res_lea {refAddr : Asm.Ref → Option UInt64} {q : UInt64} {d : Reg} {r : Asm.Ref} {ys : List SI}
+    {is : List Instr} (h : Asm.resolveAt arch refAddr q (.lea d r :: ys) = some is) :
+    ∃ T x is', refAddr r = some T ∧ q + 7 + sext32 x = T ∧ is = .lea d (.rip x) :: is' ∧
+      Asm.resolveAt arch refAddr (q + 7) ys = some is' := by
   obtain ⟨i, is', h₁, h₂, rfl⟩ := Asm.resolveAt_cons_inv h
   simp only [arch, SI.resolve] at h₁
   obtain ⟨T, hT, h₁⟩ := Option.bind_eq_some_iff.mp h₁
@@ -247,10 +247,10 @@ theorem res_lea {ρ : Asm.Ref → Option UInt64} {q : UInt64} {d : Reg} {r : Asm
   simpa [arch, SI.size, e] using h₂
 
 /-- A resolved `jcc` to a reference `r` at `q`, followed by `ys`. -/
-theorem res_jcc {ρ : Asm.Ref → Option UInt64} {q : UInt64} {c : Cond} {r : Asm.Ref} {ys : List SI}
-    {is : List Instr} (h : Asm.resolveAt arch ρ q (.jcc c r :: ys) = some is) :
-    ∃ T x is', ρ r = some T ∧ q + 6 + sext32 x = T ∧ is = .jcc c x :: is' ∧
-      Asm.resolveAt arch ρ (q + 6) ys = some is' := by
+theorem res_jcc {refAddr : Asm.Ref → Option UInt64} {q : UInt64} {c : Cond} {r : Asm.Ref} {ys : List SI}
+    {is : List Instr} (h : Asm.resolveAt arch refAddr q (.jcc c r :: ys) = some is) :
+    ∃ T x is', refAddr r = some T ∧ q + 6 + sext32 x = T ∧ is = .jcc c x :: is' ∧
+      Asm.resolveAt arch refAddr (q + 6) ys = some is' := by
   obtain ⟨i, is', h₁, h₂, rfl⟩ := Asm.resolveAt_cons_inv h
   simp only [arch, SI.resolve] at h₁
   obtain ⟨T, hT, h₁⟩ := Option.bind_eq_some_iff.mp h₁
@@ -261,9 +261,9 @@ theorem res_jcc {ρ : Asm.Ref → Option UInt64} {q : UInt64} {c : Cond} {r : As
 
 /-- Plain instructions, a `jcc` to `r` and plain instructions resolve at `q` to themselves and
 the `jcc` with the displacement that reaches `r`'s address. -/
-theorem res_opsJcc {ρ : Asm.Ref → Option UInt64} {q : UInt64} {xs ys : List Instr} {c : Cond}
-    {r : Asm.Ref} {is : List Instr} (h : Asm.resolveAt arch ρ q (ops xs ++ [.jcc c r] ++ ops ys) = some is) :
-    ∃ T x, ρ r = some T ∧ q + UInt64.ofNat (xs.flatMap encode).length + 6 + sext32 x = T ∧
+theorem res_opsJcc {refAddr : Asm.Ref → Option UInt64} {q : UInt64} {xs ys : List Instr} {c : Cond}
+    {r : Asm.Ref} {is : List Instr} (h : Asm.resolveAt arch refAddr q (ops xs ++ [.jcc c r] ++ ops ys) = some is) :
+    ∃ T x, refAddr r = some T ∧ q + UInt64.ofNat (xs.flatMap encode).length + 6 + sext32 x = T ∧
       is = xs ++ [.jcc c x] ++ ys := by
   rw [List.append_assoc] at h
   obtain ⟨is₁, rfl, h₁⟩ := resolveAt_ops_append xs _ _ _ h
@@ -273,9 +273,9 @@ theorem res_opsJcc {ρ : Asm.Ref → Option UInt64} {q : UInt64} {xs ys : List I
 
 /-- Plain instructions and `callRax back` resolve at `q` to themselves and the `lea` of the
 return address. -/
-theorem res_opsCall {ρ : Asm.Ref → Option UInt64} {q : UInt64} {xs : List Instr} {back : Nat}
-    {is : List Instr} (h : Asm.resolveAt arch ρ q (ops xs ++ callRax back) = some is) :
-    ∃ T x, ρ (.label back) = some T ∧ q + UInt64.ofNat (xs.flatMap encode).length + 7 + sext32 x = T ∧
+theorem res_opsCall {refAddr : Asm.Ref → Option UInt64} {q : UInt64} {xs : List Instr} {back : Nat}
+    {is : List Instr} (h : Asm.resolveAt arch refAddr q (ops xs ++ callRax back) = some is) :
+    ∃ T x, refAddr (.label back) = some T ∧ q + UInt64.ofNat (xs.flatMap encode).length + 7 + sext32 x = T ∧
       is = xs ++ [.lea .r11 (.rip x), .push .r11, .push .rax, .ret] := by
   obtain ⟨is₁, rfl, h₁⟩ := resolveAt_ops_append xs _ _ _ h
   obtain ⟨T, x, is₂, hT, hx, rfl, h₂⟩ := res_lea h₁
@@ -298,11 +298,11 @@ def entryC : List Instr :=
 
 /-- The entry of the routine at `a` resolves to its instructions, with the address `D` of
 `mp_win_end`, the target `T₅` of the jump to block 5 and the return address `T₀`, block 0. -/
-theorem res_entry {ρ : Asm.Ref → Option UInt64} {a : UInt64} {is : List Instr}
-    (h : Asm.resolveAt arch ρ a (sysFn {}).entry = some is) :
-    ∃ D T₅ T₀ xD x₅ x₀, ρ (.sym endSym) = some D ∧ a + 32 + sext32 xD = D ∧
-      ρ (.label 5) = some T₅ ∧ a + 59 + sext32 x₅ = T₅ ∧
-      ρ (.label 0) = some T₀ ∧ a + 110 + sext32 x₀ = T₀ ∧
+theorem res_entry {refAddr : Asm.Ref → Option UInt64} {a : UInt64} {is : List Instr}
+    (h : Asm.resolveAt arch refAddr a (sysFn {}).entry = some is) :
+    ∃ D T₅ T₀ xD x₅ x₀, refAddr (.sym endSym) = some D ∧ a + 32 + sext32 xD = D ∧
+      refAddr (.label 5) = some T₅ ∧ a + 59 + sext32 x₅ = T₅ ∧
+      refAddr (.label 0) = some T₀ ∧ a + 110 + sext32 x₀ = T₀ ∧
       is = entryA ++ [.lea .rbx (.rip xD)] ++ entryB ++ [.jcc .e x₅] ++ entryC ++
         [.load .rax (slotMem {} 1), .lea .r11 (.rip x₀), .push .r11, .push .rax, .ret] := by
   simp only [sysFn, callSlot, callRax, ops, List.append_assoc, List.cons_append, List.nil_append] at h

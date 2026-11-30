@@ -132,7 +132,8 @@ theorem sumTo_cost (costModel : CostModel) (n : Nat) :
   have h : (Ty.pair .u64 .unit).words = 1 := by decide
   simp [sumTo, Exp.cost, Prim.cost, h, Hb.atomW, Hb.mkW, Hb.of, Hb.up]
 
-/-- The run-time exit: `let mut acc := 0; for i in 0...<100 do (if acc ≥ 20 then break); acc := acc + i` stops at `21`. -/
+/-- The run-time exit:
+`let mut acc := 0; for i in 0...<100 do (if acc ≥ 20 then break); acc := acc + i` stops at `21`. -/
 def sumWhile : Exp [] [] .u64 :=
   .loop0 100 (.lit 0) (bin .ult v1 (.lit 20))
     (.let_ (.prim .wordToU64 (.cons v0 .nil)) (bin .add v2 v0))
@@ -239,7 +240,7 @@ def helloEvents (oracle : Oracle) : List Event :=
   [ ⟨"write", [1], [hiBytes], (oracle.answer [] ⟨"write", [1], [hiBytes], []⟩).result, []⟩,
     ⟨"exit", [0], [], 0, []⟩ ]
 
-theorem hello_run0 (oracle : Oracle) : (hello.run oracle 0).2 = ⟨helloEvents oracle, true⟩ := by
+theorem hello_run0 (oracle : Oracle) : (hello.run oracle 0).world = ⟨helloEvents oracle, true⟩ := by
   simp [hello, Program.run, Exp.denote, World.call, World.init, ExtSig.call, ExtSig.write,
     ExtSig.exit, EArgs.words, EArgs.bytesIn, EArgs.outCaps, Atom.denote, Buf.denote, Call.event, fitOut,
     helloEvents]
@@ -322,7 +323,7 @@ def bumpProg : Program where
   step := bumpX.call (.mut (.var .here) .nil) (.atom v1)
 
 example : bumpProg.wf = true := by decide
-theorem bumpProg_run (oracle : Oracle) : (bumpProg.run oracle 3).1 = (⟨3, 10⟩ : Pt) := rfl
+theorem bumpProg_run (oracle : Oracle) : (bumpProg.run oracle 3).root = (⟨3, 10⟩ : Pt) := rfl
 /-- The footprint is the 16-byte root, the 16-byte reference and the two locals `x` and `x'` of
 `bumpX`. -/
 example : bumpProg.footprint = 16 + 16 + 8 + 8 := by decide

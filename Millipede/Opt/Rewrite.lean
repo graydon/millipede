@@ -11,9 +11,9 @@ public import Millipede.Opt.Subst
 `Exp.bu f e` rewrites every subterm of `e` bottom-up, the children of a node first, callee bodies
 included, and then `f` at the node. A local rule is a `Pass` whose laws hold at every node, and
 `Pass.bu R` is the pass that applies it everywhere. `Exp.bu` rewrites terms over any list of callee
-signatures, and it does not enter a callee named by its signature, whose body is not in the term. Its laws follow from `R`'s by one induction,
-since a node whose children have the same denotations and at most their obligations has the same
-denotation and at most its obligations.
+signatures, and it does not enter a callee named by its signature, whose body is not in the term.
+Its laws follow from `R`'s by one induction, since a node whose children have the same denotations
+and at most their obligations has the same denotation and at most its obligations.
 
 ## Theorem map
 
@@ -26,8 +26,8 @@ namespace Millipede.Opt
 open Millipede
 
 /-- Rewrites bottom-up with `f`. -/
-def _root_.Millipede.Exp.bu {Φ : List FSig} (f : ∀ {varTypes : List Ty} {t : Ty}, Exp Φ varTypes t → Exp Φ varTypes t) :
-    {varTypes : List Ty} → {t : Ty} → Exp Φ varTypes t → Exp Φ varTypes t
+def _root_.Millipede.Exp.bu {fnSigs : List FSig} (f : ∀ {varTypes : List Ty} {t : Ty}, Exp fnSigs varTypes t → Exp fnSigs varTypes t) :
+    {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → Exp fnSigs varTypes t
   | _, _, .atom a => f (.atom a)
   | _, _, .let_ e₁ e₂ => f (.let_ (e₁.bu f) (e₂.bu f))
   | _, _, .ite c e₁ e₂ => f (.ite c (e₁.bu f) (e₂.bu f))
@@ -53,14 +53,14 @@ def _root_.Millipede.Exp.bu {Φ : List FSig} (f : ∀ {varTypes : List Ty} {t : 
   | _, _, .callRef m args k => f (.callRef m args (k.bu f))
 
 section
-variable {Φ : List FSig} {S : FEnv Φ} (oracle : Oracle) (f : ∀ {varTypes : List Ty} {t : Ty}, Exp Φ varTypes t → Exp Φ varTypes t)
-  (hf : ∀ {varTypes : List Ty} {t : Ty} (e : Exp Φ varTypes t) (env : Env varTypes) (w : World),
-    (f e).denote oracle S env w = e.denote oracle S env w)
+variable {fnSigs : List FSig} {calleeSems : FEnv fnSigs} (oracle : Oracle) (f : ∀ {varTypes : List Ty} {t : Ty}, Exp fnSigs varTypes t → Exp fnSigs varTypes t)
+  (hf : ∀ {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) (env : Env varTypes) (w : World),
+    (f e).denote oracle calleeSems env w = e.denote oracle calleeSems env w)
 
 include hf in
 /-- A rule that keeps the denotation at every node keeps it when applied everywhere. -/
-theorem bu_denote_of {varTypes : List Ty} {t : Ty} (e : Exp Φ varTypes t) :
-    ∀ (env : Env varTypes) (w : World), (e.bu f).denote oracle S env w = e.denote oracle S env w := by
+theorem bu_denote_of {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) :
+    ∀ (env : Env varTypes) (w : World), (e.bu f).denote oracle calleeSems env w = e.denote oracle calleeSems env w := by
   induction e <;> intro env w
   all_goals rw [Exp.bu, hf]
   all_goals simp only [Exp.denote, *]
@@ -69,9 +69,9 @@ include hf in
 /-- A rule that keeps the denotation and the obligations at every node keeps them when applied
 everywhere. -/
 theorem bu_safe_of
-    (hs : ∀ {varTypes : List Ty} {t : Ty} (e : Exp Φ varTypes t) (env : Env varTypes) (w : World),
-      e.safe oracle S env w → (f e).safe oracle S env w) {varTypes : List Ty} {t : Ty} (e : Exp Φ varTypes t) :
-    ∀ (env : Env varTypes) (w : World), e.safe oracle S env w → (e.bu f).safe oracle S env w := by
+    (hs : ∀ {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) (env : Env varTypes) (w : World),
+      e.safe oracle calleeSems env w → (f e).safe oracle calleeSems env w) {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) :
+    ∀ (env : Env varTypes) (w : World), e.safe oracle calleeSems env w → (e.bu f).safe oracle calleeSems env w := by
   induction e <;> intro env w h
   all_goals rw [Exp.bu]
   all_goals apply hs

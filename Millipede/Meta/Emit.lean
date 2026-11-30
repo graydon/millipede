@@ -19,17 +19,17 @@ public meta import Millipede.Top.Modules
 
 The driver refuses to compile a program without a proof of its safety `p.safe`.
 
-`#mp_compile p "out"` compiles the program `p` for x64 Linux when `p` has a proof
-`p.safe : p.Safe`, and writes the executable file `out` and the ledger `out.ledger.txt`, as
-`lake exe mpc` does. It is a command that can be used in any file and from `lake env lean FILE`.
-With a third argument, as in `#mp_compile p "out" "arm64-linux"`, it compiles for the target of
-that name, which may also be `"x64-windows"`, `"arm64-macos"` or `"rv64-linux"`,
-and an unknown name is refused before anything is written. A program proved safe only for one
-width of a size, by `p.safe64` or `p.safe32`, is compiled only for targets of that width, and for
-another target the refusal names the chain of `requires` that narrows it. Without `p.safe` it refuses and names
-the missing theorem, and for an `mp program` also the obligations of `init` and `step` or the
-invariant goals that are open. `set_option mp.opt.<pass> false`, for the passes `inline`, `fold`,
-`dce` and `strength`, switches a Core pass off. Every pass is on by default.
+`#mp_compile p "out"` compiles the program `p` for x64 Linux when `p` has a proof `p.safe : p.Safe`,
+and writes the executable file `out` and the ledger `out.ledger.txt`, as `lake exe mpc` does. It is
+a command that can be used in any file and from `lake env lean FILE`. With a third argument, as in
+`#mp_compile p "out" "arm64-linux"`, it compiles for the target of that name, which may also be
+`"x64-windows"`, `"arm64-macos"` or `"rv64-linux"`, and an unknown name is refused before anything
+is written. A program proved safe only for one width of a size, by `p.safe64` or `p.safe32`, is
+compiled only for targets of that width, and for another target the refusal names the chain of
+`requires` that narrows it. Without `p.safe` it refuses and names the missing theorem, and for an
+`mp program` also the obligations of `init` and `step` or the invariant goals that are open.
+`set_option mp.opt.<pass> false`, for the passes `inline`, `fold`, `dce` and `strength`, switches a
+Core pass off. Every pass is on by default.
 
 `#mp_emit p "file"` runs the frontend on a program with a proof `p.safe` and writes its unit file
 for every target, which `lake exe mpc file -o out` compiles to the bytes and the ledger that
@@ -39,23 +39,23 @@ program that the frontend refuses for a target. The options `mp.opt.<pass>` act 
 `#mp_compile`, and the unit holds the program optimised by the passes left on and by
 each shorter prefix of them, which are the fallbacks the backend tries.
 
-`#mp_emit_modules p "dir"` writes the program's module units to the directory `dir`, one file
-for each Lean module that declares a function of the program and one for the program's own
-module, with the list `modules.txt` of the modules in the order of compilation. A function belongs
-to the module that declares it, and a function of the table named `n$…` or `n#h`, an instance or
-one of several lowerings of `n`, to the module of `n`.
-A unit holds, besides the functions the program calls, every closed `mp def` of its module whose
-parameters are values and whose obligations are proved, so that a program that starts to call
-one does not change the unit. The program's `init` is left out unless a function calls it. `scripts/modules.sh` compiles the units with `mpc --module`, each
-against the signature files of the modules it calls into, and links the objects with
-`mpc --link`. It refuses a program as
-`#mp_emit` does. It writes the units of each target that module compilation supports to a
-directory named by the target, and they hold the program after the Core passes at that target's
-cost model.
+`#mp_emit_modules p "dir"` writes the program's module units to the directory `dir`, one file for
+each Lean module that declares a function of the program and one for the program's own module, with
+the list `modules.txt` of the modules in the order of compilation. A function belongs to the module
+that declares it, and a function of the table named `n$…` or `n#h`, an instance or one of several
+lowerings of `n`, to the module of `n`. A unit holds, besides the functions the program calls, every
+closed `mp def` of its module whose parameters are values and whose obligations are proved, so that
+a program that starts to call one does not change the unit. The program's `init` is left out unless
+a function calls it. `scripts/modules.sh` compiles the units with `mpc --module`, each against the
+signature files of the modules it calls into, and links the objects with `mpc --link`. It refuses a
+program as `#mp_emit` does. It writes the units of each target that module compilation supports to a
+directory named by the target, and they hold the program after the Core passes at that target's cost
+model.
 
 `mp_entry% "name" "description" p` is the driver's entry of `Examples.registry` for `p`, with the
-same refusal. It holds `p.safe` and the program's table of named functions. `mp program` makes the table of a program without generic parameters, and the entry
-makes it for a program constant that has none, such as an instance of a generic `mp program`.
+same refusal. It holds `p.safe` and the program's table of named functions. `mp program` makes the
+table of a program without generic parameters, and the entry makes it for a program constant that
+has none, such as an instance of a generic `mp program`.
 
 The kernel checks the proof when the entry is built. `p.safe` must have the type `p.Safe`, and
 its axioms must pass the classifier of `#audit`, so a `p.safe` that is incomplete, or has
@@ -120,10 +120,10 @@ unsafe def evalNamesUnsafe (e : Expr) : TermElabM (List String) :=
 @[implemented_by evalNamesUnsafe]
 opaque evalNames (e : Expr) : TermElabM (List String)
 
-/-- The entry `mk nl` of program `p`, where `nl` are the callees that the Core inliner leaves called:
-each function the program reaches that a function of another module calls and that is not declared
-`inline`. A function belongs to the module that declares it, an instance `g$…` to the module of `g`,
-and the program's `init` and `step` to the program's module. -/
+/-- The entry `mk nl` of program `p`, where `nl` are the callees that the Core inliner leaves
+called: each function the program reaches that a function of another module calls and that is not
+declared `inline`. A function belongs to the module that declares it, an instance `g$…` to the
+module of `g`, and the program's `init` and `step` to the program's module. -/
 def withNoInline (p : Name) (mk : List String → Expr) : TermElabM Expr := do
   let env ← getEnv
   let P := Lean.mkConst p

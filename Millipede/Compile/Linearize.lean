@@ -24,9 +24,9 @@ generated code.
 The table lists callees before their callers, so calls go to smaller indices and there is no
 recursion. `main` comes last, with frame `fp.frame` and code `⟦fp.main⟧ ++ [jmp self]`, and the
 program has the data region `[0, M)`. A Flat program that finishes stutters, and so does its Lin
-image, on the self-jump. `Stmt.callBytes frameModel s` is the stack measure at the Flat level, the maximum
-over call paths of the declared frames in bytes under `frameModel`, and the Lin static stack bound equals
-it exactly.
+image, on the self-jump. `Stmt.callBytes frameModel s` is the stack measure at the Flat level, the
+maximum over call paths of the declared frames in bytes under `frameModel`, and the Lin static stack
+bound equals it exactly.
 
 See doc/design/compiler.md.
 -/
@@ -88,8 +88,9 @@ def linearize (fp : Flat.Prog) (M : Nat) : Prog := linearizeTab (Flat.hoist fp) 
 theorem linearizeTab_hoist (fp : Flat.Prog) (M : Nat) :
     linearizeTab (Flat.hoist fp) M = linearize fp M := rfl
 
-/-- The stack measure at the Flat level, in bytes under `frameModel`, of the deepest chain of calls inside
-`s`, where each call counts its declared frame and a call of a C function its declared stack. -/
+/-- The stack measure at the Flat level, in bytes under `frameModel`, of the deepest chain of calls
+inside `s`, where each call counts its declared frame and a call of a C function its declared stack.
+-/
 def Stmt.callBytes (frameModel : FrameModel) : Stmt → Nat
   | .seq a b => max (Stmt.callBytes frameModel a) (Stmt.callBytes frameModel b)
   | .ite _ t e => max (Stmt.callBytes frameModel t) (Stmt.callBytes frameModel e)

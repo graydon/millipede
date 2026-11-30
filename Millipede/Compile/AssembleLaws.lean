@@ -71,18 +71,18 @@ theorem toNat_add_ofNat {b : UInt64} {n : Nat} (h : b.toNat + n < 2 ^ 64) :
 
 /-! ## Resolution and encoding -/
 
-theorem resolveAt_cons_some {A : Arch} {ρ : Ref → Option UInt64}
+theorem resolveAt_cons_some {A : Arch} {refAddr : Ref → Option UInt64}
     {a : UInt64} {i : A.SInstr} {is : List A.SInstr} {i' : A.isa.Instr}
-    {is' : List A.isa.Instr} (h₁ : A.resolve ρ a i = some i')
-    (h₂ : resolveAt A ρ (a + UInt64.ofNat (A.size i)) is = some is') :
-    resolveAt A ρ a (i :: is) = some (i' :: is') := by
+    {is' : List A.isa.Instr} (h₁ : A.resolve refAddr a i = some i')
+    (h₂ : resolveAt A refAddr (a + UInt64.ofNat (A.size i)) is = some is') :
+    resolveAt A refAddr a (i :: is) = some (i' :: is') := by
   simp only [resolveAt, h₁, h₂]
 
-theorem resolveAt_cons_inv {A : Arch} {ρ : Ref → Option UInt64}
+theorem resolveAt_cons_inv {A : Arch} {refAddr : Ref → Option UInt64}
     {a : UInt64} {i : A.SInstr} {is : List A.SInstr} {ins : List A.isa.Instr}
-    (h : resolveAt A ρ a (i :: is) = some ins) :
-    ∃ i' is', A.resolve ρ a i = some i' ∧
-      resolveAt A ρ (a + UInt64.ofNat (A.size i)) is = some is' ∧ ins = i' :: is' := by
+    (h : resolveAt A refAddr a (i :: is) = some ins) :
+    ∃ i' is', A.resolve refAddr a i = some i' ∧
+      resolveAt A refAddr (a + UInt64.ofNat (A.size i)) is = some is' ∧ ins = i' :: is' := by
   simp only [resolveAt] at h
   split at h
   · rename_i i' is' h₁ h₂
@@ -146,14 +146,14 @@ end
 
 section
 variable (symTab : String → Option UInt64) (base : UInt64) (N : Nat)
-  (ρ : Ref → Option UInt64) (lab : Nat → Option Nat)
+  (refAddr : Ref → Option UInt64) (lab : Nat → Option Nat)
 
 /-- The facts that the assembler's resolution of local labels shares with the Asm resolution.
 Labels that the assembler knows at section offset `t` resolve to `base + t`, symbols resolve by
 `symTab`, and the section of `N` bytes from `base` does not wrap around the address space. -/
 structure Agree : Prop where
-  sym : ∀ s, ρ (.sym s) = symTab s
-  label : ∀ l t, lab l = some t → ρ (.label l) = some (base + UInt64.ofNat t) ∧ t ≤ N
+  sym : ∀ s, refAddr (.sym s) = symTab s
+  label : ∀ l t, lab l = some t → refAddr (.label l) = some (base + UInt64.ofNat t) ∧ t ≤ N
   wrap : base.toNat + N < 2 ^ 64
 end
 
@@ -162,13 +162,13 @@ structure Assembler.Laws {A : Arch} (asm : Assembler A) : Prop where
   isa : A.isa.Laws
   size : ∀ lab off si bs rs, asm.asmSI lab off si = .ok (bs, rs) → bs.length = A.size si
   sec : ∀ lab off si bs rs, asm.asmSI lab off si = .ok (bs, rs) → ∀ r ∈ rs, r.sec = textSec
-  resolve_size : ∀ ρ a si i e, A.resolve ρ a si = some i → A.isa.encode i = some e →
+  resolve_size : ∀ refAddr a si i e, A.resolve refAddr a si = some i → A.isa.encode i = some e →
     e.length = A.size si
-  spec : ∀ {symTab base N ρ lab}, Agree symTab base N ρ lab → ∀ {off si bs rs},
+  spec : ∀ {symTab base N refAddr lab}, Agree symTab base N refAddr lab → ∀ {off si bs rs},
     asm.asmSI lab off si = .ok (bs, rs) → ∀ (pre post : List UInt8) {X : List UInt8},
     pre.length = off → off + A.size si ≤ N →
     applyRelocs symTab base textSec rs (pre ++ bs ++ post) = some X →
-    ∃ i e, A.resolve ρ (base + UInt64.ofNat off) si = some i ∧ A.isa.encode i = some e ∧
+    ∃ i e, A.resolve refAddr (base + UInt64.ofNat off) si = some i ∧ A.isa.encode i = some e ∧
       X = pre ++ e ++ post
 
 variable {A : Arch} {asm : Assembler A}
@@ -233,12 +233,12 @@ theorem asmFns_relocs (hl : asm.Laws) {ex : List String} : ∀ (fs : List (Fn A)
 
 /-- After its relocations, the bytes of a sequence are its resolved code, encoded. -/
 theorem asmSeq_spec (hl : asm.Laws) {symTab : String → Option UInt64} {base : UInt64} {N : Nat}
-    {ρ : Ref → Option UInt64} {lab : Nat → Option Nat} (hA : Agree symTab base N ρ lab) :
+    {refAddr : Ref → Option UInt64} {lab : Nat → Option Nat} (hA : Agree symTab base N refAddr lab) :
     ∀ (is : List A.SInstr) (off : Nat) (bs : List UInt8) (rs : List Reloc),
       asmSeq asm lab off is = .ok (bs, rs) → ∀ (pre post : List UInt8) (X : List UInt8),
       pre.length = off → off + bs.length ≤ N →
       applyRelocs symTab base textSec rs (pre ++ bs ++ post) = some X →
-      ∃ ins code, resolveAt A ρ (base + UInt64.ofNat off) is = some ins ∧
+      ∃ ins code, resolveAt A refAddr (base + UInt64.ofNat off) is = some ins ∧
         encodeAll A.isa ins = some code ∧ X = pre ++ code ++ post
   | [], off, bs, rs, h, pre, post, X, _, _, hX => by
     cases h
@@ -262,9 +262,9 @@ theorem asmSeq_spec (hl : asm.Laws) {symTab : String → Option UInt64} {base : 
     exact resolveAt_cons_some hi' (by rw [ha]; exact hins')
 
 /-- Resolved code has the layout's size, instruction by instruction. -/
-theorem resolveAt_size (hl : asm.Laws) {ρ : Ref → Option UInt64} :
+theorem resolveAt_size (hl : asm.Laws) {refAddr : Ref → Option UInt64} :
     ∀ (is : List A.SInstr) (a : UInt64) (ins : List A.isa.Instr) (code : List UInt8),
-      resolveAt A ρ a is = some ins → encodeAll A.isa ins = some code →
+      resolveAt A refAddr a is = some ins → encodeAll A.isa ins = some code →
       code.length = seqSize A is ∧ ins.length = is.length
   | [], _, ins, code, h, hc => by cases h; cases hc; exact ⟨rfl, rfl⟩
   | i :: is, a, ins, code, h, hc => by
@@ -276,9 +276,9 @@ theorem resolveAt_size (hl : asm.Laws) {ρ : Ref → Option UInt64} :
 
 /-- The code of the first `k` resolved instructions has the size of the first `k` symbolic
 ones, and instruction `k` follows it. -/
-theorem resolveAt_split (hl : asm.Laws) {ρ : Ref → Option UInt64} :
+theorem resolveAt_split (hl : asm.Laws) {refAddr : Ref → Option UInt64} :
     ∀ (is : List A.SInstr) (a : UInt64) (ins : List A.isa.Instr) (code : List UInt8),
-      resolveAt A ρ a is = some ins → encodeAll A.isa ins = some code →
+      resolveAt A refAddr a is = some ins → encodeAll A.isa ins = some code →
       ∀ k (hk : k < ins.length), ∃ pre e post, A.isa.encode ins[k] = some e ∧
         code = pre ++ e ++ post ∧ pre.length = seqSize A (is.take k)
   | [], _, ins, code, h, _, k, hk => by cases h; simp at hk

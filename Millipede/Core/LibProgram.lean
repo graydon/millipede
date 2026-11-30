@@ -13,12 +13,12 @@ signatures `fnSigs` of a library `lib : FLib [] fnSigs`, and they run under the 
 `lib.sem oracle .nil`, so a call reads its callee's meaning from the library and never carries the
 callee's body.
 
-The closed program `p.closed` replaces each call by name with a call that carries its callee's
-body. A `Closure fnSigs` holds one closed body per member of `fnSigs`, and `FLib.closure` builds it from the
-library, each body closed under the closures of the bodies before it. The closed program runs as
-the library program does, by `LibProgram.closed_run`, and it is `Safe` when the library program
-is, by `LibProgram.closed_safe`, so the compiler of closed programs compiles a library program
-through `p.closed`.
+The closed program `p.closed` replaces each call by name with a call that carries its callee's body.
+A `Closure fnSigs` holds one closed body per member of `fnSigs`, and `FLib.closure` builds it from
+the library, each body closed under the closures of the bodies before it. The closed program runs as
+the library program does, by `LibProgram.closed_run`, and it is `Safe` when the library program is,
+by `LibProgram.closed_safe`, so the compiler of closed programs compiles a library program through
+`p.closed`.
 
 ## Theorem map
 
@@ -202,22 +202,22 @@ def closed (p : LibProgram) : Program where
   init := p.init.close p.lib.closure
   step := p.step.close p.lib.closure
 
-/-- The root and the world after `init` and `n` steps, under oracle `oracle`, with every call read from
-the meaning of the library. -/
-def run (p : LibProgram) (oracle : Oracle) : Nat → p.State.carrier × World
-  | 0 => p.init.denote oracle (p.lib.sem oracle .nil) .nil World.init
+/-- The root and the world after `init` and `n` steps, under oracle `oracle`, with every call read
+from the meaning of the library. -/
+def run (p : LibProgram) (oracle : Oracle) : Nat → RunState p.State
+  | 0 => .ofPair (p.init.denote oracle (p.lib.sem oracle .nil) .nil World.init)
   | n + 1 =>
     let s := p.run oracle n
-    p.step.denote oracle (p.lib.sem oracle .nil) (.cons s.1 .nil) s.2
+    .ofPair (p.step.denote oracle (p.lib.sem oracle .nil) (.cons s.root .nil) s.world)
 
 /-- The event trace after `init` and `n` steps. -/
-def events (p : LibProgram) (oracle : Oracle) (n : Nat) : List Event := (p.run oracle n).2.events
+def events (p : LibProgram) (oracle : Oracle) (n : Nat) : List Event := (p.run oracle n).world.events
 
 /-- Evidence: the library's bodies meet their obligations under their preconditions, and `init` and
 every step meet theirs, for every oracle. -/
 def Safe (p : LibProgram) : Prop :=
   ∀ oracle : Oracle, p.lib.Safe oracle .nil ∧ p.init.safe oracle (p.lib.sem oracle .nil) .nil World.init ∧
-    ∀ n, p.step.safe oracle (p.lib.sem oracle .nil) (.cons (p.run oracle n).1 .nil) (p.run oracle n).2
+    ∀ n, p.step.safe oracle (p.lib.sem oracle .nil) (.cons (p.run oracle n).root .nil) (p.run oracle n).world
 
 /-- The closed program runs as the library program does. -/
 theorem closed_run (p : LibProgram) (oracle : Oracle) (n : Nat) : p.closed.run oracle n = p.run oracle n := by

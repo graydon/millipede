@@ -33,11 +33,11 @@ This file defines the fast checker and the call sites and states no theorem. `Ex
 
 namespace Millipede
 
-variable {fnSigs : List FSig} {S : FEnv fnSigs}
+variable {fnSigs : List FSig} {calleeSems : FEnv fnSigs}
 
 /-- The fast checker's state of one binder. It is a `BS` in which the flag `writable` is replaced by
-`writeDepth`, the depth of the deepest block in which the binder may be written. This is data, which the
-fast checker computes with. -/
+`writeDepth`, the depth of the deepest block in which the binder may be written. This is data, which
+the fast checker computes with. -/
 structure FB where
   /-- how the binder holds its value: owned, `&` or `&mut` -/
   mode : Mode
@@ -348,120 +348,129 @@ def RArgs.viewFlags {varTypes : List Ty} (vw : List Bool) : {ps os : List Ty} �
   | _, _, .shr p as => p.wholeViewV vw :: as.viewFlags vw
   | _, _, .mut p as => p.wholeViewV vw :: as.viewFlags vw
 
-/-- The fast checker. It returns the state after `e` and a depth `d` such that `e` changed
-nothing but the `moved` flags of the first `d` binders, or `none` on a violation. -/
-def Exp.chk : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → Nat → St → Option (St × Nat)
-  | _, _, .atom a, cur, st => (a.useF cur st).map (·, a.dep)
+/-- What the fast checker returns for a term it accepts: the fast state after the term and a depth
+such that the term changed nothing but the `moved` flags of that many binders, counted from the
+innermost. This is data. -/
+structure ChkOut where
+  /-- the fast state after the term -/
+  state : St
+  /-- the number of innermost binders whose `moved` flags the term may have changed -/
+  depth : Nat
+
+/-- The fast checker. It returns the state after `e` and a depth such that `e` changed nothing but
+the `moved` flags of that many binders, or `none` on a violation. -/
+def Exp.chk : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → Nat → St → Option ChkOut
+  | _, _, .atom a, cur, st => (a.useF cur st).map (ChkOut.mk · a.dep)
   | _, _, @Exp.let_ _ _ s _ e₁ e₂, cur, st => do
-    let (s₁, d₁) ← e₁.chk (cur + 1) st
-    let (s₂, d₂) ← e₂.chk cur (St.cons (FB.fresh cur .own s.linear) s₁)
+    let ⟨s₁, d₁⟩ ← e₁.chk (cur + 1) st
+    let ⟨s₂, d₂⟩ ← e₂.chk cur (St.cons (FB.fresh cur .own s.linear) s₁)
     let s₃ ← fPop s₂
-    some (s₃, max d₁ (d₂ - 1))
+    some ⟨s₃, max d₁ (d₂ - 1)⟩
   | _, _, .ite c e₁ e₂, cur, st => do
     let st ← c.useF cur st
-    let (s₁, d₁) ← e₁.chk cur st
-    let (s₂, d₂) ← e₂.chk cur st
+    let ⟨s₁, d₁⟩ ← e₁.chk cur st
+    let ⟨s₂, d₂⟩ ← e₂.chk cur st
     let d := max d₁ d₂
-    if topEq d s₁ 0 s₂ 0 then some (s₁, max c.dep d) else none
-  | _, _, .prim _ args, cur, st => (args.useF cur st).map (·, args.dep)
-  | _, _, .callB _ _ args, cur, st => (args.useF cur st).map (·, args.dep)
-  | _, _, .ok a, cur, st => (a.useF cur st).map (·, a.dep)
-  | _, _, .err a, cur, st => (a.useF cur st).map (·, a.dep)
+    if topEq d s₁ 0 s₂ 0 then some ⟨s₁, max c.dep d⟩ else none
+  | _, _, .prim _ args, cur, st => (args.useF cur st).map (ChkOut.mk · args.dep)
+  | _, _, .callB _ _ args, cur, st => (args.useF cur st).map (ChkOut.mk · args.dep)
+  | _, _, .ok a, cur, st => (a.useF cur st).map (ChkOut.mk · a.dep)
+  | _, _, .err a, cur, st => (a.useF cur st).map (ChkOut.mk · a.dep)
   | _, _, @Exp.match_ _ _ ε α _ s eE eO, cur, st => do
     let st ← s.useF cur st
-    let (sE, dE) ← eE.chk cur (St.cons (FB.fresh cur .own ε.linear) st)
-    let (sO, dO) ← eO.chk cur (St.cons (FB.fresh cur .own α.linear) st)
+    let ⟨sE, dE⟩ ← eE.chk cur (St.cons (FB.fresh cur .own ε.linear) st)
+    let ⟨sO, dO⟩ ← eO.chk cur (St.cons (FB.fresh cur .own α.linear) st)
     let sE ← fPop sE
     let sO ← fPop sO
     let d := max dE dO - 1
-    if topEq d sE 0 sO 0 then some (sE, max s.dep d) else none
+    if topEq d sE 0 sO 0 then some ⟨sE, max s.dep d⟩ else none
   | _, _, .ext _ args, cur, st =>
-    if args.noOut then (args.useF cur st).map (·, args.dep) else none
+    if args.noOut then (args.useF cur st).map (ChkOut.mk · args.dep) else none
   | _, _, .extMut _ args k, cur, st => do
     let st ← args.useF cur st
-    let (sk, dk) ← k.chk cur (St.cons (FB.fresh cur .own false) st)
+    let ⟨sk, dk⟩ ← k.chk cur (St.cons (FB.fresh cur .own false) st)
     let sk ← fPop sk
-    some (sk, max args.dep (dk - 1))
-  | _, _, .mk _ args, cur, st => (args.useF cur st).map (·, args.dep)
+    some ⟨sk, max args.dep (dk - 1)⟩
+  | _, _, .mk _ args, cur, st => (args.useF cur st).map (ChkOut.mk · args.dep)
   | _, _, .read (t := t) p, cur, st =>
-    if t.linear then none else (p.accessF cur st .read).map (·, p.dep)
+    if t.linear then none else (p.accessF cur st .read).map (ChkOut.mk · p.dep)
   | _, _, .assign (t := t) p a k, cur, st =>
     if t.linear || p.wholeViewF st then none else do
     let st ← a.useF cur st
     let st ← p.accessF cur st .write
-    let (sk, dk) ← k.chk cur st
-    some (sk, max (max a.dep p.dep) dk)
+    let ⟨sk, dk⟩ ← k.chk cur st
+    some ⟨sk, max (max a.dep p.dep) dk⟩
   | _, _, @Exp.case _ _ _ pt qt _ s _ eP eQ, cur, st => do
     let st ← s.useF cur st
-    let (sP, dP) ← eP.chk cur (St.cons (FB.fresh cur .own pt.linear) st)
-    let (sQ, dQ) ← eQ.chk cur (St.cons (FB.fresh cur .own qt.linear) st)
+    let ⟨sP, dP⟩ ← eP.chk cur (St.cons (FB.fresh cur .own pt.linear) st)
+    let ⟨sQ, dQ⟩ ← eQ.chk cur (St.cons (FB.fresh cur .own qt.linear) st)
     let sP ← fPop sP
     let sQ ← fPop sQ
     let d := max dP dQ - 1
-    if topEq d sP 0 sQ 0 then some (sP, max s.dep d) else none
+    if topEq d sP 0 sQ 0 then some ⟨sP, max s.dep d⟩ else none
   | _, _, .put p i a k, cur, st =>
     if p.wholeViewF st then none else do
     let st ← i.useF cur st
     let st ← a.useF cur st
     let st ← p.accessF cur st .write
-    let (sk, dk) ← k.chk cur st
-    some (sk, max (max i.dep (max a.dep p.dep)) dk)
+    let ⟨sk, dk⟩ ← k.chk cur st
+    some ⟨sk, max (max i.dep (max a.dep p.dep)) dk⟩
   | _, _, .take (t := t) (dflt := _) p i k, cur, st =>
     if p.wholeViewF st then none else do
     let st ← i.useF cur st
     let st ← p.accessF cur st .write
-    let (sk, dk) ← k.chk cur (St.cons (FB.fresh cur .own t.linear) st)
+    let ⟨sk, dk⟩ ← k.chk cur (St.cons (FB.fresh cur .own t.linear) st)
     let sk ← fPop sk
-    some (sk, max (max i.dep p.dep) (dk - 1))
+    some ⟨sk, max (max i.dep p.dep) (dk - 1)⟩
   | _, _, .borrowShr (t := t) (u := u) p body k, cur, st => do
     let st₀ ← p.accessF cur st .read
-    let (sb, db) ← body.chk (cur + 1) (St.cons { FB.fresh (cur + 1) .shr t.linear with
+    let ⟨sb, db⟩ ← body.chk (cur + 1) (St.cons { FB.fresh (cur + 1) .shr t.linear with
       view := p.wholeViewF st } (fAddLoan st₀ p.root ⟨false, p.path⟩))
     let sb ← fPop sb
-    let (sk, dk) ← k.chk cur (St.cons (FB.fresh cur .own u.linear) (fExit (db - 1) 0 st₀ sb))
+    let ⟨sk, dk⟩ ← k.chk cur (St.cons (FB.fresh cur .own u.linear) (fExit (db - 1) 0 st₀ sb))
     let sk ← fPop sk
-    some (sk, max (max p.dep (db - 1)) (dk - 1))
+    some ⟨sk, max (max p.dep (db - 1)) (dk - 1)⟩
   | _, _, .borrowMut (t := t) (u := u) p body k, cur, st => do
     let st₀ ← p.accessF cur st .write
-    let (sb, db) ← body.chk (cur + 1) (St.cons { FB.fresh (cur + 1) .mut t.linear with
+    let ⟨sb, db⟩ ← body.chk (cur + 1) (St.cons { FB.fresh (cur + 1) .mut t.linear with
       view := p.wholeViewF st } (fAddLoan st₀ p.root ⟨true, p.path⟩))
     let sb ← fPop sb
-    let (sk, dk) ← k.chk cur (St.cons (FB.fresh cur .own u.linear) (fExit (db - 1) 0 st₀ sb))
+    let ⟨sk, dk⟩ ← k.chk cur (St.cons (FB.fresh cur .own u.linear) (fExit (db - 1) 0 st₀ sb))
     let sk ← fPop sk
-    some (sk, max (max p.dep (db - 1)) (dk - 1))
+    some ⟨sk, max (max p.dep (db - 1)) (dk - 1)⟩
   | _, _, .callRefB (r := r) _ _ _ args k, cur, st => do
     let st₁ ← args.useF cur st
-    let (sk, dk) ← k.chk cur (St.cons (FB.fresh cur .own r.linear) (fExit args.dep 0 st st₁))
+    let ⟨sk, dk⟩ ← k.chk cur (St.cons (FB.fresh cur .own r.linear) (fExit args.dep 0 st st₁))
     let sk ← fPop sk
-    some (sk, max args.dep (dk - 1))
-  | _, _, .call _ args, cur, st => (args.useF cur st).map (·, args.dep)
+    some ⟨sk, max args.dep (dk - 1)⟩
+  | _, _, .call _ args, cur, st => (args.useF cur st).map (ChkOut.mk · args.dep)
   | _, _, .callRef (r := r) _ args k, cur, st => do
     let st₁ ← args.useF cur st
-    let (sk, dk) ← k.chk cur (St.cons (FB.fresh cur .own r.linear) (fExit args.dep 0 st st₁))
+    let ⟨sk, dk⟩ ← k.chk cur (St.cons (FB.fresh cur .own r.linear) (fExit args.dep 0 st st₁))
     let sk ← fPop sk
-    some (sk, max args.dep (dk - 1))
-  | _, _, .guard g, cur, st => (g.useF cur st).map (·, g.dep)
+    some ⟨sk, max args.dep (dk - 1)⟩
+  | _, _, .guard g, cur, st => (g.useF cur st).map (ChkOut.mk · g.dep)
   | _, _, @Exp.loop _ _ _ s _ _ cs init c body k, cur, st =>
     if !cs.distinct then none else do
     let st ← init.useF cur st
     let st ← cs.useF cur st
     let ci := St.cons (FB.fresh cur .own false) (St.cons (FB.fresh cur .own s.linear) st)
-    let (sc, dc) ← c.chk (cur + 1) ci
+    let ⟨sc, dc⟩ ← c.chk (cur + 1) ci
     let bi := St.cons (FB.fresh (cur + 1) .own false) (St.cons (FB.fresh (cur + 1) .own s.linear)
       (cs.carryF (cur + 1) false st))
-    let (sb, db) ← body.chk (cur + 1) bi
+    let ⟨sb, db⟩ ← body.chk (cur + 1) bi
     let d := max (db - 2) cs.dep
     if topEq dc sc 0 ci 0 && topEq d sb 2 (cs.carryF (cur + 1) true st) 0 &&
         (sb.get 1).all FB.done then
-      let (sk, dk) ← k.chk cur (St.cons (FB.fresh cur .own s.linear) st)
+      let ⟨sk, dk⟩ ← k.chk cur (St.cons (FB.fresh cur .own s.linear) st)
       let sk ← fPop sk
-      some (sk, max init.dep (dk - 1))
+      some ⟨sk, max init.dep (dk - 1)⟩
     else none
 
 /-- The fast checker on a function body, which must leave every parameter `done`. -/
 def Exp.chkBody {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) (st : St) : Bool :=
   match e.chk 0 st with
-  | some (s, _) => s.all FB.done
+  | some ⟨s, _⟩ => s.all FB.done
   | none => false
 
 /-- The fast checker on a term, with the binders of its context owned. -/

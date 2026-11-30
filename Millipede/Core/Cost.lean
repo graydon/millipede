@@ -8,27 +8,28 @@ public import Millipede.Extern.SysCost
 /-!
 # Cost
 
-A `CostModel costModel` holds one constant per construct. It is a variable in every theorem, and each
-backend supplies its own model and proves that its code stays within it. `Exp.cost costModel hb e` is a
-static bound computed from the syntax, in which a conditional is bounded by the larger of its
-branches and a loop by `n` full iterations. `Exp.exec oracle S costModel C hb e env w` is an instrumented semantics,
-which computes the value and the world independently of `denote` and counts the steps of the path
-actually taken, charging each construct as it runs. `Exp.exec_sound` proves that, for every
-oracle, environment and world, `exec` agrees with `denote` and takes at most `cost` steps.
+A `CostModel costModel` holds one constant per construct. It is a variable in every theorem, and
+each backend supplies its own model and proves that its code stays within it.
+`Exp.cost costModel hb e` is a static bound computed from the syntax, in which a conditional is
+bounded by the larger of its branches and a loop by `n` full iterations.
+`Exp.exec oracle S costModel C hb e env w` is an instrumented semantics, which computes the value
+and the world independently of `denote` and counts the steps of the path actually taken, charging
+each construct as it runs. `Exp.exec_sound` proves that, for every oracle, environment and world,
+`exec` agrees with `denote` and takes at most `cost` steps.
 
-A construct that copies a value pays `costModel.word` for each 64-bit word of it on top of its constant.
-This applies to the result of an atom or a constructor, a call's arguments and result, a place
-read or write, the scrutinee of a `match` or `case`, whose payload is copied into the arm, and a
-loop's accumulator. Each place selector pays `costModel.place`, each memory operation pays `costModel.mem`, and an
-extern call pays `costModel.ext` for the code that makes it. The kernel's work for the call is the
-declared cost `costModel.sys`, a function of the call's event, which the top-level step bound adds to the
-program's own steps.
+A construct that copies a value pays `costModel.word` for each 64-bit word of it on top of its
+constant. This applies to the result of an atom or a constructor, a call's arguments and result, a
+place read or write, the scrutinee of a `match` or `case`, whose payload is copied into the arm, and
+a loop's accumulator. Each place selector pays `costModel.place`, each memory operation pays
+`costModel.mem`, and an extern call pays `costModel.ext` for the code that makes it. The kernel's
+work for the call is the declared cost `costModel.sys`, a function of the call's event, which the
+top-level step bound adds to the program's own steps.
 
-Nothing is charged for a value that is not copied. A conditional's arms write their values where
-the conditional's value goes, so the join itself is free. A reference is the place's address,
-or two addresses for a pair of places, so a borrow pays `costModel.ref` and its address computation, and a
-call passes each `&` or `&mut` argument for `costModel.ref` and its selectors. The body of a borrow or of
-a call with references writes its result where the continuation's variable lives.
+Nothing is charged for a value that is not copied. A conditional's arms write their values where the
+conditional's value goes, so the join itself is free. A reference is the place's address, or two
+addresses for a pair of places, so a borrow pays `costModel.ref` and its address computation, and a
+call passes each `&` or `&mut` argument for `costModel.ref` and its selectors. The body of a borrow
+or of a call with references writes its result where the continuation's variable lives.
 
 The mode `hb : Hb` says how the value of a term reaches its consumer. A function with `&mut`
 parameters returns their final values with its result, a mutable borrow's body returns the
@@ -48,7 +49,7 @@ iteration by iteration. `Program.stepSteps_le_stepCost` and the compiler's cost 
 
 namespace Millipede
 
-variable {fnSigs : List FSig} {S : FEnv fnSigs} {C : CostEnv fnSigs}
+variable {fnSigs : List FSig} {calleeSems : FEnv fnSigs} {calleeCosts : CostEnv fnSigs}
 
 /-- One cost constant per construct, which prices each step of the instrumented semantics. This is
 data, and each backend supplies its own model. -/
@@ -205,42 +206,42 @@ def Exp.tailVar : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t �
   | _, _, _, _ => false
 
 /-- The static step bound of a term, computed from syntax. A call by name is charged its callee's
-bound in the cost environment `C`. -/
-def Exp.cost (costModel : CostModel) (C : CostEnv fnSigs) : {varTypes : List Ty} → {t : Ty} → Hb → Exp fnSigs varTypes t → Nat
+bound in the cost environment `calleeCosts`. -/
+def Exp.cost (costModel : CostModel) (calleeCosts : CostEnv fnSigs) : {varTypes : List Ty} → {t : Ty} → Hb → Exp fnSigs varTypes t → Nat
   | _, _, hb, .atom (t := t) _ => costModel.atom + hb.atomW t * costModel.word
-  | _, _, hb, .let_ e₁ e₂ => costModel.let_ + e₁.cost costModel C .copy + e₂.cost costModel C hb.up
-  | _, _, hb, .ite _ e₁ e₂ => costModel.ite + max (e₁.cost costModel C hb) (e₂.cost costModel C hb)
+  | _, _, hb, .let_ e₁ e₂ => costModel.let_ + e₁.cost costModel calleeCosts .copy + e₂.cost costModel calleeCosts hb.up
+  | _, _, hb, .ite _ e₁ e₂ => costModel.ite + max (e₁.cost costModel calleeCosts hb) (e₂.cost costModel calleeCosts hb)
   | _, _, _, .prim p _ => p.cost costModel
   | _, _, _, .callB (ps := ps) (r := r) _ body _ =>
-    costModel.call + (ctxWords ps + r.words) * costModel.word + body.cost costModel C .copy
+    costModel.call + (ctxWords ps + r.words) * costModel.word + body.cost costModel calleeCosts .copy
   | _, _, _, .ok (ε := ε) (α := α) _ => costModel.ctor + (Ty.result ε α).words * costModel.word
   | _, _, _, .err (ε := ε) (α := α) _ => costModel.ctor + (Ty.result ε α).words * costModel.word
   | _, _, hb, .match_ (ε := ε) (α := α) _ eE eO =>
-    costModel.match_ + (Ty.result ε α).words * costModel.word + max (eE.cost costModel C hb.up) (eO.cost costModel C hb.up)
+    costModel.match_ + (Ty.result ε α).words * costModel.word + max (eE.cost costModel calleeCosts hb.up) (eO.cost costModel calleeCosts hb.up)
   | _, _, _, .ext _ args => costModel.ext + args.cost costModel
-  | _, _, hb, .extMut _ args k => costModel.ext + args.cost costModel + k.cost costModel C hb.up
+  | _, _, hb, .extMut _ args k => costModel.ext + args.cost costModel + k.cost costModel calleeCosts hb.up
   | _, _, hb, .mk (ps := ps) (t := t) _ _ => costModel.ctor + hb.mkW ps t * costModel.word
   | _, _, _, .read (t := t) p => costModel.mem + p.depth * costModel.place + t.words * costModel.word
-  | _, _, hb, .assign (t := t) p _ k => costModel.mem + p.depth * costModel.place + t.words * costModel.word + k.cost costModel C hb
+  | _, _, hb, .assign (t := t) p _ k => costModel.mem + p.depth * costModel.place + t.words * costModel.word + k.cost costModel calleeCosts hb
   | _, _, hb, .case (t := t) _ _ eP eQ =>
-    costModel.match_ + t.words * costModel.word + max (eP.cost costModel C hb.up) (eQ.cost costModel C hb.up)
+    costModel.match_ + t.words * costModel.word + max (eP.cost costModel calleeCosts hb.up) (eQ.cost costModel calleeCosts hb.up)
   | _, _, hb, .put (t := t) p _ _ k =>
-    costModel.mem + (p.depth + 1) * costModel.place + t.words * costModel.word + k.cost costModel C hb
+    costModel.mem + (p.depth + 1) * costModel.place + t.words * costModel.word + k.cost costModel calleeCosts hb
   | _, _, hb, .take (t := t) (dflt := _) p _ k =>
-    costModel.mem + (p.depth + 1) * costModel.place + t.words * costModel.word + k.cost costModel C hb.up
+    costModel.mem + (p.depth + 1) * costModel.place + t.words * costModel.word + k.cost costModel calleeCosts hb.up
   | _, _, hb, .borrowShr p body k =>
-    costModel.ref + p.depth * costModel.place + body.cost costModel C .copy + k.cost costModel C hb.up
+    costModel.ref + p.depth * costModel.place + body.cost costModel calleeCosts .copy + k.cost costModel calleeCosts hb.up
   | _, _, hb, .borrowMut p body k =>
-    costModel.ref + p.depth * costModel.place + body.cost costModel C .split + k.cost costModel C hb.up
+    costModel.ref + p.depth * costModel.place + body.cost costModel calleeCosts .split + k.cost costModel calleeCosts hb.up
   | _, _, hb, .callRefB (os := os) _ _ body args k =>
-    costModel.call + args.cost costModel + body.cost costModel C (Hb.of !os.isEmpty) + k.cost costModel C hb.up
-  | _, _, _, .call (ps := ps) (r := r) m _ => costModel.call + (ctxWords ps + r.words) * costModel.word + C.get m
-  | _, _, hb, .callRef m args k => costModel.call + args.cost costModel + C.get m + k.cost costModel C hb.up
+    costModel.call + args.cost costModel + body.cost costModel calleeCosts (Hb.of !os.isEmpty) + k.cost costModel calleeCosts hb.up
+  | _, _, _, .call (ps := ps) (r := r) m _ => costModel.call + (ctxWords ps + r.words) * costModel.word + calleeCosts.get m
+  | _, _, hb, .callRef m args k => costModel.call + args.cost costModel + calleeCosts.get m + k.cost costModel calleeCosts hb.up
   | _, _, _, .guard g => costModel.mem + g.depth * costModel.place
   | _, _, hb, .loop (ts := ts) (s := s) n _ _ c body k =>
     costModel.loop + s.words * costModel.word +
-      n * (costModel.iter + s.words * costModel.word + c.cost costModel C .copy + body.cost costModel C (Hb.of !ts.isEmpty)) +
-      k.cost costModel C hb.up
+      n * (costModel.iter + s.words * costModel.word + c.cost costModel calleeCosts .copy + body.cost costModel calleeCosts (Hb.of !ts.isEmpty)) +
+      k.cost costModel calleeCosts hb.up
 
 /-- The result of an instrumented run, which is the value, the world with its events, and the
 number of steps taken. This is data, which `Exp.exec` returns. -/
@@ -268,8 +269,8 @@ theorem Out.agrees_iff {α : Type} (out : Out α) (reference : α × World) (bou
       out.val = reference.1 ∧ out.world = reference.2 ∧ out.steps ≤ bound :=
   ⟨fun h => ⟨h.val, h.world, h.stepsLe⟩, fun h => ⟨h.1, h.2.1, h.2.2⟩⟩
 
-/-- The instrumented loop driver, which charges `costModel.iter` for each iteration started. It recurses
-structurally on `n`. -/
+/-- The instrumented loop driver, which charges `costModel.iter` for each iteration started. It
+recurses structurally on `n`. -/
 def loopExec {σ : Type} (costModel : CostModel) (cond : UInt64 → σ → World → Out Bool)
     (body : UInt64 → σ → World → Out σ) : Nat → Nat → σ → World → Out σ
   | 0, _, acc, w => ⟨acc, w, 0⟩
@@ -283,22 +284,22 @@ def loopExec {σ : Type} (costModel : CostModel) (cond : UInt64 → σ → World
       ⟨r.val, r.world, costModel.iter + c.steps + b.steps + r.steps⟩
 
 /-- The instrumented semantics, which returns the value, the world and the steps of the path
-actually taken. A call by name takes its value from the function environment `S` and is charged
-its callee's bound in the cost environment `C`. -/
-def Exp.exec (oracle : Oracle) (S : FEnv fnSigs) (costModel : CostModel) (C : CostEnv fnSigs) :
+actually taken. A call by name takes its value from the function environment `calleeSems` and is
+charged its callee's bound in the cost environment `calleeCosts`. -/
+def Exp.exec (oracle : Oracle) (calleeSems : FEnv fnSigs) (costModel : CostModel) (calleeCosts : CostEnv fnSigs) :
     {varTypes : List Ty} → {t : Ty} → Hb → Exp fnSigs varTypes t → Env varTypes → World → Out t.carrier
   | _, _, hb, .atom (t := t) a, env, w => ⟨a.denote env, w, costModel.atom + hb.atomW t * costModel.word⟩
   | _, _, hb, .let_ e₁ e₂, env, w =>
-    let r₁ := e₁.exec oracle S costModel C .copy env w
-    let r₂ := e₂.exec oracle S costModel C hb.up (.cons r₁.val env) r₁.world
+    let r₁ := e₁.exec oracle calleeSems costModel calleeCosts .copy env w
+    let r₂ := e₂.exec oracle calleeSems costModel calleeCosts hb.up (.cons r₁.val env) r₁.world
     ⟨r₂.val, r₂.world, costModel.let_ + r₁.steps + r₂.steps⟩
   | _, _, hb, .ite c e₁ e₂, env, w =>
     match (c.denote env : Bool) with
-    | true => let r := e₁.exec oracle S costModel C hb env w; ⟨r.val, r.world, costModel.ite + r.steps⟩
-    | false => let r := e₂.exec oracle S costModel C hb env w; ⟨r.val, r.world, costModel.ite + r.steps⟩
+    | true => let r := e₁.exec oracle calleeSems costModel calleeCosts hb env w; ⟨r.val, r.world, costModel.ite + r.steps⟩
+    | false => let r := e₂.exec oracle calleeSems costModel calleeCosts hb env w; ⟨r.val, r.world, costModel.ite + r.steps⟩
   | _, _, _, .prim p args, env, w => ⟨p.denote (args.denote env), w, p.cost costModel⟩
   | _, _, _, .callB (ps := ps) (r := rt) _ body args, env, w =>
-    let r := body.exec oracle S costModel C .copy (args.denote env) w
+    let r := body.exec oracle calleeSems costModel calleeCosts .copy (args.denote env) w
     ⟨r.val, r.world, costModel.call + (ctxWords ps + rt.words) * costModel.word + r.steps⟩
   | _, _, _, .ok (ε := ε) (α := α) a, env, w =>
     ⟨Except.ok (a.denote env), w, costModel.ctor + (Ty.result ε α).words * costModel.word⟩
@@ -306,16 +307,16 @@ def Exp.exec (oracle : Oracle) (S : FEnv fnSigs) (costModel : CostModel) (C : Co
     ⟨Except.error (a.denote env), w, costModel.ctor + (Ty.result ε α).words * costModel.word⟩
   | _, _, hb, @Exp.match_ _ _ ε α _ s eE eO, env, w =>
     match (s.denote env : Except ε.carrier α.carrier) with
-    | .error e => let r := eE.exec oracle S costModel C hb.up (.cons e env) w
+    | .error e => let r := eE.exec oracle calleeSems costModel calleeCosts hb.up (.cons e env) w
       ⟨r.val, r.world, costModel.match_ + (Ty.result ε α).words * costModel.word + r.steps⟩
-    | .ok a => let r := eO.exec oracle S costModel C hb.up (.cons a env) w
+    | .ok a => let r := eO.exec oracle calleeSems costModel calleeCosts hb.up (.cons a env) w
       ⟨r.val, r.world, costModel.match_ + (Ty.result ε α).words * costModel.word + r.steps⟩
   | _, _, _, .ext sig args, env, w =>
     let r := w.call oracle (sig.call args env) sig.noreturn
     ⟨r.1, r.2, costModel.ext + args.cost costModel⟩
   | _, _, hb, .extMut sig args k, env, w =>
     let r := w.ask oracle (sig.call args env) sig.noreturn
-    let rk := k.exec oracle S costModel C hb.up (.cons r.1.result
+    let rk := k.exec oracle calleeSems costModel calleeCosts hb.up (.cons r.1.result
       (args.fill env env (fitOut (sig.call args env).outCaps r.1.bytesOut))) r.2
     ⟨rk.val, rk.world, costModel.ext + args.cost costModel + rk.steps⟩
   | _, _, hb, .mk (ps := ps) (t := t) c args, env, w =>
@@ -323,54 +324,55 @@ def Exp.exec (oracle : Oracle) (S : FEnv fnSigs) (costModel : CostModel) (C : Co
   | _, _, _, .read (t := t) p, env, w =>
     ⟨p.get env, w, costModel.mem + p.depth * costModel.place + t.words * costModel.word⟩
   | _, _, hb, .assign (t := t) p a k, env, w =>
-    let r := k.exec oracle S costModel C hb (p.set env (a.denote env)) w
+    let r := k.exec oracle calleeSems costModel calleeCosts hb (p.set env (a.denote env)) w
     ⟨r.val, r.world, costModel.mem + p.depth * costModel.place + t.words * costModel.word + r.steps⟩
   | _, _, hb, .case (t := t) s sp eP eQ, env, w =>
     match sp.split (s.denote env) with
-    | .inl x => let r := eP.exec oracle S costModel C hb.up (.cons x env) w
+    | .inl x => let r := eP.exec oracle calleeSems costModel calleeCosts hb.up (.cons x env) w
       ⟨r.val, r.world, costModel.match_ + t.words * costModel.word + r.steps⟩
-    | .inr y => let r := eQ.exec oracle S costModel C hb.up (.cons y env) w
+    | .inr y => let r := eQ.exec oracle calleeSems costModel calleeCosts hb.up (.cons y env) w
       ⟨r.val, r.world, costModel.match_ + t.words * costModel.word + r.steps⟩
   | _, _, hb, .put (t := t) p i a k, env, w =>
-    let r := k.exec oracle S costModel C hb
+    let r := k.exec oracle calleeSems costModel calleeCosts hb
       (p.set env (Slots.setCell (p.get env) (i.denote env).toNat (some (a.denote env)))) w
     ⟨r.val, r.world, costModel.mem + (p.depth + 1) * costModel.place + t.words * costModel.word + r.steps⟩
   | _, _, hb, .take (t := t) (dflt := _) p i k, env, w =>
-    let r := k.exec oracle S costModel C hb.up (.cons (((p.get env : Slots _ _).cell (i.denote env).toNat).getD default)
+    let r := k.exec oracle calleeSems costModel calleeCosts hb.up (.cons (((p.get env : Slots _ _).cell (i.denote env).toNat).getD default)
       (p.set env (Slots.setCell (p.get env) (i.denote env).toNat none))) w
     ⟨r.val, r.world, costModel.mem + (p.depth + 1) * costModel.place + t.words * costModel.word + r.steps⟩
   | _, _, hb, .borrowShr p body k, env, w =>
-    let rb := body.exec oracle S costModel C .copy (.cons (p.get env) env) w
-    let rk := k.exec oracle S costModel C hb.up (.cons rb.val env) rb.world
+    let rb := body.exec oracle calleeSems costModel calleeCosts .copy (.cons (p.get env) env) w
+    let rk := k.exec oracle calleeSems costModel calleeCosts hb.up (.cons rb.val env) rb.world
     ⟨rk.val, rk.world, costModel.ref + p.depth * costModel.place + rb.steps + rk.steps⟩
   | _, _, hb, .borrowMut p body k, env, w =>
-    let rb := body.exec oracle S costModel C .split (.cons (p.get env) env) w
-    let rk := k.exec oracle S costModel C hb.up (.cons rb.val.1 (p.set env rb.val.2)) rb.world
+    let rb := body.exec oracle calleeSems costModel calleeCosts .split (.cons (p.get env) env) w
+    let rk := k.exec oracle calleeSems costModel calleeCosts hb.up (.cons rb.val.1 (p.set env rb.val.2)) rb.world
     ⟨rk.val, rk.world, costModel.ref + p.depth * costModel.place + rb.steps + rk.steps⟩
   | _, _, hb, .callRefB (os := os) _ _ body args k, env, w =>
-    let rb := body.exec oracle S costModel C (Hb.of !os.isEmpty) (args.denote env) w
-    let rk := k.exec oracle S costModel C hb.up (.cons rb.val.1 (args.writeBack env rb.val.2)) rb.world
+    let rb := body.exec oracle calleeSems costModel calleeCosts (Hb.of !os.isEmpty) (args.denote env) w
+    let rk := k.exec oracle calleeSems costModel calleeCosts hb.up (.cons rb.val.1 (args.writeBack env rb.val.2)) rb.world
     ⟨rk.val, rk.world, costModel.call + args.cost costModel + rb.steps + rk.steps⟩
   | _, _, _, .call (ps := ps) (r := rt) m args, env, w =>
-    let r := S.get m (args.denote env) w
-    ⟨r.1, r.2, costModel.call + (ctxWords ps + rt.words) * costModel.word + C.get m⟩
+    let r := calleeSems.get m (args.denote env) w
+    ⟨r.1, r.2, costModel.call + (ctxWords ps + rt.words) * costModel.word + calleeCosts.get m⟩
   | _, _, hb, .callRef m args k, env, w =>
-    let rb := S.get m (args.denote env) w
-    let rk := k.exec oracle S costModel C hb.up (.cons rb.1.1 (args.writeBack env rb.1.2)) rb.2
-    ⟨rk.val, rk.world, costModel.call + args.cost costModel + C.get m + rk.steps⟩
+    let rb := calleeSems.get m (args.denote env) w
+    let rk := k.exec oracle calleeSems costModel calleeCosts hb.up (.cons rb.1.1 (args.writeBack env rb.1.2)) rb.2
+    ⟨rk.val, rk.world, costModel.call + args.cost costModel + calleeCosts.get m + rk.steps⟩
   | _, _, _, .guard g, env, w =>
     ⟨if g.denote env then .ok () else .error (), w, costModel.mem + g.depth * costModel.place⟩
   | _, _, hb, .loop (ts := ts) (s := s) n cs init c body k, env, w =>
     let r := loopExec { costModel with iter := costModel.iter + s.words * costModel.word }
-      (fun i st w => c.exec oracle S costModel C .copy (.cons i (.cons st.1 (cs.set env st.2))) w)
-      (fun i st w => body.exec oracle S costModel C (Hb.of !ts.isEmpty) (.cons i (.cons st.1 (cs.set env st.2))) w)
+      (fun i st w => c.exec oracle calleeSems costModel calleeCosts .copy (.cons i (.cons st.1 (cs.set env st.2))) w)
+      (fun i st w => body.exec oracle calleeSems costModel calleeCosts (Hb.of !ts.isEmpty) (.cons i (.cons st.1 (cs.set env st.2))) w)
       n 0 (init.denote env, cs.get env) w
-    let rk := k.exec oracle S costModel C hb.up (.cons r.val.1 (cs.set env r.val.2)) r.world
+    let rk := k.exec oracle calleeSems costModel calleeCosts hb.up (.cons r.val.1 (cs.set env r.val.2)) r.world
     ⟨rk.val, rk.world, costModel.loop + s.words * costModel.word + r.steps + rk.steps⟩
 
 /-- The instrumented loop driver agrees with the value semantics' driver when each condition and
-body run does: it computes the same accumulator and world, and takes at most `costModel.iter + kc + kb`
-steps for each of the `n` iterations. The proof is by induction on `n`. -/
+body run does: it computes the same accumulator and world, and takes at most
+`costModel.iter + kc + kb` steps for each of the `n` iterations. The proof is by induction on `n`.
+-/
 theorem loopExec_sound {σ : Type} (costModel : CostModel)
     (condE : UInt64 → σ → World → Out Bool) (bodyE : UInt64 → σ → World → Out σ)
     (condD : UInt64 → σ → World → Bool × World) (bodyD : UInt64 → σ → World → σ × World)
@@ -389,13 +391,14 @@ theorem loopExec_sound {σ : Type} (costModel : CostModel)
       (bodyE (UInt64.ofNat i) acc (condE (UInt64.ofNat i) acc w).world).world
     grind [loopExec, loopDenote]
 
-/-- The cost bound is sound. For every oracle `oracle`, cost model `costModel`, mode, environment and world, the
-instrumented semantics computes exactly the value and the world of `denote`, and so the same
-events, and takes at most `e.cost costModel C hb` steps. The proof is by induction on the term. A `match`
-splits on the scrutinee, and a loop compares the two loop drivers by `loopExec_sound`. -/
+/-- The cost bound is sound. For every oracle `oracle`, cost model `costModel`, mode, environment
+and world, the instrumented semantics computes exactly the value and the world of `denote`, and so
+the same events, and takes at most `e.cost costModel calleeCosts hb` steps. The proof is by
+induction on the term. A `match` splits on the scrutinee, and a loop compares the two loop drivers
+by `loopExec_sound`. -/
 theorem Exp.exec_sound (oracle : Oracle) (costModel : CostModel) {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) :
     ∀ (hb : Hb) (env : Env varTypes) (w : World),
-      (e.exec oracle S costModel C hb env w).Agrees (e.denote oracle S env w) (e.cost costModel C hb) := by
+      (e.exec oracle calleeSems costModel calleeCosts hb env w).Agrees (e.denote oracle calleeSems env w) (e.cost costModel calleeCosts hb) := by
   -- the proof works with the three conjuncts of `Out.Agrees`
   induction e <;> intro hb env w <;> simp only [Out.agrees_iff] at *
   case match_ s eE eO ihE ihO =>
@@ -403,11 +406,11 @@ theorem Exp.exec_sound (oracle : Oracle) (costModel : CostModel) {varTypes : Lis
       simp only [Exp.exec, Exp.denote, Exp.cost, hs', Except.elim_error, Except.elim_ok] <;> grind
   case loop ts s u n cs init c body k ihc ihb ihk =>
     obtain ⟨hv, hw, hs⟩ := loopExec_sound { costModel with iter := costModel.iter + s.words * costModel.word }
-      (fun i st => c.exec oracle S costModel C .copy (.cons i (.cons st.1 (cs.set env st.2))))
-      (fun i st => body.exec oracle S costModel C (Hb.of !ts.isEmpty) (.cons i (.cons st.1 (cs.set env st.2))))
-      (fun i st => c.denote oracle S (.cons i (.cons st.1 (cs.set env st.2))))
-      (fun i st => body.denote oracle S (.cons i (.cons st.1 (cs.set env st.2)))) (c.cost costModel C .copy)
-      (body.cost costModel C (Hb.of !ts.isEmpty))
+      (fun i st => c.exec oracle calleeSems costModel calleeCosts .copy (.cons i (.cons st.1 (cs.set env st.2))))
+      (fun i st => body.exec oracle calleeSems costModel calleeCosts (Hb.of !ts.isEmpty) (.cons i (.cons st.1 (cs.set env st.2))))
+      (fun i st => c.denote oracle calleeSems (.cons i (.cons st.1 (cs.set env st.2))))
+      (fun i st => body.denote oracle calleeSems (.cons i (.cons st.1 (cs.set env st.2)))) (c.cost costModel calleeCosts .copy)
+      (body.cost costModel calleeCosts (Hb.of !ts.isEmpty))
       (fun i a w => (Out.agrees_iff ..).mpr (ihc _ _ w))
       (fun i a w => (Out.agrees_iff ..).mpr (ihb _ _ w)) n 0 (init.denote env, cs.get env) w
     simp only [Exp.exec, Exp.denote, Exp.cost]
@@ -418,17 +421,17 @@ theorem Exp.exec_sound (oracle : Oracle) (costModel : CostModel) {varTypes : Lis
 
 /-- The value of `exec` is the value of `denote`. -/
 theorem Exp.exec_val (oracle : Oracle) (costModel : CostModel) {varTypes : List Ty} {t : Ty} {hb : Hb} (e : Exp fnSigs varTypes t)
-    (env : Env varTypes) (w : World) : (e.exec oracle S costModel C hb env w).val = (e.denote oracle S env w).1 :=
+    (env : Env varTypes) (w : World) : (e.exec oracle calleeSems costModel calleeCosts hb env w).val = (e.denote oracle calleeSems env w).1 :=
   (e.exec_sound oracle costModel hb env w).val
 
 /-- The world of `exec`, and so its events, is the world of `denote`. -/
 theorem Exp.exec_world (oracle : Oracle) (costModel : CostModel) {varTypes : List Ty} {t : Ty} {hb : Hb} (e : Exp fnSigs varTypes t)
-    (env : Env varTypes) (w : World) : (e.exec oracle S costModel C hb env w).world = (e.denote oracle S env w).2 :=
+    (env : Env varTypes) (w : World) : (e.exec oracle calleeSems costModel calleeCosts hb env w).world = (e.denote oracle calleeSems env w).2 :=
   (e.exec_sound oracle costModel hb env w).world
 
 /-- `exec` never takes more than `cost` steps. -/
 theorem Exp.exec_steps_le (oracle : Oracle) (costModel : CostModel) {varTypes : List Ty} {t : Ty} {hb : Hb}
-    (e : Exp fnSigs varTypes t) (env : Env varTypes) (w : World) : (e.exec oracle S costModel C hb env w).steps ≤ e.cost costModel C hb :=
+    (e : Exp fnSigs varTypes t) (env : Env varTypes) (w : World) : (e.exec oracle calleeSems costModel calleeCosts hb env w).steps ≤ e.cost costModel calleeCosts hb :=
   (e.exec_sound oracle costModel hb env w).stepsLe
 
 end Millipede

@@ -64,7 +64,7 @@ theorem exit42_runs (t : Target) (ht : t = x64Linux) :
         m.NeverStuck ∧ (∀ n, m.trace n <+: [exitEvent 42]) ∧ ∃ n, m.trace n = [exitEvent 42] := by
   have he : ∀ oracle n, exit42.events oracle n = [exitEvent 42] := by
     intro oracle n
-    have h0 : (exit42.run oracle 0).2 = ⟨[exitEvent 42], true⟩ := by
+    have h0 : (exit42.run oracle 0).world = ⟨[exitEvent 42], true⟩ := by
       simp [exit42, Program.run, exit42Init.exp_denote, exit42Init, World.init,
         exitEvent]
       rfl

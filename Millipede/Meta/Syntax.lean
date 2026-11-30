@@ -104,10 +104,10 @@ may declare its cost with `cost e` and its deepest stack use in bytes with `stac
 syntax (name := mpExtern) (docComment)? mpKw &"extern " (&"noreturn ")? (&"c ")? str ident
   (ppSpace mpBinder)* " : " term:max (&" cost " mpCostE)? (&" stack " num)? : command
 
-/-- `#mp_cost f` prints the static cost bound `f.exp.cost costModel hb` as a formula in the cost model `costModel`,
-and `#mp_cost f with costModel` prints its value under the cost model `costModel`. The mode `hb` is the one in
-which a call charges the body: `split` for a function with `&mut` parameters, which hands them
-back in place, and `copy` otherwise. -/
+/-- `#mp_cost f` prints the static cost bound `f.exp.cost costModel hb` as a formula in the cost
+model `costModel`, and `#mp_cost f with costModel` prints its value under the cost model
+`costModel`. The mode `hb` is the one in which a call charges the body: `split` for a function with
+`&mut` parameters, which hands them back in place, and `copy` otherwise. -/
 syntax (name := mpCost) "#mp_cost " ident (" with " term)? : command
 
 end Millipede.Meta

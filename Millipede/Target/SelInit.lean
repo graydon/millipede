@@ -13,12 +13,12 @@ state `Init` needs. It holds for any page size `2^pb` with `pb ≥ 3` and any st
 of the link configuration, which are the ABI's.
 
 No segment of a valid image reaches its limit or beyond. So the stack region, the
-`2^(pb-3) · stackPages cfg` words from the linker's limit up to `T`, is readable, writable and
-zero, its top address is `T`, and it holds the configured stack size (`link_stack`). For any
-assembler with laws and any objects of a program, `link_start` adds that the program is loaded in
-W^X memory under the assignment of each name to its one definition, the entry function is at the image's entry, the zero-initialised regions
-are in place below the stack region, and the region's base is page-aligned. Each ISA adds its
-entry registers and its own alignment facts.
+`2^(pb-3) · stackPages cfg` words from the linker's limit up to `T`, is readable, writable and zero,
+its top address is `T`, and it holds the configured stack size (`link_stack`). For any assembler
+with laws and any objects of a program, `link_start` adds that the program is loaded in W^X memory
+under the assignment of each name to its one definition, the entry function is at the image's entry,
+the zero-initialised regions are in place below the stack region, and the region's base is
+page-aligned. Each ISA adds its entry registers and its own alignment facts.
 -/
 
 namespace Millipede.Sel

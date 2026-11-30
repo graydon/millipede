@@ -251,16 +251,16 @@ theorem run_straight (hl : A.isa.Laws) {oracle : Oracle} {is : List A.isa.Instr}
 
 /-- Instructions embedded by an `op` that resolves to the instruction itself resolve to
 themselves. -/
-theorem resolveAt_map {ρ : Asm.Ref → Option UInt64} {op : A.isa.Instr → A.SInstr}
-    (h : ∀ a i, A.resolve ρ a (op i) = some i) :
-    ∀ (is : List A.isa.Instr) (a : UInt64), Asm.resolveAt A ρ a (is.map op) = some is
+theorem resolveAt_map {refAddr : Asm.Ref → Option UInt64} {op : A.isa.Instr → A.SInstr}
+    (h : ∀ a i, A.resolve refAddr a (op i) = some i) :
+    ∀ (is : List A.isa.Instr) (a : UInt64), Asm.resolveAt A refAddr a (is.map op) = some is
   | [], _ => rfl
   | i :: is, _ => Asm.resolveAt_cons_some (h _ i) (resolveAt_map h is _)
 
-theorem resolveAt_append {ρ : Asm.Ref → Option UInt64} : ∀ (xs ys : List A.SInstr) (a : UInt64)
-    (ins : List A.isa.Instr), Asm.resolveAt A ρ a (xs ++ ys) = some ins →
-    ∃ i₁ i₂ : List A.isa.Instr, ins = i₁ ++ i₂ ∧ Asm.resolveAt A ρ a xs = some i₁ ∧
-      Asm.resolveAt A ρ (a + UInt64.ofNat (Asm.seqSize A xs)) ys = some i₂
+theorem resolveAt_append {refAddr : Asm.Ref → Option UInt64} : ∀ (xs ys : List A.SInstr) (a : UInt64)
+    (ins : List A.isa.Instr), Asm.resolveAt A refAddr a (xs ++ ys) = some ins →
+    ∃ i₁ i₂ : List A.isa.Instr, ins = i₁ ++ i₂ ∧ Asm.resolveAt A refAddr a xs = some i₁ ∧
+      Asm.resolveAt A refAddr (a + UInt64.ofNat (Asm.seqSize A xs)) ys = some i₂
   | [], ys, a, ins, h => ⟨[], ins, rfl, rfl, by simpa [Asm.seqSize] using h⟩
   | x :: xs, ys, a, ins, h => by
     obtain ⟨i', is', h₁, h₂, rfl⟩ := Asm.resolveAt_cons_inv h
@@ -272,9 +272,9 @@ theorem resolveAt_append {ρ : Asm.Ref → Option UInt64} : ∀ (xs ys : List A.
     exact h₄
 
 /-- Resolving keeps the number of instructions. -/
-theorem resolveAt_length {ρ : Asm.Ref → Option UInt64} :
+theorem resolveAt_length {refAddr : Asm.Ref → Option UInt64} :
     ∀ {p : UInt64} {b : List A.SInstr} {ins : List A.isa.Instr},
-      Asm.resolveAt A ρ p b = some ins → ins.length = b.length
+      Asm.resolveAt A refAddr p b = some ins → ins.length = b.length
   | _, [], _, h => by cases h; rfl
   | _, _ :: _, _, h => by
     obtain ⟨_, _, -, h₂, rfl⟩ := Asm.resolveAt_cons_inv h
@@ -290,15 +290,15 @@ theorem encodeAll_append {isa : Isa} : ∀ (xs ys : List isa.Instr) (code : List
     exact ⟨e ++ c₁, c₂, by simp, Asm.encodeAll_cons he h₁, h₂⟩
 
 /-- The resolved code of a sequence sits at an address. -/
-def SeqAt (m : Memory) (ρ : Asm.Ref → Option UInt64) (a : UInt64) (b : List A.SInstr) : Prop :=
-  ∃ (ins : List A.isa.Instr) (code : List UInt8), Asm.resolveAt A ρ a b = some ins ∧
+def SeqAt (m : Memory) (refAddr : Asm.Ref → Option UInt64) (a : UInt64) (b : List A.SInstr) : Prop :=
+  ∃ (ins : List A.isa.Instr) (code : List UInt8), Asm.resolveAt A refAddr a b = some ins ∧
     Asm.encodeAll A.isa ins = some code ∧ m.CodeAt a code
 
 variable {asm : Asm.Assembler A}
 
-theorem seqAt_append (hl : asm.Laws) {m : Memory} {ρ : Asm.Ref → Option UInt64} {a : UInt64}
-    {xs ys : List A.SInstr} (h : SeqAt m ρ a (xs ++ ys)) :
-    SeqAt m ρ a xs ∧ SeqAt m ρ (a + UInt64.ofNat (Asm.seqSize A xs)) ys := by
+theorem seqAt_append (hl : asm.Laws) {m : Memory} {refAddr : Asm.Ref → Option UInt64} {a : UInt64}
+    {xs ys : List A.SInstr} (h : SeqAt m refAddr a (xs ++ ys)) :
+    SeqAt m refAddr a xs ∧ SeqAt m refAddr (a + UInt64.ofNat (Asm.seqSize A xs)) ys := by
   obtain ⟨ins, code, hr, he, hc⟩ := h
   obtain ⟨i₁, i₂, rfl, h₁, h₂⟩ := resolveAt_append xs ys a ins hr
   obtain ⟨c₁, c₂, rfl, he₁, he₂⟩ := encodeAll_append i₁ i₂ code he

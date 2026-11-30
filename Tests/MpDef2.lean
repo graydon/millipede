@@ -473,7 +473,7 @@ mp program ptProg (root : Pt) init initPt step stepPt
 
 example : ptProg.wf = true := ptProg.wf_eq
 example : ptProg.Safe := ptProg.safe
-example (oracle : Oracle) : (ptProg.run oracle 3).1 = ⟨3, 10⟩ := rfl
+example (oracle : Oracle) : (ptProg.run oracle 3).root = ⟨3, 10⟩ := rfl
 
 /-! ## `vcgen` proofs -/
 

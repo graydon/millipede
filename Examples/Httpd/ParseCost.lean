@@ -41,7 +41,8 @@ theorem hdrStep.costX64 (N : Nat) (hN : N < 2 ^ 32) (oracle : Oracle)
   simp only [hdrOv, ovAts] at *
   cost_close
 
-/-- `hdrStep` returns `p`, or the position after the CR LF at `i`, the first CR from `p`, when `i > p`. -/
+/-- `hdrStep` returns `p`, or the position after the CR LF at `i`, the first CR from `p`, when
+`i > p`. -/
 theorem hdrStep.res (N : Nat) (hN : N < 2 ^ 32) (s : Slots UInt8 N) (sl p hb : UInt64) (hd : Hd) (done : Bool)
     (h1 : p.toNat ≤ hb.toNat) (h2 : hb.toNat ≤ sl.toNat) (h3 : sl.toNat ≤ N)
     (h4 : ∀ k, k < sl.toNat → s.isFull k = true) :

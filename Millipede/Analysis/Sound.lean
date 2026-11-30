@@ -58,9 +58,34 @@ theorem loopPick_eq {s : Ty} {ts : List Ty} (n : Nat) (cs : Carry varTypes ts) (
     · exact ⟨_, _, rfl⟩
     · exact ⟨_, _, rfl⟩
 
-/-- The invariant of a valid attempt. The candidates describe the initial state, and an iteration
-that runs, with its counter below `n`, from a described state satisfies its environments, the
-body's under the condition's facts, and hands back a state described at the next iteration. -/
+/-- What a valid attempt of the loop analysis guarantees about the loop's run. The candidates `ca`
+and `cc` describe the initial state, and an iteration that runs from a described state, with its
+counter `j` below `n`, satisfies the body's environment, satisfies it again under the facts of the
+condition when the condition holds, and then hands back a state described at iteration `j + 1`.
+This is proof-only evidence. -/
+structure LoopAttemptInv (oracle : Oracle) {s : Ty} {ts : List Ty} (n : Nat) (cs : Carry varTypes ts)
+    (init : Atom varTypes s) (c : Exp [] (.usize :: s :: varTypes) .bool)
+    (body : Exp [] (.usize :: s :: varTypes) (.pair s (.tup ts))) (A : AEnv varTypes)
+    (env : Env varTypes) (ca : Cand) (cc : List Cand) : Prop where
+  /-- the candidates describe the initial state -/
+  initInv : LoopInv ca cc 0 (init.denote env, cs.get env)
+  /-- an iteration from a described state satisfies the body's environment -/
+  bodySat : ∀ j (st : s.carrier × (Ty.tup ts).carrier), j < n → LoopInv ca cc j st →
+    (bodyA n A cs ca cc).sat (.cons (UInt64.ofNat j) (.cons st.1 (cs.set env st.2)))
+  /-- when the condition holds, the iteration satisfies the environment under its facts -/
+  condSat : ∀ j (st : s.carrier × (Ty.tup ts).carrier) w', j < n → LoopInv ca cc j st →
+    (c.denote oracle .nil (.cons (UInt64.ofNat j) (.cons st.1 (cs.set env st.2))) w').1 = true →
+    ((bodyA n A cs ca cc).assumeAll (c.an deep (bodyA n A cs ca cc)).v.t).sat
+      (.cons (UInt64.ofNat j) (.cons st.1 (cs.set env st.2)))
+  /-- when the condition holds, the body hands back a state described at the next iteration -/
+  nextInv : ∀ j (st : s.carrier × (Ty.tup ts).carrier) w', j < n → LoopInv ca cc j st →
+    (c.denote oracle .nil (.cons (UInt64.ofNat j) (.cons st.1 (cs.set env st.2))) w').1 = true →
+    LoopInv ca cc (j + 1) (body.denote oracle .nil (.cons (UInt64.ofNat j) (.cons st.1 (cs.set env st.2)))
+      (c.denote oracle .nil (.cons (UInt64.ofNat j) (.cons st.1 (cs.set env st.2))) w').2).1
+
+/-- A valid attempt of the loop analysis meets `LoopAttemptInv`: its candidates describe the
+initial state and every iteration that runs. The proof reads the validity check field by field
+and steps the candidates with `candsOk_step`. -/
 theorem loopAttempt_inv (oracle : Oracle) {s : Ty} {ts : List Ty} (n : Nat) (cs : Carry varTypes ts)
     (init : Atom varTypes s) (c : Exp [] (.usize :: s :: varTypes) .bool)
     (body : Exp [] (.usize :: s :: varTypes) (.pair s (.tup ts)))
@@ -71,22 +96,20 @@ theorem loopAttempt_inv (oracle : Oracle) {s : Ty} {ts : List Ty} (n : Nat) (cs 
     {ca : Cand} {cc : List Cand}
     (hv : (loopAttempt n cs A (A.atomV init) (fun B => c.an deep B) (fun B => body.an deep B) ca
       cc).valid = true) :
-    LoopInv ca cc 0 (init.denote env, cs.get env) ∧
-    ∀ j st w', j < n → LoopInv ca cc j st →
-      (bodyA n A cs ca cc).sat (.cons (UInt64.ofNat j) (.cons st.1 (cs.set env st.2))) ∧
-      ((c.denote oracle .nil (.cons (UInt64.ofNat j) (.cons st.1 (cs.set env st.2))) w').1 = true →
-        ((bodyA n A cs ca cc).assumeAll (c.an deep (bodyA n A cs ca cc)).v.t).sat
-          (.cons (UInt64.ofNat j) (.cons st.1 (cs.set env st.2))) ∧
-        LoopInv ca cc (j + 1) (body.denote oracle .nil (.cons (UInt64.ofNat j) (.cons st.1 (cs.set env st.2)))
-          (c.denote oracle .nil (.cons (UInt64.ofNat j) (.cons st.1 (cs.set env st.2))) w').2).1) := by
+    LoopAttemptInv (deep := deep) oracle n cs init c body A env ca cc := by
   simp only [loopAttempt, Bool.and_eq_true] at hv
   obtain ⟨⟨hi, hci⟩, hok⟩ := hv
-  refine ⟨⟨Cand.init_sat hi (A.atomV_sat hA init), candsInit_sat hA cs cc hci⟩,
-    fun j st w' hj hP => ?_⟩
-  have hB := sat_bodyA hA cs hd hj hn hP.1 hP.2
-  refine ⟨hB, fun hct => ?_⟩
-  have hB' := AEnv.sat_assumeAll hB ((AVal.sat_bool (hc _ _ w' hB)).1 hct)
-  exact ⟨hB', candsOk_step (by omega) hok (hb _ _ _ hB')⟩
+  -- The body's environment holds at every described state; the condition's facts add to it.
+  have hB : ∀ j (st : s.carrier × (Ty.tup ts).carrier), j < n → LoopInv ca cc j st →
+      (bodyA n A cs ca cc).sat (.cons (UInt64.ofNat j) (.cons st.1 (cs.set env st.2))) :=
+    fun j st hj hP => sat_bodyA hA cs hd hj hn hP.1 hP.2
+  have hB' : ∀ j (st : s.carrier × (Ty.tup ts).carrier) w', j < n → LoopInv ca cc j st →
+      (c.denote oracle .nil (.cons (UInt64.ofNat j) (.cons st.1 (cs.set env st.2))) w').1 = true →
+      ((bodyA n A cs ca cc).assumeAll (c.an deep (bodyA n A cs ca cc)).v.t).sat
+        (.cons (UInt64.ofNat j) (.cons st.1 (cs.set env st.2))) :=
+    fun j st w' hj hP hct => AEnv.sat_assumeAll (hB j st hj hP) ((AVal.sat_bool (hc _ _ w' (hB j st hj hP))).1 hct)
+  exact ⟨⟨Cand.init_sat hi (A.atomV_sat hA init), candsInit_sat hA cs cc hci⟩, hB, hB',
+    fun j st w' hj hP hct => candsOk_step (by omega) hok (hb _ _ _ (hB' j st w' hj hP hct))⟩
 
 /-- The analysis of a loop is sound, given that of its condition, body and continuation. -/
 theorem loopAn_sound (oracle : Oracle) {s u : Ty} {ts : List Ty} (n : Nat) (cs : Carry varTypes ts)
@@ -131,19 +154,19 @@ theorem loopAn_sound (oracle : Oracle) {s u : Ty} {ts : List Ty} (n : Nat) (cs :
     by_cases hv : (loopAttempt n cs A (A.atomV init) (fun B => c.an deep B) (fun B => body.an deep B) ca
       cc).valid = true
     · simp only [hv, ↓reduceIte, Bool.true_and]
-      obtain ⟨hP0, hstep⟩ := loopAttempt_inv oracle n cs init c body (fun B e w hB => (hc B e w hB).1)
+      have hinv := loopAttempt_inv oracle n cs init c body (fun B e w hB => (hc B e w hB).1)
         (fun B e w hB => (hb B e w hB).1) hA hn hd hv
-      obtain ⟨j, hj, hPj⟩ := loopDenote_invJ (LoopInv ca cc) cond bodyF n 0 _ w hP0
-        (fun j a w' _ hj hP hct => ((hstep j a w' (by omega) hP).2 hct).2)
+      obtain ⟨j, hj, hPj⟩ := loopDenote_invJ (LoopInv ca cc) cond bodyF n 0 _ w hinv.initInv
+        (fun j a w' _ hj hP hct => hinv.nextInv j a w' (by omega) hP hct)
       have hK := sat_stateA hA cs hd (j := n) (Cand.atJ_mono (by omega) hPj.1)
         (CandsSat.mono (by omega) hPj.2)
       refine ⟨AVal.sat_forgetUnshift hagr (hk _ _ _ hK).1, fun hok' => ?_⟩
       simp only [loopAttempt, Bool.and_eq_true] at hok'
       obtain ⟨⟨hokc, hokb⟩, hokk⟩ := hok'
-      refine ⟨loopSafe_invJ (LoopInv ca cc) _ _ cond bodyF n 0 _ w hP0 fun j a w' _ hj hP => ?_,
+      refine ⟨loopSafe_invJ (LoopInv ca cc) _ _ cond bodyF n 0 _ w hinv.initInv fun j a w' _ hj hP => ?_,
         (hk _ _ _ hK).2 hokk⟩
-      have hs := hstep j a w' (by omega) hP
-      exact ⟨(hc _ _ w' hs.1).2 hokc, fun hct => ⟨(hb _ _ _ (hs.2 hct).1).2 hokb, (hs.2 hct).2⟩⟩
+      exact ⟨(hc _ _ w' (hinv.bodySat j a (by omega) hP)).2 hokc, fun hct =>
+        ⟨(hb _ _ _ (hinv.condSat j a w' (by omega) hP hct)).2 hokb, hinv.nextInv j a w' (by omega) hP hct⟩⟩
     · simp only [hv, Bool.false_eq_true, ↓reduceIte, Bool.false_and]
       exact ⟨hdflt, fun h => by simp at h⟩
   · simp only [loopAn, hnd, Bool.false_eq_true, ↓reduceIte]
@@ -230,16 +253,16 @@ theorem loopRelax_safe (oracle : Oracle) {s u : Ty} {ts : List Ty} (n : Nat) (cs
       (fun B => body.an deep B)
     simp only [hpick] at h hv
     simp only [Exp.safe, Exp.relax_denote] at h
-    obtain ⟨hP0, hstep⟩ := loopAttempt_inv oracle n cs init c body
+    have hinv := loopAttempt_inv oracle n cs init c body
       (fun B e w hB => (hc B e w hB).1) (fun B e w hB => (hb B e w hB).1) hA hn hd hv
-    obtain ⟨j, hj, hPj⟩ := loopDenote_invJ (LoopInv ca cc) cond bodyF n 0 _ w hP0
-      (fun j a w' _ hj hP hct => ((hstep j a w' (by omega) hP).2 hct).2)
+    obtain ⟨j, hj, hPj⟩ := loopDenote_invJ (LoopInv ca cc) cond bodyF n 0 _ w hinv.initInv
+      (fun j a w' _ hj hP hct => hinv.nextInv j a w' (by omega) hP hct)
     have hK := sat_stateA hA cs hd (j := n) (Cand.atJ_mono (by omega) hPj.1)
       (CandsSat.mono (by omega) hPj.2)
-    refine ⟨loopSafe_mono (LoopInv ca cc) _ _ _ _ cond bodyF n 0 _ w hP0
+    refine ⟨loopSafe_mono (LoopInv ca cc) _ _ _ _ cond bodyF n 0 _ w hinv.initInv
       (fun j a w' _ hj hP => ?_) h.1, hk _ _ _ hK h.2⟩
-    have hs := hstep j a w' (by omega) hP
-    exact ⟨(hc _ _ _ hs.1).2, fun hct => ⟨(hb _ _ _ (hs.2 hct).1).2, (hs.2 hct).2⟩⟩
+    exact ⟨(hc _ _ _ (hinv.bodySat j a (by omega) hP)).2, fun hct =>
+      ⟨(hb _ _ _ (hinv.condSat j a w' (by omega) hP hct)).2, hinv.nextInv j a w' (by omega) hP hct⟩⟩
   · simp only [Exp.safe] at h
     exact ⟨h.1, hk _ _ _ (AEnv.sat_killPush hA (Carry.set_agree cs env r.1.2) _) h.2⟩
 

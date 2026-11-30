@@ -29,10 +29,10 @@ such accesses from user code, in hardware or by emulating them in the kernel.
 
 A jump or a taken branch faults when its target is not a multiple of 4, which is the instruction
 address check of a machine without compressed instructions, and so does an instruction at a `pc`
-that is not a multiple of 4, so a branch that is not taken never faults. `jalr` clears bit 0 of its target first, and it reads its base
-before it writes the link register. `ecall` hands the state to `trap` and continues at `pc + 4`.
-Linux takes the call number in `a7` and the arguments in `a0` to `a5`, returns the result in
-`a0` and preserves every other register.
+that is not a multiple of 4, so a branch that is not taken never faults. `jalr` clears bit 0 of its
+target first, and it reads its base before it writes the link register. `ecall` hands the state to
+`trap` and continues at `pc + 4`. Linux takes the call number in `a7` and the arguments in `a0` to
+`a5`, returns the result in `a0` and preserves every other register.
 
 The model leaves out every instruction outside the subset, which does not decode, as well as
 privilege levels, the control and status registers, `fence`, the atomic extension and memory

@@ -35,36 +35,36 @@ variable {varTypes : List Ty}
 
 /-- Maps a callee's first parameter to the atom `a`, never written, and the others by `substMap`. -/
 def Sub.own {scopeTypes ps : List Ty} {s : Ty} (a : Atom scopeTypes s) (substMap : Sub ps scopeTypes) : Sub (s :: ps) scopeTypes where
-  f := fun {_} m => match m with
+  atomOf := fun {_} m => match m with
     | .here => some a
-    | .there m => substMap.f m
-  g := fun {_} m => match m with
+    | .there m => substMap.atomOf m
+  varOf := fun {_} m => match m with
     | .here => none
-    | .there m => substMap.g m
-  fg := fun m x h => by
+    | .there m => substMap.varOf m
+  atomOf_var := fun m x h => by
     cases m with
     | here => cases h
-    | there m => exact substMap.fg m x h
+    | there m => exact substMap.atomOf_var m x h
 
 /-- The substitution of no parameters. -/
 def Sub.empty {scopeTypes : List Ty} : Sub [] scopeTypes where
-  f := nofun
-  g := nofun
-  fg := nofun
+  atomOf := nofun
+  varOf := nofun
+  atomOf_var := nofun
 
 /-- Maps a callee's first parameter, passed `&mut`, to the binder of a mutable borrow, where it is
 read and written, and the others by `substMap`. -/
 def Sub.mutHere {ps : List Ty} {t : Ty} (substMap : Sub ps (t :: varTypes)) : Sub (t :: ps) (t :: varTypes) where
-  f := fun {_} m => match m with
+  atomOf := fun {_} m => match m with
     | .here => some (.var .here)
-    | .there m => substMap.f m
-  g := fun {_} m => match m with
+    | .there m => substMap.atomOf m
+  varOf := fun {_} m => match m with
     | .here => some .here
-    | .there m => substMap.g m
-  fg := fun m x h => by
+    | .there m => substMap.varOf m
+  atomOf_var := fun m x h => by
     cases m with
     | here => cases h; rfl
-    | there m => exact substMap.fg m x h
+    | there m => exact substMap.atomOf_var m x h
 
 /-- Whether an atom reads variable `x`. -/
 def _root_.Millipede.Atom.reads {t : Ty} (x : Nat) : Atom varTypes t → Bool
@@ -114,8 +114,8 @@ def _root_.Millipede.RArgs.oneMut? : {ps os : List Ty} → RArgs varTypes ps os 
 
 theorem _root_.Millipede.RArgs.ownSub_spec {s : Ty} {x : Nat} : ∀ {ps os : List Ty}
     (as : RArgs varTypes ps os) (substMap : Sub ps (s :: varTypes) ×' (os = [])), as.ownSub s x = some substMap →
-    (∀ {u : Ty} (m : Mem u ps), substMap.1.g m = none) ∧
-    (∀ {u : Ty} (m : Mem u ps) (y : Mem u (s :: varTypes)), substMap.1.f m = some (.var y) → y.idx ≠ 0) ∧
+    (∀ {u : Ty} (m : Mem u ps), substMap.1.varOf m = none) ∧
+    (∀ {u : Ty} (m : Mem u ps) (y : Mem u (s :: varTypes)), substMap.1.atomOf m = some (.var y) → y.idx ≠ 0) ∧
     (∀ env v, substMap.1.Rel (as.denote env) (.cons v env)) ∧
     (∀ env vs, as.writeBack env vs = env)
   | _, _, .nil, substMap, h => by
@@ -152,7 +152,7 @@ structure OneMut.Good {ps os : List Ty} (om : OneMut varTypes ps os) (args : RAr
   /-- a variable that a parameter is mapped to is read by no other parameter -/
   inj : om.substMap.Inj
   /-- the only variable a parameter is mapped to is the borrow's binder -/
-  gz : ∀ {u : Ty} (m : Mem u ps) (x : Mem u (om.t :: varTypes)), om.substMap.g m = some x → x.idx = 0
+  gz : ∀ {u : Ty} (m : Mem u ps) (x : Mem u (om.t :: varTypes)), om.substMap.varOf m = some x → x.idx = 0
   /-- the substitution relates the parameter values to the borrow's environment -/
   rel : ∀ env, om.substMap.Rel (args.denote env) (.cons (om.p.get env) env)
   /-- the call's write-back is the write of the place -/

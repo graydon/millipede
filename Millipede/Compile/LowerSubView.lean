@@ -32,8 +32,8 @@ theorem Sel.overlap_dyn_right : ∀ π : List Sel, Sel.overlap π [.dyn] = true
   | [_] => by simp [Sel.overlap]
   | _ :: _ :: _ => by simp [Sel.overlap]
 
-theorem Sel.overlap_dyn_left (π : List Sel) : Sel.overlap [.dyn] π = true := by
-  cases π <;> simp [Sel.overlap]
+theorem Sel.overlap_dyn_left (path : List Sel) : Sel.overlap [.dyn] path = true := by
+  cases path <;> simp [Sel.overlap]
 
 theorem ViewOK.of_occs {t : Ty} {v v' : t.carrier} {e : Nat} (h : ViewOK t v' e)
     (ho : Data.occs v = Data.occs v') : ViewOK t v e := by

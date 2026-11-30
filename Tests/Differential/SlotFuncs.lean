@@ -378,8 +378,8 @@ deriving Data, Inhabited
 mp def scMk (x y : UInt64) : SCmd :=
   if x % 3 == 0 then SCmd.add y else if x % 3 == 1 then SCmd.mul (y ^^^ 3) else SCmd.stop
 
-/-- `case` on scrutinees in slots, of a three-variant and a two-variant enum. The tag is the low byte
-of the first slot and the payload is in the next slot. -/
+/-- `case` on scrutinees in slots, of a three-variant and a two-variant enum. The tag is the low
+byte of the first slot and the payload is in the next slot. -/
 mp def slCase (x y : UInt64) : UInt64 :=
   let c := scMk x y
   let o := if (y &&& 1) == 0 then SOpt.none else SOpt.some (x +% 3)
@@ -433,9 +433,9 @@ mp def spBump (p : &mut SPt) (d : UInt64) : Unit := do
   p.x := p.x +% d
   ()
 
-/-- A struct, a `Result` with a struct payload and an enum, of two and three words, returned straight
-into the caller's slots. One more result goes to a borrowed binder in memory, so its words pass
-through the scratch slots and are stored. -/
+/-- A struct, a `Result` with a struct payload and an enum, of two and three words, returned
+straight into the caller's slots. One more result goes to a borrowed binder in memory, so its words
+pass through the scratch slots and are stored. -/
 mp def slRet (x y : UInt64) : UInt64 := do
   let p := spMk x y
   let r := rRes x (y &&& 7)

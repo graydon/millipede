@@ -16,13 +16,15 @@ without the option, so the calls are selected under the standard convention. A w
 trace is noticed.
 
 Without the Core passes `callProg` keeps its calls, and `clamp3` reads its last parameter and its
-memory address after a call, so both are copied at its entry; the image runs as the source, and
-the same allocation without the copies is refused by the selector. A value that a call passes
-to a parameter is allocated to the parameter's argument location, which saves moves. The three
-word parameters of `clamp3` arrive in `rdi rsi rdx`, in System V order. A leaf function of `callProg` needs no stack words, so its entry and return leave `rsp` alone. A call moves only the argument words its callee reads at entry. A Lin program whose `main`
-reads a slot before writing it gets that slot set to zero at `main`'s entry, so the backend
-accepts it, and the convention's check refuses it without the zeros. Every call of `callProg`
-runs with `rsp` a multiple of 16, which the default convention misses.
+memory address after a call, so both are copied at its entry; the image runs as the source, and the
+same allocation without the copies is refused by the selector. A value that a call passes to a
+parameter is allocated to the parameter's argument location, which saves moves. The three word
+parameters of `clamp3` arrive in `rdi rsi rdx`, in System V order. A leaf function of `callProg`
+needs no stack words, so its entry and return leave `rsp` alone. A call moves only the argument
+words its callee reads at entry. A Lin program whose `main` reads a slot before writing it gets that
+slot set to zero at `main`'s entry, so the backend accepts it, and the convention's check refuses it
+without the zeros. Every call of `callProg` runs with `rsp` a multiple of 16, which the default
+convention misses.
 -/
 
 namespace Millipede.Tests.X64Abi
@@ -64,12 +66,12 @@ example : CompileSound.Statement (compileWith oAbi) x64Linux :=
   compileWith_sound_of_backend oAbi (x64Backend oAbi) (x64Backend_laws oAbi) rfl
 
 #guard agreesWith oAbi oracle0 callProg 20000
-#guard agreesWith oAbi ωc callProg 20000
+#guard agreesWith oAbi histOracle callProg 20000
 #guard differs callProg
 -- The program compiles with every Core pass, without falling back.
 #guard (compileWith { oAbi with fallback := false } callProg x64Linux).toBool
 -- A wrong expected trace is noticed.
-#guard !agreesWith oAbi ωc callProg 20000 (fun k => (callProg.events ωc k).drop 1)
+#guard !agreesWith oAbi histOracle callProg 20000 (fun k => (callProg.events histOracle k).drop 1)
 
 /-- The options with the standard convention and no Core pass. -/
 def oAbi0 : Compile.Options := { oAbi with opt := {}, fallback := false }
@@ -87,7 +89,7 @@ def noCopy (o : Compile.Options) : RegAlloc.Alloc.Classes :=
 -- `clamp3` (function 1) copies its last parameter, in slot 18, and its memory address at entry.
 #guard RegAlloc.Alloc.entryCopies (Compile.x64Cls oAbi0 6) (linAt oAbi0 callProg) 1 == [18, 0]
 #guard agreesWith oAbi0 oracle0 callProg 20000
-#guard agreesWith oAbi0 ωc callProg 20000
+#guard agreesWith oAbi0 histOracle callProg 20000
 /-- Selects the allocation of `callProg` with the classes `cl` under `oAbi0`. -/
 def selWith (cl : RegAlloc.Alloc.Classes) : Bool :=
   ((RegAlloc.Alloc.alloc cl (linAt oAbi0 callProg)).bind fun Q =>
@@ -184,7 +186,7 @@ where
 
 /-- The residues modulo 16 of `rsp` at the calls of `callProg` compiled with options `o`. -/
 def callResidues (o : Compile.Options) : Option (List Nat) :=
-  (callSps o ωc callProg 20000).map fun (l : List UInt64) => l.map (·.toNat % 16)
+  (callSps o histOracle callProg 20000).map fun (l : List UInt64) => l.map (·.toNat % 16)
 
 -- Under the standard convention every call of `callProg` is made with `rsp` a multiple of 16, at
 -- each number of preserved locations. The default convention, which does not round frames, makes

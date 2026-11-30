@@ -22,8 +22,8 @@ open RegAlloc.A64Reg in
 /-- From any start of the arm64 loader, the arm64 machine running the code that the register
 selector selected for a lowered program never gets stuck, produces the source program's events,
 keeps its stack within the bound of the selected program and runs each reactor step within
-`p.stepSteps oracle costModel k` instructions. `P'` is any lock-step refinement `L` of the linearized program,
-and the selected code passes the budget check. -/
+`p.stepSteps oracle costModel k` instructions. `P'` is any lock-step refinement `L` of the
+linearized program, and the selected code passes the budget check. -/
 theorem A64.run_of_init {k c : Nat} {mb : Sel.Flags} (hk : k ≤ 10 ∧ c ≤ 14) {p : Program}
     {fp : Flat.Prog} (hl : Flat.lower p = .ok fp) (hH : Flat.MemHyp p) {P' : Lin.Prog}
     (L : RegAlloc.Lock (Lin.linearize fp p.memBytes) P' k c) {A : Asm.Prog A64.arch}

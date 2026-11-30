@@ -61,13 +61,14 @@ theorem argWords_getElem {k : Nat} {sg : Sig} {D : UInt64} {vs : List UInt64} {j
   simp [argWords]
 
 /-- The import that an export of another module is in the open semantics of a module with `k`
-preserved register locations: its meaning of the contract's argument words, its contract's bound
-on instructions less the part `over` that the caller's budget pays as its cost, and its contract's
+preserved register locations: its meaning of the contract's argument words, its contract's bound on
+instructions less the part `over` that the caller's budget pays as its cost, and its contract's
 stack rounded up to whole words, one word at least, as its stack. The contract's stack counts the
 return address, as a Lin activation's stack does, and the rounding makes the open bound of every
-function a whole number of words, which a compiled export declares as its own stack. The meaning, the bound and the precondition read the region base where the contract
-does. For a compiled export the cost is the clock of the export's own open call, so the open
-clock counts the ticks of every call, as the source's clock does. -/
+function a whole number of words, which a compiled export declares as its own stack. The meaning,
+the bound and the precondition read the region base where the contract does. For a compiled export
+the cost is the clock of the export's own open call, so the open clock counts the ticks of every
+call, as the source's clock does. -/
 def Export.imp (k : Nat) (e : Export) : Imp :=
   ⟨fun oracle D vs => e.mean oracle (e.sig.baseOfArgs D (argWords k e.sig D vs)) (argWords k e.sig D vs),
     fun oracle D vs h w => e.sig.cost oracle (e.sig.baseOfArgs D (argWords k e.sig D vs))
@@ -141,7 +142,8 @@ def Export.InRegion (e : Export) (D : UInt64) (M : Nat) (B : UInt64) : Prop :=
 satisfy `Ctx`. -/
 structure ImpOk (P : Lin.Prog) (lf : RegAlloc.LiveFn) (symTab : String → Option UInt64) (Ctx : Memory → Prop)
     (lo k g : Nat) (e : Export) : Prop where
-  /-- the symbol that the call block of `g` names is the address of code that meets `e`'s contract -/
+  /-- the symbol that the call block of `g` names is the address of code that meets `e`'s contract
+  -/
   holds : ∃ a, symTab (Sel.fnSym g) = some a ∧ Spec Ctx e.sig a e.mean
   fits : e.sig.Fits
   /-- the callee takes the region base as its last argument word, as the compiler passes it -/
@@ -259,20 +261,20 @@ theorem preg_mem_saved {y : Nat} (h : y < 6) : Millipede.X64.preg y ∈ savedReg
 
 /-- The simulation case of a call by symbol on x64 under the standard convention, for a module `P`
 whose first functions are the imports `es`, selected into `AP` with any live sets `lf` that the
-checker accepts against `P`, such as those a module's compile computes from its imports'
-signatures, and with any bottom activation `bt`. The stack region has room for the module's open bound below its top, and each
-import can stand for its function. From a machine state related to a Lin state at a call of an
-import, with `rsp` a multiple of 16 as `X64.abi_align` proves of every call of a compiled
+checker accepts against `P`, such as those a module's compile computes from its imports' signatures,
+and with any bottom activation `bt`. The stack region has room for the module's open bound below its
+top, and each import can stand for its function. From a machine state related to a Lin state at a
+call of an import, with `rsp` a multiple of 16 as `X64.abi_align` proves of every call of a compiled
 program, with the bytes the import owns inside the data region, with the call meeting the import's
-precondition, and with the open stack,
-the stack of the import included, within the open bound, the following holds. The machine runs
-at least one instruction, and at most the call's instruction count, the result moves of the import's words and the import's bound
-less the entry sequence and save stores of a callee with the import's frame, which the call's
-count includes, to a state related to the open semantics' next Lin state up to dead locations, where the import's
-meaning returned the callee's number of words, or both have halted with one world. A call that
-halts runs no result moves, so its instructions are within the same bound less those moves. The import's
-bound is its cost in the open semantics plus the part `over` that the caller's budget pays. Every machine state of the run has its stack pointer within the open bound below
-the stack top. -/
+precondition, and with the open stack, the stack of the import included, within the open bound, the
+following holds. The machine runs at least one instruction, and at most the call's instruction
+count, the result moves of the import's words and the import's bound less the entry sequence and
+save stores of a callee with the import's frame, which the call's count includes, to a state related
+to the open semantics' next Lin state up to dead locations, where the import's meaning returned the
+callee's number of words, or both have halted with one world. A call that halts runs no result
+moves, so its instructions are within the same bound less those moves. The import's bound is its
+cost in the open semantics plus the part `over` that the caller's budget pays. Every machine state
+of the run has its stack pointer within the open bound below the stack top. -/
 def CallSym.Statement : Prop :=
   ∀ (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (AP : Asm.Prog Millipede.X64.arch)
     (symTab : String → Option UInt64) (lo N : Nat) (Ctx : Memory → Prop) (es : List Export)

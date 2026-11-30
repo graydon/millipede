@@ -18,23 +18,23 @@ namespace Millipede.Mod
 
 open Lin (Instr)
 
-/-- What the budget check of a function `fn` at number `i` needs of the check of its copy renamed
-by `π` at number `i'`: the same counts, the same potentials at its positions, and at each callee
-the same number of returned words and a potential at most the one read at `i`. -/
+/-- What the budget check of a function `fn` at number `i` needs of the check of its copy renamed by
+`renumbering` at number `i'`: the same counts, the same potentials at its positions, and at each
+callee the same number of returned words and a potential at most the one read at `i`. -/
 structure RenBudget (ins ins' : Sel.InsCount) (rl rl' : Nat → Nat) (N N' : Sel.Cert) (i i' : Nat)
-    (π : Nat → Nat) (fn : Lin.Fn) (n : String) : Prop where
-  ins : ∀ pc x, x ∈ fn.code → ins' i' pc (fn.renN π n) (x.ren π) = ins i pc fn x
+    (renumbering : Nat → Nat) (fn : Lin.Fn) (n : String) : Prop where
+  ins : ∀ pc x, x ∈ fn.code → ins' i' pc (fn.renN renumbering n) (x.ren renumbering) = ins i pc fn x
   own : ∀ pc, N' i' pc = N i pc
-  call : ∀ g a d, Instr.call g a d ∈ fn.code → rl' (π g) = rl g ∧
-    ∀ e, N g 0 = some e → ∃ e', N' (π g) 0 = some e' ∧ e' ≤ e
+  call : ∀ g a d, Instr.call g a d ∈ fn.code → rl' (renumbering g) = rl g ∧
+    ∀ e, N g 0 = some e → ∃ e', N' (renumbering g) 0 = some e' ∧ e' ≤ e
 
 section
 variable {ins ins' : Sel.InsCount} {rl rl' : Nat → Nat} {costModel : CostModel} {N N' : Sel.Cert}
-  {i i' : Nat} {π : Nat → Nat} {fn : Lin.Fn} {n : String}
+  {i i' : Nat} {renumbering : Nat → Nat} {fn : Lin.Fn} {n : String}
 
-theorem instrOk_ren (H : RenBudget ins ins' rl rl' N N' i i' π fn n) {pc : Nat} {v : Int}
+theorem instrOk_ren (H : RenBudget ins ins' rl rl' N N' i i' renumbering fn n) {pc : Nat} {v : Int}
     {x : Instr} (hx : x ∈ fn.code) (h : Sel.instrOk ins rl costModel N i pc fn v x = true) :
-    Sel.instrOk ins' rl' costModel N' i' pc (fn.renN π n) v (x.ren π) = true := by
+    Sel.instrOk ins' rl' costModel N' i' pc (fn.renN renumbering n) v (x.ren renumbering) = true := by
   have hI := H.ins pc x hx
   cases x with
   | call g a d =>
@@ -65,10 +65,10 @@ theorem instrOk_ren (H : RenBudget ins ins' rl rl' N N' i i' π fn n) {pc : Nat}
     simpa only [Lin.Fn.renN] using h
 
 /-- The budget check of a function carries over to its renamed copy, as `RenBudget` says. -/
-theorem codeOk_ren (H : RenBudget ins ins' rl rl' N N' i i' π fn n) :
+theorem codeOk_ren (H : RenBudget ins ins' rl rl' N N' i i' renumbering fn n) :
     ∀ (code : List Instr) (pc : Nat), (∀ x ∈ code, x ∈ fn.code) →
       Sel.codeOk ins rl costModel N i fn pc code = true →
-      Sel.codeOk ins' rl' costModel N' i' (fn.renN π n) pc (code.map (Instr.ren π)) = true
+      Sel.codeOk ins' rl' costModel N' i' (fn.renN renumbering n) pc (code.map (Instr.ren renumbering)) = true
   | [], _, _, _ => rfl
   | x :: xs, pc, hsub, h => by
     simp only [Sel.codeOk, Bool.and_eq_true, List.map_cons] at h ⊢
@@ -132,13 +132,13 @@ end Millipede.Mod
 namespace Millipede.Mod
 
 /-- Renaming a call changes no location that an x64 instruction destroys. -/
-theorem x64_across_ren (o : Compile.Options) (π : Nat → Nat) (ins : Lin.Instr) (x : Nat) :
-    (x64Tgt o).cls.across (ins.ren π) x = (x64Tgt o).cls.across ins x := by
+theorem x64_across_ren (o : Compile.Options) (renumbering : Nat → Nat) (ins : Lin.Instr) (x : Nat) :
+    (x64Tgt o).cls.across (ins.ren renumbering) x = (x64Tgt o).cls.across ins x := by
   cases ins <;> rfl
 
 /-- Renaming a call changes no location that an arm64 instruction destroys. -/
-theorem a64_across_ren (o : Compile.Options) (π : Nat → Nat) (ins : Lin.Instr) (x : Nat) :
-    (a64Tgt o).cls.across (ins.ren π) x = (a64Tgt o).cls.across ins x := by
+theorem a64_across_ren (o : Compile.Options) (renumbering : Nat → Nat) (ins : Lin.Instr) (x : Nat) :
+    (a64Tgt o).cls.across (ins.ren renumbering) x = (a64Tgt o).cls.across ins x := by
   cases ins <;> rfl
 
 end Millipede.Mod

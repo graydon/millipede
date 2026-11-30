@@ -256,9 +256,9 @@ partial def relaxExpr (e : Expr) : StateM (List Bool) Expr := do
 
 /-- The analyser in `mp def`. When it certifies every obligation it declares
 `f.analysed : f.exp.safeBy is = true` and returns the proof of the goal `f.SafeGoal`, which is
-`∀ oracle w x…, requires → f.exp.safeWf …`. Otherwise, when it certifies some overflow obligations, it
-declares the relaxed term `f.expR` and `f.relaxed : (f.exp.relax …).1 = f.expR`, and returns
-the goal for `mp_safe` on it. -/
+`∀ oracle w x…, requires → f.exp.safeWf …`. Otherwise, when it certifies some overflow obligations,
+it declares the relaxed term `f.expR` and `f.relaxed : (f.exp.relax …).1 = f.expR`, and returns the
+goal for `mp_safe` on it. -/
 def analyse (declName : Name) (goalTy Γ expT : Expr) (expName : Name) (nParams : Nat)
     (hasReq : Bool) : Lean.Elab.TermElabM AnResult := do
   unless mp.analyser.get (← getOptions) do return .none

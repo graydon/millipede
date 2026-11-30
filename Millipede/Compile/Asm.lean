@@ -90,11 +90,11 @@ def Fn.refAddr (f : Fn A) (symTab : String → Option UInt64) (base : UInt64) : 
 
 /-- Resolves a sequence of instructions placed from address `a`, by structural recursion on the
 list. -/
-def resolveAt (A : Arch) (ρ : Ref → Option UInt64) : UInt64 → List A.SInstr →
+def resolveAt (A : Arch) (refAddr : Ref → Option UInt64) : UInt64 → List A.SInstr →
     Option (List A.isa.Instr)
   | _, [] => some []
   | a, i :: is =>
-    match A.resolve ρ a i, resolveAt A ρ (a + UInt64.ofNat (A.size i)) is with
+    match A.resolve refAddr a i, resolveAt A refAddr (a + UInt64.ofNat (A.size i)) is with
     | some i', some is' => some (i' :: is')
     | _, _ => none
 
@@ -127,9 +127,9 @@ def Prog.Loaded (P : Prog A) (symTab : String → Option UInt64) (m : Memory) : 
   (∀ d ∈ P.data, ∃ a, symTab d.1 = some a ∧ m.read a d.2.length = some d.2 ∧
     ∀ i, i < d.2.length → m.writable (a + UInt64.ofNat i) = false)
 
-/-- The writable regions of `P` are in place in memory `m` under `symTab` when each sits at its symbol,
-readable and writable, holding zeros. A loader establishes this at the start, and the program then
-writes the regions. -/
+/-- The writable regions of `P` are in place in memory `m` under `symTab` when each sits at its
+symbol, readable and writable, holding zeros. A loader establishes this at the start, and the
+program then writes the regions. -/
 def Prog.BssAt (P : Prog A) (symTab : String → Option UInt64) (m : Memory) : Prop :=
   ∀ b ∈ P.bss, ∃ a, symTab b.1 = some a ∧ ∀ i, i < b.2 →
     m.readable (a + UInt64.ofNat i) = true ∧ m.writable (a + UInt64.ofNat i) = true ∧

@@ -17,8 +17,8 @@ memory.
 
 The programs cover a loop's break flag negated by `bxor flag 1`, a conjunction `band` of two flags
 that are each 1 or 0 after a join, a `jz` on a copy of such a flag, a byte store of a value masked
-to its low byte, an addition of a slot known to be 0, and a `jz` on slots known to be 0 and not 0, after which
-code that nothing reaches is known never to run.
+to its low byte, an addition of a slot known to be 0, and a `jz` on slots known to be 0 and not 0,
+after which code that nothing reaches is known never to run.
 
 The programs also cover a second test of a comparison on the first test's fall-through edge and a
 conjunction whose failed first test jumps past the join to the false arm, a left-associated `||`

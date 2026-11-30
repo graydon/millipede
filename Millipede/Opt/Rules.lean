@@ -51,13 +51,13 @@ variable {varTypes : List Ty}
 /-- Removes the innermost binder, which becomes the atom `h` where it is read and must not occur
 when `h` is `none`. It is never written, and the other variables move down by one. -/
 def Sub.under {s : Ty} (h : Option (Atom varTypes s)) : Sub (s :: varTypes) varTypes where
-  f := fun {_} m => match m with
+  atomOf := fun {_} m => match m with
     | .here => h
     | .there m => some (.var m)
-  g := fun {_} m => match m with
+  varOf := fun {_} m => match m with
     | .here => none
     | .there m => some m
-  fg := fun m x hx => by cases m with
+  atomOf_var := fun m x hx => by cases m with
     | here => cases hx
     | there m => cases hx; rfl
 
@@ -92,9 +92,9 @@ theorem _root_.Millipede.Args.nth_denote {ps : List Ty} (as : Args varTypes ps) 
 
 /-- Maps a callee's parameters to the argument atoms, none of which is written. -/
 def Sub.args {ps : List Ty} (as : Args varTypes ps) : Sub ps varTypes where
-  f := fun m => some (as.nth m)
-  g := fun _ => none
-  fg := fun _ _ h => by cases h
+  atomOf := fun m => some (as.nth m)
+  varOf := fun _ => none
+  atomOf_var := fun _ _ h => by cases h
 
 theorem Sub.args_rel {ps : List Ty} (as : Args varTypes ps) (env : Env varTypes) :
     (Sub.args as).Rel (as.denote env) env := by
@@ -306,7 +306,7 @@ def dcePass : Pass := Pass.bu {
 /-- Every constructor in a tail position of the term, where the term's mode reaches it, has a
 first argument no wider than its value, so that handing back the other components in place never
 costs more than writing the whole value. -/
-def _root_.Millipede.Exp.mkOk {Φ : List FSig} : {varTypes : List Ty} → {t : Ty} → Exp Φ varTypes t → Bool
+def _root_.Millipede.Exp.mkOk {fnSigs : List FSig} : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → Bool
   | _, _, .mk (ps := ps) (t := t) _ _ => match ps with
     | p :: _ => decide (p.words ≤ t.words)
     | [] => true
@@ -326,7 +326,7 @@ def _root_.Millipede.Exp.mkOk {Φ : List FSig} : {varTypes : List Ty} → {t : T
   | _, _, _ => true
 
 /-- The number of nodes of a term, without entering the bodies of callees. -/
-def _root_.Millipede.Exp.nodes {Φ : List FSig} : {varTypes : List Ty} → {t : Ty} → Exp Φ varTypes t → Nat
+def _root_.Millipede.Exp.nodes {fnSigs : List FSig} : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → Nat
   | _, _, .let_ e₁ e₂ => 1 + e₁.nodes + e₂.nodes
   | _, _, .ite _ e₁ e₂ => 1 + e₁.nodes + e₂.nodes
   | _, _, .match_ _ eE eO => 1 + eE.nodes + eO.nodes
@@ -349,7 +349,7 @@ abbrev INL_NODES : Nat := 256
 /-- Whether the body `b`, inlined for a call of `body` with parameters `ps` and result `r`, is
 admitted by its frame slots: it needs no more than the call's arguments and result, or no more than
 the callee's frame, which the call no longer pushes, and then it has at most `INL_NODES` nodes. -/
-def inlFits {Φ : List FSig} {varTypes ps : List Ty} {r r' : Ty} (b : Exp Φ varTypes r') (body : Exp Φ ps r) : Bool :=
+def inlFits {fnSigs : List FSig} {varTypes ps : List Ty} {r r' : Ty} (b : Exp fnSigs varTypes r') (body : Exp fnSigs ps r) : Bool :=
   decide (b.slotWords ≤ r.words + ctxWords ps) ||
     (decide (b.slotWords ≤ calleeWords body) && decide (b.nodes ≤ INL_NODES))
 

@@ -9,16 +9,17 @@ public import Millipede.Target.SelBr
 # The RV64 selector's operations are lawful
 
 This module gives the frame convention `conv k c mb` of the RV64 selector `selector k c mb` and
-proves that the selector's operations `selOps k c mb` satisfy the shared laws of the frame-local blocks,
-`Sel.Ops.Laws`, and of the `load` and `store` blocks, `Sel.Ops.MemLaws`. Location `x < k + c` is
-the register `loc k x` and every other location is its frame word, read and written through
-`sp` with a 12-bit offset. The frame of a function with `W` words takes `fw W` words, its caller's
-frame starts `fw W` words above it, code addresses are multiples of 4 and `sp` is 16-aligned. Lin's
-data region is at the address of `mp_mem` (`absData`).
+proves that the selector's operations `selOps k c mb` satisfy the shared laws of the frame-local
+blocks, `Sel.Ops.Laws`, and of the `load` and `store` blocks, `Sel.Ops.MemLaws`. Location
+`x < k + c` is the register `loc k x` and every other location is its frame word, read and written
+through `sp` with a 12-bit offset. The frame of a function with `W` words takes `fw W` words, its
+caller's frame starts `fw W` words above it, code addresses are multiples of 4 and `sp` is
+16-aligned. Lin's data region is at the address of `mp_mem` (`absData`).
 
 Every instruction the operations emit, other than a branch, is plain: it is encodable, falls
-through, is no `ecall` and writes neither `sp` nor `gp`, which the ABI reserves. `Plain` collects these conditions, and its
-`@[simp]` lemmas for each instruction discharge the side conditions of a block by `simp`.
+through, is no `ecall` and writes neither `sp` nor `gp`, which the ABI reserves. `Plain` collects
+these conditions, and its `@[simp]` lemmas for each instruction discharge the side conditions of a
+block by `simp`.
 -/
 
 namespace Millipede.RV64.Select

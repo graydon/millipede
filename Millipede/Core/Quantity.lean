@@ -24,8 +24,8 @@ base units, a `Nat` that never overflows, and specifications are written over `i
 
 Two quantities of the same unit can be added, subtracted and compared, and a quantity can be
 multiplied or divided by a plain `UInt64`. `q.to v` converts to a finer unit of the same dimension
-by multiplying by the ratio of the scales, with the obligation that the product does not
-overflow. `q.toWrap v` does the same and wraps like `*%`, and `q.to? v` is the checked form, which returns
+by multiplying by the ratio of the scales, with the obligation that the product does not overflow.
+`q.toWrap v` does the same and wraps like `*%`, and `q.to? v` is the checked form, which returns
 `ok` exactly when there is no overflow. `q.toFloor v` and `q.toCeil v` convert to a coarser unit,
 rounding down and up, and `q.to v` to a coarser unit is rejected because it would round silently.
 `KiB e` makes a count of KiB from a `UInt64`, and `q.val` is the count as a `UInt64`.

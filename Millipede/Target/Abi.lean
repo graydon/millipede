@@ -32,9 +32,9 @@ arguments and the call numbers differ. On x64 the number is in `rax`, the argume
 numbers 63, 64 and 93 from `include/uapi/asm-generic/unistd.h`. The system-call instruction itself
 belongs to the ISA.
 
-`Abi.trap oracle` is the system-call handler given to `Isa.exec`. It changes only the registers and the
-world, through `World.call`, so the oracle answers system calls exactly as it answers source-level
-extern calls.
+`Abi.trap oracle` is the system-call handler given to `Isa.exec`. It changes only the registers and
+the world, through `World.call`, so the oracle answers system calls exactly as it answers
+source-level extern calls.
 -/
 
 namespace Millipede

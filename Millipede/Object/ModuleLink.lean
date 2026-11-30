@@ -133,8 +133,8 @@ theorem offAt_mono {ι : Type} (len : ι → Nat) (l : List ι) {i m : Nat} (h :
   simp only [offAt, List.take_add, List.map_append, List.sum_append]
   omega
 
-theorem callees_renN (π : Nat → Nat) (n : String) (fn : Lin.Fn) :
-    callees (fn.renN π n) = (callees fn).map π := by
+theorem callees_renN (renumbering : Nat → Nat) (n : String) (fn : Lin.Fn) :
+    callees (fn.renN renumbering n) = (callees fn).map renumbering := by
   simp only [callees, Lin.Fn.renN, List.filterMap_map, List.map_filterMap]
   congr 1; funext i; cases i <;> rfl
 
@@ -373,21 +373,21 @@ theorem asmPart_ren {ren : (String → String) → T.arch.SInstr → T.arch.SIns
     simp [Obj.rename, ← hn, List.map_map, Function.comp_def]
   · cases h
 
-/-- The objects that the link keeps are objects of a selected program renamed into the names of
-the linked program, when each of its functions and buffers is, after renaming by `ρ`, one that a
+/-- The objects that the link keeps are objects of a selected program renamed into the names of the
+linked program, when each of its functions and buffers is, after renaming by `symRen`, one that a
 module selected, renamed by the module's renaming, and each of its functions is kept. -/
 theorem Run.objectsKept (R : Run T o srcs outs pss)
     {ren : (String → String) → T.arch.SInstr → T.arch.SInstr} (RL : RenLaws T.asm ren)
-    {A : Asm.Prog T.arch} {ρ : String → String} {kept : String → Bool}
+    {A : Asm.Prog T.arch} {symRen : String → String} {kept : String → Bool}
     (hf : ∀ f ∈ A.funs, ∃ m s out ps sel, ModSel T srcs outs pss m s out ps sel ∧
-      ∃ r ∈ sel, renFn ren ρ f = renFn ren (fwdOf s out) r.1 ∧ kept (ρ f.name) = true)
+      ∃ r ∈ sel, renFn ren symRen f = renFn ren (fwdOf s out) r.1 ∧ kept (symRen f.name) = true)
     (hd : ∀ d ∈ A.data, ∃ m s out ps sel, ModSel T srcs outs pss m s out ps sel ∧
-      ∃ r ∈ sel, ∃ e ∈ r.2, (ρ d.1, d.2) = (fwdOf s out e.1, e.2))
-    (hb : A.bss = [(Sel.memSym, (combined srcs).1.mem)]) (hmem : ρ Sel.memSym = Sel.memSym)
+      ∃ r ∈ sel, ∃ e ∈ r.2, (symRen d.1, d.2) = (fwdOf s out e.1, e.2))
+    (hb : A.bss = [(Sel.memSym, (combined srcs).1.mem)]) (hmem : symRen Sel.memSym = Sel.memSym)
     {region : Obj} {ex : List String}
     (hr : Asm.assembleObj T.asm ex (regionPart (combined srcs).1.mem) = .ok region)
     (hnames : ((keptObjs kept outs ++ [region]).flatMap fun o => o.symbols.map (·.name)).Nodup) :
-    Asm.ObjectsOf T.asm (renP ren ρ A) (keptObjs kept outs ++ [region]) := by
+    Asm.ObjectsOf T.asm (renP ren symRen A) (keptObjs kept outs ++ [region]) := by
   have hdobj : ∀ m s out ps sel, ModSel T srcs outs pss m s out ps sel →
       ∃ j, Asm.PartObj T.asm (keptObjs kept outs ++ [region])
         (renP ren (fwdOf s out) (dataPart (sel.flatMap (·.2)))) j out.dobj := by
@@ -410,7 +410,7 @@ theorem Run.objectsKept (R : Run T o srcs outs pss)
     obtain ⟨r', hr', hro⟩ := mapM_ok_get hfo jr ob hob
     rw [hjr] at hr'; cases hr'
     obtain ⟨hasm, hsym⟩ := asmPart_ren RL hro
-    have hname : ρ f.name = fwdOf s out r.1.name := by
+    have hname : symRen f.name = fwdOf s out r.1.name := by
       have := congrArg Asm.Fn.name he; simpa [renFn] using this
     have hm : ob ∈ keptObjs kept outs ++ [region] := by
       refine List.mem_append_left _ (List.mem_flatMap.2 ⟨out, List.mem_of_getElem? ho, List.mem_append_left _ ?_⟩)

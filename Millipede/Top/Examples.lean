@@ -131,14 +131,14 @@ def readcount : Program := ⟨Ty.u64, ticksInit.exp, countStep.exp⟩
 /-! ## `revchunks`: input into a byte buffer, transformed through a slice, written out
 
 The root `Chunk` is a 16-byte buffer and the number of bytes it holds. Each step reads up to 16
-bytes of input straight into the buffer, where the extern writes the bytes that the oracle
-chooses and the step receives the count. The step then passes the bytes read as a mutable slice to
-the library loop `Slice.reverse`, which swaps the cells in place, and writes them out. At the end of
+bytes of input straight into the buffer, where the extern writes the bytes that the oracle chooses
+and the step receives the count. The step then passes the bytes read as a mutable slice to the
+library loop `Slice.reverse`, which swaps the cells in place, and writes them out. At the end of
 input, when `read` returns 0, the program exits with status 0, and on an error, a count above 16,
-with status 1. No byte is copied between the buffer, the helper and the externs, since every
-slice is passed as a pointer, with its length to an extern. `mp def` discharges its obligations. What its trace
-is, for every oracle, is `revProg_events` in `Millipede/Top/Behaviour.lean`, and `revProg_behaviour`
-there carries it to any bytes that `compile` produces. -/
+with status 1. No byte is copied between the buffer, the helper and the externs, since every slice
+is passed as a pointer, with its length to an extern. `mp def` discharges its obligations. What its
+trace is, for every oracle, is `revProg_events` in `Millipede/Top/Behaviour.lean`, and
+`revProg_behaviour` there carries it to any bytes that `compile` produces. -/
 
 /-- `read(fd, buf, cap)` into a mutable byte slice, which returns the count read or `-errno`. -/
 mp extern "read" sysReadInto (fd : UInt64) (buf : &mut [U8]) : UInt64

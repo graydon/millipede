@@ -60,12 +60,12 @@ example : CompileSound.Statement (compileWith oAbi) rv64Linux :=
   compileWith_sound_of_backend oAbi (rv64Backend oAbi) (rv64Backend_laws oAbi) rfl
 
 #guard agreesWith oAbi oracle0 callProg 20000
-#guard agreesWith oAbi ωc callProg 20000
+#guard agreesWith oAbi histOracle callProg 20000
 #guard differs callProg
 -- The program compiles with every Core pass, without falling back.
 #guard (compileWith { oAbi with fallback := false } callProg rv64Linux).toBool
 -- A wrong expected trace is noticed.
-#guard !agreesWith oAbi ωc callProg 20000 (fun k => (callProg.events ωc k).drop 1)
+#guard !agreesWith oAbi histOracle callProg 20000 (fun k => (callProg.events histOracle k).drop 1)
 
 /-- The options with the standard convention and no Core pass. -/
 def oAbi0 : Compile.Options := { oAbi with opt := {}, fallback := false }
@@ -81,8 +81,8 @@ def noCopy (o : Compile.Options) : RegAlloc.Alloc.Classes :=
   { Compile.rv64Cls o (Compile.rv64C o) with entryCopy := false }
 
 #guard agreesWith oAbi0 oracle0 callProg 20000
-#guard agreesWith oAbi0 ωc callProg 20000
-#guard agreesWith { oAbi0 with callerFirst := none } ωc callProg 20000
+#guard agreesWith oAbi0 histOracle callProg 20000
+#guard agreesWith { oAbi0 with callerFirst := none } histOracle callProg 20000
 
 /-- Selects the allocation of `callProg` with the classes `cl` under `oAbi0`. -/
 def selWith (cl : RegAlloc.Alloc.Classes) : Bool :=

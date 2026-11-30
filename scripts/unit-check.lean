@@ -2,9 +2,10 @@ import Millipede
 
 /-! The Lean half of `scripts/unit-check.sh`. In the directory that `MP_UNIT_CHECK` names it writes
 `units/NAME.mpu`, the unit file of every program of `Examples.registry` made by the frontend, and
-`refs/NAME.TARGET`, the image that `compileWith` gives in process under the entry's options (`Entry.options`) for every target. For the self-test
-it writes `seeded/exit42.mpu`, the unit of `exit42` with every immediate 42 of its Flat programs
-replaced by 43, in the main statement and in every function. -/
+`refs/NAME.TARGET`, the image that `compileWith` gives in process under the entry's options
+(`Entry.options`) for every target. For the self-test it writes `seeded/exit42.mpu`, the unit of
+`exit42` with every immediate 42 of its Flat programs replaced by 43, in the main statement and in
+every function. -/
 
 open Millipede
 

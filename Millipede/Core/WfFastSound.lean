@@ -31,7 +31,7 @@ function and a program.
 
 namespace Millipede
 
-variable {fnSigs : List FSig} {S : FEnv fnSigs}
+variable {fnSigs : List FSig} {calleeSems : FEnv fnSigs}
 
 /-! ## The states that fast states stand for -/
 
@@ -940,9 +940,19 @@ theorem Sites.All.append {P : Site fnSigs → Prop} :
   | [], _ => by simp [Sites.All]
   | _ :: _, _ => by simp [Sites.All, Sites.All.append, and_assoc]
 
+/-- The checker agrees with a fast operation that took state `s` to `s'`: the checker's operation
+`r`, from the state that `s` stands for, gives the state that `s'` stands for, `s'` meets `SInv`,
+and only the `moved` flags of the first `d` binders changed. This is proof-only evidence. -/
+structure ChkAgrees (cur d : Nat) (s s' : St) (r : Option (List BS)) : Prop where
+  /-- the checker's operation gives the state that `s'` stands for -/
+  eq : r = some (absL cur (St.toList s'))
+  /-- the new fast state meets the invariant -/
+  inv : SInv cur s'
+  /-- only the `moved` flags of the first `d` binders changed -/
+  fr : Fr d (St.toList s) (St.toList s')
+
 theorem Step.out {cur d : Nat} {s s' : St} {r : Option (List BS)} (h : Step cur d s s' r)
-    (hI : SInv cur s) :
-    r = some (absL cur (St.toList s')) ∧ SInv cur s' ∧ Fr d (St.toList s) (St.toList s') :=
+    (hI : SInv cur s) : ChkAgrees cur d s s' r :=
   ⟨h.eq, ⟨h.wf, hI.2.of_fr h.fr⟩, h.fr⟩
 
 theorem push_spec {cur : Nat} {s : St} (x : FB) (hI : SInv cur s) (hx : x.writeDepth ≤ cur) :
@@ -970,11 +980,8 @@ theorem exit_fr (c c' : Nat) {d : Nat} {o a : List FB} (h : Fr d o a) :
 /-- A continuation checked under one fresh binder, which is popped at its end. -/
 theorem scope {cur dk : Nat} {s₀ sk sk' : St} {x : FB} {r : Option (List BS)}
     (hw : St.Wf s₀)
-    (hk : r = some (absL cur (St.toList sk)) ∧ SInv cur sk ∧
-      Fr dk (St.toList (St.cons x s₀)) (St.toList sk))
-    (hp : fPop sk = some sk') :
-    r.bind popDone = some (absL cur (St.toList sk')) ∧ SInv cur sk' ∧
-      Fr (dk - 1) (St.toList s₀) (St.toList sk') := by
+    (hk : ChkAgrees cur dk (St.cons x s₀) sk r) (hp : fPop sk = some sk') :
+    ChkAgrees cur (dk - 1) s₀ sk' (r.bind popDone) := by
   obtain ⟨hr, hI, hf⟩ := hk
   obtain ⟨hw', b, e, hd⟩ := fPop_spec hI.1 hp
   rw [(St.cons_eq x hw).1, e] at hf
@@ -1011,10 +1018,14 @@ theorem eq_of_topEq {depth d₁ d₂ : Nat} {start a b : St} (armA : JoinArm dep
   Fr.eq_of_take (armA.frame.mono armA.depthLe) (armB.frame.mono armB.depthLe)
     (by simpa using topEq_spec depth 0 0 armA.wf armB.wf h)
 
+/-- An existential over a checker result is one over its state and depth. -/
+theorem ChkOut.exists_iff {P : ChkOut → Prop} : (∃ x, P x) ↔ ∃ state depth, P ⟨state, depth⟩ :=
+  ⟨fun ⟨⟨s, d⟩, h⟩ => ⟨s, d, h⟩, fun ⟨_, _, h⟩ => ⟨_, h⟩⟩
+
 /-- Split a successful `Exp.chk` step in hypothesis `h` into its successful sub-steps. -/
 macro "chk_step" " at " h:ident : tactic => `(tactic|
-  simp only [Exp.chk, Option.bind_eq_bind, Option.bind_eq_some_iff, Prod.exists,
-    Option.some.injEq, Prod.mk.injEq, Option.map_eq_some_iff, Option.ite_none_left_eq_some,
+  simp only [Exp.chk, Option.bind_eq_bind, Option.bind_eq_some_iff, ChkOut.exists_iff,
+    Option.some.injEq, ChkOut.mk.injEq, Option.map_eq_some_iff, Option.ite_none_left_eq_some,
     Option.ite_none_right_eq_some] at $h:ident)
 
 /-- The fast checker is sound. When `Exp.chk` accepts a term from a fast state that meets `SInv`,
@@ -1025,9 +1036,8 @@ binders. The proof is by induction on the term, and each case composes the per-o
 of the sections above. -/
 theorem Exp.chk_sound {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) :
     ∀ {cur : Nat} {st st' : St} {d : Nat}, SInv cur st →
-      Sites.All Site.Ok (e.sites ((St.toList st).map FB.view)) → e.chk cur st = some (st', d) →
-      e.check (absL cur (St.toList st)) = some (absL cur (St.toList st')) ∧ SInv cur st' ∧
-        Fr d (St.toList st) (St.toList st') := by
+      Sites.All Site.Ok (e.sites ((St.toList st).map FB.view)) → e.chk cur st = some ⟨st', d⟩ →
+      ChkAgrees cur d st st' (e.check (absL cur (St.toList st))) := by
   induction e with
   | atom a =>
     intro cur st st' d hI _ h
@@ -1375,7 +1385,7 @@ theorem Exp.checkBody_of_chkBody {varTypes : List Ty} {t : Ty} (e : Exp fnSigs v
   unfold Exp.chkBody at h
   split at h
   · rename_i s d hc
-    have := (e.chk_sound hI (by rw [el]; exact hS) hc).1
+    have := (e.chk_sound hI (by rw [el]; exact hS) hc).eq
     rw [el] at this
     unfold checkBody
     rw [this]
@@ -1391,7 +1401,7 @@ theorem Exp.check_of_chk {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes 
   have hI := St.ofList_inv l hl
   obtain ⟨el, -⟩ := St.ofList_eq l
   obtain ⟨⟨s, d⟩, hc⟩ := Option.isSome_iff_exists.mp h
-  have := (e.chk_sound hI (by rw [el]; exact hS) hc).1
+  have := (e.chk_sound hI (by rw [el]; exact hS) hc).eq
   rw [el] at this
   rw [this]; rfl
 

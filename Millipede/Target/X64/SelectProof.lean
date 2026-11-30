@@ -22,9 +22,9 @@ laws of the shared simulation.
 x64 is an instance of the operations shared by both ISAs, so this module defines `selOps k`, the
 convention `conv k` and the relation `MatchAt` at that convention, and proves the laws the shared
 proofs of moves, binary operations, loads, stores, system calls, jumps and branches need. A `jz` is
-selected as the branch on one comparison with zero. Each law also states how
-many machine instructions the step takes, which is `instrs k c mb lvo P 0 0 fn ins`. Lin's memory is a
-block of bytes below the stack region, and the stores of frames, calls and returns never touch it.
+selected as the branch on one comparison with zero. Each law also states how many machine
+instructions the step takes, which is `instrs k c mb lvo P 0 0 fn ins`. Lin's memory is a block of
+bytes below the stack region, and the stores of frames, calls and returns never touch it.
 
 The main declarations are `binR_correct`, which says every Lin binary operation on registers has
 a correct lowering, the operand fetches `run_ldTo` and `run_src`, `selOps_laws`, `selOps_ext`,
@@ -345,9 +345,9 @@ variable {P : Lin.Prog}
 /-! ## Where the code is -/
 /-- A sequence placed in memory resolves to instructions whose x64 encoding sits at its
 address. -/
-theorem seqAt_x64 {m : Memory} {ρ : Asm.Ref → Option UInt64} {a : UInt64} {b : List SI}
-    (h : Sel.SeqAt (A := arch) m ρ a b) :
-    ∃ ins : List Instr, Asm.resolveAt arch ρ a b = some ins ∧ m.CodeAt a (ins.flatMap encode) := by
+theorem seqAt_x64 {m : Memory} {refAddr : Asm.Ref → Option UInt64} {a : UInt64} {b : List SI}
+    (h : Sel.SeqAt (A := arch) m refAddr a b) :
+    ∃ ins : List Instr, Asm.resolveAt arch refAddr a b = some ins ∧ m.CodeAt a (ins.flatMap encode) := by
   obtain ⟨ins, code, hr, he, hc⟩ := h
   rw [encodeAll_eq] at he; cases he
   exact ⟨ins, hr, hc⟩
@@ -808,20 +808,20 @@ variable {trap : State → Option State} {s : State} {n : Nat} {d r : Reg}
 
 end ExecSimp
 
-theorem resolveAt_ops {ρ : Asm.Ref → Option UInt64} :
-    ∀ (is : List Instr) (a : UInt64), Asm.resolveAt arch ρ a (is.map SI.op) = some is :=
+theorem resolveAt_ops {refAddr : Asm.Ref → Option UInt64} :
+    ∀ (is : List Instr) (a : UInt64), Asm.resolveAt arch refAddr a (is.map SI.op) = some is :=
   Sel.resolveAt_map (A := arch) (op := SI.op) fun _ _ => rfl
 
-theorem resolveAt_ops_inv {ρ : Asm.Ref → Option UInt64} {is ins : List Instr} {a : UInt64}
-    (h : Asm.resolveAt arch ρ a (is.map SI.op) = some ins) : ins = is := by
+theorem resolveAt_ops_inv {refAddr : Asm.Ref → Option UInt64} {is ins : List Instr} {a : UInt64}
+    (h : Asm.resolveAt arch refAddr a (is.map SI.op) = some ins) : ins = is := by
   rw [resolveAt_ops] at h; exact (Option.some.inj h).symm
 
 /-- A sequence that starts with plain instructions resolves to them, followed by the rest. -/
-theorem resolveAt_ops_append {ρ : Asm.Ref → Option UInt64} :
+theorem resolveAt_ops_append {refAddr : Asm.Ref → Option UInt64} :
     ∀ (xs : List Instr) (ys : List SI) (p : UInt64) (ins : List Instr),
-    Asm.resolveAt arch ρ p (xs.map .op ++ ys) = some ins →
+    Asm.resolveAt arch refAddr p (xs.map .op ++ ys) = some ins →
     ∃ ins', ins = xs ++ ins' ∧
-      Asm.resolveAt arch ρ (p + UInt64.ofNat (xs.flatMap encode).length) ys = some ins'
+      Asm.resolveAt arch refAddr (p + UInt64.ofNat (xs.flatMap encode).length) ys = some ins'
   | [], ys, p, ins, h => ⟨ins, rfl, by simpa using h⟩
   | x :: xs, ys, p, ins, h => by
     obtain ⟨i, is, h₁, h₂, rfl⟩ := Asm.resolveAt_cons_inv h
@@ -1396,9 +1396,9 @@ theorem straight_of {oracle : Oracle} {i : Instr} (h : i.branches = false ∧ i.
     Sel.Straight (A := arch) linux oracle i :=
   fun _ _ hx => ⟨exec_rip h.1 hx, exec_keepsSp h.2 hx⟩
 
-theorem resolve_lea_sym {ρ : Asm.Ref → Option UInt64} {addr D : UInt64}
-    {ds : String} {d : Reg} (hD : ρ (.sym ds) = some D) {i : Instr}
-    (h : SI.resolve ρ addr (.lea d (.sym ds)) = some i) :
+theorem resolve_lea_sym {refAddr : Asm.Ref → Option UInt64} {addr D : UInt64}
+    {ds : String} {d : Reg} (hD : refAddr (.sym ds) = some D) {i : Instr}
+    (h : SI.resolve refAddr addr (.lea d (.sym ds)) = some i) :
     ∃ r, i = .lea d (.rip r) ∧ addr + 7 + sext32 r = D := by
   have e7 : (encode (.lea d (.rip 0))).length = 7 := by simp [encode, encW, encModRM, le32]
   simp only [SI.resolve, hD, Option.bind_some, e7] at h
@@ -1408,10 +1408,10 @@ theorem resolve_lea_sym {ρ : Asm.Ref → Option UInt64} {addr D : UInt64}
 
 /-- A sequence of plain instructions around one `lea` of a symbol resolves to the same
 instructions, with a `rip`-relative displacement in the `lea` that reaches the symbol. -/
-theorem resolveAt_lea_sym {ρ : Asm.Ref → Option UInt64} {D : UInt64}
-    {ds : String} {d : Reg} (hD : ρ (.sym ds) = some D) (xs ys : List Instr) {p : UInt64}
+theorem resolveAt_lea_sym {refAddr : Asm.Ref → Option UInt64} {D : UInt64}
+    {ds : String} {d : Reg} (hD : refAddr (.sym ds) = some D) (xs ys : List Instr) {p : UInt64}
     {ins : List Instr}
-    (h : Asm.resolveAt arch ρ p (xs.map .op ++ .lea d (.sym ds) :: ys.map .op) =
+    (h : Asm.resolveAt arch refAddr p (xs.map .op ++ .lea d (.sym ds) :: ys.map .op) =
       some ins) :
     ∃ r, ins = xs ++ .lea d (.rip r) :: ys ∧
       p + UInt64.ofNat (xs.flatMap encode).length + 7 + sext32 r = D := by
@@ -1491,11 +1491,11 @@ theorem clob_of_select {k c : Nat} {P : Lin.Prog} {A : Asm.Prog arch} (h : selec
   · cases h
 
 /-- What the proofs read of an accepted x64 selection of `P` into `AP` on platform `pl` with the
-live sets `lf` (evidence only): the shared driver's selection with the selector of those live sets, the
-argument check under the standard convention, the clobber check and `r15` kept out of the
+live sets `lf` (evidence only): the shared driver's selection with the selector of those live sets,
+the argument check under the standard convention, the clobber check and `r15` kept out of the
 preserved locations under the option `memBase`. An accepted whole-program selection gives it with
-the live sets `RegAlloc.Live.of`, and a module's selection with the live sets its compile
-computed. -/
+the live sets `RegAlloc.Live.of`, and a module's selection with the live sets its compile computed.
+-/
 structure SelectedWith (k c : Nat) (mb : Sel.Flags) (lf : RegAlloc.LiveFn) (P : Lin.Prog)
     (AP : Asm.Prog arch) (pl : Plat := {}) : Prop where
   sel : Sel.select (selector k c mb (lf.live P) pl (Sel.fnSym P.main) P) P = .ok AP
@@ -1580,9 +1580,9 @@ theorem straight_writes {oracle : Oracle} {i : Instr} (hb : i.branches = false)
 
 /-- After the instructions `xs`, `lea r, [rip + disp]` loads a symbol's address into `r` and
 keeps every other register. -/
-theorem ops_run_sym {oracle : Oracle} {ρ : Asm.Ref → Option UInt64} {p Dd : UInt64} {ds : String}
-    {r : Reg} {xs ys is : List Instr} (hr : r ≠ .rsp) (hD : ρ (.sym ds) = some Dd)
-    (h : Asm.resolveAt arch ρ p (xs.map SI.op ++ [SI.lea r (.sym ds)] ++ ys.map SI.op) = some is) :
+theorem ops_run_sym {oracle : Oracle} {refAddr : Asm.Ref → Option UInt64} {p Dd : UInt64} {ds : String}
+    {r : Reg} {xs ys is : List Instr} (hr : r ≠ .rsp) (hD : refAddr (.sym ds) = some Dd)
+    (h : Asm.resolveAt arch refAddr p (xs.map SI.op ++ [SI.lea r (.sym ds)] ++ ys.map SI.op) = some is) :
     ∃ pre, is = xs ++ pre ++ ys ∧ pre.length = 1 ∧
       (∀ i ∈ pre, Sel.Straight (A := arch) linux oracle i ∧ i ≠ .syscall ∧ i.branches = false ∧
         i.writes = [r]) ∧

@@ -25,11 +25,11 @@ def renR (f : String → String) (r : Reloc) : Reloc := { r with sym := f r.sym 
 /-- The symbol with its name renamed by `f`. -/
 def renSym (f : String → String) (s : Symbol) : Symbol := { s with name := f s.name }
 
-/-- The program with every symbol renamed by `ρ`. -/
-def renP (ren : (String → String) → A.SInstr → A.SInstr) (ρ : String → String) (P : Prog A) :
+/-- The program with every symbol renamed by `symRen`. -/
+def renP (ren : (String → String) → A.SInstr → A.SInstr) (symRen : String → String) (P : Prog A) :
     Prog A :=
-  { funs := P.funs.map (renFn ren ρ), data := P.data.map fun d => (ρ d.1, d.2), main := P.main,
-    bss := P.bss.map fun b => (ρ b.1, b.2) }
+  { funs := P.funs.map (renFn ren symRen), data := P.data.map fun d => (symRen d.1, d.2), main := P.main,
+    bss := P.bss.map fun b => (symRen b.1, b.2) }
 
 /-- What renaming a symbolic instruction keeps: its size, its bytes and its relocations up to
 their symbol, and its resolution with the renaming composed into the references. -/
@@ -37,34 +37,34 @@ structure RenLaws (asm : Assembler A) (ren : (String → String) → A.SInstr �
   size : ∀ f si, A.size (ren f si) = A.size si
   asmSI : ∀ f lab off si, asm.asmSI lab off (ren f si) =
     (asm.asmSI lab off si).map fun r => (r.1, r.2.map (renR f))
-  resolve : ∀ f ρ a si, A.resolve ρ a (ren f si) = A.resolve (fun r => ρ (Ref.ren f r)) a si
+  resolve : ∀ f symRen a si, A.resolve symRen a (ren f si) = A.resolve (fun r => symRen (Ref.ren f r)) a si
 
 section
 variable {asm : Assembler A} {ren : (String → String) → A.SInstr → A.SInstr} (RL : RenLaws asm ren)
-  {ρ : String → String}
+  {symRen : String → String}
 include RL
 
-theorem seqSize_ren : ∀ l : List A.SInstr, seqSize A (l.map (ren ρ)) = seqSize A l
+theorem seqSize_ren : ∀ l : List A.SInstr, seqSize A (l.map (ren symRen)) = seqSize A l
   | [] => rfl
   | i :: is => by simp [seqSize, RL.size, seqSize_ren is]
 
 theorem blocksOff_ren : ∀ (bs : List (List A.SInstr)) (l : Nat),
-    blocksOff A (bs.map (·.map (ren ρ))) l = blocksOff A bs l
+    blocksOff A (bs.map (·.map (ren symRen))) l = blocksOff A bs l
   | _, 0 => by cases ‹List (List A.SInstr)› <;> rfl
   | [], _ + 1 => rfl
   | b :: bs, l + 1 => by simp [blocksOff, seqSize_ren RL, blocksOff_ren bs l]
 
-theorem fnLabels_ren (f : Asm.Fn A) (off : Nat) : fnLabels (renFn ren ρ f) off = fnLabels f off := by
+theorem fnLabels_ren (f : Asm.Fn A) (off : Nat) : fnLabels (renFn ren symRen f) off = fnLabels f off := by
   funext l
   simp [fnLabels, renFn, Fn.labelOff, seqSize_ren RL, blocksOff_ren RL]
 
 omit RL in
-theorem code_ren (f : Asm.Fn A) : (renFn ren ρ f).code = f.code.map (ren ρ) := by
+theorem code_ren (f : Asm.Fn A) : (renFn ren symRen f).code = f.code.map (ren symRen) := by
   simp [renFn, Fn.code, List.map_flatten]
 
 theorem asmSeq_ren {lab : Nat → Option Nat} : ∀ (l : List A.SInstr) (off : Nat)
     {bs : List UInt8} {rs : List Reloc}, asmSeq asm lab off l = .ok (bs, rs) →
-    asmSeq asm lab off (l.map (ren ρ)) = .ok (bs, rs.map (renR ρ))
+    asmSeq asm lab off (l.map (ren symRen)) = .ok (bs, rs.map (renR symRen))
   | [], _, _, _, h => by cases h; rfl
   | i :: is, off, bs, rs, h => by
     obtain ⟨b₁, r₁, bs', r₂, h1, h2, rfl, rfl⟩ := asmSeq_cons_inv h
@@ -74,9 +74,9 @@ theorem asmSeq_ren {lab : Nat → Option Nat} : ∀ (l : List A.SInstr) (off : N
 
 theorem asmFns_ren {ex : List String} : ∀ (fs : List (Asm.Fn A)) (off : Nat)
     {bs : List UInt8} {rs : List Reloc} {ss : List Symbol},
-    (∀ f ∈ fs, (ex.map ρ).contains (ρ f.name) = ex.contains f.name) →
+    (∀ f ∈ fs, (ex.map symRen).contains (symRen f.name) = ex.contains f.name) →
     asmFns asm ex off fs = .ok (bs, rs, ss) →
-    asmFns asm (ex.map ρ) off (fs.map (renFn ren ρ)) = .ok (bs, rs.map (renR ρ), ss.map (renSym ρ))
+    asmFns asm (ex.map symRen) off (fs.map (renFn ren symRen)) = .ok (bs, rs.map (renR symRen), ss.map (renSym symRen))
   | [], _, _, _, _, _, h => by cases h; rfl
   | f :: fs, off, bs, rs, ss, hex, h => by
     simp only [asmFns, bind, Except.bind] at h
@@ -87,7 +87,7 @@ theorem asmFns_ren {ex : List String} : ∀ (fs : List (Asm.Fn A)) (off : Nat)
     · cases h
     rename_i r' hr'
     cases h
-    have h1 := asmSeq_ren RL (ρ := ρ) f.code off hr
+    have h1 := asmSeq_ren RL (symRen := symRen) f.code off hr
     have h2 := asmFns_ren fs (off + r.1.length) (fun g hg => hex g (List.mem_cons_of_mem _ hg)) hr'
     simp only [List.map_cons, asmFns, fnLabels_ren RL, code_ren, h1, h2, bind, Except.bind,
       pure, Except.pure, List.map_append]
@@ -95,9 +95,9 @@ theorem asmFns_ren {ex : List String} : ∀ (fs : List (Asm.Fn A)) (off : Nat)
 
 omit RL in
 theorem asmData_ren {ex : List String} :
-    ∀ (ds : List (String × List UInt8)) (off : Nat), (∀ d ∈ ds, (ex.map ρ).contains (ρ d.1) = ex.contains d.1) →
-    asmData (ex.map ρ) off (ds.map fun d => (ρ d.1, d.2)) =
-      ((asmData ex off ds).1, (asmData ex off ds).2.map (renSym ρ))
+    ∀ (ds : List (String × List UInt8)) (off : Nat), (∀ d ∈ ds, (ex.map symRen).contains (symRen d.1) = ex.contains d.1) →
+    asmData (ex.map symRen) off (ds.map fun d => (symRen d.1, d.2)) =
+      ((asmData ex off ds).1, (asmData ex off ds).2.map (renSym symRen))
   | [], _, _ => rfl
   | d :: ds, off, h => by
     simp only [List.map_cons, asmData, h d List.mem_cons_self,
@@ -110,12 +110,12 @@ end Millipede.Mod
 
 namespace Millipede.Mod
 open Asm
-variable {A : Arch} {ρ : String → String}
+variable {A : Arch} {symRen : String → String}
 
 theorem asmBss_ren {ex : List String} :
-    ∀ (bs : List (String × Nat)) (off : Nat), (∀ b ∈ bs, (ex.map ρ).contains (ρ b.1) = ex.contains b.1) →
-    asmBss (ex.map ρ) off (bs.map fun b => (ρ b.1, b.2)) =
-      ((asmBss ex off bs).1, (asmBss ex off bs).2.map (renSym ρ))
+    ∀ (bs : List (String × Nat)) (off : Nat), (∀ b ∈ bs, (ex.map symRen).contains (symRen b.1) = ex.contains b.1) →
+    asmBss (ex.map symRen) off (bs.map fun b => (symRen b.1, b.2)) =
+      ((asmBss ex off bs).1, (asmBss ex off bs).2.map (renSym symRen))
   | [], _, _ => rfl
   | b :: bs, off, h => by
     simp only [List.map_cons, asmBss, h b List.mem_cons_self,
@@ -157,14 +157,14 @@ theorem asmBss_names (ex : List String) : ∀ (bs : List (String × Nat)) (off :
   | [], _ => rfl
   | b :: bs, off => by simp [asmBss, asmBss_names ex bs]
 
-/-- Assembling a program renamed by `ρ`, with the exports renamed, gives the renamed object, when
-`ρ` is one to one on the exports and the names the program defines. -/
+/-- Assembling a program renamed by `symRen`, with the exports renamed, gives the renamed object,
+when `symRen` is one to one on the exports and the names the program defines. -/
 theorem assembleObj_ren {asm : Assembler A} {ren : (String → String) → A.SInstr → A.SInstr}
     (RL : RenLaws asm ren) {ex : List String} {P : Asm.Prog A} {obj : Obj}
     (h : assembleObj asm ex P = .ok obj)
-    (hinj : ∀ a ∈ ex ++ P.defNames, ∀ b ∈ ex ++ P.defNames, ρ a = ρ b → a = b) :
-    assembleObj asm (ex.map ρ) (renP ren ρ P) = .ok (obj.rename ρ) := by
-  have hex : ∀ n ∈ P.defNames, (ex.map ρ).contains (ρ n) = ex.contains n := by
+    (hinj : ∀ a ∈ ex ++ P.defNames, ∀ b ∈ ex ++ P.defNames, symRen a = symRen b → a = b) :
+    assembleObj asm (ex.map symRen) (renP ren symRen P) = .ok (obj.rename symRen) := by
+  have hex : ∀ n ∈ P.defNames, (ex.map symRen).contains (symRen n) = ex.contains n := by
     intro n hn
     simp only [List.contains_eq_any_beq, List.any_map, Function.comp_def]
     apply Bool.eq_iff_iff.2
@@ -187,10 +187,10 @@ theorem assembleObj_ren {asm : Assembler A} {ren : (String → String) → A.SIn
     split at h
     · rename_i hn
       cases h
-      have hn' : Link.namesNodup ((List.map (renSym ρ) r.2.2 ++ (asmData ex 0 P.data).2.map (renSym ρ) ++
-          (asmBss ex 0 P.bss).2.map (renSym ρ)).map (·.name)) = true := by
+      have hn' : Link.namesNodup ((List.map (renSym symRen) r.2.2 ++ (asmData ex 0 P.data).2.map (renSym symRen) ++
+          (asmBss ex 0 P.bss).2.map (renSym symRen)).map (·.name)) = true := by
         simp only [Link.namesNodup, decide_eq_true_eq, List.map_append, List.map_map] at hn ⊢
-        have := nodup_map_inj (f := ρ) _ (fun a ha b hb => hinj a (List.mem_append_right _ (hnm ▸ ha))
+        have := nodup_map_inj (f := symRen) _ (fun a ha b hb => hinj a (List.mem_append_right _ (hnm ▸ ha))
           b (List.mem_append_right _ (hnm ▸ hb))) (by simpa using hn)
         simpa [renSym, Function.comp_def] using this
       simp only [hsz, hn', ↓reduceIte, true_and]
@@ -215,7 +215,7 @@ theorem x64_renLaws : RenLaws X64.asm X64.SI.ren where
       | label l =>
         simp only [X64.asm, X64.asmSI, X64.SI.ren, Asm.Ref.ren]
         cases X64.localRel lab l _ <;> rfl
-  resolve f ρ a si := by cases si <;> rfl
+  resolve f symRen a si := by cases si <;> rfl
 
 /-- Renaming an arm64 symbolic instruction keeps what assembly reads of it. -/
 theorem a64_renLaws : RenLaws A64.asm Asm.WSI.ren where
@@ -227,7 +227,7 @@ theorem a64_renLaws : RenLaws A64.asm Asm.WSI.ren where
       cases r <;> simp only [Asm.WSI.ren, Asm.Ref.ren, A64.asm, Asm.wordAsm, Asm.wordSI] <;>
         cases A64.W.word i <;> cases A64.W.fixable k i <;> simp [Except.map, renR] <;> split <;>
           (try split) <;> (try split) <;> simp_all
-  resolve f ρ a si := by cases si <;> rfl
+  resolve f symRen a si := by cases si <;> rfl
 
 end Millipede.Mod
 
@@ -236,17 +236,17 @@ namespace Millipede.Mod
 open Asm
 
 variable {A : Arch} {asm : Assembler A} {ren : (String → String) → A.SInstr → A.SInstr}
-  {ρ : String → String}
+  {symRen : String → String}
 
-theorem resolveAt_ren (RL : RenLaws asm ren) (ρ0 : Ref → Option UInt64) :
+theorem resolveAt_ren (RL : RenLaws asm ren) (refAddr0 : Ref → Option UInt64) :
     ∀ (a : UInt64) (l : List A.SInstr),
-      resolveAt A ρ0 a (l.map (ren ρ)) = resolveAt A (fun r => ρ0 (r.ren ρ)) a l
+      resolveAt A refAddr0 a (l.map (ren refAddr)) = resolveAt A (fun r => refAddr0 (r.ren refAddr)) a l
   | _, [] => rfl
   | a, i :: is => by
-    simp only [List.map_cons, resolveAt, RL.resolve, RL.size, resolveAt_ren RL ρ0 _ is]
+    simp only [List.map_cons, resolveAt, RL.resolve, RL.size, resolveAt_ren RL refAddr0 _ is]
 
 theorem refAddr_ren (RL : RenLaws asm ren) (f : Asm.Fn A) (symTab : String → Option UInt64)
-    (base : UInt64) : (fun r => (renFn ren ρ f).refAddr symTab base (r.ren ρ)) = f.refAddr (fun s => symTab (ρ s)) base := by
+    (base : UInt64) : (fun r => (renFn ren symRen f).refAddr symTab base (r.ren symRen)) = f.refAddr (fun s => symTab (symRen s)) base := by
   funext r
   cases r with
   | label l =>
@@ -254,20 +254,20 @@ theorem refAddr_ren (RL : RenLaws asm ren) (f : Asm.Fn A) (symTab : String → O
   | sym s => rfl
 
 theorem bytes_ren (RL : RenLaws asm ren) (f : Asm.Fn A) (symTab : String → Option UInt64)
-    (base : UInt64) : (renFn ren ρ f).bytes symTab base = f.bytes (fun s => symTab (ρ s)) base := by
+    (base : UInt64) : (renFn ren symRen f).bytes symTab base = f.bytes (fun s => symTab (symRen s)) base := by
   simp only [Fn.bytes, Fn.resolve, code_ren, resolveAt_ren RL, refAddr_ren RL]
 
-/-- The renamed program is loaded under `symTab` exactly when the program is loaded under `symTab` after
-the renaming. -/
+/-- The renamed program is loaded under `symTab` exactly when the program is loaded under `symTab`
+after the renaming. -/
 theorem loaded_ren (RL : RenLaws asm ren) {P : Asm.Prog A} {symTab : String → Option UInt64}
-    {m : Memory} (h : (renP ren ρ P).Loaded symTab m) : P.Loaded (fun s => symTab (ρ s)) m := by
+    {m : Memory} (h : (renP ren symRen P).Loaded symTab m) : P.Loaded (fun s => symTab (symRen s)) m := by
   refine ⟨fun f hf => ?_, fun d hd => ?_⟩
   · obtain ⟨a, bs, h1, h2, h3⟩ := h.1 _ (List.mem_map_of_mem hf)
     exact ⟨a, bs, h1, by rw [← bytes_ren RL]; exact h2, h3⟩
-  · exact h.2 _ (List.mem_map_of_mem (f := fun d : String × List UInt8 => (ρ d.1, d.2)) hd)
+  · exact h.2 _ (List.mem_map_of_mem (f := fun d : String × List UInt8 => (symRen d.1, d.2)) hd)
 
 theorem bssAt_ren {P : Asm.Prog A} {symTab : String → Option UInt64} {m : Memory}
-    (h : (renP ren ρ P).BssAt symTab m) : P.BssAt (fun s => symTab (ρ s)) m :=
-  fun _ hb => h _ (List.mem_map_of_mem (f := fun b : String × Nat => (ρ b.1, b.2)) hb)
+    (h : (renP ren symRen P).BssAt symTab m) : P.BssAt (fun s => symTab (symRen s)) m :=
+  fun _ hb => h _ (List.mem_map_of_mem (f := fun b : String × Nat => (symRen b.1, b.2)) hb)
 
 end Millipede.Mod

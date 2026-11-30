@@ -493,7 +493,7 @@ theorem sysCall_win {k c : Nat} {mb : Sel.Flags} {lvo : Option RegAlloc.LiveSets
     {Ps : Lin.Prog} {bt : Sel.Bottom} :
     (selOps k c mb (plat {})).SysCall linux (conv k c mb (plat {}) bt)
       (selector k c mb lvo (plat {}) ms Ps) linuxRegs := by
-  intro oracle P AP symTab lo N s m fn f a j ρ t mem' w' v cy hω hwin hsel hT htrap
+  intro oracle P AP symTab lo N s m fn f a j ρ t mem' w' v cy horacle hwin hsel hT htrap
   have hh := hT.halted
   have hwx : t.mem.WxorX := hT.frame.wxorx hT.rel.wx
   have hmem : sysFn {} ∈ AP.funs := (Sel.select_spec hsel).2.2.2.2 _ (by simp [selector, plat])
@@ -544,7 +544,7 @@ theorem sysCall_win {k c : Nat} {mb : Sel.Flags} {lvo : Option RegAlloc.LiveSets
         fun y hy => (hbu y fun h => hy (Or.inr h)).trans (hA.2.2 y fun h => hy (Or.inr h))⟩,
         hwu, ?_, trivial, fun x _ hx => hregs _ (loc_keep _ hx (loc_ne rfl) (loc_ne rfl))⟩⟩
     show u.regs.gpr .rax = v
-    rw [hax, res_win (by rw [hv']; exact hω _ _)]
+    rw [hax, res_win (by rw [hv']; exact horacle _ _)]
 
 
 /-- On the Windows platform the selector refuses a constant `write` buffer of `2^31` bytes or

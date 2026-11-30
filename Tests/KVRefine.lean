@@ -332,8 +332,8 @@ theorem kvAnswers_refine : AnswersRefine kvProto (fmtAnswer reqFmt respFmt kvSer
     simp only [kvProto_answer, kvAnswer, nextReq, hp, hq, Option.map_some]
     exact ⟨by rw [hresp]; rfl, trivial, hst⟩
 
-/-- The server refines the protocol's machine, and for every oracle its trace after `n` steps is
-the first `n` events of `kvProto.trace oracle`. Its proof is the theorem proved once for every server
+/-- The server refines the protocol's machine, and for every oracle its trace after `n` steps is the
+first `n` events of `kvProto.trace oracle`. Its proof is the theorem proved once for every server
 over formats, from the contracts of `srvInit` and `srvStep`. -/
 theorem kvsrv_refines_events : kvsrv.Refines kvProto.machine ∧
     ∀ oracle n, kvsrv.events oracle n = (kvProto.trace oracle).take n :=
@@ -352,8 +352,8 @@ theorem kvsrv_refines_events : kvsrv.Refines kvProto.machine ∧
 /-- The server refines `kvProto.machine`. -/
 theorem kvsrv_refines : kvsrv.Refines kvProto.machine := kvsrv_refines_events.1
 
-/-- For every oracle and every number of steps `n`, the trace of `kvsrv` is the first `n` events
-of `kvProto.trace oracle`: each step makes one call, a read, a write of one response or the exit, and
+/-- For every oracle and every number of steps `n`, the trace of `kvsrv` is the first `n` events of
+`kvProto.trace oracle`: each step makes one call, a read, a write of one response or the exit, and
 the server exits at the end of `kvProto.trace oracle`. -/
 theorem kvsrv_events (oracle : Oracle) (n : Nat) : kvsrv.events oracle n = (kvProto.trace oracle).take n :=
   kvsrv_refines_events.2 oracle n
@@ -361,8 +361,8 @@ theorem kvsrv_events (oracle : Oracle) (n : Nat) : kvsrv.events oracle n = (kvPr
 /-! ## The bytes -/
 
 /-- Whatever bytes a sound compiler produced for `kvsrv`, they load, and for every oracle the
-machine never gets stuck, every trace it shows is a prefix of `kvProto.trace oracle`, and it shows the
-whole of it: the reads, a write of each response of the abstract store, and the exit. -/
+machine never gets stuck, every trace it shows is a prefix of `kvProto.trace oracle`, and it shows
+the whole of it: the reads, a write of each response of the abstract store, and the exit. -/
 theorem kvsrv_behaviour {cc : Program → Target → Except String ByteArray} {t : Target}
     (hcc : Examples.Sound cc t) (b : ByteArray) (hc : cc kvsrv t = .ok b) :
     ∃ s₀, t.fmt.load b.data.toList = some s₀ ∧

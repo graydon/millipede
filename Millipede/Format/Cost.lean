@@ -109,15 +109,15 @@ theorem EArgs.cost_le_const {varTypes : List Ty} {ps : List ExtParam} (costModel
   exact Nat.add_le_add (Nat.mul_le_mul_right _ h13) (Nat.mul_le_mul_right _ h15)
 
 /-- The static cost is monotone in the constants of the cost model. -/
-theorem Exp.cost_le_const (costModel : CostModel) (M : Nat) (hκ : costModel.AtMost M) {varTypes : List Ty} {t : Ty}
+theorem Exp.cost_le_const (costModel : CostModel) (M : Nat) (hcostModel : costModel.AtMost M) {varTypes : List Ty} {t : Ty}
     (e : Exp [] varTypes t) : ∀ hb : Hb, e.cost costModel .nil hb ≤ e.cost (CostModel.const M) .nil hb := by
   have hp : ∀ {ps : List Ty} {r : Ty} (p : Prim ps r), p.cost costModel ≤ p.cost (CostModel.const M) :=
-    fun p => Prim.cost_le_const costModel M hκ p
+    fun p => Prim.cost_le_const costModel M hcostModel p
   have ha : ∀ {varTypes : List Ty} {ps os : List Ty} (as : RArgs varTypes ps os),
-      as.cost costModel ≤ as.cost (CostModel.const M) := fun as => RArgs.cost_le_const costModel M hκ as
+      as.cost costModel ≤ as.cost (CostModel.const M) := fun as => RArgs.cost_le_const costModel M hcostModel as
   have he : ∀ {varTypes : List Ty} {ps : List ExtParam} (as : EArgs varTypes ps),
-      as.cost costModel ≤ as.cost (CostModel.const M) := fun as => EArgs.cost_le_const costModel M hκ as
-  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15⟩ := hκ
+      as.cost costModel ≤ as.cost (CostModel.const M) := fun as => EArgs.cost_le_const costModel M hcostModel as
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15⟩ := hcostModel
   induction e <;> intro hb <;> simp only [Exp.cost]
   fmem_nil
   all_goals repeat' first
@@ -150,15 +150,15 @@ theorem Exp.cost_const (M : Nat) {varTypes : List Ty} {t : Ty} (e : Exp [] varTy
 /-- The static cost under a cost model whose constants are at most `M` is at most `M` times the
 cost under `CostModel.ones`, since the cost is a sum of constants with counts that do not depend
 on the model. -/
-theorem Exp.cost_le_ones (costModel : CostModel) (M : Nat) (hκ : costModel.AtMost M) {varTypes : List Ty} {t : Ty}
+theorem Exp.cost_le_ones (costModel : CostModel) (M : Nat) (hcostModel : costModel.AtMost M) {varTypes : List Ty} {t : Ty}
     (e : Exp [] varTypes t) (hb : Hb) : e.cost costModel .nil hb ≤ e.cost CostModel.ones .nil hb * M :=
-  (e.cost_const M hb) ▸ e.cost_le_const costModel M hκ hb
+  (e.cost_const M hb) ▸ e.cost_le_const costModel M hcostModel hb
 
 /-- A bound `B` on the static cost under `CostModel.ones` bounds the cost under every cost model
 whose constants are at most `M` by `B * M`. -/
-theorem Exp.cost_le_of_ones (costModel : CostModel) (M : Nat) (hκ : costModel.AtMost M) {varTypes : List Ty} {t : Ty}
+theorem Exp.cost_le_of_ones (costModel : CostModel) (M : Nat) (hcostModel : costModel.AtMost M) {varTypes : List Ty} {t : Ty}
     (e : Exp [] varTypes t) (hb : Hb) {B : Nat} (h : e.cost CostModel.ones .nil hb ≤ B) :
     e.cost costModel .nil hb ≤ B * M :=
-  Nat.le_trans (e.cost_le_ones costModel M hκ hb) (Nat.mul_le_mul_right M h)
+  Nat.le_trans (e.cost_le_ones costModel M hcostModel hb) (Nat.mul_le_mul_right M h)
 
 end Millipede

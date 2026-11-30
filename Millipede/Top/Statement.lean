@@ -13,8 +13,8 @@ compiler so that it is stated independently of any one compiler. `Millipede.comp
 `Top/Sound.lean` proves it for `compile` and `x64Linux` without hypotheses.
 
 For a program `p` that compiled to the bytes `b` and is `Safe`, there is a machine state `s₀` that
-the format's loader model produces from `b`, and for every oracle `oracle` the machine run `m` from `s₀`
-has four properties:
+the format's loader model produces from `b`, and for every oracle `oracle` the machine run `m` from
+`s₀` has four properties:
 
 1. It never gets stuck, so there is no fault, no undecodable instruction and no unsupported system
    call.
@@ -29,16 +29,16 @@ has four properties:
 The bytes are a `ByteArray`, and the loader model reads `b.data.toList`. Traces are compared as
 limits of growing prefixes, because a reactor runs forever. `Machine.Exec.StepsWithin` makes the
 instructions per reactor step precise. It requires increasing machine times at which the machine's
-trace is exactly the source trace after that many reactor steps, with the instruction count of
-each segment bounded, so a compiler cannot move events or work between reactor steps beyond what
-the bounds allow. `p.stepCost k oracle costModel` is Core's static bound for one step, evaluated at the
+trace is exactly the source trace after that many reactor steps, with the instruction count of each
+segment bounded, so a compiler cannot move events or work between reactor steps beyond what the
+bounds allow. `p.stepCost k oracle costModel` is Core's static bound for one step, evaluated at the
 target's cost model, and the kernel's declared cost is a trusted function of each call's event.
 
-The proof works with `Program.sem p oracle costModel`, the source semantics at the level of reactor steps, as a
-`Sem` whose state `k` is the number of reactor steps done, with `init` as step 0. Its trace is
-`p.events oracle (k-1)` and its clock is the sum of the steps that the source semantics takes in the
-reactor steps done, which each stay within the static step bound. The passes' simulations
-compose with `FwdSim.comp`, and `Top/Sound.lean` assembles them.
+The proof works with `Program.sem p oracle costModel`, the source semantics at the level of reactor
+steps, as a `Sem` whose state `k` is the number of reactor steps done, with `init` as step 0. Its
+trace is `p.events oracle (k-1)` and its clock is the sum of the steps that the source semantics
+takes in the reactor steps done, which each stay within the static step bound. The passes'
+simulations compose with `FwdSim.comp`, and `Top/Sound.lean` assembles them.
 -/
 
 namespace Millipede
@@ -71,9 +71,9 @@ def costPrefix (p : Program) (oracle : Oracle) (costModel : CostModel) : Nat →
   | 0 => 0
   | k + 1 => costPrefix p oracle costModel k + p.stepSteps oracle costModel k
 
-/-- The reactor as a `Sem`, for a fixed oracle `oracle` and cost model `costModel`. Its state `k` is the number
-of reactor steps done, and one step runs the next reactor step. It never gets stuck, and after
-`exit` the trace no longer changes, which is the stuttering of a halted program. -/
+/-- The reactor as a `Sem`, for a fixed oracle `oracle` and cost model `costModel`. Its state `k` is
+the number of reactor steps done, and one step runs the next reactor step. It never gets stuck, and
+after `exit` the trace no longer changes, which is the stuttering of a halted program. -/
 abbrev sem (p : Program) (oracle : Oracle) (costModel : CostModel) : Sem where
   State := Nat
   step _ k := some (k + 1)

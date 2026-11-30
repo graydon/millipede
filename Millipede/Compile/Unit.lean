@@ -20,9 +20,9 @@ can differ between targets. A section holds the source program's stack bound and
 costs under that target's models and the candidates of the section's `Code`.
 
 A candidate is a configuration of Core passes with the Flat program lowered from the source
-optimised by it, in the table form of `Flat.hoist`, or the frontend's refusal of that program. The backend compiles the first
-candidate it accepts, so the candidates after the first are the fallbacks to fewer passes, in
-the order the compiler tries them.
+optimised by it, in the table form of `Flat.hoist`, or the frontend's refusal of that program. The
+backend compiles the first candidate it accepts, so the candidates after the first are the fallbacks
+to fewer passes, in the order the compiler tries them.
 -/
 
 namespace Millipede.Compile
@@ -52,8 +52,8 @@ def Code.force {α : Type} (c : Code (Thunk α)) : Code α :=
 
 end Compile
 
-/-- What a unit holds for one target, named by `target`. `stack` is the source program's stack
-bound `p.stackBytes t.frameModel`, and `cost0` and `cost1` bound the instructions of reactor step 0 and of
+/-- What a unit holds for one target, named by `target`. `stack` is the source program's stack bound
+`p.stackBytes t.frameModel`, and `cost0` and `cost1` bound the instructions of reactor step 0 and of
 every later step, `p.stepCost k oracle t.costModel` for the oracle answering 0. -/
 structure UnitSec (β : Type) where
   target : String

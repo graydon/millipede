@@ -445,10 +445,10 @@ end Millipede.Flat
 
 namespace Millipede.Lin
 
-/-- The stack bound of the pipeline, for every frame model `frameModel`: the static Lin stack bound of a
-lowered and linearized program is within the source bound `Program.stackBytes`. The main
-activation and every call have the scratch frame `Flat.FR` and their slot-resident binders'
-slots, which Core charges at least. -/
+/-- The stack bound of the pipeline, for every frame model `frameModel`: the static Lin stack bound
+of a lowered and linearized program is within the source bound `Program.stackBytes`. The main
+activation and every call have the scratch frame `Flat.FR` and their slot-resident binders' slots,
+which Core charges at least. -/
 theorem linearize_stackBytes_le (frameModel : FrameModel) (p : Program) (M : Nat) :
     (linearize (Flat.lowerProg p) M).stackBytes frameModel ≤ p.stackBytes frameModel := by
   rw [linearize_stackBytes]

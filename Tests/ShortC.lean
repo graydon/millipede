@@ -45,14 +45,14 @@ mp def tchar (c : UInt8) : Bool :=
   ('0' <= c && c <= '9') || ('A' <= c && c <= 'Z') || ('a' <= c && c <= 'z') ||
   c == '!' || ('#' <= c && c <= '\'') || c == '*' || c == '|' || c == '~'
 
-def ωc : Oracle := ⟨fun h _ => ⟨UInt64.ofNat h.length + 5, []⟩⟩
+def histOracle : Oracle := ⟨fun h _ => ⟨UInt64.ofNat h.length + 5, []⟩⟩
 
 /-- The value of a term of one byte parameter on `c`. -/
-def run (e : Exp [] [.u8] .bool) (c : Nat) : Bool := (e.denote ωc .nil (.cons c.toUInt8 .nil) World.init).1
+def run (e : Exp [] [.u8] .bool) (c : Nat) : Bool := (e.denote histOracle .nil (.cons c.toUInt8 .nil) World.init).1
 
 /-- The steps of a term of one byte parameter on `c` under `costModel`. -/
 def steps (costModel : CostModel) (e : Exp [] [.u8] .bool) (c : Nat) : Nat :=
-  (e.exec ωc .nil costModel .nil .copy (.cons c.toUInt8 .nil) World.init).steps
+  (e.exec histOracle .nil costModel .nil .copy (.cons c.toUInt8 .nil) World.init).steps
 
 def opt : Exp [] [.u8] .bool := scPass.run tchar.exp
 
@@ -84,11 +84,11 @@ def optPick : Exp [] [.u8] .bool := scPass.run pick.exp
 #guard scCostOk X64.costModel && scCostOk A64.costModel && scCostOk RV64.costModel && scCostOk (CostModel.const 1)
 
 /-- A cost model whose conditional costs more than a `let` and a primitive. -/
-def κIte : CostModel := { X64.costModel with ite := X64.costModel.let_ + X64.costModel.prim + 1 }
+def iteCostModel : CostModel := { X64.costModel with ite := X64.costModel.let_ + X64.costModel.prim + 1 }
 
-#guard !scCostOk κIte
+#guard !scCostOk iteCostModel
 #guard (Config.all.passesAt X64.costModel).map (·.name) == ["inline", "fold", "dce", "strength", "shortc"]
-#guard (Config.all.passesAt κIte).map (·.name) == ["inline", "fold", "dce", "strength"]
+#guard (Config.all.passesAt iteCostModel).map (·.name) == ["inline", "fold", "dce", "strength"]
 #guard (Config.all.off "strength").passes.map (·.name) == ["inline", "fold", "dce"]
 
 /-! ## A program -/

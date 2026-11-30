@@ -27,19 +27,21 @@ open Millipede
 def phBase (N : Nat) (hN : N < 2 ^ 32) (costModel : CostModel) : Nat :=
   ((parseHeaders.exp N hN).withCount 1).costSum costModel .nil (ovAt "Httpd.hdrStep" 0) .copy
 
-/-- What `hdrStep` costs under `X64.costModel` besides 6151 steps for each byte of its line and CR LF. -/
+/-- What `hdrStep` costs under `X64.costModel` besides 6151 steps for each byte of its line and CR
+LF. -/
 def lineA (N : Nat) (hN : N < 2 ^ 32) : Nat :=
   (hdrStep.exp N hN).costSum X64.costModel .nil hdrOv .split + 6562
 
-/-- What `hdrStep` costs under `X64.costModel` for each byte of its line and CR LF: three passes of a
-search and one of a comparison. -/
+/-- What `hdrStep` costs under `X64.costModel` for each byte of its line and CR LF: three passes of
+a search and one of a comparison. -/
 def lineB : Nat := 3 * 1572 + 1435
 
 /-- The charge of `parseHeaders` under `X64.costModel` for each byte of the header block. -/
 def phK (N : Nat) (hN : N < 2 ^ 32) : Nat :=
   lineB + (phBase N hN X64.costModel + lineA N hN + 2) / 3
 
-/-- `ph_base h N hN costModel` adds `h : phBase N hN costModel = …`, the steps of `parseHeaders` outside `hdrStep`, unfolded. -/
+/-- `ph_base h N hN costModel` adds `h : phBase N hN costModel = …`, the steps of `parseHeaders`
+outside `hdrStep`, unfolded. -/
 macro "ph_base" h:ident N:term:max hN:term:max costModel:term:max : tactic => `(tactic| (
     have $h : Httpd.phBase $N $hN $costModel = Httpd.phBase $N $hN $costModel := rfl
     conv at $h => rhs; simp only [Httpd.phBase, Httpd.parseHeaders.exp, Millipede.Exp.withCount,

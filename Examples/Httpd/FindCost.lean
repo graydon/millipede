@@ -11,11 +11,11 @@ import all Examples.Httpd.InBuf
 /-!
 # The cost of the search for the end of a header block
 
-The static cost of `findEnd` charges its loop for the whole capacity of the slice. Its loop stops
-at the first CR LF CR LF, so its cost contract charges the loop's count `r + 2`, where `r` is the
-index it returns, and a caller that searches only the bytes it has not searched before is charged
-for those bytes. `findAt costModel m` is the static cost of a search whose loop runs `m` times, which grows
-by the same amount with each byte.
+The static cost of `findEnd` charges its loop for the whole capacity of the slice. Its loop stops at
+the first CR LF CR LF, so its cost contract charges the loop's count `r + 2`, where `r` is the index
+it returns, and a caller that searches only the bytes it has not searched before is charged for
+those bytes. `findAt costModel m` is the static cost of a search whose loop runs `m` times, which
+grows by the same amount with each byte.
 -/
 
 namespace Httpd
@@ -147,7 +147,7 @@ theorem findAt_lin (costModel : CostModel) (m : Nat) : findAt costModel m = find
     delta findAt findEnd.exp
     simp only [Exp.withCount, Exp.cost, Nat.zero_mul, Nat.one_mul, Nat.add_zero, Nat.mul_add]
     omega
-  have := Nat.mul_le_mul_left m (Exp.withCount_cost_mono (C := .nil) costModel (Nat.zero_le 1) .copy (findEnd.exp 0 (by decide)))
+  have := Nat.mul_le_mul_left m (Exp.withCount_cost_mono (calleeCosts := .nil) costModel (Nat.zero_le 1) .copy (findEnd.exp 0 (by decide)))
   rw [Nat.mul_sub]
   simp only [findAt] at *
   omega

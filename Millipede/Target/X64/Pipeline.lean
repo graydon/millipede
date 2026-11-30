@@ -25,9 +25,9 @@ open Sel (wa)
 set_option allowUnsafeReducibility true in
 attribute [local reducible] isa
 
-/-- From any `Init` state, the x64 machine running the selected code of a lowered program never
-gets stuck, produces the source program's events, keeps its stack within the bound of the
-selected program and runs each reactor step within `p.stepSteps oracle costModel k` instructions. `P'` is any
+/-- From any `Init` state, the x64 machine running the selected code of a lowered program never gets
+stuck, produces the source program's events, keeps its stack within the bound of the selected
+program and runs each reactor step within `p.stepSteps oracle costModel k` instructions. `P'` is any
 lock-step refinement `L` of the linearized program by the Lin passes before selection, and the
 selected code passes the budget check. -/
 theorem run_of_init {k c : Nat} {mb : Sel.Flags} (hk : KC k c) {p : Program} {fp : Flat.Prog}

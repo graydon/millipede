@@ -147,11 +147,11 @@ def memEvents (oracle : Oracle) (p : Program) (fuel : Nat) : Option (List Event)
   let s ← runImage oracle img fuel
   pure s.1.world.events
 
-#guard memEvents ωc hello 2000 == some (hello.events ωc 5)
+#guard memEvents histOracle hello 2000 == some (hello.events histOracle 5)
 #guard memEvents oracle0 hello 2000 == some (helloEvents oracle0)
-#guard memEvents ωc counter 30000 == some (counter.events ωc 10)
-#guard memEvents ωc resProg 60000 == some (resProg.events ωc 10)
-#guard memEvents ωc callProg 60000 == some (callProg.events ωc 10)
+#guard memEvents histOracle counter 30000 == some (counter.events histOracle 10)
+#guard memEvents histOracle resProg 60000 == some (resProg.events histOracle 10)
+#guard memEvents histOracle callProg 60000 == some (callProg.events histOracle 10)
 
 /-- Whether the ELF writer, which checks that the image is valid, accepts a program's image. -/
 def elfOk (p : Program) : Bool :=
@@ -190,14 +190,14 @@ def memBytesAt (oracle : Oracle) (p : Program) (fuel off n : Nat) : Option (List
            pure (bytesFrom (img.init linux).mem D ptCount.memBytes)) ==
   some (List.replicate ptCount.memBytes 0)
 -- The machine trace is the source trace.
-#guard memEvents ωc ptCount 20000 == some (ptCount.events ωc 10)
+#guard memEvents histOracle ptCount 20000 == some (ptCount.events histOracle 10)
 #guard memEvents oracle0 ptCount 20000 == some (ptCount.events oracle0 10)
 -- A short run sees a prefix of the source trace.
-#guard (memEvents ωc ptCount 600).map (·.isPrefixOf (ptCount.events ωc 10)) == some true
+#guard (memEvents histOracle ptCount 600).map (·.isPrefixOf (ptCount.events histOracle 10)) == some true
 -- The root's bytes at `mp_mem` are the source root's, after the run.
-#guard memBytesAt ωc ptCount 20000 0 16 == some (Data.encodeBytes (ptCount.run ωc 3).1)
+#guard memBytesAt histOracle ptCount 20000 0 16 == some (Data.encodeBytes (ptCount.run histOracle 3).root)
 -- One byte off, the bytes differ.
-#guard memBytesAt ωc ptCount 20000 1 16 != some (Data.encodeBytes (ptCount.run ωc 3).1)
+#guard memBytesAt histOracle ptCount 20000 1 16 != some (Data.encodeBytes (ptCount.run histOracle 3).root)
 -- The memory image passes the ELF writer.
 #guard (memImage ptCount).map (fun img =>
   (Elf.write Elf.Config.x64Linux 12 linux.stackTop img).toOption.isSome) == some true
@@ -219,13 +219,13 @@ def costModel1 : CostModel :=
 #guard ptCountLin.map (fun P => budgetOk 0 0 X64.costModel P) == some true
 #guard ptCountLin.map (fun P => budgetOk 0 0 costModel1 P) == some false
 
-/-- A cost model with every weight higher than those of `X64.costModel` also covers the code, because the check is monotone in the
-weights. -/
-def κMem : CostModel :=
+/-- A cost model with every weight higher than those of `X64.costModel` also covers the code,
+because the check is monotone in the weights. -/
+def memCostModel : CostModel :=
   { atom := 64, let_ := 16, ite := 64, prim := 40, div := 48, loop := 40, iter := 16, call := 64,
     ctor := 64, match_ := 24, ext := 24, word := 120, place := 32, mem := 64, ref := 64 }
 
-#guard ptCountLin.map (fun P => budgetOk 0 0 κMem P) == some true
+#guard ptCountLin.map (fun P => budgetOk 0 0 memCostModel P) == some true
 
 /-! ### `compile` needs certified building blocks
 

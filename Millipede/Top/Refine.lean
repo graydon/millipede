@@ -51,8 +51,8 @@ def stopEvent (c : Call) : Event := c.event ⟨0, []⟩
 @[simp] theorem callEvents_length (as : List (Call × Reply)) :
     (callEvents as).length = as.length := List.length_map _
 
-/-- The answered calls `as` agree with the peer `oracle` after the history `h`: the reply to each call
-is the oracle's answer to it, given the history and the events of the calls before it. -/
+/-- The answered calls `as` agree with the peer `oracle` after the history `h`: the reply to each
+call is the oracle's answer to it, given the history and the events of the calls before it. -/
 def Oracle.Agrees (oracle : Oracle) : List Event → List (Call × Reply) → Prop
   | _, [] => True
   | h, (c, r) :: as => r = oracle.answer h c ∧ oracle.Agrees (h ++ [c.event r]) as
@@ -76,45 +76,46 @@ namespace AbsMachine
 
 variable {M : AbsMachine}
 
-/-- `M.Runs σ as σ'`: from `σ` the machine makes the answered calls `as` and reaches `σ'`. -/
+/-- `M.Runs machState as machState'`: from `machState` the machine makes the answered calls `as` and
+reaches `machState'`. -/
 inductive Runs (M : AbsMachine) : M.State → List (Call × Reply) → M.State → Prop
-  | nil (σ : M.State) : Runs M σ [] σ
-  | cons {σ σ' σ'' : M.State} {c : Call} {r : Reply} {as : List (Call × Reply)} :
-      M.call σ c r σ' → Runs M σ' as σ'' → Runs M σ ((c, r) :: as) σ''
+  | nil (machState : M.State) : Runs M machState [] machState
+  | cons {machState machState' machState'' : M.State} {c : Call} {r : Reply} {as : List (Call × Reply)} :
+      M.call machState c r machState' → Runs M machState' as machState'' → Runs M machState ((c, r) :: as) machState''
 
-theorem Runs.append {σ σ' σ'' : M.State} {as bs : List (Call × Reply)} (h₁ : M.Runs σ as σ')
-    (h₂ : M.Runs σ' bs σ'') : M.Runs σ (as ++ bs) σ'' := by
+theorem Runs.append {machState machState' machState'' : M.State} {as bs : List (Call × Reply)} (h₁ : M.Runs machState as machState')
+    (h₂ : M.Runs machState' bs machState'') : M.Runs machState (as ++ bs) machState'' := by
   induction h₁ with
   | nil => exact h₂
   | cons hc _ ih => exact .cons hc (ih h₂)
 
-theorem Runs.split {σ σ'' : M.State} {as bs : List (Call × Reply)} (h : M.Runs σ (as ++ bs) σ'') :
-    ∃ σ', M.Runs σ as σ' ∧ M.Runs σ' bs σ'' := by
-  induction as generalizing σ with
-  | nil => exact ⟨σ, .nil σ, h⟩
+theorem Runs.split {machState machState'' : M.State} {as bs : List (Call × Reply)} (h : M.Runs machState (as ++ bs) machState'') :
+    ∃ machState', M.Runs machState as machState' ∧ M.Runs machState' bs machState'' := by
+  induction as generalizing machState with
+  | nil => exact ⟨machState, .nil machState, h⟩
   | cons a as ih =>
     cases h with
     | cons hc hr =>
-      obtain ⟨σ', h1, h2⟩ := ih hr
-      exact ⟨σ', .cons hc h1, h2⟩
+      obtain ⟨machState', h1, h2⟩ := ih hr
+      exact ⟨machState', .cons hc h1, h2⟩
 
-/-- `M.Moves oracle h σ evs e Q`: from `σ`, after the history `h`, the machine makes a run under the
-peer `oracle` whose events are `evs`. When `e` is false the run is answered calls to a state where `Q`
-holds; when `e` is true it is answered calls and then a final call. -/
-def Moves (M : AbsMachine) (oracle : Oracle) (h : List Event) (σ : M.State) (evs : List Event)
+/-- `M.Moves oracle h machState evs e Q`: from `machState`, after the history `h`, the machine makes
+a run under the peer `oracle` whose events are `evs`. When `e` is false the run is answered calls to
+a state where `Q` holds; when `e` is true it is answered calls and then a final call. -/
+def Moves (M : AbsMachine) (oracle : Oracle) (h : List Event) (machState : M.State) (evs : List Event)
     (e : Bool) (Q : M.State → Prop) : Prop :=
-  ∃ as σ', M.Runs σ as σ' ∧ oracle.Agrees h as ∧
-    (e = false → evs = callEvents as ∧ Q σ') ∧
-    (e = true → ∃ c, M.stop σ' c ∧ evs = callEvents as ++ [stopEvent c])
+  ∃ as machState', M.Runs machState as machState' ∧ oracle.Agrees h as ∧
+    (e = false → evs = callEvents as ∧ Q machState') ∧
+    (e = true → ∃ c, M.stop machState' c ∧ evs = callEvents as ++ [stopEvent c])
 
-/-- `M.Accepts oracle t`: the events `t` are the trace of a run of the machine from its initial state
-under the peer `oracle`, answered calls perhaps followed by a final call. -/
+/-- `M.Accepts oracle t`: the events `t` are the trace of a run of the machine from its initial
+state under the peer `oracle`, answered calls perhaps followed by a final call. -/
 def Accepts (M : AbsMachine) (oracle : Oracle) (t : List Event) : Prop :=
   ∃ as symTab, M.Runs M.init as symTab ∧ oracle.Agrees [] as ∧
     (t = callEvents as ∨ ∃ c, M.stop symTab c ∧ t = callEvents as ++ [stopEvent c])
 
-/-- `M.Complete oracle t`: the events `t` are the whole trace of a run of the machine from its initial
-state under the peer `oracle` that ends with a final call. -/
+/-- `M.Complete oracle t`: the events `t` are the whole trace of a run of the machine from its
+initial state under the peer `oracle` that ends with a final call. -/
 def Complete (M : AbsMachine) (oracle : Oracle) (t : List Event) : Prop :=
   ∃ as symTab c, M.Runs M.init as symTab ∧ oracle.Agrees [] as ∧ M.stop symTab c ∧
     t = callEvents as ++ [stopEvent c]
@@ -144,13 +145,14 @@ theorem Accepts.prefix {oracle : Oracle} {t t' : List Event} (h : M.Accepts orac
 /-- A deterministic machine: in each state it makes at most one call, the state after an
 answered call is determined by the reply, and a state that may end makes no answered call. -/
 structure Det (M : AbsMachine) : Prop where
-  call : ∀ {σ σ₁ σ₂ : M.State} {c c' : Call} {r r' : Reply}, M.call σ c r σ₁ →
-    M.call σ c' r' σ₂ → c = c' ∧ (r = r' → σ₁ = σ₂)
-  stop : ∀ {σ : M.State} {c c' : Call}, M.stop σ c → M.stop σ c' → c = c'
-  stop_call : ∀ {σ σ' : M.State} {c c' : Call} {r : Reply}, M.stop σ c → ¬ M.call σ c' r σ'
+  call : ∀ {machState machState₁ machState₂ : M.State} {c c' : Call} {r r' : Reply}, M.call machState c r machState₁ →
+    M.call machState c' r' machState₂ → c = c' ∧ (r = r' → machState₁ = machState₂)
+  stop : ∀ {machState : M.State} {c c' : Call}, M.stop machState c → M.stop machState c' → c = c'
+  stop_call : ∀ {machState machState' : M.State} {c c' : Call} {r : Reply}, M.stop machState c → ¬ M.call machState c' r machState'
 
-/-- The deterministic machine that in the state `symTab` makes the call `next symTab`, a final call when its
-flag is true, and moves to `after symTab r` on the reply `r`; with `next symTab = none` it does nothing. -/
+/-- The deterministic machine that in the state `symTab` makes the call `next symTab`, a final call
+when its flag is true, and moves to `after symTab r` on the reply `r`; with `next symTab = none` it
+does nothing. -/
 def ofFn {S : Type} (init : S) (next : S → Option (Call × Bool)) (after : S → Reply → S) :
     AbsMachine where
   State := S
@@ -168,15 +170,16 @@ theorem ofFn_det {S : Type} (init : S) (next : S → Option (Call × Bool)) (aft
   stop_call h₁ h₂ := by
     obtain ⟨e₂, -⟩ := h₂; change _ = _ at h₁; rw [h₁] at e₂; cases e₂
 
-/-- Under one peer a deterministic machine has one run: the trace of any run from `σ` after the
-history `h` is a prefix of the whole trace of a run from `σ` that ends with a final call. -/
-theorem Det.prefix_run (hd : M.Det) {oracle : Oracle} {σ σ₁ σ₂ : M.State} {c₂ : Call}
-    {as bs : List (Call × Reply)} {h t : List Event} (hr : M.Runs σ as σ₁) (ha : oracle.Agrees h as)
-    (ht : t = callEvents as ∨ ∃ c, M.stop σ₁ c ∧ t = callEvents as ++ [stopEvent c])
-    (hr' : M.Runs σ bs σ₂) (ha' : oracle.Agrees h bs) (hs : M.stop σ₂ c₂) :
+/-- Under one peer a deterministic machine has one run: the trace of any run from `machState` after
+the history `h` is a prefix of the whole trace of a run from `machState` that ends with a final
+call. -/
+theorem Det.prefix_run (hd : M.Det) {oracle : Oracle} {machState machState₁ machState₂ : M.State} {c₂ : Call}
+    {as bs : List (Call × Reply)} {h t : List Event} (hr : M.Runs machState as machState₁) (ha : oracle.Agrees h as)
+    (ht : t = callEvents as ∨ ∃ c, M.stop machState₁ c ∧ t = callEvents as ++ [stopEvent c])
+    (hr' : M.Runs machState bs machState₂) (ha' : oracle.Agrees h bs) (hs : M.stop machState₂ c₂) :
     t <+: callEvents bs ++ [stopEvent c₂] := by
   induction hr generalizing h t bs with
-  | nil σ =>
+  | nil machState =>
     rcases ht with rfl | ⟨c, hc, rfl⟩
     · exact List.nil_prefix
     · cases hr' with
@@ -212,11 +215,11 @@ end AbsMachine
 
 /-- A simulation of the machine `M` by the program `p`, for relations `Ei` and `Es` that the
 contracts of `init` and `step` satisfy under each oracle, as `p.initRel` and `p.stepRel` of
-`mp program`. The relation `R` relates a root to a machine state. The events of `init` are a run
-of the machine from its initial state to a state related to the root, or to a final call. The
-events of a step from a root related to `symTab` are a run from `symTab` after the step's history, to a
-state related to the root after the step or to a final call. `init` appends at most `pace0`
-events, and a step at least one and at most `pace`. -/
+`mp program`. The relation `R` relates a root to a machine state. The events of `init` are a run of
+the machine from its initial state to a state related to the root, or to a final call. The events of
+a step from a root related to `symTab` are a run from `symTab` after the step's history, to a state
+related to the root after the step or to a final call. `init` appends at most `pace0` events, and a
+step at least one and at most `pace`. -/
 structure Program.Simulation (p : Program) (M : AbsMachine)
     (Ei : Oracle → p.State.carrier → List Event → Bool → Prop)
     (Es : Oracle → p.State.carrier → List Event → List Event → Bool → p.State.carrier → Prop) where
@@ -228,8 +231,8 @@ structure Program.Simulation (p : Program) (M : AbsMachine)
     0 < evs.length ∧ evs.length ≤ pace ∧ M.Moves oracle h symTab evs e (R r')
 
 /-- The program `p` refines the machine `M`: for every oracle `oracle` and number of steps `n`, the
-trace is the trace of a run of `M` under `oracle`, the whole trace of a run that ends with a final call
-once the program has exited, and before that at least `n` events long. -/
+trace is the trace of a run of `M` under `oracle`, the whole trace of a run that ends with a final
+call once the program has exited, and before that at least `n` events long. -/
 def Program.Refines (p : Program) (M : AbsMachine) : Prop :=
   ∀ oracle n, M.Accepts oracle (p.events oracle n) ∧ (p.halted oracle n = true → M.Complete oracle (p.events oracle n)) ∧
     (p.halted oracle n = false → n ≤ (p.events oracle n).length)
@@ -244,12 +247,12 @@ variable {p : Program} {M : AbsMachine}
 trace is a run of the machine to a state related to the root, at least `n` events long; after
 `exit` it is the whole trace of a run that ends with a final call. The trace is at most
 `pace0 + pace * n` events long. -/
-theorem reach (S : p.Simulation M Ei Es) (oracle : Oracle) {n : Nat} {s : p.State.carrier × World}
+theorem reach (S : p.Simulation M Ei Es) (oracle : Oracle) {n : Nat} {s : RunState p.State}
     (h : p.Reach (Ei oracle) (Es oracle) n s) :
-    (s.2.halted = false → ∃ as symTab, M.Runs M.init as symTab ∧ oracle.Agrees [] as ∧
-      s.2.events = callEvents as ∧ S.R s.1 symTab ∧ n ≤ s.2.events.length) ∧
-    (s.2.halted = true → M.Complete oracle s.2.events) ∧
-    s.2.events.length ≤ S.pace0 + S.pace * n := by
+    (s.world.halted = false → ∃ as symTab, M.Runs M.init as symTab ∧ oracle.Agrees [] as ∧
+      s.world.events = callEvents as ∧ S.R s.root symTab ∧ n ≤ s.world.events.length) ∧
+    (s.world.halted = true → M.Complete oracle s.world.events) ∧
+    s.world.events.length ≤ S.pace0 + S.pace * n := by
   induction h with
   | init r evs e hi =>
     obtain ⟨hl, as, symTab, hr, ha, h1, h2⟩ := S.init oracle r evs e hi
@@ -304,13 +307,13 @@ theorem Program.events_prefix (p : Program) (oracle : Oracle) {m n : Nat} (h : m
   | refl => exact List.prefix_refl _
   | step _ ih =>
     refine ih.trans ?_
-    obtain ⟨new, he, -⟩ := Exp.denote_syms oracle FEnv.silent_nil p.step (.cons (p.run oracle _).1 .nil) (p.run oracle _).2
+    obtain ⟨new, he, -⟩ := Exp.denote_syms oracle FEnv.silent_nil p.step (.cons (p.run oracle _).root .nil) (p.run oracle _).world
     exact ⟨new, he.symm⟩
 
 /-- A refinement carried to the bytes. Whatever bytes a sound compiler produced for a safe program
-that refines `M`, they load, and for every oracle `oracle` the machine never gets stuck, every trace it
-shows is accepted by `M` under `oracle`, and for every `n` it shows a trace of at least `n` events or
-the whole trace of a run of `M` that ends with a final call. -/
+that refines `M`, they load, and for every oracle `oracle` the machine never gets stuck, every trace
+it shows is accepted by `M` under `oracle`, and for every `n` it shows a trace of at least `n`
+events or the whole trace of a run of `M` that ends with a final call. -/
 theorem Program.Refines.behaviour {cc : Program → Target → Except String ByteArray} {t : Target}
     (hcc : CompileSound.Statement cc t) {p : Program} (hp : p.Safe) {M : AbsMachine}
     (h : p.Refines M) {b : ByteArray} (hc : cc p t = .ok b) :

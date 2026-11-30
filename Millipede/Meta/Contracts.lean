@@ -35,16 +35,16 @@ calls before it, and `vcgen` uses `g.spec`. A call whose arguments violate `requ
 obligation that cannot be discharged in `f.SafeGoal` and in the verification condition of
 `f.spec`.
 
-An effectful function's `ensures` may also name `history`, the events before the call, `events`,
-the events it appends, and `exited`, whether it ends halted. Such an event contract has the goal
-`f.SpecGoal : ∀ oracle x… Q, ⦃fun w => P ∧ w.halted = false ∧ ∀ r evs e, E → Q r ⟨w.events ++ evs, e⟩⦄
-f oracle x… ⦃Q⦄`, about a live world. `f.spec` adds that from a halted world nothing changes
-(`Spec.EventPreH`, `fullEventSpec`), and `f.post : ∀ oracle h x…, P → ∃ evs, …` is about a run from
-the world `⟨h, false⟩` (`Spec.runE_of_triple`). The conjuncts of `E` that name no events are its
-state part `S`, which `f.halt` proves of a run from a halted world, so `f.spec` states `P → S` of
-the result there (`Spec.EventPreS`) and a caller keeps a root invariant past a callee that may
-have exited. When `f.halt` is not proved automatically, the contract from live worlds is kept as
-`f.live` until `mp prove f.halt` adds `f.spec`. The design is in doc/phases/ensures-events.md.
+An effectful function's `ensures` may also name `history`, the events before the call, `events`, the
+events it appends, and `exited`, whether it ends halted. Such an event contract has the goal
+`f.SpecGoal : ∀ oracle x… Q, ⦃fun w => P ∧ w.halted = false ∧ ∀ r evs e, E → Q r ⟨w.events ++ evs, e⟩⦄ f oracle x… ⦃Q⦄`,
+about a live world. `f.spec` adds that from a halted world nothing changes (`Spec.EventPreH`,
+`fullEventSpec`), and `f.post : ∀ oracle h x…, P → ∃ evs, …` is about a run from the world
+`⟨h, false⟩` (`Spec.runE_of_triple`). The conjuncts of `E` that name no events are its state part
+`S`, which `f.halt` proves of a run from a halted world, so `f.spec` states `P → S` of the result
+there (`Spec.EventPreS`) and a caller keeps a root invariant past a callee that may have exited.
+When `f.halt` is not proved automatically, the contract from live worlds is kept as `f.live` until
+`mp prove f.halt` adds `f.spec`. The design is in doc/phases/ensures-events.md.
 
 The specification is proved automatically with `vcgen [f]`, which uses the specifications of the
 callees that have one and unfolds the others, followed by `grind`. Without a loop, `vcgen` drops a
@@ -413,7 +413,8 @@ def contractOf (info : FnInfo) (ens : Syntax) : TermElabM Expr := do
 
 /-- The parts of an event contract `⦃fun w => R ∧ w.halted = false ∧ ∀ r evs e, E' → …⦄ prog ⦃Q⦄`,
 or of the form of `f.spec`, `⦃fun w => (w.halted = false → R ∧ ∀ r evs e, E' → …) ∧ …⦄ prog ⦃Q⦄`,
-under the binder `Q`: the program, the `requires` `R`, and `E := fun r h evs e => E'[h/w.events]`. -/
+under the binder `Q`: the program, the `requires` `R`, and `E := fun r h evs e => E'[h/w.events]`.
+-/
 def eventParts (tri : Expr) : MetaM (Option (Expr × Expr × Expr)) := do
   let a := tri.getAppArgs
   unless tri.isAppOf ``Std.WP.Triple && a.size ≥ 5 do return none
@@ -516,10 +517,10 @@ partial def eventConjuncts (e : Expr) : List Expr := match e.and? with
   | some (a, b) => eventConjuncts a ++ eventConjuncts b
   | none => [e]
 
-/-- The default loop invariant of an event contract `events = t ∧ …` of a function whose loops
-run over `upto N`: the events so far are `t` with the bound `N` replaced by the number of
-iterations done. For each such `N` that `t` names it gives `fun oracle x… history k => t[N := k]`,
-closed, for the invariant `fun done _ _ w => w = ⟨history ++ lam oracle x… history done.length, false⟩`.
+/-- The default loop invariant of an event contract `events = t ∧ …` of a function whose loops run
+over `upto N`: the events so far are `t` with the bound `N` replaced by the number of iterations
+done. For each such `N` that `t` names it gives `fun oracle x… history k => t[N := k]`, closed, for
+the invariant `fun done _ _ w => w = ⟨history ++ lam oracle x… history done.length, false⟩`.
 -/
 def eventLoopInvariants (declName : Name) (specTy : Expr) : MetaM (Array Expr) := do
   let some v := ((← getEnv).find? declName).bind (·.value?) | return #[]
@@ -633,8 +634,8 @@ def statePart (E : Expr) : MetaM (Option Expr) :=
     mkLambdaFVars #[r] (cs.dropLast.foldr (mkApp2 (mkConst ``And)) last)
 
 /-- The goal `f.HaltGoal` of an event contract with a state part `S` (`statePart`):
-`∀ oracle x…, ⦃fun w => R ∧ w.halted = true⦄ f oracle x… ⦃fun r _ => S r⦄`, that `S` holds of the result of a
-run from a halted world. `none` for another contract. -/
+`∀ oracle x…, ⦃fun w => R ∧ w.halted = true⦄ f oracle x… ⦃fun r _ => S r⦄`, that `S` holds of the
+result of a run from a halted world. `none` for another contract. -/
 def haltGoalOf (specTy : Expr) : TermElabM (Option Expr) :=
   forallTelescope specTy fun args tri => do
     let some (prog, R, E) ← eventParts tri | return none

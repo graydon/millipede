@@ -41,7 +41,7 @@ theorem hdrCl.costX64 (N : Nat) (hN : N < 2 ^ 32) (oracle : Oracle)
   have s1 := scan_x64 N hN oracle .copy false .digit hi vp sl s w h1 h2 h3 h4 rfl
   generalize (scan N hN s sl vp hi .digit false).run.fst = d at *
   have s2 := scan_x64 N hN oracle .copy false .ows hi d sl s w s1.2.2 h2 h3 h4 rfl
-  have := Exp.exec_steps_le (S := .nil) (C := .nil) oracle X64.costModel (hb := .copy) (decAt.exp N hN)
+  have := Exp.exec_steps_le (calleeSems := .nil) (calleeCosts := .nil) oracle X64.costModel (hb := .copy) (decAt.exp N hN)
     (.cons d (.cons vp (.cons sl (.cons s .nil)))) w
   cost_close
 

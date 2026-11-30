@@ -143,9 +143,9 @@ theorem insert_addi (d s : Reg) (imm : BitVec 12) (v : Nat) :
   simp only [Fixup.insert, encN, BitVec.toNat_ofNat, ImmOp.bits]; omega
 
 /-- A resolved fixup: the reference's address, the field value and the instruction it gives. -/
-theorem resolve_fix {k : Fixup} {i i' : Instr} {ρ : Asm.Ref → Option UInt64} {a : UInt64}
-    {r : Asm.Ref} (hv : i.valid = true) (h : arch.resolve ρ a (.fix k i r) = some i') :
-    ∃ t v, ρ r = some t ∧ k.value t a = some v ∧ ofWord (k.insert (encN i) v) = some i' := by
+theorem resolve_fix {k : Fixup} {i i' : Instr} {refAddr : Asm.Ref → Option UInt64} {a : UInt64}
+    {r : Asm.Ref} (hv : i.valid = true) (h : arch.resolve refAddr a (.fix k i r) = some i') :
+    ∃ t v, refAddr r = some t ∧ k.value t a = some v ∧ ofWord (k.insert (encN i) v) = some i' := by
   simp only [arch, Asm.wordArch, Asm.WSI.resolve] at h
   split at h
   · obtain ⟨t, ht, h⟩ := Option.bind_eq_some_iff.mp h
@@ -159,36 +159,36 @@ theorem resolve_fix {k : Fixup} {i i' : Instr} {ρ : Asm.Ref → Option UInt64} 
   · cases h
 
 /-- A resolved branch to `r` reaches `r`'s address from its own. -/
-theorem resolve_branch {c : BrCond} {s t : Reg} {i' : Instr} {ρ : Asm.Ref → Option UInt64}
-    {a : UInt64} {r : Asm.Ref} (h : arch.resolve ρ a (.fix .rvB12 (.branch c s t 0) r) = some i') :
-    ∃ T v, ρ r = some T ∧ halvesField 12 ((T.toNat : Int) - a.toNat) = some v ∧
+theorem resolve_branch {c : BrCond} {s t : Reg} {i' : Instr} {refAddr : Asm.Ref → Option UInt64}
+    {a : UInt64} {r : Asm.Ref} (h : arch.resolve refAddr a (.fix .rvB12 (.branch c s t 0) r) = some i') :
+    ∃ T v, refAddr r = some T ∧ halvesField 12 ((T.toNat : Int) - a.toNat) = some v ∧
       i' = .branch c s t (BitVec.ofNat 12 v) := by
   obtain ⟨T, v, hT, hv, hi⟩ := resolve_fix rfl h
   rw [insert_branch, ofWord_encN rfl] at hi
   exact ⟨T, v, hT, hv, (Option.some.inj hi).symm⟩
 
 /-- A resolved `jal` to `r` reaches `r`'s address from its own. -/
-theorem resolve_jal {d : Reg} {i' : Instr} {ρ : Asm.Ref → Option UInt64}
-    {a : UInt64} {r : Asm.Ref} (h : arch.resolve ρ a (.fix .rvJ20 (.jal d 0) r) = some i') :
-    ∃ T v, ρ r = some T ∧ halvesField 20 ((T.toNat : Int) - a.toNat) = some v ∧
+theorem resolve_jal {d : Reg} {i' : Instr} {refAddr : Asm.Ref → Option UInt64}
+    {a : UInt64} {r : Asm.Ref} (h : arch.resolve refAddr a (.fix .rvJ20 (.jal d 0) r) = some i') :
+    ∃ T v, refAddr r = some T ∧ halvesField 20 ((T.toNat : Int) - a.toNat) = some v ∧
       i' = .jal d (BitVec.ofNat 20 v) := by
   obtain ⟨T, v, hT, hv, hi⟩ := resolve_fix rfl h
   rw [insert_jal, ofWord_encN rfl] at hi
   exact ⟨T, v, hT, hv, (Option.some.inj hi).symm⟩
 
 /-- A resolved `auipc` of `r` holds the rounded upper part of the distance to `r`. -/
-theorem resolve_auipc {d : Reg} {i' : Instr} {ρ : Asm.Ref → Option UInt64}
-    {a : UInt64} {r : Asm.Ref} (h : arch.resolve ρ a (.fix .rvHi20 (.auipc d 0) r) = some i') :
-    ∃ T v, ρ r = some T ∧ hi20Field ((T.toNat : Int) - a.toNat) = some v ∧
+theorem resolve_auipc {d : Reg} {i' : Instr} {refAddr : Asm.Ref → Option UInt64}
+    {a : UInt64} {r : Asm.Ref} (h : arch.resolve refAddr a (.fix .rvHi20 (.auipc d 0) r) = some i') :
+    ∃ T v, refAddr r = some T ∧ hi20Field ((T.toNat : Int) - a.toNat) = some v ∧
       i' = .auipc d (BitVec.ofNat 20 v) := by
   obtain ⟨T, v, hT, hv, hi⟩ := resolve_fix rfl h
   rw [insert_auipc, ofWord_encN rfl] at hi
   exact ⟨T, v, hT, hv, (Option.some.inj hi).symm⟩
 
 /-- A resolved `addi` of `r` holds the remainder of the distance to `r` from four bytes back. -/
-theorem resolve_addi {d s : Reg} {i' : Instr} {ρ : Asm.Ref → Option UInt64}
-    {a : UInt64} {r : Asm.Ref} (h : arch.resolve ρ a (.fix .rvLo12 (.opImm .addi d s 0) r) = some i') :
-    ∃ T, ρ r = some T ∧
+theorem resolve_addi {d s : Reg} {i' : Instr} {refAddr : Asm.Ref → Option UInt64}
+    {a : UInt64} {r : Asm.Ref} (h : arch.resolve refAddr a (.fix .rvLo12 (.opImm .addi d s 0) r) = some i') :
+    ∃ T, refAddr r = some T ∧
       i' = .opImm .addi d s (BitVec.ofNat 12 (((T.toNat : Int) - a.toNat + 4) % 4096).toNat) := by
   obtain ⟨T, v, hT, hv, hi⟩ := resolve_fix rfl h
   rw [insert_addi, ofWord_encN rfl] at hi

@@ -9,12 +9,12 @@ meta import Millipede.Meta.MpDef
 # Tests of contracts
 
 A function `mp def f … requires P ensures Q` gets the triple `f.spec`, which is
-`⦃P⦄ f x ⦃fun r => Q⦄` over the result `result` and the final values `p'` of its `&mut`
-parameters, and `f.post`, the same fact about the value. These tests check both statements for a pure function, a function
-with a `&mut` parameter and an effectful one. The contracts are proved automatically. A caller's
-contract is proved through the callee's contract without unfolding the callee, and a caller's
-obligations are discharged from the callee's `ensures`. A contract that needs a loop invariant is
-proved with `mp prove f.spec`.
+`⦃P⦄ f x ⦃fun r => Q⦄` over the result `result` and the final values `p'` of its `&mut` parameters,
+and `f.post`, the same fact about the value. These tests check both statements for a pure function,
+a function with a `&mut` parameter and an effectful one. The contracts are proved automatically. A
+caller's contract is proved through the callee's contract without unfolding the callee, and a
+caller's obligations are discharged from the callee's `ensures`. A contract that needs a loop
+invariant is proved with `mp prove f.spec`.
 
 A false `ensures` is not proved and its goal is refuted, and a call that violates `requires`
 leaves an obligation that is refuted too. The statement checks were shown by hand to catch two

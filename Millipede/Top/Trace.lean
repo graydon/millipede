@@ -8,8 +8,8 @@ public import Millipede.Meta.Sem
 /-!
 # Lemmas about the traces of reactors
 
-A program's behaviour is its event trace `p.events oracle n`, for every oracle `oracle`. This file holds
-the lemmas that a proof of one program's trace uses:
+A program's behaviour is its event trace `p.events oracle n`, for every oracle `oracle`. This file
+holds the lemmas that a proof of one program's trace uses:
 
 * `Program.events_of_init_halts`: a program whose `init` exits has the trace of `init`;
 * `Program.behaviour_of_events`, which composes a trace theorem with a compiler's soundness
@@ -26,8 +26,8 @@ namespace Millipede
 namespace Program
 
 /-- A program whose `init` exits has the trace of `init` after every number of steps. -/
-theorem events_of_init_halts (p : Program) (oracle : Oracle) (h : (p.run oracle 0).2.halted = true)
-    (n : Nat) : p.events oracle n = (p.run oracle 0).2.events := by
+theorem events_of_init_halts (p : Program) (oracle : Oracle) (h : (p.run oracle 0).world.halted = true)
+    (n : Nat) : p.events oracle n = (p.run oracle 0).world.events := by
   have := events_halted p oracle 0 h n
   simp only [Nat.zero_add] at this
   simp [events, this]

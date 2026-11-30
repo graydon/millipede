@@ -9,8 +9,8 @@ public import Millipede.Compile.Lower
 
 This module holds equations and small facts about the data of `lower` that need nothing of the
 memory refinement. They concern locations, tail modes, slot-resident types, parameter locations,
-chunks of words, slot fields and fill loops. Both the refinement proofs and the stack and frame bounds import
-them.
+chunks of words, slot fields and fill loops. Both the refinement proofs and the stack and frame
+bounds import them.
 -/
 
 namespace Millipede.Flat

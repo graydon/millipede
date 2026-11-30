@@ -8,14 +8,14 @@ public import Millipede.Target.X64.AbiLaws
 /-!
 # A run of selected code entered by a caller outside the program
 
-A caller outside the program may enter a function of the selected program by the standard call.
-The frame relation then has that caller below its bottom activation, and the x64 cases of one Lin
-step hold for that relation as they do with `main` at the bottom. This module runs the selected
-code from a related state until the Lin run returns from the function the caller entered, or
-halts. The return block then reaches the caller's return address with the stack pointer where the
-caller left it, the returned words in `rax` and `rdx`, the caller's values in all six preserved
-registers and the return address still in its stack word. The machine clock grows by at most the Lin clock's advance plus the potential of the starting
-state and eight, the most words a function returns.
+A caller outside the program may enter a function of the selected program by the standard call. The
+frame relation then has that caller below its bottom activation, and the x64 cases of one Lin step
+hold for that relation as they do with `main` at the bottom. This module runs the selected code from
+a related state until the Lin run returns from the function the caller entered, or halts. The return
+block then reaches the caller's return address with the stack pointer where the caller left it, the
+returned words in `rax` and `rdx`, the caller's values in all six preserved registers and the return
+address still in its stack word. The machine clock grows by at most the Lin clock's advance plus the
+potential of the starting state and eight, the most words a function returns.
 -/
 
 namespace Millipede.X64

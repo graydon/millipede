@@ -19,13 +19,13 @@ system calls on a fixed pseudo-random standard input. Last, it dumps the 15 regi
 `o b e s` and the 8 scratch slots into a 216-byte buffer and writes the buffer to standard
 output.
 
-The body uses moves, byte and word loads and stores at `[rsp - d]`, at `[rsp + d]` inside a pair
-of `lea` that lowers and restores `rsp`, and through another register set by `lea` from `rsp`, `lea`, the two-operand
-arithmetic and logic instructions with registers and immediates, `imul`, `div` with a valid
-quotient, shifts by `cl`, `setcc`, `movzx`, forward jumps, balanced `push` and `pop`, and
+The body uses moves, byte and word loads and stores at `[rsp - d]`, at `[rsp + d]` inside a pair of
+`lea` that lowers and restores `rsp`, and through another register set by `lea` from `rsp`, `lea`,
+the two-operand arithmetic and logic instructions with registers and immediates, `imul`, `div` with
+a valid quotient, shifts by `cl`, `setcc`, `movzx`, forward jumps, balanced `push` and `pop`, and
 `call +0; pop`. It never touches `rsp` and never reads a flag whose value the architecture leaves
-undefined. The generator tracks which flags `imul`, `div` and shifts leave undefined, and before
-the dump it redefines all flags by a `cmp` when any is undefined.
+undefined. The generator tracks which flags `imul`, `div` and shifts leave undefined, and before the
+dump it redefines all flags by a `cmp` when any is undefined.
 
 The model side runs the intended instructions with `X64.exec` instead of the bytes, following
 `rip` through a table from addresses to instructions until the dump is written. Its oracle answers
@@ -35,14 +35,14 @@ encoder and the execution model at once, and the decoder is tied to the encoder 
 expected output `<dir>/cosim.<k>.expect`, which `scripts/cosim.sh` compares with qemu's output.
 `cosim show <seed> <chunk> <index> <per-chunk>` prints one sequence.
 
-The `bug` argument seeds a bug, and `scripts/cosim.sh --selftest` requires each to be caught.
-Bug 1 makes the encoder swap the two registers of `aluRR`, bug 2 encodes the condition `b` of
-`setcc` as `ae`, bug 3 encodes `shl` as `shr`, and bug 4 clears the sign bit of `lea`
-displacements. Bug 9 encodes a SIB byte with scale 2 instead of 1, bug 10 the immediate of `store8I` one too
-large. Bug 5 drops the first byte of the model's standard input, which the `read` part
-of the co-simulation must notice. Bugs 6, 7 and 8 are errors in the model's semantics (`execBug`):
-a wrong carry after `sub` and `cmp`, a shift count masked to 7 bits, and a wrong `div` remainder.
-The default `0` is the real encoder and model.
+The `bug` argument seeds a bug, and `scripts/cosim.sh --selftest` requires each to be caught. Bug 1
+makes the encoder swap the two registers of `aluRR`, bug 2 encodes the condition `b` of `setcc` as
+`ae`, bug 3 encodes `shl` as `shr`, and bug 4 clears the sign bit of `lea` displacements. Bug 9
+encodes a SIB byte with scale 2 instead of 1, bug 10 the immediate of `store8I` one too large. Bug 5
+drops the first byte of the model's standard input, which the `read` part of the co-simulation must
+notice. Bugs 6, 7 and 8 are errors in the model's semantics (`execBug`): a wrong carry after `sub`
+and `cmp`, a shift count masked to 7 bits, and a wrong `div` remainder. The default `0` is the real
+encoder and model.
 
 `cosim gen` also checks that every addressing form that the selector emits occurs in the
 generated sequences (`selectorForms`), and fails when one is missing.

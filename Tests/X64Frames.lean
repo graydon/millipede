@@ -60,10 +60,10 @@ def spRange (log : String) : Option (Nat × Nat) :=
   | [] => none
   | s :: _ => some (s, sps.foldl min s)
 
-/-- Builds `P`, runs it under qemu expecting the exit status `code`, and checks the `rsp`
-excursion against the bound `P'.stackBytes (frameModel.words k c)` of the allocated program `P'` at the
-register locations used. The frame model `frameModel` is `X64.frameModel` unless the seeded test passes a smaller
-one. -/
+/-- Builds `P`, runs it under qemu expecting the exit status `code`, and checks the `rsp` excursion
+against the bound `P'.stackBytes (frameModel.words k c)` of the allocated program `P'` at the
+register locations used. The frame model `frameModel` is `X64.frameModel` unless the seeded test
+passes a smaller one. -/
 def checkProg (tag : String) (P0 : Lin.Prog) (code : UInt32) (frameModel : FrameModel := X64.frameModel)
     (quiet := false) : IO Bool := do
   match build P0 with
@@ -98,12 +98,12 @@ def chains : IO Bool := do
 
 /-- A seeded bug, a frame measure that charges `8 w` bytes instead of `8 (w + 1)` and so leaves
 out the return address. -/
-def φShort : FrameModel := ⟨fun w => 8 * w, fun h => by omega⟩
+def shortFrameModel : FrameModel := ⟨fun w => 8 * w, fun h => by omega⟩
 
-/-- With `φShort`, every chain's measured `rsp` excursion exceeds the bound. -/
+/-- With `shortFrameModel`, every chain's measured `rsp` excursion exceeds the bound. -/
 def chainsSeeded : IO Bool := do
   return (← [(200, 6), (200, 8)].mapM fun (n, F) => do
-    return !(← checkProg s!"seed-{n}-{F}" (chain n F) (UInt32.ofNat (n % 256)) φShort true)).all id
+    return !(← checkProg s!"seed-{n}-{F}" (chain n F) (UInt32.ofNat (n % 256)) shortFrameModel true)).all id
 
 /-- info: true -/
 #guard_msgs in

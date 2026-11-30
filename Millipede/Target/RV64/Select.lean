@@ -416,11 +416,10 @@ def abiTail (L : Bool) (W : Nat) (ss : List Nat) : List Instr := restoreIs ss ++
 
 /-- RV64's call operations under the standard convention, with `k` preserved and `c` caller-saved
 register locations. A word the callee reads at entry in caller-saved location `k + i` travels in
-that location's register, so a parameter pinned to an argument register needs no move, and
-returned words travel in `a0 … a7`. A call is `jal ra`, the callee's entry `abiEntry` saves the preserved
+that location's register, so a parameter pinned to an argument register needs no move, and returned
+words travel in `a0 … a7`. A call is `jal ra`, the callee's entry `abiEntry` saves the preserved
 registers its code writes into their save words and its return restores them with `abiTail`. A
-result of more than eight words is refused by `fnOk`, so the result buffer `sretR` is never
-used. -/
+result of more than eight words is refused by `fnOk`, so the result buffer `sretR` is never used. -/
 def abiOps (k c : Nat) (mb : Bool) : Sel.AbiOps arch (selOps k c mb) where
   argR := creg
   nArg := c

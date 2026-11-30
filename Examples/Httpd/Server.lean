@@ -36,8 +36,8 @@ byte is moved at most once.
 
 `classify` is the only function that reads the input's bytes, and its result `Dec` is all that
 `apply` learns of them. Its result is labelled untrusted, and the policy `httpdPol`, in force in
-every module of the server, makes it the endorser whose decision is trusted; Examples/Httpd/Flow.lean
-states what the program's check proves. A few of its tests can never fail,
+every module of the server, makes it the endorser whose decision is trusted;
+Examples/Httpd/Flow.lean states what the program's check proves. A few of its tests can never fail,
 since the positions they test come from searches that stay within their bounds; they stand in for
 proofs of those bounds, which the automatic attempts did not find.
 -/

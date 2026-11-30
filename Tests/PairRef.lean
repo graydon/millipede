@@ -10,12 +10,12 @@ meta import Millipede.Top.Sound
 /-!
 # References to a pair of array elements
 
-`&mut (a[i.toUsize], a[j.toUsize])` or `&(a[i.toUsize], a[j.toUsize])`, also written `a.pair i j`, is a reference to two
-elements of one array at once, with the obligation `i ≠ j`. `compile` lowers it as two
-addresses, so the reference's fields `r.fst` and `r.snd` are the elements themselves, read and
-written in place, and the whole array is lent while the borrow lives. This holds for scoped
-borrows and for reference arguments, where a callee with a parameter `r : &mut (T × T)` gets the
-two addresses.
+`&mut (a[i.toUsize], a[j.toUsize])` or `&(a[i.toUsize], a[j.toUsize])`, also written `a.pair i j`,
+is a reference to two elements of one array at once, with the obligation `i ≠ j`. `compile` lowers
+it as two addresses, so the reference's fields `r.fst` and `r.snd` are the elements themselves, read
+and written in place, and the whole array is lent while the borrow lives. This holds for scoped
+borrows and for reference arguments, where a callee with a parameter `r : &mut (T × T)` gets the two
+addresses.
 
 This suite has a callee that swaps the pair it gets, a callee that updates fields of a pair of
 structs and a shared pair. Their obligations are discharged by `mp def`, they run to the expected
@@ -37,7 +37,8 @@ mp def swapPair (r : &mut (UInt64 × UInt64)) : Unit := do
   r.snd := t
   ()
 
-/-- Swaps two elements of an array through a callee that takes the pair `&mut (a[i.toUsize], a[j.toUsize])`. -/
+/-- Swaps two elements of an array through a callee that takes the pair
+`&mut (a[i.toUsize], a[j.toUsize])`. -/
 mp def swapVia (a0 : Arr UInt64 4) (i j : UInt64)
     requires i < 4 ∧ j < 4 ∧ i ≠ j : Arr UInt64 4 := do
   let mut a := a0
@@ -92,8 +93,8 @@ mp def rootStep (r : &mut Arr UInt64 4) : Unit :=
 
 mp program swapProg (root : Arr UInt64 4) init rootInit step rootStep
 
-#guard (swapProg.run oracle0 1).1.toList == [4, 3, 2, 1]
-#guard (swapProg.run oracle0 2).1.toList == [1, 2, 3, 4]
+#guard (swapProg.run oracle0 1).root.toList == [4, 3, 2, 1]
+#guard (swapProg.run oracle0 2).root.toList == [1, 2, 3, 4]
 example : swapProg.Safe := swapProg.safe
 #guard (compile swapProg x64Linux).toBool
 

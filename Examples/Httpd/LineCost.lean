@@ -41,7 +41,8 @@ theorem toNat_add_of_le {a b c : UInt64} (h : a.toNat + b.toNat ≤ c.toNat) :
   have := c.toNat_lt
   rw [UInt64.toNat_add, Nat.mod_eq_of_lt (by omega)]
 
-/-- The summary that charges each search and each comparison its fixed part under `X64.costModel`. -/
+/-- The summary that charges each search and each comparison its fixed part under `X64.costModel`.
+-/
 abbrev hdrOv : CostSummary := ovAts [("Httpd.scan", 211), ("Httpd.eqAt", 165)]
 
 /-- Under `X64.costModel` a search from `lo` that stops at `r` costs 211 steps and 1572 for each of

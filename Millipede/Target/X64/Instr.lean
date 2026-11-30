@@ -39,11 +39,11 @@ The following table gives each instruction's assembly and encoding.
 | `syscall` | `syscall` | `0F 05` |
 
 A memory operand is `[base + disp32]` for any base register, always encoded with a 32-bit
-displacement and mod = 10 and with the SIB byte `24` for `rsp` and `r12`, `[base + index +
-disp32]` with a SIB byte of scale 1 for any base and any index but `rsp` (mod = 10, `REX.X` the
-index's high bit), or `[rip + disp32]`, relative to the end of the instruction. Immediates and displacements are stored at their encoded
-width, with a `UInt32` sign-extended where the hardware does so, so every instruction is
-encodable.
+displacement and mod = 10 and with the SIB byte `24` for `rsp` and `r12`, `[base + index + disp32]`
+with a SIB byte of scale 1 for any base and any index but `rsp` (mod = 10, `REX.X` the index's high
+bit), or `[rip + disp32]`, relative to the end of the instruction. Immediates and displacements are
+stored at their encoded width, with a `UInt32` sign-extended where the hardware does so, so every
+instruction is encodable.
 
 The condition codes are the 14 that depend only on CF, ZF, SF and OF. The parity conditions are
 not modelled, since PF is not part of the state.

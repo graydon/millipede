@@ -220,8 +220,8 @@ theorem Program.safe_of_inv (p : Program) (I : p.State.carrier → Prop)
     (hi : ∀ oracle, p.init.safe oracle .nil .nil World.init ∧ I (p.init.denote oracle .nil .nil World.init).1)
     (hs : ∀ oracle r w, I r →
       p.step.safe oracle .nil (.cons r .nil) w ∧ I (p.step.denote oracle .nil (.cons r .nil) w).1) :
-    p.Safe ∧ ∀ oracle n, I (p.run oracle n).1 := by
-  have inv : ∀ oracle n, I (p.run oracle n).1 := fun oracle n => by
+    p.Safe ∧ ∀ oracle n, I (p.run oracle n).root := by
+  have inv : ∀ oracle n, I (p.run oracle n).root := fun oracle n => by
     induction n with
     | zero => exact (hi oracle).2
     | succ n ih => exact (hs oracle _ _ ih).2
@@ -235,7 +235,7 @@ theorem Program.safe_of_invWf (p : Program) (hi0 : p.init.WfOk) (hs0 : p.step.Wf
     (hi : ∀ oracle, p.init.safeWf oracle .nil .nil World.init ∧ I (p.init.denote oracle .nil .nil World.init).1)
     (hs : ∀ oracle r w, Data.wf r → I r →
       p.step.safeWf oracle .nil (.cons r .nil) w ∧ I (p.step.denote oracle .nil (.cons r .nil) w).1) :
-    p.Safe ∧ ∀ oracle n, I (p.run oracle n).1 := by
+    p.Safe ∧ ∀ oracle n, I (p.run oracle n).root := by
   have h := p.safe_of_inv (fun r => Data.wf r ∧ I r)
     (fun oracle =>
       have h0 := Exp.safe_of_safeWf oracle FEnv.wfOut_nil _ hi0 .nil _ trivial (hi oracle).1

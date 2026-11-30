@@ -12,12 +12,12 @@ meta import Millipede.Target.SelInit
 /-!
 # The arm64 loader model against the kernel
 
-A theorem proves that the model's initial state `img.init A64.linux` satisfies `A64.Init`. This
-test checks the model's start against what the Linux kernel gives a real process, on the
-properties that `A64.Init` uses. `differential loader-a64 <dir> [seed]` compiles `ioProg`, a
-reactor with a data region, for `arm64Linux` through the backend's passes, checks that the image
-is the one `compileWith` gives with the Core passes off, writes `<dir>/loader.elf` and prints the model's facts as one
-`key value` per line:
+A theorem proves that the model's initial state `img.init A64.linux` satisfies `A64.Init`. This test
+checks the model's start against what the Linux kernel gives a real process, on the properties that
+`A64.Init` uses. `differential loader-a64 <dir> [seed]` compiles `ioProg`, a reactor with a data
+region, for `arm64Linux` through the backend's passes, checks that the image is the one
+`compileWith` gives with the Core passes off, writes `<dir>/loader.elf` and prints the model's facts
+as one `key value` per line:
 * `pc` is the entry pc of the initial state;
 * `sp16` is the initial `sp` modulo 16, and `xzero` is `1` if `x0 … x30` are all zero;
 * `sptop` is `1` if `sp` is the top of the stack region;

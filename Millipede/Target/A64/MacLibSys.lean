@@ -34,17 +34,17 @@ theorem encodeAll_inv : ∀ {is : List Instr} {code : List UInt8}, Asm.encodeAll
     exact ⟨fun i hi => (List.mem_cons.mp hi).elim (fun e => e ▸ hv) (hv' i), rfl⟩
 
 /-- Code that resolves and is in memory: its instructions are valid and their bytes are at `a`. -/
-theorem code_of_seq {m : Memory} {ρ : Asm.Ref → Option UInt64} {a : UInt64} {sis : List SI}
-    (h : Sel.SeqAt (A := arch) m ρ a sis) :
-    ∃ is, Asm.resolveAt arch ρ a sis = some is ∧ (∀ i ∈ is, i.valid = true) ∧
+theorem code_of_seq {m : Memory} {refAddr : Asm.Ref → Option UInt64} {a : UInt64} {sis : List SI}
+    (h : Sel.SeqAt (A := arch) m refAddr a sis) :
+    ∃ is, Asm.resolveAt arch refAddr a sis = some is ∧ (∀ i ∈ is, i.valid = true) ∧
       m.CodeAt a (is.flatMap bytes) := by
   obtain ⟨is, code, hr, he, hc⟩ := h
   obtain ⟨hv, rfl⟩ := encodeAll_inv he
   exact ⟨is, hr, hv, hc⟩
 
-theorem resolveAt_ops {ρ : Asm.Ref → Option UInt64} : ∀ (xs : List Instr) (rest : List SI)
-    (a : UInt64) (is : List Instr), Asm.resolveAt arch ρ a (ops xs ++ rest) = some is →
-    ∃ is', is = xs ++ is' ∧ Asm.resolveAt arch ρ (a + UInt64.ofNat (4 * xs.length)) rest = some is'
+theorem resolveAt_ops {refAddr : Asm.Ref → Option UInt64} : ∀ (xs : List Instr) (rest : List SI)
+    (a : UInt64) (is : List Instr), Asm.resolveAt arch refAddr a (ops xs ++ rest) = some is →
+    ∃ is', is = xs ++ is' ∧ Asm.resolveAt arch refAddr (a + UInt64.ofNat (4 * xs.length)) rest = some is'
   | [], rest, a, is, h => ⟨is, rfl, by simpa [ops] using h⟩
   | x :: xs, rest, a, is, h => by
     obtain ⟨i', is₁, h₁, h₂, rfl⟩ := Asm.resolveAt_cons_inv h
@@ -56,9 +56,9 @@ theorem resolveAt_ops {ρ : Asm.Ref → Option UInt64} : ∀ (xs : List Instr) (
     exact h'
 
 /-- A resolved `adr` of `r` computes `r`'s address. -/
-theorem resolve_adr {d : Reg} {i' : Instr} {ρ : Asm.Ref → Option UInt64} {a : UInt64}
-    {r : Asm.Ref} (h : Asm.WSI.resolve W ρ a (.fix .adr21 (.adr false d 0) r) = some i') :
-    ∃ t imm, ρ r = some t ∧ i' = .adr false d imm ∧ a + sext imm = t := by
+theorem resolve_adr {d : Reg} {i' : Instr} {refAddr : Asm.Ref → Option UInt64} {a : UInt64}
+    {r : Asm.Ref} (h : Asm.WSI.resolve W refAddr a (.fix .adr21 (.adr false d 0) r) = some i') :
+    ∃ t imm, refAddr r = some t ∧ i' = .adr false d imm ∧ a + sext imm = t := by
   obtain ⟨t, v, ht, hv, -, hd⟩ := resolve_fix h
   rw [insert_adr, ofWord_encode rfl] at hd
   cases hd
@@ -71,12 +71,12 @@ theorem add_add (a : UInt64) (x y : Nat) :
 
 /-- The entry of the routine at `a` resolves to the address of `mp_mac_save` in `x9`, the stores,
 the address of the GOT in `x16`, the test of `exit`, the choice of the slot and the call. -/
-theorem res_entry {ρ : Asm.Ref → Option UInt64} {a : UInt64} {is : List Instr}
-    (h : Asm.resolveAt arch ρ a (sysFn {}).entry = some is) :
-    ∃ b e imm₁ lo₁ imm₂ lo₂ c₃ c₄ T₂ T₀, ρ (.sym saveSym) = some b ∧ SymReach a imm₁ lo₁ b ∧
-      ρ (.sym endSym) = some e ∧ SymReach (a + UInt64.ofNat 52) imm₂ lo₂ e ∧
-      ρ (.label 2) = some T₂ ∧ a + UInt64.ofNat 80 + (sext c₃ <<< 2) = T₂ ∧
-      ρ (.label 0) = some T₀ ∧ a + UInt64.ofNat 104 + sext c₄ = T₀ ∧
+theorem res_entry {refAddr : Asm.Ref → Option UInt64} {a : UInt64} {is : List Instr}
+    (h : Asm.resolveAt arch refAddr a (sysFn {}).entry = some is) :
+    ∃ b e imm₁ lo₁ imm₂ lo₂ c₃ c₄ T₂ T₀, refAddr (.sym saveSym) = some b ∧ SymReach a imm₁ lo₁ b ∧
+      refAddr (.sym endSym) = some e ∧ SymReach (a + UInt64.ofNat 52) imm₂ lo₂ e ∧
+      refAddr (.label 2) = some T₂ ∧ a + UInt64.ofNat 80 + (sext c₃ <<< 2) = T₂ ∧
+      refAddr (.label 0) = some T₀ ∧ a + UInt64.ofNat 104 + sext c₄ = T₀ ∧
       is = [.adr true 9 imm₁, lo12I 9 lo₁] ++ saveIs {} ++ [.adr true 16 imm₂, lo12I 16 lo₂] ++
         gotTail ++ [.addImm true true true 31 8 93 false, .bcond .eq c₃] ++ pickIs {} ++
         [.adr false 30 c₄, .ret 16] := by
@@ -105,11 +105,11 @@ theorem res_entry {ρ : Asm.Ref → Option UInt64} {a : UInt64} {is : List Instr
 
 /-- Block 0 of the routine at `q`, where `write` or `read` returns, resolves to the store of the
 result, the address of the GOT in `x16`, the load of slot 3 and the call of `__error`. -/
-theorem res_block0 {ρ : Asm.Ref → Option UInt64} {q : UInt64} {is : List Instr}
-    (h : Asm.resolveAt arch ρ q ((sysFn {}).blocks[0]'(by decide)) = some is) :
-    ∃ b e imm₁ lo₁ imm₂ lo₂ c T, ρ (.sym saveSym) = some b ∧ SymReach q imm₁ lo₁ b ∧
-      ρ (.sym endSym) = some e ∧ SymReach (q + UInt64.ofNat 12) imm₂ lo₂ e ∧
-      ρ (.label 1) = some T ∧ q + UInt64.ofNat 40 + sext c = T ∧
+theorem res_block0 {refAddr : Asm.Ref → Option UInt64} {q : UInt64} {is : List Instr}
+    (h : Asm.resolveAt arch refAddr q ((sysFn {}).blocks[0]'(by decide)) = some is) :
+    ∃ b e imm₁ lo₁ imm₂ lo₂ c T, refAddr (.sym saveSym) = some b ∧ SymReach q imm₁ lo₁ b ∧
+      refAddr (.sym endSym) = some e ∧ SymReach (q + UInt64.ofNat 12) imm₂ lo₂ e ∧
+      refAddr (.label 1) = some T ∧ q + UInt64.ofNat 40 + sext c = T ∧
       is = [.adr true 9 imm₁, lo12I 9 lo₁, .str .x 0 (saveAt 11), .adr true 16 imm₂, lo12I 16 lo₂] ++
         gotTail ++ [slot {} 3, .adr false 30 c, .ret 16] := by
   simp only [sysFn, gotBase, callX16, List.append_assoc] at h
@@ -129,9 +129,9 @@ theorem res_block0 {ρ : Asm.Ref → Option UInt64} {q : UInt64} {is : List Inst
 
 /-- Block 1 of the routine at `q`, where `__error` returns, resolves to the load of `errno`, the
 address of `mp_mac_save` in `x9` and the restores. -/
-theorem res_block1 {ρ : Asm.Ref → Option UInt64} {q : UInt64} {is : List Instr}
-    (h : Asm.resolveAt arch ρ q ((sysFn {}).blocks[1]'(by decide)) = some is) :
-    ∃ b imm lo, ρ (.sym saveSym) = some b ∧ SymReach (q + UInt64.ofNat 8) imm lo b ∧
+theorem res_block1 {refAddr : Asm.Ref → Option UInt64} {q : UInt64} {is : List Instr}
+    (h : Asm.resolveAt arch refAddr q ((sysFn {}).blocks[1]'(by decide)) = some is) :
+    ∃ b imm lo, refAddr (.sym saveSym) = some b ∧ SymReach (q + UInt64.ofNat 8) imm lo b ∧
       is = errnoIs {} ++ [.adr true 9 imm, lo12I 9 lo] ++ restoreIs {} := by
   simp only [sysFn, List.append_assoc] at h
   obtain ⟨is₁, rfl, h₁⟩ := resolveAt_ops (errnoIs {}) _ _ _ h
@@ -142,9 +142,9 @@ theorem res_block1 {ρ : Asm.Ref → Option UInt64} {q : UInt64} {is : List Inst
   exact ⟨b, imm, lo, hb, hR, by simp; exact List.append_nil _⟩
 
 /-- Block 2 of the routine at `q` resolves to the load of slot 2 and the call of `_exit`. -/
-theorem res_block2 {ρ : Asm.Ref → Option UInt64} {q : UInt64} {is : List Instr}
-    (h : Asm.resolveAt arch ρ q ((sysFn {}).blocks[2]'(by decide)) = some is) :
-    ∃ c T, ρ (.label 3) = some T ∧ q + UInt64.ofNat 4 + sext c = T ∧
+theorem res_block2 {refAddr : Asm.Ref → Option UInt64} {q : UInt64} {is : List Instr}
+    (h : Asm.resolveAt arch refAddr q ((sysFn {}).blocks[2]'(by decide)) = some is) :
+    ∃ c T, refAddr (.label 3) = some T ∧ q + UInt64.ofNat 4 + sext c = T ∧
       is = [slot {} 2, .adr false 30 c, .ret 16] := by
   simp only [sysFn, callX16] at h
   obtain ⟨is₅, rfl, h₅⟩ := resolveAt_ops [slot {} 2] _ _ _ h

@@ -23,9 +23,10 @@ The fixups and the instructions that carry them are the following:
 | `page21` | `adrp` |
 | `lo12 0` | the 64-bit, unshifted `add xd, xn, #imm` |
 
-Selection does not use the scaled `lo12` forms of loads and stores, so they are not fixable. The word assembler refuses a `page21` or `lo12` fixup to a local label, and selection
-uses those fixups only for symbols. From `W_laws`, the proof that `W` is lawful, come the
-symbolic layer `arch` and the assembler `asm` with its laws.
+Selection does not use the scaled `lo12` forms of loads and stores, so they are not fixable. The
+word assembler refuses a `page21` or `lo12` fixup to a local label, and selection uses those fixups
+only for symbols. From `W_laws`, the proof that `W` is lawful, come the symbolic layer `arch` and
+the assembler `asm` with its laws.
 
 A resolved fixup is the instruction with its field set so that it reaches its target `t`. A
 branch satisfies `pc + (sext imm <<< 2) = t` and an `adr` satisfies `pc + sext imm = t`. An `adrp`
@@ -358,9 +359,9 @@ theorem field21_reach {d : Int} {v : Nat} (h : field21 d = some v) {T P : UInt64
 
 /-! ## What a fixup resolves to -/
 
-theorem resolve_fix {k : Fixup} {i i' : Instr} {ρ : Asm.Ref → Option UInt64} {a : UInt64}
-    {r : Asm.Ref} (h : Asm.WSI.resolve W ρ a (.fix k i r) = some i') :
-    ∃ t v, ρ r = some t ∧ k.value t a = some v ∧ fixable k i = true ∧
+theorem resolve_fix {k : Fixup} {i i' : Instr} {refAddr : Asm.Ref → Option UInt64} {a : UInt64}
+    {r : Asm.Ref} (h : Asm.WSI.resolve W refAddr a (.fix k i r) = some i') :
+    ∃ t v, refAddr r = some t ∧ k.value t a = some v ∧ fixable k i = true ∧
       W.ofWord (k.insert (encode i).toNat v) = some i' := by
   simp only [Asm.WSI.resolve] at h
   split at h
@@ -377,27 +378,27 @@ theorem resolve_fix {k : Fixup} {i i' : Instr} {ρ : Asm.Ref → Option UInt64} 
   · cases h
 
 /-- A resolved `b`/`bl` to `r` jumps to `r`'s address. -/
-theorem resolve_b {link : Bool} {i' : Instr} {ρ : Asm.Ref → Option UInt64} {a : UInt64}
-    {r : Asm.Ref} (h : Asm.WSI.resolve W ρ a (.fix .branch26 (.b link 0) r) = some i') :
-    ∃ t imm, ρ r = some t ∧ i' = .b link imm ∧ a + (sext imm <<< 2) = t := by
+theorem resolve_b {link : Bool} {i' : Instr} {refAddr : Asm.Ref → Option UInt64} {a : UInt64}
+    {r : Asm.Ref} (h : Asm.WSI.resolve W refAddr a (.fix .branch26 (.b link 0) r) = some i') :
+    ∃ t imm, refAddr r = some t ∧ i' = .b link imm ∧ a + (sext imm <<< 2) = t := by
   obtain ⟨t, v, ht, hv, -, hd⟩ := resolve_fix h
   rw [insert_b, ofWord_encode rfl] at hd
   cases hd
   exact ⟨t, _, ht, rfl, words_reach (by omega) hv rfl⟩
 
 /-- A resolved `cbz`/`cbnz` to `r` branches to `r`'s address. -/
-theorem resolve_cbz {sf nz : Bool} {x : Reg} {i' : Instr} {ρ : Asm.Ref → Option UInt64}
-    {a : UInt64} {r : Asm.Ref} (h : Asm.WSI.resolve W ρ a (.fix .cond19 (.cbz sf nz x 0) r) = some i') :
-    ∃ t imm, ρ r = some t ∧ i' = .cbz sf nz x imm ∧ a + (sext imm <<< 2) = t := by
+theorem resolve_cbz {sf nz : Bool} {x : Reg} {i' : Instr} {refAddr : Asm.Ref → Option UInt64}
+    {a : UInt64} {r : Asm.Ref} (h : Asm.WSI.resolve W refAddr a (.fix .cond19 (.cbz sf nz x 0) r) = some i') :
+    ∃ t imm, refAddr r = some t ∧ i' = .cbz sf nz x imm ∧ a + (sext imm <<< 2) = t := by
   obtain ⟨t, v, ht, hv, -, hd⟩ := resolve_fix h
   rw [insert_cbz, ofWord_encode rfl] at hd
   cases hd
   exact ⟨t, _, ht, rfl, words_reach (by omega) hv rfl⟩
 
 /-- A resolved `b.cond` to `r` branches to `r`'s address. -/
-theorem resolve_bcond {c : Cond} {i' : Instr} {ρ : Asm.Ref → Option UInt64}
-    {a : UInt64} {r : Asm.Ref} (h : Asm.WSI.resolve W ρ a (.fix .cond19 (.bcond c 0) r) = some i') :
-    ∃ t imm, ρ r = some t ∧ i' = .bcond c imm ∧ a + (sext imm <<< 2) = t := by
+theorem resolve_bcond {c : Cond} {i' : Instr} {refAddr : Asm.Ref → Option UInt64}
+    {a : UInt64} {r : Asm.Ref} (h : Asm.WSI.resolve W refAddr a (.fix .cond19 (.bcond c 0) r) = some i') :
+    ∃ t imm, refAddr r = some t ∧ i' = .bcond c imm ∧ a + (sext imm <<< 2) = t := by
   obtain ⟨t, v, ht, hv, -, hd⟩ := resolve_fix h
   rw [insert_bcond, ofWord_encode rfl] at hd
   cases hd
@@ -446,9 +447,9 @@ theorem page_add_lo12 (t : UInt64) :
   omega
 
 /-- A resolved `adrp` of `r` computes the page of `r`'s address. -/
-theorem resolve_adrp {d : Reg} {i' : Instr} {ρ : Asm.Ref → Option UInt64} {a : UInt64}
-    {r : Asm.Ref} (h : Asm.WSI.resolve W ρ a (.fix .page21 (.adr true d 0) r) = some i') :
-    ∃ t imm, ρ r = some t ∧ i' = .adr true d imm ∧
+theorem resolve_adrp {d : Reg} {i' : Instr} {refAddr : Asm.Ref → Option UInt64} {a : UInt64}
+    {r : Asm.Ref} (h : Asm.WSI.resolve W refAddr a (.fix .page21 (.adr true d 0) r) = some i') :
+    ∃ t imm, refAddr r = some t ∧ i' = .adr true d imm ∧
       (a &&& ~~~(0xFFF : UInt64)) + (sext imm <<< 12) = t &&& ~~~(0xFFF : UInt64) := by
   obtain ⟨t, v, ht, hv, -, hd⟩ := resolve_fix h
   rw [insert_adrp, ofWord_encode rfl] at hd
@@ -456,10 +457,10 @@ theorem resolve_adrp {d : Reg} {i' : Instr} {ρ : Asm.Ref → Option UInt64} {a 
   exact ⟨t, _, ht, rfl, page21_reach hv⟩
 
 /-- A resolved `add :lo12:` of `r` adds the offset of `r`'s address in its page. -/
-theorem resolve_lo12 {d n : Reg} {i' : Instr} {ρ : Asm.Ref → Option UInt64} {a : UInt64}
+theorem resolve_lo12 {d n : Reg} {i' : Instr} {refAddr : Asm.Ref → Option UInt64} {a : UInt64}
     {r : Asm.Ref}
-    (h : Asm.WSI.resolve W ρ a (.fix (.lo12 0) (.addImm true false false d n 0 false) r) = some i') :
-    ∃ t, ρ r = some t ∧
+    (h : Asm.WSI.resolve W refAddr a (.fix (.lo12 0) (.addImm true false false d n 0 false) r) = some i') :
+    ∃ t, refAddr r = some t ∧
       i' = .addImm true false false d n (BitVec.ofNat 12 (t.toNat % 4096)) false := by
   obtain ⟨t, v, ht, hv, -, hd⟩ := resolve_fix h
   rw [insert_lo12, ofWord_encode rfl] at hd

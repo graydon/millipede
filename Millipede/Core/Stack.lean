@@ -10,13 +10,13 @@ public import Millipede.Core.Cost
 This file defines two static quantities computed from the syntax of a term, the stack bound and
 the footprint.
 
-The stack bound is parameterised by a `FrameModel frameModel`, which gives the bytes of stack that an
-activation with `w` word slots uses. A value of at most `slotCap` words may live in frame slots,
-and a larger one lives in the static data region. `Exp.slotWords e` is the number of word slots
-of a frame that runs `e` with each small binder in its own slots, and `Exp.stackBytes frameModel e` is the
-stack used by the calls inside `e` beyond that frame. `Exp.stack frameModel e` is the frame of `e` together
-with its calls. Every activation is charged `scratchWords` slots on top of its value slots.
-The compiler's stack theorem is stated with these definitions.
+The stack bound is parameterised by a `FrameModel frameModel`, which gives the bytes of stack that
+an activation with `w` word slots uses. A value of at most `slotCap` words may live in frame slots,
+and a larger one lives in the static data region. `Exp.slotWords e` is the number of word slots of a
+frame that runs `e` with each small binder in its own slots, and `Exp.stackBytes frameModel e` is
+the stack used by the calls inside `e` beyond that frame. `Exp.stack frameModel e` is the frame of
+`e` together with its calls. Every activation is charged `scratchWords` slots on top of its value
+slots. The compiler's stack theorem is stated with these definitions.
 
 The footprint `Exp.footprint e` is the bytes of the values bound at once while `e` runs, laid out
 as `Shape.size` says, along the worst path and summed along nested calls. A reference binder
@@ -31,7 +31,7 @@ extern that is not a C function uses no stack below the caller's frame.
 
 namespace Millipede
 
-variable {fnSigs : List FSig} {S : FEnv fnSigs}
+variable {fnSigs : List FSig} {calleeSems : FEnv fnSigs}
 
 /-- A frame-size model, which gives the bytes of stack used by one activation whose frame holds
 `w` word slots, with the return address and alignment padding included. A frame with more slots

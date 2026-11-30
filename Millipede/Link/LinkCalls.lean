@@ -274,17 +274,17 @@ end Lock
 
 namespace Glued
 
-variable {P Q : Lin.Prog} {I : List Imp} {J : ImpMap} {π : Nat → Nat} {D : UInt64}
+variable {P Q : Lin.Prog} {I : List Imp} {J : ImpMap} {renumbering : Nat → Nat} {D : UInt64}
 
 /-- A state of `P`'s own functions ends in `P` when its renumbered state ends in `Q`, because `Q`
 holds each such function renumbered, and renumbering keeps `ret` and the empty stack. -/
-theorem final_of_ren (G : Glued P Q I J π) {s : State} (hs : OwnState I s)
-    (hf : ∃ fn, P.funs[s.fn]? = some fn) (h : OFinal Q (s.ren π)) : OFinal P s := by
+theorem final_of_ren (G : Glued P Q I J renumbering) {s : State} (hs : OwnState I s)
+    (hf : ∃ fn, P.funs[s.fn]? = some fn) (h : OFinal Q (s.ren renumbering)) : OFinal P s := by
   rcases h with hh | ⟨fnQ, hst, hfQ, hiQ⟩
   · exact .inl hh
   obtain ⟨fn, hfn⟩ := hf
   obtain ⟨m, hq⟩ := G.funs _ _ hs.1 hfn
-  rw [show (s.ren π).fn = π s.fn from rfl, hq] at hfQ
+  rw [show (s.ren renumbering).fn = renumbering s.fn from rfl, hq] at hfQ
   cases hfQ
   simp only [Lin.Fn.renN, Lin.State.ren, List.getElem?_map, Option.map_eq_some_iff] at hiQ
   obtain ⟨i0, h0, he⟩ := hiQ
@@ -295,28 +295,28 @@ theorem final_of_ren (G : Glued P Q I J π) {s : State} (hs : OwnState I s)
 function in `Q` ends and every call of an import in the open run is answered at its renumbered
 callee. The open run follows the closed run, and a state of it that has not ended corresponds to a
 closed state before the closed call's end, which steps, so the open state steps as well. -/
-theorem oends (G : Glued P Q I J π) (hd : CallsDownOpen P I) {costModel : CostModel} {oracle : Oracle}
+theorem oends (G : Glued P Q I J renumbering) (hd : CallsDownOpen P I) {costModel : CostModel} {oracle : Oracle}
     {g : Nat} (hg : I.length ≤ g) (hgl : g < P.funs.length) {f : Frame} {h : Heap} {w : World}
     (HV : ∀ k y fn g' args d im, (osem costModel D P I).run oracle (linEntry g f h w) k = some y →
       y.world.halted = false → P.funs[y.fn]? = some fn → fn.code[y.pc]? = some (.call g' args d) →
-      J (π g') = some im →
-      im.Answers costModel D Q oracle (π g') (args.map (Operand.eval y.frame)) y.mem y.world)
-    (hE : LinEnds costModel D Q oracle (π g) f h w) :
+      J (renumbering g') = some im →
+      im.Answers costModel D Q oracle (renumbering g') (args.map (Operand.eval y.frame)) y.mem y.world)
+    (hE : LinEnds costModel D Q oracle (renumbering g) f h w) :
     ∃ n s, (osem costModel D P I).run oracle (linEntry g f h w) n = some s ∧ OFinal P s := by
   obtain ⟨N, z, hz, hfin⟩ := hE
   have hF := G.follows hg HV
-  have hent : (linEntry g f h w).ren π = linEntry (π g) f h w := by
+  have hent : (linEntry g f h w).ren renumbering = linEntry (renumbering g) f h w := by
     simp [linEntry, Lin.State.ren]
   -- one open step from a state that has not ended, matched by closed steps before the end
   have step : ∀ n s m u, (osem costModel D P I).run oracle (linEntry g f h w) n = some s →
-      (Lin.sem costModel D Q).run oracle (linEntry (π g) f h w) m = some u → Same (s.ren π) u →
+      (Lin.sem costModel D Q).run oracle (linEntry (renumbering g) f h w) m = some u → Same (s.ren renumbering) u →
       OFinal P s ∨ (m < N ∧ ∃ s' j u', 0 < j ∧
         (osem costModel D P I).run oracle (linEntry g f h w) (n + 1) = some s' ∧
-        (Lin.sem costModel D Q).run oracle (linEntry (π g) f h w) (m + j) = some u' ∧ Same (s'.ren π) u') := by
+        (Lin.sem costModel D Q).run oracle (linEntry (renumbering g) f h w) (m + j) = some u' ∧ Same (s'.ren renumbering) u') := by
     intro n s m u hn hm hst
     by_cases hw : s.world.halted = true
     · exact .inl (.inl hw)
-    obtain rfl : u = s.ren π := hst.resolve_right fun ⟨hh, _⟩ => hw hh
+    obtain rfl : u = s.ren renumbering := hst.resolve_right fun ⟨hh, _⟩ => hw hh
     obtain ⟨hFn, hO⟩ := G.orun_fnsIn hd hg hgl n s hn
     have hfn : ∃ fn, P.funs[s.fn]? = some fn := ⟨_, List.getElem?_eq_getElem hFn.1⟩
     by_cases hfs : OFinal P s
@@ -328,16 +328,16 @@ theorem oends (G : Glued P Q I J π) (hd : CallsDownOpen P I) {costModel : CostM
       obtain rfl := lin_run_from_final hfin hm
       exact hfs (G.final_of_ren hO hfn hfin)
     -- the closed state steps, so the open state steps, and the closed run follows
-    have hq : (Lin.step costModel D Q oracle (s.ren π)).isSome := by
+    have hq : (Lin.step costModel D Q oracle (s.ren renumbering)).isSome := by
       have := Sem.run_isSome_of_le (Nat.succ_le_of_lt hmN) (by rw [hz]; rfl)
       rwa [Sem.run_succ_right, hm, Option.bind_some] at this
     obtain ⟨s', hs'⟩ := Option.isSome_iff_exists.1 (G.ostep_isSome hO hfn hq)
-    obtain ⟨j, u', hj, hu', hst', -⟩ := hF n s s' (s.ren π) hn hs' (.inl rfl)
+    obtain ⟨j, u', hj, hu', hst', -⟩ := hF n s s' (s.ren renumbering) hn hs' (.inl rfl)
     refine .inr ⟨hmN, s', j, u', hj, ?_, by rw [Sem.run_add_of hm]; exact hu', hst'⟩
     rw [Sem.run_succ_right, hn]; exact hs'
   -- by induction on the closed steps left before the end
   suffices H : ∀ e n s m u, N - m ≤ e → (osem costModel D P I).run oracle (linEntry g f h w) n = some s →
-      (Lin.sem costModel D Q).run oracle (linEntry (π g) f h w) m = some u → Same (s.ren π) u →
+      (Lin.sem costModel D Q).run oracle (linEntry (renumbering g) f h w) m = some u → Same (s.ren renumbering) u →
       ∃ n s, (osem costModel D P I).run oracle (linEntry g f h w) n = some s ∧ OFinal P s from
     H N 0 _ 0 _ (Nat.sub_le _ _) rfl rfl (.inl hent.symm)
   intro e
@@ -388,16 +388,16 @@ open Millipede.Mod
 
 namespace Layout
 
-variable {D : UInt64} {ms : List LinkMod} {Q : Lin.Prog} {π : Nat → Nat → Nat}
+variable {D : UInt64} {ms : List LinkMod} {Q : Lin.Prog} {renumbering : Nat → Nat → Nat}
 
 /-- The exports of the modules before module `m` of a link are called only on their domains when
 their closed calls end (proof-only): an export of an earlier module, called in a running world with
 words `vs` from an entry whose closed call in `Q` ends, meets its precondition. -/
-def ExpsMeet (D : UInt64) (ms : List LinkMod) (Q : Lin.Prog) (π : Nat → Nat → Nat) (oracle : Oracle)
+def ExpsMeet (D : UInt64) (ms : List LinkMod) (Q : Lin.Prog) (renumbering : Nat → Nat → Nat) (oracle : Oracle)
     (m : Nat) : Prop :=
-  ∀ m' P' imps', m' < m → ms[m']? = some (P', imps') → ∀ j fn, P'.ps.p[j]? = some fn →
+  ∀ m' P' imps', m' < m → ms[m']? = some (P', imps') → ∀ j fn, P'.passes.p[j]? = some fn →
     P'.exported j fn = true → ∀ vs h w, w.halted = false →
-    LinEnds Millipede.X64.costModel D Q oracle (π m' (P'.base + j)) (Frame.ofList vs) h w →
+    LinEnds Millipede.X64.costModel D Q oracle (renumbering m' (P'.base + j)) (Frame.ofList vs) h w →
     ((P'.exp D Q.mem imps' j fn).imp P'.k).pre oracle D vs h w
 
 /-- Every call of an import that the open run of a function of module `t` makes lies in the
@@ -408,20 +408,20 @@ The proof is by induction over the steps of the open run. When every earlier cal
 meets its precondition, each is answered by the exporter's Lin call (`Layout.answers`), so the open
 run up to the step is the closed run renumbered. A call of an import at the step is then a call of
 the closed run, which ends, at the number of an earlier module's export. -/
-theorem callsMeet (L : Layout D Q.mem ms Q π) {k : Nat}
+theorem callsMeet (L : Layout D Q.mem ms Q renumbering) {k : Nat}
     (hk : ∀ (m : Nat) (P : Part) (imps : List Export), ms[m]? = some (P, imps) → P.k = k)
     (hok : ∀ m x, ms[m]? = some x → m + 1 < ms.length → x.Ok D Q.mem)
     {t : Nat} {T : Part} {imps : List Export} (ht : ms[t]? = some (T, imps))
-    (hI : imps.length = T.base) {oracle : Oracle} (hexps : ExpsMeet D ms Q π oracle t) {g : Nat}
+    (hI : imps.length = T.base) {oracle : Oracle} (hexps : ExpsMeet D ms Q renumbering oracle t) {g : Nat}
     (hg : T.base ≤ g) {f : Frame} {h : Heap} {w : World}
-    (hE : CallsEnd Millipede.X64.costModel D Q oracle (linEntry (π t g) f h w)) :
+    (hE : CallsEnd Millipede.X64.costModel D Q oracle (linEntry (renumbering t g) f h w)) :
     CallsMeet Millipede.X64.costModel D (T.viewM Q.mem) (imps.map (Export.imp T.k)) oracle (linEntry g f h w) := by
   have G := L.glued ht hI
   have htl : t < ms.length := (List.getElem?_eq_some_iff.1 ht).1
   have hgI : Imp.ofList (imps.map (Export.imp T.k)) g = none := by
     simp [hI, hg]
   have h0 : OwnState (imps.map (Export.imp T.k)) (linEntry g f h w) := ⟨hgI, by simp [linEntry]⟩
-  have hent : (linEntry g f h w).ren (π t) = linEntry (π t g) f h w := by
+  have hent : (linEntry g f h w).ren (renumbering t) = linEntry (renumbering t g) f h w := by
     simp [linEntry, Lin.State.ren]
   intro n
   induction n using Nat.strongRecOn with
@@ -431,8 +431,8 @@ theorem callsMeet (L : Layout D Q.mem ms Q π) {k : Nat}
   have HV : ∀ k' y fn g' args d im, k' < n →
       (osem Millipede.X64.costModel D (T.viewM Q.mem) (imps.map (Export.imp T.k))).run oracle (linEntry g f h w)
         k' = some y → y.world.halted = false → (T.viewM Q.mem).funs[y.fn]? = some fn →
-      fn.code[y.pc]? = some (.call g' args d) → impsAt π t T imps (π t g') = some im →
-      im.Answers Millipede.X64.costModel D Q oracle (π t g') (args.map (Operand.eval y.frame)) y.mem
+      fn.code[y.pc]? = some (.call g' args d) → impsAt renumbering t T imps (renumbering t g') = some im →
+      im.Answers Millipede.X64.costModel D Q oracle (renumbering t g') (args.map (Operand.eval y.frame)) y.mem
         y.world := by
     intro k' y fn g' args d im hk' hy hyw hf hc hJ
     obtain ⟨e, he, rfl⟩ := L.impsAt_call ht hI hJ
@@ -445,14 +445,14 @@ theorem callsMeet (L : Layout D Q.mem ms Q π) {k : Nat}
   obtain ⟨hown, hq⟩ := G.orun n h0 hs
   rw [hent] at hq
   obtain ⟨m, u, hm, hst⟩ := orun_closed_below (G.answered_below hgI hs HV) n _ (Nat.le_refl n) hq
-  obtain rfl : u = s.ren (π t) := hst.resolve_right fun ⟨hh, _⟩ => by
+  obtain rfl : u = s.ren (renumbering t) := hst.resolve_right fun ⟨hh, _⟩ => by
     change s.world.halted = true at hh; rw [hw] at hh; cases hh
   -- the call is a call of the closed run, at the number of an earlier module's export
   obtain ⟨fn, g', hf, hc, hIg⟩ := impAt_eq_some.1 hi
   simp only [Imp.ofList_apply, List.getElem?_map, Option.map_eq_some_iff] at hIg
   obtain ⟨e, he, rfl⟩ := hIg
   obtain ⟨n0, hq0⟩ := G.funs _ _ hown.1 hf
-  have hcQ : (fn.renN (π t) n0).code[(s.ren (π t)).pc]? = some (.call (π t g') args d) := by
+  have hcQ : (fn.renN (renumbering t) n0).code[(s.ren (renumbering t)).pc]? = some (.call (renumbering t g') args d) := by
     simp [Lin.Fn.renN, Lin.State.ren, hc, Lin.Instr.ren]
   have hE' := hE m _ _ _ _ _ hm hw hq0 hcQ
   obtain ⟨m', P', imps', j', fnE, hmm, hm', hj', hex', rfl, hπ'⟩ := L.imp t T imps ht g' e he
@@ -469,10 +469,10 @@ open run lies in the callee's domain, so each is answered and the open run follo
 which ends, so the open run ends (`Glued.oends`). That run starts from the frame of the closed
 call, which agrees on the locations live at entry with a frame holding the contract's argument
 words, from which the open call ends as well (`oreturns_move`), so `Part.dom_of_ends` applies. -/
-theorem expsMeet (L : Layout D Q.mem ms Q π) {k : Nat}
+theorem expsMeet (L : Layout D Q.mem ms Q renumbering) {k : Nat}
     (hk : ∀ (m : Nat) (P : Part) (imps : List Export), ms[m]? = some (P, imps) → P.k = k)
     (hok : ∀ m x, ms[m]? = some x → m + 1 < ms.length → x.Ok D Q.mem) (oracle : Oracle) :
-    ∀ m, m < ms.length → ExpsMeet D ms Q π oracle m := by
+    ∀ m, m < ms.length → ExpsMeet D ms Q renumbering oracle m := by
   intro m
   induction m using Nat.strongRecOn with
   | _ m IH =>
@@ -484,7 +484,7 @@ theorem expsMeet (L : Layout D Q.mem ms Q π) {k : Nat}
   have hlen : (imps.map (Export.imp P.k)).length ≤ P.base + j := by simp [hI]
   have hd := Part.callsDown C.run (I := imps.map (Export.imp P.k)) (by simp [hI]) Q.mem
   have hgl : P.base + j < (P.viewM Q.mem).funs.length := by
-    have hfn : (P.viewM Q.mem).funs[P.base + j]? = P.ps.p[j]? := viewP_own P.out P.ps _
+    have hfn : (P.viewM Q.mem).funs[P.base + j]? = P.passes.p[j]? := viewP_own P.out P.passes _
     exact (List.getElem?_eq_some_iff.1 (hfn.trans hj)).1
   -- the open run from the closed call's frame: its calls meet their preconditions and it ends
   have hC := L.callsMeet hk hok hm hI (IH m' hmm (by omega)) (Nat.le_add_right _ _) hE.callsEnd
@@ -492,8 +492,8 @@ theorem expsMeet (L : Layout D Q.mem ms Q π) {k : Nat}
       (osem Millipede.X64.costModel D (P.viewM Q.mem) (imps.map (Export.imp P.k))).run oracle
         (linEntry (P.base + j) (Frame.ofList vs) h w) k' = some y →
       y.world.halted = false → (P.viewM Q.mem).funs[y.fn]? = some fn' →
-      fn'.code[y.pc]? = some (.call g' args d) → impsAt π m' P imps (π m' g') = some im →
-      im.Answers Millipede.X64.costModel D Q oracle (π m' g') (args.map (Operand.eval y.frame)) y.mem
+      fn'.code[y.pc]? = some (.call g' args d) → impsAt renumbering m' P imps (renumbering m' g') = some im →
+      im.Answers Millipede.X64.costModel D Q oracle (renumbering m' g') (args.map (Operand.eval y.frame)) y.mem
         y.world := by
     intro k' y fn' g' args d im hy hyw hf hc hJ
     obtain ⟨e, he, rfl⟩ := L.impsAt_call hm hI hJ
@@ -507,9 +507,9 @@ theorem expsMeet (L : Layout D Q.mem ms Q π) {k : Nat}
   have har := C.ar j fn hj hex
   obtain ⟨f, hArgs⟩ := argsAt_exists P.k (argWords P.k (P.exp D Q.mem imps j fn).sig D vs)
     (by rw [argWords_length]; exact har.2)
-  have hne : P.ps.p ≠ [] := by rintro hp; simp [hp] at hj
+  have hne : P.passes.p ≠ [] := by rintro hp; simp [hp] at hj
   obtain ⟨hlv, hIF⟩ := P.viewFlex C hne hI ok.shape
-  have hag : ∀ x ∈ RegAlloc.liveAt P.ps.lv (P.base + j) 0, Frame.ofList vs x = f x := by
+  have hag : ∀ x ∈ RegAlloc.liveAt P.passes.lv (P.base + j) 0, Frame.ofList vs x = f x := by
     intro x hx
     obtain ⟨i, hi, rfl⟩ := C.live j x hx
     rw [hArgs i (by rw [argWords_length]; exact hi), argWords_getElem]

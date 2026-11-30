@@ -11,8 +11,8 @@ public import Millipede.Target.X64.Select
 
 A peer that sends one byte per `read` makes the server examine only the new bytes in each step,
 because the root records where the search for the end of the header block stopped and the decision
-on a request whose header block is complete. `Httpd.Amplify.Statement` says that the server
-meets `Program.Amplification` under `X64.costModel` with `ampA` steps per byte moved and `ampC` steps per
+on a request whose header block is complete. `Httpd.Amplify.Statement` says that the server meets
+`Program.Amplification` under `X64.costModel` with `ampA` steps per byte moved and `ampC` steps per
 extern call, where the steps count the server's own and the kernel's declared cost of each call,
 `SysCost.sysBase` per call and `SysCost.sysByte` per byte moved. A constant per call that covered a
 whole step's static bound would make the statement hold for any server, since every step that runs

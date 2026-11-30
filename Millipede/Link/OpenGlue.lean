@@ -29,13 +29,13 @@ open Lin (State Act Instr)
 open Flat (Operand Frame Heap)
 
 /-- Program `Q` with the imports `J` holds the functions of program `P` with the imports `I`,
-renumbered by `π`, and the two programs have one data region (proof-only). Each function `i` of `P`
-that is not an import sits at `π i` in `Q` with its calls renamed, and each callee of such a
-function is the same import at its new number in `Q`, or a function in both. -/
-structure Glued (P Q : Lin.Prog) (I J : ImpMap) (π : Nat → Nat) : Prop where
-  funs : ∀ i fn, I i = none → P.funs[i]? = some fn → ∃ n, Q.funs[π i]? = some (fn.renN π n)
+renumbered by `renumbering`, and the two programs have one data region (proof-only). Each function
+`i` of `P` that is not an import sits at `renumbering i` in `Q` with its calls renamed, and each
+callee of such a function is the same import at its new number in `Q`, or a function in both. -/
+structure Glued (P Q : Lin.Prog) (I J : ImpMap) (renumbering : Nat → Nat) : Prop where
+  funs : ∀ i fn, I i = none → P.funs[i]? = some fn → ∃ n, Q.funs[renumbering i]? = some (fn.renN renumbering n)
   calls : ∀ i fn, I i = none → P.funs[i]? = some fn → ∀ g args d, Instr.call g args d ∈ fn.code →
-    J (π g) = I g
+    J (renumbering g) = I g
   mem : P.mem = Q.mem
 
 /-- The running function and every suspended function of `s` are functions of the program, not
@@ -45,7 +45,7 @@ def OwnState (I : ImpMap) (s : State) : Prop :=
 
 namespace Glued
 
-variable {P Q : Lin.Prog} {I J : ImpMap} {π : Nat → Nat} {D : UInt64}
+variable {P Q : Lin.Prog} {I J : ImpMap} {renumbering : Nat → Nat} {D : UInt64}
 
 /-- A step of Lin keeps the running function and the suspended ones functions of the program,
 when calls of imports are taken out. -/
@@ -69,9 +69,9 @@ theorem exec_own {costModel : CostModel} {oracle : Oracle} {fn : Lin.Fn} {i : In
 
 /-- One step of the open semantics of `P` from a state of its own functions is matched, under
 the renumbering, by one step of the open semantics of `Q`. -/
-theorem ostep (G : Glued P Q I J π) {costModel : CostModel} {oracle : Oracle} {s s' : State}
+theorem ostep (G : Glued P Q I J renumbering) {costModel : CostModel} {oracle : Oracle} {s s' : State}
     (hs : OwnState I s) (h : ostep costModel D P I oracle s = some s') :
-    OwnState I s' ∧ ostep costModel D Q J oracle (s.ren π) = some (s'.ren π) := by
+    OwnState I s' ∧ ostep costModel D Q J oracle (s.ren renumbering) = some (s'.ren renumbering) := by
   unfold X64.ostep at h ⊢
   by_cases hw : s.world.halted = true
   · simp only [hw, ↓reduceIte, Option.some.injEq] at h
@@ -87,10 +87,10 @@ theorem ostep (G : Glued P Q I J π) {costModel : CostModel} {oracle : Oracle} {
     cases h
     obtain ⟨fn, g, hf, hc, hI⟩ := impAt_eq_some.1 himp
     obtain ⟨n, hq⟩ := G.funs _ _ hs.1 hf
-    have hJ : J (π g) = some im := (G.calls _ _ hs.1 hf g args d (List.mem_of_getElem? hc)).trans hI
-    have : impAt Q J { s with fn := π s.fn, stack := s.stack.map (Lin.Act.ren π) } =
+    have hJ : J (renumbering g) = some im := (G.calls _ _ hs.1 hf g args d (List.mem_of_getElem? hc)).trans hI
+    have : impAt Q J { s with fn := renumbering s.fn, stack := s.stack.map (Lin.Act.ren renumbering) } =
         some (im, args, d) :=
-      impAt_eq_some.2 ⟨_, π g, hq, by simp [Lin.Fn.renN, hc, Lin.Instr.ren], hJ⟩
+      impAt_eq_some.2 ⟨_, renumbering g, hq, by simp [Lin.Fn.renN, hc, Lin.Instr.ren], hJ⟩
     rw [this]
     exact ⟨hs, rfl⟩
   | none =>
@@ -105,29 +105,29 @@ theorem ostep (G : Glued P Q I J π) {costModel : CostModel} {oracle : Oracle} {
       | some im =>
         have := impAt_eq_some.2 ⟨fn, g, hf, hi, hg⟩
         rw [himp] at this; cases this
-    have hq' : impAt Q J { s with fn := π s.fn, stack := s.stack.map (Lin.Act.ren π) } = none := by
+    have hq' : impAt Q J { s with fn := renumbering s.fn, stack := s.stack.map (Lin.Act.ren renumbering) } = none := by
       cases i with
       | call g args d =>
-        have hJ : J (π g) = none :=
+        have hJ : J (renumbering g) = none :=
           (G.calls _ _ hs.1 hf g args d (List.mem_of_getElem? hi)).trans (hcall g args d rfl)
         simp [impAt, hq, Lin.Fn.renN, hi, Lin.Instr.ren, hJ]
       | _ => simp [impAt, hq, Lin.Fn.renN, hi, Lin.Instr.ren]
     rw [hq']
     refine ⟨exec_own hs hcall he, ?_⟩
     have hstep := Lin.step_fetch (costModel := costModel) (D := D) (oracle := oracle)
-      (s := s.ren π) (fn := fn.renN π n) (i := i.ren π) hw' hq
+      (s := s.ren renumbering) (fn := fn.renN renumbering n) (i := i.ren renumbering) hw' hq
       (by simp [Lin.Fn.renN, Lin.State.ren, hi])
       (by rw [Lin.Instr.memOk_ren, ← G.mem]; exact hm)
     simp only [Lin.State.ren] at hstep
     rw [hstep]
-    have := Lin.exec_ren π n costModel D oracle fn i s
+    have := Lin.exec_ren renumbering n costModel D oracle fn i s
     rw [he] at this
     exact this
 
 /-- An open run of `P` from a state of its own functions is, renumbered, an open run of `Q`. -/
-theorem orun (G : Glued P Q I J π) {costModel : CostModel} {oracle : Oracle} :
+theorem orun (G : Glued P Q I J renumbering) {costModel : CostModel} {oracle : Oracle} :
     ∀ (n : Nat) {s s' : State}, OwnState I s → (osem costModel D P I).run oracle s n = some s' →
-      OwnState I s' ∧ (osem costModel D Q J).run oracle (s.ren π) n = some (s'.ren π)
+      OwnState I s' ∧ (osem costModel D Q J).run oracle (s.ren renumbering) n = some (s'.ren renumbering)
   | 0, _, _, hs, h => by cases h; exact ⟨hs, rfl⟩
   | n + 1, s, s', hs, h => by
     rw [Sem.run_succ] at h ⊢
@@ -137,31 +137,31 @@ theorem orun (G : Glued P Q I J π) {costModel : CostModel} {oracle : Oracle} :
       change (X64.ostep costModel D P I oracle s).bind _ = _ at h
       rw [h₁, Option.bind_some] at h
       obtain ⟨hs₁, hq⟩ := G.ostep hs h₁
-      have hq' : (osem costModel D Q J).step oracle (s.ren π) = some (s₁.ren π) := hq
+      have hq' : (osem costModel D Q J).step oracle (s.ren renumbering) = some (s₁.ren renumbering) := hq
       rw [hq', Option.bind_some]
       exact G.orun n hs₁ h
 
 /-- An open call of a function of `P` that returns is an open call of its function in `Q` that
 returns with the same outcome and clock. -/
-theorem oreturns (G : Glued P Q I J π) {costModel : CostModel} {oracle : Oracle} {g : Nat} (hg : I g = none)
+theorem oreturns (G : Glued P Q I J renumbering) {costModel : CostModel} {oracle : Oracle} {g : Nat} (hg : I g = none)
     {f : Frame} {h : Heap} {w : World} {o : Outcome} {clk : Nat}
-    (hr : OReturns costModel D P I oracle g f h w o clk) : OReturns costModel D Q J oracle (π g) f h w o clk := by
+    (hr : OReturns costModel D P I oracle g f h w o clk) : OReturns costModel D Q J oracle (renumbering g) f h w o clk := by
   obtain ⟨n, s, hrun, hclk, hmem, hwo, hend⟩ := hr
   obtain ⟨hown, hq⟩ := G.orun n (s := linEntry g f h w) ⟨hg, by simp [linEntry]⟩ hrun
-  refine ⟨n, s.ren π, hq, hclk, hmem, hwo, ?_⟩
+  refine ⟨n, s.ren renumbering, hq, hclk, hmem, hwo, ?_⟩
   rcases hend with hh | ⟨fn, hst, hf, hi, hrets⟩
   · exact .inl hh
   · obtain ⟨m, hq'⟩ := G.funs _ _ hown.1 hf
-    refine .inr ⟨fn.renN π m, by simp [Lin.State.ren, hst], hq', ?_, hrets⟩
+    refine .inr ⟨fn.renN renumbering m, by simp [Lin.State.ren, hst], hq', ?_, hrets⟩
     simp [Lin.Fn.renN, Lin.State.ren, hi, Lin.Instr.ren]
 
 
-/-- The function at `π i` in `Q` is the renamed function `i` of `P`, so a call there is a renamed
-call of `P`. -/
-theorem call_ren {i : Nat} {fn0 fn : Lin.Fn} {m : String} {π : Nat → Nat} {Q : Lin.Prog}
-    (hq : Q.funs[π i]? = some (fn0.renN π m)) (hf : Q.funs[π i]? = some fn) {pc G' : Nat}
+/-- The function at `renumbering i` in `Q` is the renamed function `i` of `P`, so a call there is a
+renamed call of `P`. -/
+theorem call_ren {i : Nat} {fn0 fn : Lin.Fn} {m : String} {renumbering : Nat → Nat} {Q : Lin.Prog}
+    (hq : Q.funs[renumbering i]? = some (fn0.renN renumbering m)) (hf : Q.funs[renumbering i]? = some fn) {pc G' : Nat}
     {args : List Operand} {d : Nat} (hc : fn.code[pc]? = some (.call G' args d)) :
-    ∃ g', fn0.code[pc]? = some (.call g' args d) ∧ π g' = G' := by
+    ∃ g', fn0.code[pc]? = some (.call g' args d) ∧ renumbering g' = G' := by
   rw [hq] at hf; cases hf
   simp only [Lin.Fn.renN, List.getElem?_map, Option.map_eq_some_iff] at hc
   obtain ⟨i0, h0, he⟩ := hc
@@ -189,22 +189,22 @@ theorem ostep_funs {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {I : ImpM
 that returns is answered, when every call of an import in the open run of `P` is answered at its
 renumbered callee. Up to the call's return the run of `Q` is the renumbered run of `P`, and
 after it the run of `Q` takes no further step or stays halted. -/
-theorem answered (G : Glued P Q I J π) {costModel : CostModel} {oracle : Oracle} {g : Nat} (hg : I g = none)
+theorem answered (G : Glued P Q I J renumbering) {costModel : CostModel} {oracle : Oracle} {g : Nat} (hg : I g = none)
     {f : Frame} {h : Heap} {w : World} {o : Outcome} {clk : Nat}
     (hr : OReturns costModel D P I oracle g f h w o clk)
     (HV : ∀ k y fn g' args d im, (osem costModel D P I).run oracle (linEntry g f h w) k = some y →
       y.world.halted = false → P.funs[y.fn]? = some fn → fn.code[y.pc]? = some (.call g' args d) →
-      J (π g') = some im →
-      im.Answers costModel D Q oracle (π g') (args.map (Operand.eval y.frame)) y.mem y.world) :
-    AnsweredFrom costModel D Q J oracle (linEntry (π g) f h w) := by
+      J (renumbering g') = some im →
+      im.Answers costModel D Q oracle (renumbering g') (args.map (Operand.eval y.frame)) y.mem y.world) :
+    AnsweredFrom costModel D Q J oracle (linEntry (renumbering g) f h w) := by
   intro k x fn G' args d im hk hxw hf hc hJ
   obtain ⟨n, s, hrun, -, -, -, hend⟩ := hr
-  have hent : (linEntry g f h w).ren π = linEntry (π g) f h w := by
+  have hent : (linEntry g f h w).ren renumbering = linEntry (renumbering g) f h w := by
     simp [linEntry, Lin.State.ren]
   have h0 : OwnState I (linEntry g f h w) := ⟨hg, by simp [linEntry]⟩
   -- the state `x` is a renamed state `y` of `P`'s run that steps, or the run's last state
   obtain ⟨k', y, hy, rfl, hstep⟩ : ∃ k' y, (osem costModel D P I).run oracle (linEntry g f h w) k' = some y ∧
-      x = y.ren π ∧ ((∃ y', X64.ostep costModel D P I oracle y = some y') ∨ y = s) := by
+      x = y.ren renumbering ∧ ((∃ y', X64.ostep costModel D P I oracle y = some y') ∨ y = s) := by
     rcases Nat.lt_or_ge k n with hkn | hnk
     · obtain ⟨y, hy⟩ := Option.isSome_iff_exists.1
         (Sem.run_isSome_of_le (Nat.succ_le_of_lt hkn) (by rw [hrun]; rfl))
@@ -219,7 +219,7 @@ theorem answered (G : Glued P Q I J π) {costModel : CostModel} {oracle : Oracle
       rw [hent] at hq
       obtain ⟨d', rfl⟩ := Nat.exists_eq_add_of_le hnk
       rw [Sem.run_add_of hq] at hk
-      have hfin : OFinal Q (s.ren π) := by
+      have hfin : OFinal Q (s.ren renumbering) := by
         rcases hend with hh | ⟨fn1, hst, hf1, hi1, -⟩
         · exact .inl hh
         · obtain ⟨m, hq1⟩ := G.funs _ _ (G.orun n h0 hrun).1.1 hf1
@@ -238,20 +238,20 @@ theorem answered (G : Glued P Q I J π) {costModel : CostModel} {oracle : Oracle
   obtain ⟨g', hc0, rfl⟩ := call_ren hq0 hf hc
   exact HV k' y fn0 g' args d im hy hyw hf0 hc0 hJ
 
-/-- Every call of an import in the open run of `Q` from the renumbered entry of `P`'s open run
-is answered before step `n`, when the open run of `P` takes `n` steps and every call of an import
-that it makes before step `n` is answered at its renumbered callee. Before step `n` the run of `Q` is the renumbered run of
-`P`. -/
-theorem answered_below (G : Glued P Q I J π) {costModel : CostModel} {oracle : Oracle} {g : Nat}
+/-- Every call of an import in the open run of `Q` from the renumbered entry of `P`'s open run is
+answered before step `n`, when the open run of `P` takes `n` steps and every call of an import that
+it makes before step `n` is answered at its renumbered callee. Before step `n` the run of `Q` is the
+renumbered run of `P`. -/
+theorem answered_below (G : Glued P Q I J renumbering) {costModel : CostModel} {oracle : Oracle} {g : Nat}
     (hg : I g = none) {f : Frame} {h : Heap} {w : World} {n : Nat} {s : State}
     (hrun : (osem costModel D P I).run oracle (linEntry g f h w) n = some s)
     (HV : ∀ k y fn g' args d im, k < n → (osem costModel D P I).run oracle (linEntry g f h w) k = some y →
       y.world.halted = false → P.funs[y.fn]? = some fn → fn.code[y.pc]? = some (.call g' args d) →
-      J (π g') = some im →
-      im.Answers costModel D Q oracle (π g') (args.map (Operand.eval y.frame)) y.mem y.world) :
-    AnsweredBelow costModel D Q J oracle (linEntry (π g) f h w) n := by
+      J (renumbering g') = some im →
+      im.Answers costModel D Q oracle (renumbering g') (args.map (Operand.eval y.frame)) y.mem y.world) :
+    AnsweredBelow costModel D Q J oracle (linEntry (renumbering g) f h w) n := by
   intro k x fn G' args d im hkn hk hxw hf hc hJ
-  have hent : (linEntry g f h w).ren π = linEntry (π g) f h w := by
+  have hent : (linEntry g f h w).ren renumbering = linEntry (renumbering g) f h w := by
     simp [linEntry, Lin.State.ren]
   have h0 : OwnState I (linEntry g f h w) := ⟨hg, by simp [linEntry]⟩
   obtain ⟨y', hy'⟩ := Option.isSome_iff_exists.1
@@ -271,15 +271,15 @@ theorem answered_below (G : Glued P Q I J π) {costModel : CostModel} {oracle : 
 /-- Each state that the open run of `P` from one of its own functions reaches is, renumbered, a
 state that the closed run of `Q` reaches, or both have halted alike, when every call of an import
 in the open run of `P` is answered at its renumbered callee. -/
-theorem orun_closed (G : Glued P Q I J π) {costModel : CostModel} {oracle : Oracle} {g : Nat}
+theorem orun_closed (G : Glued P Q I J renumbering) {costModel : CostModel} {oracle : Oracle} {g : Nat}
     (hg : I g = none) {f : Frame} {h : Heap} {w : World} {n : Nat} {s : State}
     (hrun : (osem costModel D P I).run oracle (linEntry g f h w) n = some s)
     (HV : ∀ k y fn g' args d im, (osem costModel D P I).run oracle (linEntry g f h w) k = some y →
       y.world.halted = false → P.funs[y.fn]? = some fn → fn.code[y.pc]? = some (.call g' args d) →
-      J (π g') = some im →
-      im.Answers costModel D Q oracle (π g') (args.map (Operand.eval y.frame)) y.mem y.world) :
-    ∃ m t, (Lin.sem costModel D Q).run oracle (linEntry (π g) f h w) m = some t ∧ Same (s.ren π) t := by
-  have hent : (linEntry g f h w).ren π = linEntry (π g) f h w := by
+      J (renumbering g') = some im →
+      im.Answers costModel D Q oracle (renumbering g') (args.map (Operand.eval y.frame)) y.mem y.world) :
+    ∃ m t, (Lin.sem costModel D Q).run oracle (linEntry (renumbering g) f h w) m = some t ∧ Same (s.ren renumbering) t := by
+  have hent : (linEntry g f h w).ren renumbering = linEntry (renumbering g) f h w := by
     simp [linEntry, Lin.State.ren]
   have hq := (G.orun n ⟨hg, by simp [linEntry]⟩ hrun).2
   rw [hent] at hq
@@ -288,15 +288,15 @@ theorem orun_closed (G : Glued P Q I J π) {costModel : CostModel} {oracle : Ora
 
 /-- A call of an import at the renumbered state of a state `s` of `P`'s own functions is answered
 in `Q` when the call of `P` that it renames is answered at its renumbered callee. -/
-theorem answeredAt (G : Glued P Q I J π) {costModel : CostModel} {oracle : Oracle} {s : State}
+theorem answeredAt (G : Glued P Q I J renumbering) {costModel : CostModel} {oracle : Oracle} {s : State}
     (hs : OwnState I s) (hf : ∃ fn, P.funs[s.fn]? = some fn)
     (HV : ∀ fn g' args d im, s.world.halted = false → P.funs[s.fn]? = some fn →
-      fn.code[s.pc]? = some (.call g' args d) → J (π g') = some im →
-      im.Answers costModel D Q oracle (π g') (args.map (Operand.eval s.frame)) s.mem s.world) :
-    ∀ fn G' args d im, (s.ren π).world.halted = false → Q.funs[(s.ren π).fn]? = some fn →
-      fn.code[(s.ren π).pc]? = some (.call G' args d) → J G' = some im →
-      im.Answers costModel D Q oracle G' (args.map (Operand.eval (s.ren π).frame)) (s.ren π).mem
-        (s.ren π).world := by
+      fn.code[s.pc]? = some (.call g' args d) → J (renumbering g') = some im →
+      im.Answers costModel D Q oracle (renumbering g') (args.map (Operand.eval s.frame)) s.mem s.world) :
+    ∀ fn G' args d im, (s.ren renumbering).world.halted = false → Q.funs[(s.ren renumbering).fn]? = some fn →
+      fn.code[(s.ren renumbering).pc]? = some (.call G' args d) → J G' = some im →
+      im.Answers costModel D Q oracle G' (args.map (Operand.eval (s.ren renumbering).frame)) (s.ren renumbering).mem
+        (s.ren renumbering).world := by
   intro fn G' args d im hw hq hc hJ
   obtain ⟨fn0, hf0⟩ := hf
   obtain ⟨m, hq0⟩ := G.funs _ _ hs.1 hf0
@@ -307,13 +307,13 @@ theorem answeredAt (G : Glued P Q I J π) {costModel : CostModel} {oracle : Orac
 `u` of `Q` shows the same, is matched by at least one closed step of `Q` from `u` to a state that
 shows the same as the next open state renumbered, when a call of an import at the state is answered
 at its renumbered callee. Every closed state strictly between has an activation suspended. -/
-theorem ostep_align (G : Glued P Q I J π) {costModel : CostModel} {oracle : Oracle} {s s' u : State}
-    (hs : OwnState I s) (hst : Same (s.ren π) u)
+theorem ostep_align (G : Glued P Q I J renumbering) {costModel : CostModel} {oracle : Oracle} {s s' u : State}
+    (hs : OwnState I s) (hst : Same (s.ren renumbering) u)
     (HV : ∀ fn g' args d im, s.world.halted = false → P.funs[s.fn]? = some fn →
-      fn.code[s.pc]? = some (.call g' args d) → J (π g') = some im →
-      im.Answers costModel D Q oracle (π g') (args.map (Operand.eval s.frame)) s.mem s.world)
+      fn.code[s.pc]? = some (.call g' args d) → J (renumbering g') = some im →
+      im.Answers costModel D Q oracle (renumbering g') (args.map (Operand.eval s.frame)) s.mem s.world)
     (h : X64.ostep costModel D P I oracle s = some s') :
-    ∃ j u', 0 < j ∧ (Lin.sem costModel D Q).run oracle u j = some u' ∧ Same (s'.ren π) u' ∧
+    ∃ j u', 0 < j ∧ (Lin.sem costModel D Q).run oracle u j = some u' ∧ Same (s'.ren renumbering) u' ∧
       ∀ i x, 0 < i → i < j → (Lin.sem costModel D Q).run oracle u i = some x → x.stack ≠ [] := by
   obtain ⟨-, hq⟩ := G.ostep hs h
   refine ostep_closed hst (fun fn G' args d im hw hf hc hJ => ?_) hq
@@ -321,9 +321,9 @@ theorem ostep_align (G : Glued P Q I J π) {costModel : CostModel} {oracle : Ora
 
 /-- A running state of `P`'s own functions that runs a function of `P` steps in the open
 semantics of `P` when its renumbered state steps in the closed semantics of `Q`. -/
-theorem ostep_isSome (G : Glued P Q I J π) {costModel : CostModel} {oracle : Oracle}
+theorem ostep_isSome (G : Glued P Q I J renumbering) {costModel : CostModel} {oracle : Oracle}
     {s : State} (hs : OwnState I s) (hf : ∃ fn, P.funs[s.fn]? = some fn)
-    (hq : (Lin.step costModel D Q oracle (s.ren π)).isSome) : (X64.ostep costModel D P I oracle s).isSome := by
+    (hq : (Lin.step costModel D Q oracle (s.ren renumbering)).isSome) : (X64.ostep costModel D P I oracle s).isSome := by
   unfold X64.ostep
   split
   · rfl
@@ -338,15 +338,15 @@ theorem ostep_isSome (G : Glued P Q I J π) {costModel : CostModel} {oracle : Or
     exfalso
     simp [Lin.step, Lin.State.ren, hw', hqf, Lin.Fn.renN, hi] at hq
   | some i =>
-    have hc : (fn.renN π n).code[(s.ren π).pc]? = some (i.ren π) := by
+    have hc : (fn.renN renumbering n).code[(s.ren renumbering).pc]? = some (i.ren renumbering) := by
       simp [Lin.Fn.renN, Lin.State.ren, hi]
     by_cases hmo : i.memOk D P.mem s.frame = true
     · rw [Lin.step_fetch hw' hf hi hmo]
-      rw [Lin.step_fetch (s := s.ren π) hw' hqf hc (by rw [Lin.Instr.memOk_ren, ← G.mem]; exact hmo),
+      rw [Lin.step_fetch (s := s.ren renumbering) hw' hqf hc (by rw [Lin.Instr.memOk_ren, ← G.mem]; exact hmo),
         Lin.exec_ren] at hq
       simpa using hq
     · exfalso
-      have hw2 : (s.ren π).world.halted = false := hw'
+      have hw2 : (s.ren renumbering).world.halted = false := hw'
       simp only [Lin.step, hw2, Bool.false_eq_true, ↓reduceIte] at hq
       simp only [Lin.State.ren] at hq
       simp [hqf, Lin.Fn.renN, hi, Lin.Instr.memOk_ren, ← G.mem, hmo] at hq
@@ -386,30 +386,30 @@ theorem ostep_fnsIn {costModel : CostModel} {D : UInt64} {P : Lin.Prog} {I : Lis
   all_goals (subst he; exact hs)
 
 /-- The open run of `P` with the imports from `s₀` follows the closed run of `Q` under the
-renumbering `π`, both with the data region at `D` (proof-only). Each open step from a state that the run reaches,
-whose renumbered state a closed state shows the same, is matched by at least one closed step to a
-state that shows the same as the next open state renumbered, and every closed state strictly
-between has an activation suspended. -/
+renumbering `renumbering`, both with the data region at `D` (proof-only). Each open step from a
+state that the run reaches, whose renumbered state a closed state shows the same, is matched by at
+least one closed step to a state that shows the same as the next open state renumbered, and every
+closed state strictly between has an activation suspended. -/
 def Follows (costModel : CostModel) (D : UInt64) (P : Lin.Prog) (I : ImpMap) (Q : Lin.Prog)
-    (π : Nat → Nat) (oracle : Oracle) (s₀ : State) : Prop :=
+    (renumbering : Nat → Nat) (oracle : Oracle) (s₀ : State) : Prop :=
   ∀ n s s' u, (osem costModel D P I).run oracle s₀ n = some s → X64.ostep costModel D P I oracle s = some s' →
-    Same (s.ren π) u →
-    ∃ j u', 0 < j ∧ (Lin.sem costModel D Q).run oracle u j = some u' ∧ Same (s'.ren π) u' ∧
+    Same (s.ren renumbering) u →
+    ∃ j u', 0 < j ∧ (Lin.sem costModel D Q).run oracle u j = some u' ∧ Same (s'.ren renumbering) u' ∧
       ∀ i x, 0 < i → i < j → (Lin.sem costModel D Q).run oracle u i = some x → x.stack ≠ []
 
 namespace Glued
 
-variable {P Q : Lin.Prog} {I : List Imp} {J : ImpMap} {π : Nat → Nat} {D : UInt64}
+variable {P Q : Lin.Prog} {I : List Imp} {J : ImpMap} {renumbering : Nat → Nat} {D : UInt64}
 
 /-- The open run of `P` from the entry of one of its own functions follows the closed run of `Q`,
 when every call of an import in the open run of `P` is answered at its renumbered callee. -/
-theorem follows (G : Glued P Q I J π) {costModel : CostModel} {oracle : Oracle} {g : Nat}
+theorem follows (G : Glued P Q I J renumbering) {costModel : CostModel} {oracle : Oracle} {g : Nat}
     (hg : I.length ≤ g) {f : Frame} {h : Heap} {w : World}
     (HV : ∀ k y fn g' args d im, (osem costModel D P I).run oracle (linEntry g f h w) k = some y →
       y.world.halted = false → P.funs[y.fn]? = some fn → fn.code[y.pc]? = some (.call g' args d) →
-      J (π g') = some im →
-      im.Answers costModel D Q oracle (π g') (args.map (Operand.eval y.frame)) y.mem y.world) :
-    Follows costModel D P I Q π oracle (linEntry g f h w) := by
+      J (renumbering g') = some im →
+      im.Answers costModel D Q oracle (renumbering g') (args.map (Operand.eval y.frame)) y.mem y.world) :
+    Follows costModel D P I Q renumbering oracle (linEntry g f h w) := by
   intro n s s' u hn hs hst
   have hgI : Imp.ofList I g = none := by simpa using hg
   exact G.ostep_align (G.orun n ⟨hgI, by simp [linEntry]⟩ hn).1 hst (HV n s · · · · · hn) hs
@@ -417,7 +417,7 @@ theorem follows (G : Glued P Q I J π) {costModel : CostModel} {oracle : Oracle}
 /-- Every state of the open run of `P` from the entry of one of its functions runs and suspends
 functions of `P` that are not imports, when every function of `P` calls only functions before
 it. -/
-theorem orun_fnsIn (G : Glued P Q I J π) (hd : CallsDownOpen P I) {costModel : CostModel}
+theorem orun_fnsIn (G : Glued P Q I J renumbering) (hd : CallsDownOpen P I) {costModel : CostModel}
     {oracle : Oracle} {g : Nat} (hg : I.length ≤ g) (hgl : g < P.funs.length) {f : Frame} {h : Heap}
     {w : World} : ∀ n s, (osem costModel D P I).run oracle (linEntry g f h w) n = some s →
       FnsIn P s ∧ OwnState I s := by
@@ -439,10 +439,10 @@ theorem orun_fnsIn (G : Glued P Q I J π) (hd : CallsDownOpen P I) {costModel : 
 
 /-- Each state of the open run of `P` from the entry of one of its functions runs a function of
 `P` that `Q` holds renumbered at its number. -/
-theorem orun_funs (G : Glued P Q I J π) (hd : CallsDownOpen P I) {costModel : CostModel}
+theorem orun_funs (G : Glued P Q I J renumbering) (hd : CallsDownOpen P I) {costModel : CostModel}
     {oracle : Oracle} {g : Nat} (hg : I.length ≤ g) (hgl : g < P.funs.length) {f : Frame} {h : Heap}
     {w : World} {n : Nat} {s : State} (hn : (osem costModel D P I).run oracle (linEntry g f h w) n = some s) :
-    ∃ fn m, P.funs[s.fn]? = some fn ∧ Q.funs[π s.fn]? = some (fn.renN π m) := by
+    ∃ fn m, P.funs[s.fn]? = some fn ∧ Q.funs[renumbering s.fn]? = some (fn.renN renumbering m) := by
   obtain ⟨hF, hO⟩ := G.orun_fnsIn hd hg hgl n s hn
   obtain ⟨m, hm⟩ := G.funs _ _ hO.1 (List.getElem?_eq_getElem hF.1)
   exact ⟨_, m, List.getElem?_eq_getElem hF.1, hm⟩
@@ -452,14 +452,14 @@ run of `Q` from the renumbered entry never does, every
 function of `P` calls only functions before it, and every call of an import in the open run of
 `P` is answered at its renumbered callee. Each state of the open run runs functions of `P`, so
 when it is stuck its renumbered state, which the closed run reaches, is stuck as well. -/
-theorem neverStuck (G : Glued P Q I J π) (hd : CallsDownOpen P I)
+theorem neverStuck (G : Glued P Q I J renumbering) (hd : CallsDownOpen P I)
     {costModel : CostModel} {oracle : Oracle} {g : Nat} (hg : I.length ≤ g) (hgl : g < P.funs.length)
     {f : Frame} {h : Heap} {w : World}
     (HV : ∀ k y fn g' args d im, (osem costModel D P I).run oracle (linEntry g f h w) k = some y →
       y.world.halted = false → P.funs[y.fn]? = some fn → fn.code[y.pc]? = some (.call g' args d) →
-      J (π g') = some im →
-      im.Answers costModel D Q oracle (π g') (args.map (Operand.eval y.frame)) y.mem y.world)
-    (hN : (Lin.sem costModel D Q).NeverStuck oracle (linEntry (π g) f h w)) :
+      J (renumbering g') = some im →
+      im.Answers costModel D Q oracle (renumbering g') (args.map (Operand.eval y.frame)) y.mem y.world)
+    (hN : (Lin.sem costModel D Q).NeverStuck oracle (linEntry (renumbering g) f h w)) :
     (osem costModel D P I).NeverStuck oracle (linEntry g f h w) := by
   have hgI : Imp.ofList I g = none := by simpa using hg
   have hinv := G.orun_fnsIn hd hg hgl (costModel := costModel) (D := D) (oracle := oracle) (f := f) (h := h) (w := w)
@@ -475,7 +475,7 @@ theorem neverStuck (G : Glued P Q I J π) (hd : CallsDownOpen P I)
     show (X64.ostep costModel D P I oracle s).isSome
     by_cases hw : s.world.halted = true
     · simp [X64.ostep, hw]
-    · obtain rfl : u = s.ren π := hst.resolve_right fun ⟨hh, _⟩ => hw hh
+    · obtain rfl : u = s.ren renumbering := hst.resolve_right fun ⟨hh, _⟩ => hw hh
       have hq := hN (m + 1)
       rw [Sem.run_succ_right, hm', Option.bind_some] at hq
       exact G.ostep_isSome hO ⟨_, List.getElem?_eq_getElem hF.1⟩ hq

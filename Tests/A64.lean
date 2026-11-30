@@ -226,7 +226,8 @@ def Cond.name (c : Cond) : String :=
 def sizeSuffix : Size → String × Bool
   | .b => ("b", false) | .h => ("h", false) | .w => ("", false) | .x => ("", true)
 
-/-- An address as both tools print it, and the mnemonic prefix, `ld` or `st` followed by `r` or `ur`. -/
+/-- An address as both tools print it, and the mnemonic prefix, `ld` or `st` followed by `r` or
+`ur`. -/
 def addrText (sz : Size) : Addr → String × String
   | .uimm n imm =>
     let off := imm.toNat * sz.bytes
@@ -236,9 +237,9 @@ def addrText (sz : Size) : Addr → String × String
     ("ur", if off = 0 then s!"[{rS true n}]" else s!"[{rS true n}, #{off}]")
   | .reg n m => ("r", s!"[{rS true n}, {rZ true m}]")
 
-/-- The text of `i` at address `pc` as the pair of `llvm-mc` input and objdump output. The two differ
-only in `ret` and in pc-relative operands, which `llvm-mc` writes as `#offset` and objdump as the
-target address. -/
+/-- The text of `i` at address `pc` as the pair of `llvm-mc` input and objdump output. The two
+differ only in `ret` and in pc-relative operands, which `llvm-mc` writes as `#offset` and objdump as
+the target address. -/
 def text (pc : UInt64) (i : Instr) : String × String :=
   let same (s : String) := (s, s)
   let rel (mn : String) (off : Int) :=

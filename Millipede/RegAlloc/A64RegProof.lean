@@ -11,11 +11,11 @@ public import Millipede.Target.SelBr
 # arm64 with register locations: the operations and the frame-local cases
 
 This module defines the convention `conv k c` of the register selector `selector k c`, which keeps
-the register locations `0 … k-1` in `x19 … x(18+k)` and `k … k+c-1` in the caller-saved
-registers (`loc`), and gives the selector's operations `selOps k c mb pl` as an instance of the shared
-selection operations. An operand in a register location is used in place or copied, a result for
-a register location is computed into its register or copied there, and every other location is
-its frame slot. The convention's clobber set is every caller-saved location at a call.
+the register locations `0 … k-1` in `x19 … x(18+k)` and `k … k+c-1` in the caller-saved registers
+(`loc`), and gives the selector's operations `selOps k c mb pl` as an instance of the shared
+selection operations. An operand in a register location is used in place or copied, a result for a
+register location is computed into its register or copied there, and every other location is its
+frame slot. The convention's clobber set is every caller-saved location at a call.
 
 Once `selOps_laws`, `selOps_ext` and `brOps_laws` show that the operations and branches are
 lawful, the shared proofs give the cases of `mov`, `bin`, `load`, `store`, the extern calls, `jmp`

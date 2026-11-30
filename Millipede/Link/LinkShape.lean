@@ -38,12 +38,12 @@ one and six argument words, and the constant of each export's bound is `cgOf` of
 potentials, which is a choice. -/
 structure Part.Compiled (P : Part) : Prop where
   abi : P.o.abi = true
-  run : ModRun (x64Tgt P.o) P.o P.s P.out P.ps
+  run : ModRun (x64Tgt P.o) P.o P.s P.out P.passes
   sel : P.Selected
-  live : ∀ j x, x ∈ RegAlloc.liveAt P.ps.lv (P.base + j) 0 →
+  live : ∀ j x, x ∈ RegAlloc.liveAt P.passes.lv (P.base + j) 0 →
     ∃ i, i < P.ar j ∧ x = P.k + Compile.x64Args.getD i 0
-  ar : ∀ j fn, P.ps.p[j]? = some fn → P.exported j fn = true → 0 < P.ar j ∧ P.ar j ≤ 6
-  cg : P.cg = P.cgOf P.ps.pot.get
+  ar : ∀ j fn, P.passes.p[j]? = some fn → P.exported j fn = true → 0 < P.ar j ∧ P.ar j ≤ 6
+  cg : P.cg = P.cgOf P.passes.pot.get
 
 /-- The bytes an export of a compiled module owns are the program's data region. -/
 theorem Part.sig_owned (P : Part) (D : UInt64) (M : Nat) (I : List Imp) (j : Nat) (fn : Lin.Fn)
@@ -69,8 +69,8 @@ theorem Part.exp_keeps (P : Part) (D : UInt64) (M : Nat) (imps : List Export) (j
 /-- The frame of each own function of a compiled module fits x64's limit, which the selector
 checked when it selected the function. -/
 theorem Part.frame_lt {P : Part} (hs : P.Selected) {j : Nat} {fn : Lin.Fn}
-    (hj : P.ps.p[j]? = some fn) : fn.frame < 2 ^ 24 := by
-  have hl : P.sel.length = P.ps.p.length := (length_mapM_ok hs).trans List.length_zipIdx
+    (hj : P.passes.p[j]? = some fn) : fn.frame < 2 ^ 24 := by
+  have hl : P.sel.length = P.passes.p.length := (length_mapM_ok hs).trans List.length_zipIdx
   obtain ⟨r, hr⟩ : ∃ r, P.sel[j]? = some r := ⟨_, List.getElem?_eq_getElem (by
     have := (List.getElem?_eq_some_iff.1 hj).1; omega)⟩
   obtain ⟨x, hx, hf⟩ := mapM_ok_get hs j r hr
@@ -79,8 +79,8 @@ theorem Part.frame_lt {P : Part} (hs : P.Selected) {j : Nat} {fn : Lin.Fn}
   unfold Sel.selFn at hf
   split at hf
   · rename_i hok
-    exact ((Millipede.X64.fnOk_iff (mb := P.o.selX64) (lvo := some P.ps.lv) (pl := {}) (ms := "")
-      (Ps := viewP P.out P.ps)).1 hok).1.1
+    exact ((Millipede.X64.fnOk_iff (mb := P.o.selX64) (lvo := some P.passes.lv) (pl := {}) (ms := "")
+      (Ps := viewP P.out P.passes)).1 hok).1.1
   · cases hf
 
 /-- The symbol of a compiled module's own function is the name of its exported signature. -/
@@ -98,7 +98,7 @@ words. A call that halts answers that number of zero words, and the open call th
 chooses otherwise returns from the function it entered, which is the export's own function,
 because a run from that entry with nothing suspended runs it. -/
 theorem Part.exp_retsLen {P : Part} {D : UInt64} {M : Nat} {imps : List Export} {j : Nat}
-    {fn : Lin.Fn} (hj : P.ps.p[j]? = some fn) : (P.exp D M imps j fn).RetsLen := by
+    {fn : Lin.Fn} (hj : P.passes.p[j]? = some fn) : (P.exp D M imps j fn).RetsLen := by
   intro oracle b vs h w _ _ hd
   have hs := answerOf_spec (R := P.answers D M (imps.map (Export.imp P.k)) j) (Part.answers_of_dom hd)
   simp only [Part.exp, Answers.mean]
@@ -110,7 +110,7 @@ theorem Part.exp_retsLen {P : Part} {D : UInt64} {M : Nat} {imps : List Export} 
   · rw [hhalt (hwo ▸ hh)]; simp [Part.sig, hj]
   rw [orun_root hr hst] at hf
   have hv : (P.viewM M).funs[P.base + j]? = some fn := by
-    show (viewP P.out P.ps).funs[_]? = _
+    show (viewP P.out P.passes).funs[_]? = _
     rw [viewP_own]; exact hj
   rw [hv] at hf; cases hf
   rw [hrets]
@@ -118,12 +118,12 @@ theorem Part.exp_retsLen {P : Part} {D : UInt64} {M : Nat} {imps : List Export} 
 
 /-- Each export of a compiled module can stand for an import of another module compiled under the
 same options against the export's own signature, when the export's meaning and domain read only the
-bytes it owns, in a program whose data region fits the address space. The signature records the frame, returned words, live set and potential
-that the exporter's compile computed, and the export's contract takes its stack and words read from
-the same computation. -/
+bytes it owns, in a program whose data region fits the address space. The signature records the
+frame, returned words, live set and potential that the exporter's compile computed, and the export's
+contract takes its stack and words read from the same computation. -/
 theorem Part.impShape_exp {P : Part} (C : P.Compiled) {D : UInt64} {M : Nat}
     (hDM : D.toNat + M < 2 ^ 64) {imps : List Export} (hI : imps.length = P.base)
-    {j : Nat} {fn : Lin.Fn} (hj : P.ps.p[j]? = some fn) (hex : P.exported j fn = true)
+    {j : Nat} {fn : Lin.Fn} (hj : P.passes.p[j]? = some fn) (hex : P.exported j fn = true)
     (hon : (P.exp D M imps j fn).OnOwned) (hpo : (P.exp D M imps j fn).PreOnOwned) {out : Mod.Out}
     {g : Nat} {sg : Mod.Sig} (hg : out.imports[g]? = some sg) (hsg : P.out.exports[j]? = some sg) :
     ImpShape D M P.k (Compile.x64C P.o) out g (P.exp D M imps j fn) := by
@@ -176,7 +176,7 @@ theorem Part.impShape_exp {P : Part} (C : P.Compiled) {D : UInt64} {M : Nat}
         have hent1 : (Millipede.X64.entrySub P.k (Compile.x64C P.o) P.o.selX64 fn).length ≤ 1 := by
           rcases Millipede.X64.entrySub_cases P.k (Compile.x64C P.o) P.o.selX64 fn with h | h <;>
             simp [h]
-        have hsv := Sel.abiSaveList_length_le P.k (viewP P.out P.ps) fn
+        have hsv := Sel.abiSaveList_length_le P.k (viewP P.out P.passes) fn
         have hov := over_le_sigPot sg.rets v₀
         simp only [Part.exp, C.cg, Part.cgOf, hj, hv₀, Option.getD_some]
         rw [hfr]
@@ -235,13 +235,13 @@ theorem Part.exp_onOwned {P : Part} {D : UInt64} {M : Nat} {imps : List Export} 
 /-- The view of a compiled module's own function `j` checks against the module's live sets, and
 each import that can stand for its signature reads only the argument words of locations live at
 its entry and returns its stub's number of words, when the module has functions. -/
-theorem Part.viewFlex {P : Part} (C : P.Compiled) (hne : P.ps.p ≠ []) {D : UInt64} {M : Nat}
+theorem Part.viewFlex {P : Part} (C : P.Compiled) (hne : P.passes.p ≠ []) {D : UInt64} {M : Nat}
     {imps : List Export} (hI : imps.length = P.base)
     (hshape : ∀ g e, imps[g]? = some e → ImpShape D M P.k (Compile.x64C P.o) P.out g e) :
-    (RegAlloc.LiveFn.fixed P.ps.lv).live (P.viewM M) = some P.ps.lv ∧
-      ImpsFlex (P.viewM M) (.fixed P.ps.lv) (imps.map (Export.imp P.k)) := by
+    (RegAlloc.LiveFn.fixed P.passes.lv).live (P.viewM M) = some P.passes.lv ∧
+      ImpsFlex (P.viewM M) (.fixed P.passes.lv) (imps.map (Export.imp P.k)) := by
   have F := PassFacts.of C.run.passes
-  have hlv : (RegAlloc.LiveFn.fixed P.ps.lv).live (P.viewM M) = some P.ps.lv := by
+  have hlv : (RegAlloc.LiveFn.fixed P.passes.lv).live (P.viewM M) = some P.passes.lv := by
     simp only [RegAlloc.LiveFn.fixed, C.run.viewCheck hne M, ite_true]
   refine ⟨hlv, ?_⟩
   intro g im him
@@ -266,7 +266,7 @@ the end of each run is unique. Two frames with the argument words in their pinne
 on every location live at the function's entry, so the two runs stay related up to dead
 locations: each import reads only the argument words of locations live at its entry and returns
 its signature's number of words. A call that halts returns no words. -/
-theorem Part.answersOne {P : Part} (C : P.Compiled) (hne : P.ps.p ≠ []) {D : UInt64} {M : Nat}
+theorem Part.answersOne {P : Part} (C : P.Compiled) (hne : P.passes.p ≠ []) {D : UInt64} {M : Nat}
     {imps : List Export} (hI : imps.length = P.base)
     (hshape : ∀ g e, imps[g]? = some e → ImpShape D M P.k (Compile.x64C P.o) P.out g e) (j : Nat) :
     P.AnswersOne D M (imps.map (Export.imp P.k)) j := by
@@ -274,7 +274,7 @@ theorem Part.answersOne {P : Part} (C : P.Compiled) (hne : P.ps.p ≠ []) {D : U
   obtain ⟨f, o₁, hA, hR₁, hC₁, hh₁, ho₁⟩ := h₁
   obtain ⟨f', o₂, hA', hR₂, -, hh₂, ho₂⟩ := h₂
   obtain ⟨hlv, hIF⟩ := P.viewFlex C hne hI hshape
-  have hag : ∀ x ∈ RegAlloc.liveAt P.ps.lv (P.base + j) 0, f x = f' x := by
+  have hag : ∀ x ∈ RegAlloc.liveAt P.passes.lv (P.base + j) 0, f x = f' x := by
     intro x hx
     obtain ⟨i, hi, rfl⟩ := C.live j x hx
     rw [hA i (by omega), hA' i (by omega)]
@@ -366,7 +366,7 @@ signatures. -/
 def ExportsOnOwned : Prop :=
   ∀ (P : Part) (D : UInt64) (M : Nat) (imps : List Export), P.Compiled → imps.length = P.base →
     (∀ g e, imps[g]? = some e → ImpShape D M P.k (Compile.x64C P.o) P.out g e) →
-    ∀ j fn, P.ps.p[j]? = some fn → P.exported j fn = true →
+    ∀ j fn, P.passes.p[j]? = some fn → P.exported j fn = true →
       (P.exp D M imps j fn).OnOwned ∧ (P.exp D M imps j fn).PreOnOwned
 
 /-- Each export's meaning and domain read only the bytes it owns, because each export's open call
@@ -414,7 +414,7 @@ def SigsAgree (ps : List Part) : Prop :=
 region is the `M` bytes at `D`, built with as many imports as that module has, and its meaning
 and its domain read only the bytes it owns (proof-only). -/
 def ExpOf (D : UInt64) (M : Nat) (all : List Part) (e : Export) : Prop :=
-  ∃ P ∈ all, ∃ (imps : List Export) (j : Nat) (fn : Lin.Fn), P.ps.p[j]? = some fn ∧
+  ∃ P ∈ all, ∃ (imps : List Export) (j : Nat) (fn : Lin.Fn), P.passes.p[j]? = some fn ∧
     P.exported j fn = true ∧ imps.length = P.base ∧ e = P.exp D M imps j fn ∧ e.OnOwned ∧
     e.PreOnOwned
 
@@ -428,7 +428,7 @@ theorem impShape_of_expOf {all : List Part} {o : Compile.Options} (C : ∀ P ∈
     (hn : e.name = sg.name) : ImpShape D M P.k (Compile.x64C P.o) P.out g e := by
   obtain ⟨P', hP', imps, j, fn, hj, hex, hI, rfl, hon, hpo⟩ := he
   have MR := (C P' hP').run
-  have hlen : P'.out.exports.length = P'.ps.p.length := by
+  have hlen : P'.out.exports.length = P'.passes.p.length := by
     have L := (PassFacts.of MR.passes).lengths
     rw [MR.exports]
     simp only [expsOf, List.length_map, List.length_zipIdx, List.length_zip]
@@ -476,7 +476,7 @@ theorem modulesOf_shapes {all : List Part} {o : Compile.Options} (C : ∀ P ∈ 
       · exact hav e he
       · simp only [moduleOf, Part.exps, List.mem_map, List.mem_filter] at he
         obtain ⟨⟨fn, j⟩, ⟨hx, hex⟩, rfl⟩ := he
-        have hj : P.ps.p[j]? = some fn := by simpa using List.mem_zipIdx_iff_getElem?.1 hx
+        have hj : P.passes.p[j]? = some fn := by simpa using List.mem_zipIdx_iff_getElem?.1 hx
         exact ⟨P, hP, _, j, fn, hj, hex, hlen, rfl,
           exportsOnOwned P D M _ (C P hP) hlen hshape j fn hj hex⟩
 

@@ -67,16 +67,16 @@ theorem view_get (base : Nat) (stub : Nat → Lin.Fn) (own : List Lin.Fn) (g : N
   simp only [view, List.getElem?_append, List.length_map, List.length_range]
   split <;> simp_all
 
-/-- The well-formedness check of one instruction reads of a callee only its frame and its number
-of returned words, so it holds of the instruction renamed by `π` in a program whose function `π g`
-has the frame and returned words of each callee `g` below the caller, when `π` keeps the callee
-below the caller. -/
-theorem instrWf_ren {π : Nat → Nat} {fa fb : Nat → Option Lin.Fn} {i fr len : Nat} {ins : Instr}
+/-- The well-formedness check of one instruction reads of a callee only its frame and its number of
+returned words, so it holds of the instruction renamed by `renumbering` in a program whose function
+`renumbering g` has the frame and returned words of each callee `g` below the caller, when
+`renumbering` keeps the callee below the caller. -/
+theorem instrWf_ren {renumbering : Nat → Nat} {fa fb : Nat → Option Lin.Fn} {i fr len : Nat} {ins : Instr}
     (hf : ∀ g f, g < i → fa g = some f →
-      ∃ f', fb (π g) = some f' ∧ f'.frame = f.frame ∧ f'.ret.length = f.ret.length)
-    (hd : ∀ g, g < i → π g < π i)
+      ∃ f', fb (renumbering g) = some f' ∧ f'.frame = f.frame ∧ f'.ret.length = f.ret.length)
+    (hd : ∀ g, g < i → renumbering g < renumbering i)
     (h : RegAlloc.instrWf fa i fr len ins = true) :
-    RegAlloc.instrWf fb (π i) fr len (ins.ren π) = true := by
+    RegAlloc.instrWf fb (renumbering i) fr len (ins.ren renumbering) = true := by
   cases ins with
   | call g a d =>
     simp only [RegAlloc.instrWf, Bool.and_eq_true, decide_eq_true_eq] at h
@@ -93,11 +93,11 @@ theorem instrWf_ren {π : Nat → Nat} {fa fb : Nat → Option Lin.Fn} {i fr len
   | _ => exact h
 
 /-- `wfFn` carries over to the renamed function, as `instrWf_ren` says. -/
-theorem wfFn_ren {π : Nat → Nat} {fa fb : Nat → Option Lin.Fn} {i : Nat} {fn : Lin.Fn} (n : String)
+theorem wfFn_ren {renumbering : Nat → Nat} {fa fb : Nat → Option Lin.Fn} {i : Nat} {fn : Lin.Fn} (n : String)
     (hf : ∀ g f, g < i → fa g = some f →
-      ∃ f', fb (π g) = some f' ∧ f'.frame = f.frame ∧ f'.ret.length = f.ret.length)
-    (hd : ∀ g, g < i → π g < π i) (h : wfFn fa i fn = true) :
-    wfFn fb (π i) (fn.renN π n) = true := by
+      ∃ f', fb (renumbering g) = some f' ∧ f'.frame = f.frame ∧ f'.ret.length = f.ret.length)
+    (hd : ∀ g, g < i → renumbering g < renumbering i) (h : wfFn fa i fn = true) :
+    wfFn fb (renumbering i) (fn.renN renumbering n) = true := by
   simp only [wfFn, Bool.and_eq_true, List.all_eq_true] at h ⊢
   refine ⟨h.1, fun x hx => ?_⟩
   simp only [Lin.Fn.renN, List.mem_map, List.length_map] at hx ⊢
@@ -587,7 +587,7 @@ theorem Run.wf {T : Tgt} {o : Compile.Options} {srcs : List Src} {outs : List Ou
   obtain ⟨out, ho⟩ : ∃ out, outs[m]? = some out :=
     ⟨_, List.getElem?_eq_getElem (by rw [R.hOuts.length]; exact (List.getElem?_eq_some_iff.1 hs).1)⟩
   have M := R.run m s out ps hs ho hp
-  have h := wfFn_ren (π := atM srcs m s) n (fun g f hg hf => R.callee hl hfit hs ho hp hj g f hg
+  have h := wfFn_ren (renumbering := atM srcs m s) n (fun g f hg hf => R.callee hl hfit hs ho hp hj g f hg
     (by simpa only [List.getElem?_toArray] using hf)) (R.callee_lt hs ho) (hmod m s out ps j a hs ho hp ha)
   rw [M.base, atM_own] at h
   exact h

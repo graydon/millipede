@@ -32,7 +32,7 @@ namespace Millipede.Comp.X64
 
 /-- An open state and a closed state that show the same have one world and one clock, the open
 state renumbered. -/
-theorem Same.world_clock {s u : Lin.State} {π : Nat → Nat} (h : Same (s.ren π) u) :
+theorem Same.world_clock {s u : Lin.State} {renumbering : Nat → Nat} (h : Same (s.ren renumbering) u) :
     u.world = s.world ∧ u.clock = s.clock := by
   rcases h with rfl | ⟨-, hw, -, hc⟩
   · exact ⟨rfl, rfl⟩
@@ -43,12 +43,12 @@ the relation holds of each state the open run reaches and a closed state that sh
 it renumbered. Each open step is matched by at least one closed step, and the two clocks are one
 at related states. -/
 def Follows.sim {costModel : CostModel} {P : Lin.Prog} {I : ImpMap} {D : UInt64}
-    {Q : Lin.Prog} {π : Nat → Nat} {oracle : Oracle} {s₀ : Lin.State}
-    (hF : Follows costModel D P I Q π oracle s₀) : FwdSim (osem costModel D P I) (Lin.sem costModel D Q) oracle where
+    {Q : Lin.Prog} {renumbering : Nat → Nat} {oracle : Oracle} {s₀ : Lin.State}
+    (hF : Follows costModel D P I Q renumbering oracle s₀) : FwdSim (osem costModel D P I) (Lin.sem costModel D Q) oracle where
   Idx := Unit
   lt _ _ := False
   wf := ⟨fun _ => ⟨_, fun _ h => h.elim⟩⟩
-  R _ s u := (∃ n, (osem costModel D P I).run oracle s₀ n = some s) ∧ Same (s.ren π) u
+  R _ s u := (∃ n, (osem costModel D P I).run oracle s₀ n = some s) ∧ Same (s.ren renumbering) u
   factor := 1
   events_eq {_ s u} h := by
     show s.world.events = u.world.events
@@ -65,8 +65,8 @@ def Follows.sim {costModel : CostModel} {P : Lin.Prog} {I : ImpMap} {D : UInt64}
 /-- An open run that follows a closed run from states that show the same, and never gets stuck,
 has the closed run's trace. -/
 theorem Follows.traceEq {costModel : CostModel} {P : Lin.Prog} {I : ImpMap} {D : UInt64}
-    {Q : Lin.Prog} {π : Nat → Nat} {oracle : Oracle} {s₀ u₀ : Lin.State}
-    (hF : Follows costModel D P I Q π oracle s₀) (h0 : Same (s₀.ren π) u₀)
+    {Q : Lin.Prog} {renumbering : Nat → Nat} {oracle : Oracle} {s₀ u₀ : Lin.State}
+    (hF : Follows costModel D P I Q renumbering oracle s₀) (h0 : Same (s₀.ren renumbering) u₀)
     (hns : (osem costModel D P I).NeverStuck oracle s₀) :
     TraceEq ((osem costModel D P I).traceAt oracle s₀) ((Lin.sem costModel D Q).traceAt oracle u₀) :=
   hF.sim.traceEq (Lin.sem_mono costModel D Q) (i := ()) ⟨⟨0, rfl⟩, h0⟩ hns
@@ -75,7 +75,7 @@ theorem Follows.traceEq {costModel : CostModel} {P : Lin.Prog} {I : ImpMap} {D :
 never gets stuck and has the source program's trace. `Q` refines in lock step the linearization of
 the lowered source program, whose run has both properties. -/
 theorem EntryLin.closed_sound {p : Program} {T : Part} {imps : List Export} {Q : Lin.Prog}
-    {π : Nat → Nat} {D' : UInt64} (E : EntryLin p T imps Q π D') {D : UInt64}
+    {renumbering : Nat → Nat} {D' : UInt64} (E : EntryLin p T imps Q renumbering D') {D : UInt64}
     (hD : D.toNat + Q.mem < 2 ^ 64) (oracle : Oracle) :
     (Lin.sem Millipede.X64.costModel D Q).NeverStuck oracle Q.init ∧
       TraceEq ((Lin.sem Millipede.X64.costModel D Q).traceAt oracle Q.init) (p.events oracle) := by
@@ -89,11 +89,11 @@ theorem EntryLin.closed_sound {p : Program} {T : Part} {imps : List Export} {Q :
     (Lin.lower_linearize_traceEq p fp hl hH D hD' oracle Millipede.X64.costModel)⟩
 
 /-- The open run of the entry module's view, with a data region of `Q`'s size at the base `D` that
-the imports' contracts name, which leaves it inside the address space, never gets stuck from the view's start and has the source
-program's trace. The open run follows `Q`'s closed run from its start, which never gets stuck and
-has the source program's trace by `EntryLin.closed_sound`. -/
+the imports' contracts name, which leaves it inside the address space, never gets stuck from the
+view's start and has the source program's trace. The open run follows `Q`'s closed run from its
+start, which never gets stuck and has the source program's trace by `EntryLin.closed_sound`. -/
 theorem EntryLin.events {p : Program} {T : Part} {imps : List Export} {Q : Lin.Prog}
-    {π : Nat → Nat} {D : UInt64} (E : EntryLin p T imps Q π D) (hD : D.toNat + Q.mem < 2 ^ 64)
+    {renumbering : Nat → Nat} {D : UInt64} (E : EntryLin p T imps Q renumbering D) (hD : D.toNat + Q.mem < 2 ^ 64)
     (oracle : Oracle) :
     (osem Millipede.X64.costModel D (T.viewM Q.mem) (imps.map (Export.imp T.k))).NeverStuck oracle
         (T.viewM Q.mem).init ∧
@@ -116,13 +116,13 @@ an open state at some step from `n` on. The closed states that an open step skip
 call of an import, where an activation is suspended, so the closed state at `m'` is one that an
 open step reaches, or it has halted inside the call and the closed run stays there. -/
 theorem Follows.visit {costModel : CostModel} {P : Lin.Prog} {I : ImpMap} {D : UInt64}
-    {Q : Lin.Prog} {π : Nat → Nat} {oracle : Oracle} {s₀ u₀ : Lin.State}
-    (hF : Follows costModel D P I Q π oracle s₀) (hns : (osem costModel D P I).NeverStuck oracle s₀) (d : Nat) :
+    {Q : Lin.Prog} {renumbering : Nat → Nat} {oracle : Oracle} {s₀ u₀ : Lin.State}
+    (hF : Follows costModel D P I Q renumbering oracle s₀) (hns : (osem costModel D P I).NeverStuck oracle s₀) (d : Nat) :
     ∀ (n m : Nat) (s u : Lin.State), (osem costModel D P I).run oracle s₀ n = some s →
-      (Lin.sem costModel D Q).run oracle u₀ m = some u → Same (s.ren π) u →
+      (Lin.sem costModel D Q).run oracle u₀ m = some u → Same (s.ren renumbering) u →
       ∀ (m' : Nat) (u' : Lin.State), m ≤ m' → m' ≤ m + d → (Lin.sem costModel D Q).run oracle u₀ m' = some u' →
       (u'.stack = [] ∨ u'.world.halted = true) →
-      ∃ n' s', n ≤ n' ∧ (osem costModel D P I).run oracle s₀ n' = some s' ∧ Same (s'.ren π) u' := by
+      ∃ n' s', n ≤ n' ∧ (osem costModel D P I).run oracle s₀ n' = some s' ∧ Same (s'.ren renumbering) u' := by
   induction d with
   | zero =>
     intro n m s u hn hm hst m' u' h1 h2 hm' _
@@ -190,9 +190,9 @@ potential is `0` at a boundary, and the open clock there is `Q`'s clock, which t
 schedule bounds. Before the first mark the entry sequence is paid by `main`'s certified entry
 potential. -/
 theorem EntryCtx.steps {p : Program} {T : Part} {imps : List Export} {Q : Lin.Prog}
-    {π : Nat → Nat} {symTab : String → Option UInt64} {Ctx : Memory → Prop} {entry : String}
+    {renumbering : Nat → Nat} {symTab : String → Option UInt64} {Ctx : Memory → Prop} {entry : String}
     {sz : Nat} {s₀ : MState Regs} {D : UInt64} (E : EntryCtx T imps D Q.mem symTab Ctx entry sz s₀)
-    (EL : EntryLin p T imps Q π D) (oracle : Oracle) :
+    (EL : EntryLin p T imps Q renumbering D) (oracle : Oracle) :
     (Machine.run x64Linux s₀ oracle).StepsWithin (p.events oracle) (fun k => p.stepSteps oracle costModel k) := by
   have MR := EL.compiled.run
   obtain ⟨D', lo, N, hD', hDlo, hR, S, v, hv, hev⟩ := E.estart
@@ -200,7 +200,7 @@ theorem EntryCtx.steps {p : Program} {T : Part} {imps : List Export} {Q : Lin.Pr
   subst hDD
   have H := S.hyp
   have hσD : T.symAt symTab D Sel.memSym = some D := by simp [Part.symAt]
-  have hbase : (oC T.k (Compile.x64C T.o) T.o.selX64 (.fixed T.ps.lv) .main).base (T.symAt symTab D) = D := by
+  have hbase : (oC T.k (Compile.x64C T.o) T.o.selX64 (.fixed T.passes.lv) .main).base (T.symAt symTab D) = D := by
     rw [Sel.Conv.base_of hσD, conv_absData]; rfl
   have hlt : D.toNat + Q.mem < 2 ^ 64 := by have := hR.top; omega
   -- the open run of the view: never stuck, every state in `OInv`, following `Q`'s closed run
@@ -210,7 +210,7 @@ theorem EntryCtx.steps {p : Program} {T : Part} {imps : List Export} {Q : Lin.Pr
   have hfn := EL.funs oracle
   rw [← Part.view_init MR EL.top Q.mem] at hF hfn
   have hQi : Q.init = linEntry Q.main Flat.Frame.zero (fun _ => 0) World.init := rfl
-  have h00 : Same ((T.viewM Q.mem).init.ren π) Q.init := by
+  have h00 : Same ((T.viewM Q.mem).init.ren renumbering) Q.init := by
     rw [Part.view_init MR EL.top Q.mem, hQi, ← EL.main]
     exact .inl (by simp [linEntry, Lin.State.ren])
   -- the source program is simulated by `Q`'s closed run, with a schedule of reactor steps
@@ -244,10 +244,10 @@ theorem EntryCtx.steps {p : Program} {T : Part} {imps : List Export} {Q : Lin.Pr
   let O := osem costModel D (T.viewM Q.mem) (imps.map (Export.imp T.k))
   let Pk : Nat → Nat × Nat × M.State × Int → Prop := fun k x =>
     ∃ s u, O.run oracle (T.viewM Q.mem).init x.1 = some s ∧
-      (Lin.sem costModel D Q).run oracle Q.init (μ k) = some u ∧ Same (s.ren π) u ∧
+      (Lin.sem costModel D Q).run oracle Q.init (μ k) = some u ∧ Same (s.ren renumbering) u ∧
       M.run oracle (s₀, 0) x.2.1 = some x.2.2.1 ∧
       ORc T.k (Compile.x64C T.o) T.o.selX64 (T.viewM Q.mem) (T.selProg Q.mem) (T.symAt symTab D) lo N
-        (.fixed T.ps.lv) Ctx T.ps.pot.get .main s x.2.2.1 x.2.2.2 ∧
+        (.fixed T.passes.lv) Ctx T.passes.pot.get .main s x.2.2.1 x.2.2.2 ∧
       OSp T.k (Compile.x64C T.o) (T.viewM Q.mem) imps (botRoot (T.viewM Q.mem) .main) lo N x.2.2.1.1
   have key : ∀ k x, Pk k x → ∃ y, Pk (k + 1) y ∧ x.2.1 ≤ y.2.1 ∧
       (y.2.2.1.2 : Int) + y.2.2.2 + (Lin.sem costModel D Q).clockAt oracle Q.init (μ k) ≤
@@ -269,12 +269,12 @@ theorem EntryCtx.steps {p : Program} {T : Part} {imps : List Export} {Q : Lin.Pr
     -- at the boundary the potential is `0`
     have hq0 : q' = 0 := by
       refine ORc.zero_of_boundary H hRc' fun hh => ?_
-      obtain rfl : u' = s'.ren π := hst'.resolve_right fun ⟨h, _⟩ => by
+      obtain rfl : u' = s'.ren renumbering := hst'.resolve_right fun ⟨h, _⟩ => by
         simp [Lin.State.ren, hh] at h
       obtain ⟨hstk, fnQ, l, hfQ, hiQ⟩ := hb hh
       obtain ⟨fn, m, hf, hq⟩ := hfn n' s' hs'
       refine ⟨by simpa [Lin.State.ren] using hstk, fn, l, hf, ?_⟩
-      rw [show (s'.ren π).fn = π s'.fn from rfl, hq] at hfQ
+      rw [show (s'.ren renumbering).fn = renumbering s'.fn from rfl, hq] at hfQ
       cases hfQ
       simp only [Lin.Fn.renN, Lin.State.ren, List.getElem?_map, Option.map_eq_some_iff] at hiQ
       obtain ⟨i0, h0, he⟩ := hiQ
@@ -282,7 +282,7 @@ theorem EntryCtx.steps {p : Program} {T : Part} {imps : List Export} {Q : Lin.Pr
       obtain ⟨rfl, rfl⟩ := he
       exact h0
     have hc : ∀ {j : Nat} {w z : Lin.State}, (Lin.sem costModel D Q).run oracle Q.init j = some w →
-        Same (z.ren π) w → (Lin.sem costModel D Q).clockAt oracle Q.init j = z.clock := fun hw hz => by
+        Same (z.ren renumbering) w → (Lin.sem costModel D Q).clockAt oracle Q.init j = z.clock := fun hw hz => by
       simp only [Sem.clockAt, hw]; exact hz.world_clock.2
     refine ⟨(n', x.2.1 + e, t', q'), ⟨s', u', hs', hu', hst',
       by rw [Sem.run_add_of hx]; exact hrun, hRc', hall e (Nat.le_refl _) t' hrun⟩,
@@ -291,17 +291,17 @@ theorem EntryCtx.steps {p : Program} {T : Part} {imps : List Export} {Q : Lin.Pr
     exact hle
   -- the start: `main`'s entry sequence, with the potential of `main`'s entry
   obtain ⟨m₁, hst₁, hR₁, hall₁⟩ := S.entry oracle
-  have hP0 : Pk 0 (0, _, (m₁, _), Sel.pot (T.viewM Q.mem) T.ps.pot.get (T.viewM Q.mem).init) :=
+  have hP0 : Pk 0 (0, _, (m₁, _), Sel.pot (T.viewM Q.mem) T.passes.pot.get (T.viewM Q.mem).init) :=
     ⟨_, _, rfl, by rw [hμ0]; rfl, h00, hst₁, hR₁, hall₁ _ (Nat.le_refl _) _ hst₁⟩
   have hentry0 : ((counts T.k (Compile.x64C T.o) T.o.selX64
-      ((RegAlloc.LiveFn.fixed T.ps.lv).live (T.viewM Q.mem))).entry (T.viewM Q.mem) : Int) +
-      Sel.pot (T.viewM Q.mem) T.ps.pot.get (T.viewM Q.mem).init ≤ 0 := by
-    have hne : T.ps.p ≠ [] := by
+      ((RegAlloc.LiveFn.fixed T.passes.lv).live (T.viewM Q.mem))).entry (T.viewM Q.mem) : Int) +
+      Sel.pot (T.viewM Q.mem) T.passes.pot.get (T.viewM Q.mem).init ≤ 0 := by
+    have hne : T.passes.p ≠ [] := by
       obtain ⟨fn, hfn⟩ := Part.top_fn MR EL.top
       rintro h; simp [h] at hfn
-    have hlv : (RegAlloc.LiveFn.fixed T.ps.lv).live (T.viewM Q.mem) = some T.ps.lv := by
+    have hlv : (RegAlloc.LiveFn.fixed T.passes.lv).live (T.viewM Q.mem) = some T.passes.lv := by
       simp only [RegAlloc.LiveFn.fixed, MR.viewCheck hne Q.mem, ite_true]
-    rw [hlv, Sel.pot_eq (show T.ps.pot.get (T.viewM Q.mem).init.fn (T.viewM Q.mem).init.pc = some v
+    rw [hlv, Sel.pot_eq (show T.passes.pot.get (T.viewM Q.mem).init.fn (T.viewM Q.mem).init.pc = some v
       from hv)]
     simpa [Sel.stackPot, Lin.Prog.init] using hev
   obtain ⟨f, hentry, hspec⟩ : ∃ f : (k : Nat) → {x : Nat × Nat × M.State × Int // Pk k x},
@@ -360,7 +360,7 @@ code runs along the open run of the entry function (`EntryCtx.run`), which never
 has `p`'s trace (`EntryLin.events`), and each reactor step runs within the source's steps
 (`EntryCtx.steps`). -/
 theorem entryMachine : EntryMachine.Statement := by
-  intro p T imps Q π entry sz D EL hname hroom hstack symTab Ctx hreg hst hld hholds s₀ hc hS oracle
+  intro p T imps Q renumbering entry sz D EL hname hroom hstack symTab Ctx hreg hst hld hholds s₀ hc hS oracle
   have E : EntryCtx T imps D Q.mem symTab Ctx entry sz s₀ :=
     { compiled := EL.compiled, top := EL.top, len := EL.len, shape := EL.shape, region := hreg
       stable := hst, loaded := hld, holds := hholds, ctx := hc, start := hS, name := hname
@@ -370,16 +370,16 @@ theorem entryMachine : EntryMachine.Statement := by
   subst hDD
   have hlt : D.toNat + Q.mem < 2 ^ 64 := by have := hR.top; omega
   have hσD : T.symAt symTab D Sel.memSym = some D := by simp [Part.symAt]
-  have hbase : (oC T.k (Compile.x64C T.o) T.o.selX64 (.fixed T.ps.lv) .main).base (T.symAt symTab D) = D := by
+  have hbase : (oC T.k (Compile.x64C T.o) T.o.selX64 (.fixed T.passes.lv) .main).base (T.symAt symTab D) = D := by
     rw [Sel.Conv.base_of hσD, conv_absData]; rfl
   -- the open run: never stuck, with `p`'s trace, every state in `OInv`
   obtain ⟨hns, htr⟩ := EL.events hlt oracle
   have hinv := Part.entryInv EL.compiled EL.top EL.len EL.shape (EL.calls oracle)
   rw [← hbase] at hns htr hinv
   have hinv' : ∀ n x, (mainSem T.k (Compile.x64C T.o) T.o.selX64 (T.viewM Q.mem) (T.symAt symTab D)
-      (.fixed T.ps.lv) imps costModel).run oracle (T.viewM Q.mem).init n = some x →
+      (.fixed T.passes.lv) imps costModel).run oracle (T.viewM Q.mem).init n = some x →
       OInv T.k (Compile.x64C T.o) (T.viewM Q.mem) imps (botRoot (T.viewM Q.mem) .main)
-        ((oC T.k (Compile.x64C T.o) T.o.selX64 (.fixed T.ps.lv) .main).base (T.symAt symTab D)) oracle x :=
+        ((oC T.k (Compile.x64C T.o) T.o.selX64 (.fixed T.passes.lv) .main).base (T.symAt symTab D)) oracle x :=
     hinv
   obtain ⟨h1, h2, h3, -⟩ := orun_main S oracle hinv' hns
   refine ⟨h1, h2.symm.trans htr, fun n t hn => ?_,

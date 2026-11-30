@@ -46,7 +46,7 @@ structure SplitOf (p : Program) (srcs : List Src) : Prop where
 
 /-- What the Lin side knows of the module `T` that holds the entry function of a link of program
 `p`, with imports `imps` whose contracts name `Q`'s data region at `D`, in the allocated program `Q`
-that the linked modules make together, where `π` numbers `T`'s view in `Q` (proof-only).
+that the linked modules make together, where `renumbering` numbers `T`'s view in `Q` (proof-only).
 
 - `p` passes the compiler's checks, is safe and lowers to a program whose linearization `Q`
   refines in lock step under the x64 backend's register locations.
@@ -55,9 +55,9 @@ that the linked modules make together, where `π` numbers `T`'s view in `Q` (pro
 - `Q`'s region is `p`'s, and the entry function is `Q`'s entry.
 - With `Q`'s data region at `D`, every call of an import that the open run of `T`'s view makes
   from its initial state meets the import's precondition. That run follows `Q`'s closed run from
-  its entry under `π`, it never gets stuck when that closed run never does, and each of its states
+  its entry under `renumbering`, it never gets stuck when that closed run never does, and each of its states
   runs a function of the view that `Q` holds renumbered. -/
-structure EntryLin (p : Program) (T : Part) (imps : List Export) (Q : Lin.Prog) (π : Nat → Nat)
+structure EntryLin (p : Program) (T : Part) (imps : List Export) (Q : Lin.Prog) (renumbering : Nat → Nat)
     (D : UInt64) : Prop where
   checks : Compile.checks p = true
   safe : p.Safe
@@ -68,11 +68,11 @@ structure EntryLin (p : Program) (T : Part) (imps : List Export) (Q : Lin.Prog) 
   len : imps.length = T.base
   shape : ∀ g e, imps[g]? = some e → ImpShape D Q.mem T.k (Compile.x64C T.o) T.out g e
   memBytes : Q.mem = p.memBytes
-  main : π (T.base + T.s.fns.length) = Q.main
+  main : renumbering (T.base + T.s.fns.length) = Q.main
   calls : ∀ oracle : Oracle, CallsMeet Millipede.X64.costModel D (T.viewM Q.mem) (imps.map (Export.imp T.k)) oracle
     (T.viewM Q.mem).init
   follows : ∀ oracle : Oracle,
-    Follows Millipede.X64.costModel D (T.viewM Q.mem) (imps.map (Export.imp T.k)) Q π oracle
+    Follows Millipede.X64.costModel D (T.viewM Q.mem) (imps.map (Export.imp T.k)) Q renumbering oracle
       (linEntry (T.base + T.s.fns.length) Flat.Frame.zero (fun _ => 0) World.init)
   neverStuck : ∀ oracle : Oracle,
     (Lin.sem Millipede.X64.costModel D Q).NeverStuck oracle Q.init →
@@ -81,23 +81,23 @@ structure EntryLin (p : Program) (T : Part) (imps : List Export) (Q : Lin.Prog) 
   funs : ∀ (oracle : Oracle) (n : Nat) (s : Lin.State),
     (osem Millipede.X64.costModel D (T.viewM Q.mem) (imps.map (Export.imp T.k))).run oracle
       (linEntry (T.base + T.s.fns.length) Flat.Frame.zero (fun _ => 0) World.init) n = some s →
-    ∃ fn m, (T.viewM Q.mem).funs[s.fn]? = some fn ∧ Q.funs[π s.fn]? = some (fn.renN π m)
+    ∃ fn m, (T.viewM Q.mem).funs[s.fn]? = some fn ∧ Q.funs[renumbering s.fn]? = some (fn.renN renumbering m)
 
 /-- The stack bound of the program `Q` that the modules make together is within the source
 program's bound, because allocation keeps every frame within the frame of the function it
 allocates and lowering keeps the linearized program's bound within the source's. -/
 theorem EntryLin.stackBytes_le {p : Program} {T : Part} {imps : List Export} {Q : Lin.Prog}
-    {π : Nat → Nat} {D : UInt64} (E : EntryLin p T imps Q π D) : Q.stackBytes T.frameModel ≤ p.stackBytes x64Linux.frameModel := by
+    {renumbering : Nat → Nat} {D : UInt64} (E : EntryLin p T imps Q renumbering D) : Q.stackBytes T.frameModel ≤ p.stackBytes x64Linux.frameModel := by
   obtain ⟨fp, hl, ⟨L⟩⟩ := E.lock
   exact Nat.le_trans (L.stackBytes x64Linux.frameModel) (Lin.lower_linearize_stackBytes_le x64Linux.frameModel hl p.memBytes)
 
-/-- The machine side of the entry module's run. An entry module of which `EntryLin` holds,
-entered at its entry function's symbol with a data region of `Q`'s size at `D` and a stack that holds the
+/-- The machine side of the entry module's run. An entry module of which `EntryLin` holds, entered
+at its entry function's symbol with a data region of `Q`'s size at `D` and a stack that holds the
 entry function's open bound, runs `p` when that bound is within `p`'s: it meets `EntrySound`. The
 open bound is the one that the imports' contracts let the module prove. -/
 def EntryMachine.Statement : Prop :=
-  ∀ (p : Program) (T : Part) (imps : List Export) (Q : Lin.Prog) (π : Nat → Nat) (entry : String)
-    (sz : Nat) (D : UInt64), EntryLin p T imps Q π D → T.name T.s.fns.length = entry →
+  ∀ (p : Program) (T : Part) (imps : List Export) (Q : Lin.Prog) (renumbering : Nat → Nat) (entry : String)
+    (sz : Nat) (D : UInt64), EntryLin p T imps Q renumbering D → T.name T.s.fns.length = entry →
     openBound T.k (Compile.x64C T.o) (T.viewM Q.mem) imps (T.viewM Q.mem).main ≤ sz →
     openBound T.k (Compile.x64C T.o) (T.viewM Q.mem) imps (T.viewM Q.mem).main ≤
       p.stackBytes x64Linux.frameModel →
@@ -223,7 +223,7 @@ theorem EntryLin.of_parts {p : Program} {ps : List Part} {T : Part} {o : Compile
   have hlen : (ps ++ [T]).length = ps.length + 1 := by simp
   have hTs : (srcsOf (ps ++ [T]))[(srcsOf (ps ++ [T])).length - 1]? = some T.s := by simp
   have hTo : (outsOf (ps ++ [T]))[(srcsOf (ps ++ [T])).length - 1]? = some T.out := by simp
-  have hTp : ∃ x, (pssOf (ps ++ [T]))[(srcsOf (ps ++ [T])).length - 1]? = some x := ⟨T.ps, by simp⟩
+  have hTp : ∃ x, (pssOf (ps ++ [T]))[(srcsOf (ps ++ [T])).length - 1]? = some x := ⟨T.passes, by simp⟩
   have hmain := Run.linkRen_main R hTs hTo hTp htop
   simp only [srcsOf, List.length_map, hlen, Nat.add_sub_cancel] at hmain
   obtain ⟨hI, hshape⟩ := topImps_shape C ho hag hDM hres hT

@@ -349,14 +349,14 @@ def BotOk (m : Memory) (g j : Nat) (rv : RegView) (r : UInt64) : Prop :=
       retVal C P lo m g j r = ra ∧ ∀ x, x < C.k → callerView lo (C.saves P g) m j rv x = regs x
 
 /-- The machine stack holds the Lin activations, with the running frame at word `j`, its return
-address `retVal`, read in `r` or in word `j + raW`, the caller's frame at `j + next` and so on,
-and the bottom activation meeting its caller as `BotOk` says. Each activation's locations `x < k` are read in its register view `rv`. The caller of
-an activation of function `g` sees the words `x` of that activation's frame for which
-`C.saves P g x` holds, where the call saved its registers, so a suspended activation's register
-location `x` is in frame word `x` of the nearest deeper activation that saved it, or else still
-in the register. A
-suspended activation's caller-saved locations `k ≤ x < k + c` are read in a view that is free
-there, since a call destroys those registers and no value is live in them across it. -/
+address `retVal`, read in `r` or in word `j + raW`, the caller's frame at `j + next` and so on, and
+the bottom activation meeting its caller as `BotOk` says. Each activation's locations `x < k` are
+read in its register view `rv`. The caller of an activation of function `g` sees the words `x` of
+that activation's frame for which `C.saves P g x` holds, where the call saved its registers, so a
+suspended activation's register location `x` is in frame word `x` of the nearest deeper activation
+that saved it, or else still in the register. A suspended activation's caller-saved locations
+`k ≤ x < k + c` are read in a view that is free there, since a call destroys those registers and no
+value is live in them across it. -/
 def Frames (m : Memory) : Nat → Flat.Frame → List Lin.Act → Nat → RegView → UInt64 → Prop
   | g, fr, [], j, rv, r => BotOk C P lo N m g j rv r ∧
       LocsOk lo C.k C.c rv m j (calleeFrame P g) fr

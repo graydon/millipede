@@ -8,12 +8,12 @@ public import Millipede.Core.LibMap
 /-!
 # Substitution of atoms for variables
 
-A substitution `σ : Sub varTypes scopeTypes` maps each variable of `varTypes` to an atom of `scopeTypes` where the variable is
-read, and to a variable of `scopeTypes` where a variable is required, as at the root of a place or for a
-loop-carried variable. Either map may give `none`, which means that the variable must not occur
-in that position. `e.subst σ` replaces every variable of `e` and returns `none` on such an
-occurrence. Callee bodies are closed, so they are left as they are, and a call by name keeps its
-callee.
+A substitution `σ : Sub varTypes scopeTypes` maps each variable of `varTypes` to an atom of
+`scopeTypes` where the variable is read, and to a variable of `scopeTypes` where a variable is
+required, as at the root of a place or for a loop-carried variable. Either map may give `none`,
+which means that the variable must not occur in that position. `e.subst σ` replaces every variable
+of `e` and returns `none` on such an occurrence. Callee bodies are closed, so they are left as they
+are, and a call by name keeps its callee.
 
 Every rewrite of the Core passes that changes contexts uses this one operation. Dropping an unused
 binder and propagating a constant into a binder's scope use `Sub.under`, and inlining a call
@@ -38,18 +38,18 @@ namespace Millipede.Opt
 
 open Millipede
 
-/-- A substitution, which maps each variable of `varTypes` to an atom of `scopeTypes` where it is read, and to a
-variable of `scopeTypes` where a variable is required, at the root of a place or for a loop-carried
-variable. A map that gives `none` means that the variable must not occur there, and where both
-maps give a result they agree. This is a mix: `f` and `g` are data the passes compute with, and
-`fg` is a proof. -/
+/-- A substitution, which maps each variable of `varTypes` to an atom of `scopeTypes` where it is
+read, and to a variable of `scopeTypes` where a variable is required, at the root of a place or for
+a loop-carried variable. A map that gives `none` means that the variable must not occur there, and
+where both maps give a result they agree. This is a mix: `atomOf` and `varOf` are data the passes
+compute with, and `atomOf_var` is a proof. -/
 structure Sub (varTypes scopeTypes : List Ty) where
   /-- the atom that replaces a variable where it is read -/
-  f : {t : Ty} → Mem t varTypes → Option (Atom scopeTypes t)
+  atomOf : {t : Ty} → Mem t varTypes → Option (Atom scopeTypes t)
   /-- the variable that replaces a variable where a variable is required -/
-  g : {t : Ty} → Mem t varTypes → Option (Mem t scopeTypes)
-  /-- where `g` gives a variable, `f` gives that variable as an atom -/
-  fg : ∀ {t : Ty} (m : Mem t varTypes) (x : Mem t scopeTypes), g m = some x → f m = some (.var x)
+  varOf : {t : Ty} → Mem t varTypes → Option (Mem t scopeTypes)
+  /-- where `varOf` gives a variable, `atomOf` gives that variable as an atom -/
+  atomOf_var : ∀ {t : Ty} (m : Mem t varTypes) (x : Mem t scopeTypes), varOf m = some x → atomOf m = some (.var x)
 
 namespace Sub
 
@@ -58,42 +58,42 @@ variable {varTypes scopeTypes : List Ty}
 /-- The substitution under a binder, which maps the new variable to itself and shifts the
 others. -/
 def lift (substMap : Sub varTypes scopeTypes) (s : Ty) : Sub (s :: varTypes) (s :: scopeTypes) where
-  f := fun {_} m => match m with
+  atomOf := fun {_} m => match m with
     | .here => some (.var .here)
-    | .there m => (substMap.f m).map Atom.shift
-  g := fun {_} m => match m with
+    | .there m => (substMap.atomOf m).map Atom.shift
+  varOf := fun {_} m => match m with
     | .here => some .here
-    | .there m => (substMap.g m).map .there
-  fg := fun m x h => by
+    | .there m => (substMap.varOf m).map .there
+  atomOf_var := fun m x h => by
     cases m with
     | here => cases h; rfl
     | there m =>
       simp only [Option.map_eq_some_iff] at h ⊢
       obtain ⟨y, hy, rfl⟩ := h
-      exact ⟨_, substMap.fg m y hy, rfl⟩
+      exact ⟨_, substMap.atomOf_var m y hy, rfl⟩
 
 /-- The variable a variable becomes where a variable is required. -/
-abbrev mem (substMap : Sub varTypes scopeTypes) {t : Ty} (m : Mem t varTypes) : Option (Mem t scopeTypes) := substMap.g m
+abbrev mem (substMap : Sub varTypes scopeTypes) {t : Ty} (m : Mem t varTypes) : Option (Mem t scopeTypes) := substMap.varOf m
 
 /-- `substMap` relates `env` to `env'` when each variable's image denotes its value. -/
 def Rel (substMap : Sub varTypes scopeTypes) (env : Env varTypes) (env' : Env scopeTypes) : Prop :=
-  ∀ {t : Ty} (m : Mem t varTypes) (a : Atom scopeTypes t), substMap.f m = some a → a.denote env' = env.get m
+  ∀ {t : Ty} (m : Mem t varTypes) (a : Atom scopeTypes t), substMap.atomOf m = some a → a.denote env' = env.get m
 
 /-- A variable written through its image `x` is the only one whose image reads `x`, so a write
 through an image changes the images of exactly one source variable. -/
 def Inj (substMap : Sub varTypes scopeTypes) : Prop :=
   ∀ {t u : Ty} (m₁ : Mem t varTypes) (m₂ : Mem u varTypes) (x : Mem t scopeTypes) (y : Mem u scopeTypes),
-    substMap.g m₁ = some x → substMap.f m₂ = some (.var y) → x.idx = y.idx → m₁.idx = m₂.idx
+    substMap.varOf m₁ = some x → substMap.atomOf m₂ = some (.var y) → x.idx = y.idx → m₁.idx = m₂.idx
 
 theorem Rel.get {substMap : Sub varTypes scopeTypes} {env : Env varTypes} {env' : Env scopeTypes} (h : substMap.Rel env env') {t : Ty}
     {m : Mem t varTypes} {x : Mem t scopeTypes} (hm : substMap.mem m = some x) : env'.get x = env.get m :=
-  h m (.var x) (substMap.fg m x hm)
+  h m (.var x) (substMap.atomOf_var m x hm)
 
 /-- A write through an image is the write through its source variable. -/
 theorem Rel.set {substMap : Sub varTypes scopeTypes} (hσ : substMap.Inj) {env : Env varTypes} {env' : Env scopeTypes} (h : substMap.Rel env env')
     {t : Ty} {m : Mem t varTypes} {x : Mem t scopeTypes} (hm : substMap.mem m = some x) (v : t.carrier) :
     substMap.Rel (env.set m v) (env'.set x v) := by
-  have hx := substMap.fg m x hm
+  have hx := substMap.atomOf_var m x hm
   intro u m₂ a ha
   by_cases he : m₂.idx = m.idx
   · obtain ⟨rfl, hh⟩ := Mem.eq_of_idx m₂ m he
@@ -148,7 +148,7 @@ section
 variable {varTypes scopeTypes : List Ty}
 
 def _root_.Millipede.Atom.subst {t : Ty} (substMap : Sub varTypes scopeTypes) : Atom varTypes t → Option (Atom scopeTypes t)
-  | .var m => substMap.f m
+  | .var m => substMap.atomOf m
   | .lit v => some (.lit v)
 
 def _root_.Millipede.Args.subst (substMap : Sub varTypes scopeTypes) : {ps : List Ty} → Args varTypes ps → Option (Args scopeTypes ps)
@@ -200,8 +200,8 @@ end
 
 /-- Substitution in a term. It returns `none` when a variable that must not occur does, or when a
 literal appears where a variable is required. -/
-def _root_.Millipede.Exp.subst {Φ : List FSig} : {varTypes scopeTypes : List Ty} → {t : Ty} → Sub varTypes scopeTypes → Exp Φ varTypes t →
-    Option (Exp Φ scopeTypes t)
+def _root_.Millipede.Exp.subst {fnSigs : List FSig} : {varTypes scopeTypes : List Ty} → {t : Ty} → Sub varTypes scopeTypes → Exp fnSigs varTypes t →
+    Option (Exp fnSigs scopeTypes t)
   | _, _, _, substMap, .atom a => do some (.atom (← a.subst substMap))
   | _, _, _, substMap, .let_ (s := s) e₁ e₂ => do some (.let_ (← e₁.subst substMap) (← e₂.subst (substMap.lift s)))
   | _, _, _, substMap, .ite c e₁ e₂ => do some (.ite (← c.subst substMap) (← e₁.subst substMap) (← e₂.subst substMap))
@@ -363,11 +363,11 @@ end Millipede.Opt
 namespace Millipede.Opt
 
 /-- Substitution preserves the denotation. -/
-theorem _root_.Millipede.Exp.subst_denote {Φ : List FSig} {S : FEnv Φ} (oracle : Oracle) {varTypes : List Ty}
-    {t : Ty} (e : Exp Φ varTypes t) :
-    ∀ {scopeTypes : List Ty} (substMap : Sub varTypes scopeTypes) (e' : Exp Φ scopeTypes t), substMap.Inj → e.subst substMap = some e' →
+theorem _root_.Millipede.Exp.subst_denote {fnSigs : List FSig} {calleeSems : FEnv fnSigs} (oracle : Oracle) {varTypes : List Ty}
+    {t : Ty} (e : Exp fnSigs varTypes t) :
+    ∀ {scopeTypes : List Ty} (substMap : Sub varTypes scopeTypes) (e' : Exp fnSigs scopeTypes t), substMap.Inj → e.subst substMap = some e' →
       ∀ (env : Env varTypes) (env' : Env scopeTypes), substMap.Rel env env' → ∀ w,
-        e'.denote oracle S env' w = e.denote oracle S env w := by
+        e'.denote oracle calleeSems env' w = e.denote oracle calleeSems env w := by
   induction e <;> intro scopeTypes substMap e' hσ h env env' hr w <;>
     simp only [Exp.subst, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
   case atom => obtain ⟨a, ha, rfl⟩ := h; simp only [Exp.denote, Atom.subst_denote ha hr]
@@ -433,12 +433,12 @@ theorem _root_.Millipede.Exp.subst_denote {Φ : List FSig} {S : FEnv Φ} (oracle
   case guard => obtain ⟨a, ha, rfl⟩ := h; simp only [Exp.denote, Guard.subst_denote ha hr]
   case loop n cs₀ a₀ c₀ b₀ k₀ ihc ihb ihk =>
     obtain ⟨cs, hcs, a, ha, c, hc, b, hb, k, hk, rfl⟩ := h
-    have hcf : (fun i (st : _ × _) w => c.denote oracle S (.cons i (.cons st.1 (cs.set env' st.2))) w) =
-        (fun i st w => c₀.denote oracle S (.cons i (.cons st.1 (cs₀.set env st.2))) w) := by
+    have hcf : (fun i (st : _ × _) w => c.denote oracle calleeSems (.cons i (.cons st.1 (cs.set env' st.2))) w) =
+        (fun i st w => c₀.denote oracle calleeSems (.cons i (.cons st.1 (cs₀.set env st.2))) w) := by
       funext i st w
       exact ihc _ _ (Sub.Inj.lift (Sub.Inj.lift hσ _) _) hc _ _ (Sub.Rel.lift (Sub.Rel.lift (Carry.subst_set hσ hcs hr st.2) _) _) _
-    have hbf : (fun i (st : _ × _) w => b.denote oracle S (.cons i (.cons st.1 (cs.set env' st.2))) w) =
-        (fun i st w => b₀.denote oracle S (.cons i (.cons st.1 (cs₀.set env st.2))) w) := by
+    have hbf : (fun i (st : _ × _) w => b.denote oracle calleeSems (.cons i (.cons st.1 (cs.set env' st.2))) w) =
+        (fun i st w => b₀.denote oracle calleeSems (.cons i (.cons st.1 (cs₀.set env st.2))) w) := by
       funext i st w
       exact ihb _ _ (Sub.Inj.lift (Sub.Inj.lift hσ _) _) hb _ _ (Sub.Rel.lift (Sub.Rel.lift (Carry.subst_set hσ hcs hr st.2) _) _) _
     simp only [Exp.denote, hcf, hbf, Atom.subst_denote ha hr, Carry.subst_get hcs hr]
@@ -449,11 +449,11 @@ end Millipede.Opt
 namespace Millipede.Opt
 
 /-- Substitution keeps the obligations. -/
-theorem _root_.Millipede.Exp.subst_safe {Φ : List FSig} {S : FEnv Φ} (oracle : Oracle) {varTypes : List Ty}
-    {t : Ty} (e : Exp Φ varTypes t) :
-    ∀ {scopeTypes : List Ty} (substMap : Sub varTypes scopeTypes) (e' : Exp Φ scopeTypes t), substMap.Inj → e.subst substMap = some e' →
+theorem _root_.Millipede.Exp.subst_safe {fnSigs : List FSig} {calleeSems : FEnv fnSigs} (oracle : Oracle) {varTypes : List Ty}
+    {t : Ty} (e : Exp fnSigs varTypes t) :
+    ∀ {scopeTypes : List Ty} (substMap : Sub varTypes scopeTypes) (e' : Exp fnSigs scopeTypes t), substMap.Inj → e.subst substMap = some e' →
       ∀ (env : Env varTypes) (env' : Env scopeTypes), substMap.Rel env env' → ∀ w,
-        e.safe oracle S env w → e'.safe oracle S env' w := by
+        e.safe oracle calleeSems env w → e'.safe oracle calleeSems env' w := by
   induction e <;> intro scopeTypes substMap e' hσ h env env' hr w hs <;>
     simp only [Exp.subst, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h
   case atom => obtain ⟨a, ha, rfl⟩ := h; trivial
@@ -528,11 +528,11 @@ theorem _root_.Millipede.Exp.subst_safe {Φ : List FSig} {S : FEnv Φ} (oracle :
   case guard => obtain ⟨a, ha, rfl⟩ := h; trivial
   case loop n cs₀ a₀ c₀ b₀ k₀ ihc ihb ihk =>
     obtain ⟨cs, hcs, a, ha, c, hc, b, hb, k, hk, rfl⟩ := h
-    have hcf : (fun i (st : _ × _) w => c.denote oracle S (.cons i (.cons st.1 (cs.set env' st.2))) w) =
-        (fun i st w => c₀.denote oracle S (.cons i (.cons st.1 (cs₀.set env st.2))) w) := by
+    have hcf : (fun i (st : _ × _) w => c.denote oracle calleeSems (.cons i (.cons st.1 (cs.set env' st.2))) w) =
+        (fun i st w => c₀.denote oracle calleeSems (.cons i (.cons st.1 (cs₀.set env st.2))) w) := by
       funext i st w; exact Exp.subst_denote oracle c₀ _ _ (Sub.Inj.lift (Sub.Inj.lift hσ _) _) hc _ _ (Sub.Rel.lift (Sub.Rel.lift (Carry.subst_set hσ hcs hr st.2) _) _) _
-    have hbf : (fun i (st : _ × _) w => b.denote oracle S (.cons i (.cons st.1 (cs.set env' st.2))) w) =
-        (fun i st w => b₀.denote oracle S (.cons i (.cons st.1 (cs₀.set env st.2))) w) := by
+    have hbf : (fun i (st : _ × _) w => b.denote oracle calleeSems (.cons i (.cons st.1 (cs.set env' st.2))) w) =
+        (fun i st w => b₀.denote oracle calleeSems (.cons i (.cons st.1 (cs₀.set env st.2))) w) := by
       funext i st w; exact Exp.subst_denote oracle b₀ _ _ (Sub.Inj.lift (Sub.Inj.lift hσ _) _) hb _ _ (Sub.Rel.lift (Sub.Rel.lift (Carry.subst_set hσ hcs hr st.2) _) _) _
     simp only [Exp.safe, hcf, hbf, Atom.subst_denote ha hr, Carry.subst_get hcs hr] at hs ⊢
     refine ⟨loopSafe_imp _ _ _ _ _ _ (fun i st w h => ?_) (fun i st w h => ?_) _ _ _ _ hs.1,

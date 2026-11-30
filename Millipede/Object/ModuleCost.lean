@@ -188,10 +188,10 @@ theorem Run.callAgree (R : Run T o srcs outs pss) (Q0 : Lin.Prog) {m : Nat} {s :
 check with the modules' potentials, at counts that agree with each module's counts on the
 renamed instructions of its functions. -/
 theorem Run.funsOk (R : Run T o srcs outs pss) (Q0 : Lin.Prog) (ins' : Sel.InsCount)
-    (hins : ∀ (V : Lin.Prog) (lv : LiveSets) (i i' : Nat) (π : Nat → Nat) (fn : Lin.Fn),
-      CallAgree V { Q0 with funs := funsP srcs pss } lv (liveP srcs pss) i i' π fn →
+    (hins : ∀ (V : Lin.Prog) (lv : LiveSets) (i i' : Nat) (renumbering : Nat → Nat) (fn : Lin.Fn),
+      CallAgree V { Q0 with funs := funsP srcs pss } lv (liveP srcs pss) i i' renumbering fn →
       ∀ (n : String) (x : Instr) (pc : Nat), x ∈ fn.code →
-      ins' i' pc (fn.renN π n) (x.ren π) =
+      ins' i' pc (fn.renN renumbering n) (x.ren renumbering) =
         T.insFast (some lv) (Sel.ticksOf V) V.frames V.retLens V i pc fn x) :
     Sel.funsOk ins' (RegAlloc.retLen { Q0 with funs := funsP srcs pss }) T.costModel (potG srcs pss) 0
       (funsP srcs pss) = true := by
@@ -203,7 +203,7 @@ theorem Run.funsOk (R : Run T o srcs outs pss) (Q0 : Lin.Prog) (ins' : Sel.InsCo
   obtain ⟨n, -, rfl⟩ := Option.map_eq_some_iff.1 hb
   obtain ⟨out, ho, M, F⟩ := R.ps_at hs hp
   have hc := codeOk_of_funsOk _ _ (emit_budget M.emit).1 j fp hfp
-  refine codeOk_ren (π := atM srcs m s) (n := n) (i' := offAt Src.len srcs m + j)
+  refine codeOk_ren (renumbering := atM srcs m s) (n := n) (i' := offAt Src.len srcs m + j)
     ⟨fun pc x hx => hins _ _ _ _ _ _ (R.callAgree Q0 hs ho hp hfp) n x pc hx,
       fun pc => by rw [R.pot_rows hs hp hj, M.base], fun g a d hcl => ?_⟩ fp.code 0 (fun _ h => h) hc
   have hw := F.wf_p hfp
@@ -251,9 +251,9 @@ depend only on the entry's frame. -/
 theorem Run.entryOk (R : Run T o srcs outs pss) (Q0 : Lin.Prog)
     (hmain : Q0.main + 1 = (funsP srcs pss).length) {s : Src} (hlast : srcs.getLast? = some s)
     (ht : s.top.isSome = true) (e' : Nat)
-    (hent : ∀ (V : Lin.Prog) (lv : LiveSets) (π : Nat → Nat) (fn : Lin.Fn) (n : String),
-      CallAgree V { Q0 with funs := funsP srcs pss } lv (liveP srcs pss) V.main Q0.main π fn →
-      (funsP srcs pss)[Q0.main]? = some (fn.renN π n) →
+    (hent : ∀ (V : Lin.Prog) (lv : LiveSets) (renumbering : Nat → Nat) (fn : Lin.Fn) (n : String),
+      CallAgree V { Q0 with funs := funsP srcs pss } lv (liveP srcs pss) V.main Q0.main renumbering fn →
+      (funsP srcs pss)[Q0.main]? = some (fn.renN renumbering n) →
       (T.counts (some lv)).entry V = e') :
     ∃ v, potG srcs pss Q0.main 0 = some v ∧ (e' : Int) + v ≤ 0 := by
   have hs : srcs[srcs.length - 1]? = some s := by rw [← List.getLast?_eq_getElem?]; exact hlast
@@ -312,10 +312,10 @@ theorem Run.x64_budget (R : Run (x64Tgt o) o srcs outs pss) (Q0 : Lin.Prog)
   obtain ⟨v, hv, hle⟩ := R.entryOk Q0 hmain hlast ht
     ((X64.counts (Compile.x64K o) (Compile.x64C o) o.selX64 (some (liveP srcs pss))).entry
       { Q0 with funs := funsP srcs pss })
-    (fun V lv π fn n H hg => by
+    (fun V lv renumbering fn n H hg => by
       simp only [x64Tgt, X64.counts, H.self, hg, Option.map_some, Option.getD_some,
         H.abiSaveList_eq, abiW_renN])
-  refine ⟨?_, R.funsOk Q0 _ fun V lv i i' π fn H n x pc hx => x64_instrs_ren _ _ _ H n hx pc⟩
+  refine ⟨?_, R.funsOk Q0 _ fun V lv i i' renumbering fn H n x pc hx => x64_instrs_ren _ _ _ H n hx pc⟩
   rw [hv]; exact decide_eq_true hle
 
 /-- On arm64, the allocated program the modules make together passes the budget check with the
@@ -334,11 +334,11 @@ theorem Run.a64_budget (R : Run (a64Tgt o) o srcs outs pss) (Q0 : Lin.Prog)
   obtain ⟨v, hv, hle⟩ := R.entryOk Q0 hmain hlast ht
     ((RegAlloc.A64Reg.counts (Compile.a64K o) (Compile.a64C o) o.selA64 (some (liveP srcs pss))).entry
       { Q0 with funs := funsP srcs pss })
-    (fun V lv π fn n H hg => by
+    (fun V lv renumbering fn n H hg => by
       simp only [a64Tgt, RegAlloc.A64Reg.counts, Sel.calleeFrame, Sel.calleeFn_eq H.self, H.self,
         Option.map_some, Option.getD_some, ← H.frame, Sel.calleeFn_eq (P := { Q0 with funs := funsP srcs pss }) hg,
         leafRa_renN, hg, H.abiSaveList_eq])
-  refine ⟨?_, R.funsOk Q0 _ fun V lv i i' π fn H n x pc hx =>
+  refine ⟨?_, R.funsOk Q0 _ fun V lv i i' renumbering fn H n x pc hx =>
     a64_instrs_ren _ _ _ H hfar n hx pc⟩
   rw [hv]; exact decide_eq_true hle
 

@@ -18,27 +18,27 @@ namespace Millipede.Examples.WitnessTest
 open RevChunks
 
 /-- Input `abc` and then end of input; every write reports all its bytes written. -/
-def ωabc : Oracle :=
+def abcOracle : Oracle :=
   ⟨fun h c => if c.sym = "read" then
       (if h.length = 0 then ⟨3, [[97, 98, 99]]⟩ else ⟨0, []⟩)
     else ⟨(c.bytesIn.headD []).length.toUInt64, []⟩⟩
 
-/-- The specification at `ωabc`: read `abc`, write `cba`, read nothing, exit 0. -/
-example : (RevChunks.spec ωabc 2).1 =
+/-- The specification at `abcOracle`: read `abc`, write `cba`, read nothing, exit 0. -/
+example : (RevChunks.spec abcOracle 2).1 =
     [readEvent 3 [97, 98, 99], ⟨"write", [1], [[99, 98, 97]], 3, []⟩,
      readEvent 0 [], exitEvent 0] := by decide
 
-/-- The specification is the source trace, so the source semantics agrees at `ωabc`. -/
-example : revProg.events ωabc 2 = (RevChunks.spec ωabc 2).1 := revProg_events ωabc 2
+/-- The specification is the source trace, so the source semantics agrees at `abcOracle`. -/
+example : revProg.events abcOracle 2 = (RevChunks.spec abcOracle 2).1 := revProg_events abcOracle 2
 
 /-- An oracle whose read reports 2 bytes but delivers 1: the buffer's older byte (a zero, at the
 start) is written with it. -/
-def ωshort : Oracle :=
+def shortOracle : Oracle :=
   ⟨fun h c => if c.sym = "read" then
       (if h.length = 0 then ⟨2, [[120]]⟩ else ⟨0, []⟩)
     else ⟨0, []⟩⟩
 
-example : (RevChunks.spec ωshort 1).1 =
+example : (RevChunks.spec shortOracle 1).1 =
     [readEvent 2 [120], ⟨"write", [1], [[0, 120]], 0, []⟩] := by decide
 
 /-! ## A wrong specification is refuted -/
@@ -61,10 +61,10 @@ def badSpec (oracle : Oracle) : Nat → List Event × Bool × List UInt8
     | (h, false, buf) => badRound oracle h buf
     | s => s
 
-/-- The unreversed specification is false: at `ωabc` the program writes `cba`, not `abc`. -/
+/-- The unreversed specification is false: at `abcOracle` the program writes `cba`, not `abc`. -/
 theorem badSpec_false : ¬ ∀ oracle n, revProg.events oracle n = (badSpec oracle n).1 := by
   intro h
-  have := h ωabc 1
+  have := h abcOracle 1
   rw [revProg_events] at this
   exact absurd this (by decide)
 

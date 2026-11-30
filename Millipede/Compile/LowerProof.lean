@@ -198,8 +198,8 @@ structure RunSetting where
   /-- the addresses the run may read and write -/
   span : Span
 
-/-- `s'` is reachable from `s` with the data region at `run.span.base`, and every state of the run before
-`s'` accesses memory only in the span `run.span`. -/
+/-- `s'` is reachable from `s` with the data region at `run.span.base`, and every state of the run
+before `s'` accesses memory only in the span `run.span`. -/
 def ReachL (run : RunSetting) (s s' : State) : Prop :=
   ∃ n, nextN run.costModel run.span.base run.oracle n s = s' ∧ ∀ m, m < n → AccIn run.span (nextN run.costModel run.span.base run.oracle m s)
 

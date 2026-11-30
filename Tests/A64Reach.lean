@@ -11,10 +11,11 @@ meta import Tests.Host
 # arm64 data addresses beyond 1 MiB
 
 A data address is formed by `adrp` and `add :lo12:`, which reach ±4 GiB. The program here writes a
-constant buffer of `n` bytes `a`, then `OK\n`, and exits with 0. Its data item lies after the
-code, so the distance from the `write` to the buffer's end grows with `n`. A buffer just under
-1 MiB and one of 2.5 MiB must both compile, run, natively on an arm64 host and under qemu-aarch64
-elsewhere, and print exactly their bytes. `scripts/a64-elf-check.sh` seeds an `adrp` one page off and requires it to be caught.
+constant buffer of `n` bytes `a`, then `OK\n`, and exits with 0. Its data item lies after the code,
+so the distance from the `write` to the buffer's end grows with `n`. A buffer just under 1 MiB and
+one of 2.5 MiB must both compile, run, natively on an arm64 host and under qemu-aarch64 elsewhere,
+and print exactly their bytes. `scripts/a64-elf-check.sh` seeds an `adrp` one page off and requires
+it to be caught.
 -/
 
 namespace Millipede.Tests.A64Reach

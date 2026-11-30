@@ -8,13 +8,13 @@ public import Millipede.Core.Shape
 /-!
 # The ELF64 file format
 
-This file describes the shape of a static ELF64 executable as far as the writer and the loader
-model need it. A header is a record of little-endian fields whose widths a list of numbers
-gives, so `encodeW` writes a record and `decodeW` reads it back, and `decodeW_encodeW` proves the
-two inverse when every field fits its width. The ELF header `Ehdr`, 64 bytes long, and the
-program header `Phdr`, 56 bytes long, are such records, and the relocatable, PE and Mach-O
-formats write their headers with the same codec. `Config` holds the facts about the operating system on which the loader model
-depends. Everything is defined over `List UInt8` and `Nat` by structural recursion.
+This file describes the shape of a static ELF64 executable as far as the writer and the loader model
+need it. A header is a record of little-endian fields whose widths a list of numbers gives, so
+`encodeW` writes a record and `decodeW` reads it back, and `decodeW_encodeW` proves the two inverse
+when every field fits its width. The ELF header `Ehdr`, 64 bytes long, and the program header
+`Phdr`, 56 bytes long, are such records, and the relocatable, PE and Mach-O formats write their
+headers with the same codec. `Config` holds the facts about the operating system on which the loader
+model depends. Everything is defined over `List UInt8` and `Nat` by structural recursion.
 -/
 
 namespace Millipede.Elf

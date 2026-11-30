@@ -39,8 +39,8 @@ theorem lock_seq {Q Q1 Qb Qc P' : Lin.Prog} {k c : Nat} {FS : Array (Array (List
 
 /-! ## The identity operations -/
 
-theorem idOp_ren (π : Nat → Nat) (i : Instr) :
-    RegAlloc.idOp (i.ren π) = (RegAlloc.idOp i).ren π := by
+theorem idOp_ren (renumbering : Nat → Nat) (i : Instr) :
+    RegAlloc.idOp (i.ren renumbering) = (RegAlloc.idOp i).ren renumbering := by
   cases i with
   | bin op x a b =>
     cases b with
@@ -48,13 +48,13 @@ theorem idOp_ren (π : Nat → Nat) (i : Instr) :
     | slot _ => rfl
   | _ => rfl
 
-theorem idOpsFn_renN (π : Nat → Nat) (n : String) (f : Lin.Fn) :
-    RegAlloc.idOpsFn (f.renN π n) = (RegAlloc.idOpsFn f).renN π n := by
+theorem idOpsFn_renN (renumbering : Nat → Nat) (n : String) (f : Lin.Fn) :
+    RegAlloc.idOpsFn (f.renN renumbering n) = (RegAlloc.idOpsFn f).renN renumbering n := by
   simp [RegAlloc.idOpsFn, Lin.Fn.renN, idOp_ren]
 
 /-- Renumbering commutes with a map of each function that commutes with renaming. -/
 theorem renumber_map (srcs : List Src) (fns : List (List Lin.Fn)) (g : Lin.Fn → Lin.Fn)
-    (hg : ∀ f π n, g (f.renN π n) = (g f).renN π n) :
+    (hg : ∀ f renumbering n, g (f.renN renumbering n) = (g f).renN renumbering n) :
     (renumber srcs (fns.map (·.map g))).1 = (renumber srcs fns).1.map g := by
   have h0 := renumber_fst srcs fns id
   rw [List.map_id] at h0
@@ -125,7 +125,7 @@ theorem Run.f1 (R : Run T o srcs outs pss) :
       obtain ⟨_, _, _, F⟩ := R.ps_at hs hp; exact F.f1)
   rw [hm]
   split
-  · rw [← renumber_map _ _ _ (fun f π n => idOpsFn_renN π n f), List.map_map]; rfl
+  · rw [← renumber_map _ _ _ (fun f renumbering n => idOpsFn_renN renumbering n f), List.map_map]; rfl
   · simp
 
 end Millipede.Mod
@@ -332,8 +332,8 @@ theorem Run.length_f1 (R : Run T o srcs outs pss) :
 
 /-! ## The entry copies -/
 
-theorem startsJz_renN (π : Nat → Nat) (n : String) (fn : Lin.Fn) :
-    startsJz (fn.renN π n) = startsJz fn := by
+theorem startsJz_renN (renumbering : Nat → Nat) (n : String) (fn : Lin.Fn) :
+    startsJz (fn.renN renumbering n) = startsJz fn := by
   rcases fn with ⟨_, _, _ | ⟨i, _⟩, _⟩
   · rfl
   · cases i <;> rfl
@@ -342,13 +342,13 @@ theorem mainJumps_of {P : Lin.Prog} {fn : Lin.Fn} (h : P.funs[P.main]? = some fn
     RegAlloc.EntryCopy.mainJumps P = startsJz fn := by
   unfold RegAlloc.EntryCopy.mainJumps startsJz; rw [h]; rfl
 
-theorem fnWith_copyPre_renN (π : Nat → Nat) (n : String) (ys : List Nat) (b : Bool) (fn : Lin.Fn) :
-    (RegAlloc.EntryCopy.fnWith (if b then [] else RegAlloc.EntryCopy.copyPre ys fn) fn).renN π n =
-      RegAlloc.EntryCopy.fnWith (if b then [] else RegAlloc.EntryCopy.copyPre ys (fn.renN π n))
-        (fn.renN π n) := by
-  have hs : ∀ m (i : Lin.Instr), (RegAlloc.EntryCopy.shift m i).ren π = RegAlloc.EntryCopy.shift m (i.ren π) :=
+theorem fnWith_copyPre_renN (renumbering : Nat → Nat) (n : String) (ys : List Nat) (b : Bool) (fn : Lin.Fn) :
+    (RegAlloc.EntryCopy.fnWith (if b then [] else RegAlloc.EntryCopy.copyPre ys fn) fn).renN renumbering n =
+      RegAlloc.EntryCopy.fnWith (if b then [] else RegAlloc.EntryCopy.copyPre ys (fn.renN renumbering n))
+        (fn.renN renumbering n) := by
+  have hs : ∀ m (i : Lin.Instr), (RegAlloc.EntryCopy.shift m i).ren renumbering = RegAlloc.EntryCopy.shift m (i.ren renumbering) :=
     fun m i => by cases i <;> rfl
-  have hc : ∀ y, (RegAlloc.EntryCopy.copyIns y).ren π = RegAlloc.EntryCopy.copyIns y := fun _ => rfl
+  have hc : ∀ y, (RegAlloc.EntryCopy.copyIns y).ren renumbering = RegAlloc.EntryCopy.copyIns y := fun _ => rfl
   cases b <;>
   simp only [RegAlloc.EntryCopy.fnWith, RegAlloc.EntryCopy.copyPre, Lin.Fn.renN, List.map_append,
     List.map_map, Function.comp_def, hs, hc, Bool.false_eq_true, ite_false, ite_true,

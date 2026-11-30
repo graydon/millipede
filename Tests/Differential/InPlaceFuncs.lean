@@ -374,8 +374,8 @@ mp def irInit : IRoot := { n := 0, data := Vector.replicate 8 0, total := 0 : IR
 -- the program's safety proof cites the step's
 set_option mp.autoSafe true in
 set_option mp.autoSafe.kernelHeartbeats 40000 in
-/-- One step reads a case, which is a word `x` and the expected checksum `e`, and exits at the end of
-the input. It runs a loop that updates the root's array and its `total`, and writes `.` when the
+/-- One step reads a case, which is a word `x` and the expected checksum `e`, and exits at the end
+of the input. It runs a loop that updates the root's array and its `total`, and writes `.` when the
 checksum equals `e` and `X` otherwise. -/
 mp def irStep (r : &mut IRoot) : Unit := do
   let b0 := Examples.sysRead 0

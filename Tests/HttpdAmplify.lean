@@ -11,15 +11,16 @@ import all Examples.Httpd.Main
 # The server's work per byte
 
 A peer that delivers one byte per `read` must not make each step of the server examine the whole
-input buffer again. This suite runs the server under an oracle that delivers a request one byte
-per `read` and accepts every `write` whole, and counts the steps that the source semantics takes
-under `X64.costModel` until the server exits, plus the kernel's declared cost of the calls made. It does so for a request of 1024 bytes without a body, for
-one whose body follows a header block of 1000 bytes, and for one whose header block is made of
-lines of 5 bytes. A fourth run delivers 37 short requests in one `read`, so that every request
-after the first waits in the buffer while those before it are answered. The suite checks that the steps stay within
-`A` steps per byte moved and `C` per extern call for the constants of `Httpd.ampA` and
-`Httpd.ampC`, and that a server that searches the input from its start in every step, as it would
-if `serveNext` dropped where `classify` stopped, exceeds them.
+input buffer again. This suite runs the server under an oracle that delivers a request one byte per
+`read` and accepts every `write` whole, and counts the steps that the source semantics takes under
+`X64.costModel` until the server exits, plus the kernel's declared cost of the calls made. It does
+so for a request of 1024 bytes without a body, for one whose body follows a header block of 1000
+bytes, and for one whose header block is made of lines of 5 bytes. A fourth run delivers 37 short
+requests in one `read`, so that every request after the first waits in the buffer while those before
+it are answered. The suite checks that the steps stay within `A` steps per byte moved and `C` per
+extern call for the constants of `Httpd.ampA` and `Httpd.ampC`, and that a server that searches the
+input from its start in every step, as it would if `serveNext` dropped where `classify` stopped,
+exceeds them.
 -/
 
 namespace Httpd.AmplifyTest

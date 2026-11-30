@@ -23,11 +23,12 @@ def rank (keep : Nat → Bool) : Nat → Nat
   | 0 => 0
   | i + 1 => rank keep i + if keep i then 1 else 0
 
-/-- The functions of `fs` that `keep` keeps, numbered from `i`, with their calls renamed by `π`. -/
-def keepFns (keep : Nat → Bool) (π : Nat → Nat) : Nat → List Fn → List Fn
+/-- The functions of `fs` that `keep` keeps, numbered from `i`, with their calls renamed by
+`renumbering`. -/
+def keepFns (keep : Nat → Bool) (renumbering : Nat → Nat) : Nat → List Fn → List Fn
   | _, [] => []
   | i, fn :: fs =>
-    if keep i then fn.renN π fn.name :: keepFns keep π (i + 1) fs else keepFns keep π (i + 1) fs
+    if keep i then fn.renN renumbering fn.name :: keepFns keep renumbering (i + 1) fs else keepFns keep renumbering (i + 1) fs
 
 /-- The program of the functions that `keep` keeps, renumbered. -/
 def Prog.keepOnly (P : Prog) (keep : Nat → Bool) : Prog :=
@@ -59,16 +60,16 @@ theorem rank_lt {g i : Nat} (h : g < i) (hk : keep g = true) : rank keep g < ran
   have := rank_le_rank (keep := keep) (show g + 1 ≤ i by omega)
   simp only [rank, hk, ↓reduceIte] at this; omega
 
-theorem keepFns_get (π : Nat → Nat) : ∀ (fs : List Fn) (i j : Nat) (fn : Fn), fs[j]? = some fn →
-    keep (i + j) = true → (keepFns keep π i fs)[rank keep (i + j) - rank keep i]? =
-      some (fn.renN π fn.name)
+theorem keepFns_get (renumbering : Nat → Nat) : ∀ (fs : List Fn) (i j : Nat) (fn : Fn), fs[j]? = some fn →
+    keep (i + j) = true → (keepFns keep renumbering i fs)[rank keep (i + j) - rank keep i]? =
+      some (fn.renN renumbering fn.name)
   | [], _, _, _, h, _ => by simp at h
   | f :: fs, i, 0, fn, h, hk => by
     simp only [List.getElem?_cons_zero, Option.some.injEq] at h; subst h
     simp only [Nat.add_zero] at hk
     simp [keepFns, hk]
   | f :: fs, i, j + 1, fn, h, hk => by
-    have ih := keepFns_get π fs (i + 1) j fn (by simpa using h)
+    have ih := keepFns_get renumbering fs (i + 1) j fn (by simpa using h)
       (by rw [show i + 1 + j = i + (j + 1) by omega]; exact hk)
     have hr := rank_le_rank (keep := keep) (show i + 1 ≤ i + 1 + j by omega)
     rw [show i + 1 + j = i + (j + 1) by omega] at ih hr
@@ -85,10 +86,10 @@ theorem keepFns_get (π : Nat → Nat) : ∀ (fs : List Fn) (i j : Nat) (fn : Fn
       rw [e] at ih
       exact ih
 
-theorem keepFns_onto (π : Nat → Nat) : ∀ (fs : List Fn) (i k : Nat) (fn' : Fn),
-    (keepFns keep π i fs)[k]? = some fn' →
+theorem keepFns_onto (renumbering : Nat → Nat) : ∀ (fs : List Fn) (i k : Nat) (fn' : Fn),
+    (keepFns keep renumbering i fs)[k]? = some fn' →
       ∃ j fn, fs[j]? = some fn ∧ keep (i + j) = true ∧ rank keep (i + j) - rank keep i = k ∧
-        fn' = fn.renN π fn.name
+        fn' = fn.renN renumbering fn.name
   | [], _, _, _, h => by simp [keepFns] at h
   | f :: fs, i, k, fn', h => by
     simp only [keepFns] at h
@@ -99,13 +100,13 @@ theorem keepFns_onto (π : Nat → Nat) : ∀ (fs : List Fn) (i k : Nat) (fn' : 
         simp only [List.getElem?_cons_zero, Option.some.injEq] at h
         exact ⟨0, f, rfl, by simpa using hki, by simp, h.symm⟩
       | succ k =>
-        obtain ⟨j, fn, h1, h2, h3, h4⟩ := keepFns_onto π fs (i + 1) k fn' (by simpa using h)
+        obtain ⟨j, fn, h1, h2, h3, h4⟩ := keepFns_onto renumbering fs (i + 1) k fn' (by simpa using h)
         have hr := rank_le_rank (keep := keep) (show i + 1 ≤ i + 1 + j by omega)
         refine ⟨j + 1, fn, by simpa using h1, by rw [← h2]; congr 1; omega, ?_, h4⟩
         rw [show i + (j + 1) = i + 1 + j by omega]
         simp only [rank, hki, ↓reduceIte] at h3 hr ⊢; omega
     · rename_i hki
-      obtain ⟨j, fn, h1, h2, h3, h4⟩ := keepFns_onto π fs (i + 1) k fn' h
+      obtain ⟨j, fn, h1, h2, h3, h4⟩ := keepFns_onto renumbering fs (i + 1) k fn' h
       refine ⟨j + 1, fn, by simpa using h1, by rw [← h2]; congr 1; omega, ?_, h4⟩
       rw [show i + (j + 1) = i + 1 + j by omega]
       simp only [rank, hki, Bool.false_eq_true, ↓reduceIte, Nat.add_zero] at h3 ⊢; exact h3

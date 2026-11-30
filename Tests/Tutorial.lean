@@ -331,7 +331,7 @@ mp def brStep (r : &mut Br) requires BrInv r ensures BrInv r' : Unit := do
 mp program brackets (root : Br) init brInit step brStep invariant BrInv
 example : brackets.Safe := brackets.safe
 -- [/tutorial:program]
-example : ∀ oracle n, BrInv (brackets.run oracle n).1 := brackets.inv
+example : ∀ oracle n, BrInv (brackets.run oracle n).root := brackets.inv
 
 /-! ## Step 10: compile; what the theorem says about this binary -/
 

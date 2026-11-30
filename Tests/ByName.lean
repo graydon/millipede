@@ -18,8 +18,8 @@ The seeded bug `closure-name` gives every callee of the closure the name `_`, so
 differs from `f.exp` at each call site, and the kernel rejects `f.close_eq`.
 
 `mp program prog` places the by-name terms of the functions that its `init` and `step` reach in a
-library, each after its callees, and the table of its closure lists them newest first. The library program
-`prog.libProg` closes to `prog`.
+library, each after its callees, and the table of its closure lists them newest first. The library
+program `prog.libProg` closes to `prog`.
 -/
 
 namespace Millipede.Tests.ByName

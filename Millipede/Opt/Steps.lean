@@ -7,19 +7,18 @@ public import Millipede.Opt.Config
 /-!
 # The steps of a rewritten term
 
-`Exp.StepsLe costModel e' e` says that every run of `e'` takes at most the steps that the run of `e` from
-the same environment takes in the instrumented semantics, in every mode. A pass whose rewrite at
-one node has this property keeps it when applied everywhere bottom-up, by `bu_stepsLe`,
-since a node's steps are its own constant plus its children's steps, and a child's value, which
-the rest of the node runs with, is unchanged. `Exp.subst_steps` says that a substituted term takes
-exactly the steps of the original, because substitution keeps every construct and every place
-selector.
+`Exp.StepsLe costModel e' e` says that every run of `e'` takes at most the steps that the run of `e`
+from the same environment takes in the instrumented semantics, in every mode. A pass whose rewrite
+at one node has this property keeps it when applied everywhere bottom-up, by `bu_stepsLe`, since a
+node's steps are its own constant plus its children's steps, and a child's value, which the rest of
+the node runs with, is unchanged. `Exp.subst_steps` says that a substituted term takes exactly the
+steps of the original, because substitution keeps every construct and every place selector.
 
 Each pass has this property, `strength` when a division costs at least another primitive and
-`shortc` under the cost models that `scCostOk` admits, which are the only ones it runs under. A program's step runs in a mode that depends on whether its tails are all the root
-variable, and every pass keeps such a tail variable. So an applied pass, and the optimiser as a
-whole, gives a program each of whose reactor steps takes at most the steps of the source's
-(`Config.optimize_pathLe`).
+`shortc` under the cost models that `scCostOk` admits, which are the only ones it runs under. A
+program's step runs in a mode that depends on whether its tails are all the root variable, and every
+pass keeps such a tail variable. So an applied pass, and the optimiser as a whole, gives a program
+each of whose reactor steps takes at most the steps of the source's (`Config.optimize_pathLe`).
 
 ## Theorem map
 
@@ -116,11 +115,11 @@ end
 
 /-- A substituted term takes exactly the steps of the original, in every mode, when the
 environments are related by the substitution. -/
-theorem _root_.Millipede.Exp.subst_steps {Φ : List FSig} {S : FEnv Φ} {C : CostEnv Φ} (oracle : Oracle)
-    (costModel : CostModel) {varTypes : List Ty} {t : Ty} (e : Exp Φ varTypes t) :
-    ∀ {scopeTypes : List Ty} (substMap : Sub varTypes scopeTypes) (e' : Exp Φ scopeTypes t), substMap.Inj → e.subst substMap = some e' →
+theorem _root_.Millipede.Exp.subst_steps {fnSigs : List FSig} {calleeSems : FEnv fnSigs} {calleeCosts : CostEnv fnSigs} (oracle : Oracle)
+    (costModel : CostModel) {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) :
+    ∀ {scopeTypes : List Ty} (substMap : Sub varTypes scopeTypes) (e' : Exp fnSigs scopeTypes t), substMap.Inj → e.subst substMap = some e' →
       ∀ (hb : Hb) (env : Env varTypes) (env' : Env scopeTypes), substMap.Rel env env' → ∀ w,
-        (e'.exec oracle S costModel C hb env' w).steps = (e.exec oracle S costModel C hb env w).steps := by
+        (e'.exec oracle calleeSems costModel calleeCosts hb env' w).steps = (e.exec oracle calleeSems costModel calleeCosts hb env w).steps := by
   induction e
   all_goals intro scopeTypes substMap e' hσ h hb env env' hr w
   all_goals simp only [Exp.subst, Option.bind_eq_bind, Option.bind_eq_some_iff,
@@ -192,14 +191,14 @@ theorem _root_.Millipede.Exp.subst_steps {Φ : List FSig} {S : FEnv Φ} {C : Cos
     have hr2 : ∀ (i : UInt64) (st : s₀.carrier × (Ty.tup ts₀).carrier), ((substMap.lift s₀).lift Ty.usize).Rel (.cons i (.cons st.1 (cs₀.set env st.2)))
         (.cons i (.cons st.1 (cs.set env' st.2))) := fun i st =>
       Sub.Rel.lift (Sub.Rel.lift (Carry.subst_set hσ hcs hr st.2) _) _
-    have hcf : (fun i (st : _ × _) w => c.exec oracle S costModel C .copy (.cons i (.cons st.1 (cs.set env' st.2))) w) =
-        (fun i st w => c₀.exec oracle S costModel C .copy (.cons i (.cons st.1 (cs₀.set env st.2))) w) := by
+    have hcf : (fun i (st : _ × _) w => c.exec oracle calleeSems costModel calleeCosts .copy (.cons i (.cons st.1 (cs.set env' st.2))) w) =
+        (fun i st w => c₀.exec oracle calleeSems costModel calleeCosts .copy (.cons i (.cons st.1 (cs₀.set env st.2))) w) := by
       funext i st w
       refine Out.ext' ?_ ?_ (ihc _ _ (Sub.Inj.lift (Sub.Inj.lift hσ _) _) hc _ _ _ (hr2 i st) _)
       · rw [Exp.exec_val, Exp.exec_val, Exp.subst_denote oracle _ _ _ (Sub.Inj.lift (Sub.Inj.lift hσ _) _) hc _ _ (hr2 i st)]
       · rw [Exp.exec_world, Exp.exec_world, Exp.subst_denote oracle _ _ _ (Sub.Inj.lift (Sub.Inj.lift hσ _) _) hc _ _ (hr2 i st)]
-    have hbf : ∀ hb₀, (fun i (st : _ × _) w => b.exec oracle S costModel C hb₀ (.cons i (.cons st.1 (cs.set env' st.2))) w) =
-        (fun i st w => b₀.exec oracle S costModel C hb₀ (.cons i (.cons st.1 (cs₀.set env st.2))) w) := by
+    have hbf : ∀ hb₀, (fun i (st : _ × _) w => b.exec oracle calleeSems costModel calleeCosts hb₀ (.cons i (.cons st.1 (cs.set env' st.2))) w) =
+        (fun i st w => b₀.exec oracle calleeSems costModel calleeCosts hb₀ (.cons i (.cons st.1 (cs₀.set env st.2))) w) := by
       intro hb₀
       funext i st w
       refine Out.ext' ?_ ?_ (ihb _ _ (Sub.Inj.lift (Sub.Inj.lift hσ _) _) hb' _ _ _ (hr2 i st) _)
@@ -239,24 +238,24 @@ theorem loopExec_steps_mono {σ : Type} (costModel : CostModel) (c c' : UInt64 �
 /-- A rule that keeps the denotation and never takes more steps than its input, applied everywhere
 bottom-up, gives a term that never takes more steps than the original, under one function and
 cost environment. -/
-theorem bu_stepsLe_of {Φ : List FSig} {S : FEnv Φ} {C : CostEnv Φ} (oracle : Oracle) (costModel : CostModel)
-    (f : ∀ {varTypes : List Ty} {t : Ty}, Exp Φ varTypes t → Exp Φ varTypes t)
-    (hf : ∀ {varTypes : List Ty} {t : Ty} (e : Exp Φ varTypes t) (env : Env varTypes) (w : World),
-      (f e).denote oracle S env w = e.denote oracle S env w)
-    (hR : ∀ {varTypes : List Ty} {t : Ty} (e : Exp Φ varTypes t) (hb : Hb) (env : Env varTypes) (w : World),
-      ((f e).exec oracle S costModel C hb env w).steps ≤ (e.exec oracle S costModel C hb env w).steps)
-    {varTypes : List Ty} {t : Ty} (e : Exp Φ varTypes t) : ∀ (hb : Hb) (env : Env varTypes) (w : World),
-      ((e.bu f).exec oracle S costModel C hb env w).steps ≤ (e.exec oracle S costModel C hb env w).steps := by
+theorem bu_stepsLe_of {fnSigs : List FSig} {calleeSems : FEnv fnSigs} {calleeCosts : CostEnv fnSigs} (oracle : Oracle) (costModel : CostModel)
+    (f : ∀ {varTypes : List Ty} {t : Ty}, Exp fnSigs varTypes t → Exp fnSigs varTypes t)
+    (hf : ∀ {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) (env : Env varTypes) (w : World),
+      (f e).denote oracle calleeSems env w = e.denote oracle calleeSems env w)
+    (hR : ∀ {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) (hb : Hb) (env : Env varTypes) (w : World),
+      ((f e).exec oracle calleeSems costModel calleeCosts hb env w).steps ≤ (e.exec oracle calleeSems costModel calleeCosts hb env w).steps)
+    {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) : ∀ (hb : Hb) (env : Env varTypes) (w : World),
+      ((e.bu f).exec oracle calleeSems costModel calleeCosts hb env w).steps ≤ (e.exec oracle calleeSems costModel calleeCosts hb env w).steps := by
   induction e
   all_goals intro hb env w
   all_goals rw [Exp.bu]
   all_goals refine Nat.le_trans (hR _ hb env w) ?_
   case loop varTypes₀ ts₀ s₀ u₀ n cs init c b k ihc ihb ihk =>
     have hl := loopExec_steps_mono { costModel with iter := costModel.iter + s₀.words * costModel.word }
-      (fun i st w => c.exec oracle S costModel C .copy (.cons i (.cons st.1 (cs.set env st.2))) w)
-      (fun i st w => (c.bu f).exec oracle S costModel C .copy (.cons i (.cons st.1 (cs.set env st.2))) w)
-      (fun i st w => b.exec oracle S costModel C (Hb.of !ts₀.isEmpty) (.cons i (.cons st.1 (cs.set env st.2))) w)
-      (fun i st w => (b.bu f).exec oracle S costModel C (Hb.of !ts₀.isEmpty) (.cons i (.cons st.1 (cs.set env st.2))) w)
+      (fun i st w => c.exec oracle calleeSems costModel calleeCosts .copy (.cons i (.cons st.1 (cs.set env st.2))) w)
+      (fun i st w => (c.bu f).exec oracle calleeSems costModel calleeCosts .copy (.cons i (.cons st.1 (cs.set env st.2))) w)
+      (fun i st w => b.exec oracle calleeSems costModel calleeCosts (Hb.of !ts₀.isEmpty) (.cons i (.cons st.1 (cs.set env st.2))) w)
+      (fun i st w => (b.bu f).exec oracle calleeSems costModel calleeCosts (Hb.of !ts₀.isEmpty) (.cons i (.cons st.1 (cs.set env st.2))) w)
       (fun i a w => ⟨by simp only [Exp.exec_val, bu_denote_of oracle f hf],
         by simp only [Exp.exec_world, bu_denote_of oracle f hf], ihc _ _ _⟩)
       (fun i a w => ⟨by simp only [Exp.exec_val, bu_denote_of oracle f hf],
@@ -277,10 +276,10 @@ theorem bu_stepsLe (R : Pass) (costModel : CostModel)
 /-! ## Modes -/
 
 /-- The steps of a run in mode `whole x` do not depend on `x`. -/
-theorem _root_.Millipede.Exp.exec_steps_whole {Φ : List FSig} {S : FEnv Φ} {C : CostEnv Φ}
+theorem _root_.Millipede.Exp.exec_steps_whole {fnSigs : List FSig} {calleeSems : FEnv fnSigs} {calleeCosts : CostEnv fnSigs}
     (oracle : Oracle) (costModel : CostModel) {varTypes : List Ty} {t : Ty}
-    (e : Exp Φ varTypes t) : ∀ (x y : Nat) (env : Env varTypes) (w : World),
-      (e.exec oracle S costModel C (.whole x) env w).steps = (e.exec oracle S costModel C (.whole y) env w).steps := by
+    (e : Exp fnSigs varTypes t) : ∀ (x y : Nat) (env : Env varTypes) (w : World),
+      (e.exec oracle calleeSems costModel calleeCosts (.whole x) env w).steps = (e.exec oracle calleeSems costModel calleeCosts (.whole y) env w).steps := by
   induction e
   all_goals intro x y env w
   all_goals simp only [Exp.exec, Hb.up, Hb.atomW, Hb.mkW]
@@ -288,10 +287,10 @@ theorem _root_.Millipede.Exp.exec_steps_whole {Φ : List FSig} {S : FEnv Φ} {C 
 
 /-- A run in mode `whole x`, or in mode `split` when the term's tail constructors allow it, takes
 at most the steps of a run that copies its value. -/
-theorem _root_.Millipede.Exp.exec_steps_le_copy {Φ : List FSig} {S : FEnv Φ} {C : CostEnv Φ}
+theorem _root_.Millipede.Exp.exec_steps_le_copy {fnSigs : List FSig} {calleeSems : FEnv fnSigs} {calleeCosts : CostEnv fnSigs}
     (oracle : Oracle) (costModel : CostModel) {varTypes : List Ty} {t : Ty}
-    (e : Exp Φ varTypes t) : ∀ (hb : Hb), (hb = .split → e.mkOk = true) → ∀ (env : Env varTypes) (w : World),
-      (e.exec oracle S costModel C hb env w).steps ≤ (e.exec oracle S costModel C .copy env w).steps := by
+    (e : Exp fnSigs varTypes t) : ∀ (hb : Hb), (hb = .split → e.mkOk = true) → ∀ (env : Env varTypes) (w : World),
+      (e.exec oracle calleeSems costModel calleeCosts hb env w).steps ≤ (e.exec oracle calleeSems costModel calleeCosts .copy env w).steps := by
   induction e
   all_goals intro hb hok env w
   case mk ps t c args =>
@@ -314,10 +313,10 @@ theorem _root_.Millipede.Exp.exec_steps_le_copy {Φ : List FSig} {S : FEnv Φ} {
   all_goals (try split) <;> (try cases hb) <;> simp_all <;> grind
 
 /-- The steps of a run do not depend on the mode's variable under one more binder. -/
-theorem _root_.Millipede.Exp.exec_steps_up {Φ : List FSig} {S : FEnv Φ} {C : CostEnv Φ}
+theorem _root_.Millipede.Exp.exec_steps_up {fnSigs : List FSig} {calleeSems : FEnv fnSigs} {calleeCosts : CostEnv fnSigs}
     (oracle : Oracle) (costModel : CostModel) {varTypes : List Ty} {t : Ty}
-    (e : Exp Φ varTypes t) (hb : Hb) (env : Env varTypes) (w : World) :
-    (e.exec oracle S costModel C hb.up env w).steps = (e.exec oracle S costModel C hb env w).steps := by
+    (e : Exp fnSigs varTypes t) (hb : Hb) (env : Env varTypes) (w : World) :
+    (e.exec oracle calleeSems costModel calleeCosts hb.up env w).steps = (e.exec oracle calleeSems costModel calleeCosts hb env w).steps := by
   cases hb <;> simp only [Hb.up]
   exact e.exec_steps_whole oracle costModel _ _ env w
 
@@ -350,13 +349,13 @@ theorem dceRule_stepsLe (costModel : CostModel) {varTypes : List Ty} {t : Ty} (e
   · exact Nat.le_refl _
 
 /-- `strength` never adds steps when a division costs at least another primitive. -/
-theorem strengthRule_stepsLe (costModel : CostModel) (hκ : costModel.prim ≤ costModel.div) {varTypes : List Ty} {t : Ty}
+theorem strengthRule_stepsLe (costModel : CostModel) (hcostModel : costModel.prim ≤ costModel.div) {varTypes : List Ty} {t : Ty}
     (e : Exp [] varTypes t) : (strengthRule e).StepsLe costModel e := by
   intro oracle hb env w
   cases e with
   | prim p args =>
     cases p <;> simp only [strengthRule, strengthPrim] <;> try exact Nat.le_refl _
-    all_goals split <;> simp [Exp.exec, Prim.cost, hκ]
+    all_goals split <;> simp [Exp.exec, Prim.cost, hcostModel]
   | _ => exact Nat.le_refl _
 
 /-! ## Passes and programs -/
@@ -463,7 +462,7 @@ theorem inlineRule_stepsLe (costModel : CostModel) (nl : List String) {varTypes 
     · rename_i hc
       refine Nat.le_trans (foldPass_stepsOk costModel b oracle hb env w) ?_
       rw [Exp.subst_steps oracle costModel body _ _ (Sub.args_inj args) h hb _ _ (Sub.args_rel args env) w]
-      have := body.exec_steps_le_copy (S := .nil) (C := .nil) oracle costModel hb (fun _ => by simp only [Bool.and_eq_true] at hc; exact hc.2) (args.denote env) w
+      have := body.exec_steps_le_copy (calleeSems := .nil) (calleeCosts := .nil) oracle costModel hb (fun _ => by simp only [Bool.and_eq_true] at hc; exact hc.2) (args.denote env) w
       simp only [Exp.exec]
       omega
     · exact Nat.le_refl _
@@ -509,7 +508,7 @@ the mode of the original or the original copies its value. -/
 
 /-- `substMap` maps variable `x` to variable `y`. -/
 def Sub.TailTo {varTypes scopeTypes : List Ty} (substMap : Sub varTypes scopeTypes) (x y : Nat) : Prop :=
-  ∀ {u : Ty} (m : Mem u varTypes), m.idx = x → ∃ m' : Mem u scopeTypes, substMap.f m = some (.var m') ∧ m'.idx = y
+  ∀ {u : Ty} (m : Mem u varTypes), m.idx = x → ∃ m' : Mem u scopeTypes, substMap.atomOf m = some (.var m') ∧ m'.idx = y
 
 theorem Sub.TailTo.lift {varTypes scopeTypes : List Ty} {substMap : Sub varTypes scopeTypes} {x y : Nat} (h : substMap.TailTo x y) (s : Ty) :
     (substMap.lift s).TailTo (x + 1) (y + 1) := by
@@ -654,8 +653,8 @@ theorem rounds_pathLe (costModel : CostModel) (frameModel : FrameModel) (Ps : Li
 theorem dcePass_stepsOk (costModel : CostModel) : dcePass.StepsOk costModel :=
   Pass.bu_stepsOk (fun e => dceRule_stepsLe costModel e)
 
-theorem strengthPass_stepsOk (costModel : CostModel) (hκ : costModel.prim ≤ costModel.div) : strengthPass.StepsOk costModel :=
-  Pass.bu_stepsOk (fun e => strengthRule_stepsLe costModel hκ e)
+theorem strengthPass_stepsOk (costModel : CostModel) (hcostModel : costModel.prim ≤ costModel.div) : strengthPass.StepsOk costModel :=
+  Pass.bu_stepsOk (fun e => strengthRule_stepsLe costModel hcostModel e)
 
 theorem inlinePass_stepsOk (costModel : CostModel) (nl : List String) : (inlinePass nl).StepsOk costModel :=
   Pass.bu_stepsOk (fun e => inlineRule_stepsLe costModel nl e)
@@ -785,10 +784,10 @@ theorem scOp_steps (oracle : Oracle) (costModel : CostModel) (hd : costModel.pri
       · have := ih₂ h₂ env w; dsimp only; omega
 
 /-- `shortc` never adds steps under a cost model that `scCostOk` admits. -/
-theorem scRule_stepsLe (costModel : CostModel) (hκ : scCostOk costModel = true) {t : Ty} (e : Exp [] varTypes t) :
+theorem scRule_stepsLe (costModel : CostModel) (hcostModel : scCostOk costModel = true) {t : Ty} (e : Exp [] varTypes t) :
     (scRule e).StepsLe costModel e := by
-  simp only [scCostOk, Bool.and_eq_true, decide_eq_true_eq] at hκ
-  obtain ⟨⟨⟨hd, h₁⟩, h₂⟩, h₃⟩ := hκ
+  simp only [scCostOk, Bool.and_eq_true, decide_eq_true_eq] at hcostModel
+  obtain ⟨⟨⟨hd, h₁⟩, h₂⟩, h₃⟩ := hcostModel
   intro oracle hb env w
   unfold scRule; split
   · rename_i e₁ e₂
@@ -840,14 +839,14 @@ theorem scPass_keepsTail : scPass.KeepsTail := by
     · exact hx
   · exact hx
 
-theorem scPass_stepsOk (costModel : CostModel) (hκ : scCostOk costModel = true) : scPass.StepsOk costModel :=
-  Pass.iter_stepsOk (Pass.bu_stepsOk (fun e => scRule_stepsLe costModel hκ e)) 1
+theorem scPass_stepsOk (costModel : CostModel) (hcostModel : scCostOk costModel = true) : scPass.StepsOk costModel :=
+  Pass.iter_stepsOk (Pass.bu_stepsOk (fun e => scRule_stepsLe costModel hcostModel e)) 1
 
 end
 
 /-- Every registered pass never adds steps and keeps tail variables, when a division costs at
 least another primitive. -/
-theorem registry_pathOk (costModel : CostModel) (hκ : costModel.prim ≤ costModel.div) :
+theorem registry_pathOk (costModel : CostModel) (hcostModel : costModel.prim ≤ costModel.div) :
     ∀ (nl : List String), ∀ P ∈ registry nl, P.costOk costModel = true → P.PathOk costModel := by
   intro nl
   intro P hP hc
@@ -856,17 +855,17 @@ theorem registry_pathOk (costModel : CostModel) (hκ : costModel.prim ≤ costMo
   · exact ⟨inlinePass_stepsOk costModel nl, inlinePass_keepsTail nl⟩
   · exact ⟨foldPass_stepsOk costModel, foldPass_keepsTail⟩
   · exact ⟨dcePass_stepsOk costModel, dcePass_keepsTail⟩
-  · exact ⟨strengthPass_stepsOk costModel hκ, strengthPass_keepsTail⟩
+  · exact ⟨strengthPass_stepsOk costModel hcostModel, strengthPass_keepsTail⟩
   · exact ⟨scPass_stepsOk costModel hc, scPass_keepsTail⟩
 
 /-- The optimised program's reactor steps take at most the source's steps, when a division costs
 at least another primitive. -/
-theorem Config.optimize_pathLe (o : Config) (costModel : CostModel) (frameModel : FrameModel) (hκ : costModel.prim ≤ costModel.div)
+theorem Config.optimize_pathLe (o : Config) (costModel : CostModel) (frameModel : FrameModel) (hcostModel : costModel.prim ≤ costModel.div)
     (p : Program) : (o.optimize costModel frameModel p).PathLe costModel p := by
   unfold Config.optimize; split
   · exact Program.PathLe.refl costModel p
   · refine rounds_pathLe costModel frameModel _ (fun P hP => ?_) _ p
     obtain ⟨hP, hc⟩ := List.mem_filter.mp hP
-    exact registry_pathOk costModel hκ o.noInline P (List.mem_filter.mp hP).1 hc
+    exact registry_pathOk costModel hcostModel o.noInline P (List.mem_filter.mp hP).1 hc
 
 end Millipede.Opt

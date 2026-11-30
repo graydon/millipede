@@ -107,7 +107,7 @@ theorem Exp.close_coh {T : FnTable} {fnSigs : List FSig} {K : Closure fnSigs} (h
     simp only [Exp.close, Exp.Coh, hK _, *, and_self]
 
 /-- Evidence: every body of a library calls only by name. -/
-def FLib.Named {Δi : List FSig} : {fnSigs : List FSig} → FLib Δi fnSigs → Prop
+def FLib.Named {importSigs : List FSig} : {fnSigs : List FSig} → FLib importSigs fnSigs → Prop
   | _, .nil => True
   | _, .cons L _ _ _ b => L.Named ∧ b.named = true
 

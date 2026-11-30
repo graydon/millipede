@@ -16,22 +16,23 @@ returns to that address with `rsp` raised by 8, with `rbx rbp r12 r13 r14 r15` a
 its result words in `rax rdx`, and with memory changed only in its scratch memory, the data it
 may write and the stack below the return address.
 
-A signature `Sig` gives the numbers a caller and the linker need: the argument and result words,
-the stack bytes the call may use with its return address, the bytes of scratch memory from the region base, the data
-ranges the callee may write as a function of the argument words, and a bound on the instructions
-the call executes. The bound is a function of the call's entry, the same inputs a meaning reads,
-because a function's running time depends on its input. A signature's precondition `pre` is a
-condition on the same inputs, and the contract covers only the entries that meet it. A meaning `Meaning` is what the call computes at the level of words: from the
-oracle, the region base, the argument words, the bytes of memory and the world at entry, the
-result words, the bytes of memory and the world at return. `Spec Ctx sg m F` says that the code at
-address `m` meets signature `sg` with meaning `F` in every memory that satisfies `Ctx`, which is how
-a module states what the rest of the image must hold, such as the code of the functions it calls.
+A signature `Sig` gives the numbers a caller and the linker need: the argument and result words, the
+stack bytes the call may use with its return address, the bytes of scratch memory from the region
+base, the data ranges the callee may write as a function of the argument words, and a bound on the
+instructions the call executes. The bound is a function of the call's entry, the same inputs a
+meaning reads, because a function's running time depends on its input. A signature's precondition
+`pre` is a condition on the same inputs, and the contract covers only the entries that meet it. A
+meaning `Meaning` is what the call computes at the level of words: from the oracle, the region base,
+the argument words, the bytes of memory and the world at entry, the result words, the bytes of
+memory and the world at return. `Spec Ctx sg m F` says that the code at address `m` meets signature
+`sg` with meaning `F` in every memory that satisfies `Ctx`, which is how a module states what the
+rest of the image must hold, such as the code of the functions it calls.
 
-The compiler passes the region base as a hidden argument word after the parameters, so the
-signature of a compiled function says so with `Base.arg`, and the contract then reads the base
-from that argument word. A signature also says which argument words the callee reads, and a
-caller need only put those in their registers. C calls such a function through an entry stub, which supplies the
-base and whose contract takes no base from its caller.
+The compiler passes the region base as a hidden argument word after the parameters, so the signature
+of a compiled function says so with `Base.arg`, and the contract then reads the base from that
+argument word. A signature also says which argument words the callee reads, and a caller need only
+put those in their registers. C calls such a function through an entry stub, which supplies the base
+and whose contract takes no base from its caller.
 -/
 
 namespace Millipede.Comp.X64
@@ -174,11 +175,12 @@ structure Post (sg : Sig) (args : List UInt64) (s s' : MState Regs) (o : Outcome
 executed. -/
 abbrev msem : Sem := Asm.msem Millipede.X64.isa Millipede.X64.linux
 
-/-- The code at `m` meets signature `sg` with meaning `F` in memories that satisfy `Ctx`. From
-every entry state that meets the signature's precondition, the machine runs without getting stuck, with `rsp` at every state of the run,
-the last included, at most `sg.stack` bytes below the caller's `rsp` before the call, so that the return address counts as Lin counts it, to a
-state within the instructions that `sg.cost` gives for that entry.
-That state is the return with the meaning's outcome or, when the meaning's world has halted, a halted state with that world. -/
+/-- The code at `m` meets signature `sg` with meaning `F` in memories that satisfy `Ctx`. From every
+entry state that meets the signature's precondition, the machine runs without getting stuck, with
+`rsp` at every state of the run, the last included, at most `sg.stack` bytes below the caller's
+`rsp` before the call, so that the return address counts as Lin counts it, to a state within the
+instructions that `sg.cost` gives for that entry. That state is the return with the meaning's
+outcome or, when the meaning's world has halted, a halted state with that world. -/
 def Spec (Ctx : Memory → Prop) (sg : Sig) (m : UInt64) (F : Meaning) : Prop :=
   ∀ (oracle : Oracle) (args : List UInt64) (s : MState Regs), Ctx s.mem → Pre sg m args s →
     sg.pre oracle (sg.baseOf s.regs args) args s.mem.bytes s.world →
@@ -195,8 +197,8 @@ abbrev Answers := Oracle → UInt64 → List UInt64 → (UInt64 → UInt8) → W
 
 /-- The code at `m` computes what `R` answers within `cg` instructions more than the answer's clock,
 in memories that satisfy `Ctx`. From every entry state that meets the signature's precondition and
-every outcome and clock that `R` relates to the entry, the machine runs as `Spec` asks, with the outcome and with the clock plus
-`cg` as the bound. -/
+every outcome and clock that `R` relates to the entry, the machine runs as `Spec` asks, with the
+outcome and with the clock plus `cg` as the bound. -/
 def Meets (Ctx : Memory → Prop) (sg : Sig) (m : UInt64) (R : Answers) (cg : Nat) : Prop :=
   ∀ (oracle : Oracle) (args : List UInt64) (s : MState Regs) (o : Outcome) (clk : Nat), Ctx s.mem →
     Pre sg m args s → sg.pre oracle (sg.baseOf s.regs args) args s.mem.bytes s.world →

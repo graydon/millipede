@@ -15,12 +15,12 @@ statement and the main frame's size. Its statements are Flat's, except that a ca
 function of the table by its index. Every call in the body of function `g` names a function before
 `g`, so callees come before their callers and there is no recursion.
 
-`hoist fp` makes the table form of a Flat program. It walks the program in execution order, and
-at a call it first hoists the callee's body, which adds the body's own callees to the table, and
-then adds the callee. When an equal function is already in the table, the call names that one
-instead, so two call sites share a function exactly when their callees have the same name, frame, memory need,
-hoisted body and return operands. `Prog.Down` states the order of the table, and `hoist_down`
-proves it of every hoisted program.
+`hoist fp` makes the table form of a Flat program. It walks the program in execution order, and at a
+call it first hoists the callee's body, which adds the body's own callees to the table, and then
+adds the callee. When an equal function is already in the table, the call names that one instead, so
+two call sites share a function exactly when their callees have the same name, frame, memory need,
+hoisted body and return operands. `Prog.Down` states the order of the table, and `hoist_down` proves
+it of every hoisted program.
 
 A function of the table is then named after its callee. A callee whose name only one function
 carries keeps it, and when several functions carry one name, which happens when one callee is
@@ -29,9 +29,9 @@ the function and its callees. A function's name therefore depends only on the pr
 of that name and not on the order in which the program reaches them. The assembler refuses two
 functions with one name, so a collision of hashes stops the compile.
 
-`hoistFast` computes `hoist` with a hash map from each function to its index, so that a call
-site costs time proportional to its callee's hoisted size. A `@[csimp]` lemma proves it equal to `hoist`, so compiled code runs it while proofs and
-kernel evaluation see the list version.
+`hoistFast` computes `hoist` with a hash map from each function to its index, so that a call site
+costs time proportional to its callee's hoisted size. A `@[csimp]` lemma proves it equal to `hoist`,
+so compiled code runs it while proofs and kernel evaluation see the list version.
 -/
 
 namespace Millipede.Flat.Tab

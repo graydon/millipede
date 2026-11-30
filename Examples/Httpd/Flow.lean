@@ -14,9 +14,9 @@ import all Examples.Httpd.Main
 The policy `httpdPol` of Examples/Httpd/Policy.lean is in force in the server's modules, so each
 function is checked as it is defined, and a call cites its callee's derivation. The input buffer
 `InBuf` declares its bytes untrusted, and its positions and end flag, which come from the counts
-that `read` returns and the decisions of `classify`, are trusted; the root holds the buffer with its labels, and its other fields are
-trusted. `classify` is the one endorser, and `mp program` checks the program and proves
-`httpd.flow_sound`.
+that `read` returns and the decisions of `classify`, are trusted; the root holds the buffer with its
+labels, and its other fields are trusted. `classify` is the one endorser, and `mp program` checks
+the program and proves `httpd.flow_sound`.
 
 The theorem says that for two oracles that agree on everything a trusted observer sees, which is
 everything but the bytes `read` delivers, after any number of steps either `classify` returned
@@ -33,12 +33,12 @@ open Millipede Millipede.Flow
 /-- The theorem of the server's flow check, stated for the response buffer and the trace: either
 `classify` returned different decisions to the two runs, or the response buffers agree and the
 traces contain the same trusted events. -/
-example (oracle₁ oracle₂ : Oracle) (hω : OAgree .trusted httpdPol oracle₁ oracle₂) (n : Nat)
+example (oracle₁ oracle₂ : Oracle) (horacle : OAgree .trusted httpdPol oracle₁ oracle₂) (n : Nat)
     (hlog : httpd.elog ["Httpd.classify"] oracle₁ n = httpd.elog ["Httpd.classify"] oracle₂ n) :
-    (httpd.run oracle₁ n).1.out = (httpd.run oracle₂ n).1.out ∧
+    (httpd.run oracle₁ n).root.out = (httpd.run oracle₂ n).root.out ∧
       (httpd.events oracle₁ n).filterMap (Event.view .trusted httpdPol) =
         (httpd.events oracle₂ n).filterMap (Event.view .trusted httpdPol) := by
-  rcases httpd.flow_sound .trusted oracle₁ oracle₂ hω n with hd | ⟨_, hr, hw⟩
+  rcases httpd.flow_sound .trusted oracle₁ oracle₂ horacle n with hd | ⟨_, hr, hw⟩
   · exact absurd hlog hd.ne
   · exact ⟨hr.2.1 rfl, hw.2⟩
 

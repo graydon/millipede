@@ -28,32 +28,33 @@ when `f` returns, a value whose label is at most the one declared for it, and `r
 the result in the same way.
 
 The checker walks the Core term `f.exp`, callees included, computes the label of every value and
-builds a derivation of `Flows pol cap ⊥ Λ f.exp r`, which the kernel checks. It defines
-`f.flows` and `f.flow_sound`, the instance of `Flows.sound`, whose statement lists the policy's endorsers by name. The checker records which
-endorsements the derivation uses and in which functions' bodies, for `#mp_endorsements` and
-`#mp_report`. With `constant_time b`, every test, `match`, loop condition, index and divisor must
-have a label at most `b`, and `f.ct_sound` is the instance of `Flows.steps`. When the term breaks a
-rule, the checker reports where the flow ends, its label and the sources of the data that reached
-it. A loop's labels are found by iterating the loop's rule until they no longer change.
+builds a derivation of `Flows pol cap ⊥ Λ f.exp r`, which the kernel checks. It defines `f.flows`
+and `f.flow_sound`, the instance of `Flows.sound`, whose statement lists the policy's endorsers by
+name. The checker records which endorsements the derivation uses and in which functions' bodies, for
+`#mp_endorsements` and `#mp_report`. With `constant_time b`, every test, `match`, loop condition,
+index and divisor must have a label at most `b`, and `f.ct_sound` is the instance of `Flows.steps`.
+When the term breaks a rule, the checker reports where the flow ends, its label and the sources of
+the data that reached it. A loop's labels are found by iterating the loop's rule until they no
+longer change.
 
 `mp flow program p under pol …` checks the `init` and `step` of the program `p` with its root
 labelled as declared, and defines `p.flow_sound`, the instance of `Program.flow_sound`.
 
-`mp policy pol` puts a policy in force for the rest of the section, and from then on every
-`mp def` is checked as it is defined, a generic one for every value of its variables. Its
-signature and the types in it give the labels: a parameter or result of type `Sec ℓ T` has the
-label `ℓ`, a value of a structure that declares fields of type `Sec ℓ T`, itself or in a structure
-in one of its fields, is labelled field by field wherever it is, and everything else has the least
-label. A function that was checked this way has a flow signature, and a call of it cites its
-derivation through `Flows.callAt`, `Flows.callRefAt` or, for an endorser, `Flows.callEAt` and
-`Flows.callRefEAt`, at the arguments of a generic function's instance, when the arguments have
-labels at most the declared ones. A function whose signature declares no labels is also checked
-with every parameter at the policy's top label, which gives `f.flowsTop`. A call whose arguments
-are above the least label that such a signature gives them walks the callee's body as `mp flow`
-does when the body is visible, which it is in the callee's module and in one that imports it with
-`import all`, and otherwise cites `f.flowsTop`. A call of a function checked otherwise walks the
-callee's body. An error is placed at the statement or argument of the body where the flow ends, or at the
-result type or `&mut` parameter whose declared label the function breaks.
+`mp policy pol` puts a policy in force for the rest of the section, and from then on every `mp def`
+is checked as it is defined, a generic one for every value of its variables. Its signature and the
+types in it give the labels: a parameter or result of type `Sec ℓ T` has the label `ℓ`, a value of a
+structure that declares fields of type `Sec ℓ T`, itself or in a structure in one of its fields, is
+labelled field by field wherever it is, and everything else has the least label. A function that was
+checked this way has a flow signature, and a call of it cites its derivation through `Flows.callAt`,
+`Flows.callRefAt` or, for an endorser, `Flows.callEAt` and `Flows.callRefEAt`, at the arguments of a
+generic function's instance, when the arguments have labels at most the declared ones. A function
+whose signature declares no labels is also checked with every parameter at the policy's top label,
+which gives `f.flowsTop`. A call whose arguments are above the least label that such a signature
+gives them walks the callee's body as `mp flow` does when the body is visible, which it is in the
+callee's module and in one that imports it with `import all`, and otherwise cites `f.flowsTop`. A
+call of a function checked otherwise walks the callee's body. An error is placed at the statement or
+argument of the body where the flow ends, or at the result type or `&mut` parameter whose declared
+label the function breaks.
 -/
 
 namespace Millipede.Meta.FlowCheck
@@ -1849,25 +1850,25 @@ def emitFlowThms (cfg : Cfg) (declName short : Name) (gen : String) (gvars : Arr
   -- the noninterference statement of `f`
   let ni ← withLocalDeclD `o L fun o => do
     withLocalDeclD `oracle₁ (mkConst ``Oracle) fun oracle₁ => withLocalDeclD `oracle₂ (mkConst ``Oracle) fun oracle₂ => do
-    let hωTy := mkAppN (mkConst ``OAgree) #[L, inst, o, pol, oracle₁, oracle₂]
-    withLocalDeclD `hω hωTy fun hω => do
+    let horacleTy := mkAppN (mkConst ``OAgree) #[L, inst, o, pol, oracle₁, oracle₂]
+    withLocalDeclD `horacle horacleTy fun horacle => do
       let v ← mkAppOptM ``Flows.sound #[some L, some inst, some o, some pol, some cfg.cap,
-        some oracle₁, some oracle₂, some hω, none, none, none, some Λenv, some expC, none, some flowsC]
-      mkLambdaFVars #[o, oracle₁, oracle₂, hω] v
+        some oracle₁, some oracle₂, some horacle, none, none, none, some Λenv, some expC, none, some flowsC]
+      mkLambdaFVars #[o, oracle₁, oracle₂, horacle] v
   let ni ← mkLambdaFVars gvars ni
   addThmChecked (declName ++ `flow_sound) (← nameEndorsers cfg (← inferType ni)) ni m!"`{short}`"
   recordFlowUse cfg declName
   if let some b := cfg.capB then
     let ct ← withLocalDeclD `o L fun o => do
       withLocalDeclD `oracle₁ (mkConst ``Oracle) fun oracle₁ => withLocalDeclD `oracle₂ (mkConst ``Oracle) fun oracle₂ => do
-      let hωTy := mkAppN (mkConst ``OAgree) #[L, inst, o, pol, oracle₁, oracle₂]
-      withLocalDeclD `hω hωTy fun hω => do
+      let horacleTy := mkAppN (mkConst ``OAgree) #[L, inst, o, pol, oracle₁, oracle₂]
+      withLocalDeclD `horacle horacleTy fun horacle => do
       withLocalDeclD `hob (mkApp4 (mkConst ``lo) L inst o b) fun hob => do
       withLocalDeclD `costModel (mkConst ``CostModel) fun costModel => do
         let v ← mkAppOptM ``Flows.steps #[some L, some inst, some o, some pol, some oracle₁, some oracle₂,
-          some hω, some b, some hob, some costModel, none, none, none, some Λenv, some expC, none,
+          some horacle, some b, some hob, some costModel, none, none, none, some Λenv, some expC, none,
           some flowsC]
-        mkLambdaFVars #[o, oracle₁, oracle₂, hω, hob, costModel] v
+        mkLambdaFVars #[o, oracle₁, oracle₂, horacle, hob, costModel] v
     let ct ← mkLambdaFVars gvars ct
     addThmChecked (declName ++ `ct_sound) (← nameEndorsers cfg (← inferType ct)) ct m!"`{short}`"
     addDocStringCore (declName ++ `ct_sound) s!"Constant time of `{short}` at the source: two \
@@ -1984,13 +1985,13 @@ def checkProgram (cfg : Cfg) (declName short : Name) (rt : MRL) (what : String)
   let rtE ← run (rlE T rt)
   let ni ← withLocalDeclD `o L fun o => do
     withLocalDeclD `oracle₁ (mkConst ``Oracle) fun oracle₁ => withLocalDeclD `oracle₂ (mkConst ``Oracle) fun oracle₂ => do
-    let hωTy := mkAppN (mkConst ``OAgree) #[L, cfg.inst, o, cfg.pol, oracle₁, oracle₂]
-    withLocalDeclD `hω hωTy fun hω => withLocalDeclD `n (mkConst ``Nat) fun n => do
+    let horacleTy := mkAppN (mkConst ``OAgree) #[L, cfg.inst, o, cfg.pol, oracle₁, oracle₂]
+    withLocalDeclD `horacle horacleTy fun horacle => withLocalDeclD `n (mkConst ``Nat) fun n => do
       let v ← mkAppOptM ``Program.flow_sound #[some L, some cfg.inst, some o, some cfg.pol,
         some cfg.cap, some P, some rtE, none, none, none, none,
         some (mkConst (declName ++ `flows_init)), some hri,
-        some (mkConst (declName ++ `flows_step)), some hrs, some oracle₁, some oracle₂, some hω, some n]
-      mkLambdaFVars #[o, oracle₁, oracle₂, hω, n] v
+        some (mkConst (declName ++ `flows_step)), some hrs, some oracle₁, some oracle₂, some horacle, some n]
+      mkLambdaFVars #[o, oracle₁, oracle₂, horacle, n] v
   addThmChecked (declName ++ `flow_sound) (← nameEndorsers cfg (← inferType ni)) ni m!"`{short}`"
   recordFlowUse cfg declName
   addDocStringCore (declName ++ `flow_sound) s!"Noninterference of the program `{short}` with its \

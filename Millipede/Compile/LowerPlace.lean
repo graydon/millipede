@@ -1701,7 +1701,8 @@ theorem assignW_direct {varTypes : List Ty} {t : Ty} (p : Place varTypes t) (a :
       exact Runs.seq hr₂ hr
     | _ => rw [hρ] at hk; cases hk
 
-/-- `p := a; k` writes the atom over the place, through a temporary when the atom is in memory, and continues. -/
+/-- `p := a; k` writes the atom over the place, through a temporary when the atom is in memory, and
+continues. -/
 theorem msound_assign {varTypes : List Ty} {t u : Ty} (p : Place varTypes t) (a : Atom varTypes t) (k : Exp [] varTypes u)
     (hc : p.contig = true) (ih : MSoundAt run k) : MSoundAt run (.assign p a k) := by
   refine fun tm shape d env kk f h w c H => ?_

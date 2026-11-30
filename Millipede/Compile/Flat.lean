@@ -15,20 +15,19 @@ moves, binary operations, byte-addressed loads and stores, calls, extern calls a
 lowering keeps every Core value in memory, which is why loads and stores are byte-addressed. A call
 carries the callee's code at the call site, as in Core, so there is no recursion.
 
-The clock of a Flat run is the sum of the `costModel`-weights of the ticks executed. A statement `tick t`
-costs `t.cost costModel` and every other statement costs nothing. The lowering places one tick per Core
-construct, except that a large constructor written by a loop splits its tick between the
-constructor and the loop's iterations, so the Flat clock is exactly the step count of Core's
-instrumented semantics `Exp.exec`, and later passes must bound their work by the ticks they
-inherit.
+The clock of a Flat run is the sum of the `costModel`-weights of the ticks executed. A statement
+`tick t` costs `t.cost costModel` and every other statement costs nothing. The lowering places one
+tick per Core construct, except that a large constructor written by a loop splits its tick between
+the constructor and the loop's iterations, so the Flat clock is exactly the step count of Core's
+instrumented semantics `Exp.exec`, and later passes must bound their work by the ticks they inherit.
 
-The semantics is a small-step machine with an explicit continuation stack, in which a call pushes
-a `ret` continuation holding the caller's frame. It takes the address `D` of the data region as a
+The semantics is a small-step machine with an explicit continuation stack, in which a call pushes a
+`ret` continuation holding the caller's frame. It takes the address `D` of the data region as a
 parameter, which only the statement `base x` reads, so a lowered program finds its static memory
 wherever the loader places it. `next costModel D oracle s` is the transition, which is total. A
 state whose world has halted steps to itself, and so does a finished program, which is `skip` with
-an empty continuation. `Flat.sem costModel D` is never stuck, because memory is total here and only Lin
-bounds it to a data region.
+an empty continuation. `Flat.sem costModel D` is never stuck, because memory is total here and only
+Lin bounds it to a data region.
 
 See doc/design/compiler.md.
 -/
@@ -70,8 +69,8 @@ def BinOp.eval : BinOp → UInt64 → UInt64 → UInt64
   | .ule, x, y => if x ≤ y then 1 else 0
 
 /-- The Core construct that a tick pays for. Its weight is the matching `CostModel` field, plus
-`costModel.word` per word copied for the constructs whose Core cost depends on width, where the argument is
-that width as `Exp.cost` charges it. -/
+`costModel.word` per word copied for the constructs whose Core cost depends on width, where the
+argument is that width as `Exp.cost` charges it. -/
 inductive Tick where
   | atom (w : Nat) | let_ | ite | prim | div | loop (w : Nat) | iter (w : Nat)
   | call (w : Nat) | ctor (w : Nat) | match_ (w : Nat)
@@ -354,8 +353,8 @@ def nextN (costModel : CostModel) (D : UInt64) (oracle : Oracle) : Nat → State
   | 0, s => s
   | n + 1, s => nextN costModel D oracle n (next costModel D oracle s)
 
-/-- Flat as a `Sem` for cost model `costModel` and the data region at address `D`. Its events are the
-world's, its clock is the sum of the ticks executed, and it has no stuck states. -/
+/-- Flat as a `Sem` for cost model `costModel` and the data region at address `D`. Its events are
+the world's, its clock is the sum of the ticks executed, and it has no stuck states. -/
 abbrev sem (costModel : CostModel) (D : UInt64) : Sem where
   State := State
   step oracle s := some (next costModel D oracle s)

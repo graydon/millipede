@@ -49,9 +49,9 @@ theorem extRun_keep {sym : String} {nr : Bool} {args : List Flat.ExtArg}
 /-- Every extern call in the code of a compiled module's own function has one of the shapes
 that x64's selector accepts, because the module's selection succeeded. -/
 theorem Part.extShape {P : Part} (hs : P.Selected) {j : Nat} {fn : Lin.Fn}
-    (hj : P.ps.p[j]? = some fn) {sym : String} {nr : Bool} {x : Nat} {args : List Flat.ExtArg}
+    (hj : P.passes.p[j]? = some fn) {sym : String} {nr : Bool} {x : Nat} {args : List Flat.ExtArg}
     {cs : Option Nat} (hin : Lin.Instr.ext sym nr x args cs ∈ fn.code) : Sel.ExtShape sym nr args := by
-  have hl : P.sel.length = P.ps.p.length := (length_mapM_ok hs).trans List.length_zipIdx
+  have hl : P.sel.length = P.passes.p.length := (length_mapM_ok hs).trans List.length_zipIdx
   obtain ⟨r, hr⟩ : ∃ r, P.sel[j]? = some r := ⟨_, List.getElem?_eq_getElem (by
     have := (List.getElem?_eq_some_iff.1 hj).1; omega)⟩
   obtain ⟨y, hy, hf⟩ := mapM_ok_get hs j r hr
@@ -81,7 +81,7 @@ theorem Part.extKeeps {P : Part} (hs : P.Selected) (D : UInt64) (m : Nat) :
       unfold stubAt; split <;> rfl
     rw [this] at hin; cases hin
   · obtain ⟨j, rfl⟩ := Nat.exists_eq_add_of_le hi
-    have hj : P.ps.p[j]? = some fn := by rw [← viewP_own]; exact hf
+    have hj : P.passes.p[j]? = some fn := by rw [← viewP_own]; exact hf
     exact extRun_keep (P.extShape hs hj hin) D m oracle f h w hm
 
 /-- Each open call of an exported function of a compiled module leaves every byte outside the
@@ -107,7 +107,7 @@ theorem Part.exportKeeps {P : Part} (C : P.Compiled) {D : UInt64} {M : Nat} {imp
 /-- An export of a compiled module is a function of a program `Q` that holds the module's
 functions and whose data region is the export's. Called from a frame of `Q`'s Lin code with words
 `vs`, memory `h` and world `w`, the export's import has the outcome and the cost of the Lin call of
-the export's function at its number `π (base + j)` in `Q`.
+the export's function at its number `renumbering (base + j)` in `Q`.
 
 The hypotheses beyond the module's compile hold for an entry of the linked program as follows.
 - `hd`: the entry lies in the export's domain, so its open call returns and its calls of imports
@@ -120,23 +120,23 @@ The hypotheses beyond the module's compile hold for an entry of the linked progr
 theorem Part.exp_linAnswers {P : Part} (C : P.Compiled) {D : UInt64} {M : Nat} {imps : List Export}
     (hI : imps.length = P.base)
     (hshape : ∀ g e, imps[g]? = some e → ImpShape D M P.k (Compile.x64C P.o) P.out g e)
-    {j : Nat} {fn : Lin.Fn} (hj : P.ps.p[j]? = some fn)
-    {Q : Lin.Prog} {J : ImpMap} {π : Nat → Nat} {oracle : Oracle}
+    {j : Nat} {fn : Lin.Fn} (hj : P.passes.p[j]? = some fn)
+    {Q : Lin.Prog} {J : ImpMap} {renumbering : Nat → Nat} {oracle : Oracle}
     {vs : List UInt64} {h : Heap} {w : World}
     (hd : ((P.exp D M imps j fn).imp P.k).pre oracle D vs h w)
-    (G : Glued (P.viewM M) Q (imps.map (Export.imp P.k)) J π)
+    (G : Glued (P.viewM M) Q (imps.map (Export.imp P.k)) J renumbering)
     (HV : ∀ k y fn' g' args d im,
       (osem Millipede.X64.costModel D (P.viewM M) (imps.map (Export.imp P.k))).run oracle
         (linEntry (P.base + j) (Frame.ofList vs) h w) k = some y →
       y.world.halted = false → (P.viewM M).funs[y.fn]? = some fn' →
-      fn'.code[y.pc]? = some (.call g' args d) → J (π g') = some im →
+      fn'.code[y.pc]? = some (.call g' args d) → J (renumbering g') = some im →
       im.pre oracle D (args.map (Flat.Operand.eval y.frame)) y.mem y.world →
-      im.Answers Millipede.X64.costModel D Q oracle (π g') (args.map (Flat.Operand.eval y.frame)) y.mem y.world) :
-    ((P.exp D M imps j fn).imp P.k).Answers Millipede.X64.costModel D Q oracle (π (P.base + j)) vs h w := by
+      im.Answers Millipede.X64.costModel D Q oracle (renumbering g') (args.map (Flat.Operand.eval y.frame)) y.mem y.world) :
+    ((P.exp D M imps j fn).imp P.k).Answers Millipede.X64.costModel D Q oracle (renumbering (P.base + j)) vs h w := by
   obtain ⟨f, o', hArgs, hR, hC, -, ho⟩ := P.exp_imp_answers D M imps j fn P.k oracle vs h w hd
-  have hne : P.ps.p ≠ [] := by rintro hp; simp [hp] at hj
+  have hne : P.passes.p ≠ [] := by rintro hp; simp [hp] at hj
   obtain ⟨hlv, hIF⟩ := P.viewFlex C hne hI hshape
-  have hag : ∀ x ∈ RegAlloc.liveAt P.ps.lv (P.base + j) 0, f x = Frame.ofList vs x := by
+  have hag : ∀ x ∈ RegAlloc.liveAt P.passes.lv (P.base + j) 0, f x = Frame.ofList vs x := by
     intro x hx
     obtain ⟨i, hi, rfl⟩ := C.live j x hx
     rw [hArgs i (by rw [argWords_length]; exact hi), argWords_getElem]
@@ -149,11 +149,11 @@ theorem Part.exp_linAnswers {P : Part} (C : P.Compiled) {D : UInt64} {M : Nat} {
       (osem Millipede.X64.costModel D (P.viewM M) (imps.map (Export.imp P.k))).run oracle
         (linEntry (P.base + j) (Frame.ofList vs) h w) k = some y →
       y.world.halted = false → (P.viewM M).funs[y.fn]? = some fn' →
-      fn'.code[y.pc]? = some (.call g' args d) → J (π g') = some im →
-      im.Answers Millipede.X64.costModel D Q oracle (π g') (args.map (Flat.Operand.eval y.frame)) y.mem y.world := by
+      fn'.code[y.pc]? = some (.call g' args d) → J (renumbering g') = some im →
+      im.Answers Millipede.X64.costModel D Q oracle (renumbering g') (args.map (Flat.Operand.eval y.frame)) y.mem y.world := by
     intro k y fn' g' args d im hy hyw hf hc hJ
     have hown := (G.orun k ⟨by simp [hI, linEntry], by simp [linEntry]⟩ hy).1.1
-    have hJI : J (π g') = Imp.ofList (imps.map (Export.imp P.k)) g' :=
+    have hJI : J (renumbering g') = Imp.ofList (imps.map (Export.imp P.k)) g' :=
       G.calls y.fn fn' hown hf g' args d (List.mem_of_getElem? hc)
     exact HV k y fn' g' args d im hy hyw hf hc hJ
       (hC' k y im args d hy hyw (impAt_eq_some.2 ⟨fn', g', hf, hc, hJI ▸ hJ⟩))

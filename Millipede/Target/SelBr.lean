@@ -40,8 +40,8 @@ executes in one step, which falls through when `v` and reaches `q` otherwise. It
 memory, the world, the stack pointer, every register and the register invariant, and after
 falling through `Ok` holds. -/
 def BrStep (br : Nat → A.SInstr) (v : Bool) (t : MState A.isa.Regs) : Prop :=
-  ∀ {ρ : Asm.Ref → Option UInt64} {p q : UInt64} {l : Nat} {i : A.isa.Instr} {e : List UInt8},
-    A.resolve ρ p (br l) = some i → ρ (.label l) = some q → A.isa.encode i = some e →
+  ∀ {refAddr : Asm.Ref → Option UInt64} {p q : UInt64} {l : Nat} {i : A.isa.Instr} {e : List UInt8},
+    A.resolve refAddr p (br l) = some i → refAddr (.label l) = some q → A.isa.encode i = some e →
     A.isa.pc t.regs = p →
     ∃ t', A.isa.exec (abi.trap oracle) i e.length t = some t' ∧ t'.mem = t.mem ∧ t'.world = t.world ∧
       A.isa.sp t'.regs = A.isa.sp t.regs ∧ (∀ r, O.get t'.regs r = O.get t.regs r) ∧
@@ -53,10 +53,10 @@ the `pc` of `t`, runs from `t` in at least one and at most one machine step per 
 it falls through when `v` and reaches `q` otherwise. It keeps the memory, the world, the stack
 pointer, every register and the register invariant, and after falling through `Ok` holds. -/
 def BrRun (br : Nat → List A.SInstr) (v : Bool) (t : MState A.isa.Regs) : Prop :=
-  ∀ {ρ : Asm.Ref → Option UInt64} {p q : UInt64} {l : Nat} {is : List A.isa.Instr}
+  ∀ {refAddr : Asm.Ref → Option UInt64} {p q : UInt64} {l : Nat} {is : List A.isa.Instr}
     {code : List UInt8} (cy : Nat),
-    Asm.resolveAt A ρ p (br l) = some is → Asm.encodeAll A.isa is = some code →
-    t.mem.CodeAt p code → ρ (.label l) = some q → A.isa.pc t.regs = p →
+    Asm.resolveAt A refAddr p (br l) = some is → Asm.encodeAll A.isa is = some code →
+    t.mem.CodeAt p code → refAddr (.label l) = some q → A.isa.pc t.regs = p →
     t.world.halted = false →
     ∃ n t', Leg abi oracle (fun x => A.isa.sp x.regs = A.isa.sp t.regs) t cy n t' ∧ 0 < n ∧
       n ≤ (br l).length ∧ t'.mem = t.mem ∧ t'.world = t.world ∧
@@ -175,8 +175,8 @@ theorem BrLaws.run_brIs (hO : O.Laws abi C D cnt') (hB : O.BrLaws B abi C D cnt 
     {m : MState A.isa.Regs} {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64} {j : Nat}
     (hM : MatchAt C P AP symTab lo N s m fn f a j) (hok : D.fnOk fn = true) {q : Lin.Cmp} {l : Nat}
     {b : List A.SInstr} (hq : B.brIs q l = some b) (ho : Lin.OpsBelow [q.a, q.b] fn.frame)
-    {ρ : Asm.Ref → Option UInt64} {tgt p : UInt64} (hρ : ρ (.label l) = some tgt)
-    (hc : SeqAt m.mem ρ p b) {t : MState A.isa.Regs} (cy : Nat) (hpc : A.isa.pc t.regs = p)
+    {refAddr : Asm.Ref → Option UInt64} {tgt p : UInt64} (hρ : refAddr (.label l) = some tgt)
+    (hc : SeqAt m.mem refAddr p b) {t : MState A.isa.Regs} (cy : Nat) (hpc : A.isa.pc t.regs = p)
     (hm : t.mem = m.mem) (hw : t.world = m.world) (hsp : A.isa.sp t.regs = A.isa.sp m.regs)
     (hOk : O.Ok t) (hK : O.Keeps (C.k + C.c) m.regs t.regs) (hR : C.regOk symTab t.regs) :
     ∃ n t', Leg abi oracle (fun x => A.isa.sp x.regs = A.isa.sp m.regs) t cy n t' ∧ 0 < n ∧
@@ -220,7 +220,7 @@ theorem BrLaws.run_brIs (hO : O.Laws abi C D cnt') (hB : O.BrLaws B abi C D cnt 
   -- the branch
   obtain ⟨is₂, code₂, hr₂, he₂, hcd₂⟩ := hc₂
   have hsz₂ := (Asm.resolveAt_size hl _ _ _ _ hr₂ he₂).1
-  have hsz₁ := (Asm.resolveAt_size hl _ _ _ _ (hO.resolveAt_op (ρ := ρ) _ p) he₁).1
+  have hsz₁ := (Asm.resolveAt_size hl _ _ _ _ (hO.resolveAt_op (refAddr := refAddr) _ p) he₁).1
   obtain ⟨n, t₂, hleg, hpos, hn, hm2, hw2, hk2, hR2, hpc2, hOk2⟩ := hbr (cy + L.length) hr₂ he₂
     (by rw [hm1, hm0, hm]; exact hcd₂) hρ (by rw [hpc₁, hpc, hsz₁]) (hw1 ▸ hw0 ▸ hh)
   refine ⟨L.length + n, t₂, ?_, by omega, by simp; omega, hm2.trans (hm1.trans (hm0.trans hm)),
@@ -240,9 +240,9 @@ theorem BrLaws.run_jcmp (hO : O.Laws abi C D cnt') (hB : O.BrLaws B abi C D cnt 
     {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.Laws) {oracle : Oracle} {s : Lin.State}
     {m : MState A.isa.Regs} {fn : Lin.Fn} {f : Asm.Fn A} {a : UInt64} {j : Nat}
     (hM : MatchAt C P AP symTab lo N s m fn f a j) (hok : D.fnOk fn = true) {l : Nat}
-    {ρ : Asm.Ref → Option UInt64} {tgt : UInt64} (hρ : ρ (.label l) = some tgt) :
+    {refAddr : Asm.Ref → Option UInt64} {tgt : UInt64} (hρ : refAddr (.label l) = some tgt) :
     ∀ (cs : List Lin.Cmp) (b : List A.SInstr) (p : UInt64) (t : MState A.isa.Regs) (cy : Nat),
-      B.jcmpIs l cs = some b → SeqAt m.mem ρ p b → A.isa.pc t.regs = p → t.mem = m.mem →
+      B.jcmpIs l cs = some b → SeqAt m.mem refAddr p b → A.isa.pc t.regs = p → t.mem = m.mem →
       t.world = m.world → A.isa.sp t.regs = A.isa.sp m.regs → O.Ok t →
       O.Keeps (C.k + C.c) m.regs t.regs → C.regOk symTab t.regs → Lin.OpsBelow (Lin.Cmp.ops cs) fn.frame →
       ∃ n t', Leg abi oracle (fun x => A.isa.sp x.regs = A.isa.sp m.regs) t cy n t' ∧ n ≤ b.length ∧

@@ -77,7 +77,7 @@ def renB {SI : Type} (ren : (String → String) → SI → SI) (f : String → S
     (r : List SI × List (String × List UInt8)) : List SI × List (String × List UInt8) :=
   (r.1.map (ren f), r.2.map fun d => (f d.1, d.2))
 
-variable {V P' : Lin.Prog} {lv lv' : LiveSets} {i i' : Nat} {π : Nat → Nat} {fn : Lin.Fn}
+variable {V P' : Lin.Prog} {lv lv' : LiveSets} {i i' : Nat} {renumbering : Nat → Nat} {fn : Lin.Fn}
 
 /-- A renaming that keeps every embedded instruction, branch and jump keeps the blocks of `jmp`
 and `jcmp`. -/
@@ -103,14 +103,14 @@ attribute [local reducible] X64.isa A64.isa A64.W Asm.wordArch
 returned words and live set at the entry, when the renamings agree on the callees' names. -/
 theorem x64_callBlock_ren (k c : Nat) (mb : Sel.Flags) {lvo lvo' : Option LiveSets} {g g' : Nat}
     (a : List Flat.Operand) (d : Nat) (keep : Nat → Bool) {gf gf' : Option Lin.Fn}
-    {ρ ρ' : String → String} (hg : gf'.map (fun f => (f.frame, f.ret.length)) =
+    {symRen symRen' : String → String} (hg : gf'.map (fun f => (f.frame, f.ret.length)) =
       gf.map (fun f => (f.frame, f.ret.length)))
     (hl : RegAlloc.Live.liveIn lvo' g' 0 = RegAlloc.Live.liveIn lvo g 0)
-    (hs : ρ' (Sel.fnSym g') = ρ (Sel.fnSym g)) :
+    (hs : symRen' (Sel.fnSym g') = symRen (Sel.fnSym g)) :
     ((X64.calls k c mb).callBlock k c g' a d keep (RegAlloc.Live.liveIn lvo' g' 0) gf').map
-        (renB X64.SI.ren ρ') =
+        (renB X64.SI.ren symRen') =
       ((X64.calls k c mb).callBlock k c g a d keep (RegAlloc.Live.liveIn lvo g 0) gf).map
-        (renB X64.SI.ren ρ) := by
+        (renB X64.SI.ren symRen) := by
   cases gf <;> cases gf' <;> simp only [Option.map_none, Option.map_some, reduceCtorEq,
     Option.some.injEq, Prod.mk.injEq] at hg
   · rfl
@@ -125,14 +125,14 @@ theorem x64_callBlock_ren (k c : Nat) (mb : Sel.Flags) {lvo lvo' : Option LiveSe
 callees with the same frame, returned words and live set at the entry, when the renamings agree on
 the callees' names. -/
 theorem x64_abiCallBlock_ren (k c : Nat) (mb : Sel.Flags) {lvo lvo' : Option LiveSets} {g g' : Nat}
-    (a : List Flat.Operand) (d : Nat) {gf gf' : Option Lin.Fn} {ρ ρ' : String → String}
+    (a : List Flat.Operand) (d : Nat) {gf gf' : Option Lin.Fn} {symRen symRen' : String → String}
     (hg : gf'.map (fun f => (f.frame, f.ret.length)) = gf.map (fun f => (f.frame, f.ret.length)))
     (hl : RegAlloc.Live.liveIn lvo' g' 0 = RegAlloc.Live.liveIn lvo g 0)
-    (hs : ρ' (Sel.fnSym g') = ρ (Sel.fnSym g)) :
+    (hs : symRen' (Sel.fnSym g') = symRen (Sel.fnSym g)) :
     ((X64.abiOps k c mb).callBlock k c g' a d (RegAlloc.Live.liveIn lvo' g' 0) gf').map
-        (renB X64.SI.ren ρ') =
+        (renB X64.SI.ren symRen') =
       ((X64.abiOps k c mb).callBlock k c g a d (RegAlloc.Live.liveIn lvo g 0) gf).map
-        (renB X64.SI.ren ρ) := by
+        (renB X64.SI.ren symRen) := by
   cases gf <;> cases gf' <;> simp only [Option.map_none, Option.map_some, reduceCtorEq,
     Option.some.injEq, Prod.mk.injEq] at hg
   · rfl
@@ -142,26 +142,26 @@ theorem x64_abiCallBlock_ren (k c : Nat) (mb : Sel.Flags) {lvo lvo' : Option Liv
   · rfl
 
 /-- On x64 under the standard convention, renaming leaves the block of a `ret` unchanged. -/
-theorem x64_abiRet_ren (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (fn : Lin.Fn) (ρ : String → String) :
-    (X64.abiRet k c mb P fn).map (renB X64.SI.ren ρ) = X64.abiRet k c mb P fn := by
+theorem x64_abiRet_ren (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (fn : Lin.Fn) (symRen : String → String) :
+    (X64.abiRet k c mb P fn).map (renB X64.SI.ren symRen) = X64.abiRet k c mb P fn := by
   unfold X64.abiRet; split <;> simp [Except.map, renB]
 
 /-- On x64, renaming leaves the block of a `ret` unchanged. -/
-theorem x64_retBlock_ren (k c : Nat) (mb : Sel.Flags) (fn : Lin.Fn) (ρ : String → String) :
-    ((X64.calls k c mb).retBlock k c fn).map (renB X64.SI.ren ρ) = (X64.calls k c mb).retBlock k c fn := by
+theorem x64_retBlock_ren (k c : Nat) (mb : Sel.Flags) (fn : Lin.Fn) (symRen : String → String) :
+    ((X64.calls k c mb).retBlock k c fn).map (renB X64.SI.ren symRen) = (X64.calls k c mb).retBlock k c fn := by
   unfold Sel.CallOps.retBlock; split <;> simp [Except.map, renB, X64.selOps]
 
-/-- On x64, the selected code of a renamed instruction of a renamed function, renamed by `ρ'`, is
-the code its module selects from the arrays of its view, renamed by `ρ`, when the renamings agree on
-the callees, the instruction's buffer and the data region. -/
-theorem x64_selInstr_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv' i i' π fn)
-    (n : String) {x : Instr} (hx : x ∈ fn.code) (pc : Nat) {ρ ρ' : String → String}
-    (hfun : ∀ g a d, Instr.call g a d ∈ fn.code → ρ' (Sel.fnSym (π g)) = ρ (Sel.fnSym g))
-    (hdat : ρ' (Sel.dataSym i' pc) = ρ (Sel.dataSym i pc))
-    (hmem : (∃ y, x = .base y) → ρ' Sel.memSym = ρ Sel.memSym) :
-    (X64.selInstr k c mb (some lv') P' i' pc (fn.renN π n) (x.ren π)).map (renB X64.SI.ren ρ') =
+/-- On x64, the selected code of a renamed instruction of a renamed function, renamed by `symRen'`,
+is the code its module selects from the arrays of its view, renamed by `symRen`, when the renamings
+agree on the callees, the instruction's buffer and the data region. -/
+theorem x64_selInstr_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv' i i' renumbering fn)
+    (n : String) {x : Instr} (hx : x ∈ fn.code) (pc : Nat) {symRen symRen' : String → String}
+    (hfun : ∀ g a d, Instr.call g a d ∈ fn.code → symRen' (Sel.fnSym (renumbering g)) = symRen (Sel.fnSym g))
+    (hdat : symRen' (Sel.dataSym i' pc) = symRen (Sel.dataSym i pc))
+    (hmem : (∃ y, x = .base y) → symRen' Sel.memSym = symRen Sel.memSym) :
+    (X64.selInstr k c mb (some lv') P' i' pc (fn.renN renumbering n) (x.ren renumbering)).map (renB X64.SI.ren symRen') =
       (X64.selInstrArr k c mb (some lv) (Sel.ticksOf V) V.funs.toArray V.frames V.retLens V i pc fn
-        x).map (renB X64.SI.ren ρ) := by
+        x).map (renB X64.SI.ren symRen) := by
   cases x with
   | call g a d =>
     simp only [X64.selInstr, X64.selInstrArr, Lin.Instr.ren, H.keep hx, List.getElem?_toArray]
@@ -181,9 +181,9 @@ theorem x64_selInstr_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv'
     split <;> (try split) <;> (try split) <;>
       simp [Except.map, renB, X64.SI.ren, Asm.Ref.ren, hdat, X64.memAddrR]
   | jmp l | jz o l | jcmp cs l =>
-    have h := fun s cs => brBlock_ren (X64.brOps k c) (ren := X64.SI.ren) (f := ρ) (fun _ => rfl)
+    have h := fun s cs => brBlock_ren (X64.brOps k c) (ren := X64.SI.ren) (f := symRen) (fun _ => rfl)
       (fun _ _ _ _ _ => rfl) (fun _ => rfl) s cs l
-    have h' := fun s cs => brBlock_ren (X64.brOps k c) (ren := X64.SI.ren) (f := ρ') (fun _ => rfl)
+    have h' := fun s cs => brBlock_ren (X64.brOps k c) (ren := X64.SI.ren) (f := symRen') (fun _ => rfl)
       (fun _ _ _ _ _ => rfl) (fun _ => rfl) s cs l
     simp only [X64.selInstr, X64.selInstrArr, Sel.jumpLabel, Sel.jumpSilentAt_eq H.self,
       Lin.Instr.ren, Lin.Fn.renN, jumpSilent_ren]
@@ -204,14 +204,14 @@ theorem x64_selInstr_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv'
 returned words and live set at the entry, when the renamings agree on the callees' names. -/
 theorem a64_callBlock_ren (k c : Nat) {lvo lvo' : Option LiveSets} (mb far : Bool) {g g' : Nat}
     (a : List Flat.Operand) (d : Nat) (keep : Nat → Bool) {gf gf' : Option Lin.Fn}
-    {ρ ρ' : String → String} (hg : gf'.map (fun f => (f.frame, f.ret.length)) =
+    {symRen symRen' : String → String} (hg : gf'.map (fun f => (f.frame, f.ret.length)) =
       gf.map (fun f => (f.frame, f.ret.length)))
     (hl : RegAlloc.Live.liveIn lvo' g' 0 = RegAlloc.Live.liveIn lvo g 0)
-    (hs : ρ' (Sel.fnSym g') = ρ (Sel.fnSym g)) :
+    (hs : symRen' (Sel.fnSym g') = symRen (Sel.fnSym g)) :
     ((RegAlloc.A64Reg.calls k c mb far).callBlock k c g' a d keep (RegAlloc.Live.liveIn lvo' g' 0)
-        gf').map (renB Asm.WSI.ren ρ') =
+        gf').map (renB Asm.WSI.ren symRen') =
       ((RegAlloc.A64Reg.calls k c mb far).callBlock k c g a d keep (RegAlloc.Live.liveIn lvo g 0)
-        gf).map (renB Asm.WSI.ren ρ) := by
+        gf).map (renB Asm.WSI.ren symRen) := by
   cases gf <;> cases gf' <;> simp only [Option.map_none, Option.map_some, reduceCtorEq,
     Option.some.injEq, Prod.mk.injEq] at hg
   · rfl
@@ -226,14 +226,14 @@ theorem a64_callBlock_ren (k c : Nat) {lvo lvo' : Option LiveSets} (mb far : Boo
 callees with the same frame, returned words and live set at the entry, when the renamings agree on
 the callees' names. -/
 theorem a64_abiCallBlock_ren (k c : Nat) {lvo lvo' : Option LiveSets} (mb far : Bool) {g g' : Nat}
-    (a : List Flat.Operand) (d : Nat) {gf gf' : Option Lin.Fn} {ρ ρ' : String → String}
+    (a : List Flat.Operand) (d : Nat) {gf gf' : Option Lin.Fn} {symRen symRen' : String → String}
     (hg : gf'.map (fun f => (f.frame, f.ret.length)) = gf.map (fun f => (f.frame, f.ret.length)))
     (hl : RegAlloc.Live.liveIn lvo' g' 0 = RegAlloc.Live.liveIn lvo g 0)
-    (hs : ρ' (Sel.fnSym g') = ρ (Sel.fnSym g)) :
+    (hs : symRen' (Sel.fnSym g') = symRen (Sel.fnSym g)) :
     ((RegAlloc.A64Reg.abiOps k c mb far).callBlock k c g' a d (RegAlloc.Live.liveIn lvo' g' 0) gf').map
-        (renB Asm.WSI.ren ρ') =
+        (renB Asm.WSI.ren symRen') =
       ((RegAlloc.A64Reg.abiOps k c mb far).callBlock k c g a d (RegAlloc.Live.liveIn lvo g 0) gf).map
-        (renB Asm.WSI.ren ρ) := by
+        (renB Asm.WSI.ren symRen) := by
   cases gf <;> cases gf' <;> simp only [Option.map_none, Option.map_some, reduceCtorEq,
     Option.some.injEq, Prod.mk.injEq] at hg
   · rfl
@@ -244,30 +244,31 @@ theorem a64_abiCallBlock_ren (k c : Nat) {lvo lvo' : Option LiveSets} (mb far : 
   · rfl
 
 /-- On arm64 under the standard convention, renaming leaves the block of a `ret` unchanged. -/
-theorem a64_abiRet_ren (k c : Nat) (mb far : Bool) (P : Lin.Prog) (fn : Lin.Fn) (ρ : String → String) :
-    (RegAlloc.A64Reg.abiRet k c mb far P fn).map (renB Asm.WSI.ren ρ) =
+theorem a64_abiRet_ren (k c : Nat) (mb far : Bool) (P : Lin.Prog) (fn : Lin.Fn) (symRen : String → String) :
+    (RegAlloc.A64Reg.abiRet k c mb far P fn).map (renB Asm.WSI.ren symRen) =
       RegAlloc.A64Reg.abiRet k c mb far P fn := by
   unfold RegAlloc.A64Reg.abiRet; split <;> simp [Except.map, renB]
 
 /-- On arm64, renaming leaves the block of a `ret` unchanged. -/
-theorem a64_retBlock_ren (k c : Nat) (mb far : Bool) (fn : Lin.Fn) (ρ : String → String) :
-    ((RegAlloc.A64Reg.calls k c mb far).retBlock k c fn).map (renB Asm.WSI.ren ρ) =
+theorem a64_retBlock_ren (k c : Nat) (mb far : Bool) (fn : Lin.Fn) (symRen : String → String) :
+    ((RegAlloc.A64Reg.calls k c mb far).retBlock k c fn).map (renB Asm.WSI.ren symRen) =
       (RegAlloc.A64Reg.calls k c mb far).retBlock k c fn := by
   unfold Sel.CallOps.retBlock; split <;> simp [Except.map, renB, RegAlloc.A64Reg.selOps]
 
-/-- On arm64, the selected code of a renamed instruction of a renamed function, renamed by `ρ'`,
-is the code its module selects from the arrays of its view, renamed by `ρ`, when no frame of `P'`
-is far and the renamings agree on the callees, the instruction's buffer and the data region. -/
-theorem a64_selInstr_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv' i i' π fn)
+/-- On arm64, the selected code of a renamed instruction of a renamed function, renamed by
+`symRen'`, is the code its module selects from the arrays of its view, renamed by `symRen`, when no
+frame of `P'` is far and the renamings agree on the callees, the instruction's buffer and the data
+region. -/
+theorem a64_selInstr_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv' i i' renumbering fn)
     (hfar : A64.farProg P' = false) (n : String) {x : Instr} (hx : x ∈ fn.code) (pc : Nat)
-    {ρ ρ' : String → String}
-    (hfun : ∀ g a d, Instr.call g a d ∈ fn.code → ρ' (Sel.fnSym (π g)) = ρ (Sel.fnSym g))
-    (hdat : ρ' (Sel.dataSym i' pc) = ρ (Sel.dataSym i pc))
-    (hmem : (∃ y, x = .base y) → ρ' Sel.memSym = ρ Sel.memSym) :
-    (RegAlloc.A64Reg.selInstr k c mb (some lv') P' i' pc (fn.renN π n) (x.ren π)).map
-        (renB Asm.WSI.ren ρ') =
+    {symRen symRen' : String → String}
+    (hfun : ∀ g a d, Instr.call g a d ∈ fn.code → symRen' (Sel.fnSym (renumbering g)) = symRen (Sel.fnSym g))
+    (hdat : symRen' (Sel.dataSym i' pc) = symRen (Sel.dataSym i pc))
+    (hmem : (∃ y, x = .base y) → symRen' Sel.memSym = symRen Sel.memSym) :
+    (RegAlloc.A64Reg.selInstr k c mb (some lv') P' i' pc (fn.renN renumbering n) (x.ren renumbering)).map
+        (renB Asm.WSI.ren symRen') =
       (RegAlloc.A64Reg.selInstrArr k c mb (some lv) false (Sel.ticksOf V) V.funs.toArray V.frames
-        V.retLens V i pc fn x).map (renB Asm.WSI.ren ρ) := by
+        V.retLens V i pc fn x).map (renB Asm.WSI.ren symRen) := by
   cases x with
   | call g a d =>
     simp only [RegAlloc.A64Reg.selInstr, RegAlloc.A64Reg.selInstrArr, Lin.Instr.ren, H.keep hx,
@@ -291,9 +292,9 @@ theorem a64_selInstr_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv'
     split <;> (try split) <;> simp [Except.map, renB, Asm.WSI.ren, Asm.Ref.ren, hdat,
       RegAlloc.A64Reg.memAddrR, A64.symAddr]
   | jmp l | jcmp cs l =>
-    have h := fun s cs => brBlock_ren (RegAlloc.A64Reg.brOps k c) (ren := Asm.WSI.ren) (f := ρ)
+    have h := fun s cs => brBlock_ren (RegAlloc.A64Reg.brOps k c) (ren := Asm.WSI.ren) (f := symRen)
       (fun _ => rfl) (fun _ _ _ _ _ => rfl) (fun _ => rfl) s cs l
-    have h' := fun s cs => brBlock_ren (RegAlloc.A64Reg.brOps k c) (ren := Asm.WSI.ren) (f := ρ')
+    have h' := fun s cs => brBlock_ren (RegAlloc.A64Reg.brOps k c) (ren := Asm.WSI.ren) (f := symRen')
       (fun _ => rfl) (fun _ _ _ _ _ => rfl) (fun _ => rfl) s cs l
     simp only [RegAlloc.A64Reg.selInstr, RegAlloc.A64Reg.selInstrArr, Sel.jumpLabel,
       Sel.jumpSilentAt_eq H.self, Lin.Instr.ren, Lin.Fn.renN, jumpSilent_ren]
@@ -326,32 +327,32 @@ open Lin (Instr)
 variable {A : Asm.Arch}
 
 /-- The function `f` with every symbol renamed by `f`. -/
-def renFn (ren : (String → String) → A.SInstr → A.SInstr) (ρ : String → String) (f : Asm.Fn A) :
+def renFn (ren : (String → String) → A.SInstr → A.SInstr) (symRen : String → String) (f : Asm.Fn A) :
     Asm.Fn A :=
-  ⟨ρ f.name, f.entry.map (ren ρ), f.blocks.map (·.map (ren ρ))⟩
+  ⟨symRen f.name, f.entry.map (ren symRen), f.blocks.map (·.map (ren symRen))⟩
 
-/-- Selected blocks and their data with every symbol renamed by `ρ`. -/
-def renC (ren : (String → String) → A.SInstr → A.SInstr) (ρ : String → String)
+/-- Selected blocks and their data with every symbol renamed by `symRen`. -/
+def renC (ren : (String → String) → A.SInstr → A.SInstr) (symRen : String → String)
     (r : List (List A.SInstr) × List (String × List UInt8)) :
     List (List A.SInstr) × List (String × List UInt8) :=
-  (r.1.map (·.map (ren ρ)), r.2.map fun d => (ρ d.1, d.2))
+  (r.1.map (·.map (ren symRen)), r.2.map fun d => (symRen d.1, d.2))
 
-/-- A selected function and its data with every symbol renamed by `ρ`. -/
-def renS (ren : (String → String) → A.SInstr → A.SInstr) (ρ : String → String)
+/-- A selected function and its data with every symbol renamed by `symRen`. -/
+def renS (ren : (String → String) → A.SInstr → A.SInstr) (symRen : String → String)
     (r : Asm.Fn A × List (String × List UInt8)) : Asm.Fn A × List (String × List UInt8) :=
-  (renFn ren ρ r.1, r.2.map fun d => (ρ d.1, d.2))
+  (renFn ren symRen r.1, r.2.map fun d => (symRen d.1, d.2))
 
-variable {D D' : Sel.Selector A} {V P' : Lin.Prog} {i i' : Nat} {π : Nat → Nat} {fn fn' : Lin.Fn}
-  {ren : (String → String) → A.SInstr → A.SInstr} {ρ ρ' : String → String}
+variable {D D' : Sel.Selector A} {V P' : Lin.Prog} {i i' : Nat} {renumbering : Nat → Nat} {fn fn' : Lin.Fn}
+  {ren : (String → String) → A.SInstr → A.SInstr} {symRen symRen' : String → String}
 
-/-- Selecting a code list renamed by `π` and renaming the result by `ρ'` gives the selection of the
-code list renamed by `ρ`, when this holds of each instruction. -/
+/-- Selecting a code list renamed by `renumbering` and renaming the result by `symRen'` gives the
+selection of the code list renamed by `symRen`, when this holds of each instruction. -/
 theorem selCode_ren
-    (hins : ∀ pc x, x ∈ fn.code → (D'.instr P' i' pc fn' (x.ren π)).map (renB ren ρ') =
-      (D.instr V i pc fn x).map (renB ren ρ)) :
+    (hins : ∀ pc x, x ∈ fn.code → (D'.instr P' i' pc fn' (x.ren renumbering)).map (renB ren symRen') =
+      (D.instr V i pc fn x).map (renB ren symRen)) :
     ∀ (code : List Instr) (pc : Nat), (∀ x ∈ code, x ∈ fn.code) →
-      (Sel.selCode D' P' i' fn' pc (code.map (Instr.ren π))).map (renC ren ρ') =
-        (Sel.selCode D V i fn pc code).map (renC ren ρ)
+      (Sel.selCode D' P' i' fn' pc (code.map (Instr.ren renumbering))).map (renC ren symRen') =
+        (Sel.selCode D V i fn pc code).map (renC ren symRen)
   | [], _, _ => rfl
   | x :: xs, pc, hsub => by
     have h1 := hins pc x (hsub x List.mem_cons_self)
@@ -360,12 +361,12 @@ theorem selCode_ren
     cases ha : D.instr V i pc fn x with
     | error e =>
       rw [ha] at h1
-      cases hb : D'.instr P' i' pc fn' (x.ren π) with
+      cases hb : D'.instr P' i' pc fn' (x.ren renumbering) with
       | error e' => rw [hb] at h1; cases h1; rfl
       | ok r => rw [hb] at h1; cases h1
     | ok r =>
       rw [ha] at h1
-      cases hb : D'.instr P' i' pc fn' (x.ren π) with
+      cases hb : D'.instr P' i' pc fn' (x.ren renumbering) with
       | error e' => rw [hb] at h1; cases h1
       | ok r' =>
         rw [hb] at h1
@@ -373,12 +374,12 @@ theorem selCode_ren
         cases hc : Sel.selCode D V i fn (pc + 1) xs with
         | error e =>
           rw [hc] at h2
-          cases hd : Sel.selCode D' P' i' fn' (pc + 1) (xs.map (Instr.ren π)) with
+          cases hd : Sel.selCode D' P' i' fn' (pc + 1) (xs.map (Instr.ren renumbering)) with
           | error e' => rw [hd] at h2; cases h2; rfl
           | ok q => rw [hd] at h2; cases h2
         | ok q =>
           rw [hc] at h2
-          cases hd : Sel.selCode D' P' i' fn' (pc + 1) (xs.map (Instr.ren π)) with
+          cases hd : Sel.selCode D' P' i' fn' (pc + 1) (xs.map (Instr.ren renumbering)) with
           | error e' => rw [hd] at h2; cases h2
           | ok q' =>
             rw [hd] at h2
@@ -388,16 +389,16 @@ theorem selCode_ren
             simp only [renC, Prod.mk.injEq] at h2
             simp [renC, h1.1, h1.2, h2.1, h2.2]
 
-/-- When a function is selected, its copy renamed by `π` is selected too, and the two agree after
-renaming by `ρ'` and `ρ`, when this holds of each instruction, of the entry sequence and of the
-function's name, and the selector accepts both functions alike. -/
+/-- When a function is selected, its copy renamed by `renumbering` is selected too, and the two
+agree after renaming by `symRen'` and `symRen`, when this holds of each instruction, of the entry
+sequence and of the function's name, and the selector accepts both functions alike. -/
 theorem selFn_ren (n : String)
-    (hins : ∀ pc x, x ∈ fn.code → (D'.instr P' i' pc (fn.renN π n) (x.ren π)).map (renB ren ρ') =
-      (D.instr V i pc fn x).map (renB ren ρ))
-    (hent : (D'.entry (fn.renN π n)).map (ren ρ') = (D.entry fn).map (ren ρ))
-    (hok : D'.fnOk (fn.renN π n) = D.fnOk fn) (hname : ρ' (Sel.fnSym i') = ρ (Sel.fnSym i))
+    (hins : ∀ pc x, x ∈ fn.code → (D'.instr P' i' pc (fn.renN renumbering n) (x.ren renumbering)).map (renB ren symRen') =
+      (D.instr V i pc fn x).map (renB ren symRen))
+    (hent : (D'.entry (fn.renN renumbering n)).map (ren symRen') = (D.entry fn).map (ren symRen))
+    (hok : D'.fnOk (fn.renN renumbering n) = D.fnOk fn) (hname : symRen' (Sel.fnSym i') = symRen (Sel.fnSym i))
     {r : Asm.Fn A × List (String × List UInt8)} (h : Sel.selFn D V i fn = .ok r) :
-    ∃ r', Sel.selFn D' P' i' (fn.renN π n) = .ok r' ∧ renS ren ρ' r' = renS ren ρ r := by
+    ∃ r', Sel.selFn D' P' i' (fn.renN renumbering n) = .ok r' ∧ renS ren symRen' r' = renS ren symRen r := by
   have hc := selCode_ren hins fn.code 0 fun _ h => h
   simp only [Sel.selFn, hok] at h ⊢
   split at h
@@ -406,13 +407,13 @@ theorem selFn_ren (n : String)
     obtain ⟨q, hq, h⟩ := Link.bind_ok h
     cases h
     rw [hq] at hc
-    cases hb : Sel.selCode D' P' i' (fn.renN π n) 0 (fn.code.map (Instr.ren π)) with
+    cases hb : Sel.selCode D' P' i' (fn.renN renumbering n) 0 (fn.code.map (Instr.ren renumbering)) with
     | error e' => rw [hb] at hc; cases hc
     | ok q' =>
       rw [hb] at hc
       simp only [Except.map, Except.ok.injEq, renC, Prod.mk.injEq] at hc
-      refine ⟨(⟨Sel.fnSym i', D'.entry (fn.renN π n), q'.1⟩, q'.2), ?_, ?_⟩
-      · rw [show (fn.renN π n).code = fn.code.map (Instr.ren π) from rfl, hb]; rfl
+      refine ⟨(⟨Sel.fnSym i', D'.entry (fn.renN renumbering n), q'.1⟩, q'.2), ?_, ?_⟩
+      · rw [show (fn.renN renumbering n).code = fn.code.map (Instr.ren renumbering) from rfl, hb]; rfl
       simp [renS, renFn, hc.1, hc.2, hent, hname]
   · cases h
 

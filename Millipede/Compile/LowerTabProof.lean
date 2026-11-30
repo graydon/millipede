@@ -8,12 +8,13 @@ public import Millipede.Compile.LowerTab
 # The table lowering is `hoist` of the inline lowering
 
 `Sim T m s` says that the table lowering step `m` does what hoisting the Flat statement `s` does,
-from every state whose memo is right. A memo entry for key `k` is right for a list of functions
-`fs` when hoisting the lowering of `k`'s callee against `fs` adds nothing and finds its function
-at the entry's index. Hoisting only extends `fs`, and an entry stays right when `fs` grows, so
-every combinator of the table lowering keeps the memo right. `lowerTA_sim` proves by induction on
-the term that `lowerTA` simulates `lowerMA` when the term and the table satisfy `Exp.Coh` and
-`FnTable.Coh`, `lowerT_sim` gives the same of `lowerT` and `lowerM`, and `hoistTab_eq` concludes that `hoistTab T p` is `hoist (lowerProg p)`.
+from every state whose memo is right. A memo entry for key `k` is right for a list of functions `fs`
+when hoisting the lowering of `k`'s callee against `fs` adds nothing and finds its function at the
+entry's index. Hoisting only extends `fs`, and an entry stays right when `fs` grows, so every
+combinator of the table lowering keeps the memo right. `lowerTA_sim` proves by induction on the term
+that `lowerTA` simulates `lowerMA` when the term and the table satisfy `Exp.Coh` and `FnTable.Coh`,
+`lowerT_sim` gives the same of `lowerT` and `lowerM`, and `hoistTab_eq` concludes that
+`hoistTab T p` is `hoist (lowerProg p)`.
 -/
 
 namespace Millipede.Flat.LT

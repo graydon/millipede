@@ -27,15 +27,15 @@ certified building blocks of the core library: the pair lenses `Lens.fst` and `L
 constructors `CtorLaw.pair`, `CtorLaw.tuple`, `CtorLaw.fill` and `CtorLaw.slotsEmpty`.
 
 For structs, `fields_slices_of_reprAt`, `fields_reprAt_frame` and `fields_reprAt_splice` state the
-two facts about a struct's bytes, the last with the bundle `FieldReplaced`. `LensBytes.struct` and `LensOccs.struct` rest on them and take
-the facts about a lens's functions as the bundles `FieldBytes` and `FieldOccs`, and
-`LensLaw.struct` combines the two, with `LensLaw.field` as its form for `deriving Data`.
-`CtorLaw.struct`, `CtorLaw.pair` with `pair_of_slices`, and `CtorLaw.tuple` with `tup_repr`,
-`tupOffs_bound` and `tupOffs_disj` are the constructor laws. For sums, `head_of_sumRepr`,
-`Variants.reprAt_skip` and `Variants.tag_ne` feed `CtorLaw.variant` and the split laws, which take
-the facts about the sum as the bundles `SumOf`, `VariantSplit` and `BuildsVariant`, and the
-forms `CtorLaw.variantAt`, `SplitLaw.wholeAt`, `SplitLaw.unitAt` and `SplitLaw.pairAt` take the
-variant by its index, as `deriving Data` states them.
+two facts about a struct's bytes, the last with the bundle `FieldReplaced`. `LensBytes.struct` and
+`LensOccs.struct` rest on them and take the facts about a lens's functions as the bundles
+`FieldBytes` and `FieldOccs`, and `LensLaw.struct` combines the two, with `LensLaw.field` as its
+form for `deriving Data`. `CtorLaw.struct`, `CtorLaw.pair` with `pair_of_slices`, and
+`CtorLaw.tuple` with `tup_repr`, `tupOffs_bound` and `tupOffs_disj` are the constructor laws. For
+sums, `head_of_sumRepr`, `Variants.reprAt_skip` and `Variants.tag_ne` feed `CtorLaw.variant` and the
+split laws, which take the facts about the sum as the bundles `SumOf`, `VariantSplit` and
+`BuildsVariant`, and the forms `CtorLaw.variantAt`, `SplitLaw.wholeAt`, `SplitLaw.unitAt` and
+`SplitLaw.pairAt` take the variant by its index, as `deriving Data` states them.
 -/
 
 namespace Millipede.Flat
@@ -975,7 +975,7 @@ end Millipede.Flat
 
 namespace Millipede
 
-variable {fnSigs : List FSig} {S : FEnv fnSigs}
+variable {fnSigs : List FSig} {calleeSems : FEnv fnSigs}
 
 /-- The constructor that builds the tuple `(a, m₁, …, mₖ)` of `Ty.tup (t :: ts)` at once. A
 function with `&mut` parameters, or a loop body, hands back such a tuple of its result `a` and the

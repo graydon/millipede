@@ -16,10 +16,11 @@ root's value and hands back its updated value, and its type is `Exp [] [State] S
 container the program uses is a field of the root or lives in a frame.
 
 Each step is a bounded term, so the step is the unit of cost accounting. A program's behaviour is
-its trace of extern events, given by finite prefixes: `p.events oracle n` is the trace after `init` and
-`n` steps. The trace stops growing once `exit` has been called, by `events_halted`. The resources of a program are `stepCost`, the bound on the steps of
-one reactor step, `stackBytes frameModel`, the main frame and the calls, and `footprint`, the root's bytes
-plus the larger footprint of `init` and `step`.
+its trace of extern events, given by finite prefixes: `p.events oracle n` is the trace after `init`
+and `n` steps. The trace stops growing once `exit` has been called, by `events_halted`. The
+resources of a program are `stepCost`, the bound on the steps of one reactor step,
+`stackBytes frameModel`, the main frame and the calls, and `footprint`, the root's bytes plus the
+larger footprint of `init` and `step`.
 
 ## Theorem map
 
@@ -44,21 +45,33 @@ structure Program where
   value -/
   step : Exp [] [State] State
 
+/-- The state of a reactor between steps, a root of type `State` and the world. This is data, which
+`Program.run` returns. -/
+structure RunState (State : Ty) where
+  /-- the root -/
+  root : State.carrier
+  /-- the world, with the events so far and whether the program has exited -/
+  world : World
+
+/-- The run state of a root and a world, as `Exp.denote` returns them. -/
+@[reducible] def RunState.ofPair {State : Ty} (pair : State.carrier × World) : RunState State :=
+  ⟨pair.1, pair.2⟩
+
 namespace Program
 
 /-- The root and the world after `init` and `n` steps, under oracle `oracle`. -/
-def run (p : Program) (oracle : Oracle) : Nat → p.State.carrier × World
-  | 0 => p.init.denote oracle .nil .nil World.init
+def run (p : Program) (oracle : Oracle) : Nat → RunState p.State
+  | 0 => .ofPair (p.init.denote oracle .nil .nil World.init)
   | n + 1 =>
     let s := p.run oracle n
-    p.step.denote oracle .nil (.cons s.1 .nil) s.2
+    .ofPair (p.step.denote oracle .nil (.cons s.root .nil) s.world)
 
 /-- The event trace after `init` and `n` steps. -/
-def events (p : Program) (oracle : Oracle) (n : Nat) : List Event := (p.run oracle n).2.events
+def events (p : Program) (oracle : Oracle) (n : Nat) : List Event := (p.run oracle n).world.events
 
 /-- Whether the program has called `exit` by the end of reactor step `n`, where step 0 is
 `init`. -/
-def halted (p : Program) (oracle : Oracle) (n : Nat) : Bool := (p.run oracle n).2.halted
+def halted (p : Program) (oracle : Oracle) (n : Nat) : Bool := (p.run oracle n).world.halted
 
 /-- How the step hands back the root: in place when every tail of it is the root's variable, and
 otherwise by a copy. `init` builds the root in place. -/
@@ -75,7 +88,7 @@ def stepCost (p : Program) (k : Nat) (_ω : Oracle) (costModel : CostModel) : Na
 `init`. -/
 def stepSteps (p : Program) (oracle : Oracle) (costModel : CostModel) : Nat → Nat
   | 0 => (p.init.exec oracle .nil costModel .nil .copy .nil World.init).steps
-  | k + 1 => (p.step.exec oracle .nil costModel .nil p.stepHb (.cons (p.run oracle k).1 .nil) (p.run oracle k).2).steps
+  | k + 1 => (p.step.exec oracle .nil costModel .nil p.stepHb (.cons (p.run oracle k).root .nil) (p.run oracle k).world).steps
 
 /-- The steps that a reactor step takes are at most its static bound. -/
 theorem stepSteps_le_stepCost (p : Program) (oracle : Oracle) (costModel : CostModel) (k : Nat) :
@@ -94,17 +107,17 @@ def wf (p : Program) : Bool :=
 /-- The program's obligations hold on every run, for every oracle. -/
 def Safe (p : Program) : Prop :=
   ∀ oracle : Oracle, p.init.safe oracle .nil .nil World.init ∧
-    ∀ n, p.step.safe oracle .nil (.cons (p.run oracle n).1 .nil) (p.run oracle n).2
+    ∀ n, p.step.safe oracle .nil (.cons (p.run oracle n).root .nil) (p.run oracle n).world
 
 /-- A program without partial operations is `Safe`. -/
 theorem safe_of_total (p : Program) (hi : p.init.total = true) (hs : p.step.total = true) :
     p.Safe :=
   fun oracle => ⟨Exp.safe_of_total oracle _ hi _ _, fun _ => Exp.safe_of_total oracle _ hs _ _⟩
 
-/-- The stack bound of a program under frame model `frameModel`. `init` and `step` run in one main frame,
-which holds the slots of the larger of the two bodies, since the root lives in static storage.
-The frames of the calls inside `init` or `step` come on top. Since `frameModel` is monotone, any layout
-whose main frame has at most this many slots fits. -/
+/-- The stack bound of a program under frame model `frameModel`. `init` and `step` run in one main
+frame, which holds the slots of the larger of the two bodies, since the root lives in static
+storage. The frames of the calls inside `init` or `step` come on top. Since `frameModel` is
+monotone, any layout whose main frame has at most this many slots fits. -/
 def stackBytes (p : Program) (frameModel : FrameModel) : Nat :=
   frameModel.frame (frameWords (max p.init.slotWords p.step.slotWords)) +
     max (p.init.stackBytes frameModel) (p.step.stackBytes frameModel)
@@ -112,8 +125,8 @@ def stackBytes (p : Program) (frameModel : FrameModel) : Nat :=
 /-- The C functions that the program calls, each once, with what the program assumes about it. -/
 def cExts (p : Program) : List (String × CExt) := (p.init.cExts ++ p.step.cExts).eraseDups
 
-/-- The program's stack bound when it has one. It is `stackBytes frameModel` when every C function the
-program calls declares its stack, and `none` when one does not, since that function may use any
+/-- The program's stack bound when it has one. It is `stackBytes frameModel` when every C function
+the program calls declares its stack, and `none` when one does not, since that function may use any
 amount of stack. -/
 def stackBound (p : Program) (frameModel : FrameModel) : Option Nat :=
   if p.cExts.all (·.2.stack.isSome) then some (p.stackBytes frameModel) else none
@@ -146,12 +159,12 @@ def footprint (p : Program) : Nat :=
 
 /-- After `exit`, a step changes nothing. -/
 theorem run_halted (p : Program) (oracle : Oracle) (n : Nat) (h : p.halted oracle n = true) :
-    (p.run oracle (n + 1)).2 = (p.run oracle n).2 :=
+    (p.run oracle (n + 1)).world = (p.run oracle n).world :=
   Exp.denote_halted oracle FEnv.halts_nil _ _ _ h
 
 /-- `exit` ends the trace, since once halted the program stays halted and its trace is final. -/
 theorem events_halted (p : Program) (oracle : Oracle) (n : Nat) (h : p.halted oracle n = true) :
-    ∀ k, (p.run oracle (n + k)).2 = (p.run oracle n).2 := by
+    ∀ k, (p.run oracle (n + k)).world = (p.run oracle n).world := by
   intro k
   induction k <;> grind [halted, run_halted]
 

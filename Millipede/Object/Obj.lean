@@ -173,8 +173,8 @@ inductive RelocKind where
   | pc32
   /-- a 64-bit little-endian `S + A` -/
   | abs64
-  /-- an arm64 or RISC-V fixup of a field inside the 32-bit little-endian instruction word at `P`, with the
-  target `S + A` -/
+  /-- an arm64 or RISC-V fixup of a field inside the 32-bit little-endian instruction word at `P`,
+  with the target `S + A` -/
   | word (k : Fixup)
 deriving DecidableEq, Repr, Inhabited
 

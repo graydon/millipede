@@ -1855,8 +1855,8 @@ theorem slot_step {varTypes : List Ty} {p t : Ty} (e : Exp [] (p :: varTypes) t)
     (.unpush hnn (ih.app (H.pushSlot A v hnn hb hbL (hfb.trans hf) henv
       (hfe.below H.sl.ok fun x _ hx => hlo x hx) hsb.1.1 hword hs H.notHalted hsb.1.2) k c))
 
-/-- An arm whose variable is a copy, at `shape.frameBytes + sz`, of the payload at `ls + po`, which lies inside
-the scrutinee's `sz` bytes at `ls ≤ shape.frameBytes`. -/
+/-- An arm whose variable is a copy, at `shape.frameBytes + sz`, of the payload at `ls + po`, which
+lies inside the scrutinee's `sz` bytes at `ls ≤ shape.frameBytes`. -/
 theorem copy_arm {varTypes : List Ty} {p t : Ty} (e : Exp [] (p :: varTypes) t) (ih : MSoundAt run e)
     {e₀ : Exp [] varTypes t} {tm : Tl} {d : Nat} {env : Env varTypes} {f₀ : Frame} {h₀ : Heap} {w : World}
     {shape : FrameShape} (H : MHyp run e₀ tm shape d env f₀ h₀ w) (A : ArmOk e₀ e tm shape.writable)
@@ -1885,8 +1885,8 @@ theorem copy_arm {varTypes : List Ty} {p t : Ty} (e : Exp [] (p :: varTypes) t) 
     (hfe.keep hr₂.keep) (by rw [hh₂]; exact hv) hs hbL
 
 /-- An arm whose variable is the payload at `ls + po`, inside the scrutinee's `sz` bytes at
-`ls ≤ shape.frameBytes`. The payload is loaded into the binder's frame slots when the binder is slot-resident, and
-otherwise copied to `shape.frameBytes + sz`. -/
+`ls ≤ shape.frameBytes`. The payload is loaded into the binder's frame slots when the binder is
+slot-resident, and otherwise copied to `shape.frameBytes + sz`. -/
 theorem arm_in {varTypes : List Ty} {p t : Ty} (e : Exp [] (p :: varTypes) t) (ih : MSoundAt run e)
     {e₀ : Exp [] varTypes t} {tm : Tl} {d : Nat} {env : Env varTypes} {f₀ : Frame} {h₀ : Heap} {w : World}
     {shape : FrameShape} (H : MHyp run e₀ tm shape d env f₀ h₀ w) (A : ArmOk e₀ e tm shape.writable)

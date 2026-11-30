@@ -33,17 +33,17 @@ The instructions behave as follows:
   executed, as in Flat. Every other instruction is free, which gives the passes into and out of Lin
   a resource factor of `1`.
 
-`step costModel D P oracle s` fetches the instruction at `(s.fn, s.pc)`. A missing function, a pc outside the
-code, a `ret` with an empty stack and a memory access outside the data region are stuck, and a
-state whose world has halted steps to itself.
+`step costModel D P oracle s` fetches the instruction at `(s.fn, s.pc)`. A missing function, a pc
+outside the code, a `ret` with an empty stack and a memory access outside the data region are stuck,
+and a state whose world has halted steps to itself.
 
-The stack depth `State.depth frameModel P s` counts one `frameModel.frame` per activation, the running one and every
-suspended one. `Prog.stackBytes frameModel P` is its static maximum over call paths, computed function by
-function, and `depth_le` proves that every state reached from `P.init` stays within it when calls
-go only to functions with a smaller index, so that there is no recursion. `Prog.Wf` is the
-well-formedness that `select` relies on. Every slot a function uses is below its declared frame,
-jump targets are inside the code, callees have smaller indices, argument counts fit the callee's
-frame, and returned words fit the caller's frame.
+The stack depth `State.depth frameModel P s` counts one `frameModel.frame` per activation, the
+running one and every suspended one. `Prog.stackBytes frameModel P` is its static maximum over call
+paths, computed function by function, and `depth_le` proves that every state reached from `P.init`
+stays within it when calls go only to functions with a smaller index, so that there is no recursion.
+`Prog.Wf` is the well-formedness that `select` relies on. Every slot a function uses is below its
+declared frame, jump targets are inside the code, callees have smaller indices, argument counts fit
+the callee's frame, and returned words fit the caller's frame.
 
 See doc/design/compiler.md.
 -/
@@ -207,8 +207,8 @@ def step (costModel : CostModel) (D : UInt64) (P : Prog) (oracle : Oracle) (s : 
       | none => none
       | some i => if i.memOk D P.mem s.frame then exec costModel D oracle fn i s else none
 
-/-- Lin as a `Sem` for cost model `costModel`, the data region at `D` and program `P`. Its events are the
-world's, and its clock is the sum of the ticks executed. -/
+/-- Lin as a `Sem` for cost model `costModel`, the data region at `D` and program `P`. Its events
+are the world's, and its clock is the sum of the ticks executed. -/
 abbrev sem (costModel : CostModel) (D : UInt64) (P : Prog) : Sem where
   State := State
   step oracle s := step costModel D P oracle s
@@ -291,8 +291,8 @@ def Prog.retLens (P : Prog) : Array Nat := (P.funs.map (·.ret.length)).toArray
 
 /-! ## Stack depth -/
 
-/-- The bytes of stack of one activation of function `f` under `frameModel`, which is `0` for a missing
-function. -/
+/-- The bytes of stack of one activation of function `f` under `frameModel`, which is `0` for a
+missing function. -/
 def Prog.frameBytes (frameModel : FrameModel) (P : Prog) (f : Nat) : Nat :=
   match P.funs[f]? with
   | some fn => frameModel.frame fn.frame

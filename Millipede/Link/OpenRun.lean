@@ -235,10 +235,10 @@ structure OpenHyp (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (A : Asm.Prog Mill
   the imports' stubs have none -/
   code : ∀ g', es.length ≤ g' → Sel.HasCode P g'
 
-/-- What every state of the open run gives a call of an import under oracle `oracle`: its stack with the
-import's stack is within the open bound, the bytes the import owns lie in the data region at `D`, as
-an import from a module of the same program owns that program's region, and a call in a running
-world meets the import's precondition. -/
+/-- What every state of the open run gives a call of an import under oracle `oracle`: its stack with
+the import's stack is within the open bound, the bytes the import owns lie in the data region at
+`D`, as an import from a module of the same program owns that program's region, and a call in a
+running world meets the import's precondition. -/
 def OInv (k c : Nat) (P : Lin.Prog) (es : List Export) (g : Nat) (D : UInt64) (oracle : Oracle)
     (s : Lin.State) : Prop :=
   odepth (Millipede.X64.frameModel.words k c) P (es.map (Export.imp k)) s ≤ openBound k c P es g ∧
@@ -248,7 +248,8 @@ def OInv (k c : Nat) (P : Lin.Prog) (es : List Export) (g : Nat) (D : UInt64) (o
   ∀ im args d, s.world.halted = false → impAt P (es.map (Export.imp k)) s = some (im, args, d) →
     im.pre oracle D (args.map (Flat.Operand.eval s.frame)) s.mem s.world
 
-/-- The machine's stack pointer is within the open bound of `g` below the top of the stack region. -/
+/-- The machine's stack pointer is within the open bound of `g` below the top of the stack region.
+-/
 def OSp (k c : Nat) (P : Lin.Prog) (es : List Export) (g lo N : Nat) (x : MState Regs) : Prop :=
   (Sel.wa lo N - x.regs.gpr .rsp).toNat ≤ openBound k c P es g
 

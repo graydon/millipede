@@ -8,8 +8,8 @@ public import Millipede.Core.Safe
 /-!
 # Library bodies, renaming and maps
 
-A library `FLib Δi fnSigs` holds each function's body typed against its own callee list and placed by a
-renaming, so a pass that reads or rewrites bodies works on a `BodyAt`, which is a body with its
+A library `FLib Δi fnSigs` holds each function's body typed against its own callee list and placed
+by a renaming, so a pass that reads or rewrites bodies works on a `BodyAt`, which is a body with its
 callee list and its renaming into the functions before it. `FLib.body L m` returns the body of the
 member `m`, or `none` when `m` is an import, whose body is in another module. `Exp.rename ρ` moves a
 term to a larger callee list, and its denotation, obligations and steps are those of the original
@@ -32,18 +32,18 @@ rest on them.
 
 namespace Millipede
 
-variable {Δi : List FSig}
+variable {importSigs : List FSig}
 
 /-! ## Renamings -/
 
-@[simp] theorem CostEnv.pull_get {fnSigs fnSigs' : List FSig} (C : CostEnv fnSigs') (fnRen : FRen fnSigs fnSigs') {s : FSig}
-    (m : FMem s fnSigs) : (C.pull fnRen).get m = C.get (fnRen.get m) := by
+@[simp] theorem CostEnv.pull_get {fnSigs fnSigs' : List FSig} (calleeCosts : CostEnv fnSigs') (fnRen : FRen fnSigs fnSigs') {s : FSig}
+    (m : FMem s fnSigs) : (calleeCosts.pull fnRen).get m = calleeCosts.get (fnRen.get m) := by
   induction m with
   | here => cases fnRen; rfl
   | there k ih => cases fnRen; exact ih _
 
-@[simp] theorem CostEnv.pull_weaken {s' : FSig} {fnSigs fnSigs' : List FSig} (c : Nat) (C : CostEnv fnSigs')
-    (fnRen : FRen fnSigs fnSigs') : (CostEnv.cons (s := s') c C).pull fnRen.weaken = C.pull fnRen := by
+@[simp] theorem CostEnv.pull_weaken {s' : FSig} {fnSigs fnSigs' : List FSig} (c : Nat) (calleeCosts : CostEnv fnSigs')
+    (fnRen : FRen fnSigs fnSigs') : (CostEnv.cons (s := s') c calleeCosts).pull fnRen.weaken = calleeCosts.pull fnRen := by
   induction fnRen with
   | nil => rfl
   | cons m fnRen ih => simp only [FRen.weaken, CostEnv.pull, CostEnv.get, ih]
@@ -53,17 +53,18 @@ def FRen.id : (fnSigs : List FSig) → FRen fnSigs fnSigs
   | [] => .nil
   | _ :: fnSigs => .cons .here (FRen.id fnSigs).weaken
 
-@[simp] theorem FEnv.pull_id {fnSigs : List FSig} (S : FEnv fnSigs) : S.pull (FRen.id fnSigs) = S := by
-  induction S with
+@[simp] theorem FEnv.pull_id {fnSigs : List FSig} (calleeSems : FEnv fnSigs) : calleeSems.pull (FRen.id fnSigs) = calleeSems := by
+  induction calleeSems with
   | nil => rfl
-  | cons f S ih => simp only [FRen.id, FEnv.pull, FEnv.get, FEnv.pull_weaken, ih]
+  | cons f calleeSems ih => simp only [FRen.id, FEnv.pull, FEnv.get, FEnv.pull_weaken, ih]
 
-@[simp] theorem CostEnv.pull_id {fnSigs : List FSig} (C : CostEnv fnSigs) : C.pull (FRen.id fnSigs) = C := by
-  induction C with
+@[simp] theorem CostEnv.pull_id {fnSigs : List FSig} (calleeCosts : CostEnv fnSigs) : calleeCosts.pull (FRen.id fnSigs) = calleeCosts := by
+  induction calleeCosts with
   | nil => rfl
-  | cons c C ih => simp only [FRen.id, CostEnv.pull, CostEnv.get, CostEnv.pull_weaken, ih]
+  | cons c calleeCosts ih => simp only [FRen.id, CostEnv.pull, CostEnv.get, CostEnv.pull_weaken, ih]
 
-/-- Moves a term to the callee list `fnSigs'` along `fnRen`. A body carried by `callB` is moved too. -/
+/-- Moves a term to the callee list `fnSigs'` along `fnRen`. A body carried by `callB` is moved too.
+-/
 def Exp.rename {fnSigs fnSigs' : List FSig} (fnRen : FRen fnSigs fnSigs') : {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t →
     Exp fnSigs' varTypes t
   | _, _, .atom a => .atom a
@@ -93,31 +94,31 @@ def Exp.rename {fnSigs fnSigs' : List FSig} (fnRen : FRen fnSigs fnSigs') : {var
 section
 variable {fnSigs fnSigs' : List FSig} (fnRen : FRen fnSigs fnSigs') (oracle : Oracle)
 
-theorem Exp.rename_denote (S : FEnv fnSigs') {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) :
-    ∀ (env : Env varTypes) (w : World), (e.rename fnRen).denote oracle S env w = e.denote oracle (S.pull fnRen) env w := by
+theorem Exp.rename_denote (calleeSems : FEnv fnSigs') {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) :
+    ∀ (env : Env varTypes) (w : World), (e.rename fnRen).denote oracle calleeSems env w = e.denote oracle (calleeSems.pull fnRen) env w := by
   induction e <;> intro env w <;> simp only [Exp.rename, Exp.denote, FEnv.pull_get, *]
 
-theorem Exp.rename_safe (S : FEnv fnSigs') {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) :
-    ∀ (env : Env varTypes) (w : World), (e.rename fnRen).safe oracle S env w ↔ e.safe oracle (S.pull fnRen) env w := by
+theorem Exp.rename_safe (calleeSems : FEnv fnSigs') {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) :
+    ∀ (env : Env varTypes) (w : World), (e.rename fnRen).safe oracle calleeSems env w ↔ e.safe oracle (calleeSems.pull fnRen) env w := by
   induction e <;> intro env w <;>
     simp only [Exp.rename, Exp.safe, Exp.rename_denote, FEnv.pull_get, *]
 
-theorem Exp.rename_exec (S : FEnv fnSigs') (costModel : CostModel) (C : CostEnv fnSigs') {varTypes : List Ty} {t : Ty}
+theorem Exp.rename_exec (calleeSems : FEnv fnSigs') (costModel : CostModel) (calleeCosts : CostEnv fnSigs') {varTypes : List Ty} {t : Ty}
     (e : Exp fnSigs varTypes t) : ∀ (hb : Hb) (env : Env varTypes) (w : World),
-      (e.rename fnRen).exec oracle S costModel C hb env w = e.exec oracle (S.pull fnRen) costModel (C.pull fnRen) hb env w := by
+      (e.rename fnRen).exec oracle calleeSems costModel calleeCosts hb env w = e.exec oracle (calleeSems.pull fnRen) costModel (calleeCosts.pull fnRen) hb env w := by
   induction e <;> intro hb env w <;>
     simp only [Exp.rename, Exp.exec, FEnv.pull_get, CostEnv.pull_get, *]
 
-theorem Exp.rename_cost (costModel : CostModel) (C : CostEnv fnSigs') {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) :
-    ∀ (hb : Hb), (e.rename fnRen).cost costModel C hb = e.cost costModel (C.pull fnRen) hb := by
+theorem Exp.rename_cost (costModel : CostModel) (calleeCosts : CostEnv fnSigs') {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) :
+    ∀ (hb : Hb), (e.rename fnRen).cost costModel calleeCosts hb = e.cost costModel (calleeCosts.pull fnRen) hb := by
   induction e <;> intro hb <;> simp only [Exp.rename, Exp.cost, CostEnv.pull_get, *]
 
 end
 
 /-! ## Bodies -/
 
-/-- A body of signature `s` with its own callee list `bodySigs` and the renaming that places it in `fnSigs`.
-This is data, which `FLib.body` returns. -/
+/-- A body of signature `s` with its own callee list `bodySigs` and the renaming that places it in
+`fnSigs`. This is data, which `FLib.body` returns. -/
 structure BodyAt (fnSigs : List FSig) (s : FSig) where
   /-- the callee list that the body is typed against -/
   bodySigs : List FSig
@@ -139,14 +140,14 @@ def BodyAt.sem (oracle : Oracle) {fnSigs : List FSig} {s : FSig} (B : BodyAt fnS
 def BodyAt.term {fnSigs : List FSig} {s : FSig} (B : BodyAt fnSigs s) : Exp fnSigs s.params s.ret := B.body.rename B.fnRen
 
 /-- The body of the member `m`, or `none` for an import. -/
-def FLib.body : {fnSigs : List FSig} → {s : FSig} → FLib Δi fnSigs → FMem s fnSigs → Option (BodyAt fnSigs s)
+def FLib.body : {fnSigs : List FSig} → {s : FSig} → FLib importSigs fnSigs → FMem s fnSigs → Option (BodyAt fnSigs s)
   | _, _, .nil, _ => none
   | _, _, .cons _ _ _ fnRen b, .here => some ⟨_, fnRen.weaken, b⟩
   | _, _, .cons L _ _ _ _, .there m => (L.body m).map BodyAt.weaken
 
-theorem FLib.body_sem (oracle : Oracle) {fnSigs : List FSig} {s : FSig} (L : FLib Δi fnSigs) (m : FMem s fnSigs)
-    (S : FEnv Δi) (B : BodyAt fnSigs s) (h : L.body m = some B) :
-    (L.sem oracle S).get m = B.sem oracle (L.sem oracle S) := by
+theorem FLib.body_sem (oracle : Oracle) {fnSigs : List FSig} {s : FSig} (L : FLib importSigs fnSigs) (m : FMem s fnSigs)
+    (calleeSems : FEnv importSigs) (B : BodyAt fnSigs s) (h : L.body m = some B) :
+    (L.sem oracle calleeSems).get m = B.sem oracle (L.sem oracle calleeSems) := by
   induction L with
   | nil => simp [FLib.body] at h
   | cons L n s' fnRen b ih =>
@@ -166,33 +167,33 @@ theorem FLib.body_sem (oracle : Oracle) {fnSigs : List FSig} {s : FSig} (L : FLi
 /-! ## Maps -/
 
 /-- Rewrites every body with `f`, which sees the library before the body. -/
-def FLib.map (f : ∀ {fnSigs : List FSig} {s : FSig}, FLib Δi fnSigs → BodyAt fnSigs s → BodyAt fnSigs s) :
-    {fnSigs : List FSig} → FLib Δi fnSigs → FLib Δi fnSigs
+def FLib.map (f : ∀ {fnSigs : List FSig} {s : FSig}, FLib importSigs fnSigs → BodyAt fnSigs s → BodyAt fnSigs s) :
+    {fnSigs : List FSig} → FLib importSigs fnSigs → FLib importSigs fnSigs
   | _, .nil => .nil
   | _, .cons L n s fnRen b => .cons (L.map f) n s (f L ⟨_, fnRen, b⟩).fnRen (f L ⟨_, fnRen, b⟩).body
 
 /-- A map that keeps each body's meaning under the meaning of the library before it keeps the
 meaning of the library. -/
-theorem FLib.map_sem (oracle : Oracle) (S : FEnv Δi)
-    (f : ∀ {fnSigs : List FSig} {s : FSig}, FLib Δi fnSigs → BodyAt fnSigs s → BodyAt fnSigs s)
-    (hf : ∀ {fnSigs : List FSig} {s : FSig} (L : FLib Δi fnSigs) (B : BodyAt fnSigs s),
-      (f L B).sem oracle (L.sem oracle S) = B.sem oracle (L.sem oracle S)) {fnSigs : List FSig} (L : FLib Δi fnSigs) :
-    (L.map f).sem oracle S = L.sem oracle S := by
+theorem FLib.map_sem (oracle : Oracle) (calleeSems : FEnv importSigs)
+    (f : ∀ {fnSigs : List FSig} {s : FSig}, FLib importSigs fnSigs → BodyAt fnSigs s → BodyAt fnSigs s)
+    (hf : ∀ {fnSigs : List FSig} {s : FSig} (L : FLib importSigs fnSigs) (B : BodyAt fnSigs s),
+      (f L B).sem oracle (L.sem oracle calleeSems) = B.sem oracle (L.sem oracle calleeSems)) {fnSigs : List FSig} (L : FLib importSigs fnSigs) :
+    (L.map f).sem oracle calleeSems = L.sem oracle calleeSems := by
   induction L with
   | nil => rfl
   | cons L n s fnRen b ih =>
     simp only [FLib.map, FLib.sem, ih]
-    exact congrArg (FEnv.cons · (L.sem oracle S)) (hf L ⟨_, fnRen, b⟩)
+    exact congrArg (FEnv.cons · (L.sem oracle calleeSems)) (hf L ⟨_, fnRen, b⟩)
 
 /-- Every body of the library meets its obligations when called with its precondition. -/
-def FLib.Safe (oracle : Oracle) (S : FEnv Δi) : {fnSigs : List FSig} → FLib Δi fnSigs → Prop
+def FLib.Safe (oracle : Oracle) (calleeSems : FEnv importSigs) : {fnSigs : List FSig} → FLib importSigs fnSigs → Prop
   | _, .nil => True
-  | _, .cons L _ s fnRen b => L.Safe oracle S ∧ ∀ env w, s.req env → b.safe oracle ((L.sem oracle S).pull fnRen) env w
+  | _, .cons L _ s fnRen b => L.Safe oracle calleeSems ∧ ∀ env w, s.req env → b.safe oracle ((L.sem oracle calleeSems).pull fnRen) env w
 
 /-- The obligations of a body of the library under the meaning of the library. -/
-theorem FLib.body_safe (oracle : Oracle) (S : FEnv Δi) {fnSigs : List FSig} {s : FSig} (L : FLib Δi fnSigs)
-    (hL : L.Safe oracle S) (m : FMem s fnSigs) (B : BodyAt fnSigs s) (h : L.body m = some B) :
-    ∀ env w, s.req env → B.body.safe oracle ((L.sem oracle S).pull B.fnRen) env w := by
+theorem FLib.body_safe (oracle : Oracle) (calleeSems : FEnv importSigs) {fnSigs : List FSig} {s : FSig} (L : FLib importSigs fnSigs)
+    (hL : L.Safe oracle calleeSems) (m : FMem s fnSigs) (B : BodyAt fnSigs s) (h : L.body m = some B) :
+    ∀ env w, s.req env → B.body.safe oracle ((L.sem oracle calleeSems).pull B.fnRen) env w := by
   induction L with
   | nil => simp [FLib.body] at h
   | cons L n s' fnRen b ih =>
@@ -209,32 +210,32 @@ theorem FLib.body_safe (oracle : Oracle) (S : FEnv Δi) {fnSigs : List FSig} {s 
 
 /-- A map that keeps each body's meaning and, under its precondition, its obligations keeps the
 safety of the library. -/
-theorem FLib.map_safe (oracle : Oracle) (S : FEnv Δi)
-    (f : ∀ {fnSigs : List FSig} {s : FSig}, FLib Δi fnSigs → BodyAt fnSigs s → BodyAt fnSigs s)
-    (hf : ∀ {fnSigs : List FSig} {s : FSig} (L : FLib Δi fnSigs) (B : BodyAt fnSigs s),
-      (f L B).sem oracle (L.sem oracle S) = B.sem oracle (L.sem oracle S))
-    (hs : ∀ {fnSigs : List FSig} {s : FSig} (L : FLib Δi fnSigs) (B : BodyAt fnSigs s), L.Safe oracle S →
-      (∀ env w, s.req env → B.body.safe oracle ((L.sem oracle S).pull B.fnRen) env w) →
-      ∀ env w, s.req env → (f L B).body.safe oracle ((L.sem oracle S).pull (f L B).fnRen) env w)
-    {fnSigs : List FSig} (L : FLib Δi fnSigs) (hL : L.Safe oracle S) : (L.map f).Safe oracle S := by
+theorem FLib.map_safe (oracle : Oracle) (calleeSems : FEnv importSigs)
+    (f : ∀ {fnSigs : List FSig} {s : FSig}, FLib importSigs fnSigs → BodyAt fnSigs s → BodyAt fnSigs s)
+    (hf : ∀ {fnSigs : List FSig} {s : FSig} (L : FLib importSigs fnSigs) (B : BodyAt fnSigs s),
+      (f L B).sem oracle (L.sem oracle calleeSems) = B.sem oracle (L.sem oracle calleeSems))
+    (hs : ∀ {fnSigs : List FSig} {s : FSig} (L : FLib importSigs fnSigs) (B : BodyAt fnSigs s), L.Safe oracle calleeSems →
+      (∀ env w, s.req env → B.body.safe oracle ((L.sem oracle calleeSems).pull B.fnRen) env w) →
+      ∀ env w, s.req env → (f L B).body.safe oracle ((L.sem oracle calleeSems).pull (f L B).fnRen) env w)
+    {fnSigs : List FSig} (L : FLib importSigs fnSigs) (hL : L.Safe oracle calleeSems) : (L.map f).Safe oracle calleeSems := by
   induction L with
   | nil => trivial
   | cons L n s fnRen b ih =>
     refine ⟨ih hL.1, ?_⟩
-    rw [FLib.map_sem oracle S f hf L]
+    rw [FLib.map_sem oracle calleeSems f hf L]
     exact hs L ⟨_, fnRen, b⟩ hL.1 hL.2
 
 /-! ## Costs -/
 
 /-- The static step bound of each body, under the bounds of the bodies before it. -/
-def FLib.cost (costModel : CostModel) : {fnSigs : List FSig} → FLib Δi fnSigs → CostEnv Δi → CostEnv fnSigs
+def FLib.cost (costModel : CostModel) : {fnSigs : List FSig} → FLib importSigs fnSigs → CostEnv importSigs → CostEnv fnSigs
   | _, .nil, C => C
   | _, .cons L _ _ fnRen b, C => .cons (b.cost costModel ((L.cost costModel C).pull fnRen) .copy) (L.cost costModel C)
 
 /-- A library member's bound is its body's static bound. -/
-theorem FLib.body_cost (costModel : CostModel) {fnSigs : List FSig} {s : FSig} (L : FLib Δi fnSigs) (m : FMem s fnSigs)
-    (C : CostEnv Δi) (B : BodyAt fnSigs s) (h : L.body m = some B) :
-    (L.cost costModel C).get m = B.body.cost costModel ((L.cost costModel C).pull B.fnRen) .copy := by
+theorem FLib.body_cost (costModel : CostModel) {fnSigs : List FSig} {s : FSig} (L : FLib importSigs fnSigs) (m : FMem s fnSigs)
+    (calleeCosts : CostEnv importSigs) (B : BodyAt fnSigs s) (h : L.body m = some B) :
+    (L.cost costModel calleeCosts).get m = B.body.cost costModel ((L.cost costModel calleeCosts).pull B.fnRen) .copy := by
   induction L with
   | nil => simp [FLib.body] at h
   | cons L n s' fnRen b ih =>

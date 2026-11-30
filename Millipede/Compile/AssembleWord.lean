@@ -76,11 +76,11 @@ def _root_.Millipede.Fixup.pcrel : Fixup → Bool
 variable (W : WordIsa)
 
 /-- Resolves a symbolic instruction placed at `a`. -/
-def WSI.resolve (ρ : Ref → Option UInt64) (a : UInt64) : WSI W.isa.Instr → Option W.isa.Instr
+def WSI.resolve (refAddr : Ref → Option UInt64) (a : UInt64) : WSI W.isa.Instr → Option W.isa.Instr
   | .op i => some i
   | .fix k i r =>
     if W.fixable k i then
-      (ρ r).bind fun t => (W.word i).bind fun w => (k.apply t a w).bind W.ofWord
+      (refAddr r).bind fun t => (W.word i).bind fun w => (k.apply t a w).bind W.ofWord
     else none
 
 /-- The symbolic layer of a word ISA, in which every instruction is 4 bytes. -/

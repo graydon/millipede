@@ -75,8 +75,8 @@ def writeByte {varTypes : List Ty} (b : UInt8) : Exp [] varTypes Ty.u64 :=
 
 /-- The harness step for a function `e` of `n` words, built in Core, also for functions whose
 parameters are quantities. The step hands back its state, since the pipeline updates the root in
-place and requires the step's tails to be the root. It reads the first byte of a case, and at the end of
-input calls `exit(0)`. Otherwise it reads the `n` arguments and the expected value, calls the
+place and requires the step's tails to be the root. It reads the first byte of a case, and at the
+end of input calls `exit(0)`. Otherwise it reads the `n` arguments and the expected value, calls the
 function, and writes `.` or `X`. The arguments come from standard input, so the Core passes cannot
 evaluate the call when the program is compiled. -/
 def wordHarness (name : String) (n : Nat) (e : Exp [] (List.replicate n Ty.u64) Ty.u64) :

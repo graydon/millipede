@@ -223,9 +223,9 @@ theorem slots_isFull_of_occs {T : Ty} {k : Nat} (a b : (Ty.slots T k).carrier)
 is on certified fields apart from the write's window. Its indices do not read the root, by the
 borrow checker's separation, and its cells stay full. -/
 theorem _root_.Millipede.Place.ok_of_slotsAway {t t' : Ty} (p : Place varTypes t) (env : Env varTypes)
-    (y : t.carrier) {π : List Sel} (hokp : p.ok env) :
+    (y : t.carrier) {path : List Sel} (hokp : p.ok env) :
     ∀ (q : Place varTypes t'), q.root = p.root → q.slotsAway p.setWin = true →
-      q.IdxAvoids p.root ⟨true, π⟩ → q.ok env → q.ok (p.set env y) := by
+      q.IdxAvoids p.root ⟨true, path⟩ → q.ok env → q.ok (p.set env y) := by
   have he : EqExcept p.root env (p.set env y) := fun m hm => (Place.get_set_ne p env y m hm).symm
   intro q
   induction q with

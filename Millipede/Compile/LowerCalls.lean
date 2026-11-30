@@ -301,9 +301,9 @@ def FrameShape.callee (shape : FrameShape) {ps : List Ty} {r : Ty} (body : Exp [
     frameBytes := ctxSize ps + r.size }
 
 /-- Entering a call passes the arguments, which puts the word parameters' words in slots and copies
-the other arguments into the callee's region at the watermark `shape.frameBytes`, and puts the callee's base
-pointer in `RX`. The callee, run in its frame from there in tail mode `tmc`, then has its
-hypotheses. -/
+the other arguments into the callee's region at the watermark `shape.frameBytes`, and puts the
+callee's base pointer in `RX`. The callee, run in its frame from there in tail mode `tmc`, then has
+its hypotheses. -/
 theorem call_entry {varTypes ps : List Ty} {r : Ty} (name : String) (body : Exp [] ps r) (args : Args varTypes ps)
     {d : Nat} {env : Env varTypes} {f : Frame}
     {h : Heap} {w : World} {tm : Tl} {shape : FrameShape}
@@ -354,11 +354,11 @@ theorem call_entry {varTypes ps : List Ty} {r : Ty} (name : String) (body : Exp 
           by rw [hvc]; exact List.not_mem_nil⟩⟩, by simp only [FrameShape.callee]; omega, Above.ownS (by omega) _⟩⟩
   simp only [f₂]; rw [Frame.set_ne _ _ (by simp only [RX, FR] at hx ⊢; omega)]; exact hr₁.keep x hx
 
-/-- A call passes the arguments and runs the callee in its region at the watermark `shape.frameBytes` in tail mode
-`tmc`, which leaves the result at the callee's destination `ctxSize ps` or as a word in a slot. It
-then returns the words `ret` to the caller's slots `dst…`. Back in the caller's frame, `BP` and the
-slots from `FR` on are as before the call except for the returned words, and nothing below the
-watermark has changed. Then `c₂` runs. -/
+/-- A call passes the arguments and runs the callee in its region at the watermark
+`shape.frameBytes` in tail mode `tmc`, which leaves the result at the callee's destination
+`ctxSize ps` or as a word in a slot. It then returns the words `ret` to the caller's slots `dst…`.
+Back in the caller's frame, `BP` and the slots from `FR` on are as before the call except for the
+returned words, and nothing below the watermark has changed. Then `c₂` runs. -/
 theorem call_sim {varTypes ps : List Ty} {r : Ty} (name : String) (body : Exp [] ps r) (args : Args varTypes ps)
     (ih : MSoundAt run body) {d : Nat} {env : Env varTypes} {f : Frame} {h : Heap} {w : World}
     {tm : Tl} {shape : FrameShape} (H : MHyp run (.callB name body args) tm shape d env f h w)

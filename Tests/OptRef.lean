@@ -8,12 +8,12 @@ meta import Millipede
 /-!
 # Tests for inlining calls with one `&mut` argument
 
-`inline` replaces a call whose arguments are one `&mut` place and owned atoms by a mutable borrow
-of the place, whose body is the callee's body with its parameters substituted. The step of the program
+`inline` replaces a call whose arguments are one `&mut` place and owned atoms by a mutable borrow of
+the place, whose body is the callee's body with its parameters substituted. The step of the program
 below is a call of the step function, which borrows the root, and the step function's body calls
-`bump`. After the passes the step has no call with references and two borrows, and the program compiles on x64 and arm64 with the passes on and no fallback, so the
-borrow's body and its tail constructor lower. A call whose owned argument is the root of the
-borrowed place stays a call.
+`bump`. After the passes the step has no call with references and two borrows, and the program
+compiles on x64 and arm64 with the passes on and no fallback, so the borrow's body and its tail
+constructor lower. A call whose owned argument is the root of the borrowed place stays a call.
 -/
 
 namespace Millipede.Tests.OptRef

@@ -164,15 +164,15 @@ def failing (r : Runner) : List String :=
       linRes oracle0 useDiv (.cons 3 (.cons 20 .nil)) 5000),
     ("useDiv 0", r.run oracle0 useDiv (.cons 0 (.cons 20 .nil)) 10000 ==
       linRes oracle0 useDiv (.cons 0 (.cons 20 .nil)) 5000),
-    ("twoWrites", r.run ωc twoWrites .nil 5000 == linRes ωc twoWrites .nil 2000),
-    ("exitLoop", r.run ωc exitLoop .nil 30000 == linRes ωc exitLoop .nil 10000),
-    ("hello", r.events ωc hello 2000 == some (hello.events ωc 5)),
+    ("twoWrites", r.run histOracle twoWrites .nil 5000 == linRes histOracle twoWrites .nil 2000),
+    ("exitLoop", r.run histOracle exitLoop .nil 30000 == linRes histOracle exitLoop .nil 10000),
+    ("hello", r.events histOracle hello 2000 == some (hello.events histOracle 5)),
     ("hello oracle0", r.events oracle0 hello 2000 == some (helloEvents oracle0)),
-    ("counter", r.events ωc counter 30000 == some (counter.events ωc 10)),
-    ("resProg", r.events ωc resProg 60000 == some (resProg.events ωc 10)),
-    ("callProg", r.events ωc callProg 60000 == some (callProg.events ωc 10)),
+    ("counter", r.events histOracle counter 30000 == some (counter.events histOracle 10)),
+    ("resProg", r.events histOracle resProg 60000 == some (resProg.events histOracle 10)),
+    ("callProg", r.events histOracle callProg 60000 == some (callProg.events histOracle 10)),
     -- A short run sees a prefix of the source trace.
-    ("counter prefix", (r.events ωc counter 300).map (·.isPrefixOf (counter.events ωc 10)) ==
+    ("counter prefix", (r.events histOracle counter 300).map (·.isPrefixOf (counter.events histOracle 10)) ==
       some true)]
   checks.filterMap fun (n, b) => if b then none else some n
 

@@ -9,8 +9,8 @@ public import Millipede.Target.SelCode
 # Frame-local cases proved over an ISA's operations
 
 An ISA's selected code for the frame-local Lin instructions is built from a few operations on
-locations, where location `x < (C.k + C.c)` of the running frame is the machine register `preg x` and
-every other location is its frame slot. `Ops` names these operations, which use the scratch
+locations, where location `x < (C.k + C.c)` of the running frame is the machine register `preg x`
+and every other location is its frame slot. `Ops` names these operations, which use the scratch
 registers `r0` and `r1`:
 
 * `ld r o` puts operand `o` into register `r`, by a copy or by nothing for a register location.
@@ -155,7 +155,7 @@ end Ops
 convention `C`. -/
 structure Ops.Laws (O : Ops A) (abi : Abi A.isa) (C : Conv A) (D : Selector A)
     (cnt : Lin.Prog → Lin.Fn → Lin.Instr → Nat) : Prop where
-  resolve_op : ∀ ρ a i, A.resolve ρ a (O.op i) = some i
+  resolve_op : ∀ refAddr a i, A.resolve refAddr a (O.op i) = some i
   sel_mov : ∀ P i pc fn x o, D.instr P i pc fn (.mov x o) = .ok ((O.movIs (C.k + C.c) x o).map O.op, [])
   sel_bin : ∀ P i pc fn op x a b, D.instr P i pc fn (.bin op x a b) =
     .ok ((O.binIs (C.k + C.c) op x a b).map O.op, [])
@@ -243,9 +243,9 @@ structure Ops.Laws (O : Ops A) (abi : Abi A.isa) (C : Conv A) (D : Selector A)
       A.isa.sp t'.regs = A.isa.sp t.regs ∧ O.get t'.regs (O.preg x) = O.get t.regs r ∧
       ∀ r', r' ≠ O.preg x → O.get t'.regs r' = O.get t.regs r'
   bin_add : O.binRes .add O.r0 = O.r0
-  run_sym : ∀ {oracle} {ρ : Asm.Ref → Option UInt64} {p Dd : UInt64} {ds : String} {r : O.Reg}
-      {xs ys is : List A.isa.Instr}, O.ldOk r → ρ (.sym ds) = some Dd →
-    Asm.resolveAt A ρ p (xs.map O.op ++ O.symA r ds ++ ys.map O.op) = some is →
+  run_sym : ∀ {oracle} {refAddr : Asm.Ref → Option UInt64} {p Dd : UInt64} {ds : String} {r : O.Reg}
+      {xs ys is : List A.isa.Instr}, O.ldOk r → refAddr (.sym ds) = some Dd →
+    Asm.resolveAt A refAddr p (xs.map O.op ++ O.symA r ds ++ ys.map O.op) = some is →
     ∃ pre, is = xs ++ pre ++ ys ∧ pre.length = O.symLen ∧ (∀ i ∈ pre, StraightC C abi oracle i) ∧
       ∀ (cx : List UInt8) (t : MState A.isa.Regs), Asm.encodeAll A.isa xs = some cx →
         A.isa.pc t.regs = p + UInt64.ofNat cx.length → t.world.halted = false → O.Ok t →
@@ -368,9 +368,9 @@ theorem Laws.ldOk_dst (hO : O.Laws abi C D cnt) (x : Nat) : O.ldOk (O.dst (C.k +
   · exact hO.ld_preg x ‹_›
   · exact hO.ld0
 
-theorem Laws.resolveAt_op (hO : O.Laws abi C D cnt) {ρ : Asm.Ref → Option UInt64} :
-    ∀ (is : List A.isa.Instr) (a : UInt64), Asm.resolveAt A ρ a (is.map O.op) = some is :=
-  resolveAt_map (hO.resolve_op ρ)
+theorem Laws.resolveAt_op (hO : O.Laws abi C D cnt) {refAddr : Asm.Ref → Option UInt64} :
+    ∀ (is : List A.isa.Instr) (a : UInt64), Asm.resolveAt A refAddr a (is.map O.op) = some is :=
+  resolveAt_map (hO.resolve_op refAddr)
 
 /-- Straight-line code ends where its encoding does. -/
 theorem runIs_pc {oracle : Oracle} : ∀ {is : List A.isa.Instr} {code : List UInt8}

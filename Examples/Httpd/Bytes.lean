@@ -409,11 +409,11 @@ slice it is given, so the static cost of a call of `scan` is that of a search of
 whatever the bounds `lo` and `hi`. `scan.costWithin` bounds the steps of a run of `scan` by the
 static cost of the same term with its loop's count `hi - lo + 2`, for every cost model, and
 `scan.costFirst` by the count `r - lo + 2`, where `r` is the index the search returns, which is
-`scan`'s cost contract. `scanAt costModel m` is the static cost of a search whose loop runs `m` times, and
-`scanOv costModel m` is the cost summary that charges each search `scanAt costModel m`, so a caller's bound charges
-its searches without reading `scan`'s term. Under `X64.costModel` a search whose loop runs `m` times
-costs 211 steps and 1572 for each run, and a comparison of `M` bytes costs 165 steps and 1435 for
-each byte, which the server's cost proofs cite as numbers.
+`scan`'s cost contract. `scanAt costModel m` is the static cost of a search whose loop runs `m`
+times, and `scanOv costModel m` is the cost summary that charges each search `scanAt costModel m`,
+so a caller's bound charges its searches without reading `scan`'s term. Under `X64.costModel` a
+search whose loop runs `m` times costs 211 steps and 1572 for each run, and a comparison of `M`
+bytes costs 165 steps and 1435 for each byte, which the server's cost proofs cite as numbers.
 -/
 
 /-- `scan` searches at most the bytes from `lo` to `hi`: a run takes at most the steps that the
@@ -566,7 +566,8 @@ theorem eqAt_mentions (N : Nat) (hN : N < 2 ^ 32) (M : Nat) (hM : M < 2 ^ 32) :
 theorem scan_cost (N : Nat) (hN : N < 2 ^ 32) (costModel : CostModel) :
     (scan.exp N hN).cost costModel .nil .copy = scanAt costModel N := (rfl)
 
-/-- Under `X64.costModel` a search whose loop runs `m` times costs 211 steps and 1572 for each run. -/
+/-- Under `X64.costModel` a search whose loop runs `m` times costs 211 steps and 1572 for each run.
+-/
 theorem scanAt_x64 (m : Nat) : scanAt X64.costModel m = 211 + 1572 * m := by
   have h0 : scanAt X64.costModel 0 = 211 := by decide
   have h1 : scanAt X64.costModel 1 = 1783 := by decide
@@ -587,8 +588,8 @@ theorem eqAtAt_lin (costModel : CostModel) (m : Nat) : eqAtAt costModel m + m * 
   simp only [Exp.withCount, Exp.cost, Nat.zero_mul, Nat.one_mul, Nat.add_zero, Nat.mul_add]
   omega
 
-/-- Under `X64.costModel` a comparison of `M` bytes has the static cost of 165 steps and 1435 for each
-byte. -/
+/-- Under `X64.costModel` a comparison of `M` bytes has the static cost of 165 steps and 1435 for
+each byte. -/
 theorem eqAt_cost_x64 (N : Nat) (hN : N < 2 ^ 32) (M : Nat) (hM : M < 2 ^ 32) :
     (eqAt.exp N hN M hM).cost X64.costModel .nil .copy = 165 + 1435 * M := by
   have h0 : eqAtAt X64.costModel 0 = 165 := by decide

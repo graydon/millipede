@@ -112,8 +112,8 @@ example : Entry := mp_entry% "axed" "" axed
 /-! ## Target names: one spelling, unknown names refused
 
 `#mp_compile p "out" "T"`, `mpc --target T` and `MP_TARGET=T` all take a target's full name,
-`x64-linux`, `arm64-linux`, `x64-windows`, `arm64-macos` or `rv64-linux`, and refuse any other name before
-writing a file. -/
+`x64-linux`, `arm64-linux`, `x64-windows`, `arm64-macos` or `rv64-linux`, and refuse any other name
+before writing a file. -/
 
 /-- error: unknown target 'arm65' (known: x64-linux, arm64-linux, x64-windows, arm64-macos, rv64-linux) -/
 #guard_msgs in

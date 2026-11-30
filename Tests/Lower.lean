@@ -40,7 +40,7 @@ abbrev v3 {t s s' s'' : Ty} {varTypes : List Ty} : Atom (s'' :: s' :: s :: t :: 
   .var (.there (.there (.there .here)))
 
 /-- An oracle whose answer depends on the history: 5 plus the number of earlier events. -/
-def ωc : Oracle := ⟨fun h _ => ⟨UInt64.ofNat h.length + 5, []⟩⟩
+def histOracle : Oracle := ⟨fun h _ => ⟨UInt64.ofNat h.length + 5, []⟩⟩
 
 /-- A cost model with distinct constants, so a misplaced tick changes the clock. -/
 def costModel2 : CostModel := ⟨1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, .std⟩
@@ -166,8 +166,8 @@ def twoWrites : Exp [] [] .u64 :=
     (.let_ (.ext .write (.word v0 (.bufIn (.const [120]) .nil)))
       (bin .add v1 v0))
 
-#guard agree costModel2 ωc twoWrites .nil 500
-#guard (memRun costModel2 ωc twoWrites .nil 500).2.1 =
+#guard agree costModel2 histOracle twoWrites .nil 500
+#guard (memRun costModel2 histOracle twoWrites .nil 500).2.1 =
     [⟨"write", [1], [hiBytes], 5, []⟩, ⟨"write", [5], [[120]], 6, []⟩]
 
 /-- `exit` inside a loop, in the surface syntax
@@ -179,11 +179,11 @@ def exitLoop : Exp [] [] .u64 :=
       (.let_ (.ite v0 (.ext .exit (.word (.lit 7) .nil)) (.atom (.lit 0)))
         (.let_ (bin .add v0 (.var (.there (.there (.there (.there .here)))))) (bin .add v0 v3))))
 
-#guard (memRun costModel2 ωc exitLoop .nil 3000).2.1 = (exitLoop.denote ωc .nil .nil World.init).2.events
-#guard (memRun costModel2 ωc exitLoop .nil 3000).2.1 = [⟨"exit", [7], [], 0, []⟩]
-#guard (memRun costModel2 ωc exitLoop .nil 3000).2.2 ≤ (exitLoop.exec ωc .nil costModel2 .nil .copy .nil World.init).steps
+#guard (memRun costModel2 histOracle exitLoop .nil 3000).2.1 = (exitLoop.denote histOracle .nil .nil World.init).2.events
+#guard (memRun costModel2 histOracle exitLoop .nil 3000).2.1 = [⟨"exit", [7], [], 0, []⟩]
+#guard (memRun costModel2 histOracle exitLoop .nil 3000).2.2 ≤ (exitLoop.exec histOracle .nil costModel2 .nil .copy .nil World.init).steps
 /- The Flat run does strictly less work than `exec`, which keeps going after `exit`. -/
-#guard (memRun costModel2 ωc exitLoop .nil 3000).2.2 < (exitLoop.exec ωc .nil costModel2 .nil .copy .nil World.init).steps
+#guard (memRun costModel2 histOracle exitLoop .nil 3000).2.2 < (exitLoop.exec histOracle .nil costModel2 .nil .copy .nil World.init).steps
 
 /-! ## Programs (reactors) -/
 
@@ -191,7 +191,7 @@ def exitLoop : Exp [] [] .u64 :=
 def progEvents (costModel : CostModel) (oracle : Oracle) (p : Program) (fuel : Nat) : List Event :=
   (nextN costModel 0 oracle fuel (lowerProg p).init).world.events
 
-example : progEvents costModel2 ωc hello 40 = hello.events ωc 5 := by decide +kernel
+example : progEvents costModel2 histOracle hello 40 = hello.events histOracle 5 := by decide +kernel
 example : progEvents costModel1 oracle0 hello 40 = helloEvents oracle0 := by decide +kernel
 
 /-- A counter: each step writes `"t"` to fd `s`, and exits with code `s` once `s = 3`. -/
@@ -203,10 +203,10 @@ def counter : Program where
       (.let_ (bin .eq v1 (.lit 3))
         (.ite v0 (.let_ (.ext .exit (.word v2 .nil)) (.atom v0)) (bin .add v2 (.lit 1))))
 
-example : progEvents costModel2 ωc counter 600 = counter.events ωc 10 := by decide +kernel
-example : (progEvents costModel2 ωc counter 600).length = 5 := by decide +kernel
+example : progEvents costModel2 histOracle counter 600 = counter.events histOracle 10 := by decide +kernel
+example : (progEvents costModel2 histOracle counter 600).length = 5 := by decide +kernel
 /-- A partial run sees a prefix of the source trace. -/
-example : progEvents costModel2 ωc counter 80 = counter.events ωc 1 := by decide +kernel
+example : progEvents costModel2 histOracle counter 80 = counter.events histOracle 1 := by decide +kernel
 
 /-- A reactor whose state is a two-word `Result` carried across steps. -/
 def resProg : Program where
@@ -219,8 +219,8 @@ def resProg : Program where
         (.let_ (bin .ult v1 (.lit 2))
           (.ite v0 (.let_ (bin .add v2 (.lit 1)) (.ok v0)) (.err v2))))
 
-example : progEvents costModel2 ωc resProg 700 = resProg.events ωc 10 := by decide +kernel
-example : (progEvents costModel2 ωc resProg 700).length = 4 := by decide +kernel
+example : progEvents costModel2 histOracle resProg 700 = resProg.events histOracle 10 := by decide +kernel
+example : (progEvents costModel2 histOracle resProg 700).length = 4 := by decide +kernel
 
 /-! ## `lower` refuses loop bounds that do not fit a word -/
 
@@ -443,7 +443,7 @@ def ptProg : Program where
         (.assign (.field (.var (.there (.there .here))) Pt.lx) v0 (.atom v2)))
 
 example : ptProg.wf = true := by decide
-theorem ptProg_run (oracle : Oracle) : (ptProg.run oracle 3).1 = (⟨3, 10⟩ : Pt) := rfl
+theorem ptProg_run (oracle : Oracle) : (ptProg.run oracle 3).root = (⟨3, 10⟩ : Pt) := rfl
 /-- The memory is one 16-byte root, with no second copy, and the step's own memory above it. -/
 example : ptProg.memBytes = 16 + 24 := by decide
 
@@ -454,10 +454,10 @@ def rootAfter (costModel : CostModel) (oracle : Oracle) (p : Program) (fuel : Na
 example : (lower ptProg).toBool = true := by decide +kernel
 /-- After 180 transitions the lowered program has done three steps, and the root's bytes are
 those of the source root. -/
-example : rootAfter costModel2 oracle0 ptProg 180 = Data.encodeBytes (ptProg.run oracle0 3).1 := by decide +kernel
-example : rootAfter costModel2 oracle0 bumpProg 230 = Data.encodeBytes (bumpProg.run oracle0 2).1 := by decide +kernel
+example : rootAfter costModel2 oracle0 ptProg 180 = Data.encodeBytes (ptProg.run oracle0 3).root := by decide +kernel
+example : rootAfter costModel2 oracle0 bumpProg 230 = Data.encodeBytes (bumpProg.run oracle0 2).root := by decide +kernel
 /-- The root differs from the root after two steps. -/
-example : rootAfter costModel2 oracle0 ptProg 180 ≠ Data.encodeBytes (ptProg.run oracle0 2).1 := by decide +kernel
+example : rootAfter costModel2 oracle0 ptProg 180 ≠ Data.encodeBytes (ptProg.run oracle0 2).root := by decide +kernel
 /-- A step that does not hand back its root in place writes its result to a temporary above the
 root, which is then copied over the root. -/
 def ptFresh : Program where
@@ -471,10 +471,10 @@ example : (lower ptFresh).toBool = true := by decide +kernel
 example : ptFresh.stepTmp = 16 := by decide
 /-- Each step swaps the fields and increments one, reading the old root while it builds the new
 one. -/
-example : rootAfter costModel2 oracle0 ptFresh 300 = Data.encodeBytes (ptFresh.run oracle0 3).1 := by decide +kernel
-example : (ptFresh.run oracle0 3).1 = (⟨12, 1⟩ : Pt) := rfl
+example : rootAfter costModel2 oracle0 ptFresh 300 = Data.encodeBytes (ptFresh.run oracle0 3).root := by decide +kernel
+example : (ptFresh.run oracle0 3).root = (⟨12, 1⟩ : Pt) := rfl
 /-- The root differs from the root after two steps. -/
-example : rootAfter costModel2 oracle0 ptFresh 300 ≠ Data.encodeBytes (ptFresh.run oracle0 2).1 := by decide +kernel
+example : rootAfter costModel2 oracle0 ptFresh 300 ≠ Data.encodeBytes (ptFresh.run oracle0 2).root := by decide +kernel
 
 /-! ## The memory refinement for one program
 

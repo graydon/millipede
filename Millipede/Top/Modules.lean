@@ -147,11 +147,11 @@ def split (modOf : String → String) (top prog : String) (info : Info) (form : 
     let loc : Std.HashMap Nat Nat :=
       ((ext.zipIdx).foldl (fun h (g, k) => h.insert g k) {} : Std.HashMap Nat Nat) |>
         fun h => (mine.zipIdx).foldl (fun h (g, k) => h.insert g (base + k)) h
-    let π := fun g => loc.getD g 0
-    let own := mine.map fun i => { fs[i]! with body := fs[i]!.body.mapCalls π }
+    let renumbering := fun g => loc.getD g 0
+    let own := mine.map fun i => { fs[i]! with body := fs[i]!.body.mapCalls renumbering }
     let deps := ext.foldl (fun acc g => let d := modAt g; if acc.contains d then acc else acc ++ [d]) []
     out := out.push { prog, name := m, fns := own, imports := ext.map nameAt, deps,
-                      top := if m == top then some (l.tab.main.mapCalls π, l.tab.frame, topForm) else none,
+                      top := if m == top then some (l.tab.main.mapCalls renumbering, l.tab.frame, topForm) else none,
                       info := if m == top then some info else none }
   return out.toList
 
@@ -344,8 +344,8 @@ theorem Entry.optimized_eq (e : Entry) (t : Target) (h : e.lib = none) :
 gives it. -/
 def Entry.lowered (e : Entry) (t : Target) : Except String Compile.Lowered := (e.optimized t).2
 
-/-- The arguments that pass the variables of the context `ps`, in order, into a context `varTypes` that
-holds them where `f` says. -/
+/-- The arguments that pass the variables of the context `ps`, in order, into a context `varTypes`
+that holds them where `f` says. -/
 def varArgs (varTypes : List Ty) : (ps : List Ty) → (∀ {t : Ty}, Mem t ps → Mem t varTypes) → Args varTypes ps
   | [], _ => .nil
   | _ :: ps, f => .cons (.var (f .here)) (varArgs varTypes ps fun m => f (.there m))

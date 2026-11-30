@@ -109,8 +109,8 @@ abbrev osem (costModel : CostModel) (D : UInt64) (P : Lin.Prog) (I : ImpMap) : S
   events s := s.world.events
   clock s := s.clock
 
-/-- The open call of function `g` of `P` with the imports `I` from frame `f`, heap `h` and world `w` ends with outcome `o` after ticks worth `clk`, as
-`LinReturns` says of a Lin call. -/
+/-- The open call of function `g` of `P` with the imports `I` from frame `f`, heap `h` and world `w`
+ends with outcome `o` after ticks worth `clk`, as `LinReturns` says of a Lin call. -/
 def OReturns (costModel : CostModel) (D : UInt64) (P : Lin.Prog) (I : ImpMap) (oracle : Oracle) (g : Nat)
     (f : Frame) (h : Heap) (w : World) (o : Outcome) (clk : Nat) : Prop :=
   ∃ n s, (osem costModel D P I).run oracle (linEntry g f h w) n = some s ∧ s.clock = clk ∧ s.mem = o.bytes ∧

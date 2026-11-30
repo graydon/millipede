@@ -112,9 +112,10 @@ def postCallees (gs : Array Syntax) : TacticM (Array PostCallee) := do
     out := out.push { name := g, post := postC, arity := arity, eff := eff, oracle := oracle }
   return out
 
-/-- The calls of the callee `c` in `t`, each with the arguments of `c.post` before its premise.
-For a pure callee the call is `g a…`; for an effectful one it is `(g oracle a…).run w`, whose `post`
-takes `oracle w a…`, after the variables of a generic callee. The calls `e` with `skip e` are left out. -/
+/-- The calls of the callee `c` in `t`, each with the arguments of `c.post` before its premise. For
+a pure callee the call is `g a…`; for an effectful one it is `(g oracle a…).run w`, whose `post`
+takes `oracle w a…`, after the variables of a generic callee. The calls `e` with `skip e` are left
+out. -/
 def postCalls (c : PostCallee) (t : Expr) (skip : Expr → Bool := fun _ => false) :
     MetaM (Array (Expr × Array Expr)) := do
   let mut out := #[]
@@ -146,10 +147,10 @@ def closedPremise (R : Expr) : TacticM (Option Expr) := do
   return none
 
 /-- `mp_inst_posts [g, …]` adds a callee's contract at each call. For every call `g a…` of a pure
-`g`, or `(g oracle a…).run w` of an effectful one, in the goal or its hypotheses, it adds `g.post a…`
-as a hypothesis, with its `requires` discharged when it is closed (`closedPremise`). `grind` alone
-instantiates `g.post` only through the pattern of its conclusion, so a closed premise that it
-cannot see would keep it from using the contract. `mp_inst_posts keep [g, …]` leaves every
+`g`, or `(g oracle a…).run w` of an effectful one, in the goal or its hypotheses, it adds
+`g.post a…` as a hypothesis, with its `requires` discharged when it is closed (`closedPremise`).
+`grind` alone instantiates `g.post` only through the pattern of its conclusion, so a closed premise
+that it cannot see would keep it from using the contract. `mp_inst_posts keep [g, …]` leaves every
 premise in place, for a later tactic to discharge. -/
 elab "mp_inst_posts " keep:(&"keep ")? "[" gs:ident,* "]" : tactic => withMainContext do
   for c in ← postCallees gs.getElems do
@@ -188,13 +189,13 @@ partial def tupleOf (ty : Expr) (ls : Array Expr) (fuel : Nat := 8) : MetaM (Exp
   return (← mkAppM ``Prod.mk #[a, b], ls)
 
 /-- The statement that the goal `g` follows from the contracts of its calls of the callees `cs`,
-with each call's value replaced by variables: `∀ varTypes₀ x₁ h₁ … xₙ hₙ varTypes₁, t`. Here `xᵢ` are the
-components of the value of the `i`-th call, inner calls first, `hᵢ : Rᵢ → Qᵢ` is its contract at
-the variables of the calls before it, `varTypes₀` is the context of `g` that mentions no call and `varTypes₁`
-the hypotheses that do. It comes with the arguments that give back `g`, which are the context,
-the components of the calls' values and their contracts `g.post a…`, and with the size of `varTypes₀`
-and the number of components of each call. It is `none` when `g` has no such call, a variable
-whose type mentions one, or a `let` variable. -/
+with each call's value replaced by variables: `∀ varTypes₀ x₁ h₁ … xₙ hₙ varTypes₁, t`. Here `xᵢ`
+are the components of the value of the `i`-th call, inner calls first, `hᵢ : Rᵢ → Qᵢ` is its
+contract at the variables of the calls before it, `varTypes₀` is the context of `g` that mentions no
+call and `varTypes₁` the hypotheses that do. It comes with the arguments that give back `g`, which
+are the context, the components of the calls' values and their contracts `g.post a…`, and with the
+size of `varTypes₀` and the number of components of each call. It is `none` when `g` has no such
+call, a variable whose type mentions one, or a `let` variable. -/
 def postStatement (g : MVarId) (cs : Array PostCallee) :
     MetaM (Option (Expr × Array Expr × Nat × Array Nat)) := g.withContext do
   let decls := (← getLCtx).foldl (init := #[]) fun acc d =>

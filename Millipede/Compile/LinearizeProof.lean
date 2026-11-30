@@ -9,9 +9,10 @@ public import Millipede.Top.Statement
 # Correctness of `linearize`
 
 This module proves that `linearize` is a forward simulation from Flat to Lin with factor 1. For
-every cost model `costModel`, oracle `oracle` and Flat program `fp`, `linearize_sim fp M oracle costModel` relates `fp.init`
-to `(linearize fp M).init`. Related states have equal frames, memories, worlds and clocks, so the
-traces agree at every matched point and Lin takes exactly Flat's ticks.
+every cost model `costModel`, oracle `oracle` and Flat program `fp`,
+`linearize_sim fp M oracle costModel` relates `fp.init` to `(linearize fp M).init`. Related states
+have equal frames, memories, worlds and clocks, so the traces agree at every matched point and Lin
+takes exactly Flat's ticks.
 
 The matching relation is built from four predicates. `CodeAt P f pc is` says that function `f` of
 `P` exists and its code has `is` at position `pc`. `Compiled P f pc s` says that the code of `s`
@@ -27,15 +28,15 @@ entering a `while`, are matched by zero Lin steps, and the measure `measure s`, 
 current statement plus the pending `seq` statements, then strictly decreases. Every other Flat
 step is matched by one Lin instruction, possibly preceded by jumps.
 
-Lin's `load` and `store` are stuck outside a program's data region, while Flat's are not. The
-step lemma `sim_step` therefore asks that the Flat state's access lie in the region, and
-`linSimI P oracle costModel Inv` is the simulation along Flat states satisfying an invariant `Inv` that is
-closed under steps and implies it. `linearize_sim` instantiates `Inv` with reachability.
+Lin's `load` and `store` are stuck outside a program's data region, while Flat's are not. The step
+lemma `sim_step` therefore asks that the Flat state's access lie in the region, and
+`linSimI P oracle costModel Inv` is the simulation along Flat states satisfying an invariant `Inv`
+that is closed under steps and implies it. `linearize_sim` instantiates `Inv` with reachability.
 
 The module also proves that linearized programs have no recursion, that they are well formed when
 every slot, jump target, argument count and result range of the Flat program fits the declared
-frames, and that the static Lin stack bound is exactly `frameModel.frame fp.frame` plus the Flat call
-measure.
+frames, and that the static Lin stack bound is exactly `frameModel.frame fp.frame` plus the Flat
+call measure.
 
 See doc/design/compiler.md.
 -/
@@ -646,16 +647,16 @@ The lowering `lower` keeps every Core value in byte memory at addresses
 image `linearize fp M` has that data region, so Lin's `load` and `store` outside `[D, D + M)` are
 stuck, which lets `select` keep Lin's memory in a machine region of exactly `M` bytes.
 
-`InBounds costModel D oracle fp M` states that every Flat state reachable from `fp.init` accesses memory only in
-`[D, D + M)`. Under it, `linearize_sim` is the simulation from Flat to Lin with the data region. The
-decidable check `withinB` decides `Flat.Stmt.Within`, so that the lowering can prove its code stays
-within its frames and its linearization is therefore well formed.
+`InBounds costModel D oracle fp M` states that every Flat state reachable from `fp.init` accesses
+memory only in `[D, D + M)`. Under it, `linearize_sim` is the simulation from Flat to Lin with the
+data region. The decidable check `withinB` decides `Flat.Stmt.Within`, so that the lowering can
+prove its code stays within its frames and its linearization is therefore well formed.
 -/
 
 /-! ## The bounds hypothesis -/
 
-/-- Every Flat state reachable from `fp.init` under `costModel`, `D` and `oracle` makes its memory access, if
-any, inside `[D, D + M)`. -/
+/-- Every Flat state reachable from `fp.init` under `costModel`, `D` and `oracle` makes its memory
+access, if any, inside `[D, D + M)`. -/
 def InBounds (costModel : CostModel) (D : UInt64) (oracle : Oracle) (fp : Flat.Prog) (M : Nat) : Prop :=
   ∀ s, Flat.Reach costModel D oracle fp.init s → MemIn D M s
 

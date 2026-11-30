@@ -10,23 +10,23 @@ meta import Tests.Host
 /-!
 # arm64 frames beyond the 12-bit offsets
 
-These tests build Lin programs directly, since deep `let` chains make `lower` slow at 100,000
-slots. The first program is built in the form the allocator produces, with the parameter in the
-argument location of `x0`, so that its frames keep their size. In it `main` and its callee `f`
-both have `F` locations. `main` calls `f 41` into its location `F - 2`, and `f` jumps to the next
-position, which ends a translation block with `sp` at its lowest, computes `x + 1` into its
-location `F - 1` and returns it. `main` then exits with location `F - 2`. For `F` of 510, 4,096 and 100,000 words the arm64 backend selects, assembles, links
-and writes the program, which exits with 42 when run, natively on an aarch64 host and under
-qemu-aarch64 elsewhere. A frame of
-`A64.maxFrame` slots is refused. The backend's budget check is not run, because a Lin program
-built by hand carries no source cost.
+These tests build Lin programs directly, since deep `let` chains make `lower` slow at 100,000 slots.
+The first program is built in the form the allocator produces, with the parameter in the argument
+location of `x0`, so that its frames keep their size. In it `main` and its callee `f` both have `F`
+locations. `main` calls `f 41` into its location `F - 2`, and `f` jumps to the next position, which
+ends a translation block with `sp` at its lowest, computes `x + 1` into its location `F - 1` and
+returns it. `main` then exits with location `F - 2`. For `F` of 510, 4,096 and 100,000 words the
+arm64 backend selects, assembles, links and writes the program, which exits with 42 when run,
+natively on an aarch64 host and under qemu-aarch64 elsewhere. A frame of `A64.maxFrame` slots is
+refused. The backend's budget check is not run, because a Lin program built by hand carries no
+source cost.
 
-Under `qemu-aarch64 -d cpu,nochain`, which logs every translation block, the lowest `sp` seen
-must lie within the proved stack bound `P.stackBytes A64.frameModel` of the initial `sp`. Call chains of up
-to 200 functions, which the backend allocates, check the stack use of the saves in the same way. The
-tests were shown to catch two seeded bugs. With the far offset of `farA` off by one word, the
-100,000-slot program exits with 0 instead of 42, and with a frame measure two words short per
-frame, `chainsSeeded` sees the chains exceed the bound.
+Under `qemu-aarch64 -d cpu,nochain`, which logs every translation block, the lowest `sp` seen must
+lie within the proved stack bound `P.stackBytes A64.frameModel` of the initial `sp`. Call chains of
+up to 200 functions, which the backend allocates, check the stack use of the saves in the same way.
+The tests were shown to catch two seeded bugs. With the far offset of `farA` off by one word, the
+100,000-slot program exits with 0 instead of 42, and with a frame measure two words short per frame,
+`chainsSeeded` sees the chains exceed the bound.
 -/
 
 namespace Millipede.Tests.A64Frames
@@ -86,8 +86,8 @@ def chain (n F : Nat) : Lin.Prog where
 
 /-- Build `P0` with the allocation `alloc`, run it expecting the exit status `code`, natively on an
 arm64 host and in any case under qemu, and check the measured excursion of `sp` against the proved
-bound `P.stackBytes (frameModel.words k c)` of the allocated program `P` at the register locations used.
-The self-test passes a smaller `frameModel`. -/
+bound `P.stackBytes (frameModel.words k c)` of the allocated program `P` at the register locations
+used. The self-test passes a smaller `frameModel`. -/
 def checkProg (tag : String) (P0 : Lin.Prog) (code : UInt32) (frameModel : FrameModel := A64.frameModel)
     (quiet := false) (alloc : Lin.Prog → Lin.Prog := id) : IO Bool := do
   match build P0 alloc with
@@ -140,13 +140,13 @@ def chains : IO Bool := do
 
 /-- A seeded bug, a frame measure that charges each frame two words too few, which is one 16-byte
 unit since frame sizes round to 16. -/
-def φShort : FrameModel := ⟨fun w => A64.frameModel.frame (w - 2), fun h => A64.frameModel.mono (by omega)⟩
+def shortFrameModel : FrameModel := ⟨fun w => A64.frameModel.frame (w - 2), fun h => A64.frameModel.mono (by omega)⟩
 
-/-- With `φShort` the measured excursion of `sp` in the chains exceeds the bound, so the check of
-`chains` fails. -/
+/-- With `shortFrameModel` the measured excursion of `sp` in the chains exceeds the bound, so the
+check of `chains` fails. -/
 def chainsSeeded : IO Bool := do
   return (← [(200, 10), (200, 16)].mapM fun (n, F) => do
-    return !(← checkProg s!"seed-{n}-{F}" (chain n F) (UInt32.ofNat (n % 256)) φShort true
+    return !(← checkProg s!"seed-{n}-{F}" (chain n F) (UInt32.ofNat (n % 256)) shortFrameModel true
       a64Backend.prep)).all id
 
 /-- info: true -/

@@ -14,19 +14,19 @@ meta import Millipede.Top.Examples
 /-!
 # Files for scripts/elfrel-check.sh
 
-`emit dir` writes, for each object, its relocatable file `NAME.o`, the description `NAME.desc`
-of the object the file should hold, which is the object with its local symbols first, and the
-reader model's description of the file `NAME.model`, or `refused`. The script compares both the
-model's and an independent reader's view of the file with `NAME.desc`, so a writer bug that both
-readers see alike is still caught. The objects are the four hand-made ones of
-Tests/ElfRel.lean and those of the programs `hello`, `sum` and `revchunks` for both targets, from
-`Compile.objLink`, and the emitter checks that `Compile.objects` writes the same bytes. For each
-program it also writes the entry symbol `NAME.entry` and the executable `NAME.mp` that
-Millipede's own linker and ELF writer make from the same object, so the script can compare it
-with what the system linker makes. The objects `add2f`, `add2d`, `add2s` and `add2r` are the
-function, the buffers, the entry stub of the x64 module of `add2` from Tests/Sep/Modular.lean and
-a data region for it, which the script links with a C caller of the stub. `consts.txt` lists the constants and relocation types the
-writer uses, by their names in `<elf.h>`.
+`emit dir` writes, for each object, its relocatable file `NAME.o`, the description `NAME.desc` of
+the object the file should hold, which is the object with its local symbols first, and the reader
+model's description of the file `NAME.model`, or `refused`. The script compares both the model's and
+an independent reader's view of the file with `NAME.desc`, so a writer bug that both readers see
+alike is still caught. The objects are the four hand-made ones of Tests/ElfRel.lean and those of the
+programs `hello`, `sum` and `revchunks` for both targets, from `Compile.objLink`, and the emitter
+checks that `Compile.objects` writes the same bytes. For each program it also writes the entry
+symbol `NAME.entry` and the executable `NAME.mp` that Millipede's own linker and ELF writer make
+from the same object, so the script can compare it with what the system linker makes. The objects
+`add2f`, `add2d`, `add2s` and `add2r` are the function, the buffers, the entry stub of the x64
+module of `add2` from Tests/Sep/Modular.lean and a data region for it, which the script links with a
+C caller of the stub. `consts.txt` lists the constants and relocation types the writer uses, by
+their names in `<elf.h>`.
 
 With `--seeds`, it writes the same files once per seeded bug into `dir/SEED/`, where `none` is no
 bug. The seeds are the following:

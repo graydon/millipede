@@ -101,8 +101,8 @@ example : linAgree costModel2 oracle0 resLoop .nil 1000 := by decide +kernel
 
 /-! ## Externs -/
 
-example : linAgree costModel2 ωc twoWrites .nil 500 := by decide +kernel
-example : (linRun costModel2 ωc exitLoop .nil 3000).map (·.2.1) = some [⟨"exit", [7], [], 0, []⟩] := by
+example : linAgree costModel2 histOracle twoWrites .nil 500 := by decide +kernel
+example : (linRun costModel2 histOracle exitLoop .nil 3000).map (·.2.1) = some [⟨"exit", [7], [], 0, []⟩] := by
   decide +kernel
 
 /-! ## Programs (reactors) -/
@@ -112,15 +112,15 @@ def linEvents (costModel : CostModel) (oracle : Oracle) (p : Program) (fuel : Na
   let P := linearize (lowerProg p) p.memBytes
   ((Lin.sem costModel 0 P).run oracle P.init fuel).map (·.world.events)
 
-example : linEvents costModel2 ωc hello 40 = some (hello.events ωc 5) := by decide +kernel
+example : linEvents costModel2 histOracle hello 40 = some (hello.events histOracle 5) := by decide +kernel
 example : linEvents costModel1 oracle0 hello 40 = some (helloEvents oracle0) := by decide +kernel
-example : linEvents costModel2 ωc counter 250 = some (counter.events ωc 10) := by decide +kernel
+example : linEvents costModel2 histOracle counter 250 = some (counter.events histOracle 10) := by decide +kernel
 /-- A partial run sees a prefix of the source trace. -/
-example : (linEvents costModel2 ωc counter 30).map (·.isPrefixOf (counter.events ωc 10)) =
+example : (linEvents costModel2 histOracle counter 30).map (·.isPrefixOf (counter.events histOracle 10)) =
     some true := by
   decide +kernel
 
-example : linEvents costModel2 ωc resProg 300 = some (resProg.events ωc 10) := by decide +kernel
+example : linEvents costModel2 histOracle resProg 300 = some (resProg.events histOracle 10) := by decide +kernel
 
 /-- `clamp3` as a function, which calls `clampAdd` twice. -/
 def clamp3.fn : Millipede.Fn [] [.u64, .u64, .u64] .u64 := ⟨"clamp3", clamp3, fun _ => True⟩
@@ -137,8 +137,8 @@ def callProg : Program where
         (.let_ (bin .ugt v1 (.lit 20))
           (.ite v0 (.let_ (.ext .exit (.word v2 .nil)) (.atom v3)) (.atom v2))))
 
-example : linEvents costModel2 ωc callProg 600 = some (callProg.events ωc 10) := by decide +kernel
-example : (linEvents costModel2 ωc callProg 600).map (·.map (·.args)) =
+example : linEvents costModel2 histOracle callProg 600 = some (callProg.events histOracle 10) := by decide +kernel
+example : (linEvents costModel2 histOracle callProg 600).map (·.map (·.args)) =
     some [[3], [7], [15], [31], [31]] := by decide +kernel
 
 /-! ## Stack depth -/
@@ -166,10 +166,10 @@ example : (linearize (lowerProg callProg) callProg.memBytes).stackBytes frameMod
 example : (linearize (lowerProg callProg) callProg.memBytes).stackBytes frameModel8 ≤
     callProg.stackBytes frameModel8 := by decide +kernel
 /-- The deepest stack reached is exactly the static bound. -/
-example : maxDepth costModel2 ωc frameModel8 (linearize (lowerProg callProg) callProg.memBytes) 600
+example : maxDepth costModel2 histOracle frameModel8 (linearize (lowerProg callProg) callProg.memBytes) 600
     (linearize (lowerProg callProg) callProg.memBytes).init =
       some ((linearize (lowerProg callProg) callProg.memBytes).stackBytes frameModel8) := by decide +kernel
-example : maxDepth costModel2 ωc frameModel8 (linOf clamp3) 100 (linOf clamp3).init =
+example : maxDepth costModel2 histOracle frameModel8 (linOf clamp3) 100 (linOf clamp3).init =
     some ((linOf clamp3).stackBytes frameModel8) := by decide +kernel
 /-- Without calls the stack is the main frame alone. -/
 example : (linearize (lowerProg counter) counter.memBytes).stackBytes frameModel8 = frameModel8.frame (lowerProg counter).frame := by
@@ -229,13 +229,13 @@ example : ptCountLin.map (·.mem) = some ptCount.memBytes := by decide +kernel
 /-- The events and the root's bytes after `fuel` Lin steps, or `none` if the run got stuck. -/
 def linMemRun (P : Option Lin.Prog) (fuel : Nat) : Option (List Event × List UInt8) := do
   let P ← P
-  let s ← (Lin.sem costModel2 0 P).run ωc P.init fuel
+  let s ← (Lin.sem costModel2 0 P).run histOracle P.init fuel
   pure (s.world.events, rd s.mem 0 16)
 
 -- Lin has the source trace, and the root at address 0 holds the source root's bytes, because
 -- the step that exits has already updated the root in place.
-#guard (linMemRun ptCountLin 3000).map (·.1) == some (ptCount.events ωc 10)
-#guard (linMemRun ptCountLin 3000).map (·.2) == some (Data.encodeBytes (ptCount.run ωc 3).1)
+#guard (linMemRun ptCountLin 3000).map (·.1) == some (ptCount.events histOracle 10)
+#guard (linMemRun ptCountLin 3000).map (·.2) == some (Data.encodeBytes (ptCount.run histOracle 3).root)
 /-- The data region is the 16-byte root, updated in place, with the step's locals above it. -/
 example : ptCount.memBytes = 16 + 33 := by decide
 -- With a data region of only the root's 16 bytes the run is stuck, since each step's locals

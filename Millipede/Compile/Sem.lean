@@ -9,17 +9,17 @@ public import Millipede.Extern.Oracle
 
 Every level of the compiler, from Flat and Lin to Asm and the machine, and the reactor-level view of
 the source, is given as a `Sem`. A `Sem` is a deterministic small-step state machine whose step
-takes the extern oracle `oracle`, and each state carries the events observed so far and a work counter,
-its clock. Determinism holds by construction, because `step` is a function.
+takes the extern oracle `oracle`, and each state carries the events observed so far and a work
+counter, its clock. Determinism holds by construction, because `step` is a function.
 
 There are no final states. A semantics that has stopped after `exit` steps to itself with its trace
 and clock unchanged, so every run is infinite unless it gets stuck, which happens on a fault, an
 undecodable instruction or an unsupported system call. Never getting stuck is therefore the whole
 progress property.
 
-The correctness of a pass is a forward simulation `FwdSim S T oracle` for each oracle, in the style of
-CompCert's star simulation with a well-founded index. Every source step is matched by zero or more
-target steps, and when the target takes no step the index decreases. On every step the target
+The correctness of a pass is a forward simulation `FwdSim S T oracle` for each oracle, in the style
+of CompCert's star simulation with a well-founded index. Every source step is matched by zero or
+more target steps, and when the target takes no step the index decreases. On every step the target
 clock advances by at most `factor` times the source clock's advance. A pass that must relate stack
 depths carries that relation as an invariant inside the simulation relation.
 
@@ -35,8 +35,8 @@ The main declarations are the following:
 
 namespace Millipede
 
-/-- A deterministic small-step semantics with an extern oracle. `step oracle s = none` means that `s`
-is stuck, and a halted state steps to itself. `events s` is the trace observed so far, oldest
+/-- A deterministic small-step semantics with an extern oracle. `step oracle s = none` means that
+`s` is stuck, and a halted state steps to itself. `events s` is the trace observed so far, oldest
 first, and `clock s` counts the work done, in instructions on a machine and in cost units at the
 source. -/
 structure Sem where
@@ -179,8 +179,8 @@ theorem TraceEq.trans {a b c : Nat → List Event} (h₁ : TraceEq a b) (h₂ : 
     obtain ⟨k, hk⟩ := h₁.2 m
     exact ⟨k, hm.trans hk⟩
 
-/-- A forward simulation of `S` by `T` under oracle `oracle`, with a well-founded index for stuttering
-and a linear resource clause.
+/-- A forward simulation of `S` by `T` under oracle `oracle`, with a well-founded index for
+stuttering and a linear resource clause.
 
 * `R i s t` says that target state `t` matches source state `s` at index `i`, and related states
   have the same trace.

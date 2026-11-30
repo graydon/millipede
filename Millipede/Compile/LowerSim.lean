@@ -209,7 +209,8 @@ structure MHyp (run : RunSetting) {varTypes : List Ty} {t : Ty} (e : Exp [] varT
     Prop where
   /-- the term can produce its value in tail mode `tm` -/
   conf : e.Conf tm = true
-  /-- the tail mode fits the context: its in-place variables are writable, its word destination free -/
+  /-- the tail mode fits the context: its in-place variables are writable, its word destination free
+  -/
   tmOk : tm.Ok shape.writable shape.locations
   /-- the term writes only writable variables -/
   restr : e.Restr shape.writable
@@ -575,8 +576,8 @@ theorem MSim.reaches_done {st : Stmt} {k : List Kont} {f f' : Frame} {h h' : Hea
     Or.inr ⟨rfl, rfl, by simp [hrs], hf, hv, hm, hk⟩⟩
 
 /-- A tick, then code that computes a value into the slots from `K`, as in tail mode `word K`. It
-reaches a frame `f'` that holds the value from `K` and keeps the slots from `FR` up to `K`, which are
-those of the protected variables, and the memory is unchanged. -/
+reaches a frame `f'` that holds the value from `K` and keeps the slots from `FR` up to `K`, which
+are those of the protected variables, and the memory is unchanged. -/
 theorem MSim.tick_word {t : Tick} {X : Stmt} {k : List Kont} {f f' : Frame} {h : Heap} {w : World}
     {c K : Nat} {T : Ty} {r : Out T.carrier} {bp d : Nat} {locs : List Loc}
     {S : List SI} {prot : Nat → Prop} (hw : w.halted = false)
@@ -692,7 +693,8 @@ theorem Single.snd_none {t : Ty} {l : Loc} {s : SI} {w : Bool} (h : Single bp n 
     obtain ⟨_, _, _, _, he', _⟩ := h2.1
     rw [he] at he'; cases he'
 
-/-- A variable with an extent or a second piece, that is a view or a pair reference, is in memory. -/
+/-- A variable with an extent or a second piece, that is a view or a pair reference, is in memory.
+-/
 theorem Single.ns_of_ext {t : Ty} {l : Loc} {s : SI} {w : Bool} (h : Single bp n t l s w)
     (he : s.ext ≠ none ∨ s.snd ≠ none) : l.isSlot = false := by
   obtain ⟨_, h2, _⟩ := h
@@ -1161,10 +1163,10 @@ theorem HoleAv.push2 {varTypes : List Ty} {t u s₁ s₂ : Ty} {e : Exp [] varTy
 
 /-! ## Slot-resident variables
 
-The frame relation `FEnvRel` says that the slots of each slot-resident variable hold the words of its
-value. The slots are numbered from `FR` in binding order, so distinct variables have disjoint slots
-and a new binder's slots are none of the old ones. Scratch code keeps every slot from `FR` on, and a
-subterm keeps the slots of the variables it may not write. -/
+The frame relation `FEnvRel` says that the slots of each slot-resident variable hold the words of
+its value. The slots are numbered from `FR` in binding order, so distinct variables have disjoint
+slots and a new binder's slots are none of the old ones. Scratch code keeps every slot from `FR` on,
+and a subterm keeps the slots of the variables it may not write. -/
 
 section Slots
 
@@ -1258,7 +1260,8 @@ theorem SlotsOk.cover : ∀ {locs : List Loc}, SlotsOk locs → ∀ x, FR ≤ x 
       | aref o k => have e := h.1 k rfl; simp at h2 ⊢; omega
       | _ => simp at h2; omega
 
-/-- A variable's slots from `k` start at or above another's first slot `x`, or lie wholly below it. -/
+/-- A variable's slots from `k` start at or above another's first slot `x`, or lie wholly below it.
+-/
 theorem SlotsOk.ov {locs : List Loc} (hok : SlotsOk locs) {i j x k : Nat}
     (hi : (locs.getD i default).slot? = some x) (hni : 1 ≤ (locs.getD i default).nw)
     (hj : (locs.getD j default).slot? = some k) : x ≤ k ∨ k + (locs.getD j default).nw ≤ x := by
@@ -1497,8 +1500,8 @@ theorem SProt.lt_word {locs : List Loc} {W : List Bool} {k x : Nat} (hk : (Tl.wo
     · rw [h3] at hw; cases hw
     · rw [h4] at hw; cases hw
 
-/-- A word destination at the next free slot `FR + slotsIn locs`: every slot-resident variable is below
-it. -/
+/-- A word destination at the next free slot `FR + slotsIn locs`: every slot-resident variable is
+below it. -/
 theorem Tl.Ok.word_top {locs : List Loc} (W : List Bool) (hok : SlotsOk locs) :
     (Tl.word (FR + slotsIn locs)).Ok W locs :=
   ⟨Nat.le_add_right _ _, Nat.le_refl _, fun i k' hk => Or.inl (hok.range i k' hk).2⟩

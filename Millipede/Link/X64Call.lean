@@ -12,8 +12,8 @@ public import Millipede.Target.X64.AbiFoot
 A caller outside the program calls a function of the selected program by the System V call. The
 entry state that the contract's `Pre` describes is then an entry of the run that
 `Millipede.X64.call_ext_foot` simulates, with a stack region of the function's stack need, a whole
-number of words, that ends after the return address. The end of that run gives the contract's `Post`,
-so each function of a program compiled as a whole meets the contract, as `selectAbi` proves.
+number of words, that ends after the return address. The end of that run gives the contract's
+`Post`, so each function of a program compiled as a whole meets the contract, as `selectAbi` proves.
 -/
 
 namespace Millipede.Comp.X64

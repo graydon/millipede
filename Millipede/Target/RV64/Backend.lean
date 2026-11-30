@@ -11,16 +11,16 @@ public import Millipede.Target.RV64.Select
 locations, then `k` preserved ones only, and then slot locations only, and it checks the selected
 code against the cost model `costModel` with `budgetOk` at the locations actually used.
 
-The weights of `costModel` are those of `A64.costModel` but for `word` and `div`: each weight is the most
-instructions that the selected code of its construct takes in any register-allocation setting,
-fitted with scripts/kappa.lean over the test programs, the examples and the key-value server in
-each setting and every Core pass configuration, and rounded up after a margin of 10%. RV64 takes
-the arm64 counts for every construct but two, because a data-region access, a frame slot access and
-a comparison with its branch take the same instructions on both. A word of a copy loop takes 27
+The weights of `costModel` are those of `A64.costModel` but for `word` and `div`: each weight is the
+most instructions that the selected code of its construct takes in any register-allocation setting,
+fitted with scripts/kappa.lean over the test programs, the examples and the key-value server in each
+setting and every Core pass configuration, and rounded up after a margin of 10%. RV64 takes the
+arm64 counts for every construct but two, because a data-region access, a frame slot access and a
+comparison with its branch take the same instructions on both. A word of a copy loop takes 27
 instructions, where arm64's takes 29, and a division with operands read through references takes 35
-where arm64's takes 33, because of the division guard of three instructions and the mask. `word`
-and `iter` carry no margin. The budget check proves every accepted program within the weights, so
-they decide which programs are accepted and how loose the stated bound is.
+where arm64's takes 33, because of the division guard of three instructions and the mask. `word` and
+`iter` carry no margin. The budget check proves every accepted program within the weights, so they
+decide which programs are accepted and how loose the stated bound is.
 -/
 
 namespace Millipede.RV64

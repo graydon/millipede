@@ -202,7 +202,7 @@ mp def ptStep (r : &mut Pt) : Unit := do
 
 mp program ptProg (root : Pt) init ptInit step ptStep
 
-#guard (fun (p : Pt) => p.x == 64 && p.y == 132) (ptProg.run oracle0 2).1
+#guard (fun (p : Pt) => p.x == 64 && p.y == 132) (ptProg.run oracle0 2).root
 
 /-- `mp def` discharged the obligations of the step, whose loop writes the root's fields. -/
 example : ptProg.Safe := ptProg.safe

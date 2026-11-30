@@ -11,10 +11,10 @@ public import Millipede.RegAlloc.Sound
 # Soundness of the compiler
 
 `compile_sound` says that for every program that `compile` compiles for `x64Linux` and that is
-`Safe`, the bytes load, and for every oracle the machine never gets stuck, has exactly the
-source's event trace, keeps its stack within `p.stackBytes X64.frameModel`, and in reactor step `k` does
-at most `p.stepCost k oracle X64.costModel` work beyond the kernel's declared cost of its system calls. It has
-no hypotheses.
+`Safe`, the bytes load, and for every oracle the machine never gets stuck, has exactly the source's
+event trace, keeps its stack within `p.stackBytes X64.frameModel`, and in reactor step `k` does at
+most `p.stepCost k oracle X64.costModel` work beyond the kernel's declared cost of its system calls.
+It has no hypotheses.
 
 The theorem is proved once for every lawful backend by `compile_sound_of_backend`, which composes
 the passes that all backends share. These are the Core passes, the checks, the memory refinement
@@ -33,13 +33,13 @@ the layouts. -/
 def Program.Lawful (p : Program) : Prop := p.init.Lawful ∧ p.step.Lawful
 
 /-- What a backend proves. `load_write` says that the target's loader model maps the bytes its
-writer produced to the image's initial state. `run` says that for an image the backend produced
-from a lowered program `p` that meets the hypotheses of the memory refinement, through the
-program `Q` that the passes before selection made, the image's stack
-size is at most the Lin bound, and the machine from the image's initial state never gets stuck,
-has the source trace, keeps its stack within the image's stack size, and runs each reactor step
-within the steps `p.stepSteps oracle costModel k` that the source semantics takes in it. It holds for every
-list of objects of the selected program. -/
+writer produced to the image's initial state. `run` says that for an image the backend produced from
+a lowered program `p` that meets the hypotheses of the memory refinement, through the program `Q`
+that the passes before selection made, the image's stack size is at most the Lin bound, and the
+machine from the image's initial state never gets stuck, has the source trace, keeps its stack
+within the image's stack size, and runs each reactor step within the steps
+`p.stepSteps oracle costModel k` that the source semantics takes in it. It holds for every list of
+objects of the selected program. -/
 structure Backend.Laws (B : Backend) : Prop where
   load_write : ∀ img bs, B.target.fmt.write img = .ok bs →
     B.target.fmt.load bs = some (img.init B.target.abi)
@@ -223,9 +223,9 @@ theorem x64Backend_laws (o : Compile.Options) : (x64Backend o).Laws where
 
 /-- The compiler is sound for x64 Linux, with no hypotheses. For every program that compiles for
 `x64Linux` and is `Safe`, the bytes load, and for every oracle the machine never gets stuck, has
-exactly the source's event trace, keeps its stack within `p.stackBytes X64.frameModel`, and in reactor
-step `k` does at most `p.stepCost k oracle X64.costModel` work beyond the kernel's declared cost of its system
-calls. -/
+exactly the source's event trace, keeps its stack within `p.stackBytes X64.frameModel`, and in
+reactor step `k` does at most `p.stepCost k oracle X64.costModel` work beyond the kernel's declared
+cost of its system calls. -/
 theorem compile_sound : CompileSound.Statement compile x64Linux :=
   compile_sound_of_backend x64Backend (x64Backend_laws {}) rfl
 

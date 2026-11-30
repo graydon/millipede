@@ -121,11 +121,12 @@ structure Start (E : Module) (symTab : String → Option UInt64) (entry : String
     ∀ b ∈ E.asm.bss, ∀ D, symTab b.1 = some D → D.toNat + b.2 ≤ lo
   bss : E.asm.BssAt symTab s₀.mem
 
-/-- The entry module `E` runs program `p` with its data region at `D`: under every symbol
-assignment that places the region's symbol at `D`, when it places it at all, and every context that keeps its code loaded, if
-its imports meet their contracts, then from every start the machine never gets stuck, produces the
-source's events, keeps its stack within the source's bound and runs each reactor step within the
-source's bound. The imports' contracts may name the region, which is why `D` is fixed. -/
+/-- The entry module `E` runs program `p` with its data region at `D`: under every symbol assignment
+that places the region's symbol at `D`, when it places it at all, and every context that keeps its
+code loaded, if its imports meet their contracts, then from every start the machine never gets
+stuck, produces the source's events, keeps its stack within the source's bound and runs each reactor
+step within the source's bound. The imports' contracts may name the region, which is why `D` is
+fixed. -/
 def EntrySound (p : Program) (E : Module) (entry : String) (stack : Nat) (D : UInt64) : Prop :=
   ∀ (symTab : String → Option UInt64) (Ctx : Memory → Prop), (∀ a, symTab Sel.memSym = some a → a = D) →
     Stable Ctx →

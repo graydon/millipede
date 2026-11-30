@@ -18,9 +18,9 @@ The operations on `Slots` have no checked form, because their cells have no tags
 occupancy is known only to proofs. An arena offers checked access through its own run-time state,
 such as a pool's bitmap.
 
-The obligations of a checked read hold in every environment. A program that uses only checked operations is
-therefore safe without any proof about its data. Atoms and places are weakened here, because the
-obligated form in the `ok` arm runs under the two binders that the `match` introduces.
+The obligations of a checked read hold in every environment. A program that uses only checked
+operations is therefore safe without any proof about its data. Atoms and places are weakened here,
+because the obligated form in the `ok` arm runs under the two binders that the `match` introduces.
 
 ## Theorem map
 
@@ -31,7 +31,7 @@ The headline theorem is `Exp.readChk_safe`. Its proof reads the shifted place th
 
 namespace Millipede
 
-variable {fnSigs : List FSig} {S : FEnv fnSigs}
+variable {fnSigs : List FSig} {calleeSems : FEnv fnSigs}
 
 /-- Weakens an atom under one more binder. -/
 def Atom.shift {varTypes : List Ty} {s t : Ty} : Atom varTypes t → Atom (s :: varTypes) t
@@ -91,7 +91,7 @@ def Exp.readChk {varTypes : List Ty} {t : Ty} (p : Place varTypes t) (h : p.chec
 
 /-- The checked read has no obligation left, so it is safe everywhere. -/
 theorem Exp.readChk_safe {varTypes : List Ty} {t : Ty} (oracle : Oracle) (p : Place varTypes t)
-    (h : p.checkable = true) (env : Env varTypes) (w : World) : (Exp.readChk p h).safe oracle S env w := by
+    (h : p.checkable = true) (env : Env varTypes) (w : World) : (Exp.readChk p h).safe oracle calleeSems env w := by
   simp only [Exp.readChk, Exp.safe, Exp.denote, Guard.denote, Atom.denote, Env.get_here,
     Place.ok_shift]
   refine ⟨trivial, fun _ _ => trivial, fun a ha => ⟨?_, trivial⟩⟩

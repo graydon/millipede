@@ -29,11 +29,11 @@ join. A comparison names an operand by the slot it is a copy of, so that its fac
 moves between them, unless that slot is the comparison's destination. An instruction that writes
 a slot forgets every fact that mentions it.
 
-Besides replacing an operand slot by its constant, the rewrite turns a `jz` on a slot known to be
-0 into a jump to its target and one on a slot known not to be 0 into a jump to the next position,
-a `jz` on a slot that holds 1 exactly when slot `z` is not 0 into a `jz` on `z`, an operation whose right operand is known to be its identity into a move of its left operand, and
-a byte store of a slot masked to its low byte into a store of the unmasked operand, which writes
-the same byte.
+Besides replacing an operand slot by its constant, the rewrite turns a `jz` on a slot known to be 0
+into a jump to its target and one on a slot known not to be 0 into a jump to the next position, a
+`jz` on a slot that holds 1 exactly when slot `z` is not 0 into a `jz` on `z`, an operation whose
+right operand is known to be its identity into a move of its left operand, and a byte store of a
+slot masked to its low byte into a store of the unmasked operand, which writes the same byte.
 
 A jump whose target starts a path the original code is sure to take goes to the end of that path
 instead. The path passes jumps sure to be taken, `jz` tests sure to fall through, ticks, moves and
@@ -648,11 +648,11 @@ def retarget (l' : Nat) : Instr → Instr
   | .jcmp cs _ => .jcmp cs l'
   | i => i
 
-/-- One function rewritten, with the facts at each position, passing moves and binary operations
-in threads when `wr`. A jump whose target starts a path sure to be taken goes to the end of the
-path instead, a move or binary operation that starts one becomes a jump to its end, the facts are computed for the code so threaded, and each instruction is rewritten with
-them. A threading the final facts do not support is undone, and a position that nothing reaches
-keeps its instruction. -/
+/-- One function rewritten, with the facts at each position, passing moves and binary operations in
+threads when `wr`. A jump whose target starts a path sure to be taken goes to the end of the path
+instead, a move or binary operation that starts one becomes a jump to its end, the facts are
+computed for the code so threaded, and each instruction is rewritten with them. A threading the
+final facts do not support is undone, and a position that nothing reaches keeps its instruction. -/
 def rwFnWith (wr : Bool) (fn : Lin.Fn) : Lin.Fn × Array (List Fact) := Id.run do
   let code := fn.code.toArray
   let live := liveMasks fn code

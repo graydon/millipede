@@ -8,11 +8,11 @@ public import Millipede.Target.Budget
 /-!
 # The instruction budget of x64 selected code
 
-The check of a potential certificate is shared by both ISAs, and x64 supplies its instruction
-counts with `k` preserved and `c` caller-saved register locations. `instrs k c P fn ins` is the number of machine instructions one
-Lin step executes, and `main`'s entry is `sub rsp`, followed by `lea r15` with the option `mb`.
-`budgetOk` is the shared
-check at these counts and their potential, and it is the check `compile` runs.
+The check of a potential certificate is shared by both ISAs, and x64 supplies its instruction counts
+with `k` preserved and `c` caller-saved register locations. `instrs k c P fn ins` is the number of
+machine instructions one Lin step executes, and `main`'s entry is `sub rsp`, followed by `lea r15`
+with the option `mb`. `budgetOk` is the shared check at these counts and their potential, and it is
+the check `compile` runs.
 -/
 
 namespace Millipede.X64
@@ -61,8 +61,9 @@ def instrs (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (P : Li
     | .ok (b, _) => b.length
     | .error _ => 0
 
-/-- x64's instruction counts with `k` preserved and `c` caller-saved register locations, which are `instrs k c` and one for
-`main`'s entry `sub rsp, 8F` (with its saves under the standard convention). -/
+/-- x64's instruction counts with `k` preserved and `c` caller-saved register locations, which are
+`instrs k c` and one for `main`'s entry `sub rsp, 8F` (with its saves under the standard
+convention). -/
 def counts (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (pl : Plat := {}) : Sel.Counts :=
   ⟨fun P i pc fn ins => instrs k c mb lvo P i pc fn ins pl,
     fun P => if mb.abi then

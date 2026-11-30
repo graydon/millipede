@@ -114,11 +114,11 @@ example : (strengthPass.run (divIn 6)).cost X64.costModel .nil .copy = (divIn 6)
 
 /-! ## The weight of an extern call covers its result's store
 
-`let _ := write(1, ".")` in `init` is a `mov`, the `write` sequence and the store of its result
-word into the root's frame, which is 15 instructions on x64 and 17 on arm64, against
-`costModel.let_ + costModel.ext`. The harnesses of the differential suite reduce to runs of such calls once
-`inline` and `fold` have evaluated their arguments. Twenty calls in a row compile, unoptimised
-and optimised, with no fallback. -/
+`let _ := write(1, ".")` in `init` is a `mov`, the `write` sequence and the store of its result word
+into the root's frame, which is 15 instructions on x64 and 17 on arm64, against
+`costModel.let_ + costModel.ext`. The harnesses of the differential suite reduce to runs of such
+calls once `inline` and `fold` have evaluated their arguments. Twenty calls in a row compile,
+unoptimised and optimised, with no fallback. -/
 
 /-- `n` calls `write(1, ".")` in a row, followed by `exit(0)`. -/
 def writes : (k : Nat) → Nat → Exp [] (List.replicate k Ty.u64) Ty.unit

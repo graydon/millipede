@@ -234,7 +234,8 @@ theorem seq_dst {tmp : R} : ∀ (n : Nat) {ms l : List (R × R)}, seq tmp n ms =
       · cases h; cases hp
       · cases h
 
-/-- The move of `pick` reads a source of `ms`, and each move left reads `tmp` or a source of `ms`. -/
+/-- The move of `pick` reads a source of `ms`, and each move left reads `tmp` or a source of `ms`.
+-/
 theorem pick_src {tmp : R} {ms rest : List (R × R)} {mv : R × R}
     (h : pick tmp ms = some (mv, rest)) :
     (∃ q ∈ ms, q.2 = mv.2) ∧ ∀ p ∈ rest, p.2 = tmp ∨ ∃ q ∈ ms, q.2 = p.2 := by

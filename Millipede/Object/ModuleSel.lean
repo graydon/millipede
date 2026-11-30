@@ -19,58 +19,58 @@ namespace Millipede.Mod
 open Lin (Instr)
 open RegAlloc (LiveSets)
 
-theorem silentHead_ren (π : Nat → Nat) (x : Instr) (p r : Nat) :
-    Sel.silentHead (x.ren π) p r = Sel.silentHead x p r := by
+theorem silentHead_ren (renumbering : Nat → Nat) (x : Instr) (p r : Nat) :
+    Sel.silentHead (x.ren renumbering) p r = Sel.silentHead x p r := by
   cases x <;> rfl
 
-theorem tickPrefix_ren (π : Nat → Nat) :
-    ∀ (is : List Instr) (p : Nat), Sel.tickPrefix (is.map (Instr.ren π)) p = Sel.tickPrefix is p
+theorem tickPrefix_ren (renumbering : Nat → Nat) :
+    ∀ (is : List Instr) (p : Nat), Sel.tickPrefix (is.map (Instr.ren renumbering)) p = Sel.tickPrefix is p
   | [], _ => rfl
-  | x :: is, p => by simp only [List.map_cons, Sel.tickPrefix, silentHead_ren, tickPrefix_ren π is]
+  | x :: is, p => by simp only [List.map_cons, Sel.tickPrefix, silentHead_ren, tickPrefix_ren renumbering is]
 
-theorem jumpSilent_ren (π : Nat → Nat) (code : List Instr) (p l : Nat) :
-    Sel.jumpSilent (code.map (Instr.ren π)) p l = Sel.jumpSilent code p l := by
+theorem jumpSilent_ren (renumbering : Nat → Nat) (code : List Instr) (p l : Nat) :
+    Sel.jumpSilent (code.map (Instr.ren renumbering)) p l = Sel.jumpSilent code p l := by
   simp only [Sel.jumpSilent, ← List.map_drop, tickPrefix_ren]
 
-/-- What selection and the instruction counts read of view `V` with live sets `lv` at function
-`i`, whose code is `fn`, agrees with what they read of program `P'` with live sets `lv'` at `i'`,
-where `fn` is renamed by `π`: the function's frame and live sets, and at each callee its frame,
+/-- What selection and the instruction counts read of view `V` with live sets `lv` at function `i`,
+whose code is `fn`, agrees with what they read of program `P'` with live sets `lv'` at `i'`, where
+`fn` is renamed by `renumbering`: the function's frame and live sets, and at each callee its frame,
 returned words and live set at its entry. -/
-structure CallAgree (V P' : Lin.Prog) (lv lv' : LiveSets) (i i' : Nat) (π : Nat → Nat)
+structure CallAgree (V P' : Lin.Prog) (lv lv' : LiveSets) (i i' : Nat) (renumbering : Nat → Nat)
     (fn : Lin.Fn) : Prop where
   self : V.funs[i]? = some fn
   frame : Sel.calleeFrame P' i' = fn.frame
   row : ∀ pc, RegAlloc.liveAt lv' i' pc = RegAlloc.liveAt lv i pc
   callee : ∀ g a d, Instr.call g a d ∈ fn.code →
-    (P'.funs[π g]?).map (fun f => (f.frame, f.ret.length)) =
+    (P'.funs[renumbering g]?).map (fun f => (f.frame, f.ret.length)) =
       (V.funs[g]?).map (fun f => (f.frame, f.ret.length)) ∧
-    RegAlloc.liveAt lv' (π g) 0 = RegAlloc.liveAt lv g 0
+    RegAlloc.liveAt lv' (renumbering g) 0 = RegAlloc.liveAt lv g 0
 
 section
-variable {V P' : Lin.Prog} {lv lv' : LiveSets} {i i' : Nat} {π : Nat → Nat} {fn : Lin.Fn}
+variable {V P' : Lin.Prog} {lv lv' : LiveSets} {i i' : Nat} {renumbering : Nat → Nat} {fn : Lin.Fn}
 
-theorem CallAgree.frame_g (H : CallAgree V P' lv lv' i i' π fn) {g : Nat} {a : List Flat.Operand}
-    {d : Nat} (h : Instr.call g a d ∈ fn.code) : Sel.calleeFrame P' (π g) = Sel.calleeFrame V g := by
+theorem CallAgree.frame_g (H : CallAgree V P' lv lv' i i' renumbering fn) {g : Nat} {a : List Flat.Operand}
+    {d : Nat} (h : Instr.call g a d ∈ fn.code) : Sel.calleeFrame P' (renumbering g) = Sel.calleeFrame V g := by
   have := congrArg (fun o => (o.map Prod.fst).getD 0) (H.callee g a d h).1
   simpa [Sel.calleeFrame, Option.map_map, Function.comp_def] using this
 
-theorem CallAgree.ret_g (H : CallAgree V P' lv lv' i i' π fn) {g : Nat} {a : List Flat.Operand}
-    {d : Nat} (h : Instr.call g a d ∈ fn.code) : RegAlloc.retLen P' (π g) = RegAlloc.retLen V g := by
+theorem CallAgree.ret_g (H : CallAgree V P' lv lv' i i' renumbering fn) {g : Nat} {a : List Flat.Operand}
+    {d : Nat} (h : Instr.call g a d ∈ fn.code) : RegAlloc.retLen P' (renumbering g) = RegAlloc.retLen V g := by
   have := congrArg (fun o => (o.map Prod.snd).getD 0) (H.callee g a d h).1
   simpa [RegAlloc.retLen, Option.map_map, Function.comp_def] using this
 
-theorem CallAgree.liveIn (H : CallAgree V P' lv lv' i i' π fn) (pc : Nat) :
+theorem CallAgree.liveIn (H : CallAgree V P' lv lv' i i' renumbering fn) (pc : Nat) :
     RegAlloc.Live.liveIn (some lv') i' pc = RegAlloc.Live.liveIn (some lv) i pc := by
   funext x; simp [RegAlloc.Live.liveIn, H.row]
 
-theorem CallAgree.liveIn_g (H : CallAgree V P' lv lv' i i' π fn) {g : Nat} {a : List Flat.Operand}
+theorem CallAgree.liveIn_g (H : CallAgree V P' lv lv' i i' renumbering fn) {g : Nat} {a : List Flat.Operand}
     {d : Nat} (h : Instr.call g a d ∈ fn.code) :
-    RegAlloc.Live.liveIn (some lv') (π g) 0 = RegAlloc.Live.liveIn (some lv) g 0 := by
+    RegAlloc.Live.liveIn (some lv') (renumbering g) 0 = RegAlloc.Live.liveIn (some lv) g 0 := by
   funext x; simp [RegAlloc.Live.liveIn, (H.callee g a d h).2]
 
-theorem CallAgree.keep (H : CallAgree V P' lv lv' i i' π fn) {g : Nat} {a : List Flat.Operand}
+theorem CallAgree.keep (H : CallAgree V P' lv lv' i i' renumbering fn) {g : Nat} {a : List Flat.Operand}
     {d : Nat} (h : Instr.call g a d ∈ fn.code) (pc : Nat) :
-    RegAlloc.Live.callKeep (some lv') P' i' pc (π g) d a =
+    RegAlloc.Live.callKeep (some lv') P' i' pc (renumbering g) d a =
       RegAlloc.Live.keepCall (some lv) i pc (Lin.natAt V.frames i) d (Lin.natAt V.retLens g) a := by
   have hf : Lin.natAt V.frames i = fn.frame := by
     rw [Sel.natAt_frames_eq]; simp [Sel.calleeFrame, H.self]
@@ -78,33 +78,33 @@ theorem CallAgree.keep (H : CallAgree V P' lv lv' i i' π fn) {g : Nat} {a : Lis
   funext x; simp [RegAlloc.Live.keepCall, H.liveIn]
 
 /-- Renaming the callees keeps whether a function makes a call. -/
-@[simp] theorem hasCall_renN (π : Nat → Nat) (n : String) (fn : Lin.Fn) :
-    Sel.hasCall (fn.renN π n) = Sel.hasCall fn := by
+@[simp] theorem hasCall_renN (renumbering : Nat → Nat) (n : String) (fn : Lin.Fn) :
+    Sel.hasCall (fn.renN renumbering n) = Sel.hasCall fn := by
   simp only [Sel.hasCall, Lin.Fn.renN, List.any_map]
   congr 1; funext x; cases x <;> rfl
 
-@[simp] theorem leafRa_renN (pl : RegAlloc.A64Reg.Plat) (π : Nat → Nat) (n : String) (fn : Lin.Fn) :
-    RegAlloc.A64Reg.leafRa pl (fn.renN π n) = RegAlloc.A64Reg.leafRa pl fn := by
+@[simp] theorem leafRa_renN (pl : RegAlloc.A64Reg.Plat) (renumbering : Nat → Nat) (n : String) (fn : Lin.Fn) :
+    RegAlloc.A64Reg.leafRa pl (fn.renN renumbering n) = RegAlloc.A64Reg.leafRa pl fn := by
   simp [RegAlloc.A64Reg.leafRa]
 
 /-- Renaming keeps a function frameless or not and returning or not, because it changes only call
 targets and a function with a call is never frameless. -/
-theorem abiW_renN (k c : Nat) (π : Nat → Nat) (n : String) (fn : Lin.Fn) :
-    X64.abiW k c (fn.renN π n) = X64.abiW k c fn := by
-  have : X64.frameless k c (fn.renN π n) = X64.frameless k c fn := by
+theorem abiW_renN (k c : Nat) (renumbering : Nat → Nat) (n : String) (fn : Lin.Fn) :
+    X64.abiW k c (fn.renN renumbering n) = X64.abiW k c fn := by
+  have : X64.frameless k c (fn.renN renumbering n) = X64.frameless k c fn := by
     simp only [X64.frameless, Lin.Fn.renN, List.all_map, Function.comp_def]
     congr 2; funext ins; cases ins <;> rfl
-  have h2 : X64.returns (fn.renN π n) = X64.returns fn := by
+  have h2 : X64.returns (fn.renN renumbering n) = X64.returns fn := by
     simp only [X64.returns, Lin.Fn.renN, List.contains_eq_any_beq, List.any_map, Function.comp_def]
     congr 1; funext ins; cases ins <;> rfl
   simp only [X64.abiW, this, h2]; rfl
 
 /-- The save set of the renamed function under the standard convention is its module's,
 because an instruction changes the same locations in both, a call its callee's returned words. -/
-theorem CallAgree.abiSaveList_eq (H : CallAgree V P' lv lv' i i' π fn) (k : Nat) (n : String) :
-    Sel.abiSaveList k P' (fn.renN π n) = Sel.abiSaveList k V fn := by
+theorem CallAgree.abiSaveList_eq (H : CallAgree V P' lv lv' i i' renumbering fn) (k : Nat) (n : String) :
+    Sel.abiSaveList k P' (fn.renN renumbering n) = Sel.abiSaveList k V fn := by
   have key : ∀ x, fn.code.any (fun ins => RegAlloc.Live.changes (RegAlloc.retLen P') P'
-      (ins.ren π) x) = fn.code.any (fun ins => RegAlloc.Live.changes (RegAlloc.retLen V) V ins x) := by
+      (ins.ren renumbering) x) = fn.code.any (fun ins => RegAlloc.Live.changes (RegAlloc.retLen V) V ins x) := by
     intro x
     rw [Bool.eq_iff_iff, List.any_eq_true, List.any_eq_true]
     refine exists_congr fun ins => and_congr_right fun hins => ?_
@@ -124,13 +124,13 @@ namespace Millipede.Mod
 open Lin (Instr)
 open RegAlloc (LiveSets)
 
-variable {V P' : Lin.Prog} {lv lv' : LiveSets} {i i' : Nat} {π : Nat → Nat} {fn : Lin.Fn}
+variable {V P' : Lin.Prog} {lv lv' : LiveSets} {i i' : Nat} {renumbering : Nat → Nat} {fn : Lin.Fn}
 
 /-- On x64, the counts of a renamed instruction of a renamed function equal those its module
 computes from the arrays of its view. -/
-theorem x64_instrs_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv' i i' π fn)
+theorem x64_instrs_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv' i i' renumbering fn)
     (n : String) {x : Instr} (hx : x ∈ fn.code) (pc : Nat) :
-    X64.instrs k c mb (some lv') P' i' pc (fn.renN π n) (x.ren π) =
+    X64.instrs k c mb (some lv') P' i' pc (fn.renN renumbering n) (x.ren renumbering) =
       X64.instrsArr k c mb (some lv) (Sel.ticksOf V) V.frames V.retLens V i pc fn x := by
   cases x with
   | call g a d =>
@@ -138,7 +138,7 @@ theorem x64_instrs_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv' i
     simp only [Lin.Instr.ren, X64.instrs, X64.instrsArr, H.keep hx, H.frame_g hx, H.liveIn_g hx,
       Sel.natAt_frames_eq]
     split
-    · cases hv : V.funs[g]? <;> cases hp : P'.funs[π g]? <;> simp only [hv, hp] at hg ⊢ <;>
+    · cases hv : V.funs[g]? <;> cases hp : P'.funs[renumbering g]? <;> simp only [hv, hp] at hg ⊢ <;>
         simp at hg
       cases (X64.abiOps k c mb).argLd k c 0 (RegAlloc.Live.liveIn (some lv) g 0) (List.drop k a) <;> simp [hg.1, hg.2]
     · rfl
@@ -160,9 +160,9 @@ theorem x64_instrs_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv' i
 
 /-- On arm64, the counts of a renamed instruction of a renamed function equal those its module
 computes from the arrays of its view, when no frame of `P'` is far. -/
-theorem a64_instrs_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv' i i' π fn)
+theorem a64_instrs_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv' i i' renumbering fn)
     (hfar : A64.farProg P' = false) (n : String) {x : Instr} (hx : x ∈ fn.code) (pc : Nat) :
-    RegAlloc.A64Reg.instrs k c mb (some lv') P' i' pc (fn.renN π n) (x.ren π) =
+    RegAlloc.A64Reg.instrs k c mb (some lv') P' i' pc (fn.renN renumbering n) (x.ren renumbering) =
       RegAlloc.A64Reg.instrsArr k c mb (some lv) false (Sel.ticksOf V) V.frames V.retLens V i pc
         fn x := by
   cases x with
@@ -171,7 +171,7 @@ theorem a64_instrs_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv' i
     simp only [Lin.Instr.ren, RegAlloc.A64Reg.instrs, RegAlloc.A64Reg.instrsArr, H.keep hx,
       H.frame_g hx, H.liveIn_g hx, Sel.natAt_frames_eq, hfar]
     split
-    · cases hv : V.funs[g]? <;> cases hp : P'.funs[π g]? <;> simp only [hv, hp] at hg ⊢ <;>
+    · cases hv : V.funs[g]? <;> cases hp : P'.funs[renumbering g]? <;> simp only [hv, hp] at hg ⊢ <;>
         simp at hg
       cases (RegAlloc.A64Reg.abiOps k c mb false).argLd k c 0 (RegAlloc.Live.liveIn (some lv) g 0)
         (List.drop k a) <;> simp [hg.1, hg.2]

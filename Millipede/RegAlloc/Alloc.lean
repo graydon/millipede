@@ -638,12 +638,12 @@ def copiesFn (cl : Classes) (w : Nat) (live : Array (List Nat)) (fn : Lin.Fn) : 
     (List.range code.size).any fun pc =>
       (cl.kill code[pc]!).1.contains i && (live.getD (pc + 1) []).contains y).map (·.1)
 
-/-- The parameters copied at the entry of each function of `P` other than `main` under `cl`, each a pinned slot
-`(y, i)` live at the entry. A parameter is copied when it is live after an instruction that
-destroys location `cl.k + i`. When some position inside a loop has `e` more live slots than
-there are register locations, the `e` other parameters live at such a position with the least
-weight of uses, by loop depth, are copied too, so that the allocator may keep these seldom used parameters in frame
-slots, which a parameter fixed to its argument location for its whole life cannot be. -/
+/-- The parameters copied at the entry of each function of `P` other than `main` under `cl`, each a
+pinned slot `(y, i)` live at the entry. A parameter is copied when it is live after an instruction
+that destroys location `cl.k + i`. When some position inside a loop has `e` more live slots than
+there are register locations, the `e` other parameters live at such a position with the least weight
+of uses, by loop depth, are copied too, so that the allocator may keep these seldom used parameters
+in frame slots, which a parameter fixed to its argument location for its whole life cannot be. -/
 def entryCopiesArr (cl : Classes) (P : Prog) : Array (List Nat) :=
   let lv := Live.compute P
   let ws := callWords P.funs

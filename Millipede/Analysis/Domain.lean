@@ -8,7 +8,8 @@ public import Millipede.Core.Checked
 /-!
 # The abstract domain of the obligation analyser
 
-An abstract value `AVal varTypes` describes one value of a term in the context `varTypes` through four parts.
+An abstract value `AVal varTypes` describes one value of a term in the context `varTypes` through
+four parts.
 - `w : Itv` says that, if the value is a `U64`, its `toNat` lies in this interval.
 - `b : Itv` says the same for a `U8`.
 - `t` and `f`, lists of `Cmp varTypes`, say for a `Bool` which comparisons hold when it is `true` or
@@ -18,9 +19,9 @@ An abstract value `AVal varTypes` describes one value of a term in the context `
   does.
 
 The meaning `AVal.sat` is stated for a value of any type, with one conjunct per scalar type under
-the hypothesis that the type is that scalar, so it needs no decision on types. A value of type
-`U64` that the analyser describes leaves the `U8` and `Bool` parts at their top, which holds of
-every value. An abstract environment `AEnv varTypes` has one abstract value per variable, by de Bruijn
+the hypothesis that the type is that scalar, so it needs no decision on types. A value of type `U64`
+that the analyser describes leaves the `U8` and `Bool` parts at their top, which holds of every
+value. An abstract environment `AEnv varTypes` has one abstract value per variable, by de Bruijn
 index with missing ones top, and the comparisons known to hold on the current path. Its meaning is
 `AEnv.sat`.
 
@@ -486,7 +487,7 @@ structure AEnv (varTypes : List Ty) where
   /-- one abstract value per variable, by de Bruijn index, with missing ones top -/
   vs : List (AVal varTypes) := []
   /-- the comparisons that hold on the current path -/
-  ps : List (Cmp varTypes) := []
+  cmps : List (Cmp varTypes) := []
 
 namespace AEnv
 
@@ -495,11 +496,11 @@ def get (A : AEnv varTypes) (k : Nat) : AVal varTypes := A.vs[k]?.getD {}
 
 /-- The meaning of an abstract environment. -/
 def sat (A : AEnv varTypes) (env : Env varTypes) : Prop :=
-  (∀ {t : Ty} (m : Mem t varTypes), (A.get m.idx).sat env (env.get m)) ∧ ∀ c ∈ A.ps, c.holds env
+  (∀ {t : Ty} (m : Mem t varTypes), (A.get m.idx).sat env (env.get m)) ∧ ∀ c ∈ A.cmps, c.holds env
 
 /-- Enter a binder described by `a`. -/
 def push {s : Ty} (a : AVal (s :: varTypes)) (A : AEnv varTypes) : AEnv (s :: varTypes) :=
-  ⟨a :: A.vs.map AVal.shift, A.ps.map Cmp.shift⟩
+  ⟨a :: A.vs.map AVal.shift, A.cmps.map Cmp.shift⟩
 
 theorem sat_push {s : Ty} {A : AEnv varTypes} {env : Env varTypes} {a : AVal (s :: varTypes)} {x : s.carrier}
     (hA : A.sat env) (ha : a.sat (.cons x env) x) : (A.push a).sat (.cons x env) := by
@@ -519,7 +520,7 @@ theorem sat_push {s : Ty} {A : AEnv varTypes} {env : Env varTypes} {a : AVal (s 
 /-- Forget the variables `ks`, which a write may have changed, and every fact that mentions
 them. -/
 def kill (ks : List Nat) (A : AEnv varTypes) : AEnv varTypes :=
-  ⟨go 0 A.vs, A.ps.filter (!·.hits ks)⟩
+  ⟨go 0 A.vs, A.cmps.filter (!·.hits ks)⟩
 where
   go (k : Nat) : List (AVal varTypes) → List (AVal varTypes)
     | [] => []
@@ -625,7 +626,7 @@ theorem atomUB_holds {A : AEnv varTypes} {env : Env varTypes} (hA : A.sat env) (
 
 /-- Whether comparison `c` is known on the path. -/
 def has (A : AEnv varTypes) (c : Cmp varTypes) : Bool :=
-  A.ps.any fun c' => c'.op == c.op && c'.a.beq c.a && c'.b.beq c.b
+  A.cmps.any fun c' => c'.op == c.op && c'.a.beq c.a && c'.b.beq c.b
 
 theorem has_holds {A : AEnv varTypes} {env : Env varTypes} (hA : A.sat env) {c : Cmp varTypes} (h : A.has c = true) :
     c.holds env := by
@@ -655,7 +656,7 @@ theorem sat_narrow {A : AEnv varTypes} {env : Env varTypes} (hA : A.sat env) (x 
 
 /-- Assume that `c` holds, recording it and narrowing the intervals of its variables. -/
 def assume (c : Cmp varTypes) (A : AEnv varTypes) : AEnv varTypes :=
-  let A' : AEnv varTypes := { A with ps := c :: A.ps }
+  let A' : AEnv varTypes := { A with cmps := c :: A.cmps }
   match c.op with
   | .lt =>
     let A1 := A'.narrow c.a ⟨0, (A.atomW c.b).hi - 1⟩
@@ -670,7 +671,7 @@ def assume (c : Cmp varTypes) (A : AEnv varTypes) : AEnv varTypes :=
 
 theorem sat_assume {A : AEnv varTypes} {env : Env varTypes} (hA : A.sat env) {c : Cmp varTypes} (hc : c.holds env) :
     (A.assume c).sat env := by
-  have hA' : ({ A with ps := c :: A.ps } : AEnv varTypes).sat env :=
+  have hA' : ({ A with cmps := c :: A.cmps } : AEnv varTypes).sat env :=
     ⟨hA.1, by simpa using ⟨hc, hA.2⟩⟩
   rcases c with ⟨_ | _ | _ | _, a, b⟩ <;> simp only [Cmp.holds, COp.eval] at hc <;>
     simp only [assume]

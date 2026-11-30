@@ -22,13 +22,13 @@ namespace Millipede.Mod
 
 open Sel (wa)
 
-/-- On x64, linking objects of a selected program renamed by `ρ` gives the starting condition of
-the selected program under the linker's symbol assignment composed with `ρ`. -/
+/-- On x64, linking objects of a selected program renamed by `symRen` gives the starting condition
+of the selected program under the linker's symbol assignment composed with `symRen`. -/
 theorem x64_init {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog X64.arch}
-    {ρ : String → String} {objs : List Obj} {cfg : Link.Config} {img : Image}
-    (hs : X64.select k c P mb = .ok A) (ha : Asm.ObjectsOf X64.asm (renP X64.SI.ren ρ A) objs)
+    {symRen : String → String} {objs : List Obj} {cfg : Link.Config} {img : Image}
+    (hs : X64.select k c P mb = .ok A) (ha : Asm.ObjectsOf X64.asm (renP X64.SI.ren symRen A) objs)
     (hk : Link.link cfg objs = .ok img) (hpg : cfg.pageBits = 12)
-    (htop : cfg.stackTop = 0x7ffffffff000) (hent : ρ (Sel.fnSym P.main) = cfg.entry)
+    (htop : cfg.stackTop = 0x7ffffffff000) (hent : symRen (Sel.fnSym P.main) = cfg.entry)
     (hsz : cfg.stackSize = P.stackBytes (X64.frameModel.words k c)) :
     ∃ symTab lo N, X64.Init k c P A symTab lo N (img.init X64.linux) := by
   have st := Sel.link_start X64.asmLaws ha hk X64.linux hpg.symm htop.symm (by rw [hpg]; decide)
@@ -38,7 +38,7 @@ theorem x64_init {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog X64.a
     fun fn hfn x hx => ?_, hsz ▸ st.size, bssAt_ren st.bss, fun b hb D hD => ?_, fun r hr => ?_⟩⟩
   · obtain ⟨fn, hfn⟩ : ∃ fn, P.funs[P.main]? = some fn := ⟨_, List.getElem?_eq_getElem hml⟩
     obtain ⟨f, hf, hsf⟩ := hfk P.main fn hfn
-    refine ⟨f, hf, st.entry (renFn X64.SI.ren ρ f) (List.mem_map_of_mem (List.mem_of_getElem? hf)) ?_⟩
+    refine ⟨f, hf, st.entry (renFn X64.SI.ren symRen f) (List.mem_map_of_mem (List.mem_of_getElem? hf)) ?_⟩
     simp [renFn, hsf.name, hent]
   · exact st.top.symm
   · have hroom : Sel.frameW k c fn.frame + 1 ≤ Sel.stackWords cfg := by
@@ -49,7 +49,7 @@ theorem x64_init {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog X64.a
       have := st.size
       omega
     rw [X64.load_wa st.region (by omega), st.zero _ (by omega)]
-  · exact st.below _ (List.mem_map_of_mem (f := fun b : String × Nat => (ρ b.1, b.2)) hb) D hD
+  · exact st.below _ (List.mem_map_of_mem (f := fun b : String × Nat => (symRen b.1, b.2)) hb) D hD
   · simp only [Image.init, X64.linux]
     exact ite_eq_right_iff.2 fun h => absurd h hr
 
@@ -75,6 +75,6 @@ theorem X64.init_of_link {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Pr
     {objs : List Obj} {img : Image} (hs : select k c P mb = .ok A) (ha : Asm.ObjectsOf asm A objs)
     (hk : Link.link (Compile.linkConfigW k c P) objs = .ok img) :
     ∃ symTab lo N, Init k c P A symTab lo N (img.init linux) :=
-  Mod.x64_init (ρ := id) hs (by rwa [Mod.renP_id Mod.x64_ren_id]) hk rfl rfl rfl rfl
+  Mod.x64_init (symRen := id) hs (by rwa [Mod.renP_id Mod.x64_ren_id]) hk rfl rfl rfl rfl
 
 end Millipede

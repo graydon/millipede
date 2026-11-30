@@ -43,7 +43,7 @@ The design is described in doc/design/memory.md.
 
 namespace Millipede
 
-variable {fnSigs : List FSig} {S : FEnv fnSigs}
+variable {fnSigs : List FSig} {calleeSems : FEnv fnSigs}
 
 /-! ## The access discipline -/
 
@@ -588,8 +588,8 @@ theorem Exp.frozen_of_wf {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes 
 
 /-! ## Write-back addresses are fixed at the call -/
 
-theorem Sel.overlap_nil_right (π : List Sel) : Sel.overlap π [] = true := by
-  cases π <;> rfl
+theorem Sel.overlap_nil_right (path : List Sel) : Sel.overlap path [] = true := by
+  cases path <;> rfl
 
 theorem Env.get_set_ne {t s : Ty} {varTypes : List Ty} (env : Env varTypes) (m : Mem t varTypes) (m' : Mem s varTypes)
     (v : t.carrier) (h : m'.idx ≠ m.idx) : (env.set m v).get m' = env.get m' := by
@@ -685,8 +685,8 @@ theorem Place.setAt_self {varTypes : List Ty} {t : Ty} (p : Place varTypes t) (e
   | rangeS => rfl
   | pair2S => rfl
 
-theorem Atom.denote_eqExcept {varTypes : List Ty} {t : Ty} {k : Nat} {π : List Sel} (a : Atom varTypes t)
-    (ha : a.Avoids k ⟨true, π⟩) {env env' : Env varTypes} (he : EqExcept k env env') :
+theorem Atom.denote_eqExcept {varTypes : List Ty} {t : Ty} {k : Nat} {path : List Sel} (a : Atom varTypes t)
+    (ha : a.Avoids k ⟨true, path⟩) {env env' : Env varTypes} (he : EqExcept k env env') :
     a.denote env = a.denote env' := by
   cases a with
   | var m =>
@@ -696,8 +696,8 @@ theorem Atom.denote_eqExcept {varTypes : List Ty} {t : Ty} {k : Nat} {π : List 
   | lit => rfl
 
 /-- The index environment matters only through the index atoms. -/
-theorem Place.getAt_setAt_congr {varTypes : List Ty} {t : Ty} {k : Nat} {π : List Sel} (p : Place varTypes t)
-    (hp : p.IdxAvoids k ⟨true, π⟩) {envI envI' : Env varTypes} (he : EqExcept k envI envI') :
+theorem Place.getAt_setAt_congr {varTypes : List Ty} {t : Ty} {k : Nat} {path : List Sel} (p : Place varTypes t)
+    (hp : p.IdxAvoids k ⟨true, path⟩) {envI envI' : Env varTypes} (he : EqExcept k envI envI') :
     (∀ env, p.getAt envI env = p.getAt envI' env) ∧
       (∀ env v, p.setAt envI env v = p.setAt envI' env v) := by
   induction p <;> simp only [Place.IdxAvoids] at hp
@@ -713,8 +713,8 @@ def RArgs.writeBackAt {varTypes : List Ty} (envI : Env varTypes) :
   | _, _, .shr _ as, env, vs => as.writeBackAt envI env vs
   | _, _, .mut p as, env, vs => as.writeBackAt envI (p.setAt envI env vs.1) vs.2
 
-theorem RArgs.writeBackAt_congr {varTypes : List Ty} {k : Nat} {π : List Sel} :
-    {ps os : List Ty} → (as : RArgs varTypes ps os) → as.Avoids k ⟨true, π⟩ →
+theorem RArgs.writeBackAt_congr {varTypes : List Ty} {k : Nat} {path : List Sel} :
+    {ps os : List Ty} → (as : RArgs varTypes ps os) → as.Avoids k ⟨true, path⟩ →
       ∀ {envI envI' : Env varTypes}, EqExcept k envI envI' →
       ∀ env vs, as.writeBackAt envI env vs = as.writeBackAt envI' env vs
   | _, _, .nil, _, _, _, _, _, _ => rfl

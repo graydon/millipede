@@ -24,8 +24,8 @@ evaluation and compared with the image the writer was given, with the import lis
 address table as the writer laid them out. Each call in the hand-assembled code reads the slot of
 the function it names, and the fixed header fields hold the values of the PE/COFF specification at
 its offsets. The writer refuses invalid images, and each corrupted file is refused by the loader
-model and differs from the valid file. `emit` writes the files and the model's description of each for
-`scripts/pe-check.sh`.
+model and differs from the valid file. `emit` writes the files and the model's description of each
+for `scripts/pe-check.sh`.
 -/
 
 namespace Millipede.Pe.Tests

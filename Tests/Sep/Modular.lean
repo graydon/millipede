@@ -77,18 +77,18 @@ def parts : Option (Lin.Prog × Lin.Prog × (Nat → Nat)) :=
   | .ok l => match Mod.split modOfName "top" "program" ⟨"", "", [], []⟩ C.prog.memForm l, Mod.tableNames l.tab.funs.toArray with
     | .ok srcs, .ok names =>
       let (Q, idx) := Mod.combined srcs
-      let π := fun i => if i < l.tab.funs.length then idx.getD (names[i]?.getD "") 0
+      let renumbering := fun i => if i < l.tab.funs.length then idx.getD (names[i]?.getD "") 0
         else idx.getD Mod.entrySym 0
-      some (Lin.linearizeTab l.tab l.memBytes, Q, π)
+      some (Lin.linearizeTab l.tab l.memBytes, Q, renumbering)
     | _, _ => none
 
 /-- info: (true, false, false) -/
 #guard_msgs in
 #eval match parts with
-  | some (P, Q, π) =>
+  | some (P, Q, renumbering) =>
     -- the numbering checks; numbering every function one higher, or swapping the first two, does not
-    (Lin.Renum.check P Q π, Lin.Renum.check P Q (π · + 1),
-      Lin.Renum.check P Q fun i => if i = 0 then π 1 else if i = 1 then π 0 else π i)
+    (Lin.Renum.check P Q renumbering, Lin.Renum.check P Q (renumbering · + 1),
+      Lin.Renum.check P Q fun i => if i = 0 then renumbering 1 else if i = 1 then renumbering 0 else renumbering i)
   | none => (false, true, true)
 
 /-- The lowered program, its modules and their compiles for target `t`. -/
@@ -132,11 +132,11 @@ def dropSites (f : MemForm) : MemForm := { f with sites := f.sites.filter (·.1 
 /-- info: [(true, false, true), (true, false, true)] -/
 #guard_msgs in
 #eval [zeroOffsets, dropSites].map fun g => match parts, Compile.lowerAt C.prog with
-  | some (P, _, π), .ok l =>
+  | some (P, _, renumbering), .ok l =>
     match Mod.split modOfName "top" "program" ⟨"", "", [], []⟩ C.prog.memForm l with
     | .ok srcs =>
       let Q' := (Mod.combined (withForm g srcs)).1
-      (Lin.Renum.check P (Mod.combined srcs).1 π, Lin.Renum.check P Q' π, decide (Q'.mem < P.mem))
+      (Lin.Renum.check P (Mod.combined srcs).1 renumbering, Lin.Renum.check P Q' renumbering, decide (Q'.mem < P.mem))
     | .error _ => (false, true, false)
   | _, _ => (false, true, false)
 

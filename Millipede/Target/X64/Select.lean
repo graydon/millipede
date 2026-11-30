@@ -15,15 +15,15 @@ public import Millipede.Target.SelAbi
 /-!
 # Instruction selection for x64
 
-`select k c` translates a Lin program into an x64 Asm program with `k ≤ 6` preserved and
-`c ≤ 3` caller-saved register locations. After register allocation, location `x < k` of every
-frame is the register `preg x`, one of `rbx rbp r12 r13 r14 r15`, location `k + i` for `i < c` is
-`r8`, `r9` or `r10` (`loc`), and every other location is its frame slot, so `k = c = 0` keeps
-every location on the stack. A call destroys the caller-saved registers, so `select` refuses a
-program in which a caller-saved location is live after a call that does not define it. Each Lin instruction becomes a fixed block of instructions. An operand in
-a register location is used in place and any other operand is loaded into a scratch register,
-while a result for a register location is computed into its register and any other result is
-stored to its slot.
+`select k c` translates a Lin program into an x64 Asm program with `k ≤ 6` preserved and `c ≤ 3`
+caller-saved register locations. After register allocation, location `x < k` of every frame is the
+register `preg x`, one of `rbx rbp r12 r13 r14 r15`, location `k + i` for `i < c` is `r8`, `r9` or
+`r10` (`loc`), and every other location is its frame slot, so `k = c = 0` keeps every location on
+the stack. A call destroys the caller-saved registers, so `select` refuses a program in which a
+caller-saved location is live after a call that does not define it. Each Lin instruction becomes a
+fixed block of instructions. An operand in a register location is used in place and any other
+operand is loaded into a scratch register, while a result for a register location is computed into
+its register and any other result is stored to its slot.
 
 ## The symbolic layer
 
@@ -117,8 +117,8 @@ then with slot locations only (`kcUsed`).
 
 ## Resource hooks
 
-`X64.frameModel` charges an activation with `w` slots `8(w + 2)` bytes: its frame, its return address
-and the word that may pad its frame so that `rsp` is a multiple of 16 at every call.
+`X64.frameModel` charges an activation with `w` slots `8(w + 2)` bytes: its frame, its return
+address and the word that may pad its frame so that `rsp` is a multiple of 16 at every call.
 `X64.costModel` is the x64 cost model, and `compile` checks that the selected code fits it.
 
 See doc/design/compiler.md.
@@ -157,12 +157,12 @@ def SI.size : SI → Nat
   | .lea d _ => (encode (.lea d (.rip 0))).length
 
 /-- Resolves a symbolic instruction placed at `a`. -/
-def SI.resolve (ρ : Asm.Ref → Option UInt64) (a : UInt64) : SI → Option Instr
+def SI.resolve (refAddr : Asm.Ref → Option UInt64) (a : UInt64) : SI → Option Instr
   | .op i => some i
-  | .jmp r => (ρ r).bind fun t => (rel32 t (a + 5)).map .jmp
-  | .jcc c r => (ρ r).bind fun t => (rel32 t (a + 6)).map (.jcc c)
-  | .call r => (ρ r).bind fun t => (rel32 t (a + 5)).map .call
-  | .lea d r => (ρ r).bind fun t =>
+  | .jmp r => (refAddr r).bind fun t => (rel32 t (a + 5)).map .jmp
+  | .jcc c r => (refAddr r).bind fun t => (rel32 t (a + 6)).map (.jcc c)
+  | .call r => (refAddr r).bind fun t => (rel32 t (a + 5)).map .call
+  | .lea d r => (refAddr r).bind fun t =>
       (rel32 t (a + UInt64.ofNat (encode (.lea d (.rip 0))).length)).map fun x => .lea d (.rip x)
 
 /-- The x64 symbolic layer. -/
@@ -684,11 +684,12 @@ def selOps (k c : Nat) (mb : Sel.Flags) (pl : Plat := {}) : Sel.Ops arch where
   rdRes := .r10
   sysKill := [.rcx]
 
-/-- x64's call operations with `k` preserved and `c` caller-saved register locations. x64
-addresses a callee's frame of `W` words below `rsp` before the call, at `[rsp - 8(W - x) - 8]` for
-word `x`, because `call` pushes the return address into the word right above that frame. The entry
-is `sub rsp, 8W`, and a return ends with `add rsp, 8W; ret`. Returned words travel in `rax rcx rdx rsi rdi r8 r9 r10`, and the
-moves of the arguments and of the returned words use `rax` and `r11` as temporaries. -/
+/-- x64's call operations with `k` preserved and `c` caller-saved register locations. x64 addresses
+a callee's frame of `W` words below `rsp` before the call, at `[rsp - 8(W - x) - 8]` for word `x`,
+because `call` pushes the return address into the word right above that frame. The entry is
+`sub rsp, 8W`, and a return ends with `add rsp, 8W; ret`. Returned words travel in
+`rax rcx rdx rsi rdi r8 r9 r10`, and the moves of the arguments and of the returned words use `rax`
+and `r11` as temporaries. -/
 def calls (k c : Nat) (mb : Sel.Flags) (pl : Plat := {}) : Sel.CallOps arch (selOps k c mb pl) where
   pre _ := []
   stC W x r := [.store (calleeMem W x) r]
@@ -931,10 +932,10 @@ def fnOk (fn : Lin.Fn) : Bool := fn.frame < 2 ^ 24 && fn.ret.length ≤ 8
 /-- x64's part of the shared selection driver with `k` preserved and `c` caller-saved register
 locations: the blocks, the entry `sub rsp, 8F`, and the limits on frames and returned words. With
 caller-saved locations a function returns at most five words, in `rax rcx rdx rsi rdi`; the last
-three are also locations' registers, which `Sel.CallOps.retLd` and `Sel.ResOps.retW` handle as parallel moves.
-A function with no code gets an empty entry. Such a function stands for a function of another
-module in the program that the compiler builds for one module, so it emits no bytes and its symbol
-is the other function's address. -/
+three are also locations' registers, which `Sel.CallOps.retLd` and `Sel.ResOps.retW` handle as
+parallel moves. A function with no code gets an empty entry. Such a function stands for a function
+of another module in the program that the compiler builds for one module, so it emits no bytes and
+its symbol is the other function's address. -/
 def selector (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (pl : Plat := {})
     (ms : String := "") (P : Lin.Prog := default) : Sel.Selector arch where
   instr P i pc fn ins := selInstr k c mb lvo P i pc fn ins pl

@@ -17,12 +17,12 @@ that its event records in its buffers. The cap needs an oracle that delivers as 
 count it returns, which `Oracle.Honest` states, because otherwise a `read` could report bytes it
 never delivered.
 
-`Program.Amplification p costModel A C` says that for every honest oracle, after `n` reactor steps, every
-extern called so far has a declared kernel cost in `costModel.sys`, and the work done is at most `A` times
-the bytes moved plus `C` times the extern calls made. The work is the steps that the source
-semantics took in the reactor steps begun before `exit`, plus the kernel's declared cost of every
-call made, so a program cannot amplify through a system call whose kernel work grows faster than
-the bytes it moves. The steps after `exit` are not counted, since the image stops there, and
+`Program.Amplification p costModel A C` says that for every honest oracle, after `n` reactor steps,
+every extern called so far has a declared kernel cost in `costModel.sys`, and the work done is at
+most `A` times the bytes moved plus `C` times the extern calls made. The work is the steps that the
+source semantics took in the reactor steps begun before `exit`, plus the kernel's declared cost of
+every call made, so a program cannot amplify through a system call whose kernel work grows faster
+than the bytes it moves. The steps after `exit` are not counted, since the image stops there, and
 `init`'s own steps are bounded by its static cost alone.
 
 `amplification_of_potential` proves the property from a bound on each reactor step's own steps
@@ -73,33 +73,33 @@ theorem liveSteps_halted (p : Program) (oracle : Oracle) (costModel : CostModel)
       rw [this]; exact h
     rw [← Nat.add_assoc, liveSteps, ite_eq_left hk, Nat.add_zero, ih]
 
-/-- A potential argument proves `Amplification`. `Φ` assigns each root a number of steps paid for
-in advance. When `init` leaves at most what its moves and calls pay for, and each reactor step
-begun before `exit` takes at most its moves and calls plus the drop in `Φ`, the program's own steps
-up to every `n` are within `A` per byte moved and `C` per call. When moreover every extern called
-has a declared kernel cost of at most `Ck` plus `Ak` per byte moved, the work up to every `n` is
-within `A + Ak` per byte moved and `C + Ck` per call. -/
+/-- A potential argument proves `Amplification`. `potential` assigns each root a number of steps
+paid for in advance. When `init` leaves at most what its moves and calls pay for, and each reactor
+step begun before `exit` takes at most its moves and calls plus the drop in `potential`, the
+program's own steps up to every `n` are within `A` per byte moved and `C` per call. When moreover
+every extern called has a declared kernel cost of at most `Ck` plus `Ak` per byte moved, the work up
+to every `n` is within `A + Ak` per byte moved and `C + Ck` per call. -/
 theorem amplification_of_potential (p : Program) (costModel : CostModel) (A C Ak Ck : Nat)
-    (Φ : p.State.carrier → Nat)
+    (potential : p.State.carrier → Nat)
     (hb : ∀ oracle : Oracle, oracle.Honest → ∀ n, ∀ e ∈ p.events oracle n, costModel.sys.Bounded e.sym = true)
     (hk : ∀ e, costModel.sys.event e ≤ Ck + Ak * e.moved)
     (h0 : ∀ oracle : Oracle, oracle.Honest →
-      Φ (p.run oracle 0).1 ≤ A * bytesMoved (p.events oracle 0) + C * (p.events oracle 0).length)
+      potential (p.run oracle 0).root ≤ A * bytesMoved (p.events oracle 0) + C * (p.events oracle 0).length)
     (hs : ∀ oracle : Oracle, oracle.Honest → ∀ k, p.halted oracle k = false →
-      p.stepSteps oracle costModel (k + 1) + Φ (p.run oracle (k + 1)).1 +
+      p.stepSteps oracle costModel (k + 1) + potential (p.run oracle (k + 1)).root +
           (A * bytesMoved (p.events oracle k) + C * (p.events oracle k).length) ≤
-        Φ (p.run oracle k).1 + (A * bytesMoved (p.events oracle (k + 1)) + C * (p.events oracle (k + 1)).length)) :
+        potential (p.run oracle k).root + (A * bytesMoved (p.events oracle (k + 1)) + C * (p.events oracle (k + 1)).length)) :
     p.Amplification costModel (A + Ak) (C + Ck) := by
-  intro oracle hω n
-  refine ⟨hb oracle hω n, ?_⟩
+  intro oracle horacle n
+  refine ⟨hb oracle horacle n, ?_⟩
   have hK := costModel.sys.trace_le hk (p.events oracle n)
   have hP : p.liveSteps oracle costModel n ≤ A * bytesMoved (p.events oracle n) + C * (p.events oracle n).length := by
     clear hK
     suffices h : p.liveSteps oracle costModel n ≤ A * bytesMoved (p.events oracle n) + C * (p.events oracle n).length ∧
-        (p.halted oracle n = false → p.liveSteps oracle costModel n + Φ (p.run oracle n).1 ≤
+        (p.halted oracle n = false → p.liveSteps oracle costModel n + potential (p.run oracle n).root ≤
           A * bytesMoved (p.events oracle n) + C * (p.events oracle n).length) from h.1
     induction n with
-    | zero => exact ⟨by simp [liveSteps], fun _ => by simpa [liveSteps] using h0 oracle hω⟩
+    | zero => exact ⟨by simp [liveSteps], fun _ => by simpa [liveSteps] using h0 oracle horacle⟩
     | succ n ih =>
       cases hh : p.halted oracle n with
       | true =>
@@ -110,7 +110,7 @@ theorem amplification_of_potential (p : Program) (costModel : CostModel) (A C Ak
         simp only [liveSteps, hh, ite_true, Nat.add_zero, he, hh']
         exact ⟨ih.1, fun h => absurd h (by simp)⟩
       | false =>
-        have := hs oracle hω n hh
+        have := hs oracle horacle n hh
         have := ih.2 hh
         simp only [liveSteps, hh, Bool.false_eq_true, ite_false]
         constructor

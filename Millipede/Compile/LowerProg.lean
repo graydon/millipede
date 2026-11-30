@@ -14,10 +14,10 @@ is `D`, which `lowerProg` reads first, so the root lives in static storage at ad
 that hands its parameter back in place copies nothing, and any other step writes its result to a
 temporary above the root, which is then copied over it.
 
-`Flat.lowerSim p oracle costModel` says that for every oracle and cost model, the Flat run of `lowerProg p`
-simulates the reactor-level source semantics with factor 1. After reactor step `j`, matched states
-have the source world and have either halted or reached the reactor loop head with the root's bytes
-at `[D, D + size)` representing `(p.run oracle j).1`.
+`Flat.lowerSim p oracle costModel` says that for every oracle and cost model, the Flat run of
+`lowerProg p` simulates the reactor-level source semantics with factor 1. After reactor step `j`,
+matched states have the source world and have either halted or reached the reactor loop head with
+the root's bytes at `[D, D + size)` representing `(p.run oracle j).root`.
 
 `Flat.lower_sound` packages this for the pipeline under the hypotheses of the memory refinement.
 The program is in the lowered fragment, obeys the block rule and the borrow discipline, has lawful
@@ -158,10 +158,10 @@ theorem stepCode_sim (p : Program) (oracle : Oracle) (costModel : CostModel) (hH
 /-- The matching relation of the memory reactor simulation. -/
 def MReactorRel (p : Program) (D : UInt64) (oracle : Oracle) : Nat → State → Prop
   | 0, t => t = (lowerProg p).init
-  | j + 1, t => t.world = (p.run oracle j).2 ∧
+  | j + 1, t => t.world = (p.run oracle j).world ∧
     (t.world.halted = true ∨
       (t.cur = memLoop p ∧ t.kont = [] ∧ t.frame BP = D ∧
-        Data.reprBytes (p.run oracle j).1 (rd t.mem D.toNat p.State.size)))
+        Data.reprBytes (p.run oracle j).root (rd t.mem D.toNat p.State.size)))
 
 theorem mreactor_step (p : Program) (oracle : Oracle) (costModel : CostModel) (hH : MemHyp p) (D : UInt64)
     (hmem : D.toNat + p.memBytes < UInt64.size) (k : Nat) (t : State)
@@ -190,7 +190,7 @@ theorem mreactor_step (p : Program) (oracle : Oracle) (costModel : CostModel) (h
       hyp
     rw [Tl.hb_none] at hS
     obtain ⟨s₁, hr₁, hw₁, hc₁, h4⟩ := hS
-    have hwr : (p.init.exec oracle .nil costModel .nil .copy .nil World.init).world = (p.run oracle 0).2 := Exp.exec_world _ _ _ _ _
+    have hwr : (p.init.exec oracle .nil costModel .nil .copy .nil World.init).world = (p.run oracle 0).world := Exp.exec_world _ _ _ _ _
     have hcost : (p.init.exec oracle .nil costModel .nil .copy .nil World.init).steps ≤ p.stepSteps oracle costModel 0 :=
       Nat.le_refl _
     have hr₀ : ReachL (p.setting costModel oracle D hmem) (next costModel (p.span D hmem).base oracle (lowerProg p).init)
@@ -219,9 +219,9 @@ theorem mreactor_step (p : Program) (oracle : Oracle) (costModel : CostModel) (h
     simp only [MReactorRel] at hR
     obtain ⟨hw, hR⟩ := hR
     subst hw
-    cases hh : (p.run oracle j).2.halted with
+    cases hh : (p.run oracle j).world.halted with
     | true =>
-      refine ⟨⟨cur, kont, f, m, (p.run oracle j).2, c⟩, by simp [next, hh]; exact ReachL.refl _, ?_,
+      refine ⟨⟨cur, kont, f, m, (p.run oracle j).world, c⟩, by simp [next, hh]; exact ReachL.refl _, ?_,
         Nat.le_add_right _ _⟩
       simp only [MReactorRel]
       exact ⟨(p.run_halted oracle j hh).symm, Or.inl hh⟩
@@ -229,20 +229,20 @@ theorem mreactor_step (p : Program) (oracle : Oracle) (costModel : CostModel) (h
       rcases hR with h' | ⟨hcur, hk, hf, hv⟩
       · rw [hh] at h'; cases h'
       subst hcur hk
-      have hS := stepCode_sim p oracle costModel hH D hmem (p.run oracle j).1 (p.run oracle j).2 hh ((hH.safe oracle).2 j)
+      have hS := stepCode_sim p oracle costModel hH D hmem (p.run oracle j).root (p.run oracle j).world hh ((hH.safe oracle).2 j)
         [.seq (memLoop p)] f m c hf hv
       obtain ⟨s₁, hr₁, hw₁, hc₁, h4⟩ := hS
-      have hwr : (p.step.exec oracle .nil costModel .nil p.stepHb (.cons (p.run oracle j).1 .nil) (p.run oracle j).2).world =
-          (p.run oracle (j + 1)).2 := Exp.exec_world _ _ _ _ _
-      have hcost : (p.step.exec oracle .nil costModel .nil p.stepHb (.cons (p.run oracle j).1 .nil) (p.run oracle j).2).steps ≤
+      have hwr : (p.step.exec oracle .nil costModel .nil p.stepHb (.cons (p.run oracle j).root .nil) (p.run oracle j).world).world =
+          (p.run oracle (j + 1)).world := Exp.exec_world _ _ _ _ _
+      have hcost : (p.step.exec oracle .nil costModel .nil p.stepHb (.cons (p.run oracle j).root .nil) (p.run oracle j).world).steps ≤
           p.stepSteps oracle costModel (j + 1) := Nat.le_refl _
       have hr₀ : ReachL (p.setting costModel oracle D hmem) (next costModel (p.span D hmem).base oracle ⟨memLoop p, [], f, m,
-        (p.run oracle j).2, c⟩) s₁ := by
+        (p.run oracle j).world, c⟩) s₁ := by
         have h10 : ((1 : UInt64) = 0) = False := by decide
         rw [next_run hh]; simp only [exec1]
         exact ReachL.step' hh (by
           simp only [exec1, eval_imm, h10, ↓reduceIte]; exact hr₁)
-      cases hh' : (p.step.exec oracle .nil costModel .nil p.stepHb (.cons (p.run oracle j).1 .nil) (p.run oracle j).2).world.halted with
+      cases hh' : (p.step.exec oracle .nil costModel .nil p.stepHb (.cons (p.run oracle j).root .nil) (p.run oracle j).world).world.halted with
       | true =>
         refine ⟨s₁, hr₀, ⟨by rw [hw₁, hwr], Or.inl (by rw [hw₁, hh'])⟩, ?_⟩
         simp only at hc₁ ⊢; omega
@@ -253,16 +253,16 @@ theorem mreactor_step (p : Program) (oracle : Oracle) (costModel : CostModel) (h
         simp only at hcur hk hcl hf' hv' hw₁
         subst hcur hk hw₁ hcl
         have hfb : f₁ BP = D := hf'.trans hf
-        refine ⟨⟨memLoop p, [], f₁, m₁, (p.step.exec oracle .nil costModel .nil p.stepHb (.cons (p.run oracle j).1 .nil) (p.run oracle j).2).world,
-            c + (p.step.exec oracle .nil costModel .nil p.stepHb (.cons (p.run oracle j).1 .nil) (p.run oracle j).2).steps⟩,
+        refine ⟨⟨memLoop p, [], f₁, m₁, (p.step.exec oracle .nil costModel .nil p.stepHb (.cons (p.run oracle j).root .nil) (p.run oracle j).world).world,
+            c + (p.step.exec oracle .nil costModel .nil p.stepHb (.cons (p.run oracle j).root .nil) (p.run oracle j).world).steps⟩,
           hr₀.trans (ReachL.step' hh' (by simp only [exec1]; exact ReachL.refl _)),
           ⟨hwr, Or.inr ⟨rfl, rfl, hfb, ?_⟩⟩, by simp only; omega⟩
-        show Data.reprBytes (p.step.denote oracle .nil (.cons (p.run oracle j).1 .nil) (p.run oracle j).2).1 _
+        show Data.reprBytes (p.step.denote oracle .nil (.cons (p.run oracle j).root .nil) (p.run oracle j).world).1 _
         rw [← Exp.exec_val oracle costModel]
         exact hv'
 
-/-- `lower` simulates the reactor with factor 1, for every oracle `oracle` and cost model `costModel`, under the
-hypotheses of the memory refinement. -/
+/-- `lower` simulates the reactor with factor 1, for every oracle `oracle` and cost model
+`costModel`, under the hypotheses of the memory refinement. -/
 def lowerSim (p : Program) (oracle : Oracle) (costModel : CostModel) (hH : MemHyp p) (D : UInt64)
     (hmem : D.toNat + p.memBytes < UInt64.size) : FwdSim (p.sem oracle costModel) (Flat.sem costModel D) oracle where
   Idx := Unit

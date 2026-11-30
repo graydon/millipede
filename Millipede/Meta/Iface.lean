@@ -18,12 +18,13 @@ operation is written with the header of an `mp def`, as in the following item.
 
     op alloc! (s : &mut S) (v : V) requires Inv s ∧ used s < cap ensures Inv s' ∧ … : K
 
-An operation stands for the fields that an implementation gives for it. They are its Core
-function `alloc!F`, which is a `FnRef ps os r`, or a `Fn ps r` for an operation without
-`requires` or references, its normal form `alloc!`, the link `alloc!_run` between the two,
-`alloc!_req`, which says that the stated `requires` implies the implementation's, its safety
-`alloc!_safe`, its purity `alloc!_pure`, `alloc!_wf`, which says that its Core term keeps values
-well formed, and its contract `alloc!_spec` when it has an `ensures` clause. As in `mp def`, `result` and `s'` name the result and the final value of `&mut s`.
+An operation stands for the fields that an implementation gives for it. They are its Core function
+`alloc!F`, which is a `FnRef ps os r`, or a `Fn ps r` for an operation without `requires` or
+references, its normal form `alloc!`, the link `alloc!_run` between the two, `alloc!_req`, which
+says that the stated `requires` implies the implementation's, its safety `alloc!_safe`, its purity
+`alloc!_pure`, `alloc!_wf`, which says that its Core term keeps values well formed, and its contract
+`alloc!_spec` when it has an `ensures` clause. As in `mp def`, `result` and `s'` name the result and
+the final value of `&mut s`.
 
 For each operation the command also adds the declarations that `mp def` generates for a function,
 over the structure's parameters and an implementation `A : I params`, and it registers `I.op` as
@@ -31,12 +32,12 @@ a callee. In an `mp def` under `variable (A : I params)`, `A.op args` is then a 
 body of `A.opF`, and the client's Core term, normal form, obligations and contract are Lean terms
 over `A`.
 
-`mp implementation name : I args where items` defines the reducible implementation
-`name : I args`. An item `op x := f a…` names an application of an `mp def` for the operation `x`.
-It stands for the seven fields `xF`, `x`, `x_run`, `x_req`, `x_safe`, `x_pure` and `x_wf`, taken
-from the declarations generated for `f`, with `x_req` proved by `simp_all` unless it is given. When the
-operation has a contract it also stands for `x_spec`, which is `f.spec` unless given. Any other
-item `field := term` is given as it is.
+`mp implementation name : I args where items` defines the reducible implementation `name : I args`.
+An item `op x := f a…` names an application of an `mp def` for the operation `x`. It stands for the
+seven fields `xF`, `x`, `x_run`, `x_req`, `x_safe`, `x_pure` and `x_wf`, taken from the declarations
+generated for `f`, with `x_req` proved by `simp_all` unless it is given. When the operation has a
+contract it also stands for `x_spec`, which is `f.spec` unless given. Any other item `field := term`
+is given as it is.
 
 The design is described in doc/design/modules.md.
 -/

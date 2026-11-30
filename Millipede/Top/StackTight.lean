@@ -7,16 +7,16 @@ public import Millipede.Top.Sound
 /-!
 # The stack the image asks for
 
-`compile_sound` bounds the machine's stack by `p.stackBytes t.frameModel`, which is computed from the
-source and charges every frame its Core size. The compiler computes a second bound after register
-allocation, the Lin program's `stackBytes`, and writes it into the image as the stack size it asks
-the kernel for. `compile_stack_tight` says that the machine's stack stays within that size, and that
-the size is at most the source bound.
+`compile_sound` bounds the machine's stack by `p.stackBytes t.frameModel`, which is computed from
+the source and charges every frame its Core size. The compiler computes a second bound after
+register allocation, the Lin program's `stackBytes`, and writes it into the image as the stack size
+it asks the kernel for. `compile_stack_tight` says that the machine's stack stays within that size,
+and that the size is at most the source bound.
 
 `CompileStack.Statement compile t` states this for a compiler and a target: for a program that
 compiled to the bytes `b` and is `Safe`, there is an image `img` whose initial state the loader
-model produces from `b`, whose stack size is at most `p.stackBytes t.frameModel`, and from whose initial
-state the machine keeps its stack within `img.stackSize` bytes for every oracle.
+model produces from `b`, whose stack size is at most `p.stackBytes t.frameModel`, and from whose
+initial state the machine keeps its stack within `img.stackSize` bytes for every oracle.
 
 The proof uses the same backend laws as `compile_sound`, which say that the machine keeps its
 stack within the image's stack size and that this size is at most the bound of the linearized

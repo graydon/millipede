@@ -23,11 +23,11 @@ encoding. The theorems that relate the three functions are in `Millipede/Format/
 The forms are fixed-width unsigned integers of either byte order (`uint k e`, `k` bytes), byte
 arrays of a fixed length (`bytes n`), constants (`const l`), ignored bytes (`skip n`), the empty
 record (`unit`), records as nested pairs (`pair a b`), byte strings with a length prefix and a
-static bound (`lbytes k e max`), bounded repetitions with a count prefix (`array k e max f`),
-nested messages with a length prefix (`sized k e max f`), whose bytes hold exactly one value of
-`f`, and tagged unions (`union k e arms`). The arms of a union are a chain `arm t f (arm t' f' … noArm)`:
-the union reads a tag of `k` bytes and then the format of the first arm with that tag, so when two
-arms have the same tag the second is never used, in parsing, writing or `ok`.
+static bound (`lbytes k e max`), bounded repetitions with a count prefix (`array k e max f`), nested
+messages with a length prefix (`sized k e max f`), whose bytes hold exactly one value of `f`, and
+tagged unions (`union k e arms`). The arms of a union are a chain `arm t f (arm t' f' … noArm)`: the
+union reads a tag of `k` bytes and then the format of the first arm with that tag, so when two arms
+have the same tag the second is never used, in parsing, writing or `ok`.
 
 The arms are constructors of `Fmt` itself, so that every function is one structural recursion over
 one plain inductive type, which the kernel reduces. Each function therefore takes the selected tag

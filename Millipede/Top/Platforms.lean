@@ -12,13 +12,13 @@ public import Millipede.Target.A64.MacLibCall
 /-!
 # The soundness of the Windows and macOS targets
 
-`x64Windows` selects with the x64 selector on the Windows platform, whose system calls are calls
-of a routine that calls `ExitProcess`, `GetStdHandle`, `WriteFile` and `ReadFile` of kernel32.dll
-through the import address table of its PE file (Millipede/Target/X64/Windows.lean). `arm64MacOS` selects with the arm64 register selector on the
-macOS platform, whose system calls are calls of a routine that calls `write`, `read`, `_exit` and
-`__error` of libSystem through the GOT of its Mach-O file (Millipede/Target/A64/MacLib.lean). The
-loader models start the process after the start sequence and map a model of the system library on
-a page of its own, where the import slots point.
+`x64Windows` selects with the x64 selector on the Windows platform, whose system calls are calls of
+a routine that calls `ExitProcess`, `GetStdHandle`, `WriteFile` and `ReadFile` of kernel32.dll
+through the import address table of its PE file (Millipede/Target/X64/Windows.lean). `arm64MacOS`
+selects with the arm64 register selector on the macOS platform, whose system calls are calls of a
+routine that calls `write`, `read`, `_exit` and `__error` of libSystem through the GOT of its Mach-O
+file (Millipede/Target/A64/MacLib.lean). The loader models start the process after the start
+sequence and map a model of the system library on a page of its own, where the import slots point.
 
 This module proves what the loader models give for a file the writers made: the import slots
 resolve to the model functions, and loading gives the linked image with the system's memory added
@@ -80,9 +80,9 @@ end A64.MacLib
 namespace X64.Win
 
 /-- From any start of the simulation on the Windows platform, the Windows machine running the code
-that the x64 selector selected for a lowered program never gets stuck, produces the source
-program's events, keeps its stack within the bound of the selected program and the routine's
-stack, and runs each reactor step within `p.stepSteps oracle costModel k` instructions, for the oracles of
+that the x64 selector selected for a lowered program never gets stuck, produces the source program's
+events, keeps its stack within the bound of the selected program and the routine's stack, and runs
+each reactor step within `p.stepSteps oracle costModel k` instructions, for the oracles of
 `Oracle.WinResults`, when the stack region has room for that bound. -/
 theorem run_of_init {k c : Nat} {mb : Sel.Flags} (hk : KC k c)
     {p : Program} {fp : Flat.Prog} (hl : Flat.lower p = .ok fp) (hH : Flat.MemHyp p) {P' : Lin.Prog}

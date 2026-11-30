@@ -50,8 +50,8 @@ def prog : LibProgram where
 /-- An oracle for the kernel's evaluation. -/
 def oracle₀ : Oracle := ⟨fun _ _ => ⟨0, []⟩⟩
 
-example : (prog.run oracle₀ 4).1 = (38 : UInt64) := rfl
-example : (prog.closed.run oracle₀ 4).1 = (38 : UInt64) := rfl
+example : (prog.run oracle₀ 4).root = (38 : UInt64) := rfl
+example : (prog.closed.run oracle₀ 4).root = (38 : UInt64) := rfl
 example (oracle : Oracle) (n : Nat) : prog.closed.run oracle n = prog.run oracle n := prog.closed_run oracle n
 
 /-- The calls by name left in a closed term, which closing removes. -/

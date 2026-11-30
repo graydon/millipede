@@ -494,9 +494,9 @@ local macro "omega_bind" : tactic =>
 
 /-- The setup of a borrow of `p` in a state that satisfies `MHyp`. The code that begins the borrow
 reaches `f₂` and `H₁`, keeping `BP` and changing no byte below the watermark. The binder, at
-location `l₀`, which is `p.bindLoc locs n`, with run-time knowledge `s₀`, is laid out on top of the lender's storage
-`S'`, which is `S` for a shared borrow and `S` with the lent place's hole for a mutable one, and
-`H₁` represents the environment with the place's value bound. -/
+location `l₀`, which is `p.bindLoc locs n`, with run-time knowledge `s₀`, is laid out on top of the
+lender's storage `S'`, which is `S` for a shared borrow and `S` with the lent place's hole for a
+mutable one, and `H₁` represents the environment with the place's value bound. -/
 structure BorrowSetup (p : Place varTypes t) (l₀ : Loc) (wd : Nat) (b : Bool) (locs : List Loc)
     (S S' : List SI) (W : List Bool) (n bp : Nat) (env : Env varTypes) (f : Frame) (h : Heap)
     (f₂ : Frame) (H₁ : Heap) (s₀ : SI) : Prop where

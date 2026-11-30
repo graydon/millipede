@@ -45,19 +45,19 @@ theorem selFns_append (D : Sel.Selector A) (P : Lin.Prog) :
         rw [show i + 1 + l1.length = i + (l1.length + 1) by omega]
         cases Sel.selFns D P (i + (l1.length + 1)) l2 <;> simp
 
-/-- Selection of the renamed block of a module: when each function the module selects has a
-renamed copy that the program selects, the block of copies is selected, and each function and
-buffer selected from it is, after renaming by `ρ'`, one the module selected, renamed by `ρ`. -/
+/-- Selection of the renamed block of a module: when each function the module selects has a renamed
+copy that the program selects, the block of copies is selected, and each function and buffer
+selected from it is, after renaming by `symRen'`, one the module selected, renamed by `symRen`. -/
 theorem selFns_block {D D' : Sel.Selector A} {V P' : Lin.Prog}
-    {ren : (String → String) → A.SInstr → A.SInstr} {ρ ρ' : String → String} (at_ : Nat → Nat) :
+    {ren : (String → String) → A.SInstr → A.SInstr} {symRen symRen' : String → String} (at_ : Nat → Nat) :
     ∀ (fs : List Lin.Fn) (ns : List String) (b b' : Nat)
       (sel : List (Asm.Fn A × List (String × List UInt8))), fs.length = ns.length →
       (∀ j fn n r, fs[j]? = some fn → ns[j]? = some n → Sel.selFn D V (b + j) fn = .ok r →
-        ∃ r', Sel.selFn D' P' (b' + j) (fn.renN at_ n) = .ok r' ∧ renS ren ρ' r' = renS ren ρ r) →
+        ∃ r', Sel.selFn D' P' (b' + j) (fn.renN at_ n) = .ok r' ∧ renS ren symRen' r' = renS ren symRen r) →
       (fs.zipIdx b).mapM (fun x => Sel.selFn D V x.2 x.1) = .ok sel →
       ∃ fs' ds', Sel.selFns D' P' b' (renBlock at_ fs ns) = .ok (fs', ds') ∧
-        (∀ f ∈ fs', ∃ r ∈ sel, renFn ren ρ' f = renFn ren ρ r.1) ∧
-        (∀ d ∈ ds', ∃ r ∈ sel, ∃ e ∈ r.2, (ρ' d.1, d.2) = (ρ e.1, e.2))
+        (∀ f ∈ fs', ∃ r ∈ sel, renFn ren symRen' f = renFn ren symRen r.1) ∧
+        (∀ d ∈ ds', ∃ r ∈ sel, ∃ e ∈ r.2, (symRen' d.1, d.2) = (symRen e.1, e.2))
   | [], ns, _, _, sel, _, _, h => by
     refine ⟨[], [], ?_, by simp, by simp⟩
     cases ns <;> rfl
@@ -86,7 +86,7 @@ theorem selFns_block {D D' : Sel.Selector A} {V P' : Lin.Prog}
         exact ⟨q, List.mem_cons_of_mem _ hq, he⟩
     · simp only [List.mem_append] at hd'
       rcases hd' with hd' | hd'
-      · have : (ρ' d.1, d.2) ∈ r'.2.map fun d => (ρ' d.1, d.2) := List.mem_map_of_mem hd'
+      · have : (symRen' d.1, d.2) ∈ r'.2.map fun d => (symRen' d.1, d.2) := List.mem_map_of_mem hd'
         rw [hrr.2] at this
         obtain ⟨e, he, he'⟩ := List.mem_map.1 this
         exact ⟨r, List.mem_cons_self, e, he, he'.symm⟩

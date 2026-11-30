@@ -8,22 +8,21 @@ public import Millipede.Extern.CExt
 /-!
 # Terms of the core language
 
-A Core term `Exp fnSigs varTypes t` is an intrinsically typed de Bruijn term of type `t` whose free variables
-have the types `varTypes`, with index 0 for the head of `varTypes`, the innermost binder. Ill-typed terms and
-unbound variables cannot be built. Terms are in A-normal form, so the operands of primitives,
-conditions, constructors, scrutinees and arguments are atoms. `Exp` is therefore a plain
-inductive type, and its meaning is defined by structural recursion.
+A Core term `Exp fnSigs varTypes t` is an intrinsically typed de Bruijn term of type `t` whose free
+variables have the types `varTypes`, with index 0 for the head of `varTypes`, the innermost binder.
+Ill-typed terms and unbound variables cannot be built. Terms are in A-normal form, so the operands
+of primitives, conditions, constructors, scrutinees and arguments are atoms. `Exp` is therefore a
+plain inductive type, and its meaning is defined by structural recursion.
 
 The scalar and control constructs are atoms, `let`, `if`, primitive application, a bounded loop,
 calls, `ok` and `err` with a `match` on the linear `Result`, and extern calls. A term
-`Exp fnSigs varTypes t` may call the functions whose signatures `fnSigs` lists, naming its callee by a membership
-`FMem s fnSigs`, and a library `FLib` gives the bodies, each placed after the functions it calls, so
-recursion cannot be written. A call by `callB` or `callRefB` contains the callee's body as a
-subterm instead. The memory constructs build values
-from atoms, read, assign and borrow places, fill and empty `Slots` cells, take one step of an
-exhaustive match on an enum, call functions with reference arguments, and test the obligations
-of partial operations at run time. A place is a variable, a field, an element, a `Slots` cell, a
-slice, or a pair of elements.
+`Exp fnSigs varTypes t` may call the functions whose signatures `fnSigs` lists, naming its callee by
+a membership `FMem s fnSigs`, and a library `FLib` gives the bodies, each placed after the functions
+it calls, so recursion cannot be written. A call by `callB` or `callRefB` contains the callee's body
+as a subterm instead. The memory constructs build values from atoms, read, assign and borrow places,
+fill and empty `Slots` cells, take one step of an exhaustive match on an enum, call functions with
+reference arguments, and test the obligations of partial operations at run time. A place is a
+variable, a field, an element, a `Slots` cell, a slice, or a pair of elements.
 
 The value semantics has no pointers. A borrow binds the place's value, and an exclusive borrow's
 body hands back the updated value with its result, which is written back to the place when the
@@ -45,7 +44,8 @@ The design is described in doc/design/embedding.md.
 
 namespace Millipede
 
-/-- A typed de Bruijn index. `Mem t varTypes` is a position in `varTypes` that holds the type `t`. -/
+/-- A typed de Bruijn index. `Mem t varTypes` is a position in `varTypes` that holds the type `t`.
+-/
 inductive Mem : Ty → List Ty → Type 1 where
   | here {t : Ty} {varTypes : List Ty} : Mem t (t :: varTypes)
   | there {t s : Ty} {varTypes : List Ty} : Mem t varTypes → Mem t (s :: varTypes)
@@ -545,9 +545,9 @@ def LensLaw (s t : Ty) (index : Nat) (get : s.carrier → t.carrier)
     (set : s.carrier → t.carrier → s.carrier) : Prop :=
   LensBytes s t index get set ∧ LensOccs s t index get set
 
-/-- The law of a constructor of kind `kind` that builds `t` from `params` with `build`. Its placements
-are inside the value, pairwise disjoint and after the tag byte, and any bytes that hold the
-arguments and the tag represent the built value. -/
+/-- The law of a constructor of kind `kind` that builds `t` from `params` with `build`. Its
+placements are inside the value, pairwise disjoint and after the tag byte, and any bytes that hold
+the arguments and the tag represent the built value. -/
 def CtorLaw (ps : List Ty) (t : Ty) (kind : CtorKind) (build : Env ps → t.carrier) : Prop :=
   (∀ q ∈ placements ps (planOf ps t kind).1, q.1 + q.2 ≤ t.size ∧
     ((planOf ps t kind).2.isSome → 1 ≤ q.1)) ∧
@@ -671,8 +671,9 @@ def Place.checkable {varTypes : List Ty} : {t : Ty} → Place varTypes t → Boo
   | _, .rangeS _ _ _ => false
   | _, .pair2S (dflt := _) _ _ _ => false
 
-/-- Call arguments with modes. `RArgs varTypes ps os` has one argument per parameter in `params`, and `os`
-lists the types of the `mut` parameters, whose updated values the callee returns in order. -/
+/-- Call arguments with modes. `RArgs varTypes ps os` has one argument per parameter in `params`,
+and `os` lists the types of the `mut` parameters, whose updated values the callee returns in order.
+-/
 inductive RArgs (varTypes : List Ty) : List Ty → List Ty → Type 1 where
   | nil : RArgs varTypes [] []
   /-- an owned argument, moved when its type is linear and copied otherwise -/
@@ -734,8 +735,8 @@ def Carry.distinct {varTypes : List Ty} : {ts : List Ty} → Carry varTypes ts �
 /-! ## Callee signatures -/
 
 /-- The signature of a function that a term may call by name, which is its parameter types, its
-result type and its precondition `req`, which every caller must establish. This is a mix: `params` and
-`ret` are data and `req` is a proposition. -/
+result type and its precondition `req`, which every caller must establish. This is a mix: `params`
+and `ret` are data and `req` is a proposition. -/
 structure FSig where
   /-- the parameter types, index 0 first -/
   params : List Ty
@@ -754,7 +755,8 @@ def FMem.idx {s : FSig} : {fnSigs : List FSig} → FMem s fnSigs → Nat
   | _, .here => 0
   | _, .there m => m.idx + 1
 
-/-- A renaming that sends each member of `fnSigs` to a member of `fnSigs'` with the same signature. -/
+/-- A renaming that sends each member of `fnSigs` to a member of `fnSigs'` with the same signature.
+-/
 inductive FRen : List FSig → List FSig → Type 1 where
   | nil {fnSigs' : List FSig} : FRen [] fnSigs'
   | cons {s : FSig} {fnSigs fnSigs' : List FSig} : FMem s fnSigs' → FRen fnSigs fnSigs' → FRen (s :: fnSigs) fnSigs'
@@ -783,19 +785,19 @@ def FEnv.get : {s : FSig} → {fnSigs : List FSig} → FEnv fnSigs → FMem s fn
   | _, _, .cons _ S, .there m => S.get m
 
 /-- The environment of `fnSigs` read through a renaming into `fnSigs'`. -/
-def FEnv.pull {fnSigs' : List FSig} (S : FEnv fnSigs') : {fnSigs : List FSig} → FRen fnSigs fnSigs' → FEnv fnSigs
+def FEnv.pull {fnSigs' : List FSig} (calleeSems : FEnv fnSigs') : {fnSigs : List FSig} → FRen fnSigs fnSigs' → FEnv fnSigs
   | _, .nil => .nil
-  | _, .cons m ρ => .cons (S.get m) (S.pull ρ)
+  | _, .cons m ρ => .cons (calleeSems.get m) (calleeSems.pull ρ)
 
-@[simp] theorem FEnv.pull_get {fnSigs fnSigs' : List FSig} (S : FEnv fnSigs') (fnRen : FRen fnSigs fnSigs') {s : FSig}
-    (m : FMem s fnSigs) : (S.pull fnRen).get m = S.get (fnRen.get m) := by
+@[simp] theorem FEnv.pull_get {fnSigs fnSigs' : List FSig} (calleeSems : FEnv fnSigs') (fnRen : FRen fnSigs fnSigs') {s : FSig}
+    (m : FMem s fnSigs) : (calleeSems.pull fnRen).get m = calleeSems.get (fnRen.get m) := by
   induction m with
   | here => cases fnRen; rfl
   | there k ih => cases fnRen; exact ih _
 
 @[simp] theorem FEnv.pull_weaken {s' : FSig} {fnSigs fnSigs' : List FSig}
-    (f : Env s'.params → World → s'.ret.carrier × World) (S : FEnv fnSigs') (fnRen : FRen fnSigs fnSigs') :
-    (FEnv.cons f S).pull fnRen.weaken = S.pull fnRen := by
+    (f : Env s'.params → World → s'.ret.carrier × World) (calleeSems : FEnv fnSigs') (fnRen : FRen fnSigs fnSigs') :
+    (FEnv.cons f calleeSems).pull fnRen.weaken = calleeSems.pull fnRen := by
   induction fnRen with
   | nil => rfl
   | cons m fnRen ih => simp only [FRen.weaken, FEnv.pull, FEnv.get, ih]
@@ -812,9 +814,9 @@ def CostEnv.get : {s : FSig} → {fnSigs : List FSig} → CostEnv fnSigs → FMe
   | _, _, .cons _ C, .there m => C.get m
 
 /-- The cost environment of `fnSigs` read through a renaming into `fnSigs'`. -/
-def CostEnv.pull {fnSigs' : List FSig} (C : CostEnv fnSigs') : {fnSigs : List FSig} → FRen fnSigs fnSigs' → CostEnv fnSigs
+def CostEnv.pull {fnSigs' : List FSig} (calleeCosts : CostEnv fnSigs') : {fnSigs : List FSig} → FRen fnSigs fnSigs' → CostEnv fnSigs
   | _, .nil => .nil
-  | _, .cons m ρ => .cons (C.get m) (C.pull ρ)
+  | _, .cons m ρ => .cons (calleeCosts.get m) (calleeCosts.pull ρ)
 
 /-! ## Terms -/
 
@@ -891,10 +893,10 @@ inductive Exp (fnSigs : List FSig) : List Ty → Ty → Type 1 where
       Exp fnSigs (.usize :: s :: varTypes) .bool → Exp fnSigs (.usize :: s :: varTypes) (.pair s (.tup ts)) →
       Exp fnSigs (s :: varTypes) u → Exp fnSigs varTypes u
 
-/-- A function, with its name, parameter types `params`, result type `ret` and body. `params` is the body's
-context, so `ps[0]` is de Bruijn index 0, and call arguments are given in the same order. `mp def`
-binds the last source parameter at index 0, so `clampAdd x y` has `ps = [y, x]`. This is a mix:
-`requires` is a proposition and the other fields are data. -/
+/-- A function, with its name, parameter types `params`, result type `ret` and body. `params` is the
+body's context, so `ps[0]` is de Bruijn index 0, and call arguments are given in the same order.
+`mp def` binds the last source parameter at index 0, so `clampAdd x y` has `ps = [y, x]`. This is a
+mix: `requires` is a proposition and the other fields are data. -/
 structure Fn (fnSigs : List FSig) (ps : List Ty) (r : Ty) where
   /-- the function's name, which is its symbol -/
   name : String
@@ -919,13 +921,14 @@ structure FnRef (fnSigs : List FSig) (ps os : List Ty) (r : Ty) where
   /-- the precondition that callers must establish -/
   requires : Env ps → Prop := fun _ => True
 
-/-- A library over imports `Δi` lists function bodies in definition order. Each body is typed
-against its own callee list `bodySigs` and placed by a renaming into the functions before it, so a
-function's term does not change when it is linked into a larger library. `name` is its symbol. -/
-inductive FLib (Δi : List FSig) : List FSig → Type 1 where
-  | nil : FLib Δi Δi
-  | cons {fnSigs bodySigs : List FSig} (L : FLib Δi fnSigs) (name : String) (s : FSig) (fnRen : FRen bodySigs fnSigs)
-      (body : Exp bodySigs s.params s.ret) : FLib Δi (s :: fnSigs)
+/-- A library over imports `importSigs` lists function bodies in definition order. Each body is
+typed against its own callee list `bodySigs` and placed by a renaming into the functions before it,
+so a function's term does not change when it is linked into a larger library. `name` is its symbol.
+-/
+inductive FLib (importSigs : List FSig) : List FSig → Type 1 where
+  | nil : FLib importSigs importSigs
+  | cons {fnSigs bodySigs : List FSig} (L : FLib importSigs fnSigs) (name : String) (s : FSig) (fnRen : FRen bodySigs fnSigs)
+      (body : Exp bodySigs s.params s.ret) : FLib importSigs (s :: fnSigs)
 
 /-- Linking places `B`, built over the whole of `A`, on top of `A`. -/
 def FLib.append {fnSigs₀ fnSigs₁ : List FSig} (A : FLib fnSigs₀ fnSigs₁) : {fnSigs₂ : List FSig} → FLib fnSigs₁ fnSigs₂ →

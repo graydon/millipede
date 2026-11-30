@@ -173,9 +173,9 @@ structure CallOps.Laws {O : Ops A} (CO : CallOps A O) (abi : Abi A.isa) (C : Con
       A.isa.sp t'.regs = A.isa.sp t.regs ∧ O.Ok t' ∧ CO.RBase lo jc d t'.regs ∧
       ∀ r', O.get t'.regs r' = O.get t.regs r'
   /-- The transfer to a callee, its entry and the end of a return, as machine runs. -/
-  run_xfer : ∀ {oracle lo N j' W} {F : Lin.Fn} {g cy} {ag p : UInt64} {ρ : Asm.Ref → Option UInt64}
-      {t : MState A.isa.Regs}, CO.CBase lo j' W t.regs → SeqAt t.mem ρ p [CO.xfer g] →
-    ρ (.sym (fnSym g)) = some ag → A.isa.pc t.regs = p → frameW C.k C.c F.frame = W →
+  run_xfer : ∀ {oracle lo N j' W} {F : Lin.Fn} {g cy} {ag p : UInt64} {refAddr : Asm.Ref → Option UInt64}
+      {t : MState A.isa.Regs}, CO.CBase lo j' W t.regs → SeqAt t.mem refAddr p [CO.xfer g] →
+    refAddr (.sym (fnSym g)) = some ag → A.isa.pc t.regs = p → frameW C.k C.c F.frame = W →
     j' + C.next F ≤ N → Region t.mem lo N →
     t.mem.WxorX → t.world.halted = false → O.Ok t →
     ∃ t', Leg abi oracle (SpFrom lo N j') t cy 1 t' ∧ A.isa.pc t'.regs = ag ∧
@@ -185,8 +185,8 @@ structure CallOps.Laws {O : Ops A} (CO : CallOps A O) (abi : Abi A.isa) (C : Con
       (∀ y, y < C.k + C.c → O.get t'.regs (O.preg y) = O.get t.regs (O.preg y)) ∧
       ∀ symTab, C.regOk symTab t.regs → C.regOk symTab t'.regs
   run_entry : ∀ {oracle lo N j' W} {F : Lin.Fn} {cy} {symTab : String → Option UInt64} {ra p : UInt64}
-      {ρ : Asm.Ref → Option UInt64} {t : MState A.isa.Regs}, CO.RaAt lo j' W t ra →
-    SeqAt t.mem ρ p (CO.entry (C.lra F) W) → (∀ s, ρ (.sym s) = symTab s) → A.isa.pc t.regs = p →
+      {refAddr : Asm.Ref → Option UInt64} {t : MState A.isa.Regs}, CO.RaAt lo j' W t ra →
+    SeqAt t.mem refAddr p (CO.entry (C.lra F) W) → (∀ s, refAddr (.sym s) = symTab s) → A.isa.pc t.regs = p →
     C.fnAddr p → C.ok p lo j' → frameW C.k C.c F.frame = W → j' + C.next F ≤ N → Region t.mem lo N → t.mem.WxorX → t.world.halted = false →
     ∃ t', Leg abi oracle (SpFrom lo N j') t cy (CO.entry (C.lra F) W).length t' ∧
       A.isa.pc t'.regs = p + UInt64.ofNat (Asm.seqSize A (CO.entry (C.lra F) W)) ∧

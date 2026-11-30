@@ -9,14 +9,14 @@ meta import Millipede.Meta.MpDef
 /-!
 # Constant text
 
-An `mp def` cannot take or return a string, and a string literal can only be passed to an extern,
-so a constant such as a status line or a header name is an array of bytes. The command
+An `mp def` cannot take or return a string, and a string literal can only be passed to an extern, so
+a constant such as a status line or a header name is an array of bytes. The command
 `mp_text n := "s"` defines `n` as an `mp def inline` that returns the bytes of the ASCII string `s`
 as an `Arr UInt8 k`, where `k` is their number, with the contract that the array's elements are
 `bs "s"`, and proves the same fact as `n.bytes`. The text is part of the module's interface, so the
-Core inliner may put it into a caller in another module. It also defines the word constant `nLen`, the
-number of bytes, which code can compare with. Code passes the text as `f (&n)`, or a part of it as
-`f (&n[lo...<hi])`, and a proof turns the slice's bytes into `bs "s"` with `n.bytes`.
+Core inliner may put it into a caller in another module. It also defines the word constant `nLen`,
+the number of bytes, which code can compare with. Code passes the text as `f (&n)`, or a part of it
+as `f (&n[lo...<hi])`, and a proof turns the slice's bytes into `bs "s"` with `n.bytes`.
 -/
 
 namespace Httpd

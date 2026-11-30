@@ -139,12 +139,12 @@ end Sim
 section Sim
 variable {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog arch} {symTab : String → Option UInt64} {lo N : Nat}
 
-/-- The state the loader must provide, for `k` preserved and `c` caller-saved register
-locations. The program is loaded under `symTab` in W^X memory, with a stack region of `N` words below
-`wa lo N` whose top words, `main`'s frame and one word more, read as zero and which has room for the static stack
-bound. `rip` is at `main`'s symbol, `rsp` at the top of the
-region, the world is empty and the location registers are zero, since Linux and the loader
-model start every register but `rsp` at zero. -/
+/-- The state the loader must provide, for `k` preserved and `c` caller-saved register locations.
+The program is loaded under `symTab` in W^X memory, with a stack region of `N` words below `wa lo N`
+whose top words, `main`'s frame and one word more, read as zero and which has room for the static
+stack bound. `rip` is at `main`'s symbol, `rsp` at the top of the region, the world is empty and the
+location registers are zero, since Linux and the loader model start every register but `rsp` at
+zero. -/
 structure Init (k c : Nat) (P : Lin.Prog) (A : Asm.Prog arch) (symTab : String → Option UInt64)
     (lo N : Nat) (m₀ : State) : Prop where
   world : m₀.world = World.init
@@ -322,8 +322,8 @@ theorem sim_entry (hsel : select k c P mb = .ok A) {oracle : Oracle} {m₀ : Sta
         (m₀, cy) ((counts k c mb (RegAlloc.Live.of P)).entry P) :=
   sim_entryP hsel ⟨hI, trivial, fun _ _ h => h.elim⟩ cy
 
-/-- x64's package for the shared simulation on platform `pl`. Related states satisfy `MatchAt`,
-the loader provides `InitP`, the stack pointer stays within `P.stackBytes frameModel` and the window of
+/-- x64's package for the shared simulation on platform `pl`. Related states satisfy `MatchAt`, the
+loader provides `InitP`, the stack pointer stays within `P.stackBytes frameModel` and the window of
 the system-call code of the top, and a Lin step takes `instrs` machine instructions. -/
 abbrev pkgP (pl : Plat) (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (A : Asm.Prog arch)
     (symTab : String → Option UInt64) (lo N : Nat) : Sel.SimPkg (A := arch) linux P :=

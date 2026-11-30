@@ -17,13 +17,13 @@ namespace Millipede.Mod
 
 open Sel (wa)
 
-/-- On arm64, linking objects of a selected program renamed by `ρ` gives the starting condition of
-the selected program under the linker's symbol assignment composed with `ρ`. -/
+/-- On arm64, linking objects of a selected program renamed by `symRen` gives the starting condition
+of the selected program under the linker's symbol assignment composed with `symRen`. -/
 theorem a64_init {k c : Nat} {P : Lin.Prog} {A : Asm.Prog A64.arch} {D : Sel.Selector A64.arch}
-    {ρ : String → String} {objs : List Obj} {cfg : Link.Config} {img : Image}
-    (hs : Sel.select D P = .ok A) (ha : Asm.ObjectsOf A64.asm (renP Asm.WSI.ren ρ A) objs)
+    {symRen : String → String} {objs : List Obj} {cfg : Link.Config} {img : Image}
+    (hs : Sel.select D P = .ok A) (ha : Asm.ObjectsOf A64.asm (renP Asm.WSI.ren symRen A) objs)
     (hk : Link.link cfg objs = .ok img) (hpg : cfg.pageBits = 16)
-    (htop : cfg.stackTop = Abi.a64LinuxStackTop) (hent : ρ (Sel.fnSym P.main) = cfg.entry)
+    (htop : cfg.stackTop = Abi.a64LinuxStackTop) (hent : symRen (Sel.fnSym P.main) = cfg.entry)
     (hsz : cfg.stackSize = P.stackBytes (A64.frameModel.words k c)) :
     ∃ symTab lo N, A64.Init P A symTab lo N k c (img.init A64.linux) := by
   have st := Sel.link_start A64.asm_laws ha hk A64.linux hpg.symm htop.symm (by rw [hpg]; decide)
@@ -32,13 +32,13 @@ theorem a64_init {k c : Nat} {P : Lin.Prog} {A : Asm.Prog A64.arch} {D : Sel.Sel
   have hpg' : A64.linux.pageBits = 16 := rfl
   refine ⟨_, _, _, ⟨st.world, st.wx, loaded_ren a64_renLaws st.loaded, st.region, ?_,
     fun f hf a h => ?_, st.top.symm, ?_, ?_, fun fn hfn x hx => ?_, hsz ▸ st.size, bssAt_ren st.bss,
-    fun b hb D hD => st.below _ (List.mem_map_of_mem (f := fun b : String × Nat => (ρ b.1, b.2)) hb) D hD⟩⟩
+    fun b hb D hD => st.below _ (List.mem_map_of_mem (f := fun b : String × Nat => (symRen b.1, b.2)) hb) D hD⟩⟩
   · obtain ⟨fn, hfn⟩ : ∃ fn, P.funs[P.main]? = some fn := ⟨_, List.getElem?_eq_getElem hml⟩
     obtain ⟨f, hf, hsf⟩ := hfk P.main fn hfn
-    refine ⟨f, hf, st.entry (renFn Asm.WSI.ren ρ f) (List.mem_map_of_mem (List.mem_of_getElem? hf)) ?_⟩
+    refine ⟨f, hf, st.entry (renFn Asm.WSI.ren symRen f) (List.mem_map_of_mem (List.mem_of_getElem? hf)) ?_⟩
     simp [renFn, hsf.name, hent]
   · have := Asm.link_fn_dvd A64.asm_laws (k := 4) (fun _ => Nat.dvd_refl 4) (Nat.dvd_refl 4)
-      (by decide) (by decide) ha hk (renFn Asm.WSI.ren ρ f) (List.mem_map_of_mem hf) a h
+      (by decide) (by decide) ha hk (renFn Asm.WSI.ren symRen f) (List.mem_map_of_mem hf) a h
     apply UInt64.toNat_inj.mp
     simp only [UInt64.toNat_mod]
     exact Nat.mod_eq_zero_of_dvd this
@@ -72,6 +72,6 @@ theorem A64.init_of_link {k c : Nat} {P : Lin.Prog} {A : Asm.Prog arch} {objs : 
     {img : Image} {D : Sel.Selector arch} (hs : Sel.select D P = .ok A)
     (ha : Asm.ObjectsOf asm A objs) (hk : Link.link (Compile.linkConfigA64W k c P) objs = .ok img) :
     ∃ symTab lo N, Init P A symTab lo N k c (img.init linux) :=
-  Mod.a64_init (ρ := id) hs (by rwa [Mod.renP_id (A := arch) fun si => Mod.a64_ren_id si]) hk rfl rfl rfl rfl
+  Mod.a64_init (symRen := id) hs (by rwa [Mod.renP_id (A := arch) fun si => Mod.a64_ren_id si]) hk rfl rfl rfl rfl
 
 end Millipede

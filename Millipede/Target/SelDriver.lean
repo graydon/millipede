@@ -283,8 +283,8 @@ end Fallback
 references. A comparison of register `r` with an operand, by `op` and the other way round when
 `swap`, is `cmpI` with an immediate where the ISA has a form for it and otherwise `cmpR` with the
 operand put into a register by way of `r1`. After that code, the instructions `br swap op r o l`
-jump to label `l` exactly when the comparison fails. `cmpR` is `none` for an operation that is not a comparison the
-ISA branches on, and `jmp l` jumps to label `l`. -/
+jump to label `l` exactly when the comparison fails. `cmpR` is `none` for an operation that is not a
+comparison the ISA branches on, and `jmp l` jumps to label `l`. -/
 structure BrOps (A : Asm.Arch) (Reg : Type) where
   r0 : Reg
   r1 : Reg

@@ -71,9 +71,9 @@ theorem sc1 {k c : Nat} {mb : Sel.Flags} {pl : Plat} {oracle : Oracle} {i : Inst
 
 /-- `call g` at `p`, with `rsp` at stack word `i + 1`, pushes the return address into word `i`
 and jumps to `g`'s address `ag`, changing no other word and no register but `rsp`. -/
-theorem step_callSym {oracle : Oracle} {lo N i cy g : Nat} {ag p : UInt64} {ρ : Asm.Ref → Option UInt64}
-    {t : State} (hc : Sel.SeqAt (A := arch) t.mem ρ p [SI.call (.sym (fnSym g))])
-    (hag : ρ (.sym (fnSym g)) = some ag) (hpc : t.regs.rip = p) (hsp : t.regs.gpr .rsp = wa lo (i + 1))
+theorem step_callSym {oracle : Oracle} {lo N i cy g : Nat} {ag p : UInt64} {refAddr : Asm.Ref → Option UInt64}
+    {t : State} (hc : Sel.SeqAt (A := arch) t.mem refAddr p [SI.call (.sym (fnSym g))])
+    (hag : refAddr (.sym (fnSym g)) = some ag) (hpc : t.regs.rip = p) (hsp : t.regs.gpr .rsp = wa lo (i + 1))
     (hiN : i < N) (hR : Region t.mem lo N) (hh : t.world.halted = false) :
     ∃ t', M.step oracle (t, cy) = some (t', cy + 1) ∧ t'.regs.rip = ag ∧ t'.regs.gpr .rsp = wa lo i ∧
       word t'.mem lo i = p + UInt64.ofNat (Asm.seqSize arch [SI.call (.sym (fnSym g))]) ∧

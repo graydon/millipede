@@ -12,16 +12,16 @@ least element, which the user chooses. `Integ` is the instance with the two labe
 `untrusted`, and `Conf` the one with `pub` below `secret`. An observer at label `o` sees every value
 whose label is at most `o`.
 
-`Flows pol cap pc Λ e r` is the flow judgment. It says that the Core term `e`, run with labels `Λ` on
-its variables under the context label `pc`, produces a value with label `r`. The policy `pol`
+`Flows pol cap pc Λ e r` is the flow judgment. It says that the Core term `e`, run with labels `Λ`
+on its variables under the context label `pc`, produces a value with label `r`. The policy `pol`
 gives the labels of the extern calls and lists the endorsements. An endorsement names a function,
 the endorser, and two labels: a call whose arguments are at most the first returns results with the
 second, whatever the arguments' own labels were. The judgment's rules join the labels of the
-operands of an operation, raise the context label in the branches of a test and in a loop, and
-allow an extern call only when its arguments and the context label are at most the label of its
-sink. A call of an endorser is allowed only in the least context.
-With the ceiling `cap = some b`, every test and loop condition must also have a label at most `b`,
-which is the constant-time mode of Millipede/Flow/CT.lean.
+operands of an operation, raise the context label in the branches of a test and in a loop, and allow
+an extern call only when its arguments and the context label are at most the label of its sink. A
+call of an endorser is allowed only in the least context. With the ceiling `cap = some b`, every
+test and loop condition must also have a label at most `b`, which is the constant-time mode of
+Millipede/Flow/CT.lean.
 
 A label `RL` follows the shape of a value. A pair has a label for each component, so the values
 that a function with `&mut` parameters hands back keep their labels apart. A structure may be
@@ -642,8 +642,9 @@ def loopLog {σ : Type} (cond : UInt64 → σ → World → Bool × World)
         let b := body (UInt64.ofNat i) acc c.2
         bodyLog (UInt64.ofNat i) acc c.2 ++ loopLog cond body condLog bodyLog n (i + 1) b.1 b.2
 
-/-- The endorse log of a run of `e` under `oracle`: the value returned by each call of a function named
-in `E`, as `namesFn` matches it, in the order the calls return. It follows `Exp.denote` step by step. -/
+/-- The endorse log of a run of `e` under `oracle`: the value returned by each call of a function
+named in `E`, as `namesFn` matches it, in the order the calls return. It follows `Exp.denote` step
+by step. -/
 def _root_.Millipede.Exp.elog (E : List String) (oracle : Oracle) :
     {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Env varTypes → World → List Entry
   | _, _, .atom _, _, _ => []

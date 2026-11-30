@@ -43,7 +43,8 @@ theorem save_lt_frameW {k c F x : Nat} (hx : x < min k F) : x < frameW k c F := 
 theorem frameW_mono (k c : Nat) {a b : Nat} (h : a ≤ b) : frameW k c a ≤ frameW k c b := by
   unfold frameW; omega
 
-/-- A frame model composed with the frame words: a frame of `F` locations takes `frameModel` of its words. -/
+/-- A frame model composed with the frame words: a frame of `F` locations takes `frameModel` of its
+words. -/
 def _root_.Millipede.FrameModel.words (frameModel : FrameModel) (k c : Nat) : FrameModel :=
   ⟨fun F => frameModel.frame (frameW k c F), fun h => frameModel.mono (frameW_mono k c h)⟩
 
@@ -120,9 +121,9 @@ theorem callMax_le (acc : List Nat) (B : Nat) :
     · exact Nat.max_le.2 ⟨hc _ List.mem_cons_self, ih⟩
 
 /-- Rewriting a program's functions makes its stack bound no larger when every function's frame
-costs no more under `frameModel'` than the original's under `frameModel`, every call in the rewritten code calls
-a function that the original code calls, and every C call in it declares no more stack than some
-C call of the original. -/
+costs no more under `frameModel'` than the original's under `frameModel`, every call in the
+rewritten code calls a function that the original code calls, and every C call in it declares no
+more stack than some C call of the original. -/
 theorem stackBytes_le_of {frameModel frameModel' : FrameModel} {P P' : Prog} (hmain : P'.main = P.main)
     (hlen : P'.funs.length = P.funs.length)
     (hfn : ∀ (i : Nat) (fn fn' : Lin.Fn), P.funs[i]? = some fn → P'.funs[i]? = some fn' →
@@ -165,12 +166,12 @@ theorem stackBytes_le_of {frameModel frameModel' : FrameModel} {P P' : Prog} (hm
 /-! ## Refinements -/
 
 /-- A refinement of Lin program `P` by `P'`. It is an indexed relation of states that holds
-initially and is preserved by every step, which `P'` matches with one or more steps that advance
-its clock no more than the step of `P` advances `P`'s, or, when the index decreases, with none. Related states
-have equal worlds. It maps a reactor-step boundary, which is the
-reactor loop's `jz` on a non-zero constant with an empty stack, to one, and keeps
-well-formedness. It makes the stack bound no larger when `P'`'s frames are counted in the words of
-a selection with `k` preserved and `c` caller-saved register locations (`Sel.frameW`). -/
+initially and is preserved by every step, which `P'` matches with one or more steps that advance its
+clock no more than the step of `P` advances `P`'s, or, when the index decreases, with none. Related
+states have equal worlds. It maps a reactor-step boundary, which is the reactor loop's `jz` on a
+non-zero constant with an empty stack, to one, and keeps well-formedness. It makes the stack bound
+no larger when `P'`'s frames are counted in the words of a selection with `k` preserved and `c`
+caller-saved register locations (`Sel.frameW`). -/
 structure Lock (P P' : Prog) (k c : Nat) where
   Idx : Type
   lt : Idx → Idx → Prop

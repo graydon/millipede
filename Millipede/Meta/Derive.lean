@@ -106,7 +106,8 @@ def addRflSimp (n : Name) (stmt : Expr) : TermElabM Unit := do
 
 /-- Add the theorem `n : ∀ bs, stmt`, which says that a derived lens, constructor or split keeps
 values well formed for every value of the type's parameters `bs`, as a `simp` lemma, proved by the
-tactic `prf`. When the tactic fails nothing is added, and a term that uses the building block does not satisfy `Exp.WfOk` by `simp`. -/
+tactic `prf`. When the tactic fails nothing is added, and a term that uses the building block does
+not satisfy `Exp.WfOk` by `simp`. -/
 def addWfLaw (n : Name) (bs : Array Expr) (stmt : Expr) (prf : String) : TermElabM Unit := do
   let stmt ← mkForallFVars bs stmt
   let prf := if bs.isEmpty then prf else "by intros; exact (" ++ prf ++ ")"

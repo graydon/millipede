@@ -28,7 +28,7 @@ open Millipede.Mod
 /-- No own function of compiled module `P` reads the address of the data region with a `base`
 instruction. -/
 def Part.NoBase (P : Part) : Prop :=
-  ∀ (j : Nat) (fn : Lin.Fn) (x : Nat), P.ps.p[j]? = some fn → Lin.Instr.base x ∉ fn.code
+  ∀ (j : Nat) (fn : Lin.Fn) (x : Nat), P.passes.p[j]? = some fn → Lin.Instr.base x ∉ fn.code
 
 /-- The renaming that moves the data region's symbol to a name no selection gives and keeps every
 other symbol. -/
@@ -74,16 +74,16 @@ theorem Part.sel_memAway {P : Part} (hs : P.Selected) (hnb : P.NoBase) {r : SelF
   simp only [List.getElem?_zipIdx, Option.map_eq_some_iff] at hx
   obtain ⟨fn, hfn, rfl⟩ := hx
   simp only at hf
-  have hv : (viewP P.out P.ps).funs[P.base + j]? = some fn := by rw [viewP_own]; exact hfn
-  have H : CallAgree (viewP P.out P.ps) (viewP P.out P.ps) P.ps.lv P.ps.lv (P.base + j) (P.base + j)
+  have hv : (viewP P.out P.passes).funs[P.base + j]? = some fn := by rw [viewP_own]; exact hfn
+  have H : CallAgree (viewP P.out P.passes) (viewP P.out P.passes) P.passes.lv P.passes.lv (P.base + j) (P.base + j)
       id fn := ⟨hv, by simp [Sel.calleeFrame, hv], fun _ => rfl, fun _ _ _ _ => ⟨rfl, rfl⟩⟩
-  obtain ⟨r', hr', he⟩ := selFn_ren (D := selOf (x64Tgt P.o) P.out P.ps)
-    (D' := selOf (x64Tgt P.o) P.out P.ps) (V := viewP P.out P.ps) (P' := viewP P.out P.ps)
-    (π := id) (ρ := memAway) (ρ' := id) (ren := X64.SI.ren) fn.name
+  obtain ⟨r', hr', he⟩ := selFn_ren (D := selOf (x64Tgt P.o) P.out P.passes)
+    (D' := selOf (x64Tgt P.o) P.out P.passes) (V := viewP P.out P.passes) (P' := viewP P.out P.passes)
+    (renumbering := id) (symRen := memAway) (symRen' := id) (ren := X64.SI.ren) fn.name
     (fun pc y hy => by
       rw [renN_id, show y.ren id = y by cases y <;> rfl]
       have := x64_selInstr_ren P.k (Compile.x64C P.o) P.o.selX64 H fn.name hy pc
-        (ρ := memAway) (ρ' := id)
+        (symRen := memAway) (symRen' := id)
         (fun g a d _ => (memAway_of_ne (fnSym_ne_memSym g)).symm)
         (memAway_of_ne (dataSym_ne_memSym _ _)).symm
         (fun ⟨z, hz⟩ => absurd (hz ▸ hy) (hnb j fn z hfn))

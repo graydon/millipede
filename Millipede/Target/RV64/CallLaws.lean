@@ -278,9 +278,9 @@ theorem run_tailT {oracle : Oracle} {lo N j cy W : Nat} {ra : UInt64} {code : Li
 /-- `jal ra, g` resolved to the address `ag` of `g` jumps there and leaves the return address in
 `ra`. -/
 theorem run_xferT {oracle : Oracle} {lo N j' W cy g : Nat} {ag p : UInt64}
-    {ρ : Asm.Ref → Option UInt64} {t : State} (hsp : t.regs.x Reg.sp = Sel.wa lo (j' + fw W))
-    (hc : Sel.SeqAt (A := arch) t.mem ρ p [(calls k c mb).xfer g])
-    (hag : ρ (.sym (Sel.fnSym g)) = some ag) (hpc : t.regs.pc = p) (hjN : j' + fw W ≤ N)
+    {refAddr : Asm.Ref → Option UInt64} {t : State} (hsp : t.regs.x Reg.sp = Sel.wa lo (j' + fw W))
+    (hc : Sel.SeqAt (A := arch) t.mem refAddr p [(calls k c mb).xfer g])
+    (hag : refAddr (.sym (Sel.fnSym g)) = some ag) (hpc : t.regs.pc = p) (hjN : j' + fw W ≤ N)
     (hh : t.world.halted = false) (ha : t.regs.pc % 4 = 0) :
     ∃ t', Sel.Leg (A := arch) linux oracle (Sel.SpFrom (A := arch) lo N j') t cy 1 t' ∧
       t'.regs.pc = ag ∧ t'.regs.x Reg.ra = p + 4 ∧ t'.mem = t.mem ∧ t'.world = t.world ∧
@@ -304,9 +304,9 @@ theorem run_xferT {oracle : Oracle} {lo N j' W cy g : Nat} {ag p : UInt64}
 /-- The entry `addi sp, sp, -fsize W; sd ra, 8W(sp)` sets up a frame of `W` words and saves `ra`
 in its word `W`. -/
 theorem run_entryS {oracle : Oracle} {lo N j' W cy : Nat} {ra p : UInt64}
-    {ρ : Asm.Ref → Option UInt64} {t : State} (hra : t.regs.x Reg.ra = ra)
+    {refAddr : Asm.Ref → Option UInt64} {t : State} (hra : t.regs.x Reg.ra = ra)
     (hsp : t.regs.x Reg.sp = Sel.wa lo (j' + fw W)) (hW : W < maxFrame)
-    (hc : Sel.SeqAt (A := arch) t.mem ρ p (ops (entryIs false W))) (hpc : t.regs.pc = p) (hp : p % 4 = 0)
+    (hc : Sel.SeqAt (A := arch) t.mem refAddr p (ops (entryIs false W))) (hpc : t.regs.pc = p) (hp : p % 4 = 0)
     (hjN : j' + fw W ≤ N) (hR : Sel.Region t.mem lo N) (hh : t.world.halted = false) :
     ∃ t', Sel.Leg (A := arch) linux oracle (Sel.SpFrom (A := arch) lo N j') t cy 2 t' ∧
       t'.regs.pc = p + 8 ∧ t'.regs.x Reg.sp = Sel.wa lo j' ∧ Sel.word t'.mem lo (j' + W) = ra ∧
@@ -344,9 +344,9 @@ theorem run_entryS {oracle : Oracle} {lo N j' W cy : Nat} {ra p : UInt64}
 /-- The entry `entryIs L W` sets up a frame of `W` words, and without `L` saves `ra` in its word
 `W`. It keeps every register but `sp`. -/
 theorem run_entryT {oracle : Oracle} {lo N j' W cy : Nat} {ra p : UInt64}
-    {ρ : Asm.Ref → Option UInt64} {t : State} (L : Bool) (hra : t.regs.x Reg.ra = ra)
+    {refAddr : Asm.Ref → Option UInt64} {t : State} (L : Bool) (hra : t.regs.x Reg.ra = ra)
     (hsp : t.regs.x Reg.sp = Sel.wa lo (j' + fw W)) (hW : W < maxFrame)
-    (hc : Sel.SeqAt (A := arch) t.mem ρ p (ops (entryIs L W))) (hpc : t.regs.pc = p) (hp : p % 4 = 0)
+    (hc : Sel.SeqAt (A := arch) t.mem refAddr p (ops (entryIs L W))) (hpc : t.regs.pc = p) (hp : p % 4 = 0)
     (hjN : j' + fw W ≤ N) (hR : Sel.Region t.mem lo N) (hh : t.world.halted = false) :
     ∃ t', Sel.Leg (A := arch) linux oracle (Sel.SpFrom (A := arch) lo N j') t cy (entryIs L W).length t' ∧
       t'.regs.pc = p + UInt64.ofNat (4 * (entryIs L W).length) ∧ t'.regs.x Reg.sp = Sel.wa lo j' ∧

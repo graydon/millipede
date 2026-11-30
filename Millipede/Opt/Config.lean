@@ -7,11 +7,12 @@ public import Millipede.Opt.ShortC
 /-!
 # Which Core passes run
 
-`Config` has one switch per pass, all on by default, and the number of rounds for which the list
-of passes is repeated, so that a later round folds what an earlier one exposed, such as a constant
-that inlining produced. The pass `shortc` shares the switch of `strength`. `Config.optimize costModel frameModel p`
-runs the enabled passes that admit `costModel`, each applied under the resource guard. With every switch
-off it returns `p` itself, so `Config.none` gives the unoptimised compiler.
+`Config` has one switch per pass, all on by default, and the number of rounds for which the list of
+passes is repeated, so that a later round folds what an earlier one exposed, such as a constant that
+inlining produced. The pass `shortc` shares the switch of `strength`.
+`Config.optimize costModel frameModel p` runs the enabled passes that admit `costModel`, each
+applied under the resource guard. With every switch off it returns `p` itself, so `Config.none`
+gives the unoptimised compiler.
 
 `Config.parse` reads the option string of the drivers, from `MP_OPT` or `mpc --opt`. It is `all`,
 `none`, or a comma-separated list of pass names, each optionally prefixed with `-`. Names alone
@@ -56,8 +57,8 @@ def Config.passes (o : Config) : List Pass := (registry o.noInline).filter (o.on
 /-- The enabled passes that run under cost model `costModel`. -/
 def Config.passesAt (o : Config) (costModel : CostModel) : List Pass := o.passes.filter (·.costOk costModel)
 
-/-- The optimiser, which runs the enabled passes that `costModel` admits `o.rounds` times at cost model `costModel`
-and frame model `frameModel`, each under the resource guard. -/
+/-- The optimiser, which runs the enabled passes that `costModel` admits `o.rounds` times at cost
+model `costModel` and frame model `frameModel`, each under the resource guard. -/
 def Config.optimize (o : Config) (costModel : CostModel) (frameModel : FrameModel) (p : Program) : Program :=
   if o.passes.isEmpty then p else Opt.rounds costModel frameModel (o.passesAt costModel) o.rounds p
 

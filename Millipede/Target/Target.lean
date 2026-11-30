@@ -12,10 +12,10 @@ public import Millipede.Object.Format
 A `Target` bundles an ISA model, an ABI on it, an executable format, and the two resource hooks
 every backend supplies. The cost model `costModel` gives instructions per source construct, and the
 compiler checks that its code takes at most that many, so that each reactor step runs at most
-`p.stepCost k oracle t.costModel` instructions. Its field `costModel.sys` declares the kernel's work for each system
-call, which the machine's work counts on top of the instructions. The frame model `frameModel` gives the
-bytes of stack that an activation with `w` word slots occupies, return address and alignment
-included, so that the stack depth is at most `p.stackBytes t.frameModel`.
+`p.stepCost k oracle t.costModel` instructions. Its field `costModel.sys` declares the kernel's work
+for each system call, which the machine's work counts on top of the instructions. The frame model
+`frameModel` gives the bytes of stack that an activation with `w` word slots occupies, return
+address and alignment included, so that the stack depth is at most `p.stackBytes t.frameModel`.
 
 `Target.sem` is the machine as a `Sem`, whose state is the machine state together with the
 number of instructions executed. A step fetches, decodes and executes one instruction, with

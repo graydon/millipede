@@ -442,7 +442,7 @@ abbrev LoopPost {varTypes : List Ty} (s : Ty) (la : Loc) (bp : Nat) (locs : List
 
 /-- The loop invariant at the loop head, with `mm` iterations left from counter `i`: the memory and
 the frame represent the environment `E st`, and they hold the counter and the accumulator. -/
-def LoopAt (run : RunSetting) (κi : CostModel) {varTypes : List Ty} {s t : Ty}
+def LoopAt (run : RunSetting) (loopCostModel : CostModel) {varTypes : List Ty} {s t : Ty}
     (N : Nat) (c : Exp [] (.usize :: s :: varTypes) .bool) (body : Exp [] (.usize :: s :: varTypes) t)
     (fst : t.carrier → s.carrier) (E : t.carrier → Env varTypes) (tmc tmb : Tl) (lc la : Loc)
     (bp n a : Nat) (locs : List Loc) (S : List SI) (Wb : List Bool) (K : List Kont) (mm i : Nat) :
@@ -458,7 +458,7 @@ def LoopAt (run : RunSetting) (κi : CostModel) {varTypes : List Ty} {s t : Ty}
         w, clk⟩
       K (LoopPost s la bp locs S fst E)
       (Prot bp n n s.size varTypes S Wb)
-      (loopExec κi (fun i st w => c.exec run.oracle .nil run.costModel .nil .copy (loopEnv fst E i st) w)
+      (loopExec loopCostModel (fun i st w => c.exec run.oracle .nil run.costModel .nil .copy (loopEnv fst E i st) w)
         (fun i st w => body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E i st) w) mm i st w) (SProt locs Wb)
 
 namespace LoopG
@@ -579,9 +579,9 @@ theorem enter (G : LoopG run N c body fst E tmc tmb lc la wc bp n a locs S W Wb)
 
 /-- One iteration after the condition held: the body, the new accumulator and the increment, and
 then the loop head with the next counter. -/
-theorem iter (G : LoopG run N c body fst E tmc tmb lc la wc bp n a locs S W Wb) {κi : CostModel}
+theorem iter (G : LoopG run N c body fst E tmc tmb lc la wc bp n a locs S W Wb) {loopCostModel : CostModel}
     {K : List Kont} {mm i : Nat}
-    (ih : LoopAt run κi N c body fst E tmc tmb lc la bp n a locs S Wb K mm (i + 1)) {st : t.carrier}
+    (ih : LoopAt run loopCostModel N c body fst E tmc tmb lc la bp n a locs S Wb K mm (i + 1)) {st : t.carrier}
     {f : Frame} {h : Heap} {w : World} {clk : Nat} (hw : w.halted = false)
     (hf : f BP = UInt64.ofNat bp)
     (hfe : FEnvRel f (loopEnv fst E (UInt64.ofNat i) st) (loopρ lc la locs) (loopS bp a n S))
@@ -599,22 +599,22 @@ theorem iter (G : LoopG run N c body fst E tmc tmb lc la wc bp n a locs S W Wb) 
           (loopBodyG a lc la body tmb locs)) :: K, f, h, w, clk⟩ K
       (LoopPost s la bp locs S fst E)
       (Prot bp n n s.size varTypes S Wb)
-      ⟨(loopExec κi (fun i st w => c.exec run.oracle .nil run.costModel .nil .copy (loopEnv fst E i st) w)
+      ⟨(loopExec loopCostModel (fun i st w => c.exec run.oracle .nil run.costModel .nil .copy (loopEnv fst E i st) w)
           (fun i st w => body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E i st) w) mm (i + 1)
           (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).val
           (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).world).val,
-        (loopExec κi (fun i st w => c.exec run.oracle .nil run.costModel .nil .copy (loopEnv fst E i st) w)
+        (loopExec loopCostModel (fun i st w => c.exec run.oracle .nil run.costModel .nil .copy (loopEnv fst E i st) w)
           (fun i st w => body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E i st) w) mm (i + 1)
           (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).val
           (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).world).world,
         (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).steps +
-        (loopExec κi (fun i st w => c.exec run.oracle .nil run.costModel .nil .copy (loopEnv fst E i st) w)
+        (loopExec loopCostModel (fun i st w => c.exec run.oracle .nil run.costModel .nil .copy (loopEnv fst E i st) w)
           (fun i st w => body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E i st) w) mm (i + 1)
           (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).val
           (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).world).steps⟩ (SProt locs Wb) := by
   have := G.room; have := G.lo; have := G.size; have := G.na; have hH := G.off_le
   refine MSim.bindKF (G.bodyS _ st f h w _ clk hf hfe henv hsb hw)
-    (fun hh' => loopExec_halted κi _ _ (fun _ _ _ h => exec_halted run.oracle run.costModel c _ _ h)
+    (fun hh' => loopExec_halted loopCostModel _ _ (fun _ _ _ h => exec_halted run.oracle run.costModel c _ _ h)
       (fun _ _ _ h => exec_halted run.oracle run.costModel body _ _ h) _ _ _ _ hh')
     (fun x hx => ⟨loop_prot wc true (by have := hx.1; omega) hx.2.1 hx.2.2
       (by have := hx.1; omega) (by omega), hx⟩) (fun x hx => ⟨(hx.push _ _).push _ _, hx⟩)
@@ -656,9 +656,9 @@ theorem iter (G : LoopG run N c body fst E tmc tmb lc la wc bp n a locs S W Wb) 
       hcnt₈ hacc₈ hh₆ hsr)
 
 /-- After the condition, with its value `b` in its byte, either leave the loop or run the body. -/
-theorem test (G : LoopG run N c body fst E tmc tmb lc la wc bp n a locs S W Wb) {κi : CostModel}
+theorem test (G : LoopG run N c body fst E tmc tmb lc la wc bp n a locs S W Wb) {loopCostModel : CostModel}
     {K : List Kont} {mm i : Nat}
-    (ih : LoopAt run κi N c body fst E tmc tmb lc la bp n a locs S Wb K mm (i + 1)) {st : t.carrier}
+    (ih : LoopAt run loopCostModel N c body fst E tmc tmb lc la bp n a locs S Wb K mm (i + 1)) {st : t.carrier}
     {b : Bool} {f : Frame} {h : Heap} {w : World} {clk : Nat} (hw : w.halted = false)
     (hf : f BP = UInt64.ofNat bp)
     (hfe : FEnvRel f (loopEnv fst E (UInt64.ofNat i) st) (loopρ lc la locs) (loopS bp a n S))
@@ -677,16 +677,16 @@ theorem test (G : LoopG run N c body fst E tmc tmb lc la wc bp n a locs S W Wb) 
       (LoopPost s la bp locs S fst E)
       (Prot bp n n s.size varTypes S Wb)
       (if b then
-        ⟨(loopExec κi (fun i st w => c.exec run.oracle .nil run.costModel .nil .copy (loopEnv fst E i st) w)
+        ⟨(loopExec loopCostModel (fun i st w => c.exec run.oracle .nil run.costModel .nil .copy (loopEnv fst E i st) w)
             (fun i st w => body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E i st) w) mm (i + 1)
             (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).val
             (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).world).val,
-          (loopExec κi (fun i st w => c.exec run.oracle .nil run.costModel .nil .copy (loopEnv fst E i st) w)
+          (loopExec loopCostModel (fun i st w => c.exec run.oracle .nil run.costModel .nil .copy (loopEnv fst E i st) w)
             (fun i st w => body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E i st) w) mm (i + 1)
             (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).val
             (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).world).world,
           (Tick.iter (width s)).cost run.costModel + (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).steps +
-          (loopExec κi (fun i st w => c.exec run.oracle .nil run.costModel .nil .copy (loopEnv fst E i st) w)
+          (loopExec loopCostModel (fun i st w => c.exec run.oracle .nil run.costModel .nil .copy (loopEnv fst E i st) w)
             (fun i st w => body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E i st) w) mm (i + 1)
             (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).val
             (body.exec run.oracle .nil run.costModel .nil tmb.hb (loopEnv fst E (UInt64.ofNat i) st) w).world).steps⟩
@@ -722,11 +722,11 @@ theorem test (G : LoopG run N c body fst E tmc tmb lc la wc bp n a locs S W Wb) 
       (by simp; omega)
 
 /-- One more iteration at the loop head. -/
-theorem succ (G : LoopG run N c body fst E tmc tmb lc la wc bp n a locs S W Wb) {κi : CostModel}
-    (hκi : κi.iter = run.costModel.iter + width s * run.costModel.word) {K : List Kont} {mm i : Nat}
+theorem succ (G : LoopG run N c body fst E tmc tmb lc la wc bp n a locs S W Wb) {loopCostModel : CostModel}
+    (hloopCostModel : loopCostModel.iter = run.costModel.iter + width s * run.costModel.word) {K : List Kont} {mm i : Nat}
     (hi : i < N)
-    (ih : LoopAt run κi N c body fst E tmc tmb lc la bp n a locs S Wb K mm (i + 1)) :
-    LoopAt run κi N c body fst E tmc tmb lc la bp n a locs S Wb K (mm + 1) i := by
+    (ih : LoopAt run loopCostModel N c body fst E tmc tmb lc la bp n a locs S Wb K mm (i + 1)) :
+    LoopAt run loopCostModel N c body fst E tmc tmb lc la bp n a locs S Wb K (mm + 1) i := by
   intro st f hh wd clk hf hfe henv hcnt hacc hwd hsafe
   have := G.room; have := G.lo; have := G.size; have := G.na; have hH := G.off_le
   obtain ⟨f₃, h₃, hf₃, hk₃, hout, hcnt₃, hacc₃, hfe₃, henv₃, hhead⟩ :=
@@ -735,10 +735,10 @@ theorem succ (G : LoopG run N c body fst E tmc tmb lc la wc bp n a locs S W Wb) 
     (loopBodyG a lc la body tmb locs) :: K) clk (hf₃.trans hf) hfe₃ henv₃ hsafe.1 hwd
   generalize hCV : c.exec run.oracle .nil run.costModel .nil .copy (loopEnv fst E (UInt64.ofNat i) st) wd = rc at hC
   have hsafe₂ := hsafe.2
-  simp only [← Exp.exec_val (S := .nil) (C := .nil) run.oracle run.costModel (hb := .copy) c,
-    ← Exp.exec_world (S := .nil) (C := .nil) run.oracle run.costModel (hb := .copy) c, hCV,
-    ← Exp.exec_val (S := .nil) (C := .nil) run.oracle run.costModel (hb := tmb.hb) body,
-    ← Exp.exec_world (S := .nil) (C := .nil) run.oracle run.costModel (hb := tmb.hb) body] at hsafe₂
+  simp only [← Exp.exec_val (calleeSems := .nil) (calleeCosts := .nil) run.oracle run.costModel (hb := .copy) c,
+    ← Exp.exec_world (calleeSems := .nil) (calleeCosts := .nil) run.oracle run.costModel (hb := .copy) c, hCV,
+    ← Exp.exec_val (calleeSems := .nil) (calleeCosts := .nil) run.oracle run.costModel (hb := tmb.hb) body,
+    ← Exp.exec_world (calleeSems := .nil) (calleeCosts := .nil) run.oracle run.costModel (hb := tmb.hb) body] at hsafe₂
   have hds : Tl.dsz .bool tmc ≤ 1 := by
     rcases G.tmcOk with rfl | ⟨T, rfl⟩
     · exact Nat.le_of_eq (show Ty.bool.size = 1 from rfl)
@@ -767,15 +767,15 @@ theorem succ (G : LoopG run N c body fst E tmc tmb lc la wc bp n a locs S W Wb) 
         hsafe₂)).of_eq ?_ ?_ ?_
   · intro hh'; split
     · have hb' := exec_halted run.oracle run.costModel (hb := tmb.hb) body (loopEnv fst E (UInt64.ofNat i) st) _ hh'
-      rw [loopExec_halted κi _ _ (fun _ _ _ h => exec_halted run.oracle run.costModel c _ _ h)
+      rw [loopExec_halted loopCostModel _ _ (fun _ _ _ h => exec_halted run.oracle run.costModel c _ _ h)
         (fun _ _ _ h => exec_halted run.oracle run.costModel body _ _ h) _ _ _ _ (by rw [hb']; exact hh'), hb']
     · rfl
-  all_goals cases hcv : rc.val <;> simp [loopExec, hcv, hCV, Tick.cost, hκi] <;> omega
+  all_goals cases hcv : rc.val <;> simp [loopExec, hcv, hCV, Tick.cost, hloopCostModel] <;> omega
 
 /-- The loop invariant at the loop head, by induction on the remaining iterations. -/
-theorem head (G : LoopG run N c body fst E tmc tmb lc la wc bp n a locs S W Wb) (κi : CostModel)
-    (hκi : κi.iter = run.costModel.iter + width s * run.costModel.word) (K : List Kont) :
-    ∀ mm i, i + mm = N → LoopAt run κi N c body fst E tmc tmb lc la bp n a locs S Wb K mm i := by
+theorem head (G : LoopG run N c body fst E tmc tmb lc la wc bp n a locs S W Wb) (loopCostModel : CostModel)
+    (hloopCostModel : loopCostModel.iter = run.costModel.iter + width s * run.costModel.word) (K : List Kont) :
+    ∀ mm i, i + mm = N → LoopAt run loopCostModel N c body fst E tmc tmb lc la bp n a locs S Wb K mm i := by
   intro mm
   induction mm with
   | zero =>
@@ -794,7 +794,7 @@ theorem head (G : LoopG run N c body fst E tmc tmb lc la wc bp n a locs S W Wb) 
         by simp only [loopExec]; exact ⟨hacc.congr (fun _ _ => rfl) fun x hx =>
           hpre.keep x (G.la_ge hx), henv, hfe.keep hpre.keep⟩, fun _ _ => rfl,
         fun x hx _ => hpre.keep x hx⟩⟩
-  | succ mm ih => exact fun i hi => G.succ hκi (by omega) (ih (i + 1) (by omega))
+  | succ mm ih => exact fun i hi => G.succ hloopCostModel (by omega) (ih (i + 1) (by omega))
 
 end LoopG
 
@@ -1161,7 +1161,8 @@ theorem bodyTl_ok {varTypes ts : List Ty} {s u : Ty} (cs : Carry varTypes ts) (c
   · exact ⟨hCb, hW, rfl, Nat.le_refl _, hV⟩
 
 /-- A loop body's value in its tail mode: the new accumulator where `bodyLoc` says, and bytes `bs`
-whose tuple at `b` holds the carried variables' handed-back values, each where that variable lives. -/
+whose tuple at `b` holds the carried variables' handed-back values, each where that variable lives.
+-/
 theorem body_value {varTypes ts : List Ty} {s u : Ty} (cs : Carry varTypes ts) (c : Exp [] (.usize :: s :: varTypes) .bool)
     (body : Exp [] (.usize :: s :: varTypes) (.pair s (.tup ts))) (k : Exp [] (s :: varTypes) u) {locs : List Loc}
     {S : List SI} {bp a n : Nat} {lc la : Loc} {v : (Ty.pair s (.tup ts)).carrier} {f' : Frame}
@@ -1193,9 +1194,9 @@ theorem body_value {varTypes ts : List Ty} {s u : Ty} (cs : Carry varTypes ts) (
         simp only [Carry.comps, List.zip_map_left, List.mem_map]; exact ⟨c, hc, rfl⟩)
       simpa only [List.getD_cons_succ] using this⟩
 
-/-- The frame of a loop's condition or body: the loop's frame `shape` with the counter at `lc` and the
-accumulator at `la` pushed, the accumulator's bytes at `shape.frameBase + accOffset`, and the given
-write permissions and region size. -/
+/-- The frame of a loop's condition or body: the loop's frame `shape` with the counter at `lc` and
+the accumulator at `la` pushed, the accumulator's bytes at `shape.frameBase + accOffset`, and the
+given write permissions and region size. -/
 def FrameShape.loopBody (shape : FrameShape) (lc la : Loc) (accOffset : Nat) (writable : List Bool)
     (frameBytes : Nat) : FrameShape :=
   { locations := loopρ lc la shape.locations
@@ -1381,24 +1382,24 @@ theorem msound_loop {varTypes ts : List Ty} {s u : Ty} (N : Nat) (cs : Carry var
     exact H.envRel.above hl fun x hx => by rw [hm₃ _ (by omega) (by unfold InR; omega), hH₁o _ hx]
   have hs := H.safe
   simp only [Exp.safe] at hs
-  let κi : CostModel := { run.costModel with iter := run.costModel.iter + s.words * run.costModel.word }
+  let loopCostModel : CostModel := { run.costModel with iter := run.costModel.iter + s.words * run.costModel.word }
   have hfe₁ : FEnvRel f₃ (cs.set env (cs.get env)) shape.locations shape.slotInfo := by
     rw [Carry.set_get]; exact H.sl.rel.congr hfρ₃
-  have hHL := G.head κi rfl
+  have hHL := G.head loopCostModel rfl
     (.seq (lowerM k tm.up ⟨la :: shape.locations, shape.frameBytes + s.size, d⟩) :: kk)
     N 0 (by omega) (init.denote env, cs.get env) f₃ H₃ w (clk + (Tick.loop (width s)).cost run.costModel)
     (hf₃.trans (hf₂.trans H.bpOk)) hfe₁ henv₂ hcnt hacc H.notHalted hs.1
   -- the loop agrees with the value semantics
   rw [bodyTl_hb] at hHL
-  have hls := loopExec_sound κi (fun i st w => c.exec run.oracle .nil run.costModel .nil .copy (.cons i (.cons st.1 (cs.set env st.2))) w)
+  have hls := loopExec_sound loopCostModel (fun i st w => c.exec run.oracle .nil run.costModel .nil .copy (.cons i (.cons st.1 (cs.set env st.2))) w)
     (fun i st w => body.exec run.oracle .nil run.costModel .nil (Hb.of !ts.isEmpty) (.cons i (.cons st.1 (cs.set env st.2))) w)
     (fun i st w => c.denote run.oracle .nil (.cons i (.cons st.1 (cs.set env st.2))) w)
     (fun i st w => body.denote run.oracle .nil (.cons i (.cons st.1 (cs.set env st.2))) w) (c.cost run.costModel .nil .copy)
     (body.cost run.costModel .nil (Hb.of !ts.isEmpty))
-    (fun i a w => c.exec_sound (S := .nil) (C := .nil) run.oracle run.costModel .copy _ w)
-    (fun i a w => body.exec_sound (S := .nil) (C := .nil) run.oracle run.costModel _ _ w) N 0
+    (fun i a w => c.exec_sound (calleeSems := .nil) (calleeCosts := .nil) run.oracle run.costModel .copy _ w)
+    (fun i a w => body.exec_sound (calleeSems := .nil) (calleeCosts := .nil) run.oracle run.costModel _ _ w) N 0
     (init.denote env, cs.get env) w
-  generalize hR₁ : loopExec κi (fun i st w => c.exec run.oracle .nil run.costModel .nil .copy (.cons i (.cons st.1 (cs.set env st.2))) w)
+  generalize hR₁ : loopExec loopCostModel (fun i st w => c.exec run.oracle .nil run.costModel .nil .copy (.cons i (.cons st.1 (cs.set env st.2))) w)
     (fun i st w => body.exec run.oracle .nil run.costModel .nil (Hb.of !ts.isEmpty) (.cons i (.cons st.1 (cs.set env st.2))) w) N 0
     (init.denote env, cs.get env) w = r₁ at hHL hls
   have hWb : ∀ i, (selW cs.idxs 0 shape.writable).getD i false = true → shape.writable.getD i false = true := fun i h => by

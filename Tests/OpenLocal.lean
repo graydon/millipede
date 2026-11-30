@@ -27,8 +27,8 @@ namespace Millipede.Tests.OpenLocal
 
 open Millipede Millipede.Comp.X64
 
-def κt : CostModel := ⟨1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, .std⟩
-def ωt : Oracle := ⟨fun _ _ => ⟨7, [[9, 9, 9, 9, 9, 9, 9, 9]]⟩⟩
+def testCostModel : CostModel := ⟨1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, .std⟩
+def testOracle : Oracle := ⟨fun _ _ => ⟨7, [[9, 9, 9, 9, 9, 9, 9, 9]]⟩⟩
 def Dt : UInt64 := 0x1000
 
 def rd : Lin.Fn := ⟨"rd", 3, [.load .w8 0 (.imm Dt) 3,
@@ -46,7 +46,7 @@ def h₂ : Flat.Heap := fun a => if (a - Dt).toNat < 16 then (a - Dt).toUInt8 el
 
 /-- Runs the open semantics without imports for `n` steps from the entry of `g` with heap `h`. -/
 def runFrom (g : Nat) (h : Flat.Heap) (n : Nat) : Option Lin.State :=
-  (osem κt Dt prog (fun _ => none)).run ωt (linEntry g Flat.Frame.zero h World.init) n
+  (osem testCostModel Dt prog (fun _ => none)).run testOracle (linEntry g Flat.Frame.zero h World.init) n
 
 /-- The returned word, events, clock, and the region's bytes of the state after `n` steps. -/
 def summary (g : Nat) (h : Flat.Heap) (n : Nat) : Option (UInt64 × List Event × Nat × List UInt8) :=

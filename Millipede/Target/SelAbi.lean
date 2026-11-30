@@ -17,12 +17,12 @@ moves the returned words into the result registers, loads the save set back, fre
 the record and returns.
 
 `AbiOps` names the pieces an ISA builds these blocks from, and `AbiOps.Laws` says what each piece
-does. The moves of the returned words after a call are built as under `CallOps` and obey the
-same laws, `ResOps.Laws`. The transfer, the entry and the return tail are stated per target as
-laws about the frame record, the save words and the stack pointer. A function's save set is the list of register locations that a call
-to it saves (`Conv.saves`), and under this convention the callee itself stores them, so a caller
-saves nothing. `abiSaves` is the `Conv.saves` of this convention: the preserved locations of the
-callee's frame that some instruction of the callee changes.
+does. The moves of the returned words after a call are built as under `CallOps` and obey the same
+laws, `ResOps.Laws`. The transfer, the entry and the return tail are stated per target as laws about
+the frame record, the save words and the stack pointer. A function's save set is the list of
+register locations that a call to it saves (`Conv.saves`), and under this convention the callee
+itself stores them, so a caller saves nothing. `abiSaves` is the `Conv.saves` of this convention:
+the preserved locations of the callee's frame that some instruction of the callee changes.
 
 Results of more than `maxRet` words go through a buffer in the caller's frame whose address the
 caller passes in `sretR`. On x64 and rv64 that register is the first argument register, so the
@@ -297,10 +297,10 @@ structure Laws (abi : Abi A.isa) (C : Conv A) (D : Selector A) (P : Lin.Prog)
   `j' + raW F`, the register of each location of the save set in its save word and every
   register location unchanged. Only the callee's frame and its record are written. -/
   run_call : ∀ {oracle lo N j' g cy} {gf : Lin.Fn} {ag p : UInt64} {symTab : String → Option UInt64}
-      {ρ ρ' : Asm.Ref → Option UInt64} {t : MState A.isa.Regs},
-    SeqAt t.mem ρ p [AO.xfer g] → ρ (.sym (fnSym g)) = some ag →
-    SeqAt t.mem ρ' ag (AO.entry (AO.record P g) (C.fw gf) (saveList C P g)) →
-    (∀ s, ρ' (.sym s) = symTab s) → A.isa.pc t.regs = p → C.fnAddr ag → C.ok ag lo j' →
+      {refAddr refAddr' : Asm.Ref → Option UInt64} {t : MState A.isa.Regs},
+    SeqAt t.mem refAddr p [AO.xfer g] → refAddr (.sym (fnSym g)) = some ag →
+    SeqAt t.mem refAddr' ag (AO.entry (AO.record P g) (C.fw gf) (saveList C P g)) →
+    (∀ s, refAddr' (.sym s) = symTab s) → A.isa.pc t.regs = p → C.fnAddr ag → C.ok ag lo j' →
     A.isa.sp t.regs = wa lo (j' + C.next gf) → P.funs[g]? = some gf → D.fnOk gf = true →
     j' + C.next gf ≤ N →
     Region t.mem lo N → t.mem.WxorX → t.world.halted = false → O.Ok t → C.regOk symTab t.regs →

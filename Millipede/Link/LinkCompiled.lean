@@ -64,7 +64,7 @@ theorem availOf_expOf {all : List Part} {o : Compile.Options} (C : ∀ P ∈ all
     · exact hav e he
     · simp only [moduleOf, Part.exps, List.mem_map, List.mem_filter] at he
       obtain ⟨⟨fn, j⟩, ⟨hx, hex⟩, rfl⟩ := he
-      have hj : P.ps.p[j]? = some fn := by simpa using List.mem_zipIdx_iff_getElem?.1 hx
+      have hj : P.passes.p[j]? = some fn := by simpa using List.mem_zipIdx_iff_getElem?.1 hx
       exact ⟨P, hP, _, j, fn, hj, hex, hlen, rfl, exportsOnOwned P D M _ (C P hP) hlen hshape j fn hj hex⟩
 
 /-- The contracts that the module holding the entry function imports, in a program whose data

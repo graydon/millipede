@@ -50,7 +50,7 @@ theorem availOf_append_one : ∀ (avail : List Export) (ps : List Part) (P : Par
 the imports that module resolves. -/
 theorem availOf_take {parts : List Part} : ∀ (m : Nat) (e : Export),
     e ∈ availOf D M [] (parts.take m) → ∃ m' P' j fn, m' < m ∧ parts[m']? = some P' ∧
-      P'.ps.p[j]? = some fn ∧ P'.exported j fn = true ∧
+      P'.passes.p[j]? = some fn ∧ P'.exported j fn = true ∧
       e = P'.exp D M (P'.out.imports.map (resolve (availOf D M [] (parts.take m')))) j fn
   | 0, e, he => by simp [availOf] at he
   | m + 1, e, he => by
@@ -75,7 +75,7 @@ outputs `outs` and passes `pss` (proof-only). -/
 structure PartsOf (srcs : List Src) (outs : List Mod.Out) (pss : List Passes) (parts : List Part) :
     Prop where
   len : parts.length = srcs.length
-  get : ∀ (m : Nat) (P : Part), parts[m]? = some P → srcs[m]? = some P.s ∧ outs[m]? = some P.out ∧ pss[m]? = some P.ps
+  get : ∀ (m : Nat) (P : Part), parts[m]? = some P → srcs[m]? = some P.s ∧ outs[m]? = some P.out ∧ pss[m]? = some P.passes
 
 /-- The program that the modules of a run make together after allocation, which `Mod.Run.lock`
 shows refines the program they make together before. -/
@@ -117,7 +117,7 @@ theorem Layout.of_run {T : Tgt} {o : Compile.Options} {srcs : List Src} {outs : 
     intro m P hP j
     obtain ⟨hs, ho, hp⟩ := H.get m P hP
     rw [hren hP, show P.base = P.s.imports.length from (R.run m _ _ _ hs ho hp).base, atM_own]
-  have hlen : ∀ {m : Nat} {P : Part}, parts[m]? = some P → P.ps.p.length = P.s.len := by
+  have hlen : ∀ {m : Nat} {P : Part}, parts[m]? = some P → P.passes.p.length = P.s.len := by
     intro m P hP
     obtain ⟨hs, -, hp⟩ := H.get m P hP
     exact R.lens_p m _ _ hs hp
@@ -265,7 +265,7 @@ abbrev srcsOf (parts : List Part) : List Src := parts.map (·.s)
 abbrev outsOf (parts : List Part) : List Mod.Out := parts.map (·.out)
 
 /-- The passes of the modules compiled one at a time. -/
-abbrev pssOf (parts : List Part) : List Passes := parts.map (·.ps)
+abbrev pssOf (parts : List Part) : List Passes := parts.map (·.passes)
 
 /-- Each signature of a compiled module names, among the modules before it, a function whose
 signature it is, when the modules' signatures agree and each import names an export of a module
@@ -408,24 +408,24 @@ run never does, and each of its states runs a function of the view that `Q` hold
 when every module before `T` meets `LinkMod.Ok`, `T` imports one contract per signature and every
 call of an import that the run makes meets the import's precondition.
 `Layout.entry_answers` answers each import call of the run. -/
-theorem Layout.entry_open {ms : List LinkMod} {Q : Lin.Prog} {π : Nat → Nat → Nat} {D : UInt64}
-    (L : Layout D Q.mem ms Q π) {k : Nat}
+theorem Layout.entry_open {ms : List LinkMod} {Q : Lin.Prog} {renumbering : Nat → Nat → Nat} {D : UInt64}
+    (L : Layout D Q.mem ms Q renumbering) {k : Nat}
     (hk : ∀ (m : Nat) (P : Part) (imps : List Export), ms[m]? = some (P, imps) → P.k = k)
     (hok : ∀ m x, ms[m]? = some x → m + 1 < ms.length → x.Ok D Q.mem)
     {t : Nat} {T : Part} {imps : List Export}
-    (ht : ms[t]? = some (T, imps)) (M : ModRun (x64Tgt T.o) T.o T.s T.out T.ps)
+    (ht : ms[t]? = some (T, imps)) (M : ModRun (x64Tgt T.o) T.o T.s T.out T.passes)
     (htop : T.s.top.isSome = true) (hI : imps.length = T.base)
     (oracle : Oracle) (f : Flat.Frame) (h : Flat.Heap) (w : World)
     (hC : CallsMeet Millipede.X64.costModel D (T.viewM Q.mem) (imps.map (Export.imp T.k)) oracle
       (linEntry (T.base + T.s.fns.length) f h w)) :
-    Follows Millipede.X64.costModel D (T.viewM Q.mem) (imps.map (Export.imp T.k)) Q (π t) oracle
+    Follows Millipede.X64.costModel D (T.viewM Q.mem) (imps.map (Export.imp T.k)) Q (renumbering t) oracle
         (linEntry (T.base + T.s.fns.length) f h w) ∧
-      ((Lin.sem Millipede.X64.costModel D Q).NeverStuck oracle (linEntry (π t (T.base + T.s.fns.length)) f h w) →
+      ((Lin.sem Millipede.X64.costModel D Q).NeverStuck oracle (linEntry (renumbering t (T.base + T.s.fns.length)) f h w) →
         (osem Millipede.X64.costModel D (T.viewM Q.mem) (imps.map (Export.imp T.k))).NeverStuck oracle
           (linEntry (T.base + T.s.fns.length) f h w)) ∧
       ∀ n s, (osem Millipede.X64.costModel D (T.viewM Q.mem) (imps.map (Export.imp T.k))).run oracle
         (linEntry (T.base + T.s.fns.length) f h w) n = some s →
-        ∃ fn m, (T.viewM Q.mem).funs[s.fn]? = some fn ∧ Q.funs[π t s.fn]? = some (fn.renN (π t) m) := by
+        ∃ fn m, (T.viewM Q.mem).funs[s.fn]? = some fn ∧ Q.funs[renumbering t s.fn]? = some (fn.renN (renumbering t) m) := by
   have G := L.glued ht hI
   have HV := L.entry_answers hk hok ht hI hC
   have hlen : (imps.map (Export.imp T.k)).length ≤ T.base + T.s.fns.length := by
@@ -434,9 +434,9 @@ theorem Layout.entry_open {ms : List LinkMod} {Q : Lin.Prog} {π : Nat → Nat �
   -- the entry function is the view's function after the imports and the module's own functions
   have hgl : T.base + T.s.fns.length < (T.viewM Q.mem).funs.length := by
     obtain ⟨tp, htp⟩ := Option.isSome_iff_exists.1 htop
-    have hfn : (T.viewM Q.mem).funs[T.base + T.s.fns.length]? = T.ps.p[T.s.fns.length]? :=
-      viewP_own T.out T.ps _
-    have hl : T.s.fns.length < T.ps.p.length := by
+    have hfn : (T.viewM Q.mem).funs[T.base + T.s.fns.length]? = T.passes.p[T.s.fns.length]? :=
+      viewP_own T.out T.passes _
+    have hl : T.s.fns.length < T.passes.p.length := by
       rw [(PassFacts.of M.passes).lengths.2.2.1]; simp [Src.lin, htp]
     exact (List.getElem?_eq_some_iff.1 (hfn.trans (List.getElem?_eq_getElem hl))).1
   exact ⟨G.follows hlen HV, G.neverStuck hd hlen hgl HV,

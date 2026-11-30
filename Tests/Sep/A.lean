@@ -8,18 +8,18 @@ meta import Millipede.Meta.Emit
 /-!
 # Module compilation: the lowest module
 
-The program of `Tests/Sep/C.lean` calls into this module directly and through
-`Tests/Sep/B.lean`, and `scripts/modules-check.sh` compiles each of the three to its own object.
-The script edits a copy of `mix` to show that a change of its body that keeps its signature leaves
-the other modules' objects alone, and that a larger change makes the modules that call it compile
-again. `addN` has an instance for each size, called from B and from C, and the program does not call
-`extra`. `sum2` has a reference parameter, and the script edits C to pass it a slice in another
-way, which leaves this module's object alone because the parameter's calling convention follows
-from `sum2` alone. `big` is `inline` but too large for the inliner, so a client calls its own private copy. `keep` is declared `inline`, so its body is part of the module's interface and
-the program's step may hold it inlined, while `mix`, called from B and C, stays called. An edit
-of `mix` within the slack leaves this module's public part unchanged, so Lake would not rebuild B
-and C, and so does an edit of the body of `sum2`, whose contract has binders that the body's
-command introduces.
+The program of `Tests/Sep/C.lean` calls into this module directly and through `Tests/Sep/B.lean`,
+and `scripts/modules-check.sh` compiles each of the three to its own object. The script edits a copy
+of `mix` to show that a change of its body that keeps its signature leaves the other modules'
+objects alone, and that a larger change makes the modules that call it compile again. `addN` has an
+instance for each size, called from B and from C, and the program does not call `extra`. `sum2` has
+a reference parameter, and the script edits C to pass it a slice in another way, which leaves this
+module's object alone because the parameter's calling convention follows from `sum2` alone. `big` is
+`inline` but too large for the inliner, so a client calls its own private copy. `keep` is declared
+`inline`, so its body is part of the module's interface and the program's step may hold it inlined,
+while `mix`, called from B and C, stays called. An edit of `mix` within the slack leaves this
+module's public part unchanged, so Lake would not rebuild B and C, and so does an edit of the body
+of `sum2`, whose contract has binders that the body's command introduces.
 -/
 
 namespace Millipede.Tests.Sep.A
@@ -39,7 +39,8 @@ mp def twist (x y : UInt64) : UInt64 := mix x +% mix y *% 5
 another module. -/
 mp def inline keep (x : UInt64) : UInt64 := x *% 1
 
-/-- A word unchanged, an `inline` function whose body has more nodes than `INL_NODES` and many locals, so the Core inliner declines it and a client holds a private copy. -/
+/-- A word unchanged, an `inline` function whose body has more nodes than `INL_NODES` and many
+locals, so the Core inliner declines it and a client holds a private copy. -/
 mp def inline big (x : UInt64) : UInt64 := do
   let a0 := x +% 1
   let a1 := x *% 3 +% a0

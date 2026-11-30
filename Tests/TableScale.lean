@@ -9,13 +9,13 @@ meta import Millipede.Meta.MpDef
 # Tests for the cost of the kernel's check of a program's library
 
 `mp program` proves the names of its library distinct, `p.lib_distinct`, from which the program's
-call sites are coherent with the library's table. The kernel checks the names from their code points, at a cost
-that grows with the length of the names and with one comparison of numbers per pair of names. This suite elaborates a
-chain of 40 functions with names of about sixty characters, one of them with a character outside
-ASCII, under a heartbeat limit that a check comparing the names as strings exceeds, because the
-kernel compares two strings by decoding their bytes. It also checks that the certificate rejects
-a repeated name, in any position, and accepts distinct names in any order, and that a list of code
-points spells its string.
+call sites are coherent with the library's table. The kernel checks the names from their code
+points, at a cost that grows with the length of the names and with one comparison of numbers per
+pair of names. This suite elaborates a chain of 40 functions with names of about sixty characters,
+one of them with a character outside ASCII, under a heartbeat limit that a check comparing the names
+as strings exceeds, because the kernel compares two strings by decoding their bytes. It also checks
+that the certificate rejects a repeated name, in any position, and accepts distinct names in any
+order, and that a list of code points spells its string.
 -/
 
 namespace Millipede.Tests.TableScale.AModuleNameOfSomeLength

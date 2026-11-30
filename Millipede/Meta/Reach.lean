@@ -23,21 +23,21 @@ whether it exited and the root after. After `exit` the world stays and the root 
 described. -/
 inductive Program.Reach (p : Program) (Ei : p.State.carrier → List Event → Bool → Prop)
     (Es : p.State.carrier → List Event → List Event → Bool → p.State.carrier → Prop) :
-    Nat → p.State.carrier × World → Prop
+    Nat → RunState p.State → Prop
   | init (r : p.State.carrier) (evs : List Event) (e : Bool) :
-      Ei r evs e → Program.Reach p Ei Es 0 (r, ⟨evs, e⟩)
+      Ei r evs e → Program.Reach p Ei Es 0 ⟨r, ⟨evs, e⟩⟩
   | step (n : Nat) (r r' : p.State.carrier) (h evs : List Event) (e : Bool) :
-      Program.Reach p Ei Es n (r, ⟨h, false⟩) → Es r h evs e r' →
-      Program.Reach p Ei Es (n + 1) (r', ⟨h ++ evs, e⟩)
+      Program.Reach p Ei Es n ⟨r, ⟨h, false⟩⟩ → Es r h evs e r' →
+      Program.Reach p Ei Es (n + 1) ⟨r', ⟨h ++ evs, e⟩⟩
   | halted (n : Nat) (r r' : p.State.carrier) (w : World) :
-      Program.Reach p Ei Es n (r, w) → w.halted = true → Program.Reach p Ei Es (n + 1) (r', w)
+      Program.Reach p Ei Es n ⟨r, w⟩ → w.halted = true → Program.Reach p Ei Es (n + 1) ⟨r', w⟩
 
 /-- If `init`'s run satisfies `Ei` and every step from a live world with history `h` appends
 events that satisfy `Es`, then the program reaches only states that `Program.Reach` allows. -/
 theorem Program.reach_of_contracts (p : Program) (oracle : Oracle)
     (Ei : p.State.carrier → List Event → Bool → Prop)
     (Es : p.State.carrier → List Event → List Event → Bool → p.State.carrier → Prop)
-    (hi : Ei (p.run oracle 0).1 (p.run oracle 0).2.events (p.run oracle 0).2.halted)
+    (hi : Ei (p.run oracle 0).root (p.run oracle 0).world.events (p.run oracle 0).world.halted)
     (hs : ∀ r h, ∃ evs, (p.step.denote oracle .nil (.cons r .nil) ⟨h, false⟩).2.events = h ++ evs ∧
       Es r h evs (p.step.denote oracle .nil (.cons r .nil) ⟨h, false⟩).2.halted
         (p.step.denote oracle .nil (.cons r .nil) ⟨h, false⟩).1) :
@@ -46,7 +46,7 @@ theorem Program.reach_of_contracts (p : Program) (oracle : Oracle)
   induction n with
   | zero => exact .init _ _ _ hi
   | succ n ih =>
-    rw [show p.run oracle (n + 1) = p.step.denote oracle .nil (.cons (p.run oracle n).1 .nil) (p.run oracle n).2 from rfl]
+    rw [show p.run oracle (n + 1) = .ofPair (p.step.denote oracle .nil (.cons (p.run oracle n).root .nil) (p.run oracle n).world) from rfl]
     generalize p.run oracle n = s at ih ⊢
     obtain ⟨r, h, e⟩ := s
     cases e with
@@ -69,7 +69,7 @@ holds. From another root the step still only appends to the history (`Exp.denote
 theorem Program.reach_of_contracts_req (p : Program) (oracle : Oracle)
     (Ei : p.State.carrier → List Event → Bool → Prop) (R : p.State.carrier → Prop)
     (Es : p.State.carrier → List Event → List Event → Bool → p.State.carrier → Prop)
-    (hi : Ei (p.run oracle 0).1 (p.run oracle 0).2.events (p.run oracle 0).2.halted)
+    (hi : Ei (p.run oracle 0).root (p.run oracle 0).world.events (p.run oracle 0).world.halted)
     (hs : ∀ r h, R r → ∃ evs, (p.step.denote oracle .nil (.cons r .nil) ⟨h, false⟩).2.events = h ++ evs ∧
       Es r h evs (p.step.denote oracle .nil (.cons r .nil) ⟨h, false⟩).2.halted
         (p.step.denote oracle .nil (.cons r .nil) ⟨h, false⟩).1) :

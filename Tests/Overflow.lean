@@ -10,12 +10,13 @@ meta import Millipede.Meta.Report
 /-!
 # Tests for the forms of `+ - * / %` and the analyser in `mp def`
 
-The plain operators carry the obligation that the result fits, or that the divisor is not zero,
-the `%` forms wrap with no obligation, and the `?` forms check and return a `Result`. This suite proves that the normal forms
-of the checked forms equal the Lean functions `CheckedArith.addChk` and its siblings on words
-and bytes. It shows that the obligation is real, since a function whose `+` may overflow has no
-`f.safe` while the same function with `+%` is total, and a copy of the function elaborated with
-the seeded bug `plain-wraps`, which drops the obligation of `+`, fails the check that refutes it.
+The plain operators carry the obligation that the result fits, or that the divisor is not zero, the
+`%` forms wrap with no obligation, and the `?` forms check and return a `Result`. This suite proves
+that the normal forms of the checked forms equal the Lean functions `CheckedArith.addChk` and its
+siblings on words and bytes. It shows that the obligation is real, since a function whose `+` may
+overflow has no `f.safe` while the same function with `+%` is total, and a copy of the function
+elaborated with the seeded bug `plain-wraps`, which drops the obligation of `+`, fails the check
+that refutes it.
 
 `mp def` tries the interval analyser first, which reads `requires` bounds as input intervals.
 When the analyser certifies a function, `f.analysed` exists and `f.safe` follows from it, and

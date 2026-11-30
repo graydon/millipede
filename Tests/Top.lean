@@ -100,7 +100,7 @@ def programs : List (String × Program) :=
      ("callProg", callProg)]
 
 #guard programs.all fun (_, p) => agrees oracle0 p 20000
-#guard programs.all fun (_, p) => agrees ωc p 20000
+#guard programs.all fun (_, p) => agrees histOracle p 20000
 -- With a cost model that charges nothing, the instruction bound fails.
 def costModel0 : CostModel := ⟨0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, .std⟩
 #guard !agreesOn { x64Linux with costModel := costModel0 } oracle0 Examples.sum 20000
@@ -108,12 +108,12 @@ def costModel0 : CostModel := ⟨0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, .s
 -- The exact traces of some registered examples.
 #guard (runCompiled oracle0 Examples.exit42 1000).map (·.1) = some [⟨"exit", [42], [], 0, []⟩]
 #guard (runCompiled oracle0 Examples.sum 20000).map (·.1) = some [⟨"exit", [45], [], 0, []⟩]
-#guard (runCompiled ωc Examples.ticks 20000).map (fun r => r.1.length) = some 5
+#guard (runCompiled histOracle Examples.ticks 20000).map (fun r => r.1.length) = some 5
 -- The instruction count at each event of `ticks`, which writes once per step and then exits.
-#guard (runCompiled ωc Examples.ticks 20000).map (fun r => r.2.2.2.2) = some [12, 31, 50, 69, 77]
+#guard (runCompiled histOracle Examples.ticks 20000).map (fun r => r.2.2.2.2) = some [12, 31, 50, 69, 77]
 
 -- A partial run sees a prefix of the source trace.
-#guard (runCompiled ωc Examples.ticks 28).map (·.1) = some (Examples.ticks.events ωc 1)
+#guard (runCompiled histOracle Examples.ticks 28).map (·.1) = some (Examples.ticks.events histOracle 1)
 
 /-! ## Refusals -/
 
@@ -137,8 +137,8 @@ def wideProg : Program where
 #guard (Flat.lower wideProg).toBool
 #guard (compile wideProg x64Linux).toBool
 
-/-- Whether the budget check accepts the selected code of `wideProg` under `costModel`. It accepts under
-`X64.costModel` and refuses when the per-word weight is 0. -/
+/-- Whether the budget check accepts the selected code of `wideProg` under `costModel`. It accepts
+under `X64.costModel` and refuses when the per-word weight is 0. -/
 def wideBudget (costModel : CostModel) : Bool :=
   match Flat.lower wideProg with
   | .error _ => false
@@ -221,7 +221,7 @@ def badFst : Lens (.pair .u64 .u64) .u64 := ⟨"fst", 0, Prod.snd, fun p x => (x
   | .ok _ => false
 
 /-- An oracle that feeds the input `abc` to `read`, followed by the end of input. -/
-def ωabc : Oracle :=
+def abcOracle : Oracle :=
   ⟨fun h c => if c.sym = "read" ∧ h.length < 3 then ⟨1, [[(97 + h.length).toUInt8]]⟩ else ⟨0, []⟩⟩
 
 /-- Runs a Lin program for at most `fuel` steps, stopping when it halts or is stuck. -/
@@ -240,11 +240,11 @@ def tallyLin (oracle : Oracle) : Option World := Except.toOption do
 -- The Lin run halts with exactly the source trace. It reads three bytes and the end of input,
 -- reads once more in each step while the three held keys are freed, and exits with
 -- `(97+98+99) mod 256`.
-#guard tallyLin ωabc == some ⟨Examples.PoolTally.prog.events ωabc 8, true⟩
-#guard (Examples.PoolTally.prog.events ωabc 8).getLast?.map (·.args) == some [38]
+#guard tallyLin abcOracle == some ⟨Examples.PoolTally.prog.events abcOracle 8, true⟩
+#guard (Examples.PoolTally.prog.events abcOracle 8).getLast?.map (·.args) == some [38]
 #guard tallyLin oracle0 == some ⟨Examples.PoolTally.prog.events oracle0 5, true⟩
 -- The trace differs from that of another input.
-#guard tallyLin ωabc != some ⟨Examples.PoolTally.prog.events oracle0 5, true⟩
+#guard tallyLin abcOracle != some ⟨Examples.PoolTally.prog.events oracle0 5, true⟩
 
 /-- What is proved about the bytes of `pooltally`, the full statement with no hypotheses. -/
 example (b : ByteArray)

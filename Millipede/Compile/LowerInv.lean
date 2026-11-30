@@ -539,7 +539,8 @@ def Prot (bp n d sz : Nat) (varTypes : List Ty) (S : List SI) (W : List Bool) (a
 /-! ## Representation -/
 
 /-- The variable's value is represented by the bytes of its storage outside its hole, which is its
-extent for a view and its two pieces for a pair reference. A view's value is a view of its extent. -/
+extent for a view and its two pieces for a pair reference. A view's value is a view of its extent.
+-/
 def VarRel (h : Heap) (t : Ty) (v : t.carrier) (s : SI) : Prop :=
   ∃ B : List UInt8, Data.reprBytes v B ∧
     (∀ i, i < s.sz t → ¬ s.inHole (s.at i) → h (UInt64.ofNat (s.at i)) = B.getD i 0) ∧

@@ -14,15 +14,15 @@ trace. `safe` says that the input's obligations imply the result's, so a pass ma
 obligations but never add one.
 
 A pass runs only under the cost models that its `costOk` admits, which for most passes is every
-model. The resource laws are not proved for each pass. `Pass.apply costModel frameModel p` keeps a pass's result only when
-its static step bounds and its stack bound are at most those of the input, which is decided at
-compile time like the budget check, and otherwise returns the input. Every applied pass therefore
-relates its output `q` to its input `p` by `Program.Sim costModel frameModel q p`, which says that they have the
-same root type and the same denotations of `init` and `step`, that `q` is safe when `p` is, and
-that `q` has no larger cost or stack bound. `Sim` is reflexive and transitive, so any sequence of
-applied passes is `Sim` to the source, and `Sim.events`, `Sim.safe`, `Sim.stepCost_le` and
-`Sim.stackBytes_le` carry the four clauses of `CompileSound.Statement` from the optimised program
-back to the source.
+model. The resource laws are not proved for each pass. `Pass.apply costModel frameModel p` keeps a
+pass's result only when its static step bounds and its stack bound are at most those of the input,
+which is decided at compile time like the budget check, and otherwise returns the input. Every
+applied pass therefore relates its output `q` to its input `p` by
+`Program.Sim costModel frameModel q p`, which says that they have the same root type and the same
+denotations of `init` and `step`, that `q` is safe when `p` is, and that `q` has no larger cost or
+stack bound. `Sim` is reflexive and transitive, so any sequence of applied passes is `Sim` to the
+source, and `Sim.events`, `Sim.safe`, `Sim.stepCost_le` and `Sim.stackBytes_le` carry the four
+clauses of `CompileSound.Statement` from the optimised program back to the source.
 
 The compiler checks again on the optimised program what the lowering needs of its input. When the
 optimised pipeline refuses, the compiler falls back to the source program, so a pass never makes
@@ -85,8 +85,8 @@ def _root_.Millipede.Program.Within (q : Program) (costModel : CostModel) (frame
     decide (q.step.cost costModel .nil q.stepHb ≤ p.step.cost costModel .nil p.stepHb) &&
     decide (q.stackBytes frameModel ≤ p.stackBytes frameModel)
 
-/-- Applies a pass at cost model `costModel` and frame model `frameModel`, returning its result when it is within
-the input's bounds and the input otherwise. -/
+/-- Applies a pass at cost model `costModel` and frame model `frameModel`, returning its result when
+it is within the input's bounds and the input otherwise. -/
 def Pass.apply (P : Pass) (costModel : CostModel) (frameModel : FrameModel) (p : Program) : Program :=
   if (P.onProg p).Within costModel frameModel p then P.onProg p else p
 
@@ -146,8 +146,8 @@ theorem run_with {p : Program} {i : Exp [] [] p.State} {s : Exp [] [p.State] p.S
     (hi : ∀ oracle env w, i.denote oracle .nil env w = p.init.denote oracle .nil env w)
     (hs : ∀ oracle env w, s.denote oracle .nil env w = p.step.denote oracle .nil env w) (oracle : Oracle) :
     ∀ n, Program.run { p with init := i, step := s } oracle n = p.run oracle n
-  | 0 => hi oracle _ _
-  | n + 1 => by simp only [Program.run]; rw [run_with hi hs oracle n]; exact hs oracle _ _
+  | 0 => congrArg RunState.ofPair (hi oracle _ _)
+  | n + 1 => by simp only [Program.run]; rw [run_with hi hs oracle n]; exact congrArg RunState.ofPair (hs oracle _ _)
 
 /-- An optimisation has the same event traces as its source. -/
 theorem events {q p : Program} (h : q.Sim costModel frameModel p) (oracle : Oracle) : q.events oracle = p.events oracle := by

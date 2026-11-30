@@ -11,8 +11,8 @@ public import Millipede.Compile.LowerExt
 # What `hello` and `revchunks` do, for every oracle
 
 `compile_sound` says that the machine's trace is the source trace `p.events oracle`. This file says
-what that trace is, for every oracle `oracle`, for two programs of `Examples.registry`, and composes the
-two statements.
+what that trace is, for every oracle `oracle`, for two programs of `Examples.registry`, and composes
+the two statements.
 
 * `hello` writes `hello, world\n` to file descriptor 1 and exits with status 0
   (`Hello.spec`, `hello_events`).
@@ -48,11 +48,11 @@ def spec (oracle : Oracle) : List Event := [writeCall.event (oracle.answer [] wr
 
 end Hello
 
-/-- For every oracle and every number of steps, the trace of `hello` is `Hello.spec oracle`. The proof
-cites the contract of `helloInit` and does not unfold it. -/
+/-- For every oracle and every number of steps, the trace of `hello` is `Hello.spec oracle`. The
+proof cites the contract of `helloInit` and does not unfold it. -/
 theorem hello_events (oracle : Oracle) (n : Nat) : hello.events oracle n = Hello.spec oracle := by
   obtain ⟨evs, he, hevs, hx⟩ := helloInit.post oracle []
-  have h0 : (hello.run oracle 0).2 = ((helloInit oracle).run World.init).2 := by
+  have h0 : (hello.run oracle 0).world = ((helloInit oracle).run World.init).2 := by
     rw [Program.run, hello, helloInit.exp_denote]
   rw [Program.events_of_init_halts _ _ (by rw [h0]; exact hx) n, h0]
   exact he.trans hevs
@@ -102,10 +102,10 @@ open RevChunks
 /-- What the contracts of `chunkInit` and `revStep` say of a state after `n` steps: its world is
 the history of `RevChunks.spec` and whether it exited, and before `exit` its buffer is the
 buffer of `RevChunks.spec`. -/
-theorem revProg_reach (oracle : Oracle) (n : Nat) (s : revProg.State.carrier × World)
+theorem revProg_reach (oracle : Oracle) (n : Nat) (s : RunState revProg.State)
     (h : revProg.Reach (revProg.initRel oracle) (revProg.stepRel oracle) n s) :
-    s.2 = ⟨(spec oracle n).1, (spec oracle n).2.1⟩ ∧
-      ((spec oracle n).2.1 = false → (s.1 : Chunk).bytes.toList = (spec oracle n).2.2) := by
+    s.world = ⟨(spec oracle n).1, (spec oracle n).2.1⟩ ∧
+      ((spec oracle n).2.1 = false → (s.root : Chunk).bytes.toList = (spec oracle n).2.2) := by
   induction h with
   | init r evs e hi =>
     obtain ⟨rfl, rfl, rfl⟩ := hi
@@ -138,7 +138,7 @@ theorem readCall_event (r : Reply) :
 
 /-- When every read delivers as many bytes as its count says, the history of `RevChunks.spec`
 is a sequence of `Rounds`. -/
-theorem spec_rounds (oracle : Oracle) (hω : Honest oracle) (n : Nat) :
+theorem spec_rounds (oracle : Oracle) (horacle : Honest oracle) (n : Nat) :
     Rounds (spec oracle n).2.1 (spec oracle n).1 := by
   induction n with
   | zero => exact Rounds.nil
@@ -147,7 +147,7 @@ theorem spec_rounds (oracle : Oracle) (hω : Honest oracle) (n : Nat) :
     split
     · rename_i h buf hs
       rw [hs] at ih
-      have hh := hω h
+      have hh := horacle h
       simp only [round, readCall_event]
       generalize oracle.answer h readCall = r at hh ⊢
       generalize (fitOut [16] r.bytesOut).headD [] = d at hh ⊢
@@ -217,8 +217,8 @@ theorem revProg_rounds {cc : Program → Target → Except String ByteArray} {t 
       ∀ oracle : Oracle, Honest oracle → let m := Machine.run t s₀ oracle
         m.NeverStuck ∧ ∀ n, ∃ e tr, Rounds e tr ∧ m.trace n <+: tr := by
   obtain ⟨s₀, hl, h⟩ := revProg_behaviour hcc b hc
-  refine ⟨s₀, hl, fun oracle hω => ⟨(h oracle).1, fun n => ?_⟩⟩
+  refine ⟨s₀, hl, fun oracle horacle => ⟨(h oracle).1, fun n => ?_⟩⟩
   obtain ⟨k, hk⟩ := (h oracle).2.1 n
-  exact ⟨_, _, spec_rounds oracle hω k, hk⟩
+  exact ⟨_, _, spec_rounds oracle horacle k, hk⟩
 
 end Millipede.Examples

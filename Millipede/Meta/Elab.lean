@@ -82,11 +82,11 @@ The fourth stage generates the following declarations.
 handled in `Millipede.Meta.Program`, and contracts in `Millipede.Meta.Contracts`.
 
 The option `mp.normalForm false` skips `f` and its equations, and then no caller can have them
-either, so a caller is declared under the same option. `mp def` waits for the kernel's check of
-each theorem it generates (`addThmChecked`), so a rejected one stops the `mp def` before the
-function is registered. The option `mp.autoSafe false` skips the attempt at the obligations, though `f.SafeGoal`
-is still defined, and `mp.autoSafe.maxHeartbeats` bounds the attempt so that a failing one gives
-up early.
+either, so a caller is declared under the same option. `mp def` waits for the kernel's check of each
+theorem it generates (`addThmChecked`), so a rejected one stops the `mp def` before the function is
+registered. The option `mp.autoSafe false` skips the attempt at the obligations, though `f.SafeGoal`
+is still defined, and `mp.autoSafe.maxHeartbeats` bounds the attempt so that a failing one gives up
+early.
 
 The normal form is computed by `simp` with the fixed lemma set of `Millipede.Meta.Sem`. Because
 `simp` does not rewrite instance arguments, the `Decidable` instances of `if`s are then
@@ -379,9 +379,10 @@ partial def needsSplice : AExp → Bool
 
 /-- `let x := a; rest`, with the statement-like terms of `a` spliced in front of `rest`. A call or
 borrow whose continuation just returns its result binds `x` directly, and assignments, `put` and
-temporary `let`s float out. A call that borrows an argument with `&mut` and is followed by more,
-as in `!rest.skip c`, floats out too, and `x` is bound to the rest of `a`. `Exp.wf` makes the
-enclosing binders read-only inside a `let`'s bound term, so splicing keeps these statements at block level, with the same value. -/
+temporary `let`s float out. A call that borrows an argument with `&mut` and is followed by more, as
+in `!rest.skip c`, floats out too, and `x` is bound to the rest of `a`. `Exp.wf` makes the enclosing
+binders read-only inside a `let`'s bound term, so splicing keeps these statements at block level,
+with the same value. -/
 partial def splice (a : AExp) (x : Name) (s : STy) (rest : AExp) : AExp :=
   let dflt := AExp.let_ x .missing s a rest
   if !needsSplice a then dflt else
@@ -3346,8 +3347,9 @@ end
 
 /-! ## Emission of the de Bruijn term -/
 
-/-- `Mem t varTypes` for position `k` of `ctx`. The context below each `Mem.there` is the one below the
-next, with one more type in front, so the term is built from the bottom in time linear in `k`. -/
+/-- `Mem t varTypes` for position `k` of `ctx`. The context below each `Mem.there` is the one below
+the next, with one more type in front, so the term is built from the bottom in time linear in `k`.
+-/
 def memExpr (ts : List STy) (k : Nat) : Expr := Id.run do
   let some t := ts[k]? | return default
   let tE := t.toTy
@@ -3381,8 +3383,8 @@ def argsExpr (ctx : Ctx) : List SAtom → MetaM (Expr × List STy)
     let (re, ts) ← argsExpr ctx as
     return (mkApp5 (mkConst ``Args.cons) (tyList ctx.tys) t.toTy (tyList ts) ae re, t :: ts)
 
-/-- The `Args varTypes ps` term for atoms, with the parameter types `ps` given. They may differ from the
-atoms' types up to unfolding, as `Ty.tup []` differs from `Ty.unit`. -/
+/-- The `Args varTypes ps` term for atoms, with the parameter types `ps` given. They may differ from
+the atoms' types up to unfolding, as `Ty.tup []` differs from `Ty.unit`. -/
 def argsExprT (ctx : Ctx) : List SAtom → List STy → MetaM Expr
   | a :: as, t :: ts => do
     let (ae, _) ← atomExpr ctx a
@@ -3680,8 +3682,8 @@ partial def emit (ctx : Ctx) (e : AExp) : MetaM (Expr × STy) := do
     return (mkApp3 (mkConst ``Exp.guard) fsigNil varTypes ge, .result .unit .unit)
 
 /-- The term of a named ANF term that calls by name, as `emitByName` returns it: the callee
-signatures `fnSigs`, the term of type `Exp fnSigs varTypes t`, and the closure of type `Closure fnSigs` that holds each
-callee's site name and term. -/
+signatures `fnSigs`, the term of type `Exp fnSigs varTypes t`, and the closure of type
+`Closure fnSigs` that holds each callee's site name and term. -/
 structure ByNameTerm where
   delta : Expr
   term : Expr
@@ -4544,9 +4546,9 @@ def symsStmt (Γ t e : Expr) (L : List String) : MetaM Expr := do
     (mkApp4 (Lean.mkConst ``Exp.syms) fsigNil Γ t e) (← containsFn L)) (Lean.mkConst ``Bool.true)
 
 /-- A list `L` without repeats of the extern symbols that `e` can call, callees included, and the
-proof of `symsStmt varTypes t e L`, where `e` is the term or a constant whose value is `v`. The kernel
-decides the symbols outside the callees, and each call site takes the callee's `syms` theorem. It
-is `none` when a callee has none. -/
+proof of `symsStmt varTypes t e L`, where `e` is the term or a constant whose value is `v`. The
+kernel decides the symbols outside the callees, and each call site takes the callee's `syms`
+theorem. It is `none` when a callee has none. -/
 def symsProof (Γ t e : Expr) (v : Expr := e) : MetaM (Option (List String × Expr)) := do
   let some bs := siteBodies v | return none
   let env ← getEnv
@@ -5351,8 +5353,8 @@ def addPureDenotes (declName : Name) (short : String) (expC isPurePrf runEq : Ex
       addDocStringCore dName s!"The denotation of `{short}.exp` is `{short}`; \
         the world is unchanged."
 
-/-- Add `f.Safe'`, the form that callers' `mp_safe` uses as a simp lemma and a closer, which
-states `∀ oracle env w, env.wf → f.req env → f.exp.safeWf oracle env w`, without `f.req env` when `req?` is
+/-- Add `f.Safe'`, the form that callers' `mp_safe` uses as a simp lemma and a closer, which states
+`∀ oracle env w, env.wf → f.req env → f.exp.safeWf oracle env w`, without `f.req env` when `req?` is
 `none`. It is proved by `safeOf oracle env w hw h`. Both `mp def` and `mp interface` use it. -/
 def addSafeSimp (declName : Name) (expC : Expr) (req? : Option Expr)
     (safeOf : Expr → Expr → Expr → Expr → Expr → Expr) : TermElabM Unit := do
@@ -5725,12 +5727,12 @@ def elabMpDefCore (stx : Syntax) : TermElabM Unit := do
   let expT := info0.expTyExpr
   let expX := info0.expTyX.toTy
   -- `f` and `f.exp_run` or `f.exp_denoteM`.
-  let ωs : List (Name × Expr) := if isPure then [] else [(`oracle, mkConst ``Oracle)]
-  if doNf then withLocalDeclsDND (ωs ++ paramDecls).toArray fun xs => do
-    let ωv? := if isPure then none else some xs[0]!
+  let oracleDecls : List (Name × Expr) := if isPure then [] else [(`oracle, mkConst ``Oracle)]
+  if doNf then withLocalDeclsDND (oracleDecls ++ paramDecls).toArray fun xs => do
+    let oracleVar? := if isPure then none else some xs[0]!
     let pxs := if isPure then xs else xs.extract 1 xs.size
     let env := envExpr (pxs.toList.zip (params.toList.map (·.2.1)))
-    let lhsOf (t e : Expr) := match ωv? with
+    let lhsOf (t e : Expr) := match oracleVar? with
       | none => mkApp4 (mkConst ``Exp.run) varTypes t e env
       | some oracle => mkApp5 (mkConst ``Exp.denoteM) oracle varTypes t e env
     let lhs := lhsOf expT (gcn expName)
@@ -6304,7 +6306,7 @@ def elabMpExternCore (stx : Syntax) : TermElabM Unit := do
   -- are those of any of its externs.
   for (_, e) in (registry.getState (← getEnv)).toList do
     if let .ext i := e then
-      if i.sym == sym && i.c != cExt then
+      if i.sym == sym && i.cExt != cExt then
         throwErrorAt stx[5] "the extern `{i.declName}` declares the symbol \"{sym}\" with \
           other assumptions (C function, cost or stack)"
   let cE := match cExt with

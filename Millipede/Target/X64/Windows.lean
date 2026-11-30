@@ -12,8 +12,8 @@ public import Millipede.Object.LoadExt
 # x64 Windows
 
 Windows has no stable system-call numbers, so a program reaches the system through the functions
-that `kernel32.dll` exports, which it calls by the Windows x64 calling convention through the
-import address table that the PE loader fills. The x64 Windows backend selects every program with the x64
+that `kernel32.dll` exports, which it calls by the Windows x64 calling convention through the import
+address table that the PE loader fills. The x64 Windows backend selects every program with the x64
 selector on the Windows platform `plat`, which differs from Linux in three ways:
 
 * a system call is `call mp_win_sys`, a routine that the platform adds to the program and that

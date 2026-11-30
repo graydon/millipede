@@ -36,28 +36,28 @@ namespace Millipede.Mod
 open Lin (Instr)
 open RegAlloc (LiveSets)
 
-theorem info_ren {π : Nat → Nat} {rl rl' : Nat → Nat} {entry entry' : Nat → List Nat} {fn : Lin.Fn}
+theorem info_ren {renumbering : Nat → Nat} {rl rl' : Nat → Nat} {entry entry' : Nat → List Nat} {fn : Lin.Fn}
     {n : String} {pc : Nat} {ins : Instr}
-    (hcall : ∀ g a d, ins = .call g a d → entry' (π g) = entry g ∧ rl' (π g) = rl g) :
-    RegAlloc.Alloc.info rl' (fn.renN π n) entry' pc (ins.ren π) =
+    (hcall : ∀ g a d, ins = .call g a d → entry' (renumbering g) = entry g ∧ rl' (renumbering g) = rl g) :
+    RegAlloc.Alloc.info rl' (fn.renN renumbering n) entry' pc (ins.ren renumbering) =
       RegAlloc.Alloc.info rl fn entry pc ins := by
   cases ins with
   | call g a d => obtain ⟨h1, h2⟩ := hcall g a d rfl; simp [RegAlloc.Alloc.info, Lin.Instr.ren, h1, h2]
   | _ => rfl
 
-/-- The live sets of a function renamed by `π` are those of the function, when each callee has
-under its new number the live set at its entry and the number of returned words it had. -/
-theorem liveRow_ren {π : Nat → Nat} {rl rl' : Nat → Nat} {entry entry' : Nat → List Nat}
+/-- The live sets of a function renamed by `renumbering` are those of the function, when each callee
+has under its new number the live set at its entry and the number of returned words it had. -/
+theorem liveRow_ren {renumbering : Nat → Nat} {rl rl' : Nat → Nat} {entry entry' : Nat → List Nat}
     {fn : Lin.Fn} (n : String)
-    (hcall : ∀ g a d, Instr.call g a d ∈ fn.code → entry' (π g) = entry g ∧ rl' (π g) = rl g) :
-    liveRow rl' entry' (fn.renN π n) = liveRow rl entry fn := by
+    (hcall : ∀ g a d, Instr.call g a d ∈ fn.code → entry' (renumbering g) = entry g ∧ rl' (renumbering g) = rl g) :
+    liveRow rl' entry' (fn.renN renumbering n) = liveRow rl entry fn := by
   simp only [liveRow]
   congr 1
   apply Array.ext (by simp [Lin.Fn.renN])
   intro pc h1 h2
   simp only [Array.size_map, Array.size_range, List.size_toArray] at h1 h2
   simp only [Array.getElem_map, Array.getElem_range]
-  have hc : (fn.renN π n).code.toArray[pc]! = (fn.code.toArray[pc]!).ren π := by
+  have hc : (fn.renN renumbering n).code.toArray[pc]! = (fn.code.toArray[pc]!).ren renumbering := by
     simp [Lin.Fn.renN, getElem!_pos, h2]
   rw [hc]
   refine info_ren fun g a d he => hcall g a d ?_
@@ -309,15 +309,15 @@ namespace Millipede.Mod
 open Lin (Instr)
 open RegAlloc (LiveSets)
 
-/-- The clobber check of one function carries over to the function renamed by `π`, at a number
-whose live sets are those of its own number, when a callee returns as many words under its new
-number and the instructions a renaming changes destroy the same locations. -/
-theorem clobFn_ren {π : Nat → Nat} {kill : Instr → Nat → Bool} {lv lv' : RegAlloc.LiveSets}
+/-- The clobber check of one function carries over to the function renamed by `renumbering`, at a
+number whose live sets are those of its own number, when a callee returns as many words under its
+new number and the instructions a renaming changes destroy the same locations. -/
+theorem clobFn_ren {renumbering : Nat → Nat} {kill : Instr → Nat → Bool} {lv lv' : RegAlloc.LiveSets}
     {rl rl' : Nat → Nat} {P P' : Lin.Prog} {i j : Nat} {fn : Lin.Fn} (n : String)
     (hrow : ∀ q, RegAlloc.liveAt lv' j q = RegAlloc.liveAt lv i q)
-    (hkill : ∀ ins x, kill (ins.ren π) x = kill ins x)
-    (hcall : ∀ g a d, Instr.call g a d ∈ fn.code → rl' (π g) = rl g)
-    (h : clobFn kill lv rl P i fn = true) : clobFn kill lv' rl' P' j (fn.renN π n) = true := by
+    (hkill : ∀ ins x, kill (ins.ren renumbering) x = kill ins x)
+    (hcall : ∀ g a d, Instr.call g a d ∈ fn.code → rl' (renumbering g) = rl g)
+    (h : clobFn kill lv rl P i fn = true) : clobFn kill lv' rl' P' j (fn.renN renumbering n) = true := by
   unfold clobFn at h ⊢
   simp only [Lin.Fn.renN]
   have key : ∀ (code : List Instr) (pc : Nat), (∀ x ∈ code, x ∈ fn.code) →
@@ -325,7 +325,7 @@ theorem clobFn_ren {π : Nat → Nat} {kill : Instr → Nat → Bool} {lv lv' : 
         !kill ins x || RegAlloc.Live.defsBy rl P ins x) pc code code = true →
       RegAlloc.all2 (fun pc ins _ => (RegAlloc.liveAt lv' j (pc + 1)).all fun x =>
         !kill ins x || RegAlloc.Live.defsBy rl' P' ins x) pc
-        (code.map (Instr.ren π)) (code.map (Instr.ren π)) = true := by
+        (code.map (Instr.ren renumbering)) (code.map (Instr.ren renumbering)) = true := by
     intro code
     induction code with
     | nil => intro _ _ _; rfl
@@ -351,7 +351,7 @@ variable {T : Tgt} {o : Compile.Options} {srcs : List Src} {outs : List Out} {ps
 /-- With caller-saved locations, the allocated program the modules make together passes the
 clobber check, when renaming a call changes no location that an instruction destroys. -/
 theorem Run.clob (R : Run T o srcs outs pss) (hc : T.c ≠ 0)
-    (hkill : ∀ (π : Nat → Nat) ins x, T.cls.across (ins.ren π) x = T.cls.across ins x) (Q0 : Lin.Prog) :
+    (hkill : ∀ (renumbering : Nat → Nat) ins x, T.cls.across (ins.ren renumbering) x = T.cls.across ins x) (Q0 : Lin.Prog) :
     RegAlloc.Live.clobOk T.cls.across (some (liveP srcs pss)) { Q0 with funs := funsP srcs pss } =
       true := by
   simp only [RegAlloc.Live.clobOk, ← RegAlloc.Live.defsBy_retLen]

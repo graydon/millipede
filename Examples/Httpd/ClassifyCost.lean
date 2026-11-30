@@ -15,10 +15,10 @@ import all Examples.Httpd.Content
 # The costs of the parsers that `classify` calls
 
 `classify` calls `scan`, `parseReqLine`, `routeAt` and `parseHeaders`, which read the bytes of a
-request. This module bounds each run of the first three by its static cost under `X64.costModel`, and a run
-of `parseHeaders` that meets its precondition on a buffer of 1024 bytes by `parseHeaders.costLe`,
-each with a number computed here once. The step bound of Examples/Httpd/StepCost.lean charges each
-call that number without reading the callee's term.
+request. This module bounds each run of the first three by its static cost under `X64.costModel`,
+and a run of `parseHeaders` that meets its precondition on a buffer of 1024 bytes by
+`parseHeaders.costLe`, each with a number computed here once. The step bound of
+Examples/Httpd/StepCost.lean charges each call that number without reading the callee's term.
 -/
 
 namespace Httpd

@@ -69,12 +69,12 @@ for exactly the Lin stack bound as the stack size, which the ELF writer records 
 `PT_GNU_STACK`.
 
 `x64Linux` bundles the x64 ISA model, the Linux system-call model, the static ELF64 format with its
-loader model, the cost model `X64.costModel` and the frame model `X64.frameModel`, and `arm64Linux` does the same
-for arm64. The soundness theorem is proved once for every lawful backend in `Top/Sound.lean`.
-`x64Windows` selects with the x64 selector on the Windows platform of `X64.Win`, and `arm64MacOS`
-with the arm64 register selector on the macOS platform of `A64.MacLib`. On both platforms a system
-call is a call of a routine that the platform adds, which calls the system library. Their
-soundness is described in `Top/Platforms.lean`.
+loader model, the cost model `X64.costModel` and the frame model `X64.frameModel`, and `arm64Linux`
+does the same for arm64. The soundness theorem is proved once for every lawful backend in
+`Top/Sound.lean`. `x64Windows` selects with the x64 selector on the Windows platform of `X64.Win`,
+and `arm64MacOS` with the arm64 register selector on the macOS platform of `A64.MacLib`. On both
+platforms a system call is a call of a routine that the platform adds, which calls the system
+library. Their soundness is described in `Top/Platforms.lean`.
 -/
 
 namespace Millipede
@@ -110,11 +110,11 @@ def rv64Linux : Target where
   frameModel := RV64.Select.frameModel
 
 /-- A backend, which is what `compile` runs for one target after lowering. It holds the passes
-before selection, instruction selection into an assembly program of its symbolic layer `arch`,
-the budget check at the target's cost model with its refusal message, the architecture's part of
-the assembler and the linker settings, all applied to the program that `prep` made of the
-linearized one, when `prep` accepts it. The ELF writer is the target's `fmt.write`, and `Backend.Laws` is what a backend
-proves. -/
+before selection, instruction selection into an assembly program of its symbolic layer `arch`, the
+budget check at the target's cost model with its refusal message, the architecture's part of the
+assembler and the linker settings, all applied to the program that `prep` made of the linearized
+one, when `prep` accepts it. The ELF writer is the target's `fmt.write`, and `Backend.Laws` is what
+a backend proves. -/
 structure Backend where
   target : Target
   arch : Asm.Arch
@@ -281,10 +281,10 @@ theorem lowerAtT_eq {T : FnTable} {p : Program} (h : p.Coh T) : lowerAtT T p = l
 
 /-- `lowerAt` on the program of an optimiser state. -/
 def lowerAtSt {costModel : CostModel} {frameModel : FrameModel} : Opt.OptSt costModel frameModel → Except String Lowered
-  | .tab tp _ => lowerAtT tp.T tp.q
+  | .tab tp _ => lowerAtT tp.table tp.prog
   | .inl ip => match ip.tab0 with
-    | some tp => lowerAtT tp.1.T tp.1.q
-    | none => lowerAt (Opt.inlProg ip.nl ip.tp.q)
+    | some tp => lowerAtT tp.1.table tp.1.prog
+    | none => lowerAt (Opt.inlProg ip.nl ip.tp.prog)
   | .plain q => lowerAt q
 
 theorem lowerAtSt_eq {costModel : CostModel} {frameModel : FrameModel} (s : Opt.OptSt costModel frameModel) :
@@ -441,8 +441,8 @@ def Compile.a64Prep (o : Compile.Options) : Lin.Prog → Except String Lin.Prog 
   Compile.prep o (Compile.a64Cls o (Compile.a64C o))
 
 /-- The arm64 backend, which allocates with `a64K o` preserved and `a64C o` caller-saved register
-locations, selects at those locations with `A64Reg.select`, checks its budget at `A64.costModel`, and
-assembles with the word assembler. -/
+locations, selects at those locations with `A64Reg.select`, checks its budget at `A64.costModel`,
+and assembles with the word assembler. -/
 def a64Backend (o : Compile.Options := {}) : Backend where
   target := arm64Linux
   arch := A64.arch
@@ -502,8 +502,8 @@ def Compile.rv64Prep (o : Compile.Options) : Lin.Prog → Except String Lin.Prog
   Compile.prep o (Compile.rv64Cls o (Compile.rv64C o))
 
 /-- The RV64 backend, which allocates with `rv64K o` preserved and `rv64C o` caller-saved register
-locations, selects at those locations with `RV64.Select.select`, checks its budget at `RV64.costModel`,
-and assembles with `RV64.asm`. -/
+locations, selects at those locations with `RV64.Select.select`, checks its budget at
+`RV64.costModel`, and assembles with `RV64.asm`. -/
 def rv64Backend (o : Compile.Options := {}) : Backend where
   target := rv64Linux
   arch := RV64.arch
@@ -566,9 +566,9 @@ def Compile.a64MacPrep (o : Compile.Options) : Lin.Prog → Except String Lin.Pr
 
 /-- The arm64 macOS backend with routine settings `rt`, which is the arm64 backend with the
 selector's platform `A64.MacLib.plat rt`: a system call is `bl mp_mac_sys`, the routine and the
-start function follow the selected functions, the start function is the entry, the budget is
-checked at `A64.MacLib.costModel`, and the program is linked by `A64.MacLib.linkConfig`. It calls under
-the caller-saves convention whatever `o.abi` says. -/
+start function follow the selected functions, the start function is the entry, the budget is checked
+at `A64.MacLib.costModel`, and the program is linked by `A64.MacLib.linkConfig`. It calls under the
+caller-saves convention whatever `o.abi` says. -/
 def macBackend (o : Compile.Options := {}) (rt : A64.MacLib.Rt := {}) : Backend where
   target := arm64MacOS
   arch := A64.arch

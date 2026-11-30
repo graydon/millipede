@@ -11,11 +11,11 @@ public meta import Millipede.Core.CostContract
 /-!
 # `mp cost`, a function's cost contract
 
-`mp cost f ≤ C := proof` states and proves the theorem `f.cost`: for every cost model `costModel`, oracle,
-world and arguments that meet `f`'s precondition, a run of `f`'s Core term takes at most `C` steps
-of the instrumented semantics `Exp.exec`. `C` may mention `f`'s parameters by name, the cost model
-`costModel`, and `result`, the value that the run returns, so a contract can charge a search for the bytes
-it covers rather than for the bytes it may search. A caller cites `f.cost` with
+`mp cost f ≤ C := proof` states and proves the theorem `f.cost`: for every cost model `costModel`,
+oracle, world and arguments that meet `f`'s precondition, a run of `f`'s Core term takes at most `C`
+steps of the instrumented semantics `Exp.exec`. `C` may mention `f`'s parameters by name, the cost
+model `costModel`, and `result`, the value that the run returns, so a contract can charge a search
+for the bytes it covers rather than for the bytes it may search. A caller cites `f.cost` with
 `Exp.call_costWithin` or `Exp.callRef_steps_le` for the steps of a call.
 
 The statement is read off `f.exp_denote`, whose binders are the variables of a generic `f`, the

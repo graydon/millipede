@@ -80,7 +80,7 @@ theorem dom_of_ends {P : Part} {D : UInt64} {M : Nat} {I : List Imp} {j : Nat}
     (hC : CallsMeet Millipede.X64.costModel D (P.viewM M) I oracle (linEntry (P.base + j) f h w)) :
     P.Dom D M I j oracle b vs h w := by
   -- the returned words: zeros when the world has halted, the `ret` operands otherwise
-  let zeros : List UInt64 := List.replicate ((P.ps.p[j]?.map (·.ret.length)).getD 0) 0
+  let zeros : List UInt64 := List.replicate ((P.passes.p[j]?.map (·.ret.length)).getD 0) 0
   have hfin : ∃ rets : List UInt64, (s.world.halted = true → rets = zeros) ∧
       (s.world.halted = true ∨ ∃ fn, s.stack = [] ∧ (P.viewM M).funs[s.fn]? = some fn ∧
         fn.code[s.pc]? = some .ret ∧ rets = fn.ret.map (·.eval s.frame)) := by

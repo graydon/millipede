@@ -67,10 +67,10 @@ theorem CostSummary.charge_ats_of_not (base : String → String) (l : List (Stri
 
 /-- A term that calls none of the definitions a list names costs its static cost under the
 list's summary. -/
-theorem Exp.costSum_ats_of_mentions {fnSigs : List FSig} {C : CostEnv fnSigs} (costModel : CostModel) (base : String → String)
+theorem Exp.costSum_ats_of_mentions {fnSigs : List FSig} {calleeCosts : CostEnv fnSigs} (costModel : CostModel) (base : String → String)
     (l : List (String × Nat)) {varTypes : List Ty} {t : Ty} (hb : Hb) (e : Exp fnSigs varTypes t)
     (h : ∀ p ∈ l, e.mentions base p.1 = false) :
-    e.costSum costModel C (.ats base l) hb = e.cost costModel C hb := by
+    e.costSum costModel calleeCosts (.ats base l) hb = e.cost costModel calleeCosts hb := by
   induction e generalizing hb with
   | callB name body _ ih =>
     simp only [Exp.mentions, Bool.or_eq_false_iff] at h
@@ -94,49 +94,50 @@ one construct at a time, so that a proof follows the path of a run only through 
 and charges the rest of the term its static cost. -/
 
 section
-variable {fnSigs : List FSig} {S : FEnv fnSigs} {C : CostEnv fnSigs}
+variable {fnSigs : List FSig} {calleeSems : FEnv fnSigs} {calleeCosts : CostEnv fnSigs}
 
 /-- A term that makes no call of `n` takes at most its cost under the summary of `n`. -/
 theorem Exp.steps_le_costSum_at (oracle : Oracle) (costModel : CostModel) (base : String → String) (n : String)
     (c : Nat) {varTypes : List Ty} {t : Ty} (hb : Hb) (e : Exp fnSigs varTypes t) (h : e.mentions base n = false)
     (env : Env varTypes) (w : World) :
-    (e.exec oracle S costModel C hb env w).steps ≤ e.costSum costModel C (.at base n c) hb := by
+    (e.exec oracle calleeSems costModel calleeCosts hb env w).steps ≤ e.costSum costModel calleeCosts (.at base n c) hb := by
   rw [Exp.costSum_at_of_mentions costModel base n c hb e h]; exact e.exec_steps_le oracle costModel env w
 
 /-- A `let` whose bound term and scope are each bounded by their `costSum`, the scope at the bound
 value. -/
 theorem Exp.let_steps_le_costSum {varTypes : List Ty} {s t : Ty} (oracle : Oracle) (costModel : CostModel)
     (summary : CostSummary) (hb : Hb) (e₁ : Exp fnSigs varTypes s) (e₂ : Exp fnSigs (s :: varTypes) t) (env : Env varTypes) (w : World)
-    (h₁ : (e₁.exec oracle S costModel C .copy env w).steps ≤ e₁.costSum costModel C summary .copy)
-    (h₂ : (e₂.exec oracle S costModel C hb.up (.cons (e₁.denote oracle S env w).1 env) (e₁.denote oracle S env w).2).steps ≤
-      e₂.costSum costModel C summary hb.up) :
-    ((Exp.let_ e₁ e₂).exec oracle S costModel C hb env w).steps ≤ (Exp.let_ e₁ e₂).costSum costModel C summary hb := by
+    (h₁ : (e₁.exec oracle calleeSems costModel calleeCosts .copy env w).steps ≤ e₁.costSum costModel calleeCosts summary .copy)
+    (h₂ : (e₂.exec oracle calleeSems costModel calleeCosts hb.up (.cons (e₁.denote oracle calleeSems env w).1 env) (e₁.denote oracle calleeSems env w).2).steps ≤
+      e₂.costSum costModel calleeCosts summary hb.up) :
+    ((Exp.let_ e₁ e₂).exec oracle calleeSems costModel calleeCosts hb env w).steps ≤ (Exp.let_ e₁ e₂).costSum costModel calleeCosts summary hb := by
   simp only [Exp.exec, Exp.costSum, Exp.exec_val, Exp.exec_world]; omega
 
 /-- An `if` whose taken branch is bounded by its `costSum`. -/
 theorem Exp.ite_steps_le_costSum {varTypes : List Ty} {t : Ty} (oracle : Oracle) (costModel : CostModel)
     (summary : CostSummary) (hb : Hb) (a : Atom varTypes .bool) (e₁ e₂ : Exp fnSigs varTypes t) (env : Env varTypes) (w : World)
-    (h₁ : a.denote env = true → (e₁.exec oracle S costModel C hb env w).steps ≤ e₁.costSum costModel C summary hb)
-    (h₂ : a.denote env = false → (e₂.exec oracle S costModel C hb env w).steps ≤ e₂.costSum costModel C summary hb) :
-    ((Exp.ite a e₁ e₂).exec oracle S costModel C hb env w).steps ≤ (Exp.ite a e₁ e₂).costSum costModel C summary hb := by
+    (h₁ : a.denote env = true → (e₁.exec oracle calleeSems costModel calleeCosts hb env w).steps ≤ e₁.costSum costModel calleeCosts summary hb)
+    (h₂ : a.denote env = false → (e₂.exec oracle calleeSems costModel calleeCosts hb env w).steps ≤ e₂.costSum costModel calleeCosts summary hb) :
+    ((Exp.ite a e₁ e₂).exec oracle calleeSems costModel calleeCosts hb env w).steps ≤ (Exp.ite a e₁ e₂).costSum costModel calleeCosts summary hb := by
   simp only [Exp.exec, Exp.costSum]
   split
   · have := h₁ ‹_›; simp only; omega
   · have := h₂ ‹_›; simp only; omega
 
-/-- A call of `n` that takes at most `c` steps, with its continuation bounded at the call's result. -/
+/-- A call of `n` that takes at most `c` steps, with its continuation bounded at the call's result.
+-/
 theorem Exp.callRefB_steps_le_costSum_at {varTypes ps os : List Ty} {r u : Ty} (oracle : Oracle) (costModel : CostModel)
     (base : String → String) (n : String) (c : Nat) (hb : Hb) (name : String) (req : Env ps → Prop)
     (body : Exp fnSigs ps (.pair r (.tup os))) (args : RArgs varTypes ps os) (k : Exp fnSigs (r :: varTypes) u)
     (env : Env varTypes) (w : World) (hn : base name = n)
-    (hc : (body.exec oracle S costModel C (Hb.of !os.isEmpty) (args.denote env) w).steps ≤ c)
-    (hk : (k.exec oracle S costModel C hb.up
-      (.cons (body.exec oracle S costModel C (Hb.of !os.isEmpty) (args.denote env) w).val.1
-        (args.writeBack env (body.exec oracle S costModel C (Hb.of !os.isEmpty) (args.denote env) w).val.2))
-      (body.exec oracle S costModel C (Hb.of !os.isEmpty) (args.denote env) w).world).steps ≤
-        k.costSum costModel C (.at base n c) hb.up) :
-    ((Exp.callRefB name req body args k).exec oracle S costModel C hb env w).steps ≤
-      (Exp.callRefB name req body args k).costSum costModel C (.at base n c) hb := by
+    (hc : (body.exec oracle calleeSems costModel calleeCosts (Hb.of !os.isEmpty) (args.denote env) w).steps ≤ c)
+    (hk : (k.exec oracle calleeSems costModel calleeCosts hb.up
+      (.cons (body.exec oracle calleeSems costModel calleeCosts (Hb.of !os.isEmpty) (args.denote env) w).val.1
+        (args.writeBack env (body.exec oracle calleeSems costModel calleeCosts (Hb.of !os.isEmpty) (args.denote env) w).val.2))
+      (body.exec oracle calleeSems costModel calleeCosts (Hb.of !os.isEmpty) (args.denote env) w).world).steps ≤
+        k.costSum costModel calleeCosts (.at base n c) hb.up) :
+    ((Exp.callRefB name req body args k).exec oracle calleeSems costModel calleeCosts hb env w).steps ≤
+      (Exp.callRefB name req body args k).costSum costModel calleeCosts (.at base n c) hb := by
   simp only [Exp.exec, Exp.costSum, CostSummary.charge_at, hn, ite_true]; omega
 
 /-- A call of a function other than `n` whose body is bounded by its `costSum`, with its
@@ -145,15 +146,15 @@ theorem Exp.callRefB_steps_le_costSum_body {varTypes ps os : List Ty} {r u : Ty}
     (costModel : CostModel) (base : String → String) (n : String) (c : Nat) (hb : Hb) (name : String)
     (req : Env ps → Prop) (body : Exp fnSigs ps (.pair r (.tup os))) (args : RArgs varTypes ps os)
     (k : Exp fnSigs (r :: varTypes) u) (env : Env varTypes) (w : World) (hn : base name ≠ n)
-    (hc : (body.exec oracle S costModel C (Hb.of !os.isEmpty) (args.denote env) w).steps ≤
-      body.costSum costModel C (.at base n c) (Hb.of !os.isEmpty))
-    (hk : (k.exec oracle S costModel C hb.up
-      (.cons (body.exec oracle S costModel C (Hb.of !os.isEmpty) (args.denote env) w).val.1
-        (args.writeBack env (body.exec oracle S costModel C (Hb.of !os.isEmpty) (args.denote env) w).val.2))
-      (body.exec oracle S costModel C (Hb.of !os.isEmpty) (args.denote env) w).world).steps ≤
-        k.costSum costModel C (.at base n c) hb.up) :
-    ((Exp.callRefB name req body args k).exec oracle S costModel C hb env w).steps ≤
-      (Exp.callRefB name req body args k).costSum costModel C (.at base n c) hb := by
+    (hc : (body.exec oracle calleeSems costModel calleeCosts (Hb.of !os.isEmpty) (args.denote env) w).steps ≤
+      body.costSum costModel calleeCosts (.at base n c) (Hb.of !os.isEmpty))
+    (hk : (k.exec oracle calleeSems costModel calleeCosts hb.up
+      (.cons (body.exec oracle calleeSems costModel calleeCosts (Hb.of !os.isEmpty) (args.denote env) w).val.1
+        (args.writeBack env (body.exec oracle calleeSems costModel calleeCosts (Hb.of !os.isEmpty) (args.denote env) w).val.2))
+      (body.exec oracle calleeSems costModel calleeCosts (Hb.of !os.isEmpty) (args.denote env) w).world).steps ≤
+        k.costSum costModel calleeCosts (.at base n c) hb.up) :
+    ((Exp.callRefB name req body args k).exec oracle calleeSems costModel calleeCosts hb env w).steps ≤
+      (Exp.callRefB name req body args k).costSum costModel calleeCosts (.at base n c) hb := by
   simp only [Exp.exec, Exp.costSum, CostSummary.charge_at, hn, ite_false]; omega
 
 end

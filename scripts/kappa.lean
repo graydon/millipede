@@ -31,7 +31,8 @@ least value of each weight in the descent and `KAPPA_PASSES` the number of passe
 `fields` it checks those, on the programs optimised at those weights.
 
 Run it after `lake build Tests` with `KAPPA_FULL=1 lake env lean scripts/kappa.lean`, which takes
-about half an hour. For arm64 set `MP_TARGET=arm64-linux`, for RV64 `MP_TARGET=rv64-linux`. It is not part of the build. -/
+about half an hour. For arm64 set `MP_TARGET=arm64-linux`, for RV64 `MP_TARGET=rv64-linux`. It is
+not part of the build. -/
 
 open Millipede Millipede.Tests.Differential
 
@@ -221,20 +222,20 @@ def calibrate : IO Unit := do
   if (← IO.getEnv "KAPPA_FULL").isNone then return
   -- the starting proportions scaled until every program is covered (or `KAPPA_START`), then each
   -- weight lowered in turn to its least value
-  let κs ← match envK "KAPPA_START" with
+  let startModel ← match envK "KAPPA_START" with
     | some costModel => pure costModel
     | none => do
       let p := leastScaleS 1 10000
       IO.println s!"the starting weights at {p}%"
       pure (scaleS p)
-  unless (okWith κs).isEmpty do
-    IO.println s!"the starting weights do not cover {okWith κs}"
+  unless (okWith startModel).isEmpty do
+    IO.println s!"the starting weights do not cover {okWith startModel}"
     return
-  IO.println s!"the starting weights cover every program: {showK κs}"
-  let κl ← descend κs (((← IO.getEnv "KAPPA_PASSES").bind String.toNat?).getD 2)
-  IO.println s!"least weights: {showK κl}; refuses: {okWith κl}"
+  IO.println s!"the starting weights cover every program: {showK startModel}"
+  let leastModel ← descend startModel (((← IO.getEnv "KAPPA_PASSES").bind String.toNat?).getD 2)
+  IO.println s!"least weights: {showK leastModel}; refuses: {okWith leastModel}"
   let m := ((← IO.getEnv "KAPPA_MARGIN").bind String.toNat?).getD 25
-  let κm := withMargin m κl
-  IO.println s!"with a margin of {m}%: {showK κm}; refuses: {okWith κm}"
+  let marginModel := withMargin m leastModel
+  IO.println s!"with a margin of {m}%: {showK marginModel}; refuses: {okWith marginModel}"
 
 #eval calibrate

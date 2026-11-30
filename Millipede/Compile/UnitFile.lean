@@ -12,15 +12,16 @@ with a message every input that is not the encoding of a unit. A file starts wit
 `MPU\0` and the format's version, which is 7, and holds the unit's fields in the order of their
 declarations with nothing after them.
 
-Every field is a sequence of bytes built from five encodings. A natural number is written in
-LEB128, seven bits per byte with the high bit set on every byte but the last. A word is the
-number it denotes, and the reader refuses one of 2^64 or more. A string is the length of its UTF-8
-encoding followed by those bytes, which must be valid UTF-8. A list is its length followed by its
-items. A constructor of an inductive type is a number, its tag, followed by its arguments. A
-lowered program is written in table form, as its functions, each a name, a frame size, a memory
-need, a body, the return operands and the number of argument words, followed by the main statement and the main frame's size, so a callee's body
-is written once however many calls name it. A statement is nested at most as deep as the number written before it, which bounds the reader's
-recursion. A later version adds fields, and the reader refuses a version it does not know.
+Every field is a sequence of bytes built from five encodings. A natural number is written in LEB128,
+seven bits per byte with the high bit set on every byte but the last. A word is the number it
+denotes, and the reader refuses one of 2^64 or more. A string is the length of its UTF-8 encoding
+followed by those bytes, which must be valid UTF-8. A list is its length followed by its items. A
+constructor of an inductive type is a number, its tag, followed by its arguments. A lowered program
+is written in table form, as its functions, each a name, a frame size, a memory need, a body, the
+return operands and the number of argument words, followed by the main statement and the main
+frame's size, so a callee's body is written once however many calls name it. A statement is nested
+at most as deep as the number written before it, which bounds the reader's recursion. A later
+version adds fields, and the reader refuses a version it does not know.
 
 `UnitFile.read_write` proves that reading what `write` wrote gives back the unit.
 -/

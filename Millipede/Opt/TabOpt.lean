@@ -8,12 +8,12 @@ public import Millipede.Opt.TabInline
 # The optimiser over a table
 
 `Config.optimizeT` runs the passes of a configuration as `Config.optimize` does, on a program in a
-closed table of distinct names, and visits each function of the table once per pass. Its state is a program
-in a table with its bounds, a program after `inline` that waits for `fold`, or a plain program. A
-pass that cannot be done through the table, such as a pass other than `fold` after `inline`, or
-`inline` whose call sites are not good, turns the state into the plain program, on which the
-remaining passes run as in `Config.optimize`. `Config.optimizeT_prog` proves that the program of
-the final state is `Config.optimize`'s.
+closed table of distinct names, and visits each function of the table once per pass. Its state is a
+program in a table with its bounds, a program after `inline` that waits for `fold`, or a plain
+program. A pass that cannot be done through the table, such as a pass other than `fold` after
+`inline`, or `inline` whose call sites are not good, turns the state into the plain program, on
+which the remaining passes run as in `Config.optimize`. `Config.optimizeT_prog` proves that the
+program of the final state is `Config.optimize`'s.
 
 ## Theorem map
 
@@ -84,39 +84,39 @@ abbrev inlProg (nl : List String) (q : Program) : Program := (inlinePass nl).onP
 /-- A program in a table after `inline`, with what `fold` needs next: the memo of `inline`, `init`
 and `step` after `inline` with their call sites folded by `F3`, which are in `T1`, the proof that
 the call sites of every function of the table are good after `inline`, and the bounds of the
-inlined program. This is a mix: `nl`, `tp`, `M`, `ji`, `js` and `b` are data, each value
-carrying the proof of what it equals, and `hi`, `hs` and `good` are proofs. -/
+inlined program. This is a mix: `nl`, `tp`, `M`, `initInl`, `stepInl` and `bounds` are data, each
+value carrying the proof of what it equals, and `initInT`, `stepInT` and `good` are proofs. -/
 structure InlProg (costModel : CostModel) (frameModel : FrameModel) where
   /-- the callees that `inline` leaves called -/
   nl : List String
   /-- the program in its table before `inline` -/
   tp : TabProg
   /-- the memo of `inline` over the table -/
-  M : Memo tp.T (IV.Rel nl costModel frameModel tp.T)
+  M : Memo tp.table (IV.Rel nl costModel frameModel tp.table)
   /-- `init` after `inline`, with its call sites folded by `F3` -/
-  ji : {x : Exp [] [] tp.q.State // x = (tp.q.init.bu (inlineRule nl)).mapCalls F3}
+  initInl : {x : Exp [] [] tp.prog.State // x = (tp.prog.init.bu (inlineRule nl)).mapCalls F3}
   /-- `step` after `inline`, with its call sites folded by `F3` -/
-  js : {x : Exp [] [tp.q.State] tp.q.State // x = (tp.q.step.bu (inlineRule nl)).mapCalls F3}
+  stepInl : {x : Exp [] [tp.prog.State] tp.prog.State // x = (tp.prog.step.bu (inlineRule nl)).mapCalls F3}
   /-- `init`'s call sites are in the inlined table -/
-  hi : ji.1.InT (T1 nl tp.T)
+  initInT : initInl.1.InT (T1 nl tp.table)
   /-- `step`'s call sites are in the inlined table -/
-  hs : js.1.InT (T1 nl tp.T)
+  stepInT : stepInl.1.InT (T1 nl tp.table)
   /-- the call sites of every function of the table are in the inlined table after `inline` -/
-  good : ∀ n f, tp.T.get? n = some f → ((BI nl f.body).mapCalls F3).InT (T1 nl tp.T)
+  good : ∀ n f, tp.table.get? n = some f → ((BI nl f.body).mapCalls F3).InT (T1 nl tp.table)
   /-- the bounds of the inlined program -/
-  b : {b : Nat × Nat × Nat // b = (inlProg nl tp.q).bounds costModel frameModel}
+  bounds : {b : Nat × Nat × Nat // b = (inlProg nl tp.prog).bounds costModel frameModel}
 
 /-- `T1` as a list, with each body from the memo. -/
 def InlProg.table {costModel : CostModel} {frameModel : FrameModel} (ip : InlProg costModel frameModel) :
-    {T' : FnTable // T' = T1 ip.nl ip.tp.T} :=
-  let L : ILook ip.nl costModel frameModel ip.tp.T := ⟨ip.M.look, ip.M.look_sound⟩
-  ⟨ip.tp.T.attach.map fun f =>
-      ⟨f.1.name, f.1.params, f.1.ret, (L.t1 f.1.name f.1.body (FnTable.get?_of_mem ip.tp.T ip.tp.distinct f.1 f.2)).1⟩, by
+    {T' : FnTable // T' = T1 ip.nl ip.tp.table} :=
+  let L : ILook ip.nl costModel frameModel ip.tp.table := ⟨ip.M.look, ip.M.look_sound⟩
+  ⟨ip.tp.table.attach.map fun f =>
+      ⟨f.1.name, f.1.params, f.1.ret, (L.inlF3 f.1.name f.1.body (FnTable.get?_of_mem ip.tp.table ip.tp.distinct f.1 f.2)).1⟩, by
     simp only [T1, FnTable.mapDefs]
-    conv => rhs; rw [← List.attach_map_subtype_val ip.tp.T]
+    conv => rhs; rw [← List.attach_map_subtype_val ip.tp.table]
     rw [List.map_map]
     refine List.map_congr_left fun f _ => ?_
-    simp only [Function.comp_apply, (ILook.t1 _ _ _ _).2]
+    simp only [Function.comp_apply, (ILook.inlF3 _ _ _ _).2]
     rfl⟩
 
 theorem T1_closed {nl : List String} {T : FnTable}
@@ -131,36 +131,36 @@ theorem T1_closed {nl : List String} {T : FnTable}
 
 /-- The program after `inline` and `fold`, in `T1`. -/
 def InlProg.fold {costModel : CostModel} {frameModel : FrameModel} (ip : InlProg costModel frameModel) :
-    {tp : TabProg // tp.q = foldPass.onProg (inlProg ip.nl ip.tp.q)} :=
+    {tp : TabProg // tp.prog = foldPass.onProg (inlProg ip.nl ip.tp.prog)} :=
   let T' := ip.table
-  ⟨{ q := { ip.tp.q with init := foldNC ip.ji.1, step := foldNC ip.js.1 }
-     T := T'.1
+  ⟨{ prog := { ip.tp.prog with init := foldNC ip.initInl.1, step := foldNC ip.stepInl.1 }
+     table := T'.1
      distinct := by rw [T'.2, T1, FnTable.distinct_mapDefs]; exact ip.tp.distinct
      closed := by rw [T'.2]; exact T1_closed ip.good
-     hi := by rw [T'.2]; exact fun g hg => ip.hi g (foldNC_calls _ g hg)
-     hs := by rw [T'.2]; exact fun g hg => ip.hs g (foldNC_calls _ g hg) }, by
-    simp only [ip.ji.2, ip.js.2, foldNC_j, Pass.onProg]; rfl⟩
+     initInT := by rw [T'.2]; exact fun g hg => ip.initInT g (foldNC_calls _ g hg)
+     stepInT := by rw [T'.2]; exact fun g hg => ip.stepInT g (foldNC_calls _ g hg) }, by
+    simp only [ip.initInl.2, ip.stepInl.2, foldNC_j, Pass.onProg]; rfl⟩
 
 /-- The program after `inline` in the table of bodies after `inline`, when no call site is inside
 an inlined body, so that the program has one body under each name. -/
 def InlProg.tab0 {costModel : CostModel} {frameModel : FrameModel} (ip : InlProg costModel frameModel) :
-    Option {tp : TabProg // tp.q = inlProg ip.nl ip.tp.q} :=
-  let L : ILook ip.nl costModel frameModel ip.tp.T := ⟨ip.M.look, ip.M.look_sound⟩
-  let bi := L.bt ip.tp.q.init ip.tp.hi
-  let bs := L.bt ip.tp.q.step ip.tp.hs
-  if hg : (ip.tp.T.all fun f => (ip.M.1[f.name]?).any (·.ok0)) && bi.1.2 && bs.1.2 then
+    Option {tp : TabProg // tp.prog = inlProg ip.nl ip.tp.prog} :=
+  let L : ILook ip.nl costModel frameModel ip.tp.table := ⟨ip.M.look, ip.M.look_sound⟩
+  let bi := L.bt ip.tp.prog.init ip.tp.initInT
+  let bs := L.bt ip.tp.prog.step ip.tp.stepInT
+  if hg : (ip.tp.table.all fun f => (ip.M.1[f.name]?).any (·.inlInT)) && bi.1.2 && bs.1.2 then
     have hg' := hg
-    let T' : {T' : FnTable // T' = ip.tp.T.mapDefs (BI ip.nl)} :=
-      ⟨ip.tp.T.attach.map fun f =>
-        ⟨f.1.name, f.1.params, f.1.ret, (L.b1 f.1.name f.1.body (FnTable.get?_of_mem ip.tp.T ip.tp.distinct f.1 f.2)).1⟩, by
+    let T' : {T' : FnTable // T' = ip.tp.table.mapDefs (BI ip.nl)} :=
+      ⟨ip.tp.table.attach.map fun f =>
+        ⟨f.1.name, f.1.params, f.1.ret, (L.inlDef f.1.name f.1.body (FnTable.get?_of_mem ip.tp.table ip.tp.distinct f.1 f.2)).1⟩, by
         simp only [FnTable.mapDefs]
-        conv => rhs; rw [← List.attach_map_subtype_val ip.tp.T]
+        conv => rhs; rw [← List.attach_map_subtype_val ip.tp.table]
         rw [List.map_map]
         refine List.map_congr_left fun f _ => ?_
-        simp only [Function.comp_apply, (ILook.b1 _ _ _ _).2]
+        simp only [Function.comp_apply, (ILook.inlDef _ _ _ _).2]
         rfl⟩
-    some ⟨{ q := { ip.tp.q with init := bi.1.1, step := bs.1.1 }
-            T := T'.1
+    some ⟨{ prog := { ip.tp.prog with init := bi.1.1, step := bs.1.1 }
+            table := T'.1
             distinct := by rw [T'.2, FnTable.distinct_mapDefs]; exact ip.tp.distinct
             closed := by
               rw [T'.2]
@@ -174,10 +174,10 @@ def InlProg.tab0 {costModel : CostModel} {frameModel : FrameModel} (ip : InlProg
               | none => simp [hv] at hm
               | some v =>
                 simp only [hv, Option.any_some] at hm
-                exact (ip.M.2 _ v hv f hn).ok0 hm
-            hi := by
+                exact (ip.M.2 _ v hv f hn).inlInT hm
+            initInT := by
               rw [T'.2]; simp only [Bool.and_eq_true] at hg'; exact bi.2.2 hg'.1.2
-            hs := by
+            stepInT := by
               rw [T'.2]; simp only [Bool.and_eq_true] at hg'; exact bs.2.2 hg'.2 }, by
       simp only [bi.2.1, bs.2.1, inlProg, Pass.onProg]; rfl⟩
   else none
@@ -187,7 +187,7 @@ def InlProg.tab0 {costModel : CostModel} {frameModel : FrameModel} (ip : InlProg
 /-- The state of the optimiser: a program in a table with its bounds, a program after `inline`
 that waits for `fold`, or a plain program. -/
 inductive OptSt (costModel : CostModel) (frameModel : FrameModel) where
-  | tab (tp : TabProg) (b : {b : Nat × Nat × Nat // b = tp.q.bounds costModel frameModel})
+  | tab (tp : TabProg) (b : {b : Nat × Nat × Nat // b = tp.prog.bounds costModel frameModel})
   | inl (ip : InlProg costModel frameModel)
   | plain (q : Program)
 
@@ -197,8 +197,8 @@ variable {costModel : CostModel} {frameModel : FrameModel}
 
 /-- The program the state stands for. -/
 def prog : OptSt costModel frameModel → Program
-  | .tab tp _ => tp.q
-  | .inl ip => inlProg ip.nl ip.tp.q
+  | .tab tp _ => tp.prog
+  | .inl ip => inlProg ip.nl ip.tp.prog
   | .plain q => q
 
 /-- Whether bounds `b` are within bounds `b₀`, as `Program.Within` compares them. -/
@@ -208,7 +208,7 @@ def withinB (b b₀ : Nat × Nat × Nat) : Bool :=
 theorem withinB_eq (q p : Program) : withinB (q.bounds costModel frameModel) (p.bounds costModel frameModel) = q.Within costModel frameModel p := rfl
 
 /-- A pass with sweeps `l` applied under the resource guard to a program in a table. -/
-def sweepStep (l : List Sweep) (tp : TabProg) (b : {b : Nat × Nat × Nat // b = tp.q.bounds costModel frameModel}) :
+def sweepStep (l : List Sweep) (tp : TabProg) (b : {b : Nat × Nat × Nat // b = tp.prog.bounds costModel frameModel}) :
     OptSt costModel frameModel :=
   let tp' := tp.sweeps l
   let b' := tp'.1.bounds costModel frameModel
@@ -216,11 +216,11 @@ def sweepStep (l : List Sweep) (tp : TabProg) (b : {b : Nat × Nat × Nat // b =
 
 theorem sweepStep_prog (P : Pass) (l : List Sweep)
     (hP : ∀ {varTypes : List Ty} {t : Ty} (e : Exp [] varTypes t), P.run e = Sweep.runs l e) (tp : TabProg)
-    (b : {b : Nat × Nat × Nat // b = tp.q.bounds costModel frameModel}) :
-    (sweepStep l tp b).prog = P.apply costModel frameModel tp.q := by
-  have hq : (tp.sweeps l).1.q = P.onProg tp.q := by
+    (b : {b : Nat × Nat × Nat // b = tp.prog.bounds costModel frameModel}) :
+    (sweepStep l tp b).prog = P.apply costModel frameModel tp.prog := by
+  have hq : (tp.sweeps l).1.prog = P.onProg tp.prog := by
     rw [(tp.sweeps l).2]; simp only [Pass.onProg, hP]
-  have hw : withinB ((tp.sweeps l).1.bounds costModel frameModel).1 b.1 = (P.onProg tp.q).Within costModel frameModel tp.q := by
+  have hw : withinB ((tp.sweeps l).1.bounds costModel frameModel).1 b.1 = (P.onProg tp.prog).Within costModel frameModel tp.prog := by
     rw [((tp.sweeps l).1.bounds costModel frameModel).2, b.2, hq, withinB_eq]
   simp only [sweepStep, Pass.apply]
   split <;> rename_i h <;> simp only [prog, hq, ← hw, h, ite_true, Bool.false_eq_true, ite_false]
@@ -228,13 +228,13 @@ theorem sweepStep_prog (P : Pass) (l : List Sweep)
 /-- The state after `inline` on a program in a table, from the memo of `inline`, `init` and `step`
 after `inline` with their call sites folded by `F3`, and the inlined program's bounds `b₁`. When
 `b₁` is within the program's bounds and every call site is good, the state waits for `fold`. -/
-def inlNext (nl : List String) (tp : TabProg) (b : {b : Nat × Nat × Nat // b = tp.q.bounds costModel frameModel})
-    (M : Memo tp.T (IV.Rel nl costModel frameModel tp.T))
-    (ji : Built (T1 nl tp.T) ((tp.q.init.bu (inlineRule nl)).mapCalls F3))
-    (js : Built (T1 nl tp.T) ((tp.q.step.bu (inlineRule nl)).mapCalls F3))
-    (b₁ : {b : Nat × Nat × Nat // b = (inlProg nl tp.q).bounds costModel frameModel}) : OptSt costModel frameModel :=
+def inlNext (nl : List String) (tp : TabProg) (b : {b : Nat × Nat × Nat // b = tp.prog.bounds costModel frameModel})
+    (M : Memo tp.table (IV.Rel nl costModel frameModel tp.table))
+    (ji : Built (T1 nl tp.table) ((tp.prog.init.bu (inlineRule nl)).mapCalls F3))
+    (js : Built (T1 nl tp.table) ((tp.prog.step.bu (inlineRule nl)).mapCalls F3))
+    (b₁ : {b : Nat × Nat × Nat // b = (inlProg nl tp.prog).bounds costModel frameModel}) : OptSt costModel frameModel :=
   if withinB b₁.1 b.1 then
-    if hg : (tp.T.all fun f => (M.1[f.name]?).any (·.ok)) && ji.1.2 && js.1.2 then
+    if hg : (tp.table.all fun f => (M.1[f.name]?).any (·.ok)) && ji.1.2 && js.1.2 then
       have hg' := hg
       .inl ⟨nl, tp, M, ⟨ji.1.1, ji.2.1⟩, ⟨js.1.1, js.2.1⟩,
         ji.2.2 (by simp only [Bool.and_eq_true] at hg'; exact hg'.1.2),
@@ -247,16 +247,16 @@ def inlNext (nl : List String) (tp : TabProg) (b : {b : Nat × Nat × Nat // b =
           | some v =>
             simp only [hv, Option.any_some] at hm
             exact (M.2 _ v hv f hn).ok hm, b₁⟩
-    else .plain (inlProg nl tp.q)
+    else .plain (inlProg nl tp.prog)
   else .tab tp b
 
 theorem inlNext_prog (nl : List String) (tp : TabProg)
-    (b : {b : Nat × Nat × Nat // b = tp.q.bounds costModel frameModel}) (M : Memo tp.T (IV.Rel nl costModel frameModel tp.T))
-    (ji : Built (T1 nl tp.T) ((tp.q.init.bu (inlineRule nl)).mapCalls F3))
-    (js : Built (T1 nl tp.T) ((tp.q.step.bu (inlineRule nl)).mapCalls F3))
-    (b₁ : {b : Nat × Nat × Nat // b = (inlProg nl tp.q).bounds costModel frameModel}) :
-    (inlNext nl tp b M ji js b₁).prog = (inlinePass nl).apply costModel frameModel tp.q := by
-  have hw : withinB b₁.1 b.1 = (inlProg nl tp.q).Within costModel frameModel tp.q := by rw [b₁.2, b.2]; rfl
+    (b : {b : Nat × Nat × Nat // b = tp.prog.bounds costModel frameModel}) (M : Memo tp.table (IV.Rel nl costModel frameModel tp.table))
+    (ji : Built (T1 nl tp.table) ((tp.prog.init.bu (inlineRule nl)).mapCalls F3))
+    (js : Built (T1 nl tp.table) ((tp.prog.step.bu (inlineRule nl)).mapCalls F3))
+    (b₁ : {b : Nat × Nat × Nat // b = (inlProg nl tp.prog).bounds costModel frameModel}) :
+    (inlNext nl tp b M ji js b₁).prog = (inlinePass nl).apply costModel frameModel tp.prog := by
+  have hw : withinB b₁.1 b.1 = (inlProg nl tp.prog).Within costModel frameModel tp.prog := by rw [b₁.2, b.2]; rfl
   unfold inlNext
   rw [hw]
   simp only [Pass.apply]
@@ -265,61 +265,61 @@ theorem inlNext_prog (nl : List String) (tp : TabProg)
   · rfl
 
 /-- The bounds of a program after `inline`, from the memo of `inline`. -/
-def inlBounds {nl : List String} (tp : TabProg) (L : ILook nl costModel frameModel tp.T)
-    (ji : Built (T1 nl tp.T) ((tp.q.init.bu (inlineRule nl)).mapCalls F3))
-    (js : Built (T1 nl tp.T) ((tp.q.step.bu (inlineRule nl)).mapCalls F3)) :
-    {b : Nat × Nat × Nat // b = (inlProg nl tp.q).bounds costModel frameModel} :=
+def inlBounds {nl : List String} (tp : TabProg) (L : ILook nl costModel frameModel tp.table)
+    (ji : Built (T1 nl tp.table) ((tp.prog.init.bu (inlineRule nl)).mapCalls F3))
+    (js : Built (T1 nl tp.table) ((tp.prog.step.bu (inlineRule nl)).mapCalls F3)) :
+    {b : Nat × Nat × Nat // b = (inlProg nl tp.prog).bounds costModel frameModel} :=
   let hb : Hb := if js.1.1.tailVar 0 then .whole 0 else .copy
-  let ci := L.cost .copy tp.q.init tp.hi
-  let cs := L.cost hb tp.q.step tp.hs
-  let si := L.stack tp.q.init tp.hi
-  let ss := L.stack tp.q.step tp.hs
+  let ci := L.cost .copy tp.prog.init tp.initInT
+  let cs := L.cost hb tp.prog.step tp.stepInT
+  let si := L.stack tp.prog.init tp.initInT
+  let ss := L.stack tp.prog.step tp.stepInT
   ⟨(ci.1, cs.1, frameModel.frame (frameWords (max ji.1.1.slotWords js.1.1.slotWords)) + max si.1 ss.1), by
-    have hhb : hb = (inlProg nl tp.q).stepHb := by
+    have hhb : hb = (inlProg nl tp.prog).stepHb := by
       simp only [hb, js.2.1, Exp.tailVar_mapCalls, Program.stepHb, inlProg, Pass.onProg]; rfl
     simp only [Program.bounds, ci.2, cs.2, si.2, ss.2, ji.2.1, js.2.1, Exp.slotWords_mapCalls,
       hhb, Program.stackBytes]
     rfl⟩
 
 /-- `inline` applied under the resource guard to a program in a table. -/
-def inlStep (nl : List String) (tp : TabProg) (b : {b : Nat × Nat × Nat // b = tp.q.bounds costModel frameModel}) :
+def inlStep (nl : List String) (tp : TabProg) (b : {b : Nat × Nat × Nat // b = tp.prog.bounds costModel frameModel}) :
     OptSt costModel frameModel :=
   let M := Memo.build tp.closed (imaker (nl := nl) costModel frameModel tp.closed)
-  let L : ILook nl costModel frameModel tp.T := ⟨M.look, M.look_sound⟩
-  let ji := L.jt tp.q.init tp.hi
-  let js := L.jt tp.q.step tp.hs
+  let L : ILook nl costModel frameModel tp.table := ⟨M.look, M.look_sound⟩
+  let ji := L.jt tp.prog.init tp.initInT
+  let js := L.jt tp.prog.step tp.stepInT
   inlNext nl tp b M ji js (inlBounds tp L ji js)
 
 theorem inlStep_prog (nl : List String) (tp : TabProg)
-    (b : {b : Nat × Nat × Nat // b = tp.q.bounds costModel frameModel}) :
-    (inlStep nl tp b).prog = (inlinePass nl).apply costModel frameModel tp.q := inlNext_prog ..
+    (b : {b : Nat × Nat × Nat // b = tp.prog.bounds costModel frameModel}) :
+    (inlStep nl tp b).prog = (inlinePass nl).apply costModel frameModel tp.prog := inlNext_prog ..
 
 /-- `fold` applied under the resource guard to a program after `inline`. -/
 def foldStep (ip : InlProg costModel frameModel) : OptSt costModel frameModel :=
   let tp := ip.fold
   let b := tp.1.bounds costModel frameModel
-  if withinB b.1 ip.b.1 then .tab tp.1 b else .plain (inlProg ip.nl ip.tp.q)
+  if withinB b.1 ip.bounds.1 then .tab tp.1 b else .plain (inlProg ip.nl ip.tp.prog)
 
 theorem foldStep_prog (ip : InlProg costModel frameModel) :
-    (foldStep ip).prog = foldPass.apply costModel frameModel (inlProg ip.nl ip.tp.q) := by
-  have hw : withinB (ip.fold.1.bounds costModel frameModel).1 ip.b.1 =
-      (foldPass.onProg (inlProg ip.nl ip.tp.q)).Within costModel frameModel (inlProg ip.nl ip.tp.q) := by
-    rw [(ip.fold.1.bounds costModel frameModel).2, ip.b.2, ip.fold.2]; rfl
+    (foldStep ip).prog = foldPass.apply costModel frameModel (inlProg ip.nl ip.tp.prog) := by
+  have hw : withinB (ip.fold.1.bounds costModel frameModel).1 ip.bounds.1 =
+      (foldPass.onProg (inlProg ip.nl ip.tp.prog)).Within costModel frameModel (inlProg ip.nl ip.tp.prog) := by
+    rw [(ip.fold.1.bounds costModel frameModel).2, ip.bounds.2, ip.fold.2]; rfl
   unfold foldStep
   simp only [Pass.apply]
   rw [← hw]
   split <;> simp only [prog, ip.fold.2]
 
 /-- One pass applied under the resource guard to a program in a table. -/
-def stepTab (P : PassT) (tp : TabProg) (b : {b : Nat × Nat × Nat // b = tp.q.bounds costModel frameModel}) :
+def stepTab (P : PassT) (tp : TabProg) (b : {b : Nat × Nat × Nat // b = tp.prog.bounds costModel frameModel}) :
     OptSt costModel frameModel :=
   match P.kind with
   | .sweeps l => sweepStep l tp b
   | .fold => sweepStep [foldSweep, foldSweep, foldSweep] tp b
   | .inline nl => inlStep nl tp b
 
-theorem stepTab_prog (P : PassT) (tp : TabProg) (b : {b : Nat × Nat × Nat // b = tp.q.bounds costModel frameModel}) :
-    (stepTab P tp b).prog = P.pass.apply costModel frameModel tp.q := by
+theorem stepTab_prog (P : PassT) (tp : TabProg) (b : {b : Nat × Nat × Nat // b = tp.prog.bounds costModel frameModel}) :
+    (stepTab P tp b).prog = P.pass.apply costModel frameModel tp.prog := by
   obtain ⟨pass, kind, hrun⟩ := P
   cases kind with
   | sweeps l => exact sweepStep_prog pass l hrun tp b
@@ -338,8 +338,8 @@ def step (P : PassT) : OptSt costModel frameModel → OptSt costModel frameModel
     match P.kind with
     | .fold => foldStep ip
     | _ => match ip.tab0 with
-      | some tp => stepTab P tp.1 ⟨ip.b.1, by rw [ip.b.2, tp.2]⟩
-      | none => .plain (P.pass.apply costModel frameModel (inlProg ip.nl ip.tp.q))
+      | some tp => stepTab P tp.1 ⟨ip.bounds.1, by rw [ip.bounds.2, tp.2]⟩
+      | none => .plain (P.pass.apply costModel frameModel (inlProg ip.nl ip.tp.prog))
 
 theorem step_prog (P : PassT) (s : OptSt costModel frameModel) : (step P s).prog = P.pass.apply costModel frameModel s.prog := by
   cases s with
@@ -348,9 +348,9 @@ theorem step_prog (P : PassT) (s : OptSt costModel frameModel) : (step P s).prog
   | inl ip =>
     obtain ⟨pass, kind, hrun⟩ := P
     have hother : (match ip.tab0 with
-        | some tp => stepTab ⟨pass, kind, hrun⟩ tp.1 ⟨ip.b.1, by rw [ip.b.2, tp.2]⟩
-        | none => .plain (pass.apply costModel frameModel (inlProg ip.nl ip.tp.q))).prog =
-        pass.apply costModel frameModel (inlProg ip.nl ip.tp.q) := by
+        | some tp => stepTab ⟨pass, kind, hrun⟩ tp.1 ⟨ip.bounds.1, by rw [ip.bounds.2, tp.2]⟩
+        | none => .plain (pass.apply costModel frameModel (inlProg ip.nl ip.tp.prog))).prog =
+        pass.apply costModel frameModel (inlProg ip.nl ip.tp.prog) := by
       split
       · rename_i tp _; rw [stepTab_prog, tp.2]
       · rfl

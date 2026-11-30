@@ -13,11 +13,12 @@ theorem `link_sound_compiled` holds for modules that are a split of the optimise
 module states the same conclusion for the source program, which is what a reader of `mp` source
 modules wants.
 
-`Mod.driverSplit` (Millipede/Top/Modules.lean) is the front half of `compileModular`: the modules
-it splits a program into, after the checks that `compileModular` runs on them. `compileModular`
-compiles exactly these modules, and `Mod.driverSplit_spec` shows that they are a split (`SplitOf`) of an optimisation of the source program. `link_sound_source`
-feeds that split to `link_sound_compiled` and carries its conclusion back to the source program
-through the optimiser's simulation (`SoundFor.of_sim`).
+`Mod.driverSplit` (Millipede/Top/Modules.lean) is the front half of `compileModular`: the modules it
+splits a program into, after the checks that `compileModular` runs on them. `compileModular`
+compiles exactly these modules, and `Mod.driverSplit_spec` shows that they are a split (`SplitOf`)
+of an optimisation of the source program. `link_sound_source` feeds that split to
+`link_sound_compiled` and carries its conclusion back to the source program through the optimiser's
+simulation (`SoundFor.of_sim`).
 -/
 
 namespace Millipede
@@ -104,12 +105,12 @@ structure LinkFacts (ps : List Part) (T : Part) (o : Compile.Options)
   /-- The linker places the data region's symbol at `D`. -/
   regionAt : Link.defAddr (Link.layout (Link.Config.x64Linux entry sz) objs) objs Sel.memSym = some D
 
-/-- The link theorem from source to executable. Let `p` be a safe source program and let the
-modules `ps`, followed by the module `T` that holds the entry function, be the modules that
-`compileModular` splits `p` into (`Mod.driverSplit`, which `compileModular` compiles), each compiled on its own. When they are linked into an
-x64 Linux ELF file with the facts `LinkFacts`, the file has the conclusion of `compile_sound` for
-`p`: it loads, never gets stuck, has `p`'s
-trace, and keeps its stack and each reactor step's instructions within `p`'s bounds.
+/-- The link theorem from source to executable. Let `p` be a safe source program and let the modules
+`ps`, followed by the module `T` that holds the entry function, be the modules that `compileModular`
+splits `p` into (`Mod.driverSplit`, which `compileModular` compiles), each compiled on its own. When
+they are linked into an x64 Linux ELF file with the facts `LinkFacts`, the file has the conclusion
+of `compile_sound` for `p`: it loads, never gets stuck, has `p`'s trace, and keeps its stack and
+each reactor step's instructions within `p`'s bounds.
 
 The modules are a split of the optimised program (`Mod.driverSplit_spec`), so
 `link_sound_compiled` gives the conclusion for that program, and the optimiser's simulation

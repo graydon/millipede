@@ -535,14 +535,14 @@ abbrev Ty.ghost (α : Type) : Ty := ⟨Ghost α⟩
 abbrev Ty.fin (n : Nat) : Ty := ⟨Fin n⟩
 /-- The value of a slice view of at most `n` elements of type `t`.
 
-A slice is not a type of values, so it has no `Data` instance and no value holds one. A slice is
-a kind of binder, a view binder, which only borrowing the slice place `p[lo..lo+len]` or passing
-it as a reference argument introduces. At the machine a view binder is a pointer to its first element. In
+A slice is not a type of values, so it has no `Data` instance and no value holds one. A slice is a
+kind of binder, a view binder, which only borrowing the slice place `p[lo..lo+len]` or passing it as
+a reference argument introduces. At the machine a view binder is a pointer to its first element. In
 the value semantics it holds the viewed run of elements as the `Slots T n` whose full cells are
-exactly the cells below `len`. Element `i` of a view is the cell place `r[i]`, whose obligation
-that the cell is full means `i < len`. The checker forbids assigning a view whole and `put` or
-`take` on it, which could fill a cell past the length, where there is no storage. Reading a view,
-or handing it back from a borrow, copies its first `len` cells into a `Slots` value. -/
+exactly the cells below `len`. Element `i` of a view is the cell place `r[i]`, whose obligation that
+the cell is full means `i < len`. The checker forbids assigning a view whole and `put` or `take` on
+it, which could fill a cell past the length, where there is no storage. Reading a view, or handing
+it back from a borrow, copies its first `len` cells into a `Slots` value. -/
 abbrev Ty.view (t : Ty) (n : Nat) : Ty := .slots t n
 
 /-- Tuples as nested pairs ending in `Unit`, so that `tup [a, b] = pair a (pair b unit)`. A

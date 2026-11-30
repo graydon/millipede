@@ -9,17 +9,16 @@ meta import Millipede.Target.M68k.Isa
 # Tests of the 68020 encoder and decoder
 
 `sample` holds every form of the subset with pseudo-random operands, and every addressing mode,
-operation, condition and size. The checks below decode each encoding back and check the bytes of
-a few encodings taken from GNU `as`. `listing` feeds the cross-check
-`scripts/m68k-encode-check.sh`: for every instruction of `sample` it prints the bytes `bytes`
-emits, the assembly text that GNU `as -mcpu=68020` should assemble to those bytes, and whether
-`llvm-mc -triple=m68k` parses that text, which it does for the register, indirect,
-displacement and immediate forms but not for indexed or absolute operands, `movea`, `addq`,
-`swap`, `extb`, `tst`, the branches and most immediate forms. It also leaves out `divu.l`,
-which `llvm-mc` 19 encodes with `d0` as the remainder register instead of the quotient register,
-so that the bytes it emits are those of `divul.l` and write the remainder to `d0`. A branch operand is written as an
-offset from the branch's own address. The last argument of `listing` seeds an encoder bug, and
-the script's `--selftest` requires each to be caught.
+operation, condition and size. The checks below decode each encoding back and check the bytes of a
+few encodings taken from GNU `as`. `listing` feeds the cross-check `scripts/m68k-encode-check.sh`:
+for every instruction of `sample` it prints the bytes `bytes` emits, the assembly text that GNU
+`as -mcpu=68020` should assemble to those bytes, and whether `llvm-mc -triple=m68k` parses that
+text, which it does for the register, indirect, displacement and immediate forms but not for indexed
+or absolute operands, `movea`, `addq`, `swap`, `extb`, `tst`, the branches and most immediate forms.
+It also leaves out `divu.l`, which `llvm-mc` 19 encodes with `d0` as the remainder register instead
+of the quotient register, so that the bytes it emits are those of `divul.l` and write the remainder
+to `d0`. A branch operand is written as an offset from the branch's own address. The last argument
+of `listing` seeds an encoder bug, and the script's `--selftest` requires each to be caught.
 -/
 
 namespace Millipede.M68k.Tests

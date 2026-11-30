@@ -65,7 +65,7 @@ mp def capInit : UInt64 := 0
 mp program capP (root : UInt64) init capInit step capStep invariant fun c => c ≤ 3
 
 example : capP.Safe := capP.safe
-example : ∀ oracle n, capP.invariant (capP.run oracle n).1 := capP.inv
+example : ∀ oracle n, capP.invariant (capP.run oracle n).root := capP.inv
 
 /-- A bound that `grind` does not see without the lemma below. -/
 def Small (c : UInt64) : Prop := c.toNat * c.toNat ≤ 9

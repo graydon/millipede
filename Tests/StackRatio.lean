@@ -9,9 +9,9 @@ meta import Tests.Top
 # The stack bounds against the stack a run uses
 
 Two theorems bound the machine's stack. `compile_sound` bounds it by the source bound
-`p.stackBytes t.frameModel`, and `compile_stack_tight` by the stack size that the image asks for. This
-suite holds the second close to the stack that a run of the image that `compile` writes uses, on
-the target's machine model, for x64 and arm64 Linux. Tests/Top.lean checks that runs stay within
+`p.stackBytes t.frameModel`, and `compile_stack_tight` by the stack size that the image asks for.
+This suite holds the second close to the stack that a run of the image that `compile` writes uses,
+on the target's machine model, for x64 and arm64 Linux. Tests/Top.lean checks that runs stay within
 the bounds, so together the suites pin the image's stack size between the stack used and
 `stackFactor` times it. It also checks the frame slots that the source bound charges.
 -/
@@ -45,7 +45,8 @@ def oneWord {varTypes : List Ty} : Exp [] varTypes .u64 := .let_ w7 (.atom (.var
 /-- The most that a stack bound may exceed the deepest stack of a run, as a factor. -/
 def stackFactor : Nat := 3
 
-/-- The deepest stack of a run of `p` compiled for `t` with options `o`, under the oracle `oracle`. -/
+/-- The deepest stack of a run of `p` compiled for `t` with options `o`, under the oracle `oracle`.
+-/
 def depthWith (o : Compile.Options) (t : Target) (p : Program) (oracle : Oracle := oracle0) : Option Nat := do
   let b ← (compileWith o p t).toOption
   let s₀ ← t.fmt.load b.data.toList
@@ -59,13 +60,13 @@ def imageOk (t : Target) (p : Program) (oracle : Oracle := oracle0) : Bool :=
   | some n, some d => 0 < d && n ≤ stackFactor * d
   | _, _ => false
 
-/-- The programs checked, each with an oracle under which its run reaches its deepest call: those
-of Tests/Top.lean and `pooltally`, which calls the pool's functions, under `oracle0`, and `revchunks`,
-which calls a helper loop through a slice of a buffer in its root only after a read delivers
-bytes, under `Tests.Top.ωabc`. -/
+/-- The programs checked, each with an oracle under which its run reaches its deepest call: those of
+Tests/Top.lean and `pooltally`, which calls the pool's functions, under `oracle0`, and `revchunks`,
+which calls a helper loop through a slice of a buffer in its root only after a read delivers bytes,
+under `Tests.Top.abcOracle`. -/
 def programs : List (Program × Oracle) :=
   (Tests.Top.programs.map (·.2) ++ [Examples.PoolTally.prog]).map (·, oracle0) ++
-    [(Examples.revProg, Tests.Top.ωabc)]
+    [(Examples.revProg, Tests.Top.abcOracle)]
 
 #guard programs.all fun (p, oracle) => imageOk x64Linux p oracle
 #guard programs.all fun (p, oracle) => imageOk arm64Linux p oracle

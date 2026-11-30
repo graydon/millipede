@@ -99,7 +99,7 @@ def helloP : Program := ⟨Ty.unit, helloE.exp, keep.exp⟩
 theorem helloP_events (oracle : Oracle) (n : Nat) :
     helloP.events oracle n = [writeCall.event (oracle.answer [] writeCall), exitEvent 0] := by
   obtain ⟨evs, he, hevs, hx⟩ := helloE.post oracle []
-  have h0 : (helloP.run oracle 0).2 = ((helloE oracle).run World.init).2 := by
+  have h0 : (helloP.run oracle 0).world = ((helloE oracle).run World.init).2 := by
     rw [Program.run, helloP, helloE.exp_denote]
   rw [Program.events_of_init_halts _ _ (by rw [h0]; exact hx) n, h0]
   exact he.trans hevs
@@ -133,10 +133,10 @@ def cntTrace (oracle : Oracle) (n : Nat) : List Event :=
   if n ≤ 3 then greetings oracle n else greetings oracle 3 ++ [exitEvent 0]
 
 /-- What the contracts of `cntInit` and `cntStep` say about a state after `n` steps. -/
-theorem cnt_reach (oracle : Oracle) (n : Nat) (s : cnt.State.carrier × World)
+theorem cnt_reach (oracle : Oracle) (n : Nat) (s : RunState cnt.State)
     (h : cnt.Reach (cnt.initRel oracle) (cnt.stepRel oracle) n s) :
-    (n ≤ 3 → (s.1 : UInt64).toNat = n ∧ s.2 = ⟨greetings oracle n, false⟩) ∧
-      (3 < n → s.2 = ⟨greetings oracle 3 ++ [exitEvent 0], true⟩) := by
+    (n ≤ 3 → (s.root : UInt64).toNat = n ∧ s.world = ⟨greetings oracle n, false⟩) ∧
+      (3 < n → s.world = ⟨greetings oracle 3 ++ [exitEvent 0], true⟩) := by
   induction h with
   | init r evs e hi => obtain ⟨rfl, rfl, rfl⟩ := hi; simp [greetings, cntInit]
   | step n r r' h evs e _ hE ih =>
@@ -217,8 +217,8 @@ def byteWrites (oracle : Oracle) (h : List Event) (a : Vector UInt8 4) : Nat →
       [(byteCall a[k]!).event (oracle.answer (h ++ byteWrites oracle h a k) (byteCall a[k]!))]
 
 /-- The automatic attempt proves the contract with the invariant "the events so far are the
-contract's events at the number of iterations done": `byteWrites oracle history a 4` with `4`, the loop's
-bound, replaced by `done.length`. -/
+contract's events at the number of iterations done": `byteWrites oracle history a 4` with `4`, the
+loop's bound, replaced by `done.length`. -/
 mp def putEach (a : Arr UInt8 4) ensures events = byteWrites oracle history a 4 ∧ exited = false
     : Unit := do
   for i in 0...<4 do
@@ -287,8 +287,8 @@ mp def helloWrongBytes
   let _x := sysExit 0
   ()
 
-/-- The contract of `helloSwapped`, with the events in the wrong order, is false: under `oracle0` the
-function writes and then exits. -/
+/-- The contract of `helloSwapped`, with the events in the wrong order, is false: under `oracle0`
+the function writes and then exits. -/
 theorem helloSwapped_refuted : ¬ helloSwapped.SpecGoal := fun h => by
   obtain ⟨evs, he, hevs, -⟩ := Spec.runE_of_triple
     (fun _ h evs e => evs = [exitEvent 0, writeCall.event (oracle0.answer h writeCall)] ∧ e = true)

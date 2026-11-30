@@ -33,7 +33,7 @@ program the modules make together read backwards, under a numbering whose covere
 and that program is well formed. -/
 theorem Mod.foldCheck_spec {l : Compile.Lowered} {Q : Lin.Prog} {origOf : String → String}
     (h : Mod.foldCheck l Q origOf = true) :
-    ∃ ρ cov, Lin.Renum Q (Lin.linearizeTab l.tab l.memBytes) ρ cov ∧
+    ∃ renumbering cov, Lin.Renum Q (Lin.linearizeTab l.tab l.memBytes) renumbering cov ∧
       (∀ j, cov j = true → j < Q.funs.length) ∧ Q.Wf := by
   simp only [Mod.foldCheck, Bool.and_eq_true] at h
   exact ⟨_, _, Lin.Renum.of_check h.1,
@@ -46,9 +46,9 @@ each private copy to the function it copies and covers only functions that exist
 theorem compileModular_spec {o : Compile.Options} {modOf : String → String} {top : String}
     {extras : FnTable} {p : Program} {t : Target} {b : ByteArray}
     (h : compileModular o modOf top extras p t = .ok b) :
-    ∃ T srcs Q ρ cov outs bs fp q, Tgt.of? t o = some T ∧ q.Sim t.costModel t.frameModel p ∧
+    ∃ T srcs Q renumbering cov outs bs fp q, Tgt.of? t o = some T ∧ q.Sim t.costModel t.frameModel p ∧
       Compile.checks q = true ∧ Flat.lower q = .ok fp ∧
-      Lin.Renum Q (Lin.linearize fp q.memBytes) ρ cov ∧ (∀ j, cov j = true → j < Q.funs.length) ∧
+      Lin.Renum Q (Lin.linearize fp q.memBytes) renumbering cov ∧ (∀ j, cov j = true → j < Q.funs.length) ∧
       Q.Wf ∧ srcs.getLast?.any (·.top.isSome) = true ∧ Mod.compileAll T o srcs = .ok outs ∧
       Mod.link T outs = .ok bs ∧ Q = (Mod.combined srcs).1 ∧ b = ⟨bs.toArray⟩ := by
   unfold compileModular at h
@@ -79,8 +79,8 @@ theorem compileModular_spec {o : Compile.Options} {modOf : String → String} {t
       · by_cases hlast : srcs'.getLast?.any (·.top.isSome) = true
         · simp only [hck, hlast, ↓reduceIte, pure, Except.pure, Except.ok.injEq] at hd
           subst hd
-          obtain ⟨ρ, cov, hR, hin, hQ⟩ := Mod.foldCheck_spec hck
-          exact ⟨T, srcs', _, ρ, cov, outs, bs, fp, _, rfl, hsim, hm, hfp, hR, hin, hQ, hlast, ho,
+          obtain ⟨renumbering, cov, hR, hin, hQ⟩ := Mod.foldCheck_spec hck
+          exact ⟨T, srcs', _, renumbering, cov, outs, bs, fp, _, rfl, hsim, hm, hfp, hR, hin, hQ, hlast, ho,
             hb, rfl, rfl⟩
         · simp [hck, hlast, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hd
       · simp [hck, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hd
@@ -265,7 +265,7 @@ end Mod
 options, every assignment of functions to modules and every set of further functions. -/
 theorem compileModular_sound : Mod.compileModular_sound.Statement := by
   intro o modOf top extras p b hc hs
-  obtain ⟨T, srcs, Q, ρ, cov, outs, bs, fp, q, hT, hq, hm, hl, hR, hin, hQ, hlast, hca, hlk, rfl,
+  obtain ⟨T, srcs, Q, renumbering, cov, outs, bs, fp, q, hT, hq, hm, hl, hR, hin, hQ, hlast, hca, hlk, rfl,
     rfl⟩ := compileModular_spec hc
   obtain rfl : T = x64Tgt o := by simpa [Tgt.of?] using hT.symm
   obtain ⟨s, hs', ht⟩ := (Option.any_eq_true _ _).1 hlast

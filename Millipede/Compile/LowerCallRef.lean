@@ -30,8 +30,8 @@ namespace Millipede.Flat
 
 /-! ## Environments that agree outside one variable -/
 
-theorem _root_.Millipede.Place.get_eqExcept {varTypes : List Ty} {k : Nat} {π : List Sel} {t : Ty} (q : Place varTypes t)
-    (hr : q.root ≠ k) (hq : q.IdxAvoids k ⟨true, π⟩) {env env' : Env varTypes} (he : EqExcept k env env') :
+theorem _root_.Millipede.Place.get_eqExcept {varTypes : List Ty} {k : Nat} {path : List Sel} {t : Ty} (q : Place varTypes t)
+    (hr : q.root ≠ k) (hq : q.IdxAvoids k ⟨true, path⟩) {env env' : Env varTypes} (he : EqExcept k env env') :
     q.get env = q.get env' := by
   induction q with
   | var m => exact he m hr
@@ -49,8 +49,8 @@ theorem _root_.Millipede.Place.get_eqExcept {varTypes : List Ty} {k : Nat} {π :
 
 /-- The obligations of a place survive a change of another variable, or of its own root when the
 place has no `Slots` cell, because its obligations are then index bounds only. -/
-theorem _root_.Millipede.Place.ok_eqExcept {varTypes : List Ty} {k : Nat} {π : List Sel} {t : Ty} (q : Place varTypes t)
-    (hr : q.root ≠ k ∨ q.noSlot = true) (hq : q.IdxAvoids k ⟨true, π⟩) {env env' : Env varTypes}
+theorem _root_.Millipede.Place.ok_eqExcept {varTypes : List Ty} {k : Nat} {path : List Sel} {t : Ty} (q : Place varTypes t)
+    (hr : q.root ≠ k ∨ q.noSlot = true) (hq : q.IdxAvoids k ⟨true, path⟩) {env env' : Env varTypes}
     (he : EqExcept k env env') (hok : q.ok env) : q.ok env' := by
   induction q with
   | var m => trivial
@@ -437,8 +437,8 @@ theorem arg_disj' (hl : Lay bp n varTypes locs S W) (henv : MEnvRel h bp env loc
 
 /-- The address of a place does not change when another variable does, or its own root along a
 path its index atoms avoid. -/
-theorem _root_.Millipede.Place.placeA_eqExcept {k : Nat} {π : List Sel} {t : Ty} (q : Place varTypes t)
-    (hq : q.IdxAvoids k ⟨true, π⟩) {env' : Env varTypes} (he : EqExcept k env env') :
+theorem _root_.Millipede.Place.placeA_eqExcept {k : Nat} {path : List Sel} {t : Ty} (q : Place varTypes t)
+    (hq : q.IdxAvoids k ⟨true, path⟩) {env' : Env varTypes} (he : EqExcept k env env') :
     placeA q S env = placeA q S env' := by
   induction q with
   | var m => rfl
@@ -452,8 +452,8 @@ theorem _root_.Millipede.Place.placeA_eqExcept {k : Nat} {π : List Sel} {t : Ty
 
 /-- The argument's knowledge does not change when another variable does, or its own root along a
 path its index atoms avoid. -/
-theorem _root_.Millipede.Place.argSI_eqExcept {k : Nat} {π : List Sel} {t : Ty} (p : Place varTypes t)
-    (hq : p.IdxAvoids k ⟨true, π⟩) {env' : Env varTypes} (he : EqExcept k env env') :
+theorem _root_.Millipede.Place.argSI_eqExcept {k : Nat} {path : List Sel} {t : Ty} (p : Place varTypes t)
+    (hq : p.IdxAvoids k ⟨true, path⟩) {env' : Env varTypes} (he : EqExcept k env env') :
     p.argSI S env = p.argSI S env' := by
   cases p with
   | range q lo len =>
@@ -1635,8 +1635,8 @@ theorem _root_.Millipede.RArgs.compAt_of {varTypes : List Ty} {S : List SI} {env
 
 /-! ## The sequential write-backs -/
 
-theorem _root_.Millipede.Place.backOk_eqExcept {varTypes : List Ty} {k : Nat} {π : List Sel} {t : Ty}
-    (q : Place varTypes t) (hq : q.IdxAvoids k ⟨true, π⟩) {env env' : Env varTypes} (he : EqExcept k env env')
+theorem _root_.Millipede.Place.backOk_eqExcept {varTypes : List Ty} {k : Nat} {path : List Sel} {t : Ty}
+    (q : Place varTypes t) (hq : q.IdxAvoids k ⟨true, path⟩) {env env' : Env varTypes} (he : EqExcept k env env')
     (v : t.carrier) (h : q.backOk env v) : q.backOk env' v := by
   cases q with
   | range q lo len => intro j hj; rw [← len.denote_eqExcept hq.2.2 he] at hj; exact h j hj
@@ -2126,9 +2126,9 @@ local macro "omega_callee" : tactic =>
   `(tactic| first | omega | (simp only [FrameShape.refCallee] at *; omega))
 
 /-- The case of a reference call. The owned arguments are passed by copy or as words and the
-references as one or two addresses or as words, by the callee's convention. The callee runs in its region at the watermark,
-updating the `&mut` argument places and handing them back in place, and the continuation then runs
-with the result at the watermark. -/
+references as one or two addresses or as words, by the callee's convention. The callee runs in its
+region at the watermark, updating the `&mut` argument places and handing them back in place, and the
+continuation then runs with the result at the watermark. -/
 theorem msound_callRef {varTypes ps os : List Ty} {r u : Ty} (name : String) (req : Env ps → Prop)
     (body : Exp [] ps (.pair r (.tup os))) (args : RArgs varTypes ps os) (k : Exp [] (r :: varTypes) u)
     (hm : args.memOk = true) (hmo : args.mutOk [] = true) (hvw : args.viewsOk body = true)

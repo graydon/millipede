@@ -30,9 +30,9 @@ namespace Millipede.Tests.OpenLin
 
 open Millipede Millipede.Comp.X64
 
-def κt : CostModel := ⟨1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, .std⟩
-def ωt : Oracle := ⟨fun h _ => ⟨UInt64.ofNat h.length + 5, []⟩⟩
-def φt : FrameModel := ⟨fun w => 8 * w + 16, fun h => by omega⟩
+def testCostModel : CostModel := ⟨1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, .std⟩
+def testOracle : Oracle := ⟨fun h _ => ⟨UInt64.ofNat h.length + 5, []⟩⟩
+def testFrameModel : FrameModel := ⟨fun w => 8 * w + 16, fun h => by omega⟩
 def Dt : UInt64 := 0x1000
 
 def inc : Lin.Fn := ⟨"inc", 3, [.tick .prim, Lin.Instr.ext "put" false 2 [.word (.slot 0)], .base 1,
@@ -55,11 +55,11 @@ def runToRet (P : Lin.Prog) (step : Lin.State → Option Lin.State) : Nat → Li
 /-- The import that is function `g` of `P`: its Lin call's outcome and ticks, with stack `st`. -/
 def linImp (P : Lin.Prog) (g st : Nat) (extra : Nat := 0) : Imp where
   mean oracle _ vs h w :=
-    match runToRet P (Lin.step κt Dt P oracle) 200 (linEntry g (Flat.Frame.ofList vs) h w) with
+    match runToRet P (Lin.step testCostModel Dt P oracle) 200 (linEntry g (Flat.Frame.ofList vs) h w) with
     | some t => ⟨((P.funs[t.fn]?).map fun fn => fn.ret.map (·.eval t.frame)).getD [], t.mem, t.world⟩
     | none => ⟨[], h, w⟩
   cost oracle _ vs h w :=
-    ((runToRet P (Lin.step κt Dt P oracle) 200 (linEntry g (Flat.Frame.ofList vs) h w)).map (·.clock)).getD 0
+    ((runToRet P (Lin.step testCostModel Dt P oracle) 200 (linEntry g (Flat.Frame.ofList vs) h w)).map (·.clock)).getD 0
       + extra
   stack := st
 
@@ -68,10 +68,10 @@ def obs (s : Lin.State) : Nat × Nat × List UInt64 × Nat × List UInt8 × List
   (s.fn, s.pc, (List.range 4).map s.frame, s.stack.length,
     (List.range 4).map fun i => s.mem (Dt + UInt64.ofNat i), s.world.events, s.clock)
 
-def closedEnd : Option Lin.State := runToRet prog (Lin.step κt Dt prog ωt) 500 prog.init
-def openEnd (I : List Imp) : Option Lin.State := runToRet prog (ostep κt Dt prog I ωt) 500 prog.init
+def closedEnd : Option Lin.State := runToRet prog (Lin.step testCostModel Dt prog testOracle) 500 prog.init
+def openEnd (I : List Imp) : Option Lin.State := runToRet prog (ostep testCostModel Dt prog I testOracle) 500 prog.init
 
-def need (g : Nat) : Nat := (Lin.needs φt prog.funs).getD g 0
+def need (g : Nat) : Nat := (Lin.needs testFrameModel prog.funs).getD g 0
 def imps1 : List Imp := [linImp prog 0 (need 0)]
 def imps2 : List Imp := [linImp prog 0 (need 0), linImp prog 1 (need 1)]
 
@@ -87,7 +87,7 @@ def imps2 : List Imp := [linImp prog 0 (need 0), linImp prog 1 (need 1)]
 /-- The import map in which only `two`, function 1, is an import, as in a program where a module's
 import does not come first. -/
 def impsTwo (extra : Nat := 0) : ImpMap := fun g => if g = 1 then some (linImp prog 1 (need 1) extra) else none
-def openEndM (I : ImpMap) : Option Lin.State := runToRet prog (ostep κt Dt prog I ωt) 500 prog.init
+def openEndM (I : ImpMap) : Option Lin.State := runToRet prog (ostep testCostModel Dt prog I testOracle) 500 prog.init
 
 -- An import that is not among the first functions: the open run ends where the closed run does.
 #guard (closedEnd.map obs) == (openEndM (impsTwo)).map obs
@@ -101,18 +101,18 @@ def maxOver (step : Lin.State → Option Lin.State) (d : Lin.State → Nat) : Na
   | 0, s => d s
   | n + 1, s => max (d s) (((step s).map (maxOver step d n)).getD 0)
 
-def closedMax : Nat := maxOver (Lin.step κt Dt prog ωt) (·.depth φt prog) 60 prog.init
-def openMax (I : List Imp) : Nat := maxOver (ostep κt Dt prog I ωt) (odepth φt prog I) 60 prog.init
+def closedMax : Nat := maxOver (Lin.step testCostModel Dt prog testOracle) (·.depth testFrameModel prog) 60 prog.init
+def openMax (I : List Imp) : Nat := maxOver (ostep testCostModel Dt prog I testOracle) (odepth testFrameModel prog I) 60 prog.init
 
 -- With the imports' stacks set to their Lin bounds, the open bounds are the whole program's.
-#guard needsOpen φt imps1 prog == Lin.needs φt prog.funs
-#guard needsOpen φt imps2 prog == Lin.needs φt prog.funs
+#guard needsOpen testFrameModel imps1 prog == Lin.needs testFrameModel prog.funs
+#guard needsOpen testFrameModel imps2 prog == Lin.needs testFrameModel prog.funs
 -- Both runs reach the bound of `top` and stay within it.
-#guard closedMax == (needsOpen φt imps2 prog).getD 2 0
-#guard openMax imps1 == (needsOpen φt imps1 prog).getD 2 0
-#guard openMax imps2 == (needsOpen φt imps2 prog).getD 2 0
+#guard closedMax == (needsOpen testFrameModel imps2 prog).getD 2 0
+#guard openMax imps1 == (needsOpen testFrameModel imps1 prog).getD 2 0
+#guard openMax imps2 == (needsOpen testFrameModel imps2 prog).getD 2 0
 -- A seeded bug: `inc` declared one byte short makes the closed run exceed the open bound.
-#guard closedMax > (needsOpen φt [linImp prog 0 (need 0 - 1)] prog).getD 2 0
+#guard closedMax > (needsOpen testFrameModel [linImp prog 0 (need 0 - 1)] prog).getD 2 0
 
 /-- The stack that `Export.imp` counts for a contract that declares `n` bytes: `n` rounded up to
 whole words, one word at least. -/
@@ -123,14 +123,14 @@ def impStack (n : Nat) : Nat := 8 * ((n - 1) / 8 + 1)
 compiled export, and with `extra` bytes more on each, which a correct count leaves at 0. -/
 def asExports (extra : Nat := 0) : List Imp :=
   [linImp prog 0 (impStack (need 0) + extra),
-    linImp prog 1 (impStack ((needsOpen φt [linImp prog 0 (impStack (need 0) + extra)] prog).getD 1 0) +
+    linImp prog 1 (impStack ((needsOpen testFrameModel [linImp prog 0 (impStack (need 0) + extra)] prog).getD 1 0) +
       extra)]
 
 -- A contract's stack counts the callee's return address once, as the callee's frame does, so
 -- `top`'s open bound is the program's, as `SnocLink.openBound_le` states.
-#guard (needsOpen φt (asExports) prog).getD 2 0 == need 2
+#guard (needsOpen testFrameModel (asExports) prog).getD 2 0 == need 2
 -- A seeded bug: counting the return address again on top of each declared stack makes the bound
 -- larger than the program's.
-#guard (needsOpen φt (asExports 8) prog).getD 2 0 != need 2
+#guard (needsOpen testFrameModel (asExports 8) prog).getD 2 0 != need 2
 
 end Millipede.Tests.OpenLin

@@ -222,8 +222,9 @@ value takes this many frame slots. -/
 def _root_.Millipede.Ty.slotN (t : Ty) : Nat := (t.size + 7) / 8
 
 /-- The type can be slot-resident: its shape is flat, its size is one byte or one to `SLOT_CAP`
-whole words, and its word count is at most `Shape.words` of its shape. Chunk `j` of its bytes is bytes `8j` to
-`8j + 7`, moved by a `w64` access, or the single byte of a one-byte type, moved by a `w8` access. -/
+whole words, and its word count is at most `Shape.words` of its shape. Chunk `j` of its bytes is
+bytes `8j` to `8j + 7`, moved by a `w64` access, or the single byte of a one-byte type, moved by a
+`w8` access. -/
 def _root_.Millipede.Ty.slotTy (t : Ty) : Bool :=
   t.data.shape.flat &&
     (t.size == 1 || (t.size % 8 == 0 && decide (0 < t.size) && decide (t.size ≤ 8 * SLOT_CAP))) &&
@@ -844,9 +845,9 @@ abbrev fillMin : Nat := 64
 /-- The code of a constructor that fills an array of `n` elements of `s` bytes with a literal `B`,
 written at `d` by a loop, or `none` when the constructor is not such a fill. The element size
 divides 8, the elements are `s` bytes apart and fill the whole value, which is at least `fillMin`
-bytes and below `2^64`. The loop stores the word of `8 / s` elements `k = n s / 8` times, each iteration paying
-`w = 8 / s` elements' words, the bytes after the last full word are stored one word or byte at a
-time, and the constructor's tick pays the rest of its charge `W`. -/
+bytes and below `2^64`. The loop stores the word of `8 / s` elements `k = n s / 8` times, each
+iteration paying `w = 8 / s` elements' words, the bytes after the last full word are stored one word
+or byte at a time, and the constructor's tick pays the rest of its charge `W`. -/
 def fillCode? {varTypes ps : List Ty} {t : Ty} (c : Ctor ps t) (args : Args varTypes ps) (d W : Nat) :
     Option Stmt :=
   match args with
@@ -1105,7 +1106,8 @@ theorem Tl.hb_up (tm : Tl) : tm.up.hb = tm.hb.up := by
   | split f0 cs => cases cs <;> rfl
   | _ => rfl
 
-/-- The operands of the `n` frame slots from `k`, with which a callee returns its result as words. -/
+/-- The operands of the `n` frame slots from `k`, with which a callee returns its result as words.
+-/
 def retSlots (k n : Nat) : List Operand := (List.range n).map fun j => .slot (k + j)
 
 /-- The in-place components that a tail mode expects of a callee with reference parameters `args`
@@ -1341,9 +1343,10 @@ def _root_.Millipede.Args.endVars {varTypes : List Ty} : {ps : List Ty} → Args
 
 /-- The exact hand-back condition for view variable `i`, followed by the in-place components `xs`.
 It strengthens `Exp.HBv` so that the view's occupancy is handed back unchanged, given the term's
-obligations. The view is written only by assignments through its cells, whose obligation is that
-the cell is full, or by passing it on whole to a callee that meets the exact condition for that
-parameter, and no other `put`, `take`, borrow, reference argument or extern slice is rooted at it. -/
+obligations. The view is written only by assignments through its cells, whose obligation is that the
+cell is full, or by passing it on whole to a callee that meets the exact condition for that
+parameter, and no other `put`, `take`, borrow, reference argument or extern slice is rooted at it.
+-/
 def _root_.Millipede.Exp.HBx : {varTypes : List Ty} → {t : Ty} → Exp [] varTypes t → Nat → List Nat → Bool
   | _, _, .let_ _ e₂, i, xs => e₂.HBx (i + 1) (xs.map (· + 1))
   | _, _, .ite _ e₁ e₂, i, xs => e₁.HBx i xs && e₂.HBx i xs
@@ -1698,8 +1701,8 @@ def _root_.Millipede.Exp.accSlot {varTypes : List Ty} {s t u : Ty} (c : Exp [] (
     (body : Exp [] (.usize :: s :: varTypes) t) (k : Exp [] (s :: varTypes) u) : Bool :=
   s.slotTy && c.noAddr 1 && body.noAddr 1 && k.noAddr 0
 
-/-- The accumulator's location: the `w` frame slots from `FR + slotsIn locs`, with its reserved bytes
-at `n`, or memory at `n`. -/
+/-- The accumulator's location: the `w` frame slots from `FR + slotsIn locs`, with its reserved
+bytes at `n`, or memory at `n`. -/
 def accLoc (b : Bool) (locs : List Loc) (n w : Nat) : Loc :=
   if b then .slot n (FR + slotsIn locs) w else .own n
 
@@ -1788,7 +1791,8 @@ def flagTl {varTypes : List Ty} (c : Exp [] varTypes .bool) (T : Nat) : Tl :=
 theorem flagTl_hb {varTypes : List Ty} (c : Exp [] varTypes .bool) (T : Nat) : (flagTl c T).hb = .copy := by
   unfold flagTl; split <;> rfl
 
-/-- After the condition, load the flag into `RX` from frame slot `T` or from its byte at `a + 16`. -/
+/-- After the condition, load the flag into `RX` from frame slot `T` or from its byte at `a + 16`.
+-/
 def flagLoad (tmc : Tl) (a : Nat) : Stmt :=
   match tmc with
   | .word k => .mov RX (.slot k)
@@ -1948,7 +1952,8 @@ def _root_.Millipede.Exp.memNeed : {varTypes : List Ty} → {t : Ty} → Exp [] 
 result goes, and how much memory its activation needs. This is data, which the call site computes
 once and which every form of the lowering reads. -/
 structure CalleeFrame where
-  /-- where each parameter lives: in a frame slot from `FR`, or at an offset in the callee's region -/
+  /-- where each parameter lives: in a frame slot from `FR`, or at an offset in the callee's region
+  -/
   paramLocs : List Loc
   /-- the bytes of the parameters that live in memory, at the start of the callee's region; the
   result follows them -/

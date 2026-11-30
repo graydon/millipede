@@ -771,10 +771,10 @@ theorem select_lower_sound (costModel : CostModel) (hl : A.isa.Laws) (hlow : Fla
     fun n t h => select_stack hS hI oracle hQ costModel hns' n t h⟩
 
 /-- A bound on the machine instructions of each reactor step. Take a program that is lowered,
-linearized with its data region, refined by `P'` and selected, and whose selected
-code passes the budget check `budgetOk counts costModel P' N`. From any `Init` state and for every
-oracle of `S'.Q`, there are monotone machine times `marks k` with `marks 0 = 0`, at which the machine's
-trace is the source trace after reactor step `k`, and at most `p.stepSteps oracle costModel k` machine
+linearized with its data region, refined by `P'` and selected, and whose selected code passes the
+budget check `budgetOk counts costModel P' N`. From any `Init` state and for every oracle of `S'.Q`,
+there are monotone machine times `marks k` with `marks 0 = 0`, at which the machine's trace is the
+source trace after reactor step `k`, and at most `p.stepSteps oracle costModel k` machine
 instructions run between `marks k` and `marks (k + 1)`, which are the steps the source semantics
 takes in that reactor step and so at most its static bound `p.stepCost k oracle costModel`. -/
 theorem select_lower_cost {costModel : CostModel} (hlow : Flat.lower p = .ok fp) (hH : Flat.MemHyp p)

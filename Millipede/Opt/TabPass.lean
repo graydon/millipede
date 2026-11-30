@@ -14,14 +14,14 @@ body taken from a memo, which `Memo.build` fills with each function of the table
 is the rewritten term, and the table of the rewritten program is the table with each body
 rewritten, so the program stays in its table.
 
-A program in a closed table of distinct names is a `TabProg`. Its step bounds and stack bound are computed
-with each callee visited once, which is what the resource guard of `Pass.apply` compares.
+A program in a closed table of distinct names is a `TabProg`. Its step bounds and stack bound are
+computed with each callee visited once, which is what the resource guard of `Pass.apply` compares.
 
 ## Theorem map
 
 `Sweep.bu_eq` says that `Sweep.top` computes `Exp.bu` with each callee's body taken from the memo,
-and `Sweep.inT_bu` and `Sweep.closed_mapDefs` that the rewritten program stays in the rewritten table.
-`foldPass_run` gives `fold` as three sweeps.
+and `Sweep.inT_bu` and `Sweep.closed_mapDefs` that the rewritten program stays in the rewritten
+table. `foldPass_run` gives `fold` as three sweeps.
 -/
 
 namespace Millipede.Opt
@@ -166,21 +166,21 @@ end Sweep
 
 /-! ## Programs in a table -/
 
-/-- A program in a closed table of distinct names. This is a mix: `q` and `T` are data and the
-other fields proofs. -/
+/-- A program in a closed table of distinct names. This is a mix: `prog` and `table` are data and
+the other fields proofs. -/
 structure TabProg where
   /-- the program -/
-  q : Program
+  prog : Program
   /-- the table of its functions -/
-  T : FnTable
+  table : FnTable
   /-- the table's names are distinct -/
-  distinct : T.Distinct
+  distinct : table.Distinct
   /-- every call site in the table names a function of the table -/
-  closed : T.Closed
+  closed : table.Closed
   /-- `init`'s call sites name functions of the table -/
-  hi : q.init.InT T
+  initInT : prog.init.InT table
   /-- `step`'s call sites name functions of the table -/
-  hs : q.step.InT T
+  stepInT : prog.step.InT table
 
 /-- The step bounds of `init` and `step` and the stack bound, which the resource guard
 compares. -/
@@ -189,32 +189,32 @@ def _root_.Millipede.Program.bounds (costModel : CostModel) (frameModel : FrameM
 
 namespace TabProg
 
-theorem coh (tp : TabProg) : tp.q.Coh tp.T :=
-  ⟨FnTable.coh_of_closed tp.closed, Exp.coh_of_inT tp.hi, Exp.coh_of_inT tp.hs⟩
+theorem coh (tp : TabProg) : tp.prog.Coh tp.table :=
+  ⟨FnTable.coh_of_closed tp.closed, Exp.coh_of_inT tp.initInT, Exp.coh_of_inT tp.stepInT⟩
 
 /-- The bounds of the program, with each callee visited once. -/
 def bounds (costModel : CostModel) (frameModel : FrameModel) (tp : TabProg) :
-    {b : Nat × Nat × Nat // b = tp.q.bounds costModel frameModel} :=
-  ⟨(FM.run (tp.q.init.costT costModel tp.T .copy), FM.run (tp.q.step.costT costModel tp.T tp.q.stepHb),
-    tp.q.stackBytesT tp.T frameModel), by
+    {b : Nat × Nat × Nat // b = tp.prog.bounds costModel frameModel} :=
+  ⟨(FM.run (tp.prog.init.costT costModel tp.table .copy), FM.run (tp.prog.step.costT costModel tp.table tp.prog.stepHb),
+    tp.prog.stackBytesT tp.table frameModel), by
     simp only [Program.bounds,
-      FM.run_eq (Exp.costT_spec costModel tp.T tp.coh.1 _ _ tp.coh.2.1),
-      FM.run_eq (Exp.costT_spec costModel tp.T tp.coh.1 _ _ tp.coh.2.2),
+      FM.run_eq (Exp.costT_spec costModel tp.table tp.coh.1 _ _ tp.coh.2.1),
+      FM.run_eq (Exp.costT_spec costModel tp.table tp.coh.1 _ _ tp.coh.2.2),
       Program.stackBytesT_eq tp.coh frameModel]⟩
 
 /-- The program rewritten by one sweep, in the rewritten table. -/
 def sweep (S : Sweep) (tp : TabProg) :
-    {tp' : TabProg // tp'.q = { tp.q with init := tp.q.init.bu S.R, step := tp.q.step.bu S.R }} :=
+    {tp' : TabProg // tp'.prog = { tp.prog with init := tp.prog.init.bu S.R, step := tp.prog.step.bu S.R }} :=
   let M := Memo.build tp.closed (S.maker tp.closed)
-  let i := S.top M.look M.look_sound tp.q.init tp.hi
-  let s := S.top M.look M.look_sound tp.q.step tp.hs
+  let i := S.top M.look M.look_sound tp.prog.init tp.initInT
+  let s := S.top M.look M.look_sound tp.prog.step tp.stepInT
   let T' := S.table tp.distinct M
-  ⟨{ q := { tp.q with init := i.1.1, step := s.1.1 }
-     T := T'.1
+  ⟨{ prog := { tp.prog with init := i.1.1, step := s.1.1 }
+     table := T'.1
      distinct := by rw [T'.2, FnTable.distinct_mapDefs]; exact tp.distinct
      closed := by rw [T'.2]; exact S.closed_mapDefs tp.closed
-     hi := by rw [T'.2]; simp only [i.2.1]; exact S.inT_bu tp.hi
-     hs := by rw [T'.2]; simp only [s.2.1]; exact S.inT_bu tp.hs }, by
+     initInT := by rw [T'.2]; simp only [i.2.1]; exact S.inT_bu tp.initInT
+     stepInT := by rw [T'.2]; simp only [s.2.1]; exact S.inT_bu tp.stepInT }, by
     simp only [i.2.1, s.2.1]⟩
 
 end TabProg
@@ -254,7 +254,7 @@ namespace TabProg
 
 /-- The program rewritten by a list of sweeps, in the rewritten table. -/
 def sweeps : (l : List Sweep) → (tp : TabProg) →
-    {tp' : TabProg // tp'.q = { tp.q with init := Sweep.runs l tp.q.init, step := Sweep.runs l tp.q.step }}
+    {tp' : TabProg // tp'.prog = { tp.prog with init := Sweep.runs l tp.prog.init, step := Sweep.runs l tp.prog.step }}
   | [], tp => ⟨tp, rfl⟩
   | S :: l, tp =>
     let a := tp.sweep S

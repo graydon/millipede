@@ -143,12 +143,12 @@ theorem encodeAll_length : ∀ {is : List Instr} {code : List UInt8},
     obtain ⟨-, rfl⟩ := isa_encode he
     rw [List.length_append, bytes_length, encodeAll_length hes, List.length_cons]; omega
 
-theorem resolveAt_ops {ρ : Asm.Ref → Option UInt64} :
-    ∀ (is : List Instr) (a : UInt64), Asm.resolveAt arch ρ a (ops is) = some is :=
+theorem resolveAt_ops {refAddr : Asm.Ref → Option UInt64} :
+    ∀ (is : List Instr) (a : UInt64), Asm.resolveAt arch refAddr a (ops is) = some is :=
   Sel.resolveAt_map (A := arch) (op := .op) fun _ _ => rfl
 
-theorem resolveAt_ops_inv {ρ : Asm.Ref → Option UInt64} {is ins : List Instr} {a : UInt64}
-    (h : Asm.resolveAt arch ρ a (ops is) = some ins) : ins = is := by
+theorem resolveAt_ops_inv {refAddr : Asm.Ref → Option UInt64} {is ins : List Instr} {a : UInt64}
+    (h : Asm.resolveAt arch refAddr a (ops is) = some ins) : ins = is := by
   rw [resolveAt_ops] at h; exact (Option.some.inj h).symm
 
 theorem seqSize_ops : ∀ (L : List Instr), Asm.seqSize arch (ops L) = 4 * L.length
@@ -158,16 +158,16 @@ theorem seqSize_ops : ∀ (L : List Instr), Asm.seqSize arch (ops L) = 4 * L.len
     rw [seqSize_ops L]; omega
 
 /-- A block that starts with plain instructions resolves to them, then the rest. -/
-theorem resolveAt_ops_append {ρ : Asm.Ref → Option UInt64} {L : List Instr} {rest : List SI}
-    {p : UInt64} {is : List Instr} (h : Asm.resolveAt arch ρ p (ops L ++ rest) = some is) :
-    ∃ is', is = L ++ is' ∧ Asm.resolveAt arch ρ (p + UInt64.ofNat (4 * L.length)) rest = some is' := by
+theorem resolveAt_ops_append {refAddr : Asm.Ref → Option UInt64} {L : List Instr} {rest : List SI}
+    {p : UInt64} {is : List Instr} (h : Asm.resolveAt arch refAddr p (ops L ++ rest) = some is) :
+    ∃ is', is = L ++ is' ∧ Asm.resolveAt arch refAddr (p + UInt64.ofNat (4 * L.length)) rest = some is' := by
   obtain ⟨i₁, i₂, rfl, h₁, h₂⟩ := Sel.resolveAt_append _ _ _ _ h
   obtain rfl := resolveAt_ops_inv h₁
   refine ⟨i₂, rfl, ?_⟩
   rwa [seqSize_ops i₁] at h₂
 
-theorem resolveAt_single {ρ : Asm.Ref → Option UInt64} {x : SI} {p : UInt64} {is : List Instr}
-    (h : Asm.resolveAt arch ρ p [x] = some is) : ∃ i, is = [i] ∧ arch.resolve ρ p x = some i := by
+theorem resolveAt_single {refAddr : Asm.Ref → Option UInt64} {x : SI} {p : UInt64} {is : List Instr}
+    (h : Asm.resolveAt arch refAddr p [x] = some is) : ∃ i, is = [i] ∧ arch.resolve refAddr p x = some i := by
   obtain ⟨i, is', h₁, h₂, rfl⟩ := Asm.resolveAt_cons_inv h
   cases h₂; exact ⟨i, rfl, h₁⟩
 
@@ -694,12 +694,12 @@ def SymReach (q : UInt64) (imm : BitVec 21) (lo : BitVec 12) (D : UInt64) : Prop
   (q &&& ~~~(0xFFF : UInt64)) + (sext imm <<< 12) + lo.toNat.toUInt64 = D
 
 /-- `symAddr` resolves to an `adrp` and an `add :lo12:` that compute the symbol's address. -/
-theorem resolve_symAddr {ρ : Asm.Ref → Option UInt64} {d : Reg} {sym : String}
+theorem resolve_symAddr {refAddr : Asm.Ref → Option UInt64} {d : Reg} {sym : String}
     {rest : List SI} {q : UInt64} {is : List Instr}
-    (h : Asm.resolveAt arch ρ q (symAddr d sym ++ rest) = some is) :
-    ∃ D imm lo is', ρ (.sym sym) = some D ∧ SymReach q imm lo D ∧
+    (h : Asm.resolveAt arch refAddr q (symAddr d sym ++ rest) = some is) :
+    ∃ D imm lo is', refAddr (.sym sym) = some D ∧ SymReach q imm lo D ∧
       is = .adr true d imm :: lo12I d lo :: is' ∧
-      Asm.resolveAt arch ρ (q + UInt64.ofNat 8) rest = some is' := by
+      Asm.resolveAt arch refAddr (q + UInt64.ofNat 8) rest = some is' := by
   obtain ⟨i₁, is₂, h₁, h₂, rfl⟩ := Asm.resolveAt_cons_inv h
   obtain ⟨i₂, is', h₃, h₄, rfl⟩ := Asm.resolveAt_cons_inv h₂
   obtain ⟨D, imm, hD, rfl, hreach⟩ := resolve_adrp h₁
@@ -747,9 +747,9 @@ theorem exec_strA {trap : State → Option State} {t : State} {k : Nat} {sz : Si
 
 /-- A block `xs`, `symAddr r ds`, `ys` resolves to `xs`, two straight-line instructions and `ys`,
 and running the two instructions after `xs` leaves the symbol's address in `r`. -/
-theorem ops_run_sym {ρ : Asm.Ref → Option UInt64} {p Dd : UInt64} {ds : String} {r : Reg}
-    {xs ys is : List Instr} (hr : DstOk r) (hD : ρ (.sym ds) = some Dd)
-    (h : Asm.resolveAt arch ρ p (xs.map Asm.WSI.op ++ symAddr r ds ++ ys.map Asm.WSI.op) = some is) :
+theorem ops_run_sym {refAddr : Asm.Ref → Option UInt64} {p Dd : UInt64} {ds : String} {r : Reg}
+    {xs ys is : List Instr} (hr : DstOk r) (hD : refAddr (.sym ds) = some Dd)
+    (h : Asm.resolveAt arch refAddr p (xs.map Asm.WSI.op ++ symAddr r ds ++ ys.map Asm.WSI.op) = some is) :
     ∃ pre, is = xs ++ pre ++ ys ∧ pre.length = 2 ∧
       (∀ i ∈ pre, plain i = true ∧ ∀ q ∈ i.writes, q = r) ∧
       ∀ (cx : List UInt8) (t : State), Asm.encodeAll isa xs = some cx →

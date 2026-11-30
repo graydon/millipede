@@ -8,17 +8,17 @@ public import Millipede.Core.Safe
 /-!
 # Static costs with calls charged by summaries
 
-`Exp.costSum costModel C σ hb e` is the static cost `Exp.cost costModel C hb e`, except that a call whose site name
-`n` has a summary `σ n = some b` is charged `b ps` for its callee's body, where `ps` is the list
-of the callee's parameter types, which carries its size arguments. Computing `costSum` stops at
-such a call and never unfolds the callee's term, so a caller's bound can charge each callee the
-bound its contract exports without reading the callee's body. A call that `σ` leaves out is
+`Exp.costSum costModel C σ hb e` is the static cost `Exp.cost costModel C hb e`, except that a call
+whose site name `n` has a summary `σ n = some b` is charged `b ps` for its callee's body, where `ps`
+is the list of the callee's parameter types, which carries its size arguments. Computing `costSum`
+stops at such a call and never unfolds the callee's term, so a caller's bound can charge each callee
+the bound its contract exports without reading the callee's body. A call that `σ` leaves out is
 charged the `costSum` of its body, and a call by name is charged its callee's bound in `C`.
 
-`Exp.SumWithin oracle S costModel C σ e` says that every call that `σ` summarises takes at most its summary, from
-arguments that meet the callee's precondition, and `Exp.exec_steps_le_costSum` then bounds every
-run of `e` that meets its obligations by `e.costSum costModel C σ`. A callee's `CostWithin` contract gives
-the condition at its call sites.
+`Exp.SumWithin oracle S costModel C σ e` says that every call that `σ` summarises takes at most its
+summary, from arguments that meet the callee's precondition, and `Exp.exec_steps_le_costSum` then
+bounds every run of `e` that meets its obligations by `e.costSum costModel C σ`. A callee's
+`CostWithin` contract gives the condition at its call sites.
 
 ## Theorem map
 
@@ -31,13 +31,14 @@ and `SumWithin` depend on the summary of one name.
 
 namespace Millipede
 
-variable {fnSigs : List FSig} {S : FEnv fnSigs} {C : CostEnv fnSigs}
+variable {fnSigs : List FSig} {calleeSems : FEnv fnSigs} {calleeCosts : CostEnv fnSigs}
 
 /-- A summary of callees' costs: for a site name, the charge of a call as a function of the
 callee's parameter types, or `none` to charge the call its body. -/
 abbrev CostSummary := String → Option (List Ty → Nat)
 
-/-- The charge of a call of `name` with parameter types `ps`, or `d` when `summary` leaves it out. -/
+/-- The charge of a call of `name` with parameter types `ps`, or `d` when `summary` leaves it out.
+-/
 def CostSummary.charge (summary : CostSummary) (name : String) (ps : List Ty) (d : Nat) : Nat :=
   match summary name with
   | some b => b ps
@@ -55,49 +56,50 @@ def CostSummary.at (base : String → String) (n : String) (c : Nat) : CostSumma
 @[simp] theorem CostSummary.charge_none (m : String) (ps : List Ty) (d : Nat) :
     CostSummary.charge (fun _ => none) m ps d = d := rfl
 
-/-- The static cost of a term, with the calls that `summary` summarises charged as `summary` says. -/
-def Exp.costSum (costModel : CostModel) (C : CostEnv fnSigs) (summary : CostSummary) :
+/-- The static cost of a term, with the calls that `summary` summarises charged as `summary` says.
+-/
+def Exp.costSum (costModel : CostModel) (calleeCosts : CostEnv fnSigs) (summary : CostSummary) :
     {varTypes : List Ty} → {t : Ty} → Hb → Exp fnSigs varTypes t → Nat
   | _, _, hb, .atom (t := t) _ => costModel.atom + hb.atomW t * costModel.word
-  | _, _, hb, .let_ e₁ e₂ => costModel.let_ + e₁.costSum costModel C summary .copy + e₂.costSum costModel C summary hb.up
-  | _, _, hb, .ite _ e₁ e₂ => costModel.ite + max (e₁.costSum costModel C summary hb) (e₂.costSum costModel C summary hb)
+  | _, _, hb, .let_ e₁ e₂ => costModel.let_ + e₁.costSum costModel calleeCosts summary .copy + e₂.costSum costModel calleeCosts summary hb.up
+  | _, _, hb, .ite _ e₁ e₂ => costModel.ite + max (e₁.costSum costModel calleeCosts summary hb) (e₂.costSum costModel calleeCosts summary hb)
   | _, _, _, .prim p _ => p.cost costModel
   | _, _, _, .callB (ps := ps) (r := r) name body _ =>
-    costModel.call + (ctxWords ps + r.words) * costModel.word + summary.charge name ps (body.costSum costModel C summary .copy)
+    costModel.call + (ctxWords ps + r.words) * costModel.word + summary.charge name ps (body.costSum costModel calleeCosts summary .copy)
   | _, _, _, .ok (ε := ε) (α := α) _ => costModel.ctor + (Ty.result ε α).words * costModel.word
   | _, _, _, .err (ε := ε) (α := α) _ => costModel.ctor + (Ty.result ε α).words * costModel.word
   | _, _, hb, .match_ (ε := ε) (α := α) _ eE eO =>
-    costModel.match_ + (Ty.result ε α).words * costModel.word + max (eE.costSum costModel C summary hb.up) (eO.costSum costModel C summary hb.up)
+    costModel.match_ + (Ty.result ε α).words * costModel.word + max (eE.costSum costModel calleeCosts summary hb.up) (eO.costSum costModel calleeCosts summary hb.up)
   | _, _, _, .ext _ args => costModel.ext + args.cost costModel
-  | _, _, hb, .extMut _ args k => costModel.ext + args.cost costModel + k.costSum costModel C summary hb.up
+  | _, _, hb, .extMut _ args k => costModel.ext + args.cost costModel + k.costSum costModel calleeCosts summary hb.up
   | _, _, hb, .mk (ps := ps) (t := t) _ _ => costModel.ctor + hb.mkW ps t * costModel.word
   | _, _, _, .read (t := t) p => costModel.mem + p.depth * costModel.place + t.words * costModel.word
   | _, _, hb, .assign (t := t) p _ k =>
-    costModel.mem + p.depth * costModel.place + t.words * costModel.word + k.costSum costModel C summary hb
+    costModel.mem + p.depth * costModel.place + t.words * costModel.word + k.costSum costModel calleeCosts summary hb
   | _, _, hb, .case (t := t) _ _ eP eQ =>
-    costModel.match_ + t.words * costModel.word + max (eP.costSum costModel C summary hb.up) (eQ.costSum costModel C summary hb.up)
+    costModel.match_ + t.words * costModel.word + max (eP.costSum costModel calleeCosts summary hb.up) (eQ.costSum costModel calleeCosts summary hb.up)
   | _, _, hb, .put (t := t) p _ _ k =>
-    costModel.mem + (p.depth + 1) * costModel.place + t.words * costModel.word + k.costSum costModel C summary hb
+    costModel.mem + (p.depth + 1) * costModel.place + t.words * costModel.word + k.costSum costModel calleeCosts summary hb
   | _, _, hb, .take (t := t) (dflt := _) p _ k =>
-    costModel.mem + (p.depth + 1) * costModel.place + t.words * costModel.word + k.costSum costModel C summary hb.up
+    costModel.mem + (p.depth + 1) * costModel.place + t.words * costModel.word + k.costSum costModel calleeCosts summary hb.up
   | _, _, hb, .borrowShr p body k =>
-    costModel.ref + p.depth * costModel.place + body.costSum costModel C summary .copy + k.costSum costModel C summary hb.up
+    costModel.ref + p.depth * costModel.place + body.costSum costModel calleeCosts summary .copy + k.costSum costModel calleeCosts summary hb.up
   | _, _, hb, .borrowMut p body k =>
-    costModel.ref + p.depth * costModel.place + body.costSum costModel C summary .split + k.costSum costModel C summary hb.up
+    costModel.ref + p.depth * costModel.place + body.costSum costModel calleeCosts summary .split + k.costSum costModel calleeCosts summary hb.up
   | _, _, hb, .callRefB (ps := ps) (os := os) name _ body args k =>
-    costModel.call + args.cost costModel + summary.charge name ps (body.costSum costModel C summary (Hb.of !os.isEmpty)) +
-      k.costSum costModel C summary hb.up
-  | _, _, _, .call (ps := ps) (r := r) m _ => costModel.call + (ctxWords ps + r.words) * costModel.word + C.get m
-  | _, _, hb, .callRef m args k => costModel.call + args.cost costModel + C.get m + k.costSum costModel C summary hb.up
+    costModel.call + args.cost costModel + summary.charge name ps (body.costSum costModel calleeCosts summary (Hb.of !os.isEmpty)) +
+      k.costSum costModel calleeCosts summary hb.up
+  | _, _, _, .call (ps := ps) (r := r) m _ => costModel.call + (ctxWords ps + r.words) * costModel.word + calleeCosts.get m
+  | _, _, hb, .callRef m args k => costModel.call + args.cost costModel + calleeCosts.get m + k.costSum costModel calleeCosts summary hb.up
   | _, _, _, .guard g => costModel.mem + g.depth * costModel.place
   | _, _, hb, .loop (ts := ts) (s := s) n _ _ c body k =>
     costModel.loop + s.words * costModel.word +
-      n * (costModel.iter + s.words * costModel.word + c.costSum costModel C summary .copy + body.costSum costModel C summary (Hb.of !ts.isEmpty)) +
-      k.costSum costModel C summary hb.up
+      n * (costModel.iter + s.words * costModel.word + c.costSum costModel calleeCosts summary .copy + body.costSum costModel calleeCosts summary (Hb.of !ts.isEmpty)) +
+      k.costSum costModel calleeCosts summary hb.up
 
 /-- With nothing summarised, `costSum` is the static cost. -/
 theorem Exp.costSum_none (costModel : CostModel) {varTypes : List Ty} {t : Ty} (hb : Hb) (e : Exp fnSigs varTypes t) :
-    e.costSum costModel C (fun _ => none) hb = e.cost costModel C hb := by
+    e.costSum costModel calleeCosts (fun _ => none) hb = e.cost costModel calleeCosts hb := by
   induction e generalizing hb <;> simp_all [Exp.costSum, Exp.cost]
 
 /-- Whether a call whose site has `base` equal to `n` occurs in a term or in the body of a call it
@@ -122,13 +124,13 @@ def Exp.mentions (base : String → String) (n : String) : {varTypes : List Ty} 
 /-- A term that makes no call of `n` costs its static cost under the summary of `n`. -/
 theorem Exp.costSum_at_of_mentions (costModel : CostModel) (base : String → String) (n : String) (c : Nat)
     {varTypes : List Ty} {t : Ty} (hb : Hb) (e : Exp fnSigs varTypes t) (h : e.mentions base n = false) :
-    e.costSum costModel C (.at base n c) hb = e.cost costModel C hb := by
+    e.costSum costModel calleeCosts (.at base n c) hb = e.cost costModel calleeCosts hb := by
   induction e generalizing hb <;> simp_all [Exp.mentions, Exp.costSum, Exp.cost]
 
 /-- `costSum` grows with the charge of the calls of `n`. -/
 theorem Exp.costSum_at_mono (costModel : CostModel) (base : String → String) (n : String) {c c' : Nat}
     (h : c ≤ c') {varTypes : List Ty} {t : Ty} (hb : Hb) (e : Exp fnSigs varTypes t) :
-    e.costSum costModel C (.at base n c) hb ≤ e.costSum costModel C (.at base n c') hb := by
+    e.costSum costModel calleeCosts (.at base n c) hb ≤ e.costSum costModel calleeCosts (.at base n c') hb := by
   induction e generalizing hb with
   | @loop _ ts s _ m cs init cd body k ihc ihb ihk =>
     simp only [Exp.costSum]
@@ -161,7 +163,7 @@ def Exp.occ (base : String → String) (n : String) : {varTypes : List Ty} → {
 that a run can make. -/
 theorem Exp.costSum_at_add (costModel : CostModel) (base : String → String) (n : String) (c δ : Nat)
     {varTypes : List Ty} {t : Ty} (hb : Hb) (e : Exp fnSigs varTypes t) :
-    e.costSum costModel C (.at base n (c + δ)) hb ≤ e.costSum costModel C (.at base n c) hb + e.occ base n * δ := by
+    e.costSum costModel calleeCosts (.at base n (c + δ)) hb ≤ e.costSum costModel calleeCosts (.at base n c) hb + e.occ base n * δ := by
   induction e generalizing hb with
   | @loop _ ts s _ m cs init cc body k ihc ihb ihk =>
     simp only [Exp.costSum, Exp.occ]
@@ -194,35 +196,35 @@ theorem Exp.costSum_at_add (costModel : CostModel) (base : String → String) (n
 
 /-- Every call that `summary` summarises takes at most its summary, from arguments that meet the
 callee's precondition. -/
-def Exp.SumWithin (oracle : Oracle) (S : FEnv fnSigs) (costModel : CostModel) (C : CostEnv fnSigs) (summary : CostSummary) :
+def Exp.SumWithin (oracle : Oracle) (calleeSems : FEnv fnSigs) (costModel : CostModel) (calleeCosts : CostEnv fnSigs) (summary : CostSummary) :
     {varTypes : List Ty} → {t : Ty} → Exp fnSigs varTypes t → Prop
-  | _, _, .let_ e₁ e₂ => e₁.SumWithin oracle S costModel C summary ∧ e₂.SumWithin oracle S costModel C summary
-  | _, _, .ite _ e₁ e₂ => e₁.SumWithin oracle S costModel C summary ∧ e₂.SumWithin oracle S costModel C summary
+  | _, _, .let_ e₁ e₂ => e₁.SumWithin oracle calleeSems costModel calleeCosts summary ∧ e₂.SumWithin oracle calleeSems costModel calleeCosts summary
+  | _, _, .ite _ e₁ e₂ => e₁.SumWithin oracle calleeSems costModel calleeCosts summary ∧ e₂.SumWithin oracle calleeSems costModel calleeCosts summary
   | _, _, .callB (ps := ps) name body _ =>
     match summary name with
-    | some b => ∀ env w, (body.exec oracle S costModel C .copy env w).steps ≤ b ps
-    | none => body.SumWithin oracle S costModel C summary
-  | _, _, .match_ _ eE eO => eE.SumWithin oracle S costModel C summary ∧ eO.SumWithin oracle S costModel C summary
-  | _, _, .extMut _ _ k => k.SumWithin oracle S costModel C summary
-  | _, _, .assign _ _ k => k.SumWithin oracle S costModel C summary
-  | _, _, .case _ _ eP eQ => eP.SumWithin oracle S costModel C summary ∧ eQ.SumWithin oracle S costModel C summary
-  | _, _, .put _ _ _ k => k.SumWithin oracle S costModel C summary
-  | _, _, .take (dflt := _) _ _ k => k.SumWithin oracle S costModel C summary
-  | _, _, .borrowShr _ body k => body.SumWithin oracle S costModel C summary ∧ k.SumWithin oracle S costModel C summary
-  | _, _, .borrowMut _ body k => body.SumWithin oracle S costModel C summary ∧ k.SumWithin oracle S costModel C summary
+    | some b => ∀ env w, (body.exec oracle calleeSems costModel calleeCosts .copy env w).steps ≤ b ps
+    | none => body.SumWithin oracle calleeSems costModel calleeCosts summary
+  | _, _, .match_ _ eE eO => eE.SumWithin oracle calleeSems costModel calleeCosts summary ∧ eO.SumWithin oracle calleeSems costModel calleeCosts summary
+  | _, _, .extMut _ _ k => k.SumWithin oracle calleeSems costModel calleeCosts summary
+  | _, _, .assign _ _ k => k.SumWithin oracle calleeSems costModel calleeCosts summary
+  | _, _, .case _ _ eP eQ => eP.SumWithin oracle calleeSems costModel calleeCosts summary ∧ eQ.SumWithin oracle calleeSems costModel calleeCosts summary
+  | _, _, .put _ _ _ k => k.SumWithin oracle calleeSems costModel calleeCosts summary
+  | _, _, .take (dflt := _) _ _ k => k.SumWithin oracle calleeSems costModel calleeCosts summary
+  | _, _, .borrowShr _ body k => body.SumWithin oracle calleeSems costModel calleeCosts summary ∧ k.SumWithin oracle calleeSems costModel calleeCosts summary
+  | _, _, .borrowMut _ body k => body.SumWithin oracle calleeSems costModel calleeCosts summary ∧ k.SumWithin oracle calleeSems costModel calleeCosts summary
   | _, _, .callRefB (ps := ps) (os := os) name req body _ k =>
     (match summary name with
-      | some b => ∀ env w, req env → (body.exec oracle S costModel C (Hb.of !os.isEmpty) env w).steps ≤ b ps
-      | none => body.SumWithin oracle S costModel C summary) ∧ k.SumWithin oracle S costModel C summary
-  | _, _, .callRef _ _ k => k.SumWithin oracle S costModel C summary
-  | _, _, .loop _ _ _ cd body k => cd.SumWithin oracle S costModel C summary ∧ body.SumWithin oracle S costModel C summary ∧ k.SumWithin oracle S costModel C summary
+      | some b => ∀ env w, req env → (body.exec oracle calleeSems costModel calleeCosts (Hb.of !os.isEmpty) env w).steps ≤ b ps
+      | none => body.SumWithin oracle calleeSems costModel calleeCosts summary) ∧ k.SumWithin oracle calleeSems costModel calleeCosts summary
+  | _, _, .callRef _ _ k => k.SumWithin oracle calleeSems costModel calleeCosts summary
+  | _, _, .loop _ _ _ cd body k => cd.SumWithin oracle calleeSems costModel calleeCosts summary ∧ body.SumWithin oracle calleeSems costModel calleeCosts summary ∧ k.SumWithin oracle calleeSems costModel calleeCosts summary
   | _, _, _ => True
 
 /-- A term that makes no call of `n` meets `SumWithin` for the summary of `n`, whatever its
 charge. -/
-theorem Exp.sumWithin_at_of_mentions (oracle : Oracle) (S : FEnv fnSigs) (costModel : CostModel) (C : CostEnv fnSigs) (base : String → String)
+theorem Exp.sumWithin_at_of_mentions (oracle : Oracle) (calleeSems : FEnv fnSigs) (costModel : CostModel) (calleeCosts : CostEnv fnSigs) (base : String → String)
     (n : String) (c : Nat) {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) (h : e.mentions base n = false) :
-    e.SumWithin oracle S costModel C (.at base n c) := by
+    e.SumWithin oracle calleeSems costModel calleeCosts (.at base n c) := by
   induction e <;> simp_all [Exp.mentions, Exp.SumWithin, CostSummary.at]
 
 /-- The steps of a loop whose iterations meet their obligations, each iteration bounded by the
@@ -259,13 +261,13 @@ theorem loopExec_steps_safe {σ : Type} (costModel : CostModel)
       have := ih _ _ _ hrest
       simp only [Nat.succ_mul]; omega
 
-/-- A run that meets its obligations takes at most `costSum`, when every call that `summary` summarises
-takes at most its summary. The proof is by induction on the term, as for `Exp.exec_sound`, and a
-loop is bounded by `loopExec_steps_safe`. -/
+/-- A run that meets its obligations takes at most `costSum`, when every call that `summary`
+summarises takes at most its summary. The proof is by induction on the term, as for
+`Exp.exec_sound`, and a loop is bounded by `loopExec_steps_safe`. -/
 theorem Exp.exec_steps_le_costSum (oracle : Oracle) (costModel : CostModel) (summary : CostSummary)
-    {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) (hcw : e.SumWithin oracle S costModel C summary) :
-    ∀ (hb : Hb) (env : Env varTypes) (w : World), e.safe oracle S env w →
-      (e.exec oracle S costModel C hb env w).steps ≤ e.costSum costModel C summary hb := by
+    {varTypes : List Ty} {t : Ty} (e : Exp fnSigs varTypes t) (hcw : e.SumWithin oracle calleeSems costModel calleeCosts summary) :
+    ∀ (hb : Hb) (env : Env varTypes) (w : World), e.safe oracle calleeSems env w →
+      (e.exec oracle calleeSems costModel calleeCosts hb env w).steps ≤ e.costSum costModel calleeCosts summary hb := by
   induction e with
   | let_ e₁ e₂ ih₁ ih₂ =>
     intro hb env w hs
@@ -356,23 +358,23 @@ theorem Exp.exec_steps_le_costSum (oracle : Oracle) (costModel : CostModel) (sum
     simp only [Exp.SumWithin, Exp.safe] at hcw hs
     simp only [Exp.exec, Exp.costSum]
     have hl := loopExec_steps_safe { costModel with iter := costModel.iter + s.words * costModel.word }
-      (fun i st w => cd.exec oracle S costModel C .copy (.cons i (.cons st.1 (cs.set env st.2))) w)
-      (fun i st w => body.exec oracle S costModel C (Hb.of !ts.isEmpty) (.cons i (.cons st.1 (cs.set env st.2))) w)
-      (fun i st w => cd.denote oracle S (.cons i (.cons st.1 (cs.set env st.2))) w)
-      (fun i st w => body.denote oracle S (.cons i (.cons st.1 (cs.set env st.2))) w)
-      (fun i st w => cd.safe oracle S (.cons i (.cons st.1 (cs.set env st.2))) w)
-      (fun i st w => body.safe oracle S (.cons i (.cons st.1 (cs.set env st.2))) w)
-      (cd.costSum costModel C summary .copy) (body.costSum costModel C summary (Hb.of !ts.isEmpty))
+      (fun i st w => cd.exec oracle calleeSems costModel calleeCosts .copy (.cons i (.cons st.1 (cs.set env st.2))) w)
+      (fun i st w => body.exec oracle calleeSems costModel calleeCosts (Hb.of !ts.isEmpty) (.cons i (.cons st.1 (cs.set env st.2))) w)
+      (fun i st w => cd.denote oracle calleeSems (.cons i (.cons st.1 (cs.set env st.2))) w)
+      (fun i st w => body.denote oracle calleeSems (.cons i (.cons st.1 (cs.set env st.2))) w)
+      (fun i st w => cd.safe oracle calleeSems (.cons i (.cons st.1 (cs.set env st.2))) w)
+      (fun i st w => body.safe oracle calleeSems (.cons i (.cons st.1 (cs.set env st.2))) w)
+      (cd.costSum costModel calleeCosts summary .copy) (body.costSum costModel calleeCosts summary (Hb.of !ts.isEmpty))
       (fun _ _ _ => ⟨Exp.exec_val _ _ _ _ _, Exp.exec_world _ _ _ _ _⟩)
       (fun _ _ _ => ⟨Exp.exec_val _ _ _ _ _, Exp.exec_world _ _ _ _ _⟩)
       (fun _ _ _ h => ihc hcw.1 _ _ _ h) (fun _ _ _ h => ihb hcw.2.1 _ _ _ h) m 0
       (init.denote env, cs.get env) w hs.1
     obtain ⟨hv, hw, -⟩ := loopExec_sound { costModel with iter := costModel.iter + s.words * costModel.word }
-      (fun i st w => cd.exec oracle S costModel C .copy (.cons i (.cons st.1 (cs.set env st.2))) w)
-      (fun i st w => body.exec oracle S costModel C (Hb.of !ts.isEmpty) (.cons i (.cons st.1 (cs.set env st.2))) w)
-      (fun i st w => cd.denote oracle S (.cons i (.cons st.1 (cs.set env st.2))) w)
-      (fun i st w => body.denote oracle S (.cons i (.cons st.1 (cs.set env st.2))) w) (cd.cost costModel C .copy)
-      (body.cost costModel C (Hb.of !ts.isEmpty))
+      (fun i st w => cd.exec oracle calleeSems costModel calleeCosts .copy (.cons i (.cons st.1 (cs.set env st.2))) w)
+      (fun i st w => body.exec oracle calleeSems costModel calleeCosts (Hb.of !ts.isEmpty) (.cons i (.cons st.1 (cs.set env st.2))) w)
+      (fun i st w => cd.denote oracle calleeSems (.cons i (.cons st.1 (cs.set env st.2))) w)
+      (fun i st w => body.denote oracle calleeSems (.cons i (.cons st.1 (cs.set env st.2))) w) (cd.cost costModel calleeCosts .copy)
+      (body.cost costModel calleeCosts (Hb.of !ts.isEmpty))
       (fun _ _ _ => (Exp.exec_sound _ _ _ _ _ _))
       (fun _ _ _ => (Exp.exec_sound _ _ _ _ _ _)) m 0 (init.denote env, cs.get env) w
     simp only at hl hv hw ⊢
