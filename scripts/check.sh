@@ -17,4 +17,5 @@ if grep -rnE "\\bsorry\\b|${axiom_re}|native_decide" --include='*.lean' Milliped
   echo "audit: forbidden sorry/axiom/native_decide found"; exit 1
 fi
 if [ -x scripts/audit.sh ]; then scripts/audit.sh; fi
+echo "== elab selftest =="; timeout 60 scripts/elab --selftest
 echo "== OK =="

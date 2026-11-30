@@ -37,6 +37,11 @@ Toolchain: Lean 4.35.0 (pinned in `lean-toolchain`). No Mathlib; core + Std only
   - `scripts/leanq run CODE`, `search NAME`, `verify FILE THM`, `outline FILE`, `refs FILE LINE
     COL`, `profile FILE LINE` — run a snippet, find a declaration by name, list a theorem's
     axioms, outline a file, find references, time a theorem (`scripts/leanq --help`).
+  - `scripts/elab FILE` resolves each one-line `first | a | b` to its first working alternative,
+    rewrites that line, elaborates the file and prints each error with the goal before it and up to
+    five candidate lemmas, in at most about 120 lines (`scripts/elab --help`).
+  - `scripts/look NAME…` (at most 3 names) prints a declaration's location, signature, nearest
+    neighbours and use sites (`scripts/look --help`).
   Prefer it to inserting `trace_state` and rebuilding. Still finish with `lake build <module>`.
 
 ## Hard rules

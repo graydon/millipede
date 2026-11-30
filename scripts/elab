@@ -1,0 +1,219 @@
+#!/usr/bin/env python3
+"""usage: elab [--no-pick] [--max N] [--lemmas N] FILE | elab --selftest      (output capped at ~120 lines)
+
+elab FILE : elaborate one Lean file and print everything the next attempt needs, in one call.
+
+1. Every one-line `first | t1 | t2 | …` in FILE is resolved: the alternatives are tried at that line
+   (scripts/leanq try), the first that succeeds replaces the `first` line in FILE, and a line
+   `picked L: tK` is printed. When none succeeds the line is left alone.
+2. FILE is elaborated with `lake env lean`. Each error is printed with its message (capped), the
+   proof state before the failing line (from scripts/leanq goal, unless the message already shows
+   one), and candidate lemmas: theorems named after the head functions in that goal, found in the
+   files that define them (scripts/look's search, same exclusions).
+3. A last line says `OK: no errors, N sorry warnings` or `N errors`.
+Options: --no-pick skips step 1; --max N errors shown (default 4); --lemmas N (default 5, at most 5).
+--selftest checks that a seeded error is reported and a seeded `first | rfl | omega` line is resolved.
+"""
+import os, re, subprocess, sys, tempfile
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+
+
+OUT = []
+MAX_LINES, MAX_HYPS, MAX_LEN = 120, 12, 300
+
+
+def emit(text=''):
+    OUT.extend(text.split('\n'))
+
+
+def clip(l):
+    """A line over MAX_LEN characters keeps its head and tail."""
+    return l if len(l) <= MAX_LEN else l[:140] + ' … ' + l[-140:]
+
+
+def trim_goal(goal):
+    """At most MAX_HYPS hypotheses (those named in the target first, then the most recent); long lines clipped."""
+    ls = goal.rstrip('\n').split('\n')
+    ind = min((len(l) - len(l.lstrip()) for l in ls if l.strip()), default=0)  # leanq indents a goal
+    ls = [l[ind:] for l in ls]
+    i = next((k for k, l in enumerate(ls) if l.lstrip().startswith('⊢')), None)
+    if i is None: return '\n'.join(clip(l) for l in ls)
+    blocks = []
+    for l in ls[:i]:
+        if l[:1].isspace() and blocks: blocks[-1].append(l)
+        else: blocks.append([l])
+    target = ls[i:]
+    if len(target) > 25: target = target[:15] + [f'  … {len(target) - 23} target lines elided'] + target[-8:]
+    hyps = [b for b in blocks if ':' in b[0] and not b[0].startswith('case ')]
+    if len(hyps) > MAX_HYPS:
+        ttext = ' '.join(target)
+        def mentioned(b):
+            return any(re.search(r'(?<![\w.])' + re.escape(n) + r'(?![\w.])', ttext) for n in b[0].split(':')[0].split())
+        keep = [b for b in hyps if mentioned(b)][-MAX_HYPS:]
+        for b in reversed(hyps):
+            if len(keep) >= MAX_HYPS: break
+            if not any(b is k for k in keep): keep.append(b)
+        dropped = {id(b) for b in hyps if not any(b is k for k in keep)}
+        pos = next(n for n, b in enumerate(blocks) if b in hyps)
+        blocks = [b for b in blocks if id(b) not in dropped]
+        blocks.insert(pos, [f'  … {len(dropped)} hypotheses elided'])
+    return '\n'.join(clip(l) for b in blocks for l in b) + '\n' + '\n'.join(clip(l) for l in target)
+
+
+def trim_text(body):
+    """Trim every goal inside an error message."""
+    return '\n\n'.join(trim_goal(c) if '⊢' in c else '\n'.join(clip(l) for l in c.split('\n')) for c in body.split('\n\n'))
+
+
+def flush():
+    if len(OUT) > MAX_LINES:
+        n = len(OUT) - (MAX_LINES - 1)
+        del OUT[MAX_LINES - 1:]
+        OUT.append(f'… {n} more lines elided')
+    print('\n'.join(OUT))
+
+
+def leanq(*a, timeout=240):
+    r = subprocess.run([f'{REPO}/scripts/leanq', *a], cwd=REPO, capture_output=True, text=True, timeout=timeout)
+    return r.stdout + r.stderr
+
+
+def split_first(s):
+    """`first | a | b` → [a, b], splitting on top-level `|` only."""
+    body = s.split('first', 1)[1].strip()
+    if not body.startswith('|'): return []
+    alts, depth, cur = [], 0, ''
+    for ch in body[1:]:
+        if ch in '([{⟨': depth += 1
+        if ch in ')]}⟩': depth -= 1
+        if ch == '|' and depth == 0: alts.append(cur.strip()); cur = ''
+        else: cur += ch
+    alts.append(cur.strip())
+    return [a for a in alts if a]
+
+
+def pick(path):
+    lines = open(path).read().split('\n')
+    changed = False
+    for i, l in enumerate(lines):
+        m = re.match(r'^(\s*)(?:·\s*)?first\s*\|', l)
+        if not m or '--' in l: continue
+        alts = split_first(l)
+        if len(alts) < 2: continue
+        out = leanq('try', path, str(i + 1), *alts)
+        blocks = out.split('== try at ')[1:]
+        win = None
+        for k, b in enumerate(blocks):
+            if 'FAILED' not in b and ': error' not in b and 'timed out' not in b:
+                win = k; break
+        if win is None:
+            emit(f'picked {i + 1}: none of {len(alts)} alternatives succeeds alone; line kept'); continue
+        bullet = '· ' if l.strip().startswith('·') else ''
+        lines[i] = m.group(1) + bullet + alts[win]
+        changed = True
+        emit(f'picked {i + 1}: alternative {win + 1}/{len(alts)}: {alts[win]}')
+    if changed: open(path, 'w').write('\n'.join(lines))
+    return changed
+
+
+def heads(goal):
+    """Dotted or capitalised-namespace identifiers in a goal, most frequent first."""
+    ids = re.findall(r'(?<![\w.])([A-Z][\w]*(?:\.[\w]+)+|[a-z][\w]*\.[a-z][\w]*)', goal)
+    seen = []
+    for x in sorted(set(ids), key=lambda x: -ids.count(x)):
+        if x not in seen: seen.append(x)
+    return seen[:6]
+
+
+def lemmas(goal, cap):
+    src = open(f'{REPO}/scripts/look').read()
+    look = {'__name__': 'look_lib', '__file__': f'{REPO}/scripts/look'}
+    exec(compile(src.split("\nargs = sys.argv")[0], 'look', 'exec'), look)
+    out = []
+    for h in heads(goal):
+        hits, last = look['find'](h)
+        if not hits: continue
+        f = hits[0].split(':')[0]
+        L = open(f'{REPO}/{f}').read().split('\n')
+        for k, l in enumerate(L):
+            m = re.match(r'^(?:@\[[^\]]*\]\s*)?(?:(?:private|protected)\s+)?theorem\s+(\S+)', l)
+            if m and re.search(r'(^|[._])' + re.escape(last) + r'(_|$)', m.group(1)):
+                s = ' '.join(x.strip() for x in look['sig'](L, k, 6).split('\n'))
+                out.append(f'   {f}:{k + 1}: {s[:180]}')
+                if len(out) >= cap: return out
+    return out
+
+
+def elaborate(path, mx, cap):
+    r = subprocess.run(['nice', '-n', '10', 'timeout', '900', 'lake', 'env', 'lean', path], cwd=REPO,
+                       capture_output=True, text=True)
+    out = (r.stdout + r.stderr).split('\n')
+    msgs, cur = [], None
+    for l in out:
+        m = re.match(re.escape(path) + r':(\d+):(\d+): (error|warning)(?:\([^)]*\))?: ?(.*)', l) or \
+            re.match(r'\S+\.lean:(\d+):(\d+): (error|warning)(?:\([^)]*\))?: ?(.*)', l)
+        if m:
+            cur = dict(line=int(m.group(1)), col=int(m.group(2)), kind=m.group(3), text=[m.group(4)]); msgs.append(cur)
+        elif cur is not None: cur['text'].append(l)
+    errs = [m for m in msgs if m['kind'] == 'error']
+    sorries = sum(1 for m in msgs if m['kind'] == 'warning' and 'sorry' in m['text'][0])
+    for e in errs[:mx]:
+        body = '\n'.join(e['text']).rstrip()
+        bl = trim_text(body).split('\n')
+        emit(f"\n== error {e['line']}:{e['col']}: " + '\n   '.join(bl[:30]) + (f'\n   … ({len(bl) - 30} more lines)' if len(bl) > 30 else ''))
+        goal = body if '⊢' in body else ''
+        if not goal:
+            g = leanq('goal', path, str(e['line']))
+            gb = g.split(' before:')[1].split(' after:')[0] if ' before:' in g else ''
+            if '⊢' in gb:
+                emit('   goal before line ' + str(e['line']) + ':\n' + trim_goal(gb.strip('\n')))
+                goal = gb
+        if goal:
+            ls = lemmas(goal, cap)
+            if ls: emit('   candidate lemmas:\n' + '\n'.join(ls))
+    if len(errs) > mx: emit(f'\n({len(errs) - mx} more errors not shown)')
+    warns = [m for m in msgs if m['kind'] == 'warning' and 'sorry' not in m['text'][0]]
+    for w in warns[:3]: emit(f"warning {w['line']}: {w['text'][0][:150]}")
+    emit(f"\n{'OK: no errors' if not errs else str(len(errs)) + ' errors'}, {sorries} sorry warnings")
+    return len(errs)
+
+
+def selftest():
+    """A seeded error is reported, and a seeded `first | rfl | omega` line is resolved."""
+    with tempfile.TemporaryDirectory(dir=os.path.join(REPO, '.lake')) as d:  # leanq needs a file inside the project
+        bad = os.path.join(d, 'Bad.lean')
+        open(bad, 'w').write('example : 1 = 2 := by\n  rfl\n')
+        good = os.path.join(d, 'Good.lean')
+        open(good, 'w').write('example (a b : Nat) (h : a < b) : a + 1 ≤ b := by\n  first | rfl | omega\n')
+        ok = True
+        if elaborate(bad, 4, 5) != 1: print('elab selftest: seeded error NOT reported'); ok = False
+        OUT.clear()
+        if not pick(good) or 'omega' not in open(good).read() or 'first' in open(good).read():
+            print('elab selftest: seeded `first | rfl | omega` NOT resolved'); ok = False
+        elif elaborate(good, 4, 5) != 0: print('elab selftest: resolved line does not elaborate'); ok = False
+    if ok: print('elab selftest: ok')
+    return 0 if ok else 1
+
+
+def main():
+    a = sys.argv[1:]
+    if not a or a[0] in ('-h', '--help'): print(__doc__); return 0 if a else 2
+    if a[0] == '--selftest': return selftest()
+    mx, cap, dopick, files = 4, 5, True, []
+    while a:
+        x = a.pop(0)
+        if x == '--no-pick': dopick = False
+        elif x == '--max': mx = int(a.pop(0))
+        elif x == '--lemmas': cap = min(int(a.pop(0)), 5)
+        else: files.append(x)
+    if len(files) != 1: print(__doc__); return 2
+    path = os.path.abspath(files[0])
+    if dopick: pick(path)
+    n = elaborate(path, mx, cap)
+    flush()
+    return 1 if n else 0
+
+
+sys.exit(main())
