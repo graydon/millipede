@@ -142,7 +142,7 @@ slot. No byte below the watermark changes, and the slot holds the address. -/
 theorem slice_ref_runs {Γ : List Ty} {t₀ : Ty} {e₀ : Exp [] Γ t₀} {tm : Tl} {W : List Bool}
     {ρ : List Loc} {S : List SI} {n d bp : Nat} {env : Env Γ} {f : Frame} {h : Heap} {w : World}
     {T : Ty} {N : Nat} {p : Place Γ (.view T N)} {len : Atom Γ .usize} {A : Nat} {Hl : Hole}
-    (H : MHyp ω e₀ tm L W ρ S n d bp env f h w) (hP : SliceAt p len ρ S W n bp env h A Hl)
+    (H : MHypLoose ω e₀ tm L W ρ S n d bp env f h w) (hP : SliceAt p len ρ S W n bp env h A Hl)
     (hL : L.lo ≤ bp ∧ bp + n + 8 ≤ L.hi) (hU : bp + n + 8 ≤ UInt64.size) :
     ∃ f₁ f₂ H₂, Runs κ ω L (placeAddr p ρ) f h f₁ h ∧ f₁ BP = f BP ∧
       Runs κ ω L (refStore p ρ n) f₁ h f₂ H₂ ∧ f₂ BP = f BP ∧

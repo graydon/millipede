@@ -197,61 +197,129 @@ structure SlotHyp {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (tm : Tl) (ρ : List
   rel : FEnvRel f env ρ S
   na : ∀ i, (ρ.getD i default).isSlot = true → e.noAddr i = true ∧ i ∉ tm.vars
 
-/-- The hypotheses under which the lowered code of `e` simulates `exec`: the term conforms to its
-tail mode and obeys restraint, lawfulness, borrows and safety, the frame's layout and the
-destination fit below the watermark and inside the span, and the frame and memory represent the
-environment. This is proof-only evidence: every field is a fact about one point of a run. -/
-structure MHyp (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (tm : Tl) (L : Span)
-    (W : List Bool) (ρ : List Loc) (S : List SI) (n d bp : Nat) (env : Env Γ) (f : Frame)
-    (h : Heap) (w : World) : Prop where
+/-- The hypotheses under which the lowered code of `e` simulates `exec`, at one point of a run in
+the frame `shape`: the term conforms to its tail mode and obeys restraint, lawfulness, borrows and
+safety, the frame's layout and the destination `dest` fit below the watermark `shape.frameBytes`
+and inside the span, and the frame slots and memory represent the environment. This is proof-only
+evidence: every field is a fact about one point of a run. -/
+structure MHyp (oracle : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (tm : Tl) (span : Span)
+    (shape : FrameShape) (dest : Nat) (env : Env Γ) (frame : Frame) (heap : Heap) (world : World) :
+    Prop where
   /-- the term can produce its value in tail mode `tm` -/
   conf : e.Conf tm = true
   /-- the tail mode fits the context: its in-place variables are writable, its word destination free -/
-  tmOk : tm.Ok W ρ
+  tmOk : tm.Ok shape.writable shape.locations
   /-- the term writes only writable variables -/
-  restr : e.Restr W
+  restr : e.Restr shape.writable
   /-- the term's building blocks are lawful -/
   lawful : e.Lawful
   /-- the term obeys the borrow rules -/
   frozen : e.Frozen
   /-- every access of the term avoids every variable's hole -/
-  hole : HoleAv e S
-  /-- the variables' storage obeys the layout invariant below the watermark `n` -/
-  lay : Lay bp n Γ ρ S W
+  hole : HoleAv e shape.slotInfo
+  /-- the variables' storage obeys the layout invariant below the watermark -/
+  lay : Lay shape.frameBase shape.frameBytes Γ shape.locations shape.slotInfo shape.writable
   /-- the destination lies below the watermark -/
-  dn : d + tm.dsz t ≤ n
+  dn : dest + tm.dsz t ≤ shape.frameBytes
   /-- the destination overlaps no variable's storage -/
-  away : Away bp d (tm.dsz t) Γ ρ S
+  away : Away shape.frameBase dest (tm.dsz t) Γ shape.locations shape.slotInfo
   /-- the frame and the memory the term needs above it do not wrap around `2^64` -/
-  size : bp + n + e.memNeed ≤ UInt64.size
+  size : shape.frameBase + shape.frameBytes + e.memNeed ≤ UInt64.size
   /-- slot `BP` holds the frame base -/
-  bpOk : f BP = UInt64.ofNat bp
+  bpOk : frame BP = UInt64.ofNat shape.frameBase
   /-- memory represents the values of the variables that live in memory -/
-  envRel : MEnvRel h bp env ρ S
+  envRel : MEnvRel heap shape.frameBase env shape.locations shape.slotInfo
   /-- the term is safe in this environment and world -/
-  safe : e.safe ω .nil env w
+  safe : e.safe oracle .nil env world
   /-- the program has not halted -/
-  run : w.halted = false
+  run : world.halted = false
   /-- the frame and the memory the term needs above it end inside the span -/
-  room : bp + n + e.memNeed ≤ L.hi
+  room : shape.frameBase + shape.frameBytes + e.memNeed ≤ span.hi
   /-- every slice view is used only through its elements -/
-  vs : VS S (e.VSafe · tm)
+  vs : VS shape.slotInfo (e.VSafe · tm)
   /-- the frame slots represent the slot-resident variables, which the term never addresses -/
-  sl : SlotHyp e tm ρ S env f
+  sl : SlotHyp e tm shape.locations shape.slotInfo env frame
   /-- the frame starts inside the span -/
-  lo : L.lo ≤ bp
+  lo : span.lo ≤ shape.frameBase
   /-- every variable's storage starts at or above the span's start -/
+  above : Above span.lo shape.slotInfo
+
+/-- The fields of `MHyp`, with the frame's five values passed one by one. This is proof-only
+evidence, and a temporary second statement: the files whose proofs still name the frame's values
+one by one build their hypotheses with it, and `MHypLoose.toShape` and `MHyp.toLoose` convert. A
+field of `MHyp` at a frame written in place, as in `⟨ρ, S, W, bp, n⟩`, reads `bp` through the
+record, and `omega` takes such a projection for a new number, so those proofs keep this form until
+they take the frame as one variable. -/
+structure MHypLoose (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (tm : Tl) (L : Span)
+    (W : List Bool) (ρ : List Loc) (S : List SI) (n d bp : Nat) (env : Env Γ) (f : Frame)
+    (h : Heap) (w : World) : Prop where
+  /-- as `MHyp.conf` -/
+  conf : e.Conf tm = true
+  /-- as `MHyp.tmOk` -/
+  tmOk : tm.Ok W ρ
+  /-- as `MHyp.restr` -/
+  restr : e.Restr W
+  /-- as `MHyp.lawful` -/
+  lawful : e.Lawful
+  /-- as `MHyp.frozen` -/
+  frozen : e.Frozen
+  /-- as `MHyp.hole` -/
+  hole : HoleAv e S
+  /-- as `MHyp.lay` -/
+  lay : Lay bp n Γ ρ S W
+  /-- as `MHyp.dn` -/
+  dn : d + tm.dsz t ≤ n
+  /-- as `MHyp.away` -/
+  away : Away bp d (tm.dsz t) Γ ρ S
+  /-- as `MHyp.size` -/
+  size : bp + n + e.memNeed ≤ UInt64.size
+  /-- as `MHyp.bpOk` -/
+  bpOk : f BP = UInt64.ofNat bp
+  /-- as `MHyp.envRel` -/
+  envRel : MEnvRel h bp env ρ S
+  /-- as `MHyp.safe` -/
+  safe : e.safe ω .nil env w
+  /-- as `MHyp.run` -/
+  run : w.halted = false
+  /-- as `MHyp.room` -/
+  room : bp + n + e.memNeed ≤ L.hi
+  /-- as `MHyp.vs` -/
+  vs : VS S (e.VSafe · tm)
+  /-- as `MHyp.sl` -/
+  sl : SlotHyp e tm ρ S env f
+  /-- as `MHyp.lo` -/
+  lo : L.lo ≤ bp
+  /-- as `MHyp.above` -/
   above : Above L.lo S
 
-/-- The refinement property of a term under the memory lowering, in every tail mode it conforms to:
-from any state whose frame and memory satisfy the hypotheses `MHyp`, the lowered code simulates
-`exec`, with every slice view used only through its elements. -/
+/-- The hypotheses with the frame's values passed one by one hold for the frame built from them. -/
+theorem MHypLoose.toShape {ω : Oracle} {Γ : List Ty} {t : Ty} {e : Exp [] Γ t} {tm : Tl} {L : Span}
+    {W : List Bool} {ρ : List Loc} {S : List SI} {n d bp : Nat} {env : Env Γ} {f : Frame}
+    {h : Heap} {w : World} (H : MHypLoose ω e tm L W ρ S n d bp env f h w) :
+    MHyp ω e tm L ⟨ρ, S, W, bp, n⟩ d env f h w :=
+  ⟨H.conf, H.tmOk, H.restr, H.lawful, H.frozen, H.hole, H.lay, H.dn, H.away, H.size, H.bpOk,
+    H.envRel, H.safe, H.run, H.room, H.vs, H.sl, H.lo, H.above⟩
+
+/-- The hypotheses at a frame hold with the frame's values passed one by one. -/
+theorem MHyp.toLoose {oracle : Oracle} {Γ : List Ty} {t : Ty} {e : Exp [] Γ t} {tm : Tl}
+    {span : Span} {shape : FrameShape} {dest : Nat} {env : Env Γ} {frame : Frame} {heap : Heap}
+    {world : World} (H : MHyp oracle e tm span shape dest env frame heap world) :
+    MHypLoose oracle e tm span shape.writable shape.locations shape.slotInfo shape.frameBytes dest
+      shape.frameBase env frame heap world :=
+  ⟨H.conf, H.tmOk, H.restr, H.lawful, H.frozen, H.hole, H.lay, H.dn, H.away, H.size, H.bpOk,
+    H.envRel, H.safe, H.run, H.room, H.vs, H.sl, H.lo, H.above⟩
+
+/-- The refinement property of a term under the memory lowering: in every tail mode it conforms
+to, from any state whose frame and memory satisfy the hypotheses `MHyp` at a frame `shape`, the
+lowered code simulates `exec`, with every slice view used only through its elements. -/
 def MSoundAt (κ : CostModel) (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) : Prop :=
-  ∀ (tm : Tl) (L : Span) (W : List Bool) (ρ : List Loc) (S : List SI) (n d bp : Nat) (env : Env Γ)
-    (k : List Kont) (f : Frame) (h : Heap) (w : World) (c : Nat),
-    MHyp ω e tm L W ρ S n d bp env f h w →
-    MSim κ ω L ⟨lowerM e tm ρ n d, k, f, h, w, c⟩ k (TQ tm bp d ρ S t)
-      (Prot bp n d (tm.dsz t) Γ S W) (e.exec ω .nil κ .nil tm.hb env w) (SProt ρ W)
+  ∀ (tm : Tl) (L : Span) (shape : FrameShape) (d : Nat) (env : Env Γ) (k : List Kont) (f : Frame)
+    (h : Heap) (w : World) (c : Nat),
+    MHyp ω e tm L shape d env f h w →
+    MSim κ ω L ⟨lowerM e tm shape.locations shape.frameBytes d, k, f, h, w, c⟩ k
+      (TQ tm shape.frameBase d shape.locations shape.slotInfo t)
+      (Prot shape.frameBase shape.frameBytes d (tm.dsz t) Γ shape.slotInfo shape.writable)
+      (e.exec ω .nil κ .nil tm.hb env w) (SProt shape.locations shape.writable)
 
 /-- The static facts about a term `k` in the same context as a term `e₀`, which `e₀`'s hypotheses
 pass on to `k` when `k` runs in `e₀`'s place. The term `k` conforms to `e₀`'s tail mode, avoids
@@ -284,28 +352,75 @@ structure ArmOk {Γ : List Ty} {s u : Ty} (e₀ : Exp [] Γ u) (k : Exp [] (s ::
   noAddr : ∀ i, e₀.noAddr i = true → k.noAddr (i + 1) = true := by
     intro i h; simp only [Exp.noAddr, Bool.and_eq_true] at h; simp_all
 
-/-- Use `MSoundAt` on one bundle of hypotheses. -/
+/-- A term's refinement property, used on one bundle of hypotheses at the frame `shape`: from the
+state the hypotheses describe, the term's lowered code simulates `exec`. -/
 theorem MSoundAt.app {κ : CostModel} {ω : Oracle} {Γ : List Ty} {t : Ty} {e : Exp [] Γ t}
+    (ih : MSoundAt κ ω e) {tm : Tl} {L : Span} {shape : FrameShape} {d : Nat} {env : Env Γ}
+    {f : Frame} {h : Heap} {w : World} (H : MHyp ω e tm L shape d env f h w) (k : List Kont)
+    (c : Nat) :
+    MSim κ ω L ⟨lowerM e tm shape.locations shape.frameBytes d, k, f, h, w, c⟩ k
+      (TQ tm shape.frameBase d shape.locations shape.slotInfo t)
+      (Prot shape.frameBase shape.frameBytes d (tm.dsz t) Γ shape.slotInfo shape.writable)
+      (e.exec ω .nil κ .nil tm.hb env w) (SProt shape.locations shape.writable) :=
+  ih _ _ _ _ _ k _ _ _ c H
+
+/-- A term's refinement property, used on hypotheses whose frame values are passed one by one.
+This is a temporary bridge for the proofs that still name the frame's values one by one. -/
+theorem MSoundAt.appLoose {κ : CostModel} {ω : Oracle} {Γ : List Ty} {t : Ty} {e : Exp [] Γ t}
     (ih : MSoundAt κ ω e) {tm : Tl} {L : Span} {W : List Bool} {ρ : List Loc} {S : List SI}
     {n d bp : Nat} {env : Env Γ} {f : Frame} {h : Heap} {w : World}
-    (H : MHyp ω e tm L W ρ S n d bp env f h w) (k : List Kont) (c : Nat) :
+    (H : MHypLoose ω e tm L W ρ S n d bp env f h w) (k : List Kont) (c : Nat) :
     MSim κ ω L ⟨lowerM e tm ρ n d, k, f, h, w, c⟩ k (TQ tm bp d ρ S t)
       (Prot bp n d (tm.dsz t) Γ S W) (e.exec ω .nil κ .nil tm.hb env w) (SProt ρ W) :=
-  ih _ _ _ _ _ _ _ _ _ k _ _ _ c H
+  ih _ _ ⟨ρ, S, W, bp, n⟩ _ _ k _ _ _ c H.toShape
+
+section
+variable {oracle : Oracle} {Γ : List Ty} {t : Ty} {e : Exp [] Γ t} {tm : Tl} {span : Span}
+  {shape : FrameShape} {dest : Nat} {env : Env Γ} {frame : Frame} {heap : Heap} {world : World}
+
+/-- The frame does not wrap around `2^64`. -/
+theorem MHyp.noWrap (H : MHyp oracle e tm span shape dest env frame heap world) :
+    shape.frameBase + shape.frameBytes ≤ UInt64.size := by
+  have := H.size; omega
+
+/-- The frame lies inside the span. -/
+theorem MHyp.inSpan (H : MHyp oracle e tm span shape dest env frame heap world) :
+    span.lo ≤ shape.frameBase ∧ shape.frameBase + shape.frameBytes ≤ span.hi := by
+  have := H.room; have := H.lo; omega
+
+/-- In tail mode `none` the destination holds the whole value and lies below the watermark. -/
+theorem MHyp.dn0 {e : Exp [] Γ t} (H : MHyp oracle e .none span shape dest env frame heap world) :
+    dest + t.size ≤ shape.frameBytes :=
+  H.dn
+
+/-- In tail mode `none` the destination's bytes overlap no variable's storage. -/
+theorem MHyp.away0 {e : Exp [] Γ t} (H : MHyp oracle e .none span shape dest env frame heap world) :
+    Away shape.frameBase dest t.size Γ shape.locations shape.slotInfo :=
+  H.away
+
+/-- The frame lies in memory as the layout invariant says, inside the span and below `2^64`. -/
+theorem MHyp.layout (H : MHyp oracle e tm span shape dest env frame heap world) :
+    FrameLayout span Γ shape :=
+  { lay := H.lay, startInSpan := H.lo, endInSpan := H.inSpan.2, noWrap := H.noWrap,
+    above := H.above }
+
+end
 
 section
 variable {ω : Oracle} {Γ : List Ty} {t : Ty} {e : Exp [] Γ t} {tm : Tl} {L : Span} {W : List Bool}
   {ρ : List Loc} {S : List SI} {n d bp : Nat} {env : Env Γ} {f : Frame} {h : Heap} {w : World}
 
-theorem MHyp.nU (H : MHyp ω e tm L W ρ S n d bp env f h w) : bp + n ≤ UInt64.size := by
+theorem MHypLoose.nU (H : MHypLoose ω e tm L W ρ S n d bp env f h w) : bp + n ≤ UInt64.size := by
   have := H.size; omega
 
-theorem MHyp.nL (H : MHyp ω e tm L W ρ S n d bp env f h w) : L.lo ≤ bp ∧ bp + n ≤ L.hi := by
+theorem MHypLoose.nL (H : MHypLoose ω e tm L W ρ S n d bp env f h w) :
+    L.lo ≤ bp ∧ bp + n ≤ L.hi := by
   have := H.room; have := H.lo; omega
 
-theorem MHyp.dn0 (H : MHyp ω e .none L W ρ S n d bp env f h w) : d + t.size ≤ n := H.dn
+theorem MHypLoose.dn0 (H : MHypLoose ω e .none L W ρ S n d bp env f h w) : d + t.size ≤ n := H.dn
 
-theorem MHyp.away0 (H : MHyp ω e .none L W ρ S n d bp env f h w) : Away bp d t.size Γ ρ S :=
+theorem MHypLoose.away0 (H : MHypLoose ω e .none L W ρ S n d bp env f h w) :
+    Away bp d t.size Γ ρ S :=
   H.away
 
 end

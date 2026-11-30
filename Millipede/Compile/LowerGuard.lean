@@ -228,26 +228,26 @@ theorem result_unit_size : (Ty.result .unit .unit).size = 1 := by decide
 `Result Unit Unit`. -/
 theorem msound_guard {Γ : List Ty} {t : Ty} (p : Place Γ t) (hck : p.checkable = true)
     (hp : (placeCheck p []).isSome = true) : MSoundAt κ ω (.guard (.valid p hck)) := by
-  refine .leaf fun L W ρ S n d bp env k f h w c H => ?_
-  have hdn := H.dn0; have hd := H.away0; have hb := H.nU; have hbL := H.nL
+  refine .leaf fun L shape d env k f h w c H => ?_
+  have hdn := H.dn0; have hd := H.away0; have hb := H.noWrap; have hbL := H.inSpan
   have hS := result_unit_size
-  rw [placeCheck_isSome [] ρ, Option.isSome_iff_exists] at hp
+  rw [placeCheck_isSome [] shape.locations, Option.isSome_iff_exists] at hp
   obtain ⟨c₀, h₀⟩ := hp
   obtain ⟨f₁, hr₁, hb₁, hy₁⟩ := placeCheck_runs (κ := κ) (ω := ω) (L := L) H.envRel H.lay (by omega)
     (by omega) H.above p c₀ f H.bpOk H.sl.rel h₀ (p.nh_of .read fun i H' h' => H.hole i H' h').1
   have hst : Runs κ ω L (.store .w8 (.slot BP) (UInt64.ofNat d) (.slot RY)) f₁ h f₁
-      (h.store8 (UInt64.ofNat (bp + d)) (bword (p.check env)).toUInt8) :=
+      (h.store8 (UInt64.ofNat (shape.frameBase + d)) (bword (p.check env)).toUInt8) :=
     Runs.congr (Runs.store _ _ _ _ _ _ (acc_off (b := 1) (by omega) (by omega) (hb₁.trans H.bpOk))) rfl
       (by simp only [eval_slot, hb₁, H.bpOk, hy₁, ofNat_add_ofNat]; rfl)
-  have hrun : Runs κ ω L (guardCode (.valid p hck) ρ d) f h f₁
-      (h.store8 (UInt64.ofNat (bp + d)) (bword (p.check env)).toUInt8) := by
+  have hrun : Runs κ ω L (guardCode (.valid p hck) shape.locations d) f h f₁
+      (h.store8 (UInt64.ofNat (shape.frameBase + d)) (bword (p.check env)).toUInt8) := by
     simp only [guardCode, h₀, Option.getD_some]
     exact Runs.seq hr₁ hst
   refine MSim.tick_done H.run hrun rfl (by simp [Exp.exec, Tick.cost, Guard.depth]) hb₁ ?_ ?_
   · show Data.reprBytes _ (rd _ _ (Data.shape (Ty.unit.result Ty.unit).carrier).size)
     rw [show (Data.shape (Ty.unit.result Ty.unit).carrier).size = 1 by decide]
     simp only [Exp.exec, Guard.denote]
-    have hrd : rd (h.store8 (UInt64.ofNat (bp + d)) (bword (p.check env)).toUInt8) (bp + d) 1 =
+    have hrd : rd (h.store8 (UInt64.ofNat (shape.frameBase + d)) (bword (p.check env)).toUInt8) (shape.frameBase + d) 1 =
         [(bword (p.check env)).toUInt8] := by simp [rd, Heap.store8]
     rw [hrd]
     by_cases hc : p.check env = true

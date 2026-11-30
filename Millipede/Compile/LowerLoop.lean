@@ -1196,7 +1196,7 @@ theorem loopG_of_loop {Γ ts : List Ty} {s u : Ty} {N : Nat} {cs : Carry Γ ts} 
     {k : Exp [] (s :: Γ) u} (ihc : MSoundAt κ ω c) (ihb : MSoundAt κ ω body) {tm : Tl}
     {W : List Bool} {ρ : List Loc} {S : List SI} {n d bp : Nat} {env : Env Γ} {f₀ : Frame}
     {h₀ : Heap} {w₀ : World}
-    (H : MHyp ω (.loop N cs init c body k) tm L W ρ S n d bp env f₀ h₀ w₀)
+    (H : MHypLoose ω (.loop N cs init c body k) tm L W ρ S n d bp env f₀ h₀ w₀)
     (hN : N < UInt64.size) (hd : cs.distinct = true) (hCb : body.Conf (loopTl s cs) = true)
     {la lc : Loc} (hla : accLoc (Exp.accSlot c body k) ρ n s.slotN = la)
     (hlc : cntLoc (Exp.cntSlot c body) (la :: ρ) (n + s.size) = lc) :
@@ -1260,7 +1260,7 @@ theorem loopG_of_loop {Γ ts : List Ty} {s u : Ty} {N : Nat} {cs : Carry Γ ts} 
     H.lay.length.2 hok' hCb
     (loopTl_ok cs hR.1 _ _ _) fun i hi => (hV i hi).2.1
   refine ⟨hl, rfl, by omega, H.lo, by omega, hN, H.sl.ok, hlaOk, hlcOk, fun h => by simp [hcs h], ?_, ?_,
-    fun i st f h w K clk hf hfe henv hs hw => flagTl_hb c _ ▸ ihc.app (W := false :: false :: noW W)
+    fun i st f h w K clk hf hfe henv hs hw => flagTl_hb c _ ▸ ihc.appLoose (W := false :: false :: noW W)
       (n := n + s.size + 17 + s.size) (d := n + s.size + 16) ⟨hcT.1, hcT.2.1, hR.2.1,
       H.lawful.1, H.frozen.1, HoleAv.push2 _ _ rfl rfl H.hole fun _ _ h => h.2.2.1,
       hlay hWc false false _ (by omega), by have := hcT.2.2.2.1; omega,
@@ -1268,7 +1268,7 @@ theorem loopG_of_loop {Γ ts : List Ty} {s u : Ty} {N : Nat} {cs : Carry Γ ts} 
       by omega, VS.push2 _ _ rfl rfl hcT.2.2.2.2,
       H.sl.loop hcT.2.2.1 (fun i h => (hna i h).1) hla' hlc' (fun h => (hcs' h).1.1)
         (fun h => (has' h).1.1.2) hfe, H.lo, H.above.loopS H.lo⟩ K clk,
-    fun i st f h w K clk hf hfe henv hs hw => ihb.app
+    fun i st f h w K clk hf hfe henv hs hw => ihb.appLoose
       (W := (!Exp.cntSlot c body) :: true :: selW cs.idxs 0 W) (n := n + s.size + 17 + s.size)
       (d := n + s.size + 17) ⟨hbT.1, hbT.2.1, hRb, H.lawful.2.1, H.frozen.2.1,
       HoleAv.push2 _ _ rfl rfl H.hole fun _ _ h => h.2.2.2.1, hlay hWb _ true _ (by omega),
@@ -1306,10 +1306,10 @@ theorem loopG_of_loop {Γ ts : List Ty} {s u : Ty} {N : Nat} {cs : Carry Γ ts} 
 
 theorem MHyp.loopK {Γ ts : List Ty} {s u : Ty} {N : Nat} {cs : Carry Γ ts} {init : Atom Γ s}
     {c : Exp [] (.usize :: s :: Γ) .bool} {body : Exp [] (.usize :: s :: Γ) (.pair s (.tup ts))}
-    {k : Exp [] (s :: Γ) u} {tm : Tl} {W : List Bool} {ρ : List Loc} {S : List SI} {n d bp : Nat}
+    {k : Exp [] (s :: Γ) u} {tm : Tl} {shape : FrameShape} {d : Nat}
     {env : Env Γ} {f : Frame} {h : Heap} {w : World}
-    (H : MHyp ω (.loop N cs init c body k) tm L W ρ S n d bp env f h w) :
-    ArmOk (.loop N cs init c body k) k tm W :=
+    (H : MHyp ω (.loop N cs init c body k) tm L shape d env f h w) :
+    ArmOk (.loop N cs init c body k) k tm shape.writable :=
   { conf := by have := H.conf; cases tm <;> first | exact k.conf_none | simpa [Exp.Conf] using this,
     restr := H.restr.2.2.2, lawful := H.lawful.2.2, frozen := H.frozen.2.2,
     avoids := fun _ _ h => h.2.2.2.2 }
@@ -1322,15 +1322,15 @@ theorem msound_loop {Γ ts : List Ty} {s u : Ty} (N : Nat) (cs : Carry Γ ts) (i
     (k : Exp [] (s :: Γ) u) (hN : N < UInt64.size) (hd : cs.distinct = true)
     (hCb : body.Conf (loopTl s cs) = true) (ihc : MSoundAt κ ω c) (ihb : MSoundAt κ ω body)
     (ihk : MSoundAt κ ω k) : MSoundAt κ ω (.loop N cs init c body k) := by
-  refine fun tm L W ρ S n d bp env kk f h w clk H => ?_
+  refine fun tm L shape d env kk f h w clk H => ?_
   have hl := H.lay
   have hb := H.size; have hbL := H.room
   have hlo := H.lo; have hab := H.above; simp only [Exp.memNeed] at hb hbL
   have hmk := Nat.le_max_right (17 + s.size + max c.memNeed body.memNeed) k.memNeed
   simp only [lowerM]
-  generalize hla : accLoc (Exp.accSlot c body k) ρ n s.slotN = la
-  generalize hlc : cntLoc (Exp.cntSlot c body) (la :: ρ) (n + s.size) = lc
-  have G := loopG_of_loop (κ := κ) ihc ihb H hN hd hCb hla hlc
+  generalize hla : accLoc (Exp.accSlot c body k) shape.locations shape.frameBytes s.slotN = la
+  generalize hlc : cntLoc (Exp.cntSlot c body) (la :: shape.locations) (shape.frameBytes + s.size) = lc
+  have G := loopG_of_loop (κ := κ) ihc ihb H.toLoose hN hd hCb hla hlc
   have hH := G.off_le
   -- the initial accumulator
   obtain ⟨f₂, H₁, hr₂, hf₂, hk₂, hm₂, hacc₁⟩ := acc_init (κ := κ) (ω := ω) (L := L) init G.laOk
@@ -1338,28 +1338,28 @@ theorem msound_loop {Γ ts : List Ty} {s u : Ty} (N : Nat) (cs : Carry Γ ts) (i
     (by omega) (by omega) H.bpOk H.envRel H.sl.rel (init.noHole fun i H' h' => (H.hole i H' h').1)
     (H.vs.atom init fun i h => by
       simp only [Exp.VSafe, Bool.and_eq_true, Bool.not_eq_true'] at h; exact h.1.1.1.1) H.above
-  have hH₁o : ∀ x, x < bp + n → H₁ (UInt64.ofNat x) = h (UInt64.ofNat x) := fun x hx =>
+  have hH₁o : ∀ x, x < shape.frameBase + shape.frameBytes → H₁ (UInt64.ofNat x) = h (UInt64.ofNat x) := fun x hx =>
     hm₂ x (by omega) (by unfold InR; omega)
   -- the counter
   obtain ⟨f₃, H₃, hr₃, hf₃, hk₃, hm₃, hcnt⟩ := cnt_init (κ := κ) (ω := ω) (L := L) G.lcOk
     (by simp only [slotsIn_cons]; omega) (hf₂.trans H.bpOk) (by omega) (by omega)
-  have hacc : AccAt s la bp f₃ H₃ (init.denote env) :=
+  have hacc : AccAt s la shape.frameBase f₃ H₃ (init.denote env) :=
     hacc₁.congr (fun j hj => hm₃ _ (by omega) (by unfold InR; omega))
       fun x hx => hk₃ x (G.la_ge hx) (G.la_ne_lc hx)
-  have hfρ₃ : ∀ i x, (ρ.getD i default).holds x = true → f₃ x = f x := fun i x hx => by
+  have hfρ₃ : ∀ i x, (shape.locations.getD i default).holds x = true → f₃ x = f x := fun i x hx => by
     have hne := G.slot_ne hx
     have hge := (H.sl.ok.holds i x hx).1
     rw [hk₃ x hge hne.2, hk₂ x hge hne.1]
-  have henv₂ : MEnvRel H₃ bp (cs.set env (cs.get env)) ρ S := by
+  have henv₂ : MEnvRel H₃ shape.frameBase (cs.set env (cs.get env)) shape.locations shape.slotInfo := by
     rw [Carry.set_get]
     exact H.envRel.above hl fun x hx => by rw [hm₃ _ (by omega) (by unfold InR; omega), hH₁o _ hx]
   have hs := H.safe
   simp only [Exp.safe] at hs
   let κi : CostModel := { κ with iter := κ.iter + s.words * κ.word }
-  have hfe₁ : FEnvRel f₃ (cs.set env (cs.get env)) ρ S := by
+  have hfe₁ : FEnvRel f₃ (cs.set env (cs.get env)) shape.locations shape.slotInfo := by
     rw [Carry.set_get]; exact H.sl.rel.congr hfρ₃
   have hHL := G.head κi rfl
-    (.seq (lowerM k tm.up (la :: ρ) (n + s.size) d) :: kk)
+    (.seq (lowerM k tm.up (la :: shape.locations) (shape.frameBytes + s.size) d) :: kk)
     N 0 (by omega) (init.denote env, cs.get env) f₃ H₃ w (clk + (Tick.loop (width s)).cost κ)
     (hf₃.trans (hf₂.trans H.bpOk)) hfe₁ henv₂ hcnt hacc H.run hs.1
   -- the loop agrees with the value semantics
@@ -1375,9 +1375,9 @@ theorem msound_loop {Γ ts : List Ty} {s u : Ty} (N : Nat) (cs : Carry Γ ts) (i
   generalize hR₁ : loopExec κi (fun i st w => c.exec ω .nil κ .nil .copy (.cons i (.cons st.1 (cs.set env st.2))) w)
     (fun i st w => body.exec ω .nil κ .nil (Hb.of !ts.isEmpty) (.cons i (.cons st.1 (cs.set env st.2))) w) N 0
     (init.denote env, cs.get env) w = r₁ at hHL hls
-  have hWb : ∀ i, (selW cs.idxs 0 W).getD i false = true → W.getD i false = true := fun i h => by
+  have hWb : ∀ i, (selW cs.idxs 0 shape.writable).getD i false = true → shape.writable.getD i false = true := fun i h => by
     rw [getD_selW] at h; simp only [Bool.and_eq_true] at h; exact h.1
-  have hbind := MSim.bindF (pf := SProt ρ W) (Q := TQ tm bp d ρ S u) (prot₂ := Prot bp n d (tm.dsz u) Γ S W)
+  have hbind := MSim.bindF (pf := SProt shape.locations shape.writable) (Q := TQ tm shape.frameBase d shape.locations shape.slotInfo u) (prot₂ := Prot shape.frameBase shape.frameBytes d (tm.dsz u) Γ shape.slotInfo shape.writable)
     (r₂ := k.exec ω .nil κ .nil tm.up.hb (.cons r₁.val.1 (cs.set env r₁.val.2)) r₁.world) hHL
     (fun hh => exec_halted ω κ k _ _ hh)
     (fun x hx => ⟨⟨hx.1, by have := hx.1; unfold InR; omega, fun e => hx.2.2 (InW.selW e).1⟩, hx⟩)
@@ -1400,7 +1400,7 @@ theorem msound_loop {Γ ts : List Ty} {s u : Ty} (N : Nat) (cs : Carry Γ ts) (i
         exact .unpush (Nat.le_refl _) (ihk.app (H.pushSlot H.loopK r₁.val.1
           (Nat.le_refl _) (by omega) (by omega) (hf₅.trans (hf₃.trans (hf₂.trans H.bpOk))) henv₅ hfeK hts
           hacc₅.2 hsk hh hna0) kk _))
-  refine (MSim.tick (Q := TQ tm bp d ρ S u) (prot := Prot bp n d (tm.dsz u) Γ S W) H.run
+  refine (MSim.tick (Q := TQ tm shape.frameBase d shape.locations shape.slotInfo u) (prot := Prot shape.frameBase shape.frameBytes d (tm.dsz u) Γ shape.slotInfo shape.writable) H.run
     (MSim.reach H.run hr₂ hf₂
       (fun x hx => hm₂ x (by unfold Prot at hx; omega) (by unfold Prot at hx; unfold InR; omega))
       (fun x hx hp => by

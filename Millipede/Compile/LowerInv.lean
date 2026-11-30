@@ -690,13 +690,11 @@ structure RunSetting where
   /-- the addresses the run may read and write -/
   span : Span
 
-/-- The frame of a function at one point of its code: the six values that say where its variables
-live. This is data, with no proof among the fields. The lowering computes `locations` and
-`frameBytes` from the variable types `varTypes` while it lowers the function. The other three
-fields describe one run and appear only in proofs. -/
+/-- The frame of a function at one point of its code: the five values that say where its
+variables live. This is data, with no proof among the fields.
+The lowering computes `locations` and `frameBytes` from the variable types while it lowers the
+function. The other three fields describe one run and appear only in proofs. -/
 structure FrameShape where
-  /-- the types of the function's variables, innermost first -/
-  varTypes : List Ty
   /-- how each variable is stored: at an offset in the frame, by reference, or in frame slots -/
   locations : List Loc
   /-- what is known of each variable in this run, such as the address of its value; used only in
@@ -709,12 +707,12 @@ structure FrameShape where
   /-- the size of the frame in bytes -/
   frameBytes : Nat
 
-/-- The calling function's frame lies in memory as the layout invariant says, inside `span` and
-below `2^64`. This is proof-only evidence: each field is a fact that the memory refinement's
-invariant provides at every statement of the function. -/
-structure FrameLayout (span : Span) (shape : FrameShape) : Prop where
+/-- The frame of a function whose variables have the types `varTypes` lies in memory as the layout
+invariant says, inside `span` and below `2^64`. This is proof-only evidence: each field is a fact
+that the memory refinement's invariant provides at every statement of the function. -/
+structure FrameLayout (span : Span) (varTypes : List Ty) (shape : FrameShape) : Prop where
   /-- the variables' slots and storage obey the layout invariant `Lay` -/
-  lay : Lay shape.frameBase shape.frameBytes shape.varTypes shape.locations shape.slotInfo
+  lay : Lay shape.frameBase shape.frameBytes varTypes shape.locations shape.slotInfo
     shape.writable
   /-- the frame starts inside the span -/
   startInSpan : span.lo ≤ shape.frameBase
@@ -726,7 +724,8 @@ structure FrameLayout (span : Span) (shape : FrameShape) : Prop where
   above : Above span.lo shape.slotInfo
 
 /-- The frame lies inside the span, in the form the lemmas about one argument take. -/
-theorem FrameLayout.inSpan {span : Span} {shape : FrameShape} (layout : FrameLayout span shape) :
+theorem FrameLayout.inSpan {span : Span} {varTypes : List Ty} {shape : FrameShape}
+    (layout : FrameLayout span varTypes shape) :
     span.lo ≤ shape.frameBase ∧ shape.frameBase + shape.frameBytes ≤ span.hi :=
   ⟨layout.startInSpan, layout.endInSpan⟩
 

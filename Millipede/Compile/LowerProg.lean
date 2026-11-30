@@ -93,7 +93,7 @@ theorem stepCode_sim (p : Program) (ω : Oracle) (κ : CostModel) (hH : MemHyp p
       ⟨⟨by simp [Loc.off, Loc.size], ⟨rfl, rfl, rfl⟩, fun _ => rfl, fun H e => by cases e⟩,
         trivial, trivial⟩
     -- the step runs in place on the root, with the root as its only variable
-    have hyp : MHyp ω p.step (.whole 0) (p.span D hmem) [true] [.own 0] [⟨D.toNat, none, none, none⟩]
+    have hyp : MHypLoose ω p.step (.whole 0) (p.span D hmem) [true] [.own 0] [⟨D.toNat, none, none, none⟩]
         p.State.size 0 D.toNat (.cons v .nil) f m w :=
       { conf := hc, tmOk := rfl, restr := hH.stepRestr, lawful := hH.stepLawful
         frozen := hH.stepFrozen, hole := hhole, lay := hlay, dn := by simp [Tl.dsz]
@@ -101,8 +101,9 @@ theorem stepCode_sim (p : Program) (ω : Oracle) (κ : CostModel) (hH : MemHyp p
         size := by omega, bpOk := hfD, envRel := henv, safe := hsafe, run := hw
         room := by simp only [Program.memBytes]; omega, vs := hvs _
         sl := SlotHyp.of_none rfl fun i => by cases i <;> rfl, lo := Nat.le_refl _, above := habove }
-    have hS := hH.stepSound κ ω (.whole 0) (p.span D hmem) [true] [.own 0] [⟨D.toNat, none, none, none⟩]
-      p.State.size 0 D.toNat (.cons v .nil) k f m w c hyp
+    have hS := hH.stepSound κ ω (.whole 0) (p.span D hmem)
+      ⟨[.own 0], [⟨D.toNat, none, none, none⟩], [true], D.toNat, p.State.size⟩ 0 (.cons v .nil) k f
+      m w c hyp.toShape
     simp only [stepCode, hc, ↓reduceIte]
     exact (hS.post fun _ _ hq _ => by simpa [TQ] using hq).weaken fun _ h => h.elim
   · have ht : p.stepTmp = p.State.size := by simp [Program.stepTmp, hc]
@@ -114,7 +115,7 @@ theorem stepCode_sim (p : Program) (ω : Oracle) (κ : CostModel) (hH : MemHyp p
       ⟨⟨by simp [Loc.off, Loc.size], ⟨rfl, rfl, rfl⟩, fun _ => rfl, fun H e => by cases e⟩,
         trivial, trivial⟩
     -- the step writes its result to the temporary above the root
-    have hyp : MHyp ω p.step .none (p.span D hmem) [true] [.own 0] [⟨D.toNat, none, none, none⟩]
+    have hyp : MHypLoose ω p.step .none (p.span D hmem) [true] [.own 0] [⟨D.toNat, none, none, none⟩]
         (p.State.size + p.State.size) p.State.size D.toNat (.cons v .nil) f m w :=
       { conf := p.step.conf_none, tmOk := trivial, restr := hH.stepRestr
         lawful := hH.stepLawful, frozen := hH.stepFrozen, hole := hhole, lay := hlay
@@ -123,10 +124,10 @@ theorem stepCode_sim (p : Program) (ω : Oracle) (κ : CostModel) (hH : MemHyp p
         size := by omega, bpOk := hfD, envRel := henv, safe := hsafe, run := hw
         room := by simp only [Program.memBytes]; omega, vs := hvs _
         sl := SlotHyp.of_none rfl fun i => by cases i <;> rfl, lo := Nat.le_refl _, above := habove }
-    have hS := hH.stepSound κ ω .none (p.span D hmem) [true] [.own 0]
-      [⟨D.toNat, none, none, none⟩]
-      (p.State.size + p.State.size) p.State.size D.toNat (.cons v .nil) (.seq (copyM p.State.size 0
-        p.State.size) :: k) f m w c hyp
+    have hS := hH.stepSound κ ω .none (p.span D hmem)
+      ⟨[.own 0], [⟨D.toNat, none, none, none⟩], [true], D.toNat, p.State.size + p.State.size⟩
+      p.State.size (.cons v .nil) (.seq (copyM p.State.size 0 p.State.size) :: k) f m w c
+      hyp.toShape
     simp only [stepCode, hc, Bool.false_eq_true, ↓reduceIte]
     have := (MSim.seq_intro (k := k) (Q := fun v _ h => Data.reprBytes v (rd h D.toNat p.State.size))
       (prot := fun _ => False) hw (MSim.bind hS (fun _ => rfl) (fun _ h => h.elim)
@@ -166,7 +167,7 @@ theorem mreactor_step (p : Program) (ω : Oracle) (κ : CostModel) (hH : MemHyp 
     simp only [MReactorRel] at hR
     subst hR
     -- `init` runs with no variables and builds the root at offset `0`
-    have hyp : MHyp ω p.init .none (p.span D hmem) [] [] [] p.State.size 0 D.toNat .nil
+    have hyp : MHypLoose ω p.init .none (p.span D hmem) [] [] [] p.State.size 0 D.toNat .nil
         (Frame.zero.set BP (p.span D hmem).base) (fun _ => 0) World.init :=
       { conf := by simp, tmOk := trivial, restr := hH.initRestr, lawful := hH.initLawful
         frozen := hH.initFrozen, hole := fun i H h => by simp at h, lay := trivial
@@ -175,8 +176,9 @@ theorem mreactor_step (p : Program) (ω : Oracle) (κ : CostModel) (hH : MemHyp 
         room := by simp only [Program.memBytes]; omega
         vs := fun i h => absurd (by cases i <;> rfl) h, sl := SlotHyp.of_none rfl fun _ => rfl
         lo := Nat.le_refl _, above := fun _ h => by simp at h }
-    have hS := hH.initSound κ ω .none (p.span D hmem) [] [] [] p.State.size 0 D.toNat .nil
-      [.seq (memLoop p)] (Frame.zero.set BP (p.span D hmem).base) (fun _ => 0) World.init 0 hyp
+    have hS := hH.initSound κ ω .none (p.span D hmem) ⟨[], [], [], D.toNat, p.State.size⟩ 0 .nil
+      [.seq (memLoop p)] (Frame.zero.set BP (p.span D hmem).base) (fun _ => 0) World.init 0
+      hyp.toShape
     rw [Tl.hb_none] at hS
     obtain ⟨s₁, hr₁, hw₁, hc₁, h4⟩ := hS
     have hwr : (p.init.exec ω .nil κ .nil .copy .nil World.init).world = (p.run ω 0).2 := Exp.exec_world _ _ _ _ _

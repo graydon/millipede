@@ -309,7 +309,12 @@ Each of the following is provable but not proved automatically.
 
 ## Redundancy kept
 
-The following duplication is kept on purpose, except the first two, which are to be merged.
+The following duplication is kept on purpose, except the first three, which are to be merged.
+- `MHypLoose` in Millipede/Compile/LowerSim.lean states the fields of `MHyp` with the frame's five
+  values passed one by one, and `MHypLoose.toShape`, `MHyp.toLoose` and `MSoundAt.appLoose`
+  convert. The helper lemmas of LowerCases, LowerCase, LowerCalls, LowerPlace, LowerRef,
+  LowerLoop, LowerSlice and LowerCallRef still take those values one by one, so they keep it until
+  each takes a `FrameShape`, after which the four declarations are deleted.
 - `A64.MacLib.Fixed` in Millipede/Target/A64/MacLib.lean duplicates `Load.Fixed` of
   Millipede/Object/LoadExt.lean, which the macOS proofs do not use yet.
 - `Lin.Chain` in Millipede/Compile/Lin.lean is `Sel.BChain` of Millipede/Target/SelFrame.lean

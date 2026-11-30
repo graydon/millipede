@@ -1842,9 +1842,9 @@ variable {κ : CostModel} {ω : Oracle} {L : Span}
 
 theorem MHyp.callRefK {Γ ps os : List Ty} {r u : Ty} {name : String} {req : Env ps → Prop}
     {body : Exp [] ps (.pair r (.tup os))} {args : RArgs Γ ps os} {k : Exp [] (r :: Γ) u} {tm : Tl}
-    {W : List Bool} {ρ : List Loc} {S : List SI} {n d bp : Nat} {env : Env Γ} {f : Frame}
-    {h : Heap} {w : World} (H : MHyp ω (.callRefB name req body args k) tm L W ρ S n d bp env f h w) :
-    ArmOk (.callRefB name req body args k) k tm W :=
+    {shape : FrameShape} {d : Nat} {env : Env Γ} {f : Frame}
+    {h : Heap} {w : World} (H : MHyp ω (.callRefB name req body args k) tm L shape d env f h w) :
+    ArmOk (.callRefB name req body args k) k tm shape.writable :=
   { conf := by have := H.conf; cases tm <;> first | exact k.conf_none | simpa [Exp.Conf] using this,
     restr := H.restr.2.2, lawful := H.lawful.2.2, frozen := H.frozen.2.2, avoids := fun _ _ h => h.2 }
 
@@ -2115,15 +2115,15 @@ theorem msound_callRef {Γ ps os : List Ty} {r u : Ty} (name : String) (req : En
     (hCb : body.Conf (callTl r args) = true)
     (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
     MSoundAt κ ω (.callRefB name req body args k) := by
-  refine fun tm L W ρ S n d bp env kk f h w c H => ?_
+  refine fun tm L shape d env kk f h w c H => ?_
   have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above
   simp only [Exp.memNeed] at hb hbL
   have hmb := Nat.le_max_left body.memNeed k.memNeed
   have hmk := Nat.le_max_right body.memNeed k.memNeed
   have hlen := H.lay.length
-  have hg := args.good_of (ρ := ρ) hm H.lawful.1 H.safe.1 (fun i H' h' => (H.hole i H' h').1)
+  have hg := args.good_of (ρ := shape.locations) hm H.lawful.1 H.safe.1 (fun i H' h' => (H.hole i H' h').1)
     fun i hs => by have := (H.sl.na i hs).1; simp only [Exp.noAddr, Bool.and_eq_true] at this; exact this.1
-  have hxo : args.ExtOk S := RArgs.extOk_of H.lay H.vs args 0 fun i h => by
+  have hxo : args.ExtOk shape.slotInfo := RArgs.extOk_of H.lay H.vs args 0 fun i h => by
     simp only [Exp.VSafe, Bool.and_eq_true] at h; exact h.1
   have hvw' : ∀ i m, (i, m) ∈ args.views 0 → body.VSafe i (callTl r args) = true ∧
       (m = true → body.HBv i ((args.mutIdx 0).filter (i < ·)) = true) := by
@@ -2132,7 +2132,7 @@ theorem msound_callRef {Γ ps os : List Ty} {r u : Ty} (name : String) (req : En
     have := List.all_eq_true.mp hvw.1 _ hm
     simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at this
     exact ⟨this.1, fun e => this.2.resolve_left (by simp [e])⟩
-  have hcv : args.ConvOk S env (callConv body args) := args.convOk_of H.lay H.envRel _ 0 hg hxo (by
+  have hcv : args.ConvOk shape.slotInfo env (callConv body args) := args.convOk_of H.lay H.envRel _ 0 hg hxo (by
     simp only [RArgs.viewsOk, Bool.and_eq_true] at hvw; exact hvw.2)
   let P := args.frame (callConv body args)
   have hwo : args.WordOk (args.wp body) (callConv body args) 0 := fun i hi => by
@@ -2145,7 +2145,7 @@ theorem msound_callRef {Γ ps os : List Ty} {r u : Ty} (name : String) (req : En
     (L := L) (args.wp body) H.lay H.above args (callConv body args) 0 0
     f h hwo H.bpOk H.envRel H.sl.rel hg hxo hcv (by omega) (by omega)
   simp only [Nat.add_zero] at hr₀ hout₁
-  have henv₁ : MEnvRel h₁ bp env ρ S :=
+  have henv₁ : MEnvRel h₁ shape.frameBase env shape.locations shape.slotInfo :=
     H.envRel.above H.lay fun x hx => hout₁ x (by omega) (by unfold InR; omega)
   obtain ⟨f₁, hr₁', hb₁', -, hws⟩ := rargsWords_runs (κ := κ) (ω := ω) (L := L) (args.wp body)
     H.lay hab ⟨hlo, by omega⟩ (by omega) args (callConv body args) 0 f₀ h₁ hwo (fun i hi => by
@@ -2154,25 +2154,25 @@ theorem msound_callRef {Γ ps os : List Ty} {r u : Ty} (name : String) (req : En
       simp only [REXT, FR] at hi ⊢
       rcases hi with ⟨⟨⟨h1, -⟩, -⟩, -⟩ | ⟨⟨h1, -⟩, -⟩ <;> omega)
       (hb₀.trans H.bpOk) henv₁ (H.sl.rel.keep hr₀.keep) hg hxo hcv
-  have hr₁ : Runs κ ω L (rargsPass (args.wp body) args (callConv body args) ρ n) f h f₁ h₁ :=
+  have hr₁ : Runs κ ω L (rargsPass (args.wp body) args (callConv body args) shape.locations shape.frameBytes) f h f₁ h₁ :=
     Runs.seq hr₀ hr₁'
   have hb₁ : f₁ BP = f BP := hb₁'.trans hb₀
-  let f₂ := f₁.set RX (UInt64.ofNat (bp + n))
-  have hf₂ : f₂ BP = UInt64.ofNat bp := by
+  let f₂ := f₁.set RX (UInt64.ofNat (shape.frameBase + shape.frameBytes))
+  have hf₂ : f₂ BP = UInt64.ofNat shape.frameBase := by
     simp only [f₂, Frame.set, show (BP = RX) = False by decide, ite_false]; rw [hb₁, H.bpOk]
-  have hrun₂ : Runs κ ω L (.bin .add RX (.slot BP) (.imm (UInt64.ofNat n))) f₁ h₁ f₂ h₁ :=
+  have hrun₂ : Runs κ ω L (.bin .add RX (.slot BP) (.imm (UInt64.ofNat shape.frameBytes))) f₁ h₁ f₂ h₁ :=
     Runs.congr (Runs.bin _ _ _ _ _ _) (by
       simp only [f₂, eval_slot, eval_imm, BinOp.eval, hb₁, H.bpOk, ofNat_add_ofNat]) rfl
-  have hRX : f₂ RX = UInt64.ofNat (bp + n) := by simp [f₂]
+  have hRX : f₂ RX = UInt64.ofNat (shape.frameBase + shape.frameBytes) := by simp [f₂]
   have hlay0 := rargs_lay H.lay H.envRel (args.wp body) args (callConv body args) 0 0 hwo hg hxo hcv
     H.frozen.1 H.restr.1
   simp only [Nat.zero_add] at hlay0
   -- the callee's frame: its base pointer and its word parameters' words
-  have hws₂ : args.Words (args.wp body) env S f₂ 0 := hws.congr fun j' _ => by
+  have hws₂ : args.Words (args.wp body) env shape.slotInfo f₂ 0 := hws.congr fun j' _ => by
     simp only [f₂]; exact Frame.set_ne _ _ (by simp only [REXT, RX]; omega)
-  have hfe := FEnvRel.rparams (bp + n) (args.wp body) f₂ (Frame.ofList ((callOps (args.wp body) ps).map
+  have hfe := FEnvRel.rparams (shape.frameBase + shape.frameBytes) (args.wp body) f₂ (Frame.ofList ((callOps (args.wp body) ps).map
     (Operand.eval f₂))) args (callConv body args) 0 0 hwo hws₂ fun i _ => callOps_frame _ _ _ i
-  have hcallee := ihb.app (L := L) (n := P + r.size) (d := P) (env := args.denote env) (h := h₁)
+  have hcallee := ihb.appLoose (L := L) (n := P + r.size) (d := P) (env := args.denote env) (h := h₁)
     ⟨hCb, callTl_ok r args _, H.restr.2.1, H.lawful.2.1, H.frozen.2.1,
       HoleAv.none_of (semS_hole args (callConv body args) 0), hlay0.mono (by omega), by simp [Tl.dsz],
       by simp only [Tl.dsz]; exact hlay0.away (Nat.le_refl _), by omega,
@@ -2196,7 +2196,7 @@ theorem msound_callRef {Γ ps os : List Ty} {r u : Ty} (name : String) (req : En
             · exact absurd ho (by rw [owns_getD_of h'.1.2]; decide),
           by simp [Tl.vars]⟩⟩,
       by omega, RArgs.semS_above (fun p => hab.root H.lay p) (by omega) args _ _⟩
-    (.ret [] 0 f₂ :: .seq (lowerM k tm.up (.own (n + P) :: ρ) (n + P + r.size) d) :: kk)
+    (.ret [] 0 f₂ :: .seq (lowerM k tm.up (.own (shape.frameBytes + P) :: shape.locations) (shape.frameBytes + P + r.size) d) :: kk)
     (c + (Tick.callR args.depth args.refs args.ownWords).cost κ)
   -- the write-back conditions of the slice arguments
   have hbk : args.backOk env (body.denote ω .nil (args.denote env) w).1.2 := by
@@ -2211,7 +2211,7 @@ theorem msound_callRef {Γ ps os : List Ty} {r u : Ty} (name : String) (req : En
   generalize hBV : body.exec ω .nil κ .nil (Hb.of !os.isEmpty) (args.denote env) w = rb at hcallee
   have hbk' : args.backOk env rb.val.2 := by rw [← hBV, Exp.exec_val]; exact hbk
   -- the views passed on whole come back with their occupancies, by the callee's exact hand-back
-  have hvb : args.ViewBack S env rb.val.2 := by
+  have hvb : args.ViewBack shape.slotInfo env rb.val.2 := by
     rw [← hBV, Exp.exec_val]
     refine args.viewBack_of H.lay H.envRel _ hxo fun x hx => ?_
     have hvs := H.vs x hx
@@ -2220,10 +2220,10 @@ theorem msound_callRef {Γ ps os : List Ty} {r u : Ty} (name : String) (req : En
       (fun j hj => body.hbx_exact ω j _ hj _ w (H.safe.2.2.1 _ _ H.safe.2.1))
     have := args.vsafe_mok 0 j hvs.1 hj
     simp only [Nat.zero_add, Bool.and_eq_true] at this; exact this.2
-  have hstep := MSim.call_step (name := name) (fr := FR + slotsIn (rlocs body args) + body.slotNeed) (mem := P + r.size + body.memNeed) (k := kk) (Q := TQ tm bp d ρ S u)
+  have hstep := MSim.call_step (name := name) (fr := FR + slotsIn (rlocs body args) + body.slotNeed) (mem := P + r.size + body.memNeed) (k := kk) (Q := TQ tm shape.frameBase d shape.locations shape.slotInfo u)
     (ops := callOps (args.wp body) ps) (ret := []) (dst := 0)
-    (pf := SProt ρ W)
-    (prot := Prot bp n d (tm.dsz u) Γ S W) (prot₂ := Prot bp n d (tm.dsz u) Γ S W)
+    (pf := SProt shape.locations shape.writable)
+    (prot := Prot shape.frameBase shape.frameBytes d (tm.dsz u) Γ shape.slotInfo shape.writable) (prot₂ := Prot shape.frameBase shape.frameBytes d (tm.dsz u) Γ shape.slotInfo shape.writable)
     (r₂ := k.exec ω .nil κ .nil tm.up.hb (.cons rb.val.1 (args.writeBack env rb.val.2)) rb.world) H.run hcallee
     (fun hh => exec_halted ω κ k _ _ hh)
     (fun a ha => by
@@ -2238,7 +2238,7 @@ theorem msound_callRef {Γ ps os : List Ty} {r u : Ty} (name : String) (req : En
       obtain ⟨bs, hbs, hs0, hsc⟩ := hv
       obtain ⟨hv1, hv2⟩ := pair_repr rb.val bs hbs
       rw [hs0] at hv1
-      have hcomp := args.compAt_of (m := m₁) (SS := args.semS (bp + n) S env (callConv body args) 0) bs (callConv body args) 0 0
+      have hcomp := args.compAt_of (m := m₁) (SS := args.semS (shape.frameBase + shape.frameBytes) shape.slotInfo env (callConv body args) 0) bs (callConv body args) 0 0
         (fieldOff (Data.shape (r.carrier × (Ty.tup os).carrier)) 1) hcv (fun i => by rw [Nat.zero_add])
         fun c hc => (CompAt.mem (by
           have := RArgs.mutIdx_owns args 0 c.1 (List.of_mem_zip hc).1
@@ -2256,13 +2256,13 @@ theorem msound_callRef {Γ ps os : List Ty} {r u : Ty} (name : String) (req : En
             · exact hn e⟩)
       have hsk := H.safe.2.2.2
       rw [← Exp.exec_val ω κ, ← Exp.exec_world ω κ, hBV] at hsk
-      exact .unpush (by omega) (ihk.app (H.push H.callRefK _ (n' := n + P) (by omega) (by omega) (by omega)
+      exact .unpush (by omega) (ihk.app (H.push H.callRefK _ (offset := shape.frameBytes + P) (by omega) (by omega) (by omega)
         hf₂ hwb
         ((H.sl.rel.keep (Runs.seq hr₁ hrun₂).keep).env_congr fun m hm =>
           RArgs.writeBack_get_ne m args env _ (by
             have := (H.sl.na _ hm).1; simp only [Exp.noAddr, Bool.and_eq_true] at this; exact this.1))
         (by rw [← Nat.add_assoc]; exact hv1) hsk hh) kk _))
-  refine (MSim.tick (Q := TQ tm bp d ρ S u) (prot := Prot bp n d (tm.dsz u) Γ S W) H.run
+  refine (MSim.tick (Q := TQ tm shape.frameBase d shape.locations shape.slotInfo u) (prot := Prot shape.frameBase shape.frameBytes d (tm.dsz u) Γ shape.slotInfo shape.writable) H.run
     (MSim.runs H.run hr₁ hb₁
     (fun x hx => hout₁ x (by unfold Prot at hx; omega) (by unfold Prot at hx; unfold InR; omega))
     (MSim.runs H.run hrun₂ (by rw [hf₂, hb₁, H.bpOk]) (fun _ _ => rfl) hstep))).of_eq ?_ ?_ ?_

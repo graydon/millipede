@@ -31,70 +31,104 @@ theorem _root_.Millipede.Exp.VSafe_word {Γ : List Ty} {t : Ty} (e : Exp [] Γ t
   all_goals intro i
   all_goals simp_all [Exp.VSafe, Tl.up]
 
-/-- A slot-resident binder receives its value in the slots from `K = FR + slotsIn ρ`. The bound
-term `e₁` computes it straight into them when its tails allow, and otherwise it is lowered to its
-memory destination `n` and loaded. Then `rest` runs in a frame whose slots from `K` hold `e₁`'s
-value and whose slots of `ρ`'s variables are unchanged. -/
+/-- The frame in which the bound term of a `let` with a binder of type `s` runs: the binder's bytes
+are reserved at the watermark, and the bound term writes none of the enclosing variables. This is
+data, computed from the enclosing frame. -/
+def FrameShape.letBound (shape : FrameShape) (s : Ty) : FrameShape :=
+  { shape with writable := noW shape.writable, frameBytes := shape.frameBytes + s.size }
+
+/-- A slot-resident binder of a `let` in the frame `shape` receives its value in the slots from
+`K = FR + slotsIn shape.locations`: the code below runs the bound term `e₁` and then `rest` in a
+frame whose slots from `K` hold `e₁`'s value and whose slots of the enclosing variables are
+unchanged.
+
+The bound term computes its value straight into the slots when its tails allow, and otherwise it is
+lowered to its memory destination, the binder's bytes at the watermark, and the value is loaded
+from there. -/
 theorem msim_slotInit {Γ : List Ty} {s β : Ty} (e₁ : Exp [] Γ s) (ih₁ : MSoundAt κ ω e₁)
-    {ρ : List Loc} {S : List SI} {W : List Bool} {n bp : Nat} {env : Env Γ} {f : Frame}
+    {shape : FrameShape} {env : Env Γ} {f : Frame}
     {h : Heap} {w : World} {c : Nat} {rest : Stmt} {k : List Kont} {Q : β.carrier → Frame → Heap → Prop}
     {prot pf : Nat → Prop} {r₂ : Out β.carrier}
-    (H₁ : MHyp ω e₁ .none L (noW W) ρ S (n + s.size) n bp env f h w) (hts : s.slotTy = true)
-    (hp : ∀ a, prot a → Prot bp (n + s.size) n s.size Γ S (noW W) a)
-    (hpf : ∀ x, pf x → SProt ρ (noW W) x)
-    (hhalt : (e₁.exec ω .nil κ .nil .copy env w).world.halted = true → r₂.world = (e₁.exec ω .nil κ .nil .copy env w).world)
-    (h₂ : ∀ f₁ m₁, f₁ BP = f BP → (∀ x, FR ≤ x → x < FR + slotsIn ρ → f₁ x = f x) →
-      WordsRel s (e₁.exec ω .nil κ .nil .copy env w).val f₁ (FR + slotsIn ρ) →
-      (∀ a, Prot bp (n + s.size) n s.size Γ S (noW W) a →
-        m₁ (UInt64.ofNat a) = h (UInt64.ofNat a)) →
+    (H₁ : MHyp ω e₁ .none L (shape.letBound s) shape.frameBytes env f h w)
+    (hts : s.slotTy = true)
+    (hp : ∀ a, prot a → Prot shape.frameBase (shape.frameBytes + s.size) shape.frameBytes s.size Γ
+      shape.slotInfo (noW shape.writable) a)
+    (hpf : ∀ x, pf x → SProt shape.locations (noW shape.writable) x)
+    (hhalt : (e₁.exec ω .nil κ .nil .copy env w).world.halted = true →
+      r₂.world = (e₁.exec ω .nil κ .nil .copy env w).world)
+    (h₂ : ∀ f₁ m₁, f₁ BP = f BP →
+      (∀ x, FR ≤ x → x < FR + slotsIn shape.locations → f₁ x = f x) →
+      WordsRel s (e₁.exec ω .nil κ .nil .copy env w).val f₁ (FR + slotsIn shape.locations) →
+      (∀ a, Prot shape.frameBase (shape.frameBytes + s.size) shape.frameBytes s.size Γ
+        shape.slotInfo (noW shape.writable) a → m₁ (UInt64.ofNat a) = h (UInt64.ofNat a)) →
       (e₁.exec ω .nil κ .nil .copy env w).world.halted = false →
-      MSim κ ω L ⟨rest, k, f₁, m₁, (e₁.exec ω .nil κ .nil .copy env w).world, c + (e₁.exec ω .nil κ .nil .copy env w).steps⟩ k
-        Q prot r₂ pf) :
-    MSim κ ω L ⟨.seq (if e₁.Conf (.word (FR + slotsIn ρ)) then
-          lowerM e₁ (.word (FR + slotsIn ρ)) ρ (n + s.size) n
-        else .seq (lowerM e₁ .none ρ (n + s.size) n)
-          (ldSlots (scalarWidth s.size) (FR + slotsIn ρ) (.slot BP) n s.slotN)) rest,
-      k, f, h, w, c⟩ k Q prot ⟨r₂.val, r₂.world, (e₁.exec ω .nil κ .nil .copy env w).steps + r₂.steps⟩ pf := by
+      MSim κ ω L ⟨rest, k, f₁, m₁, (e₁.exec ω .nil κ .nil .copy env w).world,
+        c + (e₁.exec ω .nil κ .nil .copy env w).steps⟩ k Q prot r₂ pf) :
+    let K := FR + slotsIn shape.locations
+    MSim κ ω L ⟨.seq (if e₁.Conf (.word K) then
+          lowerM e₁ (.word K) shape.locations (shape.frameBytes + s.size) shape.frameBytes
+        else .seq (lowerM e₁ .none shape.locations (shape.frameBytes + s.size) shape.frameBytes)
+          (ldSlots (scalarWidth s.size) K (.slot BP) shape.frameBytes s.slotN)) rest,
+      k, f, h, w, c⟩ k Q prot
+      ⟨r₂.val, r₂.world, (e₁.exec ω .nil κ .nil .copy env w).steps + r₂.steps⟩ pf := by
+  intro K
   have hok := H₁.sl.ok
-  have hroom := H₁.room; have hlo := H₁.lo
-  have hsz := H₁.size
+  -- `omega` does not look into `shape.letBound s`, so the frame's facts are stated first
+  have hroom : shape.frameBase + (shape.frameBytes + s.size) + e₁.memNeed ≤ L.hi := H₁.room
+  have hsz : shape.frameBase + (shape.frameBytes + s.size) + e₁.memNeed ≤ UInt64.size := H₁.size
+  have hlo : L.lo ≤ shape.frameBase := H₁.lo
   -- the bound term's code leaves its value in the slots from `K`
-  have hX : MSim κ ω L ⟨if e₁.Conf (.word (FR + slotsIn ρ)) then
-          lowerM e₁ (.word (FR + slotsIn ρ)) ρ (n + s.size) n
-        else .seq (lowerM e₁ .none ρ (n + s.size) n)
-          (ldSlots (scalarWidth s.size) (FR + slotsIn ρ) (.slot BP) n s.slotN),
+  have hX : MSim κ ω L ⟨if e₁.Conf (.word K) then
+          lowerM e₁ (.word K) shape.locations (shape.frameBytes + s.size) shape.frameBytes
+        else .seq (lowerM e₁ .none shape.locations (shape.frameBytes + s.size) shape.frameBytes)
+          (ldSlots (scalarWidth s.size) K (.slot BP) shape.frameBytes s.slotN),
         .seq rest :: k, f, h, w, c⟩ (.seq rest :: k)
-      (fun v f' _ => WordsRel s v f' (FR + slotsIn ρ)) (Prot bp (n + s.size) n s.size Γ S (noW W))
-      (e₁.exec ω .nil κ .nil .copy env w) (SProt ρ (noW W)) := by
+      (fun v f' _ => WordsRel s v f' K)
+      (Prot shape.frameBase (shape.frameBytes + s.size) shape.frameBytes s.size Γ shape.slotInfo
+        (noW shape.writable))
+      (e₁.exec ω .nil κ .nil .copy env w) (SProt shape.locations (noW shape.writable)) := by
     split
-    · rename_i hw
-      exact (ih₁.app (tm := .word (FR + slotsIn ρ)) ⟨hw, Tl.Ok.word_top _ hok, H₁.restr, H₁.lawful,
-        H₁.frozen, H₁.hole, H₁.lay,
-        by simp [Tl.dsz], H₁.away.sub (Nat.le_refl _) (by simp [Tl.dsz]), H₁.size, H₁.bpOk, H₁.envRel,
-        H₁.safe, H₁.run, H₁.room, H₁.vs.mono fun i h => by rw [Exp.VSafe_word]; exact h,
-        H₁.sl.sub H₁.sl.rel fun i h _ => ⟨h, by simp [Tl.vars]⟩, H₁.lo, H₁.above⟩ _ c).weaken
-        (fun a (ha : Prot bp (n + s.size) n s.size Γ S (noW W) a) =>
-          ⟨ha.1, by simp [Tl.dsz, InR], ha.2.2⟩)
-    · exact (MSim.seq_intro H₁.run (MSim.bindKF (r₂ := ⟨(e₁.exec ω .nil κ .nil .copy env w).val,
+    · -- the bound term computes its value straight into the slots, in tail mode `word K`
+      rename_i hw
+      have Hw : MHyp ω e₁ (.word K) L (shape.letBound s) shape.frameBytes env f h w :=
+        { H₁ with
+          conf := hw, tmOk := Tl.Ok.word_top _ hok
+          dn := by simp [Tl.dsz, FrameShape.letBound]
+          away := H₁.away.sub (Nat.le_refl _) (by simp [Tl.dsz])
+          vs := H₁.vs.mono fun i h => by rw [Exp.VSafe_word]; exact h
+          sl := H₁.sl.sub H₁.sl.rel fun i h _ => ⟨h, by simp [Tl.vars]⟩ }
+      exact (ih₁.app Hw _ c).weaken
+        (fun a (ha : Prot shape.frameBase (shape.frameBytes + s.size) shape.frameBytes s.size Γ
+            shape.slotInfo (noW shape.writable) a) => ⟨ha.1, by simp [Tl.dsz, InR], ha.2.2⟩)
+    · -- the bound term writes its value to its memory destination, from which it is loaded
+      exact (MSim.seq_intro H₁.run (MSim.bindKF (r₂ := ⟨(e₁.exec ω .nil κ .nil .copy env w).val,
           (e₁.exec ω .nil κ .nil .copy env w).world, 0⟩) (ih₁.app H₁ _ c) (fun _ => rfl)
         (fun a ha => ⟨ha, ha⟩) (fun x hx => ⟨hx, hx⟩)
         (fun f₁ m₁ hf₁ hfk hv hm hh => by
           obtain ⟨f', hld, hfb, hlo, hword⟩ := load_words (κ := κ) (ω := ω) (L := L)
-            (K := FR + slotsIn ρ) hts (hf₁.trans H₁.bpOk) (by decide) (Nat.le_add_right _ _) hv
-            (by omega) (by omega)
+            (K := K) hts (hf₁.trans H₁.bpOk) (by decide) (Nat.le_add_right _ _) hv
+            (by simp only [FrameShape.letBound]; omega)
+            (by simp only [FrameShape.letBound]; omega)
           exact MSim.reaches_done hh hld rfl rfl hfb hword (fun _ _ => rfl)
             fun x _ hp => hlo x (SProt.lt hok hp)))).of_eq rfl rfl (by simp)
+  -- then `rest` runs, in a frame whose slots of the enclosing variables are unchanged
   exact MSim.seq_intro H₁.run (MSim.bindKF hX hhalt (fun a ha => ⟨hp a ha, ha⟩)
     (fun x hx => ⟨hpf x hx, hx⟩)
     fun f₁ m₁ hf₁ hfk hv hm hh => h₂ f₁ m₁ hf₁
-      (fun x hx hlt => hfk x hx (let ⟨i, hi⟩ := hok.cover x hx hlt; ⟨i, hi, .inl (noW_getD W i)⟩))
+      (fun x hx hlt => hfk x hx
+        (let ⟨i, hi⟩ := hok.cover x hx hlt; ⟨i, hi, .inl (noW_getD shape.writable i)⟩))
       hv hm hh)
 
 /-- `let` lowers the bound term to the binder's storage, which is its memory at the watermark or,
-for a slot-resident binder, its frame slots, and then the body under the binder. -/
+for a slot-resident binder, its frame slots, and then the body under the binder.
+
+The bound term runs in the frame `shape.letBound s`, with its destination at the watermark. The
+body then runs under one more binder, in the frame `shape.pushSlot s shape.frameBytes` or
+`shape.pushOwn s shape.frameBytes`, and `MSim.unpush` takes its simulation back to the enclosing
+frame. -/
 theorem msound_let {Γ : List Ty} {s t : Ty} (e₁ : Exp [] Γ s) (e₂ : Exp [] (s :: Γ) t)
     (ih₁ : MSoundAt κ ω e₁) (ih₂ : MSoundAt κ ω e₂) : MSoundAt κ ω (.let_ e₁ e₂) := by
-  refine fun tm L W ρ S n d bp env k f h w c H => ?_
+  intro tm L shape d env k f h w c H
   have hb := H.size; have hbL := H.room
   have hlo := H.lo; have hab := H.above; have hdn := H.dn; have hs := H.safe
   simp only [Exp.memNeed] at hb hbL
@@ -103,52 +137,79 @@ theorem msound_let {Γ : List Ty} {s t : Ty} (e₁ : Exp [] Γ s) (e₂ : Exp []
   have hm₂ := Nat.le_max_right e₁.memNeed e₂.memNeed
   have hna₁ : ∀ i, (Exp.let_ e₁ e₂).noAddr i = true → e₁.noAddr i = true := fun i h => by
     simp only [Exp.noAddr, Bool.and_eq_true] at h; exact h.1
-  have A : ArmOk (.let_ e₁ e₂) e₂ tm W :=
+  have A : ArmOk (.let_ e₁ e₂) e₂ tm shape.writable :=
     { conf := conf_let H.conf, restr := H.restr.2, lawful := H.lawful.2, frozen := H.frozen.2,
       avoids := fun _ _ h => h.2 }
-  have H₁ : MHyp ω e₁ .none L (noW W) ρ S (n + s.size) n bp env f h w :=
-    ⟨by simp, trivial, H.restr.1, H.lawful.1, H.frozen.1, H.hole.sub fun _ _ h => h.1,
-      H.lay.noW.mono (by omega), by simp [Tl.dsz], H.lay.away (Nat.le_refl _), by omega, H.bpOk,
-      H.envRel, hs.1, H.run, by omega,
-      H.vs.mono (fun i h => by simp only [Exp.VSafe, Bool.and_eq_true] at h; exact h.1),
-      H.sl.sub H.sl.rel fun i h _ => ⟨hna₁ i h, by simp [Tl.vars]⟩, H.lo, H.above⟩
-  have hp : ∀ a, Prot bp n d (tm.dsz t) Γ S W a → Prot bp (n + s.size) n s.size Γ S (noW W) a :=
+  -- the bound term's hypotheses, in its frame with its destination at the watermark; `omega`
+  -- does not look into `shape.letBound s`, so the arithmetic fields are stated first
+  have H₁ : MHyp ω e₁ .none L (shape.letBound s) shape.frameBytes env f h w :=
+    { conf := by simp, tmOk := trivial, restr := H.restr.1, lawful := H.lawful.1
+      frozen := H.frozen.1, hole := H.hole.sub fun _ _ h => h.1
+      lay := H.lay.noW.mono (show shape.frameBytes ≤ shape.frameBytes + s.size by omega)
+      dn := by simp [Tl.dsz, FrameShape.letBound]
+      away := H.lay.away (Nat.le_refl _)
+      size := show shape.frameBase + (shape.frameBytes + s.size) + e₁.memNeed ≤ UInt64.size by
+        omega
+      bpOk := H.bpOk, envRel := H.envRel, safe := hs.1, run := H.run
+      room := show shape.frameBase + (shape.frameBytes + s.size) + e₁.memNeed ≤ L.hi by omega
+      vs := H.vs.mono (fun i h => by simp only [Exp.VSafe, Bool.and_eq_true] at h; exact h.1)
+      sl := H.sl.sub H.sl.rel fun i h _ => ⟨hna₁ i h, by simp [Tl.vars]⟩
+      lo := H.lo, above := H.above }
+  -- what the enclosing term protects, the bound term protects too
+  have hp : ∀ a, Prot shape.frameBase shape.frameBytes d (tm.dsz t) Γ shape.slotInfo
+      shape.writable a → Prot shape.frameBase (shape.frameBytes + s.size) shape.frameBytes s.size Γ
+        shape.slotInfo (noW shape.writable) a :=
     fun a ha => ⟨by unfold Prot at ha; omega,
       fun e => by unfold InR at e; unfold Prot at ha; omega, InW.noW⟩
-  have henv₂ : ∀ m₁ : Heap, (∀ a, Prot bp (n + s.size) n s.size Γ S (noW W) a →
-      m₁ (UInt64.ofNat a) = h (UInt64.ofNat a)) → MEnvRel m₁ bp env ρ S := fun m₁ hm =>
-    H.envRel.of_prot (sz := s.size) (H.lay.mono (Nat.le_add_right n s.size))
+  -- the bound term changes no memory of the enclosing variables
+  have henv₂ : ∀ m₁ : Heap, (∀ a, Prot shape.frameBase (shape.frameBytes + s.size)
+      shape.frameBytes s.size Γ shape.slotInfo (noW shape.writable) a →
+        m₁ (UInt64.ofNat a) = h (UInt64.ofNat a)) →
+      MEnvRel m₁ shape.frameBase env shape.locations shape.slotInfo := fun m₁ hm =>
+    H.envRel.of_prot (sz := s.size) (H.lay.mono (Nat.le_add_right shape.frameBytes s.size))
       (H.lay.away (Nat.le_refl _)) hm
-  have hsafe₂ : e₂.safe ω .nil (.cons (e₁.exec ω .nil κ .nil .copy env w).val env) (e₁.exec ω .nil κ .nil .copy env w).world := by
+  have hsafe₂ : e₂.safe ω .nil (.cons (e₁.exec ω .nil κ .nil .copy env w).val env)
+      (e₁.exec ω .nil κ .nil .copy env w).world := by
     rw [Exp.exec_val, Exp.exec_world]; exact hs.2
   by_cases hsb : e₂.slotBind = true
-  · have hts : s.slotTy = true := by
+  · -- a slot-resident binder
+    have hts : s.slotTy = true := by
       simp only [Exp.slotBind, Bool.and_eq_true] at hsb; exact hsb.1.1
     have hna0 : e₂.noAddr 0 = true := by
       simp only [Exp.slotBind, Bool.and_eq_true] at hsb; exact hsb.1.2
     simp only [lowerM, hsb, ↓reduceIte]
-    have hbind := msim_slotInit (pf := SProt ρ W) (prot := Prot bp n d (tm.dsz t) Γ S W)
-      (Q := TQ tm bp d ρ S t) (k := k) (c := c + κ.let_)
-      (rest := lowerM e₂ tm.up (.slot n (FR + slotsIn ρ) s.slotN :: ρ) (n + s.size) d)
-      (r₂ := e₂.exec ω .nil κ .nil tm.up.hb (.cons (e₁.exec ω .nil κ .nil .copy env w).val env) (e₁.exec ω .nil κ .nil .copy env w).world)
+    have hbind := msim_slotInit (pf := SProt shape.locations shape.writable)
+      (prot := Prot shape.frameBase shape.frameBytes d (tm.dsz t) Γ shape.slotInfo shape.writable)
+      (Q := TQ tm shape.frameBase d shape.locations shape.slotInfo t) (k := k) (c := c + κ.let_)
+      (rest := lowerM e₂ tm.up (shape.pushSlot s shape.frameBytes).locations
+        (shape.frameBytes + s.size) d)
+      (r₂ := e₂.exec ω .nil κ .nil tm.up.hb (.cons (e₁.exec ω .nil κ .nil .copy env w).val env)
+        (e₁.exec ω .nil κ .nil .copy env w).world)
       e₁ ih₁ H₁ hts hp (fun x hx => hx.noW)
       (fun hh => exec_halted ω κ e₂ _ _ hh)
-      (fun f₁ m₁ hf₁ hfρ hw hm hh => .unpush (Nat.le_refl _) (ih₂.app (H.pushSlot A _ (Nat.le_refl _)
-        (by omega) (by omega) (hf₁.trans H.bpOk) (henv₂ m₁ hm)
+      (fun f₁ m₁ hf₁ hfρ hw hm hh => .unpush (Nat.le_refl _) (ih₂.app (H.pushSlot A _
+        (Nat.le_refl _) (by omega) (by omega) (hf₁.trans H.bpOk) (henv₂ m₁ hm)
         (H.sl.rel.below H.sl.ok hfρ) hts hw hsafe₂ hh hna0) k _))
     have := MSim.tick (t := .let_) H.run hbind
-    exact this.of_eq (by simp [Exp.exec, Tl.hb_up]) (by simp [Exp.exec, Tl.hb_up]) (by simp [Exp.exec, Tick.cost, Tl.hb_up]; omega)
-  · simp only [lowerM, hsb, Bool.false_eq_true, ↓reduceIte]
-    have h₁ := ih₁.app H₁ (.seq (lowerM e₂ tm.up (.own n :: ρ) (n + s.size) d) :: k) (c + κ.let_)
-    have hbind := MSim.bindF (pf := SProt ρ W) (prot₂ := Prot bp n d (tm.dsz t) Γ S W)
-      (r₂ := e₂.exec ω .nil κ .nil tm.up.hb (.cons (e₁.exec ω .nil κ .nil .copy env w).val env) (e₁.exec ω .nil κ .nil .copy env w).world) h₁
+    exact this.of_eq (by simp [Exp.exec, Tl.hb_up]) (by simp [Exp.exec, Tl.hb_up])
+      (by simp [Exp.exec, Tick.cost, Tl.hb_up]; omega)
+  · -- a binder in memory at the watermark
+    simp only [lowerM, hsb, Bool.false_eq_true, ↓reduceIte]
+    have h₁ := ih₁.app H₁ (.seq (lowerM e₂ tm.up (shape.pushOwn s shape.frameBytes).locations
+      (shape.frameBytes + s.size) d) :: k) (c + κ.let_)
+    have hbind := MSim.bindF (pf := SProt shape.locations shape.writable)
+      (prot₂ := Prot shape.frameBase shape.frameBytes d (tm.dsz t) Γ shape.slotInfo shape.writable)
+      (r₂ := e₂.exec ω .nil κ .nil tm.up.hb (.cons (e₁.exec ω .nil κ .nil .copy env w).val env)
+        (e₁.exec ω .nil κ .nil .copy env w).world) h₁
       (fun hh => exec_halted ω κ e₂ _ _ hh) (fun a ha => ⟨hp a ha, ha⟩)
-      (fun x hx => ⟨by obtain ⟨i, hi, _⟩ := hx; exact ⟨i, hi, .inl (noW_getD W i)⟩, hx⟩)
+      (fun x hx => ⟨by obtain ⟨i, hi, _⟩ := hx; exact ⟨i, hi, .inl (noW_getD shape.writable i)⟩,
+        hx⟩)
       (fun f₁ m₁ hf₁ hfk hv hm hh => .unpush (Nat.le_refl _) (ih₂.app (H.push A _ (Nat.le_refl _)
         (by omega) (by omega) (hf₁.trans H.bpOk) (henv₂ m₁ hm) (H.sl.rel.prot hfk) hv
         hsafe₂ hh) k _))
     have := MSim.tick (t := .let_) H.run (MSim.seq_intro H.run hbind)
-    exact this.of_eq (by simp [Exp.exec, Tl.hb_up]) (by simp [Exp.exec, Tl.hb_up]) (by simp [Exp.exec, Tick.cost, Tl.hb_up]; omega)
+    exact this.of_eq (by simp [Exp.exec, Tl.hb_up]) (by simp [Exp.exec, Tl.hb_up])
+      (by simp [Exp.exec, Tick.cost, Tl.hb_up]; omega)
 
 end
 

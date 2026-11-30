@@ -221,15 +221,15 @@ theorem heap_read_eq (h : Heap) : ∀ (A n : Nat), h.read (UInt64.ofNat A) n = r
 
 /-! ## The call site of an extern call -/
 
-/-- What the argument code of one extern call starts from. This is data, the inputs of one call
-site. -/
-structure ArgCall (shape : FrameShape) where
+/-- What the argument code of one extern call starts from, in a function whose variables have the
+types `varTypes`. This is data, the inputs of one call site. -/
+structure ArgCall (varTypes : List Ty) where
   /-- the kinds of the extern's parameters: word, input buffer, output buffer or mutable slice -/
   params : List ExtParam
   /-- the call's arguments, one for each parameter -/
-  args : EArgs shape.varTypes params
+  args : EArgs varTypes params
   /-- the values of the calling function's variables -/
-  env : Env shape.varTypes
+  env : Env varTypes
   /-- the memory, which the argument code reads but does not change -/
   heap : Heap
   /-- the frame slots when the argument code starts -/
@@ -241,7 +241,8 @@ structure ArgCall (shape : FrameShape) where
 slots lie between the scratch slots and the variables' slots, the frame base is in its slot, the
 variables' values are represented, and every slice is one the lowering handles. This is
 proof-only evidence: each field is a fact that the call site establishes. -/
-structure ExtArgsEntry (shape : FrameShape) (call : ArgCall shape) : Prop where
+structure ExtArgsEntry {varTypes : List Ty} (shape : FrameShape) (call : ArgCall varTypes) :
+    Prop where
   /-- the argument slots start above the scratch slot `RX` -/
   afterScratch : RX < call.firstSlot
   /-- the argument words fit below `FR`, where the slot-resident variables start -/
@@ -258,7 +259,8 @@ structure ExtArgsEntry (shape : FrameShape) (call : ArgCall shape) : Prop where
 /-- The argument code `out.code` of `call` has run to the frame `frame'` and built the call record
 `out.record` that the extern call will read, and the record describes the Core call. This is
 proof-only evidence. -/
-structure ExtArgsExit (run : RunSetting) (shape : FrameShape) (call : ArgCall shape)
+structure ExtArgsExit {varTypes : List Ty} (run : RunSetting) (shape : FrameShape)
+    (call : ArgCall varTypes)
     (out : ExtArgsOut) (frame' : Frame) : Prop where
   /-- the code runs from `call.frame` to `frame'`, leaves memory as it was and keeps the slots
   from `FR` on -/
@@ -328,8 +330,9 @@ capacity add no code. In each case the record of the rest comes from the inducti
 and what this argument adds to it is checked by unfolding `extArgs` and the record readers. The
 rest writes only slots above this argument's, so the slots this argument wrote survive, which
 `keepsBelow` says. -/
-theorem extArgs_runs (run : RunSetting) (shape : FrameShape) (call : ArgCall shape)
-    (layout : FrameLayout run.span shape) (entry : ExtArgsEntry shape call) :
+theorem extArgs_runs (run : RunSetting) {varTypes : List Ty} (shape : FrameShape)
+    (call : ArgCall varTypes) (layout : FrameLayout run.span varTypes shape)
+    (entry : ExtArgsEntry shape call) :
     let out : ExtArgsOut := extArgs call.args shape.locations call.firstSlot
     ∃ frame' : Frame, ExtArgsExit run shape call out frame' := by
   have endInSpan : shape.frameBase + shape.frameBytes ≤ run.span.hi := layout.endInSpan
@@ -564,28 +567,25 @@ theorem tick_ext_cost (costModel : CostModel) {Γ : List Ty} {ps : List ExtParam
 unchanged. -/
 theorem ext_reach (run : RunSetting) {Γ : List Ty} (sig : ExtSig) (args : EArgs Γ sig.params)
     (hno : args.noOut = true) (hm : args.memOk = true) (hwc : args.wordCount ≤ FR - REXT)
-    {W : List Bool} {ρ : List Loc} {S : List SI} {n d bp : Nat} {env : Env Γ} {f : Frame} {h : Heap}
-    {w : World} {tm : Tl} (H : MHyp run.oracle (.ext sig args) tm run.span W ρ S n d bp env f h w)
+    {shape : FrameShape} {d : Nat} {env : Env Γ} {f : Frame} {h : Heap} {w : World} {tm : Tl}
+    (H : MHyp run.oracle (.ext sig args) tm run.span shape d env f h w)
     (x : Nat) (rest : Stmt) (K : List Kont) (c : Nat) :
     let result := Exp.exec run.oracle .nil run.costModel .nil .copy (.ext sig args) env w
     ∃ argFrame : Frame, argFrame BP = f BP ∧ (∀ y, FR ≤ y → argFrame y = f y) ∧
       ReachL run.costModel run.oracle run.span
-        ⟨.seq (.tick (.ext args.depth args.slices)) (.seq (extArgs args ρ REXT).code
-          (.seq (.ext sig.sym sig.noreturn x (extArgs args ρ REXT).record sig.flatC) rest)), K, f, h, w, c⟩
+        ⟨.seq (.tick (.ext args.depth args.slices)) (.seq (extArgs args shape.locations REXT).code
+          (.seq (.ext sig.sym sig.noreturn x (extArgs args shape.locations REXT).record sig.flatC)
+            rest)), K, f, h, w, c⟩
         ⟨.skip, .seq rest :: K, argFrame.set x result.val, h, result.world, c + result.steps⟩ := by
-  have hb := H.nU; have hbL := H.nL
   -- every slice argument is one the lowering handles, by the term's own hypotheses
-  have argsOk : args.MOk ρ S env := args.mOk_of (fun i H' h' => H.hole i H' h') H.lawful H.safe hm
-    H.vs (fun i h => by simpa [Exp.VSafe] using h) fun i h => by
-      simpa [Exp.noAddr] using (H.sl.na i h).1
-  -- the calling function's frame and where it lies in memory
-  let shape : FrameShape := ⟨Γ, ρ, S, W, bp, n⟩
-  have layout : FrameLayout run.span shape :=
-    { lay := H.lay, above := H.above, startInSpan := H.lo
-      endInSpan := show bp + n ≤ run.span.hi by omega
-      noWrap := show bp + n ≤ UInt64.size by omega }
+  have argsOk : args.MOk shape.locations shape.slotInfo env :=
+    args.mOk_of (fun i H' h' => H.hole i H' h') H.lawful H.safe hm
+      H.vs (fun i h => by simpa [Exp.VSafe] using h) fun i h => by
+        simpa [Exp.noAddr] using (H.sl.na i h).1
+  -- where the calling function's frame lies in memory
+  have layout : FrameLayout run.span Γ shape := H.layout
   -- the argument code starts from the frame `f` and writes its words from slot `REXT`
-  let call : ArgCall shape :=
+  let call : ArgCall Γ :=
     { params := sig.params, args, env, heap := h, frame := f, firstSlot := REXT }
   have entry : ExtArgsEntry shape call :=
     { afterScratch := show RX < REXT by decide
@@ -595,9 +595,9 @@ theorem ext_reach (run : RunSetting) {Γ : List Ty} (sig : ExtSig) (args : EArgs
   obtain ⟨argFrame, argsRan⟩ := extArgs_runs run shape call layout entry
   -- the record's words, input bytes and capacities make up the Core call; `argsRan` states them
   -- for `call`'s fields, which `rw` matches with `args` and `env` and `simp` does not
-  have recordIsCall : (⟨sig.sym, extWords argFrame (extArgs args ρ REXT).record,
-      extBytes h argFrame (extArgs args ρ REXT).record,
-      extCaps argFrame (extArgs args ρ REXT).record⟩ : Call) = sig.call args env := by
+  have recordIsCall : (⟨sig.sym, extWords argFrame (extArgs args shape.locations REXT).record,
+      extBytes h argFrame (extArgs args shape.locations REXT).record,
+      extCaps argFrame (extArgs args shape.locations REXT).record⟩ : Call) = sig.call args env := by
     rw [argsRan.words, argsRan.bytesIn, argsRan.outCaps]; rfl
   -- the frame base is below `REXT` and the variables' slots from `FR` on, so both are kept
   refine ⟨argFrame, argsRan.keepsBelow BP (show BP < REXT by decide) (by decide) (by decide),
@@ -610,7 +610,7 @@ theorem ext_reach (run : RunSetting) {Γ : List Ty} (sig : ExtSig) (args : EArgs
     simp only [exec1]; exact (argsRan.runs.run _ w _ H.run).trans (ReachL.step' H.run (by
     simp only [exec1]; exact ReachL.step' H.run (by
     simp only [exec1]; exact ReachL.step' H.run (by
-    simp only [exec1, extRun_none (extArgs_noOut args ρ hno REXT)]; rw [recordIsCall]
+    simp only [exec1, extRun_none (extArgs_noOut args shape.locations hno REXT)]; rw [recordIsCall]
     exact ReachL.refl _) argsRan.inSpan)))))))
 
 /-- The case of an extern call without an output buffer, whose word goes through `RX` to the
@@ -618,7 +618,7 @@ destination. -/
 theorem msound_ext {Γ : List Ty} (sig : ExtSig) (args : EArgs Γ sig.params)
     (hno : args.noOut = true) (hm : args.memOk = true) (hwc : args.wordCount ≤ FR - REXT) :
     MSoundAt costModel oracle (.ext sig args) := by
-  refine .leafW (fun span W ρ S n d bp env k f h w c H => ?_) fun K span W ρ S n d bp env k f h w c H => ?_
+  refine .leafW (fun span shape d env k f h w c H => ?_) fun K span shape d env k f h w c H => ?_
   rotate_left
   · obtain ⟨f₁, hf₁, hk₁, hreach⟩ := ext_reach { costModel, oracle, span } sig args hno hm hwc H K .skip k c
     simp only [lowerM]
@@ -633,17 +633,17 @@ theorem msound_ext {Γ : List Ty} (sig : ExtSig) (args : EArgs Γ sig.params)
       · simp only; rw [Frame.set_ne _ _ (by simp only [FR, BP] at hK ⊢; omega)]; exact hf₁
       · exact (wordsRel_one (by decide)).2 (by show WordRel _ _ ((f₁.set K r.val) K); rw [Frame.set_same]; exact wordRel_u64 _)
       · simp only; rw [Frame.set_ne _ _ (Nat.ne_of_lt (SProt.lt_word H.tmOk hp))]; exact hk₁ x hx
-  have hdn := H.dn0; have hd := H.away0; have hb := H.nU; have hbL := H.nL
+  have hdn := H.dn0; have hd := H.away0; have hb := H.noWrap; have hbL := H.inSpan
   obtain ⟨f₁, hf₁, hk₁, hreach⟩ := ext_reach { costModel, oracle, span } sig args hno hm hwc H RX
     (.store .w64 (.slot BP) (UInt64.ofNat d) (.slot RX)) k c
-  have hf₁' : f₁ BP = UInt64.ofNat bp := hf₁.trans H.bpOk
+  have hf₁' : f₁ BP = UInt64.ofNat shape.frameBase := hf₁.trans H.bpOk
   generalize Exp.exec oracle .nil costModel .nil .copy (.ext sig args) env w = r at hreach ⊢
   cases hh : r.world.halted with
   | true => exact ⟨_, hreach, rfl, Nat.le_refl _, Or.inl hh⟩
   | false =>
-    obtain ⟨B, hBl, hBr, hBs⟩ := storeOk_u64 r.val h (bp + d)
+    obtain ⟨B, hBl, hBr, hBs⟩ := storeOk_u64 r.val h (shape.frameBase + d)
     rw [show scalarWidth Ty.u64.size = .w64 by decide] at hBs
-    refine ⟨⟨.skip, k, f₁.set RX r.val, wr h (bp + d) B, r.world, c + r.steps⟩,
+    refine ⟨⟨.skip, k, f₁.set RX r.val, wr h (shape.frameBase + d) B, r.world, c + r.steps⟩,
       hreach.trans (ReachL.step' hh (by simp only [exec1]; exact ReachL.step' hh (by
         simp only [exec1, eval_slot, Frame.set, ↓reduceIte, show (BP = RX) = False by decide,
           hf₁', ofNat_add_ofNat, hBs]; exact ReachL.refl _) (by
@@ -666,30 +666,26 @@ the array written with `vwrite`, and the result word is stored as the continuati
 theorem msound_extMut {Γ : List Ty} {u : Ty} (sig : ExtSig) (args : EArgs Γ sig.params)
     (k : Exp [] (.u64 :: Γ) u) (h1 : args.oneOut = true) (hm : args.memOk = true)
     (hwc : args.wordCount ≤ FR - REXT) (ih : MSoundAt costModel oracle k) : MSoundAt costModel oracle (.extMut sig args k) := by
-  refine fun tm span W ρ S n d bp env kk f h w c H => ?_
+  refine fun tm span shape d env kk f h w c H => ?_
   have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above
   simp only [Exp.memNeed] at hb hbL
-  have A : ArmOk (.extMut sig args k) k tm W :=
+  have A : ArmOk (.extMut sig args k) k tm shape.writable :=
     { conf := by cases tm <;> first | exact k.conf_none | simpa [Exp.Conf] using H.conf,
       restr := H.restr.2, lawful := H.lawful.2, frozen := H.frozen, avoids := fun _ _ h => h.2 }
   obtain ⟨hok, hsk⟩ := H.safe
   -- every slice argument is one the lowering handles, by the term's own hypotheses
-  have argsOk : args.MOk ρ S env := args.mOk_of (fun i H' h' => (H.hole i H' h').1) H.lawful.1
-    hok hm H.vs (fun i h => by simp only [Exp.VSafe, Bool.and_eq_true] at h; exact h.1)
-    fun i h => by
-      have := (H.sl.na i h).1; simp only [Exp.noAddr, Bool.and_eq_true] at this; exact this.1
+  have argsOk : args.MOk shape.locations shape.slotInfo env :=
+    args.mOk_of (fun i H' h' => (H.hole i H' h').1) H.lawful.1 hok hm H.vs
+      (fun i h => by simp only [Exp.VSafe, Bool.and_eq_true] at h; exact h.1) fun i h => by
+        have := (H.sl.na i h).1; simp only [Exp.noAddr, Bool.and_eq_true] at this; exact this.1
   -- the one mutable slice `a[lo..lo+cap]`: its address, capacity and what writing it does
   obtain ⟨N, a, lo, cap, hs, hW, hoa, hcaps, hfill⟩ := args.oneOut_spec h1 argsOk H.restr.1
   -- the setting of this run
   let run : RunSetting := { costModel, oracle, span }
-  -- the calling function's frame and where it lies in memory
-  let shape : FrameShape := ⟨Γ, ρ, S, W, bp, n⟩
-  have layout : FrameLayout run.span shape :=
-    { lay := H.lay, above := H.above, startInSpan := H.lo
-      endInSpan := show bp + n ≤ span.hi by omega
-      noWrap := show bp + n ≤ UInt64.size by omega }
+  -- where the calling function's frame lies in memory
+  have layout : FrameLayout run.span Γ shape := H.layout
   -- the argument code starts from the frame `f` and writes its words from slot `REXT`
-  let call : ArgCall shape :=
+  let call : ArgCall Γ :=
     { params := sig.params, args, env, heap := h, frame := f, firstSlot := REXT }
   have entry : ExtArgsEntry shape call :=
     { afterScratch := show RX < REXT by decide
@@ -697,17 +693,17 @@ theorem msound_extMut {Γ : List Ty} {u : Ty} (sig : ExtSig) (args : EArgs Γ si
       basePtr := H.bpOk, heapRep := H.envRel, frameRep := H.sl.rel, argsOk := argsOk }
   -- run the argument code; it leaves the frame `argFrame` and builds the record
   obtain ⟨argFrame, argsRan⟩ := extArgs_runs run shape call layout entry
-  have argBase : argFrame BP = UInt64.ofNat bp :=
+  have argBase : argFrame BP = UInt64.ofNat shape.frameBase :=
     (argsRan.keepsBelow BP (show BP < REXT by decide) (by decide) (by decide)).trans H.bpOk
   -- the record has an output buffer, and its address operand evaluates to the slice's address
-  obtain ⟨addrOp, capOp, isOut⟩ := extArgs_out args ρ (args.noOut_of_oneOut h1) REXT
+  obtain ⟨addrOp, capOp, isOut⟩ := extArgs_out args shape.locations (args.noOut_of_oneOut h1) REXT
   obtain ⟨addr, addrFound, addrIsSlice⟩ := argsRan.outAddr addrOp capOp isOut
   rw [hoa] at addrFound; cases addrFound
   -- the record's words, input bytes and capacities make up the Core call; `argsRan` states them
   -- for `call`'s fields, which `rw` matches with `args` and `env` and `simp` does not
-  have recordIsCall : (⟨sig.sym, extWords argFrame (extArgs args ρ REXT).record,
-      extBytes h argFrame (extArgs args ρ REXT).record,
-      extCaps argFrame (extArgs args ρ REXT).record⟩ : Call) = sig.call args env := by
+  have recordIsCall : (⟨sig.sym, extWords argFrame (extArgs args shape.locations REXT).record,
+      extBytes h argFrame (extArgs args shape.locations REXT).record,
+      extCaps argFrame (extArgs args shape.locations REXT).record⟩ : Call) = sig.call args env := by
     rw [argsRan.words, argsRan.bytesIn, argsRan.outCaps]; rfl
   -- the oracle's reply `q`, and the bytes `bs` of it that fit the slice
   generalize hq : w.ask oracle (sig.call args env) sig.noreturn = q
@@ -715,8 +711,8 @@ theorem msound_extMut {Γ : List Ty} {u : Ty} (sig : ExtSig) (args : EArgs Γ si
   have hbsl : bs.length ≤ (cap.denote env).toNat := by
     rw [← hbs']; simp only [ExtSig.call, hcaps]; exact fitOut_one_le _ _
   -- the extern returns the reply's word and writes `bs` from the slice's address
-  have hrun : extRun oracle sig.sym sig.noreturn (extArgs args ρ REXT).record argFrame h w =
-      (q.1.result, wr h (placeA a S env + (lo.denote env).toNat) bs, q.2) := by
+  have hrun : extRun oracle sig.sym sig.noreturn (extArgs args shape.locations REXT).record argFrame h w =
+      (q.1.result, wr h (placeA a shape.slotInfo env + (lo.denote env).toNat) bs, q.2) := by
     rw [← hbs']; simp only [extRun, isOut, addrIsSlice, writeBytes_eq_wr]
     rw [recordIsCall, hq, argsRan.outCaps]; rfl
   obtain ⟨henv₁, hout₁⟩ := out_write_rel a lo cap hs H.envRel H.lay hW (by omega) bs hbsl
@@ -724,9 +720,9 @@ theorem msound_extMut {Γ : List Ty} {u : Ty} (sig : ExtSig) (args : EArgs Γ si
       a.set env (vwrite (a.get env) (lo.denote env).toNat bs) := by rw [hfill, hbs']
   -- the call, from the tick to the state after the extern, with its word in slot `x`
   have hreach : ∀ (x : Nat) (rest : Stmt), ReachL costModel oracle span ⟨.seq (.tick (.ext args.depth args.slices))
-        (.seq (extArgs args ρ REXT).code (.seq (.ext sig.sym sig.noreturn x (extArgs args ρ REXT).record sig.flatC)
+        (.seq (extArgs args shape.locations REXT).code (.seq (.ext sig.sym sig.noreturn x (extArgs args shape.locations REXT).record sig.flatC)
           rest)), kk, f, h, w, c⟩
-      ⟨.skip, .seq rest :: kk, argFrame.set x q.1.result, wr h (placeA a S env + (lo.denote env).toNat) bs,
+      ⟨.skip, .seq rest :: kk, argFrame.set x q.1.result, wr h (placeA a shape.slotInfo env + (lo.denote env).toNat) bs,
         q.2, c + (costModel.ext + args.cost costModel)⟩ := by
     intro x rest
     refine ReachL.step' H.run (by simp only [exec1]; exact ReachL.step' H.run (by
@@ -745,7 +741,7 @@ theorem msound_extMut {Γ : List Ty} {u : Ty} (sig : ExtSig) (args : EArgs Γ si
     simp only [Exp.exec, hq, hdenv, Tl.hb_up]
   rw [hexec]
   -- the bytes of the slice's array lie in a writable root, so they are not protected
-  have hprot : ∀ x, Prot bp n d (tm.dsz u) Γ S W x → ¬ InR (placeA a S env) N x := fun x hx hin =>
+  have hprot : ∀ x, Prot shape.frameBase shape.frameBytes d (tm.dsz u) Γ shape.slotInfo shape.writable x → ¬ InR (placeA a shape.slotInfo env) N x := fun x hx hin =>
     hx.2.2 (InW.place a hW (place_in a hs.contig hs.lawful hs.ok H.envRel H.lay hs.ext
       (by rwa [arr_u8_size])) H.lay.length.2)
   simp only [lowerM]
@@ -761,7 +757,7 @@ theorem msound_extMut {Γ : List Ty} {u : Ty} (sig : ExtSig) (args : EArgs Γ si
     rename_i hsb
     simp only [Exp.slotBind, Bool.and_eq_true] at hsb
     have h8 : Ty.u64.size = 8 := rfl
-    have hfK : (argFrame.set (FR + slotsIn ρ) q.1.result) BP = UInt64.ofNat bp := by
+    have hfK : (argFrame.set (FR + slotsIn shape.locations) q.1.result) BP = UInt64.ofNat shape.frameBase := by
       rw [Frame.set_slot_BP, argBase]
     have hK := ih.app (H.pushSlot A q.1.result (Nat.le_refl _) (by omega) (by omega) hfK henv₁
       (((H.sl.rel.keep hfk₁).place_set a hs.ns _).below H.sl.ok fun x _ hx =>
@@ -775,13 +771,13 @@ theorem msound_extMut {Γ : List Ty} {u : Ty} (sig : ExtSig) (args : EArgs Γ si
         rw [Frame.set_ne _ _ (by have := SProt.lt H.sl.ok hp; omega)]; exact hfk₁ x hx)
       (.unpush (Nat.le_refl _) hK)).of_eq rfl rfl rfl
   · have h8 : Ty.u64.size = 8 := rfl
-    obtain ⟨B, hBl, hBr, hBs⟩ := storeOk_u64 q.1.result (wr h (placeA a S env + (lo.denote env).toNat) bs)
-      (bp + n)
+    obtain ⟨B, hBl, hBr, hBs⟩ := storeOk_u64 q.1.result (wr h (placeA a shape.slotInfo env + (lo.denote env).toNat) bs)
+      (shape.frameBase + shape.frameBytes)
     rw [show scalarWidth Ty.u64.size = .w64 by decide] at hBs
-    have hf₂ : (argFrame.set RX q.1.result) BP = UInt64.ofNat bp := by
+    have hf₂ : (argFrame.set RX q.1.result) BP = UInt64.ofNat shape.frameBase := by
       rw [Frame.set_ne _ _ (by decide), argBase]
     have hv : Data.reprBytes q.1.result
-        (rd (wr (wr h (placeA a S env + (lo.denote env).toNat) bs) (bp + n) B) (bp + n) Ty.u64.size) := by
+        (rd (wr (wr h (placeA a shape.slotInfo env + (lo.denote env).toNat) bs) (shape.frameBase + shape.frameBytes) B) (shape.frameBase + shape.frameBytes) Ty.u64.size) := by
       rw [← hBl, rd_wr _ _ _ (by have : Ty.u64.size = 8 := rfl; omega)]; exact hBr
     have hfk₂ : ∀ x, FR ≤ x → (argFrame.set RX q.1.result) x = f x := fun x hx =>
       (Frame.set_keep argFrame _ (by decide) x hx).trans (argsRan.runs.keep x hx)
@@ -790,26 +786,26 @@ theorem msound_extMut {Γ : List Ty} {u : Ty} (sig : ExtSig) (args : EArgs Γ si
         (by have : Ty.u64.size = 8 := rfl; omega))
       ((H.sl.rel.keep hfk₂).place_set a hs.ns _) hv hsk hh) kk
       (c + (costModel.ext + args.cost costModel))
-    have hreach₂ : ReachL costModel oracle span ⟨.skip, .seq (.seq (.store .w64 (.slot BP) (UInt64.ofNat n) (.slot RX))
-          (lowerM k tm.up (.own n :: ρ) (n + 8) d)) :: kk,
-        argFrame.set RX q.1.result, wr h (placeA a S env + (lo.denote env).toNat) bs, q.2,
+    have hreach₂ : ReachL costModel oracle span ⟨.skip, .seq (.seq (.store .w64 (.slot BP) (UInt64.ofNat shape.frameBytes) (.slot RX))
+          (lowerM k tm.up (.own shape.frameBytes :: shape.locations) (shape.frameBytes + 8) d)) :: kk,
+        argFrame.set RX q.1.result, wr h (placeA a shape.slotInfo env + (lo.denote env).toNat) bs, q.2,
         c + (costModel.ext + args.cost costModel)⟩
-        ⟨lowerM k tm.up (.own n :: ρ) (n + 8) d, kk, argFrame.set RX q.1.result,
-          wr (wr h (placeA a S env + (lo.denote env).toNat) bs) (bp + n) B, q.2,
+        ⟨lowerM k tm.up (.own shape.frameBytes :: shape.locations) (shape.frameBytes + 8) d, kk, argFrame.set RX q.1.result,
+          wr (wr h (placeA a shape.slotInfo env + (lo.denote env).toNat) bs) (shape.frameBase + shape.frameBytes) B, q.2,
           c + (costModel.ext + args.cost costModel)⟩ :=
       ReachL.step' hh (by simp only [exec1]; exact ReachL.step' hh (by
         simp only [exec1]; exact ReachL.step' hh (by
         simp only [exec1, eval_slot, hf₂, ofNat_add_ofNat, Frame.set_same, hBs]
         exact ReachL.step' hh (by simp only [exec1]; exact ReachL.refl _)) (by
-          show span.lo ≤ ((Operand.slot BP).eval (argFrame.set RX q.1.result) + UInt64.ofNat n).toNat ∧
-            ((Operand.slot BP).eval (argFrame.set RX q.1.result) + UInt64.ofNat n).toNat +
+          show span.lo ≤ ((Operand.slot BP).eval (argFrame.set RX q.1.result) + UInt64.ofNat shape.frameBytes).toNat ∧
+            ((Operand.slot BP).eval (argFrame.set RX q.1.result) + UInt64.ofNat shape.frameBytes).toNat +
             Width.bytes .w64 ≤ span.hi
           rw [eval_slot, hf₂, ofNat_add_ofNat]
           exact acc_ofNat (by simp only [Width.bytes]; omega) (by omega))))
     refine (MSim.pre ((hreach _ _).trans hreach₂) rfl (hf₂.trans H.bpOk.symm) (fun x hx => ?_)
       (fun x hx _ => hfk₂ x hx) (.unpush (Nat.le_refl _) hK)).of_eq rfl rfl rfl
-    have hx1 := hx.1
-    show wr (wr h _ bs) (bp + n) B (UInt64.ofNat x) = h (UInt64.ofNat x)
+    simp only [FrameShape.pushOwn] at hx; have hx1 := hx.1
+    show wr (wr h _ bs) (shape.frameBase + shape.frameBytes) B (UInt64.ofNat x) = h (UInt64.ofNat x)
     rw [wr_out (by have : Ty.u64.size = 8 := rfl; omega) (by omega) (by omega),
       hout₁ x (by omega) (hprot x hx)]
 
