@@ -293,10 +293,9 @@ three facts of the signature alone: its frame and returned words fit x64's limit
 set lies in the caller-saved locations, and its recorded entry potential pays for the moves of
 its returned words.
 
-A module's export has the properties from the second to the eighth by construction. The others
-hold when the module was compiled against the export's own signature, because the export's
-signature takes its memory need, base word, words read and stack from what its own module computed
-and checked under the same options. -/
+When the module was compiled against the export's own signature under the same options, a
+module's export has every property but `onOwned` from what its own module computed and checked
+(`Part.impShape_exp`). -/
 structure ImpShape (k c : Nat) (out : Mod.Out) (g : Nat) (e : Export) : Prop where
   sig : ∃ sg, out.imports[g]? = some sg ∧ e.name = sg.name ∧ e.sig.rets = sg.rets
   fits : e.sig.Fits

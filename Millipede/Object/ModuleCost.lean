@@ -96,7 +96,8 @@ open RegAlloc (LiveSets)
 variable {T : Tgt} {o : Compile.Options} {srcs : List Src} {outs : List Out} {pss : List Passes}
 
 theorem expsOf_pot {base : Nat} {own : List Lin.Fn} {mems : List Nat} {ps : Passes} {N : Sel.Cert} {j : Nat}
-    {sg : Sig} (h : (expsOf base own mems ps N)[j]? = some sg) : sg.pot = (N (base + j) 0).map slack := by
+    {sg : Sig} (h : (expsOf base own mems ps N)[j]? = some sg) :
+    sg.pot = (N (base + j) 0).map (sigPot sg.rets) := by
   simp only [expsOf, List.getElem?_map, List.getElem?_zipIdx, Option.map_map] at h
   cases h1 : own[j]? <;> cases h2 : ps.q[j]? <;> cases h3 : ps.p[j]? <;>
     simp [List.zip, List.getElem?_zipWith, h1, h2, h3] at h
@@ -108,7 +109,8 @@ of the function in its module. -/
 theorem Run.sig_pot (R : Run T o srcs outs pss) {G : Nat} {sg : Sig}
     (h : (outs.flatMap (·.exports))[G]? = some sg) :
     ∃ m s ps j, srcs[m]? = some s ∧ pss[m]? = some ps ∧ j < s.len ∧
-      G = offAt Src.len srcs m + j ∧ sg.pot = (ps.pot.get (s.imports.length + j) 0).map slack := by
+      G = offAt Src.len srcs m + j ∧
+      sg.pot = (ps.pot.get (s.imports.length + j) 0).map (sigPot sg.rets) := by
   obtain ⟨m, out, j, ho, hj, rfl, he⟩ := getElem?_flatMap_inv (·.exports) (·.exports.length) outs
     (fun _ _ => rfl) G sg h
   obtain ⟨s, hs⟩ : ∃ s, srcs[m]? = some s :=
@@ -221,7 +223,7 @@ theorem Run.funsOk (R : Run T o srcs outs pss) (Q0 : Lin.Prog) (ins' : Sel.InsCo
     | none => rw [h'] at hpot; cases hpot
     | some e' =>
       rw [h'] at hpot
-      exact ⟨e', rfl, by simp only [Option.map_some, Option.some.injEq] at hpot; rw [hpot]; exact le_slack e'⟩
+      exact ⟨e', rfl, by simp only [Option.map_some, Option.some.injEq] at hpot; rw [hpot]; exact le_sigPot _ e'⟩
   · rw [M.base] at hg
     rw [atM_ge (by omega), R.pot_rows hs hp (by omega),
       show s.imports.length + (g - s.imports.length) = g by omega]

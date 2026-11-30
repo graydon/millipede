@@ -34,6 +34,13 @@ need from its region base, and the bytes at entry everywhere else. The suite kee
 bytes are all 5 over a memory of zeros, for 8 bytes from base 16: bytes 16 and 23 are 5, and bytes
 15 and 24 are 0. A `keep` that kept the byte at the end of the range too gives 5 at byte 24, which
 the last check catches.
+
+A signature records its function's entry potential rounded up, and at least the cost of moving its
+returned words after the call beyond one move per word, which a caller's potential pays through
+the callee's. A function returning two words with entry potential -50, as one whose ticks pay for
+its code, records 1, and one returning a word records 0. With entry potential 100 it records 104.
+A signature that recorded the rounded potential alone gives -48 for two words, which the first of
+these checks catches.
 -/
 
 namespace Millipede.Tests.ModuleOf
@@ -80,5 +87,9 @@ example (w : World) : (Outcome.keep ⟨[], fun _ => 5, w⟩ 16 8 fun _ => 0).byt
 example (w : World) : (Outcome.keep ⟨[], fun _ => 5, w⟩ 16 8 fun _ => 0).bytes 23 = 5 := rfl
 example (w : World) : (Outcome.keep ⟨[], fun _ => 5, w⟩ 16 8 fun _ => 0).bytes 15 = 0 := rfl
 example (w : World) : (Outcome.keep ⟨[], fun _ => 5, w⟩ 16 8 fun _ => 0).bytes 24 = 0 := rfl
+
+#guard Mod.sigPot 2 (-50) == 1
+#guard Mod.sigPot 1 (-50) == 0
+#guard Mod.sigPot 2 100 == 104
 
 end Millipede.Tests.ModuleOf

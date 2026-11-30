@@ -45,14 +45,26 @@ a theorem proves it or when it is listed here.
   lies in the caller's, as lowering passes the caller's base raised by its watermark; deriving it
   needs an invariant of the allocated code's runs. `Comp.X64.Part.moduleSound` proves
   `ModuleSound` of the module from the same facts, when every open call also returns
-  (`Comp.X64.Part.Returns`) and the imports satisfy `Comp.X64.ImpShape`, which holds when they are
-  the exports of modules compiled against the same signatures under the same options; that link
-  level theorem is not stated yet.
+  (`Comp.X64.Part.Returns`) and the imports satisfy `Comp.X64.ImpShape`, which
+  `Comp.X64.modulesOf_shapes` (Millipede/Link/LinkShape.lean) proves for the modules of a link of
+  modules compiled under one set of options whose signatures agree, from the open statement below.
   A module whose imports do not all resolve to exports of the modules before it, or that imports a
   function returning more than two words or whose entry its module's potentials do not certify,
   which `moduleOf` does not export, is outside it. The
   link leaves out the objects of functions that the entry does not reach, so applying `link_sound`
   to the modules also needs `moduleOf` restricted to the functions the link keeps.
+- `Comp.X64.ExportOnOwned.Statement` — Millipede/Link/LinkShape.lean — that the meaning of each
+  export of a compiled module reads only the bytes it owns. It needs that an open Lin run accesses
+  memory only through its data region and the imports' owned bytes, and that two frames agreeing on
+  the argument words give the same outcome, which follows from the checker's live sets but is not
+  proved for the open semantics.
+- `EntrySound` of a module that holds the entry function and imports others, the `hent`
+  hypothesis of `Comp.X64.link_sound_compiled` (Millipede/Link/LinkCompiled.lean), is not proved
+  and has no statement of its own. Its source side needs the relation of a module to the program
+  it was split from, which the frontend does not yet give. Its bound is also blocked:
+  `Comp.X64.Export.imp` charges an import's whole contract bound to the open clock, while the
+  program's step cost counts only the callee's ticks, so the caller's certified potential would
+  have to pay the rest of the callee's bound.
 
 ## Still refused by `compile` (open)
 

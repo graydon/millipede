@@ -311,3 +311,5 @@ public import Millipede.Link.OpenRun
 public import Millipede.Link.ModuleLoad
 public import Millipede.Link.ModuleAbi
 public import Millipede.Link.ModuleFacts
+public import Millipede.Link.LinkShape
+public import Millipede.Link.LinkCompiled

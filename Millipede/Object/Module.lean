@@ -72,7 +72,7 @@ open RegAlloc (LocMap LiveSets)
 `frame0` is its frame before register allocation and `frame` after it, `entry` the locations of
 its parameters at its entry, `live` the locations live at its entry, `memNeed` its memory need, and
 `pot` the recorded bound
-on the instructions that run from its entry before its ticks pay for them, rounded up by `slack`,
+on the instructions that run from its entry before its ticks pay for them, rounded up by `sigPot`,
 or `none` when its entry is never reached. -/
 structure Sig where
   name : String
@@ -106,6 +106,19 @@ theorem le_slack (v : Int) : v ≤ slack v := by
   have h4 : Int.neg (-v / s) * s = -(-v / s * s) := Int.neg_mul _ _
   rw [h4]
   omega
+
+/-- The potential that a signature records for a function that returns `n` words and whose entry
+has potential `v`: `v` rounded up by `slack`, and at least what the moves of the returned words
+after a caller's call cost beyond one move per word, so the potential a caller pays for the callee
+also pays for those moves. -/
+def sigPot (n : Nat) (v : Int) : Int := max (slack v) ((Sel.CallOps.resFuel n : Int) - n)
+
+theorem le_sigPot (n : Nat) (v : Int) : v ≤ sigPot n v :=
+  Int.le_trans (le_slack v) (Int.le_max_left _ _)
+
+theorem resFuel_le_sigPot (n : Nat) (v : Int) : (Sel.CallOps.resFuel n : Int) ≤ sigPot n v + n := by
+  have := Int.le_max_right (slack v) ((Sel.CallOps.resFuel n : Int) - n)
+  unfold sigPot; omega
 
 /-- What the assumption ledger of a linked program prints: the program's description, its safety
 theorem, its externs, and for each target the source's stack bound and the bounds on the
@@ -634,7 +647,7 @@ def expsOf (base : Nat) (own : List Lin.Fn) (mems : List Nat) (ps : Passes) (N :
   ((own.zip ps.q).zip ps.p).zipIdx base |>.map fun (((fo, fq), fp), i) =>
     { name := fo.name, rets := fp.ret.length, frame0 := fq.frame, frame := fp.frame,
       entry := RegAlloc.mapOf ps.maps i 0, live := RegAlloc.liveAt ps.lv i 0,
-      memNeed := mems.getD (i - base) 0, pot := (N i 0).map slack : Sig }
+      memNeed := mems.getD (i - base) 0, pot := (N i 0).map (sigPot fp.ret.length) : Sig }
 
 /-- The names that program `P` defines. -/
 def _root_.Millipede.Asm.Prog.defNames {A : Asm.Arch} (P : Asm.Prog A) : List String :=

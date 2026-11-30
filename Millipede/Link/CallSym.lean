@@ -71,10 +71,11 @@ def Export.imp (k : Nat) (e : Export) : Imp :=
     fun ω D vs => e.sig.cost ω (e.sig.baseOfArgs D (argWords k e.sig D vs))
       (argWords k e.sig D vs), e.sig.stack + 8⟩
 
-/-- The meaning and the bound of export `e` read only the bytes it owns, and its meaning writes
-only those. -/
+/-- The meaning and the bound of export `e`, called with its number of argument words, read only
+the bytes it owns, and its meaning writes only those. -/
 def Export.OnOwned (e : Export) : Prop :=
-  ∀ ω b vs (h h' : Flat.Heap) w, (∀ y, e.sig.Owned b vs y → h y = h' y) →
+  ∀ ω b (vs : List UInt64) (h h' : Flat.Heap) w, vs.length = e.sig.args →
+    (∀ y, e.sig.Owned b vs y → h y = h' y) →
     (e.mean ω b vs h w).rets = (e.mean ω b vs h' w).rets ∧
     (e.mean ω b vs h w).world = (e.mean ω b vs h' w).world ∧
     (∀ y, e.sig.Owned b vs y → (e.mean ω b vs h w).bytes y = (e.mean ω b vs h' w).bytes y) ∧
@@ -475,7 +476,8 @@ theorem callSym : CallSym.Statement := by
     rw [hl2 _ (by omega), hmem1]
     exact (hDrel i hi).2.2
   have hw2' : t₂.world = s.world := by rw [hw2, hw1, hM.world]
-  have hon := hok.onOwned ω B vs t₂.mem.bytes s.mem s.world fun y hy => hagree y (hin y hy)
+  have hon := hok.onOwned ω B vs t₂.mem.bytes s.mem s.world (argWords_length _ _ _ _)
+    fun y hy => hagree y (hin y hy)
   have hcostEq : e.sig.cost ω B vs t₂.mem.bytes t₂.world =
       e.sig.cost ω B vs s.mem s.world := by
     rw [hw2']; exact hon.2.2.2
