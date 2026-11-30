@@ -64,14 +64,14 @@ theorem BFacts.mem_offs {fs : BFacts} {y c : Nat} (h : c ∈ fs.offs y) : (y, c)
   · cases he
 
 /-- The facts after an instruction other than a call, a jump or `ret` hold of the frame it
-leaves. -/
+leaves, when the region base of an entry function is the data region's address. -/
 theorem BFacts.holds_next {κ : CostModel} {D : UInt64} {ω : Oracle} {fn : Lin.Fn} {ins : Instr}
-    {s s' : State} (mi : Nat) {bs : UInt64} {fs : BFacts}
+    {s s' : State} (mi : Nat) (top : Bool) {bs : UInt64} {fs : BFacts}
     (hj : ∀ l, ins ≠ .jmp l) (hz : ∀ c l, ins ≠ .jz c l) (hc : ∀ cs l, ins ≠ .jcmp cs l)
-    (hcall : ∀ g a d, ins ≠ .call g a d) (hr : ins ≠ .ret)
+    (hcall : ∀ g a d, ins ≠ .call g a d) (hr : ins ≠ .ret) (htop : top = true → bs = D)
     (h : Lin.exec κ D ω fn ins s = some s') (hh : BFacts.Holds bs s.frame fs) :
     s'.fn = s.fn ∧ s'.pc = s.pc + 1 ∧ s'.stack = s.stack ∧
-      BFacts.Holds bs s'.frame (BFacts.next mi fs ins) := by
+      BFacts.Holds bs s'.frame (BFacts.next mi top fs ins) := by
   cases ins with
   | jmp l => exact absurd rfl (hj l)
   | jz c l => exact absurd rfl (hz c l)
@@ -125,7 +125,14 @@ theorem BFacts.holds_next {κ : CostModel} {D : UInt64} {ω : Oracle} {fn : Lin.
     exact ⟨rfl, rfl, rfl, hh⟩
   | base x =>
     simp only [Lin.exec, Option.some.injEq] at h; subst h
-    exact ⟨rfl, rfl, rfl, BFacts.holds_kill x _ hh⟩
+    refine ⟨rfl, rfl, rfl, ?_⟩
+    cases top with
+    | false => exact BFacts.holds_kill x _ hh
+    | true =>
+      intro z c hz
+      rcases List.mem_cons.1 hz with hz | hz
+      · cases hz; simp [htop rfl]
+      · exact BFacts.holds_kill x _ hh z c hz
 
 /-- The value of the argument that `argAt` checks is the slot's value. -/
 theorem BFacts.argAt_val {fs : BFacts} {args : List Operand} {x c : Nat} {f : Frame} {bs : UInt64}
@@ -144,19 +151,20 @@ variable (B : BaseView)
 
 /-- The suspended activations of an open run, below a running function `g`: each is an own
 function whose facts at its return position hold, with its own region base inside the export's
-memory need, once the words `g` returns are written (proof-only). -/
+memory need, which is the run's base `b` for the entry function, once the words `g` returns are
+written (proof-only). -/
 def StackOk (b : UInt64) (M : Nat) : Nat → List Act → Prop
   | _, [] => True
-  | g, a :: st => B.base ≤ a.fn ∧ (∃ ba, InBase b M ba (B.mem a.fn) ∧
+  | g, a :: st => B.base ≤ a.fn ∧ (∃ ba, InBase b M ba (B.mem a.fn) ∧ (B.top = some a.fn → ba = b) ∧
       ∀ vs : List UInt64, vs.length = B.rl g →
         BFacts.HoldsO ba (a.frame.writes a.dst vs) (B.facts a.fn a.pc)) ∧ StackOk b M a.fn st
 
-/-- The invariant of an open run of an export with region base `b` and memory need `M`: the running
-function is an own function whose facts hold with a region base inside the export's memory need,
-and so are the suspended activations (proof-only). -/
+/-- The invariant of an open run with region base `b` and memory need `M`: the running function is
+an own function whose facts hold with a region base inside the memory need, which is `b` for the
+entry function, and so are the suspended activations (proof-only). -/
 def Inv (b : UInt64) (M : Nat) (s : State) : Prop :=
-  B.base ≤ s.fn ∧ (∃ bs, InBase b M bs (B.mem s.fn) ∧ BFacts.HoldsO bs s.frame (B.facts s.fn s.pc)) ∧
-    B.StackOk b M s.fn s.stack
+  B.base ≤ s.fn ∧ (∃ bs, InBase b M bs (B.mem s.fn) ∧ (B.top = some s.fn → bs = b) ∧
+    BFacts.HoldsO bs s.frame (B.facts s.fn s.pc)) ∧ B.StackOk b M s.fn s.stack
 
 /-- What the base check gives of a view: each own function passes `fnOk`, and `rl` gives the
 returned words of each own function (proof-only). -/
@@ -183,14 +191,23 @@ theorem inBase_off {b bs : UInt64} {M mi mg c : Nat} (hbM : b.toNat + M < 2 ^ 64
   refine ⟨he, ?_⟩
   unfold InBase at hin ⊢; rw [he]; omega
 
-/-- One step of the open semantics keeps the invariant. -/
+/-- Every import of `I`, called in a running world, returns the number of words that `rl` records
+for it (proof-only). -/
+def ImpsRet (I : List Imp) : Prop :=
+  ∀ g im, I[g]? = some im → ∀ ω D vs h w, w.halted = false → (im.mean ω D vs h w).rets.length = B.rl g
+
+/-- One step of the open semantics keeps the invariant, when each import returns its recorded
+number of words and a view with an entry function runs with the data region's address as its
+base. -/
 theorem step_inv {κ : CostModel} {D : UInt64} {V : Lin.Prog} {I : List Imp} (F : B.Fits V)
-    (hI : I.length = B.base) {b : UInt64} {M : Nat} (hbM : b.toNat + M < 2 ^ 64) {ω : Oracle}
+    (hI : I.length = B.base) (hIr : B.ImpsRet I) {b : UInt64} {M : Nat} (hbM : b.toNat + M < 2 ^ 64)
+    (hD : B.top.isSome → b = D) {ω : Oracle}
     {s s' : State} (h : ostep κ D V I ω s = some s') (hs : B.Inv b M s) : B.Inv b M s' := by
-  obtain ⟨hbase, ⟨bs, hin, fs, hfs, hh⟩, hst⟩ := hs
+  obtain ⟨hbase, ⟨bs, hin, htb, fs, hfs, hh⟩, hst⟩ := hs
   unfold ostep at h
   split at h
-  · cases h; exact ⟨hbase, ⟨bs, hin, fs, hfs, hh⟩, hst⟩
+  · cases h; exact ⟨hbase, ⟨bs, hin, htb, fs, hfs, hh⟩, hst⟩
+  rename_i hrun
   split at h
   · -- a call of an import
     rename_i im args d himp
@@ -199,13 +216,15 @@ theorem step_inv {κ : CostModel} {D : UInt64} {V : Lin.Prog} {I : List Imp} (F 
     have hg : g < B.base := hI ▸ (List.getElem?_eq_some_iff.1 hIg).1
     have hok := B.fnOk_at (F.own _ _ hf hbase) hc hfs
     simp only [insOk, callOk, hg, ite_true, Bool.and_eq_true] at hok
-    refine ⟨hbase, ⟨bs, hin, BFacts.sub_holds hok.2 ?_⟩, hst⟩
-    exact BFacts.holds_writes (BFacts.holds_filter hh) fun x c hx => by
-      simp only [List.mem_filter, decide_eq_true_eq] at hx; exact Or.inl hx.2
+    refine ⟨hbase, ⟨bs, hin, htb, BFacts.sub_holds hok.2 ?_⟩, hst⟩
+    refine BFacts.holds_writes (BFacts.holds_filter hh) fun x c hx => ?_
+    simp only [List.mem_filter, Bool.or_eq_true, decide_eq_true_eq] at hx
+    rw [hIr g im hIg ω D _ _ _ (by simpa using hrun)]
+    exact hx.2
   rename_i hnimp
   unfold Lin.step at h
   split at h
-  · cases h; exact ⟨hbase, ⟨bs, hin, fs, hfs, hh⟩, hst⟩
+  · cases h; exact ⟨hbase, ⟨bs, hin, htb, fs, hfs, hh⟩, hst⟩
   split at h
   · cases h
   rename_i fn hf
@@ -220,18 +239,18 @@ theorem step_inv {κ : CostModel} {D : UInt64} {V : Lin.Prog} {I : List Imp} (F 
   | jmp l =>
     simp only [Lin.exec, Option.some.injEq] at h; subst h
     simp only [insOk] at hok
-    exact ⟨hbase, ⟨bs, hin, BFacts.sub_holds hok hh⟩, hst⟩
+    exact ⟨hbase, ⟨bs, hin, htb, BFacts.sub_holds hok hh⟩, hst⟩
   | jz c l =>
     simp only [Lin.exec, Option.some.injEq] at h; subst h
     simp only [insOk, Bool.and_eq_true] at hok
-    refine ⟨hbase, ⟨bs, hin, ?_⟩, hst⟩
+    refine ⟨hbase, ⟨bs, hin, htb, ?_⟩, hst⟩
     split
     · exact BFacts.sub_holds hok.1 hh
     · exact BFacts.sub_holds hok.2 hh
   | jcmp cs l =>
     simp only [Lin.exec, Option.some.injEq] at h; subst h
     simp only [insOk, Bool.and_eq_true] at hok
-    refine ⟨hbase, ⟨bs, hin, ?_⟩, hst⟩
+    refine ⟨hbase, ⟨bs, hin, htb, ?_⟩, hst⟩
     split
     · exact BFacts.sub_holds hok.2 hh
     · exact BFacts.sub_holds hok.1 hh
@@ -242,8 +261,8 @@ theorem step_inv {κ : CostModel} {D : UInt64} {V : Lin.Prog} {I : List Imp} (F 
     rename_i a st hstk
     simp only [Option.some.injEq] at h; subst h
     rw [hstk] at hst
-    obtain ⟨hab, ⟨ba, hina, hret⟩, hst'⟩ := hst
-    exact ⟨hab, ⟨ba, hina, hret _ (by rw [F.rl _ _ hf hbase]; simp)⟩, hst'⟩
+    obtain ⟨hab, ⟨ba, hina, htba, hret⟩, hst'⟩ := hst
+    exact ⟨hab, ⟨ba, hina, htba, hret _ (by rw [F.rl _ _ hf hbase]; simp)⟩, hst'⟩
   | call g args d =>
     have hg : B.base ≤ g := by
       rcases Nat.lt_or_ge g B.base with hlt | hge
@@ -257,10 +276,10 @@ theorem step_inv {κ : CostModel} {D : UInt64} {V : Lin.Prog} {I : List Imp} (F 
     · cases hok
     rename_i e he
     simp only [Bool.and_eq_true, List.any_eq_true, decide_eq_true_eq, List.all_eq_true] at hok
-    obtain ⟨⟨c, -, hcm, hargs⟩, hnext⟩ := hok
+    obtain ⟨⟨htg, c, -, hcm, hargs⟩, hnext⟩ := hok
     obtain ⟨-, hin'⟩ := inBase_off hbM hin hcm
-    refine ⟨hg, ⟨bs + UInt64.ofNat c, hin', e, he, fun x c0 hx => ?_⟩,
-      ⟨hbase, ⟨bs, hin, fun vs hvs => BFacts.sub_holds hnext ?_⟩, hst⟩⟩
+    refine ⟨hg, ⟨bs + UInt64.ofNat c, hin', fun h' => absurd h' (by simpa using htg), e, he,
+      fun x c0 hx => ?_⟩, ⟨hbase, ⟨bs, hin, htb, fun vs hvs => BFacts.sub_holds hnext ?_⟩, hst⟩⟩
     · have := BFacts.argAt_val (hargs (x, c0) hx) hh
       simp only [Flat.Frame.ofList]
       rw [this, UInt64.ofNat_add]; ac_rfl
@@ -270,10 +289,11 @@ theorem step_inv {κ : CostModel} {D : UInt64} {V : Lin.Prog} {I : List Imp} (F 
       show x < d ∨ d + vs.length ≤ x
       omega
   | _ =>
-    obtain ⟨h1, h2, h3, h4⟩ := BFacts.holds_next (B.mem s.fn) (by simp) (by simp) (by simp)
-      (by simp) (by simp) h hh
+    obtain ⟨h1, h2, h3, h4⟩ := BFacts.holds_next (B.mem s.fn) (B.top == some s.fn) (by simp)
+      (by simp) (by simp) (by simp) (by simp)
+      (fun ht => (htb (by simpa using ht)).trans (hD (by simp [beq_iff_eq.1 ht]))) h hh
     simp only [insOk] at hok
-    refine ⟨h1 ▸ hbase, ⟨bs, h1 ▸ hin, ?_⟩, h1 ▸ h3 ▸ hst⟩
+    refine ⟨h1 ▸ hbase, ⟨bs, h1 ▸ hin, h1 ▸ htb, ?_⟩, h1 ▸ h3 ▸ hst⟩
     rw [h1, h2]; exact BFacts.sub_holds hok h4
 
 /-- A run keeps an invariant that each step keeps. -/
@@ -298,7 +318,7 @@ theorem call_imp {V : Lin.Prog} (F : B.Fits V) {b : UInt64} {M : Nat} (hbM : b.t
     B.mem g ≤ M ∧ ∀ L ∈ B.impBase g,
       b.toNat ≤ ((args.map (Operand.eval x.frame)).getD L 0).toNat ∧
         ((args.map (Operand.eval x.frame)).getD L 0).toNat + B.mem g ≤ b.toNat + M := by
-  obtain ⟨hbase, ⟨bs, hin, fs, hfs, hh⟩, -⟩ := hx
+  obtain ⟨hbase, ⟨bs, hin, -, fs, hfs, hh⟩, -⟩ := hx
   have hok := B.fnOk_at (F.own _ _ hf hbase) hc hfs
   simp only [insOk, callOk, hg, ite_true, Bool.and_eq_true, List.any_eq_true, decide_eq_true_eq,
     List.all_eq_true] at hok
@@ -319,12 +339,16 @@ open Millipede.Mod
 
 /-- Every call of an import in an open run of an export of compiled module `P`, entered with the
 export's region base `b` in the location of its last argument word when that location is live,
-with any meanings `I` of the imports, gives the import a region base whose memory need lies within the export's memory need from
+with any meanings `I` of the imports that return their signatures' numbers of words, gives the
+import a region base whose memory need lies within the export's memory need from
 `b` (a proof-only property of the module's code). The callee's memory need is at most the
 export's, and every location that holds the callee's base slot at its entry is passed a word in
 that range. -/
 def Part.PassesBaseM (P : Part) : Prop :=
-  ∀ (I : List Imp), I.length = P.base → ∀ j fn, P.ps.p[j]? = some fn → ∀ ω (b : UInt64) fr h w n x,
+  ∀ (I : List Imp), I.length = P.base →
+    (∀ (g : Nat) (sg : Mod.Sig) (im : Imp), P.out.imports[g]? = some sg → I[g]? = some im →
+      ∀ ω D vs h (w : World), w.halted = false → (im.mean ω D vs h w).rets.length = sg.rets) →
+    ∀ j fn, P.ps.p[j]? = some fn → ∀ ω (b : UInt64) fr h w n x,
     (P.k + Compile.x64Args.getD (P.ar j - 1) 0 ∈ RegAlloc.liveAt P.ps.lv (P.base + j) 0 →
       fr (P.k + Compile.x64Args.getD (P.ar j - 1) 0) = b) → b.toNat + P.memAt j < 2 ^ 64 →
     (osem Millipede.X64.κ b (P.viewM (P.memAt j)) I).run ω (linEntry (P.base + j) fr h w) n = some x →
@@ -349,19 +373,35 @@ def Part.PassesBase (P : Part) (imps : List Export) : Prop :=
       e.InRegion b (P.memAt j)
         (e.sig.baseOfArgs b (argWords P.k e.sig b (args.map (Flat.Operand.eval x.frame))))
 
-/-- A compiled module whose code passes region bases as `PassesBaseM` states passes them as its
-imports' contracts ask, for imports that can stand for its signatures: an import that reads its
-base reads it from the location where the signature's entry map holds the base slot, and one that
-does not is given the caller's base, within whose memory need its own lies. -/
-theorem Part.passesBase_of {P : Part} (G : P.PassesBaseM) {imps : List Export}
-    (hI : imps.length = P.base) (hshape : ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e) :
-    P.PassesBase imps := by
-  intro j fn hj ω b fr h w n x hfr hb hrun fn' g' args d e hf hc he
-  have hsh := hshape g' e he
-  obtain ⟨sg, hsg, -, -⟩ := hsh.sig
-  obtain ⟨hmem, hloc⟩ := G _ (by simp [hI]) j fn hj ω b fr h w n x hfr hb hrun fn' g' args d sg hf hc hsg
+/-- Imports that can stand for a compiled module's signatures return their signatures' numbers of
+words, because each returns its export's number and the export carries the signature's. -/
+theorem Part.impsRet {P : Part} {imps : List Export}
+    (hshape : ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e) :
+    ∀ (g : Nat) (sg : Mod.Sig) (im : Imp), P.out.imports[g]? = some sg →
+      (imps.map (Export.imp P.k))[g]? = some im →
+      ∀ ω D vs h (w : World), w.halted = false → (im.mean ω D vs h w).rets.length = sg.rets := by
+  intro g sg im hsg' him ω D vs h w hw
+  obtain ⟨e, he, rfl⟩ : ∃ e, imps[g]? = some e ∧ e.imp P.k = im := by
+    simpa [List.getElem?_map] using him
+  obtain ⟨sg', hsg'', -, hrets⟩ := (hshape g e he).sig
+  rw [hsg'] at hsg''; cases hsg''
+  rw [← hrets]
+  exact (hshape g e he).retsLen ω _ _ h w (argWords_length _ _ _ _) hw
+
+/-- A call of an import that can stand for signature `sg` of a compiled module passes a region inside
+the `M` bytes from `b`, when the signature's memory need is at most `M` and each location that
+holds the base slot at the signature's entry is passed a base whose memory need lies there. An
+import that reads its base reads it from such a location, and one that does not is given the
+caller's base `b`. -/
+theorem Part.inRegion_of {P : Part} {g : Nat} {e : Export}
+    (hsh : ImpShape P.k (Compile.x64C P.o) P.out g e) {sg : Mod.Sig}
+    (hsg : P.out.imports[g]? = some sg) {b : UInt64} {M : Nat} {ws : List UInt64}
+    (hmem : sg.memNeed ≤ M)
+    (hloc : ∀ L, (Flat.BP, L) ∈ sg.entry →
+      b.toNat ≤ (ws.getD L 0).toNat ∧ (ws.getD L 0).toNat + sg.memNeed ≤ b.toNat + M) :
+    e.InRegion b M (e.sig.baseOfArgs b (argWords P.k e.sig b ws)) := by
   have hm := hsh.memNeed sg hsg
-  have hlt : e.sig.args - 1 < (argWords P.k e.sig b (args.map (Flat.Operand.eval x.frame))).length := by
+  have hlt : e.sig.args - 1 < (argWords P.k e.sig b ws).length := by
     rw [argWords_length]; have := hsh.pos; omega
   simp only [Sig.baseOfArgs, hsh.base, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hlt,
     Option.getD_some, argWords_getElem hlt]
@@ -372,6 +412,17 @@ theorem Part.passesBase_of {P : Part} (G : P.PassesBaseM) {imps : List Export}
     unfold Export.InRegion; rw [hm]; exact this
   · unfold Export.InRegion; rw [hm]; omega
 
+/-- A compiled module whose code passes region bases as `PassesBaseM` states passes them as its
+imports' contracts ask, for imports that can stand for its signatures. -/
+theorem Part.passesBase_of {P : Part} (G : P.PassesBaseM) {imps : List Export}
+    (hI : imps.length = P.base) (hshape : ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e) :
+    P.PassesBase imps := by
+  intro j fn hj ω b fr h w n x hfr hb hrun fn' g' args d e hf hc he
+  have hsh := hshape g' e he
+  obtain ⟨sg, hsg, -, -⟩ := hsh.sig
+  obtain ⟨hmem, hloc⟩ := G _ (by simp [hI]) (Part.impsRet hshape) j fn hj ω b fr h w n x hfr hb
+    hrun fn' g' args d sg hf hc hsg
+  exact Part.inRegion_of hsh hsg hmem hloc
 
 /-- The memory need of a compiled module's own function is the one its source gives. -/
 theorem Part.memAt_eq {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.ps) {j : Nat}
@@ -387,15 +438,41 @@ theorem Part.memAt_eq {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.ps) {j
 
 /-- The view that the base check of a compiled module reads. -/
 abbrev Part.baseView (P : Part) : BaseView :=
-  baseViewOf (P.out.imports.toArray[·]?) P.base P.s.mems P.ps.p P.ps.maps P.ps.lv
+  baseViewOf (P.out.imports.toArray[·]?) P.base (P.s.topAt P.base) (P.s.baseMems P.out.imports)
+    P.ps.p P.ps.maps P.ps.lv
+
+/-- Without the entry function, the memory needs the base check reads are those of the source. -/
+theorem Src.baseMems_none {s : Src} (ht : s.top = none) (imps : List Mod.Sig) :
+    s.baseMems imps = s.mems := by
+  simp [Src.baseMems, Src.mems, ht]
+
+/-- The base check records the number of words of an import's signature as the words the import
+returns. -/
+theorem Part.baseView_rl_imp {P : Part} {g : Nat} {sg : Mod.Sig}
+    (hsg : P.out.imports[g]? = some sg) : P.baseView.rl g = sg.rets := by
+  have hg : g < P.base := (List.getElem?_eq_some_iff.1 hsg).1
+  change Lin.natAt (viewP P.out P.ps).retLens g = _
+  rw [RegAlloc.natAt_retLens_eq]
+  simp only [RegAlloc.retLen, viewP, view]
+  rw [List.getElem?_append_left (by simpa using hg), List.getElem?_map, List.getElem?_range hg]
+  simp [stubAt, hsg, stubOf]
+
+/-- Imports that return their signatures' numbers of words return the numbers the base check
+records. -/
+theorem Part.baseView_impsRet {P : Part} {I : List Imp} (hI : I.length = P.base)
+    (hIr : ∀ (g : Nat) (sg : Mod.Sig) (im : Imp), P.out.imports[g]? = some sg → I[g]? = some im →
+      ∀ ω D vs h (w : World), w.halted = false → (im.mean ω D vs h w).rets.length = sg.rets) :
+    P.baseView.ImpsRet I := fun g im him ω D vs h w hw => by
+  obtain ⟨sg', hsg'⟩ : ∃ sg', P.out.imports[g]? = some sg' :=
+    ⟨_, List.getElem?_eq_getElem (by
+      have := hI; simp only [Part.base] at this; rw [← this]; exact (List.getElem?_eq_some_iff.1 him).1)⟩
+  rw [hIr g sg' im hsg' him ω D vs h w hw, Part.baseView_rl_imp hsg']
 
 /-- A compiled module without the entry function passes the base check in its view with any data
 region. -/
-theorem Part.baseFits {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.ps) (ht : P.s.top = none)
-    (mm : Nat) : P.baseView.Fits (P.viewM mm) where
+theorem Part.baseFits {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.ps) (mm : Nat) : P.baseView.Fits (P.viewM mm) where
   own i fn hf hi := by
     have hok := M.baseOk
-    simp only [ht, Option.isSome_none, Bool.false_or] at hok
     obtain ⟨j, rfl⟩ := Nat.exists_eq_add_of_le hi
     have hj : P.ps.p[j]? = some fn := by rw [← viewP_own]; exact hf
     simp only [BaseView.ok, List.all_eq_true] at hok
@@ -424,25 +501,27 @@ theorem Part.baseInv_entry {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.p
     (hfr : P.k + Compile.x64Args.getD (P.ar j - 1) 0 ∈ RegAlloc.liveAt P.ps.lv (P.base + j) 0 →
       fr (P.k + Compile.x64Args.getD (P.ar j - 1) 0) = b) (h : Flat.Heap) (w : World) :
     P.baseView.Inv b (P.memAt j) (linEntry (P.base + j) fr h w) := by
-  have hok := (Part.baseFits M ht 0).own (P.base + j) fn
+  have hok := (Part.baseFits M 0).own (P.base + j) fn
     ((viewP_own P.out P.ps j).trans hj) (Nat.le_add_right _ _)
   simp only [BaseView.fnOk, Bool.and_eq_true] at hok
   have hmem : P.baseView.mem (P.base + j) = P.memAt j := by
-    rw [Part.memAt_eq M hj]
+    rw [Part.memAt_eq M hj, ← Src.baseMems_none ht P.out.imports]
     show (if P.base + j < P.base then _ else _) = _
     simp only [Nat.add_sub_cancel_left]
     split
     · omega
     · rfl
-  refine ⟨Nat.le_add_right _ _, ⟨b, by simp only [linEntry, hmem, InBase]; omega, ?_⟩, trivial⟩
+  refine ⟨Nat.le_add_right _ _, ⟨b, by simp only [linEntry, hmem, InBase]; omega,
+    fun _ => rfl, ?_⟩, trivial⟩
+  have htop : P.s.topAt P.base = none := by simp [Src.topAt, ht]
   simp only [linEntry]
   split at hok
   · rename_i e he
     refine ⟨e, he, fun x c hx => ?_⟩
     have := (List.all_eq_true.1 hok.1) (x, c) hx
-    simp only [Bool.and_eq_true, beq_iff_eq, List.contains_iff_mem, baseViewOf, List.mem_filterMap,
-      Prod.exists, Option.ite_none_right_eq_some, Option.some.injEq, Bool.and_eq_true, beq_iff_eq,
-      List.contains_iff_mem] at this
+    simp only [Bool.and_eq_true, beq_iff_eq, List.contains_iff_mem, baseViewOf, htop] at this
+    simp only [reduceCtorEq, ↓reduceIte, List.mem_filterMap, Prod.exists, Option.ite_none_right_eq_some,
+      Option.some.injEq] at this
     obtain ⟨rfl, _, y, hm, ⟨rfl, hl⟩, rfl⟩ := this
     have hy := (hbase j y hl).1 hm
     rw [hy, hfr (hy ▸ hl)]; simp
@@ -456,11 +535,12 @@ theorem Part.passesBaseM {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.ps)
     (hbase : ∀ j x, x ∈ RegAlloc.liveAt P.ps.lv (P.base + j) 0 →
       ((Flat.BP, x) ∈ RegAlloc.mapOf P.ps.maps (P.base + j) 0 ↔
         x = P.k + Compile.x64Args.getD (P.ar j - 1) 0)) : P.PassesBaseM := by
-  intro I hI j fn hj ω b fr h w n x hfr hb hrun fn' g' args d sg hf hc hsg
-  have F := Part.baseFits M ht (P.memAt j)
+  intro I hI hIr j fn hj ω b fr h w n x hfr hb hrun fn' g' args d sg hf hc hsg
+  have F := Part.baseFits M (P.memAt j)
+  have hIr' := Part.baseView_impsRet hI hIr
   have hg : g' < P.base := (List.getElem?_eq_some_iff.1 hsg).1
   have hinv := Sem.run_inv _ ω (P.baseView.Inv b (P.memAt j))
-    (fun _ _ hs => P.baseView.step_inv F hI hb hs) n _ x hrun (Part.baseInv_entry M ht hbase hj hfr h w)
+    (fun _ _ hs => P.baseView.step_inv F hI hIr' hb (fun _ => rfl) hs) n _ x hrun (Part.baseInv_entry M ht hbase hj hfr h w)
   obtain ⟨hm, hL⟩ := P.baseView.call_imp F hb hinv hf hc hg
   have hmg : P.baseView.mem g' = sg.memNeed := by
     simp only [baseViewOf, hg, ite_true, List.getElem?_toArray, hsg, Option.map_some,
@@ -470,5 +550,67 @@ theorem Part.passesBaseM {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.ps)
   simp only [baseViewOf, List.getElem?_toArray, hsg, List.mem_filterMap]
   exact ⟨(Flat.BP, L), hBL, by simp⟩
 
+
+/-- The memory need that the base check gives the entry function of a compiled module that holds
+it: the data region's size that the entry's form gives with the memory needs of the module's
+imports and of its own functions. -/
+abbrev Part.topMem (P : Part) : Nat := P.baseView.mem (P.base + P.s.fns.length)
+
+/-- Every call of an import in an open run of the entry function of a compiled module, with its
+data region at `D`, passes a region inside the entry's memory need from `D`, for imports that can
+stand for the module's signatures. The entry function reads its region base with `base`, which
+the open semantics answers with `D`, and the base check follows that base through the run. -/
+theorem Part.entryInRegion {T : Part} (M : ModRun (x64Tgt T.o) T.o T.s T.out T.ps)
+    (ht : T.s.top.isSome = true) {imps : List Export} (hI : imps.length = T.base)
+    (hshape : ∀ g e, imps[g]? = some e → ImpShape T.k (Compile.x64C T.o) T.out g e)
+    {D : UInt64} (hD : D.toNat + T.topMem < 2 ^ 64) (mm : Nat) {ω : Oracle} {f : Flat.Frame}
+    {h : Flat.Heap} {w : World} {n : Nat} {x : Lin.State}
+    (hrun : (osem Millipede.X64.κ D (T.viewM mm) (imps.map (Export.imp T.k))).run ω
+      (linEntry (T.base + T.s.fns.length) f h w) n = some x)
+    {fn' : Lin.Fn} {g' : Nat} {args : List Flat.Operand} {d : Nat} {e : Export}
+    (hf : (T.viewM mm).funs[x.fn]? = some fn') (hc : fn'.code[x.pc]? = some (.call g' args d))
+    (he : imps[g']? = some e) :
+    e.InRegion D T.topMem
+      (e.sig.baseOfArgs D (argWords T.k e.sig D (args.map (Flat.Operand.eval x.frame)))) := by
+  have F := Part.baseFits M mm
+  have hI' : (imps.map (Export.imp T.k)).length = T.baseView.base := by simpa [baseViewOf] using hI
+  have hIr' := Part.baseView_impsRet (by simp [hI]) (Part.impsRet hshape)
+  -- the entry function and its facts at entry
+  have hlen := (PassFacts.of M.passes).lengths.2.2.1
+  obtain ⟨tp, htp⟩ := Option.isSome_iff_exists.1 ht
+  obtain ⟨fn0, hfn0⟩ : ∃ fn0, T.ps.p[T.s.fns.length]? = some fn0 := by
+    refine ⟨_, List.getElem?_eq_getElem ?_⟩
+    rw [hlen]; simp [Src.lin, htp]
+  have htop : T.baseView.top = some (T.base + T.s.fns.length) := by
+    simp [baseViewOf, Src.topAt, htp]
+  have hok := F.own (T.base + T.s.fns.length) fn0 ((viewP_own T.out T.ps _).trans hfn0)
+    (Nat.le_add_right _ _)
+  simp only [BaseView.fnOk, Bool.and_eq_true] at hok
+  have hinv0 : T.baseView.Inv D T.topMem (linEntry (T.base + T.s.fns.length) f h w) := by
+    refine ⟨Nat.le_add_right _ _, ⟨D, by simp only [linEntry, InBase, Part.topMem]; omega, fun _ => rfl, ?_⟩,
+      trivial⟩
+    simp only [linEntry]
+    split at hok
+    · rename_i e0 he0
+      refine ⟨e0, he0, fun y c hy => ?_⟩
+      have := (List.all_eq_true.1 hok.1) (y, c) hy
+      have hseed : T.baseView.seed (T.base + T.s.fns.length) = [] := by
+        simp [baseViewOf, Src.topAt, htp]
+      rw [hseed] at this
+      simp at this
+    · cases hok.1
+  have hinv := Sem.run_inv (osem Millipede.X64.κ D (T.viewM mm) (imps.map (Export.imp T.k))) ω
+    (T.baseView.Inv D T.topMem)
+    (fun _ _ hs => T.baseView.step_inv F hI' hIr' hD (fun _ => rfl) hs) n _ x hrun hinv0
+  obtain ⟨sg, hsg, -, -⟩ := (hshape g' e he).sig
+  have hg : g' < T.base := (List.getElem?_eq_some_iff.1 hsg).1
+  obtain ⟨hm, hL⟩ := T.baseView.call_imp F hD hinv hf hc hg
+  have hmg : T.baseView.mem g' = sg.memNeed := by
+    simp only [baseViewOf, hg, ite_true, List.getElem?_toArray, hsg, Option.map_some,
+      Option.getD_some]
+  rw [hmg] at hm hL
+  refine Part.inRegion_of (hshape g' e he) hsg hm fun L hBL => hL L ?_
+  simp only [baseViewOf, List.getElem?_toArray, hsg, List.mem_filterMap]
+  exact ⟨(Flat.BP, L), hBL, by simp⟩
 
 end Millipede.Comp.X64

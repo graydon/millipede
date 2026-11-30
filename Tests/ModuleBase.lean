@@ -8,14 +8,17 @@ meta import Tests.Sep.Modular
 /-!
 # Tests for the region bases a module passes
 
-A module's compile refuses a `base` instruction in any function but the entry, and, in a module
-without the entry function, a call that passes a region base whose memory need does not fit in
-the caller's. The suite compiles the modules of Tests/Sep/C.lean on both targets. With the memory
-needs the front end gives, every module compiles. Module A has a `base` statement put in front of
-its first function, and the compile refuses A. The modules B and C call functions of module A
-that use memory, and with the memory needs of their own functions lowered to zero the compile
-refuses each of them. A base check that ignored the callee's memory need would let B and C
-through, which the last check catches.
+A module's compile refuses a `base` instruction in any function but the entry, and a call that
+passes a region base whose memory need does not fit in the caller's. The entry function's region
+base is the address its `base` instruction reads, and its memory need is the data region's size
+that its form gives. The suite compiles the modules of Tests/Sep/C.lean on both targets. With the
+memory needs the front end gives, every module compiles, the module `top` that holds the entry
+function included, which a check that made no fact of `base` would refuse. Module A has a `base`
+statement put in front of its first function, and the compile refuses A. The modules B and C call
+functions of module A that use memory, and with the memory needs of their own functions lowered
+to zero the compile refuses each of them. A base check that ignored the callee's memory need would
+let B and C through, which that check catches. With the form of its data region lowered to zero
+bytes, the compile refuses `top`, whose entry passes its callee a region at offset 8.
 -/
 
 namespace Millipede.Tests.ModuleBase
@@ -52,6 +55,10 @@ def withBase (s : Mod.Src) : Mod.Src :=
 /-- Module `s` with every memory need of its own functions zero. -/
 def zeroMem (s : Mod.Src) : Mod.Src := { s with fns := s.fns.map fun f => { f with mem := 0 } }
 
+/-- Module `s` with the form of its data region's size zero, when it holds the entry function. -/
+def zeroForm (s : Mod.Src) : Mod.Src :=
+  { s with top := s.top.map fun (m, fr, _) => (m, fr, { base := 0, sites := [] }) }
+
 /-- info: [[true, true, true, true], [true, true, true, true]] -/
 #guard_msgs in
 #eval [x64Linux, arm64Linux].map fun t => (compiles t "" id).map (·.2)
@@ -65,5 +72,9 @@ def zeroMem (s : Mod.Src) : Mod.Src := { s with fns := s.fns.map fun f => { f wi
 #eval [x64Linux, arm64Linux].map fun t =>
   ["Millipede.Tests.Sep.B", "Millipede.Tests.Sep.C"].map fun n =>
     ((compiles t n zeroMem).lookup n).getD true
+
+/-- info: [false, false] -/
+#guard_msgs in
+#eval [x64Linux, arm64Linux].map fun t => ((compiles t "top" zeroForm).lookup "top").getD true
 
 end Millipede.Tests.ModuleBase

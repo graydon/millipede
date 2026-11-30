@@ -136,8 +136,8 @@ structure ModRun (T : Tgt) (o : Compile.Options) (s : Src) (out : Out) (ps : Pas
   mem : out.mem = s.top.map (·.2.2)
   noC : noCCalls ps.p = true
   noBase : noBases (s.fns.map Lin.linFn) = true
-  baseOk : (s.top.isSome || (baseViewOf (out.imports.toArray[·]?) out.imports.length s.mems ps.p ps.maps
-    ps.lv).ok ps.p) = true
+  baseOk : (baseViewOf (out.imports.toArray[·]?) out.imports.length (s.topAt out.imports.length)
+    (s.baseMems out.imports) ps.p ps.maps ps.lv).ok ps.p = true
 
 theorem ModRun.of_compile {T : Tgt} {o : Compile.Options} {s : Src} {sigs : String → Option Sig}
     {out : Out} (h : compile T o s sigs = .ok out) : ∃ ps, ModRun T o s out ps := by

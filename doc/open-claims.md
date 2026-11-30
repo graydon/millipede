@@ -43,17 +43,20 @@ a theorem proves it or when it is listed here.
   to the modules also needs `moduleOf` restricted to the functions the link keeps.
 - `EntrySound` of a module that holds the entry function and imports others, the `hent`
   hypothesis of `Comp.X64.link_sound_compiled` (Millipede/Link/LinkCompiled.lean), is not proved
-  and has no statement of its own. Its source side needs the relation of a module to the program
-  it was split from, which the frontend does not yet give.
-- A program that holds the allocated functions of compiled modules in link order, as
-  `Comp.X64.Layout` (Millipede/Link/LinkProgram.lean) describes it, is not built from the modules:
-  no definition gives such a program and its numbering from a list of `Comp.X64.Part`s, and
-  `Layout.answers` and `Layout.entry_closed` take one as a hypothesis. The modules' own construction
-  (`Mod.renumber` of each module's `Passes.p`, with `Mod.Run.lock` relating it to `Mod.combined`)
-  is stated over `Mod.Run`, not over `Part`s, and the two are not related.
-- The entry module's open run is `Q`'s closed run (`Comp.X64.Layout.entry_closed`) only when every
-  call of an import in that run passes a region inside `Q`'s data region (`hreg`). The base check
-  that gives this for every other module does not run on the module that holds the entry function.
+  and has no statement of its own. The Lin side is proved: `Comp.X64.Layout.entry_run`
+  (Millipede/Link/LinkLayout.lean) makes the entry module's open run the closed run of the program
+  the modules make together, which `Mod.Run.lock` refines from `Mod.combined`. Missing are the
+  machine side, a driver of the entry module's open run from the loader's start with `main` at the
+  bottom (the open analogue of `X64.run_of_init`, from `orc_step` and `orc_imp`), and its
+  composition with that refinement for events, clock and stack.
+- `Comp.X64.Layout.of_run` (Millipede/Link/LinkLayout.lean) builds the program the modules make
+  together from a `Mod.Run` of the module compiles whose modules are the linked `Part`s
+  (`PartsOf`). For `Part`s compiled one at a time no theorem builds that run: its `imports` field,
+  that each import's number in the layout holds an export with the import's signature, needs the
+  name lookups of `Mod.layout` related to `resolve`, under the distinct names the linker checks.
+  `Layout.entry_run` also takes `LinkMod.Ok` of the modules before the entry module and
+  `T.topMem ≤ Q.mem`, the entry function's form evaluated in its compile against the region size
+  the link evaluates, which are not derived.
 
 ## Still refused by `compile` (open)
 

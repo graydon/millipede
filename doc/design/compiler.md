@@ -122,10 +122,11 @@ functions and one for its constant buffers, so its objects depend only on its ow
 signatures it imports. The top module records the entry's memory need as a constant plus the
 callees it calls at each offset, and the link evaluates that form with the memory needs the modules
 export and emits the data region itself. Only the entry function reads the data region's address,
-and a module is refused when another of its functions does. A module without the entry is also
-refused when a call passes its callee a base pointer at which the callee's memory need does not fit
-in the caller's, which a forward analysis of the allocated code tracks and a check of one
-instruction at a time confirms. The linker checks that every module was compiled against
+and a module is refused when another of its functions does. A module is also refused when a call
+passes its callee a base pointer at which the callee's memory need does not fit in the caller's,
+which a forward analysis of the allocated code tracks and a check of one instruction at a time
+confirms. In the top module the entry's base pointer is the data region's address, and its memory
+need is the value of its form under the memory needs of the module's own functions and imports. The linker checks that every module was compiled against
 the signatures the others export, and the compiler checks that the program the modules make
 together refines the linearized program. The link keeps only the objects of functions that the
 entry reaches, so a library function that nothing calls takes no space in the executable.

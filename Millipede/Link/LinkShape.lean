@@ -208,24 +208,25 @@ theorem Part.exp_onOwned {P : Part} {imps : List Export} {j : Nat} (fn : Lin.Fn)
     simp only [answerOf, e1, e2, ↓reduceDIte]
     refine ⟨?_, ?_, ?_, ?_⟩ <;> first | trivial | exact hag' | rfl
 
-/-- The meaning of an export of a compiled module returns the function's number of words unless it
-halts, when the module's open calls return. The open call that the meaning chooses returns from
-the function it entered, which is the export's own function, because a run from that entry with
-nothing suspended runs it. -/
+/-- The meaning of an export of a compiled module returns the function's number of words, when the
+module's open calls return. A call that halts answers that number of zero words, and the open
+call that the meaning chooses otherwise returns from the function it entered, which is the
+export's own function, because a run from that entry with nothing suspended runs it. -/
 theorem Part.exp_retsLen {P : Part} {imps : List Export} {j : Nat} {fn : Lin.Fn}
     (hj : P.ps.p[j]? = some fn) (hex : P.exported j fn = true) (hret : P.Returns imps) :
     (P.exp imps j fn).RetsLen := by
-  intro ω b vs h w hl hw hno
+  intro ω b vs h w hl hw
   obtain ⟨o, clk, hx⟩ := hret j fn hj hex ω b vs h w hl hw
   have hs := answerOf_spec (R := P.answers (imps.map (Export.imp P.k)) j) ⟨o, clk, hx⟩
-  simp only [Part.exp, Answers.mean] at hno ⊢
-  generalize answerOf (P.answers (imps.map (Export.imp P.k)) j) ω b vs h w = p at hs hno
-  rcases hs with ⟨-, f, o', -, ⟨n, s, hr, -, -, hwo, hend⟩, -, hp⟩ | ⟨-, hp, -⟩
+  simp only [Part.exp, Answers.mean]
+  generalize answerOf (P.answers (imps.map (Export.imp P.k)) j) ω b vs h w = p at hs
+  rcases hs with ⟨-, f, o', -, ⟨n, s, hr, -, -, hwo, hend⟩, hhalt, hp⟩ | ⟨-, hp, -⟩
   rotate_left
   · rw [hp]; simp [Part.sig, hj]
-  rw [hp] at hno ⊢
-  simp only [Outcome.keep] at hno ⊢
-  obtain ⟨fn', hst, hf, -, hrets⟩ := hend.resolve_left (by rw [hwo, hno]; simp)
+  rw [hp]
+  simp only [Outcome.keep]
+  rcases hend with hh | ⟨fn', hst, hf, -, hrets⟩
+  · rw [hhalt (hwo ▸ hh)]; simp [Part.sig, hj]
   rw [orun_root hr hst] at hf
   have hv : (P.viewAt j).funs[P.base + j]? = some fn := by
     show (viewP P.out P.ps).funs[_]? = _
@@ -259,7 +260,7 @@ theorem Part.viewFlex {P : Part} (C : P.Compiled) (hne : P.ps.p ≠ []) {imps : 
     simpa [RegAlloc.Live.liveIn] using this
   · have hst : (P.viewAt j).funs[g]? = some (stubOf sg.frame sg) := P.view_stub hg hsg
     rw [retLen_of hst, show (stubOf sg.frame sg).ret.length = e.sig.rets by simp [stubOf, hrets]]
-    exact hsh.retsLen ω _ _ h w (argWords_length _ _ _ _) hw hno
+    exact hsh.retsLen ω _ _ h w (argWords_length _ _ _ _) hw
 
 /-- The open call of a compiled module's own function `j` answers at most one outcome and clock
 when the module has functions and its imports can stand for its signatures. The open semantics is

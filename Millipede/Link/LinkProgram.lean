@@ -233,8 +233,8 @@ theorem answers (L : Layout ms Q π) {k : Nat} (hk : ∀ (m : Nat) (P : Part) (i
 renumbered, a state of `Q`'s closed run, or both have halted alike, when the module's view has a
 region inside `Q`'s and every call of an import that the run makes passes a region inside `Q`'s.
 The module is the one that holds the entry function, whose open run from its entry is then `Q`'s
-closed run from the entry. The last hypothesis is the base check of a module without the entry
-function stated for this module's run, which the entry module's compile does not run. -/
+closed run from the entry. The last hypothesis is what the base check gives of this module's
+run, which `Layout.entry_run` derives. -/
 theorem entry_closed (L : Layout ms Q π) {k : Nat}
     (hk : ∀ (m : Nat) (P : Part) (imps : List Export), ms[m]? = some (P, imps) → P.k = k)
     (hok : ∀ m x, ms[m]? = some x → m + 1 < ms.length → x.Ok) {D : UInt64}
