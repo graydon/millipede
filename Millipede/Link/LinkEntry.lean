@@ -27,6 +27,8 @@ namespace Millipede.Comp.X64
 
 open Millipede.Mod
 
+variable {D : UInt64} {M : Nat}
+
 /-- Modules `srcs` are a split of program `p` (proof-only): `p` passes the checks of the compiler
 and is safe, the program the modules make together renumbers into `p`'s linearized program under
 a numbering that covers only functions it holds, and that program is well formed. The renumbering
@@ -43,21 +45,19 @@ structure SplitOf (p : Program) (srcs : List Src) : Prop where
   wf : (combined srcs).1.Wf
 
 /-- What the Lin side knows of the module `T` that holds the entry function of a link of program
-`p`, with imports `imps`, in the allocated program `Q` that the linked modules make together,
-where `π` numbers `T`'s view in `Q` (proof-only).
+`p`, with imports `imps` whose contracts name `Q`'s data region at `D`, in the allocated program `Q`
+that the linked modules make together, where `π` numbers `T`'s view in `Q` (proof-only).
 
 - `p` passes the compiler's checks, is safe and lowers to a program whose linearization `Q`
   refines in lock step under the x64 backend's register locations.
 - `T` is compiled, holds the entry function, imports one contract per signature and each can
   stand for its signature.
-- The data region's size that `T`'s entry computes from its form lies within `Q`'s, `Q`'s region
-  is `p`'s, and the entry function is `Q`'s entry.
-- With a data region of `Q`'s size at any base `D` that leaves it inside the address space, the
-  open run of `T`'s entry function follows `Q`'s closed run from its entry under `π`, it never
-  gets stuck when that closed run never does, and each of its states runs a function of the view
-  that `Q` holds renumbered. -/
-structure EntryLin (p : Program) (T : Part) (imps : List Export) (Q : Lin.Prog) (π : Nat → Nat) :
-    Prop where
+- `Q`'s region is `p`'s, and the entry function is `Q`'s entry.
+- With `Q`'s data region at `D`, the open run of `T`'s entry function follows `Q`'s closed run from
+  its entry under `π`, it never gets stuck when that closed run never does, and each of its states
+  runs a function of the view that `Q` holds renumbered. -/
+structure EntryLin (p : Program) (T : Part) (imps : List Export) (Q : Lin.Prog) (π : Nat → Nat)
+    (D : UInt64) : Prop where
   checks : Compile.checks p = true
   safe : p.Safe
   lock : ∃ fp, Flat.lower p = .ok fp ∧
@@ -65,21 +65,17 @@ structure EntryLin (p : Program) (T : Part) (imps : List Export) (Q : Lin.Prog) 
   compiled : T.Compiled
   top : T.s.top.isSome = true
   len : imps.length = T.base
-  shape : ∀ g e, imps[g]? = some e → ImpShape T.k (Compile.x64C T.o) T.out g e
-  mem : T.topMem ≤ Q.mem
+  shape : ∀ g e, imps[g]? = some e → ImpShape D Q.mem T.k (Compile.x64C T.o) T.out g e
   memBytes : Q.mem = p.memBytes
   main : π (T.base + T.s.fns.length) = Q.main
-  follows : ∀ (D : UInt64), D.toNat + Q.mem < 2 ^ 64 → ∀ (ω : Oracle) (f : Flat.Frame)
-    (h : Flat.Heap) (w : World),
-    Follows Millipede.X64.κ D (T.viewM Q.mem) (imps.map (Export.imp T.k)) D Q π ω
+  follows : ∀ (ω : Oracle) (f : Flat.Frame) (h : Flat.Heap) (w : World),
+    Follows Millipede.X64.κ D (T.viewM Q.mem) (imps.map (Export.imp T.k)) Q π ω
       (linEntry (T.base + T.s.fns.length) f h w)
-  neverStuck : ∀ (D : UInt64), D.toNat + Q.mem < 2 ^ 64 → ∀ (ω : Oracle) (f : Flat.Frame)
-    (h : Flat.Heap) (w : World),
+  neverStuck : ∀ (ω : Oracle) (f : Flat.Frame) (h : Flat.Heap) (w : World),
     (Lin.sem Millipede.X64.κ D Q).NeverStuck ω (linEntry Q.main f h w) →
     (osem Millipede.X64.κ D (T.viewM Q.mem) (imps.map (Export.imp T.k))).NeverStuck ω
       (linEntry (T.base + T.s.fns.length) f h w)
-  funs : ∀ (D : UInt64), D.toNat + Q.mem < 2 ^ 64 → ∀ (ω : Oracle) (f : Flat.Frame)
-    (h : Flat.Heap) (w : World) (n : Nat) (s : Lin.State),
+  funs : ∀ (ω : Oracle) (f : Flat.Frame) (h : Flat.Heap) (w : World) (n : Nat) (s : Lin.State),
     (osem Millipede.X64.κ D (T.viewM Q.mem) (imps.map (Export.imp T.k))).run ω
       (linEntry (T.base + T.s.fns.length) f h w) n = some s →
     ∃ fn m, (T.viewM Q.mem).funs[s.fn]? = some fn ∧ Q.funs[π s.fn]? = some (fn.renN π m)
@@ -88,21 +84,21 @@ structure EntryLin (p : Program) (T : Part) (imps : List Export) (Q : Lin.Prog) 
 program's bound, because allocation keeps every frame within the frame of the function it
 allocates and lowering keeps the linearized program's bound within the source's. -/
 theorem EntryLin.stackBytes_le {p : Program} {T : Part} {imps : List Export} {Q : Lin.Prog}
-    {π : Nat → Nat} (E : EntryLin p T imps Q π) : Q.stackBytes T.φ ≤ p.stackBytes x64Linux.φ := by
+    {π : Nat → Nat} {D : UInt64} (E : EntryLin p T imps Q π D) : Q.stackBytes T.φ ≤ p.stackBytes x64Linux.φ := by
   obtain ⟨fp, hl, ⟨L⟩⟩ := E.lock
   exact Nat.le_trans (L.stackBytes x64Linux.φ) (Lin.lower_linearize_stackBytes_le x64Linux.φ hl p.memBytes)
 
 /-- The machine side of the entry module's run. An entry module of which `EntryLin` holds,
-entered at its entry function's symbol with a data region of `Q`'s size and a stack that holds the
+entered at its entry function's symbol with a data region of `Q`'s size at `D` and a stack that holds the
 entry function's open bound, runs `p` when that bound is within `p`'s: it meets `EntrySound`. The
 open bound is the one that the imports' contracts let the module prove. -/
 def EntryMachine.Statement : Prop :=
   ∀ (p : Program) (T : Part) (imps : List Export) (Q : Lin.Prog) (π : Nat → Nat) (entry : String)
-    (sz : Nat), EntryLin p T imps Q π → T.name T.s.fns.length = entry →
+    (sz : Nat) (D : UInt64), EntryLin p T imps Q π D → T.name T.s.fns.length = entry →
     openBound T.k (Compile.x64C T.o) (T.viewM Q.mem) imps (T.viewM Q.mem).main ≤ sz →
     openBound T.k (Compile.x64C T.o) (T.viewM Q.mem) imps (T.viewM Q.mem).main ≤
       p.stackBytes x64Linux.φ →
-    EntrySound p (entryModule T imps Q.mem) entry sz
+    EntrySound p (entryModule T imps Q.mem) entry sz D
 
 /-- In the program that modules make together after allocation, the entry function of the last
 module, which holds it, is the program's entry. -/
@@ -147,7 +143,8 @@ theorem snoc_get {ps : List Part} {T P : Part} {m : Nat} (h : (ps ++ [T])[m]? = 
 knows of its modules in link order (proof-only): each is compiled under `o`, their signatures
 agree, each import names an export of a module before it, the modules are those of a run of the
 module compiles, and they lie in the program they make together as `Layout` states. -/
-structure SnocLink (ps : List Part) (T : Part) (o : Compile.Options) : Prop where
+structure SnocLink (ps : List Part) (T : Part) (o : Compile.Options) (D : UInt64) (M : Nat) :
+    Prop where
   /-- every module is compiled -/
   compiled : ∀ P ∈ ps ++ [T], P.Compiled
   /-- every module is compiled under `o` -/
@@ -156,26 +153,27 @@ structure SnocLink (ps : List Part) (T : Part) (o : Compile.Options) : Prop wher
   agree : SigsAgree (ps ++ [T])
   /-- each import names an export of a module before it -/
   resolves : ∀ (m : Nat) (P : Part), (ps ++ [T])[m]? = some P → ∀ sg ∈ P.out.imports,
-      ∃ e ∈ availOf [] ((ps ++ [T]).take m), e.name = sg.name
+      ∃ e ∈ availOf D M [] ((ps ++ [T]).take m), e.name = sg.name
   /-- the modules are those of a run of the module compiles -/
   run : Run (x64Tgt o) o (srcsOf (ps ++ [T])) (outsOf (ps ++ [T])) (pssOf (ps ++ [T]))
   /-- the modules lie in the program they make together -/
-  layout : Layout (linkMods (ps ++ [T])) (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T])))
+  layout : Layout D M (linkMods D M (ps ++ [T])) (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T])))
     (linkRen (srcsOf (ps ++ [T])))
 
 /-- Modules `ps` and a last module `T`, compiled under one set of options, whose signatures agree,
 whose imports resolve in link order and whose exported names are distinct, as the linker checks,
 make a `SnocLink`. -/
 theorem SnocLink.of {ps : List Part} {T : Part} {o : Compile.Options}
-    (C : ∀ P ∈ T :: ps, P.Compiled) (ho : ∀ P ∈ T :: ps, P.o = o) (hres : Resolves [] ps)
-    (hT : ∀ sg ∈ T.out.imports, ∃ e ∈ availOf [] ps, e.name = sg.name) (hag : SigsAgree (T :: ps))
-    (hnd : (((outsOf (ps ++ [T])).flatMap (·.exports)).map (·.name)).Nodup) : SnocLink ps T o := by
+    (C : ∀ P ∈ T :: ps, P.Compiled) (ho : ∀ P ∈ T :: ps, P.o = o) (hres : Resolves D M [] ps)
+    (hT : ∀ sg ∈ T.out.imports, ∃ e ∈ availOf D M [] ps, e.name = sg.name) (hag : SigsAgree (T :: ps))
+    (hnd : (((outsOf (ps ++ [T])).flatMap (·.exports)).map (·.name)).Nodup) :
+    SnocLink ps T o D M := by
   have C' : ∀ P ∈ ps ++ [T], P.Compiled := fun P hP => C P (mem_snoc.1 hP)
   have ho' : ∀ P ∈ ps ++ [T], P.o = o := fun P hP => ho P (mem_snoc.1 hP)
   have hag' : SigsAgree (ps ++ [T]) := fun P hP P' hP' =>
     hag P (mem_snoc.1 hP) P' (mem_snoc.1 hP')
   have hres' : ∀ (m : Nat) (P : Part), (ps ++ [T])[m]? = some P → ∀ sg ∈ P.out.imports,
-      ∃ e ∈ availOf [] ((ps ++ [T]).take m), e.name = sg.name := by
+      ∃ e ∈ availOf D M [] ((ps ++ [T]).take m), e.name = sg.name := by
     intro m P hP
     rcases snoc_get hP with ⟨hm, hP⟩ | ⟨rfl, rfl⟩
     · rw [List.take_append_of_le_length (Nat.le_of_lt hm)]
@@ -186,7 +184,7 @@ theorem SnocLink.of {ps : List Part} {T : Part} {o : Compile.Options}
 
 /-- Each module of a link of modules compiled under options `o` is compiled under `o`. -/
 theorem linkMods_opts {parts : List Part} {o : Compile.Options} (ho : ∀ P ∈ parts, P.o = o)
-    {m : Nat} {P : Part} {imps : List Export} (h : (linkMods parts)[m]? = some (P, imps)) :
+    {m : Nat} {P : Part} {imps : List Export} (h : (linkMods D M parts)[m]? = some (P, imps)) :
     P.o = o := by
   rw [linkMods_get] at h
   obtain ⟨P', hP', he⟩ := Option.map_eq_some_iff.1 h
@@ -194,8 +192,8 @@ theorem linkMods_opts {parts : List Part} {o : Compile.Options} (ho : ∀ P ∈ 
   exact ho P' (List.mem_of_getElem? hP')
 
 /-- The last module of a link imports the contracts available after the modules before it. -/
-theorem linkMods_last (ps : List Part) (T : Part) :
-    (linkMods (ps ++ [T]))[ps.length]? = some (T, topImps ps T) := by
+theorem linkMods_last (D : UInt64) (M : Nat) (ps : List Part) (T : Part) :
+    (linkMods D M (ps ++ [T]))[ps.length]? = some (T, topImps D M ps T) := by
   rw [linkMods_get, show (ps ++ [T])[ps.length]? = some T by simp]
   simp [topImps, List.take_left']
 
@@ -205,13 +203,18 @@ it imports, in the program the modules make together after allocation. The hypot
 of `link_sound_entry` on the compiled modules, the split, and the distinct exported names that the
 linker checks. -/
 theorem EntryLin.of_parts {p : Program} {ps : List Part} {T : Part} {o : Compile.Options}
+    {D : UInt64}
     (C : ∀ P ∈ T :: ps, P.Compiled) (ht : ∀ P ∈ ps, P.s.top = none) (htop : T.s.top.isSome = true)
-    (ho : ∀ P ∈ T :: ps, P.o = o) (hres : Resolves [] ps)
-    (hT : ∀ sg ∈ T.out.imports, ∃ e ∈ availOf [] ps, e.name = sg.name) (hag : SigsAgree (T :: ps))
+    (ho : ∀ P ∈ T :: ps, P.o = o)
+    (hres : Resolves D (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem [] ps)
+    (hT : ∀ sg ∈ T.out.imports, ∃ e ∈ availOf D (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem
+      [] ps, e.name = sg.name) (hag : SigsAgree (T :: ps))
     (hnd : (((outsOf (ps ++ [T])).flatMap (·.exports)).map (·.name)).Nodup)
-    (hret : ∀ P ∈ ps, ∀ imps, P.Returns imps) (hsp : SplitOf p (srcsOf (ps ++ [T]))) :
-    EntryLin p T (topImps ps T) (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T])))
-      (linkRen (srcsOf (ps ++ [T])) ps.length) := by
+    (hDM : D.toNat + (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem < 2 ^ 64)
+    (hret : ∀ P ∈ ps, ∀ imps, P.Returns D (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem imps)
+    (hsp : SplitOf p (srcsOf (ps ++ [T]))) :
+    EntryLin p T (topImps D (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem ps T)
+      (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))) (linkRen (srcsOf (ps ++ [T])) ps.length) D := by
   obtain ⟨C', ho', hag', hres', R, L⟩ := SnocLink.of C ho hres hT hag hnd
   have hlen : (ps ++ [T]).length = ps.length + 1 := by simp
   have hTs : (srcsOf (ps ++ [T]))[(srcsOf (ps ++ [T])).length - 1]? = some T.s := by simp
@@ -219,10 +222,11 @@ theorem EntryLin.of_parts {p : Program} {ps : List Part} {T : Part} {o : Compile
   have hTp : ∃ x, (pssOf (ps ++ [T]))[(srcsOf (ps ++ [T])).length - 1]? = some x := ⟨T.ps, by simp⟩
   have hmain := Run.linkRen_main R hTs hTo hTp htop
   simp only [srcsOf, List.length_map, hlen, Nat.add_sub_cancel] at hmain
-  obtain ⟨hI, hshape⟩ := topImps_shape C ho hag ht hret hres hT
-  have hk : ∀ (m : Nat) (P : Part) (imps : List Export), (linkMods (ps ++ [T]))[m]? = some (P, imps) →
+  obtain ⟨hI, hshape⟩ := topImps_shape C ho hag hDM hret hres hT
+  have hk : ∀ (m : Nat) (P : Part) (imps : List Export),
+      (linkMods D (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem (ps ++ [T]))[m]? = some (P, imps) →
       P.k = Compile.x64K o := fun m P imps h => congrArg Compile.x64K (linkMods_opts ho' h)
-  have hok := linkMods_ok C' ho' hag' hres'
+  have hok := linkMods_ok C' ho' hag' hDM hres'
     (fun m P hP hm => by
       rcases snoc_get hP with ⟨-, hP⟩ | ⟨rfl, -⟩
       · exact ht P (List.mem_of_getElem? hP)
@@ -231,34 +235,32 @@ theorem EntryLin.of_parts {p : Program} {ps : List Part} {T : Part} {o : Compile
       rcases snoc_get hP with ⟨-, hP⟩ | ⟨rfl, -⟩
       · exact hret P (List.mem_of_getElem? hP)
       · omega)
-  have htm := linkMods_last ps T
-  have hTm := Part.topMem_le R hnd (by simp) htop
+  have htm := linkMods_last D (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem ps T
   obtain ⟨fp, ρ, cov, hl, hR, hin⟩ := hsp.lower
   have L1 := (hR.lockBack hin hsp.wf).lock
   obtain ⟨L2⟩ := R.lock (R.main_lt (s := T.s) (by simp) htop)
-  have hO := fun (D : UInt64) (hD : D.toNat + (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem < 2 ^ 64)
-      (ω : Oracle) (f : Flat.Frame) (h : Flat.Heap) (w : World) => L.entry_open hk hok hD htm (C T List.mem_cons_self).run htop hI
-    hshape hTm ω f h w
-  refine ⟨hsp.checks, hsp.safe, ⟨fp, hl, ⟨?_⟩⟩, C T List.mem_cons_self, htop, hI, hshape, hTm,
-    hR.mem.symm, hmain, fun D hD ω f h w => (hO D hD ω f h w).1, fun D hD ω f h w => ?_,
-    fun D hD ω f h w n s hn => ?_⟩
+  have hO := fun (ω : Oracle) (f : Flat.Frame) (h : Flat.Heap) (w : World) =>
+    L.entry_open hk hok htm (C T List.mem_cons_self).run htop hI ω f h w
+  refine ⟨hsp.checks, hsp.safe, ⟨fp, hl, ⟨?_⟩⟩, C T List.mem_cons_self, htop, hI, hshape,
+    hR.mem.symm, hmain, fun ω f h w => (hO ω f h w).1, fun ω f h w => ?_,
+    fun ω f h w n s hn => ?_⟩
   · show RegAlloc.Lock _ { (combined (srcsOf (ps ++ [T]))).1 with
       funs := (renumber (srcsOf (ps ++ [T])) ((pssOf (ps ++ [T])).map (·.p))).1 }
       (Compile.x64K T.o) (Compile.x64C T.o)
     rw [ho T List.mem_cons_self]
     exact L1.trans L2
   · rw [← hmain]
-    exact (hO D hD ω f h w).2.1
-  · exact (hO D hD ω f h w).2.2 n s hn
+    exact (hO ω f h w).2.1
+  · exact (hO ω f h w).2.2 n s hn
 
 /-- The open bound of the entry function of the last module `T` of a link, which holds it, with
 the contracts it imports and any data region, is at most the stack bound of the program the
 modules make together, when the entry function's number in that program is the program's entry. -/
-theorem SnocLink.openBound_le {ps : List Part} {T : Part} {o : Compile.Options}
-    (S : SnocLink ps T o) (htop : T.s.top.isSome = true)
+theorem SnocLink.openBound_le {ps : List Part} {T : Part} {o : Compile.Options} {D : UInt64}
+    {M : Nat} (S : SnocLink ps T o D M) (htop : T.s.top.isSome = true)
     (hmain : linkRen (srcsOf (ps ++ [T])) ps.length (T.base + T.s.fns.length) =
       (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).main) (mm : Nat) :
-    openBound T.k (Compile.x64C T.o) (T.viewM mm) (topImps ps T) (T.viewM mm).main ≤
+    openBound T.k (Compile.x64C T.o) (T.viewM mm) (topImps D M ps T) (T.viewM mm).main ≤
       (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).stackBytes T.φ := by
   have hTo : T.o = o := S.opts T (by simp)
   have h := S.layout.openBound_le (LinkOrder.of_run S.run (partsOf_self _)) (φ := T.φ)
@@ -271,7 +273,7 @@ theorem SnocLink.openBound_le {ps : List Part} {T : Part} {o : Compile.Options}
       cases he
       have C := S.compiled P (List.mem_of_getElem? hP)
       exact ⟨by simp, Part.callsDown C.run (by simp) 0, fun j fn hj => Part.open_words C.sel (by simp) hj⟩)
-    (linkMods_last ps T) (S.compiled T (by simp)).run htop mm
+    (linkMods_last D M ps T) (S.compiled T (by simp)).run htop mm
   rw [hmain] at h
   exact h
 

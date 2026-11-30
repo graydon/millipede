@@ -17,22 +17,23 @@ signature it was compiled against, the export of that name among the modules bef
 theorems of `Layout` apply to the link. The modules are those of a run of the module compiles,
 whose exported names are distinct, as the linker checks. Modules compiled one at a time make such
 a run when their signatures agree and each import names an export of a module before it, which
-`Run.of_parts` shows. The data region's size that the entry function computes from its form is
-then at most the linked program's, and every module before the last meets `LinkMod.Ok`.
+`Run.of_parts` shows, and then every module before the last meets `LinkMod.Ok`.
 -/
 
 namespace Millipede.Comp.X64
 
 open Millipede.Mod
 
+variable {D : UInt64} {M : Nat}
+
 /-- The modules of a link of the compiled modules `parts`, in link order, each with the contracts
 that its imports resolve to among the exports of the modules before it. -/
-noncomputable def linkMods (parts : List Part) : List LinkMod :=
-  parts.zipIdx.map fun (P, m) => (P, P.out.imports.map (resolve (availOf [] (parts.take m))))
+noncomputable def linkMods (D : UInt64) (M : Nat) (parts : List Part) : List LinkMod :=
+  parts.zipIdx.map fun (P, m) => (P, P.out.imports.map (resolve (availOf D M [] (parts.take m))))
 
 theorem linkMods_get {parts : List Part} {m : Nat} :
-    (linkMods parts)[m]? =
-      (parts[m]?).map fun P => (P, P.out.imports.map (resolve (availOf [] (parts.take m)))) := by
+    (linkMods D M parts)[m]? =
+      (parts[m]?).map fun P => (P, P.out.imports.map (resolve (availOf D M [] (parts.take m)))) := by
   simp only [linkMods, List.getElem?_map, List.getElem?_zipIdx, Option.map_map]
   congr 1
   funext P
@@ -40,17 +41,17 @@ theorem linkMods_get {parts : List Part} {m : Nat} :
 
 /-- Resolving one more module adds its exports after those available before. -/
 theorem availOf_append_one : ∀ (avail : List Export) (ps : List Part) (P : Part),
-    availOf avail (ps ++ [P]) =
-      availOf avail ps ++ (moduleOf P (P.out.imports.map (resolve (availOf avail ps)))).exps
+    availOf D M avail (ps ++ [P]) =
+      availOf D M avail ps ++ (moduleOf P D M (P.out.imports.map (resolve (availOf D M avail ps)))).exps
   | _, [], _ => rfl
   | _, _ :: ps, P => availOf_append_one _ ps P
 
 /-- A contract available after the first `m` compiled modules is an export of one of them, with
 the imports that module resolves. -/
 theorem availOf_take {parts : List Part} : ∀ (m : Nat) (e : Export),
-    e ∈ availOf [] (parts.take m) → ∃ m' P' j fn, m' < m ∧ parts[m']? = some P' ∧
+    e ∈ availOf D M [] (parts.take m) → ∃ m' P' j fn, m' < m ∧ parts[m']? = some P' ∧
       P'.ps.p[j]? = some fn ∧ P'.exported j fn = true ∧
-      e = P'.exp (P'.out.imports.map (resolve (availOf [] (parts.take m')))) j fn
+      e = P'.exp D M (P'.out.imports.map (resolve (availOf D M [] (parts.take m')))) j fn
   | 0, e, he => by simp [availOf] at he
   | m + 1, e, he => by
     rw [List.take_add_one] at he
@@ -99,10 +100,10 @@ theorem Layout.of_run {T : Tgt} {o : Compile.Options} {srcs : List Src} {outs : 
     {pss : List Passes} (R : Run T o srcs outs pss) {parts : List Part}
     (H : PartsOf srcs outs pss parts) (hnd : ((outs.flatMap (·.exports)).map (·.name)).Nodup)
     (hres : ∀ (m : Nat) (P : Part), parts[m]? = some P → ∀ sg ∈ P.out.imports,
-      ∃ e ∈ availOf [] (parts.take m), e.name = sg.name) :
-    Layout (linkMods parts) (linkProg srcs pss) (linkRen srcs) := by
-  have hget : ∀ {m : Nat} {P : Part} {imps : List Export}, (linkMods parts)[m]? = some (P, imps) → parts[m]? = some P ∧
-      imps = P.out.imports.map (resolve (availOf [] (parts.take m))) := by
+      ∃ e ∈ availOf D M [] (parts.take m), e.name = sg.name) :
+    Layout D M (linkMods D M parts) (linkProg srcs pss) (linkRen srcs) := by
+  have hget : ∀ {m : Nat} {P : Part} {imps : List Export}, (linkMods D M parts)[m]? = some (P, imps) → parts[m]? = some P ∧
+      imps = P.out.imports.map (resolve (availOf D M [] (parts.take m))) := by
     intro m P imps h
     rw [linkMods_get, Option.map_eq_some_iff] at h
     obtain ⟨P', hP, he⟩ := h
@@ -271,7 +272,7 @@ signature it is, when the modules' signatures agree and each import names an exp
 before it. -/
 theorem parts_imports {parts : List Part} (C : ∀ P ∈ parts, P.Compiled) (hag : SigsAgree parts)
     (hres : ∀ (m : Nat) (P : Part), parts[m]? = some P → ∀ sg ∈ P.out.imports,
-      ∃ e ∈ availOf [] (parts.take m), e.name = sg.name)
+      ∃ e ∈ availOf D M [] (parts.take m), e.name = sg.name)
     {m : Nat} {P : Part} (hP : parts[m]? = some P) {g : Nat} {sg : Mod.Sig}
     (hg : P.out.imports[g]? = some sg) :
     atM (srcsOf parts) m P.s g < offAt Src.len (srcsOf parts) m ∧
@@ -326,7 +327,7 @@ the linker checks. -/
 theorem Run.of_parts {parts : List Part} {o : Compile.Options} (C : ∀ P ∈ parts, P.Compiled)
     (ho : ∀ P ∈ parts, P.o = o) (hag : SigsAgree parts)
     (hres : ∀ (m : Nat) (P : Part), parts[m]? = some P → ∀ sg ∈ P.out.imports,
-      ∃ e ∈ availOf [] (parts.take m), e.name = sg.name) :
+      ∃ e ∈ availOf D M [] (parts.take m), e.name = sg.name) :
     Run (x64Tgt o) o (srcsOf parts) (outsOf parts) (pssOf parts) := by
   have get3 : ∀ {m : Nat} {s : Src} {out : Mod.Out}, (srcsOf parts)[m]? = some s →
       (outsOf parts)[m]? = some out → ∃ P, parts[m]? = some P ∧ P.s = s ∧ P.out = out := by
@@ -356,15 +357,15 @@ theorem partsOf_self (parts : List Part) :
 link order. -/
 theorem resolves_of_get : ∀ (avail : List Export) (ps : List Part),
     (∀ (m : Nat) (P : Part), ps[m]? = some P → ∀ sg ∈ P.out.imports,
-      ∃ e ∈ availOf avail (ps.take m), e.name = sg.name) → Resolves avail ps
+      ∃ e ∈ availOf D M avail (ps.take m), e.name = sg.name) → Resolves D M avail ps
   | _, [], _ => trivial
   | _, P :: ps, h => ⟨h 0 P rfl, resolves_of_get _ ps fun m P' hP' => h (m + 1) P' hP'⟩
 
 /-- In compiled modules that resolve in link order, each signature of a module names an export of a
 module before it. -/
-theorem Resolves.get : ∀ {avail : List Export} {ps : List Part}, Resolves avail ps →
+theorem Resolves.get : ∀ {avail : List Export} {ps : List Part}, Resolves D M avail ps →
     ∀ (m : Nat) (P : Part), ps[m]? = some P → ∀ sg ∈ P.out.imports,
-      ∃ e ∈ availOf avail (ps.take m), e.name = sg.name
+      ∃ e ∈ availOf D M avail (ps.take m), e.name = sg.name
   | _, [], _, _, _, h => by simp at h
   | _, _ :: _, ⟨hi, _⟩, 0, _, h => by cases h; exact hi
   | _, _ :: _, ⟨_, hr⟩, m + 1, P, h => Resolves.get hr m P h
@@ -374,17 +375,17 @@ the modules are compiled under one set of options, their signatures agree, each 
 export of a module before it, and every module but the last holds no entry function and has open
 calls that return. -/
 theorem linkMods_ok {parts : List Part} {o : Compile.Options} (C : ∀ P ∈ parts, P.Compiled)
-    (ho : ∀ P ∈ parts, P.o = o) (hag : SigsAgree parts)
+    (ho : ∀ P ∈ parts, P.o = o) (hag : SigsAgree parts) (hDM : D.toNat + M < 2 ^ 64)
     (hres : ∀ (m : Nat) (P : Part), parts[m]? = some P → ∀ sg ∈ P.out.imports,
-      ∃ e ∈ availOf [] (parts.take m), e.name = sg.name)
+      ∃ e ∈ availOf D M [] (parts.take m), e.name = sg.name)
     (ht : ∀ (m : Nat) (P : Part), parts[m]? = some P → m + 1 < parts.length → P.s.top = none)
     (hret : ∀ (m : Nat) (P : Part), parts[m]? = some P → m + 1 < parts.length →
-      ∀ imps, P.Returns imps) :
-    ∀ m x, (linkMods parts)[m]? = some x → m + 1 < (linkMods parts).length → x.Ok := by
+      ∀ imps, P.Returns D M imps) :
+    ∀ m x, (linkMods D M parts)[m]? = some x → m + 1 < (linkMods D M parts).length → x.Ok D M := by
   intro m x hx hlast
   rw [linkMods_get] at hx
   obtain ⟨P, hP, rfl⟩ := Option.map_eq_some_iff.1 hx
-  have hlen : (linkMods parts).length = parts.length := by simp [linkMods]
+  have hlen : (linkMods D M parts).length = parts.length := by simp [linkMods]
   rw [hlen] at hlast
   have hPm := List.mem_of_getElem? hP
   -- the modules before `m`
@@ -395,9 +396,8 @@ theorem linkMods_ok {parts : List Part} {o : Compile.Options} (C : ∀ P ∈ par
       have := (List.getElem?_eq_some_iff.1 hi).1
       simp at this; omega
     exact ⟨i, by rwa [List.getElem?_take_of_lt him] at hi, him⟩
-  have hav := availOf_expOf C ho hag [] (parts.take m)
+  have hav := availOf_expOf C ho hag hDM [] (parts.take m)
     (fun Q hQ => List.mem_of_mem_take hQ)
-    (fun Q hQ => by obtain ⟨i, hi, him⟩ := hsub Q hQ; exact ht i Q hi (by omega))
     (fun Q hQ => by obtain ⟨i, hi, him⟩ := hsub Q hQ; exact hret i Q hi (by omega))
     (by simp)
     (resolves_of_get [] _ fun i Q hQ => by
@@ -411,108 +411,22 @@ theorem linkMods_ok {parts : List Part} {o : Compile.Options} (C : ∀ P ∈ par
   simp only [List.getElem?_map, Option.map_eq_some_iff] at he
   obtain ⟨sg, hsg, rfl⟩ := he
   obtain ⟨hmem, hn⟩ := resolve_mem (hres m P hP sg (List.mem_of_getElem? hsg))
-  exact impShape_of_expOf C ho hag hPm hsg (hav _ hmem) hn
+  exact impShape_of_expOf C ho hag hDM hPm hsg (hav _ hmem) hn
 
-/-- A name that the map of a list of pairs inserted into `m` holds comes from the list or from
-`m`. -/
-theorem foldl_insert_mem {β : Type} : ∀ (l : List (String × β)) (m : Std.HashMap String β)
-    (k : String) (v : β), (l.foldl (fun m (p : String × β) => m.insert p.1 p.2) m)[k]? = some v →
-      (k, v) ∈ l ∨ m[k]? = some v
-  | [], _, _, _, h => .inr h
-  | (k', v') :: l, m, k, v, h => by
-    rcases foldl_insert_mem l _ k v h with h | h
-    · exact .inl (List.mem_cons_of_mem _ h)
-    · rw [Std.HashMap.getElem?_insert] at h
-      split at h
-      · cases h; left; simp_all
-      · exact .inr h
-
-/-- The largest site of a form grows with the needs of its callees. -/
-theorem sitesMax_mono {val val' : String → Nat} (h : ∀ n, val n ≤ val' n) :
-    ∀ (l : List (Nat × String)) (b : Nat), MemForm.sitesMax val l b ≤ MemForm.sitesMax val' l b
-  | [], _ => Nat.le_refl _
-  | (o, n) :: l, b => by
-    simp only [MemForm.sitesMax]
-    have := sitesMax_mono h l b
-    have := h n
-    omega
-
-/-- The data region's size that a form gives grows with the map of memory needs it reads, when
-every need of the first map is in the second. -/
-theorem regionOf_mono {m m' : Std.HashMap String Nat} (f : MemForm)
-    (h : ∀ (n : String) (v : Nat), m[n]? = some v → m'[n]? = some v) : regionOf m f ≤ regionOf m' f := by
-  unfold regionOf MemForm.eval
-  refine sitesMax_mono (fun n => ?_) _ _
-  simp only [Std.HashMap.getD_eq_getD_getElem?]
-  cases hn : m[n]? with
-  | none => simp
-  | some v => simp [h n v hn]
-
-/-- The data region's size that the entry function of the last module computes from its form, with
-the memory needs of its imports and its own functions, is at most the size that the program the
-modules make together gives its data region, when the modules' exported names are distinct. Each
-need the entry module reads is the need of the same function among all the modules, and the link
-reads every function's need. -/
-theorem Part.topMem_le {parts : List Part} {o : Compile.Options}
-    (R : Run (x64Tgt o) o (srcsOf parts) (outsOf parts) (pssOf parts))
-    (hnd : (((outsOf parts).flatMap (·.exports)).map (·.name)).Nodup) {T : Part}
-    (hlast : parts.getLast? = some T) (htop : T.s.top.isSome = true) :
-    T.topMem ≤ (linkProg (srcsOf parts) (pssOf parts)).mem := by
-  obtain ⟨⟨st, fr, f⟩, hf⟩ := Option.isSome_iff_exists.1 htop
-  have hT : parts[parts.length - 1]? = some T := by rw [← List.getLast?_eq_getElem?]; exact hlast
-  have hTs : (srcsOf parts)[parts.length - 1]? = some T.s := by simp [hT]
-  have hTo : (outsOf parts)[parts.length - 1]? = some T.out := by simp [hT]
-  have hTp : (pssOf parts)[parts.length - 1]? = some T.ps := by simp [hT]
-  have M := R.run _ _ _ _ hTs hTo hTp
-  -- the entry's need
-  have h1 : T.topMem = regionOf (mapOfList (T.out.imports.map (fun sg => (sg.name, sg.memNeed)) ++
-      T.s.memList)) f := by
-    simp [Part.topMem, baseViewOf, Src.baseMems, hf]
-    omega
-  -- the link's need
-  have hform : ((srcsOf parts).flatMap fun s => (s.top.map (·.2.2)).toList).getLast? = some f := by
-    obtain ⟨ys, hp⟩ := List.getLast?_eq_some_iff.1 hlast
-    rw [hp]
-    simp [hf]
-  have h2 : (linkProg (srcsOf parts) (pssOf parts)).mem = regionOf (memsOf (outsOf parts)) f := by
-    simp only [linkProg, combined, hform, R.memsOf_eq]
-  rw [h1, h2]
-  refine regionOf_mono f fun n v hv => ?_
-  have hL : ((((outsOf parts).flatMap (·.exports)).map fun s => (s.name, s.memNeed)).map (·.1)).Nodup := by
-    rw [List.map_map]; exact hnd
-  refine mapOfList_get hL ?_
-  have hall : ∀ sg ∈ T.out.exports, sg ∈ (outsOf parts).flatMap (·.exports) := fun sg hsg =>
-    List.mem_flatMap.2 ⟨T.out, List.mem_of_getElem? hTo, hsg⟩
-  rcases foldl_insert_mem _ {} n v hv with hm | hm
-  · rcases List.mem_append.1 hm with hm | hm
-    · obtain ⟨sg, hsg, he⟩ := List.mem_map.1 hm
-      cases he
-      obtain ⟨g, hg⟩ := List.mem_iff_getElem?.1 hsg
-      exact List.mem_map.2 ⟨sg, List.mem_of_getElem? (R.imports _ _ _ g sg hTs hTo hg).2, rfl⟩
-    · have L := (PassFacts.of M.passes).lengths
-      rw [Src.memList, ← expsOf_mems (base := T.out.imports.length) (ps := T.ps)
-        (N := T.ps.pot.get) L.2.1 L.2.2.1 T.s.mems_length, ← M.exports] at hm
-      obtain ⟨sg, hsg, he⟩ := List.mem_map.1 hm
-      exact List.mem_map.2 ⟨sg, hall sg hsg, he⟩
-  · simp at hm
-
-/-- The open run of the entry function of the module `T` that holds it, with a data region of
-`Q`'s size at `Q`'s base `D`, follows `Q`'s closed run from the entry function's number, it never
-gets stuck when that closed run never does, and each of its states runs a function of the view
-that `Q` holds renumbered. Every module before `T` meets `LinkMod.Ok`, `T`
-imports contracts that can stand for its signatures, and the data region's size that `T`'s entry
-function computes from its form lies within `Q`'s region. The base check of `T` then places every
-import call of the run inside `Q`'s region, so `Layout.entry_answers` answers it. -/
-theorem Layout.entry_open {ms : List LinkMod} {Q : Lin.Prog} {π : Nat → Nat → Nat}
-    (L : Layout ms Q π) {k : Nat}
+/-- The open run of the entry function of the module `T` that holds it, with `Q`'s data region at
+`D`, follows `Q`'s closed run from the entry function's number, it never gets stuck when that closed
+run never does, and each of its states runs a function of the view that `Q` holds renumbered,
+when every module before `T` meets `LinkMod.Ok` and `T` imports one contract per signature.
+`Layout.entry_answers` answers each import call of the run. -/
+theorem Layout.entry_open {ms : List LinkMod} {Q : Lin.Prog} {π : Nat → Nat → Nat} {D : UInt64}
+    (L : Layout D Q.mem ms Q π) {k : Nat}
     (hk : ∀ (m : Nat) (P : Part) (imps : List Export), ms[m]? = some (P, imps) → P.k = k)
-    (hok : ∀ m x, ms[m]? = some x → m + 1 < ms.length → x.Ok) {D : UInt64}
-    (hD : D.toNat + Q.mem < 2 ^ 64) {t : Nat} {T : Part} {imps : List Export}
+    (hok : ∀ m x, ms[m]? = some x → m + 1 < ms.length → x.Ok D Q.mem)
+    {t : Nat} {T : Part} {imps : List Export}
     (ht : ms[t]? = some (T, imps)) (M : ModRun (x64Tgt T.o) T.o T.s T.out T.ps)
     (htop : T.s.top.isSome = true) (hI : imps.length = T.base)
-    (hshape : ∀ g e, imps[g]? = some e → ImpShape T.k (Compile.x64C T.o) T.out g e)
-    (hTm : T.topMem ≤ Q.mem) (ω : Oracle) (f : Flat.Frame) (h : Flat.Heap) (w : World) :
-    Follows Millipede.X64.κ D (T.viewM Q.mem) (imps.map (Export.imp T.k)) D Q (π t) ω
+    (ω : Oracle) (f : Flat.Frame) (h : Flat.Heap) (w : World) :
+    Follows Millipede.X64.κ D (T.viewM Q.mem) (imps.map (Export.imp T.k)) Q (π t) ω
         (linEntry (T.base + T.s.fns.length) f h w) ∧
       ((Lin.sem Millipede.X64.κ D Q).NeverStuck ω (linEntry (π t (T.base + T.s.fns.length)) f h w) →
         (osem Millipede.X64.κ D (T.viewM Q.mem) (imps.map (Export.imp T.k))).NeverStuck ω
@@ -520,13 +434,9 @@ theorem Layout.entry_open {ms : List LinkMod} {Q : Lin.Prog} {π : Nat → Nat �
       ∀ n s, (osem Millipede.X64.κ D (T.viewM Q.mem) (imps.map (Export.imp T.k))).run ω
         (linEntry (T.base + T.s.fns.length) f h w) n = some s →
         ∃ fn m, (T.viewM Q.mem).funs[s.fn]? = some fn ∧ Q.funs[π t s.fn]? = some (fn.renN (π t) m) := by
-  have G := L.glued ht hI (M := Q.mem) (B := D) (D := D) (Nat.le_refl _) (Nat.le_refl _) (.inl rfl)
-  have HV := L.entry_answers hk hok ht hI (M := Q.mem) (g := T.base + T.s.fns.length) (ω := ω)
-    (f := f) (h := h) (w := w)
-    (fun _ _ _ _ _ _ _ hy hf hc he => by
-      have := Part.entryInRegion M htop hI hshape (by omega) Q.mem hy hf hc he
-      unfold Export.InRegion at this ⊢
-      omega) hD
+  have G := L.glued ht hI
+  have HV := L.entry_answers hk hok ht hI (g := T.base + T.s.fns.length) (ω := ω) (f := f) (h := h)
+    (w := w)
   have hlen : (imps.map (Export.imp T.k)).length ≤ T.base + T.s.fns.length := by
     simp [hI]
   have hd := Part.callsDown M (I := imps.map (Export.imp T.k)) (by simp [hI]) Q.mem
@@ -538,7 +448,7 @@ theorem Layout.entry_open {ms : List LinkMod} {Q : Lin.Prog} {π : Nat → Nat �
     have hl : T.s.fns.length < T.ps.p.length := by
       rw [(PassFacts.of M.passes).lengths.2.2.1]; simp [Src.lin, htp]
     exact (List.getElem?_eq_some_iff.1 (hfn.trans (List.getElem?_eq_getElem hl))).1
-  exact ⟨G.follows hlen HV, G.neverStuck rfl hd hlen hgl HV,
+  exact ⟨G.follows hlen HV, G.neverStuck hd hlen hgl HV,
     fun _ _ hn => G.orun_funs hd hlen hgl hn⟩
 
 end Millipede.Comp.X64

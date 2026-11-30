@@ -187,8 +187,6 @@ namespace Millipede.Comp.X64
 
 open Millipede.Mod
 
-/-- The view of compiled module `P` after allocation, with the data region of `m` bytes. -/
-abbrev Part.viewM (P : Part) (m : Nat) : Lin.Prog := { viewP P.out P.ps with mem := m }
 
 /-- The x64 selector of a compiled module's view with the data region of `m` bytes, with the
 module's live sets. -/

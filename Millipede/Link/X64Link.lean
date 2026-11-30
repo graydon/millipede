@@ -121,30 +121,49 @@ structure Start (E : Module) (σ : String → Option UInt64) (entry : String) (s
     ∀ b ∈ E.asm.bss, ∀ D, σ b.1 = some D → D.toNat + b.2 ≤ lo
   bss : E.asm.BssAt σ s₀.mem
 
-/-- The entry module `E` runs program `p`: under every symbol assignment and every context that
-keeps its code loaded, if its imports meet their contracts, then from every start the machine
-never gets stuck, produces the source's events, keeps its stack within the source's bound and
-runs each reactor step within the source's bound. -/
-def EntrySound (p : Program) (E : Module) (entry : String) (stack : Nat) : Prop :=
-  ∀ (σ : String → Option UInt64) (Ctx : Memory → Prop), Stable Ctx →
+/-- The entry module `E` runs program `p` with its data region at `D`: under every symbol
+assignment that places the region's symbol at `D`, when it places it at all, and every context that keeps its code loaded, if
+its imports meet their contracts, then from every start the machine never gets stuck, produces the
+source's events, keeps its stack within the source's bound and runs each reactor step within the
+source's bound. The imports' contracts may name the region, which is why `D` is fixed. -/
+def EntrySound (p : Program) (E : Module) (entry : String) (stack : Nat) (D : UInt64) : Prop :=
+  ∀ (σ : String → Option UInt64) (Ctx : Memory → Prop), (∀ a, σ Sel.memSym = some a → a = D) →
+    Stable Ctx →
     (∀ m, Ctx m → E.asm.Loaded σ m ∧ m.WxorX) → (∀ e ∈ E.imps, Holds σ Ctx e) →
     ∀ s₀ : MState Regs, Ctx s₀.mem → Start E σ entry stack s₀ → ∀ ω : Oracle,
       let m := Machine.run x64Linux s₀ ω
       m.NeverStuck ∧ TraceEq m.trace (p.events ω) ∧ m.StackWithin (p.stackBytes x64Linux.φ) ∧
         m.StepsWithin (p.events ω) (fun k => p.stepCost k ω x64Linux.κ)
 
+/-- A zero-initialised region of a linked program, at the address the linker gives its symbol,
+ends inside the address space, because the linker places it below the stack. -/
+theorem link_bss_fits {P : Asm.Prog Millipede.X64.arch} {objs : List Obj} {entry : String}
+    {sz : Nat} {img : Image} (hA : Asm.ObjectsOf Millipede.X64.asm P objs)
+    (hk : Link.link (Link.Config.x64Linux entry sz) objs = .ok img) {b : String × Nat}
+    (hb : b ∈ P.bss) {D : UInt64}
+    (hD : Link.defAddr (Link.layout (Link.Config.x64Linux entry sz) objs) objs b.1 = some D) :
+    D.toNat + b.2 < 2 ^ 64 := by
+  have st := Sel.link_start Millipede.X64.asmLaws hA hk Millipede.X64.linux rfl rfl
+    (by show 3 ≤ 12; decide) (by show (0x7ffffffff000 : UInt64).toNat ≤ 2 ^ 47; decide)
+  have h1 := st.below b hb D hD
+  have h2 := st.region.top
+  omega
+
 /-- The link theorem on x64 Linux. Modules in link order that each meet their contract, with an
-entry module that runs `p`, assembled into objects of one program `P` that holds all their code
-and linked into an ELF file, give a file with the conclusion of `compile_sound` for `p`. -/
+entry module that runs `p` with its data region where the linker places the region's symbol,
+assembled into objects of one program `P` that holds all their code and linked into an ELF file,
+give a file with the conclusion of `compile_sound` for `p`. -/
 theorem link_sound {p : Program} {ms : List Module} {E : Module} {P : Asm.Prog Millipede.X64.arch}
-    {objs : List Obj} {entry : String} {sz : Nat} {img : Image} {bs : List UInt8}
+    {objs : List Obj} {entry : String} {sz : Nat} {img : Image} {bs : List UInt8} {D : UInt64}
     (hE : E ∈ ms) (hfuns : ∀ M ∈ ms, ∀ f ∈ M.asm.funs, f ∈ P.funs)
     (hdata : ∀ M ∈ ms, ∀ d ∈ M.asm.data, d ∈ P.data) (hbss : ∀ b ∈ E.asm.bss, b ∈ P.bss)
     (hmain : ∃ f ∈ E.asm.funs, f.name = entry)
     (hA : Asm.ObjectsOf Millipede.X64.asm P objs)
     (hk : Link.link (Link.Config.x64Linux entry sz) objs = .ok img)
     (hw : x64Linux.fmt.write img = .ok bs)
-    (ho : Ordered [] ms) (hs : ∀ M ∈ ms, ModuleSound M) (hent : EntrySound p E entry sz) :
+    (hD : ∀ a, Link.defAddr (Link.layout (Link.Config.x64Linux entry sz) objs) objs Sel.memSym = some a →
+      a = D)
+    (ho : Ordered [] ms) (hs : ∀ M ∈ ms, ModuleSound M) (hent : EntrySound p E entry sz D) :
     SoundFor x64Linux p bs := by
   have st := Sel.link_start Millipede.X64.asmLaws hA hk Millipede.X64.linux rfl rfl
     (by show 3 ≤ 12; decide) (by show (0x7ffffffff000 : UInt64).toNat ≤ 2 ^ 47; decide)
@@ -156,7 +175,7 @@ theorem link_sound {p : Program} {ms : List Module} {E : Module} {P : Asm.Prog M
   have hall := link_specs hst (restricts_loaded P σ) ⟨_, st.loaded, st.wx⟩ ms [] hl hs ho (by simp)
   obtain ⟨f, hf, hfn⟩ := hmain
   refine ⟨_, (Elf.x64Linux_laws Millipede.X64.linux).load_write img _ hw, fun ω => ?_⟩
-  refine hent σ Ctx hst (hl · · E hE) (fun e he => ?_) _ ⟨st.loaded, st.wx⟩
+  refine hent σ Ctx hD hst (hl · · E hE) (fun e he => ?_) _ ⟨st.loaded, st.wx⟩
     ⟨st.world, ⟨img.entry, ?_, rfl⟩,
       ⟨_, _, st.region, st.zero, st.top, st.size, fun b hb => st.below b (hbss b hb)⟩,
       fun b hb => st.bss b (hbss b hb)⟩ ω
@@ -175,9 +194,9 @@ theorem entrySound_whole {p : Program} {fp : Flat.Prog} {k c : Nat} {P' : Lin.Pr
     (hA : Millipede.X64.select k c P' mb = .ok A)
     (hb : Sel.budgetOk (Millipede.X64.counts k c mb (RegAlloc.Live.of P')) Millipede.X64.κ P' C = true)
     (hen : ∃ f, A.funs[P'.main]? = some f ∧ f.name = entry)
-    (hsz : P'.stackBytes (Millipede.X64.φ.words k c) ≤ sz) :
-    EntrySound p ⟨A, [], []⟩ entry sz := by
-  intro σ Ctx _ hld _ s₀ hc ⟨hw, ⟨a, ha, hr⟩, ⟨lo, N, hR, hz, htop, hN, hbelow⟩, hbss⟩ ω
+    (hsz : P'.stackBytes (Millipede.X64.φ.words k c) ≤ sz) (D : UInt64) :
+    EntrySound p ⟨A, [], []⟩ entry sz D := by
+  intro σ Ctx _ _ hld _ s₀ hc ⟨hw, ⟨a, ha, hr⟩, ⟨lo, N, hR, hz, htop, hN, hbelow⟩, hbss⟩ ω
   have hI : Millipede.X64.Init k c P' A σ lo N s₀ :=
     { world := hw, wx := (hld _ hc).2, loaded := (hld _ hc).1, region := hR
       entry := by
@@ -217,8 +236,9 @@ theorem link_sound_one {p : Program} {fp : Flat.Prog} {k c : Nat} {P' : Lin.Prog
     (hw : x64Linux.fmt.write img = .ok bs) : SoundFor x64Linux p bs := by
   obtain ⟨f, hf, hfn⟩ := hen
   exact link_sound (ms := [⟨A, [], []⟩]) List.mem_cons_self (by simp) (by simp) (by simp)
-    ⟨f, List.mem_of_getElem? hf, hfn⟩ hO hlk hw ⟨by simp, trivial⟩ (by simp [ModuleSound])
-    (entrySound_whole hm hl hs hk L hA hb ⟨f, hf, hfn⟩ hsz)
+    ⟨f, List.mem_of_getElem? hf, hfn⟩ hO hlk hw (D := (Link.defAddr (Link.layout (Link.Config.x64Linux entry sz) objs) objs Sel.memSym).getD 0)
+    (fun a h => by rw [h]; rfl) ⟨by simp, trivial⟩
+    (by simp [ModuleSound]) (entrySound_whole hm hl hs hk L hA hb ⟨f, hf, hfn⟩ hsz _)
 
 /-! ## The contract of each function of a selected program -/
 

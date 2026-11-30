@@ -14,8 +14,8 @@ program: called from a frame of the program's Lin code, it answers with the outc
 of that function's Lin call. `Part.exp_linAnswers` proves this for one export and one entry, from
 two facts about the program: it holds the module's view with its functions renumbered (`Glued`),
 and every call of an import that the export's open call makes is itself answered by a Lin call of
-the program. The answer also needs the open call to leave every byte outside the export's memory
-need as it was, which `Part.exportKeeps` proves.
+the program. The answer also needs the open call to leave every byte outside the data region as it
+was, which `Part.exportKeeps` proves.
 
 The export's meaning is the outcome of its open call in the module's view, from a frame with the
 argument words in their pinned locations. The caller's frame agrees with that frame on every
@@ -84,93 +84,69 @@ theorem Part.extKeeps {P : Part} (hs : P.Selected) (D : UInt64) (m : Nat) :
     have hj : P.ps.p[j]? = some fn := by rw [← viewP_own]; exact hf
     exact extRun_keep (P.extShape hs hj hin) D m ω f h w hm
 
-/-- Each open call of an exported function of a compiled module that holds no entry leaves every
-byte outside its memory need from its region base as it was, when it is entered as callers enter
-it and its imports can stand for its signatures. The function's own loads and stores lie in its
-data region, which is its memory need; an extern call writes at most its output buffer's capacity
-into a buffer that lies in the region; and each import writes only the bytes it owns, which the
-module's base check places inside the export's memory need. -/
-theorem Part.exportKeeps {P : Part} (C : P.Compiled) (ht : P.s.top = none) {imps : List Export}
-    (hI : imps.length = P.base)
-    (hshape : ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e)
-    {j : Nat} {fn : Lin.Fn} (hj : P.ps.p[j]? = some fn) (hex : P.exported j fn = true)
-    {ω : Oracle} {B : UInt64} {aw : List UInt64} {f : Frame} {h : Heap} {w : World} {o : Outcome}
-    {clk : Nat} (hlen : aw.length = P.ar j) (hfit : P.Fits j B aw) (hargs : ArgsAt P.k aw f)
-    (hR : OReturns Millipede.X64.κ B (P.viewAt j) (imps.map (Export.imp P.k)) ω (P.base + j) f h w
+/-- Each open call of an exported function of a compiled module leaves every byte outside the
+program's data region as it was, when its imports can stand for its signatures. The function's own
+loads and stores lie in the data region; an extern call writes at most its output buffer's capacity
+into a buffer that lies in the region; and each import writes only the bytes it owns, which lie in
+the region. -/
+theorem Part.exportKeeps {P : Part} (C : P.Compiled) {D : UInt64} {M : Nat} {imps : List Export}
+    (hshape : ∀ g e, imps[g]? = some e → ImpShape D M P.k (Compile.x64C P.o) P.out g e)
+    {j : Nat} {ω : Oracle} {f : Frame} {h : Heap} {w : World} {o : Outcome} {clk : Nat}
+    (hR : OReturns Millipede.X64.κ D (P.viewM M) (imps.map (Export.imp P.k)) ω (P.base + j) f h w
       o clk) :
-    HKeep B (P.memAt j) h o.bytes := by
-  have G := Part.passesBase_of (Part.passesBaseM C.run ht C.baseAt) hI hshape
-  obtain ⟨h0, -⟩ := C.ar j fn hj hex
-  have hfb : f (P.k + Compile.x64Args.getD (P.ar j - 1) 0) = B := by
-    rw [hargs (P.ar j - 1) (by omega), hfit.1, List.getD_eq_getElem?_getD,
-      List.getElem?_eq_getElem (by omega), Option.getD_some]
-  refine oreturns_keep (P.extKeeps C.sel B (P.memAt j)) (fun k x hx im args d hi => ?_) hR
+    HKeep D M h o.bytes := by
+  refine oreturns_keep (P.extKeeps C.sel D M) (fun k x hx im args d hi => ?_) hR
   obtain ⟨fn', g', hf, hc, hI'⟩ := impAt_eq_some.1 hi
   obtain ⟨e, he, rfl⟩ : ∃ e, imps[g']? = some e ∧ e.imp P.k = im := by
     simpa [List.getElem?_map] using hI'
   have hsh := hshape g' e he
-  have hreg := G j fn hj ω B f h w k x (fun _ => hfb) hfit.2 hx fn' g' args d e hf hc he
   intro y hy
   refine hsh.keeps _ _ _ _ _ y fun ho => hy ?_
-  rcases ho with ho | ⟨r, hr, -⟩
-  · exact inRange_mono hreg.1 hreg.2 ho
-  · rw [hsh.noData] at hr; cases hr
+  simpa using inRange_of_inDataN (i := 0) ((hsh.region _).1 _ y ho) (by omega)
 
-/-- An export of a compiled module is a function of a program that holds the module's functions.
-Called from a frame of that program's Lin code with words `vs`, memory `h` and world `w`, the
-export's import in an open semantics with region base `C` has the outcome and the cost of the Lin
-call of the export's function at its number `π (base + j)` in program `Q`, whose data region is
-at `D`. The caller's base `C` is the base of the module whose view makes the call, which the export
-takes as its own region base when it does not read its base word.
+/-- An export of a compiled module is a function of a program `Q` that holds the module's
+functions and whose data region is the export's. Called from a frame of `Q`'s Lin code with words
+`vs`, memory `h` and world `w`, the export's import has the outcome and the cost of the Lin call of
+the export's function at its number `π (base + j)` in `Q`.
 
 The hypotheses beyond the module's compile hold for an entry of the linked program as follows.
-- `hfit`: the region base is the last argument word and the memory need from it does not wrap;
-  callers make only such entries, which the caller's base check establishes.
 - `hret`: the open call returns, which `Part.Returns` states for every entry.
 - `G`: the program holds the module's view renumbered, with each import of the view at the number
   of the exporter's function, which is how the modules' functions are put together.
 - `HV`: every call of an import in the view's open run is answered by a Lin call of the program,
   which holds by induction over the modules in link order, the exporters coming first. -/
-theorem Part.exp_linAnswers {P : Part} (C : P.Compiled) (ht : P.s.top = none) {imps : List Export}
+theorem Part.exp_linAnswers {P : Part} (C : P.Compiled) {D : UInt64} {M : Nat} {imps : List Export}
     (hI : imps.length = P.base)
-    (hshape : ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e)
-    {j : Nat} {fn : Lin.Fn} (hj : P.ps.p[j]? = some fn) (hex : P.exported j fn = true)
-    {Q : Lin.Prog} {J : ImpMap} {π : Nat → Nat} {Cb D B : UInt64} {ω : Oracle}
-    {vs aw : List UInt64} {h : Heap} {w : World}
-    (haw : aw = argWords P.k (P.exp imps j fn).sig Cb vs)
-    (hB : B = (P.exp imps j fn).sig.baseOfArgs Cb aw)
-    (hfit : P.Fits j B aw)
-    (hret : ∃ o clk, P.answers (imps.map (Export.imp P.k)) j ω B aw h w o clk)
-    (G : Glued (P.viewAt j) Q (imps.map (Export.imp P.k)) J π B D)
+    (hshape : ∀ g e, imps[g]? = some e → ImpShape D M P.k (Compile.x64C P.o) P.out g e)
+    {j : Nat} {fn : Lin.Fn} (hj : P.ps.p[j]? = some fn)
+    {Q : Lin.Prog} {J : ImpMap} {π : Nat → Nat} {ω : Oracle}
+    {vs : List UInt64} {h : Heap} {w : World}
+    (hret : ∃ o clk, P.answers D M (imps.map (Export.imp P.k)) j ω
+      ((P.exp D M imps j fn).sig.baseOfArgs D (argWords P.k (P.exp D M imps j fn).sig D vs))
+      (argWords P.k (P.exp D M imps j fn).sig D vs) h w o clk)
+    (G : Glued (P.viewM M) Q (imps.map (Export.imp P.k)) J π)
     (HV : ∀ k y fn' g' args d im,
-      (osem Millipede.X64.κ B (P.viewAt j) (imps.map (Export.imp P.k))).run ω
+      (osem Millipede.X64.κ D (P.viewM M) (imps.map (Export.imp P.k))).run ω
         (linEntry (P.base + j) (Frame.ofList vs) h w) k = some y →
-      y.world.halted = false → (P.viewAt j).funs[y.fn]? = some fn' →
+      y.world.halted = false → (P.viewM M).funs[y.fn]? = some fn' →
       fn'.code[y.pc]? = some (.call g' args d) → J (π g') = some im →
       im.Answers Millipede.X64.κ D Q ω (π g') (args.map (Flat.Operand.eval y.frame)) y.mem y.world) :
-    (((P.exp imps j fn).imp P.k).at Cb).Answers Millipede.X64.κ D Q ω (π (P.base + j)) vs h w := by
-  subst haw hB
-  have hA := P.exp_imp_answers imps j fn P.k ω Cb vs h w hret
-  rcases hA with ⟨-, f, o', hArgs, hR, -, ho⟩ | ⟨hnf, -, -⟩
-  rotate_left
-  · exact absurd hfit hnf
+    ((P.exp D M imps j fn).imp P.k).Answers Millipede.X64.κ D Q ω (π (P.base + j)) vs h w := by
+  obtain ⟨f, o', hArgs, hR, -, ho⟩ := P.exp_imp_answers D M imps j fn P.k ω vs h w hret
   have hne : P.ps.p ≠ [] := by rintro hp; simp [hp] at hj
-  obtain ⟨hlv, hIF⟩ := P.viewFlex C hne hI hshape j
-  have hlen : (argWords P.k (P.exp imps j fn).sig Cb vs).length = P.ar j := by
-    rw [argWords_length]; rfl
+  obtain ⟨hlv, hIF⟩ := P.viewFlex C hne hI hshape
   have hag : ∀ x ∈ RegAlloc.liveAt P.ps.lv (P.base + j) 0, f x = Frame.ofList vs x := by
     intro x hx
     obtain ⟨i, hi, rfl⟩ := C.live j x hx
-    rw [hArgs i (by omega), argWords_getElem]
-    have hr : (P.exp imps j fn).sig.reads i = true := by
+    rw [hArgs i (by rw [argWords_length]; exact hi), argWords_getElem]
+    have hr : (P.exp D M imps j fn).sig.reads i = true := by
       simpa [Part.exp, Part.sig, List.getD_eq_getElem?_getD] using hx
     simp [hr, Frame.ofList]
   have hR' := oreturns_move hlv hIF hag hR
   have hQ := G.oreturns (by simp [hI]) hR'
   have hL := oreturns_closed (G.answered (by simp [hI]) hR' HV) hQ
-  have hk := Part.exportKeeps C ht hI hshape hj hex hlen hfit hArgs hR
-  have hko : o'.keep ((P.exp imps j fn).sig.baseOfArgs Cb (argWords P.k (P.exp imps j fn).sig Cb vs))
-      (P.memAt j) h = o' := by
+  have hk := Part.exportKeeps C hshape hR
+  have hko : o'.keep D M h = o' := by
     obtain ⟨r, b, wo⟩ := o'
     simp only [Outcome.keep, Outcome.mk.injEq, true_and, and_true]
     funext y
@@ -178,8 +154,8 @@ theorem Part.exp_linAnswers {P : Part} (C : P.Compiled) (ht : P.s.top = none) {i
     · rfl
     · exact (hk y ‹_›).symm
   unfold Imp.Answers
-  show LinReturns _ _ _ _ _ _ _ _ (((P.exp imps j fn).imp P.k).mean ω Cb vs h w)
-    (((P.exp imps j fn).imp P.k).cost ω Cb vs h w)
+  show LinReturns _ _ _ _ _ _ _ _ (((P.exp D M imps j fn).imp P.k).mean ω D vs h w)
+    (((P.exp D M imps j fn).imp P.k).cost ω D vs h w)
   rw [ho, hko]
   exact hL
 

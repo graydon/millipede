@@ -16,8 +16,8 @@ open run of the entry function. The view's selected program is loaded wherever t
 is, under the view's symbol assignment with the data region at the region's own symbol, because
 the module's code names the data region by that symbol. The entry function comes last in the
 view, contains no `ret` and is called by no function, so the stack is aligned at every call as
-the standard convention requires. Every state of the open run passes each import a region base
-inside the entry's memory need, which the base check gives.
+the standard convention requires. Every import that a state of the open run calls owns bytes of
+the program's data region only, which is the region the imports' contracts name.
 -/
 
 namespace Millipede.Comp.X64
@@ -89,15 +89,19 @@ theorem Part.selProg_loaded_self {P : Part} {σ : String → Option UInt64} {D :
 
 /-- The facts of the loader's start of the entry module `T` that `entryStart` reads (proof-only):
 `T` is compiled and holds the entry function, its imports stand for its signatures and meet
-their contracts, its code is loaded in every memory of the context, and the machine state `s₀`
+their contracts, its code is loaded in every memory of the context, the symbol assignment places
+the data region of `M` bytes, which the imports' contracts name, at `D`, and the machine state `s₀`
 is the loader's start with a stack of `sz` bytes, which holds the open bound of the entry
 function. -/
-structure EntryCtx (T : Part) (imps : List Export) (M : Nat) (σ : String → Option UInt64)
-    (Ctx : Memory → Prop) (entry : String) (sz : Nat) (s₀ : MState Millipede.X64.Regs) : Prop where
+structure EntryCtx (T : Part) (imps : List Export) (D : UInt64) (M : Nat)
+    (σ : String → Option UInt64) (Ctx : Memory → Prop) (entry : String) (sz : Nat)
+    (s₀ : MState Millipede.X64.Regs) : Prop where
   compiled : T.Compiled
   top : T.s.top.isSome = true
   len : imps.length = T.base
-  shape : ∀ g e, imps[g]? = some e → ImpShape T.k (Compile.x64C T.o) T.out g e
+  shape : ∀ g e, imps[g]? = some e → ImpShape D M T.k (Compile.x64C T.o) T.out g e
+  /-- the data region's symbol, when placed, is at `D` -/
+  region : ∀ a, σ Sel.memSym = some a → a = D
   stable : Stable Ctx
   loaded : ∀ m, Ctx m → (entryModule T imps M).asm.Loaded σ m ∧ m.WxorX
   holds : ∀ e ∈ imps, Holds σ Ctx e
@@ -113,9 +117,9 @@ region at its symbol's address `D`, the stack region of the start, the module's 
 budget certificate, and the imports as the view's first functions. The region lies below the
 stack region, and the certificate's potential at the entry function's entry pays for the entry
 sequence. -/
-theorem EntryCtx.estart {T : Part} {imps : List Export} {M : Nat} {σ : String → Option UInt64}
-    {Ctx : Memory → Prop} {entry : String} {sz : Nat} {s₀ : MState Regs}
-    (E : EntryCtx T imps M σ Ctx entry sz s₀) :
+theorem EntryCtx.estart {T : Part} {imps : List Export} {D : UInt64} {M : Nat}
+    {σ : String → Option UInt64} {Ctx : Memory → Prop} {entry : String} {sz : Nat}
+    {s₀ : MState Regs} (E : EntryCtx T imps D M σ Ctx entry sz s₀) :
     ∃ D lo N, σ Sel.memSym = some D ∧ D.toNat + M ≤ lo ∧ Sel.Region s₀.mem lo N ∧
       EStart T.k (Compile.x64C T.o) T.o.selX64 (T.viewM M) (T.selProg M) (T.symAt σ D) lo N
         (.fixed T.ps.lv) Ctx imps κ T.ps.pot.get s₀ ∧
@@ -124,13 +128,14 @@ theorem EntryCtx.estart {T : Part} {imps : List Export} {M : Nat} {σ : String �
   have C := E.compiled
   have MR := C.run
   obtain ⟨hw, ⟨a, ha, hr⟩, ⟨lo, N, hR, hz, htop, hN, hbelow⟩, hbss⟩ := E.start
-  obtain ⟨D, hD, -⟩ := hbss (Sel.memSym, M) (List.mem_singleton_self _)
+  obtain ⟨D', hD', -⟩ := hbss (Sel.memSym, M) (List.mem_singleton_self _)
+  have hD : σ Sel.memSym = some D := by rw [hD', E.region D' hD']
   have hDlo : D.toNat + M ≤ lo := hbelow _ (List.mem_singleton_self _) D hD
   have hne : T.ps.p ≠ [] := by
     obtain ⟨fn, hfn⟩ := Part.top_fn MR E.top
     rintro h; simp [h] at hfn
   have hsgOf : ∀ (g : Nat) (sg : Mod.Sig), T.out.imports[g]? = some sg →
-      ∃ e, imps[g]? = some e ∧ ImpShape T.k (Compile.x64C T.o) T.out g e := fun g sg hsg => by
+      ∃ e, imps[g]? = some e ∧ ImpShape D M T.k (Compile.x64C T.o) T.out g e := fun g sg hsg => by
     have hg : g < imps.length := by rw [E.len]; exact (List.getElem?_eq_some_iff.1 hsg).1
     exact ⟨_, List.getElem?_eq_getElem hg, E.shape _ _ (List.getElem?_eq_getElem hg)⟩
   have hsel := Part.selectedWith MR C.sel hne C.abi
@@ -173,7 +178,7 @@ theorem EntryCtx.estart {T : Part} {imps : List Export} {M : Nat} {σ : String �
       stable := E.stable
       imps := fun g e he => by
         have hg' : g < T.base := by rw [← E.len]; exact (List.getElem?_eq_some_iff.1 he).1
-        exact Part.impOk MR hne hg' (E.shape g e he) (E.holds e (List.mem_of_getElem? he))
+        exact Part.impOk (b := D) MR hne hg' (E.shape g e he) (E.holds e (List.mem_of_getElem? he))
       cert := fun g e v he hv => by
         obtain ⟨sg', hsg', -, hrets⟩ := (E.shape g e he).sig
         have hg' : g < T.base := by rw [← E.len]; exact (List.getElem?_eq_some_iff.1 he).1
@@ -235,35 +240,32 @@ theorem Part.view_init {T : Part} (M : ModRun (x64Tgt T.o) T.o T.s T.out T.ps)
   rw [Lin.Prog.init, Part.view_main M ht]; rfl
 
 /-- Every state of the open run of the entry module's view from its initial state satisfies
-`OInv`, with the data region at any `D` that leaves the entry's memory need inside the address
-space and a data region of at least that need. The open stack stays within the entry function's
-open bound because the module's functions call only functions before them, and each import gets a
-region base inside the entry's memory need by the base check. -/
+`OInv`, with the data region of `M` bytes at `D` that the imports' contracts name. The open stack
+stays within the entry function's open bound because the module's functions call only functions
+before them, and each import owns bytes of the data region only. -/
 theorem Part.entryInv {T : Part} (C : T.Compiled) (ht : T.s.top.isSome = true)
-    {imps : List Export} (hI : imps.length = T.base)
-    (hshape : ∀ g e, imps[g]? = some e → ImpShape T.k (Compile.x64C T.o) T.out g e)
-    {D : UInt64} (hD : D.toNat + T.topMem < 2 ^ 64) {M : Nat} (hM : T.topMem ≤ M) {ω : Oracle} :
+    {imps : List Export} (hI : imps.length = T.base) {D : UInt64} {M : Nat}
+    (hshape : ∀ g e, imps[g]? = some e → ImpShape D M T.k (Compile.x64C T.o) T.out g e)
+    {ω : Oracle} :
     ∀ n x, (osem Millipede.X64.κ D (T.viewM M) (imps.map (Export.imp T.k))).run ω
       (T.viewM M).init n = some x →
       OInv T.k (Compile.x64C T.o) (T.viewM M) imps (T.viewM M).main D x := by
   have MR := C.run
   rw [Part.view_init MR ht M, Part.view_main MR ht M]
   refine oinv_of (Part.callsDown MR (by simp [hI]) M) (by rw [hI]; exact Nat.le_add_right _ _)
-    fun n x hx fn g' args d e hf hc he => ?_
-  have h := Part.entryInRegion MR ht hI hshape hD M hx hf hc he
-  exact ⟨h.1, Nat.le_trans h.2 (Nat.add_le_add_left hM _)⟩
+    fun n x hx fn g' args d e hf hc he => (hshape g' e he).region _
 
 open Millipede.X64 in
 /-- The entry module from the loader's start runs along the open run of its entry function. With
-the data region at its symbol's address `D`, of at least the entry's memory need, when the open
+the data region at its symbol's address `D`, when the open
 run of the view from its initial state never gets stuck, the machine from the start never gets
 stuck, produces the open run's events, keeps its stack within the entry function's open bound,
 and at each open state is at a related state whose instruction count plus potential is at most the
 open clock plus the entry sequence and the entry's certified potential. -/
-theorem EntryCtx.run {T : Part} {imps : List Export} {M : Nat} {σ : String → Option UInt64}
-    {Ctx : Memory → Prop} {entry : String} {sz : Nat} {s₀ : MState Regs}
-    (E : EntryCtx T imps M σ Ctx entry sz s₀) (hM : T.topMem ≤ M) (ω : Oracle) :
-    ∃ D lo N, σ Sel.memSym = some D ∧ D.toNat + M ≤ lo ∧
+theorem EntryCtx.run {T : Part} {imps : List Export} {D : UInt64} {M : Nat}
+    {σ : String → Option UInt64} {Ctx : Memory → Prop} {entry : String} {sz : Nat}
+    {s₀ : MState Regs} (E : EntryCtx T imps D M σ Ctx entry sz s₀) (ω : Oracle) :
+    ∃ lo N, σ Sel.memSym = some D ∧ D.toNat + M ≤ lo ∧
       (oC T.k (Compile.x64C T.o) T.o.selX64 (.fixed T.ps.lv) .main).base (T.symAt σ D) = D ∧
       ((mainSem T.k (Compile.x64C T.o) T.o.selX64 (T.viewM M) (T.symAt σ D) (.fixed T.ps.lv) imps
         κ).NeverStuck ω (T.viewM M).init →
@@ -280,13 +282,15 @@ theorem EntryCtx.run {T : Part} {imps : List Export} {M : Nat} {σ : String → 
         (t.2 : Int) + q ≤ (counts T.k (Compile.x64C T.o) T.o.selX64
           ((RegAlloc.LiveFn.fixed T.ps.lv).live (T.viewM M))).entry (T.viewM M) +
           Sel.pot (T.viewM M) T.ps.pot.get (T.viewM M).init + s.clock) := by
-  obtain ⟨D, lo, N, hD, hDlo, hR, S, -⟩ := E.estart
+  obtain ⟨D', lo, N, hD', hDlo, hR, S, -⟩ := E.estart
+  have hD : σ Sel.memSym = some D := by rw [hD', E.region D' hD']
+  have hDD : D = D' := (E.region D' hD').symm
+  subst hDD
   have hσD : T.symAt σ D Sel.memSym = some D := by simp [Part.symAt]
   have hbase : (oC T.k (Compile.x64C T.o) T.o.selX64 (.fixed T.ps.lv) .main).base (T.symAt σ D) = D := by
     rw [Sel.Conv.base_of hσD, conv_absData]; rfl
-  have hlt : D.toNat + T.topMem < 2 ^ 64 := by have := hR.top; omega
-  refine ⟨D, lo, N, hD, hDlo, hbase, fun hns => ?_⟩
-  have hinv := Part.entryInv E.compiled E.top E.len E.shape hlt hM (ω := ω)
+  refine ⟨lo, N, hD, hDlo, hbase, fun hns => ?_⟩
+  have hinv := Part.entryInv E.compiled E.top E.len E.shape (ω := ω)
   rw [← hbase] at hinv
   have hinv' : ∀ n x, (mainSem T.k (Compile.x64C T.o) T.o.selX64 (T.viewM M) (T.symAt σ D)
       (.fixed T.ps.lv) imps κ).run ω (T.viewM M).init n = some x →

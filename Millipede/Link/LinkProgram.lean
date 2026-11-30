@@ -8,16 +8,16 @@ public import Millipede.Link.LinkGlue
 # The program that compiled modules make together
 
 Compiled modules in link order make one Lin program, in which each module's functions follow those
-of the modules before it and each call of an import names the exporter's function. `Layout ms Q π`
-states that program `Q` is such a program for the modules `ms`, with `π m` numbering the view of
-module `m` in `Q`.
+of the modules before it and each call of an import names the exporter's function. `Layout D M ms Q π`
+states that program `Q` is such a program for the modules `ms`, whose contracts name the data
+region of `M` bytes at `D`, with `π m` numbering the view of module `m` in `Q`.
 
 An export of each module but the last is then a function of `Q`. `Layout.answers` proves it by
 induction over the modules in link order. An export's open call answers as `Q`'s Lin call of its
-function, because its view runs in `Q` renumbered and every call of an import in the view is a
-call of an export of an earlier module, which the module's base check places inside the region.
-The last module holds the entry function, and `Layout.entry_answers` shows that every call of an
-import in its open run is answered in the same way, so that its open run follows `Q`'s closed run.
+function, because its view runs in `Q` renumbered, with `Q`'s data region, and every call of an
+import in the view is a call of an export of an earlier module. The last module holds the entry
+function, and `Layout.entry_answers` shows that every call of an import in its open run is answered
+in the same way, so that its open run follows `Q`'s closed run.
 -/
 
 namespace Millipede.Comp.X64
@@ -28,44 +28,45 @@ open Flat (Frame Heap Operand)
 /-- A module of a link: a compiled module with the contracts it imports. -/
 abbrev LinkMod := Part × List Export
 
-/-- What a link reads of a module that does not hold the entry function (proof-only). It was
-compiled and holds no entry, it imports one contract per signature it was compiled against, each
-of which can stand for its signature, and every open call of its exports returns. -/
-structure LinkMod.Ok (x : LinkMod) : Prop where
+/-- What a link reads of a module that does not hold the entry function, in a program whose data
+region is the `M` bytes at `D` (proof-only). It was compiled and holds no entry, it imports one
+contract per signature it was compiled against, each of which can stand for its signature, and
+every open call of its exports returns. -/
+structure LinkMod.Ok (D : UInt64) (M : Nat) (x : LinkMod) : Prop where
   compiled : x.1.Compiled
   top : x.1.s.top = none
   len : x.2.length = x.1.base
-  shape : ∀ g e, x.2[g]? = some e → ImpShape x.1.k (Compile.x64C x.1.o) x.1.out g e
-  returns : x.1.Returns x.2
+  shape : ∀ g e, x.2[g]? = some e → ImpShape D M x.1.k (Compile.x64C x.1.o) x.1.out g e
+  returns : x.1.Returns D M x.2
 
-/-- Program `Q` holds the functions of the compiled modules `ms` in link order, and `π m` numbers
-the view of module `m` in `Q` (proof-only). Each own function of a module sits at its number with
-its calls renamed. Each import sits at the number of an exported function of an earlier module,
-and the import is that function's export. Own functions of different modules, or at different
-positions, have different numbers, and no import of a module shares its number with a function
-of that module. -/
-structure Layout (ms : List LinkMod) (Q : Lin.Prog) (π : Nat → Nat → Nat) : Prop where
+/-- Program `Q` holds the functions of the compiled modules `ms` in link order, whose contracts
+name the data region of `M` bytes at `D`, and `π m` numbers the view of module `m` in `Q`
+(proof-only). Each own function of a module sits at its number with its calls renamed. Each import
+sits at the number of an exported function of an earlier module, and the import is that function's
+export. Own functions of different modules, or at different positions, have different numbers, and
+no import of a module shares its number with a function of that module. -/
+structure Layout (D : UInt64) (M : Nat) (ms : List LinkMod) (Q : Lin.Prog) (π : Nat → Nat → Nat) :
+    Prop where
   own : ∀ m P imps, ms[m]? = some (P, imps) → ∀ j fn, P.ps.p[j]? = some fn →
     ∃ n, Q.funs[π m (P.base + j)]? = some (fn.renN (π m) n)
   imp : ∀ m P imps, ms[m]? = some (P, imps) → ∀ g e, imps[g]? = some e →
     ∃ m' P' imps' j fn, m' < m ∧ ms[m']? = some (P', imps') ∧ P'.ps.p[j]? = some fn ∧
-      P'.exported j fn = true ∧ e = P'.exp imps' j fn ∧ π m g = π m' (P'.base + j)
+      P'.exported j fn = true ∧ e = P'.exp D M imps' j fn ∧ π m g = π m' (P'.base + j)
   inj : ∀ m P imps m' P' imps' j j', ms[m]? = some (P, imps) → ms[m']? = some (P', imps') →
     j < P.ps.p.length → j' < P'.ps.p.length → π m (P.base + j) = π m' (P'.base + j') →
     m = m' ∧ j = j'
   sep : ∀ m P imps, ms[m]? = some (P, imps) → ∀ g g', g < P.base → P.base ≤ g' → π m g ≠ π m g'
 
-/-- The imports of module `m`'s view as `Q` answers them while the module runs an export with
-region base `B`: the number of each import holds the import with its base fixed at `B`, and every
-other number is a function of `Q`. -/
-def impsAt (π : Nat → Nat → Nat) (m : Nat) (P : Part) (imps : List Export) (B : UInt64) : ImpMap :=
+/-- The imports of module `m`'s view as `Q` answers them: the number of each import holds the
+import, and every other number is a function of `Q`. -/
+def impsAt (π : Nat → Nat → Nat) (m : Nat) (P : Part) (imps : List Export) : ImpMap :=
   fun G => ((List.range P.base).find? fun g => π m g == G).bind fun g =>
-    imps[g]?.map fun e => (e.imp P.k).at B
+    imps[g]?.map fun e => e.imp P.k
 
 /-- The export at a number of a module is what `impsAt` answers there. -/
-theorem impsAt_some {π : Nat → Nat → Nat} {m : Nat} {P : Part} {imps : List Export} {B : UInt64}
-    {G : Nat} {im : Imp} (h : impsAt π m P imps B G = some im) :
-    ∃ g e, g < P.base ∧ π m g = G ∧ imps[g]? = some e ∧ im = (e.imp P.k).at B := by
+theorem impsAt_some {π : Nat → Nat → Nat} {m : Nat} {P : Part} {imps : List Export}
+    {G : Nat} {im : Imp} (h : impsAt π m P imps G = some im) :
+    ∃ g e, g < P.base ∧ π m g = G ∧ imps[g]? = some e ∧ im = e.imp P.k := by
   unfold impsAt at h
   cases hf : (List.range P.base).find? (fun g => π m g == G) with
   | none => rw [hf] at h; cases h
@@ -77,11 +78,11 @@ theorem impsAt_some {π : Nat → Nat → Nat} {m : Nat} {P : Part} {imps : List
 
 namespace Layout
 
-variable {ms : List LinkMod} {Q : Lin.Prog} {π : Nat → Nat → Nat}
+variable {D : UInt64} {M : Nat} {ms : List LinkMod} {Q : Lin.Prog} {π : Nat → Nat → Nat}
 
 /-- Two imports of a module at one number are one export, because both are the export of the
 function at that number. -/
-theorem imp_unique (L : Layout ms Q π) {m : Nat} {P : Part} {imps : List Export}
+theorem imp_unique (L : Layout D M ms Q π) {m : Nat} {P : Part} {imps : List Export}
     (hm : ms[m]? = some (P, imps)) {g₁ g₂ : Nat} {e₁ e₂ : Export} (h₁ : imps[g₁]? = some e₁)
     (h₂ : imps[g₂]? = some e₂) (he : π m g₁ = π m g₂) : e₁ = e₂ := by
   obtain ⟨m₁, P₁, imps₁, j₁, fn₁, -, hm₁, hj₁, -, rfl, hπ₁⟩ := L.imp m P imps hm g₁ e₁ h₁
@@ -92,10 +93,10 @@ theorem imp_unique (L : Layout ms Q π) {m : Nat} {P : Part} {imps : List Export
   rw [hj₁] at hj₂; cases hj₂
   rfl
 
-/-- The number of an import of a module holds its import with the base fixed. -/
-theorem impsAt_imp (L : Layout ms Q π) {m : Nat} {P : Part} {imps : List Export}
-    (hm : ms[m]? = some (P, imps)) (hI : imps.length = P.base) (B : UInt64) {g : Nat} {e : Export}
-    (he : imps[g]? = some e) : impsAt π m P imps B (π m g) = some ((e.imp P.k).at B) := by
+/-- The number of an import of a module holds its import. -/
+theorem impsAt_imp (L : Layout D M ms Q π) {m : Nat} {P : Part} {imps : List Export}
+    (hm : ms[m]? = some (P, imps)) (hI : imps.length = P.base) {g : Nat} {e : Export}
+    (he : imps[g]? = some e) : impsAt π m P imps (π m g) = some (e.imp P.k) := by
   have hg : g < P.base := hI ▸ (List.getElem?_eq_some_iff.1 he).1
   obtain ⟨g₀, hf⟩ : ∃ g₀, (List.range P.base).find? (fun x => π m x == π m g) = some g₀ :=
     Option.isSome_iff_exists.1 (List.find?_isSome.2 ⟨g, List.mem_range.2 hg, by simp⟩)
@@ -105,153 +106,48 @@ theorem impsAt_imp (L : Layout ms Q π) {m : Nat} {P : Part} {imps : List Export
   simp [impsAt, hf, he₀]
 
 /-- The number of a function of a module holds no import. -/
-theorem impsAt_own (L : Layout ms Q π) {m : Nat} {P : Part} {imps : List Export}
-    (hm : ms[m]? = some (P, imps)) (B : UInt64) {g : Nat} (hg : P.base ≤ g) :
-    impsAt π m P imps B (π m g) = none := by
+theorem impsAt_own (L : Layout D M ms Q π) {m : Nat} {P : Part} {imps : List Export}
+    (hm : ms[m]? = some (P, imps)) {g : Nat} (hg : P.base ≤ g) :
+    impsAt π m P imps (π m g) = none := by
   have : (List.range P.base).find? (fun x => π m x == π m g) = none :=
     List.find?_eq_none.2 fun x hx => by
       simpa using L.sep m P imps hm x g (List.mem_range.1 hx) hg
   simp [impsAt, this]
 
-/-- `Q` holds the view of module `m` with a data region of `M` bytes at `B`, renumbered by `π m`,
-with the imports that `impsAt` answers, when the region lies in `Q`'s region at `D` and either
-`B` is `D` or the module has no `base` instruction. -/
-theorem glued (L : Layout ms Q π) {m : Nat} {P : Part} {imps : List Export}
-    (hm : ms[m]? = some (P, imps)) (hI : imps.length = P.base) {M : Nat} {B D : UInt64}
-    (hlow : D.toNat ≤ B.toNat) (hhigh : B.toNat + M ≤ D.toNat + Q.mem) (hbase : B = D ∨ P.NoBase) :
-    Glued (P.viewM M) Q (imps.map (Export.imp P.k)) (impsAt π m P imps B) (π m) B D := by
+/-- `Q` holds the view of module `m` with `Q`'s data region, renumbered by `π m`, with the imports
+that `impsAt` answers. -/
+theorem glued (L : Layout D M ms Q π) {m : Nat} {P : Part} {imps : List Export}
+    (hm : ms[m]? = some (P, imps)) (hI : imps.length = P.base) :
+    Glued (P.viewM Q.mem) Q (imps.map (Export.imp P.k)) (impsAt π m P imps) (π m) := by
   have hown : ∀ i, Imp.ofList (imps.map (Export.imp P.k)) i = none → P.base ≤ i := by
     intro i hi
     simp only [Imp.ofList_apply, List.getElem?_map, Option.map_eq_none_iff,
       List.getElem?_eq_none_iff] at hi
     omega
-  have hfn : ∀ i fn, Imp.ofList (imps.map (Export.imp P.k)) i = none →
-      (P.viewM M).funs[i]? = some fn → ∃ j, i = P.base + j ∧ P.ps.p[j]? = some fn := by
-    intro i fn hi hf
-    obtain ⟨j, rfl⟩ := Nat.exists_eq_add_of_le (hown i hi)
-    exact ⟨j, rfl, by rw [← viewP_own]; exact hf⟩
-  refine ⟨fun i fn hi hf => ?_, fun i fn hi hf g args d _ => ?_, hlow, hhigh, ?_⟩
-  · obtain ⟨j, rfl, hj⟩ := hfn i fn hi hf
-    exact L.own m P imps hm j fn hj
+  refine ⟨fun i fn hi hf => ?_, fun i fn hi hf g args d _ => ?_, rfl⟩
+  · obtain ⟨j, rfl⟩ := Nat.exists_eq_add_of_le (hown i hi)
+    exact L.own m P imps hm j fn (by rw [← viewP_own]; exact hf)
   · rcases Nat.lt_or_ge g P.base with hg | hg
     · obtain ⟨e, he⟩ : ∃ e, imps[g]? = some e := ⟨_, List.getElem?_eq_getElem (by omega)⟩
-      exact .inr ⟨_, _, by simp [he], L.impsAt_imp hm hI B he, Imp.agree_at _ _ _⟩
-    · refine .inl ⟨?_, L.impsAt_own hm B hg⟩
-      simp only [Imp.ofList_apply, List.getElem?_map, Option.map_eq_none_iff,
-        List.getElem?_eq_none_iff]
-      omega
-  · rcases hbase with h | hnb
-    · exact .inl h
-    · refine .inr fun i fn hi hf x hx => ?_
-      obtain ⟨j, rfl, hj⟩ := hfn i fn hi hf
-      exact hnb j fn x hj hx
+      rw [L.impsAt_imp hm hI he]
+      simp [he]
+    · rw [L.impsAt_own hm hg]
+      simp [List.getElem?_eq_none (by omega : imps.length ≤ g)]
 
-/-- An export's argument words put its region base last, so its entry has the base as its last
-word. -/
-theorem base_last (P : Part) (imps : List Export) (j : Nat) (fn : Lin.Fn) (Cb : UInt64)
-    (vs : List UInt64) :
-    (P.exp imps j fn).sig.baseOfArgs Cb (argWords P.k (P.exp imps j fn).sig Cb vs) =
-      (argWords P.k (P.exp imps j fn).sig Cb vs).getD (P.ar j - 1) 0 := rfl
-
-/-- The region of an export entered from base `Cb` with words `vs` lies in `Q`'s region at `D`
-and does not wrap (proof-only). -/
-def Within (Q : Lin.Prog) (D : UInt64) (k : Nat) (e : Export) (Cb : UInt64) (vs : List UInt64) :
-    Prop :=
-  D.toNat ≤ (e.sig.baseOfArgs Cb (argWords k e.sig Cb vs)).toNat ∧
-    (e.sig.baseOfArgs Cb (argWords k e.sig Cb vs)).toNat + e.sig.memNeed ≤ D.toNat + Q.mem ∧
-    (e.sig.baseOfArgs Cb (argWords k e.sig Cb vs)).toNat + e.sig.memNeed < 2 ^ 64
-
-/-- An import call that the region inside `Q`'s region contains passes a region inside `Q`'s. -/
-theorem within_of {Q : Lin.Prog} {D B : UInt64} {M : Nat} {k : Nat} {e : Export}
-    {vs : List UInt64} (hlo : D.toNat ≤ B.toNat) (hhi : B.toNat + M ≤ D.toNat + Q.mem)
-    (hw : B.toNat + M < 2 ^ 64)
-    (hreg : e.InRegion B M (e.sig.baseOfArgs B (argWords k e.sig B vs))) :
-    Within Q D k e B vs := by
-  unfold Export.InRegion at hreg
-  unfold Within
-  omega
-
-/-- Each export of a module before the last is a function of `Q`. Called from an open semantics
-with region base `Cb` and words `vs` in a running world, with a region inside `Q`'s, the export's
-import has the outcome and the cost of the Lin call of its function in `Q`.
-
-The proof is by induction over the modules in link order. The module's view runs in `Q`
-renumbered, and each call of an import that the view's run makes calls an export of an earlier
-module with a region inside the caller's, which the module's base check gives, so the induction
-answers it. -/
-theorem answers (L : Layout ms Q π) {k : Nat} (hk : ∀ (m : Nat) (P : Part) (imps : List Export), ms[m]? = some (P, imps) → P.k = k)
-    (hok : ∀ m x, ms[m]? = some x → m + 1 < ms.length → x.Ok) (D : UInt64) :
-    ∀ m P imps, ms[m]? = some (P, imps) → m + 1 < ms.length → ∀ j fn, P.ps.p[j]? = some fn →
-      P.exported j fn = true → ∀ (Cb : UInt64) ω vs h w, w.halted = false →
-      Within Q D P.k (P.exp imps j fn) Cb vs →
-      (((P.exp imps j fn).imp P.k).at Cb).Answers Millipede.X64.κ D Q ω (π m (P.base + j)) vs h w := by
-  intro m
-  induction m using Nat.strongRecOn with
-  | _ m IH =>
-  intro P imps hm hlast j fn hj hex Cb ω vs h w hw ⟨hlo, hhi, hwrap⟩
-  have ok := hok m (P, imps) hm hlast
-  have har : 0 < P.ar j ∧ P.ar j ≤ 6 := ok.compiled.ar j fn hj hex
-  have hlen : (argWords P.k (P.exp imps j fn).sig Cb vs).length = P.ar j := by
-    rw [argWords_length]; rfl
-  have hfit : P.Fits j ((P.exp imps j fn).sig.baseOfArgs Cb
-      (argWords P.k (P.exp imps j fn).sig Cb vs)) (argWords P.k (P.exp imps j fn).sig Cb vs) :=
-    ⟨base_last P imps j fn Cb vs, hwrap⟩
-  refine Part.exp_linAnswers ok.compiled ok.top ok.len ok.shape hj hex rfl rfl hfit
-    (ok.returns j fn hj hex ω _ _ h w hlen hw)
-    (L.glued hm ok.len hlo hhi (.inr (Part.noBase ok.compiled.run ok.top)))
-    (fun k' y fn' g' args d im hy hyw hf hc hJ => ?_)
-  obtain ⟨g, e, hg, hπ, he, rfl⟩ := impsAt_some hJ
-  have hg' : g' < P.base := by
-    rcases Nat.lt_or_ge g' P.base with h' | h'
-    · exact h'
-    · exact absurd hπ (L.sep m P imps hm g g' hg h')
-  obtain ⟨e', he'⟩ : ∃ e', imps[g']? = some e' :=
-    ⟨_, List.getElem?_eq_getElem (by rw [ok.len]; exact hg')⟩
-  obtain rfl := L.imp_unique hm he he' hπ
-  obtain ⟨m', P', imps', j', fnE, hmm, hm', hj', hex', rfl, hπ'⟩ := L.imp m P imps hm g' _ he'
-  have hfr : P.k + Compile.x64Args.getD (P.ar j - 1) 0 ∈ RegAlloc.liveAt P.ps.lv (P.base + j) 0 →
-      Frame.ofList vs (P.k + Compile.x64Args.getD (P.ar j - 1) 0) =
-        (P.exp imps j fn).sig.baseOfArgs Cb (argWords P.k (P.exp imps j fn).sig Cb vs) := by
-    intro hl
-    have hr : (P.exp imps j fn).sig.reads (P.ar j - 1) = true := by
-      simpa [Part.exp, Part.sig] using hl
-    have hB : (argWords P.k (P.exp imps j fn).sig Cb vs).getD (P.ar j - 1) 0 =
-        vs.getD (P.k + Compile.x64Args.getD (P.ar j - 1) 0) 0 := by
-      rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (by rw [hlen]; omega),
-        Option.getD_some, argWords_getElem]
-      simp [hr]
-    rw [base_last, hB]; rfl
-  have hreg := Part.passesBase_of (Part.passesBaseM ok.compiled.run ok.top ok.compiled.baseAt)
-    ok.len ok.shape j fn hj ω _ (Frame.ofList vs) h w k' y hfr hfit.2 hy fn' g' args d _ hf hc he'
-  have hkk : P.k = P'.k := (hk m P imps hm).trans (hk m' P' imps' hm').symm
-  rw [hπ', hkk]
-  rw [hkk] at hreg hlo hhi hwrap
-  exact IH m' hmm P' imps' hm' (by omega) j' fnE hj' hex' _ ω _ y.mem y.world hyw
-    (within_of hlo hhi hwrap hreg)
-
-/-- Every call of an import that the open run of a function of module `t` makes, with its region
-at `Q`'s base `D`, is answered at its renumbered callee by the Lin call of the exporter's function
-in `Q`, when every such call passes a region inside `Q`'s. The module is the one that holds the
-entry function, and the last hypothesis is what the base check gives of its run, which
-`Layout.entry_open` derives. The call is answered by `Layout.answers` at the exporter's module. -/
-theorem entry_answers (L : Layout ms Q π) {k : Nat}
+/-- A call of an import of module `t` is answered at its renumbered callee by the Lin call of the
+exporter's function in `Q`, when the exports of the modules before `t` are. The callee is an
+export of an earlier module, at the number of its function. -/
+theorem answered_of (L : Layout D Q.mem ms Q π) {k : Nat}
     (hk : ∀ (m : Nat) (P : Part) (imps : List Export), ms[m]? = some (P, imps) → P.k = k)
-    (hok : ∀ m x, ms[m]? = some x → m + 1 < ms.length → x.Ok) {D : UInt64}
-    {t : Nat} {T : Part} {imps : List Export}
-    (ht : ms[t]? = some (T, imps)) (hI : imps.length = T.base) {M : Nat}
-    {g : Nat} {ω : Oracle} {f : Frame} {h : Heap} {w : World}
-    (hreg : ∀ k' y fn g' args d e,
-      (osem Millipede.X64.κ D (T.viewM M) (imps.map (Export.imp T.k))).run ω (linEntry g f h w) k' =
-        some y → (T.viewM M).funs[y.fn]? = some fn → fn.code[y.pc]? = some (.call g' args d) →
-      imps[g']? = some e →
-      e.InRegion D Q.mem (e.sig.baseOfArgs D (argWords T.k e.sig D (args.map (Operand.eval y.frame)))))
-    (hD : D.toNat + Q.mem < 2 ^ 64) :
-    ∀ k' y fn g' args d im,
-      (osem Millipede.X64.κ D (T.viewM M) (imps.map (Export.imp T.k))).run ω (linEntry g f h w) k' =
-        some y → y.world.halted = false → (T.viewM M).funs[y.fn]? = some fn →
-      fn.code[y.pc]? = some (.call g' args d) → impsAt π t T imps D (π t g') = some im →
-      im.Answers Millipede.X64.κ D Q ω (π t g') (args.map (Operand.eval y.frame)) y.mem y.world := by
-  intro k' y fn' g' args d im hy hyw hf hc hJ
+    {t : Nat} {T : Part} {imps : List Export} (ht : ms[t]? = some (T, imps))
+    (hI : imps.length = T.base) {ω : Oracle}
+    (IH : ∀ m' P' imps', m' < t → ms[m']? = some (P', imps') → ∀ j fn, P'.ps.p[j]? = some fn →
+      P'.exported j fn = true → ∀ vs h w, w.halted = false →
+      ((P'.exp D Q.mem imps' j fn).imp P'.k).Answers Millipede.X64.κ D Q ω
+        (π m' (P'.base + j)) vs h w)
+    {y : Lin.State} {g' : Nat} {args : List Operand} {im : Imp} (hyw : y.world.halted = false)
+    (hJ : impsAt π t T imps (π t g') = some im) :
+    im.Answers Millipede.X64.κ D Q ω (π t g') (args.map (Operand.eval y.frame)) y.mem y.world := by
   obtain ⟨g₀, e, hg₀, hπ, he, rfl⟩ := impsAt_some hJ
   have hg' : g' < T.base := by
     rcases Nat.lt_or_ge g' T.base with h' | h'
@@ -261,14 +157,54 @@ theorem entry_answers (L : Layout ms Q π) {k : Nat}
     ⟨_, List.getElem?_eq_getElem (by rw [hI]; exact hg')⟩
   obtain rfl := L.imp_unique ht he he' hπ
   obtain ⟨m', P', imps', j', fnE, hmm, hm', hj', hex', rfl, hπ'⟩ := L.imp t T imps ht g' _ he'
-  have hr := hreg k' y fn' g' args d _ hy hf hc he'
   have hkk : T.k = P'.k := (hk t T imps ht).trans (hk m' P' imps' hm').symm
   rw [hπ', hkk]
-  rw [hkk] at hr
-  unfold Export.InRegion at hr
-  exact L.answers hk hok D m' P' imps' hm'
-    (by have := (List.getElem?_eq_some_iff.1 ht).1; omega) j' fnE hj' hex' _ ω _ y.mem y.world hyw
-    ⟨hr.1, hr.2, by omega⟩
+  exact IH m' P' imps' hmm hm' j' fnE hj' hex' _ y.mem y.world hyw
+
+/-- Each export of a module before the last is a function of `Q`. Called from an open semantics
+with `Q`'s data region and words `vs` in a running world, the export's import has the outcome and
+the cost of the Lin call of its function in `Q`.
+
+The proof is by induction over the modules in link order. The module's view runs in `Q`
+renumbered, and each call of an import that the view's run makes calls an export of an earlier
+module, which the induction answers. -/
+theorem answers (L : Layout D Q.mem ms Q π) {k : Nat}
+    (hk : ∀ (m : Nat) (P : Part) (imps : List Export), ms[m]? = some (P, imps) → P.k = k)
+    (hok : ∀ m x, ms[m]? = some x → m + 1 < ms.length → x.Ok D Q.mem) :
+    ∀ m P imps, ms[m]? = some (P, imps) → m + 1 < ms.length → ∀ j fn, P.ps.p[j]? = some fn →
+      P.exported j fn = true → ∀ ω vs h w, w.halted = false →
+      ((P.exp D Q.mem imps j fn).imp P.k).Answers Millipede.X64.κ D Q ω (π m (P.base + j)) vs h w := by
+  intro m
+  induction m using Nat.strongRecOn with
+  | _ m IH =>
+  intro P imps hm hlast j fn hj hex ω vs h w hw
+  have ok := hok m (P, imps) hm hlast
+  have hlen : (argWords P.k (P.exp D Q.mem imps j fn).sig D vs).length = P.ar j := by
+    rw [argWords_length]; rfl
+  refine Part.exp_linAnswers ok.compiled ok.len ok.shape hj
+    (ok.returns j fn hj hex ω _ _ h w hlen hw) (L.glued hm ok.len)
+    (fun _ y _ _ _ _ _ _ hyw _ _ hJ => L.answered_of hk hm ok.len
+      (fun m' P' imps' hmm hm' j' fn' hj' hex' vs' h' w' hw' =>
+        IH m' hmm P' imps' hm' (by omega) j' fn' hj' hex' ω vs' h' w' hw') hyw hJ)
+
+/-- Every call of an import that the open run of a function of module `t` makes, with `Q`'s data
+region, is answered at its renumbered callee by the Lin call of the exporter's function in `Q`.
+The module is the one that holds the entry function, and the call is answered by
+`Layout.answers` at the exporter's module. -/
+theorem entry_answers (L : Layout D Q.mem ms Q π) {k : Nat}
+    (hk : ∀ (m : Nat) (P : Part) (imps : List Export), ms[m]? = some (P, imps) → P.k = k)
+    (hok : ∀ m x, ms[m]? = some x → m + 1 < ms.length → x.Ok D Q.mem)
+    {t : Nat} {T : Part} {imps : List Export}
+    (ht : ms[t]? = some (T, imps)) (hI : imps.length = T.base)
+    {g : Nat} {ω : Oracle} {f : Frame} {h : Heap} {w : World} :
+    ∀ k' y fn g' args d im,
+      (osem Millipede.X64.κ D (T.viewM Q.mem) (imps.map (Export.imp T.k))).run ω (linEntry g f h w) k' =
+        some y → y.world.halted = false → (T.viewM Q.mem).funs[y.fn]? = some fn →
+      fn.code[y.pc]? = some (.call g' args d) → impsAt π t T imps (π t g') = some im →
+      im.Answers Millipede.X64.κ D Q ω (π t g') (args.map (Operand.eval y.frame)) y.mem y.world :=
+  fun _ y _ _ _ _ _ _ hyw _ _ hJ => L.answered_of hk ht hI
+    (fun m' P' imps' hmm hm' j fn hj hex vs h w hw => L.answers hk hok m' P' imps' hm'
+      (by have := (List.getElem?_eq_some_iff.1 ht).1; omega) j fn hj hex ω vs h w hw) hyw hJ
 
 end Layout
 

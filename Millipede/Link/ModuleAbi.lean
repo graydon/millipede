@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Link.ModuleBase
+public import Millipede.Link.ModuleFacts
 
 @[expose] public section
 
@@ -11,16 +11,17 @@ An outside caller calls an export of a compiled module by the System V call at t
 The proofs run the selected program of the module's view, in which each symbol has the name the
 selector gave it, under the symbol assignment `Part.symAt`: each symbol of the view is assigned
 what its name among the module's objects is assigned, and the data region's symbol is assigned
-the region base that the caller passes. Under that assignment the caller's entry state is an entry
-of the open run that `ocall_ext` simulates, and each import that can stand for a signature the
-module was compiled against can stand for the stub of that signature in the view.
+the address of the program's data region, which the contract names. Under that assignment the
+caller's entry state is an entry of the open run that `ocall_ext_foot` simulates, and each import
+that can stand for a signature the module was compiled against can stand for the stub of that
+signature in the view.
 
 The end of that run is the contract's return, so each export of a module without the entry
 function meets its contract, as `Part.abiFor_of` proves. Every function of such a module contains
-`ret` and none has a `base` instruction, and every call of an import passes a region base inside
-the caller's memory need, which the module's compile checks. The view counts each import's stub by its frame where the contract counts
-the import by its declared stack, and the first is within the second when each declared stack
-covers its stub's frame.
+`ret` and none has a `base` instruction, and every import owns bytes of the program's data region
+only. The view counts each import's stub by its frame where the contract counts the import by its
+declared stack, and the first is within the second when each declared stack covers its stub's
+frame.
 -/
 
 namespace Millipede.Comp.X64
@@ -77,32 +78,32 @@ theorem Part.open_words {P : Part} (hs : P.Selected) {imps : List Export} (hI : 
     (by simp [hI]) (by rw [viewP_own]; exact hj)
 
 /-- A caller's entry of export `j` of a compiled module whose code is loaded is an entry of the
-view's selected program, with the data region at the region base the caller passes and the stack
-region of the export's stack of `w + 1` words, which ends after the return address, when no own
-function has a `base` instruction and each import has an address. -/
-theorem Part.extEntry {P : Part} (hs : P.Selected) (hnb : P.NoBase) {I : List Imp} {j w : Nat}
-    {fn : Lin.Fn} (hw : (P.sig I j fn).stack = 8 * (w + 1)) {σ : String → Option UInt64} {a : UInt64}
-    {args : List UInt64}
+view's selected program, with the program's data region of `M` bytes at `D` and the stack region of
+the export's stack of `w + 1` words, which ends after the return address, when no own function has
+a `base` instruction and each import has an address. -/
+theorem Part.extEntry {P : Part} (hs : P.Selected) (hnb : P.NoBase) {D : UInt64} {M : Nat}
+    (hDM : D.toNat + M < 2 ^ 64) {I : List Imp} {j w : Nat}
+    {fn : Lin.Fn} (hw : (P.sig D M I j fn).stack = 8 * (w + 1)) {σ : String → Option UInt64}
+    {a : UInt64} {args : List UInt64}
     {s : MState Millipede.X64.Regs} (hl : P.asm.Loaded σ s.mem) (hwx : s.mem.WxorX)
     (himp : ∀ g, g < P.base → ∃ a, σ (fwdOf P.s P.out (Sel.fnSym g)) = some a)
-    (ha : σ (P.name j) = some a) (hp : Pre (P.sig I j fn) a args s) (mb : Sel.Flags) :
-    Millipede.X64.ExtEntry P.k (Compile.x64C P.o) mb (P.viewM (P.memAt j)) (P.selProg (P.memAt j))
-      (P.symAt σ ((P.sig I j fn).baseOf s.regs args)) ((s.regs.gpr .rsp).toNat - 8 * w)
-      (w + 1) (P.base + j) s := by
-  refine extEntry_of_pre hw (D := (P.sig I j fn).baseOf s.regs args) (by simp [Part.symAt])
+    (ha : σ (P.name j) = some a) (hp : Pre (P.sig D M I j fn) a args s) (mb : Sel.Flags) :
+    Millipede.X64.ExtEntry P.k (Compile.x64C P.o) mb (P.viewM M) (P.selProg M)
+      (P.symAt σ D) ((s.regs.gpr .rsp).toNat - 8 * w) (w + 1) (P.base + j) s := by
+  refine extEntry_of_pre hw (D := D) (by simp [Part.symAt])
     ⟨P.selProg_loaded hs hnb hl himp _ _, hwx⟩ (by rw [Part.symAt_fnSym]; exact ha) hp
-    (fun i hi => Or.inl ?_) ?_
-  · show ((P.sig I j fn).baseOf s.regs args + UInt64.ofNat i - (P.sig I j fn).baseOf s.regs args).toNat <
-      P.memAt j
-    rw [show (P.sig I j fn).baseOf s.regs args + UInt64.ofNat i - (P.sig I j fn).baseOf s.regs args =
-      UInt64.ofNat i by grind, UInt64.toNat_ofNat']
-    exact Nat.lt_of_le_of_lt (Nat.mod_le _ _) hi
-  · exact hp.low ((P.sig I j fn).baseOf s.regs args, P.memAt j) (List.mem_singleton_self _)
+    (fun i hi => Or.inr ⟨(D, M), List.mem_singleton_self _, ?_⟩) ?_
+  · have hi' : i < M := hi
+    show (D + UInt64.ofNat i - D).toNat < M
+    rw [show D + UInt64.ofNat i - D = UInt64.ofNat i by grind, UInt64.toNat_ofNat',
+      Nat.mod_eq_of_lt (by omega)]
+    exact hi'
+  · simpa using hp.low (D, M) (List.mem_singleton_self _)
 
 /-- The symbol of import `g` among a compiled module's objects is the name of an export that can
 stand for its signature. -/
-theorem Part.fwd_imp {P : Part} {g : Nat} {e : Export} (hg : g < P.base)
-    (hsh : ImpShape P.k (Compile.x64C P.o) P.out g e) : fwdOf P.s P.out (Sel.fnSym g) = e.name := by
+theorem Part.fwd_imp {P : Part} {D : UInt64} {RM g : Nat} {e : Export} (hg : g < P.base)
+    (hsh : ImpShape D RM P.k (Compile.x64C P.o) P.out g e) : fwdOf P.s P.out (Sel.fnSym g) = e.name := by
   obtain ⟨sg, hsg, hname, -⟩ := hsh.sig
   show fwdName _ _ _ (Sel.fnSym g) = _
   have hg' : g < P.out.imports.length := hg
@@ -122,14 +123,14 @@ theorem Part.view_stub (P : Part) {mm g : Nat} {sg : Mod.Sig} (hg : g < P.base)
 its contract at its symbol, can stand for the stub of `g` in the module's view, under the view's
 symbol assignment with any data region. -/
 theorem Part.impOk {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.ps) {σ : String → Option UInt64}
-    {Ctx : Memory → Prop} {b : UInt64} {lo mm g : Nat} {e : Export} (hne : P.ps.p ≠ []) (hg : g < P.base)
-    (hsh : ImpShape P.k (Compile.x64C P.o) P.out g e) (hh : Holds σ Ctx e) :
-    ImpOk (P.viewM mm) (.fixed P.ps.lv) (P.symAt σ b) Ctx lo P.k g e := by
+    {Ctx : Memory → Prop} {b D : UInt64} {lo mm g RM : Nat} {e : Export} (hne : P.ps.p ≠ []) (hg : g < P.base)
+    (hsh : ImpShape D RM P.k (Compile.x64C P.o) P.out g e) (hh : Holds σ Ctx e) :
+    ImpOk (P.viewM mm) (.fixed P.ps.lv) (P.symAt σ D) Ctx lo P.k g e := by
   have F := PassFacts.of M.passes
   obtain ⟨sg, hsg, hname, hrets⟩ := hsh.sig
   have hst := P.view_stub (mm := mm) hg hsg
   refine ⟨?_, hsh.fits, hsh.pos, hsh.base, ⟨_, hst, by simp [stubOf, hrets]⟩, fun i hi hr => ?_,
-    hsh.noData, hsh.low, hsh.onOwned, hsh.keeps, hsh.overLe⟩
+    hsh.onOwned, hsh.keeps, hsh.overLe⟩
   · obtain ⟨a, ha, hspec⟩ := hh
     exact ⟨a, by rw [Part.symAt_fnSym, Part.fwd_imp hg hsh]; exact ha, hspec⟩
   · have hlv : (RegAlloc.LiveFn.fixed P.ps.lv).live (P.viewM mm) = some P.ps.lv := by
@@ -207,7 +208,7 @@ stores, the certified potential at its entry and the two moves of its returned w
 noncomputable def Part.cgOf (P : Part) (Ct : Sel.Cert) (j : Nat) : Nat :=
   match P.ps.p[j]? with
   | some fn => (Millipede.X64.entrySub P.k (Compile.x64C P.o) P.o.selX64 fn).length +
-      (Sel.abiSaveList P.k (P.viewM (P.memAt j)) fn).length + ((Ct (P.base + j) 0).getD 0).toNat + 2
+      (Sel.abiSaveList P.k (viewP P.out P.ps) fn).length + ((Ct (P.base + j) 0).getD 0).toNat + 2
   | none => 0
 
 /-- An address at or above `sp - S`, and outside the `S` stack bytes below `sp`, is at or above
@@ -224,78 +225,64 @@ theorem out_scratch {sp a : UInt64} {S : Nat} (hS : S ≤ sp.toNat)
 
 open Millipede.X64 in
 /-- Each export of a compiled module meets the contract with its open Lin meaning under imports
-that can stand for its signatures, when the module has no entry function, its bound's constant is
-`cgOf` of the module's potentials, every location live at an export's entry is the pinned location
-of one of its argument words, and a live location holds the base slot exactly when it is the last
-word's location. The
-caller's entry is an entry of the view's selection with the data region at the export's region
-base, the imports meet the contracts of their stubs, and the run that `ocall_ext_foot` gives ends
-at the contract's return. -/
+that can stand for its signatures, in a program whose data region of `RM` bytes at `D` fits the
+address space, when the module has no entry function, its bound's constant is `cgOf` of the
+module's potentials, and every location live at an export's entry is the pinned location of one of
+its argument words. The caller's entry is an entry of the view's selection with the program's data
+region, the imports meet the contracts of their stubs and own bytes of that region, and the run that
+`ocall_ext_foot` gives ends at the contract's return. -/
 theorem Part.abiFor_of {P : Part} (ha : P.o.abi = true)
     (M : ModRun (x64Tgt P.o) P.o P.s P.out P.ps) (hs : P.Selected) (ht : P.s.top = none)
     (hcg : P.cg = P.cgOf P.ps.pot.get)
     (hlive : ∀ j x, x ∈ RegAlloc.liveAt P.ps.lv (P.base + j) 0 →
       ∃ i, i < P.ar j ∧ x = P.k + Compile.x64Args.getD i 0)
+    {D : UInt64} {RM : Nat} (hDM : D.toNat + RM < 2 ^ 64)
     {imps : List Export} (hI : imps.length = P.base)
-    (hshape : ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e)
-    (hbase : ∀ j x, x ∈ RegAlloc.liveAt P.ps.lv (P.base + j) 0 →
-      ((Flat.BP, x) ∈ RegAlloc.mapOf P.ps.maps (P.base + j) 0 ↔
-        x = P.k + Compile.x64Args.getD (P.ar j - 1) 0)) :
-    P.AbiFor imps := by
+    (hshape : ∀ g e, imps[g]? = some e → ImpShape D RM P.k (Compile.x64C P.o) P.out g e) :
+    P.AbiFor D RM imps := by
   intro j fn hj hex h0 h6 σ Ctx hst hre hl himps a ha'
   intro ω args s o clk hc hp hR
-  have G := Part.passesBase_of (Part.passesBaseM M ht hbase) hI hshape
   have hsgOf : ∀ (g : Nat) (sg : Mod.Sig), P.out.imports[g]? = some sg →
-      ∃ e, imps[g]? = some e ∧ ImpShape P.k (Compile.x64C P.o) P.out g e := fun g sg hsg => by
+      ∃ e, imps[g]? = some e ∧ ImpShape D RM P.k (Compile.x64C P.o) P.out g e := fun g sg hsg => by
     have hg : g < imps.length := by rw [hI]; exact (List.getElem?_eq_some_iff.1 hsg).1
     exact ⟨_, List.getElem?_eq_getElem hg, hshape _ _ (List.getElem?_eq_getElem hg)⟩
-  have hfit : P.Fits j ((P.sig (imps.map (Export.imp P.k)) j fn).baseOf s.regs args) args := by
-    refine ⟨rfl, ?_⟩
-    have h1 := hp.low (_, P.memAt j) (List.mem_singleton_self _)
-    have h2 := hp.top
-    simp only at h1
-    omega
-  obtain ⟨-, f, o', hargs, ⟨d, s₁, hrun, hclk, hmem, hwo, hend⟩, -, rfl⟩ :=
-    hR.resolve_right fun h => h.1 hfit
+  obtain ⟨f, o', hargs, ⟨d, s₁, hrun, hclk, hmem, hwo, hend⟩, -, rfl⟩ := hR
   have hne : P.ps.p ≠ [] := by rintro h; simp [h] at hj
-  have hg : (P.viewM (P.memAt j)).funs[P.base + j]? = some fn := by
+  have hg : (P.viewM RM).funs[P.base + j]? = some fn := by
     show (viewP P.out P.ps).funs[_]? = _
     rw [viewP_own]; exact hj
-  have hlv : (RegAlloc.LiveFn.fixed P.ps.lv).live (P.viewM (P.memAt j)) = some P.ps.lv := by
-    simp only [RegAlloc.LiveFn.fixed, M.viewCheck hne (P.memAt j), ite_true]
+  have hlv : (RegAlloc.LiveFn.fixed P.ps.lv).live (P.viewM RM) = some P.ps.lv := by
+    simp only [RegAlloc.LiveFn.fixed, M.viewCheck hne RM, ite_true]
   -- the signature, the region base and the stack region
-  generalize hsgdef : P.sig (imps.map (Export.imp P.k)) j fn = sg at hp hrun hmem ⊢
+  generalize hsgdef : P.sig D RM (imps.map (Export.imp P.k)) j fn = sg at hp hrun hmem ⊢
   have hS : sg.stack =
       (needsOpen P.φ (imps.map (Export.imp P.k)) (viewP P.out P.ps)).getD (P.base + j) 0 := by
     rw [← hsgdef]; rfl
   obtain ⟨w, hw⟩ := Part.open_words hs hI hj
   have hsw : sg.stack = 8 * (w + 1) := hS.trans hw
-  have hmemN : sg.memNeed = P.memAt j := by rw [← hsgdef]; rfl
-  have hdata : ∀ vs, sg.data vs = [] := by rw [← hsgdef]; exact fun _ => rfl
-  have hE := Part.extEntry hs (Part.noBase M ht) (hsgdef ▸ hsw) (hl _ hc).1 (hl _ hc).2 ?himp ha' (hsgdef ▸ hp) P.o.selX64
+  have hown : ∀ x, sg.Owned (sg.baseOf s.regs args) args x ↔ Memory.InRange D RM x := by
+    intro x; rw [← hsgdef]; simp [Sig.Owned, Part.sig, Memory.InRange]
+  have hE := Part.extEntry hs (Part.noBase M ht) hDM (hsgdef ▸ hsw) (hl _ hc).1 (hl _ hc).2 ?himp ha' (hsgdef ▸ hp) P.o.selX64
   case himp =>
     intro g hg'
     obtain ⟨e, he⟩ : ∃ e, imps[g]? = some e := ⟨_, List.getElem?_eq_getElem (by omega)⟩
     obtain ⟨a, ha, -⟩ := himps e (List.mem_of_getElem? he)
     exact ⟨a, by rw [Part.fwd_imp hg' (hshape g e he)]; exact ha⟩
-  rw [hsgdef] at hE
-  generalize hbdef : sg.baseOf s.regs args = b at hrun hmem hE ⊢
-  have hbarg : b = args.getD (P.ar j - 1) 0 := by rw [← hbdef, ← hsgdef]; rfl
   have htop := hp.top
-  have hlowb : b.toNat + P.memAt j + sg.stack ≤ (s.regs.gpr .rsp).toNat + 8 := by
-    have := hp.low (b, P.memAt j) (by rw [hbdef, ← hsgdef]; exact List.mem_singleton_self _)
+  have hlowb : D.toNat + RM + sg.stack ≤ (s.regs.gpr .rsp).toNat + 8 := by
+    have := hp.low (D, RM) (by rw [← hsgdef]; exact List.mem_singleton_self _)
     simpa using this
-  have hD : P.symAt σ b Sel.memSym = some b := by simp [Part.symAt]
-  have hbase : (conv P.k (Compile.x64C P.o) P.o.selX64).base (P.symAt σ b) = b := by
+  have hD : P.symAt σ D Sel.memSym = some D := by simp [Part.symAt]
+  have hbase : (conv P.k (Compile.x64C P.o) P.o.selX64).base (P.symAt σ D) = D := by
     rw [Sel.Conv.base_of hD, conv_absData]; rfl
   obtain ⟨v, hv⟩ := Option.isSome_iff_exists.1 (by
     simp only [Part.exported, Bool.and_eq_true] at hex; exact hex.2)
   have hsel := Part.selectedWith M hs hne ha
     (fun g sg hsg => by obtain ⟨e, -, hsh⟩ := hsgOf g sg hsg; exact hsh.fit sg hsg)
-    (fun g sg hsg => by obtain ⟨e, -, hsh⟩ := hsgOf g sg hsg; exact hsh.entryLive sg hsg) (P.memAt j)
+    (fun g sg hsg => by obtain ⟨e, -, hsh⟩ := hsgOf g sg hsg; exact hsh.entryLive sg hsg) RM
   -- the open run's hypotheses
-  have H : OpenHyp P.k (Compile.x64C P.o) P.o.selX64 (P.viewM (P.memAt j)) (P.selProg (P.memAt j))
-      (P.symAt σ b) ((s.regs.gpr .rsp).toNat - 8 * w) (w + 1) (.fixed P.ps.lv) Ctx imps
+  have H : OpenHyp P.k (Compile.x64C P.o) P.o.selX64 (P.viewM RM) (P.selProg RM)
+      (P.symAt σ D) ((s.regs.gpr .rsp).toNat - 8 * w) (w + 1) (.fixed P.ps.lv) Ctx imps
       Millipede.X64.κ P.ps.pot.get (.ext (P.base + j)
       (Sel.word s.mem ((s.regs.gpr .rsp).toNat - 8 * w) (w + 1 - 1))
       (fun x => s.regs.gpr (preg x))) :=
@@ -307,7 +294,7 @@ theorem Part.abiFor_of {P : Part} (ha : P.o.abi = true)
       stable := hst
       imps := fun g e he => by
         have hg' : g < P.base := by rw [← hI]; exact (List.getElem?_eq_some_iff.1 he).1
-        exact Part.impOk M hne hg' (hshape g e he) (himps e (List.mem_of_getElem? he))
+        exact Part.impOk (b := D) M hne hg' (hshape g e he) (himps e (List.mem_of_getElem? he))
       cert := fun g e v he hv => by
         obtain ⟨sg', hsg', -, hrets⟩ := (hshape g e he).sig
         have hg' : g < P.base := by rw [← hI]; exact (List.getElem?_eq_some_iff.1 he).1
@@ -337,7 +324,7 @@ theorem Part.abiFor_of {P : Part} (ha : P.o.abi = true)
     rw [hlv] at this
     simp only [abiArgs, Bool.and_eq_true] at this
     exact this.1
-  have hfr : ∀ x, RegAlloc.Live.liveIn ((RegAlloc.LiveFn.fixed P.ps.lv).live (P.viewM (P.memAt j)))
+  have hfr : ∀ x, RegAlloc.Live.liveIn ((RegAlloc.LiveFn.fixed P.ps.lv).live (P.viewM RM))
       (P.base + j) 0 x = true → x < P.k + Compile.x64C P.o ∧ f x = s.regs.gpr (loc P.k x) := by
     intro x hx
     rw [hlv] at hx
@@ -350,19 +337,15 @@ theorem Part.abiFor_of {P : Part} (ha : P.o.abi = true)
     refine ⟨hxk, ?_⟩
     rw [hargs i hil, ← hp.argv i hil hrd, loc, ite_eq_right_iff.2 (by omega), Nat.add_sub_cancel_left,
       stub_reg (by omega)]
-  have hrun' : (osem Millipede.X64.κ ((conv P.k (Compile.x64C P.o) P.o.selX64).base (P.symAt σ b))
-      (P.viewM (P.memAt j)) (imps.map (Export.imp P.k))).run ω
+  have hrun' : (osem Millipede.X64.κ ((conv P.k (Compile.x64C P.o) P.o.selX64).base (P.symAt σ D))
+      (P.viewM RM) (imps.map (Export.imp P.k))).run ω
       ⟨P.base + j, 0, f, [], s.mem.bytes, s.world, 0⟩ d = some s₁ := by rw [hbase]; exact hrun
-  have hfb : f (P.k + Compile.x64Args.getD (P.ar j - 1) 0) = b := by
-    have hl' : P.ar j - 1 < args.length := by
-      rw [hp.len, ← hsgdef]; show P.ar j - 1 < P.ar j; omega
-    rw [hargs _ hl', hbarg, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hl', Option.getD_some]
   have hsp := (s.regs.gpr .rsp).toNat_lt
-  have hinv := oinv_of (k := P.k) (c := Compile.x64C P.o) (Part.callsDown M (by simp [hI]) (P.memAt j))
+  have hinv := oinv_of (k := P.k) (c := Compile.x64C P.o) (Part.callsDown M (by simp [hI]) RM)
     H.own (κ := Millipede.X64.κ) (ω := ω) (fr := f) (h := s.mem.bytes) (w := s.world)
-    (D := (conv P.k (Compile.x64C P.o) P.o.selX64).base (P.symAt σ b)) (by
+    (D := (conv P.k (Compile.x64C P.o) P.o.selX64).base (P.symAt σ D)) (by
       rw [hbase]
-      exact fun n x hx => G j fn hj ω b f _ _ n x (fun _ => hfb) (by omega) hx)
+      exact fun n x hx fn' g' args' d' e hf' hc' he => (hshape g' e he).region _)
   obtain ⟨e, t, hrt, hcost, hall, hend', hfoot⟩ := ocall_ext_foot H (by
     simp only [Part.exported, Bool.and_eq_true, decide_eq_true_eq] at hex
     simpa [Sel.calleeFn, hg] using hex.1.1) hg hv hE hD
@@ -372,6 +355,8 @@ theorem Part.abiFor_of {P : Part} (ha : P.o.abi = true)
     wa_top (by omega) htop.2
   refine ⟨e, t.1, t.2, hrt, ?_, fun i hi => ?_, ?_⟩
   · have := Int.self_le_toNat v
+    have hsave : (Sel.abiSaveList P.k (P.viewM RM) fn).length =
+        (Sel.abiSaveList P.k (viewP P.out P.ps) fn).length := rfl
     rw [hcg]
     simp only [Part.cgOf, hj, hv, Option.getD_some]
     subst hclk
@@ -396,7 +381,7 @@ theorem Part.abiFor_of {P : Part} (ha : P.o.abi = true)
       obtain ⟨fn', hfg, hfn', hrip, hsp', hwt, hres, hregs, -, D', hD', -, hrel⟩ := hend'
       rw [hfg, hg] at hfn'; cases hfn'
       obtain ⟨fn'', -, hfn'', -, hrets⟩ := hend.resolve_left hh
-      rw [hfg, show (P.viewAt j).funs = (P.viewM (P.memAt j)).funs from rfl, hg] at hfn''
+      rw [hfg, hg] at hfn''
       cases hfn''
       rw [hD] at hD'; cases hD'
       have hfoot' := hfoot (by rw [hwt]; exact Bool.eq_false_iff.mpr hh)
@@ -420,47 +405,43 @@ theorem Part.abiFor_of {P : Part} (ha : P.o.abi = true)
         refine (hres i hi').trans ?_
         simp [hrets, List.getElem?_eq_getElem hi']
       · intro x hx
-        rcases hx with h0 | ⟨r, hr, -⟩
-        · rw [hbdef, hmemN] at h0
-          have hx := (hrel _ h0).2.2
-          rw [UInt64.ofNat_toNat, show b + (x - b) = x by grind] at hx
-          show _ = if (x - b).toNat < P.memAt j then o'.bytes x else s.mem.bytes x
-          rw [hx, ← hmem, ite_eq_left (show (x - b).toNat < P.memAt j from h0)]
-          simp only [Sel.hshift]
-          congr 1; grind
-        · rw [hdata] at hr; cases hr
+        have h0 : Memory.InRange D RM x := (hown x).1 hx
+        have hx := (hrel _ h0).2.2
+        rw [UInt64.ofNat_toNat, show D + (x - D) = x by grind] at hx
+        show _ = if (x - D).toNat < RM then o'.bytes x else s.mem.bytes x
+        rw [hx, ← hmem, ite_eq_left (show (x - D).toNat < RM from h0)]
+        simp only [Sel.hshift]
+        congr 1; grind
       · intro x hno hns
-        have hnb : ¬ Memory.InRange b (P.memAt j) x := fun hin =>
-          hno (Or.inl (by rw [hbdef, hmemN]; exact hin))
+        have hnb : ¬ Memory.InRange D RM x := fun hin => hno ((hown x).2 hin)
         refine hfoot' x hnb (Classical.or_iff_not_imp_left.2 fun hlo => ?_)
         have := out_scratch (S := sg.stack - 8) (by omega) hns (by omega)
         omega
 
 /-- A compiled module without the entry function whose open calls return meets its contract as a
-module with its exports' bounds given by `cgOf`, when every location live at an export's entry is
-the pinned location of one of its argument words, a live location holds the base slot exactly when
-it is the last word's location, and its exports' arguments fit the registers. -/
+module in a program whose data region of `RM` bytes at `D` fits the address space, with its
+exports' bounds given by `cgOf`, when every location live at an export's entry is the pinned
+location of one of its argument words and its exports' arguments fit the registers. -/
 theorem Part.moduleSound {P : Part} (ha : P.o.abi = true)
     (M : ModRun (x64Tgt P.o) P.o P.s P.out P.ps) (hs : P.Selected) (ht : P.s.top = none)
     (hcg : P.cg = P.cgOf P.ps.pot.get)
     (hlive : ∀ j x, x ∈ RegAlloc.liveAt P.ps.lv (P.base + j) 0 →
       ∃ i, i < P.ar j ∧ x = P.k + Compile.x64Args.getD i 0)
+    {D : UInt64} {RM : Nat} (hDM : D.toNat + RM < 2 ^ 64)
     {imps : List Export} (hI : imps.length = P.base)
-    (hshape : ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e)
-    (hbase : ∀ j x, x ∈ RegAlloc.liveAt P.ps.lv (P.base + j) 0 →
-      ((Flat.BP, x) ∈ RegAlloc.mapOf P.ps.maps (P.base + j) 0 ↔
-        x = P.k + Compile.x64Args.getD (P.ar j - 1) 0))
+    (hshape : ∀ g e, imps[g]? = some e → ImpShape D RM P.k (Compile.x64C P.o) P.out g e)
     (har : ∀ j fn, P.ps.p[j]? = some fn → P.exported j fn = true → 0 < P.ar j ∧ P.ar j ≤ 6)
-    (hret : P.Returns imps) : ModuleSound (moduleOf P imps) :=
-  moduleSound_of_meets (Part.abiFor_of ha M hs ht hcg hlive hI hshape hbase) hs har hret
+    (hret : P.Returns D RM imps) : ModuleSound (moduleOf P D RM imps) :=
+  moduleSound_of_meets (Part.abiFor_of ha M hs ht hcg hlive hDM hI hshape) hs har hret
 
 /-- Each module compiled for x64 under the standard convention that does not hold the entry
 function meets the contract with the open Lin meanings of its functions, as `OpenAbi.Statement`
 states: the constants of the bounds are `cgOf` of the module's potentials, and `Part.abiFor_of`
-gives each export's contract for any imports that can stand for the module's signatures. -/
+gives each export's contract for any data region and any imports that can stand for the module's
+signatures. -/
 theorem openAbi : OpenAbi.Statement := by
-  intro P ha M hs ht hlive hbase
-  exact ⟨P.cgOf P.ps.pot.get, fun imps hI hshape =>
-    Part.abiFor_of (P := { P with cg := P.cgOf P.ps.pot.get }) ha M hs ht rfl hlive hI hshape hbase⟩
+  intro P ha M hs ht hlive
+  exact ⟨P.cgOf P.ps.pot.get, fun D RM hDM imps hI hshape =>
+    Part.abiFor_of (P := { P with cg := P.cgOf P.ps.pot.get }) ha M hs ht rfl hlive hDM hI hshape⟩
 
 end Millipede.Comp.X64

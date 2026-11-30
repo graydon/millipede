@@ -25,12 +25,11 @@ takes the contract's meaning of those words, its instruction bound as the cost, 
 rounded up to whole words as the stack. The statement asks of each callee, in `ImpOk`, what
 the caller's relation needs to survive the call. The callee's symbol is the one the call block
 names, its results fit the result registers and number the Lin function's returned words, the
-locations of the argument words it reads are live at its entry, it owns only its memory need from its region base, its
-low ranges lie below the end of that memory, its meaning and its bound read only the bytes it owns,
-and its meaning leaves every other byte as it was. The call passes a region base whose memory need
-lies in the caller's data region, so the import's bound is the same at the machine's entry of the
-call and at the Lin state, and the statement charges it at the Lin state, as the open semantics
-does.
+locations of the argument words it reads are live at its entry, its meaning and its bound read only
+the bytes it owns, and its meaning leaves every other byte as it was. The bytes the callee owns lie
+in the caller's data region and its low ranges end there, so the import's bound is the same at the
+machine's entry of the call and at the Lin state, and the statement charges it at the Lin state, as
+the open semantics does.
 -/
 
 namespace Millipede.Comp.X64
@@ -123,9 +122,11 @@ def Export.Keeps (e : Export) : Prop :=
   ∀ ω b vs (h : Flat.Heap) w y, ¬ e.sig.Owned b vs y → (e.mean ω b vs h w).bytes y = h y
 
 /-- A call of export `e` with region base `B` uses memory inside the data region of `M` bytes at
-`D`: the callee's memory need from `B` lies in that region. -/
+`D`: every byte the callee owns, whatever its argument words, lies in the region, and every range
+that it places below its stack ends within the region. -/
 def Export.InRegion (e : Export) (D : UInt64) (M : Nat) (B : UInt64) : Prop :=
-  D.toNat ≤ B.toNat ∧ B.toNat + e.sig.memNeed ≤ D.toNat + M
+  (∀ vs y, e.sig.Owned B vs y → Lin.inDataN D M y 1 = true) ∧
+    ∀ r ∈ e.sig.low B, r.1.toNat + r.2 ≤ D.toNat + M
 
 /-- Export `e` can stand for function `g` of the selected module `P`, whose stack region starts at
 `lo`, with `k` preserved register locations, under the symbol assignment `σ`, in memories that
@@ -144,36 +145,12 @@ structure ImpOk (P : Lin.Prog) (lf : RegAlloc.LiveFn) (σ : String → Option UI
   its signature, which holds the pinned locations of the words the callee reads -/
   reads : ∀ j, j < e.sig.args → e.sig.reads j = true →
     RegAlloc.Live.liveIn (lf.live P) g 0 (k + Compile.x64Args.getD j 0) = true
-  /-- the callee owns only its memory need from its region base, since a compiled function writes
-  no data range besides -/
-  noData : ∀ vs, e.sig.data vs = []
-  /-- the callee's low ranges lie below the end of its memory need, as its own region does -/
-  low : ∀ b r, r ∈ e.sig.low b → r.1.toNat + r.2 ≤ b.toNat + e.sig.memNeed
   onOwned : e.OnOwned
   keeps : e.Keeps
   /-- the part of the bound that the caller's budget pays is within the bound, as a compiled
   export's bound is its open clock plus that part -/
   overLe : ∀ ω b vs h w, e.over ≤ e.sig.cost ω b vs h w
 
-
-/-- A byte that export `e` owns, called with a region base whose memory need lies in the data
-region at `D`, lies in that region, when the export owns no data range and the region ends within
-the address space. -/
-theorem owned_inData {e : Export} {D B : UInt64} {M : Nat} (hd : ∀ vs, e.sig.data vs = [])
-    (hr : e.InRegion D M B) (hM : D.toNat + M ≤ 2 ^ 64) {vs : List UInt64} {y : UInt64}
-    (h : e.sig.Owned B vs y) : Lin.inDataN D M y 1 = true := by
-  rcases h with h | ⟨r, hr', -⟩
-  · simp only [Memory.InRange, UInt64.toNat_sub] at h
-    have := y.toNat_lt; have := B.toNat_lt
-    obtain ⟨h1, h2⟩ := hr
-    simp only [Lin.inDataN, decide_eq_true_eq]
-    by_cases hyb : B.toNat ≤ y.toNat
-    · rw [show 2 ^ 64 - B.toNat + y.toNat = 2 ^ 64 + (y.toNat - B.toNat) by omega,
-        Nat.add_mod_left, Nat.mod_eq_of_lt (by omega)] at h
-      omega
-    · rw [Nat.mod_eq_of_lt (by omega)] at h
-      omega
-  · simp [hd] at hr'
 
 /-! ## Runs and stack arithmetic -/
 
@@ -275,8 +252,7 @@ checker accepts against `P`, such as those a module's compile computes from its 
 signatures, and with any bottom activation `bt`. The stack region has room for the module's open bound below its top, and each
 import can stand for its function. From a machine state related to a Lin state at a call of an
 import, with `rsp` a multiple of 16 as `X64.abi_align` proves of every call of a compiled
-program, with the import's region base and its memory need inside the data region, as a compiled
-caller passes its own base raised by the memory it keeps, and with the open stack,
+program, with the bytes the import owns inside the data region, and with the open stack,
 the stack of the import included, within the open bound, the following holds. The machine runs
 at least one instruction, and at most the call's instruction count, the result moves of the import's words and the import's bound
 less the entry sequence and save stores of a callee with the import's frame, which the call's
@@ -416,7 +392,7 @@ theorem callSym : CallSym.Statement := by
     rw [← hB]
     simp only [Sig.baseOf, Sig.baseOfArgs, hok.base]; rfl
   have hin : ∀ y, e.sig.Owned B vs y → Lin.inDataN D P.mem y 1 = true :=
-    fun y hy => owned_inData hok.noData hreg (by omega) hy
+    fun y hy => hreg.1 vs y hy
   have hown : ∀ y, e.sig.Owned B vs y → y.toNat + 1 ≤ lo := fun y hy => by
     have := hin y hy
     simp [Lin.inDataN] at this; omega
@@ -442,7 +418,7 @@ theorem callSym : CallSym.Statement := by
       top := by rw [hsp2, hwaj1]; omega
       low := fun r hr => by
         rw [hbaseOf] at hr
-        have := hok.low B r hr; have := hreg.2; rw [hsp2, hwaj1]; omega
+        have := hreg.2 r hr; rw [hsp2, hwaj1]; omega
       rw := fun y hy => by
         rcases hy with hy | hy
         · rw [hbaseOf] at hy

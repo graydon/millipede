@@ -12,12 +12,14 @@ meta import Millipede.Link.ModuleReturns
 
 The suite compiles module A of Tests/Sep/C.lean for x64 Linux and takes its function `sum2`, which
 reads two words through its reference parameter and stores their sum at offset 16 from its region
-base. The function is exported, its open call reads at entry only the first and the third argument
-word, which hold the parameter's pointer and the region base, and an entry whose base is the third
-word fits. From the pointer at the region base the open run reaches `ret`. From a pointer 64 bytes
-below the base it gets stuck at the first load, so `Part.not_returns_of_stuck` applies and the
-module does not meet `Part.Returns`. The run from a pointer in the region shows that the runner
-reports an end when there is one, and so tells a stuck run from one that ends.
+base. The function is exported, and its open call reads at entry only the first and the third
+argument word, which hold the parameter's pointer and the region base. The open call runs with the
+program's data region, here 4096 bytes at the region base. From the pointer at the region base, and
+from a pointer 256 bytes into the region such as a caller's lent local, the open run reaches `ret`.
+From a pointer 64 bytes below the region it gets stuck at the first load, so
+`Part.not_returns_of_stuck` applies and the module does not meet `Part.Returns`. The runs from
+pointers in the region show that the runner reports an end when there is one, and so tells a stuck
+run from one that ends.
 -/
 
 namespace Millipede.Tests.ModuleReturns
@@ -45,8 +47,11 @@ def partA : Option Part := do
 /-- The number of `sum2` among the module's functions. -/
 def sum2At : Nat := (srcA.fns.findIdx? (·.name == "Millipede.Tests.Sep.A.sum2")).getD 0
 
-/-- The region base of the test entries. -/
+/-- The region base of the test entries, which is also the program's data region's address. -/
 def base : UInt64 := 0x10000
+
+/-- The size of the program's data region in the test runs. -/
+def regionSize : Nat := 4096
 
 /-- A frame with the argument words `vs` in their pinned locations, and zeros elsewhere. -/
 def frameOf (k : Nat) (vs : List UInt64) : Flat.Frame := fun x =>
@@ -75,7 +80,7 @@ def oracle : Oracle := ⟨fun _ _ => ⟨0, []⟩⟩
 
 /-- How the open call of `sum2` with argument words `vs` ends. -/
 def endOf (vs : List UInt64) : Option End := partA.map fun P =>
-  runEnd (P.viewAt sum2At) oracle 100 (linEntry (P.base + sum2At) (frameOf P.k vs) (fun _ => 0) World.init)
+  runEnd (P.viewM regionSize) oracle 100 (linEntry (P.base + sum2At) (frameOf P.k vs) (fun _ => 0) World.init)
 
 -- `sum2` is exported, and its open call reads the first and the third argument word at entry.
 /-- info: some (true, [8, 10], 8) -/
@@ -85,13 +90,16 @@ def endOf (vs : List UInt64) : Option End := partA.map fun P =>
       P.k + Compile.x64Args.getD 0 0)
   | none => (false, [], 0)
 
--- Both entries fit: the base is the last argument word and the memory need does not wrap.
-#guard partA.all fun P => [[base, 0, base], [base - 64, 0, base]].all fun vs =>
-  -- `Part.Fits`, spelled out
-  base == vs.getD (P.ar sum2At - 1) 0 && decide (base.toNat + P.memAt sum2At < 2 ^ 64)
+-- The two words that `sum2` reads lie in the data region from the first two pointers and not from
+-- the third.
+#guard [base, base + 256].all (fun a => Lin.inDataN base regionSize a 16) &&
+  !Lin.inDataN base regionSize (base - 64) 16
 
 -- From a pointer at the region base the open call ends.
 #guard endOf [base, 0, base] == some .ends
+
+-- From a pointer inside the region, away from its base, the open call ends too.
+#guard endOf [base + 256, 0, base] == some .ends
 
 -- From a pointer below the region it gets stuck at the first load.
 #guard endOf [base - 64, 0, base] == some (.stuck 6)

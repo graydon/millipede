@@ -64,27 +64,28 @@ open Millipede.Mod
 /-- The facts of a link of compiled modules `ps`, followed by the module `T` that holds the entry
 function, that the linker checks or establishes (proof-only). The program `A` assembles into the
 objects `objs`, the linker links them into the image `img` with entry symbol `entry` and stack size
-`sz`, and the ELF writer writes the bytes `bs`. -/
+`sz`, places the data region's symbol at `D`, and the ELF writer writes the bytes `bs`. -/
 structure LinkFacts (ps : List Part) (T : Part) (o : Compile.Options)
     (A : Asm.Prog Millipede.X64.arch) (objs : List Obj) (entry : String) (sz : Nat) (img : Image)
-    (bs : List UInt8) : Prop where
+    (bs : List UInt8) (D : UInt64) : Prop where
   /-- Every module was compiled with the options `o`. -/
   options : ∀ P ∈ T :: ps, P.o = o
   /-- Each module's imports resolve to exports of the modules before it. -/
-  resolves : Resolves [] ps
+  resolves : Resolves D (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem [] ps
   /-- Each import of `T` names an export of the modules before it. -/
-  topResolves : ∀ sg ∈ T.out.imports, ∃ e ∈ availOf [] ps, e.name = sg.name
+  topResolves : ∀ sg ∈ T.out.imports,
+    ∃ e ∈ availOf D (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem [] ps, e.name = sg.name
   /-- The modules' signatures of a function agree. -/
   sigsAgree : SigsAgree (T :: ps)
   /-- The exported names are distinct. -/
   exportsNodup : (((outsOf (ps ++ [T])).flatMap (·.exports)).map (·.name)).Nodup
   /-- `A` holds the code of every module. -/
-  funs : ∀ M ∈ modulesOf [] ps ++
-      [topModule ps T (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem],
+  funs : ∀ M ∈ modulesOf D (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem [] ps ++
+      [topModule D (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem ps T],
       ∀ f ∈ M.asm.funs, f ∈ A.funs
   /-- `A` holds the data of every module. -/
-  data : ∀ M ∈ modulesOf [] ps ++
-      [topModule ps T (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem],
+  data : ∀ M ∈ modulesOf D (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem [] ps ++
+      [topModule D (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem ps T],
       ∀ d ∈ M.asm.data, d ∈ A.data
   /-- `A` reserves a data region of the size the linked program needs. -/
   region : (Sel.memSym, (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem) ∈ A.bss
@@ -100,6 +101,8 @@ structure LinkFacts (ps : List Part) (T : Part) (o : Compile.Options)
   link : Link.link (Link.Config.x64Linux entry sz) objs = .ok img
   /-- The ELF writer's run. -/
   write : x64Linux.fmt.write img = .ok bs
+  /-- The linker places the data region's symbol at `D`. -/
+  regionAt : Link.defAddr (Link.layout (Link.Config.x64Linux entry sz) objs) objs Sel.memSym = some D
 
 /-- The link theorem from source to executable. Let `p` be a safe source program and let the
 modules `ps`, followed by the module `T` that holds the entry function, be the modules that
@@ -116,16 +119,17 @@ of `link_sound_compiled`: the compiles of the modules are runs the link reads, n
 theorem link_sound_source {o : Compile.Options} {modOf : String → String} {top : String}
     {extras : FnTable} {p : Program} {ps : List Part} {T : Part}
     {A : Asm.Prog Millipede.X64.arch} {objs : List Obj} {entry : String} {sz : Nat} {img : Image}
-    {bs : List UInt8}
+    {bs : List UInt8} {D : UInt64}
     (hsplit : Mod.driverSplit o modOf top extras p x64Linux = .ok (srcsOf (ps ++ [T])))
     (hs : p.Safe)
     (C : ∀ P ∈ T :: ps, P.Compiled) (ht : ∀ P ∈ ps, P.s.top = none) (htop : T.s.top.isSome = true)
-    (L : LinkFacts ps T o A objs entry sz img bs)
-    (hret : ∀ P ∈ ps, ∀ imps, P.Returns imps) :
+    (L : LinkFacts ps T o A objs entry sz img bs D)
+    (hret : ∀ P ∈ ps, ∀ imps,
+      P.Returns D (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem imps) :
     SoundFor x64Linux p bs := by
   obtain ⟨q, hq, hsp⟩ := Mod.driverSplit_spec hsplit hs
   exact SoundFor.of_sim hq (link_sound_compiled C ht htop hsp L.options L.resolves L.topResolves
     L.sigsAgree L.exportsNodup L.funs L.data L.region L.entryName L.entryFn L.stack L.objects
-    L.link L.write hret)
+    L.link L.write L.regionAt hret)
 
 end Millipede.Comp.X64

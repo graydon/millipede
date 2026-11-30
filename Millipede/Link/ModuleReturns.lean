@@ -8,12 +8,11 @@ public import Millipede.Link.ModuleOf
 /-!
 # When the open calls of a module's exports return
 
-`Part.Returns` asks that the open call of every export of a compiled module return from every entry
-that a caller makes, which is every list of argument words whose last word is a region base with
-room for the export's memory need. The open run of a call ends when its world halts or it reaches
-`ret` with nothing suspended, and it can fail to end in two ways. It gets stuck at a load, store or
-extern buffer outside the data region, which happens when an export dereferences an argument word
-that points outside its region. It also runs forever when a loop of the module's source never
+`Part.Returns` asks that the open call of every export of a compiled module, with the program's
+data region, return from every entry. The open run of a call ends when its world halts or it
+reaches `ret` with nothing suspended, and it can fail to end in two ways. It gets stuck at a load,
+store or extern buffer outside the data region, which happens when an export dereferences an
+argument word that points outside the region. It also runs forever when a loop of the module's source never
 exits, which the module's source in table form does not exclude. Tests/ModuleReturns.lean compiles
 a module with a function that reads through its reference parameter and shows that its open call
 from a pointer outside the region gets stuck, so `Part.Returns` does not hold of every compiled
@@ -55,52 +54,50 @@ theorem not_oreturns_of_stuck {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : 
 
 namespace Part
 
-/-- A module's exports do not all return when one export has an entry that a caller makes, from
-which the open run gets stuck before it ends for every frame holding the argument words in their
-pinned locations. Such an entry has no outcome, so `answers` holds of no outcome there. -/
-theorem not_returns_of_stuck {P : Part} {imps : List Export} {j : Nat} {fn : Lin.Fn}
-    (hj : P.ps.p[j]? = some fn) (hex : P.exported j fn = true) {ω : Oracle} {b : UInt64}
-    {vs : List UInt64} {h : Heap} {w : World} (hlen : vs.length = P.ar j)
-    (hw : w.halted = false) (hfit : P.Fits j b vs)
+/-- A module's exports do not all return in a program whose data region is the `M` bytes at `D`
+when one export has an entry from which the open run gets stuck before it ends for every frame
+holding the argument words in their pinned locations. Such an entry has no outcome, so `answers`
+holds of no outcome there. -/
+theorem not_returns_of_stuck {P : Part} {D : UInt64} {M : Nat} {imps : List Export} {j : Nat}
+    {fn : Lin.Fn} (hj : P.ps.p[j]? = some fn) (hex : P.exported j fn = true) {ω : Oracle}
+    {b : UInt64} {vs : List UInt64} {h : Heap} {w : World} (hlen : vs.length = P.ar j)
+    (hw : w.halted = false)
     (hstuck : ∀ f, ArgsAt P.k vs f → ∃ k t,
-      (osem Millipede.X64.κ b (P.viewAt j) (imps.map (Export.imp P.k))).run ω
-        (linEntry (P.base + j) f h w) k = some t ∧ ¬ OFinal (P.viewAt j) t ∧
-      ostep Millipede.X64.κ b (P.viewAt j) (imps.map (Export.imp P.k)) ω t = none) :
-    ¬ P.Returns imps := by
+      (osem Millipede.X64.κ D (P.viewM M) (imps.map (Export.imp P.k))).run ω
+        (linEntry (P.base + j) f h w) k = some t ∧ ¬ OFinal (P.viewM M) t ∧
+      ostep Millipede.X64.κ D (P.viewM M) (imps.map (Export.imp P.k)) ω t = none) :
+    ¬ P.Returns D M imps := by
   intro hret
-  obtain ⟨o, clk, hans⟩ := hret j fn hj hex ω b vs h w hlen hw
-  rcases hans with ⟨-, f, o', hf, hr, -⟩ | ⟨hno, -⟩
-  · obtain ⟨k, t, hk, hfin, hst⟩ := hstuck f hf
-    exact not_oreturns_of_stuck hk hfin hst o' clk hr
-  · exact hno hfit
+  obtain ⟨o, clk, f, o', hf, hr, -⟩ := hret j fn hj hex ω b vs h w hlen hw
+  obtain ⟨k, t, hk, hfin, hst⟩ := hstuck f hf
+  exact not_oreturns_of_stuck hk hfin hst o' clk hr
 
-/-- Every open call of an export of a module returns when, from every entry that a caller makes,
-the open run from some frame holding the argument words in their pinned locations reaches its end.
-The outcome is the end state's, with the returned words replaced by zeros when the world has halted
-and the memory outside the export's region restored, as `answers` asks. -/
-theorem returns_of_ends {P : Part} {imps : List Export}
+/-- Every open call of an export of a module returns in a program whose data region is the `M`
+bytes at `D` when, from every entry, the open run from some frame holding the argument words in
+their pinned locations reaches its end. The outcome is the end state's, with the returned words
+replaced by zeros when the world has halted and the memory outside the data region restored, as
+`answers` asks. -/
+theorem returns_of_ends {P : Part} {D : UInt64} {M : Nat} {imps : List Export}
     (hend : ∀ j fn, P.ps.p[j]? = some fn → P.exported j fn = true →
-      ∀ ω b vs (h : Heap) w, vs.length = P.ar j → w.halted = false → P.Fits j b vs →
+      ∀ ω (vs : List UInt64) (h : Heap) w, vs.length = P.ar j → w.halted = false →
         ∃ f n s, ArgsAt P.k vs f ∧
-          (osem Millipede.X64.κ b (P.viewAt j) (imps.map (Export.imp P.k))).run ω
-            (linEntry (P.base + j) f h w) n = some s ∧ OFinal (P.viewAt j) s) :
-    P.Returns imps := by
+          (osem Millipede.X64.κ D (P.viewM M) (imps.map (Export.imp P.k))).run ω
+            (linEntry (P.base + j) f h w) n = some s ∧ OFinal (P.viewM M) s) :
+    P.Returns D M imps := by
   intro j fn hj hex ω b vs h w hlen hw
-  by_cases hfit : P.Fits j b vs
-  · obtain ⟨f, n, s, hf, hn, hs⟩ := hend j fn hj hex ω b vs h w hlen hw hfit
-    -- the returned words: zeros when the world has halted, the `ret` operands otherwise
-    let zeros : List UInt64 := List.replicate ((P.ps.p[j]?.map (·.ret.length)).getD 0) 0
-    have hfin : ∃ rets : List UInt64, (s.world.halted = true → rets = zeros) ∧
-        (s.world.halted = true ∨ ∃ fn, s.stack = [] ∧ (P.viewAt j).funs[s.fn]? = some fn ∧
-          fn.code[s.pc]? = some .ret ∧ rets = fn.ret.map (·.eval s.frame)) := by
-      by_cases hh : s.world.halted = true
-      · exact ⟨zeros, fun _ => rfl, Or.inl hh⟩
-      · obtain ⟨fn', hst, hf', hi⟩ := hs.resolve_left hh
-        exact ⟨fn'.ret.map (·.eval s.frame), fun h' => absurd h' hh, Or.inr ⟨fn', hst, hf', hi, rfl⟩⟩
-    obtain ⟨rets, hz, hr⟩ := hfin
-    refine ⟨(⟨rets, s.mem, s.world⟩ : Outcome).keep b (P.memAt j) h, s.clock,
-      Or.inl ⟨hfit, f, ⟨rets, s.mem, s.world⟩, hf, ⟨n, s, hn, rfl, rfl, rfl, hr⟩, hz, rfl⟩⟩
-  · exact ⟨_, 0, Or.inr ⟨hfit, rfl, rfl⟩⟩
+  obtain ⟨f, n, s, hf, hn, hs⟩ := hend j fn hj hex ω vs h w hlen hw
+  -- the returned words: zeros when the world has halted, the `ret` operands otherwise
+  let zeros : List UInt64 := List.replicate ((P.ps.p[j]?.map (·.ret.length)).getD 0) 0
+  have hfin : ∃ rets : List UInt64, (s.world.halted = true → rets = zeros) ∧
+      (s.world.halted = true ∨ ∃ fn, s.stack = [] ∧ (P.viewM M).funs[s.fn]? = some fn ∧
+        fn.code[s.pc]? = some .ret ∧ rets = fn.ret.map (·.eval s.frame)) := by
+    by_cases hh : s.world.halted = true
+    · exact ⟨zeros, fun _ => rfl, Or.inl hh⟩
+    · obtain ⟨fn', hst, hf', hi⟩ := hs.resolve_left hh
+      exact ⟨fn'.ret.map (·.eval s.frame), fun h' => absurd h' hh, Or.inr ⟨fn', hst, hf', hi, rfl⟩⟩
+  obtain ⟨rets, hz, hr⟩ := hfin
+  exact ⟨(⟨rets, s.mem, s.world⟩ : Outcome).keep D M h, s.clock,
+    f, ⟨rets, s.mem, s.world⟩, hf, ⟨n, s, hn, rfl, rfl, rfl, hr⟩, hz, rfl⟩
 
 end Part
 

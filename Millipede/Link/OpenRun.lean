@@ -235,10 +235,8 @@ structure OpenHyp (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (A : Asm.Prog Mill
   code : ∀ g', es.length ≤ g' → Sel.HasCode P g'
 
 /-- What every state of the open run gives a call of an import: its stack with the import's stack
-is within the open bound, and the region base that the import's meaning reads has its memory need
-in the data region at `D`. A compiled function passes its own region base raised by the memory it
-keeps, and its memory need covers the callee's; a callee that does not read its base is given `D`
-itself. -/
+is within the open bound, and the bytes the import owns lie in the data region at `D`, as an import
+from a module of the same program owns that program's region. -/
 def OInv (k c : Nat) (P : Lin.Prog) (es : List Export) (g : Nat) (D : UInt64) (s : Lin.State) : Prop :=
   odepth (Millipede.X64.φ.words k c) P (es.map (Export.imp k)) s ≤ openBound k c P es g ∧
   ∀ fn g' args d e, P.funs[s.fn]? = some fn → fn.code[s.pc]? = some (.call g' args d) →
@@ -379,7 +377,7 @@ theorem orc_imp (H : OpenHyp k c mb P A σ lo N lf Ctx es κ Ct bt) {ω : Oracle
 
 /-- Every state of the open run from the entry of an own function `g` satisfies `OInv` when the
 module's own functions call only functions before them and every call of an import that the run
-makes gives the import a region base whose memory need lies in the data region at `D`. The first holds of a
+makes calls an import whose owned bytes lie in the data region at `D`. The first holds of a
 compiled module, whose functions call only imports and functions compiled before them. -/
 theorem oinv_of (hP : CallsDownOpen P (es.map (Export.imp k))) (hg : es.length ≤ g) {D : UInt64}
     {ω : Oracle} {fr : Flat.Frame} {h : Flat.Heap} {w : World}

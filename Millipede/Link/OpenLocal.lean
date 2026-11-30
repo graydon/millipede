@@ -34,6 +34,19 @@ theorem inRange_of_inDataN {D a : UInt64} {M n i : Nat} (h : Lin.inDataN D M a n
   simp only [Memory.InRange, UInt64.toNat_sub, UInt64.toNat_add, hg]
   omega
 
+/-- A byte of a data region that does not wrap is a one-byte access inside the region. -/
+theorem inDataN_of_inRange {D y : UInt64} {M : Nat} (hDM : D.toNat + M ≤ 2 ^ 64)
+    (h : Memory.InRange D M y) : Lin.inDataN D M y 1 = true := by
+  simp only [Memory.InRange, UInt64.toNat_sub] at h
+  have := y.toNat_lt; have := D.toNat_lt
+  simp only [Lin.inDataN, decide_eq_true_eq]
+  by_cases hyb : D.toNat ≤ y.toNat
+  · rw [show 2 ^ 64 - D.toNat + y.toNat = 2 ^ 64 + (y.toNat - D.toNat) by omega,
+      Nat.add_mod_left, Nat.mod_eq_of_lt (by omega)] at h
+    omega
+  · rw [Nat.mod_eq_of_lt (by omega)] at h
+    omega
+
 /-- A byte of a region of `n` bytes at `B` that lies inside the region of `M` bytes at `D` lies in
 the latter. -/
 theorem inRange_mono {D B y : UInt64} {M n : Nat} (h1 : D.toNat ≤ B.toNat)

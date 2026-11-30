@@ -42,13 +42,13 @@ theorem Same.world_clock {s u : Lin.State} {π : Nat → Nat} (h : Same (s.ren �
 the relation holds of each state the open run reaches and a closed state that shows the same as
 it renumbered. Each open step is matched by at least one closed step, and the two clocks are one
 at related states. -/
-def Follows.sim {κ : CostModel} {B : UInt64} {P : Lin.Prog} {I : ImpMap} {D : UInt64}
+def Follows.sim {κ : CostModel} {P : Lin.Prog} {I : ImpMap} {D : UInt64}
     {Q : Lin.Prog} {π : Nat → Nat} {ω : Oracle} {s₀ : Lin.State}
-    (hF : Follows κ B P I D Q π ω s₀) : FwdSim (osem κ B P I) (Lin.sem κ D Q) ω where
+    (hF : Follows κ D P I Q π ω s₀) : FwdSim (osem κ D P I) (Lin.sem κ D Q) ω where
   Idx := Unit
   lt _ _ := False
   wf := ⟨fun _ => ⟨_, fun _ h => h.elim⟩⟩
-  R _ s u := (∃ n, (osem κ B P I).run ω s₀ n = some s) ∧ Same (s.ren π) u
+  R _ s u := (∃ n, (osem κ D P I).run ω s₀ n = some s) ∧ Same (s.ren π) u
   factor := 1
   events_eq {_ s u} h := by
     show s.world.events = u.world.events
@@ -64,19 +64,19 @@ def Follows.sim {κ : CostModel} {B : UInt64} {P : Lin.Prog} {I : ImpMap} {D : U
 
 /-- An open run that follows a closed run from states that show the same, and never gets stuck,
 has the closed run's trace. -/
-theorem Follows.traceEq {κ : CostModel} {B : UInt64} {P : Lin.Prog} {I : ImpMap} {D : UInt64}
+theorem Follows.traceEq {κ : CostModel} {P : Lin.Prog} {I : ImpMap} {D : UInt64}
     {Q : Lin.Prog} {π : Nat → Nat} {ω : Oracle} {s₀ u₀ : Lin.State}
-    (hF : Follows κ B P I D Q π ω s₀) (h0 : Same (s₀.ren π) u₀)
-    (hns : (osem κ B P I).NeverStuck ω s₀) :
-    TraceEq ((osem κ B P I).traceAt ω s₀) ((Lin.sem κ D Q).traceAt ω u₀) :=
+    (hF : Follows κ D P I Q π ω s₀) (h0 : Same (s₀.ren π) u₀)
+    (hns : (osem κ D P I).NeverStuck ω s₀) :
+    TraceEq ((osem κ D P I).traceAt ω s₀) ((Lin.sem κ D Q).traceAt ω u₀) :=
   hF.sim.traceEq (Lin.sem_mono κ D Q) (i := ()) ⟨⟨0, rfl⟩, h0⟩ hns
 
 /-- The closed run of the program `Q` of an entry module's link, with its data region at `D`,
 never gets stuck and has the source program's trace. `Q` refines in lock step the linearization of
 the lowered source program, whose run has both properties. -/
 theorem EntryLin.closed_sound {p : Program} {T : Part} {imps : List Export} {Q : Lin.Prog}
-    {π : Nat → Nat} (E : EntryLin p T imps Q π) {D : UInt64} (hD : D.toNat + Q.mem < 2 ^ 64)
-    (ω : Oracle) :
+    {π : Nat → Nat} {D' : UInt64} (E : EntryLin p T imps Q π D') {D : UInt64}
+    (hD : D.toNat + Q.mem < 2 ^ 64) (ω : Oracle) :
     (Lin.sem Millipede.X64.κ D Q).NeverStuck ω Q.init ∧
       TraceEq ((Lin.sem Millipede.X64.κ D Q).traceAt ω Q.init) (p.events ω) := by
   obtain ⟨fp, hl, ⟨L⟩⟩ := E.lock
@@ -88,12 +88,12 @@ theorem EntryLin.closed_sound {p : Program} {T : Part} {imps : List Export} {Q :
   exact ⟨L.neverStuck _ D ω hns, (L.traceEq _ D ω hns).symm.trans
     (Lin.lower_linearize_traceEq p fp hl hH D hD' ω Millipede.X64.κ)⟩
 
-/-- The open run of the entry module's view, with a data region of `Q`'s size at a base `D` that
-leaves it inside the address space, never gets stuck from the view's start and has the source
+/-- The open run of the entry module's view, with a data region of `Q`'s size at the base `D` that
+the imports' contracts name, which leaves it inside the address space, never gets stuck from the view's start and has the source
 program's trace. The open run follows `Q`'s closed run from its start, which never gets stuck and
 has the source program's trace by `EntryLin.closed_sound`. -/
 theorem EntryLin.events {p : Program} {T : Part} {imps : List Export} {Q : Lin.Prog}
-    {π : Nat → Nat} (E : EntryLin p T imps Q π) {D : UInt64} (hD : D.toNat + Q.mem < 2 ^ 64)
+    {π : Nat → Nat} {D : UInt64} (E : EntryLin p T imps Q π D) (hD : D.toNat + Q.mem < 2 ^ 64)
     (ω : Oracle) :
     (osem Millipede.X64.κ D (T.viewM Q.mem) (imps.map (Export.imp T.k))).NeverStuck ω
         (T.viewM Q.mem).init ∧
@@ -103,8 +103,8 @@ theorem EntryLin.events {p : Program} {T : Part} {imps : List Export} {Q : Lin.P
   rw [Part.view_init E.compiled.run E.top Q.mem]
   have hQ : Q.init = linEntry Q.main Flat.Frame.zero (fun _ => 0) World.init := rfl
   rw [hQ] at hnsQ htrQ
-  have hns := E.neverStuck D hD ω _ _ _ hnsQ
-  refine ⟨hns, (Follows.traceEq (E.follows D hD ω _ _ _) ?_ hns).trans htrQ⟩
+  have hns := E.neverStuck ω _ _ _ hnsQ
+  refine ⟨hns, (Follows.traceEq (E.follows ω _ _ _) ?_ hns).trans htrQ⟩
   rw [← E.main]
   exact .inl (by simp [linEntry, Lin.State.ren])
 
@@ -124,14 +124,14 @@ no activation suspended or has halted. From an open state at step `n` that a clo
 an open state at some step from `n` on. The closed states that an open step skips are inside a
 call of an import, where an activation is suspended, so the closed state at `m'` is one that an
 open step reaches, or it has halted inside the call and the closed run stays there. -/
-theorem Follows.visit {κ : CostModel} {B : UInt64} {P : Lin.Prog} {I : ImpMap} {D : UInt64}
+theorem Follows.visit {κ : CostModel} {P : Lin.Prog} {I : ImpMap} {D : UInt64}
     {Q : Lin.Prog} {π : Nat → Nat} {ω : Oracle} {s₀ u₀ : Lin.State}
-    (hF : Follows κ B P I D Q π ω s₀) (hns : (osem κ B P I).NeverStuck ω s₀) (d : Nat) :
-    ∀ (n m : Nat) (s u : Lin.State), (osem κ B P I).run ω s₀ n = some s →
+    (hF : Follows κ D P I Q π ω s₀) (hns : (osem κ D P I).NeverStuck ω s₀) (d : Nat) :
+    ∀ (n m : Nat) (s u : Lin.State), (osem κ D P I).run ω s₀ n = some s →
       (Lin.sem κ D Q).run ω u₀ m = some u → Same (s.ren π) u →
       ∀ (m' : Nat) (u' : Lin.State), m ≤ m' → m' ≤ m + d → (Lin.sem κ D Q).run ω u₀ m' = some u' →
       (u'.stack = [] ∨ u'.world.halted = true) →
-      ∃ n' s', n ≤ n' ∧ (osem κ B P I).run ω s₀ n' = some s' ∧ Same (s'.ren π) u' := by
+      ∃ n' s', n ≤ n' ∧ (osem κ D P I).run ω s₀ n' = some s' ∧ Same (s'.ren π) u' := by
   induction d with
   | zero =>
     intro n m s u hn hm hst m' u' h1 h2 hm' _
@@ -143,12 +143,12 @@ theorem Follows.visit {κ : CostModel} {B : UInt64} {P : Lin.Prog} {I : ImpMap} 
     by_cases he : m' = m
     · subst he; rw [hm] at hm'; cases hm'
       exact ⟨n, s, Nat.le_refl _, hn, hst⟩
-    obtain ⟨s', hs'⟩ : ∃ s', (osem κ B P I).step ω s = some s' := by
+    obtain ⟨s', hs'⟩ : ∃ s', (osem κ D P I).step ω s = some s' := by
       have := hns (n + 1)
       rw [Sem.run_succ_right, hn, Option.bind_some] at this
       exact Option.isSome_iff_exists.1 this
     obtain ⟨j, uj, hj, huj, hstj, hmid⟩ := hF n s s' u hn hs' hst
-    have hn1 : (osem κ B P I).run ω s₀ (n + 1) = some s' := by
+    have hn1 : (osem κ D P I).run ω s₀ (n + 1) = some s' := by
       rw [Sem.run_succ_right, hn]; exact hs'
     by_cases hle : m + j ≤ m'
     · -- the next aligned closed step is still at or before `m'`
@@ -200,11 +200,13 @@ schedule bounds. Before the first mark the entry sequence is paid by `main`'s ce
 potential. -/
 theorem EntryCtx.steps {p : Program} {T : Part} {imps : List Export} {Q : Lin.Prog}
     {π : Nat → Nat} {σ : String → Option UInt64} {Ctx : Memory → Prop} {entry : String}
-    {sz : Nat} {s₀ : MState Regs} (E : EntryCtx T imps Q.mem σ Ctx entry sz s₀)
-    (EL : EntryLin p T imps Q π) (ω : Oracle) :
+    {sz : Nat} {s₀ : MState Regs} {D : UInt64} (E : EntryCtx T imps D Q.mem σ Ctx entry sz s₀)
+    (EL : EntryLin p T imps Q π D) (ω : Oracle) :
     (Machine.run x64Linux s₀ ω).StepsWithin (p.events ω) (fun k => p.stepSteps ω κ k) := by
   have MR := EL.compiled.run
-  obtain ⟨D, lo, N, -, hDlo, hR, S, v, hv, hev⟩ := E.estart
+  obtain ⟨D', lo, N, hD', hDlo, hR, S, v, hv, hev⟩ := E.estart
+  have hDD : D = D' := (E.region D' hD').symm
+  subst hDD
   have H := S.hyp
   have hσD : T.symAt σ D Sel.memSym = some D := by simp [Part.symAt]
   have hbase : (oC T.k (Compile.x64C T.o) T.o.selX64 (.fixed T.ps.lv) .main).base (T.symAt σ D) = D := by
@@ -212,10 +214,9 @@ theorem EntryCtx.steps {p : Program} {T : Part} {imps : List Export} {Q : Lin.Pr
   have hlt : D.toNat + Q.mem < 2 ^ 64 := by have := hR.top; omega
   -- the open run of the view: never stuck, every state in `OInv`, following `Q`'s closed run
   obtain ⟨hns, -⟩ := EL.events hlt ω
-  have hinv := Part.entryInv EL.compiled EL.top EL.len EL.shape
-    (show D.toNat + T.topMem < 2 ^ 64 by have := EL.mem; omega) EL.mem (ω := ω)
-  have hF := EL.follows D hlt ω Flat.Frame.zero (fun _ => 0) World.init
-  have hfn := EL.funs D hlt ω Flat.Frame.zero (fun _ => 0) World.init
+  have hinv := Part.entryInv EL.compiled EL.top EL.len EL.shape (ω := ω)
+  have hF := EL.follows ω Flat.Frame.zero (fun _ => 0) World.init
+  have hfn := EL.funs ω Flat.Frame.zero (fun _ => 0) World.init
   rw [← Part.view_init MR EL.top Q.mem] at hF hfn
   have hQi : Q.init = linEntry Q.main Flat.Frame.zero (fun _ => 0) World.init := rfl
   have h00 : Same ((T.viewM Q.mem).init.ren π) Q.init := by
@@ -382,19 +383,21 @@ code runs along the open run of the entry function (`EntryCtx.run`), which never
 has `p`'s trace (`EntryLin.events`), and each reactor step runs within the source's steps
 (`EntryCtx.steps`). -/
 theorem entryMachine : EntryMachine.Statement := by
-  intro p T imps Q π entry sz EL hname hroom hstack σ Ctx hst hld hholds s₀ hc hS ω
-  have E : EntryCtx T imps Q.mem σ Ctx entry sz s₀ :=
-    { compiled := EL.compiled, top := EL.top, len := EL.len, shape := EL.shape, stable := hst
-      loaded := hld, holds := hholds, ctx := hc, start := hS, name := hname, room := hroom }
-  obtain ⟨D, lo, N, -, hDlo, hR, S, -⟩ := E.estart
+  intro p T imps Q π entry sz D EL hname hroom hstack σ Ctx hreg hst hld hholds s₀ hc hS ω
+  have E : EntryCtx T imps D Q.mem σ Ctx entry sz s₀ :=
+    { compiled := EL.compiled, top := EL.top, len := EL.len, shape := EL.shape, region := hreg
+      stable := hst, loaded := hld, holds := hholds, ctx := hc, start := hS, name := hname
+      room := hroom }
+  obtain ⟨D', lo, N, hD', hDlo, hR, S, -⟩ := E.estart
+  have hDD : D = D' := (E.region D' hD').symm
+  subst hDD
   have hlt : D.toNat + Q.mem < 2 ^ 64 := by have := hR.top; omega
   have hσD : T.symAt σ D Sel.memSym = some D := by simp [Part.symAt]
   have hbase : (oC T.k (Compile.x64C T.o) T.o.selX64 (.fixed T.ps.lv) .main).base (T.symAt σ D) = D := by
     rw [Sel.Conv.base_of hσD, conv_absData]; rfl
   -- the open run: never stuck, with `p`'s trace, every state in `OInv`
   obtain ⟨hns, htr⟩ := EL.events hlt ω
-  have hinv := Part.entryInv EL.compiled EL.top EL.len EL.shape
-    (show D.toNat + T.topMem < 2 ^ 64 by have := EL.mem; omega) EL.mem (ω := ω)
+  have hinv := Part.entryInv EL.compiled EL.top EL.len EL.shape (ω := ω)
   rw [← hbase] at hns htr hinv
   have hinv' : ∀ n x, (mainSem T.k (Compile.x64C T.o) T.o.selX64 (T.viewM Q.mem) (T.symAt σ D)
       (.fixed T.ps.lv) imps κ).run ω (T.viewM Q.mem).init n = some x →
@@ -423,22 +426,25 @@ The hypotheses fall into four classes.
   resolve (`hres`, `hT`), signatures that agree (`hag`), distinct exported names (`hnd`), the
   modules' code and a data region of the size the link evaluates among the program `A` that the
   objects `objs` assemble (`hfuns`, `hdata`, `hreg`), the entry symbol at `T`'s entry function
-  (`hname`, `hmain`), a stack of at least the linked program's bound (`hsz`), and the linker and
-  the ELF writer's runs (`hA`, `hk`, `hw`).
+  (`hname`, `hmain`), a stack of at least the linked program's bound (`hsz`), the linker and
+  the ELF writer's runs (`hA`, `hk`, `hw`), and the address `D` that the linker gives the data
+  region's symbol, which the modules' contracts name (`hD`).
 - Assumption: every open call of an export returns (`hret`). -/
 theorem link_sound_compiled {p : Program} {ps : List Part} {T : Part} {o : Compile.Options}
     {A : Asm.Prog Millipede.X64.arch} {objs : List Obj} {entry : String} {sz : Nat} {img : Image}
-    {bs : List UInt8}
+    {bs : List UInt8} {D : UInt64}
     (C : ∀ P ∈ T :: ps, P.Compiled) (ht : ∀ P ∈ ps, P.s.top = none) (htop : T.s.top.isSome = true)
     (hsp : SplitOf p (srcsOf (ps ++ [T])))
-    (ho : ∀ P ∈ T :: ps, P.o = o) (hres : Resolves [] ps)
-    (hT : ∀ sg ∈ T.out.imports, ∃ e ∈ availOf [] ps, e.name = sg.name) (hag : SigsAgree (T :: ps))
+    (ho : ∀ P ∈ T :: ps, P.o = o)
+    (hres : Resolves D (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem [] ps)
+    (hT : ∀ sg ∈ T.out.imports, ∃ e ∈ availOf D (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem
+      [] ps, e.name = sg.name) (hag : SigsAgree (T :: ps))
     (hnd : (((outsOf (ps ++ [T])).flatMap (·.exports)).map (·.name)).Nodup)
-    (hfuns : ∀ M ∈ modulesOf [] ps ++
-      [topModule ps T (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem],
+    (hfuns : ∀ M ∈ modulesOf D (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem [] ps ++
+      [topModule D (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem ps T],
       ∀ f ∈ M.asm.funs, f ∈ A.funs)
-    (hdata : ∀ M ∈ modulesOf [] ps ++
-      [topModule ps T (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem],
+    (hdata : ∀ M ∈ modulesOf D (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem [] ps ++
+      [topModule D (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem ps T],
       ∀ d ∈ M.asm.data, d ∈ A.data)
     (hreg : (Sel.memSym, (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem) ∈ A.bss)
     (hname : T.name T.s.fns.length = entry) (hmain : ∃ f ∈ T.asm.funs, f.name = entry)
@@ -446,12 +452,14 @@ theorem link_sound_compiled {p : Program} {ps : List Part} {T : Part} {o : Compi
     (hA : Asm.ObjectsOf Millipede.X64.asm A objs)
     (hk : Link.link (Link.Config.x64Linux entry sz) objs = .ok img)
     (hw : x64Linux.fmt.write img = .ok bs)
-    (hret : ∀ P ∈ ps, ∀ imps, P.Returns imps) :
+    (hD : Link.defAddr (Link.layout (Link.Config.x64Linux entry sz) objs) objs Sel.memSym = some D)
+    (hret : ∀ P ∈ ps, ∀ imps,
+      P.Returns D (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem imps) :
     SoundFor x64Linux p bs := by
-  have E := EntryLin.of_parts C ht htop ho hres hT hag hnd hret hsp
+  have E := EntryLin.of_parts C ht htop ho hres hT hag hnd (link_bss_fits hA hk hreg hD) hret hsp
   have hb := (SnocLink.of C ho hres hT hag hnd).openBound_le htop E.main
     (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem
-  exact link_sound_entry C ht ho hres hT hag hfuns hdata hreg hmain hA hk hw hret
-    (entryMachine _ _ _ _ _ _ _ E hname (Nat.le_trans hb hsz) (Nat.le_trans hb E.stackBytes_le))
+  exact link_sound_entry C ht ho hres hT hag hfuns hdata hreg hmain hA hk hw hD hret
+    (entryMachine _ _ _ _ _ _ _ _ E hname (Nat.le_trans hb hsz) (Nat.le_trans hb E.stackBytes_le))
 
 end Millipede.Comp.X64
