@@ -324,3 +324,4 @@ public import Millipede.Link.LinkShape
 public import Millipede.Link.LinkCompiled
 public import Millipede.Link.ModuleBase
 public import Millipede.Link.EntryRun
+public import Millipede.Link.EntryStart

@@ -283,7 +283,7 @@ theorem Part.abiFor_of {P : Part} (ha : P.o.abi = true)
           simpa [List.getElem?_map] using him
         exact (hshape g e he).stack sg hsg) _
       top := by have := hp.align; have := Nat.mul_div_le sg.stack 8; simp only [Part.loOf]; omega
-      callees := Part.calleesReturn M ht _
+      callees := Part.calleesReturn M _
       bot := Part.ownReturns M ht hj _
       own := by show imps.length ≤ P.base + j; rw [hI]; omega
       code := fun g' hg' gf hgf => by

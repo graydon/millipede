@@ -31,23 +31,24 @@ a theorem proves it or when it is listed here.
   hypothesis about the entry module's run that `Comp.X64.link_sound_compiled` takes. `EntryLin` is
   proved for the link by `Comp.X64.EntryLin.of_parts`: the entry module's open run is the closed run
   of the allocated program the modules make together, which refines the source program's
-  linearization in lock step. `Comp.X64.orun_main` (Millipede/Link/EntryRun.lean) runs the entry
-  module's selected code from an `EStart` state along the open run of `main`: the machine never
-  gets stuck, has the open run's trace, keeps its stack within the open bound, and at each open
-  state its instruction count plus the potential is at most the open clock plus `main`'s entry
-  cost. Three pieces are missing. First, `EStart` and `OInv` of the entry module from `Start`: the
-  selection of the entry module's view loaded under the module's symbols, `Init` from `Start`'s
-  region, `X64.CalleesReturn` and `BotParity .main` for a module whose `top` is set, where
-  `Part.calleesReturn` assumes `top = none`, and the certificate at `main`'s entry. Second, the
-  clock: a halted `ORc` state has a potential down to `-2`, because a halting import skips its
-  result moves, so the bound of the reactor step that halts is two instructions loose unless that
-  potential is made exact. Third, the composition with `EntryLin`: events through `Same` and
-  `TraceEq.trans` at matched states, the clock through a schedule of the open run at the reactor
-  boundaries, and the stack through the open bound against `Q.stackBytes`.
+  linearization in lock step. `Comp.X64.EntryCtx.run` (Millipede/Link/EntryStart.lean) runs the
+  entry module's selected code from the loader's start along the open run of its entry function:
+  when that open run never gets stuck, the machine never gets stuck, has the open run's trace, keeps
+  its stack within the entry function's open bound, and at each open state its instruction count
+  plus the potential is at most the open clock plus the entry cost, with a halted state's potential
+  exactly 0. Three pieces are missing. First, the stack: `EntryCtx.room` asks that the open bound of
+  the entry function, with each import counted by its declared stack, be within the stack's bytes,
+  which needs that bound to be at most `Q.stackBytes`, through `needsOpen_split` and each import's
+  declared stack being its function's bound in `Q`. Second, the events: never-stuck of the open run
+  and `TraceEq` of its trace with the source's, through `Same` at matched states, the lock and
+  `TraceEq.trans`. Third, the clock: a schedule of the open run at the reactor boundaries pulled back
+  from `Q`'s, potential 0 at running boundaries as `Sel.rcRun_boundary` gives, and `orcRun_all` from
+  one boundary to the next.
 - That compiled programs meet the two hypotheses of `X64.abi_align` (Millipede/Target/X64/AbiAlign.lean),
   that every called function that makes a call contains `ret` and that the bottom activation has the
   parity `X64.BotParity` gives (`main` without `ret`, a function entered from outside with `ret`), is
-  not proved for a program compiled as a whole, so `rsp` alignment at its calls holds only through
+  proved for a module compiled on its own (`Comp.X64.Part.calleesReturn`, `Comp.X64.Part.mainParity`)
+  but not for a program compiled as a whole, so `rsp` alignment at its calls holds only through
   those hypotheses.
 - That a module compiled on its own meets `ModuleSound` is not proved outright.
   `Comp.X64.Part.moduleSound` (Millipede/Link/ModuleAbi.lean) proves it when every open call

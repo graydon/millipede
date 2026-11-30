@@ -199,6 +199,90 @@ theorem ModRun.shape {T : Tgt} {o : Compile.Options} {s : Src} {out : Out} {ps :
     F.keeps NoBaseFn (fun _ => idOpsFn_noBase) (fun _ _ _ _ => branchFnOk_noBase)
       (fun c _ _ => fnWith_noBase c) (fun _ _ _ _ _ => allocFnOk_noBase) h₀ hb hj⟩
 
+/-! ## The entry function has no `ret` -/
+
+/-- A Lin function whose code contains no `ret` (proof-only). -/
+def NoRet (fn : Lin.Fn) : Prop := Instr.ret ∉ fn.code
+
+/-- A check of two lists of instructions position by position, which pairs a `ret` of the second
+list only with a `ret`, keeps the second list free of `ret` when the first is. -/
+theorem all2_noRet {F : Nat → Instr → Instr → Bool} (hF : ∀ k a, F k a .ret = true → a = .ret) :
+    ∀ {k : Nat} {as bs : List Instr}, RegAlloc.all2 F k as bs = true → .ret ∉ as → .ret ∉ bs
+  | _, _, [], _, _, h => by simp at h
+  | _, [], _ :: _, h, _, _ => by simp [RegAlloc.all2] at h
+  | k, a :: as, b :: bs, h, hn, hx => by
+    simp only [RegAlloc.all2, Bool.and_eq_true] at h
+    rcases List.mem_cons.1 hx with he | hx
+    · subst he; exact hn (hF k a h.1 ▸ List.mem_cons_self)
+    · exact all2_noRet hF h.2 (fun hr => hn (List.mem_cons_of_mem _ hr)) hx
+
+/-- A statement in table form linearizes to code without `ret`. -/
+theorem linT_noRet : ∀ (st : Flat.Tab.Stmt) (pc : Nat), Instr.ret ∉ Lin.linT st pc
+  | .skip, _ | .mov .., _ | .bin .., _ | .load .., _ | .store .., _ | .call .., _ | .ext .., _
+  | .tick _, _ | .base _, _ => by simp [Lin.linT]
+  | .seq a b, pc => by
+    simp only [Lin.linT, List.mem_append, not_or]; exact ⟨linT_noRet a _, linT_noRet b _⟩
+  | .ite _ t e, pc => by
+    simp only [Lin.linT, List.mem_append, not_or]
+    exact ⟨⟨⟨by simp, linT_noRet t _⟩, by simp⟩, linT_noRet e _⟩
+  | .while pre _ body, pc => by
+    simp only [Lin.linT, List.mem_append, not_or]
+    exact ⟨⟨⟨linT_noRet pre _, by simp⟩, linT_noRet body _⟩, by simp⟩
+
+theorem idOpsFn_noRet {fn : Lin.Fn} (h : NoRet fn) : NoRet (RegAlloc.idOpsFn fn) := by
+  intro hx
+  obtain ⟨i, hi, he⟩ := List.mem_map.1 hx
+  have : i = .ret := by
+    revert he; unfold RegAlloc.idOp; split
+    · split <;> intro h <;> cases h
+    · exact id
+  exact h (this ▸ hi)
+
+/-- Entry copies, which are slot copies or nothing, add no `ret`. -/
+theorem fnWith_noRet {ys : List Nat} {fn fn₀ : Lin.Fn} (c : Bool) (h : NoRet fn) :
+    NoRet (RegAlloc.EntryCopy.fnWith
+      (if c then [] else RegAlloc.EntryCopy.copyPre ys fn₀) fn) := by
+  intro hx
+  rcases List.mem_append.1 hx with hx | hx
+  · split at hx
+    · cases hx
+    · simp [RegAlloc.EntryCopy.copyPre, RegAlloc.EntryCopy.copyIns] at hx
+  · obtain ⟨i, hi, he⟩ := List.mem_map.1 hx
+    cases i <;> simp [RegAlloc.EntryCopy.shift] at he
+    exact h hi
+
+theorem branchFnOk_noRet {FS : Array (Array (List RegAlloc.Branch.Fact))} {i : Nat}
+    {fn fn' : Lin.Fn} (h : RegAlloc.Branch.fnOk FS i fn fn' = true) (hn : NoRet fn) : NoRet fn' := by
+  simp only [RegAlloc.Branch.fnOk, Bool.and_eq_true] at h
+  refine all2_noRet (fun _ a hb => ?_) h.2 hn
+  simp only [Bool.and_eq_true] at hb
+  have hb := hb.1.1
+  cases a with
+  | jz c l => cases c <;> simp_all [RegAlloc.Branch.instrRw]
+  | ret => rfl
+  | _ => simp_all [RegAlloc.Branch.instrRw]
+
+theorem allocFnOk_noRet {rl : Nat → Nat} {maps : Array (Array RegAlloc.LocMap)} {i : Nat}
+    {fn fn' : Lin.Fn} (h : RegAlloc.fnOk rl maps i fn fn' = true) (hn : NoRet fn) : NoRet fn' := by
+  simp only [RegAlloc.fnOk, Bool.and_eq_true] at h
+  refine all2_noRet (fun _ a hb => ?_) h.2 hn
+  cases a with
+  | ret => rfl
+  | _ => simp_all [RegAlloc.instrOk]
+
+/-- The allocated entry function of a compiled module that holds it contains no `ret`, because
+the entry function's code is the main statement followed by a jump back to the reactor loop. -/
+theorem ModRun.top_noRet {T : Tgt} {o : Compile.Options} {s : Src} {out : Out} {ps : Passes}
+    (M : ModRun T o s out ps) (ht : s.top.isSome = true) {fn : Lin.Fn}
+    (hj : ps.p[s.fns.length]? = some fn) : NoRet fn := by
+  have F := PassFacts.of M.passes
+  obtain ⟨⟨m, fr, mf⟩, htp⟩ := Option.isSome_iff_exists.1 ht
+  have h₀ : s.lin[s.fns.length]? = some ⟨entrySym, fr, Lin.linT m 0 ++ [.jmp m.len], []⟩ := by
+    simp [Src.lin, htp]
+  refine F.keeps NoRet (fun _ => idOpsFn_noRet) (fun _ _ _ _ => branchFnOk_noRet)
+    (fun c _ _ => fnWith_noRet c) (fun _ _ _ _ _ => allocFnOk_noRet) h₀ ?_ hj
+  simp [NoRet, linT_noRet]
+
 /-- A module without the entry function has only functions of its table. -/
 theorem Src.lin_length_none {s : Src} (h : s.top = none) : s.lin.length = s.fns.length := by
   simp [Src.lin, h]

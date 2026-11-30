@@ -250,15 +250,14 @@ def OSp (k c : Nat) (P : Lin.Prog) (es : List Export) (g lo N : Nat) (x : MState
   (Sel.wa lo N - x.regs.gpr .rsp).toNat ≤ openBound k c P es g
 
 /-- The relation of the open driver: a running state related to the machine's with its potential
-and a memory in the context, or halted states with one world and a potential between `-2` and `0`,
-since a call of an import that halts skips the moves of at most two returned words. -/
+and a memory in the context, or halted states with one world and potential 0. -/
 def ORc (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (A : Asm.Prog Millipede.X64.arch)
     (σ : String → Option UInt64) (lo N : Nat) (lf : RegAlloc.LiveFn) (Ctx : Memory → Prop)
     (Ct : Sel.Cert) (bt : Sel.Bottom)
     (s : Lin.State) (t : Millipede.X64.M.State) (q : Int) : Prop :=
   ((Millipede.X64.extPkg k c mb P A σ lo N bt lf).Match s t.1 ∧ Sel.PotOk P Ct s ∧
       q = Sel.pot P Ct s ∧ Ctx t.1.mem) ∨
-    (s.world.halted = true ∧ t.1.world = s.world ∧ -2 ≤ q ∧ q ≤ 0)
+    (s.world.halted = true ∧ t.1.world = s.world ∧ q = 0)
 
 theorem retLen_of {P : Lin.Prog} {g : Nat} {gf : Lin.Fn} (h : P.funs[g]? = some gf) :
     RegAlloc.retLen P g = gf.ret.length := by
@@ -352,7 +351,7 @@ theorem orc_imp (H : OpenHyp k c mb P A σ lo N lf Ctx es κ Ct bt) {ω : Oracle
       s.clock + (e.imp k).cost ω ((oC k c mb lf bt).base σ)
         (args.map (Flat.Operand.eval s.frame)) s.mem s.world := rfl
   have hFr := run_frame n _ _ hrunm
-  rcases hout with ⟨⟨s'', hR'', fn', f', a', j', hM''⟩, hlen⟩ | ⟨hh, hwm⟩
+  rcases hout with ⟨⟨s'', hR'', fn', f', a', j', hM''⟩, hlen⟩ | ⟨hh, hwm, hnh⟩
   · have hR1 : RegAlloc.Live.R P (lf.live P)
         ((e.imp k).exec ((oC k c mb lf bt).base σ) ω args d s)
         ((e.imp k).exec ((oC k c mb lf bt).base σ) ω args d u) :=
@@ -362,9 +361,20 @@ theorem orc_imp (H : OpenHyp k c mb P A σ lo N lf Ctx es κ Ct bt) {ω : Oracle
         ⟨by simp [Imp.exec, hw], hp.2⟩, by simp [Sel.pot, Imp.exec, hw], H.stable _ _ hFr hc⟩,
       ?_, hall.mono fun x hx => hx⟩
     rw [hpot, hclk]; push_cast; omega
-  · refine ⟨n, (m', cy + n), -2, hrunm, hpos,
-      Or.inr ⟨by rw [← hworld]; exact hh, by rw [hwm, hworld], by omega, by omega⟩, ?_,
+  · refine ⟨n, (m', cy + n), 0, hrunm, hpos,
+      Or.inr ⟨by rw [← hworld]; exact hh, by rw [hwm, hworld], rfl⟩, ?_,
       hall.mono fun x hx => hx⟩
+    rw [hfu, hpcu] at hnh
+    have hnh' : (n : Int) + mk ≤ ((counts k c mb (lf.live P)).ins P s.fn s.pc fn₀ (.call g' args d) : Int) +
+        ((e.imp k).cost ω ((oC k c mb lf bt).base σ)
+          (args.map (Flat.Operand.eval s.frame)) s.mem s.world : Int) + e.over - 1 := by
+      have hn2 : n + (1 + mk) ≤ (counts k c mb (lf.live P)).ins P s.fn s.pc fn₀ (.call g' args d) +
+          (e.imp k).cost ω ((oC k c mb lf bt).base σ)
+            (args.map (Flat.Operand.eval u.frame)) u.mem u.world + e.over := by
+        rw [← hmk]; exact hnh
+      rw [← hcost]; omega
+    have hrf : (e.sig.rets : Int) ≤ Sel.CallOps.resFuel e.sig.rets := by
+      simp only [Sel.CallOps.resFuel]; omega
     rw [hpot, hclk]; push_cast; omega
 
 /-- Every state of the open run from the entry of an own function `g` satisfies `OInv` when the
@@ -422,7 +432,7 @@ theorem orc_step (H : OpenHyp k c mb P A σ lo N lf Ctx es κ Ct bt) {ω : Oracl
       refine ⟨n, t', q', hrun', ?_, hle, hall.mono fun x hx => ?_, fun _ => ?_⟩
       · rcases hR' with ⟨hM', hp', hq'⟩ | ⟨hh', hw', hq'⟩
         · exact Or.inl ⟨hM', hp', hq', H.stable _ _ (run_frame n _ _ hrun') hc⟩
-        · exact Or.inr ⟨hh', hw', by omega, by omega⟩
+        · exact Or.inr ⟨hh', hw', hq'⟩
       · have h1 : (Sel.wa lo N - x.regs.gpr .rsp).toNat ≤
             (Lin.needs (φ.words k c) P.funs).getD (botRoot P bt) 0 + 0 := hx
         have := H.need
@@ -500,7 +510,7 @@ theorem orun_ext (H : OpenHyp k c mb P A σ lo N lf Ctx es κ Ct (.ext g ra regs
   have hM' : ORc k c mb P A σ lo N lf Ctx Ct (.ext g ra regs) s₀ (m, cy) (Sel.pot P Ct s₀) :=
     Or.inl ⟨⟨u₀, hu₀, fn₀, f₀, a₀, j₀, hM⟩, hp, rfl, hc⟩
   obtain ⟨e, ⟨m₁, c₁⟩, q₁, hrun₁, hR₁, hle₁, hall₁⟩ := orcRun_all H d hM' hsp hinv hrun
-  rcases hR₁ with ⟨⟨u, hu, fn, f, a, j, hMu⟩, hpu, rfl, -⟩ | ⟨hh, hw, hq1, -⟩
+  rcases hR₁ with ⟨⟨u, hu, fn, f, a, j, hMu⟩, hpu, rfl, -⟩ | ⟨hh, hw, hq1⟩
   · -- the open run returns from the function the caller entered
     have hrunning : s.world.halted = false := by
       obtain ⟨-, -, hw⟩ := ((extC k c mb lf g ra regs).flex P).same hu

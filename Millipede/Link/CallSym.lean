@@ -246,7 +246,8 @@ the stack of the import included, within the open bound, the following holds. Th
 at least one instruction, and at most the call's instruction count, the result moves of the import's words and the import's bound
 less the entry sequence and save stores of a callee with the import's frame, which the call's
 count includes, to a state related to the open semantics' next Lin state up to dead locations, where the import's
-meaning returned the callee's number of words, or both have halted with one world. The import's
+meaning returned the callee's number of words, or both have halted with one world. A call that
+halts runs no result moves, so its instructions are within the same bound less those moves. The import's
 bound is its cost in the open semantics plus the part `over` that the caller's budget pays. Every machine state of the run has its stack pointer within the open bound below
 the stack top. -/
 def CallSym.Statement : Prop :=
@@ -277,7 +278,10 @@ def CallSym.Statement : Prop :=
             ∃ fn' f' a' j', Sel.MatchAt C P AP σ lo N s'' m' fn' f' a' j') ∧
           ((e.imp k).mean ω D (args.map (Flat.Operand.eval s.frame)) s.mem s.world).rets.length =
             e.sig.rets ∨
-          (s'.world.halted = true ∧ m'.world = s'.world)) ∧
+          (s'.world.halted = true ∧ m'.world = s'.world ∧
+            n + (1 + min k (Sel.calleeFrame P g)) ≤
+              (Millipede.X64.counts k c mb (lf.live P)).ins P s.fn s.pc fn (.call g args d) +
+              (e.imp k).cost ω D (args.map (Flat.Operand.eval s.frame)) s.mem s.world + e.over)) ∧
         Sel.RunAll (A := Millipede.X64.arch) Millipede.X64.linux ω
           (fun x : MState Regs => (Sel.wa lo N - x.regs.gpr .rsp).toNat ≤
             (needsOpen C.φ I P).getD (C.root P) 0) (m, t) n
@@ -503,7 +507,8 @@ theorem callSym : CallSym.Statement := by
   split at hpost3
   · -- the callee halted
     rename_i hh
-    refine ⟨al.length + 1 + c₃, t₃, L123.run, by omega, by omega, Or.inr ⟨?_, ?_⟩, L123.all⟩
+    refine ⟨al.length + 1 + c₃, t₃, L123.run, by omega, by omega, Or.inr ⟨?_, ?_, by omega⟩,
+      L123.all⟩
     · rw [← hon.2.1]; exact hh
     · rw [hpost3, hon.2.1]
   · rename_i hh

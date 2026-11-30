@@ -119,10 +119,11 @@ theorem Part.shape {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.ps) (ht :
   rw [F.lengths.2.2.1, Src.lin_length_none ht] at this
   exact this
 
-/-- A function of a compiled module's view that makes a call is an own function, which contains
-`ret` when the module has no entry function. -/
+/-- A function of a compiled module's view that makes a call and comes before the entry function
+is a function of the module's table, which contains `ret`. -/
 theorem Part.returns_of_calls {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.ps)
-    (ht : P.s.top = none) (mm g : Nat) (hc : Millipede.X64.Calls (Sel.calleeFn (P.viewM mm) g)) :
+    (mm g : Nat) (hlt : g < P.base + P.s.fns.length)
+    (hc : Millipede.X64.Calls (Sel.calleeFn (P.viewM mm) g)) :
     Millipede.X64.returns (Sel.calleeFn (P.viewM mm) g) = true := by
   obtain ⟨pc, g', args, d, hpc⟩ := hc
   unfold Sel.calleeFn at hpc ⊢
@@ -133,21 +134,44 @@ theorem Part.returns_of_calls {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out 
   · rename_i hlt
     simp only [hlt, ↓reduceIte] at hpc
     simp [stubAt_code] at hpc
-  · rename_i hlt
-    simp only [hlt, ↓reduceIte] at hpc
+  · rename_i hlt'
+    simp only [hlt', ↓reduceIte] at hpc
     cases hf : P.ps.p[g - P.out.imports.length]? with
     | none =>
       rw [hf] at hpc
       have : (default : Lin.Fn).code = [] := rfl
       simp [this] at hpc
     | some fn =>
-      simpa [Millipede.X64.returns, HasRet] using (Part.shape M ht hf).1
+      have hj : g - P.out.imports.length < P.s.fns.length := by
+        have : P.out.imports.length = P.base := rfl
+        omega
+      simpa [Millipede.X64.returns, HasRet] using (M.shape hf hj).1
 
-/-- In the view of a compiled module without the entry function, every callee that makes a call
-returns. -/
-theorem Part.calleesReturn {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.ps)
-    (ht : P.s.top = none) (mm : Nat) : Millipede.X64.CalleesReturn (P.viewM mm) :=
-  fun _ _ _ g _ _ _ _ hc => Part.returns_of_calls M ht mm g hc
+/-- In the view of a compiled module, every callee that makes a call returns: a call names a
+function before its caller, so never the entry function, which comes last. -/
+theorem Part.calleesReturn {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.ps) (mm : Nat) :
+    Millipede.X64.CalleesReturn (P.viewM mm) := by
+  intro i fi pc g args d hi hpc hc
+  have hstub : P.base ≤ i := by
+    refine Nat.le_of_not_lt fun hlt => ?_
+    have h := (viewP_get P.out P.ps i)
+    change (P.viewM mm).funs[i]? = _ at h
+    rw [hi, if_pos hlt] at h
+    cases h
+    simp [stubAt_code] at hpc
+  obtain ⟨j, rfl⟩ := Nat.exists_eq_add_of_le hstub
+  have hj : P.ps.p[j]? = some fi := by rw [← viewP_own]; exact hi
+  have hlt := wfFn_call (Part.wfFn_own M hj) (List.mem_of_getElem? hpc)
+  have hlen : P.base + j < P.base + P.s.fns.length + 1 := by
+    have h1 := (List.getElem?_eq_some_iff.1 hi).1
+    have F := PassFacts.of M.passes
+    have h2 := F.lengths.2.2.1
+    have h3 : P.s.lin.length ≤ P.s.fns.length + 1 := by
+      simp only [Src.lin, List.length_append, List.length_map]; split <;> simp
+    simp only [viewP, view, List.length_append, List.length_map, List.length_range] at h1
+    have : P.out.imports.length = P.base := rfl
+    omega
+  exact Part.returns_of_calls M mm g (by omega) hc
 
 /-- Each own function of a compiled module without the entry function returns. -/
 theorem Part.ownReturns {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.ps)
