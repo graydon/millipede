@@ -139,20 +139,19 @@ variable {κ : CostModel} {ω : Oracle} {L : Span}
 
 /-- The code of a slice reference computes the address of the first element and stores it in the
 slot. No byte below the watermark changes, and the slot holds the address. -/
-theorem slice_ref_runs {Γ : List Ty} {t₀ : Ty} {e₀ : Exp [] Γ t₀} {tm : Tl} {W : List Bool}
-    {ρ : List Loc} {S : List SI} {n d bp : Nat} {env : Env Γ} {f : Frame} {h : Heap} {w : World}
+theorem slice_ref_runs {Γ : List Ty} {t₀ : Ty} {e₀ : Exp [] Γ t₀} {tm : Tl} {shape : FrameShape} {d : Nat} {env : Env Γ} {f : Frame} {h : Heap} {w : World}
     {T : Ty} {N : Nat} {p : Place Γ (.view T N)} {len : Atom Γ .usize} {A : Nat} {Hl : Hole}
-    (H : MHypLoose ω e₀ tm L W ρ S n d bp env f h w) (hP : SliceAt p len ρ S W n bp env h A Hl)
-    (hL : L.lo ≤ bp ∧ bp + n + 8 ≤ L.hi) (hU : bp + n + 8 ≤ UInt64.size) :
-    ∃ f₁ f₂ H₂, Runs κ ω L (placeAddr p ρ) f h f₁ h ∧ f₁ BP = f BP ∧
-      Runs κ ω L (refStore p ρ n) f₁ h f₂ H₂ ∧ f₂ BP = f BP ∧
-      (∀ x, x < bp + n → H₂ (UInt64.ofNat x) = h (UInt64.ofNat x)) ∧
-      decodeLE (rd H₂ (bp + n) 8) = UInt64.ofNat A := by
+    (H : MHyp ω e₀ tm L shape d env f h w) (hP : SliceAt p len shape.locations shape.slotInfo shape.writable shape.frameBytes shape.frameBase env h A Hl)
+    (hL : L.lo ≤ shape.frameBase ∧ shape.frameBase + shape.frameBytes + 8 ≤ L.hi) (hU : shape.frameBase + shape.frameBytes + 8 ≤ UInt64.size) :
+    ∃ f₁ f₂ H₂, Runs κ ω L (placeAddr p shape.locations) f h f₁ h ∧ f₁ BP = f BP ∧
+      Runs κ ω L (refStore p shape.locations shape.frameBytes) f₁ h f₂ H₂ ∧ f₂ BP = f BP ∧
+      (∀ x, x < shape.frameBase + shape.frameBytes → H₂ (UInt64.ofNat x) = h (UInt64.ofNat x)) ∧
+      decodeLE (rd H₂ (shape.frameBase + shape.frameBytes) 8) = UInt64.ofNat A := by
   obtain ⟨f₁, hr₁, hb₁, ha₁⟩ := hP.code κ ω L f H.bpOk H.sl.rel (by omega) (by omega) H.above
-  have hfb₁ : f₁ BP = UInt64.ofNat bp := hb₁.trans H.bpOk
-  have hst := store_ptr (κ := κ) (ω := ω) (L := L) (h := h) (n := n) hfb₁ ha₁ (by omega) (by omega)
-  refine ⟨f₁, _, _, hr₁, hb₁, by rw [hP.store n]; exact hst, hfb₁.trans H.bpOk.symm,
-    fun x hx => wr_out (by simp; omega) (by omega) (by simp; omega), ptr_bytes h bp n A (by omega)⟩
+  have hfb₁ : f₁ BP = UInt64.ofNat shape.frameBase := hb₁.trans H.bpOk
+  have hst := store_ptr (κ := κ) (ω := ω) (L := L) (h := h) (n := shape.frameBytes) hfb₁ ha₁ (by omega) (by omega)
+  refine ⟨f₁, _, _, hr₁, hb₁, by rw [hP.store shape.frameBytes]; exact hst, hfb₁.trans H.bpOk.symm,
+    fun x hx => wr_out (by simp; omega) (by omega) (by simp; omega), ptr_bytes h shape.frameBase shape.frameBytes A (by omega)⟩
 
 /-- `let x := { let r = &p; body }; k` for a slice place `p`. The binder's slot holds the address of
 the first element, and its storage is the viewed run of elements. -/
@@ -166,18 +165,18 @@ theorem msound_borrowShr_slice {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty}
     (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
     MSoundAt κ ω (.borrowShr p body k) := by
   refine msound_borrowShr_of p body k hW8
-    (fun {tm L W ρ S n d bp env f h w} H => ?_) ihb ihk
+    (fun {tm L shape d env f h w} H => ?_) ihb ihk
   have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above
   simp only [Exp.memNeed, hW8] at hb hbL
-  have hns : (ρ.getD p.root default).isSlot = false := H.sl.ns_of_addr (by simp [Exp.noAddr])
+  have hns : (shape.locations.getD p.root default).isSlot = false := H.sl.ns_of_addr (by simp [Exp.noAddr])
   obtain ⟨A, Hl, hP⟩ := hP H.lay H.envRel H.safe.1
     (p.nh_of .read fun i H' h' => (H.hole i H' h').1) H.lawful.1 hns
   obtain ⟨f₁, f₂, H₂, hr₁, hb₁, hst, hb₂, hH₂o, hptr⟩ := slice_ref_runs (κ := κ) (ω := ω) (L := L)
     H hP (by omega) (by omega)
   have hle := hP.hle; have hbd := hP.bound; have hhold := hP.holds; have hvok := hP.vok
   generalize (len.denote env).toNat = len' at hle hbd hhold hvok
-  rw [p.bindLoc_none (hno ρ) n, hloc n]
-  refine ⟨f₂, H₂, ⟨A, none, some (len' * T.size), none⟩, ⟨borrowSet_ref (hno ρ) hr₁ hb₁ hst hb₂, hH₂o,
+  rw [p.bindLoc_none (hno shape.locations) shape.frameBytes, hloc shape.frameBytes]
+  refine ⟨f₂, H₂, ⟨A, none, some (len' * T.size), none⟩, ⟨borrowSet_ref (hno shape.locations) hr₁ hb₁ hst hb₂, hH₂o,
     Lay.pushRefE (Ty.view T N) false (some (len' * T.size)) H.lay.noW (Nat.le_refl _) (by omega)
       (by rw [sz_view hle]; exact hbd)
       (by rw [sz_view hle]; exact H.lay.refsAway p.rootMem (by simpa only [Place.rootMem_idx] using hhold))
@@ -202,10 +201,10 @@ theorem msound_borrowMut_slice {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty}
     (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
     MSoundAt κ ω (.borrowMut p body k) := by
   refine msound_borrowMut_of p body k hW8 hCb
-    (fun {tm L W ρ S n d bp env f h w} H => ?_) ihb ihk
+    (fun {tm L shape d env f h w} H => ?_) ihb ihk
   have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above
   simp only [Exp.memNeed, hW8] at hb hbL
-  have hns : (ρ.getD p.root default).isSlot = false := H.sl.ns_of_addr (by simp [Exp.noAddr])
+  have hns : (shape.locations.getD p.root default).isSlot = false := H.sl.ns_of_addr (by simp [Exp.noAddr])
   obtain ⟨A, Hl, hP⟩ := hP H.lay H.envRel H.safe.1
     (p.nh_of .write fun i H' h' => (H.hole i H' h').1) H.lawful.1 hns
   have hback : ∀ j, j < (len.denote env).toNat →
@@ -216,12 +215,12 @@ theorem msound_borrowMut_slice {Γ : List Ty} {T : Ty} {N : Nat} {u v : Ty}
   have hle := hP.hle; have hbd := hP.bound; have hhold := hP.holds; have hvok := hP.vok
   have hel := hP.elemsIn; have hpb := hP.back
   generalize (len.denote env).toNat = len' at hle hbd hhold hvok hel hpb hback
-  have hrA : RefsAway bp A (len' * T.size) Γ ρ :=
+  have hrA : RefsAway shape.frameBase A (len' * T.size) Γ shape.locations :=
     H.lay.refsAway p.rootMem (by simpa only [Place.rootMem_idx] using hhold)
   obtain ⟨hlh, hvis⟩ := H.lay.lend p Hl hP.holeIn hP.holeOK H.restr.1 _ (fun x hx => hhold.In hx)
     hel (fun x hx => hrA.not_refSlot hx)
-  rw [p.bindLoc_none (hno ρ) n, hloc n]
-  refine ⟨f₂, H₂, ⟨A, none, some (len' * T.size), none⟩, Hl, ⟨borrowSet_ref (hno ρ) hr₁ hb₁ hst hb₂, hH₂o,
+  rw [p.bindLoc_none (hno shape.locations) shape.frameBytes, hloc shape.frameBytes]
+  refine ⟨f₂, H₂, ⟨A, none, some (len' * T.size), none⟩, Hl, ⟨borrowSet_ref (hno shape.locations) hr₁ hb₁ hst hb₂, hH₂o,
     Lay.pushRefE (Ty.view T N) true (some (len' * T.size)) hlh (Nat.le_refl _) (by omega)
       (by rw [sz_view hle]; exact hbd) (by rw [sz_view hle]; exact hrA)
       (fun _ => by rw [sz_view hle]; exact hvis), rfl,

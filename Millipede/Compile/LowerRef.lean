@@ -475,7 +475,23 @@ theorem MHyp.borrowMutK {body : Exp [] (t :: Γ) (.pair u t)}
 
 end
 
-/-- The setup of a borrow of `p` in a state that satisfies `MHypLoose`. The code that begins the borrow
+/-- The frame of a borrow's body: the caller's frame `shape` with one more binder, the reference at
+location `refLoc` with run-time knowledge `refInfo`, which lies on top of the lender's storage
+`lender`, with write permission `mutable` and a region of `frameBytes` bytes. -/
+def FrameShape.bindRef (shape : FrameShape) (refLoc : Loc) (refInfo : SI) (lender : List SI)
+    (mutable : Bool) (frameBytes : Nat) : FrameShape :=
+  { locations := refLoc :: shape.locations
+    slotInfo := refInfo :: lender
+    writable := mutable :: noW shape.writable
+    frameBase := shape.frameBase
+    frameBytes := frameBytes }
+
+/-- `omega` on goals about a borrow body's frame, whose fields it reads through
+`FrameShape.bindRef`. -/
+local macro "omega_bind" : tactic =>
+  `(tactic| first | omega | (simp only [FrameShape.bindRef] at *; omega))
+
+/-- The setup of a borrow of `p` in a state that satisfies `MHyp`. The code that begins the borrow
 reaches `f₂` and `H₁`, keeping `BP` and changing no byte below the watermark. The binder, at
 location `l₀`, which is `p.bindLoc ρ n`, with run-time knowledge `s₀`, is laid out on top of the lender's storage
 `S'`, which is `S` for a shared borrow and `S` with the lent place's hole for a mutable one, and
@@ -530,8 +546,9 @@ lender's storage unchanged. The body runs with the reference bound read-only, th
 body's value. The kinds of reference differ only in the setup. -/
 theorem msound_borrowShr_of {Γ : List Ty} {t u v : Ty} (p : Place Γ t) (body : Exp [] (t :: Γ) u)
     (k : Exp [] (u :: Γ) v) {wd : Nat} (hW : p.slotW = wd)
-    (setup : ∀ {tm L W ρ S n d bp env f h w}, MHypLoose ω (.borrowShr p body k) tm L W ρ S n d bp env f h w →
-      ∃ f₂ H₁ s₀, BorrowSetup (κ := κ) (ω := ω) (L := L) p (p.bindLoc ρ n) wd false ρ S S W n bp env f h f₂ H₁ s₀ ∧
+    (setup : ∀ {tm L shape d env f h w}, MHyp ω (.borrowShr p body k) tm L shape d env f h w →
+      ∃ f₂ H₁ s₀, BorrowSetup (κ := κ) (ω := ω) (L := L) p (p.bindLoc shape.locations shape.frameBytes) wd false
+        shape.locations shape.slotInfo shape.slotInfo shape.writable shape.frameBytes shape.frameBase env f h f₂ H₁ s₀ ∧
         (s₀.ext = none ∨ body.VSafe 0 .none = true))
     (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
     MSoundAt κ ω (.borrowShr p body k) := by
@@ -541,15 +558,17 @@ theorem msound_borrowShr_of {Γ : List Ty} {t u v : Ty} (p : Place Γ t) (body :
   simp only [Exp.memNeed, hW] at hb hbL
   have hmb := Nat.le_max_left body.memNeed k.memNeed
   have hmk := Nat.le_max_right body.memNeed k.memNeed
-  obtain ⟨f₂, H₁, s₀, B, hV0⟩ := setup H.toLoose
+  obtain ⟨f₂, H₁, s₀, B, hV0⟩ := setup H
   have hfb₂ : f₂ BP = UInt64.ofNat shape.frameBase := B.addr.2.trans H.bpOk
   have hfe₂ := H.sl.rel.keep B.keep
   have hV := H.vs.mono fun i h => by simp only [Exp.VSafe, Bool.and_eq_true] at h; exact h.1.2
-  have hB := ihb.appLoose (tm := .none) (L := L) (W := false :: noW shape.writable) (n := shape.frameBytes + wd + u.size)
+  have hB := ihb.app (tm := .none) (L := L)
+    (shape := shape.bindRef (p.bindLoc shape.locations shape.frameBytes) s₀ shape.slotInfo false
+      (shape.frameBytes + wd + u.size))
     (d := shape.frameBytes + wd) (env := .cons (p.get env) env) (h := H₁) ⟨by simp, trivial,
       H.restr.1, H.lawful.2.1, H.frozen.2.1, H.hole.push _ B.nohole fun _ _ h => h.2.1,
-      B.lay.mono (by omega), by simp [Tl.dsz], by simp only [Tl.dsz]; exact B.lay.away (Nat.le_refl _),
-      by omega, hfb₂, B.envRel, H.safe.2.1, H.run, by omega,
+      B.lay.mono (by omega_bind), by simp [Tl.dsz, FrameShape.bindRef], by simp only [Tl.dsz]; exact B.lay.away (Nat.le_refl _),
+      by omega_bind, hfb₂, B.envRel, H.safe.2.1, H.run, by omega_bind,
       hV0.elim (fun e => VS.push _ e hV) (fun e => VS.push_view _ e hV),
       H.sl.pushT (p.bindLoc shape.locations shape.frameBytes) (by simp) ⟨p.bindLoc_slotRel shape.locations shape.frameBytes _ _ _ _, hfe₂⟩ (by simp [Loc.isSlot_iff])
         (fun i h => by simp only [Exp.noAddr, Bool.and_eq_true] at h; exact h.1.2)
@@ -564,18 +583,18 @@ theorem msound_borrowShr_of {Γ : List Ty} {t u v : Ty} (p : Place Γ t) (body :
     (fun hh => exec_halted ω κ k _ _ hh)
     (fun a ha => by
       obtain ⟨h1, h2, h3⟩ := ha
-      refine ⟨⟨by omega, by simp only [Tl.dsz, InR]; omega, ?_⟩, ⟨h1, h2, h3⟩⟩
+      refine ⟨⟨by omega_bind, by simp only [Tl.dsz, InR]; omega_bind, ?_⟩, ⟨h1, h2, h3⟩⟩
       rintro (⟨e, _⟩ | h5)
       · cases e
       · exact InW.noW h5)
     (fun x hx => ⟨hx.noW.push _ _, hx⟩)
     (fun f₃ m₂ hf₃ hfk hv hm hh => by
       simp only at hf₃ hm hfk
-      exact .unpush (by omega) (ihk.app (H.push H.borrowShrK _ (offset := shape.frameBytes + wd) (by omega) (by omega) (by omega)
+      exact .unpush (by omega_bind) (ihk.app (H.push H.borrowShrK _ (offset := shape.frameBytes + wd) (by omega_bind) (by omega_bind) (by omega_bind)
         (hf₃.trans hfb₂)
         (H.envRel.congr fun x hx => by
           have hxn := H.lay.vis_lt hx
-          rw [hm x ⟨by omega, by simp only [Tl.dsz, InR]; omega, by
+          rw [hm x ⟨by omega_bind, by simp only [Tl.dsz, InR]; omega_bind, by
             rintro (⟨e, _⟩ | h5)
             · cases e
             · exact InW.noW h5⟩]
@@ -584,64 +603,64 @@ theorem msound_borrowShr_of {Γ : List Ty} {t u v : Ty} (p : Place Γ t) (body :
         kk _))
   refine (MSim.tick (Q := TQ tm shape.frameBase d shape.locations shape.slotInfo v) (prot := Prot shape.frameBase shape.frameBytes d (tm.dsz v) Γ shape.slotInfo shape.writable) H.run
     (B.runs H.run (fun x hx => hx.1) (MSim.seq_intro H.run hbind))).of_eq (by simp [Exp.exec, Tl.hb_up]) (by simp [Exp.exec, Tl.hb_up])
-    (by simp only [Exp.exec, Tick.cost, Tl.hb_up, Tl.hb_none]; omega)
+    (by simp only [Exp.exec, Tick.cost, Tl.hb_up, Tl.hb_none]; omega_bind)
 
 /-- `let x := { let r = &p; body }; k`, where the binder holds `p`'s address. -/
 theorem msound_borrowShr {Γ : List Ty} {t u v : Ty} (p : Place Γ t) (body : Exp [] (t :: Γ) u)
     (k : Exp [] (u :: Γ) v) (hc : p.contig = true) (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
     MSoundAt κ ω (.borrowShr p body k) := by
   refine msound_borrowShr_of p body k (p.slotW_contig hc)
-    (fun {tm L W ρ S n d bp env f h w} H => ?_) ihb ihk
+    (fun {tm L shape d env f h w} H => ?_) ihb ihk
   have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above
   simp only [Exp.memNeed, p.slotW_contig hc] at hb hbL
   have hnh := p.nh_of .read fun i H' h' => (H.hole i H' h').1
-  have hpv : p.ExtOk S := VS.place p H.vs fun i h => by
+  have hpv : p.ExtOk shape.slotInfo := VS.place p H.vs fun i h => by
     simp only [Exp.VSafe, Bool.and_eq_true] at h; exact Place.VSafe_isVarAt h.1.1
-  have hns : (ρ.getD p.root default).isSlot = false := H.sl.ns_of_addr (by simp [Exp.noAddr])
+  have hns : (shape.locations.getD p.root default).isSlot = false := H.sl.ns_of_addr (by simp [Exp.noAddr])
   obtain ⟨f₁, hr₁, hb₁, ha₁, _⟩ := placeAddr_runs (κ := κ) (ω := ω) (L := L) p hc H.bpOk H.envRel
     H.sl.rel H.lay hnh.1 H.lawful.1 (hpv.notPair H.lay) (by omega) (by omega) hab
   have hg := place_get p hc H.lawful.1 H.safe.1 H.envRel H.lay hnh.2 hpv hns
   have hhold := (place_at p hc H.lawful.1 H.safe.1 H.envRel H.lay hpv).2.2.2
-  have hA0 := placeA_above p S env (hab.root H.lay p)
-  generalize hA : placeA p S env = A at hg ha₁ hhold hA0
-  cases ho : p.alias? ρ with
+  have hA0 := placeA_above p shape.slotInfo env (hab.root H.lay p)
+  generalize hA : placeA p shape.slotInfo env = A at hg ha₁ hhold hA0
+  cases ho : p.alias? shape.locations with
   | some l =>
     obtain ⟨mv, rfl, hm, ⟨o, rfl⟩ | ⟨o, rfl⟩⟩ := Place.alias?_some ho
     · have hAo := ownOff_A H.lay mv hm hA
-      have hlay := Lay.pushOwn t false H.lay.noW mv hm (m' := n + 8) (by omega) (fun e => by cases e)
+      have hlay := Lay.pushOwn t false H.lay.noW mv hm (m' := shape.frameBytes + 8) (by omega) (fun e => by cases e)
       rw [← hAo] at hlay
-      rw [Place.bindLoc_some ho n]
+      rw [Place.bindLoc_some ho shape.frameBytes]
       exact ⟨_, _, ⟨A, none, none, none⟩, ⟨⟨by simp only [borrowSet, ho]; exact Runs.skip _ _, rfl⟩,
         fun _ _ => rfl, hlay, rfl, ⟨fun _ => VarRel.of_exact hg.2, trivial, H.envRel⟩,
         hab.cons ⟨hA0, fun _ _ e => by cases e⟩⟩, .inl rfl⟩
-    · have hE : (S.getD mv.idx default).ext = none := by
+    · have hE : (shape.slotInfo.getD mv.idx default).ext = none := by
         simpa [Place.ExtOk, Place.root, Place.isVarAt] using hpv
-      have hA' : (S.getD mv.idx default).A = A := by simpa [placeA] using hA
-      have hlay := Lay.pushRefAlias t false H.lay.noW mv hm hE (m' := n + 8) (by omega)
+      have hA' : (shape.slotInfo.getD mv.idx default).A = A := by simpa [placeA] using hA
+      have hlay := Lay.pushRefAlias t false H.lay.noW mv hm hE (m' := shape.frameBytes + 8) (by omega)
         (fun e => by cases e)
       rw [hA'] at hlay
       have hptr := (H.envRel.get' mv).2
       rw [hm] at hptr
-      rw [Place.bindLoc_some ho n]
+      rw [Place.bindLoc_some ho shape.frameBytes]
       exact ⟨_, _, ⟨A, none, none, none⟩, ⟨⟨by simp only [borrowSet, ho]; exact Runs.skip _ _, rfl⟩,
         fun _ _ => rfl, hlay, rfl,
         ⟨fun _ => VarRel.of_exact hg.2, by show decodeLE _ = _; rw [← hA']; exact hptr, H.envRel⟩,
         hab.cons ⟨hA0, fun _ _ e => by cases e⟩⟩, .inl rfl⟩
   | none =>
-  rw [Place.bindLoc_none ho n, p.refLoc_contig n hc]
-  have hst := store_ptr (κ := κ) (ω := ω) (L := L) (h := h) (n := n) (hb₁.trans H.bpOk) ha₁
+  rw [Place.bindLoc_none ho shape.frameBytes, p.refLoc_contig shape.frameBytes hc]
+  have hst := store_ptr (κ := κ) (ω := ω) (L := L) (h := h) (n := shape.frameBytes) (hb₁.trans H.bpOk) ha₁
     (by omega) (by omega)
-  have hH₁o : ∀ x, x < bp + n → wr h (bp + n) (natBytes 8 (UInt64.ofNat A).toNat) (UInt64.ofNat x) =
+  have hH₁o : ∀ x, x < shape.frameBase + shape.frameBytes → wr h (shape.frameBase + shape.frameBytes) (natBytes 8 (UInt64.ofNat A).toNat) (UInt64.ofNat x) =
       h (UInt64.ofNat x) := fun x hx => wr_out (by simp; omega) (by omega) (by simp; omega)
   refine ⟨_, _, ⟨A, none, none, none⟩, ⟨borrowSet_ref ho hr₁ hb₁
-      (by rw [refStore_contig p ρ n hc]; exact hst) hb₁,
+      (by rw [refStore_contig p shape.locations shape.frameBytes hc]; exact hst) hb₁,
     hH₁o, Lay.pushRef t false H.lay.noW (Nat.le_refl _) (Nat.le_refl _) hg.1
       (H.lay.refsAway p.rootMem (by simpa only [Place.rootMem_idx] using hhold)) (fun e => by cases e),
     rfl, ⟨fun _ => VarRel.of_exact ?_, ?_, H.envRel.above H.lay hH₁o⟩,
     hab.cons ⟨hA0, fun _ _ e => by cases e⟩⟩, .inl rfl⟩
   · show Data.reprBytes _ (rd _ A t.size)
     rw [rd_congr fun j hj => hH₁o _ (by omega)]; exact hg.2
-  · exact ptr_bytes h bp n A (by omega)
+  · exact ptr_bytes h shape.frameBase shape.frameBytes A (by omega)
 
 /-- Lending a place: the lender's storage with the hole `Hl`, which lies inside the root's
 storage, is a layout, and the bytes `X` of the borrowed storage, in the root's storage and in the
@@ -678,16 +697,17 @@ theorem msound_borrowMut_of {Γ : List Ty} {t u v : Ty} (p : Place Γ t)
     (body : Exp [] (t :: Γ) (.pair u t)) (k : Exp [] (u :: Γ) v) {wd : Nat}
     (hW : p.slotW = wd)
     (hCb : body.Conf (borrowTl u t) = true)
-    (setup : ∀ {tm L W ρ S n d bp env f h w}, MHypLoose ω (.borrowMut p body k) tm L W ρ S n d bp env f h w →
-      ∃ f₂ H₁ s₀ Hl, BorrowSetup (κ := κ) (ω := ω) (L := L) p (p.bindLoc ρ n) wd true ρ S (setHoleAt S p.root Hl)
-          W n bp env f h f₂ H₁ s₀ ∧ Hl.path = p.path ∧
+    (setup : ∀ {tm L shape d env f h w}, MHyp ω (.borrowMut p body k) tm L shape d env f h w →
+      ∃ f₂ H₁ s₀ Hl, BorrowSetup (κ := κ) (ω := ω) (L := L) p (p.bindLoc shape.locations shape.frameBytes) wd true
+          shape.locations shape.slotInfo (setHoleAt shape.slotInfo p.root Hl)
+          shape.writable shape.frameBytes shape.frameBase env f h f₂ H₁ s₀ ∧ Hl.path = p.path ∧
         (s₀.ext = none ∨ body.VSafe 0 (borrowTl u t) = true) ∧
-        (∀ x, s₀.In t x → InW Γ S W x) ∧
+        (∀ x, s₀.In t x → InW Γ shape.slotInfo shape.writable x) ∧
         ∀ (m : Heap) (bs : List UInt8),
-          (∀ x, x < bp + n → ¬ s₀.In t x → m (UInt64.ofNat x) = h (UInt64.ofNat x)) →
+          (∀ x, x < shape.frameBase + shape.frameBytes → ¬ s₀.In t x → m (UInt64.ofNat x) = h (UInt64.ofNat x)) →
           Data.reprBytes (body.exec ω .nil κ .nil .split (.cons (p.get env) env) w).val.2 (slice bs (sndOff u t) t.size) →
           slice bs (sndOff u t) (s₀.lim t.size) = rdS m s₀ (s₀.lim t.size) →
-          MEnvRel m bp (p.set env (body.exec ω .nil κ .nil .split (.cons (p.get env) env) w).val.2) ρ S)
+          MEnvRel m shape.frameBase (p.set env (body.exec ω .nil κ .nil .split (.cons (p.get env) env) w).val.2) shape.locations shape.slotInfo)
     (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
     MSoundAt κ ω (.borrowMut p body k) := by
   refine fun tm L shape d env kk f h w c H => ?_
@@ -697,7 +717,7 @@ theorem msound_borrowMut_of {Γ : List Ty} {t u v : Ty} (p : Place Γ t)
   have hmb := Nat.le_max_left body.memNeed k.memNeed
   have hmk := Nat.le_max_right body.memNeed k.memNeed
   have hns : (shape.locations.getD p.root default).isSlot = false := H.sl.ns_of_addr (by simp [Exp.noAddr])
-  obtain ⟨f₂, H₁, s₀, Hl, B, hpath, hV0, hsW, hback⟩ := setup H.toLoose
+  obtain ⟨f₂, H₁, s₀, Hl, B, hpath, hV0, hsW, hback⟩ := setup H
   have hfb₂ : f₂ BP = UInt64.ofNat shape.frameBase := B.addr.2.trans H.bpOk
   have hfe₂ := H.sl.rel.keep B.keep
   have hlt : p.root < shape.slotInfo.length := by
@@ -716,11 +736,14 @@ theorem msound_borrowMut_of {Γ : List Ty} {t u v : Ty} (p : Place Γ t)
         exact (H.hole i H' hH').2.1
   have hV := VS.setHole p.root Hl (H.vs.mono fun i h => by
     simp only [Exp.VSafe, Bool.and_eq_true] at h; exact h.1.2)
-  have hB := ihb.appLoose (L := L) (W := true :: noW shape.writable) (n := shape.frameBytes + wd + u.size) (d := shape.frameBytes + wd)
+  have hB := ihb.app (L := L)
+    (shape := shape.bindRef (p.bindLoc shape.locations shape.frameBytes) s₀
+      (setHoleAt shape.slotInfo p.root Hl) true (shape.frameBytes + wd + u.size))
+    (d := shape.frameBytes + wd)
     (env := .cons (p.get env) env) (h := H₁) ⟨hCb, by intro c' hc'; simp at hc'; subst hc'; rfl,
-      H.restr.2.1, H.lawful.2.1, H.frozen.2.1, hHb, B.lay.mono (by omega), by simp [Tl.dsz],
-      by simp only [Tl.dsz]; exact B.lay.away (Nat.le_refl _), by omega, hfb₂, B.envRel, H.safe.2.1,
-      H.run, by omega, hV0.elim (fun e => VS.push _ e hV) (fun e => VS.push_view _ e hV),
+      H.restr.2.1, H.lawful.2.1, H.frozen.2.1, hHb, B.lay.mono (by omega_bind), by simp [Tl.dsz, FrameShape.bindRef],
+      by simp only [Tl.dsz]; exact B.lay.away (Nat.le_refl _), by omega_bind, hfb₂, B.envRel, H.safe.2.1,
+      H.run, by omega_bind, hV0.elim (fun e => VS.push _ e hV) (fun e => VS.push_view _ e hV),
       H.sl.pushT (p.bindLoc shape.locations shape.frameBytes) (by simp) ⟨p.bindLoc_slotRel shape.locations shape.frameBytes _ _ _ _,
         hfe₂.si_congr fun i => setHoleAt_getD_A shape.slotInfo p.root i Hl⟩ (by simp [Loc.isSlot_iff])
         (fun i h => by simp only [Exp.noAddr, Bool.and_eq_true] at h; exact h.1.2)
@@ -736,7 +759,7 @@ theorem msound_borrowMut_of {Γ : List Ty} {t u v : Ty} (p : Place Γ t)
     (fun hh => exec_halted ω κ k _ _ hh)
     (fun a ha => by
       obtain ⟨h1, h2, h3⟩ := ha
-      refine ⟨⟨by omega, by simp only [Tl.dsz, InR]; omega, ?_⟩, ⟨h1, h2, h3⟩⟩
+      refine ⟨⟨by omega_bind, by simp only [Tl.dsz, InR]; omega_bind, ?_⟩, ⟨h1, h2, h3⟩⟩
       rintro (⟨_, h5⟩ | h5)
       · exact h3 (hsW a h5)
       · exact InW.noW h5)
@@ -745,18 +768,18 @@ theorem msound_borrowMut_of {Γ : List Ty} {t u v : Ty} (p : Place Γ t)
       simp only at hf₃ hm hfk
       obtain ⟨bs, hbs, hs0, hsc⟩ := hv
       have hsc' := hsc _ (List.mem_singleton_self _)
-      simp only [List.getD_cons_zero, CompAt, Place.bindLoc_slot?] at hsc'
+      simp only [FrameShape.bindRef, List.getD_cons_zero, CompAt, Place.bindLoc_slot?] at hsc'
       obtain ⟨hv1, hv2⟩ := pair_repr rb.val bs hbs
       rw [hs0] at hv1
       have henv₂ := hback m₂ bs (fun x hx hn => by
-          rw [hm x ⟨by omega, by simp only [Tl.dsz, InR]; omega, by
+          rw [hm x ⟨by omega_bind, by simp only [Tl.dsz, InR]; omega_bind, by
             rintro (⟨_, h5⟩ | h5)
             · exact hn h5
             · exact InW.noW h5⟩]
           exact B.below x hx) hv2 hsc'
       have hsk := H.safe.2.2
       rw [← Exp.exec_val ω κ, ← Exp.exec_world ω κ, hBV] at hsk
-      exact .unpush (by omega) (ihk.app (H.push H.borrowMutK _ (offset := shape.frameBytes + wd) (by omega) (by omega) (by omega)
+      exact .unpush (by omega_bind) (ihk.app (H.push H.borrowMutK _ (offset := shape.frameBytes + wd) (by omega_bind) (by omega_bind) (by omega_bind)
         (hf₃.trans hfb₂) henv₂
         ((hfe₂.prot fun x hx hp => hfk x hx (hp.push _ _)).place_set p hns _) hv1 hsk hh)
         kk _))
@@ -764,7 +787,7 @@ theorem msound_borrowMut_of {Γ : List Ty} {t u v : Ty} (p : Place Γ t)
     (B.runs H.run (fun x hx => hx.1) (MSim.seq_intro H.run hbind))).of_eq ?_ ?_ ?_
   · simp [Exp.exec, hBV, Tl.hb_up]
   · simp [Exp.exec, hBV, Tl.hb_up]
-  · simp only [Exp.exec, Tick.cost, hBV, Tl.hb_up]; omega
+  · simp only [Exp.exec, Tick.cost, hBV, Tl.hb_up]; omega_bind
 
 /-- `let x := { let r = &mut p; body }; k`, where the binder holds `p`'s address. The body updates
 `p` in place and hands the binder back in place, and when the borrow ends the memory represents the
@@ -774,70 +797,70 @@ theorem msound_borrowMut {Γ : List Ty} {t u v : Ty} (p : Place Γ t) (body : Ex
     (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
     MSoundAt κ ω (.borrowMut p body k) := by
   refine msound_borrowMut_of p body k (p.slotW_contig hc) hCb
-    (fun {tm L W ρ S n d bp env f h w} H => ?_) ihb ihk
+    (fun {tm L shape d env f h w} H => ?_) ihb ihk
   have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above
   simp only [Exp.memNeed, p.slotW_contig hc] at hb hbL
   have hnh := p.nh_of .write fun i H' h' => (H.hole i H' h').1
-  have hpv : p.ExtOk S := VS.place p H.vs fun i h => by
+  have hpv : p.ExtOk shape.slotInfo := VS.place p H.vs fun i h => by
     simp only [Exp.VSafe, Bool.and_eq_true] at h; exact Place.VSafe_isVarAt h.1.1
-  have hns : (ρ.getD p.root default).isSlot = false := H.sl.ns_of_addr (by simp [Exp.noAddr])
+  have hns : (shape.locations.getD p.root default).isSlot = false := H.sl.ns_of_addr (by simp [Exp.noAddr])
   obtain ⟨f₁, hr₁, hb₁, ha₁, _⟩ := placeAddr_runs (κ := κ) (ω := ω) (L := L) p hc H.bpOk H.envRel
     H.sl.rel H.lay hnh.1 H.lawful.1 (hpv.notPair H.lay) (by omega) (by omega) hab
   have hg := place_get p hc H.lawful.1 H.safe.1 H.envRel H.lay hnh.2 hpv hns
   obtain ⟨-, -, hat, hhold⟩ := place_at p hc H.lawful.1 H.safe.1 H.envRel H.lay hpv
-  have hin := fun x (hx : InR (placeA p S env) t.size x) =>
+  have hin := fun x (hx : InR (placeA p shape.slotInfo env) t.size x) =>
     place_in p hc H.lawful.1 H.safe.1 H.envRel H.lay hpv hx
-  have hA0 := placeA_above p S env (hab.root H.lay p)
-  generalize hA : placeA p S env = A at hg ha₁ hat hhold hin hA0
-  have hst := store_ptr (κ := κ) (ω := ω) (L := L) (h := h) (n := n) (hb₁.trans H.bpOk) ha₁
+  have hA0 := placeA_above p shape.slotInfo env (hab.root H.lay p)
+  generalize hA : placeA p shape.slotInfo env = A at hg ha₁ hat hhold hin hA0
+  have hst := store_ptr (κ := κ) (ω := ω) (L := L) (h := h) (n := shape.frameBytes) (hb₁.trans H.bpOk) ha₁
     (by omega) (by omega)
-  have hH₁o : ∀ x, x < bp + n → wr h (bp + n) (natBytes 8 (UInt64.ofNat A).toNat) (UInt64.ofNat x) =
+  have hH₁o : ∀ x, x < shape.frameBase + shape.frameBytes → wr h (shape.frameBase + shape.frameBytes) (natBytes 8 (UInt64.ofNat A).toNat) (UInt64.ofNat x) =
       h (UInt64.ofNat x) := fun x hx => wr_out (by simp; omega) (by omega) (by simp; omega)
-  have hrA : RefsAway bp A t.size Γ ρ :=
+  have hrA : RefsAway shape.frameBase A t.size Γ shape.locations :=
     H.lay.refsAway p.rootMem (by simpa only [Place.rootMem_idx] using hhold)
   obtain ⟨hlh, hvis⟩ := H.lay.lend p ⟨A, t.size, p.path⟩ hin
     (holeOK_of_place p env _ A hc H.lawful.1 H.safe.1 (H.lay.root p).ok hat) H.restr.1 _ hin
     (fun _ hx => hx) (fun _ hx => hrA.not_refSlot hx)
   have hback : ∀ (m : Heap) (bs : List UInt8),
-      (∀ x, x < bp + n → ¬ (SI.mk A none none none).In t x → m (UInt64.ofNat x) = h (UInt64.ofNat x)) →
+      (∀ x, x < shape.frameBase + shape.frameBytes → ¬ (SI.mk A none none none).In t x → m (UInt64.ofNat x) = h (UInt64.ofNat x)) →
       Data.reprBytes (body.exec ω .nil κ .nil .split (.cons (p.get env) env) w).val.2 (slice bs (sndOff u t) t.size) →
       slice bs (sndOff u t) ((SI.mk A none none none).lim t.size) =
         rdS m (SI.mk A none none none) ((SI.mk A none none none).lim t.size) →
-      MEnvRel m bp (p.set env (body.exec ω .nil κ .nil .split (.cons (p.get env) env) w).val.2) ρ S := by
+      MEnvRel m shape.frameBase (p.set env (body.exec ω .nil κ .nil .split (.cons (p.get env) env) w).val.2) shape.locations shape.slotInfo := by
     intro m bs hm hv hsc
     rw [SI.lim_mk_none, rdS_none (s := ⟨A, none, none, none⟩) rfl] at hsc
     rw [hsc] at hv
     exact place_set p hc H.lawful.1 H.safe.1 H.envRel H.lay H.restr.1 (by omega) hpv hns m _
       (fun x hx hn => hm x hx (by rw [hA] at hn; simpa using hn)) (by rw [hA]; exact hv)
-  have hinW : ∀ x, (SI.mk A none none none).In t x → InW Γ S W x :=
+  have hinW : ∀ x, (SI.mk A none none none).In t x → InW Γ shape.slotInfo shape.writable x :=
     fun x hx => InW.place p H.restr.1 (hin x (by simpa using hx)) H.lay.length.2
-  cases ho : p.alias? ρ with
+  cases ho : p.alias? shape.locations with
   | some l =>
     obtain ⟨mv, rfl, hm, ⟨o, rfl⟩ | ⟨o, rfl⟩⟩ := Place.alias?_some ho
     · have hAo := ownOff_A H.lay mv hm hA
-      have hlay := Lay.pushOwn t true hlh mv hm (m' := n + 8) (by omega)
+      have hlay := Lay.pushOwn t true hlh mv hm (m' := shape.frameBytes + 8) (by omega)
         (fun _ x hx => hvis x (by rw [hAo]; exact hx))
       rw [← hAo] at hlay
-      rw [Place.bindLoc_some ho n]
+      rw [Place.bindLoc_some ho shape.frameBytes]
       exact ⟨_, _, ⟨A, none, none, none⟩, ⟨A, t.size, Place.path (.var mv)⟩,
         ⟨⟨by simp only [borrowSet, ho]; exact Runs.skip _ _, rfl⟩, fun _ _ => rfl, hlay, rfl,
           ⟨fun _ => VarRel.of_exact hg.2, trivial,
             H.envRel.setHole _ _ ((H.lay.root (.var mv)).2.2.1 H.restr.1)⟩,
           (hab.setHoleAt _ _).cons ⟨hA0, fun _ _ e => by cases e⟩⟩,
         rfl, .inl rfl, hinW, hback⟩
-    · have hE0 : (S.getD mv.idx default).ext = none := by
+    · have hE0 : (shape.slotInfo.getD mv.idx default).ext = none := by
         simpa [Place.ExtOk, Place.root, Place.isVarAt] using hpv
-      have hA0' : (S.getD mv.idx default).A = A := by simpa [placeA] using hA
-      have hE : ∀ H', ((setHoleAt S (Place.var mv).root H').getD mv.idx default).ext = none :=
+      have hA0' : (shape.slotInfo.getD mv.idx default).A = A := by simpa [placeA] using hA
+      have hE : ∀ H', ((setHoleAt shape.slotInfo (Place.var mv).root H').getD mv.idx default).ext = none :=
         fun H' => by rw [setHoleAt_getD_ext]; exact hE0
-      have hA' : ∀ H', ((setHoleAt S (Place.var mv).root H').getD mv.idx default).A = A := fun H' => by
+      have hA' : ∀ H', ((setHoleAt shape.slotInfo (Place.var mv).root H').getD mv.idx default).A = A := fun H' => by
         rw [setHoleAt_getD_A]; exact hA0'
-      have hlay := Lay.pushRefAlias t true hlh mv hm (hE _) (m' := n + 8) (by omega)
+      have hlay := Lay.pushRefAlias t true hlh mv hm (hE _) (m' := shape.frameBytes + 8) (by omega)
         (fun _ x hx => hvis x (by rw [hA'] at hx; exact hx))
       rw [hA'] at hlay
       have hptr := (H.envRel.get' mv).2
       rw [hm] at hptr
-      rw [Place.bindLoc_some ho n]
+      rw [Place.bindLoc_some ho shape.frameBytes]
       exact ⟨_, _, ⟨A, none, none, none⟩, ⟨A, t.size, Place.path (.var mv)⟩,
         ⟨⟨by simp only [borrowSet, ho]; exact Runs.skip _ _, rfl⟩, fun _ _ => rfl, hlay, rfl,
           ⟨fun _ => VarRel.of_exact hg.2, by show decodeLE _ = _; rw [← hA0']; exact hptr,
@@ -845,11 +868,11 @@ theorem msound_borrowMut {Γ : List Ty} {t u v : Ty} (p : Place Γ t) (body : Ex
           (hab.setHoleAt _ _).cons ⟨hA0, fun _ _ e => by cases e⟩⟩,
         rfl, .inl rfl, hinW, hback⟩
   | none =>
-  rw [Place.bindLoc_none ho n, p.refLoc_contig n hc]
+  rw [Place.bindLoc_none ho shape.frameBytes, p.refLoc_contig shape.frameBytes hc]
   refine ⟨_, _, ⟨A, none, none, none⟩, ⟨A, t.size, p.path⟩,
-    ⟨borrowSet_ref ho hr₁ hb₁ (by rw [refStore_contig p ρ n hc]; exact hst) hb₁, hH₁o,
+    ⟨borrowSet_ref ho hr₁ hb₁ (by rw [refStore_contig p shape.locations shape.frameBytes hc]; exact hst) hb₁, hH₁o,
       Lay.pushRef t true hlh (Nat.le_refl _) (Nat.le_refl _) hg.1 hrA (fun _ => hvis), rfl,
-      ⟨fun _ => VarRel.of_exact ?_, ptr_bytes h bp n A (by omega),
+      ⟨fun _ => VarRel.of_exact ?_, ptr_bytes h shape.frameBase shape.frameBytes A (by omega),
         (H.envRel.above H.lay hH₁o).setHole _ _ ((H.lay.root p).2.2.1 H.restr.1)⟩,
       (hab.setHoleAt _ _).cons ⟨hA0, fun _ _ e => by cases e⟩⟩,
     rfl, .inl rfl, hinW, hback⟩

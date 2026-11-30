@@ -287,90 +287,99 @@ theorem word_ok_params {ps : List Ty} (wp : Nat → Bool) :
     (Tl.word (FR + slotsIn (paramLocs wp ps 0 0))).Ok (allW ps) (paramLocs wp ps 0 0) :=
   Tl.Ok.word_top _ (SlotsOk.paramLocs wp ps 0 0)
 
+/-- The frame of a callee `body` whose caller's frame is `shape`: the callee's region starts at the
+caller's watermark, holds its parameters' storage and then its result, and the parameters that fit
+a word live in frame slots. -/
+def FrameShape.callee (shape : FrameShape) {ps : List Ty} {r : Ty} (body : Exp [] ps r) :
+    FrameShape :=
+  { locations := paramLocs body.wordParam ps 0 0
+    slotInfo := ownS (shape.frameBase + shape.frameBytes) (paramOffs ps 0)
+    writable := allW ps
+    frameBase := shape.frameBase + shape.frameBytes
+    frameBytes := ctxSize ps + r.size }
+
 /-- Entering a call passes the arguments, which puts the word parameters' words in slots and copies
-the other arguments into the callee's region at the watermark `n`, and puts the callee's base
+the other arguments into the callee's region at the watermark `shape.frameBytes`, and puts the callee's base
 pointer in `RX`. The callee, run in its frame from there in tail mode `tmc`, then has its
 hypotheses. -/
 theorem call_entry {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp [] ps r) (args : Args Γ ps)
-    {W : List Bool} {ρ : List Loc} {S : List SI} {n d bp : Nat} {env : Env Γ} {f : Frame}
-    {h : Heap} {w : World} {tm : Tl} (H : MHypLoose ω (.callB name body args) tm L W ρ S n d bp env f h w)
+    {d : Nat} {env : Env Γ} {f : Frame}
+    {h : Heap} {w : World} {tm : Tl} {shape : FrameShape} (H : MHyp ω (.callB name body args) tm L shape d env f h w)
     (tmc : Tl) (hCc : body.Conf tmc = true)
     (hOc : tmc.Ok (allW ps) (paramLocs body.wordParam ps 0 0)) (hvc : tmc.vars = [])
     (hdc : tmc.dsz r ≤ r.size) :
-    ∃ f₁ f₂ h₁, Runs κ ω L (argsPass body.wordParam args ρ n 0) f h f₁ h₁ ∧
-      Runs κ ω L (.bin .add RX (.slot BP) (.imm (UInt64.ofNat n))) f₁ h₁ f₂ h₁ ∧ f₁ BP = f BP ∧
+    ∃ f₁ f₂ h₁, Runs κ ω L (argsPass body.wordParam args shape.locations shape.frameBytes 0) f h f₁ h₁ ∧
+      Runs κ ω L (.bin .add RX (.slot BP) (.imm (UInt64.ofNat shape.frameBytes))) f₁ h₁ f₂ h₁ ∧ f₁ BP = f BP ∧
       f₂ BP = f BP ∧ (∀ x, FR ≤ x → f₂ x = f x) ∧
-      (∀ a, a < bp + n → h₁ (UInt64.ofNat a) = h (UInt64.ofNat a)) ∧
-      MHypLoose ω body tmc L (allW ps) (paramLocs body.wordParam ps 0 0)
-        (ownS (bp + n) (paramOffs ps 0)) (ctxSize ps + r.size) (ctxSize ps) (bp + n)
-        (args.denote env) (Frame.ofList ((callOps body.wordParam ps).map (Operand.eval f₂))) h₁ w := by
+      (∀ a, a < shape.frameBase + shape.frameBytes → h₁ (UInt64.ofNat a) = h (UInt64.ofNat a)) ∧
+      MHyp ω body tmc L (shape.callee body) (ctxSize ps) (args.denote env)
+        (Frame.ofList ((callOps body.wordParam ps).map (Operand.eval f₂))) h₁ w := by
   have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above
   simp only [Exp.memNeed] at hb hbL
   have hwp : ∀ i, body.wordParam (0 + i) = true →
       (ps.getD i .unit).wordTy = true ∧ REXT + 0 + i < FR := fun i hi => by
     simp only [Exp.wordParam, Nat.zero_add, Bool.and_eq_true, decide_eq_true_eq] at hi
     exact ⟨hi.1.2, by simp only [REXT, FR] at hi ⊢; omega⟩
-  obtain ⟨f₁, h₁, hr₁, hb₁, hk₁, hout₁, hrel, hws⟩ := argsPass_runs (κ := κ) (ω := ω) (n := n)
-    (bp := bp) (env := env) (L := L) body.wordParam H.lay args 0 0 f h hwp (by omega) H.bpOk
+  obtain ⟨f₁, h₁, hr₁, hb₁, hk₁, hout₁, hrel, hws⟩ := argsPass_runs (κ := κ) (ω := ω) (n := shape.frameBytes)
+    (bp := shape.frameBase) (env := env) (L := L) body.wordParam H.lay args 0 0 f h hwp (by omega) H.bpOk
     H.envRel H.sl.rel (Args.noHole args fun i H' h' => H.hole i H' h') (by omega)
     (Args.noExt H.vs args fun i h => by simpa [Exp.VSafe] using h) hab
   simp only [Nat.add_zero] at hr₁ hout₁
-  let f₂ := f₁.set RX (UInt64.ofNat (bp + n))
-  have hf₂ : f₂ BP = UInt64.ofNat bp := by
+  let f₂ := f₁.set RX (UInt64.ofNat (shape.frameBase + shape.frameBytes))
+  have hf₂ : f₂ BP = UInt64.ofNat shape.frameBase := by
     simp only [f₂, Frame.set, show (BP = RX) = False by decide, ite_false]; rw [hb₁, H.bpOk]
-  have hrun₂ : Runs κ ω L (.bin .add RX (.slot BP) (.imm (UInt64.ofNat n))) f₁ h₁ f₂ h₁ :=
+  have hrun₂ : Runs κ ω L (.bin .add RX (.slot BP) (.imm (UInt64.ofNat shape.frameBytes))) f₁ h₁ f₂ h₁ :=
     Runs.congr (Runs.bin _ _ _ _ _ _) (by
       simp only [f₂, eval_slot, eval_imm, BinOp.eval, hb₁, H.bpOk, ofNat_add_ofNat]) rfl
-  have hlay0 : Lay (bp + n) (ctxSize ps) ps (paramLocs body.wordParam ps 0 0)
-      (ownS (bp + n) (paramOffs ps 0)) (allW ps) := by
-    have := Lay.paramLocs body.wordParam (bp + n) ps 0 0 (allW ps); simp only [Nat.zero_add] at this
+  have hlay0 : Lay (shape.frameBase + shape.frameBytes) (ctxSize ps) ps (paramLocs body.wordParam ps 0 0)
+      (ownS (shape.frameBase + shape.frameBytes) (paramOffs ps 0)) (allW ps) := by
+    have := Lay.paramLocs body.wordParam (shape.frameBase + shape.frameBytes) ps 0 0 (allW ps); simp only [Nat.zero_add] at this
     exact this
   -- the callee's frame: its base pointer and its word parameters' words
   have hws₂ : args.Words body.wordParam env f₂ 0 := hws.congr fun j' _ => by
     simp only [f₂]; exact Frame.set_ne _ _ (by simp only [REXT, RX]; omega)
   have hfe := FEnvRel.params body.wordParam f₂ (Frame.ofList ((callOps body.wordParam ps).map
-    (Operand.eval f₂))) args 0 0 (S' := ownS (bp + n) (paramOffs ps 0)) (fun i hi => (hwp i hi).1) hws₂ fun i _ => callOps_frame _ _ _ i
+    (Operand.eval f₂))) args 0 0 (S' := ownS (shape.frameBase + shape.frameBytes) (paramOffs ps 0)) (fun i hi => (hwp i hi).1) hws₂ fun i _ => callOps_frame _ _ _ i
   refine ⟨f₁, f₂, h₁, hr₁, hrun₂, hb₁, hf₂.trans H.bpOk.symm, fun x hx => ?_,
     fun a ha => hout₁ a (by omega) (by omega),
     ⟨hCc, hOc, H.restr, H.lawful, H.frozen, HoleAv.none_of (ownS_hole _ _),
-      hlay0.mono (Nat.le_add_right _ r.size), by omega, hlay0.away (Nat.le_refl _), by omega,
-      (by rw [callOps_BP]; simp [f₂]), hrel, H.safe, H.run, by omega, VS.of_none (ownS_ext _ _),
+      hlay0.mono (Nat.le_add_right _ r.size), by simp only [FrameShape.callee]; omega, hlay0.away (Nat.le_refl _), by simp only [FrameShape.callee]; omega,
+      (by rw [callOps_BP]; simp [f₂, FrameShape.callee]), hrel, H.safe, H.run, by simp only [FrameShape.callee]; omega, VS.of_none (ownS_ext _ _),
       ⟨SlotsOk.paramLocs _ _ _ _, hfe, fun i hi =>
         ⟨by have := paramLocs_slot _ _ _ _ i hi
             simp only [Exp.wordParam, Nat.zero_add, Bool.and_eq_true] at this; exact this.2,
-          by rw [hvc]; exact List.not_mem_nil⟩⟩, by omega, Above.ownS (by omega) _⟩⟩
+          by rw [hvc]; exact List.not_mem_nil⟩⟩, by simp only [FrameShape.callee]; omega, Above.ownS (by omega) _⟩⟩
   simp only [f₂]; rw [Frame.set_ne _ _ (by simp only [RX, FR] at hx ⊢; omega)]; exact hr₁.keep x hx
 
-/-- A call passes the arguments and runs the callee in its region at the watermark `n` in tail mode
+/-- A call passes the arguments and runs the callee in its region at the watermark `shape.frameBytes` in tail mode
 `tmc`, which leaves the result at the callee's destination `ctxSize ps` or as a word in a slot. It
 then returns the words `ret` to the caller's slots `dst…`. Back in the caller's frame, `BP` and the
 slots from `FR` on are as before the call except for the returned words, and nothing below the
 watermark has changed. Then `c₂` runs. -/
 theorem call_sim {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp [] ps r) (args : Args Γ ps)
-    (ih : MSoundAt κ ω body) {W : List Bool} {ρ : List Loc} {S : List SI} {n d bp : Nat}
-    {env : Env Γ} {f : Frame} {h : Heap} {w : World}
-    {tm : Tl} (H : MHypLoose ω (.callB name body args) tm L W ρ S n d bp env f h w)
+    (ih : MSoundAt κ ω body) {d : Nat} {env : Env Γ} {f : Frame} {h : Heap} {w : World}
+    {tm : Tl} {shape : FrameShape} (H : MHyp ω (.callB name body args) tm L shape d env f h w)
     (tmc : Tl) (hCc : body.Conf tmc = true)
     (hOc : tmc.Ok (allW ps) (paramLocs body.wordParam ps 0 0)) (hvc : tmc.vars = [])
     (hhc : tmc.hb = .copy) (hdc : tmc.dsz r ≤ r.size) (fr mem : Nat) (ret : List Operand) (dst : Nat) {β : Type} {c₂ : Stmt}
     {k : List Kont} {c : Nat} {Q : β → Frame → Heap → Prop} {prot pf : Nat → Prop} {r₂ : Out β}
-    (hp : ∀ a, prot a → a < bp + n)
+    (hp : ∀ a, prot a → a < shape.frameBase + shape.frameBytes)
     (hhalt : (body.exec ω .nil κ .nil .copy (args.denote env) w).world.halted = true →
       r₂.world = (body.exec ω .nil κ .nil .copy (args.denote env) w).world)
     (hbp : ∀ f₂ f₁ : Frame, f₂ BP = f BP → (f₂.writes dst (ret.map (Operand.eval f₁))) BP = f BP)
     (hpf : ∀ (f₂ f₁ : Frame) x, (∀ y, FR ≤ y → f₂ y = f y) → FR ≤ x → pf x →
       (f₂.writes dst (ret.map (Operand.eval f₁))) x = f x)
     (h₂ : ∀ (f₁ f₂ : Frame) (m₁ : Heap), f₂ BP = f BP → (∀ x, FR ≤ x → f₂ x = f x) →
-      TQ tmc (bp + n) (ctxSize ps) (paramLocs body.wordParam ps 0 0)
-        (ownS (bp + n) (paramOffs ps 0)) r (body.exec ω .nil κ .nil .copy (args.denote env) w).val f₁ m₁ →
-      (∀ a, a < bp + n → m₁ (UInt64.ofNat a) = h (UInt64.ofNat a)) →
+      TQ tmc (shape.frameBase + shape.frameBytes) (ctxSize ps) (paramLocs body.wordParam ps 0 0)
+        (ownS (shape.frameBase + shape.frameBytes) (paramOffs ps 0)) r (body.exec ω .nil κ .nil .copy (args.denote env) w).val f₁ m₁ →
+      (∀ a, a < shape.frameBase + shape.frameBytes → m₁ (UInt64.ofNat a) = h (UInt64.ofNat a)) →
       (body.exec ω .nil κ .nil .copy (args.denote env) w).world.halted = false →
       MSim κ ω L ⟨c₂, k, f₂.writes dst (ret.map (Operand.eval f₁)), m₁,
         (body.exec ω .nil κ .nil .copy (args.denote env) w).world,
         c + (Tick.call (ctxWords ps + width r)).cost κ + (body.exec ω .nil κ .nil .copy (args.denote env) w).steps⟩
         k Q prot r₂ pf) :
-    MSim κ ω L ⟨.seq (.tick (.call (ctxWords ps + width r))) (.seq (argsPass body.wordParam args ρ n 0)
-        (.seq (.bin .add RX (.slot BP) (.imm (UInt64.ofNat n)))
+    MSim κ ω L ⟨.seq (.tick (.call (ctxWords ps + width r))) (.seq (argsPass body.wordParam args shape.locations shape.frameBytes 0)
+        (.seq (.bin .add RX (.slot BP) (.imm (UInt64.ofNat shape.frameBytes)))
         (.seq (.call name fr mem (lowerM body tmc (paramLocs body.wordParam ps 0 0)
           (ctxSize ps + r.size) (ctxSize ps)) ret (callOps body.wordParam ps) dst) c₂))),
         k, f, h, w, c⟩ k Q prot
@@ -380,17 +389,17 @@ theorem call_sim {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp [] ps r)
     call_entry (κ := κ) name body args H tmc hCc hOc hvc hdc
   have hstep := MSim.call_step (name := name) (fr := fr) (mem := mem) (k := k) (Q := Q) (pf := pf)
     (prot := prot) (prot₂ := prot) (r₂ := r₂) H.run
-    (hhc ▸ ih.appLoose Hc (.ret ret dst f₂ :: .seq c₂ :: k) (c + (Tick.call (ctxWords ps + width r)).cost κ))
+    (hhc ▸ ih.app Hc (.ret ret dst f₂ :: .seq c₂ :: k) (c + (Tick.call (ctxWords ps + width r)).cost κ))
     hhalt (fun a ha => by
       refine ⟨?_, ha⟩
       have := hp a ha
-      exact ⟨by omega, fun e => by unfold InR at e; omega, fun e => by
-        have := InW.ownS_ge e; omega⟩)
+      exact ⟨by (first | omega | (simp only [FrameShape.callee] at *; omega)), fun e => by unfold InR at e; (first | omega | (simp only [FrameShape.callee] at *; omega)), fun e => by
+        have := InW.ownS_ge e; (first | omega | (simp only [FrameShape.callee] at *; omega))⟩)
     (fun f₁ => (hbp f₂ f₁ hf₂f).trans hf₂f.symm) (fun f₁ x hx hpx => (hpf f₂ f₁ x hk₂ hx hpx).trans
       (hk₂ x hx).symm)
     (fun f₁ m₁ hv hm hh => h₂ f₁ f₂ m₁ hf₂f hk₂ hv (fun a ha => by
-        rw [hm a ⟨by omega, fun e => by unfold InR at e; omega, fun e => by
-          have := InW.ownS_ge e; omega⟩]
+        rw [hm a ⟨by (first | omega | (simp only [FrameShape.callee] at *; omega)), fun e => by unfold InR at e; (first | omega | (simp only [FrameShape.callee] at *; omega)), fun e => by
+          have := InW.ownS_ge e; (first | omega | (simp only [FrameShape.callee] at *; omega))⟩]
         exact hout₁ a ha) hh)
   exact MSim.tick H.run (MSim.runs H.run hr₁ hb₁ (fun x hx => hout₁ x (hp x hx))
     (MSim.runs H.run hrun₂ (by rw [hf₂f, hb₁]) (fun _ _ => rfl) hstep))
@@ -442,19 +451,17 @@ theorem retSlots_eval (f : Frame) (k n : Nat) :
 /-- A result returned as words, from the callee's slots from `FR + q` when the callee is lowered in
 `Tl.word`, into the slots from `dst`, which are above `BP` and include no protected slot. -/
 theorem call_ret_word {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp [] ps r)
-    (args : Args Γ ps) (ih : MSoundAt κ ω body) {W : List Bool} {ρ : List Loc} {S : List SI}
-    {n d bp : Nat} {env : Env Γ} {f : Frame} {h : Heap} {w : World} {tm : Tl}
-    (H : MHypLoose ω (.callB name body args) tm L W ρ S n d bp env f h w)
+    (args : Args Γ ps) (ih : MSoundAt κ ω body) {d : Nat} {env : Env Γ} {f : Frame} {h : Heap} {w : World} {tm : Tl}
+    {shape : FrameShape} (H : MHyp ω (.callB name body args) tm L shape d env f h w)
     (hwc : body.Conf (.word (FR + slotsIn (paramLocs body.wordParam ps 0 0))) = true) (dst : Nat)
-    (hdst : BP < dst) {β : Type} {c₂ : Stmt} {k : List Kont} {c : Nat}
-    {Q : β → Frame → Heap → Prop} {prot pf : Nat → Prop} {r₂ : Out β} (hp : ∀ a, prot a → a < bp + n)
+    (hdst : BP < dst) {β : Type} {c₂ : Stmt} {k : List Kont} {c : Nat} {Q : β → Frame → Heap → Prop} {prot pf : Nat → Prop} {r₂ : Out β} (hp : ∀ a, prot a → a < shape.frameBase + shape.frameBytes)
     (hhalt : (body.exec ω .nil κ .nil .copy (args.denote env) w).world.halted = true →
       r₂.world = (body.exec ω .nil κ .nil .copy (args.denote env) w).world)
     (hpf : ∀ x, FR ≤ x → pf x → x < dst ∨ dst + r.slotN ≤ x)
-    (h₂ : CallCont κ ω L body args env w bp n c f h k Q prot pf r₂ c₂ dst r.slotN fun f₂ _ =>
+    (h₂ : CallCont κ ω L body args env w shape.frameBase shape.frameBytes c f h k Q prot pf r₂ c₂ dst r.slotN fun f₂ _ =>
       WordsRel r (body.exec ω .nil κ .nil .copy (args.denote env) w).val f₂ dst) :
-    MSim κ ω L ⟨.seq (.tick (.call (ctxWords ps + width r))) (.seq (argsPass body.wordParam args ρ n 0)
-        (.seq (.bin .add RX (.slot BP) (.imm (UInt64.ofNat n)))
+    MSim κ ω L ⟨.seq (.tick (.call (ctxWords ps + width r))) (.seq (argsPass body.wordParam args shape.locations shape.frameBytes 0)
+        (.seq (.bin .add RX (.slot BP) (.imm (UInt64.ofNat shape.frameBytes)))
         (.seq (.call name (FR + slotsIn (paramLocs body.wordParam ps 0 0) + max r.slotN body.slotNeed)
           (ctxSize ps + r.size + body.memNeed)
           (lowerM body (.word (FR + slotsIn (paramLocs body.wordParam ps 0 0)))
@@ -479,19 +486,18 @@ theorem call_ret_word {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp [] 
         exact wordsAt_iff.1 hW j hj) hm hh
 
 /-- A result left at the callee's destination, when the callee is lowered in mode `none`, is seen
-by the next code as bytes at `bp + n + ctxSize ps`. -/
+by the next code as bytes at `shape.frameBase + shape.frameBytes + ctxSize ps`. -/
 theorem call_ret_mem {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp [] ps r)
-    (args : Args Γ ps) (ih : MSoundAt κ ω body) {W : List Bool} {ρ : List Loc} {S : List SI}
-    {n d bp : Nat} {env : Env Γ} {f : Frame} {h : Heap} {w : World} {tm : Tl}
-    (H : MHypLoose ω (.callB name body args) tm L W ρ S n d bp env f h w) {β : Type} {c₂ : Stmt}
+    (args : Args Γ ps) (ih : MSoundAt κ ω body) {d : Nat} {env : Env Γ} {f : Frame} {h : Heap} {w : World} {tm : Tl}
+    {shape : FrameShape} (H : MHyp ω (.callB name body args) tm L shape d env f h w) {β : Type} {c₂ : Stmt}
     {k : List Kont} {c : Nat} {Q : β → Frame → Heap → Prop} {prot pf : Nat → Prop} {r₂ : Out β}
-    (hp : ∀ a, prot a → a < bp + n)
+    (hp : ∀ a, prot a → a < shape.frameBase + shape.frameBytes)
     (hhalt : (body.exec ω .nil κ .nil .copy (args.denote env) w).world.halted = true →
       r₂.world = (body.exec ω .nil κ .nil .copy (args.denote env) w).world)
-    (h₂ : CallCont κ ω L body args env w bp n c f h k Q prot pf r₂ c₂ BP 0 fun _ m₁ =>
-      Data.reprBytes (body.exec ω .nil κ .nil .copy (args.denote env) w).val (rd m₁ (bp + (n + ctxSize ps)) r.size)) :
-    MSim κ ω L ⟨.seq (.tick (.call (ctxWords ps + width r))) (.seq (argsPass body.wordParam args ρ n 0)
-        (.seq (.bin .add RX (.slot BP) (.imm (UInt64.ofNat n)))
+    (h₂ : CallCont κ ω L body args env w shape.frameBase shape.frameBytes c f h k Q prot pf r₂ c₂ BP 0 fun _ m₁ =>
+      Data.reprBytes (body.exec ω .nil κ .nil .copy (args.denote env) w).val (rd m₁ (shape.frameBase + (shape.frameBytes + ctxSize ps)) r.size)) :
+    MSim κ ω L ⟨.seq (.tick (.call (ctxWords ps + width r))) (.seq (argsPass body.wordParam args shape.locations shape.frameBytes 0)
+        (.seq (.bin .add RX (.slot BP) (.imm (UInt64.ofNat shape.frameBytes)))
         (.seq (.call name (FR + slotsIn (paramLocs body.wordParam ps 0 0) + body.slotNeed)
           (ctxSize ps + r.size + body.memNeed)
           (lowerM body .none (paramLocs body.wordParam ps 0 0) (ctxSize ps + r.size) (ctxSize ps))
@@ -520,7 +526,7 @@ theorem msound_call {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp [] ps
       rename_i hwc
       have hts := body.slotTy_of_word hwc
       have hcap := Ty.slotN_le hts
-      refine (call_ret_word (κ := κ) name body args ih H.toLoose hwc REXT (by decide)
+      refine (call_ret_word (κ := κ) name body args ih H hwc REXT (by decide)
         (c₂ := stSlots (scalarWidth r.size) (.slot BP) d REXT r.slotN)
         (Q := TQ .none shape.frameBase d shape.locations shape.slotInfo r) (r₂ := (⟨(body.exec ω .nil κ .nil .copy (args.denote env) w).val,
           (body.exec ω .nil κ .nil .copy (args.denote env) w).world, 0⟩ : Out r.carrier)) (fun a ha => ha.1) (fun _ => rfl)
@@ -535,7 +541,7 @@ theorem msound_call {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp [] ps
       · obtain ⟨h1, h2, _⟩ := hx
         exact wr_out (by omega) (by omega) (by unfold InR at h2; omega)
     · -- the result copied from the callee's destination
-      refine (call_ret_mem (κ := κ) name body args ih H.toLoose (c₂ := copyM (shape.frameBytes + ctxSize ps) d r.size)
+      refine (call_ret_mem (κ := κ) name body args ih H (c₂ := copyM (shape.frameBytes + ctxSize ps) d r.size)
         (Q := TQ .none shape.frameBase d shape.locations shape.slotInfo r) (r₂ := (⟨(body.exec ω .nil κ .nil .copy (args.denote env) w).val,
           (body.exec ω .nil κ .nil .copy (args.denote env) w).world, 0⟩ : Out r.carrier)) (fun a ha => ha.1) (fun _ => rfl)
         fun f₂ m₁ hf₂ _ hv _ hh => ?_).of_eq (by simp [Exp.exec]) (by simp [Exp.exec])
@@ -555,7 +561,7 @@ theorem msound_call {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp [] ps
     split
     · -- the words returned straight into the destination slots
       rename_i hwc
-      exact (call_ret_word (κ := κ) name body args ih H.toLoose hwc K
+      exact (call_ret_word (κ := κ) name body args ih H hwc K
         (by simp only [FR, BP] at hK ⊢; omega) (c₂ := .skip) (Q := TQ (.word K) shape.frameBase d shape.locations shape.slotInfo r)
         (r₂ := (⟨(body.exec ω .nil κ .nil .copy (args.denote env) w).val,
           (body.exec ω .nil κ .nil .copy (args.denote env) w).world, 0⟩ : Out r.carrier)) (fun a ha => ha.1) (fun _ => rfl)
@@ -564,7 +570,7 @@ theorem msound_call {Γ ps : List Ty} {r : Ty} (name : String) (body : Exp [] ps
           hv (fun _ _ => rfl) fun _ _ _ => rfl).of_eq
         (by simp [Exp.exec]) (by simp [Exp.exec]) (by simp [Exp.exec, Tick.cost])
     · -- the result loaded from the callee's destination into the slots
-      refine (call_ret_mem (κ := κ) name body args ih H.toLoose
+      refine (call_ret_mem (κ := κ) name body args ih H
         (c₂ := ldSlots (scalarWidth r.size) K (.slot BP) (shape.frameBytes + ctxSize ps) r.slotN)
         (Q := TQ (.word K) shape.frameBase d shape.locations shape.slotInfo r) (r₂ := (⟨(body.exec ω .nil κ .nil .copy (args.denote env) w).val,
           (body.exec ω .nil κ .nil .copy (args.denote env) w).world, 0⟩ : Out r.carrier)) (fun a ha => ha.1) (fun _ => rfl)
@@ -1299,7 +1305,7 @@ theorem msound_take {Γ : List Ty} {t : Ty} {n' : Nat} {u : Ty} [Inhabited t.car
       obtain ⟨f', hld, -, hlo, hword⟩ := load_words (κ := κ) (ω := ω) (L := L)
         (K := FR + slotsIn shape.locations) (o := 0) (Ty.slotTy_of_bind hsb) ha₃ (by decide)
         (Nat.le_add_right _ _) (by simpa using hxr) (by omega) (by omega)
-      exact slot_step k ih H.toLoose A _ hld hlo hsb (by rw [hval]; exact hword) (Nat.le_refl _)
+      exact slot_step k ih H A _ hld hlo hsb (by rw [hval]; exact hword) (Nat.le_refl _)
         (by omega) hf₃ henvC hfe₃ hsk (by omega)
     · obtain ⟨f₄, hf₄, hr₄⟩ := copyB_runs (κ := κ) (ω := ω) (L := L) (.slot RA) (.slot BP)
         (by decide) (by decide) t.size 0 shape.frameBytes ((placeA p shape.slotInfo env) + j * t.size) shape.frameBase f₃ h ha₃ hf₃

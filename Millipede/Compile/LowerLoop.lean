@@ -1187,6 +1187,22 @@ theorem body_value {Γ ts : List Ty} {s u : Ty} (cs : Carry Γ ts) (c : Exp [] (
         simp only [Carry.comps, List.zip_map_left, List.mem_map]; exact ⟨c, hc, rfl⟩)
       simpa only [List.getD_cons_succ] using this⟩
 
+/-- The frame of a loop's condition or body: the loop's frame `shape` with the counter at `lc` and the
+accumulator at `la` pushed, the accumulator's bytes at `shape.frameBase + accOffset`, and the given
+write permissions and region size. -/
+def FrameShape.loopBody (shape : FrameShape) (lc la : Loc) (accOffset : Nat) (writable : List Bool)
+    (frameBytes : Nat) : FrameShape :=
+  { locations := loopρ lc la shape.locations
+    slotInfo := loopS shape.frameBase accOffset shape.frameBytes shape.slotInfo
+    writable := writable
+    frameBase := shape.frameBase
+    frameBytes := frameBytes }
+
+/-- `omega` on goals about a loop condition's or body's frame, whose fields it reads through
+`FrameShape.loopBody`. -/
+local macro "omega_loop" : tactic =>
+  `(tactic| first | omega | (simp only [FrameShape.loopBody] at *; omega))
+
 /-- A loop with carried variables is a generic loop `LoopG`. Its state is the accumulator and the
 carried variables' values, and its environment has the carried variables set. The body either hands
 the carried variables back in place or, carrying none, computes into frame slots, and it writes
@@ -1194,47 +1210,47 @@ only them and the counter variable when that is in memory. -/
 theorem loopG_of_loop {Γ ts : List Ty} {s u : Ty} {N : Nat} {cs : Carry Γ ts} {init : Atom Γ s}
     {c : Exp [] (.usize :: s :: Γ) .bool} {body : Exp [] (.usize :: s :: Γ) (.pair s (.tup ts))}
     {k : Exp [] (s :: Γ) u} (ihc : MSoundAt κ ω c) (ihb : MSoundAt κ ω body) {tm : Tl}
-    {W : List Bool} {ρ : List Loc} {S : List SI} {n d bp : Nat} {env : Env Γ} {f₀ : Frame}
+    {shape : FrameShape} {d : Nat} {env : Env Γ} {f₀ : Frame}
     {h₀ : Heap} {w₀ : World}
-    (H : MHypLoose ω (.loop N cs init c body k) tm L W ρ S n d bp env f₀ h₀ w₀)
+    (H : MHyp ω (.loop N cs init c body k) tm L shape d env f₀ h₀ w₀)
     (hN : N < UInt64.size) (hd : cs.distinct = true) (hCb : body.Conf (loopTl s cs) = true)
-    {la lc : Loc} (hla : accLoc (Exp.accSlot c body k) ρ n s.slotN = la)
-    (hlc : cntLoc (Exp.cntSlot c body) (la :: ρ) (n + s.size) = lc) :
-    LoopG κ ω L N c body Prod.fst (fun st => cs.set env st.2) (flagTl c (FR + slotsIn (lc :: la :: ρ)))
-      (bodyTl cs c body k (FR + slotsIn (lc :: la :: ρ))) lc la (!Exp.cntSlot c body) bp n
-      (n + s.size) ρ S W (selW cs.idxs 0 W) := by
+    {la lc : Loc} (hla : accLoc (Exp.accSlot c body k) shape.locations shape.frameBytes s.slotN = la)
+    (hlc : cntLoc (Exp.cntSlot c body) (la :: shape.locations) (shape.frameBytes + s.size) = lc) :
+    LoopG κ ω L N c body Prod.fst (fun st => cs.set env st.2) (flagTl c (FR + slotsIn (lc :: la :: shape.locations)))
+      (bodyTl cs c body k (FR + slotsIn (lc :: la :: shape.locations))) lc la (!Exp.cntSlot c body) shape.frameBase shape.frameBytes
+      (shape.frameBytes + s.size) shape.locations shape.slotInfo shape.writable (selW cs.idxs 0 shape.writable) := by
   have hmc := Nat.le_max_left c.memNeed body.memNeed
   have hmb := Nat.le_max_right c.memNeed body.memNeed
   have hmk := Nat.le_max_left (17 + s.size + max c.memNeed body.memNeed) k.memNeed
   have hl := H.lay; have hR := H.restr
   have hb := H.size; have hbL := H.room
   have hlo := H.lo; have hab := H.above; simp only [Exp.memNeed] at hb hbL
-  have hV : ∀ i, (S.getD i default).ext ≠ none →
+  have hV : ∀ i, (shape.slotInfo.getD i default).ext ≠ none →
       c.VSafe (i + 2) .none = true ∧ body.VSafe (i + 2) (loopTl s cs) = true ∧
         (cs.idxs.contains i = true → body.HBx (i + 2) ((cs.after i).map (· + 2)) = true) :=
     fun i hi => by
       have := H.vs i hi
       simp only [Exp.VSafe, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at this
       exact ⟨this.1.1.1.2, this.1.1.2, fun h => this.1.2.resolve_left (by simpa using h)⟩
-  have hWc : ∀ i, (noW W).getD i false = true → W.getD i false = true := fun i h => by
+  have hWc : ∀ i, (noW shape.writable).getD i false = true → shape.writable.getD i false = true := fun i h => by
     simp only [noW, List.getD_eq_getElem?_getD, List.getElem?_map] at h
-    cases hw : W[i]? <;> simp [hw] at h
-  have hWb : ∀ i, (selW cs.idxs 0 W).getD i false = true → W.getD i false = true := fun i h => by
+    cases hw : shape.writable[i]? <;> simp [hw] at h
+  have hWb : ∀ i, (selW cs.idxs 0 shape.writable).getD i false = true → shape.writable.getD i false = true := fun i h => by
     rw [getD_selW] at h; simp only [Bool.and_eq_true] at h; exact h.1
-  have hlaOk : AccLoc s la n (FR + slotsIn ρ) := hla ▸ accLoc_ok (c := c) (body := body) (k := k) ρ n
-  have hlcOk : CntLoc lc (n + s.size) (FR + slotsIn (la :: ρ)) := hlc ▸ cntLoc_ok _ _ _
-  have hlay := fun {W' : List Bool} (hW' : ∀ i, W'.getD i false = true → W.getD i false = true) b₁ b₂ m
-    (hm : n + s.size + 16 ≤ m) => loop_lay (hl.wle hW') hlcOk hlaOk rfl b₁ b₂ hm
+  have hlaOk : AccLoc s la shape.frameBytes (FR + slotsIn shape.locations) := hla ▸ accLoc_ok (c := c) (body := body) (k := k) shape.locations shape.frameBytes
+  have hlcOk : CntLoc lc (shape.frameBytes + s.size) (FR + slotsIn (la :: shape.locations)) := hlc ▸ cntLoc_ok _ _ _
+  have hlay := fun {W' : List Bool} (hW' : ∀ i, W'.getD i false = true → shape.writable.getD i false = true) b₁ b₂ m
+    (hm : shape.frameBytes + s.size + 16 ≤ m) => loop_lay (hl.wle hW') hlcOk hlaOk rfl b₁ b₂ hm
   have hna : ∀ i, (Exp.loop N cs init c body k).noAddr i = true →
       c.noAddr (i + 2) = true ∧ body.noAddr (i + 2) = true := by
     intro i h
     simp only [Exp.noAddr, Bool.and_eq_true] at h
     exact h.1
-  have hla' : ∀ k', la.base? = some k' → k' = FR + slotsIn ρ :=
+  have hla' : ∀ k', la.base? = some k' → k' = FR + slotsIn shape.locations :=
     fun k' hk => by rcases hlaOk with e | ⟨_, e⟩ <;> rw [e] at hk <;> simp at hk; exact hk.symm
-  have hlc' : ∀ k', lc.base? = some k' → k' = FR + slotsIn (la :: ρ) :=
+  have hlc' : ∀ k', lc.base? = some k' → k' = FR + slotsIn (la :: shape.locations) :=
     fun k' hk => by rcases hlcOk with e | ⟨-, e⟩ <;> rw [e] at hk <;> simp at hk; exact hk.symm
-  have hok' : SlotsOk (lc :: la :: ρ) := ⟨hlc', hla', H.sl.ok⟩
+  have hok' : SlotsOk (lc :: la :: shape.locations) := ⟨hlc', hla', H.sl.ok⟩
   -- the loop variables are slot-resident only where the condition and the body do not address them
   have hcs : lc.isSlot = true → Exp.cntSlot c body = true := fun h => by
     subst hlc; unfold cntLoc at h; split at h
@@ -1247,7 +1263,7 @@ theorem loopG_of_loop {Γ ts : List Ty} {s u : Ty} {N : Nat} {cs : Carry Γ ts} 
   have hcs' := fun h => by have := hcs h; simp only [Exp.cntSlot, Bool.and_eq_true] at this; exact this
   have has' := fun h => by have := has h; simp only [Exp.accSlot, Bool.and_eq_true] at this; exact this
   -- the counter variable is read-only in the body when it is slot-resident
-  have hRb : body.Restr ((!Exp.cntSlot c body) :: true :: selW cs.idxs 0 W) := by
+  have hRb : body.Restr ((!Exp.cntSlot c body) :: true :: selW cs.idxs 0 shape.writable) := by
     cases e : Exp.cntSlot c body
     · exact hR.2.2.1
     · simp only [Exp.cntSlot, Bool.and_eq_true] at e
@@ -1255,25 +1271,28 @@ theorem loopG_of_loop {Γ ts : List Ty} {s u : Ty} {N : Nat} {cs : Carry Γ ts} 
         match j, hj with
         | j + 1, _ => simpa using hw) e.1.2 e.2 hR.2.2.1
   -- the tail modes of the condition and the body: into the slots after the loop variables', or memory
-  have hcT := flagTl_ok c (W := false :: false :: noW W) hok' fun i hi => (hV i hi).1
-  have hbT := bodyTl_ok cs c body k (W := (!Exp.cntSlot c body) :: true :: selW cs.idxs 0 W)
+  have hcT := flagTl_ok c (W := false :: false :: noW shape.writable) hok' fun i hi => (hV i hi).1
+  have hbT := bodyTl_ok cs c body k (W := (!Exp.cntSlot c body) :: true :: selW cs.idxs 0 shape.writable)
     H.lay.length.2 hok' hCb
     (loopTl_ok cs hR.1 _ _ _) fun i hi => (hV i hi).2.1
-  refine ⟨hl, rfl, by omega, H.lo, by omega, hN, H.sl.ok, hlaOk, hlcOk, fun h => by simp [hcs h], ?_, ?_,
-    fun i st f h w K clk hf hfe henv hs hw => flagTl_hb c _ ▸ ihc.appLoose (W := false :: false :: noW W)
-      (n := n + s.size + 17 + s.size) (d := n + s.size + 16) ⟨hcT.1, hcT.2.1, hR.2.1,
+  refine ⟨hl, rfl, by omega_loop, H.lo, by omega_loop, hN, H.sl.ok, hlaOk, hlcOk, fun h => by simp [hcs h], ?_, ?_,
+    fun i st f h w K clk hf hfe henv hs hw => flagTl_hb c _ ▸ ihc.app (shape := shape.loopBody lc la (shape.frameBytes + s.size)
+        (false :: false :: noW shape.writable) (shape.frameBytes + s.size + 17 + s.size))
+      (d := shape.frameBytes + s.size + 16) ⟨hcT.1, hcT.2.1, hR.2.1,
       H.lawful.1, H.frozen.1, HoleAv.push2 _ _ rfl rfl H.hole fun _ _ h => h.2.2.1,
-      hlay hWc false false _ (by omega), by have := hcT.2.2.2.1; omega,
-      (hlay hWc false false _ (Nat.le_refl _)).away (Nat.le_refl _), by omega, hf, henv, hs, hw,
-      by omega, VS.push2 _ _ rfl rfl hcT.2.2.2.2,
+      hlay hWc false false _ (by omega_loop), by have := hcT.2.2.2.1; omega_loop,
+      (hlay hWc false false _ (Nat.le_refl _)).away (Nat.le_refl _), by omega_loop, hf, henv, hs, hw,
+      by omega_loop, VS.push2 _ _ rfl rfl hcT.2.2.2.2,
       H.sl.loop hcT.2.2.1 (fun i h => (hna i h).1) hla' hlc' (fun h => (hcs' h).1.1)
         (fun h => (has' h).1.1.2) hfe, H.lo, H.above.loopS H.lo⟩ K clk,
-    fun i st f h w K clk hf hfe henv hs hw => ihb.appLoose
-      (W := (!Exp.cntSlot c body) :: true :: selW cs.idxs 0 W) (n := n + s.size + 17 + s.size)
-      (d := n + s.size + 17) ⟨hbT.1, hbT.2.1, hRb, H.lawful.2.1, H.frozen.2.1,
-      HoleAv.push2 _ _ rfl rfl H.hole fun _ _ h => h.2.2.2.1, hlay hWb _ true _ (by omega),
-      by have := hbT.2.2.2.1; omega, (hlay hWc false false _ (Nat.le_refl _)).away (by omega),
-      by omega, hf, henv, hs, hw, by omega, VS.push2 _ _ rfl rfl hbT.2.2.2.2,
+    fun i st f h w K clk hf hfe henv hs hw => ihb.app
+      (shape := shape.loopBody lc la (shape.frameBytes + s.size)
+        ((!Exp.cntSlot c body) :: true :: selW cs.idxs 0 shape.writable)
+        (shape.frameBytes + s.size + 17 + s.size))
+      (d := shape.frameBytes + s.size + 17) ⟨hbT.1, hbT.2.1, hRb, H.lawful.2.1, H.frozen.2.1,
+      HoleAv.push2 _ _ rfl rfl H.hole fun _ _ h => h.2.2.2.1, hlay hWb _ true _ (by omega_loop),
+      by have := hbT.2.2.2.1; omega_loop, (hlay hWc false false _ (Nat.le_refl _)).away (by omega_loop),
+      by omega_loop, hf, henv, hs, hw, by omega_loop, VS.push2 _ _ rfl rfl hbT.2.2.2.2,
       H.sl.loop hbT.2.2.1 (fun i h => (hna i h).2) hla' hlc' (fun h => (hcs' h).1.2)
         (fun h => (has' h).1.2) hfe, H.lo, H.above.loopS H.lo⟩ K clk,
     fun i st w f f' h h' henv hfe hsb hv hm hfk => ?_⟩
@@ -1285,7 +1304,7 @@ theorem loopG_of_loop {Γ ts : List Ty} {s u : Ty} {N : Nat} {cs : Carry Γ ts} 
       have hA : Exp.accSlot c body k = true := by
         simp only [Exp.bodyW, Bool.and_eq_true] at hw; exact hw.1.1.1.1
       rw [← hla]; simp only [accLoc, hA, ↓reduceIte]
-      refine Or.inr ⟨FR + slotsIn ρ, _, rfl, rfl, ?_⟩
+      refine Or.inr ⟨FR + slotsIn shape.locations, _, rfl, rfl, ?_⟩
       simp only [slotsIn_cons, Loc.nw]; omega
     · exact Or.inl rfl
   -- the body's value: the new accumulator, and the carried variables' handed-back values
@@ -1330,7 +1349,7 @@ theorem msound_loop {Γ ts : List Ty} {s u : Ty} (N : Nat) (cs : Carry Γ ts) (i
   simp only [lowerM]
   generalize hla : accLoc (Exp.accSlot c body k) shape.locations shape.frameBytes s.slotN = la
   generalize hlc : cntLoc (Exp.cntSlot c body) (la :: shape.locations) (shape.frameBytes + s.size) = lc
-  have G := loopG_of_loop (κ := κ) ihc ihb H.toLoose hN hd hCb hla hlc
+  have G := loopG_of_loop (κ := κ) ihc ihb H hN hd hCb hla hlc
   have hH := G.off_le
   -- the initial accumulator
   obtain ⟨f₂, H₁, hr₂, hf₂, hk₂, hm₂, hacc₁⟩ := acc_init (κ := κ) (ω := ω) (L := L) init G.laOk

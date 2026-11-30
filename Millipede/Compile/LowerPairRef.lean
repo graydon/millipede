@@ -351,21 +351,21 @@ theorem msound_borrowShr_pairG {Γ : List Ty} {T : Ty} {u v : Ty} (p : Place Γ 
     (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
     MSoundAt κ ω (.borrowShr p body k) := by
   refine msound_borrowShr_of p body k hW16
-    (fun {tm L W ρ S n d bp env f h w} H => ?_) ihb ihk
+    (fun {tm L shape d env f h w} H => ?_) ihb ihk
   have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above
   simp only [Exp.memNeed, hW16] at hb hbL
-  have hns : (ρ.getD p.root default).isSlot = false := H.sl.ns_of_addr (by simp [Exp.noAddr])
+  have hns : (shape.locations.getD p.root default).isSlot = false := H.sl.ns_of_addr (by simp [Exp.noAddr])
   obtain ⟨Ai, Aj, Hl, hP⟩ := hP H.lay H.envRel H.safe.1
     (p.nh_of .read fun i H' h' => (H.hole i H' h').1) H.lawful.1 hns
   obtain ⟨hri, hrj⟩ := hP.refsAway H.lay
   obtain ⟨f₁, hr₁, hb₁, ha₁, hB₁⟩ := hP.code κ ω L f H.bpOk H.sl.rel (by omega) (by omega) hab
   have hP0 : (pairSI T Ai Aj).Above L.lo := hP.above (hab.root H.lay p)
-  obtain ⟨H₁, hst, hH₁out, hp1, hp2⟩ := pairStore_runs (κ := κ) (ω := ω) (L := L) (d := n)
+  obtain ⟨H₁, hst, hH₁out, hp1, hp2⟩ := pairStore_runs (κ := κ) (ω := ω) (L := L) (d := shape.frameBytes)
     (hb₁.trans H.bpOk) ha₁ hB₁ (by omega) (by omega)
-  have hH₁o : ∀ x, x < bp + n → H₁ (UInt64.ofNat x) = h (UInt64.ofNat x) := fun x hx =>
+  have hH₁o : ∀ x, x < shape.frameBase + shape.frameBytes → H₁ (UInt64.ofNat x) = h (UInt64.ofNat x) := fun x hx =>
     hH₁out x (by omega) (by unfold InR; omega)
-  rw [p.bindLoc_none (hno ρ) n, hloc n]
-  refine ⟨_, H₁, pairSI T Ai Aj, ⟨borrowSet_ref (hno ρ) hr₁ hb₁ (by rw [hP.store n]; exact hst) hb₁, hH₁o,
+  rw [p.bindLoc_none (hno shape.locations) shape.frameBytes, hloc shape.frameBytes]
+  refine ⟨_, H₁, pairSI T Ai Aj, ⟨borrowSet_ref (hno shape.locations) hr₁ hb₁ (by rw [hP.store shape.frameBytes]; exact hst) hb₁, hH₁o,
     Lay.pushRef2 T false H.lay.noW (Nat.le_refl _) (Nat.le_refl _) hP.disj hP.bi hP.bj hri hrj
       (fun e => by cases e), rfl,
     ⟨fun _ => hP.varRel hH₁o, ⟨hp1, fun f' A2 e => ?_⟩, H.envRel.above H.lay hH₁o⟩,
@@ -386,25 +386,25 @@ theorem msound_borrowMut_pairG {Γ : List Ty} {T : Ty} {u v : Ty} (p : Place Γ 
     (ihb : MSoundAt κ ω body) (ihk : MSoundAt κ ω k) :
     MSoundAt κ ω (.borrowMut p body k) := by
   refine msound_borrowMut_of p body k hW16 hCb
-    (fun {tm L W ρ S n d bp env f h w} H => ?_) ihb ihk
+    (fun {tm L shape d env f h w} H => ?_) ihb ihk
   have hb := H.size; have hbL := H.room; have hlo := H.lo; have hab := H.above
   simp only [Exp.memNeed, hW16] at hb hbL
-  have hns : (ρ.getD p.root default).isSlot = false := H.sl.ns_of_addr (by simp [Exp.noAddr])
+  have hns : (shape.locations.getD p.root default).isSlot = false := H.sl.ns_of_addr (by simp [Exp.noAddr])
   obtain ⟨Ai, Aj, Hl, hP⟩ := hP H.lay H.envRel H.safe.1
     (p.nh_of .write fun i H' h' => (H.hole i H' h').1) H.lawful.1 hns
   obtain ⟨hri, hrj⟩ := hP.refsAway H.lay
   obtain ⟨f₁, hr₁, hb₁, ha₁, hB₁⟩ := hP.code κ ω L f H.bpOk H.sl.rel (by omega) (by omega) hab
   have hP0 : (pairSI T Ai Aj).Above L.lo := hP.above (hab.root H.lay p)
-  obtain ⟨H₁, hst, hH₁out, hp1, hp2⟩ := pairStore_runs (κ := κ) (ω := ω) (L := L) (d := n)
+  obtain ⟨H₁, hst, hH₁out, hp1, hp2⟩ := pairStore_runs (κ := κ) (ω := ω) (L := L) (d := shape.frameBytes)
     (hb₁.trans H.bpOk) ha₁ hB₁ (by omega) (by omega)
-  have hH₁o : ∀ x, x < bp + n → H₁ (UInt64.ofNat x) = h (UInt64.ofNat x) := fun x hx =>
+  have hH₁o : ∀ x, x < shape.frameBase + shape.frameBytes → H₁ (UInt64.ofNat x) = h (UInt64.ofNat x) := fun x hx =>
     hH₁out x (by omega) (by unfold InR; omega)
   -- the two elements are in the lender's hole, visible to no variable
   obtain ⟨hlh, hvis⟩ := H.lay.lend p Hl hP.holeIn hP.holeOK H.restr.1 _
     (fun x hx => hx.elim (fun h => hP.hi.In h) (fun h => hP.hj.In h)) hP.elemsIn
     (fun x hx => hx.elim (fun h => hri.not_refSlot h) (fun h => hrj.not_refSlot h))
-  rw [p.bindLoc_none (hno ρ) n, hloc n]
-  refine ⟨_, H₁, pairSI T Ai Aj, Hl, ⟨borrowSet_ref (hno ρ) hr₁ hb₁ (by rw [hP.store n]; exact hst) hb₁, hH₁o,
+  rw [p.bindLoc_none (hno shape.locations) shape.frameBytes, hloc shape.frameBytes]
+  refine ⟨_, H₁, pairSI T Ai Aj, Hl, ⟨borrowSet_ref (hno shape.locations) hr₁ hb₁ (by rw [hP.store shape.frameBytes]; exact hst) hb₁, hH₁o,
     Lay.pushRef2 T true hlh (Nat.le_refl _) (Nat.le_refl _) hP.disj hP.bi hP.bj hri hrj
       (fun _ => hvis), rfl,
     ⟨fun _ => hP.varRel hH₁o, ⟨hp1, fun f' A2 e => ?_⟩,

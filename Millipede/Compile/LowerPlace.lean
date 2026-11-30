@@ -1433,11 +1433,11 @@ theorem SlotHyp.ns_of_field {Γ : List Ty} {t u : Ty} {e : Exp [] Γ u} {tm : Tl
 /-- `read p` of a whole-word field of a slot-resident variable copies its slots to the destination
 slots or bytes. -/
 theorem msound_read_field {Γ : List Ty} {t : Ty} (p : Place Γ t) {K nw : Nat} {tm : Tl} {L : Span}
-    {W : List Bool} {ρ : List Loc} {S : List SI} {n d bp : Nat} {env : Env Γ} {k : List Kont}
-    {f : Frame} {h : Heap} {w : World} {c : Nat} (hsf : p.slotField ρ = some (K, nw))
-    (H : MHypLoose ω (.read p) tm L W ρ S n d bp env f h w) :
-    MSim κ ω L ⟨lowerM (.read p) tm ρ n d, k, f, h, w, c⟩ k (TQ tm bp d ρ S t)
-      (Prot bp n d (tm.dsz t) Γ S W) ((Exp.read p).exec ω .nil κ .nil tm.hb env w) (SProt ρ W) := by
+    {shape : FrameShape} {d : Nat} {env : Env Γ} {k : List Kont}
+    {f : Frame} {h : Heap} {w : World} {c : Nat} (hsf : p.slotField shape.locations = some (K, nw))
+    (H : MHyp ω (.read p) tm L shape d env f h w) :
+    MSim κ ω L ⟨lowerM (.read p) tm shape.locations shape.frameBytes d, k, f, h, w, c⟩ k (TQ tm shape.frameBase d shape.locations shape.slotInfo t)
+      (Prot shape.frameBase shape.frameBytes d (tm.dsz t) Γ shape.slotInfo shape.writable) ((Exp.read p).exec ω .nil κ .nil tm.hb env w) (SProt shape.locations shape.writable) := by
   obtain ⟨s, m, l, o, kk, nn, rfl, hρ, ho, h8, hts, rfl, rfl⟩ := Place.slotField_some hsf
   obtain ⟨hfit, -, hnn, -, -, hwf⟩ := field_words m l H.sl.rel hρ H.lawful.2 ho h8 hts
   have hmin : min t.slotN (nn - lensOff l / 8) = t.slotN := by omega
@@ -1465,7 +1465,7 @@ theorem msound_read_field {Γ : List Ty} {t : Ty} (p : Place Γ t) {K nw : Nat} 
       fun x hx => SProt.lt_word H.tmOk hx
   | none =>
     simp only
-    have hdn := H.dn0; have hnU := H.nU; have hnL := H.nL
+    have hdn := H.dn0; have hnU := H.noWrap; have hnL := H.inSpan
     obtain ⟨B, hBl, hBr, hr⟩ := stSlots_words (κ := κ) (ω := ω) (L := L) (o := d) hts H.bpOk hwf
       (by omega) (by omega)
     refine MSim.tick_done H.run hr rfl rfl rfl ?_ fun x hx => ?_
@@ -1478,7 +1478,7 @@ theorem msound_read {Γ : List Ty} {t : Ty} (p : Place Γ t) (hc : p.contig = tr
     MSoundAt κ ω (.read p) := by
   refine fun tm L shape d env k f h w c H => ?_
   cases hsf : p.slotField shape.locations with
-  | some Kn => exact msound_read_field p hsf H.toLoose
+  | some Kn => exact msound_read_field p hsf H
   | none =>
   have hns := H.sl.ns_of_field p (fun h => by
     simpa [Exp.noAddr] using h) hsf
@@ -1547,14 +1547,12 @@ theorem MHyp.assignK {Γ : List Ty} {t u : Ty} {p : Place Γ t} {a : Atom Γ t} 
 
 /-- `x := a; k` for a slot-resident `x` writes the atom's words straight into `x`'s slots. -/
 theorem msound_assign_slot {Γ : List Ty} {t u : Ty} (m : Mem t Γ) (a : Atom Γ t) (k : Exp [] Γ u)
-    (ih : MSoundAt κ ω k) {tm : Tl} {L : Span} {W : List Bool} {ρ : List Loc} {S : List SI}
-    {n d bp : Nat} {env : Env Γ} {kk : List Kont} {f : Frame} {h : Heap} {w : World} {c : Nat}
-    {x : Nat} (hx : (ρ.getD m.idx default).slot? = some x)
-    (H : MHypLoose ω (.assign (.var m) a k) tm L W ρ S n d bp env f h w) :
+    (ih : MSoundAt κ ω k) {tm : Tl} {L : Span} {shape : FrameShape} {d : Nat} {env : Env Γ} {kk : List Kont} {f : Frame} {h : Heap} {w : World} {c : Nat} {x : Nat} (hx : (shape.locations.getD m.idx default).slot? = some x)
+    (H : MHyp ω (.assign (.var m) a k) tm L shape d env f h w) :
     MSim κ ω L ⟨.seq (.tick (.mem (Place.var m).depth (width t)))
-        (.seq (atomSlots a ρ x (ρ.getD m.idx default).nw)
-        (lowerM k tm ρ n d)), kk, f, h, w, c⟩ kk (TQ tm bp d ρ S u) (Prot bp n d (tm.dsz u) Γ S W)
-      ((Exp.assign (.var m) a k).exec ω .nil κ .nil tm.hb env w) (SProt ρ W) := by
+        (.seq (atomSlots a shape.locations x (shape.locations.getD m.idx default).nw)
+        (lowerM k tm shape.locations shape.frameBytes d)), kk, f, h, w, c⟩ kk (TQ tm shape.frameBase d shape.locations shape.slotInfo u) (Prot shape.frameBase shape.frameBytes d (tm.dsz u) Γ shape.slotInfo shape.writable)
+      ((Exp.assign (.var m) a k).exec ω .nil κ .nil tm.hb env w) (SProt shape.locations shape.writable) := by
   have hs := H.safe
   simp only [Exp.safe] at hs
   obtain ⟨hts, hnw, -⟩ := H.sl.rel.get m hx
@@ -1564,21 +1562,21 @@ theorem msound_assign_slot {Γ : List Ty} {t u : Ty} (m : Mem t Γ) (a : Atom Γ
   obtain ⟨f', hr, hfb, hout, hv⟩ := atomSlots_reach (κ := κ) (ω := ω) (L := L) a x hts H.bpOk
     H.envRel H.sl.rel H.lay (a.noHole fun i H' h' => (H.hole i H' h').1)
     (H.vs.atom a fun i h => by simp only [Exp.VSafe, Bool.and_eq_true] at h; simpa using h.1.2)
-    H.nL H.nU H.above (rp_lt hFR) fun m' k' _ hk' => by
+    H.inSpan H.noWrap H.above (rp_lt hFR) fun m' k' _ hk' => by
       have := H.sl.ok.ov hx (by rw [hnw]; exact Ty.slotN_pos hts) hk'
       obtain ⟨_, hn', _⟩ := H.sl.rel.get m' hk'
       rw [hn'] at this; exact this
-  have hxs : (ρ.getD m.idx default).isSlot = true := Loc.isSlot_iff.2 ⟨x, hx⟩
-  have hfe : FEnvRel f' ((Place.var m).set env (a.denote env)) ρ S :=
+  have hxs : (shape.locations.getD m.idx default).isSlot = true := Loc.isSlot_iff.2 ⟨x, hx⟩
+  have hfe : FEnvRel f' ((Place.var m).set env (a.denote env)) shape.locations shape.slotInfo :=
     H.sl.rel.set_slots m _ H.sl.ok hx hv fun y hy hn => hout y hy (by
       have := Loc.holds_false (Loc.base?_of_slot? hx) hn; rw [hnw] at this; exact this)
-  have hW : W.getD m.idx false = true := H.restr.1
-  have hK := ih.appLoose (H.cont H.toShape.assignK
+  have hW : shape.writable.getD m.idx false = true := H.restr.1
+  have hK := ih.app (H.cont H.assignK
     (hfb.trans H.bpOk) (H.envRel.set_slot m _ hts hxs) hfe hs.2) kk
     (c + (Tick.mem (Place.var m).depth (width t)).cost κ)
   have := MSim.tick H.run (MSim.reach H.run hr hfb (fun _ _ => rfl) (fun y hy hp => by
       refine hout y hy ?_
-      cases hm : (ρ.getD m.idx default).holds y with
+      cases hm : (shape.locations.getD m.idx default).holds y with
       | true => exact (H.sl.ok.sprot_ne hp hm hW (Loc.isAref_of_slot? hx)).elim
       | false => have := Loc.holds_false (Loc.base?_of_slot? hx) hm; rw [hnw] at this; exact this) hK)
   exact this.of_eq (by simp [Exp.exec, Place.set]) (by simp [Exp.exec, Place.set])
@@ -1587,14 +1585,12 @@ theorem msound_assign_slot {Γ : List Ty} {t u : Ty} (m : Mem t Γ) (a : Atom Γ
 /-- `x.f := a; k` for a whole-word field of a slot-resident `x` writes the atom's words straight
 into the field's slots. -/
 theorem msound_assign_field {Γ : List Ty} {t u : Ty} (p : Place Γ t) (a : Atom Γ t) (k : Exp [] Γ u)
-    (ih : MSoundAt κ ω k) {tm : Tl} {L : Span} {W : List Bool} {ρ : List Loc} {S : List SI}
-    {n d bp : Nat} {env : Env Γ} {kk : List Kont} {f : Frame} {h : Heap} {w : World} {c : Nat}
-    {K nw : Nat} (hsf : p.slotField ρ = some (K, nw))
-    (H : MHypLoose ω (.assign p a k) tm L W ρ S n d bp env f h w) :
+    (ih : MSoundAt κ ω k) {tm : Tl} {L : Span} {shape : FrameShape} {d : Nat} {env : Env Γ} {kk : List Kont} {f : Frame} {h : Heap} {w : World} {c : Nat} {K nw : Nat} (hsf : p.slotField shape.locations = some (K, nw))
+    (H : MHyp ω (.assign p a k) tm L shape d env f h w) :
     MSim κ ω L ⟨.seq (.tick (.mem p.depth (width t)))
-        (.seq (atomSlotsS a ρ K (min t.slotN nw)) (lowerM k tm ρ n d)), kk, f, h, w, c⟩ kk
-      (TQ tm bp d ρ S u) (Prot bp n d (tm.dsz u) Γ S W)
-      ((Exp.assign p a k).exec ω .nil κ .nil tm.hb env w) (SProt ρ W) := by
+        (.seq (atomSlotsS a shape.locations K (min t.slotN nw)) (lowerM k tm shape.locations shape.frameBytes d)), kk, f, h, w, c⟩ kk
+      (TQ tm shape.frameBase d shape.locations shape.slotInfo u) (Prot shape.frameBase shape.frameBytes d (tm.dsz u) Γ shape.slotInfo shape.writable)
+      ((Exp.assign p a k).exec ω .nil κ .nil tm.hb env w) (SProt shape.locations shape.writable) := by
   obtain ⟨s, m, l, o, k0, nn, rfl, hρ, ho, h8, hts, rfl, rfl⟩ := Place.slotField_some hsf
   have hs := H.safe
   simp only [Exp.safe] at hs
@@ -1608,7 +1604,7 @@ theorem msound_assign_field {Γ : List Ty} {t u : Ty} (p : Place Γ t) (a : Atom
     (k0 + lensOff l / 8) hts H.bpOk H.envRel H.sl.rel H.lay
     (a.noHole fun i H' h' => (H.hole i H' h').1)
     (H.vs.atom a fun i h => by simp only [Exp.VSafe, Bool.and_eq_true] at h; simpa using h.1.2)
-    H.nL H.nU H.above (by omega)
+    H.inSpan H.noWrap H.above (by omega)
   -- the structure's new value in its slots
   obtain ⟨B, hB, hwB⟩ := hws
   obtain ⟨PB, hPB, hwP⟩ := hv
@@ -1621,19 +1617,19 @@ theorem msound_assign_field {Γ : List Ty} {t u : Ty} (p : Place Γ t) (a : Atom
       ← wordsBytes_eq hPl hwP, ← wordsBytes_update (n := nn) hfit fun y h1 h2 hy =>
         hout y (by omega) hy]
     exact wordsAt_wordsBytes _ _ _
-  have hk : (ρ.getD m.idx default).slot? = some k0 := by rw [hρ]; rfl
-  have hxs : (ρ.getD m.idx default).isSlot = true := Loc.isSlot_iff.2 ⟨k0, hk⟩
+  have hk : (shape.locations.getD m.idx default).slot? = some k0 := by rw [hρ]; rfl
+  have hxs : (shape.locations.getD m.idx default).isSlot = true := Loc.isSlot_iff.2 ⟨k0, hk⟩
   have hFR := hran.1
-  have hfe : FEnvRel f' ((Place.field (.var m) l).set env (a.denote env)) ρ S :=
+  have hfe : FEnvRel f' ((Place.field (.var m) l).set env (a.denote env)) shape.locations shape.slotInfo :=
     H.sl.rel.set_slots m _ H.sl.ok hk hws' fun y hy hn => hout y hy (by
       have := Loc.holds_false (Loc.base?_of_slot? hk) hn; rw [hρ, Loc.nw_slot] at this; omega)
-  have hW : W.getD m.idx false = true := H.restr.1
-  have hK := ih.appLoose (H.cont H.toShape.assignK
+  have hW : shape.writable.getD m.idx false = true := H.restr.1
+  have hK := ih.app (H.cont H.assignK
     (hfb.trans H.bpOk) (H.envRel.set_slot m _ hss hxs) hfe hs.2) kk
     (c + (Tick.mem (Place.field (.var m) l).depth (width t)).cost κ)
   have := MSim.tick H.run (MSim.reach H.run hr hfb (fun _ _ => rfl) (fun y hy hp => by
       refine hout y hy ?_
-      cases hm : (ρ.getD m.idx default).holds y with
+      cases hm : (shape.locations.getD m.idx default).holds y with
       | true => exact (H.sl.ok.sprot_ne hp hm hW (Loc.isAref_of_slot? hk)).elim
       | false =>
         have := Loc.holds_false (Loc.base?_of_slot? hk) hm; rw [hρ, Loc.nw_slot] at this; omega) hK)
@@ -1707,12 +1703,12 @@ theorem msound_assign {Γ : List Ty} {t u : Ty} (p : Place Γ t) (a : Atom Γ t)
   | some x =>
     obtain ⟨m, rfl, hx⟩ := Place.slotOf_some hso
     simp only [lowerM, hso]
-    exact msound_assign_slot m a k ih hx H.toLoose
+    exact msound_assign_slot m a k ih hx H
   | none =>
   cases hsf : p.slotField shape.locations with
   | some Kn =>
     simp only [lowerM, hso, hsf]
-    exact msound_assign_field p a k ih hsf H.toLoose
+    exact msound_assign_field p a k ih hsf H
   | none =>
   simp only [lowerM, hso, hsf]
   have hb := H.size; have hbL := H.room

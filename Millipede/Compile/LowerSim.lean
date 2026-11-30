@@ -244,71 +244,6 @@ structure MHyp (oracle : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (tm :
   /-- every variable's storage starts at or above the span's start -/
   above : Above span.lo shape.slotInfo
 
-/-- The fields of `MHyp`, with the frame's five values passed one by one. This is proof-only
-evidence, and a temporary second statement: the files whose proofs still name the frame's values
-one by one build their hypotheses with it, and `MHypLoose.toShape` and `MHyp.toLoose` convert. A
-field of `MHyp` at a frame written in place, as in `⟨ρ, S, W, bp, n⟩`, reads `bp` through the
-record, and `omega` takes such a projection for a new number, so those proofs keep this form until
-they take the frame as one variable. -/
-structure MHypLoose (ω : Oracle) {Γ : List Ty} {t : Ty} (e : Exp [] Γ t) (tm : Tl) (L : Span)
-    (W : List Bool) (ρ : List Loc) (S : List SI) (n d bp : Nat) (env : Env Γ) (f : Frame)
-    (h : Heap) (w : World) : Prop where
-  /-- as `MHyp.conf` -/
-  conf : e.Conf tm = true
-  /-- as `MHyp.tmOk` -/
-  tmOk : tm.Ok W ρ
-  /-- as `MHyp.restr` -/
-  restr : e.Restr W
-  /-- as `MHyp.lawful` -/
-  lawful : e.Lawful
-  /-- as `MHyp.frozen` -/
-  frozen : e.Frozen
-  /-- as `MHyp.hole` -/
-  hole : HoleAv e S
-  /-- as `MHyp.lay` -/
-  lay : Lay bp n Γ ρ S W
-  /-- as `MHyp.dn` -/
-  dn : d + tm.dsz t ≤ n
-  /-- as `MHyp.away` -/
-  away : Away bp d (tm.dsz t) Γ ρ S
-  /-- as `MHyp.size` -/
-  size : bp + n + e.memNeed ≤ UInt64.size
-  /-- as `MHyp.bpOk` -/
-  bpOk : f BP = UInt64.ofNat bp
-  /-- as `MHyp.envRel` -/
-  envRel : MEnvRel h bp env ρ S
-  /-- as `MHyp.safe` -/
-  safe : e.safe ω .nil env w
-  /-- as `MHyp.run` -/
-  run : w.halted = false
-  /-- as `MHyp.room` -/
-  room : bp + n + e.memNeed ≤ L.hi
-  /-- as `MHyp.vs` -/
-  vs : VS S (e.VSafe · tm)
-  /-- as `MHyp.sl` -/
-  sl : SlotHyp e tm ρ S env f
-  /-- as `MHyp.lo` -/
-  lo : L.lo ≤ bp
-  /-- as `MHyp.above` -/
-  above : Above L.lo S
-
-/-- The hypotheses with the frame's values passed one by one hold for the frame built from them. -/
-theorem MHypLoose.toShape {ω : Oracle} {Γ : List Ty} {t : Ty} {e : Exp [] Γ t} {tm : Tl} {L : Span}
-    {W : List Bool} {ρ : List Loc} {S : List SI} {n d bp : Nat} {env : Env Γ} {f : Frame}
-    {h : Heap} {w : World} (H : MHypLoose ω e tm L W ρ S n d bp env f h w) :
-    MHyp ω e tm L ⟨ρ, S, W, bp, n⟩ d env f h w :=
-  ⟨H.conf, H.tmOk, H.restr, H.lawful, H.frozen, H.hole, H.lay, H.dn, H.away, H.size, H.bpOk,
-    H.envRel, H.safe, H.run, H.room, H.vs, H.sl, H.lo, H.above⟩
-
-/-- The hypotheses at a frame hold with the frame's values passed one by one. -/
-theorem MHyp.toLoose {oracle : Oracle} {Γ : List Ty} {t : Ty} {e : Exp [] Γ t} {tm : Tl}
-    {span : Span} {shape : FrameShape} {dest : Nat} {env : Env Γ} {frame : Frame} {heap : Heap}
-    {world : World} (H : MHyp oracle e tm span shape dest env frame heap world) :
-    MHypLoose oracle e tm span shape.writable shape.locations shape.slotInfo shape.frameBytes dest
-      shape.frameBase env frame heap world :=
-  ⟨H.conf, H.tmOk, H.restr, H.lawful, H.frozen, H.hole, H.lay, H.dn, H.away, H.size, H.bpOk,
-    H.envRel, H.safe, H.run, H.room, H.vs, H.sl, H.lo, H.above⟩
-
 /-- The refinement property of a term under the memory lowering: in every tail mode it conforms
 to, from any state whose frame and memory satisfy the hypotheses `MHyp` at a frame `shape`, the
 lowered code simulates `exec`, with every slice view used only through its elements. -/
@@ -364,16 +299,6 @@ theorem MSoundAt.app {κ : CostModel} {ω : Oracle} {Γ : List Ty} {t : Ty} {e :
       (e.exec ω .nil κ .nil tm.hb env w) (SProt shape.locations shape.writable) :=
   ih _ _ _ _ _ k _ _ _ c H
 
-/-- A term's refinement property, used on hypotheses whose frame values are passed one by one.
-This is a temporary bridge for the proofs that still name the frame's values one by one. -/
-theorem MSoundAt.appLoose {κ : CostModel} {ω : Oracle} {Γ : List Ty} {t : Ty} {e : Exp [] Γ t}
-    (ih : MSoundAt κ ω e) {tm : Tl} {L : Span} {W : List Bool} {ρ : List Loc} {S : List SI}
-    {n d bp : Nat} {env : Env Γ} {f : Frame} {h : Heap} {w : World}
-    (H : MHypLoose ω e tm L W ρ S n d bp env f h w) (k : List Kont) (c : Nat) :
-    MSim κ ω L ⟨lowerM e tm ρ n d, k, f, h, w, c⟩ k (TQ tm bp d ρ S t)
-      (Prot bp n d (tm.dsz t) Γ S W) (e.exec ω .nil κ .nil tm.hb env w) (SProt ρ W) :=
-  ih _ _ ⟨ρ, S, W, bp, n⟩ _ _ k _ _ _ c H.toShape
-
 section
 variable {oracle : Oracle} {Γ : List Ty} {t : Ty} {e : Exp [] Γ t} {tm : Tl} {span : Span}
   {shape : FrameShape} {dest : Nat} {env : Env Γ} {frame : Frame} {heap : Heap} {world : World}
@@ -406,24 +331,6 @@ theorem MHyp.layout (H : MHyp oracle e tm span shape dest env frame heap world) 
 
 end
 
-section
-variable {ω : Oracle} {Γ : List Ty} {t : Ty} {e : Exp [] Γ t} {tm : Tl} {L : Span} {W : List Bool}
-  {ρ : List Loc} {S : List SI} {n d bp : Nat} {env : Env Γ} {f : Frame} {h : Heap} {w : World}
-
-theorem MHypLoose.nU (H : MHypLoose ω e tm L W ρ S n d bp env f h w) : bp + n ≤ UInt64.size := by
-  have := H.size; omega
-
-theorem MHypLoose.nL (H : MHypLoose ω e tm L W ρ S n d bp env f h w) :
-    L.lo ≤ bp ∧ bp + n ≤ L.hi := by
-  have := H.room; have := H.lo; omega
-
-theorem MHypLoose.dn0 (H : MHypLoose ω e .none L W ρ S n d bp env f h w) : d + t.size ≤ n := H.dn
-
-theorem MHypLoose.away0 (H : MHypLoose ω e .none L W ρ S n d bp env f h w) :
-    Away bp d t.size Γ ρ S :=
-  H.away
-
-end
 
 /-- One chunk: the word of the first eight bytes, or fewer. -/
 theorem wordsAt_one {f : Frame} {k : Nat} {B : List UInt8} (hB : B.length ≤ 8) :

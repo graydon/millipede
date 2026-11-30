@@ -2105,6 +2105,23 @@ theorem _root_.Millipede.RArgs.slotW_isSlot {Γ : List Ty} {wp : Nat → Bool} :
       simp only [hj, ite_true, hc, refLocC, Bool.false_eq_true, ite_false, Loc.toW_ref] at h
       cases h
 
+/-- The frame of a callee that is passed the arguments `args` of a reference call from the caller's
+frame `shape`: the callee's region starts at the caller's watermark, the parameters that fit a word
+live in frame slots, and the others lie on top of the storage of the caller's variables they refer
+to. -/
+def FrameShape.refCallee (shape : FrameShape) {Γ ps os : List Ty} (args : RArgs Γ ps os)
+    (wordParam : Nat → Bool) (conv : List Bool) (env : Env Γ) (frameBytes : Nat) : FrameShape :=
+  { locations := slotW wordParam (args.locs conv 0) 0
+    slotInfo := args.semS (shape.frameBase + shape.frameBytes) shape.slotInfo env conv 0
+    writable := args.modeW
+    frameBase := shape.frameBase + shape.frameBytes
+    frameBytes := frameBytes }
+
+/-- `omega` on goals about a reference call's callee frame, whose fields it reads through
+`FrameShape.refCallee`. -/
+local macro "omega_callee" : tactic =>
+  `(tactic| first | omega | (simp only [FrameShape.refCallee] at *; omega))
+
 /-- The case of a reference call. The owned arguments are passed by copy or as words and the
 references as one or two addresses or as words, by the callee's convention. The callee runs in its region at the watermark,
 updating the `&mut` argument places and handing them back in place, and the continuation then runs
@@ -2172,12 +2189,13 @@ theorem msound_callRef {Γ ps os : List Ty} {r u : Ty} (name : String) (req : En
     simp only [f₂]; exact Frame.set_ne _ _ (by simp only [REXT, RX]; omega)
   have hfe := FEnvRel.rparams (shape.frameBase + shape.frameBytes) (args.wp body) f₂ (Frame.ofList ((callOps (args.wp body) ps).map
     (Operand.eval f₂))) args (callConv body args) 0 0 hwo hws₂ fun i _ => callOps_frame _ _ _ i
-  have hcallee := ihb.appLoose (L := L) (n := P + r.size) (d := P) (env := args.denote env) (h := h₁)
+  have hcallee := ihb.app (L := L) (shape := shape.refCallee args (args.wp body) (callConv body args) env (P + r.size)) (d := P)
+    (env := args.denote env) (h := h₁)
     ⟨hCb, callTl_ok r args _, H.restr.2.1, H.lawful.2.1, H.frozen.2.1,
-      HoleAv.none_of (semS_hole args (callConv body args) 0), hlay0.mono (by omega), by simp [Tl.dsz],
-      by simp only [Tl.dsz]; exact hlay0.away (Nat.le_refl _), by omega,
-      (by rw [callOps_BP, hRX]), hrel,
-      H.safe.2.2.1 _ _ H.safe.2.1, H.run, by omega, fun i hi => by
+      HoleAv.none_of (semS_hole args (callConv body args) 0), hlay0.mono (by omega_callee), by simp [Tl.dsz, FrameShape.refCallee],
+      by simp only [Tl.dsz]; exact hlay0.away (Nat.le_refl _), by omega_callee,
+      (by rw [callOps_BP, hRX]; try rfl), hrel,
+      H.safe.2.2.1 _ _ H.safe.2.1, H.run, by omega_callee, fun i hi => by
         rcases semS_ext args (callConv body args) 0 i hcv hi with ⟨m, hm⟩ | hp | ⟨x, hxe, hv⟩
         · exact (hvw' _ _ hm).1
         · simpa using RArgs.conv_getD _ args 0 i hp
@@ -2195,7 +2213,7 @@ theorem msound_callRef {Γ ps os : List Ty} {r u : Ty} (name : String) (req : En
             · exact h'.1.2
             · exact absurd ho (by rw [owns_getD_of h'.1.2]; decide),
           by simp [Tl.vars]⟩⟩,
-      by omega, RArgs.semS_above (fun p => hab.root H.lay p) (by omega) args _ _⟩
+      by omega_callee, RArgs.semS_above (fun p => hab.root H.lay p) (by omega_callee) args _ _⟩
     (.ret [] 0 f₂ :: .seq (lowerM k tm.up (.own (shape.frameBytes + P) :: shape.locations) (shape.frameBytes + P + r.size) d) :: kk)
     (c + (Tick.callR args.depth args.refs args.ownWords).cost κ)
   -- the write-back conditions of the slice arguments
@@ -2229,9 +2247,9 @@ theorem msound_callRef {Γ ps os : List Ty} {r u : Ty} (name : String) (req : En
     (fun a ha => by
       refine ⟨?_, ha⟩
       obtain ⟨h1, h2, h3⟩ := ha
-      refine ⟨by omega, fun e => by simp only [Tl.dsz, InR] at e; omega, fun e => ?_⟩
+      refine ⟨by omega_callee, fun e => by simp only [Tl.dsz, InR] at e; omega_callee, fun e => ?_⟩
       rcases args.inW_semS (callConv body args) 0 hcv e with e | e
-      · omega
+      · omega_callee
       · exact h3 (args.inMut_inW H.envRel H.lay hg.mutGood hxo H.restr.1 e))
     (fun _ => rfl) (fun _ _ _ _ => rfl)
     (fun _ m₁ hv hm hh => by
@@ -2244,19 +2262,19 @@ theorem msound_callRef {Γ ps os : List Ty} {r u : Ty} (name : String) (req : En
           have := RArgs.mutIdx_owns args 0 c.1 (List.of_mem_zip hc).1
           simp only [Nat.sub_zero] at this
           cases e : ((rlocs body args).getD c.1 default).slot?
-          · rfl
+          · exact e
           · have ho := args.slotW_isSlot _ 0 0 hwo c.1 (by unfold Loc.isSlot; rw [e]; rfl)
             rw [this.2] at ho; cases ho)).1 (hsc c hc)
-      have hwb := writeBack_rel H.lay (by omega) m₁ args env h₁ rb.val.2 _ [] henv₁ hg.mutGood hxo
-        H.frozen.1 H.restr.1 hmo hbk' hvb hv2 hcomp (fun a ha hn => hm a ⟨by omega,
-          by simp only [Tl.dsz, InR]; omega,
+      have hwb := writeBack_rel H.lay (by omega_callee) m₁ args env h₁ rb.val.2 _ [] henv₁ hg.mutGood hxo
+        H.frozen.1 H.restr.1 hmo hbk' hvb hv2 hcomp (fun a ha hn => hm a ⟨by omega_callee,
+          by simp only [Tl.dsz, InR]; omega_callee,
           fun e => by
             rcases args.inW_semS (callConv body args) 0 hcv e with e | e
-            · omega
+            · omega_callee
             · exact hn e⟩)
       have hsk := H.safe.2.2.2
       rw [← Exp.exec_val ω κ, ← Exp.exec_world ω κ, hBV] at hsk
-      exact .unpush (by omega) (ihk.app (H.push H.callRefK _ (offset := shape.frameBytes + P) (by omega) (by omega) (by omega)
+      exact .unpush (by omega_callee) (ihk.app (H.push H.callRefK _ (offset := shape.frameBytes + P) (by omega_callee) (by omega_callee) (by omega_callee)
         hf₂ hwb
         ((H.sl.rel.keep (Runs.seq hr₁ hrun₂).keep).env_congr fun m hm =>
           RArgs.writeBack_get_ne m args env _ (by
@@ -2264,11 +2282,11 @@ theorem msound_callRef {Γ ps os : List Ty} {r u : Ty} (name : String) (req : En
         (by rw [← Nat.add_assoc]; exact hv1) hsk hh) kk _))
   refine (MSim.tick (Q := TQ tm shape.frameBase d shape.locations shape.slotInfo u) (prot := Prot shape.frameBase shape.frameBytes d (tm.dsz u) Γ shape.slotInfo shape.writable) H.run
     (MSim.runs H.run hr₁ hb₁
-    (fun x hx => hout₁ x (by unfold Prot at hx; omega) (by unfold Prot at hx; unfold InR; omega))
+    (fun x hx => hout₁ x (by unfold Prot at hx; omega_callee) (by unfold Prot at hx; unfold InR; omega_callee))
     (MSim.runs H.run hrun₂ (by rw [hf₂, hb₁, H.bpOk]) (fun _ _ => rfl) hstep))).of_eq ?_ ?_ ?_
   · simp [Exp.exec, hBV, Tl.hb_up]
   · simp [Exp.exec, hBV, Tl.hb_up]
-  · simp only [Exp.exec, Tick.cost, RArgs.cost, hBV, Tl.hb_up]; omega
+  · simp only [Exp.exec, Tick.cost, RArgs.cost, hBV, Tl.hb_up]; omega_callee
 
 end
 
