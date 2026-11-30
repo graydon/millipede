@@ -2,6 +2,7 @@ module
 
 public import Millipede.Top.Compile
 public import Millipede.Target.SelRun
+public import Millipede.Target.X64.AbiFoot
 
 @[expose] public section
 
@@ -27,7 +28,8 @@ a module states what the rest of the image must hold, such as the code of the fu
 
 The compiler passes the region base as a hidden argument word after the parameters, so the
 signature of a compiled function says so with `Base.arg`, and the contract then reads the base
-from that argument register. C calls such a function through an entry stub, which supplies the
+from that argument word. A signature also says which argument words the callee reads, and a
+caller need only put those in their registers. C calls such a function through an entry stub, which supplies the
 base and whose contract takes no base from its caller.
 -/
 
@@ -78,6 +80,10 @@ structure Sig where
   region base, such as the module's statics or the region from the base: Linux maps an
   executable's data below the stack of every thread -/
   low : UInt64 → List (UInt64 × Nat) := fun _ => []
+  /-- whether the callee reads argument word `i`: a caller need not pass a word the callee does not
+  read, as a compiled caller moves into the argument registers only the words live at the callee's
+  entry -/
+  reads : Nat → Bool := fun _ => true
 
 /-- A signature fits the registers: at most six argument words and at most two result words. -/
 def Sig.Fits (sg : Sig) : Prop := sg.args ≤ 6 ∧ sg.rets ≤ 2
@@ -96,11 +102,12 @@ def Outcome.keep (o : Outcome) (b : UInt64) (M : Nat) (h : UInt64 → UInt8) : O
 argument words, the bytes of memory and the world at entry, its outcome. -/
 abbrev Meaning := Oracle → UInt64 → List UInt64 → (UInt64 → UInt8) → World → Outcome
 
-/-- The region base of a call entered in registers `r`. -/
-def Sig.baseOf (sg : Sig) (r : Regs) : UInt64 :=
+/-- The region base of a call entered in registers `r` with argument words `args`. A base in an
+argument word is that word, which its register holds when the callee reads it. -/
+def Sig.baseOf (sg : Sig) (r : Regs) (args : List UInt64) : UInt64 :=
   match sg.base with
   | .r15 => r.gpr .r15
-  | .arg i => r.gpr (argReg i)
+  | .arg i => args.getD i 0
 
 /-- The bytes the callee owns: its scratch memory and the data it may write. Their contents at
 return are the meaning's. -/
@@ -118,7 +125,8 @@ structure Pre (sg : Sig) (m : UInt64) (args : List UInt64) (s : MState Regs) : P
   pc : s.regs.rip = m
   align : (s.regs.gpr .rsp).toNat % 16 = 8
   len : args.length = sg.args
-  argv : ∀ i (h : i < args.length), s.regs.gpr (argReg i) = args[i]
+  /-- the register of each argument word that the callee reads holds the word -/
+  argv : ∀ i (h : i < args.length), sg.reads i = true → s.regs.gpr (argReg i) = args[i]
   /-- the return address is readable at `[rsp]` -/
   ret : ∃ ra, s.mem.readWord (s.regs.gpr .rsp) 8 = some ra
   /-- the return address is writable, as it is in the stack that the caller's `call` pushed it
@@ -128,14 +136,14 @@ structure Pre (sg : Sig) (m : UInt64) (args : List UInt64) (s : MState Regs) : P
   process's user addresses -/
   top : sg.stack ≤ (s.regs.gpr .rsp).toNat ∧ (s.regs.gpr .rsp).toNat + 8 ≤ 2 ^ 47
   /-- the ranges `sg.low` of the region base lie below the stack bytes -/
-  low : ∀ r ∈ sg.low (sg.baseOf s.regs), r.1.toNat + r.2 + sg.stack ≤ (s.regs.gpr .rsp).toNat
+  low : ∀ r ∈ sg.low (sg.baseOf s.regs args), r.1.toNat + r.2 + sg.stack ≤ (s.regs.gpr .rsp).toNat
   /-- the owned and the stack bytes are readable and writable -/
-  rw : ∀ a, sg.Owned (sg.baseOf s.regs) args a ∨ sg.Scratch (s.regs.gpr .rsp) a →
+  rw : ∀ a, sg.Owned (sg.baseOf s.regs args) args a ∨ sg.Scratch (s.regs.gpr .rsp) a →
     s.mem.readable a = true ∧ s.mem.writable a = true
   /-- the stack bytes are not owned -/
-  apart : ∀ a, sg.Scratch (s.regs.gpr .rsp) a → ¬ sg.Owned (sg.baseOf s.regs) args a
+  apart : ∀ a, sg.Scratch (s.regs.gpr .rsp) a → ¬ sg.Owned (sg.baseOf s.regs args) args a
   /-- the return address is neither owned nor stack -/
-  retApart : ∀ i, i < 8 → ¬ sg.Owned (sg.baseOf s.regs) args (s.regs.gpr .rsp + UInt64.ofNat i) ∧
+  retApart : ∀ i, i < 8 → ¬ sg.Owned (sg.baseOf s.regs args) args (s.regs.gpr .rsp + UInt64.ofNat i) ∧
     ¬ sg.Scratch (s.regs.gpr .rsp) (s.regs.gpr .rsp + UInt64.ofNat i)
   running : s.world.halted = false
 
@@ -148,8 +156,8 @@ structure Post (sg : Sig) (args : List UInt64) (s s' : MState Regs) (o : Outcome
   len : o.rets.length = sg.rets
   rets : ∀ i (h : i < o.rets.length), s'.regs.gpr (resReg i) = o.rets[i]
   frame : Memory.Frame s.mem s'.mem
-  owned : ∀ a, sg.Owned (sg.baseOf s.regs) args a → s'.mem.bytes a = o.bytes a
-  other : ∀ a, ¬ sg.Owned (sg.baseOf s.regs) args a → ¬ sg.Scratch (s.regs.gpr .rsp) a →
+  owned : ∀ a, sg.Owned (sg.baseOf s.regs args) args a → s'.mem.bytes a = o.bytes a
+  other : ∀ a, ¬ sg.Owned (sg.baseOf s.regs args) args a → ¬ sg.Scratch (s.regs.gpr .rsp) a →
     s'.mem.bytes a = s.mem.bytes a
   world : s'.world = o.world
 
@@ -164,9 +172,9 @@ state within the instructions that `sg.cost` gives for that entry.
 That state is the return with the meaning's outcome or, when the meaning's world has halted, a halted state with that world. -/
 def Spec (Ctx : Memory → Prop) (sg : Sig) (m : UInt64) (F : Meaning) : Prop :=
   ∀ (ω : Oracle) (args : List UInt64) (s : MState Regs), Ctx s.mem → Pre sg m args s →
-    let o := F ω (sg.baseOf s.regs) args s.mem.bytes s.world
+    let o := F ω (sg.baseOf s.regs args) args s.mem.bytes s.world
     ∃ n s' c, msem.run ω (s, 0) n = some (s', c) ∧
-      c ≤ sg.cost ω (sg.baseOf s.regs) args s.mem.bytes s.world ∧
+      c ≤ sg.cost ω (sg.baseOf s.regs args) args s.mem.bytes s.world ∧
       (∀ i, i ≤ n → ∃ t, msem.run ω (s, 0) i = some t ∧
         (s.regs.gpr .rsp + 8 - t.1.regs.gpr .rsp).toNat ≤ sg.stack) ∧
       (if o.world.halted then s'.world = o.world else Post sg args s s' o)
@@ -181,7 +189,7 @@ relates to the entry, the machine runs as `Spec` asks, with the outcome and with
 `cg` as the bound. -/
 def Meets (Ctx : Memory → Prop) (sg : Sig) (m : UInt64) (R : Answers) (cg : Nat) : Prop :=
   ∀ (ω : Oracle) (args : List UInt64) (s : MState Regs) (o : Outcome) (clk : Nat), Ctx s.mem →
-    Pre sg m args s → R ω (sg.baseOf s.regs) args s.mem.bytes s.world o clk →
+    Pre sg m args s → R ω (sg.baseOf s.regs args) args s.mem.bytes s.world o clk →
     ∃ n s' c, msem.run ω (s, 0) n = some (s', c) ∧ c ≤ clk + cg ∧
       (∀ i, i ≤ n → ∃ t, msem.run ω (s, 0) i = some t ∧
         (s.regs.gpr .rsp + 8 - t.1.regs.gpr .rsp).toNat ≤ sg.stack) ∧
@@ -212,7 +220,7 @@ noncomputable def Answers.cost (R : Answers) (cg : Nat) : Cost :=
 /-- `R` answers every entry of a call of signature `sg` at `m` in a `Ctx` memory. -/
 def Answers.Total (R : Answers) (Ctx : Memory → Prop) (sg : Sig) (m : UInt64) : Prop :=
   ∀ ω args (s : MState Regs), Ctx s.mem → Pre sg m args s →
-    ∃ o clk, R ω (sg.baseOf s.regs) args s.mem.bytes s.world o clk
+    ∃ o clk, R ω (sg.baseOf s.regs args) args s.mem.bytes s.world o clk
 
 /-- Code that computes what `R` answers meets the contract with `R`'s meaning, when `R` answers
 every entry and the signature's bound is `R`'s clock plus `cg`. -/
@@ -236,6 +244,24 @@ stores. -/
 theorem stable_loaded (P : Asm.Prog Millipede.X64.arch) (σ : String → Option UInt64) :
     Stable fun m => P.Loaded σ m ∧ m.WxorX :=
   fun _ _ hF ⟨hL, hw⟩ => ⟨Sel.loaded_frame hL hw hF, hF.wxorx hw⟩
+
+/-- A memory property survives narrowing write permission to any set of addresses. The context
+of a linked image, which asks that the code be loaded and that no page be both writable and
+executable, has this property, because narrowing keeps every byte and every read and execute
+permission and only takes write permission away. -/
+def Restricts (Ctx : Memory → Prop) : Prop := ∀ m W, Ctx m → Ctx (m.restrict W)
+
+/-- The context of a linked image survives narrowing write permission. -/
+theorem restricts_loaded (P : Asm.Prog Millipede.X64.arch) (σ : String → Option UInt64) :
+    Restricts fun m => P.Loaded σ m ∧ m.WxorX := by
+  intro m W ⟨hL, hwx⟩
+  have hn := Memory.restrict_narrow m W
+  refine ⟨⟨fun f hf => ?_, fun d hd => ?_⟩, Memory.restrict_wx hwx W⟩
+  · obtain ⟨a, bs, h1, h2, h3⟩ := hL.1 f hf
+    exact ⟨a, bs, h1, h2, hn.codeAt a bs h3⟩
+  · obtain ⟨a, h1, h2, h3⟩ := hL.2 d hd
+    refine ⟨a, h1, by rw [hn.read]; exact h2, fun i hi => ?_⟩
+    simp only [Memory.restrict_writable, h3 i hi, Bool.false_and]
 
 theorem Stable.and {C D : Memory → Prop} (hC : Stable C) (hD : Stable D) :
     Stable fun m => C m ∧ D m :=

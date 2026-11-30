@@ -92,12 +92,14 @@ def answers (I : List Imp) (j : Nat) : Answers :=
 
 /-- The signature of the module's own function `j` with code `fn` and imports `I`. Its memory need
 from the region base lies below its stack, because a caller's region base points into the data
-region of the image, a static that Linux maps below the stack of every thread. -/
+region of the image, a static that Linux maps below the stack of every thread. It reads the
+argument words whose pinned locations are live at the function's entry. -/
 noncomputable def sig (I : List Imp) (j : Nat) (fn : Lin.Fn) : Sig :=
   { args := P.ar j, rets := fn.ret.length,
     stack := (needsOpen P.φ I (viewP P.out P.ps)).getD (P.base + j) 0, memNeed := P.memAt j,
     data := fun _ => [], cost := (P.answers I j).cost (P.cg j), base := .arg (P.ar j - 1),
-    low := fun b => [(b, P.memAt j)] }
+    low := fun b => [(b, P.memAt j)],
+    reads := fun i => decide (P.k + Compile.x64Args.getD i 0 ∈ RegAlloc.liveAt P.ps.lv (P.base + j) 0) }
 
 /-- The export of the module's own function `j` with code `fn`, with the imports `imps`. -/
 noncomputable def exp (imps : List Export) (j : Nat) (fn : Lin.Fn) : Export :=
@@ -274,14 +276,18 @@ theorem resolve_names {avail : List Export} {P : Part}
 
 /-! ## The contract of each function -/
 
-/-- Export `e` can stand for import `g` of the compiled module `out`, with `k` preserved register
-locations: it carries the name of the signature the module was compiled against and returns its
-number of words, it fits the registers, it reads the region base from its last argument word, it
-owns only its memory need from that base, which lies below its stack, its meaning and bound read
-only the bytes it owns, its meaning leaves every other byte as it was, and the location of each of
-its argument words is live at its entry in that signature. A module's export has the first six
-properties by construction; the last holds of a function that reads all its argument words. -/
-structure ImpShape (k : Nat) (out : Mod.Out) (g : Nat) (e : Export) : Prop where
+/-- Export `e` can stand for import `g` of the compiled module `out`, with `k` preserved and `c`
+caller-saved register locations: it carries the name of the signature the module was compiled
+against and returns its number of words, it fits the registers, it reads the region base from its
+last argument word, it owns only its memory need from that base, which lies below its stack, its
+meaning and bound read only the bytes it owns, its meaning leaves every other byte as it was, the
+location of each argument word it reads is live at its entry in that signature, and its stack with
+its return address covers the frame of that signature. A module's export has the properties from
+the second to the eighth by construction. The first holds when the module was compiled against the
+export's own signature, the ninth when that signature records the entry live set its own module
+computed, from which the export's signature takes the words it reads, and the last because an
+export's stack is its frame plus its callees' stacks. -/
+structure ImpShape (k c : Nat) (out : Mod.Out) (g : Nat) (e : Export) : Prop where
   sig : ∃ sg, out.imports[g]? = some sg ∧ e.name = sg.name ∧ e.sig.rets = sg.rets
   fits : e.sig.Fits
   pos : 0 < e.sig.args
@@ -290,20 +296,27 @@ structure ImpShape (k : Nat) (out : Mod.Out) (g : Nat) (e : Export) : Prop where
   low : ∀ b r, r ∈ e.sig.low b → r.1.toNat + r.2 ≤ b.toNat + e.sig.memNeed
   onOwned : e.OnOwned
   keeps : e.Keeps
-  live : ∀ sg, out.imports[g]? = some sg → ∀ j, j < e.sig.args → k + Compile.x64Args.getD j 0 ∈ sg.live
+  reads : ∀ sg, out.imports[g]? = some sg → ∀ j, j < e.sig.args → e.sig.reads j = true →
+    k + Compile.x64Args.getD j 0 ∈ sg.live
+  stack : ∀ sg, out.imports[g]? = some sg → (Millipede.X64.φ.words k c).frame sg.frame ≤ e.sig.stack + 8
 
-/-- The functions of compiled module `P` meet the contract with their open Lin meanings: for every
-choice of imports that can stand for the signatures the module was compiled against, each
-exported function, called by the System V call at its symbol in a context that keeps the module's
-code loaded and in which the imports meet their contracts, returns what its open Lin call
-answers, within that call's clock plus `P.cg j` instructions and within its signature's stack. -/
-def Part.Abi (P : Part) : Prop :=
-  ∀ imps : List Export, imps.length = P.base → (∀ g e, imps[g]? = some e → ImpShape P.k P.out g e) →
+/-- The functions of compiled module `P` meet the contract with their open Lin meanings under the
+imports `imps`: each exported function, called by the System V call at its symbol in a context
+that keeps the module's code loaded and in which the imports meet their contracts, returns what
+its open Lin call answers, within that call's clock plus `P.cg j` instructions and within its
+signature's stack. -/
+def Part.AbiFor (P : Part) (imps : List Export) : Prop :=
   ∀ j fn, P.ps.p[j]? = some fn → P.exported j fn = true → 0 < P.ar j → P.ar j ≤ 6 →
-  ∀ (σ : String → Option UInt64) (Ctx : Memory → Prop), Stable Ctx →
+  ∀ (σ : String → Option UInt64) (Ctx : Memory → Prop), Stable Ctx → Restricts Ctx →
     (∀ m, Ctx m → P.asm.Loaded σ m ∧ m.WxorX) → (∀ e ∈ imps, Holds σ Ctx e) →
     ∀ a, σ (P.name j) = some a →
       Meets Ctx (P.sig (imps.map (Export.imp P.k)) j fn) a (P.answers (imps.map (Export.imp P.k)) j) (P.cg j)
+
+/-- The functions of compiled module `P` meet the contract with their open Lin meanings for every
+choice of imports that can stand for the signatures the module was compiled against. -/
+def Part.Abi (P : Part) : Prop :=
+  ∀ imps : List Export, imps.length = P.base → (∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e) →
+    P.AbiFor imps
 
 /-- Each module compiled for x64 under the standard convention that does not hold the program's
 entry function meets the contract with the open Lin meanings of its functions, when the contract
@@ -327,21 +340,20 @@ def Part.Returns (P : Part) (imps : List Export) : Prop :=
     ∀ ω b vs (h : Flat.Heap) w, vs.length = P.ar j → w.halted = false →
       ∃ o clk, P.answers (imps.map (Export.imp P.k)) j ω b vs h w o clk
 
-/-- A compiled module whose functions meet the contract with their open Lin meanings, and whose
-open calls return, meets its contract as a module, with any imports that can stand for the
-signatures it was compiled against and with exports whose arguments fit the registers. -/
-theorem moduleSound_of_meets {P : Part} (H : P.Abi) (hs : P.Selected) {imps : List Export}
-    (hI : imps.length = P.base) (hshape : ∀ g e, imps[g]? = some e → ImpShape P.k P.out g e)
+/-- A compiled module whose functions meet the contract with their open Lin meanings under the
+imports `imps`, and whose open calls return, meets its contract as a module with those imports,
+when its exports' arguments fit the registers. -/
+theorem moduleSound_of_meets {P : Part} {imps : List Export} (H : P.AbiFor imps) (hs : P.Selected)
     (har : ∀ j fn, P.ps.p[j]? = some fn → P.exported j fn = true → 0 < P.ar j ∧ P.ar j ≤ 6)
     (hret : P.Returns imps) : ModuleSound (moduleOf P imps) := by
-  intro σ Ctx hst ⟨m, hm⟩ hl himps e he
+  intro σ Ctx hst hre ⟨m, hm⟩ hl himps e he
   obtain ⟨a, ha⟩ := moduleOf_addr hs imps (hl m hm).1 e he
   refine ⟨a, ha, ?_⟩
   simp only [moduleOf, Part.exps, List.mem_map, List.mem_filter] at he
   obtain ⟨⟨fn, j⟩, ⟨hx, hex⟩, rfl⟩ := he
   have hj : P.ps.p[j]? = some fn := by simpa using List.mem_zipIdx_iff_getElem?.1 hx
   obtain ⟨h0, h6⟩ := har j fn hj hex
-  exact (H imps hI hshape j fn hj hex h0 h6 σ Ctx hst hl himps a ha).spec rfl
+  exact (H j fn hj hex h0 h6 σ Ctx hst hre hl himps a ha).spec rfl
     fun ω args s _ hp => hret j fn hj hex ω _ args _ _ hp.len hp.running
 
 end Millipede.Comp.X64

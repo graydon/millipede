@@ -33,15 +33,28 @@ def Imp.ReadsLive (im : Imp) (lvo : Option RegAlloc.LiveSets) (g : Nat) : Prop :
   ∀ ω D (vs vs' : List UInt64), (∀ x, RegAlloc.Live.liveIn lvo g 0 x = true → vs.getD x 0 = vs'.getD x 0) →
     ∀ h w, im.mean ω D vs h w = im.mean ω D vs' h w ∧ im.cost ω D vs h w = im.cost ω D vs' h w
 
+/-- Lin words that agree on the locations live at the entry of function `g` give the same
+contract argument words to a callee of signature `sg`, when the location of each argument word
+that `sg` reads is live there. -/
+theorem argWords_live {k g : Nat} {lvo : Option RegAlloc.LiveSets} {sg : Sig}
+    (hlive : ∀ j, j < sg.args → sg.reads j = true →
+      RegAlloc.Live.liveIn lvo g 0 (k + Compile.x64Args.getD j 0) = true)
+    {vs vs' : List UInt64} (hv : ∀ x, RegAlloc.Live.liveIn lvo g 0 x = true → vs.getD x 0 = vs'.getD x 0)
+    (D : UInt64) : argWords k sg D vs = argWords k sg D vs' := by
+  simp only [argWords]
+  refine List.map_congr_left fun j hj => ?_
+  split
+  · exact hv _ (hlive j (List.mem_range.1 hj) ‹_›)
+  · rfl
+
 /-- The import of an export reads only the argument words of the locations live at the entry of
-function `g` when the location of each of its argument words is live there. -/
+function `g` when the location of each argument word that the export reads is live there. -/
 theorem Export.imp_readsLive {k g : Nat} {lvo : Option RegAlloc.LiveSets} {e : Export}
-    (hlive : ∀ j, j < e.sig.args → RegAlloc.Live.liveIn lvo g 0 (k + Compile.x64Args.getD j 0) = true) :
+    (hlive : ∀ j, j < e.sig.args → e.sig.reads j = true →
+      RegAlloc.Live.liveIn lvo g 0 (k + Compile.x64Args.getD j 0) = true) :
     (e.imp k).ReadsLive lvo g := by
   intro ω D vs vs' hv h w
-  have ha : argWords k e.sig.args vs = argWords k e.sig.args vs' := by
-    simp only [argWords]
-    exact List.map_congr_left fun j hj => hv _ (hlive j (List.mem_range.1 hj))
+  have ha := argWords_live hlive hv D
   simp only [Export.imp, ha]
   exact ⟨trivial, trivial⟩
 
@@ -196,15 +209,15 @@ structure OpenHyp (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (A : Asm.Prog Mill
   code : ∀ g', es.length ≤ g' → Sel.HasCode P g'
 
 /-- What every state of the open run gives a call of an import: its stack with the import's stack
-is within the open bound, and it passes as the import's last argument word a region base whose
-memory need lies in the data region at `D`. A compiled function passes its own region base raised
-by the memory it keeps, and its memory need covers the callee's. -/
+is within the open bound, and the region base that the import's meaning reads has its memory need
+in the data region at `D`. A compiled function passes its own region base raised by the memory it
+keeps, and its memory need covers the callee's; a callee that does not read its base is given `D`
+itself. -/
 def OInv (k c : Nat) (P : Lin.Prog) (es : List Export) (g : Nat) (D : UInt64) (s : Lin.State) : Prop :=
   odepth (Millipede.X64.φ.words k c) P (es.map (Export.imp k)) s ≤ openBound k c P es g ∧
   ∀ fn g' args d e, P.funs[s.fn]? = some fn → fn.code[s.pc]? = some (.call g' args d) →
     es[g']? = some e →
-    e.InRegion D P.mem
-      ((args.map (Flat.Operand.eval s.frame)).getD (k + Compile.x64Args.getD (e.sig.args - 1) 0) 0)
+    e.InRegion D P.mem (e.sig.baseOfArgs D (argWords k e.sig D (args.map (Flat.Operand.eval s.frame))))
 
 /-- The machine's stack pointer is within the open bound of `g` below the top of the stack region. -/
 def OSp (k c : Nat) (P : Lin.Prog) (es : List Export) (g lo N : Nat) (x : MState Regs) : Prop :=
@@ -251,7 +264,7 @@ theorem orc_imp (H : OpenHyp k c mb P A σ lo N lf Ctx es κ Ct g ra regs) {ω :
   rw [hMu.hfn] at hfn0; cases hfn0
   have hiu : fn₀.code[u.pc]? = some (.call g' args d) := by rw [hpcu]; exact hi
   have hok := H.imps g' e he
-  have hrd : (e.imp k).ReadsLive (lf.live P) g' := Export.imp_readsLive hok.live
+  have hrd : (e.imp k).ReadsLive (lf.live P) g' := Export.imp_readsLive hok.reads
   obtain ⟨gf, hgf, hgfr⟩ := hok.rets
   have hrl : RegAlloc.retLen P g' = e.sig.rets := by rw [retLen_of hgf, hgfr]
   have hck : ∀ lv, lf.live P = some lv → RegAlloc.check P P (RegAlloc.idMaps lv) = true :=
@@ -259,10 +272,10 @@ theorem orc_imp (H : OpenHyp k c mb P A σ lo N lf Ctx es κ Ct g ra regs) {ω :
   have hu' : RegAlloc.Live.R P (lf.live P) s u := hu
   -- the base argument and the stack depth at `u`
   have hagree := args_flex hck hu' hf hi
-  have hpos := hok.pos
   have hbase : e.InRegion ((extC k c mb lf g ra regs).base σ) P.mem
-      ((args.map (Flat.Operand.eval u.frame)).getD (k + Compile.x64Args.getD (e.sig.args - 1) 0) 0) := by
-    rw [← hagree _ (hok.live _ (by omega))]; exact hinv.2 fn₀ g' args d e hf hi he
+      (e.sig.baseOfArgs ((extC k c mb lf g ra regs).base σ) (argWords k e.sig
+        ((extC k c mb lf g ra regs).base σ) (args.map (Flat.Operand.eval u.frame)))) := by
+    rw [← argWords_live hok.reads hagree]; exact hinv.2 fn₀ g' args d e hf hi he
   have himpu : impAt P (es.map (Export.imp k)) u = some (e.imp k, args, d) :=
     impAt_eq_some.2 ⟨fn₀, g', hMu.hfn, hiu, hI⟩
   have hdep : odepth (extC k c mb lf g ra regs).φ P (es.map (Export.imp k)) u ≤
@@ -326,15 +339,14 @@ theorem orc_imp (H : OpenHyp k c mb P A σ lo N lf Ctx es κ Ct g ra regs) {ω :
 
 /-- Every state of the open run from the entry of an own function `g` satisfies `OInv` when the
 module's own functions call only functions before them and every call of an import that the run
-makes passes a region base whose memory need lies in the data region at `D`. The first holds of a
+makes gives the import a region base whose memory need lies in the data region at `D`. The first holds of a
 compiled module, whose functions call only imports and functions compiled before them. -/
 theorem oinv_of (hP : CallsDownOpen P (es.map (Export.imp k))) (hg : es.length ≤ g) {D : UInt64}
     {ω : Oracle} {fr : Flat.Frame} {h : Flat.Heap} {w : World}
     (hbase : ∀ n x, (osem κ D P (es.map (Export.imp k))).run ω (linEntry g fr h w) n = some x →
       ∀ fn g' args d e, P.funs[x.fn]? = some fn → fn.code[x.pc]? = some (.call g' args d) →
         es[g']? = some e →
-        e.InRegion D P.mem
-          ((args.map (Flat.Operand.eval x.frame)).getD (k + Compile.x64Args.getD (e.sig.args - 1) 0) 0)) :
+        e.InRegion D P.mem (e.sig.baseOfArgs D (argWords k e.sig D (args.map (Flat.Operand.eval x.frame))))) :
     ∀ n x, (osem κ D P (es.map (Export.imp k))).run ω (linEntry g fr h w) n = some x →
       OInv k c P es g D x :=
   fun n x hx => ⟨odepth_le κ D _ hP ω (by simpa using hg) fr h w n x hx, hbase n x hx⟩

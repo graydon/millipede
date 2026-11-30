@@ -110,7 +110,7 @@ the data region at `D` and that region lies below the call's stack bytes. -/
 theorem extEntry_of_pre {sg : Sig} {g : Nat} {D a : UInt64} (hD : σ Sel.memSym = some D)
     {args : List UInt64} {s : MState Regs}
     (hC : A.Loaded σ s.mem ∧ s.mem.WxorX) (ha : σ (Sel.fnSym g) = some a) (hp : Pre sg a args s)
-    (hown : ∀ i, i < P.mem → sg.Owned (sg.baseOf s.regs) args (D + UInt64.ofNat i))
+    (hown : ∀ i, i < P.mem → sg.Owned (sg.baseOf s.regs args) args (D + UInt64.ofNat i))
     (hlow : D.toNat + P.mem + sg.stack ≤ (s.regs.gpr .rsp).toNat) :
     Millipede.X64.ExtEntry k c mb P A σ ((s.regs.gpr .rsp).toNat - 8 * (sg.stack / 8))
       (sg.stack / 8 + 1) g s := by
@@ -220,7 +220,7 @@ theorem selectAbi : SelectAbi.Statement := by
     obtain ⟨j, hj, rfl⟩ := hEA x hx
     have hjl : j < args.length := by rw [hp.len]; exact hj
     refine ⟨hxk, ?_⟩
-    rw [hargs j hjl, ← hp.argv j hjl, Millipede.X64.loc, ite_eq_right_iff.2 (by omega), Nat.add_sub_cancel_left,
+    rw [hargs j hjl, ← hp.argv j hjl rfl, Millipede.X64.loc, ite_eq_right_iff.2 (by omega), Nat.add_sub_cancel_left,
       stub_reg (by simp only [linSig] at hjl hp; omega)]
   have hbase : (Millipede.X64.conv k c mb).base σ = D := by
     rw [Sel.Conv.base_of hD, Millipede.X64.conv_absData]; rfl

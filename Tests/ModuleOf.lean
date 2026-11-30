@@ -19,6 +19,11 @@ when no location is preserved and 4 and 5 when one is, returns 99 and costs 101,
 of `keep` returns the caller's base. An import that passed the caller's base in place of the
 argument word returns 7 and costs 9, which the first two checks catch.
 
+A caller need not pass an argument word that the callee does not read, and the import then takes
+the caller's base for it. The suite uses an export `skip` that returns its first argument word and
+does not read it. A call of `skip` with the caller's base 7 and the Lin word 3 at location 3
+returns 7. An import that read every word returns 3, which the check catches.
+
 A module resolves each signature it was compiled against to the contract of that name among the
 exports before it. The suite resolves the names `echo` and `keep` among both contracts. A resolver
 that took the first contract whatever its name gives `echo` for `keep`, and the library's proof
@@ -58,6 +63,15 @@ example (ω : Oracle) (h : Flat.Heap) (w : World) :
 
 example (ω : Oracle) (h : Flat.Heap) (w : World) : ((keep.imp 0).mean ω 7 [0, 0, 0, 3] h w).rets = [7] :=
   rfl
+
+def skip : Export :=
+  { name := "skip",
+    sig := { args := 2, rets := 1, stack := 0, memNeed := 0, data := fun _ => [],
+             cost := fun _ _ _ _ _ => 0, base := .arg 1, reads := fun i => i != 0 },
+    mean := fun _ _ vs h w => { rets := [vs.getD 0 0], bytes := h, world := w } }
+
+example (ω : Oracle) (h : Flat.Heap) (w : World) :
+    ((skip.imp 0).mean ω 7 [0, 0, 0, 3, 99] h w).rets = [7] := rfl
 
 #guard (resolve [echo, keep] { (default : Mod.Sig) with name := "echo" }).name == "echo"
 #guard (resolve [echo, keep] { (default : Mod.Sig) with name := "keep" }).name == "keep"

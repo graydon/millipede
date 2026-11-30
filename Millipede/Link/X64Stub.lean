@@ -25,7 +25,8 @@ its argument words, when the data region is at `D`. -/
 def Sig.stub (sg : Sig) (D : UInt64) : Sig :=
   { args := sg.args - 1, rets := sg.rets, stack := sg.stack, memNeed := 0,
     data := fun vs => (D, sg.memNeed) :: sg.data (vs ++ [D]),
-    cost := fun ω _ vs h w => sg.cost ω D (vs ++ [D]) h w + 2, low := fun _ => sg.low D }
+    cost := fun ω _ vs h w => sg.cost ω D (vs ++ [D]) h w + 2, low := fun _ => sg.low D,
+    reads := sg.reads }
 
 /-- The meaning of the stub of a function with meaning `F` when the data region is at `D`. -/
 def stubMeaning (F : Meaning) (D : UInt64) : Meaning :=
@@ -167,10 +168,11 @@ theorem stub_spec {Ctx : Memory → Prop} {sg : Sig} {F : Meaning} {name body : 
   obtain ⟨s₂, hrun2, hmem, hw, hpc, hrD, hother, hmid⟩ :=
     stub_run (ω := ω) hr (hL _ hc) hm hb hD hp.pc hp.running
   have hsp : s₂.regs.gpr .rsp = s.regs.gpr .rsp := hother _ hr.symm
-  have hbase2 : sg.baseOf s₂.regs = D := by simp [Sig.baseOf, hbase, hrD]
   have hvs : vs.length = sg.args - 1 := hp.len
+  have hbase2 : sg.baseOf s₂.regs (vs ++ [D]) = D := by
+    simp [Sig.baseOf, hbase, ← hvs]
   have hown : ∀ a, sg.Owned D (vs ++ [D]) a →
-      (sg.stub D).Owned ((sg.stub D).baseOf s.regs) vs a := by
+      (sg.stub D).Owned ((sg.stub D).baseOf s.regs vs) vs a := by
     intro a h
     right
     rcases h with h | ⟨q, hq, h⟩
@@ -180,10 +182,10 @@ theorem stub_spec {Ctx : Memory → Prop} {sg : Sig} {F : Meaning} {name body : 
     { pc := hpc
       align := by rw [hsp]; exact hp.align
       len := by simp only [List.length_append, List.length_singleton, hvs]; omega
-      argv := fun i hi => by
+      argv := fun i hi hr => by
         by_cases hiv : i < vs.length
         · rw [List.getElem_append_left hiv, hother _ (argReg_ne (by omega) (by omega) (by omega))]
-          exact hp.argv i hiv
+          exact hp.argv i hiv hr
         · have hiv' : i = vs.length := by simp at hi; omega
           subst hiv'
           rw [List.getElem_append_right (Nat.le_refl _)]
@@ -271,7 +273,7 @@ theorem stub_spec {Ctx : Memory → Prop} {sg : Sig} {F : Meaning} {name body : 
               · exact Or.inl h
               · exact Or.inr ⟨q, hq, h⟩
           other := fun a hno hns => by
-            rw [hpost.other a (fun ho => hno (hown a (hbase2 ▸ ho))) (by rw [hsp]; exact hns), hmem]
+            rw [hpost.other a (fun ho => hno (hown a (by rw [hbase2] at ho; exact ho))) (by rw [hsp]; exact hns), hmem]
           world := hpost.world }
 
 end Millipede.Comp.X64

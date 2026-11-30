@@ -34,29 +34,22 @@ a theorem proves it or when it is listed here.
   that each exported function of a module compiled on its own under `--abi`, other than the module
   that holds the entry function, meets the x64 calling contract with the meaning of its open Lin
   call, in which each call of an import runs the import's contract, when the contract's argument
-  words cover the locations the function reads at its entry. `Comp.X64.moduleSound_of_meets`
-  proves `ModuleSound` of the module from it when every open call returns. Its proof composes the
-  run of the view's selection entered from outside along the open semantics
-  (`Comp.X64.ocall_ext_foot`, Millipede/Link/OpenRun.lean), whose import calls are
-  `Comp.X64.callSym` (Millipede/Link/CallSym.lean). A caller's entry of an export is an entry of
-  that run (`Comp.X64.Part.extEntry`, Millipede/Link/ModuleAbi.lean), and each import that can
-  stand for a signature the module was compiled against (`Comp.X64.ImpShape`) can stand for its
-  stub in the view (`Comp.X64.Part.impOk`). Four things block the composition. First,
-  `ocall_ext_foot` keeps the bytes outside the data and stack regions only when the context holds of
-  the entry memory with write permission narrowed to those regions; `link_sound`'s context, the
-  image loaded without writable code, does, but `ModuleSound` quantifies over every stable context,
-  so it needs that closure as a hypothesis. Second, these facts of the module's compile are not
-  derived: no own function has a `base` instruction (`Comp.X64.Part.NoBase`; lowering emits `base`
-  only in the entry function), every call of an import passes a region base whose memory need lies
-  in the caller's data region (the second half of `Comp.X64.OInv`; lowering passes the caller's
-  base raised by its watermark, and a caller's memory need covers its callees'), the view is
-  well formed, the module's budget certificate accepts the view and covers every own function's
-  entry, the certificate at each import's entry pays for its result moves (`OpenHyp.cert`), and the
-  entered function's Lin need is within its open bound (`OpenHyp.need`). Third, `ImpShape.live`
-  asks that each argument word of an import be live at its entry, which fails for a function that
-  ignores a parameter or uses no memory and so never reads its region base; `callSym` needs it
-  because the call block moves only live argument words. Fourth, `X64.abi_align`'s two hypotheses,
-  below, for the view.
+  words cover the locations the function reads at its entry. `Comp.X64.Part.abiFor_of`
+  (Millipede/Link/ModuleAbi.lean) proves the contract of every export under given imports, and
+  `Comp.X64.Part.moduleSound` proves `ModuleSound` of the module, from facts of the module's
+  compile that are not derived yet. These facts are the fields of `Comp.X64.Part.OpenFacts`: the
+  view is well formed; a budget certificate accepts the view, covers each export's entry and pays at
+  each import's stub for the import's result moves; every callee that makes a call returns, and so
+  does each export, as `X64.abi_align` needs; own functions call only functions before
+  them; no own function has a `base` instruction (lowering emits `base` only in the entry
+  function); and each import's frame, returned words and entry live set are within x64's limits.
+  Every open call must also return (`Comp.X64.Part.Returns`), and the imports must satisfy
+  `Comp.X64.Part.PassesBase`: every call of an import gives it a region base whose memory need lies
+  in the caller's, as lowering passes the caller's base raised by its watermark. `PassesBase`
+  depends on which argument word of the import is its base and on the import's memory need, and
+  `Comp.X64.ImpShape` relates neither to the signature the module was compiled against, so
+  `OpenAbi.Statement`, which quantifies over every import that `ImpShape` accepts, also needs
+  `ImpShape` to state them.
   A module whose imports do not all resolve to exports of the modules before it, or that imports a
   function returning more than two words, which `moduleOf` does not export, is outside it. The
   link leaves out the objects of functions that the entry does not reach, so applying `link_sound`

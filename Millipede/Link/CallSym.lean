@@ -18,12 +18,14 @@ with the stack pointer within the module's open stack bound throughout.
 A Lin call passes one word for each location of the callee's frame that it reads at its entry, and
 the allocator pins the contract's argument word `j` to the location `k + x64Args[j]`, whose
 register is the System V register of that word. `argWords` picks the contract's argument words out
-of the Lin call's words in that way. The callee enters the open semantics as `Export.imp`, which
+of the Lin call's words in that way. A word that the callee does not read is the caller's region
+base instead, because the call block does not move it and the caller's region is memory the
+callee may be given. The callee enters the open semantics as `Export.imp`, which
 takes the contract's meaning of those words, its instruction bound as the cost, and its stack
 bytes with the return address as the stack. The statement asks of each callee, in `ImpOk`, what
 the caller's relation needs to survive the call. The callee's symbol is the one the call block
-names, its results fit the result registers and number the Lin function's returned words, its
-argument locations are live at its entry, it owns only its memory need from its region base, its
+names, its results fit the result registers and number the Lin function's returned words, the
+locations of the argument words it reads are live at its entry, it owns only its memory need from its region base, its
 low ranges lie below the end of that memory, its meaning and its bound read only the bytes it owns,
 and its meaning leaves every other byte as it was. The call passes a region base whose memory need
 lies in the caller's data region, so the import's bound is the same at the machine's entry of the
@@ -43,17 +45,20 @@ def Sig.baseOfArgs (sg : Sig) (D : UInt64) (vs : List UInt64) : UInt64 :=
   | .r15 => D
   | .arg i => vs.getD i 0
 
-/-- The contract's argument words of a call whose Lin argument words are `vs`, with `k` preserved
-register locations: word `j` below `q` is the Lin word for location `k + x64Args[j]`, where the
-allocator pins argument word `j`. -/
-def argWords (k q : Nat) (vs : List UInt64) : List UInt64 :=
-  (List.range q).map fun j => vs.getD (k + Compile.x64Args.getD j 0) 0
+/-- The contract's argument words of a call of signature `sg` whose Lin argument words are `vs`, by
+a caller with region base `D` and `k` preserved register locations. Word `j` is the Lin word for
+location `k + x64Args[j]`, where the allocator pins argument word `j`, when the callee reads it,
+and `D` when it does not. -/
+def argWords (k : Nat) (sg : Sig) (D : UInt64) (vs : List UInt64) : List UInt64 :=
+  (List.range sg.args).map fun j => if sg.reads j then vs.getD (k + Compile.x64Args.getD j 0) 0 else D
 
-theorem argWords_length (k q : Nat) (vs : List UInt64) : (argWords k q vs).length = q := by
+theorem argWords_length (k : Nat) (sg : Sig) (D : UInt64) (vs : List UInt64) :
+    (argWords k sg D vs).length = sg.args := by
   simp [argWords]
 
-theorem argWords_getElem {k q : Nat} {vs : List UInt64} {j : Nat} (h : j < (argWords k q vs).length) :
-    (argWords k q vs)[j] = vs.getD (k + Compile.x64Args.getD j 0) 0 := by
+theorem argWords_getElem {k : Nat} {sg : Sig} {D : UInt64} {vs : List UInt64} {j : Nat}
+    (h : j < (argWords k sg D vs).length) :
+    (argWords k sg D vs)[j] = if sg.reads j then vs.getD (k + Compile.x64Args.getD j 0) 0 else D := by
   simp [argWords]
 
 /-- The import that an export of another module is in the open semantics of a module with `k`
@@ -62,9 +67,9 @@ on instructions as its cost, and its contract's stack bytes together with the 8 
 return address as its stack, which is how a Lin activation's stack is counted. The meaning and the
 bound read the region base where the contract does. -/
 def Export.imp (k : Nat) (e : Export) : Imp :=
-  ⟨fun ω D vs => e.mean ω (e.sig.baseOfArgs D (argWords k e.sig.args vs)) (argWords k e.sig.args vs),
-    fun ω D vs => e.sig.cost ω (e.sig.baseOfArgs D (argWords k e.sig.args vs))
-      (argWords k e.sig.args vs), e.sig.stack + 8⟩
+  ⟨fun ω D vs => e.mean ω (e.sig.baseOfArgs D (argWords k e.sig D vs)) (argWords k e.sig D vs),
+    fun ω D vs => e.sig.cost ω (e.sig.baseOfArgs D (argWords k e.sig D vs))
+      (argWords k e.sig D vs), e.sig.stack + 8⟩
 
 /-- The meaning and the bound of export `e` read only the bytes it owns, and its meaning writes
 only those. -/
@@ -96,10 +101,10 @@ structure ImpOk (P : Lin.Prog) (lf : RegAlloc.LiveFn) (σ : String → Option UI
   pos : 0 < e.sig.args
   base : e.sig.base = .arg (e.sig.args - 1)
   rets : ∃ gf, P.funs[g]? = some gf ∧ gf.ret.length = e.sig.rets
-  /-- the location of each argument word is live at `g`'s entry, so the call block moves the word
-  into its register: a module's view gives an import the entry live set of its signature, which
-  is its pinned argument locations -/
-  live : ∀ j, j < e.sig.args →
+  /-- the location of each argument word that the callee reads is live at `g`'s entry, so the call
+  block moves the word into its register: a module's view gives an import the entry live set of
+  its signature, which holds the pinned locations of the words the callee reads -/
+  reads : ∀ j, j < e.sig.args → e.sig.reads j = true →
     RegAlloc.Live.liveIn (lf.live P) g 0 (k + Compile.x64Args.getD j 0) = true
   /-- the callee owns only its memory need from its region base, since a compiled function writes
   no data range besides -/
@@ -229,8 +234,8 @@ checker accepts against `P`, such as those a module's compile computes from its 
 signatures, and with any bottom activation `bt`. The stack region has room for the module's open bound below its top, and each
 import can stand for its function. From a machine state related to a Lin state at a call of an
 import, with `rsp` a multiple of 16 as `X64.abi_align` proves of every call of a compiled
-program, with a region base in the call's last argument word whose memory need lies in the data
-region, as a compiled caller passes its own base raised by the memory it keeps, and with the open stack,
+program, with the import's region base and its memory need inside the data region, as a compiled
+caller passes its own base raised by the memory it keeps, and with the open stack,
 the stack of the import included, within the open bound, the following holds. The machine runs
 within the call's instruction count, the result moves of the import's words and the import's bound
 to a state related to the open semantics' next Lin state up to dead locations, where the import's
@@ -253,8 +258,7 @@ def CallSym.Statement : Prop :=
       (e : Export),
       Ctx m.mem → Sel.MatchAt C P AP σ lo N s m fn f a j → (m.regs.gpr .rsp).toNat % 16 = 0 →
       fn.code[s.pc]? = some (.call g args d) → es[g]? = some e →
-      e.InRegion D P.mem
-        ((args.map (Flat.Operand.eval s.frame)).getD (k + Compile.x64Args.getD (e.sig.args - 1) 0) 0) →
+      e.InRegion D P.mem (e.sig.baseOfArgs D (argWords k e.sig D (args.map (Flat.Operand.eval s.frame)))) →
       odepth C.φ P I s ≤ (needsOpen C.φ I P).getD (C.root P) 0 →
       ostep κ D P I ω s = some s' →
       ∃ n m', (Sel.M (A := Millipede.X64.arch) Millipede.X64.linux).run ω (m, t) n = some (m', t + n) ∧
@@ -275,8 +279,8 @@ open Millipede.X64 in
 theorem callSym : CallSym.Statement := by
   intro k c mb P AP σ lo N Ctx es bt lf ha hk hCtx hsel hwf C D I hNB hImp
   intro ω κ s s' m t fn f a j g args d e hc hM hal16 hi he hreg hdep hstep
-  generalize hB : (args.map (Flat.Operand.eval s.frame)).getD
-    (k + Compile.x64Args.getD (e.sig.args - 1) 0) 0 = B at hreg
+  generalize hB : e.sig.baseOfArgs D (argWords k e.sig D (args.map (Flat.Operand.eval s.frame))) = B
+    at hreg
   have hL := abiOps_laws (k := k) (c := c) (mb := mb) (pl := {}) (bt := bt) (lf := lf) (P := P)
     (ms := Sel.fnSym P.main) ha
   have hO := selOps_laws (k := k) (c := c) (mb := mb) (pl := {}) (bt := bt) (lf := lf)
@@ -347,25 +351,23 @@ theorem callSym : CallSym.Statement := by
   have hwaj : (Sel.wa lo j).toNat = lo + 8 * j := wa_toNat (by omega)
   have hwaj1 : (Sel.wa lo (j - 1)).toNat = lo + 8 * (j - 1) := wa_toNat (by omega)
   have hspm : m.regs.gpr .rsp = Sel.wa lo j := hM.sp
-  let vs := argWords k e.sig.args (args.map (Flat.Operand.eval s.frame))
+  let vs := argWords k e.sig D (args.map (Flat.Operand.eval s.frame))
   have hfits := hok.fits
-  have hargv : ∀ i (h : i < vs.length), t₂.regs.gpr (argReg i) = vs[i] := by
-    intro i h
+  have hargv : ∀ i (h : i < vs.length), e.sig.reads i = true → t₂.regs.gpr (argReg i) = vs[i] := by
+    intro i h hrd
     have hi6 : i < 6 := by simp [vs, argWords_length] at h; have := hfits.1; omega
     have hil : i < e.sig.args := by simpa [vs, argWords_length] using h
-    rw [argWords_getElem, hg2 _ (argReg_ne_rsp i), ← stub_reg hi6]
-    have hlive := hok.live i hil
+    rw [argWords_getElem, if_pos hrd, hg2 _ (argReg_ne_rsp i), ← stub_reg hi6]
+    have hlive := hok.reads i hil hrd
     have hq := hcov s.fn fn s.pc g args d hM.hfn hi _ hlive
     have := hargv1 (Compile.x64Args.getD i 0) (by simp only [List.length_drop, conv_k]; omega)
       (by simpa using hlive)
     simp only [Nat.zero_add] at this
     refine this.trans ?_
     simp only [conv_k, List.getD_eq_getElem?_getD, List.getElem?_map, List.getElem?_drop]
-  have hbaseOf : e.sig.baseOf t₂.regs = B := by
-    have h0 := hok.pos
-    have hl : e.sig.args - 1 < vs.length := by simp [vs, argWords_length]; omega
-    simp only [Sig.baseOf, hok.base]
-    rw [hargv _ hl, argWords_getElem, hB]
+  have hbaseOf : e.sig.baseOf t₂.regs vs = B := by
+    rw [← hB]
+    simp only [Sig.baseOf, Sig.baseOfArgs, hok.base]; rfl
   have hin : ∀ y, e.sig.Owned B vs y → Lin.inDataN D P.mem y 1 = true :=
     fun y hy => owned_inData hok.noData hreg (by omega) hy
   have hown : ∀ y, e.sig.Owned B vs y → y.toNat + 1 ≤ lo := fun y hy => by
@@ -383,7 +385,7 @@ theorem callSym : CallSym.Statement := by
   have hpre : Pre e.sig ag vs t₂ :=
     { pc := hrip2
       align := by rw [hsp2, hwaj1]; rw [hspm, hwaj] at hal16; omega
-      len := argWords_length _ _ _
+      len := argWords_length _ _ _ _
       argv := hargv
       ret := ⟨_, by rw [hsp2]; exact Sel.readWord_wa hR2 (by omega)⟩
       retW := fun i hi => by
@@ -462,11 +464,7 @@ theorem callSym : CallSym.Statement := by
     exact hQ y.1 (by rw [← hsp28]; omega)
   have L123 := (L1.trans L2).trans L3
   -- the import's outcome in Lin is the machine's
-  have hbL : e.sig.baseOfArgs D vs = B := by
-    have h0 := hok.pos
-    simp only [Sig.baseOfArgs, hok.base, List.getD_eq_getElem?_getD]
-    rw [List.getElem?_eq_getElem (by simp [vs, argWords_length]; omega), Option.getD_some,
-      argWords_getElem, hB]
+  have hbL : e.sig.baseOfArgs D vs = B := hB
   have hagree : ∀ y, Lin.inDataN D P.mem y 1 = true → t₂.mem.bytes y = s.mem y := by
     intro y hy
     simp only [Lin.inDataN, decide_eq_true_eq] at hy
@@ -484,7 +482,7 @@ theorem callSym : CallSym.Statement := by
   have hcnt := hL.cnt_call s.fn s.pc fn g args d gf al hgf hal'
   simp only [Sel.AbiOps.callOps, ite_eq_right hnr, List.append_nil] at hcnt
   simp only [Imp.exec, Export.imp,
-    show argWords k e.sig.args (args.map (Flat.Operand.eval s.frame)) = vs from rfl, hbL]
+    show argWords k e.sig D (args.map (Flat.Operand.eval s.frame)) = vs from rfl, hbL]
   rw [hw2'] at hpost3 hcost3 hcostEq
   split at hpost3
   · -- the callee halted

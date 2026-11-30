@@ -47,10 +47,12 @@ def Holds (σ : String → Option UInt64) (Ctx : Memory → Prop) (e : Export) :
   ∃ a, σ e.name = some a ∧ Spec Ctx e.sig a e.mean
 
 /-- Module `M` meets its contract: under every symbol assignment, in every context that some
-memory satisfies and that keeps its code loaded through stores, if each import meets its contract
-then each export does. -/
+memory satisfies, that keeps its code loaded through stores and that survives narrowing write
+permission, if each import meets its contract then each export does. The last condition lets the
+proof of a module run its code in a memory writable only where the code may store, which shows
+that the code leaves every other byte as it was. -/
 def ModuleSound (M : Module) : Prop :=
-  ∀ (σ : String → Option UInt64) (Ctx : Memory → Prop), Stable Ctx → (∃ m, Ctx m) →
+  ∀ (σ : String → Option UInt64) (Ctx : Memory → Prop), Stable Ctx → Restricts Ctx → (∃ m, Ctx m) →
     (∀ m, Ctx m → M.asm.Loaded σ m ∧ m.WxorX) →
     (∀ e ∈ M.imps, Holds σ Ctx e) → ∀ e ∈ M.exps, Holds σ Ctx e
 
@@ -77,16 +79,16 @@ theorem Ordered.imp : ∀ {avail : List Export} {ms : List Module}, Ordered avai
 /-- Linked in order after functions that meet their contracts, modules that each meet theirs
 make every export meet its contract, in any context that keeps all their code loaded. -/
 theorem link_specs {σ : String → Option UInt64} {Ctx : Memory → Prop} (hst : Stable Ctx)
-    (hne : ∃ m, Ctx m) :
+    (hre : Restricts Ctx) (hne : ∃ m, Ctx m) :
     ∀ (ms : List Module) (avail : List Export),
       (∀ m, Ctx m → ∀ M ∈ ms, M.asm.Loaded σ m ∧ m.WxorX) → (∀ M ∈ ms, ModuleSound M) →
       Ordered avail ms → (∀ e ∈ avail, Holds σ Ctx e) → ∀ M ∈ ms, ∀ e ∈ M.exps, Holds σ Ctx e
   | [], _, _, _, _, _ => by simp
   | M :: ms, avail, hl, hs, ⟨hi, ho⟩, ha => by
     have hM : ∀ e ∈ M.exps, Holds σ Ctx e :=
-      hs M List.mem_cons_self σ Ctx hst hne (fun m h => hl m h M List.mem_cons_self)
+      hs M List.mem_cons_self σ Ctx hst hre hne (fun m h => hl m h M List.mem_cons_self)
         fun e he => ha e (hi e he)
-    have ih := link_specs hst hne ms (avail ++ M.exps)
+    have ih := link_specs hst hre hne ms (avail ++ M.exps)
       (fun m h N hN => hl m h N (List.mem_cons_of_mem _ hN))
       (fun N hN => hs N (List.mem_cons_of_mem _ hN)) ho
       fun e he => (List.mem_append.1 he).elim (ha e) (hM e)
@@ -146,7 +148,7 @@ theorem link_sound {p : Program} {ms : List Module} {E : Module} {P : Asm.Prog M
   have hst : Stable Ctx := stable_loaded P σ
   have hl : ∀ m, Ctx m → ∀ M ∈ ms, M.asm.Loaded σ m ∧ m.WxorX :=
     fun m h M hM => ⟨loaded_sub h.1 (hfuns M hM) (hdata M hM), h.2⟩
-  have hall := link_specs hst ⟨_, st.loaded, st.wx⟩ ms [] hl hs ho (by simp)
+  have hall := link_specs hst (restricts_loaded P σ) ⟨_, st.loaded, st.wx⟩ ms [] hl hs ho (by simp)
   obtain ⟨f, hf, hfn⟩ := hmain
   refine ⟨_, (Elf.x64Linux_laws Millipede.X64.linux).load_write img _ hw, fun ω => ?_⟩
   refine hent σ Ctx hst (hl · · E hE) (fun e he => ?_) _ ⟨st.loaded, st.wx⟩
