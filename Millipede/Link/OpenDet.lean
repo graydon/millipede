@@ -32,7 +32,7 @@ def OFinal (P : Lin.Prog) (s : State) : Prop :=
   s.world.halted = true ∨ ∃ fn, s.stack = [] ∧ P.funs[s.fn]? = some fn ∧ fn.code[s.pc]? = some .ret
 
 /-- A running state at `ret` with nothing suspended takes no step of the open semantics. -/
-theorem ostep_ret {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp} {ω : Oracle}
+theorem ostep_ret {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : ImpMap} {ω : Oracle}
     {s : State} {fn : Lin.Fn} (hw : s.world.halted = false) (hst : s.stack = [])
     (hf : P.funs[s.fn]? = some fn) (hi : fn.code[s.pc]? = some .ret) :
     ostep κ D P I ω s = none := by
@@ -42,7 +42,7 @@ theorem ostep_ret {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp} {�
   simp [Lin.exec, hst]
 
 /-- A halted state stays where it is for any number of steps of the open semantics. -/
-theorem orun_halted {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp} {ω : Oracle}
+theorem orun_halted {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : ImpMap} {ω : Oracle}
     {s : State} (hh : s.world.halted = true) : ∀ n, (osem κ D P I).run ω s n = some s
   | 0 => rfl
   | n + 1 => by
@@ -52,7 +52,7 @@ theorem orun_halted {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp} 
     exact orun_halted hh n
 
 /-- From a state where an open run stops, a further run reaches only that state. -/
-theorem orun_from_final {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp} {ω : Oracle}
+theorem orun_from_final {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : ImpMap} {ω : Oracle}
     {s t : State} (hs : OFinal P s) {n : Nat} (h : (osem κ D P I).run ω s n = some t) : t = s := by
   rcases hs with hh | ⟨fn, hst, hf, hi⟩
   · rw [orun_halted hh n] at h; cases h; rfl
@@ -68,7 +68,7 @@ theorem orun_from_final {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : List I
 
 /-- Two runs of the open semantics from one state that both reach a state where a run stops reach
 the same state, because the semantics is deterministic and nothing steps on from such a state. -/
-theorem ofinal_unique {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp} {ω : Oracle}
+theorem ofinal_unique {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : ImpMap} {ω : Oracle}
     {x s t : State} {n m : Nat} (hn : (osem κ D P I).run ω x n = some s) (hs : OFinal P s)
     (hm : (osem κ D P I).run ω x m = some t) (ht : OFinal P t) : t = s := by
   rcases Nat.le_total n m with hle | hle

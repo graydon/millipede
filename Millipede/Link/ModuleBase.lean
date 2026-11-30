@@ -318,14 +318,15 @@ namespace Millipede.Comp.X64
 open Millipede.Mod
 
 /-- Every call of an import in an open run of an export of compiled module `P`, entered with the
-export's region base `b` in the location of its last argument word, with any meanings `I` of the
-imports, gives the import a region base whose memory need lies within the export's memory need from
+export's region base `b` in the location of its last argument word when that location is live,
+with any meanings `I` of the imports, gives the import a region base whose memory need lies within the export's memory need from
 `b` (a proof-only property of the module's code). The callee's memory need is at most the
 export's, and every location that holds the callee's base slot at its entry is passed a word in
 that range. -/
 def Part.PassesBaseM (P : Part) : Prop :=
   ∀ (I : List Imp), I.length = P.base → ∀ j fn, P.ps.p[j]? = some fn → ∀ ω (b : UInt64) fr h w n x,
-    fr (P.k + Compile.x64Args.getD (P.ar j - 1) 0) = b → b.toNat + P.memAt j < 2 ^ 64 →
+    (P.k + Compile.x64Args.getD (P.ar j - 1) 0 ∈ RegAlloc.liveAt P.ps.lv (P.base + j) 0 →
+      fr (P.k + Compile.x64Args.getD (P.ar j - 1) 0) = b) → b.toNat + P.memAt j < 2 ^ 64 →
     (osem Millipede.X64.κ b (P.viewM (P.memAt j)) I).run ω (linEntry (P.base + j) fr h w) n = some x →
     ∀ fn' g' args d sg, (P.viewM (P.memAt j)).funs[x.fn]? = some fn' →
       fn'.code[x.pc]? = some (.call g' args d) → P.out.imports[g']? = some sg →
@@ -334,11 +335,13 @@ def Part.PassesBaseM (P : Part) : Prop :=
           ((args.map (Flat.Operand.eval x.frame)).getD L 0).toNat + sg.memNeed ≤ b.toNat + P.memAt j
 
 /-- Every call of an import in an open run of an export of compiled module `P` with the imports
-`imps`, entered with the export's region base `b` in its base location, gives the import a region
-base whose memory need lies within the export's memory need from `b`. -/
+`imps`, entered with the export's region base `b` in its base location when that location is
+live, gives the import a region base whose memory need lies within the export's memory need from
+`b`. -/
 def Part.PassesBase (P : Part) (imps : List Export) : Prop :=
   ∀ j fn, P.ps.p[j]? = some fn → ∀ ω (b : UInt64) fr h w n x,
-    fr (P.k + Compile.x64Args.getD (P.ar j - 1) 0) = b → b.toNat + P.memAt j < 2 ^ 64 →
+    (P.k + Compile.x64Args.getD (P.ar j - 1) 0 ∈ RegAlloc.liveAt P.ps.lv (P.base + j) 0 →
+      fr (P.k + Compile.x64Args.getD (P.ar j - 1) 0) = b) → b.toNat + P.memAt j < 2 ^ 64 →
     (osem Millipede.X64.κ b (P.viewM (P.memAt j)) (imps.map (Export.imp P.k))).run ω
       (linEntry (P.base + j) fr h w) n = some x →
     ∀ fn' g' args d e, (P.viewM (P.memAt j)).funs[x.fn]? = some fn' →
@@ -409,15 +412,17 @@ theorem Part.baseFits {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.ps) (h
     rw [hf]; rfl
 
 /-- The entry of an open run of a compiled module's own function `j`, with its region base `b` in
-the location of its last argument word, meets the base invariant, when a live location holds the
-base slot at the entry exactly when it is that location. -/
+the location of its last argument word when that location is live, meets the base invariant, when
+a live location holds the base slot at the entry exactly when it is that location. The entry's
+facts name only live locations, so a dead base location may hold any word. -/
 theorem Part.baseInv_entry {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.ps)
     (ht : P.s.top = none)
     (hbase : ∀ j x, x ∈ RegAlloc.liveAt P.ps.lv (P.base + j) 0 →
       ((Flat.BP, x) ∈ RegAlloc.mapOf P.ps.maps (P.base + j) 0 ↔
         x = P.k + Compile.x64Args.getD (P.ar j - 1) 0))
     {j : Nat} {fn : Lin.Fn} (hj : P.ps.p[j]? = some fn) {b : UInt64} {fr : Flat.Frame}
-    (hfr : fr (P.k + Compile.x64Args.getD (P.ar j - 1) 0) = b) (h : Flat.Heap) (w : World) :
+    (hfr : P.k + Compile.x64Args.getD (P.ar j - 1) 0 ∈ RegAlloc.liveAt P.ps.lv (P.base + j) 0 →
+      fr (P.k + Compile.x64Args.getD (P.ar j - 1) 0) = b) (h : Flat.Heap) (w : World) :
     P.baseView.Inv b (P.memAt j) (linEntry (P.base + j) fr h w) := by
   have hok := (Part.baseFits M ht 0).own (P.base + j) fn
     ((viewP_own P.out P.ps j).trans hj) (Nat.le_add_right _ _)
@@ -439,7 +444,8 @@ theorem Part.baseInv_entry {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.p
       Prod.exists, Option.ite_none_right_eq_some, Option.some.injEq, Bool.and_eq_true, beq_iff_eq,
       List.contains_iff_mem] at this
     obtain ⟨rfl, _, y, hm, ⟨rfl, hl⟩, rfl⟩ := this
-    rw [(hbase j y hl).1 hm, hfr]; simp
+    have hy := (hbase j y hl).1 hm
+    rw [hy, hfr (hy ▸ hl)]; simp
   · cases hok.1
 
 /-- A compiled module without the entry function passes region bases as `PassesBaseM` states,

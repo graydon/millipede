@@ -257,21 +257,30 @@ theorem imp_closed {κ : CostModel} {D : UInt64} {P : Lin.Prog} {ω : Oracle} {s
       rw [← hrets, ← hmem, ← hwo, ← hclk, Nat.add_comm t.clock]
     exact ⟨1 + n + 1, _, by rw [Sem.run_add, h12]; exact Sem.run_one h3, .inl rfl⟩
 
-/-- The open run is the closed run. When every call of an import that it makes is answered by the
-imported function's Lin call in `P`, each state the open run from `s₀` reaches is reached by the
-closed run of `P` from `s₀`, or both runs have halted with the same world, memory and clock. -/
-theorem orun_closed {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : ImpMap} {ω : Oracle}
-    {s₀ : State} (H : AnsweredFrom κ D P I ω s₀) :
-    ∀ (n : Nat) (s : State), (osem κ D P I).run ω s₀ n = some s →
+/-- Every call of an import that the open run from `s₀` makes before step `N` has the outcome and
+the cost of the imported function's Lin call in `P`. -/
+def AnsweredBelow (κ : CostModel) (D : UInt64) (P : Lin.Prog) (I : ImpMap) (ω : Oracle)
+    (s₀ : State) (N : Nat) : Prop :=
+  ∀ k s fn g args d im, k < N → (osem κ D P I).run ω s₀ k = some s → s.world.halted = false →
+    P.funs[s.fn]? = some fn → fn.code[s.pc]? = some (.call g args d) → I g = some im →
+    im.Answers κ D P ω g (args.map (Operand.eval s.frame)) s.mem s.world
+
+/-- The open run is the closed run up to step `N`. When every call of an import that it makes
+before step `N` is answered by the imported function's Lin call in `P`, each state the open run from
+`s₀` reaches within `N` steps is reached by the closed run of `P` from `s₀`, or both runs have
+halted with the same world, memory and clock. -/
+theorem orun_closed_below {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : ImpMap} {ω : Oracle}
+    {s₀ : State} {N : Nat} (H : AnsweredBelow κ D P I ω s₀ N) :
+    ∀ (n : Nat) (s : State), n ≤ N → (osem κ D P I).run ω s₀ n = some s →
       ∃ m t, (Lin.sem κ D P).run ω s₀ m = some t ∧ Same s t
-  | 0, s, h => by cases h; exact ⟨0, s₀, rfl, .inl rfl⟩
-  | n + 1, s', h => by
+  | 0, s, _, h => by cases h; exact ⟨0, s₀, rfl, .inl rfl⟩
+  | n + 1, s', hN, h => by
     rw [Sem.run_succ_right] at h
     cases hn : (osem κ D P I).run ω s₀ n with
     | none => simp [hn] at h
     | some s =>
       simp only [hn, Option.bind_some] at h
-      obtain ⟨m, t, hm, hst⟩ := orun_closed H n s hn
+      obtain ⟨m, t, hm, hst⟩ := orun_closed_below H n s (by omega) hn
       change ostep κ D P I ω s = some s' at h
       unfold ostep at h
       split at h
@@ -283,10 +292,19 @@ theorem orun_closed {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : ImpMap} {�
           cases h
           obtain ⟨fn, g, hf, hc, hI⟩ := impAt_eq_some.1 hi
           obtain ⟨m', t', hm', hs'⟩ :=
-            imp_closed (Bool.eq_false_iff.2 hw) hf hc (H n t fn g args d im hn
+            imp_closed (Bool.eq_false_iff.2 hw) hf hc (H n t fn g args d im (by omega) hn
               (Bool.eq_false_iff.2 hw) hf hc hI)
           exact ⟨m + m', t', by rw [Sem.run_add_of hm]; exact hm', hs'⟩
         · exact ⟨m + 1, s', by rw [Sem.run_succ_right, hm]; exact h, .inl rfl⟩
+
+/-- The open run is the closed run. When every call of an import that it makes is answered by the
+imported function's Lin call in `P`, each state the open run from `s₀` reaches is reached by the
+closed run of `P` from `s₀`, or both runs have halted with the same world, memory and clock. -/
+theorem orun_closed {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : ImpMap} {ω : Oracle}
+    {s₀ : State} (H : AnsweredFrom κ D P I ω s₀) (n : Nat) (s : State)
+    (h : (osem κ D P I).run ω s₀ n = some s) :
+    ∃ m t, (Lin.sem κ D P).run ω s₀ m = some t ∧ Same s t :=
+  orun_closed_below (N := n) (fun k s fn g args d im _ => H k s fn g args d im) n s (Nat.le_refl n) h
 
 /-- The open run never gets stuck when the closed run never does and every call of an import
 that it makes is answered by the imported function's Lin call. -/

@@ -347,7 +347,7 @@ theorem Part.answersLocal {P : Part} (C : P.Compiled) (ht : P.s.top = none) {imp
         simpa [List.getElem?_map] using hI'
       have hsh := hshape g' e he
       exact Export.imp_local hsh.onOwned hsh.keeps hsh.noData
-        (G j fn hj ω b f h w k x hfb hfit.2 hx fn' g' args d e hf hc he)
+        (G j fn hj ω b f h w k x (fun _ => hfb) hfit.2 hx fn' g' args d e hf hc he)
     obtain ⟨bytes, hR', hB⟩ := oreturns_local (extLocal _ _ _) himp hA hR
     refine ⟨Outcome.keep ⟨o₁.rets, bytes, o₁.world⟩ b (P.memAt j) h',
       .inl ⟨hfit, f, _, hargs, hR', hh, rfl⟩, rfl, rfl, fun y hy => ?_⟩

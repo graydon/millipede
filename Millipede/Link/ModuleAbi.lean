@@ -326,7 +326,7 @@ theorem Part.abiFor_of {P : Part} (ha : P.o.abi = true)
     H.own (κ := Millipede.X64.κ) (ω := ω) (fr := f) (h := s.mem.bytes) (w := s.world)
     (D := (conv P.k (Compile.x64C P.o) P.o.selX64).base (P.symAt σ b)) (by
       rw [hbase]
-      exact fun n x hx => G j fn hj ω b f _ _ n x hfb (by omega) hx)
+      exact fun n x hx => G j fn hj ω b f _ _ n x (fun _ => hfb) (by omega) hx)
   obtain ⟨e, t, hrt, hcost, hall, hend', hfoot⟩ := ocall_ext_foot H hg hv hE hD
     (hre _ _ hc) hfr hinv hrun' (hend.imp id fun ⟨fn', h1, h2, h3, _⟩ => ⟨fn', h1, h2, h3⟩) 0
   have hrt : msem.run ω (s, 0) e = some t := hrt

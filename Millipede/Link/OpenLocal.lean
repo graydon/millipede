@@ -278,4 +278,146 @@ theorem oreturns_local {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Im
   · rw [he]; exact hwo
   · rw [he]; exact hend
 
+/-! ## Bytes outside the data region -/
+
+/-- A step of Lin that does not stutter fetches an instruction whose memory access lies in the
+data region and executes it. -/
+theorem step_inv {κ : CostModel} {D : UInt64} {P : Lin.Prog} {ω : Oracle} {s s' : State}
+    (hw : s.world.halted = false) (h : Lin.step κ D P ω s = some s') :
+    ∃ fn i, P.funs[s.fn]? = some fn ∧ fn.code[s.pc]? = some i ∧ i.memOk D P.mem s.frame = true ∧
+      Lin.exec κ D ω fn i s = some s' := by
+  unfold Lin.step at h
+  simp only [hw, Bool.false_eq_true, ↓reduceIte] at h
+  split at h
+  · cases h
+  · rename_i fn hf
+    split at h
+    · cases h
+    · rename_i i hi
+      split at h
+      · exact ⟨fn, i, hf, hi, by assumption, h⟩
+      · cases h
+
+/-- Heap `h'` holds the bytes of heap `h` everywhere outside the `M` bytes from address `D`. -/
+def HKeep (D : UInt64) (M : Nat) (h h' : Heap) : Prop :=
+  ∀ y, ¬ Memory.InRange D M y → h' y = h y
+
+theorem HKeep.trans {D : UInt64} {M : Nat} {h h' h'' : Heap} (h1 : HKeep D M h h')
+    (h2 : HKeep D M h' h'') : HKeep D M h h'' := fun y hy => (h2 y hy).trans (h1 y hy)
+
+theorem store8_keep {h : Heap} {a y : UInt64} (hne : a ≠ y) (b : UInt8) : h.store8 a b y = h y := by
+  simp [Flat.Heap.store8, Ne.symm hne]
+
+/-- Writing bytes from `a` leaves every byte it does not reach as it was. -/
+theorem writeBytes_keep {y : UInt64} : ∀ (bs : List UInt8) (a : UInt64) {h : Heap},
+    (∀ i < bs.length, a + UInt64.ofNat i ≠ y) → h.writeBytes a bs y = h y
+  | [], _, _, _ => rfl
+  | b :: bs, a, h, hne => by
+    simp only [Flat.Heap.writeBytes]
+    rw [writeBytes_keep bs (a + 1) fun i hi => by
+      have := hne (i + 1) (by simp; omega)
+      rwa [UInt64.ofNat_add, show UInt64.ofNat 1 = 1 from rfl, UInt64.add_comm (UInt64.ofNat i),
+        ← UInt64.add_assoc] at this]
+    exact store8_keep (by simpa using hne 0 (by simp)) b
+
+/-- A store leaves every byte outside the bytes it writes as it was. -/
+theorem store_keep {h : Heap} {y : UInt64} (w : Flat.Width) (a v : UInt64)
+    (hne : ∀ i < w.bytes, a + UInt64.ofNat i ≠ y) : h.store w a v y = h y := by
+  cases w with
+  | w8 => exact store8_keep (by simpa using hne 0 (by decide)) _
+  | w64 =>
+    simp only [Flat.Heap.store]
+    have hl : ∀ i ∈ List.range 8, a + UInt64.ofNat i ≠ y := fun i hi =>
+      hne i (by simpa [Flat.Width.bytes] using hi)
+    generalize List.range 8 = l at hl
+    induction l generalizing h with
+    | nil => rfl
+    | cons i l ih =>
+      simp only [List.foldl_cons]
+      rw [ih (fun j hj => hl j (List.mem_cons_of_mem _ hj))]
+      exact store8_keep (hl i List.mem_cons_self) _
+
+/-- Every extern call of program `P` whose buffers lie in the data region of `M` bytes at `D`
+leaves every byte outside the region as it was (proof-only). -/
+def ExtKeeps (D : UInt64) (M : Nat) (P : Lin.Prog) : Prop :=
+  ∀ (i : Nat) (fn : Lin.Fn), P.funs[i]? = some fn → ∀ sym nr x args c, Instr.ext sym nr x args c ∈ fn.code →
+    ∀ ω f (h : Heap) w, Lin.extMemOk D M f args = true →
+      HKeep D M h (Flat.extRun ω sym nr args f h w).2.1
+
+/-- An instruction whose memory access lies in the data region leaves every byte outside the
+region as it was, when its extern call does. -/
+theorem exec_keep {κ : CostModel} {D : UInt64} {M : Nat} {ω : Oracle} {fn : Lin.Fn} {i : Instr}
+    {s s' : State}
+    (hext : ∀ sym nr x args c, i = .ext sym nr x args c → ∀ f (h : Heap) w,
+      Lin.extMemOk D M f args = true → HKeep D M h (Flat.extRun ω sym nr args f h w).2.1)
+    (hm : i.memOk D M s.frame = true) (h : Lin.exec κ D ω fn i s = some s') :
+    HKeep D M s.mem s'.mem := by
+  obtain ⟨fnum, pc, fr, st, mem, w, clk⟩ := s
+  cases i <;> simp only [Lin.exec, Option.some.injEq] at h
+  case store wd a off b =>
+    subst h
+    exact fun y hy => store_keep _ _ _ fun i hi heq =>
+      hy (heq ▸ inRange_of_inDataN hm hi)
+  case ext sym nr x args c =>
+    subst h
+    exact hext sym nr x args c rfl fr mem w hm
+  case ret =>
+    split at h
+    · cases h
+    · simp only [Option.some.injEq] at h; subst h; exact fun _ _ => rfl
+  all_goals (subst h; exact fun _ _ => rfl)
+
+/-- One step of the open semantics leaves every byte outside the data region as it was, when the
+extern calls of `P` do and so does the import that the state calls, if any. -/
+theorem ostep_keep {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : ImpMap} {ω : Oracle}
+    (hext : ExtKeeps D P.mem P) {s s' : State}
+    (himp : ∀ im args d, impAt P I s = some (im, args, d) →
+      HKeep D P.mem s.mem (im.mean ω D (args.map (Operand.eval s.frame)) s.mem s.world).bytes)
+    (hs : ostep κ D P I ω s = some s') : HKeep D P.mem s.mem s'.mem := by
+  unfold ostep at hs
+  split at hs
+  · cases hs; exact fun _ _ => rfl
+  split at hs
+  · rename_i im args d hi
+    cases hs
+    exact himp im args d hi
+  obtain ⟨fn, i, hf, hi, hm, he⟩ := step_inv (Bool.eq_false_iff.2 ‹_›) hs
+  exact exec_keep (fun sym nr x args c hc => hext _ fn hf sym nr x args c
+    (hc ▸ List.mem_of_getElem? hi) ω) hm he
+
+/-- An open run leaves every byte outside the data region as it was, when the extern calls of
+`P` do and so does every import the run calls. -/
+theorem orun_keep {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : ImpMap} {ω : Oracle}
+    (hext : ExtKeeps D P.mem P) :
+    ∀ (n : Nat) {s s' : State},
+      (∀ k x, (osem κ D P I).run ω s k = some x → ∀ im args d, impAt P I x = some (im, args, d) →
+        HKeep D P.mem x.mem (im.mean ω D (args.map (Operand.eval x.frame)) x.mem x.world).bytes) →
+      (osem κ D P I).run ω s n = some s' → HKeep D P.mem s.mem s'.mem
+  | 0, _, _, _, h => by cases h; exact fun _ _ => rfl
+  | n + 1, s, s', himp, h => by
+    rw [Sem.run_succ] at h
+    cases hs : ostep κ D P I ω s with
+    | none => change (ostep κ D P I ω s).bind _ = _ at h; rw [hs] at h; cases h
+    | some s₁ =>
+      change (ostep κ D P I ω s).bind _ = _ at h
+      rw [hs, Option.bind_some] at h
+      refine (ostep_keep hext (himp 0 s rfl) hs).trans
+        (orun_keep hext n (fun k x hx => himp (k + 1) x ?_) h)
+      rw [Sem.run_succ]
+      change (ostep κ D P I ω s).bind _ = _
+      rw [hs, Option.bind_some]; exact hx
+
+/-- An open call that returns leaves every byte outside the data region as it was at entry, when
+the extern calls of `P` do and so does every import the call makes. -/
+theorem oreturns_keep {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : ImpMap} {ω : Oracle}
+    (hext : ExtKeeps D P.mem P) {g : Nat} {f : Frame} {h : Heap} {w : World} {o : Outcome}
+    {clk : Nat}
+    (himp : ∀ k x, (osem κ D P I).run ω (linEntry g f h w) k = some x →
+      ∀ im args d, impAt P I x = some (im, args, d) →
+        HKeep D P.mem x.mem (im.mean ω D (args.map (Operand.eval x.frame)) x.mem x.world).bytes)
+    (hr : OReturns κ D P I ω g f h w o clk) : HKeep D P.mem h o.bytes := by
+  obtain ⟨n, s, hrun, -, hmem, -, -⟩ := hr
+  rw [← hmem]
+  exact orun_keep hext n himp hrun
+
 end Millipede.Comp.X64

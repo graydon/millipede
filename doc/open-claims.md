@@ -45,18 +45,15 @@ a theorem proves it or when it is listed here.
   hypothesis of `Comp.X64.link_sound_compiled` (Millipede/Link/LinkCompiled.lean), is not proved
   and has no statement of its own. Its source side needs the relation of a module to the program
   it was split from, which the frontend does not yet give.
-- `ExportKeeps.Statement` — Millipede/Link/LinkGlue.lean — that an open call of an
-  export of a compiled module leaves every byte outside its memory need as it was. Blocked on the
-  base check's invariant along the run, which places each import's owned bytes inside the caller's
-  memory need, and on a lemma bounding an extern call's write by its buffer's capacity.
-- An export of a compiled module is shown to answer as the Lin call of its function in a program
-  that holds the module's view renumbered (`Comp.X64.Part.exp_linAnswers`,
-  Millipede/Link/LinkGlue.lean), from `ExportKeeps.Statement`, for an entry that callers make and
-  when the export's own calls of imports are answered by Lin calls of that program. Open: the
-  program that the compiled modules make together, with each module's allocated functions
-  renumbered so that `Comp.X64.Glued` holds for each view, and the induction over the modules in
-  link order that answers every import call by a Lin call and shows that each call's region lies in
-  the caller's.
+- A program that holds the allocated functions of compiled modules in link order, as
+  `Comp.X64.Layout` (Millipede/Link/LinkProgram.lean) describes it, is not built from the modules:
+  no definition gives such a program and its numbering from a list of `Comp.X64.Part`s, and
+  `Layout.answers` and `Layout.entry_closed` take one as a hypothesis. The modules' own construction
+  (`Mod.renumber` of each module's `Passes.p`, with `Mod.Run.lock` relating it to `Mod.combined`)
+  is stated over `Mod.Run`, not over `Part`s, and the two are not related.
+- The entry module's open run is `Q`'s closed run (`Comp.X64.Layout.entry_closed`) only when every
+  call of an import in that run passes a region inside `Q`'s data region (`hreg`). The base check
+  that gives this for every other module does not run on the module that holds the entry function.
 
 ## Still refused by `compile` (open)
 

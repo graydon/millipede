@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Link.OpenDet
+public import Millipede.Link.OpenLocal
 public import Millipede.Object.Renumber
 
 @[expose] public section
@@ -40,6 +40,16 @@ def Imp.Agree (B D : UInt64) (im im' : Imp) : Prop :=
 functions of their programs, or both are imports that agree (proof-only). -/
 def ImpsAgree (B D : UInt64) (I J : ImpMap) (g g' : Nat) : Prop :=
   (I g = none ∧ J g' = none) ∨ ∃ im im', I g = some im ∧ J g' = some im' ∧ Imp.Agree B D im im'
+
+/-- Import `im` with its region base fixed at `B`: whatever base the caller's semantics passes, it
+answers as `im` called with `B`. A module's view runs an export with the export's region base, and
+the program that holds the view runs it with the program's base, so the program answers the view's
+import calls with the view's base fixed. -/
+def Imp.at (im : Imp) (B : UInt64) : Imp :=
+  ⟨fun ω _ => im.mean ω B, fun ω _ => im.cost ω B, im.stack⟩
+
+theorem Imp.agree_at (im : Imp) (B D : UInt64) : Imp.Agree B D im (im.at B) :=
+  fun _ _ _ _ => ⟨rfl, rfl⟩
 
 theorem Imp.Agree.exec {B D : UInt64} {im im' : Imp} (h : Imp.Agree B D im im') (ω : Oracle)
     (args : List Operand) (d : Nat) (s : State) : im'.exec D ω args d s = im.exec B ω args d s := by
@@ -95,24 +105,6 @@ theorem exec_noBase {κ : CostModel} {B D : UInt64} {ω : Oracle} {fn : Lin.Fn} 
     (hi : ∀ x, i ≠ .base x) (s : State) : Lin.exec κ D ω fn i s = Lin.exec κ B ω fn i s := by
   cases i <;> try rfl
   exact absurd rfl (hi _)
-
-/-- A step of Lin that does not stutter fetches an instruction whose memory access lies in the
-data region and executes it. -/
-theorem step_inv {κ : CostModel} {D : UInt64} {P : Lin.Prog} {ω : Oracle} {s s' : State}
-    (hw : s.world.halted = false) (h : Lin.step κ D P ω s = some s') :
-    ∃ fn i, P.funs[s.fn]? = some fn ∧ fn.code[s.pc]? = some i ∧ i.memOk D P.mem s.frame = true ∧
-      Lin.exec κ D ω fn i s = some s' := by
-  unfold Lin.step at h
-  simp only [hw, Bool.false_eq_true, ↓reduceIte] at h
-  split at h
-  · cases h
-  · rename_i fn hf
-    split at h
-    · cases h
-    · rename_i i hi
-      split at h
-      · exact ⟨fn, i, hf, hi, by assumption, h⟩
-      · cases h
 
 namespace Glued
 
@@ -237,6 +229,136 @@ theorem oreturns (G : Glued P Q I J π B D) {κ : CostModel} {ω : Oracle} {g : 
   · obtain ⟨m, hq'⟩ := G.funs _ _ hown.1 hf
     refine .inr ⟨fn.renN π m, by simp [Lin.State.ren, hst], hq', ?_, hrets⟩
     simp [Lin.Fn.renN, Lin.State.ren, hi, Lin.Instr.ren]
+
+
+/-- The function at `π i` in `Q` is the renamed function `i` of `P`, so a call there is a renamed
+call of `P`. -/
+theorem call_ren {i : Nat} {fn0 fn : Lin.Fn} {m : String} {π : Nat → Nat} {Q : Lin.Prog}
+    (hq : Q.funs[π i]? = some (fn0.renN π m)) (hf : Q.funs[π i]? = some fn) {pc G' : Nat}
+    {args : List Operand} {d : Nat} (hc : fn.code[pc]? = some (.call G' args d)) :
+    ∃ g', fn0.code[pc]? = some (.call g' args d) ∧ π g' = G' := by
+  rw [hq] at hf; cases hf
+  simp only [Lin.Fn.renN, List.getElem?_map, Option.map_eq_some_iff] at hc
+  obtain ⟨i0, h0, he⟩ := hc
+  cases i0 <;> simp [Lin.Instr.ren] at he
+  obtain ⟨rfl, rfl, rfl⟩ := he
+  exact ⟨_, h0, rfl⟩
+
+/-- A running state that takes a step of the open semantics runs a function of the program. -/
+theorem ostep_funs {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : ImpMap} {ω : Oracle}
+    {s s' : State} (hw : s.world.halted = false) (h : X64.ostep κ D P I ω s = some s') :
+    ∃ fn, P.funs[s.fn]? = some fn := by
+  unfold X64.ostep at h
+  simp only [hw, Bool.false_eq_true, ↓reduceIte] at h
+  cases himp : impAt P I s with
+  | some x =>
+    obtain ⟨im, args, d⟩ := x
+    obtain ⟨fn, -, hf, -⟩ := impAt_eq_some.1 himp
+    exact ⟨fn, hf⟩
+  | none =>
+    rw [himp] at h
+    obtain ⟨fn, -, hf, -⟩ := step_inv hw h
+    exact ⟨fn, hf⟩
+
+/-- Every call of an import in the open run of `Q` from the renumbered entry of an open call of `P`
+that returns is answered, when every call of an import in the open run of `P` is answered at its
+renumbered callee. Up to the call's return the run of `Q` is the renumbered run of `P`, and
+after it the run of `Q` takes no further step or stays halted. -/
+theorem answered (G : Glued P Q I J π B D) {κ : CostModel} {ω : Oracle} {g : Nat} (hg : I g = none)
+    {f : Frame} {h : Heap} {w : World} {o : Outcome} {clk : Nat}
+    (hr : OReturns κ B P I ω g f h w o clk)
+    (HV : ∀ k y fn g' args d im, (osem κ B P I).run ω (linEntry g f h w) k = some y →
+      y.world.halted = false → P.funs[y.fn]? = some fn → fn.code[y.pc]? = some (.call g' args d) →
+      J (π g') = some im →
+      im.Answers κ D Q ω (π g') (args.map (Operand.eval y.frame)) y.mem y.world) :
+    AnsweredFrom κ D Q J ω (linEntry (π g) f h w) := by
+  intro k x fn G' args d im hk hxw hf hc hJ
+  obtain ⟨n, s, hrun, -, -, -, hend⟩ := hr
+  have hent : (linEntry g f h w).ren π = linEntry (π g) f h w := by
+    simp [linEntry, Lin.State.ren]
+  have h0 : OwnState I (linEntry g f h w) := ⟨hg, by simp [linEntry]⟩
+  -- the state `x` is a renamed state `y` of `P`'s run that steps, or the run's last state
+  obtain ⟨k', y, hy, rfl, hstep⟩ : ∃ k' y, (osem κ B P I).run ω (linEntry g f h w) k' = some y ∧
+      x = y.ren π ∧ ((∃ y', X64.ostep κ B P I ω y = some y') ∨ y = s) := by
+    rcases Nat.lt_or_ge k n with hkn | hnk
+    · obtain ⟨y, hy⟩ := Option.isSome_iff_exists.1
+        (Sem.run_isSome_of_le (Nat.succ_le_of_lt hkn) (by rw [hrun]; rfl))
+      obtain ⟨y₁, hy₁⟩ : ∃ y₁, (osem κ B P I).run ω (linEntry g f h w) k = some y₁ :=
+        Option.isSome_iff_exists.1 (Sem.run_isSome_of_le (Nat.le_succ k) (by rw [hy]; rfl))
+      have hq := (G.orun k h0 hy₁).2
+      rw [hent, hk] at hq
+      refine ⟨k, y₁, hy₁, (Option.some.inj hq), .inl ?_⟩
+      rw [Sem.run_succ_right, hy₁, Option.bind_some] at hy
+      exact ⟨y, hy⟩
+    · have hq := (G.orun n h0 hrun).2
+      rw [hent] at hq
+      obtain ⟨d', rfl⟩ := Nat.exists_eq_add_of_le hnk
+      rw [Sem.run_add_of hq] at hk
+      have hfin : OFinal Q (s.ren π) := by
+        rcases hend with hh | ⟨fn1, hst, hf1, hi1, -⟩
+        · exact .inl hh
+        · obtain ⟨m, hq1⟩ := G.funs _ _ (G.orun n h0 hrun).1.1 hf1
+          exact .inr ⟨_, by simp [Lin.State.ren, hst], hq1,
+            by simp [Lin.Fn.renN, Lin.State.ren, hi1, Lin.Instr.ren]⟩
+      exact ⟨n, s, hrun, orun_from_final hfin hk, .inr rfl⟩
+  have hown := (G.orun k' h0 hy).1
+  have hyw : y.world.halted = false := hxw
+  obtain ⟨fn0, hf0⟩ : ∃ fn0, P.funs[y.fn]? = some fn0 := by
+    rcases hstep with ⟨y', hy'⟩ | rfl
+    · exact ostep_funs hyw hy'
+    · rcases hend with hh | ⟨fn1, -, hf1, -⟩
+      · rw [hh] at hyw; cases hyw
+      · exact ⟨fn1, hf1⟩
+  obtain ⟨m, hq0⟩ := G.funs _ _ hown.1 hf0
+  obtain ⟨g', hc0, rfl⟩ := call_ren hq0 hf hc
+  exact HV k' y fn0 g' args d im hy hyw hf0 hc0 hJ
+
+/-- Every call of an import in the open run of `Q` from the renumbered entry of `P`'s open run
+is answered before step `n`, when the open run of `P` takes `n` steps and every call of an import in
+it is answered at its renumbered callee. Before step `n` the run of `Q` is the renumbered run of
+`P`. -/
+theorem answered_below (G : Glued P Q I J π B D) {κ : CostModel} {ω : Oracle} {g : Nat}
+    (hg : I g = none) {f : Frame} {h : Heap} {w : World} {n : Nat} {s : State}
+    (hrun : (osem κ B P I).run ω (linEntry g f h w) n = some s)
+    (HV : ∀ k y fn g' args d im, (osem κ B P I).run ω (linEntry g f h w) k = some y →
+      y.world.halted = false → P.funs[y.fn]? = some fn → fn.code[y.pc]? = some (.call g' args d) →
+      J (π g') = some im →
+      im.Answers κ D Q ω (π g') (args.map (Operand.eval y.frame)) y.mem y.world) :
+    AnsweredBelow κ D Q J ω (linEntry (π g) f h w) n := by
+  intro k x fn G' args d im hkn hk hxw hf hc hJ
+  have hent : (linEntry g f h w).ren π = linEntry (π g) f h w := by
+    simp [linEntry, Lin.State.ren]
+  have h0 : OwnState I (linEntry g f h w) := ⟨hg, by simp [linEntry]⟩
+  obtain ⟨y', hy'⟩ := Option.isSome_iff_exists.1
+    (Sem.run_isSome_of_le (Nat.succ_le_of_lt hkn) (by rw [hrun]; rfl))
+  obtain ⟨y, hy⟩ : ∃ y, (osem κ B P I).run ω (linEntry g f h w) k = some y :=
+    Option.isSome_iff_exists.1 (Sem.run_isSome_of_le (Nat.le_succ k) (by rw [hy']; rfl))
+  obtain ⟨hown, hq⟩ := G.orun k h0 hy
+  rw [hent, hk] at hq
+  cases hq
+  rw [Sem.run_succ_right, hy, Option.bind_some] at hy'
+  have hyw : y.world.halted = false := hxw
+  obtain ⟨fn0, hf0⟩ := ostep_funs hyw hy'
+  obtain ⟨m, hq0⟩ := G.funs _ _ hown.1 hf0
+  obtain ⟨g', hc0, rfl⟩ := call_ren hq0 hf hc
+  exact HV k y fn0 g' args d im hy hyw hf0 hc0 hJ
+
+/-- Each state that the open run of `P` from one of its own functions reaches is, renumbered, a
+state that the closed run of `Q` reaches, or both have halted alike, when every call of an import
+in the open run of `P` is answered at its renumbered callee. -/
+theorem orun_closed (G : Glued P Q I J π B D) {κ : CostModel} {ω : Oracle} {g : Nat}
+    (hg : I g = none) {f : Frame} {h : Heap} {w : World} {n : Nat} {s : State}
+    (hrun : (osem κ B P I).run ω (linEntry g f h w) n = some s)
+    (HV : ∀ k y fn g' args d im, (osem κ B P I).run ω (linEntry g f h w) k = some y →
+      y.world.halted = false → P.funs[y.fn]? = some fn → fn.code[y.pc]? = some (.call g' args d) →
+      J (π g') = some im →
+      im.Answers κ D Q ω (π g') (args.map (Operand.eval y.frame)) y.mem y.world) :
+    ∃ m t, (Lin.sem κ D Q).run ω (linEntry (π g) f h w) m = some t ∧ Same (s.ren π) t := by
+  have hent : (linEntry g f h w).ren π = linEntry (π g) f h w := by
+    simp [linEntry, Lin.State.ren]
+  have hq := (G.orun n ⟨hg, by simp [linEntry]⟩ hrun).2
+  rw [hent] at hq
+  exact orun_closed_below (G.answered_below hg hrun HV) n _ (Nat.le_refl n) hq
 
 end Glued
 
