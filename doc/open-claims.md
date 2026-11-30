@@ -29,23 +29,11 @@ a theorem proves it or when it is listed here.
 - That compiled programs meet the two hypotheses of `X64.abi_align` (Millipede/Target/X64/AbiAlign.lean),
   that every called function that makes a call contains `ret` and that the bottom activation has the
   parity `X64.BotParity` gives (`main` without `ret`, a function entered from outside with `ret`), is
-  not proved, so `rsp` alignment at calls holds for compiled code only through those hypotheses.
-- `Comp.X64.OpenAbi.Statement` — Millipede/Link/ModuleOf.lean —
-  that each exported function of a module compiled on its own under `--abi`, other than the module
-  that holds the entry function, meets the x64 calling contract with the meaning of its open Lin
-  call, in which each call of an import runs the import's contract, when the contract's argument
-  words cover the locations the function reads at its entry and the last word's location holds the
-  base slot exactly when it is live. `Comp.X64.openAbi_of` (Millipede/Link/ModuleAbi.lean) derives
-  it from two properties of the code a module's compile produces, which are not derived yet. The
-  first is `Comp.X64.Part.OpenFacts`: every callee that makes a call contains `ret`, and so does
-  each export, as `X64.abi_align` needs, and no own function has a `base` instruction, because
-  lowering emits `base` only in the entry function; deriving it needs that fact of the front end
-  and its preservation by each pass. The second is `Comp.X64.Part.PassesBaseM`: every call of an
-  import passes, in each location that holds the import's base slot, a region base whose memory need
-  lies in the caller's, as lowering passes the caller's base raised by its watermark; deriving it
-  needs an invariant of the allocated code's runs. `Comp.X64.Part.moduleSound` proves
-  `ModuleSound` of the module from the same facts, when every open call also returns
-  (`Comp.X64.Part.Returns`) and the imports satisfy `Comp.X64.ImpShape`, which
+  not proved for a program compiled as a whole, so `rsp` alignment at its calls holds only through
+  those hypotheses.
+- That a module compiled on its own meets `ModuleSound` is not proved outright.
+  `Comp.X64.Part.moduleSound` (Millipede/Link/ModuleAbi.lean) proves it when every open call
+  returns (`Comp.X64.Part.Returns`) and the imports satisfy `Comp.X64.ImpShape`, which
   `Comp.X64.modulesOf_shapes` (Millipede/Link/LinkShape.lean) proves for the modules of a link of
   modules compiled under one set of options whose signatures agree, from the open statement below.
   A module whose imports do not all resolve to exports of the modules before it, or that imports a

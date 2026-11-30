@@ -2,6 +2,7 @@ module
 
 public import Millipede.Link.ModuleLoad
 public import Millipede.Link.OpenRun
+public import Millipede.Object.ModuleShape
 
 @[expose] public section
 
@@ -14,6 +15,8 @@ data region, in the form the module's open run reads them. Each own function pas
 well-formedness check in the view, so the view is well formed and each own function calls only
 functions before it. The compile's budget check of each own function, with the module's
 potentials, is the local budget check of the whole view, because a stub has no code to check.
+In a module without the entry function every own function contains `ret` and no `base`
+instruction, as its compile's passes keep them.
 -/
 
 namespace Millipede.Comp.X64
@@ -105,5 +108,58 @@ theorem Part.budget {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.ps) (mm 
       (viewP P.out P.ps).retLens (viewP P.out P.ps) i pc fn x) hcg, show RegAlloc.retLen (P.viewM mm) = RegAlloc.retLen (viewP P.out P.ps)
       from rfl, ← RegAlloc.natAt_retLens_eq]
     exact hc
+
+/-- Each own function of a compiled module without the entry function contains `ret` and no
+`base` instruction. -/
+theorem Part.shape {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.ps) (ht : P.s.top = none)
+    {j : Nat} {fn : Lin.Fn} (hj : P.ps.p[j]? = some fn) : HasRet fn ∧ NoBaseFn fn := by
+  refine M.shape hj ?_
+  have F := PassFacts.of M.passes
+  have := (List.getElem?_eq_some_iff.1 hj).1
+  rw [F.lengths.2.2.1, Src.lin_length_none ht] at this
+  exact this
+
+/-- A function of a compiled module's view that makes a call is an own function, which contains
+`ret` when the module has no entry function. -/
+theorem Part.returns_of_calls {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.ps)
+    (ht : P.s.top = none) (mm g : Nat) (hc : Millipede.X64.Calls (Sel.calleeFn (P.viewM mm) g)) :
+    Millipede.X64.returns (Sel.calleeFn (P.viewM mm) g) = true := by
+  obtain ⟨pc, g', args, d, hpc⟩ := hc
+  unfold Sel.calleeFn at hpc ⊢
+  change ((viewP P.out P.ps).funs[g]?.getD default).code[pc]? = _ at hpc
+  change Millipede.X64.returns ((viewP P.out P.ps).funs[g]?.getD default) = true
+  rw [viewP_get] at hpc ⊢
+  split
+  · rename_i hlt
+    simp only [hlt, ↓reduceIte] at hpc
+    simp [stubAt_code] at hpc
+  · rename_i hlt
+    simp only [hlt, ↓reduceIte] at hpc
+    cases hf : P.ps.p[g - P.out.imports.length]? with
+    | none =>
+      rw [hf] at hpc
+      have : (default : Lin.Fn).code = [] := rfl
+      simp [this] at hpc
+    | some fn =>
+      simpa [Millipede.X64.returns, HasRet] using (Part.shape M ht hf).1
+
+/-- In the view of a compiled module without the entry function, every callee that makes a call
+returns. -/
+theorem Part.calleesReturn {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.ps)
+    (ht : P.s.top = none) (mm : Nat) : Millipede.X64.CalleesReturn (P.viewM mm) :=
+  fun _ _ _ g _ _ _ _ hc => Part.returns_of_calls M ht mm g hc
+
+/-- Each own function of a compiled module without the entry function returns. -/
+theorem Part.ownReturns {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.ps)
+    (ht : P.s.top = none) {j : Nat} {fn : Lin.Fn} (hj : P.ps.p[j]? = some fn) (mm : Nat) :
+    Millipede.X64.returns (Sel.calleeFn (P.viewM mm) (P.base + j)) = true := by
+  unfold Sel.calleeFn
+  rw [show (P.viewM mm).funs[P.base + j]? = some fn from (viewP_own P.out P.ps j).trans hj]
+  simpa [Millipede.X64.returns, HasRet] using (Part.shape M ht hj).1
+
+/-- No own function of a compiled module without the entry function has a `base` instruction. -/
+theorem Part.noBase {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.ps)
+    (ht : P.s.top = none) : P.NoBase :=
+  fun _ _ x hj => (Part.shape M ht hj).2 x
 
 end Millipede.Comp.X64

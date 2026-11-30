@@ -3,6 +3,7 @@ module
 public import Millipede.Top.Compile
 public import Std.Data.HashMap
 public import Millipede.Object.Renumber
+public import Millipede.Object.ModuleBase
 
 @[expose] public section
 
@@ -631,6 +632,29 @@ def _root_.Millipede.Obj.names (o : Obj) : List String :=
 callees alone, so a module refuses every C call, whatever stack it declares. -/
 def noCCalls (fns : List Lin.Fn) : Bool := fns.all fun f => f.code.all (!·.isCCall)
 
+/-- No function of `fns` reads the address of the data region with a `base` instruction. A
+module's function other than the entry reaches memory only through the region base that its
+caller passes, so a module refuses a `base` instruction anywhere but in the entry function. -/
+def noBases (fns : List Lin.Fn) : Bool :=
+  fns.all fun f => f.code.all fun | .base _ => false | _ => true
+
+/-- What the base check reads of the view of a module with `base` imports of signatures `sigs`,
+own functions `p` after allocation with maps `maps` and live sets `lv`, and memory needs `mems`, with
+the facts of the analysis. -/
+def baseViewOf (sigs : Nat → Option Sig) (base : Nat) (mems : List Nat) (p : List Lin.Fn)
+    (maps : Array (Array LocMap)) (lv : LiveSets) : BaseView :=
+  let rl := Lin.natAt (view base (stubAt sigs (·.frame)) p).retLens
+  let mem := fun g => if g < base then ((sigs g).map (·.memNeed)).getD 0 else mems.getD (g - base) 0
+  let seed := fun i => (RegAlloc.mapOf maps i 0).filterMap fun (s, x) =>
+    if s == Flat.BP && (RegAlloc.liveAt lv i 0).contains x then some x else none
+  let A := ((p.zipIdx base).map fun (fn, i) =>
+    BaseView.analyse rl base (mem i) (seed i) fn.code.toArray).toArray
+  { base, mem, rl, seed
+    impBase := fun g => match sigs g with
+      | some sg => sg.entry.filterMap fun (s, x) => if s == Flat.BP then some x else none
+      | none => []
+    facts := fun i pc => if i < base then none else ((A[i - base]?).bind (·[pc]?)).join }
+
 /-- The callees of a function. -/
 def callees (fn : Lin.Fn) : List Nat :=
   fn.code.filterMap fun | .call g _ _ => some g | _ => none
@@ -719,11 +743,15 @@ def compile (T : Tgt) (o : Compile.Options) (s : Src) (sigs : String → Option 
   unless T.guard do throw "module: the backend does not select at these register locations"
   let imps ← importSigs s sigs
   if s.lin.isEmpty then throw s!"module {s.name}: no functions"
+  unless noBases (s.fns.map Lin.linFn) do
+    throw s!"module {s.name}: a function other than the entry reads the data region's address"
   -- only the signatures of the imports are read, by their number in the view
   let ws := s.words
   let ps ← passes T o (imps.toArray[·]?) imps.length (argWordsAt ws imps.length) s.lin
   unless noCCalls ps.p do
     throw s!"module {s.name}: calls of C functions are compiled only in a whole program"
+  unless s.top.isSome || (baseViewOf (imps.toArray[·]?) imps.length s.mems ps.p ps.maps ps.lv).ok ps.p do
+    throw s!"module {s.name}: a call passes a region base outside the caller's memory need"
   let exps := expsOf imps.length s.lin s.mems ps ps.pot.get
   let ((fobjs, dobj), calls) ← emit T s imps ps exps
   let cobjs ← T.stubs s exps imps.length (argWordsAt ws imps.length)

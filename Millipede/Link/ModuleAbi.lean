@@ -1,6 +1,6 @@
 module
 
-public import Millipede.Link.ModuleFacts
+public import Millipede.Link.ModuleBase
 
 @[expose] public section
 
@@ -15,9 +15,10 @@ the region base that the caller passes. Under that assignment the caller's entry
 of the open run that `ocall_ext` simulates, and each import that can stand for a signature the
 module was compiled against can stand for the stub of that signature in the view.
 
-The end of that run is the contract's return, so each export meets its contract, as
-`Part.abiFor_of` proves, when the module's code has the properties that `Part.OpenFacts` and
-`Part.PassesBaseM` state. The view counts each import's stub by its frame where the contract counts
+The end of that run is the contract's return, so each export of a module without the entry
+function meets its contract, as `Part.abiFor_of` proves. Every function of such a module contains
+`ret` and none has a `base` instruction, and every call of an import passes a region base inside
+the caller's memory need, which the module's compile checks. The view counts each import's stub by its frame where the contract counts
 the import by its declared stack, and the first is within the second when each declared stack
 covers its stub's frame.
 -/
@@ -159,69 +160,6 @@ theorem Part.needs_le_open (P : Part) {I : List Imp} (hI : I.length = P.base)
 
 /-! ## The contract of each export -/
 
-/-- What the composition needs of a compiled module beyond what its compile checks (proof-only
-evidence). Every callee that makes a call returns, and so does each export, which
-`OpenAbi.Statement` asks of a module without the entry function, and none of the module's own
-functions has a `base` instruction. -/
-structure Part.OpenFacts (P : Part) : Prop where
-  callees : ∀ mm, Millipede.X64.CalleesReturn (P.viewM mm)
-  returns : ∀ j fn mm, P.ps.p[j]? = some fn → P.exported j fn = true →
-    Millipede.X64.returns (Sel.calleeFn (P.viewM mm) (P.base + j)) = true
-  noBase : P.NoBase
-
-/-- Every call of an import in an open run of an export of compiled module `P`, entered with the
-export's region base `b` in the location of its last argument word, with any meanings `I` of the
-imports, gives the import a region base whose memory need lies within the export's memory need from
-`b` (a proof-only property of the module's code). The callee's memory need is at most the
-export's, and every location that holds the callee's base slot at its entry is passed a word in
-that range. This holds of compiled code, because the compiler passes its base raised by the memory
-it keeps and the export's memory need covers the callee's. -/
-def Part.PassesBaseM (P : Part) : Prop :=
-  ∀ (I : List Imp) j fn, P.ps.p[j]? = some fn → ∀ ω (b : UInt64) fr h w n x,
-    fr (P.k + Compile.x64Args.getD (P.ar j - 1) 0) = b → b.toNat + P.memAt j < 2 ^ 64 →
-    (osem Millipede.X64.κ b (P.viewM (P.memAt j)) I).run ω (linEntry (P.base + j) fr h w) n = some x →
-    ∀ fn' g' args d sg, (P.viewM (P.memAt j)).funs[x.fn]? = some fn' →
-      fn'.code[x.pc]? = some (.call g' args d) → P.out.imports[g']? = some sg →
-      sg.memNeed ≤ P.memAt j ∧ ∀ L, (Flat.BP, L) ∈ sg.entry →
-        b.toNat ≤ ((args.map (Flat.Operand.eval x.frame)).getD L 0).toNat ∧
-          ((args.map (Flat.Operand.eval x.frame)).getD L 0).toNat + sg.memNeed ≤ b.toNat + P.memAt j
-
-/-- Every call of an import in an open run of an export of compiled module `P` with the imports
-`imps`, entered with the export's region base `b` in its base location, gives the import a region
-base whose memory need lies within the export's memory need from `b`. -/
-def Part.PassesBase (P : Part) (imps : List Export) : Prop :=
-  ∀ j fn, P.ps.p[j]? = some fn → ∀ ω (b : UInt64) fr h w n x,
-    fr (P.k + Compile.x64Args.getD (P.ar j - 1) 0) = b → b.toNat + P.memAt j < 2 ^ 64 →
-    (osem Millipede.X64.κ b (P.viewM (P.memAt j)) (imps.map (Export.imp P.k))).run ω
-      (linEntry (P.base + j) fr h w) n = some x →
-    ∀ fn' g' args d e, (P.viewM (P.memAt j)).funs[x.fn]? = some fn' →
-      fn'.code[x.pc]? = some (.call g' args d) → imps[g']? = some e →
-      e.InRegion b (P.memAt j)
-        (e.sig.baseOfArgs b (argWords P.k e.sig b (args.map (Flat.Operand.eval x.frame))))
-
-/-- A compiled module whose code passes region bases as `PassesBaseM` states passes them as its
-imports' contracts ask, for imports that can stand for its signatures: an import that reads its
-base reads it from the location where the signature's entry map holds the base slot, and one that
-does not is given the caller's base, within whose memory need its own lies. -/
-theorem Part.passesBase_of {P : Part} (G : P.PassesBaseM) {imps : List Export}
-    (hshape : ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e) :
-    P.PassesBase imps := by
-  intro j fn hj ω b fr h w n x hfr hb hrun fn' g' args d e hf hc he
-  have hsh := hshape g' e he
-  obtain ⟨sg, hsg, -, -⟩ := hsh.sig
-  obtain ⟨hmem, hloc⟩ := G _ j fn hj ω b fr h w n x hfr hb hrun fn' g' args d sg hf hc hsg
-  have hm := hsh.memNeed sg hsg
-  have hlt : e.sig.args - 1 < (argWords P.k e.sig b (args.map (Flat.Operand.eval x.frame))).length := by
-    rw [argWords_length]; have := hsh.pos; omega
-  simp only [Sig.baseOfArgs, hsh.base, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hlt,
-    Option.getD_some, argWords_getElem hlt]
-  split
-  · rename_i hr
-    have := hloc _ (hsh.baseAt sg hsg hr)
-    rw [List.getD_eq_getElem?_getD] at this
-    unfold Export.InRegion; rw [hm]; exact this
-  · unfold Export.InRegion; rw [hm]; omega
-
 /-- The constant of export `j`'s bound under the certificate `Ct`: its entry sequence, its save
 stores, the certified potential at its entry and the eight moves of its returned words at most. -/
 noncomputable def Part.cgOf (P : Part) (Ct : Sel.Cert) (j : Nat) : Nat :=
@@ -244,23 +182,27 @@ theorem out_scratch {sp a : UInt64} {S : Nat} (hS : S ≤ sp.toNat)
 
 open Millipede.X64 in
 /-- Each export of a compiled module meets the contract with its open Lin meaning under imports
-that can stand for its signatures, when its bound's constant is `cgOf` of the module's potentials,
-the module has the properties of compiled code that `OpenFacts` and `PassesBaseM` state, and every
-location live at an export's entry is the pinned location of one of its argument words. The
+that can stand for its signatures, when the module has no entry function, its bound's constant is
+`cgOf` of the module's potentials, every location live at an export's entry is the pinned location
+of one of its argument words, and a live location holds the base slot exactly when it is the last
+word's location. The
 caller's entry is an entry of the view's selection with the data region at the export's region
 base, the imports meet the contracts of their stubs, and the run that `ocall_ext_foot` gives ends
 at the contract's return. -/
 theorem Part.abiFor_of {P : Part} (ha : P.o.abi = true)
-    (M : ModRun (x64Tgt P.o) P.o P.s P.out P.ps) (hs : P.Selected) (F : P.OpenFacts)
+    (M : ModRun (x64Tgt P.o) P.o P.s P.out P.ps) (hs : P.Selected) (ht : P.s.top = none)
     (hcg : P.cg = P.cgOf P.ps.pot.get)
     (hlive : ∀ j x, x ∈ RegAlloc.liveAt P.ps.lv (P.base + j) 0 →
       ∃ i, i < P.ar j ∧ x = P.k + Compile.x64Args.getD i 0)
     {imps : List Export} (hI : imps.length = P.base)
-    (hshape : ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e) (G : P.PassesBaseM) :
+    (hshape : ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e)
+    (hbase : ∀ j x, x ∈ RegAlloc.liveAt P.ps.lv (P.base + j) 0 →
+      ((Flat.BP, x) ∈ RegAlloc.mapOf P.ps.maps (P.base + j) 0 ↔
+        x = P.k + Compile.x64Args.getD (P.ar j - 1) 0)) :
     P.AbiFor imps := by
   intro j fn hj hex h0 h6 σ Ctx hst hre hl himps a ha'
   intro ω args s o clk hc hp hR
-  have G := Part.passesBase_of G hshape
+  have G := Part.passesBase_of (Part.passesBaseM M ht hbase) hI hshape
   have hsgOf : ∀ (g : Nat) (sg : Mod.Sig), P.out.imports[g]? = some sg →
       ∃ e, imps[g]? = some e ∧ ImpShape P.k (Compile.x64C P.o) P.out g e := fun g sg hsg => by
     have hg : g < imps.length := by rw [hI]; exact (List.getElem?_eq_some_iff.1 hsg).1
@@ -279,7 +221,7 @@ theorem Part.abiFor_of {P : Part} (ha : P.o.abi = true)
     rw [← hsgdef]; rfl
   have hmemN : sg.memNeed = P.memAt j := by rw [← hsgdef]; rfl
   have hdata : ∀ vs, sg.data vs = [] := by rw [← hsgdef]; exact fun _ => rfl
-  have hE := Part.extEntry hs F.noBase (hl _ hc).1 (hl _ hc).2 ?himp ha' (hsgdef ▸ hp) P.o.selX64
+  have hE := Part.extEntry hs (Part.noBase M ht) (hl _ hc).1 (hl _ hc).2 ?himp ha' (hsgdef ▸ hp) P.o.selX64
   case himp =>
     intro g hg'
     obtain ⟨e, he⟩ : ∃ e, imps[g]? = some e := ⟨_, List.getElem?_eq_getElem (by omega)⟩
@@ -328,8 +270,8 @@ theorem Part.abiFor_of {P : Part} (ha : P.o.abi = true)
           simpa [List.getElem?_map] using him
         exact (hshape g e he).stack sg hsg) _
       top := by have := hp.align; have := Nat.mul_div_le sg.stack 8; simp only [Part.loOf]; omega
-      callees := F.callees _
-      bot := F.returns j fn _ hj hex
+      callees := Part.calleesReturn M ht _
+      bot := Part.ownReturns M ht hj _
       own := by rw [hI]; omega
       code := fun g' hg' gf hgf => by
         rw [hI] at hg'
@@ -445,39 +387,31 @@ theorem Part.abiFor_of {P : Part} (ha : P.o.abi = true)
         simp only [Part.loOf]
         omega
 
-/-- A compiled module without the entry function, whose code has the properties that `OpenFacts`
-and `PassesBaseM` state and whose open calls return, meets its
-contract as a module with its exports' bounds given by `cgOf`, when every location live at an
-export's entry is the pinned location of one of its argument words and its exports' arguments fit
-the registers. -/
+/-- A compiled module without the entry function whose open calls return meets its contract as a
+module with its exports' bounds given by `cgOf`, when every location live at an export's entry is
+the pinned location of one of its argument words, a live location holds the base slot exactly when
+it is the last word's location, and its exports' arguments fit the registers. -/
 theorem Part.moduleSound {P : Part} (ha : P.o.abi = true)
-    (M : ModRun (x64Tgt P.o) P.o P.s P.out P.ps) (hs : P.Selected) (F : P.OpenFacts)
+    (M : ModRun (x64Tgt P.o) P.o P.s P.out P.ps) (hs : P.Selected) (ht : P.s.top = none)
     (hcg : P.cg = P.cgOf P.ps.pot.get)
     (hlive : ∀ j x, x ∈ RegAlloc.liveAt P.ps.lv (P.base + j) 0 →
       ∃ i, i < P.ar j ∧ x = P.k + Compile.x64Args.getD i 0)
     {imps : List Export} (hI : imps.length = P.base)
-    (hshape : ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e) (G : P.PassesBaseM)
+    (hshape : ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e)
+    (hbase : ∀ j x, x ∈ RegAlloc.liveAt P.ps.lv (P.base + j) 0 →
+      ((Flat.BP, x) ∈ RegAlloc.mapOf P.ps.maps (P.base + j) 0 ↔
+        x = P.k + Compile.x64Args.getD (P.ar j - 1) 0))
     (har : ∀ j fn, P.ps.p[j]? = some fn → P.exported j fn = true → 0 < P.ar j ∧ P.ar j ≤ 6)
     (hret : P.Returns imps) : ModuleSound (moduleOf P imps) :=
-  moduleSound_of_meets (Part.abiFor_of ha M hs F hcg hlive hI hshape G) hs har hret
+  moduleSound_of_meets (Part.abiFor_of ha M hs ht hcg hlive hI hshape hbase) hs har hret
 
-/-- `OpenAbi.Statement` holds when every module that it speaks of has the properties of compiled
-code that `OpenFacts` and `PassesBaseM` state: the constants of the bounds are `cgOf` of the
-module's potentials, and `Part.abiFor_of` gives each export's contract for any imports that can
-stand for the module's signatures. -/
-theorem openAbi_of
-    (H : ∀ P : Part, P.o.abi = true → ModRun (x64Tgt P.o) P.o P.s P.out P.ps → P.Selected →
-      P.s.top = none →
-      (∀ j x, x ∈ RegAlloc.liveAt P.ps.lv (P.base + j) 0 →
-        ∃ i, i < P.ar j ∧ x = P.k + Compile.x64Args.getD i 0) →
-      (∀ j x, x ∈ RegAlloc.liveAt P.ps.lv (P.base + j) 0 →
-        ((Flat.BP, x) ∈ RegAlloc.mapOf P.ps.maps (P.base + j) 0 ↔
-          x = P.k + Compile.x64Args.getD (P.ar j - 1) 0)) →
-      P.OpenFacts ∧ P.PassesBaseM) : OpenAbi.Statement := by
+/-- Each module compiled for x64 under the standard convention that does not hold the entry
+function meets the contract with the open Lin meanings of its functions, as `OpenAbi.Statement`
+states: the constants of the bounds are `cgOf` of the module's potentials, and `Part.abiFor_of`
+gives each export's contract for any imports that can stand for the module's signatures. -/
+theorem openAbi : OpenAbi.Statement := by
   intro P ha M hs ht hlive hbase
-  obtain ⟨F, G⟩ := H P ha M hs ht hlive hbase
   exact ⟨P.cgOf P.ps.pot.get, fun imps hI hshape =>
-    Part.abiFor_of (P := { P with cg := P.cgOf P.ps.pot.get }) ha M hs
-      ⟨F.callees, F.returns, F.noBase⟩ rfl hlive hI hshape G⟩
+    Part.abiFor_of (P := { P with cg := P.cgOf P.ps.pot.get }) ha M hs ht rfl hlive hI hshape hbase⟩
 
 end Millipede.Comp.X64

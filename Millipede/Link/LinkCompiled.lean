@@ -95,9 +95,9 @@ give a file with the conclusion of `compile_sound` for the program `p` that `T` 
 
 The hypotheses fall into three classes.
 - Compiled code: `C` (what each compile ran and the facts of its code that `Part.Compiled` lists,
-  of which `live`, `baseAt` and `ar` choose the contract's argument words and `passes` is a
-  property of the code not yet derived from the compile), `F` (`Part.OpenFacts`, not yet derived)
-  and `hcg` (each bound's constant is `cgOf` of the module's potentials, a choice).
+  of which `live`, `baseAt` and `ar` choose the contract's argument words), `ht` (no module of `ps`
+  holds the entry function) and `hcg` (each bound's constant is `cgOf` of the module's potentials,
+  a choice).
 - Link level: one set of options `ho`, imports that resolve (`hres`, `hT`), signatures that agree
   as the linker checks (`hag`), the modules' code among the program `A` that the objects `objs`
   assemble (`hfuns`, `hdata`), the entry symbol among `T`'s functions (`hmain`), and the linker
@@ -108,7 +108,7 @@ The hypotheses fall into three classes.
 theorem link_sound_compiled {p : Program} {ps : List Part} {T : Part} {o : Compile.Options}
     {A : Asm.Prog Millipede.X64.arch} {objs : List Obj} {entry : String} {sz : Nat} {img : Image}
     {bs : List UInt8}
-    (C : ∀ P ∈ T :: ps, P.Compiled) (F : ∀ P ∈ ps, P.OpenFacts)
+    (C : ∀ P ∈ T :: ps, P.Compiled) (ht : ∀ P ∈ ps, P.s.top = none)
     (hcg : ∀ P ∈ ps, P.cg = P.cgOf P.ps.pot.get)
     (ho : ∀ P ∈ T :: ps, P.o = o) (hres : Resolves [] ps)
     (hT : ∀ sg ∈ T.out.imports, ∃ e ∈ availOf [] ps, e.name = sg.name) (hag : SigsAgree (T :: ps))
@@ -136,7 +136,7 @@ theorem link_sound_compiled {p : Program} {ps : List Part} {T : Part} {o : Compi
         modulesOf_shapes Cps hops hagps hon [] ps (fun _ h => h) (by simp) hres M hM
       have CP := Cps P hP
       rw [hMP]
-      exact Part.moduleSound CP.abi CP.run CP.sel (F P hP) (hcg P hP) CP.live hI hshape CP.passes
+      exact Part.moduleSound CP.abi CP.run CP.sel (ht P hP) (hcg P hP) CP.live hI hshape CP.baseAt
         CP.ar (hret P hP _)
     · rw [List.mem_singleton] at hM
       subst hM

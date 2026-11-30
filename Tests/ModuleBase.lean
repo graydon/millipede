@@ -1,0 +1,69 @@
+module
+
+public import Tests.Sep.Modular
+meta import Tests.Sep.Modular
+
+@[expose] public section
+
+/-!
+# Tests for the region bases a module passes
+
+A module's compile refuses a `base` instruction in any function but the entry, and, in a module
+without the entry function, a call that passes a region base whose memory need does not fit in
+the caller's. The suite compiles the modules of Tests/Sep/C.lean on both targets. With the memory
+needs the front end gives, every module compiles. Module A has a `base` statement put in front of
+its first function, and the compile refuses A. The modules B and C call functions of module A
+that use memory, and with the memory needs of their own functions lowered to zero the compile
+refuses each of them. A base check that ignored the callee's memory need would let B and C
+through, which the last check catches.
+-/
+
+namespace Millipede.Tests.ModuleBase
+
+open Millipede Millipede.Tests.Sep.Modular
+
+/-- The modules of Tests/Sep/C.lean. -/
+def srcs : List Mod.Src :=
+  match Compile.lowerAt Sep.C.prog with
+  | .ok l => match Mod.split modOfName "top" "program" ⟨"", "", [], []⟩ Sep.C.prog.memForm l with
+    | .ok srcs => srcs
+    | .error _ => []
+  | .error _ => []
+
+/-- Whether each module compiles after `f` changes the module named `n`, with the signatures of
+the unchanged modules. -/
+def compiles (t : Target) (n : String) (f : Mod.Src → Mod.Src) : List (String × Bool) :=
+  match Mod.Tgt.of? t {} with
+  | some T => match Mod.compileAll T {} srcs with
+    | .ok outs =>
+      let sigs := Mod.mapOfList (Mod.expList outs)
+      srcs.map fun s =>
+        let s' := if s.name = n then f s else s
+        (s.name, (Mod.compile T {} s' fun m => (sigs[m]?).map (·.2)).toBool)
+    | .error _ => []
+  | none => []
+
+/-- Module `s` with a `base` statement in front of its first function. -/
+def withBase (s : Mod.Src) : Mod.Src :=
+  { s with fns := match s.fns with
+    | f :: fs => { f with body := .seq (.base 3) f.body } :: fs
+    | [] => [] }
+
+/-- Module `s` with every memory need of its own functions zero. -/
+def zeroMem (s : Mod.Src) : Mod.Src := { s with fns := s.fns.map fun f => { f with mem := 0 } }
+
+/-- info: [[true, true, true, true], [true, true, true, true]] -/
+#guard_msgs in
+#eval [x64Linux, arm64Linux].map fun t => (compiles t "" id).map (·.2)
+
+/-- info: [[false, true, true, true], [false, true, true, true]] -/
+#guard_msgs in
+#eval [x64Linux, arm64Linux].map fun t => (compiles t "Millipede.Tests.Sep.A" withBase).map (·.2)
+
+/-- info: [[false, false], [false, false]] -/
+#guard_msgs in
+#eval [x64Linux, arm64Linux].map fun t =>
+  ["Millipede.Tests.Sep.B", "Millipede.Tests.Sep.C"].map fun n =>
+    ((compiles t n zeroMem).lookup n).getD true
+
+end Millipede.Tests.ModuleBase
