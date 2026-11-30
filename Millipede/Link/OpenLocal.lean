@@ -139,14 +139,16 @@ theorem extLocal (D : UInt64) (M : Nat) (P : Lin.Prog) : ExtLocal D M P := by
     exact ⟨trivial, trivial, fun y hy => writeBytes_at _ _ (hA y hy)⟩
 
 /-- Import `im`, called with region base `D` and argument words `vs`, answers the same words,
-world and cost from heaps that agree on the data region of `M` bytes at `D`, and leaves heaps
-that agree there (proof-only). -/
+world and cost from heaps that agree on the data region of `M` bytes at `D`, leaves heaps
+that agree there, and meets its precondition from one heap exactly when from the other
+(proof-only). -/
 def Imp.Local (im : Imp) (D : UInt64) (M : Nat) (vs : List UInt64) : Prop :=
   ∀ ω (h h' : Heap) w, HAgree D M h h' →
     (im.mean ω D vs h' w).rets = (im.mean ω D vs h w).rets ∧
     (im.mean ω D vs h' w).world = (im.mean ω D vs h w).world ∧
     HAgree D M (im.mean ω D vs h w).bytes (im.mean ω D vs h' w).bytes ∧
-    im.cost ω D vs h' w = im.cost ω D vs h w
+    im.cost ω D vs h' w = im.cost ω D vs h w ∧
+    (im.pre ω D vs h' w ↔ im.pre ω D vs h w)
 
 /-- State `u` is state `s` with a memory that agrees with `s`'s on the data region of `M` bytes
 at `D`. -/
@@ -218,7 +220,7 @@ theorem ostep_local {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp} 
     obtain ⟨im, args, d⟩ := x
     simp only [ostep, hw, Bool.false_eq_true, ite_false, hi, Option.some.injEq] at hs
     subst hs
-    obtain ⟨e1, e2, e3, e4⟩ := himp im args d hi ω s.mem m s.world hA
+    obtain ⟨e1, e2, e3, e4, -⟩ := himp im args d hi ω s.mem m s.world hA
     refine ⟨im.exec D ω args d { s with mem := m },
       by simp only [ostep, hw, Bool.false_eq_true, ite_false, hia, hi],
       rfl, rfl, by simp only [Imp.exec, e1], rfl, by simp only [Imp.exec, e2],
@@ -269,24 +271,68 @@ theorem orun_local {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp} {
       change (ostep κ D P I ω s).bind _ = _
       rw [hs, Option.bind_some]; exact hx
 
+/-- The calls of imports that a run makes from a state related by `MRel` to the start of a run
+that stops meet the imports' preconditions when the calls of the run that stops do, and the extern
+calls of `P` and the imports that run calls are local. Up to the stop the two runs stay related,
+and related states call one import with the same argument words and world and with memories that
+agree on the region; after the stop the second run stays where it stopped. -/
+theorem callsMeet_local {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp} {ω : Oracle}
+    (hext : ExtLocal D P.mem P) {s u e : State} {n : Nat}
+    (himp : ∀ k x, (osem κ D P I).run ω s k = some x → ∀ im args d, impAt P I x = some (im, args, d) →
+      im.Local D P.mem (args.map (Operand.eval x.frame)))
+    (hR : MRel D P.mem s u) (hC : CallsMeet κ D P I ω s) (hn : (osem κ D P I).run ω s n = some e)
+    (he : OFinal P e) : CallsMeet κ D P I ω u := by
+  -- the calls of the second run up to the stop are calls of related states
+  have hle : ∀ m y im args d, m ≤ n → (osem κ D P I).run ω u m = some y → y.world.halted = false →
+      impAt P I y = some (im, args, d) → im.pre ω D (args.map (Operand.eval y.frame)) y.mem y.world := by
+    intro m y im args d hm hy hyw hi
+    obtain ⟨x, hx⟩ := Option.isSome_iff_exists.1
+      (Sem.run_isSome_of_le (S := osem κ D P I) hm (by rw [hn]; rfl))
+    obtain ⟨y', hy', hRxy⟩ := orun_local hext m himp hR hx
+    rw [hy] at hy'; cases hy'
+    obtain ⟨hfn, hpc, hfr, -, hw, -, hA⟩ := hRxy
+    have hix : impAt P I x = some (im, args, d) := by rw [← impAt_congr hfn hpc]; exact hi
+    have hp := hC m x im args d hx (by rw [← hw]; exact hyw) hix
+    rw [hfr, hw]
+    exact ((himp m x hx im args d hix ω x.mem y.mem x.world hA).2.2.2.2).2 hp
+  intro m y im args d hy hyw hi
+  rcases Nat.le_total m n with hm | hm
+  · exact hle m y im args d hm hy hyw hi
+  · -- after the stop the second run stays at its state at the stop
+    obtain ⟨y', hy', hRe⟩ := orun_local hext n himp hR hn
+    have hfe : OFinal P y' := by
+      obtain ⟨hfn, hpc, -, hst, hw, -, -⟩ := hRe
+      rcases he with hh | ⟨fn, h1, h2, h3⟩
+      · exact .inl (by rw [hw]; exact hh)
+      · exact .inr ⟨fn, by rw [hst]; exact h1, by rw [hfn]; exact h2, by rw [hpc]; exact h3⟩
+    obtain ⟨d', rfl⟩ := Nat.exists_eq_add_of_le hm
+    rw [Sem.run_add_of hy'] at hy
+    rw [orun_from_final hfe hy] at hyw hi ⊢
+    exact hle n y' im args d (Nat.le_refl _) hy' hyw hi
+
 /-- The open call of function `g` from a heap that agrees with the entry heap on the data region
 ends as the call from the entry heap does, with the same clock, world and returned words and a
 heap that agrees on the region, when the extern calls of `P` are local and every import the call
-makes is local with the argument words it is given. -/
+makes is local with the argument words it is given. The calls of imports from the second heap
+meet their preconditions when those from the entry heap do. -/
 theorem oreturns_local {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp} {ω : Oracle}
     (hext : ExtLocal D P.mem P) {g : Nat} {f : Frame} {h h' : Heap} {w : World} {o : Outcome}
     {clk : Nat}
     (himp : ∀ k x, (osem κ D P I).run ω (linEntry g f h w) k = some x →
       ∀ im args d, impAt P I x = some (im, args, d) →
         im.Local D P.mem (args.map (Operand.eval x.frame)))
-    (hA : HAgree D P.mem h h') (hr : OReturns κ D P I ω g f h w o clk) :
-    ∃ bytes, OReturns κ D P I ω g f h' w ⟨o.rets, bytes, o.world⟩ clk ∧ HAgree D P.mem o.bytes bytes := by
+    (hA : HAgree D P.mem h h') (hr : OReturns κ D P I ω g f h w o clk)
+    (hC : CallsMeet κ D P I ω (linEntry g f h w)) :
+    ∃ bytes, OReturns κ D P I ω g f h' w ⟨o.rets, bytes, o.world⟩ clk ∧ HAgree D P.mem o.bytes bytes ∧
+      CallsMeet κ D P I ω (linEntry g f h' w) := by
   obtain ⟨n, s, hrun, hclk, hmem, hwo, hend⟩ := hr
   obtain ⟨u, hu, hR⟩ := orun_local hext n (u := linEntry g f h' w) himp
     ⟨rfl, rfl, rfl, rfl, rfl, rfl, hA⟩ hrun
   have hA' := hR.2.2.2.2.2.2
   have he := hR.eq
-  refine ⟨u.mem, ⟨n, u, hu, ?_, rfl, ?_, ?_⟩, by rw [← hmem]; exact hA'⟩
+  refine ⟨u.mem, ⟨n, u, hu, ?_, rfl, ?_, ?_⟩, by rw [← hmem]; exact hA',
+    callsMeet_local hext himp ⟨rfl, rfl, rfl, rfl, rfl, rfl, hA⟩ hC hrun
+      (hend.imp id (by rintro ⟨fn, a, b, c, -⟩; exact ⟨fn, a, b, c⟩))⟩
   · rw [he]; exact hclk
   · rw [he]; exact hwo
   · rw [he]; exact hend

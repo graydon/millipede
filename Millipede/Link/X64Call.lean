@@ -217,7 +217,7 @@ theorem selectAbi : SelectAbi.Statement := by
     exact this.1
   refine ⟨(Millipede.X64.entrySub k c mb fn).length + (Sel.abiSaveList k P' fn).length + v.toNat + 8,
     ?_⟩
-  intro σ D a q hD ha' hq hq6 hEA ω args s o clk hctx hp hR
+  intro σ D a q hD ha' hq hq6 hEA ω args s o clk hctx hp _ hR
   obtain ⟨f, hargs, n, s₁, hrun, hclk, hmem, hwo, hend⟩ := hR
   have hcs := cStack_of_select hA
   obtain ⟨w, hw⟩ := needOf_words hcs hg

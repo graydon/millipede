@@ -45,10 +45,10 @@ theorem availOf_expOf {all : List Part} {o : Compile.Options} (C : ∀ P ∈ all
     (ho : ∀ P ∈ all, P.o = o) (hag : SigsAgree all) {D : UInt64} {M : Nat}
     (hDM : D.toNat + M < 2 ^ 64) :
     ∀ (avail : List Export) (ps : List Part), (∀ P ∈ ps, P ∈ all) →
-      (∀ P ∈ ps, ∀ imps, P.Returns D M imps) → (∀ e ∈ avail, ExpOf D M all e) →
+      (∀ e ∈ avail, ExpOf D M all e) →
       Resolves D M avail ps → ∀ e ∈ availOf D M avail ps, ExpOf D M all e
-  | _, [], _, _, hav, _ => hav
-  | avail, P :: ps, hsub, hret, hav, ⟨hi, hr⟩ => by
+  | _, [], _, hav, _ => hav
+  | avail, P :: ps, hsub, hav, ⟨hi, hr⟩ => by
     have hP := hsub P List.mem_cons_self
     have hlen : (P.out.imports.map (resolve avail)).length = P.base := by simp
     have hshape : ∀ g e, (P.out.imports.map (resolve avail))[g]? = some e →
@@ -59,14 +59,13 @@ theorem availOf_expOf {all : List Part} {o : Compile.Options} (C : ∀ P ∈ all
       obtain ⟨hmem, hn⟩ := resolve_mem (hi sg (List.mem_of_getElem? hsg))
       exact impShape_of_expOf C ho hag hDM hP hsg (hav _ hmem) hn
     refine availOf_expOf C ho hag hDM _ ps (fun Q hQ => hsub Q (List.mem_cons_of_mem _ hQ))
-      (fun Q hQ => hret Q (List.mem_cons_of_mem _ hQ)) (fun e he => ?_) hr
+      (fun e he => ?_) hr
     rcases List.mem_append.1 he with he | he
     · exact hav e he
     · simp only [moduleOf, Part.exps, List.mem_map, List.mem_filter] at he
       obtain ⟨⟨fn, j⟩, ⟨hx, hex⟩, rfl⟩ := he
       have hj : P.ps.p[j]? = some fn := by simpa using List.mem_zipIdx_iff_getElem?.1 hx
-      exact ⟨P, hP, _, j, fn, hj, hex, hlen, rfl, exportsOnOwned P D M _ (C P hP) hlen hshape j fn hj hex,
-        Part.exp_retsLen hj hex (hret P List.mem_cons_self _)⟩
+      exact ⟨P, hP, _, j, fn, hj, hex, hlen, rfl, exportsOnOwned P D M _ (C P hP) hlen hshape j fn hj hex⟩
 
 /-- The contracts that the module holding the entry function imports, in a program whose data
 region is the `M` bytes at `D`: for each signature it was compiled against, the contract of that
@@ -91,7 +90,7 @@ contract available after the other modules. -/
 theorem topImps_shape {ps : List Part} {T : Part} {o : Compile.Options}
     (C : ∀ P ∈ T :: ps, P.Compiled) (ho : ∀ P ∈ T :: ps, P.o = o) (hag : SigsAgree (T :: ps))
     {D : UInt64} {M : Nat} (hDM : D.toNat + M < 2 ^ 64)
-    (hret : ∀ P ∈ ps, ∀ imps, P.Returns D M imps) (hres : Resolves D M [] ps)
+    (hres : Resolves D M [] ps)
     (hT : ∀ sg ∈ T.out.imports, ∃ e ∈ availOf D M [] ps, e.name = sg.name) :
     (topImps D M ps T).length = T.base ∧
       ∀ g e, (topImps D M ps T)[g]? = some e → ImpShape D M T.k (Compile.x64C T.o) T.out g e := by
@@ -100,7 +99,7 @@ theorem topImps_shape {ps : List Part} {T : Part} {o : Compile.Options}
   obtain ⟨sg, hsg, rfl⟩ := he
   obtain ⟨hmem, hn⟩ := resolve_mem (hT sg (List.mem_of_getElem? hsg))
   exact impShape_of_expOf C ho hag hDM List.mem_cons_self hsg
-    (availOf_expOf C ho hag hDM [] ps (fun P hP => List.mem_cons_of_mem _ hP) hret (by simp) hres _ hmem) hn
+    (availOf_expOf C ho hag hDM [] ps (fun P hP => List.mem_cons_of_mem _ hP) (by simp) hres _ hmem) hn
 
 /-- Modules `ps` without the entry function, compiled in link order, and a last module `T` that
 holds it and meets `EntrySound` for program `p`, linked by the linker into an ELF file, give a file
@@ -117,8 +116,7 @@ The hypotheses fall into three classes.
   program `A` that the objects `objs` assemble (`hfuns`, `hdata`, `hreg`), the entry symbol among
   `T`'s functions (`hmain`), the linker and the ELF writer's runs (`hA`, `hk`, `hw`), and the
   region's address `D` that the linker gives it (`hD`).
-- Assumptions: every open call of an export returns (`hret`), and `T`'s module meets `EntrySound`
-  for `p` with the contracts it imports (`hent`). -/
+- Assumption: `T`'s module meets `EntrySound` for `p` with the contracts it imports (`hent`). -/
 theorem link_sound_entry {p : Program} {ps : List Part} {T : Part} {o : Compile.Options}
     {A : Asm.Prog Millipede.X64.arch} {objs : List Obj} {entry : String} {sz : Nat} {img : Image}
     {bs : List UInt8} {rsz : Nat} {D : UInt64}
@@ -133,7 +131,6 @@ theorem link_sound_entry {p : Program} {ps : List Part} {T : Part} {o : Compile.
     (hk : Link.link (Link.Config.x64Linux entry sz) objs = .ok img)
     (hw : x64Linux.fmt.write img = .ok bs)
     (hD : Link.defAddr (Link.layout (Link.Config.x64Linux entry sz) objs) objs Sel.memSym = some D)
-    (hret : ∀ P ∈ ps, ∀ imps, P.Returns D rsz imps)
     (hent : EntrySound p (topModule D rsz ps T) entry sz D) :
     SoundFor x64Linux p bs := by
   have hDM : D.toNat + rsz < 2 ^ 64 := link_bss_fits hA hk hreg hD
@@ -150,11 +147,10 @@ theorem link_sound_entry {p : Program} {ps : List Part} {T : Part} {o : Compile.
     exact (resolve_mem (hT sg hsg)).1
   · rcases List.mem_append.1 hM with hM | hM
     · obtain ⟨P, hP, hMP, hI, hshape⟩ :=
-        modulesOf_shapes Cps hops hagps hDM [] ps (fun _ h => h) hret (by simp) hres M hM
+        modulesOf_shapes Cps hops hagps hDM [] ps (fun _ h => h) (by simp) hres M hM
       have CP := Cps P hP
       rw [hMP]
-      exact Part.moduleSound CP.abi CP.run CP.sel (ht P hP) CP.cg CP.live hDM hI hshape
-        CP.ar (hret P hP _)
+      exact Part.moduleSound CP.abi CP.run CP.sel (ht P hP) CP.cg CP.live hDM hI hshape CP.ar
     · rw [List.mem_singleton] at hM
       subst hM
       intro _ _ _ _ _ _ _ e he

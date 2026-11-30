@@ -123,14 +123,14 @@ theorem Part.view_stub (P : Part) {mm g : Nat} {sg : Mod.Sig} (hg : g < P.base)
 its contract at its symbol, can stand for the stub of `g` in the module's view, under the view's
 symbol assignment with any data region. -/
 theorem Part.impOk {P : Part} (M : ModRun (x64Tgt P.o) P.o P.s P.out P.ps) {σ : String → Option UInt64}
-    {Ctx : Memory → Prop} {b D : UInt64} {lo mm g RM : Nat} {e : Export} (hne : P.ps.p ≠ []) (hg : g < P.base)
+    {Ctx : Memory → Prop} {D : UInt64} {lo mm g RM : Nat} {e : Export} (hne : P.ps.p ≠ []) (hg : g < P.base)
     (hsh : ImpShape D RM P.k (Compile.x64C P.o) P.out g e) (hh : Holds σ Ctx e) :
     ImpOk (P.viewM mm) (.fixed P.ps.lv) (P.symAt σ D) Ctx lo P.k g e := by
   have F := PassFacts.of M.passes
   obtain ⟨sg, hsg, hname, hrets⟩ := hsh.sig
   have hst := P.view_stub (mm := mm) hg hsg
   refine ⟨?_, hsh.fits, hsh.pos, hsh.base, ⟨_, hst, by simp [stubOf, hrets]⟩, fun i hi hr => ?_,
-    hsh.onOwned, hsh.keeps, hsh.overLe⟩
+    hsh.onOwned, hsh.preOnOwned, hsh.keeps, hsh.overLe⟩
   · obtain ⟨a, ha, hspec⟩ := hh
     exact ⟨a, by rw [Part.symAt_fnSym, Part.fwd_imp hg hsh]; exact ha, hspec⟩
   · have hlv : (RegAlloc.LiveFn.fixed P.ps.lv).live (P.viewM mm) = some P.ps.lv := by
@@ -241,12 +241,12 @@ theorem Part.abiFor_of {P : Part} (ha : P.o.abi = true)
     (hshape : ∀ g e, imps[g]? = some e → ImpShape D RM P.k (Compile.x64C P.o) P.out g e) :
     P.AbiFor D RM imps := by
   intro j fn hj hex h0 h6 σ Ctx hst hre hl himps a ha'
-  intro ω args s o clk hc hp hR
+  intro ω args s o clk hc hp _ hR
   have hsgOf : ∀ (g : Nat) (sg : Mod.Sig), P.out.imports[g]? = some sg →
       ∃ e, imps[g]? = some e ∧ ImpShape D RM P.k (Compile.x64C P.o) P.out g e := fun g sg hsg => by
     have hg : g < imps.length := by rw [hI]; exact (List.getElem?_eq_some_iff.1 hsg).1
     exact ⟨_, List.getElem?_eq_getElem hg, hshape _ _ (List.getElem?_eq_getElem hg)⟩
-  obtain ⟨f, o', hargs, ⟨d, s₁, hrun, hclk, hmem, hwo, hend⟩, -, rfl⟩ := hR
+  obtain ⟨f, o', hargs, ⟨d, s₁, hrun, hclk, hmem, hwo, hend⟩, hcalls, -, rfl⟩ := hR
   have hne : P.ps.p ≠ [] := by rintro h; simp [h] at hj
   have hg : (P.viewM RM).funs[P.base + j]? = some fn := by
     show (viewP P.out P.ps).funs[_]? = _
@@ -294,7 +294,7 @@ theorem Part.abiFor_of {P : Part} (ha : P.o.abi = true)
       stable := hst
       imps := fun g e he => by
         have hg' : g < P.base := by rw [← hI]; exact (List.getElem?_eq_some_iff.1 he).1
-        exact Part.impOk (b := D) M hne hg' (hshape g e he) (himps e (List.mem_of_getElem? he))
+        exact Part.impOk (D := D) M hne hg' (hshape g e he) (himps e (List.mem_of_getElem? he))
       cert := fun g e v he hv => by
         obtain ⟨sg', hsg', -, hrets⟩ := (hshape g e he).sig
         have hg' : g < P.base := by rw [← hI]; exact (List.getElem?_eq_some_iff.1 he).1
@@ -346,6 +346,7 @@ theorem Part.abiFor_of {P : Part} (ha : P.o.abi = true)
     (D := (conv P.k (Compile.x64C P.o) P.o.selX64).base (P.symAt σ D)) (by
       rw [hbase]
       exact fun n x hx fn' g' args' d' e hf' hc' he => (hshape g' e he).region _)
+    (by rw [hbase]; exact hcalls)
   obtain ⟨e, t, hrt, hcost, hall, hend', hfoot⟩ := ocall_ext_foot H (by
     simp only [Part.exported, Bool.and_eq_true, decide_eq_true_eq] at hex
     simpa [Sel.calleeFn, hg] using hex.1.1) hg hv hE hD
@@ -418,7 +419,7 @@ theorem Part.abiFor_of {P : Part} (ha : P.o.abi = true)
         have := out_scratch (S := sg.stack - 8) (by omega) hns (by omega)
         omega
 
-/-- A compiled module without the entry function whose open calls return meets its contract as a
+/-- A compiled module without the entry function meets its contract as a
 module in a program whose data region of `RM` bytes at `D` fits the address space, with its
 exports' bounds given by `cgOf`, when every location live at an export's entry is the pinned
 location of one of its argument words and its exports' arguments fit the registers. -/
@@ -430,9 +431,9 @@ theorem Part.moduleSound {P : Part} (ha : P.o.abi = true)
     {D : UInt64} {RM : Nat} (hDM : D.toNat + RM < 2 ^ 64)
     {imps : List Export} (hI : imps.length = P.base)
     (hshape : ∀ g e, imps[g]? = some e → ImpShape D RM P.k (Compile.x64C P.o) P.out g e)
-    (har : ∀ j fn, P.ps.p[j]? = some fn → P.exported j fn = true → 0 < P.ar j ∧ P.ar j ≤ 6)
-    (hret : P.Returns D RM imps) : ModuleSound (moduleOf P D RM imps) :=
-  moduleSound_of_meets (Part.abiFor_of ha M hs ht hcg hlive hDM hI hshape) hs har hret
+    (har : ∀ j fn, P.ps.p[j]? = some fn → P.exported j fn = true → 0 < P.ar j ∧ P.ar j ≤ 6) :
+    ModuleSound (moduleOf P D RM imps) :=
+  moduleSound_of_meets (Part.abiFor_of ha M hs ht hcg hlive hDM hI hshape) hs har
 
 /-- Each module compiled for x64 under the standard convention that does not hold the entry
 function meets the contract with the open Lin meanings of its functions, as `OpenAbi.Statement`

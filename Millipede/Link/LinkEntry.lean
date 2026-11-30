@@ -53,7 +53,8 @@ that the linked modules make together, where `π` numbers `T`'s view in `Q` (pro
 - `T` is compiled, holds the entry function, imports one contract per signature and each can
   stand for its signature.
 - `Q`'s region is `p`'s, and the entry function is `Q`'s entry.
-- With `Q`'s data region at `D`, the open run of `T`'s entry function follows `Q`'s closed run from
+- With `Q`'s data region at `D`, every call of an import that the open run of `T`'s view makes
+  from its initial state meets the import's precondition. That run follows `Q`'s closed run from
   its entry under `π`, it never gets stuck when that closed run never does, and each of its states
   runs a function of the view that `Q` holds renumbered. -/
 structure EntryLin (p : Program) (T : Part) (imps : List Export) (Q : Lin.Prog) (π : Nat → Nat)
@@ -68,16 +69,18 @@ structure EntryLin (p : Program) (T : Part) (imps : List Export) (Q : Lin.Prog) 
   shape : ∀ g e, imps[g]? = some e → ImpShape D Q.mem T.k (Compile.x64C T.o) T.out g e
   memBytes : Q.mem = p.memBytes
   main : π (T.base + T.s.fns.length) = Q.main
-  follows : ∀ (ω : Oracle) (f : Flat.Frame) (h : Flat.Heap) (w : World),
+  calls : ∀ ω : Oracle, CallsMeet Millipede.X64.κ D (T.viewM Q.mem) (imps.map (Export.imp T.k)) ω
+    (T.viewM Q.mem).init
+  follows : ∀ ω : Oracle,
     Follows Millipede.X64.κ D (T.viewM Q.mem) (imps.map (Export.imp T.k)) Q π ω
-      (linEntry (T.base + T.s.fns.length) f h w)
-  neverStuck : ∀ (ω : Oracle) (f : Flat.Frame) (h : Flat.Heap) (w : World),
-    (Lin.sem Millipede.X64.κ D Q).NeverStuck ω (linEntry Q.main f h w) →
+      (linEntry (T.base + T.s.fns.length) Flat.Frame.zero (fun _ => 0) World.init)
+  neverStuck : ∀ ω : Oracle,
+    (Lin.sem Millipede.X64.κ D Q).NeverStuck ω Q.init →
     (osem Millipede.X64.κ D (T.viewM Q.mem) (imps.map (Export.imp T.k))).NeverStuck ω
-      (linEntry (T.base + T.s.fns.length) f h w)
-  funs : ∀ (ω : Oracle) (f : Flat.Frame) (h : Flat.Heap) (w : World) (n : Nat) (s : Lin.State),
+      (linEntry (T.base + T.s.fns.length) Flat.Frame.zero (fun _ => 0) World.init)
+  funs : ∀ (ω : Oracle) (n : Nat) (s : Lin.State),
     (osem Millipede.X64.κ D (T.viewM Q.mem) (imps.map (Export.imp T.k))).run ω
-      (linEntry (T.base + T.s.fns.length) f h w) n = some s →
+      (linEntry (T.base + T.s.fns.length) Flat.Frame.zero (fun _ => 0) World.init) n = some s →
     ∃ fn m, (T.viewM Q.mem).funs[s.fn]? = some fn ∧ Q.funs[π s.fn]? = some (fn.renN π m)
 
 /-- The stack bound of the program `Q` that the modules make together is within the source
@@ -197,11 +200,22 @@ theorem linkMods_last (D : UInt64) (M : Nat) (ps : List Part) (T : Part) :
   rw [linkMods_get, show (ps ++ [T])[ps.length]? = some T by simp]
   simp [topImps, List.take_left']
 
+/-- Every call of an import that the open run of the last module `T` of a link of modules `ps`
+makes from its view's initial state, with the link's data region at `D`, meets the import's
+precondition, which for an export of another module is its domain (proof-only). This is what the
+link still assumes of the modules' code: from the program's start, each export is called only on
+entries from which its open call ends and calls its own imports on their domains. -/
+def TopCallsMeet (ps : List Part) (T : Part) (D : UInt64) : Prop :=
+  ∀ ω : Oracle, CallsMeet Millipede.X64.κ D
+    (T.viewM (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem)
+    ((topImps D (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem ps T).map (Export.imp T.k)) ω
+    (T.viewM (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem).init
+
 /-- The Lin side of a link of modules `ps` compiled one at a time and a last module `T` that holds
 the entry function, which are a split of program `p`: `EntryLin` holds of `T` with the contracts
 it imports, in the program the modules make together after allocation. The hypotheses are those
-of `link_sound_entry` on the compiled modules, the split, and the distinct exported names that the
-linker checks. -/
+of `link_sound_entry` on the compiled modules, the split, the distinct exported names that the
+linker checks, and `TopCallsMeet`. -/
 theorem EntryLin.of_parts {p : Program} {ps : List Part} {T : Part} {o : Compile.Options}
     {D : UInt64}
     (C : ∀ P ∈ T :: ps, P.Compiled) (ht : ∀ P ∈ ps, P.s.top = none) (htop : T.s.top.isSome = true)
@@ -211,8 +225,8 @@ theorem EntryLin.of_parts {p : Program} {ps : List Part} {T : Part} {o : Compile
       [] ps, e.name = sg.name) (hag : SigsAgree (T :: ps))
     (hnd : (((outsOf (ps ++ [T])).flatMap (·.exports)).map (·.name)).Nodup)
     (hDM : D.toNat + (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem < 2 ^ 64)
-    (hret : ∀ P ∈ ps, ∀ imps, P.Returns D (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem imps)
-    (hsp : SplitOf p (srcsOf (ps ++ [T]))) :
+    (hsp : SplitOf p (srcsOf (ps ++ [T])))
+    (hcalls : TopCallsMeet ps T D) :
     EntryLin p T (topImps D (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem ps T)
       (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))) (linkRen (srcsOf (ps ++ [T])) ps.length) D := by
   obtain ⟨C', ho', hag', hres', R, L⟩ := SnocLink.of C ho hres hT hag hnd
@@ -222,7 +236,7 @@ theorem EntryLin.of_parts {p : Program} {ps : List Part} {T : Part} {o : Compile
   have hTp : ∃ x, (pssOf (ps ++ [T]))[(srcsOf (ps ++ [T])).length - 1]? = some x := ⟨T.ps, by simp⟩
   have hmain := Run.linkRen_main R hTs hTo hTp htop
   simp only [srcsOf, List.length_map, hlen, Nat.add_sub_cancel] at hmain
-  obtain ⟨hI, hshape⟩ := topImps_shape C ho hag hDM hret hres hT
+  obtain ⟨hI, hshape⟩ := topImps_shape C ho hag hDM hres hT
   have hk : ∀ (m : Nat) (P : Part) (imps : List Export),
       (linkMods D (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem (ps ++ [T]))[m]? = some (P, imps) →
       P.k = Compile.x64K o := fun m P imps h => congrArg Compile.x64K (linkMods_opts ho' h)
@@ -231,27 +245,26 @@ theorem EntryLin.of_parts {p : Program} {ps : List Part} {T : Part} {o : Compile
       rcases snoc_get hP with ⟨-, hP⟩ | ⟨rfl, -⟩
       · exact ht P (List.mem_of_getElem? hP)
       · omega)
-    (fun m P hP hm => by
-      rcases snoc_get hP with ⟨-, hP⟩ | ⟨rfl, -⟩
-      · exact hret P (List.mem_of_getElem? hP)
-      · omega)
   have htm := linkMods_last D (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem ps T
   obtain ⟨fp, ρ, cov, hl, hR, hin⟩ := hsp.lower
   have L1 := (hR.lockBack hin hsp.wf).lock
   obtain ⟨L2⟩ := R.lock (R.main_lt (s := T.s) (by simp) htop)
-  have hO := fun (ω : Oracle) (f : Flat.Frame) (h : Flat.Heap) (w : World) =>
-    L.entry_open hk hok htm (C T List.mem_cons_self).run htop hI ω f h w
+  have hO := fun (ω : Oracle) =>
+    L.entry_open hk hok htm (C T List.mem_cons_self).run htop hI ω Flat.Frame.zero (fun _ => 0)
+      World.init (by rw [← Part.view_init (C T List.mem_cons_self).run htop]; exact hcalls ω)
   refine ⟨hsp.checks, hsp.safe, ⟨fp, hl, ⟨?_⟩⟩, C T List.mem_cons_self, htop, hI, hshape,
-    hR.mem.symm, hmain, fun ω f h w => (hO ω f h w).1, fun ω f h w => ?_,
-    fun ω f h w n s hn => ?_⟩
+    hR.mem.symm, hmain, hcalls, fun ω => (hO ω).1, fun ω => ?_, fun ω n s hn => ?_⟩
   · show RegAlloc.Lock _ { (combined (srcsOf (ps ++ [T]))).1 with
       funs := (renumber (srcsOf (ps ++ [T])) ((pssOf (ps ++ [T])).map (·.p))).1 }
       (Compile.x64K T.o) (Compile.x64C T.o)
     rw [ho T List.mem_cons_self]
     exact L1.trans L2
-  · rw [← hmain]
-    exact (hO ω f h w).2.1
-  · exact (hO ω f h w).2.2 n s hn
+  · have hQ : (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).init =
+        linEntry (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).main Flat.Frame.zero (fun _ => 0)
+          World.init := rfl
+    rw [hQ, ← hmain]
+    exact (hO ω).2.1
+  · exact (hO ω).2.2 n s hn
 
 /-- The open bound of the entry function of the last module `T` of a link, which holds it, with
 the contracts it imports and any data region, is at most the stack bound of the program the

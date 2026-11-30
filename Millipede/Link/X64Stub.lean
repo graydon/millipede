@@ -12,8 +12,8 @@ C calls a function of a module through its entry stub `X64.cStub`, because the f
 region base as a hidden argument word after its word parameters. The stub puts the address `D` of
 the data region in that argument's register and jumps to the function. Its contract is the
 function's with one argument word fewer: the region base is `D`, so the stub owns the bytes of the
-function's memory need from `D` as data it may write, and its meaning and bound are the function's
-at the arguments followed by `D`, plus the stub's two instructions.
+function's memory need from `D` as data it may write, and its meaning, bound and precondition are
+the function's at the arguments followed by `D`, the bound plus the stub's two instructions.
 -/
 
 namespace Millipede.Comp.X64
@@ -26,7 +26,7 @@ def Sig.stub (sg : Sig) (D : UInt64) : Sig :=
   { args := sg.args - 1, rets := sg.rets, stack := sg.stack, memNeed := 0,
     data := fun vs => (D, sg.memNeed) :: sg.data (vs ++ [D]),
     cost := fun ω _ vs h w => sg.cost ω D (vs ++ [D]) h w + 2, low := fun _ => sg.low D,
-    reads := sg.reads }
+    reads := sg.reads, pre := fun ω _ vs h w => sg.pre ω D (vs ++ [D]) h w }
 
 /-- The meaning of the stub of a function with meaning `F` when the data region is at `D`. -/
 def stubMeaning (F : Meaning) (D : UInt64) : Meaning :=
@@ -163,7 +163,7 @@ theorem stub_spec {Ctx : Memory → Prop} {sg : Sig} {F : Meaning} {name body : 
       ({ funs := [Millipede.X64.cStub name body (argReg (sg.args - 1))], data := [], main := 0,
          bss := [] } : Asm.Prog Millipede.X64.arch).Loaded σ mem)
     (H : Spec Ctx sg b F) : Spec Ctx (sg.stub D) m (stubMeaning F D) := by
-  intro ω vs s hc hp
+  intro ω vs s hc hp hpre
   have hr := argReg_ne_rsp (sg.args - 1)
   obtain ⟨s₂, hrun2, hmem, hw, hpc, hrD, hother, hmid⟩ :=
     stub_run (ω := ω) hr (hL _ hc) hm hb hD hp.pc hp.running
@@ -209,6 +209,7 @@ theorem stub_spec {Ctx : Memory → Prop} {sg : Sig} {F : Meaning} {name body : 
         exact ⟨fun ho => (hp.retApart i hi).1 (hown _ ho), (hp.retApart i hi).2⟩
       running := by rw [hw]; exact hp.running }
   obtain ⟨n, s', c, hrun, hcost, hstk, hpost⟩ := H ω (vs ++ [D]) s₂ (by rw [hmem]; exact hc) hp2
+    (by rw [hbase2, hmem, hw]; exact hpre)
   rw [hbase2, hmem, hw] at hcost hpost
   rw [hsp] at hstk
   have hrun' : Millipede.X64.M.run ω (s₂, 0) n = some (s', c) := hrun

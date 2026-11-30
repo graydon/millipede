@@ -53,11 +53,14 @@ def LinReturns (κ : CostModel) (D : UInt64) (P : Lin.Prog) (ω : Oracle) (g : N
 
 /-- A function a module imports, as its open semantics sees it: its meaning, its cost in clock
 units as a function of the oracle, the region base, the argument words, the memory and the world
-at entry, and its stack, counted as a Lin activation's stack is, its return address included. -/
+at entry, and its stack, counted as a Lin activation's stack is, its return address included.
+Its precondition says which entries its meaning and cost describe: the open semantics runs the
+meaning at every call, and what a call outside the precondition does is not the callee's. -/
 structure Imp where
   mean : Meaning
   cost : Oracle → UInt64 → List UInt64 → Heap → World → Nat
   stack : Nat
+  pre : Oracle → UInt64 → List UInt64 → Heap → World → Prop := fun _ _ _ _ _ => True
 
 /-- The imports of a program's open semantics by function number: function `g` is an import with
 meaning `im` when the map gives `some im`, and a function of the program otherwise. -/
@@ -114,6 +117,28 @@ def OReturns (κ : CostModel) (D : UInt64) (P : Lin.Prog) (I : ImpMap) (ω : Ora
     s.world = o.world ∧
     (s.world.halted = true ∨ ∃ fn, s.stack = [] ∧ P.funs[s.fn]? = some fn ∧
       fn.code[s.pc]? = some .ret ∧ o.rets = fn.ret.map (·.eval s.frame))
+
+/-- Every call of an import that the open run from `s₀` makes in a running world meets the
+import's precondition, with the call's argument words, memory and world. -/
+def CallsMeet (κ : CostModel) (D : UInt64) (P : Lin.Prog) (I : ImpMap) (ω : Oracle) (s₀ : State) :
+    Prop :=
+  ∀ n s im args d, (osem κ D P I).run ω s₀ n = some s → s.world.halted = false →
+    impAt P I s = some (im, args, d) → im.pre ω D (args.map (Operand.eval s.frame)) s.mem s.world
+
+/-- The calls of imports that a run makes after a step are calls that the run makes from before
+the step. -/
+theorem CallsMeet.step {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : ImpMap} {ω : Oracle}
+    {s s' : State} (h : CallsMeet κ D P I ω s) (hs : ostep κ D P I ω s = some s') :
+    CallsMeet κ D P I ω s' :=
+  fun n x im args d hx => h (n + 1) x im args d (by
+    rw [Sem.run_succ]; simp only [osem] at hs ⊢; rw [hs]; exact hx)
+
+/-- The calls of imports that a run makes after some steps are calls that the run makes from its
+start. -/
+theorem CallsMeet.run {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : ImpMap} {ω : Oracle}
+    {s s' : State} (h : CallsMeet κ D P I ω s) {n : Nat}
+    (hs : (osem κ D P I).run ω s n = some s') : CallsMeet κ D P I ω s' :=
+  fun m x im args d hx => h (n + m) x im args d (by rw [Sem.run_add_of hs]; exact hx)
 
 theorem impAt_eq_some {P : Lin.Prog} {I : ImpMap} {s : State} {im : Imp} {args : List Operand}
     {d : Nat} : impAt P I s = some (im, args, d) ↔

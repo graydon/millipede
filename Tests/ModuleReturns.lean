@@ -17,7 +17,7 @@ argument word, which hold the parameter's pointer and the region base. The open 
 program's data region, here 4096 bytes at the region base. From the pointer at the region base, and
 from a pointer 256 bytes into the region such as a caller's lent local, the open run reaches `ret`.
 From a pointer 64 bytes below the region it gets stuck at the first load, so
-`Part.not_returns_of_stuck` applies and the module does not meet `Part.Returns`. The runs from
+`Part.not_dom_of_stuck` applies and that entry lies outside the export's domain. The runs from
 pointers in the region show that the runner reports an end when there is one, and so tells a stuck
 run from one that ends.
 -/

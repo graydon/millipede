@@ -494,17 +494,22 @@ theorem oreturns_closed {κ : CostModel} {D : UInt64} {Q : Lin.Prog} {J : ImpMap
   · exact ⟨m, t, hm, hclk, hmem, hwo, hend⟩
   · exact ⟨m, t, hm, htc.trans hclk, htm.trans hmem, htw.trans hwo, .inl (by rw [htw]; exact hh)⟩
 
-/-- An open call of function `g` that returns from frame `f` returns with the same outcome and
-clock from every frame that agrees with `f` on the locations live at `g`'s entry, when each import
-reads only its live argument words and returns its stub's number of words. -/
+/-- An open call of function `g` that returns from frame `f`, and whose calls of imports meet
+their preconditions, returns with the same outcome and clock from every frame that agrees with `f`
+on the locations live at `g`'s entry, and its calls of imports from that frame meet their
+preconditions, when each import reads only its live argument words and returns its stub's number of
+words. -/
 theorem oreturns_move {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp}
     {lf : RegAlloc.LiveFn} {lv : RegAlloc.LiveSets} (hlv : lf.live P = some lv)
     (hI : ImpsFlex P lf I) {ω : Oracle} {g : Nat} {f f' : Frame}
     (hag : ∀ x ∈ RegAlloc.liveAt lv g 0, f x = f' x) {h : Heap} {w : World} {o : Outcome}
-    {clk : Nat} (h1 : OReturns κ D P I ω g f h w o clk) : OReturns κ D P I ω g f' h w o clk := by
+    {clk : Nat} (h1 : OReturns κ D P I ω g f h w o clk)
+    (hC : CallsMeet κ D P I ω (linEntry g f h w)) :
+    OReturns κ D P I ω g f' h w o clk ∧ CallsMeet κ D P I ω (linEntry g f' h w) := by
   obtain ⟨n, s, hr, hclk, hmem, hwo, hend⟩ := h1
   have hfs : OFinal P s := hend.imp id (by rintro ⟨fn, a, b, c, -⟩; exact ⟨fn, a, b, c⟩)
-  obtain ⟨u, hu, hR⟩ := orun_flex hI n (orel_entry hlv hag h w) hr
+  refine ⟨?_, callsMeet_flex hI (orel_entry hlv hag h w) hC hr hfs⟩
+  obtain ⟨u, hu, hR⟩ := orun_flex hI n (orel_entry hlv hag h w) hC hr
   have hRw : u.world = s.world ∧ u.mem = s.mem ∧ u.clock = s.clock := by
     rcases hR with hR | ⟨-, hw, hm, hc⟩
     · obtain ⟨-, -, hwu⟩ := (RegAlloc.Live.flex P lf).same hR
@@ -518,7 +523,7 @@ theorem oreturns_move {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp
   obtain ⟨fn, hst, hf, hi⟩ := (hR.final hfs).resolve_left hh
   have h2 : OReturns κ D P I ω g f' h w ⟨fn.ret.map (·.eval u.frame), o.bytes, o.world⟩ clk :=
     ⟨n, u, hu, hc, hm, hwu, .inr ⟨fn, hst, hf, hi, rfl⟩⟩
-  have hrets := (oreturns_flex hlv hI hag ⟨n, s, hr, hclk, hmem, hwo, hend⟩ h2).2.2.2
+  have hrets := (oreturns_flex hlv hI hag ⟨n, s, hr, hclk, hmem, hwo, hend⟩ hC h2).2.2.2
     (by rw [← hwu]; exact Bool.eq_false_iff.2 hh)
   exact ⟨n, u, hu, hc, hm, hwu, .inr ⟨fn, hst, hf, hi, hrets.symm⟩⟩
 

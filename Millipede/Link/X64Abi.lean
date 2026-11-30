@@ -20,7 +20,8 @@ A signature `Sig` gives the numbers a caller and the linker need: the argument a
 the stack bytes the call may use with its return address, the bytes of scratch memory from the region base, the data
 ranges the callee may write as a function of the argument words, and a bound on the instructions
 the call executes. The bound is a function of the call's entry, the same inputs a meaning reads,
-because a function's running time depends on its input. A meaning `Meaning` is what the call computes at the level of words: from the
+because a function's running time depends on its input. A signature's precondition `pre` is a
+condition on the same inputs, and the contract covers only the entries that meet it. A meaning `Meaning` is what the call computes at the level of words: from the
 oracle, the region base, the argument words, the bytes of memory and the world at entry, the
 result words, the bytes of memory and the world at return. `Spec Ctx sg m F` says that the code at
 address `m` meets signature `sg` with meaning `F` in every memory that satisfies `Ctx`, which is how
@@ -62,6 +63,10 @@ deriving DecidableEq, Repr
 words, the bytes of memory and the world at entry. -/
 abbrev Cost := Oracle → UInt64 → List UInt64 → (UInt64 → UInt8) → World → Nat
 
+/-- A condition on a call's entry, from the oracle, the region base, the argument words, the bytes
+of memory and the world at entry. -/
+abbrev EntryCond := Oracle → UInt64 → List UInt64 → (UInt64 → UInt8) → World → Prop
+
 /-- The signature of a function under the contract. `data` gives the address ranges outside the
 scratch memory that the callee may write, as a function of the argument words, such as the bytes
 an `&mut` argument lends and the module's own statics. -/
@@ -85,6 +90,9 @@ structure Sig where
   read, as a compiled caller moves into the argument registers only the words live at the callee's
   entry -/
   reads : Nat → Bool := fun _ => true
+  /-- the entries the contract covers: the callee promises nothing of an entry outside them, so a
+  caller must establish this condition at each call -/
+  pre : EntryCond := fun _ _ _ _ _ => True
 
 /-- A signature fits the registers: at most six argument words and at most two result words. -/
 def Sig.Fits (sg : Sig) : Prop := sg.args ≤ 6 ∧ sg.rets ≤ 2
@@ -167,12 +175,13 @@ executed. -/
 abbrev msem : Sem := Asm.msem Millipede.X64.isa Millipede.X64.linux
 
 /-- The code at `m` meets signature `sg` with meaning `F` in memories that satisfy `Ctx`. From
-every entry state, the machine runs without getting stuck, with `rsp` at every state of the run,
+every entry state that meets the signature's precondition, the machine runs without getting stuck, with `rsp` at every state of the run,
 the last included, at most `sg.stack` bytes below the caller's `rsp` before the call, so that the return address counts as Lin counts it, to a
 state within the instructions that `sg.cost` gives for that entry.
 That state is the return with the meaning's outcome or, when the meaning's world has halted, a halted state with that world. -/
 def Spec (Ctx : Memory → Prop) (sg : Sig) (m : UInt64) (F : Meaning) : Prop :=
   ∀ (ω : Oracle) (args : List UInt64) (s : MState Regs), Ctx s.mem → Pre sg m args s →
+    sg.pre ω (sg.baseOf s.regs args) args s.mem.bytes s.world →
     let o := F ω (sg.baseOf s.regs args) args s.mem.bytes s.world
     ∃ n s' c, msem.run ω (s, 0) n = some (s', c) ∧
       c ≤ sg.cost ω (sg.baseOf s.regs args) args s.mem.bytes s.world ∧
@@ -185,12 +194,13 @@ argument words, the bytes of memory and the world at entry, an outcome and a clo
 abbrev Answers := Oracle → UInt64 → List UInt64 → (UInt64 → UInt8) → World → Outcome → Nat → Prop
 
 /-- The code at `m` computes what `R` answers within `cg` instructions more than the answer's clock,
-in memories that satisfy `Ctx`. From every entry state and every outcome and clock that `R`
-relates to the entry, the machine runs as `Spec` asks, with the outcome and with the clock plus
+in memories that satisfy `Ctx`. From every entry state that meets the signature's precondition and
+every outcome and clock that `R` relates to the entry, the machine runs as `Spec` asks, with the outcome and with the clock plus
 `cg` as the bound. -/
 def Meets (Ctx : Memory → Prop) (sg : Sig) (m : UInt64) (R : Answers) (cg : Nat) : Prop :=
   ∀ (ω : Oracle) (args : List UInt64) (s : MState Regs) (o : Outcome) (clk : Nat), Ctx s.mem →
-    Pre sg m args s → R ω (sg.baseOf s.regs args) args s.mem.bytes s.world o clk →
+    Pre sg m args s → sg.pre ω (sg.baseOf s.regs args) args s.mem.bytes s.world →
+    R ω (sg.baseOf s.regs args) args s.mem.bytes s.world o clk →
     ∃ n s' c, msem.run ω (s, 0) n = some (s', c) ∧ c ≤ clk + cg ∧
       (∀ i, i ≤ n → ∃ t, msem.run ω (s, 0) i = some t ∧
         (s.regs.gpr .rsp + 8 - t.1.regs.gpr .rsp).toNat ≤ sg.stack) ∧
@@ -218,9 +228,11 @@ noncomputable def Answers.mean (R : Answers) : Meaning :=
 noncomputable def Answers.cost (R : Answers) (cg : Nat) : Cost :=
   fun ω b vs h w => (answerOf R ω b vs h w).2 + cg
 
-/-- `R` answers every entry of a call of signature `sg` at `m` in a `Ctx` memory. -/
+/-- `R` answers every entry of a call of signature `sg` at `m` in a `Ctx` memory that meets the
+signature's precondition. -/
 def Answers.Total (R : Answers) (Ctx : Memory → Prop) (sg : Sig) (m : UInt64) : Prop :=
   ∀ ω args (s : MState Regs), Ctx s.mem → Pre sg m args s →
+    sg.pre ω (sg.baseOf s.regs args) args s.mem.bytes s.world →
     ∃ o clk, R ω (sg.baseOf s.regs args) args s.mem.bytes s.world o clk
 
 /-- Code that computes what `R` answers meets the contract with `R`'s meaning, when `R` answers
@@ -228,8 +240,9 @@ every entry and the signature's bound is `R`'s clock plus `cg`. -/
 theorem Meets.spec {Ctx : Memory → Prop} {sg : Sig} {m : UInt64} {R : Answers} {cg : Nat}
     (h : Meets Ctx sg m R cg) (hc : sg.cost = R.cost cg) (ht : R.Total Ctx sg m) :
     Spec Ctx sg m R.mean := by
-  intro ω args s hs hp
-  obtain ⟨n, s', c, hr, hle, hst, hpost⟩ := h ω args s _ _ hs hp (answerOf_spec (ht ω args s hs hp))
+  intro ω args s hs hp hpre
+  obtain ⟨n, s', c, hr, hle, hst, hpost⟩ :=
+    h ω args s _ _ hs hp hpre (answerOf_spec (ht ω args s hs hp hpre))
   exact ⟨n, s', c, hr, by rw [hc]; exact hle, hst, hpost⟩
 
 /-- A memory property survives the stores of a call. -/

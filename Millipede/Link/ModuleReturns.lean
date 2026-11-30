@@ -6,23 +6,22 @@ public import Millipede.Link.ModuleOf
 @[expose] public section
 
 /-!
-# When the open calls of a module's exports return
+# The domain of a module's export
 
-`Part.Returns` asks that the open call of every export of a compiled module, with the program's
-data region, return from every entry. The open run of a call ends when its world halts or it
-reaches `ret` with nothing suspended, and it can fail to end in two ways. It gets stuck at a load,
-store or extern buffer outside the data region, which happens when an export dereferences an
-argument word that points outside the region. It also runs forever when a loop of the module's source never
-exits, which the module's source in table form does not exclude. Tests/ModuleReturns.lean compiles
-a module with a function that reads through its reference parameter and shows that its open call
-from a pointer outside the region gets stuck, so `Part.Returns` does not hold of every compiled
-module.
+An export's precondition is its domain `Part.Dom`, the entries from which its open call, with the
+program's data region, ends while every call of an import that it makes meets that import's
+precondition. The open run of a call ends when its world halts or it reaches `ret` with nothing
+suspended, and it can fail to end in two ways. It gets stuck at a load, store or extern buffer
+outside the data region, which happens when an export dereferences an argument word that points
+outside the region. It also runs forever when a loop of the module's source never exits, which the
+module's source in table form does not exclude. Tests/ModuleReturns.lean compiles a module with a
+function that reads through its reference parameter and shows that its open call from a pointer
+outside the region gets stuck, so that entry lies outside the export's domain.
 
 The theorem map is short. `not_oreturns_of_stuck` proves that an open run that gets stuck before it
-ends has no outcome, and `Part.not_returns_of_stuck` lifts it to `Part.Returns`. In the other
-direction `Part.returns_of_ends` proves `Part.Returns` from the open run's reaching its end at each
-entry, which is the termination and in-region memory access that a precondition on the export's
-arguments would have to give.
+ends has no outcome, and `Part.not_dom_of_stuck` lifts it to the domain. In the other direction
+`Part.dom_of_ends` puts an entry in the domain when the open run from it reaches its end and its
+calls of imports meet their preconditions, which is what a caller must establish at each call.
 -/
 
 namespace Millipede.Comp.X64
@@ -54,38 +53,32 @@ theorem not_oreturns_of_stuck {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : 
 
 namespace Part
 
-/-- A module's exports do not all return in a program whose data region is the `M` bytes at `D`
-when one export has an entry from which the open run gets stuck before it ends for every frame
-holding the argument words in their pinned locations. Such an entry has no outcome, so `answers`
-holds of no outcome there. -/
-theorem not_returns_of_stuck {P : Part} {D : UInt64} {M : Nat} {imps : List Export} {j : Nat}
-    {fn : Lin.Fn} (hj : P.ps.p[j]? = some fn) (hex : P.exported j fn = true) {ω : Oracle}
-    {b : UInt64} {vs : List UInt64} {h : Heap} {w : World} (hlen : vs.length = P.ar j)
-    (hw : w.halted = false)
+/-- An entry of export `j` lies outside its domain, with the imports `I` in a program whose data
+region is the `M` bytes at `D`, when from every frame holding the argument words in their pinned
+locations the open run gets stuck before it ends. Such an entry has no outcome, so `answers` holds
+of no outcome there. -/
+theorem not_dom_of_stuck {P : Part} {D : UInt64} {M : Nat} {I : List Imp} {j : Nat}
+    {ω : Oracle} {b : UInt64} {vs : List UInt64} {h : Heap} {w : World}
     (hstuck : ∀ f, ArgsAt P.k vs f → ∃ k t,
-      (osem Millipede.X64.κ D (P.viewM M) (imps.map (Export.imp P.k))).run ω
-        (linEntry (P.base + j) f h w) k = some t ∧ ¬ OFinal (P.viewM M) t ∧
-      ostep Millipede.X64.κ D (P.viewM M) (imps.map (Export.imp P.k)) ω t = none) :
-    ¬ P.Returns D M imps := by
-  intro hret
-  obtain ⟨o, clk, f, o', hf, hr, -⟩ := hret j fn hj hex ω b vs h w hlen hw
+      (osem Millipede.X64.κ D (P.viewM M) I).run ω (linEntry (P.base + j) f h w) k = some t ∧
+      ¬ OFinal (P.viewM M) t ∧ ostep Millipede.X64.κ D (P.viewM M) I ω t = none) :
+    ¬ P.Dom D M I j ω b vs h w := by
+  rintro ⟨o, clk, f, o', hf, hr, -⟩
   obtain ⟨k, t, hk, hfin, hst⟩ := hstuck f hf
   exact not_oreturns_of_stuck hk hfin hst o' clk hr
 
-/-- Every open call of an export of a module returns in a program whose data region is the `M`
-bytes at `D` when, from every entry, the open run from some frame holding the argument words in
-their pinned locations reaches its end. The outcome is the end state's, with the returned words
-replaced by zeros when the world has halted and the memory outside the data region restored, as
-`answers` asks. -/
-theorem returns_of_ends {P : Part} {D : UInt64} {M : Nat} {imps : List Export}
-    (hend : ∀ j fn, P.ps.p[j]? = some fn → P.exported j fn = true →
-      ∀ ω (vs : List UInt64) (h : Heap) w, vs.length = P.ar j → w.halted = false →
-        ∃ f n s, ArgsAt P.k vs f ∧
-          (osem Millipede.X64.κ D (P.viewM M) (imps.map (Export.imp P.k))).run ω
-            (linEntry (P.base + j) f h w) n = some s ∧ OFinal (P.viewM M) s) :
-    P.Returns D M imps := by
-  intro j fn hj hex ω b vs h w hlen hw
-  obtain ⟨f, n, s, hf, hn, hs⟩ := hend j fn hj hex ω vs h w hlen hw
+/-- An entry of export `j` lies in its domain, with the imports `I` in a program whose data region
+is the `M` bytes at `D`, when the open run from some frame holding the argument words in their
+pinned locations reaches its end and every call of an import that it makes meets the import's
+precondition. The outcome is the end state's, with the returned words replaced by zeros when the
+world has halted and the memory outside the data region restored, as `answers` asks. -/
+theorem dom_of_ends {P : Part} {D : UInt64} {M : Nat} {I : List Imp} {j : Nat}
+    {ω : Oracle} {b : UInt64} {vs : List UInt64} {h : Heap} {w : World} {f : Frame} {n : Nat}
+    {s : State} (hf : ArgsAt P.k vs f)
+    (hn : (osem Millipede.X64.κ D (P.viewM M) I).run ω (linEntry (P.base + j) f h w) n = some s)
+    (hs : OFinal (P.viewM M) s)
+    (hC : CallsMeet Millipede.X64.κ D (P.viewM M) I ω (linEntry (P.base + j) f h w)) :
+    P.Dom D M I j ω b vs h w := by
   -- the returned words: zeros when the world has halted, the `ret` operands otherwise
   let zeros : List UInt64 := List.replicate ((P.ps.p[j]?.map (·.ret.length)).getD 0) 0
   have hfin : ∃ rets : List UInt64, (s.world.halted = true → rets = zeros) ∧
@@ -97,7 +90,7 @@ theorem returns_of_ends {P : Part} {D : UInt64} {M : Nat} {imps : List Export}
       exact ⟨fn'.ret.map (·.eval s.frame), fun h' => absurd h' hh, Or.inr ⟨fn', hst, hf', hi, rfl⟩⟩
   obtain ⟨rets, hz, hr⟩ := hfin
   exact ⟨(⟨rets, s.mem, s.world⟩ : Outcome).keep D M h, s.clock,
-    f, ⟨rets, s.mem, s.world⟩, hf, ⟨n, s, hn, rfl, rfl, rfl, hr⟩, hz, rfl⟩
+    f, ⟨rets, s.mem, s.world⟩, hf, ⟨n, s, hn, rfl, rfl, rfl, hr⟩, hC, hz, rfl⟩
 
 end Part
 

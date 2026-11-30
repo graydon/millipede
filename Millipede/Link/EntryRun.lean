@@ -121,7 +121,7 @@ open Millipede.X64 in
 run of `main` from `P.init`, when every state of that run satisfies `OInv`. -/
 def entrySim {m₀ : State} (S : EStart k c mb P A σ lo N lf Ctx es κ Ct m₀) (ω : Oracle)
     (hinv : ∀ n x, (mainSem k c mb P σ lf es κ).run ω P.init n = some x →
-      OInv k c P es (botRoot P .main) ((oC k c mb lf .main).base σ) x) :
+      OInv k c P es (botRoot P .main) ((oC k c mb lf .main).base σ) ω x) :
     FwdSim (mainSem k c mb P σ lf es κ) (Sel.Mu (A := arch) linux) ω where
   Idx := Nat
   lt := (· < ·)
@@ -198,7 +198,7 @@ count plus the potential is at most the open clock of `s` plus `main`'s entry se
 certified entry potential. -/
 theorem orun_main {m₀ : State} (S : EStart k c mb P A σ lo N lf Ctx es κ Ct m₀) (ω : Oracle)
     (hinv : ∀ n x, (mainSem k c mb P σ lf es κ).run ω P.init n = some x →
-      OInv k c P es (botRoot P .main) ((oC k c mb lf .main).base σ) x)
+      OInv k c P es (botRoot P .main) ((oC k c mb lf .main).base σ) ω x)
     (hns : (mainSem k c mb P σ lf es κ).NeverStuck ω P.init) :
     M.NeverStuck ω (m₀, 0) ∧
       TraceEq ((mainSem k c mb P σ lf es κ).traceAt ω P.init) (M.traceAt ω (m₀, 0)) ∧

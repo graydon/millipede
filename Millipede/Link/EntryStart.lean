@@ -110,6 +110,9 @@ structure EntryCtx (T : Part) (imps : List Export) (D : UInt64) (M : Nat)
   name : T.name T.s.fns.length = entry
   /-- the stack holds the entry function's open bound; the link's stack bound covers it -/
   room : openBound T.k (Compile.x64C T.o) (T.viewM M) imps (T.viewM M).main ≤ sz
+  /-- every call of an import that the view's open run from its initial state makes meets the
+  import's precondition -/
+  calls : ∀ ω, CallsMeet Millipede.X64.κ D (T.viewM M) (imps.map (Export.imp T.k)) ω (T.viewM M).init
 
 open Millipede.X64 in
 /-- The loader's start of the entry module is an `EStart` state of the module's view with the data
@@ -178,7 +181,7 @@ theorem EntryCtx.estart {T : Part} {imps : List Export} {D : UInt64} {M : Nat}
       stable := E.stable
       imps := fun g e he => by
         have hg' : g < T.base := by rw [← E.len]; exact (List.getElem?_eq_some_iff.1 he).1
-        exact Part.impOk (b := D) MR hne hg' (E.shape g e he) (E.holds e (List.mem_of_getElem? he))
+        exact Part.impOk (D := D) MR hne hg' (E.shape g e he) (E.holds e (List.mem_of_getElem? he))
       cert := fun g e v he hv => by
         obtain ⟨sg', hsg', -, hrets⟩ := (E.shape g e he).sig
         have hg' : g < T.base := by rw [← E.len]; exact (List.getElem?_eq_some_iff.1 he).1
@@ -240,20 +243,23 @@ theorem Part.view_init {T : Part} (M : ModRun (x64Tgt T.o) T.o T.s T.out T.ps)
   rw [Lin.Prog.init, Part.view_main M ht]; rfl
 
 /-- Every state of the open run of the entry module's view from its initial state satisfies
-`OInv`, with the data region of `M` bytes at `D` that the imports' contracts name. The open stack
-stays within the entry function's open bound because the module's functions call only functions
-before them, and each import owns bytes of the data region only. -/
+`OInv`, with the data region of `M` bytes at `D` that the imports' contracts name, when every call
+of an import that the run makes meets the import's precondition. The open stack stays within the
+entry function's open bound because the module's functions call only functions before them, and
+each import owns bytes of the data region only. -/
 theorem Part.entryInv {T : Part} (C : T.Compiled) (ht : T.s.top.isSome = true)
     {imps : List Export} (hI : imps.length = T.base) {D : UInt64} {M : Nat}
     (hshape : ∀ g e, imps[g]? = some e → ImpShape D M T.k (Compile.x64C T.o) T.out g e)
-    {ω : Oracle} :
+    {ω : Oracle}
+    (hcalls : CallsMeet Millipede.X64.κ D (T.viewM M) (imps.map (Export.imp T.k)) ω (T.viewM M).init) :
     ∀ n x, (osem Millipede.X64.κ D (T.viewM M) (imps.map (Export.imp T.k))).run ω
       (T.viewM M).init n = some x →
-      OInv T.k (Compile.x64C T.o) (T.viewM M) imps (T.viewM M).main D x := by
+      OInv T.k (Compile.x64C T.o) (T.viewM M) imps (T.viewM M).main D ω x := by
   have MR := C.run
-  rw [Part.view_init MR ht M, Part.view_main MR ht M]
-  refine oinv_of (Part.callsDown MR (by simp [hI]) M) (by rw [hI]; exact Nat.le_add_right _ _)
-    fun n x hx fn g' args d e hf hc he => (hshape g' e he).region _
+  rw [Part.view_init MR ht M] at hcalls ⊢
+  rw [Part.view_main MR ht M]
+  exact oinv_of (Part.callsDown MR (by simp [hI]) M) (by rw [hI]; exact Nat.le_add_right _ _)
+    (fun n x hx fn g' args d e hf hc he => (hshape g' e he).region _) hcalls
 
 open Millipede.X64 in
 /-- The entry module from the loader's start runs along the open run of its entry function. With
@@ -290,12 +296,12 @@ theorem EntryCtx.run {T : Part} {imps : List Export} {D : UInt64} {M : Nat}
   have hbase : (oC T.k (Compile.x64C T.o) T.o.selX64 (.fixed T.ps.lv) .main).base (T.symAt σ D) = D := by
     rw [Sel.Conv.base_of hσD, conv_absData]; rfl
   refine ⟨lo, N, hD, hDlo, hbase, fun hns => ?_⟩
-  have hinv := Part.entryInv E.compiled E.top E.len E.shape (ω := ω)
+  have hinv := Part.entryInv E.compiled E.top E.len E.shape (E.calls ω)
   rw [← hbase] at hinv
   have hinv' : ∀ n x, (mainSem T.k (Compile.x64C T.o) T.o.selX64 (T.viewM M) (T.symAt σ D)
       (.fixed T.ps.lv) imps κ).run ω (T.viewM M).init n = some x →
       OInv T.k (Compile.x64C T.o) (T.viewM M) imps (botRoot (T.viewM M) .main)
-        ((oC T.k (Compile.x64C T.o) T.o.selX64 (.fixed T.ps.lv) .main).base (T.symAt σ D)) x :=
+        ((oC T.k (Compile.x64C T.o) T.o.selX64 (.fixed T.ps.lv) .main).base (T.symAt σ D)) ω x :=
     hinv
   exact orun_main S ω hinv' hns
 

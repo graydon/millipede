@@ -88,12 +88,12 @@ def ORel (P : Lin.Prog) (lf : RegAlloc.LiveFn) (s u : State) : Prop :=
     (s.world.halted = true ∧ u.world = s.world ∧ u.mem = s.mem ∧ u.clock = s.clock)
 
 /-- Each import of `I` reads only the argument words of the locations live at its entry under the
-live sets `lf`, and when its world does not halt, it returns as many words as function `g` of `P`
-returns (proof-only). A module's view gives each import a stub that returns the words of the
-import's signature. -/
+live sets `lf`, and on an entry that meets its precondition and whose world does not halt, it
+returns as many words as function `g` of `P` returns (proof-only). A module's view gives each
+import a stub that returns the words of the import's signature. -/
 def ImpsFlex (P : Lin.Prog) (lf : RegAlloc.LiveFn) (I : List Imp) : Prop :=
   ∀ g im, I[g]? = some im → im.ReadsLive (lf.live P) g ∧
-    ∀ ω D vs h w, w.halted = false → (im.mean ω D vs h w).world.halted = false →
+    ∀ ω D vs h w, w.halted = false → im.pre ω D vs h w → (im.mean ω D vs h w).world.halted = false →
       (im.mean ω D vs h w).rets.length = RegAlloc.retLen P g
 
 /-- The import called at a state depends only on its function and position. -/
@@ -102,9 +102,11 @@ theorem impAt_congr {P : Lin.Prog} {I : List Imp} {s u : State} (hf : u.fn = s.f
   simp only [impAt, hf, hp]
 
 /-- One step of the open semantics from states related by `ORel` is matched by one step to
-related states. -/
+related states, when a call of an import at the first state meets the import's precondition. -/
 theorem ostep_flex {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp} {lf : RegAlloc.LiveFn}
     (hI : ImpsFlex P lf I) {ω : Oracle} {s u s' : State} (hR : ORel P lf s u)
+    (hpre : ∀ im args d, s.world.halted = false → impAt P I s = some (im, args, d) →
+      im.pre ω D (args.map (Operand.eval s.frame)) s.mem s.world)
     (hs : ostep κ D P I ω s = some s') : ∃ u', ostep κ D P I ω u = some u' ∧ ORel P lf s' u' := by
   rcases hR with hR | ⟨hh, hw, hm, hc⟩
   · obtain ⟨hfu, hpcu, hwu⟩ := (RegAlloc.Live.flex P lf).same hR
@@ -127,13 +129,13 @@ theorem ostep_flex {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp} {
       obtain ⟨hrd, hlen⟩ := hI g im hI'
       have hv := args_flex hck hR hf hi
       obtain ⟨humem, -⟩ := R_mem hR
-      obtain ⟨hmean, hcost⟩ := hrd ω D _ _ hv s.mem s.world
+      obtain ⟨hmean, hcost, -⟩ := hrd ω D _ _ hv s.mem s.world
       by_cases hho : (im.mean ω D (args.map (Operand.eval s.frame)) s.mem s.world).world.halted = true
       · refine .inr ⟨hho, ?_, ?_, ?_⟩ <;>
           simp only [Imp.exec, humem, hwu, hmean, hcost, (R_mem hR).2]
       · refine .inl (imp_flex hck hR hf hi hrd D ω ?_)
         rw [humem, hwu, ← hmean]
-        exact hlen ω D _ s.mem s.world hw (Bool.eq_false_iff.2 hho)
+        exact hlen ω D _ s.mem s.world hw (hpre im args d hw himp) (Bool.eq_false_iff.2 hho)
     | none =>
       simp only [ostep, hw, Bool.false_eq_true, ite_false, himp] at hs
       obtain ⟨u', hu', hR'⟩ := (RegAlloc.Live.flex P lf).step hR hs
@@ -143,23 +145,25 @@ theorem ostep_flex {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp} {
     exact ⟨u, by simp [ostep, hw, hh], .inr ⟨hh, hw, hm, hc⟩⟩
 
 /-- A run of the open semantics from states related by `ORel` is matched by a run of the same
-length to related states. -/
+length to related states, when every call of an import that the first run makes meets the
+import's precondition. -/
 theorem orun_flex {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp} {lf : RegAlloc.LiveFn}
     (hI : ImpsFlex P lf I) {ω : Oracle} :
-    ∀ (n : Nat) {s u s' : State}, ORel P lf s u → (osem κ D P I).run ω s n = some s' →
+    ∀ (n : Nat) {s u s' : State}, ORel P lf s u → CallsMeet κ D P I ω s →
+      (osem κ D P I).run ω s n = some s' →
       ∃ u', (osem κ D P I).run ω u n = some u' ∧ ORel P lf s' u'
-  | 0, _, u, _, hR, h => by cases h; exact ⟨u, rfl, hR⟩
-  | n + 1, s, u, s', hR, h => by
+  | 0, _, u, _, hR, _, h => by cases h; exact ⟨u, rfl, hR⟩
+  | n + 1, s, u, s', hR, hC, h => by
     rw [Sem.run_succ] at h ⊢
     cases hs : ostep κ D P I ω s with
     | none => change (ostep κ D P I ω s).bind _ = _ at h; rw [hs] at h; cases h
     | some s₁ =>
       change (ostep κ D P I ω s).bind _ = _ at h
       rw [hs, Option.bind_some] at h
-      obtain ⟨u₁, hu₁, hR₁⟩ := ostep_flex hI hR hs
+      obtain ⟨u₁, hu₁, hR₁⟩ := ostep_flex hI hR (fun im args d hw hi => hC 0 s im args d rfl hw hi) hs
       have hu₁' : (osem κ D P I).step ω u = some u₁ := hu₁
       rw [hu₁', Option.bind_some]
-      exact orun_flex hI n hR₁ h
+      exact orun_flex hI n hR₁ (hC.step hs) h
 
 /-- A state related by `ORel` to a state where an open run stops is one too. -/
 theorem ORel.final {P : Lin.Prog} {lf : RegAlloc.LiveFn} {s u : State} (hR : ORel P lf s u)
@@ -198,19 +202,21 @@ theorem orel_entry {P : Lin.Prog} {lf : RegAlloc.LiveFn} {lv : RegAlloc.LiveSets
 /-- The open calls of function `g` from two frames that agree on the locations live at `g`'s
 entry end alike, when each import reads only its live argument words and returns its stub's
 number of words. The two calls end with the same clock, memory and world, and, when they do not
-halt, with the same returned words. -/
+halt, with the same returned words, when every call of an import that the first makes meets the
+import's precondition. -/
 theorem oreturns_flex {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp}
     {lf : RegAlloc.LiveFn} {lv : RegAlloc.LiveSets} (hlv : lf.live P = some lv)
     (hI : ImpsFlex P lf I) {ω : Oracle} {g : Nat} {f f' : Frame}
     (hag : ∀ x ∈ RegAlloc.liveAt lv g 0, f x = f' x) {h : Heap} {w : World} {o o' : Outcome}
     {clk clk' : Nat} (h1 : OReturns κ D P I ω g f h w o clk)
+    (hC : CallsMeet κ D P I ω (linEntry g f h w))
     (h2 : OReturns κ D P I ω g f' h w o' clk') :
     clk' = clk ∧ o'.bytes = o.bytes ∧ o'.world = o.world ∧
       (o.world.halted = false → o'.rets = o.rets) := by
   obtain ⟨n, s, hr, hclk, hmem, hwo, hend⟩ := h1
   obtain ⟨m, t, hr', hclk', hmem', hwo', hend'⟩ := h2
   have hfs : OFinal P s := hend.imp id (by rintro ⟨fn, a, b, c, -⟩; exact ⟨fn, a, b, c⟩)
-  obtain ⟨u, hu, hR⟩ := orun_flex hI n (orel_entry hlv hag h w) hr
+  obtain ⟨u, hu, hR⟩ := orun_flex hI n (orel_entry hlv hag h w) hC hr
   have hft : OFinal P t := hend'.imp id (by rintro ⟨fn, a, b, c, -⟩; exact ⟨fn, a, b, c⟩)
   have htu : t = u := ofinal_unique hu (hR.final hfs) hr' hft
   subst htu
@@ -239,6 +245,44 @@ theorem oreturns_flex {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp
   rw [hi] at hi'; cases hi'
   simp only [RegAlloc.instrOk] at hins
   exact RegAlloc.opsOk_eval hR'.frame hins
+
+/-- The calls of imports that a run makes from a state related by `ORel` to the start of a run
+that stops meet the imports' preconditions when the calls of the run that stops do. Up to the
+stop the two runs stay related, and related states call one import with the same live argument
+words, memory and world; after the stop the second run stays where it stopped. -/
+theorem callsMeet_flex {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp}
+    {lf : RegAlloc.LiveFn} (hI : ImpsFlex P lf I) {ω : Oracle} {s u e : State} {n : Nat}
+    (hR : ORel P lf s u) (hC : CallsMeet κ D P I ω s) (hn : (osem κ D P I).run ω s n = some e)
+    (he : OFinal P e) : CallsMeet κ D P I ω u := by
+  have hck : ∀ lv, lf.live P = some lv → RegAlloc.check P P (RegAlloc.idMaps lv) = true :=
+    fun lv h => lf.ok P lv h
+  -- the calls of the second run up to the stop are calls of related states
+  have hle : ∀ m y im args d, m ≤ n → (osem κ D P I).run ω u m = some y → y.world.halted = false →
+      impAt P I y = some (im, args, d) → im.pre ω D (args.map (Operand.eval y.frame)) y.mem y.world := by
+    intro m y im args d hm hy hyw hi
+    obtain ⟨x, hx⟩ := Option.isSome_iff_exists.1
+      (Sem.run_isSome_of_le (S := osem κ D P I) hm (by rw [hn]; rfl))
+    obtain ⟨y', hy', hRxy⟩ := orun_flex hI m hR hC hx
+    rw [hy] at hy'; cases hy'
+    rcases hRxy with hRxy | ⟨hh, hw, -, -⟩
+    · obtain ⟨hfu, hpcu, hwu⟩ := (RegAlloc.Live.flex P lf).same hRxy
+      have hix : impAt P I x = some (im, args, d) := by rw [← impAt_congr hfu hpcu]; exact hi
+      obtain ⟨fn, g, hf, hc, hI'⟩ := impAt_eq_some.1 hix
+      have hxw : x.world.halted = false := by rw [← hwu]; exact hyw
+      have hp := hC m x im args d hx hxw hix
+      obtain ⟨hmem, -⟩ := R_mem hRxy
+      rw [hmem, hwu, ← ((hI g im hI').1 ω D _ _ (args_flex hck hRxy hf hc) x.mem x.world).2.2]
+      exact hp
+    · rw [hw, hh] at hyw; cases hyw
+  intro m y im args d hy hyw hi
+  rcases Nat.le_total m n with hm | hm
+  · exact hle m y im args d hm hy hyw hi
+  · -- after the stop the second run stays at its state at the stop
+    obtain ⟨y', hy', hRe⟩ := orun_flex hI n hR hC hn
+    obtain ⟨d', rfl⟩ := Nat.exists_eq_add_of_le hm
+    rw [Sem.run_add_of hy'] at hy
+    rw [orun_from_final (hRe.final he) hy] at hyw hi ⊢
+    exact hle n y' im args d (Nat.le_refl _) hy' hyw hi
 
 /-! ## The function that returns -/
 

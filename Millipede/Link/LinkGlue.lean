@@ -110,29 +110,30 @@ functions and whose data region is the export's. Called from a frame of `Q`'s Li
 the export's function at its number `π (base + j)` in `Q`.
 
 The hypotheses beyond the module's compile hold for an entry of the linked program as follows.
-- `hret`: the open call returns, which `Part.Returns` states for every entry.
+- `hd`: the entry lies in the export's domain, so its open call returns and its calls of imports
+  meet their preconditions.
 - `G`: the program holds the module's view renumbered, with each import of the view at the number
   of the exporter's function, which is how the modules' functions are put together.
-- `HV`: every call of an import in the view's open run is answered by a Lin call of the program,
-  which holds by induction over the modules in link order, the exporters coming first. -/
+- `HV`: every call of an import in the view's open run that meets the import's precondition is
+  answered by a Lin call of the program, which holds by induction over the modules in link order,
+  the exporters coming first. -/
 theorem Part.exp_linAnswers {P : Part} (C : P.Compiled) {D : UInt64} {M : Nat} {imps : List Export}
     (hI : imps.length = P.base)
     (hshape : ∀ g e, imps[g]? = some e → ImpShape D M P.k (Compile.x64C P.o) P.out g e)
     {j : Nat} {fn : Lin.Fn} (hj : P.ps.p[j]? = some fn)
     {Q : Lin.Prog} {J : ImpMap} {π : Nat → Nat} {ω : Oracle}
     {vs : List UInt64} {h : Heap} {w : World}
-    (hret : ∃ o clk, P.answers D M (imps.map (Export.imp P.k)) j ω
-      ((P.exp D M imps j fn).sig.baseOfArgs D (argWords P.k (P.exp D M imps j fn).sig D vs))
-      (argWords P.k (P.exp D M imps j fn).sig D vs) h w o clk)
+    (hd : ((P.exp D M imps j fn).imp P.k).pre ω D vs h w)
     (G : Glued (P.viewM M) Q (imps.map (Export.imp P.k)) J π)
     (HV : ∀ k y fn' g' args d im,
       (osem Millipede.X64.κ D (P.viewM M) (imps.map (Export.imp P.k))).run ω
         (linEntry (P.base + j) (Frame.ofList vs) h w) k = some y →
       y.world.halted = false → (P.viewM M).funs[y.fn]? = some fn' →
       fn'.code[y.pc]? = some (.call g' args d) → J (π g') = some im →
+      im.pre ω D (args.map (Flat.Operand.eval y.frame)) y.mem y.world →
       im.Answers Millipede.X64.κ D Q ω (π g') (args.map (Flat.Operand.eval y.frame)) y.mem y.world) :
     ((P.exp D M imps j fn).imp P.k).Answers Millipede.X64.κ D Q ω (π (P.base + j)) vs h w := by
-  obtain ⟨f, o', hArgs, hR, -, ho⟩ := P.exp_imp_answers D M imps j fn P.k ω vs h w hret
+  obtain ⟨f, o', hArgs, hR, hC, -, ho⟩ := P.exp_imp_answers D M imps j fn P.k ω vs h w hd
   have hne : P.ps.p ≠ [] := by rintro hp; simp [hp] at hj
   obtain ⟨hlv, hIF⟩ := P.viewFlex C hne hI hshape
   have hag : ∀ x ∈ RegAlloc.liveAt P.ps.lv (P.base + j) 0, f x = Frame.ofList vs x := by
@@ -142,9 +143,22 @@ theorem Part.exp_linAnswers {P : Part} (C : P.Compiled) {D : UInt64} {M : Nat} {
     have hr : (P.exp D M imps j fn).sig.reads i = true := by
       simpa [Part.exp, Part.sig, List.getD_eq_getElem?_getD] using hx
     simp [hr, Frame.ofList]
-  have hR' := oreturns_move hlv hIF hag hR
+  obtain ⟨hR', hC'⟩ := oreturns_move hlv hIF hag hR hC
+  -- each call of an import in the moved run meets its precondition, so `HV` answers it
+  have HV' : ∀ k y fn' g' args d im,
+      (osem Millipede.X64.κ D (P.viewM M) (imps.map (Export.imp P.k))).run ω
+        (linEntry (P.base + j) (Frame.ofList vs) h w) k = some y →
+      y.world.halted = false → (P.viewM M).funs[y.fn]? = some fn' →
+      fn'.code[y.pc]? = some (.call g' args d) → J (π g') = some im →
+      im.Answers Millipede.X64.κ D Q ω (π g') (args.map (Flat.Operand.eval y.frame)) y.mem y.world := by
+    intro k y fn' g' args d im hy hyw hf hc hJ
+    have hown := (G.orun k ⟨by simp [hI, linEntry], by simp [linEntry]⟩ hy).1.1
+    have hJI : J (π g') = Imp.ofList (imps.map (Export.imp P.k)) g' :=
+      G.calls y.fn fn' hown hf g' args d (List.mem_of_getElem? hc)
+    exact HV k y fn' g' args d im hy hyw hf hc hJ
+      (hC' k y im args d hy hyw (impAt_eq_some.2 ⟨fn', g', hf, hc, hJI ▸ hJ⟩))
   have hQ := G.oreturns (by simp [hI]) hR'
-  have hL := oreturns_closed (G.answered (by simp [hI]) hR' HV) hQ
+  have hL := oreturns_closed (G.answered (by simp [hI]) hR' HV') hQ
   have hk := Part.exportKeeps C hshape hR
   have hko : o'.keep D M h = o' := by
     obtain ⟨r, b, wo⟩ := o'

@@ -103,8 +103,8 @@ theorem EntryLin.events {p : Program} {T : Part} {imps : List Export} {Q : Lin.P
   rw [Part.view_init E.compiled.run E.top Q.mem]
   have hQ : Q.init = linEntry Q.main Flat.Frame.zero (fun _ => 0) World.init := rfl
   rw [hQ] at hnsQ htrQ
-  have hns := E.neverStuck ω _ _ _ hnsQ
-  refine ⟨hns, (Follows.traceEq (E.follows ω _ _ _) ?_ hns).trans htrQ⟩
+  have hns := E.neverStuck ω hnsQ
+  refine ⟨hns, (Follows.traceEq (E.follows ω) ?_ hns).trans htrQ⟩
   rw [← E.main]
   exact .inl (by simp [linEntry, Lin.State.ren])
 
@@ -214,9 +214,9 @@ theorem EntryCtx.steps {p : Program} {T : Part} {imps : List Export} {Q : Lin.Pr
   have hlt : D.toNat + Q.mem < 2 ^ 64 := by have := hR.top; omega
   -- the open run of the view: never stuck, every state in `OInv`, following `Q`'s closed run
   obtain ⟨hns, -⟩ := EL.events hlt ω
-  have hinv := Part.entryInv EL.compiled EL.top EL.len EL.shape (ω := ω)
-  have hF := EL.follows ω Flat.Frame.zero (fun _ => 0) World.init
-  have hfn := EL.funs ω Flat.Frame.zero (fun _ => 0) World.init
+  have hinv := Part.entryInv EL.compiled EL.top EL.len EL.shape (EL.calls ω)
+  have hF := EL.follows ω
+  have hfn := EL.funs ω
   rw [← Part.view_init MR EL.top Q.mem] at hF hfn
   have hQi : Q.init = linEntry Q.main Flat.Frame.zero (fun _ => 0) World.init := rfl
   have h00 : Same ((T.viewM Q.mem).init.ren π) Q.init := by
@@ -387,7 +387,7 @@ theorem entryMachine : EntryMachine.Statement := by
   have E : EntryCtx T imps D Q.mem σ Ctx entry sz s₀ :=
     { compiled := EL.compiled, top := EL.top, len := EL.len, shape := EL.shape, region := hreg
       stable := hst, loaded := hld, holds := hholds, ctx := hc, start := hS, name := hname
-      room := hroom }
+      room := hroom, calls := EL.calls }
   obtain ⟨D', lo, N, hD', hDlo, hR, S, -⟩ := E.estart
   have hDD : D = D' := (E.region D' hD').symm
   subst hDD
@@ -397,12 +397,12 @@ theorem entryMachine : EntryMachine.Statement := by
     rw [Sel.Conv.base_of hσD, conv_absData]; rfl
   -- the open run: never stuck, with `p`'s trace, every state in `OInv`
   obtain ⟨hns, htr⟩ := EL.events hlt ω
-  have hinv := Part.entryInv EL.compiled EL.top EL.len EL.shape (ω := ω)
+  have hinv := Part.entryInv EL.compiled EL.top EL.len EL.shape (EL.calls ω)
   rw [← hbase] at hns htr hinv
   have hinv' : ∀ n x, (mainSem T.k (Compile.x64C T.o) T.o.selX64 (T.viewM Q.mem) (T.symAt σ D)
       (.fixed T.ps.lv) imps κ).run ω (T.viewM Q.mem).init n = some x →
       OInv T.k (Compile.x64C T.o) (T.viewM Q.mem) imps (botRoot (T.viewM Q.mem) .main)
-        ((oC T.k (Compile.x64C T.o) T.o.selX64 (.fixed T.ps.lv) .main).base (T.symAt σ D)) x :=
+        ((oC T.k (Compile.x64C T.o) T.o.selX64 (.fixed T.ps.lv) .main).base (T.symAt σ D)) ω x :=
     hinv
   obtain ⟨h1, h2, h3, -⟩ := orun_main S ω hinv' hns
   refine ⟨h1, h2.symm.trans htr, fun n t hn => ?_,
@@ -429,7 +429,8 @@ The hypotheses fall into four classes.
   (`hname`, `hmain`), a stack of at least the linked program's bound (`hsz`), the linker and
   the ELF writer's runs (`hA`, `hk`, `hw`), and the address `D` that the linker gives the data
   region's symbol, which the modules' contracts name (`hD`).
-- Assumption: every open call of an export returns (`hret`). -/
+- Assumption: every call of an import that the entry module's open run makes from the program's
+  start lies in the callee's domain (`hcalls`, `TopCallsMeet`). -/
 theorem link_sound_compiled {p : Program} {ps : List Part} {T : Part} {o : Compile.Options}
     {A : Asm.Prog Millipede.X64.arch} {objs : List Obj} {entry : String} {sz : Nat} {img : Image}
     {bs : List UInt8} {D : UInt64}
@@ -453,13 +454,12 @@ theorem link_sound_compiled {p : Program} {ps : List Part} {T : Part} {o : Compi
     (hk : Link.link (Link.Config.x64Linux entry sz) objs = .ok img)
     (hw : x64Linux.fmt.write img = .ok bs)
     (hD : Link.defAddr (Link.layout (Link.Config.x64Linux entry sz) objs) objs Sel.memSym = some D)
-    (hret : ∀ P ∈ ps, ∀ imps,
-      P.Returns D (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem imps) :
+    (hcalls : TopCallsMeet ps T D) :
     SoundFor x64Linux p bs := by
-  have E := EntryLin.of_parts C ht htop ho hres hT hag hnd (link_bss_fits hA hk hreg hD) hret hsp
+  have E := EntryLin.of_parts C ht htop ho hres hT hag hnd (link_bss_fits hA hk hreg hD) hsp hcalls
   have hb := (SnocLink.of C ho hres hT hag hnd).openBound_le htop E.main
     (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem
-  exact link_sound_entry C ht ho hres hT hag hfuns hdata hreg hmain hA hk hw hD hret
+  exact link_sound_entry C ht ho hres hT hag hfuns hdata hreg hmain hA hk hw hD
     (entryMachine _ _ _ _ _ _ _ _ E hname (Nat.le_trans hb hsz) (Nat.le_trans hb E.stackBytes_le))
 
 end Millipede.Comp.X64

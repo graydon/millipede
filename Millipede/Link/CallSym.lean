@@ -65,13 +65,15 @@ preserved register locations: its meaning of the contract's argument words, its 
 on instructions less the part `over` that the caller's budget pays as its cost, and its contract's
 stack rounded up to whole words, one word at least, as its stack. The contract's stack counts the
 return address, as a Lin activation's stack does, and the rounding makes the open bound of every
-function a whole number of words, which a compiled export declares as its own stack. The meaning and the bound read the region base where the contract
+function a whole number of words, which a compiled export declares as its own stack. The meaning, the bound and the precondition read the region base where the contract
 does. For a compiled export the cost is the clock of the export's own open call, so the open
 clock counts the ticks of every call, as the source's clock does. -/
 def Export.imp (k : Nat) (e : Export) : Imp :=
   ⟨fun ω D vs => e.mean ω (e.sig.baseOfArgs D (argWords k e.sig D vs)) (argWords k e.sig D vs),
     fun ω D vs h w => e.sig.cost ω (e.sig.baseOfArgs D (argWords k e.sig D vs))
-      (argWords k e.sig D vs) h w - e.over, 8 * ((e.sig.stack - 1) / 8 + 1)⟩
+      (argWords k e.sig D vs) h w - e.over, 8 * ((e.sig.stack - 1) / 8 + 1),
+    fun ω D vs h w => e.sig.pre ω (e.sig.baseOfArgs D (argWords k e.sig D vs))
+      (argWords k e.sig D vs) h w⟩
 
 /-- The stack of an import is a whole number of words. -/
 theorem Export.imp_stack_dvd (k : Nat) (e : Export) : 8 ∣ (e.imp k).stack := ⟨_, rfl⟩
@@ -117,6 +119,12 @@ def Export.OnOwned (e : Export) : Prop :=
     (∀ y, e.sig.Owned b vs y → (e.mean ω b vs h w).bytes y = (e.mean ω b vs h' w).bytes y) ∧
     e.sig.cost ω b vs h w = e.sig.cost ω b vs h' w
 
+/-- The precondition of export `e`, called with its number of argument words, reads only the bytes
+it owns. -/
+def Export.PreOnOwned (e : Export) : Prop :=
+  ∀ ω b (vs : List UInt64) (h h' : Flat.Heap) w, vs.length = e.sig.args →
+    (∀ y, e.sig.Owned b vs y → h y = h' y) → (e.sig.pre ω b vs h w ↔ e.sig.pre ω b vs h' w)
+
 /-- The meaning of export `e` leaves every byte it does not own as it was. -/
 def Export.Keeps (e : Export) : Prop :=
   ∀ ω b vs (h : Flat.Heap) w y, ¬ e.sig.Owned b vs y → (e.mean ω b vs h w).bytes y = h y
@@ -146,6 +154,9 @@ structure ImpOk (P : Lin.Prog) (lf : RegAlloc.LiveFn) (σ : String → Option UI
   reads : ∀ j, j < e.sig.args → e.sig.reads j = true →
     RegAlloc.Live.liveIn (lf.live P) g 0 (k + Compile.x64Args.getD j 0) = true
   onOwned : e.OnOwned
+  /-- the precondition reads only the bytes the callee owns, so a call that meets it at the Lin
+  state meets it at the machine's entry of the call -/
+  preOnOwned : e.PreOnOwned
   keeps : e.Keeps
   /-- the part of the bound that the caller's budget pays is within the bound, as a compiled
   export's bound is its open clock plus that part -/
@@ -252,7 +263,8 @@ checker accepts against `P`, such as those a module's compile computes from its 
 signatures, and with any bottom activation `bt`. The stack region has room for the module's open bound below its top, and each
 import can stand for its function. From a machine state related to a Lin state at a call of an
 import, with `rsp` a multiple of 16 as `X64.abi_align` proves of every call of a compiled
-program, with the bytes the import owns inside the data region, and with the open stack,
+program, with the bytes the import owns inside the data region, with the call meeting the import's
+precondition, and with the open stack,
 the stack of the import included, within the open bound, the following holds. The machine runs
 at least one instruction, and at most the call's instruction count, the result moves of the import's words and the import's bound
 less the entry sequence and save stores of a callee with the import's frame, which the call's
@@ -278,6 +290,7 @@ def CallSym.Statement : Prop :=
       Ctx m.mem → Sel.MatchAt C P AP σ lo N s m fn f a j → (m.regs.gpr .rsp).toNat % 16 = 0 →
       fn.code[s.pc]? = some (.call g args d) → es[g]? = some e →
       e.InRegion D P.mem (e.sig.baseOfArgs D (argWords k e.sig D (args.map (Flat.Operand.eval s.frame)))) →
+      (e.imp k).pre ω D (args.map (Flat.Operand.eval s.frame)) s.mem s.world →
       odepth C.φ P I s ≤ (needsOpen C.φ I P).getD (C.root P) 0 →
       ostep κ D P I ω s = some s' →
       ∃ n m', (Sel.M (A := Millipede.X64.arch) Millipede.X64.linux).run ω (m, t) n = some (m', t + n) ∧
@@ -301,7 +314,7 @@ open Millipede.X64 in
 /-- `CallSym.Statement` holds. -/
 theorem callSym : CallSym.Statement := by
   intro k c mb P AP σ lo N Ctx es bt lf ha hk hCtx hsel hwf C D I hNB hImp
-  intro ω κ s s' m t fn f a j g args d e hc hM hal16 hi he hreg hdep hstep
+  intro ω κ s s' m t fn f a j g args d e hc hM hal16 hi he hreg hpreL hdep hstep
   generalize hB : e.sig.baseOfArgs D (argWords k e.sig D (args.map (Flat.Operand.eval s.frame))) = B
     at hreg
   have hL := abiOps_laws (k := k) (c := c) (mb := mb) (pl := {}) (bt := bt) (lf := lf) (P := P)
@@ -448,9 +461,24 @@ theorem callSym : CallSym.Statement := by
         refine ⟨fun ho => by have := hown _ ho; omega, fun hs => ?_⟩
         have := hscr _ hs; omega
       running := by rw [hw2, hw1]; exact hM.halted }
-  -- the callee's run
+  -- the callee's run, from an entry that meets its precondition because the Lin memory and the
+  -- machine's agree on the bytes it owns
   have hF02 : Memory.Frame m.mem t₂.mem := hmem1 ▸ hF2
-  obtain ⟨n₃, t₃, c₃, hrun3, hcost3, hstk3, hpost3⟩ := hspec ω vs t₂ (hCtx _ _ hF02 hc) hpre
+  have hagree : ∀ y, Lin.inDataN D P.mem y 1 = true → t₂.mem.bytes y = s.mem y := by
+    intro y hy
+    simp only [Lin.inDataN, decide_eq_true_eq] at hy
+    obtain ⟨i, hi, rfl⟩ : ∃ i, i < P.mem ∧ y = D + UInt64.ofNat i :=
+      ⟨y.toNat - D.toNat, by omega, by
+        apply UInt64.toNat_inj.1
+        simp [UInt64.toNat_add]; omega⟩
+    rw [hl2 _ (by omega), hmem1]
+    exact (hDrel i hi).2.2
+  have hw2' : t₂.world = s.world := by rw [hw2, hw1, hM.world]
+  have hpreM : e.sig.pre ω (e.sig.baseOf t₂.regs vs) vs t₂.mem.bytes t₂.world := by
+    rw [hbaseOf, hw2', hok.preOnOwned ω B vs t₂.mem.bytes s.mem s.world (argWords_length _ _ _ _)
+      fun y hy => hagree y (hin y hy), ← hB]
+    exact hpreL
+  obtain ⟨n₃, t₃, c₃, hrun3, hcost3, hstk3, hpost3⟩ := hspec ω vs t₂ (hCtx _ _ hF02 hc) hpre hpreM
   rw [hbaseOf] at hcost3 hpost3
   obtain ⟨-, hc3n, hrun3'⟩ := run_trim (ω := ω) n₃ (t₂, 0) (t₃, c₃) hrun3
   simp only [Nat.sub_zero] at hrun3'
@@ -491,16 +519,6 @@ theorem callSym : CallSym.Statement := by
   have L123 := (L1.trans L2).trans L3
   -- the import's outcome in Lin is the machine's
   have hbL : e.sig.baseOfArgs D vs = B := hB
-  have hagree : ∀ y, Lin.inDataN D P.mem y 1 = true → t₂.mem.bytes y = s.mem y := by
-    intro y hy
-    simp only [Lin.inDataN, decide_eq_true_eq] at hy
-    obtain ⟨i, hi, rfl⟩ : ∃ i, i < P.mem ∧ y = D + UInt64.ofNat i :=
-      ⟨y.toNat - D.toNat, by omega, by
-        apply UInt64.toNat_inj.1
-        simp [UInt64.toNat_add]; omega⟩
-    rw [hl2 _ (by omega), hmem1]
-    exact (hDrel i hi).2.2
-  have hw2' : t₂.world = s.world := by rw [hw2, hw1, hM.world]
   have hon := hok.onOwned ω B vs t₂.mem.bytes s.mem s.world (argWords_length _ _ _ _)
     fun y hy => hagree y (hin y hy)
   have hcostEq : e.sig.cost ω B vs t₂.mem.bytes t₂.world =

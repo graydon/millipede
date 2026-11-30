@@ -378,9 +378,7 @@ theorem linkMods_ok {parts : List Part} {o : Compile.Options} (C : ∀ P ∈ par
     (ho : ∀ P ∈ parts, P.o = o) (hag : SigsAgree parts) (hDM : D.toNat + M < 2 ^ 64)
     (hres : ∀ (m : Nat) (P : Part), parts[m]? = some P → ∀ sg ∈ P.out.imports,
       ∃ e ∈ availOf D M [] (parts.take m), e.name = sg.name)
-    (ht : ∀ (m : Nat) (P : Part), parts[m]? = some P → m + 1 < parts.length → P.s.top = none)
-    (hret : ∀ (m : Nat) (P : Part), parts[m]? = some P → m + 1 < parts.length →
-      ∀ imps, P.Returns D M imps) :
+    (ht : ∀ (m : Nat) (P : Part), parts[m]? = some P → m + 1 < parts.length → P.s.top = none) :
     ∀ m x, (linkMods D M parts)[m]? = some x → m + 1 < (linkMods D M parts).length → x.Ok D M := by
   intro m x hx hlast
   rw [linkMods_get] at hx
@@ -388,17 +386,8 @@ theorem linkMods_ok {parts : List Part} {o : Compile.Options} (C : ∀ P ∈ par
   have hlen : (linkMods D M parts).length = parts.length := by simp [linkMods]
   rw [hlen] at hlast
   have hPm := List.mem_of_getElem? hP
-  -- the modules before `m`
-  have hsub : ∀ Q ∈ parts.take m, ∃ i, parts[i]? = some Q ∧ i < m := by
-    intro Q hQ
-    obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hQ
-    have him : i < m := by
-      have := (List.getElem?_eq_some_iff.1 hi).1
-      simp at this; omega
-    exact ⟨i, by rwa [List.getElem?_take_of_lt him] at hi, him⟩
   have hav := availOf_expOf C ho hag hDM [] (parts.take m)
     (fun Q hQ => List.mem_of_mem_take hQ)
-    (fun Q hQ => by obtain ⟨i, hi, him⟩ := hsub Q hQ; exact hret i Q hi (by omega))
     (by simp)
     (resolves_of_get [] _ fun i Q hQ => by
       have hi : i < m := by
@@ -407,7 +396,7 @@ theorem linkMods_ok {parts : List Part} {o : Compile.Options} (C : ∀ P ∈ par
       rw [List.getElem?_take_of_lt hi] at hQ
       rw [List.take_take, Nat.min_eq_left (Nat.le_of_lt hi)]
       exact hres i Q hQ)
-  refine ⟨C P hPm, ht m P hP hlast, by simp, fun g e he => ?_, hret m P hP hlast _⟩
+  refine ⟨C P hPm, ht m P hP hlast, by simp, fun g e he => ?_⟩
   simp only [List.getElem?_map, Option.map_eq_some_iff] at he
   obtain ⟨sg, hsg, rfl⟩ := he
   obtain ⟨hmem, hn⟩ := resolve_mem (hres m P hP sg (List.mem_of_getElem? hsg))
@@ -416,7 +405,8 @@ theorem linkMods_ok {parts : List Part} {o : Compile.Options} (C : ∀ P ∈ par
 /-- The open run of the entry function of the module `T` that holds it, with `Q`'s data region at
 `D`, follows `Q`'s closed run from the entry function's number, it never gets stuck when that closed
 run never does, and each of its states runs a function of the view that `Q` holds renumbered,
-when every module before `T` meets `LinkMod.Ok` and `T` imports one contract per signature.
+when every module before `T` meets `LinkMod.Ok`, `T` imports one contract per signature and every
+call of an import that the run makes meets the import's precondition.
 `Layout.entry_answers` answers each import call of the run. -/
 theorem Layout.entry_open {ms : List LinkMod} {Q : Lin.Prog} {π : Nat → Nat → Nat} {D : UInt64}
     (L : Layout D Q.mem ms Q π) {k : Nat}
@@ -425,7 +415,9 @@ theorem Layout.entry_open {ms : List LinkMod} {Q : Lin.Prog} {π : Nat → Nat �
     {t : Nat} {T : Part} {imps : List Export}
     (ht : ms[t]? = some (T, imps)) (M : ModRun (x64Tgt T.o) T.o T.s T.out T.ps)
     (htop : T.s.top.isSome = true) (hI : imps.length = T.base)
-    (ω : Oracle) (f : Flat.Frame) (h : Flat.Heap) (w : World) :
+    (ω : Oracle) (f : Flat.Frame) (h : Flat.Heap) (w : World)
+    (hC : CallsMeet Millipede.X64.κ D (T.viewM Q.mem) (imps.map (Export.imp T.k)) ω
+      (linEntry (T.base + T.s.fns.length) f h w)) :
     Follows Millipede.X64.κ D (T.viewM Q.mem) (imps.map (Export.imp T.k)) Q (π t) ω
         (linEntry (T.base + T.s.fns.length) f h w) ∧
       ((Lin.sem Millipede.X64.κ D Q).NeverStuck ω (linEntry (π t (T.base + T.s.fns.length)) f h w) →
@@ -435,8 +427,7 @@ theorem Layout.entry_open {ms : List LinkMod} {Q : Lin.Prog} {π : Nat → Nat �
         (linEntry (T.base + T.s.fns.length) f h w) n = some s →
         ∃ fn m, (T.viewM Q.mem).funs[s.fn]? = some fn ∧ Q.funs[π t s.fn]? = some (fn.renN (π t) m) := by
   have G := L.glued ht hI
-  have HV := L.entry_answers hk hok ht hI (g := T.base + T.s.fns.length) (ω := ω) (f := f) (h := h)
-    (w := w)
+  have HV := L.entry_answers hk hok ht hI hC
   have hlen : (imps.map (Export.imp T.k)).length ≤ T.base + T.s.fns.length := by
     simp [hI]
   have hd := Part.callsDown M (I := imps.map (Export.imp T.k)) (by simp [hI]) Q.mem
