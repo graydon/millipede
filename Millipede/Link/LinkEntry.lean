@@ -28,14 +28,18 @@ namespace Millipede.Comp.X64
 open Millipede.Mod
 
 /-- Modules `srcs` are a split of program `p` (proof-only): `p` passes the checks of the compiler
-and is safe, and the program the modules make together renumbers `p`'s linearized program and is
-well formed. The driver checks the renumbering and the well-formedness when it splits a program
-into modules, as `compileModular_spec` shows. -/
+and is safe, the program the modules make together renumbers into `p`'s linearized program under
+a numbering that covers only functions it holds, and that program is well formed. The renumbering
+runs from the modules' program to the linearized one, so a module may hold a private copy of a
+function of another module, which the numbering sends to the function it copies. `compileModular`
+checks these facts of the program it optimises when it splits that program into modules, as
+`compileModular_spec` shows. -/
 structure SplitOf (p : Program) (srcs : List Src) : Prop where
   checks : Compile.checks p = true
   safe : p.Safe
-  lower : ∃ fp π, Flat.lower p = .ok fp ∧
-    Lin.Renum (Lin.linearize fp p.memBytes) (combined srcs).1 π
+  lower : ∃ fp ρ cov, Flat.lower p = .ok fp ∧
+    Lin.Renum (combined srcs).1 (Lin.linearize fp p.memBytes) ρ cov ∧
+    ∀ j, cov j = true → j < (combined srcs).1.funs.length
   wf : (combined srcs).1.Wf
 
 /-- What the Lin side knows of the module `T` that holds the entry function of a link of program
@@ -229,14 +233,14 @@ theorem EntryLin.of_parts {p : Program} {ps : List Part} {T : Part} {o : Compile
       · omega)
   have htm := linkMods_last ps T
   have hTm := Part.topMem_le R hnd (by simp) htop
-  obtain ⟨fp, π0, hl, hR⟩ := hsp.lower
-  have L1 := hR.lock fun _ => hsp.wf
+  obtain ⟨fp, ρ, cov, hl, hR, hin⟩ := hsp.lower
+  have L1 := (hR.lockBack hin hsp.wf).lock
   obtain ⟨L2⟩ := R.lock (R.main_lt (s := T.s) (by simp) htop)
   have hO := fun (D : UInt64) (hD : D.toNat + (linkProg (srcsOf (ps ++ [T])) (pssOf (ps ++ [T]))).mem < 2 ^ 64)
       (ω : Oracle) (f : Flat.Frame) (h : Flat.Heap) (w : World) => L.entry_open hk hok hD htm (C T List.mem_cons_self).run htop hI
     hshape hTm ω f h w
   refine ⟨hsp.checks, hsp.safe, ⟨fp, hl, ⟨?_⟩⟩, C T List.mem_cons_self, htop, hI, hshape, hTm,
-    hR.mem, hmain, fun D hD ω f h w => (hO D hD ω f h w).1, fun D hD ω f h w => ?_,
+    hR.mem.symm, hmain, fun D hD ω f h w => (hO D hD ω f h w).1, fun D hD ω f h w => ?_,
     fun D hD ω f h w n s hn => ?_⟩
   · show RegAlloc.Lock _ { (combined (srcsOf (ps ++ [T]))).1 with
       funs := (renumber (srcsOf (ps ++ [T])) ((pssOf (ps ++ [T])).map (·.p))).1 }

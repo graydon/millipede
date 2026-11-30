@@ -417,7 +417,8 @@ linked by the linker into an ELF file, give a file with the conclusion of `compi
 The hypotheses fall into four classes.
 - Compiled code: `C` (what each compile ran and the facts of its code that `Part.Compiled` lists)
   and `ht`, `htop` (only `T` holds the entry function).
-- The split: `hsp`, the frontend's check that the modules' functions renumber `p`'s.
+- The split: `hsp`, the driver's check that the modules' functions, private copies included,
+  renumber into `p`'s.
 - Link level, each of which the linker checks or establishes: one set of options `ho`, imports that
   resolve (`hres`, `hT`), signatures that agree (`hag`), distinct exported names (`hnd`), the
   modules' code and a data region of the size the link evaluates among the program `A` that the
