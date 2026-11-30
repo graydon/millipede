@@ -194,16 +194,18 @@ theorem selector_entry (lvo : Option RegAlloc.LiveSets) (pl : Plat) (ms : String
   cases h : mb.abi <;> simp [selector, h, hc, calls, abiEntry, entrySub, fwX, ops]
 
 /-- From the loaded state, `main`'s entry, `sub rsp, 8F` and under the standard convention the
-stores of its save set, runs to a state related to the initial Lin state `P.init`. -/
-theorem sim_entryP {pl : Plat} (hsel : select k c P mb pl = .ok A) {ω : Oracle} {m₀ : State}
+stores of its save set, runs to a state related to the initial Lin state `P.init`. The selection
+reads any live sets `lf` that the checker accepts, and `main` has code. -/
+theorem sim_entryW {pl : Plat} {lf : RegAlloc.LiveFn} (hsel : SelectedWith k c mb lf P A pl)
+    (hcm : Sel.HasCode P P.main) {ω : Oracle} {m₀ : State}
     (hIP : InitP pl k c P A σ lo N m₀) (cy : Nat) :
-    ∃ m₁ fn f a j, M.run ω (m₀, cy) ((counts k c mb (RegAlloc.Live.of P) pl).entry P) =
-        some (m₁, cy + (counts k c mb (RegAlloc.Live.of P) pl).entry P) ∧
-      MatchAt (bt := .main) (lf := .of) k c mb pl P A σ lo N P.init m₁ fn f a j ∧
+    ∃ m₁ fn f a j, M.run ω (m₀, cy) ((counts k c mb (lf.live P) pl).entry P) =
+        some (m₁, cy + (counts k c mb (lf.live P) pl).entry P) ∧
+      MatchAt (bt := .main) (lf := lf) k c mb pl P A σ lo N P.init m₁ fn f a j ∧
       RunAll ω (fun x => x.regs.gpr .rsp = m₀.regs.gpr .rsp ∨ x.regs.gpr .rsp = m₁.regs.gpr .rsp)
-        (m₀, cy) ((counts k c mb (RegAlloc.Live.of P) pl).entry P) := by
+        (m₀, cy) ((counts k c mb (lf.live P) pl).entry P) := by
   have hI := hIP.1
-  obtain ⟨hmain, hml, _, hk, -⟩ := Sel.select_spec (select_okP hsel)
+  obtain ⟨hmain, hml, _, hk, -⟩ := Sel.select_spec hsel.sel
   obtain ⟨fn, hfn⟩ : ∃ fn, P.funs[P.main]? = some fn := ⟨_, List.getElem?_eq_getElem hml⟩
   obtain ⟨f, hf, hsf⟩ := hk P.main fn hfn
   obtain ⟨f', hf', hσ⟩ := hI.entry
@@ -227,17 +229,17 @@ theorem sim_entryP {pl : Plat} (hsel : select k c P mb pl = .ok A) {ω : Oracle}
     simp only [Lin.Prog.stackBytes] at h2
     omega
   obtain ⟨ss, hss⟩ : ∃ ss, (if mb.abi then Sel.abiSaveList k P fn else []) = ss := ⟨_, rfl⟩
-  have hcnt : (counts k c mb (RegAlloc.Live.of P)).entry P = (entrySub k c mb fn).length + ss.length := by
+  have hcnt : (counts k c mb (lf.live P)).entry P = (entrySub k c mb fn).length + ss.length := by
     rw [← hss]; cases h : mb.abi <;> simp [counts, h, hfn, entrySub, abiEntry, fwX, ops]
   have hb : ∀ x ∈ ss, x < k ∧ x < W := by
     rw [← hss]; cases h : mb.abi
     · simp
     · intro x hx
       simp only [ite_true] at hx
-      rw [← saveList_abi (pl := pl) (bt := .main) (lf := .of) h hfn] at hx
+      rw [← saveList_abi (pl := pl) (bt := .main) (lf := lf) h hfn] at hx
       exact hW ▸ save_bound hfn hx
   obtain ⟨ie, he, hecode⟩ := seqAt_x64 hentry
-  have hcode := select_code hsel P.main fn hfn
+  have hcode := hcm fn hfn
   rw [hsf.entry, selector_entry _ _ _ hcode, hss] at he
   obtain rfl := resolveAt_ops_inv he
   rw [List.flatMap_append] at hecode
@@ -273,14 +275,14 @@ theorem sim_entryP {pl : Plat} (hsel : select k c P mb pl = .ok A) {ω : Oracle}
   refine ⟨hw3.trans (hw.trans hI.world), rfl, hwx3, loaded_frame hI.loaded hI.wx hF0, hR3, hfn, hf,
     hσ, trivial, Nat.zero_le _, ?_, show m₃.regs.gpr .rsp = _ by rw [hsp3]; exact hsp, ?_, rfl,
     dataOk_keep (by have := hI.region.top; omega)
-      (dataOk_init_mem (by rw [Sel.select_bss (select_okP hsel)]; exact List.mem_cons_self) hI.bss
+      (dataOk_init_mem (by rw [Sel.select_bss hsel.sel]; exact List.mem_cons_self) hI.bss
         hI.below) hF0 hl0,
     fun _ _ _ _ => trivial, trivial, pl.sys_frame _ _ _ hIP.2.1 hF0, ?_⟩
   · show m₃.regs.rip = m₀.regs.rip + UInt64.ofNat (f.labelOff 0)
     rw [hrip3, hrip2]
     simp only [Asm.Fn.labelOff, hsf.entry, Asm.blocksOff, Nat.add_zero, selector_entry _ _ _ hcode, hss,
       seqSize_ops, List.flatMap_append, List.length_append, UInt64.ofNat_add, UInt64.add_assoc]
-  · show Frames (conv k c mb pl) P A σ lo N m₃.mem P.main Flat.Frame.zero [] (N - W) _ _
+  · show Frames (conv k c mb pl .main lf) P A σ lo N m₃.mem P.main Flat.Frame.zero [] (N - W) _ _
     refine ⟨show N - W + fwX k c mb (calleeFn P P.main) = N by
       rw [calleeFn_eq hfn, hW]; omega, fun x hx => ?_⟩
     rw [calleeFrame_eq hfn] at hx
@@ -299,6 +301,16 @@ theorem sim_entryP {pl : Plat} (hsel : select k c P mb pl = .ok A) {ω : Oracle}
   · intro i y h
     obtain ⟨h1, h2, h3⟩ := hIP.2.2 i y h
     exact ⟨h1, h2, by rw [writable_frame hF0]; exact h3⟩
+
+/-- `sim_entryW` for a whole program's selection. -/
+theorem sim_entryP {pl : Plat} (hsel : select k c P mb pl = .ok A) {ω : Oracle} {m₀ : State}
+    (hIP : InitP pl k c P A σ lo N m₀) (cy : Nat) :
+    ∃ m₁ fn f a j, M.run ω (m₀, cy) ((counts k c mb (RegAlloc.Live.of P) pl).entry P) =
+        some (m₁, cy + (counts k c mb (RegAlloc.Live.of P) pl).entry P) ∧
+      MatchAt (bt := .main) (lf := .of) k c mb pl P A σ lo N P.init m₁ fn f a j ∧
+      RunAll ω (fun x => x.regs.gpr .rsp = m₀.regs.gpr .rsp ∨ x.regs.gpr .rsp = m₁.regs.gpr .rsp)
+        (m₀, cy) ((counts k c mb (RegAlloc.Live.of P) pl).entry P) :=
+  sim_entryW (.of_select hsel) (select_code hsel P.main) hIP cy
 
 /-- `sim_entryP` on Linux, where `Init` is the whole start state. -/
 theorem sim_entry (hsel : select k c P mb = .ok A) {ω : Oracle} {m₀ : State}

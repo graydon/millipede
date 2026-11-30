@@ -257,9 +257,9 @@ theorem Part.abiFor_of {P : Part} (ha : P.o.abi = true)
   -- the open run's hypotheses
   have H : OpenHyp P.k (Compile.x64C P.o) P.o.selX64 (P.viewM (P.memAt j)) (P.selProg (P.memAt j))
       (P.symAt σ b) (Part.loOf sg (s.regs.gpr .rsp)) (sg.stack / 8 + 1) (.fixed P.ps.lv) Ctx imps
-      Millipede.X64.κ P.ps.pot.get (P.base + j)
+      Millipede.X64.κ P.ps.pot.get (.ext (P.base + j)
       (Sel.word s.mem (Part.loOf sg (s.regs.gpr .rsp)) (sg.stack / 8 + 1 - 1))
-      (fun x => s.regs.gpr (preg x)) :=
+      (fun x => s.regs.gpr (preg x))) :=
     { abi := ha
       kc := Part.kc hs hne
       sel := hsel
@@ -275,11 +275,8 @@ theorem Part.abiFor_of {P : Part} (ha : P.o.abi = true)
         rw [(PassFacts.of M.passes).pot_import hg' (by simpa using hsg')] at hv
         rw [Sel.calleeFrame, P.view_stub hg' hsg', hrets]
         exact (hshape g e he).pot sg' hsg' v hv
-      rets := by
-        simp only [Part.exported, Bool.and_eq_true, decide_eq_true_eq] at hex
-        simpa [Sel.calleeFn, hg] using hex.1.1
       room := by
-        show (needsOpen _ _ (viewP P.out P.ps)).getD _ 0 ≤ _
+        show (needsOpen _ _ (viewP P.out P.ps)).getD (P.base + j) 0 ≤ _
         rw [← hS]; omega
       need := P.needs_le_open (by simp [hI]) (fun g sg im hsg him => by
         obtain ⟨e, he, rfl⟩ : ∃ e, imps[g]? = some e ∧ e.imp P.k = im := by
@@ -288,7 +285,7 @@ theorem Part.abiFor_of {P : Part} (ha : P.o.abi = true)
       top := by have := hp.align; have := Nat.mul_div_le sg.stack 8; simp only [Part.loOf]; omega
       callees := Part.calleesReturn M ht _
       bot := Part.ownReturns M ht hj _
-      own := by rw [hI]; omega
+      own := by show imps.length ≤ P.base + j; rw [hI]; omega
       code := fun g' hg' gf hgf => by
         rw [hI] at hg'
         obtain ⟨j', rfl⟩ := Nat.exists_eq_add_of_le hg'
@@ -327,7 +324,9 @@ theorem Part.abiFor_of {P : Part} (ha : P.o.abi = true)
     (D := (conv P.k (Compile.x64C P.o) P.o.selX64).base (P.symAt σ b)) (by
       rw [hbase]
       exact fun n x hx => G j fn hj ω b f _ _ n x (fun _ => hfb) (by omega) hx)
-  obtain ⟨e, t, hrt, hcost, hall, hend', hfoot⟩ := ocall_ext_foot H hg hv hE hD
+  obtain ⟨e, t, hrt, hcost, hall, hend', hfoot⟩ := ocall_ext_foot H (by
+    simp only [Part.exported, Bool.and_eq_true, decide_eq_true_eq] at hex
+    simpa [Sel.calleeFn, hg] using hex.1.1) hg hv hE hD
     (hre _ _ hc) hfr hinv hrun' (hend.imp id fun ⟨fn', h1, h2, h3, _⟩ => ⟨fn', h1, h2, h3⟩) 0
   have hrt : msem.run ω (s, 0) e = some t := hrt
   have h8 : 8 * (sg.stack / 8) ≤ sg.stack := Nat.mul_div_le _ _

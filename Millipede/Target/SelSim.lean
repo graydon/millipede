@@ -580,7 +580,8 @@ theorem Rc.world (hS : S.Laws) {s : Lin.State} {t : (M abi).State} {q : Int}
 
 /-- A Lin step from states related by `Match`, matched by machine steps as the law
 `SimPkg.Laws.step` states, keeps the states related with their potential, and the machine clock
-plus the potential grows by at most the advance of the Lin clock. -/
+plus the potential grows by at most the advance of the Lin clock. When the machine runs no
+instruction, the step brings the next tick closer. -/
 theorem rc_match_of {κ : CostModel}
     (hrun : ∀ s m, S.Match s m → s.world.halted = false ∧ m.world = s.world)
     (hb : funsOk (S.counts.ins P) (RegAlloc.retLen P) κ N 0 P.funs = true)
@@ -591,8 +592,9 @@ theorem rc_match_of {κ : CostModel}
       (n = 0 → ticksAt P s' < ticksAt P s) ∧ RunAll abi ω S.SpOk (m, c) n ∧
       ∀ fn ins, P.funs[s.fn]? = some fn → fn.code[s.pc]? = some ins → n ≤ S.counts.ins P s.fn s.pc fn ins) :
     ∃ n t' q', (M abi).run ω (m, c) n = some t' ∧ RcRun S N s' t' q' ∧
-      (t'.2 : Int) + q' + s.clock ≤ c + pot P N s + s'.clock ∧ RunAll abi ω S.SpOk (m, c) n := by
-  obtain ⟨n, m', hrun', hout, -, hall, hcnt⟩ := hstep
+      (t'.2 : Int) + q' + s.clock ≤ c + pot P N s + s'.clock ∧ RunAll abi ω S.SpOk (m, c) n ∧
+      (n = 0 → ticksAt P s' < ticksAt P s) := by
+  obtain ⟨n, m', hrun', hout, hn0, hall, hcnt⟩ := hstep
   have hh := (hrun _ _ hM).1
   obtain ⟨fn, hf⟩ : ∃ fn, P.funs[s.fn]? = some fn := by
     cases h : P.funs[s.fn]? with
@@ -603,11 +605,11 @@ theorem rc_match_of {κ : CostModel}
   obtain ⟨hhalt, hrunning⟩ := pot_step hb hh hf hi hp he
   rcases hout with hM' | ⟨hh', hw'⟩
   · obtain ⟨hp', hle⟩ := hrunning (hrun _ _ hM').1
-    refine ⟨n, (m', c + n), pot P N s', hrun', Or.inl ⟨hM', hp', rfl⟩, ?_, hall⟩
+    refine ⟨n, (m', c + n), pot P N s', hrun', Or.inl ⟨hM', hp', rfl⟩, ?_, hall, hn0⟩
     have : (n : Int) ≤ S.counts.ins P s.fn s.pc fn ins := by exact_mod_cast hn
     push_cast; omega
   · have hle := hhalt hh'
-    refine ⟨n, (m', c + n), 0, hrun', Or.inr ⟨hh', hw', rfl⟩, ?_, hall⟩
+    refine ⟨n, (m', c + n), 0, hrun', Or.inr ⟨hh', hw', rfl⟩, ?_, hall, hn0⟩
     have : (n : Int) ≤ S.counts.ins P s.fn s.pc fn ins := by exact_mod_cast hn
     push_cast; omega
 
@@ -618,7 +620,9 @@ theorem rc_match {κ : CostModel} (hS : S.Laws) (hb : budgetOk S.counts κ P N =
     (hs : Lin.step κ S.D P ω s = some s') (c : Nat) :
     ∃ n t' q', (M abi).run ω (m, c) n = some t' ∧ RcRun S N s' t' q' ∧
       (t'.2 : Int) + q' + s.clock ≤ c + pot P N s + s'.clock ∧ RunAll abi ω S.SpOk (m, c) n :=
-  rc_match_of hS.run (budgetOk_funs hb) hM hp hs c (hS.step ω κ s s' m c hQ hM hs)
+  let ⟨n, t', q', h1, h2, h3, h4, _⟩ :=
+    rc_match_of hS.run (budgetOk_funs hb) hM hp hs c (hS.step ω κ s s' m c hQ hM hs)
+  ⟨n, t', q', h1, h2, h3, h4⟩
 
 /-- The counted step of `rc_match`, from any states related by `Rc`. -/
 theorem rc_step {κ : CostModel} (hS : S.Laws) (hb : budgetOk S.counts κ P N = true)

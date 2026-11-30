@@ -243,7 +243,7 @@ import, with `rsp` a multiple of 16 as `X64.abi_align` proves of every call of a
 program, with the import's region base and its memory need inside the data region, as a compiled
 caller passes its own base raised by the memory it keeps, and with the open stack,
 the stack of the import included, within the open bound, the following holds. The machine runs
-within the call's instruction count, the result moves of the import's words and the import's bound
+at least one instruction, and at most the call's instruction count, the result moves of the import's words and the import's bound
 less the entry sequence and save stores of a callee with the import's frame, which the call's
 count includes, to a state related to the open semantics' next Lin state up to dead locations, where the import's
 meaning returned the callee's number of words, or both have halted with one world. The import's
@@ -269,7 +269,7 @@ def CallSym.Statement : Prop :=
       odepth C.φ P I s ≤ (needsOpen C.φ I P).getD (C.root P) 0 →
       ostep κ D P I ω s = some s' →
       ∃ n m', (Sel.M (A := Millipede.X64.arch) Millipede.X64.linux).run ω (m, t) n = some (m', t + n) ∧
-        n + (1 + min k (Sel.calleeFrame P g)) ≤
+        0 < n ∧ n + (1 + min k (Sel.calleeFrame P g)) ≤
           (Millipede.X64.counts k c mb (lf.live P)).ins P s.fn s.pc fn (.call g args d) +
           Sel.CallOps.resFuel e.sig.rets +
           (e.imp k).cost ω D (args.map (Flat.Operand.eval s.frame)) s.mem s.world + e.over ∧
@@ -503,7 +503,7 @@ theorem callSym : CallSym.Statement := by
   split at hpost3
   · -- the callee halted
     rename_i hh
-    refine ⟨al.length + 1 + c₃, t₃, L123.run, by omega, Or.inr ⟨?_, ?_⟩, L123.all⟩
+    refine ⟨al.length + 1 + c₃, t₃, L123.run, by omega, by omega, Or.inr ⟨?_, ?_⟩, L123.all⟩
     · rw [← hon.2.1]; exact hh
     · rw [hpost3, hon.2.1]
   · rename_i hh
@@ -565,7 +565,7 @@ theorem callSym : CallSym.Statement := by
       ⟨hrunS, hallS.mono fun x hx => hQj x (hx.trans hsp3)⟩
     have L := L123.trans L4
     simp only [Sel.AbiOps.res, abiOps, List.length_nil, Nat.zero_add] at hlen₄
-    refine ⟨al.length + 1 + c₃ + rw.length, m₄, L.run, by rw [hlenG] at hlen₄; omega, Or.inl ?_, L.all⟩
+    refine ⟨al.length + 1 + c₃ + rw.length, m₄, L.run, by omega, by rw [hlenG] at hlen₄; omega, Or.inl ?_, L.all⟩
     -- the relation after the call
     have hkill : ∀ y, y < k + c → ((conv k c mb {} bt lf).kill (.call g args d) y = false ∨
         RegAlloc.Live.defs P (.call g args d) y = true) → ¬ (d ≤ y ∧ y < d + gf.ret.length) → y < k := by
