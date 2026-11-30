@@ -10,9 +10,11 @@ public import Millipede.Link.X64Abi
 A module calls the functions it imports without knowing their code. Its open semantics `osem`
 is Lin's, except that a call of an import runs the import's meaning in one step. The step writes
 the meaning's result words to the caller's destination slots, takes the memory and the world from
-the meaning's outcome, and charges the import's cost to the clock. Imports are the functions
-numbered below the length of the list `I` of their meanings, as in a module's view, so a call of
-function `g` is a call of an import exactly when `I[g]?` is some meaning.
+the meaning's outcome, and charges the import's cost to the clock. A map `I` from function numbers
+gives the imports, so a call of function `g` is a call of an import exactly when `I g` is some
+meaning. In a module's view the imports are the functions numbered below the length of a list of
+meanings, and in the program that several modules make together a module's imports are functions
+of other modules, which can have any numbers.
 
 When every import is a function of the same program and its meaning is its Lin call, the open run
 is the closed run with each call of an import collapsed into one step. `orun_closed` shows that
@@ -57,14 +59,25 @@ structure Imp where
   cost : Oracle → UInt64 → List UInt64 → Heap → World → Nat
   stack : Nat
 
+/-- The imports of a program's open semantics by function number: function `g` is an import with
+meaning `im` when the map gives `some im`, and a function of the program otherwise. -/
+abbrev ImpMap := Nat → Option Imp
+
+/-- The imports `I` as the functions numbered below `I.length`, as in a module's view. -/
+@[coe] def Imp.ofList (I : List Imp) : ImpMap := fun g => I[g]?
+
+instance : Coe (List Imp) ImpMap := ⟨Imp.ofList⟩
+
+@[simp] theorem Imp.ofList_apply (I : List Imp) (g : Nat) : Imp.ofList I g = I[g]? := rfl
+
 /-- The import called at state `s`, with the call's argument operands and destination slot, when
 the instruction at `s` calls an import. -/
-def impAt (P : Lin.Prog) (I : List Imp) (s : State) : Option (Imp × List Operand × Nat) :=
+def impAt (P : Lin.Prog) (I : ImpMap) (s : State) : Option (Imp × List Operand × Nat) :=
   match P.funs[s.fn]? with
   | none => none
   | some fn =>
     match fn.code[s.pc]? with
-    | some (.call g args d) => (I[g]?).map fun im => (im, args, d)
+    | some (.call g args d) => (I g).map fun im => (im, args, d)
     | _ => none
 
 /-- The call of import `im` with argument operands `args` and destination `d` at state `s`, in one
@@ -78,7 +91,7 @@ def Imp.exec (im : Imp) (D : UInt64) (ω : Oracle) (args : List Operand) (d : Na
 
 /-- One transition of the open semantics: a halted state stutters, a call of an import runs its
 meaning, and every other state steps as in Lin. -/
-def ostep (κ : CostModel) (D : UInt64) (P : Lin.Prog) (I : List Imp) (ω : Oracle) (s : State) :
+def ostep (κ : CostModel) (D : UInt64) (P : Lin.Prog) (I : ImpMap) (ω : Oracle) (s : State) :
     Option State :=
   if s.world.halted then some s
   else
@@ -86,26 +99,25 @@ def ostep (κ : CostModel) (D : UInt64) (P : Lin.Prog) (I : List Imp) (ω : Orac
     | some (im, args, d) => some (im.exec D ω args d s)
     | none => Lin.step κ D P ω s
 
-/-- The open semantics of program `P` whose functions below `I.length` are the imports `I`. -/
-abbrev osem (κ : CostModel) (D : UInt64) (P : Lin.Prog) (I : List Imp) : Sem where
+/-- The open semantics of program `P` with the imports `I`. -/
+abbrev osem (κ : CostModel) (D : UInt64) (P : Lin.Prog) (I : ImpMap) : Sem where
   State := State
   step ω s := ostep κ D P I ω s
   events s := s.world.events
   clock s := s.clock
 
-/-- The open call of function `g` of `P`, whose functions below `I.length` are the imports `I`,
-from frame `f`, heap `h` and world `w` ends with outcome `o` after ticks worth `clk`, as
+/-- The open call of function `g` of `P` with the imports `I` from frame `f`, heap `h` and world `w` ends with outcome `o` after ticks worth `clk`, as
 `LinReturns` says of a Lin call. -/
-def OReturns (κ : CostModel) (D : UInt64) (P : Lin.Prog) (I : List Imp) (ω : Oracle) (g : Nat)
+def OReturns (κ : CostModel) (D : UInt64) (P : Lin.Prog) (I : ImpMap) (ω : Oracle) (g : Nat)
     (f : Frame) (h : Heap) (w : World) (o : Outcome) (clk : Nat) : Prop :=
   ∃ n s, (osem κ D P I).run ω (linEntry g f h w) n = some s ∧ s.clock = clk ∧ s.mem = o.bytes ∧
     s.world = o.world ∧
     (s.world.halted = true ∨ ∃ fn, s.stack = [] ∧ P.funs[s.fn]? = some fn ∧
       fn.code[s.pc]? = some .ret ∧ o.rets = fn.ret.map (·.eval s.frame))
 
-theorem impAt_eq_some {P : Lin.Prog} {I : List Imp} {s : State} {im : Imp} {args : List Operand}
+theorem impAt_eq_some {P : Lin.Prog} {I : ImpMap} {s : State} {im : Imp} {args : List Operand}
     {d : Nat} : impAt P I s = some (im, args, d) ↔
-      ∃ fn g, P.funs[s.fn]? = some fn ∧ fn.code[s.pc]? = some (.call g args d) ∧ I[g]? = some im := by
+      ∃ fn g, P.funs[s.fn]? = some fn ∧ fn.code[s.pc]? = some (.call g args d) ∧ I g = some im := by
   unfold impAt
   cases hf : P.funs[s.fn]? with
   | none => simp
@@ -195,15 +207,15 @@ def Imp.IsLin (κ : CostModel) (D : UInt64) (P : Lin.Prog) (g : Nat) (im : Imp) 
 
 /-- Every call of an import that the open run from `s₀` makes has the outcome and the cost of
 the imported function's Lin call in `P`. -/
-def AnsweredFrom (κ : CostModel) (D : UInt64) (P : Lin.Prog) (I : List Imp) (ω : Oracle)
+def AnsweredFrom (κ : CostModel) (D : UInt64) (P : Lin.Prog) (I : ImpMap) (ω : Oracle)
     (s₀ : State) : Prop :=
   ∀ k s fn g args d im, (osem κ D P I).run ω s₀ k = some s → s.world.halted = false →
-    P.funs[s.fn]? = some fn → fn.code[s.pc]? = some (.call g args d) → I[g]? = some im →
+    P.funs[s.fn]? = some fn → fn.code[s.pc]? = some (.call g args d) → I g = some im →
     im.Answers κ D P ω g (args.map (Operand.eval s.frame)) s.mem s.world
 
 /-- When every import is its function of `P`, every open run is answered. -/
-theorem AnsweredFrom.of_isLin {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp}
-    (h : ∀ g (im : Imp), I[g]? = some im → Imp.IsLin κ D P g im) (ω : Oracle) (s₀ : State) :
+theorem AnsweredFrom.of_isLin {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : ImpMap}
+    (h : ∀ g (im : Imp), I g = some im → Imp.IsLin κ D P g im) (ω : Oracle) (s₀ : State) :
     AnsweredFrom κ D P I ω s₀ :=
   fun _ _ _ g _ _ im _ hw _ _ hi => h g im hi ω _ _ _ hw
 
@@ -248,7 +260,7 @@ theorem imp_closed {κ : CostModel} {D : UInt64} {P : Lin.Prog} {ω : Oracle} {s
 /-- The open run is the closed run. When every call of an import that it makes is answered by the
 imported function's Lin call in `P`, each state the open run from `s₀` reaches is reached by the
 closed run of `P` from `s₀`, or both runs have halted with the same world, memory and clock. -/
-theorem orun_closed {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp} {ω : Oracle}
+theorem orun_closed {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : ImpMap} {ω : Oracle}
     {s₀ : State} (H : AnsweredFrom κ D P I ω s₀) :
     ∀ (n : Nat) (s : State), (osem κ D P I).run ω s₀ n = some s →
       ∃ m t, (Lin.sem κ D P).run ω s₀ m = some t ∧ Same s t
@@ -278,7 +290,7 @@ theorem orun_closed {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp} 
 
 /-- The open run never gets stuck when the closed run never does and every call of an import
 that it makes is answered by the imported function's Lin call. -/
-theorem neverStuck_open {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : List Imp} {ω : Oracle}
+theorem neverStuck_open {κ : CostModel} {D : UInt64} {P : Lin.Prog} {I : ImpMap} {ω : Oracle}
     {s₀ : State} (H : AnsweredFrom κ D P I ω s₀) (hN : (Lin.sem κ D P).NeverStuck ω s₀) :
     (osem κ D P I).NeverStuck ω s₀ := by
   intro n

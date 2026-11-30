@@ -249,7 +249,7 @@ theorem step_inv {κ : CostModel} {D : UInt64} {V : Lin.Prog} {I : List Imp} (F 
       rcases Nat.lt_or_ge g B.base with hlt | hge
       · exfalso
         obtain ⟨im, him⟩ : ∃ im, I[g]? = some im := ⟨I[g], by simp [hI, hlt]⟩
-        exact absurd (impAt_eq_some.2 ⟨fn, g, hf, hins, him⟩) (by rw [hnimp]; simp)
+        exact absurd (impAt_eq_some (I := I).2 ⟨fn, g, hf, hins, him⟩) (by rw [hnimp]; simp)
       · exact hge
     simp only [Lin.exec, Option.some.injEq] at h; subst h
     simp only [insOk, callOk, Nat.not_lt.2 hg, ite_false] at hok

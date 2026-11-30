@@ -37,7 +37,7 @@ def h₂ : Flat.Heap := fun a => if (a - Dt).toNat < 16 then (a - Dt).toUInt8 el
 
 /-- Runs the open semantics without imports for `n` steps from the entry of `g` with heap `h`. -/
 def runFrom (g : Nat) (h : Flat.Heap) (n : Nat) : Option Lin.State :=
-  (osem κt Dt prog []).run ωt (linEntry g Flat.Frame.zero h World.init) n
+  (osem κt Dt prog (fun _ => none)).run ωt (linEntry g Flat.Frame.zero h World.init) n
 
 /-- The returned word, events, clock, and the region's bytes of the state after `n` steps. -/
 def summary (g : Nat) (h : Flat.Heap) (n : Nat) : Option (UInt64 × List Event × Nat × List UInt8) :=

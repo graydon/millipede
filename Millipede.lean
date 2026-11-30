@@ -312,6 +312,8 @@ public import Millipede.Top.LibSound
 public import Millipede.Link.OpenRun
 public import Millipede.Link.OpenDet
 public import Millipede.Link.OpenLocal
+public import Millipede.Link.OpenGlue
+public import Millipede.Link.LinkGlue
 public import Millipede.Link.ModuleLoad
 public import Millipede.Link.ModuleAbi
 public import Millipede.Link.ModuleFacts

@@ -234,6 +234,33 @@ theorem Part.exp_retsLen {P : Part} {imps : List Export} {j : Nat} {fn : Lin.Fn}
   rw [hrets]
   simp [Part.sig]
 
+/-- The view of a compiled module's own function `j` checks against the module's live sets, and
+each import that can stand for its signature reads only the argument words of locations live at
+its entry and returns its stub's number of words, when the module has functions. -/
+theorem Part.viewFlex {P : Part} (C : P.Compiled) (hne : P.ps.p ≠ []) {imps : List Export}
+    (hI : imps.length = P.base)
+    (hshape : ∀ g e, imps[g]? = some e → ImpShape P.k (Compile.x64C P.o) P.out g e) (j : Nat) :
+    (RegAlloc.LiveFn.fixed P.ps.lv).live (P.viewAt j) = some P.ps.lv ∧
+      ImpsFlex (P.viewAt j) (.fixed P.ps.lv) (imps.map (Export.imp P.k)) := by
+  have F := PassFacts.of C.run.passes
+  have hlv : (RegAlloc.LiveFn.fixed P.ps.lv).live (P.viewAt j) = some P.ps.lv := by
+    simp only [RegAlloc.LiveFn.fixed, Part.viewAt, C.run.viewCheck hne (P.memAt j), ite_true]
+  refine ⟨hlv, ?_⟩
+  intro g im him
+  obtain ⟨e, he, rfl⟩ : ∃ e, imps[g]? = some e ∧ e.imp P.k = im := by
+    simpa [List.getElem?_map] using him
+  have hsh := hshape g e he
+  have hg : g < P.base := by rw [← hI]; exact (List.getElem?_eq_some_iff.1 he).1
+  obtain ⟨sg, hsg, -, hrets⟩ := hsh.sig
+  refine ⟨Export.imp_readsLive fun i hi hr => ?_, fun ω D vs h w hw hno => ?_⟩
+  · rw [hlv]
+    have := hsh.reads sg hsg i hi hr
+    rw [← F.live_import hg (by simpa using hsg)] at this
+    simpa [RegAlloc.Live.liveIn] using this
+  · have hst : (P.viewAt j).funs[g]? = some (stubOf sg.frame sg) := P.view_stub hg hsg
+    rw [retLen_of hst, show (stubOf sg.frame sg).ret.length = e.sig.rets by simp [stubOf, hrets]]
+    exact hsh.retsLen ω _ _ h w (argWords_length _ _ _ _) hw hno
+
 /-- The open call of a compiled module's own function `j` answers at most one outcome and clock
 when the module has functions and its imports can stand for its signatures. The open semantics is
 deterministic, and a run that reaches `ret` with nothing suspended can take no further step, so
@@ -252,24 +279,7 @@ theorem Part.answersOne {P : Part} (C : P.Compiled) (hne : P.ps.p ≠ []) {imps 
   · exact absurd hfit hfit'
   · exact absurd hfit' hfit
   · exact ⟨ho₁.trans ho₂.symm, hc₁.trans hc₂.symm⟩
-  have F := PassFacts.of C.run.passes
-  have hlv : (RegAlloc.LiveFn.fixed P.ps.lv).live (P.viewAt j) = some P.ps.lv := by
-    simp only [RegAlloc.LiveFn.fixed, Part.viewAt, C.run.viewCheck hne (P.memAt j), ite_true]
-  have hIF : ImpsFlex (P.viewAt j) (.fixed P.ps.lv) (imps.map (Export.imp P.k)) := by
-    intro g im him
-    obtain ⟨e, he, rfl⟩ : ∃ e, imps[g]? = some e ∧ e.imp P.k = im := by
-      simpa [List.getElem?_map] using him
-    have hsh := hshape g e he
-    have hg : g < P.base := by rw [← hI]; exact (List.getElem?_eq_some_iff.1 he).1
-    obtain ⟨sg, hsg, -, hrets⟩ := hsh.sig
-    refine ⟨Export.imp_readsLive fun i hi hr => ?_, fun ω D vs h w hw hno => ?_⟩
-    · rw [hlv]
-      have := hsh.reads sg hsg i hi hr
-      rw [← F.live_import hg (by simpa using hsg)] at this
-      simpa [RegAlloc.Live.liveIn] using this
-    · have hst : (P.viewAt j).funs[g]? = some (stubOf sg.frame sg) := P.view_stub hg hsg
-      rw [retLen_of hst, show (stubOf sg.frame sg).ret.length = e.sig.rets by simp [stubOf, hrets]]
-      exact hsh.retsLen ω _ _ h w (argWords_length _ _ _ _) hw hno
+  obtain ⟨hlv, hIF⟩ := P.viewFlex C hne hI hshape j
   have hag : ∀ x ∈ RegAlloc.liveAt P.ps.lv (P.base + j) 0, f x = f' x := by
     intro x hx
     obtain ⟨i, hi, rfl⟩ := C.live j x hx

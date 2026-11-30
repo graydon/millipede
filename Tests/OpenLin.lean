@@ -12,7 +12,8 @@ A small Lin program has a leaf `inc`, which ticks, makes an extern call, stores 
 the data region and returns it plus one, a function `two` that calls `inc` twice, and an entry
 `top` that calls `two` and then `inc`. The suite runs the program in Lin to the entry's `ret`,
 and runs it in the open semantics with `inc`, and then `inc` and `two`, as imports whose meanings
-and costs are their Lin calls. The two runs end in the same function, position, frame, memory,
+and costs are their Lin calls, and with `two` alone as an import, which is not among the first
+functions. The runs end in the same function, position, frame, memory,
 events and clock. An import whose cost is one more than its Lin call's gives a different clock,
 which shows that the comparison catches a wrong charge.
 
@@ -80,6 +81,16 @@ def imps2 : List Imp := [linImp prog 0 (need 0), linImp prog 1 (need 1)]
 -- A seeded bug: an import charging one tick more than its Lin call gives another clock.
 #guard (closedEnd.map obs) != (openEnd [linImp prog 0 (need 0) 1]).map obs
 #guard (closedEnd.map obs) != (openEnd [linImp prog 0 (need 0), linImp prog 1 (need 1) 1]).map obs
+
+/-- The import map in which only `two`, function 1, is an import, as in a program where a module's
+import does not come first. -/
+def impsTwo (extra : Nat := 0) : ImpMap := fun g => if g = 1 then some (linImp prog 1 (need 1) extra) else none
+def openEndM (I : ImpMap) : Option Lin.State := runToRet prog (ostep κt Dt prog I ωt) 500 prog.init
+
+-- An import that is not among the first functions: the open run ends where the closed run does.
+#guard (closedEnd.map obs) == (openEndM (impsTwo)).map obs
+-- A seeded bug: the same import charging one tick more gives another clock.
+#guard (closedEnd.map obs) != (openEndM (impsTwo 1)).map obs
 
 /-! ## Stack -/
 

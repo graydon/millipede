@@ -45,11 +45,18 @@ a theorem proves it or when it is listed here.
   hypothesis of `Comp.X64.link_sound_compiled` (Millipede/Link/LinkCompiled.lean), is not proved
   and has no statement of its own. Its source side needs the relation of a module to the program
   it was split from, which the frontend does not yet give.
-- An export of a compiled module is not shown to be `Comp.X64.Imp.IsLin` against a closed Lin
-  program, so `Comp.X64.orun_closed` does not yet apply to a module's open run. Its cost is the
-  clock of the export's own open call (`Comp.X64.Part.exp_imp_cost`), but the closed program would
-  be the program the modules make together, in which a module's imports are not its first
-  functions as `osem` asks, and the export's own run would need `orun_closed` in turn.
+- `ExportKeeps.Statement` — Millipede/Link/LinkGlue.lean — that an open call of an
+  export of a compiled module leaves every byte outside its memory need as it was. Blocked on the
+  base check's invariant along the run, which places each import's owned bytes inside the caller's
+  memory need, and on a lemma bounding an extern call's write by its buffer's capacity.
+- An export of a compiled module is shown to answer as the Lin call of its function in a program
+  that holds the module's view renumbered (`Comp.X64.Part.exp_linAnswers`,
+  Millipede/Link/LinkGlue.lean), from `ExportKeeps.Statement`, for an entry that callers make and
+  when the export's own calls of imports are answered by Lin calls of that program. Open: the
+  program that the compiled modules make together, with each module's allocated functions
+  renumbered so that `Comp.X64.Glued` holds for each view, and the induction over the modules in
+  link order that answers every import call by a Lin call and shows that each call's region lies in
+  the caller's.
 
 ## Still refused by `compile` (open)
 
