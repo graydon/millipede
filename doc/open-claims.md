@@ -45,15 +45,17 @@ a theorem proves it or when it is listed here.
   entered from outside along the open semantics is proved (`Comp.X64.ocall_ext`,
   Millipede/Link/OpenRun.lean) under `Comp.X64.OpenHyp` and on condition that every state of the
   open run passes the region base as each import's last argument word and keeps its stack within
-  the open bound (`Comp.X64.OInv`). Three things block the statement. The view's selection is not
-  the module's code: an import's stub has the import's frame, so when that frame exceeds the
-  register locations the stub selects to a `sub rsp` that the selection would need at the import's
-  address, where the callee's own code sits, and the frame relation asks the whole selection to be
-  loaded. The export's meaning puts the data region at the region base that the caller passes, so
-  the proof must show that a function compiled on its own reads and writes the data region only
-  through that base, which is also the second half of `OInv`. And the conditions of `OpenHyp` on
-  the certificate at each import's entry and on the entered function's Lin need are not derived
-  from the module's compile.
+  the open bound (`Comp.X64.OInv`). The selected program of the view is loaded wherever the
+  module's code is (`Comp.X64.Part.selProg_loaded`, Millipede/Link/ModuleLoad.lean), with each
+  import's stub, which selects to no code, at the import's address and the data region's symbol at
+  any address, when no own function has a `base` instruction (`Comp.X64.Part.NoBase`). Lowering
+  puts `base` only in the entry function, so this holds of every module but the one that holds the
+  entry, and it is not derived from the module's compile. What remains is the composition: the
+  `Pre` state of the module's code as an `ExtEntry` state of the view's selection, `ocall_ext` with
+  each field of `OpenHyp`, and the end processing of `selectAbi`. The second half of `OInv`, that
+  the module passes the region base it received as each import's last argument word, and the
+  conditions of `OpenHyp` on the certificate at each import's entry and on the entered function's
+  Lin need are not derived from the module's compile.
   A module whose imports do not all resolve to exports of the modules before it, or that imports a
   function returning more than two words, which `moduleOf` does not export, is outside it. The
   link leaves out the objects of functions that the entry does not reach, so applying `link_sound`

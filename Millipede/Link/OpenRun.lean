@@ -189,6 +189,11 @@ structure OpenHyp (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (A : Asm.Prog Mill
   top : (lo + 8 * N) % 16 = 0
   callees : Millipede.X64.CalleesReturn P
   bot : Millipede.X64.returns (Sel.calleeFn P g) = true
+  /-- `g` is a function of the module, not an import -/
+  own : es.length ≤ g
+  /-- every function of the module has code, as every function the compiler lowers does; only
+  the imports' stubs have none -/
+  code : ∀ g', es.length ≤ g' → Sel.HasCode P g'
 
 /-- What every state of the open run gives a call of an import: its stack with the import's stack
 is within the open bound, and it passes the region base `D` as the import's last argument word. -/
@@ -330,12 +335,13 @@ theorem oinv_of (hP : CallsDownOpen P (es.map (Export.imp k))) (hg : es.length �
       OInv k c P es g D x :=
   fun n x hx => ⟨odepth_le κ D _ hP ω (by simpa using hg) fr h w n x hx, hbase n x hx⟩
 
-open Millipede.X64 in
-/-- The laws of the backend's package below the outside caller hold under the driver's hypotheses. -/
-theorem OpenHyp.laws (H : OpenHyp k c mb P A σ lo N lf Ctx es κ Ct g ra regs) :
-    (extPkg k c mb P A σ lo N (.ext g ra regs) lf).Laws :=
-  extPkg_laws H.kc H.sel H.wf (show (Lin.needs (φ.words k c) P.funs).getD g 0 ≤ 8 * N by
-    have := H.need; have := H.room; omega)
+/-- At a state where the open semantics calls no import, a call of the module calls one of the
+module's own functions, which has code. -/
+theorem OpenHyp.callsCode (H : OpenHyp k c mb P A σ lo N lf Ctx es κ Ct g ra regs) {s : Lin.State}
+    (h : impAt P (es.map (Export.imp k)) s = none) : Sel.CallsCode P s := by
+  intro fn g' args d hf hi
+  refine H.code g' (Nat.not_lt.1 fun hlt => ?_)
+  simp [impAt, hf, hi, List.getElem?_map, List.getElem?_eq_getElem hlt] at h
 
 open Millipede.X64 in
 /-- One step of the open run from states related by `ORc`, where the Lin state satisfies `OInv`
@@ -351,14 +357,17 @@ theorem orc_step (H : OpenHyp k c mb P A σ lo N lf Ctx es κ Ct g ra regs) {ω 
       Sel.RunAll (A := arch) linux ω (OSp k c P es g lo N) t n := by
   obtain ⟨m, cy⟩ := t
   rcases hR with ⟨hM, hp, rfl, hc⟩ | ⟨hh, hw, hq⟩
-  · have hrun := (H.laws.run _ _ hM).1
+  · have hrun := (Sel.pkg_run _ _ hM).1
     cases himp : impAt P (es.map (Export.imp k)) s with
     | some x =>
       obtain ⟨im, args, d⟩ := x
       exact orc_imp H cy hM hp hc hinv himp hs
     | none =>
       simp only [ostep, hrun, Bool.false_eq_true, ite_false, himp] at hs
-      obtain ⟨n, t', q', hrun', hR', hle, hall⟩ := Sel.rc_match H.laws H.budget trivial hM hp hs cy
+      have hB : (Lin.needs (φ.words k c) P.funs).getD g 0 ≤ 8 * N := by
+        have := H.need; have := H.room; omega
+      obtain ⟨n, t', q', hrun', hR', hle, hall⟩ := Sel.rc_match_of Sel.pkg_run H.budget hM hp hs cy
+        (extPkg_step H.kc H.sel H.wf hB ω κ s s' m cy hM hs (H.callsCode himp))
       refine ⟨n, t', q', hrun', ?_, hle, hall.mono fun x hx => ?_⟩
       · rcases hR' with ⟨hM', hp', hq'⟩ | ⟨hh', hw', hq'⟩
         · exact Or.inl ⟨hM', hp', hq', H.stable _ _ (run_frame n _ _ hrun') hc⟩
@@ -522,7 +531,7 @@ theorem ocall_ext {m₀ : State}
       ExtEnd k c mb P σ lo N g (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (preg x)) s t.1 := by
   have hB : (Lin.needs (φ.words k c) P.funs).getD g 0 ≤ 8 * N := by
     have := H.need; have := H.room; omega
-  obtain ⟨m₁, f, j, L, hregs, hM⟩ := sim_entryExt H.abi H.sel hg hB hE (ω := ω) cy
+  obtain ⟨m₁, f, j, L, hregs, hM⟩ := sim_entryExt H.abi H.sel hg (H.code g H.own fn hg) hB hE (ω := ω) cy
   -- the open entry from `fr` and from the frame the machine holds differ only in dead locations
   have hu : ((extC k c mb lf g (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (preg x))).flex P).R
       ⟨g, 0, fr, [], m₀.mem.bytes, m₀.world, 0⟩

@@ -32,7 +32,7 @@ dispatch on the instruction, so this module states the cases and does the dispat
   dead there by the clobber check, reading what the machine holds (`killFrame`).
 * `pkg` is the package of an ISA, in which the machine is related at the ISA's convention to a
   state that agrees with the Lin state on its live locations. `pkg_laws` proves its laws from
-  `Cases` and the entry sequence.
+  `Cases` and the entry sequence, for a program whose functions all have code.
 -/
 
 namespace Millipede.Sel
@@ -53,6 +53,15 @@ theorem SpWin.zero {A : Asm.Arch} {t x : MState A.isa.Regs} (h : SpWin 0 t x) :
   rw [UInt64.toNat_sub] at h0
   have := (A.isa.sp t.regs).toNat_lt; have := (A.isa.sp x.regs).toNat_lt
   apply UInt64.toNat_inj.mp; omega
+
+/-- Function `g` of `P`, when it exists, has code. Every function of a whole program has code. In
+the program the compiler builds for one module, the functions of other modules that the module
+calls have none, and a call of such a function is matched by the callee's contract instead. -/
+def HasCode (P : Lin.Prog) (g : Nat) : Prop := ∀ gf, P.funs[g]? = some gf → gf.code ≠ []
+
+/-- The instruction at Lin state `s`, when it is a call, calls a function that has code. -/
+def CallsCode (P : Lin.Prog) (s : Lin.State) : Prop :=
+  ∀ fn g args d, P.funs[s.fn]? = some fn → fn.code[s.pc]? = some (.call g args d) → HasCode P g
 
 section Statements
 variable {A : Asm.Arch} (abi : Abi A.isa) (C : Conv A) (P : Lin.Prog) (AP : Asm.Prog A)
@@ -148,7 +157,7 @@ structure Cases (D : Selector A) : Prop where
   jmp : StepOkAt abi C P AP σ lo N F cnt fun i => ∃ l, i = .jmp l
   jz : StepOkAt abi C P AP σ lo N F cnt fun i => ∃ o l, i = .jz o l
   jcmp : StepOkAt abi C P AP σ lo N F cnt fun i => ∃ cs l, i = .jcmp cs l
-  call : StepOkAt abi C P AP σ lo N F cnt fun i => ∃ g args d, i = .call g args d
+  call : StepOkAt abi C P AP σ lo N F cnt fun i => ∃ g args d, i = .call g args d ∧ HasCode P g
   ret : StepOkAt abi C P AP σ lo N F cnt fun i => i = .ret
   exit : StepOkAt abi C P AP σ lo N F cnt fun i => ∃ x o, i = .ext "exit" true x [.word o]
   write : StepOkAt abi C P AP σ lo N F cnt fun i =>
@@ -262,7 +271,7 @@ theorem Cases.step {asm : Asm.Assembler A} (hl : asm.Laws) {D : Selector A}
     {cnt : Nat → Nat → Lin.Fn → Lin.Instr → Nat} (h : Cases abi C P AP σ lo N F cnt D)
     (ω : Oracle) (κ : CostModel) (s₀ s' : Lin.State) (m : MState A.isa.Regs) (c : Nat)
     (hO : C.oracleOk ω) (hM : ∃ s, F.R s₀ s ∧ ∃ fn f a j, MatchAt C P AP σ lo N s m fn f a j)
-    (hs₀ : Lin.step κ (C.base σ) P ω s₀ = some s') :
+    (hs₀ : Lin.step κ (C.base σ) P ω s₀ = some s') (hcc : CallsCode P s₀) :
     ∃ n m', (M abi).run ω (m, c) n = some (m', c + n) ∧
       ((∃ s, F.R s' s ∧ ∃ fn f a j, MatchAt C P AP σ lo N s m' fn f a j) ∨
         (s'.world.halted = true ∧ m'.world = s'.world)) ∧
@@ -299,7 +308,8 @@ theorem Cases.step {asm : Asm.Assembler A} (hl : asm.Laws) {D : Selector A}
   | jmp l => exact mono h.jmp ⟨l, rfl⟩
   | jz o l => exact mono h.jz ⟨o, l, rfl⟩
   | jcmp cs l => exact mono h.jcmp ⟨cs, l, rfl⟩
-  | call g args d => exact mono h.call ⟨g, args, d, rfl⟩
+  | call g args d =>
+    exact mono h.call ⟨g, args, d, rfl, hcc fn g args d (hfn ▸ hM.hfn) (hpc ▸ hi)⟩
   | ret => exact mono h.ret rfl
   | ext sym nr x args cs =>
     obtain ⟨rfl, hsh⟩ := h.ext _ _ _ _ _ _ _ _ _ _ hsi
@@ -413,9 +423,17 @@ theorem pkg_fits (h : C.absData = false) (F : RegAlloc.Flex P) (Init : MState A.
     (pkg abi C P AP σ lo N F Init counts).D.toNat + p.memBytes < UInt64.size := by
   simpa [pkg_D, Conv.base_eq_zero h] using Flat.lower_memBytes hl
 
+/-- A state related by `pkg` is running, with the machine's world equal to Lin's. -/
+theorem pkg_run {F : RegAlloc.Flex P} {Init : MState A.isa.Regs → Prop} {counts : Counts}
+    (s : Lin.State) (m : MState A.isa.Regs) (h : (pkg abi C P AP σ lo N F Init counts).Match s m) :
+    s.world.halted = false ∧ m.world = s.world := by
+  obtain ⟨_, hR, _, _, _, _, hM⟩ := h
+  obtain ⟨-, -, hw⟩ := F.same hR
+  exact ⟨hw ▸ hM.run, hM.world.trans hw⟩
+
 /-- `pkg` satisfies its laws, given the cases and the entry sequence. -/
 theorem pkg_laws {asm : Asm.Assembler A} (hl : asm.Laws) {D : Selector A}
-    (hsel : select D P = .ok AP) (hwf : P.Wf) {F : RegAlloc.Flex P}
+    (hsel : select D P = .ok AP) (hwf : P.Wf) (hcode : ∀ g, HasCode P g) {F : RegAlloc.Flex P}
     {Init : MState A.isa.Regs → Prop} {counts : Counts}
     (hc : Cases abi C P AP σ lo N F (counts.ins P) D)
     (hiw : ∀ m, Init m → m.world = World.init) (his : ∀ m, Init m → SpBound C P lo N m)
@@ -423,15 +441,13 @@ theorem pkg_laws {asm : Asm.Assembler A} (hl : asm.Laws) {D : Selector A}
       some (m₁, c + counts.entry P) ∧ (∃ fn f a j, MatchAt C P AP σ lo N P.init m₁ fn f a j) ∧
       RunAll abi ω (SpBound C P lo N) (m₀, c) (counts.entry P)) :
     (pkg abi C P AP σ lo N F Init counts).Laws where
-  run _ _ := fun ⟨_, hR, _, _, _, _, hM⟩ => by
-    obtain ⟨-, -, hw⟩ := F.same hR
-    exact ⟨hw ▸ hM.run, hM.world.trans hw⟩
+  run := pkg_run
   init_world := hiw
   init_sp := his
   entry ω m₀ c hI := by
     obtain ⟨m₁, h1, h2, h3⟩ := hentry ω m₀ c hI
     exact ⟨m₁, h1, ⟨_, F.refl _, h2⟩, h3⟩
-  step ω κ s s' m c hO hM hs := hc.step hl hsel hwf ω κ s s' m c hO hM hs
+  step ω κ s s' m c hO hM hs := hc.step hl hsel hwf ω κ s s' m c hO hM hs fun _ g _ _ _ _ => hcode g
 
 end Pkg
 

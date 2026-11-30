@@ -193,7 +193,7 @@ theorem abiOps_laws (ha : mb.abi = true) :
     simp only [selector, selInstr, ha, ite_true, abiRet, AbiOps.retBlock, saveList_abi ha hfn, conv_k,
       conv_c, abiOps_tail]
     cases h : (abiOps k c mb pl).retLd k c fn.ret <;> simp [ops, selOps, fwX_abi ha]
-  sel_entry g fn hg := by simp [selector, ha, saveList_abi ha hg, fwX_abi ha]
+  sel_entry g fn hg hc := by simp [selector, ha, hc, saveList_abi ha hg, fwX_abi ha]
   cnt_call i pc fn g args d gf al hgf hal := by
     simp only [conv_k, conv_c, conv_live] at hal ⊢
     have := Sel.abiSaveList_length_le k P gf

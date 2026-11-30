@@ -388,6 +388,7 @@ caller. The run from the entry state with write permission kept only on the data
 stack region gives such a run: it cannot store anywhere else, the run from the real entry state
 stores the same bytes, and the return-address word holds the return address at the end. -/
 theorem call_ext_foot (ha : mb.abi = true) (hk : KC k c) (hsel : SelectedWith k c mb lf P A) (hwf : P.Wf)
+    (hcode : ∀ g, Sel.HasCode P g)
     {κ : CostModel} {Ct : Sel.Cert}
     (hb : Sel.budgetOk (counts k c mb (lf.live P)) κ P Ct = true)
     {g : Nat} {fn : Lin.Fn} (hg : P.funs[g]? = some fn)
@@ -413,7 +414,7 @@ theorem call_ext_foot (ha : mb.abi = true) (hk : KC k c) (hsel : SelectedWith k 
   obtain ⟨D, hD, hDlo, -⟩ := hE.data
   have hn := Memory.restrict_narrow m₀.mem (footW D P.mem lo N)
   obtain ⟨e, t, hr, hle, hall, hend'⟩ :=
-    call_ext ha hk hsel hwf hb hg hB hv (extEntry_restrict hE hD) hfr hrun hend cy
+    call_ext ha hk hsel hwf hcode hb hg hB hv (extEntry_restrict hE hD) hfr hrun hend cy
   obtain ⟨m', hr', hn'⟩ := run_narrow e (p := ({ m₀ with mem := m₀.mem.restrict (footW D P.mem lo N) }, cy)) hn hr
   have htop := hE.region.top
   refine ⟨e, ({ t.1 with mem := m' }, t.2), hr', hle,

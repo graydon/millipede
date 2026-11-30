@@ -1430,11 +1430,24 @@ theorem select_okP {k c : Nat} {P : Lin.Prog} {A : Asm.Prog arch} (h : select k 
     Sel.select (selector k c mb (RegAlloc.Live.of P) pl (Sel.fnSym P.main) P) P = .ok A := by
   unfold select at h; split at h
   · cases h
+  split at h
+  · cases h
   · split at h
     · cases h
     · split at h
       · exact h
       · cases h
+
+/-- Every function of a program that `select` accepts has code. -/
+theorem select_code {k c : Nat} {P : Lin.Prog} {A : Asm.Prog arch} (h : select k c P mb pl = .ok A)
+    (g : Nat) : Sel.HasCode P g := by
+  unfold select at h; split at h
+  · cases h
+  split at h
+  · cases h
+  rename_i hn
+  intro gf hg he
+  exact hn (List.any_eq_true.2 ⟨gf, List.mem_of_getElem? hg, by simp [he]⟩)
 
 /-- `select_okP` on Linux, whose selector does not depend on the name of `main`. -/
 theorem select_ok {k c : Nat} {P : Lin.Prog} {A : Asm.Prog arch} (h : select k c P mb = .ok A) :
@@ -1445,6 +1458,8 @@ theorem select_ok {k c : Nat} {P : Lin.Prog} {A : Asm.Prog arch} (h : select k c
 theorem abiArgs_of_select {k c : Nat} {P : Lin.Prog} {A : Asm.Prog arch} (h : select k c P mb pl = .ok A)
     (ha : mb.abi = true) : abiArgs k c (RegAlloc.Live.of P) P = true := by
   unfold select at h; split at h
+  · cases h
+  split at h
   · cases h
   · split at h
     · cases h
@@ -1461,6 +1476,8 @@ theorem base_of_select {k c : Nat} {P : Lin.Prog} {A : Asm.Prog arch} (h : selec
 theorem clob_of_select {k c : Nat} {P : Lin.Prog} {A : Asm.Prog arch} (h : select k c P mb pl = .ok A) :
     Sel.ClobOk (conv k c mb pl bt .of) P := by
   unfold select at h; split at h
+  · cases h
+  split at h
   · cases h
   split at h
   · cases h
@@ -1491,6 +1508,8 @@ theorem SelectedWith.of_select {k c : Nat} {P : Lin.Prog} {A : Asm.Prog arch}
     (h : select k c P mb pl = .ok A) : SelectedWith k c mb .of P A pl := by
   refine ⟨select_okP h, fun ha => abiArgs_of_select h ha, ?_, base_of_select h⟩
   unfold select at h; split at h
+  · cases h
+  split at h
   · cases h
   split at h
   · cases h

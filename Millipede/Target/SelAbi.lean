@@ -235,7 +235,9 @@ structure Laws (abi : Abi A.isa) (C : Conv A) (D : Selector A) (P : Lin.Prog)
   sel_call : ∀ i pc fn g args d, D.instr P i pc fn (.call g args d) =
     AO.callBlock C.k C.c g args d (RegAlloc.Live.liveIn (C.live.live P) g 0) P.funs[g]?
   sel_ret : ∀ i pc fn, P.funs[i]? = some fn → D.instr P i pc fn .ret = AO.retBlock C P i fn
-  sel_entry : ∀ g fn, P.funs[g]? = some fn →
+  /-- The entry of a function with code. A function with no code is never entered by a call
+  that the selected code makes. -/
+  sel_entry : ∀ g fn, P.funs[g]? = some fn → fn.code ≠ [] →
     D.entry fn = AO.entry (AO.record P g) (C.fw fn) (saveList C P g)
   cnt_call : ∀ i pc fn g args d gf al, P.funs[g]? = some gf →
     AO.argLd C.k C.c 0 (RegAlloc.Live.liveIn (C.live.live P) g 0) (args.drop C.k) = some al →
@@ -395,8 +397,8 @@ theorem Laws.sim_call (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
     (hent : RegAlloc.Live.entryIn C.k AO.nArg (C.live.live P) = true)
     (hcov : ArgsCover (C.live.live P) P) :
     StepOkAt abi C P AP σ lo N (C.flex P) cnt
-      fun i => ∃ g args d, i = .call g args d := by
-  intro ω κ s s' m cy fn f a j ins _ hM hi ⟨g, args, d, he⟩ hs
+      fun i => ∃ g args d, i = .call g args d ∧ HasCode P g := by
+  intro ω κ s s' m cy fn f a j ins _ hM hi ⟨g, args, d, he, hcg⟩ hs
   subst he
   obtain ⟨rfl, -⟩ := step_getD hM hi hs
   obtain ⟨b, hC⟩ := ctx_of hl hsel hwf hM hi
@@ -417,7 +419,7 @@ theorem Laws.sim_call (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
   obtain ⟨_, _, _, hk', -⟩ := select_spec hsel
   obtain ⟨fg, hfg, hsfg⟩ := hk' g gf hgf
   obtain ⟨ag, hag, hentry, _⟩ := fn_code hl hM.loaded (List.mem_of_getElem? hfg)
-  rw [hsfg.entry, hL.sel_entry g gf hgf] at hentry
+  rw [hsfg.entry, hL.sel_entry g gf hgf (hcg gf hgf)] at hentry
   have hok := hC.sel.ok
   have hnr : ¬ AO.maxRet < gf.ret.length := Nat.not_lt.2 (hL.fnOk_ret gf hsfg.ok)
   have hjN := (matchAt_room hM).1
@@ -459,7 +461,7 @@ theorem Laws.sim_call (hL : AO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
         s.stack, s.mem, s.world, s.clock⟩ t' gf fg ag j' :=
     matchAt_call hM hi hg hgf hfg hag hj (by rw [hw₂, hw]) (hmem ▸ hF₂)
       (hmem ▸ hlow₂) hR₂ hokg
-      (by rw [hpc₂]; simp only [Asm.Fn.labelOff, hsfg.entry, hL.sel_entry g gf hgf,
+      (by rw [hpc₂]; simp only [Asm.Fn.labelOff, hsfg.entry, hL.sel_entry g gf hgf (hcg gf hgf),
             Asm.blocksOff, Nat.add_zero])
       hsp₂ (fun x _ => rfl)
       (by rw [hra₂, hL.retOff s.fn s.pc g args d gf al hgf hal', callOps, ite_eq_right hnr,

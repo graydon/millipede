@@ -214,7 +214,7 @@ theorem selectAbi : SelectAbi.Statement := by
   have hrun' : (Lin.sem Millipede.X64.κ ((Millipede.X64.conv k c mb).base σ) P').run ω
       ⟨g, 0, f, [], s.mem.bytes, s.world, 0⟩ n = some s₁ := by rw [hbase]; exact hrun
   obtain ⟨e, t, hrt, hcost, hall, hend', hfoot⟩ := Millipede.X64.call_ext_foot (κ := Millipede.X64.κ)
-    ha hk (.of_select hA) hwf hb hg (by rw [hw]; omega) hv hE hfr hrun'
+    ha hk (.of_select hA) hwf (Millipede.X64.select_code hA) hb hg (by rw [hw]; omega) hv hE hfr hrun'
     (hend.imp id fun ⟨fn', h1, h2, h3, _⟩ => ⟨fn', h1, h2, h3⟩) 0
   have hwa := wa_top htop.1 htop.2
   have hrt : msem.run ω (s, 0) e = some t := hrt

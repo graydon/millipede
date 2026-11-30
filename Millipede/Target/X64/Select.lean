@@ -931,11 +931,14 @@ def fnOk (fn : Lin.Fn) : Bool := fn.frame < 2 ^ 24 && fn.ret.length ≤ 8
 /-- x64's part of the shared selection driver with `k` preserved and `c` caller-saved register
 locations: the blocks, the entry `sub rsp, 8F`, and the limits on frames and returned words. With
 caller-saved locations a function returns at most five words, in `rax rcx rdx rsi rdi`; the last
-three are also locations' registers, which `Sel.CallOps.retLd` and `Sel.ResOps.retW` handle as parallel moves. -/
+three are also locations' registers, which `Sel.CallOps.retLd` and `Sel.ResOps.retW` handle as parallel moves.
+A function with no code gets an empty entry. Such a function stands for a function of another
+module in the program that the compiler builds for one module, so it emits no bytes and its symbol
+is the other function's address. -/
 def selector (k c : Nat) (mb : Sel.Flags) (lvo : Option RegAlloc.LiveSets) (pl : Plat := {})
     (ms : String := "") (P : Lin.Prog := default) : Sel.Selector arch where
   instr P i pc fn ins := selInstr k c mb lvo P i pc fn ins pl
-  entry fn := if mb.abi then abiEntry (abiW k c fn) (Sel.abiSaveList k P fn)
+  entry fn := if fn.code = [] then [] else if mb.abi then abiEntry (abiW k c fn) (Sel.abiSaveList k P fn)
     else (calls k c mb pl).entry false (Sel.frameW k c fn.frame)
   fnOk fn := fnOk fn && decide (k ≤ maxK) && decide (c ≤ maxC) && (c == 0 || fn.ret.length ≤ 5)
   extraFns := pl.extraFns ms
@@ -977,10 +980,11 @@ def abiArgsMsg : String :=
 where `k = c = 0` puts every location in a frame slot. The data region becomes the
 zero-initialised writable region `mp_mem`. With caller-saved locations it refuses a program in
 which a location live after a call is a caller-saved one that the call does not define
-(`Live.clobOk`). -/
+(`Live.clobOk`), and it refuses a program with a function that has no code. -/
 def select (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat := {}) :
     Except String (Asm.Prog arch) :=
   if mb.memBase ∧ maxK ≤ k then .error "select: the option memBase reserves r15"
+  else if P.funs.any (·.code.isEmpty) then .error "select: a function has no code"
   else if mb.abi ∧ abiArgs k c (RegAlloc.Live.of P) P = false then .error abiArgsMsg
   else if c = 0 ∨ RegAlloc.Live.clobOk (cls k c).across (RegAlloc.Live.of P) P = true then
     Sel.select (selector k c mb (RegAlloc.Live.of P) pl (Sel.fnSym P.main) P) P
@@ -1025,6 +1029,7 @@ code runs. -/
 def selectFast (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat := {}) :
     Except String (Asm.Prog arch) :=
   if mb.memBase ∧ maxK ≤ k then .error "select: the option memBase reserves r15"
+  else if P.funs.any (·.code.isEmpty) then .error "select: a function has no code"
   else
     let lvo := RegAlloc.Live.of P
     if mb.abi ∧ abiArgs k c lvo P = false then .error abiArgsMsg
@@ -1040,8 +1045,12 @@ def selectFast (k c : Nat) (P : Lin.Prog) (mb : Sel.Flags := {}) (pl : Plat := {
 @[csimp] theorem select_eq_fast : @select = @selectFast := by
   funext k c P mb pl
   simp only [select, selectFast]
-  congr 3
-  exact Sel.select_congr (fun i fn hfn pc ins => (selInstrArr_eq k c mb _ hfn pc ins pl).symm) rfl rfl rfl rfl
+  split; · rfl
+  split; · rfl
+  split; · rfl
+  split
+  · exact Sel.select_congr (fun i fn hfn pc ins => (selInstrArr_eq k c mb _ hfn pc ins pl).symm) rfl rfl rfl rfl
+  · rfl
 
 /-- The number of preserved register locations `compile` uses on x64 by default, the one that
 executes the fewest instructions in measurement. -/

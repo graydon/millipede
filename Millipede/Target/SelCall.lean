@@ -53,7 +53,9 @@ structure CallOps.Laws {O : Ops A} (CO : CallOps A O) (abi : Abi A.isa) (C : Con
     CO.callBlock C.k C.c g args d (RegAlloc.Live.callKeep (C.live.live P) P i pc g d args)
       (RegAlloc.Live.liveIn (C.live.live P) g 0) P.funs[g]?
   sel_ret : ∀ i pc fn, D.instr P i pc fn .ret = CO.retBlock C.k C.c fn
-  sel_entry : ∀ fn, D.entry fn = CO.entry (C.lra fn) (frameW C.k C.c fn.frame)
+  /-- The entry of a function with code. A function with no code is never entered by a call
+  that the selected code makes. -/
+  sel_entry : ∀ fn, fn.code ≠ [] → D.entry fn = CO.entry (C.lra fn) (frameW C.k C.c fn.frame)
   cnt_call : ∀ i pc fn g args d gf, P.funs[g]? = some gf →
     (CO.callOps C.k C.c gf.frame args (RegAlloc.Live.callKeep (C.live.live P) P i pc g d args)
       (RegAlloc.Live.liveIn (C.live.live P) g 0)).length + 1 +
@@ -947,8 +949,8 @@ call does not keep. -/
 theorem Laws.sim_call (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
     (hE : O.ExtLaws abi C D cnt') {asm : Asm.Assembler A} (hl : asm.Laws) (hil : A.isa.Laws)
     (hsel : select D P = .ok AP) (hwf : P.Wf) (hB : C.need P ≤ 8 * N) :
-    StepOkAt abi C P AP σ lo N (C.flex P) cnt fun i => ∃ g args d, i = .call g args d := by
-  intro ω κ s s' m cy fn f a j ins _ hM hi ⟨g, args, d, he⟩ hs
+    StepOkAt abi C P AP σ lo N (C.flex P) cnt fun i => ∃ g args d, i = .call g args d ∧ HasCode P g := by
+  intro ω κ s s' m cy fn f a j ins _ hM hi ⟨g, args, d, he, hcg⟩ hs
   subst he
   obtain ⟨rfl, -⟩ := step_getD hM hi hs
   obtain ⟨b, hC⟩ := ctx_of hl hsel hwf hM hi
@@ -966,7 +968,7 @@ theorem Laws.sim_call (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
   obtain ⟨_, _, _, hk', -⟩ := select_spec hsel
   obtain ⟨fg, hfg, hsfg⟩ := hk' g gf hgf
   obtain ⟨ag, hag, hentry, _⟩ := fn_code hl hM.loaded (List.mem_of_getElem? hfg)
-  rw [hsfg.entry, hL.sel_entry] at hentry
+  rw [hsfg.entry, hL.sel_entry gf (hcg gf hgf)] at hentry
   have hgok := hsfg.ok
   have hok := hC.sel.ok
   have hjN := (matchAt_room hM).1
@@ -1031,7 +1033,7 @@ theorem Laws.sim_call (hL : CO.Laws abi C D P cnt) (hO : O.Laws abi C D cnt')
     refine matchAt_call hM hi hg hgf hfg hag hj
       (by rw [hw₃, hw₂, hCS.stored.world]) hFm (hCS.stored.low.trans (hlow₂.trans hlow₃)) hR₃
       hokg
-      (by rw [hpc₃]; simp only [Asm.Fn.labelOff, hsfg.entry, hL.sel_entry, hW, Asm.blocksOff,
+      (by rw [hpc₃]; simp only [Asm.Fn.labelOff, hsfg.entry, hL.sel_entry gf (hcg gf hgf), hW, Asm.blocksOff,
             Nat.add_zero]) hsp₃ (fun x hx => ?_) ?_
       (fun q hq hq' => by rw [hwd q hq' (by omega)]; exact hCS.keep q hq hq')
       (fun x hxk hn => by

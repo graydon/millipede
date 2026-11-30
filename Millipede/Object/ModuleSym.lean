@@ -157,7 +157,8 @@ the callees, the instruction's buffer and the data region. -/
 theorem x64_selInstr_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv' i i' π fn)
     (n : String) {x : Instr} (hx : x ∈ fn.code) (pc : Nat) {ρ ρ' : String → String}
     (hfun : ∀ g a d, Instr.call g a d ∈ fn.code → ρ' (Sel.fnSym (π g)) = ρ (Sel.fnSym g))
-    (hdat : ρ' (Sel.dataSym i' pc) = ρ (Sel.dataSym i pc)) (hmem : ρ' Sel.memSym = ρ Sel.memSym) :
+    (hdat : ρ' (Sel.dataSym i' pc) = ρ (Sel.dataSym i pc))
+    (hmem : (∃ y, x = .base y) → ρ' Sel.memSym = ρ Sel.memSym) :
     (X64.selInstr k c mb (some lv') P' i' pc (fn.renN π n) (x.ren π)).map (renB X64.SI.ren ρ') =
       (X64.selInstrArr k c mb (some lv) (Sel.ticksOf V) V.funs.toArray V.frames V.retLens V i pc fn
         x).map (renB X64.SI.ren ρ) := by
@@ -191,10 +192,13 @@ theorem x64_selInstr_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv'
     · simp only [Bool.false_eq_true, ↓reduceIte, Bool.false_and]
       first | rw [(h _ []).2] | rw [(h _ _).1]
     · rfl
+  | base y =>
+    simp [X64.selInstr, X64.selInstrArr, Sel.jumpLabel, Lin.Instr.ren, Except.map, renB,
+      X64.SI.ren, Asm.Ref.ren, hmem ⟨y, rfl⟩]
   | _ =>
     simp only [X64.selInstr, X64.selInstrArr, Sel.jumpLabel, Lin.Instr.ren]
     all_goals (try split) <;> (try split) <;>
-      simp [Except.map, renB, List.map_append, X64.SI.ren, Asm.Ref.ren, hmem]
+      simp [Except.map, renB]
 
 /-- On arm64, the block of a call is the same after renaming for two callees with the same frame,
 returned words and live set at the entry, when the renamings agree on the callees' names. -/
@@ -258,7 +262,8 @@ theorem a64_selInstr_ren (k c : Nat) (mb : Sel.Flags) (H : CallAgree V P' lv lv'
     (hfar : A64.farProg P' = false) (n : String) {x : Instr} (hx : x ∈ fn.code) (pc : Nat)
     {ρ ρ' : String → String}
     (hfun : ∀ g a d, Instr.call g a d ∈ fn.code → ρ' (Sel.fnSym (π g)) = ρ (Sel.fnSym g))
-    (hdat : ρ' (Sel.dataSym i' pc) = ρ (Sel.dataSym i pc)) (hmem : ρ' Sel.memSym = ρ Sel.memSym) :
+    (hdat : ρ' (Sel.dataSym i' pc) = ρ (Sel.dataSym i pc))
+    (hmem : (∃ y, x = .base y) → ρ' Sel.memSym = ρ Sel.memSym) :
     (RegAlloc.A64Reg.selInstr k c mb (some lv') P' i' pc (fn.renN π n) (x.ren π)).map
         (renB Asm.WSI.ren ρ') =
       (RegAlloc.A64Reg.selInstrArr k c mb (some lv) false (Sel.ticksOf V) V.funs.toArray V.frames

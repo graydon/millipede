@@ -187,10 +187,11 @@ theorem entrySub_cases (k c : Nat) (mb : Sel.Flags) (fn : Lin.Fn) :
 
 /-- A function's entry is `entrySub` followed, under the standard convention, by the stores of
 its save set. -/
-theorem selector_entry (lvo : Option RegAlloc.LiveSets) (pl : Plat) (ms : String) (fn : Lin.Fn) :
+theorem selector_entry (lvo : Option RegAlloc.LiveSets) (pl : Plat) (ms : String) {fn : Lin.Fn}
+    (hc : fn.code ≠ []) :
     (selector k c mb lvo pl ms P).entry fn = ops (entrySub k c mb fn ++
       (if mb.abi then Sel.abiSaveList k P fn else []).map fun x => .store (slotMem x) (preg x)) := by
-  cases h : mb.abi <;> simp [selector, h, calls, abiEntry, entrySub, fwX, ops]
+  cases h : mb.abi <;> simp [selector, h, hc, calls, abiEntry, entrySub, fwX, ops]
 
 /-- From the loaded state, `main`'s entry, `sub rsp, 8F` and under the standard convention the
 stores of its save set, runs to a state related to the initial Lin state `P.init`. -/
@@ -236,7 +237,8 @@ theorem sim_entryP {pl : Plat} (hsel : select k c P mb pl = .ok A) {ω : Oracle}
       rw [← saveList_abi (pl := pl) (bt := .main) (lf := .of) h hfn] at hx
       exact hW ▸ save_bound hfn hx
   obtain ⟨ie, he, hecode⟩ := seqAt_x64 hentry
-  rw [hsf.entry, selector_entry, hss] at he
+  have hcode := select_code hsel P.main fn hfn
+  rw [hsf.entry, selector_entry _ _ _ hcode, hss] at he
   obtain rfl := resolveAt_ops_inv he
   rw [List.flatMap_append] at hecode
   obtain ⟨hcs, hcr⟩ := codeAt_append _ _ _ _ hecode
@@ -276,7 +278,7 @@ theorem sim_entryP {pl : Plat} (hsel : select k c P mb pl = .ok A) {ω : Oracle}
     fun _ _ _ _ => trivial, trivial, pl.sys_frame _ _ _ hIP.2.1 hF0, ?_⟩
   · show m₃.regs.rip = m₀.regs.rip + UInt64.ofNat (f.labelOff 0)
     rw [hrip3, hrip2]
-    simp only [Asm.Fn.labelOff, hsf.entry, Asm.blocksOff, Nat.add_zero, selector_entry, hss,
+    simp only [Asm.Fn.labelOff, hsf.entry, Asm.blocksOff, Nat.add_zero, selector_entry _ _ _ hcode, hss,
       seqSize_ops, List.flatMap_append, List.length_append, UInt64.ofNat_add, UInt64.add_assoc]
   · show Frames (conv k c mb pl) P A σ lo N m₃.mem P.main Flat.Frame.zero [] (N - W) _ _
     refine ⟨show N - W + fwX k c mb (calleeFn P P.main) = N by
@@ -321,7 +323,7 @@ the shared simulation, when the stack region has room for the stack bound and th
 theorem pkgP_laws {pl : Plat} (hk : KC k c) (hpl : PlatOk pl) (hsel : select k c P mb pl = .ok A)
     (hwf : P.Wf) (hB : P.stackBytes (φ.words k c) + pl.sysWin ≤ 8 * N) :
     (pkgP pl k c mb P A σ lo N).Laws :=
-  Sel.pkg_laws asmLaws (select_okP hsel) hwf (casesP hk hpl (.of_select hsel) hwf hB) (fun _ hI => hI.1.world)
+  Sel.pkg_laws asmLaws (select_okP hsel) hwf (select_code hsel) (casesP hk hpl (.of_select hsel) hwf hB) (fun _ hI => hI.1.world)
     (fun m₀ hI => by show (wa lo N - m₀.regs.gpr .rsp).toNat ≤ _; rw [hI.1.sp]; simp)
     fun ω m₀ cy hI => by
       obtain ⟨m₁, fn, f, a, j, hst, hM, hall⟩ := sim_entryP hsel hI cy
@@ -340,7 +342,7 @@ abbrev pkg (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (A : Asm.Prog arch) (σ :
 stack and cost theorems hold for x64. -/
 theorem pkg_laws (hk : KC k c) (hsel : select k c P mb = .ok A) (hwf : P.Wf)
     (hB : P.stackBytes (φ.words k c) ≤ 8 * N) : (pkg k c mb P A σ lo N).Laws :=
-  Sel.pkg_laws asmLaws (select_ok hsel) hwf (cases hk hsel hwf hB) (fun _ hI => hI.world)
+  Sel.pkg_laws asmLaws (select_ok hsel) hwf (select_code hsel) (cases hk hsel hwf hB) (fun _ hI => hI.world)
     (fun m₀ hI => by show (wa lo N - m₀.regs.gpr .rsp).toNat ≤ _; rw [hI.sp]; simp)
     fun ω m₀ cy hI => by
       obtain ⟨m₁, fn, f, a, j, hst, hM, hall⟩ := sim_entry hsel hI cy

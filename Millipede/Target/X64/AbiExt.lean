@@ -64,9 +64,26 @@ abbrev extPkg (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (A : Asm.Prog arch)
 /-- x64's package below any bottom activation satisfies the laws of the shared simulation, when
 the stack region has room for the bottom function's need. -/
 theorem extPkg_laws {bt : Sel.Bottom} (hk : KC k c) (hsel : SelectedWith k c mb lf P A) (hwf : P.Wf)
+    (hcode : ∀ g, Sel.HasCode P g)
     (hB : (conv k c mb {} bt lf).need P ≤ 8 * N) : (extPkg k c mb P A σ lo N bt lf).Laws :=
-  Sel.pkg_laws asmLaws hsel.sel hwf (casesP hk platOk_linux hsel hwf (by simpa using hB))
+  Sel.pkg_laws asmLaws hsel.sel hwf hcode (casesP hk platOk_linux hsel hwf (by simpa using hB))
     (fun _ h => h.elim) (fun _ h => h.elim) (fun _ _ _ h => h.elim)
+
+/-- One Lin step from a state related by x64's package below any bottom activation is matched by
+machine steps as the law `SimPkg.Laws.step` states, when the instruction, if it is a call, calls a
+function with code. -/
+theorem extPkg_step {bt : Sel.Bottom} (hk : KC k c) (hsel : SelectedWith k c mb lf P A) (hwf : P.Wf)
+    (hB : (conv k c mb {} bt lf).need P ≤ 8 * N) (ω : Oracle) (κ : CostModel) (s s' : Lin.State)
+    (m : State) (cy : Nat) (hM : (extPkg k c mb P A σ lo N bt lf).Match s m)
+    (hs : Lin.step κ (extPkg k c mb P A σ lo N bt lf).D P ω s = some s') (hcc : Sel.CallsCode P s) :
+    ∃ n m', M.run ω (m, cy) n = some (m', cy + n) ∧
+      ((extPkg k c mb P A σ lo N bt lf).Match s' m' ∨ (s'.world.halted = true ∧ m'.world = s'.world)) ∧
+      (n = 0 → ticksAt P s' < ticksAt P s) ∧
+      RunAll ω (extPkg k c mb P A σ lo N bt lf).SpOk (m, cy) n ∧
+      ∀ fn ins, P.funs[s.fn]? = some fn → fn.code[s.pc]? = some ins →
+        n ≤ (extPkg k c mb P A σ lo N bt lf).counts.ins P s.fn s.pc fn ins :=
+  (casesP hk platOk_linux hsel hwf (by simpa using hB)).step asmLaws hsel.sel hwf ω κ s s' m cy
+    trivial hM hs hcc
 
 /-- A machine state at the entry of function `g`, called from outside the program, with the stack
 region of `N` words from `lo` (evidence). The program is loaded, `rip` is `g`'s address, `rsp` is
@@ -94,7 +111,7 @@ the caller below the bottom activation, and the location registers as they were.
 return address is the last word of the stack region and its preserved registers are the six
 preserved registers at entry. -/
 theorem sim_entryExt (ha : mb.abi = true) (hsel : SelectedWith k c mb lf P A) {g : Nat} {fn : Lin.Fn}
-    (hg : P.funs[g]? = some fn) (hB : (Lin.needs (φ.words k c) P.funs).getD g 0 ≤ 8 * N)
+    (hg : P.funs[g]? = some fn) (hcode : fn.code ≠ []) (hB : (Lin.needs (φ.words k c) P.funs).getD g 0 ≤ 8 * N)
     {ω : Oracle} {m₀ : State} (hE : ExtEntry k c mb P A σ lo N g m₀) (cy : Nat) :
     ∃ m₁ f j, Sel.Leg (A := arch) linux ω (fun x => x.regs.gpr .rsp = m₀.regs.gpr .rsp ∨
         x.regs.gpr .rsp = m₁.regs.gpr .rsp) m₀ cy
@@ -119,7 +136,7 @@ theorem sim_entryExt (ha : mb.abi = true) (hsel : SelectedWith k c mb lf P A) {g
     rw [← saveList_abi (pl := {}) (bt := .main) (lf := lf) ha hg] at hx
     exact hW ▸ save_bound (bt := .main) (lf := lf) hg hx
   obtain ⟨ie, he, hecode⟩ := seqAt_x64 hentry
-  rw [hsf.entry, selector_entry] at he
+  rw [hsf.entry, selector_entry _ _ _ hcode] at he
   simp only [ha, ite_true] at he
   obtain rfl := resolveAt_ops_inv he
   rw [List.flatMap_append] at hecode
@@ -159,7 +176,7 @@ theorem sim_entryExt (ha : mb.abi = true) (hsel : SelectedWith k c mb lf P A) {g
     fun _ _ h => h.elim⟩
   · show m₃.regs.rip = m₀.regs.rip + UInt64.ofNat (f.labelOff 0)
     rw [hrip3, hrip2]
-    simp only [Asm.Fn.labelOff, hsf.entry, Asm.blocksOff, Nat.add_zero, selector_entry, ha, ite_true,
+    simp only [Asm.Fn.labelOff, hsf.entry, Asm.blocksOff, Nat.add_zero, selector_entry _ _ _ hcode, ha, ite_true,
       seqSize_ops, List.flatMap_append, List.length_append, UInt64.ofNat_add, UInt64.add_assoc]
     rfl
   · refine ⟨?_, fun x hx => ?_⟩
@@ -205,6 +222,7 @@ activation suspended, or to a halted world when Lin halts. Every state of the ru
 stack bound, and the machine executes at most the Lin clock's advance plus the starting potential
 and eight, the most words a function returns. -/
 theorem run_ext (ha : mb.abi = true) (hk : KC k c) (hsel : SelectedWith k c mb lf P A) (hwf : P.Wf)
+    (hcode : ∀ g, Sel.HasCode P g)
     {κ : CostModel} {Ct : Sel.Cert}
     (hb : Sel.budgetOk (counts k c mb (lf.live P)) κ P Ct = true)
     {g : Nat} {ra : UInt64} {regs : Nat → UInt64}
@@ -221,7 +239,7 @@ theorem run_ext (ha : mb.abi = true) (hk : KC k c) (hsel : SelectedWith k c mb l
       (t.2 : Int) + s₀.clock ≤ cy + Sel.pot P Ct s₀ + s.clock + 8 ∧
       RunAll ω (SpBound (conv k c mb {} (.ext g ra regs) lf) P lo N) (m, cy) e ∧
       ExtEnd k c mb P σ lo N g ra regs s t.1 := by
-  have hS := extPkg_laws (σ := σ) (lo := lo) hk hsel hwf hB
+  have hS := extPkg_laws (σ := σ) (lo := lo) hk hsel hwf hcode hB
   have hM' : (extPkg k c mb P A σ lo N (.ext g ra regs) lf).Match s₀ m :=
     ⟨u₀, hu₀, fn₀, f₀, a₀, j₀, hM⟩
   obtain ⟨e, ⟨m₁, c₁⟩, q₁, hrun₁, hR₁, hle₁, hall₁⟩ :=
@@ -304,6 +322,7 @@ suspended or halts, the machine runs to the end that `ExtEnd` describes. Every s
 within the stack bound, and the machine executes at most `g`'s entry sequence, the certified
 potential of `g`'s entry, the Lin clock and eight more instructions. -/
 theorem call_ext (ha : mb.abi = true) (hk : KC k c) (hsel : SelectedWith k c mb lf P A) (hwf : P.Wf)
+    (hcode : ∀ g, Sel.HasCode P g)
     {κ : CostModel} {Ct : Sel.Cert}
     (hb : Sel.budgetOk (counts k c mb (lf.live P)) κ P Ct = true)
     {g : Nat} {fn : Lin.Fn} (hg : P.funs[g]? = some fn)
@@ -323,7 +342,7 @@ theorem call_ext (ha : mb.abi = true) (hk : KC k c) (hsel : SelectedWith k c mb 
       RunAll ω (SpBound (conv k c mb {} (.ext g (word m₀.mem lo (N - 1))
         (fun x => m₀.regs.gpr (preg x))) lf) P lo N) (m₀, cy) e ∧
       ExtEnd k c mb P σ lo N g (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (preg x)) s t.1 := by
-  obtain ⟨m₁, f, j, L, hregs, hM⟩ := sim_entryExt ha hsel hg hB hE (ω := ω) cy
+  obtain ⟨m₁, f, j, L, hregs, hM⟩ := sim_entryExt ha hsel hg (hcode g fn hg) hB hE (ω := ω) cy
   have hneed : (conv k c mb {} (.ext g (word m₀.mem lo (N - 1))
       (fun x => m₀.regs.gpr (preg x))) lf).need P ≤ 8 * N := hB
   -- the Lin entry from `fr` and from the frame the machine holds differ only in dead locations
@@ -345,7 +364,7 @@ theorem call_ext (ha : mb.abi = true) (hk : KC k c) (hsel : SelectedWith k c mb 
       simp only [frameAt, hxk, ite_true, hx', hregs]
   have hp : Sel.PotOk P Ct ⟨g, 0, fr, [], m₀.mem.bytes, m₀.world, 0⟩ :=
     ⟨by simp [hv], trivial⟩
-  obtain ⟨e, t, hr, hle, hall, hend'⟩ := run_ext ha hk hsel hwf hb hneed hu hM hp hrun hend
+  obtain ⟨e, t, hr, hle, hall, hend'⟩ := run_ext ha hk hsel hwf hcode hb hneed hu hM hp hrun hend
     (cy + ((entrySub k c mb fn).length + (Sel.abiSaveList k P fn).length))
   have hpot : Sel.pot P Ct ⟨g, 0, fr, [], m₀.mem.bytes, m₀.world, 0⟩ = v := by
     simp [Sel.pot, hv, Sel.stackPot]

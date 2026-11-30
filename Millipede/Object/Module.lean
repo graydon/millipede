@@ -451,9 +451,9 @@ def mapsOf (sigs : Nat → Option Sig) (base : Nat) (rs : Array RegAlloc.Alloc.F
     | some s => #[s.entry]
     | none => #[]) ++ rs.map (·.maps)
 
-/-- The checks of the allocation of the module's functions from `q` to `p` with maps `maps`: the
-check of each function, the frame check, the live sets' check against the module's own code, the
-well-formedness of the functions before and after allocation, the clobber check and the frame
+/-- The checks of the allocation of the module's functions from `q` to `p` with maps `maps`:
+that each allocated function has code, the check of each function, the frame check, the live
+sets' check against the module's own code, the well-formedness of the functions before and after allocation, the clobber check and the frame
 limit. -/
 def allocOk (T : Tgt) (sigs : Nat → Option Sig) (base : Nat) (q p : List Lin.Fn)
     (maps : Array (Array LocMap)) (lv : LiveSets) : Bool :=
@@ -465,7 +465,8 @@ def allocOk (T : Tgt) (sigs : Nat → Option Sig) (base : Nat) (q p : List Lin.F
   let fa := fun g => arr[g]?
   let lmaps := RegAlloc.idMaps lv
   let arq := V.funs.toArray
-  RegAlloc.all2 (fun j fn fn' => wfFn (arq[·]?) (base + j) fn && RegAlloc.fnOk rl maps (base + j) fn fn' &&
+  RegAlloc.all2 (fun j fn fn' => !fn'.code.isEmpty && wfFn (arq[·]?) (base + j) fn &&
+      RegAlloc.fnOk rl maps (base + j) fn fn' &&
       decide (Sel.frameW T.k T.c fn'.frame ≤ fn.frame) &&
       RegAlloc.fnOk rl' lmaps (base + j) fn' fn' &&
       wfFn fa (base + j) fn' &&

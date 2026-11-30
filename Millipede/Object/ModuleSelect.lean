@@ -290,11 +290,11 @@ theorem Run.x64_block (R : Run (x64Tgt o) o srcs outs pss) (Q0 : Lin.Prog)
   have H := R.callAgree Q0 hs ho hp hf
   have hw := F.wf_p hf
   refine selFn_ren n (fun pc x hx => ?_) ?_ rfl ?_ h
-  · refine x64_selInstr_ren _ _ _ H n hx pc (fun g a d hc => ?_) ?_ (by simp)
+  · refine x64_selInstr_ren _ _ _ H n hx pc (fun g a d hc => ?_) ?_ (fun _ => by simp)
     · exact R.fwd_callee hs ho hp (by have := wfFn_call hw hc; omega)
     · exact fwd_data out hs hj pc
   · simp only [X64.selector, selOf, x64Tgt, H.abiSaveList_eq, abiW_renN]
-    split <;> simp [X64.calls, X64.abiEntry, X64.SI.ren, Asm.Ref.ren, Lin.Fn.renN]
+    split <;> split <;> simp_all [X64.calls, X64.abiEntry, X64.SI.ren, Lin.Fn.renN]
   · rw [← atM_own srcs m s j, ← M.base]
     exact R.fwd_callee hs ho hp (by omega)
 
@@ -508,7 +508,12 @@ theorem Run.x64_select (R : Run (x64Tgt o) o srcs outs pss) (Q0 : Lin.Prog)
     rw [R.live_of Q0 hmain, R.x64_abiArgs h1] at h2
     cases h2
   have hg'' : ¬(o.selX64.memBase = true ∧ X64.maxK ≤ Compile.x64K o) := hg'
-  simp only [X64.select, hg'', hab, hcl, ↓reduceIte]
+  have hcode : ¬((funsP srcs pss).any (·.code.isEmpty) = true) := by
+    simp only [List.any_eq_true, List.isEmpty_iff, not_exists, not_and]
+    intro fn hfn
+    obtain ⟨g, hg⟩ := List.mem_iff_getElem?.1 hfn
+    exact R.code_p hg
+  simp only [X64.select, hg'', hab, hcl, hcode, ↓reduceIte]
   exact hsel
 
 /-- On arm64, the allocated program the modules make together is selected, and each function and

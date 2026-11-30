@@ -387,6 +387,15 @@ theorem a64_abiArgs_keepOnly {k c : Nat} {P : Lin.Prog} {keep : Nat → Bool} (h
     RegAlloc.A64Reg.abiArgs k c (some (RegAlloc.Live.compute (P.keepOnly keep))) (P.keepOnly keep) = true :=
   entryArgs_keepOnly hk h
 
+/-- Every function of the pruned program has code when every function of the program has. -/
+theorem code_keepOnly {P : Lin.Prog} {keep : Nat → Bool} (h : ¬(P.funs.any (·.code.isEmpty) = true)) :
+    ¬((P.keepOnly keep).funs.any (·.code.isEmpty) = true) := by
+  simp only [List.any_eq_true, not_exists, not_and] at h ⊢
+  intro fn' hf'
+  obtain ⟨k, hk⟩ := List.mem_iff_getElem?.1 hf'
+  obtain ⟨i, fn, h1, -, -, rfl⟩ := keepOnly_inv hk
+  simpa [Lin.Fn.renN] using h fn (List.mem_of_getElem? h1)
+
 /-- On x64, the pruned program is selected when the program is, and each function and data item
 it selects is one the program selects at a kept number, after renaming symbols. -/
 theorem x64_select_keepOnly {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {keep : Nat → Bool}
@@ -400,6 +409,7 @@ theorem x64_select_keepOnly {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {keep : 
     unfold X64.select at h
     split at h; · cases h
     split at h; · cases h
+    split at h; · cases h
     split at h
     · rw [hl] at h; exact h
     · cases h
@@ -411,17 +421,21 @@ theorem x64_select_keepOnly {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {keep : 
       refine selFn_ren fn.name (fun pc x hx => ?_) ?_ rfl (hρ.1 i hki hi).1 hr
       · have := x64_selInstr_ren k c mb Hc fn.name hx pc (ρ := ρ) (ρ' := ρ')
           (fun g a d hg => (hρ.1 g (keep_call hk hki hf hg).2.1 (keep_call hk hki hf hg).2.2).1)
-          ((hρ.1 i hki hi).2 pc) hρ.2
+          ((hρ.1 i hki hi).2 pc) (fun _ => hρ.2)
         rw [X64.selInstrArr_eq k c mb _ hf] at this
         exact this
       · simp only [X64.selector, Hc.abiSaveList_eq, abiW_renN]
-        split <;> simp [X64.calls, X64.abiEntry, X64.SI.ren, Asm.Ref.ren, Lin.Fn.renN, hρ.2]
+        split <;> split <;> simp_all [X64.calls, X64.abiEntry, X64.SI.ren, Lin.Fn.renN]
   refine ⟨A', ?_, H⟩
   unfold X64.select at hA ⊢
   split at hA
   · cases hA
   rename_i hm
   simp only [hm, ↓reduceIte, hl']
+  split at hA
+  · cases hA
+  rename_i hcode
+  simp only [code_keepOnly hcode, Bool.false_eq_true, ↓reduceIte]
   split at hA
   · cases hA
   rename_i hab
@@ -473,7 +487,7 @@ theorem a64_select_keepOnly {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {keep : 
       refine selFn_ren fn.name (fun pc x hx => ?_) ?_ rfl (hρ.1 i hki hi).1 hr
       · have := a64_selInstr_ren k c mb Hc hfar' fn.name hx pc (ρ := ρ) (ρ' := ρ')
           (fun g a d hg => (hρ.1 g (keep_call hk hki hf hg).2.1 (keep_call hk hki hf hg).2.2).1)
-          ((hρ.1 i hki hi).2 pc) hρ.2
+          ((hρ.1 i hki hi).2 pc) (fun _ => hρ.2)
         have e := RegAlloc.A64Reg.selInstrArr_eq k c mb (some (RegAlloc.Live.compute P)) hf pc x
         rw [hfar] at e
         rw [e] at this

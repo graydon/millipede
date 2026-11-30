@@ -132,7 +132,7 @@ theorem calls_laws (hb : mb.memBase = true → k < maxK) (ha : mb.abi = false) :
   raW_eq fn := fwX_def ha fn
   sel_call _ _ _ _ _ _ := by simp [selector, selInstr, ha]
   sel_ret _ _ _ := by simp [selector, selInstr, ha]
-  sel_entry _ := by simp [selector, ha]; rfl
+  sel_entry _ hc := by simp [selector, ha, hc]; rfl
   cnt_call i pc fn g args d gf hgf := by
     simp only [counts, instrs, conv_k, conv_c, calleeFrame_eq hgf, ha]
     simp [calls]

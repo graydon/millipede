@@ -236,7 +236,17 @@ theorem PassFacts.wf_q {sigs : Nat → Option Sig} {base : Nat} {own : List Lin.
     have := (List.getElem?_eq_some_iff.1 hf).1; have := F.lengths; omega)⟩
   have h := all2_get F.alloc j f b hf hb
   simp only [Bool.and_eq_true, Nat.zero_add, List.getElem?_toArray] at h
-  simpa only [List.getElem?_toArray] using h.1.1.1.1.1.1
+  simpa only [List.getElem?_toArray] using h.1.1.1.1.1.1.2
+
+/-- Function `j` of a module after allocation has code. -/
+theorem PassFacts.code_p {sigs : Nat → Option Sig} {base : Nat} {own : List Lin.Fn} {ps : Passes}
+    (F : PassFacts T o sigs base own ps) {j : Nat} {f : Lin.Fn} (hf : ps.p[j]? = some f) :
+    f.code ≠ [] := by
+  obtain ⟨a, ha⟩ : ∃ a, ps.q[j]? = some a := ⟨_, List.getElem?_eq_getElem (by
+    have := (List.getElem?_eq_some_iff.1 hf).1; have := F.lengths; omega)⟩
+  have h := all2_get F.alloc j a f ha hf
+  simp only [Bool.and_eq_true] at h
+  simpa using h.1.1.1.1.1.1.1
 
 /-- Function `j` of a module after allocation is well formed in the module's view. -/
 theorem PassFacts.wf_p {sigs : Nat → Option Sig} {base : Nat} {own : List Lin.Fn} {ps : Passes}

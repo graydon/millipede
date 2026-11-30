@@ -129,6 +129,16 @@ variable {T : Tgt} {o : Compile.Options} {srcs : List Src} {outs : List Out} {ps
 /-- The functions of the allocated program the modules make together. -/
 abbrev funsP (srcs : List Src) (pss : List Passes) : List Lin.Fn := (renumber srcs (pss.map (·.p))).1
 
+/-- Every function of the allocated program the modules make together has code. -/
+theorem Run.code_p (R : Run T o srcs outs pss) {g : Nat} {fn : Lin.Fn}
+    (h : (funsP srcs pss)[g]? = some fn) : fn.code ≠ [] := by
+  obtain ⟨m, s, ps, j, hs, hp, -, -, hfa⟩ := glob_inv R.pss_len R.lens_p h
+  rw [renBlock_get] at hfa
+  cases h1 : ps.p[j]? <;> cases h3 : (s.lin.map (·.name))[j]? <;> simp [h1, h3] at hfa
+  subst hfa
+  obtain ⟨out, ho, M, F⟩ := R.ps_at hs hp
+  simpa [Lin.Fn.renN] using PassFacts.code_p F h1
+
 /-- A callee of an allocated function of a module returns, at its number in the program the
 modules make together, the words it returns in the module's view. -/
 theorem Run.ret_p (R : Run T o srcs outs pss) {m : Nat} {s : Src} {out : Out} {ps : Passes}
