@@ -1,0 +1,577 @@
+module
+
+public import Millipede.Link.CallSym
+public import Millipede.Target.X64.AbiAlign
+
+@[expose] public section
+
+/-!
+# The run of a module's selected code under its open semantics
+
+A function of a module compiled on its own runs its own code and calls the functions of other
+modules by their symbols. In the module's open semantics such a call is one step that runs the
+callee's meaning. This module runs the selected code of the module, entered by an outside caller,
+along a run of the open semantics: a call of an import is matched by the call block, the callee and
+the result moves, as `callSym` proves, and every other step by the backend's cases for one Lin
+step. The run ends at the caller's return address when the open run returns from the function the
+caller entered, or in a halted world when the open run halts.
+
+The open run is related to the machine's state up to locations that are dead at the running
+position. A call of an import reads the argument words of the locations live at the import's entry,
+so two states related in that way make the same call and are related after it.
+-/
+
+namespace Millipede.Comp.X64
+
+open Millipede.X64 (Regs)
+
+/-! ## Calls of imports up to dead locations -/
+
+/-- An import whose meaning and bound read only the argument words of the locations live at the
+entry of function `g` under the live sets `lvo`. -/
+def Imp.ReadsLive (im : Imp) (lvo : Option RegAlloc.LiveSets) (g : Nat) : Prop :=
+  ∀ ω D (vs vs' : List UInt64), (∀ x, RegAlloc.Live.liveIn lvo g 0 x = true → vs.getD x 0 = vs'.getD x 0) →
+    ∀ h w, im.mean ω D vs h w = im.mean ω D vs' h w ∧ im.cost ω D vs h w = im.cost ω D vs' h w
+
+/-- The import of an export reads only the argument words of the locations live at the entry of
+function `g` when the location of each of its argument words is live there. -/
+theorem Export.imp_readsLive {k g : Nat} {lvo : Option RegAlloc.LiveSets} {e : Export}
+    (hlive : ∀ j, j < e.sig.args → RegAlloc.Live.liveIn lvo g 0 (k + Compile.x64Args.getD j 0) = true) :
+    (e.imp k).ReadsLive lvo g := by
+  intro ω D vs vs' hv h w
+  have ha : argWords k e.sig.args vs = argWords k e.sig.args vs' := by
+    simp only [argWords]
+    exact List.map_congr_left fun j hj => hv _ (hlive j (List.mem_range.1 hj))
+  simp only [Export.imp, ha]
+  exact ⟨trivial, trivial⟩
+
+/-- Two Lin states related up to dead locations pass the same argument word for each location live
+at the callee's entry. -/
+theorem args_flex {P : Lin.Prog} {lvo : Option RegAlloc.LiveSets}
+    (hck : ∀ lv, lvo = some lv → RegAlloc.check P P (RegAlloc.idMaps lv) = true)
+    {s u : Lin.State} (hR : RegAlloc.Live.R P lvo s u) {fn : Lin.Fn} (hf : P.funs[s.fn]? = some fn)
+    {g d : Nat} {args : List Flat.Operand} (hi : fn.code[s.pc]? = some (.call g args d)) :
+    ∀ x, RegAlloc.Live.liveIn lvo g 0 x = true →
+      (args.map (Flat.Operand.eval s.frame)).getD x 0 = (args.map (Flat.Operand.eval u.frame)).getD x 0 := by
+  cases lvo with
+  | none =>
+    simp only [RegAlloc.Live.R] at hR
+    subst hR
+    exact fun _ _ => rfl
+  | some lv =>
+    simp only [RegAlloc.Live.R] at hR
+    have hc := RegAlloc.checked_of (hck lv rfl)
+    obtain ⟨fn', hf', hok⟩ := hc.fn s.fn fn hf
+    rw [hf] at hf'; cases hf'
+    obtain ⟨-, -, hk⟩ := RegAlloc.fnOk_spec hok
+    obtain ⟨ins', hi', hins⟩ := hk s.pc _ hi
+    rw [hi] at hi'; cases hi'
+    simp only [RegAlloc.instrOk, Bool.and_eq_true, beq_iff_eq] at hins
+    have hargs := RegAlloc.argsOk_agree hR.frame hins.1.2
+    rw [RegAlloc.mapOf_idMaps] at hargs
+    intro x hx
+    have := hargs (x, x) (List.mem_map.2 ⟨x, by simpa [RegAlloc.Live.liveIn] using hx, rfl⟩)
+    simpa [Flat.Frame.ofList] using this.symm
+
+/-- Two Lin states related up to dead locations are related after the same call of an import, when
+the import returns the callee's number of words and reads only the argument words of the locations
+live at its entry. -/
+theorem imp_flex {P : Lin.Prog} {lvo : Option RegAlloc.LiveSets}
+    (hck : ∀ lv, lvo = some lv → RegAlloc.check P P (RegAlloc.idMaps lv) = true)
+    {s u : Lin.State} (hR : RegAlloc.Live.R P lvo s u) {fn : Lin.Fn} (hf : P.funs[s.fn]? = some fn)
+    {g d : Nat} {args : List Flat.Operand} (hi : fn.code[s.pc]? = some (.call g args d))
+    {im : Imp} (hrd : im.ReadsLive lvo g) (D : UInt64) (ω : Oracle)
+    (hlen : (im.mean ω D (args.map (Flat.Operand.eval u.frame)) u.mem u.world).rets.length =
+      RegAlloc.retLen P g) :
+    RegAlloc.Live.R P lvo (im.exec D ω args d s) (im.exec D ω args d u) := by
+  have hv := args_flex hck hR hf hi
+  cases lvo with
+  | none =>
+    simp only [RegAlloc.Live.R] at hR
+    subst hR
+    rfl
+  | some lv =>
+    simp only [RegAlloc.Live.R] at hR ⊢
+    have hc := RegAlloc.checked_of (hck lv rfl)
+    obtain ⟨fn', hf', hok⟩ := hc.fn s.fn fn hf
+    rw [hf] at hf'; cases hf'
+    obtain ⟨-, -, hk⟩ := RegAlloc.fnOk_spec hok
+    obtain ⟨ins', hi', hins⟩ := hk s.pc _ hi
+    rw [hi] at hi'; cases hi'
+    simp only [RegAlloc.instrOk, Bool.and_eq_true, beq_iff_eq] at hins
+    have hA := hR.frame
+    obtain ⟨hm, hc'⟩ := hrd ω D _ _ hv s.mem s.world
+    have hfn := hR.fn; have hpc := hR.pc; have hmem := hR.mem; have hw := hR.world
+    have hclk := hR.clock
+    refine ⟨hfn, by simp [Imp.exec, hpc], ?_, ?_, ?_, ?_, ?_⟩
+    · simp only [Imp.exec, hmem, hw, hm]
+    · simp only [Imp.exec, hmem, hw, hm]
+    · simp only [Imp.exec, hmem, hw, hc', hclk]
+    · rw [hmem, hw, ← hm] at hlen
+      simp only [Imp.exec, hmem, hw, ← hm]
+      exact RegAlloc.resOk_agree hA hins.2 _ hlen
+    · exact hR.stack
+
+/-- Two Lin states related up to dead locations have the same memory and clock. -/
+theorem R_mem {P : Lin.Prog} {lvo : Option RegAlloc.LiveSets} {s u : Lin.State}
+    (hR : RegAlloc.Live.R P lvo s u) : u.mem = s.mem ∧ u.clock = s.clock := by
+  cases lvo with
+  | none => simp only [RegAlloc.Live.R] at hR; subst hR; exact ⟨rfl, rfl⟩
+  | some lv => exact ⟨hR.mem, hR.clock⟩
+
+/-- Two Lin states related up to dead locations have the same stack depth. -/
+theorem depth_flex {P : Lin.Prog} {lvo : Option RegAlloc.LiveSets} {s u : Lin.State}
+    (hR : RegAlloc.Live.R P lvo s u) (φ : FrameModel) : u.depth φ P = s.depth φ P := by
+  cases lvo with
+  | none => simp only [RegAlloc.Live.R] at hR; subst hR; rfl
+  | some lv =>
+    simp only [RegAlloc.Live.R] at hR
+    have hst : ∀ (g : Nat) (st st' : List Lin.Act), RegAlloc.StackRel P (RegAlloc.idMaps lv) g st st' →
+        st'.map (·.fn) = st.map (·.fn) := by
+      intro g st
+      induction st generalizing g with
+      | nil => intro st' h; cases st' <;> simp_all [RegAlloc.StackRel]
+      | cons a st ih =>
+        intro st' h
+        cases st' with
+        | nil => exact h.elim
+        | cons b st' => simp only [List.map_cons, h.1, ih a.fn st' h.2.2.2]
+    have h := hst _ _ _ hR.stack
+    unfold Lin.State.depth
+    rw [hR.fn]
+    congr 1
+    have e1 : u.stack.map (fun a => P.frameBytes φ a.fn) = (u.stack.map (·.fn)).map (P.frameBytes φ) := by
+      simp [Function.comp_def]
+    have e2 : s.stack.map (fun a => P.frameBytes φ a.fn) = (s.stack.map (·.fn)).map (P.frameBytes φ) := by
+      simp [Function.comp_def]
+    rw [e1, e2, h]
+
+/-! ## The driver -/
+
+section Driver
+variable {k c : Nat} {mb : Sel.Flags} {P : Lin.Prog} {A : Asm.Prog Millipede.X64.arch}
+  {σ : String → Option UInt64} {lo N : Nat} {lf : RegAlloc.LiveFn} {Ctx : Memory → Prop}
+  {es : List Export} {κ : CostModel} {Ct : Sel.Cert} {g : Nat} {ra : UInt64} {regs : Nat → UInt64}
+
+/-- The x64 convention below an outside caller of function `g` that left return address `ra` and
+preserved registers `regs`, with the live sets `lf`. -/
+abbrev extC (k c : Nat) (mb : Sel.Flags) (lf : RegAlloc.LiveFn) (g : Nat) (ra : UInt64)
+    (regs : Nat → UInt64) : Sel.Conv Millipede.X64.arch :=
+  Millipede.X64.conv k c mb {} (.ext g ra regs) lf
+
+/-- The open stack bound of function `g` of `P` with the imports `es`. -/
+abbrev openBound (k c : Nat) (P : Lin.Prog) (es : List Export) (g : Nat) : Nat :=
+  (needsOpen (Millipede.X64.φ.words k c) (es.map (Export.imp k)) P).getD g 0
+
+/-- What the open run of a selected module entered by an outside caller of function `g` needs
+(evidence). The selection, the budget and the imports are those of `callSym` and of the backend's
+cases, the import's certified entry potential pays for the moves of its returned words, the stack
+region has room for the open bound and for `g`'s Lin need, the top of the stack region is aligned to
+16 bytes, every callee that makes a call returns, and `g` returns. -/
+structure OpenHyp (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (A : Asm.Prog Millipede.X64.arch)
+    (σ : String → Option UInt64) (lo N : Nat) (lf : RegAlloc.LiveFn) (Ctx : Memory → Prop)
+    (es : List Export) (κ : CostModel) (Ct : Sel.Cert) (g : Nat) (ra : UInt64)
+    (regs : Nat → UInt64) : Prop where
+  abi : mb.abi = true
+  kc : Millipede.X64.KC k c
+  sel : Millipede.X64.SelectedWith k c mb lf P A
+  wf : P.Wf
+  budget : Sel.budgetOk (Millipede.X64.counts k c mb (lf.live P)) κ P Ct = true
+  stable : Stable Ctx
+  imps : ∀ g' e, es[g']? = some e → ImpOk P lf σ Ctx ((extC k c mb lf g ra regs).base σ) lo k g' e
+  /-- the certificate at an import's entry pays for the moves of its returned words after the
+  call, as the import's own return block pays for them in its module -/
+  cert : ∀ g' e v, es[g']? = some e → Ct g' 0 = some v →
+    (Sel.CallOps.resFuel e.sig.rets : Int) ≤ v + e.sig.rets
+  room : openBound k c P es g ≤ 8 * N
+  /-- `g`'s Lin need, with each import counted as its stub, is within the open bound -/
+  need : (Lin.needs (Millipede.X64.φ.words k c) P.funs).getD g 0 ≤ openBound k c P es g
+  top : (lo + 8 * N) % 16 = 0
+  callees : Millipede.X64.CalleesReturn P
+  bot : Millipede.X64.returns (Sel.calleeFn P g) = true
+
+/-- What every state of the open run gives a call of an import: its stack with the import's stack
+is within the open bound, and it passes the region base `D` as the import's last argument word. -/
+def OInv (k c : Nat) (P : Lin.Prog) (es : List Export) (g : Nat) (D : UInt64) (s : Lin.State) : Prop :=
+  odepth (Millipede.X64.φ.words k c) P (es.map (Export.imp k)) s ≤ openBound k c P es g ∧
+  ∀ fn g' args d e, P.funs[s.fn]? = some fn → fn.code[s.pc]? = some (.call g' args d) →
+    es[g']? = some e →
+    (args.map (Flat.Operand.eval s.frame)).getD (k + Compile.x64Args.getD (e.sig.args - 1) 0) 0 = D
+
+/-- The machine's stack pointer is within the open bound of `g` below the top of the stack region. -/
+def OSp (k c : Nat) (P : Lin.Prog) (es : List Export) (g lo N : Nat) (x : MState Regs) : Prop :=
+  (Sel.wa lo N - x.regs.gpr .rsp).toNat ≤ openBound k c P es g
+
+/-- The relation of the open driver: a running state related to the machine's with its potential
+and a memory in the context, or halted states with one world and a potential between `-2` and `0`,
+since a call of an import that halts skips the moves of at most two returned words. -/
+def ORc (k c : Nat) (mb : Sel.Flags) (P : Lin.Prog) (A : Asm.Prog Millipede.X64.arch)
+    (σ : String → Option UInt64) (lo N : Nat) (lf : RegAlloc.LiveFn) (Ctx : Memory → Prop)
+    (Ct : Sel.Cert) (g : Nat) (ra : UInt64) (regs : Nat → UInt64)
+    (s : Lin.State) (t : Millipede.X64.M.State) (q : Int) : Prop :=
+  ((Millipede.X64.extPkg k c mb P A σ lo N (.ext g ra regs) lf).Match s t.1 ∧ Sel.PotOk P Ct s ∧
+      q = Sel.pot P Ct s ∧ Ctx t.1.mem) ∨
+    (s.world.halted = true ∧ t.1.world = s.world ∧ -2 ≤ q ∧ q ≤ 0)
+
+theorem retLen_of {P : Lin.Prog} {g : Nat} {gf : Lin.Fn} (h : P.funs[g]? = some gf) :
+    RegAlloc.retLen P g = gf.ret.length := by
+  simp [RegAlloc.retLen, h]
+
+open Millipede.X64 in
+/-- A call of an import from a related state is matched by the call block, the callee and the
+result moves, to a state related to the open semantics' next state, and the machine clock plus the
+potential grows by at most the advance of the Lin clock. -/
+theorem orc_imp (H : OpenHyp k c mb P A σ lo N lf Ctx es κ Ct g ra regs) {ω : Oracle}
+    {s s' : Lin.State} {m : State} (cy : Nat)
+    (hM : (extPkg k c mb P A σ lo N (.ext g ra regs) lf).Match s m) (hp : Sel.PotOk P Ct s)
+    (hc : Ctx m.mem) (hinv : OInv k c P es g ((extC k c mb lf g ra regs).base σ) s)
+    {im : Imp} {args : List Flat.Operand} {d : Nat}
+    (himp : impAt P (es.map (Export.imp k)) s = some (im, args, d))
+    (hs : ostep κ ((extC k c mb lf g ra regs).base σ) P (es.map (Export.imp k)) ω s = some s') :
+    ∃ n t' q', M.run ω (m, cy) n = some t' ∧ ORc k c mb P A σ lo N lf Ctx Ct g ra regs s' t' q' ∧
+      (t'.2 : Int) + q' + s.clock ≤ cy + Sel.pot P Ct s + s'.clock ∧
+      Sel.RunAll (A := arch) linux ω (OSp k c P es g lo N) (m, cy) n := by
+  obtain ⟨u, hu, fn₀, f₀, a₀, j₀, hMu⟩ := hM
+  obtain ⟨hfu, hpcu, hwu⟩ := ((extC k c mb lf g ra regs).flex P).same hu
+  have hrun : s.world.halted = false := by rw [← hwu]; exact hMu.run
+  obtain ⟨fn, g', hf, hi, hI⟩ := impAt_eq_some.1 himp
+  obtain ⟨e, he, rfl⟩ : ∃ e, es[g']? = some e ∧ e.imp k = im := by
+    simpa [List.getElem?_map] using hI
+  simp only [ostep, hrun, Bool.false_eq_true, ite_false, himp, Option.some.injEq] at hs
+  subst hs
+  have hfn0 : P.funs[u.fn]? = some fn := by rw [hfu]; exact hf
+  rw [hMu.hfn] at hfn0; cases hfn0
+  have hiu : fn₀.code[u.pc]? = some (.call g' args d) := by rw [hpcu]; exact hi
+  have hok := H.imps g' e he
+  have hrd : (e.imp k).ReadsLive (lf.live P) g' := Export.imp_readsLive hok.live
+  obtain ⟨gf, hgf, hgfr⟩ := hok.rets
+  have hrl : RegAlloc.retLen P g' = e.sig.rets := by rw [retLen_of hgf, hgfr]
+  have hck : ∀ lv, lf.live P = some lv → RegAlloc.check P P (RegAlloc.idMaps lv) = true :=
+    fun lv h => lf.ok P lv h
+  have hu' : RegAlloc.Live.R P (lf.live P) s u := hu
+  -- the base argument and the stack depth at `u`
+  have hagree := args_flex hck hu' hf hi
+  have hpos := hok.pos
+  have hbase : (args.map (Flat.Operand.eval u.frame)).getD
+      (k + Compile.x64Args.getD (e.sig.args - 1) 0) 0 = (extC k c mb lf g ra regs).base σ := by
+    rw [← hagree _ (hok.live _ (by omega))]; exact hinv.2 fn₀ g' args d e hf hi he
+  have himpu : impAt P (es.map (Export.imp k)) u = some (e.imp k, args, d) :=
+    impAt_eq_some.2 ⟨fn₀, g', hMu.hfn, hiu, hI⟩
+  have hdep : odepth (extC k c mb lf g ra regs).φ P (es.map (Export.imp k)) u ≤
+      (needsOpen (extC k c mb lf g ra regs).φ (es.map (Export.imp k)) P).getD
+        ((extC k c mb lf g ra regs).root P) 0 := by
+    have h := hinv.1
+    simp only [odepth, himp, himpu] at h ⊢
+    rw [depth_flex hu']; exact h
+  have hal := abi_align (bt := .ext g ra regs) H.abi H.top H.callees H.bot hMu ⟨g', args, d, hiu⟩
+  have hstepu : ostep κ ((extC k c mb lf g ra regs).base σ) P (es.map (Export.imp k)) ω u =
+      some ((e.imp k).exec ((extC k c mb lf g ra regs).base σ) ω args d u) := by
+    simp only [ostep, hMu.run, Bool.false_eq_true, ite_false, himpu]
+  obtain ⟨n, m', hrunm, hn, hout, hall⟩ := callSym k c mb P A σ lo N Ctx es (.ext g ra regs) lf
+    H.abi H.kc H.stable H.sel H.wf H.room H.imps ω κ u _ m cy fn₀ f₀ a₀ j₀ g' args d e hc hMu hal
+    hiu he hbase hdep hstepu
+  obtain ⟨humem, -⟩ := R_mem hu'
+  have hmc := hrd ω ((extC k c mb lf g ra regs).base σ) _ _ hagree s.mem s.world
+  have hcost : (e.imp k).cost ω ((extC k c mb lf g ra regs).base σ)
+      (args.map (Flat.Operand.eval u.frame)) u.mem u.world =
+      (e.imp k).cost ω ((extC k c mb lf g ra regs).base σ)
+      (args.map (Flat.Operand.eval s.frame)) s.mem s.world := by rw [humem, hwu, hmc.2]
+  have hworld : ((e.imp k).exec ((extC k c mb lf g ra regs).base σ) ω args d u).world =
+      ((e.imp k).exec ((extC k c mb lf g ra regs).base σ) ω args d s).world := by
+    simp only [Imp.exec, humem, hwu, hmc.1]
+  obtain ⟨v, hv⟩ := Option.isSome_iff_exists.1 hp.1
+  have hb := (Sel.budgetOk_spec H.budget).2 s.fn fn₀ hf s.pc _ hi v hv
+  simp only [Sel.instrOk] at hb
+  split at hb
+  rotate_left
+  · cases hb
+  rename_i ee w hee hw
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at hb
+  have hcert := H.cert g' e ee he hee
+  have hfits := hok.fits.2
+  have hsp0 := Sel.stackPot_nonneg s.fn s.stack hp.2
+  have hpot : Sel.pot P Ct s = v + Sel.stackPot P Ct s.fn s.stack := by simp [Sel.pot, hv]
+  rw [hfu, hpcu] at hn
+  rw [hrl] at hb
+  have hn' : (n : Int) ≤ ((counts k c mb (lf.live P)).ins P s.fn s.pc fn₀ (.call g' args d) : Int) +
+      (Sel.CallOps.resFuel e.sig.rets : Int) + ((e.imp k).cost ω ((extC k c mb lf g ra regs).base σ)
+        (args.map (Flat.Operand.eval s.frame)) s.mem s.world : Int) := by
+    rw [← hcost]; exact_mod_cast hn
+  have hclk : ((e.imp k).exec ((extC k c mb lf g ra regs).base σ) ω args d s).clock =
+      s.clock + (e.imp k).cost ω ((extC k c mb lf g ra regs).base σ)
+        (args.map (Flat.Operand.eval s.frame)) s.mem s.world := rfl
+  have hFr := run_frame n _ _ hrunm
+  rcases hout with ⟨⟨s'', hR'', fn', f', a', j', hM''⟩, hlen⟩ | ⟨hh, hwm⟩
+  · have hR1 : RegAlloc.Live.R P (lf.live P)
+        ((e.imp k).exec ((extC k c mb lf g ra regs).base σ) ω args d s)
+        ((e.imp k).exec ((extC k c mb lf g ra regs).base σ) ω args d u) :=
+      imp_flex hck hu' hf hi hrd _ ω (by rw [hlen, hrl])
+    refine ⟨n, (m', cy + n), w + Sel.stackPot P Ct s.fn s.stack, hrunm,
+      Or.inl ⟨⟨s'', ((extC k c mb lf g ra regs).flex P).trans hR1 hR'', fn', f', a', j', hM''⟩,
+        ⟨by simp [Imp.exec, hw], hp.2⟩, by simp [Sel.pot, Imp.exec, hw], H.stable _ _ hFr hc⟩,
+      ?_, hall.mono fun x hx => hx⟩
+    rw [hpot, hclk]; push_cast; omega
+  · refine ⟨n, (m', cy + n), -2, hrunm,
+      Or.inr ⟨by rw [← hworld]; exact hh, by rw [hwm, hworld], by omega, by omega⟩, ?_,
+      hall.mono fun x hx => hx⟩
+    rw [hpot, hclk]; push_cast; omega
+
+/-- Every state of the open run from the entry of an own function `g` satisfies `OInv` when the
+module's own functions call only functions before them and every call of an import that the run
+makes passes the region base `D` as the import's last argument word. The first holds of a compiled
+module, whose functions call only imports and functions compiled before them. -/
+theorem oinv_of (hP : CallsDownOpen P (es.map (Export.imp k))) (hg : es.length ≤ g) {D : UInt64}
+    {ω : Oracle} {fr : Flat.Frame} {h : Flat.Heap} {w : World}
+    (hbase : ∀ n x, (osem κ D P (es.map (Export.imp k))).run ω (linEntry g fr h w) n = some x →
+      ∀ fn g' args d e, P.funs[x.fn]? = some fn → fn.code[x.pc]? = some (.call g' args d) →
+        es[g']? = some e →
+        (args.map (Flat.Operand.eval x.frame)).getD (k + Compile.x64Args.getD (e.sig.args - 1) 0) 0 = D) :
+    ∀ n x, (osem κ D P (es.map (Export.imp k))).run ω (linEntry g fr h w) n = some x →
+      OInv k c P es g D x :=
+  fun n x hx => ⟨odepth_le κ D _ hP ω (by simpa using hg) fr h w n x hx, hbase n x hx⟩
+
+open Millipede.X64 in
+/-- The laws of the backend's package below the outside caller hold under the driver's hypotheses. -/
+theorem OpenHyp.laws (H : OpenHyp k c mb P A σ lo N lf Ctx es κ Ct g ra regs) :
+    (extPkg k c mb P A σ lo N (.ext g ra regs) lf).Laws :=
+  extPkg_laws H.kc H.sel H.wf (show (Lin.needs (φ.words k c) P.funs).getD g 0 ≤ 8 * N by
+    have := H.need; have := H.room; omega)
+
+open Millipede.X64 in
+/-- One step of the open run from states related by `ORc`, where the Lin state satisfies `OInv`
+and the machine's stack pointer is within the open bound, is matched by machine steps to states
+related by `ORc`. The machine clock plus the potential grows by at most the advance of the Lin
+clock, and every machine state of the steps is within the open bound. -/
+theorem orc_step (H : OpenHyp k c mb P A σ lo N lf Ctx es κ Ct g ra regs) {ω : Oracle}
+    {s s' : Lin.State} {t : M.State} {q : Int} (hR : ORc k c mb P A σ lo N lf Ctx Ct g ra regs s t q)
+    (hsp : OSp k c P es g lo N t.1) (hinv : OInv k c P es g ((extC k c mb lf g ra regs).base σ) s)
+    (hs : ostep κ ((extC k c mb lf g ra regs).base σ) P (es.map (Export.imp k)) ω s = some s') :
+    ∃ n t' q', M.run ω t n = some t' ∧ ORc k c mb P A σ lo N lf Ctx Ct g ra regs s' t' q' ∧
+      (t'.2 : Int) + q' + s.clock ≤ t.2 + q + s'.clock ∧
+      Sel.RunAll (A := arch) linux ω (OSp k c P es g lo N) t n := by
+  obtain ⟨m, cy⟩ := t
+  rcases hR with ⟨hM, hp, rfl, hc⟩ | ⟨hh, hw, hq⟩
+  · have hrun := (H.laws.run _ _ hM).1
+    cases himp : impAt P (es.map (Export.imp k)) s with
+    | some x =>
+      obtain ⟨im, args, d⟩ := x
+      exact orc_imp H cy hM hp hc hinv himp hs
+    | none =>
+      simp only [ostep, hrun, Bool.false_eq_true, ite_false, himp] at hs
+      obtain ⟨n, t', q', hrun', hR', hle, hall⟩ := Sel.rc_match H.laws H.budget trivial hM hp hs cy
+      refine ⟨n, t', q', hrun', ?_, hle, hall.mono fun x hx => ?_⟩
+      · rcases hR' with ⟨hM', hp', hq'⟩ | ⟨hh', hw', hq'⟩
+        · exact Or.inl ⟨hM', hp', hq', H.stable _ _ (run_frame n _ _ hrun') hc⟩
+        · exact Or.inr ⟨hh', hw', by omega, by omega⟩
+      · have h1 : (Sel.wa lo N - x.regs.gpr .rsp).toNat ≤ (Lin.needs (φ.words k c) P.funs).getD g 0 + 0 := hx
+        have := H.need
+        show _ ≤ _; omega
+  · have hs' : s' = s := by
+      simp only [ostep, hh, ite_true, Option.some.injEq] at hs; exact hs.symm
+    subst hs'
+    exact ⟨0, (m, cy), q, rfl, Or.inr ⟨hh, hw, hq⟩, by simp, Sel.RunAll.zero hsp⟩
+
+open Millipede.X64 in
+/-- `d` steps of the open run from states related by `ORc`, where every state of the open run
+satisfies `OInv`, are matched by machine steps to states related by `ORc`. The machine clock plus
+the potential grows by at most the advance of the Lin clock, and every machine state of the run is
+within the open bound. -/
+theorem orcRun_all (H : OpenHyp k c mb P A σ lo N lf Ctx es κ Ct g ra regs) {ω : Oracle} :
+    ∀ (d : Nat) {s s' : Lin.State} {t : M.State} {q : Int},
+      ORc k c mb P A σ lo N lf Ctx Ct g ra regs s t q → OSp k c P es g lo N t.1 →
+      (∀ n x, (osem κ ((extC k c mb lf g ra regs).base σ) P (es.map (Export.imp k))).run ω s n = some x →
+        OInv k c P es g ((extC k c mb lf g ra regs).base σ) x) →
+      (osem κ ((extC k c mb lf g ra regs).base σ) P (es.map (Export.imp k))).run ω s d = some s' →
+      ∃ e t' q', M.run ω t e = some t' ∧ ORc k c mb P A σ lo N lf Ctx Ct g ra regs s' t' q' ∧
+        (t'.2 : Int) + q' + s.clock ≤ t.2 + q + s'.clock ∧
+        Sel.RunAll (A := arch) linux ω (OSp k c P es g lo N) t e
+  | 0, s, s', t, q, hR, hsp, _, h => by
+    cases h
+    exact ⟨0, t, q, rfl, hR, by omega, Sel.RunAll.zero hsp⟩
+  | d + 1, s, s', t, q, hR, hsp, hinv, h => by
+    obtain ⟨s₁, hs, hd⟩ := Sem.run_succ_some h
+    obtain ⟨n, t₁, q₁, hrun₁, hR₁, hle₁, hall₁⟩ := orc_step H hR hsp (hinv 0 s rfl) hs
+    obtain ⟨e, t', q', hrun', hR', hle', hall'⟩ := orcRun_all H d hR₁
+      (hall₁ n (Nat.le_refl _) t₁ hrun₁)
+      (fun n' x hx => hinv (n' + 1) x (by rw [Sem.run_succ]; simp only [osem] at hs ⊢; rw [hs]; exact hx))
+      hd
+    exact ⟨n + e, t', q', by rw [Sem.run_add_of hrun₁]; exact hrun', hR', by omega,
+      hall₁.add hrun₁ hall'⟩
+
+open Millipede.X64 in
+/-- A machine state within the stack bound of the backend's package is within the open bound. -/
+theorem OpenHyp.osp (H : OpenHyp k c mb P A σ lo N lf Ctx es κ Ct g ra regs) :
+    ∀ x : State, Sel.SpBound (extC k c mb lf g ra regs) P lo N x → OSp k c P es g lo N x :=
+  fun x hx => by
+    have h1 : (Sel.wa lo N - x.regs.gpr .rsp).toNat ≤ (Lin.needs (φ.words k c) P.funs).getD g 0 + 0 := hx
+    have := H.need
+    show _ ≤ _; omega
+
+open Millipede.X64 Sel in
+/-- The selected code of a module under the standard convention, entered by an outside caller that
+left return address `ra` and preserved registers `regs`, runs along the open run from a state
+related to one that differs from it only in dead locations, with a certified potential and a memory
+in the context, to the end of the open run: to the caller's return address once the open run
+reaches `ret` with no activation suspended, or to a halted world when it halts. Every state of the
+run is within the open bound, and the machine executes at most the open clock's advance plus the
+starting potential and eight. -/
+theorem orun_ext (H : OpenHyp k c mb P A σ lo N lf Ctx es κ Ct g ra regs) {ω : Oracle}
+    {s₀ u₀ s : Lin.State} {d : Nat} {m : State} {fn₀ : Lin.Fn} {f₀ : Asm.Fn arch} {a₀ : UInt64}
+    {j₀ : Nat} (hu₀ : ((extC k c mb lf g ra regs).flex P).R s₀ u₀)
+    (hM : MatchAt (bt := .ext g ra regs) (lf := lf) k c mb {} P A σ lo N u₀ m fn₀ f₀ a₀ j₀)
+    (hp : Sel.PotOk P Ct s₀) (hc : Ctx m.mem) (hsp : OSp k c P es g lo N m)
+    (hinv : ∀ n x, (osem κ ((extC k c mb lf g ra regs).base σ) P (es.map (Export.imp k))).run ω s₀ n =
+      some x → OInv k c P es g ((extC k c mb lf g ra regs).base σ) x)
+    (hrun : (osem κ ((extC k c mb lf g ra regs).base σ) P (es.map (Export.imp k))).run ω s₀ d = some s)
+    (hend : s.world.halted = true ∨
+      ∃ fn, s.stack = [] ∧ P.funs[s.fn]? = some fn ∧ fn.code[s.pc]? = some .ret)
+    (cy : Nat) :
+    ∃ e t, M.run ω (m, cy) e = some t ∧
+      (t.2 : Int) + s₀.clock ≤ cy + Sel.pot P Ct s₀ + s.clock + 8 ∧
+      RunAll ω (OSp k c P es g lo N) (m, cy) e ∧
+      ExtEnd k c mb P σ lo N g ra regs s t.1 := by
+  have hM' : ORc k c mb P A σ lo N lf Ctx Ct g ra regs s₀ (m, cy) (Sel.pot P Ct s₀) :=
+    Or.inl ⟨⟨u₀, hu₀, fn₀, f₀, a₀, j₀, hM⟩, hp, rfl, hc⟩
+  obtain ⟨e, ⟨m₁, c₁⟩, q₁, hrun₁, hR₁, hle₁, hall₁⟩ := orcRun_all H d hM' hsp hinv hrun
+  rcases hR₁ with ⟨⟨u, hu, fn, f, a, j, hMu⟩, hpu, rfl, -⟩ | ⟨hh, hw, hq1, -⟩
+  · -- the open run returns from the function the caller entered
+    have hrunning : s.world.halted = false := by
+      obtain ⟨-, -, hw⟩ := ((extC k c mb lf g ra regs).flex P).same hu
+      rw [← hw]; exact hMu.run
+    obtain ⟨fn', hst, hfn', hi⟩ := hend.resolve_left (by rw [hrunning]; decide)
+    obtain ⟨hfu, hpcu, hstu, hmemu, hwu, -, hretu⟩ := flex_ret hu hfn' hi hst
+    have hfnu : P.funs[u.fn]? = some fn' := by rw [hfu]; exact hfn'
+    rw [hMu.hfn] at hfnu; cases hfnu
+    have hiu : fn.code[u.pc]? = some .ret := by rw [hpcu]; exact hi
+    obtain ⟨n, t, L, -, hn, hpc, hsp', hmem, hwt, hres, hregs, hro⟩ :=
+      (abiOps_laws (P := P) (pl := {}) (ms := Sel.fnSym P.main) H.abi).run_botRet
+        (selOps_laws (lvo := lf.live P) (lf := lf) H.kc H.sel.base) (selOps_extP H.kc platOk_linux)
+        asmLaws laws H.sel.sel H.wf rfl hMu hstu hiu (fun _ _ => trivial) c₁
+    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp hpu.1
+    have hok := (Sel.budgetOk_spec H.budget).2 u.fn fn hMu.hfn u.pc .ret hiu v
+      (by rw [hfu, hpcu]; exact hv)
+    simp only [Sel.instrOk, decide_eq_true_eq] at hok
+    have hpot : Sel.pot P Ct s = v := by simp [Sel.pot, hv, hst, Sel.stackPot]
+    have hret2 : fn.ret.length ≤ 8 := by
+      have := (abiOps_laws (P := P) (pl := {}) (ms := Sel.fnSym P.main) (bt := .ext g ra regs)
+        (lf := lf) H.abi).fnOk_ret fn (ctx_of asmLaws H.sel.sel H.wf hMu hiu).choose_spec.sel.ok
+      simpa [abiOps, AbiOps.res] using this
+    have hosp := H.osp
+    refine ⟨e + n, (t, c₁ + n), by rw [Sem.run_add_of hrun₁]; exact L.run, ?_,
+      hall₁.add hrun₁ (L.all.mono fun x ⟨i, h1, h2, h3⟩ => hosp x (spBound_of_match hMu h1 h2 h3)), ?_⟩
+    · have hn' : (n : Int) ≤ v + fn.ret.length := by
+        have : (n : Int) ≤ ((counts k c mb (lf.live P)).ins P u.fn u.pc fn .ret : Int) := by
+          exact_mod_cast hn
+        omega
+      push_cast
+      omega
+    · simp only [ExtEnd, hrunning, Bool.false_eq_true, ite_false]
+      refine ⟨fn, by have h := hMu.chain; rw [hstu] at h; exact hfu.symm.trans h,
+        by rw [← hfu]; exact hMu.hfn, hpc, hsp', by rw [hwt, hMu.world, hwu], fun i hi => ?_,
+        fun y hy => ?_, ?_, ?_⟩
+      · rw [← hretu]; exact hres i hi
+      · by_cases hyk : y < k
+        · rw [← loc_of_lt hyk]; exact hregs y hyk
+        · exact hro H.abi y (by omega) hy
+      · have hbot := hMu.frames
+        rw [hstu] at hbot
+        obtain ⟨⟨hjN, hlra, hra, -⟩, -⟩ := hbot
+        simp only [retVal, hlra, Bool.false_eq_true, ite_false] at hra
+        rw [hmem, ← hra]
+        congr 1
+        change j + (fwX k c mb (calleeFn P u.fn) + 1) = N at hjN
+        change N - 1 = j + fwX k c mb (calleeFn P u.fn)
+        omega
+      · obtain ⟨D, hD, hDlo, hrel⟩ := hMu.data
+        refine ⟨D, hD, hDlo, ?_⟩
+        rw [hmem, ← hmemu]
+        simpa [Conv.base_of hD] using hrel
+  · -- the open run halts
+    refine ⟨e, (m₁, c₁), hrun₁, by omega, hall₁, ?_⟩
+    simp only [ExtEnd, hh, ite_true]
+    exact hw
+
+open Millipede.X64 Sel in
+/-- A call of function `g` of a selected module under the standard convention from outside the
+module. From an `ExtEntry` state in the context, whenever the open run of `g` from a frame that
+agrees with the location registers on every location live at `g`'s entry, the bytes of memory and
+the world reaches `ret` with nothing suspended or halts, and every state of that open run passes
+the region base to the imports it calls and stays within the open bound, the machine runs to the
+end that `ExtEnd` describes. Every state of the run is within the open bound, and the machine
+executes at most `g`'s entry sequence, the certified potential of `g`'s entry, the open clock and
+eight more instructions. -/
+theorem ocall_ext {m₀ : State}
+    (H : OpenHyp k c mb P A σ lo N lf Ctx es κ Ct g (word m₀.mem lo (N - 1))
+      (fun x => m₀.regs.gpr (preg x)))
+    {fn : Lin.Fn} (hg : P.funs[g]? = some fn) {v : Int} (hv : Ct g 0 = some v) {ω : Oracle}
+    (hE : ExtEntry k c mb P A σ lo N g m₀) (hc : Ctx m₀.mem) {fr : Flat.Frame}
+    (hfr : ∀ x, RegAlloc.Live.liveIn (lf.live P) g 0 x = true →
+      x < k + c ∧ fr x = m₀.regs.gpr (loc k x))
+    {d : Nat} {s : Lin.State}
+    (hinv : ∀ n x, (osem κ ((conv k c mb).base σ) P (es.map (Export.imp k))).run ω
+      ⟨g, 0, fr, [], m₀.mem.bytes, m₀.world, 0⟩ n = some x → OInv k c P es g ((conv k c mb).base σ) x)
+    (hrun : (osem κ ((conv k c mb).base σ) P (es.map (Export.imp k))).run ω
+      ⟨g, 0, fr, [], m₀.mem.bytes, m₀.world, 0⟩ d = some s)
+    (hend : s.world.halted = true ∨
+      ∃ fn, s.stack = [] ∧ P.funs[s.fn]? = some fn ∧ fn.code[s.pc]? = some .ret)
+    (cy : Nat) :
+    ∃ e t, M.run ω (m₀, cy) e = some t ∧
+      (t.2 : Int) ≤ cy + ((entrySub k c mb fn).length + (Sel.abiSaveList k P fn).length) + v +
+        s.clock + 8 ∧
+      RunAll ω (OSp k c P es g lo N) (m₀, cy) e ∧
+      ExtEnd k c mb P σ lo N g (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (preg x)) s t.1 := by
+  have hB : (Lin.needs (φ.words k c) P.funs).getD g 0 ≤ 8 * N := by
+    have := H.need; have := H.room; omega
+  obtain ⟨m₁, f, j, L, hregs, hM⟩ := sim_entryExt H.abi H.sel hg hB hE (ω := ω) cy
+  -- the open entry from `fr` and from the frame the machine holds differ only in dead locations
+  have hu : ((extC k c mb lf g (word m₀.mem lo (N - 1)) (fun x => m₀.regs.gpr (preg x))).flex P).R
+      ⟨g, 0, fr, [], m₀.mem.bytes, m₀.world, 0⟩
+      ⟨g, 0, frameAt k c lo m₁ j, [], m₀.mem.bytes, m₀.world, 0⟩ := by
+    change RegAlloc.Live.R P (lf.live P) _ _
+    cases hlv : lf.live P with
+    | none =>
+      exfalso
+      have := hfr (k + c) (by simp [RegAlloc.Live.liveIn, hlv])
+      omega
+    | some lv =>
+      refine RegAlloc.Live.R_frame P _ fun x hx => ?_
+      have hl : RegAlloc.Live.liveIn (lf.live P) g 0 x = true := by
+        simp [RegAlloc.Live.liveIn, hlv, hx]
+      obtain ⟨hxk, hx'⟩ := hfr x hl
+      show frameAt k c lo m₁ j x = fr x
+      simp only [frameAt, hxk, ite_true, hx', hregs]
+  have hp : Sel.PotOk P Ct ⟨g, 0, fr, [], m₀.mem.bytes, m₀.world, 0⟩ :=
+    ⟨by simp [hv], trivial⟩
+  have hF : Memory.Frame m₀.mem m₁.mem := run_frame _ _ _ L.run
+  have hsp1 := H.osp _ (spBound_of_match hM (Nat.le_refl _) (matchAt_room hM).1 hM.sp)
+  obtain ⟨e, t, hr, hle, hall, hend'⟩ := orun_ext H hu hM hp (H.stable _ _ hF hc) hsp1 hinv hrun
+    hend (cy + ((entrySub k c mb fn).length + (Sel.abiSaveList k P fn).length))
+  have hpot : Sel.pot P Ct ⟨g, 0, fr, [], m₀.mem.bytes, m₀.world, 0⟩ = v := by
+    simp [Sel.pot, hv, Sel.stackPot]
+  refine ⟨_ + e, t, by rw [Sem.run_add_of L.run]; exact hr, ?_, ?_, hend'⟩
+  · simp only [hpot] at hle; push_cast at hle ⊢; omega
+  · refine RunAll.add (L.all.mono fun x hx => ?_) L.run hall
+    rcases hx with h | h
+    · show (wa lo N - x.regs.gpr .rsp).toNat ≤ _
+      rw [h, hE.sp]
+      have h1 := Lin.frameBytes_le (φ.words k c) P g
+      rw [frameBytes_eq hg] at h1
+      have htop := hE.region.top
+      have hN : 1 ≤ N := by omega
+      have hd : (wa lo N - wa lo (N - 1)).toNat = 8 := by
+        simp only [wa, UInt64.toNat_sub, UInt64.toNat_ofNat']
+        have : lo + 8 * (N - 1) < 2 ^ 64 := by omega
+        have : lo + 8 * N < 2 ^ 64 := by omega
+        rw [Nat.mod_eq_of_lt (a := lo + 8 * (N - 1)) (by omega),
+          Nat.mod_eq_of_lt (a := lo + 8 * N) (by omega)]
+        omega
+      have := H.need
+      rw [hd]
+      omega
+    · show (wa lo N - x.regs.gpr .rsp).toNat ≤ _
+      have hs1 : x.regs.gpr .rsp = m₁.regs.gpr .rsp := h
+      rw [hs1]; exact hsp1
+
+end Driver
+
+end Millipede.Comp.X64

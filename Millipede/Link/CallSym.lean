@@ -211,8 +211,8 @@ import, with `rsp` a multiple of 16 as `X64.abi_align` proves of every call of a
 program, with the data region's address as the call's last argument word and with the open stack,
 the stack of the import included, within the open bound, the following holds. The machine runs
 within the call's instruction count, the result moves of the import's words and the import's bound
-to a state related to the open semantics' next Lin state up to dead locations, or both have halted
-with one world. The import's bound is the one its signature gives for the call's argument words,
+to a state related to the open semantics' next Lin state up to dead locations, where the import's
+meaning returned the callee's number of words, or both have halted with one world. The import's bound is the one its signature gives for the call's argument words,
 memory and world. Every machine state of the run has its stack pointer within the open bound below
 the stack top. -/
 def CallSym.Statement : Prop :=
@@ -239,7 +239,9 @@ def CallSym.Statement : Prop :=
           Sel.CallOps.resFuel e.sig.rets +
           (e.imp k).cost ω D (args.map (Flat.Operand.eval s.frame)) s.mem s.world ∧
         ((∃ s'', (C.flex P).R s' s'' ∧
-            ∃ fn' f' a' j', Sel.MatchAt C P AP σ lo N s'' m' fn' f' a' j') ∨
+            ∃ fn' f' a' j', Sel.MatchAt C P AP σ lo N s'' m' fn' f' a' j') ∧
+          ((e.imp k).mean ω D (args.map (Flat.Operand.eval s.frame)) s.mem s.world).rets.length =
+            e.sig.rets ∨
           (s'.world.halted = true ∧ m'.world = s'.world)) ∧
         Sel.RunAll (A := Millipede.X64.arch) Millipede.X64.linux ω
           (fun x : MState Regs => (Sel.wa lo N - x.regs.gpr .rsp).toNat ≤
@@ -627,6 +629,6 @@ theorem callSym : CallSym.Statement := by
       hM hi hsel.clobOk hC.blk (hsp₄.trans (hsp3.trans hspm.symm)) hFm4 hpc'
       (Sel.runIs_regOk hs₄ hr₄ hB3) (hS₄.world.trans hw3) hrun' rfl rfl rfl hS hsave hcw hreg hD
       (fun h => by rw [Sel.Conv.lra_call _ fn _ _ _ (List.mem_of_getElem? hi)] at h; cases h)
-    exact ⟨s'', h1, fn, f, a, j, h2⟩
+    exact ⟨⟨s'', h1, fn, f, a, j, h2⟩, hlenR.trans hlenG⟩
 
 end Millipede.Comp.X64

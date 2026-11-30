@@ -41,11 +41,19 @@ a theorem proves it or when it is listed here.
   selection with any live sets the checker accepts (`X64.SelectedWith`), and a compiled module's
   view is such a selection with the live sets its compile computed (`Comp.X64.Part.selectedWith`,
   Millipede/Link/ModuleView.lean), given that each import's frame and returned words are within
-  x64's limits and its entry live set lies in the argument locations. The proof still needs the
-  driver that runs the selected code over the open semantics, using `callSym` at each call of an
-  import and `X64.casesP` at every other step, with `X64.abi_align` at each call. Its
-  meaning puts the data region at the region base that the caller passes, so the proof must also
-  show that a function compiled on its own reads and writes the data region only through that base.
+  x64's limits and its entry live set lies in the argument locations. The run of such a selection
+  entered from outside along the open semantics is proved (`Comp.X64.ocall_ext`,
+  Millipede/Link/OpenRun.lean) under `Comp.X64.OpenHyp` and on condition that every state of the
+  open run passes the region base as each import's last argument word and keeps its stack within
+  the open bound (`Comp.X64.OInv`). Three things block the statement. The view's selection is not
+  the module's code: an import's stub has the import's frame, so when that frame exceeds the
+  register locations the stub selects to a `sub rsp` that the selection would need at the import's
+  address, where the callee's own code sits, and the frame relation asks the whole selection to be
+  loaded. The export's meaning puts the data region at the region base that the caller passes, so
+  the proof must show that a function compiled on its own reads and writes the data region only
+  through that base, which is also the second half of `OInv`. And the conditions of `OpenHyp` on
+  the certificate at each import's entry and on the entered function's Lin need are not derived
+  from the module's compile.
   A module whose imports do not all resolve to exports of the modules before it, or that imports a
   function returning more than two words, which `moduleOf` does not export, is outside it. The
   link leaves out the objects of functions that the entry does not reach, so applying `link_sound`
